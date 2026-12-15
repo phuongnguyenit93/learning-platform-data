@@ -1,31 +1,31 @@
-# Distributed policy consistency — Nhất quán chính sách phân quyền trong microservices
+# Distributed policy consistency — Authorization policy consistency in microservices
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định truy cập dựa trên **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Khi ứng dụng được tách thành nhiều microservice, mỗi request có thể đi qua API gateway, service nghiệp vụ, service dữ liệu và background worker. Các thành phần này có thể chạy nhiều bản sao, giữ cache hoặc sử dụng policy bundle và thuộc tính phân quyền được đồng bộ bất đồng bộ.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, access decisions rely on **subject, action, resource, and context**. When an application is split into multiple microservices, a single request may traverse an API gateway, business services, data services, and background workers. These components may run multiple replicas, hold caches, or rely on asynchronously synchronized policy bundles and authorization attributes.
 
-**Distributed policy consistency** là bài toán bảo đảm các điểm thực thi phân quyền đưa ra quyết định phù hợp với **chính sách và bằng chứng quyền có thẩm quyền**, kể cả khi policy, role, ACL, tenant membership, trạng thái resource hoặc ngữ cảnh thay đổi trong lúc request đang đi qua nhiều service.
+**Distributed policy consistency** is the challenge of ensuring authorization enforcement points reach decisions aligned with **authoritative policies and permission evidence**, even when policies, roles, ACLs, tenant memberships, resource states, or contexts change while a request flows across multiple services.
 
-Ví dụ: lúc 09:00, Bob có role `finance_approver@org_a`. Lúc 09:01, quản trị viên thu hồi role của Bob. Gateway đã nhận thông báo thu hồi, nhưng `invoice-service` vẫn dùng cache cũ và `export-worker` chưa nhận sự kiện. Nếu một request vẫn được `Permit` ở service sau, hệ thống có nguy cơ **stale allow**: tiếp tục cấp quyền sau khi nguồn quyền đã bị thu hồi.
+For example: at 09:00, Bob holds the `finance_approver@org_a` role. At 09:01, an administrator revokes Bob's role. The gateway receives the revocation notice, yet `invoice-service` still uses a stale cache and `export-worker` has not received the event. If a request still receives `Permit` at a downstream service, the system risks a **stale allow**: continuing to grant access after the authority source has revoked it.
 
-> **Bất biến cốt lõi:** Không được biến một bản sao policy/permission **cũ, thiếu, không xác minh được hoặc không phù hợp với ranh giới consistency đã cam kết** thành bằng chứng `Permit`. Với action nhạy cảm, PEP phải biết mình đang đánh giá trên **bằng chứng quyền đủ mới và nhất quán**, hoặc từ chối thực thi theo hướng **fail closed**.
+> **Core invariant:** Never turn a copy of policy/permissions that is **stale, incomplete, unverifiable, or inconsistent with the committed consistency boundary** into `Permit` evidence. For sensitive actions, the PEP must know it is evaluating **sufficiently fresh and consistent permission evidence**, or reject execution under **fail closed**.
 
-Bài dùng tình huống SaaS nhiều tenant quản lý invoice và tài liệu. Các số phiên bản, độ trễ, API và ví dụ code đều là **giả định phục vụ học tập**; chúng không phải cam kết mặc định của một nền tảng IAM, broker hoặc database cụ thể.
+This lesson uses a multi-tenant SaaS scenario managing invoices and documents. Version numbers, latencies, APIs, and code examples are **illustrative assumptions for learning**; they are not default guarantees of any specific IAM, broker, or database platform.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **nhất quán policy definition**, **nhất quán permission facts**, **độ tươi quyết định** và **nhất quán trạng thái nghiệp vụ**.
-2. Giải thích rủi ro **stale allow**, **stale deny**, version skew, partial rollout, lost invalidation và quyết định khác nhau giữa các service.
-3. So sánh central PDP, embedded PDP, sidecar và policy bundle về độ sẵn sàng, độ trễ, khả năng kiểm soát phiên bản.
-4. Thiết kế policy revision, authority revision, consistency token và thời hạn dùng quyết định.
-5. Mô tả rõ **revocation semantics/SLA** và chọn fail-closed khi không thể chứng minh đáp ứng mức nhất quán cần thiết.
-6. Áp dụng PEP tại từng trust boundary, không chỉ gateway; kết hợp RBAC/ABAC, ACL, tenant, SoD và quyền trên từng đối tượng.
-7. Triển khai an toàn policy rollout, cache invalidation, event propagation, transaction guard và worker bất đồng bộ.
-8. Xây test đa service với delay, reorder, partition, crash, concurrent revoke và chứng minh **không có side effect trái quyền**.
+1. Distinguish **policy definition consistency**, **permission facts consistency**, **decision freshness**, and **business state consistency**.
+2. Explain the risks of **stale allow**, **stale deny**, version skew, partial rollouts, lost invalidations, and divergent decisions across services.
+3. Compare central PDP, embedded PDP, sidecars, and policy bundles regarding availability, latency, and version control.
+4. Design policy revisions, authority revisions, consistency tokens, and decision validity windows.
+5. Clearly specify **revocation semantics/SLAs** and choose fail-closed when the required consistency level cannot be proven.
+6. Apply PEPs at every trust boundary, not just the gateway; combine RBAC/ABAC, ACLs, tenants, SoD, and per-object permissions.
+7. Safely implement policy rollouts, cache invalidation, event propagation, transaction guards, and asynchronous workers.
+8. Build multi-service tests with delays, reordering, partitions, crashes, and concurrent revocations proving **zero unauthorized side effects**.
 
-## 2. Vì sao hệ thống phân tán làm khó authorization?
+## 2. Why do distributed systems make authorization hard?
 
-Trong một monolith với một database, việc tra cứu role, ACL và cập nhật entity đôi khi có thể diễn ra trong cùng transaction. Trong microservices, các nguồn quyết định thường phân tán:
+In a monolith with a single database, looking up roles, ACLs, and updating entities can sometimes happen within the same transaction. In microservices, decision sources are often distributed:
 
 ```text
 Browser/Client
@@ -44,55 +44,55 @@ invoice-service (document/invoice business policy, own DB)
     +--> export-worker (async, workload credential)
 ```
 
-Mỗi thành phần có thể:
+Each component may:
 
-- Nhận policy bundle ở thời điểm khác nhau.
-- Đọc membership từ cache hoặc replica có độ trễ khác nhau.
-- Có phiên bản policy evaluator khác nhau.
-- Tin role claim trong token chưa hết hạn.
-- Nhận sự kiện revoke trễ, lặp hoặc sai thứ tự.
-- Cập nhật resource và permission facts ở các transaction khác nhau.
-- Thực thi lệnh sau lúc quyền người dùng đã thay đổi.
-- Mất kết nối tới nguồn policy/PIP nhưng vẫn có bản sao cũ.
+- Receive policy bundles at different times.
+- Read memberships from caches or replicas with varying lag.
+- Run different policy evaluator versions.
+- Trust role claims inside unexpired tokens.
+- Receive revocation events late, duplicated, or out of order.
+- Update resources and permission facts in separate transactions.
+- Execute commands after user permissions have already changed.
+- Lose connectivity to the policy/PIP source while retaining a stale copy.
 
-**Một quyết định đúng tại service A không tự chứng minh quyết định ở service B đúng**, đặc biệt nếu B thực hiện action khác, đọc field khác hoặc tin một snapshot dữ liệu đã cũ.
+**A correct decision at service A does not prove the decision at service B is correct**, especially if B performs a different action, reads different fields, or trusts a stale data snapshot.
 
-## 3. Bốn lớp “consistency” không được đánh đồng
+## 3. Four layers of "consistency" that must not be conflated
 
-| Lớp | Dữ liệu cần nhất quán | Lỗi điển hình |
+| Layer | Data needing consistency | Typical failure |
 | --- | --- | --- |
-| **Policy definition** | Rule RBAC/ABAC, deny-overrides, action mapping, obligations | Gateway áp `policy-v12`, service áp `policy-v11` |
-| **Authorization facts** | Role, membership, owner, ACL/grant, tenant state, relation, delegation | Role bị revoke ở identity DB nhưng cache PIP vẫn `active=true` |
-| **Decision freshness** | Kết quả `Permit/Deny` được cache và thời hạn tin cậy | Cache `Permit` vẫn dùng sau revoke |
-| **Business state** | Invoice status/version, amount, creator, workflow SoD | PDP kiểm invoice `submitted` nhưng đến commit đã `cancelled` |
+| **Policy definition** | RBAC/ABAC rules, deny-overrides, action mappings, obligations | Gateway applies `policy-v12`, service applies `policy-v11` |
+| **Authorization facts** | Roles, memberships, owners, ACLs/grants, tenant state, relations, delegations | Role revoked in identity DB yet PIP cache still says `active=true` |
+| **Decision freshness** | Cached `Permit/Deny` results and trust window | Cached `Permit` still used post-revocation |
+| **Business state** | Invoice status/version, amount, creator, SoD workflow | PDP saw `submitted`, yet by commit it was `cancelled` |
 
-Một hệ thống có thể đồng bộ **policy code** hoàn hảo nhưng vẫn cho phép sai vì **membership cache** cũ. Ngược lại, role/ACL đã cập nhật nhưng hai service dùng rule khác nhau vẫn có thể đưa ra quyết định trái ngược.
+A system can synchronize **policy code** perfectly and still grant wrongful access due to a stale **membership cache**. Conversely, updated roles/ACLs still yield conflicting decisions if two services apply different rule versions.
 
-### Ví dụ hai service có cùng policy nhưng khác facts
+### Example: two services with identical policy yet different facts
 
 ```text
-Policy version tại gateway: v12
-Policy version tại invoice-service: v12
+Policy version at gateway: v12
+Policy version at invoice-service: v12
 
 Gateway's membership snapshot: Bob = viewer (rev 81)
 Invoice-service cache: Bob = approver (rev 80)
 
-Kết quả:
-  Gateway có thể Deny.
-  Nếu có đường gọi nội bộ bypass gateway:
-    invoice-service có thể stale Permit.
+Outcome:
+  Gateway may Deny.
+  If an internal call path bypasses the gateway:
+    invoice-service may stale Permit.
 ```
 
-Điểm cốt lõi là **policy version không bao hàm mọi permission fact**. Một số hệ thống cần phân biệt revision theo policy, principal/tenant membership, grant set và resource.
+The crux is that **policy version does not encompass every permission fact**. Some systems must distinguish revisions per policy, principal/tenant membership, grant set, and resource.
 
-## 4. Mô hình ví dụ: Bob, invoice và ba service
+## 4. Running example: Bob, an invoice, and three services
 
-Giả sử:
+Suppose:
 
 ```text
 Tenant org_a:
   Alice: invoice creator
-  Bob: finance_approver, limit 50 triệu VND
+  Bob: finance_approver, limit 50M VND
   invoice_a7:
     creatorId = Alice
     amountVnd = 12_000_000
@@ -111,36 +111,36 @@ Microservices:
   export-worker + message broker
 ```
 
-Chính sách minh họa:
+Illustrative policy:
 
-1. `invoice:approve` đòi hỏi role `finance_approver` **trong tenant thật của invoice**.
-2. Bob không được duyệt invoice do chính Bob tạo (SoD).
-3. `status=submitted`, amount không vượt limit và MFA còn hợp lệ.
-4. Explicit deny/tenant suspended có hiệu lực ưu tiên khi policy quy định.
-5. `invoice:export` là action **riêng** với `invoice:approve`.
-6. Worker chỉ có capability kỹ thuật trong scope được cấp; quyền của workload không thay thế quyền nghiệp vụ của actor.
+1. `invoice:approve` requires role `finance_approver` **in the invoice's real tenant**.
+2. Bob cannot approve an invoice created by Bob himself (SoD).
+3. `status=submitted`, amount does not exceed limit, and MFA remains valid.
+4. Explicit deny/suspended tenant takes precedence when specified by policy.
+5. `invoice:export` is a **distinct** action from `invoice:approve`.
+6. Workers hold technical capabilities only within granted scope; workload rights never replace actor business permissions.
 
-Trong ví dụ, khi role Bob bị thu hồi, mọi request **mới** duyệt invoice phải bị chặn theo chính sách **revocation có hiệu lực trước business commit**. Với request đang chạy, cần xác định rõ mốc commit và cách guard dữ liệu quyền; “event revoke đã publish” một mình chưa chứng minh guard này.
+In the example, when Bob's role is revoked, all **new** invoice approval requests must be blocked per the policy **revocation takes effect before business commit**. For in-flight requests, explicitly define the commit point and how permission data is guarded; "a revoke event was published" alone does not prove this guard.
 
-## 5. Các anomaly cần nhận diện
+## 5. Anomalies to recognize
 
-| Hiện tượng | Diễn giải | Rủi ro |
+| Anomaly | Interpretation | Risk |
 | --- | --- | --- |
-| **Stale allow** | Quyền bị thu hồi nhưng replica/cache vẫn `Permit` | Đọc hoặc ghi dữ liệu trái quyền |
-| **Stale deny** | Quyền mới được cấp nhưng replica chưa cập nhật | Người dùng hợp lệ bị từ chối |
-| **Version skew** | Gateway/PDP/sidecar dùng policy khác phiên bản | Quyết định không đồng nhất |
-| **Mixed-version evaluation** | Rule từ v12 nhưng grant/attribute từ snapshot không tương thích | Ra quyết định trên ngữ nghĩa không tồn tại tại một thời điểm chung |
-| **Out-of-order updates** | Event rev 102 đến trước rev 101, consumer áp 101 sau | Quay về authority cũ |
-| **Lost invalidation** | Event thu hồi thất lạc, cache `Permit` không bị xóa | Quyền hết hiệu lực nhưng còn dùng |
-| **Split brain / partition** | Một vùng không liên lạc được authority source | Không chứng minh freshness |
-| **Cache key collision** | Decision của Bob@A bị dùng cho Bob@B hoặc Alice@A | Cross-tenant/BOLA |
-| **TOCTOU** | Permit lúc check, quyền/state đổi trước commit | Ghi trái chính sách |
-| **Async drift** | Command enqueue với role cũ, worker thực thi sau revoke | Side effect muộn ngoài quyền |
-| **Policy downgrade** | Replica nhận rollback/version cũ không được phê duyệt | Bỏ rule deny mới |
+| **Stale allow** | Permission revoked yet replica/cache still returns `Permit` | Unauthorized data read or write |
+| **Stale deny** | New permission granted yet replica has not updated | Legitimate user blocked |
+| **Version skew** | Gateway/PDP/sidecar run different policy versions | Inconsistent decisions |
+| **Mixed-version evaluation** | Rules from v12 paired with incompatible snapshot grants/attributes | Deciding on semantics that never coexisted at a single moment |
+| **Out-of-order updates** | Event rev 102 arrives before rev 101, consumer applies 101 later | Reverts to old authority |
+| **Lost invalidation** | Revocation event lost, cached `Permit` never cleared | Expired authority stays usable |
+| **Split brain / partition** | One region cannot reach authority source | Cannot prove freshness |
+| **Cache key collision** | Decision for `Bob@A` reused for `Bob@B` or `Alice@A` | Cross-tenant/BOLA |
+| **TOCTOU** | Permit at check time, rights/state change before commit | Writes violating policy |
+| **Async drift** | Command enqueued under old role, worker executes post-revocation | Delayed unauthorized side effects |
+| **Policy downgrade** | Replica accepts unapproved rollback/old version | Drops new deny rules |
 
-**Stale deny** chủ yếu ảnh hưởng khả dụng/UX; **stale allow** trực tiếp đe dọa bảo mật. Vì thế mức chịu stale cho `Permit` thường nghiêm ngặt hơn tùy action và dữ liệu.
+**Stale deny** primarily affects availability/UX; **stale allow** directly threatens security. Consequently, staleness tolerances for `Permit` are typically stricter depending on action and data.
 
-## 6. Timeline thu hồi quyền và khả năng “Permit” lệch nhau
+## 6. Revocation timeline and divergent "Permit" outcomes
 
 ```mermaid
 sequenceDiagram
@@ -155,92 +155,92 @@ sequenceDiagram
   Identity->>Identity: Commit membership revision 81
   Identity-->>Bus: MembershipRevoked(rev=81)
   Bus-->>Gateway: update rev 81
-  Note over Service: local cache vẫn rev 80
-  Gateway->>Service: Internal request tới invoice_a7
+  Note over Service: local cache still at rev 80
+  Gateway->>Service: Internal request to invoice_a7
   Service->>Service: cache v80 -> stale Permit
   Service->>DB: UPDATE status approved
-  Bus-->>Service: revoke rev 81 đến muộn
+  Bus-->>Service: revoke rev 81 arrives late
 ```
 
-Một event được phát **sau khi commit** có thể giúp invalidation, nhưng **delivery bất đồng bộ không bảo đảm không có stale allow trong khoảng trễ**. Cần chọn mô hình consistency đáp ứng rủi ro và cam kết revoke, không chỉ thêm subscriber.
+Emitting an event **post-commit** aids invalidation, **but asynchronous delivery does not eliminate stale allows during the lag window**. Choose a consistency model that matches the risk and revocation commitment rather than merely adding another subscriber.
 
-### Trường hợp gateway đã Deny
+### What if the gateway already Denied?
 
-Với request đi qua gateway và gateway thực sự chặn, request đó không đến service. Nhưng service **vẫn phải có PEP riêng**: internal API, message worker, test harness, admin route, gRPC hoặc service khác có thể gọi trực tiếp. Gateway không bao phủ mọi đường thực thi.
+For requests traversing the gateway where the gateway genuinely blocks them, they never reach the service. Yet the service **still needs its own PEP**: internal APIs, message workers, test harnesses, admin routes, gRPC, or other services may call directly. The gateway does not cover every execution path.
 
-## 7. Ba mô hình consistency chính
+## 7. Three primary consistency models
 
-| Mô hình | Kỳ vọng | Ưu điểm | Nguy cơ/đánh đổi |
+| Model | Expectation | Advantages | Risks/trade-offs |
 | --- | --- | --- | --- |
-| **Strong/linearizable authority read** | Sau mốc revoke được commit, mỗi check yêu cầu quan sát thay đổi theo thứ tự đã định | Hạn chế stale allow khi dùng đúng trên mọi PEP | Latency, phụ thuộc nguồn quyền, giảm availability khi partition |
-| **Bounded staleness** | Cho dùng facts cũ tối đa một cửa sổ được định nghĩa và đo | Tối ưu độ trễ/availability | Không phù hợp khi phải revoke ngay cho action nhạy cảm |
-| **Eventual consistency** | Các replica hội tụ nếu không còn cập nhật và kết nối phục hồi | Scale, local evaluation | Không có giới hạn thời gian chắc chắn cho stale allow nếu thiếu guard khác |
+| **Strong/linearizable authority read** | After a committed revocation, every check observes the change in defined order | Minimizes stale allows when properly used across all PEPs | Latency, dependency on authority source, reduced availability on partitions |
+| **Bounded staleness** | Allows stale facts up to a defined, measured window | Optimizes latency/availability | Unsuitable when immediate revocation is needed for sensitive actions |
+| **Eventual consistency** | Replicas converge once updates cease and connectivity recovers | Scalability, local evaluation | No hard upper bound on stale allows without additional guards |
 
-### Strong không tự có chỉ vì gọi “central PDP”
+### Calling a "central PDP" does not automatically give strong consistency
 
-Nếu PDP tập trung nhưng dữ liệu role/ACL lấy từ read replica trễ, hoặc PEP cache `Permit` lâu, thì toàn hệ thống **không có strong authorization consistency**. Một thiết kế mạnh cần giải quyết đầy đủ:
+If the PDP is centralized yet reads roles/ACLs from a lagging read replica, or the PEP caches `Permit` for long periods, the overall system **lacks strong authorization consistency**. A sound design must address all pieces:
 
-- Nguồn authority có thứ tự/cơ chế commit phù hợp.
-- PIP nhận dữ liệu đủ mới và nhất quán với policy.
-- PEP không bypass hoặc reuse quyết định sai hạn.
-- Action cuối được guard so với facts liên quan trước commit.
-- Các đường read/worker/gRPC cũng tuân ranh giới tương ứng.
+- Authority source with appropriate ordering/commit mechanisms.
+- PIP receiving sufficiently fresh data consistent with policy.
+- PEPs never bypassing or reusing decisions past validity.
+- Final actions guarded against relevant facts right before commit.
+- Read/worker/gRPC paths honoring equivalent boundaries.
 
-### Eventual consistency không đồng nghĩa “chấp nhận cho sai”
+### Eventual consistency does not mean "accepting wrong access"
 
-Nó có thể hợp lý cho UI capability hints hoặc thống kê ít nhạy cảm, nhưng **phải giới hạn hoặc từ chối** action nếu không thể chứng minh freshness cần thiết. Không được chỉ viện dẫn “hệ thống eventual consistency” để bỏ qua yêu cầu revoke.
+It can be reasonable for UI capability hints or low-sensitivity statistics, **yet high-risk actions must be constrained or rejected** when required freshness cannot be proven. Never invoke "eventually consistent system" as an excuse to ignore revocation requirements.
 
-## 8. Chọn consistency theo rủi ro của action
+## 8. Choosing consistency by action risk
 
-Một ví dụ ma trận chính sách (chỉ là gợi ý kiến trúc, không mặc định chung):
+An illustrative policy matrix (architectural guidance only, not a universal default):
 
-| Action | Rủi ro | Chọn enforcement |
+| Action | Risk | Enforcement choice |
 | --- | --- | --- |
-| Hiện/ẩn nút trên UI | UX, không phải ranh giới bảo mật | Có thể dùng capability cache ngắn và refresh |
-| `document:read-metadata` | Rò thông tin khi stale allow | Recheck tại API, freshness theo classification |
-| `document:read-content` private | Rò dữ liệu nhạy cảm | Fresh PDP/PIP hoặc version fence; không fallback nếu source lỗi |
-| `invoice:approve` | Đổi trạng thái tài chính | Check hiện hành + transaction/authority guard |
-| `member:grant-admin` | Leo thang đặc quyền | Strong authority + audit + SoD nếu cần |
-| `tenant:delete` | Phá hủy dữ liệu | Fresh authority, step-up/MFA, phê duyệt riêng, guard |
-| `export:download` | Rò dữ liệu hàng loạt | Check người tải, tenant/field, expiry/revoke và capability binding |
+| Show/hide UI buttons | UX, not a security boundary | Short capability cache with refresh is fine |
+| `document:read-metadata` | Info disclosure on stale allow | Re-check at API, freshness matched to classification |
+| Private `document:read-content` | Sensitive data leak | Fresh PDP/PIP or version fence; no fallback on source error |
+| `invoice:approve` | Financial state transition | Current check + transaction/authority guard |
+| `member:grant-admin` | Privilege escalation | Strong authority + audit + SoD if needed |
+| `tenant:delete` | Data destruction | Fresh authority, step-up/MFA, separate approval, guard |
+| `export:download` | Bulk data exfiltration | Check downloader, tenant/fields, expiry/revocation, and capability binding |
 
-**Nguyên tắc least privilege:** Không đòi mọi trang UI phải gọi nguồn authority nhất quán tuyến tính nếu rủi ro thấp, nhưng không cho một cache dùng để hiển thị nút trở thành bằng chứng để thực hiện approval.
+**Least privilege principle:** Do not force every UI page to make linearizable authority reads when risk is low, yet never turn a cache used for rendering buttons into proof for executing an approval.
 
-## 9. Revocation semantics phải được định nghĩa trước khi triển khai
+## 9. Revocation semantics must be defined before implementation
 
-Các câu hỏi một thiết kế cần trả lời:
+Questions a design must answer:
 
-1. **Mốc có hiệu lực:** Revoke có hiệu lực khi transaction membership commit, khi có revision fence tại PDP, hay sau một SLA propagation đã công bố?
-2. **Phạm vi:** Revoke ảnh hưởng request mới, request đang thực thi, job đã enqueue, signed URL hoặc capability đã phát?
-3. **Độ trễ tối đa:** Hệ thống bảo đảm thu hồi tức thời, trong thời hạn xác định hay chỉ best effort?
-4. **Lỗi nguồn:** Nếu PIP không sẵn sàng, action nào bị chặn và response nào được trả?
-5. **Bằng chứng:** Log/revision nào chứng minh PEP đã dùng authority sau thời điểm revoke?
-6. **Đường đi:** API, gRPC, worker, export, download và internal service có cùng cam kết không?
+1. **Effective point:** Does revocation take effect when the membership transaction commits, upon a PDP revision fence, or after a published propagation SLA?
+2. **Scope:** Does revocation affect new requests, in-flight requests, enqueued jobs, signed URLs, or already-issued capabilities?
+3. **Maximum lag:** Does the system guarantee immediate revocation, within a bounded SLA, or best effort only?
+4. **Source errors:** If the PIP is unavailable, which actions are blocked and what responses are returned?
+5. **Evidence:** Which logs/revisions prove the PEP evaluated authority post-revocation?
+6. **Paths:** Do APIs, gRPC, workers, exports, downloads, and internal services share the same guarantee?
 
-### Cẩn thận với cam kết “revoke tức thời”
+### Be cautious with "instant revocation" promises
 
-Muốn bảo đảm không có business commit trái quyền sau một mốc revoke, cần đồng bộ/serialization phù hợp **giữa authority update và commit nghiệp vụ**. Version check ở invoice DB nhưng không liên kết membership DB **không tự** chứng minh điều này. Nếu nguồn nằm ở hai hệ thống độc lập, có thể cần coordinator, transaction-compatible authority store, lease/revocation barrier hoặc định nghĩa cửa sổ nhất quán có giới hạn.
+To guarantee zero unauthorized business commits past a revocation milestone, you need proper synchronization/serialization **between authority updates and business commits**. A version check in the invoice DB unlinked from the membership DB **does not automatically** prove this. When sources live in two independent systems, you may need a coordinator, a transaction-compatible authority store, leases/revocation barriers, or a declared bounded-consistency window.
 
-Với dữ liệu đã stream đến client trước lúc revoke, không thể thu hồi byte đã gửi. Do đó phải định nghĩa **request start, authorization check, stream start và commit boundary** khi mô tả SLA.
+For data already streamed to a client before revocation, already-sent bytes cannot be recalled. Define **request start, authorization check, stream start, and commit boundary** when stating SLAs.
 
-## 10. Central PDP, sidecar và embedded policy engine
+## 10. Central PDP, sidecar, and embedded policy engine
 
-| Kiến trúc | Cách hoạt động | Ưu điểm | Điểm yếu phải khắc phục |
+| Architecture | How it works | Advantages | Weaknesses to mitigate |
 | --- | --- | --- | --- |
-| **Central PDP** | Mọi service gọi authorization API | Quản lý policy tập trung, dễ audit | Latency, availability, PIP replica/cache vẫn có thể stale |
-| **Sidecar PDP** | Mỗi service có engine local, nhận policy/data updates | Latency thấp, scale theo service | Version skew, delta gaps, rollout/revoke propagation |
-| **Embedded library/SDK** | Policy evaluator chạy trong process | Không có network hop khi evaluate | Đổi policy cần rollout/refresh và kiểm library version |
-| **Hybrid** | Local evaluator cho low-risk; central/fenced check cho high-risk | Cân bằng độ trễ và rủi ro | Cần phân loại action đúng, không tự downgrade |
+| **Central PDP** | All services call an authorization API | Centralized policy management, easy auditing | Latency, availability, PIP replicas/caches can still go stale |
+| **Sidecar PDP** | Each service runs a local engine receiving policy/data updates | Low latency, scales with services | Version skew, delta gaps, rollout/revocation propagation |
+| **Embedded library/SDK** | Policy evaluator runs in-process | Zero network hop per evaluation | Policy updates require rollout/refresh and SDK version checks |
+| **Hybrid** | Local evaluator for low-risk; central/fenced check for high-risk | Balances latency and risk | Must classify actions accurately without self-downgrading |
 
-**PDP** quyết định; **PEP** ở service vẫn phải áp dụng kết quả. Với bất kỳ mô hình nào, PIP (thuộc tính principal/resource/context) phải đến từ nguồn tin cậy. Không thể đạt consistency nếu chỉ đồng bộ file policy nhưng bỏ qua role/ACL revocation.
+The **PDP** decides; the **PEP** at the service must still enforce the outcome. In any model, the PIP (principal/resource/context attributes) must come from trusted sources. Consistency cannot be achieved by syncing policy files while ignoring role/ACL revocations.
 
-### Không để service tự chọn policy tùy tiện
+### Do not let services pick arbitrary policies
 
-Action `invoice:approve` phải được định danh thống nhất. Gateway dùng `approve` còn service dùng `invoice:update` có thể cho kết quả khác nhau ngay cả cùng policy version. Cần **permission vocabulary**, resource scoping, policy combining rule và contract thống nhất.
+The `invoice:approve` action must be named uniformly. If Gateway uses `approve` while the service uses `invoice:update`, they can yield different outcomes under the same policy version. Maintain a **permission vocabulary**, resource scoping, policy combining rules, and a unified contract.
 
-## 11. Policy source of truth và policy distribution
+## 11. Policy source of truth and policy distribution
 
-Một pipeline phổ biến:
+A common pipeline:
 
 ```mermaid
 flowchart TD
@@ -256,20 +256,20 @@ flowchart TD
   H --> K["Verify + stage + atomic activate"]
 ```
 
-Các thành phần:
+Components:
 
-- **PAP/source of truth:** quản trị, review, approve và lưu lịch sử policy.
-- **Immutable bundle:** artifact policy được định danh bằng revision và digest.
-- **Distribution:** đưa bundle đến replica, quản lý retry/ack/observability.
-- **Consumer validator:** xác minh issuer, chữ ký/tính toàn vẹn, compatibility và semantic constraints.
-- **Activation:** chuyển atomically từ bundle đầy đủ cũ sang bundle đầy đủ mới.
-- **PEP:** không phục vụ action với revision không đáp ứng mức tối thiểu bắt buộc.
+- **PAP/source of truth:** governs, reviews, approves, and stores policy history.
+- **Immutable bundle:** policy artifact identified by revision and digest.
+- **Distribution:** delivers bundles to replicas, managing retries/acks/observability.
+- **Consumer validator:** verifies issuer, signature/integrity, compatibility, and semantic constraints.
+- **Activation:** atomically switches from the old complete bundle to the new complete bundle.
+- **PEP:** refuses to serve actions with revisions below the mandatory minimum.
 
-Không ghi file policy từng dòng trong lúc evaluator đang chạy vì có thể tạo **mixed-version evaluation** (một số rule mới, một số rule cũ). Nên stage/validate **bản đầy đủ** rồi chuyển active pointer một lần.
+Never overwrite policy files line-by-line while the evaluator is running, as that creates **mixed-version evaluation** (some new rules, some old rules). Stage and validate **the complete bundle**, then flip the active pointer atomically.
 
-## 12. Policy revision, digest và activation fence
+## 12. Policy revision, digest, and activation fence
 
-Một manifest minh họa:
+An illustrative manifest:
 
 ```json
 {
@@ -285,22 +285,22 @@ Một manifest minh họa:
 }
 ```
 
-Đây là **minh họa cấu trúc**, không phải bundle thực đã ký. Trong production:
+This is a **structural illustration**, not a real signed bundle. In production:
 
-- Chữ ký/digest phải được xác minh bằng khóa issuer đáng tin và canonical representation.
-- Revision có thứ tự **trong phạm vi authority/bundle tương ứng**. Không so `v42` của policy khác như cùng một counter.
-- Bundle phải tương thích evaluator/schema, có kiểm thử semantics.
-- Replica không được tự áp rollback/downgrade từ message cũ; rollback là một **revision mới được ủy quyền**, có lý do và audit.
-- Thời điểm kích hoạt từ trusted authority không thay thế kiểm đồng hồ/ordering; không dùng timestamp client để quyết định.
-- `tenantScope`, nếu có, phải được xác minh và giới hạn; không để một tenant tự push policy cho tenant khác.
+- Signature/digest must be verified with a trusted issuer key and canonical representation.
+- Revisions are ordered **within their respective authority/bundle scope**. Never compare `v42` of different policies as the same counter.
+- Bundles must match evaluator/schema compatibility with semantic tests.
+- Replicas must not self-apply rollbacks/downgrades from old messages; a rollback is a **new authorized revision** with rationale and audit.
+- Activation timestamps from trusted authorities do not replace clock/ordering checks; never decide using client timestamps.
+- `tenantScope`, if present, must be verified and bounded; never let one tenant push policies for another tenant.
 
-### “Phiên bản cao hơn” chưa chắc đủ
+### "Higher version" is not necessarily enough
 
-Revision `43 > 42` chỉ nói bundle mới hơn trong một luồng có thứ tự. Nó **không chứng minh** PIP đang dùng membership/grant mới, hoặc evaluator version hiểu đúng rule mới. Phải kiểm cả compatibility và nguồn permission facts.
+`Revision 43 > 42` only says the bundle is newer in an ordered stream. It **does not prove** the PIP holds fresh memberships/grants, or that the evaluator version understands new rules properly. Check both compatibility and permission fact sources.
 
-## 13. Version vector: policy khác với dữ liệu phân quyền
+## 13. Version vectors: policies differ from authorization data
 
-Một quyết định có thể phụ thuộc:
+A decision may depend on:
 
 ```text
 policyRevision          = 42
@@ -312,7 +312,7 @@ sessionAssuranceRev     = 7
 evaluatedAt             = trusted server timestamp
 ```
 
-Các revision này **không phải một số duy nhất**. Có thể biểu diễn một vector revision:
+These revisions **are not a single number**. A revision vector can represent them:
 
 ```ts
 type AuthorizationRevision = {
@@ -324,13 +324,13 @@ type AuthorizationRevision = {
 };
 ```
 
-**Không được tự lấy `max(revision)`**. Các counter thuộc namespace khác nhau, nên cần so theo từng thành phần đúng nguồn. Và **vector khớp không tự tạo một snapshot phân tán nhất quán**: nếu dependency thay đổi đồng thời giữa nhiều store, hai revision đọc ở hai thời điểm khác nhau có thể chưa từng cùng có hiệu lực.
+**Never compute `max(revision)`.** Counters belong to separate namespaces and must be compared per component from its exact source. And **matching vectors do not automatically create a consistent distributed snapshot**: if dependencies mutate concurrently across stores, two revisions read at different moments may never have been valid simultaneously.
 
-Khi cần consistency mạnh, yêu cầu **snapshot/transaction có quan hệ nhân quả được chứng minh**, fencing token từ authority, giao thức phối hợp hoặc một consistency model được triển khai thật. Đừng chỉ cộng một số revision vào JSON rồi coi là “strong consistency”.
+When strong consistency is needed, require **a snapshot/transaction with proven causal relationships**, fencing tokens from the authority, a coordination protocol, or a genuinely implemented consistency model. Do not just add a revision number to JSON and call it "strong consistency".
 
-## 14. Consistency token: bảo vệ đường đi giữa các service
+## 14. Consistency tokens: protecting the path across services
 
-Một token do authority/gateway phát hành **sau khi kiểm xác thực** có thể truyền ràng buộc tối thiểu:
+A token issued by an authority/gateway **after authentication checks** can carry minimum freshness constraints:
 
 ```json
 {
@@ -346,46 +346,46 @@ Một token do authority/gateway phát hành **sau khi kiểm xác thực** có 
 }
 ```
 
-**Đây không phải bearer permission để approve.** Token này chỉ đặt yêu cầu **freshness/scope tối thiểu** cho service đích. Trước khi dùng:
+**This is not a bearer permission to approve.** It only sets minimum **freshness/scope requirements** for the target service. Before using it:
 
-1. Xác minh issuer, audience, chữ ký/tính toàn vẹn và expiry nếu token có cơ chế xác thực.
-2. Bind subject/tenant/action/resource với request đã được xác thực và resource thật.
-3. Kiểm service có phiên bản policy/facts đáp ứng ràng buộc.
-4. Vẫn đánh giá quyền theo policy và dữ liệu hiện hành, áp explicit deny.
-5. Bảo đảm không reuse token giữa tenant/action/actor khác.
+1. Verify issuer, audience, signature/integrity, and expiry if the token carries verification mechanisms.
+2. Bind subject/tenant/action/resource to the authenticated request and real resource.
+3. Verify the service holds policy/fact versions meeting those constraints.
+4. Still evaluate permissions against current policy and data, applying explicit denies.
+5. Ensure the token cannot be reused across different tenants/actions/actors.
 
-Một token do client tự tạo hoặc một HTTP header `X-Min-Revision: 999` không có nguồn tin cậy **không cấp thêm authority**. Nếu caller chủ động yêu cầu phiên bản cao hơn, server có thể chỉ dùng nó như yêu cầu consistency làm giảm availability, không phải chứng nhận quyền.
+A client-fabricated token or an HTTP header `X-Min-Revision: 999` without a trusted origin **grants zero additional authority**. If a caller requests a higher version, the server may treat it strictly as a consistency requirement (potentially reducing availability), never as proof of permission.
 
-### Tránh biến minimum revision thành giấy phép
+### Avoid turning minimum revisions into a permission slip
 
-Nếu một replica biết rev 81 nhưng không biết deny rule mới hoặc resource đã chuyển tenant, việc đạt `minimumMembershipRevision=81` vẫn không có đủ bằng chứng. PEP phải xét **toàn bộ policy inputs** và consistency guarantee liên quan tới action.
+If a replica knows rev 81 yet lacks a new deny rule or misses that the resource changed tenants, meeting `minimumMembershipRevision=81` still lacks sufficient evidence. The PEP must evaluate **all policy inputs** and consistency guarantees tied to the action.
 
-## 15. Read-your-writes và monotonic reads có giới hạn
+## 15. Read-your-writes and bounded monotonic reads
 
-Trong hệ thống dữ liệu phân tán, một số guarantee hữu ích:
+In distributed data systems, several guarantees are useful:
 
-- **Read-your-writes:** admin vừa revoke role thì khi đọc lại phải thấy thay đổi của chính mình.
-- **Monotonic reads:** một phiên đã thấy revision 81 không bị phục vụ revision 80 ở request sau.
-- **Causal consistency:** một thay đổi phụ thuộc vào policy/grant khác không được áp trước prerequisite một cách sai nghĩa.
-- **Linearizable check:** quyết định và các revoke liên quan được sắp theo thứ tự phù hợp.
+- **Read-your-writes:** an admin who just revoked a role immediately sees their own change when reading back.
+- **Monotonic reads:** a session that already observed revision 81 is not served revision 80 on a subsequent request.
+- **Causal consistency:** a change depending on another policy/grant is never applied out of order before its prerequisite.
+- **Linearizable checks:** decisions and related revocations are ordered properly.
 
-Nhưng **read-your-writes của admin không tự bảo đảm tất cả worker đã biết revoke**. Tương tự, monotonic reads theo mỗi client không bảo vệ một background job chưa từng thấy revision mới.
+However, **an admin's read-your-writes does not guarantee all workers have seen the revocation**. Similarly, per-client monotonic reads do not protect a background job that has never observed the new revision.
 
 ### Authz revision fence
 
-Một kiến trúc có thể lưu **minimum accepted authority revision** trong nguồn mà PEP kiểm bắt buộc. Khi revoke rev 81 có hiệu lực, mọi operation yêu cầu quyền tương ứng phải chứng minh không dựa trên rev 80. Để thực hiện đúng:
+An architecture can store a **minimum accepted authority revision** in a source checked mandatorily by the PEP. Once rev 81 takes effect, every operation requiring that right must prove it was not evaluated on rev 80. To implement properly:
 
-- Fence phải đến từ authority đáng tin, không chỉ cache eventual.
-- Phạm vi fence phù hợp (principal + tenant + permission family/resource).
-- Fence phải được kiểm ở **mọi bắt buộc PEP**, bao gồm đường worker và commit guard.
-- Có chính sách khi fence source không sẵn sàng: không thực thi action có rủi ro tương ứng.
-- Kiểm race giữa việc đọc fence và commit bằng transaction/coordination phù hợp.
+- The fence must come from a trusted authority, not just an eventually consistent cache.
+- Fence scope must match (principal + tenant + permission family/resource).
+- The fence must be checked at **every mandatory PEP**, including workers and commit guards.
+- Define behavior when the fence source is unavailable: do not execute actions carrying that risk.
+- Guard races between reading the fence and committing via appropriate transactions/coordination.
 
-Đặt revision trong log mà PEP không so sánh sẽ **không** ngăn stale allow.
+Logging a revision without the PEP comparing it **will not** prevent stale allows.
 
-## 16. Message/event invalidation và những lỗi propagation
+## 16. Message/event invalidation and propagation failures
 
-Giả sử identity-service commit revoke của Bob rồi phát `MembershipRevoked`:
+Suppose identity-service commits Bob's revocation and emits `MembershipRevoked`:
 
 ```text
 Membership DB:
@@ -400,28 +400,28 @@ Outbox "MembershipRevoked(Bob, org_a, rev=81)"
 Broker -> gateway cache / PDP replica / invoice-service / worker
 ```
 
-**Transactional outbox** giúp tránh trường hợp DB commit nhưng không có record cần publish. Nó **không** làm broker delivery tức thời hay consumer áp sự kiện một cách hoàn hảo.
+A **transactional outbox** avoids the case where the DB commits without a record to publish. It **does not** make broker delivery instantaneous or consumer event application flawless.
 
-### Consumer cần xử lý
+### What consumers must handle
 
-| Tình huống | Cách xử lý an toàn |
+| Scenario | Safe handling |
 | --- | --- |
-| Event lặp `rev=81` | Idempotent; không áp thay đổi hai lần sai trạng thái |
-| Event `rev=82` đến trước `rev=81` | Không quay lùi khi rev 81 đến sau |
-| Có khoảng trống `rev=80→82` | Phát hiện gap; resync snapshot authoritative, không suy thiếu rev 81 |
-| Broker outage, chưa nhận revoke | Dùng TTL/fence/online check theo action risk; không giả vờ up-to-date |
-| Signature/producer không hợp lệ | Reject/quarantine; không cập nhật policy/facts |
-| Tenant trong event không khớp | Không invalidate/cập nhật namespace tenant khác tùy ý |
-| Subscriber crash giữa apply và ACK | Replay idempotent; lưu checkpoint bền vững |
-| Snapshot resync khi có updates mới | Atomically switch state, tránh restore snapshot cũ |
+| Duplicate `rev=81` event | Idempotent; never double-apply state changes erroneously |
+| `rev=82` arrives before `rev=81` | Never regress when rev 81 arrives afterward |
+| Gap `rev=80→82` detected | Detect gap; resync authoritative snapshot, never assume rev 81 wasn't a revoke |
+| Broker outage, revocation missed | Use TTL/fences/online checks per action risk; never pretend to be up-to-date |
+| Invalid signature/producer | Reject/quarantine; do not update policy/facts |
+| Tenant in event mismatches | Never arbitrarily invalidate/mutate another tenant's namespace |
+| Subscriber crashes between apply and ACK | Idempotent replay; persist durable checkpoints |
+| Snapshot resync during concurrent updates | Atomically swap state, avoiding restoring a stale snapshot |
 
-### Không có nghĩa sequence luôn là counter của từng principal
+### Sequences are not always per-principal counters
 
-Version có thể là global stream offset, tenant revision hoặc per-principal counter. Logic gap detection phải tương ứng nguồn nào có thứ tự đã cam kết. Với stream partitioned, **không so offset giữa các partition** như cùng một timeline.
+Versions may be global stream offsets, tenant revisions, or per-principal counters. Gap-detection logic must match whichever source guarantees ordering. With partitioned streams, **never compare offsets across different partitions** as if they shared one timeline.
 
-## 17. Cache quyết định: key, TTL, invalidation và “Permit” cũ
+## 17. Decision caching: keys, TTL, invalidation, and stale "Permits"
 
-Một decision cache cần gắn đúng ranh giới:
+A decision cache must bind the exact boundary:
 
 ```text
 cacheKey =
@@ -429,28 +429,28 @@ cacheKey =
   + policy/evaluator revision
   + membership/grant/ACL revision
   + relevant context (MFA assurance, time window, risk)
-  + business state/version nếu policy phụ thuộc vào đó
+  + business state/version if policy depends on it
 ```
 
-**Không cần nhét mọi thuộc tính vào key theo nghĩa literal**, nhưng phải chứng minh key và invalidation bảo vệ tất cả input có thể làm thay đổi decision. Cache entry cần:
+**You do not have to literally stuff every attribute into the key**, yet you must prove that keys and invalidations protect every input capable of changing the decision. Cache entries need:
 
-- Effect rõ (`Permit/Deny`), policy version, proof/revision context.
-- Expiry không vượt thời hạn grant/session/ABAC condition liên quan.
-- Scope principal/tenant/resource/action đầy đủ.
-- Cơ chế invalidation/revision check khi revoke/owner/role/policy thay đổi.
-- Không tái sử dụng qua các phiên MFA hoặc purpose khác nếu policy phụ thuộc vào chúng.
+- Explicit effect (`Permit/Deny`), policy version, and proof/revision context.
+- Expiry never exceeding related grant/session/ABAC condition lifetimes.
+- Full principal/tenant/resource/action scoping.
+- Invalidation/revision checks when revocations/owners/roles/policies change.
+- No reuse across different MFA sessions or purposes if policy depends on them.
 
-### Cache “Deny” cũng có chi phí
+### Caching "Deny" also has a cost
 
-Cache `Deny` cũ có thể làm chậm quyền mới được cấp (stale deny). Tùy SLA, có thể chấp nhận TTL ngắn hoặc invalidation. Tuy nhiên không được vì tránh stale deny mà **fail open** cho `Permit` khi cache trống/PDP lỗi.
+Stale `Deny` caches can delay newly granted permissions (stale deny). Depending on SLA, short TTLs or invalidation may be used. However, never **fail open** to `Permit` on cache misses/PDP errors just to avoid stale denies.
 
-### TTL 30 giây không phải revoke tức thời
+### A 30-second TTL is not instant revocation
 
-Nếu PEP còn dùng `Permit` cũ tối đa 30 giây sau revoke, đó là **bounded staleness 30 giây** (trong điều kiện cache/clock được quản lý đúng), không phải “revoke ngay”. Nếu một cache có thể giữ lâu hơn hoặc request đang chạy vẫn commit, cam kết thực tế còn yếu hơn. Phải đo và kiểm thử trên tất cả service.
+If a PEP still serves stale `Permit` for up to 30 seconds post-revocation, that is **30-second bounded staleness** (assuming properly managed caches and clocks), not "instant revocation". If a cache lingers longer or in-flight requests still commit, the real guarantee is even weaker. Measure and test across all services.
 
-## 18. Kết hợp policy bundle với permission data
+## 18. Combining policy bundles with permission data
 
-Đừng coi file bundle là toàn bộ authorization. Một PDP thường cần:
+Never treat a policy bundle file as the entirety of authorization. A PDP usually needs:
 
 ```text
 Policy rule:
@@ -470,11 +470,11 @@ Dynamic facts:
   session assurance service
 ```
 
-Nếu policy bundle v42 có rule đúng nhưng `membership.role` từ rev 80, kết quả vẫn có thể stale. Nếu membership rev 81 đã đến nhưng invoice snapshot từ trước lúc bị hủy, kết quả cũng có thể sai. **Consistency phải bao trùm những input có ảnh hưởng đến quyết định thực tế, không chỉ policy file.**
+If policy bundle v42 has the right rules yet `membership.role` comes from rev 80, results can still be stale. If membership rev 81 arrived yet the invoice snapshot predates cancellation, results can still be wrong. **Consistency must cover all inputs affecting the real decision, not just the policy file.**
 
-## 19. PEP tại mỗi trust boundary, không chỉ tại gateway
+## 19. PEPs at every trust boundary, not just the gateway
 
-Trong microservices, gateway thường thực hiện authentication và kiểm tra route-level. Nhưng service nghiệp vụ cần **tự enforce** object-level và tenant-level policy đối với action mình thực sự làm.
+In microservices, the gateway commonly handles authentication and route-level checks. Yet business services must **enforce their own** object-level and tenant-level policies for the actions they actually perform.
 
 ```mermaid
 sequenceDiagram
@@ -492,25 +492,25 @@ sequenceDiagram
   I->>P: Decide invoice:approve on actual object
   P-->>I: Permit + revision evidence
   I->>D: Guard current authority/state + commit
-  Note over W: Sau đó worker xử lý action riêng
+  Note over W: Later worker executes separate action
   W->>P: Check workload + delegated action/scope
   P-->>W: Current scoped decision
 ```
 
-### Tại sao check gateway không đủ?
+### Why gateway checks are insufficient
 
-- Gateway có thể không biết invoice hiện `submitted` hay `cancelled`.
-- Gateway có thể chỉ biết `role=approver` chứ không biết role thuộc tenant nào.
-- Internal API có thể được gọi từ worker hoặc service khác, không đi qua gateway công khai.
-- Gateway `Permit` cho `invoice:read` không cấp cho downstream `invoice:export`.
-- MFA, ACL, SoD hoặc resource classification có thể được giải quyết ở service khác.
-- Policy/facts có thể thay đổi giữa gateway và service.
+- The gateway may not know whether the invoice is currently `submitted` or `cancelled`.
+- The gateway may only know `role=approver` without knowing which tenant it belongs to.
+- Internal APIs may be called by workers or other services, bypassing the public gateway.
+- A gateway `Permit` for `invoice:read` does not grant downstream `invoice:export`.
+- MFA, ACLs, SoD, or resource classification may be resolved at another service.
+- Policies/facts can change between the gateway and the service.
 
-**Nguyên tắc:** Gateway quyết định phần nó có bằng chứng, service đích tự bảo vệ phần việc của mình. Không đẩy nguyên kết quả `Permit` của gateway vào header rồi cho mọi service tin là đủ quyền.
+**Principle:** The gateway decides what it has evidence for; the target service protects its own operations. Never push the gateway's `Permit` into a header and let all downstream services treat it as sufficient authority.
 
-## 20. Decision evidence và nghĩa vụ của PEP
+## 20. Decision evidence and PEP duties
 
-Một kết quả PDP có thể chứa:
+A PDP response may include:
 
 ```json
 {
@@ -540,30 +540,30 @@ Một kết quả PDP có thể chứa:
 }
 ```
 
-Đây là **mẫu biểu diễn**, không tự là chứng chỉ an toàn. Cần:
+This is a **representation template**, not a self-validating security certificate. You must:
 
-1. Xác minh decision đến từ **PDP tin cậy** qua kênh được xác thực hoặc attestation hợp lệ.
-2. Bind subject/action/tenant/resource với request đang thực thi.
-3. Kiểm policy revision/digest và facts đáp ứng yêu cầu freshness/consistency.
-4. Đảm bảo decision chưa hết hạn và không bị một thay đổi authority liên quan vô hiệu hóa.
-5. Enforce mọi obligation bắt buộc như audit, MFA step-up hoặc commit guard.
-6. Không tái sử dụng decision cho action/resource/tenant/actor khác.
-7. Xem `Permit` là **điều kiện trước khi thực thi**, không phải bằng chứng business commit.
+1. Verify the decision came from a **trusted PDP** via an authenticated channel or valid attestation.
+2. Bind subject/action/tenant/resource to the executing request.
+3. Verify policy revision/digest and facts satisfy freshness/consistency requirements.
+4. Ensure the decision is unexpired and not invalidated by a relevant authority change.
+5. Enforce all mandatory obligations such as auditing, MFA step-up, or commit guards.
+6. Never reuse the decision for another action/resource/tenant/actor.
+7. Treat `Permit` as a **pre-execution condition**, not proof of business commit.
 
-### Deny, NotApplicable và Indeterminate
+### Deny, NotApplicable, and Indeterminate
 
-| PDP effect | Ý nghĩa | PEP cần làm |
+| PDP effect | Meaning | What PEP must do |
 | --- | --- | --- |
-| `Permit` | Quyền đã được chứng minh theo snapshot/consistency contract | Kiểm obligations và commit guard trước action |
-| `Deny` | Có rule/authority xác định không cho phép | Không thực thi |
-| `NotApplicable` | Không có policy cấp quyền phù hợp | **Deny by default**, không thực thi |
-| `Indeterminate` | Không thể đánh giá đầy đủ: nguồn lỗi, snapshot không nhất quán, evidence thiếu | Không thực thi; lỗi an toàn và observability |
+| `Permit` | Permission proven under snapshot/consistency contract | Check obligations and commit guards before acting |
+| `Deny` | Specific rule/authority forbids access | Do not execute |
+| `NotApplicable` | No matching granting policy found | **Deny by default**, do not execute |
+| `Indeterminate` | Unable to evaluate fully: source error, inconsistent snapshot, missing evidence | Do not execute; fail safely with observability |
 
-**Fail closed không có nghĩa mọi lỗi đều là 403.** PIP outage có thể trả `503` để client retry hợp lý, nhưng không được fallback sang một cached `Permit` đã hết validity.
+**Fail closed does not mean every error is 403.** PIP outages may return `503` so clients retry sensibly, yet never fall back to a stale cached `Permit`.
 
-## 21. TypeScript: biểu diễn policy evidence và freshness
+## 21. TypeScript: representing policy evidence and freshness
 
-Ví dụ minh họa dưới đây chỉ xử lý `invoice:approve` trong một tenant và yêu cầu consistency mức cao. Các revision được lấy từ nguồn tin cậy; code chỉ minh họa điểm kết nối, không tự tạo thuật toán distributed transaction.
+The illustrative example below handles `invoice:approve` within a tenant and requires high consistency. Revisions come from trusted sources; the code illustrates integration points, not a distributed transaction algorithm itself.
 
 ```ts
 type VerifiedActor = {
@@ -625,12 +625,12 @@ type TrustedFreshnessRequirement = {
   expiresAtMs: number;
 };
 
-const MAX_DECISION_AGE_MS = 5_000; // Giá trị minh họa, không phải SLA thực.
+const MAX_DECISION_AGE_MS = 5_000; // Illustrative value, not a real SLA.
 ```
 
-**Lưu ý:** `minMembershipRevision` chỉ ràng buộc một thành phần. Đối với action phụ thuộc ACL/resource/tenant, consistency evaluator phải kiểm thêm các dependency đó, hoặc trả `Indeterminate` nếu không thể tạo snapshot đáng tin.
+**Note:** `minMembershipRevision` only constrains one component. For actions depending on ACL/resource/tenant, the consistency evaluator must also check those dependencies, or return `Indeterminate` if a reliable snapshot cannot be formed.
 
-### Helper kiểm quyết định đã ràng buộc đúng request
+### Helper checking that a decision binds the exact request
 
 ```ts
 function decisionMatchesRequest(
@@ -651,13 +651,13 @@ function decisionMatchesRequest(
 }
 ```
 
-Hàm chỉ kiểm **binding, tuổi quyết định và expiry căn bản**, không tự bảo đảm `policyDigest` đúng, các nguồn facts không bị stale hay revocation race. Giới hạn tuổi 5 giây là ví dụ về TTL, **không chứng minh revoke tức thời**. Hàm **không phải authorization đầy đủ**; kết quả `true` phải kết hợp PDP có nguồn tin cậy và consistency guard theo action.
+The function only checks **binding, decision age, and basic expiry**; it does not verify `policyDigest`, ensure fact sources aren't stale, or eliminate revocation races. The 5-second age cap is a TTL example, **not proof of instant revocation**. This function **is not complete authorization**; a `true` result must combine with a trusted-source PDP and action-specific consistency guards.
 
-## 22. TypeScript: handler microservice fail closed
+## 22. TypeScript: fail-closed microservice handler
 
 ```ts
-// Pseudocode. Authn, PDP/PIP, trust validation, repository và
-// transaction/consistency service do ứng dụng triển khai.
+// Pseudocode. Authn, PDP/PIP, trust validation, repository, and
+// transaction/consistency services are implemented by the application.
 async function approveInvoiceHandler(req: Request, reply: Reply) {
   const requestId = makeTrustedRequestId();
   const actor: VerifiedActor | null = await authenticateUserAndWorkload(req);
@@ -743,7 +743,7 @@ async function approveInvoiceHandler(req: Request, reply: Reply) {
   }
 
   // Service must enforce ALL relevant authority/source revisions,
-  // tenant/SoD/state and business constraints at commit.
+  // tenant/SoD/state, and business constraints at commit.
   const outcome = await invoiceCommands.approveWithConsistentGuard({
     actorId: actor.principalId,
     tenantId: invoice.tenantId,
@@ -765,25 +765,25 @@ async function approveInvoiceHandler(req: Request, reply: Reply) {
 }
 ```
 
-### Vì sao đây mới là pseudocode?
+### Why is this still pseudocode?
 
-- `authenticateUserAndWorkload` cần validate token issuer/audience/expiry, user/session, mTLS/service identity và on-behalf-of context theo đường gọi. **Membership tenant của invoice phải được PIP/PDP kiểm sau khi tải tenant thật**, không dùng một boolean membership chung để giả định có quyền trong mọi tenant.
-- `authority.issueRequiredFreshness` không được trả phiên bản cũ từ cache có thể stale rồi xác nhận “đủ mới”; phải có nguồn có thẩm quyền và consistency phù hợp.
-- `evaluateConsistently` phải gộp policy, membership/ACL, tenant, resource state, SoD, hạn mức và deny; đồng bộ version không tự chứng minh người dùng có role phù hợp.
-- `decisionMatchesRequest` không xác minh chữ ký/policy digest; sự tin cậy phải được thiết lập bởi kênh và PDP.
-- `approveWithConsistentGuard` phải bảo vệ các **authority facts ngoài invoice DB**, không chỉ `expectedInvoiceVersion`.
-- Lệnh audit sau Deny cũng cần xử lý lỗi theo policy; transaction và exception từ command phải được map thành response an toàn, không để lỗi biến thành commit thành công.
-- Không lấy `revisionEvidence` hoặc `TrustedFreshnessRequirement` do client tự gửi làm authority; nếu truyền cross-service cần xác thực, bind và ngăn replay.
+- `authenticateUserAndWorkload` must validate token issuer/audience/expiry, user/session, mTLS/service identity, and on-behalf-of context for the call path. **The invoice's tenant membership must be checked by the PIP/PDP after loading the real tenant**, never using a generic membership boolean to assume rights in every tenant.
+- `authority.issueRequiredFreshness` must not return a stale cached version and certify it as "fresh enough"; it requires an authoritative source and matching consistency.
+- `evaluateConsistently` must combine policy, membership/ACL, tenant, resource state, SoD, limits, and denies; version synchronization alone does not prove the user holds the right role.
+- `decisionMatchesRequest` does not verify signatures/policy digests; trust must be established by the channel and PDP.
+- `approveWithConsistentGuard` must protect **authority facts outside the invoice DB**, not just `expectedInvoiceVersion`.
+- Audit commands after Deny must also handle errors per policy; transactions and command exceptions must map to safe responses without turning errors into successful commits.
+- Never accept client-sent `revisionEvidence` or `TrustedFreshnessRequirement` as authority; when passed cross-service, they must be authenticated, bound, and protected against replay.
 
-**Nếu một source không thể bảo đảm độ tươi của authority theo policy yêu cầu, trả `Indeterminate` và không approve.** Đó là ý nghĩa của fail closed trong kiến trúc phân tán.
+**If a source cannot guarantee authority freshness as required by policy, return `Indeterminate` and do not approve.** That is what fail closed means in a distributed architecture.
 
-## 23. SQL: giới hạn của transaction guard trong một database
+## 23. SQL: limits of transaction guards in a single database
 
-Nếu invoice và membership/permission facts đều nằm trong cùng một database **có thẩm quyền**, hệ thống có thể dùng transaction và lock để ràng buộc state:
+If invoices and membership/permission facts live in the same **authoritative** database, the system can use transactions and locks to constrain state:
 
 ```sql
--- PostgreSQL minh họa. Tenant/user IDs tương ứng schema thật.
--- Khóa membership và invoice trong một transaction cùng DB.
+-- Illustrative PostgreSQL. Tenant/user IDs match real schema.
+-- Lock membership and invoice inside one transaction in the same DB.
 BEGIN;
 
 SELECT m.membership_revision
@@ -795,10 +795,10 @@ WHERE m.tenant_id = :verified_tenant_id
   AND m.membership_revision >= :minimum_membership_revision
 FOR SHARE;
 
--- Application PHẢI xác minh SELECT có kết quả, role và các facts
--- cần thiết; nếu không -> ROLLBACK, không chạy UPDATE.
--- Nếu revocation được thực hiện bằng transaction update cùng row
--- và lock protocol phù hợp, hai thao tác sẽ được sắp thứ tự.
+-- Application MUST verify SELECT returned a row, role, and required facts;
+-- if not -> ROLLBACK, do not run UPDATE.
+-- If revocation is executed via a transaction updating the same row
+-- with a compatible locking protocol, the two operations are serialized.
 
 UPDATE invoices
 SET status = 'approved',
@@ -811,35 +811,35 @@ WHERE id = :invoice_id
   AND version = :expected_invoice_version
 RETURNING id, tenant_id, version;
 
--- Application PHẢI xác minh UPDATE trả chính xác một row.
--- Kiểm amount/limit/MFA/explicit deny tương ứng bằng nguồn
--- đáng tin hoặc bổ sung điều kiện trong cùng consistency model.
--- Ghi audit/outbox cùng transaction nếu action commit.
+-- Application MUST verify UPDATE returned exactly one row.
+-- Check amount/limit/MFA/explicit deny via trusted sources
+-- or add conditions within the same consistency model.
+-- Write audit/outbox in the same transaction if the action commits.
 
 COMMIT;
 ```
 
-**Lưu ý quan trọng:** SQL trên là **khung minh họa**, không được copy như transaction production hoàn chỉnh. `FOR SHARE` và `UPDATE` chỉ an toàn trong giới hạn giao thức khóa/transaction của cùng authority DB, và phải xử lý deadlock/retry. Nếu chỉ nhìn `membership_revision >= min` mà không kiểm role/deny/state, có thể vẫn cấp quyền sai.
+**Important note:** The SQL above is an **illustrative skeleton**, never to be copied as a complete production transaction. `FOR SHARE` and `UPDATE` are only safe within the locking/transaction protocol of the same authority DB, and deadlock/retry handling is required. Looking only at `membership_revision >= min` without checking roles/denies/states can still grant access erroneously.
 
-### Khi membership nằm ở service/DB khác
+### When memberships live in another service/DB
 
 ```text
 Identity DB: revoke Bob approver COMMIT
-Invoice DB: UPDATE invoice vẫn có thể COMMIT
+Invoice DB: UPDATE invoice can still COMMIT
 ```
 
-Một transaction `BEGIN/COMMIT` chỉ ở invoice DB **không khóa được membership ở Identity DB**. Để đạt cam kết “không có commit approve sau revoke”, có thể cần:
+A `BEGIN/COMMIT` transaction in the invoice DB alone **cannot lock membership in the Identity DB**. Achieving "zero approve commits after revocation" may require:
 
-- Co-locate authority facts liên quan vào một transaction boundary hoặc một authority service có giao thức commit/fencing.
-- Dùng revocation barrier/lease có cấp số thế hệ đáng tin và kiểm tại commit.
-- Transaction coordinator, conditional authorization service hoặc giao thức phân tán phù hợp.
-- Nếu không có các cơ chế này, định nghĩa bounded staleness và chấp nhận/từ chối action theo mức rủi ro.
+- Co-locating related authority facts into one transaction boundary or an authority service with a commit/fencing protocol.
+- Using revocation barriers/leases with trusted epoch generations verified at commit.
+- A transaction coordinator, conditional authorization service, or suitable distributed protocol.
+- Without these mechanisms, declaring bounded staleness and accepting/rejecting actions by risk level.
 
-**Không tuyên bố strong consistency chỉ vì có một trường `expectedAuthzRevision` trong request mà service không thực sự kiểm bằng nguồn đáng tin ở commit.**
+**Never claim strong consistency simply because an `expectedAuthzRevision` field exists in the request without the service verifying it against a trusted source at commit.**
 
-## 24. Chính sách cho các đường service-to-service và on-behalf-of
+## 24. Policies for service-to-service and on-behalf-of paths
 
-Một request có thể đi:
+A request may flow:
 
 ```text
 User Bob (session)
@@ -849,24 +849,24 @@ User Bob (session)
   -> Storage Service
 ```
 
-Mỗi hop cần phân biệt:
+Every hop must distinguish:
 
-- **Workload caller:** service nào đang gọi service nào?
-- **End-user principal:** Bob, Alice hay một service-only action?
-- **Effective actor:** Bob tự thực hiện hay service đại diện thay người khác?
-- **Action:** invoice:approve, document:read, storage:download là các action khác nhau.
-- **Tenant/resource:** đúng resource thật, không lấy scope từ header chưa kiểm.
-- **Delegation/audience:** token/service capability chỉ được dùng ở đích và trong quyền hạn đã cấp.
+- **Workload caller:** which service is calling which service?
+- **End-user principal:** Bob, Alice, or a service-only action?
+- **Effective actor:** Bob acting directly or a service acting on behalf of someone else?
+- **Action:** `invoice:approve`, `document:read`, `storage:download` are distinct actions.
+- **Tenant/resource:** the real resource, never taking scope from unchecked headers.
+- **Delegation/audience:** tokens/service capabilities usable only at the target and within granted bounds.
 
-### Không truyền `X-User-Is-Admin=true` như authority
+### Never pass `X-User-Is-Admin=true` as authority
 
-Header do service trước thêm vào có thể hữu ích cho tracing, nhưng chỉ đáng tin khi được bảo vệ bởi mutual authentication, gateway trust contract và policy binding phù hợp. **Ngay cả header được ký cũng không tự chứng minh action mới được phép**; service đích phải kiểm resource/action/tenant và freshness theo policy của mình.
+Headers added by an upstream service can aid tracing, yet are trustworthy only when protected by mutual authentication, a gateway trust contract, and proper policy bindings. **Even a signed header does not automatically prove a new action is permitted**; the target service must check resource/action/tenant and freshness against its own policy.
 
-### Chặn confused deputy
+### Preventing confused deputy
 
-Storage service có thể đọc toàn bộ object storage. Nếu invoice-service nhờ nó lấy `org_b/private.csv` nhưng actor Bob chỉ có quyền trên invoice A, storage service không được lấy **đặc quyền kỹ thuật của chính mình** để thay cho business authorization. Cần resource-bound capability, on-behalf-of context hoặc authorization check ở service đích.
+Storage service might read all of object storage. If `invoice-service` asks it for `org_b/private.csv` while actor Bob only has rights on invoice A, storage service must never use **its own technical privilege** in place of business authorization. Resource-bound capabilities, on-behalf-of contexts, or target-service authorization checks are needed.
 
-## 25. Worker, queue và consistency ngoài vòng đời HTTP
+## 25. Workers, queues, and consistency beyond the HTTP lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -886,25 +886,25 @@ sequenceDiagram
   Note over D: invoice remains submitted
 ```
 
-Đối với **command** muốn thực hiện action mới, bài này chọn **current-time authorization tại commit**. Một `202 Accepted` khi enqueue không tạo quyền approve vĩnh viễn. Worker phải:
+For **commands** intending to perform a new action, this lesson adopts **current-time authorization at commit**. A `202 Accepted` at enqueue time does not create permanent approval rights. The worker must:
 
-1. Xác minh workload identity, broker ACL, command schema và provenance.
-2. Bind actor, tenant, action, resource tới nguồn có thẩm quyền.
-3. Xác minh quyền hiện hành theo freshness requirement tương ứng.
-4. Kiểm state/SoD/amount và transaction guard ở commit.
-5. Audit Deny/Indeterminate/Committed chính xác; không tạo outbox success nếu rollback.
+1. Verify workload identity, broker ACL, command schema, and provenance.
+2. Bind actor, tenant, action, and resource to authoritative sources.
+3. Verify current permissions against the corresponding freshness requirement.
+4. Check state/SoD/amount and transaction guards at commit.
+5. Audit Deny/Indeterminate/Committed accurately; never emit outbox success on rollback.
 
-### Khác với domain event đã commit
+### Contrast with committed domain events
 
-`InvoiceApproved` phát từ outbox sau commit là **sự thật lịch sử**. Reporting consumer không nên tự “xóa” event lịch sử vì Bob mất role sau commit, nhưng phải xác minh event provenance/commit và quyền **downstream** để đọc/gửi nội dung. Đây là khác biệt giữa **re-evaluate command** và **verify committed event**.
+`InvoiceApproved` emitted from the outbox post-commit is a **historical fact**. A reporting consumer should not "erase" historical events because Bob later lost his role, yet it must verify event provenance/commit and **downstream** permissions to read/send content. That is the difference between **re-evaluating a command** and **verifying a committed event**.
 
-### Replay/DLQ không reset quyền
+### Replay/DLQ does not reset permissions
 
-Redrive command cũ sau nhiều giờ không được dùng `Permit` stale. Nếu dùng capability snapshot theo policy riêng, phải kiểm chữ ký, audience, action, resource, tenant, expiry và revocation semantics; không cho DLQ operator sửa `authorized=true` để bypass.
+Redriving an old command hours later must not use a stale `Permit`. If using snapshot capabilities under a dedicated policy, verify signature, audience, action, resource, tenant, expiry, and revocation semantics; never let DLQ operators edit `authorized=true` to bypass checks.
 
-## 26. Rollout policy: canary, two-phase activation và mixed-version
+## 26. Policy rollout: canary, two-phase activation, and mixed-version
 
-Một thay đổi policy `v42→v43` bổ sung rule deny cho một action nhạy cảm. Nếu deploy dần:
+A policy change `v42→v43` adds a deny rule for a sensitive action. During a gradual deployment:
 
 ```text
 Region A gateway: v43
@@ -913,25 +913,25 @@ Region B service: v43
 Background worker: v42
 ```
 
-Hệ thống có **policy skew**. Một luồng request có thể bị deny ở region A nhưng vẫn permit qua đường worker/region khác. Giảm rủi ro bằng các bước:
+The system experiences **policy skew**. A request flow may be denied at region A's gateway yet permitted through a worker/region path. Mitigate risk with these steps:
 
-1. **Build:** policy bundle bất biến, test schema, compatibility và semantics.
-2. **Sign:** ký manifest/bundle bằng authority đáng tin; ghi digest/revision.
-3. **Stage:** phân phối bundle mà chưa active; mỗi evaluator validate.
-4. **Observe readiness:** thu ack/watermark, phát hiện instance thiếu bundle hoặc rule engine không tương thích.
-5. **Activate/fence:** cập nhật minimum accepted revision cho các PEP/action bắt buộc theo consistency model.
-6. **Monitor:** metrics version skew, stale decisions, errors, latency và deny/permit divergence.
-7. **Rollback an toàn:** phát hành revision **mới** có policy được phê duyệt; không âm thầm hạ minimum fence.
+1. **Build:** immutable policy bundle; test schema, compatibility, and semantics.
+2. **Sign:** sign manifest/bundle with a trusted authority; record digest/revision.
+3. **Stage:** distribute the bundle without activating yet; each evaluator validates.
+4. **Observe readiness:** collect acks/watermarks, spot instances missing bundles or incompatible rule engines.
+5. **Activate/fence:** update minimum accepted revision for mandatory PEPs/actions per consistency model.
+6. **Monitor:** version skew metrics, stale decisions, errors, latency, and deny/permit divergence.
+7. **Safe rollback:** publish a **new** revision carrying approved policy; never silently lower the minimum fence.
 
-### Two-phase activation không tự tạo distributed atomicity
+### Two-phase activation does not create distributed atomicity
 
-Nếu một hệ thống chỉ gửi “prepare” rồi “activate” qua event bus, một replica có thể mất mạng giữa hai bước. Một giao thức chặt chẽ cần định nghĩa quorum/ack, failure behavior, mandatory PEP readiness và barrier trước khi mở traffic nhạy cảm. Nếu không chứng minh đủ, **không gọi nó là atomic global activation**.
+If a system merely sends "prepare" then "activate" over an event bus, a replica may lose connectivity between the two steps. A strict protocol must define quorum/acks, failure handling, mandatory PEP readiness, and a barrier before opening sensitive traffic. If insufficient, **do not call it atomic global activation**.
 
-### Canary không được nới quyền nguy hiểm một cách vô ý
+### Canaries must not unintentionally relax dangerous permissions
 
-Một canary policy mới làm rộng quyền có thể tạo `Permit` cho user ở một phần traffic trước khi policy ổn định. Cần review thay đổi semantic, tenant scoping, test explicit deny và kế hoạch rollback. Với thay đổi thu hẹp quyền khẩn cấp, ưu tiên bảo đảm các PEP bắt buộc không còn chạy policy cũ trước khi coi revoke hoàn tất.
+A new canary policy widening rights may produce `Permit` for users on part of the traffic before the policy stabilizes. Review semantic changes, tenant scoping, explicit deny tests, and rollback plans. For urgent permission tightening, prioritize ensuring mandatory PEPs stop running the old policy before treating revocation as complete.
 
-## 27. TypeScript: nhận policy bundle theo revision và kích hoạt nguyên tử
+## 27. TypeScript: receiving policy bundles by revision and atomic activation
 
 ```ts
 type PolicyManifest = {
@@ -950,8 +950,8 @@ type SignedPolicyBundle = {
 };
 
 async function receivePolicyBundle(bundle: SignedPolicyBundle) {
-  // verifySignature phải xác minh cả manifest canonical và payload,
-  // đúng issuer/key và digest. Không chỉ so một string "signed=true".
+  // verifySignature must verify both canonical manifest and payload,
+  // right issuer/key, and digest. Never compare a string "signed=true".
   await trustedPublisherVerifier.verifySignatureAndDigest(bundle);
 
   if (bundle.manifest.bundleId !== "invoice-policy" ||
@@ -973,7 +973,7 @@ async function receivePolicyBundle(bundle: SignedPolicyBundle) {
       if (bundle.manifest.digest !== active.digest) {
         throw new InvalidPolicyBundle("REVISION_DIGEST_CONFLICT");
       }
-      return; // Duplicate delivery cùng version/digest.
+      return; // Duplicate delivery with identical version/digest.
     }
   }
 
@@ -988,63 +988,63 @@ async function receivePolicyBundle(bundle: SignedPolicyBundle) {
 }
 ```
 
-**Giới hạn minh họa:** code trên chưa tự xử lý gap detection, min-required revision, certificate/key rotation, tenant-specific policies, pending policy migration và distributed activation barrier. `reportApplied` chỉ nói instance này đã apply; nó **không chứng minh tất cả instance** đã apply. Nếu `stageAndActivateWithCas` thất bại vì concurrent update, phải đọc lại state và quyết định hợp lệ, không ghi đè.
+**Illustrative limitations:** the code above omits gap detection, min-required revisions, certificate/key rotation, tenant-specific policies, pending policy migrations, and distributed activation barriers. `reportApplied` only states this instance applied it; it **does not prove all instances** applied it. If `stageAndActivateWithCas` fails due to a concurrent update, re-read state and decide validly rather than overwriting.
 
-### Có được bỏ qua revision?
+### Can revisions be skipped?
 
-Nếu bundle là **full snapshot độc lập** (mỗi revision chứa toàn bộ policy), instance có thể nạp bản v43 thay v41 sau khi validate, với điều kiện source guarantee và migration cho phép. Nếu update là **delta**, không được bỏ qua rev42 rồi áp delta43 trực tiếp. Phải gap detect/resync full snapshot. Đây là quyết định của **distribution contract**, không phải quy tắc chung cho mọi policy stream.
+If bundles are **self-contained full snapshots** (each revision holds the entire policy), an instance may load v43 over v41 after validation, provided source guarantees and migrations allow it. If updates are **deltas**, never skip rev42 and apply delta43 directly; detect gaps and resync a full snapshot. This depends on the **distribution contract**, not a universal rule for all policy streams.
 
-## 28. Failover, network partition và policy source outage
+## 28. Failover, network partitions, and policy source outages
 
-Khi policy/PIP không sẵn sàng, có vài lựa chọn:
+When policy/PIP is unavailable, options include:
 
-| Chiến lược | Hành vi | Lưu ý |
+| Strategy | Behavior | Notes |
 | --- | --- | --- |
-| **Fail closed** | Không thực thi action nhạy cảm khi thiếu evidence | Giảm availability nhưng bảo vệ quyền |
-| **Trusted short-lived capability** | Thực hiện trong action/resource/audience/TTL/authority constraints | Cần policy revoke/snapshot rõ, không mở rộng |
-| **Bounded stale allow** | Tạm tin `Permit` trong cửa sổ được quy định | Chỉ nếu threat model và SLA cho phép; đo stale window |
-| **Read-only degraded mode** | Chặn mutation, chỉ cho các read đủ điều kiện | Read cũng có thể lộ private data; phải kiểm rủi ro |
-| **Deny all** | Mọi request sensitive bị chặn khi authority outage | An toàn nhưng tác động vận hành |
+| **Fail closed** | Do not execute sensitive actions when evidence is missing | Reduces availability yet protects authorization |
+| **Trusted short-lived capability** | Execute within action/resource/audience/TTL/authority bounds | Needs clear revocation/snapshot policy, no expansion |
+| **Bounded stale allow** | Temporarily trust `Permit` within a defined window | Only if threat model and SLA allow; measure stale window |
+| **Read-only degraded mode** | Block mutations, allow eligible reads only | Reads can still leak private data; evaluate risk |
+| **Deny all** | All sensitive requests blocked during authority outage | Safe yet operationally impactful |
 
-Một số lỗi cần tránh:
+Mistakes to avoid:
 
-- “PDP timeout nên để service admin chạy luôn”.
-- “Policy mới không tải được thì tự dùng policy cũ mãi”.
-- “Permission service down thì cho tất cả user authenticated truy cập”.
-- “Policy bundle v43 compile lỗi nên fallback v42 dù fence yêu cầu v43”.
-- “ACL source lỗi nên cho owner theo ownerId từ request”.
+- "PDP timed out, so let the admin service run anyway."
+- "Failed to download new policy, so keep using the old policy forever."
+- "Permission service is down, so let all authenticated users in."
+- "Policy bundle v43 failed to compile, so fall back to v42 despite fence requiring v43."
+- "ACL source failed, so assign owner using `ownerId` from the request."
 
-**Một fallback an toàn** có thể là trả `503 AUTHORIZATION_UNAVAILABLE`; không dùng lỗi hạ tầng làm lý do cấp thêm quyền.
+**A safe fallback** can be returning `503 AUTHORIZATION_UNAVAILABLE`; never use infrastructure failures as an excuse to grant extra permissions.
 
-### Circuit breaker và bulkhead
+### Circuit breakers and bulkheads
 
-Circuit breaker giúp tránh làm nghẹt PDP nhưng phải giữ semantics: breaker **open** không có nghĩa `Permit`. Với policy có strong freshness, nếu không kết nối được nguồn authority thì PEP không thực thi action. Bulkhead và rate limit giúp cô lập outage, không thay authorization.
+Circuit breakers prevent overwhelming a failing PDP, yet must preserve semantics: an **open** breaker never means `Permit`. Under policies requiring strong freshness, if the authority source is unreachable, the PEP does not execute the action. Bulkheads and rate limits isolate outages; they do not replace authorization.
 
-## 29. Phát hiện policy skew và đo độ nhất quán
+## 29. Detecting policy skew and measuring consistency
 
-Các chỉ số có ích:
+Useful metrics:
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `policy_active_revision{service,region,tenant}` | Mỗi instance đang chạy policy revision nào? |
-| `policy_required_revision{action,tenant}` | Minimum fence là gì? |
-| `permission_snapshot_age_ms` | Facts được dùng đã cũ bao lâu? |
-| `membership_revision_lag` | Replica đang tụt bao nhiêu revision? |
-| `revocation_propagation_latency_ms` | Từ authority commit đến PEP applied/guarded mất bao lâu? |
-| `authz_decision_by_effect` | Tỷ lệ Permit/Deny/Indeterminate thay đổi ra sao? |
-| `authz_inconsistent_snapshot_count` | Bao nhiêu request không ghép được evidence nhất quán? |
-| `policy_bundle_signature_failure_count` | Có bundle/issuer/tính toàn vẹn sai không? |
-| `authz_cache_stale_hit_count` | Có cache entry không đạt minimum revision không? |
-| `commit_guard_conflict_count` | Bao nhiêu action bị chặn vì authority/state đổi? |
+| `policy_active_revision{service,region,tenant}` | Which policy revision is each instance running? |
+| `policy_required_revision{action,tenant}` | What is the minimum fence? |
+| `permission_snapshot_age_ms` | How old are the facts being used? |
+| `membership_revision_lag` | How many revisions behind is the replica? |
+| `revocation_propagation_latency_ms` | How long from authority commit until PEP applied/guarded? |
+| `authz_decision_by_effect` | How are Permit/Deny/Indeterminate ratios shifting? |
+| `authz_inconsistent_snapshot_count` | How many requests failed to assemble consistent evidence? |
+| `policy_bundle_signature_failure_count` | Are there invalid bundles/issuers/integrity failures? |
+| `authz_cache_stale_hit_count` | Are cache entries failing minimum revision checks? |
+| `commit_guard_conflict_count` | How many actions were blocked due to authority/state changes? |
 
-**Metrics không thay enforcement**. Một dashboard “lag=0” từ một subscriber không chứng minh mọi instance đã cập nhật. Cần coverage đầy đủ, readiness của các PEP bắt buộc và test lỗi. Alerts nên phát khi một instance phục vụ action nhạy cảm với policy/facts dưới minimum, chứ không chỉ khi toàn hệ thống đã lỗi.
+**Metrics do not replace enforcement.** A "lag=0" dashboard from one subscriber does not prove all instances are updated. Full coverage, readiness of mandatory PEPs, and failure testing are required. Alerts should fire whenever any instance serves sensitive actions below minimum policy/facts, not only after the whole system breaks.
 
 ### Canary decision comparison
 
-Có thể chạy evaluator v42/v43 ở chế độ shadow với cùng snapshot/test input và so các divergence:
+Evaluators v42/v43 can run in shadow mode on the same snapshot/test inputs and compare divergences:
 
 ```text
-Request test:
+Test request:
   subject Bob@org_a
   action invoice:approve
   resource invoice_a7
@@ -1052,15 +1052,15 @@ Request test:
 PDP v42: Permit
 PDP v43: Deny (new fraud rule)
 
-Expected: divergence đã review/giải thích;
-  production PEP chỉ thực thi policy active được phê duyệt.
+Expected: divergence reviewed/explained;
+  production PEP executes only the approved active policy.
 ```
 
-Shadow evaluation **không được tạo side effect**, không được log full PII/token, và không được để một kết quả shadow Permit ghi đè quyết định Deny của policy active.
+Shadow evaluation **must create zero side effects**, never log full PII/tokens, and never let a shadow Permit override an active policy Deny.
 
-## 30. Audit theo revision: bằng chứng quyết định đã dùng cái gì
+## 30. Revision-aware auditing: proof of what the decision used
 
-Một audit record minh họa:
+An illustrative audit record:
 
 ```json
 {
@@ -1090,40 +1090,40 @@ Một audit record minh họa:
 }
 ```
 
-Một audit log tốt có thể trả lời:
+A strong audit log answers:
 
-1. Actor và workload thật nào đã thực hiện?
-2. Request ở tenant/action/resource nào?
-3. PEP/PDP áp policy revision/digest nào?
-4. Facts từ nguồn nào, revision nào, đủ mới theo yêu cầu nào?
-5. Decision `Permit/Deny/Indeterminate` là gì?
-6. Business action có **commit thật** hay bị rollback?
-7. Revoke/policy activation xảy ra trước hay sau commit?
+1. Which real actor and workload executed?
+2. On which tenant/action/resource was the request made?
+3. Which policy revision/digest did the PEP/PDP apply?
+4. Which fact sources and revisions were used, and were they fresh enough?
+5. What was the `Permit/Deny/Indeterminate` decision?
+6. Did the business action **actually commit** or roll back?
+7. Did revocations/policy activations occur before or after commit?
 
-**Decision Permit không bằng business outcome COMMITTED.** Nếu transaction rollback, audit phải ghi outcome rollback/conflict. Với hoạt động nhạy cảm, cân nhắc transactional outbox, append-only audit hoặc tamper-evident storage và phân quyền xem/xóa log riêng.
+**A Permit decision does not equal a COMMITTED business outcome.** If a transaction rolls back, the audit must record rollback/conflict outcome. For sensitive operations, consider transactional outboxes, append-only audits or tamper-evident storage, and separated read/delete permissions on logs.
 
-Không log access token, secret, raw policy context chứa PII không cần thiết, dữ liệu invoice đầy đủ hoặc nội dung ACL nhạy cảm vào hệ thống log chung.
+Never log access tokens, secrets, raw policy contexts containing unnecessary PII, full invoice data, or sensitive ACL contents into general logging systems.
 
-## 31. Kiểm thử consistency phải đo sự kiện và side effect, không chỉ HTTP code
+## 31. Consistency testing must measure events and side effects, not just HTTP codes
 
-Kiểm thử cần dữ liệu giả và môi trường được phép. Đặc biệt phải có **positive control**: khi policy/facts hợp lệ và không có lỗi mạng, Bob được approve invoice đúng quyền. Nếu tất cả request đều bị `403` vì fixture lỗi, negative tests vẫn có thể pass giả.
+Tests require mock data and authorized environments. Crucially, include a **positive control**: when policies/facts are valid and no network fault exists, Bob succeeds in approving an authorized invoice. If all requests return `403` due to broken fixtures, negative tests can pass falsely.
 
-### Một vòng kiểm thử revoke thực tế
+### A practical revocation test cycle
 
-1. Seed Bob approver@org_a; invoice `submitted`; MFA hợp lệ.
-2. Gửi request hợp lệ, xác minh `Permit` và commit (fixture độc lập).
-3. Reset invoice, thu hồi role Bob và ghi **revocation commit revision**.
-4. Cố ý delay/drop/reorder event tới service/worker replica.
-5. Gửi request mới đến **từng instance/region/đường API**.
-6. Xác minh outcome theo revocation SLA/consistency contract, không dựa vào điều kiện UI ẩn nút.
-7. Đọc DB, outbox, queue, job và audit để xác nhận **không side effect trái quyền**.
-8. Khôi phục network, xác minh replica hội tụ, không quay lùi revision khi event cũ đến.
+1. Seed Bob `approver@org_a`; invoice `submitted`; valid MFA.
+2. Send a valid request, verify `Permit` and commit (independent fixture).
+3. Reset invoice, revoke Bob's role, and record **revocation commit revision**.
+4. Intentionally delay/drop/reorder events to service/worker replicas.
+5. Send new requests to **every instance/region/API path**.
+6. Verify outcomes against the revocation SLA/consistency contract, never relying on UI button hiding.
+7. Inspect DB, outbox, queues, jobs, and audits to confirm **zero unauthorized side effects**.
+8. Restore network, verify replicas converge, and confirm old events never regress revisions.
 
-Không dùng `sleep(5000)` tùy ý làm bằng chứng mạnh. Nếu thử bounded staleness, cần đo mốc commit authoritative, watermark per PEP và thời gian thực thi bằng đồng hồ/trace đáng tin, tránh false pass/fail do clock skew.
+Never rely on arbitrary `sleep(5000)` as strong proof. When testing bounded staleness, measure authoritative commit milestones, per-PEP watermarks, and execution timestamps using reliable clocks/traces to avoid false passes/fails from clock skew.
 
-## 32. TypeScript integration tests cho stale allow và revision fence
+## 32. TypeScript integration tests for stale allow and revision fences
 
-Các ví dụ sau là **giả mã test suite**; fixture cần có khả năng kiểm soát PIP replica, clock và commit guard. Test tuyệt đối không dựa vào frontend.
+The following examples are **test suite pseudocode**; fixtures must control PIP replicas, clocks, and commit guards. Tests must never rely on the frontend.
 
 ```ts
 test("stale membership replica cannot approve after revocation", async () => {
@@ -1161,9 +1161,9 @@ test("stale membership replica cannot approve after revocation", async () => {
 });
 ```
 
-Test trên **giả định** chính sách revoke có hiệu lực đối với request mới sau authoritative commit, dù replica stale. Nếu hệ thống chỉ cam kết bounded-staleness, test phải dùng SLA tương ứng và đánh giá policy đã chọn; không tự gọi một implementation eventual là strong.
+This test **assumes** a policy where revocations take effect for new requests after authoritative commit even when a replica is stale. If the system only commits to bounded staleness, tests must use the corresponding SLA and evaluate the chosen policy; never call an eventual implementation strong.
 
-### Test policy bundle skew
+### Policy bundle skew test
 
 ```ts
 test("policy below minimum revision does not Permit sensitive action",
@@ -1188,9 +1188,9 @@ test("policy below minimum revision does not Permit sensitive action",
 );
 ```
 
-`409` có thể được dùng cho lỗi revision/commit conflict theo contract; `503` phù hợp khi authority/PDP không sẵn sàng. Không ép một status code bất biến giữa mọi hệ thống, nhưng **không bao giờ dùng policy v42 dưới fence v43 để commit**.
+`409` may represent revision/commit conflicts per contract; `503` fits when authority/PDP is unavailable. Do not mandate one fixed status code across all systems, **yet never commit using policy v42 under a v43 fence**.
 
-### Test rollback và event out-of-order
+### Rollback and out-of-order event tests
 
 ```ts
 test("older policy event cannot downgrade active revision", async () => {
@@ -1213,11 +1213,11 @@ test("missed revocation delta triggers authoritative resync", async () => {
 });
 ```
 
-Ví dụ `80→82` giả định **contiguous per-entity counter** trong fixture. Nếu nguồn dùng global offset, event revision gaps có thể liên quan đến entity khác; test cần mô hình sequence chính xác thay vì tự kết luận missing per-principal delta.
+The `80→82` example assumes a **contiguous per-entity counter** in the fixture. If the source uses global offsets, event revision gaps may belong to other entities; tests need an accurate sequence model instead of assuming missing per-principal deltas.
 
-## 33. Property-based và metamorphic tests
+## 33. Property-based and metamorphic tests
 
-Với một authority oracle độc lập trên snapshot đã xác định, có thể kiểm:
+Given an independent authority oracle over a defined snapshot, check:
 
 ```text
 Given subject S, action A, resource R, tenant T
@@ -1231,201 +1231,200 @@ Permit from PEP is allowed only if:
   AND commit guard still valid for mutation.
 ```
 
-Oracle **không nên chỉ gọi lại chính evaluator đang test** rồi coi kết quả giống nhau là đúng. Dùng mô hình kỳ vọng độc lập từ fixtures/policy specification.
+The oracle **should not simply invoke the exact evaluator under test** and treat matching outputs as valid. Use an independent expectation model derived from fixtures/policy specifications.
 
-### Các phép biến hình đáng thử
+### Metamorphic transformations worth testing
 
-1. Thu hồi một grant cần thiết; mọi path phụ thuộc grant đó không được mở rộng quyền.
-2. Thêm explicit deny; không có stale allow vượt qua deny theo SLA.
-3. Đổi role ở tenant B; không tạo quyền mới trên resource A.
-4. Đổi action từ `read` sang `approve`; không tái sử dụng một cached decision.
-5. Đổi owner/status/resourceVersion; không commit với evidence object cũ.
-6. Delay event invalidate; PEP nhạy cảm phải dùng fence/online check hoặc Indeterminate.
-7. Reorder policy events; active revision không tự lùi.
-8. Duplicate events; policy/facts không bị áp hai lần sai.
-9. Partition một PDP; service không fail-open.
-10. Restart replica từ snapshot cũ; readiness phải đợi catch-up/resync trước high-risk Permit.
-11. Cache key thay principal/tenant/context; không có cross-user/cross-tenant hit.
-12. Worker execute sau revoke; không tin `Permit` ở enqueue nếu current-time semantics.
+1. Revoke a required grant; no path depending on that grant may widen access.
+2. Add an explicit deny; no stale allow may slip past the deny outside SLA.
+3. Change roles in tenant B; grants no new rights on resource A.
+4. Change action from `read` to `approve`; never reuse a cached decision.
+5. Change owner/status/`resourceVersion`; never commit with stale object evidence.
+6. Delay invalidation events; sensitive PEPs must enforce fences/online checks or Indeterminate.
+7. Reorder policy events; active revision never regresses.
+8. Duplicate events; policies/facts are never misapplied twice.
+9. Partition a PDP; services never fail open.
+10. Restart replica from old snapshot; readiness waits for catch-up/resync before high-risk Permits.
+11. Change principal/tenant/context in cache keys; zero cross-user/cross-tenant hits.
+12. Worker executes post-revocation; distrusts enqueue-time `Permit` under current-time semantics.
 
-## 34. Ma trận kiểm thử Distributed policy consistency
+## 34. Distributed policy consistency test matrix
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected |
 | --- | --- | --- |
-| 1 | Tất cả service cùng policy/facts, Bob hợp lệ | Positive Permit và commit đúng |
-| 2 | Bob thiếu role ở tenant A | Deny, không side effect |
-| 3 | Lan approver@B gọi invoice A | Không dùng role tenant B |
-| 4 | Gateway policy v43, service v42 dưới required v43 | Service không Permit |
-| 5 | Gateway v42, service v43 | Service enforce v43, không downgrade |
-| 6 | Worker v42, policy fence v43 | Chặn/Indeterminate trước side effect |
-| 7 | Policy bundle v43 signature invalid | Không activate |
-| 8 | Digest payload không khớp manifest | Không activate |
-| 9 | Cùng revision nhưng digest khác | Reject conflict, alert |
-| 10 | Bundle yêu cầu evaluator không tương thích | Không activate |
-| 11 | Delta rev43 đến khi thiếu rev42 | Gap/resync, không apply bừa |
-| 12 | Full snapshot rev43 sau rev41 | Theo contract full snapshot, validate trước activate |
-| 13 | Event rev42 đến sau rev43 | Không tự rollback |
-| 14 | Policy rollback được phê duyệt | Phát revision mới có audit |
-| 15 | Partial bundle giữa lúc compile | Không tạo mixed-version evaluation |
-| 16 | Instance restart từ policy cũ | Readiness/fence chặn action nhạy cảm |
-| 17 | Region A active v43, B chưa active | Phát hiện skew; mandatory PEP không dùng v42 trái fence |
-| 18 | Membership revoke commit rev81, cache v80 | Không stale approve theo guarantee |
-| 19 | Cache `Permit` của Bob@A dùng cho Bob@B | Không cross-tenant hit |
-| 20 | Cache `read` dùng cho `approve` | Không action confusion |
-| 21 | ACL resource đổi, policy version không đổi | Decision re-evaluate ACL/freshness |
-| 22 | Tenant suspended sau khi cache Permit | Không tiếp tục Permit trái policy |
-| 23 | SoD creator thay đổi, invoice version đổi | Guard kiểm current resource facts |
-| 24 | Approval limit giảm sau check | Không commit vượt hạn mức |
-| 25 | MFA/session assurance hết hạn | Không tái dùng Permit cũ |
+| 1 | All services share same policy/facts, Bob valid | Positive Permit and accurate commit |
+| 2 | Bob lacks role in tenant A | Deny, zero side effects |
+| 3 | Lan `approver@B` calls invoice A | Cannot use tenant B role |
+| 4 | Gateway policy v43, service v42 below required v43 | Service does not Permit |
+| 5 | Gateway v42, service v43 | Service enforces v43, no downgrade |
+| 6 | Worker v42, policy fence v43 | Blocked/Indeterminate before side effects |
+| 7 | Policy bundle v43 invalid signature | Do not activate |
+| 8 | Payload digest mismatches manifest | Do not activate |
+| 9 | Same revision yet different digest | Reject conflict, alert |
+| 10 | Bundle requires incompatible evaluator | Do not activate |
+| 11 | Delta rev43 arrives while rev42 missing | Gap/resync, never blindly apply |
+| 12 | Full snapshot rev43 after rev41 | Validate per full-snapshot contract before activating |
+| 13 | Event rev42 arrives after rev43 | Never auto-roll back |
+| 14 | Approved policy rollback | Issue new audited revision |
+| 15 | Partial bundle mid-compilation | No mixed-version evaluation |
+| 16 | Instance restarts from stale policy | Readiness/fence blocks sensitive actions |
+| 17 | Region A active v43, B not yet active | Skew detected; mandatory PEPs cannot use v42 against fence |
+| 18 | Membership revocation commits rev81, cache v80 | Zero stale approvals per guarantee |
+| 19 | Cached `Permit` for `Bob@A` used for `Bob@B` | Zero cross-tenant hits |
+| 20 | Cached `read` used for `approve` | Zero action confusion |
+| 21 | Resource ACL changes while policy version unchanged | Decision re-evaluates ACL/freshness |
+| 22 | Tenant suspended after cached Permit | Do not continue Permitting against policy |
+| 23 | SoD creator changes, invoice version changes | Guard checks current resource facts |
+| 24 | Approval limit lowered after check | Never commit above limit |
+| 25 | MFA/session assurance expired | Never reuse old Permit |
 | 26 | PDP timeout | Indeterminate/fail closed |
-| 27 | Identity/PIP replica timeout | Không tự cấp quyền |
-| 28 | Broker invalidate event bị mất | Fence/TTL/resync theo SLA |
-| 29 | Broker gửi invalidate lặp | Idempotent |
-| 30 | Invalidation sự kiện tới sai thứ tự | Không quay authority về bản cũ |
-| 31 | Subscription bị partition | Chặn high-risk Permit khi không chứng minh freshness |
-| 32 | Event signature/provenance không hợp lệ | Reject/quarantine |
-| 33 | Policy revision từ tenant B tự gửi cho A | Không được áp vào authority A |
-| 34 | Consistency token do client tự khai | Không xem là authority |
-| 35 | Token có issuer thật nhưng sai audience | Reject |
-| 36 | Token đúng chữ ký, sai action/resource | Reject |
-| 37 | Token expired | Không dùng |
-| 38 | Token min membership rev đạt, ACL stale | Không Permit chỉ nhờ một thành phần |
-| 39 | Hai PIP đọc hai snapshot không tương thích | Indeterminate hoặc consistent snapshot |
-| 40 | Role revoke giữa check và invoice commit | Transaction/coordination guard theo SLA |
-| 41 | Invoice state đổi giữa check và commit | Conditional UPDATE/rollback |
-| 42 | DB commit trước khi outbox event ghi | Test atomicity; không mất event |
-| 43 | PDP Permit nhưng DB rollback | Audit không ghi COMMITTED |
-| 44 | Actor có quyền ở gateway nhưng service thiếu object ACL | Service Deny |
-| 45 | Internal gRPC bypass gateway | Service PEP vẫn enforce |
-| 46 | Worker dùng service token admin làm quyền của Bob | Confused deputy bị chặn |
-| 47 | Command queue xử lý sau revoke | Reauthorize tại commit theo policy |
-| 48 | Domain event đã commit, actor mất role sau đó | Không viết lại lịch sử; downstream policy riêng |
-| 49 | Export download dùng cached session cũ | Kiểm recipient/resource/expiry/revoke |
-| 50 | Notification gửi private field cho recipient không có quyền | Không phát field trái quyền |
-| 51 | Sidecar v43 nhưng identity facts v80 | Không coi policy fresh là đủ |
-| 52 | Response cache chứa private document của user khác | Không phục vụ sai principal |
-| 53 | Shadow policy Permit, active Deny | Active Deny được enforce |
-| 54 | Canary policy mở rộng sai tenant | Không cho áp rộng ngoài scope |
-| 55 | Service crash sau stage, trước activate | Restart chỉ active bundle hoàn chỉnh |
-| 56 | Activation ACK của một replica thiếu | Readiness/barrier theo contract |
-| 57 | Admin đọc lại quyền vừa revoke | Read-your-writes tại authority |
-| 58 | Request kế tiếp đi replica cũ sau thấy rev81 | Monotonic/fence không cho dùng rev80 |
-| 59 | Bounded stale TTL vượt SLA công bố | Test FAIL, alert |
-| 60 | Không đo được age/clock skew | Không khẳng định bounded staleness |
-| 61 | Authz Deny nhưng outbox event đã phát | Test FAIL vì side effect |
-| 62 | Authz Deny nhưng invoice đã `approved` | Test FAIL vì business mutation |
-| 63 | Resource ID giống nhau ở hai tenant | Composite scope, không rò B |
-| 64 | Policy update thiếu explicit deny rule trong replica | Không Permit trái deny |
-| 65 | Permission data đồng bộ nhưng action naming khác service | Contract test phải phát hiện |
-| 66 | PIP outage nhưng UI vẫn hiện nút cũ | Server vẫn fail closed |
-| 67 | Revoke trong khi server stream private data | Boundary streaming/contract phải rõ |
-| 68 | DLQ command redrive dùng quyền cũ | Không bypass current-time policy |
+| 27 | Identity/PIP replica timeout | Never self-grant permissions |
+| 28 | Broker invalidation event lost | Fence/TTL/resync per SLA |
+| 29 | Broker sends duplicate invalidations | Idempotent |
+| 30 | Invalidation events arrive out of order | Authority never reverts to older version |
+| 31 | Subscription partitioned | Block high-risk Permits when freshness unverifiable |
+| 32 | Invalid event signature/provenance | Reject/quarantine |
+| 33 | Policy revision from tenant B sent for A | Must not apply to A's authority |
+| 34 | Client-declared consistency token | Not treated as authority |
+| 35 | Real issuer token with wrong audience | Reject |
+| 36 | Valid signature token with wrong action/resource | Reject |
+| 37 | Expired token | Do not use |
+| 38 | Token meets min membership rev, stale ACL | Do not Permit based on one component alone |
+| 39 | Two PIPs read incompatible snapshots | Indeterminate or consistent snapshot |
+| 40 | Role revoked between check and invoice commit | Transaction/coordination guard per SLA |
+| 41 | Invoice state changes between check and commit | Conditional UPDATE/rollback |
+| 42 | DB commits before outbox event written | Test atomicity; zero lost events |
+| 43 | PDP Permits yet DB rolls back | Audit does not record COMMITTED |
+| 44 | Actor authorized at gateway yet service lacks object ACL | Service Denies |
+| 45 | Internal gRPC bypasses gateway | Service PEP still enforces |
+| 46 | Worker uses admin service token as Bob's right | Confused deputy blocked |
+| 47 | Queued command processed after revocation | Reauthorized at commit per policy |
+| 48 | Committed domain event, actor loses role afterward | History not rewritten; separate downstream policy |
+| 49 | Export download uses stale old session | Check recipient/resource/expiry/revocation |
+| 50 | Notification sends private field to unauthorized recipient | Never leak out-of-scope fields |
+| 51 | Sidecar v43 yet identity facts v80 | Fresh policy alone is insufficient |
+| 52 | Response cache holds another user's private document | Never serve to wrong principal |
+| 53 | Shadow policy Permits, active Denies | Active Deny enforced |
+| 54 | Canary policy widens rights to wrong tenant | Never apply beyond scope |
+| 55 | Service crashes after stage, before activate | Restart activates only complete bundles |
+| 56 | One replica's activation ACK missing | Readiness/barrier per contract |
+| 57 | Admin reads back freshly revoked permission | Read-your-writes at authority |
+| 58 | Next request hits older replica after seeing rev81 | Monotonic/fence prevents using rev80 |
+| 59 | Bounded stale TTL exceeds published SLA | Test FAILS, alert |
+| 60 | Unable to measure age/clock skew | Cannot claim bounded staleness |
+| 61 | Authz Deny yet outbox event emitted | Test FAILS due to side effect |
+| 62 | Authz Deny yet invoice became `approved` | Test FAILS due to business mutation |
+| 63 | Identical resource IDs across two tenants | Composite scope, zero B leaks |
+| 64 | Policy update misses explicit deny rule on replica | Never Permit against deny |
+| 65 | Permission data synced yet action names differ across services | Contract test catches mismatch |
+| 66 | PIP outage while UI still displays old buttons | Server still fails closed |
+| 67 | Revocation while server streams private data | Streaming boundary/contract must be explicit |
+| 68 | DLQ command redrive uses old privileges | Never bypass current-time policy |
 
-### Các lớp test cần kết hợp
+### Test layers to combine
 
-- **Policy unit tests:** semantics action, explicit deny, role, ACL, ABAC, SoD.
-- **Contract tests:** cùng subject/action/resource/context giữa gateway/service/worker.
-- **Integration tests:** API + PDP/PIP + database + outbox/queue.
-- **Fault-injection tests:** delay, drop, reorder, partition, restart, stale cache, old bundle.
-- **Concurrency tests:** revoke, owner/role/state đổi ngay giữa evaluation và commit.
-- **Multi-region tests:** canary, failover, required revision, rollback.
-- **Audit tests:** revision/digest/evidence và decision/outcome chính xác.
+- **Policy unit tests:** action semantics, explicit denies, roles, ACLs, ABAC, SoD.
+- **Contract tests:** matching subject/action/resource/context across gateway/service/workers.
+- **Integration tests:** API + PDP/PIP + database + outbox/queues.
+- **Fault-injection tests:** delays, drops, reordering, partitions, restarts, stale caches, old bundles.
+- **Concurrency tests:** revocations and owner/role/state changes right between evaluation and commit.
+- **Multi-region tests:** canaries, failovers, required revisions, rollbacks.
+- **Audit tests:** exact revisions/digests/evidence and decisions/outcomes.
 
-## 35. Bài tập tình huống có lời giải
+## 35. Case study exercises with solutions
 
-### Tình huống A — Bundle mới, role cũ
+### Case A — New bundle, stale role
 
-Gateway và invoice-service đều chạy policy v43. Membership cache trong invoice-service vẫn giữ Bob là approver rev80, trong khi Identity DB đã commit revoke rev81. Service approve invoice. Có thể khẳng định policy đã nhất quán vì cả hai service chạy v43 không?
+Gateway and `invoice-service` both run policy v43. Membership cache inside `invoice-service` still holds Bob as approver rev80, while Identity DB committed revocation rev81. The service approves the invoice. Can policy be declared consistent because both services run v43?
 
-**Đáp án:** Không. **Policy definition consistency** không đồng nghĩa **authorization facts freshness**. Phải kiểm membership đủ mới, dùng authority fence/online check hoặc Indeterminate theo SLA; commit guard cần bảo vệ role thu hồi.
+**Answer:** No. **Policy definition consistency** does not equal **authorization facts freshness**. Membership freshness must be verified using authority fences/online checks or Indeterminate per SLA; commit guards must protect revoked roles.
 
-### Tình huống B — TTL cache 60 giây
+### Case B — 60-second cache TTL
 
-Team nói “revoke tức thời” nhưng PEP cache `Permit` trong 60 giây, không invalidation và vẫn xử lý mutation. Cam kết có đúng không?
+A team claims "instant revocation", yet the PEP caches `Permit` for 60 seconds with no invalidation and still executes mutations. Is the claim accurate?
 
-**Đáp án:** Không. Hệ thống có cửa sổ stale allow; còn phải tính in-flight request và commit race. Muốn revoke tức thời theo mốc commit cần cơ chế fence/coordination thực tế, không chỉ TTL.
+**Answer:** No. The system has a stale-allow window, plus in-flight requests and commit races. Immediate revocation at commit time requires actual fencing/coordination mechanisms, not merely a TTL.
 
-### Tình huống C — Gateway Deny đã đủ?
+### Case C — Gateway Deny is enough?
 
-Gateway đã check role nên developer bỏ object authorization khỏi invoice-service. Một internal worker gọi trực tiếp invoice-service bằng service credential rộng và approve invoice B. Vấn đề gì?
+The gateway already checks roles so developers omit object authorization from `invoice-service`. An internal worker calls `invoice-service` directly using broad service credentials and approves invoice B. What is the problem?
 
-**Đáp án:** Gateway không bao phủ internal path. Invoice-service phải kiểm action, resource/tenant thật, workload và actor gốc/delegation, áp least privilege và commit guard. Đây cũng có thể là confused deputy.
+**Answer:** The gateway does not cover internal paths. `invoice-service` must check action, real resource/tenant, workload, and origin actor/delegation, applying least privilege and commit guards. This can also be a confused deputy.
 
-### Tình huống D — Event revoke đến sai thứ tự
+### Case D — Out-of-order revocation event
 
-Sidecar nhận rev82 trước rev81, rồi áp rev81 và ghi đè state mới. Có an toàn không?
+A sidecar receives rev82 before rev81, then applies rev81 and overwrites the newer state. Is this safe?
 
-**Đáp án:** Không. Phải quản lý ordering theo namespace có thẩm quyền, idempotency, gap detection và full resync khi cần; không tự hạ active revision.
+**Answer:** No. Manage ordering within authoritative namespaces, idempotency, gap detection, and full resyncs when needed; never regress the active revision.
 
-### Tình huống E — Minimum revision trong header
+### Case E — Minimum revision in header
 
-Client gửi `X-Min-Policy-Revision: 99` và `X-Role: admin`. Service tin header để cho phép, trong khi authority mới nhất chỉ là v43. Cần sửa gì?
+A client sends `X-Min-Policy-Revision: 99` and `X-Role: admin`. The service trusts the header to allow access, while the latest authority is only v43. What must be fixed?
 
-**Đáp án:** Header tự khai không cấp quyền. Bằng chứng freshness cần issuer/trust binding và policy semantics; ngay cả một signed minimum revision token cũng **không phải Permit**. Phải validate actor/action/resource/tenant và PDP decision.
+**Answer:** Self-declared headers grant zero permissions. Freshness evidence requires issuer/trust binding and policy semantics; even a signed minimum-revision token **is not a Permit**. Validate actor/action/resource/tenant and PDP decisions.
 
-### Tình huống F — Hai database độc lập
+### Case F — Two independent databases
 
-Identity DB commit revoke Bob, invoice DB commit approve theo policy snapshot trước revoke. Developer nói đã có transaction ở invoice DB nên không có race. Đúng không?
+Identity DB commits Bob's revocation; invoice DB commits approval using a pre-revocation policy snapshot. A developer argues there is no race because the invoice DB used a transaction. Correct?
 
-**Đáp án:** Sai. Invoice transaction không lock authority record ở database khác. Cần coordination/fencing/transaction boundary hoặc công bố bounded consistency; nếu nguồn quyền không đủ mới cho action nhạy cảm, không commit.
+**Answer:** Incorrect. An invoice transaction does not lock authority records in another database. Coordination/fencing/transaction boundaries or declared bounded consistency are required; if permission sources aren't fresh enough for sensitive actions, do not commit.
 
-### Tình huống G — Canary policy deny mới
+### Case G — Canary with new deny policy
 
-Policy v44 thêm deny cho invoice thuộc classification restricted. Region A dùng v44, region B dùng v43 và còn cho approve. Điều gì cần có?
+Policy v44 adds a deny for invoices classified as `restricted`. Region A runs v44, while region B runs v43 and still allows approvals. What is needed?
 
-**Đáp án:** Policy rollout/fence phải được định nghĩa để mandatory PEP của action nhạy cảm không dùng v43 sau mốc activation yêu cầu v44. Cần signed bundle, version reporting, compatibility và rollback dưới revision mới; không dựa vào canary route ngẫu nhiên.
+**Answer:** Policy rollout/fences must ensure mandatory PEPs for sensitive actions cannot use v43 past the activation milestone requiring v44. Use signed bundles, version reporting, compatibility checks, and rollbacks via new revisions—never rely on random canary routing.
 
-### Tình huống H — Worker xử lý muộn
+### Case H — Delayed worker execution
 
-Bob enqueue approve lúc còn role, sau đó bị revoke trước worker execute. Worker dùng `Permit` tại enqueue. Có hợp lệ theo bài này không?
+Bob enqueues an approve while still holding the role, then gets revoked before the worker runs. The worker relies on the enqueue-time `Permit`. Is this valid per this lesson?
 
-**Đáp án:** Không. Ví dụ chọn **current-time authorization tại commit**. Worker phải reauthorize và guard state/role. Snapshot capability semantics có thể tồn tại trong sản phẩm khác, nhưng phải có issuance, scope, expiry và revoke policy tường minh.
+**Answer:** No. The example uses **current-time authorization at commit**. The worker must reauthorize and guard state/role. Snapshot capability semantics may exist in other products, yet require explicit issuance, scope, expiry, and revocation policies.
 
-### Tình huống I — Domain event lịch sử
+### Case I — Historical domain event
 
-Bob approve hợp lệ, DB commit và outbox phát `InvoiceApproved`. Sau đó Bob mất role, reporting consumer nhận event. Consumer có nên bỏ event vì role Bob hiện không còn?
+Bob validly approves, DB commits, and outbox emits `InvoiceApproved`. Afterward Bob loses his role, and a reporting consumer receives the event. Should the consumer drop the event because Bob currently lacks the role?
 
-**Đáp án:** Không chỉ vì role đã bị revoke **sau khi action hợp lệ commit**. Consumer xác minh provenance/commit evidence và ghi nhận sự thật lịch sử. Nhưng nếu consumer sẽ gửi private invoice cho recipient, đó là hành động mới cần policy riêng.
+**Answer:** Not simply because the role was revoked **after the valid action committed**. The consumer verifies provenance/commit evidence and records the historical fact. However, if the consumer will email a private invoice to recipients, that is a new action needing its own policy.
 
-### Tình huống J — Cache Permit của tenant khác
+### Case J — Cross-tenant cached Permit
 
-Bob có admin@org_a và viewer@org_b. Cache key chỉ gồm userId + action, không có tenant/resource. API org_b dùng Permit từ org_a. Cần sửa gì?
+Bob holds `admin@org_a` and `viewer@org_b`. Cache key includes only `userId + action`, omitting tenant/resource. The `org_b` API uses the Permit from `org_a`. What must be fixed?
 
-**Đáp án:** Decision cache phải scope theo principal/tenant/action/resource và các policy inputs/revisions quan trọng. Không được tái sử dụng quyền tenant A cho B; test cross-tenant cần kiểm DB/output không rò.
+**Answer:** Decision caches must scope by principal/tenant/action/resource and all critical policy inputs/revisions. Never reuse tenant A's permissions for B; cross-tenant tests must verify DB/output leak nothing.
 
-## 36. Checklist triển khai Distributed policy consistency
+## 36. Distributed policy consistency implementation checklist
 
-- [ ] Đã phân biệt policy definition, membership/ACL facts, decision cache và resource/business state?
-- [ ] Có xác định source of truth cho policy và từng loại permission fact?
-- [ ] Mọi action có permission vocabulary/combining rule thống nhất giữa service?
-- [ ] PEP tại từng boundary (gateway, service, gRPC, worker, export, download), không chỉ UI/gateway?
-- [ ] Subject/workload/effective actor được xác thực và bind đúng tenant/resource/action?
-- [ ] Revoke semantics/SLA được mô tả rõ cho request mới, request in-flight và async job?
-- [ ] Stale allow không vượt mức chấp nhận; high-risk action fail closed khi không xác minh freshness?
-- [ ] Central PDP hoặc sidecar thực sự dùng PIP facts đủ mới, không chỉ policy bundle mới?
-- [ ] Policy bundle immutable, signed, digest, revision, evaluator compatibility và tenant scope?
-- [ ] Stage/validate/atomic activation; không mixed-version evaluation?
-- [ ] Có minimum accepted revision/fence cho action cần đồng bộ mạnh và readiness per mandatory PEP?
-- [ ] Rollback là revision mới được phê duyệt, không downgrade tự phát?
-- [ ] Membership/ACL/tenant/resource revisions có namespace và semantics đúng?
-- [ ] Consistency token được bảo vệ, bind actor/action/resource/tenant/audience và **không coi là Permit**?
-- [ ] Permission events có outbox, sequence/gap detection, duplicate/reorder handling và resync?
-- [ ] Cache decision được scope đầy đủ, TTL/invalidation phù hợp revoke và context expiry?
-- [ ] Không fail-open khi PDP/PIP/network outage, cache miss hoặc bundle compile lỗi?
-- [ ] Commit guard thực sự bảo vệ authority/state cần thiết, kể cả khi nằm ở DB/service khác?
-- [ ] Workload credential và OBO/delegation không tạo confused deputy?
-- [ ] Async command tái kiểm quyền theo policy; domain event đã commit được xử lý theo provenance riêng?
-- [ ] Có metric policy skew, revision lag, decision freshness, fence violation và commit guard conflict?
-- [ ] Audit có policy revision/digest, authority revisions, actor, tenant, effect và committed outcome?
-- [ ] Test positive/negative qua từng replica, region, endpoint và worker?
-- [ ] Fault injection delay/drop/reorder/partition/restart/rollback, không chỉ unit test?
-- [ ] Khi Deny/Indeterminate, đã assert **không DB mutation, outbox, queue, email, export hoặc side effect trái quyền**?
+- [ ] Distinguished policy definition, membership/ACL facts, decision caches, and resource/business state?
+- [ ] Identified authoritative sources of truth for policies and every type of permission fact?
+- [ ] All actions share a unified permission vocabulary/combining rules across services?
+- [ ] PEPs deployed at every boundary (gateway, service, gRPC, workers, exports, downloads), not just UI/gateway?
+- [ ] Subject/workload/effective actor authenticated and bound to the right tenant/resource/action?
+- [ ] Revocation semantics/SLAs explicitly documented for new requests, in-flight requests, and async jobs?
+- [ ] Stale allows never exceed tolerance; high-risk actions fail closed when freshness cannot be verified?
+- [ ] Central PDP or sidecar genuinely uses fresh PIP facts, not just a fresh policy bundle?
+- [ ] Policy bundles immutable, signed, with digest, revision, evaluator compatibility, and tenant scope?
+- [ ] Stage/validate/atomic activation; zero mixed-version evaluation?
+- [ ] Minimum accepted revision/fence enforced for actions needing strong sync and readiness per mandatory PEP?
+- [ ] Rollbacks are new approved revisions, never ad-hoc downgrades?
+- [ ] Membership/ACL/tenant/resource revisions have proper namespaces and semantics?
+- [ ] Consistency tokens protected, bound to actor/action/resource/tenant/audience, and **never treated as Permit**?
+- [ ] Permission events use outboxes, sequence/gap detection, duplicate/reorder handling, and resyncs?
+- [ ] Decision caches properly scoped, with TTLs/invalidation aligned with revocation and context expiry?
+- [ ] Never fail open on PDP/PIP/network outages, cache misses, or bundle compile errors?
+- [ ] Commit guards truly protect required authority/state, even across separate DBs/services?
+- [ ] Workload credentials and OBO/delegation prevent confused deputy?
+- [ ] Async commands re-check permissions per policy; committed domain events handled with separate provenance?
+- [ ] Metrics track policy skew, revision lag, decision freshness, fence violations, and commit guard conflicts?
+- [ ] Audits preserve policy revision/digest, authority revisions, actor, tenant, effect, and committed outcome?
+- [ ] Positive/negative tests run across every replica, region, endpoint, and worker?
+- [ ] Fault injection tests delays, drops, reordering, partitions, restarts, and rollbacks—not just unit tests?
+- [ ] On Deny/Indeterminate, asserted **zero unauthorized DB mutations, outbox events, queues, emails, exports, or side effects**?
 
-## 37. Kết luận
+## 37. Conclusion
 
-**Distributed policy consistency** không chỉ là “đưa cùng một file policy tới mọi microservice”. Quyết định phân quyền còn phụ thuộc vào **membership/role, grant/ACL, tenant, resource, session assurance và trạng thái nghiệp vụ**. Nếu các thành phần dùng bản sao khác thời điểm, chúng có thể phát sinh **stale allow**, policy skew, sai tenant hoặc mutation xảy ra sau revoke.
+**Distributed policy consistency** is not merely "shipping the same policy file to every microservice". Authorization decisions also depend on **membership/roles, grants/ACLs, tenants, resources, session assurance, and business state**. When components operate on snapshots from different points in time, they risk **stale allows**, policy skew, wrong-tenant access, or mutations executing post-revocation.
 
-Để triển khai an toàn, hệ thống cần **source of truth có thẩm quyền, policy revision/digest, distribution và activation có kiểm soát, freshness requirements, decision cache đúng scope, event/outbox/invalidation, PEP ở từng service, commit-time guards và audit evidence**. Mức consistency cần được chọn theo rủi ro và **cam kết revocation rõ ràng**; khi không thể chứng minh đủ quyền cho action nhạy cảm, phải **deny by default/fail closed**, không chuyển lỗi phân tán thành `Permit`.
+To deploy securely, systems need **authoritative sources of truth, policy revisions/digests, controlled distribution and activation, freshness requirements, properly scoped decision caches, events/outboxes/invalidation, PEPs at every service, commit-time guards, and audit evidence**. Consistency levels must match risk with **explicit revocation commitments**; whenever sufficient permissions cannot be proven for sensitive actions, **deny by default / fail closed**, never turning distributed failures into `Permit`.
 
-Kết hợp **RBAC, ABAC, quyền cấp đối tượng, tenant isolation, least privilege, SoD, kiểm thử fault injection và no-side-effect** giúp authorization vừa có thể mở rộng theo microservices vừa giữ được ranh giới bảo mật khi policy và dữ liệu quyền thay đổi liên tục.
-
+Combining **RBAC, ABAC, object-level permissions, tenant isolation, least privilege, SoD, fault-injection testing, and no-side-effect assertions** allows authorization to scale with microservices while preserving security boundaries as policies and permission data continuously evolve.

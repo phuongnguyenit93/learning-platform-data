@@ -1,69 +1,69 @@
-# Giám sát đồng hồ, hàng đợi thông báo và phụ thuộc nhà mạng
+# Monitoring Clocks, Notification Queues, and Telecom Dependencies
 
-Một người dùng yêu cầu mã xác thực MFA qua SMS. Ứng dụng báo “đã gửi”, nhưng điện thoại chưa nhận được mã. Người dùng bấm gửi lại; hai tin nhắn đến cùng lúc, mã đầu đã hết hạn và mã sau bị chặn vì rate limit. Trong khi đó, dashboard của đội vận hành vẫn xanh vì API của SMS provider trả HTTP 202. Vài phút sau, queue backlog tăng, một tuyến nhà mạng ở một quốc gia bị chậm và tỷ lệ đăng nhập thành công giảm mạnh.
+A user requests an MFA verification code via SMS. The application says "sent," yet the phone has not received the code. The user taps resend; two messages arrive together—the first has already expired, and the second is blocked by rate limiting. Meanwhile, the operations dashboard stays green because the SMS provider's API returned HTTP 202. Minutes later, the queue backlog grows, a carrier route in one country slows down, and sign-in success rates drop sharply.
 
-Đây là ví dụ cho thấy vận hành MFA không dừng ở việc gọi API gửi SMS. Hệ thống phải theo dõi toàn bộ hành trình từ lúc tạo challenge, đưa thông báo vào queue, gửi tới aggregator/provider, chuyển qua carrier, nhận delivery receipt, tới khi người dùng nhập mã và server xác minh. Mỗi mốc có một ý nghĩa khác nhau. Nếu gộp tất cả thành một trạng thái “sent”, tổ chức sẽ khó xác định chậm trễ nằm ở ứng dụng, queue, provider, nhà mạng hay thiết bị người dùng.
+This example illustrates why operating MFA does not stop at calling an SMS send API. The system must track the entire journey from challenge creation, enqueueing the notification, dispatching to the aggregator/provider, transiting the carrier, receiving delivery receipts, to the user entering the code and the server verifying it. Each milestone carries a distinct meaning. Collapsing everything into a single "sent" state makes it hard for the organization to pinpoint whether delay lies in the application, queue, provider, carrier, or user device.
 
-Bài học tập trung vào ba vùng vận hành liên quan chặt chẽ:
+This lesson focuses on three tightly coupled operational areas:
 
-- **Đồng hồ (clocks):** đo thời gian ở từng giai đoạn và biết clock nào đang tiêu hao thời hạn của challenge.
-- **Hàng đợi thông báo (notification queues):** theo dõi backlog, queue age, retries, dead-letter và khả năng ưu tiên thông báo xác thực.
-- **Phụ thuộc nhà mạng (telecom dependencies):** quan sát SMS gateway, aggregator, carrier routes, roaming, sender identity và delivery receipts.
+- **Clocks:** measuring elapsed time at each stage and knowing which clocks consume the challenge's validity budget.
+- **Notification queues:** monitoring backlog, queue age, retries, dead-letter queues, and prioritization of authentication notifications.
+- **Telecom dependencies:** observing SMS gateways, aggregators, carrier routes, roaming, sender identities, and delivery receipts.
 
-Các nguyên tắc MFA/security trong bài là nguyên tắc bảo mật chung, áp dụng độc lập với ngôn ngữ lập trình, framework hoặc runtime. Các lệnh và metric minh họa là mẫu khái niệm; cần ánh xạ vào nền tảng và policy thực tế.
+The MFA/security principles in this lesson are general security principles, independent of programming language, framework, or runtime. Illustrative commands and metrics are conceptual models that must be mapped to actual platforms and policies.
 
-Bài học thuộc chương **Vận hành và ứng phó sự cố** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**. Module giúp hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan.
+This lesson belongs to the **Operations and Incident Response** chapter of the **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION** module, which teaches the fundamentals of multi-factor authentication and related factors.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Mô hình hóa vòng đời một MFA notification từ challenge tới verification.
-- Phân biệt accepted, queued, submitted, delivered và verified.
-- Đo queue age, delivery latency, end-to-end authentication time và OTP expiry.
-- Thiết kế retry, idempotency, dead-letter và provider failover có kiểm soát.
-- Theo dõi nhà mạng, aggregator, route, quốc gia và loại thiết bị.
-- Bảo vệ OTP khỏi replay, brute force, SMS pumping và rò rỉ dữ liệu.
-- Xây dựng dashboard, alert và runbook ứng phó sự cố delivery.
+- Model an MFA notification lifecycle from challenge to verification.
+- Distinguish accepted, queued, submitted, delivered, and verified.
+- Measure queue age, delivery latency, end-to-end authentication time, and OTP expiry.
+- Design controlled retries, idempotency, dead-letter handling, and provider failover.
+- Monitor carriers, aggregators, routes, countries, and device classes.
+- Protect OTPs against replay, brute force, SMS pumping, and data leakage.
+- Build dashboards, alerts, and delivery incident response runbooks.
 
-## 1. Phạm vi vận hành của MFA notification
+## 1. Operational Scope of MFA Notifications
 
-MFA có nhiều phương thức: TOTP, push notification, hardware security key, passkey, email OTP và SMS OTP. Bài này tập trung vào **hàng đợi và phụ thuộc viễn thông**, thường gặp nhất với SMS OTP và một số push/SMS notification flows.
+MFA spans many methods: TOTP, push notifications, hardware security keys, passkeys, email OTP, and SMS OTP. This lesson focuses on **queues and telecom dependencies**, most commonly encountered with SMS OTP and certain push/SMS notification flows.
 
-### 1.1. MFA authentication và notification delivery là hai luồng khác nhau
+### 1.1. MFA Authentication and Notification Delivery Are Two Distinct Flows
 
-Notification delivery vận chuyển một thông báo/challenge tới thiết bị. Authentication verification xác nhận người dùng đã chứng minh yếu tố được yêu cầu. Hai luồng có liên quan nhưng không đồng nhất:
+Notification delivery transports a message/challenge to a device. Authentication verification confirms the user has proven the required factor. The two flows are related but not identical:
 
-- SMS provider nhận request không chứng minh SMS đã tới thiết bị.
-- Delivery receipt không chứng minh đúng người dùng đã đọc tin.
-- Người dùng nhập đúng OTP không tự chứng minh SIM/device chưa bị chiếm đoạt.
-- API gửi SMS thành công không chứng minh MFA authentication thành công.
+- An SMS provider accepting a request does not prove the SMS reached the device.
+- A delivery receipt does not prove the rightful user read the message.
+- A user submitting the correct OTP does not by itself prove the SIM/device has not been hijacked.
+- A successful SMS send API call does not prove MFA authentication succeeded.
 
-### 1.2. Những thành phần cần vận hành
+### 1.2. Components to Operate
 
-| Thành phần | Vai trò | Failure mode thường gặp |
+| Component | Role | Common Failure Modes |
 |---|---|---|
-| Authentication service | Tạo challenge, kiểm tra factor và policy. | Challenge state lỗi, verification timeout. |
-| Notification service | Tạo và điều phối message. | Request mất, duplicate, mapping sai. |
-| Message broker/queue | Giữ và phân phối công việc gửi. | Backlog, partition hot spot, consumer lag. |
-| SMS gateway/aggregator | Nhận API request và định tuyến. | API timeout, quota, throttling. |
-| Carrier/SMSC | Chuyển SMS qua mạng di động. | Delay, reject, route outage. |
-| Handset/SIM | Nhận tin nhắn. | Roaming, coverage, SIM change, device filtering. |
-| Delivery receipt processor | Nhận DLR/status callback. | Callback trễ, mất, duplicate hoặc sai mapping. |
-| OTP verifier | Kiểm tra challenge, expiry và attempt limits. | Replay, clock error, race condition. |
+| Authentication service | Creates challenges, checks factors and policies. | Challenge state corruption, verification timeouts. |
+| Notification service | Builds and dispatches messages. | Dropped requests, duplicates, wrong mappings. |
+| Message broker / queue | Holds and distributes send jobs. | Backlogs, partition hot spots, consumer lag. |
+| SMS gateway / aggregator | Receives API requests and routes them. | API timeouts, quotas, throttling. |
+| Carrier / SMSC | Delivers SMS across mobile networks. | Delays, rejections, route outages. |
+| Handset / SIM | Receives messages. | Roaming, coverage gaps, SIM changes, device filtering. |
+| Delivery receipt processor | Receives DLR/status callbacks. | Late, lost, duplicate, or mis-mapped callbacks. |
+| OTP verifier | Checks challenge, expiry, and attempt limits. | Replay, clock errors, race conditions. |
 
-### 1.3. End-to-end outcome
+### 1.3. End-to-End Outcome
 
-Kết quả cần quan sát không chỉ là “SMS được gửi”, mà là:
+The outcome to observe is not merely "SMS sent," but:
 
-- Challenge được tạo hợp lệ.
-- Notification được xử lý trong thời gian cho phép.
-- Người dùng có thể nhận và nhập challenge trong validity window.
-- Server xác minh đúng challenge, đúng session và đúng policy.
-- Challenge chỉ được sử dụng theo semantics một lần.
-- Các trạng thái lỗi/timeout được xử lý an toàn.
+- Challenge created validly.
+- Notification processed within permitted time.
+- User can receive and enter the challenge within the validity window.
+- Server verifies the right challenge, right session, and right policy.
+- Challenge is consumed strictly under single-use semantics.
+- Error/timeout states are handled safely.
 
-## 2. Vòng đời message và các trạng thái
+## 2. Message Lifecycle and States
 
-Một message có thể đi qua nhiều trạng thái. Tên cụ thể phụ thuộc provider, nhưng hệ thống nên có một state model nội bộ ổn định.
+A message may pass through many states. Exact names vary by provider, yet the system should maintain a stable internal state model.
 
 ~~~mermaid
 flowchart LR
@@ -81,239 +81,239 @@ flowchart LR
     E --> U
 ~~~
 
-### 2.1. Trạng thái cần phân biệt
+### 2.1. States to Distinguish
 
-| State | Ý nghĩa | Có thể kết luận gì? |
+| State | Meaning | What Can Be Concluded? |
 |---|---|---|
-| created | Challenge/message được tạo. | Chưa chắc đã vào queue. |
-| queued | Message được broker nhận. | Đang chờ consumer. |
-| dispatched | Consumer bắt đầu xử lý. | Chưa chắc provider nhận request. |
-| provider_accepted | Provider chấp nhận request/API. | Chưa chứng minh carrier đã giao. |
-| carrier_submitted | Provider báo đã chuyển sang carrier/SMSC. | Chưa chứng minh handset nhận. |
-| delivered | Có delivery receipt theo semantics của route/provider. | Không chứng minh người dùng đọc hoặc xác thực. |
-| delivery_failed | Có trạng thái lỗi cuối. | Cần phân loại retryable/permanent. |
-| delivery_unknown | Không đủ evidence về kết quả. | Không được tự coi là failed hay delivered. |
-| verified | Challenge được xác minh thành công. | MFA flow đạt factor check theo policy. |
-| expired | Challenge hết hiệu lực. | Không được chấp nhận sau expiry. |
+| `created` | Challenge/message created. | Not necessarily enqueued yet. |
+| `queued` | Message accepted by broker. | Waiting for a consumer. |
+| `dispatched` | Consumer began processing. | Provider has not necessarily received the request. |
+| `provider_accepted` | Provider accepted the API request. | Does not prove the carrier delivered it. |
+| `carrier_submitted` | Provider reports handoff to carrier/SMSC. | Does not prove the handset received it. |
+| `delivered` | Delivery receipt present per route/provider semantics. | Does not prove the user read or authenticated. |
+| `delivery_failed` | Terminal error state reported. | Must classify as retryable or permanent. |
+| `delivery_unknown` | Insufficient evidence of outcome. | Must not default to failed or delivered. |
+| `verified` | Challenge verified successfully. | MFA flow satisfied factor check per policy. |
+| `expired` | Challenge validity elapsed. | Must not be accepted after expiry. |
 
-### 2.2. Provider status không phải internal truth
+### 2.2. Provider Status Is Not Internal Truth
 
-Provider có thể dùng các status như accepted, queued, sent, delivered, undelivered hoặc unknown. Hệ thống nội bộ cần map chúng theo contract và giữ raw provider status để điều tra. Không nên gộp accepted và delivered.
+Providers may report statuses like `accepted`, `queued`, `sent`, `delivered`, `undelivered`, or `unknown`. The internal system must map them per contract and preserve raw provider statuses for investigation. Never merge `accepted` and `delivered`.
 
-### 2.3. Trạng thái terminal và non-terminal
+### 2.3. Terminal and Non-Terminal States
 
-- Non-terminal: created, queued, dispatched, provider accepted, carrier processing, unknown đang chờ reconciliation.
-- Terminal delivery: delivered, permanently failed, expired before delivery theo policy.
-- Terminal authentication: verified, rejected, expired, revoked.
+- Non-terminal: `created`, `queued`, `dispatched`, `provider_accepted`, `carrier_processing`, `unknown` awaiting reconciliation.
+- Terminal delivery: `delivered`, `permanently_failed`, `expired_before_delivery` per policy.
+- Terminal authentication: `verified`, `rejected`, `expired`, `revoked`.
 
-Một notification có thể delivered nhưng authentication challenge vẫn chưa verified. Hai state machine nên liên kết qua challenge/message ID thay vì dùng chung một status field.
+A notification may be `delivered` while the authentication challenge remains unverified. Link the two state machines via challenge/message IDs instead of sharing one status field.
 
-### 2.4. Duplicate callbacks
+### 2.4. Duplicate Callbacks
 
-Provider có thể gửi callback lặp hoặc out-of-order. Event processor cần idempotency theo provider event ID/message ID và không cho một callback cũ ghi đè trạng thái mới hơn.
+Providers can send duplicate or out-of-order callbacks. The event processor needs idempotency keyed by provider event ID / message ID and must prevent an older callback from overwriting a newer state.
 
-## 3. Các clock phải được đo riêng
+## 3. Clocks That Must Be Measured Separately
 
-Không có một “SMS delivery time” duy nhất đủ cho vận hành. Ghi timestamps theo event và tính duration theo mục tiêu.
+No single "SMS delivery time" suffices for operations. Record timestamps per event and compute durations purposefully.
 
-| Clock | Start | Stop | Ý nghĩa |
+| Clock | Start | Stop | Meaning |
 |---|---|---|---|
-| Challenge creation time | Challenge request | Challenge persisted | Thời gian tạo state. |
-| Queue wait time | Enqueued | Consumer starts | Độ trễ chờ worker. |
-| Dispatch time | Consumer starts | Provider request sent | Thời gian xử lý nội bộ. |
-| Provider acceptance time | Provider request sent | Provider accepted/rejected | Độ trễ API/provider. |
-| Carrier delivery latency | Carrier submitted | Delivery receipt | Thời gian chuyển qua mạng (theo receipt). |
-| Notification end-to-end | Challenge created | Delivery receipt hoặc user submit | Cần ghi rõ stop event. |
-| User completion time | Challenge presented/requested | Verified | Trải nghiệm hoàn tất MFA. |
-| Queue age | Message enqueued | Now hoặc dequeue | Tuổi message đang chờ. |
+| Challenge creation time | Challenge request | Challenge persisted | State creation latency. |
+| Queue wait time | Enqueued | Consumer starts | Worker queuing delay. |
+| Dispatch time | Consumer starts | Provider request sent | Internal processing time. |
+| Provider acceptance time | Provider request sent | Provider accepted/rejected | API/provider latency. |
+| Carrier delivery latency | Carrier submitted | Delivery receipt | Network transit time (per receipt). |
+| Notification end-to-end | Challenge created | Delivery receipt or user submit | Must specify the stop event. |
+| User completion time | Challenge presented/requested | Verified | User MFA completion experience. |
+| Queue age | Message enqueued | Now or dequeue | Age of waiting messages. |
 
-### 3.1. Không nhầm latency với elapsed user journey
+### 3.1. Do Not Confuse Provider Latency with Elapsed User Journey
 
-Một message có thể mất 2 giây ở provider nhưng đã nằm trong queue 25 giây. Provider latency tốt không có nghĩa người dùng nhận mã nhanh.
+A message might take 2 seconds at the provider yet sit in the queue for 25 seconds. Good provider latency does not mean users receive codes quickly.
 
-### 3.2. Delivery receipt là một milestone, không phải end-to-end success
+### 3.2. Delivery Receipt Is a Milestone, Not End-to-End Success
 
-Carrier có thể trả DLR là delivered, nhưng người dùng vẫn chưa nhập mã. Có thể thiết bị bị tắt, SMS bị lọc, người dùng không nhìn thấy hoặc challenge không còn phù hợp với session.
+A carrier may return a `delivered` DLR while the user still has not entered the code. The device may be off, SMS may be filtered, the user may miss it, or the challenge may no longer match the session.
 
-### 3.3. Ghi cả event time và ingestion time
+### 3.3. Record Both Event Time and Ingestion Time
 
-Callback có thể tới hệ thống trễ. Nên lưu:
+Callbacks can arrive late. Store:
 
-- event_at: thời điểm provider/carrier cho biết sự kiện xảy ra.
-- received_at: thời điểm callback được hệ thống nhận.
-- processed_at: thời điểm event processor cập nhật state.
+- `event_at`: when the provider/carrier reports the event occurred.
+- `received_at`: when the callback arrived at your system.
+- `processed_at`: when the event processor updated state.
 
-Chênh lệch giữa các mốc giúp phân biệt carrier delay với callback ingestion delay.
+Differences among these timestamps separate carrier delays from callback ingestion delays.
 
-### 3.4. Clock phải có source và confidence
+### 3.4. Clocks Need Source and Confidence
 
-Ghi rõ timestamp do authentication service, broker, provider hay callback tạo. Nếu provider không cung cấp event time đáng tin cậy, không giả định received_at là thời điểm handset nhận tin.
+Record whether a timestamp originated from the authentication service, broker, provider, or callback. If a provider does not supply reliable event times, never assume `received_at` equals when the handset received the message.
 
-## 4. OTP validity và clock semantics
+## 4. OTP Validity and Clock Semantics
 
-OTP có thời hạn sử dụng. Queue delay trực tiếp làm giảm thời gian còn lại để người dùng nhập mã.
+OTPs have finite validity lifetimes. Queue delays directly consume the time remaining for the user to enter the code.
 
-### 4.1. Expiry bắt đầu từ thời điểm nào?
+### 4.1. When Does Expiry Start?
 
-Một policy phổ biến là challenge có issued_at và expires_at được xác định tại server khi challenge được tạo. Việc gửi lại thông báo không tự động kéo dài validity của challenge cũ.
+A common policy assigns server-determined `issued_at` and `expires_at` when the challenge is created. Resending a notification does not automatically extend the old challenge's validity.
 
-Các semantics cần được ghi rõ:
+Semantics to document explicitly:
 
-- Challenge được tạo lúc nào?
-- Expiry được tính từ issuance hay một event khác?
-- Message bị queue delay thì còn bao nhiêu validity?
-- Resend có tạo challenge mới không?
-- Challenge cũ có bị revoke không?
-- Có cho phép grace period không và vì sao?
+- When is the challenge created?
+- Is expiry measured from issuance or another event?
+- If queued late, how much validity remains?
+- Does a resend create a new challenge?
+- Is the old challenge revoked?
+- Is any grace period permitted, and why?
 
-### 4.2. Không kéo dài OTP vô hạn vì SMS chậm
+### 4.2. Do Not Extend OTPs Indefinitely Because SMS Is Slow
 
-Nếu message nằm trong queue quá lâu, gửi OTP đã gần hết hạn có thể khiến người dùng nhận mã không dùng được. Nhưng tự động kéo dài expiry để “bù” carrier delay có thể mở rộng cửa sổ tấn công. Cần policy rõ: loại bỏ message quá cũ, tạo challenge mới khi người dùng yêu cầu hợp lệ, áp dụng rate limit và revoke challenge cũ theo semantics đã định.
+If a message sits in a queue too long, sending a nearly expired OTP leaves the user with an unusable code. Yet automatically extending expiry to "compensate" for carrier lag widens the attack window. Define clear policy: drop stale messages, issue a new challenge when the user validly requests one, enforce rate limits, and revoke old challenges per defined semantics.
 
-### 4.3. Kiểm tra freshness trước dispatch
+### 4.3. Check Freshness Before Dispatch
 
-Trước khi gửi, consumer nên kiểm tra:
+Before sending, the consumer should verify:
 
-- Challenge còn active?
-- Session vẫn hợp lệ?
-- Message có đúng recipient/channel?
-- Thời gian còn lại có vượt minimum delivery budget?
-- Challenge đã bị supersede/revoke chưa?
+- Is the challenge still active?
+- Is the session still valid?
+- Does the message match the right recipient/channel?
+- Does remaining lifetime exceed the minimum delivery budget?
+- Has the challenge been superseded/revoked?
 
-Nếu không đạt, không gửi một mã đã hết hạn hoặc không còn gắn với session hợp lệ.
+If checks fail, do not dispatch an expired code or one tied to an invalidated session.
 
-### 4.4. Clock authority
+### 4.4. Clock Authority
 
-Expiry và verification nên dựa trên server-side trusted time, đồng bộ clock và quy tắc nhất quán. Không tin timestamp từ client để kéo dài validity. Nếu dùng distributed services, kiểm soát clock skew và so sánh thời gian theo UTC.
+Expiry and verification must rely on trusted server-side time, synchronized clocks, and consistent rules. Never trust client timestamps to extend validity. In distributed services, control clock skew and compare timestamps in UTC.
 
-### 4.5. One-time use và concurrent verification
+### 4.5. One-Time Use and Concurrent Verification
 
-Challenge phải được consume atomically theo policy. Hai request xác minh đồng thời không được cùng thành công với một OTP nếu semantics yêu cầu single use. Ghi trạng thái consumed/revoked và xử lý race condition ở server.
+Challenges must be consumed atomically per policy. Two concurrent verification requests must never both succeed with the same OTP when single-use semantics apply. Record `consumed`/`revoked` states and handle server-side race conditions.
 
-## 5. Notification queue: kiến trúc và trách nhiệm
+## 5. Notification Queue: Architecture and Responsibilities
 
-Queue hấp thụ burst traffic và tách authentication request khỏi delivery provider. Nhưng queue cũng tạo thêm latency và failure modes.
+Queues absorb traffic bursts and decouple authentication requests from delivery providers, but also introduce latency and new failure modes.
 
-### 5.1. Các thành phần
+### 5.1. Components
 
-- Producer tạo notification job từ challenge event.
-- Broker lưu job bền vững theo durability policy.
-- Consumer lấy job và kiểm tra freshness/authorization.
-- Provider adapter gửi request theo route.
-- Callback processor nhận delivery events.
-- Reconciliation worker xử lý status chưa rõ.
-- Dead-letter queue giữ job không thể xử lý theo retry policy.
+- Producer creates notification jobs from challenge events.
+- Broker persists jobs per durability policy.
+- Consumer pulls jobs and checks freshness/authorization.
+- Provider adapter dispatches requests along routes.
+- Callback processor ingests delivery events.
+- Reconciliation worker resolves unknown statuses.
+- Dead-letter queue holds jobs failing beyond retry policy.
 
-### 5.2. Queue message tối thiểu
+### 5.2. Minimum Queue Message
 
-Một message có thể mang:
+A message may carry:
 
 - Opaque message ID.
-- Challenge reference (không chứa OTP plaintext nếu không cần).
-- Recipient reference/token đã được bảo vệ.
-- Channel và route policy.
+- Challenge reference (omit plaintext OTP if unnecessary).
+- Protected recipient reference/token.
+- Channel and route policy.
 - Created/enqueued/expiry timestamps.
 - Priority class.
 - Idempotency key.
-- Attempt count và retry metadata.
+- Attempt count and retry metadata.
 - Correlation/trace ID.
 
-Không đưa OTP plaintext, secret hoặc full phone number vào broker metadata/log nếu thiết kế có thể tránh.
+Keep plaintext OTPs, secrets, and full phone numbers out of broker metadata/logs wherever architecture permits.
 
-### 5.3. Queue durability và delivery semantics
+### 5.3. Queue Durability and Delivery Semantics
 
-Chọn at-least-once, at-most-once hoặc effectively-once semantics theo broker và application design. Trong thực tế, provider call có thể thành công nhưng consumer timeout trước khi ghi nhận. Vì vậy cần idempotency và reconciliation; không giả định exactly-once end-to-end.
+Choose at-least-once, at-most-once, or effectively-once semantics per broker and application design. In practice, a provider call may succeed while the consumer times out before committing state. Therefore idempotency and reconciliation are essential; never assume end-to-end exactly-once delivery.
 
-### 5.4. Queue isolation
+### 5.4. Queue Isolation
 
-Tách queue theo channel, tenant, region hoặc priority khi cần để một traffic burst không chiếm hết worker capacity của các luồng khác. Tránh một tenant hoặc một country route tạo hot partition ảnh hưởng toàn hệ thống.
+Isolate queues by channel, tenant, region, or priority when needed so one traffic burst cannot exhaust worker capacity for other flows. Prevent one tenant or country route from creating a hot partition affecting the entire system.
 
-## 6. Giám sát queue age, backlog và consumer lag
+## 6. Monitoring Queue Age, Backlog, and Consumer Lag
 
-Queue depth là một tín hiệu nhưng không đủ. 100.000 message mới có thể ít khẩn cấp hơn 500 message đã chờ quá lâu trong một luồng OTP có TTL ngắn.
+Queue depth is one signal, but insufficient on its own. 100,000 fresh messages can be less urgent than 500 messages waiting too long in a short-TTL OTP flow.
 
-### 6.1. Các metric cốt lõi
+### 6.1. Core Metrics
 
-| Metric | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Queue depth | Có bao nhiêu message đang chờ? |
-| Oldest message age | Message cũ nhất đã chờ bao lâu? |
-| Enqueue rate | Tốc độ message mới vào queue? |
-| Dequeue/processing rate | Consumer xử lý bao nhiêu message? |
-| Consumer lag | Worker chậm hơn producer bao nhiêu? |
-| In-flight count | Bao nhiêu message đang được xử lý? |
-| Expired-before-dispatch | Bao nhiêu challenge hết hạn trước khi gửi? |
-| Retry rate | Bao nhiêu message cần retry? |
-| DLQ depth/age | Bao nhiêu message đã bị cách ly và nằm bao lâu? |
+| Queue depth | How many messages are waiting? |
+| Oldest message age | How long has the oldest message waited? |
+| Enqueue rate | How fast are new messages entering the queue? |
+| Dequeue / processing rate | How many messages are consumers processing? |
+| Consumer lag | How far behind the producer are workers? |
+| In-flight count | How many messages are currently being processed? |
+| Expired-before-dispatch | How many challenges expired before being sent? |
+| Retry rate | How many messages require retries? |
+| DLQ depth / age | How many messages are quarantined and for how long? |
 
-### 6.2. Queue age thường gần với user pain hơn depth
+### 6.2. Queue Age Often Mirrors User Pain Closer Than Depth
 
-Theo dõi percentile của queue wait (p50/p95/p99) và oldest age. Alert khi age tiến gần phần validity budget còn lại, không đợi queue depth vượt một con số tùy ý.
+Track percentiles of queue wait (`p50`/`p95`/`p99`) and oldest age. Alert when age approaches the remaining validity budget rather than waiting for queue depth to cross an arbitrary number.
 
-### 6.3. Backlog growth
+### 6.3. Backlog Growth
 
-Nếu enqueue rate lớn hơn sustainable processing rate trong thời gian dài, backlog sẽ tăng. Scaling consumer chỉ hữu ích khi provider quota, carrier capacity và downstream rate limit còn headroom.
+If enqueue rate exceeds sustainable processing rate over time, backlogs grow. Scaling consumers helps only while provider quotas, carrier capacity, and downstream rate limits still have headroom.
 
-### 6.4. Consumer health
+### 6.4. Consumer Health
 
-Theo dõi:
+Monitor:
 
 - Active/healthy consumer count.
 - Processing duration.
 - Poll/lease/heartbeat failures.
-- Partition assignment/rebalance.
+- Partition assignments/rebalances.
 - Worker saturation.
 - Provider throttling.
 - Callback processing lag.
 
-### 6.5. Queue age theo cohort
+### 6.5. Queue Age by Cohort
 
-Segment theo region, country, carrier route, channel và priority. Global average có thể che một tuyến nhà mạng bị chậm nghiêm trọng.
+Segment by region, country, carrier route, channel, and priority. A global average can hide a severely degraded carrier route.
 
-## 7. Priority, fairness và isolation
+## 7. Priority, Fairness, and Isolation
 
-MFA notifications có thể phục vụ login, transaction step-up, account recovery hoặc administrative actions. Không phải mọi message đều có urgency và risk giống nhau.
+MFA notifications may serve logins, transaction step-up, account recovery, or administrative actions. Not every message has equal urgency and risk.
 
-### 7.1. Priority classes
+### 7.1. Priority Classes
 
-Một mô hình có thể phân biệt:
+A model may distinguish:
 
-- Authentication challenge tương tác đang chờ user.
-- Security-critical step-up theo policy.
-- Non-urgent notification.
-- Reconciliation/status lookup.
-- Bulk/marketing messages (nếu cùng platform, nên tách riêng).
+- Interactive authentication challenges waiting on a user.
+- Security-critical policy step-ups.
+- Non-urgent notifications.
+- Reconciliation/status lookups.
+- Bulk/marketing messages (if sharing a platform, isolate separately).
 
-Không để bulk traffic chiếm worker/route capacity của authentication messages.
+Never let bulk traffic starve worker or route capacity for authentication messages.
 
 ### 7.2. Fairness
 
-Dùng quotas/weighted fair scheduling để một tenant, sender hoặc country không monopolize capacity. Theo dõi starvation ở priority thấp và không làm giảm SLA của luồng critical.
+Apply quotas or weighted fair scheduling so one tenant, sender, or country cannot monopolize capacity. Watch for lower-priority starvation while protecting critical-flow SLAs.
 
-### 7.3. Per-recipient throttling
+### 7.3. Per-Recipient Throttling
 
-Giới hạn tốc độ gửi theo recipient/account/device/session để chống SMS bombing và toll fraud. Giới hạn phải kết hợp với fraud/risk signals, không chỉ IP.
+Rate-limit sends per recipient/account/device/session to counter SMS bombing and toll fraud. Combine limits with fraud/risk signals rather than IP alone.
 
-### 7.4. Priority không vượt security policy
+### 7.4. Priority Never Overrides Security Policy
 
-Một challenge high priority vẫn phải qua authorization, rate limits, destination validation và expiry checks.
+Even a high-priority challenge must still pass authorization, rate limits, destination validation, and expiry checks.
 
-## 8. Retry, backoff và idempotency
+## 8. Retry, Backoff, and Idempotency
 
-Retry giúp xử lý lỗi tạm thời nhưng có thể khuếch đại tải hoặc gửi duplicate SMS nếu thiết kế sai.
+Retries handle transient faults, yet poorly designed retries amplify load or send duplicate SMS messages.
 
-### 8.1. Phân loại lỗi
+### 8.1. Error Classification
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Class | Examples | Handling |
 |---|---|---|
-| Transient | Timeout, connection reset, 5xx, temporary throttling | Retry có backoff/jitter nếu còn validity và budget. |
-| Permanent | Invalid destination, unsupported route, policy reject | Không retry vô hạn; surface lỗi và xử lý theo policy. |
-| Ambiguous | Provider timeout sau khi request có thể đã accepted | Reconcile theo idempotency/provider reference trước retry. |
-| Expired/stale | Challenge hết hạn hoặc session revoked | Drop/cancel; không gửi mã cũ. |
+| Transient | Timeouts, connection resets, 5xx, temporary throttling | Retry with backoff/jitter if validity and budget remain. |
+| Permanent | Invalid destination, unsupported route, policy rejection | Do not retry indefinitely; surface error and handle per policy. |
+| Ambiguous | Provider timeout after request may have been accepted | Reconcile via idempotency/provider reference before retrying. |
+| Expired / stale | Challenge expired or session revoked | Drop/cancel; never send stale codes. |
 
-### 8.2. Exponential backoff và jitter
+### 8.2. Exponential Backoff and Jitter
 
-Retry delay có thể tăng theo exponential backoff và thêm jitter để nhiều worker không retry cùng lúc. Đặt:
+Increase retry delays exponentially with jitter so workers do not retry in lockstep. Set:
 
 - Maximum attempts.
 - Maximum elapsed retry time.
@@ -323,57 +323,57 @@ Retry delay có thể tăng theo exponential backoff và thêm jitter để nhi�
 
 ### 8.3. Idempotency
 
-Dùng idempotency key ổn định cho một delivery intent. Nếu consumer xử lý lại message sau crash, hệ thống có thể nhận biết request đã được gửi/accepted và tránh tạo send mới không cần thiết.
+Use a stable idempotency key for each delivery intent. If a consumer crashes and reprocesses a message, the system recognizes the request was already sent/accepted and avoids issuing redundant sends.
 
-### 8.4. Timeout không chứng minh provider chưa gửi
+### 8.4. Timeouts Do Not Prove the Provider Did Not Send
 
-Nếu API timeout sau khi provider đã nhận request, retry có thể tạo hai SMS. Cần query provider status hoặc dùng idempotency key/reference theo khả năng provider. Nếu không thể xác định, ghi delivery_unknown và áp dụng policy bảo vệ người dùng.
+If an API call times out after the provider received the request, retrying can send two SMS messages. Query provider status or use idempotency keys/references where supported. If indeterminable, record `delivery_unknown` and apply user-protective policies.
 
-### 8.5. Retry budget
+### 8.5. Retry Budgets
 
-Retry budget giới hạn tổng áp lực retry trên dependency. Khi provider đang degraded, giảm retries, queue hoặc circuit breaker có thể bảo vệ hệ thống tốt hơn việc tăng concurrency.
+Retry budgets cap total retry pressure on dependencies. When a provider is degraded, cutting retries, queuing carefully, or tripping a circuit breaker protects the system better than raising concurrency.
 
-## 9. Dead-letter queue và message reconciliation
+## 9. Dead-Letter Queues and Message Reconciliation
 
-DLQ giúp cô lập message không thể xử lý sau retry policy. DLQ không phải nơi message được quên đi.
+A DLQ isolates messages that cannot be processed within retry policy. A DLQ is not a place where messages are forgotten.
 
-### 9.1. Khi nào đưa vào DLQ?
+### 9.1. When to Route to the DLQ
 
 - Permanent failure.
 - Retry budget exhausted.
-- Payload/schema invalid.
-- Route không hỗ trợ.
-- Message hết hạn.
-- Manual quarantine theo security/incident policy.
+- Invalid payload/schema.
+- Unsupported route.
+- Message expired.
+- Manual quarantine per security/incident policy.
 
-### 9.2. DLQ metadata
+### 9.2. DLQ Metadata
 
-Ghi message ID, challenge reference, reason code, attempts, first/last failure time, provider route, correlation ID và expiry. Tránh lưu OTP plaintext và PII thô.
+Record message ID, challenge reference, reason code, attempts, first/last failure times, provider route, correlation ID, and expiry. Avoid storing plaintext OTPs and raw PII.
 
-### 9.3. Re-drive an toàn
+### 9.3. Safe Re-Drive
 
-Trước khi replay:
+Before replaying:
 
-- Xác nhận challenge còn active và đúng session.
-- Xác định message có duplicate side effect không.
-- Kiểm tra provider/route đã khỏe.
-- Áp dụng rate/concurrency limit.
-- Có approval nếu replay có thể gửi lại thông báo hoặc gây user confusion.
-- Ghi execution ID và kết quả.
+- Confirm the challenge is still active and matches the session.
+- Determine whether replay risks duplicate side effects.
+- Confirm the provider/route is healthy.
+- Enforce rate/concurrency limits.
+- Obtain approval if replay might resend notifications or confuse users.
+- Log execution ID and outcome.
 
-### 9.4. Không replay OTP đã hết hạn
+### 9.4. Never Replay Expired OTPs
 
-DLQ re-drive không được kéo dài OTP lifetime. Nếu challenge đã hết hạn, hủy message và để user bắt đầu challenge mới theo policy.
+DLQ re-drive must never extend OTP lifetimes. If a challenge has expired, cancel the message and let the user initiate a fresh challenge per policy.
 
-### 9.5. Reconciliation cho delivery unknown
+### 9.5. Reconciliation for `delivery_unknown`
 
-Dùng provider message reference, callback event hoặc status lookup để xác định outcome. Nếu không thể xác định, giữ unknown và tránh retry mù; quyết định tiếp theo theo challenge validity, duplicate risk và UX policy.
+Use provider message references, callback events, or status lookups to resolve outcomes. If unresolvable, keep `unknown` and avoid blind retries; decide next steps based on challenge validity, duplicate risk, and UX policy.
 
-## 10. Phụ thuộc SMS gateway, aggregator và nhà mạng
+## 10. SMS Gateway, Aggregator, and Carrier Dependencies
 
-SMS thường đi qua nhiều tổ chức và mạng trung gian. Đường đi có thể gồm ứng dụng, SMS gateway, một hoặc nhiều aggregator, SMSC/carrier và thiết bị nhận. Một API endpoint khỏe không có nghĩa mọi route đều khỏe.
+SMS commonly traverses multiple organizations and intermediary networks: application, SMS gateway, one or more aggregators, SMSC/carriers, and receiving handsets. A healthy API endpoint does not mean every route is healthy.
 
-### 10.1. Dependency chain
+### 10.1. Dependency Chain
 
 ~~~mermaid
 flowchart LR
@@ -391,36 +391,36 @@ flowchart LR
     C -.-> A
 ~~~
 
-### 10.2. Các dependency cần inventory
+### 10.2. Dependencies to Inventory
 
-- Provider account/API endpoint.
-- Aggregator và route partner.
-- Originating/destination carrier.
-- Country/region.
-- Sender ID/short code/long code.
-- Template/content registration nếu áp dụng.
-- Throughput/quota.
-- Delivery receipt callback endpoint.
-- Status lookup API.
-- Support/escalation contact và contract.
+- Provider accounts/API endpoints.
+- Aggregators and route partners.
+- Originating/destination carriers.
+- Countries/regions.
+- Sender IDs / short codes / long codes.
+- Template/content registrations where applicable.
+- Throughput/quotas.
+- Delivery receipt callback endpoints.
+- Status lookup APIs.
+- Support/escalation contacts and contracts.
 
-### 10.3. Không chỉ theo dõi provider tổng thể
+### 10.3. Do Not Monitor Only the Overall Provider
 
-Provider có thể phục vụ nhiều quốc gia/carriers. Một route có thể degraded trong khi route khác bình thường. Dashboard nên có dimensions đủ để định vị route mà không tạo cardinality quá lớn.
+A provider serves many countries and carriers. One route may degrade while others remain healthy. Dashboards need dimensions granular enough to pinpoint routes without exploding cardinality.
 
-### 10.4. Country và carrier mapping
+### 10.4. Country and Carrier Mapping
 
-Number portability, roaming và routing changes có thể làm prefix-based assumptions sai. Dùng routing information từ provider/telecom partner theo contract; không tự kết luận carrier chỉ từ một prefix nếu dữ liệu đó không còn authoritative.
+Number portability, roaming, and routing changes invalidate prefix-only assumptions. Use routing data from providers/telecom partners per contract; never infer carriers solely from prefixes if that data is no longer authoritative.
 
-### 10.5. Dependency ownership
+### 10.5. Dependency Ownership
 
-Mỗi provider/route cần owner nội bộ, contact escalation, quota, contract/SLA, maintenance notice path, fallback route và review cadence.
+Every provider/route needs an internal owner, escalation contacts, quotas, contracts/SLAs, maintenance notice paths, fallback routes, and a review cadence.
 
-## 11. Carrier latency và delivery receipt semantics
+## 11. Carrier Latency and Delivery Receipt Semantics
 
-Delivery receipt (DLR) là dữ liệu hữu ích nhưng có giới hạn. Semantics có thể khác nhau giữa carrier, aggregator, country và route.
+Delivery receipts (DLRs) are useful data with limitations. Semantics differ across carriers, aggregators, countries, and routes.
 
-### 11.1. Phân biệt các mốc
+### 11.1. Distinguishing Milestones
 
 - Provider API accepted.
 - Message submitted to carrier/SMSC.
@@ -430,169 +430,169 @@ Delivery receipt (DLR) là dữ liệu hữu ích nhưng có giới hạn. Seman
 - User enters OTP.
 - OTP verified.
 
-Không dùng các trạng thái này thay thế lẫn nhau.
+Never treat these states as interchangeable.
 
-### 11.2. DLR có thể trễ hoặc thiếu
+### 11.2. DLRs Can Be Delayed or Missing
 
-Một route có thể không cung cấp DLR đầy đủ, hoặc callback tới muộn. Vì vậy:
+Some routes lack complete DLRs or deliver callbacks late. Therefore:
 
-- Đo callback lag riêng.
-- Giữ delivery state unknown khi thiếu evidence.
-- Theo dõi DLR coverage theo route.
-- Không suy diễn “không có callback” là “không giao”.
-- Không suy diễn delivered là user saw/read.
+- Measure callback lag separately.
+- Keep delivery state `unknown` when evidence is lacking.
+- Track DLR coverage by route.
+- Never infer "no callback" means "undelivered."
+- Never infer `delivered` means the user saw or read the message.
 
-### 11.3. Callback authentication
+### 11.3. Callback Authentication
 
-Webhook/callback từ provider phải được xác thực theo cơ chế được hỗ trợ (signature, mTLS, secret rotation hoặc cơ chế tương đương). Validate timestamp/replay window, provider message reference và event schema. Callback giả có thể làm sai trạng thái delivery và che giấu incident.
+Provider webhooks/callbacks must be authenticated via supported mechanisms (signatures, mTLS, rotating secrets, or equivalent). Validate timestamps/replay windows, provider message references, and event schemas. Forged callbacks can falsify delivery status and mask incidents.
 
-### 11.4. Out-of-order callbacks
+### 11.4. Out-of-Order Callbacks
 
-Một callback sent đến sau callback delivered không được làm state quay ngược. Lưu immutable event history và áp dụng transition rules theo provider semantics.
+A `sent` callback arriving after a `delivered` callback must not roll state backward. Persist immutable event histories and enforce transition rules aligned with provider semantics.
 
-### 11.5. Status lookup và reconciliation
+### 11.5. Status Lookup and Reconciliation
 
-Khi delivery state unknown:
+When delivery state is `unknown`:
 
-- Query provider status theo message reference nếu khả dụng.
-- Kiểm tra callback ingestion lag.
-- Đối chiếu send request/audit event.
-- Giữ một outcome unknown nếu không có bằng chứng đủ.
-- Không gửi lại OTP đã hết hạn chỉ để ép status thành delivered.
+- Query provider status by message reference if available.
+- Check callback ingestion lag.
+- Reconcile send requests/audit events.
+- Leave outcome `unknown` when evidence is insufficient.
+- Never resend an expired OTP merely to force a `delivered` status.
 
-## 12. Provider routing và failover
+## 12. Provider Routing and Failover
 
-Failover có thể cải thiện delivery khi một route/provider lỗi, nhưng cũng có thể tạo duplicate SMS, sender identity mismatch, chi phí tăng hoặc vi phạm routing policy.
+Failover improves delivery when a route/provider fails, yet can also cause duplicate SMS, sender identity mismatches, higher costs, or routing-policy violations.
 
-### 12.1. Điều kiện cân nhắc failover
+### 12.1. Conditions for Considering Failover
 
-- Provider/route health vượt threshold.
-- Impact trên cohort đủ lớn hoặc route critical bị gián đoạn.
-- Fallback đã được kiểm thử và phê duyệt.
-- Destination/country/sender ID được hỗ trợ.
-- Quota/capacity của fallback còn đủ.
-- Duplicate/ambiguous submissions được xử lý.
-- Security/rate limits vẫn áp dụng.
+- Provider/route health crosses thresholds.
+- Cohort impact is large enough or a critical route is disrupted.
+- Fallback is pre-tested and approved.
+- Destination/country/sender ID is supported.
+- Fallback quota/capacity is sufficient.
+- Duplicate/ambiguous submissions are handled.
+- Security/rate limits remain enforced.
 
-### 12.2. Không failover chỉ vì một timeout
+### 12.2. Do Not Fail Over on a Single Timeout
 
-Timeout đơn lẻ có thể là transient hoặc provider đã nhận request nhưng response bị mất. Kiểm tra idempotency/status trước khi gửi qua route khác.
+A single timeout may be transient or occur after the provider accepted the request while the response was lost. Check idempotency/status before routing elsewhere.
 
-### 12.3. Route selection
+### 12.3. Route Selection
 
-Route policy có thể xét:
+Route policies may evaluate:
 
 - Country/destination network.
-- Provider health và delivery latency.
+- Provider health and delivery latency.
 - Sender ID support/registration.
-- Cost và quota.
+- Cost and quotas.
 - Regulatory/compliance restrictions.
 - Data residency/security constraints.
 - Failover capacity.
 
-### 12.4. Controlled failover
+### 12.4. Controlled Failover
 
-Thực hiện theo từng cohort hoặc percentage:
+Execute by cohort or percentage:
 
-1. Xác minh provider/route failure.
-2. Chọn destination cohort cho phép fallback.
-3. Kiểm tra sender identity và template.
-4. Bật fallback ở mức nhỏ.
-5. Quan sát acceptance, DLR coverage, delivery latency, duplicate và authentication completion.
-6. Mở rộng theo checkpoint.
-7. Roll back route khi primary ổn định theo policy.
+1. Verify provider/route failure.
+2. Select eligible destination cohorts for fallback.
+3. Verify sender identity and templates.
+4. Enable fallback at a small canary percentage.
+5. Observe acceptance, DLR coverage, delivery latency, duplicates, and authentication completion.
+6. Expand at checkpoints.
+7. Roll back routing when primary stabilizes per policy.
 
-### 12.5. Tránh split-brain routing
+### 12.5. Avoiding Split-Brain Routing
 
-Hai provider cùng gửi một challenge có thể khiến người dùng nhận nhiều mã. Dùng một logical delivery intent, idempotency key và route ownership state. Khi failover, biết provider nào đã accepted request; nếu trạng thái ambiguous, thực hiện reconciliation trước khi duplicate send.
+Two providers sending the same challenge can flood the user with codes. Track a single logical delivery intent, idempotency key, and route ownership state. During failover, track which provider accepted the request; if ambiguous, reconcile before issuing a duplicate send.
 
 ### 12.6. Failback
 
-Không tự động chuyển lại primary chỉ vì một health check xanh. Yêu cầu sustained health, quota/route validation, controlled traffic shift và owner approval nếu policy yêu cầu.
+Do not automatically switch back to primary on a single green health check. Require sustained health, quota/route validation, controlled traffic shifting, and owner approval if policy mandates.
 
-## 13. Telecom-specific failure modes
+## 13. Telecom-Specific Failure Modes
 
-### 13.1. Carrier outage hoặc congestion
+### 13.1. Carrier Outage or Congestion
 
-Dấu hiệu:
+Signals:
 
-- Provider accepted bình thường nhưng carrier DLR chậm.
-- Delivery latency tăng theo country/carrier.
-- Route-specific failure codes tăng.
-- Authentication completion giảm ở cohort tương ứng.
+- Provider acceptance looks normal, while carrier DLRs lag.
+- Delivery latency rises by country/carrier.
+- Route-specific failure codes increase.
+- Authentication completion drops for that cohort.
 
 ### 13.2. Roaming
 
-Người dùng roaming có thể nhận SMS qua interconnect khác với mạng home. Một route có thể giao tốt cho subscriber nội địa nhưng chậm khi roaming.
+Roaming users receive SMS via interconnects rather than their home network. A route that works well domestically can lag badly while roaming.
 
-### 13.3. Number portability
+### 13.3. Number Portability
 
-Số điện thoại có thể chuyển nhà mạng nhưng vẫn giữ số. Routing dựa vào prefix cũ có thể sai. Theo dõi portability-related rejects/latency nếu provider cung cấp dữ liệu.
+Phone numbers can port between carriers while keeping the same digits, breaking prefix-based routing assumptions. Monitor portability-related rejections/latency if the provider supplies data.
 
-### 13.4. Sender ID filtering/registration
+### 13.4. Sender ID Filtering / Registration
 
-Sender ID có thể bị chặn, thay đổi hoặc yêu cầu đăng ký theo quốc gia/carrier. Một template hợp lệ ở route này không đảm bảo hợp lệ ở route khác.
+Sender IDs can be blocked, rewritten, or require registration per country/carrier. A template valid on one route may fail on another.
 
-### 13.5. Content/template filtering
+### 13.5. Content / Template Filtering
 
-URL, từ khóa, brand identity hoặc template không khớp có thể ảnh hưởng delivery/filtering. Dùng template đã được phê duyệt, kiểm soát thay đổi và không đưa nội dung nhạy cảm không cần thiết vào SMS.
+URLs, keywords, brand identities, or mismatched templates affect carrier filtering and delivery. Use pre-approved templates, control edits, and omit unnecessary sensitive details from SMS bodies.
 
-### 13.6. Quota và throttling
+### 13.6. Quotas and Throttling
 
-Provider có thể áp throughput theo account, sender, destination hoặc route. Theo dõi rate limit headers/status và tránh retry dồn dập khi đã bị throttled.
+Providers enforce throughput limits per account, sender, destination, or route. Watch rate-limit headers/status codes and avoid aggressive retries once throttled.
 
-### 13.7. Callback endpoint failure
+### 13.7. Callback Endpoint Failure
 
-SMS có thể đã được giao nhưng callback endpoint lỗi, certificate hết hạn hoặc webhook queue backlog. Phân biệt delivery outage với status-observability outage.
+SMS messages may actually arrive while the callback endpoint fails, a certificate expires, or webhook queues back up. Distinguish delivery outages from status-observability outages.
 
-## 14. Tách SMS dependency khỏi các MFA factor khác
+## 14. Separating SMS Dependencies from Other MFA Factors
 
-Không phải mọi MFA đều phụ thuộc carrier. Phân loại đúng giúp response không nhầm một SMS outage với toàn bộ MFA outage.
+Not all MFA depends on carriers. Proper classification keeps responders from mistaking an SMS outage for a total MFA outage.
 
-| Factor/channel | Dependency chính | Clock/health cần theo dõi |
+| Factor / Channel | Primary Dependencies | Clocks / Health to Monitor |
 |---|---|---|
 | SMS OTP | Gateway, aggregator, carrier, handset | Queue age, delivery latency, DLR, user completion. |
 | Voice OTP | Voice provider, PSTN/mobile network | Call setup, answer rate, audio completion. |
-| Push notification | Push service, device token, app delivery | Provider acceptance, push receipt/app acknowledgement, user approval. |
-| TOTP | Authenticator app và server verifier | Time step/skew, verification success, replay/attempt controls. |
+| Push notification | Push service, device token, app delivery | Provider acceptance, push receipt/app ack, user approval. |
+| TOTP | Authenticator app and server verifier | Time step/skew, verification success, replay/attempt controls. |
 | Hardware security key | Client/browser/OS, authenticator, relying party | Ceremony completion, attestation/policy errors, verification. |
 | Passkey | Client platform, authenticator, relying party | WebAuthn ceremony, challenge validation, origin/RP ID checks. |
 
-### 14.1. Factor independence
+### 14.1. Factor Independence
 
-Một fallback không nên phụ thuộc cùng failure domain với factor đang lỗi. Nếu SMS provider lỗi, fallback sang một SMS aggregator khác có thể vẫn dùng chung carrier route. Push có thể cũng phụ thuộc cùng thiết bị/network. Đánh giá independence theo threat model và dependency graph.
+A fallback should not share the same failure domain as the broken factor. If an SMS provider fails, failing over to another SMS aggregator might still traverse the same carrier route. Push may also share the same device/network. Assess independence via threat models and dependency graphs.
 
-### 14.2. Fallback không được làm yếu MFA
+### 14.2. Fallbacks Must Not Weaken MFA
 
-Không tự động hạ từ MFA xuống password-only chỉ vì SMS chậm. Alternative factor phải được enroll/authorize và tuân thủ risk policy. Recovery flow cần kiểm tra danh tính riêng, audit và anti-abuse controls.
+Never auto-downgrade from MFA to password-only because SMS is slow. Alternative factors must be enrolled/authorized and comply with risk policy. Recovery flows need separate identity verification, auditing, and anti-abuse controls.
 
-### 14.3. Availability và assurance
+### 14.3. Availability and Assurance
 
-Tăng availability không được đánh đổi bằng việc chấp nhận factor yếu hơn mà không có risk decision. Theo dõi factor-specific success và assurance/policy compliance riêng.
+Higher availability must not come at the cost of accepting weaker factors without a risk decision. Track factor-specific success and assurance/policy compliance separately.
 
-## 15. Bảo vệ OTP trong queue và notification pipeline
+## 15. Protecting OTPs in Queues and Notification Pipelines
 
-Queue và provider adapter mở rộng bề mặt xử lý dữ liệu xác thực. Mọi thành phần trung gian đều cần được xem xét như một phần của security boundary.
+Queues and provider adapters expand the authentication-data handling surface. Every intermediary component sits inside the security boundary.
 
-### 15.1. Không log OTP plaintext
+### 15.1. Never Log Plaintext OTPs
 
-- Không ghi OTP vào application logs, traces, metrics labels hoặc incident chat.
-- Không đưa OTP vào DLQ payload có thể được nhiều operator đọc.
-- Không lưu OTP trong analytics/event stream.
-- Mask hoặc tokenize recipient identifiers.
-- Giới hạn quyền truy cập message payload và retention.
+- Never write OTPs into application logs, traces, metric labels, or incident chats.
+- Never place OTPs into DLQ payloads readable by broad operator groups.
+- Never store OTPs in analytics/event streams.
+- Mask or tokenize recipient identifiers.
+- Restrict access to message payloads and limit retention.
 
-### 15.2. Bảo vệ OTP nếu phải lưu tạm
+### 15.2. Protecting OTPs If Temporarily Stored
 
-Thiết kế nên hạn chế tối đa nơi lưu OTP. Nếu verifier cần giữ material để so sánh, dùng cơ chế bảo vệ phù hợp với entropy và threat model; OTP ngắn có thể bị brute force offline nếu chỉ hash không có thiết kế chống dò phù hợp. Hạn chế access, thời gian lưu và exposure. Không coi hash đơn giản của OTP là đủ bảo vệ.
+Minimize where OTPs are stored. If the verifier must retain material for comparison, use protections appropriate for low entropy and the threat model; short OTPs can be offline brute-forced if merely hashed without adequate anti-guessing design. Limit access, lifetime, and exposure. Never assume a plain hash of an OTP is sufficient protection.
 
-### 15.3. Không gửi lại challenge đã revoke
+### 15.3. Never Dispatch Revoked Challenges
 
-Consumer phải kiểm tra challenge state tại thời điểm dispatch. Một job đã enqueue trước đó có thể stale vì user đã resend, logout, đổi factor hoặc session bị revoke.
+Consumers must re-check challenge state at dispatch time. An earlier job may now be stale because the user resent, signed out, changed factors, or had their session revoked.
 
-### 15.4. Binding challenge
+### 15.4. Challenge Binding
 
-Challenge phải gắn với:
+Challenges must be bound to:
 
 - User/account reference.
 - Authentication session/transaction.
@@ -601,123 +601,123 @@ Challenge phải gắn với:
 - Attempt budget.
 - Intended purpose (login, step-up, recovery).
 
-Không cho một OTP của session hoặc purpose này xác minh session/purpose khác.
+Never let an OTP issued for one session or purpose verify another session or purpose.
 
-### 15.5. Atomic consume và replay prevention
+### 15.5. Atomic Consumption and Replay Prevention
 
-Khi OTP hợp lệ:
+When a valid OTP is submitted:
 
-- So sánh trong server-side verification path.
-- Kiểm tra challenge chưa expired/revoked/consumed.
-- Kiểm tra attempt budget.
+- Compare along the server-side verification path.
+- Verify the challenge is not expired/revoked/consumed.
+- Verify the attempt budget.
 - Consume atomically.
-- Ghi audit event không chứa OTP.
-- Chặn replay/concurrent duplicate verification theo policy.
+- Emit an audit event containing no OTP.
+- Block replay and concurrent duplicate verifications per policy.
 
-## 16. Rate limiting và abuse protection
+## 16. Rate Limiting and Abuse Protection
 
-SMS OTP có chi phí theo message và có thể bị lạm dụng để gửi hàng loạt, gây khó chịu, tăng chi phí hoặc hỗ trợ enumeration.
+SMS OTP incurs per-message costs and can be abused for bulk messaging, harassment, cost inflation, or account enumeration.
 
-### 16.1. Các chiều rate limit
+### 16.1. Rate-Limit Dimensions
 
 - Per account/user.
 - Per phone number/recipient.
 - Per IP/network/device risk signal.
 - Per session/challenge.
-- Per country/prefix group (thận trọng với false positives).
+- Per country/prefix group (carefully, watching false positives).
 - Per provider/sender/route.
-- Global budget theo thời gian.
+- Global budget over time.
 
-Không dựa vào một dimension duy nhất vì attacker có thể phân tán request qua nhiều IP hoặc target nhiều số.
+Never rely on one dimension alone, as attackers distribute traffic across IPs or target many numbers.
 
-### 16.2. SMS pumping và toll fraud
+### 16.2. SMS Pumping and Toll Fraud
 
-Theo dõi bất thường như:
+Watch for anomalies such as:
 
-- Tăng đột biến request theo quốc gia hoặc prefix.
-- Nhiều số đích ít liên quan tới user base.
-- Delivery cost tăng mà authentication completion không tăng.
-- Resend nhiều lần cho một account/session.
-- Traffic tập trung vào route có giá cao.
-- Provider billing/traffic anomaly.
+- Sudden spikes in requests by country or prefix.
+- Many destination numbers weakly tied to your user base.
+- Rising delivery costs without rising authentication completions.
+- Repeated resends on a single account/session.
+- Traffic concentrated on high-cost routes.
+- Provider billing/traffic anomalies.
 
-### 16.3. Enumeration resistance
+### 16.3. Enumeration Resistance
 
-Thông báo với người dùng nên tránh tiết lộ một số điện thoại có đăng ký hay không nếu threat model yêu cầu chống account enumeration. Response time/error wording cũng không nên tạo side channel rõ ràng.
+User-facing messages should avoid revealing whether a phone number is registered if your threat model requires anti-enumeration. Response timing and error phrasing should also avoid obvious side channels.
 
-### 16.4. SIM swap và number reassignment
+### 16.4. SIM Swap and Number Reassignment
 
-SMS OTP dựa trên khả năng nhận tin ở số điện thoại tại thời điểm đó. SIM swap, port-out fraud hoặc số được cấp lại có thể chuyển quyền nhận tin sang người khác. Với hành động rủi ro cao, cân nhắc step-up bằng factor mạnh hơn, device binding, risk signals hoặc out-of-band recovery policy phù hợp.
+SMS OTP relies on who receives messages at a phone number at that moment. SIM swaps, port-out fraud, or recycled numbers transfer message receipt to someone else. For high-risk actions, consider stepping up with stronger factors, device binding, risk signals, or appropriate out-of-band recovery policies.
 
-### 16.5. Không dùng delivery success làm fraud signal duy nhất
+### 16.5. Never Use Delivery Success as the Sole Fraud Signal
 
-Một SMS được giao không chứng minh người nhận là chủ tài khoản hợp lệ. Kết hợp account/device/session risk, behavioral signals và policy.
+A delivered SMS does not prove the recipient is the legitimate account owner. Combine account/device/session risk, behavioral signals, and policy.
 
-## 17. Privacy, retention và access control
+## 17. Privacy, Retention, and Access Control
 
-Phone number và authentication metadata có thể là dữ liệu cá nhân hoặc nhạy cảm theo policy và luật áp dụng.
+Phone numbers and authentication metadata may be personal or sensitive data under policy and applicable law.
 
-### 17.1. Data minimization
+### 17.1. Data Minimization
 
-- Chỉ giữ recipient identifier cần cho delivery/incident.
-- Dùng masked phone number trong dashboard.
-- Dùng stable pseudonymous reference để phân tích.
-- Không đưa phone number/OTP vào metric labels.
-- Không copy payload vào support ticket hoặc chat rộng.
+- Keep only recipient identifiers needed for delivery/incidents.
+- Display masked phone numbers in dashboards.
+- Use stable pseudonymous references for analytics.
+- Never place phone numbers or OTPs in metric labels.
+- Never paste payloads into support tickets or broad chat channels.
 
 ### 17.2. Retention
 
-Định nghĩa retention riêng cho:
+Define separate retention schedules for:
 
 - Challenge state.
-- Notification payload.
+- Notification payloads.
 - Provider request/response metadata.
 - Delivery receipts.
 - Audit/security events.
 - Aggregated operational metrics.
 
-Retention phải cân bằng điều tra, fraud detection, legal obligations và data minimization.
+Retention must balance investigations, fraud detection, legal obligations, and data minimization.
 
-### 17.3. Role-based access
+### 17.3. Role-Based Access
 
-Operator vận hành queue không mặc nhiên cần xem OTP hoặc full phone number. Provider support không cần access toàn bộ user profile. Dùng least privilege và audit mọi privileged access.
+Queue operators do not by default need to view OTPs or full phone numbers. Provider support does not need full user profiles. Apply least privilege and audit all privileged access.
 
-### 17.4. Incident evidence
+### 17.4. Incident Evidence
 
-Trong incident, dùng message ID, route, country, timestamps, provider status và masked recipient reference. Nếu cần raw personal data để điều tra, chỉ truy cập qua quy trình có thẩm quyền và ghi audit.
+During incidents, use message IDs, routes, countries, timestamps, provider statuses, and masked recipient references. If raw personal data is needed for investigation, access it only via authorized procedures with auditing.
 
-## 18. Observability: metrics, logs, traces và events
+## 18. Observability: Metrics, Logs, Traces, and Events
 
-Observability nên trả lời ba câu hỏi: **message đang ở đâu, vì sao chậm/lỗi, và user authentication có hoàn tất không?**
+Observability should answer three questions: **where is the message, why is it slow/failing, and did user authentication complete?**
 
 ### 18.1. Metrics
 
-Theo dõi tối thiểu:
+Track at minimum:
 
 - Challenge creation rate.
 - Notification enqueue/dequeue rate.
-- Queue depth và oldest age.
+- Queue depth and oldest age.
 - Consumer processing duration/lag.
-- Provider API latency/error/timeout/throttle.
-- Carrier delivery latency và DLR coverage.
+- Provider API latency/errors/timeouts/throttles.
+- Carrier delivery latency and DLR coverage.
 - Expired-before-dispatch count.
 - Delivery unknown count/age.
-- OTP verification success/failure/expiry.
-- Resend rate và challenge attempts.
-- MFA completion rate theo factor/channel.
-- Cost per successful authentication hoặc cost anomaly.
+- OTP verification successes/failures/expiries.
+- Resend rates and challenge attempts.
+- MFA completion rate by factor/channel.
+- Cost per successful authentication or cost anomalies.
 
 ### 18.2. Logs
 
-Log event có correlation ID và state transition. Tránh log OTP, secret, full phone number, full SMS body và raw authentication token.
+Log events with correlation IDs and state transitions. Avoid logging OTPs, secrets, full phone numbers, full SMS bodies, and raw authentication tokens.
 
-### 18.3. Distributed traces
+### 18.3. Distributed Traces
 
-Trace một request từ authentication service qua notification service, broker, provider adapter và callback processor. Không đặt OTP/PII trong span attributes. Có thể dùng opaque IDs và sanitized dimensions.
+Trace requests from authentication service through notification service, broker, provider adapter, and callback processor. Never place OTPs/PII in span attributes. Use opaque IDs and sanitized dimensions.
 
-### 18.4. Event history
+### 18.4. Event History
 
-Giữ các event transition bất biến hoặc có audit history:
+Retain immutable transition events or audit history:
 
 - Challenge created/revoked/expired/consumed.
 - Notification enqueued/dispatched.
@@ -728,93 +728,93 @@ Giữ các event transition bất biến hoặc có audit history:
 
 ### 18.5. Correlation
 
-Liên kết bằng opaque challenge/message/trace IDs. Một challenge có thể tạo nhiều delivery attempts; cần phân biệt logical challenge, logical notification và provider attempt.
+Link via opaque challenge/message/trace IDs. One challenge can spawn multiple delivery attempts; distinguish logical challenges, logical notifications, and provider attempts.
 
-## 19. Metrics và định nghĩa SLI/SLO
+## 19. Metrics and SLI/SLO Definitions
 
-Đặt tên metric theo event và outcome. Tránh dùng một chỉ số “SMS success” bao phủ toàn bộ flow.
+Name metrics after events and outcomes. Avoid a single "SMS success" metric covering the whole flow.
 
-| Metric | Định nghĩa | Dùng để |
+| Metric | Definition | Used For |
 |---|---|---|
-| Queue wait latency | Enqueue → consumer start | Đo độ trễ nội bộ. |
-| Provider API latency | Request sent → response received | Đo gateway/provider API. |
-| Carrier delivery latency | Carrier submit → DLR event time | Đo route theo semantics DLR. |
-| Callback ingestion lag | DLR event time → callback processed | Đo pipeline receipt. |
-| Delivery acceptance rate | Provider accepted / valid send attempts | Đo acceptance, không phải delivery. |
-| DLR delivery rate | Delivered receipts / eligible receipts | Đo route có DLR comparable. |
-| Delivery unknown rate | Unknown outcomes / send attempts | Đo observability/ambiguity. |
-| OTP expiry-before-dispatch | Expired before provider submit / challenges | Phát hiện queue delay ăn hết TTL. |
-| MFA completion rate | Verified sessions / eligible MFA attempts | Đo end-to-end outcome. |
-| Resend rate | Resend requests / eligible sessions | Phát hiện delivery/UX issue hoặc abuse. |
-| Verification failure rate | Failed code checks / verification attempts | Theo dõi lỗi và abuse. |
-| Queue saturation | Queue age/depth so với capacity budget | Cảnh báo backlog. |
+| Queue wait latency | Enqueue -> consumer start | Measuring internal delay. |
+| Provider API latency | Request sent -> response received | Measuring gateway/provider APIs. |
+| Carrier delivery latency | Carrier submit -> DLR event time | Measuring routes per DLR semantics. |
+| Callback ingestion lag | DLR event time -> callback processed | Measuring receipt pipeline health. |
+| Delivery acceptance rate | Provider accepted / valid send attempts | Measuring acceptance, not delivery. |
+| DLR delivery rate | Delivered receipts / eligible receipts | Measuring comparable DLR routes. |
+| Delivery unknown rate | Unknown outcomes / send attempts | Measuring observability/ambiguity. |
+| OTP expiry-before-dispatch | Expired before provider submit / challenges | Detecting queue lag eating TTL. |
+| MFA completion rate | Verified sessions / eligible MFA attempts | Measuring end-to-end outcome. |
+| Resend rate | Resend requests / eligible sessions | Spotting delivery/UX issues or abuse. |
+| Verification failure rate | Failed code checks / verification attempts | Monitoring errors and abuse. |
+| Queue saturation | Queue age/depth relative to capacity budget | Alerting on backlogs. |
 
-### 19.1. Denominator phải rõ
+### 19.1. Clear Denominators
 
-DLR delivery rate chỉ nên tính trên population có DLR semantics tương đương. Nếu một carrier không cung cấp receipt đầy đủ, không coi thiếu receipt là failed delivery và không so sánh route một cách mù quáng.
+Compute DLR delivery rate only across populations with comparable DLR semantics. If a carrier does not provide complete receipts, never count missing receipts as failed deliveries or compare routes blindly.
 
-### 19.2. Phân đoạn
+### 19.2. Segmentation
 
-Phân đoạn theo country, route/provider, carrier nếu authoritative, channel, priority, app version và factor. Giới hạn cardinality; không dùng user ID hoặc phone number làm label.
+Segment by country, route/provider, authoritative carrier if available, channel, priority, app version, and factor. Bound label cardinality; never use user IDs or phone numbers as labels.
 
-### 19.3. SLO theo user outcome
+### 19.3. User-Outcome SLOs
 
-Có thể định nghĩa SLO cho:
+Define SLOs for:
 
-- Tỷ lệ MFA challenge được hoàn tất trong một time budget.
-- Tỷ lệ notification được provider accept trong một budget.
+- Share of MFA challenges completed within a time budget.
+- Share of notifications accepted by providers within budget.
 - Queue wait p95/p99.
-- Expired-before-dispatch dưới threshold.
+- Expired-before-dispatch below threshold.
 
-Provider acceptance SLO không thay thế MFA completion SLO. SLO cần phản ánh trải nghiệm và risk policy.
+Provider acceptance SLOs do not replace MFA completion SLOs. SLOs should reflect user experience and risk policy.
 
-### 19.4. Error budget
+### 19.4. Error Budgets
 
-Theo dõi burn rate của MFA completion và delivery latency theo cohort. Khi budget burn cao, giảm rollout/risk traffic, bật fallback đã phê duyệt hoặc chuyển hướng hỗ trợ theo policy.
+Monitor burn rates for MFA completion and delivery latency by cohort. When burn is high, slow rollouts/risky traffic, enable approved fallbacks, or adjust support routing per policy.
 
-## 20. Alerting: từ symptom tới actionable signal
+## 20. Alerting: From Symptoms to Actionable Signals
 
-Alert phải chỉ ra nơi cần điều tra và action tiếp theo. Tránh alert chỉ dựa trên queue depth mà không có context.
+Alerts should point directly to what to investigate and do next. Avoid alerts based solely on queue depth without context.
 
-### 20.1. Queue alerts
+### 20.1. Queue Alerts
 
-- Oldest message age tiến gần remaining OTP validity budget.
-- Queue wait p95/p99 tăng liên tục.
-- Enqueue rate vượt processing rate.
-- Consumer count giảm hoặc heartbeat lỗi.
-- Expired-before-dispatch tăng.
-- DLQ depth/age vượt threshold.
+- Oldest message age approaches remaining OTP validity budget.
+- Queue wait p95/p99 climbs steadily.
+- Enqueue rate exceeds processing rate.
+- Consumer count drops or heartbeats fail.
+- Expired-before-dispatch rises.
+- DLQ depth/age crosses threshold.
 
-### 20.2. Provider/carrier alerts
+### 20.2. Provider / Carrier Alerts
 
-- Provider API timeout/5xx/throttle tăng.
-- Carrier delivery latency tăng theo route/country.
-- DLR coverage giảm bất thường.
-- Delivery unknown tăng.
-- Sender/route rejection tăng.
-- Provider quota/cost anomaly.
+- Provider API timeouts/5xx/throttling rise.
+- Carrier delivery latency spikes by route/country.
+- DLR coverage drops unexpectedly.
+- `delivery_unknown` rises.
+- Sender/route rejections rise.
+- Provider quota/cost anomalies appear.
 
-### 20.3. Authentication outcome alerts
+### 20.3. Authentication Outcome Alerts
 
-- MFA completion giảm theo factor/channel.
-- OTP expiry rate tăng.
-- Resend rate tăng nhưng completion không tăng.
-- Verification failure/brute-force signals tăng.
-- Login/step-up failure tăng ở cohort.
+- MFA completion drops by factor/channel.
+- OTP expiry rate rises.
+- Resend rate rises without rising completions.
+- Verification failures / brute-force signals spike.
+- Login/step-up failures rise in a cohort.
 
-### 20.4. Alert correlation
+### 20.4. Alert Correlation
 
-Ví dụ: queue age tăng + provider throttling tăng + MFA completion giảm có thể là một incident liên quan. Correlate để giảm alert noise nhưng không che một route-specific failure.
+For example: rising queue age + rising provider throttling + falling MFA completion may be one linked incident. Correlate to cut alert noise without hiding route-specific failures.
 
-### 20.5. No-data không phải healthy
+### 20.5. No Data Is Not Healthy
 
-Nếu DLR hoặc callback metrics mất, hiển thị telemetry gap và alert pipeline health. Không coi series vắng mặt là delivery success.
+If DLR or callback metrics vanish, surface a telemetry gap and alert on pipeline health. Never treat missing series as delivery success.
 
-## 21. Dashboard vận hành
+## 21. Operational Dashboards
 
-Một dashboard hiệu quả nên dẫn từ end-to-end outcome tới từng dependency.
+An effective dashboard drills down from end-to-end outcomes to each dependency.
 
-### 21.1. Executive/service view
+### 21.1. Executive / Service View
 
 - MFA completion rate.
 - Delivery latency p50/p95/p99.
@@ -824,24 +824,24 @@ Một dashboard hiệu quả nên dẫn từ end-to-end outcome tới từng dep
 - Provider status and fallback state.
 - Authentication failures and customer impact.
 
-### 21.2. Queue view
+### 21.2. Queue View
 
 - Depth/oldest age by queue and priority.
-- Enqueue/dequeue rate.
+- Enqueue/dequeue rates.
 - Consumer health/lag.
-- In-flight/retry/DLQ.
+- In-flight/retries/DLQ.
 - Expired/stale jobs.
 
-### 21.3. Telecom view
+### 21.3. Telecom View
 
 - Provider acceptance/latency.
 - Route/carrier DLR rate and latency.
 - DLR coverage.
 - Callback ingestion lag.
 - Country/sender ID rejections.
-- Quota/throttle and cost.
+- Quotas/throttling and cost.
 
-### 21.4. Security view
+### 21.4. Security View
 
 - Resend bursts.
 - Per-recipient/account throttling.
@@ -850,15 +850,15 @@ Một dashboard hiệu quả nên dẫn từ end-to-end outcome tới từng dep
 - Unusual destination countries.
 - Privileged access and config changes.
 
-### 21.5. Annotate changes
+### 21.5. Annotate Changes
 
-Đánh dấu provider/route changes, sender ID changes, template changes, quota updates, retry policy changes, deploys và incidents. Nếu không, correlation có thể bị hiểu sai.
+Mark provider/route updates, sender ID changes, template updates, quota changes, retry-policy changes, deployments, and incidents. Otherwise correlations will be misread.
 
-## 22. PromQL minh họa cho queue và delivery clocks
+## 22. Illustrative PromQL for Queue and Delivery Clocks
 
-Tên metric dưới đây là ví dụ. Cần instrument histogram/counter/gauge theo semantics đã thống nhất và giữ labels có cardinality kiểm soát.
+Metric names below are examples. Instrument histograms, counters, and gauges with consistent semantics and bounded label cardinality.
 
-### 22.1. Queue wait p95
+### 22.1. Queue Wait p95
 
 ~~~promql
 histogram_quantile(
@@ -869,9 +869,9 @@ histogram_quantile(
 )
 ~~~
 
-Đo thời gian từ enqueue tới consumer start. Nếu queue wait tăng, kiểm tra producer rate, consumer capacity, partitioning và downstream throttling.
+Measures time from enqueue to consumer start. If queue wait rises, check producer rates, consumer capacity, partitioning, and downstream throttling.
 
-### 22.2. Oldest message age
+### 22.2. Oldest Message Age
 
 ~~~promql
 max by (queue, region, priority) (
@@ -879,9 +879,9 @@ max by (queue, region, priority) (
 )
 ~~~
 
-Oldest age nên được so sánh với challenge validity budget còn lại, không chỉ một threshold cố định cho mọi channel.
+Compare oldest age against the remaining challenge validity budget rather than one fixed threshold for every channel.
 
-### 22.3. Provider API error ratio
+### 22.3. Provider API Error Ratio
 
 ~~~promql
 sum by (provider, route) (
@@ -896,9 +896,9 @@ clamp_min(
 )
 ~~~
 
-Phân biệt timeout, 4xx/permanent reject, 5xx và throttling bằng reason labels đã chuẩn hóa. Không đưa recipient identifiers vào labels.
+Distinguish timeouts, 4xx/permanent rejections, 5xx, and throttling using normalized reason labels. Never put recipient identifiers in labels.
 
-### 22.4. Expired before dispatch
+### 22.4. Expired Before Dispatch
 
 ~~~promql
 sum by (channel, region) (
@@ -906,9 +906,9 @@ sum by (channel, region) (
 )
 ~~~
 
-Đây là tín hiệu trực tiếp cho thấy queue/dispatch delay có thể làm challenge không còn dùng được.
+This directly signals queue/dispatch delays are rendering challenges unusable.
 
-### 22.5. MFA completion rate
+### 22.5. MFA Completion Rate
 
 ~~~promql
 sum by (factor, region) (
@@ -923,9 +923,9 @@ clamp_min(
 )
 ~~~
 
-Denominator phải phản ánh eligible authentication attempts. Nếu retries/resends tạo nhiều events cho cùng một session, cần deduplicate theo logical attempt ở instrumentation.
+The denominator must reflect eligible authentication attempts. If retries/resends emit multiple events for one session, deduplicate per logical attempt at instrumentation.
 
-### 22.6. Callback ingestion lag p95
+### 22.6. Callback Ingestion Lag p95
 
 ~~~promql
 histogram_quantile(
@@ -936,9 +936,9 @@ histogram_quantile(
 )
 ~~~
 
-Lag này đo event timestamp tới callback processing. Chỉ có ý nghĩa nếu provider event time được tin cậy và clock skew được kiểm soát.
+Measures event timestamp to callback processing. Meaningful only when provider event times are trustworthy and clock skew is controlled.
 
-### 22.7. Alert về retry amplification
+### 22.7. Alerting on Retry Amplification
 
 ~~~promql
 sum by (provider, route) (
@@ -953,13 +953,13 @@ clamp_min(
 )
 ~~~
 
-Tỷ lệ retry tăng cần được xem cùng provider health, queue age và user completion. Không tự động scale consumer khi dependency đã throttling.
+Inspect rising retry ratios alongside provider health, queue age, and user completion. Never auto-scale consumers when dependencies are already throttling.
 
-## 23. SQL mẫu phân tích notification lifecycle
+## 23. Sample SQL for Notification Lifecycle Analysis
 
-Schema minh họa gồm notification_jobs và notification_events. Production schema cần status/quality flags, access controls và retention phù hợp.
+Illustrative schema with `notification_jobs` and `notification_events`. Production schemas need status/quality flags, access controls, and proper retention.
 
-### 23.1. Queue wait và dispatch age
+### 23.1. Queue Wait and Dispatch Age
 
 ~~~sql
 SELECT
@@ -976,7 +976,7 @@ WHERE enqueued_at >= :window_start
   AND consumer_started_at IS NOT NULL;
 ~~~
 
-### 23.2. Expired before provider submission
+### 23.2. Expired Before Provider Submission
 
 ~~~sql
 SELECT
@@ -991,9 +991,9 @@ WHERE expires_at <= COALESCE(provider_submitted_at, CURRENT_TIMESTAMP)
 GROUP BY channel, region;
 ~~~
 
-Query thực tế cần phân biệt expired challenge với job bị cancel/revoke và dùng event history để không kết luận sai khi timestamp đến muộn.
+Production queries should distinguish expired challenges from cancelled/revoked jobs and use event history to avoid misreading late timestamps.
 
-### 23.3. Delivery status theo route
+### 23.3. Delivery Status by Route
 
 ~~~sql
 SELECT
@@ -1008,9 +1008,9 @@ GROUP BY provider, route, status
 ORDER BY provider, route, status;
 ~~~
 
-Chỉ tính delivery rate trên routes có DLR semantics và coverage đủ; status unknown phải được báo riêng.
+Compute delivery rates only on routes with sufficient DLR semantics and coverage; report `unknown` separately.
 
-### 23.4. Callback ingestion lag
+### 23.4. Callback Ingestion Lag
 
 ~~~sql
 SELECT
@@ -1027,7 +1027,7 @@ WHERE event_type = 'delivery_receipt'
 GROUP BY provider, route;
 ~~~
 
-### 23.5. MFA completion theo factor
+### 23.5. MFA Completion by Factor
 
 ~~~sql
 SELECT
@@ -1044,140 +1044,140 @@ WHERE started_at >= :window_start
 GROUP BY factor, region;
 ~~~
 
-Không đưa raw phone number, OTP hoặc user identifier vào kết quả tổng hợp.
+Never include raw phone numbers, OTPs, or user identifiers in aggregated outputs.
 
-## 24. Incident response khi delivery bị suy giảm
+## 24. Incident Response When Delivery Degrades
 
-Khi MFA notification chậm hoặc thất bại, incident response phải bảo vệ khả năng đăng nhập và assurance của authentication flow.
+When MFA notifications slow down or fail, incident response must protect both sign-in availability and authentication assurance.
 
-### 24.1. Triage ban đầu
+### 24.1. Initial Triage
 
-- Xác định factor/channel bị ảnh hưởng.
-- Kiểm tra MFA completion và login/step-up impact.
-- Xác định country/region/route/provider.
-- So sánh queue age, provider latency và DLR/callback lag.
-- Kiểm tra OTP expiry-before-dispatch.
-- Kiểm tra resend/verification failure và abuse signals.
-- Xác minh provider/telecom status nếu có.
+- Identify affected factors/channels.
+- Check MFA completion and login/step-up impact.
+- Identify affected countries/regions/routes/providers.
+- Compare queue age, provider latency, and DLR/callback lag.
+- Check OTP expiry-before-dispatch.
+- Check resend/verification failures and abuse signals.
+- Verify provider/telecom status pages if available.
 
-### 24.2. Severity dựa trên user/security impact
+### 24.2. Severity Based on User and Security Impact
 
-Không phân severity chỉ theo số SMS fail. Cần xét:
+Do not assign severity solely by failed SMS counts. Assess:
 
-- Bao nhiêu users/sessions không thể xác thực?
-- Có bị khóa khỏi critical service/admin access không?
-- Có factor alternative an toàn và đã enroll?
-- Có dấu hiệu abuse, SIM swap, SMS pumping hoặc credential attack?
-- Có ảnh hưởng transaction step-up/security control?
-- Có route/country nào bị ảnh hưởng toàn diện?
+- How many users/sessions cannot authenticate?
+- Are critical services or admin accesses locked out?
+- Are safe, already-enrolled alternative factors available?
+- Are there indicators of abuse, SIM swap, SMS pumping, or credential attacks?
+- Are transaction step-ups/security controls affected?
+- Is an entire route or country impacted?
 
 ### 24.3. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
 | Incident Commander | Severity, priorities, coordination, status. |
 | Authentication lead | Challenge/verification state, expiry, factor behavior. |
-| Messaging lead | Queue, workers, retry, DLQ và dispatch. |
-| Telecom/provider liaison | Route/carrier/provider status, escalation. |
-| Security/fraud lead | Abuse signals, account risk, rate limits, fallback assurance. |
-| Support/comms lead | User guidance, status updates và escalation. |
-| Scribe | Timeline, decisions, owners và evidence. |
+| Messaging lead | Queues, workers, retries, DLQ, and dispatch. |
+| Telecom / provider liaison | Route/carrier/provider status, escalation. |
+| Security / fraud lead | Abuse signals, account risk, rate limits, fallback assurance. |
+| Support / comms lead | User guidance, status updates, and escalation. |
+| Scribe | Timeline, decisions, owners, and evidence. |
 
-Một người có thể kiêm nhiều vai trò trong incident nhỏ; major incident cần phân công rõ.
+One person may cover multiple roles in minor incidents; major incidents need explicit assignments.
 
-### 24.4. Workstreams song song
+### 24.4. Parallel Workstreams
 
 - **Queue:** backlog, age, consumer lag, expired jobs.
-- **Provider:** API health, quota, routing, DLR.
+- **Provider:** API health, quotas, routing, DLRs.
 - **Telecom:** country/carrier/roaming/route status.
 - **Authentication:** challenge creation, TTL, verification, session binding.
 - **Security:** abuse/fraud, enumeration, unusual destinations.
-- **User impact:** login/step-up completion và support reports.
+- **User impact:** login/step-up completion and support reports.
 
-## 25. Mitigation khi queue hoặc telecom dependency lỗi
+## 25. Mitigation When Queues or Telecom Dependencies Fail
 
-Mitigation phải giữ security properties của MFA.
+Mitigation must preserve MFA security properties.
 
-### 25.1. Queue backlog
+### 25.1. Queue Backlog
 
-- Xác định queue/priority/region bị ảnh hưởng.
-- Kiểm tra enqueue vs processing rate.
-- Scale consumer chỉ khi provider/quota còn headroom.
-- Hạ concurrency/retry nếu dependency throttling.
-- Loại bỏ message stale/expired theo policy.
-- Ưu tiên interactive authentication traffic.
-- Theo dõi DLQ và unknown outcomes.
+- Identify affected queues, priorities, and regions.
+- Compare enqueue vs. processing rates.
+- Scale consumers only when providers/quotas have headroom.
+- Lower concurrency/retries if dependencies are throttling.
+- Drop stale/expired messages per policy.
+- Prioritize interactive authentication traffic.
+- Monitor the DLQ and `unknown` outcomes.
 
-### 25.2. Provider API degradation
+### 25.2. Provider API Degradation
 
-- Dùng circuit breaker và bounded retry.
-- Kiểm tra request status/idempotency trước retry.
-- Route failover theo allowlist và policy.
-- Canary fallback trên cohort nhỏ.
-- Theo dõi duplicate delivery và sender identity.
+- Use circuit breakers and bounded retries.
+- Check request status/idempotency before retrying.
+- Fail over routes per allowlist and policy.
+- Canary fallback on a small cohort.
+- Monitor duplicate deliveries and sender identity.
 
-### 25.3. Carrier-specific outage
+### 25.3. Carrier-Specific Outage
 
-- Segment theo country/route/carrier.
-- Tham khảo provider status và escalation.
-- Dùng route khác nếu đã được kiểm thử/cho phép.
-- Thông báo cohort bị ảnh hưởng.
-- Cung cấp alternative factor đã enroll nếu phù hợp.
+- Segment by country/route/carrier.
+- Consult provider status and escalate.
+- Switch to another route if pre-tested and permitted.
+- Notify affected cohorts.
+- Offer enrolled alternative factors where appropriate.
 
-### 25.4. Callback pipeline failure
+### 25.4. Callback Pipeline Failure
 
-- Phân biệt SMS delivery với DLR ingestion.
-- Khôi phục callback endpoint/consumer.
-- Reconcile status qua provider API khi cần.
-- Không resend hàng loạt chỉ vì thiếu callback.
+- Distinguish SMS delivery from DLR ingestion.
+- Restore callback endpoints/consumers.
+- Reconcile statuses via provider APIs when needed.
+- Never bulk-resend merely due to missing callbacks.
 
-### 25.5. OTP expiry do queue delay
+### 25.5. OTP Expiry Caused by Queue Delay
 
-- Ngăn dispatch challenge stale.
-- Tạm giảm enqueue/issue rate theo policy nếu cần.
-- Ưu tiên message còn đủ validity budget.
-- Cho phép user tạo challenge mới theo rate limits.
-- Revoke challenge cũ theo semantics.
-- Không tăng expiry toàn cục để che backlog.
+- Block dispatching stale challenges.
+- Temporarily throttle enqueue/issuance rates per policy if necessary.
+- Prioritize messages with adequate remaining validity budget.
+- Allow users to initiate fresh challenges within rate limits.
+- Revoke old challenges per defined semantics.
+- Never extend global expiry to mask a backlog.
 
-### 25.6. Abuse đang diễn ra
+### 25.6. Active Abuse
 
-- Kích hoạt fraud/security response.
-- Giới hạn recipient/country/route theo risk decision.
-- Bảo vệ account recovery/admin flows.
-- Phối hợp provider về traffic anomaly.
-- Không tắt rate limits để cải thiện delivery.
+- Trigger fraud/security response.
+- Restrict recipients/countries/routes per risk decision.
+- Protect account recovery and admin flows.
+- Coordinate with the provider on traffic anomalies.
+- Never disable rate limits to improve delivery.
 
-## 26. Degraded mode và alternative factor
+## 26. Degraded Mode and Alternative Factors
 
-Nếu SMS delivery bị gián đoạn, trải nghiệm có thể cần alternative path. Alternative phải được thiết kế trước và không làm suy yếu authentication policy.
+When SMS delivery is disrupted, users may need an alternative path. Alternatives must be pre-designed and must not weaken authentication policy.
 
-### 26.1. Các lựa chọn
+### 26.1. Options
 
-- Người dùng chọn TOTP đã đăng ký.
-- Push approval đã enroll trên thiết bị tin cậy.
-- Hardware security key/passkey theo policy.
-- Recovery code đã phát hành an toàn.
-- Assisted account recovery với identity proofing phù hợp.
+- User selects registered TOTP.
+- Enrolled push approval on a trusted device.
+- Hardware security key/passkey per policy.
+- Securely issued recovery codes.
+- Assisted account recovery with appropriate identity proofing.
 
-### 26.2. Không bật fallback ngầm
+### 26.2. Never Enable Silent Fallbacks
 
-Không tự động bỏ MFA, chấp nhận password-only hoặc hạ assurance level cho toàn bộ user chỉ vì SMS provider lỗi. Nếu có emergency exception, cần explicit risk authority, scope, expiry, audit và monitoring.
+Never silently drop MFA, allow password-only login, or lower assurance across all users just because an SMS provider failed. Any emergency exception requires explicit risk authority, scope, expiry, audit, and monitoring.
 
-### 26.3. Fallback independence
+### 26.3. Fallback Independence
 
-Đánh giá alternative có cùng dependency không. Push notification có thể vẫn phụ thuộc push service, app network và device. TOTP giảm phụ thuộc telecom nhưng vẫn cần user đã enroll và server verifier khỏe.
+Check whether the alternative shares dependencies. Push notifications still depend on push services, app connectivity, and devices. TOTP reduces telecom dependency but still requires prior enrollment and a healthy server verifier.
 
-### 26.4. User guidance
+### 26.4. User Guidance
 
-Hướng dẫn người dùng:
+Instruct users:
 
-- Chọn factor thay thế đã đăng ký nếu có.
-- Không chia sẻ OTP với support hoặc nhân viên.
-- Không gửi lại liên tục khi ứng dụng báo đang xử lý.
-- Dùng recovery process chính thức nếu không còn access.
+- Choose an alternative enrolled factor if available.
+- Never share OTPs with support or staff.
+- Avoid tapping resend repeatedly while the app indicates processing.
+- Use official recovery processes if access is completely lost.
 
-## 27. Runbook xử lý queue age tăng
+## 27. Runbook for Rising Queue Age
 
 ~~~text
 1. CONFIRM USER IMPACT
@@ -1211,42 +1211,42 @@ Hướng dẫn người dùng:
     State affected channels/routes, fallback and next update.
 ~~~
 
-### 27.1. Pre-action checks
+### 27.1. Pre-Action Checks
 
-- Đúng queue, region và priority?
-- Current backlog/age được ghi nhận?
-- Provider quota còn headroom?
-- Challenge còn active/valid?
-- Có risk duplicate send?
-- Rate limits và OTP attempt limits vẫn bật?
-- Có stop/rollback condition?
-- Ai có authority và approval?
+- Right queue, region, and priority?
+- Current backlog/age recorded?
+- Does provider quota have headroom?
+- Are challenges still active/valid?
+- Is there duplicate-send risk?
+- Are rate limits and OTP attempt limits still enabled?
+- Are stop/rollback conditions defined?
+- Who holds authority and approval?
 
-### 27.2. Stop conditions
+### 27.2. Stop Conditions
 
-- Provider throttling tăng mạnh.
-- Duplicate SMS vượt threshold.
-- Queue age tăng dù scale.
-- OTP expiry-before-dispatch tăng.
-- MFA completion tiếp tục giảm.
-- Abuse/fraud signal tăng.
-- Fallback route không đáp ứng sender/compliance policy.
+- Provider throttling spikes sharply.
+- Duplicate SMS exceeds threshold.
+- Queue age keeps rising despite scaling.
+- OTP expiry-before-dispatch increases.
+- MFA completion continues falling.
+- Abuse/fraud signals climb.
+- Fallback route violates sender/compliance policy.
 
 ### 27.3. Verification
 
-Không chỉ kiểm tra queue depth giảm. Kiểm tra:
+Do not check only that queue depth dropped. Verify:
 
 - Queue wait p95/p99.
-- Delivery status/latency theo route.
+- Delivery status/latency by route.
 - OTP expiry.
 - Verification success.
 - MFA completion.
-- Duplicate/resend rate.
+- Duplicate/resend rates.
 - Security/fraud indicators.
 
-## 28. Communication khi MFA delivery incident
+## 28. Communication During an MFA Delivery Incident
 
-### 28.1. Internal update
+### 28.1. Internal Update
 
 ~~~text
 MFA DELIVERY INCIDENT — [UTC timestamp]
@@ -1276,37 +1276,37 @@ Next update:
 [Time + timezone]
 ~~~
 
-### 28.2. User-facing guidance
+### 28.2. User-Facing Guidance
 
-Thông báo cần nói rõ:
+Notices should clearly state:
 
-- Kênh MFA nào bị ảnh hưởng.
-- Người dùng có thể thử alternative factor đã đăng ký nào.
-- Có nên đợi hay yêu cầu mã mới theo hướng dẫn.
-- Không bao giờ yêu cầu người dùng cung cấp OTP cho support.
-- Khi nào có cập nhật tiếp theo.
+- Which MFA channel is affected.
+- Which enrolled alternative factors users can try.
+- Whether to wait or request a new code per guidance.
+- That support will never ask users for OTPs.
+- When the next update will arrive.
 
-Không cam kết SMS sẽ tới trong một thời gian nếu chưa có evidence.
+Never promise SMS arrival within a fixed time without evidence.
 
-### 28.3. Provider escalation
+### 28.3. Provider Escalation
 
-Gửi provider:
+Send the provider:
 
-- Message references đã được phép chia sẻ.
+- Shareable message references.
 - UTC time window.
 - Destination country/route.
 - Provider response codes.
 - Delivery/receipt latency.
 - Quota/throttle signals.
-- Sample correlation IDs đã mask.
+- Masked sample correlation IDs.
 
-Không gửi OTP, password hoặc full customer data qua kênh hỗ trợ không được phê duyệt.
+Never send OTPs, passwords, or full customer data through unapproved support channels.
 
-## 29. Post-incident review và cải tiến
+## 29. Post-Incident Review and Improvements
 
-Sau khi delivery phục hồi, cần xác định failure nằm ở đâu và liệu các security controls có bị ảnh hưởng.
+Once delivery recovers, pinpoint where the failure occurred and whether security controls were affected.
 
-### 29.1. Timeline cần giữ
+### 29.1. Timeline to Preserve
 
 - Challenge created.
 - Enqueued/dequeued.
@@ -1318,174 +1318,174 @@ Sau khi delivery phục hồi, cần xác định failure nằm ở đâu và li
 - Retry/failover/config changes.
 - Incident declaration/mitigation/recovery.
 
-### 29.2. Câu hỏi review
+### 29.2. Review Questions
 
-- Queue age có cảnh báo trước khi OTP hết hạn không?
-- Provider accepted có bị hiểu nhầm là delivered?
-- DLR coverage có được phân đoạn theo route?
-- Retry có tạo duplicate hoặc amplify provider load?
-- Challenge stale có bị gửi sau resend/revoke?
-- Callback pipeline có đủ health signals?
-- Fallback có giữ assurance level?
-- Có dấu hiệu SMS pumping/toll fraud?
-- Support guidance có an toàn với pending/unknown states?
+- Did queue age alert before OTPs expired?
+- Was `provider_accepted` mistaken for `delivered`?
+- Was DLR coverage segmented by route?
+- Did retries create duplicates or amplify provider load?
+- Were stale challenges sent after resends/revocations?
+- Did the callback pipeline have adequate health signals?
+- Did fallbacks preserve assurance levels?
+- Were there signs of SMS pumping/toll fraud?
+- Was support guidance safe for pending/unknown states?
 
-### 29.3. Corrective actions
+### 29.3. Corrective Actions
 
-Action có thể bao gồm:
+Actions may include:
 
-- Thêm queue-age/TTL budget alert.
-- Tách queue/priority.
-- Cải thiện idempotency và status reconciliation.
-- Bổ sung route/country dashboards.
-- Kiểm thử failover và failback.
-- Tăng callback authentication/monitoring.
-- Cải thiện fraud/rate-limit controls.
-- Bổ sung alternative factor enrollment.
-- Cập nhật support/incident runbooks.
+- Adding queue-age / TTL-budget alerts.
+- Isolating queues/priorities.
+- Improving idempotency and status reconciliation.
+- Adding route/country dashboards.
+- Testing failover and failback.
+- Strengthening callback authentication/monitoring.
+- Improving fraud/rate-limit controls.
+- Increasing alternative factor enrollment.
+- Updating support/incident runbooks.
 
-### 29.4. Không kết luận carrier là nguyên nhân chỉ vì DLR chậm
+### 29.4. Do Not Blame Carriers Solely Because DLRs Are Slow
 
-Kiểm tra event time, callback ingestion, provider route và handset semantics. Nếu evidence chưa đủ, ghi dependency suspected và làm rõ observability gap.
+Inspect event times, callback ingestion, provider routes, and handset semantics. If evidence is insufficient, record the dependency as suspected and document the observability gap.
 
-## 30. Case study: OTP đến trễ do queue backlog và carrier congestion
+## 30. Case Study: Delayed OTPs from Queue Backlog and Carrier Congestion
 
-### 30.1. Tình huống
+### 30.1. Scenario
 
-Trong một đợt traffic tăng, số MFA SMS requests tăng gấp nhiều lần bình thường. Consumer capacity không tăng kịp; một provider route đồng thời bị throttling. Queue oldest age tăng từ vài giây lên gần thời hạn OTP. Một nhóm users tại country X không nhận được mã kịp thời; users bấm resend nhiều lần làm backlog và cost tăng thêm.
+During a traffic spike, MFA SMS requests jump several times above normal. Consumer capacity does not scale fast enough while one provider route begins throttling. Queue oldest age climbs from a few seconds to nearly the OTP lifetime. A group of users in country X fail to receive codes in time; users tap resend repeatedly, compounding backlog and cost.
 
-**Signals giả định:**
+**Hypothetical signals:**
 
-| Signal | Baseline | During incident |
+| Signal | Baseline | During Incident |
 |---|---:|---:|
-| Queue oldest age | 2 giây | 68 giây |
-| Queue wait p95 | 1 giây | 42 giây |
-| Provider API p95 | 450 ms | 2,8 giây |
-| Provider throttling | 0,2% | 14% |
-| DLR p95 | 8 giây | 55 giây |
-| OTP expiry before dispatch | 0,1% | 9% |
-| MFA completion | 98,5% | 83% |
+| Queue oldest age | 2 seconds | 68 seconds |
+| Queue wait p95 | 1 second | 42 seconds |
+| Provider API p95 | 450 ms | 2.8 seconds |
+| Provider throttling | 0.2% | 14% |
+| DLR p95 | 8 seconds | 55 seconds |
+| OTP expiry before dispatch | 0.1% | 9% |
+| MFA completion | 98.5% | 83% |
 | Resend rate | 3% | 19% |
 
-Các số liệu chỉ là ví dụ để luyện phân tích; threshold thực tế phải dựa trên SLO, challenge lifetime và provider contract.
+Figures are purely illustrative for analysis practice; real thresholds depend on SLOs, challenge lifetimes, and provider contracts.
 
 ### 30.2. Triage
 
-Nhóm xác nhận:
+The team confirms:
 
-- Ảnh hưởng chủ yếu SMS OTP, không ảnh hưởng TOTP/passkey.
-- Queue age tăng ở priority queue của SMS.
-- Provider API latency/throttling tăng.
-- Country X có DLR latency cao hơn các country khác.
-- Callback ingestion lag vẫn ổn định, nên không phải mọi độ trễ đều nằm ở callback processor.
+- Impact centers on SMS OTP; TOTP/passkeys are unaffected.
+- Queue age is climbing in the SMS priority queue.
+- Provider API latency and throttling are elevated.
+- Country X exhibits much higher DLR latency than other countries.
+- Callback ingestion lag remains steady, ruling out the callback processor as the primary delay.
 
-### 30.3. Quyết định
+### 30.3. Decisions
 
-- IC được chỉ định và severity được đánh giá theo login/step-up impact.
-- Messaging lead giảm retry concurrency và tách traffic theo priority.
-- Provider liaison xác minh route congestion và quota.
-- Fallback route được kiểm tra sender ID/country support trước khi canary.
-- Authentication lead đảm bảo stale challenges không được dispatch.
-- Security lead theo dõi resend bursts và destination anomalies.
+- IC assigned and severity rated by login/step-up impact.
+- Messaging lead cuts retry concurrency and isolates traffic by priority.
+- Provider liaison verifies route congestion and quotas.
+- Fallback route checked for sender ID/country support prior to canarying.
+- Authentication lead ensures stale challenges are not dispatched.
+- Security lead watches resend bursts and destination anomalies.
 
 ### 30.4. Mitigation
 
-1. Dừng retry storm bằng bounded backoff/jitter.
-2. Scale consumer có kiểm soát khi provider capacity cho phép.
-3. Drop/cancel expired or revoked jobs theo policy.
-4. Canary một cohort nhỏ qua fallback route đã được phê duyệt.
-5. Hướng dẫn users dùng factor alternative đã enroll.
-6. Reconcile delivery unknown, tránh resend mù.
+1. Stop the retry storm using bounded backoff/jitter.
+2. Scale consumers under control where provider capacity allows.
+3. Drop/cancel expired or revoked jobs per policy.
+4. Canary a small cohort onto the approved fallback route.
+5. Guide users to use enrolled alternative factors.
+6. Reconcile `delivery_unknown` messages instead of blindly resending.
 
-### 30.5. Recovery verification
+### 30.5. Recovery Verification
 
-Nhóm không chỉ nhìn queue depth. Họ xác nhận:
+The team looks beyond queue depth and verifies:
 
-- Queue wait p95/p99 trở về budget.
-- OTP expiry-before-dispatch giảm.
-- Provider throttle và DLR latency cải thiện theo route.
-- MFA completion phục hồi theo cohort.
-- Resend rate giảm.
-- Không có tăng bất thường duplicate SMS hoặc fraud signals.
+- Queue wait p95/p99 returns within budget.
+- OTP expiry-before-dispatch drops.
+- Provider throttling and DLR latency improve per route.
+- MFA completion recovers by cohort.
+- Resend rate falls.
+- No abnormal surge in duplicate SMS or fraud signals.
 
 ### 30.6. Lessons
 
-- Queue capacity phải được thiết kế theo burst và downstream quota.
-- Provider acceptance không phải delivery confirmation.
-- Queue age cần được so với OTP validity budget.
-- Resend có thể khuếch đại incident.
-- Failover phải được kiểm tra theo country/sender identity.
-- Security controls cần giữ nguyên trong degraded mode.
+- Queue capacity must be sized for bursts and downstream quotas.
+- Provider acceptance is not delivery confirmation.
+- Queue age must be compared against the OTP validity budget.
+- Resends can amplify incidents.
+- Failover must be validated by country and sender identity.
+- Security controls must hold steady in degraded mode.
 
-## 31. Capacity planning và load testing
+## 31. Capacity Planning and Load Testing
 
-Queue và provider limits cần được biết trước incident, không chỉ khi backlog đã tăng.
+Queue and provider limits must be understood before an incident, not after backlogs form.
 
-### 31.1. Capacity model
+### 31.1. Capacity Model
 
-Ước lượng:
+Estimate:
 
 - Peak challenge creation rate.
-- Burst duration và concurrency.
+- Burst duration and concurrency.
 - Average/percentile message processing time.
-- Provider/route throughput quota.
+- Provider/route throughput quotas.
 - Carrier-specific throughput.
 - Retry amplification.
 - Callback volume.
 - DLQ/reconciliation load.
-- Headroom cho failover.
+- Failover headroom.
 
-### 31.2. Queue drain estimate
+### 31.2. Queue Drain Estimate
 
-Nếu backlog có B messages, sustainable processing rate là μ messages/second và enqueue rate là λ:
+With a backlog of B messages, sustainable processing rate μ messages/second, and enqueue rate λ:
 
 \[
 \text{Net drain rate} = \mu - \lambda
 \]
 
-Chỉ khi μ lớn hơn λ thì backlog mới giảm. Ước lượng thời gian drain gần đúng:
+The backlog shrinks only when μ exceeds λ. Approximate drain time:
 
 \[
 \text{Drain time} \approx \frac{B}{\mu - \lambda}
 \]
 
-Đây là mô hình đơn giản; cần tính retry, priority, partition imbalance, provider quota và variable processing time.
+This is a simplified model; account for retries, priorities, partition skew, provider quotas, and variable processing times.
 
-### 31.3. Load test cần đo end-to-end
+### 31.3. Load Tests Must Measure End-to-End
 
 - Queue wait.
 - Provider acceptance/latency.
 - DLR coverage/latency.
 - OTP expiry.
 - MFA completion.
-- Retry/duplicate.
+- Retries/duplicates.
 - Rate-limit behavior.
-- Cost/quota.
+- Cost/quotas.
 
-Không chỉ benchmark broker throughput nếu bottleneck thực tế nằm ở carrier/provider.
+Do not benchmark only broker throughput if the real bottleneck sits at the carrier/provider.
 
-### 31.4. Failure injection có kiểm soát
+### 31.4. Controlled Failure Injection
 
-Mô phỏng:
+Simulate:
 
 - Provider 429/5xx/timeouts.
 - Delayed/missing callbacks.
 - Carrier route latency.
-- Consumer crash/rebalance.
-- Queue burst.
+- Consumer crashes/rebalances.
+- Queue bursts.
 - Duplicate/out-of-order callbacks.
 - Clock skew.
 - DLQ growth.
 
-Test trong sandbox/staging hoặc game day đã được phê duyệt; không tạo traffic giả tới số điện thoại thật ngoài phạm vi cho phép.
+Test in sandbox/staging or approved game days; never send synthetic traffic to real unauthorized phone numbers.
 
-## 32. Quản lý thay đổi đối với route, template và retry policy
+## 32. Change Management for Routes, Templates, and Retry Policies
 
-Một thay đổi nhỏ có thể ảnh hưởng delivery ở một quốc gia hoặc carrier cụ thể.
+A minor change can disrupt delivery in a specific country or carrier.
 
-### 32.1. Change record
+### 32.1. Change Record
 
-Ghi:
+Document:
 
 - Provider/route/country scope.
 - Sender ID/template.
@@ -1496,213 +1496,213 @@ Ghi:
 - Owner/approver.
 - Start/end window.
 
-### 32.2. Pre-deployment checks
+### 32.2. Pre-Deployment Checks
 
-- Provider/carrier support đã xác minh?
-- Template/content registration đúng?
-- Rate/quota phù hợp?
-- Callback signature/endpoint hoạt động?
-- Challenge TTL và queue freshness logic được kiểm thử?
-- Idempotency/failover behavior được kiểm thử?
-- Security/fraud controls giữ nguyên?
+- Provider/carrier support verified?
+- Template/content registration accurate?
+- Rates/quotas appropriate?
+- Callback signatures/endpoints working?
+- Challenge TTL and queue freshness logic tested?
+- Idempotency/failover behavior tested?
+- Security/fraud controls intact?
 
-### 32.3. Canary và rollout
+### 32.3. Canary and Rollout
 
-Rollout theo country/route/cohort nhỏ, kiểm tra:
+Roll out to a small country/route/cohort, checking:
 
-- Acceptance và delivery latency.
+- Acceptance and delivery latency.
 - DLR coverage.
 - OTP expiry.
 - MFA completion.
-- Resend/duplicate.
+- Resends/duplicates.
 - Cost/throttling.
 
 ### 32.4. Rollback
 
-Rollback phải biết route nào đang sở hữu delivery intent, tránh gửi lại cùng challenge qua primary và fallback. Xác minh active attempts trước khi chuyển route.
+Rollback must know which route owns each delivery intent to avoid resending the same challenge across primary and fallback. Check active attempts before switching routes.
 
-## 33. Những anti-pattern trong vận hành MFA notification
+## 33. Anti-Patterns in MFA Notification Operations
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| Provider accepted = delivered | Đánh giá sai user outcome. | Tách provider acceptance, DLR và verification. |
-| Chỉ theo queue depth | Bỏ sót message cũ gần expiry. | Queue age p95/p99 và oldest age. |
-| Retry vô hạn | Retry storm, duplicate, chi phí tăng. | Backoff, jitter, max attempts và retry budget. |
-| Resend cùng OTP sau khi stale | User nhận mã hết hạn. | Freshness check, revoke/supersede policy. |
-| Failover ngay khi timeout | Duplicate send qua nhiều provider. | Status reconciliation và idempotency. |
-| Replay DLQ không kiểm tra expiry | Gửi challenge hết hạn. | Validate state/TTL trước re-drive. |
-| Scale consumer khi provider throttling | Làm downstream quá tải hơn. | Kiểm tra quota và route capacity. |
-| Một queue cho mọi traffic | Bulk/tenant burst ảnh hưởng MFA. | Priority/isolation/fairness. |
-| Không đo DLR coverage | So sánh route sai. | Báo coverage và unknown riêng. |
-| Dùng full phone number làm metric label | Cardinality cao và lộ PII. | Mask/pseudonymize; aggregate labels. |
-| Log OTP plaintext | Lộ credential. | Không log OTP; access/retention tối thiểu. |
-| Fallback sang password-only | Hạ assurance không kiểm soát. | Alternative factor đã enroll hoặc exception có authority. |
-| Không giám sát SMS pumping | Cost/fraud tăng. | Multi-dimensional rate limit và anomaly detection. |
-| Không phân biệt callback delay | Chẩn đoán nhầm carrier outage. | Event time, received time, processed time. |
-| Đóng incident khi queue depth giảm | MFA completion có thể chưa phục hồi. | Verify end-to-end outcome theo cohort. |
+| Provider accepted = delivered | Misjudges user outcome. | Separate provider acceptance, DLR, and verification. |
+| Tracking only queue depth | Misses old messages nearing expiry. | Queue age p95/p99 and oldest age. |
+| Infinite retries | Retry storms, duplicates, inflated cost. | Backoff, jitter, max attempts, and retry budgets. |
+| Resending same OTP when stale | User receives an expired code. | Freshness checks, revoke/supersede policy. |
+| Immediate failover on timeout | Duplicate sends across providers. | Status reconciliation and idempotency. |
+| Replaying DLQ without checking expiry | Dispatches expired challenges. | Validate state/TTL before re-drive. |
+| Scaling consumers while provider throttles | Overloads downstream further. | Check quotas and route capacity. |
+| One queue for all traffic | Bulk/tenant bursts starve MFA. | Priority/isolation/fairness. |
+| Not measuring DLR coverage | Invalid route comparisons. | Report coverage and `unknown` separately. |
+| Full phone number in metric labels | High cardinality and PII leak. | Mask/pseudonymize; aggregate labels. |
+| Logging plaintext OTPs | Credential leakage. | Never log OTPs; least-privilege access/retention. |
+| Falling back to password-only | Uncontrolled assurance drop. | Enrolled alternative factor or authorized exception. |
+| Not monitoring SMS pumping | Cost/fraud spikes. | Multi-dimensional rate limits and anomaly detection. |
+| Ignoring callback delay | Misdiagnoses carrier outage. | Event time, received time, processed time. |
+| Closing incident when queue depth drops | MFA completion may remain broken. | Verify end-to-end outcome by cohort. |
 
-## 34. Checklist vận hành hàng ngày
+## 34. Daily Operations Checklist
 
-### Queue và clocks
+### Queues and Clocks
 
-- [ ] Queue oldest age và p95/p99 wait nằm trong budget?
-- [ ] Enqueue/dequeue rate ổn định?
-- [ ] Consumer healthy và partition distribution hợp lý?
-- [ ] Expired-before-dispatch không tăng?
-- [ ] Retry/DLQ/unknown outcomes có owner?
+- [ ] Are queue oldest age and p95/p99 wait within budget?
+- [ ] Are enqueue/dequeue rates steady?
+- [ ] Are consumers healthy and partitions balanced?
+- [ ] Is expired-before-dispatch flat/low?
+- [ ] Do retries, DLQ, and `unknown` outcomes have owners?
 
-### Provider và telecom
+### Providers and Telecom
 
-- [ ] Provider API latency/error/throttle bình thường?
-- [ ] DLR coverage và callback lag ổn định?
-- [ ] Route/country/carrier anomalies được theo dõi?
-- [ ] Quota/cost headroom đủ?
-- [ ] Sender ID/template registration không thay đổi ngoài kế hoạch?
+- [ ] Are provider API latency, errors, and throttling normal?
+- [ ] Are DLR coverage and callback lag stable?
+- [ ] Are route/country/carrier anomalies monitored?
+- [ ] Is quota/cost headroom sufficient?
+- [ ] Have sender ID/template registrations remained unchanged unless planned?
 
-### Authentication và security
+### Authentication and Security
 
-- [ ] MFA completion rate theo factor/cohort đạt SLO?
-- [ ] OTP expiry/replay/attempt limits hoạt động?
-- [ ] Resend và SMS pumping signals được giám sát?
-- [ ] OTP/PII không xuất hiện trong logs/metrics?
-- [ ] Alternative factors và recovery flows hoạt động theo policy?
+- [ ] Are MFA completion rates by factor/cohort meeting SLOs?
+- [ ] Are OTP expiry, replay, and attempt limits working?
+- [ ] Are resend and SMS pumping signals monitored?
+- [ ] Are OTPs/PII absent from logs and metrics?
+- [ ] Are alternative factors and recovery flows operating per policy?
 
-### Incident readiness
+### Incident Readiness
 
-- [ ] Provider/route owners và escalation contacts còn hiệu lực?
-- [ ] Fallback đã được test?
-- [ ] Runbook/stop conditions/rollback cập nhật?
-- [ ] Callback credentials/certificates còn hạn?
-- [ ] Dashboard và alerts có heartbeat/no-data checks?
+- [ ] Are provider/route owners and escalation contacts current?
+- [ ] Have fallbacks been tested?
+- [ ] Are runbooks, stop conditions, and rollbacks up to date?
+- [ ] Are callback credentials and certificates valid?
+- [ ] Do dashboards and alerts include heartbeat/no-data checks?
 
-## 35. Bài tập tự kiểm tra và đáp án
+## 35. Self-Check Exercises and Answers
 
-### Bài 1 — Provider accepted
+### Exercise 1 — Provider Accepted
 
-SMS API trả HTTP 202. Có thể thông báo người dùng đã nhận OTP không?
+The SMS API returns HTTP 202. Can we tell the user they have received the OTP?
 
-**Đáp án:** Không. Chỉ biết provider đã accept request theo API contract; cần DLR/user completion evidence riêng.
+**Answer:** No. We only know the provider accepted the request per API contract; separate DLR and user completion evidence are needed.
 
-### Bài 2 — Queue age
+### Exercise 2 — Queue Age
 
-Queue depth thấp nhưng oldest message age vượt phần lớn OTP validity window. Điều này có thể nói lên điều gì?
+Queue depth is low, yet oldest message age exceeds most of the OTP validity window. What might this indicate?
 
-**Đáp án:** Một số message bị starvation hoặc partition/priority stuck. Queue age và expiry budget quan trọng hơn depth đơn lẻ.
+**Answer:** Some messages are starving, or a partition/priority is stuck. Queue age and expiry budget matter more than depth alone.
 
-### Bài 3 — Retry timeout
+### Exercise 3 — Retry Timeout
 
-Provider call timeout nhưng không rõ provider đã nhận request. Có nên gửi lại ngay qua provider thứ hai?
+A provider call times out and it is unclear whether the provider received it. Should we immediately resend via a second provider?
 
-**Đáp án:** Không. Reconcile status/idempotency trước; nếu vẫn unknown, áp dụng policy tránh duplicate và bảo vệ challenge expiry.
+**Answer:** No. Reconcile status/idempotency first; if still unknown, apply policies that avoid duplicates and respect challenge expiry.
 
-### Bài 4 — DLR delayed
+### Exercise 4 — Delayed DLR
 
-DLR callback tới chậm 40 giây nhưng provider event time cho thấy carrier báo delivered sau 5 giây. Độ trễ nằm ở đâu?
+A DLR callback arrives 40 seconds late, yet provider event time shows the carrier reported delivered after 5 seconds. Where is the delay?
 
-**Đáp án:** Có thể callback ingestion/processing delay; so sánh event_at, received_at và processed_at.
+**Answer:** Likely callback ingestion/processing lag; compare `event_at`, `received_at`, and `processed_at`.
 
-### Bài 5 — OTP gần expiry
+### Exercise 5 — OTP Near Expiry
 
-Message đã chờ queue gần hết validity. Có nên kéo dài expiry tự động?
+A message waited in the queue nearly until validity ends. Should expiry be extended automatically?
 
-**Đáp án:** Không mặc định. Kiểm tra freshness, hủy message stale và yêu cầu challenge mới theo policy/rate limit; không mở rộng cửa sổ tấn công để che backlog.
+**Answer:** Not by default. Check freshness, cancel stale messages, and require a new challenge per policy/rate limits; never widen attack windows to mask backlogs.
 
-### Bài 6 — Carrier outage
+### Exercise 6 — Carrier Outage
 
-Provider API bình thường nhưng DLR latency tăng tại một country. Nên kiểm tra gì?
+The provider API looks healthy, yet DLR latency rises in one country. What should you inspect?
 
-**Đáp án:** Route/carrier/SMSC, roaming/interconnect, sender ID, quota và DLR semantics theo country; không kết luận provider API khỏe nghĩa là delivery khỏe.
+**Answer:** Route/carrier/SMSC, roaming/interconnects, sender IDs, quotas, and country-level DLR semantics; never assume healthy provider APIs equal healthy delivery.
 
-### Bài 7 — Callback outage
+### Exercise 7 — Callback Outage
 
-MFA completion vẫn bình thường nhưng DLR callbacks biến mất. Có phải SMS delivery outage không?
+MFA completion remains normal while DLR callbacks vanish. Is this an SMS delivery outage?
 
-**Đáp án:** Chưa thể kết luận. Kiểm tra callback endpoint, certificate, webhook queue và provider status lookup; có thể là observability outage.
+**Answer:** Not yet conclusive. Check callback endpoints, certificates, webhook queues, and provider status lookups; it may be an observability outage.
 
-### Bài 8 — Retry amplification
+### Exercise 8 — Retry Amplification
 
-Provider trả 429 nhưng consumer tăng concurrency và retry nhanh. Hậu quả?
+The provider returns 429, yet consumers scale concurrency up and retry rapidly. What happens?
 
-**Đáp án:** Có thể làm throttling/backlog nặng hơn. Áp backoff/jitter, retry budget, circuit breaker và route capacity checks.
+**Answer:** Throttling and backlogs worsen. Enforce backoff/jitter, retry budgets, circuit breakers, and route capacity checks.
 
-### Bài 9 — DLQ replay
+### Exercise 9 — DLQ Replay
 
-DLQ có OTP challenge đã hết hạn. Có được re-drive?
+The DLQ contains expired OTP challenges. May they be re-driven?
 
-**Đáp án:** Không. Hủy job stale; user cần challenge mới theo policy.
+**Answer:** No. Cancel stale jobs; users need fresh challenges per policy.
 
-### Bài 10 — Duplicate callbacks
+### Exercise 10 — Duplicate Callbacks
 
-Callback delivered đến trước callback sent. State processor nên làm gì?
+A `delivered` callback arrives before `sent`. What should the state processor do?
 
-**Đáp án:** Lưu event history, áp transition ordering/idempotency; không để callback cũ ghi đè trạng thái mới.
+**Answer:** Persist event history and apply transition ordering/idempotency; never let older callbacks overwrite newer states.
 
-### Bài 11 — MFA completion
+### Exercise 11 — MFA Completion
 
-Provider delivery rate 99% nhưng MFA completion chỉ 70%. Có thể kết luận carrier là nguyên nhân?
+Provider delivery rate is 99% while MFA completion is only 70%. Can you conclude the carrier is at fault?
 
-**Đáp án:** Không. Kiểm tra user behavior, expiry, UX, challenge binding, verification failures, fraud controls và factor mix.
+**Answer:** No. Inspect user behavior, expiry, UX, challenge binding, verification failures, fraud controls, and factor mix.
 
-### Bài 12 — SMS pumping
+### Exercise 12 — SMS Pumping
 
-Requests tăng đột biến tới một số quốc gia, chi phí tăng nhưng verified sessions không tăng. Cần làm gì?
+Requests spike to certain countries, costs jump, yet verified sessions stay flat. What must you do?
 
-**Đáp án:** Kích hoạt fraud/security investigation, multi-dimensional rate limits, kiểm tra destination/route anomalies và phối hợp provider.
+**Answer:** Trigger fraud/security investigation, multi-dimensional rate limits, inspect destination/route anomalies, and coordinate with the provider.
 
-### Bài 13 — SIM swap
+### Exercise 13 — SIM Swap
 
-SMS được giao thành công sau khi user báo số điện thoại vừa bị chuyển SIM. Có thể coi MFA an toàn không?
+An SMS delivers successfully after a user reports their number just underwent a SIM swap. Can MFA be considered safe?
 
-**Đáp án:** Không. Delivery không chứng minh người nhận hợp lệ. Áp dụng risk policy, step-up bằng factor mạnh hơn hoặc account recovery controls.
+**Answer:** No. Delivery does not prove the rightful recipient. Apply risk policies, step-up with stronger factors, or account recovery controls.
 
-### Bài 14 — Factor fallback
+### Exercise 14 — Factor Fallback
 
-SMS route lỗi. Có nên tự động cho đăng nhập bằng password-only?
+An SMS route fails. Should you automatically allow password-only login?
 
-**Đáp án:** Không. Dùng alternative factor đã enroll hoặc exception có risk authority, scope, expiry và audit.
+**Answer:** No. Use enrolled alternative factors or exceptions backed by risk authority, scope, expiry, and auditing.
 
-### Bài 15 — Queue scaling
+### Exercise 15 — Queue Scaling
 
-Queue backlog tăng nhưng provider quota đã chạm giới hạn. Scale thêm consumer có giải quyết không?
+Queue backlog grows while provider quotas are already maxed out. Will scaling consumers fix it?
 
-**Đáp án:** Không nhất thiết; có thể tăng throttling. Giảm retry/concurrency, phân loại traffic, làm việc với provider và dùng fallback đã phê duyệt.
+**Answer:** Not necessarily; it can increase throttling. Reduce retries/concurrency, prioritize traffic, work with the provider, and use approved fallbacks.
 
-### Bài 16 — DLR coverage
+### Exercise 16 — DLR Coverage
 
-Route A có DLR đầy đủ, route B chỉ trả acceptance. Có thể so sánh delivery rate bằng cùng denominator không?
+Route A provides full DLRs while route B returns only acceptance. Can you compare their delivery rates using the same denominator?
 
-**Đáp án:** Không. Semantics/coverage khác nhau; báo acceptance và delivery metrics riêng, ghi rõ unknown coverage.
+**Answer:** No. Semantics and coverage differ; report acceptance and delivery metrics separately and document unknown coverage.
 
-### Bài 17 — Clock skew
+### Exercise 17 — Clock Skew
 
-OTP verifier dùng client timestamp để chấp nhận code đã hết hạn. Rủi ro?
+An OTP verifier uses client timestamps to accept expired codes. What is the risk?
 
-**Đáp án:** Client time không authoritative và có thể bị thao túng. Dùng server-side trusted time, expiry policy và kiểm soát clock skew.
+**Answer:** Client time is untrustworthy and manipulable. Use trusted server-side time, expiry policies, and clock-skew controls.
 
-### Bài 18 — Data privacy
+### Exercise 18 — Data Privacy
 
-Operator muốn thêm full phone number vào Prometheus label để tìm lỗi theo user. Có nên không?
+An operator wants to put full phone numbers into Prometheus labels to debug per-user errors. Should you allow this?
 
-**Đáp án:** Không. Cardinality và privacy risk cao. Dùng masked/pseudonymous references trong access-controlled logs, aggregate metrics theo route/cohort.
+**Answer:** No. High cardinality and privacy risk. Use masked/pseudonymous references in access-controlled logs and aggregate metrics by route/cohort.
 
-### Bài 19 — Recovery verification
+### Exercise 19 — Recovery Verification
 
-Queue depth giảm về 0 nhưng MFA completion vẫn thấp. Incident đã resolved chưa?
+Queue depth drops to 0, yet MFA completion remains low. Is the incident resolved?
 
-**Đáp án:** Chưa. Kiểm tra provider/carrier delivery, callback lag, expiry, verification và user outcome theo cohort.
+**Answer:** No. Check provider/carrier delivery, callback lag, expiry, verification, and user outcomes by cohort.
 
-### Bài 20 — Case tổng hợp
+### Exercise 20 — Comprehensive Case
 
-Queue oldest age tăng, provider throttling 14%, DLR chậm ở một country, resend rate tăng và OTP expiry-before-dispatch lên 9%. Ba ưu tiên đầu tiên?
+Queue oldest age rises, provider throttling hits 14%, DLRs slow in one country, resend rates climb, and OTP expiry-before-dispatch reaches 9%. What are the top three priorities?
 
-**Đáp án:** (1) Kích hoạt incident và xác định user/factor/country impact; (2) giảm retry amplification, bảo vệ challenge freshness/rate limits và kiểm tra provider/route capacity; (3) áp fallback đã phê duyệt theo cohort, reconcile ambiguous sends và verify MFA completion. Không kéo dài OTP TTL hàng loạt hoặc hạ MFA xuống password-only.
+**Answer:** (1) Declare an incident and scope user/factor/country impact; (2) stop retry amplification, protect challenge freshness/rate limits, and check provider/route capacity; (3) apply approved cohort fallbacks, reconcile ambiguous sends, and verify MFA completion. Never extend OTP TTLs en masse or downgrade MFA to password-only.
 
-## 36. Kết luận
+## 36. Conclusion
 
-Vận hành MFA notification cần quan sát toàn bộ hành trình từ challenge creation tới verification. Tách queue wait, provider API latency, carrier delivery latency, callback ingestion lag và user completion time; phân biệt provider accepted với delivery receipt và delivery receipt với authentication success.
+Operating MFA notifications requires end-to-end visibility from challenge creation to verification. Separate queue wait, provider API latency, carrier delivery latency, callback ingestion lag, and user completion time; distinguish `provider_accepted` from delivery receipts and delivery receipts from authentication success.
 
-Queue cần được quản lý bằng oldest age, backlog growth, consumer health, retry budget, DLQ và challenge freshness. Telecom dependencies cần được phân đoạn theo provider, route, country, carrier, roaming và sender identity. Failover phải có idempotency, route ownership, controlled rollout và verification để tránh duplicate SMS hoặc hạ assurance.
+Manage queues via oldest age, backlog growth, consumer health, retry budgets, DLQs, and challenge freshness. Segment telecom dependencies by provider, route, country, carrier, roaming, and sender identity. Failover requires idempotency, route ownership, controlled rollouts, and verification to avoid duplicate SMS or assurance drops.
 
-Security controls phải tồn tại xuyên suốt pipeline: không log OTP plaintext, bind challenge với session/purpose, enforce expiry bằng server time, consume one-time atomically, giới hạn attempts/resends, phát hiện SMS pumping và bảo vệ PII. Khi incident xảy ra, ưu tiên xác định user impact, định vị clock bị chậm, giữ nguyên MFA assurance và xác minh end-to-end completion trước khi tuyên bố phục hồi.
+Security controls must hold across the entire pipeline: never log plaintext OTPs, bind challenges to sessions/purposes, enforce expiry via server time, consume one-time atomically, cap attempts/resends, detect SMS pumping, and protect PII. During incidents, prioritize scoping user impact, locating which clock is slipping, preserving MFA assurance, and verifying end-to-end completion before declaring recovery.
 
-Các nguyên tắc này độc lập với ngôn ngữ lập trình. Chúng phụ thuộc vào threat model, protocol, identity policy, queue/provider semantics, operational ownership và evidence. Một dashboard xanh ở một tầng không thay thế bằng chứng rằng người dùng có thể xác thực an toàn và đúng hạn.
+These principles are independent of programming language. They depend on threat models, protocols, identity policies, queue/provider semantics, operational ownership, and evidence. A green dashboard at one layer never substitutes for proof that users can authenticate safely and on time.

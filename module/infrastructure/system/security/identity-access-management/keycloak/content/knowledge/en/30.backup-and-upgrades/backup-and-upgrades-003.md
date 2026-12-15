@@ -1,325 +1,325 @@
-# RPO, RTO và kiểm thử khôi phục
+# RPO, RTO, and Recovery Testing
 
-Trong một nền tảng quản lý danh tính tập trung, mất dữ liệu có thể đồng nghĩa với mất tài khoản mới, khôi phục lại mật khẩu cũ, mất thiết lập MFA hoặc đưa một quyền đã thu hồi trở lại. Ngừng dịch vụ có thể khiến nhiều ứng dụng cùng mất khả năng đăng nhập. Vì vậy, chiến lược sao lưu Keycloak phải được đánh giá bằng hai câu hỏi cụ thể: **có thể mất tối đa bao nhiêu thay đổi danh tính** và **bao lâu thì các luồng xác thực, phân quyền cần thiết hoạt động trở lại**.
+In a centralized identity management platform, losing data can mean losing newly created accounts, reverting to old passwords, losing MFA enrollments, or bringing back a previously revoked permission. Service downtime can block login across many applications simultaneously. Therefore, a Keycloak backup strategy must be evaluated against two concrete questions: **how much identity change can we afford to lose at most**, and **how long until essential authentication and authorization flows operate again**.
 
-Bài này tập trung vào cách đặt RPO, RTO và chứng minh khả năng khôi phục bằng diễn tập. Phạm vi bao gồm realm, client, người dùng, role, group, MFA, liên kết OIDC/SAML, đa tenant và các phụ thuộc vận hành; không phụ thuộc vào công nghệ lập trình của ứng dụng sử dụng Keycloak.
+This lesson focuses on setting RPO and RTO and proving recoverability through drills. The scope includes realms, clients, users, roles, groups, MFA, OIDC/SAML federations, multi-tenancy, and operational dependencies—independent of the programming technology of applications using Keycloak.
 
-## 1. Phân biệt mục tiêu với kết quả đo được
+## 1. Distinguishing Objectives from Measured Results
 
-### 1.1. RPO: mức mất dữ liệu tối đa có thể chấp nhận
+### 1.1. RPO: Maximum Acceptable Data Loss
 
-**Recovery Point Objective — RPO** là khoảng mất dữ liệu tối đa mà tổ chức chấp nhận khi khôi phục sau sự cố. RPO 15 phút nghĩa là trong phạm vi sự cố đã thống nhất, tổ chức yêu cầu khả năng phục hồi đến một điểm cách thời điểm sự cố không quá 15 phút.
+**Recovery Point Objective — RPO** is the maximum data loss window an organization accepts when recovering from an incident. A 15-minute RPO means that within the agreed incident scope, the organization requires the ability to recover to a point no more than 15 minutes before the incident occurred.
 
-RPO là mục tiêu nghiệp vụ. Khoảng mất dữ liệu thực tế chỉ xác định được sau khi chọn và kiểm chứng điểm phục hồi:
-
-```text
-Khoảng mất dữ liệu thực tế
-    = thời điểm sự cố − thời điểm dữ liệu mới nhất đã phục hồi nhất quán
-```
-
-Công thức này hữu ích cho sự cố hạ tầng tại một thời điểm rõ ràng. Khi xử lý lỗi logic hoặc xâm nhập, cần chọn một **điểm phục hồi sạch**, có thể sớm hơn nhiều so với thời điểm phát hiện. Không được chọn bản sao mới nhất chỉ để đạt con số RPO nếu bản sao đó đã chứa thay đổi độc hại.
-
-Ví dụ: sự cố xảy ra lúc 10:00; dữ liệu khôi phục được xác nhận chứa giao dịch hợp lệ đến 09:52. Khoảng mất dữ liệu là 8 phút. Mục tiêu RPO 15 phút đã đạt, nhưng vẫn phải xác định những thay đổi trong 8 phút đó và tác động bảo mật của chúng.
-
-Trong Keycloak, các thay đổi cần xem xét bao gồm:
-
-- Tạo, khóa hoặc xóa người dùng; thay đổi email và thông tin hồ sơ.
-- Đổi mật khẩu, đăng ký hoặc gỡ bỏ phương thức MFA.
-- Gán hoặc thu hồi role, group và quyền quản trị.
-- Đổi client secret, URI chuyển hướng và cấu hình liên kết nhà cung cấp danh tính.
-- Thay đổi chính sách đăng nhập, phiên, realm và vật liệu mật mã có liên quan.
-
-Một RPO nhỏ vẫn có thể tạo ra rủi ro lớn nếu thay đổi bị mất là việc khóa tài khoản đã bị chiếm quyền. Vì vậy, cần đánh giá cả **thời lượng mất dữ liệu** và **loại dữ liệu bị mất**.
-
-### 1.2. RTO: thời gian gián đoạn tối đa có thể chấp nhận
-
-**Recovery Time Objective — RTO** là thời gian gián đoạn tối đa mà tổ chức đặt mục tiêu cho một dịch vụ hoặc nhóm chức năng cụ thể.
-
-Cách bắt đầu và kết thúc đồng hồ phải được ghi rõ. Một định nghĩa thực hành là:
+RPO is a business objective. Actual data loss can only be determined after selecting and verifying the recovery point:
 
 ```text
-Thời gian khôi phục thực tế
-    = lúc dịch vụ vượt qua tiêu chí chấp nhận
-      − lúc dịch vụ bắt đầu không đáp ứng mức phục vụ đã cam kết
+Actual data loss
+    = incident time − timestamp of the latest consistently recovered data
 ```
 
-Nếu quy trình nội bộ tính từ lúc tuyên bố thảm họa, hãy ghi riêng khoảng đó. Không dùng cách tính này để che mất thời gian phát hiện và ra quyết định mà người dùng đã chịu gián đoạn.
+This formula works well for infrastructure failures at a clear point in time. When dealing with logical corruption or an intrusion, you must select a **clean recovery point**, which may be much earlier than the time of detection. Never choose the newest backup solely to hit an RPO number if that backup already contains malicious changes.
 
-RTO phải bao gồm toàn bộ đường đi đến trạng thái sử dụng được:
+Example: an incident occurs at 10:00; recovered data is confirmed to contain valid transactions up to 09:52. Actual data loss is 8 minutes. The 15-minute RPO objective is met, yet you must still identify changes made during those 8 minutes and assess their security impact.
+
+In Keycloak, changes to review include:
+
+- Creating, locking, or deleting users; modifying emails and profile data.
+- Changing passwords; registering or removing MFA methods.
+- Granting or revoking roles, groups, and administrative permissions.
+- Changing client secrets, redirect URIs, and identity provider link settings.
+- Modifying login, session, and realm policies, as well as related cryptographic material.
+
+Even a small RPO can pose major risk if the lost change was locking a compromised account. Consequently, you must evaluate both the **duration of data loss** and the **type of data lost**.
+
+### 1.2. RTO: Maximum Acceptable Downtime
+
+**Recovery Time Objective — RTO** is the maximum interruption duration an organization targets for a specific service or functional group.
+
+Clock start and stop rules must be stated explicitly. A practical definition is:
 
 ```text
-Phát hiện → đánh giá → quyết định → chuẩn bị hạ tầng
-→ phục hồi dữ liệu và cấu hình → khởi động
-→ xác minh chức năng và bảo mật → chuyển lưu lượng
-→ xác nhận dịch vụ đáp ứng tiêu chí
+Actual recovery time
+    = time service passes acceptance criteria
+      − time service stops meeting committed service level
 ```
 
-Một cơ sở dữ liệu đã phục hồi không đồng nghĩa với Keycloak đã phục vụ được. Một tiến trình báo healthy cũng chưa chứng minh rằng người dùng có thể đăng nhập bằng MFA, ứng dụng xác minh token được và quản trị viên vẫn có thể thu hồi quyền.
+If internal procedures measure from disaster declaration, record that interval separately. Do not use that calculation to hide detection and decision delays during which users already suffered an outage.
 
-### 1.3. Bốn khái niệm thường bị nhầm
+RTO must span the entire path back to a usable state:
 
-| Khái niệm | Câu hỏi trả lời | Điều chưa chứng minh |
+```text
+Detection → assessment → decision → infrastructure prep
+→ data and config restore → startup
+→ functional and security verification → traffic switch
+→ confirmation service meets criteria
+```
+
+A restored database does not mean Keycloak is ready to serve. A process reporting healthy also does not prove users can log in with MFA, applications can verify tokens, and administrators can still revoke permissions.
+
+### 1.3. Four Commonly Confused Concepts
+
+| Concept | Question Answered | What It Does Not Prove |
 |---|---|---|
-| RPO | Có thể chấp nhận mất tối đa bao nhiêu dữ liệu? | Bản sao thực tế có khôi phục được hay không |
-| RTO | Có thể chấp nhận gián đoạn tối đa bao lâu? | Hệ thống đạt mục tiêu đó trong diễn tập |
-| Sao lưu | Có bản sao độc lập để quay về một trạng thái trước đó không? | Bản sao đủ mới, sạch, giải mã được và đầy đủ |
-| Sẵn sàng cao | Có thể tiếp tục phục vụ khi một thành phần hỏng không? | Có thể quay lui sau xóa nhầm, hỏng logic hoặc xâm nhập |
+| RPO | How much data loss is acceptable? | Whether actual backups are recoverable |
+| RTO | How long an outage is acceptable? | Whether the system meets that target in drills |
+| Backup | Is there an independent copy to revert to a prior state? | Whether the copy is recent enough, clean, decryptable, and complete |
+| High Availability | Can service continue when a component fails? | Whether you can roll back accidental deletion, logic corruption, or intrusion |
 
-Nhiều node Keycloak và cơ sở dữ liệu dự phòng giúp giảm gián đoạn trước một số lỗi. Chúng không thay thế sao lưu: một thao tác xóa realm hoặc cấp quyền sai có thể được sao chép sang các bản dự phòng.
+Multiple Keycloak nodes and standby databases reduce downtime for certain faults. They do not replace backups: an accidental realm deletion or misassigned permission can replicate to standbys.
 
-## 2. Đặt mục tiêu theo nghiệp vụ và phạm vi sự cố
+## 2. Setting Objectives by Business Impact and Incident Scope
 
-Không nên bắt đầu bằng câu hỏi “hệ thống hiện sao lưu mỗi bao lâu”. Hãy bắt đầu từ hậu quả của mất đăng nhập, mất thay đổi danh tính và khả năng tái tạo dữ liệu.
+Do not start with "how often does the system currently back up?" Start from the impact of login failure, lost identity changes, and data regenerability.
 
-Một bảng mục tiêu minh họa:
+An illustrative target table:
 
-| Nhóm chức năng | RPO mục tiêu | RTO mục tiêu | Tiêu chí hoàn tất chính |
+| Functional Group | Target RPO | Target RTO | Primary Completion Criteria |
 |---|---:|---:|---|
-| Đăng nhập cho hệ thống vận hành quan trọng | 5 phút | 30 phút | OIDC, MFA và ứng dụng đại diện hoạt động với tải tối thiểu đã định |
-| Cổng khách hàng thông thường | 15 phút | 60 phút | Đăng nhập, đăng xuất, refresh và khôi phục tài khoản hoạt động |
-| Môi trường thử nghiệm nội bộ | 24 giờ | 1 ngày làm việc | Realm thử nghiệm và client cần thiết phục hồi được |
+| Login for business-critical operations | 5 minutes | 30 minutes | OIDC, MFA, and representative apps operate at defined minimum load |
+| Standard customer portal | 15 minutes | 60 minutes | Login, logout, refresh, and account recovery operate |
+| Internal test environment | 24 hours | 1 business day | Required test realms and clients recover |
 
-Các giá trị trên chỉ là ví dụ. Mục tiêu thực phải được chủ sở hữu nghiệp vụ, đội vận hành và đội an ninh thống nhất dựa trên tác động và chi phí.
+These numbers are examples only. Real targets must be agreed upon by business owners, operations, and security based on impact and cost.
 
-Đồng thời ghi rõ các kịch bản mà mục tiêu áp dụng:
+Also document the scenarios to which targets apply:
 
-1. Một node ứng dụng hỏng.
-2. Cơ sở dữ liệu hoặc vùng lưu trữ chính mất khả dụng.
-3. Mất toàn bộ vùng triển khai.
-4. Quản trị viên xóa hoặc sửa nhầm cấu hình.
-5. Kẻ tấn công thay đổi tài khoản, quyền hoặc vật liệu mật mã.
-6. Nâng cấp thất bại và cần quay về trạng thái trước nâng cấp.
+1. Failure of a single application node.
+2. Unavailability of the primary database or storage zone.
+3. Loss of an entire deployment region.
+4. Accidental deletion or misconfiguration by an administrator.
+5. Attacker modification of accounts, permissions, or cryptographic material.
+6. Failed upgrade requiring reversion to pre-upgrade state.
 
-Một giải pháp có thể đạt RTO 10 phút khi hỏng một node nhưng cần nhiều giờ khi phục hồi dữ liệu ở vùng khác. Không gộp các kết quả này thành một tuyên bố “RTO của Keycloak là 10 phút”.
+A solution might achieve a 10-minute RTO when one node fails yet require hours when recovering data in another region. Do not collapse these results into a single claim that "Keycloak RTO is 10 minutes."
 
-Trong mô hình đa tenant, xác định tenant nào dùng chung cơ sở dữ liệu, realm nào dùng chung client hoặc nhà cung cấp danh tính, và thành phần nào có thể khôi phục riêng. Không mặc định rằng mỗi realm là một đơn vị khôi phục độc lập chỉ vì nó là một ranh giới cấu hình trong giao diện quản trị.
+In multi-tenant models, identify which tenants share a database, which realms share clients or identity providers, and which components can be recovered independently. Do not assume each realm is an independent recovery unit simply because it is a configuration boundary in the admin console.
 
-## 3. Xác định tập dữ liệu phải khôi phục cùng nhau
+## 3. Identifying Datasets That Must Recover Together
 
-Một bản sao cơ sở dữ liệu là thành phần quan trọng, nhưng kế hoạch khôi phục cần bao phủ cả những gì khiến dữ liệu đó sử dụng được.
+A database backup is essential, but the recovery plan must encompass everything that makes that data usable.
 
-| Thành phần | Điều cần chuẩn bị | Cách xác minh khi diễn tập |
+| Component | What to Prepare | How to Verify in Drills |
 |---|---|---|
-| Cơ sở dữ liệu Keycloak | Bản sao nhất quán, chuỗi nhật ký giao dịch nếu dùng phục hồi đến thời điểm, quy trình phục hồi được hỗ trợ | Phục hồi trên một cơ sở dữ liệu riêng; kiểm tra các mốc dữ liệu |
-| Cấu hình triển khai | Phiên bản triển khai, hostname, proxy, TLS, kết nối cơ sở dữ liệu và cấu hình tính năng | Khởi động đúng bản dựng với cấu hình được ghi nhận |
-| Secret và khóa giải mã bản sao | Quyền truy cập kho bí mật, khóa mã hóa, quy trình cấp lại khi vùng chính mất | Người thực hiện khôi phục truy cập được theo quy trình được duyệt |
-| Vật liệu mật mã phục vụ danh tính | Cấu hình nhà cung cấp khóa, kho khóa ngoài hoặc HSM nếu có, phương án khôi phục hoặc luân chuyển | Token, chữ ký và xác minh hoạt động theo kịch bản đã chọn |
-| Giao diện và phần mở rộng | Theme, provider và artifact tùy chỉnh đúng phiên bản | Luồng đăng nhập liên quan chạy được |
-| Phụ thuộc bên ngoài | LDAP, nhà cung cấp OIDC/SAML, DNS, SMTP, chứng chỉ, cân bằng tải, đồng bộ thời gian | Kiểm tra từng phụ thuộc, bao gồm trạng thái lỗi và đường dự phòng |
-| Nhật ký kiểm toán | Nơi lưu độc lập, thời gian lưu, quyền truy cập và khả năng đối chiếu | Tìm được các thay đổi quan trọng quanh điểm phục hồi |
+| Keycloak database | Consistent backup, transaction log chain if using PITR, supported restore procedure | Restore to a separate database; check data markers |
+| Deployment configuration | Deployment version, hostname, proxy, TLS, DB connections, and feature settings | Start the exact build with documented configuration |
+| Secrets and backup decryption keys | Secret store access, encryption keys, reissuance procedure if primary region is lost | Recovery operator accesses them via approved procedure |
+| Identity cryptographic material | Key provider config, external keystore or HSM if used, recovery or rotation plan | Tokens, signatures, and verification work per chosen scenario |
+| UI and extensions | Themes, providers, and custom artifacts at exact versions | Relevant login flows execute properly |
+| External dependencies | LDAP, OIDC/SAML providers, DNS, SMTP, certificates, load balancers, time sync | Verify each dependency, including failure states and fallback paths |
+| Audit logs | Independent storage, retention, access rights, and reconciliation capability | Locate critical changes around the recovery point |
 
-Bản xuất realm có thể hữu ích cho di chuyển hoặc tái tạo một phần cấu hình theo khả năng của phiên bản và cách xuất. Không mặc định rằng nó chứa toàn bộ dữ liệu vận hành, mọi loại phiên, mọi bí mật bên ngoài và một ảnh nhất quán của toàn hệ thống. Muốn dùng nó cho một mục tiêu khôi phục cụ thể, phải chứng minh trực tiếp bằng diễn tập.
+Realm exports can be useful for migration or recreating partial configs depending on version capabilities and export method. Do not assume they hold all operational data, all session types, all external secrets, and a consistent snapshot of the whole system. To rely on them for a specific recovery target, prove it directly via drills.
 
-Tương tự, không mặc định toàn bộ phiên đăng nhập là dữ liệu tạm hoặc toàn bộ phiên đều nằm trong cơ sở dữ liệu. Cách lưu phiên phụ thuộc vào phiên bản, tính năng và topology. Runbook phải ghi rõ trạng thái nào được phục hồi, trạng thái nào được tái tạo và trường hợp nào buộc người dùng đăng nhập lại.
+Similarly, do not assume all login sessions are ephemeral or all sessions live in the database. Session storage depends on version, features, and topology. Runbooks must document which state is restored, which is recreated, and when users are forced to log in again.
 
-### 3.1. Tính nhất quán quan trọng hơn dấu thời gian đẹp
+### 3.1. Consistency Matters More Than a Pretty Timestamp
 
-Một bản sao “mới nhất” có thể không dùng được nếu dữ liệu và các phụ thuộc thuộc những trạng thái không tương thích. Ví dụ:
+A "latest" backup can be unusable if the data and dependencies belong to incompatible states. Examples:
 
-- Dữ liệu chứa client secret mới nhưng hệ thống triển khai ứng dụng chỉ còn secret cũ.
-- Cấu hình tham chiếu một kho khóa ngoài không thể truy cập từ vùng dự phòng.
-- Cơ sở dữ liệu đã được nâng cấp schema nhưng artifact phục hồi là phiên bản Keycloak cũ.
-- Khôi phục tài khoản quản trị trong cơ sở dữ liệu nhưng không có phương thức MFA hoặc quyền truy cập cần thiết để sử dụng tài khoản đó.
+- Data contains a new client secret while application deployments still hold the old secret.
+- Configuration references an external keystore unreachable from the standby region.
+- The database schema was upgraded while the recovery artifact is an older Keycloak version.
+- Admin accounts are restored in the database without the MFA methods or access rights needed to use them.
 
-Một **bộ phục hồi** nên có manifest xác định: bản sao nào, điểm phục hồi nào, phiên bản triển khai nào, cấu hình nào, phụ thuộc bí mật nào và bằng chứng kiểm tra tính toàn vẹn. Manifest không được chứa trực tiếp mật khẩu, client secret hoặc khóa riêng.
+A **recovery set** should carry a manifest identifying: which backup, which recovery point, which deployment version, which configuration, which secret dependencies, and integrity test evidence. The manifest must not directly contain passwords, client secrets, or private keys.
 
-## 4. Từ mục tiêu RPO đến cơ chế bảo vệ dữ liệu
+## 4. From RPO Targets to Data Protection Mechanisms
 
-### 4.1. Sao lưu định kỳ
+### 4.1. Scheduled Periodic Backups
 
-Nếu chỉ tạo một bản sao mỗi ngày, khoảng cách giữa hai bản sao đã có thể lớn hơn RPO 15 phút. Ngoài lịch chạy, cần tính cả thời gian tạo bản sao, chuyển bản sao sang nơi phục hồi và độ trễ phát hiện tác vụ thất bại.
+If only one backup is taken per day, the gap between backups can already exceed a 15-minute RPO. Beyond job schedules, account for backup creation duration, transfer time to the recovery location, and failure-detection latency.
 
-Vì vậy, “chạy job mỗi 15 phút” chưa chứng minh RPO 15 phút. Điều cần đo là **độ tuổi của điểm dữ liệu mới nhất có thể khôi phục tại nơi khôi phục**.
+Thus, "running a job every 15 minutes" does not prove a 15-minute RPO. What must be measured is **the age of the newest recoverable data point at the recovery site**.
 
-### 4.2. Phục hồi đến thời điểm
+### 4.2. Point-in-Time Recovery (PITR)
 
-Khi cơ sở dữ liệu và cơ chế sao lưu hỗ trợ phục hồi đến thời điểm, thường cần một bản sao nền cùng chuỗi nhật ký giao dịch đầy đủ đến điểm đích. Một mắt xích bị thiếu có thể làm mất khả năng phục hồi đến thời điểm mong muốn.
+When the database and backup mechanism support PITR, you typically need a base backup plus an unbroken transaction log chain up to the target timestamp. A single missing link can destroy the ability to recover to the desired point.
 
-Diễn tập cần xác minh:
+Drills must verify:
 
-- Chuỗi dữ liệu cần thiết có mặt ở nơi phục hồi.
-- Khóa giải mã truy cập được dù vùng chính không hoạt động.
-- Điểm dừng được lựa chọn và diễn giải đúng theo hệ thống cơ sở dữ liệu.
-- Giao dịch ngay trước điểm dừng tồn tại và giao dịch sau điểm dừng không xuất hiện ngoài dự kiến.
-- Dữ liệu sau phục hồi đáp ứng các kiểm tra chức năng của Keycloak.
+- Required data chains are present at the recovery site.
+- Decryption keys remain accessible even when the primary region is down.
+- Stop timestamps are chosen and interpreted accurately per DBMS semantics.
+- Transactions just before the stop point exist, and transactions after it do not appear unexpectedly.
+- Post-restore data satisfies Keycloak functional checks.
 
-### 4.3. Sao chép dữ liệu và RPO gần bằng không
+### 4.3. Data Replication and Near-Zero RPO
 
-Sao chép dữ liệu có thể giảm mất dữ liệu khi hỏng hạ tầng, nhưng mức bảo đảm phụ thuộc vào chế độ đồng bộ, cách xác nhận ghi, topology và quy trình chuyển vai trò. Không cam kết RPO bằng không chỉ vì có một replica.
+Replication can reduce data loss during infrastructure failures, but guarantees depend on sync mode, write acknowledgment, topology, and failover procedures. Never promise zero RPO simply because a replica exists.
 
-Ngay cả khi một kiến trúc bảo vệ được mọi giao dịch đã xác nhận trước lỗi hạ tầng, nó vẫn có thể sao chép xóa nhầm hoặc thay đổi độc hại. Vẫn cần điểm phục hồi lịch sử và khả năng chọn một điểm sạch.
+Even when an architecture protects every committed transaction before an infrastructure outage, it will still replicate accidental deletions or malicious changes. Historical recovery points and the ability to choose a clean point remain necessary.
 
-### 4.4. Giữ bản sao lâu hơn thời gian phát hiện lỗi
+### 4.4. Retaining Backups Longer Than Error Detection Time
 
-Một lỗi phân quyền có thể chỉ được phát hiện sau nhiều ngày. Nếu mọi bản sao trước lỗi đã hết hạn, quy trình khôi phục lịch sử không còn giúp được. Chính sách lưu giữ cần xét thời gian phát hiện, nghĩa vụ lưu dữ liệu, khả năng xóa dữ liệu cá nhân và chi phí.
+An authorization mistake might not be discovered for days. If every pre-error backup has already expired, historical recovery can no longer help. Retention policies must weigh detection latency, data retention obligations, personal data erasure capabilities, and cost.
 
-Dữ liệu sao lưu danh tính thường nhạy cảm. Cần mã hóa, giới hạn quyền, theo dõi truy cập và bảo vệ bản sao khỏi bị sửa hoặc xóa ngoài ý muốn. Tài khoản quản trị hệ thống chính không nên mặc nhiên có khả năng phá hủy toàn bộ các điểm phục hồi.
+Identity backup data is usually sensitive. Encrypt it, restrict access, monitor usage, and protect backups from unintended modification or deletion. Primary system administrator accounts should not implicitly hold permission to destroy all recovery points.
 
-## 5. Từ mục tiêu RTO đến ngân sách thời gian
+## 5. From RTO Targets to a Time Budget
 
-Chia RTO thành các bước giúp thấy rõ nút thắt. Ví dụ cho RTO 60 phút:
+Breaking RTO into phases reveals bottlenecks. Example for a 60-minute RTO:
 
-| Bước | Ngân sách minh họa | Bằng chứng hoàn tất |
+| Step | Illustrative Budget | Completion Evidence |
 |---|---:|---|
-| Phát hiện và đánh giá | 8 phút | Cảnh báo được xác nhận, xác định phạm vi lỗi |
-| Tuyên bố khôi phục và chọn điểm dữ liệu | 7 phút | Điểm đích và người quyết định được ghi lại |
-| Chuẩn bị hạ tầng và quyền truy cập | 10 phút | Cơ sở dữ liệu đích, mạng và bí mật sẵn sàng |
-| Phục hồi dữ liệu | 15 phút | Dữ liệu phục hồi thành công đến điểm đã chọn |
-| Khởi động và kiểm tra | 12 phút | Các kiểm tra chấp nhận bắt buộc đạt |
-| Chuyển lưu lượng và xác nhận | 5 phút | Yêu cầu đi qua đường truy cập thực tế thành công |
-| Dự phòng cho sai lệch | 3 phút | Khoảng dự trữ chưa bị tiêu hết |
+| Detection and assessment | 8 minutes | Alert confirmed, failure scope defined |
+| Declare recovery and pick data point | 7 minutes | Target point and decision-maker recorded |
+| Prepare infrastructure and access | 10 minutes | Target database, network, and secrets ready |
+| Data restore | 15 minutes | Data successfully restored to chosen point |
+| Startup and testing | 12 minutes | Mandatory acceptance tests pass |
+| Traffic switch and confirmation | 5 minutes | Requests succeed over live access path |
+| Contingency buffer | 3 minutes | Buffer not exhausted |
 
-Đây là ngân sách kế hoạch. Nếu một số bước chạy song song, thời gian tổng được đo trên đường găng, không cộng các thời lượng chồng lấp một cách máy móc.
+This is a planning budget. If some steps run in parallel, total duration is measured along the critical path rather than mechanically summing overlapping durations.
 
-Các yếu tố dễ khiến RTO tăng khi sự cố thật xảy ra:
+Factors prone to inflating RTO during real incidents:
 
-- Quyền truy cập khẩn cấp chỉ có ở một người không trực ca.
-- Phải tải bản sao lớn qua đường truyền hạn chế.
-- Khóa giải mã nằm trong chính vùng đang hỏng.
-- DNS, chứng chỉ hoặc proxy không được chuẩn bị cho vùng dự phòng.
-- Nhà cung cấp danh tính ngoài chưa cho phép địa chỉ truy cập của môi trường phục hồi.
-- Kiểm tra chỉ chạy trên một tài khoản quản trị, bỏ sót người dùng thật và client dịch vụ.
-- Cơ sở dữ liệu phục hồi nhanh nhưng hiệu năng sau khôi phục không đủ cho tải tối thiểu.
+- Emergency access belongs to one person not on call.
+- Large backups must be downloaded over constrained links.
+- Decryption keys reside inside the very region that failed.
+- DNS, certificates, or proxies were not prepared for the standby region.
+- External identity providers do not yet allow the recovery environment's source addresses.
+- Testing covers only one admin account, missing real users and service clients.
+- Database restores quickly, yet post-restore performance fails to handle minimum load.
 
-Hãy đo kích thước dữ liệu và tốc độ khôi phục trên quy mô gần thực tế. Kết quả từ một realm thử nghiệm có vài người dùng không chứng minh RTO của môi trường có hàng triệu danh tính.
+Measure data volume and restore speed at realistic scale. Results from a test realm with a handful of users do not prove RTO for an environment with millions of identities.
 
-## 6. Thiết kế diễn tập an toàn và có thể lặp lại
+## 6. Designing Safe, Repeatable Drills
 
-### 6.1. Đặt phạm vi và giả thuyết rõ ràng
+### 6.1. Define Clear Scope and Hypothesis
 
-Mỗi lần diễn tập cần trả lời một giả thuyết có thể kiểm chứng, chẳng hạn:
+Every drill should answer a testable hypothesis, such as:
 
-> Khi mất vùng chính, đội trực có thể khôi phục bộ dịch vụ đăng nhập đã định tại vùng dự phòng trong 60 phút, với khoảng mất dữ liệu không quá 15 phút, bằng các bản sao và quyền truy cập đang được duy trì.
+> Upon losing the primary region, the on-call team can restore the specified login services in the standby region within 60 minutes, with data loss not exceeding 15 minutes, using currently maintained backups and access rights.
 
-Ghi rõ điều kiện giả lập, các phụ thuộc vẫn hoạt động, phần nào đã được chuẩn bị trước và phần nào được làm trong đồng hồ RTO. Diễn tập với hạ tầng dựng sẵn không được báo cáo như bằng chứng của kịch bản phải dựng lại từ đầu.
+Document simulated conditions, dependencies kept running, what was pre-provisioned, and what ran inside the RTO clock. Drills run on pre-built infrastructure must not be reported as evidence for a cold-rebuild scenario.
 
-### 6.2. Cô lập môi trường phục hồi
+### 6.2. Isolate the Recovery Environment
 
-Khôi phục bản sao production vào môi trường thử nghiệm có thể mang theo dữ liệu cá nhân, tài khoản quản trị, client secret và cấu hình kết nối thật. Trước khi khởi động dịch vụ phục hồi, cần kiểm soát mạng và đường truy cập:
+Restoring a production backup into a test environment brings along personal data, admin accounts, client secrets, and live connection configs. Before starting the restored service, control network and access paths:
 
-- Hạn chế người có thể vào môi trường và bảo vệ dữ liệu phục hồi.
-- Chặn email, SMS hoặc webhook thật; dùng điểm nhận thử nghiệm khi cần kiểm tra.
-- Kiểm soát kết nối ra LDAP, nhà cung cấp danh tính và hệ thống bên ngoài; tránh ghi hoặc đồng bộ ngoài dự kiến.
-- Ngăn môi trường thử nghiệm đăng ký nhầm vào cân bằng tải hoặc cụm production.
-- Không để người dùng hoặc ứng dụng thật vô tình sử dụng bản phục hồi thử nghiệm.
+- Restrict who can enter the environment and protect restored data.
+- Block real emails, SMS, or webhooks; use test sinks when testing notifications.
+- Control outbound connections to LDAP, identity providers, and external systems; avoid unintended writes or syncs.
+- Prevent the test environment from accidentally registering into production load balancers or clusters.
+- Ensure real users or applications cannot accidentally hit the test recovery instance.
 
-Các bước thay hostname, secret hoặc cấu hình liên kết phục vụ thử nghiệm phải được ghi lại. Thay đổi những giá trị này có thể làm bài kiểm tra khác với hoạt động phục hồi thực tế. Khi cần kiểm chứng nguyên trạng hostname và issuer, sử dụng môi trường cô lập cùng cơ chế phân giải tên và tuyến mạng được kiểm soát; không đưa một bản phục hồi thứ hai ra công khai với cùng danh tính dịch vụ một cách tùy tiện.
+Any adjustments to hostnames, secrets, or federation configs for testing must be documented. Changing these values can cause test behavior to diverge from real recovery operations. When verifying unmodified hostnames and issuers, use an isolated environment with controlled name resolution and routing—never casually expose a second instance publicly under the same service identity.
 
-### 6.3. Tạo mốc dữ liệu để đo RPO
+### 6.3. Create Data Markers to Measure RPO
 
-Chỉ so sánh giờ của tệp sao lưu là chưa đủ. Trong môi trường diễn tập hoặc qua các tài khoản tổng hợp được phê duyệt, tạo một chuỗi mốc dữ liệu có định danh và thời gian rõ ràng:
+Comparing backup file timestamps alone is not enough. In a drill environment or via approved synthetic accounts, generate a series of clearly identified and timestamped data markers:
 
 ```text
-09:40  Tạo người dùng tổng hợp A
-09:45  Gán group thử nghiệm cho A
-09:50  Đổi thuộc tính đánh dấu của A
-09:55  Thu hồi một role thử nghiệm của A
-10:00  Giả lập sự cố
+09:40  Create synthetic user A
+09:45  Assign test group to A
+09:50  Modify marker attribute on A
+09:55  Revoke a test role from A
+10:00  Simulate incident
 ```
 
-Sau phục hồi, đối chiếu trạng thái từng mốc với dữ liệu nguồn và nhật ký kiểm toán. Các mốc tổng hợp chứng minh một khoảng khôi phục quan sát được; nếu cần kết luận chính xác đến giao dịch cuối, phải dùng thêm bằng chứng từ cơ chế phục hồi của cơ sở dữ liệu.
+After recovery, reconcile each marker's state against source data and audit logs. Synthetic markers demonstrate an observable recovery window; to conclude precisely down to the last transaction, combine them with evidence from the database recovery mechanism.
 
-Sử dụng thời gian có múi giờ rõ ràng, ưu tiên lưu UTC trong biên bản, và bảo đảm các hệ thống tham gia đồng bộ thời gian. Một sai lệch đồng hồ vài phút có thể làm kết luận RPO sai.
+Use explicit timezones, preferring UTC in reports, and ensure participating systems stay time-synchronized. Clock skew of even a few minutes can invalidate RPO conclusions.
 
-## 7. Runbook khôi phục mẫu
+## 7. Sample Recovery Runbook
 
-Runbook dưới đây mô tả thứ tự công việc, không phải tập lệnh chạy trực tiếp. Câu lệnh cụ thể phải theo phiên bản Keycloak, cơ sở dữ liệu và nền tảng triển khai đang sử dụng.
+The runbook below outlines operational sequence rather than runnable commands. Exact commands must fit the Keycloak version, database, and deployment platform in use.
 
-### Bước 1: Xác nhận sự cố và chặn thay đổi cạnh tranh
+### Step 1: Confirm Incident and Block Competing Changes
 
-Xác định đây là lỗi hạ tầng, lỗi logic hay sự cố an ninh. Nếu chuyển sang vùng dự phòng, cô lập phía cũ theo thiết kế để tránh hai phía cùng nhận ghi ngoài dự kiến. Bảo toàn nhật ký và bằng chứng cần thiết; không ghi đè nguồn dữ liệu còn có thể hỗ trợ điều tra.
+Determine whether the issue is infrastructure failure, logic corruption, or a security incident. If failing over to a standby region, fence off the old side per design to prevent split-brain writes. Preserve logs and necessary evidence; do not overwrite data sources still needed for investigation.
 
-### Bước 2: Chọn điểm phục hồi
+### Step 2: Select Recovery Point
 
-Chọn điểm đích dựa trên tính toàn vẹn, độ sạch và yêu cầu nghiệp vụ. Ghi lại khoảng thay đổi dự kiến bị mất, người phê duyệt quyết định và những thao tác bảo mật cần áp lại sau phục hồi.
+Select the target point based on integrity, cleanliness, and business requirements. Document the expected window of lost changes, the approver, and security actions that must be reapplied post-restore.
 
-Với sự cố xâm nhập, không đưa vật liệu mật mã hoặc thông tin xác thực đã nghi bị lộ trở lại sử dụng chỉ vì chúng có trong bản sao hợp lệ. Quyết định khôi phục và quyết định luân chuyển bí mật phải được phối hợp.
+For intrusion incidents, never put suspected compromised cryptographic material or credentials back into use merely because they appear in a valid backup. Recovery decisions and secret rotation decisions must be coordinated.
 
-### Bước 3: Chuẩn bị bộ triển khai tương thích
+### Step 3: Prepare Compatible Deployment Bundle
 
-Chuẩn bị đúng artifact, cấu hình, theme, provider và quyền truy cập kho bí mật theo manifest. Khi phục hồi sau nâng cấp thất bại, sử dụng cặp phiên bản triển khai và trạng thái cơ sở dữ liệu đã được kiểm chứng cùng nhau. Không giả định chạy phiên bản cũ trên schema đã nâng cấp là cách quay lui hợp lệ.
+Prepare the exact artifacts, configuration, themes, providers, and secret store permissions per the manifest. When recovering from a failed upgrade, use a deployment version and database state verified together. Never assume running an older version against an upgraded schema is a valid rollback.
 
-### Bước 4: Phục hồi dữ liệu trên đích kiểm soát được
+### Step 4: Restore Data to a Controlled Target
 
-Thực hiện quy trình phục hồi cơ sở dữ liệu đã chuẩn hóa; xác nhận bản sao và nhật ký cần thiết đã được áp dụng. Kiểm tra lỗi phục hồi và trạng thái nhất quán trước khi cho Keycloak kết nối.
+Execute the standardized database restore procedure; verify the base backup and required logs were applied. Check for restore errors and consistency before allowing Keycloak to connect.
 
-### Bước 5: Khởi động có kiểm soát
+### Step 5: Controlled Startup
 
-Khởi động đủ thành phần cần thiết để kiểm tra. Xác minh kết nối cơ sở dữ liệu, kho bí mật, chứng chỉ, thời gian hệ thống và phụ thuộc bên ngoài. Các thao tác quản trị khẩn cấp phải được kiểm toán và kết thúc bằng thu hồi hoặc điều chỉnh quyền tạm thời.
+Start only the components necessary for verification. Verify database connectivity, secret stores, certificates, system clocks, and external dependencies. Emergency administrative actions must be audited and conclude with revoking or adjusting temporary privileges.
 
-### Bước 6: Chạy kiểm tra chấp nhận
+### Step 6: Run Acceptance Tests
 
-Thực hiện ma trận kiểm tra đã thống nhất. Nếu dữ liệu khôi phục cũ hơn trạng thái ngay trước sự cố, đối chiếu và áp lại những thay đổi bảo mật quan trọng bằng nguồn đáng tin cậy. Không tái áp tự động toàn bộ lịch sử thay đổi khi đang xử lý xâm nhập.
+Execute the agreed verification matrix. If restored data predates the incident, reconcile and reapply critical security changes from trusted sources. Do not blindly replay the entire change history during an intrusion response.
 
-### Bước 7: Chuyển lưu lượng
+### Step 7: Switch Traffic
 
-Chuyển theo quy trình DNS, proxy hoặc cân bằng tải được thiết kế. Xác nhận đường đi mà người dùng và ứng dụng thật sử dụng, bao gồm issuer, TLS và khả năng truy cập điểm cuối cần thiết. Theo dõi tải, lỗi, độ trễ và dấu hiệu ghi vào phía cũ.
+Switch via designed DNS, proxy, or load balancer procedures. Confirm the path used by real users and applications, including issuer, TLS, and reachability of required endpoints. Monitor load, errors, latency, and signs of writes hitting the old side.
 
-### Bước 8: Ghi nhận thời điểm phục hồi và tiếp tục giám sát
+### Step 8: Record Recovery Time and Continue Monitoring
 
-Chỉ dừng đồng hồ khi đủ tiêu chí chấp nhận. Một số công việc như khôi phục chức năng thứ yếu hoặc điều tra nguyên nhân có thể tiếp tục sau đó, nhưng phải được phân loại rõ từ trước; không loại chúng khỏi phạm vi sau khi đã thấy kết quả không đạt.
+Stop the clock only when all acceptance criteria are satisfied. Secondary tasks such as restoring non-critical features or root-cause investigation may continue afterward, provided they were classified beforehand—never drop criteria from scope after seeing a failure.
 
-## 8. Ma trận kiểm tra sau phục hồi
+## 8. Post-Recovery Verification Matrix
 
-Không cần kiểm tra mọi tổ hợp trong mỗi lần diễn tập. Cần có một tập bắt buộc đại diện cho các luồng quan trọng, và luân phiên mở rộng theo rủi ro.
+Not every combination must run in every drill. Maintain a mandatory core suite covering critical flows, and rotate broader coverage by risk.
 
-| Nhóm kiểm tra | Tình huống đại diện | Điều cần xác nhận |
+| Test Group | Representative Scenario | What to Confirm |
 |---|---|---|
-| Realm và cấu hình | Realm đại diện, chính sách mật khẩu, cấu hình đăng nhập | Có dữ liệu đúng điểm phục hồi, không có cấu hình lệch ngoài dự kiến |
-| OIDC | Đăng nhập qua client thử nghiệm, đổi authorization code, refresh nếu được dùng | URI chuyển hướng, issuer, audience và xác minh token phù hợp |
-| SAML | Đăng nhập qua một service provider đại diện | Metadata, chứng chỉ, ánh xạ thuộc tính và chữ ký hoạt động |
-| MFA | Tài khoản thử nghiệm với phương thức đang dùng | Có thể xác thực; không phát sinh đường bỏ qua MFA ngoài chủ đích |
-| Phân quyền | Người dùng có quyền và người dùng bị cấm | Luồng cho phép và luồng từ chối đều đúng |
-| Role và group | Người dùng thuộc nhiều group, role tổng hợp nếu có | Quyền hiệu lực phù hợp với điểm dữ liệu và phần đối chiếu bảo mật |
-| Danh tính liên kết | Đăng nhập qua LDAP hoặc IdP ngoài đại diện | Liên kết danh tính và phụ thuộc ngoài hoạt động theo chính sách |
-| Phiên | Phiên cũ, đăng nhập mới, refresh và đăng xuất | Hành vi phù hợp với thiết kế lưu phiên và chính sách khôi phục |
-| Client dịch vụ | Client lấy token theo luồng được phép | Secret hoặc khóa đúng; scope và quyền tối thiểu đúng |
-| Đa tenant | Hai tenant có dữ liệu và quyền khác nhau | Không rò rỉ danh tính, cấu hình hoặc quyền qua ranh giới tenant |
-| Quản trị | Tài khoản quản trị vận hành và tài khoản bị giới hạn | Quản trị được nhưng không mở rộng quyền ngoài dự kiến |
-| Hiệu năng | Tải đăng nhập và refresh tối thiểu đã cam kết | Độ trễ và tỷ lệ lỗi trong ngưỡng chấp nhận |
-| Quan sát | Cảnh báo, log và sự kiện phục hồi | Đội trực nhìn thấy lỗi, có bằng chứng và không ghi lộ bí mật |
+| Realms and config | Representative realm, password policy, login config | Data matches recovery point with no unexpected config drift |
+| OIDC | Login via test client, authorization code exchange, refresh if used | Redirect URIs, issuer, audience, and token verification match |
+| SAML | Login via a representative service provider | Metadata, certificates, attribute mappings, and signatures work |
+| MFA | Test account with active method | Authentication succeeds; no unintended MFA bypass paths exist |
+| Authorization | Authorized user and restricted user | Both allow and deny flows work properly |
+| Roles and groups | User in multiple groups, composite roles if used | Effective permissions match recovery point and security reconciliation |
+| Federated identities | Login via representative LDAP or external IdP | Identity linking and external dependencies work per policy |
+| Sessions | Old sessions, fresh login, refresh, and logout | Behavior matches session storage design and recovery policy |
+| Service clients | Client obtaining tokens via permitted grant | Secret or key works; scopes and least privileges are accurate |
+| Multi-tenancy | Two tenants with distinct data and permissions | No identity, config, or permission leakage across tenant boundaries |
+| Administration | Operational admin and restricted admin accounts | Admin functions work without unintended privilege escalation |
+| Performance | Committed minimum login and refresh load | Latency and error rates stay within acceptable thresholds |
+| Observability | Alerts, logs, and recovery events | On-call sees errors, has evidence, and logs leak no secrets |
 
-### 8.1. Token còn tồn tại sau sự cố
+### 8.1. Tokens Surviving After the Incident
 
-Phục hồi Keycloak không tự động bảo đảm mọi token đã cấp trước sự cố bị vô hiệu hóa. Một số ứng dụng xác minh token đã ký tại chỗ và có thể tiếp tục chấp nhận token đến khi hết hạn theo chính sách của chúng.
+Restoring Keycloak does not automatically invalidate every token issued before the incident. Some applications verify signed tokens locally and may keep accepting them until expiry per their policies.
 
-Nếu kịch bản yêu cầu thu hồi truy cập khẩn cấp, cần diễn tập đường xử lý đầy đủ: chính sách phiên, vòng đời token, cơ chế kiểm tra của ứng dụng và luân chuyển khóa hoặc bí mật khi có căn cứ. Không coi “đã xóa phiên trên máy chủ” là bằng chứng mọi ứng dụng đã từ chối mọi token cũ.
+If the scenario requires emergency access revocation, drill the full revocation chain: session policies, token lifetimes, application verification checks, and key/secret rotation where warranted. Never treat "deleted server sessions" as proof that all applications now reject all old tokens.
 
-### 8.2. Kiểm tra tình huống từ chối
+### 8.2. Negative Access Testing
 
-Một hệ thống khôi phục được nhưng cho tài khoản bị khóa đăng nhập hoặc cho người dùng thường vào chức năng quản trị vẫn là kết quả thất bại. Các trường hợp từ chối nên bao gồm tài khoản bị vô hiệu hóa, thiếu role, sai tenant và thiếu MFA theo chính sách.
+A system that recovers yet lets a locked account log in or allows a regular user into admin functions is still a failure. Negative cases should cover disabled accounts, missing roles, wrong tenants, and missing MFA per policy.
 
-## 9. Ví dụ đo và đánh giá một lần diễn tập
+## 9. Example Drill Measurement and Evaluation
 
-Giả sử mục tiêu đã được chấp thuận là RPO 15 phút và RTO 60 phút cho bộ luồng đăng nhập chính.
-
-```text
-10:00  Dịch vụ chính bắt đầu gián đoạn
-10:04  Cảnh báo được xác nhận
-10:10  Quyết định phục hồi tại vùng dự phòng
-10:18  Hạ tầng đích và quyền truy cập sẵn sàng
-10:34  Cơ sở dữ liệu phục hồi hoàn tất
-10:39  Keycloak khởi động và kiểm tra cơ bản đạt
-10:49  OIDC, SAML, MFA, phân quyền và kiểm tra từ chối đạt
-10:54  Chuyển lưu lượng và kiểm tra đường truy cập thực tế đạt
-```
-
-Bằng chứng cơ sở dữ liệu và các mốc kiểm tra xác nhận điểm dữ liệu phục hồi là 09:52. Khi đó:
+Suppose approved targets are a 15-minute RPO and 60-minute RTO for core login flows.
 
 ```text
-Khoảng mất dữ liệu thực tế = 10:00 − 09:52 = 8 phút
-Thời gian khôi phục thực tế = 10:54 − 10:00 = 54 phút
+10:00  Primary service outage begins
+10:04  Alert confirmed
+10:10  Decision made to recover in standby region
+10:18  Target infrastructure and access rights ready
+10:34  Database restore completes
+10:39  Keycloak starts and basic checks pass
+10:49  OIDC, SAML, MFA, authorization, and negative checks pass
+10:54  Traffic switched and live access path verified
 ```
 
-Hai mục tiêu đều đạt trong điều kiện diễn tập này. Tuy nhiên, báo cáo vẫn phải ghi các giới hạn, ví dụ môi trường dự phòng đã được tạo trước, kiểm thử tải chỉ đạt mức tối thiểu đã định và một nhà cung cấp danh tính ngoài không nằm trong phạm vi.
+Database evidence and marker checks confirm the recovered data point is 09:52. Thus:
 
-Nếu chỉ dừng đồng hồ ở 10:39, kết quả 39 phút sẽ bỏ qua 15 phút cần để chứng minh dịch vụ sử dụng được và đưa lưu lượng vào đúng đường truy cập. Đây là sai lệch đo lường, dù quy trình phục hồi cơ sở dữ liệu đã thành công.
+```text
+Actual data loss     = 10:00 − 09:52 = 8 minutes
+Actual recovery time = 10:54 − 10:00 = 54 minutes
+```
 
-Sau đó đối chiếu khoảng 09:52–10:00. Nếu phát hiện một thao tác khóa tài khoản lúc 09:56 đã bị mất, đội vận hành cần áp lại quyết định khóa từ nguồn tin cậy trước khi mở dịch vụ theo tiêu chí bảo mật đã định. Thời gian làm việc này phải nằm trong đồng hồ nếu nó là điều kiện bắt buộc để phục vụ an toàn.
+Both targets pass under these drill conditions. However, the report must still state limitations—for instance, standby infrastructure was pre-provisioned, load testing only hit the defined minimum, and one external identity provider was out of scope.
 
-## 10. Mẫu hồ sơ diễn tập
+Stopping the clock at 10:39 yields 39 minutes, omitting the 15 minutes needed to prove usability and shift traffic onto the live path. That is a measurement distortion, even though the database restore itself succeeded.
 
-Mẫu sau là dữ liệu quản lý diễn tập do tổ chức tự định nghĩa, không phải cấu hình Keycloak:
+Next, reconcile the 09:52–10:00 window. If an account lock applied at 09:56 was lost, operations must reapply the lock from a trusted source before opening service per security criteria. Time spent doing so must sit inside the clock if it is a prerequisite for safe operation.
+
+## 10. Drill Record Template
+
+The template below is custom organizational drill metadata, not a Keycloak configuration:
 
 ```yaml
 exercise:
@@ -357,46 +357,46 @@ exercise:
     due_date: "2026-02-15"
 ```
 
-Hồ sơ thực tế nên lưu cả thời điểm bắt đầu/kết thúc từng bước, người thực hiện, sai lệch runbook, lỗi gặp phải, cách xử lý và bằng chứng. Không ghi mật khẩu, token, mã phục hồi MFA hoặc khóa riêng vào biên bản.
+Actual records should also log start/end timestamps per step, operators, runbook deviations, errors encountered, mitigations, and evidence. Never record passwords, tokens, MFA recovery codes, or private keys in drill reports.
 
-## 11. Tần suất và điều kiện phải diễn tập lại
+## 11. Cadence and Triggers for Re-Drilling
 
-Tần suất phù hợp phụ thuộc vào mức quan trọng của dịch vụ và yêu cầu tổ chức. Có thể kết hợp kiểm tra tự động thường xuyên với diễn tập có người vận hành định kỳ. Một lịch hợp lý phải để lỗi khôi phục được phát hiện trước khi hệ thống cần dùng đến bản sao.
+Appropriate cadence depends on service criticality and organizational requirements. Frequent automated checks can be paired with periodic operator-led drills. A sensible schedule ensures recovery defects are caught before the system actually needs its backups.
 
-Ngoài lịch định kỳ, cần cân nhắc diễn tập lại khi:
+Beyond regular cadence, consider re-drilling when:
 
-- Nâng cấp Keycloak hoặc thay đổi tính năng ảnh hưởng đến lưu trữ và phiên.
-- Đổi phiên bản cơ sở dữ liệu, cơ chế sao lưu hoặc chính sách lưu giữ.
-- Đổi topology, vùng triển khai, kho bí mật, HSM hoặc cách quản lý chứng chỉ.
-- Thay đổi hostname, proxy, nhà cung cấp danh tính hoặc đường đăng nhập quan trọng.
-- Dữ liệu tăng đáng kể, khiến giả định về thời gian tải và phục hồi không còn đúng.
-- Một lần diễn tập không đạt hoặc một sự cố thật bộc lộ bước thiếu trong runbook.
+- Upgrading Keycloak or changing features affecting storage and sessions.
+- Changing database versions, backup mechanisms, or retention policies.
+- Changing topology, deployment regions, secret stores, HSMs, or certificate management.
+- Modifying hostnames, proxies, identity providers, or critical login paths.
+- Data grows significantly, invalidating download and restore duration assumptions.
+- A drill fails or a real incident exposes missing steps in the runbook.
 
-Sau nâng cấp, cần kiểm tra khả năng phục hồi ở trạng thái mới và phương án quay về đã được hỗ trợ, thử nghiệm trước. Một bản sao tạo thành công trước nâng cấp chỉ có giá trị khi còn đủ artifact, cấu hình và quy trình để sử dụng nó.
+After an upgrade, verify recoverability in the new state as well as the supported, pre-tested rollback path. A backup taken cleanly before an upgrade has value only if matching artifacts, configs, and procedures remain intact to use it.
 
-## 12. Những kết luận sai cần tránh
+## 12. Misleading Conclusions to Avoid
 
-| Kết luận sai | Cách đánh giá đúng |
+| Misleading Conclusion | Proper Assessment |
 |---|---|
-| “Job backup xanh nên DR đã sẵn sàng” | Chứng minh có thể phục hồi, giải mã và chạy các luồng chấp nhận |
-| “Backup mỗi 15 phút nên RPO là 15 phút” | Đo điểm dữ liệu nhất quán mới nhất thực sự phục hồi được tại đích |
-| “Có replica nên không mất dữ liệu trong mọi trường hợp” | Xác định chế độ sao chép, lỗi được bảo vệ và nhu cầu phục hồi lịch sử |
-| “Keycloak healthy nghĩa là RTO đã kết thúc” | Hoàn tất kiểm tra nghiệp vụ, bảo mật và đường lưu lượng đã cam kết |
-| “Phục hồi cả DB thì mọi phụ thuộc đều trở lại” | Kiểm tra cấu hình, bí mật, khóa, artifact và dịch vụ ngoài |
-| “RPO đạt nên không cần kiểm tra quyền bị mất” | Đối chiếu các thay đổi khóa tài khoản, MFA, secret và phân quyền |
-| “Đăng nhập lại thành công là đủ” | Kiểm tra cả từ chối truy cập, phiên, đa tenant và client dịch vụ |
-| “Lần diễn tập trước đạt nên luôn đạt” | Kiểm chứng lại sau thay đổi và theo quy mô dữ liệu hiện tại |
+| "Backup job is green so DR is ready" | Prove you can restore, decrypt, and pass acceptance flows |
+| "Backups run every 15 minutes so RPO is 15 minutes" | Measure the newest consistent data point actually recoverable at the target |
+| "We have a replica so no data can ever be lost" | Verify replication mode, covered failure modes, and historical recovery needs |
+| "Keycloak is healthy so RTO is done" | Complete committed business, security, and live-traffic checks |
+| "Restoring the whole DB brings back every dependency" | Verify configs, secrets, keys, artifacts, and external services |
+| "RPO was met so no need to check lost permissions" | Reconcile account locks, MFA, secrets, and authorization changes |
+| "Logging in again succeeded so we are good" | Test access denials, sessions, multi-tenancy, and service clients too |
+| "Last drill passed so it will always pass" | Re-verify after changes and at current data scale |
 
-## 13. Tiêu chí hoàn thành của một chiến lược khôi phục
+## 13. Completion Criteria for a Recovery Strategy
 
-Một chiến lược khôi phục Keycloak có thể đưa vào vận hành khi đáp ứng được các điều kiện cụ thể:
+A Keycloak recovery strategy is operationally ready when concrete conditions are met:
 
-- Mỗi nhóm chức năng quan trọng có RPO, RTO, phạm vi sự cố và chủ sở hữu rõ ràng.
-- Bộ phục hồi bao gồm dữ liệu, phiên bản triển khai, cấu hình và đường truy cập các bí mật cần thiết.
-- Có thể phục hồi từ bản sao độc lập trong điều kiện tương ứng với kịch bản đã cam kết.
-- Có bằng chứng đo điểm dữ liệu phục hồi và toàn bộ thời gian gián đoạn.
-- Các kiểm tra đăng nhập, phân quyền, MFA, liên kết danh tính, phiên và từ chối truy cập đạt theo phạm vi.
-- Có quy trình xử lý các thay đổi bảo mật bị mất và bí mật nghi bị lộ.
-- Các giới hạn của diễn tập được công khai, và các điểm không đạt có người chịu trách nhiệm xử lý.
+- Every critical functional group has a clear RPO, RTO, incident scope, and owner.
+- The recovery set includes data, deployment versions, configs, and access paths for needed secrets.
+- Recovery works from independent backups under conditions matching committed scenarios.
+- Evidence exists measuring both recovered data point and total outage duration.
+- Login, authorization, MFA, federation, session, and negative access checks pass within scope.
+- Procedures exist to handle lost security changes and suspected compromised secrets.
+- Drill limitations are disclosed transparently, and failed items have assigned owners for remediation.
 
-Giá trị của RPO và RTO nằm ở khả năng ra quyết định: đầu tư vào đâu, chấp nhận mất dữ liệu nào, khi nào chuyển sang vùng dự phòng và bằng chứng nào đủ để mở dịch vụ trở lại. Kiểm thử khôi phục biến những mục tiêu đó thành năng lực vận hành có thể quan sát và lặp lại.
+The value of RPO and RTO lies in enabling decisions: where to invest, what data loss is acceptable, when to fail over to a standby region, and what evidence justifies reopening the service. Recovery testing turns those targets into observable, repeatable operational capability.

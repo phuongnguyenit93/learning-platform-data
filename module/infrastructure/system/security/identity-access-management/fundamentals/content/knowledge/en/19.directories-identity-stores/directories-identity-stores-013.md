@@ -1,170 +1,170 @@
-# Identity store access control — Kiểm soát truy cập kho danh tính
+# Identity store access control — Access control for the identity store
 
-## 1. Vì sao kho danh tính cần được bảo vệ riêng?
+## 1. Why does the identity store need dedicated protection?
 
-Một API chỉ cần tên hiển thị để dựng trang hồ sơ. Nếu tài khoản kết nối của API có thể đọc password verifier, đổi liên kết SSO và thêm role quản trị, một lỗi trong API có thể trở thành sự cố kiểm soát tài khoản trên toàn hệ thống.
+An API only needs a display name to render a profile page. If that API's connection account can read password verifiers, modify SSO links, and add administrative roles, a bug in that API can escalate into a system-wide account-takeover incident.
 
-Kho danh tính chứa cả dữ liệu và các điều kiện làm phát sinh quyền: subject, membership, nhóm, role, trạng thái, phương thức khôi phục và liên kết authenticator. Sửa một field trong kho có thể thay đổi ai được đăng nhập hoặc được làm gì.
+The identity store holds both data and the conditions that give rise to permissions: subjects, memberships, groups, roles, statuses, recovery methods, and authenticator links. Editing a single field in the store can alter who is allowed to sign in or what they can do.
 
-**Identity store access control** là việc xác định và thực thi chủ thể nào được thao tác trên phần nào của kho danh tính, bằng thao tác nào và trong điều kiện nào.
+**Identity store access control** is defining and enforcing which principal can act on which part of the identity store, using which operations, and under which conditions.
 
-Ví dụ:
+For example:
 
-- Dịch vụ hồ sơ đọc tên hiển thị nhưng không đọc dữ liệu xác minh mật khẩu.
-- Người dùng đề nghị sửa email của mình nhưng không tự đặt trạng thái đã xác minh.
-- Connector nhân sự cập nhật phòng ban trong tenant được cấp, không sửa role quản trị nền tảng.
-- Dịch vụ xác thực dùng dữ liệu verifier theo chức năng của nó nhưng không công bố chúng qua API hồ sơ.
-- Người hỗ trợ được đình chỉ một membership theo nhiệm vụ, không mặc định có quyền liên kết lại mọi tài khoản.
+- The profile service reads display names, but does not read password verification data.
+- Users propose edits to their email, yet do not set verified status themselves.
+- The HR connector updates departments in its granted tenant, without modifying platform admin roles.
+- The authentication service uses verifier data for its function, without exposing it through profile APIs.
+- Support staff may suspend a membership per duty, without automatically having permission to relink any account.
 
-Mục tiêu là giới hạn cả việc lộ dữ liệu lẫn khả năng thay đổi quyền kiểm soát tài khoản.
+The goal is limiting both data leakage and the ability to alter account control.
 
-## 2. Diễn đạt một quyết định truy cập
+## 2. Expressing an access decision
 
-Một chính sách rõ ràng cần ít nhất bốn phần:
-
-```text
-Chủ thể gọi
-    + thao tác
-    + đối tượng và thuộc tính
-    + điều kiện hoặc phạm vi
-```
-
-Ví dụ cụ thể:
+A clear policy needs at least four parts:
 
 ```text
-Chủ thể: workload profile-api
-Thao tác: đọc
-Đối tượng: hồ sơ người dùng trong tenant-a
-Thuộc tính: subjectId, displayName
-Điều kiện: request đã được phân quyền ở ứng dụng
+Calling principal
+    + operation
+    + target object and attributes
+    + conditions or scope
 ```
 
-Cần phân biệt hai danh tính: người dùng cuối đang yêu cầu thao tác và workload thực sự kết nối database hoặc directory.
+Concrete example:
 
-Nếu nhiều người dùng đi qua cùng một service account, kho dữ liệu thường nhìn thấy service account. Nó không tự biết người dùng cuối nào đứng sau mỗi truy vấn.
+```text
+Principal: workload profile-api
+Operation: read
+Target: user profiles in tenant-a
+Attributes: subjectId, displayName
+Condition: request is already authorized at the application
+```
 
-### 2.1. Kiểm tra ở nhiều mức
+Two identities must be distinguished: the end user requesting the operation and the workload actually connecting to the database or directory.
 
-| Mức | Câu hỏi | Ví dụ |
+If many users pass through the same service account, the data store typically sees the service account. It does not automatically know which end user stands behind each query.
+
+### 2.1. Checking at multiple levels
+
+| Level | Question | Example |
 | --- | --- | --- |
-| Chức năng | Actor có được gọi nghiệp vụ không? | Có quyền đình chỉ membership |
-| Bản ghi | Actor được thao tác subject nào? | Chỉ thành viên tenant đang quản lý |
-| Thuộc tính | Field nào được đọc hoặc sửa? | Sửa tên nhưng không sửa role |
-| Loại thao tác | Được tra cứu, so sánh, tạo, sửa hay xóa? | Được xác minh thông tin mà không xuất dữ liệu thô |
-| Ngữ cảnh | Quyền còn hiệu lực trong điều kiện này không? | Phiên hợp lệ, nguồn provisioning đúng phạm vi |
-| Quản trị | Actor có được sửa chính sách kiểm soát không? | Không cho ứng dụng tự cấp quyền database |
+| Function | Is the actor allowed to invoke the business operation? | Has permission to suspend membership |
+| Record | Which subjects can the actor operate on? | Only members of the managed tenant |
+| Attribute | Which fields can be read or edited? | Edit name, but not roles |
+| Operation type | Allowed to look up, compare, create, edit, or delete? | Allowed to verify info without exporting raw data |
+| Context | Is permission valid under these conditions? | Valid session, provisioning source within scope |
+| Administration | Can the actor modify control policies? | Do not let apps grant themselves database privileges |
 
-Một permission rộng như `identity.manage` dễ che mất khác biệt giữa sửa tên, thêm authenticator và chuyển liên kết SSO. Nên tách khi các hành động có rủi ro hoặc trách nhiệm khác nhau.
+A broad permission like `identity.manage` easily obscures differences between editing a name, adding an authenticator, and transferring an SSO link. Split them when actions carry different risks or responsibilities.
 
-### 2.2. Danh tính phải đến từ ngữ cảnh tin cậy
+### 2.2. Identity must come from a trusted context
 
-Không dùng `actorId`, `tenantId` hoặc `isAdmin` trong body như bằng chứng quyền của người gọi.
+Do not use `actorId`, `tenantId`, or `isAdmin` from the request body as proof of caller permissions.
 
-Tenant có thể là lựa chọn từ request, nhưng server cần xác minh actor được hoạt động trong tenant đó. Subject đích cũng phải được kiểm tra riêng; biết một UUID không trao quyền đọc bản ghi tương ứng.
+Tenant may be a choice from the request, yet the server must verify the actor is permitted to operate in that tenant. The target subject must also be checked separately; knowing a UUID does not grant permission to read the corresponding record.
 
-MFA là một điều kiện bảo đảm xác thực khi chính sách yêu cầu. Hoàn thành MFA không thay thế permission để sửa dữ liệu của người khác.
+MFA is an authentication assurance condition when policy requires it. Completing MFA does not replace permission to modify someone else's data.
 
-## 3. Hai mặt phẳng cần kiểm soát
+## 3. Two planes that need control
 
-### 3.1. Mặt phẳng dữ liệu
+### 3.1. Data plane
 
-Đây là các thao tác trên dữ liệu danh tính:
-
-```text
-Đọc hồ sơ
-Tìm kiếm người dùng
-Sửa thuộc tính
-Thêm hoặc gỡ membership
-Thay trạng thái
-Gắn hoặc thu hồi authenticator
-Thay liên kết danh tính ngoài
-```
-
-Việc xem dữ liệu cũng cần giới hạn. Danh sách email, số điện thoại, nhóm đặc quyền hoặc tài khoản đang bị đình chỉ đều có thể nhạy cảm.
-
-### 3.2. Mặt phẳng quản trị
-
-Đây là các thao tác chi phối ai có thể dùng kho:
+These are operations on identity data:
 
 ```text
-Sửa ACL hoặc database privilege
-Sửa policy theo hàng
-Đổi quyền của service account
-Thay mapping connector
-Đổi schema
-Tạo bản sao lưu hoặc xuất dữ liệu
-Thay cấu hình nguồn được tin cậy
+Read profile
+Search users
+Edit attributes
+Add or remove membership
+Change status
+Attach or revoke authenticators
+Modify external identity links
 ```
 
-Một người không có quyền sửa role qua API vẫn có thể tạo đường tăng quyền nếu được sửa ACL hoặc mapping nguồn tùy ý.
+Viewing data also needs boundaries. Lists of emails, phone numbers, privileged groups, or suspended accounts can all be sensitive.
 
-Do đó, quyền quản trị kho cần được đánh giá như đặc quyền. Tài khoản chạy ứng dụng không nên đồng thời là tài khoản sở hữu và quản trị toàn bộ cấu trúc kiểm soát.
+### 3.2. Management plane
 
-## 4. Thiết kế ma trận quyền theo nhiệm vụ
+These are operations governing who can use the store:
 
-Bảng sau là chính sách minh họa cho một ứng dụng nhiều tenant:
+```text
+Modify ACLs or database privileges
+Modify row-level policies
+Change service account permissions
+Alter connector mappings
+Change schema
+Create backups or export data
+Change trusted source configurations
+```
 
-| Chủ thể | Được làm | Giới hạn chính |
+Someone lacking permission to edit roles via API can still create a privilege escalation path if permitted to arbitrarily edit ACLs or source mappings.
+
+Therefore, store administration permissions must be evaluated as privileges. Application runtime accounts should not simultaneously own and administer the entire control structure.
+
+## 4. Designing a permission matrix by duty
+
+The table below is an illustrative policy for a multi-tenant application:
+
+| Principal | Allowed actions | Key boundaries |
 | --- | --- | --- |
-| Người dùng tự phục vụ | Đọc hồ sơ của mình, đề nghị sửa field cho phép | Không tự sửa role, bằng chứng xác minh hoặc liên kết đặc quyền |
-| Profile API | Đọc và cập nhật dữ liệu hồ sơ cần thiết | Không có quyền đọc secret hoặc sửa chính sách kho |
-| Connector HR | Cập nhật thuộc tính do HR quản lý | Đúng tenant, đúng tập subject và field |
-| Dịch vụ xác thực | Dùng dữ liệu xác minh được giao | Không trả verifier hoặc secret qua API công khai |
-| Người hỗ trợ tenant | Thao tác hỗ trợ được giao | Không vượt tenant hoặc tự nhận đặc quyền nền tảng |
-| Dịch vụ quản trị quyền | Ghi grant theo quy trình | Giữ căn cứ cấp và kiểm tra phạm vi ủy quyền |
-| Kiểm toán viên | Đọc bằng chứng được phép | Không có quyền sửa chỉ vì cần quan sát |
-| Quản trị kho | Quản lý cấu hình qua kênh đặc quyền | Có kiểm toán, giới hạn thời gian hoặc phê duyệt theo chính sách |
+| Self-service user | Read own profile, request edits to permitted fields | Cannot edit own roles, verification evidence, or privileged links |
+| Profile API | Read and update required profile data | No permission to read secrets or alter store policies |
+| HR connector | Update HR-managed attributes | Exact tenant, exact subject set, and fields |
+| Authentication service | Use delegated verification data | Does not return verifiers or secrets via public APIs |
+| Tenant support staff | Perform delegated support actions | Does not cross tenants or claim platform privileges |
+| Access governance service | Record grants per workflow | Preserves grant basis and checks delegation scope |
+| Auditor | Read permitted evidence | Gains no write permissions merely because observation is needed |
+| Store administrator | Manage configuration via privileged channel | Audited, time-bounded, or approved per policy |
 
-Các ô được phép vẫn cần điều kiện. Người hỗ trợ có quyền khóa tài khoản không mặc định có quyền khôi phục MFA, chuyển email khôi phục hoặc liên kết một IdP mới.
+Permitted cells still require conditions. Support staff permitted to lock accounts do not automatically have permission to reset MFA, change recovery emails, or link a new IdP.
 
-Nguyên tắc cấp ít quyền, mặc định từ chối và kiểm tra quyền nhất quán trên các yêu cầu được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Least privilege, default deny, and consistent permission checking across requests are presented in [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 4.1. Tách quyền đọc và quyền sử dụng bằng chứng
+### 4.1. Separating read permission from evidence-use permission
 
-Một verifier có thể cần kiểm tra password hash; người dùng hoặc nhân viên hỗ trợ không cần tải hash đó về máy.
+A verifier may need to check password hashes; end users or support staff do not need to download those hashes to their machines.
 
-Một dịch vụ xử lý authenticator có thể cần dữ liệu bảo mật chuyên biệt. Nên giới hạn giao diện theo nghiệp vụ, thay vì cho mọi service đọc nguyên bảng credential.
+A service handling authenticators may need specialized security data. Interfaces should be restricted by business function instead of letting every service read the entire credential table.
 
-Đối với bí mật cần truy xuất, việc mã hóa lưu trữ không tự giới hạn service đã được cấp quyền giải mã. Quyền dùng khóa và quyền đọc dữ liệu phải được thiết kế cùng nhau.
+For retrievable secrets, storage encryption does not restrict services already granted decryption rights. Key usage permissions and data read permissions must be designed together.
 
-### 4.2. Không chỉ chặn giá trị trong response
+### 4.2. Do not block values only in the response
 
-Nếu không cho đọc một field nhưng vẫn cho tìm kiếm hoặc so sánh tùy ý trên nó, người gọi có thể suy ra thông tin qua kết quả.
+If reading a field is disallowed yet arbitrary searching or comparing on it remains allowed, callers can infer information from results.
 
-Ví dụ, không trả một thuộc tính nhạy cảm nhưng cho phép filter không giới hạn theo thuộc tính đó có thể làm lộ ai đáp ứng điều kiện. Cần xem xét cả các đường truy vấn, đếm, xuất và lỗi trả về theo khả năng của nền tảng.
+For example, withholding a sensitive attribute from responses while allowing unrestricted filtering by that attribute can leak who satisfies the condition. Query, count, export, and error-return paths must all be examined per platform capabilities.
 
-Giới hạn tần suất và phân trang giúp kiểm soát lạm dụng, nhưng không thay thế quyết định người gọi có được tra cứu tập dữ liệu đó hay không.
+Rate limiting and pagination help control abuse, yet do not replace deciding whether the caller is permitted to query that dataset.
 
-## 5. Phân quyền ở ứng dụng và ở kho dữ liệu
+## 5. Authorization in the application and in the data store
 
-Một kiến trúc có thể tổ chức như sau:
+An architecture may be organized as follows:
 
 ```mermaid
 flowchart TD
-    A["Người dùng hoặc workload gọi API"] --> B["Xác minh danh tính và ngữ cảnh"]
-    B --> C["Kiểm tra chức năng, subject, tenant và field"]
-    C --> D["Thực hiện bằng tài khoản workload có phạm vi"]
-    D --> E["Database privilege hoặc directory ACL"]
-    E --> F["Dữ liệu danh tính được phép truy cập"]
-    C --> G["Ghi nhận quyết định quan trọng"]
+    A["User or workload calls API"] --> B["Verify identity and context"]
+    B --> C["Check function, subject, tenant, and field"]
+    C --> D["Execute using scoped workload account"]
+    D --> E["Database privileges or directory ACLs"]
+    E --> F["Permitted identity data"]
+    C --> G["Record important decisions"]
     E --> G
 ```
 
-Lớp ứng dụng biết mục đích nghiệp vụ và người dùng cuối. Lớp kho có thể giới hạn bảng, cột, entry, thuộc tính hoặc hàng theo khả năng được cấu hình.
+The application layer knows business intent and the end user. The store layer can limit tables, columns, entries, attributes, or rows per configured capabilities.
 
-Nếu API có lỗi, tài khoản kho có phạm vi hẹp giúp giảm hậu quả. Nếu kho chỉ thấy một service account dùng chung, ứng dụng vẫn phải kiểm tra người dùng cuối thay vì mặc định database biết toàn bộ quan hệ nghiệp vụ.
+If an API has a bug, a narrowly scoped store account limits the blast radius. If the store sees only one shared service account, the application still must check the end user rather than assuming the database knows every business relationship.
 
-### 5.1. Kiểm tra trước tác dụng phụ
+### 5.1. Check before side effects
 
-Một thao tác đổi email cần kiểm tra quyền và quy trình xác minh trước khi kích hoạt địa chỉ mới làm kênh khôi phục.
+An email-change operation needs permission checks and verification workflows before activating the new address as a recovery channel.
 
-Một thao tác đình chỉ cần bảo đảm actor có quyền trên đúng subject và phạm vi trước khi đổi trạng thái hoặc phát sự kiện thu hồi.
+A suspension operation must ensure the actor has permission over the exact subject and scope before flipping status or emitting revocation events.
 
-Trả lỗi sau khi dữ liệu đã thay đổi không phải là kiểm soát thành công.
+Returning an error after data has already mutated is not a successful control.
 
-### 5.2. Chỉ nhận field được phép
+### 5.2. Accept only allowed fields
 
-API sửa hồ sơ không nên ghi nguyên entity từ request:
+A profile-editing API should not write an entire entity from the request:
 
 ```json
 {
@@ -175,13 +175,13 @@ API sửa hồ sơ không nên ghi nguyên entity từ request:
 }
 ```
 
-Nếu chức năng chỉ cho sửa tên hiển thị, DTO và câu lệnh cập nhật chỉ nên có field đó. Những field liên quan trạng thái, quyền hoặc bằng chứng cần nghiệp vụ riêng và kiểm tra riêng.
+If the function only allows editing display name, the DTO and update statement should contain only that field. Fields relating to status, permissions, or evidence require separate business logic and separate checks.
 
-Đối tượng ORM tiện lợi không phải hợp đồng phân quyền. Việc field nằm trong cùng một bảng không có nghĩa chúng thuộc cùng một mức quyền.
+Convenient ORM objects are not authorization contracts. Two fields sitting in the same table does not mean they belong to the same permission level.
 
-## 6. Ví dụ PostgreSQL: quyền cột và phạm vi hàng
+## 6. PostgreSQL example: column privileges and row scope
 
-Ví dụ sau phục vụ học tập trong một môi trường riêng. Nó tạo một role chỉ đọc các cột hồ sơ cơ bản của tenant A. Role này không phải chủ bảng, superuser hoặc role được bỏ qua RLS.
+The following example is for study in an isolated environment. It creates a role that reads only basic profile columns for tenant A. This role is not a table owner, superuser, or a role bypassing RLS.
 
 ```sql
 CREATE SCHEMA identity;
@@ -222,314 +222,314 @@ CREATE POLICY tenant_a_profile_read
     );
 ```
 
-PostgreSQL cho phép cấp privilege theo cột; quyền được nhận có thể đến trực tiếp, qua role membership hoặc từ `PUBLIC`. Vì vậy cần xét tổng quyền thực tế. Xem [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html).
+PostgreSQL supports granting column-level privileges; received privileges can come directly, via role membership, or from `PUBLIC`. Thus total effective privileges must be evaluated. See [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html).
 
-Trong ví dụ:
+In the example:
 
-- Role có quyền dùng schema, không có quyền tạo đối tượng trong schema.
-- Role đọc những cột được liệt kê, không được cấp đọc `private_contact`.
-- Không được cấp quyền INSERT, UPDATE hoặc DELETE.
-- Policy giới hạn hàng đọc thuộc tenant A đã ghi trong điều kiện.
+- The role has schema usage permission, not permission to create objects in the schema.
+- The role reads listed columns, without permission to read `private_contact`.
+- No INSERT, UPDATE, or DELETE privileges are granted.
+- The policy limits read rows to tenant A as specified in the condition.
 
-`NOLOGIN` làm role này trở thành role gom quyền, chưa phải một tài khoản đăng nhập dùng được ngay. Việc cấp role cho một login và xác thực workload cần được cấu hình riêng, giữ đúng phạm vi đã thiết kế.
+`NOLOGIN` makes this role a privilege-grouping role, not an immediately usable login account. Assigning the role to a login and authenticating the workload must be configured separately, preserving the designed scope.
 
-### 6.1. RLS không thay cho privilege thông thường
+### 6.1. RLS does not replace ordinary privileges
 
-Role vẫn cần privilege cho thao tác. RLS bổ sung điều kiện theo hàng. Khi RLS được bật mà không có policy cho phép, việc truy cập hàng thông thường theo cơ chế này bị từ chối mặc định. Xem [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
+Roles still require privileges for operations. RLS adds row-level conditions. When RLS is enabled with no permitting policy, ordinary row access via this mechanism is denied by default. See [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
 
-Khi kiểm tra ví dụ, dùng danh tính thực sự mang role được giới hạn. Không lấy kết quả của tài khoản quản trị làm bằng chứng role ứng dụng bị giới hạn đúng.
+When testing the example, use an identity that actually holds the restricted role. Do not take an administrative account's test results as proof that the application role is properly restricted.
 
-Superuser và role `BYPASSRLS` bỏ qua RLS; chủ bảng thường cũng bỏ qua nếu không áp dụng cơ chế phù hợp như `FORCE ROW LEVEL SECURITY`. Nhiều policy permissive có thể mở rộng tập hàng bằng phép OR. Các đặc tính này được nêu trong [tài liệu RLS](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
+Superusers and `BYPASSRLS` roles bypass RLS; table owners also bypass it unless an appropriate mechanism like `FORCE ROW LEVEL SECURITY` is applied. Multiple permissive policies can widen the row set via logical OR. These behaviors are documented in [the RLS documentation](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
 
-Do đó, cần xem cả chủ sở hữu bảng, membership role và toàn bộ policy liên quan, không chỉ policy vừa thêm.
+Hence, inspect table ownership, role memberships, and all related policies, not just the policy just added.
 
-### 6.2. Phạm vi của ví dụ
+### 6.2. Scope of the example
 
-Role minh họa được đọc hồ sơ cơ bản của toàn tenant A. Nó không phân biệt từng người dùng cuối trong tenant. Nếu nghiệp vụ chỉ cho mỗi người đọc hồ sơ của mình, cần thêm cơ chế thực thi tương ứng.
+The illustrative role can read basic profiles across all of tenant A. It does not distinguish individual end users inside the tenant. If business logic allows each person to read only their own profile, corresponding enforcement mechanisms must be added.
 
-Mô hình một role riêng cho mỗi tenant cũng không phải lựa chọn bắt buộc. Có thể có kiến trúc khác, nhưng ngữ cảnh tenant mà policy sử dụng phải được thiết lập từ một ranh giới tin cậy.
+A dedicated role per tenant is also not a mandatory choice. Other architectures are possible, yet the tenant context used by policies must be established from a trusted boundary.
 
-Không coi một biến phiên như `app.tenant_id` là bằng chứng membership nếu bên gọi có thể tự đặt nó tùy ý. Một điều kiện RLS dựa trên dữ liệu tự khai vẫn có thể cho kết quả ngoài ý định.
+Do not treat a session variable like `app.tenant_id` as proof of membership if the caller can set it arbitrarily. An RLS condition based on self-declared data can still yield unintended results.
 
-### 6.3. Cần kiểm thử cả cột và hàng
+### 6.3. Both columns and rows must be tested
 
-Một bộ thử có thể kiểm tra:
+A test suite can verify:
 
 ```text
-Đọc cột display_name của tenant A:
-    được phép theo ví dụ
+Read display_name of tenant A:
+    permitted per example
 
-Đọc cùng cột của tenant B:
-    không trả hàng ngoài phạm vi
+Read same column of tenant B:
+    returns no out-of-scope rows
 
-Đọc private_contact:
-    không có privilege cột
+Read private_contact:
+    lacks column privilege
 
-Sửa display_name:
-    không có privilege cập nhật
+Update display_name:
+    lacks update privilege
 
-Tự sửa policy hoặc cấp thêm quyền:
-    không có quyền quản trị tương ứng
+Modify policy or grant additional permissions:
+    lacks corresponding administrative permissions
 ```
 
-Không dùng `SELECT *` như truy vấn chuẩn của role giới hạn cột rồi kết luận mọi quyền đọc đều hỏng. Truy vấn cần yêu cầu đúng cột mà chức năng được phép dùng.
+Do not use `SELECT *` as the standard query for a column-restricted role and conclude all read access is broken. Queries must request only the columns the function is permitted to use.
 
-Nếu role được thêm một membership rộng hơn về sau, quyền hiệu quả có thể thay đổi. Rà soát quyền phải bao gồm các đường cấp gián tiếp.
+If the role later receives a broader membership, effective permissions can change. Access reviews must cover indirect grant paths.
 
-## 7. Kiểm soát entry và thuộc tính trong directory
+## 7. Controlling entries and attributes in a directory
 
-Với directory, chính sách có thể xét subtree, entry, attribute, danh tính kết nối và loại truy cập.
+With a directory, policies can evaluate subtree, entry, attribute, connection identity, and access type.
 
-OpenLDAP phân biệt các mức như auth, compare, search, read và write; quyền trên entry và nhánh cha còn liên quan đến tạo, xóa hoặc đổi tên. Cấu trúc rule và cơ chế thực thi phải theo sản phẩm cụ thể. Xem [OpenLDAP — Access Control](https://www.openldap.org/doc/admin26/access-control.html).
+OpenLDAP distinguishes levels such as auth, compare, search, read, and write; permissions on entries and parent branches also relate to creating, deleting, or renaming. Rule structure and enforcement mechanisms must follow the specific product. See [OpenLDAP — Access Control](https://www.openldap.org/doc/admin26/access-control.html).
 
-Một bản mô tả ý định chính sách:
+A policy intent description:
 
-| Chủ thể kết nối | Đích | Ý định cấp quyền |
+| Connecting principal | Target | Permission intent |
 | --- | --- | --- |
-| Profile API | Hồ sơ trong subtree tenant A | Đọc thuộc tính hồ sơ cần thiết |
-| Self-service đã xác thực | Entry đã ánh xạ đúng người gọi | Sửa những field tự phục vụ được cho phép |
-| Connector HR tenant A | Entry và thuộc tính HR quản lý | Ghi field thuộc phạm vi nguồn |
-| Dịch vụ quản trị nhóm | Nhóm được giao | Sửa membership theo quy trình |
-| Người dùng ẩn danh | Dữ liệu hồ sơ thông thường | Không được liệt kê hoặc xuất hồ sơ |
-| Quản trị đặc quyền | Cấu hình được giao | Thao tác qua quy trình riêng có kiểm toán |
+| Profile API | Profiles in tenant A subtree | Read required profile attributes |
+| Authenticated self-service | Entry mapped to exact caller | Edit permitted self-service fields |
+| Tenant A HR connector | HR-managed entries and attributes | Write fields within source scope |
+| Group management service | Delegated groups | Edit membership per workflow |
+| Anonymous user | General profile data | Not permitted to list or export profiles |
+| Privileged admin | Delegated configuration | Operate via separate audited workflow |
 
-Đây không phải file ACL có thể nạp trực tiếp. Ý định cần được chuyển thành cấu hình đúng cú pháp và kiểm tra bằng danh tính thật trên nền tảng đang dùng.
+This is not an ACL file ready to load directly. Intent must be translated into syntactically valid configuration and tested with real identities on the running platform.
 
-### 7.1. Auth không đồng nghĩa đọc secret
+### 7.1. Auth does not mean reading secrets
 
-Bước xác thực có thể cần một mức truy cập riêng theo cơ chế directory. Không nên mở quyền đọc verifier cho mọi client chỉ vì cần cho phép đăng nhập.
+Authentication steps may require a separate access level per directory mechanism. Do not open verifier read permissions to every client just to enable login.
 
-Tương tự, search, compare và read cần được xem xét theo từng loại dữ liệu. Không suy rằng chỉ chặn response của một attribute là đã chặn mọi khả năng khai thác thuộc tính đó.
+Similarly, search, compare, and read must be examined per data type. Do not assume blocking responses for an attribute blocks all ways to exploit that attribute.
 
-Các mức quyền có thể mang tính bao hàm trong sản phẩm. Cần đọc ngữ nghĩa thực tế, thay vì giả định “write” luôn chỉ cho sửa mà không mang khả năng đọc nào.
+Access levels may be inclusive within a product. Read actual semantics rather than assuming "write" only permits modification without granting any read capability.
 
-### 7.2. Thứ tự rule và tài khoản đặc quyền
+### 7.2. Rule ordering and privileged accounts
 
-ACL có thể chịu thứ tự xử lý và điều kiện dừng theo nền tảng. Một rule đúng nhưng bị rule rộng hơn chi phối có thể không tạo kết quả như ý định.
+ACLs can be governed by evaluation order and stop conditions per platform. A valid rule overridden by a broader rule can fail to produce the intended effect.
 
-Trong OpenLDAP, `rootdn` có quyền đặc biệt vượt ACL thông thường. Không dùng bind dưới danh tính này để chứng minh service account đã được giới hạn. Xem [OpenLDAP — Access Control](https://www.openldap.org/doc/admin26/access-control.html).
+In OpenLDAP, `rootdn` holds special privileges bypassing ordinary ACLs. Do not bind under this identity to prove a service account is restricted. See [OpenLDAP — Access Control](https://www.openldap.org/doc/admin26/access-control.html).
 
-Quy tắc tổng quát là kiểm tra quyền hiệu quả bằng đúng danh tính, cách kết nối và cấu hình mà ứng dụng sử dụng.
+The general rule is verifying effective permissions using the exact identity, connection method, and configuration the application uses.
 
-### 7.3. Schema và ACL không thay thế nhau
+### 7.3. Schema and ACLs do not replace each other
 
-Schema trả lời field nào hợp lệ và bắt buộc. ACL trả lời ai được đọc hoặc sửa. Cả hai vẫn chưa đủ để xác định nguồn nào có thẩm quyền khẳng định dữ liệu.
+Schema answers which fields are valid and required. ACLs answer who can read or edit. Both together still do not determine which source has authority to assert data.
 
-Ví dụ một attribute lưu mã subject được phép theo schema. Nếu người dùng tự sửa nó thành mã của người khác, ứng dụng có thể liên kết sai tài khoản.
+For instance, an attribute storing a subject code is allowed by schema. If users can edit it themselves to someone else's code, the application may link the wrong account.
 
-Cần bảo vệ những field như mã liên kết, bằng chứng xác minh, nhóm đặc quyền và trạng thái bằng quyền cập nhật cùng nghiệp vụ phù hợp.
+Fields like link codes, verification evidence, privileged groups, and statuses must be protected by update permissions and corresponding business logic.
 
-## 8. Giới hạn connector và nguồn thuộc tính
+## 8. Restricting connectors and attribute sources
 
-Một connector được xác thực không mặc định được ghi mọi dữ liệu danh tính.
+An authenticated connector is not automatically allowed to write all identity data.
 
-Quyền của connector nên được mô tả bằng:
+Connector permissions should be described by:
 
 ```text
-Nguồn kết nối
-    + tập subject
+Connected source
+    + subject set
     + tenant
-    + thuộc tính được quản lý
-    + thao tác được phép
-    + quy tắc rút lại hoặc xóa
+    + managed attributes
+    + allowed operations
+    + withdrawal or deletion rules
 ```
 
-Ví dụ connector HR được cập nhật `department` và `employmentStatus` cho nhân viên tenant A. Nó không được đặt `platformAdmin=true`, sửa liên kết đăng nhập hoặc chuyển subject sang tenant B.
+For example, the HR connector may update `department` and `employmentStatus` for tenant A employees. It must not set `platformAdmin=true`, alter login links, or move subjects to tenant B.
 
-### 8.1. Server gán nguồn từ kết nối đã xác minh
+### 8.1. Server assigns source from the verified connection
 
-Không tin các field `sourceId` hoặc `trusted=true` trong request chỉ vì chúng có tên như metadata nội bộ.
+Do not trust `sourceId` or `trusted=true` fields in a request just because they are named like internal metadata.
 
-Server cần gắn request với cấu hình connector và áp dụng allowlist field. Dữ liệu ngoài hợp đồng phải được xử lý rõ, không tự nhập vào tập thuộc tính dùng phân quyền.
+The server must bind the request to connector configuration and enforce field allowlists. Out-of-contract data must be handled explicitly rather than entering the set of attributes used for authorization.
 
-### 8.2. Membership chứa tham chiếu cũng cần kiểm tra
+### 8.2. Memberships containing references also need checks
 
-Cho phép sửa một nhóm trong tenant A chưa đủ nếu connector có thể thêm tùy ý DN hoặc subject của tenant B làm thành viên.
+Allowing edits to a group in tenant A is insufficient if a connector can arbitrarily add DNs or subjects from tenant B as members.
 
-Cần kiểm tra cả đối tượng chứa quan hệ và các chủ thể được tham chiếu. Ràng buộc syntax hoặc foreign key chỉ chứng minh tham chiếu có dạng phù hợp hay tồn tại, không chứng minh actor được tạo quan hệ đó.
+Both the object holding the relationship and referenced principals must be checked. Syntax checks or foreign keys only prove references are well-formed or exist, not that the actor is permitted to create that relationship.
 
-### 8.3. Xóa hoặc thu hồi phải giữ đúng căn cứ
+### 8.3. Deletions or revocations must keep accurate grounds
 
-Một connector không nên xóa toàn bộ subject chỉ vì bản ghi không xuất hiện trong một phản hồi bị lỗi phân trang.
+A connector should not delete all subjects simply because records are missing from a pagination-errored response.
 
-Thao tác đối soát xóa cần biết nguồn đã gửi snapshot đầy đủ hay chỉ cập nhật từng phần. Quyền xóa hoặc vô hiệu hóa cũng phải có phạm vi, nguồn có thẩm quyền và bằng chứng vận hành tương ứng.
+Deletion reconciliation operations must know whether the source sent a full snapshot or only partial updates. Deletion or disabling permissions must also have corresponding scope, authoritative source, and operational evidence.
 
-## 9. Bảo vệ các thao tác kiểm soát tài khoản
+## 9. Protecting account-control operations
 
-Các thao tác sau thường cần quyền hoặc điều kiện riêng:
+The following operations usually need separate permissions or conditions:
 
 ```text
-Đổi email dùng khôi phục
-Thêm phương thức đăng nhập
-Đặt lại MFA
-Liên kết hoặc gỡ IdP
-Thay role đặc quyền
-Kích hoạt lại tài khoản
-Chuyển chủ sở hữu workload
-Thay người được ủy quyền quản trị
+Change recovery email
+Add login method
+Reset MFA
+Link or unlink IdP
+Modify privileged roles
+Reactivate account
+Transfer workload ownership
+Change delegated administrators
 ```
 
-Chúng không nên được gom vào quyền sửa hồ sơ thông thường.
+They should not be bundled into ordinary profile-editing permissions.
 
-Ví dụ, người hỗ trợ có thể được gửi hướng dẫn khôi phục mà không được đặt trực tiếp email của mình làm kênh khôi phục của khách hàng.
+For instance, support staff may send recovery instructions without being allowed to directly set their own email as a customer's recovery channel.
 
-Với liên kết IdP, cần xác minh quyền kiểm soát danh tính hiện hữu và danh tính ngoài theo quy trình. Một cặp email trùng không đủ để chuyển liên kết của subject.
+For IdP linking, control over the existing identity and external identity must be verified per workflow. A matching email pair does not suffice to transfer a subject's link.
 
-Các điều kiện như xác thực lại, MFA, phê duyệt hoặc đặc quyền có thời hạn cần được kiểm tra trước khi commit. Không chỉ ghi chúng vào tài liệu rồi cho API sửa field trực tiếp.
+Conditions such as re-authentication, MFA, approvals, or time-bounded privileges must be checked before committing. Do not merely write them into documentation while letting APIs edit fields directly.
 
-## 10. Thu hồi quyền và các bản sao đang hoạt động
+## 10. Permission revocation and live copies
 
-### 10.1. Có nhiều loại quyền cần thu hồi
+### 10.1. Multiple permission types require revocation
 
-Khi một nhân viên rời nhóm hỗ trợ, có thể cần xử lý:
+When an employee leaves the support team, items needing attention can include:
 
-- Role ứng dụng của nhân viên.
-- Quyền truy cập công cụ quản trị.
-- Phiên đăng nhập đang tồn tại.
-- Quyền đặc quyền tạm thời.
-- Khả năng lấy credential kết nối kho.
-- Quyền đã cấp qua nhóm hoặc nguồn liên kết.
+- Employee's application roles.
+- Access to administrative tools.
+- Existing login sessions.
+- Temporary privileged grants.
+- Ability to retrieve store connection credentials.
+- Permissions granted through groups or federated sources.
 
-Nếu chỉ xóa role trong một bảng nhưng công cụ quản trị vẫn dùng phiên cũ chứa quyền đã sao chép, hiệu lực thực tế có thể chưa thay đổi đúng thời điểm mong muốn.
+Deleting a role in one table while the admin tool keeps using an old session holding copied permissions means actual effect may not occur at the desired time.
 
-Tương tự, đổi secret của service account không tự chứng minh mọi kết nối đã mở bằng secret cũ đều kết thúc. Cần kiểm tra hành vi của hệ thống kết nối và thu hồi phiên.
+Similarly, rotating a service account secret does not prove all connections already opened with the old secret have closed. Inspect connecting systems' behavior and revoke sessions.
 
-### 10.2. Cache quyền cần có vòng đời
+### 10.2. Permission caches need a lifecycle
 
-Một cache có thể lưu:
+A cache may store:
 
 ```text
 (actorId, tenantId, action, targetScope)
-    -> quyết định hoặc dữ liệu quyền
+    -> decision or permission data
 ```
 
-Khóa cache chỉ có `actorId` có thể dùng nhầm quyền giữa tenant hoặc chức năng. Nếu quyết định phụ thuộc mục tiêu cụ thể, tập quyền hoặc phiên bản chính sách, cache cần phản ánh các đầu vào đó theo thiết kế.
+A cache key with only `actorId` can misapply permissions across tenants or functions. If decisions depend on specific targets, permission sets, or policy versions, caches must reflect those inputs by design.
 
-Cần có giới hạn độ mới, cách vô hiệu hóa và hành vi khi không xác định được quyền hiện hành. Không để một quyết định cho phép tồn tại vô thời hạn chỉ vì nó từng đúng.
+Freshness bounds, invalidation methods, and behavior when current permissions cannot be determined are required. Do not let an allow decision persist indefinitely just because it was once true.
 
-### 10.3. Đặt cam kết có thể kiểm chứng
+### 10.3. Set verifiable commitments
 
-Ví dụ yêu cầu vận hành:
+Example operational requirement:
 
 ```text
-Sau khi thu hồi role hỗ trợ:
-    không cho phép tạo thao tác hỗ trợ mới ngoài giới hạn đã công bố
-    xử lý các phiên và yêu cầu đang thực thi theo chính sách riêng
+After revoking support role:
+    do not allow creating new support operations beyond published window
+    handle active sessions and in-flight requests per separate policy
 ```
 
-Đây là mô tả mục tiêu. Muốn biết đã đạt cần kiểm tra tại điểm thực thi, bao gồm API, công cụ quản trị, database hoặc directory và những đường phụ được hỗ trợ.
+This is a goal description. Knowing whether it is met requires checking at enforcement points, including APIs, admin tools, databases or directories, and supported secondary paths.
 
-Việc một màn hình không còn hiện nút quản trị chưa chứng minh các đường gọi trực tiếp đã bị chặn.
+A UI screen no longer showing an admin button does not prove direct call paths are blocked.
 
-## 11. Cập nhật có phân quyền và chống ghi đè
+## 11. Authorized updates and preventing overwrites
 
-Một kiểm tra quyền đúng ở đầu request vẫn có thể dẫn tới kết quả sai nếu cập nhật dùng dữ liệu đã cũ hoặc ghi quá nhiều field.
+A valid permission check at the start of a request can still lead to wrong outcomes if the update uses stale data or writes too many fields.
 
-Giả sử người hỗ trợ đọc hồ sơ version 7. Trong lúc đó, quy trình bảo mật vô hiệu hóa subject thành version 8. Một biểu mẫu cũ gửi lại toàn bộ hồ sơ và đặt `status=ACTIVE`.
+Suppose a support agent reads a profile at version 7. Meanwhile, a security workflow disables the subject to version 8. An old form resubmits the entire profile setting `status=ACTIVE`.
 
-Ngay cả khi người hỗ trợ được sửa tên, họ không nên kích hoạt lại tài khoản thông qua việc ghi đè toàn entity.
+Even when support staff can edit names, they should not reactivate accounts via full-entity overwrites.
 
-Một giả mã cho sửa tên:
+Pseudocode for editing a name:
 
 ```text
-Nhận displayName và expectedVersion
-Lấy actor từ ngữ cảnh đã xác thực
+Receive displayName and expectedVersion
+Obtain actor from authenticated context
 
-Kiểm tra quyền gọi chức năng sửa tên
-Kiểm tra actor được thao tác targetSubject trong tenant hiện tại
-Chỉ cho phép field displayName
+Check permission to invoke name-edit function
+Check actor can act on targetSubject in current tenant
+Allow only field displayName
 
-Thực hiện cập nhật có điều kiện:
-    đúng tenant
-    đúng targetSubject
-    đúng expectedVersion
-    thỏa điều kiện trạng thái của nghiệp vụ
+Execute conditional update:
+    exact tenant
+    exact targetSubject
+    exact expectedVersion
+    satisfies business status conditions
 
-Nếu không cập nhật được:
-    xác định lỗi hoặc xung đột phù hợp
-    không tự bỏ điều kiện để ghi lại
+If update failed:
+    determine appropriate error or conflict
+    do not strip conditions to retry write
 
-Ghi nhận thay đổi theo cơ chế giao dịch và audit đã thiết kế
+Record change per designed transaction and audit mechanisms
 ```
 
-### 11.1. Giữ phạm vi trong câu lệnh cuối
+### 11.1. Preserve scope in the final statement
 
-Nếu kiểm tra quyền trên subject A nhưng câu lệnh cuối cập nhật subject B do một ID khác trong request, lớp kiểm tra đã không bảo vệ đúng tác dụng phụ.
+If permissions are checked on subject A yet the final statement updates subject B due to another ID in the request, the check failed to protect the actual side effect.
 
-Nên giữ cùng định danh và ràng buộc phạm vi từ lúc quyết định đến lúc ghi. Khi quyền hoặc trạng thái có thể đổi đồng thời và rủi ro yêu cầu kiểm soát chặt, cần transaction hoặc cơ chế kiểm tra phiên bản phù hợp.
+Keep the exact identifier and scope constraints from decision time through write time. When permissions or statuses can change concurrently and risk requires tight control, use transactions or appropriate version-checking mechanisms.
 
-Một truy vấn có `WHERE tenant_id = ...` giúp giữ phạm vi dữ liệu, nhưng giá trị tenant vẫn phải đến từ ngữ cảnh đã được kiểm tra.
+A query with `WHERE tenant_id = ...` helps keep data scope, yet the tenant value still must come from a verified context.
 
-### 11.2. Audit và dữ liệu cần tránh lệch nhau
+### 11.2. Audits and data must avoid diverging
 
-Nếu thay đổi nhạy cảm đã commit nhưng tiến trình dừng trước khi ghi log, có thể mất bằng chứng. Ngược lại, ghi “thành công” trước khi commit có thể tạo bằng chứng sai.
+If sensitive changes commit yet the process stops before writing logs, evidence can be lost. Conversely, logging "success" before committing can fabricate false evidence.
 
-Có thể dùng một bản ghi audit hoặc outbox trong cùng transaction của kho, rồi xử lý phát sự kiện theo thiết kế. Khi có nhiều hệ thống độc lập, cần xác định cách phát hiện và đối soát thiếu sót.
+An audit or outbox record in the same store transaction can be used, followed by event emission per design. Across multiple independent systems, define how to detect and reconcile gaps.
 
-Quyết định `ALLOW` và kết quả cập nhật `SUCCESS` là hai sự kiện có ý nghĩa khác nhau. Một request được phép vẫn có thể thất bại do xung đột dữ liệu.
+An `ALLOW` decision and a `SUCCESS` update result are two events with different meanings. A permitted request can still fail due to data conflicts.
 
-## 12. Đường truy cập gián tiếp cũng thuộc phạm vi bảo vệ
+## 12. Indirect access paths are also within protection scope
 
-### 12.1. View, hàm, export và công cụ vận hành
+### 12.1. Views, functions, exports, and operational tools
 
-Một service không được đọc bảng gốc vẫn có thể nhìn dữ liệu qua một view, hàm, báo cáo hoặc endpoint export nếu chúng được cấu hình quyền rộng hơn.
+A service lacking read access to a base table can still see data through a view, function, report, or export endpoint configured with broader privileges.
 
-Cần lập danh mục những giao diện có khả năng truy cập kho, không chỉ xét một API hoặc một tài khoản database.
+Inventory all interfaces capable of accessing the store, rather than examining only one API or one database account.
 
-Một công cụ hỗ trợ nội bộ cũng phải thực thi quyền theo người sử dụng. Nhãn “nội bộ” không tự chứng minh mọi nhân viên đều được đọc mọi danh tính.
+Internal support tools must also enforce permissions per user. The label "internal" does not prove every employee is allowed to read every identity.
 
-### 12.2. Bản sao lưu và file xuất
+### 12.2. Backups and export files
 
-Backup có thể chứa dữ liệu mà API chính đã che. Quyền tải backup hoặc tạo bản export rộng có thể tương đương quyền đọc trực tiếp rất nhiều hồ sơ.
+Backups can contain data masked by main APIs. Permission to download backups or generate broad exports can equate to direct read access over vast numbers of profiles.
 
-Cần quản lý người được xuất, mục đích, phạm vi dữ liệu, nơi lưu và thời hạn tồn tại. File đã xuất không còn chịu nguyên vẹn policy của API nguồn, nên cần biện pháp bảo vệ riêng.
+Control who can export, purpose, data scope, storage locations, and retention periods. Exported files are no longer governed intact by source API policies, requiring separate protections.
 
-Không dùng dữ liệu danh tính sản xuất không được xử lý phù hợp để dựng môi trường thử nghiệm chỉ vì môi trường đó ít người dùng.
+Do not use improperly sanitized production identity data to populate test environments just because those environments have few users.
 
-### 12.3. Log và hệ thống quan sát
+### 12.3. Logs and observability systems
 
-Log debug chứa nguyên request khôi phục có thể làm lộ token. Log truy vấn chứa đầy đủ field hồ sơ có thể tạo một bản sao nhạy cảm khác.
+Debug logs containing raw recovery requests can leak tokens. Query logs containing full profile fields can create another sensitive data copy.
 
-Cần chọn dữ liệu quan sát vừa đủ để điều tra và giới hạn quyền xem. Một người có quyền quan sát lỗi hệ thống không nhất thiết có nhu cầu xem mọi dữ liệu người dùng.
+Select telemetry sufficient for investigation and restrict viewing permissions. Someone allowed to inspect system errors does not necessarily need to see all user data.
 
-### 12.4. Tài khoản triển khai
+### 12.4. Deployment accounts
 
-Tài khoản migration có thể cần sửa schema hoặc policy, nhưng không nên là credential cố định mà ứng dụng dùng cho mọi truy vấn.
+Migration accounts may need to modify schemas or policies, yet should not be fixed credentials used by the application for all queries.
 
-Quyền triển khai cần có phạm vi và quy trình sử dụng phù hợp. Nếu một pipeline bị sửa để cấp thêm role rộng, việc tách quyền runtime chỉ có giá trị khi đường triển khai cũng được kiểm soát.
+Deployment permissions need proper scope and usage workflows. If a pipeline can be altered to grant broader roles, runtime privilege separation is only valuable when the deployment path is also controlled.
 
-## 13. Khi kho hoặc bộ quyết định không khả dụng
+## 13. When the store or decision engine is unavailable
 
-Cần tách ba tình huống:
+Separate three situations:
 
 ```text
 DENY:
-    đã xác định actor không có quyền phù hợp
+    determined actor lacks appropriate permissions
 
 NOT_FOUND:
-    đã đọc được kho nhưng không có đối tượng trong phạm vi
+    read the store yet no object exists within scope
 
 UNAVAILABLE:
-    chưa xác định được vì lỗi hệ thống hoặc nguồn bắt buộc
+    undetermined due to system or mandatory source failure
 ```
 
-API có thể hạn chế thông tin trả ra ngoài, nhưng phía server vẫn cần biết nguyên nhân thực để xử lý đúng.
+APIs can limit outward error details, yet the server side still needs the true cause to handle properly.
 
-Một lỗi kết nối không nên kích hoạt fallback dùng tài khoản quản trị. Một lỗi policy cũng không nên mặc định cho mọi thao tác ghi tiếp tục.
+A connection error should not trigger a fallback using an admin account. A policy failure also should not default to letting all write operations continue.
 
-Với chức năng được phép dùng cache trong sự cố, chính sách cần xác định tuổi dữ liệu, thao tác và phạm vi cụ thể. Ngoại lệ cho đọc tên hiển thị không nên tự mở rộng sang đặt lại MFA hoặc thay liên kết SSO.
+For functions permitted to use caches during outages, policies must specify data age, operations, and exact scope. An exception for reading display names must not silently expand to resetting MFA or swapping SSO links.
 
-### 13.1. Đường truy cập khẩn cấp
+### 13.1. Emergency access paths
 
-Tổ chức có thể cần cơ chế xử lý sự cố khi đường quản trị thông thường hỏng. Cơ chế đó nên có danh tính riêng, phạm vi, bằng chứng sử dụng và quy trình thu hồi sau sự cố.
+Organizations may need incident-handling mechanisms when normal admin paths break. That mechanism should have separate identities, scope, usage evidence, and post-incident revocation workflows.
 
-Không nên để một credential quản trị dùng chung trong cấu hình của mọi service dưới tên “dự phòng”.
+Do not leave a shared admin credential inside every service's configuration under the name "backup."
 
-Sau khi dùng quyền khẩn cấp, cần đối soát thay đổi và kết thúc quyền tạm. Thời hạn ghi trong yêu cầu chỉ có tác dụng nếu công cụ hoặc quy trình thực sự thực thi.
+After using emergency privileges, reconcile changes and terminate temporary rights. Time bounds written in a ticket take effect only if tools or workflows actually enforce them.
 
-## 14. Kiểm toán quyền truy cập kho
+## 14. Auditing store access permissions
 
-Một sự kiện minh họa cho thay đổi nhạy cảm:
+An illustrative event for a sensitive change:
 
 ```json
 {
@@ -547,70 +547,70 @@ Một sự kiện minh họa cho thay đổi nhạy cảm:
 }
 ```
 
-Đây là schema ứng dụng minh họa. Việc log trường nào cần dựa trên nhu cầu truy vết và mức nhạy cảm của dữ liệu.
+This is an illustrative application schema. Which fields to log depends on traceability needs and data sensitivity.
 
-Đối với thay đổi quyền, liên kết hoặc authenticator, nên giữ đủ căn cứ để trả lời:
+For permission, link, or authenticator changes, retain sufficient grounds to answer:
 
 ```text
-Ai yêu cầu?
-Workload nào thực thi?
-Đối tượng và phạm vi nào bị tác động?
-Quyền hoặc phê duyệt nào cho phép?
-Thao tác thật sự đã thành công chưa?
-Có thể lần về phiên bản dữ liệu và chính sách nào?
+Who requested?
+Which workload executed?
+Which object and scope were affected?
+Which permission or approval authorized it?
+Did the operation actually succeed?
+Which data and policy versions can it be traced back to?
 ```
 
-Không cần đưa giá trị secret, verifier hoặc token vào log để trả lời những câu hỏi này.
+Raw secrets, verifiers, or tokens do not need to be placed in logs to answer these questions.
 
-### 14.1. Những dấu hiệu nên theo dõi
+### 14.1. Signals worth monitoring
 
-| Dấu hiệu | Điều có thể cần kiểm tra |
+| Signal | What may need checking |
 | --- | --- |
-| Nhiều yêu cầu liệt kê danh tính bị từ chối | Lỗi tích hợp hoặc hành vi dò dữ liệu |
-| Profile API cố sửa role hoặc trạng thái | Binding quá rộng hoặc request trái quyền |
-| Connector ghi sang tenant khác | Cấu hình sai phạm vi hoặc credential bị lạm dụng |
-| Service bất ngờ nhận thêm quyền | Đường cấp gián tiếp hoặc thay đổi triển khai |
-| Thao tác nhạy cảm dùng danh tính dùng chung | Thiếu khả năng quy trách nhiệm |
-| Role đã thu hồi nhưng truy cập vẫn thành công | Cache, phiên hoặc đường bỏ qua kiểm tra |
-| Đọc hoặc xuất số lượng lớn hồ sơ | Chức năng không cần thiết hoặc truy cập ngoài nhu cầu |
-| Policy bị sửa ngoài quy trình | Rủi ro tại mặt phẳng quản trị |
+| Many denied identity listing requests | Integration error or data enumeration behavior |
+| Profile API attempting to edit roles or status | Overly broad binding or unauthorized requests |
+| Connector writing to a different tenant | Misconfigured scope or abused credentials |
+| Service unexpectedly gaining extra permissions | Indirect grant paths or deployment changes |
+| Sensitive actions using shared identities | Lack of individual accountability |
+| Role revoked yet access still succeeds | Caches, sessions, or check-bypassing paths |
+| Bulk profile reads or exports | Unneeded functions or out-of-scope access |
+| Policies modified outside workflow | Risks on the management plane |
 
-Một cảnh báo cần được đối chiếu ngữ cảnh. Không phải mọi lần từ chối đều là tấn công, và không phải mọi truy cập thành công đều đúng nhu cầu.
+Alerts must be evaluated in context. Not every denial is an attack, and not every successful access aligns with real need.
 
-## 15. Kiểm thử bằng danh tính thực và kết quả thực
+## 15. Testing with real identities and real outcomes
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Người dùng đọc hồ sơ của mình | Chỉ có dữ liệu được phép |
-| Người dùng đổi ID sang người khác | Không đọc hoặc sửa trái quyền |
-| Cùng username ở hai tenant | Không trộn phạm vi |
-| API sửa tên nhận thêm field role | Field bảo vệ không bị cập nhật |
-| Service chỉ có SELECT một số cột | Không lấy thêm dữ liệu nhạy cảm qua truy vấn rộng |
-| Role có RLS của tenant A | Không thấy hàng tenant B theo thiết kế |
-| Role bị cấp membership rộng hơn | Phát hiện thay đổi quyền hiệu quả |
-| Test chạy bằng owner hoặc quản trị | Không dùng kết quả đó làm bằng chứng role thường bị giới hạn |
-| Tài khoản directory tự phục vụ | Chỉ sửa field và entry được giao |
-| Bind bằng danh tính đặc quyền | Được phân biệt khỏi đường ứng dụng thông thường |
-| Connector gửi source hoặc tenant giả | Không tự trở thành ngữ cảnh tin cậy |
-| Sửa nhóm chứa tham chiếu ngoài phạm vi | Quan hệ trái quyền bị chặn |
-| Thu hồi role khi phiên còn hoạt động | Hiệu lực theo cam kết được kiểm chứng |
-| Kho timeout hoặc policy lỗi | Không fallback thành thao tác đặc quyền |
-| Update dùng version cũ | Không làm sống lại trạng thái hoặc quyền cũ |
-| View, export hoặc log | Không tạo đường đọc dữ liệu ngoài ý định |
-| Thay đổi nhạy cảm thất bại khi commit | Audit không ghi nhầm thành công |
-| Quyền khẩn cấp hết hạn | Không tiếp tục dùng ngoài giới hạn |
+| User reads own profile | Receives only permitted data |
+| User changes ID to someone else | Cannot read or edit without permission |
+| Same username in two tenants | Scopes are not mixed |
+| Name-edit API receives extra role field | Protected field is not updated |
+| Service has SELECT on only certain columns | Cannot fetch extra sensitive data via broad queries |
+| Role with tenant A RLS | Sees no tenant B rows per design |
+| Role granted broader membership | Effective permission change detected |
+| Tests run as owner or admin | Never use those results as proof regular roles are bounded |
+| Self-service directory account | Edits only assigned fields and entries |
+| Privileged-identity binds | Distinguished from normal application paths |
+| Connector sends fake source or tenant | Does not become trusted context |
+| Group edit containing out-of-scope references | Unauthorized relationship blocked |
+| Role revoked while session remains active | Effectiveness per commitments verified |
+| Store timeouts or policy errors | Does not fall back to privileged operations |
+| Update using stale version | Does not resurrect old statuses or permissions |
+| Views, exports, or logs | Do not create unintended data-reading paths |
+| Sensitive change fails on commit | Audit does not falsely log success |
+| Emergency privileges expire | Cannot continue using past limits |
 
-Kiểm thử nên đi qua đường API thật và thử cả kết nối kho dưới credential workload phù hợp. Unit test của bộ quyết định không chứng minh ACL hoặc privilege trên server đã được áp dụng.
+Testing should go through real API paths and also test store connections under appropriate workload credentials. Unit tests of a decision engine do not prove server ACLs or privileges are applied.
 
-Với thao tác bị từ chối, cần kiểm tra dữ liệu không đổi và không có tác dụng phụ ngoài dự kiến, chẳng hạn phát token, gửi thông điệp khôi phục hoặc tạo grant.
+For denied operations, check that data stays unchanged with no unintended side effects, such as issuing tokens, sending recovery messages, or creating grants.
 
-Nếu mục tiêu là chống đọc, cần kiểm tra cả response, truy vấn phụ và kênh xuất dữ liệu liên quan; nếu mục tiêu là chống ghi, cần kiểm tra trạng thái cuối cùng trong kho.
+If the goal is preventing reads, inspect responses, secondary queries, and related export channels; if the goal is preventing writes, inspect final store state.
 
-## 16. Tình huống áp dụng: nhóm hỗ trợ tenant
+## 16. Application scenario: tenant support team
 
-Một nhân viên hỗ trợ tenant A cần đọc tên, xem trạng thái membership và tạm đình chỉ thành viên theo nhiệm vụ.
+A tenant A support agent needs to read names, view membership status, and temporarily suspend members per duty.
 
-Thiết kế có thể tách:
+The design can separate:
 
 ```text
 identity.profile.read
@@ -618,7 +618,7 @@ identity.membership.read
 identity.membership.suspend
 ```
 
-Các permission này không bao gồm:
+These permissions do not include:
 
 ```text
 identity.authenticator.reset
@@ -627,18 +627,18 @@ identity.role.grant-platform-admin
 identity.store-policy.modify
 ```
 
-Ở API, actor phải thuộc phạm vi hỗ trợ tenant A và thao tác trên membership hợp lệ của tenant A. Ở kho, workload hỗ trợ chỉ có quyền cần cho các thao tác được thiết kế, không dùng credential sở hữu toàn database.
+At the API, the actor must belong to tenant A's support scope and operate on valid memberships of tenant A. At the store, the support workload holds only privileges needed for designed operations, without using full-database owner credentials.
 
-Nếu người hỗ trợ gửi thêm `emailVerified=true`, thay target sang tenant B hoặc gọi endpoint đặt lại MFA, các yêu cầu đó phải bị từ chối theo chính sách tương ứng.
+If the support agent sends an extra `emailVerified=true`, swaps target to tenant B, or calls the MFA reset endpoint, those requests must be rejected under corresponding policies.
 
-Khi ca hỗ trợ kết thúc, quyền tạm được thu hồi và hiệu lực cần được kiểm tra trên phiên còn tồn tại. Audit giữ được nhân viên nào yêu cầu, workload nào thực hiện và bản ghi nào thay đổi.
+When the support shift ends, temporary permissions are revoked and effectiveness checked against active sessions. Audits capture which agent requested, which workload executed, and which records changed.
 
-Tình huống cho thấy quyền hỗ trợ là một tập thao tác cụ thể trong phạm vi cụ thể, không phải một role quản trị toàn kho được đổi tên.
+The scenario illustrates that support permissions are a concrete set of operations in a concrete scope, not a renamed store-wide administrative role.
 
-## 17. Những điều cần vận dụng
+## 17. Practical takeaways
 
-Kho danh tính không chỉ chứa thông tin để đọc; nó chứa những quan hệ và bằng chứng có thể làm thay đổi quyền kiểm soát tài khoản. Cả truy cập dữ liệu và quyền sửa chính sách của kho đều cần được quản lý.
+An identity store does not hold merely information to read; it holds relationships and evidence capable of altering account control. Both data access and store policy modification permissions must be managed.
 
-Thiết kế nên giữ rõ người dùng cuối, workload kết nối, thao tác, target, tenant và field. Cơ chế ở ứng dụng phối hợp với database privilege, RLS hoặc directory ACL để giới hạn quyền thực tế.
+Designs should keep end users, connecting workloads, operations, targets, tenants, and fields clear. Application-layer mechanisms coordinate with database privileges, RLS, or directory ACLs to bound effective permissions.
 
-Một kiểm soát hoàn chỉnh cần có thể kiểm chứng: đúng người được làm đúng việc, yêu cầu trái quyền không tạo tác dụng phụ, quyền đã thu hồi không tiếp tục tồn tại qua đường phụ và bằng chứng đủ để giải thích những thay đổi quan trọng.
+A complete control must be verifiable: the right person performs the right actions, unauthorized requests produce no side effects, revoked permissions do not persist via side channels, and evidence suffices to explain significant changes.

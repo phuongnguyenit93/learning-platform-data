@@ -1,296 +1,296 @@
 # Integrity impact
 
-## 1. Tính toàn vẹn quan trọng như thế nào?
+## 1. How important is integrity?
 
-Một nền tảng học tập lưu kết quả kiểm tra, tiến độ, trạng thái hoàn thành khóa học và thông tin cấp chứng chỉ. Nếu một kẻ tấn công sửa điểm số, một lỗi đồng bộ ghi nhầm trạng thái `COMPLETED`, hoặc một pipeline phân tích tính sai số người học đủ điều kiện, dữ liệu có thể vẫn được **giữ bí mật** và hệ thống vẫn **hoạt động**, nhưng quyết định được tạo từ dữ liệu đã không còn đáng tin.
+A learning platform stores test scores, progress, course completion status, and certificate issuance records. If an attacker alters a score, a sync bug mistakenly writes a `COMPLETED` status, or an analytics pipeline miscalculates the number of eligible learners, the data may still remain **confidential** and the system may still be **available**, yet decisions made from that data are no longer trustworthy.
 
-**Integrity impact (tác động đến tính toàn vẹn)** là hậu quả xảy ra khi dữ liệu, trạng thái hoặc kết quả xử lý bị sửa, thêm, xóa, thay thế, sắp xếp hay diễn giải sai so với quy tắc và nguồn tin cậy được xác định. Hậu quả có thể gồm cấp chứng chỉ sai, không ghi nhận kết quả học, tính hóa đơn sai, bỏ sót yêu cầu xóa hoặc đưa ra quyết định bất lợi cho cá nhân.
+**Integrity impact** is the consequence that occurs when data, state, or processing results are modified, added, deleted, replaced, reordered, or misinterpreted contrary to defined rules and authoritative sources. Consequences can include issuing incorrect certificates, failing to record learning outcomes, miscalculating invoices, missing deletion requests, or making adverse decisions affecting individuals.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, quản trị dữ liệu không chỉ nhằm tránh lộ thông tin. Việc **kiểm kê, phân loại, xác định mục đích, giảm dữ liệu thu thập, giới hạn chia sẻ, masking, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử** cũng phải duy trì dữ liệu **đúng, nhất quán và có thể kiểm chứng** khi cần. Tối thiểu hóa tốt sẽ giảm bề mặt dữ liệu cần bảo vệ, nhưng tối thiểu hóa thiếu cân nhắc có thể làm mất thông tin thiết yếu để xác minh tính đúng đắn.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, data governance is not solely about preventing leaks. **Inventory, classification, purpose definition, collection reduction, sharing limits, masking, retention, deletion, and protection of logs, copies, and test data** must also keep data **accurate, consistent, and verifiable** when needed. Good minimization shrinks the data surface requiring protection, whereas careless minimization can discard information essential for verifying correctness.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tác động đến tính toàn vẹn với tác động đến tính bí mật và tính sẵn sàng.
-2. Nhận diện các kiểu sai lệch: thao túng, lỗi nhập, ghi đè, xử lý lặp, mất sự kiện, lệch thời gian, sai phép tổng hợp và phục hồi dữ liệu cũ.
-3. Đánh giá mức độ nghiêm trọng của integrity impact theo đối tượng, quyết định nghiệp vụ, phạm vi, khả năng phát hiện và phục hồi.
-4. Chỉ ra cách classification và minimization ảnh hưởng đến độ tin cậy của các luồng dữ liệu và sản phẩm dẫn xuất.
-5. Đặt kiểm soát tại các điểm nhập, ghi, biến đổi, truyền, chia sẻ, lưu, xóa và khôi phục.
-6. Dùng constraint, transaction, versioning, idempotency, đối soát và audit để bảo vệ tính toàn vẹn theo ngữ cảnh.
-7. Thiết kế ví dụ quản lý kết quả học tập, phát hiện sai lệch và khôi phục có bằng chứng.
+1. Distinguish integrity impact from confidentiality impact and availability impact.
+2. Recognize deviation modes: tampering, input errors, overwrites, duplicate processing, lost events, clock/timing skew, aggregation errors, and stale data restoration.
+3. Assess integrity impact severity by affected subjects, business decisions, scope, detectability, and recoverability.
+4. Explain how classification and minimization affect the trustworthiness of data flows and derived products.
+5. Place controls at points of input, write, transformation, transmission, sharing, storage, deletion, and recovery.
+6. Apply constraints, transactions, versioning, idempotency, reconciliation, and auditing to protect integrity in context.
+7. Design an example for managing learning outcomes, detecting discrepancies, and recovering with evidence.
 
-## 2. Integrity trong bộ ba CIA
+## 2. Integrity in the CIA triad
 
-Trong an toàn thông tin, **CIA** thường dùng để phân biệt ba thuộc tính:
+In information security, **CIA** is commonly used to distinguish three properties:
 
-| Thuộc tính | Câu hỏi | Ví dụ sự cố |
+| Property | Question | Incident example |
 | --- | --- | --- |
-| **Confidentiality — tính bí mật** | Ai được phép biết dữ liệu? | Email học viên bị gửi cho người không có quyền |
-| **Integrity — tính toàn vẹn** | Dữ liệu hoặc thao tác có bị sửa trái phép, sai lệch hoặc mất tính đúng đắn không? | Điểm số bị đổi từ 60 thành 90 hoặc bị gán nhầm người |
-| **Availability — tính sẵn sàng** | Dữ liệu và dịch vụ có sẵn khi cần không? | Không thể truy cập kết quả học trong kỳ thi |
+| **Confidentiality** | Who is authorized to know the data? | Learner emails are sent to an unauthorized person |
+| **Integrity** | Has data or an operation been altered without authorization, corrupted, or lost correctness? | A score is changed from 60 to 90 or assigned to the wrong person |
+| **Availability** | Are data and services available when needed? | Learning results cannot be accessed during an exam period |
 
-Một sự cố có thể ảnh hưởng nhiều thuộc tính. Ví dụ kẻ tấn công chiếm quyền tài khoản quản trị có thể vừa xem dữ liệu nhạy cảm, vừa sửa điểm, vừa làm gián đoạn dịch vụ. Khi phân tích cần tách từng loại hậu quả để chọn kiểm soát phù hợp.
+An incident can affect multiple properties. For instance, an attacker compromising an admin account can simultaneously view sensitive data, alter scores, and disrupt services. During analysis, separate each type of consequence to select appropriate controls.
 
-**Tính toàn vẹn không chỉ có nghĩa “không ai sửa dữ liệu”.** Nhiều thao tác sửa là hoàn toàn hợp lệ, như học viên cập nhật tên hiển thị hoặc giảng viên sửa điểm sau phúc khảo. Điều cần bảo vệ là **tính đúng đắn của thao tác, chủ thể có quyền, quy tắc chuyển trạng thái, nguồn dữ liệu và bằng chứng thay đổi**.
+**Integrity does not just mean “nobody modifies data.”** Many modifications are completely legitimate, such as a learner updating their display name or an instructor adjusting a grade after a re-evaluation. What must be protected is **the correctness of the operation, authorized actors, state transition rules, data sources, and change evidence**.
 
-### 2.1. Các chiều của tính toàn vẹn dữ liệu
+### 2.1. Dimensions of data integrity
 
-| Chiều | Câu hỏi kiểm tra | Ví dụ |
+| Dimension | Verification question | Example |
 | --- | --- | --- |
-| **Accuracy — độ chính xác** | Giá trị có phản ánh đúng sự kiện hoặc nguồn có thẩm quyền? | Điểm 85 phải là kết quả chấm được xác nhận |
-| **Completeness — tính đầy đủ** | Các bản ghi/sự kiện bắt buộc có bị thiếu? | Không bỏ sót bài nộp hợp lệ |
-| **Consistency — tính nhất quán** | Các bảng và hệ thống liên quan có tuân thủ quy tắc chung? | Chứng chỉ không ghi “đã cấp” nếu điều kiện chưa đạt |
-| **Validity — tính hợp lệ** | Giá trị có đúng kiểu, phạm vi và quy tắc nghiệp vụ? | Điểm trong khoảng 0–100 theo thang điểm đã định |
-| **Authenticity/provenance — nguồn đáng tin** | Dữ liệu đến từ tác nhân, hệ thống và quá trình nào? | Sự kiện hoàn thành do dịch vụ học tập có quyền phát |
-| **Timeliness — tính kịp thời** | Dữ liệu có đủ mới cho quyết định hiện tại? | Địa chỉ giao nhận phải là địa chỉ được xác nhận cho đơn mới nhất |
-| **Traceability — khả năng truy vết** | Có thể giải thích ai thay đổi, vì sao và phiên bản trước/sau? | Phúc khảo điểm có ID quyết định, người phê duyệt và thời điểm |
+| **Accuracy** | Does the value reflect the true event or authoritative source? | A score of 85 must be the confirmed grading result |
+| **Completeness** | Are any mandatory records or events missing? | No valid submissions are dropped |
+| **Consistency** | Do related tables and systems follow shared rules? | A certificate does not read “issued” if criteria are not met |
+| **Validity** | Does the value match data types, ranges, and business rules? | Score within 0–100 per the defined grading scale |
+| **Authenticity/provenance** | Which actor, system, and process produced the data? | Completion event emitted by an authorized learning service |
+| **Timeliness** | Is the data current enough for the present decision? | Delivery address must be the confirmed address for the latest order |
+| **Traceability** | Can we explain who changed it, why, and the before/after versions? | Grade appeal has a decision ID, approver, and timestamp |
 
-Những chiều này liên quan nhau nhưng không thay thế nhau. Một giá trị có checksum hợp lệ vẫn có thể **sai về nghiệp vụ** nếu nguồn đã nhập sai; một bảng có toàn bộ bản ghi cũng có thể thiếu tính đúng đắn khi gán nhầm bản ghi cho người học.
+These dimensions are interrelated but not interchangeable. A value with a valid checksum can still be **business-incorrect** if the source entered the wrong input; a table containing every record can still lack correctness if records are attributed to the wrong learner.
 
-### 2.2. Integrity kỹ thuật và integrity ngữ nghĩa
+### 2.2. Technical integrity vs. semantic integrity
 
-- **Integrity kỹ thuật:** dữ liệu không bị thay đổi ngoài dự kiến trong lưu trữ, truyền tải hoặc một phép biến đổi có quy tắc; ví dụ kiểm tra checksum, chữ ký số, ràng buộc database.
-- **Integrity ngữ nghĩa/nghiệp vụ:** dữ liệu mang đúng ý nghĩa, áp dụng đúng quy tắc và thể hiện đúng trạng thái thực tế; ví dụ “hoàn thành khóa học” phải được tính theo tiêu chí đã duyệt.
+- **Technical integrity:** Data is not altered unexpectedly during storage, transit, or a rule-based transformation; e.g., checksum verification, digital signatures, database constraints.
+- **Semantic/business integrity:** Data carries the right meaning, applies the right rules, and reflects true real-world state; e.g., “course completed” must be computed according to approved criteria.
 
-Một chữ ký số hợp lệ chứng minh dữ liệu tương ứng với khóa ký và nội dung được ký chưa bị thay đổi theo cơ chế xác minh; **không chứng minh dữ liệu ban đầu là sự thật**. Tương tự, một giao dịch database thành công bảo đảm những thuộc tính nhất định của giao dịch, không bảo đảm logic cấp chứng chỉ không có lỗi.
+A valid digital signature proves the data corresponds to the signing key and the signed content has not changed under the verification mechanism; **it does not prove the original data is true**. Likewise, a successful database transaction guarantees certain transactional properties, not that the certificate issuance logic is bug-free.
 
-## 3. Vì sao sai lệch dữ liệu dẫn tới tác động bảo mật?
+## 3. Why data discrepancies lead to security impact
 
-Tác động phụ thuộc **dữ liệu được dùng để quyết định điều gì**, ai chịu hậu quả và liệu sai lệch có lan sang hệ thống khác không.
+Impact depends on **what decisions rely on the data**, who bears the consequences, and whether discrepancies propagate to other systems.
 
-### 3.1. Tình huống theo tài sản
+### 3.1. Asset-based scenarios
 
-| Dữ liệu/tài sản | Sai lệch minh họa | Hậu quả có thể xảy ra |
+| Data/asset | Illustrative discrepancy | Potential consequences |
 | --- | --- | --- |
-| Điểm kiểm tra | Sửa điểm trái phép hoặc gán nhầm bài | Cấp chứng chỉ sai; bất công đối với người học |
-| Trạng thái thanh toán | Đánh dấu đã trả khi chưa trả hoặc ngược lại | Giao hàng sai, từ chối quyền lợi, đối soát tài chính sai |
-| Thuộc tính phân quyền | Sửa role, nhóm hoặc tenant ID | Mở quyền truy cập trái phép, có thể tiếp tục gây lộ dữ liệu |
-| Nhãn phân loại | Đổi `RESTRICTED` thành `PUBLIC` không có căn cứ | Kiểm soát chia sẻ suy yếu, tăng nguy cơ lộ dữ liệu |
-| Cấu hình retention | Tăng thời hạn hoặc sai điểm tính hạn | Lưu quá lâu hoặc xóa trước khi hết nghĩa vụ |
-| Lịch sử yêu cầu xóa | Ghi nhầm “đã hoàn tất” khi bản sao chưa xử lý | Không đáp ứng đúng yêu cầu, khó chứng minh và khắc phục |
-| Địa chỉ giao hàng | Sửa đích nhận ngoài ý muốn | Giao nhầm, thất lạc hoặc tiết lộ thông tin |
-| Bảng analytics | Đếm trùng hoặc mất sự kiện | Quyết định sản phẩm và phân bổ nguồn lực sai |
-| Log/audit | Xóa hoặc sửa dấu vết truy cập | Khó điều tra và quy trách nhiệm |
-| Backup | Bản sao hỏng hoặc chứa trạng thái cũ | Phục hồi sai, tái xuất hiện dữ liệu đã hết hạn |
+| Test scores | Unauthorized grade modification or misattributed submission | Wrongful certificate issuance; unfairness to learners |
+| Payment status | Marked paid when unpaid or vice versa | Wrong fulfillment, denied benefits, financial reconciliation errors |
+| Authorization attributes | Modified role, group, or tenant ID | Unauthorized access opened, potentially leading to further data exposure |
+| Classification labels | Changing `RESTRICTED` to `PUBLIC` without justification | Sharing controls weakened, increasing data exposure risk |
+| Retention configuration | Extended period or wrong expiry calculation base | Over-retention or premature deletion before obligations end |
+| Deletion request history | Mistakenly marked “completed” when copies remain unprocessed | Request not properly fulfilled, hard to prove and remediate |
+| Delivery address | Unintended destination modification | Misdelivery, lost goods, or information disclosure |
+| Analytics tables | Double counting or dropped events | Wrong product decisions and resource misallocation |
+| Logs/audit trails | Deletion or alteration of access traces | Difficult investigation and accountability |
+| Backups | Corrupted copies or stale state | Improper recovery, reappearance of expired data |
 
-Một lỗi integrity nhỏ ở một màn hình có thể thành tác động lớn nếu hệ thống downstream coi dữ liệu đó là nguồn đáng tin và tự động hành động. **Data lineage** và **data flow inventory** giúp thấy sự lan truyền này.
+A minor integrity flaw on one screen can become a major impact if downstream systems treat that data as an authoritative source and act automatically. **Data lineage** and **data flow inventory** help reveal this propagation.
 
-### 3.2. Đánh giá mức tác động theo ngữ cảnh
+### 3.2. Contextual impact assessment
 
-Không có một mức độ cố định cho mọi trường dữ liệu. Ví dụ:
+There is no fixed severity for every field. For example:
 
-- Sai tên hiển thị ở diễn đàn có thể chỉ gây bất tiện trong một bối cảnh.
-- Sai tên pháp lý trên chứng chỉ hoặc hồ sơ thanh toán có thể ảnh hưởng quyền lợi và đối soát.
-- Sai nhãn phân loại của dữ liệu giấy tờ định danh có thể gây tác động bảo mật nghiêm trọng vì làm vô hiệu một phần kiểm soát.
+- A wrong forum display name may only cause minor inconvenience in one context.
+- A wrong legal name on a certificate or billing record can affect entitlements and reconciliation.
+- A wrong classification label on identity document data can cause severe security impact by disabling part of the controls.
 
-Có thể dùng khung câu hỏi sau, không coi là công thức chấm điểm bắt buộc:
+You can use the following question framework, without treating it as a rigid scoring formula:
 
-1. **Quyết định nào dựa vào dữ liệu?** Hiển thị, giao dịch, cấp quyền, chứng chỉ hay báo cáo?
-2. **Sai lệch có thể gây hại gì?** Tổn thất tài chính, mất quyền lợi, xâm phạm riêng tư, vi phạm nghĩa vụ, mất khả năng điều tra?
-3. **Phạm vi là bao nhiêu?** Một bản ghi, một tenant, nhiều hệ thống hay toàn bộ dữ liệu lịch sử?
-4. **Thời gian tồn tại và phát hiện?** Sai lệch được phát hiện ngay hay sau nhiều tháng?
-5. **Có thể khôi phục đúng không?** Có nguồn gốc có thẩm quyền, bản lịch sử tin cậy và quy trình sửa?
-6. **Có lan truyền không?** Những bảng dẫn xuất, event, cache, báo cáo và bên thứ ba nào đã dùng dữ liệu sai?
+1. **Which decisions depend on the data?** Display, transactions, authorization, certification, or reporting?
+2. **What harm can discrepancies cause?** Financial loss, loss of benefits, privacy intrusion, obligation breach, loss of investigability?
+3. **What is the scope?** One record, one tenant, multiple systems, or all historical data?
+4. **Duration and detection?** Is the discrepancy detected immediately or months later?
+5. **Is proper recovery possible?** Are there authoritative sources, reliable history, and repair procedures?
+6. **Does it propagate?** Which derived tables, events, caches, reports, and third parties have consumed the wrong data?
 
-Đây là cơ sở đánh giá tác động; **khả năng xảy ra** là chiều khác dùng trong phân tích rủi ro tổng thể. Đừng gộp “ít có khả năng” với “hậu quả thấp”.
+This forms the basis for impact assessment; **likelihood** is a separate dimension used in overall risk analysis. Do not conflate “unlikely” with “low consequence.”
 
-## 4. Phân loại dữ liệu theo tác động tính toàn vẹn
+## 4. Classifying data by integrity impact
 
-### 4.1. Không đồng nhất mức bí mật với mức integrity
+### 4.1. Do not equate confidentiality level with integrity level
 
-Một hệ thống phân loại dữ liệu có thể dùng nhãn tổng hợp như `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`. Tuy nhiên, các nhãn đó không luôn phản ánh hết nhu cầu bảo vệ integrity.
+A data classification system may use aggregate labels like `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`. However, those labels do not always reflect integrity protection needs.
 
-Ví dụ, bảng giá niêm yết **công khai** có thể không nhạy cảm về confidentiality nhưng cần integrity cao: nếu bị sửa thành giá thấp ngoài ý muốn, hệ thống có thể nhận đơn sai. Ngược lại, bản nháp riêng tư ít ảnh hưởng đến quyết định nghiệp vụ có thể cần confidentiality cao nhưng integrity impact thấp hơn.
+For instance, a **public** published price list may not be confidentially sensitive yet requires high integrity: if altered to an unintended low price, the system may accept erroneous orders. Conversely, a private draft with little influence on business decisions may need high confidentiality but lower integrity impact.
 
-Vì vậy, ngoài nhãn độ nhạy cảm, tổ chức có thể ghi các thuộc tính tác động riêng cho **C/I/A** hoặc các nhóm hậu quả tương đương.
+Therefore, alongside sensitivity labels, an organization can record separate impact attributes for **C/I/A** or equivalent consequence categories.
 
-| Tài sản minh họa | Confidentiality | Integrity | Lý do |
+| Illustrative asset | Confidentiality | Integrity | Rationale |
 | --- | --- | --- | --- |
-| Bảng giá công khai | Có thể thấp | Có thể cao | Sai giá ảnh hưởng giao dịch |
-| Nội dung hướng dẫn công khai | Thấp nếu vốn được công bố | Trung bình hoặc cao tùy vai trò | Sai nội dung có thể dẫn tới thao tác sai |
-| Hồ sơ xác minh danh tính | Cao | Cao | Lộ hoặc bị sửa đều có hậu quả |
-| Quy tắc cấp quyền và nhãn dữ liệu | Phụ thuộc nội dung | Rất cao trong hệ thống có quyền nhạy cảm | Thay đổi sai tạo truy cập vượt phạm vi |
-| Điểm kiểm tra | Có dữ liệu cá nhân | Cao nếu dùng để xét chứng chỉ | Sai điểm ảnh hưởng quyền lợi |
-| Mã lỗi kỹ thuật chung | Có thể thấp | Trung bình tùy vận hành | Sai chỉ số che giấu sự cố |
+| Public price list | May be low | May be high | Wrong prices affect transactions |
+| Public guidance content | Low if intended for publication | Moderate or high depending on role | Wrong instructions can cause unsafe or erroneous actions |
+| Identity verification records | High | High | Either exposure or tampering causes serious consequences |
+| Authorization rules and data labels | Content-dependent | Very high in systems with sensitive privileges | Wrong changes grant out-of-scope access |
+| Test scores | Contains personal data | High if used for certification | Wrong scores affect learner entitlements |
+| Generic technical error codes | May be low | Moderate depending on operations | Wrong metrics mask incidents |
 
-Các mức chỉ là ví dụ để **luyện phương pháp**, không phải ma trận phân loại chính thức. Doanh nghiệp phải xác định tiêu chí và ngưỡng dựa trên chức năng và nghĩa vụ thực tế.
+These levels are examples for **practicing the methodology**, not an official classification matrix. Organizations must define criteria and thresholds based on actual functions and obligations.
 
-### 4.2. Phân loại và lineage của dữ liệu dẫn xuất
+### 4.2. Classification and lineage of derived data
 
-Giả sử bảng `course_completion_report` được tạo từ dữ liệu học tập. Cột `completed_learners` có thể không chứa email, nhưng nếu pipeline đếm trùng hoặc lọc sai, báo cáo vẫn có integrity impact đáng kể.
+Suppose table `course_completion_report` is generated from learning data. Column `completed_learners` might not contain emails, yet if the pipeline double-counts or filters incorrectly, the report still carries significant integrity impact.
 
-Tại mỗi phép biến đổi, cần xem:
+At each transformation, verify:
 
-- Nguồn đầu vào có đáng tin và đúng phiên bản không?
-- Phép lọc, join, mapping, timezone, loại trừ dữ liệu test có được kiểm chứng?
-- Output được dùng cho quyết định hay chỉ quan sát?
-- Có thể phát hiện input hỏng, thiếu sự kiện hoặc chạy lại không?
-- Nhãn phân loại và thuộc tính integrity có được đánh giá lại khi dữ liệu được tổng hợp hoặc ghép nối?
+- Are input sources trustworthy and the right version?
+- Are filters, joins, mappings, timezones, and test-data exclusions verified?
+- Is the output used for decisions or purely observation?
+- Can corrupted inputs, missing events, or reruns be detected?
+- Are classification labels and integrity attributes reassessed when data is aggregated or joined?
 
-Không nên tự hạ mức integrity impact khi dữ liệu đã được tổng hợp, băm hoặc masking. **Độ nhạy cảm do lộ dữ liệu** và **tác động do dữ liệu sai** là hai phép đánh giá khác nhau.
+Do not automatically downgrade integrity impact when data is aggregated, hashed, or masked. **Sensitivity from disclosure** and **impact from inaccurate data** are two distinct evaluations.
 
-## 5. Các nguồn gây sai lệch tính toàn vẹn
+## 5. Sources of integrity discrepancies
 
-### 5.1. Thao tác cố ý trái phép
+### 5.1. Unauthorized intentional manipulation
 
-- Tài khoản bị chiếm quyền sửa hồ sơ hoặc trạng thái giao dịch.
-- API thiếu kiểm soát authorization cho phép sửa bản ghi người dùng khác.
-- Người nội bộ có quyền quá rộng chỉnh dữ liệu hoặc xóa dấu vết.
-- Pipeline hoặc khóa dịch vụ bị lạm dụng để phát sự kiện giả, thay kết quả.
-- Cấu hình nhãn, quyền hoặc retention bị sửa nhằm che giấu hành vi.
+- Compromised accounts modifying profiles or transaction states.
+- APIs lacking authorization checks allowing modification of other users' records.
+- Insiders with overly broad privileges editing data or deleting audit trails.
+- Abused pipelines or service keys emitting fake events or altering results.
+- Modified label, permission, or retention configurations to conceal actions.
 
-Biện pháp cốt lõi là xác định **chủ thể có quyền thực hiện thao tác nào trên tài nguyên nào, trong ngữ cảnh nào**, áp kiểm soát tại backend, lưu bằng chứng và tách nhiệm vụ cho thay đổi nhạy cảm. Không tin một `learnerId` hoặc `isAdmin` do client tự cung cấp.
+The core defense is defining **which actor has permission to perform which operation on which resource in which context**, enforcing controls at the backend, retaining evidence, and separating duties for sensitive changes. Never trust a client-supplied `learnerId` or `isAdmin`.
 
-### 5.2. Sai lệch vô ý
+### 5.2. Unintentional discrepancies
 
-- Form nhập thiếu validation; dữ liệu không được chuẩn hóa nhất quán.
-- Ghi đè do hai người sửa đồng thời, không kiểm tra version.
-- Job retry làm tạo bản ghi trùng hoặc thanh toán hai lần.
-- Mất event khi service cập nhật database nhưng publish message thất bại.
-- Dữ liệu đến không theo thứ tự; bản cập nhật cũ ghi đè trạng thái mới.
-- Pipeline dùng timezone, cách làm tròn hoặc định nghĩa nghiệp vụ không nhất quán.
-- Xóa nhầm dữ liệu trước thời hạn; restore từ snapshot đưa dữ liệu cũ trở lại.
-- Masking hoặc ETL thay giá trị mà không theo quy tắc rõ ràng, làm mất khả năng đối soát.
+- Input forms lacking validation; data not normalized consistently.
+- Concurrent edits overwriting each other without version checks.
+- Job retries creating duplicate records or charging twice.
+- Lost events when a service updates the database but fails to publish a message.
+- Out-of-order data arrival; stale updates overwriting newer states.
+- Pipelines using inconsistent timezones, rounding rules, or business definitions.
+- Premature deletion of data; snapshot restores bringing back stale data.
+- Masking or ETL altering values without clear rules, breaking reconciliation.
 
-Trong các tình huống này, không nhất thiết có kẻ tấn công nhưng **hậu quả đối với integrity** vẫn có thể nghiêm trọng.
+In these scenarios, there need not be an attacker, yet **consequences to integrity** can still be severe.
 
-### 5.3. Nguồn bên ngoài và dữ liệu dẫn xuất
+### 5.3. External sources and derived data
 
-Dữ liệu nhận từ đối tác, webhook hoặc tệp nhập batch có thể không đầy đủ, bị phát lại hoặc thay đổi schema. Tập dữ liệu huấn luyện hoặc tập đánh giá có thể bị thêm bản ghi sai, thiếu trường hoặc không phản ánh đúng phân bố mong đợi.
+Data received from partners, webhooks, or batch imports can be incomplete, replayed, or undergo schema changes. Training or evaluation datasets can acquire mislabeled records, missing fields, or fail to reflect expected distributions.
 
-Một “hợp đồng dữ liệu” tốt mô tả schema, nguồn, quyền gửi, version, định nghĩa giá trị, idempotency key, thời gian hiệu lực và cách xử lý bản ghi lỗi. Mỗi consumer cần biết **đang tin vào loại bằng chứng nào**, chứ không chỉ “message nhận được qua HTTPS”.
+A good “data contract” specifies schema, origin, sender authority, version, value definitions, idempotency keys, validity periods, and error-record handling. Every consumer must know **what form of evidence it is trusting**, rather than just “message received over HTTPS.”
 
-## 6. Tác động của tối thiểu hóa dữ liệu đến integrity
+## 6. How data minimization impacts integrity
 
-Tối thiểu hóa là một nguyên tắc giảm rủi ro quan trọng, nhưng **không được cắt những dữ liệu thiết yếu để xác minh tính đúng đắn**.
+Minimization is an important risk-reduction principle, but **it must not strip data essential for verifying correctness**.
 
-### 6.1. Khi minimization giúp nâng integrity
+### 6.1. When minimization improves integrity
 
-- Ít trường nhập hơn giúp giảm lỗi biểu mẫu và giảm dữ liệu cũ không còn chính xác.
-- Ít bản sao hơn giảm nguy cơ nhiều hệ thống giữ các phiên bản mâu thuẫn.
-- Giới hạn consumer giúp có ít nơi có thể sửa hoặc tái phát dữ liệu sai.
-- Xóa dữ liệu hết mục đích giảm khả năng dùng nhầm dữ liệu lịch sử.
-- Thu đúng lúc giúp nhận giá trị mới hơn, như địa chỉ giao hàng ngay trước khi đặt hàng.
-- Chỉ chuyển kết quả cần thiết giúp downstream không vô tình dùng trường không liên quan.
+- Fewer input fields reduce form errors and stale inaccurate data.
+- Fewer copies lower the chance multiple systems hold conflicting versions.
+- Limiting consumers leaves fewer places capable of altering or re-emitting bad data.
+- Deleting expired data reduces accidental use of historical records.
+- Just-in-time collection captures fresher values, such as a delivery address right before checkout.
+- Forwarding only needed results prevents downstream consumers from misusing unrelated fields.
 
-Ví dụ, nếu báo cáo số hoàn thành chỉ nhận các chỉ số tổng hợp được tính tại nguồn, nó không cần thêm một bản sao nguyên hồ sơ người học. Điều này vừa giảm lượng PII trong hệ phân tích, vừa giảm nguy cơ consumer tự xử lý các trường ngoài mục đích.
+For example, if a completion report only receives aggregated metrics computed at the source, it does not need a verbatim copy of learner profiles. This reduces PII in analytics and lowers the risk of consumers processing fields outside intended purpose.
 
-### 6.2. Khi giảm quá mức có thể làm sai dữ liệu
+### 6.2. When over-reduction can corrupt data
 
-| Mục đích | Dữ liệu có thể bỏ | Dữ liệu/bằng chứng có thể vẫn cần |
+| Purpose | Data that can be omitted | Data/evidence that may still be required |
 | --- | --- | --- |
-| Giao sách | Ngày sinh, nghề nghiệp không liên quan | Địa chỉ nhận hợp lệ, định danh đơn, trạng thái giao |
-| Xác minh tuổi | Có thể không giữ ngày sinh đầy đủ nếu được phép và có giải pháp thay thế | Kết quả xác minh, ngữ cảnh và bằng chứng tối thiểu theo nghĩa vụ |
-| Đếm người hoàn thành duy nhất | Không gửi email sang dashboard | Nguồn có thể cần mã người học để khử trùng lặp trước khi tổng hợp |
-| Điều tra lỗi giao dịch | Không ghi toàn bộ request chứa bí mật | Request ID, event ID, trạng thái, thời gian và mã lỗi đủ đối soát |
-| Khôi phục dữ liệu | Không giữ mọi snapshot vô hạn | Bản phục hồi còn tin cậy trong thời hạn đã xác định |
-| Chứng chỉ | Không cần toàn bộ clickstream | Bằng chứng hoàn thành theo tiêu chí và quyết định cấp chứng chỉ |
+| Book delivery | Unrelated date of birth, occupation | Valid delivery address, order ID, delivery status |
+| Age verification | Full date of birth may be omitted if permitted and alternatives exist | Verification result, context, and minimum evidence per obligation |
+| Counting unique completers | Do not send emails to the dashboard | Source may need learner ID to deduplicate before aggregating |
+| Investigating transaction failures | Do not log full requests containing secrets | Request ID, event ID, status, timestamp, and error code sufficient for reconciliation |
+| Data recovery | Do not keep every snapshot indefinitely | Reliable recovery point within defined retention window |
+| Certification | Full clickstream not needed | Completion evidence matching criteria and issuance decision |
 
-Vì vậy, đặt đồng thời hai câu hỏi:
+Therefore, ask both questions simultaneously:
 
-1. **Dữ liệu này có thật sự cần để thực hiện mục đích hoặc kiểm chứng kết quả không?**
-2. **Có cách ít nhạy cảm hoặc ít chi tiết hơn mà vẫn kiểm chứng được không?**
+1. **Is this data truly needed to fulfill the purpose or verify the result?**
+2. **Is there a less sensitive or less granular way that still preserves verifiability?**
 
-Một số trường chỉ cần tại **vùng xử lý nguồn** để tính toán, trong khi đích nhận chỉ cần kết quả cuối. Không phải mọi trường có ảnh hưởng phép tính đều phải lưu ở mọi bản sao dẫn xuất.
+Some fields are only needed in the **source processing zone** for computation, while the destination only needs the final result. Not every field influencing a calculation needs to be stored in every derived copy.
 
-### 6.3. Masking và tính chính xác
+### 6.3. Masking and accuracy
 
-Masking cần đúng ngữ cảnh. Ví dụ, hiển thị `******1234` có thể giúp người dùng nhận ra số điện thoại đã đăng ký, nhưng không đủ để dùng làm khóa định danh duy nhất vì nhiều số cùng có bốn chữ số cuối.
+Masking must fit the context. For example, displaying `******1234` can help a user recognize a registered phone number, but it cannot serve as a unique identifier because many numbers share the last four digits.
 
-Một số nhầm lẫn:
+Common pitfalls:
 
-- Dùng giá trị đã che để so sánh bằng toàn bộ số → đối sánh sai.
-- Ghi đè dữ liệu nguồn bằng placeholder `REDACTED` rồi làm hỏng quy trình có căn cứ cần giá trị gốc.
-- Băm không có thiết kế phù hợp rồi giả định có thể kiểm tra mọi trường hợp trùng lặp.
-- Ẩn bớt metadata cần cho việc giải thích phép tính khiến số liệu không thể đối soát.
+- Using masked values for full-number equality matching → false matches.
+- Overwriting source data with a `REDACTED` placeholder and breaking legitimate processes needing original values.
+- Poorly designed hashing coupled with assuming all duplicates can still be checked.
+- Hiding metadata needed to explain calculations, making metrics unreconcilable.
 
-Tốt hơn nên tách **dữ liệu nguồn được bảo vệ** với **phép chiếu đã giảm cho người nhận**, định nghĩa rõ dữ liệu nào là giá trị có thẩm quyền và khi nào có thể xử lý dữ liệu thô.
+It is better to separate **protected source data** from **reduced projections for recipients**, clearly defining which data is authoritative and when raw data may be processed.
 
-## 7. Kiến trúc bảo vệ integrity theo vòng đời dữ liệu
+## 7. Architecture for protecting integrity across the data lifecycle
 
-### 7.1. Sơ đồ điểm kiểm soát
+### 7.1. Control point diagram
 
 ```mermaid
 flowchart LR
-    U["Người dùng / nguồn ngoài"] --> V["API: xác thực, ủy quyền,<br/>validation, chống replay"]
-    V --> S["Service: quy tắc nghiệp vụ,<br/>idempotency, transition"]
-    S --> DB[("DB: constraint,<br/>transaction, version")]
-    DB --> O[("Outbox / event")]
-    O --> C["Consumer: xác thực nguồn,<br/>dedup, kiểm tra thứ tự"]
-    C --> R[("Read model / báo cáo")]
-    DB --> B[("Backup có kiểm chứng")]
-    S --> A[("Audit được bảo vệ")]
+    U["User / external source"] --> V["API: authN, authZ,<br/>validation, anti-replay"]
+    V --> S["Service: business rules,<br/>idempotency, transitions"]
+    S --> DB[("DB: constraints,<br/>transactions, versioning")]
+    DB --> O[("Outbox / events")]
+    O --> C["Consumer: source verification,<br/>dedup, order check"]
+    C --> R[("Read model / reports")]
+    DB --> B[("Verified backups")]
+    S --> A[("Protected audit")]
     C --> A
-    R --> Q["Đối soát / giám sát chất lượng"]
-    Q --> FIX["Điều tra, sửa dữ liệu<br/>theo quy trình"]
+    R --> Q["Reconciliation / quality monitoring"]
+    Q --> FIX["Investigate and repair data<br/>per procedure"]
 ```
 
-Sơ đồ này là mô hình khái niệm, không yêu cầu mọi hệ thống phải dùng outbox hay CQRS. Mục tiêu là **mỗi ranh giới nơi dữ liệu có thể thay đổi đều có kiểm soát tương ứng**: nguồn hợp lệ, thao tác đúng quyền, phép biến đổi đúng quy tắc, đủ bằng chứng để phát hiện và sửa sai.
+This diagram is a conceptual model; not every system must use outbox or CQRS. The goal is that **every boundary where data can change has corresponding controls**: valid source, authorized operation, rule-compliant transformation, and sufficient evidence to detect and repair errors.
 
-### 7.2. Tại điểm thu thập
+### 7.2. At collection points
 
-- **Validation kiểu và định dạng:** kiểm tra kiểu số, độ dài, phạm vi và cấu trúc trường.
-- **Validation ngữ nghĩa:** chỉ cho phép các chuyển trạng thái nghiệp vụ phù hợp.
-- **Kiểm tra danh tính và quyền:** người gọi có được tạo/sửa bản ghi này không?
-- **Kiểm tra nguồn:** webhook hoặc dữ liệu đối tác có bằng chứng xác thực và chống phát lại thích hợp?
-- **Kiểm tra dữ liệu cũ:** không nhận giá trị từ request/phiên đã lỗi thời làm ghi đè trạng thái mới.
-- **Giới hạn dữ liệu thu:** tránh nhận/ghi những trường không thuộc API contract.
+- **Type and format validation:** Check numeric types, lengths, ranges, and field structure.
+- **Semantic validation:** Permit only valid business state transitions.
+- **Identity and permission checks:** Is the caller authorized to create/modify this record?
+- **Source verification:** Do webhooks or partner inputs have appropriate authentication and replay protection?
+- **Staleness checks:** Reject updates from outdated requests/sessions that would overwrite newer states.
+- **Collection boundaries:** Prevent accepting or persisting fields outside the API contract.
 
-Ràng buộc `@NotNull` hoặc kiểm tra format chỉ là lớp đầu. Một email đúng định dạng chưa chứng minh người đó sở hữu hộp thư; một điểm `95` đúng phạm vi chưa chứng minh học viên thực sự đạt điểm đó.
+Annotations like `@NotNull` or format checks are only the first layer. A properly formatted email does not prove mailbox ownership; an in-range score of `95` does not prove the learner earned that score.
 
-### 7.3. Tại nơi lưu
+### 7.3. At storage
 
-Sử dụng những kiểm soát phù hợp:
+Apply appropriate controls:
 
-- Primary/foreign key, unique constraint, check constraint để giữ những bất biến có thể biểu diễn bằng database.
-- Transaction cho các thay đổi phải cùng thành công hoặc cùng thất bại.
-- Optimistic locking, version hoặc cơ chế tuần tự hóa phù hợp để tránh ghi đè đồng thời.
-- Quyền ghi tối thiểu; phân quyền thay đổi các trạng thái nhạy cảm.
-- Lưu lịch sử hoặc audit phù hợp để có thể truy vết thay đổi và sự kiện phê duyệt.
-- Kiểm tra tính nhất quán của replication, migration, backup và restore theo mức quan trọng.
+- Primary/foreign keys, unique constraints, and check constraints to enforce invariants expressible in the database.
+- Transactions for changes that must succeed or fail atomically.
+- Optimistic locking, versioning, or suitable serialization to prevent concurrent overwrites.
+- Least-privilege write permissions; separate authorization for sensitive state changes.
+- Appropriate history or audit logging to trace modifications and approvals.
+- Consistency verification across replication, migrations, backups, and restores commensurate with criticality.
 
-Không dùng một `CHECK` constraint để thay mọi quy tắc nghiệp vụ phụ thuộc dữ liệu của nhiều bảng, trạng thái ngoài hệ thống hoặc người phê duyệt.
+Do not rely on a single `CHECK` constraint to replace business rules spanning multiple tables, external system state, or human approvals.
 
-### 7.4. Khi truyền và xử lý sự kiện
+### 7.4. During event transmission and processing
 
-Rủi ro thường gặp là **sự kiện gửi lặp, mất, không theo thứ tự hoặc không đúng nguồn**. Cần xem:
+Common risks are **duplicate, lost, out-of-order, or spoofed events**. Consider:
 
-- Event ID ổn định và cơ chế idempotency/deduplication tại consumer.
-- Quy tắc xử lý phiên bản và thứ tự theo entity/aggregate khi có yêu cầu.
-- Schema version và hợp đồng dữ liệu cho producer–consumer.
-- Outbox hoặc thiết kế nhất quán khác khi cập nhật DB và phát event.
-- Retry/DLQ có quyền và retention, cùng cơ chế đối soát dữ liệu còn tồn đọng.
-- Xác thực và bảo vệ integrity trên đường truyền; không chỉ tin trường “sender” trong payload.
+- Stable Event IDs and idempotency/deduplication at consumers.
+- Versioning and per-entity/aggregate ordering rules where required.
+- Schema versions and producer–consumer data contracts.
+- Outbox or other consistency patterns when updating DB and emitting events.
+- Permissioned and retention-bound retry/DLQ mechanisms, plus reconciliation for stuck records.
+- Transport authentication and integrity protection; do not trust a “sender” field inside the payload alone.
 
-**At-least-once delivery** có thể dẫn đến nhận trùng. Không nên mặc định mỗi message chỉ được xử lý một lần nếu kiến trúc chưa bảo đảm được điều đó; logic nghiệp vụ phải nhận biết và xử lý lặp phù hợp.
+**At-least-once delivery** can result in duplicate deliveries. Never assume each message is processed exactly once unless the architecture guarantees it; business logic must recognize and handle duplicates appropriately.
 
-### 7.5. Tại kho dữ liệu dẫn xuất
+### 7.5. At derived data stores
 
-Chú ý dữ liệu sai có thể lan rất nhanh qua pipeline:
+Watch how bad data propagates rapidly through pipelines:
 
 ```mermaid
 flowchart TD
-    A[("enrollments<br/>dữ liệu nguồn")]
-    B["Lọc trạng thái hợp lệ"]
-    C["Khử trùng lặp learner_id"]
-    D["Nhóm theo khóa và tháng"]
+    A[("enrollments<br/>source data")]
+    B["Filter valid statuses"]
+    C["Deduplicate learner_id"]
+    D["Group by course and month"]
     E[("monthly_completion_metrics")]
-    F["Dashboard / chứng chỉ"]
+    F["Dashboard / certificates"]
     A --> B --> C --> D --> E --> F
-    B -.-> CHECK1["Kiểm tra định nghĩa trạng thái"]
-    C -.-> CHECK2["Kiểm tra khóa dedup"]
-    D -.-> CHECK3["Kiểm tra múi giờ & cửa sổ"]
-    E -.-> CHECK4["Đối soát số liệu nguồn–đích"]
+    B -.-> CHECK1["Verify status definitions"]
+    C -.-> CHECK2["Verify dedup key"]
+    D -.-> CHECK3["Verify timezone & window"]
+    E -.-> CHECK4["Reconcile source–target metrics"]
 ```
 
-Ở mỗi bước cần ghi nguồn, định nghĩa phép tính, version và kết quả kiểm tra. Một pipeline tạo ra output “đúng schema” vẫn có thể sai nếu điều kiện lọc hoặc thời điểm chốt dữ liệu không được thống nhất.
+At each step, record the source, calculation definition, version, and check results. A pipeline producing “schema-valid” output can still be wrong if filter conditions or data cutoff times are inconsistent.
 
-## 8. Một số kỹ thuật bảo vệ tính toàn vẹn
+## 8. Techniques for protecting integrity
 
-### 8.1. Constraint và transaction trong SQL
+### 8.1. SQL constraints and transactions
 
-Ví dụ bảng kết quả có các bất biến cơ bản:
+Example results table with basic invariants:
 
 ```sql
 CREATE TABLE assessment_results (
@@ -308,15 +308,15 @@ CREATE TABLE assessment_results (
 );
 ```
 
-Các ràng buộc phụ thuộc thiết kế thật: có hệ thống cho phép nhiều lần thi hoặc thang điểm khác 100, khi đó unique constraint và `score_range` phải thay đổi. Không lấy SQL minh họa làm schema chuẩn cho mọi kỳ thi.
+Constraints depend on real design: some systems allow multiple attempts or scales other than 100, in which case the unique constraint and `score_range` must change. Do not treat illustrative SQL as a universal exam schema.
 
-Transaction có thể bảo đảm thay đổi kết quả và cập nhật trạng thái liên quan được ghi nhất quán trong một cơ sở dữ liệu. Nhưng nếu cần gửi email hoặc event ra ngoài DB, phải thiết kế riêng sự nhất quán liên hệ giữa DB và hệ thống ngoài.
+Transactions can guarantee that result changes and related status updates are recorded consistently within one database. However, if emails or external events must be sent outside the DB, consistency between the DB and external systems must be designed separately.
 
-### 8.2. Optimistic locking để chống ghi đè
+### 8.2. Optimistic locking against overwrites
 
-Giả sử hai người cùng mở kết quả phiên bản 7. Người thứ nhất sửa điểm, người thứ hai dùng màn hình cũ để cập nhật. Nếu không kiểm tra version, thao tác thứ hai có thể ghi đè thay đổi hợp lệ.
+Suppose two users open result version 7 simultaneously. The first updates the score; the second submits an update from a stale screen. Without version checking, the second operation can overwrite a valid change.
 
-Pseudocode SQL:
+SQL pseudocode:
 
 ```sql
 UPDATE assessment_results
@@ -326,9 +326,9 @@ WHERE result_id = :id
   AND version = :expected_version;
 ```
 
-Nếu số hàng được cập nhật bằng 0, cần xác định bản ghi không tồn tại, người gọi thiếu quyền hay version đã thay đổi trước khi trả lỗi phù hợp; **không tự retry với version mới** mà bỏ qua kiểm tra ý định của người dùng.
+If 0 rows are updated, determine whether the record does not exist, the caller lacks permission, or the version changed before returning an appropriate error; **do not blindly retry with the new version** and bypass verifying user intent.
 
-Ví dụ với JPA:
+JPA example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -347,29 +347,29 @@ public class AssessmentResult {
 }
 ```
 
-`@Version` hỗ trợ phát hiện xung đột cập nhật trong cách làm việc phù hợp với JPA, nhưng không thay thế kiểm tra authorization, state transition, validation và xử lý ngoại lệ transaction. Đặc biệt với bulk update hoặc câu SQL tùy biến, cần bảo đảm cơ chế version thực sự được áp dụng.
+`@Version` helps detect update conflicts in standard JPA workflows, but does not replace authorization checks, state transitions, validation, or transaction exception handling. Especially with bulk updates or custom SQL queries, ensure the versioning mechanism is actually enforced.
 
-### 8.3. State machine cho thay đổi nhạy cảm
+### 8.3. State machines for sensitive changes
 
-Ví dụ quy trình điểm:
+Example grading workflow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: nộp kết quả
-    SUBMITTED --> APPROVED: người có thẩm quyền duyệt
-    SUBMITTED --> DRAFT: trả lại để sửa
-    APPROVED --> CORRECTION_PENDING: yêu cầu phúc khảo
-    CORRECTION_PENDING --> APPROVED: phê duyệt bản điều chỉnh
+    DRAFT --> SUBMITTED: submit result
+    SUBMITTED --> APPROVED: authorized reviewer approves
+    SUBMITTED --> DRAFT: return for revision
+    APPROVED --> CORRECTION_PENDING: appeal requested
+    CORRECTION_PENDING --> APPROVED: revision approved
 ```
 
-Không cho phép cập nhật trực tiếp `APPROVED → DRAFT` chỉ bằng một câu lệnh từ người không có quyền. Mỗi transition phải ghi ai yêu cầu, căn cứ nghiệp vụ, phiên bản và kết quả phê duyệt. Nếu chức năng có kiểm tra độc lập hoặc chữ ký điện tử, áp các yêu cầu cụ thể theo chính sách.
+Do not allow a direct `APPROVED → DRAFT` update via an unauthorized command. Every transition must record who requested it, business rationale, version, and approval outcome. If a function requires dual control or electronic signatures, enforce specific requirements per policy.
 
-### 8.4. Idempotency và xử lý lặp
+### 8.4. Idempotency and duplicate handling
 
-Nếu service nhận cùng một sự kiện “hoàn thành bài” hai lần, bộ đếm không nên tự tăng hai lần khi mục đích là đếm người hoàn thành duy nhất.
+If a service receives the same “lesson completed” event twice, a counter aiming to count unique completers should not increment twice.
 
-Ví dụ logic khái niệm:
+Conceptual logic example:
 
 ```text
 handle(event):
@@ -386,64 +386,64 @@ handle(event):
     return ACCEPTED
 ```
 
-Trong triển khai thực tế, kiểm tra và ghi dấu idempotency phải bảo đảm an toàn với cạnh tranh đồng thời (ví dụ unique constraint/transaction) và có chính sách retention phù hợp. Event ID cũng phải có phạm vi duy nhất theo hợp đồng; không tin một ID tùy ý có thể bị thao túng từ nguồn không đáng tin.
+In real implementations, checking and recording idempotency keys must be concurrency-safe (e.g., unique constraint/transaction) and have an appropriate retention policy. Event IDs must also be contractually unique within scope; do not trust arbitrary IDs manipulable by untrusted sources.
 
-### 8.5. Hash, MAC, chữ ký số và kiểm tra tính toàn vẹn
+### 8.5. Hashes, MACs, digital signatures, and integrity checks
 
-| Cơ chế | Có thể giúp gì? | Không chứng minh được điều gì? |
+| Mechanism | What can it help with? | What does it NOT prove? |
 | --- | --- | --- |
-| **Checksum/hash** | Phát hiện file/payload khác với giá trị tham chiếu tin cậy | Không tự xác thực nguồn; kẻ sửa được cả file lẫn hash có thể qua mặt |
-| **HMAC/MAC** | Kiểm tra integrity và tính xác thực theo khóa bí mật chia sẻ | Không chứng minh riêng rẽ người gửi nào trong nhóm cùng dùng khóa |
-| **Chữ ký số** | Xác minh nội dung được ký bằng khóa tương ứng và không bị đổi sau khi ký, nếu quản lý khóa đúng | Không bảo đảm thông tin ban đầu đúng về nghiệp vụ |
-| **TLS** | Bảo vệ truyền tải giữa các đầu cuối được xác thực theo cấu hình đúng | Không giải quyết việc đầu cuối gửi giá trị sai hoặc consumer xử lý sai |
-| **Audit có bảo vệ** | Phát hiện/truy vết thay đổi và hỗ trợ điều tra | Không mặc nhiên ngăn thao tác sai hoặc phục hồi dữ liệu |
+| **Checksum/hash** | Detects if a file/payload differs from a trusted reference value | Does not authenticate the source; an attacker able to alter both file and hash can bypass it |
+| **HMAC/MAC** | Verifies integrity and authenticity under a shared secret key | Does not distinguish individual senders within a group sharing the same key |
+| **Digital signature** | Verifies content was signed by the corresponding key and unaltered after signing, if keys are managed properly | Does not guarantee the underlying information is business-accurate |
+| **TLS** | Protects transit between authenticated endpoints when properly configured | Does not prevent an endpoint from sending wrong values or a consumer from mishandling them |
+| **Protected audit** | Detects/traces modifications and supports investigations | Does not inherently prevent erroneous operations or restore data |
 
-Ví dụ khi chuyển một bản sao lưu ra kho ngoài, có thể kiểm tra hash với **giá trị tham chiếu được lưu và bảo vệ độc lập**. Đối với webhook, xác minh chữ ký/HMAC theo quy tắc chính thức của nhà cung cấp nếu có, kết hợp kiểm tra thời gian, chống phát lại và nguồn. Không tự thiết kế thuật toán mật mã.
+For example, when moving a backup to an external store, verify its hash against an **independently stored and protected reference value**. For webhooks, verify signatures/HMAC per the provider's official specification where available, combined with timestamp, replay, and origin checks. Do not invent your own cryptographic algorithms.
 
-## 9. Integrity và dữ liệu metadata bảo mật
+## 9. Integrity and security metadata
 
-Không chỉ dữ liệu nghiệp vụ mới có integrity impact. **Metadata điều khiển cách hệ thống bảo vệ dữ liệu** đôi khi có mức tác động cao hơn.
+Business data is not the only thing with integrity impact. **Metadata controlling how the system protects data** can sometimes carry an even higher impact level.
 
-### 9.1. Nhãn phân loại
+### 9.1. Classification labels
 
-Nếu dữ liệu xác minh danh tính được gắn nhãn `RESTRICTED` nhưng một job đồng bộ tự đổi thành `INTERNAL`, việc phân quyền downstream có thể cho phép người không phù hợp xem dữ liệu. Sự thay đổi nhãn là một **integrity event** cần kiểm soát.
+If identity verification data is labeled `RESTRICTED` but a sync job accidentally flips it to `INTERNAL`, downstream authorization may allow inappropriate users to view the data. Label modification is an **integrity event** requiring control.
 
-Biện pháp:
+Controls:
 
-- Nhãn hoặc tag được gắn tại nguồn có owner.
-- Khi sao chép, kế thừa kiểm soát phù hợp; phép biến đổi cần đánh giá lại rủi ro.
-- Hạ nhãn phải có quy trình phê duyệt và bằng chứng, không để consumer tự chọn.
-- Audit thay đổi phân loại, phát hiện trường nhạy cảm thiếu nhãn.
+- Labels or tags attached at an owned authoritative source.
+- Appropriate control inheritance on copy; transformations trigger risk reassessment.
+- Downgrading labels requires formal approval and evidence, never consumer self-selection.
+- Audit classification changes and detect sensitive fields missing labels.
 
-### 9.2. Mục đích xử lý và scope chia sẻ
+### 9.2. Processing purpose and sharing scope
 
-Nếu một bản ghi `purpose_id` bị đổi từ `account_verification` thành `marketing` chỉ để cho một pipeline mới đọc dữ liệu, mục đích đã bị thao túng. Purpose registry và hợp đồng dữ liệu cần có quản lý phiên bản, owner, phê duyệt và kiểm tra phát hành.
+If a record's `purpose_id` is switched from `account_verification` to `marketing` just to let a new pipeline read it, purpose has been tampered with. Purpose registries and data contracts require versioning, owners, approvals, and release checks.
 
-Một quyết định “đã được phép chia sẻ” không nên là trường boolean do client hoặc worker thiếu thẩm quyền tự ghi. Quyền truy cập phải được thực thi bởi điểm chính sách tin cậy và kiểm tra theo tài nguyên, thao tác, danh tính, mục đích và bối cảnh.
+An “allowed to share” decision should not be a boolean toggled by an unauthorized client or worker. Access rights must be enforced by a trusted policy point evaluating resource, action, identity, purpose, and context.
 
-### 9.3. Retention và trạng thái xóa
+### 9.3. Retention and deletion state
 
-Sai lệch integrity ở chính sách xóa có thể dẫn đến hai chiều hại:
+Integrity flaws in deletion policies cause two-sided harm:
 
-- **Xóa quá sớm:** mất dữ liệu còn cần cho nghĩa vụ hoặc chức năng hợp lệ.
-- **Xóa quá muộn/ghi sai hoàn tất:** giữ dữ liệu ngoài mục đích hoặc tạo tuyên bố sai về việc đã xử lý yêu cầu.
+- **Premature deletion:** Losing data still needed for obligations or legitimate functions.
+- **Late deletion / false completion:** Retaining data beyond purpose or making false claims that a request was fulfilled.
 
-Với yêu cầu xóa hợp lệ, cần liên kết dữ liệu nguồn, bản sao, cache, index, log, backup và bên nhận theo inventory/lineage. Trạng thái `COMPLETED` phải có nghĩa rõ: hệ thống nào đã xử lý xong, bản nào còn theo ngoại lệ, và có chứng cứ nào hỗ trợ. Không dùng việc đổi trạng thái ở bảng yêu cầu làm bằng chứng duy nhất rằng mọi bản sao đã biến mất.
+For valid deletion requests, link source data, copies, caches, indexes, logs, backups, and recipients via inventory/lineage. A `COMPLETED` status must have clear meaning: which systems finished processing, which copies remain under valid exceptions, and what evidence supports it. Never treat flipping a status field in a request table as sole proof that all copies are gone.
 
-## 10. Bảo vệ log và audit trước tác động integrity
+## 10. Protecting logs and audit trails against integrity impact
 
-### 10.1. Log có thể vừa là chứng cứ vừa là nguồn dữ liệu nhạy cảm
+### 10.1. Logs are both evidence and a sensitive data source
 
-Log giúp xác định thao tác nào đã sửa bản ghi, nhưng nếu log chứa toàn bộ request, password, token, nội dung hồ sơ, nó tạo thêm nguy cơ lộ thông tin.
+Logs help identify which operation modified a record, but logging entire requests, passwords, tokens, or profile contents creates new exposure risks.
 
-Ví dụ không nên:
+What NOT to do:
 
 ```java
-// Không log toàn bộ đối tượng; có thể chứa dữ liệu cá nhân và bí mật.
+// Do not log the entire object; it may contain personal data and secrets.
 log.info("Updated assessment result: {}", request);
 ```
 
-Thay bằng sự kiện có schema:
+Replace with a schema-structured event:
 
 ```java
 log.info(
@@ -456,215 +456,215 @@ log.info(
 );
 ```
 
-Các định danh như `actorId` hoặc `resultId` vẫn cần được xem xét theo phạm vi bảo vệ và có thể là dữ liệu cá nhân khi liên kết được với người dùng. Audit nên chứa metadata đủ cho điều tra (ai, hành động, tài nguyên, thời điểm, kết quả, phiên bản, tham chiếu quyết định), nhưng **không giữ nội dung thô nếu không cần**.
+Identifiers like `actorId` or `resultId` still require protection scoping and can constitute personal data when linkable to users. Audit logs should hold sufficient metadata for investigation (who, action, resource, timestamp, outcome, version, decision reference), **without storing unnecessary raw content**.
 
-### 10.2. Bảo đảm integrity của chính audit
+### 10.2. Ensuring the integrity of the audit trail itself
 
-- Hạn chế quyền sửa/xóa log; phân tách tài khoản ứng dụng và tài khoản quản trị log.
-- Chuyển sự kiện quan trọng tới vùng ghi nhận được kiểm soát độc lập hoặc cơ chế khó sửa theo kiến trúc.
-- Đồng bộ thời gian theo chính sách; ghi nguồn và correlation ID để đối chiếu.
-- Cảnh báo khi thiếu sự kiện hoặc luồng log đột ngột dừng.
-- Có retention đủ cho mục đích điều tra nhưng không lưu vô hạn vì “just in case”.
-- Kiểm thử việc tái hiện lịch sử từ sự kiện và backup, không chỉ dựa vào thông tin hiển thị UI.
+- Restrict log edit/delete permissions; separate application accounts from log administration accounts.
+- Forward critical events to an independently controlled sink or architecturally tamper-resistant mechanism.
+- Synchronize clocks per policy; record source and correlation IDs for cross-checking.
+- Alert on missing events or sudden log stream drops.
+- Maintain retention sufficient for investigation without keeping logs indefinitely “just in case.”
+- Test reconstructing history from events and backups rather than relying solely on UI displays.
 
-Các cơ chế append-only hoặc tamper-evident giúp tăng khả năng phát hiện sửa đổi, nhưng vẫn phải quản lý quyền cấp cao, khóa, xóa theo chính sách và khả năng giám sát mất sự kiện.
+Append-only or tamper-evident mechanisms aid detection of alterations, yet still require governing privileged access, keys, policy-driven deletion, and monitoring for dropped events.
 
-## 11. Backup, restore và tính toàn vẹn dữ liệu
+## 11. Backups, restores, and data integrity
 
-### 11.1. Một bản backup “có file” chưa phải là bản backup tin cậy
+### 11.1. A backup “file existing” is not a trustworthy backup
 
-Có ít nhất bốn câu hỏi:
+Ask at least four questions:
 
-1. Có thể đọc và giải mã bản sao theo quy trình đã ủy quyền không?
-2. File/đối tượng có còn nguyên vẹn so với thời điểm tạo không?
-3. Dữ liệu bên trong có nhất quán giữa bảng, transaction và hệ thống liên quan không?
-4. Bản phục hồi có phản ánh đúng **trạng thái cần phục hồi**, bao gồm thay đổi quyền, nhãn, retention và yêu cầu xóa đã phát sinh sau snapshot không?
+1. Can the copy be read and decrypted via authorized procedures?
+2. Is the file/object intact compared to when it was created?
+3. Is the data internally consistent across tables, transactions, and related systems?
+4. Does the restored copy reflect the **intended recovery state**, including permission changes, labels, retention, and deletion requests occurring after the snapshot?
 
-**Hash khớp không đủ** để trả lời câu 3 và 4: nó chỉ giúp xác nhận nội dung so với mốc tham chiếu tin cậy.
+**A matching hash is insufficient** to answer questions 3 and 4: it only confirms content integrity relative to a trusted reference checkpoint.
 
-### 11.2. Rủi ro tái xuất hiện dữ liệu sau phục hồi
+### 11.2. Risk of data resurrection after restore
 
-Ví dụ một yêu cầu xóa đã được thực hiện tại database chính hôm nay, nhưng backup từ tuần trước còn dữ liệu. Khi restore để khắc phục sự cố, trạng thái cũ có thể tái xuất hiện.
+Suppose a deletion request was executed in the primary database today, while last week's backup still holds the data. Restoring after an incident can bring back the old state.
 
-Quy trình phục hồi cần có cơ chế đối chiếu các thay đổi **sau thời điểm snapshot**, gồm yêu cầu xóa/hạn chế xử lý, cập nhật phân quyền, sửa dữ liệu sai, sự kiện thu hồi token và chính sách retention. Điều này không có nghĩa mọi backup đều có thể xóa từng bản ghi ngay; cần quản lý hạn backup, quyền truy cập và cách đưa dữ liệu phục hồi về trạng thái phù hợp trước khi dùng lại.
+Recovery procedures need a mechanism to reconcile changes **after the snapshot timestamp**, including deletion/restriction requests, authorization updates, bad-data corrections, token revocations, and retention policies. This does not mean every immutable backup can delete individual records immediately; backup expiry, access permissions, and procedures to bring restored data into compliance before reuse must be governed.
 
-### 11.3. Thử khôi phục là một phần kiểm chứng
+### 11.3. Restore testing is part of verification
 
-Nên có các kiểm tra phù hợp mức quan trọng:
+Conduct checks appropriate to criticality:
 
-- Verify checksum/chữ ký theo cơ chế đã thiết kế.
-- Khôi phục thử trong môi trường được kiểm soát; kiểm tra ràng buộc, số bản ghi và tính nhất quán.
-- Đối chiếu các bất biến nghiệp vụ, không chỉ xem database có mở được.
-- Kiểm tra việc áp lại thay đổi sau snapshot hoặc cơ chế replay/đối soát.
-- Xác minh rằng dữ liệu test/restore được bảo vệ và xóa theo vòng đời.
+- Verify checksums/signatures as designed.
+- Perform test restores in controlled environments; verify constraints, row counts, and consistency.
+- Reconcile business invariants, not merely whether the database boots.
+- Test reapplying post-snapshot changes or replay/reconciliation mechanisms.
+- Ensure test/restore datasets are protected and deleted per lifecycle rules.
 
-Không thực hiện thử restore chứa dữ liệu sản xuất nhạy cảm vào môi trường kém bảo vệ nếu không có đánh giá và kiểm soát phù hợp. Dữ liệu tổng hợp và bộ kiểm thử chuyên biệt có thể hỗ trợ nhiều mục tiêu integrity mà không cần bản copy production.
+Do not run test restores containing sensitive production data in weakly protected environments without proper assessment and controls. Synthetic data and dedicated test suites can validate many integrity objectives without production copies.
 
-## 12. Tình huống thực hành: chứng chỉ bị cấp sai do event trùng
+## 12. Practical scenario: erroneous certificate issuance from duplicate events
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Nền tảng học tập có các thành phần:
+A learning platform has the following components:
 
-- `learning-service` cập nhật kết quả bài học.
-- `progress-db` lưu tiến độ của từng học viên.
-- `event-bus` truyền sự kiện `lesson_completed`.
-- `certificate-service` tính điều kiện hoàn thành khóa.
-- `analytics` tính số người hoàn thành.
-- `audit-service` nhận sự kiện thay đổi.
+- `learning-service` updates lesson outcomes.
+- `progress-db` stores individual learner progress.
+- `event-bus` delivers `lesson_completed` events.
+- `certificate-service` evaluates course completion eligibility.
+- `analytics` counts completers.
+- `audit-service` receives change events.
 
-Một ngày, hệ thống retry hàng đợi sau lỗi mạng. Một số `lesson_completed` được gửi và xử lý hai lần. Consumer analytics tăng bộ đếm hai lần; certificate-service cũng xử lý lặp và cấp chứng chỉ khi một học viên chưa đủ điều kiện theo chính sách.
+One day, the queue retries after a network glitch. Several `lesson_completed` events are delivered and processed twice. The analytics consumer increments its counter twice; `certificate-service` also processes duplicates and issues a certificate to a learner who has not yet met policy criteria.
 
-### 12.2. Phân tích tính toàn vẹn
+### 12.2. Integrity analysis
 
-| Thành phần | Điều gì có thể sai? | Hậu quả | Điểm kiểm soát cần kiểm tra |
+| Component | What can go wrong? | Consequences | Control points to verify |
 | --- | --- | --- | --- |
-| Learning service | Gửi sự kiện khi transaction chưa commit | Event không tương ứng trạng thái nguồn | Thiết kế nhất quán DB–event |
-| Event bus | Gửi ít nhất một lần; có replay | Consumer nhận trùng | Event ID, retention, hợp đồng giao nhận |
-| Certificate consumer | Tăng tiến độ khi thấy event trùng | Cấp sai chứng chỉ | Idempotency, điều kiện cấp, kiểm tra bản ghi nguồn |
-| Analytics consumer | Đếm lượt thay vì đếm người | Báo cáo tăng sai | Định nghĩa metric, dedup, đối soát |
-| Audit | Bỏ mất ID sự kiện hoặc không ghi quyết định cấp | Khó giải thích nguyên nhân | Event/decision audit đủ và có kiểm soát |
-| Backup/restore | Khôi phục về trước khi sửa trạng thái | Sai lệch xuất hiện lại | Replay/đối soát sau khôi phục |
+| Learning service | Emits event before transaction commits | Event does not match source state | DB–event consistency design |
+| Event bus | At-least-once delivery; replays occur | Consumers receive duplicates | Event ID, retention, delivery contract |
+| Certificate consumer | Advances progress on duplicate event | Erroneous certificate issuance | Idempotency, eligibility criteria, source record check |
+| Analytics consumer | Counts events instead of unique learners | Inflated reports | Metric definition, dedup, reconciliation |
+| Audit | Drops event ID or omits issuance decision | Hard to explain root cause | Sufficient, controlled event/decision audit |
+| Backup/restore | Restores prior to state correction | Discrepancies reappear | Post-restore replay/reconciliation |
 
-Mấu chốt là phân biệt **nhận event** với **phát sinh một kết quả nghiệp vụ mới**. Một message lặp không đồng nghĩa một học viên vừa hoàn thành thêm lần nữa.
+The key is distinguishing **receiving an event** from **a new business outcome occurring**. A duplicate message does not mean a learner completed the lesson another time.
 
-### 12.3. Đặt kiểm soát theo từng bước
+### 12.3. Step-by-step controls
 
-**Bước 1 — Xác định nguồn sự thật.** Quy định progress DB và quy tắc chứng chỉ nào là nguồn có thẩm quyền; trạng thái “đủ điều kiện” phải dựa trên các bằng chứng hoàn thành cần thiết, không chỉ số lần nhận event.
+**Step 1 — Define the source of truth.** Specify which progress DB and certificate rules are authoritative; “eligible” status must rest on required completion evidence, not merely event receipt counts.
 
-**Bước 2 — Định nghĩa idempotency.** Mỗi sự kiện có ID tin cậy; consumer ghi nhận những ID đã xử lý theo transaction hoặc cơ chế tương đương chống cạnh tranh đồng thời.
+**Step 2 — Define idempotency.** Each event carries a reliable ID; consumers record processed IDs transactionally or via concurrency-safe equivalents.
 
-**Bước 3 — Bảo vệ state transition.** Không cấp chứng chỉ nếu điều kiện chưa được xác minh; chuyển trạng thái chỉ qua service được ủy quyền, có version và audit.
+**Step 3 — Protect state transitions.** Never issue a certificate without verified eligibility; perform state transitions only through authorized services with versioning and audit.
 
-**Bước 4 — Đối soát.** So sánh các chứng chỉ đã cấp với tập học viên đủ điều kiện ở nguồn theo kỳ, phiên bản tiêu chí và dữ liệu thời điểm có liên quan.
+**Step 4 — Reconcile.** Compare issued certificates against eligible learners at the source per period, criteria version, and relevant point-in-time data.
 
-**Bước 5 — Giới hạn dữ liệu chia sẻ.** Certificate service có thể cần `learner_id` và bằng chứng tiến độ; analytics có thể chỉ cần chỉ số tổng hợp. Không gửi email, địa chỉ hoặc dữ liệu xác minh thừa vào mọi event.
+**Step 5 — Limit shared data.** Certificate service may need `learner_id` and progress evidence; analytics may need only aggregated metrics. Do not include unnecessary emails, addresses, or verification documents in every event.
 
-**Bước 6 — Khắc phục sai lệch.** Xác định chứng chỉ sai, tạm dừng tác động mới nếu cần, đánh giá người chịu ảnh hưởng, thực hiện điều chỉnh theo quy trình nghiệp vụ và lưu bằng chứng. Không âm thầm xóa lịch sử để che việc cấp sai.
+**Step 6 — Remediate discrepancies.** Identify erroneous certificates, pause further impact if needed, assess affected individuals, adjust via business process, and preserve evidence. Never silently erase history to cover up wrongful issuance.
 
-**Bước 7 — Kiểm tra đường tồn dư.** Event cũ trong DLQ, snapshot, cache và bảng dẫn xuất có thể tiếp tục tạo sai lệch nếu được replay; cần kiểm soát version và đối soát sau sửa.
+**Step 7 — Check residual paths.** Old events in DLQs, snapshots, caches, and derived tables can keep causing discrepancies if replayed; enforce versioning and post-fix reconciliation.
 
-### 12.4. Phân tích theo classification và minimization
+### 12.4. Classification and minimization analysis
 
-| Câu hỏi | Quyết định đề xuất |
+| Question | Recommended decision |
 | --- | --- |
-| Có cần giữ toàn bộ payload ban đầu trong mọi consumer? | Không; chọn trường theo mục đích từng consumer |
-| Có thể bỏ `learner_id` khỏi mọi nơi? | Không nếu nguồn/consumer có nhiệm vụ xác minh hoặc khử trùng lặp theo cá nhân; có thể bỏ khỏi báo cáo tổng hợp |
-| Có thể mask `learner_id` trước khi tính chứng chỉ? | Chỉ nếu cơ chế thay thế vẫn định danh đúng và được thiết kế phù hợp |
-| Cần giữ event ID bao lâu? | Theo thời gian có thể replay/retry, yêu cầu đối soát và chính sách; không ấn định số ngày tùy tiện |
-| Khi sửa số liệu, có cần ghi nhận lỗi? | Có bằng chứng thích hợp để giải thích thay đổi, không ghi payload nhạy cảm thừa |
-| Điểm tích hợp nào có integrity impact cao? | Luồng quyết định cấp chứng chỉ, cập nhật tiến độ và dữ liệu được dùng để xác minh điều kiện |
+| Keep full original payload in every consumer? | No; select fields per each consumer's purpose |
+| Remove `learner_id` everywhere? | No if the source/consumer verifies or deduplicates per individual; omit from summary reports |
+| Mask `learner_id` before computing certificates? | Only if the replacement mechanism still uniquely identifies accurately and is properly designed |
+| How long to keep event IDs? | Match possible replay/retry windows, reconciliation needs, and policy; do not set an arbitrary number of days |
+| Log failures when fixing data? | Record sufficient evidence to explain changes without logging unnecessary sensitive payloads |
+| Which integration points have high integrity impact? | Certificate issuance decisions, progress updates, and data used to verify eligibility |
 
-### 12.5. Kiểm thử chấp nhận
+### 12.5. Acceptance testing
 
-Một bộ ca thử có thể bao gồm:
+A test suite can include:
 
-1. Gửi lại cùng một event ID nhiều lần, kết quả nghiệp vụ không tăng sai.
-2. Gửi hai event khác ID nhưng cùng hành động nghiệp vụ; kiểm tra quy tắc loại trùng theo ngữ nghĩa.
-3. Đảo thứ tự event cập nhật trạng thái; hệ thống không trở lại trạng thái cũ trái quy tắc.
-4. Ngắt broker ngay sau khi database commit; pipeline vẫn có cơ chế phát/đối soát sự kiện.
-5. Chạy lại batch tháng trước với cùng input và phiên bản; số liệu khớp theo quy tắc xác định.
-6. Sửa tiêu chí cấp chứng chỉ; impact analysis chỉ ra những kết quả cần tính lại hoặc xem xét.
-7. Restore một snapshot có dữ liệu cũ; kiểm tra dữ liệu đã sửa hoặc đã xóa không bị đưa lại vào sử dụng trái chính sách.
-8. Kiểm tra không có password, token, giấy tờ hay dữ liệu không cần trong log, event và bộ kiểm thử.
+1. Resending the same event ID multiple times; business outcomes do not double-increment.
+2. Sending two events with different IDs representing the same business action; verify semantic deduplication rules.
+3. Reordering status update events; system does not revert illegally to an older state.
+4. Disconnecting the broker right after database commit; pipeline still emits or reconciles the event.
+5. Rerunning last month's batch with identical inputs and versions; numbers match deterministically.
+6. Updating certificate criteria; impact analysis flags results needing recalculation or review.
+7. Restoring an older snapshot; verify modified or deleted data is not brought back into service against policy.
+8. Verifying no passwords, tokens, ID documents, or unnecessary data appear in logs, events, or test suites.
 
-Có thể thực hiện bằng dữ liệu giả lập/synthetic và các luồng thử nghiệm cô lập; không cần sao chép nguyên dữ liệu người học thật để kiểm tra logic event trùng.
+These can be executed with synthetic data and isolated test flows; copying real learner production data is unnecessary to test duplicate event logic.
 
-## 13. Đo lường, giám sát và ứng phó integrity incident
+## 13. Measuring, monitoring, and responding to integrity incidents
 
-### 13.1. Một số chỉ số hữu ích
+### 13.1. Useful metrics
 
-| Chỉ số | Phát hiện vấn đề gì? |
+| Metric | What issue does it detect? |
 | --- | --- |
-| Tỷ lệ bản ghi không vượt qua validation | Nguồn nhập hoặc schema sai |
-| Số xung đột version khi cập nhật | Ghi đồng thời, thay đổi màn hình cũ hoặc quy trình truy cập |
-| Số sự kiện bị xử lý trùng/ngăn lặp | Idempotency và hành vi retry |
-| Độ trễ và số lượng DLQ chưa xử lý | Event bị mắc kẹt, thiếu dữ liệu downstream |
-| Chênh lệch số liệu nguồn–báo cáo | Sai phép tính, mất/trùng event, timezone khác |
-| Số bản ghi vi phạm bất biến nghiệp vụ | Lỗ hổng state transition hoặc logic ghi |
-| Số thay đổi nhãn/quyền/retention ngoài quy trình | Rủi ro thao túng metadata điều khiển |
-| Tỷ lệ restore test thành công cùng kết quả đối soát | Khả năng phục hồi dữ liệu đúng |
-| Thời gian phát hiện và sửa sai có bằng chứng | Khả năng ứng phó hậu quả |
+| Validation failure rate | Faulty input sources or schema drift |
+| Version conflicts during updates | Concurrent writes, stale UI screens, or access flow issues |
+| Duplicate events processed / prevented | Idempotency and retry behavior |
+| Lag and unprocessed DLQ count | Stuck events, missing downstream data |
+| Source–report metric discrepancies | Formula bugs, lost/duplicated events, timezone mismatches |
+| Records violating business invariants | State transition gaps or write logic flaws |
+| Out-of-process label/permission/retention changes | Governance metadata tampering risks |
+| Successful restore tests with reconciliation | Ability to recover accurate data |
+| Time to detect and remediate with evidence | Consequence response capability |
 
-Số lượng lỗi cao có thể phản ánh việc hệ thống phát hiện tốt hơn, không nhất thiết mức rủi ro đang tăng. Cần diễn giải với bối cảnh, phạm vi và mức nghiêm trọng.
+A high error count may reflect improved detection rather than rising risk. Interpret metrics with context, scope, and severity.
 
-### 13.2. Quy trình xử lý nghi ngờ dữ liệu bị sai lệch
+### 13.2. Process for handling suspected data discrepancies
 
 ```mermaid
 flowchart TD
-    DETECT["Phát hiện chênh lệch / sửa đổi bất thường"] --> TRIAGE["Xác định tài sản, phạm vi và quyết định bị ảnh hưởng"]
-    TRIAGE --> CONTAIN["Ngăn tiếp tục lan truyền hoặc ghi sai"]
-    CONTAIN --> EVIDENCE["Bảo toàn bằng chứng tối thiểu và kiểm soát quyền"]
-    EVIDENCE --> SOURCE["Đối chiếu nguồn có thẩm quyền, lineage, audit"]
-    SOURCE --> PLAN["Phê duyệt phương án sửa và thông báo liên quan"]
-    PLAN --> REPAIR["Sửa bản ghi / replay / tính lại output"]
-    REPAIR --> VERIFY["Kiểm tra bất biến, downstream và bản sao"]
-    VERIFY --> FOLLOWUP["Khắc phục nguyên nhân và cập nhật kiểm soát"]
+    DETECT["Detect discrepancy / anomalous edit"] --> TRIAGE["Identify asset, scope, and affected decisions"]
+    TRIAGE --> CONTAIN["Stop further propagation or bad writes"]
+    CONTAIN --> EVIDENCE["Preserve minimum evidence and control access"]
+    EVIDENCE --> SOURCE["Reconcile with authoritative source, lineage, audit"]
+    SOURCE --> PLAN["Approve repair plan and notify stakeholders"]
+    PLAN --> REPAIR["Fix records / replay / recompute outputs"]
+    REPAIR --> VERIFY["Verify invariants, downstream, and copies"]
+    VERIFY --> FOLLOWUP["Fix root cause and update controls"]
 ```
 
-Tùy mức nghiêm trọng, quá trình có thể cần tham gia của owner dữ liệu, an ninh, vận hành, pháp chế/privacy và nhóm nghiệp vụ. Không tự động “sửa bằng giá trị mới nhất” nếu chưa xác định nguồn nào đáng tin hoặc dữ liệu nào đang bị thao túng.
+Depending on severity, the process may involve data owners, security, operations, legal/privacy, and business teams. Do not automatically “overwrite with the latest value” before establishing which source is trustworthy or what data was tampered with.
 
-### 13.3. Bằng chứng và quyền riêng tư khi điều tra
+### 13.3. Evidence and privacy during investigations
 
-Điều tra integrity thường cần so sánh trạng thái trước/sau, nguồn sự kiện và thao tác của người dùng. Tuy nhiên, điều đó không cho phép thu toàn bộ dữ liệu cá nhân ngoài mục đích. Hãy giữ bản ghi cần thiết, phiên bản, log metadata đã lọc, mã tham chiếu và liên kết tới chứng cứ trong kho có quyền.
+Integrity investigations often require comparing before/after states, event origins, and user actions. However, this does not license collecting all personal data outside scope. Retain needed records, versions, filtered metadata logs, reference IDs, and links to evidence in permissioned storage.
 
-Nếu cần mở rộng thu thập hoặc thời hạn lưu trong một vụ việc cụ thể, phải áp quy trình đánh giá ngoại lệ có giới hạn và có người chịu trách nhiệm. Chỉ đổi nhãn `incident` cho dữ liệu không tự làm mọi hoạt động xử lý trở nên phù hợp.
+If broader collection or extended retention is required for a specific case, apply a bounded exception review process with an accountable owner. Simply tagging data as `incident` does not automatically make any processing appropriate.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-| Nhận định sai | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| “Có mã hóa là dữ liệu đã toàn vẹn.” | Mã hóa chủ yếu giải quyết bảo mật dữ liệu theo cơ chế; ứng dụng vẫn có thể ghi sai | Cần xác thực, validation, quy tắc nghiệp vụ và đối soát |
-| “Hash khớp là dữ liệu đúng.” | Hash xác nhận phù hợp mốc tham chiếu, không chứng minh nguồn là sự thật | Kiểm tra nguồn, phép biến đổi và ý nghĩa nghiệp vụ |
-| “Integrity chỉ bị phá khi có hacker.” | Race condition, retry, ETL và restore cũng có thể làm sai | Đánh giá cả sai lệch cố ý và vô ý |
-| “Tối thiểu hóa là xóa mọi trường phụ.” | Có trường cần để khử trùng lặp, xác minh hoặc đối soát | Giữ lượng dữ liệu nhỏ nhất vẫn đủ cho nhiệm vụ |
-| “Báo cáo tổng hợp không có integrity impact.” | Chỉ số sai có thể dẫn đến quyết định sai | Kiểm chứng pipeline và định nghĩa metric |
-| “Masking luôn làm dữ liệu an toàn và đúng.” | Giá trị đã che có thể không đủ để đối sánh chính xác | Dùng masking đúng mục đích, không làm hỏng nguồn |
-| “Log càng chi tiết càng tốt.” | Payload nhạy cảm tạo thêm rủi ro và có thể bị sửa | Thu audit tối thiểu nhưng đủ, bảo vệ integrity log |
-| “Backup tồn tại là phục hồi được.” | Backup có thể hỏng, không nhất quán hoặc chứa trạng thái đã lỗi thời | Kiểm tra và restore thử, đối soát sau phục hồi |
-| “Trạng thái xóa hoàn tất nghĩa là dữ liệu không còn ở đâu.” | Cache, queue, export, backup có thể còn | Theo dõi từng nơi và cung cấp trạng thái trung thực |
-| “Chỉ cần khóa bảng thì khỏi kiểm tra quyền.” | Quyền rộng và logic sai vẫn có thể sửa dữ liệu | Authorization, transaction, versioning và audit bổ trợ nhau |
-| “Đổi nhãn data classification là thay đổi tài liệu nhỏ.” | Nhãn có thể chi phối quyền và chia sẻ | Kiểm soát tính toàn vẹn của metadata chính sách |
+| “Encryption guarantees data integrity.” | Encryption primarily addresses confidentiality per mechanism; apps can still write wrong data | Authentication, validation, business rules, and reconciliation are needed |
+| “Matching hashes mean the data is right.” | Hashes confirm alignment with a reference checkpoint, not source truth | Verify source, transformations, and business meaning |
+| “Integrity is only broken by hackers.” | Race conditions, retries, ETL, and restores also corrupt data | Evaluate both intentional and unintentional discrepancies |
+| “Minimization means deleting all extra fields.” | Some fields are needed for deduplication, verification, or reconciliation | Retain the minimum data still sufficient for the task |
+| “Summary reports have no integrity impact.” | Wrong metrics lead to wrong decisions | Verify pipelines and metric definitions |
+| “Masking always makes data safe and accurate.” | Masked values may not suffice for exact matching | Apply masking appropriately without corrupting the source |
+| “The more detailed logs are, the better.” | Sensitive payloads create exposure risk and can themselves be altered | Capture minimal sufficient audit data and protect log integrity |
+| “If a backup exists, recovery works.” | Backups can be corrupted, inconsistent, or hold stale state | Test and run restore drills, reconcile after recovery |
+| “Deletion completed means no data exists anywhere.” | Caches, queues, exports, and backups may still hold copies | Track each location and report status honestly |
+| “Locking tables removes the need for permission checks.” | Broad privileges and flawed logic can still corrupt data | Authorization, transactions, versioning, and audit complement one another |
+| “Changing a data classification label is a minor doc edit.” | Labels govern access and sharing controls | Protect the integrity of governance metadata |
 
-## 15. Bài tập ứng dụng
+## 15. Applied exercise
 
-Một dịch vụ giao sách kết hợp khóa học trực tuyến lưu `order_id`, `learner_id`, `delivery_address`, `payment_status`, `shipment_status`, `course_completion_status` và `certificate_issued_at`. Các sự kiện cập nhật có thể đến từ webhook thanh toán, đối tác vận chuyển, Learning Service và Certificate Service. Đội sản phẩm muốn giảm dữ liệu trong mọi message và xóa bản ghi theo retention.
+A book delivery and online course service stores `order_id`, `learner_id`, `delivery_address`, `payment_status`, `shipment_status`, `course_completion_status`, and `certificate_issued_at`. Update events can arrive from payment webhooks, shipping partners, Learning Service, and Certificate Service. The product team wants to minimize data in all messages and purge records based on retention.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Phân loại từng trường theo **tác động confidentiality** và **tác động integrity**, giải thích tại sao các mức không luôn giống nhau.
-2. Chỉ ra hậu quả nếu `payment_status` sai, `delivery_address` bị thay hoặc `certificate_issued_at` bị ghi trước khi điều kiện hoàn thành đạt.
-3. Thiết kế các bất biến và state transition cho thanh toán/giao hàng/chứng chỉ.
-4. Xác định những event cần event ID, chữ ký hoặc xác thực nguồn, chống phát lại và idempotency.
-5. Chọn các trường tối thiểu mỗi consumer cần nhận; phân biệt trường dùng xác minh tại nguồn với trường cần chia sẻ.
-6. Thiết kế một phép đối soát giữa DB nghiệp vụ và bảng dashboard.
-7. Cho biết cách masking địa chỉ khi nhân viên chỉ cần xác nhận khu vực; lúc nào phải xem địa chỉ đầy đủ để giao hàng.
-8. Viết cách kiểm chứng dữ liệu khi restore từ snapshot cũ, tính đến trạng thái giao dịch và yêu cầu xóa đã phát sinh.
-9. Xác định log tối thiểu đủ điều tra việc sửa trái phép `payment_status` mà không ghi thông tin thẻ hoặc payload bí mật.
-10. Đề xuất chỉ số cảnh báo và quy trình xử lý nếu nhiều đơn bị chuyển sai sang `SHIPPED`.
+1. Classify each field by **confidentiality impact** and **integrity impact**, explaining why the levels are not always identical.
+2. Identify consequences if `payment_status` is wrong, `delivery_address` is altered, or `certificate_issued_at` is written before completion criteria are met.
+3. Design invariants and state transitions for payment, delivery, and certification.
+4. Identify which events require event IDs, signatures or source authentication, replay protection, and idempotency.
+5. Select the minimum fields each consumer needs to receive; distinguish fields used for verification at source from fields needing sharing.
+6. Design a reconciliation check between the operational DB and the dashboard table.
+7. Explain how to mask addresses when staff only need to confirm the region, versus when full addresses must be viewed for delivery.
+8. Write a plan to verify data when restoring from an older snapshot, accounting for transaction states and intervening deletion requests.
+9. Define the minimum log fields sufficient to investigate unauthorized modification of `payment_status` without logging card details or secret payloads.
+10. Propose alert metrics and a response workflow if many orders erroneously transition to `SHIPPED`.
 
-**Gợi ý đối chiếu:** trạng thái thanh toán và chứng chỉ có integrity impact cao vì chi phối quyền lợi, tiền và quyết định nghiệp vụ. Địa chỉ giao hàng cần được bảo vệ cả confidentiality lẫn integrity. Dashboard có thể chỉ cần số đơn theo trạng thái; không cần toàn bộ địa chỉ. Webhook cần xác thực theo giao thức provider và chống xử lý lặp. Restore phải đối chiếu các sự kiện sau snapshot, đặc biệt là sửa dữ liệu và thay đổi retention/xóa.
+**Reference hints:** Payment and certificate states have high integrity impact because they govern entitlements, money, and business decisions. Delivery addresses require both confidentiality and integrity protection. Dashboards may need only order counts by status, not full addresses. Webhooks need authentication per provider protocol and duplicate processing protection. Restores must reconcile post-snapshot events, especially data corrections and retention/deletion changes.
 
-### Checklist rà soát integrity cho một dataset hoặc flow
+### Integrity review checklist for a dataset or flow
 
-- [ ] Mục đích và quyết định nghiệp vụ sử dụng dữ liệu được xác định.
-- [ ] Có đánh giá tác động integrity riêng, không suy ra chỉ từ độ bí mật.
-- [ ] Nguồn có thẩm quyền và owner của dữ liệu rõ ràng.
-- [ ] Schema, validation, ràng buộc và quy tắc chuyển trạng thái được kiểm soát.
-- [ ] Mỗi thao tác ghi có xác thực, authorization và giới hạn đúng tài nguyên.
-- [ ] Có cơ chế xử lý ghi đồng thời, retry, event lặp và thứ tự khi cần.
-- [ ] Pipeline dữ liệu dẫn xuất có lineage, version, phép kiểm tra và đối soát.
-- [ ] Masking, tổng hợp và minimization không làm mất thông tin thiết yếu để kiểm chứng.
-- [ ] Nhãn phân loại, quyền, purpose và retention metadata được bảo vệ integrity.
-- [ ] Log/audit đủ khả năng điều tra nhưng không ghi payload nhạy cảm thừa.
-- [ ] Backup được kiểm tra và restore thử, có xử lý trạng thái thay đổi sau snapshot.
-- [ ] Đã kiểm tra cache, queue, DLQ, export, bản sao test và dữ liệu đối tác.
-- [ ] Có chỉ số cảnh báo, người chịu trách nhiệm và quy trình sửa dữ liệu sai có bằng chứng.
+- [ ] Purpose and business decisions using the data are defined.
+- [ ] Separate integrity impact assessment exists, not inferred solely from confidentiality.
+- [ ] Authoritative source and data owner are clearly defined.
+- [ ] Schemas, validation, constraints, and state transition rules are enforced.
+- [ ] Every write operation has authentication, authorization, and resource scoping.
+- [ ] Mechanisms exist for concurrent writes, retries, duplicate events, and ordering when needed.
+- [ ] Derived data pipelines have lineage, versioning, checks, and reconciliation.
+- [ ] Masking, aggregation, and minimization do not remove information essential for verification.
+- [ ] Classification labels, permissions, purpose, and retention metadata are integrity-protected.
+- [ ] Logs/audit suffice for investigation without capturing unnecessary sensitive payloads.
+- [ ] Backups are checked and restore-tested, handling post-snapshot state changes.
+- [ ] Caches, queues, DLQs, exports, test copies, and partner data have been reviewed.
+- [ ] Alert metrics, accountable owners, and evidence-backed remediation procedures exist.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Integrity impact là hậu quả khi dữ liệu hoặc trạng thái xử lý không còn đúng, đầy đủ, nhất quán hoặc đáng tin theo mục đích.** Nó có thể xuất phát từ tấn công, sai sót con người, lỗi lập trình, dữ liệu bên thứ ba, pipeline phân tích hay khôi phục không phù hợp. Mã hóa và giữ bí mật không tự giải quyết các lỗi này.
+**Integrity impact is the consequence when data or processing state is no longer accurate, complete, consistent, or trustworthy for its purpose.** It can stem from attacks, human error, software bugs, third-party inputs, analytics pipelines, or improper recovery. Encryption and confidentiality alone do not resolve these failures.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, hãy kết hợp **kiểm kê và xác định nguồn sự thật → phân loại tác động bảo mật → thu thập vừa đủ → kiểm soát thao tác ghi và biến đổi → hạn chế chia sẻ, masking → đối soát lineage → retention/xóa có kiểm chứng → bảo vệ log, backup và dữ liệu thử nghiệm**. Mục tiêu là mỗi dữ liệu còn được giữ đều có lý do, đủ tin cậy cho mục đích và có cách phát hiện, truy vết, khắc phục khi sai.
+Within `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, combine **inventory and source-of-truth definition → security impact classification → sufficient collection → write and transformation controls → sharing limits and masking → lineage reconciliation → verified retention/deletion → log, backup, and test data protection**. The goal is that every retained piece of data has a valid reason, is trustworthy for its purpose, and can be detected, traced, and corrected when wrong.
 
-**Tài liệu tham khảo định hướng:** NIST SP 800-53 về các nhóm kiểm soát integrity, audit, truy cập và khôi phục; NIST SP 800-60 về phân loại tác động đối với thông tin và hệ thống; NIST Privacy Framework về quản trị rủi ro dữ liệu cá nhân; OWASP Logging Cheat Sheet về dữ liệu cần và không cần trong log. Các bảng đánh giá và đoạn mã trong bài mang tính minh họa; mức tác động và kiểm soát chính thức phải được xác định theo hệ thống, chính sách tổ chức và nghĩa vụ áp dụng.
+**Directional references:** NIST SP 800-53 for integrity, audit, access, and recovery control families; NIST SP 800-60 for impact categorization of information and systems; NIST Privacy Framework for personal data risk governance; OWASP Logging Cheat Sheet for what to include and exclude in logs. Assessment tables and code snippets in this lesson are illustrative; official impact levels and controls must be determined according to the specific system, organizational policy, and applicable obligations.

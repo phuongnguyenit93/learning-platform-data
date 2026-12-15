@@ -1,130 +1,130 @@
-# DHCP và cấp phát địa chỉ trong mạng TCP/IP
+# DHCP and Address Allocation in TCP/IP Networks
 
-DHCP (*Dynamic Host Configuration Protocol*) tự động cung cấp thông số mạng cho thiết bị khi kết nối vào một mạng TCP/IP. Thay vì nhập thủ công địa chỉ IP, mặt nạ mạng, cổng mặc định và máy chủ DNS trên từng máy, quản trị viên định nghĩa chính sách tại máy chủ DHCP. Máy khách nhận cấu hình, sử dụng trong một khoảng thời gian và gia hạn khi cần.
+DHCP (*Dynamic Host Configuration Protocol*) automatically supplies network parameters to devices when they join a TCP/IP network. Rather than manually entering IP addresses, subnet masks, default gateways, and DNS servers on every host, administrators define policies on a DHCP server. Clients receive configuration, use it for a lease period, and renew when needed.
 
-Trong hệ thống bảo mật mạng, DHCP vừa giúp quản lý địa chỉ tập trung, vừa là điểm cần bảo vệ: một DHCP giả mạo có thể phát địa chỉ gateway hoặc DNS độc hại, trong khi kẻ tấn công có thể chiếm dụng toàn bộ dải cấp phát. Bài học trình bày cơ chế **DHCPv4**, **DHCPv6**, cấp phát qua các VLAN, giám sát lưu lượng và các biện pháp phòng vệ.
+In network security, DHCP both enables centralized address management and represents a critical surface to protect: a rogue DHCP server can hand out malicious gateway or DNS settings, while an attacker can exhaust the entire address pool. This lesson covers **DHCPv4**, **DHCPv6**, cross-VLAN allocation, traffic monitoring, and defensive controls.
 
-## 1. DHCP giải quyết vấn đề gì?
+## 1. What Problem Does DHCP Solve?
 
-Một máy tính dùng IPv4 muốn liên lạc hiệu quả thường cần các tham số sau:
+An IPv4 host typically needs these parameters to communicate effectively:
 
-| Tham số | Ví dụ | Vai trò |
+| Parameter | Example | Role |
 | --- | --- | --- |
-| Địa chỉ IPv4 | 192.168.40.105 | Định danh giao diện trong mạng IPv4 |
-| Subnet mask / prefix | 255.255.255.0 hay /24 | Xác định địa chỉ nào thuộc cùng mạng con |
-| Default gateway | 192.168.40.1 | Chuyển gói tin đến mạng khác |
-| DNS resolver | 192.168.40.10 | Phân giải tên miền thành địa chỉ IP |
-| Thời hạn thuê (*lease*) | 8 giờ | Khoảng thời gian máy khách được quyền dùng địa chỉ được cấp |
-| Tùy chọn bổ sung | Tên miền tìm kiếm, NTP, tuyến tĩnh | Hỗ trợ các dịch vụ và chính sách nội bộ |
+| IPv4 address | 192.168.40.105 | Identifies the interface on the IPv4 network |
+| Subnet mask / prefix | 255.255.255.0 or /24 | Determines which addresses belong to the same subnet |
+| Default gateway | 192.168.40.1 | Forwards packets to other networks |
+| DNS resolver | 192.168.40.10 | Resolves domain names to IP addresses |
+| Lease duration (*lease*) | 8 hours | Duration the client may use the assigned address |
+| Additional options | Search domains, NTP, static routes | Supports internal services and policies |
 
-**DHCP không tự tạo kết nối Internet.** Máy khách vẫn cần đúng VLAN, đường đi đến gateway, định tuyến, DNS, chính sách firewall và đôi khi NAT. Có địa chỉ hợp lệ từ DHCP không đồng nghĩa với việc mọi dịch vụ đã thông.
+**DHCP does not by itself grant Internet connectivity.** A client still needs the right VLAN, path to the gateway, routing, DNS, firewall policies, and sometimes NAT. Having a valid DHCP address does not mean all services are reachable.
 
-Có bốn cách tổ chức địa chỉ phổ biến:
+Four common addressing approaches:
 
-- **Địa chỉ tĩnh cấu hình trên thiết bị:** phù hợp với gateway, hạ tầng hoặc thiết bị yêu cầu định danh ổn định; người quản trị tự đảm bảo địa chỉ không trùng.
-- **Cấp phát động qua DHCP:** địa chỉ lấy từ một *pool* trong thời hạn lease; phù hợp laptop, điện thoại và máy trạm.
-- **Đặt trước địa chỉ (*DHCP reservation*):** máy khách vẫn nhận cấu hình qua DHCP nhưng máy chủ ưu tiên một địa chỉ cố định dựa trên định danh phù hợp, chẳng hạn client identifier hoặc MAC.
-- **Cấp phát tự động lâu dài:** một số triển khai DHCP có thể giữ ổn định ánh xạ địa chỉ cho máy khách; chính sách này phụ thuộc máy chủ, khác với lease động thông thường.
+- **Static addressing configured on the device:** suited for gateways, infrastructure, or devices needing fixed identities; administrators manually prevent collisions.
+- **Dynamic allocation via DHCP:** addresses drawn from a *pool* for a lease period; suited for laptops, phones, and workstations.
+- **Address reservation (*DHCP reservation*):** clients still obtain configuration via DHCP, while the server prefers assigning a fixed IP based on an appropriate identifier, such as client identifier or MAC.
+- **Long-lived automatic allocation:** some DHCP implementations maintain persistent address mappings for clients; policy depends on the server and differs from ordinary dynamic leases.
 
-Định danh máy khách không nhất thiết chỉ là MAC. DHCPv4 có thể dùng **Option 61 (Client Identifier)**, và tính năng MAC ngẫu nhiên trên Wi-Fi có thể làm reservation theo MAC hoặc việc ước lượng số thiết bị không còn chính xác.
+Client identification is not limited to MAC addresses. DHCPv4 can use **Option 61 (Client Identifier)**, and randomized Wi-Fi MAC features can make MAC-based reservations or device-count estimates inaccurate.
 
-## 2. Thành phần và phạm vi hoạt động của DHCPv4
+## 2. DHCPv4 Components and Operational Scope
 
-Một hệ thống DHCPv4 gồm:
+A DHCPv4 system includes:
 
-1. **DHCP client:** thiết bị yêu cầu thông số cấu hình.
-2. **DHCP server:** quản lý scope, pool, reservation, lease và các DHCP option.
-3. **DHCP relay agent:** chuyển yêu cầu từ mạng con này đến máy chủ ở mạng con khác.
-4. **Thiết bị mạng:** switch, router, firewall và VLAN quyết định gói DHCP có đi đến đúng nơi không.
+1. **DHCP client:** device requesting configuration parameters.
+2. **DHCP server:** manages scopes, pools, reservations, leases, and DHCP options.
+3. **DHCP relay agent:** forwards requests from one subnet to a server in another subnet.
+4. **Network infrastructure:** switches, routers, firewalls, and VLANs govern whether DHCP packets reach the right place.
 
-DHCPv4 dùng **UDP 68 ở máy khách** và **UDP 67 ở máy chủ**. Máy mới kết nối có thể chưa biết địa chỉ của mình hoặc của DHCP server, nên giai đoạn đầu thường sử dụng broadcast **255.255.255.255** trong mạng cục bộ. Router không tự chuyển broadcast này giữa các subnet; vì thế cần DHCP relay nếu máy chủ nằm ở VLAN hoặc mạng khác.
+DHCPv4 uses **UDP 68 on the client** and **UDP 67 on the server**. A newly connected host may not yet know its own IP or the DHCP server's IP, so initial steps normally use broadcast **255.255.255.255** on the local network. Routers do not forward these broadcasts across subnets automatically; therefore, a DHCP relay is needed when the server resides in another VLAN or network.
 
-### Bốn thông điệp DORA
+### The Four DORA Messages
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as DHCP client
     participant S as DHCP server
-    C->>S: DHCPDISCOVER: Tìm máy chủ (thường broadcast)
-    S-->>C: DHCPOFFER: Đề xuất IP, lease và tùy chọn
-    C->>S: DHCPREQUEST: Yêu cầu dùng đề xuất đã chọn
-    S-->>C: DHCPACK: Xác nhận lease và cấu hình
-    Note over C,S: Mô tả cùng mạng; nếu khác VLAN, DHCP relay chuyển tiếp
+    C->>S: DHCPDISCOVER: Find server (usually broadcast)
+    S-->>C: DHCPOFFER: Propose IP, lease, and options
+    C->>S: DHCPREQUEST: Request selected offer
+    S-->>C: DHCPACK: Confirm lease and config
+    Note over C,S: Shown on same network; across VLANs, a DHCP relay forwards
 ```
 
-| Bước | Nội dung cốt lõi | Điều cần quan sát |
+| Step | Core Content | What to Observe |
 | --- | --- | --- |
-| **DISCOVER** | Client tìm DHCP server; có thể gửi địa chỉ từng dùng và danh sách option mong muốn | Trong khởi tạo, thường từ 0.0.0.0:68 đến 255.255.255.255:67 |
-| **OFFER** | Server đề xuất địa chỉ còn khả dụng, thời hạn lease và cấu hình | Có thể có nhiều OFFER từ các server khác nhau |
-| **REQUEST** | Client chọn một đề xuất, nêu máy chủ được chọn; các server khác biết đề xuất của mình không được dùng | Khi lựa chọn ban đầu, REQUEST thường là broadcast |
-| **ACK** | Server xác nhận lease; client có thể kiểm tra xung đột trước khi sử dụng địa chỉ | Phản hồi từ UDP 67 đến UDP 68, có thể broadcast hoặc unicast tùy trạng thái và khả năng client |
+| **DISCOVER** | Client locates DHCP servers; may include previous IP and requested option list | During initialization, typically from 0.0.0.0:68 to 255.255.255.255:67 |
+| **OFFER** | Server proposes an available IP, lease time, and configuration | Multiple OFFERs may arrive from different servers |
+| **REQUEST** | Client selects one offer, naming the chosen server; other servers learn theirs wasn't picked | During initial selection, REQUEST is typically broadcast |
+| **ACK** | Server confirms lease; client may probe for conflicts before using the IP | Reply from UDP 67 to UDP 68, broadcast or unicast per client state and capability |
 
-**OFFER chưa phải xác nhận cuối cùng.** Client cần được ACK trước khi coi lease đã cấp xong. Một số phản hồi khác cũng quan trọng:
+**OFFER is not final confirmation.** The client must receive ACK before considering the lease finalized. Several other messages also matter:
 
-- **DHCPNAK:** server từ chối yêu cầu sử dụng địa chỉ, chẳng hạn địa chỉ cũ không hợp lệ trên mạng hiện tại.
-- **DHCPDECLINE:** client báo địa chỉ được đề xuất có dấu hiệu đã bị thiết bị khác dùng.
-- **DHCPRELEASE:** client thông báo không còn cần lease; trên thực tế không phải mọi thiết bị ngắt mạng đều gửi RELEASE.
-- **DHCPINFORM:** client đã có địa chỉ IPv4 bằng cách khác và chỉ yêu cầu các tùy chọn cấu hình bổ sung.
+- **DHCPNAK:** server rejects a request to use an address, e.g., an old address invalid on the current network.
+- **DHCPDECLINE:** client reports the offered IP appears already in use by another device.
+- **DHCPRELEASE:** client notifies the server it no longer needs the lease; in practice not all disconnecting devices send RELEASE.
+- **DHCPINFORM:** client already holds an IPv4 address by other means and requests only extra configuration options.
 
-Các tên gọi Discover, Offer, Request, Ack là **loại thông điệp** trong DHCP; chúng không phải các lệnh TCP. Toàn bộ quá trình cấp phát DHCPv4 chạy trên UDP.
+Discover, Offer, Request, and Ack are **DHCP message types**; they are not TCP commands. All DHCPv4 allocation runs over UDP.
 
-### Các trường đáng chú ý trong gói tin
+### Notable Packet Fields
 
-| Trường / option | Ý nghĩa khi phân tích lưu lượng |
+| Field / Option | Meaning in Traffic Analysis |
 | --- | --- |
-| Transaction ID (**xid**) | Giúp đối chiếu các thông điệp thuộc cùng giao dịch |
-| **chaddr** và Client Identifier (Option 61) | Thông tin định danh của client; cách máy chủ sử dụng tùy chính sách |
-| **yiaddr** | Địa chỉ IPv4 mà server đề xuất hoặc cấp cho client |
-| **giaddr** | Địa chỉ relay agent; thường dùng để chọn subnet cấp phát |
-| Option 53 | Loại thông điệp DHCP, ví dụ DISCOVER, OFFER, REQUEST, ACK |
-| Option 50 | Địa chỉ IPv4 mà client yêu cầu |
-| Option 54 | Server Identifier, chỉ rõ DHCP server |
+| Transaction ID (**xid**) | Matches messages belonging to the same transaction |
+| **chaddr** and Client Identifier (Option 61) | Client identification info; how the server uses it depends on policy |
+| **yiaddr** | IPv4 address offered or assigned by the server |
+| **giaddr** | Relay agent IP; commonly used to select the allocation subnet |
+| Option 53 | DHCP message type, e.g., DISCOVER, OFFER, REQUEST, ACK |
+| Option 50 | Requested IPv4 address from client |
+| Option 54 | Server Identifier specifying the DHCP server |
 | Option 51 | Lease Time |
-| Option 1 / 3 / 6 | Lần lượt là subnet mask / router / DNS server |
-| Option 55 | Danh sách thông số client yêu cầu |
-| Option 82 | Thông tin relay agent, có thể phản ánh cổng hoặc điểm truy nhập nếu hạ tầng hỗ trợ |
+| Option 1 / 3 / 6 | Subnet mask / router / DNS servers respectively |
+| Option 55 | Parameter Request List from client |
+| Option 82 | Relay Agent Information; can indicate switch port or access point where supported |
 
-Option 82 không tự động xuất hiện ở mọi mạng. Khi bật tính năng này, cần cấu hình nhất quán giữa relay, switch và DHCP server vì quy tắc tin cậy, chèn hoặc kiểm tra option khác nhau theo thiết bị.
+Option 82 does not appear automatically on every network. When enabled, configure relays, switches, and DHCP servers consistently because trust, insertion, and validation rules vary across vendors.
 
-## 3. Lease: nhận, gia hạn và hết hạn địa chỉ
+## 3. Leases: Acquiring, Renewing, and Expiring Addresses
 
-Lease giúp địa chỉ được tái sử dụng khi thiết bị rời mạng. Ví dụ, cấp lease **8 giờ**; nhiều hệ thống mặc định hai mốc:
+Leases allow addresses to be reclaimed when devices leave the network. For example, with an **8-hour** lease, many systems default to two timers:
 
-- **T1 ≈ 50% lease (4 giờ):** client vào trạng thái **RENEWING**, thường gửi DHCPREQUEST unicast đến server đã cấp lease.
-- **T2 ≈ 87,5% lease (7 giờ):** nếu vẫn chưa gia hạn thành công, client vào trạng thái **REBINDING**, gửi yêu cầu broadcast để server thích hợp khác có thể trả lời.
-- **Hết hạn lease (8 giờ):** nếu chưa được gia hạn hoặc cấp lease mới, client phải ngừng sử dụng địa chỉ đã hết hiệu lực.
+- **T1 ≈ 50% of lease (4 hours):** client enters **RENEWING**, usually sending a unicast DHCPREQUEST to the server that issued the lease.
+- **T2 ≈ 87.5% of lease (7 hours):** if renewal still fails, client enters **REBINDING**, sending broadcast requests so another suitable server can reply.
+- **Lease expiration (8 hours):** if not renewed or re-leased, the client must stop using the expired address.
 
 ```text
-0 giờ                4 giờ             7 giờ             8 giờ
+0 hours              4 hours           7 hours           8 hours
 |---------------------|-----------------|-----------------|
 BOUND                 T1                T2                Expire
-Dùng IP hợp lệ        RENEWING          REBINDING         Không còn lease hợp lệ
+Valid IP active       RENEWING          REBINDING         No valid lease
                       Unicast REQUEST   Broadcast REQUEST
 ```
 
-**T1/T2 có thể được cấu hình khác** và không phải lúc nào cũng đúng các tỉ lệ mặc định. Khi gia hạn được ACK, thời gian lease được cập nhật theo phản hồi. Khi chuyển sang VLAN hoặc subnet mới, địa chỉ cũ có thể không còn hợp lệ và client cần xin cấu hình phù hợp.
+**T1/T2 can be configured differently** and do not always follow default ratios. When renewal receives ACK, lease duration updates per the reply. When moving to a new VLAN or subnet, the old IP may no longer be valid and the client must acquire appropriate configuration.
 
-Lease ngắn giúp thu hồi địa chỉ nhanh, thích hợp mạng khách thay đổi liên tục, nhưng làm tăng lưu lượng gia hạn và tải lên dịch vụ DHCP. Lease dài giảm số lần gia hạn song có thể giữ địa chỉ lâu hơn khi client mất kết nối mà không gửi RELEASE. Cần chọn theo tần suất thay đổi thiết bị, số địa chỉ khả dụng và khả năng chịu lỗi của dịch vụ.
+Short leases reclaim addresses quickly—helpful on high-churn guest networks—but increase renewal traffic and DHCP server load. Long leases reduce renewals yet hold addresses longer when clients vanish without sending RELEASE. Choose based on device churn, address availability, and service resilience.
 
-## 4. Thiết kế scope và dải cấp phát
+## 4. Designing Scopes and Allocation Ranges
 
-**Scope** xác định phạm vi mạng và chính sách cấp phát; **pool** là các địa chỉ có thể cấp động nằm trong phạm vi đó. Ví dụ cho VLAN 40:
+A **scope** defines a network range and allocation policy; a **pool** is the set of dynamically assignable addresses within it. Example for VLAN 40:
 
-| Hạng mục | Thiết kế |
+| Item | Design |
 | --- | --- |
-| Mạng | 192.168.40.0/24 |
+| Network | 192.168.40.0/24 |
 | Network address | 192.168.40.0 |
 | Broadcast address | 192.168.40.255 |
 | Gateway | 192.168.40.1 |
-| DNS nội bộ | 192.168.40.10 và 192.168.40.11 |
-| Pool DHCP | 192.168.40.100–192.168.40.199 (**100 địa chỉ**) |
-| Vùng giữ ngoài pool | 192.168.40.1–192.168.40.99 và 192.168.40.200–192.168.40.254 |
-| Lease đề xuất ban đầu | 8 giờ, điều chỉnh theo số máy thực tế |
+| Internal DNS | 192.168.40.10 and 192.168.40.11 |
+| DHCP Pool | 192.168.40.100–192.168.40.199 (**100 addresses**) |
+| Reserved outside pool | 192.168.40.1–192.168.40.99 and 192.168.40.200–192.168.40.254 |
+| Suggested initial lease | 8 hours, tuned to actual host count |
 
-Địa chỉ **.0** và **.255** có vai trò đặc biệt trong mạng **/24** này, không được đưa vào pool máy trạm. Gateway, DNS và thiết bị cấu hình tĩnh cũng phải nằm ngoài pool động hoặc được quản lý bằng reservation nhất quán.
+Addresses **.0** and **.255** serve special roles in this **/24** network and must not be placed in the workstation pool. Gateways, DNS servers, and statically configured devices must also stay outside the dynamic pool or be managed consistently via reservations.
 
-Một bản thiết kế chính sách có thể viết như sau. Đây là **mô tả trung lập với nhà cung cấp**, chưa phải file cấu hình có thể nạp trực tiếp vào DHCP server:
+A policy design can be written as follows. This is a **vendor-neutral description**, not a config file ready to load directly into a DHCP server:
 
 ```yaml
 scope: 192.168.40.0/24
@@ -140,120 +140,120 @@ lease_seconds: 28800
 reservations:
   - device: printer-01
     address: 192.168.40.20
-    identity: "client-id-hoac-mac-da-xac-minh"
+    identity: "verified-client-id-or-mac"
 ```
 
-Khi tính dung lượng, cần xét số **thiết bị đồng thời**, nhiều giao diện trên một thiết bị, địa chỉ còn giữ lease và phần dư cho tăng trưởng. Ví dụ pool có 100 địa chỉ nhưng thường có 95 thiết bị đồng thời thì dư địa rất ít. Ngoài việc mở rộng pool, có thể chọn prefix lớn hơn hoặc phân tách mạng đúng nhu cầu.
+When sizing capacity, account for **concurrent devices**, multi-interface devices, active leases still held, and growth headroom. For instance, a 100-address pool with 95 concurrent devices leaves very little margin. Besides expanding the pool, consider a larger prefix or splitting networks by need.
 
-**Không mở hai DHCP server cùng cấp từ một pool chồng lấn** nếu chúng không có cơ chế điều phối lease. Nếu cần dự phòng, dùng tính năng HA/failover mà sản phẩm hỗ trợ hoặc chia pool có kiểm soát, kèm kiểm tra sự đồng bộ về gateway, DNS và reservation.
+**Never run two DHCP servers serving from overlapping pools** without lease coordination. For redundancy, use product-supported HA/failover or cleanly split pools while checking consistency across gateways, DNS, and reservations.
 
-## 5. DHCP relay khi máy chủ nằm ở mạng khác
+## 5. DHCP Relay When the Server Resides on Another Network
 
-Giả sử doanh nghiệp có máy chủ DHCP tập trung tại **192.168.10.10**, còn máy khách thuộc VLAN 20, subnet **192.168.20.0/24**. Yêu cầu broadcast từ máy khách không tự qua router để đến máy chủ. Trên giao diện định tuyến VLAN 20 (SVI hoặc cổng router) cấu hình **DHCP relay** trỏ đến máy chủ tập trung.
+Suppose an enterprise runs a central DHCP server at **192.168.10.10**, while clients sit on VLAN 20, subnet **192.168.20.0/24**. Client broadcasts do not cross routers to the server automatically. On VLAN 20's routed interface (SVI or router port), configure a **DHCP relay** pointing to the central server.
 
 ```text
-VLAN 20 / 192.168.20.0/24                         VLAN máy chủ / 192.168.10.0/24
-[Client chưa có IP] --broadcast--> [Gateway + DHCP relay] --unicast--> [DHCP server]
+VLAN 20 / 192.168.20.0/24                         Server VLAN / 192.168.10.0/24
+[Unaddressed client] --broadcast--> [Gateway + DHCP relay] --unicast--> [DHCP server]
                                    192.168.20.1                  192.168.10.10
-                        relay ghi giaddr = 192.168.20.1
+                        relay sets giaddr = 192.168.20.1
 ```
 
-Luồng xử lý cơ bản:
+Basic flow:
 
-1. Relay nhận DISCOVER từ client trên VLAN 20.
-2. Relay chuyển thông điệp đến DHCP server và ghi thông tin nguồn mạng, thường qua **giaddr = 192.168.20.1**.
-3. Server chọn scope **192.168.20.0/24**, tạo OFFER và trả về qua relay.
-4. Relay chuyển OFFER về client trên VLAN 20; REQUEST và ACK đi theo cơ chế tương ứng.
+1. Relay receives DISCOVER from the client on VLAN 20.
+2. Relay forwards the message to the DHCP server and records the source network info, typically setting **giaddr = 192.168.20.1**.
+3. Server selects scope **192.168.20.0/24**, generates OFFER, and returns it via the relay.
+4. Relay forwards OFFER to the client on VLAN 20; REQUEST and ACK follow correspondingly.
 
-Một DHCP server có thể phục vụ nhiều VLAN, miễn là từng VLAN có scope phù hợp và đường định tuyến/ACL cho phép lưu lượng relay cần thiết. Ví dụ:
+One DHCP server can serve multiple VLANs provided each VLAN has a matching scope and routes/ACLs permit the required relay traffic. Example:
 
-| VLAN | Mục đích | Subnet | Pool gợi ý |
+| VLAN | Purpose | Subnet | Suggested Pool |
 | --- | --- | --- | --- |
-| 10 | Máy trạm nội bộ | 192.168.10.0/24 | 192.168.10.100–192.168.10.199 |
-| 20 | Wi-Fi khách | 192.168.20.0/24 | 192.168.20.50–192.168.20.249 |
-| 30 | Thiết bị IoT/camera | 192.168.30.0/24 | 192.168.30.100–192.168.30.149 |
+| 10 | Internal workstations | 192.168.10.0/24 | 192.168.10.100–192.168.10.199 |
+| 20 | Guest Wi-Fi | 192.168.20.0/24 | 192.168.20.50–192.168.20.249 |
+| 30 | IoT/camera devices | 192.168.30.0/24 | 192.168.30.100–192.168.30.149 |
 
-**Tách VLAN không có nghĩa mọi thiết bị được phép truy cập lẫn nhau.** DHCP cấp thông tin IP; firewall/ACL vẫn phải giới hạn lưu lượng giữa mạng khách, máy trạm, IoT và hệ thống quản trị.
+**Separating VLANs does not prevent devices from communicating.** DHCP assigns IP info; firewalls/ACLs must still restrict traffic between guest, workstation, IoT, and management networks.
 
-Khi một VLAN nhận IP của VLAN khác, hãy kiểm tra cấu hình relay/giaddr, ánh xạ scope, VLAN trên cổng switch và các chính sách DHCP server trước khi thay đổi dải địa chỉ.
+When a VLAN receives IPs from another VLAN, inspect relay/giaddr settings, scope mappings, switch port VLANs, and DHCP server policies before changing address ranges.
 
-## 6. DHCPv6 và quan hệ với SLAAC
+## 6. DHCPv6 and Its Relationship to SLAAC
 
-IPv6 có hai cơ chế lớn để máy khách hình thành địa chỉ toàn cục: **SLAAC** (*Stateless Address Autoconfiguration*) và **DHCPv6**. Chúng có thể kết hợp. Khác với DHCPv4, IPv6 thường nhận **default router từ Router Advertisement (RA)** thuộc Neighbor Discovery, không phải từ DHCPv6.
+IPv6 has two primary mechanisms for clients to form global addresses: **SLAAC** (*Stateless Address Autoconfiguration*) and **DHCPv6**, which can be combined. Unlike DHCPv4, IPv6 normally learns its **default router from Neighbor Discovery Router Advertisements (RAs)**, not from DHCPv6.
 
-| Mô hình | Nguồn địa chỉ | Nguồn thông số DNS | Default router |
+| Model | Address Source | DNS Parameter Source | Default Router |
 | --- | --- | --- | --- |
-| SLAAC | Client tự tạo từ prefix quảng bá qua RA có cờ A phù hợp | RA/RDNSS nếu hệ điều hành hỗ trợ, hoặc cấu hình khác | RA |
-| SLAAC + DHCPv6 stateless | SLAAC | Có thể lấy thêm DNS/domain từ DHCPv6 | RA |
-| DHCPv6 stateful | DHCPv6 cấp địa chỉ (IA_NA); có thể cùng tồn tại với SLAAC tùy RA/client | DHCPv6 hoặc RA theo triển khai | RA |
+| SLAAC | Client generates from prefix advertised in RA with A flag | RA/RDNSS if OS supports, or other config | RA |
+| SLAAC + stateless DHCPv6 | SLAAC | Can fetch additional DNS/domain info from DHCPv6 | RA |
+| Stateful DHCPv6 | DHCPv6 assigns addresses (IA_NA); may coexist with SLAAC per RA/client | DHCPv6 or RA per deployment | RA |
 
-Hai cờ trong RA thường gặp:
+Two common RA flags:
 
-- **M (Managed):** báo hiệu có thể dùng DHCPv6 quản lý địa chỉ.
-- **O (Other configuration):** báo hiệu có thông tin cấu hình bổ sung từ DHCPv6.
+- **M (Managed):** signals DHCPv6 can be used to manage addresses.
+- **O (Other configuration):** signals additional configuration info is available from DHCPv6.
 
-Cờ **A** trong Prefix Information Option của RA cho biết prefix có thể được dùng với SLAAC. **M/O không thay thế chính sách client**: hệ điều hành và phiên bản triển khai quyết định có sử dụng DHCPv6 hay không. Không nên chỉ dựa vào M/O để kết luận một host đã được cấp địa chỉ hoặc DNS như dự tính.
+The **A** flag in the RA Prefix Information Option indicates whether the prefix may be used with SLAAC. **M/O do not override client policy**: the OS and implementation decide whether to invoke DHCPv6. Do not assume M/O alone proves a host obtained addresses or DNS as intended.
 
-DHCPv6 dùng **UDP 546 (client)** và **UDP 547 (server/relay)**. Máy khách thường liên hệ DHCPv6 server/relay bằng multicast **ff02::1:2** trong phạm vi liên kết. Quy trình phổ biến là **SOLICIT → ADVERTISE → REQUEST → REPLY**; tùy chọn *Rapid Commit* có thể rút gọn trao đổi.
+DHCPv6 uses **UDP 546 (client)** and **UDP 547 (server/relay)**. Clients typically contact DHCPv6 servers/relays using link-scoped multicast **ff02::1:2**. The normal sequence is **SOLICIT → ADVERTISE → REQUEST → REPLY**; an optional *Rapid Commit* shortens the exchange.
 
-DHCPv6 sử dụng **DUID** và **IAID** để nhận diện client/association, không đồng nhất với MAC như nhiều người mới học thường giả định. Ngoài IA_NA để cấp địa chỉ cho host, **DHCPv6 Prefix Delegation (IA_PD)** cho phép cấp một hoặc nhiều prefix cho router phía sau, ví dụ router chi nhánh triển khai các mạng LAN con. DHCPv6 có cơ chế relay riêng với các thông điệp **RELAY-FORW** và **RELAY-REPL**.
+DHCPv6 uses **DUID** and **IAID** to identify clients/associations, which are not identical to MAC addresses as newcomers often assume. Beyond IA_NA for host addresses, **DHCPv6 Prefix Delegation (IA_PD)** delegates one or more prefixes to downstream routers, e.g., a branch router deploying internal LANs. DHCPv6 has its own relay messages: **RELAY-FORW** and **RELAY-REPL**.
 
-**Điểm cần nhớ khi vận hành dual-stack:** DHCPv4 hoạt động đúng không chứng minh IPv6 cũng đúng. Cần kiểm tra RA, chính sách SLAAC/DHCPv6, DNS IPv6, route IPv6 và các cơ chế bảo vệ RA/DHCPv6 riêng.
+**Dual-stack reminder:** working DHCPv4 does not prove IPv6 works properly. Separately inspect RAs, SLAAC/DHCPv6 policies, IPv6 DNS, IPv6 routes, and RA/DHCPv6 protections.
 
-## 7. Rủi ro bảo mật và cách phòng vệ
+## 7. Security Risks and Defenses
 
-DHCPv4 thông dụng không có xác thực đầu cuối được triển khai rộng rãi giữa mọi client và server. Vì vậy thiết bị cùng phân đoạn L2 có thể gửi hoặc phản hồi gói DHCP trái phép. Phòng vệ chủ yếu nằm ở hạ tầng switch, phân đoạn mạng, kiểm soát truy cập và giám sát.
+Standard DHCPv4 lacks widely deployed end-to-end authentication between all clients and servers. Thus a device on the same L2 segment can emit or answer DHCP packets without authorization. Defenses focus primarily on switch infrastructure, segmentation, access control, and monitoring.
 
-| Nguy cơ | Cách xảy ra | Tác động | Giảm thiểu |
+| Threat | How It Happens | Impact | Mitigation |
 | --- | --- | --- | --- |
-| **Rogue DHCP server** | Thiết bị lạ phản hồi DISCOVER với gateway/DNS do nó kiểm soát | Chuyển hướng lưu lượng, gián đoạn dịch vụ, hỗ trợ tấn công trung gian | **DHCP snooping**, chỉ tin cậy cổng đến server/relay hợp lệ, phát hiện OFFER bất thường |
-| **DHCP starvation** | Kẻ tấn công phát nhiều yêu cầu với định danh giả để chiếm pool | Máy hợp lệ không còn địa chỉ | Giới hạn tốc độ DHCP trên cổng access, port security/NAC, cảnh báo pool cạn |
-| **Xung đột địa chỉ** | IP tĩnh trùng pool hoặc thông tin lease không nhất quán | Rớt kết nối, ARP bất thường, DHCPDECLINE | Quản lý IPAM, vùng loại trừ, kiểm tra log/ARP và reservation |
-| **Giả mạo IP/ARP sau khi có lease** | Host dùng địa chỉ hoặc ánh xạ ARP trái phép | Can thiệp lưu lượng cùng VLAN | Kết hợp DHCP snooping binding với **Dynamic ARP Inspection** và **IP Source Guard** nếu hỗ trợ |
-| **DNS/router option độc hại** | Server giả mạo phát DNS/gateway sai | Phân giải sai, chuyển lưu lượng qua điểm tấn công | Chặn DHCP server trái phép, kiểm tra DHCP option, theo dõi gateway/DNS hiệu lực |
-| **Rogue RA/DHCPv6** | Thiết bị lạ quảng bá router IPv6 hoặc trả lời DHCPv6 | Host có thể đi qua router/thiết lập không tin cậy | **RA Guard**, **DHCPv6 Guard** và giám sát IPv6 theo hỗ trợ thiết bị |
+| **Rogue DHCP server** | Unauthorized device answers DISCOVER with attacker-controlled gateway/DNS | Traffic redirection, service outage, enables interception | **DHCP snooping**, trust only ports to valid servers/relays, detect unexpected OFFERs |
+| **DHCP starvation** | Attacker floods requests with spoofed identifiers to exhaust pool | Legitimate hosts get no addresses | Rate-limit DHCP on access ports, port security/NAC, alert on pool exhaustion |
+| **Address conflicts** | Static IPs overlap pool or stale lease tables | Dropped connections, abnormal ARP, DHCPDECLINE | IPAM management, exclusion ranges, log/ARP and reservation checks |
+| **IP/ARP spoofing after lease** | Host uses unauthorized IP or ARP mapping | Same-VLAN traffic tampering | Combine DHCP snooping bindings with **Dynamic ARP Inspection** and **IP Source Guard** where supported |
+| **Malicious DNS/router options** | Rogue server pushes bad DNS/gateway | Wrong name resolution, traffic routed through attacker | Block unauthorized DHCP servers, validate DHCP options, monitor active gateway/DNS |
+| **Rogue RA/DHCPv6** | Unauthorized device advertises IPv6 router or answers DHCPv6 | Hosts may route via untrusted router/config | **RA Guard**, **DHCPv6 Guard**, and IPv6 monitoring per device support |
 
-**DHCP snooping** thường phân loại cổng switch thành *trusted* và *untrusted*. Cổng kết nối đến DHCP server/relay được phép phát phản hồi server hợp lệ; cổng máy khách không được tự ý phát OFFER/ACK. Switch có thể lưu bảng binding liên kết địa chỉ IP, MAC, VLAN và cổng. Cấu hình sai cổng trusted hoặc không xử lý đúng lưu lượng đi qua relay có thể làm ngừng cấp phát, nên cần thử nghiệm theo sơ đồ mạng thực.
+**DHCP snooping** typically classifies switch ports as *trusted* or *untrusted*. Ports leading to legitimate DHCP servers/relays may send server replies; client access ports may not emit OFFER/ACK. Switches can maintain a binding table mapping IP, MAC, VLAN, and port. Misconfiguring trusted ports or mishandling relay traffic can halt allocation, so test against your real network topology.
 
-Dynamic ARP Inspection hoặc IP Source Guard phụ thuộc dữ liệu binding của DHCP snooping; máy dùng IP tĩnh có thể cần binding hoặc quy tắc phù hợp. Trên IPv6, bảo vệ RA và DHCPv6 phải được đánh giá riêng; DHCP snooping cho IPv4 không tự loại bỏ mọi rủi ro IPv6.
+Dynamic ARP Inspection and IP Source Guard depend on DHCP snooping binding data; static-IP hosts may require explicit bindings or rules. For IPv6, RA and DHCPv6 protections must be evaluated separately; IPv4 DHCP snooping does not eliminate IPv6 risks.
 
-Việc bật ghi log nên trả lời được câu hỏi: **ai được cấp địa chỉ nào, khi nào, từ VLAN/cổng nào và bởi server nào?** Đồng bộ thời gian hệ thống, đặt chính sách lưu trữ hợp lý và hạn chế truy cập log vì chúng có thể chứa thông tin định danh thiết bị.
+Logging should answer: **who received which address, when, from which VLAN/port, and from which server?** Synchronize system clocks, apply sensible retention policies, and restrict log access since logs may contain device identifiers.
 
-## 8. Chẩn đoán lỗi DHCP theo triệu chứng
+## 8. Diagnosing DHCP Failures by Symptom
 
-Trước khi sửa, xác định **máy khách ở VLAN nào, kỳ vọng lấy scope nào và có DHCP relay không**. Sau đó kiểm tra từng chặng: client → switch/VLAN → relay → server → phản hồi trở về.
+Before changing settings, determine **which VLAN the client is on, which scope it should receive, and whether a DHCP relay is involved**. Then inspect hop by hop: client → switch/VLAN → relay → server → return path.
 
-| Triệu chứng | Giả thuyết ưu tiên | Kiểm tra thực tế |
+| Symptom | Priority Hypothesis | Practical Check |
 | --- | --- | --- |
-| Máy Windows có **169.254.x.x/16** | Không nhận được cấu hình IPv4 DHCP hợp lệ; hệ thống tự chọn IPv4 link-local (APIPA) | DHCP client, VLAN, relay, ACL, server và pool |
-| Không thấy **DHCPOFFER** sau DISCOVER | DISCOVER không đến server, server không có scope/địa chỉ hoặc phản hồi bị chặn | Capture tại client/relay/server; log server; bảng cấp phát |
-| Có OFFER nhưng không có ACK | REQUEST không đến server, policy từ chối hoặc phản hồi bị chặn | Transaction ID, Server Identifier, DHCPNAK, firewall |
-| Có ACK nhưng máy vẫn báo IP trùng | Xung đột IP tĩnh, bảng lease sai hoặc phát hiện trùng trên client | DHCPDECLINE, ARP, log IPAM/reservation |
-| Có IP nhưng không ra mạng ngoài | Gateway, subnet, route, firewall, NAT hoặc đường truyền có vấn đề | Bảng route, thử kết nối gateway/IP đích, chính sách mạng |
-| Ping IP được nhưng không phân giải tên | DNS option hoặc DNS resolver bị lỗi/chặn | DNS thực nhận, truy vấn DNS và ACL đến DNS |
-| Chỉ một VLAN bị lỗi | Sai scope, relay, trunk/tag VLAN hoặc ACL liên VLAN | So sánh SVI/relay/giaddr và gói tin của VLAN hoạt động |
-| IPv4 ổn nhưng IPv6 lỗi | RA, DHCPv6, prefix hoặc route IPv6 không đúng | RA flags/prefix, DHCPv6 SOLICIT/REPLY và route IPv6 |
+| Windows host gets **169.254.x.x/16** | Failed to obtain valid IPv4 DHCP config; OS fell back to IPv4 link-local (APIPA) | DHCP client, VLAN, relay, ACL, server, and pool |
+| No **DHCPOFFER** after DISCOVER | DISCOVER not reaching server, server lacks scope/IPs, or reply blocked | Capture at client/relay/server; server logs; lease table |
+| OFFER seen, no ACK | REQUEST not reaching server, policy rejected, or reply blocked | Transaction ID, Server Identifier, DHCPNAK, firewall |
+| ACK seen yet OS reports duplicate IP | Static IP conflict, corrupted lease table, or client conflict detection | DHCPDECLINE, ARP, IPAM/reservation logs |
+| Has IP yet cannot reach external networks | Gateway, subnet, route, firewall, NAT, or link issue | Routing table, test gateway/target reachability, network policy |
+| IP ping works yet names fail to resolve | Bad DNS option or blocked/broken DNS resolver | Received DNS servers, DNS queries, ACL to DNS |
+| Only one VLAN fails | Wrong scope, relay, VLAN trunk/tag, or inter-VLAN ACL | Compare SVI/relay/giaddr and captures against a working VLAN |
+| IPv4 fine, IPv6 broken | Wrong RA, DHCPv6, prefix, or IPv6 route | RA flags/prefix, DHCPv6 SOLICIT/REPLY, and IPv6 routes |
 
-**169.254.0.0/16** là dải IPv4 link-local, dùng để giao tiếp trong phạm vi liên kết khi không có địa chỉ phù hợp; nó không phải địa chỉ được router cấp cho Internet. IPv6 cũng có địa chỉ link-local **fe80::/10**, nhưng việc một host có địa chỉ này là bình thường và không tự chứng minh DHCPv6 thất bại.
+**169.254.0.0/16** is the IPv4 link-local range used for on-link communication when no suitable address is obtained; it is not an Internet-routable address. IPv6 also has link-local **fe80::/10**, though having a `fe80::` address is normal and does not mean DHCPv6 failed.
 
-### Lệnh kiểm tra trên máy khách
+### Client Inspection Commands
 
-Trên Linux (điều chỉnh tên interface cho đúng):
+On Linux (adjust interface name as appropriate):
 
 ```bash
 ip -4 address show dev eth0
 ip -4 route
 nmcli device show eth0
 resolvectl status
-# Bắt gói DHCPv4 khi kiểm tra trên mạng được phép quản trị:
+# Capture DHCPv4 when testing on a network you are authorized to manage:
 sudo tcpdump -ni eth0 -vvv 'udp port 67 or udp port 68'
-# DHCPv6 dùng cặp cổng riêng:
+# DHCPv6 uses a separate port pair:
 sudo tcpdump -ni eth0 -vvv 'udp port 546 or udp port 547'
 ```
 
-**nmcli** có trên hệ thống dùng NetworkManager; **resolvectl** có trên hệ thống dùng systemd-resolved. Nếu không cài các thành phần này, dùng lệnh tương ứng với trình quản lý mạng/DNS của máy. Công cụ bắt gói cần quyền phù hợp và nên được dùng trong phạm vi được phép quản trị.
+**nmcli** is available on NetworkManager systems; **resolvectl** is on systemd-resolved systems. If those tools are absent, use commands matching your machine's network/DNS manager. Packet capture tools require appropriate privileges and must be used only within authorized scope.
 
-Trên Windows:
+On Windows:
 
 ```powershell
 ipconfig /all
@@ -261,43 +261,43 @@ route print -4
 Get-NetIPConfiguration
 ```
 
-Trong môi trường thử nghiệm, có thể dùng **ipconfig /renew** để chủ động yêu cầu cấp lại DHCPv4. Thao tác này có thể làm gián đoạn kết nối đang mở; không nên chạy tùy tiện trên máy chủ sản xuất hoặc phiên làm việc từ xa.
+In test environments, **ipconfig /renew** can proactively request a DHCPv4 lease refresh. That action can disrupt open connections; do not run it carelessly on production servers or remote admin sessions.
 
-Trong Wireshark, có thể lọc gói DHCPv4 theo giao thức BOOTP/DHCP (thường là bộ lọc hiển thị **bootp** tùy phiên bản), và gói DHCPv6 theo **dhcpv6**. Hãy đối chiếu **xid**, Client Identifier, Server Identifier, địa chỉ được đề nghị, **giaddr**, DHCP option và thời điểm từng gói.
+In Wireshark, filter DHCPv4 packets via BOOTP/DHCP (typically display filter **bootp** depending on version) and DHCPv6 packets via **dhcpv6**. Compare **xid**, Client Identifier, Server Identifier, offered address, **giaddr**, DHCP options, and packet timestamps.
 
-Một quy trình đọc capture hiệu quả:
+An effective capture-reading workflow:
 
-1. Có DISCOVER/SOLICIT hay chưa? Nếu chưa, kiểm tra trạng thái interface, client và tầng liên kết.
-2. Có OFFER/ADVERTISE từ server mong đợi không? Nếu không, tìm điểm mất gói, cấu hình relay, scope và chính sách chống DHCP giả.
-3. Client có gửi REQUEST không? Nếu có, yêu cầu chọn server và địa chỉ nào?
-4. Có ACK/REPLY hay NAK không? Kiểm tra giá trị lease, gateway, DNS, prefix và lý do bị từ chối.
-5. Nếu có nhiều phản hồi server, xác minh từng địa chỉ nguồn và đường đi: đây có thể là thiết kế dự phòng hợp lệ hoặc DHCP trái phép.
+1. Are DISCOVER/SOLICIT packets sent? If not, inspect interface state, client service, and link layer.
+2. Are OFFER/ADVERTISE replies arriving from the expected server? If not, locate packet loss, relay config, scope, and anti-rogue-DHCP policies.
+3. Does the client send REQUEST? If so, which server and address does it choose?
+4. Is there an ACK/REPLY or NAK? Verify lease duration, gateway, DNS, prefix, and rejection reason.
+5. If multiple servers respond, verify each source IP and path: this could be valid redundancy or an unauthorized DHCP server.
 
-## 9. Ví dụ vận hành: mở mạng Wi-Fi khách an toàn
+## 9. Operational Example: Deploying a Secure Guest Wi-Fi Network
 
-Một văn phòng mở VLAN 20 cho Wi-Fi khách, với subnet **192.168.20.0/24**, gateway **192.168.20.1** và pool **192.168.20.50–192.168.20.249**. DHCP server tập trung nằm trong VLAN 10.
+An office opens VLAN 20 for guest Wi-Fi with subnet **192.168.20.0/24**, gateway **192.168.20.1**, and pool **192.168.20.50–192.168.20.249**. The central DHCP server sits in VLAN 10.
 
-**Thiết kế và triển khai:**
+**Design and rollout:**
 
-1. Tạo VLAN, subnet, SVI/default gateway và scope riêng cho khách; xác định DNS mà khách được phép dùng.
-2. Cấu hình DHCP relay trên gateway VLAN 20 hướng đến server tập trung, cùng các route/ACL cần cho trao đổi DHCP.
-3. Không cho khách truy cập mạng quản trị hoặc IoT; áp dụng firewall policy và NAT nếu kiến trúc truy cập Internet cần NAT.
-4. Bật DHCP snooping trên switch được hỗ trợ; đánh dấu đúng cổng dẫn đến server/relay và giới hạn các cổng access.
-5. Kết nối một client thử nghiệm, đọc lease, gateway, DNS và kiểm tra khả năng truy cập theo đúng chính sách.
-6. Bắt gói DORA tại phía client hoặc relay để xác minh scope, server và thời gian cấp phát; kiểm tra log/bảng lease.
-7. Theo dõi mức sử dụng pool, số lỗi cấp phát, yêu cầu bất thường và server DHCP ngoài danh sách cho phép.
+1. Create a dedicated VLAN, subnet, SVI/default gateway, and scope for guests; define which DNS servers guests may use.
+2. Configure DHCP relay on VLAN 20's gateway pointing to the central server, along with routes/ACLs needed for relay traffic.
+3. Block guests from management or IoT networks; enforce firewall policies and NAT if Internet egress requires NAT.
+4. Enable DHCP snooping on supporting switches; mark ports leading to the server/relay as trusted and restrict access ports.
+5. Connect a test client, inspect lease, gateway, DNS, and verify access matches policy.
+6. Capture DORA at the client or relay to verify scope, server, and allocation timing; verify logs and lease tables.
+7. Monitor pool utilization, allocation errors, anomalous requests, and any unapproved DHCP servers.
 
-**Tiêu chí đạt:** client VLAN 20 nhận IP trong pool .50–.249, subnet /24, gateway .1, DNS đúng chính sách, truy cập Internet theo ACL nhưng không vào hệ thống nội bộ bị cấm. Nếu client nhận địa chỉ thuộc VLAN 10, cần điều tra relay/scope/VLAN; nếu nhận DNS lạ, kiểm tra nguồn OFFER và cấu hình cấp phát.
+**Acceptance criteria:** VLAN 20 clients get an IP in .50–.249, /24 mask, .1 gateway, policy-compliant DNS, Internet access per ACLs, and no access to prohibited internal systems. If a client gets a VLAN 10 IP, investigate relay/scope/VLAN; if it receives an unexpected DNS server, inspect OFFER origins and scope config.
 
-Với IPv6, thực hiện kiểm tra bổ sung về RA hợp lệ, prefix, cơ chế SLAAC/DHCPv6, default router và RA Guard. Chỉ kiểm tra DHCPv4 là chưa đủ để khẳng định mạng khách an toàn theo cả hai giao thức.
+For IPv6, perform additional checks for valid RAs, prefixes, SLAAC/DHCPv6 behavior, default router, and RA Guard. Checking DHCPv4 alone is not enough to declare a guest network safe across both protocols.
 
-## 10. Những nguyên tắc cần ghi nhớ
+## 10. Principles to Remember
 
-- **DHCP là cấp phát cấu hình, không phải định tuyến hay kiểm soát truy cập.** Phân đoạn, gateway, ACL, firewall và DNS phải được thiết kế đồng bộ.
-- **DHCPv4 ban đầu thường dùng broadcast UDP 68→67.** DHCP relay giúp phục vụ client ở các subnet khác mà không phải đặt DHCP server trong mọi VLAN.
-- **DORA kết thúc bằng DHCPACK.** Sau đó client quản lý vòng đời lease qua RENEWING, REBINDING và hết hạn.
-- **Scope phải khớp subnet, pool không được đè lên IP tĩnh** và hệ thống nhiều server phải có phương án tránh cấp trùng.
-- **DHCPv6 và SLAAC không tương đương DHCPv4.** IPv6 default router đến từ RA; DHCPv6 có thể cấp địa chỉ, thông số khác và prefix cho router.
-- **Bảo mật DHCP bắt đầu từ ranh giới tin cậy L2.** Giám sát gói tin, giới hạn phản hồi từ server trái phép, quản lý binding và log là những kỹ năng vận hành thiết yếu.
+- **DHCP assigns configuration, not routing or access control.** Segmentation, gateways, ACLs, firewalls, and DNS must be designed together.
+- **Initial DHCPv4 typically uses UDP 68→67 broadcast.** DHCP relays serve clients across subnets without placing a DHCP server in every VLAN.
+- **DORA finishes with DHCPACK.** Clients then manage lease lifecycles through RENEWING, REBINDING, and expiration.
+- **Scopes must match subnets, pools must not overlap static IPs**, and multi-server setups need collision-prevention mechanisms.
+- **DHCPv6 and SLAAC are not equivalent to DHCPv4.** IPv6 default routers come from RAs; DHCPv6 can deliver addresses, other parameters, and prefixes for routers.
+- **DHCP security starts at Layer 2 trust boundaries.** Packet monitoring, blocking rogue server replies, binding tables, and logging are essential operational skills.
 
-Khi nắm được cách đọc gói DISCOVER/OFFER/REQUEST/ACK, phân biệt đúng phạm vi broadcast với relay và đối chiếu lease với cấu hình VLAN/gateway/DNS, bạn có thể khoanh vùng nhanh sự cố cấp phát địa chỉ và nhận diện nhiều dấu hiệu tấn công ngay tại lớp kết nối mạng.
+Once you know how to read DISCOVER/OFFER/REQUEST/ACK packets, distinguish broadcast scope from relay forwarding, and correlate leases with VLAN/gateway/DNS settings, you can rapidly isolate addressing failures and spot attacks right at the network access layer.

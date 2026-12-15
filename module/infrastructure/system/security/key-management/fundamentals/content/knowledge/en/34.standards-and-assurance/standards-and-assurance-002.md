@@ -1,48 +1,48 @@
-# Key lifecycle theo NIST
+# Key Lifecycle According to NIST
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vòng đời khóa mật mã theo hướng dẫn NIST và liên hệ với hoạt động vận hành thực tế.
-- Phân biệt các giai đoạn quản lý khóa với các trạng thái của một key.
-- Mô tả các hoạt động generation, registration, distribution, installation, activation, use, backup, recovery, rotation, deactivation và destruction.
-- Xác định cryptoperiod và phân biệt originator-usage period với recipient-usage period.
-- Thiết kế kiểm soát cho key inventory, ownership, purpose, access, audit và assurance.
-- Xử lý key compromise, revocation, archival và recovery theo risk và dependency.
-- Ánh xạ yêu cầu vào các tài liệu NIST, FIPS và kiểm soát KMS/HSM phù hợp.
-- Đánh giá bằng chứng assurance mà không nhầm việc dùng thuật toán chuẩn với việc toàn hệ thống đã được chứng nhận.
+- Explain the cryptographic key lifecycle according to NIST guidance and relate it to real-world operations.
+- Distinguish key management phases from the states of an individual key.
+- Describe key generation, registration, distribution, installation, activation, use, backup, recovery, rotation, deactivation, and destruction activities.
+- Define cryptoperiods and distinguish originator-usage periods from recipient-usage periods.
+- Design controls for key inventory, ownership, purpose, access, auditing, and assurance.
+- Handle key compromise, revocation, archival, and recovery based on risk and dependencies.
+- Map requirements to relevant NIST publications, FIPS standards, and KMS/HSM controls.
+- Evaluate assurance evidence without confusing standard algorithm usage with whole-system certification.
 
-## 1. Vì sao cần quản lý vòng đời khóa?
+## 1. Why Manage the Key Lifecycle?
 
-Một key không chỉ được tạo ra rồi đem đi mã hóa dữ liệu. Từ lúc xác định nhu cầu đến khi key bị hủy, tổ chức phải biết ai sở hữu key, key bảo vệ loại dữ liệu nào, được phép dùng cho operation nào, được lưu ở đâu, ai có thể truy cập, thời hạn sử dụng ra sao và cách khôi phục khi có sự cố.
+A key is not simply generated and immediately used to encrypt data. From the moment a need is identified until the key is destroyed, the organization must know who owns the key, what type of data it protects, which operations it is permitted to perform, where it is stored, who can access it, how long it may be used, and how to recover it during an incident.
 
-Quản lý vòng đời yếu có thể làm mất dữ liệu dù thuật toán mã hóa đúng. Ví dụ, một tổ chức có thể dùng AES-GCM đúng cách nhưng xóa KEK trước khi các bản backup hết hạn; khi cần restore, ciphertext vẫn còn nhưng không thể unwrap DEK. Ngược lại, giữ key quá lâu hoặc phân phối key quá rộng làm tăng nguy cơ compromise.
+Weak lifecycle management can cause data loss even when the encryption algorithm is sound. For example, an organization might use AES-GCM properly yet delete the KEK before backups expire; when a restore is needed, ciphertext remains intact, but DEKs cannot be unwrapped. Conversely, keeping keys too long or distributing them too broadly increases compromise risk.
 
-NIST SP 800-57 cung cấp hướng dẫn quản lý key material, key states, cryptoperiod, bảo vệ, backup, recovery và destruction. Mục tiêu là quản lý key như một tài sản có owner, purpose, policy, bằng chứng và trạng thái xuyên suốt vòng đời.
+NIST SP 800-57 provides guidance on managing key material, key states, cryptoperiods, protection, backup, recovery, and destruction. The goal is to manage each key as an asset with an owner, purpose, policy, evidence, and tracked state throughout its lifecycle.
 
-## 2. NIST SP 800-57 và cách đọc hướng dẫn
+## 2. NIST SP 800-57 and How to Read the Guidance
 
-NIST SP 800-57 là bộ hướng dẫn nền tảng về quản lý key. Các phần chính có phạm vi khác nhau:
+NIST SP 800-57 is the foundational guide for key management. Its main parts cover distinct scopes:
 
-| Tài liệu | Phạm vi chính |
+| Publication | Primary Scope |
 |---|---|
-| SP 800-57 Part 1 Rev. 5 | Khuyến nghị chung, thuật ngữ, key types, states, cryptoperiod và bảo vệ key |
-| SP 800-57 Part 2 Rev. 1 | Yêu cầu tổ chức, policy, planning và thực hành quản lý key |
-| SP 800-57 Part 3 Rev. 1 | Hướng dẫn quản lý key theo các ứng dụng và giao thức cụ thể |
+| SP 800-57 Part 1 Rev. 5 | General recommendations, terminology, key types, states, cryptoperiods, and key protection |
+| SP 800-57 Part 2 Rev. 1 | Organizational requirements, policy, planning, and key management practices |
+| SP 800-57 Part 3 Rev. 1 | Key management guidance for specific applications and protocols |
 
-SP 800-57 không phải một state machine duy nhất bắt buộc cho mọi sản phẩm. Tổ chức phải xác định profile phù hợp với loại key, thuật toán, ứng dụng, threat model và yêu cầu pháp lý. Tên trạng thái trong KMS/HSM có thể khác thuật ngữ NIST; cần lập bảng ánh xạ thay vì giả định chúng đồng nghĩa hoàn toàn.
+SP 800-57 is not a single mandatory state machine for every product. Organizations must define profiles tailored to key type, algorithm, application, threat model, and regulatory requirements. State names in a KMS/HSM may differ from NIST terminology; establish a mapping table rather than assuming exact equivalence.
 
-## 3. Vòng đời tổng thể của key
+## 3. Overall Key Lifecycle
 
-Vòng đời có thể được nhìn theo bốn giai đoạn lớn:
+The lifecycle can be viewed across four major phases:
 
-- **Pre-operational:** chuẩn bị và đưa key vào trạng thái sẵn sàng, gồm generation/establishment, registration, distribution, installation, storage và backup ban đầu.
-- **Operational:** key được phép thực hiện các operation mật mã trong phạm vi và cryptoperiod được phê duyệt.
-- **Post-operational:** key ngừng tạo bảo vệ mới nhưng có thể còn cần để xử lý dữ liệu đã được bảo vệ, phục hồi hoặc đáp ứng retention.
-- **Destroyed:** key material đã được hủy theo quy trình phù hợp, không còn khả năng sử dụng lại từ các bản sao thuộc phạm vi kiểm soát.
+- **Pre-operational:** preparing and bringing a key to a ready state, including generation/establishment, registration, distribution, installation, storage, and initial backup.
+- **Operational:** the key is authorized to perform cryptographic operations within its approved scope and cryptoperiod.
+- **Post-operational:** the key stops providing new protection, yet may still be needed to process previously protected data, perform recovery, or satisfy retention.
+- **Destroyed:** key material has been destroyed under appropriate procedures, leaving no reusable copies within controlled scope.
 
-Đây là cách nhóm hoạt động để dễ vận hành. Các hoạt động như audit, inventory, access review và incident response diễn ra xuyên suốt, không chỉ ở một giai đoạn.
+This grouping helps organize operations. Activities such as auditing, inventory, access review, and incident response operate continuously across all phases, rather than in a single stage.
 
 ```mermaid
 flowchart LR
@@ -55,37 +55,37 @@ flowchart LR
     PRE --> DEST
 ```
 
-## 4. Giai đoạn không giống trạng thái key
+## 4. Lifecycle Phases Are Not Key States
 
-Giai đoạn mô tả vị trí của key trong quy trình quản lý. Trạng thái mô tả key hiện được phép làm gì và mức độ tin cậy của nó.
+Phases describe where a key sits within management workflows. States describe what the key is currently permitted to do and its trustworthiness.
 
-Ví dụ:
+For example:
 
-- Key đang ở pre-operational có thể ở trạng thái pre-activation.
-- Key đang operational thường ở trạng thái active.
-- Key trong post-operational thường đã deactivated, nhưng có thể còn được giữ để decrypt hoặc verify dữ liệu lịch sử theo policy.
-- Key compromised có thể cần containment và xử lý khẩn cấp dù trước đó đang active hoặc deactivated.
-- Destroyed là trạng thái cuối khi key material đã được hủy.
+- A key in the pre-operational phase may be in the pre-activation state.
+- A key in the operational phase is typically in the active state.
+- A key in the post-operational phase is normally deactivated, though it may be retained to decrypt or verify historical data per policy.
+- A compromised key may require containment and emergency response whether it was previously active or deactivated.
+- Destroyed is the final state once key material has been destroyed.
 
-Không dùng một cột `status` mơ hồ cho cả lifecycle phase, provider state, approval state và incident state. Tách các khái niệm này trong inventory để policy không hiểu sai.
+Do not overload an ambiguous `status` column to represent lifecycle phase, provider state, approval state, and incident state simultaneously. Separate these concepts in inventory so policies are not misinterpreted.
 
-## 5. Các trạng thái key theo mô hình NIST
+## 5. Key States in the NIST Model
 
-SP 800-57 Part 1 mô tả các trạng thái cốt lõi thường được dùng để hiểu vòng đời:
+SP 800-57 Part 1 describes core states commonly used to understand the lifecycle:
 
-| Trạng thái | Ý nghĩa khái quát | Hành động thường được phép |
+| State | General Meaning | Commonly Permitted Actions |
 |---|---|---|
-| Pre-activation | Key đã được tạo/thiết lập nhưng chưa được phép sử dụng | Đăng ký, kiểm tra, phân phối hoặc chuẩn bị activation |
-| Active | Key được phép dùng cho các cryptographic services đã phê duyệt | Encrypt, decrypt, sign, verify hoặc operation đúng purpose |
-| Deactivated | Không còn dùng để áp dụng bảo vệ mới; có thể còn cần xử lý thông tin đã bảo vệ | Decrypt/verify dữ liệu cũ trong recipient-usage period nếu policy cho phép |
-| Compromised | Có bằng chứng hoặc nghi ngờ key material không còn đáng tin | Containment, đánh giá tác động, revoke/replace và xử lý dữ liệu liên quan |
-| Destroyed | Key material đã được hủy theo quy trình | Không được dùng lại; chỉ giữ metadata/audit cần thiết |
+| Pre-activation | Key has been generated/established but is not yet permitted for use | Registration, verification, distribution, or preparation for activation |
+| Active | Key is authorized for approved cryptographic services | Encrypt, decrypt, sign, verify, or purpose-aligned operations |
+| Deactivated | No longer used to apply new protection; may still be needed to process previously protected information | Decrypt/verify old data within the recipient-usage period if policy permits |
+| Compromised | Evidence or suspicion exists that key material is no longer trustworthy | Containment, impact assessment, revocation/replacement, and handling affected data |
+| Destroyed | Key material has been destroyed per procedure | Cannot be reused; retain only necessary metadata/audit records |
 
-KMS có thể dùng các nhãn `Enabled`, `Disabled`, `PendingDeletion`, `Deleted` hoặc trạng thái khác. Những nhãn này cần được ánh xạ sang policy nội bộ. `Revoked`, `Suspended` hoặc `Archived` có thể là trạng thái bổ sung của sản phẩm hay PKI; không nên mặc định chúng là tên thay thế chính xác cho mọi trạng thái NIST.
+A KMS may use labels such as `Enabled`, `Disabled`, `PendingDeletion`, `Deleted`, or others. These labels must be mapped to internal policy. `Revoked`, `Suspended`, or `Archived` may be product-specific or PKI-specific states; do not assume they are exact substitutes for NIST states.
 
-## 6. Chuyển trạng thái và điều kiện kiểm soát
+## 6. State Transitions and Control Conditions
 
-Một state transition phải có điều kiện, actor được phép, audit evidence và tác động tới operation.
+Each state transition must specify preconditions, authorized actors, audit evidence, and operational impact.
 
 ```mermaid
 stateDiagram-v2
@@ -100,373 +100,373 @@ stateDiagram-v2
     Destroyed --> [*]
 ```
 
-Không cho phép chuyển trực tiếp sang trạng thái active chỉ vì resource đã tồn tại. Cần xác minh key spec, ownership, distribution, policy, provider state và approval. Destroyed là terminal state; không tái kích hoạt key đã hủy.
+Do not permit transitioning directly to the active state merely because a resource exists. Verify key specifications, ownership, distribution, policy, provider state, and approvals. Destroyed is a terminal state; never reactivate a destroyed key.
 
-## 7. Giai đoạn 1: xác định yêu cầu và purpose
+## 7. Phase 1: Defining Requirements and Purpose
 
-Trước khi tạo key, xác định:
+Before generating a key, specify:
 
-- Dữ liệu hoặc protocol cần bảo vệ.
-- Security service: confidentiality, integrity, authenticity hoặc key establishment.
-- Key type và thuật toán phù hợp.
-- Workload/principal được phép sử dụng.
-- Tenant, environment, region và data classification.
-- Allowed usages và prohibited usages.
-- Cryptoperiod, rotation trigger và retention.
-- Backup, recovery, revocation và destruction requirements.
-- Owner, custodian, approver và auditor.
+- The data or protocol to be protected.
+- Security service: confidentiality, integrity, authenticity, or key establishment.
+- Appropriate key type and algorithm.
+- Workloads/principals permitted to use it.
+- Tenant, environment, region, and data classification.
+- Allowed usages and prohibited usages.
+- Cryptoperiod, rotation triggers, and retention.
+- Backup, recovery, revocation, and destruction requirements.
+- Owner, custodian, approver, and auditor.
 
-Purpose cần cụ thể. Ví dụ, `invoice-data-encryption` và `token-signing` là hai purpose khác nhau, nên có key và policy riêng. Không tạo một key “general-purpose” rồi để nhiều service tự quyết định cách sử dụng.
+Purpose must be specific. For example, `invoice-data-encryption` and `token-signing` are distinct purposes and should have separate keys and policies. Do not create a "general-purpose" key and allow multiple services to decide how to use it.
 
-## 8. Giai đoạn 2: generation hoặc key establishment
+## 8. Phase 2: Generation or Key Establishment
 
-Key có thể được tạo bằng random generation, thiết lập qua protocol, dẫn xuất từ key material khác hoặc import từ nguồn được phê duyệt. Mỗi nguồn có threat model và yêu cầu assurance riêng.
+Keys can be created via random generation, established through a protocol, derived from other key material, or imported from an approved source. Each origin carries its own threat model and assurance requirements.
 
-Khi generate:
+When generating:
 
-- Dùng approved algorithm và key size theo baseline.
-- Dùng CSPRNG/DRBG phù hợp; bảo đảm entropy source đáp ứng yêu cầu.
-- Tạo key trong KMS/HSM nếu cần non-exportability.
-- Ràng buộc key attributes với purpose và allowed usages.
-- Ghi nhận origin, provider, key ID và effective parameters.
-- Không ghi raw key material vào log, source code hoặc pipeline artifact.
+- Use an approved algorithm and key size per baseline.
+- Use a suitable CSPRNG/DRBG; ensure the entropy source meets requirements.
+- Generate keys inside a KMS/HSM if non-exportability is required.
+- Bind key attributes to purpose and allowed usages.
+- Record origin, provider, key ID, and effective parameters.
+- Never log raw key material, place it in source code, or store it in pipeline artifacts.
 
-Khi key được thiết lập qua protocol, cần xác minh peer identity, authenticated key establishment, transcript/context binding và chống downgrade theo profile tương ứng.
+When keys are established via protocol, verify peer identity, authenticated key establishment, transcript/context binding, and downgrade protection per the applicable profile.
 
-## 9. Generation khác import và derivation
+## 9. Generation vs. Import and Derivation
 
-| Origin | Đặc điểm | Assurance cần kiểm tra |
+| Origin | Characteristics | Assurance Checks Required |
 |---|---|---|
-| Generated | Key material sinh bên trong provider hoặc boundary được chỉ định | CSPRNG/DRBG, entropy, algorithm, provider và attributes |
-| Imported | Key material được đưa từ bên ngoài vào | Nguồn, wrapping, integrity, dual control và import ceremony |
-| Derived | Key tạo từ input key material qua KDF | KDF, salt/context, domain separation và nguồn key đầu vào |
-| Established | Hai bên tạo/chia sẻ key qua protocol | Authentication, key agreement/transport và transcript binding |
-| Restored | Key được khôi phục từ backup hoặc replica | Backup integrity, authorization, provenance và recovery evidence |
+| Generated | Key material produced inside the specified provider or boundary | CSPRNG/DRBG, entropy, algorithm, provider, and attributes |
+| Imported | Key material brought in from outside | Source, wrapping, integrity, dual control, and import ceremony |
+| Derived | Key produced from input key material via a KDF | KDF, salt/context, domain separation, and input key provenance |
+| Established | Two parties create/share a key via protocol | Authentication, key agreement/transport, and transcript binding |
+| Restored | Key recovered from a backup or replica | Backup integrity, authorization, provenance, and recovery evidence |
 
-Không gắn nhãn `generated` cho key import hoặc restore. Origin là thông tin quan trọng khi đánh giá compromise, migration và compliance.
+Do not label imported or restored keys as `generated`. Origin is critical information when assessing compromises, migrations, and compliance.
 
-## 10. Giai đoạn 3: registration và inventory
+## 10. Phase 3: Registration and Inventory
 
-Sau khi key được tạo hoặc thiết lập, hệ thống cần đăng ký metadata để key có thể được quản lý xuyên suốt vòng đời.
+Once a key is generated or established, the system must register metadata so the key can be governed across its lifecycle.
 
-Inventory nên có:
+Inventory should include:
 
-- Key ID ổn định, version và alias.
-- Owner, custodian, tenant và application.
-- Key type, algorithm, size/curve và provider.
-- Origin, purpose và allowed usages.
-- Creation/activation/deactivation dates.
-- Cryptoperiod và rotation policy.
-- Exportability/sensitivity và storage location.
-- Backup/recovery reference.
-- State, approval, audit references và dependency.
+- Stable key ID, version, and alias.
+- Owner, custodian, tenant, and application.
+- Key type, algorithm, size/curve, and provider.
+- Origin, purpose, and allowed usages.
+- Creation, activation, and deactivation dates.
+- Cryptoperiod and rotation policy.
+- Exportability/sensitivity and storage location.
+- Backup/recovery references.
+- State, approvals, audit references, and dependencies.
 
-Không lưu raw key bytes trong inventory. Alias không nên là định danh duy nhất vì có thể đổi hoặc trỏ sang version khác. Cần giữ resource ID/version do KMS/HSM cung cấp.
+Never store raw key bytes in inventory. Aliases should not be the sole identifier because they can be reassigned or point to different versions. Retain the immutable resource ID/version provided by the KMS/HSM.
 
-## 11. Giai đoạn 4: distribution và establishment of trust
+## 11. Phase 4: Distribution and Establishment of Trust
 
-Key distribution phải bảo vệ confidentiality, integrity, authenticity và binding giữa key với principal/purpose.
+Key distribution must protect confidentiality, integrity, authenticity, and binding between the key and its principal/purpose.
 
-- Secret/symmetric key phải được chuyển qua authenticated protected channel hoặc secure key establishment mechanism.
-- Private key nên được tạo và giữ trong boundary bảo vệ; tránh phân phối raw private key.
-- Public key có thể công khai nhưng cần xác thực binding với identity, issuer hoặc certificate chain.
-- Key reference và metadata phải được phân phối nhất quán với key version.
-- Import/export cần wrapping, approval và audit theo policy.
+- Secret/symmetric keys must be transferred over authenticated protected channels or secure key establishment mechanisms.
+- Private keys should be generated and kept inside a protective boundary; avoid distributing raw private keys.
+- Public keys may be made public, but binding to identity, issuer, or certificate chain must be authenticated.
+- Key references and metadata must be distributed consistently with key versions.
+- Import/export requires wrapping, approval, and auditing per policy.
 
-Không gửi key qua email, chat, ticket, source control hoặc command-line argument. TLS bảo vệ transport nhưng không tự chứng minh người nhận được phép sử dụng key; authorization và identity binding vẫn cần thiết.
+Never send keys via email, chat, tickets, source control, or command-line arguments. TLS protects transport but does not automatically prove the recipient is authorized to use the key; authorization and identity binding remain mandatory.
 
-## 12. Giai đoạn 5: installation và activation
+## 12. Phase 5: Installation and Activation
 
-Installation đưa key vào nơi sẽ sử dụng: HSM object, KMS resource, KeyStore, provider handle hoặc runtime key reference. Activation là bước cho phép key bắt đầu cung cấp cryptographic service theo policy.
+Installation places the key where it will be used: HSM object, KMS resource, KeyStore, provider handle, or runtime key reference. Activation is the step authorizing the key to begin providing cryptographic services under policy.
 
-Trước activation, xác minh:
+Before activation, verify:
 
-- Key ID/version và metadata khớp inventory.
-- Algorithm, key size/curve và usages đúng yêu cầu.
-- Key được gắn đúng owner, tenant, environment và purpose.
-- Provider/HSM/KMS đang ở trạng thái được phép.
-- Access policy chỉ cấp quyền cho principal cần thiết.
-- Backup/recovery và audit đã được thiết lập nếu policy yêu cầu.
-- Approval/ceremony hoàn tất.
+- Key ID/version and metadata match inventory.
+- Algorithm, key size/curve, and usages match requirements.
+- The key is bound to the proper owner, tenant, environment, and purpose.
+- The provider/HSM/KMS is in an authorized state.
+- Access policies grant permissions strictly to necessary principals.
+- Backup/recovery and auditing are configured if required by policy.
+- Required approvals/ceremonies are complete.
 
-Không activation key chỉ vì bước provisioning thành công. Nếu một kiểm tra quan trọng thất bại, giữ key ở trạng thái chưa hoạt động hoặc hủy theo quy trình.
+Do not activate a key merely because provisioning succeeded. If a critical check fails, keep the key inactive or destroy it per procedure.
 
-## 13. Giai đoạn 6: storage và protection
+## 13. Phase 6: Storage and Protection
 
-Key storage phải phù hợp với sensitivity và threat model:
+Key storage must match data sensitivity and the threat model:
 
-- HSM/KMS cho key cần non-exportable hoặc centralized cryptographic operation.
-- Protected KeyStore cho một số ứng dụng cần quản lý key cục bộ.
-- Secret manager cho secret cần được workload đọc theo policy; cần phân biệt với KMS key.
-- OS/process memory chỉ giữ plaintext key trong khoảng thời gian cần thiết.
-- Backup và replica phải có protection tương đương với key gốc.
+- HSM/KMS for keys requiring non-exportability or centralized cryptographic operations.
+- Protected KeyStore for applications requiring local key management.
+- Secret manager for secrets read by workloads under policy; distinguish this from KMS keys.
+- OS/process memory holding plaintext keys only for the required duration.
+- Backups and replicas must have protection equivalent to the original key.
 
-Tách quyền đọc metadata, export key material và sử dụng key qua operation. Áp dụng least privilege, separation of duties, access review và audit. Không coi encryption at rest của ổ đĩa là biện pháp đủ để bảo vệ key khỏi principal có quyền truy cập hệ thống.
+Separate permissions for reading metadata, exporting key material, and invoking key operations. Enforce least privilege, separation of duties, access reviews, and auditing. Do not treat disk encryption at rest as sufficient protection against principals with system access.
 
-## 14. Backup và recovery
+## 14. Backup and Recovery
 
-Backup key là hoạt động nhạy cảm vì backup có thể trở thành đường truy cập thứ hai vào key material.
+Key backup is sensitive because backups create a secondary access path to key material.
 
-Kiểm soát nên có:
+Recommended controls:
 
-- Backup chỉ cho key type và use case được policy cho phép.
-- Bảo vệ backup bằng wrapping key hoặc cơ chế HSM/KMS phù hợp.
-- Dual control/M-of-N approval khi cần.
-- Phân tách backup operator khỏi application operator.
-- Kiểm tra integrity, provenance và version.
-- Lưu backup ở boundary và region được phê duyệt.
-- Kiểm thử restore định kỳ trong môi trường kiểm soát.
-- Audit cả backup, restore và quyền truy cập backup.
+- Back up only key types and use cases permitted by policy.
+- Protect backups with appropriate wrapping keys or KMS/HSM mechanisms.
+- Apply dual control or M-of-N approvals where required.
+- Separate backup operators from application operators.
+- Verify integrity, provenance, and version.
+- Store backups within approved boundaries and regions.
+- Conduct periodic restore tests in a controlled environment.
+- Audit backup, restore, and backup access operations.
 
-Không phải mọi key đều nên backup. Một số ephemeral/session key nên được tái tạo thay vì phục hồi. Với key mã hóa dữ liệu lâu dài, phải cân bằng khả năng khôi phục với nguy cơ backup tồn tại quá lâu.
+Not every key should be backed up. Ephemeral/session keys should be regenerated rather than recovered. For long-lived data encryption keys, balance recoverability against the risk of backups persisting too long.
 
-## 15. Giai đoạn 7: operational use
+## 15. Phase 7: Operational Use
 
-Trong giai đoạn operational, key chỉ được sử dụng cho operation và purpose được phê duyệt.
+During the operational phase, a key may only be used for approved operations and purposes.
 
-Ví dụ:
+Examples:
 
-- AES key: encrypt/decrypt theo mode và nonce policy.
-- HMAC key: tạo và xác minh MAC.
-- Private signing key: sign; public key tương ứng verify.
-- KEK: wrap/unwrap DEK.
-- Key agreement key: thiết lập shared secret theo protocol.
+- AES key: encrypt/decrypt per mode and nonce policy.
+- HMAC key: generate and verify MACs.
+- Private signing key: sign; corresponding public key verifies.
+- KEK: wrap/unwrap DEKs.
+- Key agreement key: establish shared secrets per protocol.
 
-Runtime cần kiểm tra key state, access policy, tenant/purpose context và metadata version. Audit operation phải ghi principal, key ID, action và kết quả mà không ghi raw key hoặc plaintext nhạy cảm.
+Runtime must verify key state, access policy, tenant/purpose context, and metadata version. Operation audits must record principal, key ID, action, and outcome without logging raw keys or sensitive plaintext.
 
-## 16. Cryptoperiod là gì?
+## 16. What is a Cryptoperiod?
 
-Cryptoperiod là khoảng thời gian một key được phép sử dụng cho một mục đích mật mã nhất định. Nó giúp giới hạn thời gian và lượng dữ liệu được bảo vệ bởi một key, từ đó giảm tác động nếu key bị lộ.
+A cryptoperiod is the time span during which a key is authorized for a specific cryptographic purpose. It limits the time window and volume of data protected by a single key, thereby reducing impact if exposed.
 
-Cryptoperiod phụ thuộc:
+Cryptoperiod depends on:
 
-- Key type và thuật toán.
-- Security strength và khả năng của attacker.
-- Lượng dữ liệu hoặc số lần operation dưới key.
-- Mức độ nhạy cảm và lifetime của dữ liệu.
-- Khả năng bảo vệ key trong KMS/HSM.
-- Yêu cầu tiêu chuẩn, pháp lý và hợp đồng.
-- Tốc độ phát hiện compromise và khả năng rotation.
+- Key type and algorithm.
+- Security strength and adversary capabilities.
+- Volume of data or number of operations under the key.
+- Data sensitivity and lifetime.
+- Protection capabilities within the KMS/HSM.
+- Standards, regulatory, and contractual requirements.
+- Speed of compromise detection and rotation capability.
 
-Không có một thời hạn chung áp dụng cho mọi key. Một key ký token, một KEK bảo vệ DEK và một session key có vai trò/lifetime rất khác nhau.
+No single duration fits every key. A token-signing key, a KEK protecting DEKs, and a session key have vastly different roles and lifetimes.
 
-## 17. Originator-usage period và recipient-usage period
+## 17. Originator-Usage Period and Recipient-Usage Period
 
-NIST phân biệt hai khoảng thời gian sử dụng có ý nghĩa khác nhau:
+NIST distinguishes two usage periods with different meanings:
 
-- **Originator-usage period:** khoảng thời gian key được phép dùng để áp dụng bảo vệ mật mã mới, ví dụ encrypt hoặc sign.
-- **Recipient-usage period:** khoảng thời gian key được phép dùng để xử lý thông tin đã được bảo vệ trước đó, ví dụ decrypt hoặc verify.
+- **Originator-usage period:** the period during which a key may be used to apply new cryptographic protection, such as encrypting or signing.
+- **Recipient-usage period:** the period during which a key may be used to process previously protected information, such as decrypting or verifying.
 
-Với nhiều use case, originator-usage period kết thúc trước recipient-usage period. Khi key ngừng ký hoặc mã hóa dữ liệu mới, hệ thống có thể vẫn cần public/private hoặc symmetric key tương ứng để xác minh/giải mã dữ liệu cũ.
+In many use cases, the originator-usage period ends before the recipient-usage period. After a key stops signing or encrypting new data, the system may still need the corresponding public, private, or symmetric key to verify or decrypt older data.
 
-Đây là lý do không nên destroy key ngay khi rotation. Cần giữ key cũ trong trạng thái deactivated/verify-only hoặc decrypt-only theo policy cho đến khi dữ liệu, backup và retention không còn phụ thuộc vào nó.
+This is why old keys should not be destroyed immediately upon rotation. Retain old keys in a deactivated/verify-only or decrypt-only state per policy until data, backups, and retention no longer depend on them.
 
-## 18. Xác định và thực thi cryptoperiod
+## 18. Defining and Enforcing Cryptoperiods
 
-Cryptoperiod phải được ghi trong policy/inventory và được thực thi bằng automation hoặc control có thể audit.
+Cryptoperiods must be documented in policies/inventory and enforced via automation or auditable controls.
 
-Các trigger có thể gồm:
+Triggers may include:
 
-- Đến ngày hết hạn hoặc lịch rotation.
-- Đạt giới hạn số operation hoặc lượng dữ liệu.
-- Thay đổi algorithm/security baseline.
-- Thay đổi owner, purpose hoặc trust boundary.
-- Provider/HSM compromise hoặc credential exposure.
-- Nghi ngờ key material bị sao chép.
-- Yêu cầu pháp lý hoặc incident response.
+- Expiration date or scheduled rotation reached.
+- Operation count or data volume limit reached.
+- Algorithm or security baseline change.
+- Change in owner, purpose, or trust boundary.
+- Provider/HSM compromise or credential exposure.
+- Suspected copying of key material.
+- Legal requirements or incident response.
 
-Monitoring cần cảnh báo trước thời điểm hết cryptoperiod. Việc đặt ngày trong inventory mà không có enforcement hoặc alert không bảo đảm key được rotate đúng hạn.
+Monitoring must alert prior to cryptoperiod expiration. Recording a date in inventory without enforcement or alerts does not ensure timely key rotation.
 
-## 19. Rotation và rekey
+## 19. Rotation and Rekeying
 
-Rotation thay key đang sử dụng bằng key mới. Rekey có thể tạo key mới hoặc thiết lập lại key material theo protocol. Rotation không nhất thiết đồng nghĩa mã hóa lại toàn bộ dữ liệu ngay lập tức.
+Rotation replaces an active key with a new key. Rekeying may generate a new key or re-establish key material per protocol. Rotation does not necessarily mean immediately re-encrypting all data.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Đánh giá dependency và ciphertext còn dùng key cũ.
-2. Tạo key mới, đăng ký metadata và policy.
-3. Phân phối public key hoặc reference mới tới verifier/workload.
-4. Xác minh key mới trước khi chuyển writer.
-5. Chuyển encrypt/sign sang key mới.
-6. Giữ khả năng decrypt/verify dữ liệu cũ trong recipient-usage period.
-7. Rewrap DEK hoặc re-encrypt dữ liệu nếu cần.
-8. Theo dõi usage của key cũ và xử lý dependency.
-9. Deactivate, archive hoặc destroy key cũ theo policy.
+1. Assess dependencies and ciphertext still using the old key.
+2. Generate the new key and register metadata and policies.
+3. Distribute new public keys or references to verifiers/workloads.
+4. Verify the new key before switching writers.
+5. Switch encryption/signing to the new key.
+6. Retain capability to decrypt/verify old data during the recipient-usage period.
+7. Rewrap DEKs or re-encrypt data if needed.
+8. Monitor usage of the old key and resolve dependencies.
+9. Deactivate, archive, or destroy the old key per policy.
 
-Không xóa key cũ chỉ vì key mới đã active. Cần chứng minh không còn ciphertext, backup hoặc bản lưu hợp lệ phụ thuộc vào key đó.
+Do not delete an old key merely because a new key is active. Prove that no valid ciphertexts, backups, or retained records still depend on it.
 
-## 20. Deactivation và post-operational use
+## 20. Deactivation and Post-Operational Use
 
-Deactivation ngừng việc dùng key để áp dụng bảo vệ mới. Key có thể vẫn được giữ để xử lý dữ liệu đã được bảo vệ, nếu policy và risk cho phép.
+Deactivation halts using a key to apply new protection. The key may still be retained to process previously protected data if policy and risk permit.
 
-Ví dụ:
+Examples:
 
-- Symmetric encryption key ngừng encrypt nhưng còn decrypt ciphertext lịch sử.
-- Signing private key ngừng ký; public key vẫn được giữ để verify chữ ký đã tạo.
-- KEK cũ ngừng wrap DEK mới nhưng vẫn unwrap các DEK cũ trong thời gian migration.
+- Symmetric encryption key stops encrypting but still decrypts historical ciphertext.
+- Signing private key stops signing; public key is retained to verify previously created signatures.
+- Old KEK stops wrapping new DEKs but still unwraps old DEKs during migration.
 
-Phải giới hạn rõ operation còn được phép. Không để một key deactivated tiếp tục được dùng cho mọi operation chỉ vì resource vẫn tồn tại.
+Strictly restrict remaining permitted operations. Never allow a deactivated key to continue performing all operations simply because the resource still exists.
 
-## 21. Archival và retention
+## 21. Archival and Retention
 
-Archive giữ key hoặc key reference ở trạng thái bảo vệ để phục vụ decrypt/verify, legal hold hoặc recovery. Archive không có nghĩa key vẫn được phép dùng cho dữ liệu mới.
+Archival holds a key or key reference in a protected state for decryption/verification, legal hold, or recovery. Archiving does not mean the key can still be used for new data.
 
-Archive policy cần xác định:
+Archive policy must define:
 
-- Lý do lưu giữ và owner.
-- Dữ liệu/ciphertext nào còn phụ thuộc.
-- Operation nào được phép.
-- Principal và approval cần thiết.
-- Thời hạn retention và điều kiện review.
-- Backup/replica, location và protection.
-- Quy trình destruction sau khi hết dependency.
+- Reason for retention and owner.
+- Which data/ciphertexts remain dependent.
+- Which operations are permitted.
+- Required principals and approvals.
+- Retention duration and review criteria.
+- Backups/replicas, locations, and protection.
+- Destruction procedures once dependencies expire.
 
-Không archive key mà không có owner, purpose hoặc ngày review. Cũng không destroy key chỉ vì nó đã deactivated nếu dữ liệu cần giải mã vẫn còn trong retention.
+Never archive a key without an owner, purpose, or review date. Conversely, do not destroy a key merely because it is deactivated while data needing decryption remains within retention.
 
-## 22. Recovery và sử dụng key đã archive
+## 22. Recovery and Using Archived Keys
 
-Recovery có thể đưa key hoặc key reference trở lại môi trường hoạt động có kiểm soát. Đây là thao tác nhạy cảm, không nên thực hiện chỉ bằng cách khôi phục file backup.
+Recovery may bring an archived key or key reference back into a controlled operational environment. This is a sensitive operation and should not be done simply by restoring a backup file.
 
-Trước recovery:
+Before recovery:
 
-- Xác minh request, owner và business need.
-- Kiểm tra backup integrity và provenance.
-- Xác minh key ID/version và trạng thái compromise.
-- Cấp quyền tạm thời tối thiểu.
-- Kiểm tra environment, tenant và purpose.
-- Ghi audit cho approval, restore và operation.
-- Sau khi hoàn tất, thu hồi quyền tạm và đánh giá có cần deactivation lại không.
+- Verify the request, owner, and business need.
+- Check backup integrity and provenance.
+- Verify key ID/version and compromise status.
+- Grant minimum temporary permissions.
+- Check environment, tenant, and purpose.
+- Audit approvals, restore actions, and operations.
+- Upon completion, revoke temporary access and evaluate whether to deactivate the key again.
 
-Không phục hồi key đã compromised để tiếp tục dùng như key tin cậy. Nếu cần truy xuất dữ liệu lịch sử, phải có risk decision và quy trình containment riêng.
+Never recover a compromised key to resume trusting it as active. If historical data must be accessed, follow a dedicated risk decision and containment process.
 
-## 23. Compromise và incident response
+## 23. Compromise and Incident Response
 
-Key compromise xảy ra khi key material hoặc quyền sử dụng key bị lộ, bị truy cập trái phép hoặc không còn đáng tin. Compromise có thể là confirmed hoặc suspected; policy cần định nghĩa ngưỡng hành động.
+Key compromise occurs when key material or usage permissions are exposed, accessed without authorization, or no longer trustworthy. Compromise may be confirmed or suspected; policy must define action thresholds.
 
-Khi nghi ngờ compromise:
+When compromise is suspected:
 
-1. Xác định key ID/version, purpose, owner và thời gian nghi vấn.
-2. Contain: hạn chế operation, disable hoặc revoke theo risk.
-3. Bảo toàn audit evidence và kiểm tra access logs.
-4. Xác định ciphertext, token, signature hoặc DEK phụ thuộc key.
-5. Tạo key mới và chuyển workload theo emergency rotation plan.
-6. Revoke token/session/certificate hoặc credential liên quan nếu phù hợp.
-7. Đánh giá dữ liệu cần re-encrypt/rewrap và thông báo bên phụ thuộc.
-8. Hủy key material và bản sao không còn được phép giữ.
-9. Ghi incident report, root cause và corrective actions.
+1. Identify key ID/version, purpose, owner, and suspected exposure window.
+2. Contain: restrict operations, disable, or revoke based on risk.
+3. Preserve audit evidence and examine access logs.
+4. Identify ciphertexts, tokens, signatures, or DEKs dependent on the key.
+5. Generate a new key and transition workloads under an emergency rotation plan.
+6. Revoke related tokens, sessions, certificates, or credentials where appropriate.
+7. Evaluate data needing re-encryption/rewrap and notify dependent parties.
+8. Destroy key material and copies no longer permitted to remain.
+9. Document the incident report, root cause, and corrective actions.
 
-Không tiếp tục dùng key compromised chỉ vì rotation gây downtime. Availability cần được xử lý bằng key dự phòng, rollout và recovery plan đã chuẩn bị trước.
+Do not keep using a compromised key merely because rotation causes downtime. Availability must be addressed via standby keys, rollouts, and pre-prepared recovery plans.
 
-## 24. Revocation và khác biệt theo loại key
+## 24. Revocation and Differences by Key Type
 
-Revocation là hành động rút lại sự tin cậy hoặc quyền sử dụng key trong một context. Cách thực hiện phụ thuộc key type và hệ sinh thái:
+Revocation withdraws trust or permission to use a key within a given context. Implementation depends on key type and ecosystem:
 
-- Certificate/public key: cập nhật trust/revocation status theo PKI profile, ví dụ CRL/OCSP.
-- JWT signing key: verifier loại `kid` hoặc key khỏi trust set, refresh cache và áp dụng token/session response.
-- Symmetric data key: disable operation, rotate key và xử lý ciphertext/DEK phụ thuộc.
-- KMS/HSM key: disable/revoke policy hoặc chuyển state theo API và quy trình sản phẩm.
+- Certificate/public key: update trust/revocation status per PKI profile, such as CRL/OCSP.
+- JWT signing key: verifiers remove the `kid` or key from the trust set, refresh caches, and apply token/session responses.
+- Symmetric data key: disable operations, rotate the key, and handle dependent ciphertexts/DEKs.
+- KMS/HSM key: disable/revoke policies or transition state per product APIs and procedures.
 
-Revocation không tự xóa các bản sao key đã export và không tự làm ciphertext cũ biến mất. Cần kiểm tra cache, backup, replica, client offline và dữ liệu đã phát hành.
+Revocation does not automatically erase exported key copies or make old ciphertexts disappear. Check caches, backups, replicas, offline clients, and previously issued data.
 
-## 25. Destruction và zeroization
+## 25. Destruction and Zeroization
 
-Destruction là bước kết thúc khi key material không còn cần thiết và được hủy theo policy. Mục tiêu là ngăn việc sử dụng hoặc khôi phục key từ các bản sao thuộc phạm vi kiểm soát.
+Destruction is the concluding step when key material is no longer needed and is destroyed per policy. The goal is to prevent reuse or recovery from copies within the controlled scope.
 
-Quy trình cần xem xét:
+Procedures must consider:
 
-- Key object trong HSM/KMS và mọi version.
-- File KeyStore, secret store và bản sao cục bộ.
-- Plaintext key trong memory, cache, crash dump hoặc swap.
-- Backup, replica, escrow và export package.
-- Temporary file, CI artifact và support bundle.
-- Key wrapping hierarchy: destroy KEK có thể làm dữ liệu không thể khôi phục.
-- Audit evidence và destruction certificate/record.
+- Key objects in HSM/KMS and all versions.
+- KeyStore files, secret stores, and local copies.
+- Plaintext keys in memory, caches, crash dumps, or swap.
+- Backups, replicas, escrow, and export packages.
+- Temporary files, CI artifacts, and support bundles.
+- Key wrapping hierarchy: destroying a KEK can render data unrecoverable.
+- Audit evidence and destruction certificates/records.
 
-Zeroization phụ thuộc module, storage medium và provider. Ghi đè một Java byte array không chứng minh mọi bản sao trong JVM, heap dump hoặc provider đã bị xóa. Với HSM/KMS, dùng chức năng destruction được hỗ trợ và lưu bằng chứng kết quả.
+Zeroization depends on the module, storage medium, and provider. Overwriting a Java byte array does not prove every copy in the JVM, heap dumps, or provider has been erased. For HSM/KMS, use supported destruction features and store evidence of the result.
 
-## 26. Separation of duties và key custody
+## 26. Separation of Duties and Key Custody
 
-Quản trị vòng đời cần chia vai trò để một người hoặc workload không thể tự tạo, cấp quyền, export, thay policy và xóa bằng chứng mà không bị kiểm soát.
+Lifecycle governance requires separating roles so no single person or workload can generate, grant access to, export, modify policy for, and erase evidence for a key unchecked.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 |---|---|
-| Key owner | Xác định purpose, data dependency và retention |
-| Key custodian | Thực hiện custody, backup/recovery ceremony |
-| Security administrator | Quản lý policy, role và control |
-| Application operator | Sử dụng key qua operation được cấp |
-| Auditor | Kiểm tra evidence, access và lifecycle history |
-| Approver | Phê duyệt action nhạy cảm theo risk |
+| Key owner | Define purpose, data dependencies, and retention |
+| Key custodian | Perform custody, backup/recovery ceremonies |
+| Security administrator | Manage policies, roles, and controls |
+| Application operator | Use keys via authorized operations |
+| Auditor | Inspect evidence, access, and lifecycle history |
+| Approver | Approve sensitive actions based on risk |
 
-Với key quan trọng, áp dụng dual control hoặc M-of-N cho generation/import, backup/restore, export và destruction khi profile yêu cầu. Người phê duyệt và người thực hiện nên độc lập theo threat model.
+For critical keys, enforce dual control or M-of-N for generation/import, backup/restore, export, and destruction where required by profile. Approvers and executors should be independent per the threat model.
 
-## 27. Audit evidence xuyên suốt vòng đời
+## 27. Audit Evidence Across the Lifecycle
 
-Mỗi lifecycle transition và operation nhạy cảm cần để lại evidence có thể truy vết.
+Every lifecycle transition and sensitive operation must leave traceable evidence.
 
-Audit nên ghi:
+Audits should record:
 
-- Event ID, timestamp, principal và request/correlation ID.
-- Key ID/version, owner, purpose và provider.
-- State trước/sau và action.
-- Algorithm, usages và effective attributes khi liên quan.
-- Policy/approval reference và decision.
-- Result, failure stage và error category.
-- Backup/restore, rotation, revocation và destruction reference.
+- Event ID, timestamp, principal, and request/correlation ID.
+- Key ID/version, owner, purpose, and provider.
+- Prior/new states and action.
+- Algorithm, usages, and effective attributes where relevant.
+- Policy/approval reference and decision.
+- Outcome, failure stage, and error category.
+- Backup/restore, rotation, revocation, and destruction references.
 
-Không ghi raw key, private key, plaintext DEK, password hoặc credential. Bảo vệ audit bằng append-only/WORM hoặc integrity mechanism phù hợp; tách quyền ghi, đọc và xóa.
+Never log raw keys, private keys, plaintext DEKs, passwords, or credentials. Protect audits with append-only/WORM or suitable integrity mechanisms; separate write, read, and delete permissions.
 
-## 28. Key inventory và lifecycle automation
+## 28. Key Inventory and Lifecycle Automation
 
-Inventory là nguồn thông tin quản trị về key, nhưng phải được đối chiếu với trạng thái thực tế của KMS/HSM và workload.
+Inventory is the authoritative governance record for keys, but must be reconciled against actual KMS/HSM and workload state.
 
-Automation có thể:
+Automation can:
 
-- Cảnh báo key sắp hết cryptoperiod.
-- Phát hiện key không có owner/purpose.
-- Phát hiện key active ngoài environment/region được phép.
-- Đối chiếu allowed usages với effective IAM policy.
-- Theo dõi key deactivated vẫn còn usage.
-- Kiểm tra dependency trước destruction.
-- Phát hiện backup/replica không có retention hoặc recovery test.
-- Tạo audit finding khi provider state và inventory lệch nhau.
+- Alert on keys approaching cryptoperiod expiration.
+- Detect keys lacking an owner or purpose.
+- Detect active keys outside authorized environments/regions.
+- Reconcile allowed usages with effective IAM policies.
+- Monitor deactivated keys that still see usage.
+- Verify dependencies prior to destruction.
+- Detect backups/replicas without retention or recovery tests.
+- Raise audit findings when provider state and inventory diverge.
 
-Automation không nên tự destroy key khi chưa xác định dependency. Những thay đổi phá hủy cần approval và recovery evidence.
+Automation should not automatically destroy keys without verifying dependencies. Destructive changes require approvals and recovery evidence.
 
-## 29. Ánh xạ các chuẩn NIST/FIPS liên quan
+## 29. Mapping Related NIST/FIPS Standards
 
-Key lifecycle liên quan tới nhiều tài liệu; SP 800-57 không thay thế các tiêu chuẩn kỹ thuật của thuật toán, module hoặc key establishment.
+Key lifecycle touches multiple publications; SP 800-57 does not replace technical standards for algorithms, modules, or key establishment.
 
-| Tài liệu | Vai trò trong lifecycle |
+| Document | Role in Lifecycle |
 |---|---|
-| NIST SP 800-57 | Quản lý key, states, cryptoperiod, protection và destruction |
-| NIST SP 800-130 | Framework thiết kế Cryptographic Key Management System (CKMS) |
-| NIST SP 800-152 | Profile CKMS cho môi trường chính phủ liên bang Hoa Kỳ |
-| NIST SP 800-131A | Chuyển đổi thuật toán và key length theo security strength |
-| NIST SP 800-90A / 90B | DRBG và entropy source cho key generation |
-| NIST SP 800-56A/B/C | Key establishment và key derivation |
-| FIPS 140-3 | Yêu cầu bảo mật cho cryptographic modules và validation |
+| NIST SP 800-57 | Key management, states, cryptoperiods, protection, and destruction |
+| NIST SP 800-130 | Framework for designing a Cryptographic Key Management System (CKMS) |
+| NIST SP 800-152 | CKMS profile for U.S. federal government environments |
+| NIST SP 800-131A | Transitioning algorithms and key lengths by security strength |
+| NIST SP 800-90A / 90B | DRBGs and entropy sources for key generation |
+| NIST SP 800-56A/B/C | Key establishment and key derivation |
+| FIPS 140-3 | Security requirements and validation for cryptographic modules |
 | FIPS 197 | AES block cipher |
-| FIPS 186-5 | Digital signature standard |
-| NIST SP 800-38D | GCM/GMAC mode và yêu cầu liên quan |
+| FIPS 186-5 | Digital Signature Standard |
+| NIST SP 800-38D | GCM/GMAC modes and related requirements |
 
-Phải kiểm tra đúng revision, errata, transition schedule và profile áp dụng cho hệ thống. Một tài liệu có thể được thay thế hoặc cập nhật; không lấy một bản cũ làm baseline mới mà không kiểm tra trạng thái chính thức.
+Verify exact revisions, errata, transition schedules, and profiles applicable to the system. Documents may be superseded or updated; never treat an old edition as a current baseline without checking its official status.
 
-## 30. Assurance: thuật toán chuẩn không đồng nghĩa hệ thống compliant
+## 30. Assurance: Standard Algorithms Do Not Equal System Compliance
 
-Một hệ thống dùng AES hoặc RSA không tự động được xem là compliant với NIST/FIPS. Assurance có nhiều lớp:
+A system using AES or RSA is not automatically NIST/FIPS compliant. Assurance has multiple layers:
 
-- Thuật toán và tham số có nằm trong profile được chấp nhận không?
-- Provider/module có được validation theo FIPS 140-3 khi yêu cầu không?
-- Module có chạy trong validated configuration và approved mode không?
-- Key generation, storage, distribution, backup, access và destruction có đáp ứng policy không?
-- Personnel, role, audit, incident và recovery có được quản trị không?
-- Bằng chứng có đủ để chứng minh control thực sự vận hành không?
+- Are algorithms and parameters within the accepted profile?
+- Is the provider/module FIPS 140-3 validated when required?
+- Does the module run in its validated configuration and approved mode?
+- Do key generation, storage, distribution, backup, access, and destruction meet policy?
+- Are personnel, roles, audits, incidents, and recovery governed?
+- Is evidence sufficient to prove controls actually operate?
 
-FIPS 140-3 validation áp dụng cho cryptographic module trong phạm vi cụ thể, không chứng nhận toàn bộ ứng dụng hay toàn bộ key management program. Dùng một module đã validation ngoài cấu hình/operating mode được đánh giá không tự động đáp ứng yêu cầu.
+FIPS 140-3 validation applies to a cryptographic module within a specific scope, not to the entire application or key management program. Using a validated module outside its evaluated configuration/operating mode does not automatically satisfy requirements.
 
-## 31. Java example: mô hình hóa key lifecycle state
+## 31. Java Example: Modeling Key Lifecycle States
 
-Ví dụ sau minh họa một state model nhỏ dựa trên các trạng thái cốt lõi. Hệ thống thực tế cần bổ sung authorization, persistence, audit, concurrency control và mapping với trạng thái KMS/HSM.
+The following example illustrates a minimal state model based on core states. Production systems require authorization, persistence, auditing, concurrency control, and mapping to KMS/HSM states.
 
 ```java
 enum KeyState {
@@ -520,11 +520,11 @@ final class KeyLifecycle {
 }
 ```
 
-State model trên cố ý không cho phép tự động kích hoạt lại key deactivated hoặc compromised. Nếu một sản phẩm hỗ trợ reactivation, phải định nghĩa riêng điều kiện, approval và risk assessment; không thêm transition chỉ để tiện vận hành. `DESTROYED` là trạng thái terminal.
+This state model intentionally prohibits automatic reactivation of deactivated or compromised keys. If a product supports reactivation, conditions, approvals, and risk assessments must be defined separately; never add transitions purely for operational convenience. `DESTROYED` is a terminal state.
 
-## 32. Java example: kiểm tra cryptoperiod trước operation
+## 32. Java Example: Checking Cryptoperiod Before Operations
 
-Ví dụ sau minh họa policy gate cho operation tạo bảo vệ mới. Nó không thay thế policy enforcement trong KMS/HSM và không phải nguồn thời gian tin cậy độc lập.
+The following example illustrates a policy gate for operations applying new protection. It does not replace KMS/HSM policy enforcement and is not an independent trusted time source.
 
 ```java
 import java.time.Clock;
@@ -566,155 +566,155 @@ final class KeyUsagePolicy {
 }
 ```
 
-Ví dụ tách originator và recipient usage period: key deactivated có thể còn được dùng để decrypt trong khoảng thời gian được phép. Key compromised thường cần xử lý riêng và không được mặc định cho phép decrypt. Production phải xét compromise policy, data retention, key type và authorization; không chỉ dựa vào timestamp.
+The example separates originator and recipient usage periods: a deactivated key may still be used to decrypt within its permitted window. Compromised keys generally require special handling and must not be allowed to decrypt by default. Production implementations must evaluate compromise policies, data retention, key types, and authorization rather than relying solely on timestamps.
 
-## 33. Kiểm thử lifecycle và state transitions
+## 33. Testing Lifecycle and State Transitions
 
-Test cần xác minh cả transition hợp lệ lẫn transition bị cấm:
+Tests must verify both permitted transitions and prohibited transitions:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Pre-activation → Active sau approval | Allow và audit |
-| Pre-activation → Destroyed khi hủy provisioning | Allow và audit |
-| Active → Deactivated khi hết cryptoperiod | Allow, ngừng tạo bảo vệ mới |
-| Active → Compromised khi incident | Allow khẩn cấp, alert và contain |
-| Deactivated → decrypt trong recipient period | Allow nếu policy cho phép |
-| Deactivated → encrypt dữ liệu mới | Deny |
+| Pre-activation → Active after approval | Allow and audit |
+| Pre-activation → Destroyed when aborting provisioning | Allow and audit |
+| Active → Deactivated when cryptoperiod ends | Allow, stop creating new protection |
+| Active → Compromised during incident | Allow urgently, alert, and contain |
+| Deactivated → decrypt within recipient period | Allow if policy permits |
+| Deactivated → encrypt new data | Deny |
 | Compromised → encrypt/sign | Deny |
-| Destroyed → bất kỳ operation nào | Deny |
+| Destroyed → any operation | Deny |
 | Destroyed → Active | Deny |
-| Destroy khi còn dependency chưa xử lý | Block hoặc require explicit risk approval |
+| Destroy while unresolved dependencies exist | Block or require explicit risk approval |
 
-Ngoài state transition, cần test provider mapping, access policy, audit event, cache invalidation, backup/restore và behavior khi nhiều operator cùng cập nhật state.
+Beyond state transitions, test provider mappings, access policies, audit events, cache invalidation, backup/restore, and concurrent state updates by multiple operators.
 
-## 34. Case study: key mã hóa dữ liệu cần giữ lâu hơn cryptoperiod
+## 34. Case Study: Encryption Keys Needed Longer Than Their Cryptoperiod
 
-Một hệ thống lưu hồ sơ tài chính trong nhiều năm. KEK dùng để wrap DEK được lên lịch rotation mỗi năm. Khi đến kỳ, nhóm tạo KEK version mới và chuyển việc wrap DEK mới sang version mới. Các DEK cũ vẫn đang được wrap bằng KEK version cũ.
+A system stores financial records for multiple years. The KEK used to wrap DEKs is scheduled for annual rotation. At rotation time, the team creates a new KEK version and switches wrapping of new DEKs to the new version. Older DEKs remain wrapped under the old KEK version.
 
-Nhóm giữ KEK cũ ở trạng thái deactivated cho mục đích unwrap dữ liệu lịch sử, giới hạn operation và chỉ cấp quyền cho recovery/decryption service. Pipeline rewrap DEK sang KEK mới theo batch, audit từng nhóm dữ liệu và xác minh plaintext bằng test fixture. Sau khi inventory chứng minh không còn wrapped DEK, backup hoặc legal hold phụ thuộc KEK cũ, key owner phê duyệt destruction.
+The team retains the old KEK in a deactivated state for historical data unwrapping, restricts operations, and grants access only to the recovery/decryption service. A pipeline batch-rewraps DEKs under the new KEK, audits each data batch, and verifies plaintext with test fixtures. Once inventory proves no wrapped DEKs, backups, or legal holds depend on the old KEK, the key owner approves destruction.
 
-Nếu nhóm xóa KEK cũ ngay khi rotation hoàn tất, các bản backup chưa rewrap sẽ không thể phục hồi. Nếu giữ KEK cũ vô thời hạn, blast radius và chi phí bảo vệ tăng. Lifecycle policy phải cân bằng cryptoperiod, recipient usage, retention và recovery evidence.
+Had the team deleted the old KEK immediately after rotation, un-rewrapped backups would have become unrecoverable. Keeping the old KEK indefinitely increases blast radius and protection costs. Lifecycle policy must balance cryptoperiod, recipient usage, retention, and recovery evidence.
 
-## 35. Anti-pattern cần tránh
+## 35. Anti-Patterns to Avoid
 
-1. **Coi tạo key là hoàn tất lifecycle.** Key còn cần owner, activation, usage policy, rotation và destruction.
-2. **Dùng một trạng thái `active/inactive` cho mọi thứ.** Không phân biệt lifecycle phase, provider state và compromise state.
-3. **Không xác định purpose.** Key có thể bị dùng cho nhiều service hoặc tenant ngoài dự kiến.
-4. **Không có inventory.** Không biết key nào đang tồn tại, ai sở hữu hoặc dữ liệu nào phụ thuộc.
-5. **Rotation chỉ theo lịch mà không xét volume/risk.** Có thể vượt giới hạn operation trước ngày dự kiến.
-6. **Destroy key ngay sau khi deactivate.** Dữ liệu lịch sử và backup có thể mất khả năng giải mã.
-7. **Giữ key deactivated nhưng vẫn cho encrypt/sign.** State không được enforce tại runtime.
-8. **Không xử lý compromise riêng.** Key nghi lộ tiếp tục được tin cậy.
-9. **Backup không có restore test.** Có bản sao nhưng không chứng minh được khả năng phục hồi.
-10. **Dùng FIPS algorithm để tuyên bố toàn hệ thống compliant.** Không xét module validation và operational controls.
-11. **Không ghi audit transition.** Không thể chứng minh ai đã activate, revoke hoặc destroy key.
-12. **Tái kích hoạt key destroyed.** Phá vỡ ý nghĩa terminal state và có thể dùng lại key material không đáng tin.
+1. **Treating key creation as the end of the lifecycle.** Keys still need owners, activation, usage policies, rotation, and destruction.
+2. **Using a single `active/inactive` flag for everything.** Fails to distinguish lifecycle phase, provider state, and compromise state.
+3. **Failing to define purpose.** Keys may be used across unintended services or tenants.
+4. **Lacking an inventory.** Unknown which keys exist, who owns them, or what data depends on them.
+5. **Time-only rotation without considering volume/risk.** Operation limits may be exceeded ahead of schedule.
+6. **Destroying keys immediately after deactivation.** Historical data and backups may lose decryptability.
+7. **Allowing deactivated keys to still encrypt/sign.** State is not enforced at runtime.
+8. **Not handling compromise distinctly.** Suspected leaked keys remain trusted.
+9. **Backups without restore tests.** Having copies does not prove recoverability.
+10. **Using a FIPS algorithm to claim whole-system compliance.** Ignores module validation and operational controls.
+11. **Not auditing transitions.** Cannot prove who activated, revoked, or destroyed a key.
+12. **Reactivating destroyed keys.** Breaks terminal-state semantics and risks reusing untrusted key material.
 
-## 36. Checklist triển khai theo NIST
+## 36. NIST-Based Implementation Checklist
 
-- [ ] Có key management policy và owner chịu trách nhiệm.
-- [ ] Mỗi key có purpose, type, algorithm, usages và environment rõ ràng.
-- [ ] Key origin được ghi đúng: generated, imported, derived, established hoặc restored.
-- [ ] Key generation dùng CSPRNG/DRBG và provider phù hợp.
-- [ ] Key inventory có ID/version, owner, state, cryptoperiod và dependency.
-- [ ] Distribution/establishment bảo vệ identity, integrity và confidentiality.
-- [ ] Activation có kiểm tra policy và approval cần thiết.
-- [ ] Storage, backup và recovery có access control và audit.
-- [ ] Originator-usage period và recipient-usage period được xác định.
-- [ ] Rotation có rollout, backward decryption/verification và retirement plan.
-- [ ] Deactivation ngăn tạo bảo vệ mới nhưng giữ xử lý dữ liệu cũ nếu được phép.
-- [ ] Compromise response có containment, revocation, replacement và data impact analysis.
-- [ ] Destruction bao gồm HSM/KMS, file, memory, cache, backup và replica.
-- [ ] Separation of duties và dual control áp dụng cho action nhạy cảm.
-- [ ] Audit ghi mọi lifecycle transition và operation quan trọng.
-- [ ] Inventory được reconcile với KMS/HSM và workload định kỳ.
-- [ ] Assurance map đúng revision NIST/FIPS và phạm vi validation.
-- [ ] Có test state transition, cryptoperiod, recovery và destruction evidence.
+- [ ] Maintain a key management policy and accountable owner.
+- [ ] Ensure each key has a clear purpose, type, algorithm, usages, and environment.
+- [ ] Record key origin accurately: generated, imported, derived, established, or restored.
+- [ ] Use an appropriate CSPRNG/DRBG and provider for key generation.
+- [ ] Include ID/version, owner, state, cryptoperiod, and dependencies in key inventory.
+- [ ] Ensure distribution/establishment protects identity, integrity, and confidentiality.
+- [ ] Require policy checks and necessary approvals before activation.
+- [ ] Enforce access control and auditing on storage, backup, and recovery.
+- [ ] Define originator-usage period and recipient-usage period.
+- [ ] Maintain a rotation plan covering rollout, backward decryption/verification, and retirement.
+- [ ] Ensure deactivation prevents new protection while preserving old-data processing if permitted.
+- [ ] Ensure compromise response covers containment, revocation, replacement, and data impact analysis.
+- [ ] Ensure destruction covers HSM/KMS, files, memory, caches, backups, and replicas.
+- [ ] Apply separation of duties and dual control to sensitive actions.
+- [ ] Audit all lifecycle transitions and critical operations.
+- [ ] Periodically reconcile inventory with KMS/HSM and workloads.
+- [ ] Map assurance to the exact NIST/FIPS revision and validation scope.
+- [ ] Test state transitions, cryptoperiods, recovery, and destruction evidence.
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-Check Questions
 
-**1. NIST SP 800-57 dùng để hướng dẫn điều gì?**
+**1. What does NIST SP 800-57 provide guidance on?**
 
-Quản lý key material, key states, cryptoperiod, bảo vệ, backup, recovery và destruction.
+Managing key material, key states, cryptoperiods, protection, backup, recovery, and destruction.
 
-**2. Giai đoạn lifecycle khác key state thế nào?**
+**2. How do lifecycle phases differ from key states?**
 
-Giai đoạn mô tả vị trí trong quy trình; state mô tả key hiện được phép làm gì và mức độ tin cậy.
+Phases describe where a key sits in management workflows; states describe what a key is currently allowed to do and its trustworthiness.
 
-**3. Các key state cốt lõi trong mô hình NIST là gì?**
+**3. What are the core key states in the NIST model?**
 
-Pre-activation, active, deactivated, compromised và destroyed.
+Pre-activation, active, deactivated, compromised, and destroyed.
 
-**4. Pre-activation có nghĩa gì?**
+**4. What does pre-activation mean?**
 
-Key đã được tạo/thiết lập nhưng chưa được phép sử dụng cho cryptographic service.
+The key has been generated or established, but is not yet permitted for cryptographic services.
 
-**5. Deactivated key có thể decrypt dữ liệu cũ không?**
+**5. Can a deactivated key decrypt old data?**
 
-Có thể, nếu recipient-usage period và policy vẫn cho phép.
+Yes, if the recipient-usage period and policy still permit it.
 
-**6. Compromised khác deactivated thế nào?**
+**6. How does compromised differ from deactivated?**
 
-Deactivated ngừng áp dụng bảo vệ mới; compromised nghĩa key không còn đáng tin và cần containment/incident handling.
+Deactivated halts applying new protection; compromised means the key is no longer trustworthy and requires containment and incident handling.
 
-**7. Vì sao cần registration và inventory?**
+**7. Why are registration and inventory necessary?**
 
-Để biết key ID, owner, purpose, version, state, cryptoperiod và dependency.
+To track key ID, owner, purpose, version, state, cryptoperiod, and dependencies.
 
-**8. Generated khác imported key thế nào?**
+**8. How does a generated key differ from an imported key?**
 
-Generated sinh trong provider/boundary; imported đưa key material từ nguồn ngoài vào.
+Generated keys are produced within the provider/boundary; imported keys bring key material in from an external source.
 
-**9. Cryptoperiod là gì?**
+**9. What is a cryptoperiod?**
 
-Khoảng thời gian key được phép dùng cho một mục đích mật mã nhất định.
+The time span during which a key is allowed to be used for a specific cryptographic purpose.
 
-**10. Originator-usage period khác recipient-usage period thế nào?**
+**10. How does originator-usage period differ from recipient-usage period?**
 
-Originator period dùng để áp dụng bảo vệ mới; recipient period dùng để xử lý dữ liệu đã được bảo vệ.
+The originator period is for applying new protection; the recipient period is for processing previously protected data.
 
-**11. Vì sao rotation không đồng nghĩa destroy key cũ ngay?**
+**11. Why doesn't rotation mean immediately destroying the old key?**
 
-Ciphertext, backup hoặc chữ ký lịch sử vẫn có thể phụ thuộc key cũ.
+Historical ciphertexts, backups, or signatures may still depend on the old key.
 
-**12. Archive có nghĩa key vẫn được dùng để encrypt không?**
+**12. Does archiving mean a key can still be used to encrypt?**
 
-Không. Archive thường giữ key để decrypt/verify hoặc recovery theo policy.
+No. Archiving generally retains a key for decryption/verification or recovery per policy.
 
-**13. Backup key có rủi ro gì?**
+**13. What risks do key backups introduce?**
 
-Backup tạo thêm bản sao key material và cần protection, access control, dual control và audit.
+Backups create additional copies of key material and require protection, access control, dual control, and auditing.
 
-**14. Khi nào cần đánh dấu key compromised?**
+**14. When should a key be marked compromised?**
 
-Khi có bằng chứng hoặc nghi ngờ đủ mức theo policy rằng key material/quyền sử dụng đã bị lộ hoặc không đáng tin.
+When there is evidence or sufficient suspicion per policy that key material or usage permissions have been exposed or are untrustworthy.
 
-**15. Revocation có xóa mọi bản sao key đã export không?**
+**15. Does revocation erase all exported key copies?**
 
-Không. Cần xử lý bản sao, cache, backup và rotate/re-encrypt theo risk.
+No. Copies, caches, and backups must be handled, and keys/data rotated or re-encrypted based on risk.
 
-**16. Destruction cần bao gồm những nơi nào?**
+**16. What locations must destruction cover?**
 
-HSM/KMS, KeyStore, secret store, memory/cache, backup, replica, export package và temporary artifacts.
+HSM/KMS, KeyStores, secret stores, memory/caches, backups, replicas, export packages, and temporary artifacts.
 
-**17. Vì sao zeroization trong Java khó chứng minh?**
+**17. Why is zeroization hard to prove in Java?**
 
-JVM/provider có thể tạo nhiều bản sao trong heap, dump hoặc internal memory; ghi đè một array không xóa hết.
+The JVM/provider may create multiple copies in the heap, dumps, or internal memory; overwriting a single array does not erase all copies.
 
-**18. FIPS 140-3 validation chứng minh điều gì?**
+**18. What does FIPS 140-3 validation prove?**
 
-Nó đánh giá cryptographic module trong phạm vi và cấu hình xác định, không chứng nhận toàn bộ ứng dụng.
+It evaluates a cryptographic module within a specific scope and configuration, not the entire application.
 
-**19. SP 800-130 liên quan gì đến key lifecycle?**
+**19. How does SP 800-130 relate to the key lifecycle?**
 
-Nó cung cấp framework thiết kế Cryptographic Key Management System.
+It provides a framework for designing a Cryptographic Key Management System.
 
-**20. Assurance lifecycle cần bằng chứng gì?**
+**20. What evidence is required for lifecycle assurance?**
 
-Policy, inventory, approval, provider/module evidence, audit transition, access review, recovery test và destruction record.
+Policies, inventory, approvals, provider/module evidence, audited transitions, access reviews, recovery tests, and destruction records.
 
-## 38. Kết luận
+## 38. Conclusion
 
-Key lifecycle theo NIST bao quát toàn bộ hành trình của key: xác định purpose, generation hoặc establishment, registration, distribution, installation, activation, storage, backup, use, rotation, deactivation, archival, recovery, compromise handling và destruction. Các trạng thái pre-activation, active, deactivated, compromised và destroyed giúp xác định operation nào được phép tại từng thời điểm.
+The NIST key lifecycle encompasses the entire journey of a key: defining purpose, generation or establishment, registration, distribution, installation, activation, storage, backup, usage, rotation, deactivation, archival, recovery, compromise handling, and destruction. The pre-activation, active, deactivated, compromised, and destroyed states define which operations are permitted at any given time.
 
-Cryptoperiod phải phân biệt thời gian dùng key để tạo bảo vệ mới với thời gian cần key để xử lý dữ liệu đã được bảo vệ. Vì vậy rotation, deactivation và destruction là các quyết định khác nhau, phải dựa trên dependency, retention, compromise risk và recovery evidence. Assurance không dừng ở việc chọn thuật toán chuẩn: cần policy, KMS/HSM controls, separation of duties, audit, inventory và bằng chứng vận hành phù hợp với revision NIST/FIPS áp dụng.
+Cryptoperiods must separate the time a key is used to apply new protection from the time it is needed to process previously protected data. Consequently, rotation, deactivation, and destruction are distinct decisions grounded in dependencies, retention, compromise risk, and recovery evidence. Assurance does not stop at picking standard algorithms: it requires policies, KMS/HSM controls, separation of duties, auditing, inventory, and operational evidence aligned with the applicable NIST/FIPS revisions.

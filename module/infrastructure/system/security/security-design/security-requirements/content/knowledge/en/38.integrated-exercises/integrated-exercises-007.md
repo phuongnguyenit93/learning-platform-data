@@ -1,422 +1,422 @@
-# Thực hành tổng hợp: thiết kế session policy
+# Integrated Practice: Designing a Session Policy
 
-## 1. Mục tiêu và đầu ra của bài thực hành
+## 1. Objectives and Outputs of the Exercise
 
-**Session policy** là tập quy tắc quản lý việc tạo, sử dụng, gia hạn trong phạm vi cho phép, nâng mức xác thực, hết hạn và thu hồi phiên. Chính sách cần thể hiện người dùng được tiếp tục hoạt động trong điều kiện nào, khi nào phải xác thực lại và hệ thống thực thi quyết định đó ra sao trên các điểm truy cập.
+A **session policy** is the set of rules governing session creation, usage, permitted renewal, authentication elevation, expiration, and revocation. The policy must express under which conditions users may continue operating, when they must re-authenticate, and how the system enforces those decisions across access points.
 
-Một cookie còn tồn tại trong trình duyệt không chứng minh phiên vẫn hợp lệ. Một token chưa hết hạn không tự chứng minh người dùng vẫn có quyền với tài nguyên. Một thao tác làm mới thông tin truy cập cũng không nhất thiết là một lần xác thực mới.
+A cookie still existing in the browser does not prove a session remains valid. An unexpired token does not by itself prove the user still holds permissions on a resource. Refreshing access credentials is also not necessarily a new authentication event.
 
-Bài thực hành yêu cầu chuyển các mục tiêu bảo mật và nhu cầu sử dụng thành:
+This practice exercise requires turning security goals and usability needs into:
 
-1. Phạm vi, giả định và hồ sơ chính sách theo loại người dùng.
-2. Mô hình dữ liệu, thời gian và trạng thái của phiên.
-3. Bộ yêu cầu có định danh, điều kiện chấp nhận và nguồn rủi ro.
-4. Quy tắc phối hợp giữa phiên, phân quyền và quyền tạm thời.
-5. Ca kiểm thử biên, đồng thời, lỗi phụ thuộc và phục hồi.
-6. Truy vết từ rủi ro tới thiết kế và bằng chứng.
+1. Scope, assumptions, and policy profiles by user type.
+2. Session data, timing, and state models.
+3. Requirement set with IDs, acceptance conditions, and risk sources.
+4. Coordination rules among sessions, authorization, and temporary permissions.
+5. Boundary, concurrency, dependency-failure, and recovery test cases.
+6. Traceability from risks to design and evidence.
 
-Người học nên tự thiết kế bản đầu trước khi đối chiếu với phần mẫu. Các con số trong bài là giả định nghiệp vụ để luyện đặc tả, không phải thời hạn an toàn chung hoặc khuyến nghị áp dụng nguyên trạng cho mọi sản phẩm.
+Learners should design an initial version before comparing against the sample section. Numbers in the exercise are business assumptions for specification practice, not universal safe lifetimes or recommendations to apply verbatim to every product.
 
-## 2. Đề bài và các quyết định đã chốt
+## 2. Problem Statement and Finalized Decisions
 
-### 2.1. Bối cảnh hệ thống
+### 2.1. System Context
 
-Nền tảng học tập phục vụ nhiều tổ chức, có học viên, giảng viên, quản trị viên và nhân viên hỗ trợ. Một người có thể có vai trò khác nhau ở nhiều tổ chức. Các thao tác nhạy cảm gồm xuất báo cáo học viên, thay vai trò và kích hoạt quyền hỗ trợ tạm thời.
+The learning platform serves multiple organizations, with learners, instructors, administrators, and support staff. One person may hold different roles across organizations. Sensitive operations include exporting learner reports, changing roles, and activating temporary support permissions.
 
-Trong bài tập, trình duyệt dùng mã phiên opaque do máy chủ quản lý. Mã này không mang vai trò để trình duyệt tự quyết định quyền. Các ứng dụng di động, token dành cho tích hợp bên ngoài và cơ chế lưu token riêng của chúng nằm ngoài phạm vi; khi mở rộng cần chính sách và bằng chứng tương ứng.
+In this exercise, browsers use server-managed opaque session tokens. These tokens do not carry roles for the browser to decide permissions itself. Mobile apps, external-integration tokens, and their dedicated token storage mechanisms are out of scope; expanding scope requires matching policies and evidence.
 
-Hệ thống có nhiều nút xử lý, kho phiên, nguồn quyền, kênh audit và một đường danh tính dùng chung. Đăng xuất cục bộ phải có hiệu lực trong phạm vi ứng dụng, kể cả khi phiên tại dịch vụ danh tính còn tồn tại.
+The system has multiple processing nodes, a session store, a permission source, an audit channel, and a shared identity path. Local logout must take effect within application scope even if the session at the identity service remains alive.
 
-### 2.2. Hồ sơ chính sách mẫu
+### 2.2. Sample Policy Profiles
 
-| Thuộc tính | Hồ sơ Learner | Hồ sơ Staff |
+| Attribute | Learner profile | Staff profile |
 | --- | --- | --- |
-| Nhóm áp dụng | Tài khoản chỉ có phân loại học viên theo nguồn có thẩm quyền | Tài khoản được phân loại nhân sự, gồm giảng viên, quản trị viên và hỗ trợ |
-| Thời gian không hoạt động tối đa | 30 phút | 15 phút |
-| Thời gian tuyệt đối từ lần xác thực gốc được chấp nhận | 8 giờ | 4 giờ |
-| Số phiên hoạt động đồng thời | Tối đa 3 phiên trên một tài khoản | Tối đa 3 phiên trên một tài khoản |
-| Thao tác nhạy cảm | Phải đủ quyền và đáp ứng mức xác thực riêng nếu được cấp chức năng | Phải đủ quyền và có MFA hoàn thành không quá 5 phút trước thao tác |
-| Quyền hỗ trợ tạm thời | Không được cấp qua hồ sơ này | Tối đa 30 phút, có phạm vi và phê duyệt riêng |
+| Applicable group | Accounts classified solely as learners per authoritative source | Accounts classified as staff, including instructors, admins, and support |
+| Maximum inactivity time | 30 minutes | 15 minutes |
+| Absolute lifetime from accepted root authentication | 8 hours | 4 hours |
+| Concurrent active sessions | Maximum 3 sessions per account | Maximum 3 sessions per account |
+| Sensitive operations | Must hold permissions and meet dedicated auth level if granted such functions | Must hold permissions and have MFA completed no more than 5 minutes before operation |
+| Temporary support permissions | Not granted under this profile | Maximum 30 minutes, with dedicated scope and approval |
 
-Nếu tài khoản thuộc cả hai phân loại, dùng Staff. Khi cần chuyển sang hồ sơ chặt hơn trong một phiên, không được dùng việc đổi hồ sơ để đặt lại mốc xác thực hoặc kéo dài thời gian. Giảm mức ràng buộc cũng không tự kéo dài phiên hiện có; quy tắc tạo phiên mới cần được áp dụng riêng.
+If an account belongs to both classifications, use Staff. When transitioning to a stricter profile mid-session, do not use the profile change to reset authentication timestamps or extend lifetimes. Relaxing constraints also does not automatically extend existing sessions; new-session rules apply separately.
 
-Các quyết định dùng chung:
+Shared decisions:
 
-- Thu hồi chủ động có hiệu lực với yêu cầu mới trong tối đa 60 giây từ khi nguồn phiên hoặc quyền có thẩm quyền ghi nhận thay đổi thành công.
-- Hết hạn do thời gian phải được kiểm tra theo các mốc đã tính; không cộng thêm 60 giây vào thời hạn tự nhiên.
-- Phiên thứ tư bị từ chối; hệ thống không âm thầm đẩy một phiên khác ra ngoài.
-- Người dùng có thể đăng xuất phiên hiện tại; không buộc MFA mới chỉ để kết thúc phiên đó.
-- Quản lý và thu hồi phiên khác của chính mình cần xác thực lại theo mức đã chốt cho thao tác. Bài tập chọn MFA còn mới trong 5 phút cho thao tác này.
-- Khi không thể dùng đường tự phục vụ, việc thu hồi khẩn cấp đi qua quy trình xác minh và thẩm quyền ứng cứu riêng.
+- Active revocation takes effect for new requests within at most 60 seconds from when the authoritative session or permission source records the change successfully.
+- Time-based expiration must be checked against calculated deadlines; do not add 60 seconds onto natural lifetimes.
+- A fourth session is rejected; the system does not silently evict another session.
+- Users may log out of their current session; do not force fresh MFA solely to end that session.
+- Managing and revoking one's own other sessions requires re-authentication at the level finalized for that action. The exercise picks MFA fresh within 5 minutes for this action.
+- When self-service paths cannot be used, emergency revocation goes through separate verification and incident-response authority.
 
-### 2.3. Hoạt động nào được tính là người dùng đang hoạt động?
+### 2.3. What Activities Count as Active User Usage?
 
-Trong bài tập, chỉ hành động nghiệp vụ được phép và do tương tác người dùng tạo ra theo danh sách máy chủ xác định mới cập nhật mốc hoạt động. Heartbeat, polling nền, thông báo đẩy, yêu cầu thất bại và yêu cầu bị từ chối không tự giữ phiên sống.
+In this exercise, only permitted business actions generated by user interaction on a server-defined list update the activity timestamp. Heartbeats, background polling, push notifications, failed requests, and rejected requests do not automatically keep a session alive.
 
-Một phiên nhiều tab vẫn là một phiên nếu dùng cùng mã phiên. Không đếm tab như thiết bị độc lập. Nếu có chức năng xem bài dài hoặc làm bài thi cần điều kiện đặc biệt, phải bổ sung quyết định nghiệp vụ rõ; không âm thầm cho mọi polling kéo dài mọi phiên.
+One session across multiple tabs remains one session if sharing the same session token. Do not count tabs as independent devices. If long-reading or exam features need special conditions, add an explicit business decision rather than silently letting all polling extend all sessions.
 
-## 3. Phân biệt các đối tượng và đồng hồ
+## 3. Distinguishing Objects and Clocks
 
-### 3.1. Các khái niệm dễ bị gộp nhầm
+### 3.1. Concepts Easily Conflated
 
-| Đối tượng | Vai trò | Điều không được suy ra |
+| Object | Role | What must not be inferred |
 | --- | --- | --- |
-| Bản ghi phiên | Trạng thái máy chủ gắn với danh tính và chính sách | Có bản ghi không có nghĩa còn hợp lệ ở mọi thời điểm |
-| Mã phiên | Thông tin do trình duyệt trình ra để liên hệ phiên | Không phải danh sách quyền được tin vì người gọi gửi |
-| Cookie | Cách trình duyệt giữ và gửi mã phiên theo thuộc tính | Cookie chưa bị xóa không làm sống lại phiên đã hết hạn |
-| Thông tin truy cập của một API khác | Cơ chế có vòng đời riêng nếu kiến trúc sử dụng | Hết hoặc còn hạn của nó không tự đồng nhất với phiên trình duyệt |
-| Bằng chứng MFA | Mức và thời điểm một sự kiện xác thực đã hoàn tất | Không tự cấp quyền xuất hoặc quyền quản trị |
-| Grant hỗ trợ | Quyền tạm thời theo tài nguyên, hành động và thời hạn | Không tự tạo phiên mới hoặc kéo dài phiên nền |
-| Phiên tại nhà cung cấp danh tính | Trạng thái tại một hệ thống liên quan | Đăng xuất cục bộ không tự chứng minh đăng xuất mọi hệ thống |
+| Session record | Server state bound to identity and policy | Having a record does not mean valid at all times |
+| Session token | Credential presented by browser to reference a session | Not a trusted role list merely because the caller sent it |
+| Cookie | How the browser stores and sends a session token per attributes | An undeleted cookie does not revive an expired session |
+| Access credential of another API | Mechanism with its own lifecycle if architecture uses one | Its expiration or validity does not equate to the browser session |
+| MFA proof | Level and timestamp of a completed authentication event | Does not automatically grant export or admin permissions |
+| Support grant | Temporary permissions by resource, action, and duration | Does not create a new session or extend the underlying session |
+| Identity-provider session | State at an external related system | Local logout does not prove logout across all systems |
 
-### 3.2. Những mốc nên lưu riêng
+### 3.2. Timestamps Worth Storing Separately
 
-Một mô hình logic có thể có định danh phiên nội bộ, mã công khai để người dùng nhận diện phiên, danh tính, thời điểm tạo, mốc xác thực gốc, mốc hoạt động hợp lệ gần nhất, hồ sơ chính sách, trạng thái, phiên bản và thời điểm thu hồi.
+A logical model may contain internal session ID, public identifier for user-facing session display, identity, creation time, root authentication timestamp, most recent valid activity timestamp, policy profile, state, version, and revocation timestamp.
 
-Mốc MFA cần chỉ ra sự kiện đã xác minh và thời điểm thực hiện thực tế. Không cập nhật nó chỉ vì cookie được cấp lại hoặc vì người dùng vừa gọi một API làm mới.
+MFA timestamps must reflect the verified event and actual completion time. Do not update them merely because a cookie was reissued or because the user just called a refresh API.
 
-Mã công khai trong màn hình quản lý phiên phải khác về vai trò sử dụng với bí mật cho phép truy cập. Việc nhìn thấy danh sách phiên không được tiết lộ mã phiên có thể dùng để đăng nhập hộ.
+Public identifiers in session-management screens must differ in usage role from access-granting secrets. Viewing a session list must not disclose session tokens usable to impersonate a login.
 
-### 3.3. Công thức hiệu lực cơ bản
+### 3.3. Basic Validity Formula
 
-Với một phiên chưa bị thu hồi, phần kiểm tra thời gian có thể mô tả như sau:
+For an unrevoked session, time checks can be described as:
 
 ```text
 idleDeadline = lastMeaningfulActivityAt + idleLimit
 absoluteDeadline = rootAuthenticatedAt + absoluteLimit
 
-Phiên chỉ có thể hợp lệ khi:
+A session can be valid only when:
   now < idleDeadline
-  và now < absoluteDeadline
-  và trạng thái cho phép sử dụng
-  và các điều kiện xác minh bắt buộc khác được đáp ứng.
+  and now < absoluteDeadline
+  and state permits usage
+  and other mandatory verification conditions are satisfied.
 ```
 
-Tại đúng một deadline, phiên hết hiệu lực theo quy tắc đã chọn. Thời gian do nguồn có thẩm quyền cung cấp; không tin đồng hồ trình duyệt để kéo dài phiên. Phải xác định độ phân giải và cách xử lý sai lệch có liên quan, thay vì thêm dung sai ngầm.
+Right at a deadline, the session expires per the chosen rule. Time is supplied by an authoritative source; do not trust the browser clock to extend a session. Define resolution and relevant skew handling rather than adding silent grace buffers.
 
-Quyền thực hiện hành động vẫn phải được đánh giá riêng sau khi xác lập phiên hợp lệ. Công thức này không thay cho chính sách authorization.
+Action permissions must still be evaluated separately after establishing a valid session. This formula does not replace authorization policy.
 
-## 4. Rủi ro và mục tiêu bảo vệ
+## 4. Risks and Protection Goals
 
-| Rủi ro | Kịch bản | Mục tiêu chính sách |
+| Risk | Scenario | Policy goal |
 | --- | --- | --- |
-| R-SP-01 | Mã phiên bị lấy và tái sử dụng | Giới hạn cửa sổ sử dụng, bảo vệ cách lưu và hỗ trợ thu hồi |
-| R-SP-02 | Mã có từ trước xác thực được dùng để giữ quyền sau đăng nhập | Ràng buộc chuyển trạng thái và xoay mã đúng cách |
-| R-SP-03 | Polling hoặc làm mới kéo dài phiên vô hạn | Phân biệt hoạt động thực, idle limit và absolute limit |
-| R-SP-04 | Phiên hợp lệ được dùng để thực hiện thao tác quá nhạy cảm | Kiểm tra lại quyền và độ mới xác thực theo thao tác |
-| R-SP-05 | Phiên cũ hoặc điểm API khác bỏ qua thu hồi | Thực thi thời hạn và trạng thái trên mọi đường thuộc phạm vi |
-| R-SP-06 | Nhiều yêu cầu đăng nhập vượt số phiên cho phép | Quản lý giới hạn đồng thời một cách nhất quán |
-| R-SP-07 | Trình duyệt bị dẫn thực hiện thay đổi ngoài ý muốn | Kiểm soát yêu cầu thay đổi trạng thái ngoài cookie phiên |
-| R-SP-08 | Khôi phục kho phiên làm mã đã thu hồi hoạt động lại | Đối chiếu trạng thái hiện hành trước mở lại |
-| R-SP-09 | Không biết ai đã tạo, nâng mức hoặc thu hồi phiên | Giữ audit đủ điều tra mà không lộ bí mật phiên |
+| R-SP-01 | Session token stolen and reused | Limit usage window, protect storage, and support revocation |
+| R-SP-02 | Pre-authentication token used to retain access post-login | Bind state transitions and rotate tokens properly |
+| R-SP-03 | Polling or refreshes extend sessions indefinitely | Separate real activity, idle limit, and absolute limit |
+| R-SP-04 | Valid session used to perform overly sensitive operations | Re-verify permissions and auth freshness per operation |
+| R-SP-05 | Stale sessions or other API endpoints bypass revocation | Enforce lifetimes and state across all in-scope paths |
+| R-SP-06 | Multiple logins exceed allowed session count | Manage concurrency limits consistently |
+| R-SP-07 | Browser tricked into unwanted state changes | Control state-changing requests beyond the session cookie |
+| R-SP-08 | Restoring session store reactivates revoked tokens | Reconcile current state before reopening |
+| R-SP-09 | Unknown who created, elevated, or revoked a session | Preserve investigative audit without exposing session secrets |
 
-Một chính sách không loại bỏ hết rủi ro từ thiết bị hoặc trình duyệt bị kiểm soát. Cần ghi giới hạn đó và liên kết với các biện pháp khác. Không dùng IP hoặc dấu hiệu thiết bị như bằng chứng danh tính tuyệt đối nếu thiết kế chỉ coi chúng là tín hiệu rủi ro.
+A policy cannot eliminate all risk from a compromised device or browser. Document that limit and link to other measures. Do not use IP or device signals as absolute proof of identity if the design treats them only as risk signals.
 
-## 5. Thiết kế các quyết định vòng đời
+## 5. Designing Lifecycle Decisions
 
-### 5.1. Tạo phiên và làm mới trong giới hạn
+### 5.1. Creation and Renewal Within Limits
 
-Tạo phiên phải dựa trên kết quả xác thực đã được máy chủ xác minh, đúng đối tượng và ngữ cảnh. Mã phiên mới cần được sinh theo chính sách về bí mật và nguồn ngẫu nhiên đã phê duyệt, không do người dùng chọn.
+Session creation must rely on server-verified authentication results, matching audience and context. New session tokens must be generated under approved secret and randomness policies, never caller-chosen.
 
-Một hành động hợp lệ có thể cập nhật `lastMeaningfulActivityAt`; việc đó không thay `rootAuthenticatedAt`. Cấp lại cookie, đổi mã kỹ thuật hoặc tái kết nối cũng không tự đặt lại giới hạn tuyệt đối.
+A valid action may update `lastMeaningfulActivityAt`; doing so does not change `rootAuthenticatedAt`. Reissuing cookies, rotating technical tokens, or reconnecting also does not reset the absolute limit.
 
-Nếu sử dụng dịch vụ danh tính chung, kết quả quay về mà không có xác thực mới không được tự tạo một mốc xác thực mới. Muốn bắt đầu một cửa sổ tuyệt đối mới phải có sự kiện xác thực đáp ứng điều kiện đã chọn và bằng chứng có thể xác minh.
+When using a shared identity service, a returning result without fresh authentication must not create a new authentication timestamp. Starting a new absolute window requires an authentication event meeting chosen criteria with verifiable proof.
 
-### 5.2. Step-up và quyền tạm thời
+### 5.2. Step-Up and Temporary Permissions
 
-Step-up là nâng mức hoặc làm mới bằng chứng xác thực để thực hiện một thao tác. Trong bài tập, thao tác nhạy cảm của Staff cần MFA có tuổi từ 0 đến 5 phút, bao gồm đúng 5 phút. Bằng chứng ở tương lai không được coi là rất mới nếu không có quy tắc sai lệch được phê duyệt.
+Step-up means elevating or refreshing authentication proof to perform an operation. In this exercise, Staff sensitive operations require MFA aged 0 to 5 minutes, inclusive of 5 minutes. Future-dated proof must not count as "very fresh" unless an approved skew rule applies.
 
-MFA mới không kéo dài phiên vượt giới hạn tuyệt đối hiện hành chỉ bằng cách cập nhật một trường. Nó cũng không cấp quyền nghiệp vụ mới nếu người dùng chưa có quyền tương ứng.
+Fresh MFA does not extend a session past its current absolute limit merely by updating one field. Nor does it grant new business permissions if the user lacks corresponding rights.
 
-Grant hỗ trợ có khoảng riêng `startsAt <= now < expiresAt`. Thời hạn grant không được vượt điều kiện hiệu lực của phiên theo cách cho phép tiếp tục dùng khi phiên đã hết hạn. Phiên còn sống cũng không làm grant tự gia hạn.
+Support grants have their own interval `startsAt <= now < expiresAt`. Grant duration must not override session validity to allow continued access when the session has expired. A live session also does not auto-extend a grant.
 
-### 5.3. Xoay mã và các yêu cầu đang chạy
+### 5.3. Token Rotation and In-Flight Requests
 
-Cần xoay mã khi chuyển từ chưa xác thực sang đã xác thực và khi hoàn tất thay đổi mức bảo vệ được thiết kế cần xoay. Mã cũ phải bị vô hiệu tại nguồn khi chuyển đổi; các điểm thực thi phải tuân theo giới hạn lan truyền đã chốt.
+Rotate tokens when transitioning from unauthenticated to authenticated and upon completing protection-level changes designed to require rotation. Old tokens must be invalidated at the source upon transition; enforcement points must adhere to finalized propagation limits.
 
-Mã trước xác thực không được trở thành mã đã xác thực. Khi nâng mức, mã cũ không được kế thừa mức mới hoặc grant mới; chỉ mã và bản ghi được ràng buộc đúng mới dùng được trạng thái đó. Điều này cần được kiểm tra cả khi nhiều tab hoặc yêu cầu đồng thời đang hoạt động.
+Pre-authentication tokens must not become authenticated tokens. On elevation, old tokens must not inherit the new level or new grant; only properly bound tokens and records may use that state. Verify this even when multiple tabs or concurrent requests are active.
 
-Nếu có cơ chế xoay định kỳ hoặc khoảng chấp nhận mã cũ, phải đặc tả phạm vi và điều kiện riêng. Không tự thêm một khoảng ân hạn không được kiểm soát chỉ để các tab không báo lỗi.
+If periodic rotation or a grace window accepting old tokens exists, specify scope and conditions explicitly. Do not add an uncontrolled grace period merely to stop tabs from throwing errors.
 
-## 6. Mô hình trạng thái và đường sử dụng
+## 6. State Model and Usage Paths
 
 ```mermaid
 stateDiagram-v2
     [*] --> ChuaXacThuc
-    ChuaXacThuc --> DangHoatDong: Xac thuc hop le va du dieu kien tao phien
-    DangHoatDong --> CanStepUp: Thao tac can bang chung moi hon
-    CanStepUp --> DangHoatDong: Step up dat va rang buoc dung trang thai
-    DangHoatDong --> HetHan: Cham idle hoac absolute deadline
-    CanStepUp --> HetHan: Cham deadline cua phien
-    DangHoatDong --> DaThuHoi: Dang xuat hoac lenh thu hoi
-    CanStepUp --> DaThuHoi: Lenh thu hoi
+    ChuaXacThuc --> DangHoatDong: Valid auth and session creation conditions met
+    DangHoatDong --> CanStepUp: Operation requires fresher proof
+    CanStepUp --> DangHoatDong: Step up succeeds and state binds properly
+    DangHoatDong --> HetHan: Idle or absolute deadline reached
+    CanStepUp --> HetHan: Session deadline reached
+    DangHoatDong --> DaThuHoi: Logout or revocation command
+    CanStepUp --> DaThuHoi: Revocation command
     HetHan --> [*]
     DaThuHoi --> [*]
 ```
 
-`CanStepUp` mô tả điều kiện của thao tác đang yêu cầu, không nhất thiết có nghĩa mọi thao tác cơ bản đều bị khóa. Cần quyết định rõ ứng dụng có cho tiếp tục các thao tác khác còn hợp lệ hay không. Trong bài tập, thao tác cơ bản được tiếp tục nếu phiên và quyền tương ứng vẫn hợp lệ; thao tác nhạy cảm chưa đủ bằng chứng thì không được thực hiện.
+`CanStepUp` describes the condition of the requested operation and does not necessarily mean all basic operations are locked. Explicitly decide whether the application allows other still-valid operations to continue. In this exercise, basic operations may continue if the session and corresponding permissions remain valid; sensitive operations lacking sufficient proof must not execute.
 
-Trạng thái hết hạn hoặc đã thu hồi không tự chuyển lại hoạt động bằng polling hay khôi phục cookie. Cần một quá trình tạo phiên mới đáp ứng chính sách.
+Expired or revoked states do not automatically transition back to active via polling or restoring cookies. A policy-compliant new-session creation flow is required.
 
-Nếu hệ thống có nhiều lớp kiểm tra, lập danh sách API, worker, điểm tải và kênh quản trị áp dụng phiên hoặc quyền ủy nhiệm từ phiên. Mỗi lớp cần biết trạng thái nào phải xác minh, không mặc định lớp phía trước luôn làm thay.
+If the system has multiple checking layers, list APIs, workers, download points, and admin channels that consume sessions or session-delegated permissions. Each layer must know which state to verify instead of assuming an upstream layer always handles it.
 
-## 7. Bộ yêu cầu mẫu có thể đo và kiểm chứng
+## 7. Sample Measurable and Verifiable Requirements
 
-### SP-01 — Tạo phiên từ xác thực đáng tin cậy
+### SP-01 — Create Sessions from Trusted Authentication
 
-Máy chủ chỉ tạo phiên đã xác thực từ bằng chứng đáp ứng chính sách, được xác minh đúng danh tính, ngữ cảnh và điều kiện cần thiết. Mã trước xác thực hoặc mã do người gọi lựa chọn không được dùng làm mã phiên đã xác thực.
+The server creates authenticated sessions only from policy-compliant credentials verified for identity, context, and required conditions. Pre-authentication or caller-chosen tokens must not be used as authenticated session tokens.
 
-Tiêu chí: đăng nhập thành công cấp trạng thái mới đúng danh tính; đăng nhập thất bại không tạo phiên có quyền; mã cũ không được dùng để truy cập như phiên mới. Mốc xác thực gốc phản ánh sự kiện được chấp nhận, không phải thời điểm trả giao diện.
+Criteria: successful login issues fresh state for the right identity; failed login creates no privileged session; old tokens cannot access as the new session. Root authentication timestamp reflects the accepted event, not UI rendering time.
 
-### SP-02 — Bảo vệ thông tin phiên trên trình duyệt và đường truyền
+### SP-02 — Protect Session Credentials in Browser and Transit
 
-Mã phiên chỉ được truyền qua đường được chính sách cho phép và cookie có thuộc tính bảo vệ đã chốt. Không đưa mã vào URL, nội dung báo cáo, log hoặc dữ liệu mà mã phía client không cần đọc. Không cấp dữ liệu bảo vệ qua đường truyền không đáp ứng yêu cầu.
+Session tokens may traverse only policy-permitted channels, and cookies must carry finalized protective attributes. Never put tokens in URLs, report contents, logs, or data client-side scripts do not need to read. Never serve protected data over non-compliant transport.
 
-Tiêu chí: kiểm tra thuộc tính cookie, mọi đường gửi, thông báo lỗi và log; không chỉ kiểm tra một phản hồi đăng nhập. Hành vi chuyển hướng không được làm bí mật bị gửi trước qua đường không được phép.
+Criteria: check cookie attributes, all transmission paths, error messages, and logs; do not check a single login response alone. Redirect behaviors must not cause secrets to be sent first over disallowed paths.
 
-### SP-03 — Thực thi idle timeout
+### SP-03 — Enforce Idle Timeout
 
-Mọi điểm sử dụng phiên trong phạm vi phải từ chối phiên tại và sau idle deadline. Chỉ các hành động trong danh sách hoạt động hợp lệ, đã đáp ứng điều kiện phiên và quyền, mới được cập nhật mốc hoạt động.
+Every in-scope session-consuming point must reject sessions at and past the idle deadline. Only actions on the valid-activity list that already satisfied session and permission conditions may update the activity timestamp.
 
-Tiêu chí: thử trước, đúng và sau deadline; polling nền, heartbeat, yêu cầu bị từ chối hoặc dữ liệu thời gian do trình duyệt gửi không kéo dài phiên. Hoạt động hợp lệ trước hạn cập nhật đúng mốc nhưng không đổi giới hạn tuyệt đối.
+Criteria: test before, at, and after deadline; background polling, heartbeats, rejected requests, or browser-sent timestamps do not extend the session. Valid activities before deadline update the timestamp accurately without changing the absolute limit.
 
-### SP-04 — Thực thi absolute timeout
+### SP-04 — Enforce Absolute Timeout
 
-Phiên phải hết hiệu lực tại `rootAuthenticatedAt + absoluteLimit` theo hồ sơ áp dụng, kể cả khi liên tục có hoạt động hợp lệ. Đổi mã, cấp lại cookie hoặc làm mới thông tin kỹ thuật không được đặt lại mốc gốc khi chưa có sự kiện xác thực mới đáp ứng chính sách.
+Sessions must expire at `rootAuthenticatedAt + absoluteLimit` per the applicable profile, even under continuous valid activity. Token rotation, cookie reissuance, or refreshing technical credentials must not reset the root timestamp without a new policy-compliant authentication event.
 
-Tiêu chí: hoạt động sát hạn không làm phiên vượt hạn; kết quả quay lại từ dịch vụ danh tính với mốc xác thực cũ không bị ghi thành xác thực vừa hoàn tất.
+Criteria: activity right near the deadline does not push the session past the limit; returning results from the identity service with an old authentication timestamp are not recorded as just-completed authentication.
 
-### SP-05 — Xác thực mới cho thao tác nhạy cảm
+### SP-05 — Fresh Authentication for Sensitive Operations
 
-Trước thao tác nhạy cảm được liệt kê, máy chủ phải kiểm tra mức xác thực và thời điểm MFA đã được xác minh, đồng thời kiểm tra quyền nghiệp vụ. Với Staff trong bài tập, tuổi MFA phải trong khoảng từ 0 đến 5 phút, bao gồm hai đầu.
+Before listed sensitive operations, the server must check authentication level and verified MFA timestamp alongside business permissions. For Staff in this exercise, MFA age must fall between 0 and 5 minutes inclusive.
 
-Tiêu chí: thiếu bằng chứng, sai mức, quá hạn hoặc không xác minh được không tạo hiệu ứng của thao tác nhạy cảm. MFA hợp lệ không cho phép thao tác mà người dùng vốn không có quyền.
+Criteria: missing proof, wrong level, expired, or unverifiable proof produces no sensitive-operation side effects. Valid MFA does not permit operations the user otherwise lacks permission for.
 
-### SP-06 — Xoay mã không truyền quyền mới cho mã cũ
+### SP-06 — Rotation Does Not Propagate New Privileges to Old Tokens
 
-Chuyển trạng thái cần xoay mã phải tạo và ràng buộc mã mới, vô hiệu mã cũ tại nguồn và không sao chép quyền mới sang mã cũ. Những điểm thực thi phải phản ánh thu hồi mã cũ trong giới hạn lan truyền đã chọn.
+State transitions requiring rotation must generate and bind a new token, invalidate the old token at the source, and not copy new privileges onto the old token. Enforcement points must reflect old-token revocation within the chosen propagation limit.
 
-Tiêu chí: mã trước đăng nhập không truy cập được như phiên đã đăng nhập; sau step-up, mã cũ không nhận mức mới; không tạo thêm một phiên độc lập làm vượt hạn mức chỉ vì thay mã của cùng phiên logic.
+Criteria: pre-login tokens cannot access as authenticated sessions; after step-up, old tokens receive no elevated level; rotating a single logical session must not count as creating an extra independent session exceeding limits.
 
-### SP-07 — Đăng xuất và thu hồi có phạm vi rõ
+### SP-07 — Scoped Logout and Revocation
 
-Đăng xuất phiên hiện tại phải ghi nhận vô hiệu tại nguồn và yêu cầu trình duyệt xóa cookie tương ứng theo đúng thuộc tính phạm vi. Máy chủ phải từ chối yêu cầu mới bằng thông tin đã thu hồi trong tối đa 60 giây từ mốc nguồn ghi nhận thành công.
+Current-session logout must record invalidation at the source and instruct the browser to clear the corresponding cookie with matching scope attributes. The server must reject new requests using revoked credentials within at most 60 seconds from when the source records success.
 
-Thu hồi phiên khác và toàn bộ phiên phải có hành động, quyền và yêu cầu xác thực tương ứng. Người dùng chỉ quản lý phiên của mình; đường ứng cứu có thẩm quyền riêng. Không đồng nhất đăng xuất cục bộ với đăng xuất tại mọi dịch vụ danh tính hoặc ứng dụng khác.
+Revoking other sessions and all sessions must have matching actions, permissions, and authentication requirements. Users manage only their own sessions; incident-response paths have separate authority. Do not equate local logout with logout at every identity service or external application.
 
-Tiêu chí: phát lại cookie cũ trên từng điểm thực thi; thử thu hồi phiên của người khác; kiểm tra trạng thái một phần nếu có nơi chưa thực thi. Xóa cookie phía trình duyệt mà máy chủ vẫn chấp nhận mã sau giới hạn là không đạt.
+Criteria: replay old cookies at every enforcement point; try revoking someone else's session; check partial states if any point lacks enforcement. Clearing the browser cookie while the server still accepts the token past the deadline fails.
 
-### SP-08 — Giới hạn ba phiên hoạt động
+### SP-08 — Limit of Three Active Sessions
 
-Hệ thống phải giữ tối đa ba phiên hoạt động trên một tài khoản theo định nghĩa trạng thái đã chốt. Khi đã đủ ba, tạo phiên mới phải bị từ chối mà không âm thầm thu hồi phiên khác. Phiên hết hạn hoặc đã thu hồi không được tiếp tục chiếm hạn mức ngoài quy tắc dọn trạng thái đã định.
+The system must maintain at most three active sessions per account per the finalized state definition. Once at three, creating a new session must be rejected without silently revoking another session. Expired or revoked sessions must not continue occupying quota outside defined state cleanup rules.
 
-Tiêu chí: hai yêu cầu tạo phiên tranh vị trí thứ ba không làm tổng thành bốn. Xoay mã của cùng phiên không được đếm thành hai phiên; lỗi giữa các bước không để lại chỗ chiếm hoặc phiên dùng được ngoài ý muốn.
+Criteria: two login requests racing for the third slot must not result in four. Rotating a single session must not count as two; mid-step failures must leave neither phantom occupied slots nor unintended usable sessions.
 
-### SP-09 — Phiên không thay thế quyết định quyền
+### SP-09 — Sessions Do Not Replace Authorization Decisions
 
-Mỗi hành động phải kiểm tra quyền với đúng tổ chức, tài nguyên và trạng thái theo yêu cầu authorization. Đổi tổ chức làm việc không được mang quyền của tổ chức trước sang tổ chức mới chỉ vì dùng cùng phiên.
+Every action must check permissions against the right organization, resource, and state per authorization requirements. Switching active organization must not carry prior organization permissions to the new organization merely because the same session is used.
 
-Tiêu chí: phiên hợp lệ nhưng thiếu quyền vẫn bị từ chối; thay tổ chức, vai trò hoặc quan hệ tài nguyên không dùng nhầm cache quyền. Danh tính kỹ thuật xử lý tác vụ không làm mất liên kết tới chủ thể và phạm vi được phép.
+Criteria: a valid session lacking permissions is still denied; changing organization, role, or resource relation does not misuse permission caches. Technical identities processing jobs must preserve links to the principal and permitted scope.
 
-### SP-10 — Quyền tạm thời độc lập với tuổi phiên
+### SP-10 — Temporary Permissions Independent of Session Age
 
-Grant hỗ trợ phải có chủ thể, tổ chức, tài nguyên, hành động, phê duyệt và khoảng thời gian riêng. Chỉ sử dụng khi cả phiên lẫn grant đều hợp lệ. Làm mới hoạt động phiên không được gia hạn grant; MFA mới không tự thay phê duyệt.
+Support grants must specify principal, organization, resource, action, approval, and dedicated time window. Allow use only when both session and grant are valid. Refreshing session activity must not extend grants; fresh MFA does not substitute for approval.
 
-Tiêu chí: phiên còn sống nhưng grant hết hạn bị từ chối trên đường quyền đó; grant còn hạn nhưng phiên hết hiệu lực cũng không được dùng. Quyền độc lập khác, nếu có, phải được đánh giá riêng để tránh nhầm kết quả.
+Criteria: live session with expired grant is denied on that path; active grant with invalid session cannot be used either. Other independent permissions, if any, must be evaluated separately to avoid misleading results.
 
-### SP-11 — Chống yêu cầu thay đổi trạng thái ngoài ý muốn
+### SP-11 — Prevent Unintended State-Changing Requests
 
-Các thao tác thay đổi trạng thái dựa trên cookie, gồm quản lý phiên và quyền, phải có cơ chế xác minh yêu cầu theo chính sách chống CSRF đã chọn. Thuộc tính cookie không được coi là bằng chứng duy nhất rằng mọi yêu cầu đều do người dùng chủ động tạo.
+Cookie-based state-changing operations, including session and permission management, must enforce request-verification mechanisms per the chosen anti-CSRF policy. Cookie attributes alone must not be treated as sole proof that every request was intentionally user-initiated.
 
-Tiêu chí: yêu cầu thiếu hoặc sai bằng chứng chống CSRF theo hợp đồng không thực hiện thay đổi. Các thao tác đọc không được vô tình tạo hiệu ứng thay đổi bảo mật chỉ vì truy cập đường dẫn.
+Criteria: requests missing or having invalid anti-CSRF proof per contract perform no changes. Read operations must not inadvertently cause security state changes merely upon URL access.
 
-### SP-12 — Audit vòng đời không lộ bí mật
+### SP-12 — Lifecycle Audit Without Secret Exposure
 
-Tạo, thất bại xác thực liên quan, step-up, xoay mã, hết hạn, thu hồi và thao tác quản lý phiên phải có sự kiện theo phạm vi đã chốt. Sự kiện cần liên hệ chủ thể, phiên bằng định danh tham chiếu an toàn, hành động, kết quả, chính sách, thời điểm và người ra lệnh nếu khác.
+Creation, related authentication failures, step-up, rotation, expiration, revocation, and session-management operations must emit events per finalized scope. Events must link principal, session via safe reference ID, action, outcome, policy, timestamp, and commanding actor if different.
 
-Không ghi mã phiên có thể dùng để truy cập, mật khẩu, token hoặc bằng chứng bí mật vào log. Tiêu chí gồm truy vết chuỗi vòng đời và kiểm tra dữ liệu cấm trên cả đường lỗi.
+Do not log usable session tokens, passwords, tokens, or secret credentials. Criteria include tracing lifecycle chains and checking prohibited data across failure paths too.
 
-### SP-13 — Hành vi khi nguồn phiên hoặc quyền lỗi
+### SP-13 — Behavior When Session or Permission Sources Fail
 
-Khi không xác minh được trạng thái bắt buộc, hệ thống không được mặc định coi cookie hoặc dữ liệu cũ là đủ để tiếp tục hành động bảo vệ. Cơ chế lưu đệm được phép phải có phạm vi, điều kiện hiệu lực và giới hạn tương thích với thời hạn và thu hồi.
+When mandatory state cannot be verified, the system must not assume cookies or stale data suffice to continue protected actions. Permitted caches must have scopes, validity conditions, and limits compatible with lifetimes and revocation.
 
-Tiêu chí: timeout, lỗi một nút, mất nguồn quyền và dữ liệu phiên không nhất quán không tạo phiên vô hạn hoặc mở quyền. Đường quản lý sự cố cần báo được trạng thái chưa hoàn tất; mục tiêu khả dụng phải được xử lý bằng thiết kế phù hợp, không tự tắt kiểm tra.
+Criteria: timeouts, single-node failures, lost permission sources, and inconsistent session data create no infinite sessions or open privileges. Incident-management paths must report incomplete states; availability goals must be solved via proper design rather than disabling checks.
 
-### SP-14 — Phục hồi không làm sống lại phiên cũ
+### SP-14 — Recovery Does Not Revive Old Sessions
 
-Trước khi mở lại các đường sử dụng phiên sau phục hồi, phải đối chiếu thông tin phiên, thu hồi, mốc thời gian và grant với nguồn hiện hành được thiết kế cho tình huống đó. Thông tin không xác minh được còn hợp lệ phải bị từ chối hoặc yêu cầu tạo phiên mới theo chính sách.
+Before reopening session-consuming paths after recovery, reconcile session info, revocations, timestamps, and grants against the current authoritative source designed for that scenario. Info unverifiable as still valid must be rejected or require new session creation per policy.
 
-Tiêu chí: phục hồi bản sao trước lúc đăng xuất, thu hồi hoặc hết grant; những trạng thái cũ không được cấp quyền trở lại. Khóa hoặc cấu hình cần thiết phải sẵn sàng hợp lệ, nhưng không nới quyền chỉ để phục hồi thành công.
+Criteria: restore a backup predating logout, revocation, or grant expiration; old states must not regain access. Required keys or configs must be validly ready, without relaxing permissions merely to make recovery succeed.
 
-## 8. Đặc tả cách giữ phiên trong trình duyệt
+## 8. Specifying Browser Session Retention
 
-### 8.1. Ví dụ cookie cho kiến trúc bài tập
+### 8.1. Example Cookie for the Exercise Architecture
 
-Một phản hồi minh họa có thể là:
+An illustrative response could be:
 
 ```http
 Set-Cookie: sid=<opaque-session-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong ví dụ, không đặt `Domain` để cookie có phạm vi host theo cách sử dụng đã chọn. Cần đối chiếu thực tế các đường ứng dụng, cách triển khai và hợp đồng trình duyệt; dòng minh họa không tự là cấu hình đầy đủ cho mọi môi trường.
+In the example, omitting `Domain` gives host-only scoping per chosen usage. Verify actual application paths, deployment setup, and browser contracts; an illustrative line is not a complete configuration for all environments.
 
-`Secure` giới hạn cách gửi theo cơ chế trình duyệt; `HttpOnly` hạn chế script đọc giá trị cookie; `SameSite` ảnh hưởng cách gửi trong bối cảnh khác site. Những thuộc tính này không tự ngăn một script cùng nguồn đã bị kiểm soát thực hiện hành động qua phiên, và không thay toàn bộ cơ chế chống CSRF.
+`Secure` restricts transmission per browser mechanics; `HttpOnly` restricts script reads of cookie values; `SameSite` affects sending in cross-site contexts. These attributes do not block a compromised same-origin script from acting through the session, and do not replace complete anti-CSRF controls.
 
-Không có thời hạn cookie cố định trong ví dụ không có nghĩa đóng trình duyệt chắc chắn vô hiệu phiên máy chủ. Trình duyệt có thể có hành vi khôi phục trạng thái; chính sách máy chủ mới quyết định phiên có còn được dùng hay không.
+Having no fixed cookie expiration in the example does not mean closing the browser reliably invalidates the server session. Browsers may restore session state; server policy decides whether the session remains usable.
 
-### 8.2. Xóa cookie và xác minh phía máy chủ
+### 8.2. Cookie Deletion and Server-Side Verification
 
-Đăng xuất cần xử lý cả trạng thái nguồn và cookie đúng tên, đường dẫn, phạm vi đã dùng. Nếu chỉ thay giao diện hoặc xóa một cookie không đúng phạm vi, mã cũ có thể vẫn được gửi hoặc vẫn sử dụng được khi bị phát lại.
+Logout must handle both source state and the cookie matching the exact name, path, and scope used. Changing UI only or clearing a mismatched-scope cookie may leave old tokens still transmitted or replayable.
 
-Kiểm thử phải dùng lại thông tin phiên đã giữ trong môi trường thử để xác minh máy chủ, không chỉ quan sát cookie biến mất trên màn hình.
+Tests must reuse session credentials captured in the test environment to verify the server, rather than merely observing the cookie disappear on screen.
 
-### 8.3. IP, thiết bị và nhiều tab
+### 8.3. IP, Device, and Multiple Tabs
 
-IP hoặc dấu hiệu thiết bị có thể hỗ trợ nhận diện rủi ro, nhưng đổi mạng không tự chứng minh bị chiếm phiên. Nếu dùng chúng để chặn hoặc yêu cầu step-up, ghi điều kiện và hành vi cụ thể, đồng thời xem nhu cầu người dùng đổi mạng hợp lệ.
+IP or device signals can assist risk detection, but network changes do not prove session hijacking. If using them to block or trigger step-up, record explicit conditions and behaviors while considering legitimate user network changes.
 
-Nhiều tab dùng cùng phiên cần xử lý trạng thái nhất quán. Cấp quyền mới ở một tab không được làm các mã cũ hoặc bản sao trạng thái ngoài ràng buộc nhận quyền mới không kiểm soát.
+Multiple tabs sharing a session must handle state consistently. Granting new permissions in one tab must not let old tokens or unbound state copies gain new privileges uncontrollably.
 
-## 9. Thiết kế bộ kiểm thử chính sách
+## 9. Designing the Policy Test Suite
 
-### 9.1. Ma trận ca cốt lõi
+### 9.1. Core Case Matrix
 
-| Ca | Điều kiện | Kết quả mong đợi |
+| Case | Condition | Expected outcome |
 | --- | --- | --- |
-| TC-SP-01 | Mã có trước đăng nhập được dùng sau đăng nhập | Không dùng được như mã phiên đã xác thực |
-| TC-SP-02 | Yêu cầu ngay trước, đúng và sau idle deadline | Đúng biên đã chọn, không kéo dài bằng yêu cầu bị từ chối |
-| TC-SP-03 | Polling nền liên tục nhưng không có hoạt động được tính | Vẫn hết idle theo quy tắc |
-| TC-SP-04 | Hoạt động hợp lệ liên tục tới absolute deadline | Không vượt thời hạn tuyệt đối |
-| TC-SP-05 | MFA có tuổi 5 phút, ngay sau đó và mốc ở tương lai | Đánh giá đúng điều kiện độ mới, không tự tạo quyền nghiệp vụ |
-| TC-SP-06 | Phát lại mã cũ sau xoay hoặc thu hồi | Không kế thừa quyền mới và không còn dùng được sau giới hạn tương ứng |
-| TC-SP-07 | Hai đăng nhập tranh chỗ thứ ba | Không vượt tổng ba phiên, không đẩy phiên khác ngoài chính sách |
-| TC-SP-08 | Phiên còn sống nhưng grant hết hạn, và ngược lại | Chỉ cho phép khi mọi điều kiện của đường quyền đều hợp lệ |
-| TC-SP-09 | Phiên A đổi sang tổ chức B không có quyền tương ứng | Không dùng quyền hoặc cache của A cho B |
-| TC-SP-10 | Yêu cầu thay đổi trạng thái thiếu kiểm tra CSRF theo hợp đồng | Không thực hiện thay đổi |
-| TC-SP-11 | Nguồn phiên hoặc quyền lỗi, một nút còn dữ liệu cũ | Không bỏ qua deadline và giới hạn thu hồi |
-| TC-SP-12 | Phục hồi bản sao trước khi phiên bị thu hồi | Không tái kích hoạt phiên hoặc grant cũ |
-| TC-SP-13 | Đăng xuất cục bộ khi phiên danh tính ngoài vẫn tồn tại | Phiên ứng dụng cũ vẫn bị từ chối; tạo lại phải theo chính sách xác thực |
+| TC-SP-01 | Pre-login token used post-login | Unusable as an authenticated session token |
+| TC-SP-02 | Request right before, at, and after idle deadline | Matches chosen boundary; not extended by rejected requests |
+| TC-SP-03 | Continuous background polling with no counted activity | Still expires idle per rules |
+| TC-SP-04 | Continuous valid activity up to absolute deadline | Does not exceed absolute lifetime |
+| TC-SP-05 | MFA aged 5 minutes, right after, and future-dated | Evaluates freshness accurately; creates no business permissions |
+| TC-SP-06 | Replay old token after rotation or revocation | Inherits no new privileges and stops working past matching limit |
+| TC-SP-07 | Two logins racing for the third slot | Total does not exceed three sessions; no out-of-policy eviction |
+| TC-SP-08 | Live session with expired grant, and vice versa | Allowed only when all conditions of the permission path hold |
+| TC-SP-09 | Session A switches to org B lacking matching permissions | Does not reuse A's permissions or caches for B |
+| TC-SP-10 | State-changing request missing anti-CSRF check per contract | Performs no changes |
+| TC-SP-11 | Session or permission source fails; one node holds stale data | Does not bypass deadlines or revocation limits |
+| TC-SP-12 | Restore backup predating session revocation | Does not reactivate old sessions or grants |
+| TC-SP-13 | Local logout while external identity session still exists | Old app session remains denied; re-creation follows auth policy |
 
-### 9.2. Ví dụ ca absolute timeout
+### 9.2. Example Absolute Timeout Case
 
 ```text
-Cho trước:
-  - Phiên Staff có mốc xác thực gốc T0.
-  - Absolute limit là 4 giờ.
-  - Người dùng có hoạt động hợp lệ thường xuyên nên chưa chạm idle limit.
+Given:
+  - Staff session has root authentication timestamp T0.
+  - Absolute limit is 4 hours.
+  - User performs regular valid activities so idle limit is never hit.
 
-Khi:
-  - Gửi một yêu cầu tại T0 + 4 giờ.
+When:
+  - A request is sent at T0 + 4 hours.
 
-Thì:
-  - Phiên không được dùng để thực hiện hành động bảo vệ.
-  - Cookie vừa được cấp lại trước đó không làm thay mốc T0.
-  - Tạo phiên mới chỉ được thực hiện qua quy trình đáp ứng chính sách.
+Then:
+  - Session must not be used to perform protected actions.
+  - Cookies reissued earlier do not shift T0.
+  - Creating a new session happens only through a policy-compliant flow.
 ```
 
-### 9.3. Điều khiển thời gian và đồng thời
+### 9.3. Controlling Time and Concurrency
 
-Ở lớp đơn vị, dùng đồng hồ điều khiển được để kiểm tra đúng các điểm biên. Ở lớp tích hợp, xác minh nguồn thời gian, chuyển đổi độ phân giải, cache và các điểm thực thi. Không dùng việc ngủ gần một ngưỡng làm bằng chứng duy nhất cho chính sách.
+At the unit layer, use a controllable clock to test exact boundary points. At integration, verify time sources, resolution conversions, caches, and enforcement points. Do not rely on sleeping near a threshold as sole policy evidence.
 
-Thu hồi có giới hạn hoàn tất: trước 60 giây có thể đã từ chối sớm; tại và sau hạn phải đáp ứng. Hết hạn tự nhiên dùng deadline riêng, không được nhận thêm khoảng thời gian đó.
+Revocation has a completion bound: before 60 seconds, early rejection is allowed; at and past the deadline, it must comply. Natural expiration uses its own deadline and receives no added grace period.
 
-Với giới hạn phiên, tạo trạng thái hai phiên rồi đồng bộ hai yêu cầu đăng nhập tranh một vị trí. Quan sát kết quả máy chủ, bộ đếm, bản ghi và thông tin đã cấp; không chỉ đếm phản hồi thành công trong một lần chạy ngẫu nhiên.
+For session limits, establish a two-session state then synchronize two login requests competing for one slot. Observe server results, counters, records, and issued credentials; do not just count success responses in one random run.
 
-## 10. Truy vết rủi ro, yêu cầu và bằng chứng
+## 10. Tracing Risks, Requirements, and Evidence
 
-| Rủi ro | Yêu cầu chính | Thành phần liên quan | Bằng chứng dự kiến |
+| Risk | Primary requirements | Related components | Expected evidence |
 | --- | --- | --- | --- |
-| R-SP-01, R-SP-02 | SP-01, SP-02, SP-06, SP-07 | Xác thực, phát mã, cookie, nguồn phiên | Kiểm tra chuyển trạng thái và phát lại mã thử |
-| R-SP-03 | SP-03, SP-04 | Định nghĩa hoạt động, đồng hồ và kiểm tra deadline | Ca idle, polling, hoạt động liên tục và cấp lại cookie |
-| R-SP-04 | SP-05, SP-09, SP-10 | Xác thực lại, nguồn quyền và grant | Ca độ mới, sai tổ chức, thiếu quyền và hết grant |
-| R-SP-05 | SP-07, SP-13 | Nguồn phiên, cache và mọi điểm thực thi | Đo hiệu lực trên các đường cùng trường hợp lỗi |
-| R-SP-06 | SP-08 | Tạo phiên và quản lý hạn mức | Ca tranh chỗ, lỗi giữa các bước và xoay mã |
-| R-SP-07 | SP-02, SP-11 | Cookie và điểm thay đổi trạng thái | Ca thiếu hoặc sai bằng chứng yêu cầu |
-| R-SP-08 | SP-14 | Sao lưu, phục hồi và nguồn thu hồi hiện hành | Diễn tập trạng thái đã hết hiệu lực |
-| R-SP-09 | SP-12 | Audit và kho tra cứu | Truy vết vòng đời, kiểm tra không lộ bí mật |
+| R-SP-01, R-SP-02 | SP-01, SP-02, SP-06, SP-07 | Auth, token issuance, cookies, session store | State-transition checks and test-token replay |
+| R-SP-03 | SP-03, SP-04 | Activity definition, clocks, and deadline checks | Idle, polling, continuous-activity, and cookie-reissue cases |
+| R-SP-04 | SP-05, SP-09, SP-10 | Re-authentication, permission source, and grants | Freshness, wrong-org, missing-permission, and expired-grant cases |
+| R-SP-05 | SP-07, SP-13 | Session store, caches, and all enforcement points | Measuring effect across paths plus failure cases |
+| R-SP-06 | SP-08 | Session creation and quota management | Slot-race, mid-step failure, and rotation cases |
+| R-SP-07 | SP-02, SP-11 | Cookies and state-changing endpoints | Missing or invalid request-proof cases |
+| R-SP-08 | SP-14 | Backup, recovery, and current revocation source | Drills with expired/revoked state |
+| R-SP-09 | SP-12 | Audit and search store | Lifecycle tracing, checking no secret leakage |
 
-Danh sách phương pháp chưa phải bằng chứng đã đạt. Mỗi lần xác minh cần phiên bản yêu cầu, bản dựng, cấu hình, môi trường, dữ liệu, mốc đo và kết quả. Nếu một nút chưa được kiểm tra hoặc một đường không đáp ứng, không báo toàn yêu cầu đã xác minh đầy đủ.
+A list of methods is not passing evidence. Every verification requires requirement version, build, configuration, environment, data, measurement timestamps, and outcomes. If a node went untested or a path failed, do not report the overall requirement fully verified.
 
-Thiết kế dùng cache hoặc mã tự chứa chỉ phù hợp nếu chứng minh được ngữ nghĩa và các giới hạn đã chốt. Không thể tuyên bố thu hồi toàn cục tức thời chỉ vì đã cập nhật một nguồn mà các điểm cấp dữ liệu chưa sử dụng lại.
+Designs using caches or self-contained tokens work only if semantics and finalized limits are proven. You cannot claim instant global revocation just because one source updated while data-serving points have not rechecked.
 
-## 11. Tình huống cần quyết định thêm khi mở rộng
+## 11. Additional Scenarios to Decide When Expanding
 
-| Câu hỏi | Nội dung cần bổ sung vào chính sách |
+| Question | Content to add to the policy |
 | --- | --- |
-| Có cho nhớ đăng nhập dài hạn không? | Vòng đời cơ chế riêng, quyền được phép, thu hồi và yêu cầu xác thực mới |
-| Bổ sung ứng dụng di động hoặc API token? | Liên hệ phiên, access token, refresh token và hiệu lực thu hồi trên từng lớp |
-| Cần đăng xuất xuyên ứng dụng không? | Phạm vi, giao thức tích hợp, lỗi một phần và bằng chứng từng hệ thống |
-| Bài thi kéo dài vượt idle limit thì sao? | Hoạt động nào được tính, cách tiếp tục bài và dữ liệu cần bảo vệ |
-| Thay đổi mật khẩu hoặc khôi phục tài khoản ảnh hưởng phiên nào? | Quy tắc giữ hoặc thu hồi, mốc bắt đầu và ngoại lệ có căn cứ |
-| Phát hiện thiết bị rủi ro thì làm gì? | Tín hiệu, độ chắc chắn, step-up, hạn chế hoặc thu hồi theo phạm vi |
-| Nhân viên cần quyền ứng cứu khi danh tính chính lỗi? | Xác minh, thẩm quyền, thời hạn, audit và kết thúc quyền khẩn cấp |
+| Allow long-term "remember me" logins? | Separate mechanism lifecycle, permitted rights, revocation, and re-auth requirements |
+| Add mobile apps or API tokens? | Relationship between sessions, access tokens, refresh tokens, and per-layer revocation effect |
+| Require cross-application logout? | Scope, integration protocol, partial failures, and per-system evidence |
+| What if exams last longer than idle limit? | Which activities count, continuation rules, and data to protect |
+| Which sessions are affected by password change or account recovery? | Keep vs. revoke rules, cutoff anchors, and justified exceptions |
+| What when a risky device is detected? | Signals, certainty, step-up, restrictions, or scoped revocation |
+| Need emergency responder access when primary identity fails? | Verification, authority, duration, audit, and ending emergency privileges |
 
-Nếu thêm refresh token, cần đặc tả việc xoay, dùng lại, yêu cầu đồng thời và mất phản hồi theo thiết kế cụ thể. Không mặc định xoay token đơn thuần giải quyết mọi phát lại, cũng không tự đặt một khoảng ân hạn không giới hạn.
+If adding refresh tokens, specify rotation, reuse detection, concurrent requests, and lost responses per concrete design. Do not assume basic token rotation solves all replays, nor add an unbounded grace window.
 
-Nếu thay đổi từ mã opaque sang mã tự chứa, phải xem lại cách áp dụng thay đổi quyền và thu hồi. Việc kiểm tra tính hợp lệ mật mã của một mã không tự cho biết nguồn phiên đã thu hồi nó hay chưa.
+If switching from opaque tokens to self-contained tokens, revisit how permission changes and revocation apply. Cryptographically validating a token does not tell you whether the session store has revoked it.
 
-Các câu hỏi chưa được quyết định cần có người phụ trách và ảnh hưởng tới điều kiện chấp nhận. Không để phần cốt lõi chưa rõ nhưng báo chính sách đã sẵn sàng triển khai.
+Unresolved questions need owners and affect acceptance conditions. Do not leave core parts unclear while reporting the policy ready for implementation.
 
-## 12. Tiêu chí tự đánh giá bài làm
+## 12. Submission Self-Evaluation Criteria
 
-| Nhóm tiêu chí | Điểm tối đa | Dấu hiệu bài làm tốt |
+| Criterion group | Max points | Signs of a strong submission |
 | --- | --- | --- |
-| Phạm vi và mô hình | 15 | Phân biệt phiên, mã, cookie, bằng chứng xác thực và grant |
-| Quy tắc thời gian | 25 | Mốc gốc, idle, absolute, độ mới và thu hồi không bị gộp nhầm |
-| Vòng đời và quyền | 20 | Tạo, xoay, nâng mức, thu hồi, tổ chức và đồng thời nhất quán |
-| Bảo vệ và hành vi lỗi | 15 | Có cookie, CSRF, lỗi nguồn, audit và phục hồi phù hợp |
-| Kiểm thử | 15 | Có ca biên, lỗi, phát lại, nhiều nút và tranh chỗ |
-| Truy vết và phần chưa biết | 10 | Nối được rủi ro, yêu cầu, bằng chứng và câu hỏi còn mở |
+| Scope and model | 15 | Distinguishes sessions, tokens, cookies, auth proofs, and grants |
+| Timing rules | 25 | Root anchor, idle, absolute, freshness, and revocation not conflated |
+| Lifecycle and permissions | 20 | Creation, rotation, elevation, revocation, orgs, and concurrency consistent |
+| Protections and failures | 15 | Appropriate cookies, CSRF, source failures, audit, and recovery |
+| Testing | 15 | Boundary, failure, replay, multi-node, and race cases |
+| Traceability and unknowns | 10 | Connects risks, requirements, evidence, and open questions |
 
-Điểm tổng không thay các điều kiện bắt buộc. Một thiết kế cho polling kéo dài phiên vô hạn hoặc phục hồi làm sống lại phiên đã thu hồi vẫn có khoảng trống cốt lõi cần sửa dù báo cáo có nhiều mục hoàn chỉnh.
+Total points do not override mandatory conditions. A design letting polling extend sessions infinitely or letting recovery revive revoked sessions still has core gaps needing fixes despite many polished sections.
 
-Một bài làm tốt giúp người phát triển biết mốc nào được cập nhật, người kiểm thử biết kết quả đúng tại dấu bằng và người vận hành biết phạm vi thực sự đã bị thu hồi.
+A strong submission lets developers know which timestamps update, testers know exact results at equality, and operators know the true revoked scope.
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-| Biểu hiện | Vấn đề | Cách sửa |
+| Symptom | Problem | How to fix |
 | --- | --- | --- |
-| Cookie còn nên coi phiên còn | Bỏ kiểm tra nguồn, trạng thái và deadline | Máy chủ đánh giá hiệu lực theo chính sách |
-| Mỗi request đặt lại mọi mốc | Có thể xóa giới hạn tuyệt đối và giữ phiên vô hạn | Chỉ cập nhật mốc hoạt động từ hành động được chấp nhận |
-| Polling tính như người đang thao tác | Không phản ánh quyết định nghiệp vụ đã chọn | Định nghĩa danh sách hoạt động máy chủ công nhận |
-| Refresh được coi là MFA mới | Làm yếu yêu cầu độ mới xác thực | Dùng sự kiện xác thực đã được xác minh |
-| MFA mới tự mở quyền quản trị | Trộn xác thực với authorization | Kiểm tra cả danh tính, mức xác thực và quyền |
-| Xóa cookie là xong đăng xuất | Mã đã giữ ở nơi khác có thể vẫn được dùng | Vô hiệu nguồn và kiểm tra phát lại trên các điểm thực thi |
-| Thu hồi cho phép cộng thêm vào mọi TTL | Làm dài thời hạn tự nhiên ngoài chính sách | Tách deadline khỏi giới hạn lan truyền thay đổi |
-| Đăng xuất ứng dụng là đăng xuất toàn bộ SSO | Không có bằng chứng về phạm vi hệ thống khác | Đặc tả và kiểm tra từng phạm vi |
-| Giới hạn phiên bằng đếm rồi tạo riêng | Hai yêu cầu có thể vượt hạn | Thiết kế nhất quán và kiểm thử tranh vị trí cuối |
-| Ghi raw session ID để debug | Tạo thêm nguồn bí mật có thể bị phát lại | Dùng định danh tham chiếu không có quyền truy cập |
-| Nguồn phiên lỗi thì chấp nhận cookie cũ vô hạn | Mất hiệu lực hết hạn và thu hồi | Quy định cache, hành vi lỗi và thiết kế khả dụng |
-| Phục hồi kho phiên rồi mở ngay | Có thể dùng lại phiên hoặc quyền đã hết hiệu lực | Đối chiếu trạng thái hiện hành trước cấp dữ liệu |
+| Cookie present means session alive | Skips checking source, state, and deadlines | Server evaluates validity per policy |
+| Every request resets all timestamps | Can erase absolute limits and keep sessions forever | Update activity timestamp only on accepted actions |
+| Polling counts as user activity | Fails to reflect chosen business decisions | Define server-recognized activity list |
+| Refresh counts as fresh MFA | Weakens authentication-freshness requirements | Use verified authentication events |
+| Fresh MFA unlocks admin rights | Mixes authentication with authorization | Check identity, auth level, and permissions |
+| Deleting cookie completes logout | Tokens captured elsewhere remain usable | Invalidate source and test replay across enforcement points |
+| Revocation gets added onto every TTL | Lengthens natural lifetimes beyond policy | Separate deadlines from change-propagation limits |
+| App logout means full SSO logout | Lacks evidence for other systems' scopes | Specify and verify each scope |
+| Session limit by counting then creating separately | Two requests can exceed limit | Atomic/consistent design and final-slot race testing |
+| Logging raw session IDs for debugging | Creates another replayable secret source | Use non-access reference identifiers |
+| Session store fails so accept old cookies indefinitely | Loses expiration and revocation enforcement | Define caches, failure behavior, and availability design |
+| Restore session store and open immediately | May allow expired or revoked sessions/permissions | Reconcile current state before serving data |
 
-## 14. Cách thực hành và điều kiện bàn giao
+## 14. Practice Steps and Handover Conditions
 
-### 14.1. Các bước thực hiện
+### 14.1. Execution Steps
 
-1. Ghi phạm vi trình duyệt và những thành phần có thể tiếp tục dùng quyền từ phiên.
-2. Chọn hồ sơ chính sách, định nghĩa từng mốc và đơn vị thời gian.
-3. Mô tả hoạt động được tính, hành động không kéo dài phiên và trường hợp nghiệp vụ đặc biệt.
-4. Vẽ trạng thái và quy tắc tạo, step-up, xoay, hết hạn, đăng xuất và thu hồi.
-5. Viết yêu cầu theo mẫu, gắn rủi ro và nguồn có thẩm quyền.
-6. Rà cookie, CSRF, nhiều tab, nhiều nút, cache và đường danh tính liên quan.
-7. Thiết kế ca biên, đồng thời, lỗi và phục hồi; ghi cách điều khiển và đo.
-8. Dựng truy vết, công khai giả định và người cần quyết định phần còn thiếu.
-9. Đối chiếu với bộ mẫu và giải thích mọi lựa chọn khác bằng mục tiêu nghiệp vụ rõ ràng.
+1. Document browser scope and components that continue using session-derived permissions.
+2. Pick policy profiles; define every timestamp and time unit.
+3. Describe counted activities, non-extending actions, and special business cases.
+4. Draw states and rules for creation, step-up, rotation, expiration, logout, and revocation.
+5. Write requirements per template, linking risks and authoritative sources.
+6. Review cookies, CSRF, multi-tab, multi-node, caches, and related identity paths.
+7. Design boundary, concurrency, failure, and recovery cases; note controls and measurements.
+8. Build traceability; disclose assumptions and decision-makers for missing parts.
+9. Compare against the sample set and justify any differing choices via clear business goals.
 
-Bài tập tập trung vào đặc tả và kiểm chứng; không yêu cầu thay đổi một hệ thống đang vận hành. Nếu có triển khai thực hành riêng, dùng dữ liệu và môi trường được phép, rồi đánh giá kết quả theo chính sách đã chốt.
+The exercise focuses on specification and verification; it does not require modifying a live system. If doing optional hands-on implementation, use permitted data and environments, then evaluate results against finalized policies.
 
-### 14.2. Điểm kiểm tra khi bàn giao
+### 14.2. Handover Checkpoints
 
-- Phân biệt phiên ứng dụng, cookie, token ngoài phạm vi, bằng chứng MFA và grant.
-- Mỗi thời hạn có mốc gốc, tính bao gồm, độ phân giải và nguồn thời gian.
-- Hoạt động được tính không làm mất absolute limit.
-- Step-up không tự cấp quyền hoặc kéo dài mọi trạng thái.
-- Mã cũ không nhận quyền mới và bị vô hiệu theo giới hạn được đặc tả.
-- Đăng xuất, thu hồi một phiên và thu hồi toàn bộ có phạm vi cùng thẩm quyền rõ.
-- Hạn mức phiên được giữ khi đồng thời và khi xoay mã.
-- Cookie, chống CSRF và kiểm tra phía máy chủ được xác minh đúng vai trò.
-- Mọi điểm thực thi liên quan có hành vi khi mất nguồn hoặc cache cũ.
-- Audit không chứa bí mật phiên và có thể truy vết vòng đời.
-- Phục hồi không tái kích hoạt phiên hoặc grant cũ.
-- Có tiêu chí, ca thử, bằng chứng và phần chưa biết được ghi minh bạch.
+- Application sessions, cookies, out-of-scope tokens, MFA proof, and grants are distinguished.
+- Every duration has root anchor, inclusivity, resolution, and time source.
+- Counted activity does not defeat absolute limits.
+- Step-up does not self-grant permissions or extend all states.
+- Old tokens inherit no new permissions and invalidate within specified limits.
+- Logout, single-session revocation, and global revocation have clear scopes and authority.
+- Session quotas hold under concurrency and token rotation.
+- Cookies, anti-CSRF, and server-side checks are verified in their proper roles.
+- All relevant enforcement points define behavior on lost sources or stale caches.
+- Audit contains no session secrets and traces full lifecycles.
+- Recovery does not reactivate old sessions or grants.
+- Criteria, test cases, evidence, and unknowns are recorded transparently.
 
-Một session policy có thể sử dụng được khi người dùng, nhóm phát triển và vận hành cùng hiểu điều kiện tiếp tục truy cập, điều kiện xác thực lại và thời điểm quyền truy cập thực sự chấm dứt. Bộ yêu cầu cần giữ những điều kiện đó nhất quán qua các lớp, đồng thời tạo được bằng chứng đủ phạm vi để xác minh.
+A session policy is usable when users, developers, and operators share an understanding of continued-access conditions, re-authentication triggers, and when access truly terminates. Requirements must keep those conditions consistent across layers while producing scoped evidence to verify them.

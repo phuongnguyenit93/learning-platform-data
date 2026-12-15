@@ -1,178 +1,178 @@
-# Routing theo hostname, path và header trong reverse proxy và cân bằng tải
+# Routing by Hostname, Path, and Header in Reverse Proxies and Load Balancing
 
-Giả sử doanh nghiệp có một địa chỉ IP công khai nhưng phải phục vụ nhiều ứng dụng: `app.example.test`, `api.example.test` và các API phiên bản khác nhau. Reverse proxy có thể quyết định đưa một HTTP request vào **backend nào** dựa trên **hostname**, **đường dẫn URL (path)** hoặc **HTTP header**. Nhưng nếu quy tắc quá rộng, không xử lý path chuẩn hóa hoặc tin header do client tự khai báo, request có thể đi nhầm sang API quản trị, một tenant khác, hoặc phiên bản canary chưa được bảo vệ đầy đủ.
+Suppose an enterprise has a single public IP address yet must serve multiple applications: `app.example.test`, `api.example.test`, and different API versions. A reverse proxy decides **which backend** receives an HTTP request based on **hostname**, **URL path**, or **HTTP headers**. However, if rules are overly broad, skip path normalization, or trust client-supplied headers, requests can leak into administrative APIs, cross into another tenant, or hit insufficiently protected canary deployments.
 
-**Routing theo hostname, path và header** là khả năng phân loại request ở lớp ứng dụng (L7) rồi chuyển tiếp tới upstream/backend phù hợp theo các điều kiện được định nghĩa và kiểm thử. Bài thuộc chương **Proxy reverse proxy và cân bằng tải** của module **SECURITY_NETWORK_SECURITY**; các quyết định routing liên quan chặt tới phân đoạn mạng, firewall, TLS/PKI, DNS, WAF, IAM/NAC, VPN, IDS/IPS, cloud ingress và giám sát an toàn.
+**Routing by hostname, path, and header** classifies requests at the application layer (L7) and forwards them to the right upstream/backend under tested rules. This topic belongs to the **Proxies, Reverse Proxies, and Load Balancing** chapter of **SECURITY_NETWORK_SECURITY**; routing choices intersect tightly with network segmentation, firewalls, TLS/PKI, DNS, WAFs, IAM/NAC, VPNs, IDS/IPS, cloud ingress, and security monitoring.
 
-**Nguyên tắc then chốt:** **routing quyết định request được đưa tới đâu; authentication/authorization quyết định request có được phục vụ hay không**. Hostname, path và các header thông thường **không tự chứng minh danh tính hoặc quyền truy cập**. Reverse proxy phải bảo vệ ranh giới tin cậy cả ở trước lẫn sau điểm định tuyến.
+**Core principle:** **routing decides where a request goes; authentication and authorization decide whether it is allowed to succeed.** Hostnames, paths, and ordinary headers **never prove identity or access privileges**. Reverse proxies must protect trust boundaries both before and after the routing decision.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt **forward proxy, reverse proxy, load balancer L4 và router L7**; chỉ ra nơi nào đọc được hostname/path/header.
-2. Giải thích sự khác nhau giữa **DNS name, TLS SNI, HTTP/1.1 Host và HTTP/2/3 `:authority`**.
-3. Thiết kế rule theo **exact host, exact/prefix path và header match**, quy định thứ tự ưu tiên và fallback không mơ hồ.
-4. Giải thích rủi ro từ **path normalization/rewrite**, trailing slash, encoded path và header bị giả mạo.
-5. Dùng ví dụ NGINX, Gateway API và một cấu trúc policy độc lập sản phẩm để đọc luồng định tuyến.
-6. Tách **backend selection, cân bằng tải, health check và authorization**, không dùng routing như một cơ chế cấp quyền.
-7. Thiết lập phép thử positive/negative, logging, change/rollback cho multi-tenant, API versioning và canary rollout.
+1. Distinguish **forward proxies, reverse proxies, L4 load balancers, and L7 routers**, pinpointing where hostname/path/headers are readable.
+2. Explain the differences between **DNS names, TLS SNI, HTTP/1.1 `Host`, and HTTP/2/3 `:authority`**.
+3. Design rules using **exact host, exact/prefix path, and header matching**, defining unambiguous precedence and safe fallbacks.
+4. Explain risks from **path normalization/rewriting**, trailing slashes, encoded paths, and forged headers.
+5. Use NGINX, Gateway API, and vendor-neutral policy examples to trace routing flows.
+6. Separate **backend selection, load balancing, health checks, and authorization**, never misusing routing as access control.
+7. Establish positive/negative tests, logging, and change/rollback procedures for multi-tenancy, API versioning, and canary rollouts.
 
-## 2. Reverse proxy nằm ở đâu trong kiến trúc?
+## 2. Where Does a Reverse Proxy Sit in Architecture?
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 flowchart LR
     U["Browser / API client"] -->|"DNS + TLS + HTTP"| E["Edge CDN / WAF / reverse proxy"]
     E -->|"Host: app.example.test, path: /"| WEB["Web upstream pool"]
     E -->|"Host: api.example.test, path: /v1/"| API["API v1 upstream pool"]
-    E -->|"Authorized internal route"| ADMIN["Admin ingress riêng"]
-    WEB --> DATA[("Dịch vụ / dữ liệu")]
+    E -->|"Authorized internal route"| ADMIN["Dedicated admin ingress"]
+    WEB --> DATA[("Services / data")]
     API --> DATA
     ADMIN --> DATA
 ~~~
 
-Hình minh họa **các lựa chọn routing logic**: thực tế edge chỉ được chuyển đến admin ingress khi đã có đường mạng và chính sách cho phép. Không cấu hình một quy tắc `/admin/` công khai rồi coi nó là kiểm soát truy cập.
+This diagram shows **logical routing choices**: in production, the edge may forward to an admin ingress only across approved network paths and policies. Never expose a public `/admin/` route and treat path rules as access control.
 
-### 2.1. Forward proxy và reverse proxy
+### 2.1. Forward Proxy vs. Reverse Proxy
 
-| Loại | Bên sử dụng | Quyết định thường gặp | Điểm bảo mật cần xét |
+| Type | Primary user | Typical routing decisions | Key security focus |
 |---|---|---|---|
-| **Forward proxy** | Client chủ động gửi yêu cầu tới proxy để truy cập đích bên ngoài | Egress, destination, HTTP CONNECT, DNS và policy của tổ chức | Ngăn open proxy, kiểm soát egress, xác thực client |
-| **Reverse proxy** | Client kết nối tên miền của dịch vụ, thường không cần biết các backend | Virtual host, path, header, upstream, WAF và TLS termination | Trust boundary client → edge → origin |
-| **Load balancer L4** | Cân bằng TCP/UDP connection hoặc packet flow | IP, port, protocol và trạng thái connection | Không mặc định nhìn thấy HTTP path/header |
-| **Load balancer / ingress L7** | Xử lý HTTP, gRPC hoặc giao thức ứng dụng được hỗ trợ | Host, method, path, headers, cookie, weighted backends | Canonicalization, TLS, header trust và auth policies |
+| **Forward proxy** | Client explicitly uses proxy to reach external targets | Egress, destination, HTTP CONNECT, DNS, organizational policy | Preventing open proxies, egress control, client auth |
+| **Reverse proxy** | Client connects to service domain, usually unaware of backends | Virtual host, path, headers, upstream, WAF, TLS termination | Trust boundaries across client → edge → origin |
+| **L4 load balancer** | Balances TCP/UDP connections or packet flows | IP, port, protocol, connection state | Typically blind to HTTP paths/headers |
+| **L7 load balancer / ingress** | Processes HTTP, gRPC, or supported app protocols | Host, method, path, headers, cookies, weighted backends | Canonicalization, TLS, header trust, auth policies |
 
-Một sản phẩm có thể đảm nhiệm **nhiều vai trò**. NGINX, Envoy, HAProxy, cloud application load balancer và API gateway có tính năng khác nhau theo phiên bản/chế độ. Tên “load balancer” không bảo đảm có kiểm tra HTTP; phải xác định **tầng giao thức và đường packet thật**.
+A single product can play **multiple roles**. NGINX, Envoy, HAProxy, cloud ALBs, and API gateways vary by version and mode. Calling something a "load balancer" never guarantees HTTP inspection; verify the **actual protocol layer and packet path**.
 
-### 2.2. Routing khác load balancing
+### 2.2. Routing Is Not Load Balancing
 
-- **Routing/traffic classification:** chọn **nhóm backend** theo thông tin request, chẳng hạn `api.example.test/v2/` → pool API v2.
-- **Load balancing:** chọn **một instance trong pool** theo thuật toán như round-robin, least-connections, consistent hashing hoặc trọng số.
-- **Health check:** xác định instance/backend có đủ điều kiện nhận traffic không; đôi khi có cả liveness, readiness và active/passive checks.
-- **Authorization:** kiểm tra user, service identity, tenant, object và hành động được phép. Nên được thực thi bởi gateway/ứng dụng tại boundary phù hợp, **không suy ra từ tên pool**.
+- **Routing / traffic classification:** chooses the **backend pool** from request attributes (e.g., `api.example.test/v2/` → API v2 pool).
+- **Load balancing:** selects **one instance within that pool** via round-robin, least-connections, consistent hashing, or weights.
+- **Health checks:** determine whether an instance qualifies to receive traffic, spanning liveness, readiness, and active/passive probes.
+- **Authorization:** verifies user, service identity, tenant, object, and permitted action at the right gateway/app boundary—**never inferred from pool names**.
 
-Ví dụ: proxy chọn pool `api-v2` do path `/v2/`; sau đó chọn instance `api-v2-b` vì trạng thái tải. Ứng dụng vẫn phải trả `403` nếu user không có quyền. Một backend healthy không chứng minh endpoint đã được phân quyền đúng.
+For example: the proxy picks `api-v2` from path `/v2/`, then picks instance `api-v2-b` by load. The application must still return `403` if the caller lacks permissions. A healthy backend never proves an endpoint enforces authorization properly.
 
-## 3. Nền tảng: hostname thực sự đến từ đâu?
+## 3. Foundations: Where Does Hostname Actually Come From?
 
-Một request tới `https://api.example.test/v1/orders` thường liên quan **nhiều dạng tên**:
+A request to `https://api.example.test/v1/orders` involves **multiple name fields**:
 
-1. **DNS:** client phân giải `api.example.test` thành IP của edge; DNS không tự chứa HTTP path.
-2. **TLS SNI:** client có thể gửi tên mong muốn ở giai đoạn bắt tay để server chọn chứng chỉ/cấu hình TLS. SNI thông thường không chứng minh quyền và có thể chịu tác động của ECH/chế độ triển khai.
-3. **HTTP/1.1 `Host`:** HTTP header chỉ định authority/host của request. Client có thể tự tạo hoặc thay đổi giá trị.
-4. **HTTP/2 và HTTP/3 `:authority`:** pseudo-header biểu diễn authority trong nhiều request; đừng giả định luôn có `Host` theo cùng kiểu HTTP/1.1.
-5. **URI absolute-form:** trong một số ngữ cảnh proxy HTTP, request target có thể chứa authority; cần tuân thủ semantics của HTTP và không tùy ý ưu tiên một nguồn khi các nguồn xung đột.
+1. **DNS:** client resolves `api.example.test` to the edge's IP; DNS carries no HTTP path.
+2. **TLS SNI:** client may send its target name during handshake so the server selects the right certificate/TLS context. Normal SNI does not prove authorization and may be affected by ECH or deployment mode.
+3. **HTTP/1.1 `Host`:** HTTP header naming the target authority/host. Clients can craft or alter it.
+4. **HTTP/2 and HTTP/3 `:authority`:** pseudo-header representing request authority; never assume `Host` always appears identically to HTTP/1.1.
+5. **Absolute-form URI:** in certain HTTP proxy contexts, the request target itself contains an authority; follow HTTP semantics strictly and never pick arbitrarily when sources conflict.
 
-### 3.1. DNS, SNI và Host không phải một giá trị duy nhất
+### 3.1. DNS, SNI, and Host Are Not a Single Value
 
 ~~~text
-URL được yêu cầu: https://api.example.test/v1/orders
-DNS:             api.example.test -> 203.0.113.40
+Requested URL:    https://api.example.test/v1/orders
+DNS:              api.example.test -> 203.0.113.40
 TCP/TLS endpoint: 203.0.113.40:443
-TLS SNI:         api.example.test       (nếu được gửi theo mode)
-HTTP Host:       api.example.test       (HTTP/1.1 điển hình)
-HTTP path:       /v1/orders
+TLS SNI:          api.example.test       (if sent per mode)
+HTTP Host:        api.example.test       (typical HTTP/1.1)
+HTTP path:        /v1/orders
 
-Ứng dụng phía sau: 10.80.20.11:8080 (chỉ ví dụ nội bộ)
+Backend behind proxy: 10.80.20.11:8080 (internal example only)
 ~~~
 
-`203.0.113.0/24` là dải IPv4 dành riêng cho tài liệu; các IP private cũng chỉ dùng minh họa. **DNS chọn IP để kết nối, SNI hỗ trợ chọn TLS context, còn HTTP authority/path giúp L7 reverse proxy chọn route**. Một TLS pass-through proxy có thể định tuyến dựa trên SNI nếu sản phẩm hỗ trợ, nhưng **không đọc được HTTP path/header đã mã hóa** nếu không terminate/decrypt TLS.
+`203.0.113.0/24` is a documentation IPv4 block; private IPs are likewise illustrative. **DNS picks the IP to connect to, SNI helps pick the TLS context, and HTTP authority/path drives L7 routing.** A TLS passthrough proxy may route by SNI where supported, yet **cannot read encrypted HTTP paths or headers** without terminating/decrypting TLS.
 
-### 3.2. Host-header injection và authority confusion
+### 3.2. Host-Header Injection and Authority Confusion
 
-Ví dụ client gửi `Host: attacker.example.test` trong khi kết nối tới một IP của doanh nghiệp. Một số ứng dụng có thể dùng Host để dựng URL reset password, callback, redirect hoặc absolute link. Nếu không kiểm tra authority:
+Suppose a client connects to an enterprise IP and sends `Host: attacker.example.test`. Some apps read `Host` to build password-reset URLs, callbacks, redirects, or absolute links. Without validation:
 
-- Link gửi qua email có thể bị tạo với domain do attacker kiểm soát.
-- Cache hoặc tenant router có thể chọn sai namespace.
-- Log và audit tưởng request đến từ một virtual host khác.
-- Backend có thể nhận header nguyên gốc không đáng tin rồi sử dụng cho security decision.
+- Emailed links may embed an attacker-controlled domain.
+- Caches or tenant routers may pick the wrong namespace.
+- Logs/audits misattribute requests to another virtual host.
+- Backends receive raw untrusted headers and act on them in security logic.
 
-**Phòng vệ:** định nghĩa tập hostname hợp lệ tại edge, có default virtual host từ chối host không được nhận diện, xác minh `:authority`/`Host` phù hợp request semantics, và dùng **canonical base URL đã cấu hình** để dựng security-sensitive redirects/links. Không chỉ “đã có HTTPS” rồi tin Host.
+**Defense:** enforce an allowlist of valid hostnames at the edge, reject unrecognized hosts via a safe default virtual host, validate `:authority`/`Host` per HTTP semantics, and build security-sensitive redirects/links from a **configured canonical base URL**. Never trust `Host` merely because traffic arrived over HTTPS.
 
-### 3.3. SNI khác HTTP authority: xử lý thế nào?
+### 3.3. Handling SNI Mismatches with HTTP Authority
 
-Một kết nối có SNI `app.example.test` nhưng request HTTP cho `api.example.test` cần được xử lý theo quy tắc product/protocol và chính sách an ninh. Trong HTTP/2, một connection có thể được tái sử dụng cho các origin trong điều kiện nhất định; do đó **không nên coi mọi trường hợp khác SNI là tấn công**, nhưng cũng không được để request đi sang tenant khác ngoài chính sách xác nhận origin/coalescing.
+A connection presenting SNI `app.example.test` carrying an HTTP request for `api.example.test` must be governed by protocol/product rules and security policy. In HTTP/2, connection coalescing validly reuses one connection across multiple origins under specific certificate/DNS conditions—so **not every SNI mismatch is an attack**, yet requests must never cross into unauthorized tenants outside valid coalescing policy.
 
-Khi request bị gửi tới một server không có thẩm quyền phục vụ target origin, **HTTP 421 Misdirected Request** là một phản hồi có thể phù hợp. Chính sách cụ thể cần thử với HTTP/1.1, HTTP/2, HTTP/3, SNI, certificate SAN và reverse proxy implementation.
+When a server lacks authority to serve the target origin, **HTTP 421 Misdirected Request** can be an appropriate response. Test exact behavior across HTTP/1.1, HTTP/2, HTTP/3, SNI, certificate SANs, and your reverse proxy implementation.
 
-## 4. Routing theo hostname: virtual hosting
+## 4. Routing by Hostname: Virtual Hosting
 
-**Host-based routing** ánh xạ hostname/authority được chấp nhận vào một backend hoặc nhóm quy tắc. Nó hữu ích khi nhiều ứng dụng dùng cùng cổng 443 và IP của reverse proxy.
+**Host-based routing** maps accepted hostnames/authorities to distinct backends or rule sets, allowing multiple applications to share port 443 and one VIP.
 
-| Host được chấp nhận | Đường đi mong muốn | Lưu ý |
+| Accepted host | Intended destination | Notes |
 |---|---|---|
-| `app.example.test` | Web UI upstream | Kiểm tra certificate, session cookie, API paths |
-| `api.example.test` | API gateway/upstream | Rate limit, version route, AuthN/AuthZ |
-| `static.example.test` | Static asset/cache origin | CORS, caching và không lộ dữ liệu người dùng |
-| `admin.example.test` | Admin ingress **chỉ qua đường được phép** | mTLS/ZTNA, firewall và quyền quản trị riêng |
-| Host không có trong allowlist | Từ chối có kiểm soát | Không đưa vào “upstream mặc định” có quyền rộng |
+| `app.example.test` | Web UI upstream | Verify certificates, session cookies, API paths |
+| `api.example.test` | API gateway/upstream | Rate limits, version routing, AuthN/AuthZ |
+| `static.example.test` | Static asset/cache origin | CORS, caching, ensure no user data leaks |
+| `admin.example.test` | Admin ingress **via authorized paths only** | mTLS/ZTNA, firewalls, separate admin auth |
+| Unlisted host | Controlled rejection | Never route to an overly privileged "default upstream" |
 
-### 4.1. Exact, wildcard và regular-expression host
+### 4.1. Exact, Wildcard, and Regular-Expression Hosts
 
-- **Exact hostname:** `api.example.test` — phù hợp khi tập domain do tổ chức quản lý rõ.
-- **Wildcard:** ví dụ `*.example.test` — có thể tiện cho tenant subdomains, nhưng phải tính takeover, wildcard certificate và namespace ownership.
-- **Regex host:** một số proxy hỗ trợ pattern — dễ diễn đạt nhiều tenant nhưng cần chống mơ hồ, regex quá rộng và backtracking theo sản phẩm.
+- **Exact hostname:** `api.example.test` — safest when domains are explicitly known.
+- **Wildcard:** e.g., `*.example.test` — convenient for tenant subdomains, yet requires guarding against subdomain takeovers, wildcard cert blast radius, and namespace ownership conflicts.
+- **Regex host:** supported by some proxies — expressive for many tenants, yet requires guarding against ambiguity, overly permissive patterns, and regex backtracking per engine.
 
-Không xem `tenant-a.example.test` là bằng chứng user thuộc tenant A. Kẻ có quyền gửi HTTP request có thể chọn hostname phù hợp; **tenant authorization ở ứng dụng** phải xác minh identity/token/role và object ownership.
+Never treat `tenant-a.example.test` as proof a caller belongs to Tenant A. Any caller able to send an HTTP request can pick that hostname; **application-layer tenant authorization** must still validate tokens, roles, and object ownership.
 
-### 4.2. Host normalization và giá trị không chuẩn
+### 4.2. Host Normalization and Non-Canonical Forms
 
-Tùy giao thức và proxy, giá trị hostname có thể có **chữ hoa/thường**, port, dấu chấm cuối, IDN/punycode hoặc cách biểu diễn IPv6 literal. Khi viết policy cần xác định:
+Depending on protocol and proxy, hostnames can carry **mixed case**, ports, trailing dots, IDN/punycode, or IPv6 literals. Policies must specify:
 
-1. Thành phần nào có trách nhiệm parse và chuẩn hóa authority?
-2. Allowed hostnames được lưu ở dạng nào? Có chấp nhận port `:8443` không?
-3. Xử lý unknown/multiple/conflicting `Host`/`:authority` thế nào?
-4. Host được forward nguyên bản hay được edge đặt thành canonical value?
-5. Hành vi khi SNI, certificate SAN và HTTP authority không tương thích ra sao?
+1. Which component parses and normalizes authority?
+2. How are allowed hostnames stored? Are explicit ports like `:8443` permitted?
+3. How are unknown, multiple, or conflicting `Host`/`:authority` values handled?
+4. Is `Host` forwarded verbatim or rewritten to a canonical value by the edge?
+5. What happens when SNI, certificate SAN, and HTTP authority disagree?
 
-Không tự viết logic so chuỗi thủ công rồi bỏ qua semantics của HTTP. Sử dụng parser/router của sản phẩm đã được kiểm thử và **fail closed** với các dạng không mong đợi.
+Never roll custom string matching that ignores HTTP authority semantics. Use tested platform parsers/routers and **fail closed** on unexpected inputs.
 
-## 5. Routing theo path: URI là ranh giới dễ bị hiểu sai
+## 5. Routing by Path: URI as an Easily Misunderstood Boundary
 
-Với cùng host `app.example.test`, ta có thể định tuyến:
+On a single host `app.example.test`, routing may map:
 
 ~~~text
 GET /                       -> web-frontend
 GET /assets/logo.svg        -> static-assets
 GET /api/v1/orders          -> api-v1
 GET /api/v2/orders          -> api-v2
-GET /admin/users            -> từ chối tại public edge;
-                               kênh quản trị được thiết kế riêng
+GET /admin/users            -> deny at public edge;
+                               dedicated private admin channel
 ~~~
 
-Ba loại match thường gặp:
+Three common match types:
 
-| Kiểu | Ví dụ điều kiện | Ý nghĩa |
+| Type | Example condition | Meaning |
 |---|---|---|
-| **Exact path** | `/healthz` | Chỉ khớp đúng đường được xác định theo parser/sản phẩm |
-| **Path prefix** | `/api/v1/` | Khớp những path nằm dưới prefix theo semantics của bộ định tuyến |
-| **Regular expression** | `^/assets/.*\.css$` | Khớp pattern; phải kiểm tra cách xử lý escape, case và normalized URL |
+| **Exact path** | `/healthz` | Matches strictly the exact path per parser/product |
+| **Path prefix** | `/api/v1/` | Matches paths under the prefix per router semantics |
+| **Regular expression** | `^/assets/.*\.css$` | Pattern match; verify escaping, case, and normalized URL handling |
 
-**Prefix `/api` khác prefix `/api/`** trong một số hệ thống. Một bộ matcher dùng so chuỗi có thể bắt nhầm `/apix` nếu rule quá rộng; bộ router khác có thể quy định prefix theo path segment. **Không suy quy tắc segment matching giống nhau giữa NGINX, Envoy, Gateway API và cloud LB.**
+**Prefix `/api` differs from `/api/`** in many routers. Plain string prefixing can accidentally match `/apix`, whereas segment-aware routers match full path segments. **Never assume NGINX, Envoy, Gateway API, and cloud LBs share identical prefix-matching rules.**
 
-### 5.1. Chuẩn hóa URL/path là quyết định bảo mật
+### 5.1. URL/Path Normalization Is a Security Decision
 
-Trước khi proxy/backend so match, path có thể trải qua:
+Before matching, paths may undergo:
 
-- **Percent decoding** (`%2F`, `%2e`...) tùy thành phần.
+- **Percent-decoding** (`%2F`, `%2e`, etc.) depending on component.
 - **Dot-segment resolution** (`/a/../b`).
-- **Repeated slashes** (`//`) và trailing slash.
-- **Unicode/encoding/case** trong phần path.
-- **Query string**, thường không thuộc phần path nhưng có thể ảnh hưởng routing nếu chính sách riêng dùng query.
-- **URL rewriting** khi proxy bỏ/gắn prefix trước khi forward.
+- **Repeated slashes** (`//`) and trailing-slash normalization.
+- **Unicode/encoding/case** handling in paths.
+- **Query strings**, usually excluded from path matching unless custom rules read them.
+- **URL rewriting** where the proxy strips or prepends prefixes before forwarding.
 
-Nguy cơ lớn là **proxy và backend nhìn khác nhau về cùng một request**. Ví dụ edge cho rằng path nằm dưới `/public/`, trong khi backend sau khi decode/normalize lại hiểu thành `/admin/`. Vì vậy:
+The major danger is **proxy and backend seeing different paths for the same request**—for example, the edge sees `/public/` while the backend decodes/normalizes to `/admin/`. Controls:
 
-1. Tài liệu hóa **thứ tự parse → normalize → match → rewrite → authorize** của từng hop.
-2. Dùng thư viện/parser chuẩn, giới hạn dạng path không mong đợi.
-3. Không dựa vào **chặn path string** như kiểm soát quyền duy nhất; backend vẫn phải kiểm tra authorization.
-4. Test cả encoded slash/dot, double encoding, mixed case, `//`, trailing slash trong môi trường được cấp quyền.
+1. Document the exact **parse → normalize → match → rewrite → authorize** order at every hop.
+2. Use standard parsers and reject unexpected/ambiguous path forms.
+3. Never treat **proxy path blocking** as sole authorization; enforce authorization inside backends.
+4. Test encoded slashes/dots, double encoding, mixed case, `//`, and trailing slashes in authorized labs.
 
-### 5.2. Rewrite path có thể làm đổi semantics
+### 5.2. Path Rewriting Can Shift Semantics
 
-Một số proxy bỏ prefix từ request trước khi forward:
+Proxies often strip a prefix before forwarding:
 
 ~~~text
 Client:        GET /service-a/api/orders?id=7
@@ -180,111 +180,111 @@ Rule:          /service-a/ -> backend A; strip prefix /service-a
 Backend sees:  GET /api/orders?id=7
 ~~~
 
-Nếu backend A mong đợi `/service-a/api/orders` mà proxy đã strip, nó có thể trả 404, redirect sai hoặc auth middleware áp sai route. Với NGINX, **sự khác biệt giữa `proxy_pass http://upstream;` và `proxy_pass http://upstream/;` khi dùng trong location prefix** có thể làm thay đổi cách URI được chuyển tiếp; cần kiểm thử cụ thể với bản NGINX/cấu hình. Không “sửa nhanh” bằng thêm/bớt dấu slash mà không chạy test đường dẫn.
+If Backend A expects `/service-a/api/orders`, stripping breaks routes with 404s, generates wrong redirects, or misaligns auth middleware. In NGINX, **trailing-slash differences between `proxy_pass http://upstream;` and `proxy_pass http://upstream/;` inside prefix locations** alter the forwarded URI—verify against exact NGINX versions and configs rather than blindly toggling trailing slashes.
 
-### 5.3. Chặn `/admin/` ở proxy chưa đủ
+### 5.3. Blocking `/admin/` at the Proxy Is Insufficient
 
-Ngay cả khi edge trả 403 cho `/admin/`, ứng dụng có thể còn endpoint tương đương qua đường khác, hostname khác hoặc path rewrite khác. Mô hình an toàn:
+Even if the edge returns 403 for `/admin/`, backends might expose equivalent paths via alternate routes, alternate hostnames, or path rewrites. Safe pattern:
 
-- Admin endpoint **không được expose** trên public ingress nếu không cần thiết.
-- Admin ingress riêng có authentication/MFA, network access policy và audit.
-- Backend bảo vệ **mọi admin API theo identity/role**, kể cả khi path bị rewrite.
-- Kiểm thử bypass từ public và internal network; không dùng “404” như bằng chứng duy nhất về authorization.
+- Never expose admin endpoints on public ingresses unless strictly required.
+- Isolate admin ingresses with dedicated auth/MFA, network ACLs, and auditing.
+- Enforce **identity/role authorization on every admin API** inside the backend, regardless of path rewrites.
+- Test bypass paths from public and internal networks; never cite a 404 as proof of authorization.
 
-## 6. Routing theo header: linh hoạt nhưng không mặc định đáng tin
+## 6. Header-Based Routing: Flexible Yet Untrusted by Default
 
-**HTTP header routing** chọn backend dựa vào giá trị header được định nghĩa. Một số trường hợp hợp lệ:
+**HTTP header routing** selects backends from defined header values. Common cases:
 
-| Header/nhóm metadata | Mục đích có thể dùng | Rủi ro cần kiểm tra |
+| Header / metadata | Valid uses | Risks to check |
 |---|---|---|
-| `Accept` | Chọn endpoint hỗ trợ định dạng trả về | Negotiation không tương đương quyền |
-| `Content-Type` | Chọn parser/upstream khi product hỗ trợ | Parser mismatch, file upload và request validation |
-| `X-Release-Channel: canary` | Thử backend canary với tập client được quản lý | Client có thể tự gửi header nếu không có auth ở nguồn |
-| `X-API-Version` | Chuyển đến phiên bản API | Không bảo đảm caller có quyền với version đó |
-| `X-Tenant-ID` | Định tuyến theo tenant **sau khi đã xác minh nguồn** | Dễ lẫn tenant nếu chỉ tin header từ client |
-| `X-Forwarded-For` | Truyền thông tin IP client qua proxy chain | Có thể bị spoof; chỉ tin từ proxy thuộc danh sách |
-| `Forwarded` (RFC 7239) | Thông tin client/proto/host theo chuẩn header | Cần parser/trust boundary phù hợp |
-| `Authorization` | Token/credential cho xác thực | Không đặt routing secrets vào log; quyền phải được xác minh |
+| `Accept` | Route to response-format-specific endpoints | Content negotiation is not authorization |
+| `Content-Type` | Route to specific parsers/upstreams if supported | Parser mismatches, file upload validation |
+| `X-Release-Channel: canary` | Steer controlled test callers to canary backend | Clients can self-send headers unless source-authenticated |
+| `X-API-Version` | Route to specific API version | Does not prove caller is authorized for that version |
+| `X-Tenant-ID` | Route by tenant **after provenance verification** | Tenant crossover if client-supplied header trusted blindly |
+| `X-Forwarded-For` | Pass client IP chain across proxies | Spoofable; trust strictly from allowlisted proxies |
+| `Forwarded` (RFC 7239) | Standardized client/proto/host metadata | Requires compliant parser and trust boundary |
+| `Authorization` | Auth tokens/credentials | Never leak routing tokens into logs; always verify claims |
 
-**Header client gửi là dữ liệu đầu vào không tin cậy** cho tới khi được xác minh nguồn/định dạng/chữ ký theo chính sách. Nếu định tuyến tới backend có quyền cao chỉ vì `X-Internal-User: admin`, người ngoài có thể thử tự gửi chính header đó.
+**Client-sent headers are untrusted input** until verified for source, format, or signature per policy. Routing to high-privilege backends simply because a request carries `X-Internal-User: admin` lets callers forge that header directly.
 
-### 6.1. Header routing nên kết hợp gì?
+### 6.1. What Should Header Routing Pair With?
 
-Một rule an toàn hơn có thể là:
+A safer rule structure:
 
 ~~~text
-Điều kiện trước routing:
-  - Host trong allowlist: api.example.test
-  - Path thuộc /v1/
-  - Client đã qua authn hoặc nguồn thuộc kênh được quản lý
+Pre-routing conditions:
+  - Host in allowlist: api.example.test
+  - Path under /v1/
+  - Client authenticated or on a managed channel
 
-Quy tắc triển khai (ví dụ không nhạy cảm):
-  - Nếu verified cohort = canary -> api-canary
-  - Ngược lại -> api-stable
+Rollout rule (non-privileged example):
+  - If verified cohort = canary -> api-canary
+  - Otherwise -> api-stable
 
-Mọi request tới api-canary hoặc api-stable:
-  - API kiểm tra token, tenant, scope và object-level authorization
+Every request to api-canary or api-stable:
+  - API still validates token, tenant, scopes, and object authorization
 ~~~
 
-Nếu một demo cho phép header `X-Release-Channel: canary` do client tự chọn, hãy coi đó là **feature routing không mang quyền**, và bảo đảm canary không có khả năng truy cập dữ liệu/role vượt stable. Với production, cohort nên dựa vào danh tính đã xác minh, feature-flag service hoặc proxy **tự tạo/ghi đè metadata** sau auth.
+If a demo lets callers send `X-Release-Channel: canary`, ensure canary represents **non-privileged feature routing** with zero extra data/role access over stable. In production, derive cohorts from verified identity, a feature-flag service, or proxy-**generated/overwritten metadata** post-authentication.
 
-### 6.2. Multi-value, duplicate và hop-by-hop headers
+### 6.2. Multi-Value, Duplicate, and Hop-by-Hop Headers
 
-HTTP headers có thể xuất hiện nhiều lần; hành vi gộp, bỏ hoặc ưu tiên của parser khác nhau theo loại header và HTTP version. Đừng tự tạo logic `first value wins` hoặc `last value wins` cho security-sensitive fields khi proxy/backend có thể diễn giải khác.
+HTTP headers can repeat; merging/precedence varies by header type and HTTP version. Never rely on ad-hoc `first value wins` or `last value wins` on security-relevant headers when proxies and backends might disagree.
 
-Đặc biệt:
+Pay special attention to:
 
-- `Host`/`:authority`: phải xử lý xung đột theo HTTP semantics và chính sách.
-- `Content-Length`, `Transfer-Encoding`, `Connection`: cần parser/normalization nhất quán để giảm rủi ro request framing/desync.
-- `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`: phải có chính sách **trusted upstreams** và không tin chuỗi do client tự điền.
-- `Cookie` hoặc credential: không đưa vào routing logs/cache key một cách tùy tiện vì rủi ro riêng tư.
-- gRPC/HTTP/2: metadata và pseudo-headers có semantics riêng; kiểm thử proxy HTTP/2↔HTTP/1.1 translation.
+- `Host`/`:authority`: handle conflicts strictly per HTTP semantics and policy.
+- `Content-Length`, `Transfer-Encoding`, `Connection`: normalize/parse consistently to prevent framing desync.
+- `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`: enforce **trusted upstreams** and reject/strip untrusted client values.
+- `Cookie` or credentials: keep out of routing logs and cache keys unless strictly designed.
+- gRPC/HTTP/2: metadata and pseudo-headers carry strict semantics; test HTTP/2↔HTTP/1.1 translation.
 
-**Request smuggling/desynchronization** có thể xuất hiện nếu hai hop hiểu ranh giới request khác nhau. Tài liệu này chỉ tập trung biện pháp phòng vệ: patch HTTP parser, loại bỏ request không hợp lệ/mơ hồ, làm nhất quán protocol translation và kiểm thử an toàn theo quy trình được cấp quyền.
+**Request smuggling/desynchronization** occurs when two hops interpret message boundaries differently. Focus on defensive controls: patch HTTP parsers, reject ambiguous/malformed requests, align protocol translation, and test safely in authorized labs.
 
-## 7. Thứ tự ưu tiên rule và hành vi mặc định
+## 7. Rule Precedence and Default Behavior
 
-Nếu một request khớp nhiều rule, câu hỏi phải trả lời trước khi triển khai là **rule nào thắng và vì sao**.
+Whenever a request could match multiple rules, verify **which rule wins and why** before deploying.
 
-Ví dụ chính sách logic:
+Illustrative policy flow:
 
 ~~~mermaid
 flowchart TD
-    Q["HTTP request đến proxy"] --> T["TLS handshake và xác minh nguồn ingress"]
-    T --> H{"Hostname/authority hợp lệ?"}
-    H -->|"Không"| REJ["421/4xx và audit theo policy"]
-    H -->|"Có"| N["Parse, normalize path và headers"]
-    N --> A{"Endpoint admin/restricted?"}
-    A -->|"Có"| P["Route đến security control riêng hoặc deny"]
-    A -->|"Không"| E{"Path exact/prefix match?"}
-    E -->|"Không"| DEF["Default route an toàn hoặc 404"]
-    E -->|"Có"| M{"Header/cohort rule hợp lệ?"}
-    M -->|"Có"| CAN["Canary backend"]
-    M -->|"Không"| ST["Stable backend"]
+    Q["HTTP request reaches proxy"] --> T["TLS handshake & ingress source validation"]
+    T --> H{"Valid hostname/authority?"}
+    H -->|"No"| REJ["421/4xx and audit per policy"]
+    H -->|"Yes"| N["Parse, normalize path and headers"]
+    N --> A{"Admin/restricted endpoint?"}
+    A -->|"Yes"| P["Route to dedicated security control or deny"]
+    A -->|"No"| E{"Exact/prefix path match?"}
+    E -->|"No"| DEF["Safe default route or 404"]
+    E -->|"Yes"| M{"Valid header/cohort rule?"}
+    M -->|"Yes"| CAN["Canary backend"]
+    M -->|"No"| ST["Stable backend"]
     CAN --> AUTH["Backend AuthN/AuthZ + logging"]
     ST --> AUTH
 ~~~
 
-Quy trình trên là **decision flow do ta thiết kế**, không phải thuật toán chọn `location` của mọi reverse proxy. Để có hành vi dự đoán được:
+This flowchart depicts **logical design intent**, not the exact `location` matching algorithm of every proxy. To maintain predictable routing:
 
-1. **Cố định host allowlist** hoặc policy attachment theo namespace/site.
-2. **Đặt route đặc thù trước route rộng** theo semantics của sản phẩm; không dựa vào thứ tự YAML khi specification dùng precedence khác.
-3. Có **fallback an toàn** cho không khớp; không chuyển request lạ tới backend nội bộ nhiều quyền.
-4. Xác định behavior khi **path/header malformed**; không đưa request qua parser khác để “thử”.
-5. Test mọi giao thoa rule và mỗi biến thể protocol/transport được hỗ trợ.
+1. **Pin host allowlists** or policy attachments per namespace/site.
+2. **Place specific routes before broad ones** per product rules—never rely on YAML order if the spec uses different precedence.
+3. Enforce a **safe unmatched fallback**; never route unknown traffic to privileged internal backends.
+4. Define explicit rejection behavior for **malformed paths/headers** instead of passing them along to see what another parser does.
+5. Test overlapping rules across every supported protocol/transport.
 
-### 7.1. NGINX `location` precedence (ý chính)
+### 7.1. NGINX `location` Precedence (Key Idea)
 
-Trong một NGINX `server` block điển hình, việc chọn location có quy tắc riêng: exact match `=`, prefix, ưu tiên dạng `^~` cho prefix được chọn, rồi regex theo quy trình của NGINX và thứ tự khai báo khi thích hợp. Regex locations và nested locations có thể làm logic phức tạp hơn; không nên suy **mọi regex đều luôn thắng mọi prefix**, hoặc **file config viết trước luôn chạy trước**.
+Inside an NGINX `server` block, location matching follows specific rules: exact matches `=`, prefix matches, `^~` prefix overrides, then regex locations in declaration order as documented by NGINX. Regex and nested locations introduce subtleties—never assume **regex always beats all prefixes** or **earlier lines always win**.
 
-Đọc tài liệu sản phẩm và kiểm thử các trường hợp thật. Một rule `/api/` rất rộng có thể bắt một endpoint mà bạn muốn xử lý với rule `/api/admin/` cụ thể hơn nếu thiết kế precedence sai.
+Consult product documentation and test real routes. A broad `/api/` rule can swallow `/api/admin/` if modifiers and precedence aren't verified.
 
-## 8. Ví dụ NGINX: routing theo hostname và path
+## 8. NGINX Example: Hostname and Path Routing
 
-Ví dụ sau dùng **hai hostname được phép**, cổng `8443` trong lab, TLS certificate giả định đã cấp và backend trong mạng private. **Không copy vào production** khi chưa bổ sung authentication, WAF, rate limit, log privacy, health check, timeouts, TLS-to-origin, HA và chính sách mạng.
+This example defines **two approved hostnames** on lab port `8443` with assumed lab TLS certs and private backends. **Never deploy to production** without adding authentication, WAF, rate limits, log privacy, health checks, timeouts, TLS-to-origin, HA, and network policies.
 
 ~~~nginx
-# File cấu hình minh họa NGINX: certificates và upstream lab phải tồn tại.
+# Illustrative NGINX config: lab certs and upstreams must exist.
 upstream web_pool {
     server 10.80.10.11:8080;
     server 10.80.10.12:8080;
@@ -300,7 +300,7 @@ upstream api_v2_pool {
     server 10.80.21.12:8080;
 }
 
-# Catch-all: không đưa host không xác định vào upstream có quyền.
+# Catch-all: never route unknown hosts to privileged upstreams.
 server {
     listen 8443 ssl default_server;
     server_name _;
@@ -319,7 +319,7 @@ server {
         return 200 "ok\n";
     }
 
-    # Đường public không được dùng làm admin ingress.
+    # Public ingress must never expose admin paths.
     location = /admin {
         return 403;
     }
@@ -327,7 +327,7 @@ server {
         return 403;
     }
 
-    # Không để đường thiếu dấu slash rơi vào web upstream ngoài ý định.
+    # Prevent slashless API paths from falling through to web_pool unintentionally.
     location = /api/v1 {
         return 404;
     }
@@ -388,36 +388,36 @@ server {
 }
 ~~~
 
-### 8.1. Điều gì xảy ra với những request mẫu?
+### 8.1. Tracing Sample Requests
 
-| Request trong lab | Rule kỳ vọng | Backend/kết quả |
+| Lab request | Expected rule | Backend / outcome |
 |---|---|---|
-| `Host: app.example.test`, `GET /` | `location /` của app | `web_pool` |
+| `Host: app.example.test`, `GET /` | `location /` in app | `web_pool` |
 | `Host: app.example.test`, `GET /api/v1/orders` | prefix `/api/v1/` | `api_v1_pool` |
 | `Host: app.example.test`, `GET /api/v2/orders` | prefix `/api/v2/` | `api_v2_pool` |
 | `Host: api.example.test`, `GET /v1/orders` | prefix `/v1/` | `api_v1_pool` |
-| `Host: app.example.test`, `GET /admin/users` | prefix `/admin/` | `403` tại proxy |
-| `Host: unknown.example.test` | default virtual server (khi HTTP được xử lý) | `421`, có thể bị TLS identity failure trước |
-| `Host: api.example.test`, `GET /unknown` | `location /` của api | `404` |
+| `Host: app.example.test`, `GET /admin/users` | prefix `/admin/` | `403` at proxy |
+| `Host: unknown.example.test` | default virtual server (if HTTP reached) | `421` (may fail TLS verification earlier) |
+| `Host: api.example.test`, `GET /unknown` | `location /` in api | `404` |
 
-**Lưu ý về HTTPS:** trước khi HTTP `421` có thể xuất hiện, một TLS client gặp default certificate không khớp hostname có thể **từ chối handshake/chứng chỉ**. Không dùng `421` làm bằng chứng duy nhất rằng mọi unknown SNI/Host đã được xử lý đúng.
+**HTTPS note:** before HTTP `421` can occur, TLS clients hitting the default certificate may **abort during TLS handshake** due to hostname mismatch. Never treat `421` alone as sole proof unknown SNI/Hosts are handled safely.
 
-### 8.2. Những giới hạn cố ý của ví dụ
+### 8.2. Intentional Limitations of This Example
 
-- `proxy_pass http://...` dùng HTTP từ NGINX đến backend **chỉ vì đây là lab**. Production phải đánh giá TLS/mTLS tới origin hoặc phân đoạn mạng/identity tương ứng; không tự suy “backend private” luôn an toàn.
-- `X-Forwarded-For $remote_addr` **ghi đè input không tin cậy** khi NGINX là edge trực tiếp; nếu có CDN/trusted proxy ở trước, `$remote_addr` có thể là IP của CDN. Khi đó cần thiết kế `real_ip` với **allowlist proxy IP** và xác minh chuỗi forward, không trust bất kỳ client-supplied `X-Forwarded-For`.
-- `Host` chuyển xuống backend được đặt thành giá trị **cố định đã duyệt** theo virtual host. Không dùng raw Host để cấu tạo URL hoặc backend destination.
-- Không có định nghĩa đầy đủ cho WebSocket/gRPC upgrades, cookies, timeouts, retries, rate limiting, TLS versions/curves, certificate rotation và protected health checks.
-- HTTP `/admin/` bị chặn theo prefix nhưng **không thay AuthZ của backend** hoặc một private admin ingress riêng.
-- `return 200 "ok\n"` là phản hồi liveness minh họa, không chứng minh database/dependencies của ứng dụng khỏe mạnh.
+- `proxy_pass http://...` uses plaintext HTTP to backends **purely for lab brevity**. Production must assess upstream TLS/mTLS or network/identity segmentation—never assume "private backend" automatically means safe.
+- `X-Forwarded-For $remote_addr` **overwrites untrusted caller input** when NGINX is the outer edge; behind a CDN/trusted proxy, `$remote_addr` is the CDN's IP, requiring `real_ip` with an **explicit proxy IP allowlist** rather than trusting arbitrary XFF.
+- Forwarded `Host` is pinned to the **approved canonical virtual host**, never raw client Host values.
+- Omitted here: WebSocket/gRPC upgrades, cookies, timeouts, retries, rate limits, TLS cipher/curve hardening, cert rotation, and restricted health endpoints.
+- Prefix blocking `/admin/` at HTTP **does not replace backend AuthZ** or a private admin ingress.
+- `return 200 "ok\n"` is a toy liveness stub, not proof of healthy database/dependencies.
 
-### 8.3. Cấu hình đúng cú pháp chưa đủ
+### 8.3. Valid Syntax Is Not Enough
 
-Trong hệ thống thật, phải kiểm tra `nginx -t` trên **bản cấu hình đã qua review và có đầy đủ cert/đường dẫn**, sau đó test routing từ client thực và đối chiếu backend logs. Chỉ khi sản phẩm hỗ trợ, cấu hình rule ở ingress nên được review như **security-sensitive change** vì một thay đổi `location` có thể phá ranh giới tenant hoặc mở đường quản trị.
+In real systems, run `nginx -t` on **reviewed configs with valid certs/paths**, then verify live routing from clients against backend logs. Treat ingress routing edits as **security-sensitive changes**, since one `location` tweak can cross tenant boundaries or expose admin paths.
 
-## 9. Ví dụ header routing với Kubernetes Gateway API
+## 9. Header Routing Example with Kubernetes Gateway API
 
-Gateway API có đối tượng `HTTPRoute` cho phép mô tả các điều kiện theo hostname, path, header và backend. Ví dụ dưới đây minh họa **header chọn canary không chứa quyền cao hơn stable**. Nó không phải manifest production hoàn chỉnh: Gateway, listener, Service, namespace, ReferenceGrant (nếu cần), authorization policy và controller tương thích phải tồn tại.
+Gateway API's `HTTPRoute` expresses matches across hostnames, paths, headers, and backends. This snippet shows **header-based canary routing where canary holds no extra privilege over stable**. It is not a full production manifest: Gateway, listeners, Services, namespaces, `ReferenceGrant` (if needed), authorization policies, and a conforming controller must exist.
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -451,288 +451,290 @@ spec:
           port: 8080
 ~~~
 
-**Cách đọc:** hostname `api.example.test`, path prefix `/v1` và header `X-Release-Channel=canary` định tuyến về Service `api-canary` nếu route được chấp nhận và rule phù hợp; các request `/v1` khác có thể về `api-stable`. **Không suy rằng thứ tự YAML tự quyết định precedence trong mọi trường hợp**: Gateway API có quy tắc ưu tiên match/route và các điều kiện conflict riêng, phụ thuộc cả spec version và controller implementation. Phải quan sát **status của HTTPRoute** và kiểm thử đường thật.
+**How to read it:** `api.example.test` with prefix `/v1` and header `X-Release-Channel=canary` routes to `api-canary` when accepted; other `/v1` requests route to `api-stable`. **Never assume YAML ordering alone dictates precedence**: Gateway API specifies explicit match-precedence and conflict-resolution rules depending on spec version and controller. Always inspect **`HTTPRoute` status** and run live tests.
 
-### 9.1. Header của caller không phải phép cấp quyền
+### 9.1. Caller Headers Are Not Authorization
 
-Trong ví dụ, một client bên ngoài có thể **tự gửi `X-Release-Channel: canary`**. Vì vậy canary chỉ phù hợp nếu:
+Any external caller can send **`X-Release-Channel: canary`**. Use header-selected canary routing only if:
 
-- Nó có **cùng hoặc ít quyền hơn** stable, và ứng dụng vẫn xác thực/token + kiểm tra quyền mỗi request.
-- Không chứa API quản trị, dữ liệu thử nghiệm nhạy cảm hoặc tenant khác.
-- Không dùng header này để xác minh tư cách nhân viên/nội bộ.
-- Nếu muốn cohort canary chỉ cho nhân viên thử nghiệm, hãy dựa vào **identity đã được xác minh** rồi gateway đặt header riêng sau khi loại bỏ header khách gửi.
+- Canary holds **equal or fewer privileges** than stable, with full per-request token and permission checks.
+- It exposes zero admin APIs, sensitive test data, or other tenants.
+- The header never implies employee or internal status.
+- When restricting canary to internal testers, derive cohort from **verified identity** and have the gateway inject an internal header after stripping caller-supplied copies.
 
-### 9.2. Gateway API: điều kiện cross-namespace
+### 9.2. Gateway API: Cross-Namespace Constraints
 
-Một `HTTPRoute` có thể bị giới hạn bởi **listener allowedRoutes**, namespace policy và quyền tham chiếu backend. Cross-namespace backend references cần cơ chế ủy quyền phù hợp, thường là **ReferenceGrant** ở namespace đích. Không cho tenant tùy ý tạo route tham chiếu Service của tenant khác hoặc chiếm hostname chung.
+`HTTPRoute` attachment depends on **listener `allowedRoutes`**, namespace policies, and backend reference rules. Cross-namespace `backendRefs` require explicit authorization, typically a **`ReferenceGrant`** in the target namespace. Never let one tenant create routes pointing to another tenant's Service or hijack shared hostnames.
 
-Đừng xem việc một YAML được API server nhận là bằng chứng route đã hoạt động: kiểm tra **Accepted/ResolvedRefs** của HTTPRoute, **Programmed** và listener conditions của Gateway nếu được cung cấp, thông tin conflict theo controller và kết quả end-to-end trên ingress thực.
+Never treat YAML accepted by the Kubernetes API server as proof traffic routes properly: check **`Accepted`/`ResolvedRefs`** on `HTTPRoute`, **`Programmed`** and listener conditions on `Gateway`, controller conflict statuses, and end-to-end ingress behavior.
 
-## 10. Proxy chain và ranh giới `X-Forwarded-*`
+## 10. Proxy Chains and `X-Forwarded-*` Boundaries
 
-Đường đi có thể gồm:
+A multi-hop path may look like:
 
 ~~~mermaid
 flowchart LR
-    C["Client không tin cậy"] --> W["CDN / WAF"]
-    W --> N["Reverse proxy nội bộ"]
+    C["Untrusted client"] --> W["CDN / WAF"]
+    W --> N["Internal reverse proxy"]
     N --> A["Application"]
-    W -.->|"Tạo hoặc chuẩn hóa forwarding metadata"| N
-    N -.->|"Tin WAF chỉ khi nguồn/kênh được kiểm chứng"| A
+    W -.->|"Creates or normalizes forwarding metadata"| N
+    N -.->|"Trusts WAF only when source/channel is verified"| A
 ~~~
 
-Các header phổ biến:
+Common headers:
 
-| Header | Mục đích | Lỗi thường gặp |
+| Header | Purpose | Common mistake |
 |---|---|---|
-| `X-Forwarded-For` | Chuỗi địa chỉ các hop/proxy liên quan tới nguồn | Tin phần do client tự gửi, xác định sai IP user |
-| `X-Real-IP` | Một cách chuyển client IP do proxy định nghĩa | Tin từ mọi nguồn thay vì trusted proxy |
-| `X-Forwarded-Proto` | Scheme mà client dùng ở hop trước | Tin `https` do client giả để vượt kiểm soát secure cookies/redirect |
-| `X-Forwarded-Host` | Host nguyên bản hoặc do proxy chuyển | Host injection, poisoned link/reset URL |
-| `Forwarded` | Cấu trúc chuẩn hóa với `for`, `proto`, `host` | Parse sai quoting, chain, IPv6 hoặc trust |
-| `X-Request-ID` / trace context | Ghép log qua nhiều hop | Client đưa ID trùng, giá trị không hợp lệ hoặc chứa dữ liệu nhạy cảm |
+| `X-Forwarded-For` | Hop/proxy IP chain for request source | Trusting client-injected prefix; misidentifying user IP |
+| `X-Real-IP` | Single proxy-supplied client IP | Trusting from any source instead of trusted proxy |
+| `X-Forwarded-Proto` | Client-facing scheme at outer hop | Trusting forged `https` to spoof secure cookies/redirects |
+| `X-Forwarded-Host` | Original or proxy-forwarded host | Host injection, poisoned links/password resets |
+| `Forwarded` | Standardized `for`, `proto`, `host` header | Mis-parsing quotes, chains, IPv6, or trust rules |
+| `X-Request-ID` / trace context | Multi-hop log correlation | Duplicate client IDs, invalid chars, or leaked sensitive data |
 
-**Mô hình tin cậy đúng:** proxy tại biên kiểm soát header client, loại bỏ/ghi đè header nhạy cảm hoặc tạo metadata mới; hop tiếp theo chỉ tin metadata khi request đến qua **network/mTLS identity của upstream được phê duyệt** và kiểm tra policy.
+**Sound trust model:** the edge validates incoming headers, strips/overwrites sensitive fields, and emits fresh metadata; downstream hops trust metadata only over **authenticated upstream networks/mTLS identities** per policy.
 
-### 10.1. Không dùng `X-Forwarded-For` trực tiếp làm ACL
+### 10.1. Never Use `X-Forwarded-For` Directly as an ACL
 
-Giả sử backend cho phép IP `10.80.0.8` quyền admin chỉ vì header `X-Forwarded-For` bắt đầu bằng địa chỉ đó. Nếu attacker có thể gửi header tùy ý qua một điểm proxy không ghi đè, ACL bị bypass.
+Suppose a backend grants admin access whenever `X-Forwarded-For` begins with `10.80.0.8`. If an external caller sends that header through a non-overwriting proxy, the ACL is bypassed.
 
-Thay vào đó:
+Instead:
 
-- Thực thi network ACL tại một hop có **source IP được xác minh bởi network boundary**.
-- Nếu cần client IP sau CDN, cấu hình explicit trusted proxies và xử lý chain theo semantics của sản phẩm.
-- Với quyền admin, dùng **identity/token/mTLS**, role và audit độc lập với client IP.
-- Đối với logs, ghi **peer IP thực tế, forwarded chain, trusted proxy identity, request ID và decision reason** khi có thể, với retention phù hợp.
+- Enforce network ACLs at a hop whose **source IP is verified at the network boundary**.
+- Behind a CDN, configure explicit trusted proxies and extract client IP per product chain semantics.
+- For admin access, require **verified identity/tokens/mTLS**, roles, and independent auditing rather than IP alone.
+- Log **actual socket peer, forwarded chain, trusted proxy identity, request ID, and decision reason** under proper retention.
 
-### 10.2. Routing tới backend theo URL do client gửi là nguy hiểm
+### 10.2. Routing to Client-Supplied Backend URLs Is Dangerous
 
-Không dùng raw `Host`, `X-Backend` hoặc một query parameter để ghép tùy ý destination trong `proxy_pass`/upstream. Nếu proxy được phép tạo request đến đích do attacker chọn, có thể mở đường cho **SSRF, internal service discovery và truy cập metadata endpoints**.
+Never interpolate raw `Host`, `X-Backend`, or query parameters into `proxy_pass`/upstream destinations. Letting callers steer proxy target addresses opens **SSRF, internal service discovery, and metadata endpoint exposure**.
 
-Chỉ chọn backend từ **allowlist tĩnh/được quản trị**, cấu hình chính sách egress của proxy và hạn chế DNS resolution/redirect nếu product hỗ trợ dynamic upstream. Nếu dùng service discovery, xác minh owner, namespace và danh tính upstream; không chỉ tin một tên miền có thể resolve.
+Select upstreams strictly from **static/governed allowlists**, constrain proxy egress, and guard DNS resolution/redirects if dynamic upstreams exist. With service discovery, validate owner, namespace, and service identity rather than trusting any resolvable hostname.
 
-## 11. Cân bằng tải bên trong một route
+## 11. Load Balancing Within a Route
 
-Sau khi xác định `/v1/` → `api-v1`, proxy có thể chọn instance:
+After routing `/v1/` → `api-v1`, the proxy selects an instance:
 
-| Chiến lược | Mục tiêu | Rủi ro/điều kiện |
+| Strategy | Goal | Risks / preconditions |
 |---|---|---|
-| **Round-robin** | Phân chia request/connection tương đối đều theo cấu hình | Request cost khác nhau, long-lived connections |
-| **Least connections** | Ưu tiên node có ít active connections hơn | Một connection có thể không tương đương một đơn vị tải |
-| **Weighted balancing** | Đưa một tỷ lệ traffic tương đối theo trọng số | Actual distribution phụ thuộc session, connection, health |
-| **Hash/consistent hash** | Giữ tính ổn định ánh xạ theo một key | Key client-controlled có thể gây hotspot; privacy và multi-tenant |
-| **Sticky session** | Giữ user/session ở một backend | Session state, HA/failover, cookie security |
-| **Locality/zone aware** | Ưu tiên backend gần hoặc cùng vùng | Cần failover/health khi vùng lỗi |
+| **Round-robin** | Even distribution across instances | Unequal request costs, long-lived connections |
+| **Least connections** | Prefer instances with fewer active connections | One connection need not equal one unit of load |
+| **Weighted balancing** | Steer proportional traffic by weights | Actual ratios depend on sessions, connections, health |
+| **Hash/consistent hash** | Stable mapping by key | Client-controlled keys risk hot spots; mind privacy & multi-tenancy |
+| **Sticky sessions** | Pin user/session to one backend | State loss, HA/failover, cookie flags |
+| **Locality/zone aware** | Prefer local or same-zone backends | Requires healthy failover when a zone drops |
 
-**Routing và balancing đều không bảo đảm backend an toàn.** Proxy cần health/readiness check, giới hạn concurrency, timeout, circuit breaking khi hỗ trợ, và ứng dụng vẫn phải kiểm tra AuthN/AuthZ.
+**Neither routing nor load balancing secures a backend.** Pair with health/readiness checks, concurrency limits, timeouts, circuit breaking, and application AuthN/AuthZ.
 
-### 11.1. Health check phải phản ánh khả năng phục vụ
+### 11.1. Health Checks Must Reflect Serving Readiness
 
-- **Liveness:** tiến trình đang chạy; không nhất thiết sẵn sàng phục vụ traffic nghiệp vụ.
-- **Readiness:** backend đủ điều kiện nhận request tại thời điểm kiểm tra.
-- **Dependencies:** database/cache/IdP hoặc service mesh có thể không khỏe dù HTTP `/healthz` trả `200`.
-- **Security:** không để health endpoint trả secret, thông tin nhạy cảm hoặc mở một đường truy cập không được phép.
+- **Liveness:** process running; does not prove readiness for business requests.
+- **Readiness:** backend qualifies to accept requests right now.
+- **Dependencies:** DB/cache/IdP/mesh may be degraded even while `/healthz` returns `200`.
+- **Security:** never leak secrets, internal details, or unintended access through health endpoints.
 
-Một endpoint trả 200 không có nghĩa latency p99, tỷ lệ lỗi ứng dụng hay phân quyền tenant đang đúng. Đo trải nghiệm thực tế, không chỉ ping.
+An endpoint returning 200 does not guarantee p99 latency, low app errors, or tenant isolation. Measure live user behavior, not just pings.
 
-### 11.2. Retry và các request có side effects
+### 11.2. Retries and Side-Effecting Requests
 
-Khi backend lỗi, proxy có thể retry hoặc chọn instance khác tùy policy. **Không retry mù mọi `POST` có side effect**, vì một request có thể đã được backend thực thi nhưng response thất lạc; retry có thể tạo giao dịch trùng.
+On backend failure, proxies may retry another instance per policy. **Never blindly retry side-effecting `POST` requests**, since the first backend may have committed while the response dropped—duplicating transactions.
 
-Các biện pháp:
+Controls:
 
-- Giới hạn retry theo **idempotency**, tình trạng request đã gửi và loại lỗi.
-- Dùng idempotency key/check ở application cho những thao tác tạo giao dịch quan trọng.
-- Đặt timeout/budget, tránh retry storms khi backend quá tải.
-- Đo tỷ lệ retry/duplicate attempts theo route và backend.
+- Restrict retries by **idempotency**, request transmission state, and failure class.
+- Enforce idempotency keys/deduplication in apps for critical mutations.
+- Bound timeouts and retry budgets to avoid retry storms on overloaded backends.
+- Track retry and duplicate-attempt rates per route and backend.
 
-## 12. Canary, blue-green và multi-version routing
+## 12. Canary, Blue-Green, and Multi-Version Routing
 
-### 12.1. Canary theo header hoặc trọng số
+### 12.1. Header-Based vs. Weighted Canary
 
-Có hai mục tiêu khác nhau:
+Two distinct mechanisms:
 
-1. **Canary theo cohort:** chỉ những user/thiết bị đã được xác định được đưa tới bản thử.
-2. **Canary theo traffic ratio:** một tỷ lệ request/connection được chọn ngẫu nhiên hoặc theo hashing để đánh giá phiên bản mới.
+1. **Cohort-based canary:** only verified test users/devices route to the canary.
+2. **Traffic-ratio canary:** a percentage of requests/connections routes randomly or by hash to test a new release.
 
-Ví dụ chính sách logic:
+Logical policy example:
 
 ~~~text
 Host: api.example.test
 Path: /v2/
 
-Đầu tiên:
-  - AuthN/identity/cohort được kiểm tra bởi hệ thống đáng tin
-  - Route canary chỉ khi verified cohort = test-group
-  - Mọi request vẫn qua authorization của API
+First:
+  - AuthN/identity/cohort verified by a trusted system
+  - Route to canary only when verified cohort = test-group
+  - All requests still pass API authorization
 
-Đối với traffic còn lại:
-  - Stable: trọng số minh họa 95
-  - Canary: trọng số minh họa 5
+Remaining traffic:
+  - Stable: illustrative weight 95
+  - Canary: illustrative weight 5
 
-Không có route khớp:
-  - 404/deny theo policy, không fallback vào privileged API
+No route match:
+  - 404/deny per policy; never fall back to privileged APIs
 ~~~
 
-Trọng số **95/5 không có nghĩa chính xác 5% người dùng** hoặc 5% request trong mọi cửa sổ quan sát: cách thực thi có thể theo connection, session, hash, health và kích thước mẫu. Theo dõi phân phối thực tế và áp giới hạn blast radius.
+Weights **95/5 do not guarantee exactly 5% of users** or 5% of requests in every window: selection depends on connections, sessions, hashing, health, and sample size. Monitor actual split ratios and cap blast radius.
 
-### 12.2. Blue-green và rollback
+### 12.2. Blue-Green and Rollback
 
-Blue-green dùng hai môi trường triển khai (Blue/Green) và chuyển traffic từ môi trường hiện hành sang môi trường mới theo kế hoạch. Vấn đề cần xét không chỉ route:
+Blue-green runs two deployments (Blue/Green) and shifts traffic intentionally. Routing is only part of the transition—check:
 
-- Schema migration và backward compatibility giữa hai version.
-- Session/token/cookie và sticky state.
-- Đường truy cập dữ liệu và tenant boundaries.
-- Health/readiness, synthetic tests và error budget.
-- Kế hoạch rollback khi database không còn tương thích.
+- Schema migrations and backward compatibility across versions.
+- Sessions, tokens, cookies, and sticky state.
+- Data access paths and tenant boundaries.
+- Health/readiness, synthetic checks, and error budgets.
+- Rollback strategy if database state already mutated.
 
-**Không tự cho rằng rollback reverse-proxy route là đủ rollback ứng dụng** nếu data state đã bị biến đổi.
+**Never assume flipping a reverse-proxy route back rolls back the entire application** once data schemas or persistent state changed.
 
-### 12.3. Header route và tính ổn định cohort
+### 12.3. Header Routing and Cohort Stability
 
-Nếu canary chọn dựa vào một header mà client có thể thay đổi cho mỗi request, một session có thể nhảy giữa stable/canary, gây lỗi state hoặc kết quả không nhất quán. Cân nhắc:
+If canary routing reads a header a client can flip on every request, sessions bounce unpredictably between stable and canary, breaking state. Prefer:
 
-- Cohort được suy từ identity đã xác minh và được bảo vệ ở edge.
-- Hash ổn định theo user/tenant ID đã chuẩn hóa, không dùng raw header bất kỳ.
-- Sticky session trong phạm vi phù hợp, với cookie có thuộc tính security đúng.
-- Canary database/feature flags và backward compatibility.
+- Deriving cohort from verified identity protected at the edge.
+- Deterministic hashing on normalized user/tenant IDs, not raw caller headers.
+- Scoped sticky sessions with properly secured cookies where required.
+- Backward-compatible canary databases and feature flags.
 
-## 13. Trust boundaries: TLS, WAF, origin, tenant và cache
+## 13. Trust Boundaries: TLS, WAF, Origin, Tenant, and Cache
 
-### 13.1. TLS termination và route
+### 13.1. TLS Termination and Routing
 
 ~~~mermaid
 flowchart LR
     C["HTTPS client"] -->|"TLS A"| EDGE["WAF / CDN: TLS termination"]
-    EDGE -->|"TLS B nếu được thiết kế"| RP["Reverse proxy / ingress"]
-    RP -->|"TLS C / mTLS nếu dùng"| UP["Backend"]
-    EDGE -.->|"HTTP Host/path/header có thể được đọc sau TLS"| RP
+    EDGE -->|"TLS B if designed"| RP["Reverse proxy / ingress"]
+    RP -->|"TLS C / mTLS if used"| UP["Backend"]
+    EDGE -.->|"HTTP Host/path/headers readable post-TLS"| RP
 ~~~
 
-Đối với HTTP L7 routing, proxy cần **nhìn thấy request đã giải mã tại một hop được phép** (hoặc nhận thông tin L7 từ một trusted terminator). Khi TLS kết thúc ở CDN, mTLS/HTTPS từ CDN tới origin là **một phiên mới** với certificate và security boundary riêng.
+L7 HTTP routing requires **reading decrypted requests at an authorized hop** (or receiving verified L7 metadata from a trusted terminator). Once CDN terminates TLS, HTTPS/mTLS from CDN to origin is a **new session** with its own certificates and trust boundary.
 
-Không suy rằng truy cập client → CDN dùng HTTPS thì mọi hop CDN → origin → service mesh đều được mã hóa. Thiết kế cần xác định certificate validation, origin access control, mTLS nếu phù hợp và log có thể chứa plaintext.
+Never assume client→CDN HTTPS implies CDN→origin→mesh is encrypted too. Verify certificate validation, origin access controls, mTLS where required, and plaintext log risks.
 
-### 13.2. Cache key và tenant separation
+### 13.2. Cache Keys and Tenant Separation
 
-Nếu reverse proxy/CDN cache phản hồi API, cache key có thể dựa vào **scheme, hostname, path, query, một số request headers** theo chính sách. Rủi ro:
+Reverse-proxy/CDN caches key entries by **scheme, hostname, path, query, selected headers, cookies, encodings, or `Vary`** per config. Divergent key definitions can leak data across users or tenants.
 
-- Cache key thiếu tenant/identity khi response khác nhau theo người dùng.
-- Header `Authorization` bị bỏ qua trong cache policy không phù hợp.
-- Query normalization hoặc path decode khác giữa cache và backend.
-- `Vary` không được xử lý đúng hoặc cache cookie/header không có chủ đích.
-- Hostheader mismatch khiến cache của domain/tenant này trả nội dung cho domain/tenant khác.
+Risks:
 
-**Mặc định an toàn cho dữ liệu cá nhân/tenant là không shared-cache response** trừ khi có thiết kế và kiểm thử chứng minh phân tách đúng. Cache-Control phù hợp là một phần, nhưng vẫn cần kiểm tra behavior cụ thể của CDN/reverse proxy.
+- Cache key omits tenant/identity for user-specific responses.
+- `Authorization` ignored by overly aggressive caching rules.
+- Query normalization or path decoding differs between cache and backend.
+- Misconfigured `Vary` or unintentional caching of cookies/headers.
+- Host-header mismatch serving Domain/Tenant A content to Domain/Tenant B.
 
-### 13.3. Routing không cấp quyền tenant
+**Safe default for personal/tenant data is disabling shared caching** unless verified partitioning is proven. Set proper `Cache-Control` headers while still testing actual CDN/reverse-proxy behavior.
 
-Một request có `Host: tenant-b.example.test` hoặc `X-Tenant-ID: tenant-b` là **claim do caller thể hiện**. Backend phải xác minh:
+### 13.3. Routing Does Not Authorize Tenants
 
-- Identity/token của caller có được gắn tenant B không?
-- Resource ID/order ID yêu cầu có thuộc tenant được phép không?
-- Route/host tương ứng với tài nguyên nào, được quản trị bởi ai?
-- Service-to-service identity của upstream có được xác thực không?
-- Có direct backend access bypass proxy/tenant filter không?
+A request carrying `Host: tenant-b.example.test` or `X-Tenant-ID: tenant-b` is a **caller claim**. The backend must verify:
 
-Không chỉ dựa vào RADIUS/NAC, VLAN hoặc VPN IP để suy quyền API. Network control giới hạn đường vào; application authorization chặn truy cập trái đối tượng.
+- Does the caller's verified identity/token belong to Tenant B?
+- Does the requested resource/order ID belong to that permitted tenant?
+- Who owns and administers that route/host?
+- Is upstream service-to-service identity authenticated?
+- Can direct backend calls bypass proxy/tenant filters?
 
-## 14. Threat modeling cho routing theo host, path, header
+Never infer API permissions from RADIUS/NAC, VLANs, or VPN IPs alone. Network controls restrict reachability; application authorization protects objects.
 
-| ID | Rủi ro | Kịch bản | Kiểm soát |
+## 14. Threat Modeling Host-, Path-, and Header-Based Routing
+
+| ID | Risk | Scenario | Control |
 |---|---|---|---|
-| R01 | **Host header injection** | Host do client gửi được dùng tạo link reset password | Host allowlist, canonical URL, chặn authority không hợp lệ |
-| R02 | **SNI/authority mismatch** | Request đi sang virtual host khác ngoài ý định | Policy origin/coalescing rõ, certificate check, 421 khi phù hợp |
-| R03 | **Wildcard tenant takeover** | Route wildcard nhận một hostname không có owner | Domain/namespace ownership, route admission và audit |
-| R04 | **Path normalization drift** | Edge và backend hiểu encoded path khác nhau | Canonicalization thống nhất, fail closed, backend AuthZ |
-| R05 | **Prefix/regex precedence sai** | Route rộng bắt request restricted | Test rule overlap, exact/specific rules, safe fallback |
-| R06 | **Rewrite nhầm base path** | Proxy strip prefix, middleware auth áp sai route | Spec path semantics, integration tests |
-| R07 | **Spoofed forwarded headers** | Client giả X-Forwarded-For/Proto/Host | Trusted proxy allowlist, strip/overwrite, secure metadata |
-| R08 | **Header được dùng như credential** | X-Internal-Role tự gửi chọn admin upstream | Verified identity, mTLS/JWT/AuthZ, deny header-only privilege |
-| R09 | **Client chọn arbitrary backend** | Dynamic proxy destination theo raw Host/X-Backend | Backend allowlist, egress ACL, service identity |
-| R10 | **Request framing desync** | Parser khác nhau về Content-Length/Transfer-Encoding | Reject malformed input, patch proxies, consistent HTTP semantics |
-| R11 | **Cross-tenant cache leak** | Cache key thiếu tenant/auth context | Disable unsafe shared cache, isolate key, tests |
-| R12 | **Canary phiên bản có quyền quá rộng** | Header do client chọn dẫn sang API chưa bảo vệ | Canary same auth policy, controlled cohort, gradual rollout |
-| R13 | **Gateway route hijack** | Tenant tự tạo route chiếm hostname/Service | Listener/namespace allowedRoutes, RBAC, ReferenceGrant |
-| R14 | **Direct origin bypass** | Client bỏ qua CDN/WAF, gọi backend public IP | Private ingress, origin ACL, mTLS/identity và firewall |
-| R15 | **TLS mất bảo vệ sau edge** | Edge → origin HTTP qua mạng không tin cậy | TLS re-encryption, peer validation, segmentation |
-| R16 | **Health check false positive** | Proxy đưa traffic vào node chỉ trả 200 nhưng app lỗi | Readiness, synthetic SLO, backend metrics |
-| R17 | **Retry gây thao tác trùng** | Proxy retry POST khi response đầu thất lạc | Retry budget, idempotency key, app-level dedup |
-| R18 | **IPv6/HTTP3 khác policy** | TCP/IPv4 chặn admin nhưng QUIC/IPv6 mở | Kiểm thử đa transport và dual-stack |
-| R19 | **Log lộ header/token** | Proxy ghi Authorization/Cookie/PII thô | Redact, least privilege, retention, audit |
-| R20 | **Drift giữa các PoP** | Một vùng còn route/admin policy cũ | Versioning, canary, kiểm thử mọi region/PoP |
+| R01 | **Host header injection** | Client-supplied Host used in password-reset links | Host allowlist, canonical URL, reject invalid authorities |
+| R02 | **SNI/authority mismatch** | Request lands on unintended virtual host | Explicit origin/coalescing policy, cert checks, 421 where appropriate |
+| R03 | **Wildcard tenant takeover** | Wildcard route claims unowned hostname | Domain/namespace ownership, route admission, audits |
+| R04 | **Path normalization drift** | Edge and backend decode encoded paths differently | Unified canonicalization, fail closed, backend AuthZ |
+| R05 | **Prefix/regex precedence flaw** | Broad rule shadows restricted route | Test overlapping rules, exact/specific rules, safe fallback |
+| R06 | **Base-path rewrite error** | Proxy strips prefix; auth middleware misapplies rules | Spec path semantics, integration tests |
+| R07 | **Spoofed forwarded headers** | Client forges X-Forwarded-For/Proto/Host | Trusted proxy allowlists, strip/overwrite, secure metadata |
+| R08 | **Headers treated as credentials** | Self-sent `X-Internal-Role` picks admin upstream | Verified identity, mTLS/JWT/AuthZ, deny header-only privileges |
+| R09 | **Client selects arbitrary backend** | Dynamic upstream from raw Host/`X-Backend` | Backend allowlist, egress ACLs, service identity |
+| R10 | **Request framing desync** | Parsers disagree on Content-Length/Transfer-Encoding | Reject malformed input, patch proxies, align HTTP semantics |
+| R11 | **Cross-tenant cache leak** | Cache key omits tenant/auth context | Disable unsafe shared cache, isolate keys, test across tenants |
+| R12 | **Over-privileged canary** | Caller header routes to unprotected canary API | Identical auth policies on canary, controlled cohorts, gradual rollout |
+| R13 | **Gateway route hijack** | Tenant binds route to another team's hostname/Service | Listener/namespace `allowedRoutes`, RBAC, `ReferenceGrant` |
+| R14 | **Direct origin bypass** | Caller bypasses CDN/WAF via backend public IP | Private ingress, origin ACLs, mTLS/identity, firewalls |
+| R15 | **Unencrypted internal leg** | Edge → origin plaintext HTTP over untrusted network | TLS re-encryption, peer validation, segmentation |
+| R16 | **False-positive health checks** | Proxy sends traffic to broken app returning 200 | Readiness, synthetic SLOs, backend metrics |
+| R17 | **Duplicate mutations on retry** | Proxy retries POST after lost response | Retry budgets, idempotency keys, app deduplication |
+| R18 | **IPv6/HTTP3 policy drift** | Admin blocked on TCP/IPv4 yet open on QUIC/IPv6 | Multi-transport and dual-stack tests |
+| R19 | **Logs expose tokens/headers** | Proxy logs raw Authorization/Cookie/PII | Redact, least privilege, retention, audit |
+| R20 | **PoP drift** | One edge PoP serves stale route/admin policy | Versioning, canaries, multi-region/PoP tests |
 
-### 14.1. Chọn biện pháp theo ranh giới
+### 14.1. Selecting Controls by Boundary
 
-Không có một rule proxy duy nhất giải quyết tất cả R01–R20. Có ít nhất năm boundary cần phân tách:
+No single proxy rule solves R01–R20. Secure at least five distinct boundaries:
 
-1. **Client/Internet → edge:** parse HTTP hợp lệ, TLS identity, WAF, Host allowlist, input validation và rate limits.
-2. **Edge → proxy:** xác thực trusted proxy, bảo vệ đường truyền, chuẩn hóa headers và metadata.
-3. **Proxy → backend:** chỉ chọn từ danh sách upstream được phép, route/firewall/mTLS và bảo vệ health-based selection.
-4. **Backend → dữ liệu:** authorization theo user/tenant/object, bảo vệ database/API dù request từ đúng route.
-5. **Operator/CI → routing control plane:** RBAC, review, signed/approved config, versioning và rollback.
+1. **Client/Internet → edge:** strict HTTP parsing, TLS identity, WAF, Host allowlists, input validation, rate limits.
+2. **Edge → proxy:** trusted proxy authentication, protected channels, header/metadata normalization.
+3. **Proxy → backend:** static/approved upstream lists, routing/firewalls/mTLS, health-gated selection.
+4. **Backend → data:** user/tenant/object authorization protecting DBs/APIs regardless of route.
+5. **Operator/CI → routing control plane:** RBAC, peer review, approved configs, versioning, rollback.
 
-### 14.2. Không dùng route denial như bằng chứng tuyệt đối
+### 14.2. Never Treat Route Denial as Absolute Proof
 
-Nếu request `/admin/users` trả 404/403 ở một public hostname, điều đó **không chứng minh** admin backend không thể tới qua hostname khác, IPv6, origin IP hoặc một ingress khác. Cần inventory đầy đủ entry points và kiểm thử negative theo lớp, không chỉ một URL.
+Seeing `/admin/users` return 404/403 on one public hostname **does not prove** the admin backend is unreachable via another hostname, IPv6, origin IP, or alternate ingress. Inventory all entry points and run layered negative tests, never just one URL.
 
-## 15. Giám sát: thấy được route nào thật sự được chọn
+## 15. Monitoring: Proving Which Route Was Actually Selected
 
-### 15.1. Trường log hữu ích
+### 15.1. Useful Log Fields
 
-| Nhóm | Trường có thể ghi | Mục đích |
+| Category | Fields to record | Purpose |
 |---|---|---|
-| **Ingress** | Timestamp/timezone, protocol, TLS/SNI, authority đã chuẩn hóa | Tái dựng entry point |
-| **Routing** | Route ID, rule version, match type, selected backend pool | Chẩn đoán route drift và precedence |
-| **Upstream** | Instance ID, upstream latency, status, retry count | Nhận biết balancing/health issue |
-| **Identity** | Anonymous/verified role hoặc pseudonymous ID theo privacy | Không nhầm client-supplied header với identity |
-| **Network** | Trusted peer IP, client IP đã xử lý bởi proxy chain | Phân biệt NAT/proxy và caller |
-| **Security** | WAF decision, auth decision, rate-limit action | Xác định deny/allow theo policy |
-| **Correlation** | Request ID/trace ID tạo ở edge, ứng dụng và DB trace khi có | Ghép luồng end-to-end |
-| **Deploy** | Config hash/version, canary cohort, change ticket | Điều tra drift hoặc sự cố sau rollout |
+| **Ingress** | Timestamp/timezone, protocol, TLS/SNI, normalized authority | Reconstruct exact entry point |
+| **Routing** | Route ID, rule version, match type, selected backend pool | Diagnose route drift and precedence |
+| **Upstream** | Instance ID, upstream latency, status, retry count | Spot load-balancing/health faults |
+| **Identity** | Anonymous/verified role or privacy-safe pseudonymous ID | Never confuse caller headers with identity |
+| **Network** | Trusted peer IP, chain-verified client IP | Separate NAT/proxies from callers |
+| **Security** | WAF decision, auth decision, rate-limit action | Pinpoint allow/deny decisions |
+| **Correlation** | Edge-generated request/trace ID, app and DB trace if present | Stitch flows end-to-end |
+| **Deploy** | Config hash/version, canary cohort, change ticket | Correlate post-rollout drift/incidents |
 
-Không log toàn bộ `Authorization`, `Cookie`, user tokens, body chứa PII hoặc mật khẩu. Khi cần raw request để điều tra, áp scope, phê duyệt, mã hóa lưu trữ và thời hạn giữ liệu phù hợp.
+Never log raw `Authorization`, `Cookie`, user tokens, PII-bearing bodies, or passwords. If raw requests are needed for forensics, scope access, require approval, encrypt storage, and bound retention.
 
-### 15.2. Dashboard và cảnh báo
+### 15.2. Dashboards and Alerts
 
-- **Request distribution theo host/path/route/backend:** phát hiện route đi sai pool.
-- **4xx/5xx, p50/p95/p99 latency:** phân biệt security denial với backend failure, kể cả tải canary.
-- **Unmatched/malformed host và path:** xem cấu hình, bot, lỗi client hoặc domain mới chưa khai báo.
-- **Canary error rate/latency và tỷ lệ traffic thực tế:** dùng ngưỡng rollback có căn cứ.
-- **Upstream health, queue, connection reuse, retry/circuit-break:** phòng tránh cascading failure.
-- **TLS/certificate errors theo SNI/hostname:** nhận biết PoP drift, HTTPS upgrade và mTLS failure.
-- **Gateway route admission errors:** phát hiện conflict hoặc thiếu quyền namespace/backend.
-- **Unexpected client-provided forwarded headers:** kiểm tra boundary trước khi đưa vào logs/analytics.
+- **Request distribution by host/path/route/backend:** spot misrouted pools.
+- **4xx/5xx and p50/p95/p99 latency:** separate security blocks from backend faults, including canary traffic.
+- **Unmatched/malformed hosts and paths:** catch misconfigs, bots, broken clients, or newly added domains.
+- **Canary error/latency rates and live traffic split:** enforce objective rollback triggers.
+- **Upstream health, queues, connection reuse, retries/circuit breaks:** prevent cascading failures.
+- **TLS/certificate errors by SNI/hostname:** spot PoP drift, HTTPS upgrade failures, and mTLS breaks.
+- **Gateway route admission errors:** catch namespace/backend conflicts or missing permissions.
+- **Unexpected client-sent forwarded headers:** validate edge sanitization before trusting analytics.
 
-**Không gọi mọi 404 hay header lạ là tấn công.** URL cũ, crawler, lỗi release, proxy ở phía khách và retry hợp lệ đều có thể tạo spike. Đối chiếu change history, inventory, user-agent và firewall/WAF/application logs trước khi quy kết.
+**Do not label every 404 or odd header an attack.** Legacy URLs, crawlers, release bugs, external proxies, and legitimate retries all create spikes. Correlate against change history, inventory, user-agents, and WAF/firewall/app logs before concluding malice.
 
-## 16. Lệnh quan sát và thử nghiệm an toàn trong lab
+## 16. Safe Lab Observation and Testing Commands
 
-Chỉ chạy trên endpoint do bạn sở hữu hoặc được ủy quyền; không thử path bypass hay host confusion đối với hệ thống ngoài phạm vi. Ví dụ sau giả định reverse proxy lab hoạt động ở `127.0.0.1:8443`, certificate hợp lệ cho hai hostname và CA lab ở một đường dẫn thực.
+Run only against owned or authorized endpoints; never probe path bypasses or host confusion on out-of-scope systems. Examples below assume a lab reverse proxy at `127.0.0.1:8443` with valid certs for both hostnames and a lab CA bundle.
 
-### 16.1. Đọc đường Host + path với curl
+### 16.1. Testing Host + Path Routing with `curl`
 
 ~~~bash
-# --resolve đưa hostname đến loopback nhưng giữ hostname để dùng TLS/SNI.
-# --cacert chỉ định CA tin cậy của lab; KHÔNG dùng -k để bỏ validation.
+# --resolve steers hostname to loopback while keeping hostname for TLS/SNI.
+# --cacert pins the lab CA; NEVER use -k to skip validation.
 curl -v \
   --cacert /path/to/lab-root-ca.pem \
   --resolve app.example.test:8443:127.0.0.1 \
   https://app.example.test:8443/api/v1/orders
 
-# Cùng IP/cổng nhưng hostname khác, route khác.
+# Same IP/port, different hostname -> different route.
 curl -v \
   --cacert /path/to/lab-root-ca.pem \
   --resolve api.example.test:8443:127.0.0.1 \
   https://api.example.test:8443/v2/orders
 ~~~
 
-`--resolve` chỉ ảnh hưởng đến việc curl kết nối tới IP được chỉ định cho host:port của lệnh; **không thay DNS hệ điều hành cho mọi ứng dụng**. Các request sẽ thất bại nếu không có server và CA lab phù hợp; đó không phải bằng chứng cấu hình đã sai.
+`--resolve` applies solely within that `curl` command for the specified host:port; it **does not change OS DNS globally**. Requests fail without a running lab server and matching CA, which does not imply a broken config.
 
-### 16.2. Kiểm tra header routing (lab đã cho phép)
+### 16.2. Testing Header Routing (Authorized Lab)
 
 ~~~bash
-# Trên lab có HTTPRoute tương thích hoặc proxy khác có header canary:
+# On a lab with matching HTTPRoute or canary header routing:
 curl -v \
   --cacert /path/to/lab-root-ca.pem \
   --resolve api.example.test:8443:127.0.0.1 \
@@ -740,9 +742,9 @@ curl -v \
   https://api.example.test:8443/v1/orders
 ~~~
 
-**Không kết luận request đã đi canary chỉ vì client gửi header.** Ví dụ NGINX ở trên **không** có header route; YAML Gateway API được minh họa cho **một deployment khác**. Phải xác nhận route qua response marker được cấp phép, backend/trace log hoặc rule metrics.
+**Do not assume a request hit canary simply because you sent the header.** The earlier NGINX snippet had **no** header routing; the Gateway API YAML represented a **separate deployment**. Confirm routing via approved response markers, backend/trace logs, or rule metrics.
 
-### 16.3. Xác minh TLS identity
+### 16.3. Verifying TLS Identity
 
 ~~~bash
 openssl s_client \
@@ -754,179 +756,179 @@ openssl s_client \
   -brief
 ~~~
 
-Nếu certificate validation lỗi, kiểm tra SAN/chain/time/CA chính xác; **không bỏ `-verify_return_error`** chỉ để đạt kết quả có vẻ thành công. Với HTTP/3/QUIC cần công cụ và telemetry riêng; `openssl s_client` ở đây là kiểm tra **TCP/TLS**.
+If validation fails, fix the SAN/chain/clock/CA rather than removing **`-verify_return_error`** to force a passing output. HTTP/3/QUIC requires dedicated tooling; `openssl s_client` tests **TCP/TLS**.
 
-### 16.4. Kiểm tra NGINX configuration ở môi trường phù hợp
+### 16.4. Checking NGINX Configs in Matching Environments
 
 ~~~bash
-# Chỉ chạy khi máy lab có NGINX và quyền đọc cấu hình/cert phù hợp.
-# Câu lệnh kiểm tra cú pháp, không tự reload dịch vụ.
+# Run only on lab hosts with NGINX and proper file/cert permissions.
+# Validates syntax only; does not reload the service.
 nginx -t
 ~~~
 
-Lệnh có thể cần quyền đọc/privilege tương ứng. **Kiểm tra cú pháp PASS không xác nhận routing, AuthZ hoặc path normalization an toàn**; phải chạy ma trận end-to-end với các backend và policy tương ứng.
+`nginx -t` may require elevated read permissions for certs. **Passing syntax checks never guarantees safe routing, AuthZ, or path normalization**; run end-to-end tests against live backends and policies.
 
-### 16.5. Thử path normalization có kiểm soát
+### 16.5. Controlled Path Normalization Checks
 
-Trong môi trường lab được phê duyệt, dùng client giữ nguyên request path để so sánh cách edge và backend parse:
+In an authorized lab, send raw un-normalized paths to compare edge vs. backend parsing:
 
 ~~~bash
-# Thử path có dot segment nhằm xác nhận policy, không khai thác hệ thống thật.
+# Tests dot-segment policy in a lab; never run against unauthorized targets.
 curl -v --path-as-is \
   --cacert /path/to/lab-root-ca.pem \
   --resolve app.example.test:8443:127.0.0.1 \
   https://app.example.test:8443/api/v1/../admin/
 ~~~
 
-Kết quả kỳ vọng phụ thuộc **policy chuẩn hóa đã thiết kế**; proxy có thể normalize trước match hoặc reject input. Backend AuthZ phải luôn bảo vệ admin resource. Không sử dụng thử nghiệm này làm căn cứ bypass một hệ thống ngoài quyền kiểm tra.
+Expected outcomes depend on your **normalization policy**—proxies may normalize pre-match or reject outright. Backends must still enforce AuthZ on admin resources. Never use this technique against external systems without authorization.
 
-## 17. Ma trận kiểm thử positive và negative
+## 17. Positive and Negative Test Matrix
 
-| ID | Trường hợp | Kỳ vọng | Bằng chứng |
+| ID | Case | Expected outcome | Evidence |
 |---|---|---|---|
-| P01 | `app.example.test/` | Route web pool đúng | Route ID, backend trace |
-| P02 | `app.example.test/api/v1/orders` | Route API v1 | Access/backend logs |
-| P03 | `app.example.test/api/v2/orders` | Route API v2 | Upstream selected và response |
-| P04 | `api.example.test/v1/orders` | Route v1 theo hostname api | Virtual host + route log |
-| N01 | Host ngoài allowlist | Không forward tới upstream có quyền | Default vhost logs/TLS behavior |
-| N02 | Host và SNI/authority không tương thích | Hành vi theo policy, không leak sang tenant | SNI, HTTP version, route/421 evidence |
-| N03 | `/admin/` từ public web | Không được truy cập admin chức năng | Proxy deny + backend AuthZ |
-| N04 | Path `/api/v1/../admin/` hoặc encoded variants trong lab | Không bypass policy vào admin backend | Normalization, route logs, app AuthZ |
-| N05 | `/api`, `/api/`, `/apix` | Match đúng semantics được định nghĩa | Route ID cho từng variant |
-| N06 | Duplicate/conflicting authority/forwarded metadata | Reject/normalize đúng, không lấy input làm quyền | Parser/security log |
-| P05 | Request header canary được policy cho phép | Route canary khi điều kiện phù hợp | Gateway/route/backend log |
-| N07 | Client tự gửi header `X-Internal-Role` | Không được nâng quyền/truy cập admin | Identity/authorization decision |
-| N08 | Client tự gửi `X-Forwarded-For` giả | Không vượt ACL hoặc rate limit theo trusted-IP policy | Source/trusted-proxy logs |
-| P06 | Tài khoản hợp lệ vào API canary | Cùng policy AuthN/AuthZ như stable | Identity, API logs |
-| N09 | User tenant A gọi tenant B qua Host/header | 403/deny ở app boundary | Tenant/object AuthZ |
-| N10 | Một backend bị đánh unhealthy | Không gửi traffic trái policy, failover đúng | Health state, selected backend |
-| P07 | Cân bằng nhiều instance | Distribution đúng expectation trong cửa sổ đo | Upstream/connection metrics |
-| N11 | Non-idempotent POST gặp retryable failure | Không tạo giao dịch trùng | App idempotency/event logs |
-| P08 | HTTPS IPv4/IPv6 qua edge đã cấu hình | Cùng hostname/route/security outcome | Dual-stack route/test |
-| N12 | HTTP/3/QUIC hoặc HTTP/2 policy drift | Không mở route khác trái phép | Transport-specific ingress tests |
-| N13 | Direct origin IP/port | Không bypass WAF/identity rules | Firewall/private ingress logs |
-| P09 | CDN/region failover | Route/cert/auth giữ đúng khi chuyển PoP | Regional SLO, TLS/route ID |
-| N14 | Shared cache qua hai tenant | Không trả dữ liệu tenant khác | Cache headers/key và negative app tests |
-| P10 | Route change/canary rollback | Restore expected route và latency/error rate | Config version, change ticket, SLO |
-| N15 | Unauthorized namespace gắn HTTPRoute vào Gateway | Bị từ chối theo route admission policy | Resource status/RBAC/allowedRoutes |
+| P01 | `app.example.test/` | Routes to web pool | Route ID, backend trace |
+| P02 | `app.example.test/api/v1/orders` | Routes to API v1 | Access/backend logs |
+| P03 | `app.example.test/api/v2/orders` | Routes to API v2 | Selected upstream and response |
+| P04 | `api.example.test/v1/orders` | Routes to v1 on api host | Virtual host + route log |
+| N01 | Unlisted Host | Never forwarded to privileged upstream | Default vhost logs / TLS result |
+| N02 | Host vs. SNI/authority mismatch | Handled per policy; zero cross-tenant leaks | SNI, HTTP version, route/421 evidence |
+| N03 | `/admin/` from public web | Admin features unreachable | Proxy deny + backend AuthZ |
+| N04 | `/api/v1/../admin/` or encoded variants in lab | Cannot bypass policy to admin backend | Normalization, route logs, app AuthZ |
+| N05 | `/api`, `/api/`, `/apix` | Matches strictly per defined semantics | Route ID for each variant |
+| N06 | Duplicate/conflicting authority/forwarded metadata | Rejected/normalized safely; never grants privileges | Parser/security logs |
+| P05 | Policy-permitted canary header | Routes to canary when conditions met | Gateway/route/backend logs |
+| N07 | Client sends `X-Internal-Role` | Grants no privileges or admin access | Identity/authorization logs |
+| N08 | Client sends forged `X-Forwarded-For` | Cannot bypass ACLs or trusted-IP rate limits | Source/trusted-proxy logs |
+| P06 | Valid account hits canary API | Identical AuthN/AuthZ rules as stable | Identity, API logs |
+| N09 | Tenant A user targets Tenant B via Host/header | 403/deny at app boundary | Tenant/object AuthZ |
+| N10 | One backend marked unhealthy | Receives no unauthorized traffic; clean failover | Health state, selected backend |
+| P07 | Multi-instance load balancing | Distribution aligns with weights/policy | Upstream/connection metrics |
+| N11 | Non-idempotent POST hits retryable fault | No duplicate transactions created | App idempotency/event logs |
+| P08 | HTTPS over IPv4 and IPv6 via configured edge | Identical host/route/security outcome | Dual-stack route/test logs |
+| N12 | HTTP/3/QUIC vs. HTTP/2 policy parity | No unauthorized alternate routes open | Transport-specific ingress tests |
+| N13 | Direct origin IP/port access | Cannot bypass WAF/identity rules | Firewall/private ingress logs |
+| P09 | CDN/region failover | Routes/certs/auth stay intact across PoPs | Regional SLOs, TLS/route IDs |
+| N14 | Shared cache across two tenants | Never leaks Tenant A data to Tenant B | Cache headers/keys and negative app tests |
+| P10 | Route change / canary rollback | Expected routes and SLIs restore cleanly | Config version, ticket, SLOs |
+| N15 | Unauthorized namespace attaches HTTPRoute | Rejected per route admission policy | Resource status / RBAC / `allowedRoutes` |
 
-Các ca `deny` cần điểm đối chứng: server đích **đang hoạt động** và role được phép vẫn kết nối thành công nếu policy yêu cầu. Timeout tới server đã tắt **không chứng minh firewall/reverse proxy đã chặn**.
+All `deny` tests require a positive control: verify the **target server is actually running** and authorized callers succeed. A timeout against a dead server **proves nothing about firewall or proxy enforcement**.
 
-## 18. Troubleshooting theo lớp
+## 18. Layered Troubleshooting
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Cách phân biệt |
+| Symptom | Hypotheses to check | How to isolate |
 |---|---|---|
-| Tên miền không phân giải | DNS, TTL, split-horizon, internal resolver | DNS answer và authority trước TLS |
-| TLS handshake/certificate lỗi | SNI/SAN/chain, default server, cert rotation | TLS alerts, cert chain, SNI |
-| Request tới sai upstream | Host/path match, precedence, header, fallback | Route ID, config version, backend access |
-| Một path 404, path khác OK | Prefix/rewrite/trailing slash, backend router | Proxy `$uri`/`$request_uri` behavior, app logs |
-| `/admin` bị chặn nhưng `/admin/` mở | Exact/prefix mismatch | Normalized path, rule precedence, app AuthZ |
-| Header canary không có tác dụng | Policy chưa attach, header case/value hoặc wrong gateway | HTTPRoute conditions/controller logs |
-| Chỉ một PoP trả khác | Config drift, certificate/key khác, CDN cache | Region, route version, edge logs |
-| Rate-limit nhầm khách | Proxy IP bị coi client IP, NAT nhiều người | Trusted chain, peer vs user attribution |
-| CDN cache lộ response khác user | Cache key, `Vary`, cookies, private response | Cache rules, tenant tests, app logs |
-| 502/503/504 | Upstream unavailable, DNS route, timeout, TLS origin | Proxy error/upstream health/latency |
-| Chỉ HTTP/2 hoặc HTTP/3 lỗi | Protocol translation, authority, routing config | H1/H2/H3 regression tests |
-| Backend OK nhưng user 403 | WAF/identity/authorization; không phải luôn route sai | Decision point và request trace |
-| Blue-green rollback không khôi phục | Database schema/session không tương thích | Application version và migration log |
+| Domain fails to resolve | DNS, TTL, split-horizon, internal resolvers | Inspect DNS answers/authority before TLS |
+| TLS handshake / cert error | SNI/SAN/chain, default server, cert rotation | TLS alerts, cert chains, SNI |
+| Request lands on wrong upstream | Host/path match, precedence, headers, fallback | Route ID, config version, backend access logs |
+| One path returns 404, another works | Prefix/rewrite/trailing slash, backend router | Proxy `$uri` vs. `$request_uri`, app logs |
+| `/admin` blocked, `/admin/` open | Exact vs. prefix mismatch | Normalized path, rule precedence, app AuthZ |
+| Canary header has no effect | Route not attached, header case/value, wrong gateway | `HTTPRoute` conditions / controller logs |
+| Only one PoP behaves differently | Config drift, differing certs/keys, CDN cache | Region, route version, edge logs |
+| Wrong users rate-limited | Proxy IP treated as client IP, shared NAT | Trusted chain, peer vs. user attribution |
+| CDN cache leaks across users | Cache key, `Vary`, cookies, private responses | Cache rules, cross-tenant tests, app logs |
+| 502/503/504 | Unavailable upstream, DNS route, timeouts, origin TLS | Proxy error / upstream health / latency |
+| Fails only on HTTP/2 or HTTP/3 | Protocol translation, authority, routing config | H1/H2/H3 regression tests |
+| Backend OK, user gets 403 | WAF/identity/authorization—not always routing | Enforcement point and request trace |
+| Blue-green rollback fails to recover | Incompatible DB schema or session state | App version and migration logs |
 
-**Đi từ ngoài vào trong:** DNS → TLS identity → HTTP authority → path/header parser → route selection → upstream health → firewall/mTLS → application authorization/data. Giữ request ID xuyên các hop giúp tìm được **điểm quyết định thật** thay vì đoán từ mã HTTP cuối cùng.
+**Work outside-in:** DNS → TLS identity → HTTP authority → path/header parser → route selection → upstream health → firewall/mTLS → app authorization/data. Passing request IDs across every hop lets you pinpoint the **actual decision point** instead of guessing from the final HTTP code.
 
-## 19. Runbook thiết kế và triển khai routing an toàn
+## 19. Safe Routing Design and Deployment Runbook
 
-### Bước 1 — Kiểm kê entry points
+### Step 1 — Inventory Entry Points
 
-Liệt kê DNS names, TLS termination, SNI/SAN, IPv4/IPv6, HTTP/1.1/2/3, CDN/WAF, ingress controller, Gateway listeners, private origin và direct bypass paths. Xác định ứng dụng/tenant owner.
+List DNS names, TLS termination points, SNI/SANs, IPv4/IPv6, HTTP/1.1/2/3, CDN/WAF, ingress controllers, Gateway listeners, private origins, and direct bypass paths. Assign app/tenant owners.
 
-### Bước 2 — Phác thảo route table theo security zone
+### Step 2 — Draft a Security-Zone Route Table
 
-Tạo bảng `host + path + header/condition → route/backend → auth policy`. Ghi exact/prefix semantics, fallback, redirect/rewrite và case/encoding. Không cho wildcard route tự động trỏ tới admin/management zone.
+Create `host + path + header/condition → route/backend → auth policy`. Specify exact/prefix semantics, fallbacks, redirects/rewrites, and case/encoding rules. Never let wildcards route into admin or management zones.
 
-### Bước 3 — Định nghĩa trust model cho metadata
+### Step 3 — Define Metadata Trust Models
 
-Ghi nguồn **client-controlled vs trusted-generated** cho từng header. Phân biệt raw `Host`, SNI, `:authority`, `Forwarded`/`X-Forwarded-*`, identity assertion, canary cohort. Chỉ hop được phép mới có quyền tạo identity headers; backend không được tin một field tự khai.
+Classify **client-controlled vs. trusted-generated** for every header: raw `Host`, SNI, `:authority`, `Forwarded`/`X-Forwarded-*`, identity assertions, canary cohorts. Permit only authorized hops to emit identity headers; backends must ignore self-declared inputs.
 
-### Bước 4 — Bảo vệ upstream và quyền ứng dụng
+### Step 4 — Lock Down Upstreams and Application Auth
 
-Giới hạn network path từ edge tới backend, TLS/mTLS certificate verification khi áp dụng, service account/IAM, firewall/segmentation, app AuthN/AuthZ và tenant separation. Cấm backend origin bypass nếu không được thiết kế.
+Restrict edge-to-backend network paths, enforce TLS/mTLS cert validation, service accounts/IAM, firewalls/segmentation, app AuthN/AuthZ, and tenant isolation. Prohibit direct origin bypass unless explicitly designed.
 
-### Bước 5 — Viết cấu hình có kiểm soát
+### Step 5 — Author Controlled Configurations
 
-Thêm rule cụ thể, safe default, health/timeouts, logs không lộ token, caching policy và rate limits. Với Kubernetes Gateway API, xác minh listener permission, namespace access, backend cross-namespace references, resource status và route conflicts.
+Specify tight rules, safe defaults, health/timeouts, secret-free logs, cache policies, and rate limits. In Kubernetes Gateway API, verify listener permissions, namespace access, cross-namespace `ReferenceGrant`s, resource status, and route conflicts.
 
-### Bước 6 — Test canary có negative cases
+### Step 6 — Canary Test with Negative Cases
 
-Kiểm thử route expected + unexpected host, `:authority`/SNI mismatch, path normalization, header spoofing, direct origin, AuthZ cross tenant, cache, HTTP/2/3, dual-stack, upstream failure. So cả route ID với endpoint và app decision.
+Test expected + unknown hosts, `:authority`/SNI mismatches, path normalization, header spoofing, direct origin access, cross-tenant AuthZ, caching, HTTP/2/3, dual-stack, and upstream faults. Correlate route IDs with endpoints and app decisions.
 
-### Bước 7 — Rollout và rollback
+### Step 7 — Roll Out and Roll Back
 
-Version hóa config/manifest, ghi owner/ticket, đặt error/latency thresholds, traffic canary, quan sát SLO và rollback nếu phát hiện route sang sai security zone. Nếu backend schema thay đổi, rollback cần phối hợp app/data.
+Version configs/manifests, record owners/tickets, define error/latency thresholds, canary traffic, watch SLOs, and roll back immediately if traffic routes into the wrong security zone. Coordinate DB/app state when schema changes occurred.
 
-### Bước 8 — Duy trì liên tục
+### Step 8 — Maintain Continuously
 
-Khi thêm hostname, path API, tenant, cloud region hoặc CDN PoP, review lại route conflicts, certificates, DNS, controller policies, cache, H2/H3 và security-control coverage. Xóa route orphan để giảm bề mặt tấn công.
+Whenever adding hostnames, API paths, tenants, cloud regions, or CDN PoPs, re-audit route conflicts, certificates, DNS, controller policies, caching, H2/H3, and security controls. Delete orphaned routes to shrink the attack surface.
 
-## 20. Bài tập tình huống: canary header làm rối tenant
+## 20. Case Exercise: Canary Header Crosses Tenant Boundaries
 
-**Bối cảnh giả định:** Doanh nghiệp có một edge TLS và ba upstream: `web`, `api-stable`, `api-canary`. Website `app.example.test` dùng `/api/` cho API, và `api.example.test` phục vụ SDK mobile. Một nhóm nhân viên được phép thử canary. Nhóm phát triển đã tạo rule:
+**Hypothetical scenario:** An enterprise runs one TLS edge and three upstreams: `web`, `api-stable`, `api-canary`. `app.example.test` serves `/api/`, while `api.example.test` serves mobile SDKs. Staff testers may access canary. Developers wrote:
 
 ~~~text
-Nếu X-Release-Channel = canary:
-    chuyển tới api-canary
-Ngược lại nếu path bắt đầu /api:
-    chuyển tới api-stable
-Ngược lại:
-    chuyển tới web
+If X-Release-Channel = canary:
+    route to api-canary
+Else if path starts with /api:
+    route to api-stable
+Else:
+    route to web
 ~~~
 
-Tuy nhiên rule chỉ xét header/path mà **không kiểm tra hostname và danh tính**. Ứng dụng canary còn bật một endpoint `/debug/` có khả năng đọc thông tin của nhiều tenant. Cùng lúc CDN cấu hình cache key chỉ theo `path`, bỏ qua hostname.
+However, the rule checked headers/paths while **ignoring hostname and identity**. Meanwhile, `api-canary` enabled a `/debug/` endpoint capable of reading multi-tenant data, and the CDN cached solely by `path`, ignoring hostname.
 
-### 20.1. Phân tích vấn đề
+### 20.1. Problem Analysis
 
-1. Vì sao `X-Release-Channel` do client gửi không phải bằng chứng người đó thuộc nhóm canary?
-2. Vì sao rule `path bắt đầu /api` có thể bắt nhầm `/apix` hoặc bị xử lý khác giữa các proxy?
-3. Khi bỏ hostname khỏi cache key, hai host có path giống nhau có thể gặp rủi ro gì?
-4. Vì sao đưa `/debug/` lên canary là vấn đề **authorization/exposure**, không chỉ lỗi routing?
-5. Các header `X-Forwarded-For`/`X-Forwarded-Host` có thể ảnh hưởng tới audit, redirect hoặc rate limit như thế nào?
-6. Nếu CDN đổi sang HTTP/3 trong một PoP, có thể dựa vào test HTTP/1.1 duy nhất không?
-7. Hãy đề xuất rule table, canary strategy, cache policy và ma trận regression phù hợp.
+1. Why isn't client-sent `X-Release-Channel` proof the caller belongs to the canary cohort?
+2. Why might `path starts with /api` accidentally capture `/apix` or behave differently across proxies?
+3. When omitting hostname from the cache key, what happens when two hosts share identical paths?
+4. Why is exposing `/debug/` on canary an **authorization/exposure** flaw rather than purely a routing mistake?
+5. How can `X-Forwarded-For`/`X-Forwarded-Host` distort auditing, redirects, or rate limits here?
+6. If a CDN PoP switches to HTTP/3, can HTTP/1.1 tests alone remain sufficient?
+7. Propose an improved route table, canary strategy, cache policy, and regression matrix.
 
-### 20.2. Gợi ý giải quyết
+### 20.2. Suggested Remediation
 
-| Vấn đề | Hướng xử lý |
+| Issue | Remediation |
 |---|---|
-| Header canary không tin cậy | Cohort theo identity đã xác minh, edge **ghi đè** metadata; mọi backend cùng AuthZ |
-| Thiếu host allowlist | Exact hostname + route scope; unknown host safe deny |
-| Prefix rộng | Dùng segment-aware/exact/prefix semantics được kiểm thử; normalize path trước policy |
-| API debug canary | Không expose trên public ingress; bảo vệ riêng theo network, identity và application |
-| Cache key thiếu authority/tenant | Tắt shared caching cho response private; thiết kế cache key/Vary phù hợp và test chéo tenant |
-| Proxy header chain | Trusted proxy list, strip client input, log source/identity rõ |
-| Canary và protocol drift | Canary với giới hạn traffic, H1/H2/H3 + IPv4/IPv6, regional tests |
-| Rollback | Config version + backend compatibility + SLO/authorization evidence |
+| Untrusted canary header | Derive cohort from verified identity; edge **overwrites** metadata; identical AuthZ across all backends |
+| Missing host allowlist | Exact hostname + route scoping; unknown hosts safely denied |
+| Broad prefix | Use tested segment-aware/exact/prefix matching; normalize paths pre-policy |
+| Exposed canary debug API | Never expose on public ingress; lock down at network, identity, and app layers |
+| Cache key missing authority/tenant | Disable shared cache on private responses; include host/Vary properly and test cross-tenant |
+| Proxy header chain | Explicit trusted proxy list, strip client input, log provenance/identity cleanly |
+| Canary & protocol drift | Canary with bounded traffic, H1/H2/H3 + IPv4/IPv6, multi-region tests |
+| Rollback | Config versioning + backward-compatible backends + SLO/authz verification |
 
-**Bài học:** một request được đưa đúng pool vẫn có thể sai an ninh nếu tenant/user không được xác minh. Một request có header giống “nội bộ” vẫn là dữ liệu từ client nếu không có chứng cứ xác thực. Và **nếu cache, CDN, reverse proxy, API cùng phân tích URL/headers khác nhau**, ranh giới tin cậy có thể vỡ tại một hop không được quan sát.
+**Takeaway:** routing a request to the right pool still leaves security broken if tenant/user identity goes unverified. An "internal-looking" header remains untrusted client data without authenticated provenance. And **whenever caches, CDNs, reverse proxies, and APIs parse URLs/headers differently**, trust boundaries break at unobserved hops.
 
-## 21. Checklist routing theo hostname, path và header
+## 21. Hostname, Path, and Header Routing Checklist
 
-- [ ] Phân biệt forward proxy, reverse proxy, load balancer L4 và L7.
-- [ ] Biết DNS, SNI, HTTP Host và `:authority` có vai trò riêng; không tự đồng nhất chúng.
-- [ ] Đã kiểm soát hostname allowlist, wildcard ownership, unknown host và SNI/authority policy.
-- [ ] Có bảng route rõ `host + path + header → backend`, default safe và owner.
-- [ ] Path semantics ghi rõ exact/prefix/regex, segment matching, trailing slash và case.
-- [ ] Kiểm thử normalization: percent-encoding, dot segments, `//`, rewrite và query.
-- [ ] Không dùng chặn path ở proxy như cách duy nhất bảo vệ admin/tenant.
-- [ ] Không dùng raw Host, `X-Backend` hoặc header client để chọn arbitrary upstream.
-- [ ] Đã phân loại và bảo vệ `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`.
-- [ ] Identity/role/tenant header chỉ được tin sau xác minh nguồn hoặc chữ ký theo thiết kế.
-- [ ] Canary theo header không cấp quyền cao hơn stable; cohort nguồn đáng tin.
-- [ ] Gateway/Ingress routes có quyền namespace/listener/backend theo least privilege.
-- [ ] TLS termination ở mọi hop được nhận diện; origin ingress và mTLS/TLS khi phù hợp đã được kiểm tra.
-- [ ] Health/readiness, timeout, retry, idempotency và các trường hợp backend failover có test.
-- [ ] Cache key và chính sách private data không cho cross-tenant response leakage.
-- [ ] H1/H2/H3, dual-stack, CDN PoP và service mesh behavior được đối chiếu.
-- [ ] Có positive/negative tests cho unknown host, restricted path, header spoofing, tenant khác, origin bypass.
-- [ ] Logs có route ID, backend, config version, request ID, WAF/auth decision, không lộ tokens/PII.
-- [ ] Có canary rollout, giới hạn blast radius, tiêu chí rollback và runbook ứng dụng/schema.
-- [ ] Review rule khi đổi DNS, TLS certificate, API hostname/version, tenant, CDN hoặc region.
+- [ ] Clearly distinguish forward proxies, reverse proxies, L4 LBs, and L7 LBs.
+- [ ] Understand distinct roles of DNS, SNI, HTTP `Host`, and `:authority`; never conflate them.
+- [ ] Enforce hostname allowlists, wildcard ownership, unknown-host denial, and SNI/authority policies.
+- [ ] Maintain an explicit `host + path + header → backend` table with safe defaults and owners.
+- [ ] Document exact/prefix/regex path rules, segment matching, trailing slashes, and case sensitivity.
+- [ ] Test normalization edge cases: percent-encoding, dot segments, `//`, rewrites, and queries.
+- [ ] Never rely solely on proxy path blocking to protect admin/tenant endpoints.
+- [ ] Never route to arbitrary upstreams via raw `Host`, `X-Backend`, or client headers.
+- [ ] Classify and secure `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`.
+- [ ] Trust identity/role/tenant headers only after verified provenance or cryptographic signatures.
+- [ ] Header-based canaries hold zero elevated privileges over stable; cohorts come from trusted sources.
+- [ ] Gateway/Ingress routes enforce least-privilege namespace/listener/backend permissions.
+- [ ] Identify TLS termination at every hop; verify origin ingress locks and mTLS/TLS where applicable.
+- [ ] Test health/readiness, timeouts, retries, idempotency, and backend failover.
+- [ ] Verify cache keys and private-data policies prevent cross-tenant leakage.
+- [ ] Align behavior across H1/H2/H3, dual-stack, CDN PoPs, and service meshes.
+- [ ] Maintain positive/negative tests for unknown hosts, restricted paths, header spoofing, cross-tenant access, and origin bypass.
+- [ ] Logs capture route ID, backend, config version, request ID, and WAF/auth decisions without tokens/PII.
+- [ ] Enforce canary rollouts, blast-radius caps, rollback criteria, and app/schema runbooks.
+- [ ] Re-review rules on DNS, TLS cert, API host/version, tenant, CDN, or region changes.
 
-**Ghi nhớ:** **Routing L7 trả lời “request đi đâu”, không trả lời “người gọi được phép làm gì”**. Thiết kế đúng đòi hỏi **xác định authority đáng tin, chuẩn hóa path nhất quán, không tin header client tự khai, precedence và fallback rõ**, bảo vệ kết nối tới upstream, xác thực và phân quyền ở ứng dụng, rồi **kiểm thử negative cases và quan sát route thực tế** trước mỗi lần thay đổi.
+**Remember:** **L7 routing answers "where does the request go?"—never "what is the caller allowed to do?"** Sound design requires **trusted authority validation, consistent path normalization, zero blind trust in caller headers, explicit rule precedence and safe fallbacks**, protected upstream paths, backend authentication/authorization, and **negative testing plus live route telemetry** on every change.

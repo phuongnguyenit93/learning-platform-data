@@ -1,179 +1,179 @@
-# Thu thập ít hơn không có nghĩa là thiếu
+# Collecting Less Does Not Mean Insufficient
 
-## 1. Vì sao cần học cách thu thập vừa đủ?
+## 1. Why Learn to Collect Just Enough?
 
-Một ứng dụng đăng ký tài khoản yêu cầu họ tên đầy đủ, ngày sinh, giới tính, địa chỉ, số điện thoại, nghề nghiệp và ảnh giấy tờ tùy thân, dù chức năng hiện tại chỉ là tạo tài khoản để học trực tuyến bằng email. Biểu mẫu có thể trông “đầy đủ”, nhưng phần lớn dữ liệu được yêu cầu chưa có lý do nghiệp vụ rõ ràng. Mỗi trường bổ sung kéo theo chi phí bảo vệ, phân quyền, lưu giữ, xử lý yêu cầu xóa và nguy cơ lộ lọt.
+An account registration application asks for full name, date of birth, gender, address, phone number, occupation, and an ID document photo, even though its current functionality is only creating an account to study online via email. The form may look "complete," yet most requested data lacks a clear business rationale. Every extra field brings protection costs, authorization overhead, retention burdens, deletion-request handling, and leakage risks.
 
-Ngược lại, nếu một dịch vụ giao hàng không có địa chỉ nhận hàng hoặc phương thức liên lạc phù hợp, đơn hàng có thể không được thực hiện. Xóa mọi trường khỏi biểu mẫu cũng không phải là tối thiểu hóa đúng cách.
+Conversely, if a delivery service lacks a shipping address or an appropriate contact method, an order cannot be fulfilled. Removing every field from a form is not proper minimization either.
 
-Điểm mấu chốt của bài học là: **thu thập ít hơn không có nghĩa là cung cấp thiếu dữ liệu cho nghiệp vụ; đó là chỉ thu thập lượng dữ liệu cần thiết, với độ chi tiết thích hợp, tại thời điểm cần dùng và trong thời hạn có căn cứ**.
+The key point of this lesson is: **collecting less does not mean supplying insufficient data for business operations; it means collecting only the necessary amount of data, at an appropriate level of granularity, at the time it is needed, and for a justified duration**.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, kiến thức này liên kết trực tiếp với việc kiểm kê và phân loại dữ liệu, gắn nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ, masking, chính sách retention, xóa dữ liệu, cùng bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this knowledge links directly to data inventory and classification, sensitivity labeling, defining intended purposes and sharing scope, masking, retention policies, data deletion, and protecting logs, copies, and test data throughout the entire lifecycle.
 
-Sau khi học, bạn có thể:
+After studying, you will be able to:
 
-- Giải thích vì sao “ít nhất có thể” và “ít nhất nhưng vẫn đủ cho mục đích” là hai cách hiểu khác nhau.
-- Đánh giá từng trường dữ liệu bằng nhu cầu nghiệp vụ có thể chứng minh, thay vì thu thập “để phòng khi cần”.
-- Thiết kế thời điểm thu thập, độ chính xác, mức truy cập và thời hạn lưu giữ phù hợp cho mỗi trường.
-- Dùng phương án thay thế ít nhạy cảm hơn: cờ điều kiện, dữ liệu tổng hợp, lựa chọn khoảng giá trị, che một phần hoặc xử lý tạm thời.
-- Phát hiện việc thu thập thừa qua biểu mẫu, API, sự kiện, log, hệ thống phân tích, dữ liệu thử nghiệm và bản sao.
-- Đo mức độ “đủ” qua kết quả nghiệp vụ và mức độ “tối thiểu” qua lượng dữ liệu thực sự thu thập, lưu giữ, chia sẻ.
+- Explain why "as little as possible" and "as little as possible while still sufficient for the purpose" are two different interpretations.
+- Evaluate each data field using demonstrable business need rather than collecting "just in case."
+- Design appropriate collection timing, precision, access levels, and retention periods for each field.
+- Use less sensitive alternatives: conditional flags, aggregated data, value-range selections, partial masking, or transient processing.
+- Detect over-collection across forms, APIs, events, logs, analytics systems, test data, and copies.
+- Measure "adequacy" via business outcomes and "minimization" via the data actually collected, retained, and shared.
 
-## 2. Tối thiểu hóa dữ liệu thực sự có nghĩa là gì?
+## 2. What Does Data Minimization Actually Mean?
 
-**Tối thiểu hóa dữ liệu (data minimization)** là nguyên tắc hạn chế dữ liệu được thu thập, sử dụng, tiết lộ và lưu giữ trong phạm vi phù hợp với mục đích cụ thể, có căn cứ. Dữ liệu cần **phù hợp, liên quan và giới hạn ở mức cần thiết** cho mục đích đó. “Cần thiết” phải được giải thích bằng chức năng, quy trình hoặc nghĩa vụ thực tế; không phải chỉ bằng mong muốn có thêm thông tin.
+**Data minimization** is the principle of restricting data collected, used, disclosed, and retained to what is appropriate for a specific, justified purpose. Data must be **adequate, relevant, and limited to what is necessary** for that purpose. "Necessary" must be explained by actual functionality, processes, or obligations—not merely a desire for extra information.
 
-Giả sử mục đích là gửi tài liệu học tập đến hộp thư của người học. Địa chỉ email có thể là đầu vào cần thiết cho phương thức gửi này. Ngày sinh chính xác, ảnh căn cước và vị trí GPS liên tục thường không cần cho mục đích gửi email. Nếu chương trình học có yêu cầu độ tuổi, hệ thống vẫn cần xác minh điều kiện đó; cách thực hiện có thể chỉ cần kết quả “đủ tuổi” từ quy trình xác minh phù hợp, thay vì lưu ngày sinh và ảnh giấy tờ lâu dài.
+Suppose the purpose is sending learning materials to a learner's inbox. An email address may be a necessary input for this delivery method. Exact date of birth, national ID photos, and continuous GPS location are typically unnecessary for sending emails. If the curriculum has an age requirement, the system still needs to verify that condition; the implementation may only need an "age-eligible" outcome from a suitable verification process, rather than storing birth dates and ID document images long-term.
 
-### 2.1. Công thức tư duy: tối thiểu nhưng đủ
+### 2.1. Mental Formula: Minimal Yet Sufficient
 
-Có thể hình dung bộ dữ liệu cần thiết như sau:
+The necessary dataset can be visualized as follows:
 
-`Dữ liệu cần thiết = dữ liệu đủ để hoàn thành mục đích hợp lệ, đáp ứng chất lượng dịch vụ và nghĩa vụ áp dụng, sau khi đã loại các trường hoặc mức chi tiết có thể thay thế an toàn.`
+`Necessary data = data sufficient to fulfill a valid purpose, meet service quality, and satisfy applicable obligations, after removing fields or granularity levels that can be safely replaced.`
 
-Đây là **nguyên tắc thiết kế**, không phải công thức toán học để tự động tính số trường. Mức dữ liệu đủ phụ thuộc bối cảnh. Cùng là email, một hệ thống đăng ký nhận bản tin và một hệ thống xác minh giao dịch có thể cần các biện pháp xác thực và bằng chứng khác nhau.
+This is a **design principle**, not a mathematical formula to automatically compute field counts. What constitutes sufficient data depends on context. Even with the same email field, a newsletter signup system and a transaction verification system may need different validation measures and evidence.
 
-| Khái niệm | Câu hỏi kiểm tra | Ví dụ |
+| Concept | Verification Question | Example |
 | --- | --- | --- |
-| **Đủ (adequate)** | Có đủ thông tin để chức năng vận hành đúng và đạt yêu cầu an toàn, chất lượng không? | Giao hàng cần điểm nhận chính xác cho đơn hàng cụ thể |
-| **Liên quan (relevant)** | Trường này có liên hệ trực tiếp với mục đích đã nêu không? | Email liên quan đến việc gửi thông báo khóa học |
-| **Không vượt mức cần thiết (limited)** | Có cách đạt mục đích bằng ít dữ liệu hoặc ít chi tiết hơn không? | Chỉ cần “đã đủ tuổi” thay vì lưu toàn bộ ngày sinh nếu trường hợp cho phép |
-| **Đúng thời điểm** | Có phải thu thập trường đó ngay bây giờ không? | Chỉ hỏi địa chỉ giao hàng khi người dùng đặt hàng vật lý |
-| **Đúng thời hạn** | Cần giữ giá trị gốc bao lâu? | Xóa mã OTP sau khi hết hiệu lực theo chính sách |
-| **Đúng phạm vi người nhận** | Ai thực sự cần thấy dữ liệu này? | Đơn vị giao nhận chỉ nhận dữ liệu phục vụ chuyến giao hàng |
+| **Adequate** | Is there enough info for the feature to operate properly and meet safety and quality requirements? | Delivery requires an accurate destination for a specific order |
+| **Relevant** | Does this field relate directly to the stated purpose? | Email relates to sending course notifications |
+| **Limited** | Is there a way to achieve the purpose with less data or less detail? | Only need "age-eligible" instead of storing full date of birth when the case permits |
+| **Right timing** | Must that field be collected right now? | Ask for shipping address only when the user orders physical goods |
+| **Right duration** | How long must the raw value be kept? | Delete OTP codes after expiration per policy |
+| **Right recipient scope** | Who genuinely needs to see this data? | Shipping carrier receives only data serving the delivery trip |
 
-Không thể lấy số lượng trường thấp nhất làm thước đo duy nhất. Một hệ thống thiếu dữ liệu xác minh giao dịch có thể tăng gian lận; thiếu địa chỉ giao hàng có thể làm tăng đơn thất bại; thiếu bằng chứng cần thiết theo quy định có thể tạo vi phạm. Mục tiêu là **dữ liệu có lý do tồn tại**, không phải biểu mẫu ngắn bằng mọi giá.
+The lowest field count cannot be used as the sole metric. A system lacking transaction verification data can increase fraud; lacking a shipping address can increase failed deliveries; lacking legally required evidence can cause non-compliance. The goal is **data with a reason to exist**, not short forms at all costs.
 
-### 2.2. Phân biệt sáu quyết định thường bị gộp làm một
+### 2.2. Separating Six Decisions Often Merged Into One
 
-Khi xem xét một trường dữ liệu, cần tách các quyết định sau:
+When evaluating a data field, separate the following decisions:
 
-1. **Có thu thập không?** Nếu không có mục đích rõ ràng, không thu thập.
-2. **Thu thập giá trị nào?** Chỉ thu phần cần thiết: một điều kiện đúng/sai, khoảng tuổi hoặc địa chỉ ở mức thành phố có thể đủ cho từng nghiệp vụ.
-3. **Thu thập vào lúc nào?** Trì hoãn đến thời điểm phát sinh nhu cầu thực tế.
-4. **Có cần lưu lại không?** Một số giá trị chỉ cần xử lý trong bộ nhớ hoặc phiên ngắn hạn, không cần lưu vào cơ sở dữ liệu.
-5. **Ai được tiếp cận hoặc nhận bản sao?** Thu thập hợp lý không đồng nghĩa được chia sẻ rộng rãi.
-6. **Giữ đến khi nào?** Thời hạn lưu giữ dựa trên mục đích và nghĩa vụ áp dụng, không tự động kéo dài theo thời hạn tồn tại của tài khoản.
+1. **Collect at all?** If there is no clear purpose, do not collect.
+2. **Which value to collect?** Collect only what is needed: a boolean condition, age bracket, or city-level address may suffice for specific processes.
+3. **When to collect?** Defer until the actual need arises.
+4. **Need to persist?** Some values only need to be processed in memory or a short-lived session, without saving to a database.
+5. **Who accesses or receives a copy?** Justified collection does not mean broad sharing.
+6. **Keep until when?** Retention duration is based on purpose and applicable obligations, not automatically extended to the account's lifespan.
 
-Ví dụ, một nhà cung cấp thanh toán có thể xử lý dữ liệu thẻ trong luồng thanh toán. Ứng dụng bán hàng cần biết trạng thái thanh toán hoặc mã tham chiếu giao dịch; điều đó không đồng nghĩa ứng dụng phải nhận, ghi log hay lưu toàn bộ thông tin thẻ. Khả năng dùng một nhà cung cấp phù hợp và chỉ giữ kết quả cần thiết là một quyết định tối thiểu hóa ở cấp kiến trúc.
+For example, a payment provider may process card details in a checkout flow. The storefront app needs to know payment status or a transaction reference ID; that does not mean the app must receive, log, or store full card details. Using a suitable provider and keeping only the needed outcome is an architectural-level minimization decision.
 
-## 3. “Cần cho nghiệp vụ” phải có bằng chứng
+## 3. "Needed for Business" Must Have Evidence
 
-Một câu nói như “biết ngày sinh sẽ giúp cá nhân hóa tốt hơn” chưa đủ để biến ngày sinh thành trường bắt buộc cho chức năng đăng nhập. Để xác định tính cần thiết, hãy bắt đầu từ **mục đích cụ thể** và **đầu ra bắt buộc**.
+A statement like "knowing birth date will help personalize better" is insufficient to make birth date a mandatory field for login. To establish necessity, start from a **specific purpose** and **required outputs**.
 
-### 3.1. Cây quyết định cho từng trường
+### 3.1. Per-Field Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Xét một trường dữ liệu"] --> B{"Có mục đích cụ thể và hợp lệ?"}
-    B -- "Không" --> X["Không thu thập"]
-    B -- "Có" --> C{"Không có trường này thì mục đích có thất bại?"}
-    C -- "Không" --> D["Loại bỏ hoặc đặt thành tùy chọn có lý do"]
-    C -- "Có" --> E{"Có phương án ít nhạy cảm hoặc ít chi tiết hơn?"}
-    E -- "Có" --> F["Dùng phương án thay thế phù hợp"]
-    E -- "Không" --> G["Chỉ thu đúng giá trị cần thiết"]
-    D --> H["Xác định lúc dùng, ai cần và thời hạn"]
+    A["Evaluate a data field"] --> B{"Is there a specific, valid purpose?"}
+    B -- "No" --> X["Do not collect"]
+    B -- "Yes" --> C{"Without this field, does the purpose fail?"}
+    C -- "No" --> D["Remove or make optional with rationale"]
+    C -- "Yes" --> E{"Is there a less sensitive or less granular option?"}
+    E -- "Yes" --> F["Use suitable alternative"]
+    E -- "No" --> G["Collect only the exact necessary value"]
+    D --> H["Define when used, who needs it, and retention"]
     F --> H
     G --> H
-    H --> I["Kiểm chứng bằng kết quả nghiệp vụ, rủi ro và chính sách"]
+    H --> I["Verify against business outcomes, risk, and policy"]
 ```
 
-Nút “mục đích có thất bại?” là một phép kiểm tra tư duy; không phải mọi trường hợp đều chỉ có hai trạng thái đúng/sai. Có dữ liệu dùng để giảm rủi ro đáng kể hoặc đáp ứng nghĩa vụ cần được cân nhắc theo khả năng thay thế, mức độ tác động và quy tắc đang áp dụng. Điều quan trọng là phải ghi rõ lập luận và kiểm chứng nó.
+The "does the purpose fail?" node is a thought test; not every case is strictly binary. Some data used to significantly reduce risk or fulfill obligations must be weighed against substitutability, impact severity, and applicable rules. What matters is documenting the reasoning clearly and verifying it.
 
-### 3.2. Năm câu hỏi thực tế trước khi thêm trường
+### 3.2. Five Practical Questions Before Adding a Field
 
-**(1) Trường phục vụ chức năng nào?** Hãy viết cụ thể: “gửi biên nhận mua hàng qua email”, thay vì “cải thiện trải nghiệm”.
+**(1) Which feature does the field serve?** Write specifically: "email purchase receipts," rather than "improve experience."
 
-**(2) Điều gì xảy ra nếu không có trường?** Nếu chức năng vẫn chạy đúng, trường này có thể không cần. Nếu việc thiếu trường làm tăng rủi ro, xác định rủi ro đó và dữ liệu nhỏ nhất đủ để xử lý.
+**(2) What happens without the field?** If the feature still works properly, the field may be unnecessary. If omitting the field increases risk, identify that risk and the smallest data sufficient to mitigate it.
 
-**(3) Có cách thay thế ít dữ liệu hơn?** Chẳng hạn gửi mã xác thực qua một kênh đã có, nhận kết quả xác minh từ nhà cung cấp, hoặc dùng mã tham chiếu thay cho giá trị gốc.
+**(3) Is there a lower-data alternative?** Such as sending a verification code through an existing channel, receiving a verification result from a provider, or using a reference ID instead of raw values.
 
-**(4) Có cần thu ngay và lưu lâu dài?** Địa chỉ giao hàng chỉ cần khi có đơn hàng vật lý, còn mã OTP chỉ có giá trị trong một khoảng thời gian ngắn.
+**(4) Must it be collected upfront and stored long-term?** Shipping addresses are only needed for physical orders, while OTP codes are only valid for a short window.
 
-**(5) Ai chịu trách nhiệm phê duyệt?** Product owner xác nhận nhu cầu; data owner, bộ phận bảo mật và pháp chế/quyền riêng tư tham gia theo quy trình của tổ chức khi có rủi ro hoặc nghĩa vụ đặc biệt.
+**(5) Who is accountable for approval?** The product owner confirms need; the data owner, security, and legal/privacy participate per organizational processes when special risks or obligations apply.
 
-Nếu không trả lời được, trường dữ liệu chưa có căn cứ đủ rõ để đưa vào luồng thu thập bắt buộc.
+If these cannot be answered, the data field lacks a clear enough basis to enter a mandatory collection flow.
 
-### 3.3. Bảng truy vết mục đích tới dữ liệu
+### 3.3. Purpose-to-Data Traceability Table
 
-Một bảng nhỏ giúp đội sản phẩm, kỹ thuật và bảo mật đưa ra cùng một quyết định:
+A compact table helps product, engineering, and security reach the same decision:
 
-| Mục đích | Dữ liệu đề xuất | Cần thiết? | Thay thế/giảm chi tiết | Thời điểm và lưu giữ |
+| Purpose | Proposed Data | Necessary? | Alternative / Detail Reduction | Timing and Retention |
 | --- | --- | --- | --- | --- |
-| Đăng ký học trực tuyến bằng email | Email | Có đối với phương thức này | Xác thực bằng liên kết; tránh yêu cầu thêm số điện thoại mặc định | Khi đăng ký; giữ khi tài khoản còn cần dùng theo chính sách |
-| Hiển thị tên trong lớp học | Tên hiển thị | Có cho chức năng hiển thị tên, nhưng không nhất thiết là họ tên pháp lý | Bí danh/tên hiển thị do người dùng chọn | Khi người dùng tham gia lớp |
-| Xác định khả năng tham gia chương trình theo tuổi | Ngày sinh chính xác | Chưa chắc | Kết quả “đủ điều kiện” từ phương thức xác minh phù hợp | Khi tham gia chương trình có giới hạn tuổi; tránh lưu bằng chứng thô nếu không cần |
-| Gửi sách bản in | Địa chỉ giao hàng | Có khi gửi hàng vật lý | Chỉ thu trường cần thiết để chuyển phát | Khi đặt sách; lưu theo nhu cầu hoàn tất đơn và nghĩa vụ liên quan |
-| Phân tích số lượt truy cập theo khu vực | GPS chính xác theo thời gian thực | Thường không | Vùng địa lý tổng quát, dữ liệu tổng hợp hoặc số đếm | Thu/xử lý theo mục đích phân tích đã xác định |
-| Hỗ trợ lỗi ứng dụng | Toàn bộ body request chứa dữ liệu cá nhân | Thông thường không | Mã lỗi, correlation ID, phiên bản ứng dụng, thuộc tính kỹ thuật đã lọc | Tại thời điểm lỗi; retention log có giới hạn |
+| Online learning signup via email | Email | Yes for this method | Verify via link; avoid requiring phone number by default | At signup; retain while account remains needed per policy |
+| Display name in classroom | Display name | Yes for displaying name, not necessarily legal full name | User-chosen alias/display name | When user joins class |
+| Determine age-based program eligibility | Exact date of birth | Not necessarily | "Eligible" outcome from suitable verification method | When enrolling in age-restricted program; avoid storing raw proof if unneeded |
+| Ship printed books | Shipping address | Yes for physical shipping | Collect only fields required for delivery | When ordering books; retain per order fulfillment and related obligations |
+| Regional visit analytics | Real-time exact GPS | Usually no | Broad geographic region, aggregated data, or counts | Collect/process per defined analytics purpose |
+| Application error support | Full request body containing personal data | Typically no | Error code, correlation ID, app version, filtered technical attributes | At error time; bounded log retention |
 
-Đây là bảng minh họa, không phải chính sách bắt buộc cho mọi hệ thống. Chẳng hạn quy trình xác minh tuổi, kế toán hoặc chống gian lận có thể đòi hỏi thông tin bổ sung trong những điều kiện cụ thể. Khi đó cần chứng minh căn cứ, giới hạn mục đích và kiểm soát phù hợp.
+This is an illustrative table, not a mandatory policy for every system. For instance, age verification, accounting, or anti-fraud workflows may require extra details under specific conditions. In such cases, justify the basis, bound the purpose, and apply appropriate controls.
 
-## 4. Các kỹ thuật thu thập tối thiểu mà vẫn đủ
+## 4. Techniques to Collect Minimally While Remaining Sufficient
 
-### 4.1. Bỏ những trường không phục vụ mục đích hiện tại
+### 4.1. Drop Fields Not Serving Current Purposes
 
-Đây là biện pháp mạnh nhất. Một trường chưa được thu thập sẽ không nằm trong cơ sở dữ liệu, không bị đưa vào bản sao lưu, log hoặc dữ liệu thử nghiệm của ứng dụng.
+This is the strongest measure. A field never collected will not sit in the database, nor enter backups, logs, or application test data.
 
-Nếu người dùng chỉ tạo tài khoản đọc bài viết, hãy xem xét bỏ nghề nghiệp, địa chỉ nhà và giấy tờ định danh nếu chúng không hỗ trợ yêu cầu rõ ràng nào. Việc một trường “có thể hữu ích trong tương lai” không tự nó là lý do thu thập ngay.
+If users only create an account to read articles, consider dropping occupation, home address, and identity documents if they support no explicit requirement. That a field "might be useful in the future" is not by itself a reason to collect it now.
 
-### 4.2. Thu thập theo tiến trình (progressive collection)
+### 4.2. Progressive Collection
 
-Yêu cầu dữ liệu tại thời điểm chức năng thực sự cần. Thay vì bắt người học nhập địa chỉ nhận sách ngay ở bước tạo tài khoản, chỉ hỏi khi họ đặt mua bản in. Thiết kế này giúp giảm dữ liệu tồn tại trong hệ thống và giảm cản trở đối với người dùng chỉ sử dụng tính năng số.
+Request data at the moment a feature genuinely needs it. Instead of forcing learners to enter a book-shipping address at account creation, ask only when they order printed books. This design reduces data sitting in the system and reduces friction for users who only use digital features.
 
-Lưu ý: trì hoãn thu thập không giải quyết mọi vấn đề. Khi người dùng cuối cùng cung cấp dữ liệu, vẫn phải có mục đích, nhãn phân loại, giới hạn truy cập và retention tương ứng.
+Note: deferring collection does not solve everything. When users eventually supply data, it still needs a corresponding purpose, classification label, access restriction, and retention schedule.
 
-### 4.3. Chọn độ chi tiết thấp nhất đủ sử dụng
+### 4.3. Choose the Lowest Sufficient Granularity
 
-| Nhu cầu | Độ chi tiết có thể dư thừa | Dạng đầu vào ít hơn nếu phù hợp |
+| Need | Potentially Excessive Detail | Lower-Data Input If Appropriate |
 | --- | --- | --- |
-| Kiểm tra đủ điều kiện theo ngưỡng tuổi | Ngày/tháng/năm sinh và giấy tờ định danh lưu lâu dài | Trạng thái đã đủ điều kiện được xác minh bằng quy trình phù hợp |
-| Chọn ngôn ngữ giao diện | Quốc tịch, nơi sinh | Mã ngôn ngữ người dùng chọn |
-| Tổng hợp nhu cầu theo khu vực | Địa chỉ chính xác, vị trí liên tục | Tỉnh/thành hoặc vùng được chọn |
-| Hiển thị tên cho người cùng nhóm | Họ tên pháp lý | Tên hiển thị |
-| Tra cứu đơn hàng | Toàn bộ hồ sơ khách hàng | Mã đơn và điều kiện xác thực thích hợp |
-| Đếm người sử dụng tính năng | Toàn bộ lịch sử thao tác theo danh tính | Số đếm đã tổng hợp, nếu đáp ứng mục đích |
+| Check age threshold eligibility | Birth day/month/year and long-term ID documents | Eligibility status verified via suitable process |
+| Select UI language | Nationality, birthplace | User-selected language code |
+| Aggregate demand by region | Exact street address, continuous location | Selected province/city or region |
+| Display name to peers | Legal full name | Display name |
+| Look up an order | Full customer profile | Order ID and appropriate authentication condition |
+| Count feature users | Full identity-linked action history | Aggregated counts, if meeting the purpose |
 
-**Không được nhầm “giảm chi tiết” với “đã ẩn danh”.** Một trường tưởng như ít nhạy cảm vẫn có thể giúp tái nhận diện khi kết hợp với các nguồn khác. Cần xem xét rủi ro của toàn bộ tập dữ liệu dẫn xuất.
+**Do not confuse "reduced granularity" with "anonymized."** A seemingly low-sensitivity field can still enable re-identification when combined with other sources. Assess the risk of the entire derived dataset.
 
-### 4.4. Xử lý tạm thời thay vì lưu vĩnh viễn
+### 4.4. Transient Processing Instead of Permanent Storage
 
-Một số dữ liệu chỉ cần đi qua luồng xử lý:
+Some data only needs to pass through a processing flow:
 
-- Mã OTP cần để xác minh tại một thời điểm, sau đó hết hạn; không cần giữ plaintext vô thời hạn.
-- Ảnh giấy tờ trong quy trình xác minh có thể được một hệ thống được phê duyệt xử lý để trả kết quả xác minh; bên sử dụng nên xem có thể chỉ giữ kết quả và bằng chứng tối thiểu theo nghĩa vụ hay không.
-- Dữ liệu kỹ thuật dùng phát hiện sự cố có thể được giữ ngắn hạn và tự động hết hạn, thay vì đi vào kho phân tích lâu dài.
+- OTP codes are needed for verification at one moment, then expire; plaintext need not be kept indefinitely.
+- ID document photos in verification workflows may be processed by an approved system to return a verification outcome; relying parties should evaluate whether only the outcome and minimal required evidence can be retained.
+- Technical data used for incident detection can be kept short-term and auto-expired instead of entering long-term analytics warehouses.
 
-Kỹ thuật này yêu cầu xử lý lỗi và retry cẩn thận. Dữ liệu chỉ được xử lý tạm thời vẫn có thể rơi vào log, trace, hàng đợi hoặc bản dump nếu đường đi chưa được kiểm soát.
+This technique requires careful error and retry handling. Transiently processed data can still leak into logs, traces, queues, or dumps if paths are uncontrolled.
 
-### 4.5. Tách “phải có” khỏi “tùy chọn”
+### 4.5. Separate "Must-Have" from "Optional"
 
-Một trường `optional` vẫn là dữ liệu được thu thập nếu người dùng điền vào. Vì thế, đánh dấu tùy chọn không thay thế việc xác định mục đích và thời hạn lưu giữ. Đối với trường bổ sung, giao diện cần giải thích rõ lợi ích, không dùng lời nhắc gây hiểu nhầm, và phải hoạt động hợp lý nếu người dùng không cung cấp.
+An `optional` field is still collected data if the user fills it in. Therefore, marking a field optional does not replace defining its purpose and retention period. For supplemental fields, the UI must clearly explain the benefit, avoid misleading prompts, and function properly if the user omits them.
 
-Nếu nghiệp vụ có nhiều phương thức tương đương, có thể thu thập **một trong các đầu vào thay thế** thay vì tất cả. Ví dụ, khi xác minh tài khoản hỗ trợ email hoặc ứng dụng xác thực, không nhất thiết luôn bắt buộc thêm số điện thoại. Mỗi phương thức cần được đánh giá riêng về mức an toàn và tính khả dụng.
+If a business flow has multiple equivalent methods, **one of the alternative inputs** can be collected instead of all of them. For example, when account verification supports email or an authenticator app, requiring a phone number as well is not always necessary. Each method must be evaluated separately for security and usability.
 
-## 5. Tối thiểu hóa trong thiết kế hệ thống
+## 5. Minimization in System Design
 
-### 5.1. Mô hình luồng dữ liệu trước khi viết biểu mẫu
+### 5.1. Model Data Flows Before Building Forms
 
-Hãy xác định từng thành phần sẽ nhận dữ liệu trong toàn bộ hành trình:
+Identify every component that will receive data across the entire journey:
 
 ```mermaid
 flowchart LR
-    A["Người dùng"] -->|Trường cần cho bước hiện tại| B["Giao diện / API"]
-    B -->|Kiểm tra và chuẩn hóa| C["Xử lý nghiệp vụ"]
-    C -->|Chỉ dữ liệu cần lưu| D[("Kho dữ liệu")]
-    C -->|Chỉ kết quả cần thiết| E["Dịch vụ phụ thuộc"]
-    C -->|Mã sự kiện và thuộc tính an toàn| F["Log / Audit"]
-    D --> G["Retention / Xóa / Backup"]
-    E --> H["Giới hạn mục đích, người nhận"]
+    A["User"] -->|Fields needed for current step| B["UI / API"]
+    B -->|Validate and normalize| C["Business logic"]
+    C -->|Only data needing persistence| D[("Data store")]
+    C -->|Only necessary results| E["Dependent service"]
+    C -->|Event codes and safe attributes| F["Logs / Audit"]
+    D --> G["Retention / Deletion / Backup"]
+    E --> H["Limit purpose, recipients"]
 ```
 
-Mỗi mũi tên là một quyết định về phạm vi chia sẻ. Ví dụ, dịch vụ gửi email cần địa chỉ nhận và nội dung gửi; nó thường không cần số căn cước, lịch sử mua hàng hoặc mọi trường của đối tượng `User`.
+Every arrow is a decision on sharing scope. For example, an email-sending service needs a recipient address and message content; it typically does not need national ID numbers, purchase history, or every field of the `User` object.
 
-### 5.2. API chỉ nhận trường được phép
+### 5.2. APIs Accept Only Permitted Fields
 
-Giả sử endpoint đăng ký người học chỉ cần email và tên hiển thị. Thiết kế API nên định nghĩa rõ đầu vào được chấp nhận thay vì dùng một đối tượng hồ sơ lớn có hàng chục trường:
+Suppose the learner registration endpoint only needs an email and display name. API design should explicitly define accepted inputs instead of using a massive profile object with dozens of fields:
 
 ```json
 {
@@ -182,7 +182,7 @@ Giả sử endpoint đăng ký người học chỉ cần email và tên hiển 
 }
 ```
 
-Trong Java, có thể dùng DTO chuyên biệt và xác thực đầu vào:
+In Java, a dedicated DTO and input validation can be used:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -195,18 +195,18 @@ public record RegisterLearnerRequest(
 ) {}
 ```
 
-DTO này chỉ thể hiện hai trường phục vụ luồng đăng ký minh họa; hệ thống thực tế còn cần cơ chế xác minh email, kiểm soát lạm dụng, quản lý phiên và xác định dữ liệu an ninh tối thiểu theo rủi ro. Việc rút gọn DTO không thay thế các kiểm soát đó.
+This DTO only shows two fields for the illustrative registration flow; a real system also needs email verification mechanisms, abuse controls, session management, and minimum security data determined by risk. Shrinking a DTO does not replace those controls.
 
-Các lưu ý triển khai:
+Implementation considerations:
 
-1. **Allowlist trường đầu vào:** từ chối hoặc xử lý nghiêm các thuộc tính ngoài schema theo chính sách; không ánh xạ tùy tiện request vào entity chứa nhiều thông tin nhạy cảm.
-2. **Không ghi nguyên request body:** validation error và exception handler không nên xuất toàn bộ payload ra log.
-3. **Không tự bổ sung trường qua SDK:** analytics, error monitoring và session replay cần được rà soát vì có thể thu giá trị biểu mẫu ngoài ý định.
-4. **Tách DTO cho từng mục đích:** đăng ký, đặt sách, thay đổi phương thức liên lạc và xác minh danh tính có bộ trường khác nhau.
+1. **Allowlist input fields:** strictly reject or handle attributes outside the schema per policy; never blindly map requests onto entities containing many sensitive attributes.
+2. **Do not log raw request bodies:** validation errors and exception handlers should not print entire payloads to logs.
+3. **Do not auto-capture fields via SDKs:** analytics, error monitoring, and session replay tools must be audited as they may capture form values unintentionally.
+4. **Separate DTOs per purpose:** registration, ordering books, changing contact methods, and identity verification have different field sets.
 
-### 5.3. Truy vấn và phản hồi chỉ mang dữ liệu cần sử dụng
+### 5.3. Queries and Responses Carry Only Needed Data
 
-Giả sử danh sách khóa học chỉ cần mã, tiêu đề và trạng thái đăng ký. Truy vấn có phép chiếu rõ ràng sẽ giúp tránh đưa toàn bộ hồ sơ người học vào luồng:
+Suppose a course list only needs ID, title, and enrollment status. Queries with explicit projections prevent pulling entire learner profiles into the flow:
 
 ```sql
 SELECT course_id, course_title, enrollment_status
@@ -214,45 +214,45 @@ FROM learner_course_view
 WHERE learner_id = :authenticated_learner_id;
 ```
 
-Điều kiện `:authenticated_learner_id` phải được xác định từ ngữ cảnh danh tính đáng tin cậy ở backend, không tin giá trị `learner_id` do người gọi tự khai. Phép chiếu trường hỗ trợ tối thiểu hóa, còn phân quyền cần kiểm tra riêng.
+The `:authenticated_learner_id` condition must come from a trusted backend identity context—never trust a caller-supplied `learner_id`. Field projections support minimization, while authorization still requires separate enforcement.
 
-Tương tự, phản hồi của API không nên trả toàn bộ entity rồi yêu cầu frontend ẩn trường. Khi dữ liệu thô đã ra khỏi vùng kiểm soát tin cậy, việc ẩn bằng CSS hoặc JavaScript không ngăn được truy cập qua công cụ phát triển trình duyệt hay cache.
+Similarly, API responses should not return full entities and rely on the frontend to hide fields. Once raw data leaves trusted control boundaries, hiding it via CSS or JavaScript does not prevent access via browser dev tools or caches.
 
-### 5.4. Masking, tokenization và tổng hợp: dùng đúng mục đích
+### 5.4. Masking, Tokenization, and Aggregation: Use for the Right Purpose
 
-- **Masking:** che một phần giá trị khi hiển thị; phù hợp khi người dùng cần nhận ra một số thông tin nhưng không cần toàn bộ. Ví dụ hiển thị số điện thoại ở dạng `******1234`. Giá trị đầy đủ có thể vẫn được lưu ở backend, nên masking không đồng nghĩa đã giảm thu thập.
-- **Tokenization:** thay giá trị bằng mã tham chiếu để các hệ thống chỉ xử lý mã nếu có thể. Kho ánh xạ và khả năng truy xuất giá trị gốc vẫn cần bảo vệ.
-- **Pseudonymization:** thay định danh bằng mã có thể liên kết lại theo điều kiện nhất định; dữ liệu sau xử lý có thể vẫn là dữ liệu cá nhân.
-- **Tổng hợp:** chỉ truyền số liệu ở mức nhóm, nhưng cần đánh giá khả năng suy luận, nhất là các nhóm quá nhỏ.
-- **Ẩn danh hóa:** chỉ có cơ sở xem dữ liệu không còn định danh cá nhân khi đã đánh giá rủi ro tái nhận diện theo hoàn cảnh thực tế; đổi tên cột, băm đơn giản hoặc bỏ họ tên chưa đủ.
+- **Masking:** obscures part of a displayed value; useful when users need to recognize partial info without seeing the whole. For example, displaying a phone number as `******1234`. The full value may still be stored on the backend, so masking does not mean collection was reduced.
+- **Tokenization:** replaces values with reference tokens so systems process only tokens where possible. Mapping stores and retrieval of raw values still require protection.
+- **Pseudonymization:** replaces identifiers with codes re-linkable under defined conditions; post-processing data may still be personal data.
+- **Aggregation:** transmits figures only at group levels, though inference risks must be evaluated, especially for small groups.
+- **Anonymization:** data can only be considered non-identifying once re-identification risk has been evaluated under realistic conditions; renaming columns, simple hashing, or dropping full names is not enough.
 
-Các kỹ thuật này góp phần giảm phạm vi lộ dữ liệu, nhưng cần phân biệt ba câu hỏi: **có cần thu giá trị gốc không, có cần lưu giá trị gốc không và có cần đưa giá trị gốc cho bên nhận không**. Một hệ thống có thể trả lời “có” cho câu đầu nhưng “không” cho hai câu sau.
+These techniques help narrow exposure scope, yet three questions must be distinguished: **do we need to collect the raw value, do we need to store the raw value, and do we need to pass the raw value to recipients?** A system may answer "yes" to the first but "no" to the latter two.
 
-## 6. Thu thập tối thiểu xuyên suốt vòng đời
+## 6. Minimal Collection Across the Entire Lifecycle
 
-Tối thiểu hóa không kết thúc ở form đăng ký. Dữ liệu có thể nhân lên qua database, cache, queue, event, log, data lake, dashboard, bản xuất, bản sao lưu và dữ liệu kiểm thử. Nếu một lần thu thập tạo ra mười bản sao không cần thiết, mục tiêu hạn chế rủi ro vẫn chưa đạt.
+Minimization does not end at the signup form. Data can multiply across databases, caches, queues, events, logs, data lakes, dashboards, exports, backups, and test data. If one collection creates ten unnecessary copies, the goal of limiting risk remains unmet.
 
-| Giai đoạn | Nguyên tắc áp dụng | Ví dụ thực hiện |
+| Stage | Applied Principle | Practical Example |
 | --- | --- | --- |
-| Thiết kế/kiểm kê | Liên kết từng dữ liệu với mục đích, owner và người nhận | Data inventory, bảng mục đích-trường |
-| Thu thập | Chỉ trường cần, thời điểm cần, độ chi tiết vừa đủ | Form theo bước, DTO allowlist, tùy chọn thay thế |
-| Xử lý | Chỉ dùng dữ liệu cho tác vụ được phép | Quyền theo mục đích; dữ liệu tạm trong bộ nhớ |
-| Lưu trữ | Hạn chế các bản ghi và bản sao không cần thiết | Trường dữ liệu cụ thể, mã tham chiếu, tách kho nhạy cảm |
-| Chia sẻ | Chỉ chuyển dữ liệu bên nhận cần | Projection, masking, hợp đồng/API có schema cụ thể |
-| Giám sát/log | Ghi thông tin phục vụ vận hành, hạn chế payload nhạy cảm | Correlation ID, mã lỗi, trạng thái; lọc PII |
-| Phân tích/kiểm thử | Dùng tập dữ liệu giảm chi tiết hoặc tổng hợp phù hợp | Dữ liệu tổng hợp/tổng hợp giả lập, dữ liệu được xử lý bảo vệ |
-| Retention và xóa | Giữ đúng thời hạn, xử lý bản sao và phục hồi | TTL, lịch xóa, kiểm tra các hệ thống dẫn xuất |
+| Design/inventory | Link each data item to purpose, owner, and recipients | Data inventory, purpose-field table |
+| Collection | Only needed fields, needed timing, sufficient granularity | Multi-step forms, DTO allowlists, alternative options |
+| Processing | Use data only for authorized tasks | Purpose-based permissions; transient in-memory data |
+| Storage | Restrict unnecessary records and copies | Specific data fields, reference IDs, isolated sensitive stores |
+| Sharing | Transfer only data recipients need | Projections, masking, schema-enforced contracts/APIs |
+| Monitoring/logging | Record operational info, avoid sensitive payloads | Correlation IDs, error codes, statuses; filter PII |
+| Analytics/testing | Use reduced-detail or appropriately aggregated datasets | Synthetic/aggregated data, protected processed datasets |
+| Retention and deletion | Keep for right duration, handle copies and restores | TTLs, deletion schedules, audit of downstream systems |
 
-### 6.1. Log là một điểm thu thập dữ liệu
+### 6.1. Logs Are a Data Collection Point
 
-Đoạn code sau có vẻ tiện khi debug nhưng dễ vô tình nhân bản dữ liệu cá nhân, token hoặc bí mật:
+The following code seems convenient for debugging yet easily replicates personal data, tokens, or secrets unintentionally:
 
 ```java
-// Tránh: request có thể chứa dữ liệu cá nhân, token hoặc thông tin bí mật.
+// Avoid: request may contain personal data, tokens, or secrets.
 log.info("Register request: {}", request);
 ```
 
-Thay vào đó, xác định trường có ích cho chẩn đoán, không ghi nguyên giá trị nhạy cảm:
+Instead, identify fields useful for diagnostics without writing raw sensitive values:
 
 ```java
 log.info(
@@ -262,19 +262,19 @@ log.info(
 );
 ```
 
-Giá trị `requestId` phải là định danh kỹ thuật được quản lý phù hợp; không được chứa thông tin nhạy cảm hoặc tự trở thành khóa tra cứu rộng rãi không kiểm soát. Việc điều tra sự cố có thể cần thêm dữ liệu kỹ thuật theo phạm vi và thời hạn rõ ràng, nhưng không mặc định ghi toàn bộ payload. Cũng cần lọc dữ liệu ở trace, exception, APM, message queue, audit và các hệ thống giám sát bên thứ ba.
+`requestId` must be a properly governed technical identifier; it must not contain sensitive info or become an uncontrolled broad lookup key. Incident investigation may require extra technical data under clear scope and time bounds, but never log full payloads by default. Also filter data across traces, exceptions, APM, message queues, audit logs, and third-party monitoring systems.
 
-### 6.2. Retention: “còn lưu được” không có nghĩa “còn cần”
+### 6.2. Retention: "Still Allowed to Store" Does Not Mean "Still Needed"
 
-Mỗi nhóm dữ liệu nên có các thuộc tính:
+Each data group should carry these attributes:
 
-- **Mục đích lưu giữ:** phục vụ đơn đang xử lý, hậu mãi, an toàn hệ thống, nghĩa vụ kế toán hoặc căn cứ khác.
-- **Điểm bắt đầu tính thời hạn:** tạo tài khoản, kết thúc giao dịch, đóng yêu cầu, hoặc sự kiện được chính sách xác định.
-- **Thời hạn và điều kiện ngoại lệ:** thống nhất với yêu cầu nghiệp vụ, hợp đồng và pháp luật áp dụng; không dùng một thời hạn tùy ý cho mọi loại dữ liệu.
-- **Hành động khi hết hạn:** xóa, ẩn danh hóa theo quy trình phù hợp, hoặc chuyển sang trạng thái hạn chế sử dụng nếu có căn cứ tiếp tục lưu.
-- **Bản sao cần xử lý:** cache, index, file xuất, backup, môi trường thử nghiệm và bên nhận đã được chia sẻ.
+- **Retention purpose:** serving active orders, after-sales support, system security, accounting obligations, or another basis.
+- **Clock start point:** account creation, transaction completion, ticket closure, or a policy-defined event.
+- **Duration and exception conditions:** aligned with business needs, contracts, and applicable laws; never apply one arbitrary duration to all data types.
+- **Expiration action:** deletion, anonymization per an appropriate process, or transition to restricted-use state if a basis to keep exists.
+- **Copies to handle:** caches, indexes, export files, backups, test environments, and external recipients.
 
-Ví dụ minh họa về cấu hình có thể kiểm tra:
+Illustrative example of a testable policy structure:
 
 ```yaml
 data_policy:
@@ -287,150 +287,150 @@ data_policy:
   allowed_recipients: [verification_service]
 ```
 
-Đây là cấu trúc khái niệm để bàn về yêu cầu; chưa phải cấu hình dùng trực tiếp cho một framework cụ thể. Với token, thời hạn hết hiệu lực, cơ chế lưu giá trị xác minh và khả năng vô hiệu hóa cần được thiết kế phù hợp với rủi ro an ninh. Không lưu token dạng thô trong log hoặc bản xuất.
+This is a conceptual structure for discussing requirements; it is not a configuration ready to run directly on a specific framework. For tokens, expiration times, verification-value storage mechanisms, and revocation capabilities must be designed to match security risks. Do not store raw tokens in logs or exports.
 
-**Ngoại lệ chính đáng:** có trường hợp dữ liệu cần giữ phục vụ tranh chấp, kiểm toán, phòng chống gian lận hoặc nghĩa vụ pháp luật. Khi đó, cần ghi rõ cơ sở, phạm vi và thời hạn; không nên dùng một ngoại lệ để kéo dài mọi dữ liệu của tài khoản vô hạn.
+**Legitimate exceptions:** there are cases where data must be kept for disputes, audits, fraud prevention, or legal obligations. Document the basis, scope, and duration; never use one exception to extend all account data indefinitely.
 
-### 6.3. Bản sao, môi trường thử nghiệm và dữ liệu dẫn xuất
+### 6.3. Copies, Test Environments, and Derived Data
 
-Nếu cần dữ liệu để phát triển hoặc kiểm thử, ưu tiên **dữ liệu tổng hợp giả lập** đáp ứng các tình huống của phần mềm. Nếu phải dùng bản trích từ sản xuất, cần có đánh giá rủi ro, giảm định danh/masking phù hợp, kiểm soát truy cập và retention riêng. Một bản sao đã thay tên nhưng còn ngày sinh, địa chỉ và mã khách hàng có thể vẫn tái nhận diện được.
+When data is needed for development or testing, prefer **synthetically generated data** covering software scenarios. If production extracts must be used, require risk assessment, appropriate de-identification/masking, access controls, and dedicated retention. A copy with names replaced that still holds birth dates, addresses, and customer IDs can still be re-identified.
 
-Các event và hệ thống phân tích cũng cần hợp đồng dữ liệu rõ ràng. Thay vì phát sự kiện `UserUpdated` chứa toàn bộ hồ sơ, có thể phát sự kiện chỉ gồm định danh kỹ thuật, loại thay đổi và metadata tối thiểu, nếu consumer vẫn hoàn thành nhiệm vụ. Mỗi consumer phải được xem xét theo mục đích nhận dữ liệu.
+Events and analytics systems also need clear data contracts. Instead of emitting a `UserUpdated` event containing the full profile, emit an event with only a technical identifier, change type, and minimal metadata if consumers can still perform their tasks. Every consumer must be evaluated against its purpose for receiving data.
 
-Với backup, kế hoạch xóa có thể cần lộ trình kỹ thuật riêng. Không nên tuyên bố “đã xóa hoàn toàn” khi dữ liệu vẫn còn trong bản sao lưu có thể phục hồi. Cần có thời hạn, cơ chế hạn chế truy cập, quy trình phục hồi và biện pháp tránh tái xuất hiện dữ liệu đã hết hạn.
+For backups, deletion plans may require a dedicated technical roadmap. Do not claim "completely deleted" while data remains in recoverable backups. Define retention limits, access restriction mechanisms, restoration procedures, and measures preventing expired data from reappearing.
 
-## 7. Tình huống thực hành: nền tảng học trực tuyến
+## 7. Practical Scenario: Online Learning Platform
 
-### 7.1. Yêu cầu ban đầu
+### 7.1. Initial Requirements
 
-Một nhóm phát triển đề xuất biểu mẫu đăng ký gồm mười trường:
+A development team proposes a signup form with ten fields:
 
 1. Email.
-2. Mật khẩu.
-3. Họ tên pháp lý.
-4. Tên hiển thị.
-5. Ngày sinh.
-6. Số điện thoại.
-7. Địa chỉ cư trú.
-8. Nghề nghiệp.
-9. Trình độ học tập.
-10. Ảnh giấy tờ tùy thân.
+2. Password.
+3. Legal full name.
+4. Display name.
+5. Date of birth.
+6. Phone number.
+7. Residential address.
+8. Occupation.
+9. Education level.
+10. ID document photo.
 
-Trong bản phát hành đầu tiên, sản phẩm chỉ có ba tính năng: tạo tài khoản, truy cập khóa học miễn phí và hiển thị tên trong thảo luận. Đội sản phẩm dự kiến mở thêm lớp có điều kiện độ tuổi, giao tài liệu in và chứng chỉ xác minh danh tính ở các phiên bản sau.
+In the first release, the product has only three features: creating an account, accessing free courses, and displaying a name in discussions. The product team expects to add age-restricted classes, printed material delivery, and identity-verified certificates in later versions.
 
-Nếu lấy tương lai làm lý do yêu cầu đủ mười trường ngay hôm nay, số lượng dữ liệu nhạy cảm tích lũy lớn hơn nhu cầu của bản phát hành hiện tại.
+Using the future as an excuse to require all ten fields today accumulates far more sensitive data than the current release needs.
 
-### 7.2. Tái thiết kế theo từng mục đích
+### 7.2. Redesigning by Purpose
 
-| Tính năng | Dữ liệu thực sự cần xem xét | Cách thu thập hợp lý |
+| Feature | Data Genuinely Requiring Consideration | Reasonable Collection Approach |
 | --- | --- | --- |
-| Đăng ký và liên hệ qua email | Email và thông tin xác minh liên quan | Thu tại đăng ký, xác minh; không yêu cầu điện thoại nếu không cần |
-| Đăng nhập | Bằng chứng xác thực theo phương thức đã chọn | Nếu dùng mật khẩu thì lưu dạng dẫn xuất an toàn; nếu dùng liên kết đăng nhập/SSO thì không cần thu mật khẩu riêng |
-| Thảo luận trong lớp | Tên hiển thị | Cho chọn bí danh phù hợp; không bắt buộc họ tên pháp lý |
-| Khóa học miễn phí thông thường | Mã tài khoản và thông tin tiến độ cần thiết | Không cần địa chỉ cư trú hay ảnh giấy tờ |
-| Khóa học có điều kiện tuổi | Kết quả kiểm tra đủ điều kiện | Thu khi đăng ký khóa đó và đánh giá phương thức chứng minh phù hợp |
-| Giao sách bản in | Địa chỉ nhận và kênh liên lạc cần thiết | Thu khi người dùng đặt sách; chỉ chia sẻ thông tin cần cho giao nhận |
-| Cấp chứng chỉ cần xác minh danh tính | Thông tin/bằng chứng theo yêu cầu chứng chỉ | Luồng riêng khi yêu cầu chứng chỉ; kiểm soát nghiêm ngặt việc lưu bằng chứng |
-| Cá nhân hóa gợi ý học tập | Sở thích hoặc tiến độ có liên quan | Xem xét dùng tín hiệu đã có và cho phép người dùng điều chỉnh; tránh thu đặc điểm cá nhân không cần |
+| Registration and contact via email | Email and related verification info | Collect at signup, verify; do not ask for phone if unneeded |
+| Sign-in | Authentication evidence per chosen method | If using passwords, store secure derived form; if using login links/SSO, no separate password needed |
+| Classroom discussions | Display name | Allow choosing a suitable alias; do not mandate legal full name |
+| Standard free courses | Account ID and needed progress info | No residential address or ID photo needed |
+| Age-restricted courses | Eligibility check outcome | Collect upon enrolling in that course and evaluate suitable proof methods |
+| Printed book delivery | Recipient address and required contact channel | Collect when user orders books; share only delivery-needed info |
+| Identity-verified certificates | Info/evidence per certificate requirements | Separate flow when requesting certificates; strictly control evidence storage |
+| Personalized learning recommendations | Relevant interests or progress | Consider using existing signals and letting users adjust; avoid collecting unnecessary personal traits |
 
-Kết quả thiết kế có thể là biểu mẫu đăng ký ngắn gồm **email và tên hiển thị**, cùng phương thức xác thực phù hợp. Khi người dùng mua sách, ứng dụng mới thu địa chỉ giao nhận. Khi người dùng tham gia một chương trình có điều kiện đặc biệt, ứng dụng mới thực hiện bước xác minh tương ứng.
+The resulting design can be a short signup form with **email and display name**, plus an appropriate authentication method. When a user buys a book, the app collects a shipping address. When a user joins a program with special conditions, the app performs the corresponding verification step.
 
-Đây là **mô hình theo mục đích**. Nó giúp dữ liệu đủ cho tính năng hiện hành và vẫn có cách mở rộng khi nghiệp vụ thật sự xuất hiện.
+This is a **purpose-driven model**. It ensures data suffices for active features while keeping a clean path to expand when real business needs appear.
 
-### 7.3. Không giảm chất lượng hoặc an toàn
+### 7.3. Do Not Compromise Quality or Security
 
-Rút gọn biểu mẫu không được gây ra các lỗ hổng mới. Ví dụ:
+Shortening forms must not introduce new vulnerabilities. For example:
 
-- Không bỏ xác thực chỉ để giảm trường: lựa chọn phương thức xác thực an toàn, hạn chế mật khẩu hoặc bí mật phải lưu nếu có thể.
-- Không bỏ dữ liệu giao hàng bắt buộc với đơn hàng vật lý: hỏi đúng lúc và chỉ chia sẻ với bên giao nhận.
-- Không bỏ bằng chứng cần thiết theo nghĩa vụ chứng chỉ: thu qua luồng riêng, giới hạn người xem và thời hạn.
-- Không bỏ hoàn toàn tín hiệu chống lạm dụng: xác định tín hiệu kỹ thuật tối thiểu dựa trên rủi ro, tránh thu vết thiết bị và vị trí quá chi tiết một cách vô hạn.
-- Không ép người dùng cung cấp trường không liên quan chỉ vì hệ thống đang có sẵn cột dữ liệu.
+- Do not skip authentication just to cut fields: choose secure auth methods, minimizing stored passwords or secrets where possible.
+- Do not drop mandatory shipping data for physical orders: ask at the right time and share only with the carrier.
+- Do not drop required evidence for certificate obligations: collect via a separate flow, restricting viewers and retention.
+- Do not eliminate anti-abuse signals entirely: define minimal technical signals based on risk, avoiding indefinite collection of overly detailed device and location traces.
+- Do not force users to supply irrelevant fields just because database columns already exist.
 
-Nếu sau khi bỏ một trường, tỷ lệ giao hàng thất bại hoặc tỷ lệ không thể xác minh tăng đáng kể, hãy điều tra căn nguyên. Có thể cần khôi phục một trường thực sự cần thiết, cải thiện kiểm tra hợp lệ hoặc bổ sung phương thức thay thế. **Tối thiểu hóa là tối ưu có ràng buộc**, có đo lường và điều chỉnh, không phải phong trào giảm số lượng trường.
+If removing a field causes delivery failures or verification failures to spike significantly, investigate the root cause. It may be necessary to restore a genuinely needed field, improve validation, or add an alternative method. **Minimization is constrained optimization**, with measurement and tuning—not a blind race to reduce field counts.
 
-### 7.4. Kiểm tra những nơi thu thập ngoài biểu mẫu
+### 7.4. Checking Collection Points Outside Forms
 
-Khi thử nghiệm luồng đăng ký, nhóm phát triển phát hiện:
+While testing the signup flow, the team discovered:
 
-- SDK phân tích tự động ghi sự kiện chứa nội dung trường `displayName`.
-- Middleware log nguyên JSON của yêu cầu khi lỗi validation.
-- Sự kiện `LearnerRegistered` truyền cả đối tượng người dùng cho nhiều consumer.
-- Một bảng dữ liệu kiểm thử được sao chép từ dữ liệu sản xuất cũ.
+- An analytics SDK automatically logged events containing `displayName`.
+- Middleware logged raw request JSON on validation errors.
+- The `LearnerRegistered` event broadcast the full user object to multiple consumers.
+- A test data table was cloned from old production data.
 
-Sửa biểu mẫu không giải quyết các vấn đề này. Nhóm cần chỉnh cấu hình SDK, dùng allowlist trong log, thu nhỏ schema sự kiện và thay dữ liệu thử nghiệm bằng bộ phù hợp. Kết quả mới thực sự làm giảm lượng dữ liệu được thu thập, sao chép và lưu giữ ở cấp hệ thống.
+Fixing the form does not resolve these issues. The team must adjust SDK configs, apply allowlists in logs, shrink event schemas, and replace test data with suitable sets. Only then is the amount of data collected, copied, and retained truly reduced at the system level.
 
-## 8. Đánh giá thế nào để biết “ít hơn” vẫn “đủ”?
+## 8. How to Evaluate That "Less" Remains "Sufficient"
 
-Cần theo dõi **cả hiệu quả nghiệp vụ lẫn mức giảm dữ liệu**. Nếu chỉ tối ưu số trường, hệ thống có thể trở nên thiếu thông tin, kém an toàn hoặc đẩy gánh nặng sang các bước xử lý thủ công.
+Track **both business effectiveness and data reduction**. Optimizing field counts alone can leave the system short on information, insecure, or pushing burden onto manual workarounds.
 
-| Góc nhìn | Chỉ số minh họa | Ý nghĩa |
+| Perspective | Illustrative Metric | Meaning |
 | --- | --- | --- |
-| Độ đủ nghiệp vụ | Tỷ lệ hoàn tất đăng ký, giao hàng thành công, lỗi xác minh do thiếu dữ liệu | Phát hiện việc giảm trường gây gián đoạn chức năng |
-| Chất lượng đầu vào | Tỷ lệ trường bắt buộc hợp lệ, số lượt yêu cầu bổ sung thông tin | Kiểm tra dữ liệu được thu có thực sự sử dụng được |
-| Mức tối thiểu khi thu | Số trường có căn cứ mục đích, tỷ lệ trường không cần/không dùng được loại bỏ | Đánh giá phần dữ liệu thừa |
-| Mức tối thiểu khi chia sẻ | Số thuộc tính trong từng API/event/export, số consumer nhận dữ liệu thô | Kiểm soát phạm vi người nhận và mức chi tiết |
-| Retention | Tỷ lệ bản ghi hết hạn đã xử lý, số bản sao chưa có chủ sở hữu/thời hạn | Giảm thời gian dữ liệu tồn tại ngoài nhu cầu |
-| Log và môi trường thử nghiệm | Số phát hiện payload nhạy cảm trong log, tỷ lệ bộ test dùng dữ liệu tổng hợp | Kiểm tra các kênh sao chép thường bị bỏ sót |
-| Rủi ro | Sự cố lộ dữ liệu, truy cập vượt phạm vi, các trường hợp không đáp ứng nghĩa vụ | Đánh giá hậu quả thực tế của thiết kế |
+| Business adequacy | Signup completion rate, delivery success, verification errors due to missing data | Detects feature disruption from cutting fields |
+| Input quality | Valid required-field rate, follow-up info request count | Verifies collected data is actually usable |
+| Collection minimization | Fields with justified purpose, ratio of unused/unneeded fields removed | Assesses excess data |
+| Sharing minimization | Attribute count per API/event/export, consumers receiving raw data | Controls recipient scope and detail level |
+| Retention | Processed expired-record rate, copies lacking owner/deadline | Reduces data persistence beyond need |
+| Logs and test environments | Sensitive payload detections in logs, test suites using synthetic data | Checks commonly overlooked copy channels |
+| Risk | Data leak incidents, out-of-scope access, compliance misses | Assesses practical consequences of design |
 
-Các chỉ số cần được xem trong cùng bối cảnh. Tỷ lệ lỗi xác minh tăng không tự động chứng minh cần thu nhiều dữ liệu hơn; nguyên nhân có thể là cách xác minh, chất lượng UX hoặc lỗi kiểm tra đầu vào. Ngược lại, số trường giảm mạnh cũng không tự động chứng minh mức bảo vệ tốt hơn nếu bản ghi log và bản xuất vẫn chứa payload đầy đủ.
+Metrics must be read in context. Rising verification failure rates do not automatically prove more data is needed; the cause may be the verification method, UX quality, or input validation bugs. Conversely, sharply fewer fields do not automatically prove better protection if logs and exports still carry full payloads.
 
-### 8.1. Thử nghiệm phương án thay thế
+### 8.1. Testing Alternatives
 
-Giả sử nhóm muốn bỏ số điện thoại khỏi đăng ký, chuyển sang email:
+Suppose a team wants to remove phone numbers from registration, switching to email:
 
-1. Xác định chức năng số điện thoại đang phục vụ: đăng nhập, phục hồi tài khoản, xác minh hoặc thông báo.
-2. Kiểm tra phương thức thay thế có đáp ứng yêu cầu an toàn, phục hồi và trải nghiệm cho nhóm người dùng liên quan không.
-3. Đo tỷ lệ hoàn tất đăng ký, tỷ lệ phục hồi thành công, rủi ro chiếm đoạt tài khoản và các sự cố hỗ trợ.
-4. Chọn phương án thu ít dữ liệu nhất vẫn đáp ứng tiêu chí đã đặt ra.
-5. Cập nhật tài liệu mục đích, schema, quyền truy cập và retention theo quyết định.
+1. Identify which functions phone numbers currently serve: login, account recovery, verification, or notifications.
+2. Check whether the alternative meets security, recovery, and UX requirements for the target user group.
+3. Measure signup completion rates, successful recovery rates, account takeover risk, and support incidents.
+4. Select the option collecting the least data while still meeting defined criteria.
+5. Update purpose docs, schemas, access rights, and retention per the decision.
 
-Nếu phương thức thay thế không đáp ứng an toàn hoặc khả năng phục hồi, cần điều chỉnh. Không nên tuyên bố rằng mọi hệ thống đều có thể bỏ số điện thoại trong mọi hoàn cảnh.
+If the alternative fails security or recovery needs, adjust accordingly. Never claim every system can drop phone numbers in all circumstances.
 
-## 9. Các nhầm lẫn phổ biến
+## 9. Common Confusions
 
-| Nhận định sai | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “Ít dữ liệu nhất luôn tốt nhất.” | Có thể thiếu dữ liệu thiết yếu để thực hiện chức năng hoặc đáp ứng nghĩa vụ | Thu ít nhất **trong phạm vi vẫn đủ cho mục đích hợp lệ** |
-| “Đã có sự đồng ý là có thể thu mọi thứ.” | Sự đồng ý, nơi áp dụng, không tự chứng minh mọi dữ liệu đều cần hoặc việc sử dụng không giới hạn | Xác định mục đích, căn cứ phù hợp và giới hạn cần thiết cho từng loại dữ liệu |
-| “Đặt trường thành tùy chọn là đã tối thiểu hóa.” | Người dùng vẫn có thể cung cấp; hệ thống vẫn lưu, chia sẻ và phải bảo vệ | Đánh giá có cần đưa trường vào sản phẩm ngay từ đầu không |
-| “Không có trường trên giao diện thì ứng dụng không thu thập.” | SDK, IP, cookie, log, trace và sự kiện có thể thu ngầm | Kiểm kê mọi điểm thu và luồng đi của dữ liệu |
-| “Ẩn số điện thoại ở frontend là đủ.” | Payload thô có thể đã tới trình duyệt hoặc hệ thống khác | Lọc/masking tại lớp xử lý tin cậy trước khi dữ liệu được trả ra |
-| “Dữ liệu đã mã hóa thì có thể giữ mãi.” | Mã hóa bảo vệ tính bí mật nhưng không xóa bỏ yêu cầu về mục đích và retention | Mã hóa kết hợp với giới hạn thu thập, phân quyền và xóa đúng hạn |
-| “Có thể thu trước để làm AI hoặc analytics về sau.” | Mục đích mơ hồ làm mở rộng dữ liệu và rủi ro ngoài nhu cầu hiện tại | Định nghĩa mục đích phân tích cụ thể, mức tổng hợp và dữ liệu cần thiết |
-| “Bỏ khỏi database là xong.” | Cache, event, log, backup và bản sao kiểm thử có thể còn dữ liệu | Quản lý lineage, retention và quy trình xóa trên toàn bộ vòng đời |
+| "Least data is always best." | May lack essential data to run features or fulfill obligations | Collect the least **within what remains sufficient for a valid purpose** |
+| "Consent lets us collect anything." | Consent, where applicable, does not prove every item is needed or usage is unlimited | Define purpose, suitable basis, and necessity limits per data type |
+| "Making a field optional equals minimization." | Users may still provide it; systems still store, share, and must protect it | Evaluate whether the field belongs in the product at all |
+| "No UI field means the app collects nothing." | SDKs, IPs, cookies, logs, traces, and events may collect implicitly | Inventory all collection points and data paths |
+| "Hiding phone numbers on the frontend is enough." | Raw payloads may already reach browsers or other systems | Filter/mask at trusted processing layers before returning data |
+| "Encrypted data can be kept forever." | Encryption protects confidentiality but does not remove purpose and retention requirements | Combine encryption with collection limits, access control, and timely deletion |
+| "Collect upfront for future AI or analytics." | Vague purposes expand data and risk beyond current needs | Define specific analytics purposes, aggregation levels, and needed data |
+| "Removing from the database is the end." | Caches, events, logs, backups, and test copies may still hold data | Manage lineage, retention, and deletion workflows across the full lifecycle |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercise
 
-Một ứng dụng đặt lịch tư vấn trực tuyến muốn thu các trường sau ngay ở màn hình đặt lịch: email, họ tên pháp lý, biệt danh, số điện thoại, địa chỉ nhà, ngày sinh, ghi chú nội dung cần tư vấn và ảnh giấy tờ. Người dùng chỉ đặt một cuộc gọi video với chuyên viên; chưa có yêu cầu thanh toán hoặc xác minh danh tính đặc biệt.
+An online consultation booking app wants to collect these fields right on the booking screen: email, legal full name, nickname, phone number, home address, date of birth, consultation topic notes, and ID document photo. Users are only scheduling a video call with a specialist; there is no payment or special identity verification requirement yet.
 
-Hãy thử trả lời:
+Try answering:
 
-1. Trường nào thực sự cần cho việc đặt và tổ chức cuộc gọi? Có lựa chọn nào thay thế được không?
-2. Nội dung ghi chú tự do có thể chứa dữ liệu nhạy cảm nào? Có nên đưa hướng dẫn và giới hạn nội dung người dùng nhập không?
-3. Có cần lưu địa chỉ nhà và ảnh giấy tờ ngay khi đặt lịch không? Nếu một loại buổi tư vấn cần xác minh, nên tổ chức luồng bổ sung thế nào?
-4. Chuyên viên cần nhận các trường nào trước cuộc gọi? Dịch vụ gửi thông báo cần nhận các trường nào?
-5. Dữ liệu đặt lịch, lịch sử cuộc gọi, log và bản sao lưu nên được quản lý retention theo mục đích nào?
+1. Which fields are genuinely needed to book and host the call? Are there alternatives?
+2. What sensitive data might free-text notes contain? Should user guidance and input limits be provided?
+3. Do home address and ID photos need to be stored at booking time? If one consultation type requires verification, how should the supplemental flow be structured?
+4. Which fields should the specialist receive before the call? Which fields should the notification service receive?
+5. Under what purposes should booking data, call history, logs, and backups be governed for retention?
 
-**Gợi ý đối chiếu:** email hoặc một kênh liên hệ thích hợp có thể cần để gửi thông tin buổi tư vấn; tên hiển thị có thể đủ cho lịch hẹn; họ tên pháp lý, địa chỉ và giấy tờ cần được chứng minh bằng yêu cầu riêng nếu có. Ghi chú chỉ nên thu trong phạm vi cần chuẩn bị tư vấn, với hướng dẫn rõ ràng và chính sách xử lý dữ liệu nhạy cảm. Không có bộ đáp án áp dụng cho mọi dịch vụ, vì những quy trình tư vấn thuộc lĩnh vực chịu điều chỉnh đặc biệt có thể có nghĩa vụ khác.
+**Reference comparison:** email or a suitable contact channel may be needed to send session details; display name may suffice for scheduling; legal name, address, and ID documents need separate requirements if applicable. Notes should only be collected within the scope needed to prepare for consultation, with clear guidance and sensitive-data handling policies. No single answer fits all services, as consultations in regulated domains may carry different obligations.
 
-### Checklist trước khi phát hành một luồng thu thập
+### Pre-Release Checklist for a Collection Flow
 
-- [ ] Mỗi trường có mục đích sử dụng cụ thể và người chịu trách nhiệm.
-- [ ] Có bằng chứng rằng trường bắt buộc thực sự cần cho chức năng, an toàn hoặc nghĩa vụ áp dụng.
-- [ ] Đã xem xét phương án ít nhạy cảm hơn, giảm độ chi tiết và trì hoãn thu thập.
-- [ ] Schema API giới hạn đầu vào; phản hồi và event chỉ truyền các trường cần thiết.
-- [ ] Có nhãn phân loại, quyền truy cập và phạm vi người nhận đối với dữ liệu nhạy cảm.
-- [ ] Log, trace, SDK phân tích và dữ liệu kiểm thử không vô tình sao chép payload nhạy cảm.
-- [ ] Retention được xác định theo mục đích; có quy trình hết hạn/xóa và xử lý bản sao.
-- [ ] Các chỉ số nghiệp vụ và an toàn vẫn đạt yêu cầu sau khi giảm dữ liệu.
-- [ ] Các thay đổi về mục đích, bên nhận hoặc thời hạn đều được đánh giá lại.
+- [ ] Every field has a specific purpose and accountable owner.
+- [ ] Evidence exists that mandatory fields are genuinely needed for functionality, safety, or applicable obligations.
+- [ ] Less sensitive options, lower granularity, and deferred collection have been considered.
+- [ ] API schemas restrict inputs; responses and events transmit only necessary fields.
+- [ ] Classification labels, access permissions, and recipient scopes exist for sensitive data.
+- [ ] Logs, traces, analytics SDKs, and test data do not inadvertently replicate sensitive payloads.
+- [ ] Retention is defined by purpose; expiration/deletion workflows and copy handling exist.
+- [ ] Business and security metrics still meet requirements after reducing data.
+- [ ] Changes to purposes, recipients, or retention periods trigger re-evaluation.
 
-## 11. Ghi nhớ cốt lõi
+## 11. Core Takeaway
 
-**Tối thiểu hóa là quyết định thiết kế có căn cứ**, bắt đầu trước khi tạo biểu mẫu và tiếp tục cho đến khi dữ liệu được xóa đúng quy trình. Hỏi “có thể thu được những gì?” thường dẫn đến tập dữ liệu ngày càng lớn. Hỏi “chức năng này cần chứng minh điều gì, với lượng dữ liệu nhỏ nhất đủ và an toàn?” tạo cơ sở cho hệ thống vừa hữu ích vừa hạn chế rủi ro.
+**Minimization is a justified design decision**, starting before building forms and continuing until data is properly deleted. Asking "what can we collect?" leads to ever-growing datasets. Asking "what must this feature prove, using the smallest sufficient and safe amount of data?" creates the foundation for systems that are both useful and risk-bounded.
 
-Trong phạm vi `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, hãy liên kết quyết định thu thập với **kiểm kê → phân loại → mục đích → quyền truy cập và chia sẻ → masking/giảm chi tiết → retention và xóa → giám sát bản sao, log, dữ liệu kiểm thử**. Nếu thiếu một mắt xích, dữ liệu ban đầu có thể đã tối giản nhưng vẫn bị sử dụng hoặc lưu giữ quá mức.
+Within `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, link collection decisions to **inventory → classification → purpose → access and sharing → masking/detail reduction → retention and deletion → monitoring copies, logs, and test data**. If one link is missing, initial data may be minimal yet still end up over-used or over-retained.
 
-**Tài liệu đọc thêm:** Các nguyên tắc giới hạn mục đích và tối thiểu hóa trong những khung bảo vệ dữ liệu như OECD Privacy Guidelines và các nguyên tắc quản trị dữ liệu cá nhân áp dụng theo phạm vi pháp lý; NIST Privacy Framework cho cách quản trị rủi ro quyền riêng tư; OWASP Logging Cheat Sheet cho thực hành giới hạn dữ liệu nhạy cảm trong log. Đây là định hướng khái niệm và kỹ thuật; quyết định cụ thể phải tuân thủ chính sách tổ chức và yêu cầu pháp luật hiện hành.
+**Further reading:** Purpose limitation and minimization principles in data protection frameworks such as the OECD Privacy Guidelines and personal data governance principles applicable by jurisdiction; the NIST Privacy Framework for managing privacy risks; and the OWASP Logging Cheat Sheet for limiting sensitive data in logs. These are conceptual and technical guides; specific decisions must follow organizational policies and applicable laws.

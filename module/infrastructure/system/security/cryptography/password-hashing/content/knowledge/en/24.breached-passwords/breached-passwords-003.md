@@ -1,223 +1,223 @@
-# Tra cứu k-anonymity để phát hiện mật khẩu bị lộ
+# K-anonymity lookup to detect breached passwords
 
-## 1. Vấn đề: mật khẩu mạnh về cách lưu vẫn có thể đã bị lộ
+## 1. The problem: a strongly stored password can still be breached
 
-Khi xây hệ thống đăng nhập, dùng **Argon2id**, **scrypt**, **bcrypt** hoặc **PBKDF2** với salt và cost phù hợp giúp giảm tốc độ **dò đoán ngoại tuyến** nếu cơ sở dữ liệu password hash bị đánh cắp. Tuy nhiên, không có thuật toán password hashing nào làm cho mật khẩu **đã được công khai từ một vụ rò rỉ khác** trở nên bí mật trở lại. Người dùng có thể vô tình chọn một mật khẩu từng bị lộ, dù ứng dụng của chúng ta lưu hash rất đúng cách.
+When building a login system, using **Argon2id**, **scrypt**, **bcrypt**, or **PBKDF2** with proper salts and costs slows down **offline guessing** if the password hash database is stolen. However, no password hashing algorithm can make a password **already exposed in another breach** secret again. Users may inadvertently pick a previously leaked password, even when our application stores hashes properly.
 
-Trong chương **Mật khẩu bị lộ** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, chúng ta học một kỹ thuật kiểm tra mật khẩu mới có nằm trong tập dữ liệu mật khẩu đã bị lộ hay không: **tra cứu theo k-anonymity** (*k-anonymity range search*). Kỹ thuật được phổ biến rộng rãi qua **Pwned Passwords** của Have I Been Pwned (HIBP): client tính SHA-1 của mật khẩu **tại chỗ**, chỉ gửi **5 ký tự hex đầu** tới dịch vụ và tự so phần còn lại với danh sách trả về.
+In the **Breached Passwords** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, we learn a technique for checking whether a new password appears in breached-password datasets: **k-anonymity lookup** (*k-anonymity range search*). Popularized through Have I Been Pwned (HIBP) **Pwned Passwords**, the client computes the password's SHA-1 **locally**, sends only the **first 5 hex characters** to the service, and matches the remainder locally against the returned list.
 
-Ví dụ, một người dùng đề xuất đặt mật khẩu. Thay vì đưa mật khẩu đó hoặc toàn bộ SHA-1 của nó lên server bên thứ ba, ứng dụng gửi một **tiền tố hash ngắn**. Dịch vụ trả về nhiều phần hậu tố cùng tiền tố; ứng dụng tìm đúng hậu tố trong bộ nhớ và đưa ra quyết định. Đây là **cơ chế tra cứu tập dữ liệu mật khẩu bị lộ**, không phải cách lưu mật khẩu và cũng không phải chứng minh mật khẩu chưa từng xuất hiện ở bất kỳ nơi nào.
+For example, a user proposes a password. Rather than sending that password or its full SHA-1 to a third-party server, the application sends a short **hash prefix**. The service returns all suffixes sharing that prefix; the application searches for the matching suffix in memory and makes a decision. This is a **breached-password dataset lookup mechanism**, not a password storage scheme and not proof that the password has never appeared anywhere.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **mật khẩu từng bị lộ** vẫn nguy hiểm dù hệ thống lưu password hash an toàn.
-2. Mô tả chính xác quy trình SHA-1 → **5 ký tự hex đầu** → danh sách hậu tố **35 ký tự hex** → đối chiếu cục bộ.
-3. Phân biệt ý tưởng k-anonymity với **bảo mật tuyệt đối** và nhận biết những thông tin dịch vụ/người quan sát còn có thể biết.
-4. Triển khai ví dụ tra cứu từ ứng dụng bằng Python với HTTPS, timeout, kiểm tra phản hồi và xử lý lỗi rõ ràng.
-5. Xác định nơi nên áp dụng kiểm tra trong **đăng ký, đổi và reset mật khẩu**, cách tích hợp với KDF, cache, rate limiting và chính sách khi dịch vụ không sẵn sàng.
-6. Kiểm thử kết quả có khớp, không khớp, phản hồi giả mạo/hỏng, dữ liệu đệm và sự cố mạng; tránh ghi bí mật vào log.
+1. Explain why a **previously breached password** remains dangerous even if the system stores password hashes securely.
+2. Accurately describe the flow: SHA-1 → **first 5 hex characters** → list of **35-hex-character** suffixes → local matching.
+3. Distinguish the k-anonymity model from **absolute privacy** and recognize what information services or observers can still learn.
+4. Implement an application-side lookup example in Python using HTTPS, timeouts, response validation, and explicit error handling.
+5. Identify where to apply screening during **registration, password change, and reset**, and how to integrate it with KDFs, caching, rate limiting, and outage policies.
+6. Test matches, non-matches, malformed/corrupted responses, padding data, and network failures while avoiding logging secrets.
 
-> **Thông điệp chính:** Dịch vụ kiểm tra mật khẩu bị lộ **không được trở thành nơi nhận mật khẩu rõ hoặc full SHA-1(password)**. SHA-1 trong quy trình này **chỉ dùng để tra cứu dữ liệu công khai**, **không dùng làm password hash lưu trong database**.
+> **Key message:** A breached-password lookup service **must never receive plaintext passwords or full SHA-1(password)**. SHA-1 in this workflow is **used solely to query public breach data**, **never as a password hash stored in the database**.
 
-## 2. “Mật khẩu bị lộ” nghĩa là gì?
+## 2. What does “breached password” mean?
 
-Một **breached password** trong ngữ cảnh kiểm tra theo tập dữ liệu là chuỗi mật khẩu đã được quan sát trong một hoặc nhiều nguồn dữ liệu rò rỉ/được tổng hợp. Điều đó khác với việc có bằng chứng **tài khoản cụ thể ở dịch vụ của chúng ta** đã bị chiếm.
+A **breached password** in dataset-screening context is a password string observed in one or more leaked or aggregated data sources. That differs from having evidence that **a specific account on our service** has been compromised.
 
-| Tình huống | Có thể kết luận điều gì? | Không được kết luận |
+| Scenario | What can be concluded? | What must not be concluded? |
 | --- | --- | --- |
-| Mật khẩu nằm trong corpus mật khẩu bị lộ | Đây là lựa chọn **không an toàn để dùng tiếp hoặc dùng mới**; kẻ tấn công có thể thử sớm | Tài khoản của chính người dùng chắc chắn đã bị xâm nhập |
-| Mật khẩu không có trong tập dữ liệu đang tra | Không tìm thấy trong **corpus được tra tại thời điểm kiểm tra** | Mật khẩu chắc chắn chưa từng lộ hoặc không thể bị đoán |
-| Cùng mật khẩu được dùng ở nhiều dịch vụ | Có nguy cơ **credential stuffing** nếu một nơi bị lộ | KDF của ứng dụng hiện tại tự ngăn việc nhập mật khẩu đúng |
-| Database password hash bị lấy cắp | Kẻ tấn công có thể thử ứng viên **ngoại tuyến** theo cost/salt | Mọi lần thử sẽ tạo sự kiện ở login API |
+| Password is in the breached corpus | It is **unsafe for continued or new use**; attackers may try it early | The user's own account has definitely been compromised |
+| Password is absent from the queried dataset | Not found in the **queried corpus at the time of check** | The password was definitely never leaked or cannot be guessed |
+| Same password used across multiple services | Risk of **credential stuffing** if another site leaks | The current app's KDF stops someone from logging in with the right password |
+| Password hash database is stolen | Attackers can test candidates **offline** given cost/salt | Every guess will generate an event at the login API |
 
-**Số lần xuất hiện** do một dịch vụ cung cấp là thống kê của tập dữ liệu đó, không phải số tài khoản duy nhất bị chiếm, không phải xác suất chính xác một mật khẩu sẽ bị đoán và cũng không phải chứng minh dữ liệu vẫn còn mới. Dữ liệu rò rỉ có thể thiếu nguồn chưa công bố, nguồn không được đưa vào corpus hoặc những mật khẩu bị suy đoán nhưng chưa ghi nhận.
+The **occurrence count** returned by a service is a statistic from that dataset, not the number of unique compromised accounts, not the exact probability of being guessed, and not proof of dataset freshness. Breach data can miss undisclosed leaks, uningested sources, or guessed passwords not yet recorded.
 
-Vì thế, kiểm tra breached passwords **bổ sung** cho chính sách chọn mật khẩu dài, khó đoán, duy nhất, password manager, MFA/passkeys và bảo vệ cơ sở dữ liệu. Nó **không thay thế** những cơ chế đó.
+Thus, breached-password screening **complements** policies for long, unpredictable, unique passwords, password managers, MFA/passkeys, and database protection. It **does not replace** those mechanisms.
 
-## 3. Ý tưởng k-anonymity trong tra cứu mật khẩu
+## 3. The k-anonymity concept in password lookups
 
-Trong k-anonymity cổ điển, một bản ghi được xem là khó phân biệt trong nhóm có ít nhất `k` bản ghi theo các thuộc tính công khai. Trong mô hình **hash-range lookup**, dịch vụ không nhận đủ hash để biết trực tiếp **hậu tố nào** là mục tiêu; nó chỉ thấy một nhóm giá trị chia sẻ **cùng tiền tố**.
+In classical k-anonymity, a record is indistinguishable within a group of at least `k` records across public attributes. In the **hash-range lookup** model, the service does not receive enough of the hash to directly identify **which suffix** is targeted; it only sees a bucket of values sharing the **same prefix**.
 
-Tên gọi *k-anonymity* ở đây mô tả **mô hình hạn chế thông tin gửi ra ngoài**, **không phải cam kết hình thức rằng mọi request đều đạt một giá trị `k` tối thiểu cố định**. Mỗi tiền tố có số phần tử khác nhau, phân phối mật khẩu rất lệch, và việc truy vấn có thể bị liên kết với IP, thời gian hay lịch sử request. Cần đánh giá riêng tư dựa trên **mô hình đe dọa thực tế**, không chỉ dựa vào tên kỹ thuật.
+The term *k-anonymity* here describes a **disclosure-limiting query model**, **not a formal guarantee that every request hides among a fixed minimum of `k` items**. Different prefixes have different bucket sizes, password distributions are highly skewed, and queries can still be correlated via IP, timing, or request history. Privacy must be evaluated against the **real threat model**, not just the technical label.
 
-### 3.1. Tính SHA-1 cục bộ, không gửi mật khẩu
+### 3.1. Compute SHA-1 locally; never send the password
 
-HIBP Pwned Passwords range API dùng **SHA-1 của chuỗi byte mật khẩu**. SHA-1 cho kết quả 160 bit, biểu diễn bằng **40 ký tự hexadecimal**. Chia chuỗi hex thành:
+The HIBP Pwned Passwords range API uses the **SHA-1 of the password's byte sequence**. SHA-1 yields 160 bits, represented as **40 hexadecimal characters**. Split the hex string into:
 
-- `prefix`: **5 ký tự hex** đầu, tương ứng **20 bit**.
-- `suffix`: **35 ký tự hex** còn lại, tương ứng **140 bit**.
-
-```text
-password (trong bộ nhớ của ứng dụng)
-     |
-     v
-UTF-8 bytes (theo quy tắc nhập mật khẩu của ứng dụng)
-     |
-     v
-SHA-1(password_bytes) -> 40 ký tự hex
-     |
-     +--> prefix = 5 ký tự đầu  ------> HTTPS GET /range/{prefix}
-     |
-     +--> suffix = 35 ký tự còn lại --> chỉ giữ cục bộ để đối chiếu
-```
-
-Vì mỗi ký tự hex có 16 khả năng, có:
+- `prefix`: the first **5 hex characters**, corresponding to **20 bits**.
+- `suffix`: the remaining **35 hex characters**, corresponding to **140 bits**.
 
 ```text
-16^5 = 2^20 = 1.048.576 tiền tố có thể có
+password (in application memory)
+     |
+     v
+UTF-8 bytes (following the app's password input rules)
+     |
+     v
+SHA-1(password_bytes) -> 40 hex characters
+     |
+     +--> prefix = first 5 chars     ------> HTTPS GET /range/{prefix}
+     |
+     +--> suffix = remaining 35 chars --> kept locally for matching
 ```
 
-**Lưu ý:** Con số trên là **không gian tiền tố**; nó **không nói rằng mỗi request ẩn trong 1.048.576 mật khẩu**, cũng không cho biết có bao nhiêu mật khẩu chia sẻ một tiền tố cụ thể. Dịch vụ trả các hậu tố hiện có trong corpus cho tiền tố đó.
+Since each hex character has 16 possibilities, there are:
 
-### 3.2. Gửi prefix, nhận các suffix và so sánh cục bộ
+```text
+16^5 = 2^20 = 1,048,576 possible prefixes
+```
 
-Một request minh họa (không phải password thật và không phải hash mẫu để thử):
+**Note:** That figure is the **prefix space**; it **does not state that each request hides among 1,048,576 passwords**, nor how many passwords share a given prefix. The service returns whatever suffixes exist in the corpus for that prefix.
+
+### 3.2. Send the prefix, receive suffixes, and compare locally
+
+An illustrative request (not a real password and not a sample hash to probe):
 
 ```http
 GET /range/ABCDE HTTP/1.1
 Host: api.pwnedpasswords.com
 ```
 
-Response theo ý tưởng `SUFFIX:COUNT`, mỗi dòng ứng với một hash trong corpus có cùng prefix:
+The response follows a `SUFFIX:COUNT` format, each line representing a corpus hash sharing the prefix:
 
 ```text
-<35 ký tự hex của suffix A>:<số lần ghi nhận>
-<35 ký tự hex của suffix B>:<số lần ghi nhận>
-<35 ký tự hex của suffix C>:<số lần ghi nhận>
+<35 hex chars of suffix A>:<recorded count>
+<35 hex chars of suffix B>:<recorded count>
+<35 hex chars of suffix C>:<recorded count>
 ...
 ```
 
-Đây là **sơ đồ minh họa**, không phải response thực có thể parse nguyên văn. Ứng dụng nhận những dòng dạng `35_HEX:COUNT`, dùng `suffix` cục bộ để tìm dòng trùng. Nếu trùng và `COUNT > 0` thì mật khẩu nằm trong tập dữ liệu hiện được tra. Nếu không trùng thì **không tìm thấy trong tập đó**.
+This is an **illustrative schematic**, not a literal response to parse verbatim. The application receives `35_HEX:COUNT` lines and uses its local `suffix` to check for a match. If it matches and `COUNT > 0`, the password is in the queried dataset. If no match exists, it is **not found in that dataset**.
 
-**Không gửi suffix ngược lại cho dịch vụ. Không gửi full SHA-1. Không gửi email hoặc account ID làm query parameter.** Những hành động này loại bỏ phần lớn lợi ích riêng tư của range lookup.
+**Never send the suffix back to the service. Never send the full SHA-1. Never pass an email or account ID as a query parameter.** Doing so strips away most of the privacy benefit of range lookups.
 
-### 3.3. Sơ đồ tổng thể
+### 3.3. Overall flow diagram
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng
-    participant H as Dịch vụ range lookup
-    U->>A: Mật khẩu được đề xuất qua HTTPS
-    Note over A: SHA-1 cục bộ, tách 5 hex + 35 hex
+    participant U as User
+    participant A as Application
+    participant H as Range lookup service
+    U->>A: Proposed password over HTTPS
+    Note over A: Local SHA-1, split 5 hex + 35 hex
     A->>H: GET /range/{prefix_5_hex}
-    H-->>A: Danh sách suffix_35_hex:count
-    Note over A: So sánh suffix cục bộ, không gửi password/full hash
-    A-->>U: Chấp nhận hoặc yêu cầu chọn mật khẩu khác
+    H-->>A: List of suffix_35_hex:count
+    Note over A: Compare suffix locally; never send password/full hash
+    A-->>U: Accept or request a different password
 ```
 
-Trong sơ đồ, ứng dụng đã có quyền nhận mật khẩu vì người dùng đang **đăng ký/đổi mật khẩu**. Nếu muốn giảm số bên thấy thông tin, có thể cân nhắc tra cứu ngay trong client/browser, nhưng việc đó cũng làm lộ **IP và các metadata của client** trực tiếp cho dịch vụ bên thứ ba; mô hình đe dọa và chính sách dữ liệu phải quyết định vị trí thực hiện.
+In this diagram, the application already legitimately receives the password because the user is **registering/changing passwords**. To reduce the number of parties seeing info, you might consider looking up right in the client/browser, but that exposes the **client IP and browser metadata** directly to the third-party service; your threat model and data policy must determine where execution belongs.
 
-## 4. SHA-1 ở đây KHÔNG phải thuật toán lưu mật khẩu
+## 4. SHA-1 here is NOT a password storage algorithm
 
-SHA-1 là hàm hash **nhanh**, không phù hợp để lưu mật khẩu người dùng vì cho phép kiểm tra ứng viên rất nhanh nếu bị lộ. Vì sao nó vẫn xuất hiện trong range lookup?
+SHA-1 is a **fast** hash function, unsuitable for storing user passwords because it lets attackers test candidates rapidly if leaked. Why does it appear in range lookups?
 
-1. API sử dụng SHA-1 như một **định danh tra cứu** cho một corpus đã có sẵn các SHA-1.
-2. Ứng dụng **không đưa full digest lên mạng**, chỉ dùng 20 bit tiền tố.
-3. Sau khi kiểm tra, ứng dụng vẫn **hash mật khẩu để lưu** bằng KDF chậm/memory-hard được phê duyệt, chẳng hạn Argon2id với salt mới và tham số phù hợp.
+1. The API uses SHA-1 as a **lookup identifier** for a corpus already indexed by SHA-1.
+2. The application **never sends the full digest over the network**, only the 20-bit prefix.
+3. After checking, the application still **hashes the password for storage** using an approved slow/memory-hard KDF, such as Argon2id with a fresh salt and proper parameters.
 
-| Mục đích | Đầu vào | Cách xử lý đúng | Những điều cần tránh |
+| Purpose | Input | Correct handling | What to avoid |
 | --- | --- | --- | --- |
-| Tra cứu corpus mật khẩu đã lộ | Mật khẩu được đề xuất | SHA-1 **cục bộ**, chỉ gửi prefix 5 hex, so suffix tại chỗ | Gửi password, full SHA-1 hoặc account ID ra API |
-| Lưu password verifier | Mật khẩu hợp lệ sau kiểm tra chính sách | Argon2id/bcrypt/scrypt/PBKDF2 với salt riêng, cost được duyệt | Lưu SHA-1, MD5, SHA-256 trực tiếp hoặc một chuỗi Base64 |
-| Xác minh mật khẩu cũ | Mật khẩu nhập khi đăng nhập | KDF verify theo salt/param **đã lưu** | Dùng hash tra cứu SHA-1 làm verifier đăng nhập |
-| Phòng đoán trực tuyến | Request đến endpoint | Rate limiting, MFA, giám sát, chống credential stuffing | Dựa vào kiểm tra breached passwords làm lớp bảo vệ duy nhất |
+| Breached-password corpus lookup | Proposed password | **Local** SHA-1, send only 5-hex prefix, match suffix locally | Sending password, full SHA-1, or account ID to API |
+| Storing password verifier | Valid password post-policy check | Argon2id/bcrypt/scrypt/PBKDF2 with unique salt, approved cost | Storing raw SHA-1, MD5, SHA-256, or Base64 strings |
+| Verifying existing password | Password entered at login | KDF verify using **stored** salt/params | Using the SHA-1 lookup hash as the login verifier |
+| Mitigating online guessing | Requests to endpoint | Rate limiting, MFA, monitoring, credential-stuffing defenses | Relying on breached-password checks as the sole defense |
 
-Mật khẩu **không nên bị chuẩn hóa tùy tiện** ở riêng bước tra cứu. Nếu trong verify/hashing quy tắc nhập là UTF-8 nguyên văn, hãy dùng đúng byte UTF-8 nguyên văn khi tính SHA-1 để tra. Không tự `strip()`, lowercase, thay dấu hoặc cắt phần cuối ở lớp tra cứu, vì có thể kiểm tra một chuỗi nhưng lại lưu một chuỗi khác. Nếu sản phẩm có quy tắc Unicode normalization rõ ràng, các bước phải **nhất quán với hợp đồng mật khẩu**; cần tránh biến hai mật khẩu vốn khác nhau thành cùng một giá trị ngoài ý muốn.
+Passwords **should not be arbitrarily normalized** specifically during the lookup step. If hashing/verification expects verbatim UTF-8 bytes, hash those exact UTF-8 bytes when computing SHA-1 for lookup. Do not `strip()`, lowercase, strip accents, or truncate inside the lookup layer, or you may check one string while storing another. If the product has an explicit Unicode normalization rule, every step must be **consistent with the password contract**; avoid unintentionally collapsing distinct passwords into the same value.
 
-## 5. Đọc và hiểu kết quả của range API
+## 5. Reading and interpreting range API responses
 
-Endpoint công khai điển hình của Pwned Passwords:
+Typical public Pwned Passwords endpoint:
 
 ```text
 https://api.pwnedpasswords.com/range/{FIRST_5_SHA1_HEX}
 ```
 
-Trong response bình thường, các dòng có cấu trúc:
+In a normal response, lines have the structure:
 
 ```text
 SUFFIX:COUNT
 ```
 
-Ở đây `SUFFIX` gồm 35 ký tự hex biểu diễn 140 bit còn lại và `COUNT` là số lần mật khẩu tương ứng được ghi nhận trong dữ liệu của dịch vụ (theo cách tính mà dịch vụ công bố). Không cần và không nên đưa nguyên danh sách này vào log ứng dụng.
+Here `SUFFIX` is 35 hex characters representing the remaining 140 bits, and `COUNT` is how many times the corresponding password was recorded in the service's dataset (per its published counting method). Neither should you, nor is there any reason to, dump this entire list into application logs.
 
-### 5.1. Đối chiếu cục bộ
+### 5.1. Local matching
 
-Quy trình:
+Workflow:
 
-1. Tính `digest = SHA1(password.encode("utf-8")).hexdigest().upper()`.
-2. Lấy `prefix = digest[:5]`, `suffix = digest[5:]`.
-3. Chỉ gọi `GET /range/{prefix}` qua HTTPS.
-4. Kiểm tra response/status/kích thước, đọc từng dòng `remote_suffix:count`.
-5. So `remote_suffix` với `suffix` của mật khẩu trong bộ nhớ.
-6. Nếu có kết quả trùng với `count > 0`, xem là **breached/compromised** theo corpus.
-7. Nếu không có hậu tố trùng, trả trạng thái **not found in this corpus**, **không** phải `guaranteed_safe`.
+1. Compute `digest = SHA1(password.encode("utf-8")).hexdigest().upper()`.
+2. Extract `prefix = digest[:5]`, `suffix = digest[5:]`.
+3. Call only `GET /range/{prefix}` over HTTPS.
+4. Validate response status and size; read each `remote_suffix:count` line.
+5. Compare `remote_suffix` against the in-memory password `suffix`.
+6. If a match has `count > 0`, treat it as **breached/compromised** per the corpus.
+7. If no suffix matches, return **not found in this corpus**, **not** `guaranteed_safe`.
 
-### 5.2. Padding để giảm thông tin qua kích thước response
+### 5.2. Padding to reduce response-size leakage
 
-Pwned Passwords hỗ trợ tùy chọn request header:
+Pwned Passwords supports an optional request header:
 
 ```http
 Add-Padding: true
 ```
 
-Khi bật, dịch vụ có thể bổ sung các dòng suffix **giả** với `count=0` để làm kích thước/số lượng dòng bớt phản ánh trực tiếp số mật khẩu thật có prefix đó. Vì vậy khi so khớp, **phải bỏ qua count bằng 0**, không chỉ kiểm tra sự xuất hiện của suffix.
+When enabled, the service may append **fake** suffix lines with `count=0` so response size/line count reveals less about the exact number of real passwords sharing that prefix. Therefore when matching, **zero counts must be ignored**, rather than merely checking whether the suffix appears.
 
-Padding **giảm một loại tín hiệu phụ**, không xóa được IP, thời gian request, tiền tố được gửi, đặc điểm traffic hoặc mọi rủi ro liên kết. Thư viện và nhà cung cấp có thể thay đổi chi tiết hành vi; code nên xử lý theo **contract đã công bố**, không dựa vào một số dòng cố định.
+Padding **reduces one side channel**, without erasing the IP, request timing, transmitted prefix, traffic patterns, or all linkability risks. Libraries and providers may change behavioral details; code should follow the **published contract** instead of assuming fixed line counts.
 
-### 5.3. Trả về count có ích nhưng không chứng minh việc bị chiếm tài khoản
+### 5.3. Returning counts is informative but does not prove account compromise
 
-Ví dụ kết quả hiển thị trong ứng dụng:
+Example messages shown in the application:
 
-- **Found / count > 0:** “Mật khẩu này đã xuất hiện trong dữ liệu mật khẩu bị lộ. Vui lòng chọn mật khẩu khác chưa từng dùng.”
-- **Not found:** “Chưa tìm thấy trong tập dữ liệu kiểm tra. Hãy tiếp tục dùng mật khẩu dài, khó đoán và duy nhất.”
-- **Lookup unavailable:** “Hiện chưa thể hoàn tất bước kiểm tra mật khẩu đã lộ. Vui lòng thử lại hoặc theo chính sách của dịch vụ.”
+- **Found / count > 0:** “This password has appeared in breached password datasets. Please choose another password you haven't used elsewhere.”
+- **Not found:** “Not found in the checked dataset. Continue using a long, hard-to-guess, unique password.”
+- **Lookup unavailable:** “Unable to complete the breached-password check right now. Please try again or follow service policy.”
 
-Không hiển thị cho người dùng **full SHA-1** hoặc dữ liệu request/response của provider. Tránh những câu như “Tài khoản của bạn đã bị hack” chỉ vì mật khẩu được tìm thấy trong corpus; đó là **một suy luận không có bằng chứng**.
+Do not expose **full SHA-1 digests** or provider request/response payloads to users. Avoid statements like “Your account was hacked” solely because a password was found in the corpus; that is **an unsupported inference**.
 
-## 6. Giới hạn quyền riêng tư và mô hình đe dọa
+## 6. Privacy limits and threat model
 
-### 6.1. Kẻ quan sát có thể biết gì?
+### 6.1. What can an observer learn?
 
-| Vị trí quan sát | Có thể thấy | Không trực tiếp thấy nhờ range lookup |
+| Observation point | Can see | Cannot see directly thanks to range lookup |
 | --- | --- | --- |
-| Dịch vụ range API | Prefix 5 hex, IP/metadata kết nối, thời gian truy vấn và tần suất | Phần suffix mục tiêu nếu client không gửi lại |
-| Reverse proxy của **ứng dụng** | Request đổi/đặt mật khẩu nếu ghi sai | Phải không ghi raw password/body |
-| Proxy/TLS terminator trên đường gọi outbound | Prefix và header nếu có khả năng giải mã TLS | Không có full SHA-1 nếu app chỉ gọi theo prefix |
-| Kẻ nghe lén mạng không giải mã TLS | Địa chỉ đích, một số metadata kết nối và kích thước/timing | Nội dung HTTPS của request/response |
-| Nhân viên có quyền xem audit | Những trường audit được phép lưu | Không được log password, prefix theo account hoặc response full |
+| Range API service | 5-hex prefix, connection IP/metadata, query time and frequency | Target suffix unless the client transmits it |
+| **Application** reverse proxy | Password change/set requests if misconfigured to log | Must not log raw password/body |
+| Outbound proxy/TLS terminator | Prefix and headers if terminating TLS | No full SHA-1 if app queries by prefix only |
+| Passive network eavesdropper (without TLS decryption) | Destination address, connection metadata, and sizes/timing | HTTPS request/response contents |
+| Staff with audit access | Permitted audit fields | Must not log passwords, per-account prefixes, or full responses |
 
-Prefix SHA-1 gồm 20 bit **không phải dữ liệu vô hại tuyệt đối**. Với một tập mật khẩu phổ biến, kẻ quan sát có thể tự băm ứng viên để tìm những ứng viên có cùng prefix và đánh giá xác suất. Một tiền tố gắn với IP/tài khoản/thiết bị và thời điểm gửi còn có thể làm tăng khả năng liên kết các hành vi.
+A 20-bit SHA-1 prefix is **not completely harmless data**. For a small set of common passwords, an observer can hash candidates to find those matching the prefix and estimate likelihoods. A prefix tied to an IP/account/device and timestamp can further increase behavioral linkability.
 
-Khi dùng **server-side lookup**, dịch vụ thứ ba thường thấy IP của **server ứng dụng** chứ không phải IP của người dùng cuối. Đây là một ưu điểm về giảm lộ định danh trực tiếp, nhưng server vẫn có thể **liên kết nội bộ prefix với tài khoản** nếu thiết kế log sai. Khi dùng browser/client-side lookup, bên thứ ba thấy request **trực tiếp từ thiết bị người dùng**, có thêm metadata trình duyệt/network.
+With **server-side lookup**, the third-party service typically sees the **application server's IP** rather than the end user's IP. That helps reduce direct identity exposure, though the server can still **correlate prefixes with accounts internally** if logging is misdesigned. With browser/client-side lookup, the third party receives requests **directly from the user's device**, gaining browser/network metadata.
 
-### 6.2. “K-anonymity” không che giấu mọi thông tin
+### 6.2. “K-anonymity” does not hide everything
 
-- Không có bằng chứng mặc định rằng mọi prefix đang có **ít nhất k mật khẩu thực**; số phần tử phụ thuộc corpus.
-- Phân phối mật khẩu **không đều**; ứng viên phổ biến có xác suất trước khác hẳn một chuỗi ngẫu nhiên.
-- Quan sát nhiều request cho cùng một người/tài khoản có thể hỗ trợ suy đoán hơn là chỉ một prefix độc lập.
-- Padding giúp che bớt số lượng mục trong response, nhưng không che nội dung prefix đối với dịch vụ.
-- Hệ thống tra cứu vẫn là một **dependency**; phải xem xét quyền riêng tư, độ tin cậy, logs và điều khoản sử dụng.
+- There is no default guarantee that every prefix holds **at least k real passwords**; bucket counts depend on the corpus.
+- Password distributions are **non-uniform**; common candidates have vastly higher priors than random strings.
+- Observing multiple requests for the same user/account enables stronger inference than an isolated prefix.
+- Padding obscures item counts in responses, but does not hide the transmitted prefix from the service.
+- The lookup service remains a **dependency**; review its privacy, reliability, logging, and terms of service.
 
-Nếu yêu cầu riêng tư nghiêm ngặt hơn, có thể kiểm tra trên **tập dữ liệu offline** được cấp phép hoặc giải pháp phù hợp khác, với chi phí lưu trữ/cập nhật/kiểm toán. Không tuyên bố k-anonymity là zero-knowledge proof, homomorphic encryption hay private information retrieval đầy đủ; đây là những mô hình khác nhau.
+For stricter privacy requirements, you can check against a **licensed offline dataset** or an alternative evaluated solution, trading off storage, updates, and auditing cost. Never claim k-anonymity equals a zero-knowledge proof, homomorphic encryption, or full private information retrieval; those are distinct models.
 
-### 6.3. Không tạo kênh phụ qua log và telemetry
+### 6.3. Do not create side channels via logs and telemetry
 
-Không đưa các trường sau vào application log, tracing, SIEM thường, analytics hoặc URL query nội bộ:
+Never write the following fields to application logs, traces, standard SIEMs, analytics, or internal query URLs:
 
-- Mật khẩu được đề xuất, dưới dạng rõ hoặc Base64.
-- Full SHA-1(password), suffix 35 hex hoặc password hash KDF đã lưu.
-- Một bản ghi ghép `account_id + SHA1_prefix + timestamp` khi không có nhu cầu chính đáng và kiểm soát riêng.
-- Dữ liệu raw response của provider; quá dài và không cần cho audit.
-- Những thông điệp exception chứa request body, headers có token, mật khẩu hoặc dữ liệu cá nhân.
+- The proposed password, in plaintext or Base64.
+- Full SHA-1(password), 35-hex suffix, or stored KDF password hash.
+- A record joining `account_id + SHA1_prefix + timestamp` without legitimate need and dedicated controls.
+- Raw provider response data; overly verbose and unnecessary for audit.
+- Exception messages containing request bodies, token-bearing headers, passwords, or personal data.
 
-Audit an toàn có thể ghi **tên kiểm tra, kết quả theo enum, policy version, thời gian và loại lỗi**, không cần lưu mật khẩu hoặc fingerprint dùng để đoán ngược. Ví dụ `password_policy.breach_check=matched|not_found|unavailable` với quyền truy cập theo chính sách.
+Safe auditing can record **check name, enum outcome, policy version, timestamp, and error category**, without storing passwords or crackable fingerprints. For example, `password_policy.breach_check=matched|not_found|unavailable` under policy-governed access controls.
 
-## 7. Thực hành Python: tra cứu theo prefix và xử lý lỗi
+## 7. Python practice: prefix lookup and error handling
 
-Ví dụ sau dùng Python 3 và thư viện chuẩn. **Không chạy ví dụ với mật khẩu thật trong notebook, log hay hệ thống chia sẻ; không gọi API từ một client chưa được phê duyệt.** Đây là code minh họa client-side processing, không phải framework đăng ký hoàn chỉnh.
+The following example uses Python 3 and the standard library. **Never run examples with real passwords in notebooks, logs, or shared systems; never call APIs from unapproved clients.** This illustrates client-side processing, not a complete registration framework.
 
 ```python
 import hashlib
@@ -234,18 +234,18 @@ TIMEOUT_SECONDS = 5
 
 def split_sha1_for_lookup(password: str) -> tuple[str, str]:
     if not isinstance(password, str):
-        raise TypeError("Mật khẩu phải là chuỗi")
-    # Không trim, lowercase, cắt hoặc ghi log đầu vào.
+        raise TypeError("Password must be a string")
+    # Never trim, lowercase, truncate, or log input.
     digest = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
     return digest[:5], digest[5:]
 
 
 def fetch_range_counts(prefix: str) -> dict[str, int]:
     if not PREFIX_PATTERN.fullmatch(prefix):
-        raise ValueError("Prefix phải là đúng 5 ký tự hex viết hoa")
+        raise ValueError("Prefix must be exactly 5 uppercase hex chars")
 
     req = request.Request(
-        RANGE_API + prefix,  # Chỉ gửi 5 ký tự, không gửi suffix/password.
+        RANGE_API + prefix,  # Send only 5 chars, never suffix/password.
         headers={
             "User-Agent": "breached-password-policy-example/1.0",
             "Add-Padding": "true",
@@ -255,40 +255,40 @@ def fetch_range_counts(prefix: str) -> dict[str, int]:
 
     with request.urlopen(req, timeout=TIMEOUT_SECONDS) as response:
         if response.status != 200:
-            raise ValueError("Dịch vụ tra cứu trả HTTP status không hợp lệ")
+            raise ValueError("Lookup service returned invalid HTTP status")
         payload = response.read(MAX_RESPONSE_BYTES + 1)
 
     if len(payload) > MAX_RESPONSE_BYTES:
-        raise ValueError("Phản hồi vượt giới hạn kích thước")
+        raise ValueError("Response exceeded size limit")
 
-    # Reject dữ liệu lỗi, không parse trả về theo best-effort.
+    # Reject malformed data; do not parse on a best-effort basis.
     lines = payload.decode("ascii").splitlines()
     counts = {}
     for line in lines:
         parts = line.strip().upper().split(":")
         if len(parts) != 2:
-            raise ValueError("Dòng response không đúng định dạng")
+            raise ValueError("Malformed response line")
         suffix, count_text = parts
         if not SUFFIX_PATTERN.fullmatch(suffix):
-            raise ValueError("Suffix không phải 35 ký tự hex")
+            raise ValueError("Suffix is not 35 hex chars")
         if not count_text.isascii() or not count_text.isdigit():
-            raise ValueError("Count không hợp lệ")
+            raise ValueError("Invalid count")
         if len(count_text) > 12:
-            raise ValueError("Count dài bất thường")
+            raise ValueError("Abnormally long count")
         if suffix in counts:
-            raise ValueError("Response có suffix lặp")
+            raise ValueError("Duplicate suffix in response")
         counts[suffix] = int(count_text)
     return counts
 
 
 def check_breached_password(password: str) -> tuple[str, int | None]:
-    """Trả về (status, count): matched / not_found / unavailable."""
+    """Returns (status, count): matched / not_found / unavailable."""
     prefix, suffix = split_sha1_for_lookup(password)
     try:
         counts = fetch_range_counts(prefix)
     except (HTTPError, URLError, TimeoutError, OSError, ValueError,
             UnicodeError):
-        # Không log mật khẩu, digest, prefix/suffix hay raw response.
+        # Never log password, digest, prefix/suffix, or raw response.
         return "unavailable", None
 
     count = counts.get(suffix, 0)
@@ -297,20 +297,20 @@ def check_breached_password(password: str) -> tuple[str, int | None]:
     return "not_found", 0
 ```
 
-Trong code này:
+In this code:
 
-1. `hashlib.sha1` được dùng **duy nhất để tạo chỉ mục tra cứu**. **Tuyệt đối không lưu `digest` này trong cột `password_hash`**.
-2. `RANGE_API + prefix` là request duy nhất; 35 ký tự còn lại **chỉ tồn tại ở ứng dụng**.
-3. `Add-Padding: true` có thể đưa vào những dòng `count=0`; do đó chỉ kết luận **matched** nếu count dương.
-4. Có kiểm tra độ dài, kiểu dữ liệu và giới hạn thời gian, nên phản hồi lỗi không bị nhầm thành **not found**.
-5. `unavailable` là trạng thái riêng, không được tự coi là `not_found`; quyết định có tiếp tục tạo mật khẩu hay không thuộc chính sách sản phẩm.
-6. Parser cố ý bảo thủ và chỉ chấp nhận dữ liệu ASCII/hình thức dự kiến. Khi nâng phiên bản API hoặc thay nhà cung cấp, phải kiểm tra hợp đồng và test tương thích.
-7. Thư viện HTTP và TLS của môi trường cần được cấu hình/duy trì phù hợp. Không tắt xác minh chứng chỉ TLS để “sửa lỗi kết nối”.
+1. `hashlib.sha1` is used **exclusively to build the lookup key**. **Never store this `digest` in the `password_hash` column**.
+2. `RANGE_API + prefix` is the entire request; the remaining 35 characters **exist only within the application**.
+3. `Add-Padding: true` can inject `count=0` lines; hence **matched** is concluded only when count is positive.
+4. Length, type, and timeout checks prevent malformed responses from being mistaken for **not found**.
+5. `unavailable` is a distinct state and must not silently collapse to `not_found`; whether to allow password creation depends on product policy.
+6. The parser is intentionally strict, accepting only expected ASCII syntax. When upgrading API versions or switching providers, verify the contract and compatibility tests.
+7. The environment's HTTP and TLS libraries must be properly configured and maintained. Never disable TLS certificate verification to “fix connection errors.”
 
-### 7.1. Kiểm thử tách prefix và suffix mà không gọi mạng
+### 7.1. Testing prefix/suffix splitting without network calls
 
 ```python
-# Chỉ dùng một chuỗi giả lập, không lấy mật khẩu người dùng thật.
+# Use only a synthetic string, never a real user password.
 sample = "password-policy-demo-only!"
 prefix, suffix = split_sha1_for_lookup(sample)
 
@@ -321,260 +321,260 @@ assert SUFFIX_PATTERN.fullmatch(suffix)
 assert len(prefix + suffix) == 40
 ```
 
-**Không** chụp màn hình hay ghi log `prefix`, `suffix`, full SHA-1 của mật khẩu thật trong môi trường production. Những biến này tồn tại trong bộ nhớ của luồng kiểm tra và nên bị loại khỏi telemetry.
+**Never** screenshot or log `prefix`, `suffix`, or full SHA-1 values of real passwords in production. These variables belong strictly in the transient checking flow's memory and should stay out of telemetry.
 
-### 7.2. Kiểm thử match bằng dữ liệu giả, không phụ thuộc provider
+### 7.2. Testing matches with synthetic data, independent of the provider
 
 ```python
-# Minh họa so sánh bằng suffix có sẵn cục bộ.
+# Demonstrates matching against a locally supplied suffix map.
 candidate = "exercise-only-not-a-real-password"
 prefix, suffix = split_sha1_for_lookup(candidate)
 
 fake_range = {
-    suffix: 7,  # Trong bài tập giả định corpus đã ghi nhận 7 lần.
-    "0" * 35: 0,  # Dòng padding có count bằng 0.
+    suffix: 7,  # Exercise assumes corpus recorded 7 occurrences.
+    "0" * 35: 0,  # Padding row with count 0.
 }
 
 assert fake_range.get(suffix, 0) > 0
 assert fake_range.get("0" * 35, 0) == 0
 ```
 
-Khi test integration thật, nên **mock HTTP response** hoặc dùng môi trường được phê duyệt; không gửi hàng nghìn request tới dịch vụ công khai và không ghi nhận hash của mật khẩu người dùng thật vào fixture.
+In real integration tests, **mock HTTP responses** or use approved test environments; do not blast public services with thousands of requests, and never put hashes of real user passwords into test fixtures.
 
-### 7.3. Tại sao không chuyển toàn bộ logic sang frontend tùy tiện?
+### 7.3. Why not casually move all logic to the frontend?
 
-Tra cứu ở browser giảm việc backend phải gọi bên thứ ba theo user, nhưng API provider có thể nhìn thấy **IP và metadata client**, và JavaScript phía client có nguy cơ bị ảnh hưởng bởi third-party scripts/XSS. Nếu ứng dụng vốn nhận mật khẩu ở backend để tạo hash, server-side lookup dưới kiểm soát tổ chức thường dễ áp đặt chính sách và cache hơn.
+Browser-side lookups prevent the backend from making per-user third-party calls, but the API provider sees **client IP and metadata**, and client-side JavaScript faces exposure to third-party scripts/XSS. If the backend already receives the password to compute the hash, server-side lookups under organizational control are usually easier to enforce and cache.
 
-Điều này **không có nghĩa frontend check luôn sai**. Chọn nơi thực hiện theo **threat model**, bảo vệ HTTPS, CSP, chống XSS, quyền riêng tư và chính sách dữ liệu; đặc biệt cần **kiểm tra server-side hoặc cơ chế không thể bị bypass** khi quyết định từ chối mật khẩu mới.
+This **does not mean frontend checks are always wrong**. Choose placement based on **threat model**, HTTPS protection, CSP, XSS defenses, privacy, and data policy; crucially, **server-side enforcement or unbypassable checks** are required when rejecting new passwords.
 
-## 8. Tích hợp vào đăng ký, đổi và reset mật khẩu
+## 8. Integrating into registration, password change, and reset
 
-### 8.1. Đăng ký tài khoản
+### 8.1. Account registration
 
-Với mật khẩu người dùng **tự chọn**:
+For **user-chosen** passwords:
 
-1. Nhận mật khẩu qua HTTPS, kiểm tra kích thước/encoding/chính sách hợp lý.
-2. Tra corpus mật khẩu bị lộ qua phương pháp được duyệt.
-3. Nếu **matched**, từ chối mật khẩu và gợi ý một mật khẩu dài, duy nhất, khó đoán; không công khai full SHA-1/count không cần thiết.
-4. Nếu **not found**, tiếp tục chính sách khác (blocklist nội bộ, quy tắc độ dài, kiểm tra xác nhận, v.v.).
-5. Chỉ khi mật khẩu được chấp nhận, hash bằng **Argon2id** (hoặc KDF được phê duyệt) với **salt mới** và cost phù hợp, rồi lưu verifier.
-6. Ghi audit result an toàn, không ghi mật khẩu.
+1. Receive the password over HTTPS; check size, encoding, and reasonable policies.
+2. Query the breached-password corpus using an approved method.
+3. If **matched**, reject the password and suggest a long, unique, hard-to-guess one; do not leak full SHA-1 or unnecessary counts.
+4. If **not found**, continue remaining policies (internal blocklist, length rules, confirmation check, etc.).
+5. Only after the password is accepted, hash with **Argon2id** (or approved KDF) using a **fresh salt** and proper cost, then store the verifier.
+6. Record a safe audit result without logging the password.
 
-Đừng dùng kết quả `not_found` để bỏ qua tất cả kiểm tra khác hoặc tuyên bố mật khẩu không thể bị đoán.
+Do not let a `not_found` result bypass all other checks or claim the password is unguessable.
 
-### 8.2. Đổi mật khẩu
+### 8.2. Password change
 
-Khi người dùng đổi mật khẩu đang đăng nhập, phải xác thực chủ thể theo chính sách (ví dụ reauthentication hoặc MFA tùy rủi ro), kiểm tra mật khẩu mới **trước khi thay đổi verifier**, rồi commit thay đổi và thực hiện session policy. Không gửi mật khẩu hiện tại của người dùng ra dịch vụ tra cứu chỉ vì cần verify: password KDF verify cũ và kiểm tra breached của **mật khẩu mới** là hai bước khác nhau.
+When a logged-in user changes their password, authenticate the principal per policy (e.g., reauthentication or risk-based MFA), screen the new password **before modifying the verifier**, then commit the change and apply session policy. Never send the user's current password to the lookup service just to verify it: verifying the old password with the KDF and breach-screening the **new password** are separate steps.
 
-Nếu kiểm tra bị gián đoạn, không được bỏ qua một cách âm thầm rồi thông báo “mật khẩu đã vượt mọi kiểm tra”. Quyết định fail-open/fail-closed được mô tả riêng ở phần chính sách lỗi.
+If screening is disrupted, never skip it silently and report “password passed all checks.” Fail-open/fail-closed choices are detailed in the outage policy section.
 
-### 8.3. Reset mật khẩu
+### 8.3. Password reset
 
-Sau khi xác minh **reset token** và quyền sử dụng token, mật khẩu mới cũng cần được kiểm tra breached passwords trước khi commit password hash. Nếu mật khẩu bị từ chối, không nên **tiêu thụ token reset** khi chưa thay đổi mật khẩu thành công; xử lý atomically để tránh người dùng bị khóa ngoài vì một lần nhập không đạt chính sách.
+After validating the **reset token** and authorization to use it, screen the new password for breaches before committing the password hash. If the password is rejected, do not **consume the reset token** before the change succeeds; handle atomically so users aren't locked out by one policy-rejected attempt.
 
-Đổi mật khẩu thành công phải tạo **hash mới với salt riêng**, đánh dấu reset token đã dùng, áp dụng quyết định thu hồi phiên và gửi **thông báo sau khi commit**. Việc kiểm tra corpus không thay thế bảo vệ reset token bằng entropy cao, TTL và giới hạn dùng một lần.
+A successful reset must generate a **new hash with a unique salt**, mark the reset token used, apply session revocation, and send a **notification after commit**. Corpus checking does not replace protecting reset tokens with high entropy, TTLs, and single-use limits.
 
-### 8.4. Kiểm tra lúc đăng nhập có phải luôn cần không?
+### 8.4. Is checking at every login always necessary?
 
-Không nhất thiết. Gọi dịch vụ bên ngoài mỗi lần login sẽ:
+Not necessarily. Calling an external service on every login will:
 
-- Làm tăng **độ trễ và phụ thuộc vào bên thứ ba**, tạo điểm nghẽn/DoS.
-- Có thể làm lộ tiền tố SHA-1 của mật khẩu đang sử dụng theo tần suất đăng nhập.
-- Gặp vấn đề riêng tư vì mật khẩu đúng được kiểm tra lặp lại; kẻ quan sát có thể liên kết các lần truy vấn.
-- Gây khó xử với mật khẩu legacy đã biết trong corpus nhưng người dùng vẫn cần vào tài khoản để thay đổi.
+- Increase **latency and third-party dependency**, creating bottlenecks/DoS exposure.
+- Potentially reveal the SHA-1 prefix of the active password according to login frequency.
+- Raise privacy concerns because the valid password is queried repeatedly; observers can correlate queries.
+- Create friction for legacy accounts whose passwords are already in the corpus but still need to sign in to change them.
 
-Ưu tiên kiểm tra **khi đặt/chọn mật khẩu mới**. Với trường hợp hệ thống cần đánh giá tài khoản cũ theo chính sách, có thể xem xét **đánh dấu yêu cầu đổi mật khẩu sau khi xác minh hợp lệ**, phát hiện rủi ro hoặc quy trình bước-up được phê duyệt. Không nhất thiết kiểm tra mọi lần đăng nhập và không tự khóa hàng loạt tài khoản chỉ từ dữ liệu corpus không đủ ngữ cảnh.
+Prioritize screening **when setting/choosing a new password**. Where systems need to evaluate legacy accounts per policy, consider **flagging a required password change after valid verification**, risk detection, or an approved step-up workflow. You do not need to check every login, nor mass-lock accounts solely from uncontextualized corpus hits.
 
-## 9. Độ tin cậy, cache và chính sách khi dịch vụ không sẵn sàng
+## 9. Reliability, caching, and unavailability policies
 
-### 9.1. Dùng cache theo prefix — không cache theo mật khẩu
+### 9.1. Cache by prefix — never cache by password
 
-Response của range API gắn với **prefix 5 hex**, nên có thể lưu trong cache ở server để giảm latency và lượng request outbound.
+Range API responses correspond to a **5-hex prefix**, so they can be cached server-side to cut latency and outbound traffic.
 
-| Điều nên làm | Điều nên tránh |
+| Do | Avoid |
 | --- | --- |
-| Cache danh sách suffix/count theo **prefix** có TTL rõ ràng | Cache raw password, full SHA-1 hoặc mapping **account → prefix** |
-| Bảo vệ cache, hạn chế quyền đọc/xuất dữ liệu | Đưa danh sách vào log, public dashboard hoặc trace |
-| Giới hạn dung lượng, timeout, số request song song | Tạo request mới mỗi lần mà không có throttle/circuit breaker |
-| Đặt chính sách làm mới corpus để không dùng dữ liệu quá cũ | Coi cache tồn tại mãi là bằng chứng luôn cập nhật |
-| Đo hit/miss và tỷ lệ lỗi **không kèm mật khẩu** | Metrics label chứa prefix/suffix hoặc identifier người dùng |
+| Cache suffix/count lists by **prefix** with clear TTL | Caching raw passwords, full SHA-1, or **account → prefix** mappings |
+| Secure the cache; restrict read/export permissions | Printing lists into logs, public dashboards, or traces |
+| Bound capacity, timeouts, and concurrent requests | Firing fresh outbound requests without throttling/circuit breakers |
+| Set corpus refresh policies to prevent stale data | Treating perpetual cache entries as proof of freshness |
+| Measure hit/miss and error rates **without passwords** | Metric labels containing prefixes/suffixes or user identifiers |
 
-**Lưu ý:** Cache theo prefix có thể bao gồm các suffix của nhiều mật khẩu; đây là dữ liệu corpus vốn có thể công khai, nhưng liên kết nó với user/account hoặc giữ log truy cập cache sẽ tạo rủi ro mới. Thiết lập retention và quyền truy cập dựa trên đánh giá riêng tư.
+**Note:** Prefix caches hold suffixes for many passwords; while corpus data itself may be public, linking it to users/accounts or keeping cache-access logs introduces new risks. Set retention and access controls based on a privacy review.
 
-### 9.2. Timeout, rate limiting và circuit breaker
+### 9.2. Timeouts, rate limiting, and circuit breakers
 
-Gọi dịch vụ bên ngoài cần có **timeout hữu hạn**, giới hạn concurrency và retry có backoff trong ngân sách hợp lý; tránh cố gọi lại vô hạn trong request đăng ký/reset. Cân nhắc cache, queue hoặc offline fallback nếu nhu cầu xác minh thường xuyên và đáng tin cậy.
+External service calls require **bounded timeouts**, concurrency limits, and budgeted retries with backoff; avoid unbounded retries inside registration/reset requests. Consider caching, queues, or offline fallbacks when verification demand is frequent and critical.
 
-**Không** cho người dùng gửi prefix tùy ý vào một endpoint nội bộ để khiến server hoạt động như proxy truy vấn không giới hạn. Endpoint đặt mật khẩu cần rate limiting theo actor/flow, nhưng không được log giá trị mật khẩu hoặc SHA-1 đầy đủ.
+**Do not** let users pass arbitrary prefixes into an internal endpoint that turns the server into an unrestricted lookup proxy. Password-setting endpoints need rate limiting per actor/flow without logging password values or full SHA-1 digests.
 
-### 9.3. Ba trạng thái, không phải một boolean
+### 9.3. Three states, not a boolean
 
-Một lời gọi tra cứu phải phân biệt:
+A lookup call must distinguish:
 
 ```text
-MATCHED      : Có trong corpus, số lần ghi nhận dương.
-NOT_FOUND    : Không tìm thấy trong corpus được tra.
-UNAVAILABLE  : Không có kết quả đáng tin vì timeout/HTTP lỗi/response lỗi.
+MATCHED      : Present in corpus with a positive recorded count.
+NOT_FOUND    : Absent from the queried corpus.
+UNAVAILABLE  : No reliable result due to timeout/HTTP error/malformed response.
 ```
 
-| Trạng thái | Hướng xử lý phổ biến khi đặt mật khẩu mới | Lý do |
+| Status | Typical handling for new passwords | Rationale |
 | --- | --- | --- |
-| `MATCHED` | **Từ chối** và yêu cầu chọn mật khẩu khác | Đã có bằng chứng mật khẩu xuất hiện trong tập dữ liệu bị lộ |
-| `NOT_FOUND` | Tiếp tục các kiểm tra khác | Không thấy trong tập dữ liệu, **không bảo đảm an toàn tuyệt đối** |
-| `UNAVAILABLE` | Thông báo chưa hoàn tất kiểm tra hoặc áp dụng fallback đã được phê duyệt | **Không được đánh đồng với NOT_FOUND** |
+| `MATCHED` | **Reject** and require a different password | Evidence shows password appeared in breached data |
+| `NOT_FOUND` | Proceed with remaining checks | Not seen in dataset, **no absolute safety guarantee** |
+| `UNAVAILABLE` | Report check incomplete or apply approved fallback | **Must never be conflated with NOT_FOUND** |
 
-Chính sách `UNAVAILABLE` phụ thuộc mức độ rủi ro:
+Policy for `UNAVAILABLE` depends on risk tolerance:
 
-- **Fail closed** khi kiểm tra breached là bắt buộc đối với mật khẩu mới: yêu cầu thử lại sau, có thời hạn và cách khôi phục hợp lý.
-- **Fallback offline/secondary được phê duyệt** nếu hệ thống có dữ liệu đủ cập nhật, kiểm soát và log outcome minh bạch.
-- **Fail open có kiểm soát** ở một số ngữ cảnh được chấp nhận rủi ro: đánh dấu check chưa hoàn tất, dựa vào chính sách còn lại và có kế hoạch xử lý; không nói “đã kiểm tra và an toàn”.
+- **Fail closed** when breach checking is mandatory for new passwords: ask the user to retry later with clear limits and recovery paths.
+- **Approved offline/secondary fallback** if the system maintains adequately fresh data, controls, and transparent outcome logging.
+- **Controlled fail open** in risk-accepted contexts: mark the check incomplete, rely on remaining policies, and plan remediation; never claim “checked and safe.”
 
-Không có một đáp án phù hợp cho mọi hệ thống; lựa chọn phải được quyết định trước dựa vào nghĩa vụ bảo mật, yêu cầu sẵn sàng và UX, không tự thay đổi âm thầm khi API lỗi.
+No single answer fits every system; decide upfront based on security obligations, availability targets, and UX rather than shifting behavior silently during API outages.
 
-## 10. Kết hợp với những cơ chế bảo vệ khác
+## 10. Combining with other defenses
 
-| Biện pháp | Bảo vệ chủ yếu trước điều gì? | Tại sao vẫn cần dù đã check breached? |
+| Measure | Primarily protects against | Why still needed after breach check? |
 | --- | --- | --- |
-| Password KDF + salt | Dò đoán mật khẩu **ngoại tuyến** khi DB hash bị sao chép | Corpus không làm cho việc lưu SHA-1/MD5 trực tiếp trở nên an toàn |
-| Mật khẩu dài, duy nhất/password manager | Đoán dựa trên thói quen và tái sử dụng | Không tìm thấy trong corpus không có nghĩa mật khẩu khó đoán |
-| MFA/passkeys | Ngăn truy cập dù mật khẩu bị lộ/đánh cắp | Dịch vụ check không chặn kẻ đã có mật khẩu đúng |
-| Rate limiting và phát hiện abuse | Thử đoán trực tuyến, credential stuffing | KDF và corpus check không thay được kiểm soát API login |
-| Password reset an toàn | Khôi phục quyền khi mất/đổi thông tin xác thực | Check breached không bảo vệ reset token bị lộ |
-| Audit và cảnh báo | Truy vết đăng nhập/thay đổi xác thực | Dò đoán ngoại tuyến không hiện trong event login |
-| Bảo vệ DB/backup | Giảm khả năng trộm password verifier | Dữ liệu bị lấy đi vẫn có thể bị thử offline dù cost cao |
+| Password KDF + salt | **Offline** password guessing if hash DB is copied | Corpus checks do not make direct SHA-1/MD5 storage safe |
+| Long, unique password / password manager | Habitual guessing and reuse | Absence from corpus does not mean a password is hard to guess |
+| MFA/passkeys | Access even if password is leaked/stolen | Checking services do not block attackers holding valid passwords |
+| Rate limiting and abuse detection | Online guessing, credential stuffing | KDF and corpus checks do not replace login API controls |
+| Secure password reset | Recovering access when credentials are lost/changed | Breach checks do not protect exposed reset tokens |
+| Auditing and alerting | Tracing logins/authentication changes | Offline guessing leaves no events in login logs |
+| DB/backup protection | Reducing likelihood of verifier theft | Exfiltrated data can still be attacked offline regardless of cost |
 
-Khi xây hệ thống mới, Argon2id thường là lựa chọn ưu tiên nếu phù hợp hạ tầng và yêu cầu; nếu phải dùng bcrypt, scrypt hay PBKDF2 thì chọn thuật toán và cost được phê duyệt. **Số lần xuất hiện trong corpus** không thay thế đánh giá độ mạnh mật khẩu hoặc lựa chọn password hashing.
+For new systems, Argon2id is typically preferred when supported by infrastructure and requirements; if using bcrypt, scrypt, or PBKDF2, pick approved algorithms and costs. **Corpus occurrence counts** do not replace password-strength evaluation or sound password-hashing choices.
 
-## 11. Tình huống vận hành và các giới hạn thực tế
+## 11. Operational scenarios and practical limits
 
-### 11.1. Người dùng nhận cảnh báo “mật khẩu đã xuất hiện”
+### 11.1. User receives a “password appeared” warning
 
-Thông điệp cần hướng đến hành động: “Mật khẩu này đã xuất hiện trong một tập dữ liệu rò rỉ; hãy chọn mật khẩu mới, duy nhất và khó đoán.” Tránh gọi người dùng là bất cẩn hoặc khẳng định tài khoản bị hack. Nếu đang đổi mật khẩu, đừng tiêu thụ reset token hoặc ghi hash mới khi người dùng chưa chọn mật khẩu đạt chính sách.
+Messaging should be action-oriented: “This password has appeared in a leaked dataset; please choose a new, unique, hard-to-guess password.” Avoid calling users careless or claiming their account was hacked. During resets, do not consume the reset token or write a new hash until the user picks a compliant password.
 
-### 11.2. Một mật khẩu có count rất lớn
+### 11.2. A password has a very high count
 
-Một `COUNT` cao cho thấy dữ liệu tương ứng thường xuất hiện trong corpus được tra, nhưng không phải xác suất thống kê chính xác bị chiếm. Trong chính sách **blocklist**, chỉ cần `count > 0` đã đủ để từ chối mật khẩu; không cần in số đếm hoặc dùng ngưỡng tùy tiện như `count > 1000` mới xem là rủi ro.
+A high `COUNT` shows frequent presence in the queried corpus, not an exact statistical probability of compromise. Under a **blocklist** policy, `count > 0` alone suffices to reject a password; there is no need to display raw counts or set arbitrary thresholds like `count > 1000` before treating it as risky.
 
-### 11.3. Unicode và passphrase dài
+### 11.3. Unicode and long passphrases
 
-Tính SHA-1 từ **byte input nhất quán với quy tắc mật khẩu**. Một chuỗi ký tự có thể có nhiều cách biểu diễn Unicode khác nhau; nếu một hệ thống normalize ở bước tạo hash nhưng không normalize khi lookup, hai bước có thể kiểm tra/lưu hai chuỗi khác nhau. Đừng tự cắt passphrase để khớp giới hạn cũ của bcrypt, vì sẽ làm bỏ sót rủi ro và thay đổi ý nghĩa mật khẩu. Đặt giới hạn kích thước byte hợp lý để tránh DoS nhưng cho phép passphrase đủ dài.
+Compute SHA-1 over **input bytes consistent with the password rules**. A character string can have multiple Unicode representations; if a system normalizes when hashing but not when looking up, the two steps may check and store different strings. Never truncate passphrases to fit bcrypt's legacy limit, as that misses risk and alters the password's meaning. Set reasonable byte bounds to mitigate DoS while permitting sufficiently long passphrases.
 
-### 11.4. Một tài khoản legacy có mật khẩu thuộc corpus
+### 11.4. A legacy account has a password in the corpus
 
-Kết quả đó không phải bằng chứng tài khoản đã bị truy cập trái phép. Với các tài khoản cũ, có thể triển khai thông báo đổi mật khẩu theo rủi ro hoặc buộc reset theo chính sách được phê duyệt, kết hợp MFA/passkeys. **Không** ghi full SHA-1 của mật khẩu cũ hoặc password hash vào audit để lưu bằng chứng.
+That finding is not proof the account suffered unauthorized access. For existing accounts, you can deploy risk-based password-change prompts or forced resets per approved policy, paired with MFA/passkeys. **Never** record full SHA-1 digests of old passwords or password hashes into audit logs as evidence.
 
-### 11.5. Dịch vụ ngoài thay đổi hoặc không khả dụng
+### 11.5. External service changes or goes down
 
-Không tự chuyển sang gửi password rõ hay full hash cho một API khác để “có kết quả nhanh”. Mọi fallback phải có mô hình riêng tư tương đương, contract được kiểm thử và quyết định policy rõ ràng. Nếu cần khả năng hoạt động offline, đồng bộ corpus có nguồn gốc hợp lệ, cơ chế cập nhật và kiểm soát truy cập/retention.
+Never fall back to sending plaintext passwords or full hashes to another API just to “get a quick answer.” Any fallback must uphold an equivalent privacy model, tested contract, and explicit policy decision. If offline operation is required, sync a lawfully sourced corpus with update pipelines and access/retention controls.
 
-## 12. Những hiểu lầm phổ biến
+## 12. Common misconceptions
 
-| Hiểu lầm | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “k-anonymity nghĩa là provider không biết gì về request.” | Provider vẫn thấy prefix và metadata kết nối; có thể liên kết theo thời gian/IP. |
-| “5 ký tự đầu nghĩa là 5 bit.” | 5 ký tự **hex** = 20 bit, còn 35 hex = 140 bit. |
-| “Có 2^20 tiền tố, vậy mọi query đều ẩn trong hơn một triệu mật khẩu.” | 2^20 là số tiền tố, không phải số mật khẩu chung nhóm. |
-| “Gửi full SHA-1 thay password là an toàn tương đương range lookup.” | Full SHA-1 có thể đối chiếu thẳng với corpus/dictionary; range lookup chỉ gửi prefix. |
-| “SHA-1 dùng để tra cứu nên dùng luôn SHA-1 lưu mật khẩu.” | Sai. Lưu mật khẩu cần KDF chậm/memory-hard phù hợp với salt/cost. |
-| “Không thấy trong API nghĩa là mật khẩu chưa từng bị lộ.” | Chỉ không thấy trong tập dữ liệu hiện có; nguồn chưa ghi nhận vẫn tồn tại. |
-| “Count càng cao thì chắc chắn tài khoản của tôi đã bị hack.” | Count là số liệu corpus của mật khẩu, không xác minh việc chiếm account cụ thể. |
-| “Có suffix trong response là match, không cần xem count.” | Padding có thể tạo suffix giả với **count=0**. |
-| “HTTPS bảo đảm không có dấu vết.” | Dịch vụ vẫn nhận prefix; log/telemetry của ứng dụng có thể làm lộ dữ liệu nếu sai. |
-| “Có thể cache `account_id → SHA1(password)` để đỡ gọi lại.” | Tạo kho fingerprint nhạy cảm, trái mục đích giảm thiểu dữ liệu. |
-| “Lỗi HTTP nên trả not found.” | Lỗi phải là trạng thái **unavailable** riêng. |
-| “Kiểm tra breached mỗi lần login luôn tốt hơn.” | Tăng rủi ro riêng tư, độ trễ và dependency; thường ưu tiên lúc đặt mật khẩu mới. |
-| “Blocklist thay thế MFA/rate limiter.” | Không; credential stuffing và tấn công trực tuyến vẫn cần lớp khác. |
-| “Chỉ frontend kiểm tra là đủ để enforce chính sách.” | Client có thể bị bypass; quyết định bảo mật cần enforcement đáng tin cậy. |
+| “k-anonymity means the provider learns nothing about the request.” | The provider still sees the prefix and connection metadata; requests can be correlated by timing/IP. |
+| “First 5 characters means 5 bits.” | 5 **hex** characters = 20 bits; the remaining 35 hex = 140 bits. |
+| “There are 2^20 prefixes, so every query hides among over a million passwords.” | 2^20 is the number of prefixes, not the number of passwords sharing one bucket. |
+| “Sending full SHA-1 instead of the password is as safe as range lookup.” | Full SHA-1 can be matched directly against corpora/dictionaries; range lookup sends only the prefix. |
+| “Since SHA-1 is used for lookup, use SHA-1 to store passwords too.” | Wrong. Password storage requires a suitable slow/memory-hard KDF with salt and cost. |
+| “Not seen in the API means the password was never breached.” | Only absent from the current dataset; unrecorded leaks still exist. |
+| “Higher count means my account was definitely hacked.” | Count reflects corpus occurrences of the password string, not proof of specific account compromise. |
+| “Seeing the suffix in the response is a match, no need to check count.” | Padding can inject synthetic suffixes with **count=0**. |
+| “HTTPS guarantees zero trace.” | The service still receives the prefix; misconfigured app logs/telemetry can leak data. |
+| “We can cache `account_id → SHA1(password)` to avoid repeat calls.” | Builds a sensitive fingerprint store, defeating data minimization. |
+| “HTTP errors should return not found.” | Errors must map to a separate **unavailable** state. |
+| “Checking breached passwords on every login is always better.” | Increases privacy exposure, latency, and dependency; usually preferred at new-password selection. |
+| “Blocklists replace MFA/rate limiters.” | No; credential stuffing and online attacks still need other layers. |
+| “Frontend-only checks suffice to enforce policy.” | Clients can be bypassed; security decisions need reliable enforcement. |
 
-## 13. Bài tập có lời giải
+## 13. Exercises with solutions
 
-### Bài 1 — Tách SHA-1
+### Exercise 1 — Splitting SHA-1
 
-**Đề:** SHA-1 có 160 bit, thường biểu diễn bằng 40 ký tự hex. Nếu lấy 5 ký tự đầu làm prefix thì còn bao nhiêu ký tự/bit cho suffix?
+**Question:** SHA-1 produces 160 bits, typically represented as 40 hex characters. Taking the first 5 characters as the prefix leaves how many characters/bits for the suffix?
 
-**Lời giải:** `40-5=35` ký tự hex = **140 bit**. Prefix 5 ký tự hex = 20 bit. Chỉ gửi prefix khi gọi range API.
+**Solution:** `40-5=35` hex characters = **140 bits**. The 5-hex prefix = 20 bits. Send only the prefix when calling the range API.
 
-### Bài 2 — Không gian prefix
+### Exercise 2 — Prefix space
 
-**Đề:** Có bao nhiêu prefix khác nhau gồm 5 ký tự hexadecimal?
+**Question:** How many distinct 5-character hexadecimal prefixes exist?
 
-**Lời giải:** `16^5 = 2^20 = 1.048.576`. Đây là số **prefix có thể có**, không phải số mật khẩu cùng nhóm một prefix.
+**Solution:** `16^5 = 2^20 = 1,048,576`. This is the number of **possible prefixes**, not the number of passwords grouped under one prefix.
 
-### Bài 3 — Matched và padded
+### Exercise 3 — Matched vs padded
 
-**Đề:** Response có suffix đúng bằng suffix local, nhưng `count=0`. Ứng dụng có được kết luận mật khẩu nằm trong corpus không?
+**Question:** A response contains a suffix matching the local suffix, but `count=0`. Should the application conclude the password is in the corpus?
 
-**Lời giải:** **Không.** Với response có padding, count bằng 0 là mục mô phỏng hoặc không có số lần ghi nhận dương. Chỉ kết luận **matched** khi suffix trùng **và** count dương.
+**Solution:** **No.** With padded responses, a zero count indicates a synthetic entry or lack of positive occurrences. Conclude **matched** only when the suffix matches **and** the count is positive.
 
-### Bài 4 — Một lần lookup bị timeout
+### Exercise 4 — Lookup times out
 
-**Đề:** Backend gọi range API và timeout. Một dev viết `except Exception: return False` rồi xem mật khẩu chưa lộ. Có vấn đề gì?
+**Question:** The backend calls the range API and hits a timeout. A developer writes `except Exception: return False` and treats the password as unbreached. What is the flaw?
 
-**Lời giải:** Có. Timeout không đồng nghĩa mật khẩu không có trong dữ liệu. Phải trả **UNAVAILABLE**, dùng chính sách fail-closed/fallback/fail-open được phê duyệt, không báo `NOT_FOUND` hay “an toàn”.
+**Solution:** Timeout does not mean the password is absent from the data. Return **UNAVAILABLE** and follow the approved fail-closed/fallback/fail-open policy; never report `NOT_FOUND` or “safe.”
 
-### Bài 5 — Mật khẩu không xuất hiện
+### Exercise 5 — Unlisted password
 
-**Đề:** Người dùng nhập một mật khẩu ngắn, dễ đoán nhưng không tìm thấy trong corpus. Có nên cho qua mọi kiểm tra?
+**Question:** A user enters a short, predictable password not found in the corpus. Should it bypass all remaining checks?
 
-**Lời giải:** **Không.** Kiểm tra breached không thay độ dài/chính sách mật khẩu hợp lý. `NOT_FOUND` không chứng minh đủ entropy, duy nhất hoặc chưa từng lộ.
+**Solution:** **No.** Breach checking does not replace length and reasonable password policies. `NOT_FOUND` proves neither sufficient entropy, uniqueness, nor absence of exposure.
 
-### Bài 6 — Client gửi full digest
+### Exercise 6 — Client sends full digest
 
-**Đề:** Một ứng dụng gửi `SHA1(password)` đủ 40 ký tự hex đến bên thứ ba vì nghĩ như vậy đã che được mật khẩu. Vì sao làm mất lợi ích của range lookup?
+**Question:** An app sends the full 40-hex `SHA1(password)` to a third party thinking it hides the password. Why does this defeat range lookup?
 
-**Lời giải:** Full hash có thể so trực tiếp với corpus/dictionary, tiết lộ giá trị hash của ứng viên. Mô hình range lookup chỉ gửi **5 ký tự hex đầu** và đối chiếu 35 ký tự cuối **tại chỗ**.
+**Solution:** The full hash can be directly compared against corpora/dictionaries, revealing the candidate's hash value. Range lookup sends only the **first 5 hex characters** and matches the final 35 characters **locally**.
 
-### Bài 7 — Đăng nhập liên tục và riêng tư
+### Exercise 7 — Repeated logins and privacy
 
-**Đề:** Có nên gửi prefix của mật khẩu đúng ra API mỗi lần đăng nhập, kể cả khi cùng tài khoản đăng nhập hàng chục lần/ngày?
+**Question:** Should an API query send the valid password's prefix on every login, even if an account signs in dozens of times daily?
 
-**Lời giải:** Không nên mặc định. Tăng truy vấn, độ trễ/dependency và khả năng liên kết prefix theo IP/thời gian. Thường kiểm tra khi **đặt/chọn mật khẩu mới**; xử lý tài khoản legacy theo chính sách rủi ro được duyệt.
+**Solution:** Not by default. It increases query volume, latency/dependency, and prefix linkability by IP/time. Typically screen when **setting/choosing a new password**; handle legacy accounts via an approved risk policy.
 
-### Bài 8 — Cache và dữ liệu nhạy cảm
+### Exercise 8 — Caching and sensitive data
 
-**Đề:** Cache nào phù hợp hơn: `prefix → suffix/count list` hay `account_id → full SHA-1(password)`?
+**Question:** Which cache is more appropriate: `prefix → suffix/count list` or `account_id → full SHA-1(password)`?
 
-**Lời giải:** Cache theo **prefix** có TTL và quyền phù hợp giúp giảm số request mà không xây kho fingerprint mật khẩu theo tài khoản. Không lưu password hoặc full SHA-1 trong cache/audit.
+**Solution:** Caching by **prefix** with proper TTL and permissions cuts request volume without building a per-account password fingerprint store. Never store passwords or full SHA-1 digests in caches/audits.
 
-### Bài 9 — Reset mật khẩu bị từ chối bởi corpus
+### Exercise 9 — Password reset rejected by corpus
 
-**Đề:** Người dùng mở reset link hợp lệ, nhập mật khẩu mới thuộc corpus bị lộ. Ứng dụng từ chối mật khẩu nhưng đánh dấu reset token đã dùng. Đây là thiết kế tốt?
+**Question:** A user opens a valid reset link and enters a new password found in the breached corpus. The app rejects the password yet marks the reset token used. Is this good design?
 
-**Lời giải:** **Không.** Không nên tiêu thụ token trước khi reset thành công. Phải cho nhập lại trong phạm vi TTL/chính sách và tiêu thụ token **nguyên tử với việc commit password hash mới**.
+**Solution:** **No.** Never consume the token before the reset succeeds. Allow re-entry within TTL/policy and consume the token **atomically with committing the new password hash**.
 
-### Bài 10 — Vì sao k-anonymity không bằng riêng tư tuyệt đối?
+### Exercise 10 — Why doesn't k-anonymity equal absolute privacy?
 
-**Đề:** Dịch vụ chỉ nhận prefix 5 hex, vậy có thể khẳng định không ai suy đoán được mật khẩu hoặc liên kết request với một người?
+**Question:** The service receives only a 5-hex prefix, so can we assert nobody can guess the password or link requests to a person?
 
-**Lời giải:** Không. Prefix vẫn thu hẹp tập ứng viên theo SHA-1; provider có thể biết IP/timing và một số dữ liệu kết nối. Padding giảm tín hiệu qua kích thước response nhưng không xóa metadata. Cần giới hạn log, TLS, chính sách riêng tư và cân nhắc corpus offline khi yêu cầu cao.
+**Solution:** No. The prefix still narrows the SHA-1 candidate space; the provider sees IP/timing and connection details. Padding obscures response-size signals without removing metadata. Limit logging, use TLS, enforce privacy policies, and consider an offline corpus when requirements are strict.
 
-## 14. Checklist triển khai và tiêu chí hoàn thành
+## 14. Implementation checklist and completion criteria
 
-- [ ] Phân biệt mật khẩu **xuất hiện trong corpus** với bằng chứng tài khoản cụ thể bị xâm nhập.
-- [ ] SHA-1 chỉ dùng làm **lookup fingerprint cục bộ**, không dùng làm password hash lưu.
-- [ ] Tách đúng **5 ký tự hex prefix / 35 ký tự hex suffix**, chỉ gửi prefix.
-- [ ] Gọi HTTPS và kiểm tra TLS; không cho provider nhận mật khẩu, full SHA-1, suffix, email hoặc account ID.
-- [ ] Parse `SUFFIX:COUNT` có kiểm tra định dạng, kích thước, timeout, lỗi provider và giá trị count dương.
-- [ ] Nếu dùng `Add-Padding: true`, loại các mục `count=0` khỏi kết luận matched.
-- [ ] Không coi `NOT_FOUND` là chứng minh an toàn tuyệt đối hoặc `UNAVAILABLE` là `NOT_FOUND`.
-- [ ] Chính sách xử lý `UNAVAILABLE` được phê duyệt và không downgrade âm thầm.
-- [ ] Kiểm tra khi **đăng ký/đổi/reset mật khẩu** theo chính sách; tránh gọi provider vô tội vạ trên mọi login.
-- [ ] Nếu dùng frontend lookup, có biện pháp enforcement ở nơi client không thể bypass.
-- [ ] Cache theo prefix có TTL, quyền truy cập và capacity; không cache hoặc log theo mapping tài khoản → fingerprint.
-- [ ] Chuẩn hóa/mã hóa đầu vào **nhất quán với mật khẩu được lưu/verify**, không tự trim/lowercase/cắt byte.
-- [ ] Khi chấp nhận mật khẩu, lưu verifier bằng Argon2id hoặc KDF được phê duyệt, salt mới và cost thích hợp.
-- [ ] Có rate limiting, chống credential stuffing, MFA/passkeys và bảo vệ DB/backup.
-- [ ] Audit/metrics chỉ chứa kết quả/mã lỗi an toàn; không có password, digest/suffix hoặc response raw.
-- [ ] Kiểm thử `MATCHED`, `NOT_FOUND`, `UNAVAILABLE`, padding zero, response hỏng, timeout, Unicode và concurrent request.
-- [ ] Rà soát dữ liệu corpus, độ mới, dependency và chính sách riêng tư theo nhu cầu hệ thống.
+- [ ] Distinguish a password **appearing in the corpus** from proof of specific account compromise.
+- [ ] Use SHA-1 strictly as a **local lookup fingerprint**, never as a stored password hash.
+- [ ] Split correctly into **5-hex prefix / 35-hex suffix**, transmitting only the prefix.
+- [ ] Call HTTPS and verify TLS; prevent providers from receiving passwords, full SHA-1, suffixes, emails, or account IDs.
+- [ ] Parse `SUFFIX:COUNT` with format, size, timeout, provider-error, and positive-count checks.
+- [ ] When using `Add-Padding: true`, exclude `count=0` entries from matched verdicts.
+- [ ] Never equate `NOT_FOUND` with absolute safety or `UNAVAILABLE` with `NOT_FOUND`.
+- [ ] Approve a `UNAVAILABLE` handling policy upfront without silent downgrades.
+- [ ] Screen during **registration/password change/reset** per policy; avoid indiscriminate provider calls on every login.
+- [ ] If using frontend lookups, ensure enforcement where clients cannot bypass policy.
+- [ ] Cache by prefix with TTL, access control, and capacity limits; never cache or log `account → fingerprint` mappings.
+- [ ] Keep input normalization/encoding **consistent with stored/verified passwords**, without arbitrary trimming/lowercasing/byte truncation.
+- [ ] Store accepted passwords with Argon2id or an approved KDF, fresh salts, and suitable costs.
+- [ ] Maintain rate limiting, credential-stuffing defenses, MFA/passkeys, and DB/backup protection.
+- [ ] Record only safe outcomes/error codes in audits/metrics; omit passwords, digests/suffixes, and raw responses.
+- [ ] Test `MATCHED`, `NOT_FOUND`, `UNAVAILABLE`, zero padding, malformed responses, timeouts, Unicode, and concurrent requests.
+- [ ] Review corpus coverage, freshness, dependencies, and privacy policies relative to system needs.
 
-**Tiêu chí hoàn thành:** Bạn giải thích và triển khai được **tra cứu k-anonymity theo hash range**: tính SHA-1 của mật khẩu **cục bộ**, gửi **5 ký tự hex đầu** qua HTTPS, so **35 ký tự hex cuối** trên response `SUFFIX:COUNT`, xử lý padding và lỗi độc lập, bảo vệ quyền riêng tư; đồng thời kết hợp kết quả đúng cách với chính sách mật khẩu, reset/đổi mật khẩu, password KDF an toàn, rate limiting và MFA.
+**Completion criteria:** You can explain and implement **hash-range k-anonymity lookup**: computing SHA-1 of the password **locally**, sending the **first 5 hex characters** over HTTPS, matching the **last 35 hex characters** against `SUFFIX:COUNT` responses, handling padding and errors independently, and protecting privacy—while properly integrating outcomes with password policies, resets/changes, secure password KDFs, rate limiting, and MFA.
 
-### Tài liệu tham khảo
+### References
 
-- [Have I Been Pwned — API documentation, Pwned Passwords](https://haveibeenpwned.com/API/v3#PwnedPasswords): range search, định dạng suffix/count, padding và cách tra cứu.
-- [Pwned Passwords — thông tin dịch vụ](https://haveibeenpwned.com/Passwords): mục đích kiểm tra mật khẩu từng xuất hiện trong dữ liệu rò rỉ.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): chính sách xác thực, giảm enumeration và bảo vệ login.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDF, salt, cost và bảo vệ dữ liệu lưu.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): các nguyên tắc về lựa chọn và kiểm tra mật khẩu, đối chiếu với blocklist.
-- [Python hashlib](https://docs.python.org/3/library/hashlib.html): API SHA-1 phục vụ tra cứu; không dùng hash nhanh trực tiếp làm verifier.
+- [Have I Been Pwned — API documentation, Pwned Passwords](https://haveibeenpwned.com/API/v3#PwnedPasswords): range search, suffix/count format, padding, and lookup details.
+- [Pwned Passwords — service overview](https://haveibeenpwned.com/Passwords): purpose of checking passwords observed in breached datasets.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication policies, enumeration mitigation, and login protections.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDFs, salts, costs, and protecting stored credentials.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html): principles for choosing and checking passwords against blocklists.
+- [Python hashlib](https://docs.python.org/3/library/hashlib.html): SHA-1 API for lookup; never use fast hashes directly as verifiers.

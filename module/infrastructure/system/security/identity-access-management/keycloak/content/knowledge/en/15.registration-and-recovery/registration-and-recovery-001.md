@@ -1,305 +1,305 @@
-# Cho phép tự đăng ký và điều kiện kiểm soát
+# Enabling Self-Registration and Control Conditions
 
-Tự đăng ký cho phép một người tạo tài khoản mà không cần quản trị viên nhập từng user. Trong một nền tảng học tập mở, đây có thể là đường tiếp nhận chính. Trong một hệ thống nội bộ hoặc nhiều tenant, nó cũng có thể trở thành đường tạo tài khoản ngoài ý định nếu không gắn với kiểm soát dữ liệu, xác minh và quyền ban đầu.
+Self-registration allows a person to create an account without an administrator manually entering each user. On an open learning platform, this can be the primary onboarding path. In an internal or multi-tenant system, however, it can also become a path for unintended account creation if it is not tied to data controls, verification, and initial permissions.
 
-Bật User Registration trong Keycloak chỉ trả lời câu hỏi có cho tự tạo tài khoản qua đường đăng ký của realm hay không. Nó chưa trả lời người đó thuộc tổ chức nào, được vào tenant nào hoặc có quyền sử dụng tài nguyên nào. Bài này xây dựng cách mở đăng ký có thể kiểm chứng ở cấp nền tảng danh tính, không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+Enabling User Registration in Keycloak only answers whether users are allowed to self-create an account through the realm's registration path. It does not answer which organization that person belongs to, which tenant they may enter, or which resources they are authorized to use. This lesson establishes how to open registration in a verifiable way at the identity platform level, independent of application language or framework.
 
-## 1. Chọn mô hình tiếp nhận trước khi bật công tắc
+## 1. Choose the onboarding model before flipping the switch
 
-| Mô hình | Đối tượng phù hợp | Điều kiện cần làm rõ |
+| Model | Suitable audience | Conditions to clarify |
 |---|---|---|
-| Tự đăng ký công khai | Người dùng ngoài tổ chức được phép tham gia | Quyền ban đầu, chống lạm dụng và xác minh liên hệ |
-| Đăng ký theo lời mời | Người đã được một bên có thẩm quyền mời | Phạm vi, thời hạn, ràng buộc người nhận và quyền được cấp |
-| Tài khoản được cấp trước | Nhân sự hoặc đối tượng đã có trong nguồn quản lý | Quy trình cấp, đồng bộ và liên kết danh tính |
-| Đăng nhập qua IdP | Người dùng được xác thực tại nhà cung cấp liên kết | Điều kiện tạo user lần đầu và quyền sau khi tạo |
-| Đăng ký rồi chờ xét duyệt | Đối tượng cần kiểm tra nghiệp vụ | Trạng thái chờ và chặn tài nguyên trước khi được duyệt |
+| Public self-registration | External users permitted to join | Initial permissions, anti-abuse controls, and contact verification |
+| Invitation-based registration | People invited by an authorized party | Scope, expiration, recipient binding, and granted permissions |
+| Pre-provisioned accounts | Personnel or entities already present in a managed source | Provisioning workflow, synchronization, and identity linking |
+| Login via IdP | Users authenticated at a federated provider | First-time user creation conditions and post-creation permissions |
+| Registration pending approval | Entities requiring business review | Pending state and blocking resource access prior to approval |
 
-Có thể kết hợp nhiều mô hình, nhưng phải kiểm kê từng đường. Không gọi hệ thống là “chỉ theo lời mời” nếu vẫn còn một đường tự đăng ký công khai có thể cấp cùng quyền.
+Multiple models may be combined, but each path must be inventoried. Do not describe the system as "invitation-only" if a public self-registration path still exists that can grant the same permissions.
 
-Nếu cần xét duyệt nghiệp vụ, việc bật self-registration không tự tạo quy trình approval hoàn chỉnh. Cần xác định hệ thống giữ trạng thái chờ, người được duyệt và nơi kiểm tra trạng thái trước khi cấp quyền sử dụng.
+If business approval is required, enabling self-registration does not automatically create a complete approval workflow. You must define where the system holds the pending state, who is authorized to approve, and where that state is checked before granting usage permissions.
 
-## 2. Bật tự đăng ký ở đúng realm
+## 2. Enable self-registration in the right realm
 
-Theo hướng dẫn Keycloak, mở **Realm Settings → Login**, bật **User Registration** và lưu theo giao diện phiên bản đang dùng. Đường đăng nhập sẽ cung cấp liên kết Register. Xem [Allowing users to self-register](https://www.keycloak.org/docs/latest/server_admin/).
+According to Keycloak documentation, open **Realm Settings → Login**, enable **User Registration**, and save according to the UI of the version in use. The login flow will then provide a Register link. See [Allowing users to self-register](https://www.keycloak.org/docs/latest/server_admin/).
 
-Trước khi thao tác, xác nhận:
+Before making changes, confirm:
 
 ```text
-Realm mục tiêu
-Loại người dùng được phép tạo
-Các client sử dụng realm
-Registration flow đang được bind
-Quyền/nhóm mặc định
-Yêu cầu email và credential
-Các đường tiếp nhận danh tính khác
+Target realm
+Allowed user types to create
+Clients using the realm
+Currently bound registration flow
+Default roles/groups
+Email and credential requirements
+Other identity onboarding paths
 ```
 
-Không bật nhầm trong realm quản trị hoặc một realm nội bộ chỉ để thử giao diện. Với thử nghiệm, dùng realm và client có phạm vi rõ ràng.
+Do not accidentally enable it in the administration realm or an internal realm intended only for UI testing. For testing, use a realm and client with a clearly defined scope.
 
-Đây là cấu hình cấp realm, không tự là quyền tự đăng ký chỉ cho một client. Nếu nhiều ứng dụng dùng chung realm, user tạo từ ứng dụng A vẫn là user của realm đó. Ứng dụng B cần chính sách truy cập riêng; không được xem “đã có tài khoản trong realm” là “được dùng B”.
+This is a realm-level configuration, not automatically a self-registration permission for a single client. If multiple applications share a realm, a user created from application A is still a user of that realm. Application B needs its own access policy; "already having an account in the realm" must not be treated as "authorized to use B."
 
-Ẩn nút Register bằng theme cũng không phải kiểm soát đủ. Phải kiểm tra quyết định ở server và các đường yêu cầu đăng ký mà client có thể khởi tạo.
+Hiding the Register button via a theme is also not a sufficient control. Decisions must be enforced on the server, along with any registration request paths that a client can initiate.
 
-## 3. Tắt self-registration không chặn mọi cách xuất hiện user mới
+## 3. Disabling self-registration does not block every way a new user can appear
 
-Keycloak lưu ý rằng quản trị viên vẫn có thể tạo user và identity brokering vẫn có thể tạo user mới dù self-registration tắt. Điều kiện tạo user qua IdP là một cấu hình riêng. Xem [phạm vi User Registration trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak notes that administrators can still create users and identity brokering can still create new users even when self-registration is turned off. User creation conditions through an IdP are a separate configuration. See [User Registration scope in Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
 
-Lập bảng tiếp nhận:
+Create an onboarding inventory table:
 
-| Đường | Câu hỏi kiểm soát |
+| Path | Control question |
 |---|---|
-| Form tự đăng ký | Ai được gửi yêu cầu, cần thỏa những điều kiện nào? |
-| Admin Console/Admin API | Ai có quyền tạo và gán quyền cho user? |
-| First broker login | IdP nào được phép làm phát sinh user mới? |
-| Nguồn user liên kết | User nào được nhận diện và đồng bộ vào hệ thống? |
-| Quy trình lời mời hoặc provisioning | Ai phát lời mời/cấp tài khoản, trong phạm vi tenant nào? |
+| Self-registration form | Who is allowed to submit requests, and which conditions must be met? |
+| Admin Console/Admin API | Who has permission to create users and assign roles/permissions? |
+| First broker login | Which IdPs are allowed to trigger creation of new users? |
+| Federated user sources | Which users are recognized and synchronized into the system? |
+| Invitation or provisioning workflows | Who issues invitations/provisions accounts, and within which tenant scope? |
 
-Ví dụ, một realm đã tắt Register nhưng cho mọi người login bằng một IdP công khai và tự tạo user ở lần đầu vẫn có đường tiếp nhận tài khoản mới. Nếu mục tiêu là chỉ nhân viên đã được cấp trước, phải kiểm tra cả đường broker và liên kết với user hiện có.
+For example, a realm that has Register turned off but allows anyone to log in with a public IdP and automatically creates users on first login still has a new-account onboarding path. If the goal is only pre-provisioned employees, you must inspect both the broker path and linking with existing users.
 
-Không thay đổi một công tắc rồi kết luận hệ thống đã đóng toàn bộ onboarding. Tiêu chí cần mô tả từng đường được phép và bị từ chối.
+Do not flip one switch and conclude the system has closed all onboarding. Criteria must explicitly describe each allowed and denied path.
 
-## 4. Tạo tài khoản và cấp quyền sử dụng là hai quyết định
+## 4. Account creation and granting usage permissions are two separate decisions
 
-Một mô hình cơ bản:
+A basic model:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đăng ký] --> B[Kiểm tra dữ liệu và chống lạm dụng]
-    B --> C[Tạo trạng thái tài khoản theo flow]
-    C --> D[Hoàn tất xác minh và credential bắt buộc]
-    D --> E[Quyền cơ bản đã được kiểm soát]
-    E --> F{Đã đáp ứng điều kiện nghiệp vụ?}
-    F -->|Có| G[Cấp quyền tài nguyên đúng phạm vi]
-    F -->|Chưa| H[Giới hạn truy cập hoặc chờ xử lý]
+    A[Registration request] --> B[Data validation and anti-abuse checks]
+    B --> C[Create account state per flow]
+    C --> D[Complete verification and required credentials]
+    D --> E[Baseline permissions controlled]
+    E --> F{Business conditions met?}
+    F -->|Yes| G[Grant properly scoped resource permissions]
+    F -->|No| H[Restrict access or hold as pending]
 ```
 
-Sơ đồ thể hiện trách nhiệm, không khẳng định mọi bước là một trạng thái native riêng trong Keycloak. Hệ thống ứng dụng có thể quản lý một phần onboarding và entitlement.
+The diagram illustrates responsibilities; it does not claim that every step is a separate native state in Keycloak. The application system may manage part of onboarding and entitlement.
 
-Một user đã xác thực chỉ chứng minh đã hoàn thành yêu cầu xác thực tương ứng. Nó không tự chứng minh:
+An authenticated user only proves they have completed the corresponding authentication requirements. It does not by itself prove:
 
-- Là nhân viên của một công ty.
-- Là thành viên của tenant được nhập trên form.
-- Được vào một khóa học trả phí.
-- Có quyền quản lý user khác.
-- Đã được duyệt cho một chức năng nhạy cảm.
+- Being an employee of a company.
+- Being a member of the tenant entered on the form.
+- Having access to a paid course.
+- Having permission to manage other users.
+- Having been approved for a sensitive function.
 
-Quyết định cấp quyền phải dựa vào nguồn có thẩm quyền và được ứng dụng/API thực thi. Việc token có chữ ký không biến một thuộc tính do user tự khai thành dữ kiện nghiệp vụ đã được xác minh.
+Permission-granting decisions must rely on an authoritative source and be enforced by the application/API. A signed token does not turn a user-declared attribute into a verified business fact.
 
-## 5. Quyền và nhóm mặc định quyết định tác động của đăng ký mở
+## 5. Default roles and groups determine the impact of open registration
 
-Khi mở đăng ký, rà soát quyền mà một user mới sẽ nhận ngay, gồm role mặc định, group, role tổng hợp và các tự động hóa onboarding.
+When opening registration, review the permissions a new user will receive immediately, including default roles, groups, composite roles, and onboarding automations.
 
-Một baseline nghiệp vụ có thể là:
+A business baseline can look like this:
 
 ```text
-User mới:
-  chỉ có quyền dùng tài khoản của mình
-  chỉ truy cập khu vực dành cho người mới
-  chưa có quyền quản trị, xuất dữ liệu hay chọn tenant tùy ý
+New user:
+  only has permission to manage their own account
+  only accesses the area for new users
+  does not yet have admin rights, data export rights, or arbitrary tenant selection
 
-Quyền bổ sung:
-  được cấp từ lời mời hợp lệ, phê duyệt hoặc nguồn nghiệp vụ
+Additional permissions:
+  granted from a valid invitation, approval, or business source
 ```
 
-Không đặt một role nhạy cảm trong default role hoặc một default group vì mục đích thử nghiệm rồi quên gỡ trước khi mở công khai.
+Do not leave a sensitive role in default roles or a default group for testing purposes and forget to remove it before opening to the public.
 
-Nếu một workflow hoặc tích hợp tự gán role dựa vào thuộc tính như `membership=approved`, phải kiểm tra ai có thể ghi thuộc tính đó. Nếu người đăng ký tự gửi được giá trị `approved`, chính dữ liệu form có thể kích hoạt cấp quyền.
+If a workflow or integration automatically assigns roles based on an attribute such as `membership=approved`, check who can write that attribute. If a registrant can submit the value `approved` themselves, the form data itself can trigger privilege assignment.
 
-Đối với nhiều tenant, không lấy `tenantId` do browser gửi làm căn cứ duy nhất để gắn user vào tenant. Trường đó có thể là lời khai hoặc yêu cầu tham gia; quyền thành viên cần được xác nhận bởi cơ chế phù hợp.
+For multi-tenant systems, do not use a `tenantId` sent by the browser as the sole basis for attaching a user to a tenant. That field may only be a claim or a request to join; membership must be confirmed by an appropriate mechanism.
 
-## 6. Kiểm soát User Profile và dữ liệu nhận vào
+## 6. Controlling User Profile and incoming data
 
-Hồ sơ đăng ký nên chỉ thu thập những trường cần cho quá trình sử dụng và kiểm soát chúng ở server.
+The registration profile should collect only the fields needed for usage and validate them on the server.
 
-| Loại trường | Ví dụ | Quyền ghi nên được xem xét |
+| Field type | Example | Write permissions to review |
 |---|---|---|
-| Hồ sơ tự khai | Tên hiển thị, ngôn ngữ | User có thể sửa theo validation |
-| Liên hệ | Email | Có quy trình xác minh và thay đổi phù hợp |
-| Dữ liệu quản lý | Phân loại nhân sự, trạng thái phê duyệt | Nguồn có thẩm quyền, không tự khai tùy ý |
-| Dữ liệu quyền | Tenant membership, role, mức miễn MFA | Không cho user tự giảm hoặc tăng quyền |
-| Metadata hệ thống | Liên kết nguồn, trạng thái xác minh | Được quản lý theo semantics của hệ thống |
+| Self-declared profile | Display name, language | User may edit subject to validation |
+| Contact | Email | Subject to appropriate verification and change workflows |
+| Management data | Personnel classification, approval status | Authoritative source only, not arbitrary self-declaration |
+| Permission data | Tenant membership, role, MFA exemption level | Prevent users from lowering or elevating privileges themselves |
+| System metadata | Source link, verification status | Managed according to system semantics |
 
-Keycloak User Profile cho phép quản lý schema, validation và quyền xem/sửa thuộc tính trong các ngữ cảnh như registration và Account Console. Cần kiểm tra cả managed attributes lẫn chính sách cho unmanaged attributes. Xem [Managing user attributes](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak User Profile allows managing schemas, validation, and view/edit permissions for attributes in contexts such as registration and the Account Console. Both managed attributes and the policy for unmanaged attributes must be checked. See [Managing user attributes](https://www.keycloak.org/docs/latest/server_admin/).
 
-Một trường bị ẩn trên form vẫn có thể được thử gửi trực tiếp trong request. Do đó:
+A field hidden on a form can still be submitted directly in a request. Therefore:
 
-1. Chỉ cho phép tên thuộc tính đã được thiết kế.
-2. Kiểm tra quyền ghi và giá trị tại server.
-3. Giới hạn độ dài, số lượng và dạng dữ liệu phù hợp.
-4. Không dùng dữ liệu tự khai để cấp đặc quyền mà không xác minh.
-5. Kiểm thử request thêm trường ngoài giao diện.
+1. Allow only designed attribute names.
+2. Check write permissions and values on the server.
+3. Limit length, quantity, and data format appropriately.
+4. Do not use self-declared data to grant privileges without verification.
+5. Test requests that inject extra fields outside the UI.
 
-Không lưu tài liệu lớn hoặc dữ liệu không cần thiết vào thuộc tính user chỉ vì form có thể gửi lên. Dữ liệu hồ sơ còn có thể đi qua cache, log, token và hệ thống đồng bộ; giới hạn phạm vi từ đầu giúp vận hành dễ kiểm soát hơn.
+Do not store large documents or unnecessary data in user attributes just because the form can submit them. Profile data can also flow through caches, logs, tokens, and synchronization systems; limiting scope from the outset makes operations easier to control.
 
-## 7. Email verification: xác minh một liên hệ, không tự xác minh tư cách
+## 7. Email verification: verifying a contact, not automatically verifying status
 
-Claim OIDC `email_verified` thể hiện OP đã thực hiện các bước xác nhận quyền kiểm soát địa chỉ email theo ngữ cảnh xác minh. Nó không tự chứng minh người dùng là nhân viên, người đại diện hợp pháp hay thành viên tenant. Xem [Standard Claims của OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#StandardClaims).
+The OIDC claim `email_verified` indicates that the OP has taken steps to confirm control of the email address in the verification context. It does not by itself prove the user is an employee, authorized representative, or tenant member. See [OpenID Connect Core Standard Claims](https://openid.net/specs/openid-connect-core-1_0.html#StandardClaims).
 
-Nếu chỉ cho phép domain doanh nghiệp, vẫn phải xét quyền kiểm soát email và điều kiện nghiệp vụ. Nhập một địa chỉ có hậu tố đúng chưa phải đã chứng minh quyền sở hữu. Một email đã xác minh cũng chưa chắc có quyền vào mọi tài nguyên của tổ chức.
+Even if only corporate domains are allowed, you must still consider email control and business conditions. Entering an address with the right suffix does not prove ownership. A verified email also does not guarantee access to every resource of the organization.
 
-### Chuẩn bị mail trước khi bắt buộc xác minh
+### Prepare mail before enforcing verification
 
-Cần kiểm tra:
+Check:
 
 ```text
-Cấu hình SMTP và thông tin gửi
-Khả năng nhận thư trên các miền người dùng mục tiêu
-Hostname công khai và URL trong link
-Thời hạn và hành vi dùng lại link
-Gửi lại thư, sửa email nhập sai và khôi phục giao dịch
-Giới hạn gửi để tránh lạm dụng
+SMTP configuration and sender details
+Mail deliverability to target user domains
+Public hostname and URLs in links
+Expiration and link reuse behavior
+Resending email, fixing mistyped email, and transaction recovery
+Sending rate limits to prevent abuse
 ```
 
-Nếu mail lỗi, không tự đánh dấu email verified chỉ để thông luồng. Xác định trạng thái chờ và cách người dùng tiếp tục mà không làm yếu yêu cầu.
+If mail fails, do not automatically mark the email as verified just to unblock the flow. Define a pending state and how the user can proceed without weakening requirements.
 
-Các URL gửi trong email phải trỏ đúng hostname tin cậy. Keycloak giải thích rủi ro nếu URL được suy ra từ header do bên không tin cậy kiểm soát. Xem [cấu hình hostname của Keycloak](https://www.keycloak.org/server/hostname).
+URLs sent in emails must point to the correct trusted hostname. Keycloak explains the risks if URLs are derived from headers controlled by untrusted parties. See [Keycloak hostname configuration](https://www.keycloak.org/server/hostname).
 
-### Thứ tự đặt credential có thể khác theo phiên bản
+### Credential setup order may differ by version
 
-Tài liệu Keycloak hiện hành mô tả rằng khi self-registration đi cùng Verify email, password mặc định được thiết lập sau khi user xác minh email; có tùy chọn tương thích cũ để giữ password trên form ban đầu. Vì vậy, không dùng ảnh chụp flow từ bản cũ làm bằng chứng về thứ tự hiện tại. Xem [Clarification on verify email](https://www.keycloak.org/docs/latest/server_admin/).
+Current Keycloak documentation states that when self-registration is combined with Verify email, by default the password is set after the user verifies their email; there is a legacy compatibility option to keep the password on the initial form. Therefore, do not use flow screenshots from older versions as proof of the current order. See [Clarification on verify email](https://www.keycloak.org/docs/latest/server_admin/).
 
-Khi thiết kế, thử cả việc bỏ dở đăng ký và quay lại sau. Không để người nhập email của người khác giữ một đường credential không phù hợp với mục tiêu xác minh của hệ thống.
+When designing, also test abandoning registration and returning later. Do not let someone who enters another person's email retain a credential path that conflicts with the system's verification goals.
 
-## 8. Username, email và tài khoản đã tồn tại
+## 8. Username, email, and existing accounts
 
-Các lựa chọn như dùng email làm username, cho phép login bằng email hoặc cho email trùng nhau phải được quyết định theo mô hình danh tính, không chỉ sự tiện lợi trên form.
+Choices such as using email as username, allowing login with email, or allowing duplicate emails must be decided based on the identity model, not merely form convenience.
 
-Một bảng ca kiểm tra cần có:
+A test case table should cover:
 
-| Trường hợp | Câu hỏi |
+| Case | Question |
 |---|---|
-| Username đã tồn tại | Thông báo và đường chuyển sang login/recovery ra sao? |
-| Email đã tồn tại | Có được tạo thêm tài khoản không và hậu quả liên kết là gì? |
-| Email khác hoa/thường | Hành vi duy nhất và tìm kiếm có nhất quán không? |
-| Email có alias hoặc ký tự đặc biệt | Không tự chuẩn hóa theo quy tắc của mọi provider |
-| User từng đăng nhập bằng IdP | Đăng ký local có tạo trùng hoặc liên kết sai không? |
-| User đổi email sau này | Danh tính và quyền có phụ thuộc một trường dễ thay đổi không? |
+| Username already exists | What is the message and the transition path to login/recovery? |
+| Email already exists | Can another account be created, and what are the linking consequences? |
+| Email differing in case | Are uniqueness and lookup behavior consistent? |
+| Email with aliases or special characters | Do not blindly normalize using rules specific to only some providers |
+| User previously logged in via IdP | Does local registration create a duplicate or link incorrectly? |
+| User changes email later | Do identity and permissions depend on a mutable field? |
 
-Không tự loại dấu chấm, xóa phần sau dấu cộng hoặc biến đổi email theo một provider cụ thể cho tất cả miền. Điều đó có thể gộp những địa chỉ mà hệ thống nguồn xem là khác nhau.
+Do not automatically strip dots, remove everything after a plus sign, or transform emails according to a single provider's rules across all domains. Doing so can merge addresses that the source system treats as distinct.
 
-Đối với liên kết tài khoản, đừng coi chỉ trùng một email do bên chưa được tin cậy khai báo là đủ để nối với tài khoản hiện có. Cần bằng chứng quyền kiểm soát theo quy trình liên kết được hỗ trợ.
+For account linking, do not treat a matching email claimed by an untrusted party as sufficient to link to an existing account. Proof of control via a supported linking workflow is required.
 
-Về quyền tài nguyên, ưu tiên định danh ổn định trong phạm vi issuer/realm và mô hình user của hệ thống. Email là thông tin liên hệ có thể thay đổi; nó không nên là công tắc cho user tự nhận lại quyền của người khác.
+For resource permissions, prefer a stable identifier within the issuer/realm scope and the system's user model. Email is mutable contact information; it should not act as a switch allowing a user to claim someone else's permissions.
 
-## 9. Chống đăng ký tự động và lạm dụng tài nguyên
+## 9. Preventing automated registration and resource abuse
 
-Một form công khai có thể bị dùng để tạo tài khoản rác, chiếm username, làm đầy database hoặc gửi email đến nhiều nạn nhân. Đường xác minh email còn có thể trở thành nguồn gửi thư lặp.
+A public form can be used to create junk accounts, squat on usernames, fill up the database, or send emails to numerous victims. The email verification path can also become a source of repeated outbound emails.
 
-Không đồng nhất cơ chế chống thử sai login với kiểm soát toàn bộ lưu lượng registration. Cần đánh giá riêng:
+Do not equate login brute-force protection with controls across all registration traffic. Evaluate separately:
 
-| Điểm | Loại kiểm soát cần xem xét |
+| Point | Type of control to consider |
 |---|---|
-| Gửi form đăng ký | Giới hạn lưu lượng và kiểm tra bot phù hợp |
-| Yêu cầu gửi lại email | Giới hạn theo đối tượng và dấu hiệu nguồn gửi |
-| Dữ liệu hồ sơ | Kích thước, số lượng và giá trị đầu vào |
-| Tài khoản chưa hoàn tất | Quan sát và chính sách xử lý tồn đọng |
-| Nguồn IdP hoặc API | Kiểm soát ở đúng đường tiếp nhận tương ứng |
+| Registration form submission | Rate limiting and appropriate bot checks |
+| Email resend requests | Limits by target and sender indicators |
+| Profile data | Input size, count, and values |
+| Incomplete accounts | Observability and backlog handling policy |
+| IdP or API sources | Controls on the corresponding onboarding path |
 
-Keycloak có tích hợp reCAPTCHA trong registration flow theo các khả năng của phiên bản. Nếu dùng, cần bật execution phù hợp trong flow thực sự được bind và cấu hình key/domain đúng môi trường. Giao diện hiển thị challenge không tự chứng minh backend đã xác minh kết quả.
+Keycloak integrates reCAPTCHA in the registration flow according to version capabilities. If used, enable the appropriate execution in the flow that is actually bound and configure the keys/domains for the right environment. A UI displaying a challenge does not by itself prove the backend verified the result.
 
-Với reCAPTCHA, nhà cung cấp yêu cầu kiểm tra response token ở server; token có giới hạn sử dụng và thời gian. Điều đó là lý do phải kiểm thử ca thiếu, hết hạn hoặc dùng lại response, không chỉ ca người dùng tích xanh. Xem [Verifying the user's response](https://developers.google.com/recaptcha/docs/verify).
+With reCAPTCHA, the provider requires verifying the response token on the server; tokens have usage and time limits. That is why you must test missing, expired, or reused responses, not just a user checking the box. See [Verifying the user's response](https://developers.google.com/recaptcha/docs/verify).
 
-CAPTCHA không chứng minh tư cách thành viên và không thay giới hạn lưu lượng. Đồng thời, giới hạn chỉ dựa vào IP có thể ảnh hưởng nhiều người dùng hợp lệ cùng NAT. Chọn ngưỡng và đường xử lý dựa trên lưu lượng mục tiêu, rồi thử tình huống thực tế.
+CAPTCHA does not prove membership and does not replace rate limiting. Meanwhile, IP-only limits can affect many legitimate users sharing NAT. Choose thresholds and handling paths based on target traffic, then test realistic scenarios.
 
-## 10. Registration flow, required actions và credential ban đầu
+## 10. Registration flow, required actions, and initial credentials
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
 ```text
 Registration flow:
-  các bước tiếp nhận và kiểm tra trong quy trình đăng ký
+  onboarding and validation steps during registration
 
 Required actions:
-  các việc user phải hoàn tất theo cấu hình
+  tasks the user must complete according to configuration
 
-Authorization tại ứng dụng:
-  user được dùng tài nguyên nào sau onboarding
+Authorization at the application:
+  which resources the user can access after onboarding
 ```
 
-Nếu thay registration flow, sao chép hoặc quản lý phiên bản theo quy trình thay đổi của hệ thống và kiểm tra binding. Chỉnh một flow chưa được sử dụng sẽ không tác động form đang chạy.
+If modifying the registration flow, copy or version it according to the system's change process and verify the binding. Editing an unused flow will not affect the live form.
 
-Password policy phải được chuẩn bị trước khi cho phép đặt mật khẩu. Nếu chọn passwordless, cần một thiết kế enrollment phù hợp thay vì chỉ xóa ô password khỏi theme.
+Password policy must be prepared before allowing password setup. If choosing passwordless, an appropriate enrollment design is needed rather than simply removing the password field from the theme.
 
-Nếu bắt buộc MFA cho một nhóm, quyết định khi nào user đăng ký và khi nào phải sử dụng yếu tố đó. Có credential và đã đáp ứng MFA trong một lần xác thực là hai trạng thái khác nhau.
+If enforcing MFA for a group, decide when the user enrolls and when they must use that factor. Having a credential and having satisfied MFA during an authentication event are two different states.
 
-### Điều khoản và xác nhận khác
+### Terms and other confirmations
 
-Nếu cần user chấp nhận điều khoản của sản phẩm, cấu hình đúng action hoặc execution và kiểm tra flow đang chạy. Việc thêm checkbox bằng theme không tự chứng minh server đã ghi nhận hành động theo yêu cầu của hệ thống.
+If users must accept product terms, configure the proper action or execution and verify the active flow. Adding a checkbox via a theme does not by itself prove the server recorded the action according to system requirements.
 
-Không gộp sự đồng ý với một văn bản và quyền nghiệp vụ thành cùng một trạng thái. Chấp nhận điều khoản không tự cấp vai trò quản trị, quyền tenant hay quyền dữ liệu nhạy cảm.
+Do not collapse agreement to a legal document and business permissions into the same state. Accepting terms does not automatically grant an administrative role, tenant permissions, or access to sensitive data.
 
-## 11. Ví dụ thiết kế cho nền tảng học tập nhiều tenant
+## 11. Design example for a multi-tenant learning platform
 
-Giả sử nền tảng có tài liệu công khai, khóa học theo lời mời và khu vực quản trị tenant.
+Suppose the platform has public materials, invitation-only courses, and a tenant administration area.
 
-Một mô hình chính sách có thể là:
+A policy model could be:
 
-| Giai đoạn | Trạng thái nghiệp vụ | Quyền |
+| Stage | Business state | Permissions |
 |---|---|---|
-| Vừa tạo yêu cầu | Chưa hoàn tất xác minh | Chỉ tiếp tục onboarding theo flow |
-| Đã xác minh liên hệ và thiết lập credential | Tài khoản cơ bản | Hồ sơ riêng và khu vực cho user mới |
-| Chấp nhận lời mời hợp lệ | Thành viên tenant cụ thể | Tài nguyên mà lời mời và policy cho phép |
-| Được cấp vai trò quản trị | Tài khoản nhạy cảm | Cần quyền riêng và yêu cầu xác thực tương ứng |
+| Request just created | Verification incomplete | Only continue onboarding per flow |
+| Contact verified and credential set | Basic account | Own profile and area for new users |
+| Valid invitation accepted | Member of specific tenant | Resources allowed by the invitation and policy |
+| Administrative role granted | Sensitive account | Requires dedicated permissions and corresponding authentication requirements |
 
-Đây là mô hình ứng dụng minh họa, không phải bốn trạng thái mặc định có sẵn chỉ nhờ bật User Registration.
+This is an illustrative application model, not four default states automatically provided just by enabling User Registration.
 
-Một form có thể cho user nhập mã lời mời. Mã phải được kiểm tra về phạm vi, đối tượng, thời hạn và khả năng dùng lại theo thiết kế. Không chỉ kiểm tra chuỗi “có dạng đúng” rồi cho user tự chọn tenant từ request.
+A form may let users enter an invitation code. The code must be validated for scope, target recipient, expiration, and reusability per design. Do not merely check that the string "has the right format" and then let the user pick a tenant from the request.
 
-Quản trị tenant không nên là role mặc định của user mới. Nếu user tạo tenant mới như một tính năng sản phẩm, phải xác định rõ họ chỉ quản trị tenant vừa được tạo theo quy trình, không được chọn tùy ý một tenant hiện có.
+Tenant administration should not be a default role for new users. If a user creates a new tenant as a product feature, clearly ensure they only administer the tenant newly created by that workflow and cannot arbitrarily select an existing tenant.
 
-## 12. Vận hành tài khoản chưa hoàn tất và sự cố onboarding
+## 12. Operating incomplete accounts and onboarding incidents
 
-Đăng ký có thể bị bỏ dở ở nhiều điểm: chưa nhận thư, link hết hạn, thiết bị không hỗ trợ credential hoặc browser mất giao dịch ban đầu.
+Registration can be abandoned at many points: email not received, link expired, device does not support the credential, or the browser loses the initial transaction.
 
-Cần quan sát từng kết quả thay vì chỉ đếm user mới:
+Observe each outcome instead of only counting new users:
 
 ```text
-Yêu cầu bắt đầu
-Yêu cầu bị từ chối theo dữ liệu hoặc bot control
-Tài khoản/trạng thái chờ được tạo
-Xác minh hoàn tất
-Credential được thiết lập
-Onboarding nghiệp vụ hoàn tất
-Tài khoản bị treo, bỏ dở hoặc xử lý theo chính sách
+Request started
+Request rejected by data or bot control
+Account/pending state created
+Verification completed
+Credential configured
+Business onboarding completed
+Account stalled, abandoned, or handled per policy
 ```
 
-Không tự xóa hàng loạt user chỉ vì chưa login gần đây mà chưa phân biệt tài khoản chờ xác minh, tài khoản được cấp trước hoặc user đang bị lỗi mail. Chính sách dọn tồn đọng cần mục tiêu, thời hạn và cách phục hồi phù hợp.
+Do not bulk-delete users simply because they have not logged in recently without distinguishing accounts pending verification, pre-provisioned accounts, or users experiencing mail failures. A backlog cleanup policy needs clear targets, retention periods, and recovery options.
 
-Các chỉ số hữu ích gồm tỷ lệ hoàn tất, thời gian nhận email, tỷ lệ gửi lại, số tài khoản chưa xác minh và mức tăng bất thường theo nguồn. Không đưa password, token xác minh, OTP seed hoặc dữ liệu hồ sơ thừa vào log.
+Useful metrics include completion rate, email delivery time, resend rate, count of unverified accounts, and anomalous spikes by source. Do not put passwords, verification tokens, OTP seeds, or excessive profile data into logs.
 
-Nếu tạm đóng tự đăng ký khi bị lạm dụng, xác nhận các đường khác vẫn được kiểm soát và người đã đăng ký dở có lối xử lý. Tắt công tắc không tự xóa những tài khoản đã được tạo hoặc thu hồi quyền đã cấp.
+If temporarily closing self-registration during abuse, verify that other paths remain controlled and users mid-registration have a handling path. Turning off the switch does not automatically delete already created accounts or revoke already granted permissions.
 
-## 13. Ma trận kiểm thử trước khi mở đăng ký
+## 13. Pre-launch testing matrix before opening registration
 
-| Ca thử | Điều cần chứng minh |
+| Test case | What to prove |
 |---|---|
-| User Registration tắt | Đường tự đăng ký bị xử lý đúng tại server, không chỉ ẩn link |
-| User Registration bật | Chỉ realm dự kiến mở, flow đúng được sử dụng |
-| User mới hợp lệ | Hoàn tất đúng các điều kiện trước quyền mong muốn |
-| Email chưa xác minh | Không được dùng tài nguyên cần email đã xác minh |
-| Email không nhận được hoặc link hết hạn | Có lối tiếp tục mà không tự đánh dấu verified |
-| Link dùng lại hoặc sai giao dịch | Không tạo hiệu lực ngoài thiết kế |
-| Username/email trùng | Kết quả nhất quán với mô hình duy nhất và recovery |
-| Gửi thêm thuộc tính nhạy cảm | Không tự gán role, tenant hoặc miễn MFA |
-| Gửi dữ liệu quá dài/nhiều | Bị giới hạn phù hợp ở server |
-| Default role/group | User mới không nhận quyền ngoài baseline |
-| API ứng dụng sau đăng ký | Kiểm tra quyền thật, không chỉ chấp nhận mọi user cùng realm |
-| Bot/CAPTCHA thiếu hoặc sai | Không vượt kiểm tra chỉ bằng cách bỏ widget |
-| Tạo tài khoản qua IdP | Đúng điều kiện riêng dù công tắc self-registration khác trạng thái |
-| Client khác cùng realm | Không được cấp quyền chỉ vì tài khoản vừa được tạo ở client A |
-| Hai tenant có trường hồ sơ giống nhau | Không tự nhập hoặc chiếm membership tenant khác |
-| Nhiều node và dịch vụ email | URL, flow và kết quả nhất quán trong topology triển khai |
+| User Registration off | Self-registration path is properly handled at the server, not just link hidden |
+| User Registration on | Only intended realm is open, correct flow is used |
+| Valid new user | Completes required conditions before receiving desired permissions |
+| Unverified email | Cannot use resources requiring a verified email |
+| Email not received or link expired | Path exists to proceed without auto-marking verified |
+| Reused link or wrong transaction | Does not produce unintended validity |
+| Duplicate username/email | Outcome aligns with uniqueness and recovery model |
+| Submitting extra sensitive attributes | Does not self-assign roles, tenant, or MFA exemption |
+| Submitting overly long/excessive data | Appropriately bounded on the server |
+| Default roles/groups | New user receives no permissions beyond baseline |
+| Application APIs after registration | Enforce actual permissions, do not accept every user in the same realm |
+| Missing or invalid bot/CAPTCHA | Check cannot be bypassed merely by dropping the widget |
+| Account creation via IdP | Follows its own conditions regardless of self-registration toggle state |
+| Another client in the same realm | Not granted access solely because account was just created on client A |
+| Two tenants with similar profile fields | Cannot self-enter or hijack another tenant's membership |
+| Multiple nodes and email service | URLs, flows, and outcomes are consistent across the deployment topology |
 
-Với các ca kiểm tra quyền, thử cả UI và request API trực tiếp theo phạm vi được phép kiểm thử. Việc một nút bị ẩn không chứng minh server từ chối thao tác tương ứng.
+For permission test cases, test both UI and direct API requests within authorized testing scope. A hidden button does not prove the server rejects the corresponding operation.
 
-Ghi lại phiên bản Keycloak, cấu hình realm, flow, user profile, default roles/groups và dữ liệu kiểm thử. Khi nâng cấp, kiểm tra lại những hành vi như thứ tự xác minh email/đặt credential và tích hợp bot control.
+Record the Keycloak version, realm configuration, flows, user profile, default roles/groups, and test data. During upgrades, re-test behaviors such as email verification/credential setup order and bot control integration.
 
-## 14. Bài tập tình huống
+## 14. Case study exercise
 
-Một nền tảng bật User Registration cho realm dùng chung. Form có trường ẩn `tenantId`, user nhận default group có quyền đọc báo cáo. Ứng dụng chỉ kiểm tra user đã login. Đội tin rằng email có domain doanh nghiệp và CAPTCHA đủ bảo đảm chỉ đúng nhân viên vào được tenant.
+A platform enables User Registration on a shared realm. The form has a hidden `tenantId` field, and users receive a default group with report-reading permissions. The application only checks that the user is logged in. The team believes corporate email domains and CAPTCHA are enough to ensure only the right employees can enter the tenant.
 
-Hãy chỉ ra các giả định chưa đúng.
+Identify the flawed assumptions.
 
-Một lời giải phù hợp là trường ẩn vẫn là dữ liệu user có thể thử gửi hoặc sửa. Default group đang cấp quyền ngay cho mọi user đi qua đường áp dụng; login chưa thay kiểm tra membership và quyền báo cáo. Domain email nhập trên form chưa chứng minh quyền kiểm soát, còn email đã xác minh cũng chưa tự chứng minh tư cách tenant. CAPTCHA chỉ là một lớp chống tự động hóa, không là cơ chế cấp quyền.
+A sound answer is that a hidden field is still data a user can attempt to submit or tamper with. The default group immediately grants permissions to every user passing through the applicable path; being logged in does not replace checking membership and report permissions. An email domain entered on a form does not prove control, and even a verified email does not by itself prove tenant status. CAPTCHA is only an anti-automation layer, not an authorization mechanism.
 
-Cần thu hẹp quyền ban đầu, bảo vệ dữ liệu dùng để cấp membership và kiểm tra quyền ở ứng dụng/API. Sau đó kiểm thử request thay tenant, tài khoản chưa xác minh và tài khoản tạo qua các đường khác. Bật tự đăng ký chỉ nên là một phần của quy trình onboarding có điều kiện rõ ràng.
+You must narrow initial permissions, protect the data used to grant membership, and enforce authorization in the application/API. Then test requests that alter the tenant, unverified accounts, and accounts created via other paths. Enabling self-registration should be only one part of an onboarding workflow with explicit conditions.

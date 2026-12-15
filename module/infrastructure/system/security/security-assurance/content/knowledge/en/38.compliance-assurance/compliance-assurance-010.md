@@ -1,69 +1,69 @@
-# Duy trì compliance: vận hành tuân thủ liên tục bằng security controls và bằng chứng
+# Maintaining compliance: Continuous compliance operations with security controls and evidence
 
-**Duy trì compliance** là quá trình giữ cho tổ chức, hệ thống, dịch vụ và hoạt động xử lý dữ liệu **đáp ứng các nghĩa vụ áp dụng trong suốt vòng đời vận hành**, chứ không chỉ đạt một trạng thái đủ tài liệu vào ngày kiểm toán. Công việc này bao gồm nhận biết thay đổi yêu cầu, xác định phạm vi, thực thi controls, kiểm chứng hiệu lực, giữ bằng chứng, phát hiện sai lệch, xử lý finding và đánh giá lại khi kiến trúc, quy trình hoặc pháp lý thay đổi.
+**Maintaining compliance** is the process of keeping an organization, its systems, services, and data-processing activities **aligned with applicable obligations throughout the operational lifecycle**, rather than merely reaching a well-documented state on audit day. It encompasses detecting requirement changes, defining scope, enforcing controls, verifying effectiveness, retaining evidence, catching deviations, remediating findings, and re-assessing when architecture, processes, or laws shift.
 
-Trong chương **Compliance assurance** của module **SECURITY_SECURITY_ASSURANCE**, bài học xem việc duy trì tuân thủ như một **vấn đề kỹ thuật, quản trị rủi ro và bằng chứng**. Mục tiêu của module là xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục phát hiện, và tổ chức security assurance liên tục trong phát triển và vận hành.
+Within the **Compliance assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, this lesson treats maintaining compliance as an **engineering, risk governance, and evidence** problem. The module aims to build evidence-based assessment showing systems meet security objectives—from risk analysis, requirements, and security controls to testing, audits, remediation, and organizing continuous security assurance across development and operations.
 
-Điểm xuất phát quan trọng: **compliance không đồng nghĩa an toàn tuyệt đối**, và việc có chứng nhận hoặc hoàn thành một đợt audit không tự bảo đảm hệ thống tiếp tục đáp ứng yêu cầu sau khi triển khai thay đổi. Đồng thời, một dashboard xanh không thay thế được kết luận về tuân thủ các nghĩa vụ pháp lý hoặc hợp đồng: kết luận như vậy còn phụ thuộc định nghĩa yêu cầu, đối tượng, kỳ đánh giá, phương pháp, thẩm quyền và giới hạn bằng chứng.
+Crucial starting point: **compliance does not equal absolute security**, and holding a certificate or passing an audit does not guarantee systems stay compliant after deploying changes. Likewise, a green dashboard does not substitute for conclusions on legal or contractual compliance: such conclusions also depend on requirement definitions, targets, assessment periods, methodologies, authority, and evidence boundaries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt compliance, security assurance, control effectiveness, risk management và audit readiness.
-2. Xây dựng **obligation register** cho yêu cầu pháp lý, hợp đồng, nội bộ và framework liên quan; đánh giá điều kiện áp dụng, phạm vi, phiên bản và chủ sở hữu.
-3. Chuyển nghĩa vụ thành **control objective**, assertion, phép kiểm, chỉ số giám sát và bằng chứng có thể truy vết.
-4. Thiết kế mô hình phối hợp giữa business owner, legal/compliance, control owner, engineering, security assurance và independent audit.
-5. Giám sát thay đổi hạ tầng, danh tính, dữ liệu, nhà cung cấp và quy định để phát hiện **compliance drift**.
-6. Phân biệt kiểm tra cấu hình tại một thời điểm với bằng chứng **operating effectiveness** trong một kỳ.
-7. Thu thập và bảo vệ evidence liên tục mà không làm lộ dữ liệu cá nhân, secrets hoặc thông tin nhạy cảm.
-8. Quản lý ngoại lệ, finding, corrective action, risk acceptance và retest trước khi kết luận một control đạt.
-9. Tính và diễn giải đúng KPI coverage, evidence freshness, overdue findings và verified compliance controls.
-10. Xây dựng lộ trình và checklist duy trì compliance phù hợp với hệ thống phát triển, vận hành liên tục.
+1. Distinguish compliance, security assurance, control effectiveness, risk management, and audit readiness.
+2. Build an **obligation register** for relevant legal, contractual, internal, and framework requirements; evaluate applicability conditions, scope, versions, and owners.
+3. Translate obligations into **control objectives**, assertions, verification checks, monitoring metrics, and traceable evidence.
+4. Design collaboration models spanning business owners, legal/compliance, control owners, engineering, security assurance, and independent audit.
+5. Monitor infrastructure, identity, data, vendor, and regulatory changes to detect **compliance drift**.
+6. Distinguish point-in-time configuration checks from period-based **operating effectiveness** evidence.
+7. Continuously collect and protect evidence without exposing personal data, secrets, or sensitive information.
+8. Manage exceptions, findings, corrective actions, risk acceptance, and retests prior to concluding a control passes.
+9. Accurately compute and interpret KPIs for coverage, evidence freshness, overdue findings, and verified compliance controls.
+10. Build a roadmap and checklist for maintaining compliance tailored to continuously developed and operated systems.
 
-## 2. Compliance cần được hiểu trong đúng phạm vi
+## 2. Understanding compliance within the right scope
 
-### 2.1. Compliance khác security assurance thế nào?
+### 2.1. How does compliance differ from security assurance?
 
-| Khái niệm | Câu hỏi cốt lõi | Ví dụ |
+| Concept | Core Question | Example |
 |---|---|---|
-| **Compliance** | Các nghĩa vụ áp dụng đã được đáp ứng trong scope và kỳ đánh giá chưa? | Dịch vụ có lưu audit log theo chính sách áp dụng không? |
-| **Security control** | Cơ chế, quy trình hoặc hành động nào làm giảm rủi ro hoặc đáp ứng yêu cầu? | Bật audit log, bảo vệ quyền xóa, giám sát gián đoạn |
-| **Control design** | Kiểm soát được thiết kế có khả năng đạt objective không? | Policy yêu cầu mọi môi trường production gửi security log |
-| **Control implementation** | Cơ chế đã được triển khai đúng đối tượng chưa? | Mọi account production có logging destination |
-| **Operating effectiveness** | Kiểm soát có thực sự vận hành đúng trong kỳ và tình huống đã xác định? | Kiểm tra mẫu event, cảnh báo khi sink mất và lịch sử thay đổi |
-| **Security assurance** | Có bằng chứng tin cậy để đánh giá mức độ đạt mục tiêu bảo mật không? | Đối soát inventory, chạy test, lưu kết quả và giới hạn |
-| **Audit** | Một hoạt động đánh giá theo criteria, scope và phương pháp đã xác định | Kiểm tra evidence của một kỳ vận hành |
-| **Risk acceptance** | Ai có thẩm quyền quyết định xử lý hoặc chấp nhận rủi ro còn lại? | Phê duyệt ngoại lệ có hạn trong khi sửa hệ thống cũ |
+| **Compliance** | Are applicable obligations met within assessment scope and period? | Does the service retain audit logs per applicable policy? |
+| **Security control** | Which mechanism, process, or action lowers risk or fulfills a requirement? | Enable audit logs, protect delete rights, monitor outages. |
+| **Control design** | Is the control designed capably of meeting the objective? | Policy mandates all production environments ship security logs. |
+| **Control implementation** | Is the mechanism deployed on the right targets? | Every production account has a logging destination. |
+| **Operating effectiveness** | Did the control actually run properly in the defined period and scenarios? | Sample events, alerts on sink loss, and change history. |
+| **Security assurance** | Is there reliable evidence to evaluate security objective attainment? | Reconcile inventory, run tests, store results and limits. |
+| **Audit** | An assessment activity following defined criteria, scope, and methods. | Examine evidence of an operational period. |
+| **Risk acceptance** | Who holds authority to treat or accept residual risk? | Approve time-bound exception while replacing legacy system. |
 
-Một control có thể được vận hành tốt nhưng không đủ để đáp ứng toàn bộ nghĩa vụ. Ngược lại, một yêu cầu có thể được chứng minh qua **nhiều controls kết hợp**. Không được giả định rằng một câu trả lời “YES” hay một bằng chứng cấu hình đơn lẻ có nghĩa toàn bộ compliance objective đã đạt.
+A control may operate well yet fail to cover an entire obligation. Conversely, one requirement may be proven across **multiple combined controls**. Never assume a single `"YES"` answer or isolated configuration artifact proves an entire compliance objective passed.
 
-### 2.2. “Đạt kiểm toán” và “duy trì tuân thủ” khác nhau
+### 2.2. "Passing an audit" differs from "maintaining compliance"
 
-**Tuân thủ tại một thời điểm** thường trả lời: trạng thái được ghi nhận ngày X có đáp ứng criteria áp dụng không?
+**Point-in-time compliance** usually answers: did the state observed on date X meet applicable criteria?
 
-**Duy trì tuân thủ trong kỳ** còn phải trả lời:
+**Maintaining compliance over a period** must also answer:
 
-- Các controls có được thực hiện đầy đủ trong khoảng thời gian yêu cầu không?
-- Có tài sản, môi trường hoặc loại dữ liệu mới nằm ngoài inventory và kiểm tra không?
-- Có thay đổi policy, hệ thống hoặc nghĩa vụ khiến kết luận cũ không còn chính xác không?
-- Những ngoại lệ có hết hạn và có được tái phê duyệt đúng thẩm quyền không?
-- Khi control fail, sai lệch được nhận biết, xử lý và kiểm chứng lại ra sao?
-- Bằng chứng có đủ lịch sử để người kiểm tra khác tái dựng kết luận hay không?
+- Were controls executed completely throughout the required timeframe?
+- Are new assets, environments, or data classes sitting outside inventory and checks?
+- Did policy, system, or obligation shifts invalidate earlier conclusions?
+- Have exceptions expired, and were they re-approved under proper authority?
+- When controls fail, how are deviations detected, treated, and re-verified?
+- Does evidence hold enough history for another reviewer to reconstruct conclusions?
 
-Ví dụ, kiểm tra hôm nay cho thấy mọi tài khoản quản trị đều bật MFA nhưng trong ba tháng trước đã có tài khoản ngoại lệ chưa phê duyệt. Một ảnh cấu hình hiện tại **không đủ** để kết luận control đạt trong toàn bộ quý.
+For example, checking today shows all admin accounts enforce MFA, yet during the prior three months an unapproved exception account existed. A current config snapshot **is insufficient** to conclude the control passed across the full quarter.
 
-### 2.3. Ba câu hỏi phải báo cáo tách biệt
+### 2.3. Three questions to report separately
 
-1. **Requirement applicability:** một nghĩa vụ có áp dụng cho pháp nhân, dịch vụ, dữ liệu, hoạt động và kỳ này không?
-2. **Control conformance:** các control đáp ứng yêu cầu trong phạm vi và thời gian đã kiểm hay không?
-3. **Risk posture:** còn rủi ro gì sau các controls, ngoại lệ và những phần chưa được kiểm chứng?
+1. **Requirement applicability:** does an obligation apply to this legal entity, service, data, activity, and period?
+2. **Control conformance:** do controls satisfy requirements within tested scope and time?
+3. **Risk posture:** what risks remain after controls, exceptions, and untested areas?
 
-Đôi khi tổ chức chấp nhận một rủi ro kỹ thuật nhưng điều đó **không tự miễn trừ nghĩa vụ pháp lý hay hợp đồng**. Mức độ có thể áp dụng ngoại lệ phải được đánh giá bởi bộ phận có thẩm quyền và bên có quyền phê duyệt.
+Sometimes an organization accepts a technical risk, yet that **does not self-waive legal or contractual obligations**. Exception eligibility must be evaluated by qualified functions and approving authorities.
 
-## 3. Mô hình vận hành tuân thủ liên tục
+## 3. Continuous compliance operational model
 
-### 3.1. Chuỗi truy vết từ nghĩa vụ tới bằng chứng
+### 3.1. Traceability chain from obligation to evidence
 
 ~~~mermaid
 flowchart LR
@@ -71,9 +71,9 @@ flowchart LR
     S --> R["Control objective + assertion"]
     R --> I["Implementation + owner"]
     I --> V["Test / monitor / evidence"]
-    V --> D{"Đáp ứng?"}
-    D -- "Đạt trong phạm vi" --> REP["Assurance record / audit readiness"]
-    D -- "Không đạt hoặc chưa rõ" --> F["Finding / evidence gap"]
+    V --> D{"Met?"}
+    D -- "Met within scope" --> REP["Assurance record / audit readiness"]
+    D -- "Unmet or unclear" --> F["Finding / evidence gap"]
     F --> CAPA["Owner + remediation + risk decision"]
     CAPA --> RET["Retest / review"]
     RET --> D
@@ -81,71 +81,71 @@ flowchart LR
     CHANGE --> S
 ~~~
 
-Mô hình này cho thấy **evidence là kết quả vận hành kiểm soát**, không chỉ là tập tin được thu thập khi auditor yêu cầu.
+This model shows **evidence is an output of control operation**, not merely files gathered when auditors knock.
 
-### 3.2. Sáu lớp cần duy trì đồng thời
+### 3.2. Six layers to maintain concurrently
 
-| Lớp | Nhiệm vụ | Ví dụ đầu ra |
+| Layer | Duty | Example Output |
 |---|---|---|
-| **1. Obligations** | Biết nghĩa vụ nào áp dụng, từ nguồn và thời điểm nào | Obligation register, legal assessment, contract references |
-| **2. Scope** | Biết tài sản, dữ liệu, người dùng, môi trường và nhà cung cấp liên quan | Service catalog, asset inventory, data-flow map |
-| **3. Controls** | Mô tả hành vi/trạng thái phải đúng và chủ sở hữu | Control register, baseline, policy-as-code |
-| **4. Operations** | Bảo đảm controls được thực thi và vận hành đúng kỳ | Configs, access reviews, log retention, backups |
-| **5. Assurance** | Kiểm tra hiệu lực, mức bao phủ và giữ bằng chứng | Tests, evidence manifest, assessment verdict |
-| **6. Improvement** | Xử lý drift, finding, ngoại lệ và đưa bài học vào quy trình | Remediation tickets, retest, RCA, trend |
+| **1. Obligations** | Know which obligations apply, from which sources and effective dates. | Obligation register, legal assessments, contract references. |
+| **2. Scope** | Know relevant assets, data, users, environments, and vendors. | Service catalog, asset inventory, data-flow map. |
+| **3. Controls** | Define required behavior/state and owners. | Control register, baselines, policy-as-code. |
+| **4. Operations** | Ensure controls execute and operate across periods. | Configs, access reviews, log retention, backups. |
+| **5. Assurance** | Verify effectiveness, coverage, and retain evidence. | Tests, evidence manifests, assessment verdicts. |
+| **6. Improvement** | Handle drift, findings, exceptions, and feed lessons into workflows. | Remediation tickets, retests, RCAs, trends. |
 
-Thiếu một lớp có thể làm kết luận sai. Ví dụ, pipeline kiểm soát hạ tầng tốt nhưng tổ chức không biết một dịch vụ SaaS mới được dùng để xử lý dữ liệu nhạy cảm thì việc đo coverage sẽ bỏ sót dịch vụ đó từ mẫu số.
+Missing any layer yields wrong conclusions. For instance, if infrastructure pipelines run cleanly yet nobody knows a new SaaS service processes sensitive data, coverage metrics omit that service from the denominator.
 
-### 3.3. Rủi ro của mô hình “compliance theo mùa”
+### 3.3. Risks of "seasonal compliance"
 
-Dấu hiệu thường gặp:
+Common warning signs:
 
-- Chỉ thu bằng chứng một hoặc hai tuần trước audit.
-- Screenshot trạng thái cuối kỳ không có lịch sử điều chỉnh.
-- Control owner nhớ thao tác trong đầu nhưng thiếu tài liệu và owner dự phòng.
-- Evidence lưu nhiều nơi, quyền quá rộng hoặc không biết bản nào là cuối.
-- Finding được đóng sau khi sửa ticket, chưa thử lại hiệu lực.
-- Framework mapping được cập nhật nhưng không có review applicability.
-- Dashboard chỉ đo controls đã onboard, bỏ sót tài sản mới.
+- Collecting evidence only one or two weeks before audits.
+- End-of-period state screenshots lacking change histories.
+- Control owners keeping procedures in their heads without docs or backup owners.
+- Evidence scattered across folders, overly broad permissions, or unknown final versions.
+- Closing findings right after ticket fixes without retesting effectiveness.
+- Updating framework mappings without reviewing applicability.
+- Dashboards measuring only onboarded controls, missing new assets.
 
-Hậu quả là **không có khả năng phát hiện sai lệch giữa các kỳ**; audit readiness thấp dù số lượng file trong thư mục evidence rất lớn.
+The result is **inability to detect mid-period deviations**; audit readiness stays low despite huge folders full of evidence files.
 
-## 4. Xây dựng obligation register và applicability assessment
+## 4. Building the obligation register and applicability assessment
 
-### 4.1. Phân loại nguồn yêu cầu
+### 4.1. Classifying requirement sources
 
-Nghĩa vụ có thể đến từ:
+Obligations can originate from:
 
-- **Luật và quy định:** tùy pháp nhân, vị trí, lĩnh vực, loại hoạt động và dữ liệu.
-- **Hợp đồng/thoả thuận:** điều khoản khách hàng, bảo vệ dữ liệu, security addendum và nghĩa vụ với đối tác.
-- **Chuẩn và chương trình đánh giá:** ví dụ ISO/IEC 27001, SOC 2 criteria, PCI DSS, hoặc các chương trình đặc thù khác khi tổ chức thực sự thuộc phạm vi/đã cam kết.
-- **Chính sách nội bộ:** security baseline, data classification, IAM, incident response, retention.
-- **Quyết định risk management:** risk treatment plan, approved control commitments, corrective actions từ audit trước.
-- **Yêu cầu kiến trúc/nghiệp vụ:** RTO/RPO được phê duyệt, data locality hoặc yêu cầu customer-specific.
+- **Laws and regulations:** depending on legal entity, location, sector, activity types, and data.
+- **Contracts/agreements:** customer clauses, data protection, security addenda, and partner duties.
+- **Standards and assessment programs:** e.g., ISO/IEC 27001, SOC 2 criteria, PCI DSS, or sector programs when genuinely in scope/committed.
+- **Internal policies:** security baselines, data classification, IAM, incident response, retention.
+- **Risk management decisions:** risk treatment plans, approved control commitments, prior audit corrective actions.
+- **Architectural/business requirements:** approved RTO/RPO, data locality, or customer-specific demands.
 
-**Không mặc định mọi framework áp dụng cho mọi tổ chức.** Ví dụ, NIST CSF là một khung tổ chức quản trị rủi ro có thể dùng hỗ trợ mapping; không tự động trở thành nghĩa vụ pháp lý. Trạng thái chứng nhận ISO/IEC 27001 liên quan đến scope của ISMS được chứng nhận, không phải tuyên bố mọi ứng dụng không có lỗ hổng.
+**Do not assume every framework applies to every enterprise.** For example, NIST CSF is a risk governance framework usable for mapping support; it does not automatically become statutory law. ISO/IEC 27001 certification status pertains to the certified ISMS scope, not a claim that every application is vulnerability-free.
 
-### 4.2. Metadata của một obligation
+### 4.2. Metadata of an obligation
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| obligation_id | ID ổn định dùng xuyên các kỳ |
-| source_type, source_reference | Luật, hợp đồng, standard, policy và điều khoản cụ thể |
-| source_version, effective_from | Phiên bản và mốc hiệu lực được xác minh |
-| applicability_basis | Vì sao áp dụng: pháp nhân, dịch vụ, dữ liệu, địa lý, loại hoạt động |
-| accountable_owner | Người/đội chịu trách nhiệm xác định và diễn giải nghĩa vụ |
-| system_scope | Dịch vụ, môi trường, tài khoản, nhà cung cấp, dữ liệu liên quan |
-| requirement_text/summary | Diễn giải nội bộ có kiểm soát, giữ tham chiếu nguồn |
-| obligations_to_controls | Các control ID dùng đáp ứng yêu cầu |
-| evidence_expectations | Loại và kỳ evidence cần cho việc chứng minh |
-| review_frequency/trigger | Chu kỳ rà soát và sự kiện kích hoạt |
-| status/exception | Applicable, not applicable, pending assessment, superseded... |
-| last_reviewed_at, next_review | Dấu vết review định kỳ |
-| approver | Chủ thể có thẩm quyền xác nhận applicability nếu cần |
+| `obligation_id` | Stable ID used across periods. |
+| `source_type`, `source_reference` | Law, contract, standard, policy, and specific clause. |
+| `source_version`, `effective_from` | Verified version and effective milestone. |
+| `applicability_basis` | Why it applies: legal entity, service, data, geography, activity type. |
+| `accountable_owner` | Person/team accountable for defining and interpreting the obligation. |
+| `system_scope` | Relevant services, environments, accounts, vendors, data. |
+| `requirement_text/summary` | Controlled internal interpretation preserving source reference. |
+| `obligations_to_controls` | Control IDs used to satisfy the requirement. |
+| `evidence_expectations` | Types and periods of evidence required for proof. |
+| `review_frequency/trigger` | Review cycle and trigger events. |
+| `status/exception` | Applicable, not applicable, pending assessment, superseded... |
+| `last_reviewed_at`, `next_review` | Periodic review trail. |
+| `approver` | Authority confirming applicability where needed. |
 
-Nên giữ **tham chiếu điều khoản nguồn** và đánh dấu rõ phần diễn giải nội bộ. Một câu viết ngắn gọn trong control register không nên được hiểu là toàn văn yêu cầu pháp lý.
+Preserve **source clause references** and explicitly mark internal interpretations. A concise summary line in a control register must never be mistaken for full statutory text.
 
-### 4.3. Ví dụ obligation được mô hình hóa
+### 4.3. Example of a modeled obligation
 
 ~~~yaml
 obligation_id: "OBL-SEC-LOG-001"
@@ -180,72 +180,72 @@ review_triggers:
   - "logging-policy-change"
 ~~~
 
-Đây là **dữ liệu mẫu**, không phải nghĩa vụ áp dụng phổ quát. Thông tin nguồn, phạm vi và phê duyệt trong hệ thống thật phải có căn cứ từ tổ chức.
+This is **sample data**, not a universal obligation. In real systems, source, scope, and approval fields must rest on organizational authority.
 
-### 4.4. Applicability không phải một checkbox
+### 4.4. Applicability is not a single checkbox
 
-Một obligation có thể chỉ áp dụng nếu:
+An obligation may apply only if:
 
-- Dữ liệu là dữ liệu cá nhân hoặc thuộc loại được bảo vệ cụ thể.
-- Dịch vụ được cung cấp tại một phạm vi địa lý hoặc bởi một pháp nhân nhất định.
-- Tổ chức có vai trò controller/processor hay vai trò hợp đồng khác trong luồng dữ liệu.
-- Hệ thống xử lý một loại giao dịch, chức năng hoặc khách hàng thuộc yêu cầu riêng.
-- Một tiêu chuẩn hoặc điều khoản đã được đưa vào hợp đồng hoặc phạm vi chứng nhận.
+- Data is personal data or falls into a specifically protected class.
+- Services are offered in a specific geography or by a specific legal entity.
+- The organization acts as controller/processor or another contractual role in the data flow.
+- The system processes a specific transaction type, feature, or customer carrying dedicated requirements.
+- A standard or clause has been incorporated into contracts or certification scope.
 
-Quyết định **NOT_APPLICABLE** cần lý do, scope và approver phù hợp. Nếu asset, data flow hoặc khách hàng thay đổi, quyết định đó phải được **đánh giá lại**, không giữ mặc định vô thời hạn.
+A **NOT_APPLICABLE** decision requires rationale, scope, and an appropriate approver. When assets, data flows, or customers change, that decision must be **re-assessed**, never left frozen forever.
 
-### 4.5. Quản lý yêu cầu thay đổi
+### 4.5. Managing requirement changes
 
-Mỗi lần phát hiện yêu cầu hoặc cách diễn giải thay đổi, cần:
+Whenever a requirement or interpretation changes:
 
-1. Xác định nguồn đáng tin và phiên bản mới, ngày công bố và ngày hiệu lực.
-2. Phân tích tác động với pháp nhân, hợp đồng, dữ liệu và system scope.
-3. So sánh nghĩa vụ mới/cũ; xác nhận có thay đổi về controls hay evidence không.
-4. Đánh giá **khoảng thời gian chuyển tiếp**, quyền quyết định, chi phí và hành động cần làm.
-5. Cập nhật control mapping, implementation plan và owner.
-6. Kiểm chứng thay đổi đã triển khai, lập finding nếu có yêu cầu đang áp dụng chưa đạt.
-7. Giữ lịch sử applicability và kết luận của các kỳ trước.
+1. Identify authoritative sources and new version, publication date, and effective date.
+2. Analyze impacts on legal entities, contracts, data, and system scope.
+3. Compare old/new obligations; confirm whether controls or evidence change.
+4. Evaluate **transition periods**, decision authority, costs, and required actions.
+5. Update control mappings, implementation plans, and owners.
+6. Verify deployed changes; open findings if active applicable requirements are unmet.
+7. Retain historical applicability and conclusions from past periods.
 
-Không tự coi ngày công bố là ngày bắt đầu nghĩa vụ nếu nguồn có thời điểm hiệu lực riêng. Đối với nghĩa vụ pháp lý và hợp đồng, cần có review của người có thẩm quyền thay vì suy đoán.
+Never equate publication date with obligation start date if the source sets a separate effective date. For legal and contractual obligations, obtain qualified authority reviews rather than guessing.
 
-## 5. Control register: từ nghĩa vụ thành hành vi kiểm soát
+## 5. Control register: turning obligations into control behaviors
 
-### 5.1. Một obligation có thể cần nhiều controls
+### 5.1. One obligation may need multiple controls
 
-Ví dụ yêu cầu bảo vệ security audit log của production có thể đòi hỏi:
+For example, protecting production security audit logs may require:
 
-- **Định nghĩa event:** những loại hành động nào phải ghi.
-- **Thu thập:** nguồn log từ mọi tài sản bắt buộc.
-- **Vận chuyển:** pipeline có cơ chế tránh mất dữ liệu và cảnh báo drop.
-- **Phân quyền:** người quản trị ứng dụng không tự sửa/xóa bản chứng cứ.
-- **Retention:** dữ liệu được giữ theo kỳ được phê duyệt, kể cả ràng buộc privacy.
-- **Integrity:** có cơ chế phát hiện sửa/xóa trong phạm vi đã cam kết.
-- **Testing:** event thử đi qua pipeline và phép test tamper có kết quả phù hợp.
-- **Monitoring:** khi nguồn im lặng hoặc cấu hình log thay đổi có alert.
+- **Event definition:** which action classes must be logged.
+- **Collection:** log sources from every mandatory asset.
+- **Transport:** pipelines preventing data loss and alerting on drops.
+- **Authorization:** app admins cannot modify/delete evidence themselves.
+- **Retention:** data retained per approved periods, including privacy constraints.
+- **Integrity:** mechanisms detecting tampering/deletion within committed scope.
+- **Testing:** synthetic events traversing pipelines and tamper tests yielding expected results.
+- **Monitoring:** alerts when sources go silent or log configs change.
 
-Một trạng thái “logging enabled” tại một account không đủ chứng minh mọi mục trên.
+A `"logging enabled"` status in one account cannot prove all items above.
 
-### 5.2. Metadata của control
+### 5.2. Control metadata
 
-Một control nên có:
+A control should record:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| control_id, name, objective | Control nhằm bảo vệ điều gì? |
-| obligation_mapping | Đáp ứng những nghĩa vụ nào? |
-| control_type | Preventive, detective, corrective hoặc hỗn hợp? |
-| nature | Manual, automated hoặc hybrid? |
-| owner/operating_team | Ai thực hiện, ai chịu trách nhiệm và ai verify? |
-| in_scope_assets | Những loại tài sản/môi trường nào thuộc phạm vi? |
-| expected_condition | Assertion nào có thể kiểm chứng và bị chứng minh sai? |
-| frequency/event trigger | Control chạy theo kỳ hay được kích hoạt khi thay đổi? |
-| evidence_contract | Cần dữ liệu nào, từ đâu, kỳ bao nhiêu, tiêu chí chất lượng? |
-| test_method | Design, configuration, operation, negative test, sampling? |
-| failure_handling | Khi fail sẽ alert, block, mở ticket hoặc xử lý thế nào? |
-| exception_process | Ai có thể phê duyệt ngoại lệ, scope và expiry? |
-| version | Phiên bản control và ngày hiệu lực |
+| `control_id`, `name`, `objective` | What does the control protect? |
+| `obligation_mapping` | Which obligations does it address? |
+| `control_type` | Preventive, detective, corrective, or hybrid? |
+| `nature` | Manual, automated, or hybrid? |
+| `owner/operating_team` | Who executes, who is accountable, and who verifies? |
+| `in_scope_assets` | Which asset classes/environments fall inside scope? |
+| `expected_condition` | Which assertion is testable and falsifiable? |
+| `frequency/event trigger` | Runs periodically or triggered on changes? |
+| `evidence_contract` | What data is needed, from where, what period, quality criteria? |
+| `test_method` | Design, configuration, operation, negative test, sampling? |
+| `failure_handling` | On failure, does it alert, block, open tickets, or handle how? |
+| `exception_process` | Who can approve exceptions, scope, and expiry? |
+| `version` | Control version and effective date. |
 
-### 5.3. Ví dụ control có thể kiểm chứng
+### 5.3. Example of a verifiable control
 
 ~~~yaml
 control_id: "CTRL-IAM-PRIV-001"
@@ -279,64 +279,64 @@ failure_handling:
   remediation_owner: "identity-platform"
 ~~~
 
-Dữ liệu minh họa giúp nhìn rõ sự khác nhau giữa **có policy** và **chứng minh mọi đường admin thuộc scope thực sự được bảo vệ**.
+Illustrative data clarifies the gap between **having a policy** and **proving every in-scope admin path is actually protected**.
 
-### 5.4. Kiểm tra control theo chiều thời gian
+### 5.4. Checking controls along the time dimension
 
-Để chứng minh một control đã hoạt động **trong kỳ**, cần hỏi:
+To prove a control operated **during the period**, ask:
 
-- Control được trigger bao nhiêu lần theo kỳ vọng?
-- Có lần nào không chạy hoặc chạy sai thời hạn?
-- Kết quả có được phê duyệt, xử lý ngoại lệ và lưu dấu vết?
-- Trong kỳ có asset/nhóm người dùng nào mới được thêm vào population?
-- Có gap giữa thời điểm thay đổi và thời điểm control được bật?
-- Có điều chỉnh policy hoặc rule làm thay đổi cách đánh giá giữa kỳ?
+- How many times should the control have triggered as expected?
+- Were any runs missed or executed past deadlines?
+- Were outcomes approved, exceptions handled, and trails retained?
+- Were new assets/user groups added to the population mid-period?
+- Was there a gap between change time and enabling the control?
+- Did mid-period policy or rule edits alter evaluation criteria?
 
-Ví dụ quarterly access review: bốn email nhắc lịch không chứng minh bốn quý đã được review. Cần danh sách đối tượng, người reviewer, quyết định, action được xử lý và dấu thời gian, phù hợp với quy định của tổ chức.
+For example, quarterly access reviews: four reminder emails do not prove four quarters were reviewed. You need target lists, reviewers, decisions, processed revocation actions, and timestamps matching organizational policy.
 
-### 5.5. Không đồng nhất evidence collection với control effectiveness
+### 5.5. Do not equate evidence collection with control effectiveness
 
-Một agent có thể thu screenshot mỗi ngày nhưng hình ảnh không chứng minh vì sao cấu hình đó an toàn. Một API export là dữ liệu hữu ích, nhưng nếu filter loại mất những asset mới, report kết luận PASS có thể sai. Mọi tự động hóa evidence cần kiểm chứng cả **điều kiện nội dung** và **mẫu số phạm vi**.
+An agent may snap screenshots daily, yet images do not prove why a configuration is secure. An API export is helpful data, yet if filters drop new assets, a report concluding `PASS` can be wrong. Every automated evidence flow must validate both **content criteria** and **scope denominators**.
 
-## 6. Bằng chứng duy trì compliance: thiết kế cho kiểm chứng lại
+## 6. Evidence for maintaining compliance: designed for re-verification
 
-### 6.1. Bằng chứng phục vụ assertion, không chỉ phục vụ lưu trữ
+### 6.1. Evidence serves assertions, not merely storage
 
-Bộ evidence liên tục nên trả lời:
+Continuous evidence sets should answer:
 
-- Assertion nào được kiểm và tiêu chí PASS là gì?
-- Trong **kỳ nào** và **scope nào**?
-- Dữ liệu đến từ source nào, quyền thu thập ra sao?
-- Có đủ population và mẫu số, hay bỏ sót tài sản mới?
-- Phương pháp xử lý, phiên bản rule và transform có được ghi lại?
-- Kết quả kiểm tra, ngoại lệ và giới hạn là gì?
-- Có thể bảo vệ và tìm lại bản gốc trong suốt kỳ retention không?
+- Which assertion is checked and what is the `PASS` criterion?
+- For **which period** and **which scope**?
+- Which source supplied the data, under what collection permissions?
+- Are population and denominator complete, or were new assets missed?
+- Are processing methods, rule versions, and transforms recorded?
+- What are the test outcomes, exceptions, and limitations?
+- Can originals be protected and retrieved throughout retention?
 
-### 6.2. Năm yêu cầu chất lượng then chốt
+### 6.2. Five core quality requirements
 
-| Yêu cầu | Ý nghĩa | Ví dụ lỗi |
+| Requirement | Meaning | Failure Example |
 |---|---|---|
-| **Relevance** | Evidence trực tiếp hỗ trợ assertion đúng control | Báo cáo backup job được dùng để chứng minh restore được |
-| **Sufficiency** | Đủ mẫu, kỳ và phạm vi để kết luận | Chỉ kiểm một account khi yêu cầu mọi account production |
-| **Reliability/provenance** | Nguồn, phương pháp, quyền và người phát hành đáng tin | File CSV do người quản trị tự sửa không có xác nhận |
-| **Integrity** | Có cách phát hiện sửa đổi trái phép đối với artifact và mốc tham chiếu | Hash lưu cạnh file với cùng quyền sửa |
-| **Timeliness** | Evidence phù hợp thời điểm/kỳ và thay đổi của hệ thống | Screenshot từ trước khi triển khai kiến trúc mới |
+| **Relevance** | Evidence directly supports exact control assertion. | Backup job report used to prove restore works. |
+| **Sufficiency** | Enough sample, period, and scope to conclude. | Checking one account when all production accounts are required. |
+| **Reliability/provenance** | Source, method, permissions, and issuer are trustworthy. | Admin-edited CSV lacking verification. |
+| **Integrity** | Means to detect unauthorized edits to artifacts and reference anchors. | Hash stored next to file with identical write permissions. |
+| **Timeliness** | Evidence fits timestamp/period and system changes. | Screenshot predating a major architectural migration. |
 
-Cần bổ sung **completeness, accuracy, confidentiality và traceability** khi dữ liệu có nhiều nguồn hoặc nhạy cảm.
+Supplement with **completeness, accuracy, confidentiality, and traceability** when data spans multiple sources or holds sensitive content.
 
-### 6.3. Data quality và population integrity
+### 6.3. Data quality and population integrity
 
-Giả sử 50 cloud account production nhưng tool chỉ thu được cấu hình từ 47 account. Nếu dashboard hiển thị **47/47 control PASS = 100%**, đây là tỷ lệ của **nguồn đã kết nối**, không phải tỷ lệ của mọi account bắt buộc. Báo cáo đúng hơn cần phân biệt:
+Suppose 50 production cloud accounts exist, yet tools pull configs from only 47 accounts. If a dashboard displays **47/47 controls PASS = 100%**, that rate covers **connected sources**, not all mandatory accounts. Accurate reporting distinguishes:
 
 - **Required population:** 50.
 - **Successfully evaluated:** 47.
-- **Passed trong nhóm đã đánh giá:** giả sử 47.
+- **Passed within evaluated group:** say 47.
 - **Not evaluated / telemetry gap:** 3.
-- **Verified coverage toàn phạm vi:** 47/50 = 94%, nếu mọi assertion ở 47 đã đạt.
+- **Verified full-scope coverage:** 47/50 = 94%, if all assertions on 47 passed.
 
-Không tự coi 3 account chưa kiểm là FAIL kỹ thuật đã xác nhận, nhưng phải đưa chúng vào **evidence gap/INCONCLUSIVE** và risk triage.
+Never jump to calling the 3 unchecked accounts confirmed technical `FAIL`s, yet place them into **evidence gap/INCONCLUSIVE** and risk triage.
 
-### 6.4. Evidence register tham khảo
+### 6.4. Reference evidence register
 
 ~~~yaml
 evidence_id: "COMP-EV-2026-081"
@@ -367,140 +367,140 @@ test:
   not_evaluated: 3
 result: "INCONCLUSIVE_FOR_FULL_SCOPE"
 limitations:
-  - "Ba account production không nằm trong đường thu thập hiện tại"
-  - "Evidence không chứng minh trạng thái của asset ngoài scope đã thu"
+  - "Three production accounts are outside the current collection path"
+  - "Evidence does not prove asset state outside collected scope"
 reviewer_role: "security-assurance"
 classification: "INTERNAL-RESTRICTED"
 ~~~
 
-Đây là **bản ghi mẫu**, không phải evidence hay kết quả audit có thật. Một giá trị digest giả định hoặc nhãn “PASS” do người thu tự ghi chưa làm chứng cứ trở nên đáng tin. Cần giữ artifact, phương pháp và trust anchor phù hợp.
+This is a **sample record**, not real audit evidence or outcomes. A hypothetical digest value or self-assigned `"PASS"` label does not make evidence trustworthy. Maintain proper artifacts, methods, and trust anchors.
 
-### 6.5. Chu kỳ sống của evidence
+### 6.5. Evidence lifecycle
 
 ~~~mermaid
 flowchart LR
-    SOURCE["System of record"] --> COLLECT["Thu đúng quyền và scope"]
+    SOURCE["System of record"] --> COLLECT["Collect with right permissions and scope"]
     COLLECT --> CHECK["Schema / population / time check"]
-    CHECK --> STORE["Kho evidence phân quyền"]
+    CHECK --> STORE["Access-controlled evidence store"]
     STORE --> VERIFY["Test assertion + reviewer"]
     VERIFY --> REPORT["Assurance verdict"]
     REPORT --> RETAIN["Retention / expiry / audit trail"]
-    RETAIN --> REVIEW["Refresh khi thay đổi hoặc đến kỳ"]
+    RETAIN --> REVIEW["Refresh upon change or schedule"]
     REVIEW --> COLLECT
 ~~~
 
-Một quy trình phù hợp gồm:
+A sound workflow includes:
 
-1. **Inventory evidence requirements:** kiểm soát nào cần evidence, nguồn, kỳ và thời hạn.
-2. **Collection:** ưu tiên tài khoản read-only, điều kiện API được phê duyệt, ghi phương pháp.
-3. **Data quality checks:** đối soát population, missing fields, timestamp, parse errors.
-4. **Validation:** chạy test, gắn result PASS/FAIL/INCONCLUSIVE đúng assertion.
-5. **Protection:** mã hóa khi cần, giới hạn quyền, audit truy cập, giữ integrity metadata.
-6. **Retention:** giữ theo chính sách và nghĩa vụ áp dụng; không lưu dữ liệu nhạy cảm vô hạn.
-7. **Reassessment:** khi source đổi, control đổi hoặc dữ liệu hết hạn phải thu lại.
-8. **Deletion/archival:** xử lý expiry có chứng cứ và điều kiện giữ hợp lệ.
+1. **Inventory evidence requirements:** which controls need evidence, sources, periods, and deadlines.
+2. **Collection:** favor read-only accounts, approved API conditions, document methods.
+3. **Data quality checks:** reconcile populations, missing fields, timestamps, parse errors.
+4. **Validation:** run tests, assign `PASS/FAIL/INCONCLUSIVE` strictly per assertion.
+5. **Protection:** encrypt as needed, restrict permissions, audit accesses, preserve integrity metadata.
+6. **Retention:** retain per policy and applicable obligations; never store sensitive data indefinitely.
+7. **Reassessment:** when sources change, controls change, or data expires, re-collect.
+8. **Deletion/archival:** execute expiry with evidence and valid hold checks.
 
-### 6.6. Evidence đã bị biến đổi phải có trace
+### 6.6. Transformed evidence must leave a trace
 
-Log thô, log đã normalize và báo cáo tổng hợp có thể khác byte nhưng vẫn liên quan cùng một sự kiện. Nếu evidence được redacted hoặc chuyển định dạng, cần mô tả:
+Raw logs, normalized logs, and summary reports differ byte-for-byte yet represent the same events. If evidence is redacted or reformatted, document:
 
-- Original reference và quyền xem.
-- Transformation version, thời điểm, actor và quy tắc.
-- Digest của bản gốc và bản đã chuyển nếu cần.
-- Số bản ghi trước/sau, field bị ẩn và lý do.
-- Cách auditor đối chiếu lại khi được phép.
+- Original reference and view permissions.
+- Transformation version, timestamp, actor, and rules.
+- Digests of original and transformed copies where needed.
+- Record counts before/after, hidden fields, and rationale.
+- How authorized auditors can reconcile back.
 
-Điều này đặc biệt quan trọng với log chứa dữ liệu cá nhân, kết quả pentest, hồ sơ HR và artifact nhà cung cấp.
+This matters especially for logs carrying personal data, pentest outputs, HR records, and vendor artifacts.
 
-### 6.7. Giới hạn kết luận về integrity
+### 6.7. Limits of integrity conclusions
 
-Checksum/hash có thể chứng minh file đang kiểm khớp với một giá trị tham chiếu đáng tin. Nếu attacker sửa được **cả file và checksum**, việc đối chiếu có thể bị đánh lừa. Chữ ký số giúp gắn với một signer theo mô hình khóa nhưng không chứng minh sự kiện nguồn đã trung thực hoặc không thiếu record. Để chứng minh audit trail theo kỳ cần xem **population, source completeness, checkpoint, trust boundary và chain of custody**.
+Checksums/hashes prove an inspected file matches a trusted reference value. If an attacker modifies **both the file and the checksum**, comparisons can be fooled. Digital signatures bind to a signer per key model yet do not prove source events were truthful or zero records were dropped. Proving an audit trail over a period requires inspecting **population, source completeness, checkpoints, trust boundaries, and chain of custody**.
 
-## 7. Continuous compliance monitoring và phát hiện drift
+## 7. Continuous compliance monitoring and drift detection
 
-### 7.1. Compliance drift là gì?
+### 7.1. What is compliance drift?
 
-**Drift** là tình trạng hệ thống, hành vi, control hoặc phạm vi nghĩa vụ thay đổi khiến trạng thái hiện tại khác trạng thái đã được đánh giá hoặc kỳ vọng, ví dụ:
+**Drift** occurs when systems, behaviors, controls, or obligation scopes shift so current state diverges from assessed or expected state, e.g.:
 
-- Tài khoản privileged mới không nằm trong chính sách MFA.
-- Bucket mới không có encryption hoặc retention như baseline bắt buộc.
-- Cloud account mới không gửi log đến kho trung tâm.
-- Log retention bị rút ngắn, dữ liệu bị xóa ngoài quy trình.
-- Rule phát hiện bị tắt vì giảm false positives.
-- Một dịch vụ xử lý dữ liệu cá nhân chuyển region hoặc thêm subprocessor chưa đánh giá.
-- Kỳ access review, DR test hoặc pen test bị trễ so với quy định.
-- Một ngoại lệ hết hạn nhưng chưa được xử lý.
-- Auditor xác định requirement đổi nhưng control mapping chưa cập nhật.
+- A new privileged account falls outside MFA policies.
+- A new bucket lacks baseline-mandated encryption or retention.
+- A new cloud account fails to ship logs centrally.
+- Log retention is shortened, or data deleted out of process.
+- Detection rules get disabled to cut false positives.
+- A service handling personal data switches regions or adds an unassessed subprocessor.
+- Access reviews, DR tests, or pentests fall behind schedule.
+- An exception expires unhandled.
+- Auditors note a requirement changed without updating control mappings.
 
-Phải giám sát **trạng thái kỹ thuật và nghĩa vụ quy trình**, không chỉ scan cấu hình cloud.
+Monitor both **technical states and procedural obligations**, not merely cloud config scans.
 
-### 7.2. Các loại tín hiệu
+### 7.2. Types of signals
 
-| Tín hiệu | Đối tượng | Ví dụ chỉ số |
+| Signal | Target | Example Metric |
 |---|---|---|
-| **Configuration posture** | IAM, storage, network, logging, encryption | Số tài sản vi phạm baseline / tổng tài sản |
-| **Inventory coverage** | Account, cluster, service, danh tính, dữ liệu | Asset không có control owner hoặc telemetry |
-| **Operational execution** | Review quyền, backup restore, incident exercise | Kỳ cần thực hiện so với kỳ đã có evidence |
-| **Pipeline/data quality** | Log agent, collector, parser, evidence collector | Last-seen, missing fields, queue lag, drop |
-| **Change events** | Deploy, policy, architecture, vendor, data flow | Change cần reassessment nhưng chưa hoàn tất |
-| **Finding/exception** | Ticket, accepted risk, remediation | Quá hạn, chưa retest, ngoại lệ hết hạn |
-| **Independent assurance** | Audit nội bộ/độc lập, pen test | Findings, scope và action closure |
-| **Legal/contractual change** | Nghĩa vụ đã được xác minh | Yêu cầu mới/đổi cần mapping và review |
+| **Configuration posture** | IAM, storage, network, logging, encryption. | Assets violating baseline / total assets. |
+| **Inventory coverage** | Accounts, clusters, services, identities, data. | Assets lacking control owners or telemetry. |
+| **Operational execution** | Access reviews, backup restores, incident drills. | Required periods vs. periods holding evidence. |
+| **Pipeline/data quality** | Log agents, collectors, parsers, evidence collectors. | Last-seen, missing fields, queue lag, drops. |
+| **Change events** | Deploys, policies, architecture, vendors, data flows. | Changes needing reassessment yet unfinished. |
+| **Findings/exceptions** | Tickets, accepted risks, remediation. | Overdue items, awaiting retests, expired exceptions. |
+| **Independent assurance** | Internal/independent audits, pentests. | Findings, scope, and action closures. |
+| **Legal/contractual changes** | Verified obligations. | New/changed requirements needing mapping and review. |
 
-Một hệ thống chỉ thu cấu hình kỹ thuật sẽ không tự nhìn thấy lỗi **không có hồ sơ review đúng kỳ** hoặc **hợp đồng đổi nghĩa vụ**.
+Systems collecting only technical configs miss errors like **missing periodic review records** or **changed contractual obligations**.
 
-### 7.3. Chọn tần suất theo rủi ro
+### 7.3. Risk-based cadence selection
 
-Một ví dụ operating cadence:
+An example operating cadence:
 
-| Loại kiểm soát | Cách giám sát khả thi | Cần xác định thêm |
+| Control Type | Feasible Monitoring | Further Clarification Needed |
 |---|---|---|
-| MFA cho admin | Kiểm tra liên tục khi đổi principal/role, đối soát theo kỳ | Có đường local, API, break-glass không? |
-| Storage encryption | Policy-as-code trước deploy và kiểm tra cấu hình sau deploy | Key responsibility và dữ liệu legacy |
-| Security logging | Synthetic event/heartbeat, drop metrics, alert khi tắt sink | Nguồn ít event, late arrival và data quality |
-| Vulnerability management | Scan định kỳ và theo thay đổi, tracking remediation | Coverage của scan và ngoại lệ đã phê duyệt |
-| Access review | Review theo kỳ yêu cầu và audit hồ sơ hoàn thành | Population và quyền thừa kế |
-| DR readiness | Restore component và diễn tập đầu cuối theo BIA/risk | Scenario, RTO/RPO, data integrity |
-| Vendor assurance | Rà soát theo risk tier và khi có thay đổi trọng yếu | Data flow, subprocessor, audit report scope |
-| Contractual obligation | Theo dõi lifecycle hợp đồng và amendments | Người diễn giải điều khoản và thời điểm hiệu lực |
+| Admin MFA | Continuous check on principal/role changes, periodic reconciliation. | Local, API, or break-glass paths? |
+| Storage encryption | Pre-deploy policy-as-code plus post-deploy config checks. | Key responsibility and legacy data. |
+| Security logging | Synthetic events/heartbeats, drop metrics, alerts on sink disablement. | Low-volume sources, late arrivals, and data quality. |
+| Vulnerability management | Periodic and change-driven scans, remediation tracking. | Scan coverage and approved exceptions. |
+| Access reviews | Reviews at required cadence and completion record audits. | Population and inherited privileges. |
+| DR readiness | Component restores and end-to-end drills per BIA/risk. | Scenarios, RTO/RPO, data integrity. |
+| Vendor assurance | Reviews per risk tier and upon material changes. | Data flows, subprocessors, audit report scopes. |
+| Contractual obligations | Track contract lifecycles and amendments. | Clause interpreter and effective dates. |
 
-Không có tần suất “hàng ngày” đúng cho mọi loại control. Continuous assurance là **khả năng nhận biết và phản ứng kịp thời theo rủi ro**, kết hợp automation, review theo kỳ và kiểm tra theo trigger.
+No single "daily" frequency fits all controls. Continuous assurance is **the capability to detect and respond timely per risk**, combining automation, periodic reviews, and trigger-based checks.
 
-### 7.4. Tín hiệu phải có phương án xử lý
+### 7.4. Signals must drive handling plans
 
-Một cảnh báo posture không nên dừng ở “red” trên dashboard. Mỗi alert có thể cần:
+A posture alert should not stop at turning "red" on a dashboard. Each alert may need:
 
-- Control ID và obligation mapping.
+- Control ID and obligation mapping.
 - Asset ID, owner, production/sensitivity context.
-- Cấu hình kỳ vọng so với observed; timestamp và rule version.
-- Evidence ID/truy vấn xác nhận.
-- Mức rủi ro và hạn xử lý theo chính sách.
-- Biện pháp tự khắc phục nếu an toàn, hoặc ticket/escalation.
-- Exception hợp lệ nếu có; không giấu trạng thái risk acceptance.
-- Kết quả retest sau thay đổi và lịch sử sự kiện.
+- Expected vs. observed configuration; timestamp and rule version.
+- Confirming evidence ID/query.
+- Risk tier and policy remediation SLA.
+- Safe auto-remediation if applicable, or ticket/escalation.
+- Valid exceptions if any; never hide risk acceptance states.
+- Post-change retest outcome and event history.
 
-Nếu hệ thống **tự sửa cấu hình** bằng một policy enforcement, cần có change/audit trail, kiểm soát tác động nghiệp vụ và khả năng rollback. Không tự xóa resource hoặc chặn production một cách mù quáng chỉ để dashboard PASS.
+If systems **auto-remediate configurations** via policy enforcement, require change/audit trails, business-impact safeguards, and rollback capabilities. Never blindly delete resources or block production just to make dashboards pass.
 
-### 7.5. False positive, false negative và silent failure
+### 7.5. False positives, false negatives, and silent failures
 
-- **False positive:** công cụ báo vi phạm vì không hiểu ngoại lệ hợp lệ hoặc field được đổi tên.
-- **False negative:** control thật sự sai nhưng rule bỏ sót đường bypass hoặc tài sản ngoài inventory.
-- **Silent failure:** collector ngừng thu, parser lỗi, engine không chạy mà dashboard vẫn hiển thị kết quả cũ.
+- **False positive:** tool flags violation because it misunderstands valid exceptions or renamed fields.
+- **False negative:** control genuinely fails yet rules miss bypass paths or uninventoried assets.
+- **Silent failure:** collector stops collecting, parser breaks, or engine stalls while dashboards keep displaying stale results.
 
-Assurance cần kiểm tra **sức khỏe của công cụ assurance**, gồm last successful scan, số nguồn kỳ vọng, số asset được đánh giá, error rate, phiên bản rule và test canary. Một dashboard 100% PASS với **0 tài sản được kiểm** là trạng thái rủi ro, không phải kết quả tốt.
+Assurance must monitor **the health of assurance tooling itself**, tracking last successful scan, expected source counts, evaluated asset counts, error rates, rule versions, and canary tests. A 100% `PASS` dashboard with **0 checked assets** is a risk state, not a good result.
 
-## 8. Gắn compliance vào thay đổi kỹ thuật và DevSecOps
+## 8. Embedding compliance into engineering changes and DevSecOps
 
-### 8.1. Shift-left và runtime verification
+### 8.1. Shift-left and runtime verification
 
-Hai hướng bổ sung nhau:
+Two complementary approaches:
 
-- **Shift-left:** kiểm chứng yêu cầu trước triển khai qua architecture review, code review, IaC scanning, policy-as-code, unit/integration test.
-- **Runtime continuous validation:** xác minh trạng thái thực tế sau deploy, qua inventory, effective permissions, logging và kiểm tra vận hành.
+- **Shift-left:** verify requirements pre-deploy via architecture reviews, code reviews, IaC scanning, policy-as-code, unit/integration tests.
+- **Runtime continuous validation:** verify actual post-deploy states via inventories, effective permissions, logging, and operational checks.
 
-Không nên coi CI/CD PASS là bằng chứng duy nhất. Runtime có thể bị đổi trực tiếp qua console, drift vì provider, sự cố hoặc có asset ngoài IaC.
+Never treat CI/CD `PASS` as sole evidence. Runtime can shift via direct console edits, provider drift, incidents, or assets created outside IaC.
 
-### 8.2. Các điểm chặn trong delivery pipeline
+### 8.2. Control gates in the delivery pipeline
 
 ~~~mermaid
 flowchart LR
@@ -508,324 +508,324 @@ flowchart LR
     DESIGN --> CODE["Code / IaC / policy"]
     CODE --> TEST["Automated control tests"]
     TEST --> GATE{"Critical requirements pass?"}
-    GATE -- "Không" --> FIX["Sửa / phê duyệt exception theo policy"]
+    GATE -- "No" --> FIX["Fix / approve exception per policy"]
     FIX --> TEST
-    GATE -- "Có" --> DEPLOY["Deploy / change record"]
+    GATE -- "Yes" --> DEPLOY["Deploy / change record"]
     DEPLOY --> RUNTIME["Verify effective state"]
     RUNTIME --> EV["Evidence + change-linked assessment"]
     EV --> MON["Drift monitoring"]
     MON --> REQ
 ~~~
 
-Ví dụ khi tạo cloud account mới:
+Example when onboarding a new cloud account:
 
-1. Provisioning yêu cầu owner, environment, data class.
-2. Account phải nhận baseline IAM, logging, monitoring và backup theo scope.
-3. Policy-as-code kiểm tra cấu hình trước khi bàn giao.
-4. Synthetic event kiểm tra log đi đến hệ thống trung tâm.
-5. Runtime scanner xác minh effective configuration.
-6. Evidence liên kết account ID, change ID, test ID và control version.
-7. Chỉ đóng onboarding khi critical gates đạt hoặc có quyết định ngoại lệ đúng quyền hạn.
+1. Provisioning requires owner, environment, data class.
+2. Account must receive baseline IAM, logging, monitoring, and backups per scope.
+3. Policy-as-code checks configuration before handover.
+4. Synthetic events verify logs reach central systems.
+5. Runtime scanners verify effective configurations.
+6. Evidence links account ID, change ID, test ID, and control version.
+7. Close onboarding only when critical gates pass or an authorized exception exists.
 
-### 8.3. Các thay đổi cần impact assessment
+### 8.3. Changes requiring impact assessments
 
-- Thêm/mở rộng xử lý dữ liệu cá nhân hoặc dữ liệu nhạy cảm.
-- Đổi phạm vi lưu trữ, region, retention hoặc KMS.
-- Thêm account, identity, role, đặc quyền hoặc đường hỗ trợ vendor.
-- Thay architecture từ VM sang container/serverless hoặc hybrid cloud.
-- Thêm SaaS, subprocessor hoặc tích hợp API.
-- Đổi logging, backup, vulnerability management hoặc incident response.
-- Thay policy/standard/contract hoặc risk acceptance.
-- Mua lại, hợp nhất hoặc phân tách pháp nhân/hệ thống.
+- Adding/expanding personal or sensitive data processing.
+- Changing storage scope, regions, retention, or KMS.
+- Adding accounts, identities, roles, privileges, or vendor support routes.
+- Shifting architecture from VMs to containers/serverless or hybrid cloud.
+- Adding SaaS, subprocessors, or API integrations.
+- Altering logging, backups, vulnerability management, or incident response.
+- Updating policies/standards/contracts or risk acceptances.
+- M&A, consolidation, or entity/system splits.
 
-Một thay đổi không liên quan tới code, ví dụ hợp đồng khách hàng bổ sung yêu cầu thông báo sự cố, vẫn có thể làm thay đổi control obligation và playbook.
+A non-code change—such as a customer contract adding incident notification clauses—can still alter control obligations and playbooks.
 
-### 8.4. Gating có giới hạn và quản trị rủi ro
+### 8.4. Bounded gating and risk governance
 
-Không nên chặn mọi deployment khi một dashboard bất kỳ báo đỏ. Cần phân loại:
+Do not halt every deployment whenever any random dashboard turns red. Classify:
 
-- **Critical gate** liên quan dữ liệu/đặc quyền/nghĩa vụ bắt buộc: không được bỏ qua ngoài cơ chế phê duyệt được định nghĩa.
-- **Remediation có hạn** cho sai lệch không trọng yếu hoặc không trực tiếp ảnh hưởng go-live.
-- **Exception:** có scope, reason, compensating control, approver và expiry.
-- **False positive:** xử lý nguồn đánh giá, không tạo đường bỏ qua vĩnh viễn.
-- **Emergency change:** vẫn phải có owner, ghi nhận lý do, theo dõi và kiểm tra sau triển khai.
+- **Critical gates** involving sensitive data/privileges/mandatory obligations: non-bypassable outside defined approval mechanisms.
+- **Time-bound remediation** for minor deviations not directly blocking go-live.
+- **Exceptions:** scoped, justified, compensating-controlled, approved, and expiring.
+- **False positives:** fix evaluation sources rather than creating permanent bypasses.
+- **Emergency changes:** still need owners, logged reasons, tracking, and post-deploy checks.
 
-Gating là một phần quản trị thay đổi, không phải công cụ tự tạo quyền miễn trừ compliance.
+Gating is part of change governance, not a tool to manufacture compliance waivers.
 
-## 9. Audit readiness quanh năm
+## 9. Year-round audit readiness
 
-### 9.1. Audit readiness là kết quả của vận hành
+### 9.1. Audit readiness is an operational byproduct
 
-Tổ chức chuẩn bị cho kỳ audit tốt hơn khi có sẵn:
+Organizations prepare smoothly when maintaining:
 
-- Danh mục yêu cầu, scope, trách nhiệm và phiên bản.
-- Control register kèm assertion, tần suất, owner và kỳ bằng chứng.
-- Evidence manifest có thể truy vết lại source/test.
-- Lịch thay đổi control và những ngoại lệ trong kỳ.
-- Finding register, risk acceptance và các kết quả retest.
-- Kết quả independent test, vendor review và bài tập DR/IR phù hợp.
-- Hồ sơ chứng minh những người có quyền đã thực sự thực hiện review, approval và corrective actions.
+- Requirement catalogs, scope, accountability, and versions.
+- Control registers with assertions, cadences, owners, and evidence windows.
+- Evidence manifests traceable back to sources/tests.
+- History of control changes and in-period exceptions.
+- Finding registers, risk acceptances, and retest outcomes.
+- Independent test outputs, vendor reviews, and DR/IR drills.
+- Records proving authorized personnel actually ran reviews, approvals, and corrective actions.
 
-Một **bộ tài liệu đã hoàn chỉnh vào cuối kỳ** phải phản ánh đúng điều đã xảy ra trong kỳ, không được dựng lại hồ sơ lịch sử như thể control đã thực hiện đúng hạn khi thực tế không có.
+A **completed end-of-period document package** must faithfully mirror what happened during the period—never backdate records as if controls executed on time when they didn't.
 
-### 9.2. Readiness review nên hỏi gì?
+### 9.2. Questions a readiness review should ask
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Nghĩa vụ nào áp dụng và tại sao? | Obligation register, source reference, legal/contract assessment |
-| Scope có khớp thực tế không? | Service/data/asset inventory, data flow và vendor register |
-| Controls nào được dùng đáp ứng? | Mapping, control objective, version và ownership |
-| Control đã hoạt động khi nào? | Operational record, log, approval, test timestamps |
-| Những tài sản nào chưa được kiểm? | Population reconciliation, data quality dashboard |
-| Có ngoại lệ hoặc finding nào? | Risk register, exception, CAPA, retest |
-| Control nào thay đổi trong kỳ? | Change records, policy/architecture diff |
-| Bằng chứng có bảo vệ/truy xuất được không? | Evidence manifest, ACL, retention, collection method |
-| Kết quả trước đó còn hiệu lực? | Drift checks, change impact review, refresh evidence |
+| Which obligations apply and why? | Obligation register, source references, legal/contract assessments. |
+| Does scope match reality? | Service/data/asset inventories, data flows, and vendor registers. |
+| Which controls fulfill them? | Mappings, control objectives, versions, and ownership. |
+| When did controls operate? | Operational records, logs, approvals, test timestamps. |
+| Which assets remain unchecked? | Population reconciliations, data quality dashboards. |
+| What exceptions or findings exist? | Risk registers, exceptions, CAPAs, retests. |
+| Which controls changed mid-period? | Change records, policy/architecture diffs. |
+| Is evidence protected and retrievable? | Evidence manifests, ACLs, retention, collection methods. |
+| Do prior results remain valid? | Drift checks, change impact reviews, refreshed evidence. |
 
-### 9.3. Đừng đánh đồng report độc lập với compliance toàn tổ chức
+### 9.3. Do not equate independent reports with enterprise-wide compliance
 
-Một báo cáo SOC 2, chứng nhận ISO/IEC 27001 hoặc báo cáo đánh giá độc lập có thể hỗ trợ assurance trong **scope và kỳ được mô tả**. Cần kiểm tra:
+A SOC 2 report, ISO/IEC 27001 certificate, or independent review report supports assurance within its **described scope and period**. Verify:
 
-- Đúng dịch vụ, pháp nhân, region, môi trường, hoạt động.
-- Criteria áp dụng, loại báo cáo và kỳ hiệu lực.
-- Ngoại lệ, ý kiến kiểm tra và hạng mục bị loại trừ.
-- Các controls bổ sung mà khách hàng hoặc nhà cung cấp phụ phải vận hành.
-- Các thay đổi từ lúc báo cáo kết thúc đến thời điểm ra quyết định.
+- Exact services, legal entities, regions, environments, and activities.
+- Applicable criteria, report type, and validity window.
+- Exceptions, audit opinions, and excluded items.
+- Complementary controls that customers or sub-vendors must operate.
+- Changes occurring between report close and current decision time.
 
-Không suy ra “không có lỗ hổng” hoặc “mọi yêu cầu đã đạt” chỉ từ logo chứng nhận hay kết quả pass của một audit.
+Never infer "zero vulnerabilities" or "all requirements met" merely from a certification badge or one passing audit.
 
-### 9.4. Báo cáo định kỳ dựa trên bằng chứng
+### 9.4. Evidence-based periodic reporting
 
-Một báo cáo tháng/quý hữu ích nên tách:
+A helpful monthly/quarterly report separates:
 
-1. **Applicability update:** yêu cầu mới/đổi, hợp đồng, scope.
-2. **Control coverage:** có bao nhiêu assertion đã được kiểm và đạt trong kỳ.
-3. **Evidence status:** đủ, thiếu, hết hạn, chưa thể truy xuất.
-4. **Control failures:** loại control, asset, risk, tuổi finding.
-5. **Remediation:** tiến độ correction, CAPA, tỷ lệ retest đạt.
-6. **Exceptions:** còn hiệu lực, sắp hết hạn, quá hạn.
-7. **Material changes:** tác động từ cloud, data, identity và vendor.
-8. **Decisions required:** điểm phải phê duyệt hoặc đầu tư, rủi ro còn lại.
-9. **Scope/limitations:** những gì chưa được đánh giá hoặc không thể kết luận.
+1. **Applicability updates:** new/changed requirements, contracts, scope.
+2. **Control coverage:** how many assertions were tested and passed in period.
+3. **Evidence status:** complete, missing, expired, unretrievable.
+4. **Control failures:** control type, assets, risk, finding age.
+5. **Remediation:** correction progress, CAPA, passing retest rate.
+6. **Exceptions:** active, expiring soon, overdue.
+7. **Material changes:** impacts from cloud, data, identity, and vendors.
+8. **Decisions required:** items needing approval or funding, residual risks.
+9. **Scope/limitations:** what remains unassessed or inconclusive.
 
-Dashboard có thể hỗ trợ đọc nhanh, nhưng báo cáo cần giữ **mẫu số, kỳ, phương pháp và limitations**, tránh tạo cảm giác chính xác giả.
+Dashboards aid quick reading, yet reports must retain **denominators, periods, methods, and limitations** to avoid false precision.
 
-## 10. Ownership và mô hình phối hợp duy trì compliance
+## 10. Ownership and collaborative models for maintaining compliance
 
-Một tổ chức có thể có đội compliance riêng nhưng khả năng đáp ứng yêu cầu thực tế thường nằm ở **người thiết kế, triển khai và vận hành hệ thống**. Nếu không xác định trách nhiệm, nghĩa vụ dễ bị hiểu là “việc của auditor” và chỉ được chú ý vào kỳ đánh giá.
+### 10.1. Commonly needed roles
 
-### 10.1. Các vai trò thường cần
+An organization may have a dedicated compliance team, yet real fulfillment rests with **those who design, deploy, and operate systems**. Without clear accountability, obligations get dismissed as "the auditor's job" and noticed only during audit season.
 
-| Vai trò | Trách nhiệm chủ yếu | Ví dụ hoạt động |
+| Role | Primary Responsibility | Example Activities |
 |---|---|---|
-| **Business/service owner** | Chịu trách nhiệm rủi ro và kết quả đối với dịch vụ | Phê duyệt criticality, scope và ưu tiên remediation |
-| **Legal / regulatory compliance** | Theo dõi, diễn giải nghĩa vụ pháp lý/hợp đồng trong thẩm quyền | Review applicability, effective dates, nghĩa vụ báo cáo |
-| **Security governance / GRC** | Quản lý control framework, register, policy và quy trình ngoại lệ | Control mapping, compliance calendar, dashboard |
-| **Control owner** | Chịu trách nhiệm control đáp ứng objective | Access review, backup protection hoặc logging retention |
-| **Engineering / platform / operations** | Triển khai, vận hành, thu telemetry và sửa kỹ thuật | IaC, runtime validation, remediation deployment |
-| **Security assurance assessor** | Kiểm chứng assertion, chất lượng evidence và retest | Thiết kế phép kiểm, ghi verdict có scope |
-| **Internal / external auditor** | Đánh giá theo mandate, kỳ và tiêu chí độc lập phù hợp | Kiểm tra evidence, lập observation/finding |
-| **Privacy / data protection** | Đánh giá nghĩa vụ liên quan dữ liệu cá nhân theo vai trò | Data mapping, retention và xử lý quyền dữ liệu |
-| **Third-party / procurement owner** | Quản lý phụ thuộc hợp đồng và thay đổi nhà cung cấp | Risk tier, kiểm tra subprocessor, reassessment |
-| **Risk acceptance authority** | Quyết định xử lý rủi ro trong giới hạn quyền hạn | Phê duyệt ngoại lệ có điều kiện và expiry |
+| **Business/service owner** | Accountable for service risks and outcomes. | Approve criticality, scope, and remediation priorities. |
+| **Legal / regulatory compliance** | Track and interpret legal/contractual obligations within authority. | Review applicability, effective dates, reporting duties. |
+| **Security governance / GRC** | Manage control frameworks, registers, policies, and exception workflows. | Control mapping, compliance calendars, dashboards. |
+| **Control owner** | Accountable for controls meeting objectives. | Access reviews, backup protection, or log retention. |
+| **Engineering / platform / operations** | Implement, operate, collect telemetry, and deploy technical fixes. | IaC, runtime validation, remediation deployment. |
+| **Security assurance assessor** | Verify assertions, evidence quality, and retests. | Design tests, record scoped verdicts. |
+| **Internal / external auditor** | Assess per mandate, period, and appropriate independent criteria. | Inspect evidence, draft observations/findings. |
+| **Privacy / data protection** | Assess personal-data obligations by role. | Data mapping, retention, and data-rights handling. |
+| **Third-party / procurement owner** | Manage contractual dependencies and vendor changes. | Risk tiers, subprocessor checks, reassessments. |
+| **Risk acceptance authority** | Decide risk treatments within delegated limits. | Approve conditional exceptions and expiries. |
 
-Tên đội có thể khác, nhưng cần phân biệt **ai thực hiện control**, **ai xác minh** và **ai quyết định risk acceptance**. Không mặc định bộ phận compliance có thể sửa IAM hay audit pipeline nếu họ không sở hữu công cụ.
+Team names vary, yet distinguish **who operates controls**, **who verifies**, and **who decides risk acceptance**. Never assume compliance teams can fix IAM or audit pipelines if they do not own the tools.
 
-### 10.2. RACI tham khảo
+### 10.2. Reference RACI
 
-RACI dùng R = Responsible (thực hiện), A = Accountable (chịu trách nhiệm cuối cho quyết định/đầu ra), C = Consulted (tham vấn), I = Informed (được thông báo).
+RACI uses R = Responsible (executes), A = Accountable (ultimately owns decision/output), C = Consulted, I = Informed.
 
-| Hoạt động | Legal/Compliance | Service owner | Control owner | Security assurance | Risk owner |
+| Activity | Legal/Compliance | Service Owner | Control Owner | Security Assurance | Risk Owner |
 |---|---|---|---|---|---|
-| Diễn giải applicability pháp lý | **A/R** | C | C | C | I |
-| Chốt phạm vi asset/data của dịch vụ | C | **A/R** | R | C | I |
-| Triển khai control kỹ thuật | I | A | **R** | C | I |
-| Thực hiện control định kỳ | I | A | **R** | C | I |
-| Kiểm tra hiệu lực/evidence | C | I | C | **A/R** | I |
-| Khắc phục finding | I | A | **R** | C | I |
-| Chấp nhận residual risk đúng quyền | C | C | C | C | **A/R** |
-| Báo cáo cấp quản lý | R | C | C | R | **A** theo governance |
+| Interpret legal applicability | **A/R** | C | C | C | I |
+| Lock service asset/data scope | C | **A/R** | R | C | I |
+| Deploy technical controls | I | A | **R** | C | I |
+| Execute periodic controls | I | A | **R** | C | I |
+| Verify effectiveness/evidence | C | I | C | **A/R** | I |
+| Remediate findings | I | A | **R** | C | I |
+| Accept residual risk within authority | C | C | C | C | **A/R** |
+| Management reporting | R | C | C | R | **A** per governance |
 
-Bảng chỉ minh họa. Trong thực tế, **mỗi quyết định nên có một accountable owner rõ ràng** theo governance được phê duyệt. Không áp cứng RACI nếu làm mất các yêu cầu độc lập của kiểm toán.
+This table is illustrative only. In practice, **each decision needs one clear accountable owner** per approved governance. Never force-fit a RACI if it compromises audit independence requirements.
 
-### 10.3. Kiểm soát kế thừa và control dùng chung
+### 10.3. Inherited controls and shared controls
 
-Một tổ chức nhiều dịch vụ thường có **central control** như SSO/MFA, SIEM, vulnerability scanner hoặc platform backup. Service owner có thể dựa vào control tập trung nếu:
+Multi-service organizations often rely on **central controls** like SSO/MFA, SIEM, vulnerability scanners, or platform backups. Service owners can lean on central controls if:
 
-1. Central control thật sự bao phủ service, môi trường và account của họ.
-2. Có evidence rõ phạm vi, kỳ, phiên bản và người vận hành.
-3. Có cam kết xử lý sự cố hoặc drift ở cả mức platform và service.
-4. Các control bổ sung tại application/customer side đã được xác định.
-5. Không có đường bypass hoặc tài sản ngoài quản trị không nằm trong mẫu số.
+1. The central control genuinely covers their service, environment, and accounts.
+2. Evidence clearly establishes scope, period, version, and operators.
+3. Incident or drift handling commitments cover both platform and service layers.
+4. Additional application/customer-side controls are explicitly identified.
+5. No bypass paths or unmanaged assets sit outside the denominator.
 
-Không nên mỗi service tự đánh PASS chỉ vì central platform có một bản chính sách tốt. Service owner cần chứng minh **onboarding và coverage** thực tế.
+Services should never mark `PASS` simply because a central platform has a nice policy document. Service owners must prove live **onboarding and coverage**.
 
-### 10.4. Control ownership khi nhân sự thay đổi
+### 10.4. Control ownership across personnel turnover
 
-Một nguy cơ compliance phổ biến là control phụ thuộc vào một cá nhân:
+A common compliance risk is single-person dependency:
 
-- Chỉ một kỹ sư biết cách xuất evidence từ cloud.
-- Chỉ một người được phép approve access review.
-- Contact của vendor hoặc auditor đã nghỉ nhưng chưa cập nhật.
-- Credential collector chưa có quy trình rotate và bàn giao.
-- Runbook nằm trong tài khoản cá nhân, không có quyền dự phòng.
+- Only one engineer knows how to export cloud evidence.
+- Only one person is authorized to approve access reviews.
+- Departed vendor or auditor contacts remain un-updated.
+- Collector credentials lack rotation and handover procedures.
+- Runbooks sit in personal accounts lacking backup permissions.
 
-Cần có owner theo **vai trò**, đại diện thay thế, quản lý quyền tối thiểu, tài liệu hóa workflow và kiểm thử khi nhân sự chủ chốt vắng mặt. Một quy trình được thiết kế để chạy hàng quý nhưng không có backup owner có thể thất bại dù hạ tầng kỹ thuật vẫn hoạt động.
+Assign **role-based** owners, backup delegates, least-privilege access, documented workflows, and test continuity when key staff are absent. Quarterly workflows lacking backup owners can fail even while infrastructure runs fine.
 
-## 11. Compliance với third-party và shared responsibility
+## 11. Compliance with third parties and shared responsibility
 
-### 11.1. Nghĩa vụ không dừng ở ranh giới công ty
+### 11.1. Obligations do not stop at company borders
 
-Khi dịch vụ phụ thuộc cloud, SaaS, outsourced operations hoặc subprocessor, cần xác định:
+When services rely on cloud, SaaS, outsourced operations, or subprocessors, determine:
 
-- Nhà cung cấp có xử lý loại dữ liệu thuộc phạm vi nghĩa vụ không?
-- Hệ thống của vendor và khách hàng giao tiếp qua quyền, key và network nào?
-- Ai thực thi encryption, access control, logging, incident notification và deletion?
-- Có yêu cầu đánh giá subcontractor, thay đổi region hoặc continuity không?
-- Bằng chứng vendor đưa ra có đúng service/region/kỳ hay chỉ là tài liệu công ty chung?
-- Những quyền hoặc cấu hình nào khách hàng phải tự bật để đạt control?
-- Nhà cung cấp có thay đổi mô hình dịch vụ làm mapping cũ không còn đúng không?
+- Does the vendor process in-scope data classes?
+- Across which permissions, keys, and networks do vendor and customer systems interact?
+- Who enforces encryption, access control, logging, incident notification, and deletion?
+- Are subcontractor reviews, region-change checks, or continuity assessments required?
+- Does vendor evidence match exact service/region/period or offer only generic corporate brochures?
+- Which settings or controls must the customer turn on itself to comply?
+- Did the vendor alter its service model, invalidating old mappings?
 
-Một nhà cung cấp “đã được kiểm toán” không có nghĩa tổ chức sử dụng tự động đáp ứng mọi nghĩa vụ.
+An "audited vendor" does not automatically mean the consuming organization meets every obligation.
 
-### 11.2. Shared responsibility matrix ví dụ
+### 11.2. Example shared responsibility matrix
 
-Giả sử doanh nghiệp dùng SaaS lưu ticket hỗ trợ khách hàng:
+Suppose an enterprise uses a SaaS for customer support tickets:
 
-| Control objective | Vendor chịu trách nhiệm | Khách hàng chịu trách nhiệm | Phép kiểm tích hợp |
+| Control Objective | Vendor Responsibility | Customer Responsibility | Integrated Check |
 |---|---|---|---|
-| Xác thực người dùng | Hỗ trợ SSO, bảo vệ đường admin do vendor quản lý | Cấu hình IdP, MFA và vòng đời user của tenant | Test login, đường bypass và phân quyền |
-| Quản lý truy cập | Cung cấp RBAC và audit | Cấp role/nhóm cho nhân viên theo nhu cầu | Effective permission review và test deny |
-| Mã hóa dữ liệu | Mã hóa nền tảng và key controls đã cam kết | Cấu hình customer-managed key khi tính năng và hợp đồng yêu cầu | Đối chiếu design, phạm vi key và test theo khả năng |
-| Security logging | Sinh log, bảo vệ log ở nền tảng | Bật export, chọn retention và giám sát tenant nếu khách hàng được giao | Synthetic event đến SIEM, nguồn và thời gian |
-| Backup/DR | Phục hồi nền tảng theo scope/SLA | Đánh giá RTO/RPO với BIA, phương án export/exit nếu cần | Review test report và ứng dụng phụ thuộc |
-| Incident handling | Điều tra và thông báo theo thỏa thuận | Tiếp nhận, quyết định, phản ứng nội bộ và nghĩa vụ tiếp theo | Communications exercise và contact test |
-| Deletion/retention | Xử lý bản sao vendor quản lý theo điều khoản | Xác định dữ liệu/hạn, thu hồi quyền, xử lý bản export | Exit checklist và confirmation có scope |
+| User authentication | Support SSO, secure vendor-managed admin paths. | Configure IdP, MFA, and tenant user lifecycle. | Test logins, bypass paths, and permissions. |
+| Access management | Provide RBAC and audit capabilities. | Assign staff roles/groups by need. | Effective permission reviews and deny tests. |
+| Data encryption | Platform encryption and committed key controls. | Configure customer-managed keys when features/contracts require. | Reconcile designs, key scopes, and test as capable. |
+| Security logging | Emit and protect platform logs. | Enable exports, select retention, and monitor tenant if delegated. | Synthetic events to SIEM, sources, and timing. |
+| Backup/DR | Recover platform per scope/SLA. | Evaluate RTO/RPO against BIA, export/exit plans as needed. | Review test reports and dependent apps. |
+| Incident handling | Investigate and notify per agreement. | Receive, decide, execute internal response and downstream duties. | Communications drills and contact tests. |
+| Deletion/retention | Handle vendor-managed copies per clauses. | Identify data/deadlines, revoke access, handle exports. | Exit checklists and scoped confirmations. |
 
-Bảng trên không phải mô hình trách nhiệm cố định cho mọi SaaS. Phải đối chiếu **hợp đồng và hướng dẫn vận hành dịch vụ được mua**.
+This table is not a fixed model for all SaaS. Always reconcile against **contracts and operational documentation of the purchased service**.
 
-### 11.3. Đánh giá evidence nhà cung cấp
+### 11.3. Assessing vendor evidence
 
-Nên phân biệt:
+Distinguish:
 
-- **Self-attestation:** mô tả tự khai, có thể dùng triage nhưng không tự đủ cho critical assertion.
-- **Chứng nhận/báo cáo độc lập:** xem scope, kỳ, ngoại lệ, subservice organizations và complementary controls.
-- **Operational evidence:** khả năng trace control trong dịch vụ thật và kỳ cần đánh giá.
-- **Test evidence:** kết quả test được phép, đủ điều kiện và không gây tác động trái phép.
-- **Bridge/period updates:** thông tin về thay đổi sau kỳ kiểm của báo cáo độc lập.
+- **Self-attestation:** self-reported descriptions; useful for triage, insufficient alone for critical assertions.
+- **Independent certifications/reports:** check scope, period, exceptions, subservice organizations, and complementary controls.
+- **Operational evidence:** ability to trace controls inside live services during the assessed period.
+- **Test evidence:** outputs from authorized tests meeting safety and non-disruption rules.
+- **Bridge/period updates:** details on changes after an independent report's close date.
 
-Nếu báo cáo SOC 2 của vendor không bao phủ add-on API đang được dùng, cần đánh giá riêng phần đó; không suy rộng. Nếu một chứng nhận ISO/IEC 27001 chỉ bao phủ ISMS cho bộ phận nhất định, cần xét phạm vi thực sự của dịch vụ.
+If a vendor's SOC 2 excludes an add-on API in use, assess that add-on separately; never extrapolate. If an ISO/IEC 27001 certificate covers only one department's ISMS, inspect exact service scope.
 
-### 11.4. Theo dõi vendor trong suốt hợp đồng
+### 11.4. Monitoring vendors throughout contract life
 
-Những trigger thường cần đánh giá lại:
+Triggers needing reassessment:
 
-- Thêm subprocessor hoặc thay nơi xử lý dữ liệu.
-- Bổ sung tích hợp có quyền đọc/ghi nhạy cảm.
-- Vendor thông báo incident, outage hoặc thay đổi control quan trọng.
-- Kỳ report độc lập mới có exceptions hoặc thay đổi scope.
-- SLA, RTO/RPO, retention hoặc nghĩa vụ thông báo thay đổi.
-- Vendor không khắc phục finding đúng hạn.
-- Gia hạn/hủy hợp đồng và thực hiện data exit.
+- Adding subprocessors or shifting data processing regions.
+- Adding integrations holding sensitive read/write scopes.
+- Vendor disclosing incidents, outages, or major control changes.
+- New independent report period reveals exceptions or scope shifts.
+- Changes to SLAs, RTO/RPO, retention, or notification obligations.
+- Vendor failing to remediate findings on schedule.
+- Contract renewals/terminations and executing data exit.
 
-**Chấm dứt hợp đồng** cũng là sự kiện compliance: cần thu hồi API keys, SSO grants, quyền truy cập hỗ trợ, kiểm tra luồng dữ liệu ngừng và có bằng chứng về export/xóa dữ liệu theo điều khoản áp dụng.
+**Contract termination** is also a compliance event: revoke API keys, SSO grants, support access, confirm data flows stopped, and secure export/deletion evidence per applicable clauses.
 
-## 12. Quản lý findings, corrective actions và risk acceptance
+## 12. Managing findings, corrective actions, and risk acceptance
 
-### 12.1. Phân biệt các tình trạng
+### 12.1. Distinguishing statuses
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| **Control PASS_WITH_SCOPE** | Bằng chứng hỗ trợ assertion trong phạm vi, kỳ đã xét | 47 account trong scope kiểm thực sự đáp ứng test |
-| **Control FAIL** | Có bằng chứng điều kiện bắt buộc không đạt | Một account production không có audit logging |
-| **INCONCLUSIVE** | Chưa đủ bằng chứng để xác nhận đạt/không đạt | Agent không truy cập được ba account |
-| **NOT_TESTED** | Chưa thực hiện phép kiểm cần thiết | DR runbook tồn tại nhưng chưa diễn tập |
-| **NOT_APPLICABLE** | Điều kiện được chứng minh không áp dụng với scope | Một loại workload không tồn tại trong dịch vụ |
-| **RISK_ACCEPTED** | Sai lệch còn tồn tại nhưng có quyết định chấp nhận hợp lệ trong quyền hạn | Legacy workload có ngoại lệ tạm thời |
-| **CLOSED_VERIFIED** | Remediation đã được retest và phê duyệt đóng | Test mới chứng minh toàn population đạt assertion |
+| **Control PASS_WITH_SCOPE** | Evidence supports assertion within checked scope and period. | 47 in-scope accounts genuinely pass checks. |
+| **Control FAIL** | Evidence proves mandatory condition unmet. | One production account lacks audit logging. |
+| **INCONCLUSIVE** | Insufficient evidence to confirm pass/fail. | Agent cannot access three accounts. |
+| **NOT_TESTED** | Required test not yet performed. | DR runbook exists yet undrilled. |
+| **NOT_APPLICABLE** | Conditions proven inapplicable to scope. | Workload type absent from service. |
+| **RISK_ACCEPTED** | Deviation persists yet holds valid acceptance within authority. | Legacy workload holds temporary exception. |
+| **CLOSED_VERIFIED** | Remediation retested and approved closed. | Fresh test proves full population meets assertion. |
 
-**Risk acceptance là quyết định quản trị**, không phải trạng thái control đạt về kỹ thuật. Một nghĩa vụ không cho phép ngoại lệ vẫn phải được xử lý theo yêu cầu tương ứng dù nội bộ muốn chấp nhận rủi ro.
+**Risk acceptance is a governance decision**, not a technical passing control state. Non-waivable obligations must still be remediated per requirements regardless of internal appetite to accept risk.
 
-### 12.2. Cấu trúc finding có thể hành động
+### 12.2. Actionable finding structure
 
-Finding nên có:
+Findings should state:
 
-1. **Criterion:** nghĩa vụ/control version áp dụng.
-2. **Condition:** điều quan sát được, số asset và kỳ.
-3. **Evidence:** ID, nguồn, phương pháp kiểm, quality.
-4. **Scope/limitation:** phần đã xác minh và phần chưa kiểm.
-5. **Effect/risk:** impact có thể xảy ra, tách impact thực tế.
-6. **Cause:** nguyên nhân đã xác minh hoặc giả thuyết cần RCA.
-7. **Owner/severity/due:** người thực hiện, mức ưu tiên theo risk rating.
-8. **Remediation:** correction và hành động ngăn tái diễn.
-9. **Retest assertion:** điều kiện PASS và dữ liệu cần có.
-10. **Decision history:** phê duyệt, ngoại lệ, thay đổi hạn và closure.
+1. **Criterion:** applicable obligation/control version.
+2. **Condition:** observed facts, asset counts, and period.
+3. **Evidence:** IDs, sources, test methods, quality.
+4. **Scope/limitation:** verified vs. untested portions.
+5. **Effect/risk:** potential impact separated from actual impact.
+6. **Cause:** verified cause or hypothesis needing RCA.
+7. **Owner/severity/due:** executor, risk-rated priority.
+8. **Remediation:** correction and recurrence prevention.
+9. **Retest assertion:** `PASS` conditions and needed data.
+10. **Decision history:** approvals, exceptions, deadline shifts, and closure.
 
-Không nên viết “chưa an toàn” hoặc “không compliant” chung chung khi điều kiện thực tế chỉ cho thấy một control chưa được kiểm chứng.
+Avoid vague labels like `"insecure"` or `"non-compliant"` when live facts show only an unverified control.
 
-### 12.3. Correction khác corrective action
+### 12.3. Correction differs from corrective action
 
-Giả sử ba cloud account mới không có audit sink:
+Suppose three new cloud accounts lack audit sinks:
 
-- **Correction:** bật logging cho ba account.
-- **Corrective action:** sửa provisioning workflow để account mới mặc định được tạo sink và không thể bàn giao khi test log chưa đạt.
-- **Preventive action:** đối soát inventory với log sources toàn tổ chức; tạo alert khi phát hiện account chưa onboard.
-- **Compensating control:** trong khi chờ sửa workflow, review control-plane audit nguồn độc lập theo kỳ.
-- **Retest:** xác minh ba account đã có event và tạo account test mới để kiểm chứng workflow cùng alert.
+- **Correction:** enable logging on the three accounts.
+- **Corrective action:** fix the provisioning workflow so new accounts create sinks by default and fail handover if log tests fail.
+- **Preventive action:** reconcile org inventory against log sources organization-wide; alert on un-onboarded accounts.
+- **Compensating control:** while fixing workflows, periodically review independent control-plane audits.
+- **Retest:** confirm events from the three accounts and spin up a new test account to verify workflow plus alerts.
 
-Nếu chỉ bật log cho ba account mà không sửa provisioning, finding có nguy cơ tái diễn.
+Merely turning on logs for three accounts without fixing provisioning invites recurrence.
 
-### 12.4. Retest phải đo đúng assertion
+### 12.4. Retests must measure the exact assertion
 
-Một retest cần ghi:
+A retest should document:
 
-- Phiên bản criterion/control sau sửa và scope dự kiến.
-- Population thực tế sau remediation, các thay đổi asset.
-- Data source và phương pháp test độc lập/được ủy quyền.
-- Test dương: hành vi đúng phải được cho phép/ghi nhận.
-- Test âm: đường bypass hoặc trạng thái vi phạm phải bị chặn/phát hiện.
-- Bằng chứng config và operation; lưu thời điểm và môi trường.
-- Kết quả PASS, FAIL, INCONCLUSIVE và lý do.
-- Reviewer và người phê duyệt closure.
-- Residual risk, exception còn hiệu lực và monitoring sau đóng.
+- Post-fix criterion/control version and intended scope.
+- Actual post-remediation population and asset shifts.
+- Independent/authorized data source and test method.
+- Positive test: valid behaviors permitted/recorded.
+- Negative test: bypass paths or violations blocked/detected.
+- Config and operational evidence; capture timestamp and environment.
+- `PASS`, `FAIL`, `INCONCLUSIVE` outcome and rationale.
+- Reviewer and closure approver.
+- Residual risk, active exceptions, and post-closure monitoring.
 
-Đối với control cần hoạt động trong một kỳ (ví dụ review quyền theo quý), một thay đổi procedure và walkthrough ngày đầu tiên chưa chứng minh effectiveness cả kỳ. Có thể lưu **IMPLEMENTED_PENDING_OPERATIONAL_VALIDATION** đến khi đủ evidence.
+For controls operating over a period (e.g., quarterly access reviews), a day-one procedure change and walkthrough do not prove full-period effectiveness. Track **`IMPLEMENTED_PENDING_OPERATIONAL_VALIDATION`** until period evidence accumulates.
 
 ### 12.5. Exception management
 
-Một exception hợp lệ thường có:
+A valid exception typically includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| exception_id, obligation/control_id | Truy vết rõ yêu cầu bị ảnh hưởng |
-| asset/service/scope | Giới hạn đối tượng và môi trường |
-| condition/rationale | Lý do chưa đạt và rủi ro được nhận diện |
-| owner/approver | Người chịu trách nhiệm và thẩm quyền |
-| start/end, review_date | Không để ngoại lệ vô thời hạn |
-| compensating_controls | Control bù trừ có thể kiểm chứng |
-| remediation_plan | Kế hoạch sửa, nguồn lực, hạn |
-| monitoring_trigger | Điều gì làm phải đánh giá lại sớm |
-| allowed/forbidden activities | Ví dụ chỉ sandbox, không xử lý production data |
+| `exception_id`, `obligation/control_id` | Clear traceability to impacted requirements. |
+| `asset/service/scope` | Bound targets and environments. |
+| `condition/rationale` | Why unmet and identified risk. |
+| `owner/approver` | Accountable party and authority. |
+| `start/end`, `review_date` | Prevent endless exceptions. |
+| `compensating_controls` | Verifiable mitigating measures. |
+| `remediation_plan` | Fix plan, resources, deadline. |
+| `monitoring_trigger` | What triggers early reassessment. |
+| `allowed/forbidden activities` | E.g., sandbox only, no production data. |
 
-Đội assurance cần kiểm tra cả **ngoại lệ quá hạn**, ngoại lệ tồn tại nhưng không có owner, và ngoại lệ áp dụng quá rộng khiến control bị vô hiệu hóa trên các tài sản khác.
+Assurance teams must also monitor **expired exceptions**, ownerless exceptions, and overly broad exceptions disabling controls on unrelated assets.
 
-## 13. Ví dụ kỹ thuật: kiểm tra compliance coverage bằng dữ liệu
+## 13. Technical example: verifying compliance coverage with data
 
-### 13.1. Bài toán
+### 13.1. Problem statement
 
-Một doanh nghiệp vận hành nhiều cloud account. Theo **chính sách nội bộ giả định**, mọi account production đang hoạt động phải có:
+An enterprise operates multiple cloud accounts. Under a **hypothetical internal policy**, every active production account must have:
 
 - Cloud control-plane audit logging.
-- Đường chuyển security log về trung tâm.
-- Logging retention theo kỳ riêng được phê duyệt.
-- Owner và inventory entry còn hiệu lực.
-- Alert khi logging bị tắt hoặc nguồn ngừng phát.
+- Security log routing to central storage.
+- Log retention per dedicated approved schedule.
+- Active owner and valid inventory entry.
+- Alerts when logging is disabled or sources stop emitting.
 
-Nếu chỉ truy vấn danh sách SIEM sources, account chưa onboard sẽ không xuất hiện; dashboard có thể báo 100% dù thực tế thiếu.
+Querying only the SIEM source list hides un-onboarded accounts; dashboards might report 100% despite real omissions.
 
-### 13.2. Phép đối soát theo population
+### 13.2. Population reconciliation
 
-SQL dưới đây là **pseudocode theo mô hình dữ liệu minh họa**; điều chỉnh theo schema, database và thời gian thực tế:
+The SQL below is **pseudocode on an illustrative data model**; adapt to actual schemas, databases, and timestamps:
 
 ~~~sql
 WITH required_accounts AS (
@@ -853,201 +853,201 @@ LEFT JOIN logged_accounts AS l
     ON r.account_id = l.account_id;
 ~~~
 
-**Cảnh báo quan trọng:** câu truy vấn chỉ kiểm bằng chứng onboarding/validation có trong các bảng được giả định. Nó không tự chứng minh retention, integrity hay nội dung log đầy đủ. Để kiểm control, cần các phép test riêng có evidence tương ứng; kết quả NOT_VERIFIED không tự chứng minh logging thực sự bị tắt.
+**Critical warning:** this query checks only onboarding/validation records in hypothetical tables. It proves neither retention, integrity, nor complete log contents. Verify controls via dedicated tests with matching evidence; `NOT_VERIFIED` does not automatically prove logging was actually disabled.
 
-### 13.3. Một control có nhiều phép kiểm
+### 13.3. One control requires multiple checks
 
-| Test ID | Assertion | Evidence cần thu |
+| Test ID | Assertion | Evidence to Collect |
 |---|---|---|
-| **LOG-T1** | Mọi account required có logging source được cấu hình | Organization inventory đối chiếu logging inventory |
-| **LOG-T2** | Event class bắt buộc có dữ liệu thực và đủ field | Synthetic event hoặc controlled admin change |
-| **LOG-T3** | Dữ liệu tới central store trong giới hạn độ trễ | Source event, ingestion record và timestamps |
-| **LOG-T4** | Đường xóa/sửa trái phép bị hạn chế hoặc phát hiện | Effective IAM/retention policy, controlled deny test |
-| **LOG-T5** | Khi logging bị dừng, cảnh báo đến đúng owner | Health/heartbeat fault test, alert và acknowledgment |
-| **LOG-T6** | Evidence kỳ đã lưu có integrity/scope/retention đúng | Manifest, ACL, configuration và test verification |
+| **LOG-T1** | Every required account has a configured logging source | Organization inventory reconciled with logging inventory. |
+| **LOG-T2** | Mandatory event classes emit real data with complete fields | Synthetic events or controlled admin changes. |
+| **LOG-T3** | Data reaches central store within latency bounds | Source events, ingestion records, and timestamps. |
+| **LOG-T4** | Unauthorized delete/edit paths restricted or detected | Effective IAM/retention policies, controlled deny tests. |
+| **LOG-T5** | When logging stops, alerts reach exact owners | Health/heartbeat fault tests, alerts, and acknowledgments. |
+| **LOG-T6** | Retained period evidence matches integrity/scope/retention | Manifests, ACLs, configs, and test verification. |
 
-Một control tổng **PASS** chỉ khi các assertion bắt buộc trong scope đạt. Một test chưa có evidence nên được phản ánh bằng INCONCLUSIVE hoặc NOT_TESTED theo quy ước, không bị loại khỏi bảng mà không có lý do.
+Overall control **`PASS`** requires all mandatory in-scope assertions to pass. Tests lacking evidence should appear as `INCONCLUSIVE` or `NOT_TESTED` per convention, never omitted silently.
 
-### 13.4. Kết quả ví dụ
+### 13.4. Example results
 
-Giả sử asset inventory có **50 account production**:
+Suppose asset inventory lists **50 production accounts**:
 
-- 44 account đạt đầy đủ LOG-T1..LOG-T6.
-- 2 account xác nhận thiếu log sink.
-- 3 account không thể thu bằng chứng do quyền collector bị lỗi.
-- 1 account đang chờ test alert route.
+- 44 accounts pass `LOG-T1..LOG-T6` completely.
+- 2 accounts confirmed missing log sinks.
+- 3 accounts unable to collect evidence due to collector permission errors.
+- 1 account awaiting alert-route test.
 
-Kết quả phù hợp:
+Proper breakdown:
 
-| Trạng thái | Số account | Tỷ lệ theo mẫu số 50 |
+| Status | Account Count | Share of 50 Denominator |
 |---|---:|---:|
-| Verified PASS | 44 | 88% |
-| Confirmed FAIL | 2 | 4% |
-| INCONCLUSIVE — evidence gap | 3 | 6% |
-| NOT_TESTED — pending test | 1 | 2% |
-| **Tổng population** | **50** | **100%** |
+| Verified `PASS` | 44 | 88% |
+| Confirmed `FAIL` | 2 | 4% |
+| `INCONCLUSIVE` — evidence gap | 3 | 6% |
+| `NOT_TESTED` — pending test | 1 | 2% |
+| **Total population** | **50** | **100%** |
 
-Không báo **44/46 = 95,7% compliant** mà không giải thích vì đã bỏ bốn account chưa chứng minh. Nếu báo metric “pass rate among evaluated conclusive accounts” thì phải ghi đúng mẫu số 46 và mục đích, tách khỏi **verified coverage toàn population**.
+Never report **44/46 = 95.7% compliant** unexplained, as that drops four unproven accounts. If publishing "pass rate among evaluated conclusive accounts," state the exact 46 denominator and purpose, distinct from **verified full-population coverage**.
 
-### 13.5. Giữ bằng chứng theo thời gian
+### 13.5. Retaining evidence across time
 
-Để duy trì assurance trong nhiều tháng, hệ thống kiểm tra có thể lưu:
+To sustain multi-month assurance, verification systems can store:
 
-- Snapshot inventory từng ngày/chu kỳ hoặc event tạo/xóa asset.
-- Rule version và kỳ hạn đánh giá.
-- Evidence ID, collection method và digest khi cần.
-- Kết quả mỗi assertion theo asset, timestamps và độ tin cậy.
-- Thay đổi trạng thái PASS → FAIL, nguyên nhân và ticket.
-- Thời gian khắc phục và retest PASS.
-- Khi NOT_APPLICABLE được phê duyệt hoặc scope thay đổi, giữ lịch sử quyết định.
+- Daily/periodic inventory snapshots or asset create/delete events.
+- Rule versions and assessment deadlines.
+- Evidence IDs, collection methods, and digests where needed.
+- Per-asset assertion outcomes, timestamps, and confidence levels.
+- `PASS → FAIL` transitions, causes, and tickets.
+- Remediation durations and passing retests.
+- Historical decisions when `NOT_APPLICABLE` is approved or scope changes.
 
-Điều này cho phép truy vấn: **trong giai đoạn 01–30/11, account nào từng vi phạm, vi phạm tồn tại bao lâu và ai đã phê duyệt xử lý?** Ảnh dashboard ngày 30/11 không trả lời được câu hỏi lịch sử đó.
+This supports querying: **between Nov 1 and Nov 30, which accounts violated, for how long, and who approved treatment?** A Nov 30 dashboard snapshot cannot answer historical questions.
 
-## 14. Case study 1: cloud account mới làm sai lệch kết luận tuân thủ
+## 14. Case study 1: new cloud accounts skewing compliance conclusions
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một tổ chức có dịch vụ thanh toán ở production. Chương trình compliance định kỳ yêu cầu mọi cloud account xử lý dữ liệu khách hàng phải có audit log, access controls và evidence validation. Dashboard GRC cuối tháng báo 100% log coverage.
+An enterprise runs a production payment service. Periodic compliance mandates all cloud accounts handling customer data maintain audit logs, access controls, and evidence validation. Month-end GRC dashboard shows 100% log coverage.
 
-Đội security assurance đối soát service catalog với cloud organization inventory và phát hiện **ba account vừa được tạo trong tháng chưa được onboarding vào collector**. Việc GRC báo 100% là chính xác đối với account **đang có trong dữ liệu của GRC**, nhưng không phản ánh population thật.
+Security assurance reconciles the service catalog against cloud organization inventory and finds **three accounts created mid-month were never onboarded to the collector**. GRC's 100% was accurate strictly for accounts **inside GRC's dataset**, failing to reflect real population.
 
-### 14.2. Evidence và phân tích
+### 14.2. Evidence and analysis
 
-| Evidence ID | Quan sát | Giới hạn |
+| Evidence ID | Observation | Limitation |
 |---|---|---|
-| E-101 | Service catalog có ba account mới gắn dịch vụ production | Cần xác minh effective production status |
-| E-102 | Organization inventory xác nhận account đang hoạt động | Mốc export có thể khác mốc dashboard |
-| E-103 | Collector source inventory không có ba account | Cần loại trừ alias/mapping khác |
-| E-104 | IAM/control-plane audit nguồn có event thay đổi quyền tại account A | Chỉ đại diện nhóm event đã kiểm |
-| E-105 | Tìm kiếm central store không có event với ID nguồn sau cửa sổ ingest hợp lệ | Cần kiểm filter/retention/lag |
-| E-106 | Provisioning workflow thiếu bước xác minh logging | Gợi ý root cause kỹ thuật |
-| E-107 | Dashboard chỉ đếm onboarded sources | Giải thích mẫu số sai |
+| E-101 | Service catalog lists three new accounts tied to production services | Must verify effective production status. |
+| E-102 | Organization inventory confirms accounts are active | Export timestamp may differ from dashboard's. |
+| E-103 | Collector source inventory lacks the three accounts | Must rule out alternate aliases/mappings. |
+| E-104 | Source IAM/control-plane audit shows privilege-change event in account A | Represents only checked event group. |
+| E-105 | Central store search finds zero events with source ID after valid ingest window | Must check filters/retention/lag. |
+| E-106 | Provisioning workflow lacks logging verification step | Suggests technical root cause. |
+| E-107 | Dashboard counts only onboarded sources | Explains flawed denominator. |
 
-**Confirmed condition:** ít nhất các account được kiểm chưa có bằng chứng logging central đúng yêu cầu; với account A đã xác minh một event có ở nguồn nhưng không tới đích trong kỳ kiểm. **Potential impact:** hành vi quản trị có thể không được giám sát/điều tra đủ ở các account này. **Unknown:** toàn bộ lịch sử log và hoạt động trong kỳ còn có thể được khôi phục từ nguồn hay không.
+**Confirmed condition:** at least the checked accounts lack required central logging evidence; in account A, one source event is verified absent from the central destination within the test window. **Potential impact:** administrative actions may go unmonitored/uninvestigable on these accounts. **Unknown:** whether full period log history and activities remain recoverable at source.
 
-Không kết luận "đã có breach" chỉ vì thiếu log. Không kết luận mọi event lịch sử bị mất nếu chưa kiểm tra thời gian lưu ở nguồn.
+Never conclude "a breach occurred" merely from missing logs. Never assume all historical events vanished without checking source retention.
 
-### 14.3. Quy trình xử lý
+### 14.3. Handling process
 
-1. Tạo **finding** gắn OBL-SEC-LOG-001 và các control liên quan, liệt kê phạm vi ba account.
-2. Gán severity dựa trên criticality, quyền và dữ liệu, không chỉ số lượng account.
-3. Khắc phục tức thời bằng cấu hình sink/retention và quyền phù hợp.
-4. Tạo event thử, theo dõi source → collector → SIEM → alert, ghi evidence IDs.
-5. Sửa provisioning workflow và thêm policy-as-code gate.
-6. Đối soát toàn bộ organization inventory với GRC coverage population.
-7. Thêm monitor phát hiện account mới không có collector trong thời hạn đã phê duyệt.
-8. Xác định khoảng lịch sử chưa kiểm chứng, backfill nếu có khả năng và ghi residual risk.
-9. Retest trên account mới được tạo có kiểm soát, không chỉ ba account cũ.
-10. Cập nhật dashboard với mẫu số required assets và phân loại INCONCLUSIVE/NOT_TESTED.
+1. Open a **finding** linked to `OBL-SEC-LOG-001` and related controls, scoping the three accounts.
+2. Assign severity by criticality, privileges, and data—not merely account count.
+3. Remediate immediately by configuring compliant sinks/retention and permissions.
+4. Emit test events, trace source → collector → SIEM → alerts, record evidence IDs.
+5. Fix provisioning workflow and add policy-as-code gates.
+6. Reconcile full organization inventory against GRC coverage population.
+7. Add monitors flagging new accounts lacking collectors within approved SLA.
+8. Bound unverified historical windows, backfill if possible, and record residual risk.
+9. Retest on a controlled newly created account, not just the three old accounts.
+10. Update dashboards to use required-asset denominators and `INCONCLUSIVE/NOT_TESTED` buckets.
 
-### 14.4. Kết luận assurance
+### 14.4. Assurance conclusion
 
-Một báo cáo đúng nên ghi:
+An accurate report should state:
 
-> Trong scope các cloud account production được kiểm ngày 28/11/2026, chương trình phát hiện thiếu coverage ở ba account mới. Bằng chứng xác nhận ít nhất một security audit event tại account A chưa tới kho trung tâm theo điều kiện test. Sau khắc phục, việc xác minh sink và event flow được thực hiện trong các account được nêu; operating effectiveness cho toàn kỳ chỉ được kết luận ở những phần có đủ evidence. Mẫu số dashboard đã được điều chỉnh theo inventory độc lập.
+> Within the production cloud account scope checked on 2026-11-28, the program identified missing coverage across three new accounts. Evidence confirmed at least one security audit event in account A failed to reach central storage under test conditions. Following remediation, sink and event flow verification completed across the listed accounts; full-period operating effectiveness is concluded only for portions holding sufficient evidence. Dashboard denominators have been corrected against independent inventories.
 
-Bản này **không** được sửa ngược trạng thái lịch sử thành 100% PASS sau khi khắc phục. Cần giữ dấu vết khoảng gap.
+Historical status **must not** be retroactively flipped to 100% `PASS` post-fix. Preserve the gap record.
 
-## 15. Case study 2: hợp đồng thay đổi trong khi controls chưa đổi
+## 15. Case study 2: contract shifts while controls stand still
 
-### 15.1. Tình huống
+### 15.1. Context
 
-Một doanh nghiệp đang dùng SaaS để quản lý hồ sơ hỗ trợ. Ban đầu dịch vụ chỉ xử lý dữ liệu nội bộ, với yêu cầu audit và retention thông thường. Sau khi mở rộng hợp đồng, dịch vụ bắt đầu nhận **dữ liệu khách hàng có tính nhạy cảm hơn**, đồng thời khách hàng yêu cầu một nhóm sự kiện phải có thể xuất để phục vụ điều tra theo thời hạn được thỏa thuận.
+An enterprise uses a SaaS to manage support records. Initially the service handled only internal data under routine audit and retention rules. After contract expansion, the service began ingesting **more sensitive customer data**, while customers demanded exportable event classes for investigations within agreed timelines.
 
-Đội mua sắm ký thay đổi hợp đồng nhưng control register vẫn giữ applicability cũ. SaaS có audit log mặc định, nhưng chưa bật export ra hệ thống của khách hàng và chưa đối chiếu kỳ retention. Không có incident xảy ra tại thời điểm phát hiện.
+Procurement signed the amendment yet the control register kept old applicability. The SaaS carries default audit logs, yet export to customer systems was disabled and retention periods remained unreconciled. Zero incidents occurred at discovery time.
 
-### 15.2. Sai lệch trong compliance lifecycle
+### 15.2. Deviations in the compliance lifecycle
 
-| Lớp | Điều bị thiếu | Rủi ro |
+| Layer | What Was Missing | Risk |
 |---|---|---|
-| Obligations | Amendment chưa được đưa vào register | Requirement mới không có owner |
-| Scope/data flow | Dữ liệu nhạy cảm mới chưa được phân loại | Risk tier và kiểm soát cũ không còn phù hợp |
-| Shared responsibility | Không rõ ai phải bật audit export | Vendor và customer đều tưởng bên kia phụ trách |
-| Implementation | Export chưa được cấu hình tại tenant | Không có chứng cứ audit tập trung theo cam kết |
-| Evidence | Báo cáo audit vendor chỉ bao phủ nền tảng chung | Không chứng minh tenant configuration |
-| Monitoring | Không có trigger từ hợp đồng sang security review | Drift tồn tại đến kỳ audit |
+| Obligations | Amendment never entered the register | New requirement lacks an owner. |
+| Scope/data flow | New sensitive data remained unclassified | Old risk tiers and controls no longer fit. |
+| Shared responsibility | Unclear who enables audit export | Vendor and customer each assume the other handles it. |
+| Implementation | Export unconfigured in tenant | Lacks committed central audit evidence. |
+| Evidence | Vendor audit report covers only general platform | Does not prove tenant configuration. |
+| Monitoring | No trigger from contracts to security reviews | Drift persists until audit season. |
 
-### 15.3. Hành động thực tế
+### 15.3. Practical actions
 
-1. Legal/compliance và data owner xác minh điều khoản, effective date và scope dữ liệu.
-2. Cập nhật obligation register, data flow, risk tier và control mapping.
-3. Vendor owner đối chiếu tính năng/giới hạn log và thỏa thuận các nghĩa vụ có thể thực hiện.
-4. Customer platform bật audit export, giới hạn API key và cấu hình retention theo trách nhiệm.
-5. Security assurance thử một sự kiện admin và data access giả định phù hợp quyền test.
-6. Xác minh event đến đúng store, field, retention, quyền xóa và đường alert.
-7. Ghi rõ khoảng thời gian trước khi control được bật, evidence còn có thể lấy và khả năng không thể kết luận cho lịch sử.
-8. Tạo trigger cho hợp đồng, data processing change và subprocessor change để mở delta assessment trong tương lai.
+1. Legal/compliance and data owners confirm clauses, effective date, and data scope.
+2. Update obligation register, data flow, risk tiers, and control mappings.
+3. Vendor owner reconciles log capabilities/limits and confirms executable commitments.
+4. Customer platform enables audit exports, scopes API keys, and configures retention per responsibility.
+5. Security assurance tests hypothetical admin and data-access events per test authority.
+6. Verify events hit right store, fields, retention, deletion rights, and alert paths.
+7. Document pre-enablement windows, recoverable evidence, and inability to conclude on prior history.
+8. Create triggers across contracts, data-processing changes, and subprocessor changes to open future delta assessments.
 
-Không nên tuyên bố “vendor vi phạm” trước khi phân tích đúng hợp đồng và ranh giới customer/vendor responsibilities. Nếu control thật sự phải có từ effective date và chưa được bật, finding cần trình bày rõ dữ kiện, owner và cách xử lý.
+Never declare "vendor breached" before analyzing contracts and customer/vendor responsibility lines. If controls genuinely had to exist from the effective date yet sat disabled, findings must state facts, owners, and treatment clearly.
 
-### 15.4. Bài học
+### 15.4. Lesson
 
-**Duy trì compliance là quản lý thay đổi của cả nghĩa vụ lẫn hệ thống.** Continuous scanner có thể không phát hiện được yêu cầu hợp đồng mới nếu nó không được chuyển thành assertion/controle. Do đó, luồng thông tin từ legal/procurement tới engineering và security assurance là một security control quan trọng.
+**Maintaining compliance means managing change across both obligations and systems.** Continuous scanners miss new contractual requirements unless translated into assertions/controls. Thus information flows from legal/procurement to engineering and security assurance constitute a vital security control.
 
-## 16. KPI và bảng điều khiển compliance assurance
+## 16. KPIs and compliance assurance dashboards
 
-### 16.1. Định nghĩa mẫu số trước khi tính
+### 16.1. Define denominators before calculating
 
-Một KPI về compliance nên xác định:
+A compliance KPI should specify:
 
-- **Unit:** obligation, control, assertion, service × control, asset × control, hoặc kỳ thực thi?
-- **Population:** nguồn inventory độc lập nào định nghĩa các đơn vị cần đánh giá?
-- **Period:** snapshot tại ngày nào hay bằng chứng hoạt động trong khoảng nào?
-- **Verdict:** điều kiện PASS/FAIL/INCONCLUSIVE/NOT_TESTED/ACCEPTED_RISK?
-- **Confidence:** evidence chất lượng ra sao, có ngoại lệ không?
-- **Responsibility:** ai sở hữu action và deadline?
+- **Unit:** obligation, control, assertion, service × control, asset × control, or execution period?
+- **Population:** which independent inventory defines targets needing assessment?
+- **Period:** snapshot at which date or operational evidence over which interval?
+- **Verdict:** exact rules for `PASS/FAIL/INCONCLUSIVE/NOT_TESTED/ACCEPTED_RISK`?
+- **Confidence:** what evidence quality and exceptions exist?
+- **Accountability:** who owns actions and deadlines?
 
-Nếu không có định nghĩa, hai dashboard dùng cùng nhãn **“Compliance 90%”** có thể đo hai điều hoàn toàn khác.
+Lacking definitions, two dashboards sharing the label **"Compliance 90%"** may measure entirely different things.
 
-### 16.2. Bộ chỉ số đề xuất
+### 16.2. Proposed indicator set
 
-| KPI | Cách đo | Giới hạn và nguy cơ hiểu sai |
+| KPI | Measurement | Limits and Misreading Risks |
 |---|---|---|
-| **Obligation applicability coverage** | Nghĩa vụ cần xem đã xác định applicability và owner / tổng nghĩa vụ cần xem | Source register thiếu làm mẫu số sai |
-| **Control mapping coverage** | Nghĩa vụ applicable có control owner và assertion / nghĩa vụ applicable | Có mapping chưa chứng minh control hoạt động |
-| **Verified control coverage** | Đơn vị assertion bắt buộc PASS / toàn bộ assertion bắt buộc thuộc scope | NOT_TESTED và INCONCLUSIVE không tự loại khỏi mẫu số |
-| **Evidence completeness** | Assertion có evidence đủ scope/kỳ / tổng assertion cần evidence | File tồn tại chưa chứng minh evidence đáng tin |
-| **Evidence freshness** | Evidence còn phù hợp thời điểm/kỳ / tổng evidence cần dùng | Evidence mới cũng có thể sai scope |
-| **Population coverage** | Asset thuộc yêu cầu đã được kiểm / tổng asset thuộc yêu cầu | Dashboard chỉ nhìn onboarded assets sẽ bỏ sót |
-| **Drift detection latency** | Từ thay đổi tạo sai lệch đến alert có thể hành động | Phải xác định thời điểm thay đổi thực và clock accuracy |
-| **Time to remediate** | Từ finding xác nhận đến correction được triển khai | Chưa chứng minh effectiveness |
-| **Verified closure time** | Từ finding xác nhận đến retest PASS và approval | Ticket Done không phải verified closure |
-| **Overdue critical findings** | Critical findings quá hạn vẫn không đạt / tổng critical findings đã đến hạn | Không đổi hạn tùy tiện để làm KPI đẹp |
-| **Exception expiry rate** | Ngoại lệ đến hạn nhưng chưa review / tổng ngoại lệ đến hạn | Ngoại lệ không có ngày hết hạn cũng là vấn đề |
-| **Assessment change responsiveness** | Từ trigger thay đổi đến impact assessment được hoàn thành | Không đo được nếu không phát hiện trigger |
-| **Recurring findings** | Finding tái xuất hiện theo root-cause taxonomy / tập finding được theo dõi | Cần mapping nguyên nhân và scope nhất quán |
-| **Audit request turnaround** | Thời gian cung cấp evidence đáng tin theo yêu cầu kiểm toán | Nhanh nhưng sai evidence không có giá trị |
+| **Obligation applicability coverage** | Reviewed obligations with applicability and owners / total obligations needing review. | Incomplete source registers skew denominator. |
+| **Control mapping coverage** | Applicable obligations with control owners and assertions / applicable obligations. | Mapping does not prove live control operation. |
+| **Verified control coverage** | Mandatory assertion units `PASS` / all in-scope mandatory assertions. | `NOT_TESTED` and `INCONCLUSIVE` must stay in denominator. |
+| **Evidence completeness** | Assertions holding scope/period-complete evidence / total needing evidence. | File presence does not prove trustworthiness. |
+| **Evidence freshness** | Evidence still valid for timestamp/period / total needed evidence. | Fresh evidence can still hold wrong scope. |
+| **Population coverage** | Required assets checked / total required assets. | Dashboards reading only onboarded assets miss items. |
+| **Drift detection latency** | Time from deviating change to actionable alert. | Needs accurate change time and clock sync. |
+| **Time to remediate** | From confirmed finding to deployed correction. | Does not yet prove effectiveness. |
+| **Verified closure time** | From confirmed finding to passing retest and approval. | Done tickets are not verified closures. |
+| **Overdue critical findings** | Overdue critical findings still failing / total due critical findings. | Never shift due dates casually to beautify KPIs. |
+| **Exception expiry rate** | Due exceptions unreviewed / total due exceptions. | Ownerless/dateless exceptions are also defects. |
+| **Assessment change responsiveness** | From change trigger to completed impact assessment. | Unmeasurable if triggers go undetected. |
+| **Recurring findings** | Findings recurring by root-cause taxonomy / tracked finding set. | Needs consistent root-cause and scope mappings. |
+| **Audit request turnaround** | Time to supply trustworthy evidence on audit demand. | Fast delivery of wrong evidence holds zero value. |
 
-### 16.3. Ví dụ tính verified coverage
+### 16.3. Example of computing verified coverage
 
-Giả sử trong kỳ đánh giá có **200 assertion units bắt buộc**:
+Suppose an assessment period holds **200 mandatory assertion units**:
 
-- 158 đã có evidence và retest/validation PASS.
-- 12 confirmed FAIL.
-- 18 INCONCLUSIVE do evidence thiếu hoặc không đúng scope.
-- 10 NOT_TESTED.
-- 2 đang có ACCEPTED_RISK vì control chưa đạt nhưng được chấp nhận đúng thẩm quyền.
+- 158 hold passing evidence and retest/validation `PASS`.
+- 12 confirmed `FAIL`.
+- 18 `INCONCLUSIVE` due to missing or mis-scoped evidence.
+- 10 `NOT_TESTED`.
+- 2 hold `ACCEPTED_RISK` as controls fail yet carry authorized acceptance.
 
 **Verified coverage = 158/200 × 100% = 79%.**
 
-Đơn vị accepted risk **không được cộng vào PASS**. Tổng báo cáo nên hiển thị đầy đủ năm nhóm, kèm phân tổ criticality; không dùng “(158+2)/200 = 80%” như bằng chứng compliance kỹ thuật.
+Accepted-risk units **must not be added to `PASS`**. Summary reports should display all five groups broken down by criticality; never use `(158+2)/200 = 80%` as technical compliance proof.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Assessment completion:** bao nhiêu đơn vị đã được kiểm đến mức có verdict?
-- **Control effectiveness coverage:** bao nhiêu đơn vị được xác minh PASS?
-- **Risk decision coverage:** bao nhiêu rủi ro đã có owner và quyết định?
-- **Compliance conclusion:** yêu cầu áp dụng thực tế có được đáp ứng không trong phạm vi, kỳ và giới hạn?
+- **Assessment completion:** how many units were checked to reach a verdict?
+- **Control effectiveness coverage:** how many units verified `PASS`?
+- **Risk decision coverage:** how many risks have owners and decisions?
+- **Compliance conclusion:** were actual applicable requirements met within scope, period, and limits?
 
-### 16.4. Cảnh báo về “điểm compliance” tổng hợp
+### 16.4. Warning against composite "compliance scores"
 
-Một trung bình số học có thể che một control critical FAIL. Ví dụ, dịch vụ đạt 99/100 control nhưng control thứ 100 liên quan đặc quyền root trong production không đáp ứng yêu cầu. Khi đó cần **critical gate** và severity-based reporting; không thể tuyên bố “99% secure” một cách có ý nghĩa.
+Arithmetic averages can hide one critical control `FAIL`. For instance, a service passes 99/100 controls, yet the 100th covers production root privileges and fails. This requires **critical gates** and severity-based reporting; never declare `"99% secure"` meaningfully.
 
-Nếu chương trình xây điểm tổng hợp, nó chỉ nên là **chỉ số điều hành có phương pháp công khai**, không thay thế kết luận về nghĩa vụ cụ thể. Một số nghĩa vụ yêu cầu đạt tất cả điều kiện áp dụng, không cho phép bù trừ số học.
+If a program builds composite scores, treat them strictly as **executive indicators with published methodologies**, never replacing conclusions on concrete obligations. Many obligations mandate passing all applicable conditions, forbidding arithmetic trade-offs.
 
-## 17. Hồ sơ assurance định kỳ và tài liệu audit
+## 17. Periodic assurance records and audit documentation
 
-### 17.1. Mẫu assessment record
+### 17.1. Sample assessment record
 
 ~~~yaml
 assessment_id: "COMP-ASS-2026-11-PAY"
@@ -1097,236 +1097,235 @@ report:
   decision_owner: "payments-risk-owner"
   overall_result: "NOT_FULLY_VERIFIED"
   limitations:
-    - "Không suy rộng kết quả ngoài các assertion đã kiểm"
+    - "Do not extrapolate results beyond checked assertions"
 ~~~
 
-Mọi số liệu và ID đều **minh họa**. Nếu sử dụng làm công cụ thật, cần bảo đảm số liệu nhất quán: trong ví dụ 47 evaluated = 44 PASS + 3 FAIL, ba not evaluated được ghi riêng, toàn population 50. Verdict FAIL áp cho control trong scope đã có trường hợp confirmed failure; kết luận tổng vẫn phải ghi trạng thái chưa kiểm chứng của phần còn lại.
+All numbers and IDs are **illustrative**. In live tooling, enforce numeric consistency: in the example, 47 evaluated = 44 `PASS` + 3 `FAIL`, three not-evaluated logged separately, total population 50. A `FAIL` verdict applies to a control containing confirmed failures in scope; the overall verdict still preserves the unverified status of the remainder.
 
-### 17.2. Báo cáo quyết định theo ba lớp
+### 17.2. Three-tier decision reporting
 
-Một báo cáo quản lý nên trình bày:
+A management report should present:
 
-**Lớp 1 — Executive view:** nghĩa vụ trọng yếu có thay đổi không, rủi ro nổi bật, critical findings, việc cần phê duyệt.
+**Tier 1 — Executive view:** did material obligations shift, top risks, critical findings, items needing approval.
 
-**Lớp 2 — Control assurance:** coverage theo service/control, thời kỳ, verdict, evidence quality, ngoại lệ và action.
+**Tier 2 — Control assurance:** coverage by service/control, period, verdicts, evidence quality, exceptions, and actions.
 
-**Lớp 3 — Audit/evidence details:** references, test, nguyên tắc chọn mẫu, versions, data lineage, custody, detailed observations.
+**Tier 3 — Audit/evidence details:** references, tests, sampling rules, versions, data lineage, custody, detailed observations.
 
-Không nhất thiết gửi raw evidence cho mọi người đọc; phần chi tiết cần kho lưu trữ có phân quyền và audit. Điều này giúp bảo vệ dữ liệu nhạy cảm mà vẫn bảo đảm khả năng truy vết.
+Raw evidence need not go to every reader; details belong in access-controlled, audited repositories. This protects sensitive data while preserving traceability.
 
-### 17.3. Audit evidence khi kỳ báo cáo đã kết thúc
+### 17.3. Audit evidence once a reporting period closes
 
-Không thay đổi lặng lẽ evidence lịch sử sau khi phát hiện control không đạt. Khi sửa kỹ thuật vào tháng sau:
+Never silently alter historical evidence after spotting a control failure. When deploying technical fixes next month:
 
-- Giữ lại trạng thái và finding của kỳ đã kết thúc.
-- Tạo change record và evidence của remediation.
-- Tiến hành retest vào kỳ mới.
-- Ghi kết luận “đã khắc phục từ ngày Y” nếu có bằng chứng, không viết lại rằng kỳ cũ đạt.
-- Nếu bằng chứng cũ được phát hiện sai, phát hành correction/addendum với lý do và approval.
+- Preserve the closed period's status and findings.
+- Create change records and remediation evidence.
+- Execute retests in the new period.
+- Record `"remediated effective date Y"` if evidenced, never rewriting the prior period as passing.
+- If old evidence proves flawed, issue a correction/addendum with rationale and approval.
 
-Lịch sử trung thực là nền tảng của continuous assurance; chỉnh KPI quá khứ để trông đẹp làm mất khả năng đánh giá xu hướng và hiệu lực chương trình.
+Honest history underpins continuous assurance; tweaking past KPIs destroys trend visibility and program credibility.
 
-## 18. Lộ trình triển khai chương trình duy trì compliance
+## 18. Roadmap for implementing a compliance-maintenance program
 
-Không cần tự động hóa mọi control ngay từ đầu. Có thể triển khai theo các mức trưởng thành, phù hợp nguồn lực và rủi ro.
+Not every control needs immediate automation on day one. Roll out across maturity tiers matched to resources and risk.
 
-### 18.1. Giai đoạn 1 — Nhận diện và sở hữu
+### 18.1. Phase 1 — Identification and ownership
 
-- Xác định những nghĩa vụ và cam kết thực sự áp dụng.
-- Lập register có owner, source, version, applicability và review trigger.
-- Tạo asset/service/data/vendor inventory tối thiểu.
-- Chỉ ra những controls trọng yếu và người phụ trách.
-- Rà soát các finding, exception hiện có.
-- Chọn một số service có rủi ro cao để thiết lập baseline kiểm chứng.
+- Determine obligations and commitments genuinely in scope.
+- Build registers with owners, sources, versions, applicability, and review triggers.
+- Build minimum asset/service/data/vendor inventories.
+- Identify critical controls and accountable owners.
+- Review open findings and exceptions.
+- Pick high-risk services to establish verification baselines.
 
-**Kết quả cần chứng minh:** nghĩa vụ trọng yếu có phạm vi và owner; không có control critical “không ai chịu trách nhiệm”.
+**Proof of completion:** key obligations carry scope and owners; zero critical controls sit `"unowned"`.
 
-### 18.2. Giai đoạn 2 — Chuẩn hóa controls và evidence
+### 18.2. Phase 2 — Standardizing controls and evidence
 
-- Viết control objective/assertion, PASS/FAIL criteria, frequency và test methods.
-- Xây evidence contract và nơi lưu có phân quyền.
-- Chuẩn hóa finding register, CAPA, risk acceptance và retest.
-- Đối soát population trước mỗi đợt đánh giá.
-- Tạo mẫu báo cáo có scope, kỳ, sources và limitations.
-- Kiểm tra hoạt động của ít nhất một quy trình end-to-end từ finding đến verified closure.
+- Author control objectives/assertions, `PASS/FAIL` criteria, cadences, and test methods.
+- Build evidence contracts and access-controlled storage.
+- Standardize finding registers, CAPA, risk acceptances, and retests.
+- Reconcile populations prior to each assessment cycle.
+- Build report templates stating scope, periods, sources, and limitations.
+- Exercise at least one end-to-end flow from finding to verified closure.
 
-**Kết quả cần chứng minh:** từ obligation bất kỳ có thể lần tới control, evidence, owner và trạng thái đánh giá.
+**Proof of completion:** any obligation traces cleanly to controls, evidence, owners, and assessment status.
 
-### 18.3. Giai đoạn 3 — Tự động hóa theo rủi ro
+### 18.3. Phase 3 — Risk-based automation
 
-- Dùng API read-only để thu effective IAM, storage, cloud, scan và log evidence.
-- Policy-as-code kiểm tra IaC trước deploy, nhưng vẫn kiểm runtime.
-- Tạo alert về population gap, stale evidence, expired exception và missing control run.
-- Tích hợp change events với scope/applicability review.
-- Tự động gắn ticket và xuất báo cáo, giữ reviewer khi cần judgment.
-- Kiểm thử **collector health**, false positive, false negative và dữ liệu thiếu.
+- Use read-only APIs to collect effective IAM, storage, cloud, scan, and log evidence.
+- Run policy-as-code on IaC pre-deploy while keeping runtime checks.
+- Alert on population gaps, stale evidence, expired exceptions, and missed control runs.
+- Link change events to scope/applicability reviews.
+- Auto-create tickets and export reports, retaining reviewers where judgment applies.
+- Test **collector health**, false positives, false negatives, and missing data.
 
-**Kết quả cần chứng minh:** thay đổi control hoặc tạo tài sản ngoài baseline được nhận biết trong cửa sổ đã định và tạo hành động phù hợp.
+**Proof of completion:** control edits or out-of-baseline asset creation surface within defined windows and trigger proper actions.
 
-### 18.4. Giai đoạn 4 — Liên tục cải tiến và kiểm chứng độc lập
+### 18.4. Phase 4 — Continuous improvement and independent verification
 
-- Đánh giá xu hướng drift và recurring findings.
-- Phân tích incident/hunting/pentest để phát hiện control thiếu.
-- Chạy regression test sau sửa và khi kiến trúc đổi.
-- Kiểm thử quy trình compliance khi đội owner vắng mặt.
-- Định kỳ kiểm chứng độc lập các critical controls, không chỉ tin dashboard nội bộ.
-- Rà soát lại mẫu số, risk tier và khả năng đáp ứng nghĩa vụ mới.
-- Điều chỉnh công cụ và workflow theo evidence từ các kỳ audit.
+- Analyze drift trends and recurring findings.
+- Mine incidents/hunting/pentests to uncover missing controls.
+- Run regression tests post-fix and upon architectural changes.
+- Drill compliance processes when primary owners are absent.
+- Periodically verify critical controls independently rather than trusting internal dashboards alone.
+- Re-review denominators, risk tiers, and readiness for new obligations.
+- Tune tooling and workflows using audit-cycle evidence.
 
-**Kết quả cần chứng minh:** không chỉ “nhiều control PASS hơn”, mà các finding critical giảm bền vững, thời gian phát hiện/sửa và chất lượng evidence cải thiện.
+**Proof of completion:** beyond just `"more controls passing"`, critical findings decline sustainably while detection/fix speed and evidence quality improve.
 
-### 18.5. Cadence vận hành tham khảo
+### 18.5. Reference operational cadence
 
-| Mốc | Hoạt động | Chủ thể |
+| Milestone | Activity | Actor |
 |---|---|---|
-| Khi tạo/thay service | Applicability và control impact assessment | Service owner + compliance + security |
-| Mỗi thay đổi kỹ thuật quan trọng | Policy checks, runtime validation, evidence update | Engineering/control owner |
-| Theo chu kỳ monitoring của control | Detect drift, nguồn im lặng, mất scope, lỗi collector | Control owner/SOC/GRC |
-| Hằng tháng hoặc theo risk tier | Review open findings, evidence freshness, exceptions | Assurance + risk/control owners |
-| Hằng quý hoặc theo requirement | Access review, governance review và các control định kỳ | Control owner và người phê duyệt |
-| Theo lịch kiểm toán | Audit readiness, independent sample và evidence pack | Audit/assurance |
-| Sau incident hoặc material change | Phân tích control failure, cập nhật requirement và tests | IR + security + business/legal |
-| Khi gia hạn/offboard vendor | Reassessment, data/credential cleanup và contractual checks | Third-party owner + privacy/security |
+| On service creation/change | Applicability and control impact assessment | Service owner + compliance + security. |
+| Every major technical change | Policy checks, runtime validation, evidence update | Engineering/control owner. |
+| Per control monitoring cycle | Detect drift, silent sources, lost scope, collector failures | Control owner/SOC/GRC. |
+| Monthly or per risk tier | Review open findings, evidence freshness, exceptions | Assurance + risk/control owners. |
+| Quarterly or per requirement | Access reviews, governance reviews, and periodic controls | Control owners and approvers. |
+| Per audit schedule | Audit readiness, independent samples, and evidence packs | Audit/assurance. |
+| Post-incident or material change | Analyze control failures, update requirements and tests | IR + security + business/legal. |
+| On vendor renewal/offboarding | Reassessment, data/credential cleanup, and contractual checks | Third-party owner + privacy/security. |
 
-Tần suất này là **ví dụ**, không phải yêu cầu bắt buộc của mọi luật/framework. Lịch thật cần xuất phát từ nguồn nghĩa vụ, mức rủi ro và mô hình vận hành.
+These frequencies are **examples**, not universal statutory/framework mandates. Real cadences derive from obligation sources, risk levels, and operating models.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Đã qua audit nên cả năm chắc chắn compliant.” | Audit có kỳ và scope; trạng thái thay đổi cần monitoring và evidence mới. |
-| “Compliance tương đương security.” | Compliance là đáp ứng nghĩa vụ; security assurance còn đánh giá rủi ro và hiệu lực kiểm soát. |
-| “Có chứng nhận ISO/IEC 27001 nghĩa là mọi app an toàn.” | Chứng nhận liên quan ISMS và scope; không chứng minh không có lỗ hổng. |
-| “SOC 2 report của vendor chứng minh tất cả dịch vụ đều đạt.” | Cần đọc scope, kỳ, exceptions, customer responsibilities. |
-| “Dashboard 100% xanh nghĩa toàn bộ asset đạt.” | Phải kiểm required inventory, sources bị bỏ sót và stale evidence. |
-| “Có policy là control operating effective.” | Policy là design; cần implementation và dấu vết thực thi theo kỳ. |
-| “Evidence càng nhiều càng chắc chắn.” | Evidence có thể sai scope, sai kỳ hoặc trùng lặp và không liên quan assertion. |
-| “Một screenshot cuối tháng chứng minh control đạt cả tháng.” | Chỉ chứng minh snapshot nếu không có dữ liệu lịch sử. |
-| “Pipeline test PASS nên production chắc chắn compliant.” | Runtime drift, asset ngoài IaC và cấu hình manual vẫn có thể sai. |
-| “NOT_TESTED tương đương PASS nếu hệ thống chưa có incident.” | Chưa kiểm chứng không phải bằng chứng đạt. |
-| “Risk accepted nghĩa là nghĩa vụ pháp lý được miễn trừ.” | Chấp nhận rủi ro nội bộ không tự thay đổi nghĩa vụ áp dụng. |
-| “Ticket Done đồng nghĩa control đã sửa.” | Cần retest đúng assertion và đủ population. |
-| “Control central PASS nghĩa mọi service đều PASS.” | Phải xác minh service thực sự được onboard và không có bypass. |
-| “Mọi control cần kiểm realtime.” | Một số phải kiểm theo kỳ, event trigger hoặc human approval. |
-| “Compliance chỉ là trách nhiệm GRC.” | Legal, owner nghiệp vụ, platform và assurance có trách nhiệm khác nhau. |
-| “Không có log lỗi nghĩa hệ thống hoạt động đúng.” | Có thể collector im lặng hoặc thiếu data quality; cần health/coverage checks. |
-| “Một framework mapping đáp ứng mọi hợp đồng.” | Mỗi obligation cần applicability và control/evidence cụ thể. |
-| “Sửa lỗi ở kỳ này có thể biến kỳ trước thành PASS.” | Giữ lịch sử và ghi remediation có hiệu lực từ lúc được xác minh. |
+| "Passed audit so compliant all year." | Audits hold periods and scopes; state shifts need monitoring and fresh evidence. |
+| "Compliance equals security." | Compliance meets obligations; security assurance also evaluates risk and control effectiveness. |
+| "ISO/IEC 27001 certification means all apps are secure." | Certification covers ISMS and scope; does not prove zero vulnerabilities. |
+| "Vendor SOC 2 report proves all services comply." | Inspect scope, period, exceptions, customer responsibilities. |
+| "100% green dashboard means all assets pass." | Check required inventories, missed sources, and stale evidence. |
+| "Having a policy means operating effectiveness." | Policy is design; requires deployment and period execution trails. |
+| "More evidence files means higher certainty." | Evidence may be out-of-scope, wrong-period, duplicate, or unrelated to assertions. |
+| "Month-end screenshot proves full-month compliance." | Proves snapshot only unless backed by historical data. |
+| "Pipeline tests pass so production is compliant." | Runtime drift, non-IaC assets, and manual edits can still fail. |
+| "`NOT_TESTED` equals `PASS` if zero incidents occurred." | Unverified is never proof of compliance. |
+| "Risk accepted means legal obligation waived." | Internal risk acceptance never alters applicable legal obligations. |
+| "Done ticket means control fixed." | Needs retest matching assertion and full population. |
+| "Central control passes so all services pass." | Confirm actual onboarding and absence of bypasses. |
+| "Every control needs real-time checks." | Many require periodic checks, event triggers, or human approval. |
+| "Compliance belongs solely to GRC." | Legal, business owners, platform, and assurance hold distinct duties. |
+| "No error logs means systems run fine." | Collectors may be silent or data quality broken; run health/coverage checks. |
+| "One framework mapping satisfies every contract." | Each obligation needs specific applicability and controls/evidence. |
+| "Fixing this period turns last period into `PASS`." | Preserve history; record remediation effective from verified date. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Tại ngày audit, mọi admin production có MFA. Điều này có chứng minh toàn bộ quý trước luôn đạt yêu cầu không?
+**Question 1.** On audit day, every production admin enforces MFA. Does this prove compliance across the entire past quarter?
 
-**Gợi ý:** Không. Cần evidence theo kỳ, các lần tạo/sửa tài khoản, exception và hiệu lực thực tế; snapshot chỉ thể hiện thời điểm được kiểm.
+**Hint:** No. Period evidence, account creations/edits, exceptions, and live effectiveness are required; snapshots reflect only the checked moment.
 
-**Câu 2.** Dashboard cho thấy 100% compliance vì 47/47 cloud account đã onboard đều đạt. Service catalog có 50 account bắt buộc. Bạn nên báo cáo thế nào?
+**Question 2.** A dashboard shows 100% compliance because all 47 onboarded cloud accounts passed. The service catalog lists 50 mandatory accounts. How should you report?
 
-**Gợi ý:** 47/50 = 94% verified coverage nếu đủ assertion, ba account chưa đánh giá; phải kiểm tra population gap và không tự đánh PASS toàn phạm vi.
+**Hint:** 47/50 = 94% verified coverage if assertions suffice, three accounts unassessed; investigate the population gap rather than marking the whole scope `PASS`.
 
-**Câu 3.** Security policy yêu cầu access review theo quý. Nhóm quản lý quyền sửa lại policy hôm nay và gửi screenshot role list. Có đủ để đóng finding thiếu review quý trước không?
+**Question 3.** Security policy mandates quarterly access reviews. The access team updates policy today and sends a role-list screenshot. Does this close a finding for missed review last quarter?
 
-**Gợi ý:** Không. Cần xác minh criterion, hồ sơ review trong kỳ hoặc nêu evidence deficiency/nonconformity; thay procedure hôm nay chưa tạo lịch sử review đã không thực hiện.
+**Hint:** No. Verify criteria, in-period review records, or record evidence deficiency/nonconformity; editing procedures today does not manufacture unperformed past reviews.
 
-**Câu 4.** Tổ chức đã chấp nhận rủi ro cho hệ thống cũ thiếu một control. Có thể ghi “compliance PASS” không?
+**Question 4.** An organization accepts risk for a legacy system missing a control. Can it record `"compliance PASS"`?
 
-**Gợi ý:** Chỉ nếu criterion thực sự cho phép ngoại lệ và điều kiện được đáp ứng; risk acceptance không tự làm mọi nghĩa vụ trở nên đạt. Ghi kỹ control verdict, exception và thẩm quyền.
+**Hint:** Only if the criterion genuinely allows exceptions and conditions are satisfied; risk acceptance never automatically passes every obligation. Document control verdict, exception, and authority accurately.
 
-**Câu 5.** Một luật/điều khoản hợp đồng mới được công bố, nhưng chưa đến ngày hiệu lực. Đội engineering có cần hành động ngay không?
+**Question 5.** A new law/contract clause is published, yet its effective date hasn't arrived. Must engineering act immediately?
 
-**Gợi ý:** Cần đánh giá applicability, effective date, khoảng chuyển tiếp, gap và lộ trình; không mặc định có vi phạm ngay khi công bố hoặc không cần chuẩn bị trước khi có hiệu lực.
+**Hint:** Evaluate applicability, effective date, transition window, gaps, and roadmap; neither assume instant violation on publication nor wait unprepared until effective date.
 
-**Câu 6.** CI/CD báo IaC encryption policy PASS, nhưng runtime có storage bucket tạo thủ công ngoài pipeline. Kết luận gì?
+**Question 6.** CI/CD reports IaC encryption policy `PASS`, yet runtime holds a storage bucket created manually outside pipelines. What is the conclusion?
 
-**Gợi ý:** IaC test chỉ hỗ trợ đường deploy đã kiểm; phải đối soát inventory/runtime và thiết lập drift detection hoặc provisioning gate.
+**Hint:** IaC checks cover only checked deploy paths; reconcile inventory/runtime and add drift detection or provisioning gates.
 
-**Câu 7.** Nhà cung cấp SaaS có báo cáo độc lập tốt, nhưng customer phải bật audit export mà chưa bật. Trách nhiệm đánh giá thuộc về ai?
+**Question 7.** A SaaS vendor holds a strong independent report, yet the customer failed to enable required audit exports. Who owns the assessment finding?
 
-**Gợi ý:** Đối chiếu shared responsibility, nghĩa vụ hợp đồng và cấu hình tenant; customer có thể là control owner của export, vendor chịu trách nhiệm cung cấp và bảo vệ chức năng trong scope.
+**Hint:** Check shared responsibility, contractual obligations, and tenant configs; customer likely owns export control, while vendor owns providing and securing in-scope functionality.
 
-**Câu 8.** Evidence collector không thể thu dữ liệu từ ba account, còn 47 account đều đạt. Nên đánh ba account là FAIL hay PASS?
+**Question 8.** The evidence collector cannot pull data from three accounts while 47 pass. Should the three accounts be marked `FAIL` or `PASS`?
 
-**Gợi ý:** Chưa có căn cứ xác định thực trạng kỹ thuật, nên ghi INCONCLUSIVE/NOT_VERIFIED và điều tra nguyên nhân; nếu criterion yêu cầu chứng cứ theo kỳ, có thể có finding riêng về evidence availability.
+**Hint:** Technical state lacks basis, so mark `INCONCLUSIVE/NOT_VERIFIED` and investigate root cause; if criteria mandate period evidence, a separate finding on evidence availability may apply.
 
-**Câu 9.** Một ngoại lệ đã hết hạn nhưng control chưa được sửa. Có thể giữ nguyên trạng thái ACCEPTED_RISK vì phê duyệt cũ còn trong hệ thống không?
+**Question 9.** An exception expired yet the control remains unfixed. Can `ACCEPTED_RISK` stay active because old approval sits in the system?
 
-**Gợi ý:** Không. Phải review lại theo policy, escalation, cập nhật rủi ro và biện pháp bảo vệ; một phê duyệt hết hạn không tự tiếp tục hiệu lực.
+**Hint:** No. Re-review per policy, escalate, update risks and safeguards; expired approvals never self-extend validity.
 
-**Câu 10.** Vì sao verified control coverage và questionnaire response completion phải là hai KPI riêng?
+**Question 10.** Why must verified control coverage and questionnaire response completion remain separate KPIs?
 
-**Gợi ý:** Một câu đã trả lời không chứng minh control hoạt động; verdict cần evidence và test đúng scope. Hai tỷ lệ dùng mẫu số và định nghĩa khác nhau.
+**Hint:** An answered question does not prove a control operates; verdicts need scoped evidence and tests. Both rates use distinct denominators and definitions.
 
-## 21. Bài thực hành: lập kế hoạch duy trì compliance cho một nền tảng SaaS
+## 21. Practical exercise: building a compliance maintenance plan for a SaaS platform
 
-Giả sử một công ty cung cấp API phục vụ thanh toán và dashboard cho khách hàng. Hệ thống chạy trên nhiều cloud account, có cluster container, managed database, identity provider, CI/CD, SIEM và một SaaS bên thứ ba để xử lý ticket hỗ trợ. Nhóm compliance đã hoàn thành audit quý trước, nhưng hiện xảy ra các thay đổi:
+Suppose a company delivers payment APIs and customer dashboards. The system spans multiple cloud accounts, container clusters, managed databases, an identity provider, CI/CD, SIEM, and a third-party SaaS handling support tickets. Compliance finished last quarter's audit, yet the following changes just occurred:
 
-- Có bốn cloud account production mới được tạo, chưa chắc đã bật logging đúng baseline.
-- Một nhóm service account mới có quyền đọc dữ liệu nhạy cảm nhưng chưa được access review.
-- Công ty thay nhà cung cấp backup và chưa có restore test cho vùng DR.
-- SaaS hỗ trợ khách hàng bổ sung subprocessor phân tích dữ liệu.
-- Hợp đồng khách hàng mới yêu cầu evidence về security events và phản hồi incident trong kỳ đã thống nhất.
-- Dashboard GRC vẫn có 100% câu hỏi đã trả lời từ quý trước.
-- Ba finding kỹ thuật đã được đánh “Done” trong ticket nhưng chưa có kết quả retest.
-- Một ngoại lệ legacy MFA sẽ hết hạn trong hai tuần.
+- Four new production cloud accounts were spun up, unverified for baseline logging.
+- A new group of service accounts holds sensitive-data read rights without access reviews.
+- The company switched backup vendors and lacks DR-region restore tests.
+- The customer-support SaaS added a data-analytics subprocessor.
+- A new customer contract demands security-event and incident-response evidence over agreed periods.
+- The GRC dashboard still displays 100% answered questions from last quarter.
+- Three technical findings sit marked `"Done"` in tickets yet lack retest results.
+- A legacy MFA exception expires in two weeks.
 
-**Yêu cầu thực hành:**
+**Practical tasks:**
 
-1. Lập **obligation register** ít nhất sáu mục, ghi source type, applicability, effective date, owner và scope; không tự viết điều luật cụ thể chưa được cung cấp.
-2. Tạo **asset/service/data inventory** và xác định những thay đổi làm mẫu số cũ không còn đúng.
-3. Ánh xạ mỗi nghĩa vụ vào một hoặc nhiều control IDs với assertion có thể kiểm chứng.
-4. Xây **evidence contract** cho ít nhất bốn control: admin MFA, audit logging, access review, backup/DR.
-5. Xác định phép test dương/âm, mẫu số population và kỳ vận hành cần chứng minh.
-6. Đề xuất **change trigger** cho contract amendment, new account, new service identity, subprocessor và DR architecture.
-7. Phân loại trạng thái hiện tại PASS/FAIL/INCONCLUSIVE/NOT_TESTED/ACCEPTED_RISK dựa trên bằng chứng giả định; không coi ticket Done là PASS.
-8. Tạo finding register cho các gap, có owner, severity rationale, due date, compensation, retest.
-9. Lập kế hoạch xử lý ngoại lệ MFA trước ngày hết hạn và điều kiện escalation.
-10. Tính verified control coverage với mẫu số rõ ràng, phân biệt các nhóm chưa kiểm chứng.
-11. Viết executive summary gửi management: nghĩa vụ thay đổi, critical blockers, residual risks và quyết định cần phê duyệt.
-12. Thiết kế kiểm tra liên tục để sau này cloud account mới không lọt khỏi danh mục logging.
+1. Build an **obligation register** of at least six entries with source type, applicability, effective date, owner, and scope; never invent specific laws not provided.
+2. Create an **asset/service/data inventory** and identify changes breaking the old denominator.
+3. Map each obligation to one or more control IDs with verifiable assertions.
+4. Build **evidence contracts** for at least four controls: admin MFA, audit logging, access review, backup/DR.
+5. Define positive/negative tests, population denominators, and operational periods needing proof.
+6. Propose **change triggers** for contract amendments, new accounts, new service identities, subprocessors, and DR architecture.
+7. Classify current statuses `PASS/FAIL/INCONCLUSIVE/NOT_TESTED/ACCEPTED_RISK` from hypothetical evidence; never treat Done tickets as `PASS`.
+8. Build a finding register for gaps with owners, severity rationales, due dates, compensation, retests.
+9. Plan handling for the MFA exception prior to expiry and escalation conditions.
+10. Calculate verified control coverage with clear denominators, separating unverified buckets.
+11. Write an executive summary for management: shifted obligations, critical blockers, residual risks, and decisions needing approval.
+12. Design continuous checks preventing future new cloud accounts from slipping past logging inventories.
 
-**Tiêu chí đánh giá:**
+**Grading criteria:**
 
-| Tiêu chí | Đạt khi |
+| Criterion | Meets When |
 |---|---|
-| Applicability | Có căn cứ về nghĩa vụ, scope và mốc hiệu lực |
-| Traceability | Obligation → control → test → evidence → finding → retest |
-| Population | Required assets độc lập với danh sách đang được tool theo dõi |
-| Evidence quality | Tách policy, configuration snapshot và operating effectiveness |
-| Accuracy | Không đổi UNKNOWN/NOT_TESTED thành PASS; không suy diễn vi phạm pháp lý |
-| Risk management | Critical gates, owner, exception và thẩm quyền rõ |
-| Monitoring | Có trigger cho config drift lẫn legal/contractual changes |
-| Remediation | Có corrective/preventive action, deadline và bằng chứng retest |
-| Reporting | KPI có mẫu số, kỳ, giới hạn và phân tổ mức rủi ro |
+| Applicability | Grounded in obligations, scope, and effective milestones. |
+| Traceability | Obligation → control → test → evidence → finding → retest. |
+| Population | Required assets independent of tool-tracked lists. |
+| Evidence quality | Separates policies, configuration snapshots, and operating effectiveness. |
+| Accuracy | Never converts `UNKNOWN/NOT_TESTED` to `PASS`; never infers legal violations. |
+| Risk management | Clear critical gates, owners, exceptions, and authorities. |
+| Monitoring | Triggers for both config drift and legal/contractual shifts. |
+| Remediation | Corrective/preventive actions, deadlines, and retest evidence. |
+| Reporting | KPIs hold denominators, periods, limits, and risk-tier breakdowns. |
 
-## 22. Checklist duy trì compliance trong vận hành
+## 22. Operational compliance maintenance checklist
 
-- [ ] Có inventory nghĩa vụ và source reference được quản lý theo phiên bản.
-- [ ] Mỗi nghĩa vụ có applicability decision, phạm vi, owner và lịch review.
-- [ ] Legal/contractual change có kênh chuyển thông tin tới control owner.
-- [ ] Có danh mục tài sản, dữ liệu, danh tính, dịch vụ và nhà cung cấp đủ làm mẫu số.
-- [ ] Mỗi control có objective, assertion, expected condition, owner và kỳ kiểm.
-- [ ] Có mapping truy vết từ nghĩa vụ sang một hoặc nhiều security controls.
-- [ ] Policy-as-code kiểm trước deploy và runtime validation kiểm sau deploy.
-- [ ] Data quality của collector và population coverage được đo; công cụ assurance không im lặng mà không có alert.
-- [ ] Evidence có source, kỳ, scope, timestamp, method, version và giới hạn.
-- [ ] Evidence quan trọng được bảo vệ, phân quyền, lưu theo kỳ retention hợp lệ và có audit trail.
-- [ ] Control manual/periodic có record thực hiện đúng kỳ, không chỉ policy.
-- [ ] Có kiểm soát cho thay đổi IAM, data flow, region, vendor và subprocessors.
-- [ ] Audit readiness review định kỳ phân biệt scope, control effectiveness và evidence gaps.
-- [ ] Finding có criterion, condition, evidence, risk, owner, due date và plan.
-- [ ] Triển khai correction không tự động được coi là verified closure.
-- [ ] Retest kiểm assertion, population, điều kiện vận hành và nguyên nhân tái diễn.
-- [ ] Exception/risk acceptance có approver, scope, compensating control, expiry.
-- [ ] Những nghĩa vụ không cho phép ngoại lệ được xử lý theo yêu cầu áp dụng.
-- [ ] KPI có mẫu số đáng tin, period, PASS/FAIL/INCONCLUSIVE/NOT_TESTED tách biệt.
-- [ ] Có cảnh báo về overdue critical findings, stale evidence và ngoại lệ hết hạn.
-- [ ] Chứng nhận/report bên thứ ba được đọc đúng phạm vi, kỳ và customer responsibilities.
-- [ ] Sau incident, major change hoặc audit finding, control mapping và test được đánh giá lại.
-- [ ] Lịch sử kỳ trước không bị ghi đè khi có remediation mới.
-- [ ] Có owner dự phòng và runbook khi nhân sự/hệ thống assurance không sẵn sàng.
+- [ ] Maintain versioned inventory of obligations and source references.
+- [ ] Every obligation holds applicability decision, scope, owner, and review schedule.
+- [ ] Legal/contractual changes have routing channels to control owners.
+- [ ] Asset, data, identity, service, and vendor catalogs suffice as denominators.
+- [ ] Every control holds objective, assertion, expected condition, owner, and check cadence.
+- [ ] Traceable mappings link obligations to one or more security controls.
+- [ ] Policy-as-code checks pre-deploy and runtime validation checks post-deploy.
+- [ ] Collector data quality and population coverage measured; assurance tooling never fails silently without alerts.
+- [ ] Evidence holds source, period, scope, timestamp, method, version, and limitations.
+- [ ] Critical evidence protected, access-controlled, retained per valid schedules, with audit trails.
+- [ ] Manual/periodic controls hold in-period execution records, not just policies.
+- [ ] Controls govern IAM, data flow, region, vendor, and subprocessor changes.
+- [ ] Periodic audit readiness reviews separate scope, control effectiveness, and evidence gaps.
+- [ ] Findings hold criterion, condition, evidence, risk, owner, due date, and plan.
+- [ ] Deployed corrections are never auto-counted as verified closures.
+- [ ] Retests verify assertions, populations, operating conditions, and recurrence causes.
+- [ ] Exceptions/risk acceptances hold approvers, scope, compensating controls, expiries.
+- [ ] Non-waivable obligations are treated strictly per applicable requirements.
+- [ ] KPIs hold reliable denominators, periods, and separated `PASS/FAIL/INCONCLUSIVE/NOT_TESTED`.
+- [ ] Alerts track overdue critical findings, stale evidence, and expired exceptions.
+- [ ] Third-party certificates/reports interpreted strictly within scope, period, and customer duties.
+- [ ] Post-incident, major change, or audit finding triggers re-evaluating control mappings and tests.
+- [ ] Prior-period history is never overwritten upon new remediation.
+- [ ] Backup owners and runbooks exist when primary assurance staff/systems are unavailable.
 
-## Kết luận
+## Conclusion
 
-**Duy trì compliance là giữ một chuỗi bảo đảm có thể kiểm chứng từ nghĩa vụ áp dụng đến kiểm soát thực tế, bằng chứng theo thời gian và quyết định xử lý sai lệch.** Đó không chỉ là duy trì hồ sơ audit, mà còn là xác định đúng scope, kiểm tra controls trong vận hành, nhận biết thay đổi pháp lý/hợp đồng/hệ thống, khắc phục điểm thiếu và chứng minh hiệu lực sau sửa.
+**Maintaining compliance means sustaining a verifiable assurance chain from applicable obligations to live controls, time-bounded evidence, and deviation treatment decisions.** It is not merely tending audit folders, but locking accurate scope, verifying operational controls, catching legal/contractual/system shifts, fixing deficiencies, and proving effectiveness post-fix.
 
-Trong chương **Compliance assurance** của **SECURITY_SECURITY_ASSURANCE**, thực hành cốt lõi là **obligation → applicability → control assertion → implementation → evidence → assurance verdict → finding/risk decision → remediation → retest → continuous monitoring**. Khi tổ chức duy trì được vòng lặp này với trách nhiệm rõ ràng, dữ liệu có nguồn tin cậy, KPI có mẫu số và lịch sử trung thực, compliance trở thành một năng lực vận hành liên tục thay vì một chiến dịch chạy nước rút trước kỳ kiểm toán.
-
+Within the **Compliance assurance** chapter of **SECURITY_SECURITY_ASSURANCE**, the core practice is **obligation → applicability → control assertion → implementation → evidence → assurance verdict → finding/risk decision → remediation → retest → continuous monitoring**. When an organization sustains this loop with clear accountability, trustworthy data sources, denominator-backed KPIs, and honest history, compliance becomes a continuous operational capability rather than a pre-audit sprint.

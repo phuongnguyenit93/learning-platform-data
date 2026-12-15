@@ -1,353 +1,353 @@
-# Dữ liệu bí mật
+# Confidential Data
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Phân loại dữ liệu**, dữ liệu bí mật là nhóm dữ liệu mà việc tiết lộ cho chủ thể không được phép có thể gây thiệt hại đáng kể cho cá nhân, tổ chức hoặc bên liên quan. Nhãn phân loại chỉ có ích khi được chuyển thành quy tắc cụ thể về ai được xem, được dùng vào việc gì, được chia sẻ qua đâu và phải lưu lại bằng chứng nào.
+In the **Data Classification** chapter, confidential data is the category of data whose disclosure to unauthorized subjects could cause significant harm to individuals, the organization, or stakeholders. A classification label is useful only when translated into concrete rules on who may view it, for what purpose it may be used, where it may be shared, and what evidence must be retained.
 
-Bài học này giúp người học:
+This lesson helps learners:
 
-- Nhận diện dữ liệu bí mật từ nội dung, ngữ cảnh và hậu quả của việc tiết lộ.
-- Phân biệt mức độ bí mật với loại dữ liệu, quyền sở hữu và yêu cầu toàn vẹn, sẵn sàng.
-- Xác định phạm vi bảo vệ đối với dữ liệu gốc, dữ liệu dẫn xuất và các bản sao.
-- Chuyển mô hình đe dọa thành yêu cầu xác thực, phân quyền, mã hóa, logging và phục hồi.
-- Viết tiêu chí kiểm thử để chứng minh yêu cầu được thực thi trong vòng đời phát triển.
+- Identify confidential data from content, context, and disclosure consequences.
+- Distinguish confidentiality levels from data categories, ownership, and integrity or availability requirements.
+- Define protection scope across source data, derived data, and copies.
+- Translate threat models into requirements for authentication, authorization, encryption, logging, and recovery.
+- Write test criteria demonstrating enforcement across the development lifecycle.
 
-Các nhãn, thời hạn và ngưỡng định lượng trong bài là **quy ước minh họa**, không phải hệ thống phân loại hoặc nghĩa vụ áp dụng chung. Khi triển khai, cần dùng chính sách đã được tổ chức chấp thuận và các ràng buộc thực tế của dữ liệu.
+Labels, deadlines, and quantitative thresholds in this lesson are **illustrative conventions**, not a universal classification scheme or general obligation. In implementation, use organization-approved policies and the actual constraints of the data.
 
-## 2. Hiểu đúng về dữ liệu bí mật
+## 2. Understanding confidential data properly
 
-**Dữ liệu bí mật** là dữ liệu chỉ được phép tiếp cận bởi những chủ thể có thẩm quyền, trong phạm vi và mục đích đã xác định, vì việc tiết lộ ngoài phạm vi đó có thể gây hậu quả cần ngăn ngừa.
+**Confidential data** is data that may only be accessed by authorized subjects, within a defined scope and purpose, because disclosure outside that scope could cause harm that must be prevented.
 
-Ví dụ có thể gồm:
+Examples may include:
 
-| Dữ liệu | Ngữ cảnh khiến dữ liệu cần giữ bí mật | Hậu quả có thể xảy ra khi bị lộ |
+| Data | Context requiring confidentiality | Potential consequences of exposure |
 | --- | --- | --- |
-| Bảng lương chi tiết | Chỉ các vai trò được giao nhiệm vụ xử lý lương mới được xem toàn bộ | Xâm phạm đời tư, ảnh hưởng quan hệ lao động, hỗ trợ lừa đảo có mục tiêu |
-| Giá mua và mức chiết khấu riêng | Điều kiện thương mại chưa được phép công bố | Giảm lợi thế đàm phán hoặc vi phạm cam kết với đối tác |
-| Kế hoạch phát hành sản phẩm | Chưa đến thời điểm công bố và chưa được chủ sở hữu cho phép | Mất lợi thế cạnh tranh, ảnh hưởng kế hoạch kinh doanh |
-| Hồ sơ khách hàng kèm thông tin giao dịch | Người dùng chỉ có quyền đối với một phạm vi hồ sơ | Tiết lộ hành vi, quan hệ kinh doanh hoặc thông tin cá nhân |
-| Báo cáo sự cố chưa công bố | Chứa chi tiết hệ thống và thông tin điều tra hạn chế | Hỗ trợ khai thác điểm yếu hoặc làm lộ thông tin của bên liên quan |
-| Khóa truy cập và token | Có thể dùng để thực hiện hành động với quyền được cấp | Truy cập trái phép, thay đổi dữ liệu hoặc chiếm quyền dịch vụ |
+| Detailed payroll | Only roles assigned payroll-processing duties may view full records | Privacy violation, impact on labor relations, enabling targeted fraud |
+| Purchase prices and private discounts | Commercial terms not authorized for public release | Weakened negotiating position or breach of partner commitments |
+| Product launch plans | Not yet at release time and not authorized by owner | Loss of competitive advantage, disruption to business plans |
+| Customer records with transaction details | Users have permission only for a subset of records | Disclosure of behavior, business relationships, or personal information |
+| Unpublished incident reports | Contains system details and restricted investigation info | Aids vulnerability exploitation or exposes stakeholder information |
+| Access keys and tokens | Can be used to perform actions with granted privileges | Unauthorized access, data tampering, or service compromise |
 
-Những ví dụ này không có nghĩa mọi dữ liệu cùng tên luôn nhận cùng một mức phân loại. Một bảng giá đã được công bố hợp lệ khác với bảng giá đàm phán riêng. Một bản báo cáo đã lược bỏ thông tin cần bảo vệ có thể khác với bản gốc.
+These examples do not mean all data with the same name always receives the same classification level. A validly published price list differs from a private negotiation price sheet. A redacted report may differ from the original.
 
-Trong bài, “bí mật” được dùng theo nghĩa kiểm soát việc tiết lộ trong thiết kế hệ thống. Không dùng thuật ngữ này để tự kết luận dữ liệu thuộc một chế độ phân loại pháp lý cụ thể.
+In this lesson, "confidential" is used in the sense of controlling disclosure in system design. Do not use this term to conclude on its own that data falls under a specific legal classification regime.
 
-### 2.1. Loại dữ liệu và mức phân loại là hai trục khác nhau
+### 2.1. Data category and classification level are two different axes
 
-“Dữ liệu cá nhân”, “dữ liệu tài chính”, “dữ liệu vận hành” mô tả loại hoặc nội dung. “Công khai”, “nội bộ”, “bí mật” mô tả cách cần bảo vệ trong một chính sách cụ thể.
+"Personal data," "financial data," and "operational data" describe category or content. "Public," "internal," and "confidential" describe how data must be protected under a specific policy.
 
-Vì vậy:
+Therefore:
 
-- Không mặc định mọi dữ liệu nội bộ đều có cùng độ bí mật.
-- Không mặc định chỉ dữ liệu cá nhân mới cần giữ bí mật.
-- Không mặc định dữ liệu đã mã hóa hoặc đã bỏ tên người là có thể công khai.
-- Không mặc định chủ sở hữu tài khoản có quyền xem mọi dữ liệu do cùng tổ chức lưu trữ.
+- Do not assume all internal data has the same confidentiality level.
+- Do not assume only personal data needs to be kept confidential.
+- Do not assume encrypted or de-identified data is safe to publish.
+- Do not assume an account holder has the right to view all data stored by the same organization.
 
-Một giá trị riêng lẻ có thể ít nhạy cảm, nhưng khi kết hợp với danh tính, thời điểm và thông tin khác lại tạo ra dữ liệu bí mật. Ví dụ, số tiền đứng riêng chưa chắc cho biết điều gì; khi gắn với mã nhân viên và kỳ lương, ý nghĩa bảo vệ thay đổi.
+A single value may have low sensitivity, but when combined with identity, timing, and other information it becomes confidential data. For instance, an amount alone reveals little; attached to an employee ID and pay period, protection needs change.
 
-### 2.2. “Dữ liệu bí mật” không chỉ là mật khẩu và khóa
+### 2.2. "Confidential data" is not just passwords and keys
 
-Mật khẩu, khóa riêng, token và thông tin khôi phục tài khoản là **bí mật xác thực hoặc mật mã**. Chúng cần cơ chế quản lý chuyên biệt vì người có được chúng có thể nhận thêm quyền.
+Passwords, private keys, tokens, and account recovery information are **authentication or cryptographic secrets**. They require specialized management mechanisms because anyone obtaining them can gain additional privileges.
 
-Dữ liệu bí mật có phạm vi rộng hơn: một tài liệu chiến lược không dùng để đăng nhập vẫn cần hạn chế tiết lộ. Ngược lại, không nên bảo vệ khóa ký giống một tài liệu thông thường chỉ vì cả hai cùng có nhãn “bí mật”.
+Confidential data has a broader scope: a strategy document not used for login still requires disclosure restrictions. Conversely, a signing key should not be protected identically to an ordinary document merely because both carry a "confidential" label.
 
-Cần kết hợp nhãn phân loại với loại dữ liệu. Ví dụ:
+Classification labels must be combined with data categories. For example:
 
-- Tài liệu bí mật cần quy tắc chia sẻ, đọc, tải xuống và thu hồi quyền.
-- Token cần thêm quy tắc cấp phát, thời hạn, phạm vi quyền, luân chuyển và vô hiệu hóa.
-- Mật khẩu dùng để xác minh người dùng cần cơ chế lưu trữ phù hợp cho mật khẩu, thay vì coi mã hóa có thể giải ngược là phương án mặc định.
+- Confidential documents need sharing, reading, downloading, and permission-revocation rules.
+- Tokens additionally need issuance, lifetime, permission scope, rotation, and invalidation rules.
+- Passwords used to verify users require appropriate password-storage mechanisms rather than defaulting to reversible encryption.
 
-### 2.3. Tính bí mật không thay thế toàn vẹn và sẵn sàng
+### 2.3. Confidentiality does not replace integrity and availability
 
-Ba câu hỏi cần được đánh giá độc lập:
+Three questions must be evaluated independently:
 
-- **Bí mật:** ai được biết dữ liệu, trong điều kiện và mục đích nào?
-- **Toàn vẹn:** ai được tạo hoặc sửa, và làm sao phát hiện thay đổi trái phép?
-- **Sẵn sàng:** ai cần truy cập, vào thời điểm nào, và có thể gián đoạn bao lâu?
+- **Confidentiality:** who is allowed to know the data, under what conditions, and for what purpose?
+- **Integrity:** who is allowed to create or modify it, and how are unauthorized changes detected?
+- **Availability:** who needs access, when, and how long an outage is tolerable?
 
-Bảng lương cần giữ kín, đồng thời phải đúng và truy cập được khi thực hiện nghiệp vụ. Mã hóa rất tốt nhưng làm mất khóa có thể khiến dữ liệu không còn sử dụng được. Hạn chế người đọc mà bỏ qua người sửa nhãn phân loại cũng có thể tạo đường tiết lộ trái phép.
+Payroll must be kept secret while also remaining accurate and accessible when running business processes. Strong encryption combined with losing the key can render data unusable. Restricting readers while neglecting who can modify classification labels can also create an unauthorized disclosure path.
 
-## 3. Căn cứ nhận diện và phân loại
+## 3. Basis for identification and classification
 
-### 3.1. Bắt đầu từ hậu quả của việc tiết lộ
+### 3.1. Start from the consequences of disclosure
 
-Với mỗi tập dữ liệu, cần trả lời:
+For each dataset, answer:
 
-1. Dữ liệu mô tả ai, điều gì hoặc hoạt động nào?
-2. Ai đang có quyền quyết định việc sử dụng và công bố?
-3. Nếu một người ngoài phạm vi được phép nhận được dữ liệu, họ có thể làm gì?
-4. Hậu quả thay đổi thế nào nếu lộ một bản ghi, toàn bộ tập hoặc nhiều kỳ dữ liệu?
-5. Dữ liệu có thể được liên kết với nguồn khác để suy ra thông tin gì?
-6. Mức nhạy cảm có thay đổi theo thời điểm hoặc sự kiện không?
-7. Có ràng buộc chia sẻ, lưu giữ hoặc sử dụng cần được phản ánh vào yêu cầu không?
+1. Who, what, or which activity does the data describe?
+2. Who currently holds authority over its use and publication?
+3. If an unauthorized party receives the data, what can they do?
+4. How do consequences change if one record, the entire dataset, or multiple periods are exposed?
+5. Can the data be linked with other sources to infer anything?
+6. Does sensitivity change over time or upon specific events?
+7. Are there sharing, retention, or usage constraints that must be reflected in requirements?
 
-Câu trả lời nên cụ thể: “người không thuộc bộ phận xử lý lương có thể đọc mức lương của toàn bộ nhân viên” hữu ích hơn “lộ dữ liệu gây mất uy tín”.
+Answers should be specific: "someone outside payroll processing can read the salaries of all employees" is more useful than "exposure causes reputational damage."
 
-### 3.2. Một thang phân loại minh họa
+### 3.2. An illustrative classification scale
 
-| Nhãn | Ý nghĩa trong chính sách giả định | Ví dụ |
+| Label | Meaning in hypothetical policy | Example |
 | --- | --- | --- |
-| Công khai | Đã được người có thẩm quyền cho phép công bố | Tài liệu sản phẩm đã phát hành |
-| Nội bộ | Phục vụ hoạt động nội bộ; không mặc định cho phép đưa ra ngoài | Hướng dẫn làm việc thông thường |
-| Bí mật | Chỉ người có nhiệm vụ phù hợp mới được tiếp cận trong phạm vi xác định | Hồ sơ lương, điều kiện thương mại riêng |
-| Hạn chế nghiêm ngặt | Việc tiết lộ có hậu quả đặc biệt lớn hoặc tạo quyền truy cập trực tiếp | Khóa riêng quan trọng, dữ liệu điều tra đặc biệt nhạy cảm |
+| Public | Authorized by competent party for publication | Released product documentation |
+| Internal | Supports internal operations; not permitted externally by default | Routine work guides |
+| Confidential | Accessible only to personnel with appropriate duties within a defined scope | Payroll records, private commercial terms |
+| Strictly Restricted | Disclosure has particularly severe consequences or grants direct access | Critical private keys, highly sensitive investigation data |
 
-Đây không phải tên mức bắt buộc. Một tổ chức có thể sử dụng nhãn khác hoặc ít mức hơn. Điều quan trọng là mỗi mức có định nghĩa, người có quyền quyết định và các quy tắc xử lý tương ứng.
+These are not mandatory tier names. An organization may use different labels or fewer tiers. What matters is that each tier has a definition, decision authority, and corresponding handling rules.
 
-Không xếp toàn bộ dữ liệu vào mức cao nhất chỉ để tránh phải đánh giá. Phân loại quá rộng có thể gây cản trở công việc, làm ngoại lệ tăng lên và khiến người dùng khó nhận ra dữ liệu thật sự cần bảo vệ nghiêm ngặt.
+Do not place all data into the highest tier just to avoid assessment. Over-classification impedes work, increases exceptions, and makes it harder for users to recognize data that truly needs strict protection.
 
-### 3.3. Phân loại đúng đơn vị và đúng ngữ cảnh
+### 3.3. Classifying at the right unit and in the right context
 
-Có thể phân loại ở nhiều mức:
+Classification can occur at several levels:
 
-- **Trường dữ liệu:** mức lương, thông tin thanh toán, token.
-- **Bản ghi:** hồ sơ lương của một nhân viên trong một kỳ.
-- **Tập dữ liệu:** bảng lương của toàn doanh nghiệp.
-- **Tài liệu hoặc gói xuất:** tệp chứa thông tin tổng hợp từ nhiều nguồn.
-- **Kết quả truy vấn:** tập kết quả được tạo ra tại thời điểm sử dụng.
+- **Data field:** salary amount, payment details, tokens.
+- **Record:** payroll record of one employee for one period.
+- **Dataset:** company-wide payroll table.
+- **Document or export package:** file aggregating information from multiple sources.
+- **Query result:** result set generated at time of use.
 
-Khi một tài liệu chứa nhiều mức mà chưa có cơ chế tách đáng tin cậy, có thể áp dụng mức bảo vệ cao nhất của các nội dung cần giữ bí mật trong tài liệu đó. Quy tắc này cần được ghi rõ trong chính sách.
+When a document contains multiple tiers without reliable separation mechanisms, the highest protection level among the confidential contents in that document may be applied. This rule must be stated clearly in policy.
 
-Tập dữ liệu tổng hợp có thể cần mức bảo vệ cao hơn từng phần riêng lẻ nếu việc tập hợp tạo ra khả năng suy luận mới. Việc che một vài trường không tự chứng minh cả tập đã giảm mức nhạy cảm.
+An aggregated dataset may require higher protection than its individual components if aggregation creates new inference capabilities. Masking a few fields does not prove the entire dataset has reduced sensitivity.
 
-Khi chưa đủ thông tin, nên gắn trạng thái chờ xác nhận, áp dụng bảo vệ tạm thời phù hợp và chỉ định chủ sở hữu cùng hạn xử lý. Không tự coi dữ liệu chưa có nhãn là công khai.
+When information is insufficient, assign a pending-verification state, apply appropriate interim protection, and designate an owner with a resolution deadline. Never treat unlabeled data as public by default.
 
-## 4. Hồ sơ phân loại cần chứa những gì?
+## 4. What should a classification record contain?
 
-Một hồ sơ đủ dùng cho đặc tả yêu cầu nên có:
+A record sufficient for requirements specification should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Định danh dữ liệu | Liên kết tới yêu cầu, rủi ro, hệ thống và kiểm thử |
-| Mô tả nội dung, phạm vi | Xác định chính xác trường, bản ghi, tài liệu hoặc tập dữ liệu |
-| Chủ sở hữu dữ liệu | Vai trò chịu trách nhiệm quyết định phân loại và việc sử dụng |
-| Bên quản lý kỹ thuật | Nhóm triển khai lưu trữ, truy cập và vận hành |
-| Nhãn và căn cứ | Giải thích hậu quả tiết lộ và lý do chọn mức |
-| Mục đích sử dụng | Giới hạn việc thu thập, xử lý và chia sẻ |
-| Chủ thể được phép | Vai trò, tổ chức, phạm vi bản ghi và điều kiện truy cập |
-| Vị trí và bản sao | Kho chính, cache, bản xuất, backup, hệ thống phân tích |
-| Nguồn và dữ liệu dẫn xuất | Truy vết từ dữ liệu gốc tới báo cáo hoặc kết quả xử lý |
-| Thời hạn và điều kiện lưu giữ | Xác định khi nào cần rà soát, xóa hoặc giữ theo ngoại lệ |
-| Điều kiện thay đổi nhãn | Ai được quyết định và bằng chứng cần có |
-| Liên kết rủi ro, yêu cầu, kiểm thử | Biến phân loại thành đầu vào có thể kiểm chứng |
-| Mốc xác nhận | Theo dõi ai đã duyệt và khi nào phải xem xét lại |
+| Data identifier | Links to requirements, risks, systems, and tests |
+| Content and scope description | Precisely defines fields, records, documents, or datasets |
+| Data owner | Role responsible for classification and usage decisions |
+| Technical custodian | Team implementing storage, access, and operations |
+| Label and rationale | Explains disclosure impact and reasoning for tier selection |
+| Intended purpose | Limits collection, processing, and sharing |
+| Authorized subjects | Roles, organizations, record scope, and access conditions |
+| Locations and copies | Primary store, caches, exports, backups, analytics systems |
+| Sources and derived data | Traces from raw data to reports or processing outputs |
+| Retention period and conditions | Defines when to review, delete, or retain under exception |
+| Relabeling conditions | Who decides and what evidence is required |
+| Risk, requirement, test links | Turns classification into verifiable inputs |
+| Confirmation milestones | Tracks who approved and when re-review is due |
 
-Chủ sở hữu dữ liệu là vai trò ra quyết định trong phạm vi được giao, không có nghĩa người đó được miễn mọi kiểm soát. Quản trị viên hạ tầng cũng không mặc nhiên là người được đọc nội dung phục vụ nghiệp vụ.
+The data owner is a decision-making role within delegated scope, not exempt from all controls. Infrastructure administrators are likewise not automatically authorized to read content for business operations.
 
-Ví dụ mô tả:
+Example description:
 
-> DATA-PAY-001 là tập dữ liệu chi tiết lương theo nhân viên và kỳ lương, phục vụ tính lương và tra cứu cá nhân. Chủ sở hữu là vai trò phụ trách nghiệp vụ tiền lương. Nhãn bí mật được chọn vì việc tiết lộ có thể làm lộ thu nhập của cá nhân. Người lao động chỉ xem bản ghi của mình; người xử lý lương chỉ xem dữ liệu trong tổ chức được giao. Việc xuất toàn bộ tập cần quyền riêng.
+> DATA-PAY-001 is a detailed payroll dataset by employee and pay period, used for payroll calculation and personal lookup. The owner is the role responsible for payroll operations. The confidential label was chosen because disclosure could expose individual income. Employees view only their own records; payroll processors view only data within their assigned organization. Exporting the full dataset requires separate permission.
 
-Mô tả này chưa phải yêu cầu hoàn chỉnh, nhưng đã cung cấp đủ đầu vào để đặc tả quyền truy cập và kiểm thử.
+This description is not yet a complete requirement, but it provides sufficient input to specify access permissions and tests.
 
-## 5. Theo dõi dữ liệu bí mật qua toàn bộ vòng đời
+## 5. Tracking confidential data across its entire lifecycle
 
-Dữ liệu không chỉ tồn tại trong cơ sở dữ liệu chính. Nó có thể xuất hiện trong yêu cầu HTTP, bộ nhớ, cache, hàng đợi, log, tệp tạm, báo cáo và backup.
+Data does not live solely in the primary database. It can appear in HTTP requests, memory, caches, queues, logs, temporary files, reports, and backups.
 
 ```mermaid
 flowchart LR
-    A["Thu thập"] --> B["Truyền và tiếp nhận"]
-    B --> C["Xử lý"]
-    C --> D["Lưu trữ chính"]
-    D --> E["Tra cứu hoặc xuất"]
-    D --> F["Sao lưu và phục hồi"]
-    C --> G["Cache, log, dữ liệu dẫn xuất"]
-    E --> H["Chia sẻ có kiểm soát"]
-    D --> I["Xóa theo chính sách"]
+    A["Collection"] --> B["Transmission and ingestion"]
+    B --> C["Processing"]
+    C --> D["Primary storage"]
+    D --> E["Lookup or export"]
+    D --> F["Backup and recovery"]
+    C --> G["Cache, logs, derived data"]
+    E --> H["Controlled sharing"]
+    D --> I["Policy-driven deletion"]
     F --> I
     G --> I
 ```
 
-Mỗi điểm lưu hoặc truyền cần có câu trả lời về quyền, thời hạn tồn tại và cách kiểm chứng:
+Every storage or transit point needs answers regarding permissions, lifetime, and verification method:
 
-| Giai đoạn | Nguy cơ tiết lộ | Hướng yêu cầu |
+| Stage | Disclosure risk | Requirement direction |
 | --- | --- | --- |
-| Thu thập | Thu thập nhiều hơn mục đích cần dùng | Xác định trường bắt buộc và loại bỏ dữ liệu thừa |
-| Truyền | Đọc trộm hoặc gửi sai bên nhận | Bảo vệ kênh truyền và xác minh đích nhận |
-| Xử lý | Dịch vụ hoặc người vận hành đọc vượt phạm vi | Giới hạn quyền theo tác vụ và kiểm soát truy cập |
-| Lưu trữ | Đọc trực tiếp tệp, snapshot hoặc cơ sở dữ liệu | Kết hợp quyền truy cập, mã hóa và quản lý khóa |
-| Tra cứu | Người dùng hợp lệ đọc dữ liệu của người khác | Kiểm tra quyền trên đối tượng, trường và phạm vi tổ chức |
-| Xuất và chia sẻ | Tệp xuất hoặc liên kết tải bị chuyển tiếp | Giới hạn người nhận, thời hạn và quyền tải |
-| Ghi log, chẩn đoán | Payload hoặc lỗi chứa dữ liệu bí mật | Quy định trường được ghi và kiểm tra các đường lỗi |
-| Sao lưu, phục hồi | Backup bị đọc hoặc dữ liệu đã xóa xuất hiện lại | Bảo vệ backup, kiểm soát phục hồi và xử lý dữ liệu hết hạn |
-| Kết thúc sử dụng | Tệp tạm, cache hoặc bản sao còn tồn tại | Quy định xóa và xác minh theo từng loại lưu trữ |
+| Collection | Collecting more than needed for purpose | Define mandatory fields and drop excess data |
+| Transmission | Eavesdropping or sending to wrong recipient | Protect transit channels and verify target recipient |
+| Processing | Services or operators reading out of scope | Limit permissions per task and enforce access controls |
+| Storage | Direct reading of files, snapshots, or databases | Combine access control, encryption, and key management |
+| Lookup | Valid users reading others' data | Check permissions on object, field, and organizational scope |
+| Export and sharing | Export files or download links forwarded | Restrict recipients, expiration, and download permissions |
+| Logging, diagnostics | Error payloads contain confidential data | Define loggable fields and test error paths |
+| Backup, recovery | Backups read or deleted data reappears | Protect backups, control recovery, and handle expired data |
+| End of use | Temporary files, caches, or copies persist | Define deletion and verification per storage type |
 
-Dữ liệu dẫn xuất cần được đánh giá riêng. Một báo cáo “chỉ có số trung bình” vẫn có thể làm lộ thu nhập nếu nhóm chỉ có một người hoặc có thể so sánh nhiều báo cáo để suy ra giá trị cá nhân.
+Derived data must be evaluated separately. A report containing "averages only" can still expose income if a group has only one person or if multiple reports can be compared to deduce individual values.
 
-## 6. Từ mô hình đe dọa đến yêu cầu bảo mật
+## 6. From threat model to security requirements
 
-Xét một hệ thống tính lương phục vụ nhiều tổ chức. Mỗi tổ chức là một phạm vi dữ liệu độc lập. Người lao động được xem phiếu lương của mình, còn người xử lý lương chỉ được xem phạm vi tổ chức đã được giao.
+Consider a payroll system serving multiple organizations. Each organization is an independent data scope. Employees may view their own payslips, while payroll processors may view only their assigned organizational scope.
 
-Giả sử dữ liệu gồm mã tham chiếu nhân viên, kỳ lương, tổng thu nhập, khoản khấu trừ và số tiền thực nhận. Tất cả giá trị dùng trong thiết kế và kiểm thử dưới đây là dữ liệu giả.
+Suppose the data includes employee reference ID, pay period, gross income, deductions, and net pay. All values used in the design and testing below are synthetic data.
 
-### 6.1. Mục tiêu bảo vệ
+### 6.1. Protection objectives
 
-- Người dùng không đọc được phiếu lương ngoài phạm vi được cấp.
-- Việc xuất hàng loạt phải có quyền riêng và được truy vết.
-- Bản sao, log và backup không trở thành đường truy cập ít được bảo vệ hơn.
-- Dịch vụ vẫn có thể phục hồi mà không làm mất kiểm soát truy cập hoặc đưa dữ liệu hết hạn trở lại sử dụng.
+- Users cannot read payslips outside their granted scope.
+- Bulk exports require separate permission and traceability.
+- Copies, logs, and backups must not become less-protected access paths.
+- Services can still recover without losing access controls or bringing expired data back into use.
 
-### 6.2. Nhận diện các đường tiết lộ
+### 6.2. Identifying disclosure paths
 
-| Mã đe dọa | Kịch bản | Điều kiện hoặc ranh giới liên quan | Kết quả cần ngăn |
+| Threat ID | Scenario | Relevant condition or boundary | Outcome to prevent |
 | --- | --- | --- | --- |
-| T-D01 | Người dùng đổi mã phiếu lương trong yêu cầu | Ranh giới giữa danh tính đã xác thực và bản ghi được phép đọc | Đọc phiếu của người khác hoặc tổ chức khác |
-| T-D02 | Liên kết tải báo cáo bị chuyển cho bên không có quyền | Ranh giới giữa tác vụ xuất, nơi lưu tệp và lượt tải | Bên nhận liên kết đọc được toàn bộ bảng lương |
-| T-D03 | Cache trả kết quả của tổ chức A cho tổ chức B | Ranh giới cách ly dữ liệu tại lớp cache | Tiết lộ chéo tổ chức dù truy vấn gốc có kiểm tra quyền |
-| T-D04 | Người có quyền đọc snapshot lấy được dữ liệu | Ranh giới giữa nơi lưu bản sao và quyền sử dụng khóa giải mã | Đọc dữ liệu từ bản sao ngoài đường truy cập nghiệp vụ |
-| T-D05 | Payload lỗi được ghi vào log hoặc gửi vào công cụ hỗ trợ | Ranh giới giữa xử lý nghiệp vụ và quan sát vận hành | Người chỉ có quyền xem log đọc được nội dung lương |
-| T-D06 | Sao chép production sang môi trường thử nghiệm | Ranh giới môi trường và người được truy cập | Dữ liệu thật đến tay người chỉ được dùng dữ liệu kiểm thử |
+| T-D01 | User alters payslip ID in request | Boundary between authenticated identity and readable record | Reading someone else's or another organization's payslip |
+| T-D02 | Report download link is forwarded to an unauthorized party | Boundary between export job, file storage, and download request | Link recipient reads the entire payroll |
+| T-D03 | Cache returns organization A's results to organization B | Data isolation boundary at the cache layer | Cross-organization disclosure even when origin query checks permissions |
+| T-D04 | Subject with snapshot-read access obtains data | Boundary between copy storage and decryption key usage | Reading data from copies outside business access paths |
+| T-D05 | Error payload is written to logs or sent to support tools | Boundary between business processing and operational observability | Log-only readers view payroll content |
+| T-D06 | Copying production to test environment | Boundary between environments and authorized users | Real data reaches personnel authorized only for test data |
 
-Mỗi kịch bản phải dẫn tới yêu cầu và kiểm thử tương ứng. Không thể khép T-D01 bằng một yêu cầu chỉ nói “mã hóa cơ sở dữ liệu”, vì ứng dụng vẫn có thể giải mã rồi trả dữ liệu cho sai người.
+Each scenario must lead to corresponding requirements and tests. T-D01 cannot be closed by a requirement stating only "encrypt the database," because the application can still decrypt and return data to the wrong user.
 
-### 6.3. Một chuỗi truy vết đầy đủ
+### 6.3. A complete traceability chain
 
-> **Dữ liệu:** DATA-PAY-001 — phiếu lương chi tiết.  
-> **Phân loại:** bí mật vì tiết lộ làm lộ thu nhập cá nhân.  
-> **Đe dọa:** T-D01 — đổi mã bản ghi để đọc phiếu lương khác.  
-> **Rủi ro:** một tài khoản hợp lệ có thể thu thập dữ liệu của người khác.  
-> **Quyết định kiến trúc:** kiểm tra quyền tại dịch vụ trước khi trả bản ghi, theo danh tính và phạm vi tổ chức đã xác minh.  
-> **Yêu cầu:** từ chối đọc khi bản ghi không thuộc phạm vi được cấp, kể cả khi người dùng biết mã bản ghi.  
-> **Kiểm thử:** dùng tài khoản A yêu cầu phiếu của A, người B cùng tổ chức và người C khác tổ chức.  
-> **Bằng chứng:** A chỉ nhận dữ liệu được phép; hai yêu cầu còn lại không tiết lộ nội dung hoặc trường bí mật.
+> **Data:** DATA-PAY-001 — detailed payslips.  
+> **Classification:** confidential because disclosure exposes personal income.  
+> **Threat:** T-D01 — altering record ID to read another payslip.  
+> **Risk:** a valid account can harvest other people's data.  
+> **Architectural decision:** check authorization in the service before returning the record, based on verified identity and organizational scope.  
+> **Requirement:** deny read access when the record is outside granted scope, even if the user knows the record ID.  
+> **Test:** use account A to request payslips of A, user B in the same organization, and user C in another organization.  
+> **Evidence:** A receives only authorized data; the remaining two requests reveal no content or confidential fields.
 
-Sự kiện từ chối cần được ghi theo chính sách kiểm toán nhưng không được chứa nội dung phiếu lương. Nếu mã bản ghi cũng có tính nhạy cảm, bản thân dấu vết kiểm toán phải được bảo vệ tương ứng.
+Denial events must be logged per audit policy without containing payslip content. If record IDs themselves are sensitive, the audit trail itself must be protected accordingly.
 
-## 7. Thiết kế các nhóm kiểm soát
+## 7. Designing control groups
 
-### 7.1. Xác thực và vòng đời quyền
+### 7.1. Authentication and permission lifecycle
 
-Xác thực trả lời chủ thể là ai; phân quyền trả lời chủ thể đó được đọc dữ liệu nào. Cần đặc tả cả hai.
+Authentication answers who the subject is; authorization answers which data that subject may read. Both must be specified.
 
-Các yêu cầu có thể bao gồm:
+Requirements may include:
 
-- Điều kiện xác thực bổ sung cho người có quyền xem hoặc xuất dữ liệu hàng loạt.
-- Danh tính riêng cho dịch vụ tự động, tránh dùng chung tài khoản người vận hành.
-- Thời điểm rà soát, cấp, thay đổi và thu hồi quyền khi vai trò thay đổi.
-- Thời gian tối đa để thay đổi quyền có hiệu lực trên phiên, token và cache quyền.
-- Cách xử lý truy cập khẩn cấp có giới hạn thời gian và có bằng chứng phê duyệt.
+- Additional authentication conditions for users permitted to view or export payroll in bulk.
+- Dedicated identities for automated services, avoiding shared operator accounts.
+- Timing for reviewing, granting, modifying, and revoking permissions when roles change.
+- Maximum time for permission changes to take effect across sessions, tokens, and permission caches.
+- Handling emergency access with time limits and approval evidence.
 
-Với danh tính máy, không áp dụng máy móc cách xác thực dành cho người dùng. Cần quy định cách xác minh danh tính, phạm vi quyền, thời hạn thông tin xác thực và khả năng vô hiệu hóa.
+For machine identities, do not mechanically apply human authentication methods. Specify identity verification, permission scope, credential lifetime, and invalidation capability.
 
-### 7.2. Phân quyền trên đối tượng và trường dữ liệu
+### 7.2. Object-level and field-level authorization
 
-Quyền “xem phiếu lương” cần được bổ sung bằng phạm vi:
+"View payslip" permission must be qualified with scope:
 
-- Xem phiếu của chính mình hay xem toàn bộ tổ chức?
-- Được xem tất cả trường hay chỉ số liệu tổng hợp?
-- Được tra cứu đơn lẻ hay xuất hàng loạt?
-- Quyền còn hợp lệ tại thời điểm bắt đầu và hoàn tất tác vụ không?
+- View only one's own payslip or view the entire organization?
+- View all fields or only aggregate figures?
+- Single lookup or bulk export?
+- Is permission still valid at both job start and job completion?
 
-Vai trò có thể là một đầu vào, cùng với quan hệ sở hữu bản ghi, tổ chức, mục đích và trạng thái tác vụ. Mã tổ chức do người dùng gửi không được tự coi là căn cứ đủ để cấp quyền; dịch vụ phải kiểm tra nó với phạm vi của danh tính đã xác minh.
+Roles can be one input alongside record ownership, organization, purpose, and job status. An organization ID supplied by the user must not be treated on its own as sufficient authorization; the service must verify it against the verified identity's scope.
 
-Kiểm tra cần được thực hiện ở phía máy chủ. Việc ẩn nút hoặc cột trên giao diện không ngăn người dùng gọi API trực tiếp.
+Checks must run on the server side. Hiding buttons or columns in the UI does not prevent users from calling APIs directly.
 
-Nhãn “bí mật” cũng không phải một quyền truy cập. Hai tập dữ liệu cùng nhãn vẫn có thể thuộc hai tổ chức và hai nhóm người đọc hoàn toàn khác nhau.
+Nor is the "confidential" label a permission. Two datasets carrying the same label may still belong to completely different organizations and reader groups.
 
-### 7.3. Mã hóa và quản lý khóa
+### 7.3. Encryption and key management
 
-Cần xác định dữ liệu được bảo vệ ở những trạng thái nào: trên đường truyền, trong lưu trữ chính, trong bản xuất và trong backup.
+Identify in which states data is protected: in transit, in primary storage, in exports, and in backups.
 
-Mã hóa chỉ là một lớp. Đặc tả phải nêu thêm:
+Encryption is only one layer. Specifications must also state:
 
-- Thành phần nào được sử dụng khóa và cho tác vụ nào.
-- Người có quyền đọc tệp lưu trữ có đồng thời được giải mã hay không.
-- Cách cấp, thay đổi, vô hiệu hóa và kiểm toán việc sử dụng khóa.
-- Cách duy trì khả năng phục hồi khi thay khóa hoặc xảy ra sự cố.
-- Cách kiểm tra ứng dụng không chuyển dữ liệu rõ sang log, tệp tạm hoặc hệ thống khác.
+- Which components may use keys and for which operations.
+- Whether users permitted to read storage files are also permitted to decrypt them.
+- How key usage is granted, rotated, revoked, and audited.
+- How recoverability is maintained during key rotation or incidents.
+- How to verify the application does not leak plaintext to logs, temporary files, or other systems.
 
-Nếu cùng một danh tính có thể lấy cả backup lẫn khóa giải mã mà không có kiểm soát bổ sung, mã hóa không giải quyết đầy đủ kịch bản danh tính đó bị chiếm.
+If the same identity can obtain both backups and decryption keys without additional controls, encryption does not fully address compromise of that identity.
 
-Khi ứng dụng cần đọc dữ liệu để phục vụ nghiệp vụ, dữ liệu có thể xuất hiện ở dạng rõ trong quá trình xử lý được cho phép. Vì vậy, phải bảo vệ cả quyền chạy ứng dụng, chẩn đoán và truy cập bộ nhớ hoặc tệp kết xuất liên quan.
+When the application must read data to serve business logic, plaintext may appear during authorized processing. Therefore, application execution rights, diagnostics, and access to related memory or dump files must also be protected.
 
-### 7.4. Bản xuất, liên kết tải và chia sẻ
+### 7.4. Exports, download links, and sharing
 
-Xuất dữ liệu tạo ra một bản sao có vòng đời riêng. Quyền được xem một bản ghi không mặc nhiên bao gồm quyền xuất cả tập dữ liệu.
+Exporting creates a copy with its own lifecycle. Permission to view a single record does not implicitly include permission to export the entire dataset.
 
-Cần quy định:
+Specify:
 
-- Ai được tạo tác vụ xuất và phạm vi dữ liệu tối đa.
-- Quyền được kiểm tra lại tại những bước nào của tác vụ bất đồng bộ.
-- Nơi lưu tệp, thời gian tồn tại và điều kiện tải.
-- Định danh người nhận, khả năng thu hồi và dấu vết tải.
-- Cách xóa tệp tạm và xử lý tác vụ thất bại.
+- Who may create export jobs and maximum data scope.
+- At which steps of asynchronous jobs permissions are re-checked.
+- File storage location, retention duration, and download conditions.
+- Recipient identity, revocation capability, and download trail.
+- How temporary files are deleted and failed jobs handled.
 
-Trong ví dụ này, liên kết tải không tự cấp quyền đọc. Khi tải, hệ thống vẫn kiểm tra danh tính và quyền hiện tại đối với tệp. Một người ngoài phạm vi có được URL cũng không được nhận dữ liệu.
+In this example, a download link does not grant read permission by itself. On download, the system still checks identity and current permissions for the file. Someone outside scope who obtains the URL must still receive no data.
 
-Khi người dùng đã tải dữ liệu hợp lệ xuống thiết bị, việc thu hồi quyền trên máy chủ không tự xóa bản sao đó. Thiết kế cần phản ánh giới hạn này bằng chính sách thiết bị, chia sẻ và thời hạn lưu phù hợp.
+Once a user has legitimately downloaded data to a device, revoking server permissions does not automatically delete that copy. Design must reflect this limitation through appropriate device, sharing, and retention policies.
 
-### 7.5. Log, cache và công cụ hỗ trợ
+### 7.5. Logs, caches, and support tools
 
-Nên xác định danh sách trường được phép ghi cho từng loại sự kiện. Tránh ghi toàn bộ request hoặc response chứa dữ liệu bí mật.
+Define an allowlist of fields permitted for each event type. Avoid logging full requests or responses containing confidential data.
 
-Một sự kiện truy cập có thể cần chủ thể, hành động, phạm vi tổ chức, định danh tham chiếu đã được đánh giá, thời điểm, kết quả và mã liên kết. Nó thường không cần số tiền lương hoặc toàn bộ hồ sơ cá nhân.
+An access event might need subject, action, organizational scope, evaluated reference ID, timestamp, result, and correlation ID. It usually does not need salary amounts or full personal profiles.
 
-Với cache:
+For caches:
 
-- Phải cách ly dữ liệu theo tổ chức và ngữ cảnh truy cập phù hợp.
-- Không được bỏ qua kiểm tra quyền chỉ vì dữ liệu đã có trong cache.
-- Cần giới hạn thời gian lưu và xác định cách vô hiệu hóa khi quyền thay đổi.
-- Nếu không thể chứng minh việc dùng chung cache đáp ứng phân quyền, phải chọn phương án không chia sẻ kết quả nhạy cảm giữa các ngữ cảnh đó.
+- Isolate data by organization and appropriate access context.
+- Never bypass permission checks merely because data is already in cache.
+- Bound storage duration and define invalidation when permissions change.
+- If shared caching cannot be proven to honor authorization, choose an approach that does not share sensitive results across those contexts.
 
-Công cụ theo dõi lỗi, hỗ trợ khách hàng và phân tích cũng là nơi nhận dữ liệu. Quyết định gửi nội dung tới đó phải xét người được đọc, bên cung cấp, thời hạn lưu và mục đích sử dụng.
+Error trackers, customer support systems, and analytics tools are also data sinks. Decisions to send content there must consider readers, vendors, retention periods, and usage purposes.
 
-### 7.6. Môi trường phát triển và dữ liệu dẫn xuất
+### 7.6. Development environments and derived data
 
-Ưu tiên dữ liệu tổng hợp hoặc dữ liệu giả để kiểm thử. Nếu cần dữ liệu có nguồn gốc từ production, phải có quyết định chấp thuận, phương pháp biến đổi và kiểm chứng phù hợp.
+Prefer synthetic or dummy data for testing. If production-derived data is needed, an approval decision, transformation method, and appropriate verification are required.
 
-Cần phân biệt:
+Distinguish:
 
-- **Che hiển thị:** thay đổi phần người dùng nhìn thấy; dữ liệu gốc có thể vẫn còn ở API hoặc nơi lưu.
-- **Giả danh hóa:** thay định danh bằng giá trị khác nhưng vẫn có thể liên kết hoặc khôi phục quan hệ bằng thông tin bổ sung.
-- **Ẩn danh hóa:** cần đánh giá khả năng nhận diện lại trong bối cảnh sử dụng; bỏ tên riêng không đủ để tự kết luận đã đạt.
+- **UI masking:** changes what users see; original data may still exist in the API or store.
+- **Pseudonymization:** replaces identifiers with other values while relationships can still be linked or restored using additional information.
+- **Anonymization:** requires assessing re-identification potential in usage context; dropping proper names is not enough to conclude it is achieved.
 
-Nhãn phân loại chỉ được giảm khi có căn cứ. Báo cáo tổng hợp, dữ liệu đã che hoặc dữ liệu đã giả danh vẫn cần xem xét nguy cơ liên kết và suy luận.
+Classification labels may be downgraded only with justification. Aggregated reports, masked data, or pseudonymized data still require assessment for linkability and inference risks.
 
-## 8. Viết yêu cầu cụ thể, đo được và kiểm chứng được
+## 8. Writing specific, measurable, and verifiable requirements
 
-Một mẫu đặc tả:
+A specification pattern:
 
-> **Khi nào áp dụng + chủ thể hoặc thành phần + hành vi bắt buộc + kết quả hoặc giới hạn + cách kiểm chứng.**
+> **When applicable + subject or component + mandatory behavior + outcome or limit + verification method.**
 
-Các yêu cầu dưới đây thuộc hệ thống tính lương giả định. Những mốc như 5 phút, 24 giờ, 4 giờ và 1 giờ được đặt để minh họa khả năng đo; chúng cần được xác nhận với chủ sở hữu nghiệp vụ và vận hành trước khi dùng thực tế.
+The requirements below belong to the hypothetical payroll system. Durations such as 5 minutes, 24 hours, 4 hours, and 1 hour are set to illustrate measurability; they must be confirmed with business and operations owners before practical use.
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận và bằng chứng |
+| ID | Requirement | Acceptance criteria and evidence |
 | --- | --- | --- |
-| SR-CONF-01 | Trước khi đưa vào production, DATA-PAY-001 phải có nhãn bí mật, chủ sở hữu, mục đích, nhóm được đọc và danh sách nơi lưu đã được xác nhận | Hồ sơ đủ trường, có người duyệt; đối chiếu luồng dữ liệu thiết kế với các nơi lưu đã khai báo |
-| SR-CONF-02 | Tài khoản người dùng có quyền xử lý hoặc xuất lương hàng loạt phải đáp ứng xác thực đa yếu tố trước khi dùng các chức năng đó | Tài khoản chưa đáp ứng điều kiện bị chặn; tài khoản đáp ứng điều kiện vẫn phải qua kiểm tra quyền và phạm vi dữ liệu |
-| SR-CONF-03 | Mọi lượt đọc phiếu lương phải kiểm tra quyền phía máy chủ theo danh tính, bản ghi và phạm vi tổ chức | Kiểm thử bản ghi của mình, người khác cùng tổ chức và người khác tổ chức; chỉ trường hợp được cấp quyền trả nội dung |
-| SR-CONF-04 | Sau khi thu hồi quyền, trong tối đa 5 phút mọi yêu cầu đọc hoặc tải mới sử dụng quyền đó phải bị từ chối, kể cả qua phiên và cache còn tồn tại | Ghi thời điểm thu hồi và thử lại qua các đường truy cập; tác vụ xuất đang chờ phải kiểm tra lại trước khi cung cấp tệp |
-| SR-CONF-05 | Các kết nối mang DATA-PAY-001 phải dùng kênh truyền được chính sách chấp thuận và xác minh danh tính đầu bên kia; kết nối không đáp ứng phải bị từ chối | Kiểm tra cấu hình và thử kết nối không được bảo vệ, đích không hợp lệ; không được âm thầm chuyển sang kênh yếu hơn |
-| SR-CONF-06 | Kho chính, snapshot và backup chứa DATA-PAY-001 phải được mã hóa; quyền đọc bản lưu không tự bao gồm quyền giải mã | Kiểm tra cấu hình; danh tính chỉ có quyền đọc đối tượng lưu trữ không giải mã được; truy cập giải mã có dấu vết |
-| SR-CONF-07 | Tệp xuất lương chỉ được cấp cho người có quyền xuất và quyền đọc phạm vi tương ứng; phải xác thực và kiểm tra lại quyền tại lượt tải | Chuyển URL cho tài khoản khác, thu hồi quyền trước lượt tải và sửa định danh tệp đều không làm lộ nội dung |
-| SR-CONF-08 | Tệp xuất tạm phải hết hiệu lực tải và được xóa khỏi vùng lưu tạm trong tối đa 24 giờ sau khi tạo; vùng này không được đưa vào backup | Kiểm tra tải sau thời hạn và đối chiếu vùng lưu; thử cả tác vụ thành công, bị hủy và thất bại; cấu hình backup loại trừ vùng tạm |
-| SR-CONF-09 | Log nghiệp vụ, log lỗi và dữ liệu gửi tới công cụ theo dõi không được chứa số tiền lương, thông tin xác thực hoặc nội dung phiếu lương | Dùng giá trị giả có dấu nhận diện, chạy các đường thành công và lỗi đã xác định; không tìm thấy giá trị đó trong các đầu ra nằm trong phạm vi |
-| SR-CONF-10 | Mọi tác vụ xuất lương hàng loạt phải tạo dấu vết về người yêu cầu, tổ chức, phạm vi, thời điểm, kết quả và tham chiếu tệp; người thực hiện tác vụ không có quyền sửa hoặc xóa dấu vết này | Thực hiện tác vụ được phép và bị từ chối; đối chiếu sự kiện; thử sửa hoặc xóa bằng danh tính tác vụ phải thất bại |
-| SR-CONF-11 | Môi trường thử nghiệm không được nhận DATA-PAY-001 dạng thật nếu chưa có ngoại lệ còn hiệu lực và biện pháp bảo vệ được phê duyệt | Kiểm tra nguồn dữ liệu thử nghiệm và thử quy trình nhập; đường nhập không được chấp thuận bị chặn |
-| SR-CONF-12 | Khi phục hồi DATA-PAY-001, phải khôi phục quyền truy cập phù hợp, khóa cần thiết và trạng thái xóa hoặc hết hạn trước khi mở lại dịch vụ | Diễn tập đạt thời gian phục hồi tối đa 4 giờ và mức mất dữ liệu tối đa 1 giờ theo mốc đã định; kiểm thử cách ly tổ chức và dữ liệu hết hạn trước khi mở truy cập |
+| SR-CONF-01 | Before entering production, DATA-PAY-001 must have a confirmed confidential label, owner, purpose, reader groups, and storage inventory | Complete record with approver; reconcile design data flows against declared storage locations |
+| SR-CONF-02 | User accounts with payroll processing or bulk export permissions must satisfy multi-factor authentication before using those functions | Accounts not meeting the condition are blocked; qualifying accounts must still pass permission and data-scope checks |
+| SR-CONF-03 | Every payslip read must enforce server-side authorization by identity, record, and organizational scope | Test one's own record, another person in the same organization, and another organization; only authorized cases return content |
+| SR-CONF-04 | Within at most 5 minutes after permission revocation, all new read or download requests using that permission must be denied, including via existing sessions and caches | Record revocation timestamp and retry across access paths; pending export jobs must re-check before delivering files |
+| SR-CONF-05 | Connections carrying DATA-PAY-001 must use policy-approved transport channels and verify peer identity; non-compliant connections must be rejected | Inspect configurations and test unprotected connections and invalid endpoints; must not silently downgrade to weaker channels |
+| SR-CONF-06 | Primary stores, snapshots, and backups containing DATA-PAY-001 must be encrypted; permission to read stored copies must not imply permission to decrypt | Inspect configurations; identities with storage-object-read permission only cannot decrypt; decryption access leaves an audit trail |
+| SR-CONF-07 | Payroll export files may be issued only to users with export permission and read permission for the corresponding scope; authenticate and re-check permissions on each download | Forwarding URL to another account, revoking permissions before download, and altering file IDs disclose no content |
+| SR-CONF-08 | Temporary export files must expire for download and be deleted from temporary storage within at most 24 hours of creation; this area must be excluded from backups | Test download after deadline and reconcile storage area; test succeeded, canceled, and failed jobs; backup config excludes temp area |
+| SR-CONF-09 | Business logs, error logs, and data sent to monitoring tools must not contain salary amounts, credentials, or payslip content | Use synthetic values with marker strings, exercise defined success and error paths; none of those values appear in in-scope outputs |
+| SR-CONF-10 | Every bulk payroll export job must generate an audit trail of requester, organization, scope, timestamp, result, and file reference; job actors must not have permission to edit or delete this trail | Run allowed and denied jobs; reconcile events; attempts to edit or delete using the job identity must fail |
+| SR-CONF-11 | Test environments must not receive real DATA-PAY-001 without a valid exception and approved protective controls | Inspect test data sources and test ingestion workflows; unapproved ingestion paths are blocked |
+| SR-CONF-12 | When recovering DATA-PAY-001, appropriate access permissions, required keys, and deleted or expired states must be restored before reopening the service | Drill meets max 4-hour recovery time and max 1-hour data loss per defined milestones; test cross-organization isolation and expired data before opening access |
 
-SR-CONF-12 cần quy định mốc bắt đầu tính thời gian là lúc người có thẩm quyền tuyên bố bắt đầu phục hồi; mốc kết thúc là lúc dữ liệu và các kiểm tra chức năng, quyền truy cập tối thiểu đạt yêu cầu. Mức mất dữ liệu được đo từ thời điểm gián đoạn tới điểm dữ liệu được phục hồi nhất quán, theo phạm vi nghiệp vụ đã thỏa thuận.
+SR-CONF-12 must define the timer start milestone as when an authorized person declares recovery initiation; the end milestone is when data and minimum functional and access-control checks pass. Data loss is measured from interruption time to the consistent recovered data point, per agreed business scope.
 
-Không coi các mốc minh họa là một cam kết đã được chứng minh. Chúng chỉ trở thành yêu cầu khả thi khi phương án backup, quản lý khóa, phục hồi dữ liệu và diễn tập thực tế hỗ trợ được.
+Do not treat illustrative milestones as proven commitments. They become feasible requirements only when backup, key management, data recovery, and actual drills support them.
 
-### 8.1. Điều kiện lỗi và từ chối phải rõ ràng
+### 8.1. Error and denial conditions must be clear
 
-Yêu cầu cần nêu hệ thống làm gì khi:
+Requirements must state what the system does when:
 
-- Không tìm được nhãn phân loại hoặc thông tin quyền.
-- Không xác minh được tổ chức của chủ thể.
-- Dịch vụ quyết định quyền không sẵn sàng.
-- Không tạo được bằng chứng kiểm toán bắt buộc cho tác vụ xuất.
-- Tác vụ xuất kéo dài qua thời điểm quyền bị thu hồi.
+- Classification labels or permission info cannot be found.
+- The subject's organization cannot be verified.
+- The authorization decision service is unavailable.
+- Mandatory audit evidence for an export job cannot be recorded.
+- An export job spans past the time permissions are revoked.
 
-Với ví dụ này, khi không thể xác định quyền đọc dữ liệu bí mật, hệ thống phải từ chối trả nội dung. Với tác vụ xuất hàng loạt không ghi được dấu vết bắt buộc, hệ thống không cung cấp tệp và trả trạng thái thất bại có thể theo dõi.
+In this example, when confidential data read permission cannot be determined, the system must refuse to return content. For bulk export jobs failing to record mandatory trails, the system does not deliver the file and returns a trackable failure status.
 
-Các quyết định này cần xuất hiện trong thiết kế và kiểm thử, thay vì để từng lập trình viên tự chọn hành vi dự phòng.
+These decisions must appear in design and testing rather than letting individual developers invent fallback behavior.
 
-## 9. Ví dụ hồ sơ phân loại có truy vết
+## 9. Example classification record with traceability
 
-Đoạn YAML sau chỉ minh họa một hồ sơ thiết kế. Nó không chứa dữ liệu lương thật và không phải định dạng bắt buộc:
+The YAML below illustrates a design record only. It contains no real payroll data and is not a mandatory format:
 
 ```yaml
 dataId: DATA-PAY-001
@@ -366,8 +366,8 @@ scope:
     - netAmount
 
 rationale:
-  disclosureImpact: "Có thể làm lộ thu nhập và khoản khấu trừ của cá nhân."
-  aggregationConcern: "Tệp xuất nhiều nhân viên có phạm vi ảnh hưởng lớn hơn."
+  disclosureImpact: "Could expose individual income and deductions."
+  aggregationConcern: "Multi-employee export files carry a larger blast radius."
 
 purpose:
   - payroll-processing
@@ -404,149 +404,149 @@ verificationReferences:
   - TC-PAY-RESTORE
 ```
 
-Tham chiếu chính sách lưu giữ phải trỏ tới một quyết định đã được phê duyệt, có thời hạn, điểm bắt đầu tính và phạm vi áp dụng rõ ràng. Một mã tham chiếu chưa có nội dung không đủ để làm tiêu chí nghiệm thu.
+The retention policy reference must point to an approved decision with clear duration, starting milestone, and scope. An empty reference identifier without content is insufficient as an acceptance criterion.
 
-Hồ sơ cũng phải được cập nhật nếu hệ thống có thêm cache, hệ thống phân tích hoặc nơi lưu mới. Liệt kê kho chính mà bỏ sót bản sao không phản ánh đầy đủ phạm vi của dữ liệu bí mật.
+The record must also be updated if the system adds caches, analytics systems, or new storage locations. Listing the primary store while omitting copies does not reflect the full scope of confidential data.
 
-## 10. Xây dựng ma trận kiểm thử
+## 10. Building a test matrix
 
-### 10.1. Kiểm tra cả truy cập hợp lệ và truy cập bị cấm
+### 10.1. Testing both valid and prohibited access
 
-Một kiểm thử thành công chỉ chứng minh đường hợp lệ hoạt động trong điều kiện đã thử. Để kiểm chứng phân quyền, cần thêm các tổ hợp bị cấm.
+A passing positive test proves only that the valid path works under tested conditions. To verify authorization, prohibited combinations must be added.
 
-| Chủ thể và hành động | Kết quả mong đợi trong ví dụ | Yêu cầu liên quan |
+| Subject and action | Expected result in example | Related requirement |
 | --- | --- | --- |
-| Nhân viên A xem phiếu của A | Trả đúng các trường được phép | SR-CONF-03 |
-| Nhân viên A đổi mã để xem phiếu của B cùng tổ chức | Không trả nội dung của B | SR-CONF-03 |
-| Người xử lý lương tổ chức A xem dữ liệu tổ chức B | Bị từ chối, không lộ trường bí mật | SR-CONF-03 |
-| Người chỉ có quyền xem cá nhân yêu cầu xuất toàn bộ | Bị từ chối | SR-CONF-07 |
-| Người có quyền xuất nhưng chưa đạt điều kiện xác thực bổ sung | Bị chặn chức năng xuất | SR-CONF-02 |
-| Người được cấp quyền tải tệp hợp lệ | Chỉ nhận đúng phạm vi đã được duyệt | SR-CONF-07 |
-| Người khác có URL tải | Không nhận được nội dung tệp | SR-CONF-07 |
-| Người đã bị thu hồi quyền dùng phiên cũ | Bị từ chối trong giới hạn hiệu lực đã đặc tả | SR-CONF-04 |
-| Tác vụ xuất bị hủy sau khi đã tạo một phần tệp | Phần tệp không được chia sẻ; được xử lý theo thời hạn vùng tạm | SR-CONF-08 |
-| Danh tính chỉ được đọc đối tượng backup | Không có khả năng giải mã theo chính sách quyền | SR-CONF-06 |
-| Nhóm vận hành xem log lỗi | Nhận đủ thông tin điều tra được phép, không có nội dung lương | SR-CONF-09 |
-| Dịch vụ sau phục hồi nhận yêu cầu chéo tổ chức | Vẫn bị từ chối trước khi mở lại lưu lượng thật | SR-CONF-12 |
+| Employee A views A's payslip | Returns exact allowed fields | SR-CONF-03 |
+| Employee A changes ID to view same-organization B's payslip | Returns no content of B | SR-CONF-03 |
+| Org A payroll processor views org B data | Denied, no confidential fields leaked | SR-CONF-03 |
+| User with personal-view permission only requests full export | Denied | SR-CONF-07 |
+| User with export permission lacking additional auth condition | Export function blocked | SR-CONF-02 |
+| Authorized user downloads valid file | Receives exact approved scope only | SR-CONF-07 |
+| Another person holding the download URL | Receives no file content | SR-CONF-07 |
+| Revoked user uses old session | Denied within specified validity limit | SR-CONF-04 |
+| Export job canceled after partial file creation | Partial file is not shared; handled per temp-area expiration | SR-CONF-08 |
+| Identity permitted only to read backup objects | Cannot decrypt per permission policy | SR-CONF-06 |
+| Operations team views error logs | Receives permitted investigation info only, no salary content | SR-CONF-09 |
+| Post-recovery service receives cross-organization request | Still denied before reopening real traffic | SR-CONF-12 |
 
-Cần thử các đường truy cập thực tế: API trực tiếp, giao diện, tác vụ nền, tải tệp và cache nếu có. Đường giao diện an toàn không chứng minh API hoặc chức năng xuất cũng an toàn.
+Real access paths must be tested: direct APIs, UI, background jobs, file downloads, and caches if present. A secure UI path does not prove APIs or export functions are also secure.
 
-Nếu sự tồn tại của một hồ sơ cũng cần giữ bí mật, phải đặc tả cách phản hồi để không làm lộ thông tin đó qua nội dung lỗi. Việc có che sự tồn tại hay không là một quyết định cần ghi rõ theo từng ngữ cảnh.
+If the existence of a record must also be kept confidential, specify how responses behave so existence is not leaked through error messages. Whether to hide existence is a decision that must be recorded explicitly per context.
 
-### 10.2. Bằng chứng phải kiểm chứng được mà không làm lộ dữ liệu thật
+### 10.2. Evidence must be verifiable without exposing real data
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Cấu hình quyền, mã chính sách hoặc phiên bản cấu hình được kiểm tra.
-- Kết quả kiểm thử gắn với yêu cầu và bản phát hành.
-- Dấu vết cho phép hoặc từ chối đã lược bỏ nội dung bí mật không cần thiết.
-- Báo cáo đối chiếu nơi lưu dữ liệu với hồ sơ phân loại.
-- Kết quả diễn tập phục hồi, bao gồm kiểm tra quyền và dữ liệu hết hạn.
+- Permission configurations, policy IDs, or inspected configuration versions.
+- Test results linked to requirements and releases.
+- Allow or deny trails with unnecessary confidential content redacted.
+- Reconciliation reports comparing data storage locations with the classification record.
+- Recovery drill results, including permission and expired-data checks.
 
-Nên dùng dữ liệu giả có dấu nhận diện để kiểm tra khả năng lọt dữ liệu ra log hoặc công cụ theo dõi. Không đưa dữ liệu thật vào ảnh chụp màn hình, báo cáo kiểm thử hoặc ticket chỉ để chứng minh đã bảo vệ dữ liệu thật.
+Use synthetic data with marker strings to test for leakage into logs or monitoring tools. Never put real data into screenshots, test reports, or tickets just to prove real data was protected.
 
-Kết quả “không tìm thấy dữ liệu bí mật trong log” phải nêu rõ đã thử những luồng nào và đã kiểm tra những đầu ra nào. Đây là bằng chứng trong phạm vi kiểm thử, không phải lời khẳng định bao phủ mọi trạng thái có thể có.
+A "no confidential data found in logs" result must specify which flows were executed and which outputs were inspected. This is evidence within test scope, not a guarantee covering every possible state.
 
-### 10.3. Theo dõi độ bao phủ
+### 10.3. Tracking coverage
 
-Một chỉ số có thể dùng:
+One useful metric:
 
-> Tỷ lệ đường đọc có kiểm thử phân quyền = số đường đọc dữ liệu bí mật có kiểm thử hợp lệ và bị cấm / tổng số đường đọc đã xác định trong cùng phạm vi và phiên bản.
+> Percentage of read paths with authorization tests = number of confidential-data read paths having valid and prohibited tests / total identified read paths in the same scope and release.
 
-Mẫu số phải được hình thành từ việc nhận diện các đường đọc thực tế, không chỉ từ danh sách kiểm thử đã viết. Cần ghi nhận riêng những đường chưa biết đầy đủ hoặc chưa có bằng chứng.
+The denominator must be built by identifying actual read paths, not just from already-written tests. Paths not yet fully known or lacking evidence must be recorded separately.
 
-Các chỉ số bổ sung có thể gồm số nơi lưu chưa có chủ sở hữu, số bản xuất quá hạn chưa xóa và số yêu cầu bảo mật chưa có kiểm thử. Chỉ số hỗ trợ tìm khoảng trống, không thay thế đánh giá nội dung yêu cầu.
+Additional metrics may include number of storage locations without owners, number of overdue undeleted exports, and number of security requirements lacking tests. Metrics help find gaps; they do not replace evaluating requirement quality.
 
-## 11. Thay đổi nhãn, lưu giữ và kết thúc vòng đời
+## 11. Relabeling, retention, and end of lifecycle
 
-### 11.1. Thay đổi mức phân loại phải có điều kiện
+### 11.1. Classification changes must have conditions
 
-Dữ liệu có thể bớt nhạy cảm sau một sự kiện, chẳng hạn thông tin đã được phép công bố. Tuy nhiên, công bố một phần không tự làm toàn bộ bản gốc trở thành công khai.
+Data may become less sensitive after an event, such as information authorized for publication. However, publishing a portion does not automatically make the entire source public.
 
-Một quy trình thay đổi nhãn cần nêu:
+A relabeling process must state:
 
-1. Ai được yêu cầu và ai được quyết định.
-2. Phạm vi chính xác: bản gốc, một bản biên tập hay một tập kết quả.
-3. Căn cứ: được phép công bố, đã loại bỏ thông tin nào hoặc thay đổi mục đích nào.
-4. Những bản sao và hệ thống cần cập nhật.
-5. Bằng chứng, thời điểm hiệu lực và cách xử lý nếu quyết định bị thu hồi.
+1. Who may request and who may decide.
+2. Exact scope: original data, an edited version, or a result set.
+3. Basis: approved for publication, which information was removed, or which purpose changed.
+4. Which copies and systems must be updated.
+5. Evidence, effective time, and handling if the decision is revoked.
 
-Ví dụ, báo cáo tổng hợp lương được cho phép chia sẻ không có nghĩa bảng lương chi tiết cũng được phép chia sẻ. Nếu báo cáo có nhóm quá nhỏ, cần xem xét khả năng suy ra dữ liệu cá nhân trước khi giảm mức.
+For example, an approved aggregate salary report does not mean detailed payroll is also shareable. If the report contains very small groups, assess personal data inference risk before downgrading.
 
-Nhãn phân loại cần được bảo vệ khỏi sửa trái phép. Nếu người dùng chỉ cần đổi nhãn “bí mật” thành “công khai” để bỏ qua quyền, chính cơ chế phân loại đã trở thành đường vượt kiểm soát.
+Classification labels must be protected from unauthorized modification. If a user can simply switch a label from "confidential" to "public" to bypass permissions, the classification mechanism itself becomes a control bypass.
 
-### 11.2. Lưu giữ phải gắn với mục đích và từng bản sao
+### 11.2. Retention must be tied to purpose and each copy
 
-Không thể chỉ ghi “lưu dữ liệu trong thời gian cần thiết” rồi coi yêu cầu đã đo được. Cần nêu:
+You cannot simply write "retain data as long as needed" and consider the requirement measurable. Specify:
 
-- Thời hạn hoặc sự kiện kết thúc cho từng loại dữ liệu.
-- Điểm bắt đầu tính thời hạn.
-- Những nơi lưu và bản sao nằm trong phạm vi.
-- Người có quyền chấp thuận giữ lâu hơn và điều kiện ngoại lệ.
-- Cách xác nhận xóa hoặc chặn sử dụng sau khi hết hạn.
+- Retention period or ending event for each data type.
+- Starting point for calculating the period.
+- Storage locations and copies in scope.
+- Who may approve longer retention and exception conditions.
+- How deletion or post-expiration access blocking is confirmed.
 
-Bản dữ liệu nghiệp vụ, tệp xuất tạm, log kiểm toán và backup có thể có thời hạn khác nhau. Thời hạn của một loại không tự áp dụng cho tất cả các loại.
+Business records, temporary export files, audit logs, and backups may have different retention periods. One category's retention period does not automatically apply to all categories.
 
-Nếu có yêu cầu giữ lại phục vụ một mục đích đã được chấp thuận, phải ghi nhận phạm vi và người chịu trách nhiệm. Không để một ngoại lệ không có thời hạn trở thành lý do giữ mọi bản sao vô thời hạn.
+If retention is required for an approved purpose, record scope and responsible party. Never let an open-ended exception become an excuse to keep all copies indefinitely.
 
-### 11.3. Xóa và phục hồi cần được thiết kế cùng nhau
+### 11.3. Deletion and recovery must be designed together
 
-Xóa bản ghi khỏi kho chính không có nghĩa mọi bản sao đã biến mất. Cần xác định cách xử lý cache, chỉ mục tìm kiếm, tệp xuất, bản sao phân tích và backup.
+Deleting a record from the primary store does not mean all copies have vanished. Define handling for caches, search indexes, exports, analytics replicas, and backups.
 
-Với backup không hỗ trợ xóa từng bản ghi, chính sách cần nêu thời hạn hết hiệu lực, giới hạn truy cập và cách bảo đảm dữ liệu đã hết hạn không quay lại phục vụ sau phục hồi. Có thể cần lưu trạng thái xóa hoặc mốc hết hạn trong một cơ chế đủ bền vững để áp dụng lại trước khi mở dịch vụ.
+For backups that do not support per-record deletion, policy must state expiration limits, access restrictions, and how expired data is prevented from returning to service upon recovery. Deletion states or expiration timestamps may need to be stored in a sufficiently durable mechanism to be reapplied before reopening the service.
 
-Xóa khóa mã hóa chỉ có ý nghĩa đối với khả năng truy cập dữ liệu nếu phạm vi khóa, mọi bản sao khóa và mọi bản dữ liệu rõ liên quan đã được hiểu rõ. Không tự coi thao tác vô hiệu hóa một khóa là bằng chứng mọi bản sao dữ liệu đã bị xóa.
+Deleting encryption keys is meaningful for data accessibility only when key scope, all key copies, and all related plaintext copies are well understood. Never treat disabling one key as proof that all data copies have been deleted.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi mọi thứ là “nhạy cảm” nhưng không có định nghĩa | Nhóm phát triển không suy ra được hành vi cần làm | Ghi nhãn, hậu quả tiết lộ, phạm vi và chủ sở hữu |
-| Đánh đồng dữ liệu bí mật với mật khẩu | Bỏ sót tài liệu kinh doanh, báo cáo và dữ liệu cá nhân | Đánh giá nội dung, ngữ cảnh và hậu quả |
-| Mã hóa cơ sở dữ liệu rồi coi là hoàn tất | API vẫn có thể trả dữ liệu cho sai người | Kết hợp mã hóa với phân quyền theo đối tượng và phạm vi |
-| Chỉ kiểm tra vai trò | Người đúng vai trò có thể đọc sai tổ chức hoặc sai bản ghi | Kiểm tra thêm quan hệ, tổ chức và quyền cụ thể |
-| Chỉ che dữ liệu trên giao diện | Nội dung thật vẫn nằm trong API hoặc tệp tải | Kiểm soát dữ liệu ngay tại nơi tạo phản hồi |
-| Tin rằng URL khó đoán là đủ | Người nhận URL ngoài phạm vi vẫn tải được | Đặc tả xác thực, quyền, thời hạn và thu hồi |
-| Bỏ tên người rồi giảm nhãn | Các trường còn lại có thể cho phép nhận diện lại | Đánh giá khả năng liên kết và suy luận |
-| Ghi toàn bộ payload để dễ gỡ lỗi | Log trở thành bản sao dữ liệu bí mật | Quy định trường được ghi và kiểm tra đường lỗi |
-| Backup ít được bảo vệ hơn dữ liệu chính | Có thể lấy dữ liệu qua đường khôi phục | Bảo vệ quyền đọc, giải mã và thao tác phục hồi |
-| Xóa kho chính nhưng không xét phục hồi | Dữ liệu hết hạn xuất hiện lại sau sự cố | Áp dụng lại trạng thái xóa và kiểm chứng trước khi mở dịch vụ |
-| Kiểm thử bằng dữ liệu production | Báo cáo và công cụ kiểm thử trở thành nơi rò rỉ | Dùng dữ liệu giả hoặc quy trình đã được chấp thuận |
-| Không xác định tác dụng của thay đổi quyền | Phiên cũ hoặc tác vụ nền tiếp tục đọc dữ liệu | Đặt giới hạn hiệu lực và thử qua các đường truy cập |
+| Calling everything "sensitive" without definition | Development teams cannot derive required behaviors | Record label, disclosure impact, scope, and owner |
+| Equating confidential data with passwords | Misses business documents, reports, and personal data | Evaluate content, context, and consequences |
+| Encrypting the database and considering it done | APIs can still return data to the wrong person | Combine encryption with object- and scope-based authorization |
+| Checking roles only | Users with the right role may read the wrong organization or wrong record | Also check relationships, organization, and specific permissions |
+| Masking data only in the UI | Real content still sits in APIs or downloadable files | Control data at the point responses are built |
+| Believing an unguessable URL is enough | Out-of-scope URL recipients can still download | Specify authentication, authorization, expiration, and revocation |
+| Removing names and downgrading labels | Remaining fields may still allow re-identification | Assess linkability and inference potential |
+| Logging full payloads for easier debugging | Logs become a copy of confidential data | Define loggable fields and test error paths |
+| Protecting backups less than primary data | Data can be extracted via recovery paths | Protect read, decryption, and restore operations |
+| Deleting primary store without considering recovery | Expired data reappears after an incident | Reapply deletion state and verify before reopening service |
+| Testing with production data | Test reports and tools become leak points | Use synthetic data or approved processes |
+| Not defining when permission changes take effect | Old sessions or background jobs keep reading data | Set validity limits and test across access paths |
 
-## 13. Bài tập vận dụng
+## 13. Practice exercise
 
-Một doanh nghiệp dự định tạo báo cáo chi phí nhân sự theo phòng ban. Dữ liệu nguồn gồm mã nhân viên, phòng ban và số tiền thực nhận. Báo cáo chỉ hiển thị tổng tiền và số người. Một số phòng ban chỉ có một người.
+An enterprise plans to generate a departmental personnel expense report. Source data includes employee ID, department, and net pay. The report displays only total pay and headcount. Several departments have only one person.
 
-Báo cáo được xuất thành tệp và gửi qua liên kết tải. Hệ thống hiện chỉ kiểm tra người dùng đã đăng nhập khi tạo báo cáo, chưa kiểm tra quyền tại lượt tải. Tệp tạm được giữ vô thời hạn và tác vụ lỗi ghi toàn bộ dữ liệu nguồn vào log.
+The report is exported to a file and sent via a download link. Currently, the system checks only that the user is logged in when creating the report, without checking permissions at download time. Temporary files are kept indefinitely, and failed jobs write full source data to logs.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Giải thích vì sao báo cáo không có tên người vẫn có thể là dữ liệu bí mật.
-2. Xác định ít nhất bốn vị trí hoặc bản sao cần đưa vào phạm vi phân loại.
-3. Nêu ba kịch bản đe dọa và hậu quả tương ứng.
-4. Viết ba yêu cầu bảo mật với tiêu chí chấp nhận.
-5. Nêu bằng chứng cần có trước khi quyết định giảm mức phân loại của báo cáo.
+1. Explain why a report without names can still be confidential data.
+2. Identify at least four locations or copies that must be included in the classification scope.
+3. State three threat scenarios and corresponding consequences.
+4. Write three security requirements with acceptance criteria.
+5. State what evidence is required before deciding to downgrade the report's classification level.
 
-### Gợi ý tự đối chiếu
+### Self-check hints
 
-- Với phòng ban có một người, tổng tiền có thể tiết lộ thu nhập cá nhân. Kết hợp nhiều báo cáo theo thời gian cũng có thể tạo thêm khả năng suy luận.
-- Phạm vi cần xét gồm kho nguồn, kết quả xử lý, tệp xuất tạm, log lỗi và mọi backup có chứa các bản này.
-- Các đe dọa gồm người ngoài phạm vi dùng liên kết tải, người đọc log tiếp cận dữ liệu nguồn và người có quyền đọc báo cáo tổng hợp suy ra thông tin cá nhân.
-- Một yêu cầu có thể buộc kiểm tra danh tính và phạm vi được phép tại lượt tải; kiểm thử chuyển URL cho người ngoài phạm vi phải bị từ chối.
-- Một yêu cầu khác có thể đặt thời hạn tệp tạm và hành vi xóa sau tác vụ lỗi; kiểm thử phải xét cả tệp hoàn chỉnh và tệp tạo dở.
-- Yêu cầu thứ ba có thể giới hạn trường ghi log; dùng dữ liệu giả có dấu nhận diện để thử đường lỗi và xác nhận không xuất hiện nội dung bị cấm.
-- Trước khi giảm nhãn cần biết chính xác nội dung công bố, người nhận, nguy cơ nhóm nhỏ và suy luận, phương pháp giảm khả năng tiết lộ, cùng quyết định của chủ sở hữu. Việc đã bỏ tên người là chưa đủ.
+- For single-person departments, total pay reveals individual income. Combining multiple reports over time can also create additional inference potential.
+- Scope must consider source store, processing output, temporary export files, error logs, and all backups containing these versions.
+- Threats include out-of-scope users using download links, log readers accessing source data, and aggregate-report readers inferring personal information.
+- One requirement may enforce checking identity and permitted scope at download time; tests passing the URL to out-of-scope users must be denied.
+- Another requirement may set temporary-file expiration and deletion behavior after failed jobs; tests must cover both complete and partially created files.
+- A third requirement may restrict logged fields; use synthetic data with marker strings to test error paths and confirm no prohibited content appears.
+- Before downgrading, you must know the exact published content, recipients, small-group and inference risks, disclosure-reduction methods, and owner decision. Simply removing names is insufficient.
 
-## 14. Sản phẩm đầu ra của bài học
+## 14. Lesson deliverables
 
-Sau khi áp dụng bài học cho một tập dữ liệu, người học cần có:
+After applying this lesson to a dataset, learners should produce:
 
-1. Hồ sơ phân loại với phạm vi, nhãn, căn cứ và người chịu trách nhiệm.
-2. Sơ đồ hoặc bảng theo dõi dữ liệu qua các nơi xử lý, lưu trữ và chia sẻ.
-3. Danh sách kịch bản tiết lộ liên kết với rủi ro.
-4. Yêu cầu về xác thực, phân quyền, mã hóa, logging, bản sao và phục hồi.
-5. Ma trận kiểm thử và bằng chứng chấp nhận cho các đường được phép và bị cấm.
-6. Điều kiện cập nhật nhãn, lưu giữ, xóa và xử lý ngoại lệ.
+1. A classification record with scope, label, rationale, and responsible parties.
+2. A diagram or table tracking data across processing, storage, and sharing points.
+3. A list of disclosure scenarios linked to risks.
+4. Requirements for authentication, authorization, encryption, logging, copies, and recovery.
+5. A test matrix and acceptance evidence for allowed and prohibited paths.
+6. Conditions for relabeling, retention, deletion, and exception handling.
 
-Kết quả phải giúp nhóm trả lời được: **dữ liệu nào cần giữ bí mật, vì sao, ai được tiếp cận, qua những đường nào, bản sao tồn tại ở đâu và dùng bằng chứng gì để xác nhận việc bảo vệ đang có hiệu lực**.
+The result must enable the team to answer: **which data needs to be kept confidential, why, who may access it, via which paths, where copies exist, and what evidence confirms protections are in effect**.

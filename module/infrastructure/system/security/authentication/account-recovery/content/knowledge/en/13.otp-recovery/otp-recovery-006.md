@@ -1,32 +1,32 @@
-# Xác minh mã dùng một lần trong khôi phục tài khoản
+# One-Time Password Verification in Account Recovery
 
-Trong chương **OTP Recovery**, **One time password verification** là bước server kiểm tra mã người dùng nhập và quyết định có ghi nhận một bằng chứng khôi phục hay không. Trong **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, bước này phục vụ việc lấy lại quyền truy cập khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+In the **OTP Recovery** chapter, **One time password verification** is the step where the server validates a user-supplied code and decides whether to record recovery evidence. In **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, this step supports regaining access when a user loses a password, MFA, passkey, or authentication device.
 
-Mã đúng chỉ là một điều kiện. Server còn phải xác định mã thuộc tài khoản và yêu cầu nào, dùng cho hành động nào, còn hiệu lực không, có vượt ngân sách thử không và đã được tiêu thụ chưa. Sau xác minh, hệ thống chỉ được trao quyền mà chính sách khôi phục cho phép.
+A matching code is only one condition. The server must also verify which account and request the code belongs to, which action it serves, whether it is still valid, whether it exceeds attempt budgets, and whether it has already been consumed. After verification, the system may grant only the permissions permitted by recovery policy.
 
-Bài học sử dụng chủ yếu **mã ngẫu nhiên do server cấp cho một challenge rồi gửi qua kênh đã đủ điều kiện**. Challenge là bản ghi đại diện cho một lần yêu cầu chứng minh quyền kiểm soát kênh. HOTP, TOTP và recovery code lưu sẵn cần quy tắc xác minh riêng; không thay thế chúng bằng cùng một phép so sánh chuỗi.
+This lesson primarily uses **random codes issued by the server for a challenge and delivered via an eligible channel**. A challenge is a record representing one request to prove control of a channel. HOTP, TOTP, and pre-stored recovery codes require distinct verification rules; never replace them with the same string comparison.
 
-Các giới hạn như tám chữ số, năm lượt thử hoặc thời hạn năm phút trong bài là ví dụ thiết kế, không phải cấu hình bắt buộc hay tuyên bố tuân thủ tiêu chuẩn.
+Limits such as eight digits, five attempts, or a five-minute lifetime in this lesson are design examples, not mandatory configurations or compliance claims.
 
-## 1. Tách xác minh mã, ghi nhận bằng chứng và cấp quyền
+## 1. Separate Code Verification, Evidence Recording, and Permission Granting
 
-Ba kết quả sau có ý nghĩa khác nhau:
+These three outcomes carry different meanings:
 
-| Kết quả | Điều server đã xác nhận | Điều chưa tự được phép |
+| Outcome | What the server has confirmed | What is not automatically permitted |
 |---|---|---|
-| Mã khớp | Đầu vào tạo ra đúng giá trị kiểm tra của challenge | Bỏ qua thời hạn, trạng thái hoặc giới hạn thử |
-| Challenge được tiêu thụ | Mã được chấp nhận đúng ngữ cảnh, một lần, theo chính sách | Tự động xóa MFA hoặc đăng ký passkey mới |
-| Chính sách cho phép bước tiếp theo | Tập bằng chứng và rủi ro đạt yêu cầu của hành động cụ thể | Dùng quyền này cho mọi API của tài khoản |
+| Code matches | Input produces the challenge's expected verification value | Bypassing expiration, state, or attempt limits |
+| Challenge consumed | Code accepted in the exact context, once, per policy | Automatically removing MFA or registering a new passkey |
+| Policy allows next step | Evidence set and risk meet requirements for the specific action | Using this permission across every account API |
 
-Ví dụ, một OTP gửi tới email đã đăng ký có thể tạo bằng chứng rằng người trình mã đang có khả năng nhận thư tại kênh đó. Nó không tự chứng minh danh tính pháp lý của người trình, cũng không khẳng định hộp thư chưa bị chiếm.
+For example, an OTP sent to a registered email can establish evidence that the presenter can receive mail at that channel. It does not by itself prove legal identity of the presenter, nor prove the mailbox is uncompromised.
 
-Nếu người dùng mất toàn bộ passkey, quyền đăng ký passkey thay thế phải đến từ chính sách khôi phục. Việc “xác minh email thành công” không được âm thầm biến thành quyền thay mọi yếu tố xác thực.
+If a user loses all passkeys, permission to register a replacement passkey must come from recovery policy. "Email verified successfully" must never silently turn into permission to replace every authentication factor.
 
-NIST phân biệt các phương thức khôi phục và đặt yêu cầu theo mức bảo đảm của tài khoản. Không thể suy ra rằng một mã email đơn lẻ luôn đủ cho khôi phục MFA. Xem phần **Account Recovery** của [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
+NIST distinguishes recovery methods and sets requirements based on the account's assurance level. You cannot assume a single email code is always sufficient for MFA recovery. See the **Account Recovery** section of [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
 
-## 2. Hợp đồng đầu vào và ranh giới tin cậy
+## 2. Input Contract and Trust Boundaries
 
-Một API minh họa có thể nhận:
+An illustrative API might receive:
 
 ```http
 POST /recovery/requests/{requestId}/otp/verify
@@ -39,31 +39,31 @@ Cache-Control: no-store
 }
 ```
 
-Đây là hợp đồng minh họa. Phản hồi của server cũng cần chính sách không lưu cache phù hợp; một header do client gửi không thay cho cấu hình phản hồi.
+This is an illustrative contract. Server responses also need appropriate no-cache headers; a client-sent header does not substitute for response configuration.
 
-Server có thể thiết lập một recovery context riêng, chẳng hạn một phiên khôi phục ngắn hạn được bảo vệ bằng cookie bí mật. Ngữ cảnh này chỉ cho phép tham gia đúng hành trình khôi phục. Người dùng đang mất thông tin đăng nhập nên không thể mặc định yêu cầu họ đã có session đăng nhập đầy đủ.
+The server may establish a dedicated recovery context, such as a short-lived recovery session protected by a secret cookie. This context authorizes participation only in that specific recovery journey. Because the user has lost credentials, you cannot assume they already hold a full login session.
 
-| Dữ liệu | Nguồn có thẩm quyền | Quy tắc xác minh |
+| Data | Authoritative source | Verification rule |
 |---|---|---|
-| OTP được nhập | Client | Chỉ là một ứng viên cần kiểm tra |
-| Request ID, challenge ID | Client gửi tham chiếu | Phải tra cứu và kiểm tra quan hệ phía server |
-| Tenant và tài khoản | Bản ghi và ngữ cảnh tenant đã xác thực | Không dùng trường client sửa được để chuyển đích khôi phục |
-| Mục đích | Yêu cầu khôi phục được server lập | Mã đặt lại mật khẩu không tự có quyền khôi phục MFA |
-| Kênh nhận và phiên bản kênh | Hồ sơ kênh cùng chính sách phía server | Một email mới trong payload không thay thế kênh của challenge |
-| Thời gian, hạn dùng, lượt thử | Trạng thái và đồng hồ có thẩm quyền | Không tin đồng hồ hoặc bộ đếm gửi từ trình duyệt |
-| Bằng chứng đã đạt | Kho bằng chứng phía server | Không nhận `verified: true` từ client |
+| Entered OTP | Client | Only a candidate to validate |
+| Request ID, challenge ID | Client-submitted references | Must be looked up and relationship-checked server-side |
+| Tenant and account | Persisted records and authenticated tenant context | Never use client-editable fields to redirect recovery target |
+| Purpose | Server-created recovery request | A password-reset code carries no permission to recover MFA |
+| Delivery channel and channel version | Channel profile and server-side policy | A new email in the payload never replaces the challenge's channel |
+| Time, expiration, attempts | Authoritative state and clock | Never trust browser clocks or counters |
+| Satisfied evidence | Server-side evidence store | Never accept `verified: true` from the client |
 
-Không tra cứu tài khoản chỉ bằng chuỗi OTP. Hai challenge của hai người có thể tình cờ có cùng mã số. Mã chỉ có nghĩa trong ngữ cảnh đã chọn và kiểm tra.
+Never look up an account solely by the OTP string. Two challenges for two people can coincidentally share the same numeric code. A code has meaning only within a selected, verified context.
 
-Một challenge ID khó đoán giúp hạn chế việc dò tham chiếu nhưng không thay thế OTP hoặc quyền của recovery context. Ngược lại, OTP đúng cũng không được dùng để vượt qua kiểm tra quyền truy cập một request không thuộc ngữ cảnh hiện tại.
+An unpredictable challenge ID hinders reference enumeration but does not replace the OTP or recovery context authorization. Conversely, a valid OTP must never bypass access checks for a request outside the current context.
 
-Nếu quy trình cần chuyển sang thiết bị khác, phải có hợp đồng chuyển tiếp và ràng buộc riêng. Không tự bỏ kiểm tra ngữ cảnh chỉ để hỗ trợ việc mở email trên một thiết bị khác.
+If the workflow needs to move to another device, design a dedicated handoff contract and binding. Never drop context checks merely to accommodate opening an email on a different device.
 
-Với trình duyệt dùng cookie, cần bảo vệ các thao tác thay đổi trạng thái khỏi CSRF theo thiết kế ứng dụng. Giới hạn kích thước body, kiểm tra kiểu dữ liệu và kiểm soát tốc độ phải diễn ra trước các công việc đắt tiền.
+For cookie-authenticated browsers, protect state-changing operations against CSRF per application design. Body size limits, data-type validation, and rate limiting must execute before expensive work.
 
-## 3. Mô hình trạng thái có thể thực thi tính dùng một lần
+## 3. A State Model That Enforces Single Use
 
-Một mô hình tối thiểu cho ví dụ:
+A minimal model for the example:
 
 ```text
 RecoveryRequest
@@ -91,30 +91,30 @@ RecoveryEvidence
   policy_version
 ```
 
-Đây là mô hình minh họa, không phải schema bắt buộc. Hệ thống nhiều tenant cần đưa tenant vào khóa và quan hệ tương ứng. Nếu lưu lặp tài khoản hoặc mục đích trong challenge, phải bảo đảm chúng khớp yêu cầu cha.
+This is an illustrative model, not a mandatory schema. Multi-tenant systems must include tenant in keys and relationships accordingly. If account or purpose are denormalized into the challenge, ensure they match the parent request.
 
-Các trạng thái challenge có thể là:
+Challenge states can be:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> CONSUMED: Mã đúng và mọi điều kiện đạt
-    ACTIVE --> BLOCKED: Đạt giới hạn thử sai
-    ACTIVE --> REVOKED: Bị thu hồi hoặc thay thế
-    ACTIVE --> EXPIRED: Hết hạn
+    ACTIVE --> CONSUMED: Valid code and all conditions met
+    ACTIVE --> BLOCKED: Failed attempt limit reached
+    ACTIVE --> REVOKED: Revoked or superseded
+    ACTIVE --> EXPIRED: Expired
 ```
 
-Hết hạn có thể là điều kiện được tính từ `expires_at`, không nhất thiết phải chờ một job chuyển trạng thái. Dù database còn lưu `ACTIVE`, verifier vẫn phải từ chối nếu đã tới hạn.
+Expiration can be derived from `expires_at` rather than waiting for a state-transition job. Even if the database still stores `ACTIVE`, the verifier must reject once the deadline is reached.
 
-`CONSUMED` là trạng thái cuối của challenge. Không chuyển lại thành `ACTIVE` khi người dùng tải lại trang, request timeout hoặc hệ thống gửi lại thông báo.
+`CONSUMED` is a terminal state of the challenge. Never revert it to `ACTIVE` when the user refreshes the page, a request times out, or the system resends a notification.
 
-Bằng chứng và quyền khôi phục cũng có thời hạn riêng. Không đặt `verified=true` vĩnh viễn trên tài khoản chỉ vì một challenge từng thành công.
+Evidence and recovery grants also carry their own expirations. Never set `verified=true` permanently on an account just because one challenge once succeeded.
 
-## 4. Kiểm tra định dạng và thời gian trước khi chấp nhận
+## 4. Validate Format and Time Before Accepting
 
-OTP là chuỗi. Với hợp đồng tám chữ số ASCII, `00421937` hợp lệ về định dạng, còn `421937` không phải cùng biểu diễn. Không chuyển qua kiểu số nguyên rồi tự thêm số 0 để “sửa” đầu vào.
+An OTP is a string. Under an eight-ASCII-digit contract, `00421937` is syntactically valid, whereas `421937` is not the same representation. Never parse as an integer and left-pad zeros to "fix" input.
 
-Một hàm Java kiểm tra định dạng minh họa:
+An illustrative Java format validator:
 
 ```java
 public final class OtpInput {
@@ -135,11 +135,11 @@ public final class OtpInput {
 }
 ```
 
-Nếu sản phẩm cho phép dấu cách hoặc dấu phân nhóm khi nhập, phải công bố quy tắc chuẩn hóa duy nhất và dùng thống nhất giữa giao diện, API và thành phần xác minh. Không âm thầm nhận mọi ký tự Unicode trông giống chữ số.
+If the product allows spaces or grouping separators during input, publish one canonical normalization rule and apply it uniformly across UI, API, and verifier. Never silently accept arbitrary Unicode characters that look like digits.
 
-Từ chối đầu vào sai định dạng không có nghĩa cho phép gửi chúng vô hạn. Các request này vẫn phải chịu kiểm soát lạm dụng ở endpoint. Chính sách cần xác định khi nào chúng còn bị tính vào ngân sách của một request đã được phân giải hợp lệ.
+Rejecting malformed input does not mean allowing unlimited malformed submissions. Such requests must still face endpoint abuse controls. Policy must define when they also count toward a validly resolved request's budget.
 
-Quy tắc thời gian trong ví dụ là:
+The time rule in this example is:
 
 ```text
 accepted only if:
@@ -147,17 +147,17 @@ accepted only if:
     authoritative_now < challenge.expires_at
 ```
 
-Tại đúng hạn cuối, mã không còn được chấp nhận. Thời điểm người dùng bấm gửi hoặc thời điểm email đến không quyết định hiệu lực.
+At the exact deadline, the code is no longer accepted. Neither when the user clicked submit nor when the email arrived governs validity.
 
-Không lấy thời gian từ client. Với nhiều node, phải thống nhất nguồn thời gian và theo dõi độ lệch. Trong một transaction có thể chờ khóa lâu, không dùng một mốc đã lấy trước khi chờ để quyết định rằng mã “vẫn còn hạn”.
+Never take time from the client. Across multiple nodes, standardize the time source and monitor drift. Inside a transaction that may wait long for locks, never use a timestamp captured before waiting to conclude the code is "still valid."
 
-Cần chọn rõ thời điểm tuyến tính hóa quyết định xác minh: trạng thái và thời gian phải hợp lệ tại quyết định tiêu thụ. Một phản hồi mạng đến muộn sau khi quyết định đã commit không tự làm kết quả thất bại.
+Explicitly define the linearization point for the verification decision: state and time must be valid at the consumption decision. A network response delayed after commit does not retroactively fail the outcome.
 
-## 5. Đối chiếu giá trị kiểm tra mà không lưu mã thô
+## 5. Compare Verification Values Without Storing Raw Codes
 
-Với mã ngẫu nhiên ngắn, lưu `SHA-256(otp)` hoặc hash có salt vẫn có rủi ro dò hết không gian nếu database bị đọc. Salt không biến không gian tám chữ số thành không gian bí mật lớn.
+For short random codes, storing `SHA-256(otp)` or even a salted hash still carries exhaustive search risk if the database is read. Salting does not turn an eight-digit space into a large secret space.
 
-Một lựa chọn thiết kế là lưu tag HMAC, với khóa do thành phần bảo mật quản lý ngoài bảng challenge:
+One design option stores an HMAC tag with a key managed by a security component outside the challenge table:
 
 ```text
 candidate_tag = HMAC-SHA-256(
@@ -177,13 +177,13 @@ candidate_tag = HMAC-SHA-256(
 match = secret_compare(stored_verifier_tag, candidate_tag)
 ```
 
-Các trường ngữ cảnh đến từ dữ liệu đã được server kiểm tra. `canonical_encode` cần phân định trường rõ ràng, chẳng hạn mã hóa độ dài từng trường, để không tạo đầu vào mơ hồ khi ghép chuỗi.
+Context fields come from server-validated records. `canonical_encode` must unambiguously delimit fields, such as per-field length prefixing, to prevent ambiguous concatenations.
 
-Phải dùng đúng cùng thuật toán, khóa phiên bản và cách mã hóa như lúc cấp mã. Không tự thử mọi phiên bản khóa, mọi challenge hoặc mọi mục đích để tìm một kết quả khớp.
+Use the exact same algorithm, key version, and encoding as at issuance. Never loop through all key versions, challenges, or purposes hunting for a match.
 
-Khóa không lấy được, tag sai cấu trúc hoặc phiên bản thuật toán không được hỗ trợ là lỗi vận hành hoặc dữ liệu. Không chuyển chúng thành xác minh thành công; cũng không nhất thiết gọi chúng là “người dùng nhập sai”.
+Missing keys, malformed tags, or unsupported algorithm versions are operational or data errors. Never treat them as successful verification; nor should they necessarily be reported as "user entered wrong code."
 
-Trong Java, sau khi thành phần HMAC tạo hai tag SHA-256 đủ 32 byte, có thể đối chiếu như sau:
+In Java, once the HMAC component produces two full 32-byte SHA-256 tags, compare them as follows:
 
 ```java
 import java.security.MessageDigest;
@@ -204,39 +204,39 @@ public final class OtpTagComparison {
 }
 ```
 
-Đoạn mã chỉ minh họa so sánh tag, chưa xác minh toàn bộ challenge. Tài liệu [Java MessageDigest.isEqual](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte%5B%5D,byte%5B%5D)) mô tả hành vi so sánh và các điều kiện thời gian xử lý của phương thức. Việc dùng tag cố định độ dài giúp giới hạn các khác biệt đầu vào ở bước này.
+This snippet illustrates tag comparison only, not full challenge verification. The [Java MessageDigest.isEqual](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte%5B%5D,byte%5B%5D)) documentation describes its comparison behavior and timing characteristics. Fixed-length tags help limit input-length differences at this step.
 
-Không suy ra rằng toàn endpoint đã có thời gian phản hồi đồng nhất. Tra cứu tài khoản, lỗi định dạng, khóa database và gọi dịch vụ ngoài vẫn có thể tạo khác biệt. Cần kiểm soát lộ thông tin trên toàn đường xử lý.
+Do not infer that the entire endpoint has uniform response timing. Account lookups, format errors, database locks, and external calls can still create timing differences. Control information leakage across the whole processing path.
 
-Không log OTP, tag kiểm tra, khóa HMAC hoặc body của request xác minh. Tag không phải dữ liệu quan sát cần thiết. Tách khóa khỏi database chỉ giúp trong mô hình đe dọa tương ứng; nếu cả khóa và dữ liệu đều bị lộ, vẫn có thể dò mã.
+Never log OTPs, verifier tags, HMAC keys, or verification request bodies. Tags are not required observability data. Key separation from the database helps only within its threat model; if both keys and data are leaked, codes can still be brute-forced.
 
-## 6. Ngân sách thử phải tồn tại qua nhiều request và nhiều node
+## 6. Attempt Budgets Must Persist Across Requests and Nodes
 
-Với mã chọn đều từ không gian `N` giá trị và `q` lần đoán khác nhau cho một mã cố định, xác suất đoán trúng là `q/N` khi `q <= N`.
+For a code chosen uniformly from `N` values and `q` distinct guesses against a fixed code, the guessing probability is `q/N` when `q <= N`.
 
-Ví dụ, mã tám chữ số có `N = 100.000.000`. Năm lần đoán cho một mã có xác suất `5/100.000.000 = 0,000005%`. Phép tính này không bao gồm lộ kênh giao, phishing hoặc việc kẻ tấn công xin thêm nhiều challenge.
+For example, an eight-digit code has `N = 100,000,000`. Five guesses against one code have probability `5/100,000,000 = 0.000005%`. This calculation excludes channel compromise, phishing, or an attacker requesting many additional challenges.
 
-Nếu cho mỗi challenge năm lần nhưng cho tạo vô hạn challenge, tổng cơ hội đoán không còn bị giới hạn ở năm. Nếu verifier chấp nhận bất kỳ mã nào trong nhiều challenge đang mở, tập giá trị có thể được chấp nhận cũng lớn hơn.
+Allowing five attempts per challenge while allowing unlimited challenges leaves total guessing opportunities unbounded at five. If the verifier accepts any code among multiple open challenges, the set of acceptable values also grows.
 
-Có thể phối hợp các lớp kiểm soát:
+Control layers can be coordinated together:
 
-| Phạm vi | Mục tiêu | Điểm cần tránh |
+| Scope | Goal | Pitfalls to avoid |
 |---|---|---|
-| Challenge | Chặn đoán liên tục trên một mã | Không đặt lại bộ đếm chỉ vì tải lại trang |
-| Request khôi phục | Giới hạn cả hành trình | Không kéo dài request vô hạn khi xin mã mới |
-| Tài khoản và mục đích | Chặn tạo nhiều request để lấy lượt mới | Không chỉ lưu bộ đếm trong một request |
-| Nguồn gửi, thiết bị hoặc dấu hiệu lạm dụng | Hạn chế tự động hóa và tải | Không chỉ dựa vào IP |
-| Toàn dịch vụ hoặc tenant | Bảo vệ tài nguyên và phát hiện chiến dịch | Không dùng một ngưỡng duy nhất cho mọi lưu lượng |
+| Challenge | Block repeated guesses on a single code | Never reset counters merely on page refresh |
+| Recovery request | Bound the entire journey | Never extend request lifetime indefinitely on code resends |
+| Account and purpose | Block opening many requests for fresh attempts | Never store counters solely inside a single request |
+| Source, device, or abuse signals | Curb automation and load | Never rely solely on IP |
+| Service-wide or tenant | Protect resources and detect campaigns | Never rely on one global threshold for all traffic |
 
-Bộ đếm an toàn phải được cập nhật nguyên tử ở phạm vi của nó. Hai luồng không được cùng đọc “còn một lượt” rồi đều đi tiếp. Với các ngân sách nằm cùng database, có thể khóa các bản ghi liên quan theo một thứ tự chung. Với rate limiter bên ngoài, cần quy tắc cấp lượt nguyên tử và hành vi rõ khi dịch vụ đó không sẵn sàng.
+Safe counters must update atomically within their scope. Two threads must never both read "one attempt remaining" and both proceed. For budgets in the same database, lock related records in a consistent order. For external rate limiters, define atomic reservation rules and clear behavior when unavailable.
 
-Nên phân biệt số request vào endpoint, số lần so sánh mã và số lần so sánh sai. Chúng có thể có hạn mức khác nhau. Trong ví dụ tiếp theo, `failed_attempts` chỉ tăng khi một phép thử được phép thực hiện nhưng mã không khớp; endpoint vẫn có kiểm soát riêng cho mọi request.
+Distinguish total endpoint requests, code comparisons, and failed comparisons. They may carry different limits. In the example below, `failed_attempts` increments only when an allowed comparison fails to match; the endpoint still maintains separate controls for all traffic.
 
-Không khóa vĩnh viễn tài khoản đăng nhập chỉ vì người vô danh gửi nhiều mã sai. Có thể chặn challenge, áp dụng thời gian chờ hoặc chuyển sang phương thức khôi phục khác theo chính sách. Cần giữ cân bằng giữa chống đoán mã và khả năng kẻ tấn công cố ý làm người dùng thật mất đường khôi phục.
+Never permanently lock login on an account solely because an anonymous caller submitted many wrong codes. You can block the challenge, apply cooldowns, or require another recovery method per policy. Balance brute-force resistance against the risk of an attacker locking legitimate users out of recovery.
 
-## 7. Xác minh và tiêu thụ trong cùng một quyết định nguyên tử
+## 7. Verify and Consume Within One Atomic Decision
 
-Cách làm dễ lỗi là:
+An error-prone approach is:
 
 ```text
 read challenge
@@ -245,9 +245,9 @@ if code matches and not consumed:
     mark challenge consumed
 ```
 
-Hai request đồng thời có thể cùng đọc `not consumed` rồi cùng tạo quyền. Việc mỗi dòng code “có kiểm tra” không loại bỏ cuộc đua giữa các lần đọc và ghi.
+Two concurrent requests can both read `not consumed` and both mint permissions. Having each line "check" does not eliminate the race between read and write.
 
-Một luồng minh họa dùng transaction và khóa bản ghi:
+An illustrative flow using a transaction and row locking:
 
 ```text
 validate transport, body size and OTP format
@@ -291,15 +291,15 @@ commit
 return the allowed next step after successful commit
 ```
 
-Đây là pseudocode về các bất biến, không phải implementation đã tích hợp framework. Các điều kiện không đạt phải đi vào đường từ chối hoặc lỗi vận hành phù hợp, không rơi xuống nhánh thành công. Không chấp nhận kết quả trước khi commit.
+This is invariant-oriented pseudocode, not a framework-integrated implementation. Failing checks must route to rejection or appropriate operational error paths, never falling through to the success branch. Never treat results as accepted before commit.
 
-Thứ tự khóa phải thống nhất giữa xác minh, cấp lại, thu hồi và hoàn tất request. Nếu chỉ verifier khóa request còn thao tác cấp lại sửa generation không tuân cùng cơ chế, verifier vẫn có thể tiêu thụ một mã vừa bị thay thế.
+Lock ordering must be consistent across verification, reissuance, revocation, and request completion. If only the verifier locks the request while reissuance updates generation without following the same mechanism, the verifier might still consume a code that was just superseded.
 
-Không thực hiện gửi email hoặc gọi nhà cung cấp SMS trong khi giữ khóa. Các tác dụng phụ cần được ghi nhận bền vững rồi thực thi ngoài transaction, chẳng hạn bằng outbox. Tính tag cũng cần được thiết kế để không giữ khóa qua một lời gọi mạng kéo dài mà chưa có chiến lược xử lý.
+Never send emails or call SMS providers while holding locks. Side effects must be durably recorded and executed outside the transaction, such as via an outbox. Tag computation must also avoid holding locks across slow network calls without a handling strategy.
 
-### 7.1. Lượt thử sai phải được commit
+### 7.1. Failed Attempts Must Be Committed
 
-Trong nhiều framework, ném exception có thể làm rollback transaction. Khi đó luồng sau không bảo vệ được số lượt thử:
+In many frameworks, throwing an exception triggers a transaction rollback. That pattern fails to protect attempt counts:
 
 ```text
 begin transaction
@@ -308,17 +308,17 @@ begin transaction
 rollback
 ```
 
-Cần lưu kết quả nghiệp vụ thất bại bằng transaction được commit. Có thể trả về một giá trị kết quả từ hàm transaction rồi ánh xạ sang phản hồi HTTP ở ngoài. Không dùng một exception khiến framework rollback toàn bộ cập nhật bộ đếm.
+Persist business failure outcomes in a committed transaction. Return a result value from the transaction function and map it to an HTTP response outside. Do not throw an exception that causes the framework to roll back counter updates.
 
-Nếu thao tác tăng bộ đếm thất bại, không tiếp tục nhận thêm phép so sánh như thể ngân sách đã được lưu. Cần một chế độ suy giảm có kiểm soát; không mặc định cho phép bỏ qua giới hạn.
+If incrementing the counter fails, do not keep accepting comparisons as though budget had been recorded. Enforce controlled failure behavior; never silently bypass limits by default.
 
-### 7.2. Bằng chứng không được tách rời trạng thái đã dùng
+### 7.2. Evidence Must Not Be Decoupled from Consumed State
 
-Nếu đánh dấu `CONSUMED` rồi lỗi trước khi lưu bằng chứng, người dùng có thể mất mã mà không thể tiếp tục. Nếu lưu bằng chứng trước rồi lỗi trước khi tiêu thụ, mã có thể tiếp tục tạo thêm bằng chứng.
+If marking `CONSUMED` succeeds and saving evidence fails, the user may lose their code without being able to proceed. If saving evidence succeeds and consuming fails, the same code can generate additional evidence.
 
-Khi cùng nằm trong một database, đặt hai thay đổi trong cùng transaction là lựa chọn dễ lập luận. Một ràng buộc duy nhất trên `RecoveryEvidence.challenge_id` giúp bảo vệ thêm việc không tạo nhiều bằng chứng từ một challenge, nhưng không thay cho kiểm tra quyền, thời hạn và trạng thái.
+When both reside in one database, placing both mutations in the same transaction is straightforward to reason about. A unique constraint on `RecoveryEvidence.challenge_id` adds defense against creating multiple evidence records from one challenge, though it does not replace permission, expiration, and state checks.
 
-Một ví dụ cập nhật có điều kiện:
+An example conditional update for consumption:
 
 ```sql
 UPDATE recovery_otp_challenge
@@ -332,90 +332,90 @@ WHERE id = :challenge_id
   AND failed_attempts < max_failed_attempts;
 ```
 
-Câu lệnh dùng tham số do server xác định. Nó phải nằm trong transaction đã kiểm tra và bảo vệ request cha, ngữ cảnh, kênh và ngân sách; đây không phải một verifier độc lập. Chỉ tiếp tục nếu số dòng cập nhật là một.
+This statement uses server-determined parameters. It must run inside a transaction that has already checked and protected the parent request, context, channel, and budgets; it is not a standalone verifier. Proceed only if exactly one row is updated.
 
-Nếu chọn optimistic concurrency thay cho khóa, cần đưa version và các điều kiện liên quan vào quyết định ghi. Khi xung đột, không tự trả thành công dựa trên lần đọc cũ. Cả nhánh tăng bộ đếm sai và nhánh tiêu thụ đúng đều phải được bảo vệ.
+If choosing optimistic concurrency instead of locks, include versions and relevant conditions in the write predicate. On conflict, never return success based on a stale read. Both the wrong-attempt increment branch and the valid-consumption branch must be protected.
 
-## 8. Nhiều node, cache và tính nhất quán
+## 8. Multiple Nodes, Caches, and Consistency
 
-Một `synchronized` trong Java chỉ điều phối các luồng chia sẻ cùng đối tượng trong một JVM. Nó không ngăn node B xác minh đồng thời với node A.
+Java's `synchronized` coordinates only threads sharing the same object inside one JVM. It does not prevent node B from verifying concurrently with node A.
 
-Verifier cần một cơ chế điều phối có hiệu lực trên mọi node có quyền chấp nhận mã:
+The verifier needs coordination enforceable across every node authorized to accept codes:
 
-- Database transaction với khóa hoặc cập nhật có điều kiện, cùng ràng buộc dữ liệu phù hợp.
-- Kho trạng thái hỗ trợ thao tác nguyên tử đủ để thực thi các bất biến đã chọn.
-- Một thiết kế phân tán có chủ sở hữu quyết định rõ ràng và cách phục hồi khi các bước gián đoạn.
+- Database transactions with locks or conditional updates, alongside appropriate data constraints.
+- A state store supporting atomic operations strong enough to enforce the chosen invariants.
+- A distributed design with clear decision ownership and recovery rules when steps fail mid-flight.
 
-Không lấy trạng thái `ACTIVE` từ replica trễ hoặc cache rồi coi đó là căn cứ cuối để cấp quyền. Cache có thể hỗ trợ đọc, nhưng quyết định tiêu thụ phải được kiểm chứng ở nơi có thẩm quyền hiện tại.
+Never read `ACTIVE` from a stale replica or cache and treat it as the final basis for granting permission. Caches may assist reads, but consumption decisions must be verified at the current authoritative source.
 
-Nếu OTP được tiêu thụ trong Redis còn bằng chứng được lưu trong database khác, hai thao tác không tự thành nguyên tử chỉ vì đều chạy nhanh. Cần xử lý được các tình huống tiêu thụ thành công nhưng lưu bằng chứng thất bại, hoặc retry sau khi mất phản hồi. Một thiết kế đơn giản hơn là giữ trạng thái quyết định và bằng chứng trong cùng ranh giới transaction, rồi dùng cache cho vai trò hỗ trợ.
+If an OTP is consumed in Redis while evidence is written to a separate database, the two actions are not atomic just because both are fast. Handle cases where consumption succeeds but saving evidence fails, or retries occur after dropped responses. A simpler design keeps decision state and evidence within the same transaction boundary, using caches only in a supporting role.
 
-Khôi phục database từ backup cũng có thể đưa trạng thái đã dùng trở về chưa dùng. Kế hoạch phục hồi phải xem xét vô hiệu hóa các challenge đang mở hoặc dùng một mốc thế hệ có thẩm quyền để không phục sinh bí mật cũ. TTL trong cache không thay cho kế hoạch này.
+Restoring a database from backup can also revert consumed state back to unused. Recovery plans must address invalidating open challenges or using an authoritative epoch marker so old secrets are never resurrected. Cache TTLs do not substitute for this plan.
 
-Khi không xác định chắc challenge có còn hợp lệ hoặc đã tiêu thụ hay chưa, không cấp quyền theo giả định thuận tiện. Người dùng có thể được hướng dẫn tiếp tục từ trạng thái bền vững đã biết hoặc bắt đầu một yêu cầu mới theo chính sách.
+When it is uncertain whether a challenge remains valid or was already consumed, never grant permissions on an optimistic assumption. Guide the user to resume from known durable state or start a new request per policy.
 
-## 9. Gửi lại mã, timeout và retry là các trường hợp khác nhau
+## 9. Resending, Timeouts, and Retries Are Distinct Cases
 
-| Sự kiện | Cách xử lý trong thiết kế minh họa |
+| Event | Handling in illustrative design |
 |---|---|
-| Người dùng gửi lại cùng form do mạng chậm | Không tạo thêm một bằng chứng độc lập |
-| Phản hồi thành công mất sau commit | Giữ trạng thái đã dùng; hỗ trợ phục hồi kết quả trong đúng ngữ cảnh nếu hợp đồng cho phép |
-| Worker gửi lại cùng tin nhắn | Không tự sinh OTP mới hoặc đặt lại lượt thử |
-| Người dùng yêu cầu mã mới | Đi qua chính sách cấp mới, generation, thu hồi và hạn mức |
-| Mã cũ tới muộn sau khi đã bị thay | Không nhận lại chỉ vì người dùng vừa đọc được |
-| Dịch vụ khởi động lại | Không xóa bộ đếm hoặc phục hồi challenge đã dùng |
+| User submits the same form again due to slow network | Do not create a second independent evidence record |
+| Successful response dropped after commit | Keep consumed state; allow recovering the result in the exact context if contract permits |
+| Worker redelivers the same message | Do not auto-generate a new OTP or reset attempts |
+| User requests a new code | Pass through reissue, generation, revocation, and rate-limit policies |
+| Old code arrives late after replacement | Do not accept merely because the user just read it |
+| Service restarts | Do not clear counters or revive consumed challenges |
 
-Có thể dùng idempotency key để nhận diện một thao tác lặp. Tuy nhiên, key này không phải bằng chứng sở hữu tài khoản. Không trả recovery grant cho bất kỳ ai chỉ cần biết challenge ID hoặc một idempotency key.
+An idempotency key can identify a repeated operation. However, that key is not proof of account ownership. Never return a recovery grant to anyone merely knowing a challenge ID or an idempotency key.
 
-Nếu hỗ trợ đọc lại kết quả đã thành công, phải ràng buộc bản ghi kết quả với đúng recovery context và request. Việc trả trạng thái của cùng thao tác không được tạo ra một lần xác minh mới, kéo dài thời hạn bằng chứng hoặc sinh thêm quyền độc lập.
+If supporting replay of a successful result, bind the stored result to the exact recovery context and request. Returning the status of the same operation must not create a new verification, extend evidence lifetime, or issue extra independent grants.
 
-Không lưu OTP thô trong bản ghi idempotency. Một hash không có khóa của OTP ngắn cũng tạo thêm dữ liệu dễ dò nếu bị lộ. Chỉ lưu thông tin tối thiểu cần cho hợp đồng retry, với bảo vệ bí mật tương ứng.
+Never store raw OTPs in idempotency records. An unkeyed hash of a short OTP also creates brute-forceable data if leaked. Store only the minimum data needed by the retry contract, protected appropriately.
 
-Khi chính sách chỉ chấp nhận generation mới nhất, một cuộc đua giữa cấp lại và xác minh phải có thứ tự kết quả rõ:
+When policy accepts only the latest generation, a race between reissuance and verification must have a well-defined ordering of outcomes:
 
 ```text
-Cấp lại thắng trước:
-    generation cũ bị vô hiệu -> xác minh mã cũ bị từ chối.
+Reissuance wins first:
+    old generation invalidated -> old code verification rejected.
 
-Xác minh thắng trước:
-    bằng chứng đã được ghi -> cấp lại phải xét trạng thái request mới.
+Verification wins first:
+    evidence recorded -> reissuance must inspect new request state and avoid reopening completed steps.
 ```
 
-Không để thao tác cấp lại chạy với snapshot cũ và làm sống lại một bước đã hoàn tất. Ngân sách thất bại ở phạm vi tài khoản hoặc hành trình cũng không được đặt lại chỉ vì đổi generation.
+Never let reissuance run on a stale snapshot and reopen an already completed step. Failure budgets at the account or journey level also must not reset merely because generation changed.
 
-Chính sách thay mã cần cân nhắc việc kẻ tấn công liên tục xin mã để hủy mã của người dùng thật. Hạn mức cấp lại và ràng buộc ngữ cảnh là một phần của thiết kế chống lạm dụng, không chỉ giới hạn ở endpoint kiểm tra.
+Code-replacement policies must account for attackers repeatedly requesting codes to cancel the legitimate user's code. Resend rate limits and context binding are part of anti-abuse design, not limited to the check endpoint alone.
 
-## 10. HOTP và TOTP cần bộ xác minh riêng
+## 10. HOTP and TOTP Require Dedicated Verifiers
 
-Với HOTP, server kiểm tra mã theo bộ đếm và cửa sổ dò có giới hạn. Sau thành công, cần cập nhật trạng thái bộ đếm an toàn. Với TOTP, cửa sổ thời gian và độ lệch được chấp nhận phải hữu hạn. RFC 6238 yêu cầu không chấp nhận lại OTP sau khi đã xác minh thành công trong bước thời gian đó. Xem [RFC 6238, mục 5.2 và 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
+For HOTP, the server validates codes against a counter and bounded look-ahead window. Upon success, update counter state safely. For TOTP, the time window and accepted skew must be finite. RFC 6238 requires not accepting an OTP again after it has been verified successfully within that time step. See [RFC 6238, Sections 5.2 and 6](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2).
 
-Khi tích hợp, không chỉ gọi một hàm trả `true` nếu mã khớp bước hiện tại rồi bỏ qua trạng thái chống replay. Thông tin lần sử dụng cần có phạm vi phù hợp với authenticator và được cập nhật nguyên tử qua mọi đường sử dụng liên quan, thay vì chỉ ghi vào một recovery request.
+When integrating, do not simply call a function returning `true` if the code matches the current step while ignoring anti-replay state. Usage tracking must be scoped appropriately to the authenticator and updated atomically across all relevant verification endpoints, rather than stored solely on one recovery request.
 
-Một thư viện có thể kiểm tra phép tính TOTP nhưng không sở hữu database, ngân sách và policy của sản phẩm. Phải biết rõ trách nhiệm nào do thư viện thực hiện và trách nhiệm nào thuộc dịch vụ.
+A library can check TOTP math, yet it does not own the product's database, budgets, and policies. Know clearly which responsibilities belong to the library and which belong to the service.
 
-Nếu người dùng đã mất thiết bị TOTP, không biến việc yêu cầu mã từ thiết bị đó thành đường khôi phục duy nhất. Cần một phương thức còn khả dụng được chính sách chấp thuận.
+If a user lost their TOTP device, do not make entering a code from that device the sole recovery route. Provide an available method approved by policy.
 
-Không coi HOTP/TOTP và OTP email là những nhãn thay thế cho cùng một loại bằng chứng. NIST cũng không coi OTP nhập tay là cơ chế chống phishing; thời hạn ngắn không ngăn kẻ tấn công chuyển tiếp mã theo thời gian thực. Xem phần **Phishing Resistance** của [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance).
+Do not treat HOTP/TOTP and email OTP as interchangeable labels for the same kind of proof. NIST also does not treat manually entered OTPs as phishing-resistant; a short expiration does not prevent real-time relay attacks. See the **Phishing Resistance** section of [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance).
 
-## 11. Phản hồi và quan sát mà không lộ bí mật
+## 11. Feedback and Observability Without Leaking Secrets
 
-Cần phân biệt kết quả nội bộ đủ chi tiết với thông tin công khai phù hợp ngữ cảnh:
+Distinguish sufficiently detailed internal outcomes from context-appropriate external information:
 
-| Kết quả nội bộ | Hành vi bên ngoài có thể áp dụng |
+| Internal outcome | Applicable external behavior |
 |---|---|
-| Mã sai, challenge không có, đã dùng hoặc không thuộc context | Thông báo xác minh không thành công theo hợp đồng |
-| Hết hạn trong context đã được phép xem | Hướng dẫn xin mã mới nếu việc tiết lộ trạng thái được chính sách cho phép |
-| Hết ngân sách | Áp dụng thời gian chờ hoặc phương thức khác, không nhận thêm phép thử vượt hạn |
-| Khóa kiểm tra hoặc kho trạng thái lỗi | Thông báo tạm thời không thể xử lý; không nhận mã theo đường tắt |
-| Commit thành công | Trả bước tiếp theo được phép, không tự trả token đăng nhập đầy đủ |
+| Wrong code, missing challenge, already consumed, or wrong context | Contract-defined verification failure notice |
+| Expired within an authorized context | Guide user to request a new code if revealing status is permitted by policy |
+| Budget exhausted | Enforce cooldown or alternate method; accept no further attempts over limit |
+| Verification key or state store failure | Temporarily unable to process; never accept via shortcut |
+| Commit succeeded | Return the permitted next step; never automatically return a full login token |
 
-Không nhất thiết mọi lỗi đều có cùng HTTP status. Điều cần thiết là hợp đồng không làm lộ tài khoản có tồn tại, kênh khôi phục riêng tư hoặc chi tiết giúp dò mã ngoài phạm vi người gọi được phép biết.
+Not every error must share the same HTTP status. What matters is that the contract does not leak account existence, private recovery channels, or brute-force-assisting details beyond what the caller is authorized to know.
 
-OWASP khuyến nghị tránh dò tồn tại tài khoản và áp dụng kiểm soát lạm dụng cho luồng quên mật khẩu. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Khi thiết kế endpoint xác minh, cần mở rộng đánh giá này sang thông báo, khác biệt thời gian và cách tra cứu challenge của chính ứng dụng.
+OWASP recommends preventing account enumeration and applying abuse controls on forgot-password flows. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). When designing the verification endpoint, extend that review to error messages, timing differences, and how the application resolves challenges.
 
-Giới hạn kích thước và số lần thử giúp tránh việc giữ nhiều request ngủ để tạo “thời gian phản hồi bằng nhau”. Các truy vấn và thao tác mật mã cần được thiết kế có chi phí hợp lý; không dùng delay tùy tiện làm cơ chế duy nhất che lộ thông tin.
+Size limits and attempt limits help avoid sleeping requests to fabricate "equal response times." Queries and cryptographic operations should be reasonably bounded in cost; do not rely on arbitrary delays as the sole defense against information leaks.
 
-Audit có thể ghi:
+Audit logs may record:
 
 ```text
 event_type: OTP_VERIFICATION_REJECTED
@@ -427,70 +427,70 @@ occurred_at: server-time
 correlation_id: non-secret-trace-reference
 ```
 
-Không ghi mã, tag, recovery grant, cookie hoặc dữ liệu kênh đầy đủ. Các tham chiếu nội bộ vẫn cần phân quyền truy cập và thời gian lưu phù hợp.
+Never log codes, tags, recovery grants, cookies, or full channel addresses. Internal references still require access controls and appropriate retention.
 
-Theo dõi tỷ lệ thử sai, số challenge bị chặn, xung đột tiêu thụ, lỗi commit, độ trễ xác minh và số lần xin mã mới. Dùng metric tổng hợp; không đưa bí mật hoặc định danh tài khoản vào nhãn có thể làm tăng mạnh số chuỗi thời gian.
+Monitor wrong-attempt rates, blocked challenges, consumption conflicts, commit errors, verification latency, and reissue counts. Use aggregate metrics; never place secrets or account identifiers in high-cardinality metric labels.
 
-## 12. Sau OTP đúng: tiếp tục khôi phục theo quyền hạn chế
+## 12. After a Valid OTP: Continue Recovery Under Restricted Grants
 
-Sau khi ghi bằng chứng, policy engine có thể quyết định:
+Once evidence is recorded, the policy engine can decide:
 
 ```text
 EMAIL_CONTROL_CONFIRMED
-    -> cần thêm bằng chứng cho RECOVER_MFA
+    -> require additional evidence for RECOVER_MFA
 
-EMAIL_CONTROL_CONFIRMED + bằng chứng bổ sung đủ điều kiện
-    -> cho phép bước thiết lập phương thức thay thế
+EMAIL_CONTROL_CONFIRMED + eligible additional evidence
+    -> permit setting up a replacement factor
 
-Bằng chứng hết hạn hoặc rủi ro vượt ngưỡng
-    -> không tiếp tục bằng quyền cũ
+Evidence expired or risk exceeds threshold
+    -> disallow continuing under old grant
 ```
 
-Các tên trên minh họa trạng thái nghiệp vụ. Không quy định rằng hai bằng chứng bất kỳ đều đủ; hai mã gửi cùng một hộp thư có thể cùng phụ thuộc vào một kênh bị chiếm.
+These names illustrate business states. They do not imply any two random pieces of evidence suffice; two codes sent to the same mailbox may depend on a single compromised channel.
 
-Nếu cấp recovery grant, grant cần gắn với tài khoản, request, mục đích, phạm vi thao tác và thời hạn. Chỉ nơi kiểm tra được grant mới được thực thi bước tiếp theo. Một claim tự ghi `otpVerified=true` từ client không có giá trị.
+When issuing a recovery grant, bind it to the account, request, purpose, operation scope, and expiration. Only code that verifies the grant may execute the next step. A client-asserted `otpVerified=true` claim has no validity.
 
-Tại lúc đổi mật khẩu, gỡ phương thức đã mất hoặc đăng ký passkey mới, server phải kiểm tra lại grant và điều kiện hiện tại. Không chỉ dựa vào việc giao diện từng hiện dấu tích xanh.
+At the moment of changing a password, removing a lost factor, or registering a new passkey, the server must re-verify the grant and current conditions—never rely on the UI having previously shown a green checkmark.
 
-Ví dụ, thay đổi kênh khôi phục, phát hiện tài khoản bị chiếm hoặc request bị thu hồi sau lúc xác minh có thể làm quyền cũ không còn phù hợp. Chính sách cần nêu rõ biến cố nào hủy bằng chứng hoặc yêu cầu đánh giá lại.
+For instance, recovery-channel changes, detected account compromise, or request revocation after verification can invalidate earlier grants. Policy must specify which events cancel evidence or require re-evaluation.
 
-Hoàn tất thay credential còn cần xử lý session và refresh token theo chính sách, đồng thời gửi thông báo bảo mật qua kênh phù hợp. Việc tiêu thụ OTP không tự thu hồi các session cũ, và không nên mặc định tạo một session đăng nhập toàn quyền ngay trong endpoint xác minh.
+Completing a credential change also requires handling sessions and refresh tokens per policy and sending security notifications over appropriate channels. Consuming an OTP does not automatically revoke old sessions, and verification endpoints should not default to issuing full login sessions.
 
-## 13. Tình huống xuyên suốt và các hành vi cần kiểm chứng
+## 13. End-to-End Scenario and Behaviors to Verify
 
-Lan mất điện thoại chứa MFA nhưng vẫn truy cập được email đã thiết lập. Hệ thống tạo request `R`, challenge `C`, generation `g`, với năm lần thử sai tối đa. Một người khác biết email của Lan cũng tìm cách đoán mã.
+Lan loses the phone holding her MFA app but retains access to her configured email. The system creates request `R`, challenge `C`, generation `g`, with at most five failed attempts. Another person who knows Lan's email also tries to guess the code.
 
-1. Những request vô danh hoặc đầu vào sai định dạng chịu hạn mức endpoint; chúng không được quyền chọn lại tài khoản của `C`.
-2. Các phép so sánh sai hợp lệ cập nhật bộ đếm của `C` và ngân sách phạm vi rộng hơn bằng dữ liệu bền vững.
-3. Khi Lan và một lần gửi trùng cùng nộp đúng mã, chỉ một transaction được tiêu thụ `C` và ghi bằng chứng.
-4. Nếu phản hồi tới Lan bị mất, hệ thống vẫn giữ bằng chứng đã commit; một retry không làm `C` trở lại chưa dùng.
-5. Policy nhận bằng chứng email, rồi quyết định yêu cầu thêm điều kiện trước khi cho phép thay MFA.
-6. Khi được phép hoàn tất, bước thay MFA kiểm tra quyền hiện hành, xử lý phương thức cũ và session theo chính sách.
+1. Anonymous requests or malformed inputs hit endpoint rate limits; they cannot retarget `C`'s account.
+2. Validly formed wrong comparisons update `C`'s counter and broader scope budgets durably.
+3. If Lan and a duplicate submission send the valid code concurrently, only one transaction consumes `C` and records evidence.
+4. If the response to Lan is dropped, the system keeps the committed evidence; a retry does not revert `C` to unused.
+5. Policy receives the email evidence and requires additional conditions before permitting MFA replacement.
+6. When authorized to finish, the MFA replacement step verifies the current grant and handles old factors and sessions per policy.
 
-Nếu kẻ tấn công đã chiếm hộp thư của Lan, verifier có thể thực hiện đúng mọi phép kiểm tra mà người trình mã vẫn là kẻ tấn công. Vì vậy, chất lượng kênh khôi phục và chính sách bằng chứng quyết định giới hạn bảo đảm của cả luồng.
+If an attacker has already compromised Lan's mailbox, the verifier may pass every check while the code presenter is the attacker. Therefore, recovery-channel quality and evidence policy determine the assurance boundary of the entire flow.
 
-Bảng sau là các yêu cầu hành vi để kiểm chứng khi triển khai, không phải kết quả kiểm thử đã chạy trong bài:
+The table below lists behavioral verification requirements for implementation, not test results run inside this lesson:
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 |---|---|
-| Mã có số 0 ở đầu | Giữ nguyên chuỗi và xác minh theo đúng hợp đồng |
-| Mã chứa ký tự ngoài bảng cho phép | Từ chối nhất quán, vẫn chịu kiểm soát lạm dụng |
-| Mã đúng nhưng sai request, tenant hoặc purpose | Không tạo bằng chứng |
-| Hai challenge độc lập có cùng chuỗi mã | Không xác minh chéo tài khoản |
-| Mã đúng tại đúng thời điểm hết hạn | Từ chối theo quy tắc biên đã chọn |
-| Request chờ khóa đến khi hết hạn | Không dùng thời gian cũ để chấp nhận |
-| Nhiều request cùng dùng mã đúng | Chỉ một lần tiêu thụ mới, không nhân đôi quyền |
-| Hai lần thử sai khi chỉ còn một lượt | Không vượt ngân sách do cùng đọc trạng thái cũ |
-| Framework xử lý mã sai bằng kết quả thất bại | Bộ đếm đã tăng vẫn được commit |
-| Lỗi lưu bằng chứng trước commit | Không để lại tiêu thụ đơn độc trong thiết kế cùng transaction |
-| Mất phản hồi sau commit | Không hoàn tác trạng thái đã dùng |
-| Cấp lại chạy đồng thời với xác minh | Kết quả tuân một thứ tự hợp lệ, không nhận generation đã vô hiệu |
-| Xin nhiều challenge mới | Không xóa ngân sách chống đoán ở phạm vi rộng hơn |
-| Đọc cache hoặc replica còn trạng thái cũ | Quyết định cuối vẫn bị chặn bởi trạng thái có thẩm quyền |
-| Khóa HMAC không sẵn sàng | Không fallback sang so sánh yếu hoặc bỏ kiểm tra |
-| OTP đúng nhưng còn thiếu bằng chứng cho thay MFA | Chỉ ghi bằng chứng, chưa cho phép thay MFA |
-| Grant hết hạn trước lúc thực thi | Từ chối hành động dù OTP từng đúng |
-| Log, trace và báo lỗi hoạt động | Không thu thập bí mật xác minh |
-| Khôi phục dữ liệu từ backup | Không vô tình cho dùng lại challenge cũ |
+| Code with leading zeros | Preserves string and verifies per exact contract |
+| Code containing disallowed characters | Consistently rejected; still subject to abuse controls |
+| Valid code for wrong request, tenant, or purpose | Does not record evidence |
+| Two independent challenges share the same code string | No cross-account verification |
+| Valid code at exact expiration instant | Rejected per chosen boundary rule |
+| Request waits on lock until expired | Does not use stale time to accept |
+| Multiple requests submit the same valid code | Only one new consumption; no duplicate grants |
+| Two wrong attempts when one attempt remains | Does not exceed budget via stale state read |
+| Framework handles wrong code with failure result | Incremented counter still commits |
+| Evidence write fails before commit | Leaves no orphan consumption in same-transaction design |
+| Response dropped after commit | Does not undo consumed state |
+| Reissuance runs concurrently with verification | Outcome follows a valid serialization; invalidated generation rejected |
+| Requesting many new challenges | Does not clear broader anti-guessing budgets |
+| Reading stale cache or replica | Final decision blocked by authoritative state |
+| HMAC key unavailable | Never falls back to weak comparison or skips checks |
+| Valid OTP yet missing evidence for MFA replacement | Records evidence only; does not yet permit MFA replacement |
+| Grant expired before execution | Rejects action even though OTP was once valid |
+| Operational logs, traces, and error reports | Capture no verification secrets |
+| Restoring data from backup | Never accidentally reenables old challenges |
 
-Một verifier có thể được đánh giá bằng câu hỏi: **sau mọi lỗi mạng, retry và cuộc đua đồng thời, có thể giải thích chính xác bằng chứng nào được tạo, cho tài khoản nào, từ challenge nào và dưới quyền nào không?** Câu trả lời phải dựa vào trạng thái đã commit cùng các ràng buộc phía server.
+A verifier can be evaluated by one question: **after any network failures, retries, and concurrent races, can you trace accurately which evidence was created, for which account, from which challenge, and under which grant?** The answer must rest on committed state and server-side constraints.

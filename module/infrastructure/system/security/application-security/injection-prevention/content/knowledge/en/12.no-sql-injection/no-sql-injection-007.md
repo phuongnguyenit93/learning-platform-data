@@ -1,51 +1,51 @@
-# NoSQL regex injection: khi biểu thức chính quy trở thành cú pháp truy vấn
+# NoSQL Regex Injection: When Regular Expressions Become Query Syntax
 
-Một chức năng tìm kiếm thường nhận chuỗi từ người dùng: tên khách hàng, tiêu đề sản phẩm, mã tài liệu hoặc từ khóa. Trong cơ sở dữ liệu NoSQL như MongoDB, lập trình viên có thể dùng toán tử **$regex** để tìm bản ghi phù hợp. Nếu chuỗi người dùng được coi là **biểu thức chính quy (regular expression)** thay vì **văn bản cần tìm**, các ký tự đặc biệt có thể làm thay đổi toàn bộ ý nghĩa truy vấn.
+A search feature typically accepts a string from the user: customer name, product title, document code, or keyword. In a NoSQL database such as MongoDB, developers may use the **$regex** operator to find matching records. If the user's string is treated as a **regular expression** instead of **literal text to search for**, special characters can alter the entire query semantics.
 
-**NoSQL regex injection** là tình huống dữ liệu không tin cậy được đưa vào vị trí **cú pháp regex** hoặc một **cấu trúc truy vấn regex** mà không có kiểm soát phù hợp. Hậu quả có thể là khớp nhiều bản ghi hơn dự kiến, bỏ qua điều kiện tìm kiếm, dò thông tin, gây truy vấn nặng hoặc tạo biểu thức có thời gian xử lý rất lớn (**Regular Expression Denial of Service – ReDoS**).
+**NoSQL regex injection** occurs when untrusted data is placed into a **regex syntax** position or a **regex query structure** without proper controls. Consequences can include matching far more records than intended, bypassing search constraints, probing information, triggering heavy queries, or constructing expressions with excessive evaluation time (**Regular Expression Denial of Service – ReDoS**).
 
-Bài này thuộc chương **NoSQL injection** của module phòng chống injection. Trọng tâm là phân biệt regex-pattern injection với NoSQL operator injection, mô hình nguồn dữ liệu và sink, cách dùng MongoDB driver an toàn, giới hạn độ phức tạp, bảo vệ quyền theo tenant và kiểm thử theo ngữ cảnh. Nguyên tắc xuyên suốt vẫn là **giữ dữ liệu không tin cậy ở vai trò dữ liệu**, không trao quyền điều khiển truy vấn hay cú pháp thực thi nếu chức năng không yêu cầu.
+This lesson belongs to the **NoSQL injection** chapter of the injection-prevention module. The focus is distinguishing regex-pattern injection from NoSQL operator injection, modeling data sources and sinks, using the MongoDB driver safely, bounding complexity, protecting tenant isolation, and context-aware testing. The overarching principle remains **keeping untrusted data in the role of data**, never granting control over query or execution syntax unless the feature requires it.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích **$regex** trong MongoDB và khác biệt giữa tìm **chuỗi literal** với đánh giá **regex pattern**.
-- Phân biệt **regex-pattern injection**, **NoSQL operator injection** và **ReDoS**, kể cả khi chúng cùng xuất phát từ JSON request.
-- Thiết kế API chỉ nhận scalar string, kiểm tra độ dài, ký tự/encoding, quyền tenant và hạn mức kết quả.
-- Escape ký tự regex khi nghiệp vụ là tìm chuỗi literal, hoặc dùng **exact match**, **prefix index** hay hệ thống search phù hợp thay vì regex tùy ý.
-- Nhận biết các rủi ro khi truyền pattern/flags động cho **$regex**, **$regexMatch** hoặc thư viện **RegExp** trong ứng dụng.
-- Kiểm thử input chứa dấu chấm, sao, neo, nhóm, lựa chọn, escape sequence, object chứa operator, chuỗi dài và dữ liệu cross-tenant.
-- Kết hợp phòng vệ truy vấn với validation, authorization, timeout, quyền database tối thiểu và kiểm soát tải.
+- Explain **$regex** in MongoDB and the difference between searching for a **literal string** and evaluating a **regex pattern**.
+- Distinguish **regex-pattern injection**, **NoSQL operator injection**, and **ReDoS**, even when all originate from JSON requests.
+- Design APIs accepting only scalar strings, validating length, characters/encoding, tenant permissions, and result quotas.
+- Escape regex characters when the business requirement is literal string search, or use **exact match**, **prefix indexes**, or dedicated search systems instead of arbitrary regexes.
+- Recognize risks when passing dynamic patterns/flags to **$regex**, **$regexMatch**, or the application's **RegExp** library.
+- Test inputs containing dots, asterisks, anchors, groups, alternations, escape sequences, operator objects, long strings, and cross-tenant data.
+- Combine query defenses with validation, authorization, timeouts, least-privilege database accounts, and load controls.
 
-## 2. Regex là một ngôn ngữ, không chỉ là chuỗi văn bản
+## 2. Regex Is a Language, Not Plain Text
 
-Regex có ngữ pháp riêng. Các ký tự như **.**, **\***, **+**, **?**, **^**, **$**, dấu ngoặc và dấu **|** có thể mang ý nghĩa cú pháp. Trong chức năng tìm kiếm tên, người dùng có thể chỉ muốn tra đúng các ký tự đó.
+Regex has its own grammar. Characters such as **.**, **\***, **+**, **?**, **^**, **$**, parentheses, and **|** carry syntactic meaning. In a name search feature, a user may simply want to look up those literal characters.
 
-Ví dụ:
+Examples:
 
-| Chuỗi người dùng gửi | Nếu được hiểu là văn bản literal | Nếu dùng trực tiếp như regex pattern |
+| User Input | If Interpreted as Literal Text | If Used Directly as a Regex Pattern |
 | --- | --- | --- |
-| **a.b** | Tìm chuỗi có dấu chấm giữa a và b | Dấu **.** có thể khớp ký tự bất kỳ |
-| **a*** | Tìm đúng ký tự a kèm dấu sao | **\*** có thể lặp phần đứng trước |
-| **^admin** | Tìm chuỗi có ký tự mũ ở đầu | **^** có thể là neo đầu chuỗi |
-| **a|b** | Tìm chuỗi chứa dấu gạch đứng | **|** có thể tạo hai nhánh lựa chọn |
-| **(test)** | Tìm cả dấu ngoặc | Ngoặc có thể tạo một nhóm biểu thức |
-| **.*** | Tìm hai ký tự dấu chấm và dấu sao | Mẫu có thể khớp rất nhiều giá trị |
+| **a.b** | Matches a dot between `a` and `b` | **.** can match any character |
+| **a*** | Matches literal `a` followed by asterisk | **\*** can repeat the preceding token |
+| **^admin** | Matches text starting with caret | **^** can act as a start-of-string anchor |
+| **a|b** | Matches text containing a pipe character | **|** can create two alternation branches |
+| **(test)** | Matches including parentheses | Parentheses can form an expression group |
+| **.*** | Matches literal dot and asterisk | Pattern can match almost any value |
 
-**Tình huống gây lỗi:** giao diện nói “Tìm tên chứa văn bản bạn nhập”, nhưng backend chuyển nguyên văn bản đó thành regex. Người dùng đang được cấp quyền điều khiển **ngôn ngữ truy vấn** ngoài hợp đồng.
+**Root failure mode:** the UI says "Find names containing the text you typed," yet the backend passes that raw text as a regex. The user has been granted control over a **query language** outside the contract.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Literal search:** người dùng nhập văn bản; mọi ký tự được hiểu theo nghĩa thông thường.
-- **Regex search:** người dùng chủ ý nhập một biểu thức có grammar; sản phẩm phải thiết kế tính năng, chính sách, giới hạn và quyền riêng cho loại đầu vào này.
-- **Database filter object:** người dùng gửi một object có thể chứa toán tử đặc biệt; đây là cấp điều khiển **cấu trúc truy vấn NoSQL** rộng hơn một regex pattern.
+- **Literal search:** the user enters text; every character has ordinary literal meaning.
+- **Regex search:** the user intentionally writes an expression with grammar; the product must design dedicated features, policies, limits, and permissions for that input type.
+- **Database filter object:** the user sends an object that may contain special operators; this is a broader level of **NoSQL query-structure** control than a regex pattern.
 
-Ba kiểu dữ liệu này không nên dùng chung một trường API mơ hồ.
+These three input modes should never share one ambiguous API field.
 
-## 3. $regex trong MongoDB và hai dạng injection dễ nhầm
+## 3. `$regex` in MongoDB and Two Commonly Confused Injections
 
-MongoDB có toán tử truy vấn **$regex**. Một filter do server định nghĩa có thể trông như sau:
+MongoDB has the **$regex** query operator. A server-defined filter might look like:
 
 ~~~javascript
 const filter = {
@@ -55,32 +55,32 @@ const filter = {
 };
 ~~~
 
-Mẫu **^An** tìm chuỗi bắt đầu bằng **An** theo ngữ nghĩa regex. Nếu pattern được ứng dụng xây dựng từ lựa chọn do server kiểm soát và văn bản đã được xử lý đúng, đây có thể là chức năng hợp lệ.
+The pattern **^An** finds strings starting with **An** under regex semantics. If the pattern is built by the application from server-controlled choices and properly handled text, this can be a legitimate feature.
 
-### 3.1. Regex-pattern injection: người dùng điều khiển pattern
+### 3.1. Regex-Pattern Injection: The User Controls the Pattern
 
 ~~~javascript
-// KHÔNG AN TOÀN nếu nghiệp vụ chỉ yêu cầu tìm văn bản literal.
+// UNSAFE if the requirement is only literal text search.
 const filter = {
   displayName: { $regex: req.body.query }
 };
 ~~~
 
-Nếu người dùng nhập **.***, database có thể thực hiện một truy vấn rộng hơn rất nhiều so với việc tìm hai ký tự literal **.***. Nếu họ nhập mẫu nhiều nhánh, nhóm lặp hoặc neo, kết quả và chi phí xử lý có thể thay đổi.
+If the user enters **.***, the database can execute a vastly broader query than searching for the two literal characters **.***. If they enter alternations, repeated groups, or anchors, both results and execution cost can shift.
 
-**Điểm lỗi:** ứng dụng truyền dữ liệu văn bản đến **regex parser** mà không định nghĩa rõ ngôn ngữ được phép.
+**Point of failure:** the application passes text data into a **regex parser** without clearly defining the permitted language.
 
-### 3.2. NoSQL operator injection: người dùng điều khiển filter object
+### 3.2. NoSQL Operator Injection: The User Controls the Filter Object
 
 ~~~javascript
-// KHÔNG AN TOÀN: nhận nguyên object filter từ HTTP request.
+// UNSAFE: accepts an entire filter object from the HTTP request.
 const filter = req.body.filter;
 const rows = await collection.find(filter).toArray();
 ~~~
 
-Nếu client tự gửi **$regex**, **$ne**, **$or** hoặc các operator khác, họ không chỉ điều khiển một pattern mà còn có thể quyết định **cây điều kiện**. Đây là NoSQL operator injection hoặc query-structure injection.
+If clients can send **$regex**, **$ne**, **$or**, or other operators themselves, they control not just one pattern but the **condition tree**. That is NoSQL operator injection or query-structure injection.
 
-Ví dụ một object không nên chấp nhận nếu API quy định **email là string**:
+Example of an object that must be rejected when the API specifies **email is a string**:
 
 ~~~json
 {
@@ -90,116 +90,116 @@ Ví dụ một object không nên chấp nhận nếu API quy định **email l�
 }
 ~~~
 
-Cách phòng vệ là **schema yêu cầu email kiểu string**, sau đó **server tự tạo filter**. Không truyền nguyên request body vào **find()**, **update()** hay aggregation pipeline.
+The defense is a **schema requiring `email` to be a string**, followed by **server-built filters**. Never pass the whole request body into **find()**, **update()**, or an aggregation pipeline.
 
-### 3.3. ReDoS: xử lý regex tiêu tốn tài nguyên
+### 3.3. ReDoS: Resource-Exhausting Regex Evaluation
 
-Một số mẫu regex có cấu trúc lặp lồng nhau có thể khiến bộ máy regex dùng rất nhiều bước xử lý với chuỗi không khớp. Ví dụ mang tính minh họa:
+Certain regex patterns with nested repetition can force a regex engine to spend huge numbers of steps on non-matching strings. Illustrative example:
 
 ~~~text
-Mẫu:
+Pattern:
   ^(a+)+$
 
-Dữ liệu cần kiểm tra:
-  chuỗi gồm nhiều ký tự a rồi kết thúc bằng b
+Input tested:
+  a string of many 'a' characters ending with 'b'
 ~~~
 
-Với regex engine dùng backtracking, việc thử nhiều cách phân nhóm lặp có thể gây tăng thời gian xử lý bất thường. Cường độ phụ thuộc engine, pattern, input và giới hạn tài nguyên.
+With a backtracking regex engine, trying many ways to partition the repeated groups can cause abnormal processing spikes. Severity depends on engine, pattern, input, and resource limits.
 
-**Regex injection và ReDoS có liên hệ nhưng không đồng nhất:**
+**Regex injection and ReDoS are related but not identical:**
 
-- Regex-pattern injection có thể khiến truy vấn sai ngữ nghĩa ngay cả khi pattern chạy nhanh.
-- ReDoS có thể xảy ra khi ứng dụng dùng một pattern cố định nhưng thiết kế kém trên input do user kiểm soát.
-- Một pattern do user điều khiển có thể gây cả hai.
-- Một truy vấn regex không tận dụng index có thể rất nặng dù không có catastrophic backtracking.
+- Regex-pattern injection can cause wrong query semantics even when the pattern runs quickly.
+- ReDoS can happen when an application uses a fixed, poorly designed pattern on user-controlled input.
+- A user-controlled pattern can cause both.
+- A regex query unable to use an index can be very expensive even without catastrophic backtracking.
 
-Cần xác định **bộ máy nào thực thi regex**: JavaScript trong ứng dụng, MongoDB ở phía database, hoặc thư viện search khác. Giới hạn của một thành phần không tự động bảo vệ thành phần còn lại.
+Identify **which engine executes the regex**: JavaScript in the application, MongoDB on the database side, or another search library. Limits on one component do not automatically protect the other.
 
-## 4. Dòng dữ liệu và ranh giới tin cậy
+## 4. Data Flow and Trust Boundaries
 
 ~~~mermaid
 flowchart TD
-    A["HTTP JSON, form, webhook,<br/>saved search hoặc message queue"] --> B["Kiểm tra kích thước và parse"]
-    B --> C["Schema: chỉ nhận string,<br/>enum, độ dài và format"]
-    C --> D["Xác thực danh tính, tenant,<br/>quyền xem dữ liệu"]
-    D --> E{"Nghiệp vụ cần kiểu tìm kiếm nào?"}
-    E --> F["Exact match: giá trị literal"]
-    E --> G["Prefix / contains: xây pattern<br/>từ text đã escape"]
-    E --> H["Regex nâng cao: grammar riêng<br/>và resource budget"]
-    F --> I["Filter do server tạo<br/>không nhận operator tùy ý"]
+    A["HTTP JSON, form, webhook,<br/>saved search, or message queue"] --> B["Size limits and parsing"]
+    B --> C["Schema: string only,<br/>enum, length, and format"]
+    C --> D["Verify identity, tenant,<br/>and data access permissions"]
+    D --> E{"What search mode does business logic need?"}
+    E --> F["Exact match: literal value"]
+    E --> G["Prefix / contains: build pattern<br/>from escaped text"]
+    E --> H["Advanced regex: dedicated grammar<br/>and resource budget"]
+    F --> I["Server-built filter<br/>rejects arbitrary operators"]
     G --> I
     H --> I
-    I --> J["MongoDB/search engine<br/>index, giới hạn kết quả, timeout"]
-    J --> K["Kết quả giới hạn theo quyền<br/>encode đúng khi hiển thị"]
+    I --> J["MongoDB/search engine<br/>index, result limit, timeout"]
+    J --> K["Scope-restricted results<br/>encoded properly on display"]
 ~~~
 
-Đối với một yêu cầu tìm kiếm, cần trả lời:
+For any search request, answer:
 
-1. Input là **văn bản literal** hay một **ngôn ngữ truy vấn** có cú pháp được công bố?
-2. Có lớp nào decode, normalize hoặc nối input thành regex pattern sau khi validation?
-3. Client có thể chọn **tên field**, **operator**, **flags**, **pipeline** hoặc **aggregation expression** không?
-4. Điều kiện **tenant/owner** được dựng từ identity đáng tin cậy hay từ dữ liệu client khai báo?
-5. Regex chạy ở **database** hay trong tiến trình ứng dụng, và có giới hạn chi phí thực thi không?
+1. Is the input **literal text** or a **query language** with published syntax?
+2. Does any layer decode, normalize, or concatenate input into a regex pattern after validation?
+3. Can the client choose **field names**, **operators**, **flags**, **pipelines**, or **aggregation expressions**?
+4. Are **tenant/owner** predicates derived from a trusted identity or self-declared client data?
+5. Does the regex run in the **database** or inside the application process, and are execution costs bounded?
 
-Lỗ hổng xuất hiện khi hai lớp diễn giải dữ liệu theo những hợp đồng khác nhau: API nhận text, nhưng query builder lại hiểu text là regex grammar; schema nhận object, nhưng driver lại hiểu object là MongoDB query operator.
+Vulnerabilities occur when two layers interpret data under conflicting contracts: the API accepts text, yet the query builder treats that text as regex grammar; the schema accepts an object, yet the driver treats it as a MongoDB query operator.
 
-## 5. Phòng vệ ưu tiên: không cần regex thì đừng dùng regex
+## 5. Priority Defense: If You Don't Need Regex, Don't Use Regex
 
-Cách sửa tốt nhất không nhất thiết là một hàm escape; trước tiên hãy xét nghiệp vụ thật sự cần gì.
+The best fix is not necessarily an escape function; first examine what business logic genuinely requires.
 
-| Nhu cầu nghiệp vụ | Thiết kế ưu tiên | Vì sao |
+| Business Need | Preferred Design | Why |
 | --- | --- | --- |
-| Tìm chính xác một email/ID | Equality trên trường có index | Không cần grammar regex |
-| Tìm đúng mã sản phẩm | Equality theo khóa chuẩn hóa có kiểm soát | Dễ kiểm tra kiểu và quyền |
-| Tìm tên bắt đầu bằng chuỗi | Prefix search với index hoặc công cụ search thích hợp | Giới hạn ngữ nghĩa, có thể tối ưu |
-| Tìm từ khóa trong mô tả dài | Full-text/search index được thiết kế cho search | Tránh tự tạo regex quét toàn bộ dữ liệu |
-| Tìm gần đúng, sai chính tả | Search service có relevance/fuzzy query và quota | Regex không phải giải pháp tìm kiếm tổng quát |
-| Cho admin dùng regex nâng cao | DSL/grammar giới hạn, role riêng và resource budget | Rõ quyền và chi phí, không mặc định mở toàn bộ regex |
+| Exact lookup of email/ID | Equality on an indexed field | No regex grammar needed |
+| Exact lookup of product code | Equality on a controlled normalized key | Easy to validate types and permissions |
+| Names starting with prefix | Prefix search with index or suitable search tool | Narrow semantics, optimizable |
+| Keyword search in long text | Full-text/search index built for search | Avoids building regexes scanning all data |
+| Fuzzy/typo-tolerant search | Search service with relevance/fuzzy queries and quotas | Regex is not a general search engine |
+| Admin advanced regex | Bounded DSL/grammar, dedicated role, resource budget | Clear permissions and cost, not open by default |
 
-Ví dụ tìm chính xác email:
+Exact email lookup example:
 
 ~~~javascript
 const input = emailSchema.parse(req.body);
 
-// email là string, không phải filter object.
+// email is a string, not a filter object.
 const account = await accounts.findOne({
   tenantId: authenticatedTenantId,
   email: input.email
 });
 ~~~
 
-Trong truy vấn này, giá trị **email** chỉ là dữ liệu so sánh; không có regex parser nào nhận input. Tuy nhiên, vẫn phải kiểm tra người gọi có quyền trên tenant và chức năng không làm lộ thông tin tài khoản ngoài phạm vi.
+In this query, **email** is strictly a comparison value; no regex parser receives the input. Still, verify the caller has tenant permissions and the feature does not leak out-of-scope account details.
 
-### Trường hợp cần tìm không phân biệt hoa/thường
+### Case-Insensitive Search Scenarios
 
-Ưu tiên xác định **chính sách chuẩn hóa nhất quán** cho giá trị lưu và truy vấn, hoặc collation/search-index phù hợp. Không tùy tiện đổi chữ hoa/thường cho identifier có ngữ nghĩa phân biệt case.
+Prefer defining a **consistent normalization policy** for stored and queried values, or an appropriate collation/search index. Do not arbitrarily alter letter casing for case-sensitive identifiers.
 
-Với tên hiển thị Unicode, việc normalize, bỏ dấu hay case folding có thể phức tạp; cần dùng cùng thuật toán/locale và chính sách khi tạo search key và xử lý query, đồng thời kiểm thử dữ liệu thực tế.
+For Unicode display names, normalization, accent folding, and case folding can be subtle; use the exact same algorithm, locale, and policy when creating search keys and processing queries, and test on real data.
 
-## 6. Escape regex literal khi phải dùng $regex
+## 6. Escaping Regex Literals When `$regex` Must Be Used
 
-Nếu chức năng thực sự là **tìm văn bản**, nhưng backend dùng regex cho nhu cầu prefix hoặc contains, mọi ký tự regex đặc biệt trong input cần được xử lý như **literal text**.
+If the feature truly is **text search**, yet the backend uses regex for prefix or contains matching, every special regex character in the input must be treated as **literal text**.
 
-Ý tưởng:
+Concept:
 
 ~~~text
 Input:
   a.b
 
-Ý nghĩa yêu cầu:
-  tìm đúng ba ký tự a, dấu chấm, b
+Intended query:
+  match the exact three characters a, dot, b
 
-Regex cho tìm prefix:
+Prefix search regex:
   ^a\.b
 
-Không phải:
+Not:
   ^a.b
 ~~~
 
-Một implementation JavaScript minh họa:
+Illustrative JavaScript implementation:
 
 ~~~javascript
-// Danh sách metacharacter thường có ý nghĩa trong regex.
+// List of metacharacters that commonly carry meaning in regex.
 const REGEX_META = new Set([
   "\\", "^", "$", ".", "|", "?", "*", "+",
   "(", ")", "[", "]", "{", "}"
@@ -219,47 +219,47 @@ console.log(escapeRegexLiteral("a.b")); // a\.b
 console.log(escapeRegexLiteral(".*"));  // \.\*
 ~~~
 
-Hàm minh họa xử lý các ký tự regex metacharacter phổ biến khi chèn **văn bản literal** vào pattern thông thường. Với dialect hoặc flags đặc biệt của regex engine, cần dùng cơ chế literal-escaping đáng tin cậy cho **ngữ cảnh thực thi thực tế** hoặc tránh biểu thức tự do.
+This illustrative function handles common regex metacharacters when inserting **literal text** into an ordinary pattern. For special dialects or flags of a regex engine, use a trusted literal-escaping mechanism for the **actual execution context** or avoid free-form expressions.
 
-**Không nhầm các kiểu escape:**
+**Do not confuse escaping types:**
 
-- JSON escaping giúp JSON parser đọc đúng.
-- HTML encoding giúp nội dung an toàn khi hiển thị ở HTML context.
-- Regex literal escaping giữ ký tự dữ liệu không trở thành toán tử của regex.
-- SQL parameter binding tách giá trị khỏi SQL text; nó không thay regex escaping.
-- URI encoding phục vụ URL; nó không phải regex escaping.
+- JSON escaping helps JSON parsers read strings accurately.
+- HTML encoding keeps content safe when rendered in an HTML context.
+- Regex literal escaping prevents data characters from becoming regex operators.
+- SQL parameter binding separates values from SQL text; it does not replace regex escaping.
+- URI encoding is for URLs; it is not regex escaping.
 
-Một chuỗi đã được JSON.parse hoặc một object đã được bind qua MongoDB driver vẫn có thể được MongoDB regex engine diễn giải như pattern nếu nó nằm trong **$regex**.
+A string already processed by `JSON.parse` or bound via the MongoDB driver can still be interpreted by MongoDB's regex engine as a pattern if placed inside **$regex**.
 
-### 6.1. Neo prefix nên do server quyết định
+### 6.1. Prefix Anchors Should Be Server-Decided
 
-Nếu nghiệp vụ là **tìm tên bắt đầu bằng từ khóa**, ứng dụng có thể tạo mẫu:
+If business logic is **find names starting with keyword**, the application can build:
 
 ~~~javascript
 const escaped = escapeRegexLiteral(validatedQuery);
 const pattern = "^" + escaped;
 
-// Mẫu có prefix anchor do server sở hữu.
-// validatedQuery chỉ được xem là văn bản literal.
+// Prefix-anchored pattern owned by the server.
+// validatedQuery is treated strictly as literal text.
 const filter = {
   tenantId: authenticatedTenantId,
   displayName: { $regex: pattern }
 };
 ~~~
 
-Người dùng không thể thay **^** bằng một cấu trúc khác; mọi ký tự thuộc phần người dùng nhập đã được escape. Điều kiện **tenantId** phải lấy từ ngữ cảnh đã kiểm tra quyền.
+The user cannot replace **^** with another construct; every character in the user's input has been escaped. The **tenantId** predicate must come from an authorization-checked context.
 
-**Không bảo đảm hiệu năng chỉ nhờ có dấu ^:** MongoDB có thể tận dụng index hiệu quả hơn với một số mẫu prefix đơn giản, đặc biệt khi so khớp phân biệt hoa/thường, nhưng kết quả phụ thuộc loại index, collation, pattern, cardinality và kế hoạch truy vấn. Hãy kiểm tra bằng **explain**, đo thời gian thực và đặt timeout/quota phù hợp.
+**Do not assume `^` guarantees performance:** MongoDB may utilize indexes better with certain simple prefix patterns, especially case-sensitive ones, yet results depend on index type, collation, pattern, cardinality, and query plan. Inspect with **explain**, measure real latency, and set timeouts/quotas.
 
-### 6.2. Khi nghiệp vụ là contains search
+### 6.2. When Business Logic Is Contains Search
 
-Pattern có dạng **escaped literal** nhưng không có neo prefix có thể buộc database kiểm tra nhiều giá trị hơn, nhất là với tập dữ liệu lớn. Nếu nhu cầu là substring search trên hàng triệu bản ghi, nên cân nhắc search index/ngram/full-text phù hợp.
+An **escaped literal** pattern without a prefix anchor can force the database to examine far more values, especially on large datasets. If you need substring search over millions of records, consider suitable search/n-gram/full-text indexes.
 
-**Truy vấn đúng ngữ nghĩa vẫn có thể là truy vấn tốn tài nguyên**. Regex escaping ngăn người dùng điều khiển cú pháp pattern, không đảm bảo query rẻ hoặc luôn dùng index.
+**A semantically safe query can still be resource-heavy.** Regex escaping stops users from controlling pattern syntax; it does not guarantee cheap queries or index usage.
 
-## 7. Ví dụ TypeScript/Node.js với MongoDB driver và Zod
+## 7. TypeScript/Node.js Example with MongoDB Driver and Zod
 
-Giả sử API tìm khách hàng theo **tiền tố tên hiển thị**. Để đơn giản, ví dụ chỉ hỗ trợ **case-sensitive literal prefix search**; hệ thống thật có thể dùng một trường search key chuẩn hóa và index theo chính sách riêng.
+Suppose an API searches customers by **display name prefix**. For simplicity, this example supports only **case-sensitive literal prefix search**; real systems may use a normalized search-key field and index per policy.
 
 Request:
 
@@ -269,7 +269,7 @@ Request:
 }
 ~~~
 
-Ngữ nghĩa: tìm khách hàng có **displayName bắt đầu bằng ba ký tự literal An.**; dấu chấm không có ý nghĩa wildcard.
+Semantics: find customers whose **displayName starts with the three literal characters `An.`**; the dot has no wildcard meaning.
 
 ~~~typescript
 import express from "express";
@@ -306,7 +306,7 @@ function escapeRegexLiteral(value: string): string {
   return output;
 }
 
-// Minh họa: cần middleware authn/authz chạy trước route này.
+// Illustrative: authn/authz middleware must run before this route.
 app.post(
   "/api/customers/prefix-search",
   express.json({ limit: "8kb", strict: true }),
@@ -342,38 +342,38 @@ app.post(
 );
 ~~~
 
-### 7.1. Những ranh giới được bảo vệ trong ví dụ
+### 7.1. Boundaries Protected in the Example
 
-**Schema:** Chỉ nhận field **query** là string, không nhận object chứa operator. **.strict()** từ chối field lạ. **.trim()** là lựa chọn nghiệp vụ của endpoint; nếu khoảng trắng đầu/cuối có ý nghĩa đối với search, hợp đồng phải điều chỉnh.
+**Schema:** Accepts only a string **query** field, rejecting operator objects. **.strict()** rejects extra fields. **.trim()** is a business choice of this endpoint; if leading/trailing spaces matter for search, adjust the contract.
 
-**Độ dài:** **max(60)** trong JavaScript/Zod đo chiều dài theo đơn vị UTF-16, còn **Buffer.byteLength** đo byte UTF-8; đây là hai thước đo khác nhau. Hạn mức được chọn để hạn chế dữ liệu đầu vào, không thay thế việc kiểm soát query cost.
+**Length:** **max(60)** in JavaScript/Zod measures UTF-16 code units, whereas **Buffer.byteLength** measures UTF-8 bytes; these are two distinct metrics. These limits cap input size rather than replacing query-cost controls.
 
-**Pattern:** Dấu **^** do server thêm; các metacharacter trong phần người dùng nhập được escape. **query=".*"** sẽ tìm tên bắt đầu bằng hai ký tự literal **.***, không mở rộng thành pattern khớp mọi tên.
+**Pattern:** Server prepends **^**; metacharacters in user input are escaped. **query=".*"** searches for names starting with the two literal characters **.***. rather than expanding into a pattern matching every name.
 
-**Filter:** Các key **tenantId**, **displayName** và toán tử **$regex** được viết cố định bởi server. Request không được gửi nguyên filter object.
+**Filter:** Keys **tenantId**, **displayName**, and operator **$regex** are hardcoded by the server. Requests cannot supply raw filter objects.
 
-**Authorization:** **tenantId** giả định lấy từ middleware đã xác thực và xác định quyền. Nếu user được phép xem nhiều tenant, backend cần kiểm tra tenant mục tiêu trước khi dùng, không tin tenantId do client khai báo.
+**Authorization:** **tenantId** is assumed to come from middleware that verified identity and permissions. If a user can view multiple tenants, the backend must verify the target tenant before using it, never trusting a client-declared `tenantId`.
 
-**Tài nguyên:** **limit** giới hạn số kết quả và **maxTimeMS** đặt giới hạn thời gian xử lý cho database operation theo API driver; nó không phải cam kết mọi trường hợp đều bị hủy chính xác tại ngưỡng, và không thay thế index, rate limit hay kiểm soát concurrency.
+**Resources:** **limit** caps returned results and **maxTimeMS** sets an operation time budget per the driver API; it is not a guarantee that every case aborts at the exact millisecond, nor does it replace indexes, rate limits, or concurrency controls.
 
-**Quyền MongoDB:** Tài khoản DB nên có quyền tối thiểu, truy vấn chỉ projection những trường cần thiết. Nếu hệ thống có nhiều đường truy cập, mỗi đường phải giữ điều kiện tenant/owner.
+**MongoDB privileges:** DB accounts should hold least privilege, and queries should project only required fields. If the system has multiple access paths, every path must preserve tenant/owner predicates.
 
-### 7.2. Phạm vi và điều chưa triển khai
+### 7.2. Scope and What Is Not Implemented
 
-Đây là ví dụ mô tả kiến trúc, không phải dịch vụ production hoàn chỉnh. Nó chưa triển khai kết nối/pooling lifecycle, middleware xác thực, error handler, index, monitoring và cơ chế phân trang cho tập kết quả lớn.
+This example illustrates architecture, not a complete production service. It omits connection/pooling lifecycle, authentication middleware, error handlers, indexes, monitoring, and pagination for large datasets.
 
-Chức năng **case-sensitive prefix** là một quyết định rõ ràng, không mặc định đáp ứng mọi yêu cầu tìm kiếm ngôn ngữ tự nhiên. Một hệ thống lớn có thể cần search key chuẩn hóa, collation hoặc dịch vụ search chuyên dụng; hãy chọn theo ngữ nghĩa và khả năng index thực tế.
+**Case-sensitive prefix** is an explicit decision, not a default fit for all natural-language search needs. Large systems may need normalized search keys, collations, or dedicated search services; choose based on real semantics and indexability.
 
-**Lưu ý đặc biệt:** Nếu API chuyển sang nhận regex nâng cao do user viết, không được giữ nguyên giả định rằng **escapeRegexLiteral** vừa nêu là bộ kiểm soát duy nhất. Khi đó contract, grammar, giới hạn thực thi và quyền phải được thiết kế lại.
+**Special note:** If the API evolves to accept user-authored advanced regexes, do not retain the assumption that **escapeRegexLiteral** above is the sole control. Contracts, grammar, execution bounds, and permissions must be redesigned.
 
-## 8. Regex flags và sự khác biệt giữa các engine
+## 8. Regex Flags and Differences Across Engines
 
-Regex có thể có các tùy chọn ảnh hưởng đến cách khớp chuỗi. Trong MongoDB, **$options** có thể điều khiển những tính chất như phân biệt hoa/thường, xử lý nhiều dòng hoặc cách dấu chấm khớp newline. Không truyền nguyên **options** hoặc flags từ client nếu nghiệp vụ không cần.
+Regexes support options affecting how strings match. In MongoDB, **$options** can control behaviors such as case sensitivity, multiline handling, or whether dots match newlines. Never pass raw **options** or flags from the client if business logic does not require them.
 
-Ví dụ không nên làm:
+What not to do:
 
 ~~~javascript
-// Client quyết định pattern lẫn flags.
+// Client decides both pattern and flags.
 const filter = {
   displayName: {
     $regex: req.body.pattern,
@@ -382,43 +382,43 @@ const filter = {
 };
 ~~~
 
-Nếu API chỉ hỗ trợ tìm prefix phân biệt hoa/thường, hãy giữ cấu trúc và flags cố định. Nếu cho phép chọn chế độ tìm kiếm, map một enum như **caseSensitive | caseInsensitive** sang cách xử lý đã kiểm soát, đồng thời đánh giá khả năng sử dụng index.
+If the API supports only case-sensitive prefix search, keep structure and flags fixed. If users may pick a search mode, map an enum such as **caseSensitive | caseInsensitive** to controlled handling while evaluating indexability.
 
-### 8.1. JavaScript RegExp và MongoDB regex không hoàn toàn giống nhau
+### 8.1. JavaScript `RegExp` and MongoDB Regex Are Not Identical
 
-MongoDB có thể sử dụng regex dialect và engine khác với JavaScript **RegExp**. Đặc biệt, syntax hỗ trợ, option và hành vi hiệu năng có thể khác giữa **PCRE2** phía database và JS regex engine trong Node.js.
+MongoDB can use a regex dialect and engine different from JavaScript **RegExp**. Specifically, supported syntax, options, and performance behavior can differ between database-side **PCRE2** and the JS regex engine in Node.js.
 
-Không nên:
+Do not:
 
-1. Dùng JS **RegExp** kiểm tra rằng một pattern “trông hợp lệ”.
-2. Gửi nguyên pattern ấy cho MongoDB.
-3. Giả định hai engine sẽ diễn giải y hệt hoặc có độ phức tạp tương đương.
+1. Use JS **RegExp** to verify that a pattern "looks valid."
+2. Send that raw pattern to MongoDB.
+3. Assume both engines interpret it identically or have equivalent complexity.
 
-Nếu chỉ nhận văn bản literal, hãy **escape để tạo pattern theo dialect thực sự sử dụng** hoặc dùng equality/search API không cần regex. Nếu phải hỗ trợ regex nâng cao, cần thiết kế grammar và kiểm thử ở chính engine sẽ thực thi.
+If you accept only literal text, **escape to construct a pattern for the actual dialect used** or use equality/search APIs that avoid regex. If advanced regex must be supported, design the grammar and test directly on the executing engine.
 
-### 8.2. Case-insensitive regex và index
+### 8.2. Case-Insensitive Regex and Indexes
 
-Một truy vấn prefix phân biệt hoa/thường có thể có cơ hội dùng index tốt hơn một mẫu không neo. Ngược lại, những truy vấn **$regex** với tùy chọn **i** không đơn giản tự tận dụng được mọi case-insensitive index/collation như equality query; hiệu quả phụ thuộc thiết kế index và engine.
+A case-sensitive prefix query can have a better chance of using an index than an unanchored pattern. Conversely, **$regex** queries with the **i** option do not automatically leverage every case-insensitive index/collation the way equality queries do; efficiency depends on index design and engine.
 
-Đừng tự động thêm **i** vào mọi pattern rồi coi lookup sẽ nhanh. Cần benchmark với dữ liệu thực, dùng **explain**, và cân nhắc một trường **searchKey** được tạo theo quy tắc chuẩn hóa thống nhất nếu nhu cầu tìm kiếm yêu cầu không phân biệt case.
+Do not blindly add **i** to every pattern assuming lookups will stay fast. Benchmark on realistic data, inspect **explain**, and consider a **searchKey** field normalized under a uniform rule when case-insensitive lookup is required.
 
-### 8.3. Unicode, dấu kết hợp và chuẩn hóa
+### 8.3. Unicode, Combining Marks, and Normalization
 
-Hai chuỗi trông giống nhau có thể có biểu diễn Unicode khác nhau. Một regex prefix literal có thể không khớp nếu giá trị lưu và query được chuẩn hóa không nhất quán.
+Two visually identical strings can have different Unicode representations. A literal prefix regex may fail to match if stored values and queries are normalized inconsistently.
 
-Nếu xây dựng search key, cần định nghĩa rõ:
+When building search keys, explicitly specify:
 
-- Có dùng Unicode normalization như NFC hay không.
-- Có phân biệt chữ hoa/thường và dấu tiếng Việt không.
-- Có trim hoặc gộp whitespace không.
-- Dùng locale/collation nào.
-- Chính sách có nhất quán giữa lúc ghi và lúc tìm kiếm hay không.
+- Whether Unicode normalization such as NFC is applied.
+- Whether letter case and Vietnamese diacritics are significant.
+- Whether whitespace is trimmed or collapsed.
+- Which locale/collation is used.
+- Whether policy is consistent between write time and query time.
 
-Không tự coi normalize Unicode, URL decoding hoặc lowercasing là “sanitizer chống injection”. Đây là quyết định về **ngữ nghĩa dữ liệu**, còn regex escaping và quyền truy vấn là các lớp khác.
+Never treat Unicode normalization, URL decoding, or lowercasing as an "injection sanitizer." Those are **data-semantics** decisions, whereas regex escaping and query permissions are separate layers.
 
-## 9. Regex trong aggregation pipeline: $regexMatch
+## 9. Regex in Aggregation Pipelines: `$regexMatch`
 
-MongoDB còn hỗ trợ **$regexMatch** trong aggregation expression. Ví dụ một bước match có thể chứa biểu thức regex:
+MongoDB also supports **$regexMatch** inside aggregation expressions. For example, a match stage might contain a regex expression:
 
 ~~~javascript
 const pipeline = [
@@ -438,68 +438,68 @@ const pipeline = [
 ];
 ~~~
 
-Trong ví dụ, **tên field**, các stage **$match**, **$expr**, **$regexMatch**, **$project**, **$limit** đều do code sở hữu. Client chỉ cung cấp văn bản sau khi đã validate và escape.
+In this example, **field names** and the **$match**, **$expr**, **$regexMatch**, **$project**, and **$limit** stages are owned by code. The client supplies only text after validation and escaping.
 
-Tuy nhiên, pipeline kiểu này có thể tốn tài nguyên và không nhất thiết tận dụng index giống một filter prefix thông thường. Cần kiểm tra kế hoạch thực thi, thứ tự lọc, quota và quyền.
+However, pipelines like this can be expensive and may not utilize indexes the way a normal prefix filter does. Verify execution plans, filter ordering, quotas, and permissions.
 
-**Không bao giờ nhận nguyên aggregation pipeline từ request** để chạy trực tiếp nếu endpoint chỉ cung cấp một chức năng tìm kiếm cụ thể. Một pipeline tùy ý có thể thay đổi cả cấu trúc truy vấn, phép ghép dữ liệu, đầu ra và side effect tùy những operator database cho phép.
+**Never accept a raw aggregation pipeline from a request** to execute directly when an endpoint serves only a specific search feature. An arbitrary pipeline can alter query structure, data joins, output, and side effects depending on database-permitted operators.
 
-### 9.1. Biểu thức được lưu trong database
+### 9.1. Expressions Stored in the Database
 
-Một dashboard có thể lưu **savedSearch** với trường pattern/flags hoặc aggregation stages. Nếu record được người dùng tạo, nó vẫn là dữ liệu không tin cậy. Một worker về sau đọc record rồi dựng pipeline phải kiểm tra lại schema, quyền, grammar và giới hạn tài nguyên.
+A dashboard might save a **savedSearch** with pattern/flags or aggregation stages. If created by a user, that record remains untrusted data. A worker later reading the record to build a pipeline must revalidate schema, permissions, grammar, and resource limits.
 
-Đây là biến thể **second-order injection**: dữ liệu được lưu an toàn ở bước trước, nhưng đến khi được diễn giải như regex/query structure ở bước sau mới phát sinh rủi ro.
+This is a **second-order injection** variant: data stored safely earlier introduces risk later when interpreted as regex or query structure.
 
-## 10. Regex injection và nguy cơ lạm dụng tài nguyên
+## 10. Regex Injection and Resource-Abuse Risks
 
-### 10.1. Có ba loại chi phí riêng
+### 10.1. Three Distinct Cost Types
 
-| Loại chi phí | Nguyên nhân điển hình | Cách giảm |
+| Cost Type | Typical Cause | Mitigation |
 | --- | --- | --- |
-| Biên dịch pattern | Pattern phức tạp hoặc quá dài | Không nhận pattern tự do, giới hạn độ dài/grammar |
-| Khớp pattern | Backtracking, lặp lồng nhau, input dài | Literal search, engine phù hợp, giới hạn kích thước và thời gian |
-| Quét dữ liệu database | Regex không tận dụng index hoặc khớp rất rộng | Index/search phù hợp, tenant restriction, limit và timeout |
+| Pattern compilation | Complex or overly long pattern | Reject free-form patterns; limit length/grammar |
+| Pattern matching | Backtracking, nested quantifiers, long input | Literal search, suitable engine, size and time limits |
+| Database scan | Regex cannot use index or matches very broadly | Suitable indexes/search, tenant restriction, limits, timeouts |
 
-Một truy vấn khớp mọi bản ghi có thể gây lộ số lượng dữ liệu hoặc tạo tải lớn ngay cả khi pattern không có backtracking nguy hiểm. Ngược lại, một biểu thức khó có thể khiến tiến trình xử lý regex tốn CPU ngay cả khi kết quả không nhiều.
+A query matching every record can expose record counts or create heavy load even when the pattern has no dangerous backtracking. Conversely, a pathological expression can peg regex CPU even when few results match.
 
-### 10.2. maxTimeMS không thay thế an toàn pattern
+### 10.2. `maxTimeMS` Does Not Substitute for Pattern Safety
 
-Ở MongoDB, **maxTimeMS** có thể đặt hạn mức thực thi operation theo cơ chế của server. Nhưng:
+In MongoDB, **maxTimeMS** sets an operation time budget via the server's mechanism. However:
 
-- Giới hạn không thay cho việc kiểm soát regex grammar và index.
-- Thời gian bị tiêu tốn ở tầng Node.js **trước khi gọi database** không được MongoDB maxTimeMS kiểm soát.
-- Nhiều request đồng thời có thể gây quá tải trước khi từng request tới ngưỡng.
-- Timeout không khôi phục ngay toàn bộ tài nguyên đã bị tiêu thụ; cần giới hạn concurrency, connection pool, rate limit và giám sát.
+- Time limits do not replace controlling regex grammar and indexes.
+- Time spent in Node.js **before calling the database** is not governed by MongoDB `maxTimeMS`.
+- Many concurrent requests can overload the system before individual requests hit the threshold.
+- Timeouts do not immediately reclaim all consumed resources; concurrency limits, connection pools, rate limits, and monitoring are needed.
 
-Nếu ứng dụng tự chạy **new RegExp(userPattern).test(veryLongText)** trong event loop, một regex backtracking phức tạp có thể chặn event loop. Cần tránh user pattern tùy ý hoặc chọn engine/kiến trúc phù hợp cho sản phẩm regex chuyên dụng, không chỉ đặt database timeout.
+If an application runs **new RegExp(userPattern).test(veryLongText)** inside its own event loop, a complex backtracking regex can block the event loop. Avoid arbitrary user patterns or choose an architecture/engine suited for dedicated regex products rather than relying solely on database timeouts.
 
-### 10.3. Khi thật sự phải hỗ trợ regex do người dùng viết
+### 10.3. When User-Written Regex Must Truly Be Supported
 
-Đối với chức năng chuyên biệt dành cho người dùng nâng cao, nên thiết kế như một **ngôn ngữ có kiểm soát**, không phải chỉ đổi tên field **query** thành **regex**:
+For specialized power-user features, design regex as a **controlled language**, rather than merely renaming a **query** field to **regex**:
 
-1. Xác định ai có quyền sử dụng regex và trên những trường dữ liệu nào.
-2. Định nghĩa dialect/grammar được hỗ trợ, flags được phép và hành vi Unicode.
-3. Kiểm soát độ dài pattern, số nhóm, toán tử, nested quantifier, chiều sâu và các cấu trúc có chi phí không dự đoán được.
-4. Xác thực bằng parser phù hợp với engine đích; không giả định kiểm tra qua một engine khác tương đương.
-5. Xem xét engine có bảo đảm độ phức tạp tuyến tính như RE2 khi bài toán cho phép; lưu ý engine ấy có thể không hỗ trợ toàn bộ cú pháp PCRE.
-6. Đặt hạn mức dữ liệu cần quét, số bản ghi, thời gian, concurrency và quota.
-7. Tách quyền đọc dữ liệu, kiểm soát tenant/owner và log an toàn.
-8. Test trên dữ liệu thực và input bất thường, đo tài nguyên chứ không chỉ kiểm tra cú pháp.
+1. Define who has permission to use regex and on which data fields.
+2. Specify the supported dialect/grammar, allowed flags, and Unicode behavior.
+3. Cap pattern length, group count, operators, nested quantifiers, depth, and unpredictable constructs.
+4. Validate using a parser matching the target engine; never assume another engine behaves identically.
+5. Consider linear-time engines like RE2 when appropriate; note such engines may omit parts of PCRE syntax.
+6. Enforce caps on scanned data, record count, time, concurrency, and quotas.
+7. Separate data read rights, enforce tenant/owner scope, and log safely.
+8. Test on realistic data and anomalous inputs, measuring resources rather than checking syntax alone.
 
-**Chú ý:** Dùng một engine an toàn hơn ở bước validate không làm MongoDB tự chuyển sang engine đó. Nếu pattern được đánh giá bởi MongoDB, cần bảo đảm cấu trúc và chi phí hợp lệ với chính môi trường thực thi MongoDB.
+**Note:** Using a safer engine during validation does not automatically switch MongoDB to that engine. If MongoDB evaluates the pattern, structure and cost must be safe for the actual MongoDB execution environment.
 
-## 11. Operator injection không được giải quyết chỉ bằng regex escaping
+## 11. Operator Injection Is Not Solved by Regex Escaping Alone
 
-Hãy xem endpoint này:
+Consider this endpoint:
 
 ~~~javascript
-// KHÔNG AN TOÀN: client tự quyết định toàn bộ cây filter.
+// UNSAFE: client dictates the entire filter tree.
 const result = await customers.find(req.body.filter).toArray();
 ~~~
 
-Dù một helper nào đó escape string chứa regex, client vẫn có thể gửi object với **$or**, **$ne**, **$exists** hoặc toán tử khác. Vấn đề nằm ở việc client được chọn **key và cấu trúc filter**, không chỉ nội dung pattern.
+Even if some helper escapes regex strings, clients can still send objects with **$or**, **$ne**, **$exists**, or other operators. The problem is letting clients choose **filter keys and structure**, not just pattern content.
 
-Thiết kế phù hợp:
+Appropriate design:
 
 ~~~javascript
 const input = searchSchema.parse(req.body);
@@ -515,34 +515,34 @@ const results = await customers
   .toArray();
 ~~~
 
-Ở đây:
+Here:
 
-- Input bị buộc là một string theo schema.
-- Client không có quyền thêm toán tử NoSQL.
-- Các key trong filter là hằng số do developer định nghĩa.
-- Tenant đến từ ngữ cảnh server.
-- Pattern được dựng theo hợp đồng tìm literal prefix.
+- Input is forced to be a string by the schema.
+- Clients cannot insert NoSQL operators.
+- Filter keys are constants defined by the developer.
+- Tenant comes from the server context.
+- The pattern is built for a literal prefix search contract.
 
-**Không dùng bộ lọc chỉ xóa các key bắt đầu bằng dấu $ rồi cho qua phần còn lại** như biện pháp duy nhất. Cấu trúc có thể lồng nhau, có nhiều operator và đường diễn giải khác nhau; tốt hơn là dựng object mới từ **các field được cho phép**.
+**Never rely solely on a filter that strips keys starting with `$` and lets everything else pass.** Structures can nest, operators vary, and evaluation paths differ; construct a fresh object from **approved fields** instead.
 
-### 11.1. Lỗi tương tự trong update/aggregation
+### 11.1. Similar Mistakes in Updates and Aggregations
 
-Nếu backend truyền nguyên request vào **updateOne()**, **findOneAndUpdate()** hoặc một aggregation pipeline, client có thể điều khiển update operators, projection hoặc các stage mà nghiệp vụ không cho phép. Đây là lỗi cấu trúc NoSQL, không đơn thuần là regex injection.
+If the backend passes raw requests into **updateOne()**, **findOneAndUpdate()**, or an aggregation pipeline, clients can control update operators, projections, or stages beyond business intent. That is a NoSQL structural flaw, not merely regex injection.
 
-Cần tạo update document và pipeline từ các field đã kiểm tra, đồng thời giới hạn quyền trên từng thao tác và loại bản ghi.
+Construct update documents and pipelines from validated fields, and enforce operation- and record-level permissions.
 
-## 12. Authorization: regex an toàn vẫn có thể tìm sai dữ liệu
+## 12. Authorization: A Safe Regex Can Still Query the Wrong Data
 
-Một truy vấn được escape tốt nhưng thiếu tenant restriction vẫn có thể đọc dữ liệu ngoài quyền:
+A properly escaped query missing tenant restrictions can still read unauthorized data:
 
 ~~~javascript
-// Không có regex injection nhưng thiếu ràng buộc tenant.
+// No regex injection, yet missing tenant constraint.
 await customers.find({
   displayName: { $regex: "^" + escapedQuery }
 }).toArray();
 ~~~
 
-Đúng hướng:
+Right direction:
 
 ~~~javascript
 await customers.find({
@@ -551,9 +551,9 @@ await customers.find({
 }).toArray();
 ~~~
 
-Tùy nghiệp vụ, tenantId vẫn có thể chưa đủ; có thể cần kiểm tra role, owner, trạng thái bản ghi, field visibility và mục đích sử dụng.
+Depending on business rules, `tenantId` alone may not suffice; roles, owners, record status, field visibility, and purpose may also require checks.
 
-Một anti-pattern đáng chú ý là tạo filter như sau:
+A notable anti-pattern is constructing filters like:
 
 ~~~javascript
 const filter = {
@@ -562,11 +562,11 @@ const filter = {
 };
 ~~~
 
-Nếu request chứa **tenantId** trùng key, quá trình trải object có thể **ghi đè điều kiện tenant**. Đây là lỗi phân quyền/structural injection. Không dùng object spread với filter không tin cậy sau khi đặt restriction quan trọng.
+If the request includes a duplicate **tenantId** key, object spreading can **overwrite the tenant predicate**. That is an authorization/structural injection bug. Never spread untrusted filters after setting critical restrictions.
 
-### Dùng OR đúng ngữ nghĩa
+### Using OR with Proper Semantics
 
-Một tính năng tìm theo hai field có thể tạo:
+Searching across two fields might build:
 
 ~~~javascript
 const filter = {
@@ -578,91 +578,91 @@ const filter = {
 };
 ~~~
 
-Cấu trúc này buộc tenant áp dụng cho cả hai nhánh OR trong cùng filter. Nếu một nhánh được thêm vào bằng cách sai hoặc client kiểm soát toàn bộ **$or**, cần kiểm tra lại rằng không nhánh nào vượt phạm vi quyền.
+This structure forces the tenant constraint onto both OR branches in the same filter. If a branch is added improperly or the client controls the entire **$or**, verify no branch bypasses permission scope.
 
-## 13. Đa tầng bảo vệ khi thiết kế API tìm kiếm
+## 13. Defense in Depth When Designing Search APIs
 
-| Tầng | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Examples |
 | --- | --- | --- |
-| Ingress | Chặn request quá lớn/chậm | JSON body limit, timeout, rate limit |
-| Parser/schema | Xác nhận dữ liệu đúng hợp đồng | String, trim policy, length, enum, strict object |
-| Chính sách truy vấn | Quyết định chính xác search mode | Exact, literal prefix, search index, regex advanced |
-| Regex literal layer | Không biến text thành regex syntax | Escape metacharacter theo engine/context |
-| NoSQL structure | Không cho client chọn operator/stage tùy ý | Filter object do server dựng |
-| Authorization | Chỉ đọc đúng tập dữ liệu | Tenant/owner/role từ identity |
-| Database/search engine | Giới hạn công việc | Index, limit, maxTimeMS, quota, connection pool |
-| Logging/monitoring | Phát hiện tải và lỗi | Duration, timeout rate, request ID, không log secret |
-| Downstream | Ngăn second-order và injection khác | Revalidate saved search, encode HTML khi render |
+| Ingress | Block oversized/slow requests | JSON body limit, timeout, rate limit |
+| Parser/schema | Confirm data matches contract | String, trim policy, length, enum, strict object |
+| Query policy | Pick exact search mode | Exact, literal prefix, search index, advanced regex |
+| Regex literal layer | Keep text from becoming regex syntax | Escape metacharacters per engine/context |
+| NoSQL structure | Deny arbitrary client operators/stages | Server-built filter objects |
+| Authorization | Read only permitted datasets | Tenant/owner/role from identity |
+| Database/search engine | Bound work performed | Indexes, limit, maxTimeMS, quotas, connection pools |
+| Logging/monitoring | Detect load and errors | Duration, timeout rate, request ID, no secret logging |
+| Downstream | Prevent second-order and other injections | Revalidate saved searches, encode HTML on render |
 
-Không có một biện pháp nào thay thế các lớp còn lại. **Regex escaping** bảo vệ ngữ nghĩa của văn bản literal; **schema** ngăn operator object lọt vào; **authorization** xác định phạm vi dữ liệu; **giới hạn tài nguyên** giảm rủi ro DoS.
+No single control replaces the others. **Regex escaping** protects literal text semantics; **schemas** keep operator objects out; **authorization** defines data scope; **resource limits** reduce DoS risk.
 
-## 14. Những cách làm sai thường gặp
+## 14. Common Mistakes
 
-### 14.1. “Regex do client gửi đã là string nên an toàn”
+### 14.1. "Client-sent regex is already a string, so it's safe"
 
-String vẫn có thể là một ngôn ngữ biểu thức. Nếu backend chèn string vào **$regex**, database diễn giải nó thành pattern, chứ không nhất thiết thành văn bản literal.
+A string can still be an expression language. If the backend puts a string into **$regex**, the database interprets it as a pattern, not necessarily as literal text.
 
-### 14.2. “Đã parse JSON nên không thể NoSQL injection”
+### 14.2. "We parsed JSON, so NoSQL injection is impossible"
 
-JSON parser xác nhận cú pháp JSON. Nó không cấm object chứa **$regex**, **$ne** hay **$or**, và cũng không xác định string có phải regex literal hay không.
+JSON parsers validate JSON syntax. They do not forbid objects containing **$regex**, **$ne**, or **$or**, nor do they indicate whether a string is a literal or a regex.
 
-### 14.3. “Chỉ cần giới hạn chiều dài pattern”
+### 14.3. "Just cap pattern length"
 
-Một pattern ngắn vẫn có thể chứa lặp lồng nhau hoặc làm thay đổi ý nghĩa tìm kiếm. Giới hạn độ dài hữu ích, nhưng phải kết hợp grammar/escaping, query plan và timeout.
+A short pattern can still contain nested repetition or alter search semantics. Length caps help, yet must be paired with grammar/escaping, query plans, and timeouts.
 
-### 14.4. “Cấm dấu sao và dấu chấm là đủ”
+### 14.4. "Blocking asterisks and dots is enough"
 
-Regex còn nhiều metacharacter và cú pháp khác. Blacklist một vài ký tự dễ bỏ sót và làm hỏng văn bản hợp lệ. Nếu cần literal search, escape đúng ngữ cảnh hoặc tránh regex.
+Regex has many other metacharacters and syntactic constructs. Blacklisting a few characters easily misses cases and breaks valid text. For literal search, escape properly for the context or avoid regex.
 
-### 14.5. “Thêm dấu ^ luôn làm query nhanh”
+### 14.5. "Adding `^` always makes queries fast"
 
-Không phải lúc nào cũng vậy. Prefix anchor có thể hỗ trợ một số tối ưu, nhưng index, collation, pattern, flags và điều kiện lọc đều ảnh hưởng. Phải đo query plan và tải thực tế.
+Not always. Prefix anchors can help some optimizations, yet indexes, collations, patterns, flags, and filter predicates all matter. Measure query plans and real load.
 
-### 14.6. “Chỉ cần maxTimeMS, không cần schema”
+### 14.6. "We only need `maxTimeMS`, not schemas"
 
-Timeout không sửa lỗi regex matching quá rộng, không giới hạn tài nguyên trước khi gọi database và không thay thế tenant restriction. Cần schema, quyền, kiểm soát tài nguyên và giám sát.
+Timeouts do not fix overly broad regex matching, do not cap pre-database resources, and do not replace tenant restrictions. Schemas, permissions, resource controls, and monitoring are all necessary.
 
-### 14.7. “Dùng JS RegExp kiểm tra rồi MongoDB chạy thì giống nhau”
+### 14.7. "Checking patterns with JS `RegExp` then running in MongoDB behaves the same"
 
-Không thể giả định hai regex engine/dialect có cùng syntax, Unicode semantics và độ phức tạp. Hãy validate và test theo engine thực tế hoặc dùng API search không nhận regex tùy ý.
+You cannot assume two regex engines/dialects share syntax, Unicode semantics, and complexity behavior. Validate and test on the executing engine or use search APIs that do not accept arbitrary regexes.
 
-### 14.8. “Đã lưu pattern trong database thì nó đáng tin”
+### 14.8. "Patterns already stored in the database are trustworthy"
 
-Một saved search có thể mang pattern/flags do user tạo từ trước. Khi job định kỳ sử dụng lại, vẫn phải kiểm tra schema, quyền, độ phức tạp và chế độ tìm kiếm. Đây là rủi ro second-order.
+A saved search may contain a user-created pattern/flags from earlier. When a scheduled job reuses it, revalidate schema, permissions, complexity, and search mode. This is a second-order risk.
 
-### 14.9. “Escape regex cũng ngăn được $or hoặc $ne”
+### 14.9. "Escaping regex also stops `$or` or `$ne`"
 
-Không. Regex escaping xử lý **ký tự của pattern**. NoSQL operator injection điều khiển **cây truy vấn**; phải xây filter từ cấu trúc đã được allowlist và đúng kiểu.
+No. Regex escaping handles **pattern characters**. NoSQL operator injection controls the **query tree**; construct filters from allowlisted, properly typed structures.
 
-## 15. Kiểm thử NoSQL regex injection
+## 15. Testing NoSQL Regex Injection
 
-Các test cần kiểm tra cả **ngữ nghĩa kết quả** và **tài nguyên tiêu thụ**. Hệ thống chặn một input bất thường không chứng minh rằng các input khác sẽ không làm sai kết quả hoặc vượt quyền.
+Tests must check both **result semantics** and **resource consumption**. Blocking one abnormal input does not prove other inputs cannot distort results or bypass permissions.
 
-### 15.1. Ma trận test đầu vào
+### 15.1. Input Test Matrix
 
-| Trường hợp | Input | Kỳ vọng nếu API là literal prefix |
+| Case | Input | Expected Behavior If API Is Literal Prefix |
 | --- | --- | --- |
-| Chuỗi thường | **An** | Chỉ tìm tên bắt đầu bằng An |
-| Dấu chấm | **a.b** | Dấu chấm được hiểu literal |
-| Dấu sao | **a*** | Dấu sao được hiểu literal |
-| Mẫu khớp rộng | **.*** | Không biến thành regex khớp mọi tên |
-| Neo đầu/cuối | **^admin**, **end$** | Dấu ^ và $ thuộc phần dữ liệu |
-| Nhóm/lựa chọn | **(test)**, **a|b** | Dấu ngoặc/gạch đứng là literal |
-| Escape/backslash | Chuỗi chứa **\\** | Giữ đúng ký tự, không tạo cú pháp regex ngoài ý muốn |
-| Object thay string | **{"$regex":".*"}** | Schema từ chối |
-| Operator lạ | **{"$ne":null}** | Không đi vào filter |
-| Flags tự do | **"i"**, **"m"** trong field không công bố | Schema từ chối; server quyết định mode |
-| Chuỗi rỗng | **""** hoặc chỉ khoảng trắng | Từ chối theo contract |
-| Chuỗi dài | Vượt byte/UTF-16 limit | Từ chối sớm |
-| Unicode | Tiếng Việt, emoji, dấu kết hợp | Khớp theo policy Unicode/collation công bố |
-| Hàng loạt request | Nhiều tìm kiếm nặng song song | Rate limit, quota, timeout phát huy tác dụng |
-| Cross-tenant | Tên cùng tồn tại ở tenant A và B | Chỉ trả bản ghi tenant có quyền |
-| Saved pattern | Search đã lưu chứa cú pháp cũ | Revalidate, không tự thực thi như regex advanced |
-| Aggregation tự do | Request gửi pipeline/stage | Không chấp nhận ngoài use case |
+| Normal string | **An** | Matches only names starting with `An` |
+| Dot | **a.b** | Dot is treated literally |
+| Asterisk | **a*** | Asterisk is treated literally |
+| Broad match pattern | **.*** | Does not become a regex matching all names |
+| Start/end anchors | **^admin**, **end$** | `^` and `$` remain literal data |
+| Groups/alternation | **(test)**, **a|b** | Parentheses/pipes are literal |
+| Escapes/backslashes | String with **\\** | Preserved literally; creates no unintended regex syntax |
+| Object instead of string | **{"$regex":".*"}** | Rejected by schema |
+| Unexpected operator | **{"$ne":null}** | Never enters filter |
+| Arbitrary flags | **"i"**, **"m"** in undeclared field | Rejected by schema; server picks mode |
+| Empty string | **""** or whitespace-only | Rejected per contract |
+| Long string | Exceeds byte/UTF-16 limit | Rejected early |
+| Unicode | Vietnamese, emoji, combining marks | Matches per published Unicode/collation policy |
+| Burst requests | Many heavy searches concurrently | Rate limits, quotas, timeouts engage |
+| Cross-tenant | Identical names in tenants A and B | Returns only authorized tenant's records |
+| Saved pattern | Stored search with legacy syntax | Revalidated; not blindly executed as advanced regex |
+| Arbitrary aggregation | Request sends pipeline/stages | Rejected outside explicit use case |
 
-### 15.2. Test helper escape regex
+### 15.2. Testing the Regex Escape Helper
 
-Một số test minh họa với JavaScript:
+Illustrative JavaScript tests:
 
 ~~~javascript
 import assert from "node:assert/strict";
@@ -671,91 +671,91 @@ assert.equal(escapeRegexLiteral("a.b"), "a\\.b");
 assert.equal(escapeRegexLiteral(".*"), "\\.\\*");
 assert.equal(escapeRegexLiteral("(x)|y"), "\\(x\\)\\|y");
 
-// Ký tự regex được tìm như văn bản.
+// Regex characters are matched as literal text.
 const literalPrefix = new RegExp("^" + escapeRegexLiteral("a.b"));
 
 assert.equal(literalPrefix.test("a.b demo"), true);
 assert.equal(literalPrefix.test("axb demo"), false);
 ~~~
 
-Các test này kiểm tra ý định xử lý **literal prefix** với JavaScript RegExp. Khi truy vấn thực chạy trong MongoDB, vẫn cần **integration test trên MongoDB** để xác nhận parser, flags, index và kết quả thực tế theo dialect của server.
+These verify **literal prefix** intent with JavaScript `RegExp`. When queries run in MongoDB, **MongoDB integration tests** are still necessary to verify parser behavior, flags, indexes, and real results under the server's dialect.
 
-### 15.3. Test cross-tenant và logic OR
+### 15.3. Cross-Tenant and OR Logic Tests
 
-Chuẩn bị dữ liệu thử:
+Prepare test fixtures:
 
-- Tenant A có khách hàng **An. Store**.
-- Tenant B có khách hàng **An. Private**.
-- Các bản ghi khác có tên gần giống nhưng không bắt đầu bằng chuỗi literal đã nhập.
+- Tenant A has customer **An. Store**.
+- Tenant B has customer **An. Private**.
+- Additional records with similar names that do not start with the exact literal prefix.
 
-Gọi endpoint bằng identity tenant A với **query = "An."**. Kiểm tra chỉ bản ghi thuộc A được trả và dấu chấm không khớp một ký tự bất kỳ. Lặp lại với cấu hình tìm hai field theo OR và xác minh không có nhánh nào bỏ qua điều kiện tenant.
+Call the endpoint as tenant A with **query = "An."**. Verify only A's record returns and the dot does not match an arbitrary character. Repeat with a two-field OR search configuration and confirm neither branch omits the tenant check.
 
-### 15.4. Test hiệu năng và ReDoS
+### 15.4. Performance and ReDoS Testing
 
-Đối với chức năng nhận regex nâng cao, cần test trong môi trường cô lập với các mẫu được thiết kế để làm lộ backtracking hoặc quét dữ liệu rộng, nhưng **không chạy thử nghiệm nặng trên hệ production**.
+For features accepting advanced regex, test in an isolated environment with patterns designed to expose backtracking or wide scans, **never running heavy experiments against production**.
 
-Đo các chỉ số:
+Measure:
 
-- Thời gian parse/compile pattern.
-- CPU và thời gian thực thi query.
-- Số document examined so với returned.
-- Tỷ lệ timeout, chờ connection và queue.
-- Tác động khi nhiều request đồng thời.
-- Lượng log/response có thể phình ra bởi truy vấn rộng.
+- Pattern parse/compile time.
+- Query CPU and execution latency.
+- Documents examined vs. documents returned.
+- Timeout rate, connection wait times, and queue depth.
+- Behavior under concurrent requests.
+- Log/response bloat from broad queries.
 
-Ngưỡng test phải phù hợp dataset và hạ tầng thực tế. Không khẳng định một pattern “an toàn” chỉ vì nó chạy nhanh trên dữ liệu mẫu nhỏ.
+Test thresholds must reflect real datasets and infrastructure. Never declare a pattern "safe" simply because it runs quickly on a tiny sample dataset.
 
-## 16. Checklist review pull request
+## 16. Pull Request Review Checklist
 
-- [ ] API quy định rõ **exact**, **literal prefix**, **contains**, hay **advanced regex**.
-- [ ] Input được parse theo schema chặt; field tìm kiếm bắt buộc là string nếu hợp đồng yêu cầu string.
-- [ ] Không truyền nguyên request/filter/aggregation pipeline không tin cậy vào MongoDB driver.
-- [ ] Mọi operator, field, stage và search mode đều do server dựng hoặc chọn qua allowlist.
-- [ ] Văn bản literal được escape đúng cho regex context, hoặc dùng equality/search API không cần regex.
-- [ ] Regex flags/options không do client tùy ý quyết định.
-- [ ] Có byte limit, độ dài, số điều kiện và giới hạn cấu trúc phù hợp.
-- [ ] Tenant/owner/role được xác lập từ danh tính đáng tin cậy và áp dụng cho mọi nhánh.
-- [ ] Query có index/plan phù hợp; có giới hạn số dòng, thời gian, rate limit và concurrency.
-- [ ] Đã xét sự khác biệt giữa JavaScript RegExp và MongoDB regex engine.
-- [ ] Nếu hỗ trợ advanced regex, có grammar/resource budget và test trên engine đích.
-- [ ] Saved search và message từ queue được revalidate khi sử dụng lại.
-- [ ] Test kiểm tra dấu chấm, sao, neo, backslash, object operator, Unicode, cross-tenant và timeout.
-- [ ] Không log nguyên dữ liệu nhạy cảm hoặc trả lỗi database nội bộ cho client.
+- [ ] API specifies clearly whether mode is **exact**, **literal prefix**, **contains**, or **advanced regex**.
+- [ ] Input is parsed with a strict schema; search fields must be strings when the contract expects strings.
+- [ ] Raw untrusted requests, filters, or aggregation pipelines are never passed straight to the MongoDB driver.
+- [ ] All operators, fields, stages, and search modes are server-built or selected via allowlists.
+- [ ] Literal text is escaped properly for the regex context, or equality/search APIs are used without regex.
+- [ ] Regex flags/options are never freely chosen by the client.
+- [ ] Appropriate byte limits, lengths, condition counts, and structural limits are enforced.
+- [ ] Tenant/owner/role is derived from a trusted identity and enforced across every branch.
+- [ ] Queries have proper indexes/plans; row limits, timeouts, rate limits, and concurrency controls exist.
+- [ ] Differences between JavaScript `RegExp` and MongoDB's regex engine have been considered.
+- [ ] If advanced regex is supported, grammar/resource budgets and target-engine tests are in place.
+- [ ] Saved searches and queue messages are revalidated upon reuse.
+- [ ] Tests cover dots, asterisks, anchors, backslashes, operator objects, Unicode, cross-tenant isolation, and timeouts.
+- [ ] Sensitive data is not logged verbatim and internal database errors are not exposed to clients.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-**Câu 1.** API nhận **query = "a.b"** và đưa trực tiếp vào **$regex**. Vì sao có thể không đúng yêu cầu “tìm đúng văn bản a.b”?
+**Question 1.** An API takes **query = "a.b"** and passes it directly into **$regex**. Why may that violate "find exact text `a.b`"?
 
-**Trả lời:** Dấu chấm trong regex thường khớp ký tự bất kỳ. Nếu API là literal search, phải escape regex metacharacter hoặc dùng phương pháp tìm kiếm không cần regex.
+**Answer:** A dot in regex typically matches any character. If the API is literal search, regex metacharacters must be escaped or a non-regex search approach must be used.
 
-**Câu 2.** Payload **{"email":{"$regex":".*"}}** đi vào một endpoint yêu cầu email string. Đây chỉ là vấn đề regex escaping không?
+**Question 2.** Payload **{"email":{"$regex":".*"}}** hits an endpoint expecting an email string. Is this solely a regex-escaping issue?
 
-**Trả lời:** Không. Object chứa toán tử **$regex** đang điều khiển cấu trúc filter NoSQL. Cần schema từ chối object, rồi server tự xây query. Regex escaping chỉ xử lý phần văn bản pattern nếu có.
+**Answer:** No. The object containing **$regex** controls the NoSQL filter structure. A schema must reject the object, and the server builds the query. Regex escaping only addresses literal pattern text if regex is used.
 
-**Câu 3.** Tại sao **maxTimeMS** không đủ để giải quyết ReDoS?
+**Question 3.** Why is **maxTimeMS** insufficient to solve ReDoS?
 
-**Trả lời:** maxTimeMS là giới hạn phía database theo khả năng của MongoDB; nó không sửa pattern xấu, không kiểm soát regex chạy ở tầng ứng dụng, không thay thế index/rate limit và không ngăn mọi kiểu quá tải đồng thời.
+**Answer:** `maxTimeMS` is a database-side operation limit per MongoDB's capabilities; it does not fix bad patterns, does not govern regexes running in application code, does not replace indexes/rate limits, and does not prevent all forms of concurrent overload.
 
-**Câu 4.** Một pattern đã được escape đúng, nhưng query không có điều kiện tenant. Có thể coi an toàn không?
+**Question 4.** A pattern is properly escaped, yet the query lacks a tenant condition. Is it safe?
 
-**Trả lời:** Không. Nó có thể an toàn về regex grammar nhưng vẫn truy cập dữ liệu ngoài quyền. Phải kiểm tra authorization và thêm restriction theo tenant/owner.
+**Answer:** No. It may be safe from regex grammar issues while still exposing unauthorized data. Enforce authorization and add tenant/owner restrictions.
 
-**Câu 5.** Vì sao **/^prefix/** có thể dễ tối ưu hơn một regex tìm substring tùy ý, nhưng không nên khẳng định lúc nào cũng nhanh?
+**Question 5.** Why is **/^prefix/** often easier to optimize than an arbitrary substring regex, yet never guaranteed fast?
 
-**Trả lời:** Một số trường hợp prefix neo đầu có thể tận dụng index, nhưng hiệu quả tùy index, collation, flags, độ chọn lọc và kế hoạch thực thi. Cần đo bằng explain và dataset thực tế.
+**Answer:** Some start-anchored prefixes can use indexes, yet effectiveness depends on index type, collation, flags, selectivity, and execution plan. Measure using `explain` on realistic datasets.
 
-**Câu 6.** Tại sao kiểm tra pattern bằng JavaScript RegExp rồi chạy trong MongoDB vẫn có rủi ro?
+**Question 6.** Why is validating a pattern with JavaScript `RegExp` before running it in MongoDB still risky?
 
-**Trả lời:** Hai engine/dialect có thể hỗ trợ grammar và đặc điểm hiệu năng khác nhau. Phải test/validate theo engine thực thi hoặc tránh cho input điều khiển regex grammar.
+**Answer:** The two engines/dialects may support different grammars and performance characteristics. Validate and test on the executing engine or avoid letting inputs control regex grammar.
 
-**Câu 7.** Một hệ thống cho phép người dùng lưu advanced regex hôm nay và job ngày mai chạy lại mà không kiểm tra. Vấn đề gì xảy ra?
+**Question 7.** A system lets users save an advanced regex today and runs a job tomorrow without rechecking it. What goes wrong?
 
-**Trả lời:** Stored pattern vẫn là dữ liệu không tin cậy và có thể bị lạm dụng khi sử dụng lại. Đây là nguy cơ second-order injection và DoS; consumer phải kiểm tra lại schema, quyền, grammar và quota.
+**Answer:** Stored patterns remain untrusted data and can be abused when replayed. This is a second-order injection and DoS risk; consumers must revalidate schema, permissions, grammar, and quotas.
 
-**Câu 8.** Nếu ứng dụng cần tìm chính xác mã khách hàng, tại sao dùng equality với index thường tốt hơn biến mã thành regex?
+**Question 8.** When an application needs exact lookup of a customer code, why is indexed equality generally better than converting the code into a regex?
 
-**Trả lời:** Equality phản ánh đúng ngữ nghĩa, không mở regex grammar, dễ tối ưu và tránh công việc kiểm tra pattern không cần thiết. Vẫn phải kiểm tra mã và quyền trên bản ghi.
+**Answer:** Equality matches exact semantics, avoids exposing regex grammar, optimizes cleanly, and eliminates unnecessary pattern validation. Code format and record-level permissions must still be checked.
 
-## Kết luận
+## Conclusion
 
-**NoSQL regex injection xuất hiện khi văn bản không tin cậy được trao vai trò điều khiển regex pattern hoặc cấu trúc NoSQL query.** Phòng vệ đúng bắt đầu từ việc chọn tính năng tìm kiếm tối thiểu: equality hoặc search API phù hợp nếu không cần regex; khi dùng regex để tìm literal, escape metacharacter và giữ flags, operator, field do server quyết định. Cùng lúc phải thực thi schema, authorization, giới hạn tài nguyên, index phù hợp và kiểm thử trên engine thực tế. Regex escaping giải quyết một ranh giới cú pháp, không thay thế NoSQL structural allowlist hay quyền truy cập dữ liệu.
+**NoSQL regex injection occurs when untrusted text is granted authority to control regex patterns or NoSQL query structure.** Sound defense starts with picking the minimal search capability: equality or a dedicated search API if regex is unnecessary; when using regex for literal matching, escape metacharacters and keep flags, operators, and fields server-controlled. At the same time, enforce schemas, authorization, resource limits, proper indexes, and testing on the actual engine. Regex escaping secures one syntactic boundary—it never replaces NoSQL structural allowlists or data access permissions.

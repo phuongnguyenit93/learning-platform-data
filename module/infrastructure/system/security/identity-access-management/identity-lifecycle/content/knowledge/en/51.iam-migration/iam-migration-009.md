@@ -1,40 +1,40 @@
-# Rollback di trú IAM: quay lui an toàn mà không hồi sinh quyền truy cập
+# IAM Migration Rollback: Rolling Back Safely Without Resurrecting Access
 
-## 1. Rollback di trú IAM là gì?
+## 1. What is an IAM migration rollback?
 
-**Rollback di trú IAM** là tập hợp các thao tác đưa một hệ thống quản lý danh tính trở lại phương án vận hành an toàn khi quá trình chuyển đổi IdP, directory, provisioning connector, chính sách phân quyền hoặc ứng dụng đích gặp sự cố. Rollback không nhất thiết là khôi phục toàn bộ bản sao cũ: với IAM, **khôi phục dữ liệu cũ có thể làm sống lại tài khoản Leaver hoặc quyền Mover đã bị thu hồi**. Vì vậy, cần phân biệt quay lui cấu hình/đường xử lý với đảo ngược các quyết định nghiệp vụ về danh tính.
+**IAM migration rollback** is the set of actions taken to return an identity management system to a safe operating state when migrating an IdP, directory, provisioning connector, authorization policy, or target application fails. Rollback does not necessarily mean restoring an entire old backup: in IAM, **restoring stale data can resurrect Leaver accounts or previously revoked Mover permissions**. Therefore, rolling back configurations/processing paths must be separated from reversing business identity decisions.
 
-Trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, vòng đời **Joiner–Mover–Leaver (JML)** được điều phối từ HRIS hoặc nguồn danh tính có thẩm quyền tới IdP, SSO, SCIM, ứng dụng, RBAC/ABAC và tài khoản dịch vụ. Khi di trú, hai thế giới cũ–mới có thể đồng thời tồn tại; một lỗi chuyển luồng đăng nhập, mapping `externalId`, token audience hoặc connector SCIM có thể khiến người hợp lệ mất quyền hoặc người đã nghỉ vẫn có quyền.
+Within the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module, the **Joiner–Mover–Leaver (JML)** lifecycle is orchestrated from HRIS or authoritative identity sources to IdPs, SSO, SCIM, applications, RBAC/ABAC, and service accounts. During migration, old and new worlds may coexist; a bug in login routing, `externalId` mapping, token audience, or SCIM connectors can lock out valid users or leave departed users with access.
 
-**Nguyên tắc trung tâm:** rollback chỉ được coi là thành công khi **khả năng phục vụ được phục hồi và quyền truy cập thực tế vẫn phù hợp chính sách tại thời điểm hiện tại**, có bằng chứng đọc lại từ hệ thống đích. “Đăng nhập đã hoạt động” chưa đủ để kết luận hoàn tất.
+**Core principle:** a rollback succeeds only when **service availability is restored and actual access still conforms to current-time policy**, backed by readback evidence from target systems. "Sign-in works again" is insufficient to declare completion.
 
-## 2. Những gì có thể và không thể rollback
+## 2. What can and cannot be rolled back
 
-| Thành phần | Có thể quay lui | Không được mặc nhiên quay lui |
+| Component | Can roll back | Must never be rolled back by default |
 |---|---|---|
-| Routing/SSO | Chuyển đường đăng nhập về IdP cũ đã được xác nhận | Bật lại tài khoản đã terminated |
-| IdP configuration | Chính sách, client config, federation đã được version hóa | Hạ mức MFA hoặc bỏ conditional access ngoài phê duyệt |
-| SCIM connector | Tắt connector mới, khôi phục connector cũ hoặc đồng bộ bù | Ghi đè trạng thái account đích bằng snapshot cũ |
-| Directory/group mapping | Sửa mapping hoặc phục hồi mapping được kiểm chứng | Gán lại toàn bộ nhóm từ bản sao trước Mover |
-| Session/token | Chấm dứt phiên, buộc đăng nhập lại hoặc đổi routing | Tin mọi token ký bởi key cũ mà không xét chính sách |
-| Entitlement | Tái cấp những quyền hợp lệ bị mất do di trú | Tái cấp quyền đã bị thu hồi theo JML |
-| Service identity | Chuyển lại endpoint, federation config, secret reference an toàn | Khôi phục khóa đã revoke hoặc owner đã Leaver |
-| Audit pipeline | Khôi phục exporter, ingest và đối soát log | Xóa dấu vết thất bại hoặc sửa lịch sử quyết định |
+| Routing/SSO | Switch login path back to a verified old IdP | Re-enable terminated accounts |
+| IdP configuration | Versioned policies, client configs, federation | Lower MFA assurance or drop conditional access unapproved |
+| SCIM connector | Turn off new connector, restore old connector or compensating sync | Overwrite target account states with an old snapshot |
+| Directory/group mapping | Fix mappings or restore verified mappings | Re-assign all groups from a pre-Mover backup |
+| Sessions/tokens | Terminate sessions, force re-login, or change routing | Trust all tokens signed by old keys ignoring policy |
+| Entitlements | Re-grant valid permissions lost due to migration | Re-grant permissions revoked under JML |
+| Service identities | Revert endpoints, federation configs, safe secret references | Restore revoked keys or departed owners |
+| Audit pipeline | Restore exporters, ingestion, and log reconciliation | Delete failure trails or alter decision history |
 
-Sự thay đổi mang tính **nghiệp vụ** (nhân sự nghỉ việc, thay vai trò, quyền hết hạn) là nguồn sự thật mới hơn, không phải “cấu hình lỗi” cần đảo ngược. Với thành phần đã thực thi thao tác không thể hoàn tác (ví dụ gửi thông báo, thay khóa, xóa tài khoản), cần **compensation** có kiểm soát thay vì gọi rollback như phép đảo ngược hoàn hảo.
+**Business** changes (departures, role transfers, expired permissions) represent newer truth, not "broken configuration" to undo. For components that executed irreversible actions (e.g., sending notifications, rotating keys, deleting accounts), apply controlled **compensation** rather than treating rollback as magic perfect reversal.
 
-## 3. Mô hình trạng thái và nguồn tin cậy
+## 3. State model and trust sources
 
-Một di trú IAM an toàn phải quản lý ít nhất bốn loại trạng thái:
+A safe IAM migration must manage at least four state layers:
 
-1. **Authoritative identity state:** HRIS, nguồn quản lý contractor và các quyết định JML có hiệu lực mới nhất.
-2. **Desired access state:** tập entitlement được chính sách RBAC/ABAC và phê duyệt hợp lệ tính ra ở thời điểm hiện hành.
-3. **Migration state:** cấu hình IdP/SSO, version mapping, trạng thái connector, checkpoint, đường routing và nguồn ghi chủ động.
-4. **Observed effective state:** tài khoản, nhóm, ACL, quyền local, token/session và quyền thực sự được ứng dụng thực thi.
+1. **Authoritative identity state:** HRIS, contractor sources, and latest effective JML decisions.
+2. **Desired access state:** entitlements computed by RBAC/ABAC policies and valid approvals at the current time.
+3. **Migration state:** IdP/SSO configs, mapping versions, connector states, checkpoints, routing paths, and active write sources.
+4. **Observed effective state:** accounts, groups, ACLs, local permissions, tokens/sessions, and permissions actually enforced by applications.
 
 ~~~mermaid
 flowchart TD
-    H[HRIS / authoritative JML] --> P[Policy RBAC / ABAC]
+    H[HRIS / authoritative JML] --> P[RBAC / ABAC policy]
     P --> E[Desired identity and grants]
     C[Migration checkpoint / version] --> R[Rollback controller]
     E --> R
@@ -44,41 +44,41 @@ flowchart TD
     N --> A
     A --> V[Readback and authorization checks]
     V --> D{Observed matches desired?}
-    D -->|Có| F[Close with audit]
-    D -->|Không| X[Containment / reconcile / escalate]
+    D -->|Yes| F[Close with audit]
+    D -->|No| X[Containment / reconcile / escalate]
 ~~~
 
-**Không dùng thời gian ghi file backup làm căn cứ duy nhất** để chọn sự kiện mới nhất. Nên dựa vào định danh nguồn ổn định, version hoặc thứ tự sự kiện được nguồn có thẩm quyền bảo đảm và thời điểm hiệu lực. Nếu các nguồn không thể so sánh thứ tự, phải có quy tắc reconciliation và xử lý xung đột rõ ràng.
+**Do not use backup file timestamps as the sole basis** for picking the latest event. Rely on stable source identifiers, versions or event sequences guaranteed by authoritative sources, and effective times. If sources cannot be ordered directly, define explicit reconciliation and conflict-resolution rules.
 
-## 4. Thiết lập điều kiện kích hoạt rollback
+## 4. Establishing rollback triggers
 
-Đội di trú cần thống nhất **go/no-go** và trigger trước thời điểm cutover. Ví dụ:
+The migration team must agree on **go/no-go** criteria and triggers before cutover. Examples:
 
-| Dấu hiệu | Nguồn chứng cứ | Hành động dự kiến |
+| Indicator | Evidence source | Planned action |
 |---|---|---|
-| SSO login thất bại trên nhiều ứng dụng quan trọng | Synthetic sign-in, IdP errors | Tạm dừng rollout, xét chuyển routing về cũ |
-| SCIM tạo sai user hoặc cấp nhầm quyền | Correlation ID, target readback | Ngừng writer gây lỗi và containment ngay |
-| Leaver vẫn truy cập được sau hạn | Thử API với session/token, reconciliation | Cảnh báo nghiêm trọng, chặn truy cập theo playbook |
-| Mover mất quyền thiết yếu kéo dài | Desired/actual diff | Remediation; rollback nếu vượt ngưỡng cutover |
-| Token issuer/audience không được ứng dụng chấp nhận | Auth logs, application tests | Khôi phục trust config đã được duyệt |
-| Connector phát sinh duplicate identity | Mapping và inventory | Dừng provisioning, điều tra ID trước retry |
-| Mất audit/không truy vết quyết định | Audit pipeline health | Chặn giai đoạn di trú tiếp theo theo chính sách |
+| SSO login failures across critical apps | Synthetic sign-ins, IdP errors | Pause rollout, evaluate switching routing back |
+| SCIM creates wrong users or grants wrong access | Correlation IDs, target readback | Halt faulty writer and contain immediately |
+| Leaver retains access past deadline | API probes with sessions/tokens, reconciliation | Critical alert, block access per playbook |
+| Mover lacks essential access persistently | Desired/actual diff | Remediate; roll back if exceeding cutover threshold |
+| Token issuer/audience rejected by apps | Auth logs, application tests | Restore approved trust config |
+| Connector spawns duplicate identities | Mappings and inventory | Stop provisioning, investigate IDs before retry |
+| Audit loss / untraceable decisions | Audit pipeline health | Block next migration stage per policy |
 
-Các ngưỡng, thời hạn, mức ưu tiên phải lấy từ **migration plan và SLA được phê duyệt**. Một lỗi đơn lẻ có thể khắc phục bằng forward fix an toàn; không cần rollback toàn hệ thống nếu rủi ro đảo ngược lớn hơn. Ngược lại, lỗi truy cập trái phép nghiêm trọng có thể cần **containment ngay lập tức**, không chờ quyết định rollback thông thường.
+Thresholds, deadlines, and priorities must come from the **approved migration plan and SLAs**. An isolated defect may be solved safely with a forward fix; avoid full-system rollback if reversal risk is higher. Conversely, critical unauthorized access may require **immediate containment** without waiting for a formal rollback decision.
 
-## 5. Điều kiện tiên quyết và checkpoint
+## 5. Prerequisites and checkpoints
 
-Trước cutover, chuẩn bị:
+Before cutover, prepare:
 
-- **Inventory:** identity ID, tenant, trạng thái HR, group/role, direct grants, ứng dụng, service principal, token/session policy.
-- **Mapping có thể đảo:** định danh nguồn, `externalId`, subject/NameID, user ID cũ–mới; giải quyết trường hợp trùng email, đổi tên.
-- **Version cấu hình:** client IDs, redirect URI, issuer, SAML metadata, SCIM endpoints, policy version, signing key trust và routing.
-- **Bản sao cấu hình an toàn:** backup được bảo vệ, mã hóa và thử phục hồi; không phát tán private key/secret trong tài liệu.
-- **Runbook và RACI:** người ra quyết định, người đổi routing, người kiểm tra bảo mật, application owner và communications owner.
-- **Observability:** correlation ID, audit, dashboard, synthetic tests, reconciliation, báo động quá SLA.
-- **Điều kiện sẵn sàng của hệ cũ:** còn vận hành, có capacity, trust và đường đồng bộ trạng thái mới nhất; không giả định có thể bật lại ngay.
+- **Inventory:** identity IDs, tenants, HR statuses, groups/roles, direct grants, apps, service principals, token/session policies.
+- **Reversible mappings:** source identifiers, `externalId`, subject/NameID, old–new user IDs; resolve duplicate emails and name changes.
+- **Configuration versions:** client IDs, redirect URIs, issuers, SAML metadata, SCIM endpoints, policy versions, signing key trusts, and routing.
+- **Protected configuration copies:** encrypted, tested configuration backups; never scatter private keys/secrets across docs.
+- **Runbooks and RACI:** decision-makers, routing operators, security verifiers, app owners, and communications owners.
+- **Observability:** correlation IDs, audits, dashboards, synthetic tests, reconciliation, SLA breach alerts.
+- **Old system readiness:** still operational, capacity-ready, trusted, and connected to current state; never assume instant switch-on.
 
-Checkpoint minh họa:
+Illustrative checkpoint:
 
 ~~~yaml
 checkpointId: iam-cutover-cp-2026-12-01
@@ -93,41 +93,41 @@ capturedAt: "2026-12-01T01:00:00Z"
 requireReconciliationBeforeResume: true
 ~~~
 
-Đây là mẫu lập kế hoạch, không phải API chuẩn. **Single-writer** là nguyên tắc hữu ích trong di trú để tránh hai connector ghi ngược chiều hoặc tranh nhau kích hoạt/vô hiệu cùng một tài khoản.
+This is a planning template, not a standard API. **Single-writer** is a helpful principle during migration to prevent two connectors from writing in opposite directions or fighting to enable/disable the same account.
 
-## 6. Quy trình rollback từng giai đoạn
+## 6. Phased rollback process
 
-### Giai đoạn A — Xác nhận sự cố và đóng băng thay đổi gây lỗi
+### Phase A — Confirm incident and freeze faulty changes
 
-1. Mở incident/change record, đánh dấu thời điểm, phạm vi và owner.
-2. Thu thập evidence về tác động AuthN, AuthZ, provisioning, audit và quyền tồn dư.
-3. Dừng tăng tỷ lệ traffic sang hệ mới; tạm dừng writer gây lỗi nhưng **không làm mất hoặc bỏ qua sự kiện Leaver khẩn cấp**.
-4. Bảo đảm tồn tại đường containment có thẩm quyền đối với tài khoản rủi ro trong lúc chuyển đổi.
-5. Lập danh sách sự kiện JML nhận trong cửa sổ di trú và trạng thái xử lý từng target.
+1. Open an incident/change record, marking timestamp, scope, and owner.
+2. Gather evidence across AuthN, AuthZ, provisioning, audits, and residual access.
+3. Halt traffic ramp-up to the new system; pause faulty writers **without dropping or ignoring urgent Leaver events**.
+4. Ensure an authoritative containment path exists for risky accounts during transition.
+5. List JML events received during the migration window and per-target processing status.
 
-### Giai đoạn B — Chuẩn bị đường quay lui
+### Phase B — Prepare the switchback path
 
-1. Xác minh IdP/connector cũ còn sẵn sàng và có cấu hình/trust đáp ứng chính sách hiện hành.
-2. Xác minh identity mapping chính xác theo ID bất biến, kiểm các tài khoản đổi email.
-3. Tính desired state từ nguồn HRIS mới nhất và các ngoại lệ được duyệt.
-4. Kiểm tra những thay đổi security đã thực thi ở hệ mới: Leaver, revoke token, rotation secret, privileged expiry.
-5. Định nghĩa fail-safe khi source of truth tạm thời không sẵn: không tự cấp quyền nhạy cảm từ snapshot cũ.
+1. Verify the old IdP/connectors are available and their configs/trusts satisfy current policy.
+2. Verify identity mappings by immutable ID, checking accounts with changed emails.
+3. Compute desired state from the latest HRIS state and approved exceptions.
+4. Inspect security actions executed on the new system: Leavers, token revocations, secret rotations, privileged expiries.
+5. Define fail-safe behavior if the source of truth is temporarily unavailable: never auto-grant sensitive access from old snapshots.
 
-### Giai đoạn C — Thực hiện chuyển đổi
+### Phase C — Execute switchover
 
-1. Chỉ một operator được ủy quyền thực thi thay đổi cấu hình/routing theo change record.
-2. Chuyển authentication flow về provider cũ theo kế hoạch; kiểm tra client/issuer/audience, session và chứng chỉ.
-3. Dừng connector mới hoặc đưa về read-only; chỉ bật connector cũ khi dữ liệu và quyền đang được đối soát an toàn.
-4. Reconcile trạng thái identity–entitlement theo HRIS/policy; **không nạp đè snapshot cũ lên quyết định JML mới**.
-5. Chạy synthetic login và authorization tests cho đối tượng active, Mover, Leaver, admin và workload identity.
+1. Only an authorized operator executes config/routing changes per the change record.
+2. Switch authentication flows back to the old provider per plan; check clients/issuers/audiences, sessions, and certificates.
+3. Stop new connectors or set them read-only; re-enable old connectors only while data and access are reconciled safely.
+4. Reconcile identity–entitlement state against HRIS/policy; **never overwrite recent JML decisions with old snapshots**.
+5. Run synthetic login and authorization tests covering active users, Movers, Leavers, admins, and workload identities.
 
-### Giai đoạn D — Xác minh và đóng
+### Phase D — Verify and close
 
-1. Đọc lại user/group/role ở IdP và các ứng dụng, gồm quyền cấp trực tiếp.
-2. Kiểm SSO login, MFA, conditional access và app token validation.
-3. Kiểm quyền có hiệu lực bằng request API ALLOW/DENY, cả phiên/token tạo trước cutover.
-4. Kiểm queue/outbox, retry, dead-letter và pending workflows.
-5. Ghi audit outcome, residual risks, findings và owner. Chỉ tuyên bố hoàn tất khi tiêu chí an toàn đạt.
+1. Read back users/groups/roles in IdP and applications, including direct grants.
+2. Check SSO logins, MFA, conditional access, and app token validation.
+3. Test effective permissions via ALLOW/DENY API requests, including pre-cutover sessions/tokens.
+4. Inspect queues/outboxes, retries, dead-letter queues, and pending workflows.
+5. Record audit outcomes, residual risks, findings, and owners. Declare complete only when safety criteria pass.
 
 ~~~mermaid
 sequenceDiagram
@@ -147,21 +147,21 @@ sequenceDiagram
     R->>R: Log completion or escalate finding
 ~~~
 
-## 7. Xử lý thay đổi JML trong cửa sổ rollback
+## 7. Handling JML changes during the rollback window
 
 ### Joiner
 
-Nếu Joiner đã được cấp trên IdP mới nhưng chưa có ở hệ cũ, rollback có thể làm người hợp lệ mất quyền. Runbook phải tạo/liên kết identity đúng theo nguồn hiện hành, không tạo tài khoản trùng. Account được chuẩn bị trước ngày bắt đầu không tự động được mở quyền trước `effectiveAt`.
+If a Joiner was provisioned in the new IdP yet absent from the old system, rollback could lock out valid hires. Runbooks must create/link the identity accurately per current source without creating duplicate accounts. Accounts staged ahead of a start date must not auto-open permissions before `effectiveAt`.
 
 ### Mover
 
-Một nhân viên chuyển Sales → Finance trong lúc di trú có thể mang role Sales trong backup của IdP cũ. Sau rollback, tính lại tập quyền theo chính sách hiện hành, thêm quyền Finance đã duyệt, gỡ Sales không còn hợp lệ. Nếu cần giữ quyền bàn giao, phải có ngoại lệ được duyệt và giới hạn thời gian.
+An employee transferred Sales → Finance mid-migration may still hold Sales in the old IdP backup. Post-rollback, recompute entitlements from current policy, add approved Finance access, and strip obsolete Sales rights. If handover access is needed, enforce an approved time-bound exception.
 
 ### Leaver
 
-Trường hợp nguy hiểm nhất: trước cutover, backup lưu account `ACTIVE`; sau cutover, HRIS phát `LEAVER`. Khi quay về hệ cũ, tuyệt đối không mở lại login hoặc entitlement cũ. Cần thử đăng nhập mới, refresh token, session cũ, role local và API key theo SLA thực tế. Nếu resource server chỉ kiểm JWT offline, token cũ có thể còn hiệu lực đến `exp`; phải có kiểm soát phù hợp để không vượt thời hạn chấp nhận.
+The highest-risk case: pre-cutover backup stores the account as `ACTIVE`; post-cutover, HRIS emits `LEAVER`. When reverting to the old system, never reopen old logins or entitlements. Test new sign-ins, refresh tokens, old sessions, local roles, and API keys against real SLAs. If resource servers validate JWTs offline, old tokens may stay valid until `exp`; apply compensating controls so exposure stays within acceptable windows.
 
-Ví dụ sự kiện:
+Event example:
 
 ~~~text
 v30 JOINER: SALES
@@ -176,89 +176,89 @@ Expected final = TERMINATED, no interactive access.
 Do not restore v30 grants or process stale v31 afterward.
 ~~~
 
-## 8. SCIM và API connector: replay và idempotency
+## 8. SCIM and API connectors: replay and idempotency
 
-SCIM provisioning thường là eventual-consistent. Nếu connector mới timeout, server có thể đã tạo hoặc vô hiệu account dù IAM chưa nhận phản hồi. Sau khi quay về connector cũ:
+SCIM provisioning is often eventually consistent. If a new connector times out, the server may have created or disabled the account even though IAM received no response. Upon reverting to the old connector:
 
-- Đối chiếu user bằng khóa liên kết ổn định `externalId`, không chỉ email.
-- GET/readback trạng thái `active`, group membership và quyền ứng dụng; xử lý pagination.
-- Trước khi retry Create, kiểm tồn tại để tránh duplicate; trước khi retry Revoke, kiểm quyền còn hiệu lực không.
-- Giữ version/sequence của sự kiện và không phát lại stale event tạo grant đã bị gỡ.
-- Phân biệt `404` do account đã bị xóa hợp lệ với `404` do mapping sai; không kết luận thành công chỉ từ mã HTTP.
-- Dùng backoff có giới hạn cho `429`, `5xx` và timeout; ghi `PARTIAL_FAILURE` khi target chưa hội tụ.
+- Match users by stable linkage key `externalId`, not solely email.
+- GET/readback `active` status, group memberships, and app permissions; handle pagination.
+- Before retrying Create, check existence to avoid duplicates; before retrying Revoke, check whether permissions remain active.
+- Preserve event versions/sequences and never replay stale events that re-create removed grants.
+- Distinguish `404` from a validly deleted account vs. `404` from bad mapping; never assume success from HTTP status alone.
+- Use bounded backoff for `429`, `5xx`, and timeouts; log `PARTIAL_FAILURE` when targets fail to converge.
 
-Điều kiện kiểm tra cuối là **observed effective grants đúng với approved desired grants** theo deadline, không chỉ SCIM báo thành công.
+Final verification requires **observed effective grants matching approved desired grants** by deadline, not merely SCIM reporting success.
 
-## 9. SSO, session và khóa ký trong rollback
+## 9. SSO, sessions, and signing keys during rollback
 
-Việc chuyển lại IdP cũ có thể thay đổi `issuer`, `audience`, federation metadata, khóa ký, token claims và session cookie. Những lỗi thường gặp:
+Reverting to the old IdP can alter `issuer`, `audience`, federation metadata, signing keys, token claims, and session cookies. Common defects:
 
-| Vấn đề | Triệu chứng | Kiểm tra an toàn |
+| Issue | Symptom | Safety check |
 |---|---|---|
-| Issuer/audience không khớp | App từ chối token hợp lệ | Đối chiếu trust và client config |
-| Client redirect/ACS URL sai | Vòng lặp đăng nhập | Synthetic SSO flow |
-| Signing key quá cũ | Token bị từ chối hoặc tin nhầm token cũ | Chỉ trust key còn được phê duyệt |
-| Claim role thay đổi | App cấp thiếu/thừa quyền | Test RBAC/ABAC tại resource |
-| Phiên cũ tiếp tục sống | Leaver vẫn truy cập dù IdP bị khóa | Kiểm session revocation và enforcement |
-| MFA/conditional access khác nhau | Người dùng vào app với mức xác minh thấp | Test policy sau chuyển routing |
+| Issuer/audience mismatch | App rejects valid tokens | Cross-check trusts and client configs |
+| Wrong client redirect/ACS URL | Login loops | Synthetic SSO flow |
+| Stale signing key | Tokens rejected or old tokens wrongly trusted | Trust only currently approved keys |
+| Changed role claims | App over- or under-provisions | Test RBAC/ABAC at resources |
+| Old sessions stay alive | Leaver retains access despite IdP lock | Verify session revocation and enforcement |
+| Differing MFA/conditional access | Users enter app at lower assurance | Test policy after switching routing |
 
-Không khôi phục các secret/key đã bị revoke chỉ để làm ứng dụng hoạt động; cần điều chỉnh trust/rotation theo thiết kế và phê duyệt bảo mật. Với token chưa hết hạn ở cả hai phía, phải xác định thời gian chấp nhận đồng thời và cách thu hồi trong quá trình chuyển đổi.
+Never reinstate revoked secrets/keys simply to make an app work; adjust trusts/rotation per design and security approval. When unexpired tokens exist on both sides, define simultaneous acceptance windows and transition revocation methods.
 
-## 10. Tài khoản dịch vụ và hệ thống không tương tác
+## 10. Service accounts and non-interactive systems
 
-Machine identity có thể dùng workload federation, chứng chỉ, client credentials hoặc secret từ vault. Quay lui SSO của người dùng không bảo đảm các job CI/CD, API integration và scheduled task hoạt động lại.
+Machine identities may use workload federation, certificates, client credentials, or vault secrets. Rolling back user SSO does not guarantee CI/CD jobs, API integrations, or scheduled tasks recover.
 
 Checklist:
 
-1. Liệt kê service principals phụ thuộc IdP hoặc endpoint mới.
-2. Kiểm owner còn hợp lệ, nhất là trường hợp owner đã Mover/Leaver.
-3. Kiểm audience, certificate, workload trust, scope và secret reference.
-4. Không phục hồi secret đã được rotate/revoke sau checkpoint.
-5. Thử đường gọi API máy với credential hiện hành, bảo đảm quyền tối thiểu.
-6. Kiểm quyền quản trị secret của người cũ đã bị gỡ, nhưng bot hợp lệ vẫn hoạt động.
+1. List service principals dependent on the new IdP or endpoints.
+2. Verify owners remain valid, especially if an owner experienced a Mover/Leaver event.
+3. Check audiences, certificates, workload trusts, scopes, and secret references.
+4. Never reinstate secrets rotated/revoked after the checkpoint.
+5. Test machine API calls with current credentials, enforcing least privilege.
+6. Verify departed owners' secret-admin rights are removed while valid bots keep running.
 
-Nếu phải rotate credential trong rollback, thực hiện qua secret manager, có kế hoạch cập nhật consumer và kiểm tra credential cũ bị từ chối.
+If secrets must be rotated during rollback, do so via the secret manager with a consumer-update plan and verify old credentials fail.
 
-## 11. Rollback hay roll-forward?
+## 11. Rollback or roll-forward?
 
-Không phải mọi lỗi di trú IAM đều nên quay lui. So sánh:
+Not every IAM migration failure warrants rollback. Comparison:
 
-| Yếu tố | Rollback | Roll-forward (sửa hệ mới) |
+| Factor | Rollback | Roll-forward (fix in new system) |
 |---|---|---|
-| Hệ cũ còn an toàn và hoạt động | Phù hợp khi đã kiểm chứng | Có thể không cần quay về |
-| Mapping/trust ở hệ mới lỗi nhỏ | Có thể gây gián đoạn lớn hơn | Thường cân nhắc sửa trực tiếp |
-| Hệ mới cấp quyền sai diện rộng | Containment rồi quay lui có thể cần thiết | Chỉ áp dụng nếu sửa nhanh và có bằng chứng |
-| Backup cũ hơn nhiều thay đổi JML | Rủi ro phục hồi quyền cũ | Có thể tốt hơn sửa tiến trên trạng thái mới |
-| Credential đã rotate và dữ liệu khó đảo | Cần compensation và kiểm chứng | Thường thuận lợi nếu sửa đúng nguyên nhân |
-| Cutover đã hoàn tất nhiều ứng dụng | Có nhiều phụ thuộc phải quay lại | Phải cân nhắc theo phạm vi tác động |
+| Old system still safe and live | Suitable once verified | May not need to revert |
+| Minor mapping/trust bug in new system | May cause wider disruption | Often worth fixing directly |
+| New system over-provisioned broadly | Containment then rollback may be required | Viable only if fast to fix with proof |
+| Backup predates many JML changes | Risk of restoring old access | Forward fix on fresh state may be safer |
+| Credentials rotated & data hard to undo | Requires compensation and verification | Often favorable if root cause fixed |
+| Cutover completed across many apps | Many dependencies to unwind | Weigh by blast radius |
 
-Quyết định nên dựa trên **thời gian phục hồi dự kiến, khả năng hội tụ quyền, tính toàn vẹn nguồn JML, mức độ rủi ro và chứng cứ thử nghiệm**, không chỉ vì rollback là mục tiêu đã viết trong kế hoạch.
+Decide based on **expected recovery time, permission convergence capability, JML source integrity, risk level, and test evidence**—not merely because rollback was written in the plan.
 
-## 12. Ma trận kiểm thử rollback
+## 12. Rollback test matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| RBK01 | SSO cutover lỗi, route về IdP cũ | Active user đăng nhập đúng chính sách |
-| RBK02 | Leaver phát sinh sau checkpoint cũ | Không hồi sinh account/quyền |
-| RBK03 | Mover trong cửa sổ di trú | Quyền mới đúng, quyền cũ bị thu hồi |
-| RBK04 | Joiner chỉ tồn tại ở IdP mới | Provision đúng, không duplicate |
-| RBK05 | SCIM timeout sau thao tác thành công | Readback trước retry, idempotent |
-| RBK06 | Hai connector cùng ghi | Chặn xung đột single-writer |
-| RBK07 | Event cũ tới sau Leaver | Không khôi phục quyền từ version cũ |
-| RBK08 | Role local ở app còn hiệu lực | Phát hiện và thu hồi quyền tồn dư |
-| RBK09 | JWT cũ vẫn gọi được API | Phát hiện theo SLA/kiến trúc revoke |
-| RBK10 | MFA policy khác nhau giữa IdP | Không giảm assurance trái phép |
-| RBK11 | Service account dùng secret đã rotate | Không hồi sinh secret cũ; bot hợp lệ vẫn chạy |
-| RBK12 | Hệ HRIS không sẵn trong rollback | Không tự cấp quyền nhạy cảm từ dữ liệu cũ |
-| RBK13 | Mất audit một giai đoạn | Phát hiện và mở finding |
-| RBK14 | Một ứng dụng không hội tụ | Đánh dấu partial failure, escalation |
-| RBK15 | Rollback bị lặp | Không nhân đôi identity hoặc grant |
+| RBK01 | SSO cutover fails, route to old IdP | Active users sign in per policy |
+| RBK02 | Leaver occurred after old checkpoint | Account/permissions never resurrected |
+| RBK03 | Mover during migration window | New permissions accurate, old permissions revoked |
+| RBK04 | Joiner exists only in new IdP | Provisioned accurately, zero duplicates |
+| RBK05 | SCIM timeout after successful mutation | Readback before retry, idempotent |
+| RBK06 | Two connectors write simultaneously | Single-writer conflict blocked |
+| RBK07 | Old event arrives after Leaver | Never restores permissions from stale version |
+| RBK08 | App-local role still active | Residual access detected and revoked |
+| RBK09 | Old JWT still calls API | Detected per SLA/revocation architecture |
+| RBK10 | MFA policies differ between IdPs | Zero unauthorized assurance downgrade |
+| RBK11 | Service account uses rotated secret | Old secret never resurrected; valid bot keeps running |
+| RBK12 | HRIS unavailable during rollback | Never auto-grants sensitive access from old data |
+| RBK13 | Audit loss during one phase | Detected and logged as finding |
+| RBK14 | One application fails to converge | Marked partial failure, escalated |
+| RBK15 | Rollback executed repeatedly | Zero duplicate identities or grants |
 
-Với mỗi ca, ghi `caseId`, `checkpointId`, version đầu vào, sự kiện JML, expected grants, actual grants, observedAt, SLA, evidence và outcome.
+For every case, record `caseId`, `checkpointId`, input versions, JML events, expected grants, actual grants, `observedAt`, SLA, evidence, and outcome.
 
-## 13. Ví dụ kiểm thử tự động sau rollback
+## 13. Example automated post-rollback test
 
-Đây là **mã giả Python** để mô tả test tình huống backup cũ hơn Leaver; các client và `eventually` là abstraction của test harness:
+This is **Python pseudocode** illustrating a test where the backup predates a Leaver; clients and `eventually` are test harness abstractions:
 
 ~~~python
 def test_rollback_preserves_leaver_revocation(
@@ -294,22 +294,22 @@ def test_rollback_preserves_leaver_revocation(
     assert app.authorize(person_id, "customer.read") == "DENY"
 ~~~
 
-**Lưu ý:** kiểm tra trạng thái cuối chưa đủ nếu có thời điểm rollback tạm mở quyền trái phép. Thêm phép thử truy cập liên tục trong cửa sổ chuyển đổi để chắc chắn không phát sinh khoảng hở; với hệ thống nhạy cảm, cần chặn truy cập khi chưa đối soát xong. Mã giả không được chạy trên production và không thay thế test bảo mật thực tế ở PEP.
+**Note:** checking final state is insufficient if rollback momentarily opened unauthorized access. Add continuous access probes across the transition window to ensure zero exposure gaps; for sensitive systems, block access until reconciliation finishes. Pseudocode must never run on production and does not replace real security testing at the PEP.
 
-## 14. Audit, metrics và quyết định đóng rollback
+## 14. Audits, metrics, and rollback closure decision
 
-Những bằng chứng cần giữ:
+Evidence to retain:
 
-- Thời điểm nhận sự cố, ai phê duyệt rollback, phạm vi và phương án thực hiện.
-- Checkpoint/configuration version, routing trước/sau, danh sách connector đã dừng/bật.
-- JML events trong cửa sổ cutover, những phiên bản bị stale và kết quả replay.
-- Kết quả IdP sign-in, MFA/SSO, SCIM target readback, direct grants, session/token.
-- Sai lệch desired–observed, các remediation, owner, deadline, sự cố còn tồn.
-- Kiểm tra bot/service identity và quyền đối với vault/secret.
+- Incident detection time, rollback approver, scope, and execution plan.
+- Checkpoint/configuration versions, before/after routing, list of stopped/started connectors.
+- JML events in the cutover window, staled versions, and replay outcomes.
+- Outcomes of IdP sign-in, MFA/SSO, SCIM target readback, direct grants, sessions/tokens.
+- Desired–observed discrepancies, remediations, owners, deadlines, and open issues.
+- Checks on bots/service identities and vault/secret permissions.
 
-Chỉ số hữu ích: rollback execution duration, time-to-safe-authentication, reconciliation latency, số tài khoản duplicate, số stale grants, số lỗi connector, tỉ lệ test ALLOW/DENY đạt và số audit gaps. Phân biệt **service restored** với **security verified**; dashboard xanh về uptime không thay cho xác nhận quyền thực tế.
+Useful metrics: rollback execution duration, time-to-safe-authentication, reconciliation latency, duplicate account count, stale grant count, connector error count, ALLOW/DENY test pass rate, and audit gap count. Separate **service restored** from **security verified**; green uptime dashboards never substitute for real permission verification.
 
-## 15. Runbook rollback mẫu
+## 15. Sample rollback runbook
 
 ~~~markdown
 # IAM Migration Rollback Record
@@ -347,18 +347,18 @@ Operations approval:
 Rollback result: PASS / PARTIAL_FAILURE / FAILED
 ~~~
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive practical exercise
 
-Giả lập di trú từ `idp-old` sang `idp-new` với CRM dùng SCIM, Finance dùng OIDC và một bot deploy dùng workload federation:
+Simulate migrating `idp-old` to `idp-new` with a SCIM-backed CRM, an OIDC-backed Finance app, and a deploy bot using workload federation:
 
-1. Tạo checkpoint trước cutover, ghi mapping version, policy version và owner.
-2. Phát Joiner, Mover và Leaver trong thời gian chạy hệ mới; đánh dấu một admin grant đã hết hạn.
-3. Giả lập lỗi SSO issuer và SCIM timeout; thu thập evidence để quyết định rollback hay roll-forward.
-4. Dừng writer bị lỗi, bảo đảm Leaver khẩn cấp vẫn được containment.
-5. Quay lại routing IdP cũ, đối soát trạng thái HRIS hiện hành trước khi mở truy cập.
-6. Thử active user đăng nhập, Mover chỉ có quyền mới, Leaver không đăng nhập/không gọi API, admin grant đã hết hạn không tái xuất hiện.
-7. Phát lại một Mover event cũ và một Create event trùng; xác minh idempotency và không hồi sinh quyền.
-8. Thử service bot và secret đã rotate; kiểm tra owner đúng.
-9. Xuất báo cáo `caseId, decision, checkpoint, desired, observed, evidence, owner, remediation, outcome`.
+1. Create a pre-cutover checkpoint; record mapping version, policy version, and owner.
+2. Emit Joiner, Mover, and Leaver events while running the new system; flag one expired admin grant.
+3. Simulate an SSO issuer error and SCIM timeout; gather evidence to decide rollback vs. roll-forward.
+4. Halt the faulty writer, ensuring urgent Leaver containment remains active.
+5. Revert routing to the old IdP, reconciling current HRIS state prior to opening access.
+6. Test active user sign-in, Mover holding only new permissions, Leaver unable to sign in or call APIs, and expired admin grant staying absent.
+7. Replay a stale Mover event and a duplicate Create event; verify idempotency and zero permission resurrection.
+8. Test the service bot and rotated secret; verify right owner.
+9. Export a report with `caseId, decision, checkpoint, desired, observed, evidence, owner, remediation, outcome`.
 
-**Tiêu chí nghiệm thu:** routing/cấu hình được phục hồi theo kế hoạch, không cấp lại quyền đã bị thu hồi, không tạo trùng danh tính, hoạt động hợp lệ được khôi phục và những sai lệch có owner cùng bằng chứng. Điểm cốt lõi là **quay lui hạ tầng IAM nhưng không quay lui thực tế nghiệp vụ của người dùng và quyền truy cập**.
+**Acceptance criteria:** routing/configs restored per plan, zero previously revoked permissions re-granted, zero duplicate identities created, valid operations restored, and any deviations have owners and evidence. The core principle is **rolling back IAM infrastructure without rolling back real-world user and entitlement facts**.

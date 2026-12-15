@@ -1,66 +1,66 @@
-# Opaque token
+# Opaque tokens
 
-Một API nhận được chuỗi `Authorization: Bearer 7Z_tP0...` sẽ làm thế nào để biết chuỗi đó có hợp lệ, thuộc về ai và được phép làm gì? Nếu giá trị này không chứa các claims có thể đọc và xác minh trực tiếp, API cần một **nguồn tin cậy bên ngoài** để diễn giải token. Đó là tình huống thường gặp khi hệ thống dùng **opaque token**.
+When an API receives the string `Authorization: Bearer 7Z_tP0...`, how does it know whether the string is valid, who it belongs to, and what it is allowed to do? If this value does not contain claims that can be read and verified directly, the API needs an **external source of truth** to interpret the token. That is the common situation when a system uses **opaque tokens**.
 
-**Opaque token** là token mà bên nhận không thể hoặc không nên tự diễn giải cấu trúc và ý nghĩa từ chính chuỗi token. Trong triển khai OAuth 2.0 phổ biến, opaque access token là một **chuỗi tham chiếu khó đoán**: Authorization Server (AS) quản lý trạng thái token, còn Resource Server (RS, máy chủ API) xác minh nó bằng **token introspection** hoặc tra cứu ở kho dữ liệu tin cậy.
+An **opaque token** is a token whose internal structure and meaning the recipient cannot or should not interpret directly from the token string itself. In common OAuth 2.0 deployments, an opaque access token is an **unpredictable reference string**: the Authorization Server (AS) manages the token's state, while the Resource Server (RS, API server) verifies it via **token introspection** or lookup in a trusted store.
 
-Bài học thuộc chương **Token types** của module SECURITY_TOKEN_SECURITY_FUNDAMENTALS. Mục tiêu là hiểu cách token được phát hành, sử dụng, kiểm tra, thu hồi và bảo vệ trước nguy cơ bị đánh cắp hoặc phát lại; đồng thời phân biệt rõ opaque token với JWT, access token, refresh token trong OAuth 2.0/OpenID Connect (OIDC).
+This lesson belongs to the **Token types** chapter of the SECURITY_TOKEN_SECURITY_FUNDAMENTALS module. Its goal is to explain how tokens are issued, used, validated, revoked, and protected against theft or replay; while clearly distinguishing opaque tokens from JWTs, access tokens, and refresh tokens in OAuth 2.0/OpenID Connect (OIDC).
 
-Sau bài này, bạn có thể giải thích opaque token hoạt động như thế nào, đọc được kết quả introspection, hiểu yêu cầu kiểm tra audience/scope, chọn chiến lược cache/thu hồi hợp lý và tránh coi opaque token là cơ chế tự chống đánh cắp.
+After this lesson, you will be able to explain how opaque tokens work, read introspection results, understand audience/scope validation requirements, choose sensible caching/revocation strategies, and avoid treating opaque tokens as inherently theft-proof.
 
-## 1. Opaque nghĩa là gì và không có nghĩa là gì?
+## 1. What does "opaque" mean and what does it not mean?
 
-Từ **opaque** có nghĩa là “không trong suốt” đối với bên tiêu thụ: chuỗi token không có giao kèo định dạng để client hoặc API tự tách lấy claims. Ví dụ minh họa:
+The word **opaque** means "non-transparent" to the consumer: the token string has no format contract for the client or API to extract claims on its own. Illustrative example:
 
 ~~~text
 9r8gkV4mEJYhf4m2T5hyQOxpUV7YFQ6G3v0nTrqWc2M
 ~~~
 
-Đây chỉ là giá trị giả để minh họa, không phải credential thật. Một triển khai phổ biến tạo chuỗi ngẫu nhiên có entropy cao bằng **bộ sinh số ngẫu nhiên an toàn về mật mã (CSPRNG)** và lưu một bản ghi trạng thái tương ứng ở phía Authorization Server. Các trường như chủ thể, client, scope, audience và thời hạn được lưu hoặc tính toán tại nơi phát hành, không nhất thiết nằm trong chuỗi client đang giữ.
+This is merely a dummy value for illustration, not a real credential. A common implementation generates a high-entropy random string using a **cryptographically secure pseudorandom number generator (CSPRNG)** and stores a corresponding state record on the Authorization Server side. Fields such as subject, client, scope, audience, and expiration are stored or computed at the issuer, not necessarily embedded inside the string held by the client.
 
-Điểm cần phân biệt:
+Distinctions to keep clear:
 
-- **Opaque là tính chất về cách bên nhận nhìn token**, không khẳng định một định dạng nhị phân cụ thể. Một token tự chứa nhưng được mã hóa cũng có thể là opaque đối với bên không có quyền giải mã; token opaque **không bắt buộc** được triển khai bằng database lookup.
-- **JWT là định dạng** gồm những phần được mã hóa theo cấu trúc xác định; JWT thông dụng có chữ ký cho phép verifier kiểm tra claims tại chỗ. JWT được ký **không mặc nhiên được mã hóa**, nên payload thường đọc được dù không sửa được mà vẫn giữ chữ ký hợp lệ.
-- **Access token là mục đích sử dụng** để gọi Resource Server. Nó có thể là JWT hoặc opaque token.
-- **Refresh token là mục đích sử dụng** để xin access token mới tại Authorization Server. Refresh token thường được client xử lý như một chuỗi opaque và **không gửi vào API nghiệp vụ**.
-- **Bearer token là phương thức sử dụng credential**: bên nào giữ token hợp lệ có thể dùng nó theo phạm vi được cấp. Opaque access token hoàn toàn có thể là bearer token; opaque **không tự ngăn phát lại**.
+- **Opaque is a property of how the recipient views the token**, not an assertion of a specific binary format. A self-contained yet encrypted token can also be opaque to a party lacking decryption rights; opaque tokens are **not required** to be implemented via database lookups.
+- **JWT is a format** consisting of parts encoded in a defined structure; standard signed JWTs allow verifiers to check claims locally. Signed JWTs are **not encrypted by default**, so payloads are typically readable even though they cannot be modified while keeping a valid signature.
+- **Access token is a usage purpose** for calling a Resource Server. It can be a JWT or an opaque token.
+- **Refresh token is a usage purpose** for requesting new access tokens at the Authorization Server. Refresh tokens are typically handled by clients as opaque strings and **are not sent to business APIs**.
+- **Bearer token is a credential usage mechanism**: whoever holds a valid token can use it within its granted scope. An opaque access token can very well be a bearer token; being opaque **does not inherently prevent replay**.
 
-Vì vậy, không thể suy luận “opaque = an toàn hơn JWT trong mọi trường hợp” hoặc “opaque = luôn phải gọi database cho mỗi request”. Cách kiểm tra và mức độ bảo vệ phụ thuộc kiến trúc triển khai.
+Thus, you cannot conclude "opaque = safer than JWT in all cases" or "opaque = must always hit the database on every request." Verification mechanics and protection levels depend on the deployment architecture.
 
-## 2. Mô hình phát hành và xác minh opaque access token
+## 2. Issuance and verification model for opaque access tokens
 
-Giả sử ứng dụng đặt hàng có Authorization Server, client và Orders API. Sau một OAuth 2.0 flow phù hợp, Authorization Server cấp một opaque access token cho client. Nó lưu hoặc quản lý thông tin cần thiết để kiểm tra token về sau.
+Suppose an ordering application has an Authorization Server, a client, and an Orders API. Following an appropriate OAuth 2.0 flow, the Authorization Server issues an opaque access token to the client. It stores or manages the data required to verify the token later.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant RS as Orders API (Resource Server)
-    C->>AS: OAuth 2.0 flow, nhận ủy quyền
-    AS->>AS: Tạo token ngẫu nhiên và trạng thái
+    C->>AS: OAuth 2.0 flow, receive authorization
+    AS->>AS: Generate random token and state
     AS-->>C: access_token = opaque string
     C->>RS: GET /orders + Bearer access_token
-    RS->>AS: Introspect token (xác thực RS)
+    RS->>AS: Introspect token (RS authenticated)
     AS-->>RS: active, scope, sub, aud, exp...
-    RS->>RS: Kiểm tra chính sách truy cập
-    RS-->>C: Kết quả API hoặc từ chối
+    RS->>RS: Enforce access policy
+    RS-->>C: API response or rejection
 ~~~
 
-Điều cần ghi nhớ trong sơ đồ:
+Points to remember in the diagram:
 
-1. **Authorization Server** biết mối liên hệ giữa giá trị opaque token và metadata/trạng thái của nó. Nó có thể lưu tham chiếu, quản lý token tập trung hoặc sử dụng một triển khai tương đương.
-2. **Client** chỉ cần giữ và gửi chuỗi theo giao thức; không được tự diễn giải, sửa token hoặc coi mọi token giống nhau.
-3. **Resource Server** không thể kiểm tra tính hợp lệ chỉ bằng cách phân tích các ký tự của opaque token. Nó dùng introspection hoặc kho dữ liệu tin cậy được thiết kế cho mục đích xác minh.
-4. **Resource Server vẫn quyết định phân quyền** dựa trên kết quả kiểm tra token và dữ liệu của tài nguyên, ví dụ đơn hàng nào thuộc người gọi.
+1. **The Authorization Server** knows the mapping between the opaque token value and its metadata/state. It may store references, manage tokens centrally, or use an equivalent implementation.
+2. **The Client** only holds and sends the string per protocol; it must not interpret, alter the token, or treat all tokens as interchangeable.
+3. **The Resource Server** cannot verify validity simply by parsing characters of the opaque token. It uses introspection or a trusted data store designed for verification.
+4. **The Resource Server still makes authorization decisions** based on token verification results and resource data, such as which orders belong to the caller.
 
-Opaque token thường giúp tập trung kiểm soát trạng thái tại Authorization Server, nhưng có chi phí tra cứu và sự phụ thuộc vào khả năng sẵn sàng của hệ thống xác minh.
+Opaque tokens often help centralize state control at the Authorization Server, at the cost of lookup overhead and dependence on the availability of the verification system.
 
-## 3. Token introspection theo OAuth 2.0
+## 3. Token introspection in OAuth 2.0
 
-**OAuth 2.0 Token Introspection (RFC 7662)** định nghĩa cách một bên được ủy quyền, thường là Resource Server, hỏi Authorization Server về trạng thái và metadata của token. Endpoint này phải được bảo vệ; thông thường Resource Server **xác thực với Authorization Server** bằng cơ chế được hai bên thống nhất.
+**OAuth 2.0 Token Introspection (RFC 7662)** defines how an authorized party, typically a Resource Server, queries the Authorization Server for a token's state and metadata. This endpoint must be protected; normally the Resource Server **authenticates with the Authorization Server** using a mutually agreed mechanism.
 
-Ví dụ request đến endpoint introspection của issuer (địa chỉ và credential chỉ mang tính minh họa):
+Example request to the issuer's introspection endpoint (address and credentials are illustrative only):
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -71,14 +71,14 @@ Authorization: Basic <encoded-resource-server-credentials>
 token=<opaque-access-token>&token_type_hint=access_token
 ~~~
 
-Trong đó:
+Where:
 
-- `token` là credential cần kiểm tra. Giá trị thực phải được gửi qua **HTTPS**, tránh URL query string, log và hệ thống giám sát không bảo vệ.
-- `token_type_hint` là **gợi ý** giúp Authorization Server tìm đúng loại token, **không phải** bằng chứng token thuộc loại ấy và không thay bước xác minh ngữ cảnh.
-- `Authorization: Basic ...` chỉ minh họa một cách xác thực client của endpoint introspection. Cấu hình thực tế có thể dùng phương thức khác theo yêu cầu issuer; không nhúng secrets vào mã nguồn hoặc tài liệu cấu hình công khai.
-- **Introspection endpoint dành cho thành phần được cấp quyền**; không công khai token metadata cho mọi client không xác thực.
+- `token` is the credential to inspect. Actual values must be sent over **HTTPS**, avoiding URL query strings, logs, and unprotected monitoring systems.
+- `token_type_hint` is a **hint** helping the Authorization Server locate the right token type; it is **not** proof that the token belongs to that type and does not replace context verification.
+- `Authorization: Basic ...` illustrates just one way an introspection client can authenticate. Production configs may use other methods per issuer requirements; never embed secrets in source code or public config docs.
+- **The introspection endpoint is for authorized components**; never expose token metadata publicly to unauthenticated clients.
 
-Một phản hồi thành công đối với token đang hoạt động có thể là:
+A successful response for an active token might look like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -97,9 +97,9 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là ví dụ về **metadata**, không phải contract bắt buộc mọi Authorization Server phải trả lại đủ mọi field. `active` là trường cốt lõi; các giá trị còn lại phụ thuộc khả năng và chính sách của issuer. `exp` và `iat` là Unix timestamp (giây). `scope` thường là một chuỗi các scope phân tách bằng dấu cách. `aud` là đối tượng nhận token; API nên có hợp đồng rõ ràng về việc issuer trả claim này hoặc ràng buộc audience theo cách khác đáng tin cậy.
+This is an example of **metadata**, not a mandatory contract requiring every Authorization Server to return all fields. `active` is the core field; the remaining values depend on the issuer's capabilities and policies. `exp` and `iat` are Unix timestamps (seconds). `scope` is typically a space-delimited string of scopes. `aud` is the token's intended recipient; the API should have an explicit contract on whether the issuer returns this claim or binds audience via another trusted mechanism.
 
-Nếu token hết hạn, bị thu hồi, không được nhận biết hoặc caller không được phép biết thông tin token đó, Authorization Server có thể trả:
+If the token is expired, revoked, unrecognized, or the caller is not permitted to inspect that token's info, the Authorization Server may return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -110,51 +110,51 @@ Content-Type: application/json
 }
 ~~~
 
-**`200 OK` của HTTP introspection không có nghĩa token hợp lệ.** Nó chỉ cho biết request introspection đã được xử lý thành công; Resource Server phải đọc `active`. Với token không hoạt động, không nên dựa vào metadata không được bảo đảm để phân quyền hoặc tiết lộ thông tin nhạy cảm.
+**HTTP `200 OK` from introspection does not mean the token is valid.** It only indicates the introspection request was processed successfully; the Resource Server must read `active`. For inactive tokens, do not rely on unguaranteed metadata to authorize or leak sensitive info.
 
-Ngược lại, nếu endpoint introspection bị lỗi mạng, trả 5xx hoặc Resource Server không xác thực được, đó là **lỗi của quy trình kiểm tra**, không phải tín hiệu Permit. Với endpoint bảo vệ dữ liệu, chính sách thường là **fail closed**: từ chối yêu cầu hoặc trả lỗi tạm thời, tuyệt đối không coi token hợp lệ chỉ vì không tra cứu được.
+Conversely, if the introspection endpoint suffers a network error, returns 5xx, or the Resource Server fails to authenticate, that is a **verification process failure**, not a Permit signal. For data-protecting endpoints, the policy should generally **fail closed**: reject the request or return a temporary error, never treating a token as valid simply because lookup failed.
 
-### Resource Server phải kiểm tra những gì sau introspection?
+### What must the Resource Server check after introspection?
 
-Một phản hồi `active=true` **chưa đủ** để cho phép mọi thao tác:
+An `active=true` response is **not enough** to permit all operations:
 
-1. **Tin đúng nguồn introspection:** endpoint được cấu hình sẵn theo issuer đáng tin, kết nối bảo mật, xác thực dịch vụ và kiểm soát quyền truy cập phù hợp.
-2. **Token đang hoạt động:** `active` đúng kiểu boolean và là `true`; kiểm tra thời gian, loại token và trạng thái bổ sung theo hợp đồng với issuer.
-3. **Token dành cho API này:** có `aud` phù hợp hoặc cơ chế ràng buộc Resource Server tương đương do Authorization Server thực thi. Tránh lấy “active” làm lý do chấp nhận token cấp cho API khác.
-4. **Scope đủ cho thao tác:** ví dụ GET /orders cần `orders:read`. Scope không tự cho phép đọc đơn hàng của người khác.
-5. **Chủ thể và điều kiện nghiệp vụ:** người dùng hoặc client còn quyền trên đối tượng, tenant, trạng thái và quan hệ hiện hành.
+1. **Trust the right introspection source:** endpoint preconfigured per trusted issuer, secure connection, service authentication, and appropriate access controls.
+2. **Token is active:** `active` is boolean `true`; verify timestamps, token type, and additional state per issuer contract.
+3. **Token is intended for this API:** matching `aud` or equivalent Resource Server binding enforced by the Authorization Server. Avoid treating "active" as reason to accept tokens issued for another API.
+4. **Sufficient scope for the operation:** e.g., `GET /orders` requires `orders:read`. Scope does not automatically allow reading other users' orders.
+5. **Subject and business conditions:** user or client still holds rights on the object, tenant, state, and current relationships.
 
-Nếu response introspection không có thông tin cần thiết để xác lập audience hoặc principal theo policy, Resource Server phải áp dụng **hợp đồng xác minh đã thiết kế** hoặc từ chối; không tự suy đoán hay bổ sung quyền.
+If the introspection response lacks info needed to establish audience or principal per policy, the Resource Server must apply the **designed verification contract** or reject; never guess or synthesize permissions.
 
-## 4. Introspection không giống JWT signature validation
+## 4. Introspection is not the same as JWT signature validation
 
-Hai mô hình có thể cùng hoàn thành yêu cầu xác thực token, nhưng ranh giới tin cậy và nguồn dữ liệu khác nhau:
+Both models can fulfill token authentication requirements, yet their trust boundaries and data sources differ:
 
-| Khía cạnh | Opaque access token dạng tham chiếu | JWT access token tự chứa, có chữ ký |
+| Aspect | Reference opaque access token | Self-contained, signed JWT access token |
 |---|---|---|
-| Chuỗi token | Không công bố cấu trúc claims cho bên nhận | Có cấu trúc JWT; payload thường đọc được |
-| Xác minh điển hình | Introspection/kho trạng thái được tin cậy | Kiểm chữ ký và claims tại Resource Server |
-| Nguồn quyền/trạng thái token | Authorization Server hoặc nơi quản lý trạng thái | Claims khi phát hành; cần bổ sung tra cứu nếu muốn biết trạng thái mới |
-| Thu hồi trước khi hết hạn | Có thể thể hiện qua `active=false` ngay ở nguồn | Thường cần denylist, trạng thái bổ sung hoặc chờ hết hạn |
-| Tính sẵn sàng khi issuer tạm không phản hồi | Có thể phụ thuộc introspection/cache | Có thể tiếp tục xác minh với key đã cache nếu cấu hình/chính sách cho phép |
-| Chi phí mỗi request | Có thể cần request mạng, cache hoặc truy vấn | Thường là chi phí xác minh chữ ký tại chỗ |
-| Rủi ro khi token bị đánh cắp | Bearer token vẫn bị phát lại khi còn hoạt động | Bearer token cũng bị phát lại khi còn hiệu lực |
-| Khả năng cập nhật quyền hiện hành | Nguồn introspection có thể trả dữ liệu mới | Claims có thể cũ; có thể phải tra quyền hiện hành riêng |
+| Token string | Does not expose claims structure to recipients | Has JWT structure; payload is usually readable |
+| Typical verification | Introspection/trusted state store | Verify signature and claims at Resource Server |
+| Source of token permissions/state | Authorization Server or state store | Claims at issuance; requires extra lookup for updated state |
+| Revocation before expiration | Can be reflected immediately via `active=false` at source | Typically needs denylist, additional state, or waiting for expiry |
+| Availability if issuer briefly unresponsive | May depend on introspection/cache | Can continue verifying with cached keys if config/policy allows |
+| Per-request cost | May require network request, cache, or lookup | Typically local signature verification cost |
+| Risk if token is stolen | Bearer token still replayable while active | Bearer token also replayable while valid |
+| Freshness of current permissions | Introspection source can return updated data | Claims can be stale; may need separate current-permission lookup |
 
-Điểm quan trọng: **JWT và opaque token không phải hai mức độ bảo mật tuyệt đối**. Nếu JWT được introspection thêm hoặc opaque token được cache lâu, khác biệt về thu hồi nhanh sẽ thay đổi. Nếu introspection bị xâm phạm, `active=true` cũng không còn là bằng chứng đáng tin. Cần kiểm soát **cả nguồn phát hành lẫn nguồn xác minh**.
+Key point: **JWT and opaque tokens are not two absolute security levels.** If JWTs are additionally introspected or opaque tokens are cached for a long time, the difference in rapid revocation changes. If introspection is compromised, `active=true` is no longer trustworthy evidence either. Both the **issuance source and the verification source** must be controlled.
 
-## 5. Access token, refresh token và OIDC trong hệ thống opaque token
+## 5. Access tokens, refresh tokens, and OIDC in opaque-token systems
 
-Những tên gọi này mô tả các khía cạnh khác nhau của token:
+These names describe different dimensions of tokens:
 
-| Khái niệm | Bản chất | Ai nên dùng? | Lưu ý |
+| Concept | Nature | Who uses it? | Notes |
 |---|---|---|---|
-| **Opaque access token** | Access token mà bên nhận không đọc trực tiếp claims | Client gửi đến Resource Server; RS kiểm tra theo cơ chế tin cậy | Có thể dùng Bearer; phải kiểm `aud`, `scope`, trạng thái và quyền tài nguyên |
-| **JWT access token** | Access token có định dạng JWT | Client gửi đến Resource Server; RS kiểm chữ ký/claims | Chữ ký không tự thu hồi token trước `exp` |
-| **Refresh token** | Credential xin access token mới | Client gửi đến token endpoint của Authorization Server | Không dùng gọi API nghiệp vụ; cần bảo vệ đặc biệt, rotation/thu hồi tùy loại client |
-| **OIDC ID token** | Chứng cứ kết quả xác thực danh tính dành cho client/Relying Party | Client xác minh theo OIDC | Không dùng ID token để thay access token cho Resource Server |
+| **Opaque access token** | Access token whose claims are not read directly by recipients | Client sends to Resource Server; RS verifies via trusted mechanism | Can use Bearer; must check `aud`, `scope`, status, and resource permissions |
+| **JWT access token** | Access token in JWT format | Client sends to Resource Server; RS verifies signature/claims | Signature does not automatically revoke a token before `exp` |
+| **Refresh token** | Credential to request a new access token | Client sends to Authorization Server's token endpoint | Not for calling business APIs; needs special protection, rotation/revocation per client type |
+| **OIDC ID token** | Proof of identity authentication result for client/Relying Party | Client validates per OIDC | Never use ID tokens in place of access tokens for Resource Servers |
 
-Ví dụ, client đăng nhập qua **Authorization Code Flow với PKCE** và nhận:
+For instance, a client signs in via **Authorization Code Flow with PKCE** and receives:
 
 ~~~json
 {
@@ -166,15 +166,15 @@ Ví dụ, client đăng nhập qua **Authorization Code Flow với PKCE** và nh
 }
 ~~~
 
-Đây là ví dụ giản lược; việc có refresh token phụ thuộc **loại client, flow và chính sách cấp token**. Với OIDC, response còn có thể chứa ID token theo các yêu cầu của flow. `expires_in` là số giây access token có hiệu lực tại thời điểm phát hành. **Refresh token không phải access token dài hạn** và không gửi trong `Authorization` khi gọi Orders API.
+This is a simplified example; receiving a refresh token depends on **client type, flow, and token issuance policy**. With OIDC, the response may also include an ID token per flow requirements. `expires_in` is the number of seconds the access token is valid at issuance. **A refresh token is not a long-lived access token** and is not sent in `Authorization` when calling Orders API.
 
-Một ứng dụng dùng opaque access token có thể vẫn dùng JWT cho **ID token** và cơ chế khác cho **refresh token**. Đừng suy format và quyền sử dụng chỉ từ tên field hoặc nhìn thấy chuỗi ngẫu nhiên.
+An application using opaque access tokens can still use JWTs for **ID tokens** and another mechanism for **refresh tokens**. Never infer format and usage rights solely from field names or seeing a random string.
 
-## 6. Thu hồi token, đăng xuất và độ trễ khi có cache
+## 6. Token revocation, logout, and delay when caching
 
-Một lý do nhiều hệ thống chọn opaque access token là **khả năng kiểm soát trạng thái tập trung**. Khi Authorization Server vô hiệu hóa bản ghi token, các lần introspection mới có thể trả `active=false`, kể cả token chưa hết thời hạn ban đầu.
+One reason many systems choose opaque access tokens is **centralized state control**. When the Authorization Server invalidates a token record, subsequent introspection calls can return `active=false`, even if the token has not reached its original expiration.
 
-**OAuth 2.0 Token Revocation (RFC 7009)** mô tả một endpoint để client yêu cầu thu hồi token theo cơ chế xác thực/chính sách của Authorization Server. Ví dụ:
+**OAuth 2.0 Token Revocation (RFC 7009)** describes an endpoint for clients to request token revocation per Authorization Server authentication/policy. Example:
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -185,71 +185,71 @@ Authorization: Basic <encoded-client-credentials>
 token=<token-to-revoke>&token_type_hint=refresh_token
 ~~~
 
-`token_type_hint` là gợi ý loại token, không chứng minh token thuộc loại đó. Authorization Server có thể hỗ trợ thu hồi refresh token và access token theo thiết kế; hiệu ứng lan sang token liên quan tùy chính sách và loại token. Request thu hồi thành công không có nghĩa **mọi cache của Resource Server đã được xóa**.
+`token_type_hint` is a hint of token type, not proof the token is that type. The Authorization Server may support revoking refresh tokens and access tokens by design; cascading effects to related tokens depend on policy and token type. A successful revocation request does not mean **every Resource Server cache has been cleared**.
 
-Giả sử:
+Suppose:
 
-1. 10:10:00 — Resource Server introspect token và cache `active=true` trong 60 giây.
-2. 10:10:15 — Quản trị viên thu hồi token tại Authorization Server.
-3. 10:10:30 — Resource Server vẫn có thể chấp nhận phản hồi đã cache nếu chưa hết TTL, **nếu kiến trúc không có invalidation đẩy**.
-4. Sau khi cache hết hạn hoặc bị vô hiệu hóa, Resource Server introspect lại và nhận `active=false`.
+1. 10:10:00 — Resource Server introspects a token and caches `active=true` for 60 seconds.
+2. 10:10:15 — Administrator revokes the token at the Authorization Server.
+3. 10:10:30 — Resource Server may still accept the cached response before TTL expires, **if the architecture lacks push invalidation**.
+4. After cache expiration or invalidation, Resource Server re-introspects and receives `active=false`.
 
-Các mốc chỉ để minh họa, không phải độ trễ tiêu chuẩn. Thời gian còn chấp nhận token bị thu hồi phụ thuộc **thời điểm cache được tạo, TTL, phương án invalidation và trạng thái hệ thống**.
+These timestamps are illustrative only, not standard latencies. How long a revoked token remains accepted depends on **when the cache was populated, TTL, invalidation strategy, and system state**.
 
-### Chính sách cache cần trả lời được gì?
+### What must a caching policy answer?
 
-- **TTL tối đa bao lâu?** Giới hạn theo mức độ nhạy cảm, khả năng chấp nhận quyền cũ và thời gian còn lại đến `exp` nếu issuer cung cấp. TTL cache không nên kéo dài vượt quá hiệu lực token.
-- **Khi cần thu hồi ngay sẽ làm gì?** Có thể không cache phản hồi Permit, dùng cache invalidation/push revocation, kiểm tra trạng thái mỗi lần hoặc sử dụng ranh giới bảo mật bổ sung.
-- **Cache key gồm gì?** Tối thiểu phân biệt chính xác token và **ngữ cảnh xác minh** như Resource Server/audience nếu response phụ thuộc caller. Nên dùng định danh băm an toàn để tránh giữ token thô ở cache/log.
-- **Cache kết quả inactive ra sao?** Nếu cache âm, cần hiểu trường hợp token mới được phát hành hoặc trạng thái thay đổi và giới hạn TTL; không làm lộ dữ liệu token.
-- **Khi introspection lỗi thì sao?** Không biến lỗi kết nối thành `active=true`. Chỉ được sử dụng cache còn hiệu lực theo chính sách an ninh đã định; sau yêu cầu thu hồi khẩn cấp, không dùng cache cũ để bỏ qua lệnh chặn.
+- **What is the maximum TTL?** Bound by sensitivity, tolerance for stale permissions, and remaining time until `exp` if provided by the issuer. Cache TTL should never exceed token validity.
+- **What happens when immediate revocation is required?** Skip caching Permit responses, use push revocation/cache invalidation, check status every time, or use additional security boundaries.
+- **What makes up the cache key?** At minimum distinguish the exact token and **verification context** such as Resource Server/audience if responses depend on caller. Use a secure hashed identifier to avoid storing raw tokens in caches/logs.
+- **How are inactive results cached?** If negative caching is used, account for newly issued tokens or state changes and bound TTL; avoid leaking token data.
+- **What if introspection errors?** Do not turn a connection error into `active=true`. Only use still-valid cache per defined security policy; after emergency revocation, do not use stale caches to bypass a block.
 
-**Đăng xuất client** thường gồm xóa thông tin phiên ở client và thu hồi refresh token/phiên theo chính sách. Với access token opaque, nếu có hỗ trợ thu hồi và RS kiểm tra trạng thái đủ mới, token có thể bị chặn sớm. Tuy nhiên **đăng xuất không mặc định có hiệu lực tức thì ở mọi API** khi đã có cache hoặc nhiều bên phát hành.
+**Client logout** typically clears client session state and revokes refresh tokens/sessions per policy. With opaque access tokens, if revocation is supported and the RS checks sufficiently fresh state, the token can be blocked early. Still, **logout does not automatically take effect instantaneously across all APIs** when caches or multiple issuers exist.
 
-## 7. Opaque token có chống bị đoán, đánh cắp hoặc phát lại không?
+## 7. Do opaque tokens prevent guessing, theft, or replay?
 
-Opaque chỉ mô tả cách token được biểu diễn và kiểm tra. Tính an toàn phụ thuộc vào **độ khó đoán, bí mật khi vận chuyển/lưu trữ và cách kiểm soát vòng đời**.
+Opaque only describes how a token is represented and checked. Security depends on **unpredictability, confidentiality during transport/storage, and lifecycle controls**.
 
-### 7.1. Không thể đoán token bằng cách thử ngẫu nhiên
+### 7.1. Tokens cannot be guessed randomly
 
-Với opaque token dạng tham chiếu, Authorization Server nên dùng **CSPRNG** và đủ entropy để kẻ tấn công không thể dự đoán hoặc brute-force thực tế. Ví dụ, 256 bit entropy từ bộ sinh an toàn là một lựa chọn mạnh phổ biến, nhưng độ dài/định dạng cần phù hợp thiết kế. **Chuỗi dài không đảm bảo entropy cao** nếu được sinh từ timestamp, số đếm, thông tin người dùng hoặc random không an toàn.
+For reference-style opaque tokens, the Authorization Server should use a **CSPRNG** with enough entropy that attackers cannot practically predict or brute-force them. For instance, 256 bits of entropy from a secure generator is a common strong choice, though length/format must fit design requirements. **A long string does not guarantee high entropy** if generated from timestamps, counters, user info, or insecure randomness.
 
-Token phải được xử lý như secret; tại nơi lưu trữ, có thể lưu **hash/định danh dẫn xuất một chiều** dùng để tra cứu thay vì bản rõ, nếu kiến trúc cho phép. Cách này làm giảm hậu quả lộ kho dữ liệu, nhưng không thay thế kiểm soát quyền truy cập, bảo vệ backup và giám sát hành vi bất thường. Tránh log toàn bộ token; nếu cần đối soát, dùng ID an toàn hoặc digest được thiết kế để không lộ credential.
+Tokens must be handled as secrets; in storage, a **one-way derived hash/identifier** can be stored for lookup instead of plaintext if architecture allows. This reduces the impact of database exposure, though it does not replace access controls, backup protection, and anomaly monitoring. Avoid logging full tokens; if correlation is needed, use a safe ID or digest designed not to expose credentials.
 
-### 7.2. Bị đánh cắp bearer token vẫn có thể bị phát lại
+### 7.2. Stolen bearer tokens can still be replayed
 
-Ai lấy được một opaque bearer access token đang hoạt động đều có thể gửi nó đến API phù hợp và được chấp nhận trong phạm vi quyền cho đến khi hết hạn/thu hồi. Introspection **không tự ngăn** hai request đồng thời dùng cùng một token.
+Anyone who obtains an active opaque bearer access token can send it to the matching API and be accepted within its granted scope until expiration/revocation. Introspection **does not prevent** two concurrent requests from using the same token.
 
-Biện pháp quan trọng gồm:
+Key mitigations include:
 
-- Bắt buộc **TLS/HTTPS** khi cấp, gửi, introspect và revoke token; không đặt bearer token trong URL query string.
-- Dùng **scope và audience tối thiểu**, hạn dùng access token đủ ngắn cho mức rủi ro, giới hạn quyền theo tài nguyên tại Resource Server.
-- Bảo vệ nơi lưu token. Với ứng dụng web, cân nhắc **Backend for Frontend (BFF)** hoặc cookie `HttpOnly; Secure; SameSite` phù hợp cùng biện pháp phòng CSRF; không mặc định lưu token lâu dài trong `localStorage` khi rủi ro XSS cao.
-- Bảo vệ refresh token nghiêm ngặt hơn vì nó có thể cấp thêm access token. Áp dụng rotation, phát hiện sử dụng lại và/hoặc sender-constraining theo loại client và quy định bảo mật áp dụng.
-- Khi cần giảm khả năng sử dụng token bị lộ ở thiết bị khác, cân nhắc **sender-constrained tokens** như DPoP hoặc mTLS khi Authorization Server và Resource Server hỗ trợ; RS phải kiểm chứng bằng chứng sở hữu theo đúng giao thức.
+- Mandate **TLS/HTTPS** when issuing, sending, introspecting, and revoking tokens; never put bearer tokens in URL query strings.
+- Use **minimal scope and audience**, sufficiently short access token lifetimes for the risk level, and resource-level authorization at the Resource Server.
+- Protect token storage. For web apps, consider **Backend for Frontend (BFF)** or appropriate `HttpOnly; Secure; SameSite` cookies with CSRF defenses; do not default to long-lived tokens in `localStorage` when XSS risk is high.
+- Protect refresh tokens more strictly since they can mint additional access tokens. Apply rotation, reuse detection, and/or sender-constraining per client type and applicable security policies.
+- When reducing usability of leaked tokens on other devices is needed, consider **sender-constrained tokens** such as DPoP or mTLS when supported by both Authorization Server and Resource Server; the RS must verify proof of possession per protocol.
 
-**Không suy rằng opaque token mặc nhiên là token dùng một lần**, có nonce chống phát lại hoặc có ràng buộc thiết bị. Các thuộc tính này phải được thiết kế riêng.
+**Do not assume opaque tokens are inherently single-use**, carry anti-replay nonces, or bind to devices. Those properties must be designed explicitly.
 
-### 7.3. Bảo vệ chính endpoint introspection
+### 7.3. Protecting the introspection endpoint itself
 
-Introspection là dịch vụ có thể tiết lộ danh tính, scope và trạng thái token. Do đó:
+Introspection is a service capable of revealing identities, scopes, and token statuses. Therefore:
 
-- Chỉ cho những Resource Server/client được cấp quyền gọi; xác thực và phân quyền caller trên endpoint.
-- Dùng TLS, bảo vệ credential của Resource Server, giới hạn quyền introspection theo các token/audience mà caller có trách nhiệm xác minh.
-- Áp dụng giới hạn tốc độ, giám sát lượng truy vấn, từ chối truy cập bất thường và không trả metadata nhạy cảm cho caller không được phép.
-- Tránh ghi nguyên tham số `token`, request body chứa token, response chứa thông tin cá nhân hoặc các secrets vào log.
-- Có cơ chế xử lý sự cố khi Authorization Server, endpoint introspection hoặc thông tin xác thực của Resource Server bị xâm phạm.
+- Permit only authorized Resource Servers/clients to call it; authenticate and authorize callers on the endpoint.
+- Use TLS, protect Resource Server credentials, and restrict introspection rights to the tokens/audiences the caller is responsible for verifying.
+- Apply rate limiting, monitor query volume, reject anomalous access, and avoid returning sensitive metadata to unauthorized callers.
+- Avoid logging raw `token` parameters, request bodies containing tokens, responses containing personal data, or secrets.
+- Have an incident response plan if the Authorization Server, introspection endpoint, or Resource Server credentials are compromised.
 
-Vì mọi quyết định dựa trên kết quả introspection, **một nguồn introspection bị kiểm soát** có thể báo `active=true` sai. Đây là điểm gốc tin cậy cần được bảo vệ như signing key trong hệ thống JWT.
+Because every decision depends on introspection results, **a compromised introspection source** can falsely report `active=true`. This is a root of trust requiring protection on par with signing keys in JWT systems.
 
-## 8. Thiết kế kiểm tra opaque token tại Resource Server
+## 8. Designing opaque token verification at the Resource Server
 
-Ví dụ Orders API có endpoint `GET /orders/{orderId}`. Chính sách:
+Suppose Orders API has endpoint `GET /orders/{orderId}`. Policy:
 
-1. Token phải đang hoạt động và dành cho **orders-api**.
-2. Token phải có scope **orders:read**.
-3. Chủ thể phải là thành viên hợp lệ trong tenant sở hữu đơn hàng, hoặc có quyền được ủy quyền cụ thể.
-4. Nếu token không hợp lệ, từ chối trước khi truy cập dữ liệu; nếu quyền không đủ, từ chối thao tác với tài nguyên.
+1. Token must be active and intended for **`orders-api`**.
+2. Token must carry scope **`orders:read`**.
+3. Subject must be a valid member of the tenant owning the order, or hold explicit delegated permission.
+4. If token is invalid, reject before accessing data; if permissions are insufficient, reject the resource operation.
 
 Pseudocode:
 
@@ -261,7 +261,7 @@ getOrder(request):
 
     metadata = introspectWithTrustedAuthorizationServer(token)
     if introspection unavailable / unauthenticated / malformed:
-        return temporary_error_or_deny  # Không fail-open
+        return temporary_error_or_deny  # Do not fail-open
 
     if metadata.active != true:
         return 401 Unauthorized
@@ -288,83 +288,83 @@ getOrder(request):
     return 200 OK + allowedOrderFields(order)
 ~~~
 
-Đây là mã **minh họa trình tự quyết định**, không phải thư viện bảo mật hoặc quy định HTTP cho mọi API. Hàm `audienceAllowed` cần được xây dựng từ hợp đồng tin cậy với Authorization Server; nếu issuer không trả `aud`, cần một ràng buộc đã được xác minh tương đương thay vì mặc nhiên cho phép. Với client credentials, `sub` có thể đại diện cho client/service; chính sách phải phân biệt chủ thể người dùng với máy.
+This code **illustrates the decision sequence**, not a security library or HTTP rule for all APIs. `audienceAllowed` must be built from the trust contract with the Authorization Server; if the issuer does not return `aud`, an equivalent verified binding is required instead of allowing by default. With client credentials, `sub` may represent a client/service; policies must distinguish human subjects from machine workloads.
 
-**Lưu ý về HTTP:** thiếu hoặc access token không hợp lệ thường dẫn tới **401 Unauthorized**, có `WWW-Authenticate: Bearer` theo RFC 6750 khi phù hợp; token hợp lệ nhưng thiếu scope hoặc quyền nghiệp vụ thường dẫn tới **403 Forbidden**. API có thể dùng **404 Not Found** để che giấu sự tồn tại của tài nguyên theo một chính sách nhất quán. Khi introspection gặp sự cố, có thể trả lỗi 5xx/503 hoặc từ chối theo chính sách; tuyệt đối không cho phép truy cập chỉ vì không xác minh được token.
+**HTTP note:** missing or invalid access tokens usually result in **401 Unauthorized**, with `WWW-Authenticate: Bearer` per RFC 6750 when appropriate; valid tokens lacking scope or business permissions usually result in **403 Forbidden**. APIs may use **404 Not Found** to conceal resource existence under a consistent policy. When introspection fails, return 5xx/503 or deny per policy; never grant access merely because token verification failed.
 
-### Phân biệt identity và authorization trong kết quả introspection
+### Separating identity and authorization in introspection results
 
-Giả sử một response có `active=true`, `sub=user-123`, `scope=orders:read`. Nó xác nhận một access token hoạt động theo issuer, nhưng **không khẳng định user-123 được đọc đơn hàng của user-456**. Resource Server vẫn phải kiểm tra owner, tenant, role, relationship và trạng thái nghiệp vụ từ nguồn đáng tin. Đặc biệt, nếu membership đã bị thu hồi mà token còn hoạt động, kết quả `active` tự nó không thay thế chính sách quyền hiện hành.
+Suppose a response has `active=true`, `sub=user-123`, `scope=orders:read`. That confirms an access token is active per the issuer, yet **does not establish that `user-123` may read `user-456`'s order**. The Resource Server must still check owner, tenant, role, relationship, and current business status from trusted sources. In particular, if membership was revoked while the token remains active, `active` alone does not override current permission policy.
 
-## 9. Khi nào nên cân nhắc opaque token?
+## 9. When should you consider opaque tokens?
 
-Opaque access token dạng tham chiếu thường phù hợp khi:
+Reference-style opaque access tokens are typically suitable when:
 
-- Cần **thu hồi có hiệu lực sớm** và có thể kiểm tra trạng thái mới ở điểm bảo vệ tài nguyên; mức độ tức thời vẫn phụ thuộc cache/invalidation.
-- Cần **kiểm soát tập trung** quyền cấp token hoặc muốn giảm dữ liệu đưa vào chuỗi token trao cho client.
-- Có hạ tầng introspection sẵn sàng, được bảo vệ, có khả năng mở rộng và chịu tải theo lưu lượng API.
-- Muốn tránh để Resource Server phụ thuộc vào định dạng nội bộ của token; issuer có thể thay cách lưu/diễn giải token nếu giữ hợp đồng introspection.
+- **Early-effective revocation** is needed and fresh status can be checked at the resource protection point; immediacy still depends on caching/invalidation.
+- **Centralized control** over token grants is desired or you want to minimize data placed into the token string handed to clients.
+- A highly available, protected, scalable introspection infrastructure exists that can handle API traffic.
+- You want to avoid coupling Resource Servers to internal token formats; the issuer can change how tokens are stored/interpreted while preserving the introspection contract.
 
-JWT access token tự chứa có thể phù hợp hơn khi Resource Server cần xác minh độc lập ở nhiều vùng, chi phí gọi introspection lớn và yêu cầu thu hồi tức thời không phải điều kiện ưu tiên. Đây không phải lựa chọn loại trừ vĩnh viễn: một hệ thống có thể dùng opaque token ở luồng nhạy cảm và JWT ở luồng khác, miễn các API kiểm tra đúng audience, loại token và chính sách riêng.
+Self-contained JWT access tokens may fit better when Resource Servers must verify independently across regions, introspection overhead is high, and immediate revocation is not a priority. This is not a permanent either-or choice: a system can use opaque tokens for sensitive flows and JWTs for others, provided APIs validate the proper audience, token type, and policies.
 
-### Những đánh đổi cần đo
+### Trade-offs to measure
 
-| Yếu tố | Câu hỏi cần trả lời trước triển khai |
+| Factor | Questions to answer before deployment |
 |---|---|
-| **Độ trễ** | Một lần introspection tốn bao lâu? Đường gọi phụ thuộc mạng, timeout và retry thế nào? |
-| **Tải** | Nếu 10.000 request/giây đều introspect, Authorization Server có chịu được không? Có cache an toàn được không? |
-| **Khả dụng** | Khi introspection ngừng phục vụ, API sẽ từ chối, giảm chức năng hay dùng cache còn hiệu lực theo policy? |
-| **Thu hồi** | Từ khi revoke đến khi tất cả API từ chối token tối đa bao lâu? Ai có thể kích hoạt invalidation? |
-| **Privacy** | Metadata introspection chứa dữ liệu cá nhân gì? Có giới hạn theo Resource Server và tránh log không? |
-| **Phân quyền** | Policy quyền tài nguyên có thể thay đổi nhanh hơn trạng thái token không? Ai là nguồn sự thật? |
-| **Ranh giới trust** | API biết introspection của issuer nào được phép dùng, kiểm tra audience/loại token thế nào? |
+| **Latency** | How long does one introspection take? How do network calls, timeouts, and retries behave? |
+| **Load** | If 10,000 requests/second all introspect, can the Authorization Server handle it? Can it be safely cached? |
+| **Availability** | If introspection goes down, will the API reject, degrade functionality, or use valid cached entries per policy? |
+| **Revocation** | From revocation until all APIs reject the token, what is the maximum lag? Who can trigger invalidation? |
+| **Privacy** | What personal data is in introspection metadata? Is it scoped per Resource Server and kept out of logs? |
+| **Authorization** | Can resource permission policies change faster than token status? Who is the source of truth? |
+| **Trust boundary** | Which issuer's introspection is the API allowed to call, and how are audience/token types checked? |
 
-**Lợi ích “centralized revocation” chỉ thành hiện thực nếu các API thực sự dùng trạng thái đủ mới.** Một opaque token cache `active=true` lâu có thể vẫn được chấp nhận sau khi server đã revoke; ngược lại, JWT với denylist cập nhật nhanh vẫn có thể bị chặn trước khi hết hạn.
+**The "centralized revocation" benefit only materializes if APIs actually consume sufficiently fresh state.** An opaque token cached as `active=true` for too long can still be accepted after server revocation; conversely, a JWT with a fast-updating denylist can still be blocked before expiration.
 
-## 10. Các lỗi dễ mắc và cách kiểm thử
+## 10. Common mistakes and how to test them
 
-### Lỗi thiết kế phổ biến
+### Common design mistakes
 
-1. **Tự giải mã hoặc suy luận metadata từ opaque token.** Chuỗi opaque không công bố cấu trúc; Resource Server phải dùng cơ chế xác minh đã ký kết với issuer.
-2. **Tin HTTP 200 từ introspection mà bỏ qua `active`.** `{"active":false}` vẫn thường đi cùng HTTP 200.
-3. **Thấy `active=true` là cho phép mọi API.** Phải ràng buộc audience, loại access token, scope và quyền trên tài nguyên.
-4. **Dùng refresh token để gọi API.** Refresh token dành cho luồng đổi token tại Authorization Server, không làm credential Resource Server.
-5. **Đặt token trong query string hoặc log.** Token bị lộ qua history, proxy, tracing hoặc hệ thống ghi log có thể bị phát lại.
-6. **Cache kết quả Permit mà không tính audience/tenant.** Quyết định có thể bị áp dụng nhầm giữa hai API hoặc tài nguyên.
-7. **Fail open khi introspection lỗi.** Không thể xác minh token thì không có bằng chứng cho phép.
-8. **Coi revoke là tức thời ở mọi nơi.** Cache, replication và hệ thống phân tán có thể gây độ trễ.
-9. **Dùng chuỗi dễ đoán.** ID tuần tự, timestamp hoặc random không đủ mạnh làm tăng rủi ro brute-force.
-10. **Không bảo vệ endpoint introspection.** Caller không được ủy quyền có thể khai thác endpoint để kiểm tra hoặc thu thập thông tin token.
+1. **Decoding or inferring metadata from an opaque token directly.** Opaque strings advertise no structure; the Resource Server must use the verification mechanism contracted with the issuer.
+2. **Trusting HTTP 200 from introspection while ignoring `active`.** `{"active":false}` routinely comes with HTTP 200.
+3. **Treating `active=true` as permission for every API.** Must bind audience, access token type, scope, and resource permissions.
+4. **Using a refresh token to call APIs.** Refresh tokens belong to token exchange flows at the Authorization Server, not as Resource Server credentials.
+5. **Putting tokens in query strings or logs.** Tokens leaked via history, proxies, tracing, or logging systems can be replayed.
+6. **Caching Permit results without accounting for audience/tenant.** Decisions can be misapplied across two APIs or resources.
+7. **Failing open when introspection errors.** Inability to verify a token gives no proof to permit access.
+8. **Assuming revocation is instant everywhere.** Caches, replication, and distributed systems introduce lag.
+9. **Using predictable strings.** Sequential IDs, timestamps, or weak randomness increase brute-force risk.
+10. **Leaving the introspection endpoint unprotected.** Unauthorized callers can abuse it to probe or harvest token info.
 
-### Ma trận kiểm thử hành vi
+### Behavioral test matrix
 
-| Tình huống | Kết quả cần có |
+| Scenario | Expected outcome |
 |---|---|
-| Token hợp lệ, đúng audience, đủ scope, subject có quyền trên order | Trả tài nguyên được phép |
-| Không có token hoặc token không tồn tại | Từ chối với phản hồi xác thực phù hợp |
-| Introspection trả HTTP 200 với `active=false` | Không cho truy cập |
-| Introspection trả `active=true` nhưng audience là API khác | Từ chối trước policy nghiệp vụ |
-| Token hợp lệ nhưng thiếu `orders:read` | Từ chối do thiếu quyền |
-| Token đủ scope nhưng user khác owner, không có membership | Từ chối truy cập tài nguyên |
-| Token đã revoke nhưng cache vẫn có `active=true` | Kiểm tra khoảng trễ thực tế so với yêu cầu thu hồi |
-| Endpoint introspection timeout hoặc trả phản hồi sai cấu trúc | Không fail open, theo dõi lỗi |
-| Caller chưa xác thực cố gọi introspection | Không lộ metadata token |
-| Một refresh token bị gửi vào endpoint Orders API | Bị từ chối vì sai loại token/ngữ cảnh |
+| Valid token, right audience, sufficient scope, subject authorized on order | Return permitted resource |
+| Missing token or nonexistent token | Reject with appropriate authentication response |
+| Introspection returns HTTP 200 with `active=false` | Deny access |
+| Introspection returns `active=true` but audience is another API | Reject prior to business policy |
+| Valid token missing `orders:read` | Reject for insufficient permissions |
+| Token has scope but user is not owner and lacks membership | Deny resource access |
+| Revoked token while cache still holds `active=true` | Measure actual delay against revocation SLA |
+| Introspection endpoint times out or returns malformed response | Do not fail open; monitor error |
+| Unauthenticated caller attempts to call introspection | Do not leak token metadata |
+| A refresh token sent to an Orders API endpoint | Rejected for wrong token type/context |
 
-Với Java hoặc framework bất kỳ, nên dùng thư viện OAuth 2.0 Resource Server **đã được duy trì** và khả năng introspection được hỗ trợ. Các bài kiểm thử nên xác minh **kết quả API thực tế và không có side effect** khi bị từ chối, thay vì chỉ kiểm tra một hàm so sánh chuỗi token.
+In Java or any framework, use a **maintained** OAuth 2.0 Resource Server library with supported introspection capabilities. Tests should verify **actual API outcomes and absence of side effects** on denial, rather than merely checking a token string comparison helper.
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-assessment questions
 
-**1. Opaque token có phải loại access token duy nhất trong OAuth 2.0?** Không. OAuth 2.0 không bắt buộc mọi access token phải có định dạng JWT hay opaque tham chiếu. Định dạng và cơ chế xác minh phụ thuộc hợp đồng giữa Authorization Server và Resource Server.
+**1. Are opaque tokens the only access token type in OAuth 2.0?** No. OAuth 2.0 does not mandate that all access tokens use JWT or reference opaque format. Format and verification depend on the contract between Authorization Server and Resource Server.
 
-**2. Tại sao không thể nhìn vào chuỗi opaque token để biết user và scope?** Vì không có giao kèo rằng chuỗi chứa claims có thể diễn giải tại Resource Server. Cần nguồn xác minh tin cậy.
+**2. Why can't you inspect an opaque token string to learn the user and scope?** Because there is no contract guaranteeing the string holds claims interpretable by the Resource Server. A trusted verification source is required.
 
-**3. Vì sao HTTP 200 từ introspection chưa đủ để chấp nhận token?** Vì HTTP 200 có thể trả `active=false`. Ngay cả khi `active=true`, API vẫn phải kiểm tra audience, scope và policy tài nguyên.
+**3. Why isn't HTTP 200 from introspection enough to accept a token?** Because HTTP 200 can return `active=false`. Even when `active=true`, the API must still verify audience, scope, and resource policies.
 
-**4. Opaque token có tự ngăn phát lại khi bị đánh cắp không?** Không. Nếu là bearer token, ai giữ token hợp lệ đều có thể dùng theo phạm vi được cấp. Muốn chống replay cần biện pháp bổ sung như sender-constraining và phát hiện/thu hồi phù hợp.
+**4. Do opaque tokens automatically prevent replay when stolen?** No. If it is a bearer token, anyone holding a valid token can use it within its granted scope. Preventing replay requires additional controls like sender-constraining and appropriate detection/revocation.
 
-**5. Thu hồi opaque token có lập tức chặn mọi API không?** Chỉ khi các API thực sự kiểm tra trạng thái đã cập nhật hoặc nhận invalidation đủ nhanh; cache và mạng có thể tạo độ trễ.
+**5. Does revoking an opaque token immediately block every API?** Only if APIs actually check updated status or receive invalidation fast enough; caches and networks can introduce delay.
 
-**6. Tại sao vẫn phải kiểm tra quyền trên đơn hàng sau introspection?** Trạng thái token và scope không chứng minh quyền với từng đối tượng, tenant hoặc dữ liệu hiện hành của API.
+**6. Why must order-level permissions still be checked after introspection?** Token status and scope do not prove permissions on specific objects, tenants, or current API data.
 
-**Ghi nhớ:** **Opaque token tách credential khỏi metadata mà Resource Server cần để quyết định tin và cho phép truy cập.** Authorization Server thường quản lý trạng thái và cung cấp introspection; Resource Server phải kiểm tra `active`, đúng issuer/audience/loại token, scope và quyền nghiệp vụ. Khả năng thu hồi tập trung là một lợi ích lớn, nhưng chỉ đáng tin khi đường introspection được bảo vệ, trạng thái đủ mới và mọi API đều từ chối token không thể xác minh.
+**Key takeaway:** **Opaque tokens decouple the credential from the metadata a Resource Server needs to decide trust and allow access.** The Authorization Server typically manages state and provides introspection; the Resource Server must verify `active`, right issuer/audience/token type, scope, and business permissions. Centralized revocation is a major benefit, yet it is only reliable when the introspection path is protected, state is sufficiently fresh, and every API rejects tokens that cannot be verified.

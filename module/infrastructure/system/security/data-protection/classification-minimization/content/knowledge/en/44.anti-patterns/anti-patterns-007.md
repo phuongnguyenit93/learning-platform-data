@@ -1,68 +1,68 @@
-# Log toàn bộ payload – Anti-pattern nhân bản dữ liệu nhạy cảm vào hệ thống quan sát
+# Logging Full Payloads: The Anti-Pattern of Replicating Sensitive Data into Observability Systems
 
-**“Log toàn bộ payload”** là anti-pattern ghi nguyên nội dung request, response, event, webhook, file, kết quả truy vấn hoặc input/output AI vào **application log, trace, APM, error tracking, audit trail hay CI artifact** mà không xác định **trường nào thật sự cần cho mục đích vận hành** và không áp dụng đầy đủ **classification, masking, quyền truy cập, retention, deletion và recipient constraints**. Một dòng log tưởng như giúp debug có thể trở thành một **bản sao không được kiểm kê của dữ liệu cá nhân, bí mật xác thực hoặc thông tin nghiệp vụ nhạy cảm**.
+**"Logging full payloads"** is an anti-pattern where systems write raw request/response bodies, events, webhooks, files, query results, or AI inputs/outputs straight into **application logs, traces, APM, error trackers, audit trails, or CI artifacts** without checking **which fields operational tasks actually need** or enforcing **classification, masking, access permissions, retention, deletion, and recipient limits**. One debug log line can quietly clone **untracked copies of personal data, authentication secrets, or confidential business payloads**.
 
-Ví dụ, Spring Boot nhận JSON đăng ký khách hàng có **email, phone, birthDate và identityDocumentRef**. Developer thêm một dòng gọi log.info với toàn bộ request để điều tra lỗi. Vài tuần sau, cùng payload tồn tại tại **container stdout, log collector, managed APM, SIEM, support ticket screenshot, QA test report và backup của logging cluster**. Xóa hồ sơ ở database nguồn chưa chắc xóa những bản sao này. Hơn nữa, service token hoặc session cookie bị log có thể dẫn tới **truy cập trái phép**, không chỉ rò rỉ dữ liệu.
+For example, Spring Boot receives a customer signup JSON payload containing **email, phone, birthDate, and identityDocumentRef**. A developer adds a `log.info` call printing the entire request to troubleshoot a bug. Weeks later, the same payload sits inside **container stdout, log collectors, managed APM, SIEM, support ticket screenshots, QA test reports, and logging cluster backups**. Erasing the record from the primary DB rarely touches these log copies. Worse yet, logging live service tokens or session cookies triggers **unauthorized access**, not merely data leakage.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chương **Anti-pattern**, bài học này đặt câu hỏi thiết kế: **“Cần quan sát điều gì để vận hành đúng, và làm sao thu thập ít thông tin nhất có thể?”** Người học sẽ biết phân biệt **diagnostic logs, security audit và payload lưu trữ nghiệp vụ**, xây **field allowlist, structured events, safe correlation, dữ liệu test synthetic, kiểm thử leakage** và vòng đời quản trị **log/trace/vendor/backup/incident evidence**.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module's **Anti-pattern** chapter, this lesson asks a core design question: **"What do we genuinely need to observe to run reliably, and how can we collect as little sensitive data as possible?"** Learners distinguish **diagnostic logs, security audits, and business payload stores**, design **field allowlists, structured events, safe correlation, synthetic test data, and leakage tests**, and govern **logs, traces, vendors, backups, and incident evidence** across their lifecycle.
 
-> **Nguyên tắc trung tâm:** **Không log raw payload làm mặc định.** Khi cần giải quyết lỗi, trước hết dùng **event name, outcome, reason code, duration, status, tenant/service reference đã đánh giá, policy/classification metadata và opaque correlation ID**. Việc thu thập content đặc biệt chỉ được xem xét qua **quy trình có thẩm quyền, phạm vi, mục đích, thời hạn và kiểm soát riêng**; không biến nút DEBUG hoặc log full body thành một ngoại lệ vĩnh viễn.
+> **Central principle:** **Never log raw payloads by default.** To investigate errors, rely first on **event names, outcomes, reason codes, durations, statuses, reviewed tenant/service references, policy/classification metadata, and opaque correlation IDs**. Capturing raw content may occur only via an **authorized, scoped, purpose-bound, time-limited, and separately protected workflow**—never turn `DEBUG` flags or full-body dumpers into permanent exceptions.
 
-## 1. Anti-pattern là gì và xuất hiện ở đâu?
+## 1. What Is the Anti-Pattern and Where Does It Appear?
 
-Trong kỹ thuật, **payload** là phần dữ liệu mang nội dung của một trao đổi hoặc thao tác: HTTP body, query parameters, broker message, file metadata/content, SQL parameter values, gRPC protobuf fields, exception context hoặc tool input. Một số metadata vẫn có thể nhạy cảm, nhưng raw payload thường chứa dữ liệu rộng hơn nhiều so với nhu cầu debug.
+In engineering, a **payload** is the content carried across an exchange or operation: HTTP bodies, query strings, broker messages, file metadata/content, SQL bind values, gRPC protobuf fields, exception contexts, or tool inputs. Metadata can still carry risk, yet raw payloads consistently sweep far wider than troubleshooting requires.
 
-| Vị trí phát sinh | Dòng log thiếu kiểm soát | Hệ quả |
+| Origin point | Uncontrolled logging habit | Consequence |
 | --- | --- | --- |
-| **REST controller** | Logger in toàn DTO | Ghi mọi field của DTO, kể cả nested PII. |
-| **HTTP filter/gateway** | Copy request/response body | Rò tokens, secrets, multipart content, third-party data. |
-| **Feign/WebClient/RestTemplate** | Debug HTTP wire payload | Gửi raw body/headers ra log sink riêng. |
-| **Kafka/RabbitMQ consumer** | Logger in message lỗi | Nhân bản event kể cả before-image và DLQ payload. |
-| **ORM/JDBC** | Log bound SQL parameters | Email, address, password/secret xuất hiện trong bind logs. |
-| **Exception handler** | Serialize request vào lỗi | Trả dữ liệu nhạy cảm cho client và APM. |
-| **Tracer/APM** | Add body, headers vào span attributes | Data đi tới backend quan sát/vendor. |
-| **Unit/E2E tests** | Assertion in full expected/actual JSON | CI report lưu dữ liệu ngoài production access model. |
-| **AI/LLM orchestration** | Log prompts, context, tool outputs | RAG documents và user input sang trace/analytics. |
-| **Support/incident workflow** | Paste HAR/cURL/screenshot nguyên bản | Token/PII lan vào tickets, chat và exports. |
+| **REST controller** | Logging entire DTOs | Emits every field including nested PII. |
+| **HTTP filter / gateway** | Copying request/response bodies | Leaks tokens, secrets, multipart files, and third-party data. |
+| **Feign / WebClient / RestTemplate** | Enabling HTTP wire payload debug | Sends raw bodies/headers to external log sinks. |
+| **Kafka / RabbitMQ consumer** | Logging failing message bodies | Replicates events including before-images and DLQ payloads. |
+| **ORM / JDBC** | Logging bound SQL parameters | Emails, addresses, passwords, and secrets land in bind logs. |
+| **Exception handler** | Serializing request into errors | Returns raw values to clients and APM. |
+| **Tracer / APM** | Attaching bodies/headers as span tags | Ships raw bytes to observability SaaS vendors. |
+| **Unit / E2E tests** | Printing full expected vs. actual JSON | CI artifacts retain sensitive data outside prod ACLs. |
+| **AI / LLM orchestration** | Logging prompts, contexts, tool outputs | RAG chunks and user inputs enter traces/analytics. |
+| **Support / incident workflows** | Pasting raw HAR/cURL/screenshots | Tokens and PII spread across tickets, chat, and exports. |
 
-### Dấu hiệu nhận biết
+### Warning Signs
 
-Anti-pattern thường có biểu hiện “tạm bật để debug”: **toString() toàn entity, interceptor body logging, logging-level TRACE trên toàn package**, hoặc “khi lỗi thì dump raw message”. Từ khóa **DEBUG** không làm dữ liệu bên trong tự bớt nhạy cảm.
+Typical phrases mask `"temporary debugging"`: **`toString()` across entire entities, body-logging interceptors, `TRACE` logging across root packages**, or `"dump raw message on error"`. Turning on **`DEBUG`** never lowers the sensitivity of captured bytes.
 
-## 2. Logging cần giải quyết mục đích nào?
+## 2. Which Purposes Must Logging Serve?
 
-Muốn giảm dữ liệu trong log, phải biết **nhu cầu thật**. Một tổ chức thường có ít nhất bốn dòng observability khác nhau:
+Shrinking logs starts with naming **real operational needs**. Organizations typically separate at least four observability streams:
 
-| Mục đích | Cần biết | Thường không cần |
+| Purpose | What you actually need | What you normally do NOT need |
 | --- | --- | --- |
-| **Operational diagnostics** | Route template, dependency, latency, outcome, reason code, requestRef | Full contact/profile/document. |
-| **Performance monitoring** | Duration buckets, error rate, resource saturation, endpoint family | SQL bind values, exact addresses. |
-| **Security detection** | Actor/service identity ref, action, target type, allow/deny, reason, time | Raw password/token/session cookie. |
-| **Accountability/audit** | Authorized action, approver, decision/policy version, outcome, evidenceRef | Copy nguyên data object đã thay đổi. |
+| **Operational diagnostics** | Route template, dependency, latency, outcome, reason code, `requestRef` | Full contacts, profiles, and documents. |
+| **Performance monitoring** | Duration buckets, error rates, resource saturation, endpoint families | SQL bind literals, street addresses. |
+| **Security detection** | Actor/service identity ref, action, target type, allow/deny, reason, timestamp | Raw passwords, tokens, session cookies. |
+| **Accountability / audit** | Authorized action, approver, policy/decision version, outcome, `evidenceRef` | Verbatim copy of mutated business objects. |
 
-Các nhu cầu này có thể cần **stores và retention khác nhau**. Không dùng “security audit” như lý do mặc định lưu mọi request body. Một audit event có thể **bảo vệ bằng opaque IDs và hành động**; còn tài liệu/bản ghi nghiệp vụ cần bảo quản tại **system of record** theo đúng record class.
+Each stream may warrant **separate storage and retention rules**. Never abuse `"security audit"` to hoard every request body. An audit log **records accountable decisions via opaque IDs and actions**, while business payloads live strictly inside the **system of record** governed by their record class.
 
-### Tách diagnostic khỏi business data
+### Separate Diagnostics from Business Stores
 
-Nếu đội support cần xem nội dung ticket để giải quyết yêu cầu, hãy dùng **ticket service với authentication, authorization, purpose và retention**. Đừng chuyển ticket content vào logging cluster vốn có quyền rộng hơn và lifecycle khác.
+When support agents must read ticket text to help customers, direct them to the **ticket service enforcing authentication, authorization, purpose, and retention**. Never funnel ticket bodies into central logging clusters carrying broader readers and mismatched retention.
 
-## 3. Vì sao log toàn bộ payload đi ngược data minimization?
+## 3. Why Full-Payload Logging Violates Data Minimization
 
-**Data minimization** áp dụng khi dữ liệu được **thu thập, chuyển tiếp, xử lý, lưu trữ và giữ lại**. Logging full payload tạo một lần thu thập thứ hai mà có thể **không có mục đích độc lập, phạm vi hoặc expiry được duyệt**.
+**Data minimization** governs **collection, forwarding, processing, storage, and retention**. Dumping full payloads performs a second unintended collection often **lacking an independent lawful purpose, field scope, or expiry**.
 
-### Sáu chiều vượt quá nhu cầu
+### Six Ways Full Logs Exceed Necessity
 
-1. **Fields:** log tất cả trường khi chỉ cần errorCode và route.
-2. **Granularity:** lưu giá trị email chính xác khi chỉ cần count invalid input.
-3. **Population:** bật debug toàn bộ người dùng khi chỉ cần synthetic reproduction.
-4. **Frequency:** log mọi request thành công thay vì metrics/sample metadata có kiểm soát.
-5. **Duration:** giữ raw event trong APM lâu hơn purpose nghiệp vụ.
-6. **Recipients/copies:** log phát sang SIEM, SaaS, backup, tickets và developer laptops.
+1. **Fields:** logging 30 columns when `errorCode` and `route` suffice.
+2. **Granularity:** recording exact email strings when invalid-format counters suffice.
+3. **Population:** turning on debug dumps for every user instead of reproducing synthetically.
+4. **Frequency:** logging every healthy request body rather than bounded metrics or minimal event metadata.
+5. **Duration:** keeping raw events inside APM far longer than the primary business purpose.
+6. **Recipients/copies:** fanning logs across SIEM, SaaS vendors, backups, tickets, and laptops.
 
-### Ví dụ so sánh
+### Side-by-Side Comparison
 
 ~~~text
-Raw log (KHÔNG NÊN):
+Raw log (AVOID):
   "Registration failed: request=<full customer object>"
   -> contact, address, credentials, preferences, free text
 
@@ -76,9 +76,9 @@ Minimized operational event:
   durationBucket=LT_100_MS
 ~~~
 
-**fieldRef** cho biết *trường nào sai*; không cần ghi *giá trị sai*. **requestRef** có thể linkable nên vẫn phải có quyền và retention phù hợp.
+`fieldRef` identifies *which field failed* without logging *the rejected value*. Because `requestRef` may stay linkable, guard it with appropriate access controls and TTLs.
 
-## 4. Sơ đồ luồng: một dòng log nhân thành nhiều bản sao
+## 4. Flow Diagram: One Log Line Spawns Many Copies
 
 ~~~mermaid
 flowchart TD
@@ -98,69 +98,69 @@ flowchart TD
   L -.->|"May not govern log copies"| I
 ~~~
 
-### Bản sao xuất hiện ở nhiều điểm
+### Copies Spawn Across Every Layer
 
-Đường truyền log có thể gồm **buffers, retries, spool files, dead-letter queues, object archives, retention tiers và external processors**. Redaction chỉ ở dashboard không xóa dữ liệu đã được ingest ở những tầng dưới.
+Logging pipelines weave through **ring buffers, retries, local spool files, DLQs, cold object archives, tiered backups, and SaaS processors**. Masking inside the search UI leaves raw bytes sitting untouched across lower tiers.
 
-### Ý nghĩa đối với quyền xóa
+### Impact on Deletion Rights
 
-Nếu một subject được approved deletion ở CRM, cần biết **log nào chứa personal data, record class và retention nào áp, valid hold có hay không và vendor copies**. Không suy “đã xóa tại source” thành “đã xóa toàn bộ raw traces”.
+When a data subject receives deletion approval in CRM, identify **which log stores hold personal bytes, matching record classes, retention rules, legal holds, and external processor copies**. Never confuse deleting from CRM with erasing raw traces everywhere.
 
-## 5. Threat model: kẻ tấn công và người dùng hợp pháp quá quyền
+## 5. Threat Model: Attackers and Overprivileged Authorized Users
 
-Log là **nguồn dữ liệu tập trung** và thường có audience rộng hơn application database. Rủi ro không chỉ do hacker xâm nhập:
+Centralized logs collect sensitive streams frequently visible to wider audiences than primary databases. Threats include non-malicious internal readers too:
 
-| Tác nhân/điểm tiếp cận | Tình huống | Rủi ro |
+| Actor / access surface | Scenario | Risk |
 | --- | --- | --- |
-| **Developer có quyền log search** | Không có quyền đọc DB khách hàng nhưng search raw contact | Bypass purpose/least privilege. |
-| **Support vendor** | Được cấp APM access để xử lý lỗi | Nhận dữ liệu ngoài hợp đồng/SaaS feature scope. |
-| **Stolen APM API key** | Truy xuất full request bodies | Credential + personal data disclosure. |
-| **Insider** | Xuất CSV logs hàng loạt | Massive exfiltration, difficult audit. |
-| **Cross-tenant viewer** | Shared dashboard lọc tenant không đúng | Metadata/payload của tenant khác lộ. |
-| **Build/report viewer** | CI artifact chứa token/body | Secrets và PII lan sang development users. |
-| **Log ingestion path** | Message chứa newline/JSON control chars | Log injection, forged audit entries hoặc parse confusion. |
-| **AI incident assistant** | Ingest logs làm prompt/tool context | Raw data tới model provider hoặc output mới. |
+| **Developer with log search** | Lacks customer DB access yet searches raw contacts in logs | Bypasses purpose and least privilege. |
+| **Support vendor** | Receives APM UI access for troubleshooting | Gains uncontracted data outside SaaS scope. |
+| **Leaked APM API key** | Queries indexed full request bodies | Joint credential and personal data breach. |
+| **Malicious insider** | Bulk-exports raw CSV logs | High-volume exfiltration hard to audit. |
+| **Cross-tenant viewer** | Shared dashboard misfilters tenants | Leaks neighboring tenants' metadata/payloads. |
+| **CI build/report viewer** | Test logs print tokens and request bodies | Secrets and PII spread to devs and contributors. |
+| **Log ingestion parser** | Input embeds newlines or JSON control characters | Log injection, forged audit lines, parser bugs. |
+| **AI incident assistant** | Consumes raw logs inside prompts/tools | Ships raw customer records to AI vendors/outputs. |
 
-### Quyền đọc log phải là một quyết định riêng
+### Reading Logs Requires Separate Authorization
 
-Một principal có quyền xem **latency và error codes** không mặc định có quyền xem **contact, payment fields hay identity documents**. Thậm chí nếu log đã masked, **correlation IDs, IP, user IDs, tenantRef và route** còn có thể liên kết với người thật.
+Holding permission to view **latency and status codes** never implies authority to read **contacts, payment refs, or ID numbers**. Even masked logs preserve **correlation IDs, IPs, `userRef`s, `tenantRef`s, and routes** capable of linking back to people.
 
-## 6. Phân loại nội dung log theo dữ liệu thật
+## 6. Classify Log Content by Actual Bytes
 
-Tên event “TECHNICAL_DEBUG” hoặc “INTERNAL_LOG” không tự làm nội dung ít nhạy cảm. Phân loại phải dựa **trường, nội dung, khả năng liên kết, mục đích và recipient**.
+Event labels like `"TECHNICAL_DEBUG"` or `"INTERNAL_LOG"` never make contents safe. Classify by **fields, byte content, linkability, purpose, and recipients**.
 
-| Dữ liệu xuất hiện trong log | Ví dụ | Kiểm soát |
+| Data appearing in logs | Examples | Required control |
 | --- | --- | --- |
-| **Authentication secrets** | Bearer token, API key, password, cookie, OTP | Không thu thập; rotate/revoke nếu đã lộ. |
-| **Direct identifiers** | Email, phone, government ID, customer name | Thường loại khỏi operational logs. |
-| **Sensitive content** | Medical note, complaint, KYC document, ticket free text | Không dump raw; dùng restricted SoR. |
-| **Financial/payment** | Account numbers, full card data, payment references | Bảo vệ theo applicable rules, tránh full credential/payment secrets. |
-| **Location/device** | Precise GPS, IP, device fingerprint | Có thể linkable; giảm độ chính xác/mục đích. |
-| **Business confidential** | Pricing, contract terms, source code, internal keys | Field-level access và retention. |
-| **Operational metadata** | Result status, route template, latency | Chỉ ghi những trường cần; vẫn có metadata sensitivity. |
-| **Pseudonymous identifiers** | userRef, HMAC mapping, trace ID | Không tự xem là anonymous; quản lý key/linkability. |
+| **Authentication secrets** | Bearer tokens, API keys, passwords, cookies, OTPs | Never collect; rotate/revoke immediately if logged. |
+| **Direct identifiers** | Emails, phones, national IDs, customer names | Exclude from routine operational logs. |
+| **Sensitive content** | Medical notes, complaints, KYC docs, ticket text | Never dump raw; inspect inside restricted SoR. |
+| **Financial / payment** | Account numbers, full card data, payment refs | Protect per applicable rules; never log payment secrets. |
+| **Location / device** | Exact GPS, IPs, device fingerprints | Often linkable; limit precision and purpose. |
+| **Business confidential** | Pricing, contracts, proprietary code, internal keys | Enforce field-level ACLs and retention. |
+| **Operational metadata** | Outcomes, route templates, duration buckets | Emit strictly needed fields; still govern metadata. |
+| **Pseudonymous IDs** | `userRef`, HMAC tokens, trace IDs | Never assume anonymous; govern key & linkability. |
 
-### Labels cần lan truyền qua logging
+### Propagate Sensitivity Across Logging Copies
 
-Nếu nguồn là **CONTACT/CONFIDENTIAL**, một exception dump raw source sang logging service cần **copy lineage, classification và access/retention decisions**, không thể ghi label INTERNAL chỉ vì sink có tên “logs”.
+When source fields carry `CONTACT`/`CONFIDENTIAL`, exception handlers dumping raw fields into log backends require **copy lineage, inherited sensitivity, and access/retention alignment**—never tag them `INTERNAL` simply because the sink says `"logs"`.
 
-## 7. Anti-pattern phổ biến: toString() toàn DTO/entity
+## 7. Common Anti-Pattern: Calling `toString()` on Full DTOs or Entities
 
-Lỗi đơn giản nhất là **log object** nhưng không biết toString() in những gì. Lombok @Data có thể sinh toString chứa mọi property; Java record mặc định có toString cho toàn components; serializer JSON có thể duyệt nested objects.
+The easiest mistake is **passing domain objects to loggers** without auditing `toString()`. Lombok `@Data` exposes every property; Java `record` prints all components; JSON mappers traverse whole object graphs.
 
 ~~~java
-// ANTI-PATTERN: có thể xuất mọi field và nested data.
+// ANTI-PATTERN: may emit every property and nested graph.
 log.info("CreateCustomer request={}", requestDto);
 
-// ANTI-PATTERN: dùng thư viện serialize làm message.
+// ANTI-PATTERN: serializing full object into log text.
 log.debug("Update payload {}", objectMapper.writeValueAsString(dto));
 ~~~
 
-### Vấn đề không chỉ ở field hiện tại
+### Future Schema Drift Silently Breaks Controls
 
-Hôm nay DTO chỉ có **status**, tuần sau thêm **email, accessToken hoặc identityDocumentRef**. Logger cũ không đổi code nhưng bắt đầu leak dữ liệu mới (**schema drift**). Vì vậy **denylist redact riêng tên password** thường không đủ.
+Today a DTO carries only `status`; next month someone adds `email`, `accessToken`, or `identityDocumentRef`. Legacy log lines begin leaking new fields without touching logging code (**schema drift**). That makes **denylist redaction targeting `"password"` fragile**.
 
-### Mẫu thay thế
+### Safer Alternative
 
 ~~~java
 log.info(
@@ -172,43 +172,43 @@ log.info(
 );
 ~~~
 
-**safeRequestRef** là **opaque ID** được server sinh hoặc xác thực theo policy; không dùng email làm correlation key. Fieldset ở mẫu thay thế có thể được review và test độc lập.
+`safeRequestRef` is a **server-generated or verified opaque ID**—never log emails as correlation keys. Keep the approved fieldset strict, versioned, and independently testable.
 
-## 8. Anti-pattern: HTTP body logging trên gateway/filter
+## 8. Anti-Pattern: HTTP Body Logging in Gateways and Filters
 
-Một filter ở gateway có thể ghi **mọi service**, gồm routes nhận **password, reset token, file upload, payment data, raw support notes hoặc signed URL**. Nó nhân rủi ro theo chiều rộng toàn nền tảng.
+One global gateway filter logs traffic across **every service**, capturing routes handling **passwords, reset codes, document uploads, payments, private support messages, and signed URLs**—multiplying exposure platform-wide.
 
-### Vấn đề kỹ thuật
+### Technical Pitfalls
 
-- **Request body chỉ có thể đọc một lần** ở một số luồng; wrapper/caching sai gây lỗi hoặc tăng memory.
-- **Response body** có thể rất lớn, chứa tài liệu binary hoặc PII mà service downstream không ngờ bị log.
-- **Multipart uploads** có thể chứa identity images, hợp đồng, audio.
-- **Header dumps** làm lộ Authorization, Cookie, Set-Cookie, proxy auth headers.
-- **Query string và URI path** đôi khi chứa email, access tokens, reset codes.
-- **Streaming/SSE/WebSocket/gRPC** có payload khác biệt, không nên sao chép vào logger theo mặc định.
-- **Compression/encryption** có thể khiến log raw hoặc decoded copies không nhất quán và khó kiểm.
+- **Single-read request streams:** careless caching/wrapping buffers bodies in RAM, risking OOMs or stream corruption.
+- **Unbounded responses:** large payloads leak binary attachments or unexpected PII downstream.
+- **Multipart uploads:** pull ID photos, contracts, and audio blobs into text logs.
+- **Header dumps:** expose `Authorization`, `Cookie`, `Set-Cookie`, and proxy auth credentials.
+- **Query strings and paths:** carry emails, OAuth codes, and reset links directly.
+- **Streaming / SSE / WebSocket / gRPC:** emit chunked payloads unsuited for verbatim capture.
+- **Compression / encoding:** log garbled compressed or inconsistent decoded fragments hard to inspect.
 
-### Thay thế
+### Safer Replacement
 
-Đo **HTTP method, route template đã chuẩn hóa, status, duration, request size bucket, result code, trace ID và dependency state**. Không log **full URL, full headers hay raw body**; route mẫu /users/{userRef} tốt hơn route path /users/customer@example.invalid.
+Record **HTTP method, canonical route template, status class, latency bucket, request size bucket, reason code, trace ID, and dependency state**. Omit **full URLs, raw headers, and bodies**—log `/users/{userRef}` rather than `/users/customer@example.invalid`.
 
-### Response timing
+### Investigating Specific Endpoints
 
-Nếu cần debug một route, ưu tiên **synthetic reproduction**, kiểm schema/validation-rule IDs và **feature-specific approved instrumentation**. Không bật full body capture ở global gateway chỉ để nghiên cứu một lỗi lẻ.
+Troubleshoot tricky routes via **synthetic reproduction**, validation rule IDs, and **narrow feature-scoped instrumentation**. Never flip on global gateway body capture just to chase a single defect.
 
-## 9. Anti-pattern: log raw payload khi gặp exception
+## 9. Anti-Pattern: Dumping Raw Payloads Inside Exception Paths
 
-Lúc có lỗi, developers thường thêm logger in full message hoặc exceptions với ex.getMessage() chứa user-supplied values. Lỗi **parse/validation/bind** đặc biệt nguy hiểm vì logging lại chính input không đáng tin.
+On failure paths, engineers log full incoming JSON or echo `ex.getMessage()` filled with user inputs. **Parse, validation, and binding exceptions** are especially hazardous because they print untrusted attacker or customer strings verbatim.
 
 ~~~java
-// ANTI-PATTERN: raw value trong exception message.
+// ANTI-PATTERN: raw payload inside error log.
 log.error("Cannot parse customer payload: {}", rawJson, error);
 
-// ANTI-PATTERN: test log toàn response invalid.
+// ANTI-PATTERN: dumping entire external error response.
 log.error("External API failed, response={}", responseBody);
 ~~~
 
-### Mẫu log thay thế
+### Safer Error Event
 
 ~~~java
 log.warn(
@@ -222,49 +222,49 @@ log.warn(
 );
 ~~~
 
-### Stack trace có thể vẫn rò thông tin
+### Stack Traces Still Leak Context
 
-Không đủ chỉ bỏ rawJson khỏi argument nếu **exception message/causes** có credential, URI, SQL bind value hoặc sensitive field. Cần **exception normalization**, kiểm logging của framework/SDK và lưu **safe reason code + restricted diagnostic evidence** nếu thực sự cần.
+Dropping `rawJson` from arguments fails if **exception messages or nested causes** preserve passwords, JDBC URIs, SQL bind literals, or offending inputs. Apply **exception normalization**, inspect dependency loggers, and pair **safe reason codes** with isolated restricted evidence strictly when warranted.
 
-## 10. Anti-pattern: tin rằng log level DEBUG/TRACE là an toàn
+## 10. Anti-Pattern: Believing `DEBUG` or `TRACE` Levels Make Logging Safe
 
-Log level chỉ điều khiển **khi nào emit** chứ không kiểm định **nội dung được phép thu thập**.
+Log levels control **emission frequency**, never **data sensitivity compliance**.
 
-| Quyết định sai | Vì sao |
+| Flawed justification | Why it fails |
 | --- | --- |
-| “TRACE chỉ có trên QA” | QA có thể chứa production-derived PII và CI artifacts. |
-| “DEBUG không bật ở production” | Feature flag có thể bật tạm; production incident thường là lúc log nhiều nhất. |
-| “Log rotated sau 1 ngày” | Collector, SIEM, vendor, backup có retention khác. |
-| “Chỉ developer xem logs” | Developer access có thể rộng hơn app actor permissions. |
-| “Đã tắt DEBUG” | Data đã ingest trước đó không tự xóa. |
-| “Exception path hiếm nên log body được” | Chính malformed input có thể chứa secrets và attacker-controlled strings. |
+| `"TRACE only runs in QA"` | QA frequently holds prod-derived PII and uploads public CI artifacts. |
+| `"DEBUG stays off in production"` | Feature flags flip during outages right when traffic spikes. |
+| `"Logs rotate daily locally"` | Collectors, SIEMs, APM vendors, and backups keep copies far longer. |
+| `"Only developers see logs"` | Developer log access often exceeds production role grants. |
+| `"We turned DEBUG back off"` | Previously ingested raw payloads stay indexed until disposed. |
+| `"Exceptions are rare so dumping bodies is fine"` | Malformed inputs carry active secrets and attacker injection strings. |
 
-### Quy tắc kỹ thuật
+### Core Engineering Rule
 
-**Data-safe logging phải đúng ngay ở tầng lập event**, không dựa vào log level. Mỗi level có thể **chứa nhiều hay ít sự kiện**, nhưng không được âm thầm bỏ qua **field classification và allowlist**.
+**Build data-safe events at construction time**, independent of verbosity thresholds. Verbosity levels pick **which approved events emit**, never bypassing **field classification and allowlists**.
 
-## 11. Anti-pattern: ghi header, cookie, query string và URL nguyên vẹn
+## 11. Anti-Pattern: Logging Raw Headers, Cookies, Query Strings, and Full URLs
 
-Nhiều đội đã bỏ HTTP body logging nhưng vẫn log full URL và headers. Tuy nhiên **email trong path, reset token trong query, Authorization, Set-Cookie, signed download links và forwarded user identifiers** có thể đủ để nhận diện hoặc truy cập tài nguyên.
+Teams stop logging request bodies yet keep logging full URLs and HTTP headers—exposing **emails in paths, reset tokens in query strings, `Authorization` headers, `Set-Cookie` values, signed URLs, and forwarded identity headers**.
 
-| Thành phần | Ví dụ rủi ro | Cách thay |
+| Element | Exposure risk | Safe alternative |
 | --- | --- | --- |
-| **Authorization header** | Bearer token còn hiệu lực | Không log, kể cả phần cuối token. |
-| **Cookie / Set-Cookie** | Session ID và refresh token | Không log cookie values. |
-| **Full path** | /users/alice@example.invalid | Route template /users/{userRef}. |
-| **Query string** | code, access_token, email, search terms | Allowlist tên tham số vô hại nếu cần, không raw values. |
-| **Location header** | URL có session/grant data | Phân loại và chỉ log redirect category/status. |
-| **Signed URL** | Quyền đọc object tới khi expiry | Không ghi full capability, rotate/revoke nếu lộ. |
-| **Forwarded headers** | User-provided identities/host chain | Chỉ dùng trusted proxy canonical fields, tránh phản chiếu raw. |
-| **User-Agent** | Có thể rất dài, attacker-controlled | Client family classification hoặc bounded trusted parse. |
+| **`Authorization` header** | Live bearer credentials | Never log, not even trailing characters. |
+| **`Cookie` / `Set-Cookie`** | Active session & refresh tokens | Exclude cookie values outright. |
+| **Full path** | `/users/alice@example.invalid` | Canonical route template `/users/{userRef}`. |
+| **Query string** | `code`, `access_token`, emails, search queries | Log allowlisted non-sensitive parameter names if needed—zero raw values. |
+| **`Location` header** | Redirects carrying auth codes or grants | Log redirect category and status class only. |
+| **Signed URL** | Live bearer access to cloud objects | Never emit raw signed URLs; revoke/rotate if leaked. |
+| **Forwarded headers** | Untrusted spoofed identity/host chains | Parse trusted proxy canonical fields only; never echo raw. |
+| **`User-Agent`** | Unbounded attacker string | Classify client family or enforce strict bounded parsing. |
 
-### Lưu ý với IP và địa chỉ mạng
+### Note on IP Addresses and Network Identifiers
 
-IP, geolocation và network identifiers có thể cần cho **security detection**, nhưng vẫn là dữ liệu có thể linkable. Quyết định **collect/not collect, granularity, retention, viewer roles và storage** phải theo approved security use case; không suy “network metadata luôn an toàn”.
+IPs, coarse geolocation, and device hints may support **security detection**, yet remain personally linkable. Bound **collection, precision, retention, access roles, and storage** strictly to approved security purposes—never declare network metadata automatically harmless.
 
-## 12. Anti-pattern: SQL bind value logging và truy vấn chứa PII
+## 12. Anti-Pattern: SQL Bind Parameter Logging and PII Queries
 
-Logging SQL có hai tầng: **statement structure** và **bound parameter values**. Ngay cả khi SQL dùng parameter binding chống injection, bật TRACE cho JDBC/ORM binder vẫn có thể in **contactEmail, address, password reset token hoặc medical notes**.
+SQL diagnostics span two layers: **query structure** and **bound parameter literals**. Parameterized queries block SQL injection yet still leak **emails, street addresses, reset tokens, and clinical notes** whenever `TRACE` ORM binder logs fire.
 
 ~~~text
 Dangerous diagnostic example:
@@ -280,24 +280,24 @@ Safer diagnostic:
   traceRef=opaque-trace-17
 ~~~
 
-### Các vị trí cần kiểm
+### Surfaces to Audit
 
-- ORM bind parameter logs và debug SQL output của Hibernate.
-- JDBC datasource proxy / SQL monitoring agents.
-- Database slow query logs nếu driver gửi literal SQL hoặc stored procedure emits raw values.
-- Query trace/cache, BI SQL notebooks, data warehouse query history.
-- Error logs khi database từ chối constraint và exception message chứa input.
+- Hibernate SQL/bind debug loggers (`org.hibernate.orm.jdbc.bind`).
+- JDBC datasource proxies and SQL profiling agents.
+- DB slow-query logs when drivers inline literals or stored procs echo params.
+- BI notebook caches and warehouse query history views.
+- DB constraint violation errors echoing conflicting field values.
 
-### Không giấu lỗi bằng cách tắt mọi log
+### Troubleshoot Performance Without Losing Visibility
 
-Vẫn cần **query identity, execution plan category, row count bucket, latency, slow-query diagnosis và resource metrics**. Khi cần xem values để debug business logic, ưu tiên **test synthetic deterministic inputs** và so sánh bằng application-level invariant, không bật full bind logs cho toàn production.
+Keep capturing **canonical `queryRef`, execution plan shapes, row-count buckets, latency buckets, and resource telemetry**. To reproduce query logic bugs, run **deterministic synthetic fixtures** inside test environments rather than flipping bind logging on across production.
 
-## 13. Anti-pattern: log toàn message/event và DLQ payload
+## 13. Anti-Pattern: Dumping Whole Broker Messages and DLQ Payloads
 
-Async messaging có nguy cơ đặc biệt vì **event được phát lại**, có **before-image** và nhiều consumers không cùng mục đích.
+Asynchronous event streams heighten risk because **events replay repeatedly**, hold **before-images**, and fan out across consumers carrying disparate purposes.
 
 ~~~java
-// KHÔNG NÊN: log raw event toàn bộ khi deserialize thất bại.
+// AVOID: dumping raw event objects when deserialization fails.
 try {
     handle(event);
 } catch (Exception ex) {
@@ -306,7 +306,7 @@ try {
 }
 ~~~
 
-### Thay đổi event contract
+### Minimized Event Telemetry
 
 ~~~json
 {
@@ -322,50 +322,50 @@ try {
 }
 ~~~
 
-Đây là **operational event minh họa**, không mang full message body. Không ghi entire Kafka key nếu key là email/phone; partition/offset có thể là operational references nhưng vẫn cần đúng access scope.
+This illustrative operational event **omits full payloads**. Never print Kafka message keys holding emails or phone numbers; guard partition/offset pointers within authorized scopes too.
 
-### DLQ không phải vùng miễn quy định
+### Dead-Letter Queues Are Not Compliance Exemptions
 
-DLQ payload có thể được lưu để **reprocess** theo policy, nhưng cần **classification, owner, access, retention, valid hold, deletion/correction reconciliation và recipient review**. Không nhân bản DLQ message vào log entry mỗi lần retry; dùng **eventId, schemaRef, reasonCode** để định vị message trong restricted store khi có quyền.
+DLQ messages stored for **reprocessing** still require **classification, owners, access bounds, retention clocks, active holds, deletion/correction tracking, and recipient controls**. Never reprint DLQ bodies into application logs on every retry attempt—emit `eventId`, `schemaRef`, and `reasonCode` pointing back to restricted DLQ storage for authorized operators.
 
-## 14. Anti-pattern: ghi dữ liệu nhạy cảm vào trace spans và baggage
+## 14. Anti-Pattern: Putting Sensitive Data into Trace Spans and Baggage
 
-Tracing phục vụ **dependency timing, topology, error/call chain**. Một span có thể đi qua nhiều services và được export ra SaaS. Nếu gắn **request body, email, user token, file content** vào attributes, trace trở thành một data pipeline khác.
+Distributed tracing measures **topology, timing, and call chains**. Spans cross dozens of internal hops and stream out to SaaS APMs. Dumping **request bodies, emails, tokens, or file snippets** into span attributes turns tracing into an ungoverned secondary warehouse.
 
-### Span attributes đề xuất
+### Recommended vs. Prohibited Span Attributes
 
-| Nên cân nhắc | Không đưa vào mặc định |
+| Safe to consider | Keep out by default |
 | --- | --- |
-| http.request.method | http.request.body |
-| http.route (template đã canonical) | URL có query secret/raw user path |
-| http.response.status_code | response JSON/body |
-| service.name, peer serviceRef | Authorization, Cookie |
-| operationName, outcome, reasonCode | customer.email, identityDoc, support message |
-| duration bucket, error category | raw exception message nếu chứa input |
-| trusted tenant category/ref nếu approved | actor-supplied tenant header không kiểm |
+| `http.request.method` | `http.request.body` |
+| `http.route` (canonical template) | Raw URLs holding query secrets or user emails |
+| `http.response.status_code` | Response JSON or payloads |
+| `service.name`, peer `serviceRef` | `Authorization`, `Cookie` |
+| `operationName`, outcome, `reasonCode` | `customer.email`, `identityDoc`, support messages |
+| Latency buckets, error categories | Unfiltered exception messages holding user strings |
+| Trusted `tenantRef` where approved | Unvalidated client-supplied tenant headers |
 
-### Baggage và propagation headers
+### Baggage and Propagation Headers
 
-**Trace baggage** có thể truyền qua downstream calls/organizations; không dùng nó làm kênh chứa **contact, access tokens hoặc sensitive labels đã được mã hóa bằng Base64**. Baggage thường dễ được copy/sampled/logged hơn application DB; chỉ propagate **opaque, bounded, approved values**.
+**Trace baggage** rides downstream HTTP calls across service and vendor borders; never stash **contacts, access tokens, or Base64-encoded personal attributes** inside baggage. Baggage gets copied, sampled, and logged even more aggressively than DB rows—propagate strictly **opaque, size-bounded, approved tokens**.
 
-### Sampling không biến sensitive data thành an toàn
+### Sampling Never Legalizes Raw Leaks
 
-Giảm sample từ 100% xuống 1% làm giảm số copies, nhưng một trace vẫn có thể chứa raw credential. **Content policy phải đúng trước sampling**. Sampling giúp cost/volume, không thay classification và allowlist.
+Dropping trace sampling from 100% to 1% cuts volume yet still exfiltrates live credentials whenever sampled. Enforce **strict allowlists prior to sampling**—sampling tunes cost, not privacy compliance.
 
-## 15. Anti-pattern: log free text, file uploads và binary payload
+## 15. Anti-Pattern: Logging Free Text, File Uploads, and Binary Payloads
 
-Những trường như **message, notes, attachments, prompts, transcription, OCR text** là nguồn dữ liệu khó dự báo, có thể chứa **personal information, secrets, health/financial details hoặc confidential contracts**.
+Unstructured **messages, notes, file attachments, prompts, audio transcripts, and OCR text** routinely conceal **PII, passwords, financial/medical notes, and confidential contracts**.
 
-### Các nguy cơ đặc thù
+### High-Risk Unstructured Traps
 
-1. **Người dùng tự nhập secrets:** một hỗ trợ viên hoặc khách hàng dán token vào ticket.
-2. **Binary logging:** file PDF, image hoặc audio bị base64 hóa rồi đưa vào JSON log.
-3. **OCR:** extracted text chứa identifiers, bản scan và metadata vẫn nằm ở file store.
-4. **AI prompts:** RAG retrieves sensitive excerpts, debug trace lưu full context.
-5. **Free-text error:** validation log in cả input đã bị từ chối.
-6. **Redaction regex** khó bắt nonstandard names, multilingual inputs và encoded values.
+1. **Users paste secrets:** customers or support staff drop bearer tokens straight into ticket descriptions.
+2. **Binary JSON dumps:** PDFs, scans, or audio Base64-encoded right inside error logs.
+3. **OCR extractions:** extracted text copies ID numbers into search indexes while originals sit elsewhere.
+4. **AI prompt traces:** RAG fetches sensitive paragraphs and dumps rendered contexts into telemetry.
+5. **Validation errors:** rejection logs print the entire invalid input paragraph.
+6. **Regex blindness:** non-ASCII names, multilingual formats, and nested encodings breeze right past denylists.
 
-### Safe logging contract cho file
+### Minimal File Upload Event Contract
 
 ~~~json
 {
@@ -380,32 +380,32 @@ Những trường như **message, notes, attachments, prompts, transcription, OC
 }
 ~~~
 
-Không log **filename nguyên bản** nếu có PII hoặc secret; media type và size bucket vẫn cần đánh giá tính cần thiết và độ tin cậy (file-supplied MIME có thể bị giả).
+Omit **original user filenames** capable of embedding customer names or secrets; vet whether `detectedMediaType` and size buckets are truly needed and trust server-inspected MIME signatures over client headers.
 
-## 16. Anti-pattern: ghi dữ liệu AI/LLM/RAG để “tune model”
+## 16. Anti-Pattern: Logging AI/LLM/RAG Inputs and Outputs to "Tune Models"
 
-AI workflow thường có **user message, retrieved passages, tool calls, structured output, raw prompts và evaluation data**. Full AI trace logging có thể vượt xa những gì application được phê duyệt giữ, nhất là khi RAG truy xuất tài liệu khách hàng.
+AI orchestration flows pass **user messages, retrieved passages, tool parameters, structured outputs, raw prompts, and evaluation traces**. Dumping raw AI traces regularly captures far beyond diagnostic authority—especially once RAG retrieves restricted customer records.
 
-| Bề mặt | Raw data có thể xuất hiện | Thay thế |
+| Surface | Sensitive risk | Safer alternative |
 | --- | --- | --- |
-| **Prompt template render** | Customer names, messages, confidential context | Prompt templateRef và version, không rendered text. |
-| **Retrieved chunks** | KB/contract/identity excerpts | corpusRef, documentRefs đã đánh giá, retrieval count/buckets. |
-| **Tool inputs** | Account ID + parameters + access token | toolName, actionRef, sanitized schema/result code. |
-| **LLM response** | Phản hồi lặp lại sensitive input | Response category, outcome/quality signal, no raw text by default. |
-| **Evaluation dataset** | Real conversation/cases | Synthetic or reviewed minimized examples. |
-| **Provider telemetry** | Prompts/responses trong managed traces | Feature-specific data use/retention settings and contract review. |
+| **Rendered prompt** | Customer names, notes, confidential docs | Log `promptTemplateRef` + version, never rendered text. |
+| **Retrieved RAG chunks** | Excerpts from contracts, KBs, tickets | Log `corpusRef`, evaluated `documentRefs`, and chunk counts/buckets. |
+| **Tool invocations** | Customer IDs + queries + auth tokens | Log `toolName`, `actionRef`, schema validation result, error code. |
+| **Model response** | Completions repeating sensitive inputs | Log response class, latency, outcome signals—zero raw text by default. |
+| **Eval suites** | Live customer support transcripts | Use synthetic cases or reviewed anonymized sets. |
+| **Vendor telemetry** | Managed provider retaining prompts/outputs | Configure retention/zero-training flags and review contracts explicitly. |
 
-### Model improvement là mục đích khác
+### Model Improvement Is a Distinct Purpose
 
-Không tự coi **AI quality improvement** là một phần của application diagnostics đã được chấp thuận. Nếu muốn dùng real production conversations cho evaluation, cần quyết định **purpose, necessity, redaction, provider, access, storage, retention, withdrawal/deletion applicability** rõ ràng.
+Never fold **AI evaluation or fine-tuning** silently under operational troubleshooting. Using production interactions requires dedicated approvals spanning **purpose, necessity, redaction, vendor vetting, IAM, storage, retention, and subject deletion rights**.
 
-### Ảnh hưởng tới quyền xóa
+### Impact on Data Subject Deletion
 
-Một ticket đã xóa có thể còn **prompt traces, answer cache, embeddings hoặc evaluation reports**. Inventory phải coi chúng là derived copies với lifecycle/owner; không tuyên bố source deletion đã xử lý mọi AI artifacts.
+Erasing a support ticket leaves **prompt traces, response caches, vector embeddings, and eval spreadsheets** untouched unless tracked as derived copies with accountable lifecycle owners. Never equate deleting the ticket row with purging all AI derivatives.
 
-## 17. Anti-pattern: redaction ở dashboard sau khi dữ liệu đã ingest
+## 17. Anti-Pattern: Masking Only in the Search UI After Ingesting Raw Data
 
-Một số hệ thống che email khi hiển thị **log search UI**, nhưng raw value đã đi qua stdout, agent buffer và backend storage. Các log sink khác hoặc export API vẫn có thể đọc raw content.
+Dashboard redaction strips emails inside **browser search results** only after raw bytes traversed stdout, collector spools, central indexes, and backups—leaving export APIs and raw storage exposed.
 
 ~~~mermaid
 flowchart LR
@@ -418,43 +418,43 @@ flowchart LR
   F --> H["Unmasked data exposure"]
 ~~~
 
-### Thứ tự phòng vệ đúng
+### Proper Defense-in-Depth Order
 
-1. **Tránh tạo dữ liệu log không cần** ở application/SDK (most important).
-2. **Structured event allowlist** trong code/service boundaries.
-3. **Source-side sanitization** cho trường cần hiện nếu đủ điều kiện.
-4. **Collector ingestion policy** làm defense in depth, không bảo đảm tuyệt đối.
-5. **Backend IAM, tenancy, retention, encryption, export controls** cho residual metadata.
-6. **Synthetic canary tests** kiểm từng sink/backups nếu có quyền quan sát.
+1. **Eliminate unnecessary capture** inside applications and SDKs first (most impactful).
+2. **Enforce structured event allowlists** at service emission boundaries.
+3. **Sanitize at the source** whenever minimal values remain strictly justified.
+4. **Apply collector scrubbing** strictly as secondary defense-in-depth, never primary reliance.
+5. **Harden backends** via IAM, tenancy, retention, encryption, and export limits on remaining metadata.
+6. **Verify via synthetic canaries** across reachable sinks and archives.
 
-### “Masking at dashboard” chỉ là display protection
+### Display Masking Is Only Presentation Safety
 
-Nó có giá trị giúp người xem không thấy raw data, nhưng không phải bằng chứng đã **minimize collection hoặc delete stored copies**. Cần ghi nhận đúng layer được bảo vệ.
+UI masking stops shoulder-surfing or casual viewer reads, **not unnecessary collection or stored copies**—report scope honestly by exact layer.
 
-## 18. Redaction bằng denylist regex: hữu ích nhưng chưa đủ
+## 18. Regex Denylist Redaction: Useful Defense-in-Depth, Never Sufficient Alone
 
-Regex có thể phát hiện một số **email/phone/token formats**, nhưng có nhiều **encoding, nested fields, escaped JSON, Base64, Unicode variants, free text, key name tùy ý và binary content**. Chỉ thay chuỗi khớp regex dễ để lọt dữ liệu lạ.
+Regexes catch standard **emails, phones, or JWT headers**, yet routinely miss **URL encodings, nested fields, escaped JSON, Base64 blobs, Unicode tricks, free text, renamed keys, and binaries**.
 
-| Cơ chế | Ưu điểm | Hạn chế |
+| Approach | Strength | Weakness |
 | --- | --- | --- |
-| **Denylist field names** | Dễ triển khai bước đầu | Field mới/alias lạ bỏ sót. |
-| **Regex value patterns** | Có thể phát hiện một số leaks | False positive/negative, encoded payload. |
-| **Recursive JSON redaction** | Biết nested structure | Không bao phủ binary/free-text/unknown schema. |
-| **Allowlist safe event fields** | Mặc định không đưa raw body vào log | Cần contract/review/update theo use case. |
-| **No body capture at source** | Giảm tạo copy hiệu quả nhất | Debug phải có metadata/tests khác thay thế. |
-| **Collector-side scrub** | Chặn lỗi upstream như defense-in-depth | Data đã tới collector; khó chứng minh all buffers. |
+| **Field-name denylist** | Simple initial filter | Fails instantly on aliases and new keys. |
+| **Value regex patterns** | Catches common formats | Suffers false positives/negatives and breaks on encodings. |
+| **Recursive JSON scrubber** | Walks nested objects | Misses unstructured free text, unknown schemas, and binaries. |
+| **Safe-field event allowlist** | Blocks raw bodies by default | Requires maintaining schema contracts per use case. |
+| **Zero body capture at source** | Eliminates redundant copies upfront | Debugging relies on rich metadata and synthetic repro. |
+| **Collector-side scrubber** | Catches upstream bugs downstream | Raw bytes already left app boundaries and touched spool disks. |
 
-### Mặc định đúng khi schema thay
+### Safer Behavior Under Schema Drift
 
-Nếu DTO thêm trường **passportImageBase64**, một allowlist chỉ log eventName/outcome vẫn không rò. Một denylist gồm password/email/phone có thể không thấy trường mới. Vì vậy **allowlist + no-body capture** ưu tiên hơn **redact everything by regex**.
+When someone adds `passportImageBase64` to a DTO tomorrow, a strict allowlist emitting only `eventName` and `outcome` leaks zero bytes—whereas a denylist checking `password`/`email`/`phone` leaks the passport silently. **Default to allowlists + no-body capture.**
 
-### Fail-safe parser
+### Fail-Safe Redaction Parsers
 
-Nếu redaction parser gặp JSON không hợp lệ hoặc nested structure bất ngờ, đừng fallback sang raw string. **Drop non-allowlisted content, log parse reasonCode/size bucket**, hoặc quarantine trong store có authority nếu thực sự cần.
+When a log sanitizer hits malformed JSON or unexpected nesting, never fall back to emitting the raw string. **Drop non-allowlisted payloads immediately, emit bounded parse `reasonCode` and size bucket**, or isolate solely in restricted stores under valid authority.
 
-## 19. Structured event allowlist: dữ liệu nào thực sự được phép ghi?
+## 19. Structured Event Allowlists: Defining Permitted Log Fields Explicitly
 
-Định nghĩa một **logging event contract** như API schema: trường nào allowed, source nào trusted, validation và ownership ra sao.
+Treat **operational log events like versioned public APIs**: declare permitted keys, trusted origin sources, validation limits, and clear owners.
 
 ~~~yaml
 safeLogEventContract:
@@ -501,30 +501,30 @@ safeLogEventContract:
   sinkRef: OPERATIONAL_LOGS_RESTRICTED
 ~~~
 
-### Contract có thể thiếu một trường cần thiết
+### Expanding Contracts Safely
 
-Khi cần bổ sung field, phải có **reason, data category, source validation, viewer access, retention, copy graph và tests**. Không gắn full customer object chỉ vì dashboard cần filter theo tenant; có thể dùng **authorized tenantRef** ở scope hẹp hoặc aggregate theo service.
+Adding a field requires documented **necessity, data classification, trusted provenance, viewer ACLs, retention rules, copy lineage updates, and canary tests**. Never dump customer records just to filter dashboards by tenant—supply a narrowly scoped **authorized `tenantRef`** or service-level aggregates.
 
-## 20. Safe correlation ID và những hiểu lầm về hashing
+## 20. Safe Correlation IDs and Hashing Misconceptions
 
-Muốn truy vết request mà không log email, dùng **server-generated opaque requestRef/traceRef**. Hash hoặc mask không tự làm dữ liệu anonymous.
+Trace requests cleanly **without hashing customer emails**—generate **server-side opaque `requestRef` and `traceRef` tokens**. Hashing or masking rarely yields anonymity.
 
-| Cách | Rủi ro |
+| Pattern | Residual risk |
 | --- | --- |
-| **Log raw email** | Direct identifier và mục đích xử lý mới. |
-| **SHA-256(email)** | Email có entropy thấp; dictionary attack dễ link danh tính. |
-| **Salt cố định public** | Có thể brute-force hoặc link cross-system. |
-| **HMAC with protected key** | Hạn chế một số reverse/dictionary attacks nếu key an toàn; vẫn linkable/pseudonymous. |
-| **Random opaque ID** | Tốt cho correlation nếu mapping quyền hẹp và lifecycle phù hợp. |
-| **Mask partial email** | Vẫn có thể link tới một người trong small population. |
+| **Log raw email** | Direct personal identifier triggering secondary processing. |
+| **`SHA-256(email)`** | Low input entropy breaks rapidly via dictionary lookups and leaks links. |
+| **Static shared salt** | Exposed or brute-forceable across correlated systems. |
+| **Keyed HMAC with vaulted key** | Resists simple dictionary reversal while key stays secret; still linkable/pseudonymous. |
+| **Random opaque correlation ID** | Ideal when mapping access stays restricted with tight TTLs. |
+| **Partially masked email** | Easily re-identifies subjects across small cohorts. |
 
-### Nguyên tắc thực hành
+### Practical Rule
 
-**Không hash raw contact chỉ để đủ điều kiện log** nếu mục tiêu chỉ là biết request nào lỗi. Dùng **traceRef**; nếu cần link nhiều events cùng subject, thiết kế **approved pseudonymization domain, key separation, access và retention**. Tuyệt đối không dùng bearer token làm trace ID.
+**Never hash customer emails just to slip them into logs** when troubleshooting only needs to track request flows. Emit random opaque `traceRef` values; if cross-event subject analytics are genuinely authorized, design an explicit **pseudonymization domain with segregated keys, strict ACLs, and bounded retention**—and never put bearer tokens into `traceRef`.
 
-## 21. Spring Boot: service-level structured logging an toàn
+## 21. Spring Boot: Safe Service-Level Structured Logging
 
-Trong Spring Boot, một mẫu đơn giản là **log sự kiện có fieldset tĩnh hoặc enum đã review**, thay vì gửi DTO hoặc exception bất kỳ tới logger. Ví dụ sau không log request body.
+In Spring Boot, emit **fixed-fieldset events backed by reviewed enums** rather than forwarding DTOs or arbitrary exception strings to loggers. Example below logs zero request body content:
 
 ~~~java
 package com.example.dataprotection.logging;
@@ -553,8 +553,8 @@ public final class SafeSupportLogger {
         ReasonCode reasonCode,
         long durationMs
     ) {
-        // caller phải cung cấp requestRef được sinh/kiểm từ trusted context;
-        // raw user input không được đưa vào bất kỳ parameter nào.
+        // Callers must pass a requestRef generated or validated by trusted server context;
+        // never accept raw user input into any parameter.
         long bounded = Math.max(0, durationMs);
         String latencyBucket =
             bounded < 100 ? "LT_100_MS" :
@@ -572,17 +572,17 @@ public final class SafeSupportLogger {
 }
 ~~~
 
-### Điều kiện tin cậy
+### Trust Preconditions
 
-Ví dụ trên giả định **trustedOpaqueRequestRef** được sinh từ request correlation registry, không lấy nguyên bất kỳ header do client gửi. Nếu client được phép cung cấp request ID, cần validate **format/length/control characters**, không dùng nó như grant hoặc subject ID. Tên enum giúp ngăn nhập raw error messages vào reasonCode.
+`trustedOpaqueRequestRef` must come from internal correlation middleware rather than echoing untrusted client headers verbatim. If client trace headers are accepted, enforce strict **regex format, length limits, and control-character stripping**, never treating them as grants or subject IDs. Using enums blocks arbitrary exception strings from entering `reasonCode`.
 
-### Giới hạn của snippet
+### Scope Limitations
 
-Code không quản trị sinks, retention, log appenders, APM và log injection ở những logger khác. Nó là **một contract cục bộ**, cần kết hợp **global code review, configuration, runtime probes và data inventory**. Không tuyên bố cả ứng dụng không leak vì một helper safe.
+One clean helper does not govern external sinks, retention, log appenders, APMs, or log injection across other classes. Combine local contracts with **repo-wide static checks, runtime configuration audits, E2E probes, and sink inventories** before declaring applications clean.
 
-## 22. Spring MVC: đo HTTP requests mà không cache hoặc dump body
+## 22. Spring MVC: Measuring HTTP Requests Without Buffering or Dumping Bodies
 
-Với servlet stack, có thể dùng filter chỉ ghi **method, status, duration và safe request reference**. Tránh gọi **getReader/getInputStream** để copy body; tránh in raw URI/query/header. Route template nếu không lấy được trusted matched pattern thì sử dụng **route group** chung, không fallback full path.
+On servlet stacks, record only **method, status class, duration bucket, and server-side `requestRef`**. Never call `getReader()` or `getInputStream()` to cache payloads, and avoid raw URIs, queries, or headers. If canonical route patterns aren't cleanly exposed, emit generic **route groups** rather than falling back to full paths.
 
 ~~~java
 package com.example.dataprotection.logging;
@@ -617,9 +617,9 @@ public class MinimalHttpEventFilter extends OncePerRequestFilter {
             );
             int status = response.getStatus();
 
-            // Không log full path, query, headers, cookies hay body.
-            // request.getMethod() thuộc finite HTTP method set về mặt
-            // semantics, nhưng trong hệ thống thật vẫn nên canonicalize.
+            // Never log full path, query string, headers, cookies, or body.
+            // request.getMethod() maps semantically to a finite HTTP set,
+            // yet production filters still canonicalize untrusted values.
             String method = safeMethod(request.getMethod());
             String statusClass =
                 status >= 500 ? "5xx" :
@@ -648,45 +648,45 @@ public class MinimalHttpEventFilter extends OncePerRequestFilter {
 }
 ~~~
 
-### Lưu ý quan trọng với lifecycle
+### Important Filter Lifecycle Caveats
 
-Filter chỉ log sự kiện **sau khi chain xử lý xong**; nếu exception bị throw, finally vẫn chạy nhưng response status lúc đó có thể chưa phản ánh **final error response sau xử lý framework**, tùy filter order. Muốn metric chính xác, cần dùng **server metrics/interceptors phù hợp** và test error dispatch/asynchronous requests.
+Logging inside `finally` executes as the filter unwinds; depending on filter ordering, uncaught exceptions may see intermediate status codes prior to global exception mapping. Use **framework metrics hooks** for authoritative SLIs and verify behavior across async and error dispatches.
 
-### Không tự động đăng ký trong ví dụ
+### Registration Notes
 
-Class trên cần **FilterRegistrationBean hoặc cấu hình Spring component** phù hợp project. Không gắn rộng chỉ để copy raw headers. Các default access log của **container/ingress/proxy** là đường khác và vẫn cần riêng review.
+Register cleanly via `FilterRegistrationBean` or component configuration matching project boundaries without capturing raw headers. Separate **container, ingress, and proxy access logs** must also undergo independent minimization reviews.
 
-## 23. Cẩn trọng với Spring WebFlux, reactive body và streaming
+## 23. Caution with Spring WebFlux, Reactive Bodies, and Streaming
 
-WebFlux có **DataBuffer** và reactive publishers. Một decorator copy body để debug có thể **đọc trước, buffer vô hạn, phá backpressure hoặc leak memory**, chưa kể leak dữ liệu sang logs.
+WebFlux passes payloads through reactive **`DataBuffer` publishers**. Wrapping streams to tap bodies risks **consuming streams prematurely, blowing up memory, breaking backpressure**, and dumping payloads straight into logs.
 
-### Thiết kế phù hợp
+### Recommended Telemetry
 
-| Tình huống | Quan sát khuyến nghị |
+| Pattern | Safe observability fields |
 | --- | --- |
-| **Mono/Flux service call** | OperationRef, outcome, duration/error class. |
-| **SSE/streaming text** | Stream sessionRef, completion status, chunk count/duration bucket. |
-| **Multipart upload** | Validated media type, file size bucket, virus scan outcome. |
-| **WebSocket/gRPC stream** | Message type/schemaRef, count, error code; không full frames. |
-| **Client retries** | Attempt count, dependencyRef, retry reason, idempotencyRef. |
+| **`Mono` / `Flux` calls** | `operationRef`, outcome, latency bucket, error class. |
+| **SSE / streaming text** | `streamSessionRef`, completion outcome, chunk count / duration buckets. |
+| **Multipart uploads** | Server-verified media type, size bucket, malware scan result. |
+| **WebSocket / gRPC streams** | Message type/`schemaRef`, frame count, error code—no full frames. |
+| **Client retries** | Attempt index, `dependencyRef`, retry reason, `idempotencyRef`. |
 
-### Không lạm dụng doOnNext/doOnError
+### Avoid Abusing `doOnNext` and `doOnError`
 
-Logging mỗi item bằng **toString** hoặc cả throwable chain có thể ghi nhiều copies, làm chậm stream và bơm dữ liệu vào APM. Gắn **safe enums/IDs đã duyệt**, không log object payload mỗi tín hiệu.
+Logging every emitted item via `toString()` or dumping whole throwable chains replicates raw streams across APM, stalls throughput, and floods costs. Emit strictly **approved enums and safe refs**.
 
-### Asynchronous context
+### Asynchronous Context Hygiene
 
-Khi truyền requestRef trong Reactor Context, bảo đảm **không trộn tenant identifiers giữa requests**, không đẩy raw subject data vào MDC hoặc baggage. Test concurrent requests để phát hiện context bleed.
+When propagating `requestRef` inside Reactor `Context`, verify **zero cross-tenant MDC leaks or context bleed** under concurrent load. Never store raw personal data in MDC or trace baggage.
 
-## 24. Logging của HTTP clients và framework dependencies
+## 24. Logging Inside HTTP Clients and Dependency Frameworks
 
-Ngay cả khi application code không log body, **HTTP client wire logging, SDK verbose mode, retry library, database proxy, gateway middleware** có thể tự phát raw data.
+Even when application controllers stay clean, **wire loggers, verbose SDK flags, retry libs, SQL proxies, and gateway filters** quietly emit raw payloads underneath.
 
-### Kiểm kê config
+### Configuration Audit
 
 ~~~yaml
-# Ví dụ cấu hình Spring Boot minh họa ý định, không đủ bảo đảm
-# mọi thư viện không ghi raw payload; kiểm từng SDK/version.
+# Illustrative Spring Boot config showing intent; never guarantees
+# all third-party libraries suppress raw payloads—verify every SDK/version.
 logging:
   level:
     root: INFO
@@ -703,17 +703,17 @@ management:
       probability: 0.1
 ~~~
 
-### Tại sao cấu hình trên chưa phải compliance control hoàn chỉnh?
+### Why Config Alone Is Insufficient Control
 
-Tên logger khác theo **thư viện/phiên bản**. Spring Boot và Hibernate upgrade có thể đổi log categories; có thể còn **HTTP client của vendor, Netty wiretap, servlet container access logs, proxy và JDBC driver**. Sampling probability chỉ là **volume setting**, không loại sensitive fields. Cần **test log sinks thực tế** trong môi trường mô phỏng.
+Logger categories shift across **library releases**. Spring Boot or Hibernate upgrades rename keys, while **OkHttp interceptors, Netty wiretaps, Tomcat/Undertow access logs, envoy proxies, and JDBC drivers** log via separate paths. Sampling drops volume without eliminating fields—verify **live output across test sinks**.
 
-### Dependency review
+### Dependency Reviews
 
-Mỗi khi thêm **Feign/OkHttp/WebClient/Gateway/GraphQL/gRPC/Spring AI provider**, kiểm **request logging settings và default telemetry**. Không tin nhãn “safe logging enabled” nếu chưa thấy emitted fields sau update.
+Every addition or upgrade involving **Feign, OkHttp, WebClient, Gateway, GraphQL, gRPC, or Spring AI** requires checking default wire logging and telemetry behavior with fresh canary tests afterward.
 
-## 25. Exception normalization: lỗi có thông tin, nhưng không echo data
+## 25. Exception Normalization: Informative Errors Without Echoing Data
 
-Một nguyên tắc là ánh xạ **exception category → stable reason code**, không đưa arbitrary exception.getMessage() vào client hoặc log chung.
+Map **exception classes → stable reason codes** instead of echoing `exception.getMessage()` to clients or logs.
 
 ~~~java
 package com.example.dataprotection.logging;
@@ -731,7 +731,7 @@ public class SafeApiErrors {
     public ResponseEntity<Map<String, String>> invalidRequest(
         MethodArgumentNotValidException error
     ) {
-        // Không serialize FieldError.rejectedValue hay raw BindingResult.
+        // Never serialize FieldError.rejectedValue or raw BindingResult.
         return ResponseEntity
             .status(HttpStatus.BAD_REQUEST)
             .body(Map.of("code", "VALIDATION_FAILED"));
@@ -739,7 +739,7 @@ public class SafeApiErrors {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> unexpected(Exception error) {
-        // Error reporting riêng, metadata-only, không log error object bừa.
+        // Handle diagnostics separately via metadata-only events without dumping exceptions blindly.
         return ResponseEntity
             .status(HttpStatus.INTERNAL_SERVER_ERROR)
             .body(Map.of("code", "INTERNAL_ERROR"));
@@ -747,17 +747,17 @@ public class SafeApiErrors {
 }
 ~~~
 
-### Vì sao không log parameter error.getMessage()?
+### Why Never Log Raw `error.getMessage()`?
 
-Một library có thể đưa **rejectedValue, URL, SQL text hoặc serialized object** vào exception message. Để debug, sinh **requestRef/server trace + safe category** và liên kết restricted incident workflow nếu cần; không trả exception chain nguyên bản cho caller.
+Third-party libraries embed **rejected user inputs, signed URLs, SQL literals, or serialized JSON** directly inside exception strings. Pair **server-generated `requestRef` + bounded error category** for triage and store restricted forensics strictly under authority when genuinely required.
 
-### Production còn cần gì?
+### What Production Handlers Still Need
 
-Handler mẫu không gồm **security exception types, RFC-style problem details, localized messages, user-facing field refs, per-error metrics, precedence of framework handlers**. Không cắm global catch-all mà không kiểm **authentication/authorization semantics** của ứng dụng. Mục tiêu của snippet chỉ là minh họa **fail closed for data content**.
+Production APIs integrate **security exception handlers, RFC problem details, localized error messages, safe field refs, per-error metrics, and handler precedence rules**. Never install a global catch-all without validating authentication/authorization status codes. This example strictly demonstrates **failing closed on payload content**.
 
-## 26. Log injection: raw strings còn có thể giả mạo sự kiện
+## 26. Log Injection: Raw Strings Can Forge Audit Events Too
 
-Nếu ghi raw user input, kẻ tấn công có thể nhúng newline, control characters, JSON delimiters hoặc fake log format để **giả event SUCCESS, đổi traceRef hoặc làm parser hiểu sai**.
+Logging untrusted user inputs allows embedding newlines, control characters, or JSON delimiters to **forge fake `SUCCESS` lines, corrupt `traceRef`s, or break SIEM parsers**.
 
 ~~~text
 Untrusted support message:
@@ -765,7 +765,7 @@ Untrusted support message:
 
 Raw string concat in logs:
   log("support_message=" + userMessage)
-  -> nhiều dòng giống log riêng, gây nhiễu audit
+  -> emits forged log lines, polluting audit trails
 
 Safe event:
   event=SUPPORT_MESSAGE_VALIDATION
@@ -774,17 +774,17 @@ Safe event:
   requestRef=opaque-synthetic-22
 ~~~
 
-### Đường phòng vệ
+### Defenses
 
-- **Không log raw free-text** là phòng vệ tốt hơn việc cố escape mọi ký tự.
-- Field allowlist sử dụng **trusted enum and bounded format**; structured encoder chịu trách nhiệm escape.
-- Không dùng **MDC value từ untrusted headers** làm event identity.
-- Kiểm giới hạn kích thước, Unicode controls, newline và malformed JSON.
-- Audit integrity cần **append-only/access controls/event authenticity**, không nhờ output string nhìn có vẻ chuẩn.
+- **Refusing to log raw free text** protects better than chasing character escaping edge cases.
+- Enforce **trusted enums and bounded allowlisted types** serialized by structured JSON encoders.
+- Never populate **MDC keys from unvalidated user headers** as identity proof.
+- Enforce length caps, strip Unicode control/newline bytes, and guard malformed JSON.
+- Protect audit authenticity via **append-only stores, strict ACLs, and tamper protections** rather than relying solely on clean string formatting.
 
-## 27. Security audit không giống operational log
+## 27. Security Audits Differ From Operational Logs
 
-Security audit cần chứng minh **actor thực hiện action gì, trên đối tượng nào, khi nào, kết quả, thẩm quyền và policy version**. Full payload không cần cho đa số quyết định access/deletion.
+Security audit logs prove **which actor executed which action, against which resource, when, with what authority, outcome, and policy version**. Most access and deletion audits need zero raw payloads.
 
 ~~~json
 {
@@ -803,103 +803,103 @@ Security audit cần chứng minh **actor thực hiện action gì, trên đối
 }
 ~~~
 
-### Audit event vẫn nhạy cảm
+### Audit Events Stay Sensitive
 
-actorRef, targetAssetRef và purposeRef có thể tiết lộ **đối tượng, vụ việc hay quy trình riêng**. Audit stream cần **được phân loại, phân quyền độc lập với logs phổ thông, bảo vệ integrity và có retention/valid hold chính xác**.
+`actorRef`, `targetAssetRef`, and `purposeRef` reveal **employees, investigations, and business workflows**. Classify audit streams independently, restrict access strictly away from routine dev logs, enforce integrity, and bind exact retention and legal holds.
 
-### Không xóa toàn bộ audit trail khi một subject yêu cầu xóa
+### Do Not Wipe Whole Audit Trails on Subject Erasure Requests
 
-Cần review **record class, purpose, obligations/holds và effective restrictions**. Có thể giữ metadata audit được phép trong restricted store nhưng không dùng nó để truy xuất full profile ngoài mục đích; không tự giả định audit giữ vô hạn.
+Review **record classes, lawful purposes, statutory holds, and active restrictions** first. Lawful metadata audit entries may remain under restricted governance without serving as shortcuts to reconstruct deleted customer profiles—nor should audits default to infinite retention arbitrarily.
 
-## 28. Chính sách retention, access và deletion cho log stores
+## 28. Retention, Access, and Deletion Policies for Log Stores
 
-Logs là **dữ liệu với lifecycle**: có collection, replication, indexing, access, backup, archive và disposition. Điều này phải được quản trị bằng inventory và policy tương tự các asset khác.
+Logs are **governed datasets with lifecycles**: ingestion, replication, indexing, reads, backups, archives, and disposal. Inventory and govern them like any primary database.
 
-| Thành phần | Điều phải biết |
+| Component | Governance attributes required |
 | --- | --- |
-| **Source app/stdout** | Local files, container rotation, ephemeral disks, crashes. |
-| **Collector/agent** | Buffers, retries, temporary spool and TLS. |
-| **Central indexing** | Field labels, searchable access, tenants, exports, replicas. |
-| **APM/SIEM vendor** | Contract feature, region, subprocessors, retention/restore, AI features. |
-| **Cold archive** | Object versions, encryption keys, retention and valid holds. |
-| **Backup/DR** | Historical raw values, restore suppression and expiry. |
-| **Incident/forensic bundle** | Need-to-know access, distinct record class and review trigger. |
-| **CI/support exports** | Screenshot/CSV downloads, external recipients and local copies. |
+| **App / stdout** | Ephemeral local files, rotation limits, container disks, crash dumps. |
+| **Collector / agent** | Memory/disk buffers, retry queues, local spools, TLS config. |
+| **Central index** | Field classifications, query ACLs, tenant isolation, exports, replicas. |
+| **APM / SIEM SaaS** | Contracted features, regions, subprocessors, backups, AI integrations. |
+| **Cold archives** | Object versions, KMS keys, retention rules, legal holds. |
+| **Backups / DR** | Historical raw values, restore reconciliation, expiries. |
+| **Incident / forensic vaults** | Need-to-know ACLs, distinct record classes, review triggers. |
+| **CI / support exports** | Screenshots, CSVs, external recipients, local copies. |
 
-### Retention không phải con số chung
+### Retention Is Never a Single Arbitrary Day Count
 
-Không áp dụng một số ngày phổ quát cho mọi operational/audit/security log. **Thời hạn do approved purpose, record class, applicable obligations, holds, contract và risk** quyết định. Dù thời hạn ngắn, việc log raw secret một lần vẫn có thể là sự cố cần hành động ngay.
+Avoid slapping one universal TTL across operational, security, and audit logs. Determine retention by **approved purpose, record class, statutory/contract duties, legal holds, and risk**. Even with 24-hour rotation, logging a live secret triggers immediate incident response.
 
-### Deletion không chỉ gọi API purge ở một sink
+### Deletion Goes Beyond Purging One Search Index
 
-Một subject deletion/correction quyết định phải xét **logs chứa dữ liệu cá nhân, backups, vendor attestations, support copies và valid audit holds**. Kết quả nên được báo **VERIFIED_IN_SCOPE, RETAIN_RESTRICTED, PROVIDER_ATTESTED_WITH_LIMITATIONS hoặc UNKNOWN** thay vì “all logs deleted” khi chưa kiểm.
+Processing erasure or correction requires tracking **logs holding personal data, cold backups, vendor attestations, support exports, and valid audit holds**. Report granular outcomes—`VERIFIED_IN_SCOPE`, `RETAIN_RESTRICTED`, `PROVIDER_ATTESTED_WITH_LIMITATIONS`, or `UNKNOWN`—rather than pretending `"all logs deleted"` unverified.
 
-## 29. Quyền truy cập log: viewer roles, tenant isolation và export
+## 29. Log Access Control: Viewer Roles, Tenant Isolation, and Exports
 
-Nếu logs chứa identifiers hoặc thông tin security, **dashboard permissions, query API, saved searches, exports và administrative impersonation** cần quyền phù hợp.
+Whenever logs hold linkable identifiers or security trails, lock down **dashboards, search APIs, saved queries, CSV exports, and admin impersonation**.
 
-### Negative tests
+### Negative Authorization Tests
 
-| Actor | Request | Expected |
+| Actor | Attempt | Expected result |
 | --- | --- | --- |
-| **Developer service A** | Xem trace metadata của service A | Có thể được phép theo role. |
-| **Developer service A** | Export all tenant B contact payloads | Không có capability, nội dung raw không được thu thập. |
-| **Support vendor** | Tìm logs ngoài approved workspace | DENY. |
-| **Metrics viewer** | Đọc performance dashboard aggregate | Được phép nếu cohort/fields an toàn. |
-| **Security investigator** | Truy evidence có legal/incident scope | Approval/JIT/audit, không unlimited read-all. |
-| **Automation principal** | Download raw log archives | Deny trừ operation/purpose/owner approved. |
+| **Service A developer** | View trace metadata for Service A | Permitted per role if sanitized. |
+| **Service A developer** | Export Tenant B contact payloads | Unavailable capability; raw data never logged. |
+| **Support vendor** | Query logs outside approved workspace | `DENY`. |
+| **Metrics viewer** | Read aggregated performance dashboards | Allowed if cohorts/fields stay safe. |
+| **Security investigator** | Inspect legal/incident-scoped evidence | Requires approval, JIT, audit—never blanket read-all. |
+| **Automation principal** | Download raw log archives | Deny without explicit purpose/owner approval. |
 
-### Không trộn quyền của source với sink
+### Never Assume Source Permissions Transfer to Log Backends
 
-Một API route yêu cầu RBAC để đọc customer data, nhưng log backend có thể **không kiểm original API authorization**. Do đó phòng vệ quan trọng nhất vẫn là **không đưa raw customer payload vào sink**, kết hợp IAM ở sink để giới hạn metadata/evidence còn lại.
+Customer APIs enforce strict RBAC, yet central log search engines rarely mirror application ownership rules. The strongest boundary remains **blocking raw payloads from entering logs**, backed by sink IAM guarding remaining metadata.
 
-## 30. Vendor, SaaS và AI observability: dữ liệu đi đâu?
+## 30. Vendors, SaaS, and AI Observability: Where Do Logs Travel?
 
-Managed log/APM products là **data recipients**. Nếu SDK gửi raw body, tổ chức cần đánh giá **region, retention, access, subprocessors, backups, AI analytics, log sharing, training controls và deletion APIs**.
+Managed APM, SIEM, and error trackers are **external data recipients**. When SDKs transmit raw bodies, evaluate **regions, retention, staff access, subprocessors, backups, AI summaries, log forwarding, model training opt-outs, and erasure APIs**.
 
-### Chu trình review
+### Seven-Step Vendor Telemetry Review
 
-1. **Identify**: SDK/agent, service/feature, source and destination, data categories.
-2. **Minimize**: tắt full body/header collection, thu event fields đúng mục đích.
-3. **Classify**: cả metadata có thể linkable, đảm bảo protection floor.
-4. **Authorize**: contract/purpose/region/recipient/tenant scopes.
-5. **Verify**: synthetic canary ở actual exported traces/log index.
-6. **Retain/dispose**: kiểm policy, vendor backup/subprocessor limitations.
-7. **Monitor**: SDK upgrade hoặc AI feature enabled tạo flow mới.
+1. **Identify:** map SDKs, agents, enabled features, destinations, and data categories.
+2. **Minimize:** disable full body/header capture; ship purpose-aligned event fields only.
+3. **Classify:** evaluate linkable metadata and apply protection floors.
+4. **Authorize:** align contracts, purposes, regions, recipients, and tenant boundaries.
+5. **Verify:** inject synthetic canaries and inspect exported spans and remote indexes.
+6. **Retain/dispose:** audit TTL enforcement, vendor backups, and subprocessor limits.
+7. **Monitor:** trigger re-reviews on SDK upgrades or newly enabled vendor AI toggles.
 
-### Không đồng nhất “SOC/ISO compliant” với payload-safe
+### Do Not Confuse `"SOC/ISO Certified"` With Payload-Safe
 
-Một vendor có audit controls tốt vẫn có thể xử lý raw data **mà ứng dụng không cần gửi**. Assurance report không thay **data minimization ở source**. Vendor ACCEPTED deletion khác VERIFIED physical purge; có thể phải ghi status với giới hạn chứng minh.
+A certified vendor still stores raw PII or secrets whenever your app ships unnecessary payloads over their SDK. Compliance badges never excuse **missing source minimization**. Similarly, a vendor accepting a delete job differs from verified physical purging—document limitations candidly.
 
-## 31. Break-glass diagnostics: khi nào có thể cần dữ liệu chi tiết?
+## 31. Break-Glass Diagnostics: When Is Detailed Capture Justified?
 
-Có những sự cố khó tái hiện bằng metadata, nhưng giải pháp không nên là **bật ghi toàn bộ payload cho mọi user**. Nếu thực sự phải xử lý một nội dung cụ thể, nên coi đó là **quy trình data access/temporary diagnostic capture có thẩm quyền**, không phải một log level thông thường.
+Complex defects occasionally outwit metadata logs—yet the fix is never **turning on raw body capture globally**. Treat temporary content inspection as a **governed, privileged diagnostic capture**, never a casual log level.
 
-### Điều kiện tối thiểu
+### Mandatory Guardrails
 
-| Control | Câu hỏi bắt buộc |
+| Guardrail | Question to verify |
 | --- | --- |
-| **Necessity proof** | Vì sao synthetic reproduction, schemaRef, reasonCode, trace và bounded metadata chưa đủ? |
-| **Authority** | Ai có quyền quyết định thu nội dung, theo policy/record class và applicable obligations nào? |
-| **Scope** | Một case/asset/ref nào, field nào, recipient nào, có cần toàn body hay chỉ snippet đã kiểm? |
-| **Collection gate** | Ứng dụng có cơ chế **deny-by-default** và không bật global logging không? |
-| **Duration** | Capture bắt đầu/kết thúc thế nào, có auto-disable và review trigger? |
-| **Storage** | Vào restricted evidence store chứ không fan-out qua stdout/APM thông thường? |
-| **Access** | JIT/least privilege, purpose-limited reads, audit và two-person controls khi phù hợp? |
-| **Disposition** | Kết thúc case thì giữ/xóa theo record class, valid hold, vendor copies? |
-| **Verification** | Có test capture không vượt scope và không rò sang operational logs? |
+| **Necessity proof** | Why fail synthetic repro, `schemaRef`, `reasonCode`, and minimal tracing? |
+| **Authority** | Who authorizes capture under applicable policies, record classes, and obligations? |
+| **Scope** | Exact case, asset, `requestRef`, fields, recipients—snippet vs. whole payload? |
+| **Collection gate** | Does code fail closed (`deny-by-default`) prohibiting global body capture? |
+| **Duration** | How does capture start, auto-expire, and alert for review? |
+| **Storage** | Does capture write strictly to a restricted vault rather than fanning via stdout/APM? |
+| **Access** | Enforces JIT, least privilege, purpose-bound reads, auditing, and dual control? |
+| **Disposition** | How do captured artifacts purge or transition under holds at case close? |
+| **Verification** | Are tests proving captures respect bounds and never spill into operational logs? |
 
-### Ưu tiên thay thế
+### Preferred Escalation Ladder
 
-**Dùng synthetic fixture → tái tạo lỗi ở staging cô lập → metadata/tracing safe → sự kiện có field-specific validation → tạm quan sát approved minimal content nếu không còn cách khác**. Không có approval nội bộ nào được tự động miễn các yêu cầu pháp luật/hợp đồng hoặc cho phép thu thập dữ liệu ngoài quyền.
+**Synthetic reproduction → isolated staging debugging → safe metadata/tracing → field-specific validation events → scoped, approved temporary diagnostic capture solely as last resort.** Internal approvals never override statutory duties or unauthorized scope.
 
-### Khác forensic evidence
+### Separate Diagnostic Captures From Forensic Evidence
 
-Trong điều tra bảo mật, có thể có **evidence preservation/hold** hợp lệ. Dù thế, raw content nên ở **restricted evidence workflow với chain of custody và access auditing**, không copy vào mọi application log chỉ vì đang có incident.
+Security investigations sometimes require lawful **evidence preservation/holds**. Isolate raw forensic captures inside **restricted evidence vaults with chain of custody and auditing**—never flood ordinary application logs just because an incident is open.
 
-## 32. Policy YAML: logging bảo vệ dữ liệu theo allowlist
+## 32. YAML Policy: Allowlist-Driven Data-Safe Logging
 
-Ví dụ mô hình chính sách dưới đây nối **data classes, event contracts, allowed fields, sinks, effective verification và lifecycle**. Đây là **policy-as-data để minh họa**, không phải cấu hình tự được Spring Boot hay Logback thực thi.
+The policy model below links **data classes, event schemas, permitted fields, sinks, live verification, and lifecycles**. It is **illustrative policy-as-data**, not auto-executed by Spring Boot or Logback.
 
 ~~~yaml
 safeLoggingPolicy:
@@ -988,13 +988,13 @@ safeLoggingPolicy:
     - security_incident_or_detected_canary_leak
 ~~~
 
-### Policy và code phải cùng định nghĩa
+### Pair Policies With Enforcement Code
 
-YAML có trường **forbidRaw...** chỉ là yêu cầu. Cần **lint/static checks, runtime instrumentation, log encoder/appenders, SDK settings, correlation ID validation, collector tests, IAM và audit** để enforce. Policy không có proof không tự làm pipeline an toàn.
+Writing `forbidRaw...` inside YAML merely states intent. Back it with **static linters, instrumented wrappers, encoder/appender locks, SDK configurations, correlation validation, collector tests, IAM, and audits**. Policies lacking verification prove zero safety.
 
-## 33. JSON event contract và cách ngăn mở rộng ngoài ý muốn
+## 33. JSON Event Contracts and Blocking Unintended Schema Creep
 
-Mỗi event nên có **version** và owner. Event contract an toàn không cho arbitrary map mở rộng bằng raw request fields.
+Every operational log event requires a **version** and accountable owner. Contracts explicitly disallow arbitrary extension maps copying raw request attributes.
 
 ~~~json
 {
@@ -1012,17 +1012,17 @@ Mỗi event nên có **version** và owner. Event contract an toàn không cho a
 }
 ~~~
 
-### Tại sao không log requestRef tùy ý?
+### Why Never Echo Untrusted `requestRef`?
 
-Correlation ID nên được **server generated** hoặc validated chặt. Attacker có thể gửi một header request ID chứa newline hoặc customer email; log entry vẫn có PII dù chỉ lấy “metadata”.
+Generate `requestRef` **server-side** or validate rigorously. Attackers inject newlines or email addresses into `X-Request-Id` headers, smuggling PII and forged entries straight into `"metadata-only"` logs.
 
-### Không dùng arbitrary tags
+### Ban Arbitrary Tag Maps
 
-Framework thường cho gắn **MDC tags/custom dimensions** linh hoạt. Contract phải cấm map không kiểm soát kiểu userAttributes hoặc span.setAttribute với value bất kỳ. Mỗi tag mới phải có **field classification/necessity/length**; unknown tag mặc định dropped.
+Frameworks promote free-form **MDC maps and span attributes**. Contracts must reject unreviewed maps like `userAttributes` or dynamic `span.setAttribute(key, value)` calls—every new tag needs **field classification, necessity sign-off, and length bounds**, dropping unknown keys automatically.
 
-## 34. SQL metadata catalog cho logging controls và leakage findings
+## 34. SQL Metadata Catalog for Logging Controls and Leak Findings
 
-Để quản lý evidence, có thể dùng catalog chứa **event schemas, sinks, test results và findings**. Không lưu raw leaked value trong dashboard/report.
+Track evidence via a catalog mapping **event contracts, sinks, verifications, and findings** without storing raw leaked strings inside dashboards.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS safe_logging_governance;
@@ -1091,18 +1091,18 @@ CREATE TABLE safe_logging_governance.leak_finding (
 );
 ~~~
 
-### Khóa của evidence không nên chứa raw secret
+### Never Embed Secrets Inside Finding Keys
 
-**evidenceRef** trỏ đến chứng cứ hạn quyền nếu cần, không nhét **customer email, token, raw request body** vào finding. Testing nên dùng synthetic canaries; một raw credential thật ở sink phải được xử lý theo incident protocol.
+`evidenceRef` links to restricted evidence vaults—never dump **customer emails, tokens, or raw request payloads** into finding rows. Tests emit synthetic canaries; any live credential spotted in a sink triggers incident response immediately.
 
-### Schema sản phẩm thực tế sẽ phức tạp hơn
+### Real Production Models Demand Greater Depth
 
-Một contract có thể đi nhiều sinks, một sink có nhiều subprocessors và retention versions. Cần **bridge tables, versioned classification, privacy restrictions, RLS và event history** trong production. Ví dụ tối giản không thay database model hoàn chỉnh.
+One contract feeds multiple sinks, and sinks span subprocessors and historical retention policies. Production catalogs add **bridge tables, versioned labels, privacy constraints, RLS, and immutable history** rather than relying solely on a minimal reference DDL.
 
-## 35. SQL truy vấn phát hiện thiếu coverage, stale assurance và open findings
+## 35. SQL Queries Catching Missing Coverage, Stale Proof, and Open Findings
 
 ~~~sql
--- Contracts thiếu verification ở đúng approved sink.
+-- Approved contracts missing verified proof on their target sink.
 SELECT
     c.contract_ref, c.event_name, c.schema_version,
     c.approved_sink_ref
@@ -1116,7 +1116,7 @@ WHERE c.approval_state = 'APPROVED'
         AND v.assurance_state = 'VERIFIED_IN_SCOPE'
   );
 
--- Open findings theo field class, dùng metadata.
+-- Open leak findings grouped by field class, using metadata only.
 SELECT
     field_class_ref, containment_state, disposition_state,
     COUNT(DISTINCT finding_ref) AS finding_count
@@ -1124,16 +1124,15 @@ FROM safe_logging_governance.leak_finding
 WHERE disposition_state <> 'VERIFIED_CLOSED'
 GROUP BY field_class_ref, containment_state, disposition_state;
 
--- Sinks có discovery metadata quá cũ so với cutoff
--- do governance chọn theo data criticality.
+-- Sinks whose discovery metadata has passed the criticality freshness cutoff.
 SELECT
     sink_ref, owner_ref, provider_ref,
     retention_policy_ref, last_discovered_at
 FROM safe_logging_governance.log_sink
 WHERE last_discovered_at < :approved_freshness_cutoff;
 
--- Các event fields không có source classification theo registry
--- trong mô hình này (thực tế phải kiểm validity của ref).
+-- Event fields missing source classification in this model
+-- (production must also verify reference validity).
 SELECT
     contract_ref, field_ref, source_kind_ref
 FROM safe_logging_governance.allowed_event_field
@@ -1141,15 +1140,15 @@ WHERE classification_ref IS NULL
    OR classification_ref = 'UNKNOWN';
 ~~~
 
-### Không suy ra absence of leak từ count=0
+### Never Infer Zero Leaks From `count = 0`
 
-Không có open findings **không chứng minh** không có leak nếu sink chưa được inventory hoặc runtime tests không chạy. Query đầu chỉ biết **có ít nhất một verification record**; production cần kiểm **test current SDK version, schema, timestamp freshness và required paths**, không dùng lịch sử PASS của năm trước cho feature mới.
+Zero open findings proves **nothing** if downstream sinks stayed uninventoried or tests stopped running. Similarly, checking for *at least one* verification row is simplistic; production queries pin **current SDK versions, schemas, freshness timestamps, and required paths** instead of coasting on year-old test passes.
 
-### Safe metrics từ bảng metadata
+### Safe Metadata Metrics
 
-Các query trả **field class, contract/sink IDs và counts**, không đưa raw canary hay customer data vào báo cáo. Dashboard vẫn phải giới hạn audience vì **vulnerability/coverage gaps** có thể là thông tin nội bộ nhạy cảm.
+Return strictly **field classes, contract/sink IDs, and counts**—zero canaries or customer payloads. Still enforce tight ACLs on governance dashboards because **unpatched gaps and sink blind spots** reveal internal security posture.
 
-## 36. Pseudocode: log event allowlist trước khi vào logger
+## 36. Pseudocode: Event Allowlist Enforcement Prior to Logger Emission
 
 ~~~text
 function emitOperationalEvent(rawContext, eventName, operationResult):
@@ -1181,17 +1180,17 @@ function emitOperationalEvent(rawContext, eventName, operationResult):
     return EMITTED
 ~~~
 
-### Không lấy rawContext field name chỉ vì trùng allowlist
+### Never Trust `rawContext` Key Names Just Because They Match Allowlists
 
-Ví dụ field **requestRef** có thể xuất hiện trong HTTP body như user-supplied string. Source resolver phải định nghĩa **trusted provenance**, không copy raw requestRef từ client rồi tin nó chỉ vì tên trường được allowlist.
+For instance, a `requestRef` field can sit inside an untrusted JSON request body. `trustedSourceResolver` must verify **authoritative origin** rather than lifting client values merely because `"requestRef"` sits on the allowlist.
 
-### Safe counter không lại chứa data
+### Error Counters Must Never Re-Leak Blocked Data
 
-Counter cho unsafe field chỉ cần **eventName/reasonCode/classRef** đã approve. Không log **value bị từ chối** vì việc đó tái tạo anti-pattern ngay trong đường handling error.
+Rejected-field metrics log strictly approved **`eventName`, `reasonCode`, and `classRef`**—never print the rejected value, or the error path immediately recreates the original anti-pattern.
 
-## 37. Spring Boot integration: validation lỗi không lộ rejectedValue
+## 37. Spring Boot Integration: Preventing Validation Failures From Leaking `rejectedValue`
 
-Khi request validation fail, **BindingResult, ConstraintViolation và serialization exceptions** có thể giữ rejected field values. Unit test nên assert **response và log** không chứa value, kể cả thông qua exception message.
+Validation rejections via **`BindingResult`, `ConstraintViolation`, or Jackson deserialization exceptions** routinely embed rejected inputs. Assert across tests that neither **HTTP responses nor error logs** emit offending field bytes.
 
 ~~~java
 package com.example.dataprotection.logging;
@@ -1214,24 +1213,24 @@ public class ContactController {
     public ResponseEntity<Void> create(
         @Valid @RequestBody ContactRequest request
     ) {
-        // Domain handler thực tế cần IAM/purpose/tenant kiểm riêng.
-        // Tuyệt đối không log request hoặc request.toString().
+        // Real domain handlers require IAM, purpose, and tenant enforcement.
+        // Never log the request or request.toString().
         return ResponseEntity.accepted().build();
     }
 }
 ~~~
 
-### Snippet chỉ là shape demo
+### Minimal Structural Demo Only
 
-Nếu real contact được lưu hoặc gửi đi, controller cần **authentication, authorization, field necessity, purpose, validation, storage and error semantics**. Không lấy ví dụ này để chứng minh một endpoint production đã an toàn chỉ vì nó không log request.
+Actually saving or forwarding contact payloads requires **authentication, authorization, necessity, purpose, validation, storage, and error policies**. Never judge an endpoint production-ready solely because the controller omits `log.info(request)`.
 
-### Forbidden logging ở tầng khác
+### Audit Other Layers Beyond the Controller
 
-Một global exception handler, servlet filter hoặc APM agent vẫn có thể log raw body. Test cần inspect **effective logs/trace sink**, không chỉ grep ContactController.java.
+Global `@RestControllerAdvice`, servlet filters, or APM bytecode agents can still capture raw request JSON downstream. Assert directly against **sink outputs** rather than merely grepping `ContactController.java`.
 
-## 38. JUnit 5: kiểm không log synthetic canary
+## 38. JUnit 5: Verifying Synthetic Canaries Never Enter Logs
 
-Ví dụ unit test sau gắn **in-memory Logback appender** tạm vào logger mục 21, gọi helper với **opaque synthetic ID** và xác minh không có dữ liệu nhạy cảm. Đây là **một test component**, không đại diện mọi SDK/sink và chưa chạy trong project này.
+This unit check attaches an **in-memory Logback `ListAppender`** onto `SafeSupportLogger`, invokes the helper with an **opaque synthetic ID**, and checks emitted text. It tests **one component**, excluding external SDKs or sinks, and has not been executed inside a full build here.
 
 ~~~java
 package com.example.dataprotection.logging;
@@ -1278,19 +1277,19 @@ class SafeSupportLoggerTest {
 }
 ~~~
 
-### Điểm giới hạn dễ bị hiểu sai
+### Avoid Misreading This Test's Guarantees
 
-Test này PASS có thể chỉ vì **canary không hề được đưa vào input**. Vì vậy để kiểm chứng đường rò thực, cần **test ở boundaries thật với request có synthetic canaries trong contactEmail/privateNotes/headers**, rồi đọc stdout/collector/APM/CI fixtures. Unit test chỉ chứng minh helper có fieldset nhất định, không chứng minh toàn hệ thống không leak.
+Here the canary string wasn't even fed into `SafeSupportLogger`, so passing proves strictly **what the helper emits given static inputs**. True leak testing feeds requests seeded with **synthetic canaries in `contactEmail`, `privateNotes`, and headers** across live HTTP/MVC/ORM/queue boundaries and scans stdout, collectors, APM, and CI reports.
 
-### Không kiểm trên dữ liệu người thật
+### Never Test With Real People's Data
 
-Dùng **reserved test-domain email, giả token không có quyền và synthetic identity marker**. Tránh vô tình tạo secret thật trong CI output; test networks phải chặn production webhook/payment/email side effects.
+Use **reserved `.invalid` emails, inert dummy tokens, and synthetic identity strings**. Isolate test networks to block calling live production webhooks, payment APIs, or email relays.
 
-## 39. Kiểm thử E2E: canary từ request tới mọi sink
+## 39. E2E Testing: End-to-End Canary Tracing Across Every Sink
 
-Unit tests không phát hiện được **gateway/body interceptor, collector spool, APM SDK, database bind logger, CI artifact và vendor trace export** nếu chúng không đi qua helper đã test. Vì thế cần một **synthetic canary test** chạy qua service boundary rồi quan sát các sink.
+Unit specs cannot catch **gateway body filters, collector spools, APM agents, ORM bind loggers, CI archives, or vendor trace exporters** running outside helper classes. Execute **synthetic canary probes** end-to-end across service boundaries and read back downstream sinks.
 
-### Thiết kế fixture có phân tầng
+### Tiered Canary Fixture Example
 
 ~~~yaml
 logLeakTestFixture:
@@ -1326,172 +1325,172 @@ logLeakTestFixture:
   expectedOutcome: NO_FORBIDDEN_MARKER_IN_LISTED_SINKS
 ~~~
 
-### Luồng test
+### Test Execution Sequence
 
-1. **Preflight:** xác nhận environment test cô lập, credentials vô hiệu trên production, synthetic markers không trùng dữ liệu thật.
-2. **Seed:** tạo request/event và route variants được phép; cả success/error/retry paths.
-3. **Execute:** gửi request qua API gateway/application/consumer như production topology ở mức có thể mô phỏng.
-4. **Capture:** thu stdout, log agent buffer, index/APM spans, error tracker, CI test artifacts từ **test resources**.
-5. **Scan:** kiểm synthetic markers bị cấm không xuất hiện trong paths được quan sát.
-6. **Assert allowed metadata:** eventName/outcome/reasonCode hợp lệ, các trường sensitive không thay bằng fake “masked” payload chưa duyệt.
-7. **Check coverage:** nếu không lấy được log sink hoặc network/SDK không chạy, kết quả là **UNVERIFIED_COVERAGE**, không PASS.
-8. **Teardown:** dọn test fixtures/artifacts theo test lifecycle; không tạo raw data copies ở báo cáo.
+1. **Preflight:** confirm test isolation, zero live production credentials, and synthetic-only markers.
+2. **Seed:** generate requests/events spanning happy paths, validation errors, 500s, and retries.
+3. **Execute:** send payloads through gateways, app handlers, DBs, and queue consumers mirroring production topology.
+4. **Capture:** collect stdout, agent buffers, search indexes, APM spans, error trackers, and CI reports from **test sinks**.
+5. **Scan:** assert every forbidden canary stays absent across all inspected sinks.
+6. **Assert utility:** confirm valid operational metadata (`eventName`, `outcome`, `reasonCode`) emitted intact without unapproved dummy values.
+7. **Check coverage:** if any sink is unreachable or SDKs disabled, record `UNVERIFIED_COVERAGE`—never `PASS`.
+8. **Teardown:** clean up test fixtures and artifacts without spilling marker data into permanent reports.
 
-### Tại sao canary không chứng minh 100% mọi dữ liệu?
+### Why Canaries Never Prove 100% Safety Alone
 
-Canary test **chỉ phát hiện các markers đã đưa vào trong những sinks được quan sát**. Nó không chứng minh logger không rò loại dữ liệu khác hoặc vendor internal archives đã xóa. Cần kết hợp **source code/contract review, schema drift checks, runtime logging config tests, vendor review và copy inventory**.
+Canary checks verify **only the injected markers across inspected sinks**. Pair them with **code/contract audits, schema drift gates, runtime logger assertions, vendor assessments, and copy inventories** to guard unexercised fields and hidden vendor backups.
 
-## 40. Ma trận kiểm thử chống log toàn bộ payload
+## 40. Test Matrix Against Full-Payload Logging
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected outcome |
 | --- | --- |
-| DTO chỉ có status, logger ghi object | Linter/review đề nghị thay safe event, không phụ thuộc DTO hôm nay. |
-| DTO thêm contactEmail vào phiên bản mới | Safe event không tự log field mới. |
-| Lombok toString sinh nested identityRef | Không gọi toString trong logging paths. |
-| Java record toString có accessToken | No raw record logging, static rule/contract test. |
-| ObjectMapper serialize toàn entity khi lỗi | Bị chặn; chỉ reasonCode. |
-| HTTP filter ghi body POST registration | Canary không xuất stdout/collector/APM. |
-| Response handler log full JSON | Trường CONTACT/IDENTITY không đi log. |
-| Request GET có email trong path | Route template thay full URI. |
-| Query string chứa reset token | Không in query/raw URL. |
-| Authorization header hợp lệ | Không xuất bất kỳ bearer token value. |
-| Cookie/Set-Cookie chứa session | Không emit cookie values. |
-| Signed S3 download URL | Không in full link capability. |
-| Multipart PDF upload | Không dump binary/Base64/filename sensitive. |
-| OCR output chứa số định danh | Không log extracted text. |
-| Malformed JSON validation failure | Không in rejected raw body hoặc error string có value. |
-| Hibernate SQL bind logging bị bật | Test config phát hiện hoặc deny; canary không xuất. |
-| JDBC proxy log query literal | Thay queryRef/duration/row bucket. |
-| DB constraint error chứa raw contact | Exception normalization không echo field value. |
-| WebClient debug wiretap bật | Network/test sink scan phát hiện, tắt body capture. |
-| Reactor doOnNext in full event | Không dùng raw toString, chỉ safe message type. |
-| gRPC streaming message serialized | Chỉ method/outcome/message count. |
-| Kafka consumer fail parse event | Log eventId/schema/reasonCode, không raw payload. |
-| DLQ retry ba lần | Không tạo ba raw log copies; ID + retry metadata. |
-| Old CDC before-image được log | No raw before-image, broker copy được bảo vệ riêng. |
-| APM span tag chứa customer.email | Contract reject unknown/sensitive attribute. |
-| Trace baggage chứa session token | Không propagate; fail test. |
-| Untrusted trace ID chứa newline | Canonicalize/drop, không log injection. |
-| User message chứa fake log line | Một event structured, không giả event mới. |
-| Log formatter ném lỗi với unsafe field | Safe fallback không in rejected value. |
-| Redaction regex bỏ qua Base64 payload | Allowlist/no-body capture vẫn ngăn export. |
-| Dashboard che email nhưng collector còn raw | Fail source minimization/evidence, không PASS. |
-| APM 1% sampling nhưng raw token | Fail privacy/security regardless sampling. |
-| New third-party observability SDK | Re-review recipient/fields/region/retention và canary. |
-| New SaaS AI analysis feature | Không tự nhận quyền lấy raw prompts/logs. |
-| Spring AI prompt render contains PII | Log templateRef và status, không rendered prompt. |
-| RAG retrieval outputs confidential excerpt | Không đưa raw chunks vào traces. |
-| LLM tool call includes OAuth token | Không ghi arguments/raw secrets. |
-| SQL performance investigation | QueryRef/timing/plan category thay bind values. |
-| Audit action denied | ActorRef/actionRef/policy/outcome metadata-only. |
-| Developer có log access nhưng không DB access | Không thể lấy raw profile qua log backend. |
-| Cross-tenant dashboard saved query | Deny/unavailable sensitive data to tenant khác. |
-| Security analyst được cấp broad export | Scope/JIT/audit, không miễn source minimization. |
-| CI test assert full actual vs expected JSON | Artifacts không chứa canary real-like raw payload. |
-| Screenshot lỗi có ticket free text | Synthetic images/approved restricted evidence only. |
-| QA dùng production-derived fixture | Provenance/approval/field minimization + cleanup. |
-| Incident forensic hold có raw evidence | Restricted case store, purpose/retention/chain-of-custody. |
-| Subject deletion ở source | Log copies/retention/holds được review, không all-copies claim. |
-| Vendor trả request accepted xóa log | Không ghi verified physical erasure. |
-| Collector spool có raw lines trước scrub | Fail source-level minimization, investigate historical copies. |
-| Log archive thiếu copy owner | UNKNOWN/REVIEW, không coi đã dọn. |
-| Exception scope cho một tenant | Không bật body logging toàn service/mọi tenant. |
-| Expired diagnostic capture flag | Auto-disable và verify no further capture. |
-| New field added to custom log schema | Build gate yêu cầu classification/necessity approval. |
-| Error response chứa stacktrace | Safe status/reason, raw context không tới client. |
-| Metrics label chứa email | Reject label; avoid cardinality + privacy impact. |
-| Logs được export sang support ticket | Only approved metadata/evidenceRef, no raw content. |
-| SIEM parser cache hoặc failed logs | Retention/copy inventory covers retries/backups. |
-| Production credentials accidentally found in log | Revoke/rotate, contain, incident assessment, not just mask UI. |
+| DTO holds only `status`, code logs object directly | Linter/review demands safe event contract regardless of today's DTO. |
+| DTO v2 adds `contactEmail` | Safe event contract ignores new field automatically. |
+| Lombok `toString` prints nested `identityRef` | `toString` banned across logging paths. |
+| Java `record` `toString` prints `accessToken` | Raw record logging blocked by static rules/tests. |
+| `ObjectMapper` serializes entity on exception | Blocked; emits bounded `reasonCode` only. |
+| HTTP filter captures POST registration body | Canary absent from stdout, collector, APM. |
+| Response handler logs full JSON | `CONTACT`/`IDENTITY` fields absent from logs. |
+| `GET` request puts email in path | Canonical route template replaces raw URI. |
+| Query string carries password reset token | Raw URL and query string omitted. |
+| Valid `Authorization` header | Zero bearer token characters logged. |
+| `Cookie`/`Set-Cookie` carries session ID | Cookie values completely omitted. |
+| Signed S3 download URL | Full bearer link capability omitted. |
+| Multipart PDF upload | Binary/Base64/sensitive filename omitted. |
+| OCR text extracts ID numbers | Extracted OCR text excluded from logs. |
+| Malformed JSON parse failure | Raw rejected payload omitted from error logs/strings. |
+| Hibernate SQL bind logging enabled | Config gate fails or denies; canary never appears. |
+| JDBC proxy logs literal SQL | Replaced with `queryRef`, duration, and row-count buckets. |
+| DB constraint error contains raw contact | Exception normalization strips field literal. |
+| WebClient debug wiretap enabled | Sink scan detects leak and disables body capture. |
+| Reactor `doOnNext` logs raw event | `toString` blocked; safe message type emitted only. |
+| gRPC streaming message serialized | Logs method, outcome, and count only. |
+| Kafka consumer fails JSON parse | Logs `eventId`, schema, `reasonCode`—zero raw body. |
+| DLQ retries three times | Emits ID + retry metadata rather than 3 raw copies. |
+| CDC before-image hits logs | Before-image omitted; broker DLQ guarded separately. |
+| APM span tags `customer.email` | Span contract rejects sensitive/unmapped tag. |
+| Trace baggage holds session token | Propagation blocked; test fails. |
+| Untrusted trace ID embeds newline | Normalized or dropped; prevents log injection. |
+| User message embeds fake log entry | Serialized safely inside one structured event or omitted. |
+| Log formatter fails on bad attribute | Safe fallback omits rejected input value. |
+| Regex redactor skips Base64 string | Allowlist + no-body capture blocks leak upfront. |
+| UI dashboard hides email while collector holds raw | Fails source minimization/evidence—never `PASS`. |
+| APM 1% sampling logs live token | Fails privacy/security checks regardless of sampling. |
+| New third-party observability SDK added | Triggers recipient/field/region/retention review and canary run. |
+| New SaaS AI log-analysis toggle enabled | Blocked from auto-ingesting prompts/logs without approval. |
+| Spring AI rendered prompt holds PII | Logs `templateRef` and outcome—zero rendered text. |
+| RAG retrieval pulls confidential excerpt | Raw chunks excluded from traces. |
+| LLM tool call uses OAuth secret | Raw arguments and secrets omitted. |
+| SQL performance tuning needed | Uses `queryRef`, plan category, and timing buckets instead of binds. |
+| Audit access denied event | Metadata-only `actorRef`, `actionRef`, policy, outcome. |
+| Dev holds log search without DB grants | Cannot mine raw profiles from logs. |
+| Cross-tenant saved dashboard query | Other tenant's sensitive data inaccessible. |
+| Security analyst holds broad log export | Enforces JIT/scope/audit without excusing source minimization. |
+| CI JUnit prints full actual vs. expected JSON | Artifacts verified clean of raw-like canary payloads. |
+| Error screenshot shows live ticket notes | Strictly synthetic UI fixtures or restricted evidence vault. |
+| QA runs prod-derived fixture | Enforces provenance, approval, field minimization, cleanup. |
+| Forensic incident hold retains raw sample | Isolated vault enforcing purpose, TTL, and chain of custody. |
+| Source subject deletion executed | Log copies, retention, and holds audited rather than blanket claims. |
+| Vendor API accepts log deletion request | Recorded as accepted, never verified physical purge. |
+| Collector spool holds raw bytes before scrub | Fails source minimization; triggers historical copy triage. |
+| Log archive lacks copy owner | Marked `UNKNOWN`/`REVIEW`, never closed. |
+| Diagnostic exception scoped to one tenant | Never toggles global service body logging. |
+| Temporary diagnostic capture flag expires | Auto-disables and proves capture ceased. |
+| Custom schema adds new field | Build gate requires classification and necessity sign-off. |
+| Error HTTP response leaks stack trace | Safe status/reason returned; raw internals withheld. |
+| Metric label contains `customerEmail` | Label rejected for both privacy and cardinality. |
+| Logs attached to support ticket | Approved metadata/`evidenceRef` only—zero raw bodies. |
+| SIEM parser cache holds failed lines | Copy inventory tracks retries and cold backups. |
+| Live production token found in log | Immediate revoke/rotate, containment, and incident review—not UI masking. |
 
-### Đánh giá theo nhiều lớp
+### Layered Verification Strategy
 
-**Static code/config checks** tìm prohibited logging APIs/patterns; **unit contract tests** kiểm event fieldset; **integration E2E canary** tìm leaks qua transports; **privacy/security review** xác định necessity, retention, holds và recipients; **runtime monitoring** phát hiện cấu hình drift. Không có một lớp duy nhất đủ.
+**Static code/config checks** ban dangerous logging APIs; **unit contract tests** pin allowed fieldsets; **E2E canary probes** scan live transports and sinks; **privacy/security reviews** validate necessity, retention, holds, and recipients; and **runtime drift alerts** catch configuration regressions. No single check suffices alone.
 
-## 41. Metrics/KRI về data-safe logging
+## 41. Metrics/KRIs for Data-Safe Logging
 
-Metrics phải cho thấy **hệ thống có thu dữ liệu không cần không, việc kiểm thử bao phủ sinks thế nào và đã giảm rủi ro ra sao**, không chỉ log volume giảm.
+Metrics must reflect **whether unnecessary collection stopped, how widely sinks are verified, and actual risk reduction**—not merely shrinking gigabytes logged.
 
-| Chỉ số | Tín hiệu | Giới hạn |
+| Metric | Signal measured | Limitation |
 | --- | --- | --- |
-| **Approved safe event coverage** | Log events có contract/owner/version | Contract có thể sai nếu không test values. |
-| **Forbidden-field emission findings** | Canary/raw content vượt allowlist | Coverage phụ thuộc detectors/sinks. |
-| **Raw-payload logging occurrence** | Code/runtime observed body dumps | Unknown SDKs có thể chưa discover. |
-| **Log sink discovery coverage** | App/stdout/collector/APM/SIEM/CI/vendor mapped | Không đồng nghĩa đã purge lịch sử. |
-| **Time to stop collection** | Khi phát hiện, app/SDK disable capture | Không xử lý existing copies. |
-| **Time to revoke exposed secrets** | Credential invalidated after detection | Revocation thực cần negative proof. |
-| **Open exposure findings** | Unremediated routes/sinks/vendor copies | Count thấp có thể do thiếu scanning. |
-| **Log event schema drift count** | New fields/tags chưa được review | Cần owner và fail-safe default. |
-| **Sensitive metric label cardinality** | Suspicious high-cardinality user values | Cardinality cao cũng có thể từ tags hợp lệ. |
-| **Over-retention assets** | Log copies quá policy/hold scope | Phải có approved lifecycle trigger. |
-| **Unexpected recipient/region count** | SDK exports tới ngoài contract | Network/agent discovery coverage. |
-| **Direct vs attested evidence** | Assurance strength theo sink | Vendor self-report khác direct test. |
-| **QA/CI artifact canary hits** | Data trong reports/screenshots | Canaries phải synthetic/inert. |
-| **Denied unauthorized log access** | Viewer/tenant restrictions hiệu lực | Deny không thay source minimization. |
-| **Incident recurrence** | Leaks tái xuất sau fix/release | Cần policy regression gate. |
+| **Approved safe event coverage** | Log events backed by owner, version, and contract | Contracts still break if values aren't tested. |
+| **Forbidden-field emission findings** | Canaries or raw payloads escaping allowlists | Limited by scanner/sink reach. |
+| **Raw-payload logging incidents** | Observed body dumps in code or runtime | Unknown SDKs may escape discovery. |
+| **Log sink discovery coverage** | App, stdout, collectors, APM, SIEM, CI, vendors mapped | Does not imply old copies purged. |
+| **Time to stop collection** | Lag from finding leak to disabling capture | Leaves historical copies intact. |
+| **Time to revoke exposed secrets** | Speed of credential invalidation post-leak | True revocation requires negative verification. |
+| **Open exposure findings** | Unfixed routes, sinks, and vendor copies | Low counts can signal broken scanning. |
+| **Log schema drift count** | Unreviewed new fields or tags | Demands owners and fail-safe defaults. |
+| **Sensitive metric label cardinality** | High-cardinality user-like labels | Legitimate tags can also show high cardinality. |
+| **Over-retained log assets** | Stores outliving policies or hold scopes | Needs authoritative lifecycle triggers. |
+| **Unapproved recipients / regions** | SDK traffic routed outside contracts | Bounded by network/agent discovery. |
+| **Direct vs. attested evidence** | Proof grade per sink | Vendor self-attestations ≠ direct tests. |
+| **QA/CI artifact canary hits** | Markers leaking into reports/screenshots | Canaries must stay strictly synthetic/inert. |
+| **Blocked unauthorized log access** | Viewer/tenant ACLs enforcing denials | Never substitutes for source minimization. |
+| **Leak recurrence rate** | Previously fixed leak paths reopening | Signals missing CI regression gates. |
 
-### Mẫu số quan trọng
+### Mind the Denominator
 
-Nếu kiểm 3/3 sinks được biết nhưng thực tế còn **managed error tracker và vendor analytics**, dashboard 100% chỉ là **coverage trong inventory thiếu**. Thể hiện **known sinks, discovered new sinks, unknowns, version freshness và untested paths**.
+Confirming 3/3 known sinks clean while ignoring an **external error tracker and analytics SaaS** fakes a `"100%"` badge inside an incomplete inventory. Display **known sinks, newly spotted sinks, unknowns, version freshness, and unverified channels** together.
 
-### Không tạo leak để đo leak
+### Never Leak Sensitive Values While Measuring Leaks
 
-Metric labels phải dùng **routeRef/eventRef/fieldClassRef/violationCategory**, không gắn raw canary/customer info vào chính metrics/alerts.
+Metric labels rely strictly on **`routeRef`, `eventRef`, `fieldClassRef`, and `violationCategory`**—never put raw canaries or customer strings into monitoring alerts.
 
-## 42. Incident runbook: đã log raw payload thì xử lý thế nào?
+## 42. Incident Runbook: What to Do When Raw Payloads Were Logged
 
-Khi tìm thấy real personal data, access token hoặc credentials trong logs, **xóa một dòng trong dashboard** không đủ. Cần ưu tiên **containment, credential risk và scope of copies**, theo tổ chức incident/privacy governance.
+Whenever live personal data, access tokens, or credentials hit logs, **deleting lines inside a search UI fixes nothing**. Prioritize **containment, credential safety, and full copy mapping** per governance policy.
 
-### Trình tự xử lý
+### Response Sequence
 
-1. **Triage:** xác định loại dữ liệu, nguồn service, dòng log/trace, time window, audience, recipients, mức độ truy cập; tránh copy raw snippet vào ticket rộng.
-2. **Contain collection:** tắt body/header/SQL binds capture ở source; rollback SDK/config flag; chặn egress ngoài purpose.
-3. **Contain access:** restrict log search, exports, dashboards, support sharing và token/service grants nếu cần.
-4. **Credential response:** nếu token/secret thực lộ, **rotate/revoke**, kiểm sessions/abuse và chứng minh token không còn hiệu lực.
-5. **Copy inventory:** stdout, collector buffer/spool, central index, APM, SIEM, cold archive, backup, incident exports, vendor, CI.
-6. **Assess obligations:** privacy/legal/security review theo type/scope/exposure và applicable rules; không tự bịa deadline hoặc tiêu chuẩn thông báo.
-7. **Determine disposition:** xóa eligible content hoặc giữ **valid incident evidence** trong restricted store với purpose/hold/lifecycle riêng.
-8. **Execute scoped remediation:** provider purge APIs/retention controls, delete unauthorized exports, revoke access; không phá forensic evidence có thẩm quyền.
-9. **Verify:** synthetic regression tests, per-copy receipts/attestation, no new raw entries và no outstanding dangerous credentials.
-10. **Prevent recurrence:** field allowlist events, config guardrails, static/lifecycle/SDK tests, ownership/alerts và copy-graph updates.
+1. **Triage:** pinpoint data categories, source service, log lines/traces, timeframe, viewers, recipients, and access logs without pasting raw snippets into public tickets.
+2. **Contain collection:** shut off body, header, and SQL bind capture at the source; revert SDK flags; block unauthorized egress.
+3. **Contain access:** lock down log search, CSV exports, dashboards, support sharing, and affected grants.
+4. **Respond on credentials:** if live tokens/passwords leaked, **rotate/revoke** immediately, audit sessions/abuse, and verify old tokens fail.
+5. **Inventory copies:** sweep stdout, collector spools, central indexes, APM, SIEM, cold archives, backups, exports, vendors, and CI artifacts.
+6. **Assess obligations:** engage privacy, legal, and security per data types, exposure scope, and governing laws—never invent arbitrary notification rules.
+7. **Set disposition:** delete eligible payloads or quarantine **valid incident evidence** inside restricted vaults with distinct purpose, hold, and lifecycle.
+8. **Execute scoped remediation:** trigger vendor purge APIs/TTLs, delete ad-hoc exports, and revoke excess grants without wrecking authorized forensics.
+9. **Verify:** pass synthetic canary regressions, collect per-copy receipts/attestations, confirm zero fresh raw logs, and verify secrets stay dead.
+10. **Prevent recurrence:** lock in allowlisted event contracts, safe configs, static/lifecycle/SDK checks, alerts, and updated copy maps.
 
-### Báo cáo tình trạng trung thực
+### Honest Status Reporting
 
-Sử dụng trạng thái **COLLECTION_STOPPED, ACCESS_RESTRICTED, CREDENTIAL_REVOKED, COPIES_DISCOVERED, PURGE_VERIFIED_IN_SCOPE, VALID_HOLD_RETAINED, PROVIDER_ATTESTED_WITH_LIMITATIONS, UNKNOWN_COPY, INCIDENT_REVIEW_OPEN**. Không nói **CLEAN** khi raw values vẫn nằm ở vendor backup chưa được đánh giá.
+Report exact states: `COLLECTION_STOPPED`, `ACCESS_RESTRICTED`, `CREDENTIAL_REVOKED`, `COPIES_DISCOVERED`, `PURGE_VERIFIED_IN_SCOPE`, `VALID_HOLD_RETAINED`, `PROVIDER_ATTESTED_WITH_LIMITATIONS`, `UNKNOWN_COPY`, and `INCIDENT_REVIEW_OPEN`. Never claim `CLEAN` while raw bytes sit inside unverified vendor backups.
 
-### Giữ evidence an toàn
+### Safeguard Forensic Evidence
 
-Đừng chụp screenshot chứa token rồi đăng vào incident channel. Lưu **evidenceRef** trong ticket, quyền xem nằm ở restricted case store; mọi truy xuất raw content phải có purpose/authority/audit.
+Never paste screenshots holding tokens into Slack channels. Place opaque `evidenceRef` links in tickets pointing to access-controlled case vaults logging every authorized read.
 
-## 43. Kế hoạch chuyển từ full-payload logs sang safe observability
+## 43. Roadmap: Migrating From Full-Payload Logs to Purposeful Observability
 
-Hệ thống legacy có thể có hàng trăm chỗ log raw DTO hoặc interceptor chung. Cleanup cần ưu tiên theo **risk và fan-out**, tránh xóa hết logs làm đội vận hành mù thông tin.
+Legacy platforms scatter hundreds of raw DTO logs and global interceptors. Remediate **by exposure risk and fan-out**, replacing payload dumps cleanly so operations never loses visibility.
 
-| Giai đoạn | Hành động | Bằng chứng |
+| Phase | Actions | Evidence |
 | --- | --- | --- |
-| **Inventory** | Tìm raw log sites, SDKs, sinks, event classes, data categories | Source-to-sink graph, owners và coverage. |
-| **Contain critical** | Tắt token/body/SQL binds, hạn vendor export | Negative secret/canary tests. |
-| **Design schemas** | Stable reason codes, safe eventRef, IDs và buckets | Approved event contracts và sample metadata. |
-| **Implement at source** | Replace DTO logging, filters, interceptors, exception handlers | Code review + unit/integration tests. |
-| **Configure dependencies** | Disable wiretap/body capture, trace attribute policy | Effective runtime config per SDK version. |
-| **Harden sinks** | IAM, tenancy, export, encryption, retention and backup | Access/expiry tests, policy refs. |
-| **Clean historical data** | Purge eligible copies, retain lawful evidence separately | Per-copy disposition receipts/limitations. |
-| **Verify features** | Run synthetic canaries, malformed input, retries, AI paths | Actual sink scans; report unknown paths. |
-| **Operate** | Monitor schema drift, leak findings, vendor updates | Alerts and incident/release gates. |
+| **Inventory** | Map raw log call sites, SDKs, sinks, event families, data classes | Source-to-sink map, owners, coverage metrics. |
+| **Contain critical leaks** | Shut off token, body, and SQL bind capture; curb vendor exports | Negative secret and canary test results. |
+| **Design contracts** | Define stable reason codes, safe `eventRef`s, opaque IDs, buckets | Approved event schemas + sample metadata. |
+| **Fix at the source** | Replace DTO logs, body filters, interceptors, exception handlers | Code reviews + unit/integration checks. |
+| **Lock dependencies** | Disable HTTP wiretaps, body caching, arbitrary trace tags | Effective runtime config verified per SDK version. |
+| **Harden sinks** | Tighten IAM, tenancy, exports, KMS, retention, and backups | Access/TTL checks and policy references. |
+| **Dispose historical logs** | Purge expired copies; isolate held forensic records | Per-copy disposition receipts & limits. |
+| **Verify end-to-end** | Probe synthetic canaries across happy, error, retry, and AI paths | Live sink scans + honest unknown reporting. |
+| **Operate continuously** | Alert on schema drift, canary hits, and SDK changes | Continuous alerts and CI/release gates. |
 
-### Không “chuyển trách nhiệm” sang collector
+### Never Shunt Responsibility Downstream to Collectors
 
-Collector scrubbing có thể giúp phòng vệ bổ sung, nhưng **source code phải ngừng sinh raw log**, đặc biệt với **secrets, free text và binary**. Nếu detector không hiểu một payload encoded, không thể coi default logging toàn thân là an toàn.
+Collector scrubbers add helpful defense-in-depth, yet **applications must stop emitting raw payloads**—especially secrets, free text, and binaries. Whenever scrubbers fail on encoded bytes, full-body emitters remain unacceptable risk.
 
-### Chống downtime và mất observability
+### Guard Against Monitoring Blind Spots
 
-Trước khi tắt full-body logging, thiết kế **operational reason codes, trace correlation, explicit error categories, SLA/latency metrics và reproducible synthetic tests**. Sau triển khai, kiểm khả năng chẩn đoán lỗi quan trọng và điều chỉnh **safe event schema**, không quay về “log everything” khi gặp incident đầu tiên.
+Before switching off raw body logs, ship **rich reason codes, trace correlation, explicit error buckets, latency SLIs, and synthetic repro harnesses**. Verify incident responders diagnose failures effortlessly so nobody reaches back for `"log everything"` during the first outage.
 
-## 44. Bài tập tình huống: “log everything” trong hệ thống hỗ trợ khách hàng
+## 44. Case Scenario: "Log Everything" Inside a Customer Support Platform
 
-Một doanh nghiệp dùng **Spring Boot 3.x**, PostgreSQL, Kafka, Redis, một **support SaaS** và managed **APM/SIEM** để tiếp nhận yêu cầu hỗ trợ. Nhóm vận hành trước đây từng gặp lỗi mất message nên thêm nhiều log statements trên toàn request/response/event body. Sau đó tổ chức xây chương trình **classification và data minimization**, nhưng chưa kiểm lại đường log.
+An enterprise runs **Spring Boot 3.x**, PostgreSQL, Kafka, Redis, an external **Support SaaS**, and managed **APM/SIEM** to process customer help requests. Earlier message-loss bugs led engineers to log full request, response, and event bodies everywhere. Later the company launched a **classification and data minimization** program without auditing logging paths.
 
-### Data model và business process
+### Data Model and Policies
 
 ~~~text
 POST /support/tickets
@@ -1516,20 +1515,20 @@ Data policies (fictional, for exercise):
   deletion/retention depend on record class, purpose and valid holds
 ~~~
 
-### Hiện trạng code và logging configuration
+### Current Code and Logging Config
 
 ~~~java
-// ANTI-PATTERN minh họa, tuyệt đối không dùng cho production.
+// Illustrative ANTI-PATTERN; strictly avoid in production.
 @PostMapping("/support/tickets")
 public ResponseEntity<?> create(@RequestBody SupportTicketDto request) {
     log.info("create ticket request {}", request);
     return ResponseEntity.accepted().build();
 }
 
-// ANTI-PATTERN: structured payload không đồng nghĩa safe.
+// ANTI-PATTERN: structured log wrappers do not make raw JSON safe.
 log.info("event={} payload={}", "TICKET_CREATED", fullTicketJson);
 
-// ANTI-PATTERN: toàn outbound body khi vendor trả lỗi.
+// ANTI-PATTERN: dumping entire outbound bodies on vendor errors.
 log.error("vendor rejected request={} response={}",
           vendorRequest, vendorResponse);
 ~~~
@@ -1543,241 +1542,241 @@ logging:
     reactor.netty.http.client: DEBUG
 ~~~
 
-### Những phát hiện
+### Discovered Findings
 
-1. Spring MVC **request logging filter** đọc body và ghi request JSON.
-2. Lombok-generated toString của SupportTicketDto in cả **message và identityDocumentRef**.
-3. Hibernate binder TRACE ghi **contactEmail và phone** của các câu lệnh INSERT/SELECT.
-4. Feign-style client logger in **outbound support SaaS request và response** khi gặp lỗi.
-5. Kafka consumer khi retry ghi **raw event body**, DLQ có cùng event và archival retention riêng.
-6. OpenTelemetry span chứa **customer.email và đầy đủ URL query**.
-7. APM SDK gửi các span tới **vendor ở processing region chưa được ghi trong data map**.
-8. SIEM giữ raw log index và cold archive, nhưng dashboard chỉ hiển thị **masked email**.
-9. Một support agent dán HAR file chứa session cookie vào issue tracker.
-10. CI Testcontainers integration test dùng **production-derived snapshot**, JUnit report chứa expected/actual full ticket JSON.
-11. Customer A đã có approved deletion decision cho contact data, nhưng **log archive vẫn có email cũ**.
-12. Incident ticket có valid evidence hold với một phần log; operation team đề xuất xóa toàn bộ SIEM index để “compliant”.
-13. Một debug feature flag cho full-body capture dự kiến bật 20 phút, nhưng không có **automatic expiry** và không giới hạn tenant.
-14. SaaS AI support-summary feature mới được bật, tự gửi **ticket message** vào model provider; integration owner coi đây là “đã được approve vì vendor có DPA”.
-15. Một developer dùng **SHA-256(email)** để thay raw email trong logging nhưng cùng value có thể bị dictionary lookup.
-16. Dashboard “privacy-safe” chỉ báo **zero visible emails**, trong khi collector spool và raw index vẫn có dữ liệu.
+1. Spring MVC **request logging filter** caches and prints full request JSON.
+2. Lombok `@Data` `toString()` on `SupportTicketDto` emits **`message` and `identityDocumentRef`**.
+3. Hibernate `TRACE` binder prints **`contactEmail` and `phone`** on `INSERT`/`SELECT`.
+4. Feign-style error loggers dump **full outbound Support SaaS requests and responses**.
+5. Kafka consumers emit **raw event bodies** on retry; DLQs store full events under separate archive retention.
+6. OpenTelemetry spans attach **`customer.email` and full query URLs**.
+7. APM SDK forwards spans to an **unmapped processing region**.
+8. SIEM indexes raw payloads and cold backups while its UI renders **masked emails**.
+9. A support agent attaches a live HAR archive containing a **session cookie** to an issue ticket.
+10. CI Testcontainers runs use a **production-derived snapshot**, and JUnit XML logs expected vs. actual full ticket JSON.
+11. Customer A received contact deletion approval, yet **log archives still retain old emails**.
+12. An incident hold covers one log slice, prompting ops to propose wiping the entire SIEM index `"to stay compliant"`.
+13. A full-body debug feature flag intended for 20 minutes lacks **auto-expiry** and tenant bounds.
+14. A new SaaS AI summary feature auto-sends **ticket messages** to an LLM vendor; owners claim it's cleared because `"the vendor signed a DPA"`.
+15. Engineers substitute **`SHA-256(email)`** into logs, leaving values vulnerable to dictionary reversal.
+16. Dashboards boast `"zero exposed emails"` while collector spools and raw indexes keep unmasked payloads.
 
-### Yêu cầu người học
+### Learner Tasks
 
-1. Liệt kê **tất cả source-to-sink copies** của HTTP, ORM, Kafka, APM, SIEM, CI, support/vendor và AI.
-2. Phân loại trường **CONTACT, IDENTITY, FREE_TEXT, operational metadata, credentials**, không dựa vào chữ “log”.
-3. Giải thích vì sao **masked dashboard** không chứng minh source collection safe.
-4. Đề xuất **minimal event contract** cho ticket create success/validation fail/vendor fail.
-5. Viết cách thay **DTO toString logging, raw HTTP filter, SQL bind TRACE và vendor response dumping**.
-6. Thiết kế **safe correlation IDs** để vẫn truy vết full request mà không log email.
-7. Phân biệt **operational log, security audit, support SoR và restricted incident evidence**.
-8. Xác định nơi cần **disable verbose logs, revoke/rotate secrets và restrict access** ngay.
-9. Giải thích vì sao SHA-256(email) không khiến thông tin thành anonymous.
-10. Thiết kế **synthetic canary fixture và negative tests** cho success, failed validation, retry, body/headers/queries, free text, trace, CI.
-11. Lập **retention/deletion/hold matrix** cho những log copies hiện tại, không tự xóa evidence đang valid hold.
-12. Xác định provider assertions về **APM/SIEM cold backup và AI feature** cần gì ngoài DPA.
-13. Thiết kế **metric/dashboard** theo leak findings, sink coverage, field allowlist và unknowns.
-14. Đề xuất **break-glass diagnostic flow** thay full-body flag global.
-15. Viết **runbook incident response** nếu session cookie thực có trong HAR/log archive.
-16. Nêu **chứng cứ cụ thể** cần để đóng finding và giới hạn không thể xác minh.
+1. Enumerate **all source-to-sink copies** across HTTP, ORM, Kafka, APM, SIEM, CI, support/vendors, and AI.
+2. Classify fields (`CONTACT`, `IDENTITY`, `FREE_TEXT`, operational metadata, credentials) regardless of `"log"` context.
+3. Explain why **masked search UIs** never prove safe source collection.
+4. Draft **minimal event contracts** for ticket creation success, validation rejection, and vendor failure.
+5. Specify replacements for DTO `toString()` logging, body filters, SQL bind `TRACE`, and vendor payload dumps.
+6. Design **safe correlation IDs** enabling full tracing without logging emails.
+7. Separate **operational logs, security audits, Support SoR, and restricted incident vaults**.
+8. Identify immediate containment targets: disable verbose logging, rotate/revoke secrets, and tighten ACLs.
+9. Explain why `SHA-256(email)` never anonymizes logs.
+10. Design **synthetic canary fixtures and negative tests** covering happy paths, validation errors, retries, headers/queries, free text, traces, and CI.
+11. Build a **retention/deletion/hold matrix** covering active log copies without deleting legally held evidence.
+12. Identify vendor checks required beyond generic DPAs for **APM/SIEM cold backups and AI features**.
+13. Define **metrics/dashboards** tracking leak findings, sink coverage, event allowlists, and blind spots.
+14. Replace the global debug capture flag with a **governed break-glass diagnostic flow**.
+15. Outline an **incident response runbook** addressing live session cookies inside HAR/log archives.
+16. State exact **closure evidence** alongside unverified limitations.
 
-## 45. Hướng giải tham khảo cho bài tập
+## 45. Reference Solution Approach
 
-### Bước 1 – Đổi câu hỏi từ “log gì khi lỗi?” sang “cần quan sát gì?”
+### Step 1 — Reframe `"What to Log on Error?"` Into `"What Signals Are Needed?"`
 
-Đối với ticket creation, metadata đủ dùng có thể là **SUPPORT_TICKET_CREATE, requestRef, routeRef, outcome, reasonCode, statusClass, latencyBucket, dependencyRef**. Không cần **message, email, phone, identityDocumentRef, attachment content hay request body**. Với validation error, fieldRef/validationRuleRef có thể hữu ích nếu đó là **tên trường và rule an toàn**, không chứa rejectedValue.
+Ticket creation telemetry needs only **`SUPPORT_TICKET_CREATE`, `requestRef`, `routeRef`, `outcome`, `reasonCode`, `statusClass`, `latencyBucket`, and `dependencyRef`**—zero `message`, `email`, `phone`, `identityDocumentRef`, attachments, or raw JSON. For validation failures, emit safe `fieldRef` and `validationRuleRef` codes without `rejectedValue`.
 
-### Bước 2 – Tắt các đường log raw từ nguồn
+### Step 2 — Cut Off Raw Capture at Sources
 
-Thay DTO toString log bằng **SafeEvent helper/structured encoder**. Filter chỉ đo duration/status/method, không wrap/cache body để log. Review Hibernate binding logger, SQL proxies, HTTP client SDK, Kafka error handlers, APM span attributes và gateway access logs. Kiểm effective config theo **version** chứ không coi một file YAML đủ bảo đảm.
+Replace DTO `toString()` logs with **`SafeEvent` structured helpers**. Limit servlet filters strictly to timing, method, and status class without caching bodies. Audit Hibernate bind categories, SQL proxies, HTTP client loggers, Kafka error handlers, OpenTelemetry tags, and ingress access logs—verifying **effective live configs per release**.
 
-### Bước 3 – Thiết kế taxonomy và correlation
+### Step 3 — Standardize Safe Correlation and Audit Separation
 
-Chọn **server-generated opaque requestRef**, event schema version và **stable enum reasonCode**. Audit events tách stream với operational metadata, chứa **trusted actorRef/actionRef/decisionRef/outcome**, không full ticket. Khi support cần xem nội dung, qua **ticket service có purpose/permission** chứ không search log content.
+Adopt **server-generated opaque `requestRef`s**, versioned event schemas, and **enum `reasonCode`s**. Isolate security audits containing **`actorRef`, `actionRef`, `decisionRef`, and `outcome`** away from diagnostic logs. Direct support agents to inspect ticket text exclusively inside the authorized **ticket service**.
 
-### Bước 4 – Xử lý secrets và dữ liệu đã bị ghi
+### Step 4 — Handle Exposed Secrets and Existing Copies
 
-HAR có session cookie là **credential exposure candidate**: restrict artifact, revoke/rotate session/associated credentials theo risk, kiểm unauthorized use, assess incident scope. Raw logs ở stdout/collector/index/APM/SIEM/cold archive phải vào **copy inventory**, phân loại, có retention/hold decisions và disposition owners; không chỉ mask dashboard rồi đóng.
+Treat HAR session cookies as **live credential exposures**: lock down the artifact, revoke/rotate active sessions and related tokens, check access logs, and triage scope. Register stdout, spools, indexes, APM, SIEM, and cold archives in the **copy inventory** under classification, retention/holds, and accountable owners instead of masking dashboards blindly.
 
-### Bước 5 – Tôn trọng valid incident hold
+### Step 5 — Honor Valid Incident Holds Without Over-Retaining Everything
 
-Một phần log được giữ theo **approved evidence hold** có thể được **cách ly vào restricted forensic store**, quyền/chain-of-custody rõ, không dùng như operational log hay marketing analytics. Không xóa toàn SIEM index nếu nó chứa records cần giữ hoặc dữ liệu security khác có nghĩa vụ lưu; cũng không vin hold nhỏ để giữ toàn raw payload vô thời hạn.
+Move log slices under **approved evidence holds** into an **isolated forensic vault** with strict ACLs and chain of custody—never query them as ops logs or analytics. Refuse wiping whole SIEM clusters carrying held records or required audit logs, while avoiding keeping unrelated raw payloads forever under narrow holds.
 
-### Bước 6 – Hạn chế vendor/AI feature
+### Step 6 — Bound Vendor and AI Features
 
-APM và support AI feature cần **data-flow, fields, purposes, recipients/subprocessors, region, retention, backup, training/data-use settings và erasure capability** đúng tính năng. DPA chung không chứng minh prompt logs không có sensitive text. Nếu chưa review, có thể **chặn input raw hoặc disable feature**, rồi thay bằng **approved minimal projection**.
+Audit APM and SaaS AI summaries across exact **data flows, fields, purposes, subprocessors, regions, retention, backups, training flags, and deletion paths**. Generic DPAs never clear arbitrary prompt transmission—block raw inputs or disable unvetted toggles until replaced by **approved minimal projections**.
 
-### Bước 7 – Synthetic test thực sự đi qua sinks
+### Step 7 — Run Live Synthetic Canaries Across All Sinks
 
-Tạo request synthetic chứa **canary email/phone/notes/inert token**; chạy success/validation fail/vendor timeout/Kafka replay. Thu log theo **test sinks** và assert forbidden markers không xuất hiện, kể cả collector spool, APM attributes và JUnit outputs nếu có quyền quan sát. Thiếu sink evidence thì trạng thái **PARTIALLY_VERIFIED**, không 100% safe.
+Inject fake **canary emails, phones, notes, and inert tokens** through success, validation failure, vendor error, and Kafka replay flows. Scan **test sinks** including collector buffers, span exports, and JUnit reports to confirm zero markers survive—marking inaccessible sinks `PARTIALLY_VERIFIED` rather than 100% clean.
 
-### Bước 8 – Không dùng SHA-256(email) làm danh tính an toàn
+### Step 8 — Ban `SHA-256(email)` as an Anonymization Shortcut
 
-Email có **không gian tìm kiếm thực tế tương đối dễ đoán**, hash ổn định vẫn có thể link và reverse qua dictionary. Nếu cần correlation, opaque requestRef; nếu thực sự cần pseudonymous subject analytics, dùng **controlled keyed method/purpose/re-identification risk review** và không gọi đó anonymous.
+Emails occupy a **small predictable search space**, letting dictionary lookups crack unsalted or shared-salt hashes cleanly. Trace workflows via random `requestRef`s; if subject-level analytics are authorized, enforce **keyed pseudonyms, key isolation, linkability reviews, and bounded TTLs** without mislabeling them anonymous.
 
-### Bước 9 – Thay debug flag global bằng workflow giới hạn
+### Step 9 — Swap Global Debug Flags for Scoped Workflows
 
-Mỗi exception cần **caseRef, authorized approver, exact field/tenant/recipient, necessity, restricted evidence sink, automatic expiration, review và disposal policy**. Trong phần lớn tình huống nên dùng **synthetic reproduction** trước. Không cấp quyền full body capture cho toàn site chỉ bằng việc đổi root logger DEBUG.
+Require **`caseRef`, authorized approvers, exact field/tenant/recipient scope, necessity rationale, isolated evidence sink, auto-expiry, and disposal rules**—always trying **synthetic reproduction** first rather than toggling `DEBUG` root-wide.
 
-### Bước 10 – Reporting trung thực
+### Step 10 — Honest, Scope-Accurate Reporting
 
-| Surface | Kết quả mục tiêu | Evidence |
+| Surface | Target state | Required evidence |
 | --- | --- | --- |
-| Spring controller/filter | NO_RAW_BODY_LOGGING | Code review và synthetic request/stdout tests. |
-| ORM/JDBC | NO_PII_BIND_LOGGING | Runtime config và test query canaries. |
-| Kafka consumer/DLQ | MINIMIZED_OPERATIONAL_EVENTS | Retry/parse/error tests + DLQ governance. |
-| APM/trace | NO_SENSITIVE_SPAN_ATTR | Span export scans theo SDK/version. |
-| SIEM backend | RESTRICTED_AND_SCOPED_DISPOSITION | IAM/probe/retention/hold review. |
-| CI report | SYNTHETIC_DATA_ONLY | Artifact scanning và provenance. |
-| Support HAR/cookie | CREDENTIAL_REVOKED_AND_EVIDENCE_RESTRICTED | Session denial, investigation and owner. |
-| SaaS AI | APPROVED_MINIMAL_FLOW_OR_DISABLED | Feature/recipient/purpose tests. |
-| Historical vendor backup | PROVIDER_ATTESTED_OR_UNKNOWN | Scope/period/limitations, no false physical claim. |
+| Spring controller / filter | `NO_RAW_BODY_LOGGING` | Code review + synthetic stdout checks. |
+| ORM / JDBC | `NO_PII_BIND_LOGGING` | Live config audit + canary SQL tests. |
+| Kafka consumer / DLQ | `MINIMIZED_OPERATIONAL_EVENTS` | Parse/retry error probes + DLQ governance. |
+| APM / traces | `NO_SENSITIVE_SPAN_ATTR` | Span export inspections per SDK version. |
+| SIEM backend | `RESTRICTED_AND_SCOPED_DISPOSITION` | IAM, readbacks, retention, and hold checks. |
+| CI artifacts | `SYNTHETIC_DATA_ONLY` | Artifact scans + provenance audits. |
+| Support HAR / cookie | `CREDENTIAL_REVOKED_AND_EVIDENCE_RESTRICTED` | Session revocation proof + case owner. |
+| SaaS AI | `APPROVED_MINIMAL_FLOW_OR_DISABLED` | Feature, recipient, and purpose tests. |
+| Vendor historical backups | `PROVIDER_ATTESTED_OR_UNKNOWN` | Documented period, scope, and physical-proof limits. |
 
-Chỉ kết luận **“Operational paths tested do not log raw ticket payload”** nếu source/sink tests tương ứng PASS. Không khẳng định “mọi bản sao dữ liệu khách hàng đã được xóa” khi backups, vendor exports hoặc valid holds còn được giữ hoặc chưa quan sát.
+Conclude strictly **"Tested operational paths omit raw ticket payloads"** once matching source-to-sink checks pass—never claim `"all customer copies deleted"` while backups, exports, or valid holds remain or stay opaque.
 
-## 46. Những ngộ nhận cần tránh khi sửa anti-pattern
+## 46. Misconceptions to Avoid When Fixing the Anti-Pattern
 
-| Ngộ nhận hoặc giải pháp không đủ | Vấn đề | Thay bằng |
+| Misconception or half-measure | Flaw | Better replacement |
 | --- | --- | --- |
-| “Log tất cả để debug dễ” | Nhân bản mọi category, thường không cần | Purpose-driven event schema. |
-| “Chỉ log DTO, không phải raw JSON” | toString có thể in toàn field | Enumerated safe event fields. |
-| “Dùng logger parameterized là safe” | Trì hoãn format, không lọc nội dung | Field policy, trusted source và allowlist. |
-| “Structured logging là privacy-safe” | JSON có thể chứa full raw payload | Structure + content minimization. |
-| “Bật TRACE trong một ngày” | Dữ liệu đi vào vendor backups/CI | No raw capture, scoped diagnostic workflow. |
-| “Chỉ production mới phải bảo vệ” | QA có thể có production-derived data | Provenance, synthetic fixtures, same protection floor. |
-| “Mask ở UI là đã xóa” | Backend/spool/index vẫn có raw values | Source suppression + per-copy disposition. |
-| “Collector scrub là đầy đủ” | Dữ liệu đã tới collector và buffers | Log no-body at application boundary. |
-| “Regex email xử lý mọi PII” | Identity numbers, encoded/free text, aliases | Allowlist and schema classification. |
-| “Denylist password đủ” | Token/cookie/credential keys thay đổi | Block whole header/body classes. |
-| “Giữ bốn ký tự cuối token vô hại” | Token fragments có thể giúp correlation/abuse | Không log token at all. |
-| “SHA256(email) là anonymous” | Dictionary attacks/linkability | Opaque request IDs, pseudonymization review. |
-| “IP không phải personal data” | Context có thể xác định cá nhân | Approved security purpose/granularity. |
-| “MDC luôn safe vì chỉ metadata” | MDC nhận untrusted userRef/email | Trusted bounded MDC contract. |
-| “Baggage chỉ là trace context” | Propagate tới multiple services/providers | No sensitive baggage. |
-| “Sampling 1% là tuân thủ” | Một secret leak vẫn nguy hiểm | Content minimization trước sampling. |
-| “Route log không có body là đủ” | URL/query có tokens và identifiers | Route template and approved query handling. |
-| “HTTP headers luôn useful debug” | Authorization/Cookie/Set-Cookie chứa secrets | No blanket header dumps. |
-| “Binding parameter logs giúp SQL tuning” | Raw input vào DB logs | QueryRef/performance metadata. |
-| “Log exception message luôn vô hại” | Rejected values/SQL/URL có thể nằm trong cause | Stable reason codes and safe error handling. |
-| “Log raw event chỉ khi lỗi” | Error input có thể chứa secret/attacker strings | eventId/schemaRef/reasonCode. |
-| “DLQ là vùng nội bộ không cần governance” | Replay/raw PII và nhiều consumers | Restricted data copy with lifecycle. |
-| “Prompt output không phải dữ liệu nguồn” | Có thể lặp sensitive context | AI input/output minimization and lifecycle. |
-| “Embeddings không chứa dữ liệu cá nhân” | Có thể linkable hoặc suy luận | Actual risk assessment and controls. |
-| “Mọi log thuộc security audit” | Audit purpose khác debug | Separate streams and approved fields. |
-| “Audit phải giữ full request forever” | Excessive collection/retention | Actor/action/policy outcome and scoped evidence. |
-| “Token bị log, xóa dòng là xong” | Token vẫn có thể dùng, copies nhiều | Revoke/rotate, containment, full copy assessment. |
-| “S3 encrypted nên raw logs okay” | Nhiều principals có thể decrypt | Necessity, IAM, retention và scope. |
-| “SIEM không bị truy cập công khai” | Internal privilege vẫn rộng | Source minimization + need-to-know IAM. |
-| “Chỉ một vendor APM, không có onward sharing” | New features/subprocessors có thể xuất hiện | Feature-specific recipient/copy inventory. |
-| “DPA có nghĩa được gửi mọi field” | Contract không thay approved purpose | Narrow data-flow authorizations. |
-| “SDK upgrade không đổi logging” | New defaults/tags/capture settings | Versioned configuration and canary tests. |
-| “Client gửi traceRef có thể tin” | Có thể chứa raw PII/log injection | Server-generated or tightly validated IDs. |
-| “Test helper PASS là toàn hệ thống safe” | Gateway/collector/ORM/APM độc lập | End-to-end source-to-sink probes. |
-| “Không tìm thấy canary = không leak bao giờ” | Missing sinks/formats can hide leaks | Coverage limits and ongoing discovery. |
-| “Test với email thật mới đáng tin” | Sinh thêm personal data ở CI | Inert synthetic markers. |
-| “Regex scan báo zero nên không có secret” | Encoded/novel secrets khó bắt | Avoid raw collection and review evidence scope. |
-| “Sự kiện không nhạy cảm nếu là metadata” | Actor/tenant/asset refs có thể linkable | Classification, IAM and retention. |
-| “Error tracking chỉ lưu stack trace” | Exception message có payload | Error normalization and SDK review. |
-| “Tắt debug là dữ liệu cũ tự biến mất” | Cold archive/backup/vendor vẫn chứa | Lifecycle disposition and evidence. |
-| “Valid incident hold cho phép giữ mọi raw log” | Hold thường scoped record class/case | Restricted evidence, exact hold review. |
-| “Một log index deletion = all copies deleted” | Agent spools/support exports/backups | Per-copy inventory and states. |
-| “Không có findings = an toàn tuyệt đối” | Detector/sink coverage có thể thiếu | Coverage denominator and unknowns. |
-| “Có thể dùng full payload làm metrics labels” | PII và cardinality explosion | Bounded enums/buckets. |
-| “Chỉ cần chặn email, file metadata vô hại” | Filename/object URL có thể chứa PII/grants | File-level minimized event contract. |
-| “Ghi raw body giúp forensic lâu dài” | Tăng dữ liệu nhạy cảm không kiểm | Separate approved restricted case capture. |
-| “Một approval debug toàn service là đủ” | Không scope tenant/field/time/recipient | Case-bound temporary diagnostics. |
-| “Policy YAML tự ngăn logger khác” | Không có enforcement runtime | Tests, SDK controls, IAM and CI gates. |
+| `"Log everything so debugging stays easy"` | Duplicates every class needlessly | Purpose-driven event schemas. |
+| `"Log the DTO, not raw JSON"` | `toString()` exposes every nested field | Enumerated allowlisted event fields. |
+| `"Parameterized loggers are safe"` | Only delays formatting, never filters data | Field policy, trusted sources, allowlists. |
+| `"Structured JSON logging is privacy-safe"` | JSON happily nests full raw payloads | Enforce structure + content minimization. |
+| `"Only toggle TRACE for one day"` | Copies reach vendor backups and CI immediately | Zero raw capture + scoped diagnostics. |
+| `"Only production needs protecting"` | QA holds prod-derived data and public CI artifacts | Enforce provenance, synthetic fixtures, same floor. |
+| `"UI masking deletes logged values"` | Raw bytes persist in spools, indexes, backups | Suppress at source + per-copy disposition. |
+| `"Collector scrubbing solves everything"` | Raw bytes already spilled out onto collector disks | Block body logging at app boundaries. |
+| `"An email regex catches all PII"` | Misses national IDs, Base64, free text, aliases | Allowlists and schema classification. |
+| `"A password field denylist suffices"` | Auth header, cookie, and token key names evolve | Block entire header and body categories. |
+| `"Keep the last 4 chars of tokens—harmless"` | Fragments still aid correlation and leakage | Zero token bytes ever logged. |
+| `"SHA256(email) is anonymous"` | Vulnerable to dictionary and linkage attacks | Opaque request IDs + pseudonym reviews. |
+| `"IP addresses aren't personal data"` | Contextual linkage identifies individuals | Approved security purposes and precision limits. |
+| `"MDC is harmless metadata"` | Accepts untrusted `userRef` or emails silently | Bounded trusted MDC contracts. |
+| `"Trace baggage is just context"` | Propagates across external services and vendors | Zero sensitive baggage attributes. |
+| `"1% sampling ensures compliance"` | Even 1% exposes real live secrets | Enforce content allowlists pre-sampling. |
+| `"Omitting request bodies fixes route logs"` | Paths and queries still expose tokens/emails | Canonical route templates + safe param rules. |
+| `"HTTP headers help debugging safely"` | `Authorization`/`Cookie`/`Set-Cookie` hold live secrets | Ban blanket header dumps. |
+| `"Bind logs help SQL tuning"` | Writes live user values straight to DB logs | Use `queryRef` and latency metadata. |
+| `"Logging exception.getMessage() is safe"` | Validation/DB exceptions embed rejected inputs/SQL | Bounded reason codes + safe error handlers. |
+| `"Only log raw events when parsing fails"` | Malformed inputs hold attacker payloads and secrets | Log `eventId`, `schemaRef`, `reasonCode`. |
+| `"DLQs stay internal, skip governance"` | Holds replayed raw PII across broad consumers | Govern as restricted copy with lifecycle. |
+| `"LLM outputs aren't source data"` | Model responses repeat sensitive context verbatim | Govern both AI inputs, outputs, and TTLs. |
+| `"Embeddings hide personal records"` | Vectors remain linkable and reconstruct context | Risk assessments and strict ACLs. |
+| `"Everything goes into security audit"` | Security audit differs from operational debug | Separate streams and strict field contracts. |
+| `"Audits must store full requests forever"` | Massive over-collection and over-retention | Record actor, action, outcome, and scoped refs. |
+| `"Deleted the log line holding a token—fixed"` | Copied credentials remain valid until rotated | Revoke/rotate, contain, audit full copy graph. |
+| `"S3 encryption makes raw logs harmless"` | Overbroad IAM principals still decrypt plaintext | Apply necessity, least privilege, and retention. |
+| `"SIEM isn't public so raw logs are fine"` | Broad internal access invites misuse and breaches | Source minimization + need-to-know IAM. |
+| `"Single APM vendor means zero onward flow"` | Vendors turn on AI features and subprocessors | Feature-scoped recipient/copy inventories. |
+| `"Signed DPA permits shipping every column"` | Legal contracts never waive purpose minimization | Restrict pipelines to minimal fields. |
+| `"SDK bumps won't alter logging"` | Upgrades introduce new default capture tags | Pin versioned configs and rerun canaries. |
+| `"Trust caller-sent traceRef headers"` | Enables PII injection and forged audit lines | Server-generated or strict regex-validated IDs. |
+| `"Helper unit test PASS = entire app clean"` | Gateways, ORMs, and agents log independently | End-to-end source-to-sink probes. |
+| `"Zero canaries found = never leaks"` | Blind sinks and unparsed formats hide leaks | Track sink coverage and ongoing discovery. |
+| `"Test with real emails for realism"` | Replicates real PII inside CI logs | Strictly inert synthetic markers. |
+| `"Zero regex hits proves zero secrets"` | Encoded and custom secrets evade regexes | Eliminate raw capture upfront. |
+| `"Metadata logs can never be sensitive"` | Actor, tenant, and asset refs remain linkable | Classify metadata, enforce IAM and retention. |
+| `"Error trackers only store stack frames"` | Messages and local variables leak payloads | Normalize errors and audit tracker SDKs. |
+| `"Turning off DEBUG erases old logs"` | Cold backups and vendor archives stay populated | Execute explicit lifecycle disposition. |
+| `"Legal hold permits keeping raw logs forever"` | Holds bind strictly to matching cases/classes | Isolate held evidence under narrow scopes. |
+| `"Purging log index clears all copies"` | Agent spools, exports, and backups linger | Per-copy inventories and state tracking. |
+| `"Zero findings = completely secure"` | Blind sinks and disabled collectors look green | Surface denominators and unknowns honestly. |
+| `"Use raw payloads in Prometheus tags"` | Explodes cardinality while leaking PII | Strictly bounded enums and buckets. |
+| `"Scrub emails only; filenames stay safe"` | Filenames carry customer names and links | Use opaque `objectRef`s and minimal contracts. |
+| `"Capture full bodies now for future forensics"` | Turns ops logs into toxic raw PII troves | Keep routine minimal; scope authorized captures. |
+| `"One blanket debug waiver covers the service"` | Lacks tenant, field, recipient, and time limits | Case-bound time-boxed diagnostics only. |
+| `"Policy YAML blocks loggers automatically"` | YAML alone changes zero runtime behavior | Enforce with tests, SDK locks, IAM, CI gates. |
 
-### Mẫu câu hỏi khi code review
+### Questions for Every Code Review
 
-**Dòng log này phục vụ quyết định vận hành nào? Có thể trả lời chỉ bằng eventName, reasonCode và traceRef không? Field nào có nguồn tin cậy? Nếu DTO thêm trường nhạy cảm ngày mai, logger có thay đổi theo? Bản log này đi những đâu, ai đọc được, giữ bao lâu, có backup và vendor nào? Khi subject deletion hoặc token exposure xảy ra, xử lý được mọi copy không?**
+**Which operational decision does this log entry drive? Could `eventName`, `reasonCode`, and `traceRef` answer it alone? Does every field come from a trusted source? If tomorrow's DTO adds sensitive attributes, will this logger leak them? Where do log copies travel, who reads them, how long do they persist, and which backups/vendors receive them? When a subject deletion or token leak hits, can every copy be handled cleanly?**
 
-Nếu không trả lời được, không nên mặc định merge logger full payload vì “nó chỉ chạy lúc lỗi”.
+If those questions stay unanswered, block merging raw payload loggers regardless of `"it only triggers on errors"`.
 
-## 47. Checklist tự đánh giá và tiêu chí nghiệm thu
+## 47. Self-Assessment Checklist and Acceptance Criteria
 
-### 1. Inventory và classification
+### 1. Inventory and Classification
 
-- Tôi biết mọi nơi có thể **ghi request, response, event, exception, SQL binds, AI prompts và attachments**?
-- Tôi đã phân biệt **operational log, security audit, business SoR và restricted forensic evidence**?
-- Tôi có **data inventory** cho app stdout, collector spool, central index, APM, SIEM, cold archive, vendor, CI, support exports?
-- Tôi phân loại nội dung theo **actual fields/content**, không theo tên service “internal logger”?
-- Tôi biết **free text, JSON nested, files, encodings, WebFlux/gRPC streams** có thể chứa sensitive data?
-- Tôi biết **requestRef/tenantRef/IP** có thể linkable và cần access/retention?
-- Tôi đã review **purpose/record class/retention/valid hold** cho các log copies?
+- Map every site capable of logging **requests, responses, events, exceptions, SQL binds, AI prompts, and uploads**.
+- Separate **operational logs, security audits, business systems of record, and restricted forensic vaults**.
+- Inventory copies across stdout, collector spools, central indexes, APM, SIEM, cold archives, vendors, CI, and support exports.
+- Classify by **actual fields and bytes** rather than trusting labels like `"internal logger"`.
+- Account for **free text, nested JSON, files, encodings, and WebFlux/gRPC streams**.
+- Recognize linkability of **`requestRef`, `tenantRef`, and IPs**, enforcing appropriate ACLs and retention.
+- Confirm approved **purposes, record classes, retention clocks, and valid holds** across log stores.
 
-### 2. Thu thập tối thiểu tại nguồn
+### 2. Source-Side Minimization
 
-- Tôi không log **toString toàn DTO/entity/event**?
-- Tôi không dùng raw object serialization chỉ để viết log?
-- Tôi không log **raw request body, response body, headers, cookies, full URL và query values** theo mặc định?
-- Tôi không bật **SQL bound parameter logging** chứa dữ liệu khách hàng ở môi trường thật?
-- Tôi đã kiểm **HTTP client wiretap và SDK debug logging** của dependencies?
-- Tôi không log **raw exception.getMessage/rejectedValue** khi có khả năng chứa data?
-- Tôi không đưa **prompts/RAG chunks/tool inputs/LLM outputs** vào trace mặc định?
-- Tôi dùng **safe eventName/outcome/reasonCode/route template/duration bucket** thay raw values?
-- Tôi định nghĩa **field allowlist, trusted source provenance, bounded lengths và fail-safe unknown fields**?
-- Tôi không cho phép arbitrary MDC/span baggage ghi data không được review?
+- Ban calling **`toString()` across DTOs, entities, and events**.
+- Prohibit raw object serialization solely for logging.
+- Omit **raw request/response bodies, headers, cookies, full URIs, and query strings** by default.
+- Keep **SQL bound parameter logging** disabled on customer data outside synthetic checks.
+- Audit **HTTP client wiretaps and dependency SDK debug loggers**.
+- Prevent **`exception.getMessage()` and `rejectedValue`** from echoing raw user values.
+- Exclude **prompts, RAG chunks, tool parameters, and LLM outputs** from default telemetry.
+- Emit **approved `eventName`, `outcome`, `reasonCode`, route templates, and duration buckets** instead.
+- Enforce **field allowlists, trusted sources, length bounds, and fail-closed unknown fields**.
+- Block arbitrary **MDC keys and trace baggage** carrying unreviewed payloads.
 
-### 3. Masking, redaction và pseudonymization
+### 3. Masking, Redaction, and Pseudonymization
 
-- Tôi hiểu **masking tại dashboard** khác **minimizing collection ở application**?
-- Tôi không coi **regex denylist** là phòng vệ đầy đủ trước encoded/nested/binary payload?
-- Khi parser lỗi, tôi không fallback sang raw string?
-- Tôi biết **SHA-256 email** có thể bị dictionary attack và linkable?
-- Nếu dùng HMAC/pseudonymous IDs, tôi có **purpose/key lifecycle/access/linkability review**?
-- Tôi không dùng **real token, bearer header, session cookie** làm trace ID?
-- Tôi có cơ chế xử lý **log injection/control characters và untrusted request IDs**?
+- Distinguish **UI dashboard masking** from **source-level collection minimization**.
+- Never rely solely on **regex denylists** against encoded, nested, or binary inputs.
+- Fail closed whenever parsers crash instead of dumping raw fallback strings.
+- Avoid naive **`SHA-256(email)`** vulnerable to dictionary reversal and cross-link attacks.
+- Govern keyed HMACs or pseudonyms under **purpose, key lifecycle, IAM, and linkability checks**.
+- Ban **live tokens, bearer headers, and session cookies** from `traceRef`.
+- Defend against **log injection, control chars, and forged untrusted request IDs**.
 
-### 4. Spring Boot và hạ tầng observability
+### 4. Spring Boot and Observability Infrastructure
 
-- Tôi đã kiểm **servlet filters, response handlers, MVC advice và default access logs**?
-- Tôi đã kiểm **Spring WebFlux, Reactor doOnNext/doOnError, Netty wiretap và body caching**?
-- Tôi đã kiểm **Hibernate SQL/bind categories, datasource proxy, JDBC driver**?
-- Tôi đã kiểm **Kafka/Rabbit error paths, retries, DLQ và CDC before-images**?
-- Tôi đã kiểm **OpenTelemetry attributes/baggage/span status** và external exporters?
-- Tôi đã kiểm **APM/SIEM SDK versions, default config và AI analytics features**?
-- Tôi hiểu sample rate chỉ giảm volume, không làm raw data được phép log?
-- Tôi không trộn user-supplied tenantRefs vào audit security decision mà thiếu trusted authorization?
-- Tôi đã kiểm **cross-tenant dashboard access và log export privileges**?
+- Audit **servlet filters, response wrappers, `@RestControllerAdvice`, and container access logs**.
+- Audit **WebFlux, `doOnNext`/`doOnError`, Netty wiretaps, and body caches**.
+- Audit **Hibernate SQL/bind categories, datasource proxies, and JDBC drivers**.
+- Audit **Kafka/RabbitMQ error handlers, retries, DLQs, and CDC before-images**.
+- Audit **OpenTelemetry span tags, baggage, error descriptions, and exporters**.
+- Review **APM/SIEM SDK versions, default flags, and AI analytics toggles**.
+- Recognize trace sampling shrinks volume without making raw leaks legal.
+- Never copy unvalidated caller `tenantRef`s into security audits as trusted authority.
+- Test **cross-tenant log dashboard filters and export controls**.
 
-### 5. Testing và monitoring
+### 5. Testing and Monitoring
 
-- Tôi có **synthetic canary fixture** với email giả, notes marker, inert token và query marker?
-- Tôi có tests **success, validation error, 500, retry, request/response, SQL, queue và AI paths**?
-- Tôi scan **stdout, collector, log backend, APM, SIEM, CI artifacts** trong những sinks đã kiểm?
-- Tôi phân biệt **test helper PASS** với **end-to-end sink verification**?
-- Tôi ghi **untested/unknown copies**, không gọi test coverage 100% khi thiếu nguồn?
-- Tôi có CI gate khi **DTO/schema fields hoặc SDK/observability config** thay?
-- Tôi dùng **metric labels an toàn**, không gắn raw contact hay secrets vào alerts?
-- Tôi đo **time-to-stop collection, secret-revocation, open findings, sink coverage và stale evidence**?
-- Tôi có regression tests cho **exception message, log injection và request ID normalization**?
-- Tôi có bảo đảm test environment không gửi email/SMS/payment/AI requests đến production không?
+- Maintain **synthetic canary fixtures** pairing fake emails, notes markers, inert tokens, and query markers.
+- Test **success, validation rejections, 500s, retries, HTTP, SQL, queues, and AI routes**.
+- Scan **stdout, collectors, indexes, APM, SIEM, and CI artifacts** within test reach.
+- Keep **unit helper passes** cleanly separate from **E2E sink verification**.
+- Surface **untested and unobservable copies** instead of claiming 100% coverage over blind spots.
+- Trigger CI gates whenever **DTO schemas, logging SDKs, or telemetry configs change**.
+- Keep **metric labels free of personal contacts or secrets**.
+- Track **time-to-stop capture, credential revocation, open findings, sink coverage, and stale proof**.
+- Maintain regression coverage for **exception normalization, log injection, and `requestRef` validation**.
+- Guarantee test suites never emit live email, SMS, payment, or AI calls into production.
 
-### 6. Incident, retention, deletion và exceptions
+### 6. Incidents, Retention, Deletion, and Exceptions
 
-- Khi phát hiện token thực, tôi biết **revoke/rotate, contain access và assess exposure** trước khi đóng?
-- Tôi đã xác định **mọi bản sao** gồm collector spool, vendor, backup, cold archive và exports?
-- Tôi không xóa **valid incident evidence** chỉ vì có yêu cầu giảm dữ liệu; cũng không giữ tất cả vô hạn?
-- Tôi phân biệt **deleted at source, hidden in UI, removed from log index, provider-reported và verified physical disposition**?
-- Diagnostic exception có **caseRef, authority, exact scope, duration, controlled sink và auto-expiry**?
-- Tôi không retroactively hợp thức hóa việc thu thập ngoài purpose/approval?
-- Tôi ghi **incident/evidenceRef và trạng thái per-copy** thay vì chép raw payload vào issue tracker?
-- Tôi đã review **vendor/subprocessor/region, contract, retention/training features và backup limitations**?
-- Tôi có **ongoing discovery** khi bật AI feature/SDK mới hoặc thêm data sink?
+- Upon spotting real credentials in logs, **revoke/rotate, lock access, and assess scope** prior to closing tickets.
+- Map **every downstream copy**: spools, vendors, backups, cold archives, and support downloads.
+- Preserve **valid forensic holds** instead of wiping arbitrarily, without hoarding everything forever.
+- Separate **source deletion, UI hiding, index removal, vendor ACKs, and verified physical disposal**.
+- Require **`caseRef`, authority, exact scope, TTL, isolated sinks, and auto-expiry** on diagnostic exceptions.
+- Refrain from retroactively rubber-stamping past unauthorized capture.
+- Log **`incidentRef`/`evidenceRef` and per-copy states** in trackers rather than raw excerpts.
+- Audit **vendor subprocessors, regions, retention, training opt-outs, and backup limits**.
+- Maintain **ongoing discovery** catching new AI tools, SDK updates, and log sinks.
 
-### 7. Artifact bàn giao tối thiểu
+### 7. Minimum Deliverable Artifacts
 
-1. **Source-to-sink logging map**: code sites, middleware, SDKs, destinations, data categories, owners, retention/holds và audiences.
-2. **Approved event contracts and enforcement**: purpose-based field allowlists, trusted context resolution, safe error taxonomy, Spring Boot/SDK config, source-side suppression.
-3. **Executable verification**: synthetic test cases, code/unit tests, E2E canary probes, CI review gates, actual sink coverage/evidence.
-4. **Operational controls and incident response**: vendor IAM/export restrictions, retention/deletion, secret rotation, evidence holds, unknown copy status, metrics và ongoing monitoring.
+1. **Source-to-sink logging inventory:** code sites, filters, SDKs, sinks, data classes, owners, retention/holds, audiences.
+2. **Approved event contracts and controls:** purpose-aligned allowlists, trusted sources, bounded error codes, Spring/SDK locks, source suppression.
+3. **Executable proof:** synthetic specs, unit contracts, E2E canary probes, CI gates, live sink coverage logs.
+4. **Operational lifecycle governance:** vendor IAM/export curbs, retention/deletion, secret rotation, evidence holds, unknown copy statuses, metrics, drift monitoring.
 
-Thiếu **(1)** không biết dữ liệu đi đâu; thiếu **(2)** code vẫn có thể in payload; thiếu **(3)** không biết config thực tế có hoạt động; thiếu **(4)** không kiểm soát được hậu quả khi một dòng log đã đi vào nhiều bản sao.
+Without **(1)** data flows stay invisible; without **(2)** applications keep leaking; without **(3)** configs drift silently; and without **(4)** copies stay ungoverned across long lifecycles.
 
-## 48. Tổng kết: thay “log everything” bằng quan sát có mục đích
+## 48. Summary: Replace "Log Everything" With Purposeful Observability
 
-Một kiến trúc logging lành mạnh có thể được tóm tắt như sau:
+A sound logging architecture follows one clear pipeline:
 
 ~~~text
 Business/API/event input with classification and purpose
@@ -1792,17 +1791,17 @@ Business/API/event input with classification and purpose
   -> When leaked data is found: contain, revoke, assess, dispose and verify
 ~~~
 
-### Kết quả học tập mong đợi
+### Expected Learning Outcomes
 
-Sau bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Nhận ra anti-pattern **log toàn bộ payload** trong Java/Spring Boot, REST, ORM, Kafka, trace, AI và CI.
-2. Giải thích **rủi ro nhân bản dữ liệu** qua collector, APM, SIEM, vendor, backup và tickets.
-3. Phân biệt **classification/masking/redaction/pseudonymization** với **thu thập tối thiểu ngay từ nguồn**.
-4. Thiết kế **structured safe events**, reason code, route templates, trace ID và policy-based allowlist.
-5. Viết và kiểm thử **Spring Boot safe logger, no-body HTTP filter, exception handler, JUnit + synthetic end-to-end canary**.
-6. Xây **YAML policy, JSON event contract, SQL metadata catalog, test matrix, metrics và runbook**.
-7. Quản trị **retention, access, holds, vendor/cloud copies, deletion và incident evidence** đúng phạm vi.
-8. Báo cáo **những nơi đã verify, những nơi chỉ attested và những nơi còn unknown**, không tuyên bố tuyệt đối vượt bằng chứng.
+1. Spot **full-payload logging** anti-patterns across Spring Boot, REST, ORMs, Kafka, traces, AI, and CI.
+2. Explain **copy amplification risks** through collectors, APM, SIEM, vendors, backups, and tickets.
+3. Separate **classification, masking, redaction, and pseudonymization** from **source-side minimization**.
+4. Architect **allowlisted structured events**, reason codes, route templates, and safe trace correlation.
+5. Build and test **Spring Boot safe loggers, no-body HTTP filters, normalized exception handlers, JUnit specs, and E2E canaries**.
+6. Author **YAML policies, JSON schemas, SQL governance catalogs, test matrices, KRIs, and incident runbooks**.
+7. Manage **retention, IAM, holds, cloud/vendor copies, erasure limits, and forensic evidence** honestly within scope.
+8. Distinguish **verified sinks, attested providers, and `UNKNOWN` blind spots** without inflating claims.
 
-**Kết luận:** **Log toàn bộ payload là anti-pattern của cả bảo mật, quyền riêng tư và kiến trúc dữ liệu**, không chỉ là vấn đề quá nhiều dòng log. Giải pháp bền vững là **định nghĩa mục đích quan sát, không thu raw content khi không cần, dùng safe event schema theo allowlist, bảo vệ và rút ngắn vòng đời của residual metadata, kiểm thử toàn chuỗi source-to-sink và xử lý những bản sao lịch sử có bằng chứng**. Khả năng debug tốt nên đến từ **mã lỗi rõ, correlation an toàn, metrics có ý nghĩa và synthetic reproduction**, không đến từ việc lưu mọi bí mật và hồ sơ khách hàng trong hệ thống logs.
+**Conclusion:** **Logging full payloads undermines security, privacy, and clean data architecture simultaneously**, going far beyond noisy disk usage. Durable remediation rests on **defining clear observability purposes, eliminating unneeded raw capture, enforcing allowlisted event schemas, guarding residual metadata lifecycles, testing end-to-end across sinks, and governing historical copies with proof**. Fast debugging comes from **crisp error codes, safe correlation IDs, accurate metrics, and synthetic reproduction**—never from dumping customer profiles and live secrets into logging pipelines.

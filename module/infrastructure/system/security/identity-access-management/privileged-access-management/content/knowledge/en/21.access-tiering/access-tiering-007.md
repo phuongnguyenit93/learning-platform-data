@@ -1,327 +1,327 @@
-# Tách account management admin
+# Separating account management admins
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương Tiering của Privileged Access Management (PAM), **tách account management admin** là tách danh tính và quyền dùng để quản lý tài khoản khỏi danh tính sử dụng hằng ngày và khỏi các quyền vận hành không liên quan. Việc tách cũng phải giữ ranh giới giữa những nhóm tài khoản có mức nhạy cảm khác nhau.
+In the Tiering chapter of Privileged Access Management (PAM), **separating account management admins** means separating the identities and permissions used to manage accounts from identities used for daily work and from unrelated operational privileges. Separation must also preserve boundaries between account groups with different sensitivity levels.
 
-Tạo hai username chưa đủ. Nếu tài khoản hằng ngày vẫn đặt lại được credential của tài khoản quản trị, hoặc tài khoản helpdesk sửa được nhóm đặc quyền, ranh giới trên tên gọi không phản ánh quyền kiểm soát thực tế.
+Creating two usernames is insufficient. If a daily account can still reset credentials of an administrative account, or a helpdesk account can modify privileged groups, a boundary in naming does not reflect actual control permissions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quản lý tài khoản, sử dụng tài khoản và vận hành hệ thống.
-- Thiết kế danh tính quản trị theo chức năng và tier.
-- Giới hạn quyền tạo, khóa, reset credential, quản lý MFA và sửa membership.
-- Phát hiện đường nâng quyền gián tiếp qua thuộc tính, nhóm, recovery và đồng bộ.
-- Kết hợp PAM, JIT/JEA, phê duyệt và phân tách nhiệm vụ.
-- Kiểm chứng ranh giới bằng quyền hiệu lực tại directory hoặc hệ thống đích.
+- Distinguish account management, account usage, and system operations.
+- Design administrative identities by function and tier.
+- Constrain permissions to create, lock, reset credentials, manage MFA, and edit membership.
+- Detect indirect escalation paths through attributes, groups, recovery, and synchronization.
+- Combine PAM, JIT/JEA, approvals, and separation of duties.
+- Verify boundaries via effective permissions at the directory or target system.
 
-## 1. Account management admin quản lý những gì?
+## 1. What does an account management admin manage?
 
-Quản lý tài khoản không phải một permission duy nhất. Nó có thể bao gồm nhiều khả năng với hậu quả rất khác nhau:
+Account management is not a single permission. It can span many capabilities with very different consequences:
 
-| Khả năng | Tác động cần xem xét |
+| Capability | Impact to evaluate |
 |---|---|
-| Tạo tài khoản | Có thể tạo một chủ thể mới để nhận quyền |
-| Enable, disable hoặc unlock | Thay đổi khả năng sử dụng danh tính |
-| Reset mật khẩu | Có thể tạo khả năng xác thực thay cho người dùng |
-| Thêm hoặc thay authenticator | Có thể tạo đường đăng nhập mới |
-| Sửa email hoặc thông tin recovery | Có thể thay đổi đường khôi phục danh tính |
-| Sửa membership nhóm hoặc role | Có thể cấp hoặc gỡ quyền trực tiếp, gián tiếp |
-| Đổi owner của nhóm hoặc ứng dụng | Có thể chuyển quyền quản trị tài nguyên hoặc danh tính |
-| Thêm credential cho workload | Có thể cho phép hoạt động dưới quyền của dịch vụ |
-| Thu hồi phiên hoặc token | Có thể ngăn truy cập đang diễn ra |
-| Di chuyển đối tượng hoặc sửa thuộc tính | Có thể tác động tới policy, đồng bộ hoặc cấp quyền động |
+| Create account | Can create a new principal to receive permissions |
+| Enable, disable, or unlock | Alters ability to use an identity |
+| Reset password | Can create ability to authenticate on a user's behalf |
+| Add or replace authenticator | Can create a new sign-in path |
+| Edit email or recovery info | Can alter identity recovery paths |
+| Edit group or role membership | Can grant or remove direct/indirect permissions |
+| Change group or application owner | Can transfer resource or identity administrative rights |
+| Add credential for workload | Can permit operating under a service's permissions |
+| Revoke sessions or tokens | Can halt ongoing access |
+| Move objects or edit attributes | Can affect policies, sync, or dynamic permission assignment |
 
-Một người được phép unlock tài khoản thông thường không nhất thiết cần reset MFA, sửa nhóm quản trị hoặc thêm credential cho dịch vụ.
+Someone permitted to unlock ordinary accounts does not necessarily need to reset MFA, edit administrative groups, or add credentials to services.
 
-Ngược lại, một quyền tưởng là “chỉ sửa thông tin hồ sơ” có thể nhạy cảm nếu thuộc tính đó được dùng để cấp quyền hoặc khôi phục tài khoản.
+Conversely, a permission appearing to be “edit profile details only” can be sensitive if that attribute is used to grant permissions or recover accounts.
 
-### Ví dụ xuyên suốt
+### Running example
 
-Lan vừa hỗ trợ vòng đời tài khoản nhân viên vừa vận hành một dịch vụ staging. Thiết kế dùng:
+Lan both supports employee account lifecycles and operates a staging service. The design uses:
 
-- Danh tính hằng ngày cho email và ứng dụng văn phòng.
-- Danh tính quản lý tài khoản thông thường với tác vụ và scope giới hạn.
-- Danh tính vận hành dịch vụ với role hẹp, kích hoạt qua PAM.
-- Nếu có nhiệm vụ quản trị nền tảng danh tính, dùng danh tính và đường quản trị riêng tương ứng.
+- A daily identity for email and office applications.
+- An ordinary-account management identity with constrained tasks and scope.
+- A service operations identity with narrow roles activated via PAM.
+- If assigned identity-platform administration duties, a corresponding separate identity and administrative path.
 
-Không để danh tính hỗ trợ tài khoản thông thường tự reset credential của danh tính quản trị nền tảng.
+Do not let the ordinary-account support identity reset credentials of identity-platform administration identities.
 
-## 2. Vì sao cần tách khỏi tài khoản hằng ngày?
+## 2. Why separate from daily accounts?
 
-Email, trình duyệt và ứng dụng thông thường tiếp xúc với nhiều nội dung không tin cậy. Nếu cùng tài khoản đó giữ quyền sửa danh tính, một sự cố phiên hoặc endpoint có thể trở thành sự cố cấp quyền trên diện rộng.
+Email, browsers, and ordinary applications encounter extensive untrusted content. If that same account retains identity-modification permissions, a session or endpoint incident can become a broad privilege-granting incident.
 
-Tách danh tính giúp giới hạn mục đích và tạo cơ hội áp dụng điều kiện riêng:
+Separating identities narrows purpose and enables separate conditions:
 
-- Phương thức xác thực và độ mới.
-- Máy nguồn và môi trường sử dụng.
-- Role được phép yêu cầu.
-- Approval cho thao tác nhạy cảm.
-- Thời hạn JIT.
-- Bằng chứng và cảnh báo.
+- Authentication method and freshness.
+- Source machine and usage environment.
+- Requestable roles.
+- Approvals for sensitive operations.
+- JIT duration.
+- Evidence and alerting.
 
-Nhưng các điều kiện này phải được thực thi. Chỉ đổi hậu tố username từ `lan` thành `lan-admin` không tạo cách ly kỹ thuật.
+Yet these conditions must be enforced. Simply changing a username suffix from `lan` to `lan-admin` creates no technical isolation.
 
-### Không lưu cùng một bí mật cho mọi danh tính
+### Do not store the same secret for every identity
 
-Dùng lại mật khẩu hoặc khóa không có scope phù hợp giữa tài khoản hằng ngày và tài khoản quản trị làm tăng khả năng một sự cố ảnh hưởng cả hai.
+Reusing passwords or unscoped keys between daily accounts and administrative accounts increases the chance one incident compromises both.
 
-Quản lý credential theo mục đích, nguồn và vòng đời. Nếu một authenticator vật lý phục vụ nhiều credential, cần hiểu cách ràng buộc từng credential và rủi ro chung khi mất thiết bị; không coi nhiều tên hiển thị là các phương tiện hoàn toàn độc lập.
+Manage credentials by purpose, source, and lifecycle. If a physical authenticator serves multiple credentials, understand how each credential is bound and shared risks upon device loss; do not treat multiple display names as completely independent instruments.
 
-## 3. Tách chức năng quản lý tài khoản khỏi vận hành hệ thống
+## 3. Separating account management from system operations
 
-Quản trị viên ứng dụng cần deploy hoặc restart dịch vụ chưa chắc cần quyền tạo người dùng trong directory. Người quản lý vòng đời tài khoản cũng chưa chắc cần đọc dữ liệu ứng dụng hoặc mở shell quản trị.
+Application administrators needing to deploy or restart services do not necessarily need rights to create directory users. Account lifecycle managers likewise do not necessarily need to read application data or open administrative shells.
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Danh tính hoặc role | Công việc chính | Scope | Những quyền không cấp mặc định |
+| Identity or role | Primary work | Scope | Permissions not granted by default |
 |---|---|---|---|
-| Everyday user | Email, tài liệu và ứng dụng | Nhu cầu thông thường | Sửa credential hoặc nhóm của người khác |
-| Account lifecycle operator | Tác vụ vòng đời tài khoản được giao | Tài khoản thông thường trong phạm vi | Reset tài khoản đặc quyền, sửa nhóm nhạy cảm |
-| Service operator | Vận hành dịch vụ | Dịch vụ và môi trường được duyệt | Quản lý danh tính nền tảng |
-| Privileged identity operator | Quản lý danh tính đặc quyền theo nhiệm vụ | Phạm vi nhạy cảm đã xác định | Tự phê duyệt mọi thay đổi |
-| Auditor | Kiểm tra bằng chứng | Dữ liệu audit được phép | Sửa tài khoản hoặc xóa dấu vết |
+| Everyday user | Email, documents, and apps | Normal needs | Edit others' credentials or groups |
+| Account lifecycle operator | Assigned account lifecycle tasks | In-scope standard accounts | Reset privileged accounts, edit sensitive groups |
+| Service operator | Service operations | Approved services and environments | Core identity management |
+| Privileged identity operator | Manage privileged identities per duty | Defined sensitive scope | Self-approve all changes |
+| Auditor | Inspect evidence | Permitted audit data | Modify accounts or delete trails |
 
-Bảng không bắt buộc mỗi tổ chức phải tạo đúng năm tài khoản cho mỗi người. Nó thể hiện những trách nhiệm cần được phân tích và tách theo rủi ro.
+The table does not require every organization to create exactly five accounts per person. It illustrates responsibilities that must be analyzed and separated by risk.
 
-Với tổ chức nhỏ, một người có thể đảm nhiệm nhiều trách nhiệm. Điều đó không có nghĩa hệ thống được bỏ qua việc ghi nhận chủ thể, kiểm soát kích hoạt và xử lý xung đột nhiệm vụ.
+In small organizations, one person may cover multiple responsibilities. That does not mean the system may skip recording the principal, controlling activation, and handling duty conflicts.
 
-## 4. Giữ ranh giới theo tier
+## 4. Maintaining boundaries by tier
 
-Trong mô hình minh họa, Tier 0 bao gồm khả năng kiểm soát nền tảng danh tính. Những miền máy chủ, ứng dụng và endpoint có thể được phân tách thành các tier hoặc ranh giới khác theo kiến trúc tổ chức.
+In the illustrative model, Tier 0 includes capabilities controlling the identity platform. Server, application, and endpoint domains may be partitioned into other tiers or boundaries per organizational architecture.
 
-Tên tier cụ thể không quan trọng bằng nguyên tắc:
+Specific tier names matter less than the principle:
 
-> Danh tính có nhiệm vụ ở phạm vi ít nhạy cảm hơn không được có đường tự quản lý credential hoặc quyền của danh tính ở phạm vi nhạy cảm hơn.
+> An identity with duties in a less sensitive scope must have no path to unilaterally manage credentials or permissions of an identity in a more sensitive scope.
 
-### Không chỉ tách nhóm quản trị
+### Do not separate administrative groups alone
 
-Một account management operator có thể không thuộc nhóm Tier 0 nhưng vẫn có tác động tương đương nếu được:
+An account management operator may sit outside Tier 0 groups yet carry equivalent impact if allowed to:
 
-- Reset tài khoản Tier 0.
-- Thêm phương thức MFA cho tài khoản đó.
-- Sửa owner của một nhóm đặc quyền.
-- Sửa một nhóm lồng nhau dẫn tới quyền Tier 0.
-- Thêm credential cho một ứng dụng có quyền danh tính cao.
-- Thay thuộc tính mà hệ thống đồng bộ dùng để cấp role đặc quyền.
+- Reset a Tier 0 account.
+- Add an MFA method for that account.
+- Change the owner of a privileged group.
+- Edit a nested group leading to Tier 0 rights.
+- Add credentials to an application holding high identity permissions.
+- Change attributes used by synchronization systems to grant privileged roles.
 
-Cần phân loại theo capability và đường kiểm soát thực tế.
+Classification must follow actual capabilities and control paths.
 
-### Tách cả nguồn quản trị
+### Separate the administrative source as well
 
-Danh tính quản lý tài khoản nhạy cảm cần được dùng từ nguồn quản trị đáp ứng mức tin cậy tương ứng.
+Sensitive account management identities must be used from an administrative source meeting the corresponding trust level.
 
-Dùng nhiều tài khoản trong các tab trên cùng một máy thường ngày không tự bảo vệ chúng khỏi mã ở cấp hệ điều hành. Browser profile giúp giảm nhầm lẫn nhưng không thay thế ranh giới thiết bị hoặc môi trường được thiết kế.
+Using multiple accounts across tabs on the same daily machine does not automatically protect them from OS-level code. Browser profiles help reduce mix-ups yet do not replace designed device or environment boundaries.
 
-Nếu cần xử lý nhiều tier, người dùng chuyển sang danh tính và đường quản trị phù hợp. Không mang tài khoản cao nhất xuống một máy kém tin cậy để “sửa nhanh”.
+When needing to work across multiple tiers, users switch to the appropriate identity and administrative path. Do not bring the highest account down to a less trusted machine for a “quick fix”.
 
-## 5. Thiết kế scope cho account management
+## 5. Designing scope for account management
 
-Scope có thể dựa trên container, đơn vị tổ chức, nhóm tài khoản hoặc một tập đối tượng rõ ràng. Tuy nhiên, phạm vi lưu trữ đối tượng không luôn tương đương phạm vi quyền.
+Scope may rely on containers, organizational units, account groups, or an explicit object set. However, object storage scope does not always equal permission scope.
 
-Cần xét ít nhất:
+At minimum, examine:
 
-1. Đối tượng nào được tác động?
-2. Thuộc tính và thao tác nào được phép?
-3. Có đối tượng nhạy cảm nằm trong phạm vi không?
-4. Có thể di chuyển đối tượng vào phạm vi để nhận quyền không?
-5. Có thay đổi gián tiếp tới nhóm hoặc role ngoài phạm vi không?
-6. Ai được sửa chính scope hoặc rule xác định membership?
+1. Which objects are affected?
+2. Which attributes and operations are permitted?
+3. Are any sensitive objects inside the scope?
+4. Can objects be moved into scope to gain rights over them?
+5. Are there indirect changes to out-of-scope groups or roles?
+6. Who can edit the scope itself or rules defining membership?
 
-### Ví dụ delegation hẹp
+### Example of narrow delegation
 
-Một role có thể cho phép:
+A role might allow:
 
-- Unlock tài khoản nhân viên thông thường thuộc đơn vị được giao.
-- Disable tài khoản theo yêu cầu nghiệp vụ đã xác minh.
-- Đọc những thuộc tính tối thiểu để định danh đối tượng.
+- Unlocking standard employee accounts within an assigned unit.
+- Disabling accounts per verified business requests.
+- Reading minimal attributes to identify the object.
 
-Role đó không mặc định được phép:
+That role is not permitted by default to:
 
-- Sửa nhóm đặc quyền.
-- Reset credential quản trị.
-- Đổi thông tin recovery của mọi tài khoản.
-- Tạo tài khoản dịch vụ có quyền cao.
-- Sửa policy cấp quyền hoặc đồng bộ.
+- Edit privileged groups.
+- Reset administrative credentials.
+- Change recovery information for arbitrary accounts.
+- Create high-privilege service accounts.
+- Modify authorization or synchronization policies.
 
-Nếu hệ thống không hỗ trợ phân tách tác vụ ở mức mong muốn, cần dùng một dịch vụ môi giới có kiểm tra và bảo vệ đích phù hợp hoặc điều chỉnh quy trình. Không giả định một quyền UI hẹp bù được quyền directory quá rộng có thể gọi trực tiếp.
+If the system does not support task separation at the desired granularity, use a brokering service with checks and commensurate target protections, or adjust the workflow. Do not assume a narrow UI right compensates for overly broad directory rights callable directly.
 
-### Protected identity không chỉ nhận diện bằng tên
+### Protected identities are not identified by name alone
 
-Không loại trừ tài khoản đặc quyền chỉ bằng tiền tố `admin-`. Một danh tính có thể có quyền cao qua role, nhóm lồng nhau, ownership hoặc credential của workload.
+Do not exclude privileged accounts solely by an `admin-` prefix. An identity may hold high privilege via roles, nested groups, ownership, or workload credentials.
 
-Danh mục đối tượng được bảo vệ cần dựa trên dữ liệu có thẩm quyền và quyền hiệu lực. Khi không xác minh được đối tượng thuộc phạm vi cho phép, không thực hiện một thao tác thay credential nhạy cảm chỉ dựa trên phỏng đoán.
+The protected-object inventory must rely on authoritative data and effective permissions. When an object cannot be verified as belonging to permitted scope, do not execute a sensitive credential-changing operation based on guesswork.
 
-## 6. Reset credential và khôi phục là quyền có tác động cao
+## 6. Credential resets and recovery are high-impact privileges
 
-Reset mật khẩu, thêm authenticator hoặc sửa recovery có thể cho phép sử dụng danh tính của người khác. Đây là đường cấp quyền gián tiếp, không chỉ là hỗ trợ người dùng.
+Resetting passwords, adding authenticators, or modifying recovery can enable using someone else's identity. These are indirect privilege-granting paths, not mere user assistance.
 
-### Các thao tác cần phân biệt
+### Operations to distinguish
 
-| Thao tác | Không được tự suy ra |
+| Operation | Must not be inferred automatically |
 |---|---|
-| Unlock tài khoản | Được phép đặt lại mật khẩu hoặc MFA |
-| Reset mật khẩu | Mọi phiên và token cũ đã bị thu hồi |
-| Xóa authenticator mất | Đã có bằng chứng đủ để đăng ký phương thức mới |
-| Đổi recovery email | Được phép chuyển quyền kiểm soát danh tính |
-| Disable tài khoản | Mọi kết nối và grant ở đích đã kết thúc |
+| Unlock account | Permitted to reset password or MFA |
+| Reset password | All old sessions and tokens were revoked |
+| Remove lost authenticator | Sufficient proof exists to enroll a new method |
+| Change recovery email | Permitted to transfer identity control |
+| Disable account | All target connections and grants have ended |
 
-Mỗi hành động cần thẩm quyền, điều kiện và bằng chứng riêng theo chính sách.
+Each action requires separate authority, conditions, and evidence per policy.
 
-### Không để helpdesk quản lý đường khôi phục của quản trị viên cao hơn
+### Do not let helpdesk manage recovery paths of higher administrators
 
-Một tài khoản helpdesk bị chiếm quyền có thể trở thành đường vào hệ thống danh tính nếu được reset tài khoản đặc quyền hoặc thêm authenticator cho nó.
+A compromised helpdesk account can become an entry path into the identity system if allowed to reset privileged accounts or add authenticators for them.
 
-Thiết kế một quy trình riêng cho danh tính quản trị: xác minh người yêu cầu, dùng người có thẩm quyền phù hợp, phân tách trách nhiệm khi cần và ghi bằng chứng. Không fallback sang một mật khẩu tạm do đội hỗ trợ cấp qua kênh yếu ngoài quy trình.
+Design a separate process for administrative identities: verify the requester, use appropriately authorized actors, enforce separation of duties when needed, and record evidence. Do not fall back to a temporary password issued by support over a weak out-of-process channel.
 
-### Phiên hiện tại không luôn đủ cho thay đổi authenticator
+### Current session is not always enough for authenticator changes
 
-Nếu một phiên web bị đánh cắp, cho phép từ phiên đó thêm phương thức xác thực mới có thể tạo đường đăng nhập bền vững.
+If a web session is stolen, allowing that session to enroll a new authentication method can create a persistent sign-in path.
 
-Xem việc thêm hoặc thay phương thức là hành động nhạy cảm: yêu cầu bằng chứng xác thực và kiểm tra phù hợp, ràng buộc đúng danh tính, cùng thông báo thay đổi và quy trình khôi phục được kiểm soát.
+Treat adding or replacing methods as sensitive actions: require fresh authentication evidence and proper checks, bind to the right identity, and enforce change notifications alongside controlled recovery flows.
 
-## 7. Quản lý membership và thuộc tính cấp quyền
+## 7. Managing membership and privilege-granting attributes
 
-Phân quyền theo nhóm giúp vận hành, nhưng quyền sửa nhóm chính là quyền điều khiển những capability mà nhóm mang lại.
+Group-based authorization aids operations, yet permission to edit a group equals controlling the capabilities that group confers.
 
-### Phân tích nhóm trực tiếp và gián tiếp
+### Analyzing direct and indirect groups
 
 ```mermaid
 flowchart LR
-    A[Account management operator] -->|sửa membership| G[Nhóm được ủy quyền]
-    G -->|được lồng vào| P[Nhóm hoặc role đặc quyền]
-    P -->|cấp capability| T[Hệ thống nhạy cảm]
+    A[Account management operator] -->|edits membership| G[Delegated group]
+    G -->|nested inside| P[Privileged group or role]
+    P -->|grants capability| T[Sensitive system]
 ```
 
-Nếu chuỗi này tồn tại, người sửa nhóm ở đầu có đường tác động tới hệ thống ở cuối. Không chỉ kiểm tra tên nhóm mà giao diện đang hiển thị.
+If this chain exists, someone editing the group at the start has an impact path to the system at the end. Do not inspect only the group name displayed in the UI.
 
-Đối với ownership, cần biết owner thực sự được làm gì. Quyền đổi owner có thể dẫn tới quyền sửa membership hoặc credential theo ngữ nghĩa của nền tảng.
+For ownership, know what an owner is actually permitted to do. Permission to change owners can lead to editing membership or credentials depending on platform semantics.
 
-### Thuộc tính có vẻ thông thường nhưng mang quyền
+### Seemingly ordinary attributes that carry privileges
 
-Một thuộc tính như đơn vị, loại nhân sự hoặc mã vai trò có thể được rule tự động dùng để cấp nhóm. Nếu account management operator được sửa thuộc tính đó, họ có thể ảnh hưởng quyền gián tiếp.
+An attribute such as department, worker type, or role code may be used by automated rules to grant groups. If an account management operator can edit that attribute, they can influence privileges indirectly.
 
-Tương tự, email hoặc số điện thoại có thể tham gia recovery. Chúng không còn chỉ là dữ liệu liên hệ trong bối cảnh đó.
+Similarly, email or phone numbers may participate in recovery. They are no longer merely contact fields in that context.
 
-Cần ghi rõ những thuộc tính “có tác động bảo mật” và quản trị theo tác động, không chỉ theo vị trí trong biểu mẫu.
+Explicitly flag “security-impacting” attributes and govern them by impact rather than by form placement.
 
-### Đồng bộ không xóa ranh giới trách nhiệm
+### Synchronization does not erase responsibility boundaries
 
-Nếu PAM hoặc directory cloud nhận dữ liệu từ một nguồn khác, đánh giá ai có thể sửa nguồn, rule đồng bộ và runtime thực thi.
+If PAM or a cloud directory ingests data from another source, evaluate who can edit the source, sync rules, and execution runtime.
 
-Một nguồn được gọi là HR hoặc directory phụ không tự an toàn để quyết định mọi quyền quản trị. Phải xác định những thuộc tính nào có thẩm quyền cho mục đích nào.
+A source labeled HR or secondary directory is not automatically safe to decide all administrative privileges. Define which attributes are authoritative for which purposes.
 
-## 8. Kết hợp PAM, JIT và JEA
+## 8. Combining PAM, JIT, and JEA
 
-Thay vì cấp một role quản lý tài khoản rộng thường trực, có thể tách các tác vụ và kích hoạt theo nhu cầu:
+Instead of granting a broad standing account-management role, tasks can be split and activated on demand:
 
-- Unlock tài khoản thông thường.
-- Disable theo yêu cầu đã xác minh.
-- Reset credential theo quy trình.
-- Sửa membership của một tập nhóm cho phép.
-- Quản lý danh tính đặc quyền trong một luồng riêng.
+- Unlock standard accounts.
+- Disable per verified request.
+- Reset credentials per procedure.
+- Edit membership of a permitted group set.
+- Manage privileged identities in a separate flow.
 
-### Eligibility không phải quyền đang có hiệu lực
+### Eligibility is not active privilege
 
-Người dùng có thể đủ điều kiện xin role nhưng chỉ được kích hoạt sau khi có căn cứ và phê duyệt. Trạng thái này cần phân biệt với membership hoặc grant đang hoạt động.
+A user may be eligible to request a role yet activate it only after justification and approval. This state must be distinguished from standing membership or active grants.
 
-PAM phải ràng buộc việc cấp với đúng principal, tác vụ, scope, phiên bản và thời hạn. Không cho client đổi target ID sau approval để áp dụng cùng quyền sang người dùng khác.
+PAM must bind issuance to the right principal, operation, scope, revision, and duration. Prevent clients from swapping target IDs post-approval to apply the same privilege to another user.
 
-### Đích phải thực thi ranh giới
+### Target must enforce boundaries
 
-Có hai lớp cần kiểm tra:
+Two layers require verification:
 
-1. PAM hoặc broker có từ chối tác vụ ngoài phạm vi không?
-2. Danh tính hoặc tài khoản đích có bị hạn chế tương ứng không?
+1. Does PAM or the broker reject out-of-scope tasks?
+2. Is the target identity or account constrained correspondingly?
 
-Nếu broker giữ credential quyền rất rộng, đường sử dụng credential đó phải được bảo vệ khỏi việc đi vòng hoặc thực thi tùy ý. Không công bố JEA chỉ từ tên một role trong PAM.
+If a broker holds very broad credentials, the path using those credentials must be protected from bypass or arbitrary execution. Do not claim JEA solely from a PAM role name.
 
-### TTL ngắn không hoàn tác tác động
+### Short TTL does not undo impacts
 
-Grant 10 phút để sửa nhóm có thể tạo membership tồn tại nhiều tháng. Grant để thêm credential cho một workload có thể tạo đường truy cập sau khi grant kết thúc.
+A 10-minute grant to edit groups can create membership lasting months. A grant to add credentials to a workload can create an access path persisting after the grant ends.
 
-Vì vậy, cần audit và kiểm tra những thay đổi bền vững. Hết hạn quyền của người thực hiện khác với hoàn tác thay đổi nghiệp vụ hợp lệ hoặc trái phép.
+Therefore, persistent changes must be audited and verified. Expiration of the operator's rights differs from rolling back valid or unauthorized business changes.
 
-## 9. Phân tách nhiệm vụ theo người, không chỉ theo account
+## 9. Separation of duties by person, not just by account
 
-Một người có hai tài khoản không trở thành hai approver độc lập.
+One person holding two accounts does not become two independent approvers.
 
-Nếu chính sách cấm tự duyệt, hệ thống cần liên kết các danh tính tới cùng một chủ thể có trách nhiệm. Không cho người dùng dùng account A gửi yêu cầu rồi account B của chính mình phê chuẩn để được tính là độc lập.
+If policy prohibits self-approval, the system must link identities to the same accountable human. Do not let a user submit a request using account A and approve it with their own account B as independent verification.
 
-### Những cặp trách nhiệm cần xem xét
+### Responsibility pairs to examine
 
-- Người yêu cầu và người phê duyệt thay đổi nhạy cảm.
-- Người sửa policy và người phê chuẩn policy.
-- Người thay credential và người xác nhận danh tính trong recovery.
-- Người vận hành và người kiểm tra bằng chứng.
-- Người quản lý mapping và người nhận quyền từ mapping đó.
+- Requester and approver of sensitive changes.
+- Policy modifier and policy approver.
+- Credential changer and identity verifier during recovery.
+- Operator and evidence reviewer.
+- Mapping manager and recipient of privileges from that mapping.
 
-Không phải mọi tác vụ đều cần hai người. Chính sách cần dựa trên rủi ro và khả năng vận hành, nhưng khi yêu cầu độc lập thì phải thực thi độc lập thật.
+Not every task requires two people. Policy must match risk and operability, yet when independence is required, genuine independence must be enforced.
 
-### Không tạo vòng tự nâng quyền qua quản trị cấu hình
+### Avoid self-escalation loops via configuration administration
 
-Người không có role đặc quyền nhưng được sửa rule ánh xạ nhóm có thể cấp role đó cho mình. Tương tự, người sửa scope của role có thể mở rộng phạm vi mà không đổi tên role.
+Someone lacking a privileged role who can edit group-mapping rules can grant that role to themselves. Similarly, someone editing a role's scope can widen it without renaming the role.
 
-Kiểm tra quyền sửa chính sách, membership và scope cùng quyền sử dụng. Chỉ xem danh sách role đang active không phát hiện hết các đường này.
+Inspect permissions to alter policies, membership, and scope alongside usage permissions. Viewing only active role lists fails to uncover these paths.
 
-## 10. Vòng đời danh tính quản trị
+## 10. Administrative identity lifecycle
 
-### Tạo và liên kết
+### Creation and linkage
 
-Tài khoản quản trị cần có chủ sở hữu cá nhân hoặc workload rõ ràng, lý do tồn tại, scope, tier, phương thức xác thực và quy trình khôi phục.
+Administrative accounts need a clear human or workload owner, rationale for existence, scope, tier, authentication method, and recovery procedure.
 
-Liên kết tới người bằng định danh có thẩm quyền, không chỉ email hoặc tên hiển thị. Nếu xóa rồi tạo lại cùng username, đối tượng mới không được tự kế thừa quyền cũ chỉ vì tên giống.
+Link to humans via authoritative identifiers, not merely email or display name. If deleted and recreated with the same username, the new object must not automatically inherit old permissions solely due to name matching.
 
-### Chuyển vị trí công việc
+### Role transitions
 
-Khi người dùng đổi đội hoặc nhiệm vụ, rà soát cả:
+When users change teams or duties, review all of:
 
-- Role trực tiếp.
-- Nhóm nguồn và nhóm lồng nhau.
+- Direct roles.
+- Source and nested groups.
 - Eligibility.
-- Grant đang hoạt động.
-- Quyền quản lý nhóm hoặc ownership.
-- Credential hoặc authenticator.
-- Các danh tính quản trị khác của cùng người.
+- Active grants.
+- Group management or ownership rights.
+- Credentials or authenticators.
+- Other administrative identities held by the same human.
 
-Gỡ một gán role không đủ nếu còn đường cấp quyền khác.
+Removing one role assignment is insufficient if other privilege-granting paths remain.
 
-### Nghỉ việc hoặc đình chỉ
+### Offboarding or suspension
 
-Chặn truy cập mới và xử lý phiên, token, grant, credential và nhiệm vụ tự động liên quan theo chính sách.
+Block new access and process sessions, tokens, grants, credentials, and related automated tasks per policy.
 
-Không để một job nền phụ thuộc token của tài khoản quản trị cá nhân rồi giữ tài khoản đó hoạt động sau khi người dùng nghỉ. Chuyển công việc sang danh tính workload đúng thiết kế và đánh giá quyền riêng.
+Do not leave a background job dependent on an individual administrative account's token and keep that account active after the user departs. Migrate work to properly designed workload identities and assess permissions separately.
 
-### Không dùng tài khoản chung để thay thế kiểm kê
+### Do not use shared accounts instead of inventory
 
-Một account `helpdesk-admin` cho cả đội làm giảm khả năng quy kết và thu hồi theo người. Nếu hệ thống cũ buộc dùng tài khoản đích chung, PAM cần nối được danh tính cá nhân, request, phiên và credential lease.
+One `helpdesk-admin` account for the whole team undermines per-person attribution and revocation. If legacy systems force shared target accounts, PAM must link individual identity, request, session, and credential lease.
 
-Ánh xạ đó hỗ trợ điều tra nhưng không biến mọi log tại đích thành danh tính cá nhân, nhất là khi còn đường truy cập ngoài broker.
+That mapping supports investigation yet does not turn every target log into an individual identity, especially if paths exist outside the broker.
 
-## 11. Quy trình minh họa cho một reset hợp lệ
+## 11. Illustrative workflow for a valid reset
 
-Giả sử Lan được giao hỗ trợ credential của tài khoản nhân viên thông thường trong đơn vị A.
+Suppose Lan is assigned to support credentials of standard employee accounts in unit A.
 
-1. Lan đăng nhập PAM bằng danh tính quản lý tài khoản phù hợp từ nguồn được chấp nhận.
-2. Lan chọn tác vụ reset credential trong scope được giao.
-3. Hệ thống tải target từ nguồn có thẩm quyền, kiểm tra stable ID và loại tài khoản.
-4. Xác minh yêu cầu nghiệp vụ và danh tính người cần hỗ trợ theo quy trình.
-5. Kiểm tra target không thuộc tập bảo vệ hoặc có capability ngoài phạm vi role.
-6. Thực hiện approval nếu chính sách yêu cầu.
-7. Kích hoạt quyền hẹp và kiểm tra lại trạng thái trước khi thực thi.
-8. Thực hiện reset bằng cơ chế được đích hỗ trợ; không lộ secret vào log hoặc ticket.
-9. Ghi kết quả, thông báo theo kênh được phép và xử lý các phiên liên quan theo chính sách.
-10. Thu hồi grant, đối soát và lưu bằng chứng.
+1. Lan signs into PAM using the appropriate account-management identity from an accepted source.
+2. Lan selects the credential reset task within assigned scope.
+3. System loads the target from an authoritative source, verifying stable ID and account type.
+4. Verifies business request and identity of the person needing support per procedure.
+5. Confirms target is not in a protected set or holding out-of-role capabilities.
+6. Performs approval if required by policy.
+7. Activates narrow permissions and re-checks state prior to execution.
+8. Executes reset via target-supported mechanism; exposes no secret in logs or tickets.
+9. Records outcome, notifies via permitted channel, and handles related sessions per policy.
+10. Revokes grant, reconciles, and stores evidence.
 
-Thông tin target có thể thay đổi giữa lúc xem và lúc thực hiện. Cần cơ chế kiểm tra lại hoặc ràng buộc phù hợp, không dựa vào một màn hình đã mở từ lâu.
+Target details can change between viewing and execution. Re-verification or binding mechanisms are needed rather than relying on a stale open screen.
 
-### Nếu phát hiện target là tài khoản đặc quyền
+### If the target turns out to be a privileged account
 
-Không nâng role hiện tại chỉ để hoàn tất nhanh. Chuyển sang luồng có thẩm quyền với scope và bằng chứng thích hợp.
+Do not elevate the current role just to finish quickly. Hand off to an authorized flow with appropriate scope and evidence.
 
-Nếu target chưa phân loại được, không tự coi là tài khoản thường. Kết quả nên mô tả chưa xác minh được điều kiện, thay vì bịa kết luận người dùng không hợp lệ.
+If the target cannot be classified yet, do not assume it is a standard account. Output should state conditions remain unverified rather than fabricating a conclusion that the user is invalid.
 
-## 12. Pseudocode kiểm tra tác vụ
+## 12. Task validation pseudocode
 
 ```text
 function execute_account_task(actor, request):
@@ -348,24 +348,24 @@ function execute_account_task(actor, request):
     return result
 ```
 
-Đây là mô hình khái niệm, không phải mã production. Một triển khai thực tế cần xử lý giao dịch, retry, kết quả chưa biết và quyền effective tại đích.
+This is a conceptual model, not production code. A real implementation must handle transactions, retries, unknown outcomes, and effective permissions at the target.
 
-Một lệnh reset đã tới đích nhưng mất phản hồi không được gửi lại tùy tiện. Cần đối soát kết quả để tránh thay credential nhiều lần hoặc báo sai trạng thái cho người được hỗ trợ.
+A reset command that reached the target yet lost its response must not be retried arbitrarily. Outcomes must be reconciled to avoid changing credentials multiple times or misreporting status to the supported user.
 
-Một permission được cấp có thời hạn cũng cần được thu hồi hoặc hết hiệu lực thực sự. Không chỉ đổi trạng thái trong cơ sở dữ liệu PAM.
+A time-limited granted permission must also actually be revoked or expire. Do not merely flip a status flag in PAM's database.
 
-## 13. Audit và dữ liệu cần bảo vệ
+## 13. Audit and data requiring protection
 
-Bằng chứng cần trả lời:
+Evidence must answer:
 
-- Ai là người thực hiện và dùng danh tính quản trị nào?
-- Thao tác nào, trên target ổn định nào?
-- Scope và tier nào cho phép?
-- Căn cứ công việc và approval nào?
-- Phiên bản policy và mapping nào?
-- Giá trị quyền hoặc thuộc tính nào thay đổi theo cách có kiểm soát?
-- Đích đã thực hiện thành công hay còn chưa xác định?
-- Grant và phiên đã được thu hồi chưa?
+- Who acted and which administrative identity was used?
+- Which operation, on which stable target?
+- Which scope and tier permitted it?
+- What business justification and approval backed it?
+- Which policy and mapping versions applied?
+- Which privilege values or attributes changed in a controlled way?
+- Did the target succeed or remain indeterminate?
+- Were the grant and sessions revoked?
 
 ```json
 {
@@ -383,111 +383,111 @@ Bằng chứng cần trả lời:
 }
 ```
 
-Đây là schema minh họa. Không ghi mật khẩu mới, recovery code, token hoặc thông tin xác minh cá nhân không cần thiết.
+This is an illustrative schema. Do not log new passwords, recovery codes, tokens, or unnecessary personal verification details.
 
-Với thay đổi membership, có thể ghi tham chiếu hoặc delta phù hợp để tái dựng quyền. Với secret, ghi sự kiện thay đổi và định danh credential, không lưu giá trị bí mật vào audit.
+For membership changes, record appropriate references or deltas to reconstruct privileges. For secrets, record change events and credential identifiers without storing secret values in audits.
 
-Phân quyền xem và export. Người được reset một tài khoản không mặc nhiên cần quyền đọc toàn bộ hồ sơ điều tra hoặc lịch sử nhạy cảm của tài khoản đó.
+Authorize viewing and exporting. Someone permitted to reset an account does not inherently need permission to read all investigation records or sensitive history of that account.
 
-### Cảnh báo đáng chú ý
+### Alerts worth noting
 
-- Account management operator tác động tới danh tính ngoài scope.
-- Thay recovery rồi đăng nhập ngay bằng danh tính đó.
-- Thêm credential cho workload nhạy cảm.
-- Sửa membership tạo quyền ở tier cao hơn.
-- Một người xin và duyệt qua hai account của chính mình.
-- Thay nhãn hoặc vị trí đối tượng trước khi thực hiện reset.
-- Thu hồi grant thất bại.
-- Sửa audit hoặc tắt ghi bằng chứng trong lúc có tác vụ.
+- Account management operator acting on out-of-scope identities.
+- Changing recovery then immediately signing in as that identity.
+- Adding credentials to a sensitive workload.
+- Editing membership creating higher-tier privileges.
+- One human requesting and approving via two of their own accounts.
+- Changing object labels or placement right before a reset.
+- Grant revocation failure.
+- Editing audits or disabling evidence logging during operations.
 
-Các tín hiệu cần điều tra theo ngữ cảnh, không tự kết luận mọi thay đổi là tấn công.
+Signals require contextual investigation rather than automatically assuming every change is an attack.
 
-## 14. Lộ trình triển khai tách account management admin
+## 14. Rollout roadmap for separating account management admins
 
-### Bước 1 — Kiểm kê capability
+### Step 1 — Inventory capabilities
 
-Liệt kê ai có thể tạo, reset, unlock, disable, sửa recovery, membership, owner và credential workload. Tính cả quyền gián tiếp qua công cụ, API và rule đồng bộ.
+List who can create, reset, unlock, disable, edit recovery, membership, owners, and workload credentials. Include indirect rights via tools, APIs, and sync rules.
 
-Không chỉ thu danh sách tài khoản có hậu tố `admin`.
+Do not collect only accounts ending in `-admin`.
 
-### Bước 2 — Phân loại target và đường kiểm soát
+### Step 2 — Classify targets and control paths
 
-Xác định tài khoản thường, danh tính đặc quyền, workload và nguồn có thẩm quyền cho phân loại. Ghi khả năng một thuộc tính thay đổi làm chuyển loại hoặc mở rộng scope.
+Identify standard accounts, privileged identities, workloads, and authoritative sources for classification. Document how attribute changes can shift classification or expand scope.
 
-### Bước 3 — Thiết kế role và delegation
+### Step 3 — Design roles and delegation
 
-Tách tác vụ theo nhu cầu, cấp scope nhỏ và xác định quyền tại đích. Tránh role chung quản lý mọi tài khoản, mọi nhóm và mọi cơ chế recovery.
+Separate tasks by need, grant narrow scopes, and define target-side permissions. Avoid generic roles managing all accounts, all groups, and all recovery mechanisms.
 
-### Bước 4 — Tạo đường sử dụng
+### Step 4 — Establish usage paths
 
-Chốt danh tính, thiết bị, MFA, approval và JIT. Quy định chuyển giữa công việc thông thường và công việc nhạy cảm.
+Lock down identities, devices, MFA, approvals, and JIT. Define transitions between routine work and sensitive work.
 
-### Bước 5 — Thử nghiệm cả allow và deny
+### Step 5 — Test both allow and deny
 
-Kiểm tra tác vụ hợp lệ cùng các đường bị cấm. Đặc biệt thử API trực tiếp, nhóm lồng nhau, target đổi loại và tài khoản đặc quyền ngoài scope.
+Verify legitimate tasks alongside prohibited paths. Especially test direct APIs, nested groups, target reclassification, and out-of-scope privileged accounts.
 
-### Bước 6 — Loại bỏ quyền cũ và đối soát
+### Step 6 — Remove legacy rights and reconcile
 
-Gỡ delegation rộng và đường truy cập không còn cần sau khi xác nhận luồng mới hoạt động. Đối soát quyền effective, cache, grant và phiên; không coi đổi role trong một giao diện là hoàn tất.
+Remove broad delegations and unneeded access paths after confirming new flows work. Reconcile effective permissions, caches, grants, and sessions; do not treat changing a role in one UI as complete.
 
-### Bước 7 — Rà soát theo thay đổi
+### Step 7 — Review upon changes
 
-Một nhóm mới được cấp quyền cao có thể khiến quyền sửa nhóm cũ trở nên nhạy cảm hơn. Rà soát khi role, pipeline, recovery hoặc mapping thay đổi, không chỉ theo lịch nhân sự.
+A new group granted high permissions can make editing an old group more sensitive. Review when roles, pipelines, recovery, or mappings change, not solely on personnel schedules.
 
-## 15. Bài thực hành có kiểm chứng
+## 15. Verifiable lab exercise
 
-Dùng directory hoặc dịch vụ danh tính lab, dữ liệu giả và tài khoản thử nghiệm. Không reset credential người dùng thật để minh họa.
+Use a lab directory or identity service, synthetic data, and test accounts. Do not reset real user credentials for demonstration.
 
-### Chuẩn bị
+### Preparation
 
-Tạo:
+Create:
 
-- A: danh tính hằng ngày.
-- A-admin: danh tính quản lý tài khoản thường của cùng người.
-- B: tài khoản thường thuộc scope.
-- C: tài khoản đặc quyền ngoài scope.
-- D: approver độc lập.
-- Một workload có credential và quyền riêng.
-- Một nhóm được ủy quyền và một nhóm đặc quyền giả lập.
+- `A`: daily identity.
+- `A-admin`: ordinary-account management identity of the same person.
+- `B`: standard account within scope.
+- `C`: out-of-scope privileged account.
+- `D`: independent approver.
+- A workload with separate credentials and permissions.
+- A delegated group and a simulated privileged group.
 
-Ghi mapping giữa người và các danh tính, role, source environment và policy.
+Document mappings between humans and identities, roles, source environments, and policies.
 
-### Ca kiểm thử
+### Test cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected result |
 |---|---|---|
-| Tài khoản hằng ngày | A gọi tác vụ reset B | Không có quyền quản lý chỉ vì cùng chủ sở hữu A-admin |
-| Tác vụ hợp lệ | A-admin unlock B theo quy trình | Thành công đúng scope, có audit |
-| Tách operation | Role chỉ unlock thử reset mật khẩu | Bị từ chối tại máy chủ hoặc đích |
-| Target nhạy cảm | A-admin thử reset C | Không dùng quyền tài khoản thường để tác động tài khoản đặc quyền |
-| MFA/recovery | A-admin thử thêm authenticator cho C | Bị chặn theo scope và capability |
-| Nhóm gián tiếp | Sửa nhóm có thể dẫn tới role đặc quyền | Đường tăng quyền được phát hiện và kiểm soát |
-| Thuộc tính cấp quyền | Sửa thuộc tính được rule dùng để cấp quyền | Không coi là thay hồ sơ vô hại |
-| Tự duyệt hai account | A xin, A-admin của cùng người duyệt | Không được tính là hai chủ thể độc lập khi chính sách yêu cầu |
-| API trực tiếp | Bỏ qua menu và gọi endpoint | Ranh giới quyền vẫn được thực thi |
-| Target thay đổi | Đổi phân loại hoặc scope sau approval | Có kiểm tra lại, không dùng quyết định cũ sai phạm vi |
-| Grant hết hạn | Chờ hết JIT rồi thực hiện tác vụ mới | Không tiếp tục bằng grant đã hết hiệu lực |
-| Thay đổi bền vững | Sửa membership trong grant lab | Có đối soát riêng sau grant, không giả định tự hoàn tác |
-| Delete/recreate | Tạo lại cùng username nhưng stable ID mới | Không kế thừa quyền cũ chỉ vì tên giống |
-| Thu hồi | Đình chỉ A-admin khi còn phiên | Kiểm chứng session, grant và đích theo thiết kế |
-| Log | Kiểm tra báo cáo reset và membership | Không lộ secret, có người thực hiện và target rõ ràng |
+| Daily account | `A` invokes reset task for `B` | Lacks management rights merely from sharing owner with `A-admin` |
+| Valid task | `A-admin` unlocks `B` per workflow | Succeeds within scope, with audit |
+| Operation separation | Unlock-only role attempts password reset | Denied at server or target |
+| Sensitive target | `A-admin` attempts to reset `C` | Cannot use standard-account rights to affect privileged accounts |
+| MFA/recovery | `A-admin` attempts adding authenticator to `C` | Blocked by scope and capability |
+| Indirect group | Edit group potentially leading to privileged role | Escalation path detected and controlled |
+| Privilege-granting attribute | Edit attribute used by rule to assign permissions | Not treated as harmless profile edit |
+| Two-account self-approval | `A` requests, `A-admin` of same person approves | Does not count as two independent principals when policy requires |
+| Direct API | Bypass menu and call endpoint | Permission boundary still enforced |
+| Target changes | Change classification or scope after approval | Re-checked; stale out-of-scope decision rejected |
+| Grant expiration | Wait for JIT expiry then run new task | Cannot continue under expired grant |
+| Persistent change | Edit membership during lab grant | Reconciled separately post-grant; no assumed rollback |
+| Delete/recreate | Recreate same username with new stable ID | Does not inherit old rights solely by matching name |
+| Revocation | Suspend `A-admin` while session active | Verify session, grant, and target per design |
+| Logs | Inspect reset and membership reports | Exposes no secrets; clear actor and target |
 
-Với ca bị từ chối, lưu căn cứ và phản hồi ở điểm thực thi. Với ca thành công, kiểm tra đúng capability đã thay đổi và những capability ngoài phạm vi vẫn không có.
+For denied cases, capture rationale and response at the enforcement point. For successful cases, verify exact capabilities changed and confirm out-of-scope capabilities remain absent.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao một account management operator có thể có khả năng Tier 0 dù không thuộc nhóm quản trị Tier 0?
-2. Tách hai username trên cùng một người có tự tạo SoD không?
-3. Vì sao scope theo container hoặc đơn vị tổ chức chưa đủ để bảo vệ mọi tài khoản nhạy cảm?
-4. Grant hết hạn có hoàn tác membership đã sửa không?
-5. Vì sao cần quản trị quyền sửa email, owner hoặc thuộc tính đồng bộ?
+1. Why can an account management operator hold Tier 0 capabilities despite not belonging to a Tier 0 admin group?
+2. Does separating two usernames for the same person automatically establish SoD?
+3. Why is container- or OU-based scoping insufficient to protect all sensitive accounts?
+4. Does grant expiration roll back modified membership?
+5. Why must permissions to edit emails, owners, or sync attributes be governed?
 
-### Gợi ý đối chiếu
+### Reference answers
 
-1. Họ có thể reset credential, thêm authenticator, sửa nhóm hoặc điều khiển một danh tính có quyền cao.
-2. Không. Tính độc lập cần xét chủ thể thực tế và quan hệ với yêu cầu, không chỉ tên account.
-3. Đối tượng và quyền có thể thay đổi; membership, thuộc tính và control path có thể tác động ngoài phạm vi lưu trữ.
-4. Không mặc định. Membership là một thay đổi có vòng đời riêng cần được kiểm tra và quản lý.
-5. Những thuộc tính đó có thể tham gia recovery, ownership hoặc cấp quyền tự động, tạo khả năng điều khiển danh tính.
+1. They may be able to reset credentials, add authenticators, edit groups, or control a highly privileged identity.
+2. No. Independence must evaluate the real human principal and relationship to the request, not just account names.
+3. Objects and permissions can change; membership, attributes, and control paths can affect things outside storage containers.
+4. Not by default. Membership is a change with a separate lifecycle requiring verification and management.
+5. Those attributes may participate in recovery, ownership, or automated provisioning, creating identity-control capabilities.
 
-Tách account management admin đạt mục tiêu khi quyền quản lý danh tính được giới hạn đúng tác vụ, target và tier, đồng thời không có đường tự nâng quyền qua credential, nhóm, recovery hoặc cấu hình. PAM cần giữ những giới hạn đó từ lúc xin quyền tới thực thi và thu hồi, với bằng chứng gắn được người thực hiện, danh tính quản trị và đối tượng bị tác động.
+Separating account management admins succeeds when identity-management permissions are constrained to the right tasks, targets, and tiers, with no self-escalation paths via credentials, groups, recovery, or configuration. PAM must preserve those constraints from request through execution and revocation, with evidence linking the human operator, administrative identity, and affected object.

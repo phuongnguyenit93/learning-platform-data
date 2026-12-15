@@ -1,93 +1,93 @@
-# Password breach check — Kiểm tra mật khẩu đã bị lộ
+# Password breach check — Compromised Password Screening
 
-## 1. Vì sao IAM cần kiểm tra mật khẩu đã lộ?
+## 1. Why Does IAM Need Compromised Password Screening?
 
-Một người dùng tạo tài khoản trên cổng học tập bằng mật khẩu dài, có chữ hoa, chữ thường, số và ký tự đặc biệt. Mật khẩu vượt qua bộ kiểm tra độ phức tạp, nhưng người đó đã dùng chính mật khẩu ấy ở một dịch vụ từng bị rò rỉ dữ liệu. Kẻ tấn công có thể thử lại thông tin đăng nhập đã thu thập được mà không cần phá thuật toán băm của cổng học tập.
+A user creates an account on a learning portal with a long password containing uppercase letters, lowercase letters, digits, and special characters. The password passes the complexity checker, yet that person used that exact password on a service that once suffered a data breach. An attacker can replay the collected login credentials without needing to break the learning portal's hashing algorithm.
 
-**Password breach check** là việc đối chiếu mật khẩu ứng viên với tập mật khẩu đã biết là bị lộ. Trong hệ thống quản lý danh tính và quyền truy cập, kiểm tra này giúp ngăn một bí mật đã bị công khai tiếp tục trở thành thông tin xác thực hợp lệ.
+**Password breach check** is checking a candidate password against a set of passwords known to have been exposed. In an Identity and Access Management system, this check helps prevent a publicly exposed secret from continuing to become a valid credential.
 
-Bài học thuộc chương Password authentication của nền tảng IAM. Phạm vi là bảo vệ việc thiết lập và sử dụng mật khẩu trong vòng đời tài khoản, đồng thời kết nối quyết định đó với MFA, quản lý phiên, khôi phục tài khoản và kiểm toán. Việc mật khẩu vượt qua kiểm tra không quyết định người dùng được cấp vai trò hay quyền truy cập nào; RBAC, ABAC và nguyên tắc ít quyền nhất vẫn được áp dụng độc lập.
+This lesson belongs to the Password authentication chapter of the IAM platform. Its scope is protecting password setup and usage in the account lifecycle, while connecting that decision with MFA, session management, account recovery, and auditing. A password passing the check does not decide which roles or permissions the user is granted; RBAC, ABAC, and the principle of least privilege remain enforced independently.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt kiểm tra mật khẩu đã lộ với kiểm tra độ mạnh và tìm kiếm tài khoản trong vụ rò rỉ.
-- Mô tả cách tra cứu bằng một phần giá trị băm để hạn chế tiết lộ bí mật.
-- Thiết kế kết quả kiểm tra có trạng thái lỗi rõ ràng.
-- Đặt bước kiểm tra đúng vị trí trong đăng ký, đổi và đặt lại mật khẩu.
-- Xây dựng chính sách vận hành khi nguồn dữ liệu hoặc dịch vụ tra cứu không sẵn sàng.
+- Distinguish compromised password screening from strength checks and searching for accounts in breaches.
+- Describe how lookup using a partial hash value limits secret disclosure.
+- Design check results with explicit error states.
+- Place the check step properly within registration, password change, and password reset.
+- Build operational policies for when the data source or lookup service is unavailable.
 
-## 2. Kết quả kiểm tra nói lên điều gì?
+## 2. What Does the Check Result Tell Us?
 
-### 2.1. Ba câu hỏi khác nhau
+### 2.1. Three Different Questions
 
-| Cơ chế | Câu hỏi được trả lời | Giới hạn |
+| Mechanism | Question Answered | Limitation |
 |---|---|---|
-| Kiểm tra độ mạnh | Mật khẩu có dễ đoán theo các mẫu đã nhận diện không? | Ước lượng độ mạnh không chứng minh mật khẩu chưa bị lộ. |
-| Kiểm tra mật khẩu đã lộ | Giá trị mật khẩu này có nằm trong nguồn dữ liệu đang kiểm tra không? | Không xác định tài khoản nào đã dùng nó. |
-| Tìm email trong dữ liệu rò rỉ | Địa chỉ email có liên quan đến vụ rò rỉ đã biết không? | Không chứng minh mật khẩu hiện tại trùng mật khẩu bị lộ. |
+| Strength check | Is the password easy to guess according to recognized patterns? | Strength estimation does not prove the password has not been exposed. |
+| Compromised password check | Is this password value present in the data source being checked? | Does not identify which account used it. |
+| Searching email in breach data | Is the email address associated with a known breach? | Does not prove the current password matches a breached password. |
 
-Một mật khẩu được tìm thấy trong tập dữ liệu có thể đã được nhiều người sử dụng. Không suy diễn rằng chính người dùng hiện tại đã gây ra sự cố, rằng tài khoản của họ chắc chắn bị chiếm, hoặc rằng hệ thống của mình vừa bị rò rỉ.
+A password found in a dataset may have been used by many people. Do not infer that the current user caused an incident, that their account is definitely compromised, or that our own system just suffered a breach.
 
-Ngược lại, không tìm thấy chỉ phản ánh giới hạn của nguồn dữ liệu tại thời điểm kiểm tra. Một mật khẩu mới bị đánh cắp, mật khẩu yếu chưa xuất hiện trong tập dữ liệu, hoặc mật khẩu chứa thông tin cá nhân dễ đoán vẫn có thể vượt qua bước này.
+Conversely, not finding it reflects only the limits of the data source at check time. A newly stolen password, a weak password not yet appearing in the dataset, or a password containing easily guessed personal information can still pass this step.
 
-### 2.2. Mô hình kết quả cần có ba trạng thái
+### 2.2. Result Model Must Have Three States
 
-| Trạng thái | Điều kiện | Ý nghĩa đối với nghiệp vụ |
+| State | Condition | Meaning for Business Logic |
 |---|---|---|
-| `KNOWN_COMPROMISED` | Đã đối chiếu thành công và tìm thấy bản ghi thật khớp mật khẩu | Từ chối dùng làm mật khẩu mới. |
-| `NOT_FOUND` | Đã đối chiếu thành công, dữ liệu hợp lệ và không tìm thấy | Chuyển sang hoặc tiếp tục các kiểm tra còn lại. |
-| `UNAVAILABLE` | Timeout, lỗi mạng, lỗi nguồn dữ liệu hoặc phản hồi không hợp lệ | Áp dụng chính sách gián đoạn đã định nghĩa. |
+| `KNOWN_COMPROMISED` | Successfully checked and a real record matching the password was found | Reject for use as a new password. |
+| `NOT_FOUND` | Successfully checked, valid data, and not found | Proceed to or continue remaining checks. |
+| `UNAVAILABLE` | Timeout, network error, data source error, or invalid response | Apply the defined outage policy. |
 
-Một hàm chỉ trả về `true` hoặc `false` rất dễ gộp lỗi dịch vụ vào kết quả không tìm thấy. Khi đó hệ thống có thể chấp nhận mật khẩu mà thực tế chưa kiểm tra được.
+A function returning only `true` or `false` easily lumps service errors into the not-found result. When that happens, the system may accept a password that was never actually checked.
 
-Nếu nguồn có số lần xuất hiện, con số đó là dữ liệu về tập quan sát. Nó không phải xác suất tài khoản bị chiếm và không phải số lần đăng nhập trái phép vào ứng dụng. Với chính sách chặn mật khẩu đã lộ, một kết quả khớp thật đã đủ để từ chối; không cần chờ đạt một ngưỡng phổ biến cao.
+If the source provides an occurrence count, that number is data about the observed corpus. It is not the probability of account takeover and not the number of unauthorized sign-ins into the application. With a policy blocking breached passwords, a single real match is enough to reject; there is no need to wait for a high prevalence threshold.
 
-## 3. Đặt bước kiểm tra trong vòng đời mật khẩu
+## 3. Placing the Check in the Password Lifecycle
 
-Theo [NIST SP 800-63B, mục 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver), khi thiết lập hoặc đổi mật khẩu, hệ thống đối chiếu toàn bộ mật khẩu ứng viên với danh sách chặn gồm các giá trị thông dụng, dự kiến hoặc đã bị lộ. Nếu bị chặn, người dùng cần được giải thích lý do và hướng dẫn chọn giá trị khác. Đây là cơ sở để xem dữ liệu mật khẩu đã lộ như một đầu vào của chính sách mật khẩu, cùng với các quy tắc phù hợp khác.
+According to [NIST SP 800-63B, section 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver), when setting or changing a password, the system checks the entire candidate password against a blocklist containing common, expected, or compromised values. If blocked, the user needs an explanation of why and guidance to pick another value. This is the basis for treating breached password data as an input to password policy alongside other suitable rules.
 
-### 3.1. Những thời điểm nên kiểm tra
+### 3.1. When Checks Should Occur
 
-| Luồng IAM | Mật khẩu cần kiểm tra | Lưu ý về thứ tự |
+| IAM Flow | Password to Check | Ordering Notes |
 |---|---|---|
-| Đăng ký tài khoản | Mật khẩu mới | Kiểm tra trước khi lưu credential và hoàn tất kích hoạt. |
-| Đổi mật khẩu | Mật khẩu mới | Xác minh quyền thực hiện thay đổi trước, rồi đánh giá ứng viên. |
-| Đặt lại mật khẩu | Mật khẩu mới | Xác minh token hoặc bằng chứng khôi phục trước khi chấp nhận thay đổi. |
-| Quản trị viên cấp mật khẩu tạm | Giá trị được cấp, nếu mô hình có sử dụng | Chính sách tập trung cần bao phủ cả đường quản trị. |
-| Đăng nhập thành công | Mật khẩu vừa được xác minh, nếu có chính sách kiểm tra lại | Quy định rõ cách hạn chế phiên và yêu cầu khắc phục khi phát hiện rủi ro. |
+| Account registration | New password | Check before storing the credential and completing activation. |
+| Password change | New password | Verify permission to make the change first, then evaluate the candidate. |
+| Password reset | New password | Verify token or recovery proof before accepting the change. |
+| Admin-issued temporary password | Issued value, if the model uses one | Centralized policy must cover administrative paths as well. |
+| Successful sign-in | Just-verified password, if a re-check policy exists | Clearly specify how to restrict the session and require remediation when risk is detected. |
 
-Kiểm tra ở giao diện giúp phản hồi sớm, nhưng backend phải thực thi quyết định cuối cùng. Một ứng dụng di động, endpoint quản trị hoặc API cũ có thể bỏ qua logic trên trình duyệt.
+Client-side UI checking gives early feedback, yet the backend must enforce the final decision. A mobile app, admin endpoint, or legacy API can bypass browser logic.
 
-### 3.2. Luồng đổi mật khẩu minh họa
+### 3.2. Illustrative Password-Change Flow
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu đổi mật khẩu] --> B[Xác minh phiên và quyền đổi credential]
-    B --> C[Kiểm tra quy tắc đầu vào và giới hạn tài nguyên]
-    C --> D[Đối chiếu danh sách chặn và dữ liệu mật khẩu đã lộ]
-    D --> E{Kết quả}
-    E -->|Đã lộ| F[Từ chối và hướng dẫn chọn mật khẩu khác]
-    E -->|Không tìm thấy| G[Tạo password verifier bằng KDF phù hợp]
-    E -->|Không kiểm tra được| H[Áp dụng chính sách gián đoạn]
-    G --> I[Lưu credential và cập nhật trạng thái tài khoản]
-    I --> J[Áp dụng chính sách phiên và ghi sự kiện kiểm toán]
+    A[Receive password-change request] --> B[Verify session and credential-change permission]
+    B --> C[Check input rules and resource limits]
+    C --> D[Check against blocklist and compromised-password data]
+    D --> E{Result}
+    E -->|Compromised| F[Reject and guide choosing another password]
+    E -->|Not found| G[Create password verifier with suitable KDF]
+    E -->|Unable to check| H[Apply outage policy]
+    G --> I[Save credential and update account state]
+    I --> J[Apply session policy and log audit event]
 ```
 
-Chỉ đi đến bước lưu credential khi toàn bộ kiểm tra bắt buộc đã đạt. Nếu quyết định tạm hoãn, mật khẩu hiện tại tiếp tục có hiệu lực theo trạng thái tài khoản; hệ thống không ghi một nửa thay đổi rồi chờ dịch vụ tra cứu phục hồi.
+Proceed to storing the credential only when all mandatory checks pass. If the decision is to defer, the current password remains valid per account state; the system does not write half a change and wait for the lookup service to recover.
 
-Không giữ giao dịch cơ sở dữ liệu hoặc khóa bản ghi trong thời gian chờ một lời gọi mạng bên ngoài nếu kiến trúc có thể tránh được. Sau khi kiểm tra xong, bước ghi cần xác nhận phiên, quyền và phiên bản credential vẫn còn hợp lệ, để một yêu cầu cũ không ghi đè thay đổi mới hơn.
+Do not hold a database transaction or row lock open while waiting on an external network call if the architecture can avoid it. After the check finishes, the write step must re-verify that the session, permissions, and credential version remain valid so a stale request does not overwrite a newer change.
 
-### 3.3. Trường hợp SSO và workload
+### 3.3. SSO and Workload Cases
 
-Với tài khoản chỉ đăng nhập qua SSO, mật khẩu thường do identity provider quản lý. Relying party không cần thu thập thêm mật khẩu chỉ để thực hiện breach check. Chính sách này nên được thực thi tại nơi sở hữu credential; các đường đăng nhập cục bộ dự phòng, nếu có, vẫn phải được kiểm soát.
+For accounts that only sign in via SSO, passwords are usually managed by the identity provider. The relying party does not need to collect passwords additionally just to run a breach check. This policy should be enforced where the credential is owned; fallback local sign-in paths, if any, must still be controlled.
 
-Danh tính workload dùng API key, client secret hoặc chứng thư cần cơ chế quản lý bí mật, phát hiện lộ và luân chuyển riêng. Không coi một tập dữ liệu mật khẩu người dùng là công cụ xác nhận API key hay private key còn an toàn.
+Workload identities using API keys, client secrets, or certificates require dedicated secret management, leak detection, and rotation mechanisms. Never treat a human password dataset as a tool to confirm an API key or private key is still safe.
 
-## 4. Tra cứu bằng k-anonymity
+## 4. Lookup via k-Anonymity
 
-### 4.1. Ví dụ giao thức Pwned Passwords
+### 4.1. Pwned Passwords Protocol Example
 
-[Pwned Passwords](https://haveibeenpwned.com/API/v3#SearchingPwnedPasswordsByRange) hỗ trợ tra cứu theo SHA-1 của mật khẩu mã hóa UTF-8: gửi 5 ký tự hex đầu, nhận các hậu tố và số lần xuất hiện, rồi so khớp tại ứng dụng. Request có dạng:
+[Pwned Passwords](https://haveibeenpwned.com/API/v3#SearchingPwnedPasswordsByRange) supports lookup by the SHA-1 of the UTF-8-encoded password: send the first 5 hex characters, receive suffixes and occurrence counts, then match locally in the application. The request has the form:
 
 ```http
 GET /range/{prefix} HTTP/1.1
@@ -95,68 +95,68 @@ Host: api.pwnedpasswords.com
 Add-Padding: true
 ```
 
-SHA-1 có 40 ký tự hex, nên phần giữ lại để đối chiếu gồm 35 ký tự. API này không cần API key. Phản hồi HTTP 200 có thể chứa nhiều ứng viên; phải tìm hậu tố khớp. Header padding thêm bản ghi có count bằng 0; bỏ qua chúng. HTTP 404 không phải kết quả “mật khẩu sạch” của range API. Không truy vấn sau từng ký tự người dùng nhập. Các chi tiết giao thức này được mô tả trong [tài liệu API chính thức](https://haveibeenpwned.com/API/v3#PwnedPasswords).
+SHA-1 has 40 hex characters, so the retained portion for matching consists of 35 characters. This API requires no API key. An HTTP 200 response can contain many candidates; a matching suffix must be searched. The padding header adds records with count 0; ignore them. HTTP 404 is not a "clean password" result of the range API. Do not query after every single character the user types. These protocol details are described in the [official API documentation](https://haveibeenpwned.com/API/v3#PwnedPasswords).
 
-### 4.2. Tách thông tin gửi đi và thông tin giữ cục bộ
+### 4.2. Separating Outbound Data from Locally Retained Data
 
 ```text
-Mật khẩu ứng viên
+Candidate password
        |
        v
-Biểu diễn UTF-8 theo quy tắc nhất quán của hệ thống
+UTF-8 representation per consistent system rules
        |
        v
-SHA-1 dùng riêng cho tra cứu
+SHA-1 dedicated to lookup
        |
-       +---- prefix ----> Dịch vụ range ----> Tập suffix:count
+       +---- prefix ----> Range service ----> Set of suffix:count
        |
-       +---- suffix giữ tại ứng dụng ------> So khớp chính xác
+       +---- suffix kept in application ------> Exact match
 ```
 
-Mục đích của việc chia prefix và suffix là để nhiều ứng viên cùng chia sẻ một giá trị tra cứu. Dịch vụ không nhận trực tiếp toàn bộ giá trị cần đối chiếu. Đây là giảm lượng thông tin tiết lộ; mức riêng tư còn phụ thuộc vào lưu lượng, nhật ký và khả năng liên kết các truy vấn.
+The purpose of splitting prefix and suffix is so many candidates share a single lookup value. The service does not directly receive the full value being checked. This reduces disclosed information; privacy levels also depend on traffic volume, logging, and query linkability.
 
-Không gắn email, username hoặc ID tài khoản vào URL, header tùy chỉnh hay metadata gửi đến dịch vụ tra cứu. Những thông tin đó không cần thiết để đối chiếu mật khẩu nhưng có thể nối kết một truy vấn với danh tính cụ thể.
+Do not attach email, username, or account ID to URLs, custom headers, or metadata sent to the lookup service. That information is unnecessary to match a password yet can link a query to a specific identity.
 
-### 4.3. Băm tra cứu và băm lưu trữ phục vụ hai mục đích
+### 4.3. Lookup Hashes and Storage Hashes Serve Two Purposes
 
-| Giá trị | Mục đích | Thời gian tồn tại mong muốn |
+| Value | Purpose | Desired Lifetime |
 |---|---|---|
-| SHA-1 phục vụ tra cứu | Tạo khóa tra cứu theo giao thức nguồn dữ liệu | Chỉ trong thời gian xử lý cần thiết. |
-| Password verifier có salt và KDF phù hợp | Xác minh mật khẩu cho lần đăng nhập sau | Theo vòng đời credential trong kho xác thực. |
+| Lookup SHA-1 | Create lookup key per data source protocol | Only during required processing time. |
+| Salted password verifier with suitable KDF | Verify password for subsequent sign-ins | For the credential's lifecycle in the authentication store. |
 
-Không lấy SHA-1 dùng cho tra cứu làm password verifier trong cơ sở dữ liệu. Tốc độ tính nhanh thuận tiện cho tra cứu không đem lại khả năng chống đoán ngoại tuyến mà việc lưu mật khẩu cần có.
+Do not use the lookup SHA-1 as a password verifier in the database. Fast computation convenient for lookup does not provide the offline guessing resistance that password storage requires.
 
-Cũng không thay SHA-1 trong giao thức bằng đầu ra Argon2id, bcrypt hay một hash có salt của ứng dụng: đó là biểu diễn khác, không khớp khóa của tập dữ liệu đang tra cứu. Lựa chọn KDF lưu trữ cần theo chính sách mật mã và ràng buộc triển khai của hệ thống; bài này tập trung vào điểm tích hợp breach check.
+Also do not replace SHA-1 in the protocol with Argon2id, bcrypt, or an application-salted hash output: that is a different representation that does not match the keys of the queried dataset. Choice of storage KDF must follow the system's cryptographic policy and deployment constraints; this lesson focuses on the breach-check integration point.
 
-## 5. Nhất quán biểu diễn mật khẩu và bảo vệ bí mật
+## 5. Password Representation Consistency and Secret Protection
 
-### 5.1. Kiểm tra đúng giá trị mà hệ thống sẽ xác thực
+### 5.1. Check the Exact Value the System Will Authenticate
 
-Nếu bước kiểm tra tự ý `trim()`, chuyển chữ thường hoặc bỏ dấu, nó có thể đối chiếu một giá trị khác với credential thực sự được lưu. Hệ thống sẽ đưa ra quyết định về sai bí mật.
+If the check step silently runs `trim()`, lowercases, or strips diacritics, it may check a value different from the credential actually stored. The system would be making a decision about the wrong secret.
 
-Cần xác định một quy tắc biểu diễn thống nhất cho đăng ký, đổi mật khẩu, đặt lại và đăng nhập. Nếu hệ thống có chuẩn hóa Unicode, bước đối chiếu và bước tạo verifier phải áp dụng chính sách đó một cách nhất quán. Với tài khoản cũ, thay đổi quy tắc biểu diễn cần kế hoạch chuyển đổi để tránh làm mất khả năng đăng nhập.
+A unified representation rule must be defined for registration, password change, reset, and sign-in. If the system normalizes Unicode, both comparison and verifier creation must apply that policy consistently. For legacy accounts, changing representation rules requires a migration plan to avoid breaking sign-in capability.
 
-Ví dụ, dấu cách cuối mật khẩu có thể là ký tự người dùng cố ý chọn. Một endpoint loại bỏ nó trong khi endpoint khác giữ nguyên sẽ khiến hành vi đăng ký và đăng nhập không khớp. Tương tự, không thêm ký tự xuống dòng khi chuyển mật khẩu thành dữ liệu băm.
+For example, a trailing space in a password may be a character the user intentionally chose. One endpoint stripping it while another preserves it causes registration and sign-in behavior to diverge. Similarly, do not append newline characters when converting a password into hash input.
 
-### 5.2. Giới hạn nơi bí mật xuất hiện
+### 5.2. Limiting Where the Secret Appears
 
-- Chỉ xử lý mật khẩu ở thành phần cần thực hiện xác thực hoặc thay đổi credential.
-- Che trường mật khẩu trong request log, APM, trace, báo cáo lỗi và công cụ ghi lại phiên người dùng.
-- Không ghi toàn bộ hash tra cứu hoặc suffix của ứng viên vào log, hàng đợi hay bảng lịch sử.
-- Không đưa mật khẩu vào query string của API ứng dụng, vì URL thường bị ghi lại ở nhiều lớp.
-- Giới hạn thời gian giữ dữ liệu trong bộ nhớ; tránh sao chép sang các đối tượng không cần thiết.
+- Only process passwords in components that need to perform authentication or credential changes.
+- Mask password fields in request logs, APM, traces, error reports, and session-replay tools.
+- Never log full lookup hashes or candidate suffixes in logs, queues, or history tables.
+- Never place passwords in application API query strings, as URLs are frequently logged across many layers.
+- Limit how long data is held in memory; avoid copying it to unnecessary objects.
 
-Prefix cũng là dữ liệu liên quan đến bí mật. Một prefix đơn lẻ chưa xác định đầy đủ mật khẩu, nhưng nhật ký chứa prefix, user ID, thời gian và nhiều lần thử có thể cung cấp thêm thông tin. Vì thế, không dùng prefix làm nhãn metric hoặc trường mặc định của sự kiện kiểm toán.
+Prefixes are also secret-related data. A single prefix alone does not fully identify a password, yet logs containing prefix, user ID, timestamp, and multiple attempts can reveal additional information. Therefore, do not use prefixes as metric labels or default fields in audit events.
 
-### 5.3. Frontend hỗ trợ trải nghiệm, backend sở hữu chính sách
+### 5.3. Frontend Aids UX, Backend Owns Policy
 
-Nếu giao diện kiểm tra trước, nó cần đợi người dùng hoàn tất giá trị ứng viên và tránh ghi lại các giá trị trung gian. Backend vẫn tự thực hiện hoặc xác minh bước kiểm tra theo cơ chế đáng tin cậy. Một cờ `passwordChecked=true` do client gửi lên không đủ làm bằng chứng.
+If the UI pre-checks, it should wait until the user finishes entering the candidate value and avoid logging intermediate values. The backend still performs or verifies the check via a trusted mechanism. A `passwordChecked=true` flag sent by the client is insufficient evidence.
 
-Không trả về tập hash range cho các thành phần không có nhu cầu sử dụng. Với kiến trúc có dịch vụ chính sách tập trung, giao diện chỉ cần nhận quyết định và thông báo nghiệp vụ đã được lọc.
+Do not return range hash sets to components that have no need for them. In an architecture with a centralized policy service, the UI only needs to receive the decision and filtered business messages.
 
-## 6. Ví dụ Java: tách bộ kiểm tra khỏi HTTP client
+## 6. Java Example: Separating the Checker from the HTTP Client
 
-Ví dụ Java 17 dưới đây minh họa việc tạo khóa tra cứu, phân tích kết quả và giữ riêng trạng thái lỗi. `RangeLookup` là cổng giao tiếp; adapter HTTP hoặc nguồn dữ liệu nội bộ triển khai cổng này. Mật khẩu truyền vào đã qua kiểm tra kích thước và quy tắc biểu diễn thống nhất của ứng dụng.
+The Java 17 example below illustrates generating the lookup key, parsing results, and keeping error states separate. `RangeLookup` is the port interface; an HTTP adapter or internal data source implements this port. The passed-in password has already passed size checks and the application's consistent representation rules.
 
 ```java
 import java.io.IOException;
@@ -183,8 +183,8 @@ public final class PasswordBreachChecker {
 
     @FunctionalInterface
     public interface RangeLookup {
-        // Chỉ nhận prefix; không nhận mật khẩu hoặc định danh tài khoản.
-        // Adapter phải giới hạn kích thước và xác minh phản hồi thành công.
+        // Accepts only prefix; never accepts password or account identifier.
+        // Adapter must bound size and verify a successful response.
         String fetch(String prefix) throws IOException, InterruptedException;
     }
 
@@ -269,114 +269,114 @@ public final class PasswordBreachChecker {
 }
 ```
 
-### 6.1. Những quyết định trong ví dụ
+### 6.1. Decisions in the Example
 
-`parseRange` duyệt toàn bộ phản hồi trước khi kết luận. Nếu đã gặp một dòng khớp nhưng phần còn lại sai định dạng, kết quả vẫn là `UNAVAILABLE`. Cách xử lý này tránh coi một phản hồi lỗi hoặc một trang HTML trả về nhầm là nguồn dữ liệu hợp lệ.
+`parseRange` scans the entire response before concluding. Even if a matching line was seen, if the rest is malformed, the result is still `UNAVAILABLE`. This handling avoids treating an error response or an accidentally returned HTML page as a valid data source.
 
-Count bằng 0 không tạo kết quả `KNOWN_COMPROMISED`. Dữ liệu số quá lớn để biểu diễn bằng `long` cũng được xem là phản hồi không hợp lệ. Mẫu không dùng thao tác tìm chuỗi con, vì một đoạn hash xuất hiện ở vị trí bất kỳ chưa chứng minh có bản ghi khớp.
+A count of 0 does not produce `KNOWN_COMPROMISED`. Numeric data too large to fit in a `long` is also treated as an invalid response. The example does not use substring search, because a hash fragment appearing at an arbitrary position does not prove a matching record.
 
-Mẫu giữ lại cờ ngắt luồng sau `InterruptedException`, để lớp điều phối có thể xử lý hủy tác vụ đúng cách. Lỗi cấu hình thiếu thuật toán được tách khỏi lỗi I/O; ứng dụng nên phát hiện và cảnh báo loại lỗi cấu hình này khi khởi động.
+The pattern preserves the thread interrupt flag after `InterruptedException`, allowing the orchestrating layer to handle task cancellation properly. Missing-algorithm configuration errors are separated from I/O errors; the application should detect and alert on such configuration errors at startup.
 
-Việc xóa các mảng byte chỉ giảm một phần dữ liệu tồn tại. `String` mật khẩu, hash và các đối tượng tạm trong Java không thể được đảm bảo xóa tức thì bằng đoạn code này. Trong hệ thống thực tế, cần hạn chế số bản sao, thời gian giữ tham chiếu và khả năng thu thập dữ liệu bộ nhớ ngoài nhu cầu vận hành.
+Zeroing byte arrays only partially reduces lingering data. Password `String`s, hashes, and temporary objects in Java cannot be guaranteed immediate erasure by this code snippet. In real systems, limit the number of copies, reference lifetimes, and memory-collection exposure beyond operational need.
 
-### 6.2. Hợp đồng của adapter HTTP
+### 6.2. HTTP Adapter Contract
 
-Adapter triển khai `RangeLookup` phải đảm bảo:
+An adapter implementing `RangeLookup` must ensure:
 
-1. Chỉ gọi endpoint HTTPS đã cấu hình và xác minh TLS bình thường.
-2. Giới hạn thời gian kết nối, thời gian chờ và kích thước phản hồi trước khi chuyển thành `String`.
-3. Xử lý HTTP status khác thành công thành lỗi, kể cả phản hồi HTML hoặc redirect không mong đợi.
-4. Phát hiện lỗi đọc hoặc phản hồi bị cắt ở tầng truyền tải; một phần dữ liệu có cú pháp đúng vẫn có thể thiếu hậu tố cần tìm.
-5. Áp dụng giới hạn đồng thời và ngân sách retry để lỗi upstream không chiếm hết luồng phục vụ.
-6. Lọc thông tin nhạy cảm trong log, trace và exception; không đưa nội dung request nghiệp vụ vào request tra cứu.
+1. Call only the configured HTTPS endpoint with normal TLS verification.
+2. Bound connection timeout, read timeout, and response size before converting to `String`.
+3. Treat non-success HTTP statuses as errors, including unexpected HTML responses or redirects.
+4. Detect read errors or truncated responses at the transport layer; a syntactically valid partial response could still miss the sought suffix.
+5. Apply concurrency limits and retry budgets so upstream errors do not exhaust service threads.
+6. Scrub sensitive information in logs, traces, and exceptions; never carry business request content into lookup requests.
 
-Đoạn code chỉ minh họa lõi đối chiếu, chưa cung cấp adapter, cache, giới hạn lưu lượng hoặc tích hợp kho credential. `NOT_FOUND` có ý nghĩa khi adapter và parser cùng hoàn thành hợp đồng. Parser không thể tự chứng minh tính đầy đủ hoặc độ mới của dữ liệu chỉ bằng việc các dòng đều đúng cú pháp.
+The snippet illustrates only the matching core; it does not yet provide an adapter, caching, rate limiting, or credential-store integration. `NOT_FOUND` is meaningful only when both adapter and parser fulfill the contract. The parser alone cannot prove data completeness or freshness simply because lines are syntactically valid.
 
-### 6.3. Lớp nghiệp vụ quyết định có chấp nhận hay không
+### 6.3. Business Layer Decides Acceptance
 
-Lõi kiểm tra trả về bằng chứng; lớp chính sách quyết định hành động theo luồng. Ví dụ mã giả cho đăng ký:
+The checker core returns evidence; the policy layer decides the flow action. Pseudocode example for registration:
 
 ```text
 result = breachChecker.check(candidate)
 
 KNOWN_COMPROMISED:
-    từ chối ứng viên
-    phản hồi lý do và hướng dẫn chọn mật khẩu khác
+    reject candidate
+    respond with reason and guidance to choose another password
 
 NOT_FOUND:
-    tiếp tục các điều kiện mật khẩu còn lại
-    chỉ lưu credential khi mọi điều kiện bắt buộc đều đạt
+    continue remaining password conditions
+    save credential only when all mandatory conditions pass
 
 UNAVAILABLE:
-    dùng nguồn nội bộ còn hợp lệ nếu có
-    nếu vẫn thiếu kết quả bắt buộc, tạm hoãn hoàn tất đăng ký
-    trả thông báo thử lại, không báo mật khẩu đã lộ
+    use valid internal source if available
+    if mandatory check result is still missing, defer completing registration
+    return retry message, do not claim password is compromised
 ```
 
-Không đưa `occurrences` vào thông báo như một mức điểm an toàn. Nếu cần lưu lý do quyết định, chỉ lưu trạng thái đã lọc và phiên bản chính sách phù hợp.
+Do not include `occurrences` in messages as a safety score. If decision reasons need storing, store only the filtered status and applicable policy version.
 
-## 7. Chọn nguồn dữ liệu và xử lý gián đoạn
+## 7. Choosing Data Sources and Handling Outages
 
-### 7.1. Nguồn tra cứu từ xa và nguồn nội bộ
+### 7.1. Remote Lookup and Internal Sources
 
-| Cách triển khai | Lợi ích | Trách nhiệm vận hành |
+| Deployment Approach | Benefit | Operational Responsibility |
 |---|---|---|
-| Dịch vụ tra cứu từ xa | Giảm công quản lý tập dữ liệu | Kiểm soát egress, riêng tư, timeout và phụ thuộc mạng. |
-| Tập dữ liệu nội bộ | Chủ động độ trễ và giảm truy vấn ra ngoài | Cập nhật, kiểm tra nguồn, quản lý dung lượng và theo dõi độ mới. |
-| Cache hoặc mô hình kết hợp | Giảm tải và giảm phụ thuộc theo từng request | Định nghĩa TTL, nguồn dự phòng và điều kiện dùng dữ liệu cũ. |
+| Remote lookup service | Reduces dataset management effort | Control egress, privacy, timeouts, and network dependencies. |
+| Internal dataset | Controls latency and reduces outbound queries | Update, verify source, manage storage, and monitor freshness. |
+| Cache or hybrid model | Reduces load and per-request dependency | Define TTL, fallback source, and conditions for stale data use. |
 
-Nguồn nội bộ cần được phát hành như dữ liệu vận hành có phiên bản. Tải hoặc xây chỉ mục ở vùng chuẩn bị, kiểm tra thành công rồi chuyển phiên bản đang phục vụ theo cách nguyên tử. Một tệp tải dở không được trở thành tập dữ liệu chính thức.
+Internal sources must be released as versioned operational data. Download or build the index in a staging area, verify success, then atomically switch the active serving version. A partially downloaded file must never become the official dataset.
 
-Nếu dùng Bloom filter để sàng lọc, cần hiểu kết quả “có thể có” có thể là dương tính giả. Khi chính sách cần kết luận chính xác, xác nhận bằng tập đối chiếu thích hợp trước khi nói mật khẩu đã xuất hiện trong nguồn. Tính không có âm tính giả của Bloom filter chỉ áp dụng cho những phần tử đã nạp đúng, không bao phủ dữ liệu mới chưa cập nhật.
+If using a Bloom filter for screening, understand that a "possibly present" result can be a false positive. When policy requires a definitive conclusion, confirm against an appropriate reference set before stating the password appeared in the source. A Bloom filter's absence of false negatives applies only to properly loaded elements, not new un-updated data.
 
-### 7.2. Cache đúng đối tượng
+### 7.2. Caching the Right Object
 
-Cache tập kết quả theo prefix có thể phục vụ nhiều ứng viên cùng nhóm mà không giữ mật khẩu của từng người dùng. Cache vẫn cần giới hạn kích thước, TTL, phân quyền và hạn chế liên kết với định danh tài khoản.
+Caching result sets by prefix can serve many candidates in the same bucket without retaining individual users' passwords. Caches still require size limits, TTLs, access control, and restrictions on linkage to account identifiers.
 
-Không lưu plaintext hoặc toàn bộ SHA-1 ứng viên để làm cache cá nhân. Một bảng `user_id → password_sha1` phục vụ kiểm tra lại làm xuất hiện thêm một kho giá trị băm nhanh, dễ bị dùng để đoán mật khẩu ngoại tuyến nếu bị lộ.
+Never store plaintext or full candidate SHA-1 values as a personal cache. A `user_id → password_sha1` table for re-checking introduces an extra store of fast hashes, easily abused for offline password guessing if leaked.
 
-Cache quá hạn phản ánh dữ liệu tại thời điểm cũ. Nếu chính sách cho phép dùng tạm, đó phải là quyết định có giới hạn về độ cũ, có thể quan sát được và không được báo cáo như một lần đối chiếu mới thành công.
+Expired caches reflect data from an older point in time. If policy permits temporary use, that must be a staleness-bounded, observable decision and must not be reported as a fresh successful check.
 
-### 7.3. Chính sách gián đoạn phải gắn với hành động
+### 7.3. Outage Policy Must Tie to Actions
 
-| Hành động | Ví dụ chính sách | Điều cần bảo toàn |
+| Action | Policy Example | What Must Be Preserved |
 |---|---|---|
-| Đặt mật khẩu mới cho tài khoản đặc quyền | Tạm hoãn nếu không có nguồn kiểm tra còn hợp lệ | Không kích hoạt credential khi thiếu điều kiện bắt buộc. |
-| Đăng ký tài khoản thông thường | Dùng nguồn nội bộ còn hạn; nếu không có thì yêu cầu thử lại | Không đổi `UNAVAILABLE` thành `NOT_FOUND`. |
-| Đăng nhập bằng credential hiện có | Đánh giá theo chính sách đăng nhập và tín hiệu rủi ro khác | Tránh biến gián đoạn nguồn tra cứu thành sự cố khóa toàn bộ người dùng. |
-| Đổi mật khẩu sau dấu hiệu chiếm quyền | Ưu tiên nguồn dự phòng đã chuẩn bị và luồng khôi phục kiểm soát | Không trì hoãn khắc phục vô thời hạn hoặc hạ điều kiện một cách âm thầm. |
+| Setting a new password for a privileged account | Defer if no valid screening source is available | Do not activate a credential when a mandatory condition is missing. |
+| Regular account registration | Use unexpired internal source; if absent, ask to retry | Do not turn `UNAVAILABLE` into `NOT_FOUND`. |
+| Sign-in with existing credential | Evaluate per sign-in policy and other risk signals | Avoid turning a lookup outage into a total user lockout incident. |
+| Password change after signs of takeover | Prioritize prepared fallback source and controlled recovery flow | Do not postpone remediation indefinitely or silently lower requirements. |
 
-Các hàng trên là ví dụ thiết kế, không phải một chính sách chung cho mọi tổ chức. Nếu một hệ thống cho phép hoàn tất một số thao tác trong thời gian gián đoạn, nó phải ghi nhận đúng rằng kiểm tra chưa thành công và xác định mức rủi ro được chấp nhận. Không tuyên bố đã đáp ứng yêu cầu kiểm tra bắt buộc khi không có bằng chứng.
+The rows above are design examples, not a universal policy for every organization. If a system permits completing certain operations during an outage, it must accurately record that the check did not succeed and define the accepted risk level. Never claim a mandatory check requirement was met without evidence.
 
-Không đưa plaintext vào hàng đợi để kiểm tra lại sau. Một phương án kiểm tra lại có thể là lúc người dùng nhập mật khẩu trong lần xác thực hợp lệ tiếp theo, với chính sách xử lý rõ ràng; không thể mặc định rằng mọi mật khẩu đã lưu đều có thể được khôi phục từ verifier.
+Do not enqueue plaintext to re-check later. One re-check option is when the user enters the password at the next valid authentication, with an explicit handling policy; one cannot assume every stored password can be recovered from its verifier.
 
-## 8. Phản hồi người dùng và xử lý credential hiện hữu
+## 8. User Feedback and Handling Existing Credentials
 
-### 8.1. Khi từ chối mật khẩu mới
+### 8.1. When Rejecting a New Password
 
-Thông báo phù hợp:
+Appropriate message:
 
-> Mật khẩu này đã xuất hiện trong dữ liệu mật khẩu bị lộ. Hãy chọn một mật khẩu khác, riêng cho tài khoản này. Bạn có thể dùng trình quản lý mật khẩu để tạo và lưu mật khẩu mới.
+> This password has appeared in leaked password data. Please choose another password unique to this account. You can use a password manager to generate and store a new password.
 
-Nếu không kiểm tra được:
+If unable to check:
 
-> Hiện chưa thể hoàn tất bước kiểm tra mật khẩu. Vui lòng thử lại sau.
+> Unable to complete the password check right now. Please try again later.
 
-Không gợi ý chỉ thêm một số hoặc ký tự vào mật khẩu đã bị chặn. Không hiển thị nguyên mật khẩu trong thông báo, email hỗ trợ hay màn hình xác nhận. Với endpoint công khai có liên quan đến định danh tài khoản, phản hồi cũng cần tránh vô tình tiết lộ tài khoản có tồn tại hay không.
+Do not suggest merely appending a number or character to a blocked password. Never display the raw password in notifications, support emails, or confirmation screens. On public endpoints tied to account identifiers, responses must also avoid inadvertently revealing whether an account exists.
 
-### 8.2. Khi phát hiện mật khẩu hiện tại đã lộ
+### 8.2. When Detecting That a Current Password Is Compromised
 
-Nếu chính sách kiểm tra lại sau xác thực hợp lệ phát hiện rủi ro, hệ thống có thể đưa người dùng vào luồng khắc phục: yêu cầu bằng chứng bổ sung thích hợp, đặt mật khẩu khác và điều chỉnh phiên. Tài khoản đặc quyền có thể cần hạn chế thao tác nhạy cảm trong thời gian khắc phục.
+If a post-authentication re-check policy detects risk, the system can route the user into a remediation flow: require appropriate additional proof, set a different password, and adjust sessions. Privileged accounts may need sensitive actions restricted during remediation.
 
-Việc thu hồi phiên phải đi cùng mô hình phiên thực tế. Đổi password verifier không tự động vô hiệu hóa mọi cookie, refresh token hoặc access token đã phát hành. Cần xác định rõ phiên nào bị thu hồi và cơ chế nào thực thi quyết định đó.
+Session revocation must align with the actual session model. Changing the password verifier does not automatically invalidate all issued cookies, refresh tokens, or access tokens. It is necessary to define clearly which sessions are revoked and which mechanism enforces that decision.
 
-Không khóa tài khoản chỉ vì một người chưa xác thực gửi đến endpoint một mật khẩu có trong danh sách. Nếu làm vậy, kẻ tấn công có thể sử dụng chính chức năng kiểm tra để gây từ chối dịch vụ cho tài khoản người khác.
+Never lock an account merely because an unauthenticated caller sent a listed password to an endpoint. Doing so allows an attacker to weaponize the check feature to cause denial of service against other people's accounts.
 
-MFA giảm một phần rủi ro khi mật khẩu bị biết, nhưng không làm cho mật khẩu đã lộ trở thành lựa chọn phù hợp. Việc thay credential cũng không thay thế kiểm toán hoạt động đáng ngờ, bảo vệ cơ chế khôi phục hoặc quản lý quyền theo nguyên tắc ít quyền nhất.
+MFA reduces part of the risk when a password is known, yet does not make a breached password an acceptable choice. Replacing credentials also does not replace auditing suspicious activity, protecting recovery mechanisms, or managing permissions per least privilege.
 
-## 9. Kiểm toán và theo dõi vận hành
+## 9. Auditing and Operational Monitoring
 
-Hệ thống cần đủ dữ liệu để biết chính sách có được thực thi và nguồn kiểm tra có đang hoạt động. Một sự kiện nội bộ có thể chứa:
+The system needs sufficient data to know whether policy is enforced and the checking source is operating. An internal event may contain:
 
 ```text
 event_type: PASSWORD_POLICY_EVALUATED
@@ -387,49 +387,49 @@ policy_version: iam-password-policy-v3
 source_version: internal-corpus-release-17
 ```
 
-Đây là ví dụ cấu trúc sự kiện, không phải yêu cầu lưu mọi lần gõ mật khẩu. Chỉ gắn định danh nội bộ khi cần cho nghiệp vụ kiểm toán, áp dụng thời hạn lưu và quyền đọc phù hợp. Giá trị phiên bản nguồn chỉ ghi khi hệ thống thực sự biết; không tự tạo độ chính xác cho nguồn từ xa.
+This is an example event structure, not a requirement to store every password keystroke. Attach internal identifiers only when needed for auditing business logic, applying appropriate retention periods and read permissions. Record the source version value only when the system truly knows it; do not fabricate precision for remote sources.
 
-Metric hữu ích gồm tỷ lệ ba trạng thái, độ trễ theo luồng, số lần dùng nguồn dự phòng và độ cũ của dữ liệu nội bộ. Nhãn metric nên có số lượng giá trị hữu hạn, chẳng hạn `operation`, `verdict`, `source`; tránh user ID, hash và prefix.
+Useful metrics include ratios of the three states, latency per flow, fallback-source usage counts, and internal data staleness. Metric labels should have bounded cardinality, such as `operation`, `verdict`, `source`; avoid user IDs, hashes, and prefixes.
 
-Một giai đoạn không có lần từ chối nào chưa chắc là tốt: có thể parser hỏng và đang luôn trả không tìm thấy. Ngược lại, `UNAVAILABLE` tăng là dấu hiệu cần điều tra lỗi mạng, adapter hoặc nguồn dữ liệu, thay vì tăng mức khó của chính sách mật khẩu.
+A period with zero rejections is not necessarily good news: the parser might be broken and always returning not found. Conversely, rising `UNAVAILABLE` counts signal a need to investigate network, adapter, or data-source errors, rather than increasing password-policy difficulty.
 
-## 10. Các tình huống cần kiểm chứng khi triển khai
+## 10. Scenarios to Verify During Implementation
 
-Những tình huống dưới đây là tiêu chí cho phần tích hợp, có thể thực hiện bằng dữ liệu giả lập và adapter giả. Không cần gửi mật khẩu thật của người dùng đến môi trường kiểm thử.
+The scenarios below are criteria for integration testing, executable using mock data and mock adapters. There is no need to send real user passwords to test environments.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Hậu tố khớp ở đầu, giữa hoặc cuối phản hồi, count dương | `KNOWN_COMPROMISED`. |
-| Không có hậu tố khớp trong phản hồi đầy đủ và hợp lệ | `NOT_FOUND`. |
-| Hậu tố chỉ khớp bản ghi count bằng 0 | Không coi bản ghi đó là bằng chứng đã lộ. |
-| Phản hồi dùng CRLF hoặc LF | Parser đọc các dòng đúng. |
-| Phản hồi rỗng, HTML, suffix sai độ dài hoặc count sai định dạng | `UNAVAILABLE`. |
-| Count vượt giới hạn số hoặc truyền tải bị cắt | `UNAVAILABLE`. |
-| Timeout, ngắt luồng hoặc HTTP status không thành công | Lỗi được phân loại; không biến thành kết quả âm tính. |
-| Mật khẩu có Unicode hoặc dấu cách cuối | Giá trị đối chiếu nhất quán với quy tắc tạo và xác minh credential. |
-| Cùng mật khẩu đi qua web, mobile, API và quản trị | Chính sách backend được áp dụng theo phạm vi đã định nghĩa. |
-| Nguồn từ xa lỗi và cache hết hạn | Thực hiện đúng chính sách gián đoạn của thao tác. |
-| Phát hiện đã lộ trong lúc đổi mật khẩu | Không lưu credential mới hoặc tiêu thụ trạng thái khôi phục trái với thiết kế giao dịch. |
-| Bật request log, trace và báo lỗi | Không xuất hiện plaintext hoặc hash ứng viên trong dữ liệu thu thập. |
+| Matching suffix at start, middle, or end of response, positive count | `KNOWN_COMPROMISED`. |
+| No matching suffix in complete, valid response | `NOT_FOUND`. |
+| Suffix matches only a record with count 0 | Do not treat that record as evidence of compromise. |
+| Response uses CRLF or LF | Parser reads lines accurately. |
+| Empty response, HTML, wrong suffix length, or malformed count | `UNAVAILABLE`. |
+| Count exceeds numeric bounds or truncated transfer | `UNAVAILABLE`. |
+| Timeout, thread interruption, or non-success HTTP status | Error classified; not turned into a negative result. |
+| Password has Unicode or trailing spaces | Compared value matches credential creation and verification rules. |
+| Same password passes through web, mobile, API, and admin | Backend policy enforced per defined scope. |
+| Remote source fails and cache expired | Outage policy for the operation executes correctly. |
+| Detected as compromised during password change | New credential is not saved and recovery state is not consumed contrary to transaction design. |
+| Request logs, traces, and error reporting enabled | No plaintext or candidate hashes appear in collected data. |
 
-Với unit test của parser, có thể dùng hậu tố giả gồm 35 ký tự hex và các count tự chọn. Với kiểm thử adapter, dùng HTTP server giả để kiểm soát status, độ trễ, kích thước và phản hồi bị cắt. Kết quả kiểm thử nghiệp vụ phải quan sát được cả quyết định lẫn việc credential có thực sự được ghi hay không.
+For parser unit tests, mock suffixes of 35 hex characters and arbitrary counts can be used. For adapter tests, use a mock HTTP server to control status, latency, size, and truncated responses. Business test outcomes must observe both the decision and whether the credential was actually written.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Gửi mật khẩu hoặc toàn bộ hash cho dịch vụ không cần chúng | Tiết lộ thêm thông tin liên quan đến bí mật | Chọn giao thức giảm dữ liệu hoặc nguồn nội bộ. |
-| Hiểu HTTP 200 là mật khẩu đã lộ | Từ chối sai hàng loạt ứng viên | Phân tích tập kết quả và đối chiếu chính xác. |
-| Bắt mọi exception rồi trả `NOT_FOUND` | Âm thầm bỏ qua kiểm tra khi nguồn lỗi | Giữ trạng thái `UNAVAILABLE` và chính sách riêng. |
-| Chỉ kiểm tra ở frontend | Các đường API khác bỏ qua chính sách | Thực thi tại nơi chấp nhận credential. |
-| Lưu SHA-1 ứng viên để quét nền | Tạo thêm dữ liệu có thể hỗ trợ đoán mật khẩu | Hạn chế dữ liệu lưu và thiết kế thời điểm kiểm tra lại. |
-| Xem không tìm thấy là bảo đảm an toàn | Bỏ qua mật khẩu yếu, tái sử dụng hoặc dữ liệu mới bị lộ | Kết hợp nhiều lớp bảo vệ và nêu đúng giới hạn kết quả. |
-| Thay verifier nhưng bỏ qua phiên | Phiên đã phát hành vẫn có thể tồn tại | Gắn luồng khắc phục với cơ chế quản lý phiên. |
+| Sending passwords or full hashes to services that do not need them | Discloses extra secret-related information | Choose data-minimizing protocols or internal sources. |
+| Interpreting HTTP 200 as password compromised | Falsely rejects batches of candidates | Parse the result set and match accurately. |
+| Catching all exceptions and returning `NOT_FOUND` | Silently skips checking when the source errors | Keep `UNAVAILABLE` state and a dedicated policy. |
+| Checking only on the frontend | Other API paths bypass policy | Enforce where credentials are accepted. |
+| Storing candidate SHA-1 for background scanning | Creates extra data usable for password guessing | Limit stored data and design re-check timing. |
+| Treating not found as a security guarantee | Overlooks weak passwords, reuse, or newly leaked data | Combine multiple protective layers and state result limits accurately. |
+| Replacing verifier yet ignoring sessions | Previously issued sessions may persist | Tie remediation flows to session management mechanisms. |
 
-## 12. Bài tập thiết kế
+## 12. Design Exercise
 
-Một cổng quản trị dùng mật khẩu và MFA, có API đổi mật khẩu riêng cho quản trị viên. Dịch vụ tra cứu bên ngoài gián đoạn, còn nguồn nội bộ đã quá thời hạn cập nhật mà chính sách cho phép. Hãy mô tả hành vi của ba luồng: đăng nhập hiện hữu, đổi mật khẩu thông thường và khôi phục sau nghi ngờ chiếm quyền.
+An admin portal uses passwords and MFA, with a dedicated password-change API for administrators. The external lookup service is down, and the internal source has exceeded the freshness window permitted by policy. Describe the behavior of three flows: existing sign-in, routine password change, and recovery after suspected takeover.
 
-Trong thiết kế, làm rõ bằng chứng xác thực cần có trước mỗi thay đổi, điều kiện chấp nhận mật khẩu mới, cách thông báo gián đoạn, cách xử lý phiên và dữ liệu kiểm toán được ghi. Giải thích vì sao một kết quả `UNAVAILABLE` không thể tự động trở thành bằng chứng rằng mật khẩu chưa bị lộ.
+In the design, clarify the authentication evidence required before each change, conditions for accepting a new password, how outages are communicated, how sessions are handled, and what audit data is recorded. Explain why an `UNAVAILABLE` result can never automatically become proof that a password has not been exposed.
 
-Một thiết kế đạt yêu cầu cần bảo vệ bí mật xuyên suốt luồng, áp dụng quyết định nhất quán ở backend và có cách vận hành khi nguồn dữ liệu lỗi. Kết quả breach check là đầu vào cho chính sách credential; hiệu quả cuối cùng phụ thuộc vào cả xác thực, khôi phục, phiên, MFA và kiểm soát quyền trong hệ thống IAM.
+A satisfactory design must protect secrets throughout the flow, apply consistent decisions in the backend, and handle data-source failures operationally. Breach-check results are an input to credential policy; final effectiveness depends on authentication, recovery, sessions, MFA, and permission controls across the IAM system.

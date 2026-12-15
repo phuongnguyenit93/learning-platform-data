@@ -1,28 +1,28 @@
-# Key identifier field trong Authorization header khi xác thực HTTP request bằng HMAC
+# Key identifier field in the Authorization header for HMAC HTTP request authentication
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong chương **Authorization header**, bài **Key identifier field** tập trung vào trường định danh khóa, ký hiệu `keyId`, được gửi kèm chữ ký HMAC để server xác định **khóa bí mật đã được cấp cho client nào** cần dùng khi xác minh request. `keyId` không phải khóa bí mật, không phải chữ ký và cũng không phải bằng chứng rằng request có quyền truy cập tài nguyên.
+In the **Authorization header** chapter, the **Key identifier field** lesson focuses on the key identifier field, denoted `keyId`, sent alongside the HMAC signature so the server identifies **which client's provisioned secret key** to use when verifying the request. `keyId` is not the secret key, not the signature, and also not proof that the request is authorized to access a resource.
 
-Bài nằm trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request bằng **HMAC với shared secret** và **canonical request** bao gồm method, URI, header hoặc body theo hợp đồng ký; thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: designing HTTP request authentication with **HMAC using a shared secret** and a **canonical request** including method, URI, headers, or body per contract; practicing signature verification, anti-replay via timestamp/nonce, key rotation management, proxy/gateway testing, and distinguishing **authentication** from **authorization**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích đúng vai trò của `Authorization` HTTP field, authentication scheme, `keyId`, `clientId`, raw shared secret và signature.
-- Thiết kế cú pháp `keyId` trong một **HTTP Authorization scheme tùy chỉnh**, phân biệt nó với `Bearer`, `Basic` và `Proxy-Authorization`.
-- Tra credential bằng bộ khóa `(audience, clientId, keyId)`, bảo đảm `keyId` không bị dùng như mật khẩu hoặc chứng cứ quyền.
-- Đưa **chính giá trị `keyId` đã parse** vào canonical request HMAC, tránh nhầm key, aliasing, key substitution và downgrade khi rotation.
-- Xử lý các lỗi: thiếu `keyId`, lặp tham số, khác kiểu chữ hoa/thường, ký tự không hợp lệ, header trùng, scheme không được hỗ trợ hoặc gateway sửa `Authorization`.
-- Viết Java 17 minh họa tạo và kiểm tra header, strict-decode HMAC, tra registry, kiểm tra timestamp/nonce, key status và authorization.
-- Thiết kế kiểm thử qua proxy/gateway, rotation, nhiều client trùng key ID, replay và các request có MAC đúng nhưng không đủ quyền.
+- Correctly explain the roles of the HTTP `Authorization` field, authentication scheme, `keyId`, `clientId`, raw shared secret, and signature.
+- Design `keyId` syntax in a **custom HTTP Authorization scheme**, distinguishing it from `Bearer`, `Basic`, and `Proxy-Authorization`.
+- Look up credentials by the tuple `(audience, clientId, keyId)`, ensuring `keyId` is never used as a password or permission proof.
+- Include **the exact parsed `keyId` value** in the HMAC canonical request, avoiding key confusion, aliasing, key substitution, and rotation downgrades.
+- Handle errors: missing `keyId`, duplicate parameters, casing differences, invalid characters, duplicate headers, unsupported schemes, or gateway rewrites of `Authorization`.
+- Write illustrative Java 17 code to construct and validate the header, strict-decode the HMAC, look up the registry, check timestamp/nonce, key status, and authorization.
+- Design tests across proxies/gateways, rotation, multiple clients sharing a key ID, replay, and requests with a valid MAC but insufficient permissions.
 
-## 1. Authorization header và key identifier field
+## 1. Authorization header and the key identifier field
 
-### 1.1. Authorization trong HTTP dùng để mang credentials
+### 1.1. Authorization in HTTP carries credentials
 
-HTTP có field `Authorization` để user agent gửi thông tin xác thực (*credentials*) đến origin server. Một giá trị có thể bắt đầu bằng **authentication scheme** như `Basic` hoặc `Bearer`. Với HMAC tự thiết kế, một service có thể định nghĩa **scheme riêng** để gửi thông tin nhận diện khóa và chữ ký.
+HTTP provides the `Authorization` field for a user agent to send *credentials* to an origin server. A value may start with an **authentication scheme** such as `Basic` or `Bearer`. For a custom HMAC design, a service may define a **dedicated scheme** to transmit key identification information and the signature.
 
-Ví dụ minh họa **không phải một scheme HMAC tiêu chuẩn đã được đăng ký dùng chung**:
+Illustrative example (**not a widely registered standard HMAC scheme**):
 
 ```http
 POST /v1/reports?tenant=merchant-42 HTTP/1.1
@@ -34,65 +34,65 @@ X-Content-SHA256: <body-sha256-base64url>
 {"reportType":"monthly"}
 ```
 
-Ở đây:
+Here:
 
-- **`HMAC-SHA256`:** tên scheme của API ví dụ, xác định cách đọc credential; bản thân tên scheme chưa chứng minh chữ ký.
-- **`clientId`:** định danh client đã được cấp quyền dùng một hoặc nhiều credential.
-- **`keyId`:** định danh **phiên bản/bản ghi khóa** của client, ví dụ `key-2026-11`, giúp server tìm raw shared secret đúng.
-- **`timestamp`:** Unix epoch seconds do client ký để server kiểm tra request có đủ mới.
-- **`nonce`:** giá trị ngẫu nhiên được ký, phải được claim tối đa một lần trong cửa sổ anti-replay.
-- **`signature`:** biểu diễn Base64URL không padding của raw HMAC-SHA256 MAC (32 byte → 43 ký tự).
-- **`X-Content-SHA256`:** digest SHA-256 của **exact HTTP body bytes**, server phải tự tính lại để đối chiếu.
+- **`HMAC-SHA256`:** scheme name of the example API, determining how to read the credential; the scheme name itself does not prove the signature.
+- **`clientId`:** identifier of the client provisioned to use one or more credentials.
+- **`keyId`:** identifier of the client's **key version/record**, e.g. `key-2026-11`, helping the server locate the right raw shared secret.
+- **`timestamp`:** Unix epoch seconds signed by the client for the server to check whether the request is fresh enough.
+- **`nonce`:** signed random value, which must be claimed at most once within the anti-replay window.
+- **`signature`:** unpadded Base64URL representation of the raw HMAC-SHA256 MAC (32 bytes → 43 characters).
+- **`X-Content-SHA256`:** SHA-256 digest of the **exact HTTP body bytes**, which the server must recompute and verify.
 
-`1700000000` và các chuỗi `<...>` là **test fixture/placeholder**, không phải request có thể gửi vào production. Timestamp thực phải tương ứng lúc ký; nonce và signature phải được sinh từ dữ liệu thực.
+`1700000000` and `<...>` strings are **test fixtures/placeholders**, not requests that can be sent to production. Actual timestamps must correspond to signing time; nonces and signatures must be generated from real data.
 
-**Điểm mấu chốt:** `Authorization` là **nơi mang credential**. Nó không đồng nghĩa backend đã cấp quyền. Sau khi HMAC hợp lệ và chống replay thành công, server mới có căn cứ lập authenticated principal, rồi kiểm tra **authorization theo scope, tenant, resource và action**.
+**Key point:** `Authorization` is the **credential carrier**. It does not mean the backend has granted access. Only after the HMAC is valid and anti-replay succeeds does the server have grounds to establish an authenticated principal, and then check **authorization by scope, tenant, resource, and action**.
 
-### 1.2. Authentication scheme custom là một hợp đồng cụ thể
+### 1.2. A custom authentication scheme is a specific contract
 
-HTTP cung cấp cú pháp chung cho `Authorization`, nhưng **không định nghĩa sẵn** rằng một chữ ký HMAC tùy chỉnh phải dùng chính tên `HMAC-SHA256`, `keyId` hay thứ tự tham số ở ví dụ này. Các hệ thống có thể chọn:
+HTTP provides generic syntax for `Authorization`, but **does not predefine** that a custom HMAC signature must use the exact name `HMAC-SHA256`, `keyId`, or parameter order in this example. Systems might choose:
 
 ```http
 Authorization: HMAC-SHA256 clientId="C", keyId="K", timestamp="T", nonce="N", signature="S"
 ```
 
-hoặc một scheme và grammar hoàn toàn khác. Phía gửi và phía xác minh phải **cùng tuân một contract đã công bố**, gồm cách canonicalize, algorithm, encoding, trường được ký, cú pháp nhận và chính sách replay.
+or an entirely different scheme and grammar. Senders and verifiers must **follow the same published contract**, including canonicalization, algorithm, encoding, signed fields, accepted syntax, and replay policy.
 
-Đừng nhầm ví dụ này với **HTTP Message Signatures (RFC 9421)**, **AWS Signature Version 4** hay các scheme của dịch vụ khác. Chúng có hợp đồng, field và cách canonicalize riêng; không thể đổi tên header rồi coi các giao thức tương thích.
+Do not confuse this example with **HTTP Message Signatures (RFC 9421)**, **AWS Signature Version 4**, or other service schemes. They have their own contracts, fields, and canonicalization; one cannot rename a header and treat the protocols as compatible.
 
-### 1.3. `Authorization` khác `Proxy-Authorization` và authorization nghiệp vụ
+### 1.3. `Authorization` differs from `Proxy-Authorization` and business authorization
 
-| Khái niệm | Chức năng | Điều không được suy ra |
+| Concept | Function | What must not be inferred |
 | --- | --- | --- |
-| HTTP field `Authorization` | Chuyển credentials tới origin/server theo một scheme. | Không tự cấp quyền thao tác mọi resource. |
-| `Proxy-Authorization` | Credentials dành cho một **HTTP proxy** khi proxy yêu cầu. | Không dùng thay `Authorization` của origin API. |
-| `WWW-Authenticate` | Challenge do server dùng khi cần authentication, nhất là response 401. | Không chứa raw shared secret của server. |
-| `keyId` | Chỉ ra một credential record cần tra. | Không phải secret, MAC, bearer token hay scope. |
-| **Authorization (phân quyền)** | Quyết định principal đã xác thực có được phép hành động không. | Không được chỉ dựa vào header `keyId` do client tự khai. |
+| HTTP field `Authorization` | Carries credentials to the origin/server under a scheme. | Does not automatically grant access to every resource. |
+| `Proxy-Authorization` | Credentials intended for an **HTTP proxy** when requested by the proxy. | Do not substitute for origin API `Authorization`. |
+| `WWW-Authenticate` | Challenge used by the server when authentication is required, especially in 401 responses. | Does not contain the server's raw shared secret. |
+| `keyId` | Points to a credential record to look up. | Not a secret, MAC, bearer token, or scope. |
+| **Authorization (access control)** | Decides whether an authenticated principal is permitted to act. | Must not rely solely on a client-claimed `keyId` header. |
 
-Một response `401 Unauthorized` theo HTTP semantics liên quan đến authentication challenge; API custom cần công bố cách trả lỗi/challenge phù hợp, ví dụ trong một deployment có thể dùng:
+A `401 Unauthorized` response per HTTP semantics relates to an authentication challenge; custom APIs should publish appropriate error/challenge handling, for example in a deployment:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: HMAC-SHA256 realm="reports-api-prod"
 ```
 
-Đây chỉ là **challenge của scheme minh họa**, không phải lời khẳng định client HTTP phổ biến tự hiểu cách ký HMAC này. `403 Forbidden` thường phù hợp khi credential đã được xác thực nhưng principal không có quyền theo policy.
+This is only a **challenge for the illustrative scheme**, not a claim that generic HTTP clients inherently know how to sign this HMAC. `403 Forbidden` is generally appropriate when credentials are authenticated but the principal lacks permission under policy.
 
-## 2. `keyId` là định danh công khai, không phải shared secret
+## 2. `keyId` is a public identifier, not a shared secret
 
-### 2.1. Chuỗi `keyId` giúp tìm khóa nào?
+### 2.1. Which key does the `keyId` string help find?
 
-Giả sử hệ thống cấp cho client `report-worker-prod` hai credential trong giai đoạn rotation:
+Suppose a system provisions client `report-worker-prod` with two credentials during a rotation phase:
 
-| Audience | Client ID | Key ID | Trạng thái | Secret tại server |
+| Audience | Client ID | Key ID | Status | Server-side secret |
 | --- | --- | --- | --- | --- |
-| `reports-api-prod` | `report-worker-prod` | `key-2026-10` | RETIRING | Raw secret A, lưu bảo mật. |
-| `reports-api-prod` | `report-worker-prod` | `key-2026-11` | ACTIVE | Raw secret B **độc lập**. |
-| `reports-api-prod` | `other-worker-prod` | `key-2026-11` | ACTIVE | Raw secret C **khác**. |
-| `reports-api-staging` | `report-worker-prod` | `key-2026-11` | ACTIVE | Raw secret D ở môi trường khác. |
+| `reports-api-prod` | `report-worker-prod` | `key-2026-10` | RETIRING | Raw secret A, stored securely. |
+| `reports-api-prod` | `report-worker-prod` | `key-2026-11` | ACTIVE | Raw secret B **independent**. |
+| `reports-api-prod` | `other-worker-prod` | `key-2026-11` | ACTIVE | Raw secret C **different**. |
+| `reports-api-staging` | `report-worker-prod` | `key-2026-11` | ACTIVE | Raw secret D in another environment. |
 
-Key ID `key-2026-11` có thể xuất hiện ở **nhiều client/audience** nếu hệ thống cho phép. Nó chỉ có ý nghĩa trong **namespace credential** tương ứng. Vì vậy server nên tra ít nhất:
+Key ID `key-2026-11` may appear across **multiple clients/audiences** if the system allows it. It only has meaning within the corresponding **credential namespace**. Therefore, the server should look up at least:
 
 ```text
 credential = registry.lookup(
@@ -102,11 +102,11 @@ credential = registry.lookup(
 )
 ```
 
-`expectedAudience` là service identity/realm **do server biết**, không được lấy từ trường client tự khai mà chưa kiểm tra.
+`expectedAudience` is the **server-known** service identity/realm and must not be taken unverified from a client-claimed field.
 
-Nếu registry không có bản ghi đúng hoặc key bị thu hồi/hết hạn, server **không được** thử key ngẫu nhiên của client khác hoặc coi `keyId` là chứng cứ đã authenticated.
+If the registry has no matching record or the key is revoked/expired, the server **must not** try arbitrary keys of other clients or treat `keyId` as proof of authentication.
 
-### 2.2. Dòng dữ liệu signer và verifier
+### 2.2. Signer and verifier data flow
 
 ```mermaid
 sequenceDiagram
@@ -117,155 +117,155 @@ sequenceDiagram
     participant R as Credential Registry
     participant N as Shared Nonce Store
     participant A as Authorization Policy
-    C->>C: Chọn credential (clientId, keyId, raw secret)
-    C->>C: Dựng canonical request chứa cả keyId
-    C->>C: HMAC-SHA256 và Base64URL signature
+    C->>C: Select credential (clientId, keyId, raw secret)
+    C->>C: Build canonical request including keyId
+    C->>C: HMAC-SHA256 and Base64URL signature
     C->>E: Authorization: HMAC-SHA256 ... keyId=K ...
-    E->>V: Request tại trust boundary đáng tin
-    V->>V: Parse scheme/params, reject duplicate và syntax sai
+    E->>V: Request at trusted boundary
+    V->>V: Parse scheme/params, reject duplicates and bad syntax
     V->>R: Lookup (audience, clientId, keyId)
     R-->>V: Key record + secret + status/scopes
-    V->>V: Tự hash body, dựng canonical và verify HMAC
-    V->>V: Kiểm tra timestamp theo server clock
-    V->>N: Claim nonce nguyên tử
-    N-->>V: CLAIMED hoặc REPLAYED
-    V->>A: Principal xác thực + effective resource/action
-    A-->>V: Allow hoặc deny theo tenant/scope
+    V->>V: Independently hash body, build canonical, verify HMAC
+    V->>V: Check timestamp against server clock
+    V->>N: Atomically claim nonce
+    N-->>V: CLAIMED or REPLAYED
+    V->>A: Authenticated principal + effective resource/action
+    A-->>V: Allow or deny by tenant/scope
 ```
 
-Những trường `clientId` và `keyId` **chưa đáng tin khi mới parse**. Chúng chỉ là *routing hints cho việc tra credential*. Chỉ khi bản ghi hợp lệ, HMAC đúng và replay policy đạt, server mới tạo authenticated principal theo registry.
+The `clientId` and `keyId` fields are **untrusted when initially parsed**. They are solely *routing hints for credential lookup*. Only when the record is valid, the HMAC matches, and replay policy succeeds does the server create an authenticated principal from the registry.
 
-### 2.3. Không dùng `keyId` làm HMAC key
+### 2.3. Do not use `keyId` as the HMAC key
 
-Sai:
+Wrong:
 
 ```java
-// Sai: lấy byte UTF-8 của ID công khai làm HMAC secret.
+// Wrong: using UTF-8 bytes of a public ID as the HMAC secret.
 byte[] wrongSecret = keyId.getBytes(StandardCharsets.UTF_8);
 mac.init(new SecretKeySpec(wrongSecret, "HmacSHA256"));
 ```
 
-Đúng:
+Right:
 
 ```java
-// Đúng: tra credential rồi lấy RAW SECRET BYTES của bản ghi.
+// Right: look up credential then obtain the record's RAW SECRET BYTES.
 CredentialRecord credential = registry.lookup(audience, clientId, keyId);
 byte[] rawSecretBytes = credential.loadSecretBytesFromProtectedStore();
 mac.init(new SecretKeySpec(rawSecretBytes, "HmacSHA256"));
 ```
 
-Đoạn thứ hai là **pseudocode**, không phải một API JDK có sẵn: `CredentialRecord` và `registry` do ứng dụng tự triển khai.
+The second snippet is **pseudocode**, not a built-in JDK API: `CredentialRecord` and `registry` are application-implemented.
 
-Nếu secret được provision dưới dạng **Base64URL trong secret manager**, cần **decode thành raw secret bytes** trước khi dùng với `SecretKeySpec`. Lấy UTF-8 của chuỗi Base64URL thay vì decode sẽ tạo **key khác**.
+If the secret is provisioned as **Base64URL in a secret manager**, it must be **decoded to raw secret bytes** before passing to `SecretKeySpec`. Taking UTF-8 bytes of the Base64URL string instead of decoding produces a **different key**.
 
-### 2.4. `keyId`, `nonce` và `Idempotency-Key` không thay thế nhau
+### 2.4. `keyId`, `nonce`, and `Idempotency-Key` do not replace one another
 
-| Trường | Vòng đời | Câu hỏi được trả lời |
+| Field | Lifecycle | Question answered |
 | --- | --- | --- |
-| **`keyId`** | Có thể ổn định qua nhiều request cho đến rotation/revoke. | Dùng bản ghi shared secret nào để xác minh attempt này? |
-| **`nonce`** | Mới trên **mỗi signed attempt**. | Signed attempt này đã bị dùng lại trong replay window chưa? |
-| **`Idempotency-Key`** | Ổn định cho **một logical business operation**, kể cả nhiều retry. | Các attempt khác nhau có phải cùng thao tác cần tránh side effect trùng không? |
-| **`signature`** | Tính mới cho mỗi signed attempt từ canonical bytes và secret. | MAC có khớp request và credential không? |
+| **`keyId`** | May remain stable across many requests until rotation/revocation. | Which shared secret record should verify this attempt? |
+| **`nonce`** | Fresh on **each signed attempt**. | Has this signed attempt already been used in the replay window? |
+| **`Idempotency-Key`** | Stable for **one logical business operation**, even across retries. | Are different attempts part of the same operation to avoid duplicate side effects? |
+| **`signature`** | Recomputed per signed attempt from canonical bytes and secret. | Does the MAC match the request and credential? |
 
-Không dùng `keyId` làm replay key hoặc Idempotency-Key: hàng nghìn request có thể dùng **cùng keyId** nhưng phải có nonce riêng và có thể thuộc nhiều operation khác nhau.
+Do not use `keyId` as a replay key or Idempotency-Key: thousands of requests can share **the same keyId** yet each needs a distinct nonce and may belong to many different operations.
 
-## 3. Thiết kế cú pháp `keyId` trong Authorization
+## 3. Designing `keyId` syntax in Authorization
 
-### 3.1. Contract ví dụ dùng các auth-params bắt buộc
+### 3.1. Example contract using required auth-params
 
-Hợp đồng `authorization-keyid-v1` quy định:
+The `authorization-keyid-v1` contract specifies:
 
 ```http
 Authorization: HMAC-SHA256 clientId="report-worker-prod", keyId="key-2026-11", timestamp="1700000000", nonce="BVLOV3evw9S3Zewpz5JgYQ", signature="<valid43characters>"
 ```
 
-Để đơn giản, phiên bản này **chỉ cho giá trị ASCII thuộc allowlist**; không hỗ trợ ký tự Unicode, dấu phẩy bên trong quoted-string, dấu gạch chéo, ký tự escape `\"` hay `\\` trong các auth-param. Đây là **tập con có chủ đích** của grammar auth-param tổng quát. Một parser generic có thể hỗ trợ quoted-string phức tạp hơn, nhưng verifier của API này cần **từ chối** giá trị ngoài contract, không tự xử lý theo những diễn giải khác nhau.
+For simplicity, this version **allows only ASCII values from an allowlist**; it does not support Unicode characters, commas inside quoted-strings, slashes, or escape characters `\"` or `\\` inside auth-params. This is an **intentional subset** of general auth-param grammar. A generic parser might support more complex quoted-strings, but this API's verifier must **reject** out-of-contract values rather than processing them under differing interpretations.
 
-| Tham số | Grammar giá trị | Ràng buộc |
+| Parameter | Value grammar | Constraint |
 | --- | --- | --- |
-| `clientId` | `[A-Za-z0-9_-]{1,64}` | Định danh client được cấp credential. |
-| **`keyId`** | **`[A-Za-z0-9_-]{1,64}`** | Giá trị case-sensitive, được ký và dùng tra registry. |
-| `timestamp` | `[1-9][0-9]{0,11}` | Unix epoch seconds decimal không dấu/zero đầu; độ dài là chính sách demo. |
-| `nonce` | `[A-Za-z0-9_-]{22}` | Base64URL không padding, decode đúng 16 byte. |
-| `signature` | `[A-Za-z0-9_-]{43}` | Base64URL không padding, decode đúng 32 byte MAC. |
+| `clientId` | `[A-Za-z0-9_-]{1,64}` | Identifier of the credentialed client. |
+| **`keyId`** | **`[A-Za-z0-9_-]{1,64}`** | Case-sensitive value, signed and used for registry lookup. |
+| `timestamp` | `[1-9][0-9]{0,11}` | Unsigned Unix epoch seconds decimal without leading zero; length is demo policy. |
+| `nonce` | `[A-Za-z0-9_-]{22}` | Unpadded Base64URL, decodes to exactly 16 bytes. |
+| `signature` | `[A-Za-z0-9_-]{43}` | Unpadded Base64URL, decodes to exactly 32-byte MAC. |
 
-Các **tên** auth-param được nhận diện **không phân biệt hoa/thường** theo HTTP authentication syntax; nhưng **giá trị** `keyId`, `clientId`, `nonce` và `signature` là **case-sensitive**. Ví dụ `key-2026-11` và `KEY-2026-11` là **hai định danh khác nhau** nếu registry định nghĩa như vậy. Không tự lowercase giá trị trước khi lookup hoặc trước khi ký.
+Auth-param **names** are matched **case-insensitively** per HTTP authentication syntax; however, **values** `keyId`, `clientId`, `nonce`, and `signature` are **case-sensitive**. For example, `key-2026-11` and `KEY-2026-11` are **two different identifiers** if the registry defines them that way. Do not automatically lowercase values before lookup or signing.
 
-Authentication scheme name cũng được nhận diện không phân biệt hoa/thường. Ví dụ `hmac-sha256` và `HMAC-SHA256` có thể cùng chỉ scheme minh họa; **client signer** nên phát canonical spelling thống nhất, còn **verifier** phân tích scheme theo quy tắc HTTP đã chọn.
+Authentication scheme names are also matched case-insensitively. For example, `hmac-sha256` and `HMAC-SHA256` can refer to the same illustrative scheme; **client signers** should emit consistent canonical spelling, while **verifiers** parse the scheme per the chosen HTTP rules.
 
-### 3.2. Thứ tự auth-param so với thứ tự canonical
+### 3.2. Auth-param order vs. canonical order
 
 ```http
 Authorization: HMAC-SHA256 keyId="key-2026-11", clientId="report-worker-prod", nonce="BVLOV3evw9S3Zewpz5JgYQ", signature="<valid43characters>", timestamp="1700000000"
 ```
 
-Thứ tự tham số trên wire **không phải** thứ tự ký. Nếu grammar của scheme hỗ trợ auth-params không phụ thuộc thứ tự, server phải:
+Parameter order on the wire **is not** the signing order. If the scheme grammar supports order-independent auth-params, the server must:
 
-1. Parse ra **bộ trường có tên rõ ràng**, không lấy bằng `split(",")[2]`.
-2. Từ chối tên lặp, kể cả `keyId` và `KEYID` cùng có mặt.
-3. Từ chối tham số lạ nếu contract không mở rộng.
-4. Validate **giá trị** từng tham số theo allowlist đã công bố.
-5. Dựng canonical request theo **thứ tự cố định của contract**, không theo thứ tự xuất hiện của header.
+1. Parse into **explicitly named fields**, not fetch via `split(",")[2]`.
+2. Reject duplicate names, including `keyId` and `KEYID` appearing together.
+3. Reject unknown parameters if the contract is not extensible.
+4. Validate each parameter's **value** against the published allowlist.
+5. Build the canonical request in the **contract's fixed order**, not the header appearance order.
 
-Client có thể phát theo một thứ tự chuẩn để dễ debug; backend không nên dựa vào vị trí tham số như thể `keyId` luôn đứng thứ hai. Trong Java example ở phần sau, parser chấp nhận thứ tự và hoa/thường của tên tham số, nhưng không tự sửa giá trị.
+Clients may emit a standard order for easy debugging; the backend should not rely on parameter positions as though `keyId` is always second. In the Java example below, the parser accepts parameter reordering and casing, without altering values.
 
-### 3.3. Header trùng và comma-joining
+### 3.3. Duplicate headers and comma-joining
 
-`Authorization` không được xem như một field dạng list có thể tự do gộp giá trị bằng dấu phẩy. Nếu request có **hai field line Authorization**, server nên reject ở lớp HTTP adapter trước khi chuyển sang verifier.
+`Authorization` must not be treated as a list field whose values can be freely joined with commas. If a request contains **two Authorization field lines**, the server should reject at the HTTP adapter layer before handing off to the verifier.
 
 ```http
 Authorization: HMAC-SHA256 clientId="C", keyId="K1", ...
 Authorization: HMAC-SHA256 clientId="C", keyId="K2", ...
 ```
 
-Không lấy **header đầu tiên**, **header cuối cùng**, gộp hai chuỗi vào một text hoặc để gateway và backend chọn khác nhau. Đây là điểm quan trọng vì hai tầng có thể diễn giải khác `keyId`, từ đó tạo **credential confusion**.
+Do not pick the **first header**, **last header**, join two strings into one text, or let gateway and backend choose differently. This is crucial because two layers might interpret `keyId` differently, creating **credential confusion**.
 
-Tương tự, phải từ chối:
-
-```text
-keyId="key-A", keyId="key-B"          # trùng cùng tên
-keyId="key-A", KEYID="key-B"          # trùng theo case-insensitive name
-keyId=""                              # rỗng ngoài grammar
-keyId="../secrets/prod"               # không thuộc allowlist
-keyId="key-A%2Fkey-B"                 # không tự percent-decode
-keyId=" key-A "                       # space nằm trong value
-keyId="key-A", unknownParam="x"       # tham số ngoài contract
-```
-
-Với các giá trị ký tự hạn chế, parser có thể tách danh sách auth-params theo dấu phẩy **sau khi** bảo đảm dấu phẩy không được phép nằm trong quoted value. Nếu API tương lai hỗ trợ giá trị quoted phức tạp, cần viết parser đúng grammar thay vì áp dụng `split(",")` mù quáng.
-
-### 3.4. Dữ liệu nhận ở edge phải có giới hạn
-
-Không cho kẻ gửi gửi header `Authorization` dài hàng MB hoặc hàng nghìn auth-params để làm tiêu hao CPU/bộ nhớ của verifier. Lớp edge cần:
-
-- Giới hạn tổng HTTP header bytes và riêng `Authorization`.
-- Chặn CR/LF injection và ký tự điều khiển; xử lý OWS (space/tab ở nơi được phép) nhất quán.
-- Reject duplicate field và duplicate auth-param **trước credential lookup**.
-- Không tự động URL-decode, Unicode-normalize, trim **bên trong giá trị**, hoặc case-fold `keyId`.
-- Bảo đảm chỉ đúng một scheme được phép trên endpoint; không fallback từ `HMAC-SHA256` sang `Basic`/`Bearer` vì một chữ ký không khớp.
-
-Các kiểm tra cú pháp không thay thế signature verification. Một `keyId` đúng grammar chỉ cho thấy chuỗi có hình dạng hợp lệ.
-
-## 4. Ràng buộc `keyId` bằng HMAC: tránh nhầm khóa và thuật toán
-
-### 4.1. Key ID được chọn trước khi MAC đúng — tại sao vẫn an toàn?
-
-Để tính expected HMAC, server phải **biết secret cần dùng**. Vì vậy nó thường lấy `clientId`/`keyId` từ header **chưa xác thực** để tra credential. Đây là một kiểu **bootstrap** của xác thực:
+Similarly, reject:
 
 ```text
-1. Parse keyId dưới dạng dữ liệu CHƯA ĐÁNG TIN.
-2. Lookup một credential record trong registry theo scope rõ.
-3. Kiểm tra record: audience, client, status, algorithm/contract.
-4. Dùng raw secret của record tính expected MAC trên canonical request.
-5. So sánh với MAC client gửi.
-6. Chỉ sau đó tin danh tính client được ràng buộc với record.
+keyId="key-A", keyId="key-B"          # duplicate same name
+keyId="key-A", KEYID="key-B"          # duplicate by case-insensitive name
+keyId=""                              # empty outside grammar
+keyId="../secrets/prod"               # outside allowlist
+keyId="key-A%2Fkey-B"                 # do not auto percent-decode
+keyId=" key-A "                       # spaces inside value
+keyId="key-A", unknownParam="x"       # out-of-contract parameter
 ```
 
-Điều quan trọng là **keyId phải nằm trong canonical request đã ký**. Khi kẻ tấn công đổi `keyId` sau khi client ký, expected MAC phải đổi, hoặc lookup dẫn tới secret khác và MAC không khớp.
+With restricted value characters, the parser may split the auth-params list on commas **after** guaranteeing commas are disallowed inside quoted values. If a future API supports complex quoted values, write a proper grammar parser rather than blindly applying `split(",")`.
 
-### 4.2. Canonical request mẫu `authorization-keyid-v1`
+### 3.4. Data received at the edge must be bounded
 
-Endpoint minh họa:
+Do not allow senders to send multi-megabyte `Authorization` headers or thousands of auth-params to exhaust verifier CPU/memory. The edge layer must:
+
+- Cap total HTTP header bytes and `Authorization` specifically.
+- Block CR/LF injection and control characters; handle OWS (space/tab where allowed) consistently.
+- Reject duplicate fields and duplicate auth-params **before credential lookup**.
+- Never automatically URL-decode, Unicode-normalize, trim **inside values**, or case-fold `keyId`.
+- Ensure only one scheme is permitted on the endpoint; never fall back from `HMAC-SHA256` to `Basic`/`Bearer` because a signature failed to match.
+
+Syntax checks do not replace signature verification. A grammatically valid `keyId` only shows that the string has a valid shape.
+
+## 4. Binding `keyId` with HMAC: preventing key and algorithm confusion
+
+### 4.1. Key ID is selected before MAC passes — why is this still safe?
+
+To compute the expected HMAC, the server must **know which secret to use**. Thus it typically takes `clientId`/`keyId` from the **unauthenticated** header to look up the credential. This is a form of authentication **bootstrap**:
+
+```text
+1. Parse keyId as UNTRUSTED data.
+2. Look up a credential record in the registry under an explicit scope.
+3. Verify record: audience, client, status, algorithm/contract.
+4. Use the record's raw secret to compute expected MAC over canonical request.
+5. Compare with the MAC sent by the client.
+6. Only then trust the client identity bound to the record.
+```
+
+Crucially, **keyId must be inside the signed canonical request**. If an attacker swaps `keyId` after the client signs, either the expected MAC changes, or the lookup resolves to another secret and the MAC fails to match.
+
+### 4.2. Sample canonical request `authorization-keyid-v1`
+
+Illustrative endpoint:
 
 ```http
 POST /v1/reports?tenant=merchant-42 HTTP/1.1
@@ -276,7 +276,7 @@ X-Content-SHA256: <body-sha256-base64url>
 {"reportType":"monthly"}
 ```
 
-Contract dùng **11 dòng UTF-8**, nối bằng LF (`\n`), **không có LF cuối**:
+The contract uses **11 UTF-8 lines**, joined by LF (`\n`), **with no trailing LF**:
 
 ```text
 HMAC-SHA256
@@ -292,21 +292,21 @@ application/json
 BVLOV3evw9S3Zewpz5JgYQ
 ```
 
-| Dòng | Trường | Quy tắc |
+| Line | Field | Rule |
 | --- | --- | --- |
-| 1 | `HMAC-SHA256` | Algorithm label cố định theo contract/registry. |
-| 2 | `authorization-keyid-v1` | Phiên bản canonicalization và encoding. |
-| 3 | `reports-api-prod` | Audience do verifier biết, bắt buộc khớp credential. |
-| 4 | `clientId` | **Giá trị** đã parse từ Authorization, chưa tin trước verify. |
-| **5** | **`keyId`** | **Giá trị** đã parse từ Authorization, được MAC ràng buộc. |
-| 6 | Method | `POST` exact theo endpoint. |
-| 7 | Raw request-target | `/v1/reports?tenant=[A-Za-z0-9_-]{1,64}` exact. |
-| 8 | Content-Type | `application/json` exact; contract không nhận charset suffix. |
-| 9 | Body hash | Base64URL không padding của SHA-256 trên **exact body bytes**. |
-| 10 | Timestamp | Unix epoch seconds decimal canonical. |
-| 11 | Nonce | Base64URL không padding của 16 byte CSPRNG. |
+| 1 | `HMAC-SHA256` | Fixed algorithm label per contract/registry. |
+| 2 | `authorization-keyid-v1` | Canonicalization and encoding version. |
+| 3 | `reports-api-prod` | Verifier-known audience, required to match credential. |
+| 4 | `clientId` | Parsed **value** from Authorization, untrusted prior to verification. |
+| **5** | **`keyId`** | Parsed **value** from Authorization, bound by MAC. |
+| 6 | Method | Exact `POST` per endpoint. |
+| 7 | Raw request-target | Exact `/v1/reports?tenant=[A-Za-z0-9_-]{1,64}`. |
+| 8 | Content-Type | Exact `application/json`; contract does not accept charset suffix. |
+| 9 | Body hash | Unpadded Base64URL of SHA-256 over **exact body bytes**. |
+| 10 | Timestamp | Canonical decimal Unix epoch seconds. |
+| 11 | Nonce | Unpadded Base64URL of 16 CSPRNG bytes. |
 
-Công thức:
+Formula:
 
 ```text
 bodyHashBytes = SHA256(exactHttpBodyBytes)
@@ -319,23 +319,23 @@ rawMac = HMAC_SHA256(registeredRawSecretBytes, canonicalBytes)
 signatureText = Base64URL_NoPadding(rawMac)  # 32 bytes -> 43 chars
 ```
 
-**Không đưa nguyên chuỗi `Authorization` vào canonical request**, vì nó chứa chính `signature` dẫn tới quan hệ vòng. Thay vào đó, parse thành từng **trường có tên**, ký `clientId`/`keyId`/timestamp/nonce, algorithm và version cùng request data. `signature` là **kết quả**, không phải đầu vào tính chính nó.
+**Do not put the raw `Authorization` string into the canonical request**, because it contains `signature` itself, leading to a circular relation. Instead, parse it into **named fields**, and sign `clientId`/`keyId`/timestamp/nonce, algorithm, and version alongside the request data. `signature` is the **output**, not an input to compute itself.
 
-### 4.3. Vì sao nên ký `keyId` ngay cả khi key khác thường có secret khác?
+### 4.3. Why sign `keyId` even if different keys usually have different secrets?
 
-Nếu client đổi `keyId=key-A` thành `keyId=key-B`, phần lớn hệ thống dùng secret độc lập sẽ khiến MAC kiểm tra bằng key-B không khớp. Nhưng **không nên dựa duy nhất** vào giả định mọi record khác đều có key khác:
+If a client changes `keyId=key-A` to `keyId=key-B`, most systems with independent secrets will fail MAC verification with key-B. Yet **one should not rely solely** on the assumption that every different record has a different key:
 
-- Có thể có legacy alias trỏ tới cùng secret.
-- Một lỗi provision có thể dùng lại raw secret cho hai key IDs.
-- Hệ thống migration/rotation có thể có những tên khóa khác nhau nhưng cùng key material vì cấu hình chưa đúng.
-- Một service có thể dùng credential registry không nhất quán giữa gateway/backend.
-- Nếu `keyId` không được ký, audit/mapping key sử dụng có thể không được mật mã ràng buộc với request.
+- Legacy aliases may point to the same secret.
+- A provisioning bug might reuse a raw secret across two key IDs.
+- Migration/rotation systems might have distinct key names sharing key material due to misconfiguration.
+- A service might have an inconsistent credential registry between gateway/backend.
+- If `keyId` is unsigned, audit/mapping of which key was used may not be cryptographically bound to the request.
 
-**Đưa keyId vào canonical** đảm bảo việc thay key ID sau khi ký làm thay đổi dữ liệu MAC, kể cả trong trường hợp **secret hai record vô tình trùng nhau**. Tuy nhiên điều đó **không sửa được việc dùng lại secret**: phải provision secret độc lập, bảo vệ registry và giới hạn permission.
+**Putting `keyId` in canonical** guarantees that changing the key ID after signing alters the MAC input, even when **two records accidentally share the same secret**. Still, that **does not fix secret reuse**: independent secrets must be provisioned, the registry protected, and permissions scoped.
 
-### 4.4. Không cho phép thuật toán do client tự chọn
+### 4.4. Do not allow client-chosen algorithms
 
-Nếu API đưa thêm `algorithm="..."` trong Authorization, đó là một **yêu cầu giao thức** chứ không phải sự cho phép bất kỳ thuật toán nào. Verifier phải kiểm tra algorithm thuộc **allowlist của contract và credential**, không làm:
+If an API adds `algorithm="..."` in Authorization, it is a **protocol assertion**, not permission for any arbitrary algorithm. The verifier must validate the algorithm against **the contract and credential allowlist**, never doing:
 
 ```text
 if signedAlgorithm fails:
@@ -345,11 +345,11 @@ if signedAlgorithm fails:
   try every available key...
 ```
 
-Không downgrade về phép hash không khóa, so sánh signature thiếu độ dài hoặc bỏ qua key status để “giúp request qua được”. Bài minh họa **pin HMAC-SHA256** ở scheme và canonical line đầu. Nếu thay algorithm hay cách canonicalize, công bố **version mới**, quy tắc migration và test vector tương ứng.
+Do not downgrade to unkeyed hashes, compare truncated signatures, or ignore key status just to “let the request pass”. This lesson **pins HMAC-SHA256** in both the scheme and the first canonical line. To change algorithm or canonicalization, publish a **new version**, migration rules, and corresponding test vectors.
 
-## 5. Key rotation: giữ danh tính ổn định, thay đúng bản ghi khóa
+## 5. Key rotation: keep identity stable, rotate only the key record
 
-### 5.1. Chu kỳ của keyId
+### 5.1. Lifecycle of a `keyId`
 
 ```text
 PROVISIONED --> ACTIVE --> RETIRING --> REVOKED
@@ -357,86 +357,86 @@ PROVISIONED --> ACTIVE --> RETIRING --> REVOKED
                       \--> REVOKED --/
 ```
 
-Đây là một lifecycle minh họa. Mỗi record nên có metadata:
+This is an illustrative lifecycle. Each record should carry metadata:
 
 ```text
 audience
 clientId
 keyId
 algorithm + contractVersion
-secretReference (không in raw secret trong logs)
+secretReference (never print raw secret in logs)
 status (ACTIVE, RETIRING, REVOKED)
-notBefore / notAfter hoặc rotation deadlines
+notBefore / notAfter or rotation deadlines
 scopes / permitted tenants / resource policies
 createdAt / rotatedAt / revokedAt
 ```
 
-Một key mới nên được sinh **raw secret độc lập có entropy phù hợp**; đổi ID hoặc Base64-encode lại secret cũ **không tạo key mới**.
+A new key should be generated with an **independent raw secret of suitable entropy**; renaming an ID or Base64-re-encoding an old secret **does not create a new key**.
 
-### 5.2. Hai key có thể cùng hợp lệ trong overlap hữu hạn
+### 5.2. Two keys can be simultaneously valid during a bounded overlap
 
-Ví dụ:
+Example:
 
 ```text
 2026-11:
-    key-2026-10 -> RETIRING, chỉ chấp nhận tới deadline
+    key-2026-10 -> RETIRING, accepted only until deadline
     key-2026-11 -> ACTIVE
 
-Sau deadline:
+After deadline:
     key-2026-10 -> REVOKED
     key-2026-11 -> ACTIVE
 ```
 
-Client phải chọn `keyId` tương ứng **đúng secret**; server phải tra record và trạng thái. Khi client chuyển sang key mới, `Authorization` gửi key ID mới và signature mới. Hợp đồng canonical và cách decode MAC có thể **giữ nguyên** nếu algorithm/version không đổi.
+The client must select `keyId` matching the **right secret**; the server must look up the record and its status. When the client switches to the new key, `Authorization` sends the new key ID and a new signature. The canonical contract and MAC decoding can **stay unchanged** if algorithm/version do not change.
 
-**Key revoked:** Dù một attacker còn biết secret cũ, tự tạo HMAC đúng với key cũ và timestamp hiện tại, verifier phải **từ chối** vì registry đã đánh dấu `REVOKED`. Đúng về mặt toán học không đồng nghĩa credential còn được cấp quyền xác thực.
+**Revoked keys:** Even if an attacker knows an old secret and computes a valid HMAC with the old key and current timestamp, the verifier must **reject** because the registry marks it `REVOKED`. Mathematical validity does not mean the credential is still authorized to authenticate.
 
-### 5.3. Retry trong lúc rotation
+### 5.3. Retries during rotation
 
 ```text
-Logical operation: K (nếu API hỗ trợ Idempotency-Key)
+Logical operation: K (if the API supports Idempotency-Key)
 
 Attempt 1:
   clientId=C, keyId=key-old, timestamp=T1, nonce=N1, MAC1
 
-Attempt 2 sau timeout:
+Attempt 2 after timeout:
   clientId=C, keyId=key-new, timestamp=T2, nonce=N2, MAC2
 ```
 
-Với retry có side effect, cần:
+For retries with side effects:
 
-- Giữ **method, effective URI, body bytes, semantic headers và operation key** ổn định cho **cùng logical operation**.
-- Sinh timestamp/nonce mới và **ký lại** bằng secret của key ID mới.
-- Registry phải xác định cả hai key (trước và sau rotation) thuộc **cùng authenticated principal/audience** nếu dự định là cùng client.
-- Idempotency store nên scope theo **principal/audience/operation key**, không chỉ theo key ID để tránh tạo side effect mới khi rotation.
-- Nonce replay scope có thể dùng **(audience, authenticatedPrincipal, nonce)** thay vì phân vùng theo key ID, để không làm trùng nonce được chấp nhận chỉ vì đổi key.
-- Nếu operation là `POST` tạo mới, **không tự retry** khi outcome chưa rõ nếu API chưa hỗ trợ idempotency/reconciliation.
+- Keep **method, effective URI, body bytes, semantic headers, and operation key** stable for the **same logical operation**.
+- Generate a fresh timestamp/nonce and **re-sign** using the new key ID's secret.
+- The registry must identify both keys (pre- and post-rotation) as belonging to the **same authenticated principal/audience** if they represent the same client.
+- The idempotency store should be scoped by **principal/audience/operation key**, not solely by key ID, to avoid creating duplicate side effects during rotation.
+- The nonce replay scope can use **(audience, authenticatedPrincipal, nonce)** rather than partitioning by key ID, so that switching keys does not make a reused nonce acceptable.
+- If the operation is a creation `POST`, **do not auto-retry** on uncertain outcomes unless the API supports idempotency/reconciliation.
 
-Đừng thử mọi secret đang ACTIVE/REVOKED đến khi một chữ ký khớp. `keyId` đã được cấp và được ký nhằm **chỉ định chính xác record** nào cần xác minh; fallback nhiều key làm phức tạp threat model và khả năng dò đoán key/credential.
+Do not try every ACTIVE/REVOKED secret until one signature matches. `keyId` is provisioned and signed specifically to **pinpoint exactly which record** to verify against; multi-key fallback complicates the threat model and enables key/credential guessing.
 
-### 5.4. Public metadata và bảo mật vận hành
+### 5.4. Public metadata and operational security
 
-`keyId` thường **không bí mật**, nhưng vẫn là **metadata có giá trị** đối với việc liệt kê credential. Vì vậy:
+`keyId` is generally **not secret**, yet it remains **valuable metadata** for credential enumeration. Therefore:
 
-- Không log **toàn bộ Authorization header**, raw secret, expected MAC hay payload nhạy cảm.
-- Có thể log client/key ID **đã kiểm tra cú pháp và có chính sách masking/hash**, kèm correlation ID và lý do nội bộ, thay vì tiết lộ metadata cho mọi log consumer.
-- Với lỗi key ID không tồn tại, key đã revoked hoặc MAC không khớp, có thể trả **thông điệp xác thực công khai thống nhất** theo contract; log nội bộ phân biệt nguyên nhân.
-- Đặt rate limit, quota, input size limit và alert cho credential lookup thất bại để giảm enumeration và DoS.
-- Không dùng `keyId` làm token truy cập có thể đoán: ID chỉ là tên bản ghi, không có khả năng xác thực độc lập.
+- Never log the **full Authorization header**, raw secrets, expected MACs, or sensitive payloads.
+- Syntactically validated client/key IDs may be logged under a **masking/hashing policy**, alongside correlation ID and internal reason, rather than exposing metadata to every log consumer.
+- For non-existent key ID, revoked key, or MAC mismatch errors, return a **uniform public authentication message** per contract; internal logs distinguish the cause.
+- Enforce rate limits, quotas, input size limits, and alerts on failed credential lookups to curb enumeration and DoS.
+- Never use `keyId` as a guessable access token: the ID is merely a record name with no standalone authentication capability.
 
-## 6. Java 17: đọc keyId trong Authorization và xác minh chữ ký
+## 6. Java 17: reading keyId in Authorization and verifying the signature
 
-Ví dụ `AuthorizationKeyIdDemo.java` sử dụng **JDK 17+** và không cần framework. Nó minh họa `keyId` như một *untrusted lookup hint* trước xác thực và một **trường bắt buộc trong canonical request** sau khi parse. Các tình huống thử nghiệm gồm: key đang ACTIVE, key mới sau rotation, key REVOKED, đổi `keyId` sau khi ký, auth-param trùng, header trùng, scheme/tên tham số đổi hoa–thường, replay và thiếu quyền tenant.
+The `AuthorizationKeyIdDemo.java` example uses **JDK 17+** with no frameworks. It demonstrates `keyId` as an *untrusted lookup hint* prior to verification and a **required field inside the canonical request** after parsing. Test cases include: ACTIVE key, rotated new key, REVOKED key, altered `keyId` after signing, duplicate auth-params, duplicate headers, scheme/param name casing changes, replay, and missing tenant permission.
 
-Chương trình có ba ranh giới:
+The program has three boundaries:
 
-- **Client signer:** chọn credential `clientId + keyId + rawSecret`, dựng canonical, tạo header `Authorization` chứa signature.
-- **Verifier:** parse chặt header, tra đúng registry record, kiểm tra body hash, timestamp và MAC; chỉ sau đó mới claim nonce.
-- **Policy:** từ authenticated principal kiểm tra tenant thực; MAC đúng không tự cho phép truy cập tài nguyên.
+- **Client signer:** selects credential `clientId + keyId + rawSecret`, builds canonical, creates the `Authorization` header containing the signature.
+- **Verifier:** strictly parses the header, looks up the exact registry record, checks body hash, timestamp, and MAC; only then claims the nonce.
+- **Policy:** checks the actual tenant from the authenticated principal; a valid MAC does not itself grant resource access.
 
-**Lưu ý:** Registry và nonce store của demo là **trong một JVM**, chỉ dùng để dạy học; không phải hệ thống đa node và không xử lý đầy đủ HTTP framing, header duplicate ngoài `Authorization`, key expiration deadline hay idempotency khi `POST`.
+**Note:** The demo's registry and nonce store are **single-JVM** for teaching purposes only; they are not multi-node and do not fully cover HTTP framing, duplicate headers beyond `Authorization`, key expiration deadlines, or `POST` idempotency.
 
-### 6.1. Mã nguồn Java hoàn chỉnh
+### 6.1. Complete Java source code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -541,7 +541,7 @@ public final class AuthorizationKeyIdDemo {
         boolean claim(String audience, String principal, String nonce) {
             return claimed.add(audience + "|" + principal + "|" + nonce);
         }
-        // Không có TTL, durability hay cross-node consistency.
+        // No TTL, durability, or cross-node consistency.
     }
 
     enum Verdict {
@@ -567,7 +567,7 @@ public final class AuthorizationKeyIdDemo {
     }
 
     static AuthFields parseAuthorization(List<String> headers) {
-        // HTTP adapter không được tự gộp hai Authorization field lines.
+        // HTTP adapter must not auto-merge two Authorization field lines.
         if (headers == null || headers.size() != 1
                 || headers.get(0) == null) {
             throw new IllegalArgumentException(
@@ -589,8 +589,8 @@ public final class AuthorizationKeyIdDemo {
             throw new IllegalArgumentException("Wrong auth scheme");
         }
 
-        // Contract CHỈ cho [A-Za-z0-9_-]+ trong quoted values,
-        // do đó dấu phẩy chỉ có thể là dấu ngăn các auth-params.
+        // Contract ONLY permits [A-Za-z0-9_-]+ inside quoted values,
+        // so commas can only be delimiters between auth-params.
         String[] pieces = scheme.group(1).split(",", -1);
         if (pieces.length != 5) {
             throw new IllegalArgumentException("Five params required");
@@ -661,14 +661,14 @@ public final class AuthorizationKeyIdDemo {
                 "authorization-keyid-v1",
                 AUDIENCE,
                 auth.clientId(),
-                auth.keyId(), // Quan trọng: keyId nằm trong MAC.
+                auth.keyId(), // Important: keyId is included in the MAC.
                 request.method(),
                 request.rawTarget(),
                 request.contentType(),
                 bodyHash,
                 auth.timestamp(),
                 auth.nonce());
-        // 11 dòng UTF-8, LF, không LF cuối.
+        // 11 UTF-8 lines, LF, no trailing LF.
     }
 
     static byte[] hmac(byte[] secret, String canonicalText)
@@ -724,7 +724,7 @@ public final class AuthorizationKeyIdDemo {
             validateRequest(request);
             AuthFields auth = parseAuthorization(authorizationHeaders);
 
-            // Chưa authenticated: clientId/keyId chỉ để định vị key.
+            // Not yet authenticated: clientId/keyId only locate the key.
             Credential credential =
                     registry.lookup(AUDIENCE, auth.clientId(), auth.keyId());
             if (credential == null ||
@@ -746,7 +746,7 @@ public final class AuthorizationKeyIdDemo {
                 return Verdict.BAD_MAC;
             }
 
-            // Không lấy canonical text từ client; tự dựng từ request.
+            // Do not take canonical text from client; build from request.
             String bodyHash = ENCODER.encodeToString(actualBodyHash);
             byte[] expectedMac = hmac(
                     credential.rawSecret(),
@@ -757,13 +757,13 @@ public final class AuthorizationKeyIdDemo {
                 return Verdict.BAD_MAC;
             }
 
-            // Nonce chỉ được claim sau MAC đã được xác minh.
+            // Nonce is claimed only after MAC has been verified.
             if (!nonceStore.claim(
                     AUDIENCE, credential.clientId(), auth.nonce())) {
                 return Verdict.REPLAYED;
             }
 
-            // Authorization dùng principal từ registry, không dùng keyId.
+            // Authorization uses principal from registry, not keyId.
             if (!"/v1/reports?tenant=merchant-42"
                     .equals(request.rawTarget())) {
                 return Verdict.FORBIDDEN;
@@ -875,7 +875,7 @@ public final class AuthorizationKeyIdDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Valid keyId + HMAC: ACCEPTED
@@ -889,135 +889,135 @@ Scheme/param name case: ACCEPTED
 Valid MAC, wrong tenant: FORBIDDEN
 ```
 
-**Tại sao ví dụ chưa có `RETIRING`?** Để đơn giản, `verify` chỉ chấp nhận `ACTIVE`. Trong production có thể chấp nhận `RETIRING` **trong một khoảng overlap hữu hạn**, phải kiểm tra `notBefore/notAfter` và policy, không tự coi mọi key RETIRING là ACTIVE mãi mãi.
+**Why does the example omit `RETIRING`?** For simplicity, `verify` accepts only `ACTIVE`. In production, `RETIRING` may be accepted **within a bounded overlap period**, checking `notBefore/notAfter` and policy, rather than treating every RETIRING key as ACTIVE indefinitely.
 
-### 6.2. Parser cố định schema, không dựa vào vị trí substring
+### 6.2. Schema-pinned parser, never relying on substring positions
 
 Anti-pattern:
 
 ```java
-// Không dùng: phụ thuộc vị trí, dễ sai với duplicate/escape.
+// Do not use: position-dependent, breaks easily on duplicates/escaping.
 String keyId = authorization.substring(
         authorization.indexOf("keyId=") + 6,
         authorization.indexOf(", timestamp="));
 ```
 
-Một string như `keyId="K1", KEYID="K2"`, hoặc thứ tự `nonce`/`timestamp` khác, có thể khiến code substring lấy nhầm. Parser ở trên thực hiện:
+A string like `keyId="K1", KEYID="K2"`, or a different `nonce`/`timestamp` order, can make substring logic grab the wrong slice. The parser above:
 
-- Kiểm tra **đúng một Authorization field line** và giới hạn 512 ký tự.
-- Kiểm tra ASCII, cấm CR/LF và ký tự điều khiển nguy hiểm.
-- Parse **scheme** rồi từng **tên tham số**, chuẩn hóa **tên** với `Locale.ROOT`, không chuẩn hóa **giá trị `keyId`**.
-- Reject tham số lạ, lặp (kể cả `keyId` với `KEYID`), rỗng, quote sai và Base64URL noncanonical.
-- Dựng lại canonical theo thứ tự **hợp đồng**, không theo thứ tự xuất hiện của params.
+- Requires **exactly one Authorization field line** and a 512-character limit.
+- Checks ASCII, blocking CR/LF and dangerous control characters.
+- Parses **scheme** then each **parameter name**, normalizing **names** with `Locale.ROOT` without normalizing **`keyId` values**.
+- Rejects unknown, duplicate (including `keyId` vs `KEYID`), empty, improperly quoted params, and noncanonical Base64URL.
+- Rebuilds canonical in the **contract** order, not the params' appearance order.
 
-Việc `split(",")` trong demo chỉ hợp lệ vì contract **không cho dấu phẩy bên trong quoted values**. Nếu mở rộng grammar cho dấu phẩy/escape/Unicode, phải thay bằng parser HTTP authentication đầy đủ đã kiểm thử, không giữ mẹo tách chuỗi này.
+Using `split(",")` in the demo is valid only because the contract **disallows commas inside quoted values**. If the grammar expands to allow commas/escapes/Unicode, replace it with a properly tested full HTTP authentication parser rather than keeping this splitting shortcut.
 
-### 6.3. Ranh giới của ví dụ Java
+### 6.3. Boundaries of the Java example
 
-`DemoNonceStore` chỉ ghi nonce trong một `ConcurrentHashMap.newKeySet()` của một tiến trình, **không có TTL hoặc durability**, nên không thể dùng cho multi-pod/region. Mô hình production cần atomic claim + expiration trong shared store có consistency guarantee phù hợp, ví dụ Redis `SET ... NX EX` với hiểu biết về failover/replication hoặc transactional database/linearizable service.
+`DemoNonceStore` records nonces only in a single-process `ConcurrentHashMap.newKeySet()`, **with no TTL or durability**, so it cannot be used across multiple pods/regions. A production model needs atomic claim + expiration in a shared store with appropriate consistency guarantees, e.g. Redis `SET ... NX EX` with awareness of failover/replication or a transactional database/linearizable service.
 
-`Registry` chỉ là `HashMap` trong bộ nhớ, chưa có secret manager, TTL credential, kiểm soát thay đổi key giữa nhiều node, quota, audit hoặc chính sách phân quyền động. `RequestData` đã được tách trường sẵn, **không phải parser HTTP thực**: phần nhận HTTP thật còn phải chặn duplicate `Content-Type`, `X-Content-SHA256`, Content-Encoding khác contract, chunk framing mơ hồ và route normalization.
+`Registry` is only an in-memory `HashMap`, lacking a secret manager, credential TTL, cross-node key change control, quotas, auditing, or dynamic authorization policies. `RequestData` already separates fields and **is not a real HTTP parser**: real HTTP ingestion must also block duplicate `Content-Type`, `X-Content-SHA256`, out-of-contract `Content-Encoding`, ambiguous chunk framing, and route normalization.
 
-Ví dụ POST còn **không có Idempotency-Key**, do đó **không được tự động retry** sau timeout không rõ kết quả nếu side effect có thể xảy ra. Một API production tạo report job cần bổ sung Idempotency-Key **được ký** và lưu kết quả/operation atomically để tránh tạo hai job khi client ký attempt mới.
+The POST example also **lacks an Idempotency-Key**, so it **must not automatically retry** after an uncertain timeout if side effects could occur. A production API creating report jobs needs a **signed** Idempotency-Key storing results/operations atomically to prevent creating two jobs when the client signs a new attempt.
 
-### 6.4. Vì sao `keyId` vẫn là dữ liệu chưa được tin trước HMAC?
+### 6.4. Why is `keyId` still untrusted data before HMAC?
 
-Code nhận `keyId` từ header **trước** khi tính HMAC, nhưng không cấp quyền từ nó. Server:
+The code reads `keyId` from the header **before** computing the HMAC, yet grants no authority from it. The server:
 
-1. Dùng ID để **định vị** credential theo `AUDIENCE` và client.
-2. Từ chối trạng thái key không được phép.
-3. Tự tính expected MAC với raw secret thuộc record.
-4. Chỉ khi MAC hợp lệ mới dùng client principal của record cho nonce store và authorization.
+1. Uses the ID to **locate** the credential under `AUDIENCE` and client.
+2. Rejects disallowed key states.
+3. Independently computes the expected MAC using the record's raw secret.
+4. Only when the MAC is valid uses the record's client principal for the nonce store and authorization.
 
-Nếu giá trị `keyId` bị sửa, validator/registry hoặc HMAC từ canonical sẽ phát hiện. Nếu key tồn tại nhưng principal không có quyền tenant đích, cuối cùng vẫn phải từ chối **authorization**.
+If the `keyId` value is altered, the validator/registry or canonical HMAC will detect it. If the key exists but the principal lacks permission for the target tenant, **authorization** must still deny it at the end.
 
-### 6.5. Test trường hợp cùng keyId ở hai client
+### 6.5. Testing the same keyId across two clients
 
-Trong hệ thống thật, hãy thêm credential:
+In a real system, add credentials:
 
 ```text
 (reports-api-prod, report-worker-prod, key-2026-11) -> secret A
 (reports-api-prod, other-worker-prod,  key-2026-11) -> secret B
 ```
 
-Hai bản ghi có **cùng keyId** nhưng **khác clientId**. Một request ký bằng secret A nhưng sửa `clientId` thành `other-worker-prod` phải bị reject vì canonical có `clientId` mới và registry tra secret B. Ngược lại, request thực sự được client thứ hai ký bằng secret B có thể đạt **authentication**, rồi vẫn phải áp chính sách authorization riêng của nó. Không tra mỗi `keyId` mà bỏ qua client/audience.
+Both records share the **same keyId** but have **different clientIds**. A request signed with secret A whose `clientId` is changed to `other-worker-prod` must be rejected because canonical includes the new `clientId` and the registry fetches secret B. Conversely, a request genuinely signed by the second client using secret B may pass **authentication**, and then must still have its own authorization policy applied. Never look up by `keyId` alone while ignoring client/audience.
 
-## 7. Key identifier field qua proxy, gateway và các lớp HTTP
+## 7. Key identifier field across proxies, gateways, and HTTP layers
 
-### 7.1. Header có thể bị xóa hoặc thay dù HMAC đúng ở client
+### 7.1. The header may be stripped or replaced even if the client's HMAC is valid
 
-Một số gateway có cơ chế authentication built-in chỉ hiểu `Bearer`, tự loại `Authorization`, thay bằng credential riêng, hoặc chuyển thông tin authentication sang header nội bộ. Nếu client ký một request cho scheme `HMAC-SHA256` nhưng backend nhận:
+Some gateways have built-in authentication that understands only `Bearer`, automatically strips `Authorization`, replaces it with its own credential, or moves authentication info into an internal header. If a client signs a request for the `HMAC-SHA256` scheme yet the backend receives:
 
 ```http
 Authorization: Bearer <gateway-token>
 ```
 
-thì backend **không thể** xác minh MAC HMAC gốc bằng cách parse text này như `keyId`. Cần quyết định architecture **trước khi triển khai**:
+then the backend **cannot** verify the original HMAC MAC by parsing this text as `keyId`. Decide the architecture **before implementation**:
 
-- **Gateway là HMAC verifier:** gateway nhận `Authorization: HMAC-SHA256 ...`, parse/lookup/verify đúng contract, kiểm tra replay, rồi chuyển principal đã xác thực tới backend qua kênh nội bộ được bảo vệ. Backend không tự tin header `X-Authenticated-Client` do người ngoài gửi.
-- **Backend là HMAC verifier:** gateway phải bảo toàn **Authorization value** và toàn bộ signed method/raw request-target/header/body cần thiết; hoặc truyền nguyên dữ liệu đã ký qua metadata đáng tin được ràng buộc với request.
-- **Hai tầng dùng cơ chế khác nhau:** cần hợp đồng delegation/credential translation rõ ràng. Không tự suy ra Bearer token của gateway và HMAC `keyId` là cùng một authentication scheme.
+- **Gateway is the HMAC verifier:** the gateway receives `Authorization: HMAC-SHA256 ...`, parses/looks up/verifies per contract, checks replay, and forwards the authenticated principal to the backend over a protected internal channel. The backend never blindly trusts external `X-Authenticated-Client` headers.
+- **Backend is the HMAC verifier:** the gateway must preserve the **Authorization value** and all necessary signed method/raw request-target/header/body data; or forward the exact signed data via trusted metadata bound to the request.
+- **Two layers use different mechanisms:** an explicit delegation/credential translation contract is needed. Do not assume a gateway Bearer token and an HMAC `keyId` belong to the same authentication scheme.
 
-Trong mọi mô hình, client không được tự đổi `keyId` hoặc scheme tại gateway rồi mong raw signature cũ vẫn hợp lệ.
+In every model, clients cannot alter `keyId` or the scheme at a gateway and expect the old raw signature to remain valid.
 
-### 7.2. Không nhầm tên header với giá trị đã ký
+### 7.2. Do not confuse header names with signed values
 
-`Authorization` và `authorization` là tên HTTP field **không phân biệt chữ hoa/thường**. Cách đặt chữ hoa/thường của tên field có thể thay đổi giữa HTTP/1.1, HTTP/2, HTTP/3 và framework.
+`Authorization` and `authorization` are **case-insensitive** HTTP field names. Field name casing may vary across HTTP/1.1, HTTP/2, HTTP/3, and frameworks.
 
-Ngược lại, **`keyId="key-2026-11"`** chứa **giá trị có phân biệt hoa/thường** theo contract; `KEY-2026-11` không được tự coi như cùng key. Chữ ký Base64URL cũng phân biệt hoa/thường. Parser phải phân biệt:
+Conversely, **`keyId="key-2026-11"`** holds a **case-sensitive value** per contract; `KEY-2026-11` must not automatically be treated as the same key. Base64URL signatures are also case-sensitive. The parser must distinguish:
 
 ```text
-authorization     ~ Authorization       # Cùng field name theo HTTP
-KEYID             ~ keyId               # Cùng auth-param name
-HMAC-SHA256       ~ hmac-sha256         # Cùng scheme name
+authorization     ~ Authorization       # Same field name per HTTP
+KEYID             ~ keyId               # Same auth-param name
+HMAC-SHA256       ~ hmac-sha256         # Same scheme name
 
-"key-2026-11"     != "KEY-2026-11"      # Giá trị keyId khác
-signatureTextA    != signatureTextB     # Không lower-case MAC text
+"key-2026-11"     != "KEY-2026-11"      # Different keyId values
+signatureTextA    != signatureTextB     # Never lower-case MAC text
 ```
 
-Nếu một API thực tế **quy định key ID không phân biệt hoa/thường**, điều đó phải được định nghĩa cùng lúc ở signer, registry và canonicalization. Hợp đồng bài này cố định key ID **case-sensitive** để loại nhập nhằng.
+If a real API **specifies case-insensitive key IDs**, that must be defined simultaneously across signer, registry, and canonicalization. This lesson's contract pins `keyId` as **case-sensitive** to eliminate ambiguity.
 
-### 7.3. Gateway rewrite URI, chuyển Content-Encoding, hoặc normalize header
+### 7.3. Gateway rewrites URI, alters Content-Encoding, or normalizes headers
 
 ```text
-Client ký:
+Client signs:
 POST /public/v1/reports?tenant=merchant-42
 Authorization: HMAC-SHA256 keyId="key-2026-11", ...
 Body bytes = B1
 
-Gateway chuyển:
+Gateway forwards:
 POST /internal/v1/reports?tenant=merchant-42
-Body bytes = B2 sau transformation
+Body bytes = B2 after transformation
 ```
 
-Ngay cả khi `keyId` vẫn nguyên vẹn, expected HMAC ở backend có thể khác vì raw URI/body không còn giống dữ liệu đã ký. **Không khắc phục bằng cách chỉ ký keyId + timestamp**, bỏ method/URI/body khỏi MAC. Cần thống nhất **nơi xác minh** và **identity/effective operation** giữa gateway và backend.
+Even if `keyId` stays intact, the expected HMAC at the backend may differ because the raw URI/body no longer matches what was signed. **Do not fix this by signing only keyId + timestamp** and dropping method/URI/body from the MAC. Agree on **the verification point** and **identity/effective operation** between gateway and backend.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-| Thay đổi ở tầng trung gian | Ảnh hưởng |
+| Change at intermediate layer | Impact |
 | --- | --- |
-| Chuyển `Authorization` thành `Bearer` | Scheme HMAC mất, backend không có trường keyId và signature gốc. |
-| Gộp hai `Authorization` | Có thể tạo ambiguity; phải reject, không chọn một giá trị. |
-| Lowercase **tên** `authorization` | Hợp lệ theo HTTP; không làm đổi giá trị. |
-| Lowercase **giá trị** `keyId` | Lookup hoặc canonical sai, có thể dẫn đến MAC mismatch. |
-| Xóa/tự thay `keyId` | Khác secret/khác canonical; phải reject. |
-| Rewrite raw path/query | HMAC mismatch nếu signer/verifier nhìn target khác. |
-| Biến đổi JSON body | Body SHA-256 khác; phải dùng exact byte snapshot đã ký. |
-| Thêm `Content-Type` suffix | Header được ký thay; kiểm tra policy và canonicalization. |
-| Tự retry request cũ | Nonce từng claim có thể bị chặn; signer phải tạo attempt mới. |
-| Gửi request tới audience/host khác | Không tự dùng lại keyId/secret, signature; cần kiểm tra đích và ký lại đúng contract. |
+| Replacing `Authorization` with `Bearer` | HMAC scheme is lost; backend lacks original keyId and signature. |
+| Merging two `Authorization` headers | Can introduce ambiguity; must reject rather than picking one value. |
+| Lowercasing the **name** `authorization` | Valid per HTTP; does not alter values. |
+| Lowercasing the **value** `keyId` | Wrong lookup or canonical, potentially causing MAC mismatch. |
+| Removing/altering `keyId` | Different secret/different canonical; must reject. |
+| Rewriting raw path/query | HMAC mismatch if signer/verifier see different targets. |
+| Mutating JSON body | Body SHA-256 differs; must use exact signed byte snapshot. |
+| Appending `Content-Type` suffix | Signed header changed; check policy and canonicalization. |
+| Automatically retrying old request | Already-claimed nonce may be blocked; signer must create a new attempt. |
+| Sending request to different audience/host | Never reuse keyId/secret/signature; check destination and re-sign per contract. |
 
-### 7.4. Credential trong header và logging/caching
+### 7.4. Credentials in headers and logging/caching
 
-`Authorization` có thể chứa chữ ký, ID và metadata nhạy cảm về hoạt động xác thực. Dù `keyId` không phải secret, **không nên log raw Authorization header**, bởi nó còn chứa signature/nonce và có thể bị replay nếu các điều kiện khác cho phép.
+`Authorization` can hold signatures, IDs, and sensitive metadata regarding authentication activity. Although `keyId` is not a secret, **never log the raw Authorization header**, as it also contains the signature/nonce and could be replayed if other conditions permit.
 
-Khi dùng HTTP caches/shared intermediaries, response của request có `Authorization` có các quy tắc cache đặc thù theo HTTP (ví dụ shared cache cần những directive cho phép rõ ràng trong các trường hợp phù hợp). Không tự coi mọi response có HMAC là cacheable chỉ vì method là GET, và không đưa key ID vào cache key công khai rồi coi đó là kiểm soát truy cập. Bảo mật cache và phân quyền phải được thiết kế độc lập.
+When using HTTP caches/shared intermediaries, responses to requests bearing `Authorization` follow HTTP-specific caching rules (e.g., shared caches require explicit permitting directives where appropriate). Never assume every HMAC-authenticated response is cacheable just because the method is GET, and never put key ID into a public cache key and treat it as access control. Cache security and access control must be designed independently.
 
-## 8. Key identifier field trong anti-replay, retry và kiểm soát trạng thái
+## 8. Key identifier field in anti-replay, retries, and state control
 
-### 8.1. Key ID có thể sống lâu hơn một signed attempt
+### 8.1. A Key ID can outlive a single signed attempt
 
-`keyId` thường đại diện một credential record tồn tại qua nhiều requests, ví dụ hàng ngày hoặc hàng tháng. Ngược lại:
+`keyId` typically represents a credential record lasting across many requests, e.g., days or months. Conversely:
 
 ```text
 Request #1: keyId=K, timestamp=T1, nonce=N1, MAC1
@@ -1025,190 +1025,187 @@ Request #2: keyId=K, timestamp=T2, nonce=N2, MAC2
 Request #3: keyId=K, timestamp=T3, nonce=N3, MAC3
 ```
 
-Một key ID có thể được dùng **nhiều lần**; nonce thì **mỗi signed attempt phải mới**. Không triển khai “key ID đã dùng rồi thì reject” vì như vậy một client chỉ gửi được một request cho mỗi credential.
+One key ID can be used **many times**; a nonce must be **fresh per signed attempt**. Never implement “reject if key ID already used”, as a client could then send only one request per credential.
 
-### 8.2. Nonce replay store có phạm vi nào khi rotation?
+### 8.2. What scope does the nonce replay store have during rotation?
 
-Hợp đồng ví dụ dùng:
+The example contract uses:
 
 ```text
 replayKey = (audience, authenticatedPrincipal, nonce)
 ```
 
-Để minh họa, chọn `past=300s`, `future=60s`, và nonce TTL khoảng **370 giây** (300 + 60 + 10 giây biên). Kho nonce dùng chung phải áp dụng **atomic claim-once**, có TTL che phủ toàn bộ thời gian timestamp có thể hợp lệ; nếu store lỗi phải fail closed.
+For illustration, pick `past=300s`, `future=60s`, and nonce TTL around **370 seconds** (300 + 60 + 10s margin). The shared nonce store must apply **atomic claim-once**, with a TTL covering the entire period a timestamp could be valid; if the store fails, fail closed.
 
-Nếu chỉ lưu `(keyId, nonce)`:
+If storing only `(keyId, nonce)`:
 
-- Hai client có cùng `keyId` dễ xung đột chéo.
-- Key rotation tạo namespace nonce mới cho **cùng principal**, làm chính sách khó kiểm toán.
-- Khi một key ID bị sử dụng lại sai cách, replay key có thể bị diễn giải nhầm.
+- Two clients sharing a `keyId` collide across tenants.
+- Key rotation creates a fresh nonce namespace for the **same principal**, complicating policy auditing.
+- When a key ID is improperly reused, replay keys can be misinterpreted.
 
-Chọn scope theo **authenticated principal** sau MAC, không theo raw `clientId` do request tự khai mà chưa được xác thực.
+Scope by the **authenticated principal** after MAC, not by the unauthenticated raw `clientId` claimed by the request.
 
-### 8.3. Retry và Idempotency-Key
+### 8.3. Retries and Idempotency-Key
 
-Giả sử một request tạo report job có thể gây side effect. Nếu response bị mất, client phải có **retry policy** và business idempotency rõ:
+Suppose a request creating a report job can trigger side effects. If the response is lost, the client needs a clear **retry policy** and business idempotency:
 
 ```text
 Logical operation:
-    Idempotency-Key = OP-123   # Giữ nguyên, nếu API hỗ trợ.
+    Idempotency-Key = OP-123   # Kept constant, if supported by API.
 
 Attempt 1:
     keyId = K1, timestamp = T1, nonce = N1, MAC = M1
 
-Attempt 2 sau retry (có thể qua rotation):
+Attempt 2 on retry (possibly across rotation):
     keyId = K2, timestamp = T2, nonce = N2, MAC = M2
-    Idempotency-Key = OP-123   # Không sinh mới cho cùng operation.
+    Idempotency-Key = OP-123   # Not regenerated for the same operation.
 ```
 
-**Nếu API dùng Idempotency-Key để điều khiển side effect, key đó phải được bảo vệ bởi canonical HMAC.** Hợp đồng `authorization-keyid-v1` ở bài này **chưa ký Idempotency-Key**, nên chỉ có thể dùng cho minh họa chữ ký và key selection; để triển khai idempotent POST thực tế, cần mở rộng version/contract và ràng buộc Idempotency-Key cùng operation fingerprint, atomic store và transaction.
+**If an API uses `Idempotency-Key` to control side effects, that key must be protected by the canonical HMAC.** The `authorization-keyid-v1` contract in this lesson **does not yet sign Idempotency-Key**, so it serves only to illustrate signing and key selection; to implement real idempotent POSTs, extend the version/contract and bind Idempotency-Key alongside an operation fingerprint, atomic store, and transactions.
 
-Không kết luận retry an toàn chỉ vì MAC mới đúng: hai attempt với nonce khác nhau có thể cùng tạo report job nếu server không có business deduplication. Không đổi keyId hoặc gửi thêm `Idempotency-Key` tùy tiện sau khi ký nếu contract không bảo vệ trường đó.
+Do not conclude a retry is safe simply because a new MAC passes: two attempts with different nonces can both create report jobs if the server lacks business deduplication. Do not alter keyId or attach an arbitrary `Idempotency-Key` post-signing if the contract does not protect that field.
 
-### 8.4. Authentication khác authorization
+### 8.4. Authentication differs from authorization
 
-Ví dụ key ID `key-2026-11` thuộc `report-worker-prod`, được registry cho phép gọi API tạo báo cáo trong tenant `merchant-42`. Client có secret thật vẫn có thể tự ký request cho tenant `merchant-99`.
+For instance, key ID `key-2026-11` belongs to `report-worker-prod`, permitted by the registry to call the report-creation API in tenant `merchant-42`. A client holding a real secret can still sign a request targeting tenant `merchant-99`.
 
-HMAC với đúng key ID có thể xác thực **client đã ký request đó**, nhưng **không tự cấp quyền trên tenant mới**. Server phải kiểm tra:
+HMAC with the proper key ID proves **which client signed that request**, yet **does not grant permission on the new tenant**. The server must check:
 
-- Principal lấy từ **credential record đã xác minh**.
-- Scope/permission áp dụng cho `reports:create`, `reports:read` hoặc action thực.
-- Tenant và resource **effective** backend sẽ truy cập, không chỉ chuỗi raw URI đã ký trước rewrite.
-- Quota, state và chính sách dữ liệu riêng; Idempotency-Key hoặc nonce không phải entitlement.
-- Quyền hiện tại khi trả lại stored result từ một retry, không chỉ quyền tại attempt đầu.
+- The principal taken from the **verified credential record**.
+- Scopes/permissions applying to `reports:create`, `reports:read`, or the actual action.
+- The **effective** tenant and resource the backend will access, not merely the pre-rewrite signed raw URI string.
+- Quotas, state, and data policies separately; neither Idempotency-Key nor nonce is an entitlement.
+- Current permissions when returning a stored result on retry, not just permissions at the first attempt.
 
-`Authorization` là tên HTTP header, nhưng **authorization quyết định quyền** vẫn là một bước chính sách độc lập.
+`Authorization` is the HTTP header name, yet **authorization deciding permissions** remains an independent policy step.
 
-## 9. Những anti-pattern với `keyId` và hướng khắc phục
+## 9. Anti-patterns with `keyId` and how to fix them
 
-| Sai lầm | Hậu quả | Thiết kế đúng |
+| Mistake | Consequence | Proper design |
 | --- | --- | --- |
-| Dùng `keyId.getBytes(UTF_8)` làm secret | Key công khai, MAC có thể bị giả mạo. | Dùng raw secret bytes từ credential record. |
-| Tra registry chỉ bằng `keyId` | Lẫn client/audience, cross-tenant credential confusion. | Lookup theo `(audience, clientId, keyId)`. |
-| Tin `keyId` đồng nghĩa client đã xác thực | Không ai chứng minh nắm secret. | Chỉ tạo principal sau verify HMAC/key policy. |
-| Không ký `keyId` trong canonical request | Key ID không được ràng buộc vào MAC. | Ký exact value của keyId đã parse. |
-| Đổi hoa/thường value keyId | Lookup và canonical mất nhất quán. | Giữ exact case của giá trị. |
-| Bắt buộc tên auth-param đúng một kiểu chữ | Có thể mâu thuẫn cú pháp HTTP authentication. | Nhận tên case-insensitive; không đổi value. |
-| Đọc theo vị trí `split(",")[1]` | Nhận sai keyId khi thứ tự params đổi. | Parse auth-param theo tên, reject duplicates. |
-| Nhận nhiều `Authorization` và chọn header cuối | Parser/gateway có thể hiểu khác nhau. | Reject trước credential lookup. |
-| Fallback từ Bearer sang HMAC khi MAC sai | Downgrade/mix-up scheme và principal. | Pin scheme theo route và hợp đồng. |
-| Thử tất cả key trong registry | Tăng CPU, key enumeration/oracle và lẫn trạng thái revoke. | Dùng đúng composite keyId lookup. |
-| Chấp nhận key `REVOKED` vì HMAC đúng | Credential đã thu hồi vẫn có quyền xác thực. | Enforce status/deadline, fail closed. |
-| Rotation chỉ đổi keyId mà giữ secret | Không có key material rotation thực. | Sinh secret độc lập và revoke cũ. |
-| Log nguyên `Authorization` | Lộ chữ ký, metadata và nguy cơ replay. | Redact raw header, log ID có kiểm soát. |
-| Gateway strip header rồi backend vẫn verify | Thiếu keyId/signature hoặc sai canonical. | Chọn HMAC trust boundary và hợp đồng forwarding. |
-| Sửa timestamp/nonce sau khi ký | Signature mismatch hoặc cơ chế replay bị vô hiệu. | Ký lại attempt mới bằng raw secret hợp lệ. |
-| Dùng `keyId` làm Idempotency-Key | Mọi request dùng cùng key, không phân biệt operation. | Idempotency-Key độc lập, bảo vệ bằng MAC. |
-| Đọc scope tự khai trong Authorization như quyền | Client có thể tự nâng quyền. | Lấy scopes/tenants từ registry/policy. |
-| So sánh chữ ký bằng `String.equals` | Không phải primitive MAC timing-safe thích hợp. | Strict Base64URL decode và `MessageDigest.isEqual`. |
+| Using `keyId.getBytes(UTF_8)` as secret | Public key; MAC can be forged. | Use raw secret bytes from the credential record. |
+| Looking up registry only by `keyId` | Mixes up clients/audiences, cross-tenant credential confusion. | Look up by `(audience, clientId, keyId)`. |
+| Trusting `keyId` means client is authenticated | Nobody proved possession of the secret. | Create principal only after verifying HMAC/key policy. |
+| Omitting `keyId` from canonical request | Key ID is not bound into the MAC. | Sign the exact parsed `keyId` value. |
+| Altering casing of `keyId` value | Lookup and canonical become inconsistent. | Preserve exact value casing. |
+| Forcing one exact casing for auth-param names | Can conflict with HTTP authentication syntax. | Accept names case-insensitively; do not alter values. |
+| Reading positionally via `split(",")[1]` | Picks wrong keyId when param order changes. | Parse auth-params by name, reject duplicates. |
+| Accepting multiple `Authorization` headers and picking last | Parser/gateway may interpret differently. | Reject before credential lookup. |
+| Falling back from Bearer to HMAC on bad MAC | Scheme and principal downgrade/mix-up. | Pin scheme per route and contract. |
+| Trying every key in the registry | Increases CPU, key enumeration/oracle, mixes revocation state. | Use exact composite keyId lookup. |
+| Accepting `REVOKED` key because HMAC is valid | Revoked credential retains authentication ability. | Enforce status/deadline, fail closed. |
+| Rotating by changing only keyId while keeping secret | No actual key material rotation. | Generate independent secret and revoke old one. |
+| Logging raw `Authorization` | Exposes signature, metadata, and replay risk. | Redact raw header, log IDs in controlled fashion. |
+| Gateway strips header yet backend still verifies | Missing keyId/signature or broken canonical. | Pick HMAC trust boundary and forwarding contract. |
+| Modifying timestamp/nonce after signing | Signature mismatch or replay defense defeated. | Re-sign new attempt with valid raw secret. |
+| Using `keyId` as Idempotency-Key | All requests share the key, cannot distinguish operations. | Independent Idempotency-Key, protected by MAC. |
+| Reading self-claimed scope in Authorization as permission | Client can self-elevate privileges. | Read scopes/tenants from registry/policy. |
+| Comparing signatures with `String.equals` | Not an appropriate timing-safe MAC primitive. | Strict Base64URL decode and `MessageDigest.isEqual`. |
 
-### 9.1. Không giải quyết lỗi bằng cách “bỏ qua keyId”
+### 9.1. Do not solve failures by “ignoring keyId”
 
-Nếu verifier không tìm thấy key ID client gửi, đừng thử secret mặc định toàn dịch vụ hoặc bỏ kiểm tra key ID để chữ ký “qua được”. Hệ thống cần phân biệt lỗi dữ liệu, credential đã rotate/revoke và cấu hình không đồng nhất qua các node.
+If the verifier cannot find the key ID sent by a client, never try a service-wide default secret or skip the key ID check to make the signature “pass”. The system must distinguish data errors, rotated/revoked credentials, and inconsistent config across nodes.
 
-Ví dụ client chọn key mới nhưng một gateway chưa được đồng bộ registry: phải đồng bộ config/rollout một cách có kiểm soát, không làm HMAC verifier chấp nhận mọi key hoặc dùng một secret chung “fallback”.
+For instance, a client picks a new key before a gateway finishes syncing its registry: sync config/rollout in a controlled manner rather than letting the HMAC verifier accept arbitrary keys or use a shared “fallback” secret.
 
-### 9.2. Không cho phép authorization header điều khiển quyền trực tiếp
+### 9.2. Do not let the Authorization header directly control permissions
 
-Kể cả khi hợp đồng bổ sung `scope="admin"` và có ký field này, client nắm secret có thể tự ký `admin` nếu key được cấp cho quyền thấp hơn. Server vẫn phải kiểm tra scope được yêu cầu có thuộc **credential policy/entitlement** thực hay không. “Được ký” chứng minh **nguồn gốc** của claim; không chứng minh claim **được policy cho phép**.
+Even if a contract adds `scope="admin"` and signs that field, a client holding a secret could sign `admin` even if its key was issued for lower privileges. The server must still check whether the requested scope belongs to the actual **credential policy/entitlement**. “Being signed” proves the **origin** of the claim; it does not prove the claim is **permitted by policy**.
 
-## 10. Ma trận kiểm thử Key identifier field
+## 10. Key identifier field test matrix
 
-Dùng cả **unit test parser**, **test credential registry** và **HTTP integration test qua gateway/proxy**.
+Use **parser unit tests**, **credential registry tests**, and **HTTP integration tests across gateways/proxies**.
 
-| Ca kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test case | Input | Expected outcome |
 | --- | --- | --- |
-| Key ID hợp lệ | `keyId="key-2026-11"`, HMAC đúng, key ACTIVE | Nhận authentication nếu timestamp/nonce/body đạt. |
-| Key ID bị thiếu | Không có auth-param `keyId` | Reject schema, không lookup key mặc định. |
-| Key ID rỗng | `keyId=""` | Reject theo grammar. |
-| Key ID sai alphabet | `keyId="../secret"` | Reject, không dùng làm path/tên file secret. |
-| Key ID quá dài | Trên 64 ký tự | Reject trước registry lookup. |
-| Key ID khác case | `KEY-2026-11` thay `key-2026-11` | Lookup khác hoặc MAC fail; không lowercase value. |
-| Tên `keyId` khác case | `KEYID="key-2026-11"` | Parser nhận diện cùng tên; HMAC đúng nếu value giữ nguyên. |
-| Scheme name khác case | `hmac-sha256` | Cùng scheme theo HTTP authentication syntax. |
-| Params đảo thứ tự | `keyId` đứng trước `clientId` | Parser theo tên, dựng canonical theo thứ tự cố định. |
-| Duplicate params | `keyId=K1` và `KEYID=K2` | Reject, không chọn K1/K2. |
-| Duplicate Authorization field | Hai field lines | Reject trước khi flatten/parse. |
-| Scheme khác | `Bearer` hoặc `Basic` | Reject cho endpoint này; không tự fallback. |
-| Unknown param | `alg="none"` hoặc `scope="admin"` | Reject nếu không thuộc contract. |
-| CR/LF trong header | Header injection hoặc obs-fold | Reject ở parser/edge. |
-| Key ID thay sau ký | Từ K1 sang K2, MAC cũ | Reject vì MAC/canonical/secret không còn khớp. |
-| Key ID trùng qua client | C1/K, C2/K có secrets khác nhau | Tra theo client/audience, không lẫn credential. |
-| Audience không khớp | Key chỉ dùng staging nhưng request prod | Không xác thực sang prod. |
-| Key REVOKED | MAC tính đúng bằng secret cũ | Reject theo credential policy. |
-| Key RETIRING trong overlap | Deadline còn hiệu lực | Có thể accept nếu policy cho phép và MAC đúng. |
-| Key RETIRING sau deadline | Hết overlap | Reject, không nới timestamp window để cứu. |
-| Key ID tồn tại, MAC sai | Header đúng grammar, MAC khác | Reject; response không tiết lộ secret/byte sai. |
-| Signature Base64URL có padding | 44 ký tự có `=` | Reject vì contract yêu cầu 43 không padding. |
-| Body hash khác payload | Byte body đã thay sau ký | Reject theo body digest/HMAC. |
-| Raw URI bị gateway rewrite | Signer/verifier nhìn hai target khác nhau | Reject hoặc verify đúng trust boundary đã chọn. |
-| Authorization header bị gateway strip | Backend không còn HMAC credential | Không bypass, cần gateway verify/delegation rõ. |
-| Nonce phát lại | Same signed attempt đã claim | Reject replay, dù HMAC còn đúng. |
-| Retry sau key rotation | New keyId + secret + nonce + signature | Có thể verify; idempotency giữ cùng operation nếu hỗ trợ. |
-| Tenant ngoài quyền | HMAC đúng, principal thiếu scope | Authentication có thể đạt; authorization trả 403. |
+| Valid key ID | `keyId="key-2026-11"`, valid HMAC, key ACTIVE | Authenticates if timestamp/nonce/body pass. |
+| Missing key ID | No `keyId` auth-param | Schema reject, no default key lookup. |
+| Empty key ID | `keyId=""` | Rejects per grammar. |
+| Key ID outside alphabet | `keyId="../secret"` | Rejects, never used as secret path/filename. |
+| Oversized key ID | Over 64 characters | Rejects before registry lookup. |
+| Key ID different casing | `KEY-2026-11` instead of `key-2026-11` | Different lookup or MAC fail; never lowercase value. |
+| `keyId` name different casing | `KEYID="key-2026-11"` | Parser recognizes same name; HMAC succeeds if value kept. |
+| Scheme name different casing | `hmac-sha256` | Same scheme per HTTP authentication syntax. |
+| Reordered params | `keyId` precedes `clientId` | Parse by name, build canonical in fixed order. |
+| Duplicate params | `keyId=K1` and `KEYID=K2` | Rejects, chooses neither K1 nor K2. |
+| Duplicate Authorization field | Two field lines | Rejects before flattening/parsing. |
+| Different scheme | `Bearer` or `Basic` | Rejects for this endpoint; no automatic fallback. |
+| Unknown param | `alg="none"` or `scope="admin"` | Rejects if outside contract. |
+| CR/LF in header | Header injection or obs-fold | Rejects at parser/edge. |
+| Key ID changed post-signing | From K1 to K2, old MAC | Rejects because MAC/canonical/secret no longer match. |
+| Key ID duplicated across clients | C1/K, C2/K have different secrets | Lookup by client/audience, no credential mix-up. |
+| Audience mismatch | Key for staging only, request on prod | Fails to authenticate on prod. |
+| Key REVOKED | MAC computed accurately with old secret | Rejects per credential policy. |
+| Key RETIRING within overlap | Deadline still valid | May accept if policy permits and MAC matches. |
+| Key RETIRING past deadline | Overlap ended | Rejects, never widens timestamp window to rescue. |
+| Key ID exists, bad MAC | Valid header grammar, differing MAC | Rejects; response leaks neither secret nor differing bytes. |
+| Base64URL signature with padding | 44 characters with `=` | Rejects because contract requires 43 unpadded. |
+| Body hash differs from payload | Body bytes altered after signing | Rejects on body digest/HMAC. |
+| Raw URI rewritten by gateway | Signer/verifier see two different targets | Rejects or verifies at chosen trust boundary. |
+| Authorization header stripped by gateway | Backend lacks HMAC credential | No bypass; requires explicit gateway verification/delegation. |
+| Nonce replayed | Same signed attempt already claimed | Rejects replay, even while HMAC remains valid. |
+| Retry after key rotation | New keyId + secret + nonce + signature | Can verify; idempotency preserves same operation if supported. |
+| Unauthorized tenant | Valid HMAC, principal lacks scope | Authentication may pass; authorization returns 403. |
 
-### 10.1. Test vector giữa nhiều SDK
+### 10.1. Test vectors across multiple SDKs
 
-Khi tích hợp Java, Go, Node.js hoặc gateway SDK khác nhau, cần công bố một tập vector **chỉ dùng test secret**, gồm:
+When integrating Java, Go, Node.js, or different gateway SDKs, publish a **test-secret-only** vector suite containing:
 
-1. Audience, client ID, **key ID**, algorithm và contract version.
-2. Raw shared secret giả (hex hoặc Base64URL) và **raw byte length**.
-3. Method, raw URI/path/query, Content-Type, exact body bytes và body SHA-256.
-4. Timestamp/nonce, canonical request **11 dòng UTF-8**, LF không LF cuối.
-5. Raw HMAC-SHA256 32 byte, signature Base64URL không padding 43 ký tự.
-6. Authorization header ví dụ với **tham số đảo thứ tự/case tên khác nhau nhưng cùng values**, đều cần cho cùng MAC.
-7. Vector reject đổi keyId/clientId/audience, key revoked, header trùng, invalid padding, query rewrite và authorization denied.
+1. Audience, client ID, **key ID**, algorithm, and contract version.
+2. Dummy raw shared secret (hex or Base64URL) and **raw byte length**.
+3. Method, raw URI/path/query, Content-Type, exact body bytes, and body SHA-256.
+4. Timestamp/nonce, **11-line UTF-8** canonical request, LF with no trailing LF.
+5. Raw 32-byte HMAC-SHA256, 43-character unpadded Base64URL signature.
+6. Example Authorization headers with **reordered parameters / varied parameter name casing but identical values**, all producing the same MAC.
+7. Rejection vectors for altered keyId/clientId/audience, revoked key, duplicate headers, invalid padding, query rewrites, and denied authorization.
 
-Một lỗi không có cùng expected MAC raw bytes nên được debug theo thứ tự: **raw secret → canonical bytes → digest body → algorithm → Base64URL text → HTTP transport**, không chỉ so hai chuỗi Authorization hiển thị rồi đoán.
+A failure to obtain matching expected raw MAC bytes should be debugged in order: **raw secret → canonical bytes → body digest → algorithm → Base64URL text → HTTP transport**, rather than staring at two displayed Authorization strings and guessing.
 
-## 11. Bài thực hành: tạo credential registry và bộ xác minh Authorization
+## 11. Hands-on lab: building a credential registry and Authorization verifier
 
-Xây dựng một API thử nghiệm nhận `POST /v1/reports?tenant={tenantId}` và xác thực bằng scheme `HMAC-SHA256` trong `Authorization`.
+Build an experimental API accepting `POST /v1/reports?tenant={tenantId}` and authenticating via the `HMAC-SHA256` scheme in `Authorization`.
 
-1. **Định nghĩa key namespace:** registry lưu `(audience, clientId, keyId)`, status, algorithm/version, raw secret reference và policy. Cấp hai key IDs khác nhau cho cùng client trong giai đoạn rotation, cùng key ID cho một client khác để thử collision namespace.
-2. **Cấp raw secret an toàn:** tạo mỗi secret 32 byte bằng `SecureRandom`, bảo quản trong secret manager của môi trường test; nếu lưu dạng Base64URL, decode thành raw bytes trước khi dùng `SecretKeySpec`.
-3. **Định nghĩa `Authorization` contract:** scheme `HMAC-SHA256`, auth-params `clientId`, `keyId`, `timestamp`, `nonce`, `signature`; tên case-insensitive, giá trị case-sensitive, whitelist ASCII, không duplicate.
-4. **Viết parser:** giữ được số field lines, giới hạn kích thước, chặn CR/LF/unknown params, rồi trả `AuthFields` có tên rõ ràng; không dùng `String.substring` theo vị trí.
-5. **Viết canonical builder:** `authorization-keyid-v1` 11 dòng, có **keyId exact** và clientId, method/raw URI, Content-Type, body SHA-256, timestamp, nonce, audience.
-6. **Viết signer:** chọn keyId + raw secret đúng, tạo nonce 16 byte CSPRNG, Unix epoch seconds, SHA-256 body và HMAC-SHA256. Chuyển MAC thành Base64URL không padding 43 ký tự.
-7. **Viết verifier:** lookup theo 3 thành phần, kiểm tra key ACTIVE/RETIRING đúng deadline, tự dựng canonical, strict-decode signature, `MessageDigest.isEqual`, timestamp freshness và atomic nonce claim.
-8. **Kiểm thử keyId substitution:** sửa `keyId` trên header sau khi ký nhưng giữ nguyên signature; chứng minh authentication fail.
-9. **Kiểm thử tên tham số:** đổi `keyId` thành `KEYID`, đảo thứ tự auth-params; xác minh parser vẫn lấy cùng giá trị key ID và canonical không đổi.
-10. **Kiểm thử duplicate:** hai Authorization fields hoặc hai tên key ID khác case; reject trước MAC.
-11. **Kiểm thử rotation:** key mới ACTIVE, key cũ RETIRING tới deadline rồi REVOKED. Cùng `clientId` nhưng khác keyId/secret; kết quả theo policy, không fallback revoked key.
-12. **Kiểm thử proxy/gateway:** bật chức năng strip/replace Authorization, path rewrite, body transform, duplicate header; xác nhận nơi xác minh và dữ liệu được ký trùng nhau.
-13. **Kiểm thử replay và retry:** request cũ đã claim nonce bị reject, attempt mới dùng nonce/HMAC mới. Với `POST` có side effect, thiết kế thêm Idempotency-Key **được ký** trước khi cho automatic retry.
-14. **Kiểm thử phân quyền:** client có secret hợp lệ nhưng chỉ được `merchant-42`; ký request khác tenant và xác nhận authorization từ chối sau authentication.
-15. **Review monitoring:** log mã nguyên nhân nội bộ và correlation ID, không log raw Authorization, secret, expected MAC hoặc payload nhạy cảm; alert khi nhiều key lookups thất bại.
+1. **Define the key namespace:** the registry stores `(audience, clientId, keyId)`, status, algorithm/version, raw secret reference, and policy. Issue two distinct key IDs for the same client during rotation, and the same key ID for another client to test namespace collisions.
+2. **Provision raw secrets safely:** generate each 32-byte secret via `SecureRandom`, storing it in the test environment's secret manager; if stored as Base64URL, decode to raw bytes before using `SecretKeySpec`.
+3. **Define the `Authorization` contract:** scheme `HMAC-SHA256`, auth-params `clientId`, `keyId`, `timestamp`, `nonce`, `signature`; case-insensitive names, case-sensitive values, ASCII allowlist, no duplicates.
+4. **Write the parser:** preserve field line counts, enforce size limits, block CR/LF/unknown params, and return explicitly named `AuthFields`; avoid positional `String.substring`.
+5. **Write the canonical builder:** 11-line `authorization-keyid-v1`, including **exact keyId** and clientId, method/raw URI, Content-Type, body SHA-256, timestamp, nonce, audience.
+6. **Write the signer:** pick the right keyId + raw secret, generate 16-byte CSPRNG nonce, Unix epoch seconds, body SHA-256, and HMAC-SHA256. Convert MAC to 43-character unpadded Base64URL.
+7. **Write the verifier:** 3-tuple lookup, check ACTIVE/RETIRING within deadline, independently build canonical, strict-decode signature, `MessageDigest.isEqual`, timestamp freshness, and atomic nonce claim.
+8. **Test keyId substitution:** edit `keyId` in the header after signing while keeping the signature; prove authentication fails.
+9. **Test parameter names:** change `keyId` to `KEYID`, reorder auth-params; verify the parser still extracts the same key ID value and canonical stays unchanged.
+10. **Test duplicates:** two Authorization fields or two differently cased key ID names; reject before MAC.
+11. **Test rotation:** new key ACTIVE, old key RETIRING until deadline then REVOKED. Same `clientId` with different keyId/secret; outcome obeys policy, never falling back to a revoked key.
+12. **Test proxy/gateway:** enable stripping/replacing Authorization, path rewrites, body transforms, duplicate headers; confirm verification point and signed data match.
+13. **Test replay and retries:** old request with claimed nonce is rejected; new attempt uses fresh nonce/HMAC. For `POST` with side effects, add a **signed** Idempotency-Key design before enabling automatic retries.
+14. **Test authorization:** a client holds a valid secret authorized only for `merchant-42`; sign a request for another tenant and verify authorization denies after authentication.
+15. **Review monitoring:** log internal reason codes and correlation ID, never log raw Authorization, secrets, expected MACs, or sensitive payloads; alert on spikes in failed key lookups.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Tại sao server cần biết `keyId` **trước** khi kiểm tra HMAC, nhưng không được tin giá trị đó như chứng cứ authenticated?
-- Vì sao `keyId` **không** nên là raw shared secret hoặc một token cho phép truy cập chỉ cần biết ID?
-- Nếu `keyId="key-A"` và `keyId="key-B"` trỏ cùng secret do lỗi provision, việc ký `keyId` trong canonical còn ích lợi gì?
-- Vì sao registry nên tra `(audience, clientId, keyId)` thay vì chỉ `keyId`?
-- Khi `keyId` đổi từ thường sang hoa, khi nào phép lookup/canonical có thể khác? Khi **tên auth-param** đổi case thì sao?
-- Vì sao không đưa **toàn bộ Authorization string có signature** vào HMAC canonical input?
-- Nếu gateway thay Authorization thành Bearer, backend có còn đủ thông tin để tự verify HMAC gốc không?
-- Tại sao key đã REVOKED vẫn bị reject dù client tạo MAC toán học đúng bằng secret cũ?
-- Tại sao `Authorization` header không đồng nghĩa client có quyền trên mọi tenant?
-- Nếu retry POST với keyId mới sau rotation, Idempotency-Key nên giữ hay đổi, và có cần được ký không?
+- Why must the server know `keyId` **before** checking HMAC, yet never trust that value as proof of authentication?
+- Why should `keyId` **not** be a raw shared secret or a bearer-like token granting access merely by knowing the ID?
+- If `keyId="key-A"` and `keyId="key-B"` point to the same secret due to a provisioning bug, what benefit remains from signing `keyId` in canonical?
+- Why should the registry look up `(audience, clientId, keyId)` instead of `keyId` alone?
+- When `keyId` changes from lowercase to uppercase, when can lookup/canonical differ? What when **auth-param names** change case?
+- Why must **the entire Authorization string containing signature** not go into the HMAC canonical input?
+- If a gateway replaces Authorization with Bearer, does the backend still have enough data to independently verify the original HMAC?
+- Why is a REVOKED key still rejected even if the client computes a mathematically valid MAC with the old secret?
+- Why does an `Authorization` header not imply the client has permissions across all tenants?
+- When retrying a POST with a new keyId after rotation, should Idempotency-Key stay the same or change, and must it be signed?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- **RFC 9110 — HTTP Semantics:** `Authorization`, `WWW-Authenticate`, `Proxy-Authorization`, authentication schemes, auth-param syntax, HTTP field handling, 401 và 403.
-- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64URL cho MAC, nonce/body digest và canonical encoding.
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** phép MAC dùng shared secret.
-- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA Algorithms:** test vector HMAC-SHA256 khi đối chiếu thuật toán độc lập với HTTP parsing.
-- **RFC 9421 — HTTP Message Signatures:** một cách chuẩn hóa HTTP message signatures **khác** với scheme HMAC tùy chỉnh của bài này; không tự coi tương thích.
-- **Java SE 17 API — `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`, `java.security.SecureRandom`, `java.util.Base64`, `java.util.regex.Pattern`:** JCA MAC, binary-to-text và parse cấu trúc.
-- **Tài liệu về credential manager, API gateway và reverse proxy đang dùng:** các nền tảng có thể xử lý Authorization forwarding, header normalization, key rotation, security policies hoặc caching khác nhau; phải kiểm tra kiến trúc thực tế và test qua các tầng.
+- **RFC 9110 — HTTP Semantics:** `Authorization`, `WWW-Authenticate`, `Proxy-Authorization`, authentication schemes, auth-param syntax, HTTP field handling, 401, and 403.
+- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64URL for MAC, nonce/body digests, and canonical encoding.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** MAC construction using a shared secret.
+- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA Algorithms:** HMAC-SHA256 test vectors for verifying the primitive independently of HTTP parsing.
+- **RFC 9421 — HTTP Message Signatures:** a **different** standard for HTTP message signatures from this lesson's custom HMAC scheme; do not assume compatibility.
+- **Java SE 17 API — `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`, `java.security.SecureRandom`, `java.util.Base64`, `java.util.regex.Pattern`:** JCA MAC, binary-to-text, and structured parsing.
+- **Documentation of your credential manager, API gateway, and reverse proxy:** platforms differ in Authorization forwarding, header normalization, key rotation, security policies, or caching; verify against your actual architecture and test across layers.
 
-## 13. Tổng kết
+## 13. Summary
 
-**Key identifier field** trong `Authorization` chỉ nên làm một việc quan trọng: **chỉ ra chính xác credential record nào được phép dùng để kiểm tra HMAC**. Hãy parse field chặt chẽ, từ chối ambiguity, tra credential theo **audience + clientId + keyId**, kiểm tra trạng thái khóa và **ký chính giá trị keyId vào canonical request**. Secret thực phải lấy từ registry/secret manager, không từ text ID.
+**The key identifier field** in `Authorization` should do one vital job: **pinpoint exactly which credential record may be used to verify the HMAC**. Parse the field strictly, reject ambiguity, look up the credential by **audience + clientId + keyId**, verify key state, and **sign the exact keyId value into the canonical request**. The real secret must come from a registry/secret manager, never from the ID text.
 
-Một `keyId` hợp lệ, HMAC đúng và Authorization header đúng cú pháp vẫn chưa đủ để thực thi nghiệp vụ: còn timestamp/nonce replay protection, trust boundary qua gateway, key rotation, authorization theo principal/tenant/resource và idempotency khi retry. Chỉ khi các ranh giới đó rõ ràng, HTTP Authorization header mới hỗ trợ **xác thực request đáng tin** thay vì trở thành nguồn nhầm lẫn khóa hoặc quyền.
-
-
-
+A valid `keyId`, matching HMAC, and syntactically valid Authorization header are still not enough to run business logic: timestamp/nonce replay protection, gateway trust boundaries, key rotation, principal/tenant/resource authorization, and retry idempotency remain required. Only when those boundaries are clear does the HTTP Authorization header support **trustworthy request authentication** rather than becoming a source of key or permission confusion.

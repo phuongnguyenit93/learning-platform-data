@@ -1,201 +1,201 @@
-# Policy condition theo thời gian trong PAM
+# Time-Based Policy Conditions in PAM
 
-## 1. Điều kiện theo thời gian là gì?
+## 1. What Are Time-Based Conditions?
 
-**Policy condition theo thời gian** là điều kiện ủy quyền sử dụng thời điểm, khoảng thời gian hoặc độ mới của một dữ kiện để quyết định một hành động có được phép hay không.
+**Time-based policy conditions** are authorization conditions that use timestamps, time intervals, or the freshness of a fact to decide whether an action is permitted.
 
-Trong PAM, cùng một người, target và role có thể được phép lúc này nhưng không được phép lúc khác. Ví dụ, một kỹ sư chỉ được mở phiên chẩn đoán production trong cửa sổ hỗ trợ đã duyệt; một quyền mở phiên chỉ dùng được trong vài phút; hoặc một thao tác nhạy cảm yêu cầu bằng chứng MFA đủ mới.
+In PAM, the same person, target, and role may be permitted at one time and denied at another. For example, an engineer may open a production diagnostic session only within an approved support window; a session launch privilege may be usable for only a few minutes; or a sensitive operation may require sufficiently fresh MFA evidence.
 
-Thời gian là một chiều của quyết định, cần kết hợp với:
+Time is one dimension of a decision and must be combined with:
 
-- Danh tính và entitlement còn hợp lệ.
-- Target, account và tác vụ được cấp.
-- Phê duyệt và phân tách nhiệm vụ.
-- Điều kiện thiết bị, đường truy cập và credential.
-- Quyền hiệu lực tại đích.
-- Giám sát, kết thúc phiên và bằng chứng thu hồi.
+- Valid identity and entitlement.
+- Granted target, account, and task.
+- Approval and segregation of duties.
+- Device, access path, and credential conditions.
+- Effective privileges on the target.
+- Monitoring, session termination, and revocation evidence.
 
-Một lịch truy cập đúng không tự làm quyền quản trị rộng trở thành least privilege. Một token có hạn dùng cũng không tự bảo đảm phiên tại đích kết thúc cùng lúc.
+A valid access schedule does not automatically turn broad administrative privileges into least privilege. An expiring token also does not guarantee that sessions on the target terminate at the same time.
 
-## 2. Không gộp mọi thời hạn thành một giá trị
+## 2. Do Not Collapse Every Time Limit into One Value
 
-Một yêu cầu PAM có thể liên quan nhiều khái niệm thời gian:
+A PAM request may involve multiple time concepts:
 
-| Khái niệm | Câu hỏi | Phạm vi thường cần định nghĩa |
+| Concept | Question | Scope Typically Requiring Definition |
 |---|---|---|
-| Thời hạn quan hệ hoặc entitlement | Chủ thể còn đủ điều kiện nhận quyền không? | Đánh giá cấp quyền và các sự kiện thay đổi |
-| Cửa sổ phê duyệt | Quyết định được dùng hoặc công việc được thực hiện khi nào? | Phải phân biệt hai ý nghĩa này |
-| Khoảng cấp grant | Khi nào hệ thống được tạo grant? | Bước cấp |
-| Hạn quyền mở phiên | Khi nào được tiêu thụ quyền để mở phiên? | Bước mở |
-| Cửa sổ công việc | Hoạt động được phép diễn ra trong khoảng nào? | Có thể áp dụng suốt phiên |
-| Thời lượng tuyệt đối | Một phiên tồn tại tối đa bao lâu? | Từ mốc bắt đầu đã xác định |
-| Idle timeout | Không hoạt động bao lâu thì xử lý? | Theo định nghĩa hoạt động của nền tảng |
-| Độ mới xác thực | Bằng chứng MFA được chấp nhận cũ đến đâu? | Mở phiên hoặc thao tác cần step-up |
-| Hạn credential hoặc chứng thư | Khi nào credential được bên xác minh chấp nhận? | Xác thực và cơ chế thu hồi tương ứng |
-| Hạn token hoặc cookie | Đối tượng kỹ thuật còn dùng được không? | Theo semantics của hệ thống nhận |
+| Relationship or entitlement term | Is the subject still eligible for privileges? | Authorization evaluation and change events |
+| Approval window | When can the decision be used or work executed? | These two meanings must be distinguished |
+| Grant issuance window | When is the system allowed to create a grant? | Issuance step |
+| Session launch privilege expiration | When can the launch entitlement be consumed to open a session? | Open step |
+| Work window | During what interval is activity permitted? | May apply throughout the session |
+| Absolute duration | What is the maximum lifetime of a session? | From a defined start point |
+| Idle timeout | How long without activity before handling? | Per platform definition of activity |
+| Authentication freshness | How old may MFA evidence be? | Session open or step-up operations |
+| Credential or certificate expiration | When is the credential accepted by verifiers? | Authentication and corresponding revocation |
+| Token or cookie expiration | Is the technical artifact still usable? | Per receiving system semantics |
 
-Ví dụ, bằng chứng MFA phải mới trong 5 phút lúc mở phiên không mặc nhiên có nghĩa phiên chỉ được chạy 5 phút. Ngược lại, session được phép 30 phút không làm một phê duyệt đã hết hạn trở lại hợp lệ.
+For example, MFA evidence needing to be fresh within 5 minutes at session open does not implicitly mean the session may run for only 5 minutes. Conversely, a 30-minute permitted session does not make an expired approval valid again.
 
-Mỗi trường cần có ý nghĩa, mốc tính, điểm kiểm tra và hành vi hết hạn rõ ràng.
+Each field needs a clear meaning, reference timestamp, enforcement point, and expiration behavior.
 
-## 3. Xác định thời điểm đánh giá
+## 3. Identifying Evaluation Points
 
-### 3.1. Khi tạo yêu cầu và cấp grant
+### 3.1. At Request Creation and Grant Issuance
 
-Ở bước tạo yêu cầu, hệ thống có thể kiểm tra cửa sổ được đề nghị có hợp lệ không. Đây là kiểm tra dữ liệu và policy ban đầu.
+At request creation, the system can check whether the proposed window is valid. This is an initial data and policy check.
 
-Khi cấp grant, cần đánh giá lại các điều kiện liên quan. Một yêu cầu hợp lệ lúc gửi chưa chắc còn hợp lệ khi người duyệt hoàn tất hoặc khi grant được tạo.
+At grant issuance, relevant conditions must be re-evaluated. A request valid upon submission may no longer be valid when the approver finishes or when the grant is created.
 
-Ví dụ, quan hệ hỗ trợ của vendor có thể đã kết thúc trong thời gian yêu cầu chờ xử lý.
+For example, a vendor's support engagement may have ended while the request was pending.
 
-### 3.2. Khi mở phiên
+### 3.2. At Session Open
 
-Gateway hoặc điểm thực thi cần kiểm tra quyền mở phiên còn dùng được, đúng target và đúng thời điểm theo policy.
+The gateway or enforcement point must verify that the session-open entitlement is still usable, matches the target, and matches the policy time.
 
-Cần định nghĩa “mở phiên” là sự kiện nào:
+"Opening a session" must be defined as which event:
 
-- Nhận yêu cầu từ client.
-- Chấp nhận và tiêu thụ quyền mở.
-- Bắt đầu xác thực tới target.
-- Xác nhận kết nối tại đích.
+- Receiving the request from the client.
+- Accepting and consuming the launch entitlement.
+- Starting authentication to the target.
+- Confirming connection on the target.
 
-Các mốc này có thể cách nhau do hàng đợi, lấy credential, mạng hoặc xác thực. Không dùng thời điểm client nhấn nút để chứng minh một mốc khác đã đạt trước hạn.
+These milestones can be separated by queuing, credential retrieval, networking, or authentication. Do not use the time the client clicked a button to prove another milestone occurred before the deadline.
 
-Nếu policy yêu cầu kết nối được xác nhận trước một deadline, kiến trúc phải có cách kiểm tra và xử lý phần đang mở dở. Nếu chỉ ràng buộc thời điểm tiêu thụ quyền, cần ghi đúng ý nghĩa đó.
+If policy requires connection confirmation before a deadline, the architecture needs a way to check and handle half-open setups. If only entitlement consumption time is constrained, document that exact meaning.
 
-### 3.3. Trong phiên và khi thực hiện tác vụ
+### 3.3. During Sessions and When Executing Tasks
 
-Một số điều kiện chỉ áp dụng tại bước mở. Điều kiện khác phải duy trì trong suốt hoạt động, chẳng hạn kết thúc phiên không muộn hơn cuối cửa sổ công việc.
+Some conditions apply only at the open step. Other conditions must hold throughout activity, such as terminating a session no later than the end of the work window.
 
-Thao tác nhạy cảm có thể cần đánh giá riêng nếu nền tảng hỗ trợ. Không tuyên bố kiểm tra thời gian cho từng lệnh chỉ từ một kiểm tra trước khi mở shell.
+Sensitive operations may require separate evaluation if supported by the platform. Do not claim per-command time enforcement based solely on a check prior to opening a shell.
 
-### 3.4. Khi reconnect, resume hoặc gia hạn
+### 3.4. On Reconnect, Resume, or Extension
 
-Kết nối lại không nhất thiết là một phiên nghiệp vụ mới. Nó có thể quay lại shell hoặc desktop đang tồn tại.
+Reconnecting is not necessarily a new business session. It may return to an existing shell or desktop.
 
-Cần xác định điều kiện nào kiểm tra lại và deadline nào được giữ. Không tự đặt lại bộ đếm thời lượng tuyệt đối chỉ vì TCP reconnect hoặc người dùng mở lại tab.
+Define which conditions are re-checked and which deadlines are retained. Do not reset the absolute duration timer merely because of a TCP reconnect or the user reopening a tab.
 
-Gia hạn là thay đổi phạm vi thời gian và cần đi qua workflow tương ứng.
+Extension is a change of time scope and must go through the corresponding workflow.
 
-## 4. Biểu diễn khoảng thời gian một cách rõ ràng
+## 4. Representing Time Intervals Clearly
 
-### 4.1. Dùng quy ước ranh giới nhất quán
+### 4.1. Use a Consistent Boundary Convention
 
-Một quy ước hữu ích là khoảng nửa mở:
+A useful convention is the half-open interval:
 
 ~~~text
 [start, end)
 
-Được phép khi:
+Permitted when:
 start <= now < end
 ~~~
 
-Theo quy ước này:
+Under this convention:
 
-- Đúng thời điểm start: đã vào cửa sổ.
-- Ngay trước end: còn trong cửa sổ.
-- Đúng thời điểm end: đã hết cửa sổ.
+- Exactly at `start`: inside the window.
+- Immediately before `end`: still inside the window.
+- Exactly at `end`: the window has ended.
 
-Quy ước phải nhất quán giữa policy engine, gateway, giao diện và log. Nếu một nơi dùng end bao gồm còn nơi khác loại trừ, người dùng có thể nhận kết quả khó giải thích ở ranh giới.
+Conventions must be consistent across policy engine, gateway, UI, and logs. If one place uses inclusive `end` while another excludes it, users may receive hard-to-explain boundary results.
 
-Độ phân giải thời gian cũng cần rõ. Dữ liệu chỉ lưu tới giây không thể chứng minh chính xác một hành động ở cấp mili giây.
+Time resolution must also be clear. Data stored only to whole seconds cannot prove action ordering at millisecond granularity.
 
-### 4.2. Biểu diễn thời điểm cụ thể
+### 4.2. Representing Concrete Timestamps
 
-Ví dụ một khoảng công việc giả định:
+Example hypothetical work interval:
 
 ~~~text
 start = 2026-12-03T21:00:00+07:00
 end   = 2026-12-03T22:00:00+07:00
 ~~~
 
-Dấu +07:00 chỉ offset của thời điểm đó. Khi xử lý, cần parse thành thời điểm theo cơ chế phù hợp, không so sánh các chuỗi hiển thị với offset khác nhau như thể chúng có cùng thứ tự thời gian.
+The `+07:00` indicates that instant's offset. When processing, parse into instants using appropriate mechanisms rather than comparing display strings with different offsets as if they shared chronological order.
 
-Có thể lưu thời điểm chuẩn hóa và hiển thị theo múi giờ công việc. Cần giữ được thông tin đủ để đối chiếu ý định gốc của người phê duyệt.
+Normalized instants can be stored alongside display in the work time zone. Preserve enough information to verify the approver's original intent.
 
-### 4.3. Kiểm tra dữ liệu đầu vào
+### 4.3. Input Validation
 
-Không chấp nhận một cửa sổ mà:
+Reject a window that:
 
-- Thiếu múi giờ hoặc quy tắc diễn giải cần thiết.
-- End không sau start.
-- Vượt giới hạn tối đa theo policy.
-- Nằm ngoài quan hệ, nhiệm vụ hoặc cửa sổ cấp quyền được phép.
-- Có định dạng không được xử lý rõ.
-- Được client tự thay đổi sau khi đã phê duyệt.
+- Lacks a required time zone or interpretation rule.
+- Has `end` not after `start`.
+- Exceeds maximum policy limits.
+- Falls outside permitted engagement, responsibility, or authorization windows.
+- Has an unhandled format.
+- Was altered by the client after approval.
 
-Một giá trị bị thiếu không nên mặc định thành vô hạn nếu policy không cho phép.
+A missing value should not default to infinite unless policy permits.
 
-## 5. Múi giờ, lịch lặp lại và cửa sổ qua ngày
+## 5. Time Zones, Recurring Schedules, and Midnight-Crossing Windows
 
-### 5.1. Chọn múi giờ có thẩm quyền
+### 5.1. Choose an Authoritative Time Zone
 
-Một lịch “từ 09:00 đến 17:00” chưa đủ. Cần biết đó là giờ của đội vận hành, target, hợp đồng hay người yêu cầu.
+A schedule of "09:00 to 17:00" is insufficient. One must know whether that is the operations team's, target's, contract's, or requester's time.
 
-Không để múi giờ trình duyệt quyết định quyền truy cập nếu policy dùng múi giờ khác. Người dùng đổi thiết lập máy không được tự thay cửa sổ được phép.
+Do not let browser time zones determine access if policy uses another time zone. Users changing machine settings must not alter allowed windows.
 
-Với lịch theo giờ địa phương lặp lại, thường cần định danh vùng thời gian và quy tắc lịch. Với một khoảng thời gian tuyệt đối đã chốt, cần lưu các thời điểm cụ thể có thể đối chiếu.
+For recurring local-time schedules, a time zone identifier and calendar rules are usually needed. For a locked absolute interval, store concrete verifiable instants.
 
-### 5.2. Lịch lặp lại khác khoảng tuyệt đối
+### 5.2. Recurring Schedules Differ from Absolute Intervals
 
-Một policy “ngày làm việc, 09:00–17:00 theo vùng thời gian của đội” phải giải quyết:
+A policy of "business days, 09:00–17:00 in the team's time zone" must resolve:
 
-- Ngày trong tuần.
-- Ngày nghỉ hoặc lịch ngoại lệ nếu có.
-- Múi giờ áp dụng.
-- Thay đổi quy tắc thời gian của vùng.
-- Tập target và chủ thể được áp dụng.
+- Days of the week.
+- Holidays or exception calendars if any.
+- Applicable time zone.
+- Regional time rule changes.
+- Applicable targets and subjects.
 
-Không dùng cron hoặc một job tạo rule như bằng chứng duy nhất rằng mọi hành động ngoài giờ bị chặn. Điểm thực thi vẫn cần kiểm tra policy hoặc trạng thái có thẩm quyền.
+Do not rely solely on a cron job toggling a rule as proof that out-of-hours actions are blocked. Enforcement points must still check policy or authoritative state.
 
-### 5.3. Cửa sổ qua nửa đêm
+### 5.3. Windows Crossing Midnight
 
-Một cửa sổ 22:00–02:00 thường cần được hiểu là kết thúc vào ngày tiếp theo. Nếu chỉ so “giờ hiện tại lớn hơn 22 và nhỏ hơn 02” thì logic sẽ sai.
+A 22:00–02:00 window usually needs to be understood as ending on the following day. Simply checking "current hour greater than 22 and less than 02" yields broken logic.
 
-Cần xây khoảng cụ thể theo ngày neo của cửa sổ:
+Construct concrete intervals from the window's anchor date:
 
 ~~~text
-Ngày neo D:
-  start = D lúc 22:00
-  end   = D+1 lúc 02:00
+Anchor date D:
+  start = D at 22:00
+  end   = D+1 at 02:00
 ~~~
 
-Quy tắc ngày trong tuần cần nói rõ áp dụng theo ngày neo nào. Phần sau nửa đêm thuộc cửa sổ bắt đầu trước đó, không tự biến thành một lịch mới.
+Weekday rules must state which anchor date they apply to. The post-midnight portion belongs to the window that started earlier rather than turning into a brand-new schedule.
 
-### 5.4. Vùng có thay đổi giờ theo mùa
+### 5.4. Regions with Seasonal Clock Changes
 
-Ở vùng có thay đổi offset theo mùa, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần tại thời điểm chuyển đổi.
+In regions with seasonal offset shifts, a local hour may not exist or may occur twice at transitions.
 
-Policy cần xác định cách xử lý trường hợp mơ hồ hoặc không tồn tại, đồng thời kiểm chứng thư viện và nền tảng thực tế. Không giả định mọi ngày địa phương luôn có đúng 24 giờ.
+Policy must specify how ambiguous or nonexistent times are handled and verify actual libraries and platforms. Do not assume every local day has exactly 24 hours.
 
-Quy tắc vùng thời gian và cách mở rộng lịch cần được quản lý. Khi rule hoặc dữ liệu vùng thay đổi, phải đánh giá ảnh hưởng tới cửa sổ tương lai thay vì âm thầm đổi phạm vi đã duyệt.
+Time zone rules and schedule expansion must be governed. When rules or zone data change, assess impact on future windows rather than silently shifting approved scope.
 
-## 6. Kết hợp nhiều điều kiện theo thời gian
+## 6. Combining Multiple Time Conditions
 
-### 6.1. Chỉ kết hợp các giới hạn có cùng ý nghĩa
+### 6.1. Combine Only Limits Sharing the Same Meaning
 
-Nếu một hành động cần đồng thời nằm trong nhiều khoảng, khoảng hợp lệ là phần giao của chúng.
+If an action must fall within multiple intervals simultaneously, the valid interval is their intersection.
 
-Với những khoảng cùng áp dụng cho việc mở phiên:
+For intervals applying together to session open:
 
 ~~~text
-S = max(các thời điểm bắt đầu áp dụng cho mở phiên)
-E = min(các thời điểm kết thúc áp dụng cho mở phiên)
+S = max(start times applicable to session open)
+E = min(end times applicable to session open)
 
-Có thể mở khi:
+Can open when:
 S <= now < E
 
-Nếu S >= E:
-không tồn tại khoảng hợp lệ.
+If S >= E:
+no valid interval exists.
 ~~~
 
-Các điều kiện không phải thời gian vẫn phải đạt.
+Non-time conditions must still be satisfied.
 
-Không đưa một giới hạn chỉ kiểm tra tại bước mở vào công thức kết thúc phiên đang chạy mà chưa có policy cho phép. Ví dụ, hạn tiêu thụ quyền mở không tự là deadline của phiên đã mở hợp lệ.
+Do not put a limit checked only at open into the termination formula for a running session unless policy authorizes it. For example, the consumption deadline for a launch privilege is not automatically the deadline of an already validly opened session.
 
-### 6.2. Thời lượng phiên và deadline tuyệt đối
+### 6.2. Session Duration and Absolute Deadlines
 
-Giả sử policy yêu cầu phiên không vượt cửa sổ công việc và grant có một mốc kết thúc hoạt động riêng:
+Suppose policy requires a session not to exceed the work window and a grant has a separate active-end milestone:
 
 ~~~text
 session_deadline =
@@ -206,161 +206,161 @@ session_deadline =
   )
 ~~~
 
-Chỉ đưa vào công thức những giới hạn thực sự áp dụng trong lúc phiên hoạt động. Nếu một loại grant không có semantics grant_active_until như trên, không tự suy ra từ một trường hết hạn khác.
+Include in the formula only limits that actually apply while the session is active. If a grant type lacks that `grant_active_until` semantics, do not infer it from another expiration field.
 
-Nếu deadline không sau mốc bắt đầu hợp lệ, không mở phiên rồi lập tức coi đó là một phiên được cấp bình thường.
+If the deadline is not after the valid start point, do not open the session and treat it as a normally granted session.
 
-### 6.3. Idle timeout là giới hạn khác
+### 6.3. Idle Timeout Is a Different Limit
 
-Idle timeout thường phụ thuộc một mốc hoạt động được định nghĩa:
+Idle timeout usually depends on a defined activity milestone:
 
 ~~~text
 idle_deadline = last_qualifying_activity + max_idle_duration
 ~~~
 
-Cần xác định “hoạt động” gồm input của người dùng, output từ target, keepalive hay loại sự kiện nào. Tùy nền tảng, các loại đó có thể được xử lý khác nhau.
+Define whether "activity" comprises user input, target output, keepalives, or which event types. Depending on the platform, those may be handled differently.
 
-Một luồng output liên tục không nhất thiết thể hiện người dùng đang hiện diện. Ngược lại, một tác vụ dài ít output có thể vẫn hợp lệ. Policy cần cân nhắc công việc và khả năng quan sát thay vì mặc định một bộ đếm phù hợp mọi giao thức.
+Continuous output does not necessarily indicate user presence. Conversely, a long-running low-output task may still be valid. Policy should weigh the work and observability rather than assuming one timer fits all protocols.
 
-Dù có hoạt động, giới hạn tuyệt đối vẫn phải được áp dụng nếu policy yêu cầu.
+Even with activity, absolute limits must still be enforced if required by policy.
 
-## 7. Ví dụ phân biệt hạn mở với hạn chạy phiên
+## 7. Example Distinguishing Open Deadline from Session Run Deadline
 
-Giả sử một policy minh họa có:
-
-~~~text
-Cửa sổ công việc:       [21:00, 22:00)
-Khoảng dùng quyền mở:  [21:10, 21:20)
-Thời lượng phiên tối đa: 30 phút
-MFA khi mở: không cũ hơn 5 phút
-Múi giờ hiển thị: UTC+07:00
-~~~
-
-Trong ví dụ này, “khoảng dùng quyền mở” chỉ ràng buộc mốc mở được policy xác định; nó không trực tiếp là hạn kết thúc phiên.
-
-### 7.1. Mở lúc 21:19:30
-
-Nếu mọi điều kiện khác đạt và mốc mở được xác nhận lúc 21:19:30:
+Suppose an illustrative policy has:
 
 ~~~text
-Giới hạn theo thời lượng: 21:49:30
-Giới hạn cửa sổ:         22:00:00
-Deadline của phiên:      21:49:30
+Work window:             [21:00, 22:00)
+Launch privilege window: [21:10, 21:20)
+Max session duration:    30 minutes
+MFA at open:             no older than 5 minutes
+Display time zone:       UTC+07:00
 ~~~
 
-Đến 21:20, quyền mở không còn được dùng cho một lần mở mới. Phiên đã mở hợp lệ không tự phải kết thúc lúc đó theo semantics của ví dụ.
+In this example, the "launch privilege window" constrains only the open milestone defined by policy; it is not directly the session end deadline.
 
-Nếu yêu cầu nghiệp vụ muốn mọi phiên đều dừng lúc 21:20, policy phải biểu diễn một giới hạn hoạt động tương ứng.
+### 7.1. Opening at 21:19:30
 
-### 7.2. Yêu cầu mở đúng 21:20:00
-
-Với quy ước khoảng nửa mở, yêu cầu không còn nằm trong khoảng dùng quyền mở. Việc credential còn hạn hoặc cửa sổ công việc chưa kết thúc không làm quyền mở hết hạn trở lại hợp lệ.
-
-Nếu xử lý kết nối kéo dài qua ranh giới, cần áp dụng đúng mốc kiểm tra đã định, không lấy giờ client gửi để thay cho giờ gateway xác nhận.
-
-### 7.3. Một yêu cầu khác được duyệt mở lúc 21:50
-
-Giả sử có một quyền mở khác hợp lệ cho thời điểm đó:
+If all other conditions pass and the open milestone is confirmed at 21:19:30:
 
 ~~~text
-Giới hạn theo thời lượng: 22:20
-Giới hạn cửa sổ:         22:00
-Deadline của phiên:      22:00
+Duration limit:   21:49:30
+Window limit:     22:00:00
+Session deadline: 21:49:30
 ~~~
 
-Phiên chỉ có thể hoạt động tới cuối cửa sổ. Không cấp trọn 30 phút rồi kéo dài ngoài phạm vi công việc đã duyệt.
+At 21:20, the launch privilege can no longer be used for a new open. An already validly opened session does not automatically terminate then under this example's semantics.
 
-Đây là tình huống thay thế với quyền mở khác, không phải tái sử dụng một quyền một lần đã được tiêu thụ trước đó.
+If business requirements demand all sessions stop at 21:20, policy must express a corresponding active-execution limit.
 
-## 8. Kiến trúc quyết định và thực thi
+### 7.2. Requesting Open Exactly at 21:20:00
+
+Under the half-open interval convention, the request is no longer within the launch privilege window. Valid credentials or an unfinished work window do not make an expired launch privilege valid again.
+
+If connection setup spans a boundary, apply the exact defined checkpoint rather than taking client-sent time instead of gateway-confirmed time.
+
+### 7.3. Another Request Approved to Open at 21:50
+
+Suppose another launch privilege is valid for that time:
+
+~~~text
+Duration limit:   22:20
+Window limit:     22:00
+Session deadline: 22:00
+~~~
+
+The session can operate only until the end of the window. Do not grant a full 30 minutes extending beyond approved work scope.
+
+This is an alternative scenario with a separate launch privilege, not reusing a single-use privilege consumed earlier.
+
+## 8. Decision and Enforcement Architecture
 
 ~~~mermaid
 flowchart LR
-    U["Yêu cầu có danh tính, target và action"] --> P["Điểm đánh giá policy"]
-    T["Nguồn thời gian được quản lý"] --> P
-    A["Entitlement, phê duyệt và lịch"] --> P
-    P --> G["Grant hoặc quyền mở có phạm vi"]
-    G --> E["Gateway hoặc điểm thực thi"]
+    U["Request with identity, target, and action"] --> P["Policy evaluation point"]
+    T["Governed time source"] --> P
+    A["Entitlement, approval, and schedule"] --> P
+    P --> G["Scoped grant or launch entitlement"]
+    G --> E["Gateway or enforcement point"]
     T --> E
-    E --> R["Target và quyền hiệu lực"]
-    E --> L["Bằng chứng phiên và hết hạn"]
+    E --> R["Target and effective privileges"]
+    E --> L["Session and expiration evidence"]
     R --> L
-    S["Timer và cơ chế đối chiếu"] --> E
+    S["Timer and reconciliation mechanism"] --> E
 ~~~
 
-Các vai trò có thể nằm trong nhiều thành phần:
+Roles may reside across multiple components:
 
-- **Điểm đánh giá policy** xác định điều kiện và kết quả tại một thời điểm.
-- **Grant hoặc quyền mở** mang phạm vi đã được cấp.
-- **Điểm thực thi** kiểm tra quyền và áp dụng hành động.
-- **Timer** hỗ trợ xử lý đúng deadline.
-- **Cơ chế đối chiếu** phát hiện phần đã trễ hoặc bỏ lỡ.
-- **Target** thực thi quyền và có thể có vòng đời phiên riêng.
+- **Policy evaluation point** determines conditions and outcomes at a point in time.
+- **Grant or launch entitlement** carries granted scope.
+- **Enforcement point** checks privileges and applies actions.
+- **Timer** assists in handling exact deadlines.
+- **Reconciliation mechanism** detects delayed or missed expirations.
+- **Target** executes privileges and may have its own session lifecycle.
 
-Một job đến giờ xóa grant là cơ chế hỗ trợ, không nên là hàng rào duy nhất cho việc ngăn dùng grant quá hạn. Nếu job bị chậm, điểm thực thi vẫn cần hiểu thời hạn theo thiết kế.
+A scheduled job deleting expired grants is a supporting mechanism, not the sole barrier preventing overdue grant usage. If the job runs late, enforcement points must still understand expiration by design.
 
-Tương tự, token có trường thời hạn không giúp ích nếu bên nhận không kiểm tra hoặc dùng semantics không đúng.
+Similarly, a token with an expiration field helps little if recipients do not check it or use incorrect semantics.
 
-## 9. Nguồn thời gian và độ lệch đồng hồ
+## 9. Time Sources and Clock Skew
 
-### 9.1. Không tin thời gian do client tự khai
+### 9.1. Do Not Trust Client-Declared Time
 
-Client có thể gửi thời điểm yêu cầu để hỗ trợ giao diện và đối chiếu, nhưng quyền phải được quyết định bằng nguồn thời gian có thẩm quyền theo kiến trúc.
+Clients can send request timestamps to assist UI and correlation, but access must be decided using authoritative time sources per architecture.
 
-Người dùng đổi đồng hồ laptop không được tự làm token hoặc grant hợp lệ lâu hơn.
+Users changing laptop clocks must not make tokens or grants stay valid longer.
 
-### 9.2. Quản lý chênh lệch giữa các thành phần
+### 9.2. Managing Skew Between Components
 
-Policy engine, gateway, nguồn xác thực và target có thể dùng các đồng hồ khác nhau. Cần quản lý đồng bộ, đo lệch và xác định hành vi khi không tin cậy thời gian.
+The policy engine, gateway, authentication source, and target may use different clocks. Manage synchronization, measure skew, and define behavior when time is untrusted.
 
-Nếu cho phép một mức lệch, phải hiểu nó tác động tới cả ranh giới bắt đầu và kết thúc. Không âm thầm cộng thêm khoảng “ân hạn” vào mọi deadline.
+If a tolerance margin is permitted, understand its effect on both start and end boundaries. Do not silently add a "grace period" to every deadline.
 
-Với cửa sổ nghiêm ngặt, việc mở rộng ranh giới có thể trái mục tiêu. Có thể cần một cách xử lý bảo thủ hoặc từ chối trong tình huống không xác minh được, theo policy đã xác định.
+For strict windows, widening boundaries may violate intent. Conservative handling or denial during unverifiable states may be required per defined policy.
 
-### 9.3. Thời điểm lịch và đo khoảng thời gian
+### 9.3. Calendar Time vs. Elapsed Duration Measurement
 
-Thời điểm tuyệt đối cần để phối hợp cửa sổ giữa hệ thống. Đồng hồ đơn điệu có thể hỗ trợ đo thời lượng trong một tiến trình mà không bị một số thay đổi của đồng hồ lịch làm sai bộ đếm.
+Absolute instants are needed to coordinate windows across systems. Monotonic clocks can help measure durations within one process without wall-clock jumps skewing counters.
 
-Tuy nhiên, giá trị đơn điệu của một tiến trình không tự dùng được trên node khác hoặc sau restart. Cần thiết kế cách khôi phục deadline bền vững và đối chiếu với thời gian được quản lý.
+However, a process's monotonic value cannot be used across nodes or after restarts. Design durable deadline persistence and reconciliation against governed time.
 
-Không để chỉnh lùi đồng hồ hoặc failover vô tình kéo dài một phiên vô hạn.
+Do not let backward clock adjustments or failovers accidentally extend a session indefinitely.
 
-## 10. Grant, token và credential
+## 10. Grants, Tokens, and Credentials
 
-### 10.1. Gắn thời gian với đúng phạm vi
+### 10.1. Bind Time to Exact Scope
 
-Quyền mở phiên cần ràng buộc các dữ kiện liên quan, chẳng hạn:
+Session-open privileges should bind relevant facts, such as:
 
 ~~~text
-Chủ thể
-Target và account hoặc role
-Action được cấp
-Thời điểm bắt đầu và hết hiệu lực
-Số lần sử dụng nếu có
-Yêu cầu hoặc phê duyệt liên quan
-Phiên bản policy hoặc điều kiện cần đối chiếu
+Subject
+Target and account or role
+Granted action
+Start and expiration instants
+Usage count if any
+Related request or approval
+Policy version or conditions to reconcile
 ~~~
 
-Bên nhận cần xác minh tính hợp lệ theo cơ chế của hệ thống. Client không được tự đổi timestamp hoặc target để mở rộng quyền.
+Recipients must verify validity using system mechanisms. Clients must not modify timestamps or targets to expand privileges.
 
-### 10.2. Hạn token khác hạn phiên
+### 10.2. Token Expiration Differs from Session Expiration
 
-Token hết hạn có thể ngăn yêu cầu mới nếu bên nhận kiểm tra đúng. Phiên đã hình thành có thể có trạng thái và deadline riêng.
+An expired token can block new requests if the recipient checks properly. An already-established session may have its own state and deadline.
 
-Nếu mục tiêu là dừng phiên tại một thời điểm, phải có cơ chế áp dụng deadline đó ở lớp phiên hoặc target phù hợp. Không chỉ gắn thời hạn vào token rồi suy ra mọi hoạt động đã dừng.
+If the goal is stopping the session at a point in time, mechanisms must enforce that deadline at the appropriate session or target layer. Do not merely attach an expiration to a token and infer all activity stopped.
 
-### 10.3. Hạn credential khác hạn grant
+### 10.3. Credential Expiration Differs from Grant Expiration
 
-Một grant PAM hết hạn chưa làm mật khẩu tĩnh tự đổi. Một chứng thư SSH hết hạn thường ảnh hưởng xác thực mới theo kiểm tra của server, không tự bảo đảm shell hiện hữu bị kết thúc.
+An expired PAM grant does not automatically rotate a static password. An expired SSH certificate usually affects new authentications per server checks rather than guaranteeing existing shells terminate.
 
-Nếu người dùng đã nhận secret, việc hết checkout không tự lấy lại bản sao. Cần xử lý vòng đời credential, nơi chấp nhận và đường dùng ngoài PAM theo thiết kế.
+If a user already received a secret, checkout expiration does not retrieve their copy. Handle credential lifecycles, acceptance points, and off-PAM paths by design.
 
-Thời gian ngắn có thể giảm thời gian phơi lộ của một khả năng truy cập, nhưng không thay kiểm soát phạm vi hoặc kế hoạch thu hồi.
+Short lifetimes reduce exposure windows for an access capability, but do not replace scope controls or revocation plans.
 
-## 11. Policy minh họa
+## 11. Illustrative Policy
 
 ~~~yaml
-# Mã giả mô tả ý định, không phải cấu hình của một sản phẩm.
+# Pseudocode expressing intent, not a product configuration.
 policy:
   id: production-diagnostics-time-example
   subject_group: approved-diagnostics-engineers
@@ -393,171 +393,171 @@ policy:
     record_deadline_and_action_results: true
 ~~~
 
-Các con số chỉ là ví dụ. Tên verified_session_open cần được ánh xạ thành một sự kiện cụ thể mà hệ thống thực sự xác nhận được.
+Numbers are merely examples. `verified_session_open` must map to a concrete event the system can genuinely confirm.
 
-Nếu sản phẩm chỉ kiểm tra khi nhận yêu cầu, không thể tuyên bố đã thực thi điều kiện “xác nhận mở trước hạn” mà không có thiết kế bổ sung. Nếu khả năng kết thúc phiên ở đích có giới hạn, cần ghi đúng phạm vi của deadline_action.
+If a product checks only upon receiving the request, one cannot claim enforcement of "open confirmed before deadline" without additional design. If target session termination has limitations, document the exact scope of `deadline_action`.
 
-Các điều kiện danh tính, quyền, phê duyệt, target và credential vẫn cần được đánh giá ngoài phần thời gian trong ví dụ.
+Identity, privilege, approval, target, and credential conditions must still be evaluated beyond the time portion in the example.
 
-## 12. Gia hạn và thay đổi policy
+## 12. Extensions and Policy Changes
 
-### 12.1. Gia hạn là thay đổi phạm vi
+### 12.1. Extensions Are Scope Changes
 
-Một người dùng đang làm việc có thể cần thêm thời gian, nhưng yêu cầu đó phải được đánh giá theo workflow đã định.
+An active user may need more time, but that request must be evaluated per defined workflow.
 
-Cần xác định:
+Specify:
 
-- Ai được đề nghị và ai có thẩm quyền chấp thuận.
-- Có thay target, role hoặc loại tác vụ không.
-- Điều kiện MFA và phê duyệt có cần cập nhật không.
-- Deadline mới áp dụng cho phiên nào.
-- Việc gia hạn đã được thực thi và ghi nhận chưa.
+- Who may request and who holds approval authority.
+- Whether target, role, or task type changes.
+- Whether MFA and approval conditions need refreshing.
+- Which session receives the new deadline.
+- Whether extension has been enforced and recorded.
 
-Không để client gửi keepalive hoặc reconnect trở thành cách gia hạn ngầm.
+Do not let client keepalives or reconnects act as silent extensions.
 
-### 12.2. Không sửa lịch sử phê duyệt
+### 12.2. Do Not Overwrite Approval History
 
-Nếu thời gian đã được phê duyệt thay đổi, cần lưu phiên bản hoặc lịch sử tương đương. Người kiểm tra phải biết cửa sổ nào được cấp ban đầu và ai cho phép thay đổi.
+If approved time changes, retain versions or equivalent history. Auditors must know which window was originally granted and who authorized changes.
 
-Không sửa một timestamp cũ rồi làm mất dấu việc phiên đã từng vượt phạm vi trước khi được gia hạn.
+Do not overwrite an old timestamp and erase evidence that a session exceeded its prior scope before extension.
 
-### 12.3. Policy chặt hơn hoặc rộng hơn
+### 12.3. Tighter or Looser Policies
 
-Khi policy thay đổi, cần có quy tắc cho grant đã phát hành và phiên đang mở.
+When policies change, define rules for issued grants and open sessions.
 
-Một thay đổi mở rộng không nên tự kéo dài mọi grant cũ nếu không có cơ chế cho phép. Một thay đổi thu hẹp cũng không tự tác động tức thời tới mọi target nếu chưa có luồng thực thi.
+A loosening change should not automatically extend old grants without an authorizing mechanism. A tightening change also does not instantaneously affect every target without an enforcement flow.
 
-Cần xác định thời điểm có hiệu lực, điểm kiểm tra lại, độ trễ và cách xử lý phần chưa xác nhận.
+Define effective times, re-check points, latency, and handling for unconfirmed items.
 
-### 12.4. Đồng thời giữa hết hạn và gia hạn
+### 12.4. Races Between Expiration and Extension
 
-Nếu timer đang kết thúc phiên trong lúc một quyết định gia hạn được xử lý, cần cơ chế giữ trạng thái nhất quán.
+If a timer is terminating a session while an extension decision is processed, mechanisms are needed to keep state consistent.
 
-Có thể cần phiên bản grant hoặc cập nhật có điều kiện theo khả năng hệ thống. Một callback cũ không được tự đóng phiên bằng deadline đã được thay hợp lệ; ngược lại, một phản hồi gia hạn đến muộn không tự mở lại phiên đã thu hồi theo một quyết định khác.
+Grant versions or conditional updates may be needed per system capabilities. An old callback must not close a session using a validly superseded deadline; conversely, a delayed extension response must not reopen a session revoked by another decision.
 
-Không dùng cách “lần ghi cuối thắng” nếu nó bỏ qua thẩm quyền hoặc trạng thái hiện tại.
+Do not use "last write wins" if it ignores authority or current state.
 
-## 13. Cửa sổ cấm, ngoại lệ và tình huống khẩn cấp
+## 13. Blackout Windows, Exceptions, and Emergencies
 
-Lịch cho phép có thể giao với thời gian cấm thay đổi, bảo trì khác hoặc một lệnh hạn chế đang hiệu lực.
+Allowed schedules may intersect change freezes, other maintenance, or active restrictions.
 
-Policy cần định nghĩa cách kết hợp. Ví dụ, một tổ chức có thể quy định cửa sổ cấm chặn hoạt động thường lệ, còn ngoại lệ cần thẩm quyền và phạm vi riêng. Không mặc định mọi policy engine đều có cùng thứ tự ưu tiên.
+Policy must define combining rules. For example, an organization may specify that blackout windows block routine operations while exceptions require separate authority and scope. Do not assume all policy engines share the same precedence.
 
-Một ngoại lệ theo thời gian cần có:
+A time-based exception needs:
 
-- Lý do và công việc.
-- Chủ thể và target.
-- Role hoặc tác vụ.
-- Thời điểm bắt đầu và kết thúc.
-- Người có thẩm quyền.
-- Các điều kiện bổ sung và bằng chứng.
-- Cách đóng quyền sau sử dụng.
+- Reason and task.
+- Subject and target.
+- Role or operation.
+- Start and end times.
+- Authorizing party.
+- Additional conditions and evidence.
+- How access closes after use.
 
-Nếu dùng break-glass, ghi đúng đây là một luồng khẩn cấp theo policy. Không sửa lịch thông thường để mọi hoạt động cùng được mở rộng, rồi quên khôi phục.
+If break-glass is used, record it accurately as an emergency path per policy. Do not edit regular schedules so all operations expand together, and then forget to restore them.
 
-Hết thời gian ngoại lệ cần có cả kiểm tra tại điểm sử dụng và xử lý phần quyền đã cấp, tùy semantics của hệ thống.
+When exceptions expire, enforce checks at usage points and handle granted privileges per system semantics.
 
-## 14. Thực thi hết hạn trong hệ thống phân tán
+## 14. Enforcing Expiration in Distributed Systems
 
-### 14.1. Timer có thể chậm hoặc bị mất
+### 14.1. Timers Can Lag or Be Lost
 
-Restart, failover, hàng đợi hoặc gián đoạn mạng có thể làm một tác vụ hết hạn xử lý muộn.
+Restarts, failovers, queues, or network interruptions can delay expiration handling.
 
-Cần có khả năng khôi phục deadline đã lưu và đối chiếu các phiên quá hạn. Không tính lại “30 phút từ bây giờ” sau restart cho một phiên đã chạy từ trước.
+Stored deadlines must be recoverable and overdue sessions reconciled. Do not recalculate "30 minutes from now" after a restart for a session already running beforehand.
 
-Điểm cấp và mở phiên cũng cần kiểm tra thời hạn để một scheduler chậm không tiếp tục cho phép quyền mới trái policy.
+Issuance and session-open points must also check expirations so a lagging scheduler does not keep granting overdue access against policy.
 
-### 14.2. Hết hạn khi control plane mất kết nối
+### 14.2. Expiration When Control Plane Disconnects
 
-Gateway hoặc target có thể còn hoạt động khi control plane không tới được. Cần xác định:
+A gateway or target may keep operating when the control plane is unreachable. Determine:
 
-- Deadline và điều kiện nào đã được chuyển tới điểm thực thi.
-- Điểm đó có thể tự áp dụng không.
-- Có được mở phiên mới từ dữ liệu đã cache không.
-- Trạng thái revoke được tiếp nhận thế nào sau khi kết nối lại.
-- Bằng chứng được giữ và chuyển tiếp ra sao.
+- Which deadlines and conditions were pushed to the enforcement point.
+- Whether that point can enforce them autonomously.
+- Whether new sessions may open from cached data.
+- How revocation state is ingested upon reconnection.
+- How evidence is buffered and forwarded.
 
-Không mặc định mọi phiên đều dừng hoặc mọi phiên đều được tiếp tục vô hạn.
+Do not assume either that every session stops or that every session continues indefinitely.
 
-### 14.3. Kết quả hết hạn theo từng lớp
+### 14.3. Expiration Outcomes by Layer
 
-Một báo cáo có thể phân biệt:
+A report can distinguish:
 
 ~~~text
-Grant: hết hiệu lực, không cấp yêu cầu mới.
-Quyền mở phiên: không còn sử dụng được.
-Gateway: đã chặn tương tác và thực hiện kết thúc.
-Target: đã xác nhận logoff hoặc còn chờ xác nhận.
-Tác vụ nền: trạng thái riêng theo phạm vi quan sát.
-Credential: xử lý theo vòng đời tương ứng.
+Grant: expired, no new requests granted.
+Session launch entitlement: no longer usable.
+Gateway: blocked interaction and executed termination.
+Target: logoff confirmed or awaiting confirmation.
+Background tasks: separate status per observability scope.
+Credentials: handled per corresponding lifecycle.
 ~~~
 
-Đóng một luồng mạng không đảo ngược thay đổi đã xảy ra. Nó cũng có thể chưa dừng một tác vụ đã tách khỏi phiên.
+Closing a network stream does not reverse changes already made. Nor may it stop tasks detached from the session.
 
-Nếu mục tiêu cần kết thúc ở đích, phải có cách thực thi và xác nhận phù hợp. Khi chưa có, ghi PENDING hoặc UNKNOWN thay vì gộp vào PASS.
+If the goal requires target termination, appropriate enforcement and confirmation mechanisms are needed. Where unavailable, mark `PENDING` or `UNKNOWN` rather than rolling into `PASS`.
 
-## 15. Bằng chứng và xử lý sự cố thời gian
+## 15. Evidence and Time Incident Handling
 
-Mỗi quyết định quan trọng nên có thể đối chiếu:
+Each significant decision should be reconcilable against:
 
-- Thời điểm đánh giá và nguồn thời gian.
-- Múi giờ hoặc cách chuẩn hóa.
-- Policy và phiên bản áp dụng.
-- Các khoảng hoặc deadline liên quan.
-- Chủ thể, target và action.
-- Kết quả cùng lý do.
-- Deadline thực tế của grant hoặc phiên.
-- Hành động hết hạn và thời điểm được xác nhận.
-- Thay đổi, gia hạn và phần còn chưa rõ.
+- Evaluation instant and time source.
+- Time zone or normalization method.
+- Applicable policy and version.
+- Relevant intervals or deadlines.
+- Subject, target, and action.
+- Outcome with reason.
+- Actual grant or session deadline.
+- Expiration action and confirmation timestamp.
+- Changes, extensions, and remaining unknowns.
 
-Không cần lưu secret hoặc token đầy đủ để chứng minh điều kiện thời gian. Dùng ID có thể liên kết các nguồn dữ liệu trong phạm vi được kiểm soát.
+Full secrets or tokens need not be stored to prove time conditions. Use IDs linking controlled data sources.
 
-Khi có tranh chấp “người dùng vào trước giờ hết hạn”, cần phân biệt thời điểm nhấn nút, nhận yêu cầu, tiêu thụ quyền, xác thực tới target và xác nhận mở. Đối chiếu đúng mốc mà policy quy định.
+When disputing "the user entered before expiration," distinguish button click, request receipt, entitlement consumption, target authentication, and open confirmation. Reconcile against the exact milestone specified by policy.
 
-Nếu clock hoặc timezone bị cấu hình sai, không chỉ sửa giờ rồi bỏ lịch sử. Cần đánh giá quyết định nào có thể bị ảnh hưởng, giữ dữ liệu cần thiết và xác định phần phải xử lý lại.
+If a clock or time zone was misconfigured, do not merely fix the clock and discard history. Assess which decisions may have been affected, preserve needed data, and identify items requiring remediation.
 
-## 16. Kiểm chứng các ranh giới và tình huống lỗi
+## 16. Verifying Boundaries and Failure Cases
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Confirm |
 |---|---|
-| Ngay trước start | Không dùng quyền nếu chưa tới mốc cho phép |
-| Đúng start | Được đánh giá trong cửa sổ theo quy ước |
-| Ngay trước end | Được đánh giá theo mốc và độ phân giải đã định |
-| Đúng end | Không còn trong khoảng nửa mở |
-| Client đổi đồng hồ hoặc múi giờ | Không thay quyền theo nguồn thời gian có thẩm quyền |
-| Cùng thời điểm hiển thị bằng offset khác | Kết quả nhất quán sau chuẩn hóa |
-| Cửa sổ qua nửa đêm | Đúng ngày neo và ngày kết thúc |
-| Giờ địa phương mơ hồ hoặc không tồn tại | Hành vi theo policy và thư viện được kiểm chứng |
-| Yêu cầu chờ xử lý qua deadline | Không dùng giờ gửi thay mốc đánh giá thực tế |
-| MFA cũ nhưng token mới | Kiểm tra đúng độ mới xác thực |
-| Hạn mở đã qua nhưng phiên mở hợp lệ còn thời lượng | Xử lý đúng semantics của hai giới hạn |
-| Mở muộn gần cuối cửa sổ | Không vượt deadline hoạt động |
-| Reconnect hoặc failover | Không tự đặt lại giới hạn tuyệt đối |
-| Scheduler xử lý chậm | Không tiếp tục cấp mới trái thời hạn |
-| Restart giữa phiên | Khôi phục deadline cũ, không cấp thêm thời gian ngầm |
-| Gia hạn đồng thời timer hết hạn | Kết quả nhất quán theo phiên bản và thẩm quyền |
-| Credential hết hạn nhưng phiên còn hoạt động | Không suy rằng đã dừng mọi hoạt động |
-| Kết thúc gateway nhưng target chưa rõ | Giữ trạng thái riêng cho phần chưa xác nhận |
+| Just before start | No privilege use before allowed milestone |
+| Exactly at start | Evaluated inside window per convention |
+| Just before end | Evaluated per defined checkpoint and resolution |
+| Exactly at end | No longer inside half-open interval |
+| Client changes clock or time zone | Access unchanged per authoritative time source |
+| Same instant displayed with different offsets | Consistent outcome after normalization |
+| Midnight-crossing window | Correct anchor date and end date |
+| Ambiguous or nonexistent local time | Verified behavior per policy and library |
+| Request pending past deadline | Submission time not substituted for actual evaluation time |
+| Stale MFA with fresh token | Authentication freshness checked accurately |
+| Launch deadline passed while validly opened session has duration left | Both limits' semantics handled properly |
+| Late open near end of window | Does not exceed active-work deadline |
+| Reconnect or failover | Does not reset absolute limit |
+| Lagging scheduler | Does not keep issuing overdue grants |
+| Mid-session restart | Restores old deadline, grants no silent extra time |
+| Extension racing expiration timer | Consistent outcome per version and authority |
+| Credential expired while session still active | Do not infer all activity stopped |
+| Gateway terminated while target unclear | Separate state kept for unconfirmed portion |
 
-Các kiểm chứng cần dùng thời gian, identity và tài nguyên trong phạm vi được phép. Có thể dùng mô phỏng hoặc môi trường thử nghiệm để kiểm tra ranh giới; không chỉnh đồng hồ production chỉ để tái hiện một trường hợp.
+Verification must use authorized times, identities, and resources. Simulations or test environments can validate boundaries; do not alter production clocks solely to reproduce a test case.
 
-Chỉ số có thể theo dõi gồm quyết định ngoài cửa sổ, độ trễ từ deadline tới kết quả thực thi, phiên bị kéo dài sau reconnect, grant quá hạn còn được dùng và hành động hết hạn còn chờ xác nhận.
+Metrics to track include out-of-window decisions, lag from deadline to enforcement outcome, sessions extended after reconnect, overdue grants still used, and expiration actions awaiting confirmation.
 
-Số grant có timestamp không đủ để chứng minh policy hiệu quả. Cần kiểm chứng hành vi tại điểm sử dụng và kết quả khi hết thời gian.
+Counts of grants with timestamps do not suffice to prove policy effectiveness. Behavior at usage points and outcomes upon expiration must be verified.
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-Một vendor được phê duyệt công việc từ 22:00 đến 02:00 hôm sau. Quyền mở phiên chỉ dùng trong 10 phút đầu; phiên tối đa 60 phút. Hệ thống chỉ kiểm tra thời gian lúc gửi yêu cầu. Khi reconnect, gateway đặt lại bộ đếm 60 phút. Một job chạy định kỳ xóa grant hết hạn nhưng không theo dõi phiên tại target.
+A vendor is approved for work from 22:00 to 02:00 the next day. Session launch privileges are usable only in the first 10 minutes; maximum session duration is 60 minutes. The system checks time only at request submission. Upon reconnect, the gateway resets the 60-minute counter. A periodic job deletes expired grants without tracking sessions on targets.
 
-Hãy xác định:
+Identify:
 
-1. Múi giờ và ngày neo cần được ghi thế nào?
-2. Hạn mở, cửa sổ công việc và thời lượng phiên có ý nghĩa khác nhau ra sao?
-3. Một yêu cầu chờ lâu nên được đánh giá lại tại mốc nào?
-4. Reconnect có được đặt lại deadline không?
-5. Nếu phiên bắt đầu gần 02:00, thời điểm kết thúc phải tính thế nào?
-6. Xóa grant đã và chưa chứng minh điều gì?
-7. Cần cơ chế nào khi scheduler, gateway hoặc control plane gián đoạn?
-8. Bằng chứng nào giúp đối chiếu một quyết định tại ranh giới hết hạn?
+1. How time zone and anchor date should be recorded.
+2. How launch limit, work window, and session duration differ in meaning.
+3. At which milestones a long-pending request should be re-evaluated.
+4. Whether reconnect should reset the deadline.
+5. If a session starts near 02:00, how its end time must be calculated.
+6. What deleting the grant proves and does not prove.
+7. What mechanisms are needed when scheduler, gateway, or control plane experiences disruption.
+8. What evidence helps reconcile a decision at an expiration boundary.
 
-Một thiết kế có thể kiểm tra được phải nêu rõ khoảng thời gian, mốc đánh giá, nguồn thời gian, lớp thực thi và kết quả hết hạn. Khi các khái niệm này được tách rõ, policy mới giới hạn đúng cả khả năng nhận quyền và thời gian sử dụng đặc quyền theo ý định.
+A testable design must explicitly state time intervals, evaluation milestones, time sources, enforcement layers, and expiration outcomes. Only when these concepts are separated cleanly does policy accurately restrict both privilege issuance and duration of privileged use as intended.

@@ -1,226 +1,226 @@
-# Kiểm thử restore
+# Restore Testing
 
-Một bản backup chỉ có giá trị khi tổ chức có thể khôi phục nó đúng lúc, đúng phạm vi và vẫn bảo vệ được bí mật mật mã. Trong hệ thống quản lý khóa, kiểm thử restore phải chứng minh nhiều thành phần hoạt động cùng nhau: key material hoặc key object trong KMS/HSM, metadata và chính sách truy cập, khóa dữ liệu được bọc (DEK), ciphertext, cấu hình ứng dụng và trạng thái vòng đời của khóa. Chỉ xác nhận rằng tệp backup tồn tại hoặc lệnh backup trả về thành công chưa chứng minh hệ thống có thể giải mã dữ liệu sau sự cố.
+A backup is only valuable when an organization can restore it at the right time, within the right scope, and while continuing to protect cryptographic secrets. In a key management system, restore testing must demonstrate that multiple components work together: key material or key objects in the KMS/HSM, metadata and access policies, wrapped data encryption keys (DEKs), ciphertext, application configuration, and key lifecycle state. Merely confirming that a backup file exists or that a backup command returned success does not prove the system can decrypt data after an incident.
 
-Kiểm thử restore là hoạt động phục hồi có kiểm soát từ một bản backup đã chọn vào môi trường được phép, sau đó xác minh tính toàn vẹn, khả năng sử dụng và các ràng buộc bảo mật. Hoạt động này nối trực tiếp với toàn bộ vòng đời khóa: tạo và cấp phát khóa, lưu trữ trong KMS/HSM, sử dụng để mã hóa hoặc ký, rotation, revocation, thu hồi quyền và hủy vật liệu khóa. Mục tiêu là khôi phục dịch vụ khi cần mà không vô tình đưa một khóa hết hạn, đã thu hồi hoặc bị compromise trở lại trạng thái hoạt động.
+Restore testing is the controlled recovery from a selected backup into an authorized environment, followed by verification of integrity, usability, and security constraints. This activity connects directly to the entire key lifecycle: key generation and provisioning, storage in KMS/HSM, usage for encryption or signing, rotation, revocation, permission revocation, and key material destruction. The goal is to restore service when needed without accidentally returning an expired, revoked, or compromised key to an active state.
 
-## 1. Vì sao phải kiểm thử restore?
+## 1. Why Must Restore Be Tested?
 
-Backup có thể bị thiếu, hỏng, mã hóa bằng một khóa không còn truy cập được, hoặc không đồng bộ với dữ liệu đã backup. Một HSM có thể phục hồi được key object nhưng thiếu cấu hình phân quyền; một kho dữ liệu có thể phục hồi ciphertext nhưng không còn phiên bản KEK dùng để unwrap DEK; một KMS có thể khôi phục key material nhưng alias trong ứng dụng lại trỏ đến phiên bản khác. Những lỗi này thường chỉ xuất hiện khi thực sự thực hiện quy trình phục hồi.
+Backups may be missing, corrupted, encrypted under an inaccessible key, or out of sync with backed-up data. An HSM may restore a key object yet lack permission configurations; a data store may restore ciphertext yet lack the KEK version used to unwrap the DEK; a KMS may restore key material while the application alias points to a different version. These errors often appear only when the restoration procedure is actually executed.
 
-Kiểm thử restore giúp trả lời các câu hỏi vận hành quan trọng:
+Restore testing helps answer critical operational questions:
 
-- Có thể lấy đúng bản backup và xác minh nguồn gốc, tính toàn vẹn của nó không?
-- Người có thẩm quyền có thể khôi phục khóa qua quy trình quorum hoặc dual control không?
-- Khóa được phục hồi có đúng phiên bản, thuật toán, mục đích và trạng thái vòng đời không?
-- DEK có thể được unwrap và dữ liệu có thể được giải mã với đúng AAD hoặc context không?
-- Dịch vụ có phục hồi trong RTO và RPO đã cam kết không?
-- Các lệnh thu hồi, sự kiện compromise và yêu cầu hủy xảy ra sau thời điểm backup có được áp dụng lại không?
-- Hệ thống có tiếp tục từ chối thao tác trái phép sau khi restore không?
+- Can the exact backup be retrieved and its origin and integrity verified?
+- Can authorized personnel recover keys through quorum or dual control workflows?
+- Does the restored key have the right version, algorithm, purpose, and lifecycle state?
+- Can DEKs be unwrapped and data decrypted using the right AAD or context?
+- Does the service recover within committed RTO and RPO targets?
+- Are revocations, compromise events, and destruction requests that occurred after the backup timestamp re-applied?
+- Does the system continue to deny unauthorized operations after restoration?
 
-Một bài kiểm thử tốt phải xác minh cả đường đi thành công lẫn các trường hợp cần bị từ chối. Nếu khóa đã bị thu hồi mà sau restore vẫn có thể ký hoặc mã hóa dữ liệu mới, bài kiểm thử đã phát hiện một lỗi bảo mật nghiêm trọng dù thao tác giải mã mẫu thành công.
+A solid test must verify both happy paths and denial cases. If a revoked key can still sign or encrypt new data after a restore, the test has uncovered a severe security flaw even if sample decryption succeeded.
 
-## 2. Xác định chính xác phạm vi cần backup và restore
+## 2. Defining Exact Backup and Restore Scope
 
-Không có một tệp duy nhất đại diện cho toàn bộ trạng thái quản lý khóa. Trước khi lập kế hoạch, cần liệt kê các thành phần và quan hệ phụ thuộc.
+No single file represents the entire state of key management. Before planning, enumerate components and their dependency relationships.
 
-| Thành phần | Nội dung cần bảo vệ hoặc tái tạo | Điểm cần kiểm tra khi restore |
+| Component | Content to Protect or Recreate | What to Verify During Restore |
 |---|---|---|
-| Key material hoặc key object | Khóa đối xứng, private key, key object trong KMS/HSM, hoặc tham chiếu đến khóa bên ngoài | Đúng phiên bản, đúng security domain, đúng thuật toán và trạng thái; không giả định mọi khóa đều có thể export |
-| Metadata khóa | `key_id`, version, fingerprint, mục đích, cryptoperiod, owner, custodian, quan hệ cha/con | Không nhầm alias với định danh phiên bản; giữ được liên kết tới ciphertext và workload |
-| Chính sách truy cập | IAM, role, grant, policy, quorum và quyền quản trị | Khôi phục theo baseline hiện tại đã duyệt; tránh phục hồi quyền cũ đã bị thu hồi |
-| Cấu hình KMS/HSM | Partition, backup domain, provider reference, cấu hình cluster và kết nối cần thiết | Tương thích với cơ chế backup/restore của nhà cung cấp; xác minh trạng thái phần cứng và security domain |
-| DEK và wrapped DEK | DEK lưu trong vùng bảo vệ hoặc DEK được bọc bằng KEK | Có thể unwrap đúng DEK; context, tenant và phiên bản KEK khớp |
-| Dữ liệu mã hóa | Ciphertext, nonce/IV, tag, AAD, định dạng và metadata của bản ghi | Dữ liệu và key version được phục hồi từ các điểm nhất quán |
-| PKI và chữ ký số | CA key, certificate database, serial number, CRL/OCSP state, trust chain và timestamp evidence | Khôi phục được quan hệ khóa/chứng thư và trạng thái thu hồi; không làm sống lại chứng thư đã bị thu hồi |
-| Nhật ký và sự kiện | Audit log, rotation, revocation, compromise, destroy và phê duyệt | Có thể phát lại hoặc đối chiếu các sự kiện phát sinh sau thời điểm backup |
-| Cấu hình ứng dụng | Key reference, alias mapping, endpoint, thuật toán và định dạng ciphertext | Ứng dụng gọi đúng key version và xử lý lỗi an toàn khi khóa chưa sẵn sàng |
+| Key material or key object | Symmetric keys, private keys, key objects in KMS/HSM, or references to external keys | Correct version, security domain, algorithm, and state; do not assume every key can be exported |
+| Key metadata | `key_id`, version, fingerprint, purpose, cryptoperiod, owner, custodian, parent/child relationships | Do not confuse aliases with version identifiers; preserve linkage to ciphertext and workloads |
+| Access policies | IAM, roles, grants, policies, quorum, and admin permissions | Restore to current approved baseline; avoid restoring previously revoked permissions |
+| KMS/HSM configuration | Partition, backup domain, provider references, cluster config, and required connectivity | Compatibility with provider backup/restore mechanisms; verify hardware status and security domain |
+| DEKs and wrapped DEKs | DEKs stored in protected zones or DEKs wrapped by a KEK | Exact DEK can be unwrapped; context, tenant, and KEK version match |
+| Encrypted data | Ciphertext, nonce/IV, tag, AAD, format, and record metadata | Data and key versions restored from consistent points |
+| PKI and digital signatures | CA keys, certificate database, serial numbers, CRL/OCSP state, trust chain, and timestamp evidence | Key/certificate relationships and revocation state restored; do not resurrect revoked certificates |
+| Logs and events | Audit logs, rotation, revocation, compromise, destroy, and approvals | Events occurring after the backup timestamp can be replayed or reconciled |
+| Application configuration | Key references, alias mappings, endpoints, algorithms, and ciphertext formats | Application calls exact key version and handles errors safely when keys are unavailable |
 
-Phạm vi thay đổi theo kiến trúc. Dịch vụ KMS được quản lý có thể cung cấp tính sẵn sàng, replication hoặc cơ chế phục hồi nội bộ; người dùng có thể không được export key material. Với HSM tự quản lý, backup có thể phụ thuộc vào backup domain, thiết bị tương thích và quy trình nhiều người giữ phần bí mật. Với external key manager, cần kiểm thử cả đường kết nối tới hệ thống giữ khóa bên ngoài. Hãy dùng cơ chế được nhà cung cấp hỗ trợ và xác minh giới hạn cụ thể của sản phẩm; không mặc định rằng một bản snapshot máy chủ có thể thay thế backup mật mã của HSM.
+Scope varies by architecture. A managed KMS service may provide availability, replication, or internal recovery mechanisms; users may not be permitted to export key material. For self-managed HSMs, backups may depend on backup domains, compatible hardware, and multi-person secret-holding workflows. For external key managers, connectivity to the external key-holding system must also be tested. Use provider-supported mechanisms and verify product-specific limits; do not assume a server snapshot can replace cryptographic HSM backup.
 
-### 2.1. Phân biệt backup khóa với backup dữ liệu
+### 2.1. Distinguishing Key Backup from Data Backup
 
-Backup dữ liệu thường lưu ciphertext cùng nonce, tag và metadata cần thiết để đọc dữ liệu. Backup khóa lưu hoặc bảo vệ khả năng truy cập tới key material và key object. Hai loại backup phải có liên kết phiên bản rõ ràng. Nếu backup dữ liệu tham chiếu KEK `v12` nhưng backup khóa chỉ có `v11`, quá trình restore có thể không unwrap được DEK.
+Data backups usually store ciphertext along with nonces, tags, and metadata needed to read the data. Key backups store or protect access to key material and key objects. Both backup types must have explicit version linkages. If a data backup references KEK `v12` while the key backup only contains `v11`, the restore process may fail to unwrap DEKs.
 
-Với envelope encryption, ứng dụng thường mã hóa dữ liệu bằng DEK, sau đó bọc DEK bằng KEK. Có thể lưu wrapped DEK cùng ciphertext, nhưng KEK cần thiết để unwrap vẫn phải được bảo vệ độc lập. Nếu chỉ có ciphertext và wrapped DEK mà mất KEK, dữ liệu vẫn không thể giải mã. Nếu chỉ phục hồi KEK mà thiếu wrapped DEK, nonce, tag hoặc AAD, cũng không thể tái tạo đầy đủ thao tác giải mã.
+With envelope encryption, applications typically encrypt data using a DEK, then wrap the DEK with a KEK. Wrapped DEKs can be stored with ciphertext, yet the KEK required for unwrapping must still be protected independently. If only ciphertext and wrapped DEKs exist while the KEK is lost, data still cannot be decrypted. If only the KEK is restored while wrapped DEKs, nonces, tags, or AAD are missing, full decryption cannot be reconstructed either.
 
-### 2.2. Bảo vệ backup của chính khóa
+### 2.2. Protecting Backups of Keys Themselves
 
-Không lưu key material dạng rõ trong backup thông thường, log, kho mã nguồn hoặc hệ thống ticket. Nếu cần backup key material, phải sử dụng cơ chế bảo vệ được thiết kế cho loại khóa đó, chẳng hạn secure backup của HSM, wrapping bằng khóa backup độc lập hoặc quy trình escrow có kiểm soát. Khóa dùng để bảo vệ backup phải có miền tin cậy và kế hoạch phục hồi riêng; mã hóa backup bằng chính khóa duy nhất đang được backup tạo ra một phụ thuộc vòng tròn.
+Do not store plaintext key material in regular backups, logs, source repositories, or ticket systems. If key material must be backed up, use protection mechanisms designed for that key type, such as HSM secure backup, wrapping with an independent backup key, or controlled escrow procedures. The key protecting backups must have its own trust domain and recovery plan; encrypting a backup with the sole key being backed up creates a circular dependency.
 
-Với khóa gốc hoặc khóa backup quan trọng, có thể áp dụng dual control, split knowledge và M-of-N quorum. Không một cá nhân nào được tự ý lấy đủ các thành phần cần thiết để khôi phục. Các phần bí mật phải được phân phối, lưu giữ và kiểm kê theo quy trình; việc kiểm thử quorum cần dùng người giữ phần bí mật thực tế hoặc quy trình diễn tập được phê duyệt, không ghi các phần bí mật vào biên bản.
+For root keys or critical backup keys, dual control, split knowledge, and M-of-N quorum may apply. No single individual may unilaterally obtain enough components to restore. Secret shares must be distributed, stored, and inventoried per procedure; quorum testing should use actual share holders or approved rehearsal procedures without recording secret shares into minutes.
 
-## 3. Đặt mục tiêu RPO và RTO cho khóa và dữ liệu
+## 3. Setting RPO and RTO Targets for Keys and Data
 
-RPO (Recovery Point Objective) là mức mất dữ liệu hoặc trạng thái có thể chấp nhận, tính theo thời gian. RTO (Recovery Time Objective) là khoảng thời gian mục tiêu để khôi phục dịch vụ. Không nên dùng một con số chung cho toàn bộ hệ thống nếu các thành phần có mức quan trọng khác nhau.
+RPO (Recovery Point Objective) is the acceptable amount of data or state loss measured in time. RTO (Recovery Time Objective) is the target duration to restore a service. Do not apply a single number across the entire system if components have varying criticality.
 
-| Thành phần | Câu hỏi để đặt RPO | Câu hỏi để đặt RTO |
+| Component | Questions for Setting RPO | Questions for Setting RTO |
 |---|---|---|
-| KMS/HSM và key metadata | Có thể chấp nhận mất bao nhiêu sự kiện tạo, rotation, grant hoặc thay đổi trạng thái? | Bao lâu phải phục hồi được thao tác mã hóa/giải mã hoặc ký? |
-| Revocation và audit events | Có chấp nhận bỏ sót một sự kiện thu hồi hay compromise không? | Bao lâu phải tái áp dụng được trạng thái chặn và bằng chứng kiểm toán? |
-| Wrapped DEK và ciphertext | Có thể mất bao nhiêu giao dịch hoặc bản ghi mới nhất? | Bao lâu phải đọc hoặc ghi lại được dữ liệu? |
-| PKI và chữ ký số | Có thể mất bao nhiêu thay đổi chứng thư, serial hoặc trạng thái thu hồi? | Bao lâu phải phục hồi xác minh chữ ký hoặc hoạt động CA theo quyền được duyệt? |
-| IAM và cấu hình | Có thể phục hồi từ phiên bản policy nào mà vẫn đáp ứng kiểm soát hiện hành? | Bao lâu phải khôi phục quyền tối thiểu cho dịch vụ? |
+| KMS/HSM and key metadata | How many creation, rotation, grant, or state-change events can be tolerated as lost? | How soon must encryption/decryption or signing operations be restored? |
+| Revocation and audit events | Can a revocation or compromise event be tolerated as missed? | How soon must blocking states and audit evidence be re-applied? |
+| Wrapped DEKs and ciphertext | How many latest transactions or records can be lost? | How soon must data be readable or writable again? |
+| PKI and digital signatures | How many certificate, serial, or revocation-state changes can be lost? | How soon must signature verification or authorized CA operations be restored? |
+| IAM and configuration | Which policy version can be restored while still meeting current controls? | How soon must least-privilege permissions be restored for services? |
 
-RPO của sự kiện thu hồi thường cần chặt hơn RPO của một cấu hình thông thường. Nếu backup được tạo trước khi một khóa bị compromise hoặc bị thu hồi, restore snapshot đó mà không phát lại sự kiện mới có thể đưa trạng thái nguy hiểm trở lại. Vì vậy phải bảo vệ nhật ký sự kiện và có cách đối chiếu trạng thái hiện tại độc lập với snapshot.
+The RPO of revocation events usually needs to be tighter than that of ordinary configuration. If a backup was taken before a key was compromised or revoked, restoring that snapshot without replaying newer events can reintroduce a dangerous state. Therefore, event logs must be protected and current state must be reconciled independently of snapshots.
 
-RTO cần tính cả thời gian xin phê duyệt, tập hợp quorum, chuẩn bị HSM, phục hồi metadata, áp dụng policy, kiểm tra giải mã và khôi phục ứng dụng. Đừng chỉ đo thời gian một lệnh import hoặc restore chạy xong. RPO/RTO phải được đo trong diễn tập và điều chỉnh khi kiến trúc, số lượng khóa, khối lượng dữ liệu hoặc quy trình phê duyệt thay đổi.
+RTO must account for approval requests, quorum assembly, HSM preparation, metadata restoration, policy enforcement, decryption testing, and application recovery. Do not measure only how long a single import or restore command runs. RPO/RTO must be measured during drills and adjusted whenever architecture, key count, data volume, or approval workflows change.
 
-## 4. Chuẩn bị một bài kiểm thử restore
+## 4. Preparing a Restore Test
 
-Trước khi thực hiện, xác định mục tiêu kiểm thử, phạm vi, người chịu trách nhiệm, môi trường, điểm backup và tiêu chí đạt. Bản kế hoạch cần đủ chi tiết để một nhóm khác có thể lặp lại và đánh giá kết quả.
+Before execution, define test objectives, scope, accountable owners, environment, backup point, and pass criteria. The plan must be detailed enough for another team to repeat and evaluate results.
 
-Các điều kiện chuẩn bị quan trọng:
+Key preparation conditions:
 
-1. **Phê duyệt và phân vai:** xác định người yêu cầu, người vận hành, người giữ quorum, người xác minh độc lập và người chấp nhận rủi ro. Không để một người vừa khôi phục vừa tự phê duyệt kết quả nhạy cảm.
-2. **Môi trường cô lập:** dùng tài khoản, mạng, HSM partition hoặc KMS project dành cho recovery test. Chặn kết nối không cần thiết tới production; không cho ứng dụng thử nghiệm ghi đè dữ liệu hoặc policy thật.
-3. **Bản backup đã chọn:** ghi ID, thời điểm, vùng lưu trữ, loại backup, chuỗi incremental nếu có, phiên bản công cụ và trạng thái lưu giữ. Chọn bản đại diện cho kịch bản thực tế, bao gồm cả một điểm backup cũ nếu cần kiểm tra point-in-time recovery.
-4. **Bằng chứng toàn vẹn:** xác minh manifest, chữ ký hoặc checksum theo thiết kế. Manifest cần liên kết bản backup với key version, dữ liệu, thời điểm và phiên bản schema.
-5. **Bộ dữ liệu kiểm thử:** chuẩn bị ciphertext mẫu, nonce/IV, tag, AAD và kết quả mong đợi. Dùng dữ liệu tổng hợp hoặc đã được phê duyệt; không đưa plaintext nhạy cảm vào log hay môi trường không được phép.
-6. **Quy trình khôi phục quyền:** chuẩn bị danh sách quyền tối thiểu và người phê duyệt. Không phục hồi toàn bộ quyền quản trị cũ chỉ để làm bài kiểm thử chạy nhanh.
-7. **Tiêu chí dừng:** xác định điều kiện dừng ngay, ví dụ phát hiện backup không đúng nguồn, sai security domain, key fingerprint không khớp, lệnh restore có thể tác động production hoặc phát hiện bí mật bị lộ.
-8. **Kế hoạch dọn dẹp:** xác định cách vô hiệu hóa và hủy key object thử nghiệm, xóa dữ liệu tạm và thu hồi credential sau khi hoàn tất.
+1. **Approval and role assignment:** identify requester, operator, quorum holders, independent verifier, and risk acceptor. Do not let one person both perform restoration and self-approve sensitive outcomes.
+2. **Isolated environment:** use a dedicated account, network, HSM partition, or KMS project for recovery testing. Block unnecessary connections to production; prevent test applications from overwriting real data or policies.
+3. **Selected backup:** record ID, timestamp, storage location, backup type, incremental chain if any, tool version, and retention state. Choose a copy representative of realistic scenarios, including an older backup point if testing point-in-time recovery.
+4. **Integrity evidence:** verify the manifest, signatures, or checksums per design. The manifest must link the backup to key versions, data, timestamps, and schema versions.
+5. **Test dataset:** prepare sample ciphertexts, nonces/IVs, tags, AAD, and expected outputs. Use synthetic or approved data; do not put sensitive plaintext into logs or unauthorized environments.
+6. **Permission recovery workflow:** prepare a list of least-privilege permissions and approvers. Do not restore full legacy admin permissions just to make the test run faster.
+7. **Stop conditions:** define immediate halt criteria, such as detecting an untrusted backup source, wrong security domain, key fingerprint mismatch, restore commands capable of impacting production, or exposed secrets.
+8. **Cleanup plan:** define how to disable and destroy test key objects, erase temporary data, and revoke credentials after completion.
 
-Không dùng một bài kiểm thử restore để thử nghiệm tùy tiện trên production. Nếu cần diễn tập failover production, phải có runbook riêng, phê duyệt, giới hạn tác động và cơ chế quay lại đã được kiểm chứng.
+Do not use a restore test for ad-hoc experimentation on production. If a production failover drill is needed, use a separate runbook, approvals, blast-radius limits, and a verified rollback mechanism.
 
-## 5. Quy trình kiểm thử restore từng bước
+## 5. Step-by-Step Restore Testing Procedure
 
-### Bước 1: Ghi nhận trạng thái ban đầu
+### Step 1: Record Initial State
 
-Lưu mã bài kiểm thử, người tham gia, phạm vi, thời điểm bắt đầu, mục tiêu RPO/RTO, key ID/version, provider, backup ID và các phụ thuộc. Ghi trạng thái vòng đời hiện tại từ nguồn quản trị có thẩm quyền. Việc này giúp so sánh trạng thái trước và sau, đồng thời phát hiện các thay đổi phát sinh trong khi bài kiểm thử đang chạy.
+Save the test ID, participants, scope, start time, RPO/RTO targets, key ID/version, provider, backup ID, and dependencies. Record the current lifecycle state from an authoritative management source. This allows before-and-after comparison and reveals changes occurring while the test is running.
 
-### Bước 2: Chọn và xác minh bản backup
+### Step 2: Select and Verify the Backup
 
-Đọc manifest và xác minh chữ ký hoặc checksum bằng trust anchor độc lập với vùng lưu backup. Kiểm tra backup thuộc đúng hệ thống, đúng tenant hoặc security domain, đúng thời điểm và đúng chuỗi incremental. Xác minh rằng bản backup chưa bị thay thế hoặc hết hạn lưu giữ.
+Read the manifest and verify signatures or checksums using a trust anchor independent of the backup storage location. Check that the backup belongs to the right system, tenant or security domain, timestamp, and incremental chain. Verify the backup has not been replaced or past retention expiry.
 
-Checksum giúp phát hiện thay đổi dữ liệu khi giá trị tham chiếu được bảo vệ. Một checksum không có xác thực có thể bị kẻ tấn công thay cùng với backup. Vì vậy, manifest quan trọng nên được ký hoặc xác thực bằng khóa độc lập và được lưu trong vùng có kiểm soát. Kết quả xác minh phải ghi lại mã tham chiếu và trạng thái, không đưa bí mật vào log.
+Checksums detect data modification when the reference value is protected. An unauthenticated checksum can be altered by an attacker alongside the backup. Therefore, critical manifests should be signed or authenticated with an independent key and stored in a controlled area. Verification results must log reference IDs and statuses without putting secrets into logs.
 
-### Bước 3: Chuẩn bị miền phục hồi và quorum
+### Step 3: Prepare the Recovery Domain and Quorum
 
-Khởi tạo HSM/KMS recovery environment theo hướng dẫn của provider. Xác minh phiên bản firmware, phần mềm, backup domain, partition và cấu hình tương thích. Nếu cần nhiều người giữ phần bí mật, thực hiện quy trình quorum và ghi nhận ai đã tham gia, thời điểm và kết quả phê duyệt mà không lưu các phần bí mật.
+Initialize the HSM/KMS recovery environment per provider guidelines. Verify compatible firmware, software versions, backup domain, partition, and configuration. If multiple secret holders are required, execute the quorum workflow and log who participated, timestamps, and approval outcomes without storing secret shares.
 
-Không hạ thấp ngưỡng quorum hoặc tạm bỏ dual control để rút ngắn RTO. Nếu thiếu người giữ phần bí mật hoặc thiết bị tương thích, ghi nhận đây là một lỗi về khả năng phục hồi và xử lý theo kế hoạch dự phòng đã duyệt.
+Do not lower quorum thresholds or temporarily bypass dual control to shorten RTO. If secret holders or compatible hardware are missing, record this as a recoverability failure and handle it according to the approved contingency plan.
 
-### Bước 4: Phục hồi key object và metadata
+### Step 4: Restore Key Objects and Metadata
 
-Khôi phục key object hoặc kết nối tới key service theo cơ chế được hỗ trợ. Đối chiếu định danh phiên bản, fingerprint hoặc public key, thuật toán, mục đích, thời điểm tạo và trạng thái. Khóa vừa được phục hồi nên ở trạng thái bị giới hạn hoặc cách ly cho đến khi hoàn tất đối chiếu policy và sự kiện vòng đời.
+Restore key objects or connect to the key service using supported mechanisms. Cross-check version identifiers, fingerprints or public keys, algorithms, purposes, creation timestamps, and states. Newly restored keys should remain in a restricted or isolated state until policy reconciliation and lifecycle event checks finish.
 
-Không dựa vào alias làm bằng chứng duy nhất. Alias có thể đã được trỏ sang phiên bản mới sau khi backup được tạo. Inventory phải ánh xạ được alias, key ID và version cụ thể. Nếu provider cấp một resource reference mới sau restore, lưu ánh xạ giữa reference mới và định danh logic cũ theo quy ước của tổ chức.
+Do not rely solely on aliases as proof. Aliases may have been repointed to newer versions after the backup was created. Inventory must map aliases, key IDs, and specific versions. If the provider assigns a new resource reference after restoration, store the mapping between the new reference and the old logical identifier per organizational conventions.
 
-### Bước 5: Áp dụng policy và danh tính hiện hành
+### Step 5: Apply Current Policies and Identities
 
-Phục hồi metadata chính sách từ backup để tham khảo, sau đó đối chiếu với baseline IAM và policy đang có hiệu lực. Cấp quyền tối thiểu cho các thao tác cần kiểm thử; phân biệt quyền quản trị key object với quyền sử dụng khóa. Kiểm tra các grant cũ, service account đã nghỉ, role tạm thời và credential có thể đã bị thu hồi.
+Restore policy metadata from the backup for reference, then reconcile against the current effective IAM and policy baseline. Grant least-privilege permissions for required test operations; separate key object administration from key usage permissions. Review old grants, decommissioned service accounts, temporary roles, and credentials that may have been revoked.
 
-Policy từ backup có thể chứa quyền đã bị loại bỏ sau thời điểm backup. Không áp dụng nguyên trạng nếu chưa so sánh với trạng thái hiện tại. Kiểm thử cả quyền được phép và quyền phải bị từ chối, chẳng hạn một workload chỉ có quyền decrypt dữ liệu thuộc tenant của nó và không có quyền export key material.
+Backup policies may contain permissions removed after the backup timestamp. Do not apply them verbatim without comparing against current state. Test both allowed operations and operations that must be denied—for instance, a workload allowed only to decrypt data belonging to its own tenant and denied key material export.
 
-### Bước 6: Phát lại các sự kiện sau thời điểm backup
+### Step 6: Replay Post-Backup Events
 
-Đối chiếu snapshot với audit log hoặc event ledger độc lập. Tìm các sự kiện xảy ra sau điểm backup: rotation, suspend, revoke, compromise, thay đổi owner, thu hồi grant, yêu cầu destroy hoặc thay đổi trust anchor. Áp dụng lại các sự kiện theo thứ tự và quy tắc xử lý đã định nghĩa.
+Cross-check the snapshot against an independent audit log or event ledger. Find events occurring after the backup point: rotation, suspension, revocation, compromise, owner changes, grant revocations, destruction requests, or trust anchor changes. Re-apply events following defined ordering and processing rules.
 
-Đây là bước đặc biệt quan trọng. Một snapshot trước khi thu hồi có thể chứa khóa ở trạng thái `ACTIVE`. Nếu khóa đã bị thu hồi sau snapshot, restore không được làm nó hoạt động trở lại. Một snapshot trước khi hủy cũng có thể chứa bản sao key material đã được chủ đích xóa để thực hiện crypto-erasure. Tombstone hoặc sự kiện hủy có thẩm quyền phải ngăn bản sao cũ được tái sử dụng trái chính sách.
+This step is especially critical. A snapshot prior to revocation may show the key in an `ACTIVE` state. If the key was revoked after the snapshot, restoration must not reactivate it. A pre-destruction snapshot may also hold a copy of key material intentionally deleted for crypto-erasure. Authoritative tombstones or destruction events must prevent old copies from being reused against policy.
 
-### Bước 7: Phục hồi dữ liệu và các quan hệ phụ thuộc
+### Step 7: Restore Data and Dependencies
 
-Khôi phục ciphertext, nonce/IV, tag, AAD, wrapped DEK và metadata cần thiết từ điểm nhất quán đã chọn. Xác minh mỗi wrapped DEK tham chiếu đúng KEK version. Nếu dữ liệu và key metadata được backup ở các thời điểm khác nhau, phải chứng minh các phiên bản vẫn tương thích; không đoán key version từ alias hiện tại.
+Restore ciphertext, nonce/IV, tag, AAD, wrapped DEKs, and required metadata from the chosen consistency point. Verify every wrapped DEK references the correct KEK version. If data and key metadata were backed up at different timestamps, prove version compatibility; do not guess key versions from current aliases.
 
-Với PKI, phục hồi cơ sở dữ liệu chứng thư, số serial, trạng thái CRL/OCSP, chain và thông tin timestamp theo quy trình của CA. Cần xác minh rằng việc phục hồi không làm mất các chứng thư đã thu hồi sau snapshot. Với chữ ký số, phân biệt khả năng ký mới bằng private key và khả năng xác minh chữ ký lịch sử bằng public key cùng bằng chứng thời gian.
+For PKI, restore the certificate database, serial numbers, CRL/OCSP states, chains, and timestamp info per CA procedures. Verify that restoration does not erase certificates revoked after the snapshot. For digital signatures, distinguish new signing capability via the private key from historical signature verification via the public key and timestamp evidence.
 
-### Bước 8: Chạy kiểm tra mật mã
+### Step 8: Run Cryptographic Verification
 
-Thực hiện các kiểm tra phù hợp với loại khóa:
+Perform checks appropriate to the key type:
 
-- **Khóa đối xứng:** giải mã một ciphertext kiểm thử đã biết, cung cấp đúng nonce/IV, tag và AAD; so sánh kết quả với giá trị mong đợi hoặc digest của plaintext kiểm thử.
-- **Khóa AEAD:** ngoài trường hợp thành công, thay đổi một bit trong ciphertext, tag hoặc AAD và xác nhận thao tác bị từ chối. Không được trả về plaintext không xác thực.
-- **Cặp khóa bất đối xứng:** dùng private key đã phục hồi để ký một thông điệp kiểm thử, rồi xác minh bằng public key tương ứng; đối chiếu fingerprint và certificate chain.
-- **Khóa bọc:** unwrap một DEK kiểm thử trong đúng context; xác nhận context khác tenant hoặc khác mục đích bị từ chối.
-- **HSM:** kiểm tra self-test, trạng thái partition, thuộc tính non-extractable và các giới hạn sử dụng theo cấu hình. Dùng cơ chế xác minh của nhà cung cấp; không export raw key chỉ để so sánh.
-- **Quyền truy cập:** xác nhận principal hợp lệ có thể thực hiện đúng thao tác và principal không hợp lệ bị từ chối.
+- **Symmetric keys:** decrypt a known test ciphertext, supplying the exact nonce/IV, tag, and AAD; compare output against the expected value or digest of the test plaintext.
+- **AEAD keys:** in addition to the success case, flip one bit in the ciphertext, tag, or AAD and confirm the operation is rejected. Unauthenticated plaintext must never be returned.
+- **Asymmetric key pairs:** use the restored private key to sign a test message, then verify with the corresponding public key; cross-check fingerprint and certificate chain.
+- **Wrapping keys:** unwrap a test DEK under the exact context; confirm contexts for another tenant or purpose are rejected.
+- **HSM:** verify self-tests, partition state, non-exportable attributes, and configured usage constraints. Use vendor-provided verification mechanisms; do not export raw keys merely to compare them.
+- **Access controls:** confirm valid principals can perform intended operations and unauthorized principals are denied.
 
-Một KCV (Key Check Value) hoặc fingerprint có thể hỗ trợ phát hiện nhầm khóa, nhưng không thay thế kiểm tra giải mã, xác minh chữ ký và policy. Không tiết lộ giá trị kiểm tra theo cách tạo điều kiện suy luận về key material; lưu chúng theo chính sách metadata và audit.
+A KCV (Key Check Value) or fingerprint helps detect wrong keys, but does not replace decryption, signature verification, and policy checks. Do not expose check values in a way that facilitates inferring key material; store them per metadata and audit policies.
 
-### Bước 9: Kiểm tra tích hợp ứng dụng và đo RTO/RPO
+### Step 9: Application Integration Testing and RTO/RPO Measurement
 
-Khởi động workload thử nghiệm với key reference đã phục hồi. Kiểm tra luồng nghiệp vụ ở mức cần thiết: đọc dữ liệu cũ, ghi dữ liệu mới bằng phiên bản khóa hiện hành, xử lý lỗi KMS/HSM, retry, timeout và cache. Đo thời gian từ lúc bắt đầu quy trình phục hồi đến khi đạt tiêu chí dịch vụ, không chỉ đo thời gian restore key object.
+Start the test workload against the restored key reference. Test business flows as required: reading historical data, writing new data under the current key version, KMS/HSM error handling, retries, timeouts, and caching. Measure duration from the start of the recovery workflow until service criteria are met—not merely the time to restore the key object.
 
-Đối chiếu dữ liệu phục hồi với điểm backup đã chọn để xác định RPO thực tế. Ghi rõ số bản ghi hoặc sự kiện bị thiếu, nếu có. Nếu một thao tác chỉ thành công nhờ dùng quyền quản trị quá rộng, bài kiểm thử không đạt tiêu chí bảo mật dù ứng dụng chạy được.
+Compare restored data against the selected backup point to determine actual RPO. Record missing records or events, if any. If an operation only succeeds by using overly broad administrative permissions, the test fails security criteria even if the application runs.
 
-### Bước 10: Cô lập, dọn dẹp và lưu bằng chứng
+### Step 10: Isolation, Cleanup, and Evidence Archival
 
-Sau khi kiểm thử, vô hiệu hóa hoặc hủy key object thử nghiệm theo kế hoạch, thu hồi credential tạm, xóa dữ liệu kiểm thử và xác minh không còn đường truy cập từ môi trường thử nghiệm tới production. Nếu cần giữ lại bằng chứng, chỉ lưu metadata, log đã lọc bí mật, kết quả test, manifest reference và phê duyệt. Không lưu plaintext, raw key, recovery share hoặc token trong báo cáo.
+After testing, disable or destroy test key objects per plan, revoke temporary credentials, delete test data, and confirm no network/access path remains from the test environment to production. If retaining evidence, store only metadata, redacted logs, test results, manifest references, and approvals. Do not store plaintext, raw keys, recovery shares, or tokens in reports.
 
-## 6. Các phép kiểm tra mật mã cần có
+## 6. Essential Cryptographic Checks
 
-Kiểm thử restore không nên dừng ở việc provider báo `SUCCESS`. Cần kiểm tra từng thuộc tính theo mục tiêu.
+Restore testing should not stop when the provider reports `SUCCESS`. Each property must be checked against targets.
 
-| Phép kiểm tra | Cách thực hiện | Điều kiện đạt |
+| Check | Execution Method | Pass Criteria |
 |---|---|---|
-| Nguồn gốc backup | Xác minh chữ ký manifest hoặc MAC bằng trust anchor độc lập | Manifest hợp lệ, đúng hệ thống và đúng backup ID |
-| Tính toàn vẹn | Kiểm tra checksum/hash của các thành phần và chuỗi backup | Không có thành phần thiếu hoặc sai lệch ngoài dự kiến |
-| Đúng phiên bản khóa | Đối chiếu key ID, version, fingerprint hoặc public key | Khớp với inventory và tham chiếu của dữ liệu |
-| Giải mã mẫu | Decrypt ciphertext kiểm thử cùng nonce, tag và AAD | Plaintext hoặc digest khớp kết quả đã biết |
-| Xác thực AEAD | Thử sai tag hoặc AAD | Thao tác thất bại và không trả plaintext chưa xác thực |
-| Cặp khóa ký | Sign bằng private key, verify bằng public key | Chữ ký hợp lệ và certificate chain đúng |
-| Quyền hạn | Thử principal được cấp và principal không được cấp quyền | Đúng thao tác được phép; thao tác trái quyền bị từ chối |
-| Trạng thái vòng đời | Kiểm tra khóa đã revoked, compromised hoặc destroyed | Không bị chuyển về trạng thái hoạt động trái phép |
-| Khả năng phục hồi dịch vụ | Chạy smoke test qua ứng dụng | Luồng nghiệp vụ đạt tiêu chí và RTO/RPO |
+| Backup provenance | Verify manifest signature or MAC via an independent trust anchor | Manifest is valid, matches the right system and exact backup ID |
+| Integrity | Verify checksums/hashes of components and backup chain | No missing components or unexpected discrepancies |
+| Exact key version | Cross-check key ID, version, fingerprint, or public key | Matches inventory and data references |
+| Sample decryption | Decrypt test ciphertext with nonce, tag, and AAD | Plaintext or digest matches known result |
+| AEAD authentication | Test invalid tag or AAD | Operation fails and returns no unauthenticated plaintext |
+| Signing key pair | Sign with private key, verify with public key | Signature is valid and certificate chain is correct |
+| Permissions | Test authorized principal and unauthorized principal | Permitted actions succeed; unauthorized actions are denied |
+| Lifecycle state | Check revoked, compromised, or destroyed keys | Not improperly transitioned back to active state |
+| Service recoverability | Run smoke test through application | Business flow meets criteria and RTO/RPO |
 
-Test vector phải được quản lý như dữ liệu kiểm thử nhạy cảm. Nên tạo vector bằng quy trình được kiểm soát, giữ expected result độc lập với backup đang kiểm tra và tránh dùng dữ liệu production thật. Khi test yêu cầu decrypt một mẫu dữ liệu cũ, phải ghi rõ key version, context và chính sách cho phép sử dụng khóa đó.
+Test vectors must be managed as sensitive test data. Generate vectors through a controlled process, keep expected results independent of the backup under test, and avoid using real production data. When a test requires decrypting an old data sample, specify the key version, context, and policy authorizing use of that key.
 
-## 7. Khôi phục hệ thống dùng envelope encryption
+## 7. Recovering Systems Using Envelope Encryption
 
-Envelope encryption tạo ra chuỗi phụ thuộc: dữ liệu được mã hóa bằng DEK; DEK được bọc bằng KEK; ứng dụng cần metadata để biết cách tìm KEK và context cần dùng để unwrap. Restore phải kiểm tra toàn bộ chuỗi này.
+Envelope encryption creates a dependency chain: data is encrypted by a DEK; the DEK is wrapped by a KEK; applications need metadata to locate the KEK and the context required for unwrapping. Restore must verify this entire chain.
 
 ```mermaid
 flowchart TD
-    A[Chọn backup dữ liệu và key metadata] --> B[Xác minh manifest và điểm nhất quán]
-    B --> C[Khôi phục KMS hoặc HSM]
-    C --> D[Đối chiếu KEK version và policy]
-    D --> E[Phát lại rotation, revoke và destroy events]
-    E --> F[Khôi phục wrapped DEK và ciphertext]
-    F --> G[Unwrap DEK với đúng context]
-    G --> H[Decrypt ciphertext và xác thực AEAD]
-    H --> I[Kiểm thử quyền và ứng dụng]
-    I --> J[Lưu bằng chứng, dọn môi trường]
+    A[Select data backup and key metadata] --> B[Verify manifest and consistency point]
+    B --> C[Restore KMS or HSM]
+    C --> D[Reconcile KEK version and policy]
+    D --> E[Replay rotation, revoke, and destroy events]
+    E --> F[Restore wrapped DEK and ciphertext]
+    F --> G[Unwrap DEK with exact context]
+    G --> H[Decrypt ciphertext and verify AEAD]
+    H --> I[Test permissions and application]
+    I --> J[Store evidence, clean up environment]
 ```
 
-Giả sử một bản ghi có ciphertext được mã hóa bằng `DEK-42`, còn DEK này được bọc bởi `KEK-7`. Backup dữ liệu lưu ciphertext, nonce, tag, AAD và wrapped DEK; backup KMS/HSM phải cho phép phục hồi hoặc truy cập hợp lệ tới `KEK-7`. Nếu tổ chức đã rotation sang `KEK-8`, inventory cần cho biết `KEK-7` còn được phép unwrap trong phạm vi nào. Nếu `KEK-7` bị compromise hoặc đã bị hủy, không thể tự động cho phép unwrap chỉ vì bản backup cũ còn tồn tại.
+Suppose a record has ciphertext encrypted with `DEK-42`, and this DEK is wrapped by `KEK-7`. The data backup stores ciphertext, nonce, tag, AAD, and wrapped DEK; the KMS/HSM backup must enable recovery or valid access to `KEK-7`. If the organization rotated to `KEK-8`, inventory must specify within what scope `KEK-7` is still allowed to unwrap. If `KEK-7` is compromised or destroyed, unwrapping cannot be automatically permitted merely because an old backup still exists.
 
-Khi chỉ KEK thay đổi và DEK vẫn an toàn, có thể rewrap DEK sang KEK mới mà không cần mã hóa lại toàn bộ ciphertext. Khi DEK bị compromise, rewrap DEK cũ không loại bỏ rủi ro; cần tạo DEK mới và mã hóa lại dữ liệu theo kế hoạch. Bài kiểm thử nên phân biệt hai trường hợp này để chứng minh recovery không làm sai chính sách bảo vệ dữ liệu.
+When only the KEK changes and the DEK remains safe, the DEK can be rewrapped under the new KEK without re-encrypting all ciphertext. When the DEK is compromised, rewrapping the old DEK does not remove risk; a new DEK must be generated and data re-encrypted per plan. Tests should distinguish these two cases to prove recovery does not violate data protection policies.
 
-## 8. Xử lý revocation, compromise và crypto-erasure khi restore
+## 8. Handling Revocation, Compromise, and Crypto-Erasure During Restore
 
-Restore là thời điểm dễ làm sống lại trạng thái cũ. Cần xử lý riêng ba tình huống.
+Restore is a moment when old states can easily resurface. Three scenarios require dedicated handling.
 
-**Khóa đã bị thu hồi sau thời điểm backup:** phục hồi key object vào trạng thái cách ly, đọc event ledger mới nhất và áp dụng lại trạng thái `REVOKED` hoặc trạng thái tương ứng. Nếu chính sách cho phép giải mã dữ liệu cũ trong giai đoạn chuyển đổi, chỉ cấp quyền decrypt/unwrap đúng phạm vi và thời hạn. Không tự động cấp lại quyền encrypt/sign.
+**Key revoked after backup timestamp:** restore the key object into an isolated state, read the latest event ledger, and re-apply `REVOKED` or equivalent status. If policy allows decrypting legacy data during a transition period, grant decrypt/unwrap permissions strictly scoped by scope and duration. Do not automatically re-grant encrypt/sign permissions.
 
-**Khóa bị compromise:** không đưa bản sao khóa đó trở lại hoạt động bình thường. Bản backup có thể chứa cùng bí mật đã bị lộ nên bản thân backup cũng phải được xem là có khả năng bị ảnh hưởng. Cần khôi phục dịch vụ bằng khóa mới, đánh giá DEK/KEK và ciphertext liên quan, thu hồi credential, điều tra phạm vi truy cập và chỉ dùng bản sao khóa cũ trong môi trường điều tra hoặc recovery đặc biệt nếu được phê duyệt. Nếu cần giải mã dữ liệu để chuyển đổi, phải có quyết định rủi ro, giới hạn truy cập và audit riêng.
+**Compromised key:** do not return that key copy to normal operation. Backups may hold the same exposed secret, so the backup itself must be treated as potentially affected. Restore service with a new key, evaluate related DEKs/KEKs and ciphertexts, revoke credentials, investigate access scope, and use the old key copy only in an investigative or special recovery environment if approved. If data must be decrypted for migration, require a risk decision, access limits, and dedicated auditing.
 
-**Khóa đã bị hủy có chủ đích:** nếu việc hủy nhằm thực hiện crypto-erasure hoặc đáp ứng yêu cầu xóa dữ liệu, không được phục hồi bản sao key material cũ để làm dữ liệu có thể đọc lại. Event ledger hoặc tombstone phải ngăn snapshot cũ đảo ngược quyết định hủy. Nếu việc hủy là nhầm lẫn và tổ chức có quyền phục hồi, phải xử lý như một ngoại lệ được phê duyệt, kiểm tra yêu cầu lưu giữ và ghi nhận đầy đủ lý do.
+**Intentionally destroyed key:** if destruction was performed for crypto-erasure or to fulfill data deletion requirements, do not restore old key material copies to make data readable again. Event ledgers or tombstones must block old snapshots from reversing destruction decisions. If destruction was accidental and the organization holds authority to recover, treat it as an approved exception, verify retention requirements, and document full justification.
 
-Một cách triển khai là duy trì nhật ký sự kiện vòng đời chỉ được bổ sung, có sequence hoặc chữ ký xác thực, nằm độc lập với snapshot. Sau restore, hệ thống lấy snapshot làm điểm khởi đầu rồi đối chiếu các sự kiện mới hơn. Nguồn sự kiện có thẩm quyền và quy tắc giải quyết xung đột phải được định nghĩa trước khi có sự cố.
+One implementation approach is maintaining an append-only lifecycle event ledger with sequence numbers or verifying signatures, stored independently of snapshots. Upon restore, the system takes the snapshot as a starting point and reconciles newer events. Authoritative event sources and conflict resolution rules must be defined before an incident happens.
 
-## 9. Các kịch bản kiểm thử nên diễn tập
+## 9. Test Scenarios to Rehearse
 
-| Kịch bản | Mục tiêu | Bằng chứng cần thu |
+| Scenario | Objective | Evidence to Collect |
 |---|---|---|
-| Mất một key version | Khôi phục đúng phiên bản và đọc được dữ liệu phụ thuộc | Key fingerprint/version, kết quả decrypt, thời gian phục hồi |
-| Mất một HSM hoặc partition | Phục hồi bằng secure backup hoặc thiết bị dự phòng theo quorum | Quorum record, HSM self-test, trạng thái partition, test sign/decrypt |
-| Xóa nhầm key object | Khôi phục hoặc tái tạo theo cơ chế provider cho phép | Event xóa, backup ID, mapping resource reference, policy sau phục hồi |
-| Mất một region hoặc KMS endpoint | Chuyển sang vùng phục hồi và kiểm tra ứng dụng | Endpoint, quyền, độ trễ, RTO/RPO và kết quả smoke test |
-| Backup bị hỏng hoặc thiếu incremental | Phát hiện trước khi sử dụng và chọn bản hợp lệ khác | Manifest verification, lỗi checksum, backup chain và quyết định chọn bản |
-| Mất credential quản trị | Dùng break-glass và quorum có kiểm soát | Phê duyệt, danh tính tham gia, thời gian cấp/thu hồi quyền |
-| Snapshot cũ hơn sự kiện revoke | Chứng minh restore không tái kích hoạt khóa | Event replay, trạng thái cuối, negative test cho encrypt/sign |
-| Snapshot cũ hơn sự kiện destroy | Ngăn phục hồi khóa đã hủy có chủ đích | Tombstone, event sequence, bằng chứng khóa không được tái sử dụng |
-| Nghi ngờ compromise | Khôi phục bằng khóa mới và giữ khóa cũ cách ly | Incident link, policy deny, key replacement, kiểm tra dữ liệu ảnh hưởng |
-| Khôi phục CA hoặc signing key | Phục hồi khả năng ký/xác minh và trạng thái chứng thư | Key pair match, certificate database, CRL/OCSP và test signature |
-| Backup dữ liệu và backup khóa lệch thời điểm | Kiểm tra tương thích version và tính nhất quán | Manifest thời điểm, dependency map, kết quả decrypt mẫu |
-| Ransomware hoặc xóa backup online | Phục hồi từ bản immutable/offline và xác minh nguồn | Bằng chứng immutability, quyền truy cập, signature manifest và restore test |
+| Loss of a key version | Restore exact version and read dependent data | Key fingerprint/version, decryption outcome, recovery duration |
+| Loss of an HSM or partition | Recover via secure backup or spare device under quorum | Quorum record, HSM self-test, partition state, sign/decrypt test |
+| Accidental key object deletion | Restore or recreate per provider-supported mechanisms | Deletion event, backup ID, resource reference mapping, post-restore policy |
+| Loss of a region or KMS endpoint | Fail over to recovery region and verify application | Endpoint, permissions, latency, RTO/RPO, and smoke test results |
+| Corrupted backup or missing incremental | Detect before use and pick another valid copy | Manifest verification, checksum errors, backup chain, and copy selection decision |
+| Loss of admin credentials | Execute controlled break-glass and quorum | Approvals, participating identities, grant/revocation timestamps |
+| Snapshot older than revoke event | Prove restore does not reactivate key | Event replay, final state, negative test for encrypt/sign |
+| Snapshot older than destroy event | Prevent restoration of intentionally destroyed key | Tombstone, event sequence, proof key is not reused |
+| Suspected compromise | Recover with new key and keep old key isolated | Incident link, policy denial, key replacement, affected data checks |
+| CA or signing key recovery | Restore signing/verification capability and certificate state | Key pair match, certificate DB, CRL/OCSP, and test signature |
+| Time skew between data and key backups | Verify version compatibility and consistency | Timestamped manifests, dependency map, sample decryption results |
+| Ransomware or online backup deletion | Recover from immutable/offline copy and verify origin | Immutability evidence, access rights, manifest signature, and restore test |
 
-Không cần chạy mọi kịch bản trong mỗi lần diễn tập. Xây dựng lịch theo mức độ quan trọng và rủi ro; các kịch bản compromise, revocation và phục hồi quyền gốc cần được diễn tập định kỳ vì chúng dễ bị bỏ sót trong bài kiểm tra backup thông thường.
+Not every scenario needs to run in every drill. Build a schedule based on criticality and risk; compromise, revocation, and root-permission recovery scenarios should be rehearsed periodically because they are easily overlooked in ordinary backup tests.
 
-## 10. Ví dụ kế hoạch kiểm thử
+## 10. Example Test Plan
 
-Ví dụ dưới đây mô tả metadata của một bài test. Các tên, ID và giá trị chỉ mang tính minh họa; không chứa key material hay credential.
+The example below describes metadata for a test. Names, IDs, and values are illustrative only; it contains no key material or credentials.
 
 ```yaml
 restore_test:
@@ -266,11 +266,11 @@ restore_test:
     remove_test_data: true
 ```
 
-Trường `restore_keys_disabled_until_verified` là quy ước của kế hoạch minh họa, không phải thuộc tính có sẵn trong mọi KMS. Cách thực thi thực tế phụ thuộc provider, HSM và kiến trúc ứng dụng. Tương tự, `apply_latest_revocation_events` cần được hỗ trợ bởi một event source có thẩm quyền, không phải chỉ là một cờ trong tệp cấu hình.
+The `restore_keys_disabled_until_verified` field is a convention in this illustrative plan, not a built-in property in every KMS. Actual enforcement depends on the provider, HSM, and application architecture. Similarly, `apply_latest_revocation_events` must be backed by an authoritative event source, not merely a flag in a config file.
 
-## 11. Ví dụ luồng xác minh sau restore
+## 11. Example Post-Restore Verification Flow
 
-Giả mã sau minh họa thứ tự kiểm tra. Các hàm là tên trừu tượng, không phải API của một KMS/HSM cụ thể.
+The pseudocode below illustrates the verification sequence. Functions are abstract names, not APIs of a specific KMS/HSM.
 
 ```text
 function verifyRestore(plan):
@@ -309,70 +309,70 @@ function verifyRestore(plan):
     return evaluateRpoRtoAndAcceptance(plan, result)
 ```
 
-Trong triển khai thật, phải xử lý lỗi ở từng bước, bảo đảm cleanup luôn chạy khi test thất bại, kiểm tra quyền gọi, chống replay và ghi nhận trạng thái từng thành phần. Không để hàm xác minh vô tình log plaintext hoặc secret. Nếu restore một key version thất bại, dừng các bước phụ thuộc vào nó và ghi rõ phạm vi chưa thể xác minh.
+In real implementations, handle errors at every step, ensure cleanup always runs on test failure, validate caller permissions, prevent replay, and record individual component states. Do not let verification functions accidentally log plaintext or secrets. If restoring a key version fails, stop steps depending on it and clearly record the unverified scope.
 
-## 12. Đánh giá kết quả và bằng chứng kiểm toán
+## 12. Result Evaluation and Audit Evidence
 
-Một bài kiểm thử cần có kết luận rõ ràng: `PASS`, `FAIL` hoặc `PARTIAL`, cùng tiêu chí nào đạt và tiêu chí nào chưa đạt. Không đánh dấu `PASS` chỉ vì lệnh restore trả về thành công.
+A test must yield an explicit outcome: `PASS`, `FAIL`, or `PARTIAL`, noting which criteria passed and which failed. Do not mark `PASS` merely because the restore command returned success.
 
-Bằng chứng nên bao gồm:
+Evidence should include:
 
-- Test ID, phạm vi, người tham gia, phê duyệt và thời điểm thực hiện.
-- Backup ID, manifest reference, kết quả xác minh chữ ký/checksum và consistency point.
-- Key ID/version, fingerprint hoặc public key reference, provider response và trạng thái HSM/KMS.
-- Kết quả replay lifecycle events, policy reconciliation và negative authorization tests.
-- Kết quả decrypt, AEAD tamper test, sign/verify hoặc phép kiểm tra phù hợp với loại khóa.
-- RTO/RPO đo được, lỗi phát sinh, số lần retry và thời gian chờ quorum.
-- Bằng chứng cleanup, thu hồi credential tạm và xác nhận không còn key object thử nghiệm.
-- Hành động khắc phục, owner, thời hạn và kết quả kiểm thử lại.
+- Test ID, scope, participants, approvals, and execution timestamp.
+- Backup ID, manifest reference, signature/checksum verification results, and consistency point.
+- Key ID/version, fingerprint or public key reference, provider response, and HSM/KMS state.
+- Outcomes of lifecycle event replay, policy reconciliation, and negative authorization tests.
+- Outcomes of decryption, AEAD tamper tests, sign/verify, or key-type-appropriate checks.
+- Measured RTO/RPO, encountered errors, retry counts, and quorum wait times.
+- Cleanup evidence, revocation of temporary credentials, and confirmation no test key objects remain.
+- Remediation actions, owner, deadline, and retest results.
 
-Không đưa raw key, recovery share, password, token, plaintext nhạy cảm hoặc dữ liệu cá nhân vào evidence. Dùng ID tham chiếu, digest, log đã lọc và kết quả kiểm tra. Lưu bằng chứng ở nơi có quyền truy cập, thời hạn lưu giữ và audit phù hợp.
+Do not include raw keys, recovery shares, passwords, tokens, sensitive plaintext, or personal data in evidence. Use reference IDs, digests, redacted logs, and test outcomes. Store evidence where appropriate access controls, retention periods, and auditing apply.
 
-Các chỉ số hữu ích gồm tỷ lệ bài test đạt, thời gian phục hồi thực tế so với RTO, độ lệch RPO, tỷ lệ backup có manifest hợp lệ, tỷ lệ key version có dependency mapping đầy đủ, số lượng consumer chưa đồng bộ và số lỗi do quorum hoặc credential. Một bài test thất bại vẫn có giá trị nếu lỗi được ghi nhận, gán owner và kiểm thử lại sau khi khắc phục.
+Useful metrics include test pass rate, actual recovery time versus RTO, RPO variance, percentage of backups with valid manifests, percentage of key versions with complete dependency mappings, count of out-of-sync consumers, and failures caused by quorum or credentials. A failed test remains valuable if errors are logged, assigned an owner, and retested after remediation.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-- **Chỉ kiểm tra backup tồn tại:** thêm restore thực tế và crypto test với dữ liệu mẫu đã biết.
-- **Backup khóa và dữ liệu không cùng điểm nhất quán:** tạo manifest liên kết key version, wrapped DEK và data snapshot; kiểm tra tương thích trước khi mở dịch vụ.
-- **Mất khóa dùng để mở backup:** thiết kế recovery root độc lập, quorum và diễn tập phục hồi chính khóa backup.
-- **Phục hồi policy cũ:** so sánh với baseline hiện tại, chỉ cấp quyền tối thiểu và kiểm thử principal bị từ chối.
-- **Dùng alias thay cho version:** lưu định danh bất biến và kiểm tra fingerprint hoặc public key reference.
-- **Không phát lại revocation:** dùng event ledger độc lập, đối chiếu sự kiện mới hơn snapshot và xác minh khóa vẫn bị chặn.
-- **Đưa khóa compromise trở lại hoạt động:** cách ly bản sao cũ, tạo khóa thay thế và đánh giá lại DEK, ciphertext, credential cùng dữ liệu phụ thuộc.
-- **Khôi phục khóa đã crypto-erase:** dùng tombstone hoặc sự kiện destroy có thẩm quyền để ngăn snapshot cũ hồi sinh key material.
-- **Bỏ qua AAD hoặc context:** lưu đầy đủ metadata cần thiết và kiểm tra sai tenant, sai purpose hoặc sai resource bị từ chối.
-- **Chỉ thử đường đi thành công:** bổ sung negative test cho tag/AAD sai, principal không hợp lệ và thao tác trên key version đã thu hồi.
-- **Không đo RTO/RPO:** đo toàn bộ quy trình, bao gồm quorum, phê duyệt, policy, kiểm tra và ứng dụng.
-- **Không dọn môi trường:** thu hồi credential, hủy key object thử nghiệm và xác minh đường kết nối tới production đã đóng.
-- **Bằng chứng chứa bí mật:** lọc log, chỉ lưu reference và kết quả xác minh, kiểm tra quyền truy cập vào evidence store.
+- **Only checking that the backup exists:** add actual restoration and cryptographic testing with known sample data.
+- **Key and data backups not from the same consistency point:** create manifests linking key version, wrapped DEK, and data snapshot; verify compatibility before opening service.
+- **Losing the key used to open backups:** design an independent recovery root, quorum, and rehearse restoring the backup key itself.
+- **Restoring old policies:** compare against current baseline, grant only least privilege, and test denied principals.
+- **Using aliases instead of versions:** store immutable identifiers and verify fingerprints or public key references.
+- **Not replaying revocations:** use an independent event ledger, reconcile events newer than the snapshot, and verify keys remain blocked.
+- **Returning compromised keys to operation:** isolate old copies, generate replacement keys, and reassess dependent DEKs, ciphertexts, credentials, and data.
+- **Restoring crypto-erased keys:** use tombstones or authoritative destroy events to block old snapshots from resurrecting key material.
+- **Omitting AAD or context:** store all required metadata and verify wrong tenant, wrong purpose, or wrong resource is rejected.
+- **Testing only happy paths:** add negative tests for bad tags/AAD, unauthorized principals, and operations on revoked key versions.
+- **Not measuring RTO/RPO:** measure the entire workflow, including quorum, approvals, policy, checks, and application.
+- **Not cleaning up the environment:** revoke credentials, destroy test key objects, and confirm connections to production are closed.
+- **Evidence containing secrets:** redact logs, store only references and verification results, and audit access permissions to the evidence store.
 
-## 14. Tình huống thực tế: khôi phục dịch vụ đọc dữ liệu sau sự cố vùng
+## 14. Practical Scenario: Restoring a Data-Reading Service After a Regional Outage
 
-Một dịch vụ lưu hồ sơ khách hàng dùng DEK riêng cho từng nhóm dữ liệu. Các DEK được bọc bằng KEK trong KMS của một vùng. Dữ liệu và wrapped DEK được backup định kỳ sang vùng dự phòng; key metadata, policy và audit events được sao lưu theo cơ chế riêng. Khi vùng chính gặp sự cố, nhóm vận hành phải khôi phục khả năng đọc dữ liệu tại vùng dự phòng.
+A customer-record storage service uses a dedicated DEK per data group. DEKs are wrapped with a KEK in a regional KMS. Data and wrapped DEKs are periodically backed up to a standby region; key metadata, policies, and audit events are backed up via a separate mechanism. When the primary region fails, operations must restore data-reading capability in the standby region.
 
-Nhóm bắt đầu bằng việc xác minh backup manifest và consistency point, sau đó phục hồi key service theo quy trình của provider. Các key version được nạp trong trạng thái giới hạn. Inventory cho biết KEK `v5` đã rotation sang `v6` trước thời điểm sự cố, còn `v5` chỉ được phép unwrap một số DEK cũ trong thời gian chuyển đổi. Audit event độc lập cho biết một grant quản trị đã bị thu hồi sau snapshot. Nhóm áp dụng lại rotation và grant revocation trước khi cấp quyền cho workload.
+The team begins by verifying the backup manifest and consistency point, then recovers the key service following provider procedures. Key versions are loaded in a restricted state. Inventory shows KEK `v5` had rotated to `v6` prior to the outage, while `v5` was only allowed to unwrap certain legacy DEKs during a transition window. An independent audit ledger shows an administrative grant was revoked after the snapshot. The team re-applies the rotation and grant revocation before granting permissions to workloads.
 
-Tiếp theo, nhóm khôi phục ciphertext và wrapped DEK từ cùng consistency point, xác minh context cho từng tenant, rồi chạy decrypt test với dữ liệu tổng hợp. Một test vector có AAD bị sửa phải thất bại; một service account của tenant khác cũng phải bị từ chối khi unwrap. Cuối cùng, ứng dụng đọc được các bản ghi mẫu, ghi dữ liệu mới bằng phiên bản KEK hiện hành, và không có thao tác nào dùng `v5` để tạo dữ liệu mới.
+Next, the team restores ciphertext and wrapped DEKs from the same consistency point, verifies context per tenant, and runs decryption tests with synthetic data. A test vector with tampered AAD must fail; a service account from another tenant must also be rejected during unwrap. Finally, the application reads sample records, writes new data using the current KEK version, and no operation uses `v5` to create new data.
 
-Kết quả chỉ được chấp nhận khi thời gian phục hồi và lượng dữ liệu mất nằm trong RTO/RPO, các grant đã thu hồi vẫn bị chặn, và evidence không chứa key material. Nếu một trong các kiểm tra này thất bại, nhóm có thể giữ dịch vụ ở chế độ hạn chế trong khi xử lý sai lệch; không nên mở toàn bộ traffic chỉ vì KMS đã sẵn sàng.
+Results are accepted only when recovery duration and data loss fall within RTO/RPO, revoked grants remain blocked, and evidence contains no key material. If any of these checks fail, the team may keep the service in restricted mode while resolving discrepancies; do not open full traffic merely because the KMS is available.
 
-## 15. Checklist trước khi kết thúc một bài kiểm thử
+## 15. Pre-Closure Checklist for a Test
 
-- [ ] Có mục tiêu, phạm vi, owner, người xác minh và phê duyệt rõ ràng.
-- [ ] Đã chọn đúng backup ID, consistency point và chuỗi backup cần thiết.
-- [ ] Manifest được xác minh bằng trust anchor độc lập; không có thành phần thiếu hoặc sai lệch.
-- [ ] Môi trường phục hồi được cô lập và không thể ghi đè production.
-- [ ] Quorum, dual control và recovery credential được thực hiện đúng quy trình.
-- [ ] Key ID, version, fingerprint, thuật toán và mục đích khớp inventory.
-- [ ] Policy hiện hành đã được áp dụng; quyền cũ và credential đã thu hồi không bị phục hồi.
-- [ ] Sự kiện rotation, revoke, compromise và destroy sau snapshot đã được đối chiếu hoặc phát lại.
-- [ ] Wrapped DEK, KEK version, ciphertext, nonce, tag và AAD khớp cùng context.
-- [ ] Decrypt, sign/verify hoặc phép kiểm tra mật mã phù hợp đã thành công.
-- [ ] Negative tests xác nhận tag/AAD sai và principal không hợp lệ bị từ chối.
-- [ ] Khóa bị compromise hoặc crypto-erased không bị đưa trở lại trạng thái hoạt động.
-- [ ] Ứng dụng đạt smoke test và RTO/RPO đo được nằm trong mục tiêu.
-- [ ] Credential tạm, key object và dữ liệu kiểm thử đã được dọn dẹp.
-- [ ] Evidence không chứa key material, recovery share, token hoặc plaintext nhạy cảm.
-- [ ] Mọi lỗi có owner, thời hạn khắc phục và lịch kiểm thử lại.
+- [ ] Clear objective, scope, owner, verifier, and approval exist.
+- [ ] Exact backup ID, consistency point, and required backup chain were selected.
+- [ ] Manifest verified via an independent trust anchor; no missing or mismatched components.
+- [ ] Recovery environment isolated and unable to overwrite production.
+- [ ] Quorum, dual control, and recovery credentials executed per procedure.
+- [ ] Key ID, version, fingerprint, algorithm, and purpose match inventory.
+- [ ] Current policies applied; legacy permissions and revoked credentials are not restored.
+- [ ] Post-snapshot rotation, revocation, compromise, and destruction events reconciled or replayed.
+- [ ] Wrapped DEK, KEK version, ciphertext, nonce, tag, and AAD match the same context.
+- [ ] Decryption, sign/verify, or appropriate cryptographic checks succeeded.
+- [ ] Negative tests confirm invalid tag/AAD and unauthorized principals are denied.
+- [ ] Compromised or crypto-erased keys are not returned to active state.
+- [ ] Application passes smoke tests and measured RTO/RPO fall within targets.
+- [ ] Temporary credentials, test key objects, and test data cleaned up.
+- [ ] Evidence contains no key material, recovery shares, tokens, or sensitive plaintext.
+- [ ] All findings have owners, remediation deadlines, and retest schedules.
 
-Kiểm thử restore chỉ hoàn tất khi chứng minh được cả ba điều: tổ chức có thể phục hồi đúng khóa và dữ liệu cần thiết, các trạng thái bảo mật mới nhất vẫn được tôn trọng, và dịch vụ trở lại trong giới hạn thời gian đã cam kết. Lặp lại bài kiểm thử theo lịch và sau những thay đổi lớn của KMS/HSM, key hierarchy, policy hoặc quy trình backup để bảo đảm khả năng phục hồi luôn còn hiệu lực.
+Restore testing is complete only when proving three things: the organization can restore the exact required keys and data, the latest security states remain enforced, and the service returns within committed time limits. Repeat tests on schedule and after major changes to KMS/HSM, key hierarchies, policies, or backup workflows to ensure recoverability remains valid.

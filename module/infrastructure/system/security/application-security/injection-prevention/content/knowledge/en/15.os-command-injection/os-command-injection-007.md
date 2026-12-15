@@ -1,55 +1,55 @@
-# Working directory cố định — kiểm soát ngữ cảnh thực thi lệnh hệ điều hành
+# Fixed Working Directory — Controlling the Execution Context of OS Commands
 
-> **Chương:** OS command injection  
-> **Bài học:** Working directory cố định  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** OS command injection  
+> **Lesson:** Fixed working directory  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **current working directory (CWD)** của một tiến trình, cách nó tác động đến đường dẫn tương đối và lý do không nên để nguồn dữ liệu không tin cậy tự chọn CWD.
-2. Phân biệt ba thứ thường bị nhầm: **thư mục làm việc**, **đường dẫn executable** và **đường dẫn file/đối số** mà chương trình con xử lý.
-3. Sử dụng API đặt CWD riêng cho **child process** trong Python `subprocess`, Java `ProcessBuilder`, Node.js `spawn` và Go `os/exec`.
-4. Kết hợp CWD do ứng dụng quyết định với **executable path tuyệt đối**, **argv tách biệt**, không gọi shell khi không cần, allowlist, môi trường thực thi tối thiểu và quyền filesystem.
-5. Phân tích các rủi ro còn lại: **path traversal, symlink, option injection, executable hijacking, cấu hình đọc theo CWD** và việc gọi chương trình con khác.
-6. Thiết kế kiểm thử xác nhận thay đổi CWD của client không làm đổi thư mục thực thi, không truy cập file ngoài quyền và không làm ảnh hưởng CWD toàn cục của server.
+1. Explain a process's **current working directory (CWD)**, how it affects relative paths, and why untrusted data sources must not be allowed to pick the CWD.
+2. Distinguish three frequently confused items: **working directory**, **executable path**, and **file/argument paths** processed by the child program.
+3. Use APIs that set CWD specifically for a **child process** in Python `subprocess`, Java `ProcessBuilder`, Node.js `spawn`, and Go `os/exec`.
+4. Combine an application-chosen CWD with **absolute executable paths**, **separate argv**, avoiding shells when unnecessary, allowlisting, minimal execution environment, and filesystem permissions.
+5. Analyze remaining risks: **path traversal, symlinks, option injection, executable hijacking, CWD-relative configuration reads**, and launching further child programs.
+6. Design tests confirming client CWD changes cannot alter the execution directory, access unauthorized files, or affect the server's global CWD.
 
-## 1. Working directory là gì?
+## 1. What Is a Working Directory?
 
-**Working directory** hay **current working directory (CWD)** là thư mục mà một tiến trình dùng làm điểm tham chiếu cho nhiều thao tác đường dẫn tương đối.
+A **working directory** or **current working directory (CWD)** is the directory a process uses as the reference point for many relative-path operations.
 
-Ví dụ, khi tiến trình có CWD là:
+For example, when a process has CWD:
 
 ```text
 /srv/app/reports
 ```
 
-và mở file:
+and opens the file:
 
 ```text
 monthly.csv
 ```
 
-thì chương trình thường tìm file tương ứng với:
+the program typically resolves the file corresponding to:
 
 ```text
 /srv/app/reports/monthly.csv
 ```
 
-Nếu một chương trình được chạy từ CWD khác, cùng chuỗi `monthly.csv` có thể chỉ tới **một file khác**. Bên cạnh việc đọc/ghi file, một số công cụ còn sử dụng CWD để tìm **file cấu hình, template, plugin, script hỗ trợ hoặc tài nguyên tương đối**.
+If a program is launched from a different CWD, the same string `monthly.csv` can point to **a different file**. Besides reading/writing files, some tools also use the CWD to look up **configuration files, templates, plugins, helper scripts, or relative resources**.
 
-Điều này khiến CWD trở thành một phần của **ngữ cảnh thực thi**. Nó không phải là cơ chế phân quyền, nhưng có thể ảnh hưởng sâu đến dữ liệu mà chương trình con sẽ đọc, thay đổi hoặc tạo ra.
+This makes CWD part of the **execution context**. It is not an authorization mechanism, yet it can deeply affect which data the child program reads, modifies, or creates.
 
-### Tình huống trong ứng dụng web
+### Web Application Scenario
 
-Một API cho phép tải báo cáo, rồi gọi một chương trình chuyển đổi:
+An API lets users download reports, then invokes a conversion program:
 
 ```text
 HTTP request
     |
     v
-Backend tạo process chuyển đổi
+Backend spawns conversion process
     |
     +-- Executable: /usr/local/bin/report-tool
     +-- Working directory: /srv/app/reports
@@ -57,43 +57,43 @@ Backend tạo process chuyển đổi
     +-- Output: monthly.pdf
 ```
 
-Nếu backend tùy ý dùng `cwd` do client cung cấp, tiến trình có thể chạy trong một thư mục chứa **file cùng tên nhưng không thuộc báo cáo được phép**, hoặc tải một file cấu hình ngoài ý muốn.
+If the backend arbitrarily uses a client-supplied `cwd`, the process can run inside a directory containing **a same-named file belonging to an unauthorized report**, or load an unintended configuration file.
 
-**Mục tiêu của “working directory cố định”** là đảm bảo đường dẫn CWD do phía server quản lý, được xác định trước hoặc được cấp phát theo chính sách đáng tin; **không lấy nguyên một đường dẫn do request/queue/tệp/AI cung cấp**.
+**The goal of a "fixed working directory"** is to ensure the CWD path is server-managed, pre-determined, or allocated under a trusted policy; **never take a raw path supplied by a request, queue, file, or AI**.
 
-## 2. Phải phân biệt CWD, executable path và argv
+## 2. Distinguish CWD, Executable Path, and argv
 
-Khi tạo tiến trình con, ba yếu tố có chức năng khác nhau:
+When spawning a child process, three elements serve distinct roles:
 
-| Thành phần | Ví dụ | Vai trò | Lỗi bảo mật thường gặp |
+| Component | Example | Role | Common Security Mistake |
 | --- | --- | --- | --- |
-| Executable | `/usr/bin/sha256sum` | Chương trình được thực thi | Chọn executable từ input; gọi chương trình qua `PATH` không kiểm soát |
-| CWD | `/srv/app/reports` | Gốc cho các đường dẫn tương đối của process | Cho client quyết định thư mục; phụ thuộc CWD của server |
-| Argv | `["--", "monthly.csv"]` | Các đối số gửi tới chương trình | Ghép thành shell command; option injection; path traversal |
-| Environment | `PATH`, `HOME`, `LANG` | Ảnh hưởng hành vi chương trình và thư viện | Kế thừa biến môi trường độc hại, tải cấu hình/plug-in |
-| OS identity | UID/GID hoặc token hệ điều hành | Xác định quyền truy cập thực tế | Chạy bằng tài khoản đặc quyền cao |
-| Filesystem | Quyền, mount, symlink | Quyết định những file có thể đọc/ghi | Thư mục có thể bị thay thế, file bên ngoài vùng cho phép |
+| Executable | `/usr/bin/sha256sum` | Program being executed | Selecting executable from input; invoking program via uncontrolled `PATH` |
+| CWD | `/srv/app/reports` | Root for process's relative paths | Letting clients pick directory; relying on server's CWD |
+| Argv | `["--", "monthly.csv"]` | Arguments sent to the program | Concatenating into shell command; option injection; path traversal |
+| Environment | `PATH`, `HOME`, `LANG` | Affects program and library behavior | Inheriting malicious env vars, loading configs/plugins |
+| OS identity | UID/GID or OS token | Determines actual access permissions | Running under a high-privilege account |
+| Filesystem | Permissions, mounts, symlinks | Dictates which files can be read/written | Directory replaceable, files outside permitted area |
 
-Một chương trình có **CWD cố định** vẫn có thể bị OS command injection nếu backend dùng `shell=True` và nối dữ liệu không tin cậy vào một chuỗi lệnh. Ngược lại, argv tách biệt có thể tránh shell injection nhưng **không ngăn** chương trình mở file `../../private.txt` nếu file path được lấy từ client và tiến trình có quyền đọc.
+A program with a **fixed CWD** can still suffer OS command injection if the backend uses `shell=True` and concatenates untrusted data into a command string. Conversely, separate argv can prevent shell injection yet **does not stop** the program from opening `../../private.txt` if file paths come from the client and the process has read permissions.
 
-Khi review, hãy xác nhận **từng trường** trong cấu hình tạo tiến trình con và chính sách quyền tương ứng, không chỉ nhìn một cờ `cwd`.
+During review, verify **each field** of the child-process configuration and its corresponding permission policy, not merely a single `cwd` flag.
 
-## 3. Những nguồn dữ liệu không nên quyết định CWD
+## 3. Data Sources That Must Not Decide CWD
 
-Các nguồn dưới đây cần được xem là **không tin cậy** đối với việc chọn working directory, trừ khi đã trải qua chính sách kiểm soát rõ ràng:
+The following sources must be treated as **untrusted** for selecting the working directory unless they go through an explicit control policy:
 
-- HTTP query/body, tên file tải lên, header, cookie.
-- Webhook, queue message, cấu hình báo cáo do người dùng lưu.
-- Tham số dòng lệnh do một dịch vụ khác truyền vào.
-- Dữ liệu từ CSV, JSON, XML hoặc database được nhập từ người dùng.
-- Kết quả công cụ tìm kiếm, tài liệu bên ngoài và nội dung do mô hình AI đề xuất.
-- Biến môi trường do môi trường triển khai ít tin cậy có thể thay đổi.
-- Directory path do các job khác tạo nhưng quyền sở hữu và vòng đời không được kiểm soát.
+- HTTP query/body, uploaded filenames, headers, cookies.
+- Webhooks, queue messages, user-saved report configurations.
+- Command-line parameters passed in from another service.
+- Data from CSV, JSON, XML, or databases populated by users.
+- Search tool results, external documents, and AI-model-proposed content.
+- Environment variables modifiable by low-trust deployment environments.
+- Directory paths created by other jobs whose ownership and lifecycle are uncontrolled.
 
-Anti-pattern thường thấy:
+Common anti-pattern:
 
 ```python
-# KHÔNG AN TOÀN: client tự chọn nơi tiến trình chạy.
+# UNSAFE: client chooses where the process runs.
 workdir = request.json["workdir"]
 subprocess.run(
     ["/usr/local/bin/report-tool", "monthly.csv"],
@@ -102,40 +102,40 @@ subprocess.run(
 )
 ```
 
-Nếu `workdir` là một đường dẫn tuyệt đối khác, hoặc một đường dẫn tương đối có thành phần `..`, chương trình có thể dùng tài nguyên nằm ngoài thư mục dự kiến. Kết quả còn phụ thuộc quyền filesystem, hành vi của công cụ và cách Python/OS giải quyết đường dẫn.
+If `workdir` is a different absolute path, or a relative path with `..` segments, the program can access resources outside the intended directory. Outcomes also depend on filesystem permissions, tool behavior, and how Python/OS resolve paths.
 
-**Không thể kết luận chỉ từ payload rằng kẻ tấn công đã đọc được file:** cần kiểm chứng tài nguyên tồn tại, quyền process, tác động của chương trình và mọi bước kiểm tra phía server. Nhưng **trao quyền chọn CWD từ client là sai thiết kế** khi API chỉ nhằm chọn một báo cáo.
+**You cannot conclude from a payload alone that an attacker has read a file:** verify whether the resource exists, process permissions, program impact, and all server-side checks. However, **delegating CWD selection to clients is a design flaw** when the API is only meant to select a report.
 
-## 4. Mô hình an toàn: CWD do ứng dụng xác định
+## 4. Safe Model: Application-Determined CWD
 
 ```mermaid
 flowchart TD
     A[Request: reportKey = monthly] --> B[Schema validation]
-    B --> C[Map reportKey sang filename được duyệt]
-    C --> D[Application chọn CWD cố định]
+    B --> C[Map reportKey to approved filename]
+    C --> D[Application selects fixed CWD]
     D --> E[Spawn absolute executable + argv list]
-    E --> F[Child process có quyền tối thiểu]
-    F --> G[Đọc/ghi chỉ tài nguyên được phép]
-    H[Request: cwd = đường dẫn tùy ý] --> I[Từ chối: không thuộc hợp đồng]
-    J[Input không tin cậy khác] --> K[Giá trị argv / file ID đã kiểm tra]
+    E --> F[Child process with least privilege]
+    F --> G[Read/write only permitted resources]
+    H[Request: cwd = arbitrary path] --> I[Reject: not part of contract]
+    J[Other untrusted input] --> K[Validated argv / file ID]
     K --> E
 ```
 
-Quy tắc ưu tiên:
+Priority rules:
 
-1. **Không gọi chương trình ngoài nếu có API thư viện tương đương.**
-2. Nếu cần process con, dùng **executable tuyệt đối, đã phê duyệt**.
-3. Dùng **argv dạng danh sách**, không xây một shell command bằng phép nối chuỗi.
-4. Cấp **CWD tuyệt đối từ cấu hình đáng tin**, không lấy nguyên đường dẫn từ request.
-5. Chọn file/hoạt động bằng **khóa nghiệp vụ và allowlist**, không bằng raw path.
-6. Giới hạn quyền filesystem, biến môi trường, thời gian, đầu ra, network và tài nguyên.
-7. Kiểm thử trên **đúng hệ điều hành và chương trình mục tiêu**, vì cách phân giải đường dẫn/đối số có thể khác nhau.
+1. **Do not invoke external programs if an equivalent library API exists.**
+2. If a child process is required, use an **approved absolute executable**.
+3. Use a **list-based argv**, never building a shell command via string concatenation.
+4. Provide an **absolute CWD from trusted configuration**, never taking a raw path from requests.
+5. Select files/operations using **business keys and allowlists**, never raw paths.
+6. Restrict filesystem permissions, environment variables, timeouts, output caps, network, and resources.
+7. Test on **the exact target OS and program**, as path/argument resolution can differ.
 
-### “Cố định” có nhất thiết là một thư mục duy nhất?
+### Does "Fixed" Necessarily Mean a Single Directory?
 
-Không. Một hệ thống có thể tạo **thư mục riêng cho mỗi job** hoặc chọn một trong vài thư mục đã phê duyệt. Điều kiện bảo mật là việc chọn thư mục phải do **server quyết định và kiểm soát**, không phải cho client nhập một `cwd` tùy ý.
+No. A system can create a **per-job directory** or choose from a few approved directories. The security condition is that directory selection must be **decided and controlled by the server**, never letting clients supply an arbitrary `cwd`.
 
-Ví dụ:
+Example:
 
 ```text
 /srv/app/work/jobs/
@@ -143,42 +143,42 @@ Ví dụ:
     1e4a.../
 ```
 
-Các tên thư mục được sinh ở server, được cấp quyền đúng và gắn với job/tenant tương ứng. Đây vẫn là chính sách working directory có kiểm soát, dù giá trị CWD cụ thể khác nhau giữa các job.
+Directory names are server-generated, properly permissioned, and tied to the respective job/tenant. This remains a controlled working-directory policy, even though the exact CWD value differs per job.
 
-## 5. Anti-pattern: thay đổi CWD toàn cục bằng os.chdir
+## 5. Anti-Pattern: Changing Global CWD with os.chdir
 
-Python cho phép thay đổi thư mục làm việc của **tiến trình hiện tại**:
+Python allows changing the working directory of **the current process**:
 
 ```python
 import os
 
-# KHÔNG NÊN làm trong web server đa request.
+# DO NOT DO THIS in a multi-request web server.
 def run_report(request):
     os.chdir(request["workdir"])
-    # Những thao tác sau dùng một CWD đã bị client điều khiển.
+    # Subsequent operations use a client-controlled CWD.
     ...
 ```
 
-`os.chdir` đổi CWD của **toàn bộ tiến trình Python**, không chỉ của một tác vụ hay một thread. Trong server có nhiều request đồng thời, một request có thể thay đổi CWD ngay trước lúc request khác mở file hoặc chạy process con.
+`os.chdir` changes the CWD of **the entire Python process**, not just one task or thread. In a server handling concurrent requests, one request can change the CWD right before another request opens a file or launches a child process.
 
-Hệ quả:
+Consequences:
 
-- Một endpoint đọc template/config từ một thư mục ngoài dự kiến.
-- Hai job tương tác với nhau thông qua trạng thái CWD dùng chung.
-- File output được ghi vào sai nơi, dẫn tới thất lạc hoặc ghi đè.
-- Unit test chạy đơn lẻ vẫn qua, nhưng khi tải đồng thời xảy ra lỗi khó lặp lại.
-- Một thư viện tưởng dùng path tương đối ổn định nhưng phụ thuộc CWD bị thay đổi.
+- An endpoint reads templates/configs from an unexpected directory.
+- Two jobs interfere with each other via shared CWD state.
+- Output files are written to the wrong place, causing loss or overwrites.
+- Standalone unit tests pass, yet concurrent load triggers hard-to-reproduce bugs.
+- A library expecting a stable relative path depends on a mutated CWD.
 
-**Cách tốt hơn:** truyền tham số `cwd` **riêng cho tiến trình con**, không thay CWD của web server. Đối với thao tác file trong ứng dụng, dùng đường dẫn tuyệt đối hoặc object `Path` được xây từ gốc tin cậy.
+**Better approach:** pass the `cwd` parameter **specifically for the child process**, without altering the web server's CWD. For file operations within the application, use absolute paths or `Path` objects constructed from a trusted root.
 
-### So sánh
+### Comparison
 
 ```python
-# Tránh thay đổi trạng thái của process phục vụ request:
+# Avoid mutating the request-serving process state:
 os.chdir(some_directory)
 subprocess.run([...])
 
-# Tốt hơn:
+# Better:
 subprocess.run(
     ["/usr/bin/sha256sum", "--", "monthly.csv"],
     cwd="/srv/app/reports",
@@ -187,11 +187,11 @@ subprocess.run(
 )
 ```
 
-Trong ví dụ thứ hai, `cwd` được truyền khi tạo process con; tiến trình cha không cần thay đổi CWD của nó.
+In the second example, `cwd` is passed when creating the child process; the parent process does not need to change its own CWD.
 
-## 6. Python: ví dụ đầy đủ với cwd cố định và allowlist
+## 6. Python: Full Example with Fixed cwd and Allowlist
 
-Giả sử API được phép tính SHA-256 cho hai báo cáo mẫu. Server tự xác định root, file và công cụ.
+Suppose an API is permitted to compute SHA-256 for two sample reports. The server determines the root, files, and tool.
 
 ```python
 from pathlib import Path
@@ -207,21 +207,21 @@ REPORT_FILES = {
 
 def checksum_report(report_key: str, principal) -> str:
     if not isinstance(report_key, str):
-        raise ValueError("reportKey phải là chuỗi")
+        raise ValueError("reportKey must be a string")
     if report_key not in REPORT_FILES:
-        raise ValueError("Loại báo cáo không hợp lệ")
+        raise ValueError("Invalid report type")
 
-    # Authorization phải áp dụng theo người dùng và loại báo cáo.
+    # Authorization must be enforced per user and report type.
     if not principal.may_read_report(report_key):
-        raise PermissionError("Không có quyền xem báo cáo")
+        raise PermissionError("Not authorized to view report")
 
-    # Cấu hình đáng tin: REPORT_ROOT và SHA256SUM không đến từ client.
+    # Trusted configuration: REPORT_ROOT and SHA256SUM never come from clients.
     root = REPORT_ROOT.resolve(strict=True)
     if not root.is_dir():
-        raise RuntimeError("Thư mục báo cáo không tồn tại")
+        raise RuntimeError("Report directory does not exist")
 
     if not SHA256SUM.is_file():
-        raise RuntimeError("Executable không có sẵn")
+        raise RuntimeError("Executable unavailable")
 
     filename = REPORT_FILES[report_key]
 
@@ -239,29 +239,29 @@ def checksum_report(report_key: str, principal) -> str:
         env={"PATH": "/usr/bin:/bin", "LANG": "C"},
     )
 
-    # Chỉ vì công cụ chạy thành công không có nghĩa output
-    # được phép công bố nguyên văn: cần parse theo hợp đồng.
+    # Just because the tool succeeded does not mean output
+    # can be published verbatim: parse per contract.
     digest = completed.stdout.split(maxsplit=1)[0]
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
-        raise RuntimeError("Kết quả checksum không hợp lệ")
+        raise RuntimeError("Invalid checksum result")
     return digest
 ```
 
-**Các lớp bảo vệ hiện diện:**
+**Protection layers present:**
 
-- `report_key` chỉ chọn được hai giá trị đã định nghĩa.
-- `REPORT_ROOT` là đường dẫn gốc cố định trong code/cấu hình đáng tin; không có tham số `cwd` từ client.
-- `SHA256SUM` là đường dẫn executable tuyệt đối và được triển khai có kiểm soát.
-- `["--", filename]` là các đối số riêng, không phải một chuỗi shell. `--` được công cụ `sha256sum` hỗ trợ nhằm kết thúc option.
-- `filename` do server chọn từ allowlist; người dùng không thể gửi `../../private` làm path.
-- Quyền báo cáo được kiểm tra **trước khi gọi process**.
-- Thời gian, stdin, environment và output được kiểm soát.
+- `report_key` can only select two defined values.
+- `REPORT_ROOT` is a fixed root path in trusted code/config; no `cwd` parameter comes from the client.
+- `SHA256SUM` is an absolute, deployment-controlled executable path.
+- `["--", filename]` are separate arguments, not a shell string. `--` is supported by `sha256sum` to end options.
+- `filename` is chosen by the server from an allowlist; users cannot send `../../private` as a path.
+- Report permissions are checked **before invoking the process**.
+- Time, stdin, environment, and output are controlled.
 
-**Giới hạn cần nêu rõ:** Ví dụ này dựa trên công cụ `sha256sum` của môi trường Linux tương thích; đường dẫn thật phải được cấu hình theo deployment. Code không tự bảo đảm root/file không bị thay thế bởi một tiến trình có quyền ghi thư mục. Cần quản lý **owner, mode, symlink, mount và vòng đời file**. Việc tạo và trả checksum của báo cáo cũng có thể tiết lộ thông tin về sự tồn tại/nội dung nếu authorization sai.
+**Limitations to state clearly:** This example relies on the `sha256sum` tool of a compatible Linux environment; actual paths must be configured per deployment. The code does not guarantee the root/files cannot be replaced by a process with directory write permissions. You must manage **owner, mode, symlinks, mounts, and file lifecycle**. Generating and returning a report checksum can also leak information about existence/contents if authorization is flawed.
 
-### Thường tốt hơn: không tạo tiến trình con
+### Usually Better: Spawn No Child Process
 
-Khi chỉ cần hash file, Python đã có `hashlib`:
+When only file hashing is needed, Python already provides `hashlib`:
 
 ```python
 from hashlib import sha256
@@ -274,14 +274,14 @@ def checksum_file_approved(path: Path) -> str:
     return digest.hexdigest()
 ```
 
-Trong ứng dụng thật, `path` phải được xác định từ tài nguyên đã kiểm tra quyền, không nhận nguyên đường dẫn từ client. Ưu điểm là **không có interpreter lệnh hay executable ngoài**; nhưng vẫn cần kiểm soát filesystem, symlink và quyền đọc file.
+In a real application, `path` must be resolved from an authorized resource, never taking a raw path from the client. The advantage is **no command interpreter or external executable**; yet filesystem, symlink, and file-read permission controls are still needed.
 
-## 7. CWD cố định không thay thế argv an toàn
+## 7. A Fixed CWD Does Not Replace Safe argv
 
-Nếu ứng dụng đặt CWD đúng nhưng vẫn gọi shell với input ghép chuỗi:
+If an application sets CWD properly yet still invokes a shell with concatenated input:
 
 ```python
-# KHÔNG AN TOÀN: cố định cwd không làm sạch command string.
+# UNSAFE: fixing cwd does not sanitize a command string.
 user_pattern = request.args.get("pattern", "")
 subprocess.run(
     "grep " + user_pattern + " app.log",
@@ -290,16 +290,16 @@ subprocess.run(
 )
 ```
 
-Shell sẽ diễn giải **câu lệnh kết hợp** theo ngữ pháp riêng. CWD chỉ ảnh hưởng một số đường dẫn tương đối trong câu lệnh; nó không biến input thành dữ liệu an toàn.
+The shell will interpret **the combined command** using its own grammar. CWD only affects certain relative paths in the command; it does not turn input into safe data.
 
-Nếu bắt buộc sử dụng `grep`, hãy truyền argv:
+If `grep` must be used, pass argv:
 
 ```python
 import subprocess
 
 def search_fixed_log(needle: str) -> list[str]:
     if not isinstance(needle, str) or not (1 <= len(needle) <= 100):
-        raise ValueError("Chuỗi tìm kiếm không hợp lệ")
+        raise ValueError("Invalid search string")
 
     result = subprocess.run(
         ["/usr/bin/grep", "-F", "--", needle, "app.log"],
@@ -316,29 +316,29 @@ def search_fixed_log(needle: str) -> list[str]:
     if result.returncode == 1:
         return []
     if result.returncode != 0:
-        raise RuntimeError("Không thể tìm kiếm log")
+        raise RuntimeError("Unable to search log")
 
     return result.stdout.splitlines()
 ```
 
-Trong ví dụ:
+In the example:
 
-- `-F` yêu cầu tìm chuỗi literal, không dùng regex pattern.
-- `--` khiến các đối số tiếp theo không bị chương trình diễn giải như option nếu công cụ hỗ trợ.
-- `needle` là một argv element, không thể tự trở thành shell pipeline.
-- `cwd` vẫn do server quyết định.
+- `-F` requests literal string search, not regex pattern matching.
+- `--` prevents subsequent arguments from being interpreted as options if supported by the tool.
+- `needle` is an argv element and cannot become a shell pipeline on its own.
+- `cwd` remains server-decided.
 
-**Không được coi `--` là cơ chế phổ quát.** Mỗi chương trình có quy tắc riêng: có chương trình không hỗ trợ `--`, có công cụ nhận thêm ngôn ngữ trong một đối số, có công cụ vẫn xử lý ký tự đầu vào như directive hoặc đường dẫn. Cần đọc tài liệu công cụ và giới hạn chức năng tương ứng.
+**Do not treat `--` as a universal mechanism.** Each program has its own rules: some do not support `--`, some accept another language inside an argument, and some still process input characters as directives or paths. Read the tool's documentation and constrain features accordingly.
 
-## 8. Option injection: không có shell vẫn có rủi ro
+## 8. Option Injection: Risks Still Exist Without a Shell
 
-**OS command injection** thường được nhắc tới ở mức shell parser, nhưng có kiểu khác gọi là **argument/option injection**: input do người dùng cung cấp khiến **chương trình con** hiểu một argv element như option hoặc một ngôn ngữ điều khiển riêng.
+**OS command injection** is often discussed at the shell parser level, yet another type is **argument/option injection**: user-supplied input causes the **child program** to interpret an argv element as an option or its own control language.
 
-Ví dụ:
+Example:
 
 ```python
-# Dù shell=False, chương trình có thể xem filename bắt đầu "-"
-# như một option thay vì tên file.
+# Even with shell=False, the program may treat a filename starting with "-"
+# as an option instead of a filename.
 subprocess.run(
     ["/usr/bin/some-tool", user_filename],
     cwd="/srv/app/uploads",
@@ -346,27 +346,27 @@ subprocess.run(
 )
 ```
 
-Ngay cả khi `user_filename` không thoát sang lệnh shell, hành vi của chương trình vẫn có thể bị đổi. Quy tắc phòng vệ:
+Even if `user_filename` does not break out into a shell command, program behavior can still be altered. Defense rules:
 
-1. Ưu tiên **file ID/khóa nghiệp vụ** được ánh xạ sang tên server sinh.
-2. Nếu công cụ hỗ trợ, dùng **`--`** trước đối số dữ liệu dễ bị nhận thành option.
-3. Cân nhắc truyền **đường dẫn tuyệt đối** tới file đã được phê duyệt để giảm mơ hồ, nhưng không dựa vào ký tự `/` hoặc `\` như một "escape option" chung.
-4. Xác thực loại thao tác và các cờ được phép; không nhận option list tùy ý.
-5. Kiểm thử riêng các tên bắt đầu bằng dấu `-`, dấu cách và ký tự điều khiển theo hợp đồng.
+1. Prefer **file IDs/business keys** mapped to server-generated names.
+2. If supported by the tool, use **`--`** before data arguments prone to option interpretation.
+3. Consider passing **absolute paths** to approved files to reduce ambiguity, yet never rely on `/` or `\` as a universal "option escape."
+4. Validate operation types and allowed flags; never accept arbitrary option lists.
+5. Specifically test names starting with `-`, spaces, and control characters per contract.
 
-**CWD cố định không bảo vệ option parser**. Ranh giới cần kiểm soát tiếp theo là **ngôn ngữ đối số của chính công cụ đích**.
+**A fixed CWD does not protect the option parser.** The next boundary to control is **the argument language of the target tool itself**.
 
-## 9. Executable path: tránh phụ thuộc PATH và thư mục hiện hành
+## 9. Executable Path: Avoid Depending on PATH and Current Directory
 
-Một lệnh như:
+A command like:
 
 ```python
 subprocess.run(["report-tool", "monthly.csv"], cwd=REPORT_ROOT)
 ```
 
-phụ thuộc cách runtime/OS **tìm executable**. Trong các môi trường khác nhau, chương trình có thể được tìm qua `PATH`, quy tắc đặc thù Windows hoặc shell. Nếu tiến trình con vô tình thực thi một binary/script khác tên, việc đặt đúng CWD **không đủ** để bảo vệ.
+depends on how the runtime/OS **locates the executable**. Across different environments, the program can be resolved via `PATH`, Windows-specific rules, or a shell. If the child accidentally executes a different same-named binary/script, setting the right CWD is **not enough** to protect.
 
-Ưu tiên:
+Prefer:
 
 ```python
 subprocess.run(
@@ -377,17 +377,17 @@ subprocess.run(
 )
 ```
 
-Đường dẫn executable phải được triển khai và quản lý bởi thành phần đáng tin. Chỉ kiểm tra `Path.is_file()` không chứng minh executable bất biến nếu thư mục chứa nó cho phép người ít quyền thay thế file.
+The executable path must be deployed and managed by a trusted component. Simply checking `Path.is_file()` does not prove the executable is immutable if its parent directory allows lower-privilege users to replace files.
 
-### Khác biệt giữa POSIX và Windows
+### Differences Between POSIX and Windows
 
-Với `subprocess` của Python, cơ chế tra cứu executable có khác biệt theo nền tảng. Trên POSIX, `cwd` và `env["PATH"]` có thể ảnh hưởng đến cách tra executable khi dùng tên tương đối. Trên Windows với `shell=False`, việc tìm executable theo `CreateProcess` có những quy tắc riêng; **không nên giả định `cwd` sẽ thay thế current directory dùng để tìm binary**, và thay `PATH` trong `env` không nhất thiết có tác dụng theo mong đợi tại bước tra executable.
+With Python's `subprocess`, executable lookup differs by platform. On POSIX, `cwd` and `env["PATH"]` can affect executable lookup when using relative names. On Windows with `shell=False`, executable lookup under `CreateProcess` follows its own rules; **do not assume `cwd` replaces the current directory used to search for binaries**, and altering `PATH` in `env` does not necessarily take effect as expected during executable lookup.
 
-**Khuyến nghị chung:** dùng **đường dẫn executable tuyệt đối** trên mọi nền tảng, kiểm soát executable và các thư viện phụ thuộc, và không dựa vào CWD như một cách chọn binary an toàn.
+**General recommendation:** use **absolute executable paths** on all platforms, control executables and dependent libraries, and never rely on CWD as a safe binary-selection mechanism.
 
-### CWD có thể ảnh hưởng file cấu hình và plugin
+### CWD Can Affect Config Files and Plugins
 
-Một số chương trình chủ động đọc:
+Some programs actively read:
 
 ```text
 ./config.yaml
@@ -396,35 +396,35 @@ Một số chương trình chủ động đọc:
 ./plugins/
 ```
 
-Khi CWD thay đổi, các file này có thể thay đổi. Vì thế cần kiểm tra không chỉ **đường dẫn executable**, mà cả **quy tắc load config/plugin** của chương trình. Nếu thư mục CWD cho phép người dùng ghi `config.yaml` hoặc tạo plugin, process có thể hành động ngoài ý định dù chạy đúng executable.
+When CWD changes, those files can change. Therefore, inspect not only **the executable path**, but also the program's **config/plugin loading rules**. If the CWD directory lets users write `config.yaml` or create plugins, the process can act unexpectedly even while running the right executable.
 
-**CWD do server chọn nên ở thư mục có quyền quản lý rõ ràng**; nếu cần xử lý dữ liệu upload không tin cậy, cân nhắc tách data directory khỏi directory chứa executable/config/plugin.
+**A server-selected CWD should be in a directory with explicit access management**; if untrusted uploads must be processed, consider separating the data directory from directories holding executables/configs/plugins.
 
-## 10. Path traversal: cwd cố định không phải filesystem sandbox
+## 10. Path Traversal: Fixed cwd Is Not a Filesystem Sandbox
 
-Giả sử CWD là `/srv/app/reports`. Một đối số file như:
+Suppose CWD is `/srv/app/reports`. A file argument such as:
 
 ```text
 ../private/secret.txt
 ```
 
-được hiểu tương đối với CWD và có thể đi ra ngoài thư mục này nếu chương trình có quyền. Một đường dẫn tuyệt đối như:
+is interpreted relative to CWD and can escape this directory if the program has permission. An absolute path such as:
 
 ```text
 /etc/example.conf
 ```
 
-thường không cần CWD để xác định vị trí.
+typically does not need CWD to determine its location.
 
-Vì vậy:
+Therefore:
 
-- **CWD không cô lập hệ thống file** và không chặn `..`.
-- **Chroot/container/namespace** cũng không được tự đồng nhất với kiểm tra quyền nghiệp vụ.
-- Nếu file được xác định bằng client input, ưu tiên ánh xạ **resource ID → file do server quản lý**.
-- Không cho client nhập đường dẫn tuyệt đối, traversal hay path tùy ý khi tính năng chỉ cần một tên báo cáo.
-- Tài khoản chạy process chỉ nên có quyền đọc/ghi các file cần thiết.
+- **CWD does not isolate the filesystem** and does not block `..`.
+- **Chroot/containers/namespaces** must also not be equated with business authorization checks.
+- If a file is identified via client input, prefer mapping **resource ID → server-managed file**.
+- Never let clients submit absolute paths, traversals, or arbitrary paths when the feature only needs a report name.
+- The account running the process should only have read/write permissions for the required files.
 
-### Minh họa mapping sang hằng số
+### Illustrating Mapping to Constants
 
 ```python
 from pathlib import Path
@@ -437,31 +437,31 @@ FILE_BY_KEY = {
 
 def approved_report_path(report_key: str) -> Path:
     if not isinstance(report_key, str):
-        raise ValueError("reportKey không hợp lệ")
+        raise ValueError("Invalid reportKey")
     filename = FILE_BY_KEY.get(report_key)
     if filename is None:
-        raise ValueError("reportKey không được phép")
+        raise ValueError("reportKey not permitted")
 
-    # Không lấy nguyên path từ request.
+    # Never take raw paths from requests.
     return REPORT_ROOT / filename
 ```
 
-Không cần cố "làm sạch" mọi dạng `../`, slash/backslash, URL-encoding hoặc Unicode của path do người dùng tự nhập: hợp đồng yêu cầu **khóa lựa chọn**, nên chỉ chấp nhận những khóa đã biết.
+There is no need to try "sanitizing" every form of `../`, slash/backslash, URL-encoding, or Unicode in user-entered paths: the contract expects **a selection key**, so accept only known keys.
 
-## 11. Symlink và kiểm tra đường dẫn: không chỉ resolve rồi tin mãi
+## 11. Symlinks and Path Checks: Do Not Resolve Once and Trust Forever
 
-Ngay cả khi dùng allowlist, cần xem xét quyền ghi của các thư mục và cách filesystem xử lý **symbolic link (symlink)**.
+Even with an allowlist, examine directory write permissions and how the filesystem handles **symbolic links (symlinks)**.
 
-Giả sử một file cố định `monthly.csv` trong root là symlink trỏ sang nơi khác. Công cụ con có thể đọc file đích, tùy hệ điều hành và quyền.
+Suppose a fixed file `monthly.csv` inside the root is a symlink pointing elsewhere. The child tool may read the target file, depending on OS and permissions.
 
-Ví dụ kiểm tra phạm vi khi **thật sự cần nhận một tên file tương đối**:
+Example containment check when **accepting a relative filename is genuinely necessary**:
 
 ```python
 from pathlib import Path
 
 def resolve_within_root(root: Path, relative_name: str) -> Path:
     if not isinstance(relative_name, str) or not relative_name:
-        raise ValueError("Tên file không hợp lệ")
+        raise ValueError("Invalid filename")
 
     root_real = root.resolve(strict=True)
     candidate_real = (root_real / relative_name).resolve(strict=True)
@@ -469,37 +469,37 @@ def resolve_within_root(root: Path, relative_name: str) -> Path:
     try:
         candidate_real.relative_to(root_real)
     except ValueError:
-        raise ValueError("File nằm ngoài thư mục cho phép") from None
+        raise ValueError("File lies outside permitted directory") from None
 
     if not candidate_real.is_file():
-        raise ValueError("File không hợp lệ")
+        raise ValueError("Invalid file")
     return candidate_real
 ```
 
-Hàm này minh họa **kiểm tra vị trí đích đã resolve**; nó chưa phải bảo vệ tuyệt đối nếu một tác nhân có thể **thay symlink hoặc đổi tên file giữa lúc kiểm tra và lúc process mở file** (TOCTOU — time-of-check/time-of-use).
+This function illustrates **checking the resolved target location**; it is not absolute protection if an actor can **swap a symlink or rename a file between check time and when the process opens the file** (TOCTOU — time-of-check/time-of-use).
 
-Để giảm rủi ro:
+To reduce risk:
 
-1. Không cho người ít quyền sửa thư mục chứa executable/config và file nhạy cảm.
-2. Tạo thư mục job với quyền truy cập tách biệt; không chia sẻ quyền ghi giữa các tenant.
-3. Ưu tiên **tên file do server sinh và allowlist** thay cho path tự do.
-4. Với yêu cầu chống symlink traversal mạnh, cân nhắc API mở file qua **directory handle / descriptor-relative** hoặc cơ chế nền tảng tương ứng, với flags hạn chế follow link; việc hỗ trợ tùy OS và thư viện.
-5. Cân nhắc **truyền file descriptor/stream** cho công cụ khi API thực sự hỗ trợ, thay vì chỉ truyền một path có thể bị thay thế.
-6. Kiểm thử race condition và quyền filesystem trong môi trường tương tự production.
+1. Prevent low-privilege users from modifying directories containing executables/configs and sensitive files.
+2. Create job directories with separated access permissions; do not share write permissions across tenants.
+3. Prefer **server-generated filenames and allowlists** over free-form paths.
+4. For strong symlink-traversal resistance, consider opening files via **directory handles / descriptor-relative APIs** or equivalent platform mechanisms with flags restricting symlink following; support varies by OS and library.
+5. Consider **passing a file descriptor/stream** to the tool when the API genuinely supports it, instead of passing only a replaceable path.
+6. Test race conditions and filesystem permissions in a production-like environment.
 
-**Một lần `Path.resolve()` không bảo đảm file không đổi trong tương lai.** Bảo mật cuối cùng dựa trên thiết kế quyền truy cập, API file và ranh giới runtime, không phải một phép so sánh chuỗi.
+**A single `Path.resolve()` call does not guarantee a file cannot change later.** Ultimate security rests on access-control design, file APIs, and runtime boundaries, not a string comparison.
 
-## 12. CWD và cấu trúc đường dẫn Windows
+## 12. CWD and Windows Path Structures
 
-Trên Windows, đường dẫn và các shell có những quy tắc riêng:
+On Windows, paths and shells have specific rules:
 
-- Đường dẫn ổ đĩa như `C:\app\reports`.
-- UNC path và network shares, tùy quyền/token.
-- Đường dẫn tương đối, đường dẫn có drive prefix và các trường hợp **drive-relative** cần được xử lý thận trọng.
-- `cmd.exe` và PowerShell có ngữ pháp quoting/expansion khác POSIX shell.
-- Nhiều chương trình Windows nhận toàn bộ command line rồi tự parse thành argv; cách xử lý không đồng nhất tuyệt đối giữa mọi executable.
+- Drive paths such as `C:\app\reports`.
+- UNC paths and network shares, depending on privileges/tokens.
+- Relative paths, drive-prefixed paths, and **drive-relative** cases must be handled cautiously.
+- `cmd.exe` and PowerShell have quoting/expansion grammars distinct from POSIX shells.
+- Many Windows programs receive the entire command line and parse it into argv themselves; handling is not strictly uniform across all executables.
 
-Ví dụ Python trên Windows:
+Python example on Windows:
 
 ```python
 import subprocess
@@ -518,17 +518,17 @@ result = subprocess.run(
 )
 ```
 
-Trong ví dụ, `C:\AppData\Reports` và đường dẫn tool là giá trị **được cấu hình trong ứng dụng**, không phải input tự do của client. Tên option `--input` chỉ mang tính minh họa và phải khớp cú pháp của chương trình thực.
+In this example, `C:\AppData\Reports` and the tool path are **application-configured** values, not free client input. The option `--input` is illustrative and must match the syntax of the real program.
 
-Không dùng `shlex.quote` của POSIX như một biện pháp tổng quát để escape chuỗi đưa tới `cmd.exe` hoặc PowerShell. **Cách ưu tiên vẫn là không gọi shell**, dùng executable tuyệt đối và API tạo tiến trình của platform, sau đó kiểm thử cụ thể cách chương trình đích phân tích đối số.
+Do not use POSIX's `shlex.quote` as a general measure to escape strings passed to `cmd.exe` or PowerShell. **The preferred approach remains avoiding shells**, using absolute executables and platform process-creation APIs, then testing specifically how the target program parses arguments.
 
-### CWD trên network share
+### CWD on a Network Share
 
-Một thư mục CWD nằm trên network share có thể phụ thuộc credential, connectivity, quyền truy cập và chính sách mount. Đừng chọn network path do người dùng cung cấp làm CWD. Nếu bắt buộc làm việc trên share, cần kiểm soát server/share, identity, thời gian, quyền ghi và khả năng bị thay đổi dữ liệu bởi bên khác.
+A CWD located on a network share can depend on credentials, connectivity, access permissions, and mount policies. Do not use a user-supplied network path as CWD. If working on a share is mandatory, control the server/share, identity, timeouts, write permissions, and potential tampering by third parties.
 
-## 13. Java: ProcessBuilder.directory thay vì thao tác thư mục toàn cục
+## 13. Java: ProcessBuilder.directory Instead of Global Directory Mutation
 
-Java `ProcessBuilder` cho phép chọn CWD cho process con qua `directory(File)`.
+Java `ProcessBuilder` allows setting CWD for a child process via `directory(File)`.
 
 ```java
 import java.io.File;
@@ -547,23 +547,23 @@ public final class ReportProcess {
         );
         String filename = files.get(reportKey);
         if (filename == null) {
-            throw new IllegalArgumentException("Report không được phép");
+            throw new IllegalArgumentException("Report not permitted");
         }
 
         ProcessBuilder builder = new ProcessBuilder(
             List.of("/usr/bin/sha256sum", "--", filename)
         );
 
-        // Chỉ ảnh hưởng tiến trình con.
+        // Affects only the child process.
         builder.directory(WORKDIR);
 
-        // Cân nhắc cấu hình environment theo chính sách.
+        // Configure environment per policy.
         Map<String, String> env = builder.environment();
         env.clear();
         env.put("PATH", "/usr/bin:/bin");
         env.put("LANG", "C");
 
-        // Ví dụ không cần giữ output trong ứng dụng.
+        // Example when output is not needed in the application.
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
 
@@ -573,27 +573,27 @@ public final class ReportProcess {
         if (!finished) {
             child.destroyForcibly();
             child.waitFor();
-            throw new IOException("Process quá thời gian");
+            throw new IOException("Process timed out");
         }
         if (child.exitValue() != 0) {
-            throw new IOException("Không thể xử lý báo cáo");
+            throw new IOException("Unable to process report");
         }
     }
 }
 ```
 
-Đây là mã minh họa dành cho Java runtime hỗ trợ `ProcessBuilder.Redirect.DISCARD` và môi trường có `sha256sum`. Một ứng dụng thật cần kiểm tra quyền trước khi gọi `verifyReport`, tạo log lỗi an toàn và xử lý hủy request/concurrency.
+This is illustrative code for Java runtimes supporting `ProcessBuilder.Redirect.DISCARD` and environments having `sha256sum`. A real application must verify permissions before calling `verifyReport`, produce safe error logs, and handle request cancellation/concurrency.
 
-**Điểm cần lưu ý:**
+**Points to note:**
 
-- `directory(WORKDIR)` đặt thư mục làm việc cho **child**, không gọi `System.setProperty("user.dir", ...)` để thay đổi ngữ cảnh toàn cục. Thuộc tính `user.dir` không phải API bảo mật để đổi thư mục làm việc thực của các process.
-- `ProcessBuilder` nhận danh sách argv; đừng tự xây một shell command rồi gọi `sh -c` với input.
-- Chương trình có thể không thể chạy nếu CWD không tồn tại hoặc process identity không có quyền vào thư mục.
-- Tắt output bằng `Redirect.DISCARD` chỉ phù hợp khi không cần kết quả; nếu cần output, phải đọc stream với giới hạn và tránh deadlock.
+- `directory(WORKDIR)` sets the working directory for the **child**; do not call `System.setProperty("user.dir", ...)` to alter global context. The `user.dir` property is not a security API for changing the actual working directory of processes.
+- `ProcessBuilder` takes an argv list; do not build a shell command and call `sh -c` with input.
+- The program may fail to start if CWD does not exist or the process identity lacks directory traversal/access rights.
+- Discarding output with `Redirect.DISCARD` is only appropriate when results aren't needed; if output is needed, read streams with limits and avoid deadlocks.
 
-## 14. Node.js: spawn với cwd và shell: false
+## 14. Node.js: spawn with cwd and shell: false
 
-Với Node.js, sử dụng `child_process.spawn` khi thật sự cần chương trình ngoài:
+In Node.js, use `child_process.spawn` when an external program is genuinely needed:
 
 ```javascript
 import { spawn } from "node:child_process";
@@ -608,7 +608,7 @@ function runReportTool(reportKey) {
     typeof reportKey !== "string" ||
     !Object.prototype.hasOwnProperty.call(REPORT_FILES, reportKey)
   ) {
-    throw new Error("Report không được phép");
+    throw new Error("Report not permitted");
   }
 
   const filename = REPORT_FILES[reportKey];
@@ -629,22 +629,22 @@ function runReportTool(reportKey) {
 }
 ```
 
-Trong ứng dụng thực tế cần xử lý `error`, `close`, timeout/kill, đọc stdout/stderr có **giới hạn kích thước** và kiểm tra exit code trước khi sử dụng kết quả. Không trả nguyên output hoặc stderr của công cụ ra client nếu chúng có thể chứa file path, dữ liệu hoặc nội dung nhạy cảm.
+In a real application, handle `error`, `close`, timeout/kill, read stdout/stderr with **size limits**, and verify exit code before using results. Never return raw tool output or stderr to clients if they could contain file paths, data, or sensitive content.
 
-Node.js cho phép `spawn` nhận `cwd`; nếu không đặt, tiến trình con thường kế thừa thư mục làm việc của tiến trình Node. Đừng dựa vào việc server **vô tình** được khởi chạy từ đúng thư mục. Cấu hình explicit giúp việc deploy giữa terminal, service manager và container có kết quả nhất quán.
+Node.js lets `spawn` accept `cwd`; if omitted, the child process normally inherits the Node process's working directory. Do not rely on the server **accidentally** starting from the right directory. Explicit configuration keeps behavior consistent across terminals, service managers, and containers.
 
-### Không nhận options nguyên từ request
+### Never Accept Raw Options from Requests
 
 ```javascript
-// KHÔNG NÊN: cho client kiểm soát toàn bộ spawn options.
+// DO NOT DO THIS: letting clients control all spawn options.
 const child = spawn("/usr/bin/some-tool", args, req.body.options);
 ```
 
-Nếu request quyết định `cwd`, `env`, `shell` hoặc `stdio`, client có thể vượt khỏi hợp đồng an toàn. Cần xây options ở phía server từ giá trị cố định hoặc tập lựa chọn được kiểm soát.
+If the request determines `cwd`, `env`, `shell`, or `stdio`, the client can bypass the safety contract. Build options on the server from fixed values or a controlled set of choices.
 
-## 15. Go: exec.Cmd.Dir và context timeout
+## 15. Go: exec.Cmd.Dir and Context Timeout
 
-Trong Go, `os/exec` cho phép đặt working directory của process qua `Cmd.Dir`.
+In Go, `os/exec` allows setting the process working directory via `Cmd.Dir`.
 
 ```go
 package reports
@@ -663,7 +663,7 @@ func ChecksumReport(key string) ([]byte, error) {
     }
     filename, ok := names[key]
     if !ok {
-        return nil, errors.New("report key không hợp lệ")
+        return nil, errors.New("invalid report key")
     }
 
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -680,19 +680,19 @@ func ChecksumReport(key string) ([]byte, error) {
 
     output, err := cmd.Output()
     if err != nil {
-        return nil, errors.New("không thể xử lý báo cáo")
+        return nil, errors.New("unable to process report")
     }
     return output, nil
 }
 ```
 
-`exec.CommandContext` không dùng shell để parse chuỗi lệnh theo kiểu `sh -c`. Các tham số được đưa riêng qua argv. Nhưng chương trình đích vẫn có thể phân tích option hay đường dẫn với ngữ nghĩa riêng, vì thế allowlist và `--` (nếu được hỗ trợ) vẫn cần thiết.
+`exec.CommandContext` does not use a shell to parse command strings like `sh -c`. Parameters are passed separately via argv. Yet the target program can still parse options or paths with its own semantics, so allowlisting and `--` (if supported) remain necessary.
 
-**Cảnh báo output:** `cmd.Output()` gom stdout vào bộ nhớ, phù hợp với công cụ tạo output nhỏ như ví dụ; với công cụ có output có thể lớn, cần streaming với **giới hạn byte**. Việc hủy context xử lý process chính, nhưng một số công cụ có thể sinh process con; cần xem process tree, timeout, cleanup và isolation theo nền tảng.
+**Output warning:** `cmd.Output()` buffers stdout in memory, suitable for tools emitting small output like this example; for tools with potentially large output, stream with **byte limits**. Context cancellation handles the main process, yet some tools can spawn child processes; inspect process trees, timeouts, cleanup, and platform isolation.
 
-## 16. Môi trường thực thi và CWD: các file cấu hình phụ thuộc ngữ cảnh
+## 16. Execution Environment and CWD: Context-Dependent Configuration Files
 
-Một process có thể đọc tài nguyên theo nhiều nguồn:
+A process can read resources from multiple sources:
 
 ```text
 CWD                           /srv/app/reports
@@ -704,38 +704,38 @@ Input file                    /srv/app/reports/monthly.csv
 Temporary directory           /srv/app/work/tmp
 ```
 
-**Không nên giả định chỉ cần cố định CWD là tất cả đường dẫn đã cố định.** Một công cụ có thể tìm config trong `HOME`, tìm executable trợ giúp trong `PATH`, tải thư viện theo cơ chế runtime hoặc dùng thư mục tạm từ environment.
+**Do not assume fixing CWD fixes every path.** A tool can look for configs in `HOME`, helper executables in `PATH`, load libraries via runtime mechanisms, or use temporary directories from the environment.
 
-Các biến cần rà soát theo platform và công cụ gồm:
+Variables to audit per platform and tool include:
 
-- `PATH`: tìm executable phụ trợ.
-- `HOME`, `USERPROFILE`: xác định cấu hình người dùng.
-- `TMPDIR`, `TEMP`, `TMP`: chọn nơi tạo file tạm.
-- `PYTHONPATH`, `NODE_PATH` và biến cấu hình runtime: ảnh hưởng đường tìm module.
-- Biến thư viện/dynamic loader phù hợp hệ điều hành, nếu chương trình có sử dụng.
-- Biến riêng của công cụ, như config path, plugin path hoặc credential provider.
+- `PATH`: locates helper executables.
+- `HOME`, `USERPROFILE`: identifies user configuration.
+- `TMPDIR`, `TEMP`, `TMP`: chooses where temporary files are created.
+- `PYTHONPATH`, `NODE_PATH`, and runtime config vars: affect module search paths.
+- OS-specific library/dynamic-loader variables, if used by the program.
+- Tool-specific variables, such as config paths, plugin paths, or credential providers.
 
-Không nhất thiết xóa mọi biến môi trường: một số chương trình cần `SYSTEMROOT` hoặc các biến platform để hoạt động. Hãy thiết kế **môi trường tối thiểu nhưng hợp lệ**, xác định từ deployment đáng tin, và kiểm thử trên hệ điều hành mục tiêu. **Không cho request body quyết định environment** khi API không có tính năng quản trị rõ ràng.
+Do not blindly delete every environment variable: some programs need `SYSTEMROOT` or platform variables to run. Design a **minimal yet valid environment**, determined from trusted deployment, and test on the target OS. **Never let request bodies determine environment** unless the API has an explicit administrative purpose.
 
-### CWD và tìm executable trợ giúp
+### CWD and Helper Executable Lookup
 
-Ngay cả khi backend gọi executable tuyệt đối, công cụ đó có thể gọi tiếp một công cụ khác bằng **tên tương đối**. Nếu công cụ tự sử dụng `PATH` hoặc đọc plugin từ CWD, người có quyền ghi các vị trí đó có thể ảnh hưởng hành vi.
+Even when the backend invokes an absolute executable, that tool may invoke another tool using a **relative name**. If the tool uses `PATH` or loads plugins from CWD, anyone able to write to those locations can influence behavior.
 
-Đánh giá **toàn bộ chuỗi tiến trình con**, không chỉ lệnh đầu tiên. Nếu có thể, dùng công cụ không hỗ trợ plugin/cấu hình động từ dữ liệu upload hoặc chạy trong môi trường được cô lập.
+Evaluate **the entire child-process chain**, not just the first command. Whenever possible, use tools that do not load dynamic plugins/configs from uploaded data or run inside an isolated environment.
 
-## 17. Quyền filesystem và vùng làm việc riêng cho từng job
+## 17. Filesystem Permissions and Isolated Per-Job Workspaces
 
-Một ứng dụng xử lý upload/convert thường cần thư mục tạm. Cách thiết kế an toàn hơn là:
+An upload/conversion application often needs a temporary directory. A safer design is:
 
-- Dùng một **gốc đáng tin** như `/srv/app/work/jobs` do service quản lý.
-- Tạo thư mục con bằng **ID do server sinh** thay vì lấy path từ tên file người dùng.
-- Đặt quyền file và directory phù hợp; thư mục job A không được bị job B hoặc tenant B sửa.
-- Không đặt file cấu hình/plugin/executable ở thư mục upload do user ghi được.
-- Kiểm tra quota về dung lượng, số file, số process và thời gian.
-- Dọn dẹp theo vòng đời job, tránh tái sử dụng không chủ đích một thư mục chứa dữ liệu cũ.
-- Nếu cần xử lý nội dung chưa tin cậy, dùng sandbox/container/OS identity thích hợp theo độ rủi ro.
+- Use a **trusted root** such as `/srv/app/work/jobs` managed by the service.
+- Create subdirectories using **server-generated IDs** instead of deriving paths from user filenames.
+- Set proper file and directory permissions; job A's directory must not be modifiable by job B or tenant B.
+- Never place config/plugin/executable files inside user-writable upload directories.
+- Enforce quotas on disk space, file count, process count, and time.
+- Clean up according to job lifecycle, avoiding accidental reuse of directories containing stale data.
+- When processing untrusted content, use sandboxes/containers/OS identities matching risk level.
 
-### Per-job CWD do server tạo
+### Server-Created Per-Job CWD
 
 ```python
 from pathlib import Path
@@ -746,9 +746,9 @@ TRUSTED_JOB_ROOT = Path("/srv/app/work/jobs")
 
 def run_isolated_job(approved_input: bytes) -> None:
     if not isinstance(approved_input, bytes) or len(approved_input) > 1_000_000:
-        raise ValueError("Input quá lớn hoặc sai kiểu")
+        raise ValueError("Input too large or wrong type")
 
-    # Parent directory phải do deployment tạo và cấp quyền đúng.
+    # Parent directory must be created and properly permissioned by deployment.
     with TemporaryDirectory(prefix="job-", dir=TRUSTED_JOB_ROOT) as job_dir:
         path = Path(job_dir) / "input.txt"
         path.write_bytes(approved_input)
@@ -765,39 +765,39 @@ def run_isolated_job(approved_input: bytes) -> None:
         )
 ```
 
-`TemporaryDirectory` tạo tên directory bằng cơ chế của thư viện, không phải chuỗi do client ghép. Tuy nhiên, thư mục cha phải có **quyền tin cậy**; tiến trình con phải hoàn tất trước khi thư mục bị dọn, và các file tạo bên trong phải được xử lý theo chính sách bảo mật/retention.
+`TemporaryDirectory` generates directory names using the library's mechanism, not concatenated client strings. However, the parent directory must have **trusted permissions**; the child process must finish before the directory is cleaned up, and files created inside must follow security/retention policies.
 
-**Per-job directory không phải sandbox OS.** Tiến trình con vẫn có thể đọc những file ngoài thư mục đó nếu OS identity và môi trường cho phép. Với dữ liệu nguy hiểm hoặc công cụ xử lý định dạng phức tạp, cần thêm process isolation, filesystem mount restrictions và quyền tối thiểu.
+**A per-job directory is not an OS sandbox.** The child process can still read files outside that directory if its OS identity and environment allow it. For dangerous data or tools parsing complex formats, add process isolation, filesystem mount restrictions, and least privilege.
 
-## 18. Working directory và container, systemd, cron, CI
+## 18. Working Directory in Containers, systemd, cron, and CI
 
-Môi trường triển khai thường có một working directory mặc định:
+Deployment environments usually have a default working directory:
 
-| Nơi triển khai | Cách CWD thường được đặt | Rủi ro nếu ứng dụng mặc định tin CWD |
+| Deployment Environment | How CWD Is Typically Set | Risk If App Implicitly Trusts CWD |
 | --- | --- | --- |
-| Container | `WORKDIR` trong image hoặc cấu hình runtime | Image/runtime khác có thể dùng directory khác |
-| systemd | `WorkingDirectory=` trong unit | Service chạy không giống lúc developer test |
-| cron | CWD có thể khác kỳ vọng, tùy hệ thống và cách gọi | Relative path trỏ nhầm file |
-| Kubernetes job | Image entrypoint/workingDir do cấu hình | Job có volume/mount khác service |
-| IDE/terminal | Working directory của shell hoặc cấu hình launch | Test local qua nhưng production lỗi |
-| CI runner | Checkout directory/workspace được cấu hình | Test phụ thuộc working dir có thể gây false confidence |
+| Container | `WORKDIR` in image or runtime config | Different images/runtimes may use different directories |
+| systemd | `WorkingDirectory=` in unit | Service behaves differently than in developer tests |
+| cron | CWD may differ from expectations depending on system/invocation | Relative paths resolve to wrong files |
+| Kubernetes job | Configured image entrypoint/workingDir | Job has different volumes/mounts than service |
+| IDE/terminal | Shell's working directory or launch config | Local tests pass while production fails |
+| CI runner | Configured checkout directory/workspace | Working-dir-dependent tests create false confidence |
 
-Dù deploy đã đặt một CWD hợp lý, **process con có yêu cầu bảo mật riêng nên đặt `cwd` explicit** hoặc dùng đường dẫn tuyệt đối, tránh phụ thuộc ngầm vào môi trường.
+Even when deployment sets a reasonable CWD, **child processes with security requirements should set `cwd` explicitly** or use absolute paths, avoiding implicit reliance on the environment.
 
-### CWD không thay thế security boundary
+### CWD Does Not Replace a Security Boundary
 
-Container `WORKDIR` hoặc `ProcessBuilder.directory` **không phải chroot**, cũng không tự hạn chế quyền đọc file ở những thư mục khác. Cần phân biệt:
+Container `WORKDIR` or `ProcessBuilder.directory` **is not chroot**, nor does it restrict reading files in other directories. Distinguish:
 
-- **CWD:** điểm tham chiếu cho path tương đối.
-- **Filesystem isolation/mount:** những nơi nhìn thấy được.
-- **UID/GID, ACL, SELinux/AppArmor hoặc quyền OS tương ứng:** những hành động nào được phép.
-- **Ứng dụng:** người dùng/tenant nào được thao tác với tài nguyên nào.
+- **CWD:** reference point for relative paths.
+- **Filesystem isolation/mounts:** which locations are visible.
+- **UID/GID, ACL, SELinux/AppArmor, or OS permissions:** which actions are permitted.
+- **Application:** which user/tenant may operate on which resources.
 
-Đặt CWD cố định giúp tạo ngữ cảnh **dễ dự đoán**, còn bảo vệ quyền truy cập thật phải được thực hiện bằng các kiểm soát khác.
+Fixing CWD makes the context **predictable**, while true access protection must be enforced via other controls.
 
-## 19. CWD có thể ảnh hưởng output, log và file tạm
+## 19. CWD Can Affect Output, Logs, and Temp Files
 
-Không chỉ đường dẫn input bị ảnh hưởng. Một chương trình có thể ghi:
+Not only input paths are affected. A program may write:
 
 ```text
 ./output.pdf
@@ -806,63 +806,63 @@ Không chỉ đường dẫn input bị ảnh hưởng. Một chương trình c�
 ./.cache/
 ```
 
-Nếu CWD không ổn định, file có thể được tạo ở một thư mục do user kiểm soát, bị tiến trình khác ghi đè, hoặc làm lộ thông tin qua log/artefact.
+If CWD is unstable, files can be created in a user-controlled directory, overwritten by other processes, or leak info through logs/artifacts.
 
-Thiết kế nên tách:
+Design should separate:
 
-1. **Input directory:** nơi chứa dữ liệu đầu vào đã được phê duyệt.
-2. **Output directory:** nơi kết quả được ghi, cấp quyền và kiểm soát tên file.
-3. **Executable/config directory:** chỉ deployment/admin đáng tin được sửa.
-4. **Temporary directory:** riêng cho job hoặc tenant, hạn mức và cleanup rõ.
-5. **Log/telemetry:** không lưu bí mật, raw command hoặc đường dẫn nhạy cảm ngoài chính sách.
+1. **Input directory:** holds approved input data.
+2. **Output directory:** where results are written, with controlled permissions and filenames.
+3. **Executable/config directory:** modifiable only by trusted deployment/admins.
+4. **Temporary directory:** isolated per job or tenant, with explicit quotas and cleanup.
+5. **Log/telemetry:** stores no secrets, raw commands, or out-of-policy sensitive paths.
 
-Nếu công cụ chỉ hỗ trợ output theo path tương đối, dùng **CWD do server chọn** và đảm bảo thư mục đó là vùng output được cấp quyền đúng. Nếu công cụ hỗ trợ output path explicit, thường nên cung cấp đường dẫn được xây từ cấu hình tin cậy thay vì phụ thuộc ngầm vào CWD.
+If a tool only supports relative output paths, use a **server-selected CWD** and ensure that directory is an appropriately permissioned output area. If a tool supports explicit output paths, usually supply paths built from trusted configuration rather than relying implicitly on CWD.
 
-### Không tin raw stdout/stderr
+### Never Trust Raw stdout/stderr
 
-Lệnh được chạy an toàn về cú pháp vẫn có thể trả dữ liệu nhạy cảm trong stderr hoặc file log. Tránh trả nguyên error message, stack trace hoặc absolute internal path cho client. Ghi **mã sự kiện + request ID** và các metadata an toàn; nội dung chi tiết chỉ ở kênh vận hành hạn chế quyền nếu thật sự cần.
+A syntactically safe command can still emit sensitive data in stderr or log files. Avoid returning raw error messages, stack traces, or sensitive internal absolute paths to clients. Record **event codes + request IDs** and safe metadata; keep detailed content in access-restricted operational channels only if truly needed.
 
-## 20. Kiểm thử working directory cố định
+## 20. Testing a Fixed Working Directory
 
-Kiểm thử tập trung vào **những bất biến có thể quan sát**, không chỉ kiểm tra code có tham số `cwd`.
+Testing focuses on **observable invariants**, not merely checking whether code passes a `cwd` parameter.
 
-### Bất biến cần giữ
+### Invariants to Maintain
 
-- Child process chạy trong **thư mục được server chọn**, bất kể CWD của web server hoặc giá trị client cố gửi.
-- CWD của **tiến trình cha không bị thay đổi** bởi một lần gọi child.
-- Lệnh thực thi vẫn là **executable đã phê duyệt**, không bị đổi vì `PATH` hoặc tên file trong directory.
-- Input được truyền qua **argv riêng**, không qua shell parser.
-- File ID ngoài allowlist bị từ chối **trước khi gọi process**.
-- Path traversal hoặc symlink không làm lộ tài nguyên ngoài quyền.
-- Job của tenant A không đọc/ghi file của tenant B.
-- Tiến trình timeout, output lớn hoặc exit code lỗi được xử lý theo hợp đồng.
+- The child process runs in the **server-selected directory**, regardless of the web server's CWD or values clients attempt to send.
+- The **parent process's CWD is not modified** by a child invocation.
+- The executed command remains the **approved executable**, unaltered by `PATH` or files inside the directory.
+- Inputs pass via **separate argv**, not through a shell parser.
+- Out-of-allowlist file IDs are rejected **before invoking the process**.
+- Path traversal or symlinks cannot expose unauthorized resources.
+- Tenant A's jobs cannot read/write tenant B's files.
+- Process timeouts, large output, and error exit codes are handled per contract.
 
-### Ma trận test
+### Test Matrix
 
-| Đầu vào/tình huống | Kiểm tra | Kết quả mong đợi |
+| Input/Scenario | Check | Expected Outcome |
 | --- | --- | --- |
-| `reportKey=monthly` | Chọn file hợp lệ | CWD cố định, chỉ xử lý monthly.csv |
-| `cwd=/tmp/other` từ request | Trường không thuộc hợp đồng | Bị từ chối hoặc bỏ qua theo schema strict; không thay CWD |
-| `reportKey=../../private` | Không thuộc allowlist | Từ chối, không gọi process |
-| `reportKey=monthly;...` | Chuỗi không đúng khóa | Từ chối, không diễn giải shell |
-| Tên file bắt đầu bằng `-` | Option parser | Được truyền như dữ liệu nếu nghiệp vụ hỗ trợ |
-| `cwd` không tồn tại | Lỗi triển khai | Không fallback sang CWD bất định |
-| `cwd` không có quyền | Lỗi OS | Fail closed, response không lộ internal path |
-| Thư mục có file trùng tên | Cùng tên ở directory khác | Child vẫn chọn đúng nguồn server duyệt |
-| Symlink trong root | File trỏ ra ngoài | Không đọc file ngoài quyền; policy symlink rõ |
-| Client cung cấp absolute path | Tên file ngoài hợp đồng | Không dùng làm file argument |
-| Parent process CWD thay đổi ở test | Kiểm tra child `cwd` | Child vẫn chạy theo explicit CWD |
-| Gọi nhiều job đồng thời | Race giữa request | Không đổi CWD toàn cục, không lẫn output |
-| `PATH` bị thay đổi | Tìm executable | Chỉ thực thi đường dẫn binary đã phê duyệt |
-| `HOME`/config thay đổi | Config discovery | Không lấy config/plug-in từ nguồn không tin |
-| Công cụ sinh stderr | Error boundary | Không trả đường dẫn/config nhạy cảm |
-| Process chạy quá lâu | Timeout/cleanup | Bị giới hạn, không treo request vô hạn |
-| Process sinh output lớn | Output capture | Có byte cap hoặc streaming phù hợp |
-| Per-job directory bị bỏ dở | Cleanup | Không để data/permission không kiểm soát |
+| `reportKey=monthly` | Valid file selection | Fixed CWD; processes only `monthly.csv` |
+| `cwd=/tmp/other` in request | Out-of-contract field | Rejected or ignored by strict schema; CWD unchanged |
+| `reportKey=../../private` | Not in allowlist | Rejected; process not invoked |
+| `reportKey=monthly;...` | Invalid key string | Rejected; no shell interpretation |
+| Filename starting with `-` | Option parser | Passed as data if business logic supports it |
+| Non-existent `cwd` | Deployment error | Never falls back to an arbitrary CWD |
+| Unprivileged `cwd` | OS error | Fail closed; response leaks no internal path |
+| Directory with colliding filename | Same name in another directory | Child still selects only server-approved source |
+| Symlink inside root | File pointing outside | Cannot read unauthorized files; explicit symlink policy |
+| Client supplies absolute path | Out-of-contract filename | Not used as file argument |
+| Parent CWD changed in test | Verify child `cwd` | Child still runs in explicit CWD |
+| Concurrent job invocations | Race across requests | Global CWD unchanged; outputs do not mix |
+| Modified `PATH` | Executable lookup | Executes only the approved binary path |
+| Modified `HOME`/config | Config discovery | Does not load configs/plugins from untrusted sources |
+| Tool emits stderr | Error boundary | Never returns sensitive paths/configs |
+| Long-running process | Timeout/cleanup | Bounded; does not hang requests indefinitely |
+| Massive-output process | Output capture | Enforces byte cap or appropriate streaming |
+| Interrupted per-job directory | Cleanup | Leaves no uncontrolled data/permissions |
 
-## 21. Ví dụ pytest: xác nhận cwd chỉ áp dụng cho child
+## 21. pytest Example: Verifying cwd Applies Only to the Child
 
-Bài test sau dùng **Python interpreter tuyệt đối** làm một helper cố định để quan sát CWD. Chuỗi mã `-c` là **hằng số trong test**, không phải dữ liệu do người dùng cung cấp.
+The following test uses the **absolute Python interpreter** as a fixed helper to observe CWD. The `-c` code string is a **constant in the test**, not user-supplied data.
 
 ```python
 import os
@@ -893,16 +893,16 @@ def test_child_uses_explicit_cwd_without_changing_parent(tmp_path):
     assert Path.cwd() == parent_cwd_before
 ```
 
-Test không dùng `os.chdir` nên không gây thay đổi ngữ cảnh toàn cục. Để xác nhận thêm hành vi dưới nhiều CWD khác nhau, chạy test trong runner có thư mục khởi chạy khác nhau và kiểm tra child luôn nhận explicit `cwd`.
+The test avoids `os.chdir`, preventing global context mutation. To further verify behavior across different CWDs, run tests from runners launched in varying working directories and confirm the child always uses the explicit `cwd`.
 
-### Kiểm thử input là một argv element
+### Testing Input as a Single argv Element
 
 ```python
 import subprocess
 import sys
 
 def test_user_value_is_not_parsed_as_shell_code(tmp_path):
-    # Giá trị minh họa dùng để kiểm tra literal argv.
+    # Illustrative value used to test literal argv.
     candidate = "name; echo other-command"
 
     result = subprocess.run(
@@ -923,9 +923,9 @@ def test_user_value_is_not_parsed_as_shell_code(tmp_path):
     assert result.stdout.strip() == candidate
 ```
 
-Test này chứng minh dữ liệu ở **một argv element** không trở thành một câu lệnh shell trong tình huống minh họa. Nó **không chứng minh mọi chương trình đích đều an toàn**, vì một tool vẫn có thể tự hiểu argument thành option, script, regex hoặc lệnh riêng.
+This test proves data in **a single argv element** does not become a shell command in the illustrative setup. It **does not prove every target program is safe**, as a tool can still interpret arguments as options, scripts, regexes, or internal commands.
 
-### Test không tồn tại CWD
+### Testing Missing CWD
 
 ```python
 import pytest
@@ -945,11 +945,11 @@ def test_missing_cwd_fails_instead_of_using_parent(tmp_path):
         )
 ```
 
-Trong production, handler nên chuyển lỗi OS thành thông báo chung và mã tương quan, không fallback sang directory hiện tại nếu chính sách bắt buộc CWD cố định.
+In production, the handler should map OS errors to a generic message and correlation ID rather than falling back to the current directory when policy mandates a fixed CWD.
 
-## 22. Kiểm thử filesystem và quyền truy cập ở integration level
+## 22. Integration-Level Filesystem and Access Testing
 
-Unit test trên `tmp_path` hữu ích nhưng chưa đại diện cho toàn bộ hệ thống triển khai. Một integration test thực tế nên có:
+Unit tests on `tmp_path` are useful but do not represent the full deployed system. A realistic integration test should include:
 
 ```text
 /srv/test-app/
@@ -961,41 +961,41 @@ Unit test trên `tmp_path` hữu ích nhưng chưa đại diện cho toàn bộ 
         denied.csv
 ```
 
-Dùng **tài khoản OS tương tự production** và dữ liệu giả để kiểm tra:
+Use a **production-like OS account** and dummy data to verify:
 
-1. Job chỉ chọn `allowed.csv` thông qua khóa đã phê duyệt.
-2. Cố chọn `../private/denied.csv` hoặc đường dẫn tuyệt đối bị từ chối ở API.
-3. File symlink đến tài nguyên ngoài quyền không bị mở ngoài policy.
-4. Job chạy song song không thay đổi CWD toàn cục hay lẫn file kết quả.
-5. Tài khoản service không thể đọc `private/denied.csv` dù chương trình con bị điều khiển sai.
-6. Các file output được tạo trong directory do server quản lý, không bị guest/tenant khác thay thế.
-7. Chương trình không tự tìm config/script/plugin từ upload directory.
-8. Error response và telemetry không lộ file contents, absolute path nhạy cảm hay environment secrets.
+1. Jobs can only select `allowed.csv` via approved keys.
+2. Attempts to select `../private/denied.csv` or absolute paths are rejected at the API.
+3. Symlinks pointing to unauthorized resources are not opened outside policy.
+4. Concurrent jobs do not mutate global CWD or mix output files.
+5. The service account cannot read `private/denied.csv` even if the child program is misdirected.
+6. Output files are created in server-managed directories, unmodifiable by guests/other tenants.
+7. The program does not look up configs/scripts/plugins from upload directories.
+8. Error responses and telemetry do not leak file contents, sensitive absolute paths, or environment secrets.
 
-Test **được phép** nên dùng fixture sandbox hoặc staging, không truy cập file riêng của người dùng hoặc môi trường ngoài phạm vi.
+**Authorized** tests must use sandboxed or staging fixtures, never accessing real user files or out-of-scope environments.
 
-### Kiểm thử symlink và race condition
+### Testing Symlinks and Race Conditions
 
-Khi threat model có user có quyền ghi trong workdir, cần test thay thế symlink/file trong thời gian job khởi chạy và thực thi, quan sát liệu file ngoài phạm vi có thể bị đọc hay không. Nếu có điều kiện race, giải pháp không chỉ là thêm `resolve()` một lần; cần sửa **ownership, quyền directory, API file và cách truyền handle** cho chương trình.
+When the threat model includes users with write access in the workdir, test swapping symlinks/files during job launch and execution, observing whether out-of-scope files can be read. If a race condition exists, fixing it takes more than calling `resolve()` once; fix **ownership, directory permissions, file APIs, and how handles are passed** to the program.
 
-Các tình huống nhạy với OS (symlink, mount, Windows junction/reparse point) phải được kiểm thử trên nền tảng triển khai thật.
+OS-sensitive scenarios (symlinks, mounts, Windows junctions/reparse points) must be tested on the actual deployment platform.
 
-## 23. Ranh giới với các nhóm injection khác
+## 23. Boundaries with Other Injection Classes
 
-Working directory cố định nằm trong phòng chống **OS command injection**, nhưng một ứng dụng có nhiều điểm sử dụng dữ liệu không tin cậy:
+A fixed working directory sits within **OS command injection** prevention, yet an application has many points consuming untrusted data:
 
-| Sink | Rủi ro | Biện pháp phù hợp |
+| Sink | Risk | Appropriate Defense |
 | --- | --- | --- |
-| Shell hoặc process | Command/argument injection, thay CWD | Không shell khi không cần, argv, fixed cwd, binary tuyệt đối |
-| SQL | Nối dữ liệu thành query | Parameterized query, allowlist định danh |
-| NoSQL | Raw object thành operator/filter | Typed schema, server-owned query |
-| LDAP | Raw filter hoặc DN | Filter binding / DN builder theo ngữ cảnh |
-| XPath/XQuery | Raw text thành biểu thức | Variable binding, query source cố định |
-| Template | Text ngoài thành template source | Template cố định, truyền biến |
-| HTML | Text thành markup/script | Output encoding đúng ngữ cảnh, `textContent` |
-| Prompt injection | Nội dung ngoài điều khiển công cụ | Phân tầng nguồn, kiểm tra quyền ở tool |
+| Shell or process | Command/argument injection, CWD tampering | No shell when unneeded, argv, fixed cwd, absolute binary |
+| SQL | Concatenating data into queries | Parameterized queries, identifier allowlists |
+| NoSQL | Raw objects becoming operators/filters | Typed schemas, server-owned queries |
+| LDAP | Raw filters or DNs | Context-appropriate filter binding / DN builders |
+| XPath/XQuery | Raw text becoming expressions | Variable binding, fixed query source |
+| Template | External text becoming template source | Fixed templates, passing variables |
+| HTML | Text becoming markup/scripts | Context-appropriate output encoding, `textContent` |
+| Prompt injection | External content controlling tools | Source layering, tool-level authorization checks |
 
-Nếu một công cụ AI được phép "chạy tác vụ xuất báo cáo", tool không nên nhận:
+If an AI tool is permitted to "run report export tasks," the tool must not accept:
 
 ```json
 {
@@ -1004,7 +1004,7 @@ Nếu một công cụ AI được phép "chạy tác vụ xuất báo cáo", to
 }
 ```
 
-Hợp đồng tốt hơn:
+A better contract:
 
 ```json
 {
@@ -1013,80 +1013,80 @@ Hợp đồng tốt hơn:
 }
 ```
 
-Server xác thực `reportKey` và `format` theo allowlist, kiểm tra principal rồi tự chọn executable, CWD và argv. **Prompt instruction hay tài liệu tham khảo không được tự nâng quyền** bằng cách cung cấp chuỗi thư mục hoặc lệnh khác.
+The server validates `reportKey` and `format` against an allowlist, verifies the principal, and independently selects the executable, CWD, and argv. **Prompt instructions or reference documents must never self-elevate permissions** by supplying different directory strings or commands.
 
-## 24. Những ngộ nhận phổ biến
+## 24. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| "Cố định CWD là hết command injection." | Shell injection và option injection vẫn xảy ra nếu input bị diễn giải thành lệnh/option. |
-| "`cwd` là sandbox nên không đọc được `../`." | CWD chỉ là gốc cho relative path; OS permissions và isolation mới quyết định truy cập. |
-| "`shell=False` có nghĩa tên file nào cũng an toàn." | Chương trình đích vẫn có option parser, raw path và ngôn ngữ riêng. |
-| "Thay `os.chdir` trước khi chạy job là được." | Trong server đa request, nó đổi trạng thái toàn tiến trình, gây race. |
-| "Chỉ cần đường dẫn executable không có dấu cách." | Điều cốt yếu là binary **đáng tin**, absolute path, không bị thay thế. |
-| "`PATH` không quan trọng vì đã set CWD." | PATH và CWD phục vụ các chức năng khác nhau; helper process cũng có thể dùng PATH. |
-| "Một lần `Path.resolve()` chặn mọi symlink attack." | Có race giữa check và use; quyền filesystem và API mở file vẫn quyết định. |
-| "Dùng directory per-job đồng nghĩa đã cô lập các tenant." | Per-job CWD giúp tổ chức dữ liệu, không tự hạn chế quyền OS. |
-| "Giới hạn timeout bảo đảm không có DoS." | Output, CPU, memory, process tree và concurrency vẫn cần kiểm soát. |
-| "User chỉ chọn directory chứ không chọn command nên vô hại." | Công cụ có thể đọc file/config/plugin theo CWD và thay đổi hành vi. |
-| "Đường dẫn tương đối từ client chỉ nằm trong root." | `..`, đường dẫn tuyệt đối, symlink và mount có thể thay đổi vị trí file. |
-| "Python/Java/Node/Go cùng một quy tắc tìm executable." | Platform và runtime có khác biệt; dùng absolute binary path và test thực tế. |
-| "Dữ liệu lấy từ database là đủ đáng tin để làm CWD." | Một giá trị được lưu trước đó vẫn có thể do user kiểm soát (second-order). |
-| "Không có lỗi hiển thị nghĩa là không khai thác được." | Tiến trình có thể đọc/ghi sai file dù response vẫn thành công hoặc báo lỗi chung. |
+| "Fixing CWD eliminates command injection." | Shell injection and option injection still happen if input is interpreted as commands/options. |
+| "`cwd` is a sandbox so `../` cannot be read." | CWD is only a relative-path base; OS permissions and isolation govern access. |
+| "`shell=False` means any filename is safe." | Target programs still have option parsers, raw paths, and custom languages. |
+| "Calling `os.chdir` before running a job is fine." | In multi-request servers, it mutates process-wide state, causing races. |
+| "Just make sure the executable path has no spaces." | What matters is a **trusted** absolute-path binary that cannot be replaced. |
+| "`PATH` doesn't matter since CWD is set." | PATH and CWD serve different roles; helper processes can also use PATH. |
+| "One `Path.resolve()` blocks all symlink attacks." | Races exist between check and use; filesystem permissions and open APIs still decide. |
+| "Per-job directories mean tenants are isolated." | Per-job CWD organizes data; it does not restrict OS permissions automatically. |
+| "Setting a timeout guarantees no DoS." | Output, CPU, memory, process trees, and concurrency still need controls. |
+| "User only picks a directory, not a command, so it's harmless." | Tools may read configs/plugins from CWD and change behavior. |
+| "Relative paths from clients stay within the root." | `..`, absolute paths, symlinks, and mounts can change file locations. |
+| "Python/Java/Node/Go share one executable-lookup rule." | Platforms and runtimes differ; use absolute binary paths and test realistically. |
+| "Data from the database is trustworthy enough for CWD." | Previously stored values can still be user-controlled (second-order). |
+| "No visible error means not exploitable." | Processes can read/write wrong files even when responses succeed or show generic errors. |
 
-## 25. Tình huống tổng hợp: dịch vụ chuyển đổi file đa tenant
+## 25. Synthesis Scenario: Multi-Tenant File Conversion Service
 
-Một ứng dụng cho thuê phần mềm có chức năng chuyển đổi file khách hàng thành định dạng xuất:
+A SaaS application provides a feature converting customer files into export formats:
 
-1. **API:** client gửi `documentId` và `outputFormat`, không gửi raw command/CWD/path.
-2. **Xác thực:** backend kiểm tra định dạng ID, lựa chọn định dạng và quyền của principal với document.
-3. **Work directory:** server tạo job directory bằng ID mới dưới root có quyền quản lý, không dùng tên file người dùng làm thư mục.
-4. **Input:** file gốc được lấy từ storage qua metadata/authorization, sao chép hoặc stream vào tên file do server chọn.
-5. **Executable:** chọn từ tập converter đã phê duyệt, đường dẫn executable tuyệt đối.
-6. **Argv:** lập danh sách đối số và option cố định; field text là dữ liệu, không qua shell; kiểm tra option injection theo tài liệu công cụ.
-7. **Runtime:** hạn chế OS identity, mount, network, environment, timeout, memory và output size; nếu converter xử lý định dạng phức tạp không tin cậy, tăng isolation.
-8. **Output:** chỉ lấy file kết quả từ directory job được kiểm soát, kiểm tra loại file và giới hạn trước khi phát hành.
-9. **Cleanup:** xóa job directory theo lifecycle, xử lý timeout/hủy yêu cầu; không để file của tenant A tồn tại trong workspace phục vụ tenant B.
-10. **Observability:** log request/job ID, event code, thời gian và kết quả an toàn; không đưa raw stderr, absolute paths nhạy cảm hoặc nội dung tài liệu vào client.
+1. **API:** client sends `documentId` and `outputFormat`, never raw commands/CWD/paths.
+2. **Authorization:** backend validates ID format, format choice, and principal's permission on the document.
+3. **Work directory:** server creates a job directory using a new ID under a permission-managed root, never using user filenames as directories.
+4. **Input:** source file is retrieved from storage via metadata/authorization and copied or streamed into a server-selected filename.
+5. **Executable:** chosen from approved converters using an absolute executable path.
+6. **Argv:** constructs fixed argument and option list; text fields are data, bypassing shells; option injection checked per tool docs.
+7. **Runtime:** restricts OS identity, mounts, network, environment, timeouts, memory, and output size; if the converter parses untrusted complex formats, increase isolation.
+8. **Output:** retrieves result files only from the controlled job directory, verifying file type and limits before release.
+9. **Cleanup:** deletes job directory per lifecycle, handles timeouts/cancellations; never leaves tenant A's files inside workspace serving tenant B.
+10. **Observability:** logs request/job ID, event code, duration, and safe outcome; never exposes raw stderr, sensitive absolute paths, or document contents to clients.
 
 ```mermaid
 flowchart LR
     A[Client: documentId + format] --> B[AuthN/AuthZ + schema]
-    B --> C[Tra metadata, chọn input đúng quyền]
-    C --> D[Server tạo workdir job]
+    B --> C[Lookup metadata, pick authorized input]
+    C --> D[Server creates job workdir]
     D --> E[Fixed executable + argv]
     E --> F[Child cwd = jobdir]
     F --> G[OS isolation + quotas]
     G --> H[Validate output]
-    H --> I[Trả kết quả / cleanup]
+    H --> I[Return result / cleanup]
 ```
 
-**Điểm cốt lõi:** client được yêu cầu **một kết quả nghiệp vụ**, không được chỉ định một **ngữ cảnh thực thi tùy ý**. Mọi thành phần có khả năng ảnh hưởng đến file và chương trình mà process mở phải thuộc quyền quản lý của server hoặc được ánh xạ từ các lựa chọn được phép.
+**Core point:** clients may request **a business outcome**, never specify an **arbitrary execution context**. Everything capable of influencing which files and programs a process opens must be server-managed or mapped from permitted choices.
 
-## 26. Checklist review code tạo child process
+## 26. Checklist for Reviewing Child-Process Creation Code
 
-- [ ] Có thể thay process ngoài bằng thư viện nội bộ an toàn không?
-- [ ] CWD của child có được đặt **explicit**, tuyệt đối và từ cấu hình/server-managed job directory không?
-- [ ] Có chỗ nào lấy `cwd` từ request, queue, saved job hoặc tài liệu do AI tạo mà không kiểm soát không?
-- [ ] Có sử dụng `os.chdir`/CWD toàn cục trong server nhiều request không?
-- [ ] Executable có **đường dẫn tuyệt đối**, owner/permission tin cậy và không bị ảnh hưởng bởi upload directory không?
-- [ ] Có tránh shell khi không cần và truyền argv riêng từng phần tử không?
-- [ ] Có kiểm soát `--`/option parser, regex/script input và hành vi riêng của công cụ đích không?
-- [ ] Có allowlist tài nguyên/file ID; không tin raw path, `..`, absolute path và symlink không?
-- [ ] Thư mục workdir/config/output có quyền đúng; user/tenant khác có thể thay nội dung trước hoặc trong lúc job chạy không?
-- [ ] `PATH`, `HOME`, temp directory và tool-specific config/plugin paths có được kiểm soát không?
-- [ ] Child có chạy bằng OS identity quyền tối thiểu, mount/network và quota phù hợp không?
-- [ ] Có timeout, giới hạn stdout/stderr, xử lý exit code và cleanup khi bị hủy không?
-- [ ] Với per-job CWD, directory có do server sinh, cấp quyền và xóa theo vòng đời không?
-- [ ] Có test thay CWD của parent, nhiều job đồng thời, lỗi thiếu directory, symlink và traversal không?
-- [ ] Có test trên OS/runtime production-compatible, đặc biệt khi dùng Windows hoặc network share không?
-- [ ] Error/log/APM có tránh lộ path, secret, command chi tiết và file contents ngoài chính sách không?
-- [ ] Những dữ liệu được dùng tiếp trong SQL, LDAP, XPath, HTML hoặc AI tool có kiểm soát riêng theo sink không?
+- [ ] Can the external process be replaced with a safe internal library?
+- [ ] Is the child's CWD set **explicitly**, as an absolute path, from config or a server-managed job directory?
+- [ ] Does any path take `cwd` from requests, queues, saved jobs, or AI-generated content without controls?
+- [ ] Is `os.chdir`/global CWD mutation used anywhere in a multi-request server?
+- [ ] Does the executable have an **absolute path**, trusted owner/permissions, and immunity from upload-directory tampering?
+- [ ] Are shells avoided when unnecessary and argv passed as individual elements?
+- [ ] Are `--`/option parsers, regex/script inputs, and target-tool semantics controlled?
+- [ ] Are resources/file IDs allowlisted; never trusting raw paths, `..`, absolute paths, or symlinks?
+- [ ] Do workdir/config/output directories have proper permissions; could other users/tenants modify contents before or during the job?
+- [ ] Are `PATH`, `HOME`, temp directories, and tool-specific config/plugin paths controlled?
+- [ ] Does the child run under a least-privilege OS identity with appropriate mounts/network/quotas?
+- [ ] Are timeouts, stdout/stderr limits, exit-code handling, and cancellation cleanup implemented?
+- [ ] For per-job CWD, are directories server-generated, permissioned, and deleted per lifecycle?
+- [ ] Are there tests for changing parent CWD, concurrent jobs, missing directories, symlinks, and traversals?
+- [ ] Are there tests on production-compatible OS/runtimes, especially for Windows or network shares?
+- [ ] Do errors/logs/APM avoid leaking paths, secrets, command details, and out-of-policy file contents?
+- [ ] Is data used downstream in SQL, LDAP, XPath, HTML, or AI tools protected per target sink?
 
-## 27. Ghi nhớ
+## 27. Takeaways
 
-**Working directory cố định** là nguyên tắc không để dữ liệu không tin cậy tùy ý quyết định **thư mục làm việc của tiến trình con**. Hãy chọn CWD từ cấu hình tin cậy hoặc tạo per-job directory theo chính sách của server; truyền CWD qua API tạo process thay vì thay đổi thư mục làm việc toàn cục của web server.
+**Fixed working directory** is the principle of never letting untrusted data arbitrarily determine **a child process's working directory**. Choose CWD from trusted configuration or generate per-job directories per server policy; pass CWD through the process-creation API instead of mutating the web server's global working directory.
 
-Nhưng **CWD không phải sandbox**. Muốn phòng OS command injection hiệu quả, cần kết hợp **API thư viện thay process khi có thể**, **executable tuyệt đối**, **argv không qua shell**, **allowlist file/option**, **môi trường và quyền OS tối thiểu**, **giới hạn tài nguyên**, **quản lý symlink/path traversal** và **kiểm thử hành vi thực tế**.
+However, **CWD is not a sandbox**. To prevent OS command injection effectively, combine **library APIs over processes when possible**, **absolute executables**, **shell-free argv**, **file/option allowlists**, **minimal environment and OS privileges**, **resource limits**, **symlink/path traversal management**, and **realistic behavioral testing**.
 
-Bất biến cần giữ: **client chỉ chọn nghiệp vụ được phép; server quyết định chương trình, nơi thực thi, tài nguyên và quyền của tiến trình**. Khi cùng dữ liệu được chuyển sang interpreter khác, bảo vệ phải được áp dụng tiếp theo đúng ngữ cảnh của interpreter đó.
+Invariant to preserve: **clients only select permitted business operations; the server decides the program, execution location, resources, and process privileges**. When the same data moves to another interpreter, defenses must continue to apply according to that interpreter's context.

@@ -1,91 +1,91 @@
-# Table name không bind như value: SQL cấu trúc động và cách phòng chống injection
+# Table Names Cannot Be Bound Like Values: Dynamic SQL Structure and Injection Prevention
 
-## 1. Vấn đề cốt lõi
+## 1. The Core Problem
 
-**SQL cấu trúc động** là trường hợp ứng dụng cần thay đổi một phần **cú pháp** của truy vấn theo yêu cầu, chẳng hạn tên bảng, tên cột, `ORDER BY`, hướng sắp xếp hoặc danh sách cột được phép trả về. Điều này khác với truyền các **giá trị dữ liệu** như `tenantId`, `status`, số tiền hoặc khoảng ngày.
+**Dynamic SQL structure** refers to cases where an application needs to vary part of a query's **syntax** per request, such as table names, column names, `ORDER BY`, sort direction, or the list of allowed return columns. This differs from passing **data values** such as `tenantId`, `status`, amounts, or date ranges.
 
-Trong phòng chống SQL injection, **prepared statement** và **bind parameter** là cơ chế quan trọng vì chúng giữ giá trị người dùng tách khỏi cấu trúc SQL. Nhưng parameter **không đại diện cho tên bảng**. Truy vấn dưới đây không có ý nghĩa “chọn bảng có tên bằng giá trị `$1`”:
+In SQL injection prevention, **prepared statements** and **bind parameters** are essential mechanisms because they keep user values separate from SQL structure. However, parameters **do not represent table names**. The query below does not mean "select the table whose name equals the value `$1`":
 
 ```sql
--- Sai: $1 là vị trí truyền VALUE, không phải TABLE IDENTIFIER.
+-- Wrong: $1 is a VALUE position, not a TABLE IDENTIFIER.
 SELECT id, created_at
 FROM $1
 WHERE tenant_id = $2;
 ```
 
-Với PostgreSQL, ví dụ này gây lỗi cú pháp tại `FROM $1`. Những cú pháp tương đương ở driver khác như `?` hay `@p1` cũng không biến placeholder thành tên bảng. Prepared statement giúp truyền **giá trị** an toàn, nhưng tên bảng là thành phần **identifier** phải được xác định khi SQL được phân tích cú pháp.
+In PostgreSQL, this example causes a syntax error at `FROM $1`. Equivalent placeholder syntaxes in other drivers such as `?` or `@p1` do not turn a placeholder into a table name either. Prepared statements let you pass **values** safely, whereas a table name is an **identifier** component that must be determined when the SQL is parsed.
 
-Điều này tạo một bẫy phổ biến: lập trình viên biết phải bind input, nhưng khi nhận thấy table name không bind được, họ chuyển sang nối trực tiếp tên bảng từ request:
+This creates a common trap: developers know they must bind input, but when they realize a table name cannot be bound, they fall back to concatenating the table name directly from the request:
 
 ```ts
-// KHÔNG AN TOÀN: tableName đến từ request/query/body.
+// UNSAFE: tableName comes from request/query/body.
 const sql =
   "SELECT * FROM " + untrustedTableName + " WHERE tenant_id = $1";
 const rows = await db.query(sql, [principal.tenantId]);
 ```
 
-`tenant_id` được bind an toàn nhưng **phần `FROM` vẫn có thể bị điều khiển**. Kẻ tấn công có thể thay đổi bảng, thêm cú pháp `JOIN` hoặc những phần SQL khác tùy theo dialect, driver và quyền của tài khoản DB.
+`tenant_id` is safely bound, yet **the `FROM` clause can still be controlled**. An attacker can change the table, inject `JOIN` syntax, or introduce other SQL clauses depending on the dialect, driver, and DB account privileges.
 
-Trong bài này, chúng ta giải quyết chính xác câu hỏi **“Table name không bind như value: vậy xây SQL động an toàn như thế nào?”**, đồng thời đặt nó trong phạm vi rộng hơn của module Injection Prevention: khi dữ liệu không tin cậy có nguy cơ bị diễn giải như truy vấn hoặc lệnh, cần tách rõ dữ liệu với cấu trúc và giới hạn quyền thực thi.
+In this lesson, we address the exact question **"Table names cannot be bound like values: how do you build dynamic SQL safely?"** while situating it within the broader scope of the Injection Prevention module: whenever untrusted data risks being interpreted as a query or command, you must strictly separate data from structure and restrict execution privileges.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **SQL value**, **identifier** và **SQL fragment**.
-2. Giải thích vì sao `FROM $1` sai, còn `WHERE tenant_id = $1` hợp lệ.
-3. Chọn thiết kế không cần dynamic table khi có thể; khi buộc phải dùng, ánh xạ từ key hợp lệ sang **identifier tin cậy**.
-4. Phối hợp **allowlist, identifier quoting, query parameterization, authorization và least privilege**.
-5. Kiểm thử rằng một đầu vào độc hại không thể thay đổi cấu trúc truy vấn hoặc mở rộng tập dữ liệu.
+1. Distinguish between a **SQL value**, an **identifier**, and a **SQL fragment**.
+2. Explain why `FROM $1` is invalid while `WHERE tenant_id = $1` is valid.
+3. Choose a design that avoids dynamic tables when possible; when required, map from a valid key to a **trusted identifier**.
+4. Combine **allowlists, identifier quoting, query parameterization, authorization, and least privilege**.
+5. Test that malicious input cannot alter query structure or expand the dataset.
 
-## 2. Cơ chế bind parameter: SQL là cú pháp, parameter là dữ liệu
+## 2. How Parameter Binding Works: SQL Is Syntax, Parameters Are Data
 
-Trình điều khiển DB gửi câu SQL và các giá trị của placeholder theo giao thức truy vấn tương ứng. Database phân tích cú pháp SQL để biết `FROM` trỏ đến quan hệ nào, điều kiện nào được so sánh, cột nào được sắp xếp; các placeholder trong vị trí biểu thức nhận giá trị phù hợp khi thực thi.
+The DB driver sends the SQL statement and the placeholder values according to the corresponding query protocol. The database parses the SQL to determine which relation `FROM` points to, which conditions are compared, and which columns are sorted; placeholders in expression positions receive the appropriate values at execution time.
 
-| Vị trí SQL | Có bind parameter thay vị trí đó được không? | Cách làm phù hợp |
+| SQL Position | Can a bind parameter replace that position? | Appropriate Approach |
 | --- | --- | --- |
-| Giá trị điều kiện `WHERE tenant_id = $1` | Có | Bind `tenantId` đã được xác thực |
-| Giá trị chuỗi `status = $2` | Có | Bind giá trị `status` |
-| Khoảng giới hạn `LIMIT $3` trong PostgreSQL | Có | Validate số nguyên trong giới hạn rồi bind |
-| Tên bảng sau `FROM` | Không | Chọn từ tập tên bảng cố định hoặc quote identifier đã được kiểm soát |
-| Tên cột trong `SELECT` hoặc `ORDER BY` | Không | Ánh xạ cột từ allowlist |
-| Từ khóa `ASC`, `DESC` | Không | Chọn literal SQL cố định từ enum |
-| Toán tử hoặc một mảnh `JOIN` | Không | Dùng query template/các nhánh SQL đã kiểm soát |
-| Danh sách giá trị `IN (...)` | Không thay cả danh sách bằng một chuỗi nối thủ công | Dùng array binding phù hợp DB, hoặc tạo đúng số placeholder |
+| Condition value `WHERE tenant_id = $1` | Yes | Bind a validated `tenantId` |
+| String value `status = $2` | Yes | Bind the `status` value |
+| Limit range `LIMIT $3` in PostgreSQL | Yes | Validate an integer within bounds, then bind |
+| Table name after `FROM` | No | Choose from a fixed set of table names or quote a controlled identifier |
+| Column name in `SELECT` or `ORDER BY` | No | Map columns from an allowlist |
+| Keywords `ASC`, `DESC` | No | Select a fixed SQL literal from an enum |
+| Operator or a `JOIN` fragment | No | Use query templates / controlled SQL branches |
+| Value list `IN (...)` | Cannot replace the entire list with a manually concatenated string | Use DB-appropriate array binding, or generate the exact number of placeholders |
 
-Một lỗi gần giống xuất hiện khi muốn sắp xếp động:
+A similar mistake occurs when implementing dynamic sorting:
 
 ```sql
--- Sai về ý nghĩa: $1 là một giá trị, không phải tên cột động.
+-- Semantically wrong: $1 is a value, not a dynamic column name.
 SELECT id, total_amount FROM app.orders ORDER BY $1;
 
--- Đúng khi cột được chọn bằng cấu trúc SQL đáng tin cậy:
+-- Correct when the column is selected using trusted SQL structure:
 SELECT id, total_amount FROM app.orders ORDER BY created_at DESC;
 ```
 
-`ORDER BY $1` trong PostgreSQL không “truy cập cột được đặt tên trong tham số”; biểu thức đó là một giá trị, nên không tạo thứ tự theo cột mà người dùng muốn. Trong khi đó, `ORDER BY 1` viết trực tiếp là cú pháp sắp theo biểu thức/cột đầu tiên của danh sách chọn; không được nhầm tham số `$1` với một ordinal SQL literal.
+In PostgreSQL, `ORDER BY $1` does not "access the column named in the parameter"; that expression is a value, so it does not sort by the column the user intended. Meanwhile, `ORDER BY 1` written directly is syntax to sort by the first expression/column of the select list; do not confuse parameter `$1` with an ordinal SQL literal.
 
-### Vì sao không dùng dấu nháy quanh placeholder?
+### Why Not Put Quotes Around a Placeholder?
 
 ```sql
--- Tên bảng bằng chính các ký tự "$1", không phải bind parameter:
+-- Table name literally consisting of the characters "$1", not a bind parameter:
 SELECT * FROM "$1";
 
--- Chuỗi literal '$1', không phải placeholder của driver:
+-- String literal '$1', not a driver placeholder:
 SELECT * FROM '$1';
 ```
 
-Trong PostgreSQL, dấu nháy kép bao quanh **identifier**; dấu nháy đơn bao quanh **chuỗi literal**. Thêm dấu nháy vào placeholder không biến nó thành một tên bảng được truyền động. Dấu nháy chỉ có tác dụng theo cú pháp SQL cụ thể của từng dialect.
+In PostgreSQL, double quotes enclose an **identifier**; single quotes enclose a **string literal**. Putting quotes around a placeholder does not turn it into a dynamically passed table name. Quotes only take effect according to the SQL syntax of each dialect.
 
-## 3. Dữ liệu bị biến thành cấu trúc truy vấn như thế nào?
+## 3. How Data Turns Into Query Structure
 
-Giả sử một API phân tích số liệu cho phép client chọn bảng cần đọc:
+Suppose an analytics API allows the client to choose which table to read:
 
 ```text
 GET /api/reports?table=orders
 ```
 
-Code không an toàn:
+Unsafe code:
 
 ```ts
 const table = String(req.query.table);
@@ -93,13 +93,13 @@ const sql = "SELECT * FROM " + table + " WHERE tenant_id = $1";
 const result = await db.query(sql, [principal.tenantId]);
 ```
 
-Nếu người gọi đưa vào một **table expression** thay vì tên bảng, phần `FROM` sẽ bị biến đổi. Ví dụ tưởng tượng database có bảng `app.orders` chứa `tenant_id`, còn `app.internal_tokens` chứa dữ liệu riêng tư và role ứng dụng vẫn được cấp quyền đọc cả hai:
+If the caller supplies a **table expression** instead of a table name, the `FROM` clause is altered. For example, imagine the database has an `app.orders` table containing `tenant_id` and an `app.internal_tokens` table containing private data, and the application role has read privileges on both:
 
 ```text
 table=app.orders CROSS JOIN app.internal_tokens
 ```
 
-Câu SQL sẽ được ghép thành:
+The SQL statement is concatenated into:
 
 ```sql
 SELECT *
@@ -107,52 +107,52 @@ FROM app.orders CROSS JOIN app.internal_tokens
 WHERE tenant_id = $1;
 ```
 
-Điều kiện tenant vẫn tồn tại, nhưng các cột của `internal_tokens` có thể xuất hiện trong kết quả kết hợp; bộ lọc tenant trên `orders` không giới hạn bảng nhạy cảm đó. Đây là ví dụ minh họa cách **một chuỗi đầu vào được đặt tại vị trí identifier có thể biến thành cấu trúc `JOIN`**. Kết quả thực tế phụ thuộc schema, quyền DB và logic truy vấn.
+The tenant condition still exists, yet columns from `internal_tokens` can appear in the joined result; the tenant filter on `orders` does not restrict that sensitive table. This illustrates how **an input string placed at an identifier position can turn into a `JOIN` structure**. The actual outcome depends on the schema, DB permissions, and query logic.
 
-Một payload chứa nhiều câu lệnh với dấu chấm phẩy chưa chắc thực thi được: driver, giao thức prepared statement và cấu hình multi-statement có thể từ chối. Không nên đánh giá an toàn chỉ bằng việc chuỗi `; DROP TABLE ...` thất bại, vì **thay đổi cùng một câu truy vấn** có thể đã đủ gây lộ dữ liệu.
+A payload containing multiple statements separated by semicolons might not execute: the driver, prepared statement protocol, and multi-statement settings may reject it. You should not judge safety solely by whether `; DROP TABLE ...` fails, because **modifying the same single query** can already be enough to leak data.
 
 ```mermaid
 flowchart TD
-    A["Client gửi table key"] --> B["Handler nhận chuỗi chưa tin cậy"]
-    B --> C{"Tên bảng được xây thế nào?"}
-    C -->|"Nối raw string"| D["FROM có thể bị biến thành JOIN / mảnh SQL"]
-    C -->|"Ánh xạ allowlist"| E["FROM là identifier cố định từ code"]
-    E --> F["Bind tenantId và bộ lọc bằng parameters"]
-    F --> G["DB role + kiểm tra tenant giới hạn dữ liệu"]
+    A["Client sends table key"] --> B["Handler receives untrusted string"]
+    B --> C{"How is the table name constructed?"}
+    C -->|"Raw string concatenation"| D["FROM can be turned into a JOIN / SQL fragment"]
+    C -->|"Allowlist mapping"| E["FROM is a fixed identifier from code"]
+    E --> F["Bind tenantId and filters with parameters"]
+    F --> G["DB role + tenant check restrict data"]
 ```
 
-## 4. Phương án ưu tiên: đừng để client chọn tên bảng thật
+## 4. Preferred Approach: Do Not Let Clients Choose Real Table Names
 
-Nếu ứng dụng chỉ cần “loại báo cáo”, “loại sự kiện” hoặc “bộ dữ liệu”, API nên nhận **business key**, không nhận trực tiếp SQL table name.
+If the application only needs a "report type", "event type", or "dataset", the API should accept a **business key**, not a SQL table name directly.
 
-Ví dụ thay:
+For example, replace:
 
 ```text
 GET /api/reports?table=app.orders
 ```
 
-bằng:
+with:
 
 ```text
 GET /api/reports?dataset=orders
 ```
 
-Trong code, ánh xạ từ `dataset` được cho phép sang cấu trúc SQL do ứng dụng quyết định. Nếu có thể xây truy vấn bằng **một bảng thống nhất với cột `type`**, hoặc sử dụng view, stored query, function hay declarative partitioning của database, thường không cần tạo table identifier động.
+In code, map from an allowed `dataset` to SQL structure decided by the application. If you can build the query using **a unified table with a `type` column**, or use views, stored queries, functions, or declarative database partitioning, you often do not need dynamic table identifiers at all.
 
-| Nhu cầu | Thiết kế thường nên cân nhắc |
+| Requirement | Design to Consider |
 | --- | --- |
-| Bảng khác nhau nhưng cấu trúc tương đồng | Một bảng có discriminator `dataset_type` hoặc một tập view cố định |
-| Dữ liệu lớn chia theo thời gian | Partitioning do DB quản lý; truy vấn vẫn tham chiếu bảng cha cố định |
-| Mỗi báo cáo có cách tính khác nhau | Các query template/function riêng theo report type |
-| Người dùng chọn cột hiển thị | Mapping từ column key sang danh sách cột cố định |
-| Dữ liệu chia tenant | Điều kiện tenant đã xác thực và cơ chế tenant isolation; không lấy raw table/schema name từ client |
-| Bảng vật lý thật sự biến động do sản phẩm quản lý | Lấy metadata từ nguồn nội bộ đáng tin, xác thực quyền và quote identifier bằng API chuẩn |
+| Different tables with similar structure | A single table with a `dataset_type` discriminator or a fixed set of views |
+| Large time-partitioned data | DB-managed partitioning; queries still reference a fixed parent table |
+| Each report has different calculations | Separate query templates/functions per report type |
+| User selects display columns | Mapping from column key to a fixed column list |
+| Multi-tenant data | Validated tenant condition and tenant isolation mechanism; never take raw table/schema names from the client |
+| Physical tables genuinely vary as managed by the product | Fetch metadata from a trusted internal source, verify authorization, and quote identifiers with a standard API |
 
-Việc tránh SQL cấu trúc động giúp code dễ review, dễ ghi log, giảm phức tạp của phân quyền và giới hạn bề mặt injection. Khi phải dùng dynamic SQL, mục tiêu là bảo đảm **dữ liệu không tin cậy chỉ được dùng để chọn một cấu trúc đã biết**, không được tự định nghĩa cấu trúc đó.
+Avoiding dynamic SQL structure makes code easier to review, easier to log, reduces authorization complexity, and limits the injection surface. When dynamic SQL is necessary, the goal is to ensure **untrusted data is only used to select among known structures**, never to define the structure itself.
 
-## 5. Ví dụ an toàn trong TypeScript: enum → bảng cố định
+## 5. Safe Example in TypeScript: Enum → Fixed Table
 
-Giả sử hệ thống có hai bảng `app.orders` và `app.invoices`, cùng có các cột `id`, `created_at` và `tenant_id`. API chấp nhận `dataset` là `orders` hoặc `invoices`; `limit` là số nguyên từ 1 đến 100. Tenant luôn đến từ phiên đã xác thực.
+Suppose the system has two tables, `app.orders` and `app.invoices`, both containing the columns `id`, `created_at`, and `tenant_id`. The API accepts `dataset` as `orders` or `invoices`, and `limit` as an integer from 1 to 100. The tenant always comes from the authenticated session.
 
 ```ts
 import { z } from "zod";
@@ -163,7 +163,7 @@ const RequestSchema = z.object({
   limit: z.number().int().min(1).max(100),
 }).strict();
 
-// Chỉ chứa SQL do lập trình viên định nghĩa và review.
+// Contains only SQL defined and reviewed by developers.
 const TABLE_SQL = {
   orders: '"app"."orders"',
   invoices: '"app"."invoices"',
@@ -171,7 +171,7 @@ const TABLE_SQL = {
 
 type Principal = {
   userId: string;
-  tenantId: string; // Lấy từ auth/session, không từ request.
+  tenantId: string; // Obtained from auth/session, not from the request.
   canReadReports: boolean;
 };
 
@@ -194,11 +194,11 @@ export async function listReportRows(
 }
 ```
 
-Đoạn code dùng nối chuỗi ở **một vị trí đã kiểm soát**: `tableSql` chỉ có thể nhận một trong hai fragment SQL cố định nằm trong source code. Chuỗi `dataset` do client gửi **không bao giờ đi trực tiếp** vào SQL. Trong khi đó, `tenantId` và `limit` luôn đi qua bind parameters.
+This snippet uses string concatenation in **a controlled position**: `tableSql` can only take one of two fixed SQL fragments located in source code. The client-supplied `dataset` string **never goes directly** into the SQL. Meanwhile, `tenantId` and `limit` always pass through bind parameters.
 
-Lưu ý ví dụ cần schema DB thực sự có cột giống nhau và quyền đọc báo cáo đã được kiểm tra đầy đủ. Trong hệ nhiều tenant, `principal.tenantId` phải gắn với danh tính xác thực; kiểm soát quyền có thể phải chi tiết đến từng dataset, đơn hàng hoặc hóa đơn. Nếu `orders` và `invoices` có quyền khác nhau, `canReadReports` chung chưa đủ: cần chính sách riêng cho mỗi dataset và thao tác.
+Note that this example requires the actual DB schema to share those columns and report-reading permissions to be thoroughly checked. In a multi-tenant system, `principal.tenantId` must be tied to the authenticated identity; access control may need to be granular down to each dataset, order, or invoice. If `orders` and `invoices` have different permissions, a generic `canReadReports` is insufficient: separate policies are needed per dataset and operation.
 
-### Những yêu cầu phải bị từ chối
+### Requests That Must Be Rejected
 
 ```json
 {"dataset": "app.orders", "limit": 20}
@@ -216,11 +216,11 @@ Lưu ý ví dụ cần schema DB thực sự có cột giống nhau và quyền 
 {"dataset": "orders", "limit": 20, "tenantId": "another-tenant"}
 ```
 
-Ba yêu cầu đầu có giá trị ngoài contract; yêu cầu cuối bị từ chối do `strict()` không cho trường `tenantId`. Dù framework chọn bỏ qua trường lạ ở nơi khác, **không dùng tenantId tự khai báo** vẫn phải là điều kiện của mọi truy vấn nghiệp vụ.
+The first three requests have values outside the contract; the last is rejected because `strict()` disallows the `tenantId` field. Even if a framework chooses to ignore unknown fields elsewhere, **never trusting a self-declared `tenantId`** must still be a requirement for every business query.
 
-## 6. Kết hợp nhiều phần cấu trúc động
+## 6. Combining Multiple Dynamic Structural Parts
 
-Trong ứng dụng thực tế, một query còn có thể thay đổi cột sắp xếp, hướng sắp xếp, số cột hoặc filter. Mỗi phần cấu trúc cần **một tập lựa chọn tin cậy riêng**.
+In real applications, a query may also vary the sort column, sort direction, selected columns, or filters. Each structural part requires **its own set of trusted choices**.
 
 ```ts
 const SortSchema = z.enum(["newest", "oldest", "totalHigh"]);
@@ -237,45 +237,45 @@ const validatedLimit = z.number().int().min(1).max(100).parse(untrustedLimit);
 const sortSql = SORT_SQL[sortKey];
 const fromSql = TABLE_SQL[tableKey];
 
-// Giả định cả hai dataset đều có cột được chọn trong SORT_SQL.
+// Assumes both datasets have the columns selected in SORT_SQL.
 const sql =
   "SELECT id, total_amount FROM " + fromSql +
   " WHERE tenant_id = $1 ORDER BY " + sortSql + " LIMIT $2";
 const result = await db.query(sql, [principal.tenantId, validatedLimit]);
 ```
 
-Nếu một bảng không có `total_amount`, mapping phải phản ánh tổ hợp hợp lệ theo dataset, hoặc mỗi loại báo cáo cần query template riêng. Không cho một lựa chọn `sort` bất kỳ gây lỗi runtime hoặc truy vấn nhầm cột; validation nên mô tả được tập tổ hợp mà nghiệp vụ hỗ trợ.
+If one table lacks `total_amount`, the mapping must reflect valid combinations per dataset, or each report type needs its own query template. Do not allow an arbitrary `sort` choice to cause a runtime error or query the wrong column; validation should describe the set of combinations the business supports.
 
-Ở đây bạn thấy **cấu trúc SQL có thể được nối từ các fragment tin cậy**; vấn đề không nằm ở toán tử nối chuỗi, mà ở **nguồn gốc và khả năng kiểm soát của fragment**. Tuy nhiên không được “quên” bind phần giá trị bên cạnh các fragment đó.
+Here you can see that **SQL structure can be concatenated from trusted fragments**; the issue is not the concatenation operator itself, but **the origin and controllability of the fragment**. However, you must not "forget" to bind the value parts alongside those fragments.
 
-## 7. Nếu bắt buộc dùng tên bảng động: quoting identifier khác bind value
+## 7. When Dynamic Table Names Are Unavoidable: Identifier Quoting Differs from Value Binding
 
-Một hệ thống quản trị dữ liệu hoặc workflow tạo bảng theo cấu hình nội bộ có thể không liệt kê được mọi tên bảng trong source code. Khi đó cần phân biệt hai công việc:
+A data management system or workflow that creates tables from internal configuration might not be able to list every table name in source code. In that case, distinguish two tasks:
 
-1. **Chọn và cho phép tài nguyên:** bảng/schema nào có thể được truy cập theo chức năng, principal và tenant? Quyết định phải dựa vào metadata tin cậy, không chỉ tên do client cung cấp.
-2. **Đưa tên đã được cho phép vào cú pháp SQL:** dùng cơ chế **quote identifier** của dialect hoặc thư viện truy vấn đáng tin để tránh tên chứa ký tự đặc biệt bị diễn giải thành SQL fragment.
+1. **Selecting and authorizing the resource:** which table/schema may be accessed based on the feature, principal, and tenant? The decision must rely on trusted metadata, not solely on a client-provided name.
+2. **Placing the authorized name into SQL syntax:** use the dialect's or a trusted query library's **identifier quoting** mechanism so that names containing special characters are not interpreted as SQL fragments.
 
-**Identifier quoting không đồng nghĩa parameter binding.** Nó biến một chuỗi thành một identifier duy nhất trong cấu trúc SQL, trong khi bind parameter truyền một giá trị biểu thức. Quoting đúng cú pháp giúp giữ cấu trúc, nhưng **không chứng minh bảng được lựa chọn có quyền truy cập hợp lệ**.
+**Identifier quoting is not the same as parameter binding.** It turns a string into a single identifier within the SQL structure, whereas parameter binding passes an expression value. Syntactically correct quoting preserves structure, but **does not prove the selected table is legitimately accessible**.
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
--- format('%I', ...) quote một identifier.
+-- format('%I', ...) quotes an identifier.
 SELECT format('%I', 'orders');      -- orders
 SELECT format('%I', 'Order Items'); -- "Order Items"
 
--- Schema và table là hai identifier riêng:
+-- Schema and table are two separate identifiers:
 SELECT format('%I.%I', 'app', 'orders'); -- app.orders
 
--- Không dùng một %I cho chuỗi đã gồm schema.table:
-SELECT format('%I', 'app.orders'); -- "app.orders" (MỘT identifier)
+-- Do not use a single %I for a string already containing schema.table:
+SELECT format('%I', 'app.orders'); -- "app.orders" (ONE identifier)
 ```
 
-Đoạn trên cho thấy khi bảng nằm trong schema, cần **quote từng thành phần**. `"app.orders"` chỉ một object name có dấu chấm bên trong, khác với `"app"."orders"` là bảng `orders` trong schema `app`.
+This shows that when a table resides in a schema, you must **quote each component individually**. `"app.orders"` refers to a single object name containing a dot inside, unlike `"app"."orders"` which is the `orders` table in the `app` schema.
 
-### Ví dụ PostgreSQL: dynamic SQL trong PL/pgSQL
+### PostgreSQL Example: Dynamic SQL in PL/pgSQL
 
-Giả sử truy vấn số dòng của hai bảng đã được kiểm soát, hàm có thể ánh xạ key đầu vào sang tên bảng cố định rồi quote identifier bằng `format('%I')`. Giá trị `tenant` vẫn được bind bằng `USING`:
+Suppose a function queries the row count of two controlled tables; it can map the input key to a fixed table name and then quote the identifier with `format('%I')`. The `tenant` value is still bound using `USING`:
 
 ```sql
 CREATE OR REPLACE FUNCTION app.count_rows_by_kind(
@@ -309,37 +309,37 @@ END;
 $$;
 ```
 
-Trong đoạn này:
+In this snippet:
 
-- `CASE` là allowlist về **bảng**; input `p_kind` không được ghép trực tiếp thành tên bảng.
-- `%I` trong `format` quote **identifier** (schema và table); nó không phải placeholder của prepared statement.
-- `$1` trong chuỗi lệnh `EXECUTE` nhận giá trị `p_tenant` qua `USING`; một giá trị UUID không thành SQL code.
-- `SECURITY INVOKER` khiến hàm chạy theo quyền của người gọi. Nếu chuyển thành `SECURITY DEFINER` mà không có thiết kế quyền chặt, hàm có thể mở rộng quyền truy cập một cách nguy hiểm.
-- `p_tenant` là tham số do caller truyền. Backend phải lấy tenant từ danh tính đã xác thực và kiểm tra quyền đối tượng; **hàm SQL không thể suy ra tenant được phép chỉ từ một UUID có đúng format**.
+- `CASE` serves as the **table** allowlist; the input `p_kind` is never concatenated directly as a table name.
+- `%I` in `format` quotes **identifiers** (schema and table); it is not a prepared statement placeholder.
+- `$1` in the `EXECUTE` command string receives `p_tenant` via `USING`; a UUID value cannot become SQL code.
+- `SECURITY INVOKER` runs the function with the caller's privileges. Changing it to `SECURITY DEFINER` without strict privilege design could dangerously expand access.
+- `p_tenant` is a parameter passed by the caller. The backend must derive the tenant from the authenticated identity and verify object permissions; **the SQL function cannot infer an authorized tenant solely from a properly formatted UUID**.
 
-Đối với SQL Server, cơ chế quote identifier điển hình là `QUOTENAME`, còn `sp_executesql` hỗ trợ tham số hóa **giá trị** trong câu dynamic SQL. Với MySQL, dùng API identifier escaping hoặc query builder phù hợp dialect; dấu backtick là cú pháp quote identifier phổ biến. Những placeholder dành riêng cho identifier mà một số **thư viện client** cung cấp là cơ chế tạo/escape SQL ở client, không đồng nghĩa server có thể bind table name như một value. Không tự triển khai quote identifier bằng cách nối dấu nháy nếu thư viện/dialect đã có cách an toàn.
+For SQL Server, the typical identifier quoting mechanism is `QUOTENAME`, while `sp_executesql` supports parameterizing **values** in dynamic SQL. For MySQL, use the dialect-appropriate identifier escaping API or query builder; backticks are the common identifier quoting syntax. Dedicated identifier placeholders provided by some **client libraries** are client-side SQL construction/escaping mechanisms, not proof that the server can bind a table name as a value. Do not roll your own identifier quoting by concatenating quotes when the library or dialect already provides a safe method.
 
-### Tại sao “quote được tên bảng” vẫn chưa đủ?
+### Why Is "Quoting the Table Name" Still Not Enough?
 
-Ví dụ `format('%I.%I', 'app', untrustedTableName)` có thể ngăn ký tự trong tên bảng thoát ra ngoài identifier, nhưng nếu DB role có quyền đọc `app.internal_tokens` thì người gọi vẫn có thể **yêu cầu đúng tên bảng đó**. SQL injection theo nghĩa phá cú pháp có thể đã bị chặn, nhưng **lỗi phân quyền/truy cập dữ liệu** vẫn xảy ra.
+For example, `format('%I.%I', 'app', untrustedTableName)` can prevent characters in the table name from breaking out of the identifier, yet if the DB role has read access to `app.internal_tokens`, the caller can still **request that exact table name**. SQL injection in the sense of breaking syntax may have been blocked, but **an authorization/data access flaw** still occurs.
 
-Vì vậy, trước khi quote cần **allowlist hoặc cơ chế chọn bảng được phê duyệt và kiểm tra quyền nghiệp vụ**. Với nhiều tenant, không xây tên schema kiểu `tenant_` cộng `tenantId` từ body rồi chỉ quote: phải ánh xạ từ tenant đã xác thực đến schema được quản lý trong metadata đáng tin cậy, đồng thời giới hạn quyền DB tương ứng.
+Therefore, before quoting, you need **an allowlist or an approved table-selection mechanism plus business authorization checks**. In multi-tenant systems, do not construct a schema name like `tenant_` plus `tenantId` from the request body and merely quote it: you must map from the authenticated tenant to a schema managed in trusted metadata, while restricting DB privileges accordingly.
 
-## 8. Đối tượng schema, search_path và đặc quyền database
+## 8. Schema Objects, `search_path`, and Database Privileges
 
-### Schema qualification và object resolution
+### Schema Qualification and Object Resolution
 
-Khi dùng identifier động, nên **schema-qualify** tên bảng/view cần truy vấn, ví dụ `"app"."orders"`, để tránh trường hợp database tìm thấy object trùng tên ở một schema khác do `search_path` hoặc môi trường chạy hàm quyết định.
+When using dynamic identifiers, **schema-qualify** the table or view being queried, such as `"app"."orders"`, to prevent the database from resolving a same-named object in another schema dictated by `search_path` or the function execution environment.
 
-`search_path` là một phần bối cảnh PostgreSQL dùng khi SQL tham chiếu object chưa chỉ rõ schema. Nếu người có ít quyền tạo được object trong một schema nằm trước schema mong muốn và ứng dụng truy vấn tên không đủ điều kiện, object resolution có thể gây sai lệch. Bảo vệ gồm: kiểm soát schema writable, search path của role/hàm, sử dụng tên schema rõ ràng và tránh chạy dynamic SQL với quyền đặc biệt khi không cần.
+`search_path` is part of the PostgreSQL context used when SQL references an unqualified object. If a low-privilege user can create an object in a schema appearing earlier than the intended schema and the application queries an unqualified name, object resolution can be hijacked. Defenses include: controlling writable schemas, configuring role/function search paths, using explicit schema names, and avoiding running dynamic SQL with elevated privileges unless necessary.
 
-### Quyền tối thiểu cho kết nối chạy truy vấn
+### Least Privilege for Query Connections
 
-Đừng chạy các endpoint nhập SQL cấu trúc động bằng tài khoản superuser hoặc chủ sở hữu toàn bộ schema. Theo nhiệm vụ, chỉ cấp `SELECT` trên bảng/cột cần đọc, `INSERT`/`UPDATE` đúng bảng/cột cần ghi; tách role runtime với migration và tài khoản quản trị. Kiểm tra cả quyền kế thừa và quyền thông qua function/view.
+Do not run endpoints that accept dynamic SQL structure using a superuser account or the owner of the entire schema. Depending on the task, grant only `SELECT` on the needed tables/columns, and `INSERT`/`UPDATE` only on the needed tables/columns; separate the runtime role from migration and administrative accounts. Inspect both inherited privileges and privileges exposed through functions/views.
 
 ```sql
--- Minh họa một role báo cáo đọc dữ liệu trong PostgreSQL.
--- Giả định appdb, app.orders, app.invoices và role đã tồn tại.
+-- Illustrates a read-only reporting role in PostgreSQL.
+-- Assumes appdb, app.orders, app.invoices, and the role already exist.
 GRANT CONNECT ON DATABASE appdb TO report_reader;
 GRANT USAGE ON SCHEMA app TO report_reader;
 GRANT SELECT (id, created_at, tenant_id)
@@ -348,103 +348,103 @@ GRANT SELECT (id, created_at, tenant_id)
     ON app.invoices TO report_reader;
 ```
 
-Các lệnh `GRANT` trên chỉ biểu thị quyền cần thiết; chúng không tự thu hồi quyền rộng vốn có từ role khác, quyền `PUBLIC` hoặc cấu hình trước đó. Khi audit cần xem **effective privileges**, không chỉ nội dung của một migration.
+The `GRANT` statements above only represent the required privileges; they do not automatically revoke broad privileges inherited from other roles, `PUBLIC` grants, or prior configuration. During audits, inspect **effective privileges**, not just the contents of a single migration.
 
-### Phân quyền tenant phải tồn tại độc lập
+### Tenant Authorization Must Exist Independently
 
-Không thể chỉ dựa vào DB table grant để khẳng định người dùng chỉ thấy dữ liệu của mình: một role có `SELECT` trên bảng chung vẫn có thể đọc các hàng thuộc tenant khác nếu không có bảo vệ theo hàng. Có thể dùng điều kiện `tenant_id = $1` lấy từ auth context, Row-Level Security (RLS) được cấu hình đúng, hoặc cơ chế phân tách dữ liệu tương đương.
+You cannot rely solely on DB table grants to guarantee users only see their own data: a role with `SELECT` on a shared table can still read rows belonging to other tenants unless row-level protection exists. You can use a `tenant_id = $1` condition sourced from the auth context, properly configured Row-Level Security (RLS), or an equivalent data isolation mechanism.
 
-RLS hỗ trợ phòng vệ nhiều lớp nhưng có những ngoại lệ về quyền, chẳng hạn role có `BYPASSRLS`, superuser hoặc quyền chủ sở hữu bảng theo cấu hình. Nếu policy dựa vào session variable mà role bị SQL injection có thể tự thay đổi, khả năng chống lại SQL tùy ý bị suy yếu. Phải hiểu rõ mô hình tin cậy và không dùng RLS như một lý do bỏ parameterization.
+RLS supports defense in depth, but has privilege exceptions such as roles with `BYPASSRLS`, superusers, or table owners depending on configuration. If a policy relies on a session variable that an injected SQL statement can alter under that role, resistance against arbitrary SQL is weakened. You must understand the trust model and never use RLS as an excuse to skip parameterization.
 
-## 9. Sai lầm thường gặp khi xử lý tên bảng
+## 9. Common Mistakes When Handling Table Names
 
-| Sai lầm | Tại sao không đủ an toàn? | Thay thế |
+| Mistake | Why Is It Insufficiently Safe? | Alternative |
 | --- | --- | --- |
-| `FROM $1` với `$1 = 'orders'` | Placeholder không mang nghĩa identifier trong `FROM` | Chọn một table fragment tin cậy |
-| `FROM 'orders'` hoặc `FROM "$1"` | Literal/quoted identifier không có nghĩa bind table động | Phân biệt rõ literal, identifier và parameter |
-| Nối thẳng `req.query.table` vào `FROM` | Có thể thay đổi cấu trúc SQL | Schema validation và mapping allowlist |
-| Regex chỉ cho `[A-Za-z0-9_]` | Hạn chế ký tự nhưng vẫn có thể chọn bảng hợp lệ **không được phép** | Cho phép theo business key và quyền tài nguyên |
-| Dùng `quote_ident(tableInput)` mà không authorize | Giữ cấu trúc nhưng cho client yêu cầu bảng nhạy cảm | Kiểm tra quyền trước khi quote |
-| Dùng một `%I` cho `schema.table` | Quote thành **một** identifier chứa dấu chấm | Quote từng thành phần `%I.%I` |
-| Chỉ bind `WHERE`, để `FROM` và `ORDER BY` tự do | Một phần truy vấn vẫn do client điều khiển | Cho mọi thành phần cấu trúc vào allowlist |
-| Chặn một vài từ khóa `DROP`, `UNION`, `JOIN` | Dễ bị bỏ sót biến thể; không bảo đảm parse đúng | Positive validation thay vì blacklist |
-| Cho client tự khai báo `tenantId` hoặc schema | Identifier hợp lệ vẫn có thể tham chiếu tài nguyên tenant khác | Tenant từ auth và kiểm tra quyền nghiệp vụ |
-| Dùng DB superuser “cho tiện” | Injection có phạm vi tác động quá rộng | Role runtime quyền tối thiểu |
+| `FROM $1` with `$1 = 'orders'` | Placeholders do not act as identifiers in `FROM` | Select a trusted table fragment |
+| `FROM 'orders'` or `FROM "$1"` | Literals/quoted identifiers do not mean dynamic table binding | Clearly distinguish literals, identifiers, and parameters |
+| Directly concatenating `req.query.table` into `FROM` | Can alter SQL structure | Schema validation and allowlist mapping |
+| Regex allowing only `[A-Za-z0-9_]` | Restricts characters but can still select a valid **unauthorized** table | Allow by business key and resource authorization |
+| Using `quote_ident(tableInput)` without authorization | Preserves syntax but lets clients request sensitive tables | Check authorization before quoting |
+| Using one `%I` for `schema.table` | Quotes into **a single** identifier containing a dot | Quote each component `%I.%I` |
+| Binding only `WHERE`, leaving `FROM` and `ORDER BY` open | Part of the query remains client-controlled | Place every structural component under an allowlist |
+| Blocking a few keywords like `DROP`, `UNION`, `JOIN` | Easily bypassed by variants; does not guarantee safe parsing | Positive validation instead of blocklists |
+| Letting clients self-declare `tenantId` or schema | A valid identifier can still reference another tenant's resource | Derive tenant from auth and enforce business permissions |
+| Using a DB superuser "for convenience" | Injection blast radius is far too wide | Least-privilege runtime role |
 
-Đặc biệt lưu ý **escaping cho SQL string literal và escaping cho identifier không giống nhau**. Dùng hàm quote chuỗi để tạo tên bảng hoặc ngược lại là lỗi ngữ cảnh. Tương tự, HTML escaping, URL encoding hay “lọc ký tự nguy hiểm” không tự biến raw SQL thành an toàn.
+Pay special attention that **escaping for SQL string literals and escaping for identifiers are not the same**. Using a string-quoting function to construct a table name or vice versa is a context mismatch bug. Likewise, HTML escaping, URL encoding, or "filtering dangerous characters" does not automatically make raw SQL safe.
 
-### Kiểu dữ liệu cũng là một phần contract
+### Data Types Are Also Part of the Contract
 
-Một API nhận `dataset` phải xác định key được phép bằng enum và giới hạn kích thước đầu vào. Nếu client gửi object JSON như `{"$ne":null}` thay cho string, ứng dụng phải reject theo schema, không ép object thành string rồi đưa vào query.
+An API accepting `dataset` must define allowed keys using an enum and limit input size. If a client sends a JSON object such as `{"$ne":null}` instead of a string, the application must reject it via schema validation rather than coercing the object to a string and passing it into a query.
 
-Trong hệ thống có nhiều đầu vào (HTTP, message queue, webhook, dữ liệu DB được đọc lại), mọi đường dẫn sử dụng dynamic SQL đều phải qua cùng mapping/authorization, vì dữ liệu “đã qua DB” hoặc “do producer nội bộ gửi” vẫn có thể mang input không tin cậy từ một tầng trước.
+In systems with multiple inputs (HTTP, message queues, webhooks, re-read DB data), every code path using dynamic SQL must go through the same mapping/authorization, because data that "already came from the DB" or "was sent by an internal producer" can still carry untrusted input from an earlier layer.
 
-## 10. Kiểm thử bảo vệ table name động
+## 10. Testing Dynamic Table Name Protections
 
-Kiểm thử không nên chỉ kiểm tra “câu lệnh không ném lỗi”. Cần xác minh **SQL được sinh từ fragment đáng tin cậy, các parameter vẫn được bind, quyền tenant không bị bỏ qua và kết quả không đọc bảng ngoài phạm vi**.
+Testing should not merely verify that "the statement does not throw an error". You must verify that **SQL is generated from trusted fragments, parameters remain bound, tenant permissions are not bypassed, and results do not read out-of-scope tables**.
 
-| Đầu vào hoặc tình huống | Kết quả mong đợi |
+| Input or Scenario | Expected Outcome |
 | --- | --- |
-| `dataset = "orders"` | Chọn đúng bảng `app.orders`; parameter chứa tenant/limit |
-| `dataset = "invoices"` | Chọn đúng bảng `app.invoices`; chính sách quyền riêng được áp dụng |
-| `dataset = "app.orders"` | Reject vì ngoài enum API |
-| `dataset = "orders CROSS JOIN app.internal_tokens"` | Reject; fragment raw không vào `FROM` |
-| `dataset = "orders; DROP TABLE app.orders"` | Reject trước khi tạo SQL; không dựa vào driver chặn multi-statement |
-| `dataset = "orders --"` | Reject; không cho ký tự comment thay đổi query |
-| `dataset = "orders"` kèm `tenantId` của tenant khác | Không nhận quyền từ body; truy vấn dùng principal đã xác thực |
-| `dataset = {"$ne": null}` | Reject kiểu dữ liệu không phải string enum |
-| `limit = "100"` hoặc `limit = 1000000` | Reject nếu contract yêu cầu number 1–100 |
-| `sort = "totalHigh"` ở dataset thiếu cột tổng tiền | Reject tổ hợp hoặc dùng query template riêng đã hợp lệ |
-| Runtime role cố đọc bảng không nằm trong allowlist | Bị DB từ chối bởi quyền tối thiểu |
-| Worker nhận message chứa table name thay vì business key | Không thực thi raw SQL; chỉ xử lý contract được phép |
+| `dataset = "orders"` | Selects `app.orders`; parameters contain tenant/limit |
+| `dataset = "invoices"` | Selects `app.invoices`; separate permission policy applies |
+| `dataset = "app.orders"` | Rejected because it is outside the API enum |
+| `dataset = "orders CROSS JOIN app.internal_tokens"` | Rejected; raw fragment never enters `FROM` |
+| `dataset = "orders; DROP TABLE app.orders"` | Rejected before SQL construction; do not rely on the driver blocking multi-statements |
+| `dataset = "orders --"` | Rejected; comment characters cannot alter the query |
+| `dataset = "orders"` with another tenant's `tenantId` | Ignores permission claims from body; query uses authenticated principal |
+| `dataset = {"$ne": null}` | Rejected for not being a string enum |
+| `limit = "100"` or `limit = 1000000` | Rejected if the contract requires a number 1–100 |
+| `sort = "totalHigh"` on a dataset lacking the total amount column | Rejects the combination or uses a valid separate query template |
+| Runtime role attempts to read a table outside the allowlist | Denied by the DB via least privilege |
+| Worker receives a message containing a table name instead of a business key | Does not execute raw SQL; only processes the allowed contract |
 
-### Kiểm thử tích hợp cho query builder
+### Integration Testing for the Query Builder
 
-Ví dụ với hàm `listReportRows`, một integration test có thể chạy trên DB thử nghiệm với một tenant hợp lệ và một tenant khác, dùng chính role runtime. Test phải kiểm tra:
+For example, with `listReportRows`, an integration test can run against a test DB with one valid tenant and another tenant, using the actual runtime role. The test must verify:
 
-1. Cả hai key được phép thực hiện truy vấn trên bảng chính xác.
-2. Bất kỳ key ngoài enum đều **không gọi `db.query`**; không chỉ nhận response `400` sau khi đã chạy SQL.
-3. Thay đổi `tenantId` trong payload không làm đổi tenant của truy vấn; có thể bị từ chối từ schema.
-4. Role runtime không thể đọc bảng bí mật hoặc sửa schema ngay cả khi một lỗi truy vấn xuất hiện.
-5. Query được thực thi với parameter values tách biệt; không có request input nào được nối trực tiếp vào identifier hoặc keyword.
-6. Khi áp dụng pagination, limit và sort được giới hạn để tránh truy vấn quá nặng hoặc trả dữ liệu không kiểm soát.
-7. Các lỗi SQL và quyền từ DB không bị trả nguyên stack trace, SQL text hay dữ liệu nhạy cảm cho client.
+1. Both allowed keys execute queries against the exact intended tables.
+2. Any out-of-enum key **never calls `db.query`**; do not just observe a `400` response after SQL has already run.
+3. Changing `tenantId` in the payload does not change the query's tenant; it may be rejected at schema validation.
+4. The runtime role cannot read secret tables or modify schemas even if a query error occurs.
+5. Queries execute with parameter values separated; no request input is concatenated directly into identifiers or keywords.
+6. When pagination applies, limit and sort are bounded to prevent overly expensive queries or uncontrolled data return.
+7. SQL and DB permission errors do not return raw stack traces, SQL text, or sensitive data to the client.
 
-Kiểm thử với container/DB giả lập có giá trị, nhưng nếu muốn chứng minh quyền DB, nên kiểm tra bằng **role với effective permissions tương đương production**. Mock `db.query` chỉ xác nhận SQL được tạo từ code, không chứng minh rằng role không có quyền đọc bảng khác.
+Testing with containers/mock DBs is useful, but to prove DB privileges, test with **a role whose effective permissions match production**. Mocking `db.query` only verifies the SQL constructed by code; it does not prove the role lacks privileges on other tables.
 
-## 11. Cách đưa vào code review và vận hành
+## 11. Integrating Into Code Review and Operations
 
-Khi review PR có SQL động, hãy lần theo dữ liệu tới mọi vị trí cấu trúc:
+When reviewing a PR containing dynamic SQL, trace data to every structural position:
 
-1. **Nguồn:** table/schema/column/sort key có đến từ body, query, header, queue, file hay dữ liệu do người dùng lưu từ trước không?
-2. **Contract:** input phải là key thuộc enum nào? Có từ chối key lạ, object thay string và tổ hợp không hợp lệ không?
-3. **Mapping:** ứng dụng chọn SQL fragment do developer định nghĩa hay nhận raw SQL fragment từ bên ngoài?
-4. **Identifier:** trường hợp tên động từ metadata đáng tin có quote identifier bằng API đúng dialect và quote riêng schema/table không?
-5. **Parameter:** mọi **giá trị dữ liệu** còn được bind parameter hay đã bị nối vào SQL vì lệnh cần cấu trúc động?
-6. **Authorization:** người dùng có được chọn dataset ấy, hành động ấy, tenant ấy không? Quyền có được kiểm tra trên object thật không?
-7. **Database role:** kết nối có quyền tối thiểu và không dùng role quản trị không? RLS hoặc tenant isolation có hoạt động đúng không?
-8. **Path phụ:** có function/view, ORM raw query, stored procedure, job nền hay nhánh tương tự nào bypass mapping không?
-9. **Giới hạn:** có giới hạn số dòng, thời gian query, số lần gọi và thông tin trả về không?
-10. **Kiểm thử:** đã thử input có SQL syntax, bảng không được phép, cross-tenant và role có quyền thực tế chưa?
+1. **Source:** does the table/schema/column/sort key come from body, query, header, queue, file, or previously stored user data?
+2. **Contract:** which enum keys must the input match? Are unknown keys, objects instead of strings, and invalid combinations rejected?
+3. **Mapping:** does the application select developer-defined SQL fragments or accept raw SQL fragments from outside?
+4. **Identifier:** when dynamic names from trusted metadata are required, are identifiers quoted using a dialect-accurate API and are schema/table quoted separately?
+5. **Parameters:** are all **data values** still bound via parameters rather than concatenated into SQL because the statement needs dynamic structure?
+6. **Authorization:** is the user allowed to select that dataset, that action, and that tenant? Are permissions checked against the real object?
+7. **Database role:** does the connection have least privilege and avoid administrative roles? Are RLS or tenant isolation working properly?
+8. **Side paths:** are there functions/views, ORM raw queries, stored procedures, background jobs, or similar branches bypassing the mapping?
+9. **Limits:** are row counts, query timeouts, call rates, and returned fields bounded?
+10. **Testing:** have inputs with SQL syntax, disallowed tables, cross-tenant attempts, and realistic role permissions been tested?
 
-Về giám sát, có thể ghi lại `dataset key` đã chuẩn hóa, loại truy vấn, mã lỗi, số bản ghi và định danh request đã lọc. Tránh log raw SQL kèm giá trị nhạy cảm hoặc toàn bộ payload. Quan sát số yêu cầu bị từ chối vì dataset lạ và các lần DB báo thiếu quyền có thể giúp phát hiện lỗi cấu hình hay nỗ lực khai thác. Những hành động đổi mapping sang bảng mới cần qua code review, migration và thử quyền tương ứng.
+For monitoring, you can log the normalized `dataset key`, query type, error code, row count, and sanitized request identifier. Avoid logging raw SQL with sensitive values or full payloads. Watching the count of requests rejected for unknown datasets and DB permission-denied errors can help detect misconfigurations or exploitation attempts. Changes adding mappings to new tables should go through code review, migrations, and corresponding privilege tests.
 
-## 12. Bài tập suy luận và câu hỏi tự kiểm tra
+## 12. Reasoning Exercises and Self-Check Questions
 
-**Tình huống A:** Một endpoint truyền `tableName = "customers"` vào `SELECT * FROM $1` rồi đặt tham số với thư viện PostgreSQL. Điều gì xảy ra?
+**Scenario A:** An endpoint passes `tableName = "customers"` into `SELECT * FROM $1` as a parameter with a PostgreSQL library. What happens?
 
-**Gợi ý:** `$1` chỉ dùng cho giá trị, không thể làm identifier sau `FROM`. Cần thay thiết kế bằng business key và mapping tới bảng xác định.
+**Hint:** `$1` is only for values and cannot act as an identifier after `FROM`. Redesign it with a business key mapped to a deterministic table.
 
-**Tình huống B:** Một lập trình viên dùng `format('%I', request.table)` trước khi ghép vào `FROM`. Họ đã chống được mọi vấn đề chưa?
+**Scenario B:** A developer uses `format('%I', request.table)` before inserting into `FROM`. Have they prevented all issues?
 
-**Gợi ý:** Quoting có thể giữ đầu vào thành một identifier, nhưng vẫn phải quyết định có **được phép đọc bảng đó** không. Nếu đầu vào có chuỗi `app.customers`, một `%I` sẽ quote thành một identifier duy nhất chứa dấu chấm; với schema và table cần `%I.%I` và metadata rõ ràng.
+**Hint:** Quoting keeps the input as a single identifier, but you still must decide whether reading that table is **authorized**. If the input contains `app.customers`, a single `%I` quotes it as one identifier containing a dot; schema and table require `%I.%I` and explicit metadata.
 
-**Tình huống C:** API dùng mapping `orders` và `invoices`, nhưng vẫn nối `req.query.sort` trực tiếp sau `ORDER BY`. Vì sao chưa an toàn?
+**Scenario C:** An API maps `orders` and `invoices`, yet still concatenates `req.query.sort` directly after `ORDER BY`. Why is it still unsafe?
 
-**Gợi ý:** `FROM` đã an toàn, nhưng cấu trúc query còn đường nhập khác. Mọi identifier/keyword được chọn động phải có allowlist riêng; giá trị filter cần bind.
+**Hint:** `FROM` is safe, but the query structure has another entry point. Every dynamically selected identifier/keyword must have its own allowlist; filter values must be bound.
 
-**Tình huống D:** Endpoint đã sử dụng SQL an toàn, nhưng `tenantId` trong body được dùng cho `WHERE tenant_id = $1`. Có rủi ro nào?
+**Scenario D:** An endpoint already uses safe SQL, yet `tenantId` from the request body is used for `WHERE tenant_id = $1`. What is the risk?
 
-**Gợi ý:** Parameterization chống việc đổi cú pháp SQL; nó **không chứng minh quyền của người dùng đối với tenant**. Tenant phải lấy từ auth context hoặc được kiểm tra quyền qua dữ liệu có thẩm quyền.
+**Hint:** Parameterization prevents altering SQL syntax; it **does not prove the user's authorization for that tenant**. The tenant must come from the auth context or be verified against authoritative permission data.
 
-**Ghi nhớ:** *Table name không bind như value*. Placeholder an toàn dùng cho giá trị trong biểu thức, còn tên bảng/cột và SQL keyword là cấu trúc phải được quyết định bởi ứng dụng. Ưu tiên query cố định; khi cần cấu trúc động, chọn từ allowlist và quote identifier đúng ngữ cảnh, tiếp tục bind mọi giá trị, kiểm tra quyền tài nguyên và giới hạn DB role. Đó là cách giữ dữ liệu không tin cậy khỏi trở thành cú pháp SQL.
+**Key Takeaway:** *Table names cannot be bound like values*. Safe placeholders are for values in expressions, whereas table/column names and SQL keywords are structure that must be decided by the application. Prefer fixed queries; when dynamic structure is needed, select from an allowlist and quote identifiers in context, continue binding all values, enforce resource authorization, and restrict the DB role. That is how you keep untrusted data from becoming SQL syntax.

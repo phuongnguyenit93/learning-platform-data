@@ -1,86 +1,86 @@
-# Phát hiện dữ liệu bị truy cập sai
+# Detecting unauthorized or improper data access
 
-> **Chương:** Sự cố và vi phạm dữ liệu  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập đến thông báo minh bạch và thực hiện quyền của chủ thể dữ liệu; áp dụng Privacy by Design trong chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Data Incidents and Breaches  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from purpose definition and data minimization to transparent notice and exercising data subject rights; applying Privacy by Design in sharing, retention, deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **truy cập dữ liệu sai** là gì và phân biệt hành vi bất thường, truy cập trái phép, sử dụng sai mục đích, sự cố an ninh và **vi phạm dữ liệu cá nhân**.
-2. Xác định các điểm cần quan sát trong API, cơ sở dữ liệu, kho đối tượng, môi trường cloud, ứng dụng SaaS và quy trình xuất dữ liệu.
-3. Thiết kế **audit log có cấu trúc** đủ điều tra nhưng không đưa thêm dữ liệu cá nhân, mật khẩu hoặc token vào log.
-4. Áp dụng kết hợp **phát hiện vi phạm chính sách**, **quy tắc theo ngữ cảnh**, **phân tích hành vi bất thường** và **tương quan nhiều nguồn**.
-5. Phân loại cảnh báo dựa trên dấu vết kỹ thuật, ước lượng phạm vi tác động và thực hiện những bước ứng phó đầu tiên có thể kiểm chứng.
-6. Xây dựng ca kiểm thử, chỉ số phát hiện, quy trình cải tiến và trách nhiệm vận hành theo Privacy by Design.
+1. Explain what **improper data access** is and distinguish among anomalous behavior, unauthorized access, misuse of purpose, security incidents, and **personal data breaches**.
+2. Identify observation points across APIs, databases, object storage, cloud environments, SaaS applications, and data export workflows.
+3. Design **structured audit logs** sufficient for investigation without introducing extra personal data, passwords, or tokens into logs.
+4. Combine **policy violation detection**, **context-aware rules**, **behavioral anomaly analysis**, and **multi-source correlation**.
+5. Triage alerts using technical traces, estimate impact scope, and execute verifiable initial response steps.
+6. Build test cases, detection metrics, improvement workflows, and operational accountability aligned with Privacy by Design.
 
-## 2. “Dữ liệu bị truy cập sai” là gì?
+## 2. What is "improper data access"?
 
-**Truy cập sai** là việc một chủ thể tiếp cận, xem, truy vấn, tải, chia sẻ hoặc sử dụng dữ liệu **ngoài phạm vi được cho phép hoặc ngoài mục đích xử lý hợp lệ** trong bối cảnh cụ thể. Chủ thể có thể là người dùng, nhân viên nội bộ, ứng dụng, service account, đối tác, tác vụ tự động hoặc kẻ tấn công.
+**Improper access** is when a subject accesses, views, queries, downloads, shares, or uses data **outside permitted scope or outside a valid processing purpose** in a given context. The subject may be an end user, internal employee, application, service account, partner, automated job, or attacker.
 
-Không phải tất cả hành vi “lạ” đều trái phép: nhân viên trực sự cố có thể truy cập nhiều bản ghi trong một khoảng ngắn theo quy trình được phê duyệt. Ngược lại, một nhân viên có quyền đọc dữ liệu để hỗ trợ khách hàng vẫn có thể **dùng quyền đúng kỹ thuật nhưng sai mục đích** nếu mở hồ sơ không liên quan đến công việc.
+Not all "unusual" behavior is unauthorized: an on-call responder may access many records within a short window under an approved procedure. Conversely, an employee authorized to read data for customer support may still **use technically valid permissions for an invalid purpose** if they open records unrelated to their assigned work.
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 |---|---|---|
-| **Sự kiện truy cập** (*access event*) | Dấu vết của một hành động với dữ liệu | Service A đọc 1 hồ sơ qua API lúc 10:15 |
-| **Bất thường** (*anomaly*) | Khác mức hành vi thông thường; chưa kết luận vi phạm | Một nhân viên tải nhiều tài liệu hơn mức trung bình |
-| **Vi phạm chính sách truy cập** | Hành động không đáp ứng quyền/điều kiện đã định | Caller của tenant A yêu cầu dữ liệu của tenant B |
-| **Sử dụng sai mục đích** | Quyền kỹ thuật có thể tồn tại nhưng lý do xử lý không hợp lệ | Xem địa chỉ khách hàng để phục vụ marketing khi chỉ được dùng để giao hàng |
-| **Sự cố an ninh** | Sự kiện ảnh hưởng hoặc đe dọa tới an toàn hệ thống/dữ liệu | Tài khoản nhân viên bị chiếm quyền và truy vấn hồ sơ |
-| **Vi phạm dữ liệu cá nhân** (*personal data breach*) | Sự cố làm mất an toàn dữ liệu cá nhân, có thể liên quan đến truy cập/tiết lộ trái phép, mất hoặc thay đổi dữ liệu, tùy định nghĩa pháp luật áp dụng | Kho lưu không giới hạn quyền khiến người ngoài đọc dữ liệu cá nhân |
+| **Access event** | Trace of an action against data | Service A reads 1 record via API at 10:15 |
+| **Anomaly** | Deviates from normal behavior baseline; not yet a confirmed violation | An employee downloads more documents than average |
+| **Access policy violation** | Action fails defined permissions/conditions | A caller in tenant A requests data belonging to tenant B |
+| **Misuse of purpose** | Technical permission may exist, but processing reason is invalid | Viewing customer addresses for marketing when permitted only for shipping |
+| **Security incident** | Event affecting or threatening system/data security | Employee account compromised and querying records |
+| **Personal data breach** | Incident compromising personal data security, potentially involving unauthorized access/disclosure, loss, or alteration under applicable legal definitions | Unrestricted storage bucket allows outsiders to read personal data |
 
-**Điểm quan trọng:** chỉ thấy yêu cầu `403 Forbidden` không chứng minh dữ liệu đã lộ, vì hệ thống có thể đã chặn thành công. Ngược lại, một yêu cầu `200 OK` cũng không chứng minh truy cập hợp lệ: chính API có thể có lỗi kiểm tra quyền, tài khoản có thể bị chiếm hoặc mục đích sử dụng có thể sai.
+**Key point:** observing only `403 Forbidden` requests does not prove data was leaked, as the system may have blocked them successfully. Conversely, a `200 OK` request does not prove valid access: the API itself may have a faulty authorization check, the account may be compromised, or the usage purpose may be improper.
 
-**Truy cập không cần tải dữ liệu ra ngoài vẫn có thể là sự cố bảo mật hoặc riêng tư.** Cần đánh giá việc ai đã có khả năng xem dữ liệu, hành động thực tế và phạm vi dữ liệu bị ảnh hưởng; không chỉ tìm dấu hiệu exfiltration.
+**Access without exfiltration can still be a security or privacy incident.** Assess who had the ability to view data, actual actions taken, and the scope of affected data; do not look solely for exfiltration indicators.
 
-## 3. Bối cảnh Privacy by Design: phát hiện phải gắn với mục đích
+## 3. Privacy by Design context: detection must tie to purpose
 
-Việc phát hiện truy cập sai là một phần của quản trị quyền riêng tư xuyên suốt vòng đời dữ liệu:
+Detecting improper access is part of privacy governance across the data lifecycle:
 
-- **Xác định mục đích:** biết dữ liệu được phép dùng để làm gì giúp nhận ra hành vi lệch mục đích.
-- **Giảm thu thập và chia sẻ:** ít bản sao và ít bên nhận hơn giúp thu hẹp bề mặt truy cập sai.
-- **Thông báo minh bạch và quyền chủ thể:** yêu cầu dữ liệu được xử lý đúng theo kỳ vọng và điều kiện áp dụng; phát hiện vi phạm giúp xác định khi nào cần xem xét việc thông báo và xử lý quyền.
-- **Mã hóa, giả danh hóa và che giấu:** giảm hậu quả khi dữ liệu bị truy cập không phù hợp, nhưng không thay thế kiểm soát quyền hoặc phát hiện.
-- **Lưu giữ và xóa:** dữ liệu hết hạn vẫn còn trong kho, cache hoặc bản xuất tạo cơ hội truy cập sai và làm tăng phạm vi sự cố.
-- **Đánh giá tác động quyền riêng tư:** nhận diện trước các kịch bản lạm dụng và đặt mục tiêu giám sát phù hợp với mức rủi ro.
+- **Purpose definition:** knowing what data is allowed to be used for helps recognize out-of-purpose behavior.
+- **Minimization of collection and sharing:** fewer copies and fewer recipients narrow the improper-access surface.
+- **Transparent notice and subject rights:** require data to be processed according to expectations and applicable conditions; breach detection helps determine when notice and rights handling must be reviewed.
+- **Encryption, pseudonymization, and masking:** reduce consequences when data is accessed improperly, though they do not replace access control or detection.
+- **Retention and deletion:** expired data lingering in stores, caches, or exports creates opportunities for improper access and enlarges incident scope.
+- **Privacy impact assessment:** anticipate abuse scenarios early and set monitoring targets aligned with risk.
 
-Một chỉ số như “số lượt tải dữ liệu” chỉ có ý nghĩa khi đặt cạnh **vai trò, tác vụ nghiệp vụ, chủ thể dữ liệu, loại dữ liệu, người nhận và thời điểm**. Vì vậy, nhóm bảo mật cần phối hợp với chủ dữ liệu, đội ứng dụng, privacy, pháp chế và vận hành.
+A metric such as "number of data downloads" only becomes meaningful alongside **role, business task, data subject, data category, recipient, and timestamp**. Security must therefore partner with data owners, application teams, privacy, legal, and operations.
 
-## 4. Phân tích mô hình đe dọa trước khi viết cảnh báo
+## 4. Threat modeling before writing alerts
 
-Các câu hỏi tối thiểu:
+Minimum questions:
 
-1. **Tài sản nào cần bảo vệ?** Hồ sơ khách hàng, dữ liệu sức khỏe, lịch sử thanh toán, tài liệu nhân sự, bản ghi trẻ em, dữ liệu định danh, dữ liệu nhạy cảm khác.
-2. **Ai có thể truy cập?** Người dùng cuối, nhân viên hỗ trợ, quản trị, nhà thầu, đối tác, tài khoản máy, hệ thống sao lưu.
-3. **Quyền hợp lệ là gì?** Phạm vi tenant, vai trò, quyền đối tượng, mục đích, thời gian, phiên được phê duyệt, quan hệ với hồ sơ.
-4. **Đường đi nào tới dữ liệu?** API, truy vấn trực tiếp DB, SQL console, kho đối tượng, file export, log, data warehouse, công cụ BI, sao lưu, SaaS.
-5. **Truy cập sai có thể biểu hiện thế nào?** Đọc hồ sơ khác tenant, xem nhiều hồ sơ không liên quan, xuất toàn bộ dataset, chia sẻ công khai file, dùng credential cũ.
-6. **Khả năng phát hiện đang có gì?** Log được bật ở lớp nào, có ID nguồn và đích để đối chiếu không, dữ liệu có bị ẩn hoàn toàn trong lớp mã hóa không?
-7. **Tín hiệu nào có thể gây hiểu nhầm?** Tác vụ migration, trực xử lý sự cố, khách hàng lớn, lịch chạy batch, proxy/VPN, dịch vụ tích hợp có mức sử dụng dao động.
+1. **Which assets need protection?** Customer profiles, health data, payment history, HR records, children's records, identity data, and other sensitive data.
+2. **Who can access them?** End users, support staff, admins, contractors, partners, machine accounts, backup systems.
+3. **What constitutes valid access?** Tenant boundary, role, object permissions, purpose, time window, approved session, relationship to the record.
+4. **Which paths reach the data?** APIs, direct DB queries, SQL consoles, object storage, file exports, logs, data warehouses, BI tools, backups, SaaS.
+5. **How can improper access manifest?** Cross-tenant record reads, viewing many unrelated records, exporting entire datasets, public file sharing, using stale credentials.
+6. **What detection visibility currently exists?** Which layers have logging enabled, are source/target IDs present for correlation, is data completely opaque inside an encryption layer?
+7. **Which signals may mislead?** Migration jobs, incident on-call work, large customers, batch schedules, proxies/VPNs, integration services with fluctuating usage.
 
-Ví dụ, yêu cầu `GET /accounts/{accountId}/statements` cần kiểm tra **quyền theo đối tượng**. Nếu chỉ log “người dùng đã xác thực” mà không log kết quả quyết định quyền, tổ chức rất khó xác định liệu một lần trả `200` cho accountId khác có hợp lệ hay không.
+For example, `GET /accounts/{accountId}/statements` requires **object-level authorization**. If logs record only "user authenticated" without logging the authorization decision outcome, the organization will struggle to determine whether a `200` response for another `accountId` was legitimate.
 
-## 5. Những vị trí cần thu thập bằng chứng
+## 5. Where to collect evidence
 
-### 5.1. Bản đồ điểm quan sát
+### 5.1. Observation map
 
-| Lớp hệ thống | Dấu vết hữu ích | Hạn chế cần chú ý |
+| System layer | Useful traces | Caveats to note |
 |---|---|---|
-| **Ứng dụng/API** | Caller đã xác thực, hành động, object/tenant, kết quả kiểm tra quyền, request ID, purpose và số bản ghi trả về | API có thể không thấy truy cập DB trực tiếp |
-| **Identity/IAM** | Đăng nhập, MFA, token/role, thay đổi quyền, cấp credential, truy cập từ thiết bị lạ | Đăng nhập thành công không xác minh mọi lần đọc dữ liệu hợp lệ |
-| **API gateway / WAF** | Route, IP/ASN, user agent, tốc độ, mã HTTP, xu hướng dò ID | Không nên log token, query string chứa PII; khó hiểu mục đích nghiệp vụ |
-| **Database audit** | Principal, câu lệnh hoặc dạng truy vấn đã chuẩn hóa, đối tượng bảng, số hàng, thời gian | Query log có thể chứa literal nhạy cảm; không phải DB nào cũng có audit ở mức hàng |
-| **Object storage** | Get/Put/List, đối tượng, bucket, principal, thay đổi ACL, public access, batch download | Phải bật đúng loại log; dữ liệu truy cập có thể ở nhiều dự án/tài khoản |
-| **Data lake/warehouse/BI** | Query job, download, dashboard export, bảng nhạy cảm, người chia sẻ | Kết quả export có thể ra khỏi hệ thống theo dõi nguồn |
-| **SaaS và công cụ nội bộ** | Tìm kiếm, xem tài liệu, tải file, chia sẻ link, quyền guest, hoạt động quản trị | Khả năng audit và độ trễ khác nhau theo sản phẩm/gói |
-| **Endpoint / DLP / egress** | Sao chép file, upload ra miền khác, thiết bị ngoại vi, khối lượng truyền | Không phải mọi truy cập sai đều kéo theo truyền dữ liệu |
-| **Tác vụ nền / CI/CD** | Service account dùng dữ liệu, job mới, thay đổi secrets và schedule | Một lượng truy cập lớn có thể là batch được phê duyệt |
+| **Application/API** | Authenticated caller, action, object/tenant, authorization decision, request ID, purpose, and records returned | APIs may not see direct DB access |
+| **Identity/IAM** | Logins, MFA, tokens/roles, permission changes, credential issuance, unfamiliar device access | Successful login does not validate every subsequent data read |
+| **API gateway / WAF** | Route, IP/ASN, user agent, rate, HTTP codes, ID enumeration patterns | Avoid logging tokens or query strings containing PII; hard to understand business purpose |
+| **Database audit** | Principal, normalized statement or query shape, table object, row count, timestamp | Query logs may contain sensitive literals; not every DB has row-level auditing |
+| **Object storage** | Get/Put/List, object, bucket, principal, ACL changes, public access, batch downloads | Proper log types must be enabled; access data may span multiple projects/accounts |
+| **Data lake/warehouse/BI** | Query jobs, downloads, dashboard exports, sensitive tables, sharers | Export results may leave source tracking systems |
+| **SaaS and internal tools** | Searches, document views, file downloads, link sharing, guest permissions, admin activity | Audit capability and latency vary by product/plan |
+| **Endpoint / DLP / egress** | File copying, cross-domain uploads, external media, transfer volume | Not every improper access involves data transfer |
+| **Background jobs / CI/CD** | Service accounts reading data, new jobs, secrets and schedule changes | High access volume may be an approved batch job |
 
-**Không chỉ quan sát yêu cầu bị từ chối.** Một **lần đọc thành công do policy sai** hoặc **thực thi bởi tài khoản đặc quyền** có thể nghiêm trọng hơn nhiều lần thử bị chặn.
+**Do not watch only denied requests.** A **successful read caused by a faulty policy** or **executed by a privileged account** can be far more severe than many blocked attempts.
 
-### 5.2. Dữ liệu tối thiểu để điều tra một access event
+### 5.2. Minimum data to investigate an access event
 
-Sơ đồ sự kiện khái niệm:
+Conceptual event schema:
 
 ```json
 {
@@ -106,55 +106,55 @@ Sơ đồ sự kiện khái niệm:
 }
 ```
 
-Đây là **dữ liệu minh họa**, không chứa token hay thông tin người thật. `actor_id`, `resource_reference`, `request_id` và `business_context_ref` là mã phục vụ tương quan; nếu liên kết được về cá nhân thì vẫn phải được quản lý như dữ liệu có khả năng nhận dạng. Khi không cần truy ngược, nên dùng số liệu gộp hoặc mã ít khả năng liên kết hơn.
+This is **illustrative data**, containing no tokens or real personal details. `actor_id`, `resource_reference`, `request_id`, and `business_context_ref` are correlation identifiers; if they can be linked back to an individual, they must still be managed as identifiable data. When traceability is unnecessary, use aggregated figures or less linkable identifiers.
 
-Trường nên quan tâm:
+Fields of interest:
 
-- **Ai:** định danh principal đã được xác thực, loại principal, vai trò, trạng thái tài khoản; không tin một username do caller tự khai.
-- **Đã làm gì:** đọc, tìm kiếm, liệt kê, xuất, chia sẻ, thay đổi quyền; phân biệt thử truy cập và truy cập thành công.
-- **Với dữ liệu nào:** loại và phân loại nhạy cảm, tham chiếu đối tượng hoặc tập đối tượng, tenant và số lượng; tránh ghi nguyên nội dung.
-- **Vì mục đích gì:** purpose đã được kiểm tra và tham chiếu quy trình đáng tin; không coi header `X-Purpose` tự khai là chứng cứ đủ.
-- **Ở đâu và lúc nào:** thời gian UTC, kênh, vùng hệ thống, nguồn mạng/thiết bị được chuẩn hóa khi cần.
-- **Kết quả gì:** `allow/deny`, `success/failure`, lượng dữ liệu trả về và mã chính sách đã dùng.
-- **Liên kết điều tra:** `event_id`, `request_id`, `trace_id`, phiên bản policy, tương quan với sự kiện IAM và hoạt động xuất.
+- **Who:** authenticated principal identity, principal type, role, account status; never trust a self-declared caller username.
+- **What action:** read, search, list, export, share, modify permissions; distinguish access attempts from successful access.
+- **Which data:** category and sensitivity classification, object or dataset reference, tenant, and volume; avoid logging raw content.
+- **For what purpose:** verified purpose and trusted workflow reference; do not treat a self-asserted `X-Purpose` header as sufficient proof.
+- **Where and when:** UTC timestamp, channel, system region, normalized network/device source as needed.
+- **What outcome:** `allow/deny`, `success/failure`, amount of data returned, and policy ID applied.
+- **Investigation linkage:** `event_id`, `request_id`, `trace_id`, policy version, correlation with IAM events and export activities.
 
-### 5.3. Log đúng giúp giảm rủi ro mới
+### 5.3. Proper logging reduces new risk
 
-Không ghi password, cookie phiên, access token, refresh token, dữ liệu thẻ, nội dung hồ sơ hoặc request/response body nếu không thực sự cần cho mục đích bảo mật được phê duyệt.
+Do not log passwords, session cookies, access tokens, refresh tokens, card data, record contents, or request/response bodies unless strictly necessary for an approved security purpose.
 
-Audit log có thể chứa dữ liệu cá nhân vì ghi lại nhân viên nào truy cập hồ sơ nào. Do đó:
+Audit logs themselves may contain personal data because they record which employee accessed which record. Therefore:
 
-1. Giới hạn người xem, phân tách quyền điều tra và quyền quản trị nguồn log.
-2. Mã hóa khi truyền/lưu, dùng cơ chế bảo vệ tính toàn vẹn và lịch sử thay đổi.
-3. Giới hạn thời hạn lưu theo nhu cầu, chính sách và yêu cầu áp dụng.
-4. Giảm dữ liệu chi tiết đưa vào dashboard hoặc cảnh báo gửi chat/email.
-5. Giới hạn truy vấn theo nhu cầu, theo dõi người đã mở log.
-6. Thiết kế cơ chế yêu cầu truy cập/xóa dữ liệu log có xét ngoại lệ hợp lệ cho điều tra hoặc nghĩa vụ lưu giữ.
+1. Restrict viewers, separating investigation permissions from log-source administration permissions.
+2. Encrypt in transit and at rest, using integrity protection and change-history controls.
+3. Limit retention periods per operational need, policy, and applicable requirements.
+4. Minimize detailed data pushed to dashboards or chat/email alerts.
+5. Restrict queries on a need-to-know basis and monitor who opens logs.
+6. Design access/erasure request mechanisms for log data with valid exceptions for investigations or retention duties.
 
-Một hệ thống “giám sát để bảo vệ riêng tư” sẽ phản tác dụng nếu **chép toàn bộ dữ liệu cá nhân vào log chỉ để dễ điều tra**.
+A "monitoring for privacy" system becomes counterproductive if it **copies all personal data into logs just to make investigation easier**.
 
-## 6. Phát hiện truy cập sai bằng quy tắc
+## 6. Detecting improper access with rules
 
-Quy tắc là phương án hiệu quả khi có những điều kiện **không bao giờ được phép** hoặc **phải có bằng chứng phê duyệt rõ ràng**.
+Rules are effective when there are conditions that are **never permitted** or **must have explicit approval evidence**.
 
-### 6.1. Những quy tắc có độ tin cậy cao
+### 6.1. High-confidence rules
 
-| Dấu hiệu | Quy tắc minh họa | Cần xác nhận |
+| Indicator | Illustrative rule | Verification needed |
 |---|---|---|
-| **Đọc khác tenant** | Principal tenant A đọc thành công resource tenant B khi không có quan hệ chia sẻ hợp lệ | Bối cảnh multi-tenant, các ngoại lệ hỗ trợ được phê duyệt |
-| **Truy cập sau thu hồi quyền** | Principal bị khóa vẫn đọc thành công dữ liệu | Trễ đồng bộ IAM, session/token cũ, mốc thay đổi quyền |
-| **Truy cập qua API không được cấp** | Service account chỉ dành shipping đọc bảng nhạy cảm khác mục đích | Quyền, danh sách API và luồng nghiệp vụ |
-| **Đọc không có hồ sơ nghiệp vụ** | Support xem hồ sơ mà không có ticket/giao dịch được giao và không có ngoại lệ | Mô hình ticket, tình huống trực khẩn cấp |
-| **Tải bản xuất ngoài chính sách** | Principal tải dữ liệu nhạy cảm dù export chưa được phê duyệt | Có quy trình break-glass hợp lệ không |
-| **Mở quyền công khai** | Bucket chứa dữ liệu cá nhân đổi ACL sang public hoặc tạo link chia sẻ toàn tổ chức | Cơ chế kiểm soát, hiệu lực thực tế, khả năng truy cập |
-| **Truy cập sai mục đích** | Marketing lấy định danh từ dữ liệu xử lý đơn hàng khi điều kiện sử dụng không hợp lệ | Căn cứ, trạng thái lựa chọn, lịch sử chính sách |
-| **Đọc bởi tài khoản đã rời tổ chức** | Credential còn hoạt động sau khi bị vô hiệu đáng lẽ phải chấm dứt | Đồng bộ định danh và phạm vi tài khoản máy |
+| **Cross-tenant read** | Principal in tenant A successfully reads resource in tenant B without a valid sharing grant | Multi-tenant context, approved support exceptions |
+| **Access after revocation** | Disabled principal still successfully reads data | IAM sync lag, stale sessions/tokens, permission change timestamp |
+| **Access via ungranted API** | Shipping-only service account reads out-of-purpose sensitive tables | Permissions, API allowlists, and business flows |
+| **Read without business record** | Support views profile with no assigned ticket/transaction and no exception | Ticket model, emergency on-call scenarios |
+| **Out-of-policy export download** | Principal downloads sensitive data when export was not approved | Whether a valid break-glass process exists |
+| **Public permission exposure** | Bucket with personal data changes ACL to public or creates org-wide sharing link | Control mechanism, effective scope, actual accessibility |
+| **Out-of-purpose access** | Marketing pulls identifiers from order-fulfillment data when usage conditions are invalid | Legal basis, choice status, policy history |
+| **Read by offboarded account** | Credential remains active after termination should have ended access | Identity sync and scope of machine accounts |
 
-Cần xác định trước điều kiện **deny tuyệt đối** và điều kiện **có ngoại lệ theo quy trình**, để cảnh báo không đánh đồng một lần truy cập khẩn cấp được duyệt với vi phạm.
+Define **absolute deny** conditions and **workflow-governed exception** conditions upfront so alerts do not equate an approved emergency access with a violation.
 
-### 6.2. Ví dụ phát hiện đọc thành công khác tenant
+### 6.2. Example detecting successful cross-tenant reads
 
-Giả sử bảng audit có các trường `actor_tenant_id`, `resource_tenant_id`, `outcome`, `action` và `cross_tenant_grant_id`. Một truy vấn SQL dạng PostgreSQL:
+Assume the audit table has `actor_tenant_id`, `resource_tenant_id`, `outcome`, `action`, and `cross_tenant_grant_id`. A PostgreSQL-style SQL query:
 
 ```sql
 SELECT
@@ -173,53 +173,53 @@ WHERE occurred_at >= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
   AND cross_tenant_grant_id IS NULL;
 ```
 
-**Giải thích:** điều kiện này tìm sự kiện đã đọc thành công mà principal thuộc tenant khác với tài nguyên và không ghi nhận grant cho phép chia sẻ. Đây là **tín hiệu cần điều tra**, không mặc nhiên là bằng chứng cuối cùng: dữ liệu audit có thể thiếu grant vì lỗi ghi log, tài khoản quản trị có quyền điều phối hoặc một cơ chế ủy quyền khác chưa được biểu diễn.
+**Explanation:** this condition looks for successful read events where the principal belongs to a different tenant than the resource and no sharing grant is recorded. This is an **investigative signal**, not automatically conclusive proof: audit data might miss a grant due to a logging bug, an admin account with coordination rights, or another unmodeled delegation mechanism.
 
-**Quan trọng:** để phát hiện lỗi authorization thực sự, việc xác định `actor_tenant_id`, `resource_tenant_id` và grant phải lấy từ **nguồn dữ liệu đáng tin tại thời điểm xử lý**, không phải từ trường do request tự gửi. Đồng thời, API phải **ngăn quyền sai khi thực thi**, không chờ cảnh báo sau khi dữ liệu đã trả về.
+**Important:** to detect genuine authorization flaws, `actor_tenant_id`, `resource_tenant_id`, and grants must come from **trusted data sources at processing time**, not from request-supplied fields. Furthermore, APIs must **block improper permissions at execution time**, rather than waiting for an alert after data is returned.
 
-### 6.3. Rule không thay thế phân quyền
+### 6.3. Rules do not replace authorization
 
-Một hệ thống đã có RBAC, ABAC hoặc ReBAC vẫn cần giám sát vì:
+A system already using RBAC, ABAC, or ReBAC still requires monitoring because:
 
-- Luồng nghiệp vụ mới có thể thiếu kiểm tra quyền.
-- Policy cấu hình sai hoặc quá rộng.
-- Tài khoản được cấp quyền hợp lệ bị chiếm đoạt.
-- Người có quyền đọc sử dụng sai mục đích.
-- Bản xuất và bản sao được tạo ra ngoài API kiểm soát.
+- New business flows may omit permission checks.
+- Policies may be misconfigured or overly permissive.
+- Legitimately authorized accounts may be compromised.
+- Authorized readers may misuse data for an invalid purpose.
+- Exports and copies may be created outside governed APIs.
 
-**Nguyên tắc:** *prevent before detect*: kiểm tra quyền ngay tại điểm truy cập, sau đó quan sát hành vi thành công, thất bại và thay đổi chính sách để phát hiện điểm mù.
+**Principle:** *prevent before detect*: enforce permission checks at the access point, then observe successes, failures, and policy changes to uncover blind spots.
 
-## 7. Phát hiện bất thường theo hành vi
+## 7. Behavioral anomaly detection
 
-Nhiều sự cố không vi phạm một điều kiện đơn lẻ. Ví dụ, nhân viên hỗ trợ có quyền đọc hồ sơ đúng role nhưng đột nhiên mở hàng nghìn hồ sơ không liên quan.
+Many incidents do not violate a single static condition. For example, a support agent has valid role permissions to read records, yet suddenly opens thousands of unrelated profiles.
 
-Những tín hiệu cần xem xét:
+Signals to evaluate:
 
-- **Khối lượng:** số bản ghi đọc, số khách hàng khác nhau, số file tải, số byte xuất tăng bất thường.
-- **Tần suất:** hàng trăm yêu cầu trong vài phút, quét ID liên tiếp, nhiều lỗi `403/404` rồi đột ngột thành công.
-- **Thời điểm:** ngoài ca trực hoặc lịch batch đã định; dùng múi giờ và lịch thực tế.
-- **Thiết bị, mạng, vùng:** đăng nhập từ môi trường mới, phiên song song bất thường, thay đổi mạng liên tiếp.
-- **Độ nhạy:** chuyển từ dữ liệu vận hành thông thường sang hồ sơ nhạy cảm.
-- **Hành trình:** tìm kiếm rộng → mở nhiều hồ sơ → export CSV → tạo chia sẻ ngoài tổ chức.
-- **Thay đổi quyền:** cấp vai trò cao ngay trước truy vấn số lượng lớn.
-- **Khoảng cách mục đích:** hỗ trợ đọc dữ liệu người không có ticket, analytics xuất dữ liệu cá nhân mức bản ghi không cần thiết.
+- **Volume:** abnormal spikes in records read, distinct customers, files downloaded, or bytes exported.
+- **Frequency:** hundreds of requests within minutes, sequential ID scanning, many `403/404` errors followed by sudden success.
+- **Timing:** outside assigned shifts or scheduled batch windows; account for actual time zones and schedules.
+- **Device, network, region:** logins from unfamiliar environments, unusual concurrent sessions, rapid network shifts.
+- **Sensitivity:** shifting from routine operational data to sensitive records.
+- **Journey:** broad search → opening many profiles → CSV export → external share creation.
+- **Permission changes:** elevated role granted immediately before bulk queries.
+- **Purpose gap:** support reading profiles without tickets, analytics exporting unnecessary record-level personal data.
 
-### 7.1. Baseline phải theo nhóm ngang hàng
+### 7.1. Baselines must compare peer groups
 
-Một ngưỡng cố định như “100 lần đọc/giờ là xấu” thường tạo nhiều cảnh báo sai. Khối lượng bình thường phụ thuộc:
+A static threshold like "100 reads/hour is bad" often produces excessive false positives. Normal volume depends on:
 
-- Vai trò hỗ trợ, analyst, nhân viên vận hành hay service account.
-- Ca trực, ngày trong tuần, mùa vụ và chiến dịch lớn.
-- Số lượng khách hàng/đơn hàng được giao.
-- Cấu hình hệ thống và batching/pagination.
-- Hành động `read`, `search`, `download` hay `export`.
-- Tài nguyên thuộc loại thường hay đặc biệt nhạy cảm.
+- Role: support, analyst, operations staff, or service account.
+- Shift, day of week, seasonality, and major campaigns.
+- Number of assigned customers/orders.
+- System architecture and batching/pagination behavior.
+- Action type: `read`, `search`, `download`, or `export`.
+- Resource sensitivity: standard vs. specially sensitive categories.
 
-Một nhân viên hỗ trợ xử lý chiến dịch hoàn tiền có thể đọc nhiều hồ sơ hợp lệ. Một nhân viên tài chính chỉ đọc **một** hồ sơ sức khỏe ngoài phạm vi cũng có thể cần xem xét nghiêm trọng hơn.
+A support agent handling a refund campaign may legitimately read many records. A finance employee reading even **one** out-of-scope health record may warrant higher scrutiny.
 
-### 7.2. Truy vấn phát hiện khối lượng bất thường
+### 7.2. Query for detecting anomalous volume
 
-Ví dụ minh họa trên PostgreSQL: đếm số tài nguyên khác nhau được đọc bởi từng actor trong 15 phút gần nhất.
+Illustrative PostgreSQL example: counting distinct resources read per actor over the last 15 minutes.
 
 ```sql
 SELECT
@@ -236,55 +236,55 @@ HAVING COUNT(DISTINCT resource_reference) >= 100
 ORDER BY distinct_resources DESC;
 ```
 
-Ngưỡng **100** chỉ là ví dụ để minh họa cú pháp. Cần hiệu chỉnh từ dữ liệu thật, phân nhóm vai trò, loại nhiệm vụ, kỳ vọng theo thời gian và độ nhạy; service tự động có thể cần cách đánh giá khác nhân viên.
+The threshold **100** is only an example to illustrate syntax. It must be calibrated using real data, role cohorts, task types, temporal expectations, and sensitivity; automated services may need different evaluation logic than human staff.
 
-**Không nên đưa danh sách đầy đủ hồ sơ vào cảnh báo gửi chat.** Cảnh báo có thể chỉ mang actor, tổng số, loại dữ liệu, độ lệch và đường dẫn tới công cụ điều tra phân quyền, trong khi danh sách object chi tiết được giữ ở kho audit bảo vệ.
+**Do not include full record lists in alerts sent to chat.** An alert can carry only the actor, totals, data category, deviation, and a link to the access-controlled investigation tool, while detailed object lists remain inside the protected audit store.
 
-### 7.3. Các tín hiệu dễ gây kết luận sai
+### 7.3. Signals prone to false conclusions
 
-- **IP mới** có thể do VPN, proxy hoặc mạng di động.
-- **Vị trí địa lý “bất khả thi”** có thể do geolocation không chính xác, dịch vụ đám mây hoặc chuyển vùng.
-- **Đọc hàng loạt** có thể là job kiểm kê, migration hay yêu cầu dữ liệu hợp lệ.
-- **Truy cập ngoài giờ** có thể là trực sự cố, nhóm làm việc khác múi giờ.
-- **Dữ liệu xuất lớn** có thể là bản dữ liệu đã ẩn danh cho báo cáo.
+- **New IP** may stem from VPNs, proxies, or mobile networks.
+- **"Impossible" geolocation** may result from inaccurate geolocation databases, cloud services, or roaming.
+- **Bulk reads** may be inventory jobs, migrations, or legitimate data requests.
+- **After-hours access** may be incident on-call duties or teams in other time zones.
+- **Large exports** may be anonymized datasets for reporting.
 
-Không nên coi các tín hiệu này riêng lẻ là bằng chứng vi phạm. Hãy kết hợp **danh tính, mục đích, phê duyệt, dữ liệu, độ nhạy và dấu vết thực tế**.
+Never treat these signals in isolation as proof of violation. Combine **identity, purpose, approvals, data, sensitivity, and actual traces**.
 
-## 8. Tương quan nhiều nguồn để dựng chuỗi truy cập
+## 8. Multi-source correlation to reconstruct the access chain
 
-Một cảnh báo có giá trị hơn khi các mảnh bằng chứng tạo thành **chuỗi sự kiện nhất quán**.
+An alert becomes far more valuable when fragments of evidence form a **coherent chain of events**.
 
-Ví dụ:
+For example:
 
-1. IAM ghi nhận đăng nhập bất thường bằng tài khoản nhân viên.
-2. Hệ thống quản trị ghi nhận cấp một quyền đọc dữ liệu rộng hơn.
-3. API audit cho thấy hàng nghìn hồ sơ nhạy cảm được đọc thành công.
-4. Warehouse ghi nhận tạo export mới.
-5. Công cụ chia sẻ ghi nhận một link có phạm vi ngoài tổ chức.
+1. IAM logs an anomalous login on an employee account.
+2. The admin system records granting a broader data read permission.
+3. API audits show thousands of sensitive records read successfully.
+4. The warehouse logs creation of a new export.
+5. The sharing tool records a link scoped outside the organization.
 
-Chuỗi này không tự động chứng minh dữ liệu đã bị rò ra ngoài, nhưng nó ưu tiên điều tra hơn một cảnh báo “IP mới” đơn lẻ.
+This chain does not automatically prove data left the organization, but it warrants higher investigative priority than an isolated "new IP" alert.
 
-### 8.1. Pipeline phát hiện tham khảo
+### 8.1. Reference detection pipeline
 
 ```mermaid
 flowchart TD
-    A["API / DB / Object Storage / SaaS / IAM"] --> B["Thu thập audit tối thiểu có bảo vệ"]
-    B --> C["Chuẩn hóa thời gian, actor, resource, action, outcome"]
-    C --> D["Đối chiếu role, tenant, purpose, phê duyệt và dữ liệu nhạy cảm"]
-    D --> E["Quy tắc vi phạm chính sách"]
-    D --> F["Phân tích hành vi, khối lượng, trình tự"]
-    E --> G["Tương quan và chấm mức ưu tiên"]
+    A["API / DB / Object Storage / SaaS / IAM"] --> B["Collect minimal protected audit logs"]
+    B --> C["Normalize timestamp, actor, resource, action, outcome"]
+    C --> D["Enrich with role, tenant, purpose, approvals, and sensitive data"]
+    D --> E["Policy violation rules"]
+    D --> F["Behavioral, volume, and sequence analytics"]
+    E --> G["Correlate and prioritize"]
     F --> G
-    G --> H["Cảnh báo có tham chiếu bằng chứng"]
-    H --> I["Triage / điều tra / ứng phó"]
-    I --> J["Kết luận, xử lý quyền riêng tư, cải tiến quy tắc"]
+    G --> H["Alert with evidence references"]
+    H --> I["Triage / investigate / respond"]
+    I --> J["Conclude, handle privacy obligations, refine rules"]
 ```
 
-**Giới hạn của pipeline:** không nguồn log nào luôn bao phủ mọi đường truy cập. Nếu đội BI có kết nối DB trực tiếp nhưng hệ thống chỉ thu API log, chuỗi sẽ thiếu đoạn quan trọng. Phải kiểm kê và xác minh các **đường đọc thực tế** cùng quyền truy cập của công cụ quản trị.
+**Pipeline limitation:** no single log source always covers every access path. If the BI team connects directly to the DB while monitoring collects only API logs, the chain misses a crucial link. Inventory and verify **actual read paths** as well as admin tool access.
 
-### 8.2. Chỉ số tương quan nên bảo vệ riêng tư
+### 8.2. Correlation metrics should preserve privacy
 
-Thay vì đính kèm bản sao dữ liệu người bị ảnh hưởng vào cảnh báo, có thể dùng:
+Instead of attaching copies of affected individuals' data to alerts, use:
 
 ```json
 {
@@ -301,360 +301,360 @@ Thay vì đính kèm bản sao dữ liệu người bị ảnh hưởng vào c�
 }
 ```
 
-Thông tin đủ để đưa người điều tra tới kho audit có quyền; không cần đưa tên, email hoặc tài liệu chi tiết vào trang cảnh báo.
+This provides enough detail to direct investigators to the authorized audit vault without placing names, emails, or detailed documents on alert dashboards.
 
-## 9. Phát hiện sử dụng sai mục đích: khó hơn kiểm tra quyền kỹ thuật
+## 9. Detecting misuse of purpose: harder than technical permission checks
 
-RBAC có thể cho nhân viên hỗ trợ quyền `customer.profile.read`, nhưng không nói liệu họ đang đọc hồ sơ để **xử lý ticket được giao** hay tò mò ngoài công việc.
+RBAC may grant a support agent `customer.profile.read`, but it cannot tell whether they are reading a record to **resolve an assigned ticket** or snooping outside work duties.
 
-### 9.1. Thiết kế liên kết với bối cảnh nghiệp vụ
+### 9.1. Designing linkage to business context
 
-Để phát hiện lệch mục đích, cần liên kết sự kiện truy cập với:
+To detect purpose drift, link access events to:
 
-- Ticket, yêu cầu dịch vụ, giao dịch, chiến dịch hoặc tác vụ có thật.
-- Quan hệ phân công: nhân viên/đội nào được giao xử lý hồ sơ.
-- Thời điểm, hiệu lực và phạm vi của căn cứ xử lý hoặc ngoại lệ.
-- Trạng thái lựa chọn của chủ thể dữ liệu khi mục đích phụ thuộc lựa chọn.
-- Chính sách tách nhiệm vụ và điều kiện truy cập khẩn cấp (*break-glass*).
+- Real tickets, service requests, transactions, campaigns, or tasks.
+- Assignment relationships: which employee/team is assigned to handle the record.
+- Timing, validity, and scope of the processing basis or exception.
+- Data subject choice status when the purpose depends on user choice.
+- Segregation-of-duties policies and emergency access (*break-glass*) conditions.
 
-**Ví dụ:**
+**Example:**
 
-- `Support` đọc hồ sơ `C123`.
-- Hệ thống kiểm tra không có ticket đang hoạt động nào cho `C123` được giao cho nhân viên đó.
-- Không có phiên hỗ trợ có xác thực hoặc ngoại lệ được phê duyệt.
-- Đây là tín hiệu **sai bối cảnh nghiệp vụ** cần điều tra dù database query thành công và role vẫn hợp lệ.
+- `Support` reads profile `C123`.
+- The system verifies there is no active ticket for `C123` assigned to that employee.
+- There is no authenticated support session or approved exception.
+- This is a **business-context mismatch** signal requiring investigation even though the database query succeeded and the role is valid.
 
-### 9.2. Break-glass phải có trách nhiệm giải trình
+### 9.2. Break-glass must enforce accountability
 
-Một số hệ thống y tế hoặc vận hành quan trọng cần quyền truy cập khẩn cấp. Thiết kế có thể cho phép một luồng break-glass đã kiểm soát, nhưng cần:
+Certain healthcare or critical operational systems require emergency access. Designs may allow a controlled break-glass flow, provided:
 
-1. Nhân viên xác thực mạnh và chọn lý do phù hợp.
-2. Ghi phạm vi đối tượng, thời gian, điều kiện, người phê duyệt khi thích hợp.
-3. Cấp quyền ngắn hạn, ít quyền nhất có thể.
-4. Audit mọi truy cập trong phiên khẩn cấp.
-5. Rà soát hậu kiểm độc lập, đặc biệt với dữ liệu nhạy cảm.
+1. Staff perform strong authentication and select an appropriate reason.
+2. Object scope, duration, conditions, and approver are recorded where appropriate.
+3. Short-lived, least-privilege access is granted.
+4. Every access during the emergency session is audited.
+5. Independent post-hoc review is performed, especially for sensitive data.
 
-Nếu mọi tài khoản có thể tự chọn `purpose=emergency` và đọc bất kỳ hồ sơ nào, quyền khẩn cấp biến thành đường vòng qua chính sách. **Một reason string tự khai không phải bằng chứng đủ**.
+If any account can self-select `purpose=emergency` and read arbitrary records, emergency access becomes a policy bypass. **A self-declared reason string is not sufficient evidence.**
 
-## 10. Triage: từ tín hiệu đến kết luận có bằng chứng
+## 10. Triage: from signal to evidence-backed conclusion
 
-Khi cảnh báo đến, người điều tra nên đặt câu hỏi theo thứ tự nhằm **giảm thời gian phản ứng nhưng tránh kết luận vội**.
+When an alert arrives, investigators should ask questions in order to **reduce response time while avoiding premature conclusions**.
 
-### 10.1. Quy trình triage
+### 10.1. Triage workflow
 
 ```mermaid
 flowchart TD
-    A["Có tín hiệu truy cập sai"] --> B["Xác minh sự kiện thật và log đáng tin"]
-    B --> C{"Truy cập có thành công?"}
-    C -- "Không, đã bị chặn" --> D["Đánh giá hành vi thử truy cập, tần suất và lỗ hổng"]
-    C -- "Có hoặc chưa rõ" --> E["Kiểm tra danh tính, quyền, mục đích và phê duyệt"]
-    E --> F{"Có căn cứ và bối cảnh hợp lệ?"}
-    F -- "Có" --> G["Ghi kết luận, xử lý false positive và hiệu chỉnh rule"]
-    F -- "Không hoặc nghi ngờ" --> H["Cô lập/thu hồi quyền phù hợp và bảo toàn bằng chứng"]
+    A["Improper access signal received"] --> B["Verify genuine event and reliable logs"]
+    B --> C{"Did access succeed?"}
+    C -- "No, blocked" --> D["Assess attempt pattern, frequency, and vulnerability"]
+    C -- "Yes or unclear" --> E["Check identity, permissions, purpose, and approvals"]
+    E --> F{"Valid basis and context?"}
+    F -- "Yes" --> G["Document conclusion, handle false positive, tune rule"]
+    F -- "No or suspicious" --> H["Contain/revoke appropriate access and preserve evidence"]
     D --> H
-    H --> I["Xác định dữ liệu, thời gian, người nhận và mức ảnh hưởng"]
-    I --> J["Phối hợp security, privacy, pháp lý, chủ dữ liệu"]
-    J --> K["Ra quyết định ứng phó, thông báo khi áp dụng, khắc phục"]
-    K --> L["Hậu kiểm, cập nhật chính sách và khả năng phát hiện"]
+    H --> I["Determine data, timeframe, recipients, and impact"]
+    I --> J["Coordinate security, privacy, legal, and data owners"]
+    J --> K["Decide response, notifications where applicable, and remediation"]
+    K --> L["Post-incident review, update policies and detection"]
 ```
 
-**Lưu ý:** nhánh “đã bị chặn” không luôn yêu cầu cô lập tài khoản. Cần cân nhắc mức độ rủi ro, hành vi, tác động và quy trình ứng phó; sơ đồ thể hiện hướng xem xét, không phải lệnh tự động cho mọi cảnh báo. Khi có bằng chứng tài khoản bị chiếm hoặc đang xuất dữ liệu, có thể phải hành động nhanh trước khi triage đầy đủ.
+**Note:** the "blocked" branch does not always require locking an account. Weigh risk level, behavior, impact, and response procedures; the diagram illustrates a review flow, not an automated command for every alert. Where evidence shows account compromise or active data export, rapid action may be required before full triage completes.
 
-### 10.2. Sáu câu hỏi bắt buộc
+### 10.2. Six mandatory questions
 
-1. **Truy cập thật đã diễn ra chưa?** Phân biệt attempt, allow, dữ liệu được đọc/trả về, export đã tạo và dữ liệu đã ra ngoài.
-2. **Ai thực hiện?** Actor đã xác thực, tài khoản có bị chia sẻ/chiếm, có service account, token hoặc automation liên quan?
-3. **Dữ liệu nào?** Loại dữ liệu, độ nhạy, số đối tượng có khả năng bị ảnh hưởng, thuộc nhóm chủ thể nào?
-4. **Phạm vi nào?** Bắt đầu/kết thúc, số lần, hệ thống, tenant, bản sao, đối tác và nơi xuất.
-5. **Có căn cứ hợp lệ không?** Vai trò, nhiệm vụ được giao, policy, ngoại lệ có hiệu lực, mục đích, điều kiện chia sẻ.
-6. **Cần làm gì ngay?** Thu hồi token, khóa quyền, tắt chia sẻ công khai, cô lập hệ thống, bảo toàn log, báo đầu mối liên quan.
+1. **Did actual access occur?** Distinguish attempt, allow, data read/returned, export created, and data leaving the boundary.
+2. **Who performed it?** Authenticated actor, shared/compromised account, service account, token, or automation involved?
+3. **Which data?** Data types, sensitivity, number of potentially affected objects, which subject groups?
+4. **What scope?** Start/end times, count, systems, tenants, copies, partners, and export destinations.
+5. **Was there a valid basis?** Role, assigned task, policy, active exception, purpose, sharing conditions.
+6. **What immediate action is needed?** Revoke tokens, lock permissions, close public sharing, isolate systems, preserve logs, notify relevant leads.
 
-**Ước lượng phạm vi khác với số lượng đã xác nhận.** Một câu lệnh quét 1 triệu bản ghi chưa có nghĩa 1 triệu người đã bị lộ; ngược lại, việc tải 20 file có thể chứa dữ liệu của hàng nghìn người. Báo cáo phải tách **đã xác minh, có khả năng, chưa biết**.
+**Scope estimation differs from confirmed counts.** A query scanning 1 million rows does not automatically mean 1 million people were exposed; conversely, downloading 20 files may contain data on thousands of people. Reports must separate **verified, likely, and unknown**.
 
-### 10.3. Mức ưu tiên dựa trên tác động và độ tin cậy
+### 10.3. Prioritization by impact and confidence
 
-| Tín hiệu | Ưu tiên đánh giá ban đầu | Lý do |
+| Signal | Initial assessment priority | Rationale |
 |---|---|---|
-| Nhiều yêu cầu sai quyền nhưng bị chặn | Tùy bối cảnh | Có thể là quét ID/lỗ hổng, nhưng chưa thấy dữ liệu được trả |
-| Đọc thành công khác tenant do thiếu kiểm tra quyền | Cao | Vi phạm ranh giới đối tượng; cần xác định phạm vi ngay |
-| Tài khoản đặc quyền tải dữ liệu nhạy cảm rất lớn | Cao nếu không có kế hoạch/phê duyệt | Có thể là thao tác hợp lệ hoặc sự cố nặng; cần xác minh khẩn |
-| Nhân viên đọc vài hồ sơ không có ticket | Cần điều tra | Khối lượng ít không loại trừ sử dụng sai mục đích |
-| Bucket chứa dữ liệu cá nhân bị chia sẻ công khai | Cao, tùy khả năng truy cập thực tế | Cần đóng đường truy cập và đánh giá log lưu trữ |
-| Cảnh báo IP mới nhưng hành vi bình thường | Thường thấp hơn | Nhiều nguyên nhân hợp lệ; cần các tín hiệu bổ sung |
+| Many unauthorized requests but blocked | Context-dependent | May indicate ID/vulnerability scanning, though no data returned yet |
+| Successful cross-tenant read due to missing auth check | High | Violates object boundaries; immediate scoping required |
+| Privileged account downloads massive sensitive dataset | High if unplanned/unapproved | Could be legitimate operation or severe incident; urgent verification needed |
+| Employee reads a few profiles without tickets | Requires investigation | Low volume does not rule out misuse of purpose |
+| Bucket with personal data shared publicly | High, depending on actual accessibility | Must close access path and review storage logs |
+| New IP alert with normal behavior | Usually lower | Many legitimate explanations; needs corroborating signals |
 
-Mức ưu tiên cuối cùng còn phụ thuộc đặc tính dữ liệu, số người, khả năng truy cập, bằng chứng exfiltration, nghĩa vụ, mức thiệt hại có thể xảy ra và tốc độ khắc phục.
+Final priority also depends on data characteristics, individual count, accessibility, exfiltration evidence, obligations, potential harm, and remediation speed.
 
-## 11. Ứng phó ban đầu và bảo toàn bằng chứng
+## 11. Initial response and evidence preservation
 
-Một quy trình phát hiện tốt phải kết nối với **hành động có chủ sở hữu**. Nếu không, cảnh báo chỉ là số liệu trên dashboard.
+Good detection must connect to **owner-driven action**. Otherwise, alerts are merely dashboard numbers.
 
-### 11.1. Các biện pháp khống chế thường gặp
+### 11.1. Common containment measures
 
-- Thu hồi phiên/credential, yêu cầu xác thực lại hoặc cô lập principal đáng ngờ theo quy trình.
-- Gỡ quyền chia sẻ công khai, hạn chế IAM, tắt API/export endpoint có lỗi, chặn đường truy cập sai.
-- Tạm dừng batch export hoặc tích hợp đang phát tán dữ liệu.
-- Khóa bản sao nhạy cảm trong data lake, dashboard hoặc thư mục chia sẻ ngoài ý muốn.
-- Bật giám sát bổ sung ở đúng lớp liên quan, không mở rộng thu thập PII vô hạn.
-- Thông báo đội sở hữu service, an ninh, quyền riêng tư và pháp lý theo chính sách phân loại sự cố.
+- Revoke sessions/credentials, require re-authentication, or isolate suspicious principals per procedure.
+- Remove public sharing permissions, restrict IAM, disable faulty API/export endpoints, block improper access paths.
+- Pause batch exports or integrations actively transmitting data.
+- Lock sensitive copies in data lakes, dashboards, or unintended shared folders.
+- Enable supplemental monitoring at the right layer without expanding PII collection indefinitely.
+- Notify service owners, security, privacy, and legal teams per incident classification policy.
 
-Biện pháp khống chế phải tính đến hoạt động thiết yếu và khả năng làm mất bằng chứng. Ví dụ, xóa log nghi ngờ hoặc tự ý dọn database trước khi bảo toàn dấu vết có thể phá hỏng điều tra.
+Containment must consider essential operations and potential evidence loss. For example, deleting suspicious logs or wiping a database before preserving traces can ruin the investigation.
 
-### 11.2. Bảo toàn và chuỗi bàn giao bằng chứng
+### 11.2. Evidence preservation and chain of custody
 
-Cần quản lý:
+Manage and record:
 
-- Thời điểm phát hiện, người thu thập và nguồn chính xác.
-- Phiên bản cấu hình, role/policy tại thời điểm sự kiện; tránh dùng policy hiện tại để suy ngược quá khứ.
-- Bản log gốc/tập trích xuất có kiểm soát, kiểm tra tính toàn vẹn khi phù hợp.
-- Thời gian đồng bộ UTC và chênh lệch đồng hồ giữa nguồn.
-- Quyền truy cập tới chứng cứ, thời gian giữ và nhật ký ai đã xem/chuyển giao.
-- Bản mô tả ngắn phân biệt **bằng chứng trực tiếp, giả thuyết và kết luận**.
+- Detection timestamp, collector, and exact source.
+- Configuration, role/policy versions at the time of the event; avoid using current policy to infer past validity.
+- Controlled original logs/extracts, with integrity verification where appropriate.
+- Synchronized UTC timestamps and clock skew across sources.
+- Access controls to evidence, retention periods, and logs of who viewed/transferred it.
+- Brief narrative distinguishing **direct evidence, hypotheses, and conclusions**.
 
-Bảo vệ chứng cứ **không đồng nghĩa chia sẻ rộng toàn bộ dữ liệu cá nhân** trong sự cố. Nên lưu bằng chứng nhạy cảm ở kho giới hạn, chia sẻ báo cáo redaction hoặc số liệu gộp cho các bên chỉ cần tổng quan.
+Protecting evidence **does not mean broadly sharing all personal data** during the incident. Store sensitive evidence in a restricted vault and share redacted reports or aggregated numbers with parties needing only an overview.
 
-### 11.3. Nghĩa vụ liên quan vi phạm dữ liệu
+### 11.3. Data breach obligations
 
-Khi có khả năng xảy ra vi phạm dữ liệu cá nhân, đội ứng phó phải đánh giá **định nghĩa vi phạm, rủi ro đối với chủ thể dữ liệu và nghĩa vụ thông báo, lưu hồ sơ, phối hợp cơ quan/bên liên quan** theo pháp luật, hợp đồng và chính sách áp dụng.
+When a personal data breach is possible, the response team must evaluate **breach definitions, risks to data subjects, and duties regarding notification, recordkeeping, and authority/stakeholder coordination** under applicable laws, contracts, and policies.
 
-Không dùng **một thời hạn thông báo cố định** cho mọi quốc gia, tổ chức và loại sự cố. Mốc thời gian tính theo thời điểm phát hiện/xác nhận và các điều kiện áp dụng có thể khác nhau. Đội an ninh cần cung cấp đủ bằng chứng để privacy/pháp lý ra quyết định, thay vì chờ “điều tra xong hoàn toàn” mới nêu nghi vấn.
+Do not apply **a single fixed notification deadline** across all countries, organizations, and incident types. Timelines depend on detection/awareness timestamps and applicable conditions, which vary. Security must provide sufficient evidence for privacy/legal to make decisions rather than waiting until the investigation is "100% finished" before raising concerns.
 
-## 12. Thiết kế detection engineering có thể kiểm chứng
+## 12. Designing testable detection engineering
 
-Một quy tắc cảnh báo cần có **hồ sơ kiểm soát** chứ không chỉ câu truy vấn.
+An alert rule requires a **control profile**, not just a query.
 
-| Thành phần | Ví dụ nội dung phải có |
+| Component | Example required content |
 |---|---|
-| **Tên quy tắc** | `successful_cross_tenant_read` |
-| **Mục tiêu** | Phát hiện truy cập hồ sơ khác tenant không có grant hợp lệ |
-| **Tài sản** | API đọc hồ sơ cá nhân |
-| **Nguồn audit** | Application access audit, policy decision log, IAM |
-| **Điều kiện** | `outcome=success`, actor tenant khác resource tenant, không có grant được kiểm tra |
-| **Ngoại lệ** | Chỉ định rõ các workflow đã phê duyệt; có thời hạn và audit |
-| **Mức ưu tiên** | Theo độ nhạy, số lượng và khả năng lộ thực tế |
-| **Người nhận** | SOC, chủ service, đầu mối privacy khi đáp ứng tiêu chí |
-| **Runbook** | Kiểm tra event, grant, trạng thái tài khoản, phạm vi, khống chế |
-| **Test cases** | Đọc đúng tenant, đọc khác tenant bị chặn, được ủy quyền hợp lệ, lỗi thiếu audit |
-| **Chỉ số** | Số tín hiệu, tỷ lệ đúng, thời gian phát hiện/triage, điểm mù nguồn log |
-| **Chủ sở hữu** | Đội chịu trách nhiệm cập nhật theo thay đổi API, IAM và mục đích |
+| **Rule name** | `successful_cross_tenant_read` |
+| **Objective** | Detect cross-tenant profile access without a valid grant |
+| **Assets** | Personal profile read APIs |
+| **Audit sources** | Application access audit, policy decision log, IAM |
+| **Conditions** | `outcome=success`, actor tenant differs from resource tenant, no verified grant |
+| **Exceptions** | Explicitly specify approved workflows; time-bounded and audited |
+| **Priority** | Based on sensitivity, volume, and actual exposure likelihood |
+| **Recipients** | SOC, service owner, privacy lead when criteria are met |
+| **Runbook** | Verify event, grant, account status, scope, containment |
+| **Test cases** | Same-tenant read, blocked cross-tenant read, valid delegation, missing audit error |
+| **Metrics** | Signal count, true-positive rate, time to detect/triage, log coverage gaps |
+| **Owner** | Team responsible for updating alongside API, IAM, and purpose changes |
 
-### 12.1. Quy tắc theo ngữ cảnh cần đủ dữ liệu để kiểm tra
+### 12.1. Context-aware rules require verifiable data
 
-Nếu không có `resource_tenant_id` trong audit, rất khó tìm lỗi khác tenant. Nếu không có `business_context_ref`, khó xác minh việc xem hồ sơ có ticket liên quan. Nếu không có `records_returned` hoặc dấu vết export, khó ước lượng phạm vi.
+Without `resource_tenant_id` in audits, finding cross-tenant flaws is difficult. Without `business_context_ref`, verifying whether a profile view had a related ticket is hard. Without `records_returned` or export traces, estimating scope is difficult.
 
-Nhưng mỗi trường thêm vào audit cũng có **chi phí quyền riêng tư**. Thiết kế phải đạt cân bằng: giữ những **tham chiếu tối thiểu có kiểm soát**, thay vì sao chép nội dung hoặc hồ sơ đầy đủ.
+However, every field added to audits also carries a **privacy cost**. Design must strike a balance: retain **controlled minimal references** rather than copying full contents or records.
 
-### 12.2. Quy tắc phải được rà soát khi hệ thống đổi
+### 12.2. Rules must be reviewed when systems change
 
-Mỗi lần thêm endpoint, vai trò, bên xử lý, loại dữ liệu, cơ chế đăng nhập hoặc workflow ngoại lệ, cần đánh giá:
+Whenever an endpoint, role, processor, data category, login mechanism, or exception workflow is added, evaluate:
 
-1. Ranh giới quyền nào đã thay đổi?
-2. Audit có còn thể hiện đúng actor, dữ liệu, mục đích và kết quả?
-3. Mức khối lượng bình thường có thay đổi?
-4. Có cần thêm/chỉnh sửa rule và test?
-5. Dữ liệu log có thêm trường nhạy cảm không?
-6. Thời hạn, quyền truy cập và trách nhiệm ứng phó có còn đúng?
+1. Which permission boundaries changed?
+2. Do audits still accurately reflect actor, data, purpose, and outcome?
+3. Did normal volume baselines shift?
+4. Do rules and tests need to be added/adjusted?
+5. Did log data gain sensitive fields?
+6. Are retention limits, access controls, and response responsibilities still accurate?
 
-## 13. Kiểm thử bằng dữ liệu giả và kịch bản thực tế
+## 13. Testing with synthetic data and realistic scenarios
 
-**Không dùng hồ sơ cá nhân thật hoặc credential hoạt động** để cố tạo dấu hiệu vi phạm trong môi trường sản xuất. Dùng dữ liệu giả, tài khoản và tenant thử, hoặc diễn tập được phê duyệt trong môi trường cô lập.
+**Never use real personal records or live credentials** to deliberately trigger violation signals in production. Use synthetic data, test accounts/tenants, or approved exercises in isolated environments.
 
-### 13.1. Ma trận kiểm thử đề xuất
+### 13.1. Recommended test matrix
 
-| Kịch bản kiểm thử | Kỳ vọng từ hệ thống |
+| Test scenario | Expected system behavior |
 |---|---|
-| Nhân viên đọc hồ sơ được giao đúng ticket | Cho phép và ghi audit tối thiểu; không báo sai mục đích |
-| Cùng nhân viên thử đọc hồ sơ ngoài ticket | Bị chặn nếu policy yêu cầu; có audit và tín hiệu khi phù hợp |
-| Người dùng tenant A đổi ID và đọc tenant B | API từ chối; nếu có dữ liệu trả thành công thì cảnh báo mức cao |
-| Service account Shipping gọi endpoint Finance | Bị từ chối và ghi dấu vết theo scope/service identity |
-| Tài khoản bị vô hiệu còn dùng token cũ | Máy chủ từ chối theo thiết kế; cảnh báo khi xuất hiện thành công trái chính sách |
-| Job batch được phê duyệt đọc nhiều bản ghi | Không bị phân loại là vi phạm chỉ vì khối lượng; vẫn có audit |
-| Một actor không có phê duyệt thực hiện export lớn | Cảnh báo có đủ ngữ cảnh, không gửi danh sách PII ra kênh chung |
-| Bucket nhạy cảm chuyển sang chia sẻ công khai | Có tín hiệu từ thay đổi cấu hình và kiểm chứng khả năng truy cập |
-| Audit pipeline dừng nhận dữ liệu từ một service | Có cảnh báo **mất telemetry**, không âm thầm coi là không có sự cố |
-| Người quản trị chỉnh quyền rồi đọc dữ liệu | Tương quan được thay đổi quyền với hoạt động đọc và export |
-| Một bản ghi nhạy cảm bị đọc ngoài mục đích | Có khả năng phát hiện dựa trên policy/ticket dù khối lượng nhỏ |
-| Revoke quyền rồi khôi phục snapshot/backup cũ | Không tự phục hồi quyền hoặc dữ liệu sai phạm vi; có kiểm soát sau restore |
+| Employee reads profile assigned to a valid ticket | Allowed and minimal audit logged; no false purpose alert |
+| Same employee tries reading a profile outside tickets | Blocked if policy requires; audited and signaled as appropriate |
+| Tenant A user swaps ID to read Tenant B | API denies; if data is returned successfully, trigger high-priority alert |
+| Shipping service account calls Finance endpoint | Denied and traced by scope/service identity |
+| Disabled account uses an old token | Server rejects by design; alert if policy-violating success occurs |
+| Approved batch job reads many records | Not classified as violation solely due to volume; still audited |
+| Unapproved actor executes large export | Alert includes sufficient context without sending PII lists to public channels |
+| Sensitive bucket flips to public sharing | Signal generated from configuration change and accessibility check |
+| Audit pipeline stops receiving data from a service | **Telemetry loss** alert triggers rather than silently assuming no incidents |
+| Admin modifies permissions then reads data | Permission change correlated with read and export activity |
+| One sensitive record read out of purpose | Detectable via policy/ticket checks despite low volume |
+| Permissions revoked then old snapshot/backup restored | Does not resurrect invalid permissions or out-of-scope data; post-restore checks enforced |
 
-### 13.2. Kiểm thử tính đầy đủ và tính đúng của log
+### 13.2. Testing log completeness and accuracy
 
-Đối chiếu một tác vụ với dấu vết mong đợi:
+Verify an operation against expected traces:
 
 ```text
 Given:
-  employee E được phân công ticket T cho khách hàng C1
-  employee E không được phân công ticket nào cho khách hàng C2
+  employee E is assigned ticket T for customer C1
+  employee E is not assigned any ticket for customer C2
 
 When:
-  E đọc hồ sơ C1 qua Support API
+  E reads C1's profile via Support API
 Then:
-  access audit có actor E, resource C1, ticket T, policy=allow, outcome=success
+  access audit contains actor E, resource C1, ticket T, policy=allow, outcome=success
 
 When:
-  E đọc hồ sơ C2 qua Support API
+  E reads C2's profile via Support API
 Then:
-  API từ chối nếu không có ngoại lệ
-  access audit có actor E, resource C2, policy=deny, outcome=failure
-  nếu API trả dữ liệu trái policy: detector phát cảnh báo cần điều tra
+  API denies if no exception exists
+  access audit contains actor E, resource C2, policy=deny, outcome=failure
+  if API returns data violating policy: detector triggers an alert for investigation
 ```
 
-Kiểm tra cả **đường thành công do lỗi**: thiết lập một phiên bản môi trường thử có kiểm tra quyền giả lập sai để xác nhận detector vẫn phát hiện `allow` bất hợp lệ. Không tạo lỗ hổng này ở môi trường sản xuất.
+Also test the **faulty success path**: configure a test environment instance with a simulated broken permission check to confirm the detector still flags illicit `allow` events. Never introduce this flaw in production.
 
-### 13.3. Kiểm thử khả năng đáp ứng
+### 13.3. Testing responsiveness
 
-- **Độ trễ phát hiện:** từ thời điểm truy cập tới khi alert được tạo.
-- **Độ trễ triage:** từ alert đến khi có người phụ trách.
-- **Chất lượng cảnh báo:** tỷ lệ tín hiệu có đủ bằng chứng và có kết luận.
-- **Tỷ lệ báo sai:** phân loại theo nguồn log, vai trò, rule và quy mô dữ liệu.
-- **Độ bao phủ:** bao nhiêu đường đọc/export nhạy cảm có audit đáng tin.
-- **Khả năng khống chế:** có thể thu hồi quyền/đóng chia sẻ thực sự trong quy trình không.
-- **Phạm vi chứng cứ:** có tái tạo được thời gian, principal, đối tượng, kết quả mà không cần sao chép PII không.
+- **Detection latency:** from access time to alert creation.
+- **Triage latency:** from alert to assigned owner pickup.
+- **Alert quality:** percentage of signals with sufficient evidence and a documented conclusion.
+- **False-positive rate:** broken down by log source, role, rule, and data scale.
+- **Coverage:** how many sensitive read/export paths have reliable auditing.
+- **Containment capability:** whether permissions/sharing can genuinely be revoked via procedure.
+- **Evidence scope:** whether time, principal, object, and outcome can be reconstructed without copying PII.
 
-Nếu detector “không có cảnh báo” vì một collector mất kết nối hoặc bị tắt, đó **không phải bằng chứng hệ thống an toàn**. Cần theo dõi heartbeat, độ trễ ingestion, khoảng trống sự kiện và thay đổi cấu hình audit.
+If a detector shows "zero alerts" because a collector disconnected or was disabled, that is **not evidence of a safe system**. Monitor heartbeats, ingestion lag, event gaps, and audit configuration changes.
 
-## 14. Những thách thức vận hành thường bị bỏ sót
+## 14. Operational challenges often overlooked
 
-### 14.1. Service account và quyền máy
+### 14.1. Service accounts and machine permissions
 
-Tài khoản máy thường có khối lượng truy cập lớn và ít hành vi “giống người”, khiến các ngưỡng anomaly thông thường kém hiệu quả. Cần kiểm tra:
+Machine accounts typically generate high access volumes with little "human-like" behavior, making standard anomaly thresholds less effective. Verify:
 
-- Vai trò và scope đã cấp, kho dữ liệu được phép đọc.
-- Service đã được triển khai ở đâu và có dùng đúng danh tính không.
-- Thay đổi lịch batch, vị trí hệ thống, số lượng truy vấn.
-- Credential được xoay/thu hồi ra sao và có dùng ngoài môi trường dự kiến không.
-- Có event nào tự động xuất dữ liệu qua queue, storage hoặc đối tác không.
+- Granted roles and scopes, and permitted data stores.
+- Where the service is deployed and whether it uses the intended identity.
+- Changes in batch schedules, system locations, and query counts.
+- How credentials are rotated/revoked and whether they are used outside intended environments.
+- Whether events automatically export data via queues, storage, or partners.
 
-Nên dùng **service identity riêng và ít quyền** cho từng workload thay vì dùng một tài khoản admin chia sẻ giữa nhiều service. Phát hiện theo purpose và danh sách hành vi cho phép thường có giá trị hơn so sánh với trung bình của tất cả người dùng.
+Use **separate, least-privilege service identities** per workload rather than a shared admin account across services. Purpose-based detection and allowlisted action profiles are usually more valuable than comparing against average human user activity.
 
-### 14.2. Admin, break-glass và DBA
+### 14.2. Admins, break-glass, and DBAs
 
-Một quản trị viên có thể cần quyền cao để xử lý lỗi nhưng cũng tạo vùng rủi ro lớn. Nên dùng:
+An administrator may need elevated privileges to troubleshoot, yet this creates major risk exposure. Apply:
 
-- Quyền được cấp có thời hạn, theo yêu cầu được duyệt.
-- Session recording/audit phù hợp với yêu cầu riêng tư và chính sách lao động.
-- Rà soát độc lập những truy vấn dữ liệu cá nhân nhạy cảm.
-- Cảnh báo với export, share hoặc thay đổi logging không tương ứng nhiệm vụ.
-- Phân tách quyền quản trị dữ liệu và quyền xóa/chỉnh sửa audit.
+- Time-bounded permissions tied to approved requests.
+- Session recording/auditing aligned with privacy requirements and labor policies.
+- Independent reviews of queries touching sensitive personal data.
+- Alerts on exports, shares, or logging changes inconsistent with assigned tasks.
+- Separation between data administration rights and audit deletion/modification rights.
 
-### 14.3. SaaS, nhà cung cấp và dữ liệu đi ra ngoài
+### 14.3. SaaS, vendors, and outbound data
 
-Có thể phát sinh truy cập sai ở hệ thống ngoài tổ chức: link chia sẻ công khai, tài khoản đối tác bị lộ, phân quyền sai trong ứng dụng SaaS, hoặc bên xử lý dùng dữ liệu ngoài mục đích. Vì thế, hợp đồng và vận hành cần làm rõ:
+Improper access can arise outside the organization: public sharing links, compromised partner accounts, misconfigured SaaS permissions, or processors using data outside approved purposes. Contracts and operations must clarify:
 
-- Bên nhận được phép làm gì, với dữ liệu nào.
-- Audit và thông báo sự cố có khả dụng đến mức nào.
-- Ai chịu trách nhiệm kiểm tra export, chia sẻ và xóa dữ liệu.
-- Cách thu hồi quyền, đóng link, chấm dứt tích hợp.
-- Cách xác minh giới hạn lưu và xử lý bản sao.
+- What the recipient is permitted to do and with which data.
+- To what extent audits and incident notifications are available.
+- Who is responsible for checking exports, sharing, and data deletion.
+- How to revoke permissions, close links, and terminate integrations.
+- How retention limits and copy handling are verified.
 
-Nếu không có log trực tiếp từ nhà cung cấp, phải ghi **khoảng trống bằng chứng** và dùng cơ chế giám sát/điều khoản bổ sung phù hợp thay vì khẳng định đã bao phủ đầy đủ.
+If direct vendor logs are unavailable, document an **evidence gap** and apply supplemental monitoring/contractual controls instead of claiming full coverage.
 
-### 14.4. Khác biệt giữa phát hiện rò rỉ và phát hiện truy cập sai
+### 14.4. Difference between leak detection and improper-access detection
 
-DLP, giám sát egress và thống kê download có thể chỉ ra dữ liệu được đưa ra ngoài. Nhưng chúng có thể bỏ qua **việc xem dữ liệu trực tiếp trong UI** hoặc truy vấn nội bộ sai mục đích. Ngược lại, hệ thống audit quyền có thể thấy truy cập sai nhưng không biết bản tải xuống đã được chuyển tiếp tới đâu.
+DLP, egress monitoring, and download statistics can show data leaving the boundary. However, they may miss **direct UI viewing** or out-of-purpose internal queries. Conversely, permission audits may show improper access without knowing where a downloaded file was forwarded.
 
-Hai nhóm kiểm soát bổ sung cho nhau: **ai được thấy dữ liệu** và **dữ liệu đã di chuyển tới đâu**.
+These two control sets complement each other: **who was able to see the data** and **where the data moved**.
 
-## 15. Tình huống thực hành: truy cập hồ sơ không có nhiệm vụ hỗ trợ
+## 15. Practical scenario: accessing records without a support assignment
 
-**Bối cảnh:** một nền tảng dịch vụ có 100 nhân viên hỗ trợ. Mỗi người được cấp quyền xem hồ sơ khách hàng để giải quyết ticket. Một tài khoản đọc 260 hồ sơ trong 20 phút và export một file CSV. Hệ thống phát cảnh báo “đọc vượt ngưỡng”.
+**Context:** a service platform has 100 support agents. Each is authorized to view customer profiles to resolve tickets. One account reads 260 profiles in 20 minutes and exports a CSV file. The system triggers an "excessive reads" alert.
 
-### 15.1. Không nên kết luận chỉ từ số lượng
+### 15.1. Do not conclude from volume alone
 
-Có ít nhất ba khả năng:
+There are at least three possibilities:
 
-1. **Hợp lệ:** nhân viên được phân công xử lý sự cố diện rộng, có ticket nhóm và export được phê duyệt.
-2. **Lạm dụng quyền:** nhân viên có tài khoản hợp lệ nhưng xem hồ sơ không có lý do nghiệp vụ.
-3. **Chiếm đoạt tài khoản:** kẻ khác dùng credential/phiên của nhân viên để quét hồ sơ.
+1. **Legitimate:** the agent was assigned to handle a widespread incident, with a group ticket and an approved export.
+2. **Privilege abuse:** the agent holds a valid account but viewed profiles without a business justification.
+3. **Account compromise:** someone else used the agent's credentials/session to scrape profiles.
 
-Điều tra cần ghép dấu vết IAM, phân công ticket, phiên truy cập, API audit, export, quyền chia sẻ và hành vi sau đó.
+Investigation must combine IAM traces, ticket assignments, access sessions, API audits, exports, sharing permissions, and subsequent behavior.
 
-### 15.2. Quy trình xử lý hợp lý
+### 15.2. Sound handling workflow
 
-**Bước 1:** Xác minh `260` là số *lượt đọc* hay số *hồ sơ khác nhau*; bao nhiêu lần đọc thành công; CSV chứa gì; file đã được tải/chia sẻ chưa.
+**Step 1:** Verify whether `260` represents *read requests* or *distinct profiles*; how many reads succeeded; what the CSV contains; whether the file was downloaded/shared.
 
-**Bước 2:** Kiểm tra tài khoản, session, thiết bị, IAM changes và lịch ca trực. Không mặc định “IP lạ” = tài khoản bị chiếm.
+**Step 2:** Inspect the account, sessions, devices, IAM changes, and shift schedule. Do not assume "unfamiliar IP" automatically equals account compromise.
 
-**Bước 3:** Đối chiếu từng nhóm hồ sơ với ticket/chiến dịch hợp lệ, lịch sử phân công và ngoại lệ đã duyệt. Không cần đưa tên khách hàng vào kênh thông báo chung.
+**Step 3:** Cross-reference profile groups against valid tickets/campaigns, assignment history, and approved exceptions. Do not paste customer names into general notification channels.
 
-**Bước 4:** Nếu không có căn cứ hoặc nguy cơ đang tiếp diễn, thu hồi phiên/quyền export phù hợp, hạn chế file CSV và bảo toàn dấu vết có kiểm soát.
+**Step 4:** If no valid basis exists or risk is ongoing, revoke sessions/export rights as appropriate, restrict the CSV file, and preserve traces under controlled access.
 
-**Bước 5:** Xác định loại dữ liệu, số người có thể ảnh hưởng, khoảng thời gian và liệu bản CSV đã tới người nhận ngoài phạm vi. Tách số liệu đã chứng minh khỏi ước lượng.
+**Step 5:** Identify data categories, potentially affected subject count, timeframe, and whether the CSV reached out-of-scope recipients. Separate proven figures from estimates.
 
-**Bước 6:** Phối hợp với nhóm an ninh, privacy, pháp lý và chủ hệ thống để phân loại sự cố và quyết định biện pháp xử lý, thông báo khi áp dụng.
+**Step 6:** Coordinate with security, privacy, legal, and system owners to classify the incident and decide remediation and notifications where applicable.
 
-**Bước 7:** Khắc phục nguyên nhân: thêm kiểm tra ticket ở điểm đọc, làm rõ break-glass, giới hạn export, cải thiện rule và hậu kiểm quyền.
+**Step 7:** Remediate root causes: add ticket checks at read points, tighten break-glass rules, restrict exports, refine rules, and audit permissions post-incident.
 
-### 15.3. Vì sao phương án phát hiện tốt cần nhiều lớp?
+### 15.3. Why good detection requires multiple layers
 
-Nếu chỉ có rate-limit, một tài khoản lạm dụng có thể đọc **ít nhưng rất nhạy cảm**. Nếu chỉ có kiểm tra ticket, một tài khoản bị chiếm có thể dùng ticket được phân công thật. Nếu chỉ có phát hiện IP mới, nhân viên đổi mạng dễ bị cảnh báo sai. Nếu chỉ có DLP, việc xem trực tiếp trên màn hình có thể không có dấu vết xuất.
+With rate limits alone, an abusive account can read **few yet highly sensitive** records. With ticket checks alone, a compromised account can leverage legitimately assigned tickets. With new-IP detection alone, agents switching networks trigger false positives. With DLP alone, direct screen viewing leaves no export trace.
 
-Kết hợp **kiểm tra quyền tại nguồn, audit có mục đích, phát hiện hành vi, kiểm soát export và triage có ngữ cảnh** tạo khả năng phát hiện đáng tin hơn.
+Combining **source-level permission enforcement, purpose-aware auditing, behavioral detection, export controls, and context-rich triage** yields far more reliable detection.
 
-## 16. Ngộ nhận phổ biến
+## 16. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “HTTP 200 nghĩa là người gọi được phép.” | API có thể kiểm tra sai quyền hoặc bị dùng ngoài mục đích. |
-| “HTTP 403 chứng minh đã rò dữ liệu.” | Thường cho thấy lần thử bị chặn; cần kiểm tra có đường khác trả thành công không. |
-| “Người có role admin thì mọi truy cập đều hợp lệ.” | Quyền kỹ thuật rộng không đồng nghĩa có mục đích và nhiệm vụ hợp lệ. |
-| “Chỉ tải dữ liệu ra internet mới là vi phạm.” | Đọc/xem dữ liệu trái phép cũng có thể ảnh hưởng đến tính bí mật và quyền riêng tư. |
-| “Ngưỡng 100 request/giờ dùng được cho mọi role.” | Cần baseline theo nhiệm vụ, loại dữ liệu, mùa vụ và người dùng cùng nhóm. |
-| “Địa chỉ IP khác thường chắc chắn là kẻ tấn công.” | VPN, proxy, roaming và hệ thống cloud có thể tạo tín hiệu giả. |
-| “Có mã hóa là không cần phát hiện truy cập sai.” | Người có quyền giải mã hoặc ứng dụng bị chiếm vẫn có thể đọc và xuất dữ liệu. |
-| “Chỉ cần log mọi request body để điều tra.” | Điều này tạo kho PII/bí mật mới và có thể làm tăng hậu quả sự cố. |
-| “Không có cảnh báo nghĩa là không có sự cố.” | Có thể thiếu điểm quan sát, mất collector, rule không bao phủ hoặc hoạt động nhỏ nhưng nhạy cảm. |
-| “Đã cảnh báo thì cứ khóa mọi tài khoản.” | Biện pháp phải theo mức rủi ro, bằng chứng và ảnh hưởng vận hành; cảnh báo không luôn là kết luận. |
-| “Chỉ cần điều tra từ policy hiện tại.” | Cần quyền, mục đích và cấu hình **tại thời điểm sự kiện** vì chúng có thể đã thay đổi. |
-| “Biết số file tải là biết số người bị ảnh hưởng.” | Mỗi file có thể chứa nhiều người, hoặc không có dữ liệu cá nhân; phải xác minh nội dung và phạm vi. |
+| "HTTP 200 means the caller was authorized." | The API may have broken permission checks or be used out of purpose. |
+| "HTTP 403 proves data was leaked." | Usually shows an attempt was blocked; check whether another path succeeded. |
+| "If someone has an admin role, every access is valid." | Broad technical privileges do not equal valid purpose or assigned task. |
+| "Only downloading data to the internet is a breach." | Unauthorized reading/viewing can also compromise confidentiality and privacy. |
+| "A 100 requests/hour threshold works for all roles." | Baselines must reflect task, data type, seasonality, and peer cohorts. |
+| "An unusual IP address is definitely an attacker." | VPNs, proxies, roaming, and cloud infrastructure can trigger false signals. |
+| "Encryption eliminates the need to detect improper access." | Authorized decryptors or compromised apps can still read and export data. |
+| "Just log every request body for easy investigation." | This creates a new store of PII/secrets and worsens incident impact. |
+| "No alerts means no incidents." | May reflect missing visibility, dead collectors, uncovered rules, or low-volume sensitive activity. |
+| "If an alert fires, lock every account immediately." | Actions must align with risk, evidence, and operational impact; alerts are not always conclusions. |
+| "Investigating against the current policy is enough." | Permissions, purposes, and configurations **at the time of the event** are needed because they may have changed. |
+| "Knowing the downloaded file count tells you the affected person count." | Each file may cover many individuals, or no personal data; verify contents and scope. |
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-- [ ] Đã có danh mục dữ liệu cá nhân, mức nhạy cảm, owner, mục đích và người nhận.
-- [ ] Đã lập sơ đồ các **đường đọc/xuất** qua API, DB, storage, warehouse, BI, SaaS và đối tác.
-- [ ] Mọi điểm đọc nhạy cảm quan trọng có **kiểm tra quyền theo đối tượng/tenant và ngữ cảnh nghiệp vụ**, không chỉ xác thực.
-- [ ] Audit cho biết actor đáng tin, action, loại resource, thời gian, purpose, policy, outcome và correlation ID phù hợp.
-- [ ] Không đưa mật khẩu, token, nội dung hồ sơ hoặc payload nhạy cảm nguyên vẹn vào audit và cảnh báo.
-- [ ] Kho audit có phân quyền, bảo vệ toàn vẹn, thời hạn lưu, đồng bộ thời gian và theo dõi người truy cập.
-- [ ] Có quy tắc phát hiện truy cập thành công sai tenant, ngoài scope, sau thu hồi quyền, thiếu căn cứ nghiệp vụ.
-- [ ] Có baseline cho bulk access, export và thay đổi hành vi theo role, workload, độ nhạy.
-- [ ] Tương quan được IAM, API, DB, storage, thay đổi quyền và các đường export khi cần.
-- [ ] Có giám sát tình trạng **mất audit/collector**, không nhầm “không có event” thành “không có rủi ro”.
-- [ ] Cảnh báo có owner, mức ưu tiên, bằng chứng vừa đủ và runbook triage.
-- [ ] Có cơ chế thu hồi phiên, đóng chia sẻ, khống chế luồng dữ liệu và bảo toàn bằng chứng.
-- [ ] Việc phân loại sự cố, thông báo, xử lý quyền chủ thể được phối hợp theo chính sách và pháp luật áp dụng.
-- [ ] Có test tình huống hợp lệ, sai quyền, lạm dụng quyền, exception, export, collector lỗi và restore.
-- [ ] Rule được rà soát khi API, role, mục đích, dữ liệu, đối tác và thời hạn lưu thay đổi.
-- [ ] Việc giám sát nhân viên và audit được thực hiện minh bạch, đúng phạm vi và có quyền truy cập phù hợp.
+- [ ] Personal data inventory, sensitivity levels, owners, purposes, and recipients are documented.
+- [ ] **Read/export paths** are mapped across APIs, DBs, storage, warehouses, BI, SaaS, and partners.
+- [ ] Critical sensitive read points enforce **object/tenant authorization and business context**, not authentication alone.
+- [ ] Audits capture trusted actor, action, resource category, timestamp, purpose, policy, outcome, and correlation IDs.
+- [ ] Passwords, tokens, record contents, and intact sensitive payloads are excluded from audits and alerts.
+- [ ] Audit stores enforce access controls, integrity protection, retention limits, time sync, and viewer monitoring.
+- [ ] Rules detect successful cross-tenant, out-of-scope, post-revocation, and unsubstantiated business-context access.
+- [ ] Baselines cover bulk access, exports, and behavioral shifts by role, workload, and sensitivity.
+- [ ] IAM, API, DB, storage, permission changes, and export paths can be correlated as needed.
+- [ ] **Audit/collector loss** is monitored so "zero events" is not mistaken for "zero risk."
+- [ ] Alerts have owners, priorities, sufficient evidence references, and triage runbooks.
+- [ ] Mechanisms exist to revoke sessions, close sharing, contain data flows, and preserve evidence.
+- [ ] Incident classification, notifications, and subject rights are coordinated under applicable policy and law.
+- [ ] Tests cover valid access, improper permissions, abuse, exceptions, exports, collector failures, and restores.
+- [ ] Rules are reviewed when APIs, roles, purposes, data, partners, or retention limits change.
+- [ ] Employee monitoring and auditing operate transparently, within scope, and under proper access controls.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-**Câu 1.** API trả `200 OK` cho nhân viên Support đọc hồ sơ khách hàng không có ticket được giao. Có thể kết luận truy cập hợp lệ không?
+**Question 1.** An API returns `200 OK` when a Support agent reads a customer profile with no assigned ticket. Can we conclude the access is valid?
 
-**Gợi ý:** Không. Phải xác minh quyền theo đối tượng và nhiệm vụ, purpose, ngoại lệ được phê duyệt và khả năng tài khoản bị chiếm; `200` chỉ thể hiện API đã trả thành công.
+**Hint:** No. Object/task authorization, purpose, approved exceptions, and potential account compromise must be verified; `200` only shows the API returned successfully.
 
-**Câu 2.** Một nhân viên có 500 lần truy cập trong 10 phút nhưng đó là batch kiểm tra sự cố được duyệt. Ngưỡng bất thường nên hoạt động thế nào?
+**Question 2.** An employee has 500 accesses in 10 minutes, but it is an approved incident-verification batch. How should anomaly thresholds behave?
 
-**Gợi ý:** Cần baseline theo role, workflow và ngoại lệ có thời hạn; vẫn ghi audit nhưng tránh kết luận vi phạm chỉ từ số lần đọc. Có thể cảnh báo kiểm tra nếu dữ liệu hoặc phạm vi vượt phê duyệt.
+**Hint:** Baselines must reflect role, workflow, and time-bounded exceptions; keep auditing, but avoid concluding a violation from read count alone. Trigger review alerts if data or scope exceeds approval.
 
-**Câu 3.** Hệ thống log mọi request body để “dễ phát hiện”, bao gồm email, OTP và access token. Vấn đề là gì?
+**Question 3.** A system logs every request body for "easier detection," including emails, OTPs, and access tokens. What is the problem?
 
-**Gợi ý:** Audit đã tạo thêm kho dữ liệu cá nhân và bí mật. Nên dùng sự kiện có cấu trúc, tham chiếu, policy decision và kết quả, tránh payload nguyên văn; áp dụng redaction khi cần.
+**Hint:** Auditing has created a secondary repository of personal data and secrets. Use structured events, references, policy decisions, and outcomes, avoiding raw payloads; apply redaction where needed.
 
-**Câu 4.** Một policy mới đã sửa lỗi cho phép đọc khác tenant. Có nên dùng policy hiện tại để kết luận mọi lượt đọc trước đây hợp lệ?
+**Question 4.** A new policy fixed a bug that allowed cross-tenant reads. Should we use the current policy to conclude all past reads were valid?
 
-**Gợi ý:** Không. Phải kiểm tra quyền và policy **tại thời điểm sự kiện**, gồm phiên bản cấu hình, grant và log truy cập thực tế.
+**Hint:** No. Permissions and policies **at the time of the event** must be inspected, including configuration versions, grants, and actual access logs.
 
-**Câu 5.** Không có cảnh báo trong 24 giờ nhưng collector audit của database đã ngừng nhận sự kiện từ tối hôm trước. Kết luận nào đúng?
+**Question 5.** Zero alerts appeared for 24 hours, but the database audit collector stopped receiving events the evening before. What is the right conclusion?
 
-**Gợi ý:** Không thể kết luận không có truy cập sai. Đây là khoảng trống giám sát cần cảnh báo, khôi phục telemetry và đánh giá truy cập trong thời gian mất bằng chứng.
+**Hint:** You cannot conclude there was no improper access. This is a monitoring gap requiring alerts, telemetry restoration, and assessment of access during the evidence blackout.
 
-**Câu 6.** Một tài khoản đọc một hồ sơ sức khỏe không liên quan đến công việc. Vì chỉ có một hồ sơ nên không cần điều tra?
+**Question 6.** An account reads a single health record unrelated to work. Because only one record was read, is investigation unnecessary?
 
-**Gợi ý:** Sai. Khối lượng ít không loại trừ tác động lớn; mục đích, tính nhạy cảm và quyền theo đối tượng mới là yếu tố quan trọng.
+**Hint:** Wrong. Low volume does not exclude major impact; purpose, sensitivity, and object-level authorization are what matter.
 
-**Câu 7.** Object storage bị cấu hình public nhưng chưa có bằng chứng ai bên ngoài đã tải file. Có thể khẳng định đã có exfiltration không?
+**Question 7.** Object storage was configured public, but there is no evidence anyone external downloaded files. Can we assert exfiltration occurred?
 
-**Gợi ý:** Chưa thể khẳng định. Cần đóng quyền public, đánh giá khả năng truy cập, log truy xuất, thời gian, phạm vi dữ liệu và nghĩa vụ xử lý theo bối cảnh; phân biệt “có thể truy cập” với “đã xác nhận được tải”.
+**Hint:** Not yet. Close public access, evaluate accessibility, access logs, timeframe, data scope, and contextual handling obligations; distinguish "accessible" from "confirmed downloaded."
 
-### Ghi nhớ cốt lõi
+### Key takeaway
 
-**Phát hiện dữ liệu bị truy cập sai** là khả năng nhận ra **ai đã hoặc có thể đọc dữ liệu gì, bằng con đường nào, theo quyền và mục đích nào, với kết quả ra sao**. Hệ thống tốt cần **kiểm soát quyền tại điểm truy cập, audit tối thiểu nhưng đủ ngữ cảnh, quy tắc vi phạm chính sách, phát hiện bất thường và quy trình triage có bằng chứng**. Việc phát hiện phải dẫn tới **khống chế, đánh giá tác động riêng tư, quản lý chia sẻ/lưu giữ, thông báo khi áp dụng và cải tiến thiết kế** — không dừng ở việc tạo một cảnh báo.
+**Detecting improper data access** is the capability to recognize **who accessed or could read what data, via which path, under which permission and purpose, and with what outcome**. A strong system requires **access-point authorization, minimal yet context-rich auditing, policy violation rules, anomaly detection, and evidence-based triage**. Detection must drive **containment, privacy impact assessment, sharing/retention management, notifications where applicable, and design improvements**—not stop at generating an alert.

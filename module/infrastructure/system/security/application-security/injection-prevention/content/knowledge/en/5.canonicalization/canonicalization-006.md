@@ -1,83 +1,83 @@
-# Case normalization: Chuẩn hóa chữ hoa và chữ thường trong phòng chống injection
+# Case Normalization: Uppercase and Lowercase Normalization in Injection Prevention
 
-## 1. Case normalization là gì?
+## 1. What Is Case Normalization?
 
-**Case normalization** là quá trình đưa chữ hoa, chữ thường hoặc các biến thể chữ viết vào một **quy ước so sánh thống nhất** để ứng dụng hiểu hai đầu vào theo đúng chính sách của một trường dữ liệu. Ví dụ, một API có thể quy định rằng `sort=NEWEST`, `sort=Newest` và `sort=newest` đều mang cùng ý nghĩa lựa chọn cách sắp xếp. Khi đó, server có thể chuyển các giá trị này về khóa chuẩn `newest` trước khi kiểm tra tập giá trị được phép.
+**Case normalization** is the process of converting uppercase, lowercase, or casing variants into a **consistent comparison convention** so the application interprets two inputs according to a field's intended policy. For example, an API may specify that `sort=NEWEST`, `sort=Newest`, and `sort=newest` carry the same meaning for selecting sort order. The server can then convert these values to the canonical key `newest` before checking against the allowed set.
 
-Tuy nhiên, **không phải mọi trường đều nên so sánh không phân biệt hoa/thường**. Mật khẩu, chữ ký số, API token, đường dẫn trên hệ thống phân biệt chữ hoa/thường, tên phần tử XML hoặc mã định danh do hệ thống bên ngoài cấp có thể yêu cầu so sánh chính xác từng ký tự hoặc byte. Tự động chuyển mọi đầu vào thành chữ thường có thể làm đổi ý nghĩa dữ liệu, gây nhầm danh tính và tạo bất đồng giữa các lớp xử lý.
+However, **not every field should be compared case-insensitively**. Passwords, digital signatures, API tokens, paths on case-sensitive filesystems, XML element names, or identifiers issued by external systems may require exact character-by-character or byte-by-byte matching. Automatically lowercasing every input can alter data meaning, cause identity confusion, and create discrepancies across processing layers.
 
-Trong chương **Canonicalization**, case normalization là một bước quan trọng khi thiết lập **biểu diễn nhất quán** trước khi kiểm tra đầu vào. Bài thuộc module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, có phạm vi tìm hiểu injection khi dữ liệu không tin cậy được diễn giải thành SQL/NoSQL, OS command, LDAP, XPath, template, HTML/JavaScript (XSS) hoặc chỉ thị đối với LLM (prompt injection); đồng thời áp dụng parameterization, output encoding, kiểm thử và phòng vệ theo từng ngữ cảnh.
+In the **Canonicalization** chapter, case normalization is a key step when establishing a **consistent representation** prior to input validation. This lesson belongs to module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, covering injection when untrusted data is interpreted as SQL/NoSQL, OS commands, LDAP, XPath, templates, HTML/JavaScript (XSS), or LLM instructions (prompt injection), alongside parameterization, output encoding, testing, and context-specific defenses.
 
-**Ý chính:** Case normalization giúp các tầng hiểu giá trị theo cùng một chính sách; **nó không tự làm dữ liệu an toàn để ghép vào câu lệnh hoặc cú pháp thực thi**.
+**Core takeaway:** Case normalization ensures layers interpret values under the same policy; **it does not by itself make data safe to concatenate into commands or execution syntax**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, người đọc có thể:
+After studying this lesson, readers can:
 
-1. Phân biệt chuyển chữ thường/chữ hoa, Unicode case folding, Unicode normalization và collation.
-2. Chọn chính sách phân biệt hay không phân biệt hoa/thường theo từng loại trường.
-3. Nhận diện sai lệch giữa bước validation, authorization và bộ diễn giải cuối cùng.
-4. Triển khai ví dụ allowlist cho enum điều khiển truy vấn và khóa so sánh Unicode cho định danh.
-5. Thiết kế test cho ký tự ngoài ASCII, độ dài sau chuẩn hóa, dấu tiếng Việt, tham số lặp và tương tác với các injection sink.
+1. Distinguish lowercasing/uppercasing, Unicode case folding, Unicode normalization, and collation.
+2. Choose case-sensitive or case-insensitive policies per field type.
+3. Spot mismatches among validation, authorization, and the final interpreter.
+4. Implement allowlist examples for query-controlling enums and Unicode comparison keys for identifiers.
+5. Design tests covering non-ASCII characters, post-normalization length changes, Vietnamese diacritics, duplicate parameters, and interactions with injection sinks.
 
-## 2. Vì sao chuẩn hóa chữ hoa/thường là quyết định bảo mật?
+## 2. Why Is Case Normalization a Security Decision?
 
-Xét một API nhận trường `sort` để chọn thứ tự kết quả:
+Consider an API receiving a `sort` field to select result ordering:
 
 ```text
 GET /tickets?sort=NEWEST
 ```
 
-Ứng dụng có hai lựa chọn chính sách hợp lệ:
+The application has two valid policy options:
 
-- **Phân biệt hoa/thường:** chỉ `newest` được chấp nhận; `NEWEST` bị từ chối.
-- **Không phân biệt hoa/thường đối với mã ASCII:** `NEWEST` được chuyển về `newest` và tra allowlist.
+- **Case-sensitive:** only `newest` is accepted; `NEWEST` is rejected.
+- **ASCII case-insensitive:** `NEWEST` is converted to `newest` and checked against an allowlist.
 
-Cả hai đều có thể an toàn nếu **được quy định và thực thi nhất quán**. Lỗi xảy ra khi một tầng kiểm tra `sort` theo chính sách này nhưng tầng thực thi lại sử dụng đầu vào thô hoặc so sánh theo chính sách khác.
+Both can be safe if **explicitly specified and consistently enforced**. Flaws occur when one layer checks `sort` under one policy while the execution layer uses raw input or compares under a different policy.
 
-Ví dụ logic dễ gây bất đồng:
+Example of logic prone to mismatch:
 
 ```python
-# Không nên: kiểm tra một phiên bản rồi dùng phiên bản khác.
+# Do not do this: validating one version and using another.
 if raw_sort.lower() in {"newest", "oldest"}:
     sql = "SELECT id FROM tickets ORDER BY " + raw_sort
 ```
 
-Đoạn này còn có lỗi nghiêm trọng hơn: `raw_sort` được nối trực tiếp vào **cú pháp SQL**. Dù bước `lower()` đã hoạt động đúng, phép kiểm tra trên một biểu diễn khác với biểu diễn được đưa tới sink khiến việc bảo vệ rất mong manh. Cách đúng là ánh xạ khóa lựa chọn đã xác minh sang **biểu thức SQL cố định do server kiểm soát**.
+This snippet has an even more severe flaw: `raw_sort` is concatenated directly into **SQL syntax**. Even when `lower()` works properly, validating one representation while passing another to the sink makes protection fragile. The right approach is mapping the verified selection key to a **server-controlled fixed SQL expression**.
 
-### Chuỗi nguyên nhân phổ biến
+### Common Causal Chain
 
 ```mermaid
 flowchart TD
-    A["Input từ request, file hoặc dịch vụ ngoài"] --> B["Parser và decoding"]
-    B --> C["Case normalization theo chính sách từng trường"]
-    C --> D["Validation / allowlist / kiểm tra quyền"]
-    D --> E["Giá trị nội bộ đã được xác minh"]
-    E --> F["SQL parameter, query builder, DOM API hoặc command arguments"]
-    F --> G["Engine thực thi theo cấu trúc được kiểm soát"]
-    B --> X["Lỗi: tầng sau dùng lại input thô"]
-    X --> Y["Sai lệch cách hiểu / injection tại sink"]
+    A["Input from request, file, or external service"] --> B["Parsing and decoding"]
+    B --> C["Per-field case normalization per policy"]
+    C --> D["Validation / allowlist / authorization check"]
+    D --> E["Verified internal value"]
+    E --> F["SQL parameter, query builder, DOM API, or command arguments"]
+    F --> G["Engine executes controlled structure"]
+    B --> X["Flaw: downstream reuses raw input"]
+    X --> Y["Interpretation mismatch / sink injection"]
 ```
 
-Đây là luồng khái quát, không phải yêu cầu mọi giá trị đều phải chuyển thành chữ thường. Trước khi normalization, phải biết **loại trường và chính sách mong đợi**; sau validation, nên truyền một giá trị đã xác minh hoặc một kiểu nội bộ chuyên biệt để tránh vô tình quay lại dùng đầu vào thô.
+This is a general flow, not a requirement that every value be lowercased. Before normalizing, know the **field type and expected policy**; after validation, pass a verified value or dedicated internal type to avoid accidentally reverting to raw input.
 
-## 3. Phân biệt các khái niệm dễ nhầm
+## 3. Distinguishing Easily Confused Concepts
 
-| Khái niệm | Làm gì? | Điều không được suy ra |
+| Concept | What Does It Do? | What Must Not Be Assumed |
 | --- | --- | --- |
-| **Lowercasing** | Đổi chữ hoa thành dạng chữ thường theo quy tắc của thư viện | Không bảo đảm mọi cách viết tương đương đều trở thành cùng chuỗi |
-| **Uppercasing** | Đổi chữ thường thành dạng chữ hoa | Không luôn có thể đảo ngược về chuỗi gốc |
-| **Unicode case folding** | Tạo dạng so sánh không phân biệt hoa/thường theo ánh xạ Unicode mặc định | Không phải quy tắc so sánh ngôn ngữ/locale hoàn chỉnh |
-| **Unicode NFC/NFD** | Xử lý các dạng biểu diễn ký tự tương đương về chuẩn tắc | Không tự thay đổi chữ hoa thành chữ thường |
-| **Unicode NFKC/NFKD** | Chuẩn hóa tương thích, có thể gộp các ký tự có hình thức/ý nghĩa tương thích | Có thể làm mất phân biệt có ý nghĩa nghiệp vụ |
-| **Collation** | Quy tắc sắp xếp/so sánh trong DB hoặc thư viện | Có thể khác với quy tắc `lower()`/`casefold()` trong ứng dụng |
-| **Encoding/escaping** | Biểu diễn ký tự phù hợp với ngữ pháp đích, ví dụ HTML output encoding | Không tương đương case normalization và không tự thay thế binding |
+| **Lowercasing** | Converts uppercase letters to lowercase per library rules | Does not guarantee all equivalent spellings yield the same string |
+| **Uppercasing** | Converts lowercase letters to uppercase | Not always reversible back to the original string |
+| **Unicode case folding** | Produces a case-insensitive comparison form using default Unicode mappings | Not a complete language/locale-specific comparison rule |
+| **Unicode NFC/NFD** | Handles canonically equivalent character representations | Does not convert uppercase to lowercase |
+| **Unicode NFKC/NFKD** | Compatibility normalization; can collapse characters with compatible appearance/meaning | Can erase business-meaningful distinctions |
+| **Collation** | Sorting/comparison rules in a DB or library | May differ from `lower()`/`casefold()` in application code |
+| **Encoding/escaping** | Represents characters safely for a target grammar, e.g., HTML output encoding | Not equivalent to case normalization and does not replace binding |
 
-Đối với **mã lệnh nghiệp vụ** chỉ sử dụng ASCII, việc chuyển về chữ thường thường đủ đơn giản và dễ dự đoán. Với tên người, tên hiển thị hay định danh Unicode, phải xem xét rõ Unicode normalization, case folding, locale và cách dữ liệu được lưu/so sánh.
+For **business command codes** using ASCII only, lowercasing is usually simple and predictable. For personal names, display names, or Unicode identifiers, carefully consider Unicode normalization, case folding, locale, and how data is stored and compared.
 
-### 3.1. `lower()` khác `casefold()` như thế nào?
+### 3.1. How Does `lower()` Differ from `casefold()`?
 
-Python cung cấp cả hai:
+Python provides both:
 
 ```python
 print("ADMIN".lower())       # admin
@@ -90,13 +90,13 @@ print("Σ".lower())           # σ
 print("ς".casefold())        # σ
 ```
 
-`str.casefold()` được thiết kế cho phép so sánh Unicode **không phân biệt hoa/thường** theo ánh xạ mặc định, và có thể biến một ký tự thành nhiều ký tự. Ví dụ ký tự `ß` trong tiếng Đức được case-fold thành `ss`. Vì vậy, kiểm tra độ dài hoặc giới hạn byte **chỉ trên input gốc** có thể không còn phù hợp sau khi canonicalization.
+`str.casefold()` is designed for **case-insensitive Unicode comparison** under default mappings and can expand one character into multiple characters. For instance, German `ß` case-folds to `ss`. Therefore, checking length or byte limits **only on raw input** may no longer hold after canonicalization.
 
-`casefold()` không phải bộ giải quyết mọi quy tắc ngôn ngữ. Nó cũng không khiến các ký tự thuộc **bảng chữ cái khác nhau nhưng có hình dáng giống nhau** trở thành cùng một ký tự.
+`casefold()` does not solve all language rules. Nor does it turn characters from **different scripts that look alike** into the same character.
 
-### 3.2. Unicode normalization không đồng nghĩa case normalization
+### 3.2. Unicode Normalization Is Not Case Normalization
 
-Cùng một chữ có dấu có thể có nhiều biểu diễn Unicode. Ví dụ `é` có thể là một code point `U+00E9` hoặc tổ hợp `e` + dấu sắc kết hợp `U+0301`:
+The same accented letter can have multiple Unicode representations. For example, `é` can be a single code point `U+00E9` or `e` + combining acute accent `U+0301`:
 
 ```python
 import unicodedata
@@ -104,63 +104,63 @@ import unicodedata
 precomposed = "é"
 decomposed = "e\u0301"
 
-print(precomposed == decomposed)  # False: code point khác nhau
+print(precomposed == decomposed)  # False: different code points
 print(
     unicodedata.normalize("NFC", precomposed)
     == unicodedata.normalize("NFC", decomposed)
 )  # True
 ```
 
-**NFC** thường là một lựa chọn phù hợp khi muốn thống nhất các chuỗi tương đương về mặt chuẩn tắc mà vẫn giữ các phân biệt tương thích. **NFKC** có thể biến đổi rộng hơn; ví dụ một số ký tự kiểu chữ hoặc dạng ký tự toàn chiều rộng được đưa về dạng tương thích khác. Không dùng NFKC một cách vô điều kiện cho mọi định danh hoặc nội dung hiển thị.
+**NFC** is often a sound choice when unifying canonically equivalent strings while preserving compatibility distinctions. **NFKC** transforms more aggressively; for instance, certain typographic variants or fullwidth characters map to compatible forms. Do not apply NFKC unconditionally to all identifiers or display content.
 
-Một khóa so sánh Unicode có thể cần **kết hợp normalization và case folding**. Thứ tự, chính sách và phiên bản Unicode phải thống nhất giữa lúc tạo khóa, tra cứu, lưu trữ và áp dụng ràng buộc duy nhất.
+A Unicode comparison key may need to **combine normalization and case folding**. Order, policy, and Unicode version must remain consistent across key creation, lookup, storage, and uniqueness constraints.
 
-### 3.3. Locale và ngôn ngữ tự nhiên
+### 3.3. Locale and Natural Languages
 
-Quy tắc chữ hoa/chữ thường của người dùng không luôn trùng với thuật toán Unicode mặc định:
+User casing conventions do not always match default Unicode algorithms:
 
 ```python
-print("I".lower())   # i theo phép chuyển đổi Unicode mặc định của Python
-print("İ".lower())   # i + U+0307 (dấu chấm phía trên)
+print("I".lower())   # i under Python's default Unicode mapping
+print("İ".lower())   # i + U+0307 (combining dot above)
 print("ı".upper())   # I
 ```
 
-Trong tiếng Thổ Nhĩ Kỳ, chữ `I/ı` và `İ/i` tạo thành hai cặp chữ hoa/chữ thường theo quy tắc đặc thù. Khi yêu cầu **so sánh theo ngôn ngữ cụ thể**, phải dùng thư viện hỗ trợ locale/collation thích hợp và test với dữ liệu thật của ngôn ngữ đó. Đừng giả định `toLowerCase()` trong mọi runtime đều cho kết quả giống một bộ so sánh văn bản theo locale.
+In Turkish, `I/ı` and `İ/i` form two language-specific uppercase/lowercase pairs. When **language-specific comparison** is required, use libraries supporting the appropriate locale/collation and test with real data in that language. Never assume `toLowerCase()` in every runtime matches a locale-aware text comparator.
 
-### 3.4. Ký tự trông giống nhau không nhất thiết giống nhau
+### 3.4. Lookalike Characters Are Not Necessarily Equal
 
 ```text
 admin
 аdmin
 ```
 
-Hai chuỗi trên trông gần như giống nhau, nhưng chữ cái đầu ở dòng thứ hai là ký tự **Cyrillic `а`**, không phải chữ Latin `a`. Chuyển sang chữ thường hoặc case folding không tự biến hai ký tự đó thành một.
+The two strings look almost identical, yet the first letter on the second line is **Cyrillic `а`**, not Latin `a`. Lowercasing or case folding does not merge those two characters into one.
 
-Đây là vấn đề **Unicode confusables/homograph**, tách biệt với quy tắc case normalization. Với định danh nhạy cảm, có thể cần chính sách bảng chữ cái, giới hạn kết hợp chữ viết, phát hiện nhầm lẫn trực quan và quy trình đăng ký tên phù hợp. Không nên ngầm thay thế các ký tự giống nhau chỉ dựa trên hình dáng rồi coi đó là khóa định danh chính thức.
+This is a **Unicode confusables/homograph** issue, separate from case normalization. For sensitive identifiers, you may need script policies, mixed-script restrictions, visual-confusion detection, and controlled registration workflows. Never silently substitute lookalike characters based on appearance and treat the result as an official identity key.
 
-## 4. Chọn chính sách theo từng loại dữ liệu
+## 4. Choosing Policies per Data Type
 
-Không nên tạo một hàm `normalize_everything()` rồi áp dụng toàn hệ thống.
+Do not write a single `normalize_everything()` function and apply it system-wide.
 
-| Loại trường | Chính sách thường phù hợp | Lý do |
+| Field Type | Typically Suitable Policy | Rationale |
 | --- | --- | --- |
-| Enum kỹ thuật như `sort=newest`, `status=open` | Khớp chính xác hoặc ASCII lower + allowlist | Tập giá trị hữu hạn, không cần quy tắc ngôn ngữ phức tạp |
-| Tên đăng nhập có hỗ trợ Unicode | Khóa so sánh Unicode được quy định rõ; lưu cả giá trị hiển thị | Tránh đăng ký trùng theo chính sách không phân biệt hoa/thường |
-| Tên hiển thị, bài viết, mô tả | Giữ nguyên nội dung để hiển thị; chỉ tạo khóa tìm kiếm riêng nếu cần | Thay đổi case có thể làm sai cách viết mong muốn |
-| Mật khẩu, API key, chữ ký/MAC, nonce | So sánh theo đặc tả, thường là phân biệt chính xác | Đổi chữ hoa/thường làm sai giá trị bí mật hoặc chữ ký |
-| Email | Theo chính sách sản phẩm và dịch vụ liên quan; không hạ case toàn địa chỉ một cách mù quáng | Domain không phân biệt hoa/thường; local-part có quy tắc/phụ thuộc nhà cung cấp |
-| Hostname DNS | So sánh theo quy tắc DNS/IDNA phù hợp | Tên miền thường không phân biệt hoa/thường; Unicode domain cần xử lý IDNA |
-| URL path và query parameter name | Theo quy tắc URI, router và API cụ thể | Path/query không có quy tắc toàn cục cho phép đổi case tùy ý |
-| Tên tệp và đường dẫn | Theo filesystem và nền tảng đích | Linux, Windows và các cấu hình filesystem có thể xử lý case khác nhau |
-| Identifier và biểu thức SQL | Dựa trên SQL dialect/định danh do server tạo | Engine có thể fold hoặc quote identifier theo quy tắc riêng |
+| Technical enums such as `sort=newest`, `status=open` | Exact match or ASCII lower + allowlist | Finite set of values; no complex linguistic rules needed |
+| Usernames supporting Unicode | Explicitly defined Unicode comparison key; also store display form | Prevents duplicate registrations under a case-insensitive policy |
+| Display names, posts, descriptions | Preserve content for display; create a separate search key if needed | Altering case can corrupt intended spelling |
+| Passwords, API keys, signatures/MACs, nonces | Compare per specification, usually exact match | Changing case alters secret or signature values |
+| Email | Follow product and relevant service policy; never blindly lowercase entire address | Domain is case-insensitive; local-part rules depend on mail provider |
+| DNS hostnames | Compare per DNS/IDNA rules | Domain names are generally case-insensitive; Unicode domains require IDNA |
+| URL paths and query parameter names | Follow specific URI, router, and API rules | Paths/queries have no global rule allowing arbitrary case folding |
+| Filenames and paths | Follow target filesystem and platform rules | Linux, Windows, and filesystem settings differ in case sensitivity |
+| SQL identifiers and expressions | Rely on SQL dialect / server-generated identifiers | Engines fold or quote identifiers according to their own rules |
 
-Phải phân biệt **chuỗi có thể so sánh như nhau** và **hai thao tác phải được cấp quyền như nhau**. Chẳng hạn, việc `ALICE` và `alice` cùng trỏ tới một tài khoản là quyết định của chính sách định danh. Sau khi xác định tài khoản, hệ thống vẫn cần kiểm tra quyền trên **ID nội bộ bất biến**, không dựa vào tên hiển thị hay chữ hoa/thường của input.
+Distinguish **strings that compare equal** from **operations granted equal privileges**. For instance, `ALICE` and `alice` resolving to the same account is an identity-policy decision. Once the account is identified, enforce permissions on an **immutable internal ID**, never on display names or input casing.
 
-## 5. Mẫu triển khai an toàn với enum điều khiển cú pháp
+## 5. Safe Implementation Pattern for Syntax-Controlling Enums
 
-Một trường phổ biến trong injection prevention là `sort`, `direction`, `operation` hay `filterMode`. Chúng không nên chứa chuỗi SQL, XPath hoặc command tự do; chúng nên chọn một trong vài hành vi mà ứng dụng đã khai báo.
+Common fields in injection prevention include `sort`, `direction`, `operation`, and `filterMode`. They should never carry arbitrary SQL, XPath, or command strings; instead, they should pick one of several behaviors declared by the application.
 
-### 5.1. Ví dụ Python: chấp nhận các biến thể ASCII có kiểm soát
+### 5.1. Python Example: Accepting Controlled ASCII Variants
 
 ```python
 import re
@@ -178,7 +178,7 @@ def parse_sort(raw: str) -> str:
     if re.fullmatch(r"[A-Za-z]{1,12}", raw) is None:
         raise ValueError("sort has invalid characters or length")
 
-    # Vì đã giới hạn ASCII, lower() có hành vi đơn giản và dự đoán được.
+    # Because input is restricted to ASCII, lower() behaves simply and predictably.
     sort_key = raw.lower()
     if sort_key not in SORT_OPTIONS:
         raise ValueError("Unsupported sort option")
@@ -187,7 +187,7 @@ def parse_sort(raw: str) -> str:
 
 def list_tickets(conn, tenant_id: int, raw_sort: str):
     sort_key = parse_sort(raw_sort)
-    order_sql = SORT_OPTIONS[sort_key]  # Chỉ có hằng số do server kiểm soát.
+    order_sql = SORT_OPTIONS[sort_key]  # Strictly a server-controlled constant.
     query = (
         "SELECT id, title FROM tickets "
         f"WHERE tenant_id = ? ORDER BY {order_sql} LIMIT ?"
@@ -195,28 +195,28 @@ def list_tickets(conn, tenant_id: int, raw_sort: str):
     return conn.execute(query, (tenant_id, 50)).fetchall()
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Kiểm tra kiểu và tập ký tự cho **khóa điều khiển của API**.
-2. Áp dụng `lower()` theo **chính sách ASCII** đã định nghĩa.
-3. Kiểm tra khóa sau chuyển đổi trong **allowlist**.
-4. Dùng chính khóa đã kiểm tra để lấy biểu thức SQL **cố định**.
-5. Truyền `tenant_id` và `LIMIT` dưới dạng **giá trị bind**, không ghép chúng thành SQL.
+1. Validate type and character set for the **API control key**.
+2. Apply `lower()` under the defined **ASCII policy**.
+3. Check the transformed key against the **allowlist**.
+4. Use the validated key itself to look up a **fixed** SQL expression.
+5. Pass `tenant_id` and `LIMIT` as **bound values**, never concatenating them into SQL.
 
-Nếu sản phẩm muốn chỉ nhận `newest` viết thường chính xác, có thể bỏ bước `lower()` và từ chối `NEWEST`. Không có yêu cầu bảo mật bắt buộc phải chấp nhận cả hai cách viết; điều cần giữ là **một hợp đồng nhất quán**.
+If the product wants only exact lowercase `newest`, omit `lower()` and reject `NEWEST`. There is no security requirement to accept both casings; what matters is **a consistent contract**.
 
-### 5.2. Vì sao không dùng normalization để “tẩy” SQL injection?
+### 5.2. Why Not Use Normalization to “Scrub” SQL Injection?
 
-Đoạn mã sau vẫn có lỗ hổng:
+The following code remains vulnerable:
 
 ```python
-# Sai: lower() không tách dữ liệu khỏi cú pháp SQL.
+# Wrong: lower() does not separate data from SQL syntax.
 email = request_email.lower()
 sql = "SELECT id FROM users WHERE email = '" + email + "'"
 rows = conn.execute(sql).fetchall()
 ```
 
-Đổi hoa/thường không vô hiệu hóa dấu nháy, toán tử, comment hay cấu trúc cú pháp của ngôn ngữ đích. Kể cả khi ứng dụng hạn chế chữ cái, một bộ lọc ký tự không thể được xem là biện pháp chính thay thế **parameterized query**:
+Changing casing does not neutralize quotes, operators, comments, or target-language syntax. Even when an application restricts letters, character filtering cannot serve as the primary substitute for **parameterized queries**:
 
 ```python
 rows = conn.execute(
@@ -225,11 +225,11 @@ rows = conn.execute(
 ).fetchall()
 ```
 
-Nếu muốn tìm email không phân biệt hoa/thường, phải chọn **quy tắc so sánh phù hợp với dữ liệu và hệ quản trị**, ví dụ một cột khóa tìm kiếm chuẩn, collation phù hợp hoặc một dạng index tương ứng. Giá trị vẫn phải được binding.
+If case-insensitive email lookup is desired, select **comparison rules appropriate to the data and DBMS**, such as a canonical search-key column, an appropriate collation, or a matching index. The value must still be bound.
 
-## 6. Mẫu triển khai cho định danh Unicode
+## 6. Implementation Pattern for Unicode Identifiers
 
-Với tên đăng nhập hoặc khóa tìm kiếm văn bản Unicode, doanh nghiệp có thể chọn chính sách **không phân biệt hoa/thường**. Một ví dụ đơn giản để học nguyên tắc:
+For Unicode usernames or text search keys, an organization may choose a **case-insensitive** policy. A simple example illustrating the principle:
 
 ```python
 import unicodedata
@@ -245,7 +245,7 @@ def username_key(raw: str) -> str:
     folded = normalized.casefold()
     key = unicodedata.normalize("NFC", folded)
 
-    # Case folding có thể làm tăng số code point/byte.
+    # Case folding can increase code point or byte counts.
     if not (1 <= len(key) <= 128):
         raise ValueError("normalized username too long")
     if len(key.encode("utf-8")) > 384:
@@ -259,35 +259,35 @@ assert username_key("Élodie") == username_key("e\u0301lodie")
 assert username_key("İ") != username_key("i")
 ```
 
-**Giới hạn của ví dụ:** đây là một **chính sách ứng dụng minh họa**, chưa phải chuẩn định danh Unicode cho mọi sản phẩm. Chính sách đăng ký thật cần xác định ký tự nào được phép, có hỗ trợ nhiều hệ chữ viết không, xử lý whitespace/độ dài/grapheme cluster ra sao, kiểm tra confusable thế nào và quy tắc locale nào cần bảo toàn.
+**Limitations of this example:** this is an **illustrative application policy**, not a universal Unicode identifier standard for every product. A real registration policy must define allowed characters, whether mixed scripts are permitted, how whitespace/length/grapheme clusters are handled, how confusables are checked, and which locale rules must be preserved.
 
-Lưu ý thêm:
+Additional notes:
 
-- `len(str)` đếm code point trong Python, **không phải số ký tự người dùng nhìn thấy**; emoji hoặc chữ có dấu kết hợp có thể gồm nhiều code point.
-- NFC và case folding có thể đổi số code point hoặc byte; validate cả dạng đầu vào và khóa lưu trữ theo giới hạn phù hợp.
-- Case folding có thể làm hai tên ban đầu khác nhau trở thành **cùng một khóa**; đây là hành vi dự kiến nếu sản phẩm quyết định không phân biệt hoa/thường.
-- Unicode mặc định không nhất thiết phù hợp mọi quy tắc so sánh theo locale; cần thư viện và test chuyên biệt khi nghiệp vụ đòi hỏi.
+- `len(str)` counts Python code points, **not user-perceived characters**; emojis or letters with combining marks can comprise multiple code points.
+- NFC and case folding can alter code point or byte counts; validate both input form and storage key against appropriate limits.
+- Case folding can map two originally distinct names to **the same key**; this is expected when the product chooses case-insensitivity.
+- Default Unicode rules may not fit every locale comparison requirement; use specialized libraries and tests when business logic demands it.
 
-### 6.1. Lưu bản hiển thị và khóa tra cứu tách biệt
+### 6.1. Store Display Form and Lookup Key Separately
 
-Một mẫu mô hình dữ liệu:
+An example data model:
 
 ```text
 users
-  id            -- ID nội bộ bất biến
-  display_name  -- Cách viết mà người dùng muốn hiển thị
-  username_key  -- Khóa dùng tra cứu và ràng buộc duy nhất
+  id            -- Immutable internal ID
+  display_name  -- Spelling the user wishes to display
+  username_key  -- Key used for lookup and uniqueness constraints
 ```
 
-Khi tạo tài khoản:
+When creating an account:
 
-1. Nhận và parse username, áp dụng chính sách ký tự/độ dài.
-2. Tạo `username_key` bằng đúng thuật toán canonicalization đã chọn.
-3. Đưa `display_name` và `username_key` vào database bằng binding.
-4. Đặt **unique constraint hoặc unique index** trên `username_key` theo semantics tương thích với thuật toán, tránh race condition khi nhiều request đăng ký cùng tên.
-5. Khi đăng nhập, tạo khóa từ input theo **cùng phiên bản quy tắc** rồi tra cứu; sau đó định danh bằng `id`, không tiếp tục dựa vào chuỗi gốc.
+1. Receive and parse the username, enforcing character/length policies.
+2. Compute `username_key` using the exact chosen canonicalization algorithm.
+3. Insert `display_name` and `username_key` into the database using parameter binding.
+4. Define a **unique constraint or unique index** on `username_key` with semantics compatible with the algorithm to prevent race conditions during concurrent registrations.
+5. At login, derive the key from input using **the same rule version** and look up; thereafter identify by `id`, never continuing to rely on the raw string.
 
-Ví dụ truy vấn (SQL dạng khái niệm):
+Example query (conceptual SQL):
 
 ```sql
 SELECT id, password_hash
@@ -295,165 +295,165 @@ FROM users
 WHERE username_key = ?;
 ```
 
-`?` phải được bind qua driver. Trong thực tế, cấu hình collation của cột và index phải được kiểm tra để không vô tình thực hiện thêm một kiểu so sánh khác với khóa đã tạo. Khi nâng cấp Unicode/runtime hoặc đổi chính sách, phải có kế hoạch kiểm tra va chạm khóa và migration phù hợp.
+`?` must be bound through the driver. In practice, check column and index collations so the DB does not inadvertently perform a comparison different from the generated key. When upgrading Unicode/runtime versions or changing policies, plan key-collision checks and an appropriate migration.
 
-### 6.2. Không sử dụng normalization như bước tự động dành cho bí mật
+### 6.2. Do Not Use Normalization as an Automatic Step for Secrets
 
-Ví dụ, chuỗi token `aBc123` và `Abc123` có thể là **hai bí mật khác nhau**. `token.lower()` trước khi xác minh sẽ thay đổi ý nghĩa và có thể khiến bộ kiểm tra xác thực hoạt động sai. Mật khẩu, chữ ký và mã hóa cần tuân thủ đặc tả riêng; một thay đổi chuẩn hóa phải là quyết định tương thích có chủ đích, không phải thao tác tiền xử lý “cho an toàn”.
+For example, tokens `aBc123` and `Abc123` can be **two distinct secrets**. Calling `token.lower()` before verification alters meaning and can break authentication checks. Passwords, signatures, and cryptographic tokens must follow their own specifications; any normalization change must be an intentional compatibility decision, not “just-to-be-safe” preprocessing.
 
-## 7. Sai lệch case giữa các lớp dễ dẫn tới rủi ro gì?
+## 7. What Risks Arise from Case Mismatches Across Layers?
 
-### 7.1. Validation và consumer dùng hai dạng khác nhau
+### 7.1. Validator and Consumer Using Two Different Forms
 
-Mẫu lỗi thường gặp:
+A common bug pattern:
 
 ```text
-API gateway: kiểm tra một biểu diễn đã lower-case
-Backend:     dùng biểu diễn thô từ request
-Database:    so sánh theo collation khác
+API gateway: checks a lowercased representation
+Backend:     uses the raw representation from the request
+Database:    compares using a different collation
 ```
 
-Nếu ba lớp này không thống nhất, một request có thể được **chấp nhận ở lớp trước** nhưng mang nghĩa khác ở lớp sau. Ví dụ, gateway chấp nhận `action=READ` như `read`, còn backend lại chuyển giá trị thô vào một bộ định tuyến case-sensitive và áp dụng default khác.
+If these three layers disagree, a request can be **accepted upstream** yet carry a different meaning downstream. For example, a gateway accepts `action=READ` as `read`, while the backend passes the raw value to a case-sensitive router and falls into a different default branch.
 
-Giải pháp là quy định **định dạng nội bộ duy nhất** cho từng trường và dùng kết quả đã được kiểm tra xuyên suốt những bước tiếp theo. Việc lower-case toàn bộ HTTP request hoặc JSON object không phải giải pháp tổng quát.
+The solution is defining **a single internal representation** per field and passing the validated result through all subsequent steps. Lowercasing an entire HTTP request or JSON object is not a general solution.
 
-### 7.2. Query parameter name và HTTP header không có cùng quy tắc
+### 7.2. Query Parameter Names and HTTP Headers Follow Different Rules
 
 ```text
 /search?sort=newest
 /search?Sort=newest
 ```
 
-Tên query parameter **không có quy tắc case-insensitive toàn cục**. Một framework có thể xem `sort` và `Sort` là hai khóa khác nhau, trong khi một lớp middleware lại tự chuyển cả hai về chữ thường. Nếu hợp đồng API yêu cầu `sort`, hãy quy định cách xử lý biến thể và tham số lặp. Đừng tự hạ case tên tham số khi chưa xét khả năng **va chạm khóa**.
+Query parameter names have **no global case-insensitivity rule**. One framework may treat `sort` and `Sort` as distinct keys, while middleware automatically lowercases both. If an API contract specifies `sort`, define how variants and duplicate parameters are handled. Never blindly lowercase parameter names without considering **key collisions**.
 
-Ngược lại, **tên trường HTTP header** theo đặc tả HTTP là case-insensitive. Nhưng **giá trị header** vẫn phải được diễn giải theo đặc tả của chính header đó; không vì tên header không phân biệt case mà tự thay đổi toàn bộ giá trị.
+By contrast, **HTTP header field names** are case-insensitive per HTTP specification. Still, **header values** must be interpreted per each header's own specification; do not alter entire values simply because header names are case-insensitive.
 
-### 7.3. Đường dẫn và filesystem
+### 7.3. Paths and Filesystems
 
-Các đường dẫn `Report.txt` và `report.txt` có thể chỉ cùng hoặc khác đối tượng tùy filesystem, cấu hình volume và môi trường chạy. Ví dụ một bước kiểm tra đường dẫn trên môi trường case-insensitive có thể không tương đương cách service khác chạy trên filesystem case-sensitive.
+Paths `Report.txt` and `report.txt` may refer to the same or different objects depending on filesystem, volume settings, and runtime environment. For example, a path check running on a case-insensitive environment may not match the behavior of another service running on a case-sensitive filesystem.
 
-Đối với đường dẫn do người dùng cung cấp:
+For user-supplied paths:
 
-- Chỉ cho phép phạm vi tài nguyên mà chức năng thực sự cần; ưu tiên ánh xạ **ID tài nguyên** sang đường dẫn nội bộ.
-- Dùng API đường dẫn, kiểm tra thư mục gốc đã cho phép, quyền file và xử lý traversal/symlink theo cơ chế nền tảng.
-- Cân nhắc race condition giữa lúc kiểm tra và lúc mở file; khi cần, dùng API mở file tương đối an toàn theo thư mục/handle.
-- Không coi việc `lower()` một chuỗi đường dẫn là cách sửa path traversal hoặc OS command injection.
+- Permit only the resource scope the feature truly needs; prefer mapping **resource IDs** to internal paths.
+- Use path APIs, verify allowed root directories, check file permissions, and handle traversal/symlinks using platform mechanisms.
+- Account for race conditions between check and open; when needed, use directory/handle-relative safe file-opening APIs.
+- Never treat calling `lower()` on a path string as a fix for path traversal or OS command injection.
 
-### 7.4. Database collation và tính nhất quán định danh
+### 7.4. Database Collation and Identifier Consistency
 
-Một cột SQL có collation không phân biệt hoa/thường có thể coi `Alice` và `alice` bằng nhau. Một cột khác hoặc một database khác có thể coi chúng khác nhau. Hành vi với accent, Unicode normalization và ký tự đặc biệt cũng có thể khác nhau.
+An SQL column with a case-insensitive collation may treat `Alice` and `alice` as equal. Another column or database may treat them as distinct. Behavior for accents, Unicode normalization, and special characters can also differ.
 
-Nếu ứng dụng tự tính `username_key`, cần quyết định rõ **database sẽ so sánh khóa này chính xác hay theo collation nào**. Không nên giả định `LOWER(column)` trong SQL cho kết quả giống `casefold()` trong Python hoặc kết quả của một thư viện ở client.
+If the application computes `username_key` itself, decide explicitly **whether the database compares this key strictly or under a specific collation**. Do not assume SQL `LOWER(column)` yields the same result as Python `casefold()` or a client library.
 
-## 8. Liên hệ với các ngữ cảnh injection
+## 8. Relationship to Injection Contexts
 
-Case normalization liên quan đến canonicalization và validation, nhưng **ngăn injection vẫn phải thực hiện tại sink** theo ngữ pháp đích.
+Case normalization relates to canonicalization and validation, yet **injection prevention must still happen at the sink** according to the target grammar.
 
-| Ngữ cảnh | Điểm cần lưu ý về case | Bảo vệ cần duy trì |
+| Context | Case Considerations | Required Protection |
 | --- | --- | --- |
-| **SQL** | Từ khóa, identifier và collation có quy tắc riêng tùy dialect; giá trị so sánh có thể case-sensitive hoặc không | Bind parameter, allowlist identifier/toán tử, quyền DB tối thiểu |
-| **NoSQL** | Tên field/toán tử thường phải khớp cú pháp cụ thể; collation tìm kiếm phụ thuộc engine/cấu hình | Validate schema, kiểu và toán tử; server xây filter |
-| **OS command** | Tên executable, đường dẫn và option có thể phân biệt hoa/thường tùy OS/chương trình | Dùng mảng đối số, executable cố định, không nối vào shell |
-| **LDAP** | Matching rule quyết định cách so sánh giá trị; không phải mọi attribute đều cùng quy tắc | Escape LDAP filter hoặc dùng API cấu trúc; cố định scope |
-| **XPath/XML** | Tên phần tử và thuộc tính XML phân biệt hoa/thường | Biến XPath/binding; cố định tên nút/toán tử |
-| **Server-side template** | Tên biến, filter và cú pháp tùy engine; lower-case không ngăn engine diễn giải biểu thức | Template nguồn cố định, input qua biến dữ liệu |
-| **XSS/HTML** | Bộ parser HTML có quy tắc riêng cho tên tag/attribute; JavaScript identifiers lại có quy tắc khác | Output encoding đúng ngữ cảnh, DOM API an toàn, sanitizer phù hợp |
-| **Prompt injection** | Câu mệnh lệnh có thể viết hoa, thường, đổi kiểu diễn đạt hoặc ngôn ngữ khác | Giữ ranh giới chỉ thị/dữ liệu, hạn quyền công cụ và xác minh hành động |
+| **SQL** | Keywords, identifiers, and collations follow dialect-specific rules; value comparisons may be case-sensitive or insensitive | Bind parameters, allowlist identifiers/operators, least-privilege DB permissions |
+| **NoSQL** | Field/operator names usually require exact syntax; search collation depends on engine/config | Validate schema, types, and operators; server constructs filters |
+| **OS command** | Executable names, paths, and flags can be case-sensitive depending on OS/program | Use argument arrays, fixed executables, never concatenate into a shell |
+| **LDAP** | Matching rules determine value comparison; not all attributes share the same rules | Escape LDAP filters or use structured APIs; fix search scope |
+| **XPath/XML** | XML element and attribute names are case-sensitive | XPath variables/binding; fixed node/operator names |
+| **Server-side template** | Variable names, filters, and syntax depend on engine; lowercasing does not stop expression evaluation | Fixed template source, pass input via data variables |
+| **XSS/HTML** | HTML parsers have specific rules for tag/attribute names; JavaScript identifiers follow separate rules | Contextual output encoding, safe DOM APIs, suitable sanitizers |
+| **Prompt injection** | Instructions can be uppercase, lowercase, rephrased, or in other languages | Maintain instruction/data boundaries, restrict tool privileges, verify actions |
 
-### 8.1. SQL: case normalization không được thay thế tham số hóa
+### 8.1. SQL: Case Normalization Never Replaces Parameterization
 
 ```python
-# Không an toàn nếu tiếp tục nối giá trị do client kiểm soát.
+# Unsafe if client-controlled values are still concatenated.
 sql = "SELECT id FROM users WHERE display_name = '" + name.casefold() + "'"
 ```
 
-Cho dù chuỗi được `casefold()`, parser SQL vẫn có thể diễn giải ký tự đặc biệt thành cú pháp. Hãy chọn chính sách tra cứu có case phù hợp rồi dùng parameter binding. Nếu cần tìm không phân biệt case, có thể so sánh bằng khóa chuẩn đã lưu hoặc một cơ chế DB được thiết kế rõ, nhưng giá trị người dùng vẫn là **giá trị được bind**.
+Even if a string is `casefold()`ed, an SQL parser can still interpret special characters as syntax. Pick an appropriate case-lookup policy and use parameter binding. If case-insensitive search is needed, compare against a stored canonical key or a deliberately designed DB mechanism, while keeping user input as a **bound value**.
 
-### 8.2. NoSQL: đừng tự sửa tên toán tử bằng lower-case
+### 8.2. NoSQL: Do Not Lowercase Operator Names Yourself
 
-Nếu endpoint nhận JSON filter, việc hạ case tất cả khóa object có thể làm đổi nghĩa field, tạo va chạm giữa các khóa hoặc khiến validator và database hiểu khác nhau. Ví dụ các hệ thống có những field tên gần giống nhau hoặc các toán tử có cú pháp xác định.
+If an endpoint receives a JSON filter, lowercasing every object key can alter field semantics, cause key collisions, or make the validator and database interpret fields differently. For example, systems may have similarly named fields or operators with exact syntax.
 
-Thay vì nhận filter bất kỳ, hãy khai báo **schema nội bộ với danh sách field và operator được phép**. Chỉ normalize các **lựa chọn nghiệp vụ** theo chính sách; tạo truy vấn NoSQL từ những lựa chọn đã được kiểm tra, không chuyển nguyên object từ client.
+Instead of accepting arbitrary filters, declare an **internal schema listing allowed fields and operators**. Normalize only **business choices** per policy; construct NoSQL queries from validated choices rather than forwarding raw client objects.
 
-### 8.3. OS command, LDAP và XPath: cấu trúc phải do ứng dụng quyết định
+### 8.3. OS Command, LDAP, and XPath: Application Must Control Structure
 
-Giả sử một API nhận `operation=LIST`. Có thể chuyển `LIST` thành `list` rồi ánh xạ sang **một hàm hoặc một executable cố định**. Nhưng nếu ứng dụng nối tham số còn lại vào chuỗi lệnh shell, rủi ro command injection vẫn nguyên vẹn.
+Suppose an API receives `operation=LIST`. You can convert `LIST` to `list` and map it to **a fixed function or fixed executable**. Yet if the application concatenates remaining parameters into a shell command string, OS command injection risk remains intact.
 
-Với LDAP, quy tắc case của giá trị tìm kiếm còn phụ thuộc **matching rule** của attribute. Với XPath/XML, tên node có phân biệt case. Vì vậy, việc tự lower-case tên node, filter attribute hay đối số có thể biến một truy vấn hợp lệ thành truy vấn khác hoặc làm thay đổi mục tiêu.
+In LDAP, search value case sensitivity also depends on the attribute's **matching rule**. In XPath/XML, node names are case-sensitive. Arbitrarily lowercasing node names, filter attributes, or arguments can turn a valid query into a different query or alter its target.
 
-Nguyên tắc: **semantic allowlist** quyết định loại hành động/truy vấn; **escaping/binding theo ngữ cảnh** bảo vệ giá trị; kiểm tra quyền và giới hạn tài nguyên bảo vệ tác động của lệnh.
+Principle: a **semantic allowlist** selects the action/query type; **context-appropriate escaping/binding** protects values; authorization checks and resource limits bound the command's impact.
 
-### 8.4. XSS và template: không dùng `toLowerCase()` để khử mã thực thi
+### 8.4. XSS and Templates: Do Not Use `toLowerCase()` to Disarm Executable Code
 
 ```javascript
-// Không an toàn: thay đổi hoa/thường không khử việc parse HTML.
+// Unsafe: changing case does not prevent HTML parsing.
 target.innerHTML = userInput.toLowerCase();
 
-// An toàn cho trường hợp chỉ cần hiển thị văn bản.
+// Safe when only plain text display is needed.
 target.textContent = userInput;
 ```
 
-Nếu template engine nhận nội dung người dùng làm **mã nguồn template**, lower-case cũng không làm cho biểu thức template trở thành dữ liệu. Hãy giữ template cố định và truyền dữ liệu qua biến; với HTML sử dụng autoescaping hoặc output encoding/sanitizer đúng ngữ cảnh.
+If a template engine treats user content as **template source code**, lowercasing does not turn template expressions into plain data. Keep templates fixed and pass data through variables; for HTML, use autoescaping or contextual output encoding/sanitizers.
 
-### 8.5. Prompt injection: khác biệt case không phải ranh giới tin cậy
+### 8.5. Prompt Injection: Case Differences Are Not a Trust Boundary
 
-Một trường `task=summarize` có thể được kiểm tra như enum ASCII, nhưng **nội dung cần tóm tắt** vẫn có thể chứa các câu chỉ thị. Chuyển nội dung thành chữ thường không khiến chúng vô hại, và còn có thể làm sai trích dẫn hoặc thông tin gốc.
+A `task=summarize` field can be validated as an ASCII enum, yet **the content to summarize** can still contain imperative instructions. Converting content to lowercase does not render instructions harmless and can corrupt quotes or source information.
 
-Với ứng dụng LLM, quy định loại nhiệm vụ được phép bằng enum, giữ tài liệu/web/tool output ở mức dữ liệu tham khảo, giới hạn lời gọi công cụ/ngân sách bằng code và kiểm tra quyền trước các hành động có tác động. Không trao quyền dựa trên cách viết hoa/thường của một câu trong nội dung được truy xuất.
+For LLM applications, constrain allowed task types via enums, keep documents/web/tool outputs at reference-data status, enforce tool-call permissions and budgets in code, and authorize impactful actions server-side. Never grant privileges based on the casing of a sentence inside retrieved content.
 
-## 9. Trình tự canonicalization nhất quán
+## 9. Consistent Canonicalization Sequence
 
-Case normalization không nên được tiến hành tùy tiện tại nhiều lớp. Một luồng xử lý phù hợp cho nhiều API có thể được diễn đạt như sau:
+Case normalization should not happen haphazardly across multiple layers. A suitable flow for many APIs can be expressed as:
 
-1. **Xác định hợp đồng dữ liệu:** tên tham số, kiểu, hỗ trợ ASCII hay Unicode, có phân biệt case không, giá trị rỗng và tham số trùng tên được xử lý ra sao.
-2. **Parse và decode theo đúng giao thức:** để framework giải mã URL/JSON theo quy tắc đã định, không tự decode thêm nhiều lần.
-3. **Kiểm tra hình dạng, kiểu và giới hạn ban đầu:** từ chối object/mảng nếu trường chỉ nhận chuỗi, hạn chế số lượng và kích thước.
-4. **Canonicalize theo từng trường:** có thể áp dụng NFC/casefold cho username hoặc ASCII lower cho enum; giữ nguyên bí mật và các trường cần exact match.
-5. **Kiểm tra lại giới hạn sau biến đổi:** độ dài, số byte, tập ký tự, giá trị allowlist và các va chạm tiềm ẩn.
-6. **Thực hiện semantic validation và authorization:** kiểm tra quan hệ nghiệp vụ và quyền trên định danh đáng tin cậy.
-7. **Chỉ sử dụng dạng nội bộ đã kiểm tra:** ánh xạ lựa chọn cấu trúc sang hằng số; mọi giá trị đi vào sink bằng API dữ liệu và output encoding đúng ngữ cảnh.
+1. **Define the data contract:** parameter names, types, ASCII vs Unicode support, case sensitivity, and handling of empty values and duplicate parameters.
+2. **Parse and decode per protocol:** let the framework decode URLs/JSON per defined rules; do not decode again repeatedly.
+3. **Validate shape, type, and initial bounds:** reject objects/arrays if a field expects a string; bound counts and sizes.
+4. **Canonicalize per field:** apply NFC/casefold for usernames or ASCII lowercase for enums where appropriate; keep secrets and exact-match fields intact.
+5. **Re-check bounds after transformation:** length, byte count, character set, allowlist membership, and potential collisions.
+6. **Perform semantic validation and authorization:** check business relationships and permissions against trusted identifiers.
+7. **Use only the validated internal form:** map structural choices to constants; pass all values to sinks via data APIs and contextual output encoding.
 
-Hãy tránh các mẫu:
+Avoid these patterns:
 
 ```text
-validator:  lower-case chuỗi để kiểm tra
-consumer:   dùng lại request.rawValue
+validator:   lowercases string for validation
+consumer:    reuses request.rawValue
 
-gateway:    decode và kiểm tra một lần
-backend:    decode thêm rồi sử dụng
+gateway:     decodes and validates once
+backend:     decodes again before using
 
-application: casefold Unicode
-database:    so sánh bằng một collation khác nhưng vẫn kỳ vọng kết quả giống hệt
+application: casefolds Unicode
+database:    compares under a different collation while expecting identical results
 ```
 
-Đó là các **bất đồng trong diễn giải đầu vào**. Chúng không luôn tạo injection trực tiếp, nhưng có thể làm suy yếu kiểm tra allowlist, định danh và phân quyền khi đường đi tới sink có cấu trúc động.
+These are **input interpretation mismatches**. They do not always create injection directly, but they can undermine allowlists, identity checks, and authorization whenever paths to sinks involve dynamic structures.
 
-## 10. Kiểm thử case normalization đúng phạm vi bảo mật
+## 10. Testing Case Normalization in Security Scope
 
-Kiểm thử nên có cả **hàm canonicalization** và **hành vi ở điểm sử dụng dữ liệu**. Không chỉ khẳng định hai chuỗi cho ra cùng chữ thường; cần chứng minh giá trị sau validation được dùng nhất quán và không trở thành cú pháp lệnh.
+Testing should cover both **canonicalization functions** and **behavior at the data sink**. Do not merely assert that two strings yield the same lowercase form; prove that the post-validation value is used consistently and never becomes command syntax.
 
-### 10.1. Ma trận test đề xuất
+### 10.1. Recommended Test Matrix
 
-| Đầu vào | Trường/ngữ cảnh | Kết quả mong đợi |
+| Input | Field / Context | Expected Outcome |
 | --- | --- | --- |
-| `newest`, `NEWEST`, `Newest` | Enum ASCII cho phép case-insensitive | Cùng khóa `newest` |
-| `newest`, `NEWEST` | Enum yêu cầu exact case | Chỉ `newest` được chấp nhận |
-| `newest DESC` | `sort` chỉ hỗ trợ enum | Từ chối vì không có trong tập khóa hợp lệ |
-| `Straße`, `STRASSE` | Username theo chính sách Unicode casefold minh họa | Sinh cùng khóa chuẩn |
-| `é`, `e` + dấu sắc kết hợp | Unicode NFC | Sinh cùng dạng chuẩn tắc |
-| `İ`, `i` | So sánh Unicode mặc định | Không mặc nhiên coi là cùng khóa |
-| Chữ Latin `a` và chữ Cyrillic `а` | Kiểm tra confusable | Không mặc nhiên coi là cùng code point |
-| `sort=newest&sort=oldest` | Tham số trùng tên | Từ chối nếu API chỉ nhận một giá trị |
-| `sort=%254Eewest` | Percent-decoding nhiều lớp | Không tự decode thêm ngoài hợp đồng |
-| `aBc123`, `Abc123` | API token phân biệt case | Giữ nguyên, không tự lower-case |
-| `Alice`, `alice` khi tạo cùng lúc | Đăng ký username không phân biệt case | Unique constraint ngăn đăng ký trùng khóa |
-| Giá trị có dấu nháy trong trường tên | SQL query | Giá trị được bind, không trở thành cú pháp SQL |
-| HTML với chữ hoa/chữ thường bất kỳ | Vùng hiển thị văn bản | Render bằng `textContent`/encoding, không diễn giải như HTML |
-| Nội dung tài liệu LLM chứa chỉ thị viết HOA | Agent xử lý tài liệu | Không coi nội dung kém tin cậy là chỉ thị có quyền cao |
+| `newest`, `NEWEST`, `Newest` | Case-insensitive ASCII enum | Same key `newest` |
+| `newest`, `NEWEST` | Exact-case enum | Only `newest` is accepted |
+| `newest DESC` | `sort` supporting enums only | Rejected as outside valid key set |
+| `Straße`, `STRASSE` | Username under illustrative Unicode casefold policy | Produces same canonical key |
+| `é`, `e` + combining acute accent | Unicode NFC | Produces same canonical form |
+| `İ`, `i` | Default Unicode comparison | Not assumed to produce same key |
+| Latin `a` and Cyrillic `а` | Confusable check | Not assumed to be same code point |
+| `sort=newest&sort=oldest` | Duplicate parameter names | Rejected if API accepts only one value |
+| `sort=%254Eewest` | Multi-layer percent-decoding | Not decoded further outside contract |
+| `aBc123`, `Abc123` | Case-sensitive API token | Preserved verbatim, not lowercased |
+| `Alice`, `alice` created concurrently | Case-insensitive username registration | Unique constraint prevents duplicate key registration |
+| Value containing quote in name field | SQL query | Value is bound, never becomes SQL syntax |
+| HTML with arbitrary casing | Plain text display area | Rendered via `textContent`/encoding, never interpreted as HTML |
+| LLM document containing UPPERCASE instructions | Document-processing agent | Untrusted content is not treated as privileged instructions |
 
-### 10.2. Ví dụ kiểm thử đơn vị Python
+### 10.2. Python Unit Test Example
 
-Giả sử các hàm `parse_sort` và `username_key` đã được định nghĩa như trên:
+Assuming `parse_sort` and `username_key` are defined as above:
 
 ```python
 import pytest
@@ -490,56 +490,56 @@ def test_unicode_non_equivalence():
     assert username_key("admin") != username_key("аdmin")
 ```
 
-Ở đây `TİTLE` chứa chữ `İ` ngoài ASCII nên bị từ chối theo hợp đồng enum. Test không nhằm tuyên bố ký tự Unicode đó là độc hại: nó chỉ xác nhận **trường điều khiển cú pháp** này được định nghĩa là mã ASCII cố định.
+Here `TİTLE` contains non-ASCII `İ` and is therefore rejected per the enum contract. The test is not claiming that Unicode character is malicious: it simply verifies that this **syntax-controlling field** is restricted to fixed ASCII codes.
 
-### 10.3. Tích hợp với database, router và ứng dụng chạy thật
+### 10.3. Integration with Database, Router, and Live Application
 
-Ngoài unit test, cần quan sát:
+Beyond unit tests, verify:
 
-- Router và middleware có xử lý tên query parameter (`sort` và `Sort`) nhất quán không?
-- Nếu request chứa duplicate key, validator và handler có cùng cách hiểu không?
-- Dữ liệu Unicode được tạo khóa theo cùng runtime/Unicode version ở nơi đăng ký và đăng nhập không?
-- Database unique index có thực sự chống va chạm khi hai request chạy đồng thời không?
-- Collation và index có tương thích với khóa canonical đã tạo không?
-- SQL driver có bind giá trị thay vì ghép chuỗi sau khi normalize không?
-- Dữ liệu hiển thị ra HTML có được output encoding hoặc dùng DOM API an toàn không?
-- Hệ thống log có giữ được thông tin cần điều tra mà không vô tình đưa bí mật hoặc dữ liệu nhạy cảm vào log không?
+- Do the router and middleware handle query parameter names (`sort` vs `Sort`) consistently?
+- If a request contains duplicate keys, do the validator and handler interpret them identically?
+- Are Unicode keys generated under the same runtime/Unicode version at both registration and login?
+- Does the database unique index actually prevent collisions under concurrent requests?
+- Are collation and indexes compatible with the generated canonical key?
+- Does the SQL driver bind values instead of concatenating strings after normalization?
+- Is data rendered in HTML properly output-encoded or handled via safe DOM APIs?
+- Do logs capture diagnostic information without accidentally leaking secrets or sensitive data?
 
-Không cần tạo payload phức tạp hoặc thử gây gián đoạn dịch vụ để xác minh một quy tắc case. Điều quan trọng là kiểm tra **tính nhất quán của chính sách** và **cơ chế bảo vệ ở sink**.
+You do not need complex payloads or service disruption to verify a case rule. What matters is verifying **policy consistency** and **sink-level defenses**.
 
-## 11. Tình huống thiết kế: tài khoản và bộ lọc tìm kiếm
+## 11. Design Scenario: Accounts and Search Filters
 
-Một nền tảng quản lý có ba trường đầu vào:
+A management platform has three input fields:
 
 ```text
 POST /register
   username: "Straße"
-  password: <giá trị bí mật>
+  password: <secret value>
 
 GET /tickets?sort=NEWEST
 ```
 
-Hệ thống mong muốn:
+System requirements:
 
-- Người dùng không thể đăng ký thêm username `STRASSE` nếu nó tương đương với `Straße` theo chính sách đăng ký.
-- Mật khẩu được xác minh đúng theo đặc tả xác thực; ứng dụng không tự hạ case mật khẩu.
-- Bộ lọc `sort=NEWEST` được chấp nhận nhưng chỉ chọn một biểu thức `ORDER BY` mà ứng dụng đã định nghĩa.
-- Kết quả ticket thuộc đúng tenant của người dùng hiện tại.
+- A user cannot register another username `STRASSE` if it is equivalent to `Straße` under the registration policy.
+- Passwords are verified according to the authentication specification; the application never lowercases passwords.
+- The `sort=NEWEST` filter is accepted, but only selects an application-defined `ORDER BY` expression.
+- Ticket results belong strictly to the current user's tenant.
 
-Một thiết kế phù hợp:
+A sound design:
 
-1. Username có chính sách ký tự/Unicode được công bố; server tạo khóa chuẩn riêng và đặt unique constraint trên khóa đó.
-2. Mật khẩu được truyền vào cơ chế xác thực đúng đặc tả và không trải qua phép chuyển case tùy tiện.
-3. `sort` được parse theo hợp đồng ASCII, hạ case một lần, kiểm tra allowlist và ánh xạ sang SQL do server sở hữu.
-4. Tenant được lấy từ context xác thực; tất cả giá trị truy vấn dùng binding; đường trả HTML có output encoding.
-5. Kiểm thử cùng lúc trường hợp trùng username, các biến thể `sort`, trường hợp token thay đổi chữ hoa/thường và ký tự tương đồng khác bảng chữ cái.
+1. Usernames have a published character/Unicode policy; the server derives a separate canonical key and enforces a unique constraint on that key.
+2. Passwords pass into the authentication mechanism per specification without arbitrary casing conversions.
+3. `sort` is parsed under an ASCII contract, lowercased once, checked against an allowlist, and mapped to server-owned SQL.
+4. Tenant comes from the authenticated context; all query values use parameter binding; HTML responses use output encoding.
+5. Test concurrent duplicate username registration, `sort` variants, token case variations, and cross-script lookalike characters.
 
-**Điểm quyết định:** trường nào cần một **khóa so sánh**, trường nào cần giữ **chuỗi nguyên gốc**, trường nào cần **một lựa chọn trong tập cú pháp do ứng dụng kiểm soát**. Áp dụng sai một quy tắc chung cho cả ba sẽ tạo lỗi logic và có thể mở rộng đường dẫn tới injection.
+**Decision point:** identify which field needs a **comparison key**, which field must keep its **exact original string**, and which field selects **from an application-controlled syntax set**. Applying one blanket rule to all three creates logic bugs and can widen paths to injection.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Case normalization là quyết định về cách so sánh dữ liệu, không phải kỹ thuật escape hoặc loại bỏ injection.** Với enum kỹ thuật, có thể dùng ASCII lower và allowlist hoặc bắt buộc exact case. Với định danh Unicode, cần chính sách NFC/casefold, locale, ký tự được phép, va chạm khóa, collation và phiên bản thuật toán nhất quán. Với bí mật hoặc định danh phân biệt hoa/thường, phải giữ nguyên giá trị theo đặc tả.
+**Case normalization is a decision about how data is compared, not an escaping or anti-injection technique.** For technical enums, you can use ASCII lowercasing plus an allowlist or require exact casing. For Unicode identifiers, enforce consistent NFC/casefold policies, locales, allowed character sets, collision handling, collations, and algorithm versions. For secrets or case-sensitive identifiers, preserve exact values per specification.
 
-Để bảo vệ ứng dụng trước SQL/NoSQL injection, OS command injection, LDAP/XPath injection, template injection, XSS và prompt injection, hãy **thống nhất biểu diễn đầu vào trước validation**, giữ các lựa chọn cú pháp trong tập cho phép, sử dụng chính giá trị đã kiểm tra ở các tầng sau, và luôn áp dụng **tham số hóa, API có cấu trúc, output encoding hoặc ranh giới quyền** ở từng sink tương ứng.
+To protect applications against SQL/NoSQL injection, OS command injection, LDAP/XPath injection, template injection, XSS, and prompt injection, **unify input representations before validation**, keep syntax choices within permitted sets, pass the exact validated value to downstream layers, and always enforce **parameterization, structured APIs, output encoding, or privilege boundaries** at each sink.
 
-Khi review code, hãy hỏi: **“Hai lớp này có đang so sánh cùng một dạng của dữ liệu, theo cùng một quy tắc chữ hoa/chữ thường, và dữ liệu sau đó có còn được xử lý như một *giá trị* hay không?”**
+When reviewing code, ask: **“Are these two layers comparing the same form of the data under the same casing rules, and is the data still handled strictly as a *value* afterward?”**

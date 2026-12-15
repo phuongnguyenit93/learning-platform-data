@@ -1,104 +1,104 @@
-# Key identifier của client
+# Client Key Identifier
 
-Trong mô hình xác thực HTTP request bằng HMAC, **client và server cùng nắm một shared secret** để tạo và xác minh chữ ký. Khi server phục vụ nhiều client, mỗi client có thể sở hữu nhiều khóa, hoặc một khóa đang được thay thế bởi khóa mới. Server cần biết **dùng khóa nào để kiểm tra chữ ký của request hiện tại**. Trường **key identifier** (thường gọi là `keyId` hoặc `kid`) giải quyết bài toán chọn khóa này.
+In the HMAC HTTP request authentication model, **the client and server share a shared secret** to generate and verify signatures. When a server serves multiple clients, each client may own multiple keys, or one key may be in the process of being replaced by a new key. The server needs to know **which key to use to verify the current request's signature**. The **key identifier** field (often called `keyId` or `kid`) solves this key-selection problem.
 
-Với mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, việc cấp phát và sử dụng `keyId` là một phần của thiết kế xác thực request dựa trên **canonical request** (phương thức HTTP, URI, các header hoặc body theo hợp đồng ký), đồng thời gắn với kiểm tra timestamp/nonce chống replay, key rotation, hành vi proxy/gateway và phân quyền. Bài học thuộc chương **Mô hình client server**, tập trung vào việc client trình bày định danh khóa và server sử dụng định danh đó một cách an toàn.
+For the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, provisioning and using `keyId` is part of designing request authentication based on a **canonical request** (HTTP method, URI, headers, or body per the signing contract), combined with timestamp/nonce replay checks, key rotation, proxy/gateway behavior, and authorization. This lesson belongs to the **Client–Server Model** chapter and focuses on how the client presents a key identifier and how the server uses that identifier safely.
 
-> **Luận điểm chính:** `keyId` chỉ là **định danh giúp tìm khóa**; nó **không phải shared secret**, **không phải chữ ký**, và tự nó **không chứng minh client đã được xác thực**.
+> **Main thesis:** `keyId` is only an **identifier used to look up a key**; it is **not the shared secret**, **not a signature**, and by itself **does not prove the client is authenticated**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt `clientId`, `keyId`, shared secret, HMAC signature và principal được xác thực.
-2. Mô tả cách client gửi `keyId`, cách server tra cứu key record và cách kiểm tra chữ ký bằng **đúng khóa tương ứng**.
-3. Thiết kế format `keyId`, metadata khóa, vòng đời cấp phát, kích hoạt, rotation và thu hồi.
-4. Giải thích vì sao `keyId` là dữ liệu đầu vào chưa tin cậy, cần ràng buộc vào hợp đồng ký và kiểm soát giới hạn tra cứu.
-5. Tránh nhầm lẫn giữa xác thực khóa và phân quyền thao tác hoặc tài nguyên.
-6. Kiểm thử các tình huống key ID không tồn tại, bị đổi, bị trùng header, hết hạn, sai audience, cache cũ và request qua gateway.
+1. Distinguish `clientId`, `keyId`, shared secret, HMAC signature, and authenticated principal.
+2. Describe how the client sends `keyId`, how the server looks up the key record, and how it verifies the signature using the **exact corresponding key**.
+3. Design the `keyId` format, key metadata, and lifecycle across provisioning, activation, rotation, and revocation.
+4. Explain why `keyId` is untrusted input data that must be bound into the signing contract and subject to lookup safeguards.
+5. Avoid confusing key authentication with operation or resource authorization.
+6. Test scenarios involving nonexistent key IDs, tampered key IDs, duplicate headers, expired keys, wrong audience, stale caches, and gateway traversal.
 
-## 2. Vai trò của key identifier trong mô hình client–server
+## 2. Role of the Key Identifier in the Client–Server Model
 
-Hãy tưởng tượng một API xử lý đơn hàng nhận request từ ba đối tác A, B và C. Mỗi đối tác dùng khóa HMAC khác nhau:
+Imagine an order-processing API receiving requests from three partners A, B, and C. Each partner uses a different HMAC key:
 
-| Client được cấp quyền | Key identifier | Secret server lưu | Dùng để làm gì? |
+| Authorized Client | Key Identifier | Server-Stored Secret | Used For |
 | --- | --- | --- | --- |
-| Partner A | `kid_A_2026_01` | `secret-A-1` | Xác minh request do credential A-1 tạo |
-| Partner B | `kid_B_2026_01` | `secret-B-1` | Xác minh request do credential B-1 tạo |
-| Partner C | `kid_C_2026_01` | `secret-C-1` | Xác minh request do credential C-1 tạo |
+| Partner A | `kid_A_2026_01` | `secret-A-1` | Verifying requests created by credential A-1 |
+| Partner B | `kid_B_2026_01` | `secret-B-1` | Verifying requests created by credential B-1 |
+| Partner C | `kid_C_2026_01` | `secret-C-1` | Verifying requests created by credential C-1 |
 
-Các giá trị `secret-A-1`, `secret-B-1` và `secret-C-1` chỉ là **tên minh họa**, không phải secret đủ mạnh để dùng thực tế. Trong triển khai thật, secret phải được sinh ngẫu nhiên đủ mạnh và bảo vệ ở cả client lẫn server.
+The values `secret-A-1`, `secret-B-1`, and `secret-C-1` are **illustrative names only**, not sufficiently strong secrets for production use. In real deployments, secrets must be generated with strong randomness and protected on both client and server.
 
-Nếu request mang `X-Key-Id: kid_B_2026_01`, server có thể dùng giá trị này để **chọn bản ghi khóa B-1**, sau đó tính HMAC với secret B-1 và kiểm tra chữ ký.
+If a request carries `X-Key-Id: kid_B_2026_01`, the server can use this value to **select key record B-1**, then compute the HMAC with secret B-1 and verify the signature.
 
-Việc tìm thấy một key record **chưa tạo ra danh tính đã xác thực**. Người lạ có thể tự gửi cùng `X-Key-Id` nhưng không biết secret; chữ ký của họ không hợp lệ. Chỉ sau khi kiểm tra chữ ký, tính mới của request và điều kiện hiệu lực khác thành công, server mới có cơ sở tạo authenticated principal tương ứng.
+Finding a key record **does not yet establish an authenticated identity**. A stranger can send the same `X-Key-Id` without knowing the secret; their signature will be invalid. Only after verifying the signature, request freshness, and other validity conditions does the server have grounds to construct the corresponding authenticated principal.
 
-### 2.1. Những khái niệm dễ bị nhầm
+### 2.1. Easily Confused Concepts
 
-| Khái niệm | Định nghĩa | Có bí mật không? | Vai trò |
+| Concept | Definition | Is It Secret? | Role |
 | --- | --- | --- | --- |
-| `clientId` / consumer ID | Định danh logic của hệ thống hoặc ứng dụng được cấp quyền | Thường không | Gom nhiều credential về cùng một consumer |
-| `keyId` / `kid` | Định danh của **một phiên bản credential/khóa cụ thể** | Thường không | Chọn khóa tương ứng ở verifier |
-| Shared secret | Dữ liệu bí mật được client và server cùng biết | **Có** | Là khóa đầu vào của HMAC |
-| HMAC signature | MAC tính từ secret và canonical request | Không phải secret dài hạn | Chứng minh request khớp với secret nếu được xác minh |
-| Authenticated principal | Danh tính tin cậy do server tạo sau khi xác thực đầy đủ | Không phải dữ liệu client tự quyết | Đầu vào cho kiểm tra quyền |
-| Scope / permission | Quyền được cấu hình cho principal hoặc credential | Chính sách server | Quyết định thao tác/tài nguyên nào được phép |
+| `clientId` / consumer ID | Logical identifier of an authorized system or application | Usually no | Groups multiple credentials under one consumer |
+| `keyId` / `kid` | Identifier of **one specific credential/key version** | Usually no | Selects the matching key at the verifier |
+| Shared secret | Secret data known to both client and server | **Yes** | Input key to HMAC |
+| HMAC signature | MAC computed from the secret and canonical request | Not a long-term secret | Proves the request matches the secret if verified |
+| Authenticated principal | Trusted identity constructed by the server after full authentication | Not client-decided data | Input to authorization checks |
+| Scope / permission | Permissions configured for the principal or credential | Server policy | Decides which operations/resources are allowed |
 
-**Quan hệ nhiều–một:** một `clientId` có thể sở hữu **nhiều `keyId`** cùng lúc, chẳng hạn khi key rotation. Mỗi `keyId` thường trỏ tới **một secret bất biến trong một vòng đời khóa**. Không nên tái sử dụng cùng `keyId` cho một secret mới.
+**Many-to-one relationship:** one `clientId` can own **multiple `keyId`s** simultaneously, such as during key rotation. Each `keyId` typically points to **one immutable secret over a key lifecycle**. Never reuse the same `keyId` for a new secret.
 
-### 2.2. Sơ đồ thành phần
+### 2.2. Component Diagram
 
 ~~~mermaid
 flowchart LR
-    C[Client A] -->|X-Key-Id và chữ ký| API[HMAC verifier]
-    API -->|Tra cứu keyId| KR[(Kho metadata khóa)]
+    C[Client A] -->|X-Key-Id and signature| API[HMAC verifier]
+    API -->|Lookup keyId| KR[(Key metadata store)]
     KR -->|secret reference + owner + status| API
-    API -->|Lấy secret tương ứng| SM[(Secret manager)]
-    API -->|Kiểm tra canonical HMAC| P[Authenticated principal]
+    API -->|Fetch matching secret| SM[(Secret manager)]
+    API -->|Verify canonical HMAC| P[Authenticated principal]
     P --> AUTH[Authorization]
     AUTH --> HANDLER[Business handler]
 ~~~
 
-Trong sơ đồ, `KR` lưu hoặc trỏ tới metadata khóa; `SM` bảo vệ secret. Hai thành phần có thể được tích hợp, nhưng vẫn cần phân biệt logic: **key ID là khóa tra cứu công khai, còn secret là thông tin mật để tính HMAC**.
+In the diagram, `KR` stores or points to key metadata; `SM` protects secrets. Both components may be combined, yet the logical distinction remains: **key ID is a public lookup key, while the secret is confidential material for computing HMAC**.
 
-## 3. Ai tạo và quản lý key identifier?
+## 3. Who Creates and Manages Key Identifiers?
 
-Thông thường, **hệ thống cấp credential** (API provider, IAM/credential service hoặc quy trình onboarding được kiểm soát) sinh `keyId` và secret, sau đó cung cấp cho consumer qua kênh an toàn. Consumer cấu hình chúng trong ứng dụng của mình.
+Typically, a **credential issuance system** (API provider, IAM/credential service, or controlled onboarding workflow) generates `keyId` and the secret, then delivers them to the consumer over a secure channel. The consumer configures them in its application.
 
-Một quy trình cấp phát có thể là:
+A provisioning workflow might look like:
 
-1. Đăng ký một **consumer/principal** được phép gọi API, ví dụ `partner-orders-A`.
-2. Chọn audience/service, môi trường và phạm vi quyền cần cấp, ví dụ chỉ được tạo đơn hàng trong tenant A.
-3. Sinh một **secret ngẫu nhiên bằng CSPRNG** (ví dụ 256 bit) và một `keyId` duy nhất trong namespace tra cứu.
-4. Ghi key record cùng `principalId`, trạng thái, thời hạn, thuật toán được hỗ trợ và tham chiếu secret.
-5. Chuyển `keyId` và secret cho consumer qua kênh cấp phát bảo mật; chỉ hiển thị secret theo chính sách phù hợp.
-6. Client lưu secret ở nơi an toàn, cấu hình `keyId`, ký request và gửi `keyId` trên mỗi request.
-7. Server theo dõi trạng thái credential, audit việc sử dụng, rotation và thu hồi khi cần.
+1. Register an authorized **consumer/principal** allowed to call the API, e.g., `partner-orders-A`.
+2. Select the audience/service, environment, and permission scopes to grant, e.g., creating orders only in tenant A.
+3. Generate a **random secret via CSPRNG** (e.g., 256 bits) and a unique `keyId` within the lookup namespace.
+4. Record the key entry along with `principalId`, status, validity window, supported algorithm, and secret reference.
+5. Deliver `keyId` and secret to the consumer over a secure provisioning channel; restrict secret visibility per policy.
+6. The client stores the secret securely, configures `keyId`, signs requests, and sends `keyId` on every request.
+7. The server tracks credential status, audits usage, rotates, and revokes when necessary.
 
-### 3.1. Key ID nên có hình thức như thế nào?
+### 3.1. What Format Should Key IDs Have?
 
-Một lựa chọn thực tế là định danh **opaque** (không mang thông tin nghiệp vụ trong chuỗi), ví dụ:
+A practical choice is an **opaque** identifier (carrying no business meaning in the string), such as:
 
 ~~~text
 kid_y7QgB0Xvsd4pK2mn
 ~~~
 
-Nên thống nhất:
+Establish clear conventions:
 
-- Bộ ký tự cho phép, chẳng hạn ASCII `[A-Za-z0-9_-]`; giới hạn độ dài; không chấp nhận CR/LF, ký tự điều khiển, Unicode tương đương hoặc khoảng trắng không có quy tắc rõ.
-- Phân biệt chữ hoa/chữ thường: thông thường **giữ nguyên case** của giá trị vì key ID là định danh chính xác.
-- Phạm vi duy nhất: duy nhất toàn cục hoặc duy nhất theo một namespace đã được chọn bằng ranh giới tin cậy như service/environment. Nếu nhiều service dùng chung kho, cân nhắc duy nhất toàn cục để giảm nhầm lẫn.
-- Quy trình sinh: ưu tiên bộ sinh có tính duy nhất cao; một UUID ngẫu nhiên hoặc chuỗi random phù hợp là các lựa chọn triển khai phổ biến.
-- Không chứa secret, mật khẩu, thông tin định danh nhạy cảm hoặc quyền mà server sẽ tự suy ra từ chuỗi.
-- Không đặt logic cấp quyền dựa trên việc client gửi prefix như `admin_` hay `tenant-A_`. Quyền phải đến từ **bản ghi phía server**.
+- Allowed character set, e.g., ASCII `[A-Za-z0-9_-]`; bounded length; reject CR/LF, control characters, Unicode equivalents, or unspecified whitespace.
+- Case sensitivity: usually **preserve exact case** because a key ID is an exact identifier.
+- Uniqueness scope: globally unique or unique within a namespace selected by a trust boundary such as service/environment. If multiple services share a store, consider global uniqueness to prevent confusion.
+- Generation process: prefer a generator with high uniqueness; a random UUID or suitable random string are common implementation choices.
+- Do not embed secrets, passwords, sensitive identifying info, or permissions that the server would infer directly from the string.
+- Never base authorization logic on a client sending a prefix like `admin_` or `tenant-A_`. Permissions must come from **server-side records**.
 
-**`keyId` không bắt buộc phải bí mật**. Dù vậy, vẫn nên tránh để nó lộ không cần thiết trong URL, analytics công khai hoặc log có thể chia sẻ rộng; key ID có thể giúp liên hệ request với một đối tác và làm mục tiêu thăm dò credential. Sức mạnh bảo mật phải dựa vào **secret**, không dựa vào sự khó đoán của `keyId`.
+**`keyId` does not have to be secret.** Even so, avoid exposing it unnecessarily in URLs, public analytics, or broadly shared logs; a key ID can correlate requests to a partner and make it a target for credential probing. Security strength must rest on the **secret**, not on the unpredictability of `keyId`.
 
-### 3.2. Vì sao không lấy client ID làm key ID?
+### 3.2. Why Not Use Client ID as Key ID?
 
-Nếu dùng `clientId` làm định danh khóa duy nhất, khi đổi secret vẫn giữ cùng ID, verifier có thể phải thử nhiều secret cho một client, hoặc cache cũ không biết đang dùng phiên bản nào. Điều này gây phức tạp cho rotation và giảm khả năng audit.
+If `clientId` were used as the sole key identifier, changing the secret while keeping the same ID could force the verifier to try multiple secrets for one client, or leave stale caches unsure which version is active. This complicates rotation and degrades auditing.
 
-Tách riêng:
+Separate them:
 
 ~~~text
 clientId = partner-orders-A
@@ -109,13 +109,13 @@ keyId = kid_A_v2  ---> secret version 2
 Both key records map to clientId = partner-orders-A.
 ~~~
 
-Nhờ đó, server xác minh request theo **một key record cụ thể**, biết credential nào đang được dùng và thu hồi từng credential mà không phải đổi định danh logic của consumer.
+As a result, the server verifies each request against **one specific key record**, knows which credential is in use, and can revoke individual credentials without changing the consumer's logical identity.
 
-## 4. Key ID đi vào HTTP request như thế nào?
+## 4. How Does the Key ID Enter an HTTP Request?
 
-Một hợp đồng HMAC có thể quy định gửi ID trong header `X-Key-Id`. Có thể dùng header `Authorization` theo một scheme riêng nếu API định nghĩa đầy đủ; không có một cách đặt header phổ quát cho mọi giao thức HMAC.
+An HMAC contract may specify sending the ID in the `X-Key-Id` header. An `Authorization` header with a custom scheme can also be used if fully specified by the API; there is no single universal header placement across all HMAC protocols.
 
-Ví dụ request tạo đơn hàng (giá trị thời gian, nonce và chữ ký chỉ minh họa):
+Example order creation request (timestamp, nonce, and signature values are illustrative):
 
 ~~~http
 POST /v1/orders?currency=VND HTTP/1.1
@@ -129,18 +129,18 @@ X-Signature: <base64url-hmac-sha256>
 {"orderId":"order-1042","amount":100000}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `X-Key-Id` cho server biết **nên tìm credential nào**.
-- `X-Timestamp` và `X-Nonce` cung cấp dữ liệu cho lớp chống replay nếu server kiểm tra chúng đúng cách.
-- `X-Signature` là kết quả HMAC từ secret và canonical request được hai phía quy định.
-- `POST`, request-target, `Content-Type` và body có thể được bảo vệ nếu hợp đồng ký đưa chúng vào canonical request.
+- `X-Key-Id` tells the server **which credential to look up**.
+- `X-Timestamp` and `X-Nonce` supply data for the anti-replay layer if properly verified by the server.
+- `X-Signature` is the HMAC output from the secret and the canonical request defined by both sides.
+- `POST`, request-target, `Content-Type`, and body can be protected if the signing contract includes them in the canonical request.
 
-Server **không nên nhận secret từ request**. Nếu client gửi cả secret trong header rồi server lấy secret đó để kiểm tra HMAC, cơ chế không còn xác thực theo credential do server tin cậy quản lý.
+The server **must never accept the secret from the request**. If a client sends the secret in a header and the server uses that secret to verify the HMAC, the mechanism no longer authenticates against a server-managed trusted credential.
 
-### 4.1. Ràng buộc key ID vào canonical request
+### 4.1. Binding Key ID into the Canonical Request
 
-Một hợp đồng minh họa có thể yêu cầu chuỗi byte ký như sau:
+An illustrative contract might require the following byte sequence to be signed:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -154,28 +154,28 @@ content-type:application/json
 body-sha256:<sha256-hex-of-exact-body-bytes>
 ~~~
 
-Đây là **định dạng mô tả**, chưa phải chữ ký tính được: phần `<sha256-hex-of-exact-body-bytes>` phải được thay bằng digest thật. Hợp đồng phải chốt UTF-8, ký tự xuống dòng LF, có hay không dấu xuống dòng cuối, thứ tự các dòng, quy tắc path/query, chuẩn hóa header và raw body bytes.
+This is a **descriptive format**, not a directly computable signature: `<sha256-hex-of-exact-body-bytes>` must be replaced with the actual digest. The contract must lock down UTF-8, LF line endings, presence or absence of a trailing newline, line order, path/query rules, header normalization, and raw body bytes.
 
-**Tại sao ký cả `keyId`?** Vì key ID là một phần danh tính credential và bối cảnh xác minh. Đưa nó vào canonical bytes làm cho thông điệp được ký ràng buộc tường minh với ID đã công bố, giúp tránh nhập nhằng khi có các cách diễn giải header hoặc key namespace khác nhau. Ngay cả khi hệ thống đã chọn secret theo ID thì việc tráo ID thường khiến chữ ký không khớp; ký ID vẫn là một quy tắc protocol nên giữ rõ ràng.
+**Why sign `keyId` too?** Because the key ID is part of credential identity and verification context. Including it in the canonical bytes explicitly binds the signed message to the declared ID, preventing ambiguity when different header interpretations or key namespaces exist. Even though the system already selects the secret by ID and swapping IDs typically causes a signature mismatch, signing the ID remains an explicit protocol rule worth keeping.
 
-Nên ràng buộc cả **audience** hoặc service ID ổn định trong canonical request và key record; nếu không, cùng khóa dùng ở nhiều đích có thể làm tăng rủi ro phát lại request giữa các service.
+You should also bind the **audience** or a stable service ID in the canonical request and key record; otherwise, reusing the same key across multiple targets increases cross-service replay risk.
 
-### 4.2. Header key ID bị lặp hoặc bị biến đổi
+### 4.2. Duplicate or Altered Key ID Headers
 
-Request có thể chứa:
+A request might contain:
 
 ~~~http
 X-Key-Id: kid_y7QgB0Xvsd4pK2mn
 X-Key-Id: kid_other
 ~~~
 
-Một gateway có thể gộp hai header, backend lấy header đầu còn verifier lấy header cuối. Nếu hai bên bất đồng, có thể phát sinh sai khác giữa dữ liệu **được xác thực** và dữ liệu **được xử lý**.
+A gateway might merge both headers, the backend might take the first, and the verifier might take the last. If two components disagree, a mismatch can arise between data that is **authenticated** and data that is **processed**.
 
-Cách an toàn: hợp đồng chỉ cho **một giá trị key ID**, từ chối header lặp và input mơ hồ; áp dụng cùng chính sách ở gateway và backend. Tên header HTTP có thể khác chữ hoa/chữ thường nhưng **giá trị key ID không được tự lowercase**. Không nên âm thầm trim hoặc biến đổi giá trị ngoài quy tắc hợp đồng.
+Safe approach: the contract permits **only one key ID value**, rejecting duplicate headers and ambiguous input; enforce the same policy at both gateway and backend. HTTP header names are case-insensitive, but **key ID values must not be automatically lowercased**. Never silently trim or transform values outside contract rules.
 
-## 5. Trình tự server xử lý key identifier
+## 5. Server Processing Sequence for Key Identifiers
 
-Cần phân biệt bốn thời điểm: **nhận ID**, **tìm credential**, **xác minh chữ ký và tính mới**, rồi **tạo principal/kiểm tra quyền**.
+Distinguish four stages: **receive ID**, **look up credential**, **verify signature and freshness**, then **create principal/check permissions**.
 
 ~~~mermaid
 sequenceDiagram
@@ -186,41 +186,41 @@ sequenceDiagram
     participant A as Authorization
 
     C->>V: HTTP request + keyId + timestamp + nonce + signature
-    V->>V: Kiểm tra định dạng, header trùng, giới hạn tài nguyên
+    V->>V: Validate format, duplicate headers, resource limits
     V->>K: findByKeyId(keyId)
-    K-->>V: key record (secret ref, principal, trạng thái, audience)
-    V->>V: Kiểm tra key hiệu lực và timestamp
-    V->>V: Canonicalize + tính HMAC bằng secret của keyId
-    V->>V: So sánh chữ ký an toàn
-    V->>N: Đặt nonce nếu chưa tồn tại (atomic)
-    N-->>V: Thành công hoặc đã từng xuất hiện
-    V->>A: Principal đã xác thực + action/resource
-    A-->>V: Cho phép / từ chối
-    V-->>C: Kết quả HTTP
+    K-->>V: key record (secret ref, principal, status, audience)
+    V->>V: Check key validity and timestamp
+    V->>V: Canonicalize + compute HMAC with keyId's secret
+    V->>V: Safely compare signature
+    V->>N: Insert nonce if absent (atomic)
+    N-->>V: Success or already seen
+    V->>A: Authenticated principal + action/resource
+    A-->>V: Allow / deny
+    V-->>C: HTTP result
 ~~~
 
-Luồng chi tiết:
+Detailed flow:
 
-1. **Đọc một `keyId` duy nhất.** Kiểm tra hiện diện, độ dài, cú pháp và header trùng trước khi tra cứu. Key ID từ Internet vẫn là dữ liệu chưa tin cậy.
-2. **Tra cứu exact match** trong registry theo namespace được server quy định; không tìm khóa bằng cách dò từng secret hoặc suy secret từ ID.
-3. **Kiểm tra metadata:** khóa còn hiệu lực, không bị thu hồi, thuộc đúng audience và môi trường, thuật toán hợp lệ, thuộc consumer/tenant được cấu hình; secret được lấy từ nguồn tin cậy.
-4. **Kiểm tra timestamp và canonical request:** xác định giới hạn thời gian, tạo đúng chuỗi byte ký từ method, URI, header/body và key ID theo protocol version.
-5. **Tính và so sánh HMAC:** ví dụ HMAC-SHA256; decode signature đúng dạng, so sánh byte bằng API thích hợp. Sai chữ ký thì từ chối.
-6. **Chống replay bằng nonce:** sau khi chứng thực MAC, thực hiện thao tác lưu nonce duy nhất **nguyên tử** trong kho dùng chung; từ chối request đã sử dụng nonce. Namespace nonce nên gắn với credential/principal và đích xác thực.
-7. **Tạo authenticated principal:** lấy danh tính và thuộc tính tin cậy từ key record/server policy, không sao chép nguyên `X-Client-Id` do người gọi tự khai.
-8. **Kiểm tra authorization:** xét action, resource, tenant, scope và chính sách nghiệp vụ. Không thực thi request chỉ vì signature hợp lệ.
+1. **Read a single `keyId`.** Check presence, length, syntax, and duplicate headers before lookup. A key ID from the internet is still untrusted data.
+2. **Exact-match lookup** in the registry within the server-defined namespace; never find a key by probing every secret or deriving the secret from the ID.
+3. **Validate metadata:** key is active, not revoked, matches the target audience and environment, has a valid algorithm, and belongs to the configured consumer/tenant; the secret is fetched from a trusted source.
+4. **Validate timestamp and canonical request:** enforce time bounds, construct the exact byte sequence to sign from method, URI, headers/body, and key ID per protocol version.
+5. **Compute and compare HMAC:** e.g., HMAC-SHA256; decode the signature strictly and compare bytes with an appropriate API. Reject on mismatch.
+6. **Prevent replay via nonce:** after verifying the MAC, perform an **atomic** unique-nonce write in the shared store; reject requests reusing a nonce. The nonce namespace should be scoped to the credential/principal and verification target.
+7. **Create the authenticated principal:** take trusted identity and attributes from the key record/server policy, never copying a caller-asserted `X-Client-Id` verbatim.
+8. **Check authorization:** evaluate action, resource, tenant, scope, and business policy. Never execute a request solely because the signature is valid.
 
-**Bất biến an toàn:** Tìm thấy `keyId` không đồng nghĩa xác thực thành công. Trong mọi nhánh xử lý thất bại, server không được tạo principal đáng tin hoặc cho handler thực thi một phần nghiệp vụ được bảo vệ.
+**Security invariant:** Finding a `keyId` does not mean authentication succeeded. On every failure branch, the server must never create a trusted principal or allow any protected business handler to partially execute.
 
-### 5.1. Lỗi trả về khi không tìm được khóa
+### 5.1. Errors Returned When a Key Is Not Found
 
-Các trường hợp `keyId` không tồn tại, khóa bị khóa/thu hồi hoặc chữ ký sai thường nên trả **lỗi xác thực tổng quát**, chẳng hạn HTTP 401 theo hợp đồng API, tránh nói “key ID này có tồn tại nhưng secret sai”. Điều này giảm khả năng dò xem ID nào đang hoạt động.
+Cases where `keyId` does not exist, the key is disabled/revoked, or the signature is wrong should generally return a **generic authentication error**, such as HTTP 401 per the API contract, avoiding messages like “this key ID exists but the secret is wrong.” This reduces the ability to probe which IDs are active.
 
-Lỗi 403 thường dành cho trường hợp **đã xác thực** nhưng principal không có quyền thực hiện hành động cụ thể. Cần giới hạn tốc độ và quan sát lưu lượng bất thường; thông báo lỗi đồng nhất không tự ngăn được key enumeration qua timing hoặc hành vi hệ thống.
+HTTP 403 is typically reserved for cases that are **authenticated** but where the principal lacks permission for the specific action. Apply rate limiting and monitor anomalous traffic; uniform error messages alone do not prevent key enumeration via timing or system behavior.
 
-### 5.2. Tìm khóa bằng ID khác với cấp quyền cho ID
+### 5.2. Looking Up a Key by ID Is Different from Authorizing That ID
 
-Giả sử request gửi `X-Key-Id: kid_partner_A_v2` và HMAC hợp lệ, nhưng body chứa:
+Suppose a request sends `X-Key-Id: kid_partner_A_v2` with a valid HMAC, but the body contains:
 
 ~~~json
 {
@@ -230,11 +230,11 @@ Giả sử request gửi `X-Key-Id: kid_partner_A_v2` và HMAC hợp lệ, nhưn
 }
 ~~~
 
-Nếu key record ánh xạ đến `tenant-A`, server **phải đối chiếu** việc cập nhật order B với quyền thuộc tenant A. Chữ ký chỉ chứng minh request được tạo bằng secret của credential A; không chứng minh principal A được phép thao tác trên tài nguyên của B.
+If the key record maps to `tenant-A`, the server **must check** updating order B against permissions belonging to tenant A. The signature only proves the request was generated with credential A's secret; it does not prove principal A is allowed to act on B's resources.
 
-## 6. Key registry: metadata cần lưu
+## 6. Key Registry: Metadata to Store
 
-Một key record thực tế có thể có cấu trúc logic:
+A practical key record may have the logical structure:
 
 ~~~yaml
 keyId: kid_y7QgB0Xvsd4pK2mn
@@ -253,27 +253,27 @@ allowedActions:
   - orders:read
 ~~~
 
-Đây là **mẫu thiết kế**, không phải cấu hình production đầy đủ hoặc secret thật. `secretRef` là đường dẫn/tham chiếu tới kho bảo mật, không phải secret và không được client gửi. Server nên kiểm tra tính hợp lệ của metadata và bảo vệ quyền đọc/ghi registry.
+This is a **design template**, not a complete production configuration or real secret. `secretRef` is a path/reference to a secure store, not the secret itself, and is never sent by the client. The server should validate metadata integrity and protect read/write permissions on the registry.
 
-| Field | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| `keyId` | Khóa tra cứu chính xác |
-| `clientId` / `principalId` | Gắn credential với consumer/workload được quản lý |
-| `tenantId` | Ràng buộc tenant/phạm vi dữ liệu tại phía server |
-| `audience`, `environment` | Không dùng khóa nhầm API/đích hoặc môi trường |
-| `algorithm` | Thuật toán do server kiểm soát; không để client tự chọn `alg=none` |
-| `secretRef` | Nguồn lấy secret có kiểm soát; không lộ secret qua log hay response |
-| `status`, `notBefore`, `acceptUntil` | Quản lý hiệu lực, thời gian chuyển tiếp và thu hồi |
-| `allowedActions` | Dữ liệu đầu vào cho phân quyền; có thể được quản lý trong hệ thống ACL/RBAC riêng |
-| Audit metadata | Thời điểm cấp, người/ứng dụng cấp, lần dùng gần nhất; hỗ trợ điều tra và rotation |
+| `keyId` | Exact-match lookup key |
+| `clientId` / `principalId` | Links credential to a managed consumer/workload |
+| `tenantId` | Binds tenant/data scope on the server side |
+| `audience`, `environment` | Prevents using keys against the wrong API/target or environment |
+| `algorithm` | Server-controlled algorithm; never let clients choose `alg=none` |
+| `secretRef` | Controlled source for fetching the secret; never leak secret in logs or responses |
+| `status`, `notBefore`, `acceptUntil` | Manages validity, transition periods, and revocation |
+| `allowedActions` | Input for authorization; may be managed in a separate ACL/RBAC system |
+| Audit metadata | Issuance timestamp, issuing actor/app, last-used time; supports investigation and rotation |
 
-Trạng thái thường dùng: `ACTIVE`, `RETIRING` (vẫn chấp nhận xác minh trong giai đoạn chuyển tiếp có thời hạn), `REVOKED` và `EXPIRED`. Tên trạng thái có thể khác theo hệ thống, nhưng ngữ nghĩa phải nhất quán và không được coi khóa revoked là hợp lệ chỉ vì HMAC khớp.
+Common statuses: `ACTIVE`, `RETIRING` (still accepted for verification during a bounded transition period), `REVOKED`, and `EXPIRED`. Status names may vary by system, but semantics must be consistent and a revoked key must never be treated as valid merely because the HMAC matches.
 
-### 6.1. Chỉ một nơi quyết định principal
+### 6.1. Only One Place Decides the Principal
 
-Client có thể gửi cả `X-Client-Id: partner-orders-A` để quan sát hoặc routing, nhưng giá trị đó không nên được coi là principal chỉ vì nó xuất hiện trong header.
+A client might also send `X-Client-Id: partner-orders-A` for observability or routing, but that value must not be treated as the principal merely because it appears in a header.
 
-Một trình tự đúng là:
+A proper sequence is:
 
 ~~~text
 request.keyId
@@ -284,23 +284,23 @@ request.keyId
   -> authorize(principal, request.action, request.resource)
 ~~~
 
-Giá trị `keyRecord.principalId` đến từ hệ thống quản lý khóa đã được bảo vệ. Đây là điểm nối **authentication** và **authorization**.
+`keyRecord.principalId` comes from a protected key management system. This is the link between **authentication** and **authorization**.
 
-### 6.2. Caching key record có lợi và có rủi ro
+### 6.2. Benefits and Risks of Caching Key Records
 
-Tra cứu registry/secret manager trên mọi request có thể tốn độ trễ. Cache giúp giảm tải nhưng cần:
+Querying the registry/secret manager on every request can add latency. Caching reduces load, but requires:
 
-- Key cache theo **đúng `keyId` và namespace**; tránh trộn production với staging hoặc audience khác.
-- TTL ngắn hoặc cơ chế push invalidation đối với trạng thái/khóa bị thu hồi.
-- Không cache quyết định “khóa hợp lệ vĩnh viễn”; cần đánh giá hiệu lực tại thời điểm xử lý.
-- Không ghi secret vào debug dump; quản lý vòng đời và quyền truy cập cache.
-- Không phục hồi sai khóa khi cache miss: chính sách lỗi phải rõ ràng, nhất là khi registry tạm mất kết nối.
+- Keying the cache by **exact `keyId` and namespace**; avoid mixing production with staging or other audiences.
+- Short TTLs or push-invalidation mechanisms for revoked statuses/keys.
+- Never caching a “key is valid forever” decision; evaluate validity at request-processing time.
+- Never writing secrets into debug dumps; manage cache lifecycle and access permissions.
+- Never falling back to the wrong key on a cache miss: failure policies must be explicit, especially when the registry is temporarily unreachable.
 
-**Ví dụ:** Khóa bị thu hồi ở registry lúc 10:00 nhưng verifier còn giữ record `ACTIVE` trong cache đến 10:30; request đã ký bằng khóa bị thu hồi có thể vẫn được chấp nhận trong khoảng đó. Sự cố này thuộc **tính nhất quán của trạng thái khóa**, không thuộc độ mạnh HMAC.
+**Example:** A key is revoked in the registry at 10:00, yet the verifier keeps an `ACTIVE` record in cache until 10:30; requests signed with the revoked key might still be accepted during that interval. This incident stems from **key-state consistency**, not HMAC strength.
 
-## 7. Java: sử dụng key ID trong bước kiểm tra chữ ký
+## 7. Java: Using Key ID in Signature Verification
 
-Đoạn code dưới đây minh họa cách verifier nhận `keyId`, tra cứu đúng secret, kiểm tra tình trạng credential và HMAC bằng JCA. Dùng Java 17+ để có `record`. Trong sản phẩm thật, `KeyRegistry` cần kết nối kho khóa tin cậy và áp dụng bảo vệ cache/secret phù hợp.
+The code below illustrates how a verifier accepts `keyId`, looks up the right secret, checks credential state, and verifies HMAC using JCA. It uses Java 17+ for `record`. In production, `KeyRegistry` must connect to a trusted key store with appropriate cache/secret protections.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -319,7 +319,7 @@ public final class HmacKeyIdVerifier {
 
     private HmacKeyIdVerifier() {}
 
-    // secretKey phải lấy từ secret manager/kho khóa do server quản lý.
+    // secretKey must come from a server-managed secret manager/key store.
     public record KeyRecord(
             String keyId,
             String principalId,
@@ -333,7 +333,7 @@ public final class HmacKeyIdVerifier {
         Optional<KeyRecord> findExact(String keyId);
     }
 
-    // Mới xác nhận chữ ký và credential, CHƯA xử lý nonce hay authorization.
+    // Confirms only signature and credential; does NOT yet handle nonce or authorization.
     public record SignatureMatch(String principalId, String keyId) {}
 
     public static Optional<SignatureMatch> verifySignature(
@@ -351,7 +351,7 @@ public final class HmacKeyIdVerifier {
             return Optional.empty();
         }
 
-        // Exact lookup, không thử lần lượt toàn bộ secret trong hệ thống.
+        // Exact lookup; never try every secret in the system sequentially.
         Optional<KeyRecord> lookup = registry.findExact(presentedKeyId);
         if (lookup.isEmpty()) {
             return Optional.empty();
@@ -373,7 +373,7 @@ public final class HmacKeyIdVerifier {
             return Optional.empty();
         }
 
-        // HMAC-SHA256 luôn có 32 byte. Chốt dạng Base64URL không padding.
+        // HMAC-SHA256 is always 32 bytes. Enforce unpadded Base64URL.
         if (supplied.length != 32
                 || !Base64.getUrlEncoder().withoutPadding()
                         .encodeToString(supplied).equals(presentedSignature)) {
@@ -392,7 +392,7 @@ public final class HmacKeyIdVerifier {
                 key.principalId(), key.keyId()));
     }
 
-    // Ví dụ phía client, khi canonicalRequest đã được tạo đúng contract:
+    // Client-side example, when canonicalRequest has been built per contract:
     public static String sign(byte[] canonicalRequest, SecretKey clientSecret)
             throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
@@ -403,19 +403,19 @@ public final class HmacKeyIdVerifier {
 }
 ~~~
 
-**Giới hạn cố ý của đoạn code:**
+**Intentional limitations of the snippet:**
 
-1. `canonicalRequest` phải chứa `keyId`, method, URI, những header/body cần thiết, timestamp/nonce và audience theo **hợp đồng ký đã chốt**. Đoạn code không tự xây canonical request.
-2. `verifySignature` chưa kiểm tra timestamp trong cửa sổ, chưa ghi nonce vào kho chống replay và chưa kiểm tra scope/resource. Kết quả `SignatureMatch` là một **kết quả kiểm tra MAC**, chưa phải quyết định chấp nhận request nghiệp vụ.
-3. Caller phải từ chối request có nhiều header cùng tên/giá trị mơ hồ; phải hoàn thành kiểm tra freshness, nonce nguyên tử, authorization trước khi gọi business handler.
-4. Lỗi “không tìm thấy key ID”, “secret không khớp”, “khóa đã thu hồi” cần được ánh xạ thành lỗi xác thực bên ngoài phù hợp và không tiết lộ chi tiết.
-5. Dùng secret được sinh an toàn và `SecretKey` đúng thuật toán; mã minh họa không giải quyết bài toán cấp phát, lưu trữ hay rotate secret.
+1. `canonicalRequest` must include `keyId`, method, URI, required headers/body, timestamp/nonce, and audience per the **agreed signing contract**. This code does not construct the canonical request itself.
+2. `verifySignature` does not yet check whether the timestamp is within the window, write the nonce to an anti-replay store, or check scopes/resources. `SignatureMatch` is a **MAC check result**, not a decision to accept the business request.
+3. Callers must reject requests with multiple same-named headers or ambiguous values; they must complete freshness, atomic nonce, and authorization checks before invoking the business handler.
+4. Errors like “key ID not found,” “secret mismatch,” and “key revoked” must map to appropriate external authentication errors without leaking details.
+5. Use securely generated secrets and properly typed `SecretKey` instances; the sample code does not address secret provisioning, storage, or rotation.
 
-> Chú ý: `String.getBytes(StandardCharsets.UTF_8)` phù hợp khi contract ký **canonical text UTF-8**; với body, cần tính digest từ **đúng raw bytes đã được hợp đồng ký định nghĩa**, không từ JSON serialize lại.
+> Note: `String.getBytes(StandardCharsets.UTF_8)` is suitable when the contract signs **UTF-8 canonical text**; for the body, compute the digest over the **exact raw bytes defined by the signing contract**, not re-serialized JSON.
 
-### 7.1. Luồng gọi hai bước sau khi kiểm tra MAC
+### 7.1. Two-Step Call Flow After MAC Verification
 
-Pseudocode tích hợp làm rõ nơi tạo principal:
+Integration pseudocode highlighting where the principal is created:
 
 ~~~text
 keyId = parseExactlyOneHeader("X-Key-Id")
@@ -428,7 +428,7 @@ match = verifySignature(keyId, signature, canonicalBytes, audience)
 if match == NONE:
     return 401 generic_authentication_failed
 
-# Chỉ request đã được MAC xác minh mới chiếm không gian nonce.
+# Only MAC-verified requests may consume nonce space.
 if !nonceStore.putIfAbsent(audience, match.keyId, nonce, ttl):
     return reject_replay
 
@@ -439,45 +439,45 @@ if !authorizer.can(principal, action, resource, tenant):
 return businessHandler.executeWithIdempotency(request, principal)
 ~~~
 
-Timestamp phải được kiểm tra theo đơn vị và cửa sổ đã công bố. Nonce phải được lưu **atomically trên kho chia sẻ giữa các instance**. TTL cần che phủ toàn bộ khoảng thời gian timestamp còn có thể hợp lệ; nếu dùng cửa sổ `±5 phút`, không mặc định rằng TTL 5 phút từ lần nhận đầu luôn đủ. Với request có tác động tài chính, idempotency cần được xử lý riêng.
+Timestamps must be verified according to the published units and window. Nonces must be stored **atomically in a store shared across instances**. The TTL must cover the entire interval during which a timestamp could still be valid; with a `±5 minute` window, do not assume a 5-minute TTL from first receipt is always sufficient. For requests with financial impact, idempotency must be handled separately.
 
-## 8. Key rotation: một client có nhiều key ID
+## 8. Key Rotation: One Client with Multiple Key IDs
 
-Key rotation là trường hợp điển hình nhất thể hiện vì sao `clientId` và `keyId` cần tách nhau. Trong một khoảng chuyển tiếp, **hai credential khác nhau** có thể đều ánh xạ tới một principal.
+Key rotation is the clearest illustration of why `clientId` and `keyId` must be separate. During a transition window, **two different credentials** may both map to the same principal.
 
 ~~~mermaid
 flowchart TB
     P[Principal: partner-orders-A]
-    P --> OLD[Key ID cũ: kid_A_v1]
-    P --> NEW[Key ID mới: kid_A_v2]
+    P --> OLD[Old Key ID: kid_A_v1]
+    P --> NEW[New Key ID: kid_A_v2]
     OLD --> OS[Secret v1, RETIRING]
     NEW --> NS[Secret v2, ACTIVE]
 ~~~
 
-### 8.1. Quy trình chuyển khóa không gián đoạn
+### 8.1. Zero-Downtime Key Transition Procedure
 
-1. **Cấp credential mới:** tạo secret mới và `keyId = kid_A_v2`; giữ `kid_A_v1` ở trạng thái còn chấp nhận xác minh trong khoảng overlap có giới hạn.
-2. **Cấu hình registry:** cả hai ID trỏ tới cùng principal/audience phù hợp nhưng khác secret; server xác minh theo ID nhận được.
-3. **Phân phối secret mới an toàn:** cập nhật client để dùng `kid_A_v2` cùng secret v2. Request cũ đang trên đường truyền vẫn có thể dùng v1.
-4. **Quan sát chuyển đổi:** đo lưu lượng theo ID (trong hệ thống nội bộ), đảm bảo các instance/region nhất quán và không còn client cần v1.
-5. **Thu hồi ID cũ:** đặt `kid_A_v1` thành `REVOKED` hoặc hết `acceptUntil`; vô hiệu hóa cache và ngăn mọi instance chấp nhận nó.
-6. **Dọn trạng thái đúng quy trình:** ngừng phân phối/cho phép dùng secret v1, lưu audit theo retention policy, theo dõi lỗi sau chuyển đổi.
+1. **Provision new credential:** generate a new secret and `keyId = kid_A_v2`; keep `kid_A_v1` in a state still accepted for verification during a bounded overlap period.
+2. **Configure registry:** both IDs point to the same matching principal/audience but have different secrets; the server verifies according to the received ID.
+3. **Distribute new secret securely:** update the client to use `kid_A_v2` with secret v2. In-flight older requests may still use v1.
+4. **Observe transition:** measure traffic by ID (internally), ensuring all instances/regions are consistent and no client still needs v1.
+5. **Revoke old ID:** set `kid_A_v1` to `REVOKED` or let `acceptUntil` expire; invalidate caches and block every instance from accepting it.
+6. **Clean up state properly:** stop distributing/allowing secret v1, retain audit records per retention policy, and monitor errors post-switchover.
 
-Không nên thực hiện rotation bằng cách **ghi secret mới đè lên cùng một `keyId`**. Làm vậy khiến client không biết đang dùng phiên bản nào, cache verifier có thể lệch, việc truy vết và rollback khó kiểm soát.
+Do not perform rotation by **overwriting a new secret onto the same `keyId`**. Doing so leaves clients unsure which version is active, can desynchronize verifier caches, and makes tracing and rollback hard to control.
 
-**Ngoại lệ sự cố:** Nếu nghi secret đã bị lộ, không duy trì overlap thông thường để giữ tương thích. Cần ưu tiên thu hồi khóa bị nghi xâm phạm, chấp nhận gián đoạn có kiểm soát khi cần và điều tra những request đã được ký bằng credential đó.
+**Incident exception:** If a secret is suspected of compromise, do not maintain a routine overlap for compatibility. Prioritize revoking the suspected compromised key, accepting controlled disruption if needed, and auditing requests signed with that credential.
 
-### 8.2. Những trường hợp rotation cần chú ý
+### 8.2. Rotation Edge Cases to Watch
 
-- **Nhiều instance verifier:** mỗi instance phải cập nhật status và secret ref đồng bộ; nếu vùng A nhận v2 còn vùng B chưa nhận, request sẽ lỗi thất thường.
-- **Nhiều client instance:** một số client vẫn ký bằng v1 sau khi phiên bản khác đã chuyển v2; nên theo dõi ID sử dụng để quyết định khi nào đóng overlap.
-- **Nonce namespace:** nếu namespace theo `keyId` thì v1 và v2 có hai tập nonce độc lập. Điều này phù hợp vì chữ ký dùng khóa khác, nhưng **idempotency nghiệp vụ** phải được ràng buộc theo operation/principal để không xử lý trùng khi retry qua các key version.
-- **Phân quyền theo principal:** quyền của partner không tự mở rộng khi cấp v2; việc tăng/giảm quyền là quyết định chính sách riêng.
-- **Thu hồi tức thì:** cần dự liệu độ trễ invalidation cache và phương án fail closed ở những API nhạy cảm.
+- **Multiple verifier instances:** every instance must synchronize status and secret references; if region A has v2 while region B does not, requests will fail intermittently.
+- **Multiple client instances:** some clients may still sign with v1 after others have switched to v2; monitor ID usage to decide when to close the overlap.
+- **Nonce namespace:** if namespaced by `keyId`, v1 and v2 have independent nonce sets. This makes sense since signatures use different keys, but **business idempotency** must be bound to operation/principal so retries across key versions do not execute twice.
+- **Principal-based authorization:** a partner's permissions do not automatically expand when v2 is issued; granting or reducing permissions is a separate policy decision.
+- **Immediate revocation:** plan for cache invalidation lag and fail-closed behavior on sensitive APIs.
 
-## 9. Key ID qua reverse proxy và API gateway
+## 9. Key IDs Across Reverse Proxies and API Gateways
 
-Trong hệ thống nhiều tầng, client có thể gửi `X-Key-Id` đến load balancer, WAF, API gateway rồi mới tới service xác minh HMAC.
+In multi-tier systems, clients may send `X-Key-Id` to a load balancer, WAF, or API gateway before reaching the HMAC verification service.
 
 ~~~mermaid
 flowchart LR
@@ -486,87 +486,87 @@ flowchart LR
     SV --> APP[Application]
 ~~~
 
-Rủi ro đặc thù với `keyId`:
+Risks specific to `keyId`:
 
-| Tình huống | Hậu quả | Cách xử lý |
+| Scenario | Consequence | Mitigation |
 | --- | --- | --- |
-| Gateway xóa header `X-Key-Id` | Backend không tìm được khóa | Đảm bảo forward chính xác header đã được định nghĩa |
-| Gateway gộp header trùng | Gateway/backend có thể diễn giải key ID khác nhau | Từ chối header trùng hoặc mơ hồ ngay tại biên |
-| Gateway sửa tên hoặc giá trị ID | Canonical request sai, chữ ký không khớp | Xác minh cùng biểu diễn, không tự đổi case giá trị ID |
-| Gateway kiểm tra HMAC rồi truyền `X-Principal` | Backend có thể bị giả mạo principal nếu client tự gửi header đó | Gateway xóa header principal do client cung cấp; truyền danh tính qua kênh tin cậy |
-| Mỗi service dùng kho khóa riêng nhưng trùng ID | Lookup có thể nhầm audience/namespace | Ràng buộc service ID/audience và namespace của key record |
-| Retry sau gateway | Nonce trùng hoặc nghiệp vụ xử lý trùng | Thiết kế retry tạo request mới và idempotency riêng |
-| Gateway cache metadata khóa cũ | Khóa đã thu hồi vẫn được chấp nhận | Invalidation/TTL và policy thu hồi thống nhất |
+| Gateway strips the `X-Key-Id` header | Backend cannot find the key | Ensure defined headers are forwarded accurately |
+| Gateway merges duplicate headers | Gateway/backend may interpret key ID differently | Reject duplicate or ambiguous headers right at the edge |
+| Gateway alters ID name or value | Canonical request breaks; signature fails | Verify identical representation; never auto-alter ID value casing |
+| Gateway verifies HMAC then passes `X-Principal` | Backend could suffer principal spoofing if client injects that header | Gateway strips client-supplied principal headers; passes identity over a trusted channel |
+| Each service has its own key store with colliding IDs | Lookup may confuse audience/namespace | Bind service ID/audience and key record namespace |
+| Retries behind gateway | Duplicate nonce or duplicate business processing | Design retries to create new requests and use separate idempotency |
+| Gateway caches stale key metadata | Revoked keys continue to be accepted | Consistent invalidation/TTL and revocation policies |
 
-Nếu **gateway** trực tiếp xác minh HMAC, backend cần được bảo vệ khỏi kết nối ngoài trực tiếp và không được tin header danh tính do người gọi tự khai. Nếu **backend** là verifier, contract canonicalization phải tính đến mọi phép rewrite method, path, query, header/body của gateway.
+If the **gateway** verifies HMAC directly, the backend must be protected from direct external connections and must never trust caller-asserted identity headers. If the **backend** is the verifier, the canonicalization contract must account for every method, path, query, header/body rewrite performed by the gateway.
 
-Kiểm thử phải đi qua **đường HTTP thực** với cấu hình proxy/gateway đang dùng. Unit test tra cứu ID trong một `Map` đơn giản không đủ để phát hiện header duplication hoặc khác biệt path decoding.
+Testing must traverse the **real HTTP path** with the active proxy/gateway configuration. Unit tests looking up an ID in a simple `Map` are not enough to catch header duplication or path decoding differences.
 
-## 10. Những lỗi bảo mật thường gặp
+## 10. Common Security Mistakes
 
-### 10.1. Coi key ID là bằng chứng xác thực
+### 10.1. Treating Key ID as Proof of Authentication
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 String keyId = request.getHeader("X-Key-Id");
 String principal = keyRegistry.findExact(keyId).get().principalId();
-processRequestAs(principal); // Chưa xác minh HMAC!
+processRequestAs(principal); // HMAC not verified yet!
 ~~~
 
-Bất kỳ ai biết một ID đều có thể tự gửi ID đó. Đúng ra server phải kiểm tra toàn bộ điều kiện xác thực rồi mới tạo principal.
+Anyone who knows an ID can send that ID themselves. Instead, the server must verify all authentication conditions before creating a principal.
 
-### 10.2. Cho client chỉ định thuật toán hoặc nguồn secret
+### 10.2. Letting Clients Specify the Algorithm or Secret Source
 
-Không dùng các input như `X-Alg: none`, `secretUrl`, `secretPath` hoặc `X-Client-Scope: admin` làm chính sách trực tiếp. Key record server-side quyết định thuật toán, secret, audience và quyền. Nhập `keyId` phải không dẫn tới xây đường dẫn file tùy ý hoặc truy vấn không tham số hóa.
+Never treat inputs like `X-Alg: none`, `secretUrl`, `secretPath`, or `X-Client-Scope: admin` as direct policy. Server-side key records determine algorithm, secret, audience, and permissions. `keyId` input must never lead to arbitrary file path construction or unparameterized queries.
 
-### 10.3. Dùng chung một secret cho toàn bộ client
+### 10.3. Sharing One Secret Across All Clients
 
-Nếu A và B dùng chung secret, chữ ký đúng không chứng minh client nào thực sự gửi request; một client bị xâm phạm có thể giả mạo client còn lại nếu thiết kế principal không phân biệt. Tốt hơn là cấp **credential riêng** theo consumer, môi trường và audience.
+If A and B share one secret, a valid signature does not prove which client actually sent the request; a compromised client can impersonate the other if principal design does not separate them. It is far better to issue **dedicated credentials** per consumer, environment, and audience.
 
-### 10.4. Tra khóa theo thứ tự cho đến khi HMAC khớp
+### 10.4. Scanning Keys Sequentially Until an HMAC Matches
 
-Với hàng nghìn khóa, cách “thử hết secret đến khi khớp” làm tăng tải, không minh bạch về principal và khó kiểm soát trạng thái bị thu hồi. `keyId` cho phép **tra cứu một credential cụ thể**. Với key không tồn tại, server trả lỗi xác thực chung và áp dụng rate limiting; tránh để quá trình dò ID thành kênh tiêu tốn tài nguyên.
+With thousands of keys, “try every secret until one matches” increases load, obscures principal identity, and makes revocation status hard to control. `keyId` enables **single-credential lookup**. For nonexistent keys, return a generic authentication error and apply rate limiting to prevent ID probing from becoming a resource-exhaustion vector.
 
-### 10.5. Cho client tự chọn key ID hoặc tenant để nâng quyền
+### 10.5. Letting Clients Choose Key IDs or Tenants to Escalate Privileges
 
-Một API tạo credential mà không kiểm tra quyền có thể cho consumer A cấp ID hoặc principal mapping dưới tên B. Hệ thống cấp phát credential phải kiểm tra quyền chủ sở hữu trước khi tạo record; verifier không được quyết định tenant từ prefix tự khai.
+A credential creation API without ownership checks could allow consumer A to issue IDs or principal mappings under B's name. Credential provisioning systems must verify ownership before creating records; the verifier must never infer tenants from self-declared prefixes.
 
-### 10.6. Để danh tính sau gateway bị giả mạo
+### 10.6. Allowing Post-Gateway Identity Spoofing
 
-Nếu gateway truyền `X-Authenticated-Client` nhưng không xóa giá trị client gửi từ Internet, backend có thể nhận header giả. Header danh tính nội bộ chỉ đáng tin khi do thành phần xác thực **được tin cậy** thiết lập và ranh giới kết nối được bảo vệ.
+If a gateway forwards `X-Authenticated-Client` without stripping values sent by internet clients, the backend can receive forged headers. Internal identity headers are trustworthy only when set by a **trusted** authentication component across a protected connection boundary.
 
-## 11. Bộ kiểm thử key identifier
+## 11. Key Identifier Test Suite
 
-Một hệ thống tốt cần kiểm thử đồng thời **key lookup, HMAC, state, replay, authorization và đường đi gateway**.
+A solid system tests **key lookup, HMAC, state, replay, authorization, and gateway traversal** together.
 
-| Ca kiểm thử | Đầu vào / thao tác | Kết quả kỳ vọng |
+| Test Case | Input / Action | Expected Outcome |
 | --- | --- | --- |
-| Key hợp lệ | `keyId` tồn tại, secret đúng, ký canonical request đúng | Xác minh chữ ký thành công; tiếp tục freshness/nonce/quyền |
-| Key ID không tồn tại | Dùng ID ngẫu nhiên không có trong registry | Lỗi xác thực tổng quát; không lộ dữ liệu key |
-| ID đúng, signature sai | Client khai ID có thật nhưng không biết secret | Bị từ chối, không tạo principal |
-| Đổi ID sau khi ký | Ký với v1 rồi đổi header sang v2 | Bị từ chối |
-| Thiếu key ID | Không gửi header | Bị từ chối theo contract |
-| Header ID trùng | Hai `X-Key-Id` khác nhau hoặc trùng nhau | Bị từ chối vì request mơ hồ |
-| ID chứa CR/LF, quá dài | Input sai format hoặc quá giới hạn | Bị từ chối sớm, tránh log injection/tải lookup |
-| Chênh chữ hoa/thường | Thay case của **giá trị** key ID | Không tự chuẩn hóa nhầm sang credential khác |
-| Key đã thu hồi | HMAC hợp lệ bằng secret cũ | Bị từ chối theo trạng thái key |
-| Key chưa tới hạn / hết hạn | Request trước `notBefore` hoặc sau `acceptUntil` | Bị từ chối |
-| Sai audience | Key chỉ dùng cho orders API gọi billing API | Bị từ chối |
-| Khóa v1 và v2 overlap | Hai ID khác nhau, đều đang hiệu lực | Mỗi ID xác minh bằng đúng secret của mình |
-| Chuyển rotation xong | Dùng v1 sau khi revoked | Bị từ chối trên mọi node |
-| Cache credential cũ | Thu hồi key trong khi verifier có cache | Không chấp nhận vượt quá chính sách thu hồi |
-| Timestamp cũ/nonce lặp | Chữ ký đúng nhưng timestamp hết hạn hoặc nonce đã dùng | Bị từ chối replay/freshness |
-| Đúng HMAC, sai tenant | Principal A thao tác resource tenant B | Lỗi phân quyền, không xử lý nghiệp vụ |
-| Gateway lược bỏ/đổi header | Request đi qua proxy thực | Từ chối/đúng hành vi đã định nghĩa, không xác minh nhầm |
-| Client tự gửi principal header | Chèn `X-Authenticated-Client: admin` | Không ảnh hưởng principal thực sự do verifier tạo |
-| Key enumeration | Thử nhiều `keyId` tồn tại/không tồn tại | Response không tiết lộ trạng thái chi tiết; rate limit hoạt động |
+| Valid key | `keyId` exists, secret matches, canonical request properly signed | Signature verification succeeds; proceed to freshness/nonce/authorization |
+| Nonexistent key ID | Use a random ID absent from registry | Generic authentication error; leak no key metadata |
+| Valid ID, wrong signature | Client claims real ID without knowing secret | Rejected; no principal created |
+| Swap ID after signing | Sign with v1 then change header to v2 | Rejected |
+| Missing key ID | Omit header | Rejected per contract |
+| Duplicate ID headers | Two different or identical `X-Key-Id` headers | Rejected as ambiguous request |
+| ID contains CR/LF or exceeds length | Malformed or oversized input | Rejected early, preventing log injection/lookup load |
+| Case mismatch | Change case of key ID **value** | Do not silently normalize onto another credential |
+| Revoked key | Valid HMAC using old secret | Rejected based on key status |
+| Not-yet-valid / expired key | Request before `notBefore` or after `acceptUntil` | Rejected |
+| Wrong audience | Key scoped only to orders API calling billing API | Rejected |
+| Overlapping v1 and v2 keys | Two distinct IDs, both active | Each ID verifies with its own exact secret |
+| Rotation complete | Use v1 after revocation | Rejected across all nodes |
+| Stale credential cache | Revoke key while verifier holds cache | Never accepted beyond revocation policy |
+| Stale timestamp / repeated nonce | Valid signature but expired timestamp or reused nonce | Rejected by replay/freshness checks |
+| Valid HMAC, wrong tenant | Principal A acts on tenant B resource | Authorization error; no business execution |
+| Gateway strips/alters headers | Request traverses real proxy | Rejected or matches defined behavior; never mis-verified |
+| Client injects principal header | Insert `X-Authenticated-Client: admin` | Has no effect on actual verifier-created principal |
+| Key enumeration | Probe many existing/nonexistent `keyId`s | Responses do not reveal detailed state; rate limiting triggers |
 
-Một bộ test tích hợp nên kiểm tra cả raw HTTP headers, case tên header, HTTP/2 khi dùng, canonical bytes đã ký, metadata registry và handler thực sự được gọi. Mục đích là khẳng định **chính credential đã được xác minh** mới được dùng cho quyết định quyền.
+An integration test suite should inspect raw HTTP headers, header name casing, HTTP/2 when used, signed canonical bytes, registry metadata, and which handler actually executes. The goal is to confirm that **only the verified credential** informs authorization decisions.
 
-## 12. Tình huống thực hành: đối tác thanh toán đổi khóa
+## 12. Practice Scenario: Payment Partner Rotates Keys
 
-Hệ thống nhận callback thanh toán từ `merchant-A`. Ban đầu merchant dùng:
+A system receives payment callbacks from `merchant-A`. Initially the merchant uses:
 
 ~~~text
 clientId: merchant-A
@@ -577,47 +577,47 @@ tenant: merchant-A
 audience: payment-webhook
 ~~~
 
-Khi tới kỳ rotation, server phát hành thêm `kid_ma_v2` và secret v2, cả hai trỏ tới cùng `svc-merchant-A` trong thời gian ngắn.
+At rotation time, the server issues `kid_ma_v2` and secret v2, both pointing to the same `svc-merchant-A` for a brief period.
 
-**Tình huống 1:** Merchant chưa cập nhật client, tiếp tục gửi `kid_ma_v1` với HMAC đúng trong thời gian overlap. Server có thể chấp nhận nếu key v1 vẫn còn hiệu lực, timestamp và nonce hợp lệ, đồng thời callback đúng tenant/scope.
+**Scenario 1:** The merchant has not updated its client yet and continues sending `kid_ma_v1` with a valid HMAC during the overlap period. The server can accept it if key v1 is still active, timestamp and nonce are valid, and the callback matches tenant/scope.
 
-**Tình huống 2:** Một attacker biết `kid_ma_v2` nhưng không có secret v2. Họ tự gửi request với ID này. Tra cứu ID thành công nhưng chữ ký không hợp lệ: server phải từ chối.
+**Scenario 2:** An attacker learns `kid_ma_v2` without secret v2 and sends a request with this ID. ID lookup succeeds, but the signature fails: the server must reject it.
 
-**Tình huống 3:** Merchant ký đúng bằng v2 nhưng yêu cầu cập nhật giao dịch của `merchant-B`. Authentication thành công, authorization thất bại.
+**Scenario 3:** The merchant signs properly with v2 but asks to update a transaction belonging to `merchant-B`. Authentication succeeds, authorization fails.
 
-**Tình huống 4:** Sau khi v1 bị thu hồi, client còn cache v1 và gửi signed request hợp lệ về mặt HMAC. Server phải từ chối vì **khóa đã mất hiệu lực**; đổi key ID là một phần của quy trình cấp quyền và thu hồi, không chỉ là phép toán mật mã.
+**Scenario 4:** After v1 is revoked, the client still caches v1 and sends an HMAC-valid signed request. The server must reject it because **the key is no longer valid**; rotating key IDs is part of authorization and revocation lifecycle, not just cryptography.
 
-**Tình huống 5:** Gateway retry lại callback với cùng timestamp/nonce. Nếu bản đầu đã đi qua nonce gate, bản sau phải bị từ chối replay. Nếu merchant tạo callback mới với nonce mới, nghiệp vụ vẫn phải dùng event ID/idempotency để tránh tác động lặp.
+**Scenario 5:** The gateway retries the callback with the same timestamp/nonce. If the first attempt passed the nonce gate, the retry must be rejected as a replay. If the merchant generates a new callback with a new nonce, business logic must still use event ID/idempotency to avoid duplicate side effects.
 
-### Câu hỏi thực hành
+### Practice Questions
 
-1. Vì sao `keyId` biết được không đồng nghĩa biết secret?  
-   *Gợi ý:* ID phục vụ tra cứu bản ghi; tạo HMAC hợp lệ cần secret.
-2. Vì sao hai key ID v1/v2 nên ánh xạ tới cùng principal khi rotation bình thường?  
-   *Gợi ý:* Danh tính consumer không tự thay đổi cùng phiên bản credential.
-3. Nếu đổi `X-Key-Id` làm chữ ký không khớp, có cần ký key ID trong canonical request nữa không?  
-   *Gợi ý:* Nên có để ràng buộc tường minh credential identity và loại bỏ nhập nhằng protocol.
-4. Server xác minh HMAC thành công có được bỏ qua kiểm tra tenant không?  
-   *Gợi ý:* Không, authentication và authorization là hai quyết định khác nhau.
-5. Một gateway đang gửi hai giá trị `X-Key-Id` tới backend. Nên làm gì?  
-   *Gợi ý:* Từ chối request mơ hồ và thống nhất parsing tại biên.
-6. Điều gì xảy ra nếu server thu hồi key nhưng cache verifier chưa được cập nhật?  
-   *Gợi ý:* Hệ thống có thể tiếp tục nhận request đã ký bằng secret cũ; cần chính sách invalidation/TTL phù hợp.
+1. Why does knowing `keyId` not imply knowing the secret?  
+   *Hint:* The ID is for record lookup; computing a valid HMAC requires the secret.
+2. Why should key IDs v1 and v2 map to the same principal during normal rotation?  
+   *Hint:* Consumer identity does not change merely because credential versions change.
+3. If swapping `X-Key-Id` already breaks the signature, is signing key ID in the canonical request still necessary?  
+   *Hint:* Yes, to explicitly bind credential identity and eliminate protocol ambiguity.
+4. Once the server verifies the HMAC successfully, can it skip tenant checks?  
+   *Hint:* No; authentication and authorization are two separate decisions.
+5. A gateway is forwarding two `X-Key-Id` values to the backend. What should be done?  
+   *Hint:* Reject the ambiguous request and unify parsing at the boundary.
+6. What happens if the server revokes a key while the verifier cache has not updated yet?  
+   *Hint:* The system may keep accepting requests signed with the old secret; proper invalidation/TTL policies are needed.
 
-## 13. Checklist khi thiết kế key identifier
+## 13. Key Identifier Design Checklist
 
-- [ ] `keyId` định danh chính xác một credential, không phải secret hay quyền.
-- [ ] Consumer được cấp ID và secret qua quy trình tin cậy; secret đủ ngẫu nhiên và bảo quản an toàn.
-- [ ] Có tách `clientId`, `keyId`, `principalId` và ánh xạ quản lý bởi server.
-- [ ] Key record có audience, environment, trạng thái, thời hạn và tham chiếu secret phù hợp.
-- [ ] Input `keyId` được giới hạn định dạng/độ dài, chỉ cho một giá trị, tra cứu exact match.
-- [ ] Hợp đồng canonical request phiên bản hóa và ký cả key ID cùng dữ liệu HTTP cần bảo vệ.
-- [ ] Chỉ dùng secret phía server được chọn bởi key record, không dùng secret do client tự khai.
-- [ ] Chưa tạo authenticated principal trước khi HMAC, timestamp, nonce và hiệu lực key được xác minh.
-- [ ] Authorization theo principal/action/resource/tenant được áp dụng trước xử lý nghiệp vụ.
-- [ ] Rotation tạo key ID mới, kiểm soát thời gian overlap và thu hồi ID cũ trên mọi node.
-- [ ] Key cache được giới hạn và có cách vô hiệu hóa nhanh khi credential bị thu hồi.
-- [ ] Proxy/gateway không biến đổi hoặc tin nhầm header ID/principal; có kiểm thử end-to-end.
-- [ ] Log, metric và lỗi xác thực không lộ secret hoặc trạng thái tồn tại của key cho caller.
+- [ ] `keyId` uniquely identifies one credential, not a secret or permission.
+- [ ] Consumers receive IDs and secrets via a trusted workflow; secrets have high randomness and are stored safely.
+- [ ] `clientId`, `keyId`, and `principalId` are separated, with mappings managed by the server.
+- [ ] Key records include audience, environment, status, validity period, and an appropriate secret reference.
+- [ ] `keyId` input is format/length-restricted, single-valued, and looked up via exact match.
+- [ ] The canonical request contract is versioned and signs both key ID and protected HTTP data.
+- [ ] Only server-side secrets selected by the key record are used, never client-supplied secrets.
+- [ ] No authenticated principal is created before HMAC, timestamp, nonce, and key validity are verified.
+- [ ] Authorization by principal/action/resource/tenant is enforced prior to business execution.
+- [ ] Rotation creates a new key ID, controls the overlap window, and revokes the old ID across all nodes.
+- [ ] Key caches are bounded and have fast invalidation when credentials are revoked.
+- [ ] Proxies/gateways do not alter or mistakenly trust ID/principal headers; end-to-end tests exist.
+- [ ] Logs, metrics, and authentication errors never expose secrets or key-existence state to callers.
 
-**Kết luận:** Trong mô hình HMAC client–server, `keyId` là điểm nối giữa **request do client gửi** và **credential do server quản lý**. Thiết kế tốt giúp verifier chọn đúng secret, hỗ trợ nhiều client/phiên bản khóa và truy vết chính xác. Tuy nhiên, key ID chỉ trở thành thông tin có ý nghĩa xác thực sau khi chữ ký, tính mới và trạng thái khóa được xác minh; quyền thực hiện hành động vẫn phải được server quyết định độc lập.
+**Conclusion:** In the HMAC client–server model, `keyId` is the bridge between the **client-sent request** and the **server-managed credential**. Good design lets the verifier select the exact secret, supports multiple clients/key versions, and enables accurate auditing. However, a key ID becomes meaningful authentication context only after the signature, freshness, and key state are verified; permission to act must still be decided independently by the server.

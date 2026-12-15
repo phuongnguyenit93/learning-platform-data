@@ -1,211 +1,211 @@
-# TLS nằm giữa application và transport như thế nào?
+# How Does TLS Sit Between Application and Transport?
 
-## 1. Vì sao cần một lớp bảo vệ giữa ứng dụng và đường truyền?
+## 1. Why Do We Need a Security Layer Between Application and Transport?
 
-Khi trình duyệt gửi yêu cầu đăng nhập đến một website, HTTP định nghĩa **nội dung** cần trao đổi (phương thức, đường dẫn, header, body), còn TCP chịu trách nhiệm vận chuyển một luồng byte có thứ tự, phát hiện mất mát và truyền lại khi cần. Bản thân TCP **không mã hóa** dữ liệu hay chứng minh rằng đầu bên kia thực sự là máy chủ mong muốn. Nếu dùng HTTP thuần trên một mạng không đáng tin cậy, bên có khả năng quan sát đường truyền có thể đọc nội dung, và kẻ tấn công ở vị trí phù hợp còn có thể sửa thông điệp.
+When a browser sends a login request to a website, HTTP defines the **content** to exchange (method, path, headers, body), while TCP handles delivering an ordered byte stream, detecting loss, and retransmitting when necessary. TCP itself **does not encrypt** data or prove the remote peer is truly the intended server. Over plain HTTP on an untrusted network, anyone observing the path can read payloads, and an appropriately positioned attacker can modify messages.
 
-**Transport Layer Security (TLS)** giải quyết khoảng trống này. Với ứng dụng chạy trên TCP, TLS tạo một **kênh bảo mật ở phía trên TCP và phía dưới giao thức ứng dụng**. Ứng dụng đưa dữ liệu rõ cho thư viện TLS; TLS xác thực đối tác, mã hóa và kiểm tra tính toàn vẹn; TCP chuyển những byte đã được TLS bảo vệ qua mạng. Khi nhận, thứ tự xử lý đảo ngược.
+**Transport Layer Security (TLS)** closes this gap. For applications running over TCP, TLS creates a **secure channel above TCP and below the application protocol**. The application hands plaintext to the TLS library; TLS authenticates the peer, encrypts data, and protects integrity; TCP carries the TLS-protected bytes across the network. On receipt, the order reverses.
 
-Ví dụ với HTTPS dùng HTTP/1.1 hoặc HTTP/2:
+Example with HTTPS using HTTP/1.1 or HTTP/2:
 
 ```text
-Máy khách                                              Máy chủ
+Client                                                  Server
 ┌─────────────────────┐                        ┌─────────────────────┐
-│ HTTP: GET /account  │                        │ HTTP: xử lý GET     │
+│ HTTP: GET /account  │                        │ HTTP: handle GET    │
 ├─────────────────────┤                        ├─────────────────────┤
-│ TLS: xác thực,      │   TLS records          │ TLS: giải mã,       │
-│ mã hóa, kiểm tra    │ <====================> │ kiểm tra toàn vẹn   │
+│ TLS: authenticate,  │   TLS records          │ TLS: decrypt,       │
+│ encrypt, verify     │ <====================> │ verify integrity    │
 ├─────────────────────┤                        ├─────────────────────┤
-│ TCP: luồng byte     │ <--------------------> │ TCP: luồng byte     │
+│ TCP: byte stream    │ <--------------------> │ TCP: byte stream    │
 ├─────────────────────┤                        ├─────────────────────┤
-│ IP + liên kết mạng  │ <--------------------> │ IP + liên kết mạng  │
+│ IP + network link   │ <--------------------> │ IP + network link   │
 └─────────────────────┘                        └─────────────────────┘
 ```
 
-Sơ đồ thể hiện **thứ tự xử lý logic**, không ngụ ý TLS là một tầng vật lý độc lập, cũng không có nghĩa một TLS record luôn tương ứng với một TCP segment hoặc một gói IP.
+The diagram shows **logical processing order**, without implying TLS is an independent physical layer or that one TLS record always equals one TCP segment or one IP packet.
 
-## 2. TLS đứng ở đâu trong mô hình OSI và TCP/IP?
+## 2. Where Does TLS Stand in the OSI and TCP/IP Models?
 
-Mô hình OSI bảy tầng là khung tham chiếu để phân tích chức năng mạng. Các giao thức Internet thực tế được triển khai theo bộ TCP/IP, không nhất thiết khớp một-một với từng tầng OSI. Do TLS có nhiệm vụ biểu diễn dữ liệu được mã hóa và quản lý phiên bảo mật, tài liệu nhập môn đôi khi gắn TLS với **tầng 6 (Presentation)** và/hoặc **tầng 5 (Session)**. Đây là **cách liên hệ về chức năng**, không phải định nghĩa chuẩn rằng TLS chính là “tầng OSI số 6”.
+The seven-layer OSI model is a reference framework for analyzing network functions. Real Internet protocols follow the TCP/IP suite, which does not always map one-to-one onto OSI layers. Because TLS handles encrypted data representation and security session state, introductory materials sometimes associate TLS with **Layer 6 (Presentation)** and/or **Layer 5 (Session)**. That is a **functional association**, not a formal rule declaring TLS to be "OSI Layer 6."
 
-| Góc nhìn | Vị trí/chức năng | Ví dụ |
+| Perspective | Position / Function | Examples |
 |---|---|---|
-| OSI tầng 7 — Application | Quy tắc nghiệp vụ và định dạng thông điệp ứng dụng | HTTP, SMTP, IMAP |
-| OSI tầng 5–6 — Session/Presentation | Những chức năng thường được dùng để *liên hệ* với TLS: thương lượng phiên, mã hóa, bảo vệ dữ liệu | TLS, xét về chức năng |
-| OSI tầng 4 — Transport | Truyền dữ liệu đầu cuối, theo luồng hoặc datagram | TCP, UDP |
-| TCP/IP trong triển khai HTTPS truyền thống | Ứng dụng → TLS → TCP → IP → liên kết | HTTP/2 → TLS 1.3 → TCP → IP |
+| OSI Layer 7 — Application | Business rules and application message formats | HTTP, SMTP, IMAP |
+| OSI Layers 5–6 — Session/Presentation | Functions commonly *associated* with TLS: session negotiation, encryption, data protection | TLS, functionally speaking |
+| OSI Layer 4 — Transport | End-to-end data delivery via streams or datagrams | TCP, UDP |
+| TCP/IP in traditional HTTPS | Application → TLS → TCP → IP → Link | HTTP/2 → TLS 1.3 → TCP → IP |
 
-Vì vậy, khi hỏi “TLS nằm giữa application và transport như thế nào?”, câu trả lời đúng ở mức triển khai thông thường là: **TLS là một giao thức bảo mật đặt giữa giao thức ứng dụng và dịch vụ luồng byte tin cậy của TCP**. Trong mô hình TCP/IP bốn tầng, người ta thường xem TLS là thành phần nằm trong hoặc sát tầng ứng dụng, thay vì bổ sung hẳn một tầng mới vào mô hình.
+Thus, when asked "How does TLS sit between application and transport?", the accurate implementation-level answer is: **TLS is a security protocol positioned between the application protocol and TCP's reliable byte-stream service**. In the four-layer TCP/IP model, TLS is usually viewed as part of or adjacent to the application layer rather than adding a new layer to the model.
 
-TLS cũng **không thay thế TCP**: nó không chọn đường đi, không đảm bảo phát lại gói bị mất, không điều khiển tắc nghẽn và không đảm bảo kết nối luôn sẵn sàng. Các việc đó thuộc TCP, IP và hạ tầng mạng. Trái lại, TCP không chịu trách nhiệm xác thực chứng chỉ máy chủ hay bảo mật nội dung HTTP; đó là việc của TLS và ứng dụng sử dụng TLS.
+Nor does TLS **replace TCP**: it does not route packets, guarantee retransmission of lost packets, perform congestion control, or keep links available. Those jobs belong to TCP, IP, and network infrastructure. Conversely, TCP is not responsible for validating server certificates or securing HTTP content; that belongs to TLS and the application using it.
 
-## 3. Dữ liệu đi qua HTTP, TLS và TCP như thế nào?
+## 3. How Does Data Flow Through HTTP, TLS, and TCP?
 
-Xét một phiên truy cập `https://example.com/account` bằng HTTP/1.1 trên TCP:
+Consider a visit to `https://example.com/account` using HTTP/1.1 over TCP:
 
-1. **Thiết lập đường vận chuyển:** máy khách phân giải tên miền bằng cơ chế DNS thích hợp, sau đó thiết lập kết nối TCP tới máy chủ hoặc điểm kết thúc TLS đại diện cho máy chủ, thường ở cổng 443. DNS là một quá trình riêng; DNS thuần không tự được bảo vệ chỉ vì kết nối web sau đó dùng HTTPS.
-2. **Bắt tay TLS:** hai đầu thỏa thuận tham số mã hóa, tạo khóa phiên và máy khách xác minh danh tính máy chủ. TLS 1.3 thường cho phép hoàn thành bắt tay đầy đủ với một vòng trao đổi mạng (*1-RTT*), sau khi đã có kết nối vận chuyển.
-3. **Gửi HTTP:** HTTP tạo yêu cầu như `GET /account HTTP/1.1` cùng các header. TLS chia dữ liệu cần thiết thành các **record**, mã hóa và gắn thông tin bảo vệ tính toàn vẹn. TCP nhìn thấy các byte của TLS record, không cần hiểu nội dung HTTP.
-4. **Nhận và xử lý:** TCP ghép lại luồng byte đúng thứ tự; TLS kiểm tra tính hợp lệ và giải mã record; HTTP nhận nội dung rõ để xử lý. Phản hồi đi theo chiều ngược lại.
+1. **Establish transport:** the client resolves the domain name via an appropriate DNS mechanism, then opens a TCP connection to the server or its TLS termination endpoint, typically on port 443. DNS is a separate step; plain DNS is not automatically secured merely because the subsequent web session uses HTTPS.
+2. **TLS handshake:** both endpoints agree on cryptographic parameters, derive session keys, and the client verifies the server's identity. TLS 1.3 typically completes a full handshake in one network round trip (*1-RTT*) once transport is connected.
+3. **Send HTTP:** HTTP builds a request such as `GET /account HTTP/1.1` with headers. TLS splits data as needed into **records**, encrypts them, and attaches integrity tags. TCP simply transports the TLS record bytes without understanding HTTP content.
+4. **Receive and process:** TCP reassembles the ordered byte stream; TLS validates integrity and decrypts records; HTTP parses the resulting plaintext. Responses travel in reverse.
 
 ```text
-Ứng dụng:  GET /account HTTP/1.1\r\nHost: example.com\r\n...
-              │
-              ▼
-TLS:      [record header | dữ liệu ứng dụng đã mã hóa + thẻ xác thực]
-              │
-              ▼
-TCP:      [TCP header | một phần của luồng byte TLS]
-              │
-              ▼
-IP:       [IP header | TCP segment]
+Application: GET /account HTTP/1.1\r\nHost: example.com\r\n...
+                │
+                ▼
+TLS:         [record header | encrypted app data + auth tag]
+                │
+                ▼
+TCP:         [TCP header | chunk of TLS byte stream]
+                │
+                ▼
+IP:          [IP header | TCP segment]
 ```
 
-TLS record là đơn vị bảo vệ dữ liệu của TLS; **TCP là một luồng byte**. Một record có thể trải qua nhiều TCP segment hoặc nhiều record cùng được chứa trong một segment. Chia tách gói mạng không tạo ra ranh giới thông điệp HTTP tương ứng.
+A TLS record is TLS's data protection unit; **TCP is a byte stream**. One record can span multiple TCP segments, or multiple records can fit inside one segment. Network packetization does not create matching HTTP message boundaries.
 
-Ở phía lập trình, có thể hình dung ứng dụng ghi vào một kết nối TLS được dựng trên socket TCP:
+In programming terms, envision an application writing to a TLS connection layered over a TCP socket:
 
 ```text
 http_request = serialize_http_request(...)
 tls_connection = tls_handshake(tcp_socket, expected_hostname="example.com")
-tls_connection.write(http_request)  // thư viện TLS bảo vệ dữ liệu trước khi gửi
-http_response = tls_connection.read() // thư viện TLS xác minh rồi giải mã
+tls_connection.write(http_request)    // TLS library protects data before sending
+http_response = tls_connection.read() // TLS library verifies then decrypts
 ```
 
-Đây là **mã giả để hiểu luồng xử lý**, không phải API có thể thực thi nguyên văn. Trong ứng dụng thực tế, dùng thư viện HTTP/TLS chuẩn để xử lý kiểm tra tên máy chủ, chứng chỉ, lỗi kết nối và đóng phiên.
+This is **pseudocode to illustrate flow**, not a literal runnable API. Production applications use standard HTTP/TLS libraries to manage hostname verification, certificates, connection errors, and teardown.
 
-## 4. TLS 1.3 bắt tay để xây dựng kênh bảo mật
+## 4. TLS 1.3 Handshake Building the Secure Channel
 
-Trong TLS 1.3, bắt tay làm ba việc có liên hệ với nhau: **thỏa thuận thuật toán**, **thiết lập bí mật chung để sinh khóa đối xứng** và **xác thực danh tính đối tác**. Với HTTPS thông thường, máy chủ chứng minh danh tính bằng chứng chỉ; việc xác thực chứng chỉ máy khách là tùy chọn (mTLS).
+In TLS 1.3, the handshake performs three interconnected tasks: **negotiating algorithms**, **establishing a shared secret to derive symmetric keys**, and **authenticating peer identity**. In standard HTTPS, the server proves identity via a certificate; client certificate authentication is optional (mTLS).
 
 ```mermaid
 sequenceDiagram
-    participant C as Client (trình duyệt)
+    participant C as Client (browser)
     participant S as Server (website)
-    Note over C,S: TCP đã kết nối (với HTTPS trên TCP)
-    C->>S: ClientHello (phiên bản, cipher suites, key_share, SNI/ALPN nếu có)
-    S->>C: ServerHello (tham số đã chọn, key_share)
-    Note over C,S: Hai bên suy ra khóa bảo vệ thông điệp bắt tay
-    S->>C: {EncryptedExtensions, Certificate, CertificateVerify, Finished} mã hóa
-    Note over C: Kiểm tra chuỗi chứng chỉ, hostname, chữ ký và Finished
-    C->>S: {Finished} mã hóa
-    Note over C,S: Dữ liệu ứng dụng được bảo vệ bằng khóa phiên
-    C->>S: {HTTP request} mã hóa
-    S->>C: {HTTP response} mã hóa
+    Note over C,S: TCP connected (for HTTPS over TCP)
+    C->>S: ClientHello (version, cipher suites, key_share, SNI/ALPN if any)
+    S->>C: ServerHello (selected params, key_share)
+    Note over C,S: Both derive keys protecting handshake messages
+    S->>C: Encrypted {EncryptedExtensions, Certificate, CertificateVerify, Finished}
+    Note over C: Verify cert chain, hostname, signature, and Finished
+    C->>S: Encrypted {Finished}
+    Note over C,S: Application data protected with session keys
+    C->>S: Encrypted {HTTP request}
+    S->>C: Encrypted {HTTP response}
 ```
 
-Các bước cần hiểu:
+Steps to understand:
 
-- **ClientHello** khai báo khả năng của máy khách: các bộ mật mã được hỗ trợ, thông tin trao đổi khóa, và thường có SNI (*Server Name Indication*, tên host mong muốn) cùng ALPN (*Application-Layer Protocol Negotiation*, chẳng hạn `h2` hoặc `http/1.1`). Thông tin ClientHello ban đầu thường có thể được quan sát trên đường truyền; ECH (*Encrypted ClientHello*) có thể che một phần nội dung, tùy mức hỗ trợ và cấu hình.
-- **ServerHello** chọn các tham số phù hợp; với trao đổi khóa tạm thời như ECDHE, hai phía tính ra bí mật chung mà không phải gửi bí mật đó trực tiếp qua mạng. Khóa bảo vệ bắt tay và khóa bảo vệ dữ liệu ứng dụng được dẫn xuất từ các bí mật tương ứng.
-- **Certificate** cung cấp thông tin chứng chỉ máy chủ; **CertificateVerify** chứng minh máy chủ nắm giữ khóa riêng tương ứng và ràng buộc chữ ký với phiên bắt tay. Máy khách cần kiểm tra chuỗi tin cậy, thời hạn, tên host và các quy tắc xác minh áp dụng. Nếu xác thực thất bại, **không nên tiếp tục gửi dữ liệu nhạy cảm**.
-- **Finished** xác nhận tính nhất quán và toàn vẹn của bản ghi bắt tay. Sau khi hai phía hoàn tất các bước cần thiết, dữ liệu ứng dụng được bảo vệ bằng thuật toán mã hóa đối xứng có xác thực (*AEAD*), ví dụ AES-GCM hoặc ChaCha20-Poly1305.
+- **ClientHello** announces client capabilities: supported cipher suites, key-exchange shares, and typically SNI (*Server Name Indication*, desired hostname) plus ALPN (*Application-Layer Protocol Negotiation*, such as `h2` or `http/1.1`). Initial ClientHello fields are usually observable on the wire; ECH (*Encrypted ClientHello*) can conceal part of them depending on support and config.
+- **ServerHello** selects matching parameters; with ephemeral key exchange like ECDHE, both peers compute a shared secret without sending it directly across the wire. Handshake and application traffic keys are derived from corresponding secrets.
+- **Certificate** delivers the server's certificate chain; **CertificateVerify** proves possession of the corresponding private key and binds a signature to the handshake transcript. The client must verify the trust chain, validity period, hostname, and applicable validation rules. If verification fails, **do not proceed with sending sensitive data**.
+- **Finished** confirms handshake transcript consistency and integrity. Once required steps complete, application data is protected with authenticated symmetric encryption (*AEAD*), such as AES-GCM or ChaCha20-Poly1305.
 
-Khóa công khai trong chứng chỉ chủ yếu phục vụ **xác thực danh tính**; khóa phiên đối xứng phục vụ **mã hóa lưu lượng**. Đây là hai vai trò khác nhau. TLS 1.3 không còn sử dụng cơ chế trao đổi khóa RSA tĩnh của các cấu hình TLS cũ. Việc dùng khóa trao đổi tạm thời hỗ trợ **forward secrecy**: lộ khóa riêng chứng chỉ sau này không tự động cho phép giải mã các phiên cũ đã ghi lại, với giả định bí mật phiên tạm thời được bảo vệ.
+The public key inside the certificate primarily serves **identity authentication**; symmetric session keys serve **traffic encryption**. These are two distinct roles. TLS 1.3 removed legacy static RSA key transport. Using ephemeral key exchange supports **forward secrecy**: later compromise of the certificate's private key does not automatically decrypt previously recorded sessions, assuming ephemeral secrets were protected.
 
-TLS 1.3 có cơ chế **session resumption** để giảm chi phí kết nối lại. Tùy cấu hình, dữ liệu sớm **0-RTT** có thể được gửi trước khi bắt tay mới hoàn tất, nhưng dữ liệu 0-RTT có nguy cơ **bị phát lại (replay)** và không mang đầy đủ tính chất forward secrecy như dữ liệu sau bắt tay. Chỉ dùng 0-RTT cho thao tác mà ứng dụng xử lý phát lại an toàn; không mặc định cho hành động như chuyển tiền hoặc thay đổi mật khẩu.
+TLS 1.3 supports **session resumption** to reduce reconnection cost. Depending on configuration, **0-RTT** early data may be sent before the new handshake completes, but 0-RTT data is susceptible to **replay attacks** and lacks the full forward-secrecy guarantees of post-handshake data. Use 0-RTT only for actions where the application safely handles replays; never enable it by default for actions like money transfers or password changes.
 
-## 5. TLS bảo vệ những gì, và điều gì vẫn lộ ra?
+## 5. What Does TLS Protect, and What Remains Visible?
 
-Khi chứng chỉ được xác minh đúng và thuật toán/cấu hình đủ an toàn, TLS mang lại ba thuộc tính chính:
+When certificates are properly validated and algorithms/configurations are secure, TLS provides three core properties:
 
-| Thuộc tính | TLS thực hiện | Giới hạn cần nhớ |
+| Property | What TLS Does | Limitations to Remember |
 |---|---|---|
-| Bí mật (*confidentiality*) | Mã hóa nội dung ứng dụng đi qua phiên | Không che mặc định địa chỉ IP, cổng, kích thước, thời điểm gói tin |
-| Toàn vẹn (*integrity*) | Phát hiện dữ liệu TLS bị sửa hoặc giả mạo trong phiên | Không ngăn kẻ tấn công từ chối dịch vụ hay chặn kết nối |
-| Xác thực (*authentication*) | Máy khách xác minh danh tính máy chủ; mTLS có thể xác minh máy khách | Phụ thuộc vào việc kiểm tra chứng chỉ/tên host; không xác nhận ứng dụng không có lỗ hổng |
+| Confidentiality | Encrypts application payload traversing the session | Does not inherently hide IP addresses, ports, packet sizes, or timing |
+| Integrity | Detects modification or forgery of TLS data in the session | Does not stop an attacker from dropping packets or causing denial of service |
+| Authentication | Client verifies server identity; mTLS can verify client | Depends on proper certificate/hostname checks; does not guarantee the app is bug-free |
 
-Đối với HTTPS dùng TLS trên TCP, người quan sát mạng thông thường vẫn có thể thấy **IP nguồn/đích, TCP/UDP port tùy giao thức, độ dài và thời điểm trao đổi**. Bắt tay TCP và một số thông tin TLS ban đầu cũng quan sát được. Trong nhiều cấu hình, SNI trong ClientHello lộ tên host cần kết nối; **ECH** có thể giảm lộ thông tin này nếu hai phía hỗ trợ. DNS truyền thống ở ngoài TLS của HTTPS cũng có thể tiết lộ tên miền. Do đó, **HTTPS không đồng nghĩa ẩn danh**.
+For HTTPS over TCP, a passive network observer can still see **source/destination IPs, TCP/UDP ports depending on protocol, payload lengths, and timing**. The TCP handshake and early TLS metadata remain visible. In many configurations, SNI in ClientHello exposes the target hostname; **ECH** reduces this exposure when supported by both sides. Plain DNS outside HTTPS TLS also leaks domain names. Consequently, **HTTPS is not anonymity**.
 
-Ngược lại, khi HTTP đi trong TLS đúng cách, các thành phần như **đường dẫn URL (`/account`), query string, cookie, Authorization header, HTTP request/response body** được mã hóa trên đường truyền. Ví dụ người bắt gói có thể suy ra rằng máy khách kết nối một địa chỉ IP tại cổng 443, nhưng không đọc được nội dung `Authorization: Bearer ...` chỉ bằng việc quan sát các gói tin.
+Conversely, when HTTP properly rides inside TLS, items such as **URL paths (`/account`), query strings, cookies, Authorization headers, and HTTP request/response bodies** are encrypted on the wire. A packet sniffer can deduce a client connected to an IP on port 443, but cannot read `Authorization: Bearer ...` merely from inspecting packets.
 
-TLS cũng không tự sửa lỗi **SQL injection, XSS, lộ dữ liệu ở endpoint, chứng chỉ bị cấu hình sai, máy chủ nhiễm mã độc** hoặc việc người dùng gửi mật khẩu vào trang giả mạo có chứng chỉ hợp lệ cho chính tên miền giả đó. Nó bảo vệ một *kênh truyền đã được xác thực*, còn an toàn ứng dụng và người dùng cần những lớp phòng vệ khác.
+Nor does TLS fix **SQL injection, XSS, endpoint data leaks, misconfigured certificates, compromised servers**, or users entering passwords into a phishing site holding a valid certificate for its own lookalike domain. TLS protects an *authenticated transport channel*; application and user safety require other defensive layers.
 
-## 6. TLS có luôn nằm trên TCP không? QUIC, DTLS và STARTTLS
+## 6. Is TLS Always Over TCP? QUIC, DTLS, and STARTTLS
 
-Sơ đồ “application → TLS → TCP” là cách tổ chức phổ biến nhưng **không bao quát mọi trường hợp**:
+The "application → TLS → TCP" diagram is common, yet **does not cover every case**:
 
-| Trường hợp | Ngăn xếp/đặc điểm | Điểm cần nhớ |
+| Case | Stack / Characteristics | Key Takeaway |
 |---|---|---|
-| HTTPS với HTTP/1.1, HTTP/2 | HTTP → TLS → TCP → IP | Cách minh họa điển hình cho TLS giữa ứng dụng và transport |
-| HTTP/3 | HTTP/3 → QUIC (tích hợp bắt tay TLS 1.3) → UDP → IP | QUIC sử dụng TLS 1.3 để thiết lập khóa/xác thực, nhưng bảo vệ gói bằng QUIC; không có lớp TLS record chạy trên TCP |
-| DTLS | Ứng dụng → DTLS → UDP → IP | DTLS là biến thể TLS dành cho truyền thông datagram, xử lý đặc tính mất/đảo thứ tự gói |
-| SMTP/IMAP có STARTTLS | Kết nối ứng dụng ban đầu chưa mã hóa → lệnh STARTTLS → bắt tay TLS trên cùng kết nối | Chỉ an toàn khi chính sách yêu cầu TLS và chống hạ cấp phù hợp; STARTTLS tùy chọn có thể bị tấn công hạ cấp |
-| Ứng dụng dùng TLS trực tiếp | Ví dụ ứng dụng cơ sở dữ liệu hoặc giao thức riêng trên TCP | TLS bảo vệ byte ứng dụng, không chỉ HTTP |
+| HTTPS with HTTP/1.1, HTTP/2 | HTTP → TLS → TCP → IP | Classic illustration of TLS between app and transport |
+| HTTP/3 | HTTP/3 → QUIC (integrated TLS 1.3 handshake) → UDP → IP | QUIC uses TLS 1.3 for keys/auth, but protects packets via QUIC; no TLS record layer over TCP |
+| DTLS | Application → DTLS → UDP → IP | DTLS adapts TLS for datagram transport, handling packet loss and reordering |
+| SMTP/IMAP with STARTTLS | Initial unencrypted app connection → STARTTLS command → TLS handshake on same connection | Safe only when policy mandates TLS and blocks downgrade; optional STARTTLS risks downgrade attacks |
+| Apps using TLS directly | E.g., database protocols or custom TCP protocols | TLS protects application bytes broadly, not only HTTP |
 
-**HTTP/3** là ngoại lệ quan trọng: QUIC chạy trên UDP và tích hợp **bắt tay TLS 1.3** vào quá trình tạo kết nối. Những bí mật được TLS dẫn xuất dùng để bảo vệ gói QUIC, trong khi QUIC đảm nhiệm truyền dữ liệu tin cậy, đa luồng và kiểm soát tắc nghẽn. Vì vậy, nói “HTTP/3 = HTTP → TLS → TCP” là sai; nói “TLS chỉ hoạt động qua TCP” cũng không chính xác nếu xét họ giao thức và sự tích hợp TLS vào QUIC.
+**HTTP/3** is a major exception: QUIC runs over UDP and integrates the **TLS 1.3 handshake** into connection setup. Secrets derived by TLS protect QUIC packets, while QUIC delivers reliable transport, multiplexing, and congestion control. Saying "HTTP/3 = HTTP → TLS → TCP" is wrong; saying "TLS only runs over TCP" is also inaccurate considering the TLS family and QUIC integration.
 
-**DTLS** có thiết kế riêng cho ứng dụng kiểu datagram, chẳng hạn một số hệ thống thoại/video thời gian thực. Không nên coi việc gửi các TLS record thông thường qua UDP là đủ để tạo DTLS.
+**DTLS** is tailored for datagram applications like certain real-time voice/video systems. Sending raw TLS records over UDP does not produce DTLS.
 
-**STARTTLS** minh họa rằng TLS có thể được bật *sau khi* kết nối ứng dụng đã bắt đầu. Khi thiết kế chính sách email, cần phân biệt việc hỗ trợ STARTTLS với **bắt buộc sử dụng TLS**; nếu máy khách chấp nhận quay về kết nối không mã hóa một cách âm thầm, kẻ tấn công có thể lợi dụng.
+**STARTTLS** shows that TLS can be activated *after* an application connection begins. When setting email policies, distinguish merely supporting STARTTLS from **enforcing TLS**; if a client silently falls back to plaintext, an attacker can exploit it.
 
-## 7. Các lớp phòng vệ mạng liên hệ với TLS thế nào?
+## 7. How Do Network Defense Layers Relate to TLS?
 
-Trong kiến trúc bảo mật mạng, TLS là một lớp trong **phòng vệ nhiều lớp**, kết hợp cùng phân đoạn mạng, firewall, DNS, IDS/IPS, VPN, xác thực và giám sát:
+In network security architecture, TLS is one layer in **defense in depth**, combined with segmentation, firewalls, DNS security, IDS/IPS, VPNs, authentication, and monitoring:
 
-| Biện pháp | Quan hệ với TLS | Ví dụ triển khai |
+| Control | Relationship to TLS | Deployment Example |
 |---|---|---|
-| Firewall / phân đoạn mạng | Quyết định ai được kết nối đến đâu, cổng nào; TLS bảo vệ nội dung sau khi kết nối được cho phép | Chỉ cho máy chủ ứng dụng truy cập DB ở cổng được phê duyệt; kết nối ứng dụng–DB dùng TLS |
-| IDS/IPS / giám sát | Có thể phân tích metadata, mẫu lưu lượng và một phần bắt tay; mặc định không thấy nội dung ứng dụng đã mã hóa | Phát hiện kết nối đáng ngờ theo IP/tần suất; kiểm tra nội dung chỉ tại điểm có quyền giải mã hợp lệ |
-| DNS security | Bảo vệ việc phân giải/tên miền; TLS bảo vệ phiên ứng dụng sau đó | Chặn tên miền độc hại ở bộ phân giải; cân nhắc DoT/DoH theo kiến trúc |
-| VPN/IPsec | Bảo vệ kênh ở phạm vi kết nối/tuyến mạng khác với TLS ứng dụng | Nhân viên dùng VPN để tới mạng nội bộ, đồng thời website nội bộ vẫn dùng HTTPS |
-| mTLS | Xác minh hai đầu TLS bằng chứng chỉ, hữu ích giữa các dịch vụ | Gateway chỉ chấp nhận client có chứng chỉ dịch vụ hợp lệ |
+| Firewalls / segmentation | Dictate who can reach what destination and port; TLS protects payload once connected | Allow app servers to reach DB only on approved ports; encrypt app–DB link with TLS |
+| IDS/IPS / monitoring | Analyze metadata, traffic patterns, and partial handshakes; cannot inspect encrypted payloads by default | Flag suspicious IP/rate patterns; decrypt for deep inspection only at authorized points |
+| DNS security | Protects name resolution/domains; TLS protects the subsequent app session | Block malicious domains at resolver; evaluate DoT/DoH per architecture |
+| VPN / IPsec | Secures network/tunnel paths separately from app TLS | Staff use VPN into corporate network while internal web apps still use HTTPS |
+| mTLS | Mutual certificate authentication between TLS peers, useful service-to-service | Gateway accepts clients only with valid service certificates |
 
-Một điểm thực tế là **TLS thường kết thúc tại reverse proxy, load balancer hoặc API gateway**. Ví dụ:
+Practically, **TLS often terminates at a reverse proxy, load balancer, or API gateway**. For example:
 
 ```text
-Browser == TLS phiên A ==> Reverse proxy --HTTP hoặc TLS phiên B--> Application
+Browser == TLS session A ==> Reverse proxy --HTTP or TLS session B--> Application
 ```
 
-Proxy có thể đọc dữ liệu sau khi giải mã phiên A để định tuyến, kiểm tra hoặc ghi nhật ký, rồi mở phiên B đến backend. **TLS từ trình duyệt đến proxy không tự đảm bảo đoạn proxy → backend được mã hóa**. Kiến trúc cần quyết định rõ nơi kết thúc TLS, yêu cầu mã hóa nội bộ và nơi dữ liệu rõ có thể xuất hiện. Tương tự, một hệ thống kiểm tra lưu lượng TLS bằng cách giải mã có quyền truy cập vào dữ liệu nhạy cảm; phải quản lý chặt chứng chỉ, khóa, log và quyền truy cập.
+The proxy decrypts session A to route, inspect, or log requests, then opens session B to the backend. **TLS from browser to proxy does not automatically mean proxy → backend is encrypted.** Architecture must explicitly define TLS termination points, internal encryption requirements, and where plaintext may appear. Similarly, any TLS-intercepting inspection system accesses sensitive data; certificates, keys, logs, and access must be tightly governed.
 
-## 8. Ví dụ phân tích lưu lượng và xác minh cấu hình
+## 8. Traffic Analysis and Configuration Verification Example
 
-Giả sử người dùng truy cập `https://example.com/login` qua Wi-Fi công cộng. Trình phân tích gói tin có thể ghi nhận kết nối tới IP đích và cổng, bắt tay TCP, các TLS record, độ dài và nhịp trao đổi. Với TLS 1.3, nội dung đăng nhập trong HTTP được mã hóa; phần lớn thông điệp bắt tay sau ServerHello cũng được mã hóa. Nếu trình phân tích không có khóa phiên hoặc quyền giải mã tại endpoint, nó **không thể đọc mật khẩu hoặc body HTTP từ gói tin TLS**.
+Suppose a user visits `https://example.com/login` over public Wi-Fi. A packet analyzer records connections to the target IP and port, the TCP handshake, TLS records, packet lengths, and timing cadence. With TLS 1.3, login credentials inside HTTP are encrypted; most handshake messages after ServerHello are encrypted as well. Without session keys or endpoint decryption access, the analyzer **cannot read passwords or HTTP bodies from TLS packets**.
 
-Có thể quan sát một phiên HTTPS bằng công cụ dòng lệnh:
+You can inspect an HTTPS session via CLI tools:
 
 ```bash
-# Kiểm tra bắt tay TLS 1.3, yêu cầu xác minh chứng chỉ và tên host
+# Check TLS 1.3 handshake, enforcing certificate and hostname validation
 openssl s_client -connect example.com:443 \
   -servername example.com \
   -verify_hostname example.com \
   -verify_return_error \
   -tls1_3 -alpn h2
 
-# Xem thông tin kết nối TLS và phản hồi HTTP ở mức ứng dụng
+# Inspect TLS connection info and application-level HTTP response
 curl --verbose --http1.1 https://example.com/
 ```
 
-Các lệnh trên là **ví dụ thực hành**, phụ thuộc công cụ, phiên bản OpenSSL/cURL và khả năng TLS của máy chủ; chúng không phải kết quả đo đã chạy. Trong kết quả, cần phân biệt **phiên bản TLS/bộ mã hóa và tình trạng xác minh chứng chỉ** với **giao thức HTTP được chọn qua ALPN**. Việc thêm `-alpn h2` chỉ yêu cầu đàm phán HTTP/2; để gửi HTTP/2 thực sự cần chương trình hỗ trợ và máy chủ chấp nhận ALPN tương ứng. `curl --http1.1` cho ví dụ riêng về HTTP/1.1, không phải cùng phiên với lệnh OpenSSL.
+These commands are **illustrative lab examples** depending on local tools, OpenSSL/cURL versions, and server capabilities—not observed measurement output. In output, separate **TLS version/cipher suite and certificate validation status** from the **HTTP protocol selected via ALPN**. Passing `-alpn h2` merely proposes HTTP/2; sending HTTP/2 traffic requires client support and server ALPN agreement. `curl --http1.1` demonstrates HTTP/1.1 in a separate session from the OpenSSL command.
 
-Nếu dùng Wireshark, bộ lọc `tcp.port == 443` giúp nhìn lưu lượng HTTPS trên TCP, còn `tls` giúp nhận diện các gói TLS mà Wireshark phân tích được. HTTP/3 thường chạy trên UDP/443 nên cần kiểm tra lưu lượng **QUIC/UDP** thay vì chỉ lọc TCP. Việc thấy “Application Data” trong Wireshark không chứng minh nội dung đã bị lộ; đó thường là tên loại bản ghi được nhận diện trong lưu lượng mã hóa.
+In Wireshark, `tcp.port == 443` filters HTTPS over TCP, while `tls` matches dissected TLS packets. HTTP/3 typically uses UDP/443, requiring **QUIC/UDP** inspection instead of filtering TCP alone. Seeing "Application Data" in Wireshark does not mean payloads are exposed; it simply labels encrypted TLS record types.
 
-### Tình huống kiểm tra hiểu bài
+### Comprehension Check Scenario
 
-Một nhóm vận hành nhận được yêu cầu “đã bật HTTPS ở load balancer rồi nên kết nối tới backend chắc chắn an toàn”. Hãy đánh giá bằng cách lần theo hai chặng: **client → load balancer** và **load balancer → backend**. Chặng đầu có TLS; chặng sau chỉ được bảo vệ nếu backend sử dụng TLS (hoặc một cơ chế bảo mật khác đủ đáp ứng yêu cầu) và được cấu hình/xác minh thích hợp. Firewall và phân đoạn mạng giảm phạm vi truy cập nhưng không tự mã hóa nội dung ở chặng thứ hai.
+An operations team hears: "HTTPS is enabled on the load balancer, so the backend connection is definitely secure." Evaluate by tracing both hops: **client → load balancer** and **load balancer → backend**. The first hop uses TLS; the second is only protected if the backend also uses TLS (or another adequate control) configured and verified properly. Firewalls and segmentation narrow access, but do not encrypt traffic on the second hop.
 
-Một nhận định khác: “Chặn cổng TCP 443 sẽ chặn toàn bộ HTTPS”. Điều này không chắc đúng vì HTTPS có thể dùng cổng khác, còn HTTP/3 thông dụng chạy QUIC trên UDP/443. Quy tắc mạng phải dựa vào kiến trúc và giao thức thực tế; chỉ dựa vào số cổng không đủ để xác định chắc chắn giao thức ứng dụng.
+Another claim: "Blocking TCP port 443 blocks all HTTPS." This is unreliable because HTTPS can run on non-standard ports, and HTTP/3 commonly runs QUIC over UDP/443. Network rules must align with actual architecture and protocols; port numbers alone never guarantee application identification.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-1. **“TLS là tầng 6 OSI.”** Chính xác hơn: TLS thực hiện các chức năng gợi liên hệ tầng 5–6 trong OSI; giao thức thực tế hoạt động sát tầng ứng dụng trên dịch vụ truyền tải, không bị gắn cố định vào một số tầng OSI.
-2. **“TCP đã tin cậy thì dữ liệu đã an toàn.”** *Tin cậy* của TCP chủ yếu là giao byte có thứ tự và truyền lại khi mất; không đồng nghĩa bí mật hay xác thực đối tác.
-3. **“Mã hóa HTTPS che được mọi thông tin kết nối.”** Địa chỉ IP, kích thước, thời gian, nhiều metadata và đôi khi tên host vẫn có thể quan sát được.
-4. **“Có chứng chỉ nghĩa là website chắc chắn đáng tin.”** Chứng chỉ xác nhận quan hệ giữa khóa và tên miền theo quy tắc kiểm tra, không bảo đảm nội dung hoặc chủ sở hữu website không lừa đảo.
-5. **“TLS 1.3 là bắt tay qua TCP cho mọi ứng dụng.”** TLS trên TCP là cách triển khai điển hình; QUIC dùng TLS 1.3 tích hợp trên UDP, còn DTLS phục vụ datagram.
-6. **“Mã hóa tại cổng vào có nghĩa là mã hóa đầu cuối.”** Nếu proxy giải mã rồi chuyển tiếp HTTP thuần, đoạn sau proxy không còn được TLS bảo vệ.
+1. **"TLS is OSI Layer 6."** More accurately: TLS performs functions reminiscent of OSI Layers 5–6; real implementations run adjacent to the application layer atop transport services, not pinned rigidly to one OSI layer number.
+2. **"Because TCP is reliable, the data is secure."** TCP *reliability* means ordered byte delivery and retransmission on loss—not confidentiality or peer authentication.
+3. **"HTTPS encryption hides all connection information."** IP addresses, sizes, timing, various metadata, and often hostnames remain observable.
+4. **"Having a certificate means the website is trustworthy."** A certificate binds a key to a domain per validation rules; it does not prove the site's content or owner isn't malicious.
+5. **"TLS 1.3 always handshakes over TCP for every app."** TLS over TCP is typical; QUIC embeds TLS 1.3 over UDP, and DTLS serves datagrams.
+6. **"Encrypting at the perimeter means end-to-end encryption."** If a proxy decrypts and forwards plain HTTP, the post-proxy hop lacks TLS protection.
 
-## 10. Kết luận và câu hỏi tự kiểm tra
+## 10. Conclusion and Self-Check Questions
 
-Khi đọc một kiến trúc mạng, hãy vẽ rõ **ứng dụng → vị trí kết thúc TLS → giao thức vận chuyển → IP**, rồi hỏi: TLS xác thực tên nào, mã hóa ở đoạn nào, kết thúc ở đâu và còn metadata gì lộ ra? Cách nhìn này giúp tránh nhầm TLS với TCP, hiểu vì sao HTTPS bảo vệ nội dung HTTP, và thiết kế chính xác các lớp kiểm soát như firewall, IDS/IPS, DNS security, VPN hay mTLS.
+When reading a network architecture, explicitly trace **application → TLS termination points → transport protocol → IP**, then ask: what name does TLS verify, which hops are encrypted, where does decryption happen, and what metadata remains exposed? This habit prevents confusing TLS with TCP, clarifies how HTTPS secures HTTP payloads, and guides accurate placement of firewalls, IDS/IPS, DNS security, VPNs, and mTLS.
 
-Thử tự trả lời:
+Try answering on your own:
 
-- Tại sao `GET /account` được bảo vệ bởi HTTPS nhưng địa chỉ IP máy chủ vẫn có thể xuất hiện trong gói tin?
-- Trong TLS 1.3, chứng chỉ máy chủ và khóa phiên đối xứng giữ hai vai trò khác nhau thế nào?
-- Vì sao không thể biểu diễn HTTP/3 đơn giản bằng ngăn xếp `HTTP → TLS → TCP`?
-- Sau khi reverse proxy kết thúc TLS, cần thêm điều kiện nào để backend vẫn nhận dữ liệu qua một chặng mã hóa?
-- Vì sao STARTTLS “có hỗ trợ” chưa đủ để kết luận kết nối email bắt buộc an toàn?
+- Why is `GET /account` protected by HTTPS while the server IP address still appears in packets?
+- In TLS 1.3, what two distinct roles do the server certificate and symmetric session keys serve?
+- Why can't HTTP/3 be represented simply as `HTTP → TLS → TCP`?
+- After a reverse proxy terminates TLS, what else is required for the backend to receive data over an encrypted hop?
+- Why is "STARTTLS supported" insufficient to guarantee email connections are encrypted?
 
-**Tài liệu gốc để đọc sâu:** RFC 8446 (*The Transport Layer Security (TLS) Protocol Version 1.3*), RFC 9001 (*Using TLS to Secure QUIC*), RFC 9147 (*The Datagram Transport Layer Security (DTLS) Protocol Version 1.3*), RFC 9114 (*HTTP/3*).
+**Further primary reading:** RFC 8446 (*The Transport Layer Security (TLS) Protocol Version 1.3*), RFC 9001 (*Using TLS to Secure QUIC*), RFC 9147 (*The Datagram Transport Layer Security (DTLS) Protocol Version 1.3*), RFC 9114 (*HTTP/3*).

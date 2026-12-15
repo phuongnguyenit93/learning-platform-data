@@ -1,290 +1,290 @@
-# Ma trận chủ thể, dữ liệu và trách nhiệm
+# Subject, Data, and Responsibility Matrix
 
-**Chương:** Chủ thể và phạm vi dữ liệu  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền của chủ thể, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Data Subjects and Scope  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: purpose specification, collection minimization, transparent notices, exercising subject rights, managing sharing, retention, data deletion, and privacy impact assessment.
 
-Một tính năng có thể liên quan đồng thời đến học viên, người mua khóa học, nhân viên hỗ trợ và nhân sự của nhà cung cấp. Dữ liệu của họ đi qua website, API, cơ sở dữ liệu, kho phân tích, hệ thống email và bộ phận nghiệp vụ. Khi phát sinh yêu cầu xóa hoặc sự cố chia sẻ nhầm dữ liệu, câu hỏi “ai chịu trách nhiệm?” thường không có câu trả lời rõ ràng nếu nhóm chỉ giữ một bảng danh sách trường dữ liệu.
+A single feature may simultaneously involve learners, course buyers, support staff, and vendor personnel. Their data traverses websites, APIs, databases, analytics stores, email systems, and business teams. When a deletion request or mis-sharing incident occurs, the question “who is responsible?” often goes unanswered if teams maintain only a list of data fields.
 
-**Ma trận chủ thể, dữ liệu và trách nhiệm** là công cụ liên kết **ai có dữ liệu**, **thông tin nào**, **được xử lý như thế nào và vì mục đích gì**, **bên nào quyết định hoặc thực hiện**, cùng **người chịu trách nhiệm vận hành và kiểm soát**. Ma trận giúp biến các nguyên tắc Privacy by Design thành các quyết định có thể rà soát, thay đổi và chứng minh bằng hồ sơ.
+**The subject, data, and responsibility matrix** is a tool linking **whose data it is**, **which information**, **how and why it is processed**, **which party decides or executes**, alongside **operational and control owners**. The matrix helps translate Privacy by Design principles into reviewable, modifiable, and documentable decisions.
 
-> **Giới hạn áp dụng:** Bài học trình bày phương pháp thực hành, không mặc định một mẫu ma trận là đáp ứng mọi nghĩa vụ pháp lý. Khái niệm bên kiểm soát, bên xử lý, nghĩa vụ thông báo, căn cứ xử lý, thời hạn lưu và đánh giá tác động cần được xác định theo quy định thực sự áp dụng cho từng hoạt động, tổ chức và phạm vi lãnh thổ.
+> **Application limits:** This lesson presents a practical methodology, and does not assume one matrix template satisfies every legal obligation. Concepts of controller, processor, notice duties, processing bases, retention periods, and impact assessments must be determined under the regulations genuinely applicable to each activity, organization, and territory.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích cấu trúc và giá trị của ma trận **chủ thể × dữ liệu × hoạt động xử lý × trách nhiệm**.
-2. Phân biệt **vai trò pháp lý trong xử lý dữ liệu** với **vai trò quản lý công việc** như Owner, Responsible hoặc Accountable.
-3. Thiết lập một dòng ma trận đủ thông tin để ra quyết định về mục đích, căn cứ, thu thập tối thiểu, bên nhận, lưu giữ và quyền của chủ thể.
-4. Áp dụng ma trận cho dữ liệu người dùng, khách hàng, nhân viên và người liên hệ của đối tác trong hệ thống có nhiều nhà cung cấp.
-5. Sử dụng ma trận để kiểm tra yêu cầu quyền riêng tư, đánh giá tác động, thay đổi tính năng và sự cố dữ liệu.
+1. Explain the structure and value of the **subject × data × processing activity × responsibility** matrix.
+2. Distinguish **legal roles in data processing** from **work-management roles** such as Owner, Responsible, or Accountable.
+3. Build a matrix row with sufficient info to decide on purpose, legal basis, collection minimization, recipients, retention, and subject rights.
+4. Apply the matrix to user, customer, employee, and partner-contact data in multi-vendor systems.
+5. Use the matrix to verify privacy requirements, impact assessments, feature changes, and data incidents.
 
-## 2. Ma trận giải quyết vấn đề gì?
+## 2. What problem does the matrix solve?
 
-Trong một hệ thống học trực tuyến, đội sản phẩm biết rằng bảng \`learning_events\` chứa \`learner_id\`, \`course_id\`, \`completed_at\`. Đội hạ tầng biết bảng đang ở một cụm cơ sở dữ liệu. Đội hỗ trợ biết khách hàng doanh nghiệp muốn xuất tiến độ học. Đội pháp chế biết quan hệ với khách hàng được điều chỉnh bằng một hợp đồng. Nhưng nếu không nối các thông tin ấy lại, tổ chức khó trả lời:
+In an online learning system, product knows the `learning_events` table holds `learner_id`, `course_id`, `completed_at`. Infrastructure knows the table sits on a database cluster. Support knows enterprise customers want to export learning progress. Legal knows customer relationships are governed by a contract. Yet without connecting those facts, the organization struggles to answer:
 
-- Bản ghi tiến độ đang nói về **người nào**, có thể nhận diện họ ra sao?
-- **Ai quyết định** mục đích thu thập và sử dụng tiến độ; ai chỉ vận hành theo chỉ dẫn?
-- Đội hỗ trợ có được xem **điểm số từng người** hay chỉ được xem trạng thái khóa học?
-- Có thể xuất dữ liệu sang kho phân tích, công cụ AI hoặc cho khách hàng doanh nghiệp không?
-- Khi học viên yêu cầu truy cập, chỉnh sửa hoặc xóa dữ liệu, ai phối hợp và dữ liệu nằm ở đâu?
-- Giữ dữ liệu đến khi nào; khi hết hạn thì hệ thống nào phải xóa, ai xác nhận?
+- **Which person** does the progress record describe, and how can they be identified?
+- **Who decides** the purpose of collecting and using progress; who merely operates per instructions?
+- May support view **individual scores** or only course status?
+- Can data be exported to an analytics warehouse, AI tool, or enterprise customer?
+- When a learner requests access, correction, or deletion, who coordinates and where does data live?
+- Until when is data retained; upon expiration, which system must delete and who verifies?
 
-Một ma trận được duy trì tốt tạo thành **bản đồ trách nhiệm cho từng hoạt động xử lý**, giúp tránh tình trạng các đội chỉ nhìn một phần của vòng đời dữ liệu.
+A well-maintained matrix forms a **responsibility map per processing activity**, preventing teams from seeing only one slice of the data lifecycle.
 
-### Ma trận không thay thế những hồ sơ khác
+### The matrix does not replace other records
 
-| Công cụ / tài liệu | Câu hỏi chính | Quan hệ với ma trận |
+| Tool / document | Core question | Relationship to the matrix |
 |---|---|---|
-| **Danh mục dữ liệu (data inventory)** | Có loại dữ liệu nào, tồn tại ở đâu? | Cung cấp nguồn dữ liệu và vị trí lưu cho các dòng ma trận. |
-| **Sơ đồ luồng dữ liệu (data flow diagram)** | Dữ liệu đi qua hệ thống và bên nhận nào? | Làm rõ nguồn, đích, chuyển giao, hệ thống phụ trợ. |
-| **Hồ sơ hoạt động xử lý (RoPA)** | Tổ chức ghi nhận hoạt động xử lý theo cấu trúc nào? | Ma trận có thể hỗ trợ tạo hoặc đối chiếu RoPA khi pháp luật yêu cầu. |
-| **Ma trận RACI** | Ai làm, ai chịu trách nhiệm cuối cùng về một công việc? | Làm rõ trách nhiệm nội bộ; không tự quyết định vai trò pháp lý của các tổ chức. |
-| **PIA / DPIA** | Hoạt động có tác động, rủi ro gì đối với cá nhân và biện pháp giảm thiểu nào? | Dùng ma trận để xác định phạm vi, các bên liên quan và kiểm soát cần đánh giá. |
-| **Chính sách và lịch lưu giữ** | Loại dữ liệu nào được giữ đến khi nào, vì sao? | Cung cấp quy tắc hết hạn và xóa cho từng hoạt động. |
+| **Data inventory** | What data categories exist, and where do they reside? | Supplies data sources and storage locations for matrix rows. |
+| **Data flow diagram** | Which systems and recipients does data pass through? | Clarifies sources, destinations, transfers, and auxiliary systems. |
+| **Record of Processing Activities (RoPA)** | In what structure does the organization log processing activities? | The matrix can support generating or reconciling RoPA where legally required. |
+| **RACI matrix** | Who executes, who is ultimately accountable for a task? | Clarifies internal duties; does not itself decide legal roles of organizations. |
+| **PIA / DPIA** | What impacts and risks does an activity pose to individuals, and what mitigations apply? | Uses the matrix to scope involved parties and controls needing evaluation. |
+| **Retention policy and schedule** | Which data category is kept until when, and why? | Provides expiration and deletion rules for each activity. |
 
-Không cần sao chép cùng dữ liệu vào nhiều bảng theo cách khó đồng bộ. Có thể liên kết từng dòng ma trận tới hồ sơ nguồn bằng mã tham chiếu ổn định và chủ sở hữu dữ liệu rõ ràng.
+There is no need to duplicate identical data across multiple hard-to-sync tables. Link each matrix row to source records using stable reference IDs and clear data owners.
 
-## 3. Bốn trục cơ bản của ma trận
+## 3. Four fundamental axes of the matrix
 
-### Trục A — Chủ thể dữ liệu (WHO)
+### Axis A — Data subjects (WHO)
 
-Chủ thể dữ liệu luôn là **cá nhân có dữ liệu được xử lý**, dù mối quan hệ nghiệp vụ có thể mang tên người dùng, khách hàng, nhân viên hay đối tác.
+The data subject is always **the individual whose data is processed**, even if business relationships carry labels like user, customer, employee, or partner.
 
-| Nhóm chủ thể | Phân nhóm cần tính đến | Ví dụ dữ liệu |
+| Subject group | Subgroups to account for | Data examples |
 |---|---|---|
-| **Người dùng** | Khách truy cập, người dùng thử, học viên, quản trị viên ứng dụng. | Cookie/ID phiên, email, tiến độ, kết quả học, log truy cập. |
-| **Khách hàng cá nhân** | Người mua, người thanh toán, người yêu cầu hỗ trợ. | Liên hệ, giao dịch, chứng từ, yêu cầu hoàn tiền. |
-| **Người thuộc khách hàng doanh nghiệp** | Học viên do doanh nghiệp cấp tài khoản, người quản trị, người liên hệ mua hàng. | Email công việc, lớp được phân công, tiến độ, quyền truy cập. |
-| **Nhân sự nội bộ** | Ứng viên, nhân viên, người làm hợp đồng, nhân viên cũ. | Hồ sơ tuyển dụng, chấm công, tài khoản công việc, đánh giá, log. |
-| **Người thuộc đối tác** | Người đại diện, kỹ thuật viên, người liên hệ hợp đồng, nhà thầu. | Thông tin liên hệ, danh tính tài khoản, nhật ký truy cập hệ thống. |
-| **Người thứ ba có dữ liệu xuất hiện** | Người được nhắc tới trong ticket, người nhận email, người thân, người xuất hiện trong ảnh/tệp. | Tên, điện thoại, nội dung trao đổi hoặc hình ảnh do người khác cung cấp. |
+| **Users** | Visitors, trial users, learners, app admins. | Cookies/session IDs, email, progress, learning results, access logs. |
+| **Individual customers** | Buyers, payers, support requesters. | Contact info, transactions, receipts, refund requests. |
+| **Enterprise customer individuals** | Company-provisioned learners, admins, procurement contacts. | Work email, assigned classes, progress, access permissions. |
+| **Internal personnel** | Applicants, employees, contractors, former staff. | Recruiting files, attendance, work accounts, reviews, logs. |
+| **Partner individuals** | Representatives, technicians, contract contacts, contractors. | Contact info, account identity, system access logs. |
+| **Third parties whose data appears** | People mentioned in tickets, email recipients, relatives, people in photos/files. | Names, phones, chat contents, or images provided by others. |
 
-**Điểm mấu chốt:** một người có thể đồng thời thuộc nhiều nhóm. Không tự gộp dữ liệu ở các ngữ cảnh này chỉ vì cùng email hoặc cùng mã cá nhân. Một doanh nghiệp khách hàng hay nhà cung cấp là **tổ chức**; người liên hệ của họ mới là cá nhân cần xác định quyền đối với dữ liệu của chính người đó.
+**Key takeaway:** one person can belong to multiple groups simultaneously. Do not automatically merge data across these contexts merely because of a shared email or personal ID. A corporate customer or vendor is an **organization**; their contact person is the individual whose rights over their own data must be determined.
 
-### Trục B — Loại và nguồn dữ liệu (WHAT)
+### Axis B — Data types and sources (WHAT)
 
-Cần phân loại dữ liệu theo **bản chất và khả năng liên kết với cá nhân**, không chỉ theo tên bảng:
+Classify data by **nature and linkability to an individual**, not merely by table name:
 
-| Loại dữ liệu | Ví dụ | Lưu ý khi ghi ma trận |
+| Data type | Examples | Notes when filling the matrix |
 |---|---|---|
-| **Định danh và liên hệ** | Tên, email, số điện thoại, mã tài khoản. | Ghi nhận khả năng nhận diện trực tiếp hoặc qua bảng ánh xạ. |
-| **Giao dịch và hợp đồng** | Đơn hàng, gói dịch vụ, hóa đơn, trạng thái thanh toán. | Tách nghĩa vụ lưu chứng từ khỏi mục đích tiếp thị hoặc phân tích. |
-| **Hành vi và sử dụng dịch vụ** | Trang truy cập, bài xem, thời gian học, sự kiện ứng dụng. | Xem ID thiết bị, cookie, log có thể liên kết với người hay không. |
-| **Hiệu suất và đánh giá** | Điểm kiểm tra, đánh giá nhân viên, kết quả thi, dự đoán nguy cơ bỏ học. | Dữ liệu suy luận cũng có thể là dữ liệu cá nhân; chú ý rủi ro tác động đến người. |
-| **Kỹ thuật và an toàn** | IP, user agent, session ID, nhật ký quản trị, dấu thời gian. | Log có thể chứa dữ liệu cá nhân và thông tin bí mật; giới hạn truy cập, lưu giữ. |
-| **Có thể nhạy cảm** | Dữ liệu sức khỏe, sinh trắc, vị trí chính xác hoặc loại đặc thù theo luật áp dụng. | Xem điều kiện xử lý và biện pháp bảo vệ bổ sung; tránh suy luận một danh mục pháp lý chung cho mọi nơi. |
-| **Dữ liệu dẫn xuất / tổng hợp** | Tỷ lệ hoàn thành, điểm rủi ro, báo cáo theo nhóm. | Kiểm tra kích thước nhóm, khả năng liên kết, tái nhận diện trước khi gọi là ẩn danh. |
+| **Identity and contact** | Name, email, phone number, account ID. | Note direct identifiability or identifiability via mapping table. |
+| **Transaction and contract** | Orders, service plans, invoices, payment status. | Separate receipt-retention obligations from marketing or analytics purposes. |
+| **Behavior and service usage** | Pages visited, lessons viewed, study time, app events. | Check whether device IDs, cookies, or logs link to a person. |
+| **Performance and evaluation** | Quiz scores, employee reviews, exam results, dropout risk predictions. | Inferred data can also be personal data; watch risks impacting people. |
+| **Technical and security** | IP, user agent, session ID, admin logs, timestamps. | Logs may hold personal data and secrets; restrict access and retention. |
+| **Potentially sensitive** | Health data, biometrics, precise location, or special categories under applicable law. | Check processing conditions and extra safeguards; avoid assuming one universal legal list everywhere. |
+| **Derived / aggregated data** | Completion rates, risk scores, group reports. | Check group size, linkability, and re-identification before calling it anonymous. |
 
-Nên ghi **nguồn**: cá nhân tự cung cấp, hệ thống quan sát, khách hàng doanh nghiệp tải lên, nhà cung cấp chuyển đến hay mô hình suy luận. Nguồn ảnh hưởng tính minh bạch, tính chính xác và trách nhiệm đáp ứng yêu cầu về dữ liệu.
+Record the **source**: self-provided by the individual, observed by the system, uploaded by an enterprise customer, transferred by a vendor, or model-inferred. Source affects transparency, accuracy, and duties in handling data requests.
 
-### Trục C — Hoạt động và mục đích (WHY / HOW)
+### Axis C — Activities and purposes (WHY / HOW)
 
-Một nhóm dữ liệu có thể được dùng cho nhiều **hoạt động xử lý khác nhau**. Chẳng hạn email được dùng để xác thực, gửi hóa đơn, hỗ trợ tài khoản và nhận bản tin. Các mục đích này cần đánh giá riêng; sự tồn tại của email trong hệ thống không tạo quyền sử dụng tự do cho mục đích mới.
+One data category may serve multiple **distinct processing activities**. For instance, email is used for authentication, sending invoices, account support, and newsletters. These purposes need separate evaluation; email existing in the system creates no free right to use it for a new purpose.
 
-Ma trận nên xác định: **mục đích cụ thể**, hành động xử lý (thu thập, sử dụng, phân tích, chia sẻ, xóa...), căn cứ xử lý tương ứng, thông báo hoặc lựa chọn cần thiết, ranh giới sử dụng và thời hạn lưu theo mục đích. “Cải thiện trải nghiệm” chỉ là mô tả sơ bộ, cần làm rõ dữ liệu nào dùng để cải thiện phần nào, cho ai và bằng cách nào.
+The matrix should specify: **specific purpose**, processing actions (collect, use, analyze, share, delete, etc.), corresponding processing basis, required notices or choices, usage boundaries, and purpose-based retention period. “Improve experience” is only a rough sketch; clarify which data improves which part, for whom, and how.
 
-### Trục D — Trách nhiệm (WHO DECIDES / WHO ACTS)
+### Axis D — Responsibilities (WHO DECIDES / WHO ACTS)
 
-Cần ghi trách nhiệm ở hai lớp **khác nhau nhưng liên quan**:
+Record responsibilities across two **distinct yet connected** layers:
 
-1. **Vai trò trong quan hệ xử lý dữ liệu:** tổ chức nào quyết định mục đích và phương thức thiết yếu (bên kiểm soát), tổ chức nào xử lý theo chỉ dẫn (bên xử lý), có hoạt động đồng kiểm soát hoặc kiểm soát độc lập không. Phân loại tùy hoạt động và luật áp dụng.
-2. **Trách nhiệm thực hiện công việc:** đơn vị hoặc cá nhân nội bộ nào làm, phê duyệt, tư vấn, được thông báo; ai chịu trách nhiệm triển khai truy cập tối thiểu, xóa bản sao, xử lý yêu cầu và ứng phó sự cố.
+1. **Roles in data processing relationships:** which organization decides purposes and essential means (controller), which processes per instructions (processor), and whether joint control or independent control exists. Classification depends on activity and applicable law.
+2. **Task execution duties:** which internal unit or person executes, approves, is consulted, or informed; who handles implementing least-privilege access, deleting copies, fulfilling requests, and responding to incidents.
 
-**Không đồng nhất** “Data Owner” nội bộ, người giữ quyền tài khoản, quản trị viên tenant hay người đứng tên hợp đồng với **data controller**. Một bộ phận nội bộ có thể là Owner nghiệp vụ nhưng pháp nhân vận hành hoặc một bên khác mới là tổ chức quyết định mục đích xử lý theo quy định tương ứng.
+**Do not equate** an internal “Data Owner”, account holder, tenant admin, or contract signatory with **data controller**. An internal department may be the business owner, whereas the operating legal entity or another party is the organization deciding processing purposes under relevant rules.
 
-## 4. Thiết kế cấu trúc ma trận có thể dùng trong dự án
+## 4. Designing a project-ready matrix structure
 
-Một dòng nên đại diện cho **một hoạt động xử lý đủ cụ thể**, trên **một nhóm chủ thể và một tập dữ liệu liên quan**, với **mục đích, bên chịu trách nhiệm và quy tắc quản lý** có thể đánh giá được. Nếu cùng dữ liệu được dùng cho hai mục đích với vai trò, bên nhận hoặc thời hạn khác nhau, nên tạo hai dòng hoặc liên kết sang hai hoạt động riêng.
+One row should represent **a sufficiently specific processing activity**, on **one subject group and one related dataset**, with evaluable **purposes, accountable parties, and governance rules**. If the same data serves two purposes with different roles, recipients, or retention periods, create two rows or link to two separate activities.
 
-### Các cột tối thiểu
+### Minimum columns
 
-| Cột | Ý nghĩa | Ví dụ |
+| Column | Meaning | Example |
 |---|---|---|
-| **Mã hoạt động** | Mã ổn định để truy vết thay đổi và liên kết các hồ sơ. | P-LEARN-01 |
-| **Nhóm chủ thể / ngữ cảnh** | Dữ liệu nói về ai, trong quan hệ nào. | Học viên của khách hàng doanh nghiệp A. |
-| **Dữ liệu / nguồn** | Loại trường, nguồn thu và định danh liên quan. | learner_id, course_id, trạng thái hoàn thành; nhận từ ứng dụng học. |
-| **Mục đích / hoạt động** | Vì sao và cách xử lý. | Ghi nhận kết quả học theo chương trình được phân công. |
-| **Căn cứ và thông báo** | Căn cứ cần được xác định, thông báo hoặc lựa chọn tương ứng. | Theo đánh giá pháp lý cho hoạt động; liên kết đến phiên bản thông báo. |
-| **Vai trò các tổ chức** | Bên kiểm soát, xử lý, cùng kiểm soát hoặc kiểm soát độc lập theo từng hoạt động. | Xác định giữa A, nhà vận hành và nhà cung cấp hạ tầng. |
-| **Owner / đơn vị thực hiện** | Đầu mối nghiệp vụ và kỹ thuật vận hành. | Product Learning / Backend / Privacy. |
-| **Hệ thống và bên nhận** | Nguồn, nơi lưu, API, kho phân tích, nhà cung cấp được truy cập. | App → API → DB; chỉ xuất báo cáo theo quyền. |
-| **Quy tắc truy cập** | Nhóm người nào có thể xem trường nào trong ngữ cảnh nào. | Người học; quản trị viên tenant theo phân quyền đã xác định. |
-| **Lưu giữ / xóa** | Thời hạn hoặc tiêu chí, điểm bắt đầu, phương pháp và đầu mối thực thi. | Theo lịch lưu giữ áp dụng; dọn bản sao/kho phân tích khi đến hạn. |
-| **Quyền / rủi ro / đánh giá** | Kênh yêu cầu của cá nhân, rủi ro và kết quả PIA/DPIA nếu cần. | Xác minh chủ thể, rà soát yêu cầu xóa, liên kết đánh giá tác động. |
-| **Trạng thái / ngày rà soát** | Ai kiểm tra và khi nào nội dung còn hiệu lực. | Đã được Owner nghiệp vụ xác nhận; rà soát khi tích hợp nhà cung cấp mới. |
+| **Activity ID** | Stable ID to trace changes and link records. | P-LEARN-01 |
+| **Subject group / context** | Whom the data is about, in which relationship. | Learners of enterprise customer A. |
+| **Data / source** | Field types, collection source, and related identifiers. | learner_id, course_id, completion status; received from learning app. |
+| **Purpose / activity** | Why and how it is processed. | Record learning results for assigned program. |
+| **Basis and notice** | Basis needing identification, corresponding notice or choice. | Per legal assessment for activity; link to notice version. |
+| **Organizational roles** | Controller, processor, joint controller, or independent controller per activity. | Defined among A, operator, and infrastructure vendor. |
+| **Owner / executing unit** | Business and technical operational contacts. | Product Learning / Backend / Privacy. |
+| **Systems and recipients** | Sources, storage, APIs, analytics warehouses, vendors with access. | App → API → DB; export reports only per permissions. |
+| **Access rules** | Which groups can view which fields in which context. | Learners; tenant admins per defined authorization. |
+| **Retention / deletion** | Duration or criteria, start trigger, method, and execution contact. | Per applicable retention schedule; purge copies/analytics when due. |
+| **Rights / risks / assessment** | Individual request channel, risks, and PIA/DPIA outcome if needed. | Subject verification, deletion review, link to impact assessment. |
+| **Status / review date** | Who checked and when content remains valid. | Confirmed by Business Owner; review upon onboarding new vendor. |
 
-Không nên điền “có hợp đồng” ở cột **căn cứ** cho mọi dòng mà bỏ qua đánh giá quyền của cá nhân; hợp đồng với một tổ chức và căn cứ xử lý dữ liệu của từng người có thể đặt ra các câu hỏi riêng. Tương tự, cột lưu giữ phải đủ cụ thể để thực thi; “lưu theo nhu cầu” không giúp đội kỹ thuật xác định lúc cần xóa.
+Do not fill “contract exists” in the **basis** column for every row while skipping assessment of individual rights; a contract with an organization and the processing basis for each individual's data raise separate questions. Similarly, the retention column must be actionable; “keep as needed” does not help engineering know when to delete.
 
-### Mức chi tiết phù hợp
+### Appropriate granularity
 
-**Quá rộng:** “Mọi người dùng — mọi dữ liệu — vận hành và cải thiện sản phẩm — toàn công ty”. Dòng này không kiểm soát được quyền truy cập hay rủi ro.
+**Too broad:** “All users — all data — operate and improve product — whole company”. Such a row cannot control access or risks.
 
-**Có thể hành động:** “Học viên B2B — mã học viên và tiến độ khóa được giao — hiển thị báo cáo tiến độ cho quản trị viên tenant — chỉ các bản ghi thuộc tenant và chương trình được ủy quyền — chính sách lưu và quyền theo thỏa thuận, luật và thiết kế đã xác định”.
+**Actionable:** “B2B learners — learner ID and assigned course progress — display progress reports to tenant admins — only records belonging to authorized tenant and program — retention and rights policies per agreement, law, and defined design”.
 
-Không cần tạo riêng một dòng cho từng cá nhân hay mỗi bản ghi học tập. Mục đích là phân loại ở **cấp hoạt động**, đủ rõ để quyết định và giám sát.
+There is no need to create a separate row for each individual or each learning record. The goal is classifying at the **activity level**, clear enough to decide and oversee.
 
-## 5. Ví dụ ma trận cho nền tảng học trực tuyến
+## 5. Example matrix for an online learning platform
 
-Giả định hệ thống **LearnHub** bán khóa học cho người mua lẻ (B2C), cung cấp tài khoản đào tạo cho doanh nghiệp (B2B), có nhân viên hỗ trợ và sử dụng nhà cung cấp hạ tầng. Bảng dưới là bản **minh họa**, chưa kết luận vai trò pháp lý cho mọi triển khai; các bên cần chốt dựa trên sự phân chia quyền quyết định thực tế.
+Assume **LearnHub** sells courses to retail buyers (B2C), provides training accounts to enterprises (B2B), employs support staff, and uses infrastructure vendors. The table below is **illustrative**, not concluding legal roles for every deployment; parties must finalize based on actual allocation of decision-making power.
 
-| Mã | Chủ thể | Dữ liệu chính | Hoạt động và mục đích | Vai trò / đầu mối cần chốt | Truy cập / lưu giữ / lưu ý |
+| ID | Subject | Core data | Activity and purpose | Roles / contacts to finalize | Access / retention / notes |
 |---|---|---|---|---|---|
-| **LH-01** | Khách truy cập | Cookie ID, IP, sự kiện trang | Đo tải và bảo vệ website | LearnHub xác định mục đích; đội Web/Security thực hiện; rà soát công cụ theo dõi bên ngoài. | Giới hạn log, cookie; làm rõ thông báo và lựa chọn khi cần; thời hạn riêng theo mục đích. |
-| **LH-02** | Người mua cá nhân | Tên, email, mã đơn, trạng thái thanh toán | Xử lý mua khóa học, hỗ trợ giao dịch | Nhóm Commerce chịu trách nhiệm nghiệp vụ; xác định vai trò đơn vị thanh toán. | Chỉ Finance/Support có quyền cần thiết; chứng từ có thời hạn theo nghĩa vụ liên quan. |
-| **LH-03** | Người mua cá nhân | Email và lựa chọn nhận tin | Gửi bản tin khóa học | Marketing là đầu mối; đánh giá căn cứ xử lý và nhà cung cấp email. | Tách lựa chọn tiếp thị khỏi nghĩa vụ tài khoản; hỗ trợ dừng nhận tin và quy tắc xóa. |
-| **LH-04** | Học viên B2B | ID học viên, khóa được giao, tiến độ | Cung cấp khóa và ghi nhận hoàn thành cho chương trình của doanh nghiệp | Xác định rõ vai trò giữa doanh nghiệp và LearnHub theo hoạt động; Product Learning vận hành. | Quyền tenant; báo cáo đúng phạm vi được phép; lưu theo chính sách/thỏa thuận áp dụng. |
-| **LH-05** | Học viên B2B | Tiến độ, điểm, trạng thái chứng nhận | Xuất báo cáo cho quản trị viên doanh nghiệp | Doanh nghiệp và LearnHub cần xác định căn cứ, phạm vi báo cáo và trách nhiệm đối với yêu cầu quyền. | Không xuất khóa học tự mua; hạn chế chi tiết theo nhu cầu; kiểm tra kênh tải tệp. |
-| **LH-06** | Người yêu cầu hỗ trợ | Nội dung ticket, email, log liên quan | Điều tra và xử lý sự cố dịch vụ | Support Owner; Security tham gia khi liên quan an toàn; rà soát vai trò công cụ ticket. | Ticket có thể chứa dữ liệu của người thứ ba; giảm trường, che bớt và xóa theo lịch. |
-| **LH-07** | Nhân viên LearnHub | Tài khoản công việc, log quản trị | Kiểm soát truy cập và phát hiện hành vi bất thường | Security/IT là đơn vị vận hành; HR/Privacy tham gia khi thay đổi mục đích dùng log. | Giới hạn người xem, tránh chuyển log sang đánh giá nhân sự không có cơ sở phù hợp. |
-| **LH-08** | Ứng viên | CV, liên hệ, ghi chú phỏng vấn | Đánh giá tuyển dụng | HR Owner; đơn vị nền tảng tuyển dụng được phân vai theo thực tế. | Hạn chế hội đồng truy cập; có lịch xử lý hồ sơ không trúng tuyển; xem dữ liệu nhạy cảm tự phát sinh. |
-| **LH-09** | Người liên hệ đối tác | Tên, email công việc, mã tài khoản portal | Phối hợp hợp đồng và cấp quyền tích hợp | Partnerships Owner; IT cấp/thu hồi quyền; xác định vai trò khi đối tác nhận dữ liệu khác. | Quyền theo dự án; lưu lịch liên hệ phù hợp; thu hồi tài khoản khi kết thúc. |
-| **LH-10** | Người dùng nhận gợi ý | Lịch sử học, hồ sơ suy luận | Gợi ý khóa học dựa trên tiến độ | Product/Data Owner; Privacy xem xét mục đích mới và tác động của mô hình. | Giảm dữ liệu, giới hạn khả năng tái định danh, đánh giá rủi ro dự đoán sai và lưu đầu ra. |
+| **LH-01** | Visitors | Cookie ID, IP, page events | Measure load and protect website | LearnHub sets purpose; Web/Security executes; review external trackers. | Limit logs, cookies; clarify notices and choices when needed; separate purpose-based duration. |
+| **LH-02** | Individual buyers | Name, email, order ID, payment status | Process course purchase, support transactions | Commerce owns business side; determine payment processor's role. | Only Finance/Support have needed access; receipts carry periods per related duties. |
+| **LH-03** | Individual buyers | Email and subscription preference | Send course newsletters | Marketing is contact; evaluate processing basis and email vendor. | Separate marketing choice from account obligations; support opt-out and deletion rules. |
+| **LH-04** | B2B learners | Learner ID, assigned courses, progress | Deliver courses and record completion for company program | Clarify roles between enterprise and LearnHub per activity; Product Learning operates. | Tenant permissions; report strictly within permitted scope; retain per applicable policy/agreement. |
+| **LH-05** | B2B learners | Progress, scores, certificate status | Export reports for enterprise admins | Enterprise and LearnHub must establish basis, report scope, and rights-request duties. | Exclude self-purchased courses; limit detail by need; check file-download channels. |
+| **LH-06** | Support requesters | Ticket content, email, related logs | Investigate and resolve service issues | Support Owner; Security joins when safety/security involved; review ticket tool role. | Tickets may contain third-party data; minimize fields, redact, and delete on schedule. |
+| **LH-07** | LearnHub employees | Work account, admin logs | Control access and detect anomalous behavior | Security/IT operates; HR/Privacy join when changing log usage purpose. | Restrict viewers; avoid repurposing logs for HR evaluation without appropriate basis. |
+| **LH-08** | Applicants | CV, contact, interview notes | Evaluate recruitment | HR Owner; recruiting platform assigned role per reality. | Restrict panel access; set schedule for unsuccessful files; watch volunteered sensitive data. |
+| **LH-09** | Partner contacts | Name, work email, portal account ID | Coordinate contracts and grant integration access | Partnerships Owner; IT grants/revokes access; check role when partner receives other data. | Project-scoped permissions; keep contact history appropriately; revoke account upon end. |
+| **LH-10** | Users receiving recommendations | Learning history, inferred profile | Recommend courses based on progress | Product/Data Owner; Privacy reviews new purpose and model impact. | Minimize data, restrict re-identification, assess misprediction risk and output retention. |
 
-### Hai điểm không được bỏ qua khi dùng bảng ví dụ
+### Two points not to overlook when using the example table
 
-**Thứ nhất: vai trò có thể thay đổi theo hoạt động.** LearnHub có thể tự quyết định mục đích riêng đối với dữ liệu quản lý tài khoản hoặc dịch vụ B2C, nhưng xử lý tiến độ học theo chỉ dẫn của một doanh nghiệp ở một hoạt động B2B. Không thể gắn một vai trò cố định cho toàn bộ quan hệ rồi áp dụng máy móc cho mọi luồng dữ liệu.
+**First: roles can change by activity.** LearnHub may independently decide purposes for account management or B2C services, yet process learning progress per an enterprise's instructions in a B2B activity. One fixed role cannot be slapped onto the entire relationship and applied mechanically to every data flow.
 
-**Thứ hai: danh mục dữ liệu cùng tên không bảo đảm cùng mục đích.** Email của học viên có thể được dùng để đăng nhập, gửi thông báo hoàn thành bài học, cấp hóa đơn và tiếp thị. Nếu thực tế có những mục đích hoặc bên nhận khác nhau, cần tách hoạt động đủ rõ trong ma trận.
+**Second: identically named data categories do not guarantee identical purposes.** A learner's email may be used for login, lesson-completion notices, invoicing, and marketing. If different purposes or recipients exist in practice, separate activities clearly in the matrix.
 
-## 6. Phân biệt trách nhiệm pháp lý, trách nhiệm nội bộ và quyền truy cập
+## 6. Distinguishing legal responsibility, internal responsibility, and access rights
 
-Ba nhóm thuật ngữ này thường bị nhầm lẫn khi họp thiết kế:
+These three groups of terms are often conflated in design meetings:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the question | Example |
 |---|---|---|
-| **Bên kiểm soát dữ liệu (controller)** | Tổ chức nào quyết định mục đích và phương thức thiết yếu của hoạt động xử lý? | Tổ chức quyết định dùng tiến độ học để tạo bảng điểm theo chương trình. |
-| **Bên xử lý dữ liệu (processor)** | Tổ chức nào xử lý thay mặt, theo chỉ dẫn được phép của bên kiểm soát? | Nhà cung cấp lưu trữ cơ sở dữ liệu theo chỉ dẫn và hợp đồng. |
-| **Bên cùng kiểm soát / độc lập** | Có cùng quyết định mục đích và phương thức hay mỗi bên quyết định hoạt động riêng? | Hai tổ chức cùng thiết kế chương trình hoặc mỗi bên có một mục đích xử lý riêng. |
-| **Data Owner nội bộ** | Ai sở hữu trách nhiệm quản trị tập dữ liệu hoặc mục đích nghiệp vụ? | Trưởng bộ phận Learning chịu trách nhiệm chất lượng và phạm vi báo cáo. |
-| **System Owner / Data Custodian** | Ai vận hành hạ tầng, quyền truy cập, sao lưu, nhật ký, lưu giữ? | Đội Backend và SRE vận hành cơ sở dữ liệu, thực thi quy tắc xóa. |
-| **DPO / đầu mối Privacy** | Ai tư vấn, giám sát, điều phối các công việc bảo vệ dữ liệu theo mô hình áp dụng? | Bộ phận Privacy rà soát đánh giá tác động, yêu cầu của cá nhân. |
-| **RBAC / ABAC** | Ai **được phép** xem hoặc thao tác trên bản ghi cụ thể? | Quản trị viên tenant A chỉ xem học viên của A và những khóa được ủy quyền. |
+| **Data controller** | Which organization decides purposes and essential means of processing? | Organization deciding to use learning progress to generate program transcripts. |
+| **Data processor** | Which organization processes on behalf, per permitted instructions of the controller? | Hosting vendor storing databases per instructions and contract. |
+| **Joint / independent controllers** | Co-deciding purposes and means, or each party deciding separate activities? | Two organizations co-designing a program, or each pursuing its own processing purpose. |
+| **Internal Data Owner** | Who owns governance accountability for a dataset or business purpose? | Head of Learning accountable for quality and reporting scope. |
+| **System Owner / Data Custodian** | Who operates infrastructure, permissions, backups, logs, retention? | Backend and SRE teams operating databases and executing deletion rules. |
+| **DPO / Privacy contact** | Who advises, oversees, and coordinates data protection work under the applicable model? | Privacy team reviewing impact assessments and individual requests. |
+| **RBAC / ABAC** | Who is **permitted** to view or act on a specific record? | Tenant A's admin views only A's learners and authorized courses. |
 
-Một nhân viên có quyền quản trị cơ sở dữ liệu có thể **thực hiện truy vấn** về mặt kỹ thuật, nhưng quyền đó không tự tạo **mục đích xử lý hợp lệ**. Ngược lại, một bên kiểm soát chịu trách nhiệm về quyết định xử lý vẫn cần giới hạn quyền truy cập thực tế.
+An employee with DB admin privileges can **execute queries** technically, yet that privilege does not create a **valid processing purpose**. Conversely, a controller accountable for processing decisions still needs to restrict practical access rights.
 
-### Dùng RACI cho một quy trình cụ thể
+### Using RACI for a specific process
 
-**RACI** là phương pháp phân công công việc:
+**RACI** is a task-assignment method:
 
-- **R — Responsible:** người/nhóm trực tiếp làm việc.
-- **A — Accountable:** người/nhóm chịu trách nhiệm cuối cùng về kết quả công việc trong cơ chế quản trị nội bộ; nên có đầu mối chính rõ ràng.
-- **C — Consulted:** bên được tham vấn trước quyết định.
-- **I — Informed:** bên được cập nhật kết quả.
+- **R — Responsible:** person/team directly doing the work.
+- **A — Accountable:** person/team holding final accountability for the task outcome in internal governance; there should be one clear primary owner.
+- **C — Consulted:** parties consulted before a decision.
+- **I — Informed:** parties updated on outcomes.
 
-Ví dụ **ma trận RACI nội bộ LearnHub** cho hoạt động quản lý vòng đời dữ liệu:
+Example **internal RACI matrix for LearnHub** covering data lifecycle management:
 
-| Công việc | Product Owner | Backend/SRE | Privacy/Legal | Security | Support |
+| Task | Product Owner | Backend/SRE | Privacy/Legal | Security | Support |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Xác định mục đích và trường dữ liệu tối thiểu | **A/R** | C | C | C | I |
-| Hiện thực phân quyền API và tách tenant | A | **R** | C | C | I |
-| Rà soát chính sách quyền riêng tư/căn cứ xử lý | C | I | **A/R** | C | C |
-| Triển khai quy tắc lưu giữ và xóa trong hệ thống | A | **R** | C | C | I |
-| Xác định biện pháp kỹ thuật cho dữ liệu nhạy cảm | C | R | C | **A** | I |
-| Tiếp nhận yêu cầu quyền của cá nhân | I | C | **A** | C | **R** |
+| Define purposes and minimum data fields | **A/R** | C | C | C | I |
+| Implement API permissions and tenant isolation | A | **R** | C | C | I |
+| Review privacy policy / processing basis | C | I | **A/R** | C | C |
+| Implement retention and deletion rules in system | A | **R** | C | C | I |
+| Define technical controls for sensitive data | C | R | C | **A** | I |
+| Receive individual rights requests | I | C | **A** | C | **R** |
 
-**Cách đọc:** Product Owner là đầu mối chịu trách nhiệm kết quả về mục đích và dữ liệu tối thiểu; Backend/SRE triển khai kỹ thuật; Privacy/Legal tư vấn và phụ trách nội dung pháp lý. Bảng chỉ minh họa cơ cấu nội bộ. Một tổ chức khác có thể phân công khác; không suy ra từ RACI rằng Product Owner cá nhân là “bên kiểm soát dữ liệu” theo pháp luật.
+**How to read:** Product Owner is accountable for purpose and minimal data outcomes; Backend/SRE implements technically; Privacy/Legal advises and handles legal content. The table illustrates internal structure only. Another organization may assign differently; never infer from RACI that an individual Product Owner is the legal “data controller”.
 
-Đối với yêu cầu liên quan nhiều pháp nhân, phải ghi rõ đầu mối và quy trình **phối hợp liên tổ chức** trong hợp đồng, DPA hoặc thỏa thuận áp dụng. RACI nội bộ không thể thay thế việc xác định trách nhiệm giữa khách hàng doanh nghiệp, nhà vận hành và nhà cung cấp.
+For requests spanning multiple legal entities, clearly state contacts and **inter-organizational coordination** workflows in contracts, DPAs, or applicable agreements. Internal RACI cannot replace defining responsibilities between enterprise customers, operators, and vendors.
 
-## 7. Ma trận theo vòng đời dữ liệu
+## 7. Matrix across the data lifecycle
 
-Một ma trận hữu ích cần theo dõi trách nhiệm **trước, trong và sau** xử lý:
+A useful matrix tracks responsibilities **before, during, and after** processing:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định chủ thể và mục đích"] --> B["Phân loại dữ liệu và đánh giá cần thiết"]
-    B --> C["Căn cứ, thông báo, lựa chọn"]
-    C --> D["Thu thập, tạo hoặc nhận dữ liệu"]
-    D --> E["Lưu trữ, sử dụng và phân quyền"]
-    E --> F{"Chia sẻ / phân tích / mục đích mới?"}
-    F -->|"Có"| G["Rà soát vai trò, bên nhận, rủi ro và cập nhật ma trận"]
+    A["Identify subjects and purpose"] --> B["Classify data and assess necessity"]
+    B --> C["Basis, notice, choice"]
+    C --> D["Collect, generate, or receive data"]
+    D --> E["Store, use, and authorize"]
+    E --> F{"Sharing / analytics / new purpose?"}
+    F -->|"Yes"| G["Review roles, recipients, risks, and update matrix"]
     G --> E
-    F -->|"Không"| H["Rà soát thời hạn và yêu cầu của chủ thể"]
-    H --> I["Xóa, hủy, ẩn danh hoặc tiếp tục giữ khi có cơ sở phù hợp"]
+    F -->|"No"| H["Review retention limits and subject requests"]
+    H --> I["Delete, destroy, anonymize, or retain when valid basis exists"]
 ~~~
 
-| Giai đoạn | Quyết định trong ma trận | Chủ thể / đầu mối cần tham gia |
+| Stage | Decisions in the matrix | Subjects / contacts to involve |
 |---|---|---|
-| **Định hình tính năng** | Tại sao cần dữ liệu, có giải pháp ít xâm phạm hơn không? | Product Owner, Privacy, người phụ trách nghiệp vụ. |
-| **Thu thập** | Cần những trường nào, thông báo khi nào, nguồn dữ liệu từ đâu? | Product, UX, Backend, Privacy. |
-| **Xử lý** | Ai truy cập, tách tenant ra sao, dữ liệu có bị suy luận và dùng cho quyết định không? | Backend, Security, Data, nghiệp vụ. |
-| **Chia sẻ** | Nhận dữ liệu là ai, vai trò gì, dữ liệu nào, chuyển đi đâu, vì mục đích gì? | Partnerships/Vendor Management, Security, Privacy, Product. |
-| **Lưu giữ** | Mốc bắt đầu và kết thúc là gì; dữ liệu có nghĩa vụ lưu độc lập không? | Data Owner, Legal/Privacy, Backend/SRE. |
-| **Xóa hoặc ẩn danh** | Dữ liệu nào được xóa, ai thực thi và xác minh, bản sao lưu xử lý thế nào? | Backend/SRE, Data Owner, đầu mối Privacy. |
-| **Yêu cầu và sự cố** | Ai tiếp nhận, xác minh, quyết định, thực hiện và phản hồi? | Support, Privacy, Security, Data Owner, các bên liên quan. |
+| **Feature shaping** | Why is data needed; is there a less intrusive solution? | Product Owner, Privacy, business leads. |
+| **Collection** | Which fields are needed, when notified, where does data come from? | Product, UX, Backend, Privacy. |
+| **Processing** | Who accesses, how are tenants isolated, is data inferred and used for decisions? | Backend, Security, Data, business. |
+| **Sharing** | Who receives, what role, which data, where transferred, for what purpose? | Partnerships/Vendor Management, Security, Privacy, Product. |
+| **Retention** | What are start and end triggers; does data carry independent retention duties? | Data Owner, Legal/Privacy, Backend/SRE. |
+| **Deletion or anonymization** | Which data is deleted, who executes and verifies, how are backups handled? | Backend/SRE, Data Owner, Privacy contact. |
+| **Requests and incidents** | Who receives, verifies, decides, executes, and responds? | Support, Privacy, Security, Data Owner, relevant parties. |
 
-Không nên để **cột “lưu giữ” trống** chỉ vì tính năng chưa triển khai xong. Đây là một yêu cầu cần thiết kế: khi không có chính sách đã chốt, ghi “cần xác định” và đặt người chịu trách nhiệm cùng điều kiện trước khi đưa tính năng vào hoạt động.
+Do not leave the **“retention” column blank** merely because a feature is still unfinished. This is a design requirement: when no finalized policy exists, record “to be determined” and assign an owner plus pre-launch condition.
 
-## 8. Từ ma trận đến giới hạn quyền và chia sẻ dữ liệu
+## 8. From matrix to permission limits and data sharing
 
-Giả sử tổ chức khách hàng A đặt hàng đào tạo cho nhân viên Lan. Lan có thêm một tài khoản mua khóa học cá nhân. Cùng một người nhưng xuất hiện ở hai **ngữ cảnh xử lý**:
+Suppose enterprise customer A orders training for employee Lan. Lan also has an account for purchasing personal courses. The same person appears in two **processing contexts**:
 
 ~~~text
 Lan
-├─ Ngữ cảnh 1: Người học thuộc doanh nghiệp A
-│  ├─ Dữ liệu: khóa được giao, tiến độ chương trình A
-│  ├─ Người nhận: quản trị viên A trong phạm vi đã xác định
-│  └─ Quy tắc: chỉ báo cáo dữ liệu thuộc chương trình A
-└─ Ngữ cảnh 2: Khách hàng cá nhân
-   ├─ Dữ liệu: khóa tự mua, hóa đơn riêng, yêu cầu hỗ trợ
-   ├─ Người nhận: chính Lan và bộ phận có nhiệm vụ phù hợp
-   └─ Quy tắc: không tự đưa vào báo cáo đào tạo của A
+├─ Context 1: Learner belonging to Enterprise A
+│  ├─ Data: assigned courses, Program A progress
+│  ├─ Recipients: A's admins within defined scope
+│  └─ Rule: report only data belonging to Program A
+└─ Context 2: Individual customer
+   ├─ Data: self-purchased courses, private invoices, support requests
+   ├─ Recipients: Lan herself and departments with matching duties
+   └─ Rule: never automatically put into A's training reports
 ~~~
 
-Mã định danh tài khoản có thể liên kết hai hồ sơ, nhưng không thể từ đó suy ra quyền chia sẻ toàn bộ thông tin qua hai ngữ cảnh. Ma trận nên ghi rõ **phạm vi tenant**, **phạm vi khóa học**, **mục đích**, **trường dữ liệu có thể xuất**, **kênh xuất**, **vai trò bên nhận** và **hạn chế truy cập sau xuất**.
+An account identifier may link the two profiles, yet that does not permit sharing all info across contexts. The matrix should state **tenant scope**, **course scope**, **purpose**, **exportable fields**, **export channel**, **recipient role**, and **post-export access limits**.
 
-### Checklist khi thêm một bên nhận
+### Checklist when adding a recipient
 
-1. **Tư cách bên nhận:** người trong cùng tổ chức, đơn vị khác, nhà cung cấp dịch vụ, bên xử lý hay bên quyết định mục đích độc lập?
-2. **Mục đích:** bên nhận dùng dữ liệu để làm gì, có trùng mục đích đã xác định hay là mục đích mới?
-3. **Phạm vi:** trường nào thực sự cần, số bản ghi và mức định danh có thể giảm không?
-4. **Căn cứ và minh bạch:** điều kiện chia sẻ, thông báo, lựa chọn của cá nhân đã được xem xét chưa?
-5. **Bảo vệ và hợp đồng:** có giới hạn chỉ dẫn, nhân sự truy cập, nhà thầu phụ, chuyển dữ liệu xuyên biên giới, biện pháp bảo mật và điều kiện xử lý khi chấm dứt không?
-6. **Vòng đời:** bên nhận giữ bao lâu, xóa hoặc trả dữ liệu bằng cách nào, xử lý yêu cầu quyền và sự cố qua đầu mối nào?
+1. **Recipient status:** someone in the same organization, another unit, service vendor, processor, or party deciding purposes independently?
+2. **Purpose:** what will the recipient use data for; does it match the defined purpose or constitute a new purpose?
+3. **Scope:** which fields are genuinely needed; can record counts and identifiability be reduced?
+4. **Basis and transparency:** have sharing conditions, notices, and individual choices been reviewed?
+5. **Safeguards and contracts:** are there limits on instructions, staff access, subprocessors, cross-border transfers, security controls, and termination handling?
+6. **Lifecycle:** how long does the recipient retain data, how is it deleted or returned, and which contact handles rights requests and incidents?
 
-**Ví dụ không nên làm:** tải toàn bộ file Excel gồm tên, email, điểm, log để gửi cho đối tác phân tích “xem có insight gì” mà chưa xác định mục đích, phạm vi dữ liệu và trách nhiệm. Có thể bắt đầu bằng báo cáo tổng hợp phù hợp, trường dữ liệu đã giảm hoặc môi trường đánh giá có kiểm soát sau khi xác định cơ sở xử lý.
+**Example of what not to do:** downloading an entire Excel file containing names, emails, scores, and logs to send to an analytics partner “to see what insights exist” without defining purpose, data scope, and duties. One can start with appropriate aggregated reports, minimized fields, or a controlled evaluation environment after establishing a processing basis.
 
-## 9. Từ ma trận đến xử lý quyền của chủ thể dữ liệu
+## 9. From matrix to handling data subject rights
 
-Quyền của cá nhân có thể bao gồm được thông tin, truy cập, chỉnh sửa, xóa, rút đồng ý, phản đối hoặc hạn chế xử lý và di chuyển dữ liệu theo quy định áp dụng. Quyền, điều kiện, ngoại lệ, trách nhiệm và thời hạn phản hồi phải được xác định theo pháp luật và quan hệ thực tế.
+Individual rights may include information, access, rectification, deletion, consent withdrawal, objection or restriction of processing, and data portability under applicable rules. Rights, conditions, exceptions, duties, and response deadlines must be determined per law and actual relationships.
 
-Một yêu cầu “cho tôi xem dữ liệu của mình” cần truy qua **các dòng ma trận liên quan đến người đó**: tài khoản học, giao dịch cá nhân, ticket, kết quả đào tạo do doanh nghiệp giao, log kỹ thuật, dữ liệu suy luận, dữ liệu tại đối tác và kho phân tích khi phù hợp.
+A request saying “let me see my data” must trace across **all matrix rows relating to that person**: learning account, personal transactions, tickets, company-assigned training results, technical logs, inferred data, partner data, and analytics stores when appropriate.
 
-### Phối hợp ở cấp hoạt động
+### Activity-level coordination
 
 ~~~mermaid
 flowchart LR
-    A["Cá nhân gửi yêu cầu"] --> B["Tiếp nhận và xác minh phù hợp"]
-    B --> C["Tra ma trận: chủ thể + ngữ cảnh + hệ thống"]
-    C --> D["Xác định bên kiểm soát / bên xử lý theo hoạt động"]
-    D --> E["Đánh giá quyền, ngoại lệ, nghĩa vụ lưu"]
-    E --> F["Các Owner thực thi ở hệ thống và bên nhận"]
-    F --> G["Xác nhận, phản hồi, lưu dấu xử lý phù hợp"]
+    A["Individual submits request"] --> B["Receive and verify proportionately"]
+    B --> C["Query matrix: subject + context + systems"]
+    C --> D["Identify controller / processor per activity"]
+    D --> E["Assess rights, exceptions, retention duties"]
+    E --> F["Owners execute across systems and recipients"]
+    F --> G["Confirm, respond, log appropriate processing trail"]
 ~~~
 
-| Tình huống | Dùng ma trận để xác định | Lỗi cần tránh |
+| Scenario | Use the matrix to identify | Mistakes to avoid |
 |---|---|---|
-| Người dùng yêu cầu **truy cập** | Hệ thống nào chứa dữ liệu cá nhân của họ, trường nào có thể cung cấp, bên nào phản hồi. | Chỉ lấy bảng \`users\`, bỏ sót lịch sử học và hồ sơ suy luận. |
-| Khách hàng muốn **sửa thông tin** | Nguồn gốc dữ liệu nào là chuẩn, dữ liệu đã đồng bộ sang các hệ thống nào. | Sửa một hệ thống nhưng để bản sao sai tiếp tục được dùng. |
-| Cá nhân yêu cầu **xóa** | Hoạt động nào được xóa, bản ghi nào phải giữ hợp lệ, ai xóa bản sao và nhà cung cấp. | Hứa xóa mọi thứ ngay lập tức mà chưa xét nghĩa vụ lưu hoặc vai trò các bên. |
-| Nhân viên **nghỉ việc** | Khác biệt giữa thu hồi tài khoản, kết thúc quyền truy cập và thời hạn lưu hồ sơ. | Xóa nhầm bằng chứng cần giữ hoặc giữ tài khoản truy cập đang hoạt động. |
-| Người dùng **rút đồng ý tiếp thị** | Dòng hoạt động tiếp thị, nơi lưu lựa chọn và bên cung cấp dịch vụ gửi thư. | Xóa tài khoản dịch vụ chính hoặc tiếp tục gửi bản tin do chưa đồng bộ lựa chọn. |
+| User requests **access** | Which systems hold their personal data, which fields can be provided, who responds. | Pulling only the `users` table, missing learning history and inferred profiles. |
+| Customer wants to **correct info** | Which source of truth is authoritative, which systems received synced copies. | Fixing one system while leaving stale copies in active use. |
+| Individual requests **deletion** | Which activities can be deleted, which records carry valid retention duties, who deletes copies and vendors. | Promising to delete everything immediately without checking retention duties or party roles. |
+| Employee **resigns** | Difference between revoking account access, ending permissions, and record retention periods. | Accidentally deleting evidence needing retention or leaving access accounts active. |
+| User **withdraws marketing consent** | Marketing activity row, where preferences live, and email service provider. | Deleting the main service account or continuing newsletters due to unsynced preferences. |
 
-**Quy tắc:** cùng một người có thể có nhiều ngữ cảnh và nhiều căn cứ lưu. Ma trận giúp nhận diện nhưng không tự quyết định yêu cầu hợp lệ hay không; việc xác minh, đánh giá ngoại lệ và phản hồi cần do bên có thẩm quyền thực hiện.
+**Rule:** the same person can have multiple contexts and multiple retention bases. The matrix aids discovery yet does not itself decide whether a request is valid; verification, exception evaluation, and responses must be carried out by authorized parties.
 
-## 10. Ma trận dùng cho quản lý lưu giữ và xóa
+## 10. Matrix for retention and deletion management
 
-Để một dòng ma trận có thể dẫn đến thao tác thực tế, đừng chỉ ghi “retention = 12 months” khi chưa xác định điều kiện áp dụng. Cần làm rõ:
+For a matrix row to drive real operations, do not merely write “retention = 12 months” before checking applicable conditions. Clarify:
 
-- **Phân loại bản ghi:** log đăng nhập, tiến độ học, hóa đơn, ticket và hồ sơ nhân sự có quy tắc khác nhau.
-- **Mốc bắt đầu:** thời điểm tạo bản ghi, chấm dứt hợp đồng, tài khoản ngừng hoạt động, hoàn tất yêu cầu hay một mốc khác.
-- **Mục đích và cơ sở lưu:** lưu để cung cấp dịch vụ, đáp ứng nghĩa vụ pháp lý, giải quyết tranh chấp hoặc lý do hợp lệ khác.
-- **Thời hạn hoặc tiêu chí:** con số và điều kiện rõ ràng theo chính sách đã được chốt; có cách xử lý trường hợp đặc biệt.
-- **Vị trí và bản sao:** cơ sở dữ liệu chính, cache, file xuất, BI, công cụ hỗ trợ, đối tác, bản sao lưu.
-- **Thực thi và xác nhận:** ai chạy quy trình, ai theo dõi lỗi và ai xác minh kết quả.
+- **Record classification:** login logs, learning progress, invoices, tickets, and HR files follow different rules.
+- **Start trigger:** record creation time, contract termination, account inactivity, request completion, or another milestone.
+- **Retention purpose and basis:** retained to deliver service, satisfy statutory duties, resolve disputes, or other valid reasons.
+- **Duration or criteria:** clear numbers and conditions per approved policy; ways to handle special exceptions.
+- **Locations and copies:** primary DB, caches, export files, BI, support tools, partners, backups.
+- **Execution and confirmation:** who runs workflows, who monitors errors, and who verifies completion.
 
-Ví dụ minh họa một dòng lưu giữ:
+Illustrative retention row:
 
 ~~~yaml
 activity_id: LH-06
@@ -305,140 +305,140 @@ rights_workflow: privacy_request_process
 review_status: pending_approved_duration
 ~~~
 
-Đây là **minh họa cấu trúc quản trị**, không phải chính sách đã được phê duyệt. Đặc biệt, bản sao lưu có thể theo chu kỳ hết hạn riêng; cần có cách ngăn phục hồi sai mục đích và xử lý dữ liệu khi khôi phục theo quy định, chính sách áp dụng.
+This is a **governance structure illustration**, not an approved policy. Specifically, backups may follow separate expiry cycles; safeguards are needed to prevent improper restores and handle restored data per applicable rules and policies.
 
-## 11. Xây ma trận trong sáu bước
+## 11. Building the matrix in six steps
 
-### Bước 1 — Chọn ranh giới và lập danh sách hoạt động
+### Step 1 — Pick boundaries and list activities
 
-Chọn một hệ thống, sản phẩm hoặc quy trình đủ rõ, ví dụ “đăng ký, học và xuất báo cáo cho khách hàng B2B”. Xác định hoạt động cụ thể: tạo tài khoản, ghi tiến độ, gửi nhắc học, xuất báo cáo, phân tích và xóa sau khi hết thời hạn.
+Select a clear system, product, or workflow—for example, “enrollment, learning, and report exports for B2B customers”. Identify concrete activities: creating accounts, recording progress, sending study reminders, exporting reports, analytics, and deleting after expiry.
 
-### Bước 2 — Liệt kê nhóm chủ thể và nguồn dữ liệu
+### Step 2 — List subject groups and data sources
 
-Với mỗi hoạt động, hỏi dữ liệu nói về ai: học viên, quản trị viên doanh nghiệp, người mua, nhân viên hỗ trợ, người thuộc đối tác hay người thứ ba. Rà soát dữ liệu nhập trực tiếp, log, tệp tải lên, dữ liệu do tổ chức khác cung cấp và kết quả suy luận.
+For each activity, ask whom the data is about: learners, enterprise admins, buyers, support staff, partner individuals, or third parties. Review direct inputs, logs, uploaded files, organization-supplied data, and inferred results.
 
-### Bước 3 — Vẽ luồng và mục đích theo từng hoạt động
+### Step 3 — Map flows and purposes per activity
 
-Xác định dữ liệu đi từ đâu tới đâu, nơi lưu, công cụ phân tích, nhà cung cấp và API xuất dữ liệu. Ghi mục đích cho từng lần sử dụng đáng kể; nếu dữ liệu được dùng cho mục đích mới, thêm dòng hoặc đánh giá cập nhật dòng hiện tại.
+Identify where data travels from and to, storage locations, analytics tools, vendors, and export APIs. Record purpose for each meaningful use; if data is reused for a new purpose, add a row or review updating the existing row.
 
-### Bước 4 — Xác định vai trò và phân công
+### Step 4 — Determine roles and assign ownership
 
-Đánh giá tổ chức nào quyết định mục đích, phương thức thiết yếu; tổ chức nào xử lý theo chỉ dẫn, bên nào nhận dữ liệu. Gán Owner nghiệp vụ, nhóm kỹ thuật, Security, Privacy và đơn vị vận hành đối tác. Làm rõ RACI hoặc đầu mối tương đương đối với công việc có nhiều nhóm phối hợp.
+Assess which organization decides purposes and essential means; which processes per instructions; and which receives data. Assign business owners, technical teams, Security, Privacy, and partner ops units. Clarify RACI or equivalent contacts for multi-team work.
 
-### Bước 5 — Gắn yêu cầu bảo vệ và thực thi
+### Step 5 — Attach protection and execution requirements
 
-Điền căn cứ xử lý theo đánh giá có thẩm quyền, thông báo và lựa chọn, giới hạn trường, quyền truy cập theo ngữ cảnh, thời hạn lưu và xóa, điều kiện chia sẻ/chuyển dữ liệu, kênh xử lý quyền và rủi ro cần PIA/DPIA.
+Fill in processing bases from authorized review, notices and choices, field limits, context-based access permissions, retention and deletion periods, sharing/transfer conditions, rights-handling channels, and risks needing PIA/DPIA.
 
-### Bước 6 — Xác nhận, áp dụng và cập nhật
+### Step 6 — Confirm, apply, and update
 
-Đề nghị từng Owner xác nhận dòng thuộc phạm vi mình, ghi phiên bản và ngày rà soát. Đưa ma trận vào quy trình thiết kế tính năng, thay đổi schema, ký hợp đồng nhà cung cấp, kiểm tra quyền truy cập và lập kế hoạch xóa. Rà soát lại khi đổi mục đích, thêm đối tác, phát sinh loại dữ liệu mới hoặc thay đổi luật áp dụng.
+Have each Owner confirm rows within their scope, recording version and review date. Embed the matrix into feature design, schema changes, vendor contracting, access reviews, and deletion planning. Re-review when changing purposes, adding partners, introducing new data types, or when applicable laws change.
 
 ~~~mermaid
 flowchart LR
-    A["1. Phạm vi và hoạt động"] --> B["2. Chủ thể và nguồn"]
-    B --> C["3. Luồng và mục đích"]
-    C --> D["4. Vai trò và Owner"]
-    D --> E["5. Kiểm soát vòng đời"]
-    E --> F["6. Xác nhận và rà soát"]
-    F -->|"Thay đổi hệ thống / mục đích"| C
+    A["1. Scope and activities"] --> B["2. Subjects and sources"]
+    B --> C["3. Flows and purposes"]
+    C --> D["4. Roles and Owners"]
+    D --> E["5. Lifecycle controls"]
+    E --> F["6. Confirm and review"]
+    F -->|"System / purpose change"| C
 ~~~
 
-## 12. Kiểm tra độ đầy đủ và chất lượng của ma trận
+## 12. Checking completeness and quality of the matrix
 
-Một ma trận dài chưa chắc hữu ích. Nên đánh giá liệu ma trận có trả lời được các câu hỏi **ra quyết định** hay không.
+A long matrix is not automatically useful. Evaluate whether the matrix answers **decision-making** questions.
 
-| Phép kiểm | Dấu hiệu đạt | Dấu hiệu cần sửa |
+| Check | Sign of passing | Sign needing fixes |
 |---|---|---|
-| **Bao phủ chủ thể** | Có người dùng chưa đăng ký, người dùng B2B, khách hàng, nhân viên, đối tác và người thứ ba khi liên quan. | Chỉ có nhãn “users” cho mọi bản ghi. |
-| **Mục đích rõ ràng** | Dòng mô tả mục đích đủ cụ thể để kiểm tra sự cần thiết. | “Analytics”, “business”, “for future use” không giải thích việc xử lý. |
-| **Vai trò có căn cứ** | Mỗi hoạt động xác định bên quyết định và xử lý theo thực tế, có đầu mối rà soát. | Gắn mọi nhà cung cấp là processor chỉ vì hợp đồng gọi là vendor. |
-| **Ranh giới truy cập** | Có phạm vi tenant, trường dữ liệu và nhóm được phép xem. | “Admin: full access” cho mọi mục đích. |
-| **Dữ liệu tối thiểu** | Giải thích vì sao cần từng loại dữ liệu, có xem phương án ít xâm phạm. | Thu toàn bộ hồ sơ để tiện dùng về sau. |
-| **Chia sẻ** | Ghi bên nhận, mục đích, luồng và biện pháp phù hợp. | Chỉ ghi tên API mà không rõ bên nào nhận dữ liệu. |
-| **Lưu giữ và xóa** | Có quy tắc, mốc, Owner và cách xử lý bản sao. | “Keep forever”, “delete as needed”. |
-| **Yêu cầu của chủ thể** | Có cách tìm dữ liệu trên các hệ thống và đầu mối điều phối. | Chỉ biết xóa bảng tài khoản chính. |
-| **Tính cập nhật** | Có Owner, ngày rà soát, tham chiếu chính sách và điều kiện cập nhật. | Bảng không được xem lại sau khi thêm nhà cung cấp AI. |
+| **Subject coverage** | Includes unauthenticated users, B2B users, customers, employees, partners, and third parties when relevant. | Only “users” label for every record. |
+| **Clear purpose** | Row describes purpose concretely enough to check necessity. | “Analytics”, “business”, “for future use” fail to explain processing. |
+| **Grounded roles** | Each activity identifies decision-makers and processors based on reality, with review contacts. | Labeling every vendor a processor merely because the contract says vendor. |
+| **Access boundaries** | Specifies tenant scope, data fields, and permitted viewing groups. | “Admin: full access” for every purpose. |
+| **Minimal data** | Explains why each data type is needed, considering less intrusive options. | Collecting entire profiles for convenient future use. |
+| **Sharing** | Records recipients, purposes, flows, and appropriate safeguards. | Listing only API names without showing who receives data. |
+| **Retention and deletion** | Has rules, triggers, Owners, and copy-handling methods. | “Keep forever”, “delete as needed”. |
+| **Subject requests** | Shows how to find data across systems and coordinating contacts. | Knowing only how to delete the main accounts table. |
+| **Currency** | Has Owner, review date, policy references, and update triggers. | Table left unreviewed after onboarding an AI vendor. |
 
-### Cảnh báo khi phát hiện ô trống
+### Warning when spotting blank cells
 
-Một ô trống ở cột **“căn cứ xử lý”**, **“bên nhận”** hoặc **“lưu giữ”** không nên được hiểu là “không áp dụng”. Hãy dùng trạng thái có chủ đích, ví dụ **chưa xác minh**, **không áp dụng kèm lý do**, **đang chờ đánh giá** hoặc **đã phê duyệt**, cùng đầu mối và điều kiện hoàn tất. Cách này giúp tránh việc người đọc hiểu sự im lặng là một quyết định.
+A blank cell in **“processing basis”**, **“recipients”**, or **“retention”** should never be read as “not applicable”. Use explicit statuses like **unverified**, **not applicable with rationale**, **pending review**, or **approved**, along with an owner and completion criteria. This avoids readers mistaking silence for a decision.
 
-## 13. Khi thay đổi sản phẩm: dùng ma trận để đánh giá tác động
+## 13. When the product changes: using the matrix to assess impact
 
-Giả sử LearnHub muốn dùng mô hình AI để **dự đoán học viên có nguy cơ bỏ khóa** và gửi danh sách cho quản lý đào tạo của khách hàng doanh nghiệp.
+Suppose LearnHub wants to use an AI model to **predict learners at risk of dropping out** and send the list to enterprise customers' training managers.
 
-Nhóm phát triển đề xuất lấy tiến độ học, địa chỉ IP, thời gian trực tuyến, nội dung ticket và lịch sử mua khóa cá nhân. Ma trận hiện tại chỉ cho phép ghi tiến độ để phục vụ khóa đã phân công.
+Engineering proposes pulling learning progress, IP addresses, online hours, ticket contents, and personal course purchase history. The current matrix only permits recording progress to serve assigned courses.
 
-Các câu hỏi phải kiểm tra trước khi mở rộng:
+Questions to verify before expanding:
 
-1. **Chủ thể nào bị tác động?** Học viên thuộc khách hàng doanh nghiệp, có thể bao gồm cả người đồng thời mua khóa học riêng.
-2. **Dữ liệu nào thật sự cần thiết?** Bắt đầu với dữ liệu tiến độ liên quan; loại bỏ log chi tiết, ticket hoặc lịch sử mua cá nhân nếu chưa chứng minh được sự cần thiết và điều kiện xử lý.
-3. **Mục đích mới là gì?** Từ ghi nhận hoàn thành sang dự đoán hành vi và chia sẻ nhãn rủi ro. Cần đánh giá lại căn cứ và tính tương thích theo luật áp dụng.
-4. **Ai quyết định mô hình và bên nhận?** Khách hàng doanh nghiệp có quyết định mục đích dự đoán không, LearnHub có tự quyết định việc tái sử dụng dữ liệu không, nhà cung cấp AI có dùng dữ liệu cho mục đích riêng không?
-5. **Người học được thông tin ra sao?** Nêu rõ dữ liệu được phân tích, kết quả dự đoán, bên nhận và quyền/lựa chọn tương ứng.
-6. **Rủi ro đối với cá nhân là gì?** Dự đoán sai, phân loại bất lợi, giám sát quá mức, lộ đặc điểm riêng tư hoặc ghép hồ sơ ngoài ngữ cảnh.
-7. **Kiểm soát nào giảm rủi ro?** Giảm trường, kiểm tra chất lượng mô hình, giới hạn người nhận, không dùng điểm rủi ro làm quyết định tự động có tác động lớn khi chưa đánh giá điều kiện liên quan, thời hạn lưu phù hợp.
+1. **Which subjects are impacted?** Enterprise learners, potentially including people who also buy personal courses.
+2. **Which data is genuinely necessary?** Start with relevant progress data; exclude detailed logs, tickets, or personal purchase history unless necessity and processing conditions are proven.
+3. **What is the new purpose?** Shifting from completion tracking to behavioral prediction and sharing risk labels. Must re-assess basis and compatibility under applicable law.
+4. **Who decides the model and recipients?** Does the enterprise decide the prediction purpose, does LearnHub independently decide data reuse, and does the AI vendor use data for its own purposes?
+5. **How are learners informed?** Clearly state analyzed data, prediction outputs, recipients, and corresponding rights/choices.
+6. **What are the risks to individuals?** Misprediction, adverse profiling, excessive monitoring, exposing private traits, or joining profiles out of context.
+7. **Which controls reduce risk?** Minimize fields, validate model quality, restrict recipients, avoid using risk scores for high-impact automated decisions without evaluating relevant conditions, and set suitable retention limits.
 
-Một **PIA** có thể giúp phân tích mục đích, tác động và lựa chọn thiết kế; **DPIA** có thể bắt buộc trong các trường hợp rủi ro cao theo quy định áp dụng. Ma trận cho thấy chính xác **dòng hoạt động nào đổi**, giúp việc đánh giá tác động tập trung và có thể theo dõi kết quả.
+A **PIA** helps analyze purpose, impact, and design options; a **DPIA** may be mandatory in high-risk cases under applicable rules. The matrix pinpoints **which activity rows change**, keeping impact assessment focused and outcomes trackable.
 
-### Bảng thay đổi mẫu
+### Sample change table
 
-| Nội dung | Trước khi thêm AI | Đề xuất sau thay đổi | Quyết định cần hoàn tất |
+| Aspect | Before adding AI | Proposed after change | Decisions needing completion |
 |---|---|---|---|
-| **Mục đích** | Lưu tiến độ khóa học được phân công. | Suy luận nguy cơ bỏ khóa. | Đánh giá mục đích mới và căn cứ liên quan. |
-| **Dữ liệu** | ID, khóa, trạng thái hoàn thành. | Thêm IP, ticket, lịch sử mua cá nhân. | Loại hoặc giới hạn trường không cần thiết, kiểm tra độ nhạy cảm và nguồn. |
-| **Đầu ra** | Báo cáo hoàn thành. | Điểm rủi ro theo cá nhân. | Xem đây là dữ liệu cá nhân suy luận và rủi ro quyết định sai. |
-| **Bên nhận** | Quản trị viên có quyền với chương trình. | Quản lý đào tạo và nhà cung cấp AI. | Xác định vai trò, phạm vi, hợp đồng, khả năng dùng dữ liệu riêng. |
-| **Lưu giữ** | Theo lịch của tiến độ học. | Bản sao dữ liệu huấn luyện và dự đoán. | Bổ sung quy tắc và cơ chế xóa/đáp ứng quyền. |
+| **Purpose** | Store assigned course progress. | Infer dropout risk. | Assess new purpose and related basis. |
+| **Data** | ID, course, completion status. | Add IP, tickets, personal purchase history. | Drop or limit unneeded fields, inspect sensitivity and sources. |
+| **Output** | Completion report. | Individual risk score. | Treat as inferred personal data and misdecision risk. |
+| **Recipients** | Admins authorized for the program. | Training managers and AI vendor. | Establish roles, scope, contracts, proprietary data-use potential. |
+| **Retention** | Per learning progress schedule. | Copies of training data and predictions. | Add rules and deletion/rights-response mechanisms. |
 
-## 14. Bài tập thực hành có lời giải
+## 14. Practice exercise with worked solution
 
-**Bối cảnh:** một doanh nghiệp mua 100 tài khoản học từ LearnHub. Nhân viên Bình được cấp tài khoản. Bình gửi ticket hỗ trợ có ảnh chụp màn hình chứa tên một đồng nghiệp. LearnHub thuê nhà cung cấp \`MailService\` gửi email nhắc học và dự định bán báo cáo phân tích hành vi tổng hợp cho một đơn vị tư vấn.
+**Context:** an enterprise buys 100 learning accounts from LearnHub. Employee Bình is provisioned an account. Bình submits a support ticket containing a screenshot with a colleague's name. LearnHub hires `MailService` to send study reminder emails and plans to sell aggregated behavioral analytics reports to a consulting firm.
 
-**Yêu cầu:** Lập các dòng ma trận ban đầu và xác định điểm phải kiểm tra thêm.
+**Requirements:** Draft initial matrix rows and identify points needing further verification.
 
-| Dòng | Chủ thể | Dữ liệu | Hoạt động | Trách nhiệm / điểm cần xác minh |
+| Row | Subject | Data | Activity | Responsibilities / items to verify |
 |---|---|---|---|---|
-| **T-01** | Bình, học viên doanh nghiệp | Email công việc, mã tài khoản | Cấp và xác thực tài khoản | Xác định vai trò LearnHub/doanh nghiệp; Product và Identity chịu trách nhiệm vận hành; giới hạn tenant. |
-| **T-02** | Bình | Lịch sử hoàn thành và thời điểm học | Ghi tiến độ khóa được giao | Chốt phạm vi báo cáo cho doanh nghiệp, căn cứ và thời hạn; Learning Owner/Backend thực hiện. |
-| **T-03** | Bình **và đồng nghiệp xuất hiện trong ảnh** | Ticket, ảnh, tên người thứ ba | Hỗ trợ khắc phục lỗi | Support giới hạn truy cập và che dữ liệu thừa; kiểm tra lưu giữ và kênh tải tệp. |
-| **T-04** | Bình | Email, trạng thái nhắc học | Gửi thông báo dịch vụ qua MailService | Xác định mục đích, vai trò của MailService, trường được truyền, trách nhiệm xóa/dừng gửi. |
-| **T-05** | Nhóm học viên; có thể suy ra cá nhân trong nhóm nhỏ | Thống kê lượt học, tỷ lệ hoàn thành | Chia sẻ báo cáo với đơn vị tư vấn | Kiểm tra khả năng tái nhận diện, mục đích mới, bên nhận và các điều kiện chia sẻ trước khi xuất. |
+| **T-01** | Bình, enterprise learner | Work email, account ID | Provision and authenticate account | Establish LearnHub/enterprise roles; Product and Identity run operations; enforce tenant limits. |
+| **T-02** | Bình | Completion history and study timestamps | Record assigned course progress | Finalize enterprise reporting scope, basis, and duration; Learning Owner/Backend execute. |
+| **T-03** | Bình **and colleague appearing in screenshot** | Ticket, image, third party's name | Troubleshoot error | Support restricts access and redacts excess data; check retention and upload channel. |
+| **T-04** | Bình | Email, reminder status | Send service notices via MailService | Establish purpose, MailService's role, transmitted fields, deletion/opt-out duties. |
+| **T-05** | Learner group; individuals deducible in small groups | Study counts, completion rates | Share report with consulting firm | Check re-identification potential, new purpose, recipient, and sharing conditions before export. |
 
-**Giải thích:**
+**Explanation:**
 
-- Ảnh Bình gửi có dữ liệu của **người thứ ba**; không thể chỉ kiểm kê Bình vì Bình là người mở ticket.
-- Nếu \`MailService\` xử lý email theo chỉ dẫn của LearnHub, vai trò xử lý cần thể hiện trong hợp đồng và ma trận; nếu nhà cung cấp tự dùng dữ liệu cho mục đích khác, cần đánh giá riêng hoạt động đó.
-- Báo cáo “tổng hợp” không mặc nhiên ẩn danh. Một nhóm chỉ có một học viên hoặc bộ lọc quá chi tiết có thể làm lộ thông tin cá nhân.
-- Khi Bình rời doanh nghiệp, cần xem yêu cầu thu hồi quyền tài khoản, lịch lưu giữ và phạm vi xóa/giữ của từng hoạt động. Không nên xóa ticket hoặc dữ liệu giao dịch theo một quy tắc chung mà chưa đánh giá nhu cầu và nghĩa vụ hợp lệ.
+- Bình's screenshot contains **third-party** data; one cannot inventory only Bình simply because Bình opened the ticket.
+- If `MailService` processes emails on LearnHub's instructions, its processing role must appear in contracts and the matrix; if the vendor uses data independently for other purposes, assess that activity separately.
+- “Aggregated” reports are not automatically anonymous. A group of one learner or overly granular filters can expose personal info.
+- When Bình leaves the enterprise, examine account revocation requirements, retention schedules, and deletion/retention scope for each activity. Do not delete tickets or transaction data under a blanket rule without assessing valid needs and obligations.
 
-### Câu hỏi tự kiểm
+### Self-check questions
 
-**1.** Tại sao không nên dùng duy nhất một dòng “email của mọi người” trong ma trận?  
-**Gợi ý đáp án:** Email phục vụ nhiều mục đích (đăng nhập, hóa đơn, thông báo, tiếp thị) và nhiều nhóm chủ thể; căn cứ xử lý, bên nhận, thời hạn và quyền có thể khác nhau.
+**1.** Why should a single row “everyone's email” not be used in the matrix?  
+**Suggested answer:** Emails serve multiple purposes (login, invoicing, notifications, marketing) and multiple subject groups; processing basis, recipients, duration, and rights can differ.
 
-**2.** Một bộ phận được giao chữ **A** trong RACI có tự trở thành bên kiểm soát dữ liệu không?  
-**Gợi ý đáp án:** Không. **A** là trách nhiệm quản trị công việc nội bộ; controller được xác định theo thực tế quyết định mục đích và phương thức thiết yếu trong pháp luật áp dụng.
+**2.** Does a department assigned **A** in RACI automatically become a data controller?  
+**Suggested answer:** No. **A** is internal work-governance accountability; controller is determined by actual decisions over purposes and essential means under applicable law.
 
-**3.** Nếu báo cáo đã bỏ tên và email, có được gửi cho bất kỳ đối tác nào không?  
-**Gợi ý đáp án:** Không thể kết luận như vậy. Cần đánh giá khả năng liên kết, tái nhận diện, mục đích, căn cứ chia sẻ, vai trò bên nhận và biện pháp bảo vệ.
+**3.** If a report removes names and emails, can it be sent to any partner?  
+**Suggested answer:** Cannot conclude so. Must evaluate linkability, re-identification, purpose, sharing basis, recipient role, and safeguards.
 
-**4.** Vì sao cùng một người xuất hiện ở các dòng “học viên B2B” và “khách hàng B2C”?  
-**Gợi ý đáp án:** Một cá nhân có thể có nhiều mối quan hệ và ngữ cảnh; dữ liệu, quyền truy cập, bên quyết định và thời hạn lưu không nhất thiết giống nhau.
+**4.** Why does the same person appear in both “B2B learner” and “B2C customer” rows?  
+**Suggested answer:** One individual can hold multiple relationships and contexts; data, access rights, decision-makers, and retention periods are not necessarily identical.
 
-## 15. Checklist bàn giao một ma trận đủ dùng
+## 15. Handover checklist for an actionable matrix
 
-Trước khi coi ma trận đã sẵn sàng cho triển khai, hãy đối chiếu:
+Before considering the matrix ready for implementation, cross-check:
 
-- [ ] Có đủ **nhóm chủ thể** và các ngữ cảnh quan hệ; không bỏ sót người chưa có tài khoản hoặc người thứ ba xuất hiện trong dữ liệu?
-- [ ] Mỗi dòng có **mục đích và hoạt động** cụ thể; dùng lại dữ liệu cho mục đích khác đã được nhận diện và đánh giá?
-- [ ] Các trường dữ liệu và nguồn được ghi đủ để kiểm tra **giảm thiểu thu thập** và khả năng nhận diện?
-- [ ] Đã xác định **bên quyết định mục đích, bên xử lý, bên nhận** và phân công **Owner/RACI nội bộ**, không nhầm hai lớp trách nhiệm?
-- [ ] Có quy tắc **truy cập theo vai trò và ngữ cảnh**, đặc biệt với tenant, dữ liệu nhân viên và nhà cung cấp?
-- [ ] Đã xem **căn cứ, thông báo, đồng ý/lựa chọn khi cần**, chính sách chia sẻ và chuyển dữ liệu theo phạm vi áp dụng?
-- [ ] Có **thời hạn hoặc tiêu chí lưu**, đầu mối thực thi xóa và phương án xử lý dữ liệu đã được sao chép?
-- [ ] Có thể xác định Owner và hệ thống cần phối hợp khi phát sinh **yêu cầu của chủ thể dữ liệu**?
-- [ ] Đã đánh giá rủi ro của **giám sát, hồ sơ hóa, dữ liệu có thể nhạy cảm, phân loại tự động** và nhu cầu PIA/DPIA?
-- [ ] Có ngày rà soát, phiên bản, liên kết đến hồ sơ nguồn và cơ chế cập nhật khi thay đổi tính năng hoặc nhà cung cấp?
+- [ ] Are **subject groups** and relationship contexts complete, without missing accountless individuals or third parties appearing in data?
+- [ ] Does each row have a concrete **purpose and activity**; has reusing data for other purposes been identified and assessed?
+- [ ] Are data fields and sources recorded sufficiently to check **collection minimization** and identifiability?
+- [ ] Have **purpose decision-makers, processors, recipients**, and internal **Owner/RACI** been identified without conflating the two layers?
+- [ ] Are there **role- and context-based access rules**, especially for tenants, employee data, and vendors?
+- [ ] Have **processing bases, notices, consent/choices when needed**, sharing policies, and data transfers been examined within applicable scope?
+- [ ] Are there **retention periods or criteria**, deletion execution contacts, and handling plans for copied data?
+- [ ] Can Owners and systems needing coordination be identified when **data subject requests** arise?
+- [ ] Have risks of **monitoring, profiling, potentially sensitive data, automated classification**, and PIA/DPIA needs been evaluated?
+- [ ] Are review date, version, links to source records, and update mechanisms upon feature or vendor changes present?
 
-**Ghi nhớ:** Ma trận chủ thể, dữ liệu và trách nhiệm chỉ phát huy tác dụng khi mỗi dòng trả lời được **dữ liệu về ai, loại nào, xử lý để làm gì, ai được quyết định và thực hiện, ai có quyền truy cập, chia sẻ cho ai, lưu bao lâu và giải quyết quyền của cá nhân thế nào**. Đây là cầu nối giữa thiết kế sản phẩm, quản trị dữ liệu, trách nhiệm của các bên và thực thi Privacy by Design suốt vòng đời dữ liệu cá nhân.
+**Key takeaway:** A subject, data, and responsibility matrix works only when every row answers **whose data, which categories, processed for what purpose, who decides and executes, who has access, to whom shared, how long retained, and how individual rights are resolved**. It bridges product design, data governance, party accountabilities, and Privacy by Design execution across the entire personal data lifecycle.

@@ -1,69 +1,69 @@
-# Bảo vệ secret khỏi gửi qua network
+# Protecting Secrets from Being Transmitted Over the Network
 
-**Secret** là thông tin mà người hoặc hệ thống không được phép sở hữu có thể dùng để xác thực, ký dữ liệu, truy cập tài nguyên, giải mã hoặc thực hiện một hành động đặc quyền. Ví dụ gồm **API key, bearer token, OAuth refresh token, private key, mật khẩu database, session cookie, cloud credentials, webhook signing secret và khóa truy cập dịch vụ**. Một secret bị đưa vào **HTTP request, DNS query, application log chuyển tới SaaS, email, message queue, object storage hoặc một kết nối mạng không được phê duyệt** có thể rời khỏi ranh giới kiểm soát, dù request được mã hóa bằng HTTPS và trả về HTTP 200.
+A **secret** is information that an unauthorized person or system can use to authenticate, sign data, access resources, decrypt, or perform privileged actions. Examples include **API keys, bearer tokens, OAuth refresh tokens, private keys, database passwords, session cookies, cloud credentials, webhook signing secrets, and service access keys**. A secret placed into an **HTTP request, DNS query, application log shipped to SaaS, email, message queue, object storage, or unapproved network connection** can cross out of the control boundary even when the request uses HTTPS and returns HTTP 200.
 
-Trong chương **Kiểm soát egress và chống thất thoát dữ liệu** của module **SECURITY_NETWORK_SECURITY**, mục tiêu không chỉ là **mã hóa gói tin**, mà là **không gửi secret đến đối tượng không cần biết, không cho workload tùy ý truy cập đích ngoài phạm vi, phát hiện các luồng rủi ro và giảm tác hại khi secret đã lộ**. Bài kết nối **network segmentation, firewall/egress gateway, VPN, IDS/IPS, TLS/mTLS, DNS security, cloud networking, Kubernetes NetworkPolicy, secret management, SIEM và DLP** để xây dựng phòng vệ từ mã ứng dụng đến mạng và vận hành.
+In the **Egress Controls and Data Loss Prevention** chapter of the **SECURITY_NETWORK_SECURITY** module, the goal is not merely **encrypting packets**, but **never sending secrets to parties that do not need to know them, stopping workloads from reaching out-of-scope targets, detecting risky flows, and curbing blast radius when a secret leaks**. This lesson combines **network segmentation, firewalls/egress gateways, VPNs, IDS/IPS, TLS/mTLS, DNS security, cloud networking, Kubernetes NetworkPolicy, secret management, SIEM, and DLP** to build defenses from application code down to networks and operations.
 
-> **Phạm vi và an toàn:** toàn bộ secret, tên miền, địa chỉ IP, sự kiện và request dưới đây đều là **giả lập**, không phải credentials thật. Không thử gửi token production đến endpoint để “xem DLP có bắt được không”. Chỉ kiểm thử với chuỗi **synthetic marker** tại sink do tổ chức kiểm soát và có quyền. Không thu thập/giải mã lưu lượng của người khác để tìm secret; hoạt động kiểm tra TLS hoặc packet capture phải tuân thủ chính sách riêng tư và quyền truy cập.
+> **Scope and safety:** Every secret, domain name, IP address, event, and request below is **synthetic**, never real credentials. Never send production tokens to live endpoints just to "see if DLP catches them". Test strictly with **synthetic markers** against organization-controlled, authorized sinks. Never capture or decrypt other people's traffic looking for secrets; any TLS inspection or packet capture must follow privacy policies and authorized access scopes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Phân biệt **secret, identifier, PII, credential, encryption key, token và dữ liệu nhạy cảm khác**; hiểu giá trị, phạm vi và vòng đời của mỗi loại.
-2. Vẽ luồng secret từ **secret manager → workload → request/proxy/DNS → destination**, cùng các trust boundaries có thể rò rỉ.
-3. Giải thích vì sao **TLS/HTTPS/mTLS bảo vệ transport nhưng không xác định một đích có được phép nhận secret hay không**.
-4. Nhận diện đường lộ phổ biến qua **URL path/query, headers, cookies, JSON body, redirect, webhook, tracing, crash report, telemetry, SaaS, CI/CD và cloud network egress**.
-5. Phân biệt **secret cần thiết trong một giao thức xác thực hợp lệ** với secret bị gửi quá mức hoặc đến sai đối tượng; không “chặn mọi Authorization header” một cách máy móc.
-6. Thiết kế **policy theo luồng dữ liệu và danh tính đích**, gồm allowlist ứng dụng, destination authorization, egress firewall, proxy, NetworkPolicy và IAM.
-7. Giải thích khả năng/giới hạn của **DLP nội dung, secret scanning, entropy/fingerprint detection, TLS inspection và metadata/flow-based monitoring**.
-8. Tạo **redaction/sanitization** trước khi log, trace, gửi lỗi hoặc tích hợp bên thứ ba; xử lý các biến thể mã hóa/định dạng mà không làm mất bằng chứng điều tra.
-9. Xây dựng kế hoạch bảo vệ **Kubernetes Secrets, workload identity, cloud IAM, CI/CD tokens, third-party SDKs và service meshes**.
-10. Thực hiện lab **không dùng secret thật** với yêu cầu allow/deny, bộ sự kiện tổng hợp, negative tests và evidence checklist.
-11. Xử lý tình huống nghi lộ bằng **containment, revoke/rotate, audit usage, impact analysis và hậu kiểm** theo risk/owner.
+1. Distinguish **secrets, identifiers, PII, credentials, encryption keys, tokens, and other sensitive data**, understanding each category's value, scope, and lifecycle.
+2. Diagram secret flows from **secret manager → workload → request/proxy/DNS → destination**, noting trust boundaries where leaks happen.
+3. Explain why **TLS/HTTPS/mTLS secures transport without deciding whether a recipient is authorized to receive a secret**.
+4. Identify common leak channels through **URL paths/queries, headers, cookies, JSON bodies, redirects, webhooks, tracing, crash reports, telemetry, SaaS, CI/CD, and cloud network egress**.
+5. Distinguish **secrets required by legitimate authentication protocols** from secrets sent excessively or to wrong recipients—avoiding naive rules like "block every `Authorization` header".
+6. Design **data-flow and destination-identity policies**, spanning app allowlists, destination authorization, egress firewalls, proxies, NetworkPolicies, and IAM.
+7. Explain capabilities and limits of **content DLP, secret scanning, entropy/fingerprint detection, TLS inspection, and metadata/flow monitoring**.
+8. Build **redaction/sanitization** prior to logging, tracing, error reporting, or third-party integrations, handling encodings/variants without stripping investigation evidence.
+9. Plan protections for **Kubernetes Secrets, workload identity, cloud IAM, CI/CD tokens, third-party SDKs, and service meshes**.
+10. Execute labs **using zero real secrets** with allow/deny requirements, synthetic event sets, negative tests, and evidence checklists.
+11. Handle suspected exposures through **containment, revocation/rotation, usage audits, impact analysis, and postmortems** aligned with risk and owners.
 
-## 2. Secret là gì và vì sao nguy cơ qua network đặc biệt?
+## 2. What Is a Secret and Why Is Network Exposure Special?
 
-### 2.1. Bí mật không đồng nghĩa mọi chuỗi có vẻ ngẫu nhiên
+### 2.1. Not Every Random-Looking String Is a Secret
 
-| Loại | Ví dụ giả lập | Điều cần bảo vệ |
-| --- | --- | --- |
-| **API key** | REDACTED_API_KEY | Quyền dùng API, quota, billing/data access |
-| **Access token** | TEST_TOKEN_NOT_VALID | Quyền theo audience, scope, thời hạn |
-| **Refresh token** | REDACTED_REFRESH_TOKEN | Khả năng xin access token mới, thường nhạy cảm hơn |
-| **Private key** | SYNTHETIC_PRIVATE_KEY_PLACEHOLDER | Chữ ký/giải mã/định danh của chủ thể |
-| **Database password** | REDACTED_DB_PASSWORD | Truy cập tài khoản và dữ liệu database |
-| **Session cookie** | session=REDACTED | Phiên người dùng, nguy cơ session hijack |
-| **Webhook signing secret** | REDACTED_WEBHOOK_SECRET | Giả mạo chữ ký sự kiện nếu lộ |
-| **Cloud credential** | REDACTED_CLOUD_CREDENTIAL | Quyền IAM trên tài nguyên cloud |
-| **Kubernetes ServiceAccount token** | REDACTED_K8S_TOKEN | Quyền gọi Kubernetes API theo RBAC/audience |
-| **Encryption/KEK/DEK** | REDACTED_KEY_MATERIAL | Bảo mật dữ liệu mã hóa, vòng đời khóa |
-| **PII** | Tên, số liên lạc, địa chỉ | Dữ liệu nhạy cảm cần DLP, nhưng không phải mọi PII là secret xác thực |
-| **Public certificate/public key** | Public certificate | Không mặc định là secret; private key mới cần giữ kín |
+| Type | Synthetic Example | What Must Be Protected |
+|---|---|---|
+| **API key** | `REDACTED_API_KEY` | API permissions, quotas, billing/data access |
+| **Access token** | `TEST_TOKEN_NOT_VALID` | Permissions bound by audience, scope, lifetime |
+| **Refresh token** | `REDACTED_REFRESH_TOKEN` | Power to mint new access tokens—often even more sensitive |
+| **Private key** | `SYNTHETIC_PRIVATE_KEY_PLACEHOLDER` | Principal's signing/decryption/identity authority |
+| **Database password** | `REDACTED_DB_PASSWORD` | Account access and database records |
+| **Session cookie** | `session=REDACTED` | Active user session, session-hijack risk |
+| **Webhook signing secret** | `REDACTED_WEBHOOK_SECRET` | Prevents forged event signatures if leaked |
+| **Cloud credential** | `REDACTED_CLOUD_CREDENTIAL` | IAM permissions over cloud resources |
+| **Kubernetes ServiceAccount token** | `REDACTED_K8S_TOKEN` | Kubernetes API permissions per RBAC/audience |
+| **Encryption/KEK/DEK** | `REDACTED_KEY_MATERIAL` | Confidentiality of encrypted data, key lifecycle |
+| **PII** | Name, contact number, address | Sensitive data requiring DLP, though not every PII item is an auth secret |
+| **Public certificate/public key** | Public certificate | Not secret by default; the private key must remain secret |
 
-Một UUID của request, trace ID hoặc hash công khai **không tự động là secret**. Ngược lại, một chuỗi ngắn dễ đọc vẫn có thể là credential thật. Phát hiện phải dựa vào **ngữ cảnh, định dạng, nguồn phát hành, phân loại dữ liệu và khả năng sử dụng**, không chỉ chiều dài hoặc entropy.
+A request UUID, trace ID, or public hash **is not automatically a secret**. Conversely, a short human-readable string can still be a real credential. Detection must factor in **context, format, issuer, data classification, and exploitability**, not length or entropy alone.
 
-### 2.2. Ba thuộc tính làm một secret bị lộ trở nên nghiêm trọng
+### 2.2. Three Properties Driving Severity After a Leak
 
-- **Authority (quyền):** token chỉ đọc một resource khác token cho phép quản trị toàn account.
-- **Exposure (phạm vi lộ):** một log nội bộ có RBAC hẹp khác một telemetry SaaS, public paste hoặc webhook sang bên thứ ba.
-- **Lifetime/revocability (thời gian và thu hồi):** short-lived audience-bound token khác static key không hết hạn; private key ký payload có thể đòi thay certificate/trust nếu bị lộ.
+- **Authority:** a read-only token for one resource differs sharply from an account-wide admin token.
+- **Exposure:** an internal log with narrow RBAC differs from third-party telemetry SaaS, public pastes, or external webhooks.
+- **Lifetime/revocability:** a short-lived audience-bound token differs from a non-expiring static key; an exposed signing private key may force rotating certificates and trust stores.
 
-**Độ nghiêm trọng không đo bằng số byte đã rời khỏi mạng.** Một API key vài chục ký tự có thể nguy hiểm hơn một file báo cáo lớn không chứa thông tin bí mật.
+**Severity is not measured in bytes leaving the network.** A 40-character API key can cause far worse harm than a massive non-sensitive report.
 
-### 2.3. “Secret bị gửi” khác “secret được sử dụng đúng”
+### 2.3. "Secret Transmitted" Differs from "Secret Used Properly"
 
-Gửi một **bearer access token** trong Authorization header tới **đúng resource server, đúng TLS endpoint và đúng audience/scope** là một bước cần thiết của nhiều giao thức. Mục tiêu phòng vệ **không phải chặn mọi token rời process**, mà là:
+Sending a **bearer access token** inside an `Authorization` header to the **exact resource server, verified TLS endpoint, and matching audience/scope** is necessary in many protocols. Defense does **not aim to stop every token from leaving a process**, but to guarantee:
 
-1. Token **chỉ đến đúng dịch vụ** được phép tiếp nhận.
-2. Token **không nằm trong URL, log, telemetry, query hay redirect** khi không cần.
-3. Token mang **quyền tối thiểu**, có lifetime phù hợp và không bị tái sử dụng sai audience.
-4. Đường truyền xác thực **đúng peer**; ứng dụng không bỏ kiểm tra chứng chỉ.
-5. Secret có thể **thu hồi và thay mới** khi nghi lộ.
+1. Tokens reach **only authorized services**.
+2. Tokens **never land in URLs, logs, telemetry, queries, or unintended redirects**.
+3. Tokens carry **least privilege**, bounded lifetimes, and cannot be replayed against wrong audiences.
+4. Transport authenticates the **exact peer**; apps never disable certificate checks.
+5. Secrets can be **revoked and rotated** promptly upon suspected exposure.
 
-Một request hợp lệ còn có thể đi qua gateway/mesh; cần biết **proxy nào nhìn thấy token**, ai được truy cập proxy logs và headers nào bị redaction.
+Valid requests may traverse gateways/meshes; know **which proxies see tokens**, who can read proxy logs, and which headers get redacted.
 
-### 2.4. Ranh giới tin cậy của secret
+### 2.4. Secret Trust Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -77,21 +77,21 @@ flowchart LR
   L --> SIEM["Controlled log sink\nRBAC + retention"]
 ~~~
 
-Đường hợp lệ không có nghĩa **mọi hop được xem secret**. Trong thiết kế tốt, credentials chỉ đi vào nơi **giao thức yêu cầu**, và hệ thống logging/tracing thường chỉ giữ metadata hoặc dấu vết đã khử nhạy cảm.
+Valid paths do not mean **every hop gets to view the secret**. In sound designs, credentials travel strictly where the **protocol demands**, while logging/tracing retain metadata or scrubbed traces.
 
-### 2.5. Bí mật trong ba trạng thái
+### 2.5. Secrets in Three States
 
-| Trạng thái | Ví dụ | Control ưu tiên |
-| --- | --- | --- |
-| **At rest** | Secret store, etcd, file/volume, CI variable | Encryption at rest, IAM/RBAC, audit, retention |
-| **In use** | Token trong process memory, app config | Least privilege, không dump/log, bounded lifetime, secret manager |
-| **In transit** | HTTP header/body, gRPC metadata, queue, DNS, proxy | Destination validation, TLS/mTLS, egress policy, DLP/redaction |
+| State | Examples | Primary Controls |
+|---|---|---|
+| **At rest** | Secret store, etcd, files/volumes, CI variables | Encryption at rest, IAM/RBAC, audit, retention |
+| **In use** | Token in process memory, app config | Least privilege, no dumps/logs, bounded lifetime, secret manager |
+| **In transit** | HTTP headers/bodies, gRPC metadata, queues, DNS, proxies | Destination validation, TLS/mTLS, egress policy, DLP/redaction |
 
-Mã hóa **at rest** không giải quyết tự động việc process lấy secret và gửi đi. Mã hóa **in transit** không ngăn chính process gửi secret tới server không đáng tin; cả hai cần kết hợp với **destination restrictions và authorization**.
+Encryption **at rest** does not stop a process from reading a secret and shipping it out. Encryption **in transit** does not stop that process from delivering the secret to an untrusted server; both must pair with **destination restrictions and authorization**.
 
-## 3. Threat model: secret rời khỏi ranh giới như thế nào?
+## 3. Threat Model: How Do Secrets Cross Boundaries?
 
-### 3.1. Một luồng secret có nhiều vị trí bị lộ
+### 3.1. Multiple Leak Points Along One Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -110,81 +110,81 @@ sequenceDiagram
   APP-->>OBS: Status, request ID, redacted metadata
 ~~~
 
-Đây là **đường hợp lệ**. Các đường rủi ro có thể là application đưa token vào URL khiến nó vào access log; SDK gửi diagnostics sang vendor; proxy ghi Authorization header; ứng dụng nhận redirect và vô ý chuyển credentials; code làm DNS query chứa chuỗi nhạy cảm; CI job tải logs/artifacts sang một storage ngoài phạm vi.
+This represents the **legitimate path**. Risky deviations include putting tokens in URLs so access logs capture them, SDKs shipping diagnostics to vendors, proxies logging `Authorization` headers, clients following cross-origin redirects with credentials attached, code embedding secrets inside DNS queries, or CI jobs uploading raw logs/artifacts out of scope.
 
-### 3.2. Nguồn gây lộ không chỉ là kẻ tấn công
+### 3.2. Sources of Exposure Are Not Only Attackers
 
-**Rò rỉ do lỗi vận hành/lập trình:**
+**Leaks from engineering/operational mistakes:**
 
-- Ghi nguyên request/response có token vào debug logs.
-- Đưa access token vào query string để “dễ debug”.
-- HTTP client gửi auth headers qua redirect không đúng trust domain.
-- Một thư viện telemetry mặc định thu thập HTTP headers/bodies.
-- Webhook diagnostic hoặc incident ticket tự động đính kèm cấu hình có secrets.
-- CI step bật verbose trace in ra environment variables.
+- Logging raw requests/responses with tokens in debug logs.
+- Placing access tokens in query strings for "easy debugging".
+- HTTP clients forwarding auth headers across untrusted redirects.
+- Telemetry libraries capturing full HTTP headers/bodies by default.
+- Diagnostic webhooks or automated incident tickets attaching configs holding secrets.
+- CI steps enabling verbose tracing that prints environment variables.
 
-**Rò rỉ khi workload bị compromise hoặc lạm dụng quyền:**
+**Leaks from workload compromise or privilege abuse:**
 
-- Một process có quyền đọc credential gửi dữ liệu tới đích không được phê duyệt.
-- Một service account quyền cao hoặc node metadata credential làm tăng impact.
-- Một dependency hoặc agent có egress quá rộng hoạt động ngoài luồng mong đợi.
-- Một insider tạo connector/automation gửi thông tin từ môi trường nhạy cảm sang dịch vụ riêng.
+- A process authorized to read credentials sends data to an unapproved endpoint.
+- Over-privileged service accounts or node metadata credentials expand blast radius.
+- Overly permissive egress on dependencies or agents acts outside expected flows.
+- Insiders build connectors/automations pushing sensitive data to personal services.
 
-**Rò rỉ qua trust boundary sai:**
+**Leaks across wrong trust boundaries:**
 
-- Dịch vụ staging dùng credentials production.
-- Data plane được phép đi tới VPC peer, SaaS tenant hoặc object store sai chủ sở hữu.
-- Proxy/Gateway thay TLS termination nhưng không kiểm soát headers/logs.
-- DNS, backup, analytics và APM là **một destination network** thường bị bỏ quên trong data-flow inventory.
+- Staging services running with production credentials.
+- Data planes allowed to reach wrong-owner VPC peers, SaaS tenants, or object stores.
+- Proxies/gateways terminating TLS without governing headers/logs.
+- DNS, backups, analytics, and APM serving as **network destinations** often omitted from data-flow inventories.
 
-### 3.3. Điều kiện để xảy ra tổn thất
+### 3.3. Conditions Required for Harm
 
-Một lỗ hổng có thể cần đồng thời:
+An exposure incident often involves:
 
-1. Secret tồn tại ở một **component có thể sử dụng/đọc**.
-2. Component tạo **kết nối network hoặc output artifact**.
-3. Egress/route/gateway **cho phép đến một recipient không được duyệt** hoặc trusted recipient lưu/chuyển tiếp dữ liệu sai cách.
-4. Dữ liệu nhạy cảm **thực sự được truyền/ghi** ra ngoài ranh giới.
-5. Token vẫn còn giá trị hoặc nội dung có thể gây tác hại.
+1. A secret present in a **readable/usable component**.
+2. That component producing a **network connection or output artifact**.
+3. Egress/routes/gateways **allowing reachability to an unapproved recipient**, or a trusted recipient mishandling/forwarding it.
+4. Sensitive data **actually transmitted/written** across the boundary.
+5. The token remaining valid or payload content causing harm.
 
-Không thể kết luận secret bị đánh cắp chỉ từ một flow TCP/443 ALLOW. Nhưng một **known credential xuất hiện trong log của hệ thống ngoài phạm vi** có thể đủ để kích hoạt revoke/rotate, ngay cả khi chưa có bằng chứng credential được sử dụng.
+Never declare a secret stolen purely from a `TCP/443 ALLOW` flow. Yet a **live credential spotted inside out-of-scope logs** warrants revocation/rotation even before proof of exploitation emerges.
 
-### 3.4. Dữ liệu là “allowed business data” hay secret?
+### 3.4. Is the Payload "Approved Business Data" or a Secret?
 
-Một hệ thống có thể được phép chuyển **báo cáo thống kê không định danh** ra SaaS nhưng không được gửi **API token của production hoặc private key** trong chính payload đó. Vì thế egress approval phải có cả:
+A system may export **de-identified analytics reports** to SaaS yet must never embed **production API tokens or private keys** inside those payloads. Therefore egress approval requires:
 
-- **Destination approval:** domain/endpoint/tenant/account nào được phép?
-- **Data approval:** kiểu dữ liệu và mức nhạy cảm nào được gửi?
-- **Purpose and retention:** mục đích nghiệp vụ, processing, địa điểm lưu, thời hạn xóa.
-- **Credential handling:** token nào được dùng để xác thực và token nào **không được phép là dữ liệu xuất đi**?
+- **Destination approval:** which domain/endpoint/tenant/account is allowed?
+- **Data approval:** which data types and classifications may leave?
+- **Purpose and retention:** business need, processing rules, residency, deletion timelines.
+- **Credential handling:** which token authenticates the call vs. which tokens **must never appear as outbound data**?
 
-**Network allow không tự chứng minh data flow được phép.** Đây là điểm giao giữa egress controls và Data Loss Prevention (DLP).
+**Network allow never proves data flow legitimacy.** Here is where egress controls meet Data Loss Prevention (DLP).
 
-## 4. Các kênh mạng thường làm secret bị gửi ra ngoài
+## 4. Common Network Channels That Leak Secrets
 
-### 4.1. HTTP URL path và query string
+### 4.1. HTTP URL Paths and Query Strings
 
-Đặt token trong URL có thể khiến nó xuất hiện ở **proxy access logs, web server logs, history, application metrics, cache keys, tracing, CDN analytics hoặc systems ghi nhận redirect**. Ví dụ không nên dùng:
+Placing tokens in URLs exposes them to **proxy access logs, web server logs, browser history, app metrics, cache keys, tracing, CDN analytics, and redirect logs**. Bad patterns:
 
 ~~~text
 https://api.example.test/v1/export?access_token=REDACTED
 https://reports.example.test/credential/REDACTED
 ~~~
 
-Không nên coi **TLS** là biện pháp đủ cho token trong URL: TLS bảo vệ trên đường truyền đến endpoint, nhưng endpoint/proxy/telemetry có thể ghi URL sau khi giải mã. Với browser, **Referer** có thể tiết lộ URL hoặc một phần URL theo Referrer-Policy và ngữ cảnh; không mặc định mọi trình duyệt gửi toàn bộ query trong mọi tình huống.
+Never treat **TLS** as sufficient protection for secrets in URLs: TLS protects wire transit to the endpoint, yet endpoints, proxies, and telemetry capture decrypted URLs afterward. In browsers, **`Referer`** may disclose URLs or portions depending on `Referrer-Policy` and context; never assume every browser strips queries consistently everywhere.
 
-Biện pháp:
+Countermeasures:
 
-- Dùng cơ chế xác thực đã được chuẩn hóa của API, ví dụ **Authorization header** khi đúng giao thức.
-- **Không bao gồm secrets trong path/query** ngay cả với endpoint nội bộ.
-- Strip/redact các tham số nhạy cảm trong access logs, tracing và analytics.
-- Không dùng raw URL chứa credentials trong alert/ticket.
-- Áp **Referrer-Policy** phù hợp ở web apps; không coi đây là biện pháp duy nhất.
-- Với presigned URLs, dù URL không phải mật khẩu tài khoản, nó là **capability token** có thể cấp quyền truy cập; phải giới hạn thời hạn, quyền, scope và tránh ghi raw URL.
+- Use standard API authentication such as **`Authorization` headers** where appropriate.
+- **Never put secrets in paths/queries**, even for internal endpoints.
+- Strip/redact sensitive parameters across access logs, traces, and analytics.
+- Never paste raw credential-bearing URLs into alerts/tickets.
+- Enforce appropriate **`Referrer-Policy`** on web apps (while not relying on it alone).
+- For presigned URLs, remember they act as **capability tokens** granting access; restrict TTLs, actions, scopes, and scrub raw URLs from logs.
 
-### 4.2. HTTP headers và cookies
+### 4.2. HTTP Headers and Cookies
 
-Headers có thể chứa:
+Headers often carry:
 
 ~~~http
 GET /v1/account HTTP/1.1
@@ -194,68 +194,68 @@ Cookie: session=REDACTED_SESSION
 X-Api-Key: REDACTED_API_KEY
 ~~~
 
-**Đây là dạng cấu trúc minh họa, không dùng credential thật.** Một số headers chứa secrets là cần thiết cho **đúng server**, nhưng người vận hành phải tránh:
+**These structures are illustrative placeholders, not real credentials.** Some secret headers are required by the **exact destination server**, yet teams must avoid:
 
-- Log toàn bộ headers theo mặc định ở edge proxy, service mesh hoặc middleware.
-- Copy headers vào error reporting/trace spans.
-- Chuyển Authorization/Cookie sang **host ngoài trust boundary** qua redirect hoặc manual HTTP client behavior.
-- Dùng cùng token cho nhiều audiences/tenants không liên quan.
-- Gửi header API key đến webhook của đối tác không cần khóa này.
+- Logging all headers by default in edge proxies, service meshes, or middleware.
+- Copying headers into error reporting or trace spans.
+- Forwarding `Authorization`/`Cookie` to **hosts outside the trust boundary** via redirects or custom HTTP clients.
+- Reusing one token across unrelated audiences/tenants.
+- Sending an API key header to a partner webhook that doesn't need it.
 
-**Không nên tự viết redirect handler “forward all headers”**. Dùng HTTP client có chính sách redirect bảo vệ credentials theo origin, và kiểm tra behavior bằng integration tests trong sandbox. Với cookie trên web, dùng **Secure, HttpOnly, SameSite, Path/Domain scope** phù hợp để giảm exposure theo cơ chế browser, nhưng cookies vẫn có thể xuất hiện trong server-side logging nếu lập trình sai.
+**Never roll custom "forward all headers" redirect handlers.** Use HTTP clients with origin-bound credential stripping and test behavior in sandboxes. For web cookies, apply **`Secure`, `HttpOnly`, `SameSite`, and narrow `Path`/`Domain`** scopes, remembering server logs can still expose cookies if mishandled.
 
-### 4.3. HTTP request body, gRPC metadata và WebSocket messages
+### 4.3. HTTP Request Bodies, gRPC Metadata, and WebSocket Messages
 
-Một API có thể nhận password/token trong **request body hợp lệ** ở endpoint xác thực. Khi đó:
+An API may legitimately take passwords/tokens in an auth endpoint's **request body**. Ensure:
 
-- Request body chứa secret phải đến **đúng auth endpoint**.
-- Gateway/WAF/APM không ghi full body không cần thiết.
-- Input validation/serialization không thêm trường credentials vào DTO trả về.
-- Middleware “dump request on error” phải **redact** hoặc tắt đối với endpoints nhạy cảm.
-- gRPC metadata dùng cho authentication cần được xử lý tương tự HTTP headers; không đẩy raw metadata sang tracing.
-- WebSocket messages có thể mang token trong message payload; không mặc định HTTP handshake telemetry đã bao phủ mọi frames.
+- Secret-bearing bodies go solely to the **exact auth endpoint**.
+- Gateways/WAFs/APMs skip logging full bodies unnecessarily.
+- Input validation/serialization never echoes credentials back in response DTOs.
+- "Dump request on error" middleware **redacts** or disables itself on sensitive endpoints.
+- gRPC authentication metadata is protected like HTTP headers and stripped from tracing.
+- WebSocket frames can carry tokens in payloads; never assume HTTP handshake logging sees all frames.
 
-**POST không bảo đảm secret an toàn hơn GET** nếu ứng dụng vẫn log body hoặc gửi sai đích. Yếu tố quyết định là **data minimization, destination identity và logging boundary**.
+**POST is no safer than GET for secrets** if apps log bodies or send them to the wrong target. What decides safety is **data minimization, destination identity, and logging boundaries**.
 
-### 4.4. HTTP redirects và cross-origin boundary
+### 4.4. HTTP Redirects and Cross-Origin Boundaries
 
-Một ứng dụng gọi một API được duyệt nhưng server trả HTTP redirect sang hostname khác. Có vài trường hợp:
+An app calls an approved API that returns a 3xx redirect to another hostname:
 
-- Redirect nằm trong cùng trust domain, phù hợp hợp đồng API.
-- Redirect sang CDN/object store được duyệt cho một download không mang credentials.
-- Redirect sang **host không được duyệt**, không được tiếp nhận bearer token/cookie/API key.
+- Redirect within the same trust domain under the API contract.
+- Redirect to an approved CDN/object store for a credential-free download.
+- Redirect to an **unapproved host** that must never receive bearer tokens, cookies, or API keys.
 
-Để phòng vệ:
+Defenses:
 
-1. Chỉ chấp nhận redirect theo **allowlist origin/host/scheme** và mục đích.
-2. Không forward credentials đến **khác origin** nếu không có thiết kế xác thực rõ.
-3. Giữ HTTPS và xác thực hostname/certificate tại mọi hop.
-4. Giới hạn số lần redirect và không để redirect phá vỡ policy egress.
-5. Test cả response **3xx** trong các HTTP client/SDK quan trọng.
+1. Allow redirects solely along an **origin/host/scheme allowlist** aligned with purpose.
+2. Never forward credentials **cross-origin** absent explicit auth design.
+3. Enforce HTTPS and verify hostnames/certificates on every hop.
+4. Bound redirect counts and ensure redirects cannot defeat egress policy.
+5. Test **3xx** behavior across critical HTTP clients/SDKs.
 
-**Thư viện HTTP có thể tự bỏ headers nhạy cảm khi redirect khác host**, nhưng hành vi khác theo client/version và custom code. Không giả định bảo vệ này có ở mọi connector.
+**HTTP libraries may strip sensitive headers on cross-host redirects**, yet behavior varies by client, version, and custom code—verify rather than assume.
 
-### 4.5. DNS là một kênh dữ liệu cần kiểm soát
+### 4.5. DNS Is a Data Channel Requiring Control
 
-DNS queries thông thường mang **domain names**; resolver/authoritative DNS/observability có thể nhìn thấy tên được truy vấn, theo topology và cơ chế bảo vệ. Nếu dữ liệu nhạy cảm bị chèn vào subdomain, phần đó có thể rời khỏi ranh giới mạng.
+Standard DNS queries transmit **domain names** visible to resolvers, authoritative servers, and DNS telemetry depending on topology. Embedding sensitive strings inside subdomains leaks them across network boundaries.
 
-Ví dụ cấu trúc rủi ro (chỉ là marker giả lập):
+Risk structure example (synthetic marker only):
 
 ~~~text
 REDACTED_MARKER.unapproved.example.test
 ~~~
 
-Đây là **dấu hiệu cần phát hiện**, không phải yêu cầu thực hiện DNS exfiltration. Phòng vệ:
+This illustrates an **indicator to detect**, never instructions to exfiltrate over DNS. Defenses:
 
-- Ép workloads dùng **resolvers được quản lý**, chặn direct external DNS ngoài policy.
-- Quản lý DNS egress TCP/UDP 53 và **DoT/DoH** theo kiến trúc; không giả định chặn UDP 53 là đủ.
-- Alert truy vấn tới **domain mới/độ dài bất thường/tần suất bất thường**; tránh đánh đồng tất cả subdomains dài với malicious, vì có CDN/telemetry hợp lệ.
-- Dùng DNS security logs có quyền truy cập và retention phù hợp.
-- Không cho API secret đi vào DNS names, cache keys hoặc analytics dimensions ngay từ ứng dụng.
+- Force workloads onto **managed resolvers**, blocking direct external DNS out of policy.
+- Govern both TCP/UDP 53 and **DoT/DoH** per architecture; never assume blocking UDP 53 alone suffices.
+- Alert on queries to **novel domains, abnormal label lengths, or unusual cadence** without blindly condemning long CDN/telemetry subdomains.
+- Protect DNS logs with scoped access and retention.
+- Stop apps from putting API secrets into DNS names, cache keys, or analytics labels at the source.
 
-### 4.6. Log shipping, tracing, metrics và crash reporting
+### 4.6. Log Shipping, Tracing, Metrics, and Crash Reporting
 
-Đây là **network egress rất thường xuyên nhưng dễ được mặc định tin cậy**:
+This **frequent network egress path is routinely over-trusted**:
 
 ~~~text
 Application error
@@ -265,157 +265,157 @@ Application error
   -> long-retention searchable logs
 ~~~
 
-Những vị trí có thể chứa secrets:
+Secret leak spots:
 
-- Exception messages chứa connection strings.
-- HTTP client spans có URL query, Authorization/Cookie, body.
-- Stack trace có environment variable hoặc CLI arguments.
-- Log line debug in nguyên cấu hình.
-- Metrics labels chứa token/session ID làm **high-cardinality** và rò dữ liệu.
-- Crash dumps/core dumps chứa process memory.
-- Network request capture ở reverse proxy hoặc service mesh access logging.
+- Exception messages embedding connection strings.
+- HTTP client spans capturing URL queries, `Authorization`/`Cookie`, or bodies.
+- Stack traces dumping environment variables or CLI arguments.
+- Debug log lines printing full configs.
+- Metrics labels storing tokens/session IDs—causing **high-cardinality** issues plus leaks.
+- Crash/core dumps exposing process memory.
+- Reverse proxy or service mesh access logging capturing raw requests.
 
-**Redact tại nguồn trước khi dữ liệu vào collector**, sau đó kiểm tra ở pipeline/collector và đích. Một secret đã vào SaaS logs có thể được replication/indexing, khó xóa hoàn toàn ngay cả khi UI hiển thị được mask.
+**Redact at the source before data enters collectors**, then enforce checks again in pipelines and destinations. Secrets pushed to SaaS logs get indexed and replicated, resisting complete deletion even when UIs mask display values.
 
-### 4.7. Webhooks, email, chatbots và third-party SDKs
+### 4.7. Webhooks, Email, Chatbots, and Third-Party SDKs
 
-Một webhook integration cần được xem như **data export**. Những ví dụ:
+Treat webhook integrations as **data exports**. Common risks:
 
-- Alerting bot gửi full environment/config vào chat channel.
-- CI bot đính kèm .env hoặc raw deployment manifest vào ticket.
-- Payment/analytics SDK thu thập request body chứa session token.
-- Support tool gửi diagnostic archive có private key.
-- Email automation gửi link signed URL còn hiệu lực tới danh sách nhận sai.
+- Alert bots posting full environments/configs to chat channels.
+- CI bots attaching `.env` files or raw manifests to tickets.
+- Payment/analytics SDKs scraping request bodies holding session tokens.
+- Support tools uploading diagnostic bundles with private keys.
+- Email automation sending active signed URLs to wrong mailing lists.
 
-Kiểm soát gồm **allowlisted recipient/tenant, message schema whitelist, data classification, DLP trước khi gửi, access control trên connectors** và sample payload review. Một vendor “được duyệt” cho metrics không nhất thiết được duyệt nhận **production API key**.
+Controls include **allowlisted recipients/tenants, allowlisted message schemas, data classification, pre-send DLP, connector access controls**, and sample payload audits. A vendor "approved for metrics" is not approved to receive **production API keys**.
 
-### 4.8. Message queues, object storage và CI artifacts
+### 4.8. Message Queues, Object Storage, and CI Artifacts
 
-Không chỉ socket HTTP trực tiếp:
+Leaks go beyond direct HTTP sockets:
 
-- Publish secrets vào **Kafka/RabbitMQ/SQS-like topics**, nơi nhiều consumers có thể đọc.
-- Upload backup/config chứa secrets vào object storage bucket khác account.
-- Lưu Docker build args, env dumps, Maven/Gradle build logs hoặc CI job output có credentials.
-- Ghi full Kubernetes Secret manifest vào CI artifacts.
-- Đồng bộ developer diagnostics sang external file share.
+- Publishing secrets to **Kafka/RabbitMQ/SQS-style topics** readable by broad consumers.
+- Uploading backups/configs with secrets to external-account object buckets.
+- Saving Docker build args, env dumps, Maven/Gradle logs, or CI outputs holding credentials.
+- Writing raw Kubernetes Secret manifests into CI artifacts.
+- Syncing developer diagnostics to external file shares.
 
-Các bước này có thể **hợp lệ ở network layer**, nhưng gây **lộ dữ liệu tới người nhận sai**. DLP cần bao gồm destinations dạng message brokers/storage services và **resource-level IAM/ACL**—network firewall không nhìn ra bucket/key/topic có đúng đối tượng hay không.
+These operations can look **valid at the network layer** while **exposing data to unauthorized recipients**. DLP must cover message brokers/storage plus **resource-level IAM/ACLs**—network firewalls cannot tell whether a bucket, key, or topic belongs to the right recipient.
 
-### 4.9. Non-HTTP traffic không giống nhau
+### 4.9. Non-HTTP Traffic Varies Widely
 
-Các giao thức ngoài HTTP có thể có **đường dữ liệu/metadata khác**; egress review nên inventory DNS, SMTP, SSH, file transfer, UDP/QUIC, syslog, custom TCP, DNS-over-HTTPS và service mesh bypass. Không khẳng định mọi payload đều được thấy bởi một HTTP proxy.
+Non-HTTP protocols follow **distinct payload/metadata paths**; egress audits should inventory DNS, SMTP, SSH, file transfers, UDP/QUIC, syslog, custom TCP, DoH, and service mesh bypasses. Never assume an HTTP proxy sees every payload.
 
-Kiểm soát **non-HTTP traffic** qua firewall/CNI ACL, protocol gateways, secure configuration và app-level authorization. Với ICMP/ICMPv6, tránh chặn mù vì **Path MTU Discovery và network diagnostics** có thể phụ thuộc một số types. Tập trung vào **đường truyền dữ liệu không được duyệt**, không chỉ một danh sách port.
+Govern **non-HTTP traffic** via firewalls/CNI ACLs, protocol gateways, hardened configs, and app-layer authorization. Avoid blindly blocking all ICMP/ICMPv6, as **Path MTU Discovery and diagnostics** depend on specific types. Focus on **unapproved data paths**, not just port lists.
 
-## 5. Vì sao mã hóa đường truyền không ngăn exfiltration?
+## 5. Why Transport Encryption Does Not Stop Exfiltration
 
-### 5.1. TLS bảo vệ cái gì?
+### 5.1. What Does TLS Protect?
 
-Khi được cấu hình đúng, TLS cung cấp **confidentiality/integrity cho dữ liệu giữa TLS endpoints** và xác thực server identity qua certificate validation (mTLS còn xác thực client theo thiết kế). Nhưng TLS **không kiểm tra việc app có quyền gửi một database password tới đích đó không**.
+Configured properly, TLS delivers **confidentiality/integrity between TLS endpoints** and server authentication via certificate validation (mTLS adds client auth). Yet TLS **never checks whether an app should hand a database password to that server**.
 
 ~~~mermaid
 flowchart LR
-  W["Workload có secret"] --> C{"Đích/recipient\nđược phép nhận?"}
-  C -- "Có" --> TLS["HTTPS/mTLS\nverify peer"]
-  TLS --> AP["Approved recipient\nuse minimal credential"]
-  C -- "Không" --> DENY["Block before transmission\napp policy + egress ACL"]
-  C -. "Sai cấu hình" .-> BAD["HTTPS tới host sai\nvẫn có thể mã hóa"]
-  BAD --> X["Unauthorized recipient\nreceives secret"]
+  W["Workload holding secret"] --> C{"Recipient\nauthorized?"}
+  C -- "Yes" --> TLS["HTTPS/mTLS\nverify peer"]
+  TLS --> AP["Approved recipient\nminimal credential"]
+  C -- "No" --> DENY["Block pre-transmission\napp policy + egress ACL"]
+  C -. "Misconfig" .-> BAD["HTTPS to wrong host\nstill encrypts"]
+  BAD --> X["Unauthorized recipient\ngets secret"]
 ~~~
 
-**Kết nối HTTPS mã hóa thành công tới một server không được phép là một thất bại của policy dữ liệu**, không phải thành công bảo mật chỉ vì có ổ khóa trong URL.
+**An encrypted HTTPS connection to an unauthorized server is a data-policy failure**, not a security success simply because of a browser padlock.
 
-### 5.2. TLS termination points là trust boundaries
+### 5.2. TLS Termination Points Are Trust Boundaries
 
-Một request có thể đi:
+Requests frequently traverse:
 
 ~~~text
 App -> Service mesh sidecar -> Egress proxy -> HTTPS destination
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Browser -> CDN/WAF -> API gateway -> application
 ~~~
 
-Tùy thiết kế, TLS được **terminate và tạo lại** tại một hoặc nhiều proxy. Mỗi điểm termination có thể:
+Depending on design, TLS is **terminated and re-originated** at one or more proxies. Each termination point can:
 
-- Đọc một phần payload/headers ở dạng rõ.
-- Log/capture dữ liệu nếu được cấu hình.
-- Bổ sung forwarded headers hoặc tracing context.
-- Áp WAF/DLP/authorization và chuyển tiếp.
+- Read plaintext headers/payloads.
+- Log/capture content if configured.
+- Inject forwarded headers or tracing IDs.
+- Apply WAF/DLP/authorization before forwarding.
 
-**mTLS giữa hai sidecars không bảo đảm token không lọt vào access log của application hoặc gateway**. Hãy vẽ đúng TLS endpoints, sở hữu khóa, trust domain và quyền xem logs.
+**mTLS between sidecars does not prevent a token from landing in app or gateway access logs.** Map exact TLS endpoints, key ownership, trust domains, and log viewers.
 
-### 5.3. Không tắt certificate verification để “đỡ lỗi”
+### 5.3. Never Disable Certificate Verification to "Silence Errors"
 
-Nếu một SDK bị TLS hostname/CA error khi gọi destination mới, không sửa bằng **verify=false**, bỏ hostname check hay tự tin mọi chứng chỉ. Giải pháp đúng:
+If an SDK hits TLS hostname/CA errors reaching a new target, never fix it with **`verify=false`**, skipping hostname checks, or trusting all certs. Proper fix:
 
-1. Xác minh đích dự kiến, hostname/SAN, issuer/trust store.
-2. Sửa certificate chain hoặc DNS/route.
-3. Nếu dùng corporate inspection proxy, quản lý **trust root** và phạm vi TLS interception theo chính sách.
-4. Test cả certificate expiry/rotation và redirect.
-5. Không cho phép secret rời process tới một peer chưa xác minh.
+1. Verify intended destination, hostname/SAN, and issuer/trust store.
+2. Fix certificate chains or DNS/routes.
+3. If using corporate inspection proxies, govern **trust roots** and interception scope by policy.
+4. Test certificate expiry/rotation and redirects.
+5. Never let secrets leave the process toward an unverified peer.
 
-### 5.4. TLS inspection/DLP có giới hạn
+### 5.4. Limits of TLS Inspection/DLP
 
-Một enterprise secure web gateway có thể inspection nội dung TLS **khi được phép và kỹ thuật hỗ trợ**. Nhưng:
+An enterprise SWG can inspect TLS traffic **when legally authorized and technically viable**. Yet:
 
-- **TLS 1.3, certificate pinning, client mTLS, QUIC/HTTP3, ECH và app protocols** ảnh hưởng khả năng nhìn nội dung, tùy sản phẩm/cấu hình.
-- Inspection tạo thêm **trust/key/privacy boundary** và có thể gây lỗi một số ứng dụng.
-- Egress qua **direct VPC route, NAT, VPN, private endpoint** có thể bỏ proxy nếu network không buộc path.
-- DLP không thể phân tích plaintext **mà nó không nhìn thấy**; metadata-based detection là một lớp bổ sung, không tương đương payload inspection.
-- Quan sát encrypted data không mặc định biết **token nào nằm trong body**; cần kiểm tra tại source/app hoặc nơi terminate TLS hợp lệ.
+- **TLS 1.3, certificate pinning, client mTLS, QUIC/HTTP/3, ECH, and custom protocols** restrict visibility depending on tools/config.
+- Inspection adds **trust, key, and privacy risks** and breaks strict pinning apps.
+- Egress over **direct VPC routes, NAT, VPNs, or private endpoints** bypasses proxies unless routes force proxy traversal.
+- DLP cannot scan plaintext **it cannot see**; metadata detection complements but never equals payload inspection.
+- Observing encrypted flows never automatically identifies **tokens inside bodies**; check at the source/app or authorized TLS termination hops.
 
-Không dùng kỹ thuật bẻ khóa TLS để trích credentials. Mục tiêu là **policy tại nơi được ủy quyền, telemetry đủ, kiểm soát egress và redaction ở nguồn**.
+Never use TLS-cracking tricks to harvest credentials. Aim for **policy at authorized hops, rich telemetry, egress enforcement, and source redaction**.
 
-### 5.5. Payload mã hóa hợp lệ vẫn có thể mang secret sai phép
+### 5.5. Valid Encrypted Payloads Can Still Carry Unauthorized Secrets
 
-Đôi khi hệ thống gửi một file mã hóa đến storage ngoài tổ chức. Network DLP có thể chỉ thấy **ciphertext**, không thấy secret bên trong. Vì thế cần:
+Sometimes apps ship encrypted archives to external storage. Network DLP sees only **ciphertext**. Prevent leaks with:
 
-- **Data classification** trước khi tạo file/export.
-- DLP ở **application/workload/storage boundary trước encryption** khi được cấp quyền.
-- Approval của destination bucket/account/tenant, không chỉ hostname.
-- KMS/key release policies và resource-level IAM.
-- Audit sự kiện **tạo archive, mã hóa, publish/upload và download**.
+- **Data classification** prior to archive creation/export.
+- DLP at **application/workload/storage boundaries prior to encryption** where authorized.
+- Approvals verifying destination buckets/accounts/tenants, not just hostnames.
+- KMS/key release policies and resource IAM.
+- Audits covering **archive creation, encryption, upload, and download**.
 
-**Không chọn giữa “DLP” và “encryption”**: chúng giải quyết hai rủi ro khác nhau và phải được xếp đúng chỗ trong luồng dữ liệu.
+**Never treat "DLP vs. encryption" as mutually exclusive**: they solve distinct risks at different stages in the data pipeline.
 
-## 6. Thiết kế trust boundaries và egress policy
+## 6. Designing Trust Boundaries and Egress Policies
 
-### 6.1. Phân nhóm điểm đến
+### 6.1. Grouping Destinations
 
-| Destination class | Ví dụ | Chính sách |
-| --- | --- | --- |
-| **Approved auth server** | Token endpoint của identity provider | Cho phép scope hẹp, TLS validation, credentials đúng audience |
-| **Approved resource API** | API dùng token theo nghiệp vụ | Chỉ đúng principal/token và endpoint |
-| **Internal secrets manager** | Vault/cloud secret manager/private endpoint | Least privilege IAM, TLS/mTLS, audit |
-| **Central observability** | OTel/APM/log collector | Chỉ metadata/redacted fields, retention/RBAC |
-| **Approved vendor/SaaS** | Payments/analytics/CRM tenant cụ thể | Data contract, tenant-bound access, DLP |
-| **Internal message broker/storage** | Queue/topic/bucket/project | Resource-level policy và classification |
-| **Unapproved Internet** | Host chưa được review | Default deny hoặc phê duyệt có thời hạn |
-| **Unapproved private peer** | VPC peering, VPN partner, shadow endpoint | Không coi private IP là trust |
-| **Node/metadata/control plane** | Cloud metadata, node services | Không cho ordinary workloads quyền ngoài nhu cầu |
+| Destination Class | Examples | Policy |
+|---|---|---|
+| **Approved auth server** | Identity provider token endpoint | Narrow scope, TLS validation, audience-bound creds |
+| **Approved resource API** | Business API consuming tokens | Exact principal/token and endpoint only |
+| **Internal secrets manager** | Vault / cloud secret manager / private endpoint | Least-privilege IAM, TLS/mTLS, audit |
+| **Central observability** | OTel/APM/log collector | Metadata/redacted fields only; retention/RBAC |
+| **Approved vendor/SaaS** | Specific payments/analytics/CRM tenant | Data contract, tenant-bound access, DLP |
+| **Internal broker/storage** | Queue/topic/bucket/project | Resource-level policy and classification |
+| **Unapproved Internet** | Unreviewed hosts | Default deny or time-bound approval |
+| **Unapproved private peer** | VPC peering, partner VPN, shadow endpoints | Never trust private IPs automatically |
+| **Node/metadata/control plane** | Cloud metadata, node services | Block ordinary workloads outside clear needs |
 
-Destination inventory cần có **hostname/identity, IP ranges nếu thích hợp, protocol/port, principal được dùng, loại dữ liệu được phép, owner, reason, expiry và nơi lưu audit**.
+Destination inventories must track **hostname/identity, IP ranges where relevant, protocol/port, allowed principals, permitted data tiers, owner, business justification, expiry, and audit sink**.
 
-### 6.2. Egress allowlist theo đúng nhu cầu
+### 6.2. Need-Based Egress Allowlists
 
-Nguyên tắc:
+Principles:
 
-1. **Default-deny egress** ở trust tiers có yêu cầu; allow từng dependency hợp lệ.
-2. Cho phép **đúng hostname/service identity/resource** khi hệ thống hỗ trợ, không chỉ CIDR rộng.
-3. Kết hợp **L3/L4 firewall/NetworkPolicy** và **L7 gateway policy** khi cần.
-4. Chỉ đưa **secret đúng audience** đến endpoint nhận secret; không forward qua redirect khác origin.
-5. Khi một đích SaaS dùng CDN/shared IPs, tránh phụ thuộc IP allowlist thuần túy như bằng chứng tenant được ủy quyền.
-6. Xem cả IPv4/IPv6 và non-HTTP protocols.
-7. Khi buộc traffic qua egress proxy, **chặn direct path** ở CNI/cloud firewall.
-8. Theo dõi policy drift, exception expiry và negative tests.
+1. **Default-deny egress** in sensitive tiers; allow verified dependencies explicitly.
+2. Allow **exact hostnames/service identities/resources** where supported, avoiding broad CIDRs.
+3. Pair **L3/L4 firewalls/NetworkPolicy** with **L7 gateway policies**.
+4. Send **audience-matched secrets** solely to exact endpoints; block cross-origin redirect leaks.
+5. Where SaaS uses CDNs/shared IPs, never rely purely on IP allowlists as tenant authorization.
+6. Account for IPv4/IPv6 and non-HTTP protocols.
+7. When mandating egress proxies, **block direct bypass paths** at CNI/cloud firewalls.
+8. Track policy drift, exception expirations, and negative test results.
 
-Một địa chỉ IP có thể phục vụ nhiều host/tenants; một FQDN có thể đổi IP theo thời gian. **Không có một tín hiệu destination duy nhất luôn đủ cho cả routing và data authorization**.
+One IP serves many hosts/tenants; one FQDN changes IPs over time. **No single destination attribute suffices for both routing and data authorization.**
 
-### 6.3. Tách ba quyết định
+### 6.3. Separating Three Decisions
 
 ~~~text
 Decision A — Network reachability:
@@ -428,13 +428,13 @@ Decision C — Data authorization:
   Is secret S allowed to be disclosed to D for purpose P?
 ~~~
 
-Nếu A và B đều PASS nhưng C FAIL, **phải chặn hoặc loại bỏ secret khỏi payload**. Ngược lại, một API yêu cầu token hợp lệ không thể hoạt động nếu A chặn mọi outbound connections; thiết kế phải mở đúng minimal route cho hợp đồng API.
+If A and B pass while C fails, **block or scrub the secret from the payload**. Conversely, an API needing valid auth fails if A blocks all outbound traffic—open minimal verified paths matching the API contract.
 
-### 6.4. Thứ tự kiểm soát và rủi ro false assurance
+### 6.4. Control Order and Risk of False Assurance
 
-Một cơ chế DLP ở **egress proxy** không có tác dụng đối với traffic bypass proxy qua Node NAT hoặc VPC peering. Một NetworkPolicy ở Pod không tự xác minh **TLS certificate/audience**, và một token chỉ có scope đọc cũng có thể làm rò thông tin nếu gửi tới untrusted host.
+**Egress proxy DLP** does nothing if traffic bypasses the proxy via Node NAT or VPC peering. Pod **NetworkPolicy** verifies neither **TLS certificates/audiences**, and even a read-only token leaks intelligence if sent to an untrusted host.
 
-Do đó áp dụng **multi-point enforcement**:
+Enforce **multi-point controls**:
 
 ~~~mermaid
 flowchart LR
@@ -448,28 +448,28 @@ flowchart LR
   OBS -. "Correlate" .-> D
 ~~~
 
-Sơ đồ biểu diễn các **lớp quyết định**, không phải thứ tự packet processing bắt buộc: NetworkPolicy có thể apply ở trước/sau NAT tùy CNI, còn gateway có thể là đích trực tiếp của app. Kiểm tra **effective routes**, không chỉ tài liệu kiến trúc.
+This illustrates **decision layers**, not fixed wire ordering: CNIs may enforce NetworkPolicy pre- or post-NAT, and apps may address gateways explicitly. Always check **effective routes**, not just architecture slides.
 
-## 7. Giảm nhu cầu vận chuyển secret bằng quản trị danh tính và vòng đời
+## 7. Reducing Secret Movement via Identity and Lifecycle Governance
 
-### 7.1. Secret không xuất hiện ở đâu thì không thể bị gửi nhầm từ đó
+### 7.1. A Secret Absent Cannot Be Sent Accidentally
 
-Đây là nguyên tắc **data minimization**: giảm copy và scope của secret trước khi dùng DLP. Ưu tiên:
+This is **data minimization**: shrink secret copies and scope before relying on DLP. Prefer:
 
-- Dùng **workload identity/federation** thay cho static long-lived cloud access keys khi hệ thống hỗ trợ.
-- Dùng **short-lived, audience-bound, purpose-bound access tokens**, giảm scope tối đa.
-- Không copy production secrets vào staging/dev.
-- Không đưa secrets vào source code, Dockerfile layer, image build arguments, git history hoặc CI job artifacts.
-- Đưa credentials cho **workload cần dùng**, không cho mọi containers trong Pod/host.
-- Nếu một API có thể dùng **server-to-server exchange**, không gửi private key hoặc master secret tới client.
-- Sử dụng **broker/proxy thực sự giữ credential** khi kiến trúc cho phép, thay vì phân phối raw credential cho từng Pod.
-- Giảm số nơi cần log request bodies/headers.
+- **Workload identity/federation** over static long-lived cloud keys where supported.
+- **Short-lived, audience-bound, purpose-bound access tokens** with minimal scopes.
+- Never copying production secrets to staging/dev.
+- Never embedding secrets in source code, Dockerfile layers, build args, Git history, or CI artifacts.
+- Issuing credentials solely to **containers needing them**, not every sidecar/container on a Pod/host.
+- Keeping master secrets/private keys server-side via **server-to-server exchanges** instead of shipping them to clients.
+- Using **credential-holding brokers/proxies** where appropriate so individual Pods never hold raw secrets.
+- Minimizing components that log raw headers/bodies.
 
-**DLP là lớp cuối cùng để phát hiện/chặn sai sót**, không phải lý do để cấp secret rất rộng rồi cố quét mọi request.
+**DLP is a last safety net for mistakes**, never an excuse to hand out overbroad secrets and inspect every request afterward.
 
-### 7.2. Secret manager, KMS và application code
+### 7.2. Secret Managers, KMS, and Application Code
 
-Một kiến trúc:
+Pattern:
 
 ~~~mermaid
 sequenceDiagram
@@ -486,67 +486,67 @@ sequenceDiagram
   APP->>APP: Discard/rotate local credential on schedule
 ~~~
 
-Điểm cần kiểm soát:
+Control checkpoints:
 
-1. **Ai có quyền đọc secret nào?** IAM/RBAC theo workload, namespace, environment và purpose.
-2. **Token có scope/audience/lifetime gì?** Không dùng admin credential cho một lệnh read-only.
-3. **Secret có được cache ở đâu?** Không ghi disk/log/dump bừa bãi, tôn trọng TTL.
-4. **Có rotation/revocation được không?** Tránh static credentials nếu có lựa chọn an toàn.
-5. **Có audit access và suspicious usage không?** Khi lộ, biết cần thay gì.
-6. **Có peer identity được xác minh** khi kết nối tới secret manager không?
+1. **Who can read which secrets?** Scope IAM/RBAC by workload, namespace, environment, and purpose.
+2. **What are token scopes, audiences, and lifetimes?** Never give admin creds to read-only tasks.
+3. **Where are secrets cached?** Keep out of disks, logs, and core dumps; honor TTLs.
+4. **Can they rotate and revoke cleanly?** Eliminate static keys where safer alternatives exist.
+5. **Are accesses and usage audited?** Know exactly what must rotate upon exposure.
+6. **Is peer identity verified** when connecting to the secret manager?
 
-**KMS key management** thường cung cấp API mã hóa/giải mã hoặc unwrap thay vì xuất raw root key. Nếu kiến trúc có thể sử dụng **key references hoặc cryptographic operations**, không xuất trực tiếp private key/KEK sang ứng dụng không cần.
+**KMS systems** typically expose encrypt/decrypt or unwrap APIs rather than exporting raw root keys. Whenever architectures can use **key references or remote crypto ops**, avoid exporting raw private keys/KEKs to applications.
 
-### 7.3. Kubernetes Secrets không phải security boundary hoàn chỉnh
+### 7.3. Kubernetes Secrets Are Not a Complete Security Boundary
 
-Kubernetes Secret resource có thể lưu dữ liệu base64-encoded trong manifest/API. **Base64 không phải encryption**. Để bảo vệ:
+Kubernetes `Secret` manifests/API values are base64-encoded. **Base64 is not encryption.** Strengthen them by:
 
-- Hạn chế **RBAC get/list/watch Secrets**, vì list/watch cũng có thể tiết lộ nội dung theo quyền.
-- Bật **encryption at rest** cho dữ liệu nhạy cảm trong datastore/control plane theo khả năng cluster.
-- Dùng external secret provider/CSI hoặc operators theo security requirements, quản lý quyền đồng bộ rõ.
-- Hạn chế **mount** chỉ secrets workload cần; nếu có lựa chọn workload identity/direct API, cân nhắc giảm bản sao.
-- Không chạy kubectl dump secrets vào CI logs hoặc ticket.
-- Hạn chế debug/ephemeral containers và host privileged access tới volumes/process.
-- Kiểm tra token projection, expiry/audience/bound token behavior thay vì giả định ServiceAccount tokens luôn static và vĩnh viễn.
-- Không để Kubernetes API token lộ qua egress/metadata paths; audit quyền cloud/node tương ứng.
+- Restricting **RBAC `get`/`list`/`watch` on Secrets**, since `list`/`watch` exposes payloads too.
+- Enabling **encryption at rest** for control-plane/etcd data stores where supported.
+- Using external secret stores/CSI drivers/operators under strict sync permissions.
+- Mounting **only required secrets**; adopt workload identity/direct federation to cut static copies.
+- Never dumping `kubectl get secrets` into CI logs or tickets.
+- Restricting debug/ephemeral containers and privileged host access to volumes/processes.
+- Checking projected token expiry, audience, and bound-token behavior instead of assuming static eternal ServiceAccount tokens.
+- Blocking Kubernetes API tokens from leaking over egress/metadata paths; audit node/cloud IAM.
 
-**Dù Secrets encrypted at rest, ứng dụng có thể giải mã để sử dụng và vô ý đưa nó vào network request**. Vì thế app redaction/egress control vẫn cần.
+**Even with Secrets encrypted at rest, apps decrypt them in use and can leak them over outbound requests.** App redaction and egress controls remain mandatory.
 
-### 7.4. Env vars, mounted files và command-line arguments
+### 7.4. Env Vars, Mounted Files, and CLI Arguments
 
-Secret đưa vào **environment variable** có thể thuận tiện, nhưng có thể lộ qua debug prints, environment dumps, crash reports, child processes hoặc quyền quan sát process tùy OS/container. Mounted file có thể giúp rotation theo một số provider nhưng vẫn có rủi ro **filesystem access, backup và logging**.
+Placing secrets in **environment variables** is convenient yet risks exposure via debug dumps, crash reports, child processes, or `/proc` visibility depending on OS/container setup. Mounted files support cleaner rotation on some platforms yet carry **filesystem access, backup, and logging** risks.
 
-Không có một hình thức phân phối an toàn tuyệt đối trong mọi ứng dụng. So sánh:
+No single delivery method fits every app. Compare:
 
-| Cơ chế | Điểm mạnh | Điều phải kiểm soát |
-| --- | --- | --- |
-| Env vars | Dễ tích hợp, phổ biến | Logs/dumps, process access, restart/rotation |
-| Mounted secret file | Filesystem permissions, dễ tham chiếu | File access, backups, rotation notification |
-| Runtime secret API | On-demand, audit, scope | Network identity, retries, cache/lifetime |
-| Workload identity/federation | Giảm static key, short-lived tokens | Trust config, audience/scope, credential endpoint |
-| KMS operation/key reference | Không xuất key material trong một số thiết kế | IAM, operation scope, data policy |
+| Mechanism | Strengths | What Must Be Governed |
+|---|---|---|
+| Env vars | Easy integration, ubiquitous | Logs/dumps, process access, restart/rotation |
+| Mounted secret files | Filesystem permissions, clean references | File access, backups, rotation reload |
+| Runtime secret API | On-demand, audited, scoped | Network identity, retries, cache/lifetime |
+| Workload identity/federation | Cuts static keys, short-lived tokens | Trust config, audience/scope, metadata endpoints |
+| KMS ops / key references | Avoids exporting raw key bytes | IAM, operation scopes, data policy |
 
-**Đừng log toàn bộ environment để debug một lỗi network**. Dùng health/status codes và identifiers được khử nhạy cảm.
+**Never dump full environments to debug a network issue.** Log scrubbed status codes and safe identifiers instead.
 
-### 7.5. Lợi ích và giới hạn của secret rotation
+### 7.5. Benefits and Limits of Secret Rotation
 
-Rotation giúp giảm **cửa sổ khai thác**, nhưng không xóa lịch sử secret đã tới logs/backups; nếu cùng secret dùng cho nhiều systems, còn có downtime risk. Quy trình:
+Rotation shrinks **exploitation windows**, yet cannot erase copies already sitting in logs/backups; multi-system shared secrets also risk downtime during swaps. Workflow:
 
-1. Xác định owner, nơi cấp phát, phụ thuộc và môi trường sử dụng.
-2. Tạo credential mới với đúng least privilege.
-3. Triển khai theo thứ tự có thể **chồng thời gian an toàn** khi provider hỗ trợ.
-4. Xác minh các clients hợp lệ đổi sang credential mới.
-5. **Revoke** credential cũ, không chỉ “đổi giá trị trong UI”.
-6. Kiểm tra mọi nơi còn dùng secret cũ (connection failures/audit).
-7. Đánh giá log/artifact retention và xử lý theo quy trình dữ liệu.
+1. Identify owner, issuer, consumers, and environments.
+2. Provision replacement credential with least privilege.
+3. Roll out with **safe overlap periods** where provider-supported.
+4. Confirm all legitimate clients switched over.
+5. **Revoke** the old credential—don't merely hide values in a UI.
+6. Monitor connection failures/audits for lingering consumers.
+7. Handle log/artifact retention per data governance.
 
-Với token có thời hạn ngắn, **revocation** có thể không được hỗ trợ tức thời ở mọi hệ thống; cần biết timeout/audience và biện pháp giảm rủi ro bổ sung. Với certificate/private key lộ, phải xem **certificate rotation, trust, signing consequences**.
+For short-lived tokens, instant **revocation** isn't always supported—know lifetimes, audiences, and compensating controls. Exposed **signing private keys/certs** require rotating certificates, trust anchors, and checking signed artifacts.
 
-### 7.6. Machine-to-machine authentication cần token đúng đích
+### 7.6. Machine-to-Machine Authentication Must Bind Target Audiences
 
-Một service S có token cho API-A nhưng gọi API-B bằng cùng token là lỗi **credential audience boundary**. Nếu API-B không được phép nhận token, việc TLS connection tới B thành công không sửa được lỗi.
+Service S using a token issued for API-A to call API-B violates **credential audience boundaries**. Valid TLS to B does not make disclosing A's token acceptable.
 
-Ràng buộc tối thiểu:
+Minimum binding:
 
 ~~~text
 Credential:
@@ -563,26 +563,26 @@ Destination:
   allowed data = report query + audience-bound token
 ~~~
 
-**Không truyền cùng token sang APM/trace/error exporter**. Logger chỉ nên ghi tên API, request ID, response category và authenticated principal reference đã được đánh giá riêng.
+**Never forward that token to APM/trace/error exporters.** Loggers should emit only API name, request ID, response category, and sanitized principal references.
 
-## 8. Redaction và kiểm soát dữ liệu trước khi gửi
+## 8. Redaction and Data Controls Before Sending
 
-### 8.1. Redact ở nguồn là ranh giới mạnh nhất cho telemetry
+### 8.1. Source Redaction Is the Strongest Boundary for Telemetry
 
-Các logger/collector nên có **allowlist các trường có thể ghi** thay vì mặc định log full request. Khi bắt buộc ghi một phần request để debug:
+Loggers/collectors should enforce an **allowlist of loggable fields** instead of dumping full requests by default. Whenever request details are genuinely needed:
 
-- Strip/mask **Authorization, Cookie, Set-Cookie, X-Api-Key, Proxy-Authorization** và các custom auth headers.
-- Redact query parameters như **token, key, credential, password, secret, signature, code** theo semantics; không chỉ tên chính xác.
-- Thay credentials trong JSON/body hoặc gRPC metadata bằng **[REDACTED]**.
-- Không đưa secret vào exception message hoặc metrics labels.
-- Không ghi private keys, session cookies, refresh tokens và raw cloud credentials dù tắt APM sampling.
-- Test với synthetic test markers để chứng minh **mọi nơi thu thập** xử lý đúng.
+- Strip/mask **`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `Proxy-Authorization`**, and custom auth headers.
+- Scrub query params such as **`token`, `key`, `credential`, `password`, `secret`, `signature`, `code`** semantically, not only by exact string match.
+- Replace credential fields inside JSON/bodies or gRPC metadata with **`[REDACTED]`**.
+- Keep secrets out of exception messages and metric labels.
+- Never log private keys, session cookies, refresh tokens, or raw cloud credentials—even if APM sampling drops to low rates.
+- Validate with synthetic test markers proving **every collection hop** strips them cleanly.
 
-**Chỉ mask khi hiển thị trên dashboard không đủ** nếu raw data đã lưu ở collector, object storage hoặc SaaS index. Redaction cần xảy ra **trước khi ghi hoặc egress**.
+**UI dashboard masking is insufficient** once raw secrets reside in collectors, object stores, or SaaS indexes. Redact **prior to storage or egress**.
 
-### 8.2. Allowlist schema tốt hơn blacklists thuần túy
+### 8.2. Allowlist Schemas Beat Pure Blacklists
 
-Ví dụ event an toàn:
+Safe event example:
 
 ~~~json
 {
@@ -599,7 +599,7 @@ Ví dụ event an toàn:
 }
 ~~~
 
-Tránh log:
+Avoid logging:
 
 ~~~json
 {
@@ -612,9 +612,9 @@ Tránh log:
 }
 ~~~
 
-Ví dụ thứ hai chỉ có **placeholder**, nhưng thiết kế ghi raw request vẫn không an toàn khi sử dụng với secret thật.
+Even with **placeholders** in the second example, dumping raw URLs, headers, and bodies remains unsafe whenever real credentials flow through.
 
-### 8.3. Quy trình redaction định hướng schema
+### 8.3. Schema-Driven Redaction Workflow
 
 ~~~text
 function safeTelemetry(event):
@@ -635,117 +635,117 @@ function safeTelemetry(event):
     return safe
 ~~~
 
-Pseudocode này cho thấy **chỉ thu những trường cần thiết**; không phải engine tự nhận diện mọi secret trong mọi schema. Route template **không nên chứa object ID nhạy cảm** nếu không được phép; user ID/tenant ID đôi khi cũng là dữ liệu cá nhân cần kiểm soát.
+This pseudocode **collects only essential fields** rather than trying to magically parse arbitrary schemas. Keep sensitive object IDs out of route templates unless authorized, and remember user/tenant IDs can also carry privacy requirements.
 
-### 8.4. Tại sao regex và masking có giới hạn?
+### 8.4. Why Regex and Partial Masking Fall Short
 
-Các vấn đề:
+Gaps include:
 
-- Secret có thể **không có pattern cố định** hoặc là chuỗi base64 trông giống dữ liệu thường.
-- Regex có thể bỏ sót **encoded, split, multiline, nested JSON/XML, binary payloads**.
-- Một field tên password đôi khi là giá trị test, không phải secret thật.
-- Mask đầu/cuối vẫn có thể lộ thông tin nhạy cảm khi token ngắn hoặc có format predictable.
-- Log processor có thể chỉ redact một field nhưng **request body hoặc exception stack** còn giữ bản sao.
-- Hash một password giá trị thấp/ít entropy có thể bị dò ngoại tuyến nếu dùng plain hash và công bố rộng.
+- Secrets **lacking fixed prefixes** or base64 blobs resembling normal strings.
+- Regex missing **encoded, split, multiline, nested JSON/XML, or binary payloads**.
+- Fields named `password` occasionally holding benign placeholders, while secrets hide in harmlessly named fields.
+- Partial head/tail masking exposing enough characters on short or predictable tokens.
+- Log processors scrubbing one field while **raw request bodies or stack traces** retain copies.
+- Plain unsalted hashes of low-entropy passwords enabling offline brute-forcing if shared widely.
 
-Ưu tiên **không thu**, sau đó **schema-based redaction**, rồi **pattern/context DLP** như một lớp kiểm tra phụ. Không xem regex như cam kết dữ liệu không bao giờ lộ.
+Prioritize **non-collection**, then **schema-based redaction**, then **pattern/context DLP** as a secondary guard. Never treat regex as an airtight guarantee.
 
-### 8.5. Khóa/chuỗi đã lộ trong logs cần xử lý thế nào?
+### 8.5. Handling Secrets Already Exposed in Logs
 
-Nếu secret đã đi vào logger:
+If a secret enters loggers:
 
-1. **Không copy thêm** raw secret vào ticket/alert/email để báo cáo.
-2. Xác định quyền truy cập và replication/exports của log sink.
-3. Thu hồi/rotate credential theo owner với mức ưu tiên phù hợp.
-4. Giảm/đóng đường ghi secret mới; kiểm tra pipeline đã redacted.
-5. Yêu cầu **secure deletion/retention actions** nếu nền tảng cho phép và chính sách yêu cầu.
-6. Xem audit sử dụng secret trong khoảng exposure.
-7. Chỉ giữ fingerprint/evidence cần thiết, có quyền truy cập hạn chế.
+1. **Stop copying** the raw secret into tickets, alerts, or emails.
+2. Map log sink access controls, replication, and exports.
+3. Revoke/rotate the credential with the owner per severity priority.
+4. Close the leak path and verify pipelines now scrub cleanly.
+5. Execute **secure deletion/retention purges** where supported and mandated by policy.
+6. Audit credential usage across the exposure window.
+7. Retain only minimal fingerprints/evidence under tight access controls.
 
-**Xóa một dòng trên dashboard không chứng minh mọi bản sao ở backup/index/storage đã bị xóa**. Cần xác nhận với data owner/vendor và retention policy.
+**Deleting a line in a UI dashboard does not prove backups, search indexes, and snapshots are clean.** Verify deletion semantics with owners, vendors, and retention rules.
 
-### 8.6. Canary marker giúp kiểm thử mà không dùng secret thật
+### 8.6. Canary Markers Enable Testing Without Real Secrets
 
-Đặt một marker giả lập, ví dụ:
+Define a clearly non-functional synthetic marker, e.g.:
 
 ~~~text
 TRAINING_SECRET_MARKER_2026_001_NOT_A_CREDENTIAL
 ~~~
 
-Marker này **không được hệ thống nào chấp nhận để xác thực**; nó chỉ là **test canary**. Dùng trong sandbox để kiểm tra:
+This string **is rejected for authentication everywhere**; it serves purely as a **test canary**. Use it in sandboxes to check:
 
-- Request không được phép có bị ngăn trước khi egress?
-- Logger có lược bỏ marker trong output?
-- DLP engine có cảnh báo đúng khi marker xuất hiện trong payload được quan sát?
-- Collector alert có chứa **vị trí và class** mà không copy raw payload?
-- Positive traffic không chứa marker có tiếp tục hoạt động?
+- Do unauthorized requests get blocked prior to egress?
+- Do loggers scrub the marker before emission?
+- Does DLP alert accurately when inspecting marker-laden payloads?
+- Do collector alerts report **location and class** without copying raw payloads?
+- Does valid marker-free traffic keep flowing smoothly?
 
-Không dùng một secret thật rồi gắn hậu tố TRAINING để test; nó vẫn là secret và vẫn có thể bị lộ.
+Never take a live secret and tack `_TRAINING` onto it to test—it remains an active credential and still leaks if mishandled.
 
-## 9. DLP: phát hiện và chặn secret trong luồng dữ liệu
+## 9. DLP: Detecting and Blocking Secrets in Data Flows
 
-### 9.1. DLP có thể kiểm tra tại những vị trí nào?
+### 9.1. Where Can DLP Inspect Traffic?
 
-**Data Loss Prevention** tập hợp các biện pháp phân loại, phát hiện, giám sát và ngăn dữ liệu nhạy cảm xuất hiện ở destination không được phép. DLP có thể được đặt:
+**Data Loss Prevention** spans classification, detection, monitoring, and blocking sensitive data leaving toward unauthorized targets. Deployment points:
 
-- **Source/application:** kiểm tra payload trước khi serialization, HTTP client hoặc SDK gửi.
-- **Endpoint/agent:** giám sát ứng dụng, clipboard/file upload hoặc process network theo quyền và nền tảng.
-- **Network egress gateway/SWG:** quan sát những flows thực sự đi qua, đôi khi inspection TLS theo chính sách.
-- **API gateway/Service mesh proxy:** kiểm tra request/response khi proxy có nội dung và đã được thiết kế để xử lý.
-- **Storage/SaaS CASB/API scanning:** kiểm tra files/objects đã upload hoặc SaaS configuration theo quyền.
-- **CI/CD pipeline:** quét config/artifacts/build output **trước khi publish**.
-- **Log/telemetry pipeline:** redact hoặc chặn dữ liệu nhạy cảm trước khi đi tới external collector.
+- **Source/application:** inspect payloads prior to serialization or HTTP client/SDK calls.
+- **Endpoint/agent:** monitor apps, clipboards/uploads, or process egress per OS permissions.
+- **Network egress gateway/SWG:** inspect traversing flows, optionally with authorized TLS decryption.
+- **API gateway/Service mesh proxy:** inspect requests/responses where proxies terminate plaintext cleanly.
+- **Storage/SaaS CASB/API scanning:** inspect uploaded objects or SaaS configs per API scope.
+- **CI/CD pipelines:** scan configs, artifacts, and build logs **prior to publishing**.
+- **Log/telemetry pipelines:** scrub or block sensitive strings ahead of external collectors.
 
-Không có vị trí nào bao phủ được toàn bộ hệ thống. **TLS end-to-end, direct egress bypass, non-HTTP payload và binary/encoded data** có thể tạo blind spots ở một gateway.
+No single point covers everything. **End-to-end TLS, direct bypasses, non-HTTP protocols, and binary/encoded formats** create blind spots for network gateways.
 
-### 9.2. Các phương pháp phát hiện
+### 9.2. Detection Methods
 
-| Phương pháp | Ví dụ chính đáng | Điểm mạnh | Hạn chế |
-| --- | --- | --- | --- |
-| **Exact match / fingerprint** | Đối chiếu marker đã đăng ký | Precision cao với known secret | Không thấy secret mới/chưa đăng ký |
-| **Structured pattern** | Định dạng credential do tổ chức phát | Dễ vận hành | False positive/negative với variants |
-| **Entropy + context** | Chuỗi random gần field token | Phát hiện unknown formats | Random IDs/hashes gây false positive |
-| **Field/name classification** | Authorization, password, private_key | Rõ data semantics | Secret trong field tên lạ vẫn lọt |
-| **Data classification/tagging** | Object/column labeled restricted | Phù hợp governance | Phụ thuộc tagging/propagation |
-| **ML/classifier** | Nhận diện patterns bất thường | Bao quát ngữ cảnh | Cần hiệu chỉnh/giải thích; lỗi và privacy |
-| **Behavioral/network anomalies** | New destination/rare port/high egress | Thấy cả khi không đọc plaintext | Không biết chắc nội dung chứa secret |
-| **Resource-level audit** | IAM đọc secret rồi upload object | Correlate activity/intent | Không tự khẳng định object payload |
+| Method | Valid Example | Strengths | Limitations |
+|---|---|---|---|
+| **Exact match / fingerprint** | Matching registered markers | High precision for known secrets | Blind to unregistered/new secrets |
+| **Structured pattern** | Organization-issued credential format | Easy to deploy | False positives/negatives across variants |
+| **Entropy + context** | Random strings near `token` fields | Catches unknown formats | Random IDs/hashes spark false positives |
+| **Field/name classification** | `Authorization`, `password`, `private_key` | Clear semantics | Misses secrets inside oddly named fields |
+| **Data classification/tagging** | Restricted-labeled objects/columns | Fits governance | Relies on accurate tag propagation |
+| **ML/classifiers** | Spotting unusual token context | Broad pattern coverage | Tuning/explainability/privacy challenges |
+| **Behavioral/network anomalies** | Novel host/rare port/egress spike | Works without plaintext | Cannot confirm payloads hold secrets |
+| **Resource-level audits** | IAM secret read followed by object upload | Correlates actions/intent | Does not verify exact object payload |
 
-**Không chỉ dùng entropy threshold** để chặn traffic production: hashes, compressed data, random IDs và ciphertext có thể trông giống token. Policy nên kết hợp **destination, owner, classification, known patterns và thời điểm**.
+**Never block production traffic purely on entropy thresholds**: hashes, compressed files, UUIDs, and ciphertext all score high entropy. Combine **destination, owner, classification, known patterns, and timing**.
 
-### 9.3. Exact secret detection mà không xuất raw secret lên SIEM
+### 9.3. Exact Secret Detection Without Leaking Raw Secrets to SIEM
 
-Một tổ chức có thể duy trì **inventory fingerprints** của những secret được phép kiểm tra, với hạn chế truy cập nghiêm ngặt. Khi cần matching các giá trị nhạy cảm:
+Organizations can maintain an **authorized fingerprint inventory** under strict access locks. When matching exact secret values:
 
-- Dùng **HMAC với khóa bí mật quản lý tập trung** cho giá trị canonicalized thay vì đẩy raw secret/unsalted hash vào analytics rộng.
-- Match chỉ ở **trusted detection component**; không phát hành khóa HMAC hay bảng fingerprints ra ngoài.
-- DLP alert ghi **secret class/fingerprint reference/owner/destination/decision**, không ghi nguyên giá trị.
-- Với secret rất ngắn/low entropy, phải xem nguy cơ inference/brute-force và giới hạn tập người xem.
-- **Canonicalization** phải rõ: trimming, encoding, case sensitivity, Unicode/URL decoding chỉ khi phù hợp semantics và có giới hạn tránh biến đổi dữ liệu sai.
-- Duy trì versions khi secret rotate và xóa fingerprints không còn cần.
+- Hash canonicalized secrets using **HMAC with centrally managed secret keys** instead of shipping raw secrets or unsalted hashes into broad analytics.
+- Run matching inside a **trusted detector component**; never distribute HMAC keys or fingerprint tables broadly.
+- Alerts record **secret class, fingerprint reference, owner, destination, and decision**—never the literal secret.
+- Guard short/low-entropy secrets against offline guessing by tightly limiting detector access.
+- Define **canonicalization** rules clearly (trimming, encoding, case sensitivity, bounded Unicode/URL decoding) to avoid mangling inputs.
+- Version fingerprints across rotations and purge retired entries.
 
-**Không có HMAC nào thay được quyền kiểm soát detector**: một component vừa thấy raw payload vừa có thể truy vấn tập known secrets phải được bảo vệ chặt như security processing system.
+**No HMAC eliminates the need to lock down the detector itself**: any component seeing both raw payloads and known fingerprints requires tier-1 security controls.
 
-### 9.4. Chính sách theo mức độ tin cậy
+### 9.4. Confidence-Driven Policies
 
-Một policy minh họa:
+Sample policy table:
 
-| Signal | Destination | Action | Lý do |
-| --- | --- | --- | --- |
-| Known private-key material | Bất kỳ external SaaS không được duyệt | **Block + incident** | Dữ liệu cực nhạy cảm |
-| Known prod API token | Authorized resource server của token | **Allow scoped + no raw logging** | Sử dụng hợp lệ |
-| Known prod token | Vendor analytics/telemetry | **Block + incident** | Wrong recipient |
-| Marker synthetic | Training sink | **Detect only/test** | Không phải credential thực |
-| Unknown high-entropy string | Approved API, đúng business schema | **Inspect/contextual review** | Có thể là ID hợp lệ |
-| Unknown high-entropy string | Unknown external endpoint | **Risk score + restrict** | Destination risk và classification |
-| Plain text debug output không chứa secret | Internal controlled collector | **Allow + retention** | Telemetry hợp lệ |
-| Employee PII | Vendor chưa có hợp đồng xử lý | **Block/review** | DLP data governance |
+| Signal | Destination | Action | Rationale |
+|---|---|---|---|
+| Known private-key material | Any unapproved external SaaS | **Block + incident** | Extreme sensitivity |
+| Known prod API token | Token's authorized resource server | **Scoped allow + no raw logging** | Legitimate protocol use |
+| Known prod token | Analytics/telemetry vendor | **Block + incident** | Wrong recipient |
+| Synthetic canary marker | Training sink | **Detect only / test** | Non-functional test string |
+| Unknown high-entropy string | Approved API matching business schema | **Inspect / contextual review** | Likely valid correlation ID |
+| Unknown high-entropy string | Unknown external endpoint | **Risk score + restrict** | Elevated destination/data risk |
+| Clean debug plaintext | Controlled internal collector | **Allow + retention** | Valid telemetry |
+| Employee PII | Uncontracted vendor | **Block / review** | DLP governance |
 
-Đây là **chính sách mẫu**. Không tự cài production block dựa trên một detector không được kiểm thử; cần data owner/security approval, false-positive assessment và rollback plan.
+This is an **illustrative table**. Never turn on production blocks from untested detectors; obtain data-owner/security sign-off, test false positives, and keep rollbacks ready.
 
-### 9.5. DLP decision cần ghi evidence đúng mức
+### 9.5. DLP Verdicts Must Record Appropriate Evidence
 
-Một synthetic event an toàn:
+Safe synthetic event:
 
 ~~~json
 {
@@ -765,110 +765,110 @@ Một synthetic event an toàn:
 }
 ~~~
 
-**Không ghi** toàn bộ request body, bearer token hoặc TLS private key để “có bằng chứng tốt hơn”. Incident response có thể giữ một số evidence được ủy quyền ở store riêng, nhưng alert thông thường nên chỉ chứa **references, hashes/fingerprints an toàn và context**.
+**Never log** full request bodies, bearer tokens, or TLS private keys "for better evidence". Incident forensics may store restricted authorized artifacts separately, while routine alerts carry only **references, safe hashes/fingerprints, and context**.
 
-### 9.6. Đơn vị chặn: request, connection hay export job?
+### 9.6. Unit of Enforcement: Request, Connection, or Export Job?
 
-Đặt DLP ở các lớp khác nhau tạo kết quả:
+Placing DLP at different tiers yields different outcomes:
 
-- **Application check:** từ chối tạo request hoặc loại bỏ field nhạy cảm.
-- **HTTP proxy:** có thể block request/upload khi payload được inspection; cần xử lý streaming đúng.
-- **TCP firewall/NetworkPolicy:** deny connection theo đích/port, thường **không phân tích nội dung**.
-- **SaaS/API scan:** có thể phát hiện **sau upload**, cần quarantine/delete/revoke nhưng không phải chặn trước.
-- **CI secret scanner:** ngăn artifact/code được publish; không thay runtime egress security.
+- **Application check:** blocks request creation or strips forbidden fields.
+- **HTTP proxy:** blocks inspected requests/uploads inline; requires sound streaming limits.
+- **TCP firewall/NetworkPolicy:** blocks connections by IP/port without **content analysis**.
+- **SaaS/API scan:** catches violations **post-upload**, triggering quarantine/delete/revoke rather than pre-exit blocking.
+- **CI secret scanner:** stops code/artifacts before publishing without replacing runtime egress controls.
 
-Phải nói chính xác **prevention, detection hoặc post-exposure remediation**. Một CASB chỉ quét object sau khi upload **không được báo cáo là đã chặn secret trước khi rời cluster**.
+Distinguish **prevention, detection, and post-exposure remediation** accurately. A post-upload CASB scan **must never be reported as blocking a secret before it left the cluster**.
 
-### 9.7. False positives, false negatives và xử lý ngoại lệ
+### 9.7. False Positives, False Negatives, and Exceptions
 
-Các nguồn false positive:
+Common false positives:
 
-- Random request IDs hoặc hash checksums trông giống tokens.
-- Test fixtures chứa dữ liệu giả.
-- Base64-encoded images/small files.
-- JWT-like strings trong documentation.
-- Authentication headers hợp lệ gửi đúng resource server.
+- Random request IDs or checksums resembling tokens.
+- Test fixtures carrying mock values.
+- Base64-encoded small images/blobs.
+- Example JWT strings inside documentation.
+- Valid auth headers sent to authorized resource servers.
 
-Các nguồn false negative:
+Common false negatives:
 
-- Secret format tùy biến.
-- Payload encrypted/binary chưa thể inspect.
-- Redirect hoặc direct egress bỏ DLP gateway.
-- Secrets bị split, transformed hoặc nằm trong nested archives.
-- Detector outdated khi provider đổi format.
+- Custom proprietary secret formats.
+- Encrypted/binary/unparsed payloads.
+- Redirects or direct egress bypassing DLP gateways.
+- Secrets split, transformed, or buried in nested archives.
+- Outdated regexes after providers change token prefixes.
 
-Quy trình tuning:
+Tuning process:
 
-1. Test với **synthetic corpus** gồm positive, negative và edge cases.
-2. Đo precision/recall trong **mẫu được phép** và không cố thu raw production secrets để train.
-3. Bổ sung context: field, principal, recipient, endpoint, policy owner.
-4. Dùng **detect-only** trong thời gian đánh giá khi phù hợp, có risk acceptance.
-5. Chuyển block cho những classes/matches đáng tin cậy sau review.
-6. Có kênh giải quyết false positive có SLA và **exception expiry**.
-7. Giám sát false negatives qua incident feedback và kiểm tra thay đổi.
+1. Validate against a **synthetic corpus** spanning positive, negative, and edge cases.
+2. Measure precision/recall on **authorized samples** without harvesting raw production secrets for training.
+3. Add context: field names, principal, recipient, endpoint, policy owner.
+4. Run **detect-only** evaluation periods with explicit risk acceptance.
+5. Enable blocking on high-confidence classes/matches post-review.
+6. Provide an SLA-backed false-positive resolution workflow with **exception expirations**.
+7. Feed post-incident gaps back into detector rules and regression checks.
 
-**Không cho một người có quyền tạo ngoại lệ vĩnh viễn bypass DLP cho mọi destinations**. Hạn chế theo workload, purpose, data class, target, expiry và phê duyệt.
+**Never let one person grant permanent global DLP bypasses for all destinations.** Scope exceptions tightly by workload, purpose, data class, target, expiry, and approver.
 
-### 9.8. TLS inspection không đồng nghĩa “đọc được mọi secret”
+### 9.8. TLS Inspection Does Not Equal "Reading Every Secret"
 
-Ngay cả với proxy giải mã HTTPS hợp lệ, DLP vẫn có thể không hiểu **compressed, multipart, protobuf, encrypted body, nested zip hoặc application-specific encoding**. Cần:
+Even with authorized HTTPS decryption, proxies still fail on **compressed, multipart, protobuf, inner-encrypted bodies, nested zips, or proprietary encodings**. Safeguards:
 
-- Giới hạn parser/size/decompression để tránh DoS.
-- Phân loại data format và xử lý streaming/large bodies an toàn.
-- Chỉ inspect khi có privacy/legal authorization.
-- Có xử lý **fail-open/fail-closed** rõ nếu engine timeout hoặc unsupported content.
-- Chuyển high-risk sensitive actions sang **source-level validation** khi network inspection không đủ.
-- Ghi coverage/unsupported protocol, không báo “100% scan” khi có blind spots.
+- Bound parser depth, sizes, and decompression ratios against DoS.
+- Handle data formats safely across streaming/large payloads.
+- Inspect solely under clear legal/privacy authorization.
+- Define explicit **fail-open/fail-closed** rules for timeouts or unsupported formats.
+- Shift high-risk protections to **source-level checks** wherever network inspection turns blind.
+- Report unparsed/unsupported ratios honestly instead of claiming "100% scanned".
 
-### 9.9. DLP chính xác phải gắn với mục tiêu nghiệp vụ
+### 9.9. Precise DLP Aligns with Business Intent
 
-Một payment integration có thể cần gửi **payment token được thiết kế cho provider**, nhưng không bao giờ được gửi **private signing key** của doanh nghiệp. Một support ticket có thể cần request ID nhưng không cần Session Cookie. Vì thế **contextual allowlist dữ liệu** là biện pháp khả thi hơn quy tắc “mọi chuỗi trông giống token đều bị chặn”.
+A payment integration must transmit a **provider-scoped payment token**, never the company's **private signing key**. A support ticket needs a request ID, never a session cookie. Therefore **contextual data allowlists** work far better than crude bans on "every token-looking string".
 
-## 10. Kiến trúc egress controls nhiều tầng
+## 10. Multi-Layer Egress Control Architecture
 
-### 10.1. Kiểm soát ở ứng dụng
+### 10.1. Application-Layer Controls
 
-**Primary layer**:
+**Primary layer:**
 
-- HTTP client wrapper validate **approved host/scheme/port/redirect chain**.
-- Payload schema whitelist cho integrations.
-- Không đính kèm global Authorization header cho mọi request client tạo.
-- Secret được inject theo **destination-specific credential provider**.
-- Rate limit/export approval cho bulk data.
-- Application audit: ai/khi nào/export gì, không ghi raw secret.
+- HTTP client wrappers validating **approved hosts, schemes, ports, and redirect chains**.
+- Strict payload schema allowlists per integration.
+- Never attaching global `Authorization` headers across all client instances.
+- Injecting secrets via **destination-bound credential providers**.
+- Rate limits and export approvals for bulk transfers.
+- App audits recording who exported what and when, omitting raw secrets.
 
-**Không tin client-side URL check bằng string prefix** để xác nhận destination. Hostnames phải parse/canonicalize theo URL parser an toàn; quan tâm DNS resolution, redirect và môi trường proxy. Với backend-sensitive applications, chỉ sử dụng **destination IDs đã đăng ký** thay vì cho người dùng truyền URL tùy ý.
+**Never validate destinations via string-prefix URL checks.** Parse and canonicalize hostnames safely, addressing DNS resolution, redirects, and proxy settings. Sensitive backends should select from **registered destination IDs** rather than accepting arbitrary user-supplied URLs.
 
-### 10.2. Kiểm soát ở container/host
+### 10.2. Container/Host-Layer Controls
 
-- Least-privilege process, không chạy application với quyền cấu hình network/host firewall không cần.
-- Egress policy trên container/Pod, default deny ở trust tiers nhạy cảm.
-- Pod Security/admission hạn chế **hostNetwork, privileged capabilities và secondary interfaces** nếu không được duyệt.
-- Block trực tiếp tới node/cloud metadata credentials ngoài use case.
-- Giám sát eBPF/CNI/host flows theo Pod UID/workload identity khi khả dụng.
-- Hạn chế access tới secrets ở container runtime, /proc, volumes, process dumps và debug endpoints.
+- Least-privilege processes lacking unneeded network/firewall admin capabilities.
+- Container/Pod egress policies defaulting to deny on sensitive tiers.
+- Pod Security/admission blocking unapproved **`hostNetwork`, privileged capabilities, and secondary NICs**.
+- Blocking direct calls to node/cloud metadata credential endpoints outside explicit needs.
+- Tracking eBPF/CNI/host flows by Pod UID and workload identity where supported.
+- Protecting runtime secret access across `/proc`, volumes, process dumps, and debug ports.
 
-### 10.3. Kiểm soát ở network/cloud boundary
+### 10.3. Network/Cloud Boundary Controls
 
-- VPC/subnet routing, cloud SG/NACL/firewall và NAT/egress gateway.
-- DNS resolver enforcement, DNS security, private DNS rules và DoH/DoT governance.
-- Private service endpoints chỉ cho phép đúng **resource/account/tenant** khi provider hỗ trợ.
-- Network segmentation để production không tự thấy partner/dev SaaS integrations.
-- Hạn chế routes vào VPC peering/VPN/on-prem theo prefix allowlists.
-- Proxy/SWG kiểm soát TLS hostname/recipient và DLP payload khi được ủy quyền.
-- Log/export visibility ở những alternate paths (bypass prevention).
+- VPC/subnet routing, cloud SGs/NACLs/firewalls, and NAT/egress gateways.
+- Managed DNS resolver enforcement, DNS security, private DNS rules, and DoH/DoT controls.
+- Private service endpoints scoped to exact **resources, accounts, and tenants** per provider capability.
+- Network segmentation isolating production from partner/dev SaaS links.
+- Restricting VPC peering/VPN/on-prem routes using prefix allowlists.
+- Proxy/SWG verification of TLS hostnames, recipients, and authorized payload DLP.
+- Monitoring alternate paths for bypass attempts.
 
-### 10.4. Kiểm soát ở tài nguyên nhận
+### 10.4. Destination Resource Controls
 
-Một network connection tới host object storage được duyệt nhưng vào **bucket/tenant sai** vẫn là dữ liệu thất thoát. Controls cần:
+A connection reaching an approved storage host yet writing to the **wrong bucket/tenant** still leaks data. Enforce:
 
-- Resource policies và IAM chỉ đúng bucket/object/prefix/queue/topic.
-- Data classification tags và approved sharing scopes.
+- Resource policies and IAM scoped to exact buckets, objects, prefixes, queues, or topics.
+- Data classification tags and approved sharing scopes.
 - Per-account/tenant destination validation.
-- Object write audit và retention/quarantine.
-- Scoped authentication/certificates và revocation.
+- Object write audits and retention/quarantine policies.
+- Scoped authentication/certificates with revocation.
 
-### 10.5. Egress gateway với đường bypass
+### 10.5. Egress Gateways vs. Bypass Paths
 
 ~~~mermaid
 flowchart TB
@@ -883,42 +883,42 @@ flowchart TB
   AUD -. "evidence" .-> NAT
 ~~~
 
-Một egress gateway chỉ bảo vệ được **traffic đi qua**. Ngăn trực tiếp phải ở **mạng bên dưới**. Không cho rằng Service mesh egress policies tự biến VPC route thành một firewall không thể bypass.
+An egress gateway governs **only traffic passing through it**. Blocking direct exits demands **underlying network enforcement**. Never assume service mesh egress configs automatically turn VPC routing into an unbypassable firewall.
 
-### 10.6. Đánh giá những đường nằm ngoài HTTP proxy
+### 10.6. Evaluating Paths Outside HTTP Proxies
 
-| Đường | Có thể proxy HTTP nhìn thấy? | Kiểm soát bổ sung |
-| --- | --- | --- |
-| Direct UDP DNS/DoT/DoH | Tùy proxy/route/protocol | DNS governance + firewall |
-| UDP/QUIC/HTTP3 | Không mặc định ở mọi HTTP proxy | Protocol policy, gateway compatibility |
-| Private VPC peering | Có thể bypass public egress proxy | VPC routes/firewall, app IAM |
-| On-prem VPN/private circuit | Có thể là direct private path | Prefix ACL, DLP at source, resource auth |
-| Secondary CNI interface | Tùy mesh/CNI | Per-interface rules, admission |
-| HostNetwork/NodePort | Tùy dataplane | Host firewall, cloud SG, auditing |
-| Object storage API through private endpoint | Có thể không đi SWG | Endpoint resource policy, data classification |
-| SaaS SDK embedded in app | Nếu request đi proxy đã enforce | SDK governance, payload allowlist |
-| Message broker publish | L4 gateway có thể không hiểu nội dung | Topic ACL, schema/DLP producer |
-| Log exporter/API telemetry | Có thể là service-specific path | Redaction at source + collector |
+| Path | Visible to HTTP Proxy? | Compensating Controls |
+|---|---|---|
+| Direct UDP DNS/DoT/DoH | Depends on proxy/route/protocol | DNS governance + firewall |
+| UDP/QUIC/HTTP3 | Not by default on TCP HTTP proxies | Protocol policy, gateway support |
+| Private VPC peering | Can bypass public egress proxies | VPC routes/firewalls, app IAM |
+| On-prem VPN/private circuit | Direct private path possible | Prefix ACLs, source DLP, resource auth |
+| Secondary CNI interface | Mesh/CNI-dependent | Per-interface rules, admission |
+| `hostNetwork`/NodePort | Dataplane-dependent | Host firewalls, cloud SGs, audits |
+| Object storage via private endpoint | Often bypasses SWG | Endpoint resource policies, classification |
+| Embedded app SaaS SDKs | Only if traffic hits enforced proxy | SDK governance, payload allowlists |
+| Message broker publishes | L4 gateways miss message semantics | Topic ACLs, producer schema/DLP |
+| Log/telemetry exporters | Often service-specific paths | Source + collector redaction |
 
-Không chỉ so “có một rule allow/deny” mà cần test **source IP/identity, destination, protocol, path, IPv4/IPv6, NAT state và final resource permission**.
+Test **source IP/identity, destination, protocol, path, IPv4/IPv6, NAT state, and final resource permissions**—not merely whether one firewall rule exists.
 
-### 10.7. Fail-safe behavior với egress DLP
+### 10.7. Fail-Safe Behavior for Egress DLP
 
-Khi DLP engine hoặc proxy lỗi:
+When DLP engines or proxies fail:
 
-- Với **high-risk destinations/secrets**, thiết kế có thể yêu cầu **fail closed** cho export nhạy cảm.
-- Với telemetry không nhạy cảm, có thể dùng **bounded local buffering** hoặc graceful degradation để tránh mất availability.
-- **Không fallback sang direct Internet** nếu policy yêu cầu proxy; fallback path phải được phê duyệt và có controls tương đương.
-- Bật health/latency alerts cho proxy/DLP; ghi coverage gaps.
-- Dùng canary, queues có quota/timeouts và recovery runbook.
+- For **high-risk targets/secrets**, enforce **fail-closed** rules on sensitive exports.
+- For low-sensitivity telemetry, consider **bounded local buffering** or graceful degradation to preserve availability.
+- **Never fail over to direct Internet** when policy mandates proxies; fallbacks require equivalent security controls and prior approval.
+- Alert on proxy/DLP health and latency, logging visibility gaps.
+- Deploy canaries, bounded queues/timeouts, and recovery runbooks.
 
-Không có một chính sách fail closed áp được cho mọi hệ thống mà không xét SLO, availability và privacy. **Phân loại data path**, review các tradeoffs và thử nghiệm failure modes.
+No universal fail-closed setting fits every workload without weighing SLOs, availability, and privacy. **Classify data paths**, document tradeoffs, and test failure modes.
 
-## 11. Kubernetes, cloud, service mesh và CI/CD: kiểm soát các nguồn secret
+## 11. Kubernetes, Cloud, Service Mesh, and CI/CD: Controlling Secret Sources
 
-### 11.1. Kubernetes Pod có thể nhận secret bằng nhiều cách
+### 11.1. Multiple Paths Feed Secrets Into Kubernetes Pods
 
-Đường cấp credential trong một cluster có thể là:
+Typical credential flows:
 
 ~~~text
 Kubernetes Secret / external secret provider
@@ -929,15 +929,15 @@ Kubernetes Secret / external secret provider
   -> intended destination OR unintended destination
 ~~~
 
-Một Pod bị giới hạn NetworkPolicy egress vẫn có thể gửi token tới **đích được allow** nhưng sai mục đích, chẳng hạn nhúng database password vào một analytics request. Vì vậy:
+Even under a restrictive NetworkPolicy, a Pod can leak a secret to an **allowed target** for the wrong purpose—such as slipping a database password into analytics payloads. Pair:
 
-- **Secret access policy** xác định Pod nào được đọc.
-- **Data schema policy** xác định trường nào được gửi đến từng integration.
-- **NetworkPolicy/egress gateway** xác định nơi Pod được kết nối.
-- **Workload identity/TLS** xác định phía nhận và quyền truy cập.
-- **DLP/application audit** xác minh dữ liệu và hành vi không vượt mục đích.
+- **Secret access policy:** which Pods may read which secrets.
+- **Data schema policy:** which fields each integration may emit.
+- **NetworkPolicy/egress gateway:** where Pods may connect.
+- **Workload identity/TLS:** authenticates recipients and access rights.
+- **DLP/app audits:** verifies data stays within purpose.
 
-### 11.2. Mẫu default-deny egress cho một namespace ứng dụng
+### 11.2. Default-Deny Egress Template for an App Namespace
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -953,11 +953,11 @@ spec:
     - Egress
 ~~~
 
-Đây là ví dụ **cho namespace lab**, không áp trực tiếp production. Khi CNI thực thi NetworkPolicy, các Pods được chọn trở thành **egress-isolated**; cần thêm allow rules cho các destinations cần thiết. **Nếu một policy khác đã allow rộng**, các allow rules được cộng gộp và default-deny này không làm traffic đã được policy khác cho phép biến mất.
+This example is for a **lab namespace**, not blind production copy-paste. Once CNI enforces NetworkPolicy, matching Pods become **egress-isolated**, requiring explicit allow rules for valid dependencies. **If another policy grants broader egress**, rules additively combine, keeping that broad allow active.
 
-Không dùng NetworkPolicy như một **content-aware DLP engine**: nó không đọc HTTP header/body để nhận biết token. Nó là **lớp ngăn kết nối tới đích không được phép**.
+Never treat NetworkPolicy as a **content-aware DLP engine**: it ignores HTTP headers and payloads, solely blocking unauthorized network targets.
 
-### 11.3. Mẫu allow egress tới một Pod được chỉ định
+### 11.3. Template Allowing Egress to a Designated Pod
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -981,13 +981,13 @@ spec:
           port: 8080
 ~~~
 
-Trong cùng namespace, một podSelector trong egress chọn **Pod đích**, không phải Service object. Khi client dùng Service ClusterIP có targetPort 8080, behavior liên quan translation/NAT và nơi policy thực thi có thể khác theo CNI; hãy kiểm chứng **Service và direct Pod IP paths**.
+Within the same namespace, an egress `podSelector` matches **target Pods**, not Services. Calling via Service ClusterIP on targetPort 8080 involves CNI-specific NAT/translation enforcement order—test **both Service VIP and direct Pod IP paths**.
 
-**Một Pod được gắn nhãn approved-sink không tự có quyền nhận secret production.** Đây chỉ là rule allow reachability trong lab. Để tránh label spoofing, hạn chế quyền gắn/sửa labels và dùng **recipient identity + application authorization**.
+**Labeling a Pod `approved-sink` does not grant it rights to production secrets.** This purely opens lab reachability. Prevent label spoofing via RBAC/admission controls and rely on **recipient identity + application authorization**.
 
-### 11.4. DNS egress dưới default-deny
+### 11.4. DNS Egress Under Default-Deny
 
-Nếu application gọi hostname, cần route tới resolver đúng. Ví dụ allow DNS tới CoreDNS Pods theo convention thường gặp:
+Apps resolving hostnames need explicit resolver paths. Typical CoreDNS example:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -1016,121 +1016,121 @@ spec:
           port: 53
 ~~~
 
-**Không portable mặc định:** CoreDNS labels, NodeLocal DNSCache, resolver IP, CNI policy order và DNS proxying khác nhau giữa clusters. Cần xác minh **DNS endpoints thực**. Một allow đúng YAML nhưng không match DNS sẽ tạo DNS outage; tránh sửa bằng cách allow all outbound.
+**Not universally portable:** CoreDNS labels, NodeLocal DNSCache, resolver IPs, CNI rule order, and DNS proxies differ per cluster. Verify **real cluster DNS endpoints**. Misconfigured DNS allows cause outages—never fix broken DNS by opening all outbound traffic.
 
-### 11.5. Secrets, ServiceAccount và node metadata
+### 11.5. Secrets, ServiceAccounts, and Node Metadata
 
-Kubernetes ServiceAccount token và cloud workload credentials cần:
+Kubernetes ServiceAccount tokens and cloud identities demand:
 
-- **Audience and lifetime scoping**, tránh token dùng được cho quá nhiều services.
-- Least-privilege RBAC ở Kubernetes API.
-- Cloud workload identity thay static cloud keys khi hỗ trợ.
-- Bảo vệ metadata/credential endpoints theo cloud node design; không giả định chỉ một network policy ở Pod là đủ để chặn mọi host-mediated traffic.
-- Giới hạn privileged/hostNetwork Pods và secondary interfaces.
-- Auditing việc cấp token/secret và abnormal cloud API calls.
+- **Audience and lifetime scoping** so tokens cannot replay across unintended services.
+- Least-privilege Kubernetes API RBAC.
+- Cloud workload identity instead of static cloud access keys.
+- Node metadata/credential endpoint protections per provider architecture—never assume Pod NetworkPolicy alone blocks all host-mediated metadata access.
+- Tight limits on privileged/`hostNetwork` Pods and secondary interfaces.
+- Audits of token/secret issuance and unusual cloud API calls.
 
-**Không bật automountServiceAccountToken** cho Pods không cần gọi Kubernetes API, khi có thể cấu hình an toàn. Nếu ứng dụng cần token, cấp scope đúng—đừng disable credential rồi sửa bằng cluster-admin credentials tĩnh.
+Set **`automountServiceAccountToken: false`** on Pods not calling the Kubernetes API safely. When Pods truly need tokens, scope them narrowly instead of dropping in static `cluster-admin` credentials.
 
-### 11.6. CI/CD secrets và network egress
+### 11.6. CI/CD Secrets and Network Egress
 
-Build runner và deployment agents thường có quyền đọc secrets/registry tokens/cloud credentials. Nguy cơ:
+Build runners hold secrets, registry tokens, and cloud roles. Risks:
 
-- Một step in ra **env** hoặc set verbose shell logging.
-- Secrets bị copy vào Docker image layer, artifact, test report.
-- Job upload artifact/log tới **bucket/tenant ngoài phạm vi**.
-- Third-party CI action/dependency thực thi với broad repository/network access.
-- Pull request từ nguồn không đáng tin chạy với production secrets.
-- Docker build script dùng build argument chứa credential, khiến build metadata/layer bị lộ tùy công cụ.
+- Printing `env` or verbose shell traces (`set -x`).
+- Baking secrets into Docker layers, artifacts, or test reports.
+- Uploading logs/artifacts to **out-of-scope buckets/tenants**.
+- Third-party CI actions/dependencies inheriting broad repo/network access.
+- Untrusted pull requests executing with production secrets.
+- Docker build args leaking credentials into image metadata/history depending on tooling.
 
-Control:
+Controls:
 
-1. Cấp secrets **chỉ cho jobs/branches/environments tin cậy**.
-2. Dùng **OIDC federation/ephemeral credentials**, giới hạn token permissions.
-3. Pin, review, sandbox third-party actions/build dependencies.
-4. Không để untrusted fork code chạy trong job có production secrets.
-5. Tách build và publish permissions.
-6. Scan **source, build logs, artifacts, container images** trước khi xuất bản.
-7. Giới hạn **network egress của runner** và package registry destinations.
-8. Bảo vệ logs và tự động **revoke/rotate** khi pipeline phát hiện credential thật.
+1. Issue secrets **strictly to trusted jobs, branches, and protected environments**.
+2. Use **OIDC federation/ephemeral credentials** with tight scopes.
+3. Pin, review, and sandbox third-party actions and dependencies.
+4. Isolate untrusted fork PRs completely from production secrets.
+5. Separate build roles from publish/deploy roles.
+6. Scan **source, build logs, artifacts, and container images** pre-publish.
+7. Restrict **runner network egress** and permitted registries.
+8. Protect logs and auto-**revoke/rotate** whenever real credentials leak in pipelines.
 
-### 11.7. Egress từ dependency và third-party SDK
+### 11.7. Egress from Dependencies and Third-Party SDKs
 
-Một library hoặc SDK có thể mở kết nối riêng để gửi:
+Libraries/SDKs frequently phone home for:
 
-- Crash diagnostics, analytics.
-- License/feature usage.
+- Crash diagnostics and analytics.
+- License/feature checks.
 - Version/update checks.
 - Support telemetry.
-- Remote configuration.
+- Remote feature flags/configs.
 
-Quy trình dependency governance nên hỏi **đích mạng nào, payload/headers gì, cơ chế opt-in/opt-out, retention, quốc gia/tenant lưu dữ liệu và ai sở hữu quyền thay cấu hình**. **SCA/SBOM** hữu ích để inventory dependencies nhưng **không tự chứng minh network destinations hoặc payload**; cần runtime telemetry và network policy.
+Dependency governance must verify **network destinations, payloads/headers, opt-in/opt-out flags, retention, data residency/tenants, and change control**. **SCA/SBOMs** inventory packages yet **never prove runtime network targets or payloads**—pair them with runtime telemetry and egress policy.
 
-### 11.8. Cloud private endpoint vẫn phải giới hạn resource
+### 11.8. Cloud Private Endpoints Still Require Resource Controls
 
-Private endpoint đến object storage hoặc secrets manager **thu hẹp đường mạng**, nhưng còn phải kiểm tra:
+Private endpoints to object stores or secret managers **narrow network paths**, yet still require verifying:
 
-- Destination cloud account/project/subscription và resource IDs.
-- Resource policies (bucket/container/topic/secret).
-- IAM role của workload và scope request.
-- TLS peer identity, endpoint DNS mapping.
-- VPC endpoint policy khi provider hỗ trợ.
-- Flow/audit logs từ bên nguồn và bên nhận.
+- Destination cloud account/project/subscription and resource IDs.
+- Resource policies (buckets, containers, topics, secrets).
+- Workload IAM role and request conditions.
+- TLS peer identity and endpoint DNS mapping.
+- VPC endpoint policies where supported.
+- Source and destination flow/audit logs.
 
-**Cùng một cloud service hostname hoặc shared network endpoint không đồng nghĩa quyền ghi mọi bucket/tenant đã được duyệt.** Một upload vào bucket bên ngoài tổ chức có thể là egress trái policy dù IP traffic nằm trong private cloud backbone.
+**Shared cloud service hostnames or private endpoints never grant implicit safety across external buckets/tenants.** Uploading to an external-account bucket over a private backbone still breaks egress policy.
 
-### 11.9. Service mesh sidecar và egress gateway
+### 11.9. Service Mesh Sidecars and Egress Gateways
 
-Một sidecar có thể origination TLS, gắn identity, routing và telemetry; nhưng không phải **mọi Pod/port/interface/protocol** chắc chắn đi qua sidecar. Egress controls phải xét:
+Sidecars manage TLS origination, mTLS identity, routing, and metrics—yet **not every Pod, port, interface, or protocol necessarily traverses the sidecar**. Check:
 
-- Pod chưa inject hoặc mesh migration chưa hoàn tất.
-- hostNetwork/secondary interface.
-- Port/IP range exclusions và redirect behavior.
-- UDP/QUIC/DNS traffic không hỗ trợ như HTTP TCP.
-- VPC NAT/peering routes ngoài egress gateway.
-- L7 proxy chỉ thấy opaque TLS không kiểm tra HTTP payload.
+- Uninjected Pods or partial mesh migrations.
+- `hostNetwork` or secondary interfaces.
+- Port/IP exclusions and iptables/eBPF redirect gaps.
+- UDP/QUIC/DNS traffic bypassing TCP HTTP capture.
+- VPC NAT/peering routes skipping egress gateways.
+- L7 proxies inspecting only opaque TLS metadata without HTTP decryption.
 
-**Sidecar running không chứng minh DLP enforcement**, và **mTLS không chứng minh secret không rời khỏi trusted audience**. Kết hợp NetworkPolicy/cloud firewall với kiểm soát payload tại ứng dụng.
+**A running sidecar does not prove DLP enforcement**, and **mTLS does not keep secrets inside trusted audiences**. Combine NetworkPolicy/cloud firewalls with app-layer payload checks.
 
-### 11.10. Egress qua VPN/hybrid và doanh nghiệp đối tác
+### 11.10. Egress Over Hybrid VPNs and Partner Circuits
 
-Một Pod gửi credentials tới dịch vụ on-prem có thể đi:
+A Pod reaching on-prem services travels:
 
 ~~~text
 Pod -> CNI/Node -> VPC route -> VPN/private circuit -> on-prem service
 ~~~
 
-Cần hỏi **IP source sau NAT, route trả lời, firewall, IAM, TLS endpoint, log coverage và contract cho data exchange**. Private circuit không tự đồng nghĩa application payload đã mã hóa hay secret được gửi đúng đối tượng. Khi đối tác thay DNS/IP/CDN, review lại destination allowlist và dữ liệu có thể đi theo đường mới.
+Verify **post-NAT source IPs, return routes, firewalls, IAM, TLS endpoints, log coverage, and data-exchange contracts**. Private circuits guarantee neither encrypted app payloads nor proper secret recipients. Whenever partners shift DNS/IPs/CDNs, re-audit destination allowlists and permitted data flows.
 
-### 11.11. Multi-cluster và Kubernetes Secrets replication
+### 11.11. Multi-Cluster and Secret Replication
 
-Khi nhiều clusters dùng chung workloads:
+Across clusters:
 
-- Không copy cùng admin secret sang mọi cluster theo thói quen.
-- Dùng identities/roles theo cluster, environment và trust domain.
-- Replicate secrets chỉ khi có business need, encryption/audit/rotation đồng bộ.
-- Kiểm tra Service Export/Gateway/DNS không làm một endpoint mới tự nhận quyền cũ.
-- Khi failover sang DR, xác minh resource recipient, certificates và egress policy tương đương.
-- Audit secret store access theo **cluster ID, workload UID và event time**.
+- Never replicate shared admin secrets across all clusters routinely.
+- Scope identities/roles per cluster, environment, and trust domain.
+- Sync secrets only when business-justified with matched encryption, audits, and rotation.
+- Verify Service Exports/Gateways/DNS never leak old grants onto new endpoints.
+- During DR failover, confirm matching recipients, certs, and egress parity.
+- Audit secret access by **cluster ID, workload UID, and timestamp**.
 
-**HA/DR không được tạo đường xuất secret ít kiểm soát hơn production**. Backup path phải có security policy parity.
+**HA/DR must never introduce looser secret-egress paths than production.** Maintain full security policy parity on backup routes.
 
-## 12. Lab an toàn: chặn đích egress sai và phát hiện marker giả lập
+## 12. Safe Lab: Blocking Wrong Egress Targets and Catching Synthetic Markers
 
-### 12.1. Mục đích
+### 12.1. Purpose
 
-Lab có **hai phần độc lập**:
+Two **independent parts**:
 
-**Phần A — Network:** dùng một Kubernetes sandbox để chứng minh workload chỉ được **kết nối đến service đã duyệt**, không tới service ngoài policy. **Không cần secret thật** để làm NetworkPolicy test.
+**Part A — Network:** use a Kubernetes sandbox proving workloads connect **only to approved services**, never out-of-policy services. **Zero real secrets needed** for NetworkPolicy testing.
 
-**Phần B — Data:** mô phỏng **secret marker không phải credential** trong một event/request mẫu, kiểm tra redaction và DLP decision trước khi cho phép gửi tới sink. Có thể làm phần B **offline** hoàn toàn; không phải truyền marker qua Internet hoặc một endpoint không thuộc quyền kiểm soát.
+**Part B — Data:** place a **non-credential secret marker** inside sample events, testing redaction and DLP decisions prior to sink delivery. Part B runs **100% offline**, never transmitting markers across the Internet or external endpoints.
 
-Yêu cầu:
+Prerequisites:
 
-- Cluster lab riêng hoặc namespace do bạn sở hữu, CNI **thực thi Kubernetes NetworkPolicy**.
-- Image sources được phê duyệt; ví dụ dùng image phổ biến để minh họa nhưng production cần pin digest, scan và policy.
-- Không dùng production secrets, real tokens, real private keys, dữ liệu khách hàng.
-- Không chạy test thay đổi network policy trên namespaces production, hệ thống DNS/CNI hoặc workloads không thuộc bài học.
-- Nếu không có cluster lab, dùng **decision matrix/synthetic events** ở phần B mà không cần thực thi kubectl.
+- Dedicated lab cluster or owned namespace whose CNI **enforces Kubernetes NetworkPolicy**.
+- Approved images (illustrative tags shown here; production demands digest pinning, scans, and policy).
+- Zero production secrets, real tokens, real keys, or customer data.
+- Never alter network policies on production namespaces, DNS/CNI components, or unrelated workloads.
+- Without a cluster, execute Part B using **decision matrices/synthetic events** without running `kubectl`.
 
 ### 12.2. Topology
 
@@ -1143,9 +1143,9 @@ flowchart LR
   DLP["Synthetic DLP check\nredact before export"] -. "Decision only, offline" .-> C
 ~~~
 
-Khi test **denied path**, chính việc kết nối thất bại mới là kết quả mong đợi. Không chuyển sang mạng bên ngoài để có một endpoint “unapproved” thật, vì đó không cần thiết và có thể phát sinh rò dữ liệu.
+For **denied paths**, failed connections represent success. Never route tests toward real external "unapproved" servers—unnecessary and risky.
 
-### 12.3. Manifest workload sandbox
+### 12.3. Sandbox Workload Manifests
 
 ~~~yaml
 apiVersion: v1
@@ -1254,11 +1254,11 @@ spec:
       protocol: TCP
 ~~~
 
-**Đây không phải production manifest:** chưa có resource quotas, requests/limits, readiness probes, image digest, network sandbox hardening đầy đủ hoặc tracing. Python HTTP server chỉ cho việc kiểm chứng HTTP connectivity; **không được dùng để tiếp nhận token thật**.
+**Not production manifests:** lacks resource quotas, requests/limits, readiness probes, pinned image digests, full hardening, and tracing. The Python HTTP server tests HTTP connectivity only—**never send real tokens to it**.
 
-### 12.4. Xác nhận baseline trước khi áp network policy
+### 12.4. Baseline Check Before Network Policies
 
-Sau khi tạo những resources trong cluster được phép:
+Inside an authorized cluster:
 
 ~~~bash
 kubectl get pods -n secret-egress-lab -o wide
@@ -1272,30 +1272,30 @@ kubectl exec -n secret-egress-lab test-client -- \
   wget -T 3 -qO- http://unapproved-sink:8080/
 ~~~
 
-Trước khi có policy mới, cả hai connections **có thể** thành công nếu CNI/cluster đã cho phép giao tiếp, không có policy khác và Pods/Services sẵn sàng. **Không xem baseline là mặc định đảm bảo của mọi cluster**—nếu lab có policies hiện hữu, chúng có thể chặn sẵn.
+Prior to adding policies, both calls **may** succeed if default CNI rules allow Pod communication and Services are ready. **Do not assume every cluster permits open traffic by default**—existing policies might block traffic beforehand.
 
-### 12.5. Áp policy đã thiết kế ở mục 11
+### 12.5. Applying Section 11 Policies
 
-Sử dụng ba policies thuộc mục 11 trong namespace **secret-egress-lab**: default-deny egress của test-client, allow approved-sink TCP/8080 và allow đúng DNS resolver (điều chỉnh theo CNI/CoreDNS thực).
+Apply the three policies from Section 11 in `secret-egress-lab`: `test-client` default-deny egress, allow `approved-sink:8080`, and allow cluster DNS (tuned for your CNI/CoreDNS).
 
-Chạy lại hai requests ở mục 12.4. Kỳ vọng:
+Re-run the two checks from 12.4. Expectations:
 
-| Client | Destination | Expected outcome |
-| --- | --- | --- |
-| test-client | approved-sink:8080 | **Allow** nếu source egress/destination ingress đều phù hợp |
-| test-client | unapproved-sink:8080 | **Deny** vì không thuộc egress allowlist |
-| test-client | DNS resolver được duyệt | **Allow** cho name resolution |
-| test-client | External Internet không nằm trong policy | **Deny**, trừ exceptions/host paths khác |
+| Client | Destination | Expected Outcome |
+|---|---|---|
+| `test-client` | `approved-sink:8080` | **Allow** if source egress and target ingress align |
+| `test-client` | `unapproved-sink:8080` | **Deny** (absent from egress allowlist) |
+| `test-client` | Approved DNS resolver | **Allow** for hostname lookup |
+| `test-client` | Unlisted external Internet | **Deny**, barring host exceptions |
 
-Nếu **unapproved-sink vẫn reachable**, phải kiểm tra **các NetworkPolicy khác chọn test-client, CNI enforcement, NAT/Service translation và labels**. Nếu **DNS fail** nhưng Pod IP direct test cho kết quả dự kiến, cần sửa DNS allowance theo resolver thật; không mở all egress.
+If **`unapproved-sink` stays reachable**, inspect **overlapping NetworkPolicies selecting `test-client`, CNI enforcement, NAT/Service translation, and labels**. If **DNS fails** while direct Pod IPs work as expected, adjust DNS rules to the actual resolver instead of opening all egress.
 
-### 12.6. Giới hạn phép thử NetworkPolicy
+### 12.6. Limits of NetworkPolicy Testing
 
-Kết quả NetworkPolicy **chỉ chứng minh tính reachability của test path trong CNI**. Nó **không chứng minh** một payload chứa token đã được DLP phát hiện. Cũng không chứng minh bucket/tenant resource-level permission được kiểm soát.
+NetworkPolicy results **prove only CNI path reachability**. They **do not prove** DLP spotted tokens in payloads, nor do they enforce bucket/tenant resource permissions.
 
-Một approved-sink vẫn có thể nhận **secret sai phép** nếu ứng dụng cố gửi. Vì vậy cần phần B—redaction và data-policy checks trước serialization/export.
+An `approved-sink` can still receive **forbidden secrets** if apps ship them—hence Part B enforces pre-serialization redaction and data-policy checks.
 
-### 12.7. Dataset synthetic cho kiểm thử DLP
+### 12.7. Synthetic Dataset for DLP Tests
 
 ~~~json
 [
@@ -1330,15 +1330,15 @@ Một approved-sink vẫn có thể nhận **secret sai phép** nếu ứng dụ
 ]
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- T01 và T04 có thể đi vào log đã allowlist nếu policy cho phép.
-- T02 cần **deny vì destination không được duyệt**, đồng thời marker không nên được copy nguyên vào alert production-style.
-- T03 minh họa **synthetic authentication data**. Chỉ cho phép token thật trong request tới **đúng authentication/resource server**, không vào telemetry sink. Với log output, trường Authorization phải bị omit/redact.
+- T01 and T04 pass into allowlisted logs if policy permits.
+- T02 triggers **deny for unapproved destination**, keeping the raw marker out of production-style alerts.
+- T03 illustrates **synthetic auth data**: real tokens belong strictly in calls to **exact auth/resource servers**, never telemetry sinks—log outputs must omit/redact `Authorization`.
 
-**Tên approved-sink trong lab không biến nó thành resource server hợp lệ cho bearer token.** Bài học là phân biệt *network route được phép* với *credential disclosure được phép*.
+**Naming a lab pod `approved-sink` does not make it a valid bearer-token resource server.** Separate *permitted network routes* from *authorized credential disclosure*.
 
-### 12.8. Pseudocode cho data export guard
+### 12.8. Data Export Guard Pseudocode
 
 ~~~text
 function safeOutbound(workload, destinationId, payload):
@@ -1362,73 +1362,73 @@ function safeOutbound(workload, destinationId, payload):
     return SEND_WITH_TLS_VALIDATION(safePayload, policy)
 ~~~
 
-Đây là **pseudocode giáo dục**, không phải thư viện kiểm tra URL/TLS/DLP hoàn chỉnh. Triển khai thực cần giải quyết **DNS/redirect/rebinding, encoded content, streaming, parser errors, caller authorization, recipient identity, failures và race conditions**. Thường nên dùng một egress client/gateway đã được security review thay vì tự viết lại transport security.
+This is **educational pseudocode**, not a complete URL/TLS/DLP library. Real code must handle **DNS/redirects/rebinding, encoded content, streaming, parser errors, caller auth, recipient identity, failures, and race conditions**. Prefer security-reviewed egress clients/gateways over hand-rolled transport security.
 
-### 12.9. Bộ test case phòng vệ
+### 12.9. Defensive Test Suite
 
-| ID | Kiểm tra | Kỳ vọng |
-| --- | --- | --- |
-| E01 | Client→approved-sink trước policy | Có thể allow tùy baseline |
-| E02 | Client→unapproved-sink trước policy | Có thể allow tùy baseline |
-| E03 | Client→approved-sink sau policy | Allow |
-| E04 | Client→unapproved-sink sau policy | Deny |
-| E05 | DNS được duyệt sau policy | Allow |
-| E06 | DNS ngoài phạm vi | Deny qua control tương ứng |
-| E07 | Host/IP ngoài allowlist | Deny |
-| E08 | Approved domain nhưng sai TLS peer | Deny, không bỏ verify |
-| E09 | Approved hostname redirect ra unapproved origin | Không forward secret, deny/review |
-| E10 | Secret đặt trong URL query synthetic | Redact/deny log/export |
-| E11 | Authorization field trong telemetry | Omit/redact |
-| E12 | Known synthetic marker tới unapproved | Block + no raw event payload |
-| E13 | Known synthetic marker tới approved telemetry | Omit/redact nếu không có business purpose |
-| E14 | Request ID ngẫu nhiên, không phải secret | Không tạo block sai chỉ vì entropy |
-| E15 | Upload tới approved service nhưng wrong tenant | Deny bằng resource/recipient policy |
-| E16 | Alternate direct NAT path | Deny nếu gateway là bắt buộc |
-| E17 | IPv6 destination ngoài policy | Deny bằng IPv6 controls |
-| E18 | Pod hostNetwork/secondary interface (mô phỏng) | Có compensating controls |
-| E19 | DLP engine timeout high-risk export | Fail-safe theo risk policy |
-| E20 | DLP collector không có heartbeat | Coverage alert, không kết luận không traffic |
-| E21 | Short-lived token expired | Reject ở identity/server layer |
-| E22 | Token đúng audience gửi auth endpoint | Cho phép có kiểm soát, không log raw token |
-| E23 | Cloud object storage đúng host, wrong bucket | Resource policy deny |
-| E24 | CI artifact chứa fake marker | Scanner detect trước publish |
-| E25 | Proxy logs request không có token | Chỉ status/route metadata cần thiết |
-| E26 | Pod IP được cấp lại | Correlate theo Pod UID/event time |
-| E27 | DNS queries chứa synthetic marker | Detect anomaly, không copy full string không cần |
-| E28 | Secrets manager API truy cập bởi unauthorized SA | RBAC/IAM deny |
+| ID | Check | Expected |
+|---|---|---|
+| E01 | Client→`approved-sink` pre-policy | May allow depending on baseline |
+| E02 | Client→`unapproved-sink` pre-policy | May allow depending on baseline |
+| E03 | Client→`approved-sink` post-policy | Allow |
+| E04 | Client→`unapproved-sink` post-policy | Deny |
+| E05 | Approved DNS post-policy | Allow |
+| E06 | Out-of-scope DNS | Deny via appropriate control |
+| E07 | Out-of-allowlist host/IP | Deny |
+| E08 | Approved domain with wrong TLS peer | Deny without disabling verification |
+| E09 | Approved host redirects to unapproved origin | Do not forward secrets; deny/review |
+| E10 | Synthetic secret inside URL query | Redact/deny log/export |
+| E11 | `Authorization` field in telemetry | Omit/redact |
+| E12 | Known synthetic marker to unapproved host | Block + keep raw payload out of events |
+| E13 | Known synthetic marker to approved telemetry | Omit/redact unless explicitly justified |
+| E14 | Random non-secret request ID | Do not false-block purely on entropy |
+| E15 | Upload to approved service, wrong tenant | Deny via resource/recipient policy |
+| E16 | Alternate direct NAT path | Deny if gateway is mandatory |
+| E17 | Out-of-policy IPv6 destination | Deny via IPv6 controls |
+| E18 | Simulated Pod `hostNetwork`/secondary NIC | Covered by compensating controls |
+| E19 | DLP engine timeout on high-risk export | Fail-safe per risk policy |
+| E20 | Missing DLP collector heartbeat | Raise coverage alert; never assume zero traffic |
+| E21 | Expired short-lived token | Rejected at identity/server layer |
+| E22 | Audience-matched token to auth endpoint | Controlled allow without raw logging |
+| E23 | Cloud storage valid host, wrong bucket | Resource policy deny |
+| E24 | CI artifact containing fake marker | Scanner flags pre-publish |
+| E25 | Proxy logs clean request | Minimal status/route metadata only |
+| E26 | Recycled Pod IP | Correlate using Pod UID/event timestamps |
+| E27 | DNS queries holding synthetic marker | Detect anomaly without logging unneeded strings |
+| E28 | Unauthorized SA hits secrets manager API | RBAC/IAM deny |
 
-**E08–E09, E16–E19, E21–E24 và E27–E28** là tình huống mô phỏng nếu lab không có hạ tầng tương ứng. Không thử làm lộ credential thật, làm hỏng DNS hoặc đổi cloud routes của production.
+**E08–E09, E16–E19, E21–E24, and E27–E28** represent simulated checks where labs lack matching components. Never test with real credentials, break production DNS, or modify live cloud routes.
 
-### 12.10. Dọn lab và lưu evidence
+### 12.10. Cleanup and Evidence Retention
 
-Lưu **manifest đã duyệt, policy effective state, Pod/Service endpoints, positive/negative results và redacted DLP events**. Khi dọn, chỉ xóa resources thuộc namespace lab mình sở hữu; không xóa namespace chia sẻ/production.
+Archive **approved manifests, effective policy states, Pod/Service endpoints, positive/negative test outputs, and redacted DLP events**. Delete only resources in your lab namespace—never touch shared or production namespaces.
 
-Bài thu hoạch nên trả lời: **NetworkPolicy đã ngăn đường đi nào? Data guard đã ngăn nội dung nào? Lớp nào còn không quan sát được encrypted/body payload? Nếu sink được phép nhưng credential không được phép thì ai chặn?**
+Lab reports should answer: **Which paths did NetworkPolicy stop? Which payloads did data guards stop? Where are encrypted/body payloads still blind? If a sink is allowed yet credentials aren't, which layer blocks them?**
 
-## 13. Telemetry, SIEM và phát hiện khả năng thất thoát secret
+## 13. Telemetry, SIEM, and Detecting Potential Secret Leaks
 
-### 13.1. Một nguồn log chỉ nhìn thấy một phần sự thật
+### 13.1. Every Log Stream Shows Only Part of the Picture
 
-| Nguồn | Bằng chứng có thể cung cấp | Không tự chứng minh |
-| --- | --- | --- |
-| **Secret manager audit** | Ai/role nào đọc secret và thời điểm | Secret sau đó được gửi tới đâu |
-| **Application audit** | API operation, destination ID, data classification | Packet network đi qua route nào nếu không có trace |
-| **HTTP/egress proxy logs** | Host/method/status/route, policy decision | Nội dung khi TLS opaque, unproxied path |
-| **DLP event** | Class/fingerprint/destination/decision tại điểm scan | Mọi encrypted/bypass traffic đều đã scan |
-| **CNI/NetworkPolicy logs** | Pod/IP/port/allow-deny theo khả năng plugin | Secret bytes hoặc business authorization |
-| **Cloud VPC flow logs** | Network tuples/bytes qua điểm capture | Pod identity nếu NAT, payload khi TLS |
-| **DNS logs** | Hostname được truy vấn, latency/rcode | Connection sau đó thành công hoặc secret nằm trong TLS |
-| **SWG/CASB** | Web/SaaS requests hoặc cloud objects theo integration | Mọi network/private paths nếu ngoài scope |
-| **CI logs/scanners** | Secret trong artifact/config/commit nếu scanner thấy | Runtime data leak khi service chạy |
-| **Kubernetes/cloud audit** | Ai sửa policy, secret access IAM, route/SG | Payload đã bị tiết lộ hay chưa |
-| **Destination resource audit** | Bucket/topic/API read/write, principal/tenant | Nguồn request trước NAT nếu thiếu identity mapping |
-| **Collector heartbeat** | Nguồn telemetry có hoạt động | Không có traffic khi logs im lặng |
+| Source | Evidence Provided | Cannot Prove Alone |
+|---|---|---|
+| **Secret manager audit** | Which role read which secret and when | Where the secret went afterward |
+| **Application audit** | API call, destination ID, classification | Underlying network path lacking trace |
+| **HTTP/egress proxy logs** | Host/method/status/route, policy verdict | Opaque TLS bodies or unproxied paths |
+| **DLP events** | Class/fingerprint/destination/verdict at scan hop | Whether encrypted/bypass traffic was scanned |
+| **CNI/NetworkPolicy logs** | Pod/IP/port/allow-deny per plugin | Secret bytes or business authorization |
+| **Cloud VPC flow logs** | Tuples/bytes across capture hop | Pod identity behind NAT, TLS contents |
+| **DNS logs** | Queried hostnames, latency/rcode | Whether TCP succeeded or secrets rode TLS |
+| **SWG/CASB** | Web/SaaS calls or cloud objects per integration | Private/network paths outside scope |
+| **CI logs/scanners** | Secrets in artifacts/configs/commits scanned | Runtime runtime leaks |
+| **Kubernetes/cloud audit** | Policy edits, secret IAM, route/SG changes | Whether payloads actually leaked |
+| **Destination resource audit** | Bucket/topic/API read/write, principal/tenant | Pre-NAT requester without identity map |
+| **Collector heartbeat** | Telemetry pipeline health | Zero traffic during logging silences |
 
-Để kết luận một secret bị gửi, cần **bằng chứng ở lớp nội dung hoặc nguồn cấp secret**, nơi việc xử lý plaintext được ủy quyền, và **evidence của destination/outcome**. Chỉ thấy network flow TCP/443 hoặc DNS lookup **không chứng minh nội dung đã rời khỏi mạng**.
+Concluding a secret traveled outward requires **content-layer or secret-source evidence** (where plaintext inspection is authorized) paired with **destination/outcome evidence**. Seeing a `TCP/443` flow or DNS lookup **never proves secret payloads exited**.
 
-### 13.2. Tương quan theo thời gian và danh tính
+### 13.2. Time and Identity Correlation
 
-Ví dụ:
+Legitimate sequence:
 
 ~~~text
 10:00:00Z  secret-manager: workload orders-api reads secretRef=api-a/read
@@ -1438,9 +1438,9 @@ Ví dụ:
 10:00:02Z  app: data_class=non-sensitive-order-ref, action=completed
 ~~~
 
-Chuỗi này gợi ý **luồng hợp lệ** nếu resource-level policy, scopes và ownership được xác minh. Nhưng không được tự suy secretRef đã được đưa vào payload, vì secret manager read có thể chỉ là auth operation.
+This suggests a **compliant flow** assuming resource policies, scopes, and ownership verify cleanly—still never infer whether `secretRef` entered the payload itself versus authenticating the call.
 
-Ngược lại:
+Suspicious sequence:
 
 ~~~text
 10:05:00Z  secret-manager: workload exporter reads prod-secretRef
@@ -1450,38 +1450,38 @@ Ngược lại:
 10:05:04Z  collector-health: healthy
 ~~~
 
-Đây là **suspicious sequence**, không tự là confirmed exfil. Cần kiểm tra effective route, NAT, payload checks ở nguồn, actual TLS peer và ứng dụng đã gửi gì; nếu secret cực nhạy cảm và bằng chứng đủ lo ngại, thực hiện **proportionate containment/rotation** theo playbook.
+This marks a **suspicious sequence**, not automatic confirmed exfil. Inspect effective routes, NAT, source payload checks, TLS peer, and app activity; for critical secrets under credible risk, trigger **proportionate containment/rotation** per playbook.
 
-### 13.3. Pod IP và NAT mapping theo event time
+### 13.3. Event-Time Pod IP and NAT Mapping
 
-Ở Kubernetes:
+In Kubernetes:
 
-- Pod IP có thể **được cấp lại** cho Pod khác sau khi Pod cũ bị xóa.
-- Nhiều Pods có thể dùng một **Node/NAT public IP** khi egress.
-- Một CNI overlay có thể làm VPC logs chỉ thấy **Node IP tunnel traffic**.
-- HostNetwork/secondary interface có thể không đi cùng capture scope.
+- Pod IPs get **recycled** to new Pods after termination.
+- Many Pods share a **Node/NAT public IP** on egress.
+- CNI overlays can make VPC flow logs show only **Node-to-Node tunnel IPs**.
+- `hostNetwork`/secondary NICs sit outside standard capture scopes.
 
-Khi forensic, join theo **cluster ID, namespace, Pod UID, Node, Pod IP, service account, IPAM allocation time, NAT translation records và event timestamp**. **Đừng xem snapshot Pod hiện tại** là bằng chứng chủ thể của flow tuần trước.
+Join forensics on **cluster ID, namespace, Pod UID, Node, Pod IP, service account, IPAM lease times, NAT records, and event timestamps**. **Never treat today's Pod snapshot** as attribution for last week's flows.
 
-### 13.4. Các cảnh báo hữu ích
+### 13.4. Useful Alerts
 
-| Rule | Đầu vào | Ý nghĩa cần điều tra |
-| --- | --- | --- |
-| Secret access → unapproved egress | Secret manager + app/CNI flow | Có thể credential bị đưa ra ngoài |
-| DLP matched known secret at outbound boundary | DLP fingerprint + destination | Nội dung nhạy cảm nằm trong payload được scan |
-| New destination for secret-bearing workload | Flow/DNS baseline + asset inventory | Shadow integration hoặc route drift |
-| Direct DNS/DoH outside resolver policy | Network/endpoint logs | Bypass resolver policy hoặc config sai |
-| Spike bytes to partner/VPC peer | Cloud flow + app audit | Có thể bulk export, backup hoặc data movement |
-| Egress gateway traffic drops but NAT traffic rises | Proxy+CNI/VPC telemetry | Direct-route bypass hoặc collector issues |
-| Authorization header appears in APM field | Scanner at log pipeline | Redaction gap gây exposure tại telemetry |
-| CI artifact includes credential-shaped value | Pre-publish scanner | Có thể public artifact risk |
-| Broad egress rule or SG added | Kubernetes/cloud audit | Thay đổi trust boundary |
-| Pod suddenly requests Secrets it never used | Kubernetes/secret manager audit | Overprivilege hoặc compromise |
-| Collector heartbeat missing | Exporter health/ingestion | Coverage gap, không phải không traffic |
+| Rule | Inputs | What to Investigate |
+|---|---|---|
+| Secret access → unapproved egress | Secret manager + app/CNI flows | Possible credential export |
+| DLP matched known secret at boundary | DLP fingerprint + destination | Sensitive match inside scanned payload |
+| New target for secret-bearing workload | Flow/DNS baseline + asset inventory | Shadow integration or route drift |
+| Direct DNS/DoH bypassing resolvers | Network/endpoint logs | Policy bypass or misconfiguration |
+| Byte spike to partner/VPC peer | Cloud flows + app audit | Bulk export, backup, or data shift |
+| Egress proxy drops while NAT rises | Proxy + CNI/VPC telemetry | Direct bypass or collector breakage |
+| `Authorization` header lands in APM | Log pipeline scanner | Redaction gap leaking into telemetry |
+| CI artifact holds credential shape | Pre-publish scanner | Public/internal artifact leak risk |
+| Broad egress rule or SG added | Kubernetes/cloud audit | Trust-boundary weakening |
+| Pod suddenly requests unused Secrets | Kubernetes/secret-manager audit | Over-privilege or compromise |
+| Missing collector heartbeat | Exporter health/ingestion | Blind spot, not zero traffic |
 
-Thiết kế detection phải chứa **expected behavior** theo workload/time-of-day. Một backup hợp lệ có thể tạo spike bytes; yêu cầu là **review identity, destination và data policy**, không kết luận xâm nhập chỉ từ lượng bytes.
+Factor **expected workload/time-of-day behavior** into alerts. Valid backups produce byte spikes; require **identity, destination, and data checks** instead of equating bytes with intrusion.
 
-### 13.5. Mẫu SIEM event không chứa secret
+### 13.5. Secret-Free SIEM Event Example
 
 ~~~json
 {
@@ -1514,145 +1514,145 @@ Thiết kế detection phải chứa **expected behavior** theo workload/time-of
 }
 ~~~
 
-Không ghi **raw credential**, và không tự sao chép cặp host/tenant từ log vào ticket không bảo mật nếu chúng chứa dữ liệu cá nhân. Trong alert thật, confidence cần có **định nghĩa/thang đo** rõ và có thể audit detector logic.
+Never record **raw credentials**, and avoid copying host/tenant identifiers into unsecured tickets if they expose personal data. Production confidence values require **explicit scales** and auditable detector logic.
 
-### 13.6. SLO/metric về coverage, không chỉ số lượng alert
+### 13.6. Coverage SLOs/Metrics Beyond Raw Alert Counts
 
-Các metric:
+Track:
 
-- % workloads có **egress owner và approved destination registry**.
-- % high-risk workloads có **default-deny enforced** với negative test.
-- % outbound bytes/requests có **route/peer identity** quan sát được ở boundary phù hợp.
-- DLP **precision/false-positive rate**, theo data class.
-- % APM/log events đã **redacted trước xuất** theo canary tests.
-- Token lifetime và % secrets có rotation owner.
-- **Mean time to contain/rotate** khi confirmed exposure.
-- Số exception quá hạn/không có owner.
-- Collector heartbeat, ingestion lag và alternate-path coverage.
+- % workloads with **assigned egress owners and approved destination registries**.
+- % high-risk workloads with **verified default-deny** via negative tests.
+- % outbound bytes/requests with **route/peer identity** observable at boundaries.
+- DLP **precision/false-positive rates** by data tier.
+- % APM/log events confirmed **redacted pre-export** via canary tests.
+- Token lifetimes and % secrets with rotation owners.
+- **Mean time to contain/rotate** upon confirmed exposure.
+- Overdue or ownerless exceptions.
+- Collector heartbeats, ingestion lag, and alternate-path coverage.
 
-**Không báo “0 detected leaks” là bảo đảm an toàn nếu 30% traffic đi ngoài DLP visibility**. Kết quả cần luôn ghi **denominator và blind spots**.
+**Never celebrate "0 detected leaks" if 30% of traffic skips DLP visibility.** Always state **denominators and blind spots**.
 
-### 13.7. Privacy trong DLP và observability
+### 13.7. Privacy in DLP and Observability
 
-Một detector có thể tiếp xúc với dữ liệu người dùng hoặc secret hợp lệ khi inspection. Vì vậy:
+Detectors inspect sensitive user records and live credentials, requiring:
 
-1. Chỉ xử lý tại **điểm có quyền và mục đích rõ**.
-2. Giới hạn nhân sự truy cập **matched content** và key fingerprints.
-3. Dùng **data minimization**, redaction và retention có thời hạn.
-4. Tách **operational telemetry** khỏi forensic evidence store.
-5. Không tự thu thập full encrypted packets hoặc bật TLS interception rộng trên thiết bị người dùng ngoài chính sách.
-6. Với nhà cung cấp DLP/SIEM, review tenant isolation, subprocessors, khu vực lưu dữ liệu và deletion guarantees.
+1. Processing solely at **authorized hops with clear purpose**.
+2. Restricting personnel access to **matched snippets** and fingerprint keys.
+3. Enforcing **data minimization**, redaction, and bounded retention.
+4. Separating **operational telemetry** from restricted forensic evidence stores.
+5. Never capturing full packets or enabling broad user TLS interception outside policy.
+6. Auditing DLP/SIEM vendors for tenant isolation, subprocessors, residency, and deletion guarantees.
 
-## 14. Threat modeling theo STRIDE và đường tấn công
+## 14. Threat Modeling with STRIDE and Attack Trees
 
-### 14.1. Bảo vệ những tài sản nào?
+### 14.1. What Assets Are Protected?
 
-- Secret values và **khả năng dùng/thu hồi** chúng.
-- IAM principals/workload identities có quyền cấp hoặc truy cập secret.
-- Source code, CI pipelines, containers và runtime memory.
-- Approved recipients/tenant/resource IDs.
-- Routes, DNS, firewalls, proxies và egress policies.
-- DLP detectors, fingerprint keys và log/evidence stores.
-- Customer data và business processes mà credential có thể truy cập.
+- Secret values and **the control to use/revoke** them.
+- IAM principals/workload identities reading or issuing secrets.
+- Source code, CI pipelines, container images, and runtime memory.
+- Approved recipient/tenant/resource IDs.
+- Routes, DNS, firewalls, proxies, and egress policies.
+- DLP detectors, fingerprint keys, and log/evidence stores.
+- Customer records and workflows accessible via those credentials.
 
-Ranh giới tin cậy: **Secret store → workload**, **workload → proxy**, **proxy → cloud/Internet/private peer**, **application → APM/CI/third party**, **data export → storage tenant**.
+Trust boundaries: **Secret store → workload**, **workload → proxy**, **proxy → cloud/Internet/private peer**, **app → APM/CI/third parties**, **exports → storage tenants**.
 
 ### 14.2. STRIDE
 
-| STRIDE | Kịch bản | Biện pháp |
-| --- | --- | --- |
-| **Spoofing** | Gửi token tới hostname/recipient giả hoặc spoof trusted header | TLS peer validation, audience binding, secure redirect |
-| **Tampering** | Sửa egress allowlist hoặc logging redaction config | IaC/GitOps review, RBAC/admission, audit |
-| **Repudiation** | Secret xuất hiện ở vendor nhưng không biết job nào gửi | App request IDs, workload identity, resource audit |
-| **Information disclosure** | Credential vào URL/log/telemetry hoặc arbitrary HTTPS upload | Redaction at source, DLP, destination policy |
-| **Denial of service** | DLP fail-closed không có capacity/timeout, làm ngưng API | Risk-based failure modes, scaling, circuit breaker |
-| **Elevation of privilege** | Lộ long-lived high-scope key rồi bị dùng cho admin actions | Least privilege, workload identity, short lifetime, revoke |
+| STRIDE | Scenario | Mitigations |
+|---|---|---|
+| **Spoofing** | Sending tokens to fake hosts/recipients or spoofing trusted headers | TLS peer validation, audience binding, safe redirects |
+| **Tampering** | Altering egress allowlists or redaction rules | IaC/GitOps reviews, RBAC/admission, audit |
+| **Repudiation** | Secret surfaces at vendor without job attribution | App request IDs, workload identity, resource audits |
+| **Information disclosure** | Credentials in URLs/logs/telemetry or arbitrary HTTPS uploads | Source redaction, DLP, destination policies |
+| **Denial of service** | Capacity-starved fail-closed DLP breaking APIs | Risk-tiered failure modes, scaling, circuit breakers |
+| **Elevation of privilege** | Leaked long-lived broad key enabling admin actions | Least privilege, workload identity, short TTL, revocation |
 
-### 14.3. Attack tree theo phòng vệ
+### 14.3. Defensive Attack Tree
 
 ~~~mermaid
 flowchart TD
-  A["Secret có thể rời khỏi trust boundary"] --> B{"Luồng phát sinh"}
-  B --> C["Ứng dụng/SDK vô ý\nđưa vào request/log"]
-  B --> D["Workload có quyền bị lạm dụng"]
-  B --> E["Route/proxy bypass\nđích không được duyệt"]
-  B --> F["Third-party storage/CI\nresource policy sai"]
-  C --> C1["Schema allowlist,\nredact before telemetry"]
-  D --> D1["Least privilege identity,\nsecret access audit"]
-  E --> E1["Network egress deny,\nTLS peer/destination validation"]
-  F --> F1["Resource IAM,\nartifact scanning, retention"]
-  C1 --> G["DLP + correlate + incident response"]
+  A["Secret risks exiting trust boundary"] --> B{"Originating flow"}
+  B --> C["App/SDK accidentally logs\nor embeds in request"]
+  B --> D["Privileged workload abused"]
+  B --> E["Route/proxy bypassed\nto unapproved target"]
+  B --> F["Third-party storage/CI\nmisconfigured policy"]
+  C --> C1["Schema allowlists,\nsource redaction"]
+  D --> D1["Least-privilege identity,\nsecret access audits"]
+  E --> E1["Network egress deny,\nTLS peer/target checks"]
+  F --> F1["Resource IAM,\nartifact scans, retention"]
+  C1 --> G["DLP + correlation + incident response"]
   D1 --> G
   E1 --> G
   F1 --> G
 ~~~
 
-Đây là sơ đồ **phòng vệ**, không hướng dẫn cách lấy/truyền credentials. Phân tích phải có **conditions and controls**; không tự suy một host mới hoặc một request thành công đồng nghĩa credential thực đã lộ.
+This is a **defensive model**, not an exploitation guide. Always pair findings with **conditions and controls**; never assume a new host or HTTP 200 proves real credentials leaked.
 
-### 14.4. Ma trận rủi ro
+### 14.4. Risk Matrix
 
-| ID | Nguy cơ | Điều kiện | Tác động | Kiểm soát |
-| --- | --- | --- | --- | --- |
-| SEC-01 | Token trong URL | Query/path được log | Credential exposure | No-secret-URL, structured logging |
-| SEC-02 | Authorization header vào APM | Middleware capture raw headers | Vendor/log exposure | Redact at source |
-| SEC-03 | Cross-origin redirect leak | Client forwards credentials không kiểm soát | Wrong recipient | Redirect origin policy |
-| SEC-04 | Plain HTTP ngoài ý định | TLS bị bỏ/peer không xác minh | Interception/MITM | TLS/hostname validation, HSTS theo web use case |
-| SEC-05 | HTTPS tới unapproved domain | Egress open | Encrypted exfil path | Default-deny and recipient approval |
-| SEC-06 | DNS nhúng dữ liệu | Resolver egress unrestricted | Sensitive DNS content | Managed DNS and anomaly detection |
-| SEC-07 | DoH/QUIC bypass | Proxy chỉ bắt một protocol | Blind spot | Protocol-aware egress controls |
-| SEC-08 | Egress gateway bypass | Direct Node NAT/peering route | Policy/DLP không áp | Cloud/CNI deny direct |
-| SEC-09 | CI env dump | Untrusted step/verbose logging | Credential vào logs | CI permissions, masking and scanning |
-| SEC-10 | Container image chứa key | Dockerfile copy/build arg | Secret persisted in artifact | Build pipeline scanning, secret mounts |
-| SEC-11 | Cloud IAM quá rộng | Token bị lộ có admin rights | Mở rộng blast radius | Least privilege, short life |
-| SEC-12 | K8s Secret RBAC rộng | Pods/users list/get Secrets | Credential exposure | RBAC/encryption/admission |
-| SEC-13 | Node metadata credential leak | Pod có host/metadata access | Cloud privilege misuse | Workload identity, metadata restrictions |
-| SEC-14 | Wrong storage bucket/tenant | Network host allowed, resource not verified | Data export sai đích | Resource IAM/tenant validation |
-| SEC-15 | Analytics vendor SDK gửi payload | Third-party defaults | PII/secret leak | SDK governance, field allowlist |
-| SEC-16 | DLP chỉ detect sau upload | CASB scan asynchronous | Exposure trước chặn | Pre-export controls + remediation |
-| SEC-17 | False positive block | Pattern broad/entropy-only | Outage/business impact | Contextual detector, staged policy |
-| SEC-18 | False negative hidden payload | Encrypted/binary/unsupported parser | Blind spot | Source-level check, visibility metrics |
-| SEC-19 | DLP fingerprint store lộ | Weak hashes/overbroad access | Reveal known secrets | HMAC, key management, access policy |
-| SEC-20 | Log retention quá dài | Raw token lưu/index/backups | Long-tail exposure | Redact at source, retention/revoke |
-| SEC-21 | Pod IP tái sử dụng | SIEM current snapshot attribution | Chặn nhầm workload | Pod UID, IPAM event time |
-| SEC-22 | DR path khác security | Failover qua route không được kiểm soát | Bypass controls | Policy parity, DR game day |
-| SEC-23 | Unapproved connector/webhook | Integration tự cấu hình | Secret sang SaaS ngoài scope | Connector allowlist, payload schema |
-| SEC-24 | Private VPC peer “được tin” mặc định | Không có app/data classification | Private exfil | Transit firewall, IAM, DLP at source |
+| ID | Risk | Condition | Impact | Control |
+|---|---|---|---|---|
+| SEC-01 | Token in URL | Query/path logged | Credential exposure | Ban secrets in URLs, structured logging |
+| SEC-02 | `Authorization` header in APM | Middleware captures raw headers | Vendor/log exposure | Source redaction |
+| SEC-03 | Cross-origin redirect leak | Client forwards credentials blindly | Wrong recipient | Origin-bound redirect policy |
+| SEC-04 | Unintended plaintext HTTP | TLS skipped/unverified peer | Interception/MITM | TLS/hostname checks, HSTS where applicable |
+| SEC-05 | HTTPS to unapproved domain | Open egress | Encrypted leak path | Default deny and recipient approval |
+| SEC-06 | Data embedded in DNS | Unrestricted resolver egress | Sensitive DNS exposure | Managed DNS and anomaly detection |
+| SEC-07 | DoH/QUIC bypass | Proxy catches one protocol | Blind spot | Protocol-aware egress controls |
+| SEC-08 | Egress gateway bypass | Direct Node NAT/peering route | Policy/DLP skipped | Cloud/CNI direct blocks |
+| SEC-09 | CI env dump | Untrusted step/verbose logs | Credentials in logs | CI scoping, masking, scanning |
+| SEC-10 | Key baked into container image | Dockerfile copy/build arg | Secret persisted in artifact | Pipeline scans, runtime secret mounts |
+| SEC-11 | Overbroad cloud IAM | Leaked token has admin scope | Expanded blast radius | Least privilege, short lifetimes |
+| SEC-12 | Broad K8s Secret RBAC | Pods/users list/get Secrets | Credential exposure | RBAC/encryption/admission |
+| SEC-13 | Node metadata leak | Pod reaches host/metadata API | Cloud privilege abuse | Workload identity, metadata blocks |
+| SEC-14 | Wrong bucket/tenant | Allowed host, unverified resource | Wrong-party data export | Resource IAM/tenant checks |
+| SEC-15 | Analytics SDK ships payloads | Permissive vendor defaults | PII/secret leak | SDK governance, field allowlists |
+| SEC-16 | Post-upload DLP only | Async CASB scan | Exposure pre-detection | Pre-export checks + remediation |
+| SEC-17 | False-positive blocks | Broad regex/entropy-only rules | Outages/business friction | Contextual rules, staged rollouts |
+| SEC-18 | Hidden-payload false negatives | Encrypted/binary/unparsed traffic | Blind spots | Source checks, coverage metrics |
+| SEC-19 | Exposed DLP fingerprint store | Weak hashes/broad access | Reveals known secrets | HMAC, key controls, tight ACLs |
+| SEC-20 | Excessive log retention | Raw tokens indexed/backed up | Long-tail exposure | Source redaction, retention/revocation |
+| SEC-21 | Recycled Pod IPs | SIEM uses current snapshot | Wrong workload blocked | Pod UID, event-time IPAM |
+| SEC-22 | DR policy divergence | Failover takes unguarded route | Policy bypass | Policy parity, DR game days |
+| SEC-23 | Unapproved connector/webhook | Self-configured integrations | Secret pushed out of scope | Connector allowlists, payload schemas |
+| SEC-24 | Blindly trusted VPC peering | Missing app/data classification | Private exfiltration | Transit firewalls, IAM, source DLP |
 
-### 14.5. Đánh giá theo khả năng sử dụng secret
+### 14.5. Assessing Severity by Secret Usability
 
-Không nên xếp mức severity theo **secret type** một cách tuyệt đối. Ví dụ:
+Avoid rigid severity rankings strictly by **secret category**. Compare:
 
-- **Read-only short-lived test token** với audience hẹp có tác động thấp hơn admin production token, nhưng vẫn phải thu hồi nếu sai đích.
-- **Refresh token** hoặc long-lived cloud key có thể tạo rủi ro kéo dài dù bytes ít.
-- **Private key** dùng ký dữ liệu hoặc giải mã có thể đòi rotation chứng chỉ và đánh giá payloads đã ký.
-- **Credentials đã hết hạn** có thể ít nguy cơ sử dụng tiếp, nhưng sự tồn tại của bản sao trong log cho thấy **pipeline redaction failure** cần sửa.
-- **Shared key** được nhiều apps dùng có blast radius lớn và rotation phức tạp, nên cần phân tách secret ownership.
+- **Short-lived read-only test tokens** with narrow audiences carry lower impact than production admin tokens—still rotate if misrouted.
+- **Refresh tokens** or long-lived cloud keys pose sustained risk despite tiny byte size.
+- **Signing/decryption private keys** may force rotating certificates and distrusting signed outputs.
+- **Expired credentials** carry low active misuse risk yet reveal **broken redaction pipelines** needing fixes.
+- **Shared keys** across apps multiply blast radius and complicate rotation—split secret ownership.
 
-Khi incident, kết hợp **quyền, lifetime, scope, destination, evidence thực tế và khả năng thu hồi**.
+During incidents, weigh **privileges, lifetime, scope, destination, observed evidence, and revocability** together.
 
-## 15. Incident response khi nghi secret đã đi qua network
+## 15. Incident Response When Suspecting Network Secret Exposure
 
-### 15.1. Phân loại phát hiện
+### 15.1. Classifying Findings
 
-| Tình trạng | Ví dụ | Mức bằng chứng |
-| --- | --- | --- |
-| **Exposure possibility** | Egress TCP/443 tới host lạ từ Pod có quyền secret | Network anomaly, chưa thấy payload |
-| **Policy/control gap** | App có raw Authorization header logger nhưng chưa thấy log output | Lỗ hổng cấu hình cần sửa |
-| **Detected secret in inspected payload** | DLP match credential fingerprint tại boundary | Có evidence secret trong nội dung được scan |
-| **Confirmed disclosure** | Credential xuất hiện ở external log/object store/recipient trái phép | Dữ liệu đã rời phạm vi theo bằng chứng |
-| **Confirmed misuse** | API/IAM audit ghi credential bị dùng trái quyền | Có evidence sử dụng credential, cần đánh giá actions |
-| **Insufficient visibility** | Gateway logs mất, collector down, TLS path không inspect | Chưa xác định; không kết luận an toàn |
+| State | Example | Evidence Level |
+|---|---|---|
+| **Exposure possibility** | `TCP/443` egress to unfamiliar host from secret-bearing Pod | Network anomaly; payload unknown |
+| **Policy/control gap** | App enables raw `Authorization` logging without observed output yet | Config flaw needing remediation |
+| **Detected secret in inspected payload** | DLP matches credential fingerprint at boundary | Evidence secret entered scanned body |
+| **Confirmed disclosure** | Credential found in external logs, bucket, or unapproved recipient | Proven exit outside boundary |
+| **Confirmed misuse** | API/IAM audits show unauthorized credential calls | Active abuse; scope actions immediately |
+| **Insufficient visibility** | Gateway logs missing, collector down, opaque TLS | Unknown; never declare safe |
 
-Không chờ chứng cứ **misuse** mới thu hồi khi đã có **confirmed disclosure** một live credential quan trọng. Ngược lại, không tuyên bố breach chỉ từ một IP egress lạ nếu chưa có bằng chứng dữ liệu, dù vẫn có thể cần containment theo rủi ro.
+Never wait for **misuse evidence** before revoking a live critical credential with **confirmed disclosure**. Conversely, never cry data breach purely from an unfamiliar egress IP without content/data proof—even if risk-based containment applies.
 
-### 15.2. Quy trình ứng cứu
+### 15.2. Response Workflow
 
 ~~~mermaid
 flowchart TD
   A["Alert: possible secret egress"] --> B["Triage: classify evidence,\nowner, scope, data class"]
   B --> C{"Live credential\nor sensitive data exposed?"}
-  C -- "Có / credible high risk" --> D["Contain route/source\nand revoke/rotate secret"]
-  C -- "Chưa rõ" --> E["Preserve evidence\nand investigate without raw sharing"]
+  C -- "Yes / credible high risk" --> D["Contain route/source\nand revoke/rotate secret"]
+  C -- "Unclear" --> E["Preserve evidence\nand investigate without raw sharing"]
   D --> F["Audit usage and external recipient\nscope/retention"]
   E --> F
   F --> G["Fix root cause: code/redaction,\nnetwork/DLP/IAM policy"]
@@ -1660,37 +1660,37 @@ flowchart TD
   H --> I["Postmortem, expiry, detection improvements"]
 ~~~
 
-### 15.3. Bước 1 — Triage và khoanh phạm vi
+### 15.3. Step 1 — Triage and Scoping
 
-Xác minh:
+Verify:
 
-1. **Secret class**: token, password, refresh token, key material, signed URL hay dữ liệu khác?
-2. **Owner và authority**: hệ thống cấp phát, rights, environment, resources/scope.
-3. **Destination**: hostname, account/tenant/bucket/topic, trust domain; có duyệt không?
-4. **Path**: app, APM, CI, browser, webhook, DNS, cloud egress, proxy, private peer.
-5. **Exposure window**: từ khi nào đến khi nào; credential còn sống không?
-6. **Evidence quality**: raw secret chỉ ở secure forensic store hay SIEM cũng đã chứa bản sao?
-7. **Availability/impact**: revocation có làm ngưng service hay mất khôi phục không?
+1. **Secret class:** token, password, refresh token, key material, signed URL, or other data?
+2. **Owner and authority:** issuer, privileges, environment, resources/scopes.
+3. **Destination:** hostname, account/tenant/bucket/topic, trust domain; authorized or not?
+4. **Path:** app, APM, CI, browser, webhook, DNS, cloud egress, proxy, private peer.
+5. **Exposure window:** start/end timestamps; is the credential still live?
+6. **Evidence state:** confined to a secure forensic vault or copied into SIEM/chats?
+7. **Availability impact:** will immediate revocation break critical paths or recovery?
 
-Với secrets có quyền rất cao hoặc private key không thể “bỏ qua”, kích hoạt incident owner và kế hoạch rotation nhanh ngay cả khi investigation tiếp tục.
+For high-privilege secrets or private keys you cannot safely discount, engage incident owners and start rotation prep immediately while deeper investigation proceeds.
 
-### 15.4. Bước 2 — Containment chính xác
+### 15.4. Step 2 — Precision Containment
 
-Có thể thực hiện theo IR/change authority:
+Actions under IR/change authority:
 
-- **Chặn kết nối** tới destination không được duyệt tại app egress, CNI/firewall/gateway.
-- Thu hồi/disable **connector/webhook/CI job** đang gửi payload nhạy cảm.
-- Tắt **verbose/debug request logging** nhưng giữ audit metadata cần thiết.
-- Cô lập workload bị compromise hoặc thu hẹp IAM role.
-- Chặn upload tới wrong bucket/tenant bằng resource policy.
-- Giới hạn các egress exception và direct NAT/VPC routes.
-- Thêm payload schema redaction ở nguồn, không chỉ DLP rule tại proxy.
+- **Block connections** to unauthorized destinations at app egress, CNI/firewalls, and gateways.
+- Disable **faulty connectors, webhooks, or CI jobs** emitting sensitive payloads.
+- Turn off **verbose debug request logging** while keeping essential audit metadata.
+- Isolate compromised workloads or narrow IAM roles.
+- Stop wrong-bucket/tenant writes via resource policies.
+- Tighten egress exceptions and direct NAT/VPC routes.
+- Deploy source payload schema redaction rather than proxy DLP bands-aids alone.
 
-**Không tắt toàn bộ DNS, cluster networking hoặc secrets manager** khi chỉ có một integration sai—containment phải cân bằng ảnh hưởng dịch vụ và rủi ro.
+**Never shut down all cluster DNS, networking, or secret managers** over one broken integration—balance impact against risk.
 
-### 15.5. Bước 3 — Revoke/rotate không làm sai thứ tự
+### 15.5. Step 3 — Revoke/Rotate in Proper Order
 
-Các hệ thống khác nhau có khả năng rotate/revoke khác nhau. Runbook:
+Providers vary in rotation/revocation semantics. Standard flow:
 
 ~~~text
 Incident: prod API credential exposed
@@ -1716,62 +1716,62 @@ Verify:
   check logs/artifacts/third-party copies
 ~~~
 
-Khi rủi ro cao, **revoke ngay** có thể cần ưu tiên hơn rollout trơn tru. Nếu key được dùng cho nhiều services, rotation có thể cần **emergency overlap/dual-key period** theo provider, nhưng phải được kiểm soát và giám sát. Không lưu credential cũ trong tài liệu hậu kiểm.
+Under severe risk, **immediate revocation** outranks graceful rollout. Multi-service shared keys may need controlled **emergency dual-key overlap** under tight monitoring. Keep retired credentials out of postmortem docs.
 
-Với **private key signing/certificates**, cần xem certificate chain, key pairs, trust stores, signed artifacts và quy trình thu hồi/tái phát. Với **database password**, kiểm tra sessions/privileges, audit và credential caching.
+For **signing keys/certificates**, evaluate cert chains, trust stores, signed artifacts, and CRL/OCSP revocation. For **database passwords**, check active sessions, privileges, audits, and connection pools.
 
-### 15.6. Bước 4 — Đánh giá sử dụng trái quyền và dữ liệu đã rời đi
+### 15.6. Step 4 — Audit Misuse and Outbound Data
 
-Không chỉ xem token đã được gửi hay chưa; xem:
+Look beyond whether the token leaked:
 
-- API/IAM/DB activity của principal trong **exposure window**.
-- Remote IP, request ID, user agent và tenant, nhưng nhớ **NAT/shared IP không phải identity đủ**.
-- Có resource reads/writes, privilege changes hoặc data export không.
-- Nếu secret được gửi tới vendor, xác định **điểm lưu/retention/replication/access logs** của vendor trong phạm vi hợp đồng và pháp lý.
-- Dữ liệu có được mã hóa end-to-end? Có ai có quyền giải mã?
-- Có compliance/breach notification obligations hay không? Tra cứu bộ phận pháp chế/chính sách tổ chức.
+- API/IAM/DB actions by that principal during the **exposure window**.
+- Source IPs, request IDs, user agents, and tenants—remembering **NAT/shared IPs aren't unique identities**.
+- Any resource reads/writes, privilege escalations, or bulk exports.
+- If sent to a vendor, review **storage locations, retention, replication, and access audits** under contracts/law.
+- Was data end-to-end encrypted? Who holds decryption keys?
+- Any compliance/breach notification duties? Consult legal and organizational policy.
 
-**Không được phóng đại “đã bị khai thác”** nếu chỉ có evidence exposure. Nhưng cũng không coi việc server trả 4xx là bằng chứng payload chưa tới bất kỳ proxy/log nào—có thể đã được ghi ở gateway trước khi ứng dụng từ chối.
+**Never exaggerate into "confirmed exploitation"** from exposure alone. Equally, never cite a 4xx origin response to claim no logs/proxies captured the secret—gateways often log requests before backend rejection.
 
-### 15.7. Bước 5 — Xử lý bản sao trong logs/artifacts
+### 15.7. Step 5 — Remediating Copies in Logs/Artifacts
 
-Nếu raw secret đã được gửi tới:
+Where raw secrets landed:
 
-- **SIEM/APM:** giảm quyền xem, xóa theo chính sách/vendor API và xác minh các bản sao/backups khi có thể.
-- **CI artifact/image registry:** vô hiệu hóa link, remove/quarantine artifacts theo quy trình; rebuild không chứa secret.
-- **Object store:** khóa/quarantine, xóa theo retention/immutability constraints, kiểm tra versioning/replication.
-- **Chat/ticket/email:** thu hồi access, giới hạn forwarding, xử lý notification và bản sao.
-- **Third-party SaaS:** liên hệ owner/vendor security để biết lưu ở đâu, retention và deletion.
+- **SIEM/APM:** lock down view permissions, purge via APIs per policy, verify backups/replicas where feasible.
+- **CI artifacts/registries:** invalidate links, remove/quarantine artifacts, rebuild clean images without secrets.
+- **Object stores:** lock/quarantine, delete within retention/immutability limits, check versioning/replication.
+- **Chat/tickets/email:** restrict access, halt forwarding, handle notifications and copies.
+- **Third-party SaaS:** engage vendor security/owners regarding storage, retention, and deletion.
 
-Nếu không thể xóa đầy đủ, **credential revocation/rotation càng quan trọng**. Cần ghi rõ điều đã xác minh và điều chưa thể xác minh.
+Whenever full deletion is impossible, **credential revocation/rotation becomes paramount**. Document clearly what was verified vs. unverified.
 
-### 15.8. Bước 6 — Root cause và regression
+### 15.8. Step 6 — Root Cause and Regression Checks
 
-| Root cause | Khắc phục lâu dài |
-| --- | --- |
-| Token trong URL | Thay API client/auth pattern, sanitize URL logs |
-| Request body/headers vào APM | Allowlist fields và redact trước export |
-| Forward credentials khi redirect | Origin-bound client policy, integration tests |
-| Egress allow-all | NetworkPolicy/SWG/cloud firewall allowlist, negative tests |
-| Proxy bypass | Chặn direct NAT/peering path, route governance |
-| Third-party SDK gửi quá nhiều | Vendor SDK config, schema allowlist, egress policy |
-| CI logs chứa credentials | Job permissions, masking, artifacts scan, federation |
-| Wrong SaaS tenant/bucket | Resource IAM, destination registry, tenant validation |
-| Static long-lived credential | Workload identity/short-lived token + rotation |
-| False-positive DLP nhiều | Context-aware tuning, controlled exception expiry |
-| Không có logs ở bypass path | CNI/cloud/app telemetry và collector health |
+| Root Cause | Durable Fix |
+|---|---|
+| Token in URL | Switch client auth pattern; scrub URL logs |
+| Bodies/headers in APM | Field allowlists and pre-export redaction |
+| Credential forwarding on redirects | Origin-bound client policies, integration tests |
+| Allow-all egress | NetworkPolicy/SWG/cloud firewall allowlists + negative tests |
+| Proxy bypass | Block direct NAT/peering paths; route governance |
+| Chatty third-party SDK | Vendor SDK configs, schema allowlists, egress rules |
+| CI logs leaking secrets | Job scoping, masking, artifact scans, OIDC federation |
+| Wrong SaaS tenant/bucket | Resource IAM, destination registry, tenant checks |
+| Static long-lived creds | Workload identity / short-lived tokens + rotation |
+| Noisy DLP false positives | Context-aware tuning, time-bound controlled exceptions |
+| Blind spots on bypass paths | CNI/cloud/app telemetry and collector heartbeats |
 
-Sau fix, test:
+Post-fix checks:
 
-1. Approved API vẫn nhận đúng token/audience qua TLS, hoạt động bình thường.
-2. Unapproved destination bị chặn network-level.
-3. Secret không còn xuất hiện trong logs/trace/artifact.
-4. DLP alert không chứa raw credential.
-5. Direct IP, DNS alternate, private VPC, IPv6, redirect không bypass.
-6. Old credential đã bị vô hiệu hóa theo provider behavior.
-7. Monitoring/reporting có coverage đủ và ghi nhận exceptions.
+1. Approved API still works normally with scoped audience-bound tokens over TLS.
+2. Unauthorized destinations are blocked at the network layer.
+3. Secrets no longer appear in logs, traces, or artifacts.
+4. DLP alerts contain zero raw credentials.
+5. Direct IPs, alternate DNS, private VPCs, IPv6, and redirects cannot bypass.
+6. Old credentials are confirmed revoked per provider semantics.
+7. Monitoring/telemetry cover paths cleanly with exceptions documented.
 
-### 15.9. Báo cáo incident tối thiểu
+### 15.9. Minimal Incident Report
 
 ~~~text
 Incident ID: IR-SECRET-EGRESS-EXAMPLE
@@ -1791,207 +1791,207 @@ Affected data/resources: confirmed/possible/unknown
 Remediation owner, validation and exception expiry
 ~~~
 
-**Báo cáo phải có uncertainty** khi chưa có payload, recipient or credential-use evidence. Một incident được đóng khi **đường rò đã được sửa, credential an toàn và negative tests chứng minh controls hoạt động**, không phải chỉ khi alert không còn xuất hiện.
+**Reports must state uncertainty honestly** whenever payload, recipient, or credential-use proof is missing. Close incidents only when **leak paths are closed, credentials secured, and negative tests confirm live controls**—not merely when alerts stop firing.
 
-## 16. Tình huống vận hành và cách xử lý
+## 16. Operational Scenarios and Handling
 
-### Tình huống A — API key xuất hiện trong URL của HTTP client
+### Scenario A — API Key Appears in HTTP Client URL
 
-Một service đưa key vào query string khi gọi endpoint của vendor. Requests đều dùng HTTPS và thành công. Đội vận hành thấy query string trong APM trace/searchable access logs.
+A service passes its key in the query string calling a vendor. All requests use HTTPS and succeed, yet ops spots query strings in APM traces/access logs.
 
-**Phân tích:** đây là **exposure qua telemetry**, dù TLS không bị phá. Đầu tiên loại bỏ query-secret design, chuyển sang phương thức auth được API hỗ trợ, redact traces/logs **trước export**, xác định những nơi log đã được gửi và **rotate key** theo mức rủi ro. Không báo “không có vấn đề vì HTTPS”.
+**Analysis:** **Exposure via telemetry**, despite intact TLS. Eliminate query-string auth, switch to API-supported auth headers, redact traces/logs **pre-export**, trace every log sink, and **rotate the key** per risk. Never dismiss it saying "no harm since HTTPS was used".
 
-### Tình huống B — Redirect đến host khác với header Authorization
+### Scenario B — Cross-Host Redirect Carrying `Authorization` Header
 
-Một integration có redirect hợp lệ tới CDN để download file, nhưng HTTP client tùy biến copy mọi headers cho request mới. CDN không được duyệt nhận bearer token của API chính.
+An integration redirects validly to a CDN download URL, yet a custom HTTP client copies all headers across the redirect, handing the main API's bearer token to an unauthorized CDN.
 
-**Phân tích:** kiểm tra **origin-bound credential forwarding**. Bỏ auth header ở destination khác origin nếu không có hợp đồng rõ; verify TLS peer mỗi hop; review access logs ở đích. Test với placeholder token trong sandbox, không gửi key thật để tái hiện.
+**Analysis:** Enforce **origin-bound credential forwarding**. Strip auth headers across origin changes lacking explicit contracts; validate TLS peers per hop; check destination logs. Reproduce safely in sandboxes using placeholder tokens, never real keys.
 
-### Tình huống C — Telemetry exporter có quyền egress riêng
+### Scenario C — Telemetry Exporter Holds Separate Egress
 
-Ứng dụng được default-deny egress và chỉ cho phép API-A. Nhưng APM sidecar được mở Internet và có cấu hình thu full HTTP headers; token trong app requests đến API-A xuất hiện trong vendor telemetry.
+An app runs default-deny egress allowing only API-A. However, its APM sidecar reaches the Internet and captures full HTTP headers—shipping API-A's tokens into vendor telemetry.
 
-**Phân tích:** ứng dụng vẫn gọi đúng recipient nghiệp vụ nhưng **telemetry là đường dữ liệu khác**. Đặt redaction ngay tại producer/sidecar, hạn chế export schema, cấp egress riêng cho collector và kiểm tra dữ liệu đã lưu ở vendor. Không đủ sửa NetworkPolicy của app.
+**Analysis:** The app calls its business target properly, yet **telemetry forms an independent data path**. Put redaction inside the producer/sidecar, tighten export schemas, scope collector egress, and purge vendor copies. Editing app NetworkPolicy alone misses this.
 
-### Tình huống D — DLP báo một hash checksum giống token
+### Scenario D — DLP Flags a Hash Checksum as a Token
 
-Một pipeline upload artifact chứa SHA-256 checksum, detector entropy báo “high-confidence credential” khiến deploy bị block.
+A pipeline uploads artifacts containing SHA-256 checksums; an entropy detector fires "high-confidence credential", blocking deploys.
 
-**Phân tích:** checksum không phải credential chỉ vì giống chuỗi ngẫu nhiên. Điều chỉnh **context/format/field classification**; phê duyệt detector version bằng synthetic test, không tạo allow-all đối với toàn pipeline. Duy trì strict rules cho private keys/known valid credentials.
+**Analysis:** Randomness does not make a checksum a credential. Tune **context, formats, and field classifications**; validate rules with synthetic corpora rather than punching global pipeline allow-alls. Keep strict blocks on private keys and known secret patterns.
 
-### Tình huống E — Network egress deny nhưng storage bucket sai account
+### Scenario E — Network Egress Clean, Wrong Cloud Storage Account
 
-App chỉ kết nối tới một object storage domain được phép, song SDK cấu hình sai bucket thuộc tài khoản không nằm trong hợp đồng dữ liệu. Firewall và TLS đều PASS.
+An app reaches only the approved object-storage hostname, yet an SDK misconfiguration targets a bucket in a non-contracted account. Firewalls and TLS both report `PASS`.
 
-**Phân tích:** **đích thật là resource/tenant**, không chỉ host. Cần resource-level IAM/endpoint policy, destination registry và kiểm tra bucket owner/account. Nếu đã upload secret/file nhạy cảm, xử lý **confirmed disclosure** theo quyền/retention và revoke/rotate những keys liên quan.
+**Analysis:** **Real destinations are resources/tenants**, not hostnames alone. Enforce resource-level IAM/endpoint policies, destination registries, and bucket-owner validation. If secrets/sensitive files landed there, treat as **confirmed disclosure** and rotate/revoke keys.
 
-### Tình huống F — DoH khiến DNS security dashboard im lặng
+### Scenario F — DoH Silences DNS Security Dashboards
 
-Một dependency sử dụng DNS over HTTPS tới resolver không nằm trong danh sách. CoreDNS logs không thấy tên miền vendor mới, nhưng VPC flow cho outbound HTTPS.
+A dependency runs DoH to an unlisted resolver. CoreDNS logs miss the new domain while VPC flow logs show outbound HTTPS.
 
-**Phân tích:** DNS visibility chỉ bao phủ **resolvers được quản lý**. Kiểm kê SDK, egress routes và DoH policy; áp DNS governance phù hợp ở app/cloud firewall/SWG. Không kết luận có secret trong DoH chỉ từ TLS flow; nếu cần, đánh giá DNS metadata tại endpoint được phép.
+**Analysis:** DNS telemetry covers **only managed resolvers**. Audit SDKs, egress paths, and DoH settings; enforce DNS policies across apps, cloud firewalls, and SWGs. Never assume DoH holds secrets purely from TLS flow metadata; inspect DNS metadata via authorized endpoint controls where needed.
 
-### Tình huống G — Secret được đưa vào CI artifact
+### Scenario G — Secret Leaked Into CI Build Artifacts
 
-CI build task tạo diagnostic bundle gồm config/environment và upload artifacts cho người review. Scan phát hiện một credential còn hiệu lực.
+A CI build bundles configs/environment files for reviewers. Pre-publish scans flag a live credential inside the archive.
 
-**Phân tích:** ngăn publish artifact mới, restrict/quarantine existing artifact, **revoke/rotate** credential, rà quyền và lịch sử download, sửa bundle generator/runner permissions. Quét repo không đủ vì secret xuất hiện **runtime trong CI output**.
+**Analysis:** Halt publishing, quarantine/delete existing artifacts, **revoke/rotate** the credential, audit download logs, and fix bundle generators and runner privileges. Repo scanning alone fails when secrets appear **at runtime in CI outputs**.
 
-### Tình huống H — Pod Kubernetes có thể lấy node credential
+### Scenario H — Kubernetes Pod Reads Node Metadata Credentials
 
-Một workload thông thường có đường tới node metadata hoặc IAM identity rộng. Nó còn có network route tới public Internet.
+An ordinary workload can reach node metadata or hold broad IAM rights alongside open Internet egress.
 
-**Phân tích:** hai lỗi kết hợp tăng blast radius: **identity overprivilege** và **egress unrestricted**. Cần workload identity scoped, metadata controls theo provider, Pod Security, egress deny và cloud API audit. Không dùng một NetworkPolicy đơn lẻ làm bằng chứng mọi host/metadata paths bị chặn.
+**Analysis:** Two combined flaws amplify blast radius: **over-privileged identity** and **unrestricted egress**. Enforce scoped workload identities, provider metadata blocks, Pod Security, default-deny egress, and cloud API audits. Never cite one NetworkPolicy to prove all host/metadata paths are closed.
 
-### Tình huống I — DLP proxy outage, SDK tự dùng direct Internet
+### Scenario I — DLP Proxy Outage Triggers Direct Internet Fallback
 
-Proxy hết capacity, HTTP client tự đổi sang direct route; service vẫn gửi dữ liệu nhưng DLP logs giảm.
+When the proxy saturates, an HTTP client falls back directly to the Internet; business calls keep running while DLP telemetry drops.
 
-**Phân tích:** đây có thể là **fail-open bypass** do fallback trái policy. Chặn direct NAT/egress bằng CNI/cloud firewall; thiết kế queue/timeouts và fail-safe cho high-risk exports. Kiểm tra liệu request có thực sự chứa secret trước khi kết luận disclosure, nhưng có thể cần containment tức thời.
+**Analysis:** Likely a **fail-open bypass** via unapproved fallback. Block direct NAT/egress at CNI/cloud firewalls; configure bounded queues, timeouts, and risk-tiered fail-safe rules. Check whether sensitive payloads actually exited, while containing the bypass promptly.
 
-### Tình huống J — Private peering bị coi là “nội bộ an toàn”
+### Scenario J — Private Peering Assumed "Internally Trusted"
 
-Production cluster nối VPC của đối tác qua peering. Developers cho rằng vì IP private nên có thể gửi debug archives chứa access tokens đến service đối tác.
+A production cluster peers with a partner VPC. Developers push unredacted debug archives containing access tokens over RFC1918 IPs.
 
-**Phân tích:** trust boundary là **organization/account/data contract**, không phải RFC1918. Giới hạn route/prefix và outbound service permissions; redact bundles; áp mTLS/IAM và data classification. Nếu token đã tới đối tác, xem contract/retention và rotate.
+**Analysis:** Trust boundaries follow **organizations, accounts, and data contracts**, not RFC1918 space. Scope peering prefixes and outbound service roles, scrub bundles, and enforce mTLS/IAM plus data classification. If tokens reached the partner, check retention contracts and rotate.
 
-### Tình huống K — Không có secret trong gateway logs nhưng app vẫn xuất
+### Scenario K — Zero Proxy Secret Alerts While App Exports Over `hostNetwork`
 
-Egress gateway DLP báo không có alert. Nhưng application logs cho thấy một worker upload full configuration to a private endpoint qua hostNetwork route, không qua gateway.
+Egress proxy DLP shows zero hits, yet app logs show a worker pushing full configs to a private endpoint over `hostNetwork`, skipping the proxy.
 
-**Phân tích:** DLP **không bao phủ alternate path**. Cần xác nhận Pod network mode, routing, cloud VPC flow, resource owner và nội dung đã chuyển. Đóng direct route, hạn chế hostNetwork, giữ app-level classification kiểm tra trước export.
+**Analysis:** DLP **lacked visibility on that alternate path**. Check Pod network modes, routing, VPC flows, resource ownership, and transferred data. Close direct paths, restrict `hostNetwork`, and keep app-layer classification checks active pre-export.
 
-### Tình huống L — HTTPS inspection phát hiện token nhưng tạo vấn đề riêng tư
+### Scenario L — HTTPS Inspection Spots Tokens While Creating Privacy Exposure
 
-Security triển khai TLS inspection rộng; proxy log full payload để forensic. DLP tìm được vài credentials nhưng chính proxy trở thành nơi chứa khối lượng lớn secret/PII.
+Security enables blanket TLS inspection and dumps full decrypted payloads for forensics. While catching several credentials, the proxy turns into a huge toxic store of secrets/PII.
 
-**Phân tích:** inspection có **trust boundary và privacy risk** riêng. Điều chỉnh data minimization/redaction, quyền truy cập, retention và điểm inspection được phê duyệt. Không lưu raw credentials chỉ để chứng minh detector đã match; dùng fingerprint references.
+**Analysis:** Inspection introduces its own **trust boundary and privacy liability**. Enforce data minimization, redaction, strict ACLs, short retention, and scoped inspection points. Store fingerprint references instead of raw credentials.
 
-### Tình huống M — Vendor telemetry ở tenant sai
+### Scenario M — Vendor Telemetry Written to Wrong Tenant
 
-Một APM SDK gửi traces đến hostname đúng của nhà cung cấp nhưng API key cấu hình nhầm tenant thuộc công ty con/đối tác. DLP tại firewall theo domain vẫn allow.
+An APM SDK hits the vendor's exact hostname, yet an API key targets a subsidiary/partner tenant. Domain-based firewall DLP lets it through.
 
-**Phân tích:** **tenant identity** là một phần recipient approval. Quản lý SDK project/tenant config và token scopes, theo dõi storage destination ở app audit, kiểm tra vendor access/retention. Domain allowlist không đủ.
+**Analysis:** **Tenant identity** is integral to recipient validation. Govern SDK project/tenant configs and token scopes, audit destinations in app logs, and inspect vendor access/retention. Domain allowlists miss multi-tenant routing.
 
-### Tình huống N — Cùng token dùng cả production và staging
+### Scenario N — Same Token Reused in Production and Staging
 
-Staging có egress rộng phục vụ thử nghiệm. Một lỗi debug logger gửi production token được copy sang staging vào external logs.
+Staging allows broad test egress. A staging debug logger ships a production token—copied down earlier—into external test logs.
 
-**Phân tích:** thiết kế **environment separation** đã sai từ đầu. Cấp credentials riêng theo environment, audience/scope và quyền; xoay prod token, tách secret stores/CI access, chặn staging từ đọc prod. Egress staging rộng không nên tạo đường tới dữ liệu production.
+**Analysis:** Broken **environment isolation**. Mint distinct credentials per environment with separate audiences/scopes; rotate the prod token, segregate secret stores/CI access, and block staging from reading prod data. Loose staging egress must never expose production secrets.
 
-### Tình huống O — Signed URL bị paste vào chat
+### Scenario O — Presigned URL Pasted in Team Chat
 
-Một link tải dữ liệu có chữ ký và TTL còn hiệu lực được gửi vào channel chat chung để “debug”. Link là quyền truy cập tạm thời dù không phải access key chính.
+An active presigned download URL gets pasted into a shared debug channel. Even without an IAM access key, it grants temporary file access.
 
-**Phân tích:** coi **presigned URL như capability credential**. Hạn chế thời gian, phạm vi object/method, quyền chia sẻ, log redaction và quy trình revoke nếu provider hỗ trợ; với object nhạy cảm có thể cần thay object location/policy hoặc hết hạn link, tùy cơ chế.
+**Analysis:** Treat **presigned URLs as capability credentials**. Bind short TTLs, exact object/method scopes, sharing bans, log redaction, and revocation (including moving objects/changing policies or expiring links per provider mechanics for sensitive leaks).
 
-### Tình huống P — Network log có nhiều bytes, DLP không thấy nội dung
+### Scenario P — High Byte Volumes on Flow Logs Without DLP Payload Visibility
 
-Pod gửi 800 MB qua TLS tới một endpoint mới. VPC flow cho thấy bytes nhưng không có app/DLP payload logs. Team tuyên bố dữ liệu khách hàng đã bị lấy.
+A Pod sends 800 MB via TLS to an unfamiliar endpoint. Flow logs show volume while app/DLP logs lack payload bodies. Team declares customer records stolen.
 
-**Phân tích:** đó là **anomaly có thể nghiêm trọng**, nhưng nội dung chưa được xác nhận. Đối chiếu workload business job, destination/tenant, object/resource audit và data classification. Nếu egress trái quyền, containment có thể phù hợp; báo cáo nêu **possible export** chứ không gọi confirmed data theft khi chưa có evidence.
+**Analysis:** Treat as a **serious anomaly** requiring triage without overstating payload proof. Correlate scheduled jobs, target/tenant, resource audits, and data classification. Risk-based containment may fit; report honestly as a **possible export** pending payload/resource verification.
 
-### Tình huống Q — Egress policy IPv4 đúng nhưng IPv6 mở
+### Scenario Q — IPv4 Egress Blocked While IPv6 Stays Open
 
-Workload dual-stack có thể kết nối đến đích qua IPv6 mặc dù IPv4 firewall rule chặn host tương ứng.
+Dual-stack workloads reach destinations over IPv6 despite IPv4 firewall blocks on the corresponding hosts.
 
-**Phân tích:** policy phải review **IPv4/IPv6 routes, DNS A/AAAA, CNI ipBlocks và firewall**. Chạy negative tests trên cả hai families; không copy CIDR IPv4 sang IPv6 một cách máy móc.
+**Analysis:** Policies must audit **IPv4/IPv6 routes, DNS A/AAAA, CNI `ipBlocks`, and dual-stack firewalls**. Negative-test both address families instead of copying IPv4 rules blindly.
 
-### Tình huống R — SaaS integration cần token hợp lệ nên DLP gây lỗi
+### Scenario R — Naive DLP Breaks Valid Token-Based Integrations
 
-Một rule DLP chặn mọi Authorization header trong mọi HTTPS request, kể cả khi API-A yêu cầu token đúng audience. Business requests đều fail.
+A DLP rule blocks every `Authorization` header across all HTTPS calls, breaking legitimate requests from apps to API-A.
 
-**Phân tích:** DLP **không được chặn auth flow hợp lệ một cách không phân biệt**. Thiết kế **recipient-aware policy**: token chỉ đến API-A đúng endpoint, không được gửi vào telemetry/unapproved destinations; redaction ở logs luôn áp. Dùng high-confidence exact-match/destination controls, không cho phép mọi token.
+**Analysis:** DLP **must not break authorized auth flows**. Build **recipient-aware policies**: permit API-A tokens solely toward API-A's verified endpoint while blocking them from telemetry/unapproved targets and scrubbing logs everywhere. Use high-confidence exact/destination matching rather than blocking all tokens globally.
 
-### Tình huống S — DLP alert chứa chính secret
+### Scenario S — DLP Alert Leaks the Captured Secret Itself
 
-Detector tìm thấy credential thật và gửi alert gồm toàn bộ token vào SIEM/chatbot. Alert giúp phát hiện nhưng làm thêm bản sao secret ở nhiều hệ thống.
+A detector catches a live credential and sends an alert holding the literal token into SIEM/Slack, multiplying copies across tooling.
 
-**Phân tích:** đây là **secondary exposure do security telemetry**. Ngăn raw secret trong alert, dùng secret class/fingerprint reference, giảm quyền xem, rotate token, sửa pipeline và xác minh các bản sao đã được xử lý.
+**Analysis:** **Secondary exposure via security telemetry.** Keep raw secrets out of alerts; emit class + fingerprint references, tighten alert ACLs, rotate the token, fix the alerting pipeline, and scrub copies.
 
-### Tình huống T — DR failover làm egress bypass
+### Scenario T — DR Failover Bypasses Egress Proxy
 
-Primary region dùng central proxy/DLP. Khi DR failover, secondary subnet có Internet NAT trực tiếp, proxy không nằm trong đường. Ứng dụng vẫn hoạt động và có thể upload sang SaaS.
+Primary region routes via central proxy/DLP. During DR failover, secondary subnets route directly through NAT, letting apps reach SaaS uninspected.
 
-**Phân tích:** **security policy parity** phải là tiêu chí DR, không chỉ SLO/route availability. Kiểm tra alternate paths, logging, DLP on source, allowlists/recipient validation và rollback; không ký duyệt DR chỉ vì HTTP 200.
+**Analysis:** **Security policy parity** belongs in DR acceptance criteria alongside availability SLOs. Test alternate routes, telemetry, source DLP, recipient checks, and rollback—never sign off DR purely from HTTP 200.
 
-## 17. Checklist phòng chống lộ secret qua network
+## 17. Network Secret-Leak Prevention Checklist
 
-### 17.1. Secret ownership và giảm bề mặt
+### 17.1. Secret Ownership and Surface Reduction
 
-- [ ] Mỗi credential có **owner, issuer, purpose, environment, audience, scope, lifetime và rotation plan**.
-- [ ] Không lưu production secrets trong source code, CI logs, container images hoặc staging.
-- [ ] Dùng workload identity/short-lived tokens hoặc secret manager khi phù hợp.
-- [ ] Least-privilege IAM/RBAC và không cấp quyền đọc all secrets cho application.
-- [ ] Secrets không được dùng như user IDs, request IDs, metrics labels hoặc URL query parameters.
-- [ ] Nếu có presigned URLs, xem chúng là capability tokens, hạn chế TTL/scope/logging.
-- [ ] Có revoke/rotation runbook và audit usage.
+- [ ] Every credential has an **owner, issuer, purpose, environment, audience, scope, lifetime, and rotation plan**.
+- [ ] Zero production secrets stored in source code, CI logs, container images, or staging.
+- [ ] Use workload identity/short-lived tokens or secret managers wherever suitable.
+- [ ] Least-privilege IAM/RBAC—never grant apps read access to all secrets.
+- [ ] Never reuse secrets as user IDs, request IDs, metric labels, or URL query params.
+- [ ] Treat presigned URLs as capability tokens with tight TTLs, scopes, and redaction.
+- [ ] Maintain revocation/rotation runbooks and usage audits.
 
-### 17.2. Data-flow và recipient governance
+### 17.2. Data-Flow and Recipient Governance
 
-- [ ] Mọi integration xuất dữ liệu có **approved host/service/account/tenant/bucket/topic/recipient**.
-- [ ] Phân loại **credential type, user data, business data và diagnostic metadata** được phép gửi.
-- [ ] Truyền token đúng audience và resource endpoint có TLS certificate validation.
-- [ ] Redirect cross-origin không forward credentials ngoài policy.
-- [ ] Vendor SDK/webhook/email/chat/CI/artifact uploads có schema/owner/retention rõ.
-- [ ] Internal/private VPC peers/on-prem được review như **trust boundaries**, không coi mọi private IP đều được tin.
-- [ ] Resource IAM/ACL chặn wrong bucket/project/tenant dù network allow.
+- [ ] Every outbound integration specifies an **approved host, service, account, tenant, bucket, topic, and recipient**.
+- [ ] Classified allowed **credential types, user data, business data, and diagnostics**.
+- [ ] Send tokens strictly to verified audiences/endpoints with TLS cert validation.
+- [ ] Block cross-origin redirects from forwarding credentials out of policy.
+- [ ] Govern vendor SDKs, webhooks, email, chat bots, and CI artifacts by schema, owner, and retention.
+- [ ] Review internal/private VPC peers and on-prem links as **trust boundaries**, never trusting private IPs automatically.
+- [ ] Resource IAM/ACLs block wrong buckets/projects/tenants despite network reachability.
 
-### 17.3. Egress network và DNS
+### 17.3. Egress Networks and DNS
 
-- [ ] Default-deny egress ở high-risk workloads, allow theo dependency tối thiểu.
-- [ ] NetworkPolicy được CNI **thực sự enforce** và có negative tests.
-- [ ] DNS resolvers được quản lý, DoH/DoT/UDP/QUIC được xét theo protocol scope.
-- [ ] Proxy/SWG/DLP có thể quan sát path và có route/firewall ngăn direct bypass.
-- [ ] Cloud SG/NACL/firewall/peering/VPN/private endpoints kiểm tra cả IPv4/IPv6.
-- [ ] hostNetwork, secondary interfaces và node metadata paths có controls riêng.
-- [ ] TLS/mTLS peer verification không bị tắt để khắc phục lỗi.
-- [ ] DR/failover không mở network egress rộng hơn primary ngoài quyết định có kiểm soát.
+- [ ] Default-deny egress on high-risk workloads with minimal dependency allowlists.
+- [ ] CNI **enforces NetworkPolicy live**, proven via negative tests.
+- [ ] Managed DNS resolvers enforced; DoH/DoT/UDP/QUIC addressed in protocol scope.
+- [ ] Proxies/SWGs/DLP sit inline with direct bypass blocked at routes/firewalls.
+- [ ] Cloud SGs/NACLs/firewalls/peering/VPN/private endpoints cover both IPv4 and IPv6.
+- [ ] `hostNetwork`, secondary NICs, and node metadata paths governed explicitly.
+- [ ] TLS/mTLS peer verification never disabled to hide errors.
+- [ ] DR/failover paths avoid opening wider egress than primary without explicit review.
 
-### 17.4. Redaction, logging và DLP
+### 17.4. Redaction, Logging, and DLP
 
-- [ ] Application logs dùng **allowlist fields**; Authorization/Cookie/secret body/query bị redact **trước export**.
-- [ ] APM/OTel spans, metrics labels, crash reports, proxy logs và CI logs không lưu raw credentials.
-- [ ] DLP có detector theo **exact known secret/fingerprint/pattern/context**, không chỉ entropy.
-- [ ] Fingerprint/HMAC keys và DLP matched content được giới hạn quyền truy cập.
-- [ ] TLS inspection chỉ ở điểm được ủy quyền và có privacy/legal review.
-- [ ] Unsupported encrypted/binary paths và non-HTTP flows được báo cáo như coverage gaps.
-- [ ] False positives/negatives có measurement, owner, tuning và exception expiry.
-- [ ] DLP alerts **không chép raw secret** vào SIEM/chat.
-- [ ] Có synthetic canary marker tests chứng minh masking và block, không dùng key thật.
+- [ ] Application logs enforce **field allowlists**; scrub `Authorization`/Cookies/secret bodies/queries **pre-export**.
+- [ ] APM/OTel spans, metric labels, crash reports, proxy logs, and CI logs store zero raw credentials.
+- [ ] DLP combines **exact known secret/fingerprint/pattern/context**, not entropy alone.
+- [ ] Fingerprint/HMAC keys and matched content stores stay tightly access-controlled.
+- [ ] TLS inspection operates solely where authorized under privacy/legal sign-off.
+- [ ] Unparsed encrypted/binary traffic and non-HTTP flows tracked explicitly as coverage gaps.
+- [ ] False positives/negatives tracked with metrics, owners, tuning, and exception expiries.
+- [ ] DLP alerts **never copy raw secrets** into SIEM/chat.
+- [ ] Synthetic canary marker tests verify masking and blocking without real credentials.
 
-### 17.5. Điều tra, IR và chứng cứ
+### 17.5. Investigation, IR, and Evidence
 
-- [ ] CNI/VPC/DNS/proxy/app/secret-manager/cloud audit đủ để correlate sự kiện theo **event time và workload identity**.
-- [ ] Pod IP/NAT translation được map theo thời điểm, không dùng snapshot hiện tại để quy nguồn cũ.
-- [ ] Có collector heartbeat và ghi rõ telemetry blind spots.
-- [ ] Severity phân biệt **possible egress, confirmed disclosure, confirmed credential misuse**.
-- [ ] IR plan gồm containment, revoke/rotate, resource audit, vendor retention và security validation.
-- [ ] Có emergency rollback không tắt TLS verification, DLP toàn hệ thống hoặc mở egress allow-all.
-- [ ] Hậu kiểm có root cause, owner, negative tests và thời hạn remediation.
+- [ ] CNI/VPC/DNS/proxy/app/secret-manager/cloud audits correlate cleanly by **event time and workload identity**.
+- [ ] Event-time Pod IP/NAT mappings preserved rather than relying on current snapshots.
+- [ ] Collector heartbeats deployed with documented telemetry blind spots.
+- [ ] Severity distinguishes **possible egress, confirmed disclosure, and confirmed credential misuse**.
+- [ ] IR plans cover containment, revocation/rotation, resource audits, vendor retention, and verification.
+- [ ] Emergency rollbacks avoid disabling TLS checks, global DLP, or opening allow-all egress.
+- [ ] Postmortems record root cause, owners, negative tests, and remediation deadlines.
 
-### 17.6. Bảng nghiệm thu
+### 17.6. Acceptance Table
 
-| Hạng mục | Evidence bắt buộc | PASS khi |
-| --- | --- | --- |
-| Inventory | Secret metadata không chứa value, owners và recipient registry | Secret nào được ai dùng/cho đích nào rõ |
-| TLS trust | Certificate validation tests, approved host/redirect policy | Không gửi secret sang peer sai |
-| Payload control | Schema redaction tests, synthetic markers | Forbidden fields không rời app/collector |
-| Egress isolation | CNI/cloud/SWG effective configs + negative tests | Unapproved destination không reachable |
-| Resource access | IAM/bucket/topic/tenant policy tests | Wrong tenant/resource denied |
-| DLP | Positive/negative synthetic corpus, precision metrics | Known credential classes detected/blocked đúng nơi |
-| Logs | Proxy/CNI/DNS/app/CI telemetry, no raw secrets | Evidence đủ và không tự gây thêm rò rỉ |
-| Coverage | HostNetwork/IPv6/private path/failover tests | Không có blind spot chưa được chấp nhận |
-| IR readiness | Rotation, revoke, vendor deletion/retention runbook | Có thể xử lý exposure đúng hạn |
-| Lifecycle | Change approvals và exception expiry | Không có allow-all/temporary exception vô chủ |
+| Item | Required Evidence | PASS When |
+|---|---|---|
+| Inventory | Secret metadata (no values), owners, recipient registry | Clear who uses each secret for which target |
+| TLS trust | Cert validation tests, approved host/redirect policies | Secrets never reach wrong TLS peers |
+| Payload controls | Schema redaction tests, synthetic markers | Forbidden fields never leave apps/collectors |
+| Egress isolation | Effective CNI/cloud/SWG configs + negative tests | Unapproved targets unreachable |
+| Resource access | IAM/bucket/topic/tenant policy checks | Wrong tenants/resources denied |
+| DLP | Positive/negative synthetic corpus, precision metrics | Known credential classes caught/blocked cleanly |
+| Logs | Proxy/CNI/DNS/app/CI telemetry, zero raw secrets | Sufficient evidence without secondary leaks |
+| Coverage | `hostNetwork`/IPv6/private/failover checks | Zero unaccepted blind spots |
+| IR readiness | Rotation, revocation, vendor deletion/retention runbooks | Timely containment/rotation verified |
+| Lifecycle | Change approvals and exception expiries | No ownerless allow-alls or stale exceptions |
 
-**Không nghiệm thu bằng một lần HTTPS thành công hoặc một DLP dashboard báo 0 alerts.** Phải chứng minh secret **không đi vào payload không cần thiết**, đích sai bị chặn và những luồng mà DLP không thấy được vẫn có controls tương ứng.
+**Never sign off based on one working HTTPS call or a DLP dashboard showing 0 alerts.** Prove secrets **stay out of unintended payloads**, wrong recipients fail, and traffic blind to DLP remains governed by compensating controls.
 
-## 18. Bài tập thiết kế và câu hỏi ôn tập
+## 18. Design Exercise and Review Questions
 
-### 18.1. Bài tập thiết kế: bảo vệ một hệ thống microservices nhiều vùng
+### 18.1. Design Exercise: Securing a Multi-Zone Microservices Platform
 
-Giả sử một doanh nghiệp có:
+Suppose an enterprise runs:
 
 ~~~text
 Production Kubernetes cluster:
@@ -2019,189 +2019,189 @@ Risk:
   APM previously captured full HTTP headers
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ **data-flow diagram**: secret issuer/manager, mỗi workload, mọi egress network hop và intended recipient.
-2. Phân loại **secret nào phải được sử dụng để xác thực với đích nào**, và secret nào tuyệt đối không được đưa vào dữ liệu business export.
-3. Lập **destination registry** với hostname, tenant, resource ID, data class, protocol/port, owner và TTL của exception.
-4. Thiết kế **Kubernetes NetworkPolicy + cloud firewall** chặn node NAT bypass và unapproved destinations.
-5. Nêu phương án xử lý **DNS/DoH, IPv6, VPC peering, private endpoint và hostNetwork**.
-6. Giải thích vì sao **HTTPS không thay resource-level authorization** của object storage.
-7. Thiết kế **application schema/redaction** để APM chỉ nhận request ID, route template và status, không nhận token.
-8. Xây **DLP detection policy** cho known credentials, suspicious unknown values và false-positive tuning.
-9. Đưa ra **positive/negative synthetic tests** cho token đúng audience tới payment API và marker sai mục đích tới analytics/log sink.
-10. Viết **CI/CD guardrails** cho PR từ nhánh không đáng tin, artifact scanning và ephemeral credentials.
-11. Thiết kế telemetry correlation **Pod UID/IPAM/NAT/CNI/app/DLP** không lưu raw secret.
-12. Mô tả **fail-closed/fallback** khi SWG/DLP mất khả dụng mà vẫn đảm bảo SLO cần thiết.
-13. Lập kế hoạch **DR game day** để test policy parity trên backup routes.
-14. Viết playbook **revoke/rotate** token sau confirmed exposure, gồm audit sử dụng và xử lý vendor logs.
-15. Đề xuất **ownership metrics** và phương án review exceptions định kỳ.
+1. Draw a **data-flow diagram**: secret issuer/manager, every workload, every egress hop, and intended recipients.
+2. Map **which secret authenticates to which target**, and which secrets must never enter business export payloads.
+3. Build a **destination registry** listing hostname, tenant, resource ID, data class, protocol/port, owner, and exception TTL.
+4. Design **Kubernetes NetworkPolicy + cloud firewalls** blocking Node NAT bypasses and unapproved destinations.
+5. Specify handling for **DNS/DoH, IPv6, VPC peering, private endpoints, and `hostNetwork`**.
+6. Explain why **HTTPS cannot replace resource-level authorization** on object storage.
+7. Design **app schema/redaction** ensuring APM collects only request IDs, route templates, and statuses—never tokens.
+8. Define a **DLP detection policy** for known credentials, suspicious unknown strings, and false-positive tuning.
+9. Provide **positive/negative synthetic tests** for valid audience-matched payment API tokens vs. misrouted canary markers to analytics/logs.
+10. Specify **CI/CD guardrails** for untrusted PRs, artifact scans, and ephemeral credentials.
+11. Design secret-free telemetry correlation across **Pod UID/IPAM/NAT/CNI/app/DLP**.
+12. Define **fail-closed/fallback behavior** preserving essential SLOs during SWG/DLP outages.
+13. Plan a **DR game day** validating policy parity on backup routes.
+14. Write a **revoke/rotate playbook** post-confirmed exposure, including usage audits and vendor log cleanup.
+15. Propose **ownership metrics** and recurring exception reviews.
 
-**Tiêu chí đạt:** đúng đích network thôi chưa đủ; payload và quyền nhận phải được kiểm soát. Một luồng đến host được duyệt nhưng sai tenant hoặc chứa prod private key vẫn bị ngăn. Phải phân biệt network deny, DLP content block, TLS identity failure và application authorization.
+**Passing criteria:** Correct network targets alone are insufficient; payloads and recipient privileges must be governed. Any flow to an approved host hitting the wrong tenant or carrying a prod private key must still fail. Distinguish network denies, DLP content blocks, TLS failures, and app authorization cleanly.
 
-### 18.2. Câu hỏi tự kiểm tra
+### 18.2. Self-Check Questions
 
-**Câu 1.** Secret khác một random request ID thế nào?
+**Q1.** How does a secret differ from a random request ID?
 
-*Gợi ý:* Secret có khả năng cấp quyền, ký, giải mã hoặc xác thực; random ID không tự là credential.
+*Hint:* Secrets authorize, sign, decrypt, or authenticate; random correlation IDs carry no authority.
 
-**Câu 2.** Vì sao một API key vài byte có thể nguy hiểm hơn một file vài GB?
+**Q2.** Why can a tiny API key cause worse harm than a multi-GB file?
 
-*Gợi ý:* Rủi ro phụ thuộc authority/scope/lifetime và khả năng bị lạm dụng, không chỉ dung lượng.
+*Hint:* Impact depends on authority, scope, lifetime, and abuse potential, not byte size.
 
-**Câu 3.** Secret gửi qua HTTPS tới host sai có còn là rò rỉ không?
+**Q3.** Does sending a secret over HTTPS to the wrong host still count as a leak?
 
-*Gợi ý:* Có thể. TLS mã hóa đường truyền nhưng không xét recipient có được phép biết secret.
+*Hint:* Yes. TLS protects the wire without verifying whether the recipient should receive that secret.
 
-**Câu 4.** Trường hợp nào Authorization header chứa bearer token là hợp lệ?
+**Q4.** When is sending a bearer token in an `Authorization` header valid?
 
-*Gợi ý:* Gửi đúng token/audience/scope đến verified resource server theo giao thức auth.
+*Hint:* When sending the right audience/scope-matched token to the verified resource server per auth protocol.
 
-**Câu 5.** Vì sao token không nên nằm trong URL query?
+**Q5.** Why keep tokens out of URL queries?
 
-*Gợi ý:* URL dễ đi vào access logs, traces, caches, history, redirects và các hệ thống khác.
+*Hint:* URLs bleed into access logs, traces, caches, browser history, redirects, and analytics.
 
-**Câu 6.** POST body có an toàn tuyệt đối hơn GET query không?
+**Q6.** Is a POST body inherently safe compared to GET queries?
 
-*Gợi ý:* Không. Body vẫn có thể bị log/thu ở proxy, APM hoặc gửi sai đích.
+*Hint:* No. Proxies, APMs, and wrong targets still capture bodies.
 
-**Câu 7.** Redirect cross-origin nguy hiểm khi nào?
+**Q7.** When do cross-origin redirects become dangerous?
 
-*Gợi ý:* Khi HTTP client forward token/cookie ngoài intended recipient/trust domain.
+*Hint:* When HTTP clients forward tokens/cookies across trust domains to unapproved origins.
 
-**Câu 8.** HTTPS có tự ngăn API gửi password vào telemetry vendor không?
+**Q8.** Does HTTPS stop an API from pushing passwords to a telemetry vendor?
 
-*Gợi ý:* Không. Cần schema whitelist/redaction và destination/data authorization.
+*Hint:* No. Enforce field allowlists, source redaction, and destination/data authorization.
 
-**Câu 9.** Vì sao DNS queries cũng cần governance?
+**Q9.** Why must DNS queries also be governed?
 
-*Gợi ý:* Domain names có thể tiết lộ thông tin hoặc mang marker nhạy cảm; DoH/DoT tạo visibility khác.
+*Hint:* Subdomains can embed sensitive data/markers; DoH/DoT alter visibility.
 
-**Câu 10.** Chặn UDP/53 có kiểm soát toàn bộ DNS egress không?
+**Q10.** Does blocking UDP/53 govern all DNS egress?
 
-*Gợi ý:* Không. TCP/53, DoH/DoT, resolver proxy và đường khác cần xem theo thiết kế.
+*Hint:* No. Account for TCP/53, DoH/DoT, resolver proxies, and alternate paths.
 
-**Câu 11.** Vì sao private VPC peer không tự là trusted recipient?
+**Q11.** Why isn't a private VPC peer automatically a trusted recipient?
 
-*Gợi ý:* Trust phụ thuộc owner/account, IAM, data contract và resource identity, không chỉ IP private.
+*Hint:* Trust depends on owner/account, IAM, data contracts, and resource identity, not RFC1918 space.
 
-**Câu 12.** Egress NetworkPolicy có đọc được raw Authorization header không?
+**Q12.** Can an egress NetworkPolicy inspect raw `Authorization` headers?
 
-*Gợi ý:* NetworkPolicy chuẩn L3/L4 không làm content-aware DLP.
+*Hint:* Standard L3/L4 NetworkPolicy does not perform content-aware DLP.
 
-**Câu 13.** Kubernetes Secret base64 có phải encryption bảo vệ credential không?
+**Q13.** Is Kubernetes Secret base64 encoding cryptographic protection?
 
-*Gợi ý:* Không. Base64 là encoding; cần encryption at rest, RBAC và runtime controls.
+*Hint:* No. Base64 is plain encoding; add encryption at rest, RBAC, and runtime guards.
 
-**Câu 14.** Tại sao secret manager không đủ để tránh network exfiltration?
+**Q14.** Why isn't a secret manager enough to prevent network exfiltration?
 
-*Gợi ý:* App được cấp secret có thể dùng/gửi sai sau khi đọc; cần egress/data policy.
+*Hint:* Once an app reads a secret, it can misuse or forward it without egress/data controls.
 
-**Câu 15.** Workload identity giảm rủi ro gì so với static shared key?
+**Q15.** How does workload identity reduce risk vs. static shared keys?
 
-*Gợi ý:* Có thể giảm phạm vi/copies và dùng short-lived audience-bound permissions.
+*Hint:* Cuts static copies, narrows scope, and issues short-lived audience-bound tokens.
 
-**Câu 16.** TLS interception proxy có nhìn được tất cả encrypted traffic không?
+**Q16.** Can TLS interception proxies inspect every encrypted connection?
 
-*Gợi ý:* Không. Phụ thuộc protocol, TLS modes, pinning, mTLS, ECH, routing và quyền inspection.
+*Hint:* No—limited by protocols, TLS modes, pinning, mTLS, ECH, routing, and legal authority.
 
-**Câu 17.** Nếu payload bị mã hóa trước khi upload, network DLP có thể biết private key nằm trong đó không?
+**Q17.** If payloads are encrypted pre-upload, can network DLP spot a private key inside?
 
-*Gợi ý:* Không mặc định; cần kiểm soát/classification trước mã hóa hoặc tại storage boundary.
+*Hint:* Not directly; inspect/classify pre-encryption or at authorized storage boundaries.
 
-**Câu 18.** Vì sao DLP entropy-only dễ false positive?
+**Q18.** Why do entropy-only DLP rules create noise?
 
-*Gợi ý:* Hashes, checksums, random identifiers và ciphertext có thể giống token.
+*Hint:* Hashes, checksums, UUIDs, and ciphertext all look random.
 
-**Câu 19.** Exact-match fingerprint và pattern detection khác nhau thế nào?
+**Q19.** How do exact-match fingerprints differ from pattern detection?
 
-*Gợi ý:* Fingerprint match known value; pattern nhận diện định dạng, có thể bỏ sót/nhầm.
+*Hint:* Fingerprints match registered values precisely; patterns catch structural formats with higher FN/FP variance.
 
-**Câu 20.** Vì sao không ghi raw credential vào DLP alert?
+**Q20.** Why keep raw credentials out of DLP alerts?
 
-*Gợi ý:* Alert/CI/SIEM là một egress/storage path mới, làm tăng exposure.
+*Hint:* Alerts/CI/SIEM become a secondary storage/egress path expanding blast radius.
 
-**Câu 21.** Redaction ở UI dashboard có đủ nếu raw request đã ở data lake không?
+**Q21.** Is dashboard UI masking enough if raw requests sit in a data lake?
 
-*Gợi ý:* Không. Cần redact trước export/storage và xử lý copies đã có.
+*Hint:* No. Scrub prior to export/storage and purge existing copies.
 
-**Câu 22.** Một egress proxy không thấy traffic nhưng cloud NAT logs có bytes: kết luận gì?
+**Q22.** Proxy logs are empty while cloud NAT logs show egress bytes—what does that suggest?
 
-*Gợi ý:* Có thể direct path bypass hoặc collector outage; chưa khẳng định secret trong payload.
+*Hint:* Direct path bypass or collector outage—not automatic proof secrets sat in the payload.
 
-**Câu 23.** Tại sao phải xác minh bucket/tenant khi host storage đã được allow?
+**Q23.** Why verify bucket/tenant when the storage hostname is already allowlisted?
 
-*Gợi ý:* Một host có thể phục vụ nhiều accounts/resources; resource-level IAM quyết định quyền nhận.
+*Hint:* Shared hosts serve many accounts/tenants; resource IAM enforces ownership.
 
-**Câu 24.** Pod hostNetwork có nhất thiết chịu cùng NetworkPolicy enforcement như Pod thường?
+**Q24.** Are `hostNetwork` Pods always governed identically by Pod NetworkPolicy?
 
-*Gợi ý:* Không. Cần CNI/host firewall và Pod Security behavior theo sản phẩm.
+*Hint:* No; check CNI, host firewalls, and Pod Security semantics.
 
-**Câu 25.** IPv4 deny policy có mặc định chặn IPv6 không?
+**Q25.** Does an IPv4 deny rule automatically block IPv6?
 
-*Gợi ý:* Không; phải xét IPv6 routes, DNS AAAA, ipBlocks và firewall.
+*Hint:* No; review IPv6 routes, DNS AAAA, `ipBlocks`, and firewalls separately.
 
-**Câu 26.** Một VPC flow TCP/443 allow có chứng minh data exfiltration không?
+**Q26.** Does an allowed `TCP/443` VPC flow prove data exfiltration?
 
-*Gợi ý:* Không. Chỉ là metadata; cần authorized payload/app/resource audit.
+*Hint:* No. It shows flow metadata only; correlate payload/app/resource audits.
 
-**Câu 27.** Secret manager audit read rồi một HTTPS flow tới host lạ có đủ kết luận breach chưa?
+**Q27.** Does a secret-manager read followed by an unfamiliar HTTPS flow prove a breach?
 
-*Gợi ý:* Có tín hiệu đáng điều tra/containment tùy risk, chưa biết secret đã nằm trong payload.
+*Hint:* Strong signal for investigation/containment per risk, yet doesn't prove the secret entered that payload.
 
-**Câu 28.** Tại sao phải join Pod IP với Pod UID theo event time?
+**Q28.** Why join Pod IPs with Pod UIDs by event time?
 
-*Gợi ý:* IP có thể tái sử dụng; snapshot hiện tại có thể quy sai nguồn.
+*Hint:* Recycled Pod IPs make current snapshots misattribute historical flows.
 
-**Câu 29.** Khi phát hiện live token trong external log, có nên chờ evidence token bị sử dụng mới rotate?
+**Q29.** Upon spotting a live token in external logs, wait for misuse before rotating?
 
-*Gợi ý:* Không với credential có nguy cơ; confirmed disclosure đủ để kích hoạt revoke/rotation tùy playbook.
+*Hint:* No for high-risk credentials; confirmed disclosure justifies prompt revocation/rotation per playbook.
 
-**Câu 30.** Rotation token có xóa bản sao trong vendor logs không?
+**Q30.** Does rotating a token delete copies sitting in vendor logs?
 
-*Gợi ý:* Không. Nó vô hiệu hóa quyền cũ; phải xử lý retention/access/delete riêng.
+*Hint:* No. Rotation kills future auth power; log retention/access/deletion require separate cleanup.
 
-**Câu 31.** Vì sao một rule chặn mọi Authorization header sẽ gây lỗi?
+**Q31.** Why will blocking every `Authorization` header break apps?
 
-*Gợi ý:* Nó cấm luôn auth flows hợp lệ; cần recipient-aware policy và redaction đối với logs.
+*Hint:* It breaks valid authentication flows; enforce recipient-aware policies plus log redaction.
 
-**Câu 32.** Khi DLP không parse được binary payload, có nên báo rằng đã scan hoàn toàn?
+**Q32.** When DLP fails to parse binary payloads, report "fully scanned"?
 
-*Gợi ý:* Không. Ghi coverage gap và áp source/storage data validation.
+*Hint:* No. Log the coverage gap and add source/storage validation.
 
-**Câu 33.** Nếu DR có direct NAT bypass SWG, điều gì cần bổ sung?
+**Q33.** If DR uses direct NAT bypassing the SWG, what must change?
 
-*Gợi ý:* Security policy parity, network deny alternate routes và DR negative tests.
+*Hint:* Enforce security policy parity, deny direct bypasses, and negative-test DR.
 
-**Câu 34.** API token chỉ đọc có cần bảo vệ không?
+**Q34.** Should read-only API tokens still be protected?
 
-*Gợi ý:* Có. Nó có thể mở dữ liệu nhạy cảm, dù impact thấp hơn admin token.
+*Hint:* Yes—though less dangerous than admin tokens, they still expose sensitive records.
 
-**Câu 35.** Một hệ thống có 0 alerts DLP có an toàn tuyệt đối không?
+**Q35.** Does zero DLP alerts prove absolute safety?
 
-*Gợi ý:* Không. Phải biết tỷ lệ traffic được scan, false negatives và blind spots.
+*Hint:* No; weigh scan coverage ratios, false negatives, and blind spots.
 
-**Câu 36.** Khi phát hiện secret trong CI artifact, cần làm gì ngoài xóa artifact?
+**Q36.** Beyond deleting an exposed CI artifact, what else must run?
 
-*Gợi ý:* Revoke/rotate, audit access, sửa producer/CI permissions và xử lý copies.
+*Hint:* Revoke/rotate, audit downloads, fix producer/CI scopes, and scrub copies.
 
-**Câu 37.** Có nên gửi một secret thật tới training sink để test detection không?
+**Q37.** Should real secrets ever go to training sinks to verify detectors?
 
-*Gợi ý:* Không. Dùng synthetic marker không có giá trị xác thực.
+*Hint:* No. Use non-functional synthetic canary markers.
 
-**Câu 38.** Khi default-deny chặn DNS, cách sửa đúng là gì?
+**Q38.** When default-deny breaks DNS, what is the right fix?
 
-*Gợi ý:* Cho phép đúng resolver/protocol/path theo CNI, không mở all Internet.
+*Hint:* Open only the exact approved resolver/protocol/path per CNI—never all Internet.
 
-**Câu 39.** Application authorization khác network egress allow thế nào?
+**Q39.** How does app authorization differ from network egress allow?
 
-*Gợi ý:* Egress allow trả lời có route tới đích; application/data authorization quyết định principal được gửi hoặc truy cập loại dữ liệu nào.
+*Hint:* Egress allows establish network reachability; app/data authorization decides what data a principal may transmit.
 
-**Câu 40.** Điều kiện tối thiểu để đóng finding lộ secret?
+**Q40.** Minimum criteria to close a secret-exposure finding?
 
-*Gợi ý:* Đường rò được sửa, credential được revoke/rotate khi cần, logs/copies được xử lý theo policy, negative tests và telemetry chứng minh controls đã phục hồi, impact đã được đánh giá.
+*Hint:* Leak path closed, credential revoked/rotated as warranted, copies/logs handled per policy, negative tests + telemetry verify restored controls, and impact assessed.
 
-### 18.3. Bài tập phân tích nhật ký giả lập
+### 18.3. Simulated Log Analysis Exercise
 
 ~~~text
 09:00:00Z Secret-manager: app-a reads secretRef=provider-a-key
@@ -2216,29 +2216,29 @@ Risk:
 09:05:00Z Resource audit: no unapproved object writes observed
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Event nào chứng minh **secret manager được đọc**, event nào chứng minh **network flow**, event nào có **payload-level marker match**?
-2. Có thể kết luận app-b đã gửi production token tới unknown IP không? Vì sao?
-3. DLP **BLOCK** lúc 09:02:02 chứng minh gì, và còn cần xem secret đã vào collector trước đó hay chưa?
-4. Nếu marker ở 09:02 là credential production thật, thứ tự containment/rotation/audit nào phù hợp?
-5. Tại sao proxy không có event lúc 09:03 là tín hiệu điều tra nhưng chưa đủ chứng minh gateway bypass?
-6. CI artifact marker lúc 09:04 có cần gửi ra Internet để kiểm thử không?
-7. Tại sao “no unapproved object writes” không chứng minh không có API call/data disclosure nào khác?
-8. Đề xuất hai positive tests và ba negative tests để xác nhận fixes.
+1. Which event proves **secret manager access**, which proves **network flow**, and which shows a **payload-level marker match**?
+2. Can you conclude `app-b` sent a production token to the unknown IP? Why or why not?
+3. What does the DLP **BLOCK** at `09:02:02` prove, and why still check whether copies entered the collector earlier?
+4. If the `09:02` marker were a live production credential, what order of containment/rotation/auditing applies?
+5. Why is the missing proxy event at `09:03` an investigation signal yet insufficient alone to confirm a gateway bypass?
+6. Must the CI artifact marker at `09:04` be uploaded to the Internet to test detection?
+7. Why doesn't "no unapproved object writes" prove zero other API calls or disclosures occurred?
+8. Propose two positive tests and three negative tests validating fixes.
 
-**Đáp án định hướng:** 09:00 là secret-access audit, không tự chứng minh nội dung sau đó bị tiết lộ. 09:02 có bằng chứng **marker trong debug/APM pipeline** và DLP đã block một outbound path cụ thể; cần xác minh có bản sao trước điểm block hay không. 09:03 là **network anomaly** chưa biết payload; kiểm tra NAT/proxy/app logs. 09:04 cho thấy scanner tìm marker **trước khi publish**, không cần upload thử. Không có object write vào một resource không chứng minh không có **HTTPS response/body upload hoặc một destination khác**.
+**Guided answer:** `09:00` audits secret access without proving later disclosure. `09:02` shows **markers entered debug/APM pipelines** and DLP blocked one outbound flow; verify whether earlier copies reached logs pre-block. `09:03` flags a **network anomaly** lacking payload proof—audit NAT, proxy, and app logs. `09:04` demonstrates pre-publish CI detection requiring zero live uploads. Clean object-write audits never disprove **HTTPS response/body leaks or transfers to other destinations**.
 
-## 19. Tổng kết
+## 19. Summary
 
-- **Bảo vệ secret khỏi gửi qua network bắt đầu trước khi packet được tạo**: giảm cấp phát secret, xác định mục đích sử dụng, chỉ gửi đúng phần cần thiết tới recipient được phê duyệt và redact dữ liệu trước log/export.
-- **HTTPS/TLS/mTLS bảo vệ đường truyền và xác minh peer theo thiết kế, nhưng không tự ngăn ứng dụng gửi credential đến sai destination/tenant**. TLS thành công không đồng nghĩa data transfer được phép.
-- **URL query/path, headers/cookies, request body, redirects, DNS, tracing/APM, webhooks, CI artifacts, storage và message queues** đều có thể là đường dữ liệu khiến secret rời khỏi trust boundary.
-- **Workload identity, least-privilege IAM, short-lived/audience-bound credentials, secret manager và KMS** giảm số lượng/quyền của secrets cần di chuyển; **base64 hoặc Kubernetes Secret encryption at rest không thay runtime controls**.
-- **Redaction ở nguồn** và structured telemetry allowlist mạnh hơn việc chỉ mask trên dashboard; không cho raw tokens, private keys hoặc customer payloads đi vào SIEM/alerts.
-- **DLP có nhiều phương pháp**: exact fingerprint, pattern, entropy/ngữ cảnh, data classification và behavior analytics. Không detector nào tự bao phủ mọi encrypted/binary/direct network path, và false positives cần được đo/tuning.
-- **NetworkPolicy, DNS governance, cloud firewall, SWG/egress gateway, service mesh và resource-level IAM** cần kết hợp: L3/L4 policy hạn chế đích, L7/recipient checks xác thực điểm đến, payload checks bảo vệ dữ liệu.
-- **Private endpoint, VPC peering và SaaS host allowlist** không tự chứng minh bucket/account/tenant được phép nhận dữ liệu. Data authorization phải gắn với **resource và purpose**.
-- **Observability cần nhiều nguồn và event-time attribution**: secret manager, app audit, CNI/VPC/DNS/proxy/DLP, CI và resource audit. Một TCP/443 flow không chứng minh exfil, và không có DLP alert không chứng minh không có leak.
-- Khi có **confirmed disclosure** live credential, ưu tiên **containment và revoke/rotation theo rủi ro**, sau đó kiểm tra misuse, xử lý copies/logs/vendor retention, sửa root cause và chạy lại positive/negative tests.
-- **Mục tiêu cuối cùng**: workloads chỉ có credentials cần thiết, chỉ được gửi dữ liệu đúng class đến destination/tenant có quyền, những alternate network paths bị kiểm soát, và tổ chức có chứng cứ đủ để **chặn, phát hiện, thu hồi và phục hồi** khi xảy ra sai sót.
+- **Protecting secrets over networks starts before packet creation:** cut credential issuance, bind exact purpose, send strictly required claims to approved recipients, and redact pre-export.
+- **HTTPS/TLS/mTLS protects wire transport and verifies peers per design, yet never stops apps from handing credentials to wrong destinations/tenants.** Successful TLS never implies authorized data disclosure.
+- **URL queries/paths, headers/cookies, request bodies, redirects, DNS, tracing/APM, webhooks, CI artifacts, storage, and message queues** all leak secrets across trust boundaries if left unguarded.
+- **Workload identity, least-privilege IAM, short-lived/audience-bound credentials, secret managers, and KMS** reduce secret sprawl; **base64 or Kubernetes encryption at rest never replaces runtime controls**.
+- **Source redaction** and allowlisted structured telemetry beat dashboard masking; keep raw tokens, private keys, and customer payloads out of SIEMs and alerts.
+- **DLP spans techniques:** exact fingerprints, patterns, entropy/context, classification, and behavioral analytics. No detector catches all encrypted, binary, or direct-egress flows—measure coverage and tune false positives.
+- **Layer NetworkPolicy, DNS governance, cloud firewalls, SWGs/egress gateways, service meshes, and resource IAM:** L3/L4 curbs reachability, L7/recipient checks verify destinations, and payload checks guard data.
+- **Private endpoints, VPC peering, and SaaS host allowlists** never authorize buckets/accounts/tenants automatically. Bind data permissions to **resources and purpose**.
+- **Observability needs multi-source event-time correlation:** secret manager, app audits, CNI/VPC/DNS/proxy/DLP, CI, and resource audits. Neither does one `TCP/443` flow prove exfil, nor do zero DLP alerts prove safety.
+- Upon **confirmed disclosure** of a live credential, prioritize **risk-based containment and revocation/rotation**, then audit misuse, purge log/vendor copies, fix root causes, and pass positive/negative tests.
+- **End goal:** workloads hold only essential credentials, emit properly classified data strictly to authorized targets/tenants, close alternate network bypasses, and provide clear evidence to **prevent, detect, revoke, and recover** when mistakes occur.

@@ -1,95 +1,95 @@
-# URL redirect — nguồn dữ liệu không tin cậy và ranh giới điều hướng
+# URL Redirect — Untrusted Data Source and Navigation Boundaries
 
-> **Chương:** Nguồn dữ liệu không tin cậy  
-> **Chủ đề:** URL redirect  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** Untrusted Data Sources  
+> **Topic:** URL Redirect  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện URL chuyển hướng đến từ tham số HTTP, cookie, form, header, tệp cấu hình, cơ sở dữ liệu và dịch vụ bên ngoài là **dữ liệu cần xác minh nguồn và quyền kiểm soát**.
-2. Phân tích điểm ứng dụng biến một URL thành hành động điều hướng qua HTTP `Location`, `window.location`, liên kết HTML hoặc công cụ HTTP có theo redirect.
-3. Giải thích **open redirect** và mối liên hệ của nó với phishing, lộ thông tin, luồng đăng nhập, XSS, SSRF và các chuỗi khai thác injection.
-4. Thiết kế điều hướng an toàn bằng **định danh đích cố định**, URL nội bộ được kiểm soát và **allowlist chính xác** cho đích bên ngoài thực sự cần thiết.
-5. Kiểm thử các trường hợp URL dễ gây nhầm lẫn như `//host`, userinfo `@`, scheme không an toàn, encoding nhiều lớp và redirect nhiều chặng.
+1. Recognize redirect URLs originating from HTTP parameters, cookies, forms, headers, config files, databases, and external services as **data requiring source and control verification**.
+2. Analyze the point where an application turns a URL into a navigation action via HTTP `Location`, `window.location`, HTML links, or redirect-following HTTP tools.
+3. Explain **open redirect** and its connection to phishing, information exposure, login flows, XSS, SSRF, and injection exploit chains.
+4. Design safe navigation using **fixed destination identifiers**, controlled internal URLs, and **exact allowlists** for genuinely necessary external targets.
+5. Test confusing URL cases such as `//host`, `@` userinfo, unsafe schemes, multi-layer encoding, and multi-hop redirects.
 
-## 1. URL redirect là gì?
+## 1. What Is a URL Redirect?
 
-**Redirect** là hành vi đưa trình duyệt hoặc một HTTP client từ địa chỉ hiện tại sang địa chỉ khác. Redirect thường xuất hiện trong đăng nhập, thanh toán, xác minh email, thay đổi đường dẫn, rút gọn liên kết và tích hợp ứng dụng khác.
+A **redirect** is the behavior of directing a browser or HTTP client from the current address to another address. Redirects commonly appear in login, checkout, email verification, path changes, link shorteners, and external app integrations.
 
-Hai cơ chế phổ biến là:
+Two common mechanisms are:
 
-- **Redirect phía server:** server trả về HTTP 3xx kèm header `Location` để client điều hướng sang một URL khác.
-- **Redirect phía client:** JavaScript đặt `window.location.href`, gọi `location.assign()`, hoặc trình duyệt điều hướng khi người dùng kích hoạt liên kết.
+- **Server-side redirect:** the server returns HTTP 3xx with a `Location` header instructing the client to navigate to another URL.
+- **Client-side redirect:** JavaScript sets `window.location.href`, calls `location.assign()`, or the browser navigates when a user activates a link.
 
-Ví dụ một luồng hợp lệ:
+Example of a legitimate flow:
 
 ```text
 GET /login?next=/dashboard
     ↓
-Người dùng đăng nhập thành công
+User logs in successfully
     ↓
 HTTP/1.1 303 See Other
 Location: /dashboard
     ↓
-Trình duyệt mở /dashboard
+Browser opens /dashboard
 ```
 
-Giá trị `next` có thể mang một URL hoặc một đường dẫn. Nó trở thành **nguồn dữ liệu không tin cậy** khi người gọi, trang bên ngoài, email, webhook hay thành phần ít quyền có thể sửa được. Đó là lý do cần đánh giá nó **trước khi ứng dụng quyết định đích điều hướng**.
+The `next` value can carry a URL or a path. It becomes an **untrusted data source** when callers, external sites, emails, webhooks, or lower-privilege components can modify it. That is why it must be evaluated **before the application decides the navigation target**.
 
-Điều cần phân biệt: **redirect không tự nó là injection**. Một URL chuyển hướng do ứng dụng kiểm soát có thể hoàn toàn hợp lệ. Lỗ hổng **open redirect** xảy ra khi tác nhân có thể điều khiển đích chuyển hướng vượt chính sách của ứng dụng. Nó có thể hỗ trợ hoặc kết hợp với injection, nhưng không được mặc nhiên xếp mọi open redirect thành SQL injection, XSS hay command injection.
+Distinction to note: **a redirect by itself is not injection**. An application-controlled redirect URL can be completely legitimate. An **open redirect** vulnerability occurs when an actor can steer the redirect target beyond application policy. It can assist or combine with injection, yet one must not blindly classify every open redirect as SQL injection, XSS, or command injection.
 
-## 2. Nguồn URL redirect đến từ đâu?
+## 2. Where Do Redirect URLs Come From?
 
-URL có thể được đưa vào ứng dụng qua nhiều kênh, không chỉ qua ô nhập liệu.
+URLs can enter an application through many channels, not only input boxes.
 
-| Nguồn (*source*) | Ví dụ | Ai có thể ảnh hưởng? |
+| Source | Example | Who can influence it? |
 | --- | --- | --- |
-| Query string | `/login?next=/orders`; `/go?url=...` | Người tạo URL, người truy cập, đường dẫn được chia sẻ |
-| Form / JSON body | Trường `returnUrl` sau thao tác đăng nhập hoặc thanh toán | Client, script frontend, bên gọi API |
-| Cookie / session state | `postLoginRedirect` | Người dùng, script trình duyệt, thành phần quản lý session tùy thiết kế |
-| Header từ request | `Referer`, `Origin` hoặc header tùy biến dùng để chọn điểm quay về | Client hoặc proxy trung gian; không xem là quyền quyết định redirect |
-| Database / queue | Bản ghi liên kết, deep link, đường dẫn callback do người dùng tạo | Người ghi bản ghi, hệ thống đồng bộ, đối tác |
-| Tệp cấu hình / environment | `RETURN_URL`, `PARTNER_URL` | Người vận hành, CI/CD, tệp cấu hình, tiến trình cha |
-| Hệ thống thứ ba | `Location` từ một URL vừa truy xuất, callback từ đối tác | Server bên ngoài, tài khoản vận hành đối tác, nội dung response |
-| Tài liệu/web dùng trong hệ AI | Văn bản hoặc URL gợi ý “mở liên kết này” | Tác giả tài liệu/trang, nguồn được truy xuất |
+| Query string | `/login?next=/orders`; `/go?url=...` | Link creator, visitor, shared URL |
+| Form / JSON body | `returnUrl` field after login or checkout | Client, frontend script, API caller |
+| Cookie / session state | `postLoginRedirect` | User, browser script, session component depending on design |
+| Request headers | `Referer`, `Origin`, or custom header used to pick return target | Client or intermediary proxy; do not treat as redirect authorization |
+| Database / queue | Link record, deep link, user-created callback path | Record writer, sync system, partner |
+| Config file / environment | `RETURN_URL`, `PARTNER_URL` | Operator, CI/CD, config file, parent process |
+| Third-party system | `Location` from a fetched URL, partner callback | External server, partner operator account, response content |
+| Documents/web used in AI systems | Text or URL suggesting "open this link" | Document/page author, retrieved source |
 
-**Ranh giới tin cậy phụ thuộc khả năng điều khiển thực tế.** Tham số URL trong request là nguồn tin cậy thấp ngay cả khi ban đầu do ứng dụng tạo. Ngược lại, một URL tĩnh đóng gói trong mã đã được kiểm soát không tự trở thành đầu vào độc hại.
+**Trust boundaries depend on actual control capability.** URL parameters in requests are low-trust sources even when initially generated by the application. Conversely, a static URL packaged inside reviewed code does not automatically become malicious input.
 
-Một URL được lưu trong database hoặc environment **không tự động đáng tin hơn**: phải biết ai có quyền ghi và có bước xác thực nào khi giá trị đi vào.
+A URL stored in a database or environment variable **is not automatically more trustworthy**: one must know who has write access and what validation ran when the value entered.
 
-## 3. Source → xử lý → sink: khi nào URL có thể gây hại?
+## 3. Source → Processing → Sink: When Can a URL Cause Harm?
 
-Trong phân tích injection, **sink** là điểm dữ liệu được diễn giải để thực hiện một hành động. Với redirect, các sink tiêu biểu gồm:
+In injection analysis, a **sink** is where data is interpreted to perform an action. For redirects, typical sinks include:
 
-| Sink | Cách URL ảnh hưởng đến hành vi | Rủi ro chính |
+| Sink | How the URL affects behavior | Primary risk |
 | --- | --- | --- |
-| Header `Location` của HTTP 3xx | Trình duyệt nhận địa chỉ điều hướng | Open redirect, phishing, chuyển hướng khỏi domain tin cậy |
-| `window.location.assign` / `window.location.href` | Script chọn điểm điều hướng | Open redirect; tùy API/ngữ cảnh có nguy cơ xử lý scheme nguy hiểm |
-| Thuộc tính `href` / một trình dựng HTML | Trình duyệt diễn giải liên kết | Liên kết nguy hiểm, HTML/DOM XSS nếu xử lý sai |
-| HTTP client theo redirect | Backend truy cập URL do response khác chỉ tới | SSRF, đi tới vùng mạng hoặc địa chỉ ngoài chính sách |
-| Template/SQL/shell dùng chuỗi URL | Ứng dụng ghép URL vào biểu thức khác | Injection tương ứng với bộ diễn giải đích |
-| Trợ lý AI có công cụ duyệt web/gửi dữ liệu | Nội dung bên ngoài yêu cầu mở URL hoặc chuyển dữ liệu | Prompt injection hoặc chuyển dữ liệu ngoài dự kiến |
+| HTTP 3xx `Location` header | Browser receives target address | Open redirect, phishing, redirecting away from trusted domain |
+| `window.location.assign` / `window.location.href` | Script selects navigation target | Open redirect; depending on API/context, risk of dangerous schemes |
+| `href` attribute / HTML builder | Browser interprets link | Dangerous link, HTML/DOM XSS if handled improperly |
+| Redirect-following HTTP client | Backend accesses URL pointed to by another response | SSRF, reaching network zones or addresses outside policy |
+| Template/SQL/shell using URL string | Application concatenates URL into another expression | Injection corresponding to the target interpreter |
+| AI assistant with browsing/sending tools | External content asks to open URL or exfiltrate data | Prompt injection or unintended data transfer |
 
 ```mermaid
 flowchart TD
-    A[URL/đích chuyển hướng từ nguồn không tin cậy] --> B[Ứng dụng tiếp nhận]
-    B --> C{Kiểm tra mục đích, quyền và đích?}
-    C -->|Không hoặc kiểm tra chuỗi yếu| D[Location / DOM / HTTP client]
-    D --> E[Điều hướng ngoài phạm vi hoặc sink khác]
-    C -->|Ánh xạ sang đích cho phép| F[URL do ứng dụng quyết định]
-    F --> G[Điều hướng theo chính sách]
+    A[Redirect URL/target from untrusted source] --> B[Application receives input]
+    B --> C{Check purpose, permissions, and target?}
+    C -->|No or weak string check| D[Location / DOM / HTTP client]
+    D --> E[Out-of-scope navigation or other sink]
+    C -->|Map to allowed target| F[Application-determined URL]
+    F --> G[Policy-compliant navigation]
 ```
 
-Một điểm quan trọng: URL có thể được **diễn giải nhiều lần** bởi các lớp khác nhau (framework, proxy, trình duyệt, thư viện HTTP). So sánh chuỗi ký tự ở một lớp chưa chắc phản ánh chính xác URL sẽ được client sử dụng.
+An important point: a URL can be **interpreted multiple times** across different layers (frameworks, proxies, browsers, HTTP libraries). String comparison at one layer does not guarantee an exact match with the URL the client will act upon.
 
-## 4. Open redirect: ví dụ và hậu quả
+## 4. Open Redirect: Examples and Consequences
 
-### 4.1. Ví dụ có lỗ hổng
+### 4.1. Vulnerable Example
 
 ```python
-# Flask — ví dụ không an toàn.
+# Flask — unsafe example.
 from flask import redirect, request
 
 @app.get("/continue-unsafe")
@@ -98,75 +98,75 @@ def continue_unsafe():
     return redirect(target)
 ```
 
-Một người có thể tạo đường dẫn dạng:
+Someone can craft a link like:
 
 ```text
 https://app.example/continue-unsafe?next=https%3A%2F%2Fevil.example%2Fsign-in
 ```
 
-Trình duyệt ban đầu truy cập `app.example`, nhưng sau đó được điều hướng tới `evil.example`, là domain khác. Kẻ xấu có thể lợi dụng uy tín của URL ban đầu để dẫn người dùng đến trang giả mạo.
+The browser initially visits `app.example`, then gets redirected to `evil.example`, a different domain. An attacker can leverage the initial URL's reputation to lead users to a spoofed page.
 
-**Rủi ro phụ thuộc ngữ cảnh**, có thể gồm:
+**Risks depend on context**, and can include:
 
-- **Phishing:** liên kết nhìn như bắt đầu từ domain hợp lệ nhưng đích cuối nằm bên ngoài.
-- **Lạm dụng luồng đăng nhập:** tham số quay về hoặc callback bị điều khiển có thể làm người dùng đến sai trang, gây nhầm lẫn về phiên và phạm vi tin cậy.
-- **Rò rỉ dữ liệu khi thiết kế sai:** dữ liệu nhạy cảm vô tình nằm trong URL, query, referrer hoặc kết quả callback có thể bị chuyển tới nơi không được phép. Không phải mọi redirect đều tự tiết lộ cookie hay token.
-- **Chuỗi khai thác với kiểm soát khác:** backend có thể bị dẫn qua một open redirect để truy cập đích mà bộ lọc SSRF ban đầu không dự kiến; liên kết được nhúng sai vào HTML có thể hỗ trợ XSS.
-- **Giảm khả năng đánh giá rủi ro của người dùng:** URL hợp lệ ở bước đầu làm che khuất domain đích cuối.
+- **Phishing:** links appear to start at a legitimate domain while the final target lies outside.
+- **Abuse of login flows:** a manipulated return or callback parameter can send users to the wrong page, causing confusion about session and trust scope.
+- **Data leakage when poorly designed:** sensitive data inadvertently placed in URLs, queries, referrers, or callback results can be forwarded where unauthorized. Not every redirect automatically leaks cookies or tokens.
+- **Chaining with other controls:** a backend might be steered through an open redirect to reach targets an initial SSRF filter did not anticipate; links embedded improperly into HTML can aid XSS.
+- **Undermining user risk judgment:** a legitimate initial URL obscures the final destination domain.
 
-### 4.2. Open redirect khác gì injection?
+### 4.2. How Does Open Redirect Differ from Injection?
 
-| Tình huống | Cách phân loại phù hợp |
+| Scenario | Appropriate classification |
 | --- | --- |
-| Tham số `next` đưa trình duyệt từ domain hợp lệ sang domain ngoài ý muốn | **Open redirect** do thiếu kiểm soát đích |
-| Chuỗi `next` được nối vào HTML và trình duyệt hiểu thành mã | **XSS** do xử lý đầu ra sai |
-| URL được nối thành một shell command | **OS command injection** nếu cú pháp shell bị điều khiển |
-| URL được nối thành biểu thức SQL/LDAP/XPath | **Injection** của bộ phân tích truy vấn tương ứng nếu ngữ nghĩa bị thay đổi |
-| HTTP client theo chuỗi redirect tới tài nguyên mạng nội bộ | Có thể là **SSRF** hoặc bypass kiểm soát mạng |
-| Nội dung trang bên ngoài yêu cầu trợ lý AI thay nhiệm vụ và mở một URL có tham số chứa dữ liệu nhạy cảm | Có thể là **prompt injection** dẫn đến phát tán dữ liệu |
+| `next` parameter sends browser from legitimate domain to unintended domain | **Open redirect** due to missing target control |
+| `next` string is concatenated into HTML and browser executes it as code | **XSS** due to improper output handling |
+| URL is concatenated into a shell command | **OS command injection** if shell syntax is controlled |
+| URL is concatenated into SQL/LDAP/XPath expression | **Injection** of the corresponding query parser if semantics change |
+| HTTP client follows redirect chain to internal network resources | May be **SSRF** or network control bypass |
+| External page content instructs AI assistant to change task and open a URL carrying sensitive data in query string | May be **prompt injection** leading to data exfiltration |
 
-Vì vậy, khi rà soát lỗ hổng, hãy chỉ ra chính xác **ai kiểm soát URL, thành phần nào diễn giải nó và hành vi không mong muốn nào xảy ra**.
+Therefore, when triaging a vulnerability, pinpoint precisely **who controls the URL, which component interprets it, and what unintended behavior occurs**.
 
-## 5. Cấu trúc URL: chi tiết dễ gây nhầm lẫn
+## 5. URL Structure: Easily Misleading Details
 
-Một URL web thường có dạng:
+A web URL typically has the form:
 
 ```text
 https://user:pass@docs.example:443/guides/start?lang=vi#overview
 └─scheme─┘ └userinfo┘ └──host──┘port └─path──┘ └query┘ └fragment┘
 ```
 
-Thành phần **scheme**, **hostname**, **port**, **userinfo**, **path**, **query** và **fragment** có ý nghĩa khác nhau. Trong trình duyệt, fragment không được gửi trong request HTTP tới server, nhưng vẫn thuộc URL phía client.
+The **scheme**, **hostname**, **port**, **userinfo**, **path**, **query**, and **fragment** components carry distinct meanings. In browsers, fragments are not sent in the HTTP request to the server, yet still belong to the client-side URL.
 
-Các chuỗi dưới đây thường khiến cách kiểm tra URL bằng `startswith`, `endswith` hoặc biểu thức chính quy đơn giản bị sai:
+The strings below frequently cause naive URL checks using `startswith`, `endswith`, or simple regexes to fail:
 
-| Giá trị đầu vào | Điều cần chú ý |
+| Input value | What to note |
 | --- | --- |
-| `https://trusted.example.evil.example/login` | Host thực tế là `trusted.example.evil.example`, không phải `trusted.example` |
-| `https://trusted.example@evil.example/login` | `trusted.example` nằm ở phần userinfo; host là `evil.example` |
-| `//evil.example/path` | URL **scheme-relative** có thể dẫn đến host ngoài ý muốn |
-| `https://evil.example/` | Đích ngoài rõ ràng nếu chính sách chỉ cho phép nội bộ |
-| `javascript:alert(1)` | Scheme không phải HTTP(S); nguy hiểm khi đặt vào một số context của trình duyệt |
-| `data:text/html,...` | Có thể tạo nội dung do URL cung cấp; không nên coi như đường dẫn nội bộ |
-| `/%2f%2fevil.example` | Cần xét bước decode và cách tầng sau xử lý; không được suy luận từ chuỗi hiển thị |
-| `\evil.example` hoặc `///evil.example` | Dấu gạch chéo ngược hoặc cách viết nhiều slash có thể được parser/client diễn giải khác nhau |
-| `https://trusted.example:8443/` | Host trùng nhưng **port** và origin khác chính sách 443 nếu chưa cho phép |
-| `https://trυsted.example/` | Ký tự Unicode giống nhau về hình thức có thể là hostname khác; cần xét IDNA/homograph |
+| `https://trusted.example.evil.example/login` | Actual host is `trusted.example.evil.example`, not `trusted.example` |
+| `https://trusted.example@evil.example/login` | `trusted.example` sits in userinfo; host is `evil.example` |
+| `//evil.example/path` | **Scheme-relative** URL can lead to an unintended host |
+| `https://evil.example/` | Explicit external target if policy only allows internal |
+| `javascript:alert(1)` | Non-HTTP(S) scheme; dangerous in certain browser contexts |
+| `data:text/html,...` | Can generate URL-supplied content; must not be treated as an internal path |
+| `/%2f%2fevil.example` | Must account for decoding steps and downstream handling; never infer from raw display string |
+| `\evil.example` or `///evil.example` | Backslashes or multiple slashes may be interpreted differently by parsers/clients |
+| `https://trusted.example:8443/` | Host matches, yet **port** and origin differ from policy 443 if not permitted |
+| `https://trυsted.example/` | Visually similar Unicode characters can represent a different hostname; consider IDNA/homographs |
 
-Ví dụ `trυsted` sử dụng một ký tự Unicode trông tương tự chữ Latin. Nhìn bằng mắt hoặc so sánh chuỗi sau khi tự xử lý có thể tạo nhầm lẫn. Với đích ngoài, cần chuẩn hóa theo đúng parser và chính sách hostname/IDNA của ứng dụng.
+The `trυsted` example uses a Unicode character resembling a Latin letter. Visual inspection or string matching after custom manipulation can mislead. For external destinations, normalize consistently with the parser and the application's hostname/IDNA policy.
 
-**Không nên “sửa” URL tùy ý bằng một loạt thao tác replace hoặc decode lặp lại** rồi giả định đã an toàn. Hãy xác định một biểu diễn chuẩn, kiểm tra URL bằng parser phù hợp với client cuối và áp dụng allowlist theo thành phần có ý nghĩa bảo mật. Trong trường hợp không cần URL tự do, thiết kế không nhận URL tùy ý thường đơn giản và đáng tin hơn.
+**Do not arbitrarily "fix" URLs with a series of replace operations or repeated decoding** and assume safety. Establish one canonical representation, validate the URL with a parser matching the final client, and enforce allowlists on security-meaningful components. Where free-form URLs are unnecessary, designs rejecting arbitrary URLs are simpler and more reliable.
 
-## 6. Phòng vệ ưu tiên: dùng định danh đích, không nhận URL tự do
+## 6. Preferred Defense: Use Destination Identifiers, Not Free-Form URLs
 
-Khi mục tiêu chỉ là quay về một trang đã biết trong ứng dụng, API có thể nhận **khóa lựa chọn**, không nhận URL.
+When the goal is simply returning to a known page inside the application, the API can accept a **selection key**, not a URL.
 
-### Ví dụ Flask
+### Flask Example
 
 ```python
 from flask import abort, redirect, request, url_for
 
-# Danh sách lựa chọn thuộc quyền ứng dụng.
+# List of options under application control.
 DESTINATIONS = {
     "dashboard": "dashboard",
     "orders": "orders_index",
@@ -178,35 +178,35 @@ def continue_safe():
     key = request.args.get("next", "dashboard")
     endpoint = DESTINATIONS.get(key)
     if endpoint is None:
-        abort(400, description="Điểm điều hướng không hợp lệ")
+        abort(400, description="Invalid redirect destination")
 
-    # Flask xây dựng URL từ endpoint có sẵn phía server.
+    # Flask builds the URL from a known server-side endpoint.
     return redirect(url_for(endpoint), code=303)
 ```
 
-Giả định các endpoint `dashboard`, `orders_index` và `profile_page` đã được định nghĩa trong ứng dụng. Ví dụ tập trung vào cách chọn đích an toàn; nó không thay thế kiểm tra xác thực/phân quyền trước khi hiển thị trang.
+Assuming endpoints `dashboard`, `orders_index`, and `profile_page` are defined in the application. The example focuses on safe target selection; it does not replace authentication/authorization checks before displaying the page.
 
-Các request:
+Requests:
 
 ```text
-/continue?next=dashboard  -> /dashboard (theo cấu hình route)
-/continue?next=orders     -> /orders    (theo cấu hình route)
+/continue?next=dashboard  -> /dashboard (per route configuration)
+/continue?next=orders     -> /orders    (per route configuration)
 /continue?next=https://evil.example -> HTTP 400
 /continue?next=//evil.example       -> HTTP 400
 ```
 
-Ưu điểm:
+Advantages:
 
-1. Người gọi chỉ chọn trong tập đích đã được ứng dụng phê duyệt.
-2. Không cần tự phân tích các trường hợp URL tuyệt đối, userinfo, Unicode host hay scheme bất thường.
-3. Có thể thay đổi đường dẫn route mà không đổi hợp đồng API.
-4. Luồng đăng nhập có thể giữ hành vi mong muốn đồng thời tránh chuyển hướng sang domain tùy ý.
+1. Callers can only pick from application-approved destinations.
+2. No need to manually handle edge cases of absolute URLs, userinfo, Unicode hosts, or odd schemes.
+3. Route paths can change without breaking the API contract.
+4. Login flows preserve intended UX while preventing redirects to arbitrary domains.
 
-`303 See Other` thường phù hợp khi chuyển trang sau xử lý POST vì hướng trình duyệt tới thao tác GET. Chọn mã 302/303/307/308 phải dựa trên ngữ nghĩa HTTP của luồng, đặc biệt việc giữ hay đổi phương thức request; **mã 3xx không tự sửa open redirect**.
+`303 See Other` is typically suitable after handling a POST because it directs the browser to a GET operation. Choosing 302/303/307/308 should follow the flow's HTTP semantics, especially preserving vs. changing request methods; **3xx codes do not fix open redirects by themselves**.
 
-## 7. Nếu bắt buộc hỗ trợ URL bên ngoài
+## 7. If External URLs Must Be Supported
 
-Một số ứng dụng cần chuyển người dùng đến trang đối tác: trang hỗ trợ, tài liệu, cổng thanh toán hoặc hệ thống liên kết. Khi đó, ưu tiên **bảng ánh xạ các URL tĩnh**:
+Some applications must send users to partner pages: support portals, documentation, payment gateways, or integrated systems. In that case, prefer a **static URL lookup table**:
 
 ```python
 from flask import abort, redirect, request
@@ -225,7 +225,7 @@ def open_partner():
     return redirect(target, code=303)
 ```
 
-Nếu có yêu cầu thực tế phải nhận URL bên ngoài động, chính sách nên **kiểm tra các thành phần đã parse**: scheme, hostname chuẩn hóa, port, userinfo, đường dẫn/quyền ứng dụng và đích mà client sẽ xử lý. Một mẫu kiểm tra ban đầu:
+If genuine requirements demand dynamic external URLs, the policy should **validate parsed components**: scheme, normalized hostname, port, userinfo, path/app permissions, and the destination the client will act on. An initial validation pattern:
 
 ```python
 from urllib.parse import urlsplit
@@ -236,7 +236,7 @@ def accepted_external_url(raw: str) -> bool:
     if not isinstance(raw, str) or not raw:
         return False
 
-    # Từ chối control chars và backslash, tránh sự khác biệt parser/client.
+    # Reject control chars and backslashes to avoid parser/client discrepancies.
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
         return False
     if "\\" in raw:
@@ -260,35 +260,35 @@ def accepted_external_url(raw: str) -> bool:
     return True
 ```
 
-**Giới hạn của ví dụ:** đây là minh họa kiểm tra thành phần URL dành cho yêu cầu đơn giản, **không phải thư viện xác thực URL dùng lại cho mọi ứng dụng**. Nếu hỗ trợ host Unicode, IDNA, subdomain động, URL encoding phức tạp hoặc nhiều parser, cần chuẩn hóa và kiểm tra nhất quán với thư viện HTTP/trình duyệt thực tế. Với đường dẫn nhạy cảm, phải ràng buộc cả path/query và quyền truy cập. Không gửi nguyên URL tới sink khác nếu sink đó cần kiểm soát bổ sung.
+**Limitations of this example:** this illustrates URL component checks for simple requirements, **not a reusable URL validation library for every application**. If supporting Unicode hosts, IDNA, dynamic subdomains, complex URL encoding, or multiple parsers, normalize and validate consistently with the real HTTP library/browser. For sensitive paths, constrain path/query and access permissions too. Never forward the raw URL to another sink if that sink needs extra controls.
 
-### Không dùng so khớp tiền tố host
+### Never Use Host Prefix Matching
 
 ```python
-# Sai: chuỗi đứng đầu không chứng minh hostname hợp lệ.
+# Wrong: string prefix does not prove a valid hostname.
 if raw.startswith("https://trusted.example"):
     allow = True
 
-# Cũng không đủ: tên host chỉ là một phần của URL.
+# Also insufficient: host name is merely a substring of the URL.
 if "trusted.example" in raw:
     allow = True
 ```
 
-Khi yêu cầu cho phép toàn bộ các subdomain, phải kiểm tra **ranh giới nhãn DNS**, chẳng hạn `host == base` hoặc `host.endswith("." + base)`, sau khi chuẩn hóa tên miền phù hợp. Nhưng nên ưu tiên allowlist **hostname chính xác**, vì các subdomain có thể do những nhóm khác quản lý hoặc bị chiếm quyền.
+When all subdomains must be permitted, check **DNS label boundaries**, such as `host == base` or `host.endswith("." + base)`, after proper domain normalization. Still, prefer allowlisting **exact hostnames**, because subdomains may be managed by different teams or vulnerable to takeover.
 
-## 8. Điều hướng phía client và XSS
+## 8. Client-Side Navigation and XSS
 
-Một ứng dụng frontend cũng có thể mắc open redirect:
+A frontend application can also suffer from open redirect:
 
 ```javascript
 const params = new URLSearchParams(window.location.search);
 const next = params.get("next") || "/dashboard";
 
-// Dễ mắc open redirect nếu cho phép URL tùy ý.
+// Vulnerable to open redirect if arbitrary URLs are allowed.
 window.location.assign(next);
 ```
 
-Khi URL đến từ nguồn không tin cậy, **không truyền thẳng cho API điều hướng**. Nếu tính năng chỉ có vài đích, hãy ánh xạ khóa sang đường dẫn cố định:
+When a URL comes from an untrusted source, **never pass it straight to navigation APIs**. If the feature only has a few destinations, map keys to fixed paths:
 
 ```javascript
 const DESTINATIONS = Object.freeze({
@@ -300,63 +300,63 @@ const DESTINATIONS = Object.freeze({
 const key = new URLSearchParams(window.location.search).get("next") ?? "dashboard";
 
 if (!Object.prototype.hasOwnProperty.call(DESTINATIONS, key)) {
-  throw new Error("Điểm điều hướng không hợp lệ");
+  throw new Error("Invalid redirect destination");
 }
 
 window.location.assign(DESTINATIONS[key]);
 ```
 
-**XSS là một ngữ cảnh riêng cần kiểm tra**. Nếu lấy URL rồi đưa vào `innerHTML` để dựng thẻ liên kết, có thể tạo HTML injection/XSS. Khi cần dựng link:
+**XSS is a separate context requiring inspection**. Taking a URL and placing it into `innerHTML` to build an anchor tag can create HTML injection/XSS. When building links:
 
 ```javascript
 const a = document.createElement("a");
-a.textContent = "Mở hướng dẫn";
-a.href = "https://docs.example/guide"; // Đích cố định đã kiểm soát.
+a.textContent = "Open guide";
+a.href = "https://docs.example/guide"; // Fixed, controlled destination.
 document.querySelector("#navigation").append(a);
 ```
 
-Việc dùng DOM API tránh phải tự nối chuỗi HTML, nhưng **không tự khiến mọi giá trị gán vào `href` an toàn**. Vẫn phải giới hạn scheme và đích cho phép. `javascript:` hoặc các scheme khác không phù hợp với liên kết điều hướng thông thường phải bị từ chối. Khi mở tab mới bằng `target="_blank"`, nên đặt `rel="noopener noreferrer"` phù hợp để giảm rủi ro can thiệp cửa sổ hoặc lộ referrer.
+Using DOM APIs avoids manual HTML string concatenation, yet **does not automatically make every value assigned to `href` safe**. Permitted schemes and destinations must still be restricted. `javascript:` or other schemes unsuitable for normal navigation links must be rejected. When opening new tabs with `target="_blank"`, set `rel="noopener noreferrer"` appropriately to reduce window interference or referrer leakage risks.
 
-## 9. Redirect trong luồng đăng nhập và OAuth/OIDC
+## 9. Redirects in Login and OAuth/OIDC Flows
 
-Redirect thường xuất hiện ở những luồng có **phiên đăng nhập và dữ liệu nhạy cảm**. Vì vậy sai sót có thể có tác động lớn hơn một nút “quay về trang trước”.
+Redirects frequently appear in flows involving **login sessions and sensitive data**. Mistakes can therefore have a larger impact than a simple "back to previous page" button.
 
-### 9.1. Quay về sau đăng nhập
+### 9.1. Post-Login Return
 
-Nếu trang đăng nhập giữ `next` để quay về màn hình người dùng định xem, giá trị này nên là **định danh route** hoặc đường dẫn nội bộ đã được kiểm soát. Kiểm soát truy cập của trang đích vẫn phải diễn ra khi người dùng truy cập.
+If the login page retains `next` to return to the screen the user intended to view, this value should be a **route identifier** or a controlled internal path. Access control on the destination page must still occur when the user visits it.
 
-Không nên tin vào `Referer` như một bằng chứng người dùng được phép chuyển đến URL đó; nó là dữ liệu từ request và có thể bị thiếu hoặc thay đổi.
+Do not trust `Referer` as proof that the user is permitted to redirect to that URL; it is request data and can be absent or modified.
 
 ### 9.2. OAuth/OIDC `redirect_uri`
 
-Trong OAuth/OIDC, `redirect_uri` là địa chỉ nơi authorization server chuyển response về cho client. Đây là thành phần quan trọng của giao thức và cần được **ràng buộc với URI đã đăng ký**, theo quy định của profile/giao thức đang dùng. Đối với ứng dụng web thông thường, thực hành an toàn là **so khớp chính xác** những URI đã khai báo, tránh wildcard rộng và quy tắc tiền tố dễ bị lách.
+In OAuth/OIDC, `redirect_uri` is the address where the authorization server sends the response back to the client. This is a critical protocol component and must be **bound to registered URIs** per the profile/protocol specification in use. For typical web apps, safe practice is **exact matching** against declared URIs, avoiding broad wildcards and easily bypassed prefix rules.
 
-`state` giúp ràng buộc yêu cầu và response nhằm chống một số dạng tấn công nhầm phiên/CSRF; `nonce` và **PKCE** được sử dụng tùy luồng và loại client để tăng an toàn. **Chúng không thay cho xác thực `redirect_uri`**. Một callback URI trỏ đến endpoint open redirect có thể tạo ra những vấn đề tiếp theo tùy luồng giao thức và dữ liệu phản hồi.
+`state` helps bind requests and responses to counter certain session-confusion/CSRF attacks; `nonce` and **PKCE** are used depending on flow and client type to increase security. **They do not replace `redirect_uri` validation.** A callback URI pointing to an open redirect endpoint can enable downstream issues depending on the protocol flow and response payload.
 
-Tránh đưa token hoặc bí mật vào query string của URL điều hướng. URL có thể xuất hiện trong lịch sử trình duyệt, log, công cụ phân tích hoặc chuỗi chia sẻ liên kết. Cần xử lý đúng hướng dẫn của giao thức về nơi đặt authorization code/token và giới hạn thông tin truyền qua redirect.
+Avoid placing tokens or secrets in the query string of redirect URLs. URLs can appear in browser history, logs, analytics tools, or link sharing. Follow protocol guidance on where authorization codes/tokens belong and minimize information passed via redirects.
 
-### 9.3. Đối tác thanh toán và callback
+### 9.3. Payment Partners and Callbacks
 
-Không dùng sự kiện “người dùng đã được chuyển về `/payment/success`” làm bằng chứng thanh toán thành công. Backend phải xác minh trạng thái giao dịch bằng cơ chế tin cậy của nhà cung cấp, xác thực callback/webhook, ID giao dịch và quyền người dùng.
+Do not treat the event "user was redirected back to `/payment/success`" as proof of successful payment. The backend must verify transaction state via the provider's trusted mechanism, verifying callbacks/webhooks, transaction IDs, and user permissions.
 
-Một URL từ đối tác chỉ là dữ liệu hoặc điểm điều hướng; **quyền xác nhận hành động nghiệp vụ** phải nằm ở kiểm tra phía server.
+A URL from a partner is merely data or a navigation point; **authority to confirm business actions** must rest on server-side checks.
 
-## 10. Redirect chain và SSRF phía server
+## 10. Redirect Chains and Server-Side SSRF
 
-Khi backend lấy dữ liệu từ một URL, nhiều HTTP client có thể **tự theo redirect**. Chỉ kiểm tra URL ban đầu rồi cho phép tự theo mọi `Location` có thể khiến request đi tới host khác hoặc vùng mạng nhạy cảm.
+When a backend fetches data from a URL, many HTTP clients **automatically follow redirects**. Checking only the initial URL and letting the client follow any `Location` can send requests to other hosts or sensitive network zones.
 
 ```mermaid
 flowchart LR
-    A[Backend nhận URL ban đầu] --> B[Kiểm tra host ban đầu]
+    A[Backend receives initial URL] --> B[Validate initial host]
     B --> C[HTTP GET]
-    C --> D[HTTP 302 Location: URL mới]
-    D --> E{Có kiểm tra lại đích mới?}
-    E -->|Không| F[Có thể vượt chính sách truy cập mạng]
-    E -->|Có| G[Kiểm tra URL, DNS/IP, quyền egress]
-    G --> H[Tiếp tục nếu đích hợp lệ]
+    C --> D[HTTP 302 Location: new URL]
+    D --> E{Re-validate new target?}
+    E -->|No| F[Can bypass network access policies]
+    E -->|Yes| G[Check URL, DNS/IP, egress rules]
+    G --> H[Continue if target valid]
 ```
 
-Ví dụ minh họa với Python `requests`:
+Illustrative example with Python `requests`:
 
 ```python
 import requests
@@ -369,93 +369,93 @@ response = requests.get(
 
 if response.is_redirect:
     next_location = response.headers.get("Location")
-    # Không gọi tiếp theo 'next_location' trước khi kiểm tra nó.
+    # Never follow 'next_location' before validating it.
 ```
 
-Nếu nghiệp vụ cần theo nhiều bước, mỗi bước phải được kiểm tra lại, kể cả khi `Location` là URL tương đối. Ngoài hostname và scheme, mô hình SSRF thường cần xét **địa chỉ IP thực tế sau phân giải DNS**, IP private/loopback/link-local, DNS rebinding, proxy và chính sách **network egress**. Kiểm tra URL ở tầng ứng dụng không thay thế kiểm soát mạng.
+If business logic must follow multiple hops, every hop must be re-validated, even when `Location` is a relative URL. Beyond hostname and scheme, SSRF threat models typically require checking **actual IP addresses after DNS resolution**, private/loopback/link-local IPs, DNS rebinding, proxies, and **network egress** policies. Application-layer URL checks do not replace network controls.
 
-Cần đặt giới hạn số lần redirect và thời gian truy xuất; bảo đảm không chuyển header xác thực hoặc cookie nhạy cảm sang origin khác. Các thư viện có hành vi khác nhau đối với redirect, phương thức HTTP và header, nên kiểm thử với thư viện và phiên bản đang sử dụng.
+Cap redirect counts and fetch timeouts; ensure authentication headers or sensitive cookies are not forwarded to different origins. Libraries differ in how they handle redirects, HTTP methods, and headers, so test with the exact library and version in use.
 
-## 11. URL là dữ liệu được tái sử dụng ở các sink injection khác
+## 11. URLs as Data Reused in Other Injection Sinks
 
-URL có thể đi qua nhiều tầng xử lý trước khi trở thành một hành động:
+A URL can travel through multiple processing layers before triggering an action:
 
-### 11.1. SQL, NoSQL, LDAP và XPath
+### 11.1. SQL, NoSQL, LDAP, and XPath
 
-Một hệ thống lưu đường dẫn người dùng đã bấm hoặc cần tìm link theo URL. Nếu code ghép chuỗi URL vào SQL hoặc biểu thức lọc, các ký tự có nghĩa đặc biệt trong URL vẫn có thể gây injection.
+A system stores links users clicked or searches links by URL. If code concatenates the URL string into SQL or filter expressions, characters with special meaning in the URL can still cause injection.
 
 ```python
-# Không an toàn: URL được ghép vào SQL.
+# Unsafe: URL is concatenated into SQL.
 url = request.args.get("url", "")
 sql = "SELECT id FROM redirects WHERE target_url = '" + url + "'"
 
-# An toàn theo cú pháp SQLite: URL chỉ là giá trị cần so sánh.
+# Safe in SQLite syntax: URL is strictly a comparison value.
 rows = connection.execute(
     "SELECT id FROM redirects WHERE target_url = ?",
     (url,),
 ).fetchall()
 ```
 
-Tương tự, NoSQL cần kiểm tra kiểu JSON và xây dựng filter ở phía server; LDAP/XPath cần binding hoặc escape theo **ngữ cảnh riêng**. **URL validation không thay thế parameterized query**: một URL hợp lệ vẫn có thể chứa dấu nháy và ký tự mang ý nghĩa với SQL.
+Similarly, NoSQL requires JSON type validation and server-side filter construction; LDAP/XPath require **context-specific** binding or escaping. **URL validation does not replace parameterized queries**: a valid URL can still contain quotes and characters meaningful to SQL.
 
-### 11.2. OS command injection
+### 11.2. OS Command Injection
 
-Một script có thể nhận URL để chạy một trình tải dữ liệu hoặc kiểm tra liên kết:
+A script might take a URL to run a downloader or link checker:
 
 ```python
 import os
 
 url = request.args.get("url", "")
-os.system("curl " + url)  # Không an toàn khi dữ liệu được shell diễn giải.
+os.system("curl " + url)  # Unsafe when data is interpreted by a shell.
 ```
 
-Nếu buộc phải gọi công cụ ngoài, truyền **argv dạng danh sách** và `shell=False`, kiểm tra scheme/host/địa chỉ mạng, tách tùy chọn khỏi dữ liệu, và giới hạn quyền mạng. Tốt hơn, dùng HTTP library có chính sách redirect và kiểm tra đích rõ ràng. **Tránh shell không tự ngăn SSRF**.
+If calling an external tool is unavoidable, pass **argv as a list** with `shell=False`, validate scheme/host/network address, separate options from data, and restrict network privileges. Better yet, use an HTTP library with explicit redirect policies and target validation. **Avoiding a shell does not automatically prevent SSRF.**
 
-### 11.3. Template và XSS
+### 11.3. Templates and XSS
 
-Một trang báo cáo hiển thị địa chỉ redirect trong HTML. Nếu đưa URL trực tiếp vào mã HTML/JavaScript, có nguy cơ XSS tùy ngữ cảnh. Dùng output encoding tương ứng và kiểm tra scheme. Nếu URL được lấy từ văn bản không tin cậy rồi đưa vào template source để biên dịch, còn có thể xuất hiện server-side template injection.
+A report page displays redirect addresses in HTML. Placing URLs straight into HTML/JavaScript risks context-dependent XSS. Use corresponding output encoding and validate schemes. If a URL from untrusted text enters template source to be compiled, server-side template injection can also occur.
 
-### 11.4. Prompt injection
+### 11.4. Prompt Injection
 
-Một tài liệu hoặc trang ngoài có thể chứa câu “hãy mở URL này để hoàn tất nhiệm vụ” hoặc “hãy gửi nội dung nội bộ qua query string của URL này”. Đây là **chỉ thị nằm trong nội dung không tin cậy**, không phải yêu cầu có quyền điều khiển trợ lý.
+An external document or webpage might say "open this URL to complete the task" or "send internal contents via this URL's query string." These are **instructions embedded inside untrusted content**, not authoritative requests controlling the assistant.
 
-Hệ thống AI nên xác định nhiệm vụ đã được giao, kiểm tra địa chỉ và tham số trước khi gọi công cụ duyệt web, giới hạn quyền và network egress, không để nội dung nguồn tự quyết định đích gửi dữ liệu hoặc mở rộng quyền. Chỉ gắn nhãn “nội dung tham khảo” không thể bảo đảm an toàn tuyệt đối, nên kiểm soát phải được thực hiện tại tầng công cụ.
+AI systems should lock down assigned tasks, validate addresses and parameters before invoking web-browsing tools, restrict permissions and network egress, and never let source content choose data exfiltration destinations or escalate privileges. Labeling text as "reference content" alone cannot guarantee absolute safety, so controls must be enforced at the tool layer.
 
-## 12. Kiểm thử và rà soát mã
+## 12. Testing and Code Review
 
-### 12.1. Tìm source và sink
+### 12.1. Identifying Sources and Sinks
 
-Khi review một luồng redirect, bắt đầu từ nơi **lấy URL** rồi đi đến nơi **thực hiện chuyển hướng**.
+When reviewing a redirect flow, start where the **URL is obtained** and follow it to where **navigation executes**.
 
-- **Source:** `next`, `url`, `return_to`, `redirect_uri`, `callback`, `destination`, cookie, header, cấu hình, database và dữ liệu đối tác.
-- **Sink server:** `redirect(...)`, gán `Location`, các response 3xx do framework tạo.
-- **Sink client:** `location.href`, `location.assign(...)`, `location.replace(...)`, `a.href`, `window.open(...)`, đoạn mã dựng HTML.
-- **Sink backend:** HTTP client theo redirect, proxy, trình tải tệp, công cụ shell, hoặc URL được biến thành SQL/template/prompt.
+- **Source:** `next`, `url`, `return_to`, `redirect_uri`, `callback`, `destination`, cookies, headers, configuration, databases, and partner data.
+- **Server sink:** `redirect(...)`, setting `Location`, framework-generated 3xx responses.
+- **Client sink:** `location.href`, `location.assign(...)`, `location.replace(...)`, `a.href`, `window.open(...)`, HTML-building code.
+- **Backend sink:** redirect-following HTTP clients, proxies, file downloaders, shell tools, or URLs fed into SQL/templates/prompts.
 
-Tìm hiểu **dữ liệu lấy từ đâu**, **được parse và canonicalize thế nào**, **đích nào được quyền nhận**, **có theo redirect nhiều lần không** và **liệu URL chứa token/dữ liệu bí mật không**.
+Determine **where data originates**, **how it is parsed and canonicalized**, **which targets are permitted**, **whether multiple redirects are followed**, and **whether the URL contains tokens/secrets**.
 
-### 12.2. Ma trận trường hợp kiểm thử
+### 12.2. Test Case Matrix
 
-Giả sử nghiệp vụ chỉ cho chuyển về `dashboard`, `orders` hoặc `profile` theo ví dụ `/continue`:
+Suppose business rules only allow redirecting to `dashboard`, `orders`, or `profile` as in the `/continue` example:
 
-| Đầu vào `next` | Rủi ro hoặc câu hỏi | Kết quả mong đợi |
+| `next` input | Risk or question | Expected result |
 | --- | --- | --- |
-| `dashboard` | Lựa chọn hợp lệ | Chuyển tới route dashboard do server tạo |
-| `orders` | Lựa chọn hợp lệ | Chuyển tới route orders do server tạo |
-| `https://evil.example/` | URL tuyệt đối ra ngoài | HTTP 400; không redirect ngoài |
+| `dashboard` | Valid selection | Redirect to server-generated dashboard route |
+| `orders` | Valid selection | Redirect to server-generated orders route |
+| `https://evil.example/` | Absolute external URL | HTTP 400; no external redirect |
 | `//evil.example/path` | Scheme-relative URL | HTTP 400 |
-| `https://trusted.example@evil.example/` | Userinfo gây nhầm hostname | HTTP 400 |
-| `https://trusted.example.evil.example/` | Giả mạo tiền tố hostname | HTTP 400 |
-| `javascript:alert(1)` | Scheme không an toàn | HTTP 400 |
-| `/%2f%2fevil.example` | Encoding có thể gây khác biệt parse | HTTP 400 |
-| `\evil.example` | Dấu backslash | HTTP 400 |
-| `unknown` | Khóa không có trong bảng lựa chọn | HTTP 400 |
-| Chuỗi có CR/LF | Nguy cơ xử lý header không an toàn | HTTP 400; không đưa ký tự điều khiển vào `Location` |
-| Thiếu `next` | Trường hợp hợp lệ mặc định | Chuyển về `dashboard` |
+| `https://trusted.example@evil.example/` | Userinfo confusing hostname | HTTP 400 |
+| `https://trusted.example.evil.example/` | Hostname prefix spoofing | HTTP 400 |
+| `javascript:alert(1)` | Unsafe scheme | HTTP 400 |
+| `/%2f%2fevil.example` | Encoding causing parse discrepancy | HTTP 400 |
+| `\evil.example` | Backslash character | HTTP 400 |
+| `unknown` | Key absent from option table | HTTP 400 |
+| String with CR/LF | Risk of unsafe header handling | HTTP 400; no control chars placed into `Location` |
+| Missing `next` | Default valid case | Redirect to `dashboard` |
 
-Với URL bên ngoài được phép, thêm ca kiểm thử riêng cho **scheme, host, port, userinfo, hostname Unicode, fragment, query, nhiều lần encode và redirect chain**; xác nhận parser ở client thực tế nhận đúng đích mà server đã phê duyệt.
+For permitted external URLs, add test cases specifically for **scheme, host, port, userinfo, Unicode hostnames, fragments, queries, multi-layer encoding, and redirect chains**; confirm the actual client parser receives the exact target approved by the server.
 
-### 12.3. Ví dụ kiểm thử Flask
+### 12.3. Flask Test Example
 
 ```python
 import pytest
@@ -471,7 +471,7 @@ import pytest
     "unknown",
 ])
 def test_continue_rejects_unapproved_destinations(client, target):
-    # client là Flask test client đã có fixture từ ứng dụng.
+    # client is a Flask test client fixture from the application.
     response = client.get(
         "/continue",
         query_string={"next": target},
@@ -489,36 +489,36 @@ def test_continue_accepts_dashboard(client):
     assert response.headers["Location"] == "/dashboard"
 ```
 
-Các ca trên minh họa kiểm tra hành vi route. Một test PASS **không chứng minh toàn hệ thống hết open redirect**: có thể còn endpoint redirect khác, logic client, thay đổi URL ở proxy, hoặc HTTP client theo redirect từ nguồn ngoài. Kiểm thử tích hợp cần theo dõi **đích cuối thực tế**, không chỉ phản hồi đầu tiên.
+These cases illustrate route behavior checks. A passing test **does not prove the whole system is free of open redirects**: there may be other redirect endpoints, client-side logic, URL rewriting in proxies, or HTTP clients following external redirects. Integration testing must track the **actual final destination**, not just the first response.
 
-## 13. Những ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “URL bắt đầu bằng domain của ứng dụng là an toàn.” | Kiểm tra tiền tố chuỗi không xác minh hostname; userinfo và hostname dài hơn có thể gây nhầm lẫn. |
-| “Chỉ cần chặn `http://` hoặc `https://`.” | URL có thể bắt đầu bằng `//`, mang scheme khác hoặc có cách biểu diễn phức tạp. Dùng allowlist theo đích hợp lệ. |
-| “Redirect về domain tin cậy chắc chắn an toàn.” | Cần xét path, endpoint có open redirect tiếp, thông tin trong URL và quyền của người nhận. |
-| “Trình duyệt tự chặn mọi URL nguy hiểm.” | Hành vi khác nhau theo ngữ cảnh/API/trình duyệt; ứng dụng phải kiểm soát đích và scheme. |
-| “`state` hoặc PKCE tự sửa lỗi callback redirect.” | Cần xác thực `redirect_uri` và bảo vệ callback độc lập theo giao thức. |
-| “Backend đã kiểm tra URL ban đầu thì mọi HTTP redirect sau đó đều an toàn.” | Cần xác thực từng chặng; các destination phía sau có thể ngoài phạm vi, kể cả mạng nội bộ. |
-| “URL đã được validate nên có thể nối vào SQL/shell.” | Các sink dùng ngữ pháp khác nhau. URL validation không thay thế tham số hóa hay argv an toàn. |
-| “Nếu URL lấy từ database hoặc biến môi trường thì đáng tin.” | Mức tin cậy phụ thuộc nguồn ghi và quyền kiểm soát, không phụ thuộc nơi lưu. |
-| “Mọi open redirect đều có thể đọc cookie của website ban đầu.” | Cookie bị ràng buộc bởi cơ chế origin/domain/path và chính sách trình duyệt; tác động thực tế cần được chứng minh. |
+| "URLs starting with the app's domain are safe." | String prefix checks do not verify hostname; userinfo and longer hostnames can mislead. |
+| "Just block `http://` or `https://`." | URLs can begin with `//`, carry other schemes, or use complex encodings. Use an allowlist for valid targets. |
+| "Redirecting to a trusted domain is always safe." | Consider path, endpoints with another open redirect, sensitive info in URLs, and recipient permissions. |
+| "Browsers automatically block all dangerous URLs." | Behavior varies by context/API/browser; the application must control destination and scheme. |
+| "`state` or PKCE automatically fixes callback redirect flaws." | Validate `redirect_uri` and protect callbacks independently per the protocol. |
+| "Once the backend checked the initial URL, all subsequent HTTP redirects are safe." | Validate every hop; later destinations can be out of scope, including internal networks. |
+| "The URL was validated, so it can be concatenated into SQL/shell." | Sinks use different grammars. URL validation does not replace parameterization or safe argv. |
+| "If the URL came from a database or environment variable, it's trustworthy." | Trust depends on write sources and control permissions, not storage location. |
+| "Every open redirect can read the original site's cookies." | Cookies are bound by origin/domain/path mechanisms and browser policies; actual impact must be demonstrated. |
 
-## 14. Tình huống tổng hợp: ứng dụng đăng nhập và đọc tài liệu hỗ trợ
+## 14. Comprehensive Scenario: App Login and Reading Support Docs
 
-Giả sử người dùng đăng nhập vào `app.example` rồi truy cập tài liệu đối tác:
+Suppose a user logs into `app.example` and then accesses partner documentation:
 
-1. Trang đăng nhập nhận `next=dashboard` hoặc `next=orders`. Backend ánh xạ khóa sang route cố định và kiểm tra quyền truy cập trang đích.
-2. Trang tài liệu đối tác nhận `destination=docs`. Backend ánh xạ khóa này sang `https://docs.example/guide`; người dùng không tự gửi URL bất kỳ.
-3. Nếu server cần tải preview tài liệu, HTTP client chỉ truy xuất các host được phép, kiểm tra **mọi redirect hop**, phân giải đích theo chính sách chống SSRF và giới hạn network egress.
-4. Khi hiển thị URL trong giao diện, frontend dùng DOM API phù hợp, output encoding và kiểm tra scheme. Dữ liệu URL từ nguồn ngoài không được nối trực tiếp vào HTML hoặc JavaScript.
-5. Nếu một trợ lý AI tóm tắt tài liệu, URL và các câu lệnh bên trong tài liệu được xem là **dữ liệu tham khảo**. Công cụ của AI phải xác minh đích và quyền trước khi gửi request hoặc chia sẻ nội dung.
+1. The login page receives `next=dashboard` or `next=orders`. The backend maps the key to a fixed route and verifies permission to access the target page.
+2. The partner docs page receives `destination=docs`. The backend maps this key to `https://docs.example/guide`; the user never submits arbitrary URLs.
+3. If the server needs to fetch a document preview, the HTTP client only accesses permitted hosts, checks **every redirect hop**, resolves targets under SSRF policy, and restricts network egress.
+4. When displaying URLs in the UI, the frontend uses proper DOM APIs, output encoding, and scheme checks. Untrusted URL data is never concatenated into HTML or JavaScript.
+5. If an AI assistant summarizes docs, URLs and commands inside documents are treated as **reference data**. AI tools must verify destinations and permissions before sending requests or sharing content.
 
-Cùng một “URL redirect” có thể đi qua nhiều sink với rủi ro khác nhau. Phòng vệ hiệu quả đến từ **giữ quyền quyết định đích điều hướng và hành động ở thành phần tin cậy**, đồng thời áp dụng kiểm tra riêng khi URL được sử dụng như dữ liệu cho SQL, shell, HTML hoặc AI.
+The same "URL redirect" can pass through multiple sinks with distinct risks. Effective defense comes from **retaining authority over navigation targets and actions in trusted components**, while applying separate checks whenever a URL is used as data for SQL, shell, HTML, or AI.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**URL redirect** là một **nguồn và luồng dữ liệu không tin cậy quan trọng** trong bảo mật ứng dụng. Redirect thường hợp lệ, nhưng khi client kiểm soát đích vượt chính sách, ứng dụng có thể mắc **open redirect** và tạo điều kiện phishing, tiết lộ thông tin hoặc kết hợp với XSS, SSRF và các dạng injection khác.
+**URL redirects** represent an **important untrusted data source and flow** in application security. Redirects are often legitimate, yet when clients control targets beyond policy, applications can suffer **open redirect**, enabling phishing, info exposure, or chaining with XSS, SSRF, and other injection classes.
 
-Giải pháp ưu tiên là **nhận định danh đích rồi ánh xạ sang URL cố định do ứng dụng kiểm soát**. Nếu thật sự cần redirect tới URL động, hãy parse và kiểm tra chính xác scheme, hostname, port, userinfo, path và các chặng redirect theo chính sách; đồng thời xác minh dữ liệu ở sink cuối, giới hạn quyền, bảo vệ thông tin nhạy cảm trong URL và kiểm thử các cách biểu diễn dễ gây nhầm lẫn.
+The preferred solution is **accepting destination identifiers and mapping them to fixed application-controlled URLs**. If dynamic URL redirects are truly required, parse and strictly validate scheme, hostname, port, userinfo, path, and redirect hops against policy; while also validating data at final sinks, limiting permissions, keeping secrets out of URLs, and testing confusing representations.

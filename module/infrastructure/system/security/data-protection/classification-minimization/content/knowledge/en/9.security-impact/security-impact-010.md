@@ -1,236 +1,236 @@
-# Aggregate impact: tác động tích lũy khi dữ liệu được gom và kết hợp
+# Aggregate impact: cumulative consequences when data is gathered and combined
 
-## 1. Aggregate impact là gì và tại sao cần đánh giá?
+## 1. What is aggregate impact and why must it be assessed?
 
-Trong chương **Tác động bảo mật**, câu hỏi quan trọng không chỉ là “một trường dữ liệu bị lộ thì hậu quả thế nào?” mà còn là **“nếu nhiều trường, nhiều bản ghi hoặc nhiều nguồn cùng bị lộ, mức độ hậu quả sẽ thay đổi ra sao?”**.
+In the **Security Impact** chapter, the critical question is not merely “what happens if one field leaks?” but also **“if multiple fields, multiple records, or multiple sources are exposed together, how does the severity of consequences change?”**
 
-**Aggregate impact** trong bài này là **tác động tổng hợp hoặc tích lũy** phát sinh từ một tập hợp dữ liệu, một hoạt động kết hợp dữ liệu hoặc một kịch bản ảnh hưởng nhiều tài sản/đối tượng. Tác động ở cấp tập hợp có thể lớn hơn đánh giá riêng lẻ từng thành phần, bởi việc gom dữ liệu làm tăng quy mô, mức chi tiết, khả năng liên kết hoặc giá trị khai thác. Cũng có trường hợp tổng hợp đúng cách làm giảm lượng thông tin nhận diện trong đầu ra.
+**Aggregate impact** in this lesson refers to the **combined or cumulative impact** arising from a dataset, a data-combining operation, or a scenario affecting multiple assets or subjects. Impact at the aggregate level can exceed individual component ratings because gathering data increases scale, granularity, linkability, or exploitability value. In other cases, proper statistical aggregation reduces identifying information in outputs.
 
-Ví dụ, ba bảng riêng chứa **mã khách hàng**, **địa chỉ giao nhận** và **lịch sử mua hàng** có thể được bảo vệ và sử dụng trong những quy trình khác nhau. Khi hệ thống phân tích ghép cả ba thành một bảng tập trung, người có quyền truy cập bảng kết quả có thể biết **một người là ai, sống ở đâu và đã mua gì**. Rủi ro phơi lộ tập dữ liệu dẫn xuất không thể hiểu đầy đủ chỉ bằng cách xem mức nhạy cảm của từng cột riêng lẻ.
+For example, three separate tables holding **customer IDs**, **delivery addresses**, and **purchase history** may be protected and used in separate workflows. When analytics joins all three into one centralized table, anyone with access to the result learns **who a person is, where they live, and what they bought**. Exposure risk for the derived dataset cannot be understood merely by inspecting individual columns' sensitivity.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, đánh giá aggregate impact hỗ trợ **kiểm kê, phân loại dữ liệu, xác định mục đích sử dụng, giới hạn thu thập và chia sẻ**, từ đó lựa chọn masking, kiểm soát truy cập, bảo vệ log/bản sao/dữ liệu thử nghiệm, retention và xóa trong toàn bộ vòng đời.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, evaluating aggregate impact supports **data inventory, classification, purpose definition, and collection and sharing limits**, guiding masking, access control, protection of logs/copies/test data, retention, and deletion across the entire lifecycle.
 
-> **Lưu ý về thuật ngữ:** “Aggregate impact” có thể được dùng để nói về **tác động của dữ liệu khi gom/kết hợp** hoặc **mức tác động chung của nhiều hậu quả bảo mật**. Bài này tập trung vào tác động của tập dữ liệu và luồng xử lý dữ liệu, đồng thời giải thích cách tổng hợp các chiều tác động khi đánh giá rủi ro. Không mặc định có một công thức tính aggregate impact duy nhất cho mọi tổ chức.
+> **Terminology note:** “Aggregate impact” can describe **the impact of data when gathered/combined** or **the overall impact tier across multiple security consequences**. This lesson focuses on dataset and data-flow impacts while explaining how to combine impact dimensions during risk evaluation. Do not assume a single universal formula exists to compute aggregate impact for every organization.
 
-### Kết quả cần đạt
+### Expected outcomes
 
-Người học có thể:
+Learners will be able to:
 
-1. Phân biệt tác động của từng phần tử dữ liệu với tác động ở cấp bộ dữ liệu và hệ thống.
-2. Nhận diện các yếu tố làm tăng tác động: quy mô, liên kết định danh, độ chi tiết, tập trung, quyền khai thác và chia sẻ.
-3. Phân biệt **gom dữ liệu nguồn** với **tạo kết quả thống kê tổng hợp**; không mặc định tổng hợp luôn an toàn hoặc luôn nguy hiểm.
-4. Đánh giá ảnh hưởng đến confidentiality, integrity và availability, nhưng không trộn impact với likelihood.
-5. Đề xuất control giảm dữ liệu và phạm vi ảnh hưởng tại data map, API, kho phân tích, log, backup, test và điểm xóa.
-6. Lập hồ sơ quyết định, kiểm tra kỹ thuật và quy trình đánh giá lại khi dữ liệu dẫn xuất thay đổi.
+1. Distinguish element-level impact from dataset-level and system-level impact.
+2. Recognize factors that raise impact: scale, identifier linkage, granularity, concentration, privileges to exploit, and sharing.
+3. Distinguish **compiling source data** from **producing aggregated statistics**; never assume aggregation is always safe or always dangerous.
+4. Assess effects on confidentiality, integrity, and availability without conflating impact with likelihood.
+5. Propose controls reducing data and blast radius across data maps, APIs, analytics stores, logs, backups, tests, and deletion points.
+6. Document decisions, technical checks, and reassessment workflows when derived data changes.
 
-## 2. Từ tác động đơn lẻ tới tác động cấp tập hợp
+## 2. From single-element impact to aggregate-level impact
 
-### 2.1. Ba cấp độ phân tích
+### 2.1. Three levels of analysis
 
-| Cấp đánh giá | Đơn vị quan sát | Câu hỏi chính | Ví dụ |
+| Analysis level | Observation unit | Core question | Example |
 | --- | --- | --- | --- |
-| **Trường/bản ghi (element/record)** | Một thuộc tính hoặc hồ sơ đơn lẻ. | Nếu thành phần này bị lộ hoặc sửa, hậu quả ra sao? | Một số điện thoại bị xem trái quyền. |
-| **Tập dữ liệu (dataset)** | Nhiều bản ghi hoặc nhiều trường đã kết hợp. | Việc nhìn thấy toàn bộ tập có tạo thông tin mới hoặc tăng quy mô ảnh hưởng không? | Tên, điện thoại, địa chỉ và đơn hàng của nhiều khách. |
-| **Liên hệ thống (system/ecosystem)** | Nhiều kho, pipeline, đối tác và bản sao. | Nếu một điểm tập trung hoặc quyền dịch vụ bị lạm dụng, phạm vi ảnh hưởng lan tới đâu? | Tài khoản phân tích đọc được nhiều dataset ở nhiều miền nghiệp vụ. |
+| **Element/record** | Single attribute or profile. | If this component leaks or is altered, what happens? | One phone number viewed without authorization. |
+| **Dataset** | Multiple records or joined fields. | Does seeing the whole set reveal new info or expand harm scale? | Names, phones, addresses, and orders of many customers. |
+| **System/ecosystem** | Multiple stores, pipelines, partners, and copies. | If a central hub or service privilege is abused, how far does impact spread? | Analytics account reads multiple datasets across business domains. |
 
-Đánh giá một trường riêng lẻ là cần thiết nhưng **chưa đủ**. Việc kết hợp có thể tạo ra thông tin mới, mở rộng số cá nhân bị ảnh hưởng hoặc khiến dữ liệu trở nên hữu ích hơn cho hành vi không được phép.
+Evaluating single fields is necessary yet **insufficient**. Combining fields can create new insights, expand affected individuals, or make data far more useful for unauthorized activity.
 
-### 2.2. Tổng tác động không phải phép cộng máy móc
+### 2.2. Total impact is not mechanical addition
 
-Không nên mặc định:
+Never assume:
 
 ~~~text
 impact(A ∪ B) = impact(A) + impact(B)
 ~~~
 
-Ký hiệu này chỉ minh họa **một giả định sai phổ biến**, không phải công thức đánh giá được đề xuất.
+This notation illustrates **a common false assumption**, not a recommended evaluation formula.
 
-- Hai bảng có nhiều bản ghi trùng nhau: cộng số dòng có thể **đếm trùng** số cá nhân bị ảnh hưởng.
-- Hai bảng có thông tin bổ trợ: ghép chúng có thể tạo **hiệu ứng khuếch đại** do nhận diện hoặc suy luận được thông tin mới.
-- Hai bản sao giống nhau ở các môi trường khác nhau: nội dung không mới nhưng số nơi phơi lộ và khả năng truy cập có thể tăng.
-- Một bảng được biến đổi thành báo cáo thống kê: số trường nhận diện ở đầu ra có thể giảm, song vẫn cần đánh giá nhóm nhỏ và truy vấn lặp.
+- Two tables sharing overlapping records: summing row counts can **double-count** affected individuals.
+- Two tables with complementary facts: joining them creates an **amplification effect** by identifying or inferring new facts.
+- Two identical copies in different environments: no new content, yet exposure points and accessibility increase.
+- One table transformed into statistical summaries: identifying fields in outputs may drop, though small groups and repeated queries still need review.
 
-**Kết luận:** tác động phải được giải thích từ **kịch bản, nội dung, quy mô thực và khả năng khai thác**, không suy ra bằng cách cộng điểm nhạy cảm của các bảng.
+**Conclusion:** impact must be explained from **scenarios, contents, real scale, and exploitability**, never inferred by adding tables' sensitivity scores.
 
-## 3. Bốn cơ chế khiến aggregate impact tăng
+## 3. Four mechanisms that increase aggregate impact
 
-### 3.1. Tăng quy mô (scale)
+### 3.1. Scale
 
-Một file chứa hồ sơ liên hệ của một người có phạm vi ảnh hưởng khác một file chứa hàng trăm nghìn người. Số đối tượng bị ảnh hưởng, số người nhận ngoài phạm vi, thời gian dữ liệu còn hiệu lực và khả năng sao chép làm thay đổi hậu quả.
+A file containing one person's contact profile has a different impact scope from one containing hundreds of thousands of people. Subject count, out-of-scope recipients, data validity windows, and copyability alter consequences.
 
-Tuy nhiên **quy mô không phải yếu tố duy nhất**: một secret có đặc quyền cao hoặc một hồ sơ cực kỳ nhạy cảm vẫn có thể có tác động nghiêm trọng dù chỉ gồm một bản ghi.
+Yet **scale is not the sole factor**: a single high-privilege secret or one ultra-sensitive profile can still carry severe impact despite being a single record.
 
-### 3.2. Liên kết để nhận diện (linkability)
+### 3.2. Linkability
 
-Một tập dữ liệu dùng mã giả có thể ít trực tiếp nhận diện người ở nơi lưu ban đầu. Nhưng nếu người nhận truy cập được bảng ánh xạ hoặc dữ liệu phụ trợ, họ có thể liên kết mã với danh tính.
+A dataset using pseudonyms may appear less directly identifying in its original store. Yet if recipients access mapping tables or auxiliary data, they can link pseudonyms to identities.
 
-Ví dụ:
+Example:
 
-| Nguồn | Trường giả định | Mức thông tin khi xét riêng |
+| Source | Hypothetical fields | Info level in isolation |
 | --- | --- | --- |
-| A – Đơn hàng | customer_ref, order_time, category | Thói quen mua theo mã tham chiếu. |
-| B – Giao nhận | customer_ref, delivery_address | Địa chỉ gắn với mã tham chiếu. |
-| C – Hồ sơ khách | customer_ref, name, phone | Định danh và liên hệ. |
-| **A + B + C** | name, phone, address, order_time, category | Một hồ sơ nhận diện kết hợp nơi ở và lịch sử giao dịch. |
+| A – Orders | customer_ref, order_time, category | Purchase habits under a reference ID. |
+| B – Delivery | customer_ref, delivery_address | Address tied to a reference ID. |
+| C – Customer Profile | customer_ref, name, phone | Identity and contact details. |
+| **A + B + C** | name, phone, address, order_time, category | An identified profile combining home address and transaction history. |
 
-**Nhãn đầu ra phải được đánh giá lại**, ngay cả khi từng nguồn đã có nhãn và control riêng. Bút danh hóa, băm hoặc thay tên bằng mã tham chiếu không tự động biến dữ liệu thành ẩn danh.
+**Output labels must be reassessed**, even when each source already carried labels and controls. Pseudonymization, hashing, or replacing names with reference IDs does not automatically render data anonymous.
 
-### 3.3. Tăng độ chi tiết hoặc sức suy luận (inference)
+### 3.3. Increased granularity or inference
 
-Kết hợp thông tin về thời gian, vị trí, hành vi và thuộc tính khác có thể cho phép suy ra thông tin không nằm trực tiếp trong bất cứ cột nào. Kết quả suy luận cần được đánh giá bằng **bối cảnh thực tế và khả năng liên kết**, không khẳng định chắc chắn sẽ nhận diện được mọi người.
+Combining time, location, behavior, and other attributes can let someone infer details absent from any individual column. Inference risk must be evaluated using **real context and linkability**, without claiming everyone will definitely be re-identified.
 
-Một thống kê theo tỉnh và tháng có thể ít chi tiết; nếu lại lọc theo một nhóm có rất ít đối tượng, người có thông tin bên ngoài đôi khi có thể suy ra đóng góp của cá nhân.
+Statistics by province and month may carry low granularity; filtering down to a tiny group can let someone with external info infer an individual's contribution.
 
-### 3.4. Tập trung quyền và bề mặt phơi lộ (concentration)
+### 3.4. Concentration of privileges and exposure surface
 
-Một kho dữ liệu tập trung làm việc truy vấn thuận tiện hơn nhưng cũng có thể tạo **điểm truy cập rộng**. Khi một tài khoản dịch vụ được phép đọc mọi bộ dữ liệu, sự cố ở tài khoản đó có thể ảnh hưởng nhiều tài sản hơn một dịch vụ chỉ đọc đúng nhóm dữ liệu cần thiết.
+A centralized data warehouse eases querying yet can create a **broad access point**. When one service account can read every dataset, compromising that account hits more assets than compromising a service restricted to one required slice.
 
-Ngoài quyền truy cập, còn cần xét **số bản sao, điểm xuất dữ liệu, backup, môi trường test, log và bên thứ ba**. Gom dữ liệu vào một kho không nhất thiết làm rủi ro tăng nếu cơ chế kiểm soát và phân tách phù hợp, nhưng phải đánh giá thay đổi phạm vi phơi lộ do kiến trúc tạo ra.
+Beyond permissions, inspect **copies, export endpoints, backups, test environments, logs, and third parties**. Consolidating data into a warehouse does not necessarily raise risk if isolation and controls fit, yet architectural shifts in exposure scope must be assessed.
 
-## 4. Cần phân biệt hai nghĩa của “aggregation”
+## 4. Distinguish two meanings of “aggregation”
 
-Trong thực tiễn, từ *aggregation* thường mô tả hai thao tác khác nhau:
+In practice, *aggregation* describes two different operations:
 
-1. **Aggregation theo nghĩa tập hợp/compilation:** thu gom nhiều bản ghi hoặc nhiều nguồn vào một nơi, có thể giữ nguyên thông tin chi tiết.
-2. **Aggregation theo nghĩa thống kê:** biến dữ liệu chi tiết thành giá trị như số lượng, tổng, tỷ lệ hoặc trung bình cho một nhóm.
+1. **Aggregation as compilation:** collecting multiple records or sources into one place, often retaining granular details.
+2. **Aggregation as statistical summarization:** turning detailed data into counts, sums, rates, or averages for a group.
 
-Hai thao tác này có tác động an ninh khác nhau.
+These two operations have different security impacts.
 
-| Khía cạnh | Gom dữ liệu chi tiết | Thống kê tổng hợp |
+| Aspect | Compiling detailed data | Statistical aggregation |
 | --- | --- | --- |
-| **Đầu ra** | Thường giữ từng người, từng giao dịch hoặc có thể truy hồi dữ liệu gốc. | Thường trả con số cho nhóm/đơn vị/khoảng thời gian. |
-| **Tác động khi bị lộ** | Có thể tăng do nhiều bản ghi, nhiều thuộc tính và khả năng liên kết. | Có thể giảm thông tin định danh, nhưng chưa chắc an toàn trước suy luận. |
-| **Rủi ro nổi bật** | Join nhiều nguồn, quyền rộng, kho tập trung và xuất hàng loạt. | Nhóm nhỏ, truy vấn lặp, chênh lệch giữa các bộ lọc, thuộc tính hiếm. |
-| **Kiểm soát quan trọng** | Giới hạn dữ liệu nhập, quyền theo cột/hàng, phân tách miền, bảo vệ bản sao. | Giới hạn mức chi tiết, kiểm tra nhóm nhỏ, hạn chế truy vấn và chia sẻ đầu ra. |
-| **Đánh giá nhãn** | Cần đánh giá độ nhạy cảm sau kết hợp. | Cần đánh giá đầu ra thực tế và khả năng liên kết theo bối cảnh. |
+| **Output** | Usually preserves individuals, transactions, or source recoverability. | Usually returns group/unit/period numbers. |
+| **Exposure impact** | Can rise due to many records, attributes, and linkability. | Can lower identifying info, yet not automatically safe against inference. |
+| **Prominent risks** | Multi-source joins, broad access, central stores, bulk exports. | Small groups, repeated queries, filter differencing, rare attributes. |
+| **Key controls** | Limit ingested data, row/column permissions, domain isolation, protect copies. | Cap granularity, check small groups, rate-limit queries, restrict output sharing. |
+| **Label review** | Reassess sensitivity post-combination. | Assess actual outputs and contextual linkability. |
 
-Vì vậy, câu “dữ liệu đã được aggregate” **không đủ** để kết luận giảm nhạy cảm. Phải biết hệ thống đang **gom dữ liệu chi tiết** hay **chỉ công bố thống kê tổng hợp**, có giữ bảng trung gian không, và ai có quyền truy cập vào từng tầng.
+Saying “the data is aggregated” is **insufficient** to conclude sensitivity dropped. Know whether the system is **compiling granular records** or **publishing statistical summaries**, whether intermediate tables remain, and who accesses each layer.
 
-## 5. Tác động tổng hợp theo CIA
+## 5. Aggregate impact across CIA
 
-Aggregate impact không chỉ liên quan đến lộ lọt dữ liệu. Khi nhiều tài sản phụ thuộc nhau, tác động tới **tính bí mật, toàn vẹn và sẵn sàng (CIA)** có thể lan rộng.
+Aggregate impact extends beyond leaks. When assets depend on one another, **confidentiality, integrity, and availability (CIA)** impacts can spread widely.
 
-| Thuộc tính | Kịch bản cấp tập hợp | Điều cần đánh giá |
+| Property | Aggregate-level scenario | What to evaluate |
 | --- | --- | --- |
-| **Confidentiality** | Hồ sơ tổng hợp tên, điện thoại, địa chỉ và lịch sử mua bị đọc trái quyền. | Số đối tượng duy nhất, độ nhạy cảm, khả năng suy luận và các kênh chia sẻ tiếp. |
-| **Integrity** | Pipeline kết hợp sai khóa khách hàng, gán giao dịch của người này cho người khác. | Quy mô hồ sơ bị sai, hậu quả của quyết định dựa trên dữ liệu sai và khả năng phát hiện/sửa. |
-| **Availability** | Kho phân tích hoặc tài khoản truy cập tập trung bị gián đoạn. | Số quy trình phụ thuộc, thời gian gián đoạn có thể chịu được và khả năng dùng nguồn thay thế. |
+| **Confidentiality** | Joined table of names, phones, addresses, and purchase history read out of scope. | Unique subject count, sensitivity, inference power, onward channels. |
+| **Integrity** | Pipeline joins on wrong customer key, attributing one person's orders to another. | Scale of corrupted profiles, bad-decision harm, detection/repair capability. |
+| **Availability** | Analytics warehouse or central access account disrupted. | Dependent workflow count, tolerable downtime, alternative sources. |
 
-Không nên **cộng ba chỉ số CIA** theo phép toán không được định nghĩa. Một tổ chức có thể xây điểm tổng hợp riêng, chẳng hạn lấy mức cao nhất có căn cứ, dùng ma trận trọng số hoặc tiêu chí ưu tiên đặc biệt; phương pháp cần được **định nghĩa, hiệu chuẩn và phê duyệt**. Báo cáo phải giữ lại đánh giá riêng theo từng thuộc tính để không mất dấu nguyên nhân.
+Do not **sum the three CIA ratings** with undefined math. An organization can build its own rollup rule—such as taking the highest substantiated tier, a weighted matrix, or priority overrides—which must be **defined, calibrated, and approved**. Reports should preserve per-property ratings so root causes stay visible.
 
-### Impact không đồng nghĩa risk
+### Impact does not equal risk
 
-- **Impact:** mức hậu quả trong một kịch bản xác định.
-- **Likelihood:** khả năng kịch bản đó xảy ra.
-- **Risk:** kết quả đánh giá tổng thể theo phương pháp tổ chức, có thể xét likelihood, impact và các yếu tố khác.
-- **Controls:** cơ chế làm giảm xác suất, khả năng khai thác, phạm vi dữ liệu bị lộ hoặc hậu quả.
+- **Impact:** consequence severity in a defined scenario.
+- **Likelihood:** probability of that scenario occurring.
+- **Risk:** overall assessment per organizational methodology, weighing likelihood, impact, and context.
+- **Controls:** mechanisms reducing probability, exploitability, exposed data scope, or consequences.
 
-Ví dụ, việc một hệ thống được bảo vệ tốt **không làm cho thông tin khách hàng tự trở nên kém nhạy cảm**. Phải ghi cả tác động tiềm tàng và hiệu quả control, không dùng điểm rủi ro còn lại để tự động hạ nhãn dữ liệu.
+For example, a well-defended system **does not make customer info inherently less sensitive**. Record both potential impact and control effectiveness; never use residual risk scores to downgrade data labels automatically.
 
-## 6. Quy trình đánh giá aggregate impact có thể lặp lại
+## 6. Repeatable aggregate impact assessment workflow
 
-### Bước 1 — Xác định tài sản và phiên bản
+### Step 1 — Identify assets and versions
 
-Chọn đúng tài sản được đánh giá: bảng nguồn, bảng join, dataset dẫn xuất, báo cáo, tệp xuất hay nhóm tài sản chung quyền truy cập. Ghi thời điểm, owner và ranh giới: có gồm bản sao, lịch sử, tệp trung gian và dữ liệu đối tác không?
+Pinpoint the asset under review: source table, joined table, derived dataset, report, export file, or shared-access group. Record timestamp, owner, and boundaries: are copies, history, intermediate files, and partner data included?
 
-### Bước 2 — Ghi mục đích và luồng xử lý
+### Step 2 — Document purpose and processing flow
 
-Vẽ từ nguồn đến điểm xử lý, nơi lưu và người nhận. Làm rõ **vì sao cần ghép dữ liệu**, dữ liệu nào đi qua từng điểm, ai xem kết quả và giữ trong bao lâu.
+Map source to processing, storage, and recipients. Clarify **why data must be combined**, which data crosses each step, who views outputs, and how long it stays.
 
-### Bước 3 — Mô tả kịch bản tác động
+### Step 3 — Describe impact scenarios
 
-Ví dụ: “Một tài khoản phân tích bị lộ quyền, từ đó đọc được bảng đã ghép gồm thông tin liên hệ và giao dịch của các khách hàng thuộc năm gần đây”. Tách kịch bản này khỏi trường hợp một người được phân quyền hợp lệ chỉ xem báo cáo tổng số theo tỉnh.
+Example: “An analytics account is compromised, letting an attacker read the joined table of customer contacts and recent-year transactions.” Keep this distinct from an authorized analyst viewing provincial summary totals.
 
-### Bước 4 — Đánh giá các cơ chế khuếch đại
+### Step 4 — Evaluate amplification drivers
 
-Xem số bản ghi **duy nhất**, khả năng nhận diện, dữ liệu nhạy cảm khi ghép, sức suy luận, số nguồn, phạm vi quyền của người nhận, thời hạn tồn tại và khả năng nhân bản.
+Examine **unique** record counts, identifiability, newly sensitive combinations, inference power, source count, recipient privilege scope, persistence duration, and replication potential.
 
-### Bước 5 — Xác định tác động theo CIA và nhóm đối tượng
+### Step 5 — Determine CIA and stakeholder impacts
 
-Đánh giá hậu quả tới cá nhân, tổ chức, đối tác, tính toàn vẹn của quyết định và quy trình phụ thuộc. Không suy đoán mức phạt hoặc nghĩa vụ pháp lý cụ thể khi chưa thẩm định bối cảnh.
+Assess harm to individuals, the organization, partners, decision integrity, and dependent workflows. Do not speculate on specific statutory fines before contextual legal verification.
 
-### Bước 6 — Đề xuất phân loại và yêu cầu xử lý
+### Step 6 — Propose classification and handling rules
 
-Đối chiếu chính sách phân loại nội bộ. Nếu đầu ra kết hợp có độ nhạy cảm cao hơn từng nguồn, cần xem lại nhãn, quyền, mục đích, phạm vi chia sẻ và lịch retention; không chỉ đổi màu nhãn trong catalog.
+Check internal classification policy. If combined outputs carry higher sensitivity than individual sources, update labels, permissions, purposes, sharing limits, and retention schedules—not just catalog tag colors.
 
-### Bước 7 — Giảm dữ liệu và áp dụng control
+### Step 7 — Minimize data and apply controls
 
-Ưu tiên **không gom dữ liệu không cần**, giới hạn phép join, dùng tổng hợp sớm, giảm thời gian giữ, kiểm soát quyền truy cập và bảo vệ bản sao. Chọn control theo rủi ro và điều kiện thực tế.
+Prefer **not gathering unneeded data**, restrict joins, aggregate early, shorten retention, tighten access, and protect copies. Select controls matching actual risk and conditions.
 
-### Bước 8 — Kiểm chứng và đặt trigger xem lại
+### Step 8 — Verify and set reassessment triggers
 
-Soát API contract, schema, truy vấn, bảng tạm, dữ liệu đầu ra, quyền và log. Rà soát lại khi thêm nguồn join, thêm trường, thay mục đích, tăng quy mô, đổi bên nhận hoặc tạo đường export mới.
+Audit API contracts, schemas, queries, temp tables, output datasets, permissions, and logs. Reassess when adding join sources, adding fields, shifting purposes, scaling volume, changing recipients, or opening new exports.
 
 ~~~mermaid
 flowchart TD
-    A["Inventory nguồn và dữ liệu dẫn xuất"] --> B["Data map: nơi gom, join, lưu và chia sẻ"]
-    B --> C["Mô tả kịch bản ảnh hưởng và ranh giới"]
-    C --> D["Đánh giá quy mô, liên kết, suy luận, quyền"]
-    D --> E["Impact theo CIA và đối tượng bị ảnh hưởng"]
-    E --> F["Phân loại đầu ra theo chính sách"]
-    F --> G["Tối thiểu hóa và thiết kế control"]
-    G --> H["Kiểm tra hành vi thực tế, lưu bằng chứng"]
-    H --> I{"Nguồn, mục đích, bên nhận hoặc quy mô đổi?"}
-    I -- "Có" --> B
-    I -- "Không" --> J["Rà soát định kỳ"]
+    A["Inventory sources and derived data"] --> B["Data map: where compiled, joined, stored, shared"]
+    B --> C["Describe impact scenario and boundaries"]
+    C --> D["Assess scale, linkage, inference, privileges"]
+    D --> E["CIA impact and affected stakeholders"]
+    E --> F["Classify outputs per policy"]
+    F --> G["Minimize and design controls"]
+    G --> H["Verify live behavior, store evidence"]
+    H --> I{"Sources, purpose, recipients, or scale changed?"}
+    I -- "Yes" --> B
+    I -- "No" --> J["Periodic review"]
     J --> I
 ~~~
 
-## 7. Mẫu phương pháp chấm mức tác động minh họa
+## 7. Illustrative impact scoring approach
 
-Tổ chức có thể xây thang **Low / Moderate / High / Critical** hoặc thang khác. Sau đây chỉ là **mô hình để thực hành ra quyết định có giải thích**, không phải chuẩn bắt buộc hay ngưỡng pháp lý.
+Organizations may adopt **Low / Moderate / High / Critical** or another scale. The table below is an **exercise model for explainable decisions**, not a mandatory standard or legal threshold.
 
-| Mức | Kết quả đánh giá định tính | Ví dụ giả định |
+| Level | Qualitative assessment outcome | Hypothetical example |
 | --- | --- | --- |
-| **Low** | Hậu quả tiết lộ hoặc sai lệch hạn chế, ít thông tin có thể bị khai thác theo kịch bản. | Thống kê đã công bố hợp lệ, không nhận diện cá nhân và không có yêu cầu bí mật đặc biệt. |
-| **Moderate** | Hậu quả hữu hình nhưng có phạm vi giới hạn và có thể khắc phục theo quy trình thường. | Một bộ tài liệu nội bộ thông thường kết hợp với thông tin hoạt động chưa công bố. |
-| **High** | Có thể tác động đáng kể tới nhiều cá nhân, hoạt động kinh doanh hoặc nghĩa vụ bảo mật. | Tập thông tin liên hệ kết hợp địa chỉ và lịch sử giao dịch của số lượng lớn khách hàng. |
-| **Critical** | Hậu quả có thể đặc biệt nghiêm trọng, lan rộng hoặc khó đảo ngược. | Tập dữ liệu cực kỳ nhạy cảm ở quy mô lớn hoặc secret đặc quyền cho phép truy cập nhiều tài sản quan trọng. |
+| **Low** | Limited leak or corruption fallout; minimal exploitable info under the scenario. | Validly published statistics, non-identifying, with no special secrecy needs. |
+| **Moderate** | Tangible consequences with bounded scope, remediable via routine procedures. | Ordinary internal docs combined with unpublished operational details. |
+| **High** | Likely significant impact on many individuals, business operations, or confidentiality duties. | Contact details joined with addresses and transaction history for many customers. |
+| **Critical** | Potentially severe, widespread, or hard-to-reverse consequences. | Large-scale ultra-sensitive dataset or privileged secret granting access to many critical assets. |
 
-### Đừng suy mức tổng hợp bằng cộng điểm
+### Do not deduce aggregate ratings by adding scores
 
-Giả sử bảng A được gắn “Moderate” và bảng B cũng “Moderate”. Không thể kết luận A+B bằng “Moderate + Moderate = High”. Cần đánh giá **thông tin mới** do join sinh ra, quyền truy cập và các bên bị ảnh hưởng.
+Suppose Table A is “Moderate” and Table B is “Moderate.” You cannot conclude A + B equals “Moderate + Moderate = High.” Evaluate **new information** created by joining, access scope, and affected parties.
 
-Ngược lại, nếu A chứa secret có quyền cao thì một dataset nhỏ chỉ gồm A cũng có thể mang impact nghiêm trọng. Một công thức điểm số không được hiệu chuẩn có thể che mất điều này.
+Conversely, if A holds high-privilege secrets, even a tiny dataset consisting solely of A can carry critical impact. An uncalibrated scoring formula can obscure this.
 
-Nếu tổ chức sử dụng **ma trận trọng số**, hãy công bố cách gán điểm, giới hạn và quy tắc xử lý trường hợp hiếm hoặc hậu quả đặc biệt lớn. Điểm nên đi kèm **giải thích bằng ngôn ngữ và chứng cứ**, không chỉ một con số.
+If using a **weighted matrix**, publish point assignments, limitations, and override rules for rare or severe consequences. Scores should accompany **plain-language rationale and evidence**, never stand alone as numbers.
 
-### Không đếm trùng khi tổng hợp quy mô
+### Do not double-count when summing scale
 
-Ví dụ A có 8.000 dòng và B có 6.000 dòng; nếu 4.000 khách hàng xuất hiện ở cả hai, tổng số khách hàng khác nhau **không phải 14.000**. Phân biệt số dòng, số định danh duy nhất, số bản ghi bị phơi lộ và số chủ thể có thể bị ảnh hưởng. Dữ liệu trùng lặp vẫn có thể làm tăng độ chi tiết hoặc tạo bản sao, nhưng không nên dùng phép cộng thô để ước tính số người.
+If A has 8,000 rows and B has 6,000 rows, and 4,000 customers appear in both, distinct customers **do not total 14,000**. Distinguish row count, unique identifier count, exposed record count, and potentially affected subjects. Duplicates can still increase detail or copy count, yet raw addition misstates headcounts.
 
-## 8. Ví dụ thực tế: ghép dữ liệu để phân tích giao hàng
+## 8. Practical example: joining data for delivery analytics
 
-Giả sử một doanh nghiệp bán hàng có ba nguồn:
+Suppose a commerce business has three sources:
 
-| Tài sản | Nội dung chính | Use case ban đầu |
+| Asset | Key contents | Initial use case |
 | --- | --- | --- |
-| **Customer Profile** | customer_ref, tên, email, số điện thoại. | Quản lý hồ sơ và liên hệ phục vụ tài khoản. |
-| **Delivery** | customer_ref, địa chỉ, tỉnh, mốc giao, trạng thái. | Thực hiện và hỗ trợ giao đơn. |
-| **Orders** | customer_ref, danh mục hàng, ngày đặt, giá trị đơn. | Quản lý giao dịch và đối soát. |
+| **Customer Profile** | customer_ref, name, email, phone. | Account management and customer contact. |
+| **Delivery** | customer_ref, address, province, delivery timestamp, status. | Order fulfillment and delivery support. |
+| **Orders** | customer_ref, item category, order date, order value. | Transaction management and reconciliation. |
 
-Nhóm phân tích muốn trả lời câu hỏi **“Tỷ lệ giao đúng hạn theo tỉnh và tháng là bao nhiêu?”**. Một thiết kế đơn giản nhưng rủi ro là sao chép ba bảng nguyên dạng, join theo customer_ref và cho toàn bộ nhóm phân tích đọc kết quả.
+Analytics wants to answer **“What is the on-time delivery rate by province and month?”** A simple yet risky design clones all three tables verbatim, joins on customer_ref, and lets the whole analytics team query the result.
 
-### 8.1. Kịch bản tác động của bảng join
+### 8.1. Impact scenario of the joined table
 
-Nếu tài khoản của kho phân tích bị truy cập trái phép, bảng dẫn xuất có thể làm lộ đồng thời **danh tính, địa điểm, thời gian, loại hàng mua và tình trạng giao hàng**. Việc kết hợp khiến người nhận biết nhiều hơn so với chỉ nhìn bảng trạng thái giao hàng.
+If an analytics warehouse account is breached, the derived table simultaneously leaks **identity, location, timing, purchased item category, and delivery status**. Combination reveals far more than reading delivery statuses alone.
 
-Đánh giá không nên chỉ ghi “3 bảng Confidential”. Phải xác định:
+Assessments must go beyond “3 Confidential tables.” Determine:
 
-- Bao nhiêu khách hàng **duy nhất** xuất hiện trong tập join?
-- Những trường nào có thể liên kết với người hoặc địa chỉ cụ thể?
-- Kho có bảng trung gian chứa dữ liệu chi tiết hay chỉ kết quả tổng hợp?
-- Ai được quyền đọc, xuất, sao chép hoặc tạo dashboard từ dữ liệu đã join?
-- Những bản sao nào xuất hiện trong bảng tạm, log, job, staging, backup?
-- Khi nào dữ liệu trung gian hết mục đích và được xử lý?
+- How many **unique** customers appear in the joined set?
+- Which fields link to concrete people or addresses?
+- Does the warehouse persist granular intermediate tables or only summaries?
+- Who can read, export, copy, or build dashboards from the joined data?
+- Which copies appear in temp tables, logs, jobs, staging, or backups?
+- When do intermediate tables lose their purpose and get cleaned up?
 
-### 8.2. Thiết kế tối thiểu hóa dựa trên câu hỏi nghiệp vụ
+### 8.2. Business-question-driven minimization design
 
-Với mục tiêu tính tỷ lệ đúng hạn theo tỉnh và tháng, trong nhiều kiến trúc chỉ cần **tỉnh, mốc thời gian, trạng thái/điều kiện đúng hạn và số đếm**. Nếu các trường đó đã tồn tại trong luồng giao nhận, có thể không cần join sang hồ sơ khách hàng hoặc lịch sử mua.
+To compute on-time rate by province and month, many architectures only need **province, timestamp, on-time flag/condition, and counts**. If those already exist in the delivery stream, joining customer profiles or purchase history is unnecessary.
 
 ~~~sql
--- Giả định bảng delivery_events đã chứa tỉnh và cờ đúng hạn.
--- SQL minh họa, cần kiểm tra định nghĩa chỉ số trong hệ thống thực.
+-- Assumes delivery_events already carries province and on-time flag.
+-- Illustrative SQL; verify exact metric definitions in live systems.
 SELECT
     delivery_province,
     delivery_month,
@@ -242,99 +242,99 @@ WHERE delivery_month BETWEEN :from_month AND :to_month
 GROUP BY delivery_province, delivery_month;
 ~~~
 
-Đầu ra có thể là:
+Output might look like:
 
 ~~~json
 {
-  "province": "Tinh A",
+  "province": "Province A",
   "month": "2026-11",
   "total_deliveries": 420,
   "on_time_deliveries": 386
 }
 ~~~
 
-**Điều kiện quan trọng:** truy vấn chỉ phù hợp khi mỗi dòng đại diện đúng đơn vị cần đếm. Nếu một đơn có nhiều sự kiện giao, phải chuẩn hóa/loại trùng theo định nghĩa nghiệp vụ để tránh đếm sai. Data minimization không cho phép làm sai tính toàn vẹn của chỉ số.
+**Critical condition:** the query is accurate only when each row represents the exact unit to count. If one order emits multiple delivery events, normalize/deduplicate per business rules to prevent miscounting. Data minimization never excuses corrupting metric integrity.
 
-### 8.3. Thống kê đầu ra vẫn phải đánh giá
+### 8.3. Aggregated outputs still require assessment
 
-Nếu một tỉnh/tháng chỉ có một đơn hoặc kết quả có thể lọc nhiều lần để cô lập một người, người nhận có thể suy luận về thông tin cá nhân. Cần đánh giá mức chi tiết báo cáo, các bộ lọc, các nguồn công khai có thể đối chiếu và quyền tải xuống.
+If a province/month has only one order, or repeated filtering can isolate a person, recipients may infer personal details. Assess report granularity, filter controls, linkable public sources, and download privileges.
 
-Biện pháp có thể cân nhắc: gộp nhóm nhỏ, giới hạn lát cắt, không hiển thị tổ hợp quá hiếm, xem xét rủi ro từ truy vấn chênh lệch và hạn chế xuất dữ liệu. Các ngưỡng tối thiểu, kỹ thuật thống kê hoặc quyền kiểm tra phải được thiết kế theo dữ liệu và chính sách cụ thể; **không có một ngưỡng nhóm nhỏ phổ quát bảo đảm ẩn danh**.
+Safeguards to consider: merging small cells, limiting slice combinations, suppressing overly rare groups, assessing differencing attacks, and restricting exports. Minimum thresholds, statistical techniques, or query checks must match specific data and policy; **no single universal small-group threshold guarantees anonymity**.
 
-### 8.4. So sánh trước/sau
+### 8.4. Before/after comparison
 
-| Khía cạnh | Sao chép và join toàn bộ | Tổng hợp sớm với dữ liệu cần thiết |
+| Aspect | Copy and join everything | Early aggregation with needed fields |
 | --- | --- | --- |
-| **Dữ liệu về khách hàng ở kho phân tích** | Có thể chứa tên, liên hệ, địa chỉ, giao dịch và lịch sử. | Có thể không cần các trường nhận diện cho chỉ số này. |
-| **Khả năng liên kết** | Cao hơn do nhiều thuộc tính chi tiết cùng xuất hiện. | Thường giảm, nhưng vẫn cần đánh giá nhóm nhỏ và bộ lọc. |
-| **Phạm vi quyền** | Người đọc bảng join có thể xem nhiều loại dữ liệu. | Người xem báo cáo chỉ được xem chỉ số cần thiết. |
-| **Số bản sao nhạy cảm** | Bản trung gian, bảng join, export và log có thể nhân dữ liệu. | Hạn chế bảng trung gian và kiểm soát retention. |
-| **Tính hữu ích** | Có nhiều khả năng phân tích ngoài mục tiêu nhưng dễ vượt mục đích. | Đáp ứng rõ câu hỏi nghiệp vụ và dễ xác minh phạm vi hơn. |
+| **Customer data in analytics warehouse** | May hold names, contacts, addresses, transactions, history. | May need zero identifying fields for this metric. |
+| **Linkability** | Higher due to many granular attributes co-occurring. | Typically lower, though small groups and filters still need review. |
+| **Permission scope** | Readers of joined tables view multiple data domains. | Report viewers see only needed metrics. |
+| **Sensitive copy count** | Intermediate tables, joins, exports, and logs multiply copies. | Limits intermediate tables and controls retention. |
+| **Utility** | Broad ad-hoc potential yet easily outgrows purpose. | Answers the business question cleanly and simplifies scope verification. |
 
-Giảm dữ liệu giúp giảm **khối lượng thông tin có thể lộ** ở đích; không khẳng định rủi ro bằng không hoặc việc xử lý đã tự động đáp ứng mọi điều kiện pháp lý.
+Reducing data shrinks the **volume of info exposable** at the destination; it does not claim zero risk or automatic compliance with every legal condition.
 
-## 9. Aggregate impact từ quyền truy cập và chuỗi phụ thuộc
+## 9. Aggregate impact from access privileges and dependency chains
 
-Một tình huống khác xảy ra khi các dịch vụ chia sẻ **một danh tính kỹ thuật hoặc quyền truy cập rất rộng**. Dù dữ liệu chưa được ghép thành bảng, một tài khoản có thể đọc nhiều nguồn.
+Another scenario occurs when services share **one technical identity or overly broad privileges**. Even without joining tables physically, one account can read across many sources.
 
 ~~~mermaid
 flowchart LR
-    C["Danh tính phân tích có quyền rộng"] --> A[("Customer Profile")]
+    C["Over-privileged analytics identity"] --> A[("Customer Profile")]
     C --> B[("Delivery")]
     C --> D[("Orders")]
     A --> J["Join / reporting workspace"]
     B --> J
     D --> J
-    J --> E["Bảng dẫn xuất"]
+    J --> E["Derived table"]
     E --> F["Dashboard / export"]
-    E -. "Bản sao" .-> G[("Backup / snapshot")]
-    J -. "Dữ liệu tạm" .-> H[("Temporary store")]
+    E -. "Copy" .-> G[("Backup / snapshot")]
+    J -. "Temp data" .-> H[("Temporary store")]
 ~~~
 
-Trong kịch bản này, aggregate impact phụ thuộc cả **blast radius** (phạm vi ảnh hưởng khi một danh tính hoặc thành phần bị lạm dụng) và **mức độ nhạy cảm của dữ liệu mà quyền đó bao phủ**.
+Here, aggregate impact depends on both **blast radius** (damage scope if one identity or component is abused) and **sensitivity of the data covered by those privileges**.
 
-Biện pháp quan trọng gồm:
+Key controls include:
 
-1. **Phân quyền theo nhiệm vụ và dataset:** tách quyền đọc nguồn chứa định danh khỏi quyền xem số liệu tổng hợp.
-2. **Danh tính dịch vụ riêng:** không mặc định dùng cùng một tài khoản có quyền toàn bộ kho cho mọi pipeline.
-3. **Kiểm soát cột, hàng và xuất dữ liệu:** giới hạn bảng/cột được truy vấn, trường trong API và quyền download.
-4. **Theo dõi biến đổi và lineage:** biết output được tạo từ nguồn nào, với mục đích và quyền nào.
-5. **Quản lý bản sao và retention:** kiểm soát bảng tạm, snapshot, backup, dữ liệu staging và tệp export.
-6. **Giám sát hành vi bất thường:** thiết kế cảnh báo truy vấn/khối lượng xuất đáng chú ý theo nhu cầu và rủi ro.
+1. **Task- and dataset-scoped permissions:** separate read rights on raw identifying sources from rights to view summaries.
+2. **Dedicated service identities:** avoid reusing one warehouse-wide account across every pipeline.
+3. **Column, row, and export controls:** restrict queryable tables/columns, API fields, and download rights.
+4. **Transformation and lineage tracking:** know which sources, purposes, and permissions produced an output.
+5. **Copy and retention governance:** control temp tables, snapshots, backups, staging datasets, and export files.
+6. **Anomaly monitoring:** configure alerts for notable query patterns or export volumes per risk and need.
 
-**Không chỉ bảo vệ nơi lưu cuối:** quyền truy cập trên công cụ ETL, notebook, môi trường phát triển và hệ thống logging có thể tạo ra đường vòng đến dữ liệu nguồn.
+**Protect beyond the final datastore:** privileges on ETL tools, notebooks, dev environments, and logging can create bypasses back to source data.
 
-## 10. Gắn aggregate impact với phân loại và data map
+## 10. Tying aggregate impact to classification and data maps
 
-### 10.1. Phân loại ở nhiều cấp
+### 10.1. Multi-level classification
 
-Tổ chức có thể gắn nhãn theo:
+Organizations can label at multiple levels:
 
-- **Trường:** số điện thoại, địa chỉ, mã đơn, secret.
-- **Bảng hoặc dataset:** tập các cột và bản ghi cùng ngữ cảnh.
-- **Output dẫn xuất:** kết quả join, tổng hợp, mô hình hoặc dashboard.
-- **Tệp export và bản sao:** file tải xuống, bản gửi đối tác, backup hoặc test.
+- **Field:** phone number, address, order ID, secret.
+- **Table or dataset:** group of columns and records in context.
+- **Derived output:** join outputs, aggregates, models, or dashboards.
+- **Exports and copies:** downloaded files, partner feeds, backups, or tests.
 
-Một cách quản trị thực tế là **kế thừa nhãn bảo vệ của nguồn làm mặc định thận trọng**, sau đó đánh giá lại dựa trên cấu trúc đầu ra và khả năng liên kết. Không hạ nhãn chỉ vì đã bỏ cột tên hoặc thay bằng mã; không giữ nhãn cao một cách máy móc khi đầu ra đã được đánh giá và phê duyệt có phạm vi công bố khác.
+A practical governance rule is **inheriting the source's protective label as a cautious default**, then re-evaluating based on output structure and linkability. Never downgrade solely because a name column was dropped or swapped for an ID; equally, avoid mechanically keeping a high tier once outputs are verified and approved for a different release scope.
 
-### 10.2. Metadata quan trọng
+### 10.2. Key metadata
 
-| Thuộc tính inventory/data map | Mục đích |
+| Inventory/data map attribute | Purpose |
 | --- | --- |
-| **asset_id / derived_asset_id** | Phân biệt nguồn và tài sản dẫn xuất. |
-| **source_assets / transformations** | Ghi lineage, phép join, lọc, làm giàu hoặc tổng hợp. |
-| **business_purpose / owner** | Xác định nhu cầu và vai trò chịu trách nhiệm. |
-| **fields / granularity / row_scope** | Ghi phạm vi dữ liệu đầu vào và đầu ra. |
-| **classification / rationale** | Ghi nhãn và lý do sau khi đánh giá tập hợp. |
-| **impact_scenario / impact_rating** | Ghi kịch bản, giả định và mức tác động. |
-| **recipients / access_policy** | Người, nhóm, dịch vụ và bên thứ ba được phép dùng. |
-| **retention / copies / deletion_points** | Theo dõi dữ liệu trung gian, log, export, backup, test và thời điểm xử lý. |
-| **evidence / reviewed_at / triggers** | Kiểm tra và thời điểm đánh giá lại. |
+| **asset_id / derived_asset_id** | Distinguish source from derived assets. |
+| **source_assets / transformations** | Record lineage, joins, filters, enrichment, or aggregation. |
+| **business_purpose / owner** | Identify business need and accountable role. |
+| **fields / granularity / row_scope** | Document input and output data scope. |
+| **classification / rationale** | Record label and justification after aggregate review. |
+| **impact_scenario / impact_rating** | Record scenario, assumptions, and impact rating. |
+| **recipients / access_policy** | Authorized people, groups, services, and third parties. |
+| **retention / copies / deletion_points** | Track intermediate data, logs, exports, backups, tests, and purge timing. |
+| **evidence / reviewed_at / triggers** | Verification checks and reassessment triggers. |
 
-### 10.3. Hồ sơ đánh giá minh họa
+### 10.3. Illustrative assessment record
 
 ~~~yaml
-# Ví dụ metadata quản trị, không tự thực thi quyền hoặc chứng minh tuân thủ.
+# Governance metadata example; does not enforce permissions or prove compliance.
 assessment_id: aggregate-impact-orders-01
 derived_asset_id: analytics.delivery_performance
 business_owner: delivery_analytics
@@ -386,116 +386,116 @@ evidence:
   - retention_job_results
 ~~~
 
-**Đọc ví dụ đúng cách:** đây là bản ghi đánh giá dự kiến, không phải policy engine. Các nhãn “pending” hay “requires_review” cố ý thể hiện thông tin chưa được phê duyệt; không được tự gán output “Public” chỉ vì có phép GROUP BY.
+**Reading the example properly:** this is a proposed assessment record, not a policy engine. Statuses like “pending” or “requires_review” intentionally mark unapproved items; never auto-label output “Public” merely because a GROUP BY ran.
 
-## 11. Control giảm tác động tích lũy trên toàn vòng đời
+## 11. Lifecycle controls to reduce cumulative impact
 
-### 11.1. Trước khi thu thập
+### 11.1. Before collection
 
-Xác định use case cụ thể và loại bỏ trường không cần. Nếu sản phẩm chỉ cần báo cáo theo tỉnh, không cần mặc định thu thêm địa chỉ cụ thể hoặc trường định danh cho mục đích báo cáo. Mọi yêu cầu thu thập mới nên được data owner đánh giá với các bên chuyên trách khi cần.
+Define the concrete use case and strip unneeded fields. If a product only needs provincial reporting, do not collect exact addresses or identifiers for reporting by default. New collection requests should be reviewed by data owners with relevant specialists when needed.
 
-### 11.2. Khi lưu và kết hợp
+### 11.2. During storage and combination
 
-Giữ các miền dữ liệu tách biệt ở mức phù hợp; đặt giới hạn quyền truy vấn, cột và hàng. Chỉ thực hiện join cần thiết; quản lý bảng ánh xạ, định danh giả và bảng tạm. Cần kiểm tra tính toàn vẹn của khóa join: join sai không chỉ làm sai kết quả mà còn có thể tiết lộ thông tin về người khác trong bản ghi đầu ra.
+Keep data domains appropriately separated; cap query, column, and row permissions. Perform only needed joins; govern mapping tables, pseudonyms, and temp tables. Verify join key integrity: a bad join not only corrupts results but can leak another person's details into output rows.
 
-### 11.3. Khi xuất dữ liệu hoặc hiển thị
+### 11.3. Upon export or display
 
-Chỉ trả DTO hoặc báo cáo phù hợp mục đích, giới hạn độ chi tiết, số bản ghi, bộ lọc và quyền export. Masking giúp giảm phơi lộ trên giao diện, nhưng **không tương đương xóa trường khỏi database**. Phải kiểm tra cả API, truy vấn, file export và log.
+Return only purpose-fit DTOs or reports, bounding granularity, row count, filters, and export rights. Masking limits UI exposure, yet **does not remove the field from the database**. Verify APIs, queries, export files, and logs alike.
 
-### 11.4. Khi chuyển cho đối tác
+### 11.4. When transferring to partners
 
-Kiểm tra bên nhận, điều kiện sử dụng, phạm vi trường/bản ghi, khả năng chia sẻ tiếp và thời hạn giữ. Bên nhận thống kê không mặc nhiên cần dữ liệu chi tiết. Với dữ liệu cá nhân hoặc dữ liệu có nghĩa vụ đặc thù, quy trình phê duyệt/căn cứ xử lý phải được thẩm định theo quy định áp dụng.
+Check recipients, usage terms, field/row scope, onward sharing, and retention limits. Statistical recipients do not inherently need granular records. For personal data or specially regulated datasets, approval workflows and processing bases must be vetted under applicable rules.
 
-### 11.5. Với log, tracing, queue và bảng tạm
+### 11.5. Logs, tracing, queues, and temp tables
 
-Quan sát hệ thống cần đủ để khắc phục lỗi nhưng tránh tạo tập dữ liệu nhạy cảm mới. Log đầy đủ request body, queue chết chứa nhiều bản sao payload, notebook lưu kết quả truy vấn hoặc bảng tạm không được dọn có thể làm tăng aggregate impact. Chỉ ghi metadata cần thiết; kiểm soát quyền, retention và cơ chế xóa.
+Observability must suffice for troubleshooting without spawning new sensitive datasets. Full request body logs, DLQs piling up payloads, notebooks caching query outputs, or uncleaned temp tables elevate aggregate impact. Log only needed metadata; govern permissions, retention, and deletion.
 
-### 11.6. Với backup và dữ liệu kiểm thử
+### 11.6. Backups and test data
 
-Backup có thể chứa toàn bộ tập dẫn xuất, kể cả khi nơi lưu chính đã giảm dữ liệu. Môi trường staging/test ưu tiên dữ liệu tổng hợp nhân tạo; nếu sử dụng dữ liệu đã khử định danh, cần đánh giá khả năng tái nhận diện và quyền truy cập. Không sao chép secret hoặc dữ liệu sản xuất thô mà không có nhu cầu/phê duyệt phù hợp.
+Backups can retain full derived sets even after primary stores are purged. Staging/test environments should prefer synthetic data; if de-identified data is used, assess re-identifiability and access rights. Never copy secrets or raw production data without valid need and approval.
 
-### 11.7. Khi hết mục đích
+### 11.7. When purpose ends
 
-Đặt retention dựa trên nhu cầu xử lý, nghĩa vụ áp dụng và chính sách đã phê duyệt. Áp dụng cho dữ liệu nguồn, dữ liệu dẫn xuất, cache, bảng tạm, export, log và backup theo cơ chế tương ứng. Với bản sao lưu không thể xóa ngay từng bản ghi, cần quy trình xử lý khi khôi phục và lịch giữ phù hợp.
+Set retention from processing needs, applicable obligations, and approved policies. Enforce across source data, derived datasets, caches, temp tables, exports, logs, and backups via fitting mechanisms. Where backups cannot delete single records immediately, enforce post-restore reconciliation and appropriate retention cycles.
 
-## 12. Kiểm thử aggregate impact và các khoảng trống thực thi
+## 12. Testing aggregate impact and enforcement gaps
 
-| Yêu cầu | Bài kiểm tra thực hành | Dấu hiệu đạt |
+| Requirement | Practical test | Pass indicator |
 | --- | --- | --- |
-| Không gom dữ liệu ngoài mục đích. | Soát schema đầu vào và truy vấn của pipeline phân tích. | Không còn cột hoặc nguồn join không cần cho báo cáo đã phê duyệt. |
-| Truy cập tập dẫn xuất đúng quyền. | Dùng tài khoản dịch vụ/nhân viên khác nhiệm vụ thử truy vấn. | Không xem được trường, bảng hoặc bản ghi ngoài quyền. |
-| Giới hạn khả năng xuất hàng loạt. | Thử export bằng vai trò thông thường, kiểm tra số trường và bản ghi. | Bị chặn hoặc chỉ nhận dữ liệu trong phạm vi được cấp. |
-| Không nhầm số dòng với số cá nhân. | Đối chiếu số bản ghi và định danh duy nhất trong dữ liệu giả. | Báo cáo quy mô ảnh hưởng không đếm trùng tùy tiện. |
-| Output tổng hợp đã được rà soát. | Thử nhóm nhỏ, bộ lọc chồng lấp và truy vấn so sánh trên dữ liệu giả. | Có giới hạn/đánh giá với trường hợp có thể suy ra cá nhân. |
-| Log không lưu dữ liệu chi tiết. | Đưa chuỗi đánh dấu vào dữ liệu thử, kiểm tra log/tracing/queue lỗi. | Không tìm thấy giá trị nhạy cảm ngoài phạm vi cho phép. |
-| Bản sao test và backup phù hợp chính sách. | Kiểm tra nguồn seed, quyền đọc, cấu hình giữ và kịch bản restore. | Không có bản sao tồn tại không rõ trách nhiệm hoặc không rõ lịch xử lý. |
-| Thêm nguồn join kích hoạt xem lại. | Mô phỏng thay đổi pipeline/schema. | Có yêu cầu đánh giá impact và phân loại đầu ra trước khi mở rộng quyền. |
+| No out-of-purpose compilation. | Inspect analytics pipeline input schemas and queries. | No unneeded columns or join sources remain for approved reports. |
+| Authorized derived access only. | Query using service/staff accounts from unrelated duties. | Cannot view out-of-scope fields, tables, or records. |
+| Bulk export limits enforced. | Attempt export with a standard role; check fields and rows. | Blocked or returns only scoped slice. |
+| Rows not confused with unique people. | Reconcile row counts vs. unique IDs using synthetic data. | Impact scale reports avoid arbitrary double-counting. |
+| Aggregated outputs reviewed. | Test small cells, overlapping filters, and differencing queries on fake data. | Protections/reviews exist where individuals could be inferred. |
+| Logs store no granular details. | Submit synthetic data with marker strings; inspect logs/traces/DLQs. | Sensitive values absent outside permitted scope. |
+| Test copies and backups match policy. | Inspect seed sources, read permissions, retention, and restore plans. | No unowned or unscheduled copies exist. |
+| New join sources trigger review. | Simulate pipeline/schema change. | Requires impact review and output reclassification before widening access. |
 
-### Cần đo điều gì?
+### What to measure?
 
-Có thể theo dõi **số dataset dẫn xuất thiếu owner**, **số tập join chưa rà soát mức nhạy cảm**, **số tài khoản có quyền đọc chéo nhiều miền**, **số export chứa trường không cần**, **số bản sao không có retention**, và **tỷ lệ thay đổi pipeline được đánh giá lại**.
+Track **derived datasets missing owners**, **joined sets lacking sensitivity review**, **accounts with cross-domain read access**, **exports containing unneeded fields**, **copies without retention**, and **share of pipeline changes re-assessed**.
 
-Chỉ số là phương tiện phát hiện vấn đề, **không phải bằng chứng tuyệt đối rằng dữ liệu không thể bị tái nhận diện hoặc hệ thống không có rủi ro**.
+Metrics are diagnostic tools, **not absolute proof that data cannot be re-identified or systems are risk-free**.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cộng điểm tác động của các bảng. | Đếm trùng hoặc bỏ sót hiệu ứng liên kết. | Đánh giá kịch bản cấp tập hợp và lý do hậu quả. |
-| Tưởng mỗi trường đều “không nhạy cảm” nên tập kết hợp an toàn. | Bỏ qua khả năng suy luận và nhận diện lại. | Đánh giá tổ hợp dữ liệu, quyền, nguồn phụ trợ. |
-| Tưởng GROUP BY luôn tạo dữ liệu ẩn danh. | Lộ thông tin từ nhóm nhỏ hoặc lọc lặp. | Đánh giá đầu ra, mức chi tiết và truy vấn theo ngữ cảnh. |
-| Coi điểm rủi ro thấp là nhãn dữ liệu thấp. | Hạ mức bảo vệ dù tác động tiềm tàng còn cao. | Ghi impact, likelihood, control và phân loại riêng. |
-| Chỉ xem số dòng. | Bỏ qua số cá nhân duy nhất, nội dung đặc biệt nhạy cảm hoặc secret. | Ghi quy mô và chất lượng dữ liệu, giảm đếm trùng. |
-| Chỉ đánh giá kho phân tích cuối. | Bảng tạm, log, retry, export, test và backup có thể chứa dữ liệu gốc. | Lập data map đầy đủ và kiểm chứng từng điểm. |
-| Chia sẻ bảng gốc “để linh hoạt phân tích sau”. | Tăng phạm vi dùng ngoài mục đích ban đầu. | Xác định câu hỏi nghiệp vụ, chỉ cấp dữ liệu cần, mở rộng có kiểm soát. |
-| Giả định masking hiển thị đã đủ. | API và database vẫn trả dữ liệu chi tiết. | Kiểm soát projection, row-scope và quyền ở tầng tin cậy. |
-| Tự động lấy nhãn của một nguồn làm nhãn cuối. | Bỏ qua đầu ra tăng nhạy cảm hoặc đã được giảm chi tiết. | Đánh giá và phê duyệt nhãn dữ liệu dẫn xuất. |
-| Không cập nhật khi đổi nguồn/đối tác. | Hồ sơ impact và quyền không còn phản ánh thực tế. | Gắn rà soát vào quy trình thay đổi và định kỳ. |
+| Adding table impact scores together. | Double-counts or misses linkage amplification. | Assess aggregate-level scenarios and consequence rationale. |
+| Thinking each field is “non-sensitive” so the joined set is safe. | Overlooks inference and re-identification. | Evaluate data combinations, permissions, and auxiliary sources. |
+| Assuming GROUP BY always creates anonymous data. | Leaks info via small groups or repeated filtering. | Assess outputs, granularity, and queries in context. |
+| Treating low risk score as low data classification. | Lowers protection despite high potential impact. | Record impact, likelihood, controls, and classification separately. |
+| Looking only at row counts. | Ignores unique individuals, ultra-sensitive fields, or secrets. | Record scale and data traits; eliminate double-counting. |
+| Assessing only the final analytics warehouse. | Temp tables, logs, retries, exports, tests, and backups still hold raw data. | Build complete data maps and check every node. |
+| Sharing raw tables “for flexible analysis later.” | Expands out-of-purpose usage. | Define business questions, grant needed slices, govern expansions. |
+| Assuming display masking suffices. | APIs and databases still return granular data. | Enforce projections, row-scoping, and permissions at trusted layers. |
+| Auto-inheriting one source's label as final label. | Misses increased sensitivity or verified coarsening. | Assess and approve derived dataset labels explicitly. |
+| Failing to update when sources/partners change. | Impact records and permissions go stale. | Wire reviews into change management and periodic cadences. |
 
-## 14. Bài tập thực hành: hai thiết kế cho một hệ thống tuyển dụng
+## 14. Practical exercise: two designs for a recruiting system
 
-**Bối cảnh.** Một hệ thống tuyển dụng có các tài sản:
+**Context.** A recruiting platform has these assets:
 
-- **Applications:** mã ứng viên, vị trí ứng tuyển, thời điểm nộp và trạng thái.
-- **Candidate Contacts:** mã ứng viên, tên, email và điện thoại.
-- **Interviews:** mã ứng viên, lịch phỏng vấn và đánh giá chuyên môn.
-- **Reports:** tổng số hồ sơ theo vị trí và trạng thái theo tháng.
+- **Applications:** candidate ID, applied role, submission time, status.
+- **Candidate Contacts:** candidate ID, name, email, phone.
+- **Interviews:** candidate ID, interview schedule, technical evaluation.
+- **Reports:** monthly application totals by role and status.
 
-Nhóm phân tích muốn đánh giá thời gian tuyển dụng và đề xuất gom toàn bộ dữ liệu vào một bảng chung cho mọi nhân viên có quyền xem dashboard. Nhóm vận hành cũng muốn sao chép bảng này sang staging để kiểm thử.
+Analytics wants to measure time-to-hire and proposes merging all data into one shared table accessible to anyone with dashboard access. Operations also wants to copy that table to staging for testing.
 
-### Yêu cầu
+### Requirements
 
-1. Phân biệt **tác động của một bản ghi ứng viên** với **tác động của bảng đã kết hợp**. Chỉ ra ít nhất ba yếu tố có thể làm tăng hậu quả khi bảng chung bị lộ.
-2. Viết kịch bản mất tính bí mật có tài sản, loại trường, người nhận trái phép, phạm vi và điều kiện cần đánh giá.
-3. Đề xuất các trường tối thiểu cho báo cáo **thời gian tuyển dụng theo vị trí và tháng**. Có cần dữ liệu liên hệ và nội dung đánh giá phỏng vấn trong báo cáo tổng hợp không?
-4. Xét rủi ro nhận diện từ thống kê khi một vị trí chỉ có rất ít ứng viên. Đề xuất hai biện pháp giảm khả năng suy luận.
-5. Thiết kế sơ đồ xử lý có nguồn, biến đổi, đầu ra, log, backup và staging; xác định owner và nơi cần đánh giá lại nhãn.
-6. Đề xuất ít nhất năm phép kiểm tra về quyền, payload, dữ liệu thử nghiệm, bản sao và retention.
-7. Nếu một nguồn được mở rộng với trường đặc biệt nhạy cảm, mô tả điều kiện kích hoạt tái đánh giá aggregate impact trước khi triển khai.
+1. Distinguish **impact of a single candidate record** from **impact of the combined table**. Identify at least three factors amplifying consequences if the shared table leaks.
+2. Write a confidentiality-loss scenario with asset, field types, unauthorized recipient, scope, and conditions needing evaluation.
+3. Propose minimum fields for the **monthly time-to-hire by role** report. Are contact details and interview evaluation notes needed in the summary report?
+4. Examine re-identification risk from statistics when a role has very few applicants. Propose two ways to curb inference.
+5. Design a processing diagram showing sources, transformations, outputs, logs, backups, and staging; identify owners and label-review points.
+6. Propose at least five tests covering permissions, payloads, test data, copies, and retention.
+7. If a source expands with an especially sensitive field, describe what triggers aggregate impact reassessment prior to launch.
 
-### Gợi ý lời giải
+### Solution hints
 
-Bảng join có thể liên kết định danh với vị trí ứng tuyển, lịch và đánh giá, làm tăng khả năng ảnh hưởng tới riêng tư, danh tiếng và sự công bằng đối với ứng viên khi bị truy cập trái phép. Phải xem **số ứng viên duy nhất**, người nhận và nội dung thực tế; không mặc định một mức tác động giống nhau cho mọi tập dữ liệu tuyển dụng.
+The joined table links identifiers to applied roles, schedules, and evaluations, elevating potential privacy, reputational, and fairness harm to candidates upon unauthorized access. Assess **unique candidate count**, recipients, and actual contents; avoid assuming one fixed impact level across all recruiting datasets.
 
-Báo cáo thời gian tuyển dụng có thể chỉ cần **mã ứng viên hoặc đơn vị đếm phù hợp, mốc thời gian, vị trí và trạng thái** tại tầng xử lý tin cậy, rồi tạo đầu ra tổng hợp. Nếu mục tiêu không yêu cầu liên hệ hoặc đánh giá chi tiết thì không nên chuyển các trường đó tới kho báo cáo. Nhóm quá nhỏ cần được đánh giá khả năng suy ra cá nhân, đồng thời giới hạn bộ lọc và quyền export. Staging nên dùng dữ liệu sinh nhân tạo hoặc dữ liệu đã được khử định danh và đánh giá phù hợp; tránh sao chép nguyên bảng có đánh giá riêng tư.
+The time-to-hire report may need only **candidate ID or suitable counting unit, timestamps, role, and status** in a trusted processing layer, outputting aggregates. Absent a clear business need, keep contacts and detailed notes out of the reporting store. Small cells need individual-inference review, alongside filter and export limits. Staging should use synthetic or appropriately de-identified and reviewed data; avoid copying tables holding private evaluations verbatim.
 
-Bài kiểm tra đại diện: tài khoản không có quyền xem hồ sơ thử truy cập API dữ liệu chi tiết; soát schema của dashboard; thử nhóm nhỏ và bộ lọc giao nhau; tìm chuỗi đánh dấu của dữ liệu giả trong log/tracing; kiểm tra quyền và lịch giữ của bản sao; xác nhận thay đổi nguồn join tạo yêu cầu đánh giá nhãn và mục đích.
+Representative tests: unprivileged account queries granular API; inspect dashboard output schemas; test small groups and intersecting filters; search logs/traces for fake marker strings; verify copy permissions and retention; verify adding join sources triggers label and purpose review.
 
-## 15. Checklist đánh giá aggregate impact
+## 15. Aggregate impact assessment checklist
 
-Trước khi phê duyệt việc gom, kết hợp hoặc chia sẻ dữ liệu dẫn xuất, hãy tự trả lời:
+Before approving data compilation, combination, or sharing of derived data, ask:
 
-1. **Tập dữ liệu nào đang được đánh giá?** Đã phân biệt nguồn, bảng join, báo cáo và bản sao chưa?
-2. **Mục đích cụ thể là gì?** Có cần toàn bộ trường, bản ghi và nguồn như đề xuất không?
-3. **Có xuất hiện thông tin mới khi liên kết?** Định danh, địa chỉ, lịch sử và thuộc tính nào trở nên suy luận được?
-4. **Đã xác định phạm vi thật?** Số dòng khác số cá nhân duy nhất; có dữ liệu trùng hay bản ghi nhiều phiên bản?
-5. **Kịch bản tác động có rõ không?** Ai tiếp cận trái quyền, qua điểm nào, với dữ liệu và hậu quả gì?
-6. **Đã đánh giá CIA và rủi ro riêng?** Có tránh cộng điểm, tránh lẫn impact với likelihood?
-7. **Nhãn đầu ra đã được owner xem lại?** Có căn cứ khi tăng hoặc giảm mức phân loại không?
-8. **Có thể tối thiểu hóa ở nguồn hay trước khi truyền không?** Có dùng thống kê đủ đáp ứng nhu cầu thay cho dữ liệu chi tiết?
-9. **Có kiểm soát nhóm nhỏ và truy vấn suy luận không?** Đã xem khả năng kết hợp với thông tin bên ngoài?
-10. **Data map có đủ điểm phụ không?** Có log, queue, bảng tạm, file xuất, backup, staging/test và các bên nhận?
-11. **Retention và xóa có theo từng bản sao không?** Có bằng chứng xử lý, ngoại lệ hợp lệ và quy trình phục hồi?
-12. **Có kế hoạch kiểm chứng và rà soát lại không?** Ai chịu trách nhiệm khi thêm trường, thêm nguồn, tăng quy mô hoặc thay mục đích?
+1. **Which dataset is being assessed?** Are sources, joined tables, reports, and copies clearly separated?
+2. **What is the concrete purpose?** Are all proposed fields, records, and sources truly needed?
+3. **Does joining reveal new info?** Which identities, addresses, histories, or attributes become inferable?
+4. **Is the true scale established?** Row counts differ from unique individuals; are there duplicates or multi-version records?
+5. **Is the impact scenario clear?** Who gets unauthorized access, via which point, to what data, and with what consequences?
+6. **Were CIA and risk evaluated separately?** Were raw score addition and conflating impact with likelihood avoided?
+7. **Did the owner review output labels?** Are upgrades or downgrades properly substantiated?
+8. **Can data be minimized at source or before transit?** Can statistics fulfill the need instead of granular records?
+9. **Are small groups and inference queries controlled?** Was combinability with external info checked?
+10. **Does the data map include secondary points?** Are logs, queues, temp tables, exports, backups, staging/tests, and recipients covered?
+11. **Do retention and deletion cover every copy?** Is there execution evidence, valid exceptions, and a restore workflow?
+12. **Is there a verification and reassessment plan?** Who owns review when fields, sources, scale, or purposes change?
 
-**Aggregate impact yêu cầu đánh giá dữ liệu trong mối quan hệ và bối cảnh sử dụng, thay vì chỉ xét từng trường hoặc cộng điểm riêng lẻ.** Việc gom và liên kết có thể làm tăng khả năng nhận diện, quy mô hậu quả và phạm vi quyền; ngược lại, tổng hợp thống kê được thiết kế cẩn thận có thể giảm dữ liệu cần phơi lộ. Kết quả đánh giá phải dẫn tới **phân loại đúng tài sản dẫn xuất, giới hạn dữ liệu và người nhận, control ở mọi điểm xử lý, retention/xóa có trách nhiệm và bằng chứng kiểm chứng** trong toàn bộ vòng đời.
+**Aggregate impact requires evaluating data in relationship and usage context, rather than assessing isolated fields or adding independent scores.** Gathering and joining can raise identifiability, consequence scale, and privilege scope; conversely, carefully designed statistical aggregation can trim exposed data. Assessments must translate into **accurate derived-asset classification, data and recipient limits, controls at every processing point, responsible retention/deletion, and verification evidence** across the entire lifecycle.

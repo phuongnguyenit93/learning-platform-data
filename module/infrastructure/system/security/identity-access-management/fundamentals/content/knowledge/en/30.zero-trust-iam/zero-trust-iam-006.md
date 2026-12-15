@@ -1,58 +1,58 @@
 # Network context
 
-## 1. Ngữ cảnh mạng là một tín hiệu của quyết định truy cập
+## 1. Network context is a signal for access decisions
 
-Trong IAM theo tư duy Zero Trust, **network context** là tập thông tin về môi trường mạng và đường kết nối liên quan đến một yêu cầu truy cập. Nó có thể gồm địa chỉ nguồn quan sát được, vùng mạng, đường đi qua VPN hoặc proxy đã quản lý, vị trí địa lý suy ra và các dấu hiệu thay đổi kết nối.
+In Zero Trust-oriented IAM, **network context** is the set of information about the network environment and connection path associated with an access request. It may include the observed source address, network zone, path through a managed VPN or proxy, inferred geolocation, and signs of connection changes.
 
-Ví dụ, cùng một người dùng có thể truy cập hệ thống từ văn phòng, qua VPN khi làm việc từ xa hoặc qua mạng di động. Một yêu cầu từ đường quản trị được tổ chức kiểm soát có ngữ cảnh khác một yêu cầu đi trực tiếp từ Internet.
+For example, the same user may access the system from an office, via VPN when working remotely, or over a mobile network. A request over an organization-controlled administrative path has a different context from one arriving directly from the Internet.
 
-Tuy nhiên, thông tin mạng không tự trả lời đầy đủ hai câu hỏi: người gọi là ai và người gọi được làm gì. Nhiều người có thể cùng xuất hiện dưới một địa chỉ IP; một thiết bị nằm trong mạng nội bộ vẫn có thể bị chiếm quyền.
+However, network details do not fully answer two questions on their own: who the caller is and what the caller is permitted to do. Multiple people can appear behind a single IP address; a device sitting inside the internal network can still be compromised.
 
-Nguyên tắc cốt lõi là:
+The core principle is:
 
-> Sử dụng ngữ cảnh mạng để bổ sung điều kiện và đánh giá rủi ro, đồng thời tiếp tục xác thực danh tính và kiểm tra quyền đối với tài nguyên.
+> Use network context to supplement conditions and assess risk, while continuing to authenticate identity and verify resource permissions.
 
-Một request từ mạng công ty không được tự động trở thành request quản trị. Ngược lại, một request từ mạng bên ngoài không nhất thiết phải bị từ chối nếu hệ thống có chính sách cho phép làm việc từ xa với đủ điều kiện.
+A request from the corporate network does not automatically become an administrative request. Conversely, a request from an external network does not necessarily have to be denied if system policy permits remote work when sufficient conditions are met.
 
-## 2. Những thành phần thường gặp của network context
+## 2. Common components of network context
 
-| Thành phần | Điều có thể hỗ trợ đánh giá | Giới hạn cần hiểu |
+| Component | What it can help evaluate | Limitations to understand |
 | --- | --- | --- |
-| Địa chỉ IP nguồn quan sát được | Kết nối đến từ địa chỉ nào tại điểm quan sát | Có thể là địa chỉ NAT, VPN hoặc proxy, không phải một người duy nhất |
-| Dải mạng hoặc vùng mạng | Kết nối có đi từ phạm vi đã quản lý không | Thành viên trong dải mạng vẫn cần xác thực và phân quyền |
-| Đường VPN hoặc cổng truy cập | Request có đi qua một đường kết nối được kiểm soát không | Việc đã vào VPN không chứng minh mọi hành động đều hợp lệ |
-| Proxy, gateway hoặc đường ingress | Request đi qua các điểm kiểm soát nào | Header về đường đi chỉ đáng tin nếu nguồn và chuỗi chuyển tiếp được bảo vệ |
-| Vị trí địa lý suy ra từ IP | Dấu hiệu tương đối về khu vực kết nối | Không phải bằng chứng chắc chắn về vị trí vật lý của con người |
-| Thay đổi địa chỉ hoặc vùng mạng | Phiên có chuyển ngữ cảnh so với trước không | Có thể do chuyển mạng hợp lệ, không nhất thiết là chiếm phiên |
-| Tín hiệu an ninh về địa chỉ nguồn | Có dấu hiệu cần xem xét thêm không | Chất lượng, độ mới và độ bao phủ của nguồn tín hiệu có giới hạn |
+| Observed source IP address | Which address the connection arrived from at the observation point | May be a NAT, VPN, or proxy address, not a single individual |
+| Network range or zone | Whether the connection originates from a managed scope | Members inside the range still require authentication and authorization |
+| VPN path or access gateway | Whether the request passed through a controlled connection path | Being on the VPN does not prove every action is valid |
+| Proxy, gateway, or ingress path | Which checkpoints the request traversed | Path headers are trustworthy only if source and forwarding chain are protected |
+| IP-inferred geolocation | Relative indicator of connection region | Not definitive proof of a person's physical location |
+| Address or network zone change | Whether the session shifted context relative to earlier | May result from legitimate network switching, not necessarily session hijacking |
+| Security intelligence on source address | Whether there are indicators warranting closer inspection | Quality, freshness, and coverage of intelligence feeds have limits |
 
-Không nên gộp tất cả thành một cờ `trustedNetwork=true` mà không giữ lại ý nghĩa và nguồn của dữ liệu. Một địa chỉ thuộc dải văn phòng và một kết nối đi qua cổng quản trị được xác thực có thể hỗ trợ những điều kiện khác nhau.
+Do not collapse everything into a single `trustedNetwork=true` flag without preserving the meaning and provenance of the data. An address in an office range and a connection passing through an authenticated administrative gateway can support different conditions.
 
-Cũng cần phân biệt ngữ cảnh mạng với ngữ cảnh thiết bị. IP trong dải doanh nghiệp không chứng minh máy đang đáp ứng chính sách bản vá, được quản lý hay do đúng người sở hữu sử dụng. Những thuộc tính đó cần nguồn kiểm chứng riêng.
+Also distinguish network context from device context. An IP in a corporate range does not prove the machine meets patch policy, is managed, or is operated by its rightful owner. Those attributes require separate verification sources.
 
-## 3. Vì sao địa chỉ IP không phải danh tính?
+## 3. Why is an IP address not an identity?
 
-### 3.1. Nhiều chủ thể cùng chia sẻ một địa chỉ
+### 3.1. Multiple principals share one address
 
-NAT, proxy và các cổng ra Internet có thể khiến nhiều người dùng hoặc workload cùng xuất hiện dưới một IP công cộng. Nếu hệ thống cấp quyền chỉ theo IP đó, quyền có thể được trao cho những chủ thể không có cùng vai trò hay nhiệm vụ.
+NAT, proxies, and Internet egress gateways can make many users or workloads appear under a single public IP. If the system grants permissions based only on that IP, privileges may be handed to principals without the same role or responsibilities.
 
-Ví dụ, đội phát triển và đội kế toán cùng đi qua một cổng mạng. Địa chỉ nguồn giống nhau không có nghĩa kỹ sư được đọc dữ liệu lương của kế toán.
+For example, the engineering team and accounting team exit through the same network gateway. Sharing a source address does not mean engineers are allowed to read accounting payroll data.
 
-### 3.2. Một chủ thể có thể xuất hiện dưới nhiều địa chỉ
+### 3.2. One principal can appear under multiple addresses
 
-Một người có thể chuyển từ Wi-Fi sang mạng di động, đổi đường VPN hoặc dùng các tuyến IPv4/IPv6 khác nhau. Dịch vụ cũng có thể thay đổi địa chỉ ra ngoài khi hạ tầng điều chỉnh.
+A person can switch from Wi-Fi to cellular, change VPN routes, or use different IPv4/IPv6 paths. Services can also change outbound addresses as infrastructure scales or adjusts.
 
-Vì vậy, buộc mọi phiên phải giữ nguyên một địa chỉ IP trong mọi hoàn cảnh có thể gây gián đoạn không cần thiết. Cách phản ứng phải phù hợp với tài nguyên và chính sách phiên, thay vì coi mọi thay đổi IP đều là tấn công.
+Therefore, forcing every session to keep the exact same IP address under all circumstances can cause unnecessary disruption. Responses should suit the resource and session policy rather than treating every IP change as an attack.
 
-### 3.3. Địa chỉ nhìn thấy phụ thuộc điểm quan sát
+### 3.3. Observed address depends on the observation point
 
-Ứng dụng sau reverse proxy thường nhìn thấy kết nối trực tiếp từ proxy. Một dịch vụ đích có thể chỉ quan sát được IP của gateway hoặc dịch vụ gọi gần nhất. Địa chỉ đó không tự đại diện cho người dùng ban đầu.
+An application behind a reverse proxy usually sees a direct connection from the proxy. A target service may only observe the IP of the gateway or nearest calling service. That address does not represent the original user by itself.
 
-Khi phân tích network context, cần nói rõ: IP được quan sát ở đâu, thuộc chặng nào và đang được dùng để đánh giá chủ thể nào.
+When analyzing network context, state clearly: where the IP was observed, which hop it belongs to, and which principal it is being used to evaluate.
 
-## 4. Thu thập ngữ cảnh mạng qua proxy một cách có kiểm soát
+## 4. Collecting network context through proxies safely
 
-Xét một đường truy cập:
+Consider an access path:
 
 ```text
 Client
@@ -61,60 +61,60 @@ Client
 Edge proxy
    |
    v
-Gateway nội bộ
+Internal gateway
    |
    v
-Ứng dụng
+Application
 ```
 
-Ứng dụng có thể cần địa chỉ kết nối ban đầu do các proxy chuyển tiếp. Các header như `Forwarded` hoặc `X-Forwarded-For` có thể chứa thông tin liên quan, nhưng tên header không tự tạo ra tính xác thực.
+The application may need the initial connection address forwarded by proxies. Headers like `Forwarded` or `X-Forwarded-For` can carry relevant details, yet header names do not create authenticity on their own.
 
-Nếu một client có thể tự gửi:
+If a client can freely send:
 
 ```http
 X-Forwarded-For: 10.20.30.40
 X-Network-Zone: corporate
 ```
 
-thì ứng dụng không được coi request đã đến từ mạng doanh nghiệp chỉ vì các giá trị đó xuất hiện.
+then the application must not treat the request as originating from the corporate network merely because those values appear.
 
-Một thiết kế cần xác định rõ:
+A design must clearly specify:
 
-1. Proxy hoặc gateway nào được phép cung cấp thông tin mạng cho ứng dụng.
-2. Kết nối giữa các điểm đó được xác minh và bảo vệ như thế nào.
-3. Header do client gửi được loại bỏ, ghi đè hoặc xử lý ra sao tại điểm vào.
-4. Các proxy hợp lệ bổ sung dữ liệu theo quy tắc nào.
-5. Thành phần nào diễn giải chuỗi chuyển tiếp và tạo ngữ cảnh chuẩn hóa cho policy engine.
-6. Người gọi có thể bỏ qua đường kiểm soát để truy cập trực tiếp ứng dụng hay không.
+1. Which proxies or gateways are authorized to supply network information to the application.
+2. How connections between those points are verified and protected.
+3. How client-sent headers are stripped, overwritten, or sanitized at entry points.
+4. By what rules valid proxies append data.
+5. Which component parses the forwarding chain and produces normalized context for the policy engine.
+6. Whether callers can bypass the inspection path to reach the application directly.
 
-Không có quy tắc “luôn lấy phần tử đầu tiên” hoặc “luôn lấy phần tử cuối cùng” đúng cho mọi kiến trúc proxy. Cách chọn địa chỉ phải phù hợp với chuỗi proxy đáng tin cậy và quy tắc xử lý header đã triển khai.
+There is no "always take the first element" or "always take the last element" rule valid for every proxy architecture. Address selection must match the trusted proxy chain and implemented header-handling rules.
 
-Nếu cho phép đường truy cập trực tiếp, nó phải có chính sách riêng phù hợp; không được để client giả mạo thông tin như thể request đã qua gateway. Nếu thiết kế yêu cầu mọi request đi qua gateway, đường truy cập trực tiếp cần được chặn bằng những kiểm soát tương ứng.
+If a direct access path is permitted, it must have its own appropriate policy; clients must not be allowed to spoof information as though the request traversed the gateway. If the design requires all requests to pass through the gateway, direct paths must be blocked by corresponding controls.
 
-Một ngữ cảnh chuẩn hóa có thể chứa:
+A normalized context might contain:
 
 ```text
-observedPeerAddress: địa chỉ của bên kết nối trực tiếp
-effectiveSourceAddress: địa chỉ nguồn đã được phân giải theo quy tắc
-networkZone: vùng được hệ thống ánh xạ
-ingressId: định danh đường vào được xác minh
-provenance: nguồn và cách xác lập thông tin
-observedAt: thời điểm quan sát
+observedPeerAddress: address of the directly connecting peer
+effectiveSourceAddress: source address resolved per rules
+networkZone: system-mapped zone
+ingressId: verified ingress path identifier
+provenance: source and how information was established
+observedAt: observation timestamp
 quality: verified | partial | unknown
 ```
 
-Đây là mô hình minh họa. Giá trị `verified` chỉ có nghĩa dữ liệu đã qua cơ chế xác minh được định nghĩa; nó không khẳng định chủ thể hoặc thiết bị hoàn toàn an toàn.
+This is an illustrative model. A `verified` value only means the data passed defined verification mechanisms; it does not assert the principal or device is completely safe.
 
-## 5. Kết hợp ngữ cảnh mạng với danh tính và quyền
+## 5. Combining network context with identity and permissions
 
-Một quyết định truy cập cần xác định chủ thể, hành động, tài nguyên và những điều kiện bắt buộc. Network context là một nhóm điều kiện trong quyết định đó.
+An access decision needs to identify principal, action, resource, and mandatory conditions. Network context is one group of conditions within that decision.
 
-Ví dụ, hệ thống quản lý tài khoản có hai thao tác:
+For instance, an account management system has two operations:
 
-- Nhân viên xem thông tin hồ sơ của mình từ môi trường làm việc được cho phép.
-- Quản trị viên thay đổi phương thức khôi phục của người khác, với điều kiện truy cập quản trị chặt hơn.
+- Employees view their own profile information from a permitted work environment.
+- Administrators change another user's recovery method, under stricter administrative access conditions.
 
-Chính sách minh họa:
+Illustrative policy:
 
 ```text
 evaluate(subject, action, resource, context):
@@ -141,102 +141,102 @@ evaluate(subject, action, resource, context):
     return DENY
 ```
 
-Trong mã giả này, `require` thất bại dẫn đến từ chối; chưa có lệnh thay đổi tài nguyên nào được thực hiện trước quyết định cho phép. Các thuộc tính mạng và thiết bị do thành phần tin cậy cung cấp, không lấy trực tiếp từ dữ liệu client tự khai báo.
+In this pseudocode, any failed `require` results in denial; no resource modification commands execute prior to an allow decision. Network and device attributes are supplied by trusted components, not taken directly from self-asserted client data.
 
-Ví dụ thể hiện một chính sách cụ thể, không phải quy định rằng mọi ứng dụng Zero Trust đều phải đi qua cùng một loại ingress. Hệ thống có thể sử dụng cách kiểm soát khác nếu đáp ứng yêu cầu bảo vệ tài nguyên.
+The example illustrates one concrete policy, not a requirement that every Zero Trust application route through the same kind of ingress. Systems can use different controls provided resource protection requirements are met.
 
-Một người không có quyền thay đổi phương thức khôi phục vẫn bị từ chối ngay cả khi đang ở đúng vùng mạng. Tương tự, làm thêm MFA không tự thay thế điều kiện bắt buộc về đường quản trị hoặc cấp một quyền nghiệp vụ còn thiếu.
+Someone lacking permission to change recovery methods is still denied even from the right network zone. Likewise, performing extra MFA does not substitute for mandatory administrative path requirements or grant missing business permissions.
 
-## 6. Phân biệt điều kiện bắt buộc và tín hiệu rủi ro
+## 6. Distinguishing mandatory conditions from risk signals
 
-Network context có thể được dùng theo hai cách khác nhau.
+Network context can be used in two distinct ways.
 
-**Điều kiện bắt buộc** là một ràng buộc mà request phải đáp ứng. Ví dụ, thao tác quản trị hạ tầng chỉ được thực hiện qua đường quản trị được kiểm soát. Nếu không chứng minh được điều kiện này, hệ thống từ chối theo chính sách.
+A **mandatory condition** is a constraint the request must satisfy. For example, infrastructure administration operations may only be performed over a controlled administrative path. If this condition cannot be proven, the system denies per policy.
 
-**Tín hiệu rủi ro** hỗ trợ đánh giá nhưng không tự quyết định mọi thứ. Ví dụ, đăng nhập từ một vùng địa lý chưa từng thấy có thể dẫn đến xác minh bổ sung, giới hạn phiên hoặc đánh giá thêm.
+A **risk signal** assists evaluation without deciding everything on its own. For example, logging in from a previously unseen geographic region may lead to additional verification, session restrictions, or further evaluation.
 
-| Tình huống | Cách diễn giải phù hợp | Phản ứng có thể được thiết kế |
+| Scenario | Appropriate interpretation | Possible designed response |
 | --- | --- | --- |
-| Request quản trị bỏ qua đường vào bắt buộc | Vi phạm một điều kiện truy cập | Từ chối |
-| IP thay đổi sau khi người dùng chuyển Wi-Fi sang di động | Ngữ cảnh thay đổi, chưa đủ kết luận bị chiếm phiên | Đánh giá lại theo mức nhạy cảm của phiên và hành động |
-| Vị trí suy ra từ IP khác khu vực quen thuộc | Tín hiệu cần xem xét cùng các bằng chứng khác | Xác minh thêm hoặc giới hạn truy cập theo chính sách |
-| Tín hiệu mạng thiếu nguồn xác minh | Chưa có bằng chứng đáng tin về ngữ cảnh cần kiểm tra | Áp dụng quy tắc thiếu dữ liệu, không tự coi là đạt |
-| IP thuộc dải văn phòng nhưng tài khoản đã bị khóa | Mạng không bù được trạng thái tài khoản | Từ chối |
+| Admin request bypasses mandatory ingress path | Violates an access condition | Deny |
+| IP changes after user switches from Wi-Fi to cellular | Context shifted; insufficient to conclude session hijacking | Re-evaluate per session and action sensitivity |
+| IP-inferred location differs from familiar region | Signal to inspect alongside other evidence | Request additional verification or restrict access per policy |
+| Network signal lacks verified source | No trustworthy evidence for the context under check | Apply missing-data rule; do not treat as passed |
+| IP in office range, yet account is locked | Network cannot compensate for account state | Deny |
 
-Một điểm rủi ro thấp không nên vô hiệu hóa điều kiện bắt buộc. Nếu chính sách cấm truy cập tài nguyên ngoài tenant, địa chỉ mạng thuận lợi không tạo ra ngoại lệ liên tenant.
+A low risk score should not disable mandatory conditions. If policy forbids cross-tenant resource access, a favorable network address does not create a cross-tenant exception.
 
-Ngược lại, cần tránh tăng mức độ chắc chắn quá mức từ một tín hiệu yếu. Vị trí IP có thể phản ánh điểm thoát của VPN hoặc proxy. Một cảnh báo di chuyển bất thường cần được diễn giải trong bối cảnh đó, thay vì được xem là bằng chứng tuyệt đối về vị trí người dùng.
+Conversely, avoid overstating certainty from a weak signal. An IP location may reflect a VPN or proxy exit node. An impossible-travel alert should be interpreted in that context rather than treated as absolute proof of physical user location.
 
-## 7. VPN, mạng nội bộ và phân đoạn mạng có vai trò gì?
+## 7. What roles do VPN, internal networks, and segmentation play?
 
-### 7.1. VPN kiểm soát một đường kết nối
+### 7.1. VPN controls a connection path
 
-VPN có thể giúp bảo vệ đường truyền và kiểm soát việc kết nối vào một phạm vi mạng. Nó không tự thay thế việc kiểm tra quyền ở ứng dụng.
+A VPN can help protect transport and control connectivity into a network perimeter. It does not replace permission checks at the application.
 
-Nếu người dùng được vào VPN để truy cập ứng dụng nhân sự, điều đó không có nghĩa họ được đọc dữ liệu cơ sở hạ tầng hoặc gọi API quản trị danh tính. Tài nguyên vẫn phải kiểm tra bằng chứng xác thực và quyền cần thiết.
+If a user is granted VPN access to reach an HR application, that does not mean they may read infrastructure data or call identity administration APIs. Resources must still verify authentication evidence and required permissions.
 
-Một tài khoản VPN bị chiếm, một endpoint bị xâm nhập hoặc một cấu hình quyền quá rộng có thể tạo đường đi vào hệ thống. Vì vậy, không biến “đã kết nối VPN” thành trạng thái tin cậy toàn cục.
+A compromised VPN account, an infected endpoint, or overly broad permission rules can still open paths into the system. Therefore, never turn "connected to VPN" into a global trusted state.
 
-### 7.2. Mạng nội bộ là phạm vi vận hành, không phải chứng nhận danh tính
+### 7.2. Internal network is an operational scope, not an identity credential
 
-Trong mạng nội bộ có thể tồn tại nhân viên, khách, thiết bị dùng chung, máy thử nghiệm và workload. Các nhóm này không có cùng nhu cầu truy cập.
+Inside an internal network there may be employees, guests, shared machines, staging boxes, and workloads. These groups do not share the same access needs.
 
-Cho phép mọi kết nối nội bộ bỏ xác thực hoặc dùng chung một vai trò rộng làm mất khả năng phân biệt chủ thể. Việc ghi log cũng trở nên kém hữu ích nếu hệ thống chỉ biết “một IP nội bộ đã làm”.
+Allowing all internal connections to skip authentication or share one broad role destroys the ability to distinguish principals. Logging also becomes far less useful if the system only knows "some internal IP did it."
 
-### 7.3. Phân đoạn mạng bổ trợ cho IAM
+### 7.3. Network segmentation complements IAM
 
-Phân đoạn mạng giúp giới hạn các kết nối có thể đến tài nguyên. IAM tiếp tục giới hạn chủ thể và hành động được phép sau khi kết nối đã tới nơi.
+Network segmentation helps limit which connections can reach a resource. IAM continues limiting which principals and actions are allowed once the connection arrives.
 
-Ví dụ, một service báo cáo được phép kết nối tới API dữ liệu nhưng chỉ được đọc một tập dữ liệu nhất định. Chính sách mạng không nhất thiết diễn đạt được mọi điều kiện nghiệp vụ đó; service đích vẫn phải thực thi quyền.
+For example, a reporting service is allowed to connect to a data API, yet may only read a specific dataset. Network policies cannot necessarily express all those business conditions; the target service must still enforce permissions.
 
-Hai lớp cùng có ích: giảm đường tiếp cận không cần thiết và giới hạn tác vụ có thể thực hiện trên đường tiếp cận hợp lệ.
+Both layers add value: reducing unnecessary reachability and limiting operations executable over valid connectivity paths.
 
-## 8. Ngữ cảnh mạng trong giao tiếp giữa các workload
+## 8. Network context in workload-to-workload communication
 
-Với service-to-service, địa chỉ IP của workload có thể thay đổi do khởi động lại, mở rộng hoặc thay đổi hạ tầng. Nhiều workload cũng có thể dùng chung một địa chỉ ra ngoài.
+In service-to-service communication, workload IP addresses can change due to restarts, scaling, or infrastructure updates. Many workloads can also share the same outbound address.
 
-Do đó, một chính sách chỉ cho phép theo IP thường không biểu diễn đầy đủ danh tính và trách nhiệm của workload. Cần xác thực workload bằng cơ chế phù hợp với nền tảng, rồi cấp quyền theo chức năng và tài nguyên.
+Consequently, an IP-only allowlist rarely captures workload identity and responsibility adequately. Workloads must be authenticated with platform-appropriate mechanisms, then granted permissions by function and resource.
 
-Ví dụ, API thanh toán nhận request từ một gateway nội bộ. Gateway đã xác thực không có nghĩa mọi request phía sau được phép hoàn tiền. API còn cần biết danh tính thực thi, mô hình ủy quyền và quyền đối với giao dịch đích.
+For example, a payments API receives requests from an internal gateway. An authenticated gateway does not mean every backend request is authorized to issue refunds. The API still needs to know the executing identity, delegation model, and permissions for the target transaction.
 
-Nếu gateway chuyển thông tin về người dùng gốc hoặc mạng gốc, dữ liệu đó phải được bảo vệ và có ý nghĩa được định nghĩa rõ. Service không nên trộn IP của gateway với IP của người dùng rồi coi chúng là cùng một bằng chứng.
+If the gateway forwards information about the original user or original network, that data must be protected and have clearly defined semantics. Services should not mix the gateway's IP with the user's IP and treat them as identical evidence.
 
-Ngữ cảnh mạng vẫn có thể làm điều kiện bổ sung: đúng môi trường, đúng đường kết nối, đúng vùng dịch vụ. Nó không nên thay thế vai trò của danh tính workload hoặc tạo quyền rộng chỉ vì hai service ở cùng cụm.
+Network context can still serve as a supplementary condition: right environment, right connection path, right service zone. It should not replace workload identity or grant broad permissions simply because two services run in the same cluster.
 
-## 9. Độ mới, cache và thay đổi trong phiên
+## 9. Freshness, caches, and in-session changes
 
-Ngữ cảnh mạng là dữ liệu có thể thay đổi. Thông tin quan sát ở lúc đăng nhập không nhất thiết mô tả đúng kết nối khi thực hiện một tác vụ nhạy cảm nhiều giờ sau đó.
+Network context is mutable data. Information observed at login does not necessarily describe the connection when performing a sensitive task hours later.
 
-Cần xác định:
+It is necessary to determine:
 
-- Những thuộc tính nào được quan sát lại trên mỗi request hoặc mỗi kết nối.
-- Những thuộc tính nào được kế thừa từ phiên và có hiệu lực bao lâu.
-- Sự kiện thay đổi nào dẫn đến đánh giá lại hoặc yêu cầu xác thực bổ sung.
-- Với phiên dài hoặc kết nối liên tục, cơ chế nào phát hiện và xử lý thay đổi liên quan.
+- Which attributes are re-observed on every request or connection.
+- Which attributes are inherited from the session and for how long they remain valid.
+- Which change events trigger re-evaluation or additional authentication.
+- For long-lived sessions or persistent connections, which mechanism detects and handles relevant changes.
 
-Không nên chỉ ghi một cờ “đăng nhập từ văn phòng” vào phiên rồi dùng cờ đó cho mọi tác vụ về sau. Nếu quyền quản trị phụ thuộc đường vào hiện tại, phải có cách xác minh điều kiện tại thời điểm chính sách yêu cầu.
+Do not simply store an "in-office login" flag on the session and rely on it for all future tasks. If administrative privileges depend on the current ingress path, there must be a way to verify that condition at the moment policy requires it.
 
-Cache quyết định phân quyền cũng cần tính đến ngữ cảnh ảnh hưởng quyết định. Một kết quả cho phép khi request đi qua đường quản trị không nên được tái sử dụng cho request đi qua đường khác chỉ vì cùng người dùng và API.
+Authorization decision caches must also account for contexts affecting the decision. An allow result for a request over an administrative path should not be reused for a request over another path simply because it shares the same user and API.
 
-Khi ngữ cảnh không còn đáp ứng, phản ứng có thể là từ chối tác vụ, giảm phạm vi, xác minh lại hoặc kết thúc phiên tùy thiết kế. Cần hiểu khả năng thực tế của hệ thống: thay đổi một chính sách không tự bảo đảm mọi kết nối và token đang tồn tại bị vô hiệu hóa ngay lập tức.
+When context no longer satisfies requirements, the response may be rejecting the operation, narrowing scope, re-verifying, or terminating the session depending on design. Understand actual system capabilities: changing a policy does not automatically guarantee all existing connections and tokens are invalidated instantaneously.
 
-## 10. Cấu hình dải mạng và xử lý dữ liệu không xác định
+## 10. Configuring network ranges and handling unknown data
 
-Một danh sách dải mạng cần có người sở hữu, mục đích, phạm vi áp dụng và quy trình thay đổi. Dải dùng cho văn phòng không nên mặc nhiên được dùng cho mọi tác vụ quản trị.
+A network range list needs an owner, purpose, applicability scope, and change process. An office range should not automatically be permitted for every administrative task.
 
-Khi đánh giá địa chỉ thuộc dải, cần phân tích và so sánh địa chỉ mạng bằng thư viện phù hợp, xử lý rõ IPv4, IPv6 và các biểu diễn được hệ thống hỗ trợ. Không dùng phép kiểm tra chuỗi đơn giản như `startsWith("10.")` để thay thế logic chính sách mạng.
+When evaluating whether an address belongs to a range, parse and compare network addresses using proper libraries, explicitly handling IPv4, IPv6, and system-supported representations. Do not use simple string checks like `startsWith("10.")` in place of network policy logic.
 
-Cần kiểm tra cả đường truy cập được hỗ trợ thực tế. Nếu ứng dụng có IPv4 và IPv6, một chính sách chỉ được xác minh trên một đường có thể để đường còn lại hoạt động ngoài dự kiến.
+Check all actually supported access paths. If an application supports both IPv4 and IPv6, a policy verified on only one path can leave the other operating unexpectedly.
 
-Nếu bộ phân giải IP, nguồn vị trí hoặc kho cấu hình gặp lỗi, hệ thống phải áp dụng quy tắc đã định nghĩa. `unknown` khác với “đã chứng minh nằm ngoài dải” và cũng khác với “đã chứng minh nằm trong dải”.
+If the IP resolver, geolocation source, or configuration store fails, the system must apply defined rules. `unknown` differs from "proven outside the range" and also differs from "proven inside the range."
 
-Với điều kiện mạng bắt buộc cho tác vụ nhạy cảm, không xác minh được điều kiện không được âm thầm biến thành cho phép. Nếu có chế độ suy giảm hoặc truy cập khẩn cấp, phạm vi, thời hạn, người được sử dụng và việc giám sát phải được thiết kế riêng.
+For mandatory network conditions on sensitive tasks, an unverifiable condition must not silently turn into allow. If degraded or emergency access modes exist, their scope, duration, authorized operators, and monitoring must be separately designed.
 
-## 11. Ghi nhận và kiểm chứng network context
+## 11. Logging and verifying network context
 
-Nhật ký nên giúp giải thích được quyết định: chủ thể nào, hành động nào, tài nguyên nào, ngữ cảnh mạng được xác lập từ đâu và điều kiện nào đã được áp dụng.
+Logs should help explain decisions: which principal, which action, which resource, where network context was established from, and which conditions were applied.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -252,23 +252,23 @@ Một sự kiện minh họa:
 }
 ```
 
-Ví dụ cố ý cho thấy một request có ngữ cảnh mạng phù hợp vẫn có thể bị từ chối vì thiếu quyền. Chỉ log địa chỉ IP hoặc chỉ log “mạng tin cậy” sẽ khó giải thích được kết quả này.
+The example intentionally shows that a request with compliant network context can still be denied for lacking permissions. Logging only IP addresses or only "trusted network" makes it difficult to explain this result.
 
-Thông tin mạng có thể phản ánh hoạt động và vị trí tương đối của người dùng. Cần giới hạn người được đọc, mục đích và thời gian lưu phù hợp. Không đưa mật khẩu, token hoặc dữ liệu bí mật không cần thiết vào log để phục vụ phân tích mạng.
+Network details can reflect user activity and relative location. Restrict who can read logs, usage purposes, and retention windows appropriately. Do not include passwords, tokens, or unnecessary secrets in logs for network analysis.
 
-Các tình huống kiểm chứng quan trọng gồm:
+Important verification scenarios include:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Client tự khai IP nội bộ trong header chuyển tiếp | Không thể giả ngữ cảnh mạng được tin cậy |
-| Request cố truy cập trực tiếp ứng dụng phía sau gateway | Bị chặn hoặc chịu chính sách riêng đúng thiết kế |
-| Người dùng hợp lệ nhưng thiếu quyền, đi từ văn phòng | Không được cấp thêm quyền chỉ vì vị trí mạng |
-| Nhiều người cùng IP NAT | Quyết định và nhật ký vẫn gắn đúng danh tính |
-| Người dùng chuyển Wi-Fi sang mạng di động | Phản ứng theo chính sách, không mặc định mọi thay đổi là chiếm phiên |
-| Proxy hoặc VPN thay đổi điểm thoát | Vị trí IP được diễn giải với giới hạn của đường kết nối |
-| Request chuyển từ đường quản trị sang đường thường | Không tái sử dụng quyết định cho phép với ngữ cảnh cũ |
-| IPv4 được kiểm soát nhưng ứng dụng còn IPv6 | Không tồn tại đường truy cập ngoài chính sách dự kiến |
-| Nguồn tín hiệu mạng lỗi hoặc quá cũ | Không tự đánh dấu điều kiện bắt buộc là đã đạt |
-| Workload cùng mạng gọi một API không được cấp quyền | Bị từ chối tại điểm thực thi quyền |
+| Client self-declares internal IP in forwarding headers | Cannot spoof trusted network context |
+| Request attempts direct access to app behind gateway | Blocked or subjected to separate policy per design |
+| Valid user lacking permission connects from office | Not granted extra permissions solely due to network location |
+| Multiple users share one NAT IP | Decisions and logs still bind to exact identities |
+| User switches from Wi-Fi to cellular | Responds per policy; does not assume every change is session hijacking |
+| Proxy or VPN changes exit node | IP location interpreted within connection-path limits |
+| Request switches from admin ingress to standard path | Does not reuse allow decision with old context |
+| IPv4 controlled while app still exposes IPv6 | No access path exists outside intended policy |
+| Network signal source fails or is stale | Mandatory condition is not self-marked as satisfied |
+| Workload on same network calls unauthorized API | Denied at permission enforcement point |
 
-Network context có giá trị khi được thu thập đúng nguồn, diễn giải đúng giới hạn và kết hợp với danh tính, quyền cùng trạng thái phiên. Trong Zero Trust, mạng giúp mô tả điều kiện của truy cập; quyết định cuối cùng vẫn phải gắn với chủ thể, hành động và tài nguyên cụ thể.
+Network context adds value when collected from proper sources, interpreted within its real limits, and combined with identity, permissions, and session state. In Zero Trust, the network helps describe access conditions; final decisions must still bind to a specific principal, action, and resource.

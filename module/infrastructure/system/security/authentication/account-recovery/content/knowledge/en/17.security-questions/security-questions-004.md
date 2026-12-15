@@ -1,69 +1,69 @@
-# Question answer storage — Lưu trữ câu trả lời câu hỏi bảo mật
+# Question Answer Storage
 
-## 1. Mục tiêu và giới hạn sử dụng
+## 1. Objectives and Usage Limits
 
-Trong chương **Security Questions** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, bài học này giải thích cách bảo vệ câu trả lời câu hỏi bảo mật đang tồn tại trong hệ thống kế thừa. Trọng tâm là dữ liệu lưu ở đâu, được biến đổi thế nào, được xác minh ra sao và cần xử lý gì khi đổi thuật toán hoặc lộ dữ liệu.
+In the **Security Questions** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, this lesson explains how to protect security question answers that already exist in legacy systems. The focus is on where data is stored, how it is transformed, how it is verified, and what must be handled when changing algorithms or facing data exposure.
 
-Câu trả lời như tên trường học, nơi sinh hay tên thú cưng có thể đồng thời là dữ liệu cá nhân và giá trị được dùng lại ở nhiều dịch vụ. Thiết kế lưu trữ cần giảm thiệt hại khi cơ sở dữ liệu bị lấy cắp, nhưng không thể làm một thông tin dễ đoán trở thành bằng chứng mạnh.
+Answers such as school name, birthplace, or pet name can simultaneously be personal data and values reused across many services. Storage design needs to reduce damage if the database is stolen, yet cannot turn easily guessable information into strong evidence.
 
-OWASP định vị hướng dẫn về security questions cho mục đích kế thừa và cảnh báo về việc dùng chúng làm yếu tố xác thực. NIST SP 800-63B-4 cũng quy định không yêu cầu KBA hoặc câu hỏi bảo mật khi người dùng chọn mật khẩu. Không nên diễn giải việc lưu trữ đúng kỹ thuật thành sự chấp thuận dùng câu hỏi bảo mật để khôi phục MFA hoặc passkey. [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html), [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver)
+OWASP positions its security questions guidance for legacy purposes and warns against using them as authentication factors. NIST SP 800-63B-4 also specifies not requiring KBA or security questions when users select passwords. Technically sound storage must not be interpreted as endorsement of using security questions to recover MFA or passkeys. [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html), [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver)
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt băm, salt, pepper và mã hóa trong lưu trữ câu trả lời.
-- Thiết kế bản ghi verifier có phiên bản, không giữ câu trả lời đọc được.
-- Xử lý Unicode và tiếng Việt nhất quán giữa lúc ghi và lúc đối chiếu.
-- Giới hạn dò đoán trực tuyến và giảm khả năng dò ngoại tuyến.
-- Nâng cấp, xoay khóa, thu hồi và loại bỏ dữ liệu kế thừa có kiểm soát.
+- Distinguish hashing, salting, peppering, and encryption in answer storage.
+- Design versioned verifier records without retaining readable answers.
+- Handle Unicode and Vietnamese consistently between write time and verification time.
+- Limit online guessing and reduce offline cracking capability.
+- Upgrade, rotate keys, revoke, and retire legacy data under control.
 
-Các schema, luồng và mã Java dưới đây là **thiết kế tham khảo cho hệ thống kế thừa**, không phải đề xuất thêm câu hỏi bảo mật vào sản phẩm mới. Kết quả khớp câu trả lời chỉ được coi là một quan sát bị giới hạn bởi chính sách; nó không tự cấp token reset, không tắt MFA và không tạo session ứng dụng.
+The schemas, flows, and Java code below are **reference designs for legacy systems**, not a proposal to add security questions to new products. An answer match is treated only as a policy-bounded observation; it does not automatically issue a reset token, disable MFA, or create an application session.
 
-## 2. Dữ liệu cần bảo vệ và mô hình đe dọa
+## 2. Data to Protect and Threat Model
 
-### 2.1. Câu trả lời có ít giá trị khả dĩ hơn người thiết kế nghĩ
+### 2.1. Answers Have Fewer Possible Values Than Designers Think
 
-Giả sử câu hỏi hỏi tháng sinh và chỉ chấp nhận số từ 1 đến 12. Với phân bố đồng đều giả định, không gian đáp án chỉ có 12 phần tử, tương đương khoảng log2(12) = 3,58 bit. Thực tế phân bố và thông tin phụ trợ có thể khiến việc đoán còn dễ hơn.
+Suppose a question asks for birth month and accepts only numbers 1 through 12. Under a hypothetical uniform distribution, the answer space has only 12 elements, equivalent to roughly log2(12) = 3.58 bits. Actual distributions and auxiliary information can make guessing even easier.
 
-Salt ngẫu nhiên dài không làm đáp án có thêm entropy. Kẻ tấn công lấy được verifier có thể thử lần lượt 12 ứng viên cho từng bản ghi, nếu họ có đủ vật liệu để tính lại verifier.
+A long random salt does not add entropy to the answer. An attacker who obtains the verifier can test all 12 candidates sequentially for each record if they have enough material to recompute the verifier.
 
-Ngay cả câu trả lời dài cũng có thể dễ đoán khi xuất hiện trên mạng xã hội hoặc trong một vụ lộ dữ liệu khác. Độ dài chuỗi không đồng nghĩa với lượng bí mật thực tế.
+Even long answers can be easy to guess if they appear on social media or in another data breach. String length is not synonymous with actual secret entropy.
 
-### 2.2. Các ranh giới tin cậy
+### 2.2. Trust Boundaries
 
-| Tình huống | Dữ liệu hoặc khả năng bị lộ | Mục tiêu của thiết kế lưu trữ |
+| Scenario | Exposed data or capability | Objective of storage design |
 | --- | --- | --- |
-| Chỉ bị đọc trộm cơ sở dữ liệu | Verifier, salt, question ID và metadata | Tăng chi phí đoán; bảo vệ thêm bằng khóa bí mật tách biệt |
-| Lộ cơ sở dữ liệu và pepper | Có thể tính thử đầy đủ ngoại tuyến | Băm chậm vẫn tạo chi phí, nhưng đáp án yếu vẫn nguy hiểm |
-| Chiếm tiến trình ứng dụng | Có thể đọc đầu vào hoặc gọi dịch vụ khóa | Không hứa pepper giải quyết được toàn bộ việc chiếm ứng dụng |
-| Nhân viên xem log hoặc ticket | Có thể gặp câu trả lời bị sao chép | Không đưa câu trả lời vào kênh quan sát và hỗ trợ |
-| Sửa được dữ liệu lưu trữ | Có thể thay verifier, metadata hoặc trạng thái | Kiểm soát quyền ghi, phiên bản, audit và tính toàn vẹn |
-| Gửi nhiều lần đoán trực tuyến | Có thể dùng hệ thống làm oracle kiểm tra | Giới hạn thử và không tiết lộ câu nào đúng |
+| Database read-only theft | Verifier, salt, question ID, and metadata | Raise guessing cost; add protection with a separate secret key |
+| Database and pepper exposure | Full offline candidate computation possible | Slow hashing still imposes cost, though weak answers remain dangerous |
+| Application process compromise | Can read input or call key service | Do not promise pepper solves full application compromise |
+| Staff viewing logs or tickets | May encounter copied answers | Keep answers out of observability and support channels |
+| Stored data tampering | Can alter verifier, metadata, or status | Enforce write permissions, versioning, auditing, and integrity |
+| High-volume online guesses | Can use the system as a checking oracle | Limit attempts and avoid disclosing which question matched |
 
-Băm một chiều chủ yếu hỗ trợ bảo vệ khi dữ liệu bị đọc. Nếu đối tượng đã có quyền tùy ý sửa bảng tài khoản, họ có thể tấn công nhiều cơ chế khác; không nên mô tả một cột hash là bảo vệ đầy đủ trước việc chiếm cơ sở dữ liệu.
+One-way hashing primarily helps protect data when read. If an actor already has arbitrary write privileges on account tables, they can attack many other mechanisms; a hash column should not be described as complete protection against database compromise.
 
-## 3. Chọn cách lưu: điều gì được và không được bảo vệ?
+## 3. Choosing Storage: What Is Protected and What Is Not?
 
-Đối với dữ liệu chỉ cần đối chiếu, mục tiêu là lưu **verifier**: thông tin cho phép kiểm tra một ứng viên mà không cần giữ câu trả lời gốc.
+For data that only needs comparison, the goal is to store a **verifier**: information enabling a candidate to be checked without keeping the original answer.
 
-| Cách lưu | Vấn đề chính | Đánh giá cho câu trả lời kế thừa |
+| Storage approach | Main issue | Assessment for legacy answers |
 | --- | --- | --- |
-| Plaintext | Người đọc DB biết ngay câu trả lời | Không phù hợp |
-| Base64 hoặc che bằng ký tự | Có thể đảo ngược dễ dàng | Không phải biện pháp bảo vệ bí mật |
-| Mã hóa có thể giải mã | Người có khóa có thể lấy toàn bộ câu trả lời | Không cần thiết nếu nghiệp vụ chỉ đối chiếu |
-| MD5, SHA-1 hoặc SHA-256 trực tiếp | Cho phép thử ứng viên rất nhanh | Không đủ cho bí mật dễ đoán |
-| Hash nhanh kèm salt | Hạn chế bảng tính trước dùng chung, nhưng từng lần đoán vẫn rẻ | Không thay thế hàm băm dành cho mật khẩu |
-| Hàm băm chậm với salt riêng | Tăng chi phí từng lần đoán và tách các bản ghi | Nền tảng lưu verifier của thiết kế tham khảo |
-| Băm chậm kết hợp pepper ngoài DB | Thêm ranh giới khóa khi chỉ DB bị lộ | Có ích khi quản trị khóa và vận hành đúng |
+| Plaintext | Anyone reading the DB immediately knows the answer | Unsuitable |
+| Base64 or character masking | Easily reversible | Not a secret protection measure |
+| Decryptable encryption | Anyone holding the key can retrieve all answers | Unnecessary if business logic only compares |
+| Direct MD5, SHA-1, or SHA-256 | Allows very fast candidate testing | Insufficient for guessable secrets |
+| Fast hash with salt | Mitigates shared precomputed tables, but each guess remains cheap | Does not replace password hashing functions |
+| Slow hash with unique salt | Increases per-guess cost and isolates records | Verifier storage baseline of the reference design |
+| Slow hash combined with out-of-DB pepper | Adds a key boundary when only the DB is exposed | Useful when key management and operations are sound |
 
-Mã hóa ổ đĩa hoặc transparent data encryption vẫn có vai trò bảo vệ bản sao lưu và phương tiện lưu trữ. Tuy nhiên, người truy vấn DB bằng quyền hợp lệ vẫn có thể nhận được nội dung cột; lớp đó không thay thế verifier một chiều.
+Disk encryption or transparent data encryption still plays a role in protecting backups and storage media. However, someone querying the DB with valid privileges can still retrieve column contents; that layer does not replace a one-way verifier.
 
-Không duy trì thêm một bản plaintext “để helpdesk đọc khi cần”. Nếu người dùng không nhớ, quy trình cần phương thức recovery khác được chấp nhận.
+Do not maintain an extra plaintext copy "for helpdesk to read when needed." If the user forgets, the workflow needs another accepted recovery method.
 
-## 4. Mô hình dữ liệu có phiên bản
+## 4. Versioned Data Model
 
-### 4.1. Bản ghi cho từng câu trả lời
+### 4.1. Per-Answer Record
 
-Ví dụ schema theo phong cách PostgreSQL, dùng để minh họa cấu trúc:
+PostgreSQL-style schema example, used to illustrate structure:
 
 ~~~sql
 CREATE TABLE legacy_security_answer (
@@ -85,91 +85,91 @@ CREATE TABLE legacy_security_answer (
 );
 ~~~
 
-Trong triển khai thực tế, thêm ràng buộc tham chiếu tới đúng tài khoản trong tenant và giới hạn giá trị của các trường trạng thái. Schema không tự triển khai phân quyền truy cập theo tenant.
+In real implementations, add foreign-key constraints referencing the exact account within the tenant and restrict values of status fields. The schema does not implement tenant access control by itself.
 
-**encoded_verifier** chứa định dạng đã biết của thuật toán, salt và các tham số cần để đối chiếu. Ví dụ với định dạng PHC của Argon2, chuỗi thường mang tên thuật toán, phiên bản, tham số, salt và kết quả băm. Không cần lưu thêm một cột salt khác nếu thư viện đã mã hóa nó đầy đủ.
+**encoded_verifier** holds the recognized encoding of algorithm, salt, and parameters needed for verification. For example, with Argon2's PHC string format, the string typically carries algorithm name, version, parameters, salt, and hash output. No separate salt column is needed if the library encodes it completely.
 
-**pepper_key_id** chỉ là mã tham chiếu tới khóa; giá trị khóa không nằm trong bảng.
+**pepper_key_id** is only a reference ID to the key; the key value does not reside in the table.
 
-**verifier_scheme** mô tả toàn bộ pipeline, chẳng hạn HMAC-SHA-256 rồi Argon2id, không chỉ tên hàm cuối. Nhờ đó, bản ghi cũ có thể được đọc bằng đúng bộ xác minh tương ứng.
+**verifier_scheme** describes the entire pipeline, such as HMAC-SHA-256 followed by Argon2id, not just the final function name. Thus, legacy records can be read by the exact corresponding verifier.
 
-**row_version** giúp phát hiện thay đổi đồng thời. Không cho một tiến trình xác minh chạy chậm ghi đè lên câu trả lời vừa được người dùng thay hoặc thu hồi.
+**row_version** helps detect concurrent modifications. Prevent a slow verification process from overwriting an answer that the user just changed or revoked.
 
-### 4.2. Lưu câu hỏi và lưu câu trả lời là hai việc khác nhau
+### 4.2. Storing Questions and Storing Answers Are Two Different Matters
 
-Câu hỏi chọn từ danh mục có thể lưu bằng ID và phiên bản. Bản dịch giao diện không được âm thầm đổi ý nghĩa câu hỏi mà giữ nguyên version.
+Questions chosen from a catalog can be stored by ID and version. UI translations must not silently alter a question's meaning while keeping the same version.
 
-Nếu hệ thống cũ cho người dùng viết câu hỏi riêng, nội dung câu hỏi cũng có thể chứa dữ liệu nhạy cảm hoặc chính câu trả lời. Cần giới hạn truy cập và bảo vệ nội dung hiển thị, thay vì coi câu hỏi luôn là dữ liệu công khai.
+If the legacy system allowed users to write custom questions, question text itself may contain sensitive data or the answer itself. Access must be restricted and displayed content protected, rather than treating questions as always public data.
 
-Không lưu các dữ liệu phụ tạo đường đoán dễ hơn:
+Do not store auxiliary data that creates easier guessing paths:
 
-- Câu trả lời gốc hoặc bản đã chuẩn hóa.
-- Bản băm nhanh không có pepper để phục vụ tìm kiếm.
-- Ký tự đầu, ký tự cuối hoặc “gợi ý” trích từ câu trả lời.
-- Độ dài câu trả lời chính xác nếu không có nhu cầu vận hành rõ ràng.
-- Bản sao câu trả lời trong lịch sử thay đổi hoặc event payload.
+- Original or normalized answers.
+- Fast unpeppered hashes for lookup.
+- First characters, last characters, or "hints" derived from the answer.
+- Exact answer length if there is no clear operational need.
+- Copies of answers in change history or event payloads.
 
-Nếu muốn phát hiện đáp án giống nhau trong cùng một lần cập nhật, có thể xử lý tạm trong bộ nhớ và hủy sau thao tác. Không tạo fingerprint dùng chung toàn hệ thống chỉ để tìm người có cùng đáp án.
+If duplicate-answer detection is desired within a single update, it can be processed transiently in memory and discarded after the operation. Do not create a system-wide shared fingerprint just to find users with the same answer.
 
-## 5. Chuẩn hóa câu trả lời tiếng Việt
+## 5. Vietnamese Answer Normalization
 
-### 5.1. Vì sao cần quy tắc ổn định?
+### 5.1. Why Are Stable Rules Needed?
 
-Hai chuỗi nhìn giống nhau có thể có biểu diễn Unicode khác nhau. Chữ có dấu có thể là một code point dựng sẵn hoặc một chuỗi ký tự cơ sở kết hợp dấu. Nếu băm trực tiếp các byte khác nhau, kết quả sẽ khác.
+Two visually identical strings can have different Unicode representations. An accented letter can be a precomposed code point or a base character followed by combining marks. Directly hashing different bytes produces different results.
 
-Unicode mô tả NFC là một dạng chuẩn hóa dựa trên tương đương canonical; NFKC còn xử lý tương đương compatibility và có thể gộp thêm các dạng ký tự. Việc chọn dạng chuẩn hóa phải gắn với chính sách so sánh của ứng dụng. [Unicode Standard Annex #15, Unicode Normalization Forms](https://www.unicode.org/reports/tr15/)
+Unicode describes NFC as a normalization form based on canonical equivalence; NFKC also handles compatibility equivalence and may merge additional character forms. Choosing a normalization form must align with the application's comparison policy. [Unicode Standard Annex #15, Unicode Normalization Forms](https://www.unicode.org/reports/tr15/)
 
-Thiết kế tham khảo chọn **NFC** và giữ nguyên dấu tiếng Việt. Không tự bỏ dấu để biến “Hòa” thành “Hoa”, vì chúng có thể là hai câu trả lời mà người dùng muốn phân biệt.
+The reference design selects **NFC** and preserves Vietnamese diacritics. Do not automatically strip diacritics to turn "Hòa" into "Hoa", as those may be two answers the user intends to distinguish.
 
-### 5.2. Một chính sách minh họa có phiên bản
+### 5.2. An Illustrative Versioned Policy
 
-Chính sách **vi-answer-v1** được định nghĩa:
+The **vi-answer-v1** policy is defined as:
 
-1. Từ chối đầu vào null, Unicode không hợp lệ hoặc vượt giới hạn đầu vào.
-2. Chuẩn hóa NFC.
-3. Loại bỏ duy nhất khoảng trắng ASCII U+0020 ở hai đầu.
-4. Chuyển chữ thường bằng Locale.ROOT.
-5. Chuẩn hóa NFC lần nữa.
-6. Kiểm tra chuỗi không rỗng và còn nằm trong giới hạn sau biến đổi.
-7. Mã hóa UTF-8 theo cách không âm thầm thay thế ký tự lỗi.
+1. Reject null input, invalid Unicode, or input exceeding size limits.
+2. Normalize to NFC.
+3. Strip only ASCII space U+0020 at both ends.
+4. Convert to lowercase using `Locale.ROOT`.
+5. Normalize to NFC again.
+6. Check that the string is non-empty and remains within limits after transformation.
+7. Encode as UTF-8 without silently replacing invalid characters.
 
-Chính sách này giữ nguyên khoảng trắng bên trong, dấu câu, dấu tiếng Việt và ký tự số 0 ở đầu. Nó không phải Unicode case folding đầy đủ, không tự sửa chính tả và không gộp các chữ chỉ nhìn giống nhau.
+This policy preserves internal whitespace, punctuation, Vietnamese diacritics, and leading zeros. It is not full Unicode case folding, does not auto-correct spelling, and does not merge visually similar letters.
 
-Các giới hạn minh họa có thể là 256 code point và 1.024 byte UTF-8, được kiểm tra cả trước và sau biến đổi. Đây là quyết định sản phẩm, không phải ngưỡng entropy hoặc chuẩn bắt buộc. Đầu vào vượt giới hạn phải bị từ chối, không bị cắt ngầm.
+Illustrative limits could be 256 code points and 1,024 UTF-8 bytes, checked both before and after transformation. These are product decisions, not entropy thresholds or mandatory standards. Inputs exceeding limits must be rejected, not silently truncated.
 
-| Cặp đầu vào | Kết quả theo vi-answer-v1 | Lý do |
+| Input pair | Result under vi-answer-v1 | Reason |
 | --- | --- | --- |
-| “  Đà Nẵng  ” và “đà nẵng” | Khớp | Bỏ U+0020 ở rìa và chuyển chữ thường |
-| “Hòa” và “Hoa” | Không khớp | Giữ dấu |
-| “Hà  Nội” và “Hà Nội” | Không khớp | Không gộp khoảng trắng bên trong |
-| Cùng chữ có dấu ở dạng dựng sẵn và dạng phân rã canonical | Khớp sau NFC | Quy tắc chuẩn hóa đã định nghĩa |
-| “01” và “1” | Không khớp | Không phân tích câu trả lời như số |
-| Khoảng trắng không ngắt dòng và U+0020 | Không tự đồng nhất | Không xóa hoặc đổi mọi loại khoảng trắng |
+| "  Đà Nẵng  " and "đà nẵng" | Match | Leading/trailing U+0020 stripped and lowercased |
+| "Hòa" and "Hoa" | No match | Diacritics preserved |
+| "Hà  Nội" and "Hà Nội" | No match | Internal spaces not collapsed |
+| Same accented letter in precomposed and canonically decomposed forms | Match after NFC | Defined normalization rule |
+| "01" and "1" | No match | Answers not parsed as numbers |
+| Non-breaking space and U+0020 | Not automatically unified | Not all whitespace types stripped or converted |
 
-Giao diện cần mô tả quy tắc dễ hiểu và nhất quán. Nếu muốn bỏ thêm loại khoảng trắng hoặc đổi cách so sánh, tạo policy version mới; không thay hành vi của vi-answer-v1 sau khi đã có dữ liệu.
+The interface should describe rules clearly and consistently. If you wish to strip additional whitespace types or alter comparison behavior, create a new policy version; do not alter `vi-answer-v1` behavior after data already exists.
 
-### 5.3. Không dùng DB collation để xác minh bí mật
+### 5.3. Do Not Use DB Collation to Verify Secrets
 
-Collation có thể bỏ qua hoa thường, dấu hoặc một số khác biệt ký tự theo cấu hình cơ sở dữ liệu. Việc đối chiếu bí mật phải dùng pipeline xác minh phía ứng dụng, dựa trên phiên bản chuẩn hóa của bản ghi.
+Collation may ignore case, accents, or certain character differences depending on database configuration. Secret comparison must use the application-side verification pipeline based on the record's normalization version.
 
-Không truy vấn bằng điều kiện tương tự “answer = giá trị người dùng nhập”, dù cột đó đã được che hoặc mã hóa.
+Do not query using a condition like `answer = user_input`, even if that column is masked or encrypted.
 
-Tính tương thích còn phụ thuộc runtime và dữ liệu Unicode mà thư viện hỗ trợ. Cần lưu hợp đồng của chính sách, duy trì các ví dụ tương thích và đánh giá khi nâng runtime; chỉ đặt một nhãn version mà thay toàn bộ thuật toán bên dưới vẫn gây lỗi.
+Compatibility also depends on the runtime and Unicode data supported by libraries. Store the policy contract, maintain compatibility test cases, and evaluate upon runtime upgrades; keeping the same version label while changing the underlying algorithm still causes bugs.
 
-## 6. Pipeline tạo verifier
+## 6. Verifier Generation Pipeline
 
-### 6.1. Tách vai trò salt và pepper
+### 6.1. Separating the Roles of Salt and Pepper
 
-- **Salt:** giá trị ngẫu nhiên riêng cho mỗi lần tạo verifier; không cần bí mật; được lưu cùng kết quả.
-- **Pepper:** khóa bí mật được giữ ngoài cơ sở dữ liệu chứa verifier; thường được dùng cho nhiều bản ghi thuộc cùng phạm vi quản trị khóa.
-- **Hàm băm chậm:** tăng chi phí tính mỗi ứng viên, kể cả khi kẻ tấn công biết salt.
-- **Giới hạn thử:** kiểm soát số ứng viên mà hệ thống chấp nhận kiểm tra trực tuyến.
+- **Salt:** a unique random value for each verifier creation; need not be secret; stored alongside the output.
+- **Pepper:** a secret key kept outside the database containing verifiers; typically shared across many records within the same key-management scope.
+- **Slow hash function:** increases computation cost per candidate, even when the attacker knows the salt.
+- **Attempt limits:** controls how many candidates the system agrees to check online.
 
-OWASP hiện khuyến nghị Argon2id cho lưu trữ mật khẩu, với một cấu hình tối thiểu là 19 MiB, t = 2, p = 1. Bài học dùng cùng loại primitive để bảo vệ câu trả lời kế thừa; đây không phải bằng chứng security questions đạt mức đảm bảo của mật khẩu mạnh. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+OWASP currently recommends Argon2id for password storage, with one minimum configuration of 19 MiB, t = 2, p = 1. This lesson uses the same primitive class to protect legacy answers; this is not evidence that security questions achieve the assurance level of strong passwords. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
-Một cấu hình minh họa của bài học là Argon2id với 64 MiB, t = 3, p = 1, salt ngẫu nhiên 16 byte và output 32 byte. Cần đo trên hạ tầng thật và chọn cấu hình được tổ chức phê chuẩn. Trong tham số Argon2, m thể hiện tổng bộ nhớ; tăng p không có nghĩa bộ nhớ được nhân thêm p lần. [RFC 9106, Argon2 Inputs and Outputs](https://www.rfc-editor.org/rfc/rfc9106.html#section-3.1)
+An illustrative configuration in this lesson is Argon2id with 64 MiB, t = 3, p = 1, a 16-byte random salt, and a 32-byte output. Measure on real infrastructure and choose an organization-approved configuration. In Argon2 parameters, m represents total memory; increasing p does not multiply memory by p. [RFC 9106, Argon2 Inputs and Outputs](https://www.rfc-editor.org/rfc/rfc9106.html#section-3.1)
 
-### 6.2. Công thức tham khảo có pepper
+### 6.2. Reference Formula with Pepper
 
 ~~~text
 A = UTF8(normalize(answer, normalization_version))
@@ -194,68 +194,68 @@ V = Argon2id(
 )
 ~~~
 
-Lưu encoded verifier của V, scheme, normalization version và mã tham chiếu khóa. Không lưu A, C chứa câu trả lời, P hoặc K_pepper.
+Store the encoded verifier of V, scheme, normalization version, and key reference ID. Never store A, C containing the answer, P, or K_pepper.
 
-**domain_tag** phân biệt mục đích sử dụng, chẳng hạn legacy-security-answer/hmac-argon2id/v1. ID tài khoản, tenant và bản ghi là các định danh ổn định, không dùng username có thể đổi.
+**domain_tag** distinguishes usage purpose, such as `legacy-security-answer/hmac-argon2id/v1`. Account, tenant, and record IDs are stable identifiers; do not use mutable usernames.
 
-**encodeLengthPrefixed** là mã hóa nhị phân có độ dài từng trường và quy tắc cụ thể. Không chỉ nối chuỗi, vì các cặp “ab, c” và “a, bc” có thể tạo cùng dữ liệu nối. Không dùng serialization tùy tiện có thể thay đổi sau nâng thư viện.
+**encodeLengthPrefixed** is binary encoding with explicit per-field lengths and rules. Never merely concatenate strings, as pairs like "ab, c" and "a, bc" can yield the same concatenated data. Do not use arbitrary serialization that may change across library upgrades.
 
-Ràng buộc ngữ cảnh giúp tránh việc một verifier hợp lệ bị sao chép nguyên sang tài khoản hoặc câu hỏi khác và vẫn xác minh được. Nó không thay thế bảo vệ tính toàn vẹn của cơ sở dữ liệu.
+Context binding prevents a valid verifier from being copied verbatim to another account or question and still verifying. It does not replace database integrity protection.
 
-HMAC tạo ranh giới phụ thuộc khóa bí mật; Argon2id tạo chi phí tính toán. Khi cả pepper lẫn verifier đã bị lộ, đáp án ít khả năng vẫn có thể bị đoán. Không diễn giải đầu ra HMAC 256 bit thành việc câu trả lời có 256 bit entropy.
+HMAC creates a secret-key-dependent boundary; Argon2id creates computational cost. When both pepper and verifier are exposed, low-probability answers can still be guessed. Never interpret a 256-bit HMAC output as giving the answer 256 bits of entropy.
 
-### 6.3. Vì sao không chỉ dùng HMAC hoặc chỉ dùng salt?
+### 6.3. Why Not Use Only HMAC or Only Salt?
 
-HMAC đơn lẻ có thể bảo vệ tốt trước một số tình huống chỉ DB bị lộ, nhưng khi khóa lộ thì mỗi lần đoán rất rẻ. Băm chậm bổ sung chi phí trong tình huống đó.
+HMAC alone can protect well against certain DB-only leak scenarios, but once the key leaks, each guess becomes very cheap. Slow hashing adds cost in that scenario.
 
-Salt riêng giúp các bản ghi không chia sẻ trực tiếp cùng kết quả và giảm lợi ích của tính toán trước. Salt không phải bí mật và không cản đối tượng tính lại một ứng viên cho một bản ghi đã chọn.
+A unique salt keeps records from directly sharing identical outputs and reduces the benefit of precomputation. Salt is not a secret and does not stop an actor from recomputing a candidate for a selected record.
 
-Pepper cũng không giúp nếu ứng dụng có endpoint không giới hạn cho phép thử mọi ứng viên, hoặc đối tượng đã chiếm được tiến trình có quyền gọi dịch vụ khóa. Quyền sử dụng khóa phải được giới hạn cùng với luồng xác minh.
+Pepper also does not help if the application has an unlimited endpoint allowing arbitrary candidate trials, or if an actor compromised a process authorized to call the key service. Permission to use keys must be scoped alongside the verification flow.
 
-Không lưu thêm SHA-256 của câu trả lời để “tối ưu tìm kiếm trước khi chạy Argon2”. Cột phụ đó có thể trở thành oracle ngoại tuyến rẻ hơn và làm mất tác dụng của pipeline chính.
+Do not store an additional SHA-256 of the answer to "optimize lookup before running Argon2." That auxiliary column can become a cheaper offline oracle and defeat the main pipeline.
 
-## 7. Luồng ghi và đối chiếu
+## 7. Write and Verification Flows
 
-### 7.1. Khi ghi hoặc thay dữ liệu kế thừa
+### 7.1. When Writing or Replacing Legacy Data
 
 ~~~mermaid
 flowchart TD
-    A[Quy trình bảo trì được cho phép] --> B[Xác thực lại hoặc recovery mạnh đã hoàn tất]
-    B --> C[Kiểm tra quyền và phiên bản bản ghi]
-    C --> D[Kiểm tra đầu vào và chuẩn hóa theo policy]
-    D --> E[HMAC bằng pepper ngoài DB]
-    E --> F[Argon2id với salt mới]
-    F --> G[Cập nhật có điều kiện và ghi audit]
-    G --> H[Vô hiệu hóa challenge liên quan và thông báo thay đổi]
+    A[Authorized maintenance workflow] --> B[Re-authentication or strong recovery completed]
+    B --> C[Check permissions and record version]
+    C --> D[Validate input and normalize per policy]
+    D --> E[HMAC with out-of-DB pepper]
+    E --> F[Argon2id with fresh salt]
+    F --> G[Conditional update and audit log]
+    G --> H[Invalidate related challenges and notify of change]
 ~~~
 
-Việc đặt lại câu trả lời là một thay đổi cấu hình nhạy cảm. Người chỉ đoán đúng một câu hỏi không được tự thay toàn bộ bộ câu hỏi hoặc phương thức recovery.
+Resetting answers is a sensitive configuration change. Someone who only guessed one question must not be allowed to replace the entire question set or recovery method.
 
-Trong giai đoạn loại bỏ security questions, tổ chức có thể chỉ cho phép xóa hoặc vô hiệu hóa, không cho đăng ký thêm. Pipeline ghi vẫn có ích để hiểu nâng cấp dữ liệu được phép tồn tại trong khoảng chuyển tiếp.
+During security question deprecation, an organization may permit only deletion or disabling, disallowing new registrations. The write pipeline remains useful for understanding upgrades of data permitted to exist during the transition window.
 
-Salt mới được sinh mỗi lần tạo verifier, bao gồm khi đổi câu trả lời hoặc nâng tham số. Hai lần ghi cùng câu trả lời không nên tạo cùng encoded verifier.
+A fresh salt is generated each time a verifier is created, including when changing answers or upgrading parameters. Two writes of the same answer should not produce the same encoded verifier.
 
-### 7.2. Khi đối chiếu
+### 7.2. When Verifying
 
-1. Xác định tài khoản và tenant từ ngữ cảnh recovery được máy chủ kiểm soát.
-2. Áp dụng giới hạn số lần thử trước khi gọi HMAC và Argon2.
-3. Đọc đúng bản ghi active và kiểm tra schema, scheme, key ID, giới hạn tham số.
-4. Chuẩn hóa đầu vào bằng phiên bản của bản ghi.
-5. Tính HMAC bằng đúng phiên bản pepper.
-6. Dùng hàm verify của thư viện băm đã chọn.
-7. Trước khi ghi nhận kết quả, kiểm tra bản ghi chưa bị thay hoặc thu hồi.
-8. Ghi một quan sát có thời hạn vào đúng recovery request; không cấp quyền reset chỉ từ kết quả này.
-9. Dọn vùng nhớ tạm trong phạm vi có thể và không ghi đầu vào vào log.
+1. Identify account and tenant from the server-controlled recovery context.
+2. Apply attempt limits before invoking HMAC and Argon2.
+3. Read the exact active record and check schema, scheme, key ID, and parameter bounds.
+4. Normalize input using the record's version.
+5. Compute HMAC using the exact pepper version.
+6. Call the selected hashing library's verify function.
+7. Before recording the result, check that the record has not been modified or revoked.
+8. Record a time-bounded observation in the exact recovery request; do not grant reset authority from this result alone.
+9. Clear temporary buffers where feasible and never log inputs.
 
-Không tin account ID hoặc question ID do client gửi mà thiếu đối chiếu với challenge phía máy chủ. Một challenge nên ràng buộc tài khoản, tenant, tập câu hỏi, phiên bản bản ghi, mục đích và thời hạn.
+Do not trust client-sent account IDs or question IDs without matching against the server-side challenge. A challenge should bind account, tenant, question set, record versions, purpose, and expiration.
 
-Nếu không có bản ghi, không tiết lộ điều đó qua response chi tiết. Có thể dùng đường xử lý giả với verifier giả hợp lệ để giảm khác biệt thời gian rõ rệt, nhưng vẫn phải giới hạn tải. Không thể cam kết thời gian tổng thể tuyệt đối giống nhau trên mọi tình huống mạng.
+If no record exists, do not disclose that via detailed responses. A dummy processing path with a valid dummy verifier can be used to reduce obvious timing differences, while still enforcing load limits. Absolute identical end-to-end timing across all network conditions cannot be promised.
 
-## 8. Phác thảo Java cho lớp lưu trữ
+## 8. Java Sketch for the Storage Layer
 
-Các đoạn sau là mã giả có kiểu Java. Interface dịch vụ khóa, băm và repository biểu diễn hợp đồng cần triển khai bằng thư viện đã được đánh giá; không tự viết lại Argon2.
+The following snippets are Java-typed pseudocode. Key service, hashing, and repository interfaces represent contracts to be implemented using vetted libraries; never write your own Argon2.
 
-### 8.1. Chuẩn hóa có phiên bản
+### 8.1. Versioned Normalization
 
 ~~~java
 byte[] canonicalAnswerUtf8(SecretInput input, String version) {
@@ -289,11 +289,11 @@ String stripAsciiSpacesAtEdges(String value) {
 }
 ~~~
 
-Không thay stripAsciiSpacesAtEdges bằng một hàm trim có tập ký tự khác rồi giữ nguyên nhãn policy. Hàm strictUtf8Encode phải báo lỗi với dữ liệu không thể mã hóa hợp lệ; các bước kiểm tra cũng cần xử lý surrogate không hợp lệ.
+Do not replace `stripAsciiSpacesAtEdges` with a trim function using a different character set while keeping the same policy label. `strictUtf8Encode` must error on data that cannot be validly encoded; checks must also handle invalid surrogates.
 
-Ví dụ dùng String để dễ đọc, nhưng String bất biến không thể được xóa bộ nhớ một cách chắc chắn. Dọn byte array giúp giảm một phần thời gian lưu dữ liệu; nó không chứng minh mọi bản sao đã biến mất khỏi JVM. Cần quản lý heap dump, crash dump, profiler và thời gian sống của request.
+The example uses `String` for readability, though immutable `String` objects cannot be reliably zeroed from memory. Clearing byte arrays reduces secret retention time somewhat; it does not prove all copies have vanished from the JVM. Manage heap dumps, crash dumps, profilers, and request lifetimes.
 
-### 8.2. Tạo bản ghi verifier
+### 8.2. Creating a Verifier Record
 
 ~~~java
 PreparedAnswer prepareVerifier(
@@ -318,7 +318,7 @@ PreparedAnswer prepareVerifier(
 
         prehash = pepperService.hmacSha256(pepperKeyId, framedInput);
 
-        // Thư viện tạo salt mới bằng nguồn ngẫu nhiên mật mã.
+        // Library generates a fresh salt using a cryptographic RNG.
         String encoded = argon2.hashWithFreshSalt(
             prehash, approvedArgon2Parameters());
 
@@ -333,11 +333,11 @@ PreparedAnswer prepareVerifier(
 }
 ~~~
 
-Sau bước chuẩn bị, repository thực hiện cập nhật có điều kiện theo row_version và quyền vẫn còn hiệu lực; audit được ghi bền vững cùng thay đổi. Nếu version đã đổi, không ghi đè mà yêu cầu xử lý lại từ trạng thái mới.
+After preparation, the repository executes a conditional update based on `row_version` and still-valid authorization; audit logs are durably written alongside the change. If the version changed, do not overwrite; require reprocessing from the new state.
 
-**AnswerContext** bao gồm các ID và question version dùng trong công thức. Không lấy domain tag, key ID hoặc tham số băm tùy ý từ client. **PreparedAnswer** không được chứa plaintext hoặc giá trị HMAC trung gian.
+**AnswerContext** includes the IDs and question version used in the formula. Never take arbitrary domain tags, key IDs, or hash parameters from the client. **PreparedAnswer** must not contain plaintext or intermediate HMAC values.
 
-### 8.3. Đối chiếu và trả kết quả bị giới hạn
+### 8.3. Verifying and Returning a Bounded Result
 
 ~~~java
 LegacyObservation checkLegacyAnswer(
@@ -364,7 +364,7 @@ LegacyObservation checkLegacyAnswer(
         prehash = pepperService.hmacSha256(row.pepperKeyId(), framedInput);
         boolean matches = argon2.verify(row.encodedVerifier(), prehash);
 
-        // Transaction ngắn: kiểm tra challenge, row version, rồi lưu quan sát.
+        // Short transaction: verify challenge, row version, then record observation.
         return observations.recordIfStillCurrent(
             recovery, row.id(), row.rowVersion(), attempt,
             matches ? LEGACY_ANSWER_MATCH : LEGACY_ANSWER_NO_MATCH);
@@ -380,167 +380,167 @@ LegacyObservation checkLegacyAnswer(
 }
 ~~~
 
-Ví dụ minh họa đường xử lý bản ghi hợp lệ. Lớp bao ngoài xử lý bản ghi không tồn tại mà không lộ trạng thái; các thao tác kết thúc lượt thử phải chịu được lỗi lặp và không che mất lỗi gốc. Timeout được ghi nhận theo chính sách giới hạn thử.
+The example illustrates the handling path for a valid record. An outer wrapper handles nonexistent records without disclosing state; attempt-finalization steps must be idempotent against repeated errors and not mask the original error. Timeouts are recorded per attempt-limiting policy.
 
-**reserveBoundedAttempt** là thao tác nguyên tử trên kho dùng chung, ngăn nhiều instance cùng vượt ngân sách thử. Không hoàn lại lượt chỉ vì request bị hủy hoặc timeout sau khi đã bắt đầu tính; nếu không, đối tượng có thể lợi dụng việc ngắt kết nối.
+**reserveBoundedAttempt** is an atomic operation on shared storage, preventing multiple instances from exceeding the attempt budget together. Never refund an attempt just because the request was canceled or timed out after counting began; otherwise, actors can exploit disconnects.
 
-**recordIfStillCurrent** phải kiểm tra lại trạng thái challenge, thời hạn, tài khoản, tenant và version bản ghi trước khi ghi nhận quan sát. Kết quả khớp không được trả thành “đã xác minh chủ tài khoản” hoặc được dùng để vượt các điều kiện recovery còn thiếu.
+**recordIfStillCurrent** must re-check challenge state, expiration, account, tenant, and record version before recording the observation. A match result must not be returned as "account owner verified" or used to bypass remaining recovery conditions.
 
-Nếu dùng nhiều câu hỏi, response bên ngoài không chỉ ra câu nào đúng. Các bước xử lý cần tránh tạo khác biệt rõ rệt do dừng ngay ở câu sai đầu tiên; đồng thời giới hạn tổng tài nguyên cho cả tập câu hỏi.
+If multiple questions are used, external responses must not indicate which question matched. Processing steps should avoid creating obvious differences by stopping early at the first wrong answer, while also bounding total resources for the whole question set.
 
-Không dùng phép so sánh String tự viết để đối chiếu hash. Dùng verifier của thư viện với cơ chế so sánh phù hợp; điều đó không làm toàn bộ endpoint tự động trở thành constant-time.
+Do not use hand-rolled `String` comparison to verify hashes. Use the library's verifier with appropriate comparison; that alone does not make the entire endpoint constant-time.
 
-## 9. Quản trị pepper và tình huống lỗi khóa
+## 9. Pepper Governance and Key Failure Scenarios
 
-### 9.1. Khóa được giữ ở đâu?
+### 9.1. Where Are Keys Kept?
 
-Pepper cần được quản trị bằng secret manager, KMS hoặc HSM phù hợp. Nếu dịch vụ hỗ trợ HMAC không xuất khóa, ứng dụng chỉ được phép gọi đúng mục đích xác minh; nếu khóa phải được nạp vào tiến trình, cần chấp nhận và quản lý rủi ro của bộ nhớ tiến trình.
+Pepper should be managed by an appropriate secret manager, KMS, or HSM. If the service supports non-exportable HMAC, the application should only be allowed to invoke it for the exact verification purpose; if the key must be loaded into process memory, accept and manage process-memory risks.
 
-Không đặt pepper trong:
+Never place pepper in:
 
-- Cột hoặc bảng khác cùng bộ backup với verifier.
-- Source code, image container hoặc tệp cấu hình được chia sẻ rộng.
-- Log khởi động, biến debug hoặc phản hồi chẩn đoán.
-- Môi trường phát triển và production dùng chung một giá trị khóa.
+- Another column or table in the same backup set as verifiers.
+- Source code, container images, or widely shared configuration files.
+- Startup logs, debug variables, or diagnostic responses.
+- Development and production sharing the same key value.
 
-Key ID do dữ liệu tham chiếu phải được kiểm tra theo danh sách khóa đúng mục đích. Không cho một bản ghi chỉ tới khóa ký token hoặc khóa của tenant khác tùy ý.
+Key IDs referenced by data must be checked against an allowlist of keys for the intended purpose. Never allow a record to point arbitrarily to a token-signing key or another tenant's key.
 
-Nếu HMAC chạy ở một dịch vụ riêng, quyền truy cập API là một ranh giới quan trọng. Dịch vụ đó không nên trở thành oracle HMAC tổng quát mà mọi microservice đều gọi được. Theo dõi tải, phân quyền workload và giới hạn phạm vi sử dụng khóa.
+If HMAC runs in a separate service, API authorization is a critical boundary. That service should not become a general-purpose HMAC oracle callable by every microservice. Monitor load, authorize workloads, and restrict key usage scope.
 
-### 9.2. Khi dịch vụ khóa không sẵn sàng
+### 9.2. When the Key Service Is Unavailable
 
-Không thử bỏ pepper, không chuyển sang SHA-256 và không chấp nhận câu trả lời vì “KMS đang lỗi”. Kết quả phù hợp là chưa thể thực hiện phép đối chiếu.
+Never try omitting pepper, never fall back to SHA-256, and never accept answers because "KMS is down." The appropriate outcome is that verification cannot currently be performed.
 
-Người dùng có thể được hướng dẫn sang phương thức recovery khác đã được phê chuẩn. Lỗi hạ tầng không tự làm giảm yêu cầu bằng chứng.
+Users can be directed to another approved recovery method. Infrastructure errors do not automatically lower evidence requirements.
 
-Các chỉ số vận hành nên phân biệt trả lời không khớp với lỗi kỹ thuật ở bên trong, trong khi thông điệp bên ngoài không tiết lộ chi tiết giúp dò trạng thái. Giới hạn việc retry để một sự cố KMS không gây bão request.
+Operational metrics should distinguish mismatched answers from internal technical errors, while external messages disclose no details enabling state probing. Limit retries so a KMS outage does not cause a request storm.
 
-### 9.3. Xoay khóa có kế hoạch và xoay khóa do lộ khóa
+### 9.3. Planned Rotation and Compromise Rotation
 
-Trong pipeline HMAC trước Argon2id của bài học, không thể thay pepper của verifier hiện có chỉ bằng việc sửa key ID. Cần đầu vào câu trả lời để tạo lại verifier dưới khóa mới.
+In this lesson's HMAC-before-Argon2id pipeline, an existing verifier's pepper cannot be changed merely by editing the key ID. The answer input is needed to regenerate the verifier under the new key.
 
-Một quy trình xoay có kế hoạch:
+A planned rotation workflow:
 
-1. Tạo khóa mới cho lần ghi mới.
-2. Giữ khóa cũ ở chế độ chỉ xác minh trong thời gian chuyển tiếp được duyệt.
-3. Khi người dùng hoàn thành bước xác thực mạnh độc lập và cung cấp lại câu trả lời, tạo verifier mới nếu chính sách còn cho phép giữ dữ liệu này.
-4. Đánh dấu những bản ghi chưa chuyển đổi để xử lý trước hạn.
-5. Chỉ ngừng khóa cũ khi không còn bản ghi được phép xác minh phụ thuộc vào nó.
+1. Create a new key for new writes.
+2. Keep the old key in verify-only mode during an approved transition window.
+3. When the user completes an independent strong authentication step and re-provides the answer, generate a new verifier if policy still permits keeping this data.
+4. Flag unmigrated records for handling before the deadline.
+5. Retire the old key only when no verifiable records permitted to verify still depend on it.
 
-Khi pepper bị lộ, không chỉ thay khóa rồi tiếp tục tin mọi câu trả lời cũ. Cần đánh giá việc DB hoặc backup đã bị lộ cùng khóa chưa, vô hiệu hóa cơ chế bị ảnh hưởng và yêu cầu khôi phục qua bằng chứng độc lập phù hợp. Câu trả lời dựa trên thông tin đời tư thường không thể được làm bí mật trở lại.
+When a pepper is compromised, do not merely rotate the key and continue trusting all legacy answers. Assess whether the DB or backups were exposed alongside the key, disable the affected mechanism, and require recovery through appropriate independent evidence. Answers based on personal history usually cannot be made secret again.
 
-Xoay khóa dùng để bọc một secret trong kho khóa có thể không cần câu trả lời người dùng; đó là thay đổi lớp bảo vệ khóa, khác với đổi giá trị pepper tham gia HMAC.
+Rotating a key used to wrap a secret in a keystore may not require user answers; that changes the key-wrapping layer, which differs from changing the pepper value participating in HMAC.
 
-## 10. Chống dò đoán và giới hạn tài nguyên
+## 10. Anti-Guessing and Resource Limits
 
-Lưu trữ mạnh không chặn dò đoán qua API. Endpoint xác minh cần ngân sách thử gắn với tài khoản và luồng recovery, không chỉ một cookie hoặc một IP.
+Strong storage does not block guessing via the API. Verification endpoints need attempt budgets bound to the account and recovery flow, not merely a cookie or an IP.
 
-Các nguyên tắc triển khai tham khảo:
+Reference implementation principles:
 
-- Bộ đếm dùng chung giữa các instance và cập nhật nguyên tử.
-- Đóng tab, tạo request mới hoặc chọn câu hỏi khác không tự xóa lịch sử thử của tài khoản.
-- Có giới hạn ngắn hạn và dài hạn, kèm cơ chế xử lý khi bị tấn công.
-- Không trả một response riêng cho từng câu đúng hoặc sai trong bộ câu hỏi.
-- Không cho lặp vô hạn việc chọn câu dễ nhất trong các câu đã đăng ký.
-- Giới hạn số tác vụ HMAC và băm chậm đang chạy đồng thời.
-- Đặt hạn mức hàng đợi; quá tải trả trạng thái cần thử lại, không chuyển sang phép kiểm tra yếu hơn.
+- Counters shared across instances and updated atomically.
+- Closing tabs, starting new requests, or choosing other questions does not clear the account's attempt history.
+- Have both short-term and long-term limits, with handling when under attack.
+- Never return individual per-question match or mismatch responses within a question set.
+- Do not allow endlessly re-picking the easiest question among registered ones.
+- Limit concurrent HMAC and slow-hashing tasks.
+- Set queue limits; overload returns a retry-later status, never falling back to a weaker check.
 
-Với cấu hình 64 MiB mỗi tác vụ, 100 tác vụ chạy đồng thời cần khoảng 6.400 MiB chỉ cho vùng nhớ Argon2, chưa kể JVM và phần còn lại. Đây là phép ước lượng tài nguyên để thiết kế admission control, không phải benchmark hiệu năng.
+With a 64 MiB per-task configuration, 100 concurrent tasks require roughly 6,400 MiB just for Argon2 memory, excluding the JVM and the rest. This is a resource estimation for admission control design, not a performance benchmark.
 
-Nếu một yêu cầu cần đối chiếu nhiều câu, chạy tất cả song song có thể nhân mức tiêu thụ tức thời. Cần giới hạn riêng số câu và cách lập lịch, thay vì chỉ cấu hình số luồng HTTP.
+If a request checks multiple questions, running all in parallel can multiply instantaneous consumption. Question count and scheduling must be bounded explicitly, rather than configuring only HTTP thread counts.
 
-Bản ghi verifier cũng là dữ liệu cần kiểm tra. Không cho một chuỗi PHC bị sửa tự yêu cầu lượng RAM hoặc số vòng lặp vô hạn. Chỉ chấp nhận scheme, phiên bản và miền tham số đã được cấu hình để đọc; các bản ghi không hợp lệ chuyển xử lý an toàn.
+Verifier records are also untrusted data requiring validation. Never allow a tampered PHC string to request infinite RAM or iterations. Accept only configured schemes, versions, and parameter ranges; route invalid records to safe handling.
 
-Không áp dụng khóa toàn bộ tài khoản vô thời hạn chỉ vì người lạ gửi sai câu trả lời. Có thể hạn chế nhánh recovery bị lạm dụng mà vẫn bảo vệ khả năng đăng nhập hợp lệ.
+Do not apply indefinite full-account locks solely because strangers submit wrong answers. The abused recovery branch can be restricted while preserving legitimate sign-in capability.
 
-## 11. Nâng cấp dữ liệu kế thừa
+## 11. Upgrading Legacy Data
 
-### 11.1. Các trường hợp nguồn khác nhau
+### 11.1. Different Source Cases
 
-| Dữ liệu đang tồn tại | Hướng xử lý tham khảo |
+| Existing data | Reference handling direction |
 | --- | --- |
-| Plaintext | Ưu tiên vô hiệu hóa hoặc chuyển đổi trong môi trường kiểm soát; xóa mọi bản sao phụ |
-| Mã hóa có thể giải mã | Nếu được phép chuyển đổi, giải mã trong luồng hạn chế rồi tạo verifier; tránh xuất thành tệp trung gian |
-| Hash nhanh | Không thể lấy lại câu trả lời từ hash bằng phép “giải mã”; cần đầu vào mới hoặc vô hiệu hóa |
-| Băm chậm nhưng thiếu version | Xác định đúng định dạng từ hợp đồng cũ trước khi đọc; không thử nhiều thuật toán tùy tiện |
-| Băm chậm với tham số cũ | Tạo verifier mới từ đầu vào hợp lệ khi có điều kiện bảo trì được cho phép |
-| Verifier theo chuẩn hóa cũ | Xác minh bằng policy cũ; thay policy cần đầu vào mới và thao tác chuyển đổi rõ ràng |
+| Plaintext | Prioritize disabling or migrating in a controlled environment; delete all auxiliary copies |
+| Decryptable encryption | If migration is permitted, decrypt in a restricted flow then generate verifier; avoid exporting intermediate files |
+| Fast hash | Cannot recover answers from hashes via "decryption"; require fresh input or disable |
+| Slow hash lacking version | Identify exact format from legacy contract before reading; do not try multiple algorithms arbitrarily |
+| Slow hash with legacy parameters | Create new verifier from valid input during authorized maintenance conditions |
+| Verifier under legacy normalization | Verify under legacy policy; changing policy requires fresh input and an explicit conversion operation |
 
-Không xây dựng migration bằng cách in câu trả lời ra console, đưa vào CSV hoặc chuyển qua ticket. Một lần chuyển đổi kỹ thuật thành công cũng không xóa dữ liệu đã từng xuất hiện trong log và backup.
+Never build migrations by printing answers to console, exporting to CSV, or passing them through tickets. A successful technical conversion also does not erase data that previously appeared in logs and backups.
 
-### 11.2. Tránh nhầm rehash với bọc hash cũ
+### 11.2. Avoid Confusing Rehashing with Wrapping Legacy Hashes
 
-Giả sử bản ghi cũ chứa SHA-256 của câu trả lời. Đưa chuỗi hash đó qua Argon2 có thể tạo một định dạng chuyển tiếp, nhưng kết quả không giống Argon2 của câu trả lời gốc. Muốn dùng cách bọc, phải ghi scheme riêng và còn phải xem xét rủi ro bản hash cũ đã lộ.
+Suppose a legacy record holds the SHA-256 of an answer. Feeding that hash string through Argon2 can create a transitional format, but the result differs from Argon2 of the original answer. To use wrapping, a distinct scheme must be recorded and the risk of the old hash already having leaked must still be evaluated.
 
-Thiết kế tham khảo ưu tiên tạo verifier trực tiếp từ đầu vào mới trong ngữ cảnh đã được cho phép. Không trình bày việc bọc hash như cách tự động sửa mọi điểm yếu của dữ liệu cũ.
+The reference design prefers generating verifiers directly from fresh input in an authorized context. Do not present hash wrapping as automatically fixing every weakness of legacy data.
 
-Nếu chỉ đổi normalization_version trong DB mà không tạo lại verifier bằng dữ liệu tương ứng, người dùng có thể bị từ chối dù nhập đúng câu trả lời ban đầu.
+If only `normalization_version` is changed in the DB without regenerating verifiers with matching data, users may be rejected even when entering their original answers correctly.
 
-### 11.3. Đồng thời và tính nguyên tử
+### 11.3. Concurrency and Atomicity
 
-Một yêu cầu xác minh có thể bắt đầu bằng row_version = 7 trong khi người dùng vừa xóa câu hỏi và tạo version = 8. Kết quả tính toán của version 7 không được dùng để ghi quan sát hợp lệ cho version 8.
+A verification request may start with `row_version = 7` while the user just deleted the question and created `version = 8`. Computation results from version 7 must not be used to record a valid observation for version 8.
 
-Cập nhật có điều kiện phải bao gồm tenant, account, bản ghi, version và trạng thái. Nếu không khớp, bỏ kết quả hoặc yêu cầu làm lại từ challenge mới; không tự chọn bản ghi hiện tại rồi ghi đè.
+Conditional updates must include tenant, account, record, version, and status. On mismatch, discard the result or require restarting from a fresh challenge; do not pick up the current record and overwrite it.
 
-Thay bộ câu hỏi và vô hiệu hóa challenge liên quan cần gắn với một ranh giới nhất quán. Nếu các dịch vụ riêng biệt, có thể dùng cấu hình recovery có phiên bản và outbox để truyền sự kiện; bên sử dụng vẫn phải kiểm tra phiên bản tại thời điểm quyết định.
+Changing a question set and invalidating related challenges should share a consistency boundary. Across separate services, versioned recovery configuration and an outbox can propagate events; consumers must still verify the version at decision time.
 
-Migration storage không phải quyền phục hồi tài khoản. Việc người nhập một chuỗi tạo được hash cũ không tự cho phép họ nhận session hoặc đổi MFA.
+Storage migration is not account recovery authority. Entering a string that matches an old hash does not automatically entitle someone to receive a session or change MFA.
 
-## 12. Log, sao lưu và quyền riêng tư
+## 12. Logging, Backups, and Privacy
 
-### 12.1. Ngăn dữ liệu lọt ra ngoài bảng chính
+### 12.1. Preventing Data Leakage Outside the Primary Table
 
-Một hệ thống có cột Argon2id vẫn có thể giữ nguyên câu trả lời ở nơi khác:
+A system with an Argon2id column can still retain plaintext answers elsewhere:
 
-| Kênh | Dữ liệu dễ lọt | Kiểm soát cần đưa vào thiết kế |
+| Channel | Easily leaked data | Control to build into design |
 | --- | --- | --- |
-| Request log | JSON chứa answer | Loại bỏ trường trước khi ghi; không chỉ che ở giao diện xem log |
-| APM và tracing | Body hoặc biến cục bộ trong span | Không capture payload bí mật và không dùng làm tag |
-| Exception | Nội dung input trong message | Thông báo lỗi không chứa câu trả lời |
-| DTO và debugger | toString tự sinh | Dùng kiểu bí mật có biểu diễn đã che; giới hạn công cụ debug |
-| Event bus và CDC | Bản sao raw hoặc verifier phát tán | Chỉ gửi ID, version và thông tin nghiệp vụ tối thiểu |
-| Ticket hỗ trợ | Ảnh chụp, bản ghi cuộc gọi | Không yêu cầu đọc hoặc gửi câu trả lời |
-| Dữ liệu kiểm thử | Bản dump production | Dùng dữ liệu tổng hợp, không dùng câu trả lời người thật |
+| Request logs | JSON containing `answer` | Strip fields before logging; do not merely mask in the log viewer UI |
+| APM and tracing | Body or local variables in spans | Never capture secret payloads and never use as tags |
+| Exceptions | Input content in messages | Error messages contain no answers |
+| DTOs and debuggers | Auto-generated `toString` | Use secret types with masked representations; restrict debug tools |
+| Event bus and CDC | Propagated raw or verifier copies | Send only IDs, versions, and minimal business info |
+| Support tickets | Screenshots, call recordings | Never request reading or sending answers |
+| Test data | Production dumps | Use synthetic data, never real users' answers |
 
-Verifier cũng là dữ liệu nhạy cảm vì có thể bị dò đoán. Không đưa hash vào API quản trị chỉ vì nó “không phải plaintext”.
+Verifiers are also sensitive data because they can be guessed against. Never expose hashes in admin APIs just because they are "not plaintext."
 
-Các chức năng backup, replica, analytics và export cần được xét riêng. Pepper không nên đi cùng đường sao lưu DB. Quyền đọc bản sao lưu và quyền dùng khóa phải được phân tách theo mô hình vận hành thực tế.
+Backup, replica, analytics, and export functions must be evaluated separately. Pepper should not travel along the DB backup path. Backup read privileges and key usage privileges must be separated according to the actual operational model.
 
-### 12.2. Xóa dữ liệu và phục hồi backup
+### 12.2. Data Deletion and Backup Restoration
 
-Thu hồi bản ghi cần khiến nó không còn được dùng để xác minh ngay trong luồng hiện hành. Sau đó xử lý xóa dữ liệu theo chính sách giữ phù hợp, bao gồm bản sao, cache và các hệ thống nhận dữ liệu.
+Revoking a record must immediately stop it from being used for verification in active flows. Then process data deletion per appropriate retention policy, including replicas, caches, and downstream systems.
 
-Backup bất biến có thể còn chứa verifier trong thời gian giữ. Cần bảo vệ truy cập, ghi nhận lịch hết hạn và có cơ chế áp lại trạng thái xóa hoặc thu hồi khi phục hồi, tránh làm sống lại câu trả lời đã bị vô hiệu hóa.
+Immutable backups may still contain verifiers during their retention window. Restrict access, track expiration schedules, and have a mechanism to reapply deletion or revocation state upon restore, avoiding resurrecting disabled answers.
 
-Audit thường chỉ cần lưu ID, thời điểm, actor, version và loại thay đổi. Không cần giữ câu trả lời cũ để chứng minh đã có thao tác thay đổi.
+Audits usually only need ID, timestamp, actor, version, and change type. Old answers do not need to be retained to prove a change occurred.
 
-## 13. Ví dụ xuyên suốt
+## 13. End-to-End Example
 
-Một ứng dụng cũ giữ câu hỏi cho người dùng Minh. Mục tiêu chuyển tiếp là bảo vệ dữ liệu đang có, đồng thời đưa người dùng sang phương thức recovery được chấp nhận.
+A legacy application holds security questions for user Minh. The transitional goal is to protect existing data while moving the user toward an accepted recovery method.
 
-1. Sau bước xác thực mạnh độc lập, Minh vào luồng bảo trì được cho phép.
-2. Hệ thống chuẩn hóa đầu vào theo vi-answer-v1, giữ nguyên dấu.
-3. Tạo HMAC trong ngữ cảnh tenant, tài khoản, question version và bản ghi.
-4. Tạo Argon2id với salt mới; chỉ lưu encoded verifier và metadata cần thiết.
-5. Khi có yêu cầu recovery, máy chủ tạo challenge có thời hạn và giữ ngân sách thử dùng chung.
-6. Minh nhập cùng đáp án nhưng khác kiểu Unicode canonical; NFC cho phép tạo cùng giá trị chuẩn hóa.
-7. Nếu verifier khớp và bản ghi chưa đổi, máy chủ ghi một quan sát giới hạn cho challenge đó.
-8. Quy trình recovery vẫn yêu cầu bằng chứng độc lập theo chính sách trước khi cấp quyền thay authenticator.
-9. Sau khi phương thức thay thế được thiết lập phù hợp, hệ thống vô hiệu hóa dữ liệu câu hỏi kế thừa và các challenge liên quan.
+1. After an independent strong authentication step, Minh enters an authorized maintenance flow.
+2. The system normalizes input per `vi-answer-v1`, preserving diacritics.
+3. Computes HMAC within the context of tenant, account, question version, and record.
+4. Generates Argon2id with a fresh salt; stores only the encoded verifier and necessary metadata.
+5. When a recovery request arrives, the server creates a time-bounded challenge and maintains a shared attempt budget.
+6. Minh enters the same answer using a different canonical Unicode form; NFC produces the same normalized value.
+7. If the verifier matches and the record has not changed, the server records a bounded observation for that challenge.
+8. The recovery workflow still requires independent evidence per policy before granting authority to replace an authenticator.
+9. Once the alternative method is properly established, the system disables legacy question data and related challenges.
 
-Nếu trong bước 7 pepper service lỗi, kết quả là chưa thể đối chiếu. Nếu Minh bỏ dấu làm chuỗi khác với dữ liệu đã đăng ký, hệ thống không tự thử thêm phiên bản bỏ dấu. Nếu cơ sở dữ liệu bị lấy cắp, nhóm ứng cứu đánh giá cả verifier, khóa, log và bản sao lưu; không kết luận “đã băm nên không có ảnh hưởng”.
+If in step 7 the pepper service fails, the result is inability to verify. If Minh omits diacritics, producing a string differing from registered data, the system does not try an unaccented variant. If the database is stolen, the incident response team evaluates verifiers, keys, logs, and backups; never conclude "it is hashed so there is no impact."
 
-## 14. Các điều kiện bất biến cần giữ
+## 14. Invariants to Maintain
 
-Một thiết kế lưu trữ có thể được mô tả bằng các điều kiện sau:
+A storage design can be described by the following invariants:
 
-- Không có bản câu trả lời đọc được hoặc fingerprint rẻ hơn nằm cạnh verifier.
-- Mỗi lần tạo verifier có salt ngẫu nhiên mới; pepper nằm ngoài DB và được quản trị theo phiên bản.
-- Đối chiếu dùng đúng scheme, normalization version, ngữ cảnh và khóa của bản ghi.
-- Câu trả lời sai, lỗi kỹ thuật và bản ghi stale đều không cấp quyền recovery.
-- Bản ghi đã xóa hoặc thay không được xác minh bằng challenge cũ.
-- Lượt đoán không được tái tạo bằng cách thay session, request hoặc instance.
-- Việc thay, nâng cấp và thu hồi không sao chép bí mật vào log hoặc audit.
-- Kết quả khớp câu trả lời không thay thế bằng chứng cần để reset mật khẩu, MFA hoặc passkey.
+- No readable answer or cheaper fingerprint sits alongside the verifier.
+- Every verifier creation uses a fresh random salt; pepper lives outside the DB and is managed by version.
+- Verification uses the record's exact scheme, normalization version, context, and key.
+- Wrong answers, technical errors, and stale records never grant recovery authority.
+- Deleted or replaced records are never verified using old challenges.
+- Guessing attempts cannot be regenerated by changing sessions, requests, or instances.
+- Replacing, upgrading, and revoking do not copy secrets into logs or audits.
+- An answer match never replaces the evidence needed to reset passwords, MFA, or passkeys.
 
-Bảo vệ storage làm giảm một nhóm rủi ro cụ thể. Mục tiêu dài hạn của luồng khôi phục tài khoản vẫn là sử dụng bằng chứng phù hợp và kiểm soát quyền, token cùng session trong toàn bộ quá trình.
+Storage protection mitigates a specific set of risks. The long-term goal of account recovery flows remains using appropriate evidence and controlling permissions, tokens, and sessions throughout the entire process.

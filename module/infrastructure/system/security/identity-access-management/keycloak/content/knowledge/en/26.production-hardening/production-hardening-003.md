@@ -1,89 +1,89 @@
-# Reverse proxy, forwarded headers và nguồn proxy tin cậy
+# Reverse Proxy, Forwarded Headers, and Trusted Proxy Sources
 
-Khi Keycloak chạy sau reverse proxy, kết nối mà Keycloak nhìn thấy thường khác với kết nối của người dùng: địa chỉ nguồn có thể là proxy, TLS có thể đã kết thúc ở phía trước và cổng nội bộ có thể khác cổng công khai. Forwarded headers giúp chuyển lại thông tin đó, nhưng chỉ an toàn khi Keycloak biết nguồn nào được phép khai báo nó.
+When Keycloak runs behind a reverse proxy, the connection Keycloak sees often differs from the user's connection: the source address may be the proxy, TLS may have terminated in front, and the internal port may differ from the public port. Forwarded headers pass that information along, but are safe only when Keycloak knows which sources are allowed to declare them.
 
-Trong chương **Bảo vệ sản xuất**, bài này trình bày cách thiết kế ranh giới tin cậy giữa người dùng, proxy và Keycloak. Mục tiêu là tạo URL đúng, kiểm tra origin đúng, ghi nhận địa chỉ client có ý nghĩa và ngăn client giả mạo thông tin proxy. Nội dung áp dụng cho triển khai Keycloak nói chung, không phụ thuộc vào Java hay Spring.
+In the **Production Hardening** chapter, this lesson explains how to design the trust boundary between users, proxies, and Keycloak. The goal is generating correct URLs, validating origins properly, recording meaningful client addresses, and preventing clients from spoofing proxy metadata. The content applies to Keycloak deployments in general, independent of Java or Spring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt TLS termination, re-encrypt và TLS passthrough.
-- Giải thích ý nghĩa của `Forwarded` và `X-Forwarded-*`.
-- Chọn `proxy-headers`, hostname công khai và nguồn proxy tin cậy phù hợp.
-- Cấu hình proxy ghi đè header do người dùng gửi.
-- Phân tích chuỗi có nhiều proxy, NAT hoặc ingress thay đổi địa chỉ nguồn.
-- Kiểm chứng URL, origin, IP client và khả năng ngăn truy cập trực tiếp vào backend.
+- Distinguish TLS termination, re-encrypt, and TLS passthrough.
+- Explain the meaning of `Forwarded` and `X-Forwarded-*`.
+- Choose appropriate `proxy-headers`, public hostname, and trusted proxy sources.
+- Configure the proxy to overwrite user-supplied headers.
+- Analyze chains with multiple proxies, NAT, or ingress layers that alter the source address.
+- Verify URLs, origins, client IPs, and the blocking of direct backend access.
 
-Các tùy chọn trong bài theo mô hình cấu hình Keycloak hiện hành. Khi áp dụng, cần đối chiếu đúng phiên bản đang vận hành. Không ghép tùy chọn từ hướng dẫn cũ với mô hình hostname mới mà chưa kiểm tra tài liệu và `start --help` tương ứng.
+The options in this lesson follow Keycloak's current configuration model. When applying them, verify against the exact version in operation. Do not mix options from older guides with the new hostname model without checking the documentation and corresponding `start --help`.
 
-## 2. Thông tin nào bị thay đổi khi đi qua proxy?
+## 2. What Information Changes When Passing Through a Proxy?
 
-Xét một hệ thống công khai tại `https://sso.example.net`:
+Consider a system published at `https://sso.example.net`:
 
 ```text
 Client 198.51.100.24
-    │ HTTPS, host sso.example.net, cổng 443
+    │ HTTPS, host sso.example.net, port 443
     ▼
 Reverse proxy 10.20.0.10
-    │ HTTP hoặc HTTPS trên mạng backend
+    │ HTTP or HTTPS on backend network
     ▼
 Keycloak 10.20.0.21
 ```
 
-Keycloak nhận kết nối từ `10.20.0.10`. Nếu proxy chuyển sang HTTP, Keycloak cũng thấy kết nối HTTP dù người dùng thực sự truy cập HTTPS. Nếu Host hoặc prefix bị đổi, URL nhìn từ backend có thể khác URL công khai.
+Keycloak receives the connection from `10.20.0.10`. If the proxy switches to HTTP, Keycloak also sees an HTTP connection even though the user actually connected over HTTPS. If the Host or prefix is altered, the URL seen from the backend may differ from the public URL.
 
-Thông tin này ảnh hưởng đến:
+This information affects:
 
-| Thông tin | Hành vi có thể bị ảnh hưởng |
+| Information | Behavior that may be affected |
 |---|---|
-| Scheme `http` hoặc `https` | URL trả về, kiểm tra origin, hành vi liên quan kết nối an toàn |
-| Hostname và port | Discovery, issuer, endpoint, liên kết và redirect do máy chủ tạo |
-| Prefix đường dẫn | Tài nguyên tĩnh, đường dẫn console, endpoint OIDC/SAML |
-| IP client | Audit, điều tra, chính sách hoặc giới hạn dựa trên địa chỉ |
-| Nguồn kết nối trực tiếp | Quyết định có chấp nhận các header đại diện hay không |
+| `http` or `https` scheme | Returned URLs, origin checks, secure-connection-dependent behavior |
+| Hostname and port | Discovery, issuer, endpoints, server-generated links and redirects |
+| Path prefix | Static assets, console paths, OIDC/SAML endpoints |
+| Client IP | Auditing, investigation, address-based policies or rate limits |
+| Direct connection source | Decision on whether to accept proxy-asserted headers |
 
-Việc trang đăng nhập hiển thị được chỉ chứng minh một phần nhỏ của tích hợp. Discovery có thể vẫn quảng bá URL nội bộ; thao tác console có thể lỗi origin; event đăng nhập có thể ghi tất cả người dùng thành một IP của ingress.
+The login page rendering properly only proves a small portion of the integration. Discovery may still advertise internal URLs; console operations may fail origin checks; login events may log every user under a single ingress IP.
 
-## 3. Chọn mô hình TLS trước khi chọn header
+## 3. Choose the TLS Model Before Choosing Headers
 
-| Mô hình | Client → proxy | Proxy → Keycloak | Proxy sửa được HTTP header? |
+| Model | Client → proxy | Proxy → Keycloak | Can proxy modify HTTP headers? |
 |---|---|---|---|
-| Edge termination | HTTPS | HTTP | Có |
-| Re-encrypt | HTTPS | HTTPS riêng đến backend | Có |
-| TLS passthrough | TLS được chuyển xuyên qua proxy | Cùng luồng TLS đến Keycloak | Không |
+| Edge termination | HTTPS | HTTP | Yes |
+| Re-encrypt | HTTPS | Dedicated HTTPS to backend | Yes |
+| TLS passthrough | TLS forwarded transparently through proxy | Same TLS stream to Keycloak | No |
 
-Trong re-encrypt, proxy kết thúc phiên TLS phía client rồi tạo phiên TLS khác đến Keycloak. Với passthrough, TLS kết thúc ở Keycloak nên proxy TCP không thể chèn HTTP header vào bên trong. Keycloak hướng dẫn không bật `proxy-headers` cho TLS passthrough; có thể dùng PROXY protocol khi cần truyền thông tin kết nối và hai phía cùng hỗ trợ. [Keycloak — TLS termination modes](https://www.keycloak.org/server/reverseproxy#_tls_termination_modes).
+In re-encrypt, the proxy terminates the client-side TLS session and establishes another TLS session to Keycloak. With passthrough, TLS terminates at Keycloak, so a TCP proxy cannot inject HTTP headers inside. Keycloak guidance instructs not enabling `proxy-headers` for TLS passthrough; PROXY protocol may be used when connection metadata is needed and both sides support it. [Keycloak — TLS termination modes](https://www.keycloak.org/server/reverseproxy#_tls_termination_modes).
 
-### Edge termination
+### Edge Termination
 
-Khi backend dùng HTTP, cần bật HTTP có chủ đích, ví dụ `http-enabled=true`, và bảo vệ đoạn mạng này. Chỉ coi nó là mạng nội bộ chưa đủ để chứng minh nội dung không bị nghe lén hoặc sửa đổi. Cần đánh giá khả năng truy cập của workload khác, node khác và thiết bị trên đường truyền.
+When the backend uses HTTP, HTTP must be enabled intentionally, such as `http-enabled=true`, and that network segment must be protected. Calling it an internal network is not sufficient by itself to prove content cannot be eavesdropped or tampered with. You must evaluate access by other workloads, other nodes, and devices along the path.
 
 ### Re-encrypt
 
-TLS phía backend phải được proxy xác minh bằng CA tin cậy và tên máy chủ phù hợp. Một kết nối có mã hóa nhưng proxy bỏ qua xác minh certificate chưa cung cấp đầy đủ bảo đảm về đích kết nối.
+Backend TLS must be verified by the proxy using a trusted CA and matching server name. An encrypted connection where the proxy skips certificate verification does not provide full assurance about the connection target.
 
-Certificate công khai ở proxy và certificate backend có thể khác nhau. URL public vẫn là `https://sso.example.net`, trong khi certificate backend có thể mang tên nội bộ được proxy xác minh.
+The public certificate on the proxy and the backend certificate can differ. The public URL remains `https://sso.example.net`, while the backend certificate can carry an internal name verified by the proxy.
 
-### TLS passthrough
+### TLS Passthrough
 
-Không bật xử lý forwarded headers chỉ để cố lấy IP client trong chế độ này. Header có sẵn bên trong request có thể do chính client gửi. PROXY protocol truyền metadata ở mức kết nối, không phải `Forwarded` HTTP header, và không tự xác thực nội dung metadata. Listener nhận PROXY protocol phải được giới hạn đến nguồn được phép.
+Do not enable forwarded header processing just to try to obtain client IPs in this mode. Headers present inside the request could have been sent by the client itself. PROXY protocol conveys metadata at the connection level rather than as `Forwarded` HTTP headers, and does not authenticate metadata contents by itself. Listeners accepting PROXY protocol must be restricted to authorized sources.
 
-## 4. Hai họ header và cách chọn
+## 4. Two Header Families and How to Choose
 
 ### `Forwarded`
 
-`Forwarded` được chuẩn hóa trong RFC 7239. Một giá trị minh họa:
+`Forwarded` is standardized in RFC 7239. An illustrative value:
 
 ```http
 Forwarded: for=198.51.100.24;proto=https;host=sso.example.net
 ```
 
-Các tham số có thể mô tả địa chỉ client, giao thức và host ban đầu. Header cũng hỗ trợ biểu diễn nhiều phần tử trong chuỗi proxy. Dữ liệu này có thể bị sửa hoặc giả mạo nếu không có ranh giới tin cậy phù hợp. [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html).
+Parameters can describe the client address, protocol, and original host. The header also supports representing multiple elements along a proxy chain. This data can be altered or spoofed without proper trust boundaries. [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html).
 
 ### `X-Forwarded-*`
 
-Các proxy cũng thường sử dụng một nhóm header riêng:
+Proxies also commonly use a separate group of headers:
 
 ```http
 X-Forwarded-For: 198.51.100.24
@@ -92,27 +92,27 @@ X-Forwarded-Host: sso.example.net
 X-Forwarded-Port: 443
 ```
 
-| Header | Ý nghĩa thường dùng |
+| Header | Common meaning |
 |---|---|
-| `X-Forwarded-For` | Thông tin địa chỉ client hoặc chuỗi địa chỉ |
-| `X-Forwarded-Proto` | Scheme phía người dùng |
-| `X-Forwarded-Host` | Hostname công khai, có thể kèm port theo cấu hình proxy |
-| `X-Forwarded-Port` | Cổng công khai |
-| `X-Forwarded-Prefix` | Prefix công khai khi mô hình rewrite cần nó và được hỗ trợ |
+| `X-Forwarded-For` | Client address information or address chain |
+| `X-Forwarded-Proto` | User-facing scheme |
+| `X-Forwarded-Host` | Public hostname, possibly including port depending on proxy config |
+| `X-Forwarded-Port` | Public port |
+| `X-Forwarded-Prefix` | Public prefix when a rewrite model requires it and it is supported |
 
-Ở Keycloak, chọn `proxy-headers=forwarded` hoặc `proxy-headers=xforwarded` theo họ header mà proxy thực sự cấp. Với `xforwarded`, `X-Forwarded-Port` có ưu tiên hơn port trong `X-Forwarded-Host`; các giá trị mâu thuẫn có thể tạo hành vi sai. [Keycloak — Reverse proxy headers](https://www.keycloak.org/server/reverseproxy).
+In Keycloak, select `proxy-headers=forwarded` or `proxy-headers=xforwarded` according to the header family the proxy actually supplies. With `xforwarded`, `X-Forwarded-Port` takes precedence over a port inside `X-Forwarded-Host`; conflicting values can cause incorrect behavior. [Keycloak — Reverse proxy headers](https://www.keycloak.org/server/reverseproxy).
 
-Không bật theo tên sản phẩm một cách máy móc. Cần biết chính sách cụ thể của load balancer/ingress đang chạy: nó đặt header nào, ghi đè hay nối thêm, xử lý nhiều giá trị ra sao và có giữ header client gửi hay không.
+Do not enable settings mechanically by product name. You need to know the exact policy of the running load balancer/ingress: which headers it sets, whether it overwrites or appends, how it handles multiple values, and whether it preserves client-sent headers.
 
-## 5. Ba điều kiện để tin thông tin proxy
+## 5. Three Conditions to Trust Proxy Information
 
-Một thiết kế cần đồng thời đáp ứng ba điều kiện:
+A design must simultaneously satisfy three conditions:
 
-1. **Nguồn kết nối được phép:** Keycloak chỉ chấp nhận metadata proxy từ nguồn đã quản trị.
-2. **Metadata được xây dựng đúng:** proxy không chuyển nguyên lời khai của client thành dữ liệu đáng tin.
-3. **Backend được bảo vệ:** người dùng và workload ngoài phạm vi không đi vòng qua proxy để gọi Keycloak trực tiếp.
+1. **Authorized connection source:** Keycloak accepts proxy metadata only from managed sources.
+2. **Properly constructed metadata:** the proxy does not pass through client assertions verbatim as trusted data.
+3. **Protected backend:** users and out-of-scope workloads cannot bypass the proxy to call Keycloak directly.
 
-Ví dụ request bên ngoài có thể chứa:
+For example, an external request might contain:
 
 ```http
 X-Forwarded-For: 127.0.0.1
@@ -120,68 +120,68 @@ X-Forwarded-Proto: http
 X-Forwarded-Host: attacker.example.invalid
 ```
 
-Nếu proxy giữ nguyên các giá trị đó rồi Keycloak tin mọi nguồn, client có thể làm sai địa chỉ được ghi nhận hoặc ngữ cảnh URL. Đây là lỗi ranh giới tin cậy dù request đã đi qua HTTPS.
+If the proxy preserves those values and Keycloak trusts all sources, the client can falsify the recorded address or URL context. This is a trust-boundary flaw even though the request arrived over HTTPS.
 
-### Nguồn proxy tin cậy
+### Trusted Proxy Sources
 
-Keycloak có tùy chọn `proxy-trusted-addresses`. Khi xử lý proxy headers được bật, tùy chọn này giới hạn địa chỉ nguồn được chấp nhận; nếu không cấu hình giới hạn, mặc định có thể tin proxy headers từ mọi nguồn. Danh sách cần là các địa chỉ proxy thực sự kết nối đến Keycloak. [Keycloak — Trusted proxies](https://www.keycloak.org/server/reverseproxy#_trusted_proxies).
+Keycloak has the `proxy-trusted-addresses` option. When proxy header processing is enabled, this option restricts accepted source addresses; if no restriction is configured, proxy headers may be trusted from any source by default. The list must contain the actual proxy addresses connecting to Keycloak. [Keycloak — Trusted proxies](https://www.keycloak.org/server/reverseproxy#_trusted_proxies).
 
-Ví dụ:
+Example:
 
 ```text
 proxy-headers=xforwarded
 proxy-trusted-addresses=10.20.0.10/32
 ```
 
-IP trong danh sách là IP peer của proxy, không phải IP người dùng ghi trong `X-Forwarded-For`. Không thêm mạng của toàn bộ người dùng vào danh sách để “nhận được IP thật”. Cũng không thay bằng `0.0.0.0/0` chỉ vì địa chỉ nguồn đang chưa rõ.
+The IP in the list is the proxy's peer IP, not the user IP recorded inside `X-Forwarded-For`. Do not add the entire user network to the list to "get the real IP." Nor should you substitute `0.0.0.0/0` just because the source address is unclear.
 
-Trong container, Kubernetes hoặc mạng có NAT, peer có thể là địa chỉ ingress Pod, node, sidecar hay thiết bị SNAT. Phải quan sát đường truyền thực tế và chính sách mạng, không chỉ lấy địa chỉ public của load balancer để điền vào cấu hình.
+In containers, Kubernetes, or NATed networks, the peer may be an ingress Pod, node, sidecar, or SNAT device address. You must observe the actual traffic path and network policy rather than blindly copying the load balancer's public IP into the configuration.
 
-### Quyền truy cập mạng
+### Network Access Controls
 
-Danh sách proxy tin cậy không thay firewall, security group hay NetworkPolicy. Nếu người dùng vẫn gọi trực tiếp backend, họ có thể vượt những kiểm soát chỉ được áp dụng tại proxy, như kiểm tra host, chặn admin path hoặc giới hạn lưu lượng.
+A trusted proxy list does not replace firewalls, security groups, or NetworkPolicies. If users can still call the backend directly, they can bypass controls enforced only at the proxy, such as host checks, admin path blocks, or rate limiting.
 
-Giới hạn đến đúng nguồn, đúng cổng và đúng đường truy cập. Một CIDR rất rộng của cluster có thể cho nhiều workload không liên quan quyền trở thành nguồn header đáng tin.
+Restrict access to the exact source, exact port, and exact access path. A very broad cluster CIDR can grant unrelated workloads the ability to act as a trusted header source.
 
-## 6. Hostname công khai và forwarded headers giải quyết hai việc khác nhau
+## 6. Public Hostname and Forwarded Headers Solve Two Different Problems
 
-Với một địa chỉ public ổn định, cấu hình hostname đầy đủ giúp cố định URL công khai:
+With a stable public address, configuring the full hostname fixes the public URL:
 
 ```text
 hostname=https://sso.example.net
 ```
 
-Ngay cả khi hostname đã là URL đầy đủ, proxy headers vẫn có thể cần cho việc xác định origin của request. Cấu hình hostname không tự xác thực IP client và không tự tạo ranh giới mạng. [Keycloak — Fixed URLs and reverse proxy](https://www.keycloak.org/server/hostname#_using_a_reverse_proxy).
+Even when the hostname is already a full URL, proxy headers may still be needed to determine the request's origin. Hostname configuration does not automatically validate client IPs and does not automatically create network boundaries. [Keycloak — Fixed URLs and reverse proxy](https://www.keycloak.org/server/hostname#_using_a_reverse_proxy).
 
-Nếu chỉ cấu hình tên host, các phần khác như scheme hoặc port có thể được phân giải từ request và proxy headers. Nếu cho phép URL hoàn toàn động, dữ liệu host cần được bảo đảm đúng ở mọi lớp phía trước; nếu không có thể xuất hiện Host header injection.
+If only the host name is configured, other parts such as scheme or port may be resolved from the request and proxy headers. If URLs are allowed to remain completely dynamic, host data must be guaranteed accurate at every upstream layer; otherwise Host header injection can occur.
 
-Một cấu hình public ổn định thường cần sự nhất quán giữa:
+A stable public configuration generally requires consistency across:
 
-- Hostname public đã cấu hình ở Keycloak.
-- Virtual host được proxy chấp nhận.
-- Certificate phía client.
-- Các header scheme, host, port được proxy cấp.
-- Issuer và endpoint mà ứng dụng sử dụng.
-- Cấu hình frontend URL của realm nếu đang dùng.
+- The public hostname configured in Keycloak.
+- The virtual host accepted by the proxy.
+- The client-facing certificate.
+- The scheme, host, and port headers supplied by the proxy.
+- The issuer and endpoints used by applications.
+- Any realm-level frontend URL configuration if in use.
 
-Không tắt hostname validation hoặc origin checks như cách sửa nhanh lỗi triển khai. Trước hết cần tìm xem thông tin nào đang sai và lớp nào đã tạo ra thông tin đó.
+Do not disable hostname validation or origin checks as a quick fix for deployment errors. First identify which piece of data is wrong and which layer produced it.
 
-## 7. Ví dụ một proxy duy nhất với TLS re-encrypt
+## 7. Example: Single Proxy with TLS Re-encrypt
 
-Giả sử:
+Assume:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative value |
 |---|---|
-| URL public | `https://sso.example.net` |
-| Proxy kết nối đến backend từ | `10.20.0.10` |
-| Backend Keycloak | `10.20.0.21:8443` |
-| Tên được xác minh trên certificate backend | `keycloak.internal.example.net` |
-| Họ header | `X-Forwarded-*` |
-| Context path ở hai phía | `/` |
+| Public URL | `https://sso.example.net` |
+| Proxy connects to backend from | `10.20.0.10` |
+| Keycloak backend | `10.20.0.21:8443` |
+| Name verified on backend certificate | `keycloak.internal.example.net` |
+| Header family | `X-Forwarded-*` |
+| Context path on both sides | `/` |
 
-Ví dụ này giả định client kết nối trực tiếp đến NGINX, chưa có CDN hoặc load balancer HTTP phía trước. Những giá trị IP và đường dẫn phải thay theo môi trường.
+This example assumes clients connect directly to NGINX without a CDN or HTTP load balancer in front. IPs and paths must be replaced per environment.
 
-### Phía Keycloak
+### Keycloak Side
 
 ```bash
 bin/kc.sh start \
@@ -192,9 +192,9 @@ bin/kc.sh start \
   --proxy-trusted-addresses=10.20.0.10/32
 ```
 
-Các tùy chọn database, build tối ưu hóa, secret và vận hành khác được cấu hình riêng. Firewall chỉ cho proxy được duyệt kết nối tới cổng backend; không mở cổng này công khai.
+Database, optimized build, secret, and operational options are configured separately. Firewalls allow only the approved proxy to reach the backend port; do not expose this port publicly.
 
-### Phía NGINX
+### NGINX Side
 
 ```nginx
 upstream keycloak_backend {
@@ -208,7 +208,7 @@ server {
     ssl_certificate     /etc/nginx/tls/public-fullchain.pem;
     ssl_certificate_key /etc/nginx/tls/public-key.pem;
 
-    # Chặn Host ngoài hostname của ví dụ.
+    # Block Hosts other than the example hostname.
     if ($host != "sso.example.net") {
         return 400;
     }
@@ -227,7 +227,7 @@ server {
         proxy_set_header X-Forwarded-Port  443;
         proxy_set_header X-Forwarded-For   $remote_addr;
 
-        # Không chuyển tiếp họ header khác hoặc prefix từ client.
+        # Do not forward other header families or prefixes from clients.
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Prefix "";
         proxy_set_header X-Real-IP "";
@@ -235,95 +235,95 @@ server {
 }
 ```
 
-NGINX cho phép ghi lại header gửi tới upstream bằng `proxy_set_header`; giá trị rỗng loại header đó khỏi request gửi đi. Cấu hình `proxy_ssl_verify` và CA tin cậy dùng để xác minh upstream TLS. [NGINX — HTTP proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
+NGINX allows overwriting headers sent upstream with `proxy_set_header`; an empty string removes that header from the outgoing request. `proxy_ssl_verify` and a trusted CA verify upstream TLS. [NGINX — HTTP proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
 
-Trong topology một proxy này, `$remote_addr` được dùng để tạo một giá trị client IP từ kết nối mà NGINX nhận. Không dùng `$http_x_forwarded_for` làm nguồn tin vì đó có thể là dữ liệu client cung cấp.
+In this single-proxy topology, `$remote_addr` is used to produce a client IP value from the connection NGINX accepts. Do not use `$http_x_forwarded_for` as a trusted source because that can be client-supplied data.
 
-Mẫu dùng `location /` để minh họa việc chuyển tiếp và chuẩn hóa header. Trước production cần thêm chính sách đường dẫn public/admin theo nhu cầu, quản lý TLS, giới hạn tài nguyên và quan sát. Mẫu không tự cung cấp toàn bộ các kiểm soát đó.
+The sample uses `location /` to illustrate forwarding and header normalization. Before production, add public/admin path policies as needed, TLS management, resource limits, and observability. The snippet does not provide all those controls on its own.
 
-### Nếu dùng edge termination
+### If Using Edge Termination
 
-Cơ chế ghi đè header vẫn cần tương tự, nhưng upstream là HTTP và Keycloak cần `http-enabled=true`. Bỏ phần xác minh TLS backend chỉ khi kiến trúc thực sự chọn đoạn backend HTTP và đã đánh giá bảo vệ đường truyền. Không đổi `X-Forwarded-Proto` thành `http` chỉ vì hop cuối dùng HTTP: trong ví dụ, giao thức phía người dùng vẫn là HTTPS.
+Header overwriting remains similar, except upstream is HTTP and Keycloak requires `http-enabled=true`. Drop backend TLS verification only when the architecture intentionally chooses an HTTP backend hop and transport protection has been evaluated. Do not change `X-Forwarded-Proto` to `http` just because the final hop uses HTTP: in the example, the user-facing protocol is still HTTPS.
 
-## 8. Chuỗi nhiều proxy cần một hợp đồng rõ ràng
+## 8. Multi-Proxy Chains Require a Clear Contract
 
-Một topology khác có thể là:
+Another topology might be:
 
 ```text
 Client → CDN/WAF → load balancer → ingress → Keycloak
 ```
 
-Ở đây, `$remote_addr` của ingress có thể là load balancer. Dùng nguyên mẫu một proxy sẽ ghi nhận IP của hop đó thay vì IP người dùng. Nhưng giữ nguyên chuỗi do client gửi cũng tạo khả năng giả mạo.
+Here, the ingress's `$remote_addr` may be the load balancer. Reusing the single-proxy template verbatim would log that hop's IP instead of the user's IP. Yet keeping client-sent chains intact also enables spoofing.
 
-Đội vận hành cần thống nhất:
+The operations team must agree on:
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Biên nhận traffic ngoài | Loại hoặc ghi đè metadata không đáng tin do client gửi |
-| Proxy trung gian | Chỉ nhận traffic hoặc metadata từ lớp trước được phép |
-| Proxy cuối | Chuẩn hóa họ header mà Keycloak dùng theo hợp đồng đã chọn |
-| Keycloak | Chỉ tin nguồn proxy được phép và xử lý đúng họ header |
-| Mạng backend | Ngăn traffic đi tắt và ngăn workload khác giả làm proxy |
+| External traffic edge | Strip or overwrite untrusted client-sent metadata |
+| Intermediate proxy | Accept traffic or metadata only from authorized preceding layers |
+| Final proxy | Normalize the header family Keycloak uses per the chosen contract |
+| Keycloak | Trust only authorized proxy sources and process the matching header family |
+| Backend network | Prevent bypass traffic and prevent other workloads from impersonating the proxy |
 
-Có thể lựa chọn một địa chỉ client đã xác định theo quy tắc tin cậy, hoặc giữ chuỗi đã được chuẩn hóa nếu toàn bộ thành phần xử lý hỗ trợ và được kiểm chứng. Không có quy tắc “luôn lấy địa chỉ đầu tiên” áp dụng an toàn cho mọi chuỗi header.
+You may select a determined client address according to trust rules, or retain a normalized chain if all processing components support it and are verified. There is no "always pick the first address" rule that applies safely to every header chain.
 
-Với NGINX, module real IP có các tùy chọn như `set_real_ip_from`, `real_ip_header` và `real_ip_recursive` để xác định nguồn được phép cung cấp địa chỉ thay thế. Khi bật cơ chế này, ý nghĩa `$remote_addr` có thể được thay đổi; cần kiểm tra cấu hình và giữ khả năng quan sát peer ban đầu. [NGINX — Real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
+With NGINX, the real IP module has options like `set_real_ip_from`, `real_ip_header`, and `real_ip_recursive` to define sources allowed to provide replacement addresses. Enabling this mechanism alters the meaning of `$remote_addr`; inspect the configuration and retain visibility of the original peer. [NGINX — Real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html).
 
-Giới hạn nguồn tại Keycloak không tự chứng minh chuỗi `X-Forwarded-For` đã được làm sạch ở CDN. Mỗi hop phải giữ đúng hợp đồng của mình. Khi thêm một proxy hoặc thay đổi SNAT, cần chạy lại các phép thử giả mạo từ biên.
+Source restrictions at Keycloak do not prove the `X-Forwarded-For` chain was sanitized at the CDN. Every hop must uphold its contract. Whenever adding a proxy or changing SNAT, re-run spoofing tests from the edge.
 
-## 9. Prefix đường dẫn phải khớp với cách rewrite
+## 9. Path Prefixes Must Match the Rewrite Behavior
 
-Giả sử public URL đổi thành `https://sso.example.net/auth`. Có hai mô hình phổ biến:
+Suppose the public URL changes to `https://sso.example.net/auth`. Two models are common:
 
-### Proxy bỏ prefix trước khi gửi backend
+### Proxy Strips Prefix Before Sending to Backend
 
 ```text
 Public:  /auth/realms/learning/...
 Backend:      /realms/learning/...
 ```
 
-Keycloak vẫn phục vụ ở root, nhưng URL công khai cần có `/auth`. Có thể cấu hình hostname đầy đủ có prefix theo hướng dẫn của phiên bản, đồng thời bật proxy headers phù hợp và thực hiện rewrite nhất quán ở proxy.
+Keycloak still serves at root, while the public URL needs `/auth`. You can configure a full hostname with the prefix per your version's guide, while enabling appropriate proxy headers and performing consistent rewrites at the proxy.
 
-### Proxy và backend cùng dùng prefix
+### Proxy and Backend Share the Same Prefix
 
 ```text
 Public:  /auth/realms/learning/...
 Backend: /auth/realms/learning/...
 ```
 
-Keycloak phục vụ với `http-relative-path=/auth`; proxy giữ nguyên URI tương ứng. Không đồng thời bỏ prefix như mô hình trước.
+Keycloak serves with `http-relative-path=/auth`; the proxy preserves the corresponding URI. Do not simultaneously strip the prefix as in the previous model.
 
-Cần kiểm tra discovery, tài nguyên tĩnh, login callback, account console, admin console nếu có và các đường discovery chuẩn liên quan. Quy tắc `proxy_pass` có hoặc không có phần URI có thể làm thay đổi rewrite ở NGINX, vì vậy không chỉ đổi một biến hostname rồi giả định mọi đường dẫn đã khớp. [Keycloak — Different context paths](https://www.keycloak.org/server/reverseproxy#_different_context_path_on_reverse_proxy).
+Test discovery, static assets, login callbacks, account console, admin console if present, and relevant canonical discovery paths. `proxy_pass` rules with or without a URI component can alter NGINX rewriting, so do not just change one hostname variable and assume all paths align. [Keycloak — Different context paths](https://www.keycloak.org/server/reverseproxy#_different_context_path_on_reverse_proxy).
 
-Nếu dùng `X-Forwarded-Prefix`, proxy phải cấp giá trị có chủ đích theo mô hình được hỗ trợ. Không chuyển tiếp giá trị prefix tùy ý từ client. Tránh trộn cả prefix cấu hình tĩnh và rewrite động mà không có hợp đồng rõ ràng.
+If using `X-Forwarded-Prefix`, the proxy must supply intentional values per a supported model. Do not forward arbitrary prefix values from clients. Avoid mixing static prefix configuration with dynamic rewrites without a clear contract.
 
-## 10. Phân tách truy cập công khai, quản trị và management
+## 10. Separating Public, Admin, and Management Access
 
-### Hostname admin không phải một firewall
+### Admin Hostname Is Not a Firewall
 
-Cấu hình `hostname-admin` giúp Keycloak tạo URL cho địa chỉ quản trị riêng. Việc đặt tên admin riêng không tự ngăn Admin REST API hoặc đường quản trị được truy cập qua endpoint khác. Cần áp dụng quy tắc tại proxy và mạng cho bề mặt quản trị theo kiến trúc đã chọn. [Keycloak — Administration hostname](https://www.keycloak.org/server/hostname).
+Configuring `hostname-admin` helps Keycloak generate URLs for a separate admin address. Setting a separate admin name does not automatically prevent the Admin REST API or admin paths from being accessed via other endpoints. Enforce rules at the proxy and network layers for the admin surface per the chosen architecture. [Keycloak — Administration hostname](https://www.keycloak.org/server/hostname).
 
-Nếu public proxy chỉ phục vụ đăng nhập và các giao thức cho người dùng, hãy chỉ mở những đường cần thiết đã kiểm chứng. Không chặn quá rộng rồi làm hỏng tài nguyên đăng nhập, account console hoặc endpoint hợp lệ. Danh sách public path phải được rà lại khi nâng cấp hoặc bật chức năng mới.
+If a public proxy only serves login and user-facing protocols, open only the verified necessary paths. Do not block too broadly and break login assets, account console, or valid endpoints. The public path list must be reviewed during upgrades or when enabling new features.
 
-### Management interface
+### Management Interface
 
-Health và metrics có thể được phục vụ trên management interface riêng, mặc định là cổng `9000` khi tính năng tương ứng bật. Không chuyển toàn bộ cổng management ra public chỉ để load balancer kiểm tra sức khỏe. Cấu hình probe và mạng giám sát truy cập theo phạm vi cần thiết. [Keycloak — Management Interface](https://www.keycloak.org/server/management-interface).
+Health and metrics can be served on a separate management interface, defaulting to port `9000` when the corresponding feature is enabled. Do not expose the entire management port publicly just so a load balancer can run health checks. Configure probes and monitoring network access according to required scope. [Keycloak — Management Interface](https://www.keycloak.org/server/management-interface).
 
-Admin Console và management interface là hai bề mặt khác nhau. Giấu health endpoint không tự giới hạn quyền quản trị; tạo hostname admin cũng không tự bảo vệ metrics.
+The Admin Console and the management interface are two different surfaces. Hiding health endpoints does not automatically restrict admin privileges; creating an admin hostname does not automatically protect metrics.
 
-## 11. Forwarded header không phải cơ chế xác thực người dùng
+## 11. Forwarded Headers Are Not User Authentication
 
-IP client sau phân giải vẫn không phải danh tính người dùng. NAT, VPN, mạng di động và proxy của tổ chức có thể khiến nhiều người dùng cùng một IP hoặc một người dùng thay IP.
+Even after resolution, a client IP is not a user identity. NAT, VPNs, mobile networks, and corporate proxies can cause many users to share one IP or one user to change IPs.
 
-Không dùng một header như `X-Forwarded-User` tùy ý để thay xác thực OIDC/SAML nếu chưa có thiết kế tích hợp danh tính riêng. Bật `proxy-headers` chủ yếu thiết lập ngữ cảnh request và thông tin kết nối, không biến các header khác thành claim được xác minh.
+Do not arbitrarily use a header like `X-Forwarded-User` to replace OIDC/SAML authentication without a dedicated identity integration design. Enabling `proxy-headers` primarily establishes request context and connection metadata; it does not turn other headers into verified claims.
 
-Tương tự, chuyển certificate client qua một HTTP header là tích hợp đặc biệt. Cần proxy xác minh certificate đúng và Keycloak chỉ nhận dữ liệu từ nguồn tin cậy. Người dùng không được tự đưa một chuỗi certificate vào header rồi được xem là đã vượt qua mTLS.
+Similarly, passing a client certificate through an HTTP header is a specialized integration. It requires the proxy to verify the certificate properly and Keycloak to accept data only from a trusted source. Users must not be able to inject a certificate string into a header and be treated as having passed mTLS.
 
-## 12. Kiểm chứng trước khi đưa vào production
+## 12. Pre-Production Verification
 
-Thực hiện kiểm tra trong môi trường thử nghiệm hoặc một đường kiểm tra được quản trị. Dùng đúng hostname và certificate, không bỏ xác minh TLS để che lỗi cấu hình.
+Run checks in a test environment or a managed test path. Use the real hostname and certificates rather than skipping TLS verification to mask configuration errors.
 
-### 12.1. Kiểm tra discovery và URL
+### 12.1. Checking Discovery and URLs
 
 ```bash
 curl --fail --silent --show-error \
@@ -331,9 +331,9 @@ curl --fail --silent --show-error \
   | jq '{issuer, authorization_endpoint, token_endpoint, jwks_uri}'
 ```
 
-Kết quả cần dùng hostname, scheme, port và prefix public theo thiết kế. Kiểm tra cả `Location` trong redirect và URL tải tài nguyên qua trình duyệt. Không được xuất hiện `10.20.0.21`, hostname backend hoặc `http://` ngoài chủ đích.
+Results must use the designed public hostname, scheme, port, and prefix. Also check `Location` headers in redirects and resource URLs loaded through a browser. Neither `10.20.0.21`, backend hostnames, nor unintended `http://` should appear.
 
-### 12.2. Gửi header giả qua public proxy
+### 12.2. Sending Forged Headers Through the Public Proxy
 
 ```bash
 curl --silent --show-error --dump-header - --output /dev/null \
@@ -345,53 +345,53 @@ curl --silent --show-error --dump-header - --output /dev/null \
   'https://sso.example.net/realms/learning/.well-known/openid-configuration'
 ```
 
-Request giả không được làm thay đổi URL đáng tin hoặc địa chỉ được ghi nhận theo chính sách. Kiểm tra log/event có kiểm soát và dữ liệu Keycloak thực sự sử dụng. Chỉ nhìn HTTP status thành công chưa chứng minh chống giả mạo đã đúng.
+Forged requests must not alter trusted URLs or recorded addresses per policy. Inspect controlled logs/events and the data Keycloak actually uses. Seeing a successful HTTP status alone does not prove anti-spoofing works properly.
 
-Thử cả header lặp, giá trị nhiều phần tử và `X-Forwarded-Prefix` giả theo khả năng của công cụ kiểm thử. Proxy phải từ chối dữ liệu không hợp lệ hoặc chuẩn hóa theo chính sách đã định, không để client quyết định ngữ cảnh tin cậy.
+Also test duplicate headers, multi-element values, and forged `X-Forwarded-Prefix` according to test tool capabilities. The proxy must reject invalid data or normalize per defined policy, never letting clients dictate trust context.
 
-### 12.3. Gọi backend từ nguồn không được phép
+### 12.3. Calling the Backend from an Unauthorized Source
 
-Từ một nguồn ngoài danh sách quản trị, xác nhận không kết nối được tới cổng backend. Nếu có đường nội bộ cần truy cập, xác định đó có phải một đường được thiết kế, có cấp header hay không và có thể vượt kiểm soát biên không.
+From a source outside the managed list, confirm the backend port cannot be reached. If an internal path needs access, verify whether it is a designed path, whether it supplies headers, and whether it can bypass edge controls.
 
-Khi kiểm tra riêng việc bỏ qua header từ peer không tin cậy, thực hiện ở môi trường thử có kiểm soát. Không mở backend production ra Internet chỉ để chạy thử.
+When testing specifically that headers from an untrusted peer are ignored, perform that in a controlled test environment. Never expose the production backend to the Internet just to run tests.
 
-### 12.4. Kiểm tra các luồng thực tế
+### 12.4. Testing Real Flows
 
-- Đăng nhập OIDC, đổi code và đăng xuất theo các luồng đang dùng.
-- Đăng nhập qua identity provider bên ngoài nếu có.
-- SAML với URL và callback theo cấu hình thực tế.
-- Account Console và chức năng cần origin/cookie.
-- Đường admin riêng, cùng việc chặn đường không được công khai.
-- Health/metrics từ hệ thống giám sát và việc không truy cập được từ public.
+- OIDC login, code exchange, and logout per active flows.
+- Login through external identity providers if configured.
+- SAML with actual configured URLs and callbacks.
+- Account Console and features requiring origin/cookies.
+- Dedicated admin path, along with blocking of non-public paths.
+- Health/metrics from monitoring systems and confirming they are unreachable publicly.
 
-Cuối cùng, kiểm tra lại khi có nhiều instance để chắc rằng cùng chính sách được áp dụng trên mọi node và mọi đường đi qua load balancer.
+Finally, re-test across multiple instances to confirm the same policy applies across every node and every path through the load balancer.
 
-## 13. Chẩn đoán những lỗi thường gặp
+## 13. Diagnosing Common Issues
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Hành động điều tra |
+| Symptom | Hypothesis to check | Investigation action |
 |---|---|---|
-| Redirect về HTTP hoặc cổng nội bộ | Scheme/port được cấp sai hoặc URL còn động | So hostname cấu hình, header đến backend và response |
-| `403` ở thao tác console | Origin không khớp ngữ cảnh public | Kiểm tra proxy-headers, host, scheme và port |
-| IP trong event đều là ingress | Chưa chuyển hoặc chưa phân giải đúng client IP | Xác định peer, chuỗi proxy và hợp đồng header |
-| Client tự đổi được IP được ghi nhận | Proxy nối thêm dữ liệu không tin hoặc trust quá rộng | Kiểm tra từ biên, giới hạn nguồn và cách ghi đè |
-| Sai đường tải CSS/JavaScript | Prefix bị bỏ hoặc thêm hai lần | So URI public, rewrite và relative path |
-| Chỉ một số request sai URL | Cấu hình proxy/node khác nhau hoặc nhiều đường vào | Gắn request ID và so từng đường truyền |
-| Backend TLS thất bại | Sai CA, SAN, SNI hoặc certificate hết hạn | Kiểm tra xác minh upstream thay vì tắt verify |
-| Probe lỗi sau đổi TLS | Probe dùng sai port/scheme/path của management | Kiểm tra cấu hình management và nguồn probe |
+| Redirects to HTTP or internal port | Wrong scheme/port supplied or URLs still dynamic | Compare configured hostname, headers arriving at backend, and response |
+| `403` on console operations | Origin does not match public context | Check `proxy-headers`, host, scheme, and port |
+| Event IPs all show ingress | Client IP not forwarded or resolved properly | Identify peer, proxy chain, and header contract |
+| Client can alter its own recorded IP | Proxy appends untrusted data or trust is too broad | Check from edge, source restrictions, and overwrite behavior |
+| Wrong CSS/JavaScript asset paths | Prefix stripped or added twice | Compare public URI, rewrite, and relative path |
+| Only some requests have wrong URLs | Proxy/node configs differ or multiple entry points exist | Attach request IDs and compare each path |
+| Backend TLS fails | Wrong CA, SAN, SNI, or expired certificate | Inspect upstream verification instead of disabling verify |
+| Probe fails after TLS changes | Probe uses wrong management port/scheme/path | Check management config and probe source |
 
-Khi thu thập bằng chứng, tránh log bearer token, authorization code, cookie phiên hoặc toàn bộ query string nhạy cảm. Request ID, peer address, metadata đã chuẩn hóa và mã lỗi thường hữu ích hơn một bản dump request đầy đủ.
+When gathering evidence, avoid logging bearer tokens, authorization codes, session cookies, or sensitive full query strings. Request IDs, peer addresses, normalized metadata, and error codes are usually more useful than a full request dump.
 
-## 14. Những quyết định cần ghi lại
+## 14. Decisions to Document
 
-Một tài liệu triển khai cần mô tả rõ:
+Deployment documentation should clearly describe:
 
-- TLS kết thúc ở đâu và backend có xác minh certificate như thế nào.
-- Hostname, port và prefix public của từng đường người dùng/quản trị.
-- Proxy cuối kết nối từ IP/CIDR nào, kể cả khi có SNAT hoặc sidecar.
-- Họ header được dùng và lớp nào có quyền tạo từng giá trị.
-- Cách loại metadata client gửi và xử lý chuỗi nhiều proxy.
-- Chính sách chặn backend trực tiếp, admin path và management interface.
-- Các phép thử chống giả mạo và kết quả mong đợi.
-- Những thay đổi hạ tầng nào bắt buộc kiểm chứng lại cấu hình.
+- Where TLS terminates and how the backend verifies certificates.
+- Public hostname, port, and prefix for each user/admin path.
+- Which IPs/CIDRs the final proxy connects from, including when SNAT or sidecars are involved.
+- Which header family is used and which layer is authorized to generate each value.
+- How client-sent metadata is stripped and how multi-proxy chains are handled.
+- Policies blocking direct backend access, admin paths, and the management interface.
+- Anti-spoofing tests and expected results.
+- Which infrastructure changes mandate re-verifying the configuration.
 
-Reverse proxy an toàn cần sự nhất quán giữa metadata HTTP, cấu hình hostname và quyền truy cập mạng. Khi các lớp cùng tuân theo một hợp đồng được kiểm chứng, Keycloak có đủ thông tin để xử lý request đúng mà không phải tin lời khai tùy ý từ client.
+A secure reverse proxy requires consistency between HTTP metadata, hostname configuration, and network access controls. When all layers adhere to a verified contract, Keycloak has enough information to process requests properly without trusting arbitrary assertions from clients.

@@ -1,99 +1,99 @@
-# Giới hạn lần thử: thiết kế rate limiting an toàn cho đăng nhập
+# Attempt Limiting: Designing Secure Rate Limiting for Login
 
-## 1. Vì sao phải giới hạn lần thử xác thực?
+## 1. Why Limit Authentication Attempts?
 
-Giả sử dịch vụ lưu mật khẩu bằng **Argon2id** với salt ngẫu nhiên riêng và chi phí CPU/RAM được điều chỉnh đúng. Điều đó giúp làm chậm kẻ tấn công có bản sao database muốn **dò đoán ngoại tuyến**. Nhưng kẻ tấn công vẫn có thể gửi liên tục yêu cầu `POST /login` để thử mật khẩu, hoặc dùng cặp email–mật khẩu đã bị lộ ở nơi khác. Mỗi yêu cầu có thể buộc máy chủ chạy một phép kiểm tra password hash tốn tài nguyên.
+Suppose a service stores passwords using **Argon2id** with a unique random salt and properly tuned CPU/RAM cost. This helps slow down an attacker who has a copy of the database and wants to perform **offline guessing**. However, an attacker can still continuously send `POST /login` requests to test passwords, or use email–password pairs leaked elsewhere. Every request can force the server to execute an expensive password hash verification.
 
-**Rate limiting** là cơ chế đặt **ngân sách số lần thực hiện một hành động trong một khoảng thời gian hoặc theo tốc độ xác định**. Với đăng nhập, giới hạn lần thử nhằm giảm khả năng brute force, password spraying, credential stuffing, quấy rối tài khoản và cạn CPU/RAM do xác minh mật khẩu.
+**Rate limiting** is a mechanism that sets a **budget on how many times an action can be performed within a time window or at a defined rate**. For login, limiting attempts aims to reduce brute force, password spraying, credential stuffing, account harassment, and CPU/RAM exhaustion caused by password verification.
 
-Bài **“Giới hạn lần thử”** thuộc chương **Rate limiting**, mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu là phối hợp:
+The lesson **"Attempt Limiting"** belongs to the **Rate limiting** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The goal is to coordinate:
 
-1. **Password hashing** bằng Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt và work factor phù hợp để chống thử mật khẩu ngoại tuyến.
-2. **Giới hạn thử trực tuyến** theo nhiều chiều để ngăn bot gọi API không hạn chế.
-3. **MFA, xác minh bổ sung, bảo vệ session và reset** khi có dấu hiệu rủi ro.
-4. **Chống account enumeration và lockout DoS** để người dùng thật không bị chặn dễ dàng.
-5. **Đo tải, vận hành hệ thống phân tán và kiểm thử hành vi** thay vì chọn một ngưỡng cố định tùy ý.
+1. **Password hashing** using Argon2id, scrypt, bcrypt, or PBKDF2 with appropriate salts and work factors to resist offline password guessing.
+2. **Online attempt limiting** across multiple dimensions to prevent bots from calling APIs without restriction.
+3. **MFA, additional verification, session protection, and reset controls** when risk signals appear.
+4. **Account enumeration and lockout DoS prevention** so legitimate users are not easily blocked.
+5. **Load measurement, distributed system operation, and behavioral testing** instead of picking an arbitrary fixed threshold.
 
-**Ý chính:** không thể chỉ đặt một câu lệnh “sai mật khẩu 5 lần thì khóa tài khoản” rồi coi đăng nhập đã an toàn. Một chính sách giới hạn tốt phải xét **tài khoản, nguồn, toàn hệ thống, cửa sổ thời gian, chi phí KDF và ảnh hưởng tới người dùng hợp lệ**.
+**Key takeaway:** You cannot simply add a rule like "lock the account after 5 wrong passwords" and consider login secure. A good limiting policy must account for **account, source, global system capacity, time window, KDF cost, and impact on legitimate users**.
 
-## 2. Mô hình đe dọa: kẻ tấn công thử những gì?
+## 2. Threat Model: What Do Attackers Try?
 
-| Hình thức | Hành vi đặc trưng | Vì sao phải giới hạn đa chiều? |
+| Technique | Characteristic Behavior | Why Multi-Dimensional Limiting Is Required |
 | --- | --- | --- |
-| **Brute force một tài khoản** | Một định danh bị thử nhiều mật khẩu | Bộ đếm theo tài khoản hữu ích; IP có thể thay đổi liên tục |
-| **Password spraying** | Một vài mật khẩu phổ biến được thử trên nhiều định danh | Mỗi tài khoản chỉ nhận ít lần sai nên ngưỡng theo tài khoản dễ bị né |
-| **Credential stuffing** | Thử các cặp tài khoản/mật khẩu lấy từ vụ lộ khác | Có thể có lần thử đúng; chỉ đếm mật khẩu sai chưa đủ |
-| **Distributed low-and-slow** | Nhiều nguồn, mỗi nguồn thử rất ít và cách nhau lâu | Giới hạn per-IP/cửa sổ ngắn không nhìn thấy tổng thể |
-| **Account lockout DoS** | Kẻ xấu cố tình nhập sai để khóa tài khoản của nạn nhân | Khóa cứng vô thời hạn biến chính sách an toàn thành công cụ quấy rối |
-| **KDF exhaustion** | Gửi rất nhiều yêu cầu xác minh mật khẩu | Argon2id/scrypt tiêu tốn RAM; bcrypt/PBKDF2 tiêu tốn CPU |
-| **Thử mã MFA / recovery** | Thử OTP ngắn hoặc token phục hồi | OTP có entropy thấp hơn reset token mạnh; cần ngân sách thử riêng |
-| **Tấn công từ IP dùng chung** | Lưu lượng bot trộn với người thật ở NAT/VPN/cơ quan | Chặn toàn bộ IP gây dương tính giả và mất khả năng truy cập |
+| **Single-account brute force** | One identifier is tested with many passwords | Per-account counters are useful; IPs may rotate continuously |
+| **Password spraying** | A few common passwords are tried across many identifiers | Each account receives few failures, so per-account thresholds are easily evaded |
+| **Credential stuffing** | Testing account/password pairs leaked from other breaches | May produce valid attempts; counting only wrong passwords is not enough |
+| **Distributed low-and-slow** | Many sources, each making very few attempts spaced far apart | Per-IP limits or short windows miss the overall campaign |
+| **Account lockout DoS** | Adversaries intentionally enter wrong passwords to lock a victim's account | Indefinite hard lockouts turn a safety control into a harassment tool |
+| **KDF exhaustion** | Sending a high volume of password verification requests | Argon2id/scrypt consume RAM; bcrypt/PBKDF2 consume CPU |
+| **MFA / recovery code guessing** | Guessing short OTPs or recovery tokens | OTPs have lower entropy than strong reset tokens; require a separate attempt budget |
+| **Shared-IP attacks** | Bot traffic mixed with real users behind NAT/VPN/corporate networks | Blocking an entire IP causes false positives and loss of access |
 
-Phân biệt hai môi trường:
+Distinguish the two environments:
 
 ```text
 Offline:
-  Kẻ tấn công lấy được password hash + salt + cost từ database.
-  Họ tự thử ứng viên trên phần cứng riêng, không gọi API của dịch vụ.
-  Bảo vệ chính: mật khẩu khó đoán + KDF mạnh + salt riêng + cost phù hợp.
+  The attacker obtains password hash + salt + cost from the database.
+  They test candidates on their own hardware without calling the service's API.
+  Primary defenses: hard-to-guess passwords + strong KDF + unique salt + appropriate cost.
 
 Online:
-  Kẻ tấn công gửi các request /login, /mfa/verify, /password-reset.
-  Dịch vụ nhìn thấy và có thể giới hạn lưu lượng / lần thử.
-  Bảo vệ chính: nhiều lớp rate limit + MFA + phát hiện lạm dụng.
+  The attacker sends /login, /mfa/verify, and /password-reset requests.
+  The service sees and can limit traffic / attempts.
+  Primary defenses: multi-layered rate limits + MFA + abuse detection.
 ```
 
-**Rate limiting không làm một hash SHA-256 trực tiếp trở thành cách lưu mật khẩu an toàn.** Nếu database bị lộ, kẻ tấn công không cần tuân thủ giới hạn API. Ngược lại, password hash mạnh không ngăn bot làm nghẽn chính API đăng nhập.
+**Rate limiting does not make a raw SHA-256 hash a safe way to store passwords.** If the database is breached, attackers do not have to obey API limits. Conversely, strong password hashes do not stop bots from overwhelming the login API itself.
 
-## 3. “Một lần thử” cần được định nghĩa chính xác
+## 3. "An Attempt" Must Be Defined Precisely
 
-Trước khi chọn ngưỡng, hãy quyết định một **attempt** là gì:
+Before choosing thresholds, decide what an **attempt** is:
 
-- **Request được nhận:** tính trước khi thực hiện password KDF, kể cả sai định danh, để bảo vệ tải.
-- **Password verify thất bại:** dùng cho phát hiện brute force theo tài khoản hoặc nguồn.
-- **Password verify thành công:** vẫn có thể là credential stuffing; chưa chắc MFA đã hoàn tất.
-- **MFA verify thất bại:** có ngân sách riêng, thường chặt hơn vì mã ngắn.
-- **Reset/recovery token thất bại:** cần giới hạn khác với đăng nhập bằng mật khẩu.
-- **Đăng nhập hoàn tất:** chỉ khi tất cả bước xác thực cần thiết đã đạt yêu cầu.
+- **Received request:** Counted before executing the password KDF, even for an invalid identifier, to protect capacity.
+- **Failed password verification:** Used for detecting brute force by account or source.
+- **Successful password verification:** Could still be credential stuffing; MFA is not necessarily complete yet.
+- **Failed MFA verification:** Has a separate budget, usually stricter because codes are short.
+- **Failed reset/recovery token:** Needs different limits from password login.
+- **Completed login:** Only when all required authentication steps have succeeded.
 
-Trong kiến trúc nhiều server, một request có thể retry qua gateway, một sự kiện bị gửi lặp hoặc nhiều kết quả đến không đúng thứ tự. **Bộ đếm dùng để chặn trước khi chạy KDF phải được cập nhật nguyên tử và kịp thời**, không chỉ được tính lại từ pipeline analytics xử lý chậm.
+In a multi-server architecture, a request may be retried via a gateway, an event may be delivered twice, or results may arrive out of order. **Counters used to block requests before running the KDF must be updated atomically and promptly**, not recomputed solely from a slow analytics pipeline.
 
-### 3.1. Đếm trước và đếm sau verify có vai trò khác nhau
+### 3.1. Pre-Verify and Post-Verify Counters Serve Different Roles
 
-| Bộ đếm | Cập nhật khi nào? | Mục đích |
+| Counter | When Updated? | Purpose |
 | --- | --- | --- |
-| **Admission counter** | Trước password KDF, khi xin ngân sách xử lý | Bảo vệ máy chủ và hạn chế tổng số phép thử |
-| **Failure counter** | Sau khi verify sai | Phát hiện, cảnh báo, điều chỉnh chính sách |
-| **MFA failure counter** | Khi một mã/challenge bị từ chối | Giới hạn thử một bí mật ngắn và chống replay |
-| **Source/tenant/global counter** | Trước hoặc tại quyết định admission | Bắt hành vi spraying, bot và bảo vệ năng lực toàn hệ thống |
+| **Admission counter** | Before the password KDF, when requesting processing budget | Protect the server and cap total verification attempts |
+| **Failure counter** | After a failed verification | Detection, alerting, and policy adjustment |
+| **MFA failure counter** | When a code/challenge is rejected | Limit guessing of short secrets and prevent replay |
+| **Source/tenant/global counter** | Before or at the admission decision | Catch spraying and bot activity, and protect system-wide capacity |
 
-Không nên **chỉ** giới hạn theo kết quả “sai mật khẩu”. Bot có thể gửi request gây tải KDF trước khi hệ thống biết đúng hay sai; credential stuffing còn có thể chứa nhiều cặp thông tin đăng nhập hợp lệ.
+Do not limit **solely** on the "wrong password" outcome. Bots can send requests that impose KDF load before the system knows whether the password is right or wrong; credential stuffing can also contain many valid credential pairs.
 
-## 4. Giới hạn theo khóa nào?
+## 4. Which Keys Should You Limit By?
 
-Một khóa rate limit xác định **những request nào chia sẻ ngân sách**. Chọn sai khóa dẫn tới bypass hoặc khóa nhầm người dùng.
+A rate-limit key determines **which requests share a budget**. Choosing the wrong key leads to bypasses or locking out innocent users.
 
-| Chiều giới hạn | Ví dụ khóa | Ưu điểm | Cạm bẫy |
+| Limiting Dimension | Key Example | Pros | Pitfalls |
 | --- | --- | --- | --- |
-| **Định danh đăng nhập** | Định danh đã chuẩn hóa hoặc khóa HMAC của nó | Chặn nhiều IP cùng thử một tài khoản | Kẻ xấu có thể cố ý làm cạn ngân sách của nạn nhân |
-| **Nguồn IP** | IP thật do proxy tin cậy cung cấp | Chặn bot tập trung | NAT/CGNAT/VPN; IP xoay hoặc IPv6 thay đổi |
-| **Cụm mạng/ASN** | Prefix mạng hoặc nhãn nguồn được kiểm soát | Nhận diện chiến dịch đổi IP gần nhau | Có thể bao gồm nhiều người dùng vô tội |
-| **Cặp định danh + nguồn** | `account_key + source_key` | Nhìn hành vi lặp của một nguồn trên một tài khoản | Không bắt một nguồn thử hàng nghìn tài khoản khác nhau |
-| **Thiết bị / phiên sơ bộ** | Cookie thiết bị hoặc tín hiệu bot đã được kiểm tra | Giảm dương tính giả cho người dùng quen thuộc | Dễ giả mạo/xóa; fingerprint xâm lấn gây rủi ro riêng tư |
-| **Tenant/tổ chức** | ID tenant nội bộ | Phát hiện tăng đột biến trên một tổ chức | Tenant lớn có giờ cao điểm hợp lệ |
-| **Toàn dịch vụ** | `auth:global` và hạn mức KDF | Ngăn vượt năng lực xác minh của cụm | Phải đặt theo quy mô và bảo đảm không để một nguồn chiếm hết ngân sách |
+| **Login identifier** | Normalized identifier or its HMAC key | Blocks multiple IPs attacking the same account | Adversaries can intentionally exhaust a victim's budget |
+| **Source IP** | Real IP provided by a trusted proxy | Blocks concentrated bot traffic | NAT/CGNAT/VPN; rotating IPs or changing IPv6 addresses |
+| **Network prefix / ASN** | Network prefix or controlled source label | Identifies campaigns rotating nearby IPs | May cover many innocent users |
+| **Identifier + source pair** | `account_key + source_key` | Captures repeated behavior from one source on one account | Misses one source trying thousands of different accounts |
+| **Device / pre-auth session** | Device cookie or verified bot signal | Reduces false positives for familiar users | Easy to spoof or clear; invasive fingerprinting poses privacy risks |
+| **Tenant / organization** | Internal tenant ID | Detects traffic spikes targeting one organization | Large tenants have legitimate peak hours |
+| **Service-wide** | `auth:global` and KDF capacity limit | Prevents exceeding cluster verification capacity | Must be sized to capacity and prevent one source from starving the budget |
 
-### 4.1. Không tin IP do client tự khai
+### 4.1. Never Trust Client-Supplied IPs
 
-Nếu ứng dụng đứng sau reverse proxy/CDN, IP nguồn có thể được chuyển qua `X-Forwarded-For` hoặc header do hạ tầng cung cấp. **Không tin header do request bên ngoài tự gửi**. Chỉ lấy IP đã được xác định qua chuỗi proxy tin cậy, cấu hình đúng số hop và loại bỏ thông tin giả mạo ở biên.
+If the application sits behind a reverse proxy/CDN, the source IP may be forwarded via `X-Forwarded-For` or an infrastructure-provided header. **Do not trust headers sent by external requests.** Only extract the IP resolved through a trusted proxy chain, with the exact hop count configured and spoofed headers stripped at the edge.
 
-Với IPv6, một thiết bị có thể sử dụng nhiều địa chỉ thay đổi theo thời gian; cân nhắc giới hạn theo prefix phù hợp với hạ tầng, nhưng không gộp quá rộng làm ảnh hưởng người dùng thật.
+For IPv6, a single device may use multiple addresses that rotate over time; consider limiting by an appropriate prefix for your infrastructure, but avoid aggregating too broadly and impacting legitimate users.
 
-### 4.2. Định danh không tồn tại vẫn phải được xử lý nhất quán
+### 4.2. Non-Existent Identifiers Must Still Be Handled Consistently
 
-Nếu chỉ tạo bộ đếm cho email **có tài khoản**, phản hồi hoặc thời gian từ chối có thể làm lộ email nào tồn tại. Tạo khóa hạn mức **cho mọi định danh đã chuẩn hóa**, kể cả không tồn tại, với chính sách nhất quán.
+If counters are only created for emails that **have an account**, the response or rejection timing can leak which emails exist. Create rate-limit keys **for every normalized identifier**, including non-existent ones, under a consistent policy.
 
-Khi không muốn lưu email rõ trong Redis/metrics, có thể dùng HMAC với **khóa riêng cho mục đích rate limiting**:
+When you do not want to store plaintext emails in Redis/metrics, you can use HMAC with a **dedicated key for rate limiting**:
 
 ```python
 import hashlib
@@ -101,8 +101,8 @@ import hmac
 
 
 def identifier_key(normalized_identifier: str, limiter_secret: bytes) -> str:
-    # normalized_identifier phải được tạo theo quy tắc định danh
-    # giống nhau giữa request thực và request không có tài khoản.
+    # normalized_identifier must be produced using the same identifier rules
+    # for both real requests and requests without an account.
     return hmac.new(
         limiter_secret,
         normalized_identifier.encode("utf-8"),
@@ -110,36 +110,36 @@ def identifier_key(normalized_identifier: str, limiter_secret: bytes) -> str:
     ).hexdigest()
 ```
 
-Khóa HMAC phải được quản lý như secret, **không lấy password salt hay pepper của KDF để tái sử dụng**. HMAC chỉ giảm việc ghi định danh dạng rõ trong key; nó **không biến toàn bộ log/IP thành dữ liệu ẩn danh**. Đồng thời, kẻ tấn công có thể gửi vô số định danh mới để gây tăng số key; cần thêm hạn mức theo nguồn/toàn hệ thống, TTL và giới hạn tài nguyên kho bộ đếm.
+The HMAC key must be managed as a secret; **do not reuse the password salt or KDF pepper**. HMAC only avoids storing plaintext identifiers in keys; it **does not turn all logs/IPs into anonymous data**. Furthermore, an attacker can send countless new identifiers to inflate key count; you must add source/global limits, TTLs, and counter-store resource caps.
 
-## 5. Các thuật toán rate limiting thường dùng
+## 5. Common Rate Limiting Algorithms
 
-Không có thuật toán duy nhất tối ưu mọi hệ thống. Cần hiểu độ chính xác, hành vi ở ranh giới và chi phí lưu trạng thái.
+No single algorithm is optimal for every system. You must understand accuracy, boundary behavior, and state storage costs.
 
-### 5.1. Fixed window counter
+### 5.1. Fixed Window Counter
 
-Cho phép tối đa `L` yêu cầu trong cửa sổ dài `W` giây. Có thể dùng khóa `source:window_id` với `window_id = floor(timestamp / W)` hoặc cửa sổ bắt đầu từ request đầu tiên.
+Allows at most `L` requests within a `W`-second window. You can use a key `source:window_id` with `window_id = floor(timestamp / W)` or a window starting from the first request.
 
-Ví dụ giới hạn **5 lần/phút**:
+Example of a **5 attempts/minute** limit:
 
 ```text
-12:00:55 - 12:00:59: 5 request được nhận
-12:01:00 - 12:01:04: 5 request tiếp tục được nhận
+12:00:55 - 12:00:59: 5 requests admitted
+12:01:00 - 12:01:04: 5 more requests admitted
 
-=> Có thể có 10 request trong khoảng ~10 giây sát ranh giới phút.
+=> Up to 10 requests can occur within ~10 seconds across the minute boundary.
 ```
 
-Ưu điểm: dễ triển khai, chi phí nhỏ. Nhược điểm: **burst ở ranh giới cửa sổ**, không kiểm soát tốt phân phối các lần thử trong thời gian liên tục.
+Pros: easy to implement, low overhead. Cons: **bursts at window boundaries**, weak control over attempt distribution over continuous time.
 
-### 5.2. Sliding window
+### 5.2. Sliding Window
 
-**Sliding log** giữ thời điểm từng lần thử trong cửa sổ cuối `W` giây, xóa sự kiện cũ rồi đếm. Chính xác hơn về “tối đa `L` trong bất kỳ `W` giây nào” nhưng tốn bộ nhớ và thao tác lưu trữ khi tải cao.
+**Sliding log** stores the timestamp of each attempt within the last `W` seconds, removes expired events, and counts. It is more accurate regarding "at most `L` in any `W` seconds" but consumes significant memory and storage operations under high load.
 
-**Sliding window counter** dùng các bộ đếm cửa sổ kề và ước lượng theo tỷ lệ thời gian trôi qua; nhẹ hơn nhưng chỉ xấp xỉ. Khi xử lý tấn công quy mô lớn, phải cân đối độ chính xác với chi phí dữ liệu.
+**Sliding window counter** uses adjacent window counters and interpolates based on elapsed time; it is lighter but only an approximation. When handling large-scale attacks, accuracy must be balanced against data cost.
 
-### 5.3. Token bucket
+### 5.3. Token Bucket
 
-Một “xô” có tối đa `C` token, nạp lại `r` token/giây; mỗi request tiêu một token. Công thức khái niệm:
+A "bucket" holds up to `C` tokens and refills at `r` tokens/second; each request consumes one token. Conceptual formula:
 
 ```text
 available = min(C, previous_tokens + r * elapsed_seconds)
@@ -151,104 +151,104 @@ else:
     reject_or_delay
 ```
 
-Token bucket phù hợp khi cần chấp nhận **burst hợp lệ ngắn** nhưng khống chế tốc độ dài hạn. `C` và `r` phải do policy quyết định; việc triển khai phân tán cần cập nhật token và thời điểm **nguyên tử**.
+Token bucket fits cases where **short legitimate bursts** should be allowed while capping the long-term rate. `C` and `r` must be driven by policy; distributed implementations must update tokens and timestamps **atomically**.
 
-### 5.4. Leaky bucket, concurrency limiter và backoff
+### 5.4. Leaky Bucket, Concurrency Limiter, and Backoff
 
-- **Leaky bucket / queue điều tiết:** làm đều lưu lượng, nhưng hàng đợi không được dài vô hạn, đặc biệt với KDF tốn RAM.
-- **Semaphore/concurrency limiter:** giới hạn số phép hash đang chạy **cùng lúc**, không tương đương giới hạn số lần thử trong một khoảng thời gian.
-- **Progressive backoff:** tăng thời gian giữa các lần thử khi phát hiện sai lặp; cần giới hạn thời gian và khả năng phục hồi để tránh lockout DoS.
-- **Challenge/step-up:** yêu cầu bằng chứng bổ sung khi rủi ro tăng; không sử dụng challenge dễ bị bot vượt qua làm lớp duy nhất.
+- **Leaky bucket / shaping queue:** Smooths traffic, but the queue must not grow unbounded, especially with memory-heavy KDFs.
+- **Semaphore / concurrency limiter:** Caps the number of hash operations running **simultaneously**, which is not equivalent to limiting attempts over a time period.
+- **Progressive backoff:** Increases the wait time between attempts when repeated failures are detected; requires a maximum cap and recovery mechanism to avoid lockout DoS.
+- **Challenge / step-up:** Requires additional proof when risk rises; do not rely on easily bypassed challenges as the sole defense layer.
 
-| Cơ chế | Giải quyết tốt | Điều chưa giải quyết |
+| Mechanism | Solves Well | What It Does Not Solve |
 | --- | --- | --- |
-| Fixed/sliding window | Số lượt thử theo khoảng thời gian | Có thể chưa bảo vệ tốt số KDF chạy đồng thời |
-| Token bucket | Tốc độ trung bình và burst có kiểm soát | Không tự phát hiện spraying phân tán |
-| Concurrency limit | Bảo vệ CPU/RAM tức thời | Một bot vẫn có thể thử lâu dài với tốc độ dưới trần |
-| Backoff/challenge | Làm chậm hoặc tăng ma sát khi đáng ngờ | Dễ làm phiền/ngăn người dùng thật nếu quá mạnh |
-| MFA | Ngăn đăng nhập hoàn tất chỉ vì mật khẩu bị biết | Không làm máy chủ bớt tốn KDF nếu yêu cầu đầu vào vô hạn |
+| Fixed/sliding window | Number of attempts per time interval | May not adequately protect concurrent KDF execution |
+| Token bucket | Average rate and controlled bursts | Does not automatically detect distributed spraying |
+| Concurrency limit | Instantaneous CPU/RAM protection | A bot can still guess slowly below the concurrency ceiling |
+| Backoff/challenge | Slows down or adds friction when suspicious | Easily frustrates or blocks real users if overly aggressive |
+| MFA | Prevents full login when only the password is known | Does not reduce KDF cost on the server if inbound requests are unlimited |
 
-## 6. Đặt chính sách đa lớp thay vì một ngưỡng cứng
+## 6. Use a Multi-Layered Policy Instead of One Hard Threshold
 
-Ví dụ **chỉ để minh họa**, không phải giá trị mặc định áp dụng sản xuất:
+The following examples are **illustrative only**, not default values for production:
 
-| Phạm vi | Ngân sách minh họa | Phản ứng gợi ý |
+| Scope | Illustrative Budget | Suggested Response |
 | --- | --- | --- |
-| Một định danh đã chuẩn hóa | 8 request password verify / 15 phút | Điều tiết ngắn, theo dõi; không khóa tài khoản vĩnh viễn |
-| Một nguồn mạng | 40 request / phút | Giảm tốc hoặc challenge; xét NAT/gateway |
-| Cặp tài khoản–nguồn | 5 request / 5 phút | Làm chậm lặp lại từ cùng nguồn |
-| Một tenant | Điều chỉnh theo số người dùng và baseline | Cảnh báo chiến dịch spraying; bảo vệ giờ cao điểm |
-| Cụm xác thực | Ngân sách QPS từ benchmark thực tế | Queue giới hạn, ngăn cạn tài nguyên |
-| Một luồng MFA hoặc recovery | Chặt hơn, theo độ mạnh của mã và chính sách | Không cho brute force mã ngắn; one-time semantics |
+| One normalized identifier | 8 password verify requests / 15 minutes | Short throttling, monitoring; never permanently lock the account |
+| One network source | 40 requests / minute | Slow down or challenge; consider NAT/gateways |
+| Account–source pair | 5 requests / 5 minutes | Slow down repeated attempts from the same source |
+| One tenant | Scaled by user count and baseline | Alert on spraying campaigns; protect peak hours |
+| Auth cluster | QPS budget from real benchmarks | Bounded queue, prevent resource exhaustion |
+| One MFA or recovery flow | Stricter, based on code strength and policy | Prevent brute-forcing short codes; one-time semantics |
 
-**Các ngưỡng này không phải khuyến nghị “8 lần” phổ quát.** Cần căn cứ số lượt đăng nhập hợp lệ, loại tài khoản, yếu tố MFA, nhu cầu truy cập, chi phí hash, khả năng hỗ trợ và các quy tắc/chuẩn hiện hành.
+**These thresholds are not a universal "8 attempts" recommendation.** Base them on legitimate login volume, account types, MFA factors, access needs, hash cost, support capacity, and applicable standards/regulations.
 
-### 6.1. Không khóa cứng vô thời hạn chỉ do request sai
+### 6.1. Never Permanently Lock Out Based Solely on Failed Requests
 
-Nếu kẻ tấn công biết email nạn nhân, họ có thể cố ý nhập sai liên tục để làm khóa tài khoản. Đó là **denial of service do chính cơ chế bảo vệ tạo ra**.
+If an attacker knows a victim's email, they can intentionally submit wrong passwords repeatedly to lock the account. That is a **denial of service created by the defense mechanism itself**.
 
-Các phương án giảm thiểu:
+Mitigations:
 
-1. Giới hạn có thời hạn và tự phục hồi, thay vì cấm vĩnh viễn.
-2. Đặt quota theo **nhiều chiều** (tài khoản, nguồn, nguồn+tài khoản, tổng tải), không buộc mọi người chung IP chịu cùng một khóa cứng.
-3. Sau xác minh mật khẩu hợp lệ, có thể yêu cầu MFA/step-up thay vì tự động cấp quyền hoặc chặn vô hạn.
-4. Cho người dùng hợp lệ quy trình **khôi phục quyền truy cập** mà không làm yếu xác thực.
-5. Theo dõi mức độ khóa nhầm, nhất là học viên/nhân viên dùng chung mạng và trình quản lý mật khẩu.
+1. Time-bounded limits with automatic recovery instead of permanent bans.
+2. **Multi-dimensional** quotas (account, source, source+account, global load) so everyone behind a shared IP does not suffer the same hard lockout.
+3. After valid password verification, require MFA/step-up instead of automatically granting access or blocking indefinitely.
+4. Provide legitimate users with a **safe access recovery process** that does not weaken authentication.
+5. Monitor false lockouts, especially for students/employees on shared networks and password manager users.
 
-**Đừng đặt lại mọi bộ đếm về 0 ngay khi có một mật khẩu đúng.** Kẻ tấn công có thể có một cặp credential hợp lệ và dùng thành công để che chuỗi thử rộng. Phân biệt “quota admission”, “số lần sai gần đây” và “rủi ro chiến dịch”; việc giảm rủi ro cần chính sách, không chỉ một nhánh `if success: reset_all()`.
+**Do not reset all counters to 0 as soon as a single password succeeds.** An attacker may possess one valid credential pair and use that success to mask a broader guessing campaign. Separate "admission quota," "recent failures," and "campaign risk"; reducing risk requires policy, not just an `if success: reset_all()` branch.
 
-## 7. Rate limiting nằm ở đâu trong luồng đăng nhập?
+## 7. Where Does Rate Limiting Sit in the Login Flow?
 
 ```mermaid
 flowchart TD
-    A["POST /login qua TLS"] --> B["Kiểm tra định dạng, kích thước request"]
-    B --> C["Xác định nguồn từ trusted proxy; chuẩn hóa định danh"]
-    C --> D["Kiểm tra quota nguồn, định danh và ngân sách tổng"]
-    D --> E{"Được nhận?"}
-    E -->|Không| F["Điều tiết/từ chối có kiểm soát; ghi sự kiện"]
-    E -->|Có| G["Xin slot KDF concurrency có giới hạn"]
-    G --> H{"Có tài nguyên?"}
-    H -->|Không| F
-    H -->|Có| I["Tra cứu account, verify hash lịch sử hoặc dummy có kiểm soát"]
-    I --> J["Cập nhật kết quả/risk counters"]
-    J --> K{"Mật khẩu đúng và tài khoản hợp lệ?"}
-    K -->|Không| L["Phản hồi lỗi đăng nhập chung"]
-    K -->|Có| M["MFA/step-up và trạng thái tài khoản"]
-    M --> N["Rehash khi cần, cập nhật có điều kiện"]
-    N --> O["Chỉ cấp phiên khi mọi bước xác thực hoàn tất"]
+    A["POST /login over TLS"] --> B["Validate request format and size"]
+    B --> C["Resolve source from trusted proxy; normalize identifier"]
+    C --> D["Check source, identifier, and global quotas"]
+    D --> E{"Admitted?"}
+    E -->|No| F["Controlled throttle/reject; emit event"]
+    E -->|Yes| G["Acquire bounded KDF concurrency slot"]
+    G --> H{"Resources available?"}
+    H -->|No| F
+    H -->|Yes| I["Look up account, verify historical hash or controlled dummy"]
+    I --> J["Update outcome/risk counters"]
+    J --> K{"Password valid and account allowed?"}
+    K -->|No| L["Generic login failure response"]
+    K -->|Yes| M["MFA/step-up and account status checks"]
+    M --> N["Rehash if needed, conditional update"]
+    N --> O["Issue session only when all auth steps complete"]
 ```
 
-Luồng trên là **mô hình logic**, không phải mã có thể sao chép nguyên xi. Trong triển khai thật, slot KDF phải được **giải phóng cả khi verify lỗi hoặc timeout**, bằng khối `finally`/cơ chế tương đương. Công việc rehash cũng tiêu thụ CPU/RAM nên cần tính vào ngân sách tài nguyên. MFA có nhánh riêng, không nên được coi là hoàn tất chỉ vì password verify đúng.
+The flow above is a **logical model**, not copy-pasteable code. In real implementations, the KDF slot must be **released even on verification error or timeout**, using a `finally` block or equivalent. Rehashing also consumes CPU/RAM and must be accounted for in the resource budget. MFA is a separate branch and must never be treated as complete just because password verification succeeded.
 
-### 7.1. Tránh lộ tài khoản qua status code và thời gian
+### 7.1. Avoid Account Enumeration via Status Codes and Timing
 
-Nếu dịch vụ trả `429` chỉ khi email **có tồn tại** nhưng trả `401` với email không tồn tại, người gọi có thể liệt kê tài khoản. Chính sách quota theo định danh phải áp dụng **nhất quán cho cả định danh tồn tại và không tồn tại**; phản hồi công khai không tiết lộ chi tiết account state.
+If the service returns `429` only when an email **exists** and `401` when it does not, callers can enumerate accounts. Per-identifier quota policies must apply **consistently to both existing and non-existent identifiers**; public responses must not disclose account state details.
 
-Sử dụng `429 Too Many Requests` khi phù hợp với ý nghĩa throttling và có thể kèm `Retry-After` cho trường hợp không nhạy cảm; nhưng tránh header/body hé lộ số lần sai, số tài khoản liên quan, kiểu MFA hay trạng thái khóa. Có thể trả thông báo xác thực chung theo chính sách UI nếu điều đó không tạo kênh liệt kê rõ rệt.
+Use `429 Too Many Requests` where throttling semantics fit, optionally with `Retry-After` in non-sensitive contexts; avoid headers or bodies that reveal failure counts, linked account counts, MFA types, or lock status. A generic authentication error may be returned per UI policy if it avoids creating a clear enumeration channel.
 
-### 7.2. Dummy verify và timing side channel
+### 7.2. Dummy Verification and Timing Side Channels
 
-Nhánh “không có tài khoản” bỏ qua password KDF có thể nhanh hơn nhiều so với nhánh tài khoản tồn tại. Một **dummy hash hợp lệ** được chuẩn bị trước giúp giảm khác biệt đó bằng cách thực hiện verify tương tự, nhưng lại làm mỗi request nhắm định danh lạ **tốn tài nguyên KDF**.
+A "no account found" branch that skips the password KDF can be much faster than an existing-account branch. A precomputed **valid dummy hash** reduces that difference by performing a similar verification, but it causes every request targeting an unknown identifier to **consume KDF resources**.
 
-Vì vậy cần đặt quota và giới hạn concurrency **trước** bước verify giả; đừng tạo hash dummy mới trong mỗi request. Dummy hash không bao giờ được coi là tài khoản thật và không thể cấp phiên dù mật khẩu ứng viên vô tình khớp.
+Therefore, place quotas and concurrency limits **before** dummy verification; never generate a new dummy hash per request. A dummy hash must never be treated as a real account and can never issue a session even if a candidate password happens to match.
 
-## 8. Ví dụ triển khai: bộ đếm nguyên tử trong Redis
+## 8. Implementation Example: Atomic Counters in Redis
 
-Một lỗi phổ biến của triển khai nhiều server:
+A common bug in multi-server deployments:
 
 ```python
-# PHẢN VÍ DỤ: GET rồi SET không nguyên tử.
+# ANTI-PATTERN: non-atomic GET followed by SET.
 count = redis.get(key) or 0
 if count < limit:
     redis.set(key, int(count) + 1)
     allow_request()
 ```
 
-Hai request đồng thời có thể cùng nhìn thấy `count = 7`, cùng ghi `8`, khiến bộ đếm thực tế chỉ tăng một lần. Nếu dùng dictionary trong tiến trình web, mỗi instance lại có bộ đếm khác nhau, bot có thể phân tán request qua nhiều instance.
+Two concurrent requests can both read `count = 7` and both write `8`, causing the counter to increment only once. If an in-process dictionary is used, each web instance maintains its own counter, allowing bots to distribute requests across instances.
 
-### 8.1. Một script Lua minh họa quota đa chiều kiểu fixed-window
+### 8.1. An Illustrative Lua Script for Multi-Dimensional Fixed-Window Quotas
 
-Ví dụ sau **kiểm tra và tiêu một đơn vị cho ba khóa cùng lúc**, dùng Redis Lua để giảm race trong một Redis instance. Bộ đếm TTL được bắt đầu ở lần request đầu tiên được nhận; đây là **cửa sổ cố định neo tại lần thử đầu**, không phải rolling window chính xác.
+The following example **checks and consumes one unit across three keys simultaneously**, using Redis Lua to avoid races on a single Redis instance. The counter TTL starts on the first admitted request; this is a **first-attempt-anchored fixed window**, not an exact rolling window.
 
 ```lua
 -- KEYS: account identifier key, network source key, global key
@@ -264,7 +264,7 @@ for i = 1, #KEYS do
     end
 end
 
--- Chỉ cộng nếu TẤT CẢ các quota còn ngân sách.
+-- Only increment if ALL quotas still have budget.
 for i = 1, #KEYS do
     local ttl_ms = tonumber(ARGV[2 * i])
     local count = redis.call("INCR", KEYS[i])
@@ -276,9 +276,9 @@ end
 return {1, 0, 0}
 ```
 
-Tại bước kiểm tra quota, phải xác định các giới hạn và TTL **ở server**, không nhận `limit`/`ttl` tùy ý từ client. Chỉ sử dụng Redis được cấu hình và truy cập theo chính sách bảo mật.
+During quota checks, limits and TTLs must be determined **on the server**—never accept arbitrary `limit`/`ttl` values from the client. Only use Redis instances configured and accessed according to security policy.
 
-Ví dụ code Python để gọi script:
+Example Python code to invoke the script:
 
 ```python
 import hashlib
@@ -286,8 +286,8 @@ import hmac
 
 
 def account_limit_label(identifier: str, secret: bytes) -> str:
-    # Quy tắc normalize phải giống lúc đăng ký/đăng nhập,
-    # không tự động lower/trim mật khẩu.
+    # Normalization rules must match registration/login;
+    # never automatically lowercase or trim passwords.
     normalized = identifier.strip().casefold()
     return hmac.new(
         secret,
@@ -303,109 +303,109 @@ def reserve_attempt_budget(
     source_label: str,
     secret: bytes,
 ) -> tuple[bool, int]:
-    # source_label phải do trusted proxy xác định và chuẩn hóa,
-    # KHÔNG lấy từ X-Forwarded-For client tự khai.
+    # source_label must be resolved and normalized by a trusted proxy;
+    # NEVER take it from a client-supplied X-Forwarded-For header.
     account_key = "rl:auth:acct:" + account_limit_label(
         login_identifier, secret
     )
     network_key = "rl:auth:source:" + source_label
     global_key = "rl:auth:global"
 
-    # Các ngưỡng hoàn toàn minh họa, cần đo/cập nhật khi vận hành.
-    # Global key TTL ngắn giúp bảo vệ tốc độ request toàn cụm.
+    # Thresholds are strictly illustrative and must be measured/tuned in operations.
+    # A short global key TTL protects cluster-wide request rate.
     result = redis_client.eval(
         lua_script,
         3,
         account_key,
         network_key,
         global_key,
-        8, 15 * 60 * 1000,      # account: 8 lần / 15 phút
-        40, 60 * 1000,          # source: 40 lần / 1 phút
-        1200, 1000,             # global: 1200 lần / 1 giây
+        8, 15 * 60 * 1000,      # account: 8 attempts / 15 minutes
+        40, 60 * 1000,          # source: 40 attempts / 1 minute
+        1200, 1000,             # global: 1200 attempts / 1 second
     )
     allowed, _blocked_index, retry_ms = map(int, result)
     return allowed == 1, retry_ms
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Đây là **mô hình giáo dục**: chưa có xác thực kết nối Redis, validation `source_label`, schema config, metrics, circuit breaker, handling timeout và chính sách cho lỗi Redis. Không dùng nguyên xi trong production.
-- Phải đảm bảo mọi request đi qua **cùng cơ chế quota nhất quán**. Trong Redis Cluster, script nhiều khóa thường yêu cầu các khóa cùng hash slot; không thể tùy tiện chạy atomically trên những slot khác nhau. Khi triển khai cluster, cần thiết kế lại phân vùng khóa hoặc dùng một dịch vụ quyết định rate limit có tính nguyên tử phù hợp.
-- Script cập nhật **tất cả hoặc không cập nhật khóa nào** khi quota bị chặn. Điều này tránh trừ quota không nhất quán giữa các chiều, nhưng request bị từ chối vẫn cần được giám sát ở gateway để phát hiện bot và hạn chế spam.
-- Key theo định danh lạ có thể bị tạo rất nhiều; cần **trần số key, TTL, giới hạn nguồn và kiểm soát cardinality**. Không coi Redis là kho vô hạn.
-- Cơ chế fixed-window neo theo lần thử đầu có thể chấp nhận burst gần thời điểm hết TTL. Nếu cần đảm bảo chặt một giới hạn trong **mọi** cửa sổ trượt, dùng thuật toán sliding window phù hợp.
-- Quota theo tài khoản có thể bị kẻ xấu cố tình tiêu hết để cản trở chủ tài khoản. Dùng chính sách phản ứng tương xứng, giới hạn theo nguồn và cơ chế khôi phục/challenge; không khóa vĩnh viễn.
+- This is an **educational model**: it lacks Redis connection authentication, `source_label` validation, config schemas, metrics, circuit breakers, timeout handling, and Redis failure policies. Do not copy verbatim into production.
+- Ensure all requests go through the **same consistent quota mechanism**. In Redis Cluster, multi-key scripts generally require all keys to reside in the same hash slot; you cannot arbitrarily execute atomically across different slots. When deploying in a cluster, redesign key partitioning or use a rate-limit decision service with appropriate atomicity.
+- The script updates **all keys or none** when a quota blocks the request. This prevents inconsistent quota deductions across dimensions, though rejected requests still need monitoring at the gateway to detect bots and curb spam.
+- Keys for unknown identifiers can proliferate rapidly; enforce **key count ceilings, TTLs, source limits, and cardinality controls**. Never treat Redis as an infinite store.
+- A first-attempt-anchored fixed window can allow bursts near TTL expiration. If a strict limit must hold over **any** sliding window, use an appropriate sliding window algorithm.
+- Per-account quotas can be intentionally exhausted by adversaries to hinder the account owner. Use proportional responses, source-based limits, and recovery/challenge mechanisms; never permanently lock out.
 
-### 8.2. Vì sao không chỉ giới hạn trong memory của mỗi ứng dụng?
+### 8.2. Why Not Limit Only in Each Application's Memory?
 
-Nếu có bốn instance cùng xử lý đăng nhập và mỗi instance cho 8 lần thử, một kẻ tấn công có thể đạt **tối đa gần 32 lần** trong cùng khoảng thời gian nếu các bộ đếm độc lập và phân phối request phù hợp. Khi autoscale, số lần thử được phép lại thay đổi.
+If four instances handle login and each allows 8 attempts, an attacker can achieve **up to nearly 32 attempts** in the same period if counters are independent and requests are distributed accordingly. When autoscaling triggers, the effective allowed attempts change again.
 
-State dùng để **ra quyết định bắt buộc** cần được chia sẻ/đồng bộ qua các instance và có tính nhất quán thích hợp. Pipeline log bất đồng bộ hữu ích cho phát hiện chiến dịch, nhưng **không thể là cơ chế duy nhất** quyết định xem một yêu cầu có được chạy KDF ở thời điểm hiện tại hay không.
+State used for **enforced admission decisions** must be shared/synchronized across instances with appropriate consistency. Asynchronous log pipelines are useful for detecting campaigns, but **cannot be the sole mechanism** deciding whether a request is allowed to run the KDF right now.
 
-## 9. Giới hạn số phép password KDF đang chạy
+## 9. Limiting Concurrent Password KDF Executions
 
-Rate limit theo giây/phút và concurrency limit giải quyết hai bài toán khác nhau. Một cụm có thể chỉ nhận 200 request/giây nhưng nếu mỗi lần Argon2id tốn nhiều RAM, số tác vụ đồng thời vẫn gây cạn tài nguyên trong đợt spike.
+Requests-per-second/minute rate limits and concurrency limits solve two different problems. A cluster might receive only 200 requests/second, yet if each Argon2id call consumes large RAM, concurrent tasks can still exhaust resources during a spike.
 
-### 9.1. Ước lượng bộ nhớ theo cấu hình
+### 9.1. Estimating Memory from Configuration
 
-Giả sử cấu hình Argon2id có `m = 64 MiB` mỗi lần hash, và backend cho phép **32 phép hash chạy đồng thời** trên một instance. Riêng bộ nhớ làm việc cơ sở của các tác vụ hash đã có thể xấp xỉ:
+Suppose Argon2id is configured with `m = 64 MiB` per hash, and the backend allows **32 concurrent hash operations** on one instance. The baseline working memory for the hash tasks alone can approximate:
 
 ```text
 32 × 64 MiB = 2048 MiB ≈ 2 GiB
 ```
 
-Đây là **ước lượng sơ bộ**, chưa bao gồm web server, allocator, runtime, cache, hệ điều hành, các bản sao dữ liệu hoặc overhead thư viện. Ngoài RAM, còn phải đo CPU và độ trễ p95/p99 khi có tải hỗn hợp.
+This is a **rough estimate**, excluding the web server, allocator, runtime, caches, operating system, data copies, or library overhead. Beyond RAM, you must also measure CPU and p95/p99 latency under mixed load.
 
-### 9.2. Cần tính cả hash mới và rehash
+### 9.2. Account for Both New Hashes and Rehashes
 
-| Hoạt động | Khi nào có thể tiêu KDF? | Điều phối tài nguyên |
+| Operation | When Can It Consume KDF? | Resource Coordination |
 | --- | --- | --- |
-| Đăng ký | Khi tạo password hash mới | Admission + quota tạo tài khoản + semaphore KDF |
-| Đăng nhập sai | Khi verify password hash | Rate limit trước verify và giới hạn concurrency |
-| Đăng nhập đúng có hash cũ | Verify **và** rehash với cost mới | Ngân sách cho tác vụ hash thứ hai; cập nhật có điều kiện |
-| Đổi mật khẩu | Verify cũ (nếu cần) + tạo hash mới | Quota thao tác nhạy cảm và kiểm soát KDF |
-| Reset mật khẩu | Kiểm tra reset token + tạo password hash mới | Token một lần, hạn dùng, quota và ngân sách KDF |
-| Tài khoản không tồn tại | Có thể chạy dummy verify | Giới hạn sớm để dummy verify không tạo DoS |
+| Registration | When creating a new password hash | Admission + account creation quota + KDF semaphore |
+| Failed login | When verifying the password hash | Pre-verify rate limit and concurrency cap |
+| Successful login with legacy hash | Verify **and** rehash at the new cost | Budget for the second hash; conditional update |
+| Password change | Verify old password (if required) + create new hash | Sensitive operation quota and KDF control |
+| Password reset | Verify reset token + create new password hash | One-time token, expiration, quota, and KDF budget |
+| Non-existent account | May run dummy verification | Early limiting so dummy verification cannot cause DoS |
 
-**Không tự hạ iterations/cost khi thấy bot.** Nếu hệ thống đã chọn Argon2id/scrypt/bcrypt/PBKDF2 vì mục tiêu chống dò đoán ngoại tuyến, việc hạ cost trong lúc quá tải có thể tạo ra hash yếu mới. Hãy giới hạn admission, queue/concurrency và tăng năng lực được kiểm soát.
+**Do not automatically lower iterations/cost when bots appear.** If the system chose Argon2id/scrypt/bcrypt/PBKDF2 to resist offline guessing, lowering cost during overload can create weak new hashes. Instead, restrict admission, bound queues/concurrency, and scale capacity in a controlled manner.
 
-### 9.3. Nếu backend quota gặp lỗi thì sao?
+### 9.3. What If the Quota Backend Fails?
 
-Khi Redis hoặc dịch vụ điều tiết không hoạt động, không có một lựa chọn **fail-open** hoặc **fail-closed** đúng cho mọi luồng:
+When Redis or the throttling service goes down, neither **fail-open** nor **fail-closed** is universally right for every flow:
 
-- **Fail-open vô điều kiện** có thể cho phép bot thử không hạn chế và làm cạn password KDF.
-- **Fail-closed toàn bộ** khiến tất cả người dùng không thể đăng nhập, dễ làm gián đoạn nghiêm trọng.
+- **Unconditional fail-open** can allow bots to make unlimited attempts and exhaust password KDF capacity.
+- **Full fail-closed** locks all users out of login, easily causing a severe outage.
 
-Thiết kế cần có **chính sách suy giảm an toàn** được thử trước: hạn mức tại edge, quota nguồn/tổng dạng dự phòng, giới hạn concurrency KDF cứng, circuit breaker, cảnh báo vận hành và thời gian khôi phục. Với hành động đặc biệt nhạy cảm như reset MFA, có thể cần nghiêng về từ chối có kiểm soát khi không thể xác thực/đếm an toàn.
+The design needs a pre-tested **graceful degradation policy**: edge limits, fallback source/global quotas, a hard KDF concurrency cap, circuit breakers, operational alerts, and recovery procedures. For especially sensitive actions like MFA resets, leaning toward controlled rejection when safe counting/verification is unavailable may be necessary.
 
-## 10. Những điểm thường bị bỏ qua ở các endpoint liên quan
+## 10. Often-Overlooked Gaps in Related Endpoints
 
-Giới hạn `POST /login` là cần thiết, nhưng chưa đủ cho toàn bộ vòng đời tài khoản.
+Limiting `POST /login` is necessary, but insufficient for the full account lifecycle.
 
-### 10.1. MFA và mã có entropy thấp
+### 10.1. MFA and Low-Entropy Codes
 
-Một mã OTP sáu chữ số chỉ có một triệu khả năng lý tưởng. Nó phải đi kèm giới hạn thử chặt, thời hạn ngắn, phạm vi challenge và kiểm soát replay. Không dùng cùng quota rộng của password login rồi cho kẻ tấn công thử mã OTP liên tục.
+A six-digit OTP has only one million ideal possibilities. It must carry strict attempt limits, short lifetimes, challenge scoping, and replay controls. Never share the broad password-login quota and allow attackers to guess OTPs repeatedly.
 
-Theo dõi các lần thử **trên đúng challenge/tài khoản**, không chỉ theo IP. Một thành công MFA cần được xử lý theo chính sách dùng một lần/cửa sổ để không cho mã bị sử dụng lại không phù hợp.
+Track attempts **against the specific challenge/account**, not just by IP. An MFA success must follow single-use/window policies so a code cannot be reused improperly.
 
-### 10.2. Password reset và account recovery
+### 10.2. Password Reset and Account Recovery
 
-- `POST /password-reset/request`: giới hạn tần suất **phát hành token và gửi email**, tránh spam/khóa tài khoản bằng các yêu cầu không phải chủ tài khoản.
-- `POST /password-reset/complete`: token CSPRNG nên có entropy cao, hạn dùng, mục đích riêng và **dùng một lần nguyên tử**; vẫn phải giới hạn lần thử và tải.
-- Mã recovery MFA: giới hạn chặt, ràng buộc tài khoản, một lần sử dụng; tránh cho đường recovery trở thành đường bỏ qua MFA.
-- Đổi email, thay thiết bị MFA, đăng ký authenticator mới: yêu cầu xác thực lại/step-up theo rủi ro; không coi việc đã qua rate limit là đủ thẩm quyền.
+- `POST /password-reset/request`: Limit the frequency of **token issuance and email delivery** to prevent spamming or locking out accounts via non-owner requests.
+- `POST /password-reset/complete`: CSPRNG tokens should have high entropy, expiration, dedicated purpose, and **atomic single-use** consumption; still limit attempts and load.
+- MFA recovery codes: Strictly rate-limited, bound to the account, single-use; prevent recovery paths from becoming an MFA bypass.
+- Email changes, MFA device replacement, new authenticator enrollment: Require re-authentication/risk-based step-up; do not treat merely passing a rate limit as sufficient authorization.
 
-### 10.3. Login qua SSO/IdP và API
+### 10.3. SSO/IdP Logins and APIs
 
-Nếu một số tài khoản xác thực ở IdP bên ngoài, không tạo “đường tắt mật khẩu nội bộ” không chịu hạn mức. Định nghĩa rõ phần việc của ứng dụng và phần việc của IdP (throttling, lockout, MFA, session).
+If certain accounts authenticate through an external IdP, do not leave an unthrottled "internal password shortcut." Clearly define the responsibilities of the application versus the IdP (throttling, lockout, MFA, sessions).
 
-Các API machine-to-machine hoặc service account có profile lưu lượng khác đăng nhập người dùng; không tự áp nguyên ngưỡng cho mọi loại credential. Dù vậy, chúng cũng cần admission control và bảo vệ tài nguyên phù hợp.
+Machine-to-machine APIs or service accounts have different traffic profiles from user logins; do not blindly apply the exact same thresholds to every credential type. Still, they require appropriate admission control and resource protection.
 
-## 11. Quan sát, cảnh báo và quyền riêng tư
+## 11. Observability, Alerting, and Privacy
 
-Một bộ điều tiết tốt cần cho đội vận hành biết **vì sao request bị từ chối**, nhưng không làm lộ chính sách chi tiết cho kẻ tấn công.
+A good limiter must inform operators **why a request was rejected** without leaking policy details to attackers.
 
-### 11.1. Các sự kiện và chỉ số nên có
+### 11.1. Recommended Events and Metrics
 
 ```text
 auth_attempt_received
@@ -419,149 +419,149 @@ auth_kdf_capacity_rejected
 auth_recovery_request_throttled
 ```
 
-| Chỉ số | Cách sử dụng |
+| Metric | How It Is Used |
 | --- | --- |
-| Số request bị điều tiết theo rule ID | Phát hiện đột biến bot và xem mức tác động |
-| Số tài khoản/nguồn phân biệt bị tác động | Phân biệt brute force một tài khoản và spraying nhiều tài khoản |
-| Tỷ lệ đăng nhập hoàn tất sau challenge | Ước lượng ma sát đối với người dùng hợp lệ |
-| p50/p95/p99 của password verify | Theo dõi CPU/RAM và queue KDF |
-| Lượng KDF đồng thời, hàng đợi và lỗi quá tải | Đảm bảo rate limit thực sự bảo vệ tài nguyên |
-| Tỷ lệ false positive, ticket hỗ trợ, retry thành công | Phát hiện ngưỡng quá chặt |
-| Lỗi backend rate limit và chế độ suy giảm | Xác nhận các biện pháp dự phòng hoạt động |
+| Throttled requests by rule ID | Detect bot spikes and assess impact |
+| Distinct accounts/sources impacted | Distinguish single-account brute force from multi-account spraying |
+| Login completion rate after challenge | Estimate friction on legitimate users |
+| p50/p95/p99 password verify latency | Track CPU/RAM and KDF queues |
+| Concurrent KDFs, queue depth, overload errors | Verify rate limits genuinely protect resources |
+| False positive rate, support tickets, retry success | Detect overly aggressive thresholds |
+| Limiter backend errors and degraded mode | Confirm fallback controls are working |
 
-Không ghi **mật khẩu ứng viên, OTP, reset token, pepper, password hash hay session cookie** vào log. IP và identifier có thể là dữ liệu cá nhân; dùng khóa định danh tối thiểu, phân quyền, TTL/retention, kiểm soát truy cập và chính sách lưu/xóa.
+Never log **candidate passwords, OTPs, reset tokens, peppers, password hashes, or session cookies**. IPs and identifiers can be personal data; use minimal identifier keys, access controls, TTL/retention policies, and data governance rules.
 
-### 11.2. Shadow rollout và hiệu chỉnh
+### 11.2. Shadow Rollout and Tuning
 
-Đừng áp ngưỡng mới cho toàn bộ người dùng ngay mà chưa biết baseline. Có thể:
+Do not enforce new thresholds across all users without knowing the baseline. You can:
 
-1. **Shadow mode**: đếm và mô phỏng quyết định nhưng chưa chặn, để hiểu lưu lượng thực.
-2. So ngưỡng theo giờ, khu vực, tenant, loại tài khoản và tình huống NAT.
-3. Bật điều tiết mềm hoặc step-up trên một nhóm nhỏ, theo dõi lỗi và trải nghiệm.
-4. Mở rộng nếu hệ thống ổn định, có cách rollback cấu hình khi tăng false positive.
-5. Rà soát định kỳ khi lượng người dùng, phần cứng và mô hình tấn công thay đổi.
+1. **Shadow mode:** Count and simulate decisions without blocking, to understand real traffic.
+2. Compare thresholds by time of day, region, tenant, account type, and NAT scenarios.
+3. Enable soft throttling or step-up on a small cohort, monitoring errors and UX.
+4. Expand once stable, with config rollback ready if false positives spike.
+5. Review periodically as user volume, hardware, and attack patterns evolve.
 
-Không dùng riêng số “blocked requests” làm thước đo thành công: một hệ thống chặn nhiều người thật có thể có chỉ số này rất cao nhưng vẫn là thiết kế tệ.
+Never rely solely on the count of "blocked requests" as a success metric: a system blocking many real users can have a huge count while still being poorly designed.
 
-## 12. Bộ kiểm thử cho giới hạn lần thử
+## 12. Test Suite for Attempt Limiting
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| RL-01 | Một tài khoản gửi request dưới ngưỡng | Được xét admission; mật khẩu vẫn phải verify đúng mới đi tiếp |
-| RL-02 | Một tài khoản vượt ngưỡng trong cửa sổ | Bị điều tiết theo chính sách; không khóa vĩnh viễn |
-| RL-03 | Cùng định danh bị thử từ nhiều IP | Quota định danh vẫn có hiệu lực |
-| RL-04 | Một IP thử nhiều tài khoản khác nhau | Quota nguồn nhận diện chiến dịch; không chỉ tính per-account |
-| RL-05 | Người dùng ở mạng cơ quan/NAT chung IP | Không chặn toàn bộ người dùng hợp lệ chỉ do ngưỡng thô |
-| RL-06 | Định danh chưa tồn tại bị gửi lặp lại | Áp chính sách tương tự, không lộ account tồn tại qua lỗi/timing dễ thấy |
-| RL-07 | IP giả mạo trong `X-Forwarded-For` | Không được tin header client, không bypass quota |
-| RL-08 | Bot thay đổi IPv6/IP liên tục | Quota account/global và phân nhóm nguồn vẫn hữu ích |
-| RL-09 | Nhiều request đồng thời khi còn đúng một slot quota | Tối đa một request lấy được slot nếu cần tính nguyên tử |
-| RL-10 | Server có nhiều instance/autoscale | Quota không nhân lên theo số instance |
-| RL-11 | Request ở sát ranh giới fixed window | Hành vi burst được hiểu và chấp nhận hoặc đã chọn thuật toán khác |
-| RL-12 | KDF concurrency đã đầy | Reject/queue có giới hạn, không chạy hash không kiểm soát |
-| RL-13 | Backend limiter mất kết nối | Chế độ suy giảm an toàn hoạt động và có cảnh báo |
-| RL-14 | Đăng nhập đúng sau nhiều request sai | Không tự reset toàn bộ tín hiệu rủi ro; vẫn có MFA/step-up nếu cần |
-| RL-15 | Hash legacy cần rehash sau login | Verify lịch sử và tính ngân sách KDF cho rehash, update có điều kiện |
-| RL-16 | Nhiều lần thử OTP cùng challenge | Chặn đúng ngân sách MFA, không cho thử vô hạn |
-| RL-17 | Gửi yêu cầu reset mật khẩu hàng loạt | Giới hạn email/issuance, phản hồi không liệt kê tài khoản |
-| RL-18 | Bot tạo nhiều username lạ | Cardinality bộ đếm có trần/TTL; nguồn/global quota không bị né |
-| RL-19 | Retry do gateway hoặc event trùng | Không gây đếm sai ngoài chính sách idempotency được chọn |
-| RL-20 | Người dùng hợp lệ bị điều tiết nhầm | Có đường khôi phục/challenge phù hợp và theo dõi false positive |
+| RL-01 | One account sends requests below threshold | Admitted for evaluation; password must still verify to proceed |
+| RL-02 | One account exceeds threshold within window | Throttled per policy; no permanent lockout |
+| RL-03 | Same identifier targeted from multiple IPs | Identifier quota still applies |
+| RL-04 | One IP tries many different accounts | Source quota detects campaign; not just per-account |
+| RL-05 | Users on corporate/NAT shared IP | Do not block all legitimate users due to crude thresholds |
+| RL-06 | Non-existent identifier sent repeatedly | Similar policy applied; no obvious enumeration via error/timing |
+| RL-07 | Spoofed IP in `X-Forwarded-For` | Client header untrusted; quota cannot be bypassed |
+| RL-08 | Bot rotates IPv6/IPs continuously | Account/global quotas and source grouping remain effective |
+| RL-09 | Concurrent requests when exactly one quota slot remains | At most one request acquires the slot where atomicity is required |
+| RL-10 | Server scales across multiple instances/autoscale | Quota does not multiply by instance count |
+| RL-11 | Requests right at fixed-window boundary | Burst behavior is understood and accepted, or another algorithm is chosen |
+| RL-12 | KDF concurrency is full | Bounded reject/queue; no uncontrolled hash execution |
+| RL-13 | Limiter backend loses connection | Safe degradation mode activates and alerts fire |
+| RL-14 | Correct login after many failed requests | Does not blindly reset all risk signals; MFA/step-up applies if needed |
+| RL-15 | Legacy hash requires rehash after login | Verify historical hash, budget KDF for rehash, conditional update |
+| RL-16 | Multiple OTP attempts on same challenge | Blocked per MFA budget; no unlimited guessing |
+| RL-17 | Mass password reset requests | Email/issuance limited; response does not enumerate accounts |
+| RL-18 | Bot generates many unknown usernames | Counter cardinality capped/TTL'd; source/global quotas cannot be evaded |
+| RL-19 | Gateway retries or duplicate events | Does not miscount beyond the chosen idempotency policy |
+| RL-20 | Legitimate user mistakenly throttled | Safe recovery/challenge path exists and false positives are tracked |
 
-### 12.1. Thử nghiệm logic fixed-window nguyên tử
+### 12.1. Testing Atomic Fixed-Window Logic
 
-Với ví dụ Redis Lua, nên kiểm tra các tính chất:
+For the Redis Lua example, verify these properties:
 
 ```text
-Giả định:
-  account limit = 3 trong một cửa sổ,
-  source/global limit đủ rộng.
+Assumptions:
+  account limit = 3 per window,
+  source/global limits sufficiently wide.
 
 Request 1 -> allow, account count = 1
 Request 2 -> allow, account count = 2
 Request 3 -> allow, account count = 3
-Request 4 -> deny, account count vẫn = 3
+Request 4 -> deny, account count stays = 3
 
-Khi TTL hết:
-  Request mới -> allow, account count = 1
+When TTL expires:
+  New request -> allow, account count = 1
 
-Khi 20 request đến đồng thời lúc count = 2:
-  Chỉ tối đa một request được nhận theo quota account,
-  các request còn lại bị từ chối.
+When 20 requests arrive concurrently at count = 2:
+  At most one request is admitted under the account quota,
+  all remaining requests are rejected.
 ```
 
-Đây là kiểm thử cho **đúng ngân sách** của ví dụ, không chứng minh hệ thống chống mọi bot. Cần thêm kiểm thử Redis Cluster, thay đổi giờ máy chủ, TTL, mất kết nối, key cardinality, lỗi nguồn proxy và tải đồng thời của KDF.
+This tests the **quota correctness** of the example; it does not prove the system stops all bots. Additional tests are needed for Redis Cluster, server clock shifts, TTLs, disconnections, key cardinality, proxy source errors, and concurrent KDF load.
 
-## 13. Case study: giới hạn “5 lần sai là khóa tài khoản” bị lợi dụng
+## 13. Case Study: Abusing a "5 Wrong Attempts Locks the Account" Rule
 
-Một nền tảng học tập đặt quy tắc: mỗi tài khoản sai mật khẩu 5 lần sẽ bị khóa **24 giờ**. Hệ thống không giới hạn theo nguồn và chỉ có một bộ đếm in-memory trên mỗi web instance. Sau khi triển khai, có ba sự cố:
+A learning platform sets a rule: any account with 5 wrong password attempts is locked for **24 hours**. The system has no source-based limits and uses only an in-memory counter per web instance. After deployment, three incidents occur:
 
-1. Kẻ tấn công biết địa chỉ email giáo viên, cố tình nhập sai năm lần khiến họ không thể truy cập bài giảng.
-2. Bot thử một mật khẩu phổ biến trên 500 tài khoản, mỗi tài khoản chỉ một lần, nên không chạm ngưỡng khóa.
-3. Khi hệ thống chạy thêm web instance, bot được thử nhiều lần hơn vì mỗi instance có bộ đếm riêng; đồng thời các yêu cầu Argon2id làm cạn RAM giờ cao điểm.
+1. An attacker knows teachers' email addresses and deliberately enters five wrong passwords, blocking them from accessing lectures.
+2. A bot tries one common password across 500 accounts—once per account—never triggering the lockout threshold.
+3. When more web instances scale up, bots get more attempts because each instance has its own counter; meanwhile, Argon2id requests exhaust RAM during peak hours.
 
-### Phân tích
+### Analysis
 
-| Vấn đề | Nguyên nhân | Hướng sửa |
+| Issue | Root Cause | Remediation |
 | --- | --- | --- |
-| Giáo viên bị khóa 24 giờ | Khóa cứng theo tài khoản có thể bị kích hoạt bởi người ngoài | Điều tiết có thời hạn ngắn, rủi ro đa chiều, step-up/đường khôi phục |
-| Spraying trên 500 tài khoản | Chỉ có ngưỡng per-account | Bổ sung quota nguồn, đa định danh, tenant/global và cửa sổ dài |
-| Bypass khi autoscale | State rate limit nằm cục bộ từng instance | Bộ đếm phân tán nguyên tử, nhất quán giữa các instance |
-| Cạn RAM Argon2id | Không có admission/concurrency budget cho KDF | Semaphore/queue giới hạn, đo RAM và p95/p99 |
-| Nguy cơ lộ tài khoản | Chỉ khóa hoặc trả mã khác nhau cho account tồn tại | Quota theo định danh chuẩn hóa cho cả account thật và lạ, lỗi công khai chung |
+| Teachers locked out for 24 hours | Hard per-account lockout can be triggered by outsiders | Short time-bounded throttling, multi-dimensional risk, step-up/recovery path |
+| Spraying across 500 accounts | Only per-account thresholds exist | Add source, multi-identifier, tenant/global quotas and longer windows |
+| Bypass on autoscale | Rate-limit state kept locally per instance | Atomic distributed counters consistent across instances |
+| Argon2id RAM exhaustion | No KDF admission/concurrency budget | Bounded semaphore/queue, monitor RAM and p95/p99 |
+| Account enumeration risk | Locking or returning distinct codes only for existing accounts | Quotas by normalized identifier for both real and unknown accounts; generic public errors |
 
-### Bài tập thiết kế
+### Design Exercise
 
-Hãy đề xuất một phương án mới, trả lời:
+Propose a new architecture answering:
 
-1. Giới hạn nào cần áp dụng **trước** khi chạy Argon2id?
-2. Làm sao theo dõi một nguồn thử nhiều tài khoản mà không lưu email rõ không cần thiết?
-3. Đổi từ fixed window sang token bucket giúp giải quyết kiểu burst nào?
-4. Tại sao phải có cả quota theo thời gian và giới hạn số KDF đồng thời?
-5. Phản ứng nào giúp giáo viên thật vẫn có thể khôi phục đăng nhập an toàn khi bị bot cố tình làm cạn quota?
-6. Nếu Redis bị lỗi, có nên luôn cho tất cả request qua hay từ chối tuyệt đối? Những lớp bảo vệ dự phòng nào phải được thiết kế?
-7. Nếu database bị lộ, tại sao mọi cải tiến rate limit vẫn không thay thế việc nâng cost Argon2id và chính sách mật khẩu tốt?
+1. Which limits must apply **before** running Argon2id?
+2. How can you track one source trying many accounts without unnecessarily storing plaintext emails?
+3. What kind of burst does switching from fixed window to token bucket help address?
+4. Why are both time-based quotas and concurrent KDF limits required?
+5. What response allows real teachers to recover login access safely when a bot deliberately exhausts their quota?
+6. If Redis fails, should all requests always be allowed through or universally rejected? What fallback protections must be designed?
+7. If the database is breached, why do rate-limit improvements still fail to replace raising Argon2id cost and enforcing strong password policies?
 
-## 14. Checklist triển khai và câu hỏi tự kiểm tra
+## 14. Implementation Checklist and Self-Check Questions
 
-- [ ] Phân biệt online guessing và offline cracking; không dùng rate limit thay password KDF.
-- [ ] Có giới hạn theo định danh, nguồn mạng, cặp định danh–nguồn, tenant và ngân sách toàn hệ thống khi phù hợp.
-- [ ] Bộ đếm admission được kiểm tra/cập nhật **nguyên tử**, hoạt động nhất quán giữa nhiều instance.
-- [ ] Không dùng IP client tự khai từ header không đáng tin; hiểu NAT và IPv6.
-- [ ] Chọn fixed/sliding window hoặc token bucket theo nhu cầu burst, độ chính xác và chi phí.
-- [ ] Có hạn mức số KDF đồng thời và queue hữu hạn, bao gồm verify giả và rehash.
-- [ ] Không khóa cứng vô thời hạn chỉ do nhiều lần sai từ người chưa xác minh.
-- [ ] Không làm lộ tài khoản tồn tại hay trạng thái MFA qua mã lỗi, nội dung hoặc timing rõ rệt.
-- [ ] Quota MFA/recovery/reset được thiết kế riêng theo entropy và nguy cơ replay.
-- [ ] Có cơ chế giới hạn số khóa/counter cho định danh lạ, tránh tấn công cardinality.
-- [ ] Có chính sách khi limiter backend lỗi, giám sát và khả năng phục hồi.
-- [ ] Log không chứa mật khẩu, OTP, hash, pepper, token hay session cookie; dữ liệu định danh có retention và phân quyền.
-- [ ] Đo false positive, p95/p99, CPU/RAM, tỉ lệ hoàn thành đăng nhập và ảnh hưởng người dùng thật.
-- [ ] Rehash hash lịch sử sau verify hợp lệ bằng salt và cost mới; không giảm cost để xử lý bot.
+- [ ] Distinguish online guessing from offline cracking; never use rate limits instead of a password KDF.
+- [ ] Enforce limits by identifier, network source, identifier–source pair, tenant, and global budget where appropriate.
+- [ ] Admission counters are checked/updated **atomically** and consistently across instances.
+- [ ] Do not use client-supplied IPs from untrusted headers; account for NAT and IPv6.
+- [ ] Choose fixed/sliding window or token bucket based on burst needs, accuracy, and cost.
+- [ ] Enforce concurrent KDF limits and bounded queues, covering dummy verification and rehashing.
+- [ ] Do not permanently lock accounts solely due to repeated failures from unverified actors.
+- [ ] Do not leak account existence or MFA status through error codes, content, or obvious timing differences.
+- [ ] Design separate MFA/recovery/reset quotas tailored to secret entropy and replay risk.
+- [ ] Cap key/counter creation for unknown identifiers to prevent cardinality attacks.
+- [ ] Have a defined policy for limiter backend failures, monitoring, and recovery.
+- [ ] Logs exclude passwords, OTPs, hashes, peppers, tokens, and session cookies; identifier data has retention and access controls.
+- [ ] Measure false positives, p95/p99, CPU/RAM, login completion rate, and impact on real users.
+- [ ] Rehash legacy hashes after valid verification using a new salt and cost; never lower cost to cope with bots.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao Argon2id mạnh không làm bot tự ngừng gọi `POST /login`?
-2. Giới hạn theo tài khoản khác giới hạn theo IP và toàn hệ thống như thế nào?
-3. Password spraying có thể né ngưỡng “sai 5 lần trên một tài khoản” ra sao?
-4. Khóa tài khoản 24 giờ khi có 5 lần sai có thể bị lợi dụng như một dạng DoS thế nào?
-5. Fixed window có hiện tượng burst ở ranh giới; sliding window/token bucket khắc phục khác nhau ra sao?
-6. Vì sao `GET` rồi `SET` bộ đếm ở Redis có thể sai khi có request đồng thời?
-7. Vì sao không thể dùng bộ đếm trong RAM mỗi server khi hệ thống có autoscale?
-8. Tại sao hạn mức request/giây không đủ bảo vệ RAM nếu mỗi phép Argon2id dùng nhiều bộ nhớ?
-9. Tại sao cần áp quota cả định danh **không tồn tại** để hạn chế account enumeration?
-10. Những điểm nào phải chú ý khi IP được truyền qua reverse proxy và `X-Forwarded-For`?
-11. Vì sao không dùng ngưỡng password login giống hệt cho mã TOTP 6 chữ số?
-12. Rate limiting nên phối hợp như thế nào với MFA, kiểm soát phiên và khôi phục mật khẩu?
+1. Why does strong Argon2id not stop bots from calling `POST /login`?
+2. How does per-account limiting differ from per-IP and global limiting?
+3. How can password spraying evade a "5 failures per account" lockout?
+4. How can a 24-hour lockout after 5 failures be abused as a DoS vector?
+5. Fixed windows exhibit boundary bursts; how do sliding window and token bucket mitigate this differently?
+6. Why can a `GET` followed by `SET` counter in Redis fail under concurrent requests?
+7. Why can per-server in-memory counters not be used when a system autoscales?
+8. Why is a requests-per-second limit insufficient to protect RAM if each Argon2id call uses high memory?
+9. Why must quotas apply to **non-existent** identifiers to limit account enumeration?
+10. What must be verified when client IPs pass through a reverse proxy and `X-Forwarded-For`?
+11. Why should the exact same password login threshold not be used for a 6-digit TOTP code?
+12. How should rate limiting coordinate with MFA, session controls, and password recovery?
 
-**Điểm cần nhớ:** **giới hạn lần thử** là cơ chế bảo vệ **trực tuyến** quan trọng cho đăng nhập, MFA và khôi phục tài khoản. Thiết kế đúng phải có **quota đa chiều, thuật toán phù hợp, bộ đếm nguyên tử trên hệ thống phân tán, giới hạn CPU/RAM KDF và phản ứng tránh khóa nhầm**. Nó phải phối hợp với MFA, giám sát, session và password hashing mạnh có **salt riêng và work factor được kiểm định**, vì rate limit không chặn dò đoán **ngoại tuyến** trên bản sao database.
+**Key takeaway:** **Attempt limiting** is a critical **online** defense for login, MFA, and account recovery. A sound design requires **multi-dimensional quotas, appropriate algorithms, atomic distributed counters, KDF CPU/RAM limits, and responses that avoid false lockouts**. It must work alongside MFA, monitoring, session controls, and strong password hashing with **unique salts and benchmarked work factors**, because rate limits cannot stop **offline** guessing against a stolen database copy.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — phòng chống brute force, account lockout, phản hồi chung và xác thực nhiều lớp.
-- OWASP, [Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html) — phát hiện credential stuffing, password spraying và các biện pháp chống tự động hóa.
-- OWASP, [Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html) — kiểm soát tài nguyên và phòng thủ quá tải.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salt, work factor, Argon2id, scrypt, bcrypt và PBKDF2.
-- MITRE, [CWE-307 — Improper Restriction of Excessive Authentication Attempts](https://cwe.mitre.org/data/definitions/307.html) — rủi ro thiếu giới hạn lần thử xác thực.
-- IETF, [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html) — ý nghĩa `429 Too Many Requests`.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — yêu cầu và hướng dẫn xác thực, hạn chế thử và bảo vệ authenticator (cần đối chiếu phiên bản đang áp dụng).
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — brute-force prevention, account lockout, generic responses, and multi-factor authentication.
+- OWASP, [Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html) — detecting credential stuffing, password spraying, and anti-automation controls.
+- OWASP, [Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html) — resource controls and overload defense.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salts, work factors, Argon2id, scrypt, bcrypt, and PBKDF2.
+- MITRE, [CWE-307 — Improper Restriction of Excessive Authentication Attempts](https://cwe.mitre.org/data/definitions/307.html) — risks of missing authentication attempt limits.
+- IETF, [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html) — semantics of `429 Too Many Requests`.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — authentication requirements and guidance, attempt throttling, and authenticator protection (verify against the applicable version).

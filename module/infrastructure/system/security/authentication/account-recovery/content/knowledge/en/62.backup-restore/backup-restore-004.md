@@ -1,44 +1,44 @@
-# Restore validation — Kiểm định dữ liệu và trạng thái bảo mật sau phục hồi
+# Restore validation — Validating data and security state after restoration
 
-## 1. Phục hồi thành công về kỹ thuật chưa có nghĩa là an toàn để mở truy cập
+## 1. Technically successful restoration does not mean it is safe to open access
 
-Một bản sao lưu có thể được giải nén, nhập vào cơ sở dữ liệu và đọc ra mà không báo lỗi. Điều đó chỉ chứng minh một phần quá trình phục hồi hoạt động. Nó chưa chứng minh dữ liệu thuộc đúng tài khoản, trạng thái xác thực còn phù hợp hoặc các bí mật đã bị vô hiệu không bị kích hoạt lại.
+A backup can be decompressed, imported into a database, and read back without errors. That only proves part of the restore pipeline works. It does not prove the data belongs to the right account, that authentication state remains valid, or that invalidated secrets were not reactivated.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, restore validation là tập kiểm định để quyết định một trạng thái được phục hồi có thể được sử dụng cho mục đích nào. Phạm vi cần bao gồm dữ liệu của chủ thể, credential, yếu tố MFA hoặc passkey, token dùng một lần, bằng chứng, phê duyệt và phiên liên quan.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, restore validation is the suite of checks that determines for which purposes a restored state may be used. Scope must cover principal data, credentials, MFA or passkey factors, one-time tokens, evidence, approvals, and related sessions.
 
-Ví dụ, bản sao lưu được tạo trước lúc người dùng báo mất điện thoại có thể vẫn ghi yếu tố MFA trên điện thoại là hoạt động. Nếu phục hồi nguyên trạng rồi mở đăng nhập, hệ thống vô tình đảo ngược quyết định bảo mật đã thực hiện sau thời điểm sao lưu.
+For example, a backup created before a user reported a lost phone may still record the MFA factor on that phone as active. If restored as-is and login is opened, the system inadvertently reverses a security decision made after the backup timestamp.
 
-Một kết quả kiểm định tốt phải trả lời được:
+A good validation result must answer:
 
-1. Bản phục hồi đến từ đâu và có bị thay đổi ngoài dự kiến không?
-2. Nó thuộc đúng danh tính, tenant và phạm vi được phép không?
-3. Các quan hệ dữ liệu và phiên bản có nhất quán không?
-4. Trạng thái bảo mật nào đã thay đổi sau thời điểm sao lưu?
-5. Những chức năng nào được phép hoạt động, bị giới hạn hoặc cần khôi phục lại qua xác minh mới?
+1. Where did the restored copy come from and was it modified unexpectedly?
+2. Does it belong to the right identity, tenant, and permitted scope?
+3. Are data relationships and versions consistent?
+4. Which security states changed after the backup timestamp?
+5. Which functions may operate, must be restricted, or need re-establishment via new verification?
 
-Mục tiêu không phải giữ nguyên mọi byte của quá khứ. Mục tiêu là lấy lại dữ liệu hợp lệ mà không đưa hệ thống trở về một trạng thái truy cập đã không còn được phép.
+The goal is not to preserve every byte of the past. The goal is to recover valid data without returning the system to an access state that is no longer permitted.
 
-## 2. Phân biệt phục hồi hạ tầng và khôi phục tài khoản
+## 2. Distinguish infrastructure recovery from account recovery
 
-Phục hồi hạ tầng thường nhằm đưa kho dữ liệu hoặc dịch vụ trở lại sau sự cố. Khôi phục tài khoản nhằm xác minh chủ thể và thiết lập lại quyền truy cập khi họ mất phương tiện xác thực. Hai quy trình có thể gặp nhau nhưng có thẩm quyền khác nhau.
+Infrastructure recovery typically aims to bring a data store or service back after an outage. Account recovery aims to verify a principal and re-establish access when they lose authentication means. The two processes may intersect but carry different authorities.
 
-Người vận hành được quyền nhập một bản sao lưu không vì thế được phép quyết định ai là chủ tài khoản. Ngược lại, một nhân viên hỗ trợ đã xác minh người dùng cũng không tự có quyền khôi phục toàn bộ cơ sở dữ liệu hoặc chọn một bản sao lưu chưa được kiểm định.
+An operator authorized to import a backup is not thereby authorized to decide who owns an account. Conversely, a support agent who verified a user does not automatically have permission to restore an entire database or choose an unvalidated backup.
 
-Trong cả hai tình huống, nên tách ba kết quả:
+In both scenarios, three outcomes should be separated:
 
-| Kết quả | Điều được khẳng định | Điều chưa được khẳng định |
-|---|---|---|
-| Nạp dữ liệu thành công | Hệ thống đọc được cấu trúc dữ liệu theo quy trình phục hồi | Nội dung đúng, mới hoặc an toàn để dùng cho đăng nhập |
-| Dữ liệu được kiểm định trong một phạm vi | Các điều kiện đã nêu có đủ bằng chứng đạt yêu cầu | Mọi hệ thống phụ thuộc đều đã đồng bộ hoặc mọi dữ liệu đều đã kiểm tra |
-| Được phép mở truy cập | Các cổng bảo mật tương ứng với chức năng đã đạt | Có thể bỏ qua xác thực hoặc cấp lại mọi quyền lịch sử |
+| Outcome | What is confirmed | What is not yet confirmed |
+| --- | --- | --- |
+| Data load succeeded | The system can read data structures per the restore workflow | Contents are accurate, current, or safe for login |
+| Data validated within a scope | Stated conditions have sufficient evidence meeting requirements | All dependent systems are synchronized or all data has been checked |
+| Opening access permitted | Security gates corresponding to the function passed | Authentication may be bypassed or all historical privileges re-granted |
 
-Một tài khoản có thể có dữ liệu nghiệp vụ được phục hồi nhưng vẫn cần đăng ký lại yếu tố xác thực. Trạng thái này nên được mô tả rõ thay vì gắn một nhãn chung “restore complete”.
+An account may have its business data restored while still needing to re-register authentication factors. This state should be described explicitly rather than applying a blanket "restore complete" label.
 
-## 3. Lập kế hoạch và phạm vi kiểm định trước khi nạp dữ liệu
+## 3. Plan validation and scope before loading data
 
-Kế hoạch phục hồi cần chỉ rõ bản sao lưu, thời điểm dữ liệu đại diện, phạm vi tài khoản hoặc tenant, nơi nhận dữ liệu và các nguồn dùng để đối chiếu. Không chỉ ghi tên một tệp rồi để công cụ tự suy ra tất cả đối tượng.
+The restore plan must specify the backup, the point in time the data represents, the account or tenant scope, the destination, and the reconciliation sources. Do not merely supply a filename and let tools infer all objects.
 
-Một manifest minh họa có thể chứa:
+An illustrative manifest might contain:
 
 ```text
 restoreRunId: restore-318
@@ -56,144 +56,144 @@ dataCategories:
 securityReconciliationRequired: true
 ```
 
-Đây là ví dụ về thông tin điều phối, không phải schema bắt buộc. Những thông tin nhạy cảm trong manifest cũng cần được bảo vệ và xác thực nguồn gốc.
+This is an example of orchestration information, not a mandatory schema. Sensitive information in manifests also requires protection and provenance verification.
 
-Phải phân biệt thời điểm tạo gói sao lưu, thời điểm chụp dữ liệu và thời điểm hoàn tất sao chép. Chúng không nhất thiết trùng nhau. Với nhiều kho dữ liệu, cần biết các phần có thuộc cùng một mốc nhất quán hay chỉ là những ảnh chụp được tạo gần nhau.
+Distinguish when the backup package was created, when the data was captured, and when copying finished. They do not necessarily coincide. With multiple data stores, know whether parts belong to the same consistency point or are merely snapshots taken close together.
 
-Kế hoạch cũng cần xác định điều kiện dừng, người quyết định mở truy cập và cách xử lý dữ liệu chưa đủ căn cứ. Nếu chỉ một phần phạm vi thất bại, có thể cô lập phần đó khi thiết kế chứng minh được tính độc lập; không tự mở toàn bộ hệ thống chỉ vì đa số kiểm định đã đạt.
+The plan must also define stop conditions, who decides to open access, and how to handle insufficiently evidenced data. If only part of the scope fails, that part may be isolated when design proves independence; do not automatically open the entire system just because most checks passed.
 
-## 4. Kiểm tra nguồn gốc, tính toàn vẹn và khả năng giải mã
+## 4. Verify provenance, integrity, and decryptability
 
-Trước khi sử dụng nội dung, cần xác minh gói phục hồi là đối tượng được chọn trong kế hoạch, đến từ nguồn được phép và chưa bị thay đổi ngoài dự kiến.
+Before using contents, verify the restore package is the object selected in the plan, comes from an authorized source, and has not been unexpectedly altered.
 
-Các kiểm tra có thể gồm định danh bản sao lưu, nguồn lưu trữ, quyền truy cập, manifest, cơ chế xác thực gói dữ liệu và kết quả giải mã. Nếu dùng checksum, giá trị kỳ vọng phải đến từ nguồn được bảo vệ phù hợp.
+Checks may include backup identifier, storage source, access permissions, manifest, package authentication mechanism, and decryption result. If checksums are used, expected values must come from an appropriately protected source.
 
-Một checksum đặt cạnh tệp và cùng có thể bị sửa không tự chứng minh nguồn gốc đáng tin. Tương tự, mã hóa giúp bảo vệ dữ liệu trong những điều kiện tương ứng, nhưng việc giải mã thành công không chứng minh nội dung phản ánh chủ thể hợp lệ hoặc không chứa thay đổi do kẻ tấn công tạo trước khi sao lưu.
+A checksum placed next to a file where both can be altered does not by itself prove trusted provenance. Similarly, encryption helps protect data under corresponding conditions, but successful decryption does not prove contents reflect a valid principal or contain no attacker-introduced changes made prior to backup.
 
-Khóa giải mã cần được quản lý theo đúng phạm vi. Không đưa khóa, mật khẩu hoặc dữ liệu khôi phục nguyên văn vào log để chứng minh rằng bước giải mã đã chạy.
+Decryption keys must be managed strictly within scope. Do not put keys, passwords, or raw recovery data into logs to prove the decryption step ran.
 
-Nếu khóa cần thiết không còn khả dụng, phải ghi nhận giới hạn đó. Không bỏ kiểm tra bảo vệ hoặc tự chuyển dữ liệu về dạng ít bảo vệ hơn để làm trạng thái kiểm định trông thành công.
+If required keys are no longer available, document that limitation. Do not bypass protection checks or downgrade data to a less protected form just to make validation look successful.
 
-Đối với passkey, bản sao lưu phía dịch vụ xác thực thường chứa thông tin credential và khóa công khai, không phải khóa riêng do bộ xác thực quản lý. Phục hồi bản ghi phía máy chủ không tự tái tạo được một passkey mà người dùng đã mất ở phía thiết bị hoặc nền tảng giữ khóa.
+For passkeys, authentication-service backups usually contain credential metadata and public keys, not private keys managed by the authenticator. Restoring server-side records does not automatically recreate a passkey that a user lost on their device or key-holding platform.
 
-## 5. Nạp vào vùng cô lập để tránh tác động ngoài ý muốn
+## 5. Load into an isolated zone to avoid unintended side effects
 
-Dữ liệu ứng viên nên được kiểm định trong một chế độ không tự mở quyền đăng nhập hoặc phát sinh tác động bên ngoài. Nếu đưa dữ liệu cũ vào một dịch vụ hoạt động bình thường, các tác vụ nền có thể gửi email, chạy lại lệnh hoặc phát hành khả năng khôi phục trước khi kiểm định xong.
+Candidate data should be validated in a mode that does not automatically open login privileges or trigger external side effects. Loading old data into a normally operating service can cause background tasks to send emails, rerun commands, or issue recovery capabilities before validation finishes.
 
-Các ranh giới cần xem xét gồm:
+Boundaries to consider include:
 
-- Không gửi thông báo thật hoặc token từ môi trường kiểm định tới người dùng.
-- Không kết nối nhầm hệ thống xác thực sản xuất bằng cấu hình sao chép từ bản sao lưu.
-- Không chạy lại hàng đợi sự kiện hoặc tác vụ khôi phục cũ như lệnh mới.
-- Không cho endpoint đăng nhập sử dụng credential ứng viên trước khi được phép.
-- Hạn chế người và dịch vụ có thể đọc dữ liệu cá nhân trong vùng phục hồi.
+- Do not send real notifications or tokens from the validation environment to users.
+- Do not mistakenly connect to production authentication systems using configurations copied from the backup.
+- Do not rerun old event queues or recovery jobs as new commands.
+- Do not let login endpoints use candidate credentials before authorization.
+- Restrict humans and services allowed to read personal data inside the restore zone.
 
-Tắt một tác vụ giao diện chưa chắc đã cô lập được hệ thống. Cần xét cả worker, lịch chạy, outbox, webhook và các tích hợp có thể tạo tác động.
+Turning off a UI task does not necessarily isolate the system. Workers, schedules, outboxes, webhooks, and integrations capable of causing side effects must all be considered.
 
-Việc dùng dữ liệu thật để kiểm định cũng không làm nó trở thành dữ liệu không nhạy cảm. Các bản tạm, báo cáo lỗi và kết quả đối chiếu cần nằm trong phạm vi bảo vệ của quy trình.
+Using real data for validation also does not make it non-sensitive. Temporary copies, error reports, and reconciliation results must stay within the workflow's protection boundary.
 
-## 6. Kiểm tra schema, định danh và quan hệ dữ liệu
+## 6. Validate schemas, identities, and data relationships
 
-### 6.1. Khả năng tương thích cấu trúc
+### 6.1. Structural compatibility
 
-Bản sao lưu có thể thuộc phiên bản ứng dụng cũ. Cần kiểm tra schema, trường bắt buộc, giá trị trạng thái và những quy tắc chuyển đổi đã được cho phép.
+Backups may belong to older application versions. Check schemas, required fields, status values, and permitted migration rules.
 
-Không tự đặt mọi trạng thái không nhận biết thành `ACTIVE`. Một giá trị cũ hoặc thiếu trường có thể cần cách ly hoặc chuyển đổi cụ thể. Mặc định thuận tiện cho dữ liệu trình bày không nhất thiết an toàn cho dữ liệu xác thực.
+Do not automatically set every unrecognized status to `ACTIVE`. An old value or missing field may require quarantine or specific conversion. Defaults convenient for display data are not necessarily safe for authentication data.
 
-### 6.2. Đúng danh tính và tenant
+### 6.2. Correct identity and tenant
 
-Dữ liệu phải được gắn với định danh ổn định và miền có thẩm quyền. Không dùng tên hiển thị hoặc email giống nhau làm căn cứ duy nhất để nhập hồ sơ vào một tài khoản đang tồn tại.
+Data must be bound to stable identifiers and authoritative domains. Never use matching display names or emails as the sole basis to import a profile into an existing account.
 
-Nếu tài khoản đã được hợp nhất hoặc chuyển đổi danh tính sau thời điểm sao lưu, cần kế hoạch ánh xạ đã được xác minh. Ánh xạ phục vụ tìm dữ liệu không tự cho phép credential của tài khoản cũ đăng nhập vào danh tính mới.
+If accounts were merged or identities migrated after the backup timestamp, a verified mapping plan is required. Mapping used to locate data does not automatically allow an old account's credentials to log into the new identity.
 
-### 6.3. Tính nhất quán của quan hệ
+### 6.3. Relationship consistency
 
-Các quan hệ cần đối chiếu có thể gồm credential thuộc đúng chủ thể, token trỏ đúng hồ sơ, phê duyệt gắn đúng phiên bản kế hoạch, bằng chứng tham chiếu còn tồn tại và tư cách tenant không mâu thuẫn.
+Relationships to reconcile may include credentials belonging to the right principal, tokens pointing to the right case, approvals bound to the right plan version, referenced evidence still existing, and non-conflicting tenant memberships.
 
-Số lượng bản ghi đúng không chứng minh các quan hệ đúng. Hai bộ dữ liệu có thể có cùng số dòng nhưng credential bị gắn sang người khác. Cần kiểm tra các bất biến liên quan đến quyền truy cập, không chỉ đếm tổng.
+Correct record counts do not prove relationships are correct. Two datasets can have the same row count while credentials are attached to someone else. Access-related invariants must be verified, not just total counts.
 
-Không sửa các liên kết không xác định bằng cách tự chọn tài khoản gần giống nhất. Những mục chưa chứng minh được cần được tách khỏi phần được phép dùng.
+Do not repair uncertain links by picking the closest matching account. Unproven items must be separated from what is permitted for use.
 
-## 7. Chống quay lùi trạng thái bảo mật
+## 7. Prevent rolling back security state
 
-Một bản sao lưu là ảnh quá khứ. Nó có thể thiếu các sự kiện thu hồi, tiêu thụ token, đổi mật khẩu, khóa tài khoản hoặc thay đổi quyền xảy ra sau đó.
+A backup is a snapshot of the past. It may lack revocations, token consumptions, password changes, account locks, or permission changes that happened afterward.
 
-Ví dụ dòng thời gian:
+Example timeline:
 
 ```text
 18:00                19:00                 20:00               21:00
   |                     |                     |                    |
-Chụp bản sao lưu     Báo mất thiết bị      Token đã được dùng   Phục hồi bản 18:00
-                    và thu hồi MFA        cho một lần khôi phục
+Backup captured      Device reported       Token used for      18:00 copy
+                     lost & MFA revoked    a recovery          restored
 ```
 
-Nếu chỉ nhập lại ảnh 18:00, yếu tố bị thu hồi ở 19:00 có thể trở thành hoạt động và token đã dùng ở 20:00 có thể lại xuất hiện là chưa dùng.
+If simply re-importing the 18:00 image, the factor revoked at 19:00 can become active and the token used at 20:00 can appear unused again.
 
-Kiểm định cần đối chiếu với nguồn trạng thái bảo mật đủ mới và có thẩm quyền, chẳng hạn nhật ký sự kiện bền vững, sổ thu hồi hoặc hệ thống quản lý credential còn đáng tin. Nguồn này phải có khả năng cung cấp thông tin không bị mất cùng chính ảnh sao lưu đang phục hồi.
+Validation must reconcile against a sufficiently fresh and authoritative security state source, such as a durable event log, revocation ledger, or still-trusted credential management system. This source must be able to provide information not lost together with the very backup image being restored.
 
-Không chỉ áp dụng quy tắc lấy timestamp lớn nhất trên các bản ghi. Sự kiện tiêu thụ, thu hồi hoặc xóa có ngữ nghĩa riêng; đồng hồ và dữ liệu cũng có thể không đồng nhất. Cần quy tắc đối chiếu theo loại đối tượng và phiên bản trạng thái.
+Do not simply apply a largest-timestamp rule across records. Consumption, revocation, or deletion events have specific semantics; clocks and data may also be inconsistent. Reconciliation rules per object type and state version are required.
 
-Nếu không còn nguồn đủ mới để chứng minh một credential hoặc khả năng khôi phục vẫn được phép, không nên coi việc nó xuất hiện trong backup là căn cứ để mở truy cập. Có thể phải vô hiệu khả năng cũ trong phạm vi bị ảnh hưởng và đưa chủ thể qua một quy trình xác minh, thiết lập mới.
+If no sufficiently fresh source remains to prove a credential or recovery capability is still permitted, its appearance in the backup should not be used as grounds to open access. It may be necessary to invalidate old capabilities in the affected scope and take principals through a new verification and setup workflow.
 
-Điều này không đồng nghĩa phải xóa dữ liệu nghiệp vụ của người dùng. Có thể bảo toàn nội dung được xác định hợp lệ trong khi giữ các đường xác thực chưa đủ căn cứ ở trạng thái không sử dụng được.
+This does not mean deleting users' business data. Validated content can be preserved while keeping insufficiently evidenced authentication paths unusable.
 
-## 8. Kiểm định theo từng loại đối tượng xác thực và khôi phục
+## 8. Validation by authentication and recovery object type
 
-| Đối tượng | Rủi ro khi phục hồi nguyên trạng | Điều cần đối chiếu hoặc xử lý |
-|---|---|---|
-| Mật khẩu đã băm | Mật khẩu cũ từng bị thay hoặc lộ có thể được chấp nhận lại | Trạng thái credential đủ mới; yêu cầu thiết lập lại nếu không chứng minh được hiệu lực |
-| TOTP hoặc yếu tố trên thiết bị mất | Bí mật hoặc bản ghi bị thu hồi có thể hoạt động trở lại | Nguồn thu hồi, lý do vô hiệu và điều kiện đăng ký lại |
-| Passkey phía máy chủ | Credential bị xóa hoặc sai ánh xạ có thể được chấp nhận | Quan hệ danh tính, trạng thái thu hồi và ràng buộc xác thực của hệ thống |
-| Mã khôi phục | Mã đã dùng có thể xuất hiện là chưa dùng | Lịch sử tiêu thụ; vô hiệu hoặc phát hành bộ mới khi cần |
-| Token đặt lại mật khẩu hoặc grant đăng ký yếu tố | Khả năng dùng một lần có thể bị phát lại | Trạng thái tiêu thụ, thời hạn, mục đích, phiên bản và hiệu lực hiện tại |
-| Phê duyệt | Quyết định cũ có thể đã hết hạn, bị thu hồi hoặc sai kế hoạch | Vòng duyệt, phiên bản, thời hạn và điều kiện thực thi hiện tại |
-| Phiên và refresh token | Phiên bị chặn sau mốc sao lưu có thể quay lại | Trạng thái thu hồi và cơ chế chặn tại những nơi thực sự kiểm tra truy cập |
-| Kênh khôi phục | Kênh cũ có thể không còn do chủ thể kiểm soát | Lịch sử thay đổi và quy trình xác minh phù hợp |
+| Object | Risk if restored as-is | What to reconcile or handle |
+| --- | --- | --- |
+| Hashed password | Old changed or compromised password may be accepted again | Sufficiently fresh credential state; require reset if validity cannot be proven |
+| TOTP or factor on lost device | Revoked secret or record may work again | Revocation source, invalidation reason, and re-registration conditions |
+| Server-side passkey | Deleted or mis-mapped credential may be accepted | Identity binding, revocation state, and system verification constraints |
+| Recovery codes | Used codes may appear unused | Consumption history; invalidate or issue a new set when needed |
+| Password reset token or factor enrollment grant | One-time capability may be replayed | Consumption state, expiration, purpose, version, and current validity |
+| Approvals | Old decision may be expired, revoked, or wrong plan | Approval round, version, expiration, and current execution conditions |
+| Sessions and refresh tokens | Sessions blocked after backup timestamp may return | Revocation state and enforcement at actual access-checking points |
+| Recovery channels | Old channel may no longer be controlled by the principal | Change history and appropriate verification process |
 
-Đối với token có chữ ký, việc chữ ký đúng và thời hạn trên token chưa qua không chứng minh token vẫn được phép sau phục hồi. Nó có thể đã bị tiêu thụ hoặc thu hồi. Đối với mật khẩu, việc hàm băm khớp chỉ chứng minh chuỗi nhập phù hợp với bản ghi cũ, không chứng minh bản ghi đó còn được phép dùng.
+For signed tokens, a valid signature and unexpired timestamp on the token do not prove the token is still allowed after restore. It may have been consumed or revoked. For passwords, a matching hash only proves the input string matches an old record, not that the record is still permitted for use.
 
-Các đối tượng đã bị xóa cũng cần được xem xét. Nếu bản sao lưu có trước thời điểm xóa, nhập lại có thể làm sống lại dữ liệu hoặc quyền mà chủ thể hay hệ thống đã chủ động loại bỏ. Việc bảo toàn dấu vết cần thiết và việc cho đối tượng hoạt động trở lại là hai quyết định khác nhau.
+Deleted objects must also be considered. If a backup predates deletion, re-importing it can revive data or privileges that the principal or system deliberately removed. Preserving necessary audit trails and letting an object become active again are two different decisions.
 
-## 9. Khi mất lịch sử thu hồi hoặc lịch sử tiêu thụ
+## 9. When revocation or consumption history is lost
 
-Một tình huống khó là cả dữ liệu chính và nhật ký trạng thái mới đều bị mất. Khi đó, hệ thống không có đủ căn cứ để kết luận token hoặc credential trong backup chưa từng bị vô hiệu.
+A difficult situation is when both primary data and recent state logs are lost. In that case, the system lacks sufficient grounds to conclude that tokens or credentials in the backup were never invalidated.
 
-Cần xác định một chiến lược giới hạn ảnh hưởng thay vì giả định mọi bản ghi cũ đều còn tốt. Tùy kiến trúc, chiến lược có thể gồm vô hiệu các grant cũ trong phạm vi, yêu cầu đăng nhập lại, chặn credential chưa được tái xác minh và tổ chức khôi phục chủ thể theo quy trình được phép.
+Define a blast-radius containment strategy rather than assuming all old records are still good. Depending on architecture, the strategy may include invalidating old grants within scope, requiring re-login, blocking unverified credentials, and organizing principal recovery through authorized workflows.
 
-Một số hệ thống dùng một thế hệ bảo mật hoặc mốc hiệu lực để phân biệt các khả năng truy cập trước và sau sự kiện phục hồi. Nếu áp dụng cách này, giá trị có thẩm quyền cần được thiết lập và bảo vệ ngoài trạng thái cũ có thể bị quay lùi.
+Some systems use a security generation or validity watermark to distinguish access capabilities before and after a restore event. If using this approach, the authoritative value must be established and protected outside old state that can be rolled back.
 
-Chỉ tăng một bộ đếm trong cơ sở dữ liệu vừa phục hồi không tự bảo đảm an toàn: bộ đếm đó có thể đã thấp hơn các giá trị từng được sử dụng trước sự cố. Thiết kế cần chứng minh không tái chấp nhận thế hệ cũ, chẳng hạn bằng một định danh thế hệ mới và quy tắc chỉ chấp nhận thế hệ hiện hành ở mọi nơi liên quan.
+Merely incrementing a counter inside the newly restored database does not guarantee safety: that counter could be lower than values already used before the incident. The design must prove old generations will not be re-accepted, such as using a new generation identifier and enforcing acceptance of only the current generation everywhere relevant.
 
-Cơ chế thế hệ cũng chỉ có hiệu lực tại những đường thực sự kiểm tra nó. Một dịch vụ chỉ xác minh chữ ký token mà không kiểm tra thế hệ hoặc chính sách thu hồi tương ứng sẽ không tự bị chặn bởi thay đổi ở cơ sở dữ liệu khác.
+A generation mechanism is also only effective on paths that actually check it. A service that only verifies a token's signature without checking the corresponding generation or revocation policy will not automatically be blocked by a change in another database.
 
-Không phải hệ thống nào cũng có sẵn khả năng này. Nếu chưa có, kế hoạch phục hồi phải dựa trên những cơ chế thực tế đang được triển khai và ghi rõ phần nào chưa chặn được. Không tuyên bố thu hồi toàn cục khi vẫn có dịch vụ chấp nhận khả năng truy cập cũ.
+Not every system already has this capability. If not, the restore plan must rely on mechanisms actually deployed and document which parts cannot yet be blocked. Do not claim global revocation when services still accept old access capabilities.
 
-## 10. Các tình huống cần đưa vào kế hoạch kiểm định
+## 10. Scenarios to include in the validation plan
 
-Kiểm định cần có trường hợp phải được chấp nhận và trường hợp bắt buộc bị từ chối. Chỉ đọc được một hồ sơ hợp lệ chưa đủ để chứng minh không có đường tái sử dụng bí mật cũ.
+Validation must cover cases that must be accepted and cases that must be rejected. Simply reading a valid profile is not enough to prove there are no paths reusing old secrets.
 
-| Tình huống | Kết quả cần chứng minh trong phạm vi kiểm định |
-|---|---|
-| Dữ liệu hồ sơ của đúng danh tính | Được đọc lại đầy đủ theo quyền và phiên bản được phép |
-| Dữ liệu tương tự nhưng khác tenant | Không bị nhập hoặc hiển thị cho danh tính đang xử lý |
-| Credential bị thu hồi sau mốc sao lưu | Không được chấp nhận lại chỉ vì còn trong backup |
-| Mã khôi phục đã tiêu thụ | Không tạo thêm một lần khôi phục mới |
-| Grant còn thời hạn nhưng đã bị hủy | Không được dùng để đăng ký yếu tố |
-| Phê duyệt gắn với kế hoạch cũ | Không cho phép hành động của kế hoạch mới |
-| Phiên bị thu hồi trước sự cố | Không truy cập được theo cơ chế thu hồi đã cam kết |
-| Yêu cầu phục hồi được gửi lặp | Không tạo thêm credential hoặc phát hành nhiều khả năng truy cập ngoài kế hoạch |
-| Lỗi ở một hệ thống phụ thuộc | Có trạng thái chưa hoàn tất rõ ràng, không mở quyền dựa trên giả định thành công |
-| Giá trị tùy chọn cũ không còn hỗ trợ | Được xử lý theo chính sách từng trường mà không làm yếu kiểm soát xác thực |
+| Scenario | Outcome to prove within validation scope |
+| --- | --- |
+| Profile data of the right identity | Read back completely per permitted permissions and version |
+| Similar data from a different tenant | Not imported or exposed to the identity being processed |
+| Credential revoked after backup checkpoint | Not re-accepted merely because it remains in the backup |
+| Consumed recovery code | Does not create another new recovery |
+| Unexpired but canceled grant | Cannot be used to enroll a factor |
+| Approval tied to an old plan | Does not authorize actions of the new plan |
+| Session revoked before incident | Cannot access under committed revocation mechanisms |
+| Repeated recovery request submission | Does not create extra credentials or issue extra access capabilities beyond plan |
+| Failure in a dependent system | Produces clear incomplete status; does not open access assuming success |
+| Legacy option value no longer supported | Handled per field-level policy without weakening authentication controls |
 
-Những tình huống này được thực hiện bằng dữ liệu và môi trường phù hợp với kế hoạch kiểm định. Không cần thử các token thật trên đường sản xuất hoặc phát hành bí mật thật chỉ để minh họa kết quả.
+These scenarios are executed with data and environments matching the validation plan. There is no need to test real tokens on production paths or issue real secrets just to demonstrate results.
 
-Khi dùng dữ liệu tổng hợp, cần ghi giới hạn: chúng chứng minh một số quy tắc hoạt động với đầu vào đã chọn, không tự chứng minh mọi bản ghi thật trong một lần phục hồi đều đúng. Khi kiểm định trên ứng viên thật, phải đối chiếu đủ phạm vi dữ liệu và bất biến đã nêu trong kế hoạch.
+When using synthetic data, document limitations: they prove certain rules work with chosen inputs, not that every real record in a restore is correct. When validating on real candidates, reconcile the full data scope and invariants stated in the plan.
 
-## 11. Cổng quyết định và biểu diễn trạng thái chưa biết
+## 11. Decision gates and representing unknown state
 
-Một báo cáo nên phân biệt đạt, không đạt và chưa đủ bằng chứng. Trạng thái thiếu dữ liệu không được mặc định chuyển thành đạt.
+A report should distinguish passed, failed, and insufficient evidence. Missing data state must never default to passed.
 
-Ví dụ Java dưới đây minh họa cách tổng hợp các cổng bắt buộc. Nó chỉ thể hiện quy tắc tổng hợp, không tự thực hiện kiểm định hay thay thế thẩm quyền mở truy cập.
+The Java example below illustrates aggregating mandatory gates. It only expresses aggregation rules, without performing validation itself or replacing authority to open access.
 
 ```java
 import java.util.Map;
@@ -228,76 +228,76 @@ final class RestoreReleasePolicy {
 }
 ```
 
-Tập `required` phải do chính sách có thẩm quyền quy định cho đúng phạm vi, không do bên gọi tự bớt đi để đạt kết quả. Các giá trị trong báo cáo phải liên kết với bằng chứng, ứng viên, phiên bản và lần phục hồi cụ thể.
+The `required` set must be prescribed by authoritative policy for the exact scope, not trimmed down by the caller to achieve a pass. Values in the report must link to specific evidence, candidate, version, and restore run.
 
-Ngay cả khi hàm trả về `true`, hệ thống vẫn cần xác nhận báo cáo áp dụng cho trạng thái đang chuẩn bị đưa vào sử dụng. Nếu ứng viên hoặc nguồn bảo mật đã thay đổi sau kiểm định, kết quả cũ có thể không còn đủ.
+Even when the function returns `true`, the system must confirm the report applies to the exact state being put into use. If the candidate or security sources changed after validation, old results may no longer suffice.
 
-Một cảnh báo về theme không hỗ trợ có thể cho phép dùng giao diện dự phòng khi các cổng bảo mật đã đạt. Một kết quả `UNKNOWN` về token đã tiêu thụ không nên được xử lý như cảnh báo trình bày tương đương.
+A warning about an unsupported theme may permit using a fallback UI once security gates pass. An `UNKNOWN` result regarding consumed tokens must never be treated as an equivalent presentation warning.
 
-## 12. Quy trình từ ứng viên phục hồi đến mở truy cập
+## 12. Workflow from restore candidate to opening access
 
 ```mermaid
 flowchart TD
-    A[Xác minh kế hoạch và bản sao lưu] --> B[Nạp ứng viên vào vùng cô lập]
-    B --> C[Kiểm tra schema, danh tính và quan hệ]
-    C --> D[Đối chiếu trạng thái bảo mật đủ mới]
-    D --> E[Kiểm định trường hợp chấp nhận và từ chối]
-    E --> F{Các cổng bắt buộc có đủ bằng chứng đạt?}
-    F -->|Không hoặc chưa biết| G[Giữ giới hạn và xử lý phần chưa đạt]
+    A[Verify plan and backup] --> B[Load candidate into isolated zone]
+    B --> C[Validate schema, identity, and relationships]
+    C --> D[Reconcile sufficiently fresh security state]
+    D --> E[Validate accept and reject cases]
+    E --> F{Do mandatory gates have sufficient passing evidence?}
+    F -->|No or unknown| G[Keep restricted and resolve failing items]
     G --> D
-    F -->|Có| H[Kiểm tra lại phiên bản và thẩm quyền mở]
-    H --> I[Chuyển sang trạng thái được phép sử dụng]
-    I --> J[Theo dõi tác động và đối chiếu sau chuyển đổi]
+    F -->|Yes| H[Re-verify version and release authority]
+    H --> I[Transition to permitted active state]
+    I --> J[Monitor impact and reconcile post-cutover]
 ```
 
-Ở điểm chuyển đổi, cần bảo đảm dữ liệu đang đưa vào hoạt động chính là ứng viên đã kiểm định hoặc một phiên bản có thay đổi đã được đánh giá. Không kiểm định một bản tạm rồi triển khai một bản khác chỉ vì chúng có cùng tên tệp.
+At the cutover point, ensure the data entering service is the exact validated candidate or a version whose changes have been evaluated. Never validate a temporary copy and then deploy a different copy just because they share a filename.
 
-Nếu có hàng đợi hoặc outbox được phục hồi, phải quyết định mục nào là lịch sử và mục nào được phép tiếp tục. Một sự kiện “cấp token khôi phục” cũ không được trở thành một lệnh cấp mới chỉ vì worker nhìn thấy nó sau khi khởi động lại.
+If queues or outboxes are restored, decide which items are history and which are permitted to proceed. An old "issue recovery token" event must not become a new issuance command just because a worker sees it after restarting.
 
-Theo dõi sau chuyển đổi giúp phát hiện lỗi đồng bộ, chỉ mục credential cũ, cache hoặc dịch vụ vẫn giữ phiên trước phục hồi. Tuy nhiên, theo dõi không thay thế cổng an toàn cần đạt trước khi mở quyền.
+Post-cutover monitoring helps detect sync errors, stale credential indices, caches, or services still holding pre-restore sessions. However, monitoring does not replace safety gates that must pass before opening access.
 
-## 13. Xử lý không đạt và giới hạn của việc quay lại bản cũ
+## 13. Handling failures and limits of reverting to older copies
 
-Khi một kiểm định thất bại, cần ghi đối tượng bị ảnh hưởng, bằng chứng, mức tác động, người chịu trách nhiệm và điều kiện để đánh giá lại. Không chỉ thử phục hồi lần nữa bằng đúng cách cũ rồi hy vọng kết quả đổi khác.
+When validation fails, record affected objects, evidence, impact level, accountable owner, and re-evaluation conditions. Do not simply retry the restore the exact same way hoping for a different outcome.
 
-Một số hướng xử lý có thể gồm chọn nguồn dữ liệu phù hợp hơn, sửa một quy tắc chuyển đổi đã xác định lỗi, bổ sung đối chiếu trạng thái hoặc yêu cầu chủ thể thiết lập credential mới sau xác minh.
+Remediation paths may include choosing a better data source, fixing an identified faulty conversion rule, adding state reconciliation, or requiring principals to establish new credentials after verification.
 
-Nếu phải quay lại trạng thái trước bước chuyển đổi, không mặc định có thể phục hồi toàn bộ bảo mật bằng cách nhập lại một snapshot. Trong khoảng thời gian đó có thể đã xuất hiện thu hồi mới, credential mới hoặc thay đổi quyền cần được giữ hiệu lực.
+If reverting to the state before cutover is necessary, do not assume full security can be restored simply by re-importing a snapshot. During that interval, new revocations, new credentials, or permission changes may have occurred that must remain in force.
 
-Quay lại bản cũ mà làm sống lại yếu tố bị đánh dấu mất là một lần quay lùi bảo mật khác. Kế hoạch phục hồi hoặc quay lại đều cần đối chiếu với nguồn trạng thái có thẩm quyền tại thời điểm áp dụng.
+Reverting to an old copy that revives a factor marked lost is another security rollback. Any restore or rollback plan must reconcile against authoritative state sources at the time of application.
 
-Nếu một hành động đã phát sinh ra ngoài, chẳng hạn gửi link hoặc đăng ký yếu tố tại nhà cung cấp danh tính, việc xóa dòng cục bộ không tự xóa tác động đó. Cần kiểm tra và xử lý ở nơi có thẩm quyền thực sự.
+If an action already propagated externally, such as sending a link or registering a factor at an identity provider, deleting a local row does not undo that effect. It must be checked and handled at the place holding actual authority.
 
-## 14. Ví dụ xuyên suốt: bản sao lưu có trước lần thu hồi MFA
+## 14. End-to-end example: backup predating an MFA revocation
 
-Minh có tài khoản `identity-482` tại tenant A. Bản sao lưu lúc 18:00 chứa hồ sơ, tùy chọn, một yếu tố TOTP đang hoạt động và một bộ mã khôi phục có các mã chưa dùng.
+Minh has account `identity-482` in tenant A. The 18:00 backup contains profile, preferences, an active TOTP factor, and a set of recovery codes with unused codes.
 
-Lúc 19:00, Minh báo mất điện thoại. Quy trình được phép đã vô hiệu yếu tố TOTP. Lúc 20:00, một mã khôi phục được tiêu thụ trong một bước xử lý hợp lệ. Sau đó hệ thống gặp sự cố và cần dùng bản sao lưu 18:00.
+At 19:00, Minh reports a lost phone. An authorized workflow disables the TOTP factor. At 20:00, a recovery code is consumed during a valid step. Later, the system suffers an outage and needs to use the 18:00 backup.
 
-Nhóm phục hồi xác minh gói sao lưu, nạp vào vùng cô lập và đối chiếu đúng danh tính. Dữ liệu hồ sơ và các quan hệ phù hợp, nhưng trạng thái TOTP và bộ mã chưa đủ mới.
+The recovery team verifies the backup package, loads it into an isolated zone, and reconciles the correct identity. Profile data and relationships match, but TOTP and recovery code states are not fresh enough.
 
-Nếu nhật ký bảo mật còn nguyên ở một nguồn đáng tin, nhóm phục hồi áp dụng kết quả thu hồi và tiêu thụ theo quy tắc đối chiếu. Ứng viên được kiểm định để bảo đảm TOTP đã mất không hoạt động và mã đã tiêu thụ không mở được một lần khôi phục mới.
+If security logs remain intact in a trusted source, the recovery team applies the revocation and consumption results per reconciliation rules. The candidate is validated to ensure the lost TOTP does not work and the consumed code cannot open a new recovery.
 
-Nếu nhật ký đó không còn đủ, hệ thống không thể chứng minh mọi mã trong bộ cũ đều chưa từng được dùng. Kế hoạch có thể vô hiệu bộ mã trong phạm vi ảnh hưởng và yêu cầu phát hành bộ mới qua quy trình được phép, thay vì đặt lại tất cả thành chưa dùng.
+If those logs are no longer sufficient, the system cannot prove all codes in the old set were never used. The plan can invalidate the code set within the affected scope and require issuing a new set through an authorized workflow, rather than resetting all of them to unused.
 
-Trong cả hai trường hợp, dữ liệu học tập và tùy chọn hợp lệ có thể vẫn được bảo toàn. Mở truy cập diễn ra sau các điều kiện xác minh và thiết lập phương tiện phù hợp, không dựa trên việc file backup đã nhập thành công.
+In both cases, valid learning data and preferences can still be preserved. Opening access occurs after verification conditions and appropriate factor setup, not based on the backup file having imported successfully.
 
-## 15. Bằng chứng hoàn tất và các lỗi cần tránh
+## 15. Completion evidence and mistakes to avoid
 
-Báo cáo hoàn tất nên xác định bản sao lưu, ứng viên, phạm vi, phiên bản đã áp dụng, nguồn đối chiếu trạng thái bảo mật và kết quả từng cổng bắt buộc. Các mục chưa đạt hoặc chưa biết phải được nêu cùng giới hạn vận hành còn hiệu lực.
+Completion reports should identify the backup, candidate, scope, applied versions, security-state reconciliation sources, and results of each mandatory gate. Failing or unknown items must be stated together with remaining active operational restrictions.
 
-Bằng chứng nên tham chiếu đến kết quả được bảo vệ, tránh đính kèm mật khẩu, seed TOTP, mã khôi phục hoặc token thật. Nếu có đối tượng bị vô hiệu, đăng ký lại hoặc loại khỏi phục hồi, cần ghi lý do và trạng thái cuối được xác nhận.
+Evidence should reference protected outcomes, avoiding attaching passwords, TOTP seeds, recovery codes, or real tokens. If objects were disabled, re-registered, or excluded from restoration, document the reason and confirmed final state.
 
-| Lỗi thiết kế | Hậu quả |
-|---|---|
-| Coi import thành công là kiểm định hoàn tất | Mở truy cập trên dữ liệu sai hoặc trạng thái cũ |
-| Chỉ so tổng số bản ghi | Không phát hiện credential gắn nhầm danh tính |
-| Tin checksum không có nguồn kỳ vọng được bảo vệ | Không chứng minh được nguồn gốc hoặc tính toàn vẹn như mong muốn |
-| Đặt trạng thái không nhận biết thành hoạt động | Có thể kích hoạt dữ liệu chưa được phép |
-| Phục hồi cờ chưa dùng của token từ backup | Phá tính dùng một lần |
-| Đưa phiên cũ vào hoạt động mà không đối chiếu thu hồi | Mở lại quyền đã bị chặn |
-| Chạy worker và tích hợp thật trong lúc kiểm định | Gửi token, phát lại lệnh hoặc thay đổi hệ thống ngoài ý muốn |
-| Coi thiếu dữ liệu đối chiếu là đạt | Che khuất rủi ro chưa được đánh giá |
-| Quay lại snapshot mà bỏ qua sự kiện bảo mật mới | Làm sống lại credential hoặc quyền đã bị loại bỏ |
+| Design mistake | Consequence |
+| --- | --- |
+| Treating successful import as completed validation | Opens access on wrong data or stale state |
+| Comparing only total record counts | Fails to detect credentials bound to the wrong identity |
+| Trusting checksums without a protected expected source | Fails to prove provenance or integrity as intended |
+| Setting unrecognized statuses to active | Can activate unauthorized data |
+| Restoring unused token flags from backup | Breaks single-use property |
+| Making old sessions active without reconciling revocations | Reopens blocked privileges |
+| Running real workers and integrations during validation | Sends tokens, replays commands, or alters systems unintentionally |
+| Treating missing reconciliation data as passed | Masks unassessed risks |
+| Reverting to a snapshot while ignoring new security events | Revives removed credentials or privileges |
 
-Restore validation phải kiểm tra cả điều được giữ lại và điều tuyệt đối không được sống lại. Một bản phục hồi hữu ích bảo toàn dữ liệu hợp lệ, giữ ranh giới danh tính và áp dụng trạng thái bảo mật phù hợp với hiện tại, thay vì biến quá khứ thành nguồn cấp quyền mới.
+Restore validation must check both what is preserved and what must never come back to life. A useful restore preserves valid data, maintains identity boundaries, and applies security state appropriate to the present, rather than turning the past into a source of new grants.

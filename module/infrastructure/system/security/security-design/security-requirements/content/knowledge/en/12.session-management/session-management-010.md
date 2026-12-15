@@ -1,211 +1,211 @@
 # Cookie Secure
 
-## 1. Thuộc tính Secure bảo vệ điều gì?
+## 1. What does the Secure attribute protect?
 
-`Secure` là thuộc tính của cookie, yêu cầu trình duyệt chỉ gửi cookie qua kết nối được nó coi là an toàn, trong triển khai web thông thường là HTTPS. Với cookie mang thông tin phiên, mục tiêu là ngăn trình duyệt gửi bí mật phiên qua HTTP không được bảo vệ trên đường truyền.
+`Secure` is a cookie attribute instructing the browser to send the cookie only over connections it considers secure—in standard web deployments, HTTPS. For cookies carrying session information, the goal is preventing the browser from sending session secrets over unprotected HTTP in transit.
 
-Ví dụ, phản hồi đăng nhập có thể cấp cookie như sau:
+For example, a login response might issue a cookie like this:
 
 ```http
 Set-Cookie: __Host-session=opaque-session-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong ví dụ này, `Secure` điều khiển điều kiện truyền cookie. Nó không tự mã hóa giá trị cookie, không xác nhận người dùng, không làm cookie vô hình với JavaScript và không ngăn mọi kiểu giả mạo request.
+In this example, `Secure` governs cookie transmission conditions. It does not encrypt the cookie value itself, authenticate the user, hide the cookie from JavaScript, or prevent all forms of request forgery.
 
-Yêu cầu “cookie phải an toàn” vì vậy chưa đủ cụ thể. Đặc tả cần xác định cookie nào phải có `Secure`, đường cấp nào chịu yêu cầu, nơi quan sát header sau cùng và cách xử lý khi ứng dụng chạy sau proxy hoặc nhiều tầng kết thúc TLS.
+A requirement saying “cookies must be secure” is therefore insufficiently specific. The specification must identify which cookies require `Secure`, which issuance paths are subject to the requirement, where final headers are observed, and how to handle applications running behind proxies or multiple TLS termination layers.
 
-Giá trị `opaque-session-value` chỉ là ký hiệu minh họa. Một hệ thống thực tế còn phải tạo, lưu, kiểm tra và thu hồi thông tin phiên theo yêu cầu riêng; việc thêm `Secure` không biến một giá trị dễ đoán thành bí mật phiên an toàn.
+The value `opaque-session-value` is only an illustrative placeholder. A real system must still generate, store, validate, and revoke session info per separate requirements; adding `Secure` does not turn a predictable value into a secure session secret.
 
-## 2. Từ nguy cơ lộ phiên đến yêu cầu kiểm soát
+## 2. From session-exposure risk to control requirements
 
-Giả sử trình duyệt có cookie phiên không mang `Secure`. Người dùng đã đăng nhập qua HTTPS nhưng sau đó mở một URL HTTP vẫn khớp phạm vi cookie. Cookie có thể được gửi trong request HTTP trước khi server trả về chuyển hướng sang HTTPS. Chuyển hướng diễn ra sau request đó nên không thể bảo vệ ngược lại thông tin đã truyền.
+Suppose a browser holds a session cookie lacking `Secure`. The user logged in over HTTPS, then later opens an HTTP URL that still matches the cookie scope. The cookie can be sent in the HTTP request before the server returns a redirect to HTTPS. The redirect happens after that request and therefore cannot retroactively protect already-transmitted data.
 
-Với cookie `Secure` và một tên miền triển khai thông thường, trình duyệt không gửi cookie đó trong request HTTP. Đây là điểm bảo vệ trực tiếp của thuộc tính này.
+With a `Secure` cookie and a standard deployment domain, the browser does not send that cookie in HTTP requests. This is the direct protection of the attribute.
 
-| Nguy cơ | Secure đóng góp gì? | Kiểm soát vẫn cần có |
+| Risk | What Secure contributes | Controls still required |
 |---|---|---|
-| Cookie bị gửi qua HTTP khớp phạm vi | Hạn chế trình duyệt gửi cookie trên kênh không an toàn | HTTPS, kiểm soát truy cập HTTP và chính sách chống hạ cấp phù hợp |
-| JavaScript đọc cookie phiên | Không trực tiếp ngăn | `HttpOnly`, phòng chống chèn mã và kiểm soát phía ứng dụng |
-| Request giả mạo từ ngữ cảnh khác | Không trực tiếp ngăn | Chính sách `SameSite` và cơ chế chống giả mạo request thích hợp |
-| Cookie có giá trị dễ đoán | Không khắc phục | Sinh bí mật đủ mạnh và quản lý phiên đúng |
-| Token bị ghi vào log hoặc URL | Không bảo vệ bản sao đã lộ | Giới hạn nơi chứa bí mật, che dữ liệu và kiểm soát log |
-| Máy người dùng hoặc tiện ích trình duyệt bị kiểm soát | Không cung cấp bảo vệ toàn diện | Các kiểm soát thiết bị và xác thực theo mức rủi ro |
-| Phiên đã bị đánh cắp được dùng qua HTTPS | Không phân biệt người dùng hợp lệ với kẻ giữ bí mật | Thu hồi, giới hạn phiên và xác thực lại theo chính sách |
+| Cookie sent over scope-matching HTTP | Restricts browser from sending cookie over insecure channel | HTTPS, HTTP access control, and appropriate anti-downgrade policy |
+| JavaScript reading session cookie | Does not directly prevent | `HttpOnly`, code-injection prevention, and app-side controls |
+| Forged request from another context | Does not directly prevent | `SameSite` policy and suitable anti-CSRF mechanisms |
+| Cookie with predictable value | Does not fix | Sufficiently strong secret generation and proper session management |
+| Token written to logs or URLs | Does not protect already-leaked copies | Limit where secrets live, data masking, and log controls |
+| User machine or browser extension compromised | Does not provide complete protection | Device controls and risk-based authentication |
+| Stolen session used over HTTPS | Does not distinguish legitimate user from secret holder | Revocation, session limits, and re-authentication per policy |
 
-Đây là thuộc tính bảo vệ việc vận chuyển cookie theo hành vi của client hỗ trợ nó. Server vẫn phải từ chối các đường truy cập không được phép và kiểm tra phiên; không được chỉ trông chờ client cư xử đúng.
+This is a cookie transport-protection attribute depending on supporting client behavior. The server must still reject unauthorized access paths and validate sessions; one must never rely solely on clients behaving properly.
 
-## 3. Đọc đúng Set-Cookie và Cookie
+## 3. Reading Set-Cookie and Cookie accurately
 
-### 3.1. Secure là cờ, không phải một biến Boolean trong header
+### 3.1. Secure is a flag, not a Boolean variable in the header
 
-Cú pháp thông thường đặt `Secure` như một thuộc tính độc lập:
+Standard syntax sets `Secure` as a standalone attribute:
 
 ```http
 Set-Cookie: session=opaque-value; Path=/; Secure; HttpOnly
 ```
 
-Không dùng cách biểu diễn `Secure=false` để diễn đạt rằng cookie không cần bảo vệ. Các tham số cấu hình Boolean của framework là một lớp khác; header phát ra phải dùng đúng ngữ nghĩa cờ mà trình duyệt xử lý.
+Do not use `Secure=false` to express that a cookie does not need protection. Framework Boolean config parameters are a separate layer; emitted headers must use the flag semantics browsers actually parse.
 
-Mỗi cookie cần được kiểm tra theo header thực tế, không chỉ theo tên một biến cấu hình. Nếu thư viện, proxy hoặc bộ lọc ghi lại header, kết quả sau cùng có thể khác cấu hình ở nơi tạo cookie.
+Each cookie must be verified from actual emitted headers, not just by checking a config variable name. If libraries, proxies, or filters rewrite headers, the final result may differ from the config where the cookie was created.
 
-### 3.2. Request không gửi lại các thuộc tính cookie
+### 3.2. Requests do not echo cookie attributes back
 
-Khi gửi request, trình duyệt gửi tên và giá trị cookie, không gửi lại các thuộc tính `Secure`, `HttpOnly` hay `SameSite`:
+When sending requests, browsers send cookie names and values, not attributes like `Secure`, `HttpOnly`, or `SameSite`:
 
 ```http
 Cookie: __Host-session=opaque-session-value
 ```
 
-Vì vậy, backend không thể nhìn header `Cookie` rồi khẳng định cookie đã được cấp với `Secure`. Một client tùy ý cũng có thể tự gửi header đó. Bằng chứng cấu hình phải lấy từ các phản hồi cấp cookie và hành vi của client kiểm chứng, còn việc chấp nhận phiên phải do server quyết định.
+Therefore, the backend cannot inspect a `Cookie` header and assert the cookie was issued with `Secure`. Any arbitrary client can also craft that header. Configuration evidence must come from cookie-issuing responses and verified client behavior, while session acceptance remains server-decided.
 
-Nếu một phản hồi cấp nhiều cookie, cần bảo toàn từng header `Set-Cookie`. Không gộp chúng tùy tiện thành một chuỗi phân cách bằng dấu phẩy; cú pháp và cách xử lý cookie khác với một số header danh sách thông thường.
+If a response issues multiple cookies, preserve individual `Set-Cookie` headers. Do not arbitrarily fold them into a comma-separated string; cookie syntax and parsing differ from ordinary list headers.
 
-### 3.3. Phân biệt gửi cookie với bảo vệ dữ liệu lưu trữ
+### 3.3. Distinguish sending cookies from protecting stored data
 
-`Secure` không quy định cookie phải được mã hóa trên đĩa của thiết bị, cũng không che giá trị khỏi mọi công cụ của người sở hữu trình duyệt. TLS bảo vệ kết nối; thuộc tính `Secure` giúp tránh gửi cookie trên một kết nối không đáp ứng điều kiện đó. Những bản sao trong log, bộ nhớ ứng dụng hoặc công cụ chẩn đoán cần được bảo vệ riêng.
+`Secure` does not mandate encrypting cookies on the device’s disk, nor does it hide values from tools owned by the browser’s user. TLS protects the connection; the `Secure` attribute avoids sending cookies over connections failing that condition. Copies in logs, application memory, or diagnostics require separate protection.
 
-## 4. Kết hợp với phạm vi cookie và các thuộc tính khác
+## 4. Combining with cookie scope and other attributes
 
-### 4.1. Secure và HttpOnly
+### 4.1. Secure and HttpOnly
 
-Một cookie có `Secure` nhưng không có `HttpOnly` vẫn có thể được JavaScript truy cập khi các điều kiện truy cập cookie khác cho phép. Ngược lại, `HttpOnly` không thay thế `Secure`: ngăn đọc bằng API JavaScript không tự bảo vệ việc gửi cookie qua HTTP.
+A cookie with `Secure` but without `HttpOnly` can still be accessed by JavaScript whenever other cookie-access conditions allow. Conversely, `HttpOnly` does not replace `Secure`: blocking reads via JavaScript APIs does not protect cookie transmission over HTTP.
 
-Cookie phiên không cần cho mã phía client thường nên được đặc tả với cả hai thuộc tính. Tuy nhiên, `HttpOnly` cũng không khiến một lỗ hổng chèn mã trở nên vô hại: mã độc trong trang vẫn có thể gây ra request bằng phiên của người dùng dù không đọc trực tiếp được giá trị cookie.
+Session cookies not needed by client-side code should typically be specified with both attributes. However, `HttpOnly` also does not render a code-injection flaw harmless: malicious script on the page can still trigger requests using the user’s session even without reading the cookie value directly.
 
-### 4.2. Secure và SameSite
+### 4.2. Secure and SameSite
 
-`SameSite` kiểm soát những ngữ cảnh gửi cookie liên quan đến site, còn `Secure` kiểm soát điều kiện kênh truyền. Không được dùng một thuộc tính để suy ra thuộc tính kia.
+`SameSite` governs site-related cookie-sending contexts, whereas `Secure` governs transport-channel conditions. Neither attribute may be inferred from the other.
 
-Khi sản phẩm cần cookie trong một số luồng khác site, cấu hình phải xét yêu cầu của các trình duyệt được hỗ trợ. Ví dụ, cookie dùng `SameSite=None` trong môi trường trình duyệt hỗ trợ cơ chế này cần được cấu hình với `Secure`; nhưng việc có cả hai thuộc tính vẫn không bảo đảm mọi ngữ cảnh bên thứ ba đều được phép gửi cookie, vì còn chính sách quyền riêng tư và lưu trữ của client.
+When a product requires cookies in certain cross-site flows, config must account for supported browsers’ requirements. For example, cookies using `SameSite=None` in browsers supporting this mechanism must be configured with `Secure`; yet having both attributes still does not guarantee third-party contexts allow sending cookies, given client privacy and storage policies.
 
-Không nên bỏ `Secure` để khắc phục một luồng đăng nhập hoặc tích hợp bị lỗi. Cần xác định lỗi đến từ ngữ cảnh gửi cookie, phạm vi tên miền, cấu hình proxy, chính sách trình duyệt hay xử lý callback.
+Do not remove `Secure` to fix a broken login or integration flow. Diagnose whether the failure stems from cookie-sending context, domain scope, proxy config, browser policy, or callback handling.
 
-### 4.3. Domain, Path và tiền tố tên cookie
+### 4.3. Domain, Path, and cookie name prefixes
 
-`Secure` không thu hẹp cookie vào đúng một host hoặc một đường dẫn. Nếu đặt `Domain` rộng, cookie có thể được gửi đến nhiều host phù hợp qua HTTPS. Một subdomain không đáng tin vẫn là vấn đề dù kết nối đến nó có TLS.
+`Secure` does not narrow a cookie to a single host or path. Setting a broad `Domain` allows the cookie to be sent to many matching hosts over HTTPS. An untrusted subdomain remains a problem even when connections to it use TLS.
 
-`Path` điều khiển phạm vi gửi cookie theo đường dẫn, không phải ranh giới phân quyền tin cậy giữa các ứng dụng. Cookie cũng không được cô lập theo cổng như cách nhiều người hình dung về origin: không nên coi hai ứng dụng ở hai cổng trên cùng host là hai kho cookie độc lập.
+`Path` controls path-based cookie sending scope, not a trust authorization boundary between applications. Cookies are also not isolated by port the way many picture origins: two apps on different ports of the same host must not be treated as independent cookie jars.
 
-Các tiền tố tên có thể giúp trình duyệt hỗ trợ chúng áp dụng thêm ràng buộc:
+Name prefixes can help supporting browsers enforce additional constraints:
 
-| Tiền tố | Ràng buộc liên quan | Ý nghĩa khi thiết kế |
+| Prefix | Related constraints | Design significance |
 |---|---|---|
-| `__Secure-` | Cookie phải có `Secure` và được cấp từ ngữ cảnh kết nối phù hợp | Bổ sung kiểm tra khi nhận cookie, không tự cấm `Domain` |
-| `__Host-` | Có `Secure`, `Path=/`, không có `Domain`, cùng yêu cầu ngữ cảnh cấp phù hợp | Giúp ràng buộc cookie vào host cấp và tránh một số cấu hình phạm vi rộng |
+| `__Secure-` | Cookie must carry `Secure` and be issued from a matching secure connection context | Adds reception checks; does not forbid `Domain` by itself |
+| `__Host-` | Has `Secure`, `Path=/`, no `Domain`, plus matching secure issuance context | Helps bind cookie to issuing host and avoid overly broad scope configs |
 
-Tiền tố có phân biệt chữ hoa/chữ thường và không tự bổ sung `HttpOnly` hay chính sách `SameSite`. Chúng cũng không tạo cách ly theo cổng. Khả năng kiểm soát từ tiền tố phải được đánh giá trên tập client được hỗ trợ; server không được dùng tên có tiền tố như bằng chứng thay thế kiểm tra phiên.
+Prefixes are case-sensitive and do not automatically add `HttpOnly` or `SameSite` policy. Nor do they provide port isolation. Enforcement from prefixes must be assessed across supported clients; servers must not treat prefixed names as substitutes for session checks.
 
-## 5. HTTPS, chuyển hướng và HSTS
+## 5. HTTPS, redirects, and HSTS
 
-### 5.1. Không cấp phiên trên đường HTTP
+### 5.1. Do not issue sessions over HTTP paths
 
-Đường đăng nhập, callback xác thực và endpoint cấp hoặc gia hạn cookie phiên cần sử dụng HTTPS theo contract triển khai. Một phản hồi qua HTTP có gắn `Secure` không làm phản hồi đó được mã hóa hoặc biến đường cấp HTTP thành đường an toàn.
+Login routes, authentication callbacks, and endpoints issuing or renewing session cookies must use HTTPS per deployment contract. An HTTP response carrying `Secure` neither encrypts that response nor turns an HTTP issuance path into a secure path.
 
-Trình duyệt có thể không chấp nhận cookie `Secure` được đặt từ ngữ cảnh không đáp ứng điều kiện bảo mật. Một số môi trường cục bộ có xử lý đặc biệt, nên việc chạy được trên máy phát triển không chứng minh cấu hình công khai là đúng. Yêu cầu và kiểm chứng phải lấy môi trường HTTPS tương ứng với triển khai thực tế làm căn cứ.
+Browsers may reject `Secure` cookies set from contexts failing security conditions. Some local development environments apply special handling, so working on a developer machine does not prove public configuration is correct. Requirements and verification must anchor on HTTPS environments matching production deployment.
 
-Với endpoint HTTP, cần chốt hành vi cụ thể: từ chối, hoặc chuyển hướng đối với những request được phép theo thiết kế. Dù chọn cách nào, không cấp bí mật phiên hoặc xử lý đăng nhập nhạy cảm trên đường HTTP rồi trông chờ chuyển hướng ở bước sau.
+For HTTP endpoints, lock down concrete behavior: reject, or redirect for requests permitted by design. Either way, do not issue session secrets or process sensitive logins over HTTP while counting on a redirect in a later step.
 
-### 5.2. HSTS hỗ trợ một mục tiêu khác
+### 5.2. HSTS serves a different purpose
 
-HSTS cho client hỗ trợ nó biết rằng host phải được truy cập qua HTTPS theo chính sách đã nhận. Nó có thể giảm nguy cơ client thực hiện truy cập HTTP sau khi chính sách có hiệu lực, nhưng không thay thế việc gắn `Secure` lên từng cookie nhạy cảm.
+HSTS tells supporting clients that a host must be accessed over HTTPS per received policy. It can reduce the risk of clients making HTTP requests once policy is active, yet does not replace setting `Secure` on sensitive cookies.
 
-Phạm vi host, subdomain, thời gian hiệu lực và cơ chế để client biết chính sách trước lần truy cập đầu tiên cần được xem xét riêng. Không giả định mọi client đã biết chính sách chỉ vì server vừa thêm header vào một phản hồi HTTPS.
+Host scope, subdomains, max-age, and mechanisms for clients to know policy prior to first visit require separate evaluation. Do not assume every client knows the policy just because the server just added the header to one HTTPS response.
 
-Không được hứa rằng một chuyển hướng HTTP sang HTTPS tự ngăn lộ cookie đã được cấp sai trước đó. Request HTTP có thể đã rời client trước khi nó nhận bất kỳ phản hồi nào.
+Never promise that an HTTP-to-HTTPS redirect prevents exposure of an improperly issued cookie. The HTTP request may have already left the client before receiving any response.
 
-## 6. Triển khai sau reverse proxy hoặc load balancer
+## 6. Deploying behind reverse proxies or load balancers
 
-### 6.1. Phân biệt kết nối ngoài và kết nối nội bộ
+### 6.1. Distinguish external connections from internal connections
 
-Một kiến trúc thường có đường đi:
+Architectures often follow this path:
 
 ```text
-Trình duyệt -- HTTPS --> proxy kết thúc TLS -- kết nối nội bộ --> ứng dụng
+Browser -- HTTPS --> TLS-terminating proxy -- internal connection --> application
 ```
 
-Ứng dụng có thể chỉ quan sát kết nối nội bộ và cho rằng request là HTTP. Nếu việc thêm `Secure` phụ thuộc hoàn toàn vào nhận định đó, cookie gửi về trình duyệt có thể thiếu thuộc tính dù người dùng truy cập qua HTTPS.
+The application may observe only the internal connection and think the request is HTTP. If adding `Secure` depends entirely on that perception, cookies sent back to browsers may lack the attribute even though users connected via HTTPS.
 
-Yêu cầu cần xác định nơi chịu trách nhiệm quyết định thuộc tính cookie. Với một dịch vụ công khai chỉ hỗ trợ HTTPS, có thể cấu hình cookie phiên luôn mang `Secure` thay vì phụ thuộc vào suy luận từ từng request, đồng thời kiểm soát đúng các đường truy cập ứng dụng.
+Requirements must specify who decides cookie attributes. For a public service supporting only HTTPS, session cookies can be configured to always carry `Secure` rather than relying on per-request inference, while properly controlling application access paths.
 
-Nếu ứng dụng sử dụng thông tin giao thức gốc do proxy truyền, chỉ được tin dữ liệu từ proxy đã xác định là tin cậy. Header như `X-Forwarded-Proto` do client tự gửi không được quyết định tính an toàn của đường cấp phiên. Điểm vào cần xử lý header chuyển tiếp theo ranh giới tin cậy đã định và ngăn đường truy cập trực tiếp bỏ qua kiểm soát.
+If the application uses original-protocol info forwarded by a proxy, trust data only from identified trusted proxies. Client-supplied headers like `X-Forwarded-Proto` must not dictate whether a session-issuance path is considered secure. Entry points must sanitize forwarded headers at defined trust boundaries and block direct paths bypassing controls.
 
-### 6.2. Secure không bảo vệ mọi chặng trong kiến trúc
+### 6.2. Secure does not protect every hop in the architecture
 
-Thuộc tính `Secure` điều khiển hành vi gửi cookie của trình duyệt, không tự mã hóa kết nối từ proxy đến backend. Nếu cookie đi qua một chặng nội bộ chưa được bảo vệ theo yêu cầu, rủi ro ở chặng đó vẫn tồn tại.
+The `Secure` attribute governs browser cookie-sending behavior; it does not encrypt connections from proxy to backend. If cookies cross an internal leg not protected per requirements, risk on that leg persists.
 
-Đặc tả phải nêu yêu cầu bảo vệ và giới hạn tin cậy cho từng chặng xử lý bí mật. Không dùng câu “cookie đã Secure” để kết luận TLS kết thúc ở proxy là đủ cho mọi kiến trúc.
+Specifications must state protection requirements and trust bounds for every hop handling secrets. Do not use “cookie is Secure” to conclude TLS termination at a proxy suffices for every architecture.
 
-Proxy, gateway và ứng dụng cũng có thể cùng sửa `Set-Cookie`. Cần tránh nhiều tầng áp dụng quy tắc mâu thuẫn, làm mất thuộc tính hoặc tạo thêm cookie cùng tên. Bằng chứng kiểm chứng phải quan sát header thực tế ra khỏi điểm phục vụ client, đồng thời xác định tầng nào tạo thay đổi nếu có sai lệch.
+Proxies, gateways, and applications can also all modify `Set-Cookie`. Avoid multiple layers applying conflicting rules, stripping attributes, or adding duplicate-named cookies. Verification evidence must inspect the actual headers exiting the client-facing edge, identifying which layer introduced any discrepancy.
 
-## 7. Bao phủ toàn bộ vòng đời cookie phiên
+## 7. Covering the entire session cookie lifecycle
 
-### 7.1. Những đường cấp dễ bị bỏ sót
+### 7.1. Issuance paths easily overlooked
 
-Một cấu hình đúng ở trang đăng nhập không bảo đảm mọi đường khác đều đúng. Danh mục đường cấp hoặc thay thế cookie cần xét:
+Proper config on the login page does not guarantee every other path is right. Inventory of cookie issuance or replacement paths to inspect:
 
-- Đăng nhập bằng thông tin xác thực tại ứng dụng.
-- Callback từ hệ thống cung cấp danh tính.
-- Hoàn tất xác thực nhiều yếu tố hoặc nâng mức bảo đảm.
-- Gia hạn phiên và quay vòng ID phiên.
-- Khôi phục tài khoản khi luồng đó tạo một phiên được xác thực.
-- Cơ chế ghi nhớ đăng nhập hoặc cookie làm mới có khả năng tạo phiên mới.
-- Các luồng quản trị hoặc hỗ trợ được phép tạo phiên thay mặt theo chính sách.
-- Trang lỗi, chuyển hướng hoặc middleware có thể tạo lại cookie tự động.
+- Login with application credentials.
+- Callbacks from identity providers.
+- Completing multi-factor authentication or elevating assurance.
+- Session renewal and session ID rotation.
+- Account recovery when that flow creates an authenticated session.
+- Remember-me mechanisms or refresh cookies capable of creating new sessions.
+- Administrative or support workflows permitted to impersonate per policy.
+- Error pages, redirects, or middleware that may re-create cookies automatically.
 
-Phải phân loại theo khả năng cấp quyền thực tế. Một cookie không tên là `session` nhưng có thể đổi lấy phiên vẫn cần được bảo vệ như thông tin xác thực tương ứng.
+Classify by actual privilege-granting capability. A cookie not named `session` that can be exchanged for a session still needs protection commensurate with its credential role.
 
-### 7.2. Không để lần gia hạn làm mất Secure
+### 7.2. Do not let renewals drop Secure
 
-Mỗi phản hồi cấp lại cookie cần giữ các thuộc tính bắt buộc. Không được giả định rằng một thuộc tính từng được đặt sẽ tự được giữ nếu ứng dụng phát ra một lệnh `Set-Cookie` mới không mang nó.
+Every response re-issuing a cookie must preserve mandatory attributes. Do not assume a previously set attribute persists automatically if the application emits a fresh `Set-Cookie` without it.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```http
 Set-Cookie: session=new-opaque-value; Path=/; HttpOnly
 ```
 
-Nếu đây là cookie phiên trong môi trường công khai yêu cầu HTTPS, phản hồi trên thiếu `Secure`, bất kể phản hồi đăng nhập ban đầu đã có thuộc tính này.
+If this is a session cookie in a public HTTPS-only environment, the response above lacks `Secure`, regardless of whether the initial login response included it.
 
-### 7.3. Xóa và xử lý cookie cũ
+### 7.3. Deletion and handling legacy cookies
 
-Việc xóa cookie ở client cần khớp phạm vi nhận diện cookie đã cấp, đặc biệt là tên, host hoặc `Domain` và `Path`. Nếu có nhiều cookie cùng tên ở phạm vi khác nhau, xóa một cookie không đồng nghĩa tất cả bản còn lại đã biến mất.
+Deleting cookies on the client must match the identifying scope of the issued cookie—specifically name, host or `Domain`, and `Path`. If multiple same-named cookies exist across scopes, deleting one does not eliminate the others.
 
-Ví dụ hết hạn cookie dùng tiền tố `__Host-` qua phản hồi HTTPS:
+Example expiring a `__Host-` prefixed cookie over an HTTPS response:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đồng thời, server cần vô hiệu hóa phiên theo yêu cầu đăng xuất. Xóa cookie phía client không thu hồi một bản sao giá trị phiên mà người khác đã giữ.
+Simultaneously, the server must invalidate the session per logout requirements. Client-side cookie deletion does not revoke copies of the session value held by others.
 
-Nếu hệ thống từng cấp cookie thiếu `Secure`, kế hoạch chuyển đổi cần kiểm kê phạm vi cũ, đặt lại hoặc xóa đúng cookie và quyết định có thu hồi phiên cũ hay không theo rủi ro. Chỉ bật cấu hình mới không làm mọi bản cookie đã cấp được sửa ngay lập tức, cũng không thu hồi bí mật có thể đã lộ.
+If the system previously issued cookies lacking `Secure`, migration plans must inventory legacy scopes, reset or delete the right cookies, and decide whether to revoke old sessions based on risk. Simply flipping on new config does not fix already-issued cookies immediately, nor revoke secrets that may have been exposed.
 
-## 8. Viết yêu cầu có thể kiểm chứng
+## 8. Writing verifiable requirements
 
-Các yêu cầu sau minh họa cách chuyển mục tiêu “bảo vệ cookie phiên khi truyền” thành hành vi có thể quan sát. Tên cookie và phạm vi cần được thay bằng danh mục thật của hệ thống.
+The following requirements illustrate turning “protect session cookies in transit” into observable behaviors. Cookie names and scopes must be replaced with the real system’s inventory.
 
-| ID | Yêu cầu mẫu | Bằng chứng hoặc tình huống kiểm chứng dự kiến |
+| ID | Sample requirement | Evidence or intended verification scenario |
 |---|---|---|
-| CS-01 | Mọi cookie có thể xác thực phiên hoặc cấp lại phiên trên giao diện web công khai phải có thuộc tính `Secure` trong mọi phản hồi tạo, thay thế hoặc gia hạn. | Kiểm kê cookie và quan sát từng đường cấp qua điểm phục vụ client. |
-| CS-02 | Hệ thống chỉ được cấp bí mật phiên trên các đường HTTPS được phép; endpoint HTTP không được tạo phiên xác thực hoặc trả bí mật phiên trong phản hồi. | Gửi request tới đường HTTP và kiểm tra phản hồi cùng trạng thái phiên tại server. |
-| CS-03 | Trên tập trình duyệt được hỗ trợ với tên miền kiểm chứng thông thường, cookie phiên `Secure` không được xuất hiện trong request HTTP khớp phạm vi. | Cấp cookie qua HTTPS rồi quan sát request HTTP bằng dữ liệu và phiên thử nghiệm. |
-| CS-04 | Cookie phiên không cần cho JavaScript phải có cả `Secure` và `HttpOnly`; chính sách `SameSite` phải được xác định riêng theo luồng nghiệp vụ. | Kiểm tra header cuối cùng và thử các luồng truy cập thuộc phạm vi hỗ trợ. |
-| CS-05 | Cookie phiên chỉ dùng tại một host không được có `Domain` rộng nếu chưa có yêu cầu chia sẻ được phê duyệt; cấu hình `__Host-` phải đáp ứng các ràng buộc tương ứng. | Quan sát header, kho cookie của client và các request tới host hoặc subdomain khác. |
-| CS-06 | Header giao thức chuyển tiếp từ một nguồn không tin cậy không được khiến hệ thống cấp cookie với chính sách khác hoặc chấp nhận đường cấp không được phép. | Gửi header giao thức giả qua điểm vào công khai và thử đường truy cập trực tiếp nằm trong phạm vi kiểm chứng. |
-| CS-07 | Mọi lần quay vòng phiên và callback xác thực phải giữ nguyên các thuộc tính cookie bắt buộc. | So sánh header trước và sau đăng nhập liên kết, xác thực nhiều yếu tố và gia hạn. |
-| CS-08 | Khi đăng xuất, hệ thống phải vô hiệu hóa phiên phía server và phát lệnh hết hạn cookie đúng phạm vi qua HTTPS. | Phát lại giá trị phiên thử nghiệm cũ và kiểm tra các cookie ở những phạm vi đã cấp. |
-| CS-09 | Hệ thống phải phát hiện cookie phiên cùng tên có phạm vi khác nhau gây nhập nhằng; cách xử lý không được phụ thuộc vào việc tùy tiện chọn giá trị đầu tiên. | Tạo các cookie thử nghiệm trùng tên nhưng khác host hoặc path phù hợp tình huống đã định. |
-| CS-10 | Log và bằng chứng vận hành không được ghi nguyên giá trị cookie xác thực, dù cookie đó có `Secure`. | Kiểm tra dữ liệu ghi nhận ở ứng dụng, proxy và công cụ quan sát bằng phiên thử nghiệm. |
+| CS-01 | Every cookie able to authenticate or re-issue a session on public web interfaces must carry `Secure` in all creation, replacement, or renewal responses. | Inventory cookies and inspect each issuance path at the client-facing edge. |
+| CS-02 | The system may issue session secrets only over permitted HTTPS routes; HTTP endpoints must not create authenticated sessions or return session secrets in responses. | Send requests to HTTP routes and inspect responses plus server-side session state. |
+| CS-03 | Across supported browsers on standard verification domains, `Secure` session cookies must not appear in scope-matching HTTP requests. | Issue cookie via HTTPS then observe HTTP requests using non-sensitive test data and sessions. |
+| CS-04 | Session cookies unneeded by JavaScript must carry both `Secure` and `HttpOnly`; `SameSite` policy must be specified separately per business flow. | Inspect final headers and test in-scope access flows. |
+| CS-05 | Single-host session cookies must not carry broad `Domain` attributes without an approved sharing requirement; `__Host-` configs must satisfy corresponding constraints. | Observe headers, client cookie jars, and requests to other hosts or subdomains. |
+| CS-06 | Forwarded-protocol headers from untrusted sources must not cause the system to issue cookies with altered policies or admit forbidden issuance routes. | Send spoofed protocol headers at the public edge and test in-scope direct paths. |
+| CS-07 | All session rotations and authentication callbacks must preserve mandatory cookie attributes. | Compare headers before and after federated login, MFA, and renewal. |
+| CS-08 | Upon logout, the system must invalidate the session server-side and emit properly scoped cookie-expiry directives over HTTPS. | Replay old test session values and check cookies across all issued scopes. |
+| CS-09 | The system must detect ambiguous same-named session cookies across differing scopes; handling must not depend on arbitrarily picking the first value. | Create same-named test cookies under different paths or host scopes matching defined scenarios. |
+| CS-10 | Logs and operational evidence must not record raw authentication cookie values, even when those cookies carry `Secure`. | Inspect application, proxy, and observability logs using test sessions. |
 
-CS-03 kiểm tra hành vi client hỗ trợ, còn CS-02 và các kiểm tra phiên phía server kiểm soát đường truy cập hệ thống. Một client tùy chỉnh cố ý gửi cookie qua HTTP không chứng minh trình duyệt vi phạm thuộc tính, nhưng là lý do server vẫn phải có chính sách xử lý HTTP rõ ràng.
+CS-03 tests supporting client behavior, whereas CS-02 and server-side session checks control system access paths. A custom client intentionally sending a cookie over HTTP does not prove browsers violate the attribute, yet it explains why servers still need explicit HTTP-handling policies.
 
-Không nên lấy kết quả của một endpoint hoặc một trình duyệt làm bằng chứng toàn hệ thống nếu có nhiều đường cấp, nhiều miền hoặc nhiều loại client thuộc phạm vi hỗ trợ.
+Do not take results from one endpoint or one browser as system-wide evidence if multiple issuance paths, domains, or client types are in scope.
 
-## 9. Ví dụ: cổng quản trị sau proxy
+## 9. Example: administrative portal behind a proxy
 
-Một cổng quản trị chỉ phục vụ ở `https://admin.example.test`. Proxy kết thúc TLS và chuyển request đến ứng dụng. Cookie phiên không cần chia sẻ sang host khác và không cần JavaScript đọc trực tiếp.
+An admin portal serves solely at `https://admin.example.test`. A proxy terminates TLS and forwards requests to the application. The session cookie needs no sharing across hosts and no direct JavaScript access.
 
-Contract của đường cấp phiên có thể mô tả:
+The issuance contract can be described as:
 
 ```yaml
 cookieName: __Host-admin-session
@@ -221,9 +221,9 @@ sessionLifecycle:
   invalidateServerSessionOnLogout: true
 ```
 
-Đây là cấu hình minh họa yêu cầu, không phải file cấu hình sẵn dùng cho mọi framework. Việc chọn `Lax` còn phải phù hợp các luồng đăng nhập và tích hợp thực tế; không được mặc định mọi ứng dụng đều có cùng yêu cầu ngữ cảnh gửi cookie.
+This is an illustrative requirement config, not a ready-to-use config file for every framework. Choosing `Lax` must also fit actual login and integration flows; do not assume all applications share the same cookie-sending context needs.
 
-Phản hồi cuối cùng đến trình duyệt:
+Final response to the browser:
 
 ```http
 HTTP/1.1 200 OK
@@ -231,45 +231,45 @@ Set-Cookie: __Host-admin-session=opaque-value; Path=/; Secure; HttpOnly; SameSit
 Cache-Control: no-store
 ```
 
-`Cache-Control` minh họa một yêu cầu riêng cho phản hồi chứa dữ liệu nhạy cảm; nó không thay thế `Secure` và không thu hồi dữ liệu đã bị sao chép.
+`Cache-Control` illustrates a separate requirement for responses containing sensitive data; it neither replaces `Secure` nor retracts already-copied data.
 
-Nếu framework thấy kết nối nội bộ là HTTP, cấu hình công khai vẫn phải phát đúng cookie `Secure`. Nếu một người gửi `X-Forwarded-Proto: http` từ ngoài, header đó không được phép làm cookie phiên mất cờ. Nếu người đó gửi `X-Forwarded-Proto: https` đến một đường HTTP không được phép cấp phiên, nó cũng không được biến đường đó thành đường cấp hợp lệ.
+Even if the framework sees the internal connection as HTTP, public configuration must still emit proper `Secure` cookies. If someone sends `X-Forwarded-Proto: http` externally, that header must not strip the flag from session cookies. If they send `X-Forwarded-Proto: https` to a forbidden HTTP route, it must not turn that route into a valid issuance path either.
 
-## 10. Tình huống nghiệm thu cần có
+## 10. Required acceptance scenarios
 
-Các tình huống dưới đây phục vụ thiết kế triển khai và kiểm chứng sau này, không phải kết quả kiểm thử đã thực hiện.
+The scenarios below support implementation design and later verification, not already-run test results.
 
-**Đăng nhập qua HTTPS:** Phản hồi cấp cookie phải có đúng tên, `Secure` và các thuộc tính bắt buộc khác. Kiểm tra cả header thực tế và việc client chấp nhận cookie, không chỉ giao diện báo đăng nhập thành công.
+**Login over HTTPS:** Cookie-issuing response must have the exact name, `Secure`, and other mandatory attributes. Check both actual headers and client cookie acceptance, not only UI login success.
 
-**Truy cập HTTP sau đăng nhập:** Sử dụng tên miền thử nghiệm và dữ liệu không nhạy cảm để quan sát request. Cookie `Secure` không được gửi bởi trình duyệt thuộc phạm vi hỗ trợ; phản hồi HTTP không được cấp một phiên xác thực thay thế.
+**HTTP access post-login:** Using test domains and non-sensitive data, observe requests. `Secure` cookies must not be sent by supported browsers; HTTP responses must not issue a replacement authenticated session.
 
-**Chuyển hướng từ HTTP:** Kiểm tra request ban đầu và phản hồi chuyển hướng tách biệt. Việc đích cuối là HTTPS không được dùng để bỏ qua một cookie thiếu `Secure` đã đi trong request đầu.
+**Redirect from HTTP:** Inspect initial requests and redirect responses separately. Ending at HTTPS must not excuse an unflagged cookie sent in the initial request.
 
-**Gia hạn hoặc quay vòng phiên:** Phiên mới phải dùng giá trị phù hợp cơ chế quay vòng và giữ các thuộc tính bảo vệ. Một nhánh gia hạn thiếu cờ phải được coi là không đáp ứng yêu cầu dù đăng nhập ban đầu đúng.
+**Session renewal or rotation:** New session must carry rotated values and preserve protective attributes. A renewal branch missing flags fails the requirement even if initial login succeeded.
 
-**Đường callback khác:** Hoàn tất đăng nhập liên kết hoặc xác thực bổ sung qua một endpoint khác. Cookie tạo tại nhánh đó cũng phải chịu cùng chính sách, kể cả khi middleware khác chịu trách nhiệm tạo nó.
+**Alternate callback paths:** Complete federated login or step-up authentication via another endpoint. Cookies created on that branch must follow the same policy, even if different middleware creates them.
 
-**Proxy và header giả:** Gửi các header giao thức chuyển tiếp từ nguồn không tin cậy. Thuộc tính cookie và quyết định cho phép cấp phiên không được bị thay đổi trái với contract.
+**Proxies and spoofed headers:** Send forwarded-protocol headers from untrusted sources. Cookie attributes and session-issuance authorization must not deviate from the contract.
 
-**Cookie trùng tên:** Tạo cookie thử nghiệm cùng tên ở path hoặc phạm vi host khác để xác định cách xử lý. Không kết luận đúng chỉ vì công cụ hiển thị một bản có `Secure` trong khi bản khác vẫn tồn tại.
+**Duplicate-named cookies:** Create same-named test cookies on another path or host scope to verify handling. Do not pass simply because a tool displays one entry with `Secure` while another entry coexists.
 
-**Đăng xuất và cookie cũ:** Xác nhận lệnh hết hạn khớp phạm vi cookie đã cấp, rồi thử dùng lại giá trị phiên cũ để kiểm tra thu hồi phía server. Hai mục tiêu này phải được xác nhận độc lập.
+**Logout and old cookies:** Confirm expiry directives match issued cookie scopes, then attempt replaying old session values to verify server-side revocation. Both goals must be confirmed independently.
 
-**Môi trường cục bộ khác triển khai:** Một kết quả trên host phát triển có xử lý đặc biệt không thay thế kiểm chứng HTTPS ở tên miền đại diện cho môi trường công khai.
+**Local vs. deployment environments:** Results on a dev host with special treatment do not replace HTTPS verification on domains representing public environments.
 
-## 11. Bằng chứng và lỗi đặc tả thường gặp
+## 11. Evidence and common specification mistakes
 
-Bằng chứng nên ghi endpoint, loại luồng, host, đường đi qua proxy, phiên bản cấu hình, tên cookie, sự hiện diện của các thuộc tính và kết quả hành vi client. Cần che giá trị cookie xác thực; mục tiêu kiểm tra cờ không yêu cầu lưu bí mật phiên nguyên vẹn vào báo cáo.
+Evidence should record endpoint, flow type, host, proxy path, config version, cookie name, attribute presence, and client behavior results. Mask authentication cookie values; verifying flags does not require storing raw session secrets in reports.
 
-| Cách hiểu hoặc cách làm | Vấn đề | Cách đặc tả rõ hơn |
+| Understanding or practice | Problem | How to specify more clearly |
 |---|---|---|
-| “Đã dùng HTTPS nên cookie tự an toàn” | Cookie thiếu `Secure` vẫn có thể bị gửi trong ngữ cảnh HTTP phù hợp | Bắt buộc cờ trên từng cookie nhạy cảm và kiểm tra mọi đường cấp |
-| “Secure nghĩa là cookie được mã hóa” | Nhầm điều kiện truyền với mã hóa giá trị hoặc lưu trữ | Nêu vai trò của TLS và các vị trí giữ bản sao bí mật |
-| “HttpOnly đã đủ” | Không bảo vệ việc gửi qua HTTP | Áp dụng độc lập hai yêu cầu |
-| “Chỉ cần sửa cấu hình ở ứng dụng” | Proxy hoặc nhánh khác có thể thay header | Quan sát phản hồi cuối cùng đến client |
-| “Tin mọi header Forwarded” | Client có thể tác động cách ứng dụng hiểu đường truyền | Xác định proxy tin cậy và ngăn đường đi bỏ qua kiểm soát |
-| “Bật Secure là hết rủi ro subdomain” | `Domain` rộng vẫn có thể làm cookie đến host không mong muốn qua HTTPS | Thu hẹp phạm vi host và kiểm soát nhu cầu chia sẻ |
-| “Cookie đã xóa nên phiên đã thu hồi” | Giá trị phiên bị sao chép vẫn có thể dùng | Vô hiệu hóa phía server và kiểm chứng phát lại |
-| “Login đúng là mọi luồng đúng” | Gia hạn, callback hoặc trang lỗi có thể tạo cookie thiếu cờ | Kiểm kê và kiểm chứng toàn bộ vòng đời |
+| “Using HTTPS so cookies are automatically secure” | Unflagged cookies can still be sent in matching HTTP contexts | Mandate flag on every sensitive cookie and check all issuance paths |
+| “Secure means the cookie is encrypted” | Confuses transport condition with value or storage encryption | State role of TLS and locations holding copies of secrets |
+| “HttpOnly is enough” | Does not protect against sending over HTTP | Apply both requirements independently |
+| “Only need to fix app config” | Proxies or other branches can alter headers | Observe final responses reaching the client |
+| “Trust all Forwarded headers” | Clients can influence how apps perceive transport | Identify trusted proxies and block bypass routes |
+| “Enabling Secure eliminates subdomain risk” | Broad `Domain` can still send cookies to unwanted hosts over HTTPS | Narrow host scope and control sharing needs |
+| “Cookie deleted so session is revoked” | Copied session values remain usable | Server-side invalidation and replay verification |
+| “Login is right so all flows are right” | Renewals, callbacks, or error pages may emit unflagged cookies | Inventory and verify the entire lifecycle |
 
-Đặc tả Cookie Secure cần nối được rủi ro truyền bí mật qua kênh không an toàn với header phát ra và hành vi gửi cookie của client. Kết quả chỉ đủ tin cậy khi bao phủ đúng phạm vi cookie, mọi đường cấp và các tầng triển khai thực sự xử lý phiên.
+A Cookie Secure specification must link the risk of transmitting secrets over insecure channels with emitted headers and client cookie-sending behavior. Results are reliable only when covering the full cookie scope, all issuance paths, and the deployment layers that actually handle sessions.

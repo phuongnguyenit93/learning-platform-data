@@ -1,103 +1,103 @@
-# DNS resolution trong application: từ hostname đến kết nối an toàn
+# DNS Resolution in Applications: From Hostname to Secure Connection
 
-Khi ứng dụng gọi `https://api.example.test/orders`, bước đầu tiên thường không phải gửi HTTP request. Ứng dụng cần biến hostname `api.example.test` thành địa chỉ mạng có thể kết nối, chọn một endpoint phù hợp, rồi thiết lập kết nối TCP/TLS hoặc QUIC. Quá trình này được gọi là **name resolution**, trong đó **DNS resolution** là một cơ chế quan trọng nhưng không phải cơ chế duy nhất.
+When an application calls `https://api.example.test/orders`, the first step is usually not sending an HTTP request. The application needs to turn the hostname `api.example.test` into a reachable network address, select an appropriate endpoint, and then establish a TCP/TLS or QUIC connection. This process is called **name resolution**, in which **DNS resolution** is a critical mechanism, though not the only one.
 
-DNS tưởng như chỉ là “tìm IP”, nhưng trong hệ thống phân tán nó ảnh hưởng trực tiếp đến **độ sẵn sàng, độ trễ, failover, load balancing, định danh dịch vụ và an ninh mạng**. Một câu trả lời DNS hợp lệ cũng chưa chứng minh server thực sự là dịch vụ đáng tin cậy: ứng dụng vẫn phải xác minh TLS, xác thực request và thực thi chính sách truy cập.
+DNS may look like "just finding an IP," but in distributed systems it directly affects **availability, latency, failover, load balancing, service identity, and network security**. Even a valid DNS answer does not prove that the server is actually a trustworthy service: the application still must verify TLS, authenticate requests, and enforce access policies.
 
-Trong module **SECURITY_NETWORK_SECURITY**, hiểu DNS resolution từ góc nhìn application giúp phối hợp các lớp phòng vệ như phân đoạn mạng, firewall, VPN, IDS/IPS, bảo vệ DNS, giám sát lưu lượng và cloud networking. Người vận hành sẽ biết vì sao một dịch vụ báo “không tìm thấy host”, vì sao thay đổi DNS chưa có tác dụng, và làm thế nào để ứng dụng không trở thành nạn nhân của DNS spoofing, DNS rebinding hoặc SSRF.
+In the **SECURITY_NETWORK_SECURITY** module, understanding DNS resolution from an application perspective helps coordinate defensive layers such as network segmentation, firewalls, VPNs, IDS/IPS, DNS protection, traffic monitoring, and cloud networking. Operators will understand why a service reports "host not found," why a DNS change has not yet taken effect, and how to prevent applications from falling victim to DNS spoofing, DNS rebinding, or SSRF.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả luồng **application → runtime/OS resolver → recursive resolver → authoritative DNS → IP/endpoint** và những điểm có cache.
-- Giải thích vai trò của bản ghi `A`, `AAAA`, `CNAME`, `SRV`, `HTTPS/SVCB`, `TXT`, `NS`, `SOA` trong những tình huống ứng dụng thường gặp.
-- Phân biệt DNS lookup, TCP/UDP connection, TLS verification và HTTP request; không suy ra “DNS hỏng” từ mọi lỗi kết nối.
-- Thiết kế timeout, cache, TTL, retry, failover và giám sát DNS một cách có kiểm soát.
-- Hiểu hành vi DNS trong Java/JVM, container, Kubernetes, private network và cloud.
-- Phân tích rủi ro DNS cache poisoning, spoofing, hijacking, rebinding và giới hạn của DNSSEC, DoH, DoT.
-- Sử dụng log, `dig`, `getent`, `nslookup`, `tcpdump` và dữ liệu ứng dụng để khoanh vùng sự cố.
+- Describe the **application → runtime/OS resolver → recursive resolver → authoritative DNS → IP/endpoint** flow and identify caching points.
+- Explain the role of `A`, `AAAA`, `CNAME`, `SRV`, `HTTPS/SVCB`, `TXT`, `NS`, and `SOA` records in common application scenarios.
+- Distinguish between DNS lookup, TCP/UDP connection, TLS verification, and HTTP requests; avoid blaming "broken DNS" for every connection failure.
+- Design DNS timeouts, caching, TTLs, retries, failover, and monitoring in a controlled manner.
+- Understand DNS behavior in Java/JVM, containers, Kubernetes, private networks, and the cloud.
+- Analyze risks of DNS cache poisoning, spoofing, hijacking, rebinding, and the limitations of DNSSEC, DoH, and DoT.
+- Use logs, `dig`, `getent`, `nslookup`, `tcpdump`, and application telemetry to isolate incidents.
 
-> **Quy ước ví dụ:** Các hostname thuộc `.test` và các địa chỉ `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32` trong bài chỉ dành cho tài liệu minh họa, không được kỳ vọng phân giải hay kết nối được ngoài môi trường lab đã cấu hình.
+> **Example conventions:** Hostnames under `.test` and addresses in `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, and `2001:db8::/32` in this lesson are for documentation illustration only and are not expected to resolve or be reachable outside a configured lab environment.
 
-## 1. DNS resolution bắt đầu ở application nhưng không dừng ở DNS
+## 1. DNS Resolution Starts in the Application, Not Ends at DNS
 
-Một đoạn chương trình thường chỉ cung cấp **hostname**, không chọn trực tiếp một authoritative DNS server. Thư viện mạng hoặc runtime sẽ sử dụng cơ chế resolution của nền tảng để lấy những địa chỉ phù hợp. Tùy hệ thống, resolution có thể đi qua cache của ứng dụng, JVM, file hosts, hệ thống tra cứu tên (ví dụ NSS), local DNS stub, recursive resolver hoặc DNS service của cluster.
+A piece of code typically only supplies a **hostname**, rather than directly picking an authoritative DNS server. The networking library or runtime uses the platform's resolution mechanism to obtain appropriate addresses. Depending on the system, resolution may pass through the application cache, JVM, hosts file, name lookup service (such as NSS), local DNS stub, recursive resolver, or cluster DNS service.
 
 ```mermaid
 flowchart LR
     A["Application<br/>api.example.test"] --> B["Runtime / library cache"]
     B --> C["OS name service / stub resolver"]
     C --> D["Recursive resolver<br/>cache + validation/policy"]
-    D --> E["Authoritative DNS hierarchy<br/>nếu cache miss"]
+    D --> E["Authoritative DNS hierarchy<br/>if cache miss"]
     E --> D
     D --> C
     C --> B
-    B --> F["Danh sách địa chỉ"]
-    F --> G["Chọn endpoint / connect"]
-    G --> H["TLS xác minh server"]
-    H --> I["HTTP / protocol ứng dụng"]
+    B --> F["Address list"]
+    F --> G["Select endpoint / connect"]
+    G --> H["TLS server verification"]
+    H --> I["HTTP / application protocol"]
 ```
 
-Sơ đồ mô tả một đường đi thường gặp, **không bắt buộc mọi ứng dụng đi qua từng bước**:
+The diagram illustrates a common path, **without requiring every application to traverse every step**:
 
-- Một process có thể dùng file `/etc/hosts` hoặc cơ chế tên máy cục bộ mà không tạo DNS query.
-- Một ứng dụng có thể tích hợp DNS client riêng, sử dụng DoH, service discovery hoặc cache độc lập.
-- Resolver có thể trả câu trả lời từ cache, không hỏi authoritative server mỗi lần.
-- Thư viện HTTP có thể tái sử dụng kết nối đang mở, nên **gửi thêm HTTP request không nhất thiết kích hoạt lookup mới**.
-- DNS resolver nội bộ hoặc split DNS có thể trả địa chỉ khác so với resolver công cộng.
+- A process may use `/etc/hosts` or a local machine naming mechanism without generating a DNS query.
+- An application may bundle its own DNS client, use DoH, service discovery, or maintain an independent cache.
+- A resolver may return a cached answer rather than querying the authoritative server every time.
+- An HTTP library may reuse an open connection, so **sending additional HTTP requests does not necessarily trigger a new lookup**.
+- An internal DNS resolver or split DNS may return different addresses than a public resolver.
 
-**DNS resolution** trả thông tin để lựa chọn đích. **Kết nối thành công** còn cần routing, firewall, listener, TLS và logic ứng dụng.
+**DNS resolution** returns information to select a destination. **A successful connection** also requires routing, firewalls, listeners, TLS, and application logic.
 
-### 1.1. Phân biệt các vai trò trong chuỗi resolution
+### 1.1. Distinguishing Roles in the Resolution Chain
 
-| Thành phần | Vai trò | Điểm dễ nhầm |
+| Component | Role | Common Pitfalls |
 |---|---|---|
-| Application | Cần tên dịch vụ và phát lệnh kết nối | Không phải ứng dụng nào cũng tự gửi packet DNS. |
-| Runtime/library | Cung cấp API resolve, cache, lựa chọn địa chỉ, connection pool | Cache của JVM khác cache recursive resolver và DNS TTL nhận được. |
-| OS name service / stub | Chọn nguồn tra cứu tên, có thể kết hợp hosts, DNS và dịch vụ cục bộ | `dig` có thể không đi qua cùng cơ chế tra cứu tên của ứng dụng. |
-| Recursive resolver | Trả lời client bằng cache hoặc truy vấn các DNS server liên quan | Có thể áp DNSSEC validation, filtering và caching theo cấu hình. |
-| Authoritative DNS | Cung cấp dữ liệu authoritative cho các zone được quản lý | Không biết ứng dụng đã kết nối TCP/TLS thành công chưa. |
-| DNS policy/resolver gateway | Chặn, sửa hướng hoặc log truy vấn theo chính sách | Thông báo “không tìm thấy tên” có thể do policy, không phải zone không tồn tại. |
-| Endpoint/server | Nhận kết nối tới IP và port đã chọn | IP đúng chưa chứng minh danh tính dịch vụ. |
+| Application | Needs service name and initiates connection | Not every application sends DNS packets itself. |
+| Runtime/library | Provides resolution APIs, caching, address selection, connection pooling | JVM cache differs from the recursive resolver cache and the received DNS TTL. |
+| OS name service / stub | Selects name lookup sources, potentially combining hosts, DNS, and local services | `dig` may not go through the same name lookup mechanism as the application. |
+| Recursive resolver | Answers clients from cache or queries relevant DNS servers | May apply DNSSEC validation, filtering, and caching according to configuration. |
+| Authoritative DNS | Provides authoritative data for managed zones | Does not know whether the application's TCP/TLS connection succeeded. |
+| DNS policy/resolver gateway | Blocks, redirects, or logs queries according to policy | A "name not found" message may be caused by policy rather than a non-existent zone. |
+| Endpoint/server | Accepts connections to the chosen IP and port | The right IP does not prove the service's identity. |
 
-### 1.2. Recursive lookup và authoritative answer
+### 1.2. Recursive Lookup and Authoritative Answers
 
-Giả sử cache chưa có `api.example.test`. Recursive resolver có thể sử dụng cấu trúc DNS phân cấp để tìm nơi có thẩm quyền đối với zone; trong trường hợp phổ biến, quá trình liên quan thông tin ở root, TLD và authoritative nameserver. Resolver gửi câu trả lời về cho stub/application rồi có thể cache theo TTL và chính sách.
+Suppose `api.example.test` is not yet in the cache. The recursive resolver can use the hierarchical DNS structure to locate the authority for the zone; in the common case, this involves information at the root, TLD, and authoritative nameservers. The resolver sends the answer back to the stub/application and may cache it according to the TTL and policy.
 
-Điều này không có nghĩa ứng dụng phải trực tiếp truy vấn root hay TLD. Cũng không nhất thiết có chuỗi root → TLD → authoritative trong mọi lookup, vì resolver có cache, forwarder, zone nội bộ hoặc đã biết nameserver cần hỏi.
+This does not mean the application must query root or TLD directly. Nor is a root → TLD → authoritative sequence necessarily executed for every lookup, because the resolver may have cached entries, forwarders, internal zones, or already know which nameserver to ask.
 
-### 1.3. Resolution khác connect
+### 1.3. Resolution Is Not Connection
 
 ```text
 1. Lookup:        api.example.test -> 198.51.100.20, 2001:db8::20
-2. Address choice: client chọn/thử địa chỉ phù hợp theo runtime và môi trường
-3. Transport:     TCP SYN/SYN-ACK/ACK hoặc QUIC qua UDP
-4. Security:      TLS xác minh chứng chỉ cho hostname mong đợi
-5. Application:   gửi HTTP request và đọc response
+2. Address choice: client selects/tries appropriate addresses per runtime and environment
+3. Transport:     TCP SYN/SYN-ACK/ACK or QUIC over UDP
+4. Security:      TLS verifies certificate for the expected hostname
+5. Application:   sends HTTP request and reads response
 ```
 
-Thất bại ở bước 1 có thể xuất hiện dưới dạng lỗi resolution. Thất bại ở bước 3 thường là timeout/refused/no route. Bước 4 có thể gặp lỗi certificate hoặc TLS handshake. Bước 5 có thể trả HTTP `401`, `403`, `502` hay `504`. Cần xác định **bước nào đã hoàn thành** trước khi quy lỗi cho DNS.
+A failure at step 1 can appear as a resolution error. A failure at step 3 is typically timeout/refused/no route. Step 4 may encounter certificate or TLS handshake errors. Step 5 may return HTTP `401`, `403`, `502`, or `504`. You must determine **which step completed** before attributing the fault to DNS.
 
-## 2. Những DNS record liên quan tới ứng dụng
+## 2. DNS Records Relevant to Applications
 
-DNS không chỉ lưu một hostname và một IPv4. Ứng dụng và hệ thống discovery có thể dùng nhiều loại resource record (RR):
+DNS does not only store one hostname and one IPv4 address. Applications and discovery systems can use many resource record (RR) types:
 
-| Loại RR | Nội dung | Ứng dụng thường gặp |
+| RR Type | Content | Common Application Usage |
 |---|---|---|
-| `A` | Tên → địa chỉ IPv4 | Kết nối IPv4 tới API/web. |
-| `AAAA` | Tên → địa chỉ IPv6 | Kết nối IPv6, hệ thống dual-stack. |
-| `CNAME` | Tên bí danh → canonical name | Trỏ một hostname sang tên của dịch vụ khác/CDN. |
-| `SRV` | Dịch vụ + protocol → target hostname/port và các giá trị priority/weight | Một số giao thức service discovery; HTTP client thông thường không mặc nhiên tra SRV. |
-| `HTTPS` / `SVCB` | Metadata binding/đặc tính dịch vụ theo cơ chế hỗ trợ | Một số client hiện đại khám phá thông số endpoint, ALPN hoặc địa chỉ gợi ý. |
-| `TXT` | Dữ liệu văn bản theo chuẩn/ứng dụng sử dụng | Xác minh domain, SPF và metadata dịch vụ. Không phải record địa chỉ. |
-| `MX` | Mail exchanger của domain | Gửi email; client HTTP thường không dùng MX để tìm API. |
-| `NS` | Nameserver của zone | DNS delegation và quản trị authoritative DNS. |
-| `SOA` | Thông tin quản trị zone | Liên quan cache negative response, zone properties. |
-| `PTR` | Ánh xạ ngược IP → tên trong reverse DNS | Ghi log, inventory và một số kiểm tra theo giao thức; không xác thực máy chủ HTTPS. |
-| `CAA` | Ràng buộc CA được phép cấp chứng chỉ cho domain | Giảm nguy cơ cấp chứng chỉ trái mong muốn; không thay TLS certificate validation tại client. |
+| `A` | Name → IPv4 address | IPv4 connections to APIs/web services. |
+| `AAAA` | Name → IPv6 address | IPv6 connections, dual-stack systems. |
+| `CNAME` | Alias name → canonical name | Points a hostname to another service's/CDN's name. |
+| `SRV` | Service + protocol → target hostname/port and priority/weight values | Some service discovery protocols; standard HTTP clients do not look up SRV by default. |
+| `HTTPS` / `SVCB` | Binding metadata/service parameters via supported mechanisms | Some modern clients discover endpoint parameters, ALPN, or address hints. |
+| `TXT` | Text data used per standards/applications | Domain verification, SPF, and service metadata. Not an address record. |
+| `MX` | Mail exchanger for a domain | Sending email; HTTP clients generally do not use MX to locate APIs. |
+| `NS` | Nameserver of a zone | DNS delegation and authoritative DNS administration. |
+| `SOA` | Zone administrative information | Related to negative response caching and zone properties. |
+| `PTR` | Reverse mapping IP → name in reverse DNS | Logging, inventory, and certain protocol checks; does not authenticate HTTPS servers. |
+| `CAA` | Restricts which CAs may issue certificates for a domain | Reduces risk of unwanted certificate issuance; does not replace client TLS certificate validation. |
 
-### 2.1. A, AAAA và multi-address
+### 2.1. A, AAAA, and Multi-Address Responses
 
-Một hostname có thể trả về nhiều `A` và `AAAA`:
+A single hostname can return multiple `A` and `AAAA` records:
 
 ```text
 api.example.test.  60  IN  A     198.51.100.20
@@ -105,46 +105,46 @@ api.example.test.  60  IN  A     198.51.100.21
 api.example.test.  60  IN  AAAA  2001:db8::20
 ```
 
-Đây là mô hình minh họa. DNS trả nhiều địa chỉ **không tự đảm bảo** client sẽ kết nối thành công hoặc phân tải công bằng:
+This is an illustrative model. DNS returning multiple addresses **does not automatically guarantee** that the client will connect successfully or load-balance fairly:
 
-- Runtime có thể chọn/thử IPv6 hoặc IPv4 theo chính sách hệ điều hành.
-- Một thư viện có thể dùng kỹ thuật kiểu **Happy Eyeballs** để giảm thời gian chờ khi một họ địa chỉ gặp lỗi; hành vi cụ thể tùy client.
-- DNS round-robin hoặc câu trả lời nhiều địa chỉ không có health check đầu cuối theo mặc định.
-- Kết nối đang mở hoặc connection pool có thể tiếp tục dùng địa chỉ cũ sau khi DNS trả IP mới.
+- The runtime may select/try IPv6 or IPv4 according to OS policy.
+- A library may use a **Happy Eyeballs**-style technique to reduce wait time when one address family fails; exact behavior depends on the client.
+- DNS round-robin or multi-address responses have no end-to-end health checking by default.
+- Open connections or connection pools may continue using an old address after DNS returns a new IP.
 
-Vì vậy một sự cố “chỉ một số người dùng lỗi” có thể do **một IP backend hỏng**, cấu hình IPv6 thiếu hoặc các resolver trả các tập địa chỉ khác nhau.
+Therefore, an incident where "only some users fail" may be caused by **one broken backend IP**, incomplete IPv6 configuration, or different resolvers returning different address sets.
 
-### 2.2. CNAME không phải một redirect HTTP
+### 2.2. CNAME Is Not an HTTP Redirect
 
 ```text
-api.example.test.     300 IN CNAME api-gateway.example.test.
-api-gateway.example.test. 60 IN A 198.51.100.20
+api.example.test.         300 IN CNAME api-gateway.example.test.
+api-gateway.example.test. 60  IN A     198.51.100.20
 ```
 
-DNS trả ra mối quan hệ tên. Nó không yêu cầu trình duyệt chuyển URL hoặc thay hostname đích dùng để xác minh TLS. Khi client gọi `https://api.example.test`, **hostname cần xác thực ở TLS vẫn là `api.example.test`** theo request của client, trừ khi ứng dụng chủ động chọn hostname mới.
+DNS returns a name relationship. It does not instruct a browser to change the URL or alter the target hostname used for TLS verification. When a client calls `https://api.example.test`, **the hostname that must be verified in TLS remains `api.example.test`** as requested by the client, unless the application explicitly chooses a new hostname.
 
-Các ràng buộc của CNAME (ví dụ không cùng tồn tại với một số loại dữ liệu tại cùng owner name theo nguyên tắc DNS) cần được hệ thống DNS quản lý đúng. DNS provider có thể có tính năng ALIAS/flattening riêng, không nên coi đó là RR chuẩn có cùng hành vi với CNAME.
+CNAME constraints (such as not coexisting with certain other record types at the same owner name under DNS rules) must be properly managed by the DNS system. A DNS provider may offer proprietary ALIAS/flattening features, which should not be treated as standard RRs with identical CNAME behavior.
 
-### 2.3. SRV và service discovery
+### 2.3. SRV and Service Discovery
 
-Một record SRV có thể mô tả:
+An SRV record may describe:
 
 ```text
 _myservice._tcp.example.test. 60 IN SRV 10 50 8443 node-a.example.test.
 _myservice._tcp.example.test. 60 IN SRV 20 50 8443 node-b.example.test.
 ```
 
-Các trường SRV gồm **priority, weight, port, target**. Chúng chỉ hữu ích nếu ứng dụng hoặc thư viện **chủ động hỗ trợ lookup và lựa chọn endpoint theo SRV**; `InetAddress.getAllByName("myservice.example.test")` không tự biến thành một SRV discovery client.
+SRV fields include **priority, weight, port, and target**. They are only useful if the application or library **actively supports looking up and selecting endpoints via SRV**; `InetAddress.getAllByName("myservice.example.test")` does not automatically turn into an SRV discovery client.
 
-### 2.4. TTL và sự thay đổi record
+### 2.4. TTL and Record Changes
 
-**TTL (Time To Live)** trong RR là hướng dẫn về thời gian một DNS cache có thể lưu câu trả lời theo cơ chế DNS. TTL hiển thị ở recursive resolver có thể giảm dần theo thời gian và có thể chịu chính sách caching của resolver; TTL **không phải cam kết mọi ứng dụng sẽ cập nhật địa chỉ đồng thời**.
+**TTL (Time To Live)** in an RR is a hint indicating how long a DNS cache may store the answer under DNS mechanics. The TTL displayed by a recursive resolver decrements over time and may be subject to the resolver's caching policy; TTL **is not a guarantee that every application will update addresses simultaneously**.
 
-Một record TTL `60` giây không buộc mọi HTTP connection pool đóng kết nối sau 60 giây, cũng không bảo đảm một JVM đang cache sẽ resolve lại trong đúng 60 giây. Cần thiết kế vòng đời DNS và vòng đời **kết nối mạng** như hai vấn đề liên quan nhưng khác nhau.
+A record TTL of `60` seconds does not force every HTTP connection pool to close connections after 60 seconds, nor does it guarantee that a caching JVM will re-resolve in exactly 60 seconds. The DNS lifecycle and the **network connection** lifecycle must be designed as related yet distinct concerns.
 
-## 3. Các lớp cache: vì sao sửa DNS nhưng ứng dụng vẫn dùng IP cũ?
+## 3. Caching Layers: Why Applications Still Use the Old IP After a DNS Change
 
-Một hostname có thể bị cache ở nhiều vị trí:
+A hostname can be cached in multiple places:
 
 ```text
 HTTP client / service discovery cache
@@ -153,57 +153,57 @@ HTTP client / service discovery cache
           |
    OS stub / local DNS cache
           |
-     Recursive resolver
+      Recursive resolver
           |
-   Authoritative DNS zone
+    Authoritative DNS zone
 ```
 
-Không phải hệ thống nào cũng có mọi lớp trên. Cùng một record có thể có **TTL được áp khác nhau** hoặc được giữ trong cấu trúc ứng dụng lâu hơn thời gian cache DNS.
+Not every system has all of the layers above. The same record may have **different effective TTLs applied** or be retained in application structures longer than the DNS cache duration.
 
-### 3.1. Positive caching
+### 3.1. Positive Caching
 
-Khi một lookup thành công trả các địa chỉ, cache có thể giữ mapping hostname → địa chỉ trong một khoảng thời gian. Điều này giảm độ trễ và tải DNS, nhưng có thể làm ứng dụng tiếp tục sử dụng địa chỉ cũ sau khi hạ tầng thay đổi.
+When a successful lookup returns addresses, a cache may retain the hostname → address mapping for a period of time. This reduces latency and DNS load, but can cause applications to continue using old addresses after infrastructure changes.
 
-Ví dụ:
+Example:
 
 ```text
 10:00  api.example.test -> 198.51.100.20 (TTL 300s)
-10:01  Ops sửa authoritative record thành 198.51.100.21
-10:02  Resolver A vẫn có cache cũ
-10:05+ Một số resolver/client bắt đầu thấy record mới
+10:01  Ops updates authoritative record to 198.51.100.21
+10:02  Resolver A still holds the old cache entry
+10:05+ Some resolvers/clients begin seeing the new record
 ```
 
-Thời điểm thực tế phụ thuộc lúc cache nhận câu trả lời, thời gian còn lại, các lớp cache và chính sách từng thành phần. **Không thể dự đoán chính xác tất cả client chuyển sang IP mới chỉ từ TTL của authoritative record ở thời điểm sửa.**
+The actual timing depends on when the cache received the answer, remaining time, caching layers, and individual component policies. **You cannot predict the exact moment all clients switch to the new IP solely from the authoritative record's TTL at the time of the edit.**
 
-### 3.2. Negative caching
+### 3.2. Negative Caching
 
-DNS có thể cache kết quả **không tìm thấy tên** (`NXDOMAIN`) hoặc **không có dữ liệu cho loại record được hỏi** (`NOERROR` nhưng không có answer phù hợp, thường gọi NODATA). Negative caching được điều khiển bởi quy tắc DNS và các thông tin thích hợp trong phản hồi, có thể liên quan SOA.
+DNS can cache **name not found** (`NXDOMAIN`) results or **no data for the queried record type** (`NOERROR` with no matching answer, commonly called NODATA). Negative caching is governed by DNS rules and relevant response metadata, which may involve SOA.
 
-Hậu quả vận hành: nếu ứng dụng khởi chạy và truy vấn tên dịch vụ **trước khi record được tạo**, một lớp cache có thể giữ kết quả âm. Ngay cả khi record sau đó xuất hiện, ứng dụng vẫn báo lỗi resolution trong một khoảng thời gian.
+Operational consequence: if an application starts up and queries a service name **before the record is created**, a caching layer may store the negative result. Even after the record appears, the application will continue reporting resolution errors for some time.
 
-**Lỗi resolution không nhất thiết là NXDOMAIN.** `SERVFAIL`, timeout, `REFUSED`, lỗi chính sách hoặc không tìm được địa chỉ thích hợp có thể được ánh xạ thành thông báo tương tự ở tầng ứng dụng.
+**A resolution error is not necessarily NXDOMAIN.** `SERVFAIL`, timeouts, `REFUSED`, policy errors, or inability to find a suitable address may all be mapped to similar messages at the application layer.
 
-### 3.3. Cache của ứng dụng và cache của kết nối
+### 3.3. Application Cache vs. Connection Cache
 
-Hãy phân biệt:
+Distinguish between:
 
-| Cơ chế | Đối tượng được lưu | Hậu quả |
+| Mechanism | Cached Object | Consequence |
 |---|---|---|
-| DNS positive cache | Hostname → record/IP | Có thể tiếp tục trả địa chỉ cũ. |
-| DNS negative cache | Kết quả tra cứu không thành công theo điều kiện | Có thể tiếp tục báo không tìm thấy tên dù record vừa được sửa. |
-| Connection pool / keep-alive | Kết nối TCP/TLS đang mở tới endpoint | Có thể tiếp tục gửi nhiều request mà không resolve lại. |
-| HTTP response cache | Response HTTP theo caching policy | Không nhất thiết liên quan TTL DNS. |
-| Service discovery registry cache | Danh sách endpoint hoặc metadata riêng của ứng dụng | Có thể độc lập với DNS TTL. |
+| DNS positive cache | Hostname → record/IP | May continue returning the old address. |
+| DNS negative cache | Conditional failed lookup result | May continue reporting name not found even after the record was just fixed. |
+| Connection pool / keep-alive | Open TCP/TLS connections to an endpoint | May continue sending many requests without re-resolving. |
+| HTTP response cache | HTTP responses per caching policy | Not necessarily tied to DNS TTL. |
+| Service discovery registry cache | Application's own endpoint list or metadata | May be independent of DNS TTL. |
 
-Một ứng dụng dùng HTTP/2 hoặc gRPC có thể giữ kết nối dài hạn tới một địa chỉ đã resolve. Thay DNS **không tự đóng** kết nối đang sống, và failover DNS **không thay thế** timeout, health checking và reconnect logic.
+An application using HTTP/2 or gRPC can hold long-lived connections to a resolved address. Changing DNS **does not automatically close** live connections, and DNS failover **does not replace** timeouts, health checking, and reconnect logic.
 
-## 4. DNS trong Java/JVM
+## 4. DNS in Java/JVM
 
-Java cung cấp API phân giải hostname qua lớp `java.net.InetAddress`. Khi dùng thư viện HTTP, database driver hoặc gRPC, việc resolve có thể được runtime/thư viện thực hiện bên dưới. Một thư viện có thể giữ cache hoặc connection pool riêng; cần xem tài liệu của client thực tế để biết lúc nào nó lookup lại.
+Java provides hostname resolution APIs via `java.net.InetAddress`. When using HTTP libraries, database drivers, or gRPC, resolution may be performed underneath by the runtime or library. A library may maintain its own cache or connection pool; check the documentation of the actual client to know when it performs a new lookup.
 
-### 4.1. Ví dụ Java: đo kết quả resolution
+### 4.1. Java Example: Measuring Resolution Results
 
-Đoạn mã Java sau minh họa **application nhìn thấy những IP nào**. Khi không có DNS phù hợp cho tên `.test`, hãy thay bằng hostname trong lab được cấp quyền:
+The following Java snippet demonstrates **which IPs the application sees**. When there is no DNS configured for `.test` names, replace it with an authorized lab hostname:
 
 ```java
 import java.net.Inet4Address;
@@ -226,7 +226,7 @@ public class DnsResolutionDemo {
                     hostname, address.getHostAddress(), family);
             }
         } catch (UnknownHostException ex) {
-            System.err.println("Không phân giải được " + hostname
+            System.err.println("Could not resolve " + hostname
                 + ": " + ex.getMessage());
         } finally {
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(
@@ -237,38 +237,38 @@ public class DnsResolutionDemo {
 }
 ```
 
-Chạy trong môi trường có Java:
+Run in an environment with Java:
 
 ```bash
 javac DnsResolutionDemo.java
 java DnsResolutionDemo api.example.test
 ```
 
-**Giải thích giới hạn:**
+**Limitations explained:**
 
-- `InetAddress.getAllByName` lấy những địa chỉ do **cơ chế name service mà Java đang sử dụng** trả về; nguồn có thể bao gồm hosts file và cache, không nhất thiết sinh packet DNS mới.
-- Nó không bảo đảm sẽ trả tất cả record authoritative có tồn tại, hoặc thử kết nối đến từng địa chỉ.
-- `UnknownHostException` là lỗi ở API Java, **không chứng minh** DNS server đã trả `NXDOMAIN`; muốn biết nguyên nhân chính xác cần log runtime, DNS response/timeout và cấu hình resolver.
-- Thời gian đo gồm chi phí API/caching; kết quả rất nhỏ có thể chỉ là **cache hit**, không thể dùng thay trực tiếp cho DNS network latency.
+- `InetAddress.getAllByName` retrieves addresses returned by **the name service mechanism currently used by Java**; sources may include the hosts file and caches, and it does not necessarily generate new DNS packets.
+- It does not guarantee returning all existing authoritative records, nor does it attempt connecting to each address.
+- `UnknownHostException` is a Java API-level error and **does not prove** the DNS server returned `NXDOMAIN`; determining the exact cause requires runtime logs, DNS responses/timeouts, and resolver configuration.
+- Measured elapsed time includes API/caching overhead; a very small value may simply be a **cache hit** and cannot be used directly as DNS network latency.
 
-### 4.2. JVM DNS caching
+### 4.2. JVM DNS Caching
 
-Trên JVM, hành vi cache địa chỉ có thể chịu các **Java security properties** như:
+On the JVM, address caching behavior can be governed by **Java security properties** such as:
 
 ```properties
-# Các giá trị dưới đây chỉ minh họa chính sách;
-# phải chọn theo yêu cầu dịch vụ, JDK và hướng dẫn của tổ chức.
+# The values below only illustrate policy;
+# choose according to service requirements, JDK, and organizational guidelines.
 networkaddress.cache.ttl=60
 networkaddress.cache.negative.ttl=10
 ```
 
-`networkaddress.cache.ttl` điều chỉnh thời gian cache positive theo cơ chế và phiên bản JDK liên quan; `networkaddress.cache.negative.ttl` áp cho cache negative. Các giá trị đặc biệt và mặc định có thể khác giữa JDK/cấu hình bảo mật; ví dụ một giá trị cho cache vô hạn có thể nguy hiểm khi endpoint thay đổi. **Đây là security properties, không nên mặc định đặt `-Dnetworkaddress.cache.ttl=...` sẽ có cùng hiệu lực trên mọi JVM.**
+`networkaddress.cache.ttl` adjusts positive cache duration according to the relevant mechanism and JDK version; `networkaddress.cache.negative.ttl` applies to negative caching. Special values and defaults can vary across JDKs and security configurations; for example, a value enabling infinite caching can be dangerous when endpoints change. **These are security properties; do not assume passing `-Dnetworkaddress.cache.ttl=...` will have the same effect on every JVM.**
 
-Để áp một chính sách như vậy, xem file/cơ chế Java security properties được runtime hiện tại hỗ trợ, kiểm tra tác động trên chính phiên bản JDK sử dụng và xác minh bằng bài kiểm thử thay đổi record. Không chỉnh trực tiếp cấu hình JDK production khi chưa có kế hoạch kiểm thử, phân quyền và rollback.
+To apply such a policy, consult the Java security properties file/mechanism supported by the current runtime, test the impact on the exact JDK version in use, and verify with a record-change test. Do not modify production JDK configuration directly without a test, authorization, and rollback plan.
 
-### 4.3. `HttpClient` và ranh giới timeout
+### 4.3. `HttpClient` and Timeout Boundaries
 
-Ví dụ Java 17 dùng API HTTP client chuẩn:
+Java 17 example using the standard HTTP client API:
 
 ```java
 import java.net.URI;
@@ -296,463 +296,463 @@ public class ApiRequestDemo {
 }
 ```
 
-Ở đây `connectTimeout` là giới hạn liên quan **thiết lập kết nối mới**; request timeout ràng buộc yêu cầu HTTP theo hành vi của API. Không được mặc định một thuộc tính connect timeout **luôn giới hạn riêng mọi bước DNS lookup** trong mọi JDK/thư viện. Nếu cần deadline tổng, retry budget, cancellation và telemetry DNS cụ thể, phải kiểm tra behavior của client dùng trong production.
+Here `connectTimeout` is a limit related to **establishing a new connection**; request timeout bounds the HTTP request according to the API's behavior. Do not assume a connect timeout property **always bounds every DNS lookup step individually** across all JDKs and libraries. If an overall deadline, retry budget, cancellation, and specific DNS telemetry are required, verify the exact behavior of the client used in production.
 
-Một `HttpClient` có thể **tái sử dụng connection**; gọi cùng URI lần hai không buộc ứng dụng hỏi DNS lần nữa. Nếu backend IP thay đổi, kiểm tra vòng đời pool, thời gian chờ, retries và cơ chế cân bằng địa chỉ trong client chứ không chỉ thay TTL.
+An `HttpClient` can **reuse connections**; calling the same URI a second time does not force the application to query DNS again. If backend IPs change, examine pool lifecycle, idle timeouts, retries, and address balancing in the client rather than only changing TTL.
 
-### 4.4. Không tự thay URL hostname bằng IP sau resolve
+### 4.4. Do Not Replace the URL Hostname with an IP After Resolution
 
-Nếu ứng dụng kết nối HTTPS tới IP trực tiếp nhưng cần xác thực hostname `api.example.test`, việc đổi URL thành `https://198.51.100.20` có thể khiến **SNI, HTTP Host và TLS hostname verification** hoạt động khác mong đợi. Hãy giữ danh tính hostname đúng trong URL và dùng client/network stack hỗ trợ lựa chọn IP, xác minh chứng chỉ và routing phù hợp.
+If an application connects over HTTPS directly to an IP while needing to validate the hostname `api.example.test`, changing the URL to `https://198.51.100.20` can cause **SNI, HTTP Host, and TLS hostname verification** to behave unexpectedly. Keep the proper hostname identity in the URL and use a client/network stack that supports proper IP selection, certificate verification, and routing.
 
-Đặc biệt trong code chống SSRF, thao tác “kiểm tra IP rồi vẫn gọi URL hostname theo cách tự resolve lần nữa” có thể tạo lỗi **time-of-check/time-of-use**. Biện pháp an toàn cần kiểm soát endpoint được kết nối thực tế và egress policy, không chỉ một lần `InetAddress.getAllByName`.
+Especially in anti-SSRF code, "checking the IP and then calling the hostname URL in a way that resolves again" can create a **time-of-check/time-of-use** flaw. Safe defenses must control the actually connected endpoint and egress policy, not just a single `InetAddress.getAllByName` call.
 
-## 5. DNS timeout, retry và failover trong application
+## 5. DNS Timeouts, Retries, and Failover in Applications
 
-Ứng dụng cần xử lý DNS như một **dependency phân tán** có thể chậm hoặc thất bại. Tuy nhiên retry không giới hạn có thể làm sự cố nghiêm trọng hơn.
+Applications must treat DNS as a **distributed dependency** that can be slow or fail. However, unbounded retries can make an incident worse.
 
-### 5.1. Các nhóm kết quả DNS khác nhau
+### 5.1. Different Categories of DNS Outcomes
 
-| Quan sát | Nghĩa thông thường | Hướng xử lý |
+| Observation | Typical Meaning | Handling Approach |
 |---|---|---|
-| Có `A`/`AAAA` phù hợp | Resolver trả địa chỉ | Tiếp tục connection và TLS; chưa chứng minh server khỏe. |
-| `NXDOMAIN` | Tên được hỏi không tồn tại theo phản hồi DNS | Kiểm tra chính tả, search suffix, zone/delegation, split DNS và negative cache. |
-| `NOERROR` nhưng không có answer phù hợp (NODATA) | Tên có thể tồn tại nhưng không có RR loại đang hỏi | Kiểm tra loại `A`/`AAAA`, alias chain và loại dịch vụ. |
-| `SERVFAIL` | Resolver không xử lý thành công | Kiểm tra upstream, DNSSEC validation, authoritative server và resolver logs. |
-| `REFUSED` | DNS server từ chối xử lý truy vấn theo chính sách | Kiểm tra ACL/policy, resolver được phép và nguồn truy vấn. |
-| Timeout không có response | Không nhận phản hồi trong khoảng chờ | Kiểm tra route, firewall, packet loss, UDP/TCP, resolver overload. |
-| Truncated response (`TC`) | Câu trả lời UDP bị đánh dấu cắt ngắn | Client/resolver theo quy trình có thể thử TCP; kiểm tra TCP/53 và cấu hình EDNS. |
+| Valid `A`/`AAAA` present | Resolver returned addresses | Proceed with connection and TLS; does not prove server health. |
+| `NXDOMAIN` | Queried name does not exist per DNS response | Check spelling, search suffixes, zone/delegation, split DNS, and negative cache. |
+| `NOERROR` with no matching answer (NODATA) | Name may exist but lacks the queried RR type | Check `A`/`AAAA` types, alias chains, and service type. |
+| `SERVFAIL` | Resolver failed to process successfully | Check upstream, DNSSEC validation, authoritative server, and resolver logs. |
+| `REFUSED` | DNS server refused the query per policy | Check ACL/policy, allowed resolvers, and query source. |
+| Timeout with no response | No response received within wait window | Check routing, firewall, packet loss, UDP/TCP, resolver overload. |
+| Truncated response (`TC`) | UDP answer marked truncated | Client/resolver per protocol may retry TCP; check TCP/53 and EDNS settings. |
 
-**Một thông báo lỗi ứng dụng có thể gộp nhiều trường hợp DNS.** Tối ưu là log được nguyên nhân dưới dạng có thể phân loại (không lộ dữ liệu nhạy cảm), và sử dụng resolver/packet evidence khi điều tra.
+**A single application error message may lump multiple DNS failure cases together.** Ideally, log the cause in a classifiable form (without exposing sensitive data) and use resolver/packet evidence during investigation.
 
-### 5.2. Retry phải có deadline và giới hạn
+### 5.2. Retries Must Have Deadlines and Bounds
 
-Nguyên tắc thiết kế:
+Design principles:
 
-1. Có **end-to-end deadline** cho thao tác ứng dụng, không chỉ cho TCP connect.
-2. Phân biệt lỗi **có thể thử lại** (ví dụ resolver timeout tạm thời) với lỗi cần sửa cấu hình (ví dụ hostname sai).
-3. Sử dụng **backoff và jitter** khi client/thư viện hỗ trợ để tránh hàng nghìn instance cùng truy vấn lại đúng một thời điểm.
-4. Đặt giới hạn số lần thử và **retry budget** chung; không xếp chồng nhiều lớp retry không kiểm soát.
-5. Theo dõi negative caching và thay đổi endpoint; retry ngay trong thời gian cache lỗi có thể không tạo truy vấn mới.
-6. Với thao tác có side effects, phải xét **idempotency** và trạng thái request trước khi gửi lại ở tầng HTTP.
+1. Enforce an **end-to-end deadline** for the application operation, not just for TCP connect.
+2. Distinguish **retryable** errors (such as transient resolver timeouts) from errors requiring configuration fixes (such as a wrong hostname).
+3. Use **backoff and jitter** when supported by the client/library to avoid thousands of instances re-querying at the exact same instant.
+4. Set a maximum attempt count and a shared **retry budget**; do not stack multiple uncontrolled retry layers.
+5. Account for negative caching and endpoint changes; retrying immediately during a negative cache window may not even generate a new query.
+6. For operations with side effects, evaluate **idempotency** and request state before retrying at the HTTP layer.
 
-Ví dụ một tác vụ có deadline 2 giây không nên thực hiện mười lần lookup/chờ mạng kéo dài mỗi lần vài giây. Cũng không nên bật retry vô hạn khi authoritative DNS đang lỗi; sự gia tăng query có thể khiến resolver thêm quá tải.
+For example, a task with a 2-second deadline should not perform ten lookups/network waits lasting several seconds each. Nor should infinite retries be enabled when authoritative DNS is failing; the query surge can overload the resolver further.
 
-### 5.3. Failover qua DNS có giới hạn
+### 5.3. Limitations of DNS-Based Failover
 
-Một phương án thay đổi DNS từ IP hỏng sang IP khỏe **không đủ** để đảm bảo failover nhanh:
+Changing DNS from a broken IP to a healthy IP **is not sufficient** to guarantee fast failover:
 
-- DNS cache ở client/recursive resolver có thể giữ record cũ.
-- Một client có thể giữ kết nối lâu dài hoặc chỉ thử IP đầu tiên trong danh sách.
-- Có thể có IPv6 và IPv4 với tình trạng khác nhau.
-- Nếu lỗi xảy ra sau khi TCP/TLS kết nối (ví dụ server trả `500`), DNS thuần túy không biết lỗi ứng dụng.
+- DNS caches at clients or recursive resolvers may still hold the old record.
+- A client may keep long-lived connections open or only try the first IP in the list.
+- IPv6 and IPv4 may have different health states.
+- If errors occur after TCP/TLS connection (for example, the server returns `500`), pure DNS has no visibility into application-level failures.
 
-Cho hệ thống yêu cầu sẵn sàng cao, cân nhắc load balancer với health check, connection timeout phù hợp, pool eviction/reconnect, multiple endpoint strategy hoặc service discovery được thiết kế rõ. DNS là **một phần của failover**, không phải thay thế cơ chế kiểm tra sức khỏe.
+For systems requiring high availability, consider load balancers with health checks, appropriate connection timeouts, pool eviction/reconnect, multi-endpoint strategies, or well-designed service discovery. DNS is **one part of failover**, not a replacement for health checking.
 
-## 6. DNS trong container, Kubernetes và mạng cloud
+## 6. DNS in Containers, Kubernetes, and Cloud Networks
 
-### 6.1. Container thường có cấu hình resolver riêng
+### 6.1. Containers Often Have Separate Resolver Configurations
 
-Ứng dụng chạy trong container có thể thấy cấu hình `/etc/resolv.conf` khác host, hoặc sử dụng DNS stub do runtime cung cấp. Cơ chế NSS/hosts và network namespace cũng có thể khác.
+Applications running in containers may see a different `/etc/resolv.conf` than the host, or use a DNS stub provided by the runtime. NSS/hosts mechanisms and network namespaces may also differ.
 
-Đừng suy luận rằng `dig` trên laptop của người vận hành và `getAllByName` trong container sẽ nhận cùng kết quả. Khi troubleshooting, cần **thử từ đúng process/container/network namespace** hoặc một môi trường có DNS/network policy tương đương.
+Do not infer that `dig` on an operator's laptop and `getAllByName` inside a container will receive the same result. When troubleshooting, **test from the exact process/container/network namespace** or an environment with equivalent DNS and network policies.
 
 ### 6.2. Kubernetes Service DNS
 
-Trong một cluster Kubernetes với cluster domain thường dùng là `cluster.local`, một Service có tên `orders` trong namespace `production` thường có DNS name dạng:
+In a Kubernetes cluster where the commonly used cluster domain is `cluster.local`, a Service named `orders` in the `production` namespace typically has a DNS name of the form:
 
 ```text
 orders.production.svc.cluster.local
 ```
 
-Cluster domain **có thể được cấu hình khác**. Pod thường nhận search domains và `ndots` theo DNS policy/cluster configuration. Ví dụ tên ngắn `orders` có thể được mở rộng lần lượt với các search suffix, làm phát sinh nhiều query trước khi tìm đúng mục tiêu.
+The cluster domain **can be configured differently**. Pods usually receive search domains and `ndots` according to DNS policy/cluster configuration. For example, a short name `orders` may be expanded sequentially across search suffixes, generating multiple queries before reaching the right target.
 
 ```text
-Application trong Pod:
+Application inside Pod:
     orders
        |
     resolver + search domains / ndots
        |
-    CoreDNS hoặc dịch vụ cluster DNS tương ứng
+    CoreDNS or equivalent cluster DNS service
        |
-    Service name → ClusterIP / endpoint theo loại Service
+    Service name → ClusterIP / endpoints per Service type
 ```
 
-Đặc điểm cần chú ý:
+Key characteristics to note:
 
-- **Service ClusterIP** là địa chỉ ảo ổn định theo vòng đời Service; traffic tới Pod/backend do hệ thống cluster routing xử lý. Không phải mỗi request DNS sẽ chọn một Pod trực tiếp.
-- **Headless Service** có cơ chế trả địa chỉ endpoint phù hợp khác ClusterIP Service, hữu ích cho những trường hợp discovery cụ thể.
-- Tên bên ngoài có thể được forward ra DNS resolver upstream theo cấu hình CoreDNS.
-- `dnsPolicy`, `dnsConfig`, search suffixes và `ndots` ảnh hưởng số lượng, thứ tự truy vấn và độ trễ.
-- NetworkPolicy, node routing và cấu hình egress có thể chặn đường tới DNS server hoặc dịch vụ đích.
+- **Service ClusterIP** is a virtual address stable over the Service's lifecycle; traffic to Pods/backends is handled by cluster routing. Not every DNS request picks a Pod directly.
+- **Headless Services** have a mechanism to return endpoint addresses differently from ClusterIP Services, useful for specific discovery scenarios.
+- External names may be forwarded to upstream DNS resolvers according to CoreDNS configuration.
+- `dnsPolicy`, `dnsConfig`, search suffixes, and `ndots` affect query volume, lookup order, and latency.
+- NetworkPolicy, node routing, and egress rules may block paths to DNS servers or target services.
 
-Đối với hệ thống Java, mỗi Pod là một process/JVM có cache và connection pool riêng. Autoscaling khiến số lượng request DNS tăng khi nhiều Pod khởi động đồng thời; nên đo cache hit/miss, hiệu năng resolver và hành vi lúc rollout.
+For Java systems, each Pod is a separate process/JVM with its own cache and connection pool. Autoscaling increases DNS request volume when many Pods start simultaneously; measure cache hit/miss ratios, resolver performance, and rollout behavior.
 
-### 6.3. Private DNS và split-horizon
+### 6.3. Private DNS and Split-Horizon
 
-Một hostname có thể trả IP khác nhau tùy **resolver và mạng nguồn**:
+A single hostname can return different IPs depending on **the resolver and source network**:
 
 ```text
-Trên VPN / mạng doanh nghiệp:
+On VPN / corporate network:
   api.corp.example.test → 10.20.4.12
 
-Ngoài Internet:
-  api.corp.example.test → NXDOMAIN hoặc câu trả lời khác theo chính sách
+On the Internet:
+  api.corp.example.test → NXDOMAIN or another answer per policy
 ```
 
-Mô hình này thường được gọi là **split-horizon/split DNS**. Nó phù hợp với dịch vụ nội bộ nhưng gây khó chẩn đoán nếu ứng dụng dùng resolver ngoài mạng, VPN không đẩy đúng DNS configuration hoặc conditional forwarding bị lỗi.
+This model is commonly called **split-horizon/split DNS**. It suits internal services but complicates diagnostics if an application uses an external resolver, the VPN fails to push the proper DNS configuration, or conditional forwarding is misconfigured.
 
-Không nên kết luận authoritative zone hỏng chỉ vì `dig` qua một resolver công cộng cho kết quả khác DNS nội bộ. Hãy xác minh **view, routing, DNS policy, search domain và môi trường thực hiện truy vấn**.
+Do not conclude an authoritative zone is broken just because `dig` via a public resolver gives a different result than internal DNS. Verify the **view, routing, DNS policy, search domain, and execution environment of the query**.
 
-### 6.4. Cloud DNS và giới hạn bảo mật
+### 6.4. Cloud DNS and Security Boundaries
 
-Cloud VPC/VNet thường cung cấp resolver và private DNS zone với cơ chế truy cập theo mạng, tài khoản hoặc policy của nhà cung cấp. Tuy nhiên:
+Cloud VPCs/VNets typically provide resolvers and private DNS zones with access controls scoped by network, account, or provider policy. However:
 
-- Private DNS name **không tự ngăn truy cập** nếu tài nguyên có public endpoint hoặc route khác.
-- Security group/firewall quy định reachability theo IP/port và trạng thái; DNS chỉ cung cấp thông tin tên/địa chỉ.
-- Một số DNS service do cloud cung cấp được xử lý đặc biệt trong datapath và không bị firewall/security group kiểm soát hệt một server DNS thông thường.
-- Resolver logs/flow logs có độ bao phủ và retention tùy cấu hình, không phải nguồn chứng cứ hoàn chỉnh cho mọi truy vấn.
+- A private DNS name **does not prevent access** if the resource has a public endpoint or another route.
+- Security groups/firewalls govern reachability by IP/port and state; DNS only supplies name/address information.
+- Some cloud-provided DNS services are handled specially in the datapath and are not filtered by firewalls/security groups in the exact same way as an ordinary DNS server.
+- Resolver logs and flow logs have coverage and retention dependent on configuration and are not a complete evidence source for every query.
 
-Để bảo vệ dịch vụ nội bộ phải kết hợp **private routing, ingress policy, service identity, TLS/mTLS, authN/authZ và giám sát**, không chỉ ẩn hostname khỏi DNS public.
+Protecting internal services requires combining **private routing, ingress policy, service identity, TLS/mTLS, authN/authZ, and monitoring**, not merely hiding hostnames from public DNS.
 
-## 7. DNS transport và lựa chọn resolver đáng tin
+## 7. DNS Transport and Choosing a Trusted Resolver
 
-### 7.1. DNS truyền thống dùng UDP và TCP
+### 7.1. Traditional DNS Uses UDP and TCP
 
-DNS thường sử dụng UDP port `53`; TCP port `53` cũng là phần thiết yếu của giao thức, dùng trong nhiều tình huống như trả lời lớn, retry khi truncated và một số tác vụ khác. EDNS(0) hỗ trợ thương lượng những thuộc tính bổ sung, bao gồm thông tin kích thước UDP payload được đề xuất.
+DNS commonly uses UDP port `53`; TCP port `53` is also an essential part of the protocol, used in many situations such as large responses, retries on truncation, and other operations. EDNS(0) supports negotiating additional properties, including advertised UDP payload size.
 
-**Không nên chỉ mở UDP/53 rồi chặn TCP/53 theo mặc định cho mọi resolver**: điều này có thể khiến những query cần TCP thất bại. Ngược lại, mở DNS server của tổ chức cho mọi nguồn Internet có thể tạo rủi ro resolver bị lạm dụng, cần ACL và policy rõ ràng.
+**Do not open only UDP/53 and block TCP/53 by default for all resolvers**: doing so can break queries that require TCP. Conversely, leaving an organization's DNS server open to all Internet sources creates abuse risks and requires explicit ACLs and policies.
 
-### 7.2. DNS-over-TLS và DNS-over-HTTPS
+### 7.2. DNS-over-TLS and DNS-over-HTTPS
 
-| Cơ chế | Đường đi phổ biến | Bảo vệ và giới hạn |
+| Mechanism | Common Path | Protection and Limitations |
 |---|---|---|
-| DNS truyền thống | UDP/TCP `53` | Không tự mã hóa hay xác thực phản hồi giữa stub và resolver. |
-| **DoT** (DNS-over-TLS) | TLS qua TCP `853` theo triển khai thông thường | Bảo vệ kênh tới resolver được xác minh; không tự xác thực tính đúng đắn dữ liệu authoritative. |
-| **DoH** (DNS-over-HTTPS) | HTTPS, thường TCP `443` hoặc QUIC/HTTP/3 nếu hỗ trợ | Bảo vệ kênh tới DNS service; có thể làm quan sát DNS ở firewall/IDS truyền thống khó hơn. |
-| **DoQ** (DNS-over-QUIC) | QUIC theo cơ chế và cổng dịch vụ cấu hình | Một lựa chọn DNS mã hóa khác; khả năng hỗ trợ phụ thuộc client/resolver. |
+| Traditional DNS | UDP/TCP `53` | Does not automatically encrypt or authenticate responses between stub and resolver. |
+| **DoT** (DNS-over-TLS) | TLS over TCP `853` in typical deployments | Protects the channel to a verified resolver; does not itself verify authoritative data correctness. |
+| **DoH** (DNS-over-HTTPS) | HTTPS, typically TCP `443` or QUIC/HTTP/3 if supported | Protects the channel to the DNS service; can make DNS visibility harder for traditional firewalls/IDS. |
+| **DoQ** (DNS-over-QUIC) | QUIC on configured service mechanism and port | Another encrypted DNS option; support depends on client/resolver. |
 
-**Mã hóa kênh DNS** và **xác thực dữ liệu DNS** là hai bài toán khác nhau. DoH/DoT bảo vệ đường truyền từ client đến resolver đã lựa chọn, nhưng resolver vẫn có thể trả dữ liệu do chính sách, lỗi cấu hình hoặc nguồn upstream không đáng tin. DNSSEC giải quyết một khía cạnh khác, được trình bày ở mục sau.
+**Encrypting the DNS channel** and **authenticating DNS data** are two separate problems. DoH/DoT protects transit from the client to the chosen resolver, yet the resolver can still return data shaped by policy, misconfiguration, or untrusted upstream sources. DNSSEC addresses a different dimension, covered in the next section.
 
-### 7.3. Resolver nào thật sự được ứng dụng sử dụng?
+### 7.3. Which Resolver Does the Application Actually Use?
 
-Trình duyệt có thể bật secure DNS riêng; ứng dụng Java có thể dựa vào môi trường name service; container có DNS stub; máy trong VPN có conditional forwarding. Do đó một câu hỏi “DNS của máy là gì?” nên được phân thành:
+A browser may enable its own secure DNS; a Java app may rely on the OS name service; a container has a DNS stub; a VPN host uses conditional forwarding. Thus the question "what is the machine's DNS?" should be broken down into:
 
-1. Resolver **runtime/ứng dụng đang gọi**.
-2. Resolver **OS hoặc container đang cấu hình**.
-3. Upstream resolver/forwarder **thật sự xử lý query**.
-4. Policy DNS hoặc encrypted DNS có thể đổi đường đi.
+1. Which resolver **the runtime/application is calling**.
+2. Which resolver **the OS or container is configured with**.
+3. Which upstream resolver/forwarder **actually processes the query**.
+4. Which DNS policies or encrypted DNS settings may alter the path.
 
-Với DoH/DoT, packet capture ở tầng mạng có thể chỉ thấy kết nối TLS đến resolver, không thấy QNAME. Khi cần quan sát DNS theo chính sách công ty, ưu tiên log từ **resolver quản lý hoặc endpoint được phép**; không giả định có thể đọc tên miền từ ciphertext.
+With DoH/DoT, network-layer packet captures may only see TLS connections to the resolver without seeing the QNAME. When corporate policy requires DNS visibility, prefer logs from **managed resolvers or authorized endpoints**; do not assume domain names can be read from ciphertext.
 
-## 8. DNSSEC, tính toàn vẹn và xác thực endpoint
+## 8. DNSSEC, Integrity, and Endpoint Authentication
 
-**DNSSEC** là cơ chế ký và xác minh dữ liệu DNS để giúp resolver có khả năng kiểm tra tính xác thực nguồn dữ liệu và tính toàn vẹn bản ghi khi chuỗi tin cậy phù hợp. Một **validating recursive resolver** có thể xác minh chữ ký cùng chain of trust từ trust anchor qua zone delegation.
+**DNSSEC** is a mechanism for signing and verifying DNS data so that resolvers can check data origin authentication and record integrity when an appropriate trust chain exists. A **validating recursive resolver** verifies signatures along the chain of trust from a trust anchor through zone delegations.
 
-DNSSEC có thể giúp phát hiện một số phản hồi bị sửa đổi/giả mạo, nhưng:
+DNSSEC can help detect certain modified or forged responses, but:
 
-- **Không mã hóa** DNS query/response; người quan sát đường mạng vẫn có thể thấy tên miền nếu DNS truyền thống không mã hóa.
-- Không xác minh application server có khỏe, được cấp quyền hoặc đang chạy đúng phiên bản.
-- Không thay thế **TLS certificate hostname verification** khi ứng dụng kết nối HTTPS.
-- Không đảm bảo nội dung DNS đúng nghiệp vụ nếu chính authoritative zone bị cấu hình sai hoặc tài khoản quản trị bị chiếm.
-- Validation có thể gây `SERVFAIL` khi chữ ký/chain sai hoặc dữ liệu không thể xác minh theo chính sách; cần điều tra thay vì tự tắt validation.
+- It **does not encrypt** DNS queries/responses; network observers can still see domain names if traditional unencrypted DNS is used.
+- It does not verify that the application server is healthy, authorized, or running the expected version.
+- It does not replace **TLS certificate hostname verification** when an application connects over HTTPS.
+- It does not guarantee DNS content is operationally correct if the authoritative zone itself is misconfigured or an admin account is compromised.
+- Validation can produce `SERVFAIL` when signatures/chains are broken or data cannot be verified per policy; investigate rather than blindly disabling validation.
 
-### 8.1. Ba lớp tin cậy không nên nhầm
+### 8.1. Three Trust Layers Not to Confuse
 
-| Câu hỏi | Cơ chế liên quan | Điều cần biết |
+| Question | Relevant Mechanism | Key Takeaway |
 |---|---|---|
-| Query DNS có bị người trên đường nghe/sửa giữa client và resolver không? | DoH/DoT và kênh tới resolver được xác minh | Bảo vệ kênh, không đủ chứng minh record do authoritative ký. |
-| Dữ liệu DNS có chứng thực được theo chain of trust không? | DNSSEC validating resolver | Xác thực dữ liệu DNS trong phạm vi zone có DNSSEC hợp lệ. |
-| IP được chọn có phục vụ đúng hostname HTTPS không? | TLS certificate, hostname validation, PKI/mTLS | Client phải xác thực endpoint, kể cả DNS trả địa chỉ có vẻ đúng. |
+| Can DNS queries be eavesdropped or altered in transit between client and resolver? | DoH/DoT and a verified channel to the resolver | Protects the channel, not sufficient to prove records were signed by the authority. |
+| Can DNS data be verified along a chain of trust? | DNSSEC validating resolver | Authenticates DNS data within zones that have valid DNSSEC. |
+| Does the chosen IP serve the right HTTPS hostname? | TLS certificate, hostname validation, PKI/mTLS | Clients must authenticate the endpoint, even when DNS returns a plausible address. |
 
-Nếu client nhận một kết quả DNS sai dẫn đến IP của đối tượng giả, **TLS hostname verification** thường là rào cản quan trọng để ngăn kết nối HTTPS thành công tới server không có chứng chỉ phù hợp. Tuy nhiên không nên coi TLS là biện pháp duy nhất trước mọi lỗi routing, DNS hoặc compromise CA/endpoint.
+If a client receives an incorrect DNS result pointing to a rogue IP, **TLS hostname verification** is often a vital barrier preventing a successful HTTPS connection to a server lacking a matching certificate. However, TLS should not be treated as the sole defense against every routing, DNS, or CA/endpoint compromise issue.
 
-## 9. Các mối đe dọa DNS ảnh hưởng trực tiếp đến application
+## 9. DNS Threats Directly Affecting Applications
 
-### 9.1. Spoofing và cache poisoning
+### 9.1. Spoofing and Cache Poisoning
 
-**DNS spoofing** là việc tạo hoặc khiến client nhận phản hồi DNS giả mạo. **Cache poisoning** là làm một resolver/cache lưu dữ liệu sai, khiến nhiều client sau đó được trả IP/record không đáng tin.
+**DNS spoofing** is generating or causing a client to accept forged DNS responses. **Cache poisoning** is causing a resolver/cache to store false data so that subsequent clients receive untrusted IPs/records.
 
-Hậu quả có thể gồm kết nối tới máy chủ giả, chuyển hướng truy cập, ngừng dịch vụ hoặc hỗ trợ hoạt động lừa đảo. Các lớp bảo vệ:
+Consequences can include connecting to rogue servers, traffic redirection, denial of service, or facilitating phishing. Defensive layers:
 
-- Chọn resolver có quản trị, cập nhật bản vá và chính sách an toàn.
-- Sử dụng DNSSEC validation ở nơi phù hợp.
-- Bảo vệ kênh client–resolver khi cần bằng DoH/DoT có xác minh resolver.
-- Giữ **TLS hostname verification** và service authentication; không bỏ xác minh khi lỗi DNS.
-- Giám sát thay đổi bất thường của DNS record, authoritative zone và quyền chỉnh sửa DNS.
+- Choose managed resolvers with timely patches and secure policies.
+- Use DNSSEC validation where appropriate.
+- Protect the client–resolver channel where needed using DoH/DoT with resolver verification.
+- Keep **TLS hostname verification** and service authentication enabled; do not bypass verification on DNS errors.
+- Monitor unusual changes to DNS records, authoritative zones, and DNS edit permissions.
 
-### 9.2. DNS hijacking và thay đổi chính sách resolver
+### 9.2. DNS Hijacking and Resolver Policy Changes
 
-Nếu cấu hình DHCP, VPN, router, container hoặc DNS client bị thay đổi, ứng dụng có thể dùng resolver không dự kiến. Kẻ tấn công hoặc cấu hình lỗi có thể chuyển hướng tên miền tới IP khác.
+If DHCP, VPN, router, container, or DNS client settings are altered, an application may use an unintended resolver. Attackers or misconfigurations can redirect domains to different IPs.
 
-Kiểm tra resolver hiệu lực, DHCP/VPN settings, DNS route, hệ thống identity của người thay đổi cấu hình, log resolver và sự khác nhau giữa môi trường. **Đừng chỉ hỏi một DNS server công cộng rồi kết luận** hệ thống nội bộ bị hijack.
+Check effective resolvers, DHCP/VPN settings, DNS routes, identities of users making config changes, resolver logs, and cross-environment differences. **Do not query a single public DNS server and conclude** that the internal system has been hijacked.
 
-### 9.3. DNS rebinding và SSRF
+### 9.3. DNS Rebinding and SSRF
 
-Một ứng dụng cho phép người dùng nhập URL để server tải nội dung có thể gặp rủi ro **Server-Side Request Forgery (SSRF)**. DNS rebinding làm hostname do đối tượng không tin cậy kiểm soát **thay đổi kết quả resolve theo thời gian**, ví dụ lúc kiểm tra trả public IP, lúc kết nối lại trả private/loopback/link-local IP.
+An application allowing users to supply URLs for the server to fetch can face **Server-Side Request Forgery (SSRF)** risk. DNS rebinding causes a hostname controlled by an untrusted party to **change its resolution result over time**—for example, returning a public IP during validation and a private/loopback/link-local IP at connection time.
 
 ```text
-Ứng dụng nhận URL do người dùng nhập
+Application receives user-supplied URL
         |
         v
-Validate hostname/IP một lần → thấy IP public, cho qua
+Validate hostname/IP once → sees public IP, allows it
         |
         v
-Thư viện HTTP resolve lần nữa → địa chỉ đã thay đổi
+HTTP library resolves again → address has changed
         |
         v
-Kết nối tới một endpoint nội bộ không được phép
+Connects to an unauthorized internal endpoint
 ```
 
-Đây là mô hình rủi ro khái niệm; không yêu cầu dùng payload tấn công. Chỉ kiểm tra hostname bằng biểu thức chuỗi hoặc kiểm tra IP **một lần trước khi kết nối** là chưa đủ.
+This is a conceptual risk model; no attack payloads are required. Checking hostnames with string patterns or validating an IP **once before connecting** is insufficient.
 
-Biện pháp phòng vệ nhiều lớp:
+Defense in depth:
 
-1. **Allowlist URL/hostname/đích** theo nghiệp vụ thay vì nhận URL tùy ý nếu có thể.
-2. Chuẩn hóa và kiểm tra scheme, port, hostname và từng bước **redirect**; không tin đường dẫn chuyển hướng sang vùng nội bộ.
-3. Xác minh tất cả địa chỉ có thể resolve và địa chỉ **thực sự được kết nối**, xử lý IPv4, IPv6 và các dạng biểu diễn đặc biệt.
-4. Thiết kế cơ chế kết nối sao cho kết quả xác minh được **ràng buộc tới endpoint sử dụng**, tránh lỗi time-of-check/time-of-use; vẫn giữ hostname hợp lệ cho TLS SNI/certificate verification.
-5. Áp **egress firewall, proxy policy, network segmentation** và chặn tiếp cận private, loopback, link-local hoặc endpoint nhạy cảm từ workload không có nhu cầu.
-6. Giới hạn quyền của service account và bảo vệ metadata service/cloud credentials theo cơ chế nền tảng.
-7. Ghi log URL đích và quyết định policy ở mức an toàn, không lưu token hoặc nội dung nhạy cảm ngoài nhu cầu.
+1. **Allowlist URLs/hostnames/destinations** by business need rather than accepting arbitrary URLs where possible.
+2. Normalize and validate scheme, port, hostname, and every **redirect** step; do not trust redirect targets pointing to internal ranges.
+3. Validate all resolvable addresses and the address **actually connected to**, handling IPv4, IPv6, and special representations.
+4. Design the connection mechanism so validation is **bound to the used endpoint**, avoiding time-of-check/time-of-use bugs while preserving valid hostnames for TLS SNI/certificate verification.
+5. Enforce **egress firewalls, proxy policies, and network segmentation**, blocking access to private, loopback, link-local, or sensitive endpoints from workloads that do not need them.
+6. Restrict service account permissions and protect metadata services/cloud credentials via platform controls.
+7. Log target URLs and policy decisions safely without storing unnecessary tokens or sensitive contents.
 
-**DNS filtering không thay thế bảo vệ SSRF ở ứng dụng và mạng.** Một đích IP trực tiếp hoặc URL redirect có thể đi vòng kiểm soát tên miền.
+**DNS filtering does not replace application- and network-layer SSRF protection.** A direct IP target or URL redirect can bypass domain-name checks.
 
-### 9.4. DNS tunneling và exfiltration
+### 9.4. DNS Tunneling and Exfiltration
 
-DNS tunneling lạm dụng truy vấn/response DNS để chuyên chở dữ liệu hoặc điều khiển kết nối ngoài mục đích phân giải tên thông thường. NDR/DNS security có thể tìm những tín hiệu như số lượng QNAME dài, nhãn tên có entropy cao, tần suất truy vấn khác thường, nhiều subdomain mới hoặc traffic tới resolver ngoài chính sách.
+DNS tunneling abuses DNS queries/responses to transport data or control channels beyond normal name resolution. NDR/DNS security tools look for signals such as long QNAME counts, high-entropy labels, unusual query rates, many new subdomains, or traffic to unauthorized resolvers.
 
-Những đặc điểm này **không tự chứng minh tấn công**: CDN, telemetry và SDK có thể sinh tên động. Cần đối chiếu owner, ứng dụng phát truy vấn, resolver logs, địa chỉ đích, lịch thay đổi và tài sản liên quan trước khi chặn.
+These traits **do not prove an attack on their own**: CDNs, telemetry, and SDKs can generate dynamic names. Correlate owners, originating applications, resolver logs, destination addresses, change history, and associated assets before blocking.
 
-### 9.5. Dangling DNS và subdomain takeover
+### 9.5. Dangling DNS and Subdomain Takeover
 
-Một record CNAME/A trỏ tới dịch vụ cloud/CDN đã xóa hoặc tài nguyên không còn thuộc tổ chức có thể để lại **dangling DNS configuration**. Trong một số điều kiện của nhà cung cấp, đối tượng khác có thể chiếm tài nguyên đích và phục vụ nội dung dưới hostname đáng tin cậy.
+A CNAME/A record pointing to a deleted cloud/CDN service or a resource no longer owned by the organization can leave a **dangling DNS configuration**. Under certain provider conditions, another party may claim the target resource and serve content under a trusted hostname.
 
-Để phòng vệ, quản lý vòng đời record gắn với tài nguyên cloud, kiểm tra hostname trước khi xóa deployment, giám sát record không còn target hợp lệ và quy trình xác minh quyền sở hữu domain. **Không phải mọi CNAME hỏng đều có thể bị takeover**; điều kiện phụ thuộc dịch vụ và khả năng đăng ký lại tài nguyên.
+To defend against this, tie record lifecycles to cloud resources, audit hostnames before deleting deployments, monitor records lacking valid targets, and enforce domain ownership verification workflows. **Not every broken CNAME is take-overable**; exploitability depends on provider behavior and resource re-registration rules.
 
-## 10. Thiết kế bảo vệ DNS theo nhiều lớp
+## 10. Designing Multi-Layer DNS Defense
 
 ```mermaid
 flowchart TD
-    A["Application / Browser / Container"] --> B["Runtime cache và endpoint policy"]
-    B --> C["OS/cluster resolver được quản lý"]
+    A["Application / Browser / Container"] --> B["Runtime cache and endpoint policy"]
+    B --> C["Managed OS/cluster resolver"]
     C --> D["Recursive resolver: DNSSEC / filtering / logs"]
     D --> E["Authoritative DNS / private zones"]
-    A --> F["Kết nối TCP/TLS/QUIC"]
+    A --> F["TCP/TLS/QUIC connections"]
     F --> G["Ingress/Egress firewall + segmentation"]
-    G --> H["TLS xác minh endpoint + application authorization"]
+    G --> H["TLS endpoint verification + application authorization"]
     C --> I["SIEM/NDR: DNS anomaly + flow correlation"]
     F --> I
 ```
 
-### 10.1. Chính sách resolver và egress
+### 10.1. Resolver and Egress Policies
 
-- Workload nên biết **resolver nào được phép sử dụng**. DNS nội bộ/private zone nên đi đúng resolver/forwarder.
-- Hạn chế truy vấn DNS đến server bất kỳ khi có yêu cầu kiểm soát egress; đồng thời xét DoH/DoT có thể sử dụng port/giao thức khác.
-- Resolver cần giới hạn nguồn được phép hỏi để tránh trở thành **open resolver** hoặc bị lạm dụng.
-- Bật DNSSEC validation hoặc bảo vệ dữ liệu theo khả năng/tình trạng zone và yêu cầu tổ chức.
-- Xây dựng chính sách DNS filtering cho domain độc hại, nhưng có quy trình xử lý false positive, log và ngoại lệ có thời hạn.
-- Không làm hỏng DNS ứng dụng chỉ để siết chặt firewall; các luồng cần thiết như TCP/53, private forwarding và health check phải được xét.
+- Workloads should know **which resolvers are authorized**. Internal/private DNS zones should route to the proper resolvers/forwarders.
+- Restrict DNS queries to arbitrary servers when egress control is required; account for DoH/DoT possibly using other ports/protocols.
+- Resolvers should restrict allowed query sources to avoid becoming an **open resolver** or being abused.
+- Enable DNSSEC validation or data protection according to zone readiness/capabilities and organizational requirements.
+- Build DNS filtering policies for malicious domains with a false-positive handling workflow, logging, and time-bound exceptions.
+- Do not break application DNS just to tighten firewalls; required flows such as TCP/53, private forwarding, and health checks must be accounted for.
 
-### 10.2. Service identity và kết nối đến origin
+### 10.2. Service Identity and Origin Connections
 
-Sau resolution, ứng dụng cần bảo đảm **đúng dịch vụ**, không chỉ đúng IP:
+After resolution, applications must ensure they reach the **right service**, not just the right IP:
 
-- HTTPS: xác minh certificate cho hostname cần kết nối; kiểm tra trust chain và TLS configuration.
-- Dịch vụ nội bộ: cân nhắc mTLS/service identity cho traffic nhạy cảm.
-- Database/API: xác thực và phân quyền ở ứng dụng; không dựa vào việc hostname nằm trong domain nội bộ.
-- Network policy: chỉ cho các kết nối **đã được phê duyệt** giữa app, database, DNS resolver và dịch vụ hạ tầng.
-- Cloud: endpoint và credential được giới hạn theo IAM/identity, không phó mặc cho DNS private name.
+- HTTPS: verify certificates for the target hostname; check trust chains and TLS configuration.
+- Internal services: consider mTLS/service identity for sensitive traffic.
+- Databases/APIs: authenticate and authorize at the application layer; do not rely on a hostname residing in an internal domain.
+- Network policy: permit only **approved** connections between apps, databases, DNS resolvers, and infrastructure services.
+- Cloud: restrict endpoints and credentials via IAM/identity rather than relying on private DNS names.
 
-### 10.3. Ghi log và quyền riêng tư
+### 10.3. Logging and Privacy
 
-DNS queries có thể phản ánh hành vi người dùng, tài sản và các dịch vụ nhạy cảm. Quy trình quan sát nên:
+DNS queries can reflect user behavior, assets, and sensitive services. Observation processes should:
 
-1. Giới hạn nguồn log đúng mục đích an ninh/vận hành.
-2. Ghi timezone, resolver, client identity, QNAME/QTYPE/RCODE và latency theo khả năng sản phẩm.
-3. Phân quyền và mã hóa lưu trữ/log transport; xác định retention.
-4. Tránh ghi trực tiếp token hoặc dữ liệu nhạy cảm trong hostname/URL.
-5. Correlate DNS với flow/endpoint logs nhưng ghi rõ hạn chế do NAT, cache và encrypted DNS.
+1. Scope log sources strictly to security/operational purposes.
+2. Record timezone, resolver, client identity, QNAME/QTYPE/RCODE, and latency as supported by the product.
+3. Enforce access control and encryption for log storage/transport; define retention.
+4. Avoid putting tokens or sensitive data directly inside hostnames/URLs.
+5. Correlate DNS with flow/endpoint logs while documenting limitations from NAT, caching, and encrypted DNS.
 
-Một flow tới IP không luôn ánh xạ một-một với DNS query gần nhất: IP có thể phục vụ nhiều hostname, và cache/hosts file có thể khiến client **không hỏi DNS trong khoảng quan sát**.
+A network flow to an IP does not always map one-to-one with the most recent DNS query: an IP may host multiple hostnames, and caches or hosts files can keep clients from **querying DNS during the observation window**.
 
-## 11. Kiểm tra DNS từ môi trường chạy ứng dụng
+## 11. Checking DNS from the Application Runtime Environment
 
-Các lệnh sau là công cụ quan sát, **không thay thế việc đọc resolver behavior trong process**. Chỉ thực hiện trên hệ thống được phép kiểm tra và thay hostname `.test` bằng tên hoạt động thật trong lab.
+The commands below are observational tools and **do not replace inspecting in-process resolver behavior**. Run only on authorized test systems and replace `.test` hostnames with active names in your lab.
 
 ### 11.1. Linux
 
 ```bash
-# Cấu hình resolver và search domains nhìn thấy ở môi trường hiện tại.
+# Resolver config and search domains visible in the current environment.
 cat /etc/resolv.conf
 
-# Với hệ thống có systemd-resolved:
+# On systems running systemd-resolved:
 resolvectl status
 
-# Tra cứu tên theo cơ chế name service của hệ điều hành (tùy distro/NSS).
+# Look up a name via the OS name service mechanism (depends on distro/NSS).
 getent ahosts api.example.test
 
-# Truy vấn DNS trực tiếp bằng dig, hiển thị response status và TTL.
+# Query DNS directly with dig, displaying response status and TTL.
 dig api.example.test A
 dig api.example.test AAAA
 
-# Truy vấn qua một resolver được chỉ định trong lab;
-# 192.0.2.53 là địa chỉ tài liệu, không dùng ngoài lab đã cấu hình.
+# Query via a designated lab resolver;
+# 192.0.2.53 is a documentation address, do not use outside a configured lab.
 dig @192.0.2.53 api.example.test A
 
-# Buộc dùng TCP khi cần kiểm tra đường DNS qua TCP/53.
+# Force TCP when testing DNS over TCP/53.
 dig +tcp api.example.test A
 ```
 
-`getent` sử dụng cơ chế name service/NSS phù hợp của môi trường, có thể xét `/etc/hosts`; `dig` thường truy vấn DNS trực tiếp theo cấu hình resolver hoặc server chỉ định. Hai lệnh **có thể trả kết quả khác nhau mà không có nghĩa một lệnh sai**.
+`getent` uses the environment's NSS/name service mechanism and may consult `/etc/hosts`; `dig` typically queries DNS directly using configured resolvers or a specified server. Both commands **can return different results without either being wrong**.
 
-Nếu nghi vấn DNSSEC:
+If DNSSEC is suspected:
 
 ```bash
-# Yêu cầu các thông tin DNSSEC có thể được resolver trả theo cấu hình;
-# việc có bản ghi/chỉ số DNSSEC không tự chứng minh ứng dụng đã validation.
+# Request DNSSEC info that the resolver may return per configuration;
+# presence of DNSSEC records/indicators does not prove the app validated them.
 dig +dnssec api.example.test A
 ```
 
-Trường `AD` trong DNS response có ngữ nghĩa liên quan xác thực dữ liệu, nhưng **không nên tin mù quáng một cờ do resolver không tin cậy trả**. Cần biết resolver có thực hiện validation và đường giao tiếp tới nó có được bảo vệ theo mô hình đe dọa hay không.
+The `AD` flag in a DNS response conveys data-authentication semantics, but **should not be blindly trusted when returned by an untrusted resolver**. Know whether the resolver performs validation and whether the path to it is protected under your threat model.
 
 ### 11.2. Windows
 
 ```powershell
-# Tra tên miền theo DNS client của Windows.
+# Look up a domain using the Windows DNS client.
 Resolve-DnsName api.example.test -Type A
 Resolve-DnsName api.example.test -Type AAAA
 
-# Xem cấu hình DNS server của các adapter.
+# View DNS server settings across adapters.
 Get-DnsClientServerAddress
 
-# Kiểm tra định tuyến/kết nối transport riêng sau khi DNS resolution.
+# Test routing/transport connectivity separately after DNS resolution.
 Test-NetConnection api.example.test -Port 443
 ```
 
-`Test-NetConnection` không tách hoàn toàn DNS, TCP và TLS; kết nối TCP đến port `443` thành công **không chứng minh TLS certificate hoặc HTTP thành công**.
+`Test-NetConnection` does not fully isolate DNS, TCP, and TLS; a successful TCP connection to port `443` **does not prove TLS certificate validity or HTTP success**.
 
-### 11.3. Trong Kubernetes
+### 11.3. In Kubernetes
 
 ```bash
-# Xem cấu hình DNS của một Pod đã xác định đúng namespace và tên.
+# Inspect DNS configuration of a Pod with known namespace and name.
 kubectl -n production exec my-app-pod -- cat /etc/resolv.conf
 
-# Nếu image có công cụ name-service:
+# If the image includes name-service utilities:
 kubectl -n production exec my-app-pod -- getent hosts orders.production.svc.cluster.local
 ```
 
-Các lệnh chỉ có tác dụng khi namespace/Pod tồn tại, có quyền `kubectl exec` và image chứa công cụ cần dùng. Một container tối giản có thể không có `sh`, `getent`, `dig` hoặc `nslookup`; không nên tự kết luận Pod không phân giải DNS chỉ vì lệnh không tồn tại.
+These commands only work when the namespace/Pod exists, `kubectl exec` is permitted, and the image contains the required tools. Minimal containers may lack `sh`, `getent`, `dig`, or `nslookup`; do not conclude a Pod cannot resolve DNS simply because a CLI tool is missing.
 
-### 11.4. Packet capture tại đúng điểm
+### 11.4. Packet Capture at the Right Point
 
 ```bash
-# DNS truyền thống trên interface phù hợp.
+# Traditional DNS on the relevant interface.
 sudo tcpdump -ni eth0 -s 0 '(udp port 53 or tcp port 53)'
 
-# Capture vào file để phân tích tương quan thời gian.
+# Capture to a file for timeline correlation.
 sudo tcpdump -ni eth0 -s 0 -w dns-debug.pcap \
   '(udp port 53 or tcp port 53)'
 ```
 
-Chỉ bắt packet tại máy/mạng được phép và bảo vệ file PCAP. Capture DNS/53 **không thấy QNAME của DoH/DoT**; cũng không thấy cache hit bên trong JVM hoặc app. Nếu response bị truncated rồi chuyển sang TCP, filter chỉ `udp port 53` có thể khiến người phân tích bỏ lỡ giao tiếp quan trọng.
+Only capture packets on authorized hosts/networks and protect PCAP files. DNS/53 captures **cannot see DoH/DoT QNAMEs**, nor can they see cache hits inside the JVM or app. If responses are truncated and fall back to TCP, filtering only `udp port 53` can cause analysts to miss critical traffic.
 
-Trong Wireshark, display filter `dns` có thể hiện các packet DNS được nhận diện; đọc transaction ID, question name/type, response code, answer, TTL và thời gian request/response. Không kết luận rằng tên miền đã “resolve thành công trong Java” chỉ vì một packet DNS response được nhìn thấy ở sensor khác.
+In Wireshark, the `dns` display filter shows recognized DNS packets; examine transaction ID, question name/type, response code, answer, TTL, and request/response timestamps. Do not conclude that a domain "resolved successfully in Java" just because a DNS response packet was seen on another sensor.
 
-## 12. Troubleshooting: tìm đúng lớp lỗi trước khi sửa DNS
+## 12. Troubleshooting: Find the Failing Layer Before Editing DNS
 
-### 12.1. Quy trình điều tra
+### 12.1. Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A["Application không truy cập được dịch vụ"] --> B{"Đã biết đúng hostname/URL?"}
-    B -- Không --> C["Kiểm tra cấu hình app, search suffix, endpoint"]
-    B -- Có --> D{"Process trả kết quả resolution?"}
-    D -- Không --> E["Cache, resolver, NXDOMAIN/NODATA/SERVFAIL/timeout"]
-    D -- Có --> F{"IP/IPv6 có đúng phạm vi mong đợi?"}
-    F -- Không --> G["Split DNS, CNAME, stale cache, policy/hijack"]
-    F -- Có --> H{"TCP/UDP connect tới endpoint thành công?"}
-    H -- Không --> I["Route, firewall, listener, NAT, đường về"]
-    H -- Có --> J{"TLS và application thành công?"}
-    J -- Không --> K["Chứng chỉ/SNI, auth, HTTP, backend, timeout"]
-    J -- Có --> L["Đo latency, pool reuse, intermittency và SLO"]
+    A["Application cannot reach service"] --> B{"Is hostname/URL known and correct?"}
+    B -- No --> C["Check app config, search suffixes, endpoint"]
+    B -- Yes --> D{"Does the process get a resolution result?"}
+    D -- No --> E["Cache, resolver, NXDOMAIN/NODATA/SERVFAIL/timeout"]
+    D -- Yes --> F{"Is the IP/IPv6 in the expected range?"}
+    F -- No --> G["Split DNS, CNAME, stale cache, policy/hijack"]
+    F -- Yes --> H{"Does TCP/UDP connect to endpoint succeed?"}
+    H -- No --> I["Route, firewall, listener, NAT, return path"]
+    H -- Yes --> J{"Do TLS and application succeed?"}
+    J -- No --> K["Certificate/SNI, auth, HTTP, backend, timeout"]
+    J -- Yes --> L["Measure latency, pool reuse, intermittency, and SLO"]
 ```
 
-### 12.2. Những tình huống điển hình
+### 12.2. Typical Scenarios
 
-**Tình huống A — `UnknownHostException` ngay sau khi triển khai Service mới**
+**Scenario A — `UnknownHostException` Immediately After Deploying a New Service**
 
-Quan sát: Java báo không phân giải được `orders.production.svc.cluster.local`. CoreDNS vẫn khỏe, nhưng record chưa được tạo khi process khởi chạy. Có thể runtime đã cache lỗi negative hoặc tên/namespace sai.
+Observation: Java reports it cannot resolve `orders.production.svc.cluster.local`. CoreDNS is healthy, but the record had not been created yet when the process started. The runtime may have negatively cached the failure, or the name/namespace is wrong.
 
-Kiểm tra: xác nhận Service/namespace/cluster domain, resolution trực tiếp trong Pod, DNS response, TTL/negative cache và thời gian deployment. **Không sửa firewall ingress của database** khi lỗi vẫn ở bước name resolution.
+Checks: verify Service/namespace/cluster domain, test resolution directly inside the Pod, check DNS responses, TTL/negative cache, and deployment timing. **Do not modify database ingress firewalls** while the failure is still at the name resolution step.
 
-**Tình huống B — DNS authoritative đã đổi IP nhưng ứng dụng tiếp tục gọi IP cũ**
+**Scenario B — Authoritative DNS Changed IP, but Application Keeps Calling the Old IP**
 
-Quan sát: `dig` từ máy quản trị trả IP mới nhưng request của service Java vẫn tới IP cũ.
+Observation: `dig` from an admin workstation returns the new IP, yet Java service requests still hit the old IP.
 
-Kiểm tra: JVM DNS caching, resolver hiệu lực trong container, connection pool và các kết nối TCP đang mở. Nếu HTTP client giữ kết nối lâu, cần thiết kế reconnect/pool lifetime phù hợp thay vì kết luận DNS propagation hỏng.
+Checks: JVM DNS caching, effective resolver inside the container, connection pools, and open TCP sockets. If the HTTP client holds persistent connections, design appropriate reconnect/pool lifetimes rather than blaming broken DNS propagation.
 
-**Tình huống C — `A` hoạt động, `AAAA` trả địa chỉ nhưng IPv6 timeout**
+**Scenario C — `A` Works, `AAAA` Returns an Address, but IPv6 Times Out**
 
-Quan sát: một số client chọn IPv6 và treo; IPv4 hoạt động bình thường.
+Observation: some clients pick IPv6 and hang; IPv4 works normally.
 
-Kiểm tra: DNS AAAA, IPv6 route/firewall, server IPv6 listener, ICMPv6 NDP/PMTU, hành vi chọn địa chỉ/Happy Eyeballs của client. Không xóa `AAAA` tùy tiện nếu ứng dụng cần dual-stack và có thể sửa đường IPv6 đúng cách.
+Checks: DNS AAAA, IPv6 routing/firewall, server IPv6 listener, ICMPv6 NDP/PMTU, client address selection/Happy Eyeballs behavior. Do not casually delete `AAAA` records if the app needs dual-stack and the IPv6 path can be fixed properly.
 
-**Tình huống D — DNS `SERVFAIL` sau khi thay khóa DNSSEC**
+**Scenario D — DNS `SERVFAIL` After DNSSEC Key Rollover**
 
-Quan sát: validating resolver trả `SERVFAIL`, non-validating resolver hoặc authoritative server vẫn có dữ liệu.
+Observation: validating resolvers return `SERVFAIL`, while non-validating resolvers or authoritative servers still have the data.
 
-Giả thuyết: chain of trust, DS/DNSKEY, chữ ký hết hạn hoặc thời gian hệ thống sai. Xem kết quả validation và thay đổi zone/registrar; tránh tắt DNSSEC validation như một giải pháp lâu dài.
+Hypotheses: chain of trust, DS/DNSKEY mismatch, expired signatures, or skewed system clocks. Check validation results and zone/registrar changes; avoid disabling DNSSEC validation as a permanent fix.
 
-**Tình huống E — DNS UDP hoạt động với tên đơn giản, tên có response lớn thất bại**
+**Scenario E — UDP DNS Works for Simple Names, Fails for Large Responses**
 
-Quan sát: lookup trả lời nhỏ được, lookup có DNSSEC records hoặc answer lớn bị timeout; TCP/53 đang bị chặn.
+Observation: small lookups succeed, lookups with DNSSEC records or large answers time out; TCP/53 is blocked.
 
-Giả thuyết: vấn đề EDNS, truncation/TCP fallback hoặc đường truyền/MTU. Kiểm tra response `TC`, `dig +tcp`, firewall cho UDP/TCP `53` và packet hai đầu. Không chỉ tăng timeout vô hạn.
+Hypotheses: EDNS issues, truncation/TCP fallback, or path/MTU issues. Check `TC` responses, `dig +tcp`, firewall rules for UDP/TCP `53`, and captures on both ends. Do not merely raise timeouts indefinitely.
 
-**Tình huống F — DNS nội bộ dùng được trên VPN nhưng hỏng khi kết nối từ container**
+**Scenario F — Internal DNS Works on VPN, Fails Inside Containers**
 
-Quan sát: laptop qua VPN resolve được hostname private, Pod dùng resolver khác trả NXDOMAIN.
+Observation: laptops on VPN resolve private hostnames, while Pods using another resolver get NXDOMAIN.
 
-Kiểm tra: resolver config trong Pod, CoreDNS forwarding, private zone visibility, conditional forwarder, routing VPN/VPC và policy DNS. Tách lỗi **zone view** khỏi lỗi route tới endpoint sau khi resolve.
+Checks: Pod resolver config, CoreDNS forwarding, private zone visibility, conditional forwarders, VPN/VPC routing, and DNS policy. Separate **zone view** issues from routing failures to the endpoint after resolution.
 
-**Tình huống G — NDR thấy ứng dụng đổi resolver và query domain lạ**
+**Scenario G — NDR Sees Application Switching Resolvers and Querying Unfamiliar Domains**
 
-Quan sát: flow logs cho thấy workload chuyển truy vấn DNS tới một resolver ngoài chính sách; query frequency và đích kết nối thay đổi.
+Observation: flow logs show a workload sending DNS queries to an unauthorized resolver; query frequency and target connections change.
 
-Đây là dấu hiệu cần điều tra, **chưa chứng minh DNS tunneling hay compromise**. Xác minh config/deployment, process, owner, DNS logs, egress policy và các thay đổi gần thời điểm sự kiện.
+This is a signal to investigate, **not proof of DNS tunneling or compromise**. Verify config/deployments, processes, owners, DNS logs, egress policies, and recent changes around the event timestamp.
 
-### 12.3. Bảng nhanh theo symptom
+### 12.3. Quick Symptom Reference Table
 
-| Symptom | Lớp nghi vấn | Bằng chứng cần thu |
+| Symptom | Suspected Layer | Evidence to Collect |
 |---|---|---|
-Ứng dụng báo không tìm được hostname | Resolution/cache | App logs, NSS/Java cache behavior, DNS RCODE, search domains. |
-`dig` đúng nhưng Java sai | Nguồn tra cứu/cache khác nhau | Resolver trong process, `/etc/hosts`, JVM cache, thời gian query. |
-DNS trả IP mới nhưng kết nối vẫn IP cũ | Cache/connection pool | Socket đang mở, pool lifetime, runtime cache, TTL. |
-Query chỉ lỗi một số loại record | RR type/policy/UDP size | A/AAAA/CNAME, RCODE, EDNS, TCP fallback. |
-DNS trả IP đúng, `connect` timeout | Mạng/transport | Route, firewall ingress-egress, SYN/ACK hoặc QUIC flow. |
-TCP tốt nhưng certificate mismatch | TLS/hostname | SNI, SAN, trust store, proxy/load balancer. |
-Chỉ lỗi ở Kubernetes | Cluster DNS/network policy | `resolv.conf`, namespace/FQDN, CoreDNS, CNI, Pod identity. |
-Chỉ lỗi ngoài VPN | Split DNS/private network | Resolver/zone view, VPN DNS configuration, private routing. |
-Truy vấn DNS tăng đột biến | Cache miss/negative query/loop/malware | Process, hostname pattern, TTL, resolver logs, release changes. |
+| Application reports hostname not found | Resolution/cache | App logs, NSS/Java cache behavior, DNS RCODE, search domains. |
+| `dig` is right but Java is wrong | Different lookup/cache source | In-process resolver, `/etc/hosts`, JVM cache, query timestamp. |
+| DNS returns new IP, connections hit old IP | Cache/connection pool | Open sockets, pool lifetime, runtime cache, TTL. |
+| Queries fail only for certain record types | RR type/policy/UDP size | A/AAAA/CNAME, RCODE, EDNS, TCP fallback. |
+| DNS returns right IP, `connect` times out | Network/transport | Routes, ingress-egress firewalls, SYN/ACK or QUIC flows. |
+| TCP succeeds, certificate mismatch | TLS/hostname | SNI, SAN, trust store, proxy/load balancer. |
+| Fails only in Kubernetes | Cluster DNS/network policy | `resolv.conf`, namespace/FQDN, CoreDNS, CNI, Pod identity. |
+| Fails only off-VPN | Split DNS/private network | Resolver/zone view, VPN DNS config, private routing. |
+| Sudden spike in DNS queries | Cache misses/negative queries/loops/malware | Process, hostname pattern, TTL, resolver logs, release changes. |
 
-## 13. Observability và SLO cho DNS ở application
+## 13. Observability and SLOs for Application DNS
 
-Nếu DNS là dependency quan trọng, chỉ kiểm tra “resolver đang chạy” là chưa đủ. Ứng dụng cần đo **cả thời gian resolve lẫn thành công của kết nối phía sau**:
+If DNS is a critical dependency, checking only whether "the resolver is running" is insufficient. Applications should measure **both resolution time and downstream connection success**:
 
-| Metric | Câu hỏi | Chú ý |
+| Metric | Question | Notes |
 |---|---|---|
-| DNS lookup attempts | Có bao nhiêu lần ứng dụng thực sự thực hiện lookup? | Cache hit và connection reuse có thể làm số lookup thấp. |
-| DNS latency | Lookup mất bao lâu ở runtime/điểm đo? | Cache hit không phải network DNS latency. |
-| Lookup error rate | Có bao nhiêu lookup thất bại? | Phân loại NXDOMAIN/NODATA/SERVFAIL/timeout khi có dữ liệu. |
-| Positive/negative cache hit | Cache có giúp giảm tải? Có giữ dữ liệu lỗi quá lâu? | Không phải API nào cũng cung cấp trực tiếp counter này. |
-| Resolver saturation | Resolver có quá tải, dropped query hoặc latency cao? | Phân biệt lỗi local với upstream. |
-| Domain/endpoint novelty | Workload có gọi tên/đích mới ngoài kỳ vọng? | Dùng ngữ cảnh deploy/role để tránh false positive. |
-| TCP connect / TLS / HTTP success | Sau resolution dịch vụ có dùng được? | Đây là bước khác DNS; nên có metric riêng. |
-| Stale endpoint usage | Client có tiếp tục gửi tới địa chỉ đã loại bỏ? | Kiểm tra pool, TTL và service discovery. |
+| DNS lookup attempts | How often does the application actually perform lookups? | Cache hits and connection reuse can keep lookup counts low. |
+| DNS latency | How long do lookups take at the runtime/measurement point? | A cache hit is not network DNS latency. |
+| Lookup error rate | How many lookups fail? | Classify NXDOMAIN/NODATA/SERVFAIL/timeout where data permits. |
+| Positive/negative cache hits | Is caching reducing load? Is it holding error data too long? | Not every API exposes these counters directly. |
+| Resolver saturation | Is the resolver overloaded, dropping queries, or showing high latency? | Separate local failures from upstream failures. |
+| Domain/endpoint novelty | Is a workload calling unexpected new names/targets? | Use deploy/role context to reduce false positives. |
+| TCP connect / TLS / HTTP success | After resolution, is the service usable? | This is distinct from DNS and needs separate metrics. |
+| Stale endpoint usage | Are clients still sending traffic to retired addresses? | Check pools, TTL, and service discovery. |
 
-### 13.1. Log tối thiểu cho mỗi lần gọi dịch vụ
+### 13.1. Minimum Logging Per Service Call
 
-Một log có thể lưu (theo chính sách bảo mật):
+A log entry may capture (subject to security policy):
 
 ```text
 timestamp=... environment=prod service=checkout
@@ -761,81 +761,81 @@ lookup_ms=12 address_family=IPv4 resolved_ip=198.51.100.20
 connect_ms=25 tls_result=success http_status=200 request_id=...
 ```
 
-Đây chỉ là **schema gợi ý**, không phải dữ liệu từ một client Java mặc định. Nếu có connection reuse, **không nên ghi `lookup_ms=12` cho mỗi request** như thể luôn có lookup mới; dùng trường “lookup skipped/cache/reused” phù hợp.
+This is only a **suggested schema**, not default output from a Java client. When connection reuse occurs, **do not log `lookup_ms=12` on every request** as if a fresh lookup happened; use an appropriate "lookup skipped/cached/reused" indicator.
 
-Hạn chế lưu IP/hostname nhạy cảm khi không cần, không ghi token/cookie và liên kết log với request ID từ hệ thống tin cậy. Đặt tiêu chí alert theo role, error budget và ảnh hưởng thực tế, thay vì tạo một cảnh báo cho mọi DNS query lẻ.
+Avoid storing sensitive IPs/hostnames unnecessarily, never log tokens or cookies, and correlate logs with trusted request IDs. Define alert criteria by role, error budget, and real impact rather than alerting on every isolated DNS query.
 
-### 13.2. Runbook sự cố DNS
+### 13.2. DNS Incident Runbook
 
-1. Chốt **hostname, environment, process/container, timestamp và loại lỗi** ở application.
-2. Xác định nguồn tên: hosts/service registry/DNS/DoH, search domains và resolver thực tế.
-3. Kiểm tra câu trả lời `A`/`AAAA`, `CNAME` chain, RCODE, TTL, negative cache và split DNS.
-4. So kết quả từ đúng môi trường app với recursive resolver/authoritative data trong phạm vi được phép.
-5. Kiểm tra network path đến resolver bằng UDP/TCP hoặc encrypted DNS phù hợp.
-6. Nếu IP đã được trả, chuyển sang **connect, route, firewall, TLS và application** để không sửa nhầm lớp.
-7. Đối chiếu cache JVM, pool, deployment/failover và xác định liệu app còn dùng endpoint cũ không.
-8. Thử lại sau thay đổi với cả positive/negative test, đo latency và ghi bài học cho runbook.
+1. Confirm **hostname, environment, process/container, timestamp, and error type** in the application.
+2. Identify the name source: hosts/service registry/DNS/DoH, search domains, and actual resolver.
+3. Inspect `A`/`AAAA` answers, `CNAME` chain, RCODE, TTL, negative cache, and split DNS.
+4. Compare results from the app's actual environment with recursive resolvers and authoritative data within authorized scope.
+5. Check the network path to the resolver over UDP/TCP or the applicable encrypted DNS protocol.
+6. If the IP was returned, move to **connect, route, firewall, TLS, and application** so you do not fix the wrong layer.
+7. Cross-check JVM cache, connection pools, deployments/failovers, and verify whether the app is still using an old endpoint.
+8. Retest after changes with both positive and negative cases, measure latency, and document lessons in the runbook.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1: DNS thành công có nghĩa HTTPS an toàn?
+### Exercise 1: Does Successful DNS Mean HTTPS Is Safe?
 
-Ứng dụng resolve `api.example.test` ra `198.51.100.20`, kết nối TCP `443` được, nhưng TLS báo hostname mismatch. Có nên tắt certificate verification?
+An application resolves `api.example.test` to `198.51.100.20` and establishes a TCP `443` connection, but TLS reports a hostname mismatch. Should certificate verification be disabled?
 
-**Gợi ý:** Không. DNS resolution, TCP và TLS là ba bước khác nhau. Kiểm tra hostname trong URL/SNI, SAN của certificate, proxy/vhost và cấu hình endpoint. Bỏ verify làm mất một lớp xác thực máy chủ quan trọng.
+**Hint:** No. DNS resolution, TCP, and TLS are three distinct steps. Check the hostname in the URL/SNI, certificate SANs, proxy/vhost, and endpoint configuration. Disabling verification removes a critical server authentication layer.
 
-### Bài 2: thay đổi TTL nhưng JVM vẫn kết nối IP cũ
+### Exercise 2: TTL Changed, Yet JVM Still Connects to Old IP
 
-Ops hạ DNS TTL xuống 30 giây rồi sửa A record. Sau vài phút, service Java vẫn gửi request tới địa chỉ cũ. Nêu ít nhất ba khả năng.
+Ops lowers DNS TTL to 30 seconds and updates the A record. Several minutes later, a Java service still sends requests to the old address. List at least three possible reasons.
 
-**Gợi ý:** JVM DNS cache cấu hình khác TTL authoritative, recursive resolver còn cache cũ, `HttpClient`/driver giữ connection pool, service discovery cache riêng hoặc ứng dụng dùng resolver/hosts khác.
+**Hint:** JVM DNS cache configured differently from authoritative TTL, recursive resolver still holding cached data, `HttpClient`/driver retaining a connection pool, separate service discovery cache, or the app using a different resolver/hosts entry.
 
-### Bài 3: phân biệt NODATA và NXDOMAIN
+### Exercise 3: Distinguishing NODATA from NXDOMAIN
 
-Query `AAAA` trả `NOERROR` nhưng không có AAAA answer; query `A` trả địa chỉ IPv4. Có thể nói hostname không tồn tại không?
+An `AAAA` query returns `NOERROR` with no AAAA answer; an `A` query returns an IPv4 address. Can we say the hostname does not exist?
 
-**Gợi ý:** Không. Tên có thể tồn tại nhưng không có bản ghi `AAAA` phù hợp; đây khác `NXDOMAIN`. Ứng dụng vẫn có thể dùng IPv4 tùy yêu cầu.
+**Hint:** No. The name can exist without having a matching `AAAA` record; this differs from `NXDOMAIN`. The application may still use IPv4 depending on requirements.
 
-### Bài 4: DoH có thay DNSSEC?
+### Exercise 4: Does DoH Replace DNSSEC?
 
-Application dùng DNS-over-HTTPS tới resolver tin cậy. Điều đó có bảo đảm bản ghi authoritative đã được ký hợp lệ và server HTTPS cuối cùng là đúng không?
+An application uses DNS-over-HTTPS to a trusted resolver. Does that guarantee the authoritative records were validly signed and the final HTTPS server is legitimate?
 
-**Gợi ý:** Không. DoH mã hóa/xác thực đường kết nối tới resolver. DNSSEC (với validating resolver và chain of trust phù hợp) giúp xác thực dữ liệu DNS. TLS certificate verification xác thực endpoint HTTPS.
+**Hint:** No. DoH encrypts/authenticates the channel to the resolver. DNSSEC (with a validating resolver and valid chain of trust) authenticates DNS data. TLS certificate verification authenticates the HTTPS endpoint.
 
-### Bài 5: DNS rebinding trong dịch vụ tải URL
+### Exercise 5: DNS Rebinding in a URL-Fetching Service
 
-Một service nhận URL từ người dùng. Nó resolve hostname một lần để chặn IP private rồi gọi HTTP client với hostname đó. Vì sao vẫn có nguy cơ?
+A service accepts a URL from users. It resolves the hostname once to block private IPs and then passes the hostname to an HTTP client. Why is there still a risk?
 
-**Gợi ý:** Địa chỉ DNS có thể thay đổi giữa kiểm tra và kết nối; redirect có thể đổi đích; IPv6/representation đặc biệt có thể bị bỏ sót. Cần kiểm soát địa chỉ kết nối thực, allowlist theo nghiệp vụ, kiểm tra mọi redirect và chính sách egress ở mạng.
+**Hint:** The DNS address can change between check and connection; redirects can alter the target; IPv6/special representations may be missed. You must control the actual connected address, business allowlist, every redirect, and network egress policy.
 
-### Bài 6: ứng dụng Kubernetes không resolve được tên ngắn
+### Exercise 6: Kubernetes App Cannot Resolve Short Name
 
-Trong namespace `production`, ứng dụng dùng tên ngắn `orders` nhưng Service thực nằm ở namespace `payments`. DNS cluster còn hoạt động. Nên kiểm tra gì?
+In the `production` namespace, an app uses the short name `orders`, while the actual Service lives in the `payments` namespace. Cluster DNS is healthy. What should be checked?
 
-**Gợi ý:** Namespace, search domains, `ndots`, tên Service, cluster domain và FQDN; tên ngắn có thể bị mở rộng theo namespace hiện tại, không mặc định tìm ở namespace khác.
+**Hint:** Namespace, search domains, `ndots`, Service name, cluster domain, and FQDN; short names are expanded with the current namespace and do not search other namespaces by default.
 
-### Bài 7: DNS query ít nhưng traffic HTTP rất cao
+### Exercise 7: Few DNS Queries, Very High HTTP Traffic
 
-NDR chỉ thấy vài truy vấn DNS cho `api.example.test`, trong khi flow logs có hàng nghìn request hoặc lượng byte lớn tới backend. Có phải NDR mất DNS query?
+NDR sees only a handful of DNS queries for `api.example.test`, while flow logs show thousands of requests or large byte volumes to the backend. Is NDR dropping DNS queries?
 
-**Gợi ý:** Chưa chắc. Caching, HTTP keep-alive/HTTP2 multiplexing, hosts/service discovery và việc sensor không nhìn cùng đường có thể giải thích. Cần đối chiếu cache và connection pool, proxy/NAT, telemetry coverage và log ứng dụng.
+**Hint:** Not necessarily. Caching, HTTP keep-alive/HTTP/2 multiplexing, hosts/service discovery, and sensor path coverage can explain this. Check caches and connection pools, proxy/NAT, telemetry coverage, and application logs.
 
-## 15. Checklist cho DNS resolution an toàn và ổn định
+## 15. Checklist for Secure and Reliable DNS Resolution
 
-- [ ] Ứng dụng có hostname dịch vụ và môi trường rõ ràng, không hardcode IP khi cần service discovery/failover.
-- [ ] Đã biết resolver thực tế của runtime/container, search domains và chính sách private/split DNS.
-- [ ] A/AAAA/CNAME/SRV/HTTPS records được dùng đúng theo khả năng ứng dụng; không nhầm CNAME với redirect HTTP.
-- [ ] Các lớp positive/negative DNS cache và connection pool được xét khi thay đổi IP/TTL.
-- [ ] Có deadline, timeout, retry budget và backoff/jitter phù hợp; không retry vô hạn gây quá tải resolver.
-- [ ] Đã tính tới IPv4/IPv6 selection, DNS answer nhiều địa chỉ, health checking và long-lived connections.
-- [ ] Resolver đáng tin, có giới hạn nguồn truy vấn; DNS-over-TLS/HTTPS và DNSSEC được chọn theo đúng mục tiêu bảo vệ.
-- [ ] DNSSEC validation lỗi không bị “sửa” mặc định bằng cách tắt xác minh.
-- [ ] TLS certificate/hostname verification và service auth vẫn hoạt động sau DNS resolution.
-- [ ] Ứng dụng nhận URL từ nguồn không tin cậy có phòng vệ SSRF/rebinding, kiểm tra redirect và egress policy.
-- [ ] Firewall cho luồng DNS hợp lệ cả UDP/TCP/53 hoặc encrypted DNS theo kiến trúc; không vô tình phá private DNS.
-- [ ] Tài nguyên cloud/container/Kubernetes được kiểm tra đúng namespace, resolver, route và policy.
-- [ ] Có DNS logs/flow/EDR/NDR để phát hiện resolver lạ, DNS tunneling và thay đổi dịch vụ không được phép.
-- [ ] Đã đo lookup latency/error, connect/TLS/HTTP success và xác minh failover trên môi trường thích hợp.
-- [ ] Có runbook, chủ sở hữu DNS zone, quyền chỉnh sửa record, kế hoạch rollout/rollback và kiểm toán thay đổi.
+- [ ] Applications use clear service and environment hostnames rather than hardcoded IPs where discovery/failover is needed.
+- [ ] Actual runtime/container resolvers, search domains, and private/split DNS policies are known.
+- [ ] A/AAAA/CNAME/SRV/HTTPS records are used according to application capabilities; CNAME is not confused with HTTP redirect.
+- [ ] Positive/negative DNS caching layers and connection pools are accounted for during IP/TTL changes.
+- [ ] Appropriate deadlines, timeouts, retry budgets, and backoff/jitter exist; no infinite retries that overload resolvers.
+- [ ] IPv4/IPv6 selection, multi-address DNS answers, health checking, and long-lived connections are considered.
+- [ ] Resolvers are trusted and query-source restricted; DNS-over-TLS/HTTPS and DNSSEC are chosen for their specific security goals.
+- [ ] DNSSEC validation errors are not "fixed" by disabling verification by default.
+- [ ] TLS certificate/hostname verification and service auth remain enforced after DNS resolution.
+- [ ] Applications accepting URLs from untrusted sources implement SSRF/rebinding defenses, redirect checks, and egress policies.
+- [ ] Firewalls permit legitimate DNS over both UDP/TCP/53 or encrypted DNS per architecture without accidentally breaking private DNS.
+- [ ] Cloud/container/Kubernetes resources are verified for namespace, resolver, routing, and policy.
+- [ ] DNS logs/flow/EDR/NDR exist to detect rogue resolvers, DNS tunneling, and unauthorized service changes.
+- [ ] Lookup latency/errors and connect/TLS/HTTP success are measured, with failover verified in an appropriate environment.
+- [ ] Runbooks, DNS zone owners, edit permissions, rollout/rollback plans, and change audits are in place.
 
-**Ghi nhớ:** Trong ứng dụng, DNS resolution không chỉ là một packet hỏi tên miền. Đó là chuỗi **lookup → caching → chọn địa chỉ → kết nối → xác thực endpoint → xử lý request**. Thiết kế tốt phải nắm rõ từng điểm có thể thất bại, giới hạn rủi ro từ dữ liệu DNS không tin cậy và phối hợp resolver, firewall, TLS, giám sát, cơ chế retry cùng vòng đời kết nối để xây dựng hệ thống mạng ổn định và an toàn.
+**Key takeaway:** In applications, DNS resolution is not a single domain lookup packet. It is a chain of **lookup → caching → address selection → connection → endpoint verification → request handling**. Good design accounts for every potential failure point, limits exposure to untrusted DNS data, and coordinates resolvers, firewalls, TLS, monitoring, retry policies, and connection lifecycles to build stable, secure network systems.

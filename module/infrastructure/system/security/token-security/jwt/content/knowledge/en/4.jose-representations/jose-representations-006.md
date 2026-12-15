@@ -1,30 +1,30 @@
-# Nhiều chữ ký hoặc nhiều bên nhận trong biểu diễn JSON
+# Multiple Signatures or Multiple Recipients in JSON Representations
 
-## 1. Hai bài toán khác nhau trong JOSE
+## 1. Two Different Problems in JOSE
 
-Trong **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, các biểu diễn JSON của JOSE cho phép một thông điệp có nhiều chữ ký hoặc có nhiều bên nhận. Hai khả năng này giải quyết hai bài toán bảo mật khác nhau:
+In **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, JOSE's JSON representations allow a message to have multiple signatures or multiple recipients. These two capabilities solve two different security problems:
 
-- **Nhiều chữ ký trong JWS JSON General Serialization:** nhiều khóa/người ký cùng xác thực tính toàn vẹn và nguồn gốc của **một payload chung**. Mỗi chữ ký được tạo và xác minh độc lập.
-- **Nhiều bên nhận trong JWE JSON General Serialization:** nhiều recipient được trao khả năng giải mã **một ciphertext chung**. Nội dung được mã hóa một lần; thông tin quản lý khóa được tạo riêng để từng recipient có thể khôi phục Content Encryption Key (CEK).
+- **Multiple signatures in JWS JSON General Serialization:** multiple keys/signers jointly authenticate the integrity and origin of **a single shared payload**. Each signature is created and verified independently.
+- **Multiple recipients in JWE JSON General Serialization:** multiple recipients are granted the ability to decrypt **a single shared ciphertext**. The content is encrypted once; key-management metadata is generated individually so each recipient can recover the Content Encryption Key (CEK).
 
-Vì vậy, không được nhầm:
+Therefore, do not confuse them:
 
-| Câu hỏi | JWS nhiều chữ ký | JWE nhiều recipient |
+| Question | Multi-Signature JWS | Multi-Recipient JWE |
 | --- | --- | --- |
-| Ai tham gia? | Người ký hoặc bên xác thực thông điệp | Người nhận được phép đọc nội dung |
-| Cấu trúc JSON | Mảng `signatures` | Mảng `recipients` |
-| Phần dùng chung | Payload | Protected Header, IV, ciphertext, tag và AAD |
-| Phần riêng từng thành viên | Protected/unprotected header và chữ ký | Header recipient và Encrypted Key |
-| Thao tác lặp | Ký/xác minh riêng từng chữ ký | Quản lý khóa/khôi phục CEK riêng từng recipient |
-| Có tự tạo chính sách ngưỡng không? | Không | Không |
+| Who participates? | Signers or message attestors | Recipients authorized to read the content |
+| JSON structure | `signatures` array | `recipients` array |
+| Shared part | Payload | Protected Header, IV, ciphertext, tag, and AAD |
+| Per-member part | Protected/unprotected header and signature | Recipient header and Encrypted Key |
+| Repeated operation | Sign/verify each signature individually | Manage key/recover CEK per recipient |
+| Automatically creates a threshold policy? | No | No |
 
-Đây là các khả năng của **General JSON Serialization**. JWS Flattened chỉ biểu diễn một chữ ký; JWE Flattened chỉ biểu diễn một recipient. Các dạng Compact cũng chỉ có một chữ ký hoặc một recipient tương ứng.
+These are capabilities of **General JSON Serialization**. JWS Flattened represents only one signature; JWE Flattened represents only one recipient. Compact forms also have only one signature or one recipient respectively.
 
-## 2. JWS General: nhiều chữ ký trên cùng payload
+## 2. JWS General: Multiple Signatures on the Same Payload
 
-### 2.1. Cấu trúc signatures
+### 2.1. The signatures Structure
 
-JWS JSON General Serialization chứa một `payload` chung và mảng `signatures`. Mỗi phần tử của mảng là một chữ ký/MAC riêng:
+JWS JSON General Serialization contains a shared `payload` and a `signatures` array. Each element of the array is a separate signature/MAC:
 
 ```json
 {
@@ -48,41 +48,41 @@ JWS JSON General Serialization chứa một `payload` chung và mảng `signatur
 }
 ```
 
-Các giá trị trong dấu ngoặc nhọn chỉ là placeholder, không phải chữ ký hoặc token có thể xác minh.
+The values in angle brackets are placeholders only, not verifiable signatures or tokens.
 
-Ý nghĩa:
+Meaning:
 
-- `payload` là dữ liệu chung được tất cả chữ ký xác thực.
-- `signatures` là mảng chứa một hoặc nhiều chữ ký.
-- `protected` là protected header riêng của chữ ký đó, được mã hóa UTF-8 rồi base64url.
-- `header` là unprotected header riêng của chữ ký đó, nếu có.
-- `signature` là kết quả chữ ký số hoặc MAC tương ứng.
+- `payload` is the shared data authenticated by all signatures.
+- `signatures` is an array containing one or more signatures.
+- `protected` is the signature's own protected header, UTF-8 encoded then base64url encoded.
+- `header` is the signature's own unprotected header, if present.
+- `signature` is the corresponding digital signature or MAC output.
 
-Mỗi chữ ký có thể sử dụng thuật toán và khóa khác nhau. Ví dụ, bên A có thể dùng RSA-PSS với SHA-256 (`PS256`), còn bên B dùng ECDSA P-256 với SHA-256 (`ES256`). Bên nhận phải xác minh từng chữ ký bằng đúng thuật toán và khóa được chính sách tin cậy cho phép.
+Each signature can use a different algorithm and key. For example, party A may use RSA-PSS with SHA-256 (`PS256`), while party B uses ECDSA P-256 with SHA-256 (`ES256`). The recipient must verify each signature using the exact algorithm and key permitted by trust policy.
 
-**Payload chỉ xuất hiện một lần.** General Serialization không tạo bản payload riêng cho từng người ký, cũng không làm chữ ký sau ký lên chữ ký trước. Mỗi chữ ký độc lập ràng buộc với payload chung và protected header của chính nó.
+**The payload appears only once.** General Serialization does not create separate payload copies per signer, nor does it make a later signature sign an earlier signature. Each signature independently binds to the shared payload and its own protected header.
 
-### 2.2. Signing input của từng chữ ký
+### 2.2. Per-Signature Signing Input
 
-Với JWS thông thường, đặt:
+In standard JWS, let:
 
-- `protected_i`: chuỗi base64url của protected header trong chữ ký thứ *i*.
-- `payload`: chuỗi base64url dùng chung của payload.
+- `protected_i`: the base64url string of the protected header in the *i*-th signature.
+- `payload`: the shared base64url string of the payload.
 
-Signing input của chữ ký thứ *i* là:
+The signing input of the *i*-th signature is:
 
 ```text
 signingInput_i = ASCII(protected_i + "." + payload)
 signature_i = SIGN_OR_MAC(alg_i, key_i, signingInput_i)
 ```
 
-Do protected header có thể khác nhau, **signing input của các chữ ký không nhất thiết giống nhau**, dù payload giống nhau. Bên xác minh phải dùng nguyên protected segment và payload segment nhận được, không parse JSON rồi tuần tự hóa lại trước khi xác minh.
+Because protected headers can differ, **the signing inputs of the signatures are not necessarily identical**, even though the payload is the same. The verifier must use the exact protected segment and payload segment received, without parsing JSON and re-serializing before verification.
 
-Unprotected header của chữ ký không nằm trong signing input. Nếu `kid` đặt trong vùng này, nó chỉ là gợi ý tra cứu; khóa cuối cùng vẫn phải đến từ nguồn tin cậy và phải tương thích với thuật toán được chấp nhận.
+A signature's unprotected header is not included in the signing input. If `kid` is placed in this region, it is only a lookup hint; the final key must still come from a trusted source and must be compatible with an accepted algorithm.
 
-### 2.3. Mỗi chữ ký có thể có chính sách thuật toán riêng
+### 2.3. Each Signature Can Have Its Own Algorithm Policy
 
-Ví dụ hai protected header:
+Example of two protected headers:
 
 ```json
 {
@@ -98,88 +98,88 @@ Ví dụ hai protected header:
 }
 ```
 
-Hai header có thể thuộc hai chữ ký khác nhau trên cùng payload. Việc cho phép nhiều thuật toán không có nghĩa là bên nhận được chấp nhận mọi giá trị `alg` do thông điệp cung cấp. Mỗi thuật toán phải nằm trong allowlist của ngữ cảnh, khóa phải đúng loại và chính sách phải xác định rõ chữ ký nào được công nhận.
+The two headers can belong to two different signatures over the same payload. Allowing multiple algorithms does not mean the recipient may accept any `alg` value supplied by the message. Every algorithm must be in the context's allowlist, the key must match the key type, and policy must clearly specify which signatures are recognized.
 
-Trong profile bảo mật, nên đặt `alg` trong protected header để ràng buộc thuật toán với chữ ký. Dù `alg` nằm trong protected header, bên nhận vẫn phải kiểm tra allowlist; chữ ký hợp lệ không tự cấp quyền sử dụng một thuật toán yếu hoặc không được phép.
+In a security profile, `alg` should be placed in the protected header to bind the algorithm to the signature. Even when `alg` is in the protected header, the recipient must still check the allowlist; a valid signature does not grant permission to use a weak or disallowed algorithm.
 
-## 3. Chính sách chấp nhận nhiều chữ ký
+## 3. Multi-Signature Acceptance Policies
 
-JWS General Serialization chỉ **mang** nhiều chữ ký. Nó không định nghĩa ý nghĩa nghiệp vụ của chúng. Ứng dụng phải xác định chữ ký nào cần hợp lệ và điều kiện nào dẫn tới chấp nhận payload.
+JWS General Serialization merely **carries** multiple signatures. It does not define their business semantics. The application must determine which signatures must be valid and what conditions lead to accepting the payload.
 
-### 3.1. Các kiểu chính sách thường gặp
+### 3.1. Common Policy Types
 
-| Chính sách | Điều kiện chấp nhận | Ví dụ |
+| Policy | Acceptance Condition | Example |
 | --- | --- | --- |
-| **Một chữ ký được tin cậy** | Có ít nhất một chữ ký hợp lệ từ một bên/khóa thuộc tập được phép | Một trong các nhà cung cấp dịch vụ được ủy quyền xác nhận |
-| **Tất cả chữ ký bắt buộc** | Mọi người ký bắt buộc đều có chữ ký hợp lệ | Người lập và người phê duyệt đều phải ký |
-| **Một nhóm chữ ký cụ thể** | Một tập định danh người ký được chỉ định phải xuất hiện và hợp lệ | Đại diện pháp lý và kiểm soát nội bộ |
-| **Ngưỡng N trên M** | Ít nhất N người ký khác nhau trong nhóm M được xác thực | Cần 2 trong 3 thành viên hội đồng |
+| **Single trusted signature** | At least one valid signature from a party/key in an authorized set | Confirmation from one of several authorized service providers |
+| **All signatures required** | Every required signer has a valid signature | Both creator and approver must sign |
+| **Specific group of signatures** | A designated set of signer identities must appear and be valid | Legal representative and internal control |
+| **N-of-M threshold** | At least N distinct signers in a group of M are verified | Requires 2 of 3 board members |
 
-Các chính sách trên là logic ứng dụng đặt trên kết quả xác minh JWS. Mảng `signatures` tự nó không thể biểu diễn rằng “cần 2 trong 3 chữ ký”, cũng không xác định `kid` nào thuộc người có thẩm quyền.
+These policies are application logic layered atop JWS verification results. The `signatures` array by itself cannot express "requires 2 of 3 signatures", nor does it identify which `kid` belongs to an authorized party.
 
-### 3.2. Vì sao nhiều chữ ký không tự tạo chữ ký ngưỡng?
+### 3.2. Why Multiple Signatures Do Not Automatically Create Threshold Signatures
 
-Giả sử một thông điệp có ba chữ ký hợp lệ. JWS cho biết ba phép xác minh tương ứng đều thành công theo khóa/thuật toán đã chọn. JWS không biết:
+Suppose a message has three valid signatures. JWS reports that the three corresponding checks succeeded under the selected keys/algorithms. JWS does not know:
 
-- Ba khóa có thuộc ba cá nhân khác nhau hay không.
-- Một cá nhân có đang sở hữu nhiều khóa hay không.
-- Có chữ ký nào bắt buộc theo quy trình phê duyệt không.
-- Có cần 2/3, 3/3 hay chỉ một chữ ký không.
-- Một chữ ký đã bị thu hồi hoặc người ký không còn quyền phê duyệt hay không.
+- Whether the three keys belong to three distinct individuals.
+- Whether one individual owns multiple keys.
+- Whether any specific signature is mandatory under an approval workflow.
+- Whether 2/3, 3/3, or just one signature is required.
+- Whether a signature has been revoked or a signer no longer has approval authority.
 
-Để triển khai chính sách N-trên-M, hệ thống cần ánh xạ khóa đã xác minh sang danh tính/vai trò tin cậy, loại bỏ việc đếm trùng một người, kiểm tra trạng thái ủy quyền và áp dụng điều kiện ngưỡng riêng. Đây là **quy tắc phê duyệt ở tầng ứng dụng**, không phải tính năng threshold cryptography của JWS.
+To implement an N-of-M policy, the system must map verified keys to trusted identities/roles, deduplicate signers so one person is not counted twice, check authorization status, and apply the threshold rule separately. This is an **application-layer approval rule**, not a threshold cryptography feature of JWS.
 
-### 3.3. Thứ tự và chữ ký trùng lặp
+### 3.3. Ordering and Duplicate Signatures
 
-Không nên dùng vị trí phần tử trong mảng `signatures` để suy ra thứ bậc người ký hoặc mức độ tin cậy. Nếu nghiệp vụ có thứ tự phê duyệt, thứ tự đó phải được ràng buộc trong dữ liệu được ký hoặc trong một quy trình đáng tin cậy khác.
+Do not use array index position in `signatures` to infer signer hierarchy or trust level. If business logic has an approval sequence, that order must be bound within signed data or another trusted workflow.
 
-Tương tự, không nên đếm hai phần tử có cùng `kid` hoặc cùng khóa như hai người ký độc lập. Danh tính người ký phải được xác định từ khóa đã xác minh và nguồn quản lý danh tính/ủy quyền.
+Similarly, do not count two entries with the same `kid` or the same key as two independent signers. Signer identity must be derived from the verified key and identity/authorization management sources.
 
-## 4. Quy trình tạo và xác minh JWS nhiều chữ ký
+## 4. Multi-Signature JWS Creation and Verification Flow
 
-### 4.1. Bên tạo
+### 4.1. Creator
 
-1. Chuẩn bị payload duy nhất và tuần tự hóa thành bytes.
-2. Xác định danh sách người ký/khóa và chính sách thuật toán.
-3. Với từng người ký, tạo protected header riêng, gồm `alg` và các tham số được bảo vệ cần thiết.
-4. Mã hóa protected header và payload bằng base64url.
-5. Tạo signing input riêng cho từng chữ ký.
-6. Ký/MAC bằng khóa tương ứng và tạo phần tử trong mảng `signatures`.
-7. Ghép các phần tử với payload chung thành JWS General JSON.
+1. Prepare a single payload and serialize it into bytes.
+2. Determine the list of signers/keys and algorithm policy.
+3. For each signer, create an individual protected header containing `alg` and required protected parameters.
+4. Base64url-encode the protected header and payload.
+5. Construct a separate signing input for each signature.
+6. Sign/MAC with the corresponding key and create an entry in the `signatures` array.
+7. Combine the entries with the shared payload into JWS General JSON.
 
-### 4.2. Bên nhận
+### 4.2. Recipient
 
-1. Parse JSON nghiêm ngặt; kiểm tra cấu trúc, giới hạn số chữ ký và từ chối tên thành viên JSON trùng lặp.
-2. Lấy payload segment chung và giữ nguyên biểu diễn gốc.
-3. Với mỗi chữ ký, giải mã protected header, kiểm tra tham số trùng giữa protected/unprotected header và xử lý `crit`.
-4. Kiểm tra `alg` có trong allowlist và tương thích với khóa.
-5. Chọn khóa từ tập khóa tin cậy theo issuer/đối tác và `kid` (nếu có).
-6. Tạo signing input từ protected segment của chữ ký đó và payload segment chung.
-7. Xác minh chữ ký/MAC và ghi nhận kết quả cùng danh tính/khóa đã xác thực.
-8. Áp dụng chính sách: tất cả, một chữ ký được phép, nhóm bắt buộc hoặc N-trên-M.
-9. Chỉ chấp nhận payload sau khi chính sách được thỏa mãn.
+1. Parse JSON strictly; check structure, cap the signature count, and reject duplicate JSON member names.
+2. Extract the shared payload segment and preserve its original representation.
+3. For each signature, decode its protected header, check for duplicate parameter names between protected/unprotected headers, and process `crit`.
+4. Verify `alg` is on the allowlist and compatible with the key.
+5. Select the key from the trusted key set for the issuer/partner and `kid` (if present).
+6. Construct the signing input from that signature's protected segment and the shared payload segment.
+7. Verify the signature/MAC and record the result along with the authenticated identity/key.
+8. Apply policy: all, one permitted signature, mandatory group, or N-of-M.
+9. Accept the payload only after the policy is satisfied.
 
 ```mermaid
 flowchart TD
-    A["Nhận JWS General JSON"] --> B["Parse và kiểm tra cấu trúc"]
-    B --> C["Đọc payload chung"]
-    C --> D["Duyệt từng phần tử signatures[]"]
-    D --> E["Đọc protected header của chữ ký i"]
-    E --> F["Kiểm tra alg, crit và khóa tin cậy"]
-    F --> G["Tạo signingInput_i"]
-    G --> H{"Chữ ký i hợp lệ?"}
-    H -->|Có| I["Ghi nhận signer/khóa hợp lệ"]
-    H -->|Không| J["Ghi nhận thất bại"]
-    I --> K{"Còn chữ ký?"}
+    A["Receive JWS General JSON"] --> B["Parse and validate structure"]
+    B --> C["Read shared payload"]
+    C --> D["Iterate over signatures[] entries"]
+    D --> E["Read protected header of signature i"]
+    E --> F["Check alg, crit, and trusted key"]
+    F --> G["Construct signingInput_i"]
+    G --> H{"Signature i valid?"}
+    H -->|Yes| I["Record valid signer/key"]
+    H -->|No| J["Record failure"]
+    I --> K{"More signatures?"}
     J --> K
-    K -->|Có| D
-    K -->|Không| L["Áp dụng chính sách chữ ký"]
-    L --> M{"Chính sách đạt?"}
-    M -->|Không| N["Từ chối payload"]
-    M -->|Có| O["Chấp nhận payload"]
+    K -->|Yes| D
+    K -->|No| L["Apply signature policy"]
+    L --> M{"Policy satisfied?"}
+    M -->|No| N["Reject payload"]
+    M -->|Yes| O["Accept payload"]
 ```
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 function verifyMultiSignatureJws(jws, policy, trustedKeys):
@@ -224,13 +224,13 @@ function verifyMultiSignatureJws(jws, policy, trustedKeys):
     return base64urlDecodeStrict(jws.payload)
 ```
 
-Đây là mã giả khái quát. Việc tra khóa từ unprotected `kid` chỉ được dùng như gợi ý; khóa tìm được phải thuộc nguồn tin cậy đã cấu hình. `acceptanceRule` phải kiểm tra danh tính duy nhất, vai trò, trạng thái ủy quyền và điều kiện chữ ký cụ thể, không chỉ đếm số phần tử có `valid = true`.
+This is high-level pseudocode. Key lookup from an unprotected `kid` must serve only as a hint; the resolved key must belong to a configured trusted source. `acceptanceRule` must verify distinct identities, roles, authorization status, and specific signature conditions, rather than merely counting entries with `valid = true`.
 
-## 5. JWE General: nhiều recipient cùng giải mã một nội dung
+## 5. JWE General: Multiple Recipients Decrypting the Same Content
 
-### 5.1. Cấu trúc recipients
+### 5.1. The recipients Structure
 
-JWE JSON General Serialization có một tập dữ liệu mã hóa dùng chung và mảng `recipients`. Mỗi recipient có phần tử riêng để khôi phục CEK:
+JWE JSON General Serialization has one shared encrypted dataset and a `recipients` array. Each recipient has its own entry to recover the CEK:
 
 ```json
 {
@@ -257,36 +257,36 @@ JWE JSON General Serialization có một tập dữ liệu mã hóa dùng chung 
 }
 ```
 
-Đây là cấu trúc minh họa; giá trị placeholder không thể giải mã. Trong ví dụ, Protected Header chung có thể chứa `enc`, ví dụ `A256GCM`. Mỗi recipient có thuật toán quản lý khóa (`alg`) và `kid` phù hợp với khóa của mình.
+This is an illustrative structure; placeholder values cannot be decrypted. In the example, the shared Protected Header may contain `enc`, such as `A256GCM`. Each recipient has a key management algorithm (`alg`) and `kid` matching its key.
 
-Các thành phần:
+Components:
 
-- `protected`: header được bảo vệ chung cho toàn JWE.
-- `recipients`: danh sách người nhận có quyền khôi phục CEK.
-- `header`: tham số riêng của recipient đang xét.
-- `encrypted_key`: CEK đã được mã hóa/bọc cho recipient đó; nếu thuật toán không dùng Encrypted Key, giá trị là chuỗi rỗng theo quy tắc JWE JSON.
-- `iv`, `ciphertext`, `tag`: một bộ dùng chung cho mọi recipient.
-- `aad`: dữ liệu bổ sung được xác thực nhưng không mã hóa, nếu có.
+- `protected`: shared integrity-protected header for the entire JWE.
+- `recipients`: list of recipients authorized to recover the CEK.
+- `header`: parameters specific to the recipient under consideration.
+- `encrypted_key`: CEK encrypted/wrapped for that recipient; if the algorithm uses no Encrypted Key, the value is an empty string per JWE JSON rules.
+- `iv`, `ciphertext`, `tag`: a single set shared across all recipients.
+- `aad`: additional data that is authenticated but not encrypted, if present.
 
-### 5.2. Mã hóa nội dung một lần, quản lý CEK theo từng recipient
+### 5.2. Encrypt Content Once, Manage CEK Per Recipient
 
-JWE nhiều recipient **không tạo một ciphertext riêng cho từng người nhận**. Bên gửi tạo hoặc thiết lập một CEK dùng để mã hóa plaintext một lần. Sau đó, CEK được phân phối cho từng recipient bằng thuật toán quản lý khóa tương ứng:
+Multi-recipient JWE **does not create a separate ciphertext for each recipient**. The sender generates or establishes a single CEK to encrypt the plaintext once. That CEK is then distributed to each recipient using its respective key management algorithm:
 
-1. Tạo plaintext và CEK.
-2. Chọn một `enc` dùng chung, ví dụ `A256GCM`.
-3. Mã hóa plaintext bằng CEK, IV và AAD, thu được ciphertext và tag.
-4. Với mỗi recipient, sử dụng khóa và `alg` tương ứng để mã hóa/bọc cùng CEK hoặc thiết lập cách khôi phục CEK theo quy tắc thuật toán.
-5. Đưa từng kết quả quản lý khóa vào `encrypted_key` của recipient tương ứng.
-6. Đóng gói một bộ ciphertext/IV/tag cùng toàn bộ phần tử recipient trong General JSON.
+1. Prepare the plaintext and CEK.
+2. Select a shared `enc`, such as `A256GCM`.
+3. Encrypt the plaintext with CEK, IV, and AAD, obtaining ciphertext and tag.
+4. For each recipient, use its key and `alg` to encrypt/wrap the same CEK or establish CEK recovery per the algorithm's rules.
+5. Place each key management output into the corresponding recipient's `encrypted_key`.
+6. Package the single ciphertext/IV/tag set together with all recipient entries in General JSON.
 
 ```mermaid
 flowchart TD
-    P["Plaintext"] --> CEK["CEK dùng chung"]
-    CEK --> ENC["Mã hóa nội dung một lần<br/>bằng enc + IV + AAD"]
+    P["Plaintext"] --> CEK["Shared CEK"]
+    CEK --> ENC["Encrypt content once<br/>with enc + IV + AAD"]
     ENC --> DATA["Ciphertext + IV + Tag"]
-    CEK --> A["Quản lý khóa theo alg A"]
-    CEK --> B["Quản lý khóa theo alg B"]
-    CEK --> C["Quản lý khóa theo alg C"]
+    CEK --> A["Key management per alg A"]
+    CEK --> B["Key management per alg B"]
+    CEK --> C["Key management per alg C"]
     A --> EA["Encrypted Key A"]
     B --> EB["Encrypted Key B"]
     C --> EC["Encrypted Key C"]
@@ -296,186 +296,186 @@ flowchart TD
     EC --> JWE
 ```
 
-Các `alg` có thể khác nhau giữa recipient, nhưng thuật toán mã hóa nội dung `enc` và dữ liệu cần cho thao tác mã hóa nội dung là chung. Cấu hình thuật toán phải bảo đảm mọi recipient có thể khôi phục **cùng CEK**. Chẳng hạn, chế độ thỏa thuận khóa trực tiếp tạo CEK riêng theo từng cặp khóa không thể tùy tiện dùng như thể nó đang phân phối một CEK chung; cần chọn chế độ quản lý khóa phù hợp, như thỏa thuận KEK rồi bọc CEK khi cần nhiều recipient.
+`alg` values can differ among recipients, but the content encryption algorithm `enc` and content encryption inputs are shared. Algorithm configuration must ensure every recipient can recover **the same CEK**. For example, a direct key-agreement mode that derives a separate pairwise CEK per key pair cannot arbitrarily be used as if distributing a single shared CEK; an appropriate key-management mode, such as agreeing on a KEK and wrapping the CEK, must be chosen when multiple recipients are needed.
 
-### 5.3. Một recipient giải mã là đủ
+### 5.3. One Recipient Decrypting Suffices
 
-JWE nhiều recipient mang nghĩa: **mỗi recipient được liệt kê có thể tự mình khôi phục CEK và giải mã cùng nội dung**, nếu sở hữu khóa phù hợp. Bên nhận chỉ cần xử lý một recipient mà mình có quyền truy cập; không cần tất cả recipient cùng tham gia.
+Multi-recipient JWE means: **each listed recipient can independently recover the CEK and decrypt the same content**, provided it holds the appropriate key. A recipient only needs to process one recipient entry it has access to; not all recipients need to participate together.
 
-Vì thế:
+Consequently:
 
-- Thêm recipient mở rộng số bên có thể đọc plaintext.
-- Recipient A không cần recipient B cung cấp khóa hoặc chấp thuận.
-- JWE General không phải cơ chế đồng thuận hay mã hóa ngưỡng.
-- Nếu cần nhiều người cùng phê duyệt trước khi đọc nội dung, phải thiết kế cơ chế kiểm soát bổ sung hoặc dùng giải pháp threshold cryptography/secret sharing phù hợp; chỉ thêm nhiều phần tử vào `recipients` không tạo ra điều kiện N-trên-M.
+- Adding a recipient expands who can read the plaintext.
+- Recipient A does not need Recipient B's key or approval.
+- JWE General is not a consensus or threshold-encryption mechanism.
+- If multiple people must approve before content can be read, additional controls or an appropriate threshold cryptography/secret sharing solution must be designed; merely adding entries to `recipients` does not create an N-of-M condition.
 
-## 6. Quy trình tạo và giải mã JWE nhiều recipient
+## 6. Multi-Recipient JWE Creation and Decryption Flow
 
-### 6.1. Bên gửi
+### 6.1. Sender
 
-1. Xác định danh sách recipient được phép nhận cùng nội dung.
-2. Chọn `enc` và tạo CEK/IV theo yêu cầu thuật toán.
-3. Xây dựng Protected Header và AAD chung.
-4. Mã hóa plaintext một lần để tạo ciphertext và Authentication Tag.
-5. Với từng recipient, chọn `alg` được chính sách cho phép và tương thích khóa; tạo `encrypted_key` tương ứng.
-6. Tạo một phần tử `recipients` cho mỗi recipient.
-7. Kiểm tra header không có tên tham số trùng giữa Protected Header, Shared Unprotected Header và Per-Recipient Header.
-8. Xuất JWE General JSON.
+1. Determine the list of recipients authorized to receive the same content.
+2. Select `enc` and generate CEK/IV per algorithm requirements.
+3. Construct the shared Protected Header and AAD.
+4. Encrypt the plaintext once to produce ciphertext and Authentication Tag.
+5. For each recipient, select a policy-permitted `alg` compatible with its key; generate the corresponding `encrypted_key`.
+6. Create a `recipients` entry for each recipient.
+7. Verify headers contain no duplicate parameter names across Protected Header, Shared Unprotected Header, and Per-Recipient Header.
+8. Output JWE General JSON.
 
-### 6.2. Bên nhận
+### 6.2. Recipient
 
-1. Parse đối tượng JSON nghiêm ngặt và kiểm tra số lượng recipient trong giới hạn.
-2. Xác định recipient của chính mình từ cấu hình/định danh tin cậy; không thử tùy tiện mọi khóa.
-3. Hợp nhất Protected Header, Shared Unprotected Header và header của recipient; từ chối tên tham số trùng.
-4. Kiểm tra `alg`, `enc`, `crit`, `kid` và chính sách khóa.
-5. Dùng khóa riêng/khóa đối xứng phù hợp để khôi phục CEK từ `encrypted_key`, hoặc thực hiện key agreement theo thuật toán.
-6. Tạo lại AAD từ Protected Header và trường `aad` (nếu có).
-7. Giải mã ciphertext và xác minh Authentication Tag.
-8. Chỉ khi tag hợp lệ mới cung cấp plaintext cho tầng xử lý.
+1. Parse the JSON object strictly and check that recipient count is within limits.
+2. Identify one's own recipient entry from trusted configuration/identity; do not blindly try every key.
+3. Merge Protected Header, Shared Unprotected Header, and the recipient's header; reject duplicate parameter names.
+4. Validate `alg`, `enc`, `crit`, `kid`, and key policy.
+5. Use the matching private/symmetric key to recover the CEK from `encrypted_key`, or perform key agreement per the algorithm.
+6. Reconstruct AAD from the Protected Header and `aad` field (if present).
+7. Decrypt the ciphertext and verify the Authentication Tag.
+8. Only when the tag is valid, pass the plaintext to the processing layer.
 
-Nếu recipient không có khóa tương ứng hoặc không thể khôi phục CEK, việc thử recipient đó thất bại; một recipient hợp lệ khác vẫn có thể giải mã cùng JWE. Không được trả plaintext một phần trước khi xác thực tag thành công.
+If a recipient lacks the corresponding key or cannot recover the CEK, attempting that recipient fails; another valid recipient can still decrypt the same JWE. Never return partial plaintext before tag verification succeeds.
 
-## 7. So sánh JWS nhiều chữ ký và JWE nhiều recipient
+## 7. Comparing Multi-Signature JWS and Multi-Recipient JWE
 
-| Thuộc tính | JWS General nhiều chữ ký | JWE General nhiều recipient |
+| Property | Multi-Signature JWS General | Multi-Recipient JWE General |
 | --- | --- | --- |
-| Mục đích | Thu thập nhiều bằng chứng xác thực cho cùng payload | Cấp quyền giải mã cùng nội dung cho nhiều bên |
-| Mảng JSON | `signatures` | `recipients` |
-| Dữ liệu chung | Payload | Protected Header, IV, ciphertext, tag, AAD |
-| Dữ liệu riêng | Protected/unprotected header và signature | Header recipient và encrypted_key |
-| Mỗi thành viên làm gì? | Ký hoặc xác minh payload | Khôi phục CEK và giải mã payload |
-| Thành viên có thể dùng thuật toán khác nhau? | Có, theo chính sách từng chữ ký | Có thể khác `alg`; `enc` vẫn dùng chung |
-| Điều kiện tối thiểu ở tầng giao thức | Từng chữ ký được kiểm tra riêng | Ít nhất một recipient hợp lệ có thể giải mã và xác thực |
-| Tự tạo quorum? | Không | Không |
-| Bảo mật nội dung? | Không; payload JWS không được mã hóa | Có; ciphertext được mã hóa và xác thực |
+| Purpose | Collect multiple authentication proofs for the same payload | Grant decryption access for the same content to multiple parties |
+| JSON array | `signatures` | `recipients` |
+| Shared data | Payload | Protected Header, IV, ciphertext, tag, AAD |
+| Per-member data | Protected/unprotected header and signature | Recipient header and encrypted_key |
+| What does each member do? | Signs or verifies the payload | Recovers CEK and decrypts the payload |
+| Can members use different algorithms? | Yes, per each signature's policy | `alg` can differ; `enc` remains shared |
+| Protocol-level minimum condition | Each signature is checked individually | At least one valid recipient can decrypt and authenticate |
+| Automatically creates a quorum? | No | No |
+| Content confidentiality? | No; JWS payload is not encrypted | Yes; ciphertext is encrypted and authenticated |
 
-Một cách ghi nhớ:
+A helpful mnemonic:
 
-- **JWS nhiều chữ ký:** “Ai đã xác nhận thông điệp này?”
-- **JWE nhiều recipient:** “Những ai có thể đọc thông điệp này?”
+- **Multi-signature JWS:** "Who has attested to this message?"
+- **Multi-recipient JWE:** "Who is able to read this message?"
 
-## 8. Kết hợp chữ ký và nhiều recipient
+## 8. Combining Signatures and Multiple Recipients
 
-Một quy trình JOSE có thể cần cả xác thực nguồn gốc lẫn tính bí mật:
+A JOSE workflow may require both origin authentication and confidentiality:
 
-1. Nội dung được ký bằng JWS để bên nhận có thể xác minh bên ký.
-2. Đối tượng đã ký được mã hóa bằng JWE để chỉ recipient được cấp CEK mới đọc được.
-3. Nếu dùng JWE General, cùng bản mã có thể được cấp cho nhiều recipient; mỗi recipient có một cách khôi phục CEK riêng.
+1. Content is signed with JWS so recipients can verify the signer(s).
+2. The signed object is encrypted with JWE so only recipients provisioned to recover the CEK can read it.
+3. If JWE General is used, the same ciphertext can be delivered to multiple recipients, each with its own mechanism to recover the CEK.
 
-Trong mô hình **Nested JWT** theo RFC 7519, cấu trúc JWT lồng nhau tiêu chuẩn sử dụng JWT bên trong ở dạng Compact, ví dụ JWS Compact được đặt làm plaintext của JWE Compact. Nếu thay lớp JWS bên trong bằng General JWS JSON để mang nhiều chữ ký, đó là một cấu trúc JOSE tổng quát do giao thức ứng dụng quy định, **không còn là biểu diễn JWT Compact tiêu chuẩn theo RFC 7519**.
+In the **Nested JWT** model per RFC 7519, the standard nested JWT structure uses an inner JWT in Compact form, e.g., a JWS Compact token placed as the plaintext of a JWE Compact token. If the inner JWS layer is replaced with General JWS JSON to carry multiple signatures, that becomes a general JOSE structure defined by application protocol, **no longer a standard RFC 7519 JWT Compact representation**.
 
-Đối với nội dung cần nhiều chữ ký và nhiều recipient, có thể thiết kế một envelope JOSE gồm JWS JSON General được JWE JSON General bảo vệ. Giao thức phải quy định rõ thứ tự xử lý, loại nội dung (`cty` nếu dùng), khóa/issuer tin cậy, chính sách chữ ký và recipient. Bên nhận phải giải mã JWE, xác minh từng chữ ký JWS, rồi áp dụng chính sách chấp nhận trước khi sử dụng payload.
+For content requiring both multiple signatures and multiple recipients, a JOSE envelope consisting of JWS JSON General protected by JWE JSON General can be designed. The protocol must explicitly specify processing order, content type (`cty` if used), trusted keys/issuers, signature policy, and recipient policy. The recipient must decrypt the JWE, verify each JWS signature, and then apply the acceptance policy before using the payload.
 
-**Mã hóa không thay thế chữ ký.** Người có khóa công khai mã hóa của recipient có thể tạo JWE mà recipient giải mã được; nếu cần chứng minh nội dung do một issuer cụ thể phát hành, phải xác minh chữ ký hoặc cơ chế xác thực nguồn gốc tương ứng.
+**Encryption does not replace signatures.** Anyone holding the recipient's public encryption key can construct a JWE that the recipient can decrypt; if proving that content was issued by a specific issuer is required, a signature or an appropriate origin-authentication mechanism must be verified.
 
-## 9. Rủi ro và cách kiểm soát
+## 9. Risks and Controls
 
-### 9.1. Đếm phần tử thay vì xác minh danh tính
+### 9.1. Counting entries instead of verifying identities
 
-Kẻ tấn công có thể thêm nhiều chữ ký từ cùng một khóa hoặc các khóa không được tin cậy. Nếu ứng dụng chỉ đếm số phần tử trong `signatures`, nó có thể chấp nhận sai điều kiện phê duyệt.
+An attacker could add multiple signatures from the same key or untrusted keys. If an application merely counts entries in `signatures`, it may falsely satisfy approval requirements.
 
-**Kiểm soát:** ánh xạ khóa đã xác minh sang principal/role tin cậy; đếm người ký duy nhất; kiểm tra quyền và trạng thái ủy quyền tại thời điểm chấp nhận.
+**Control:** map verified keys to trusted principals/roles; count distinct signers; check permissions and authorization status at acceptance time.
 
-### 9.2. Chấp nhận chữ ký bất kỳ
+### 9.2. Accepting an arbitrary signature
 
-Một chữ ký hợp lệ không nhất thiết là chữ ký của người có thẩm quyền. `kid` hoặc `alg` do thông điệp cung cấp không tự xác lập danh tính.
+A valid signature is not necessarily from an authorized party. Message-supplied `kid` or `alg` values do not independently establish identity.
 
-**Kiểm soát:** nguồn khóa phải gắn với issuer/đối tác được cấu hình; thuật toán phải có allowlist; chính sách phải chỉ rõ người ký/nhóm khóa được chấp nhận.
+**Control:** key sources must be tied to configured issuers/partners; algorithms must be allowlisted; policy must explicitly specify accepted signers/key groups.
 
-### 9.3. Coi nhiều recipient là cần nhiều người cùng mở
+### 9.3. Treating multiple recipients as requiring multiple people to open
 
-Trong JWE General, một recipient có thể tự khôi phục CEK và đọc plaintext. Thêm recipient không tạo ra quorum.
+In JWE General, a single recipient can independently recover the CEK and read the plaintext. Adding recipients does not create a quorum.
 
-**Kiểm soát:** chỉ liệt kê người nhận thực sự được phép đọc. Nếu cần nhiều người cùng kiểm soát, dùng cơ chế phê duyệt hoặc mật mã ngưỡng riêng.
+**Control:** list only parties actually permitted to read the content. If multi-party control is required, use separate approval mechanisms or threshold cryptography.
 
-### 9.4. Để lộ nội dung qua recipient ngoài dự kiến
+### 9.4. Exposing content via unintended recipients
 
-Mỗi recipient bổ sung là một bên có thể đọc cùng plaintext. Việc gửi JWE tới danh sách rộng hơn yêu cầu nghiệp vụ có thể làm lộ dữ liệu.
+Every additional recipient is another party able to read the same plaintext. Sending a JWE to a broader list than business rules require can leak data.
 
-**Kiểm soát:** xác thực danh sách recipient trước khi tạo JWE; kiểm tra `kid`, chứng thư và nguồn khóa; giới hạn quyền phân phối CEK.
+**Control:** validate the recipient list before creating the JWE; verify `kid`, certificates, and key sources; restrict CEK distribution rights.
 
-### 9.5. Trộn thuật toán hoặc khóa không tương thích
+### 9.5. Mixing incompatible algorithms or keys
 
-Một JWE nhiều recipient dùng chung CEK và `enc`; nếu cấu hình key management không tương thích, recipient có thể không khôi phục được CEK hoặc hệ thống xử lý sai.
+A multi-recipient JWE shares a single CEK and `enc`; if key management configuration is incompatible, recipients may fail to recover the CEK or the system may mishandle decryption.
 
-**Kiểm soát:** kiểm tra từng `alg` theo khóa và đảm bảo chế độ có thể phân phối cùng CEK tới tất cả recipient. Không tùy tiện trộn direct key agreement với cơ chế bọc CEK.
+**Control:** validate each `alg` against its key and ensure the mode can distribute the same CEK to all recipients. Do not arbitrarily mix direct key agreement with CEK wrapping modes.
 
-### 9.6. Tin header không được bảo vệ
+### 9.6. Trusting unprotected headers
 
-Unprotected header của chữ ký hoặc recipient có thể bị sửa mà không làm chữ ký/tag thất bại. Một `alg`, `kid` hoặc URL không được bảo vệ không thể tự quyết định chính sách khóa.
+Per-signature or per-recipient unprotected headers can be modified without breaking signature/tag verification. An unprotected `alg`, `kid`, or URL cannot unilaterally determine key policy.
 
-**Kiểm soát:** bảo vệ tham số cần bảo vệ khi cấu trúc cho phép; ràng buộc mọi lựa chọn khóa/thuật toán với cấu hình tin cậy; từ chối header trùng tên và tham số critical không được hỗ trợ.
+**Control:** protect parameters that require protection when the structure permits; bind all key/algorithm selections to trusted configuration; reject duplicate header names and unsupported critical parameters.
 
-### 9.7. Không giới hạn kích thước và số lượng
+### 9.7. Unbounded sizes and counts
 
-Mảng `signatures` hoặc `recipients` quá lớn có thể làm tăng chi phí xác minh, thao tác khóa, cấp phát bộ nhớ và thời gian xử lý.
+Excessively large `signatures` or `recipients` arrays can inflate verification costs, key operations, memory allocation, and processing time.
 
-**Kiểm soát:** giới hạn kích thước JSON, payload, số chữ ký, số recipient và tổng công việc mật mã; từ chối cấu trúc sai sớm.
+**Control:** enforce limits on JSON size, payload size, signature count, recipient count, and total cryptographic work; reject malformed structures early.
 
-### 9.8. Hiểu sai khả năng thu hồi recipient
+### 9.8. Misunderstanding recipient revocation
 
-Xóa một recipient khỏi bản JWE đang lưu có thể ngăn recipient đó giải mã **bản JSON đã sửa** nếu họ chưa lưu Encrypted Key/CEK. Tuy nhiên, không thể thu hồi plaintext hoặc CEK mà recipient đã lấy trước đó. Với nội dung mới, nên tạo JWE mới và quản lý khóa/recipient theo vòng đời rõ ràng.
+Removing a recipient from a stored JWE prevents that recipient from decrypting **the modified JSON copy** only if they have not already saved the Encrypted Key/CEK. However, previously extracted plaintext or CEKs cannot be revoked. For new content, create a fresh JWE and manage keys/recipients with clear lifecycles.
 
-**Kiểm soát:** coi việc cấp quyền đọc là quyết định không thể đảo ngược đối với dữ liệu đã giải mã; dùng mã hóa khóa theo phiên bản, thời hạn và quy trình xoay vòng cho các thông điệp tiếp theo.
+**Control:** treat granting read access as irreversible for already-decrypted data; use versioned key encryption, lifetimes, and rotation procedures for subsequent messages.
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-- [ ] Xác định rõ bài toán là nhiều chữ ký xác thực hay nhiều recipient giải mã.
-- [ ] Dùng JWS General khi cần nhiều chữ ký trên cùng payload; dùng JWE General khi cần nhiều recipient cho cùng ciphertext.
-- [ ] Không dùng Flattened hoặc Compact nếu giao thức cần mảng nhiều thành viên.
-- [ ] Với JWS, xác minh từng chữ ký trên đúng protected header và payload gốc.
-- [ ] Ánh xạ khóa đã xác minh sang danh tính/ủy quyền; không đếm trùng người ký.
-- [ ] Định nghĩa rõ chính sách tất cả/một nhóm/N-trên-M chữ ký.
-- [ ] Với JWE, tạo một CEK và mã hóa nội dung một lần; quản lý CEK riêng cho từng recipient.
-- [ ] Đảm bảo mọi recipient có thể khôi phục cùng CEK và dùng chung `enc`.
-- [ ] Chỉ đưa recipient được phép đọc nội dung vào `recipients`.
-- [ ] Không coi nhiều recipient là cơ chế yêu cầu nhiều người cùng phê duyệt hoặc giải mã.
-- [ ] Kiểm tra protected/unprotected header, tên tham số trùng, `crit`, allowlist thuật toán và nguồn khóa.
-- [ ] Chỉ chấp nhận payload sau khi các chữ ký hoặc Authentication Tag cần thiết đã được xác minh.
-- [ ] Giới hạn số chữ ký, số recipient, kích thước payload và tài nguyên xử lý.
-- [ ] Xác định rõ cấu trúc có phải JWT theo RFC 7519 hay chỉ là envelope JOSE tổng quát.
+- [ ] Clearly distinguish whether the problem requires multiple authenticating signatures or multiple decrypting recipients.
+- [ ] Use JWS General when multiple signatures over one payload are needed; use JWE General when multiple recipients for one ciphertext are needed.
+- [ ] Do not use Flattened or Compact if the protocol requires multi-member arrays.
+- [ ] For JWS, verify each signature over its exact protected header and original payload.
+- [ ] Map verified keys to identities/authorizations; do not double-count signers.
+- [ ] Explicitly define all / subset / N-of-M signature policies.
+- [ ] For JWE, generate one CEK and encrypt content once; manage the CEK individually per recipient.
+- [ ] Ensure every recipient can recover the same CEK and shares the same `enc`.
+- [ ] Include only parties authorized to read the content in `recipients`.
+- [ ] Do not treat multiple recipients as requiring multiple parties to jointly approve or decrypt.
+- [ ] Validate protected/unprotected headers, duplicate parameter names, `crit`, algorithm allowlists, and key sources.
+- [ ] Accept the payload only after required signatures or the Authentication Tag have been verified.
+- [ ] Cap signature count, recipient count, payload size, and processing resources.
+- [ ] Explicitly determine whether the structure is an RFC 7519 JWT or a general JOSE envelope.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Trong JWS General Serialization, các chữ ký có cùng payload không?
+**Question 1.** In JWS General Serialization, do the signatures share the same payload?
 
-**Đáp án:** Có. Payload xuất hiện một lần và được dùng chung; mỗi chữ ký có protected header, signing input và giá trị chữ ký riêng.
+**Answer:** Yes. The payload appears once and is shared; each signature has its own protected header, signing input, and signature value.
 
-**Câu 2.** JWS General có tự đảm bảo tất cả chữ ký phải hợp lệ không?
+**Question 2.** Does JWS General automatically guarantee that all signatures must be valid?
 
-**Đáp án:** Không. Ứng dụng phải quy định chữ ký nào bắt buộc và điều kiện chấp nhận payload.
+**Answer:** No. The application must specify which signatures are mandatory and what conditions govern payload acceptance.
 
-**Câu 3.** Ba chữ ký hợp lệ có tự động tương đương ba người phê duyệt không?
+**Question 3.** Do three valid signatures automatically equal three distinct approvers?
 
-**Đáp án:** Không. Cần ánh xạ khóa sang danh tính duy nhất và kiểm tra vai trò/ủy quyền; một người có thể sở hữu nhiều khóa.
+**Answer:** No. Verified keys must be mapped to unique identities and roles/authorizations must be checked; one person could hold multiple keys.
 
-**Câu 4.** Trong JWE General, ciphertext có được mã hóa riêng cho từng recipient không?
+**Question 4.** In JWE General, is the ciphertext encrypted separately for each recipient?
 
-**Đáp án:** Không. Plaintext được mã hóa một lần; ciphertext, IV và tag dùng chung. Encrypted Key/thông tin quản lý CEK được tạo riêng cho mỗi recipient.
+**Answer:** No. Plaintext is encrypted once; ciphertext, IV, and tag are shared. Encrypted Keys / CEK management info are generated individually for each recipient.
 
-**Câu 5.** Một recipient có thể giải mã JWE General mà không cần các recipient khác không?
+**Question 5.** Can one recipient decrypt a JWE General object without the other recipients?
 
-**Đáp án:** Có. Mỗi recipient được cấp khả năng khôi phục CEK có thể tự giải mã và xác thực cùng nội dung.
+**Answer:** Yes. Any recipient provisioned with the ability to recover the CEK can independently decrypt and authenticate the same content.
 
-**Câu 6.** JWE General có thể dùng `alg` khác nhau cho từng recipient không?
+**Question 6.** Can JWE General use different `alg` values for different recipients?
 
-**Đáp án:** Có thể, vì mỗi recipient có thể dùng phương thức quản lý CEK riêng; tuy nhiên `enc` và dữ liệu mã hóa nội dung vẫn dùng chung, và từng cấu hình phải hỗ trợ cùng CEK.
+**Answer:** Yes, because each recipient can use its own CEK management method; however, `enc` and the content encryption data remain shared, and each configuration must support the same CEK.
 
-**Câu 7.** Thêm nhiều recipient có tạo ra cơ chế N-trên-M để giải mã không?
+**Question 7.** Does adding multiple recipients create an N-of-M decryption threshold?
 
-**Đáp án:** Không. Chỉ cần một recipient có thể khôi phục CEK là đủ. Muốn cơ chế ngưỡng phải dùng giải pháp riêng.
+**Answer:** No. Only one recipient able to recover the CEK is needed. Threshold control requires a separate mechanism.
 
-**Câu 8.** Có thể dùng JWS General JSON thay JWT Compact trong giao thức yêu cầu JWT theo RFC 7519 không?
+**Question 8.** Can JWS General JSON be used in place of JWT Compact in a protocol requiring RFC 7519 JWT?
 
-**Đáp án:** Không. JWS General JSON là biểu diễn JWS tổng quát; JWT theo RFC 7519 sử dụng JWS Compact hoặc JWE Compact.
+**Answer:** No. JWS General JSON is a general JWS representation; RFC 7519 JWTs use JWS Compact or JWE Compact.
 
-## 12. Tài liệu chuẩn tham khảo
+## 12. Normative References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS General/Flattened JSON Serialization, mảng `signatures`, signing input và xác minh.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE General/Flattened JSON Serialization, mảng `recipients`, CEK, Encrypted Key và AAD.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa và JWK Set.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán chữ ký/MAC, quản lý khóa và mã hóa nội dung.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, Compact Serialization và Nested JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành an toàn về thuật toán, khóa, loại token và ngữ cảnh xác minh.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS General/Flattened JSON Serialization, `signatures` array, signing input, and verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE General/Flattened JSON Serialization, `recipients` array, CEK, Encrypted Key, and AAD.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWK Set.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): signature/MAC, key management, and content encryption algorithms.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, Compact Serialization, and Nested JWT.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices for algorithms, keys, token types, and verification context.
 
-**Ghi nhớ:** JWS General dùng `signatures[]` để nhiều khóa xác thực cùng payload; JWE General dùng `recipients[]` để nhiều bên có thể khôi phục cùng CEK và đọc cùng ciphertext. Chính sách chữ ký và danh sách người nhận đều phải được ứng dụng kiểm soát. Nhiều chữ ký không tự tạo quorum; nhiều recipient cũng không yêu cầu tất cả cùng tham gia giải mã.
+**Takeaway:** JWS General uses `signatures[]` so multiple keys can authenticate the same payload; JWE General uses `recipients[]` so multiple parties can recover the same CEK and read the same ciphertext. Both signature policy and recipient lists must be controlled by the application. Multiple signatures do not automatically create a quorum; multiple recipients do not require all of them to participate in decryption.

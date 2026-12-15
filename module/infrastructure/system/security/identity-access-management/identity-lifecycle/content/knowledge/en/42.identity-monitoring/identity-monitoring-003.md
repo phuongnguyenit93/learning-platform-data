@@ -1,153 +1,153 @@
-# Privilege anomaly trong Identity monitoring: Phát hiện và xử lý bất thường về đặc quyền trong IAM
+# Privilege Anomaly in Identity Monitoring: Detecting and Handling Privilege Anomalies in IAM
 
-**Privilege anomaly** (*bất thường về đặc quyền*) là một trạng thái hoặc hành vi liên quan đến **quyền truy cập có mức nhạy cảm cao** không phù hợp với quyền đã được phê duyệt, nhiệm vụ hiện tại, chính sách hoặc mẫu sử dụng có căn cứ của một danh tính. Bất thường có thể xuất hiện **khi cấp quyền, kích hoạt quyền, sử dụng quyền, thay đổi chính sách hoặc thu hồi quyền**. Mục tiêu của identity monitoring không chỉ là phát hiện một người vừa thực hiện hành động admin, mà là trả lời **quyền đó đến từ đâu, có hợp lệ vào đúng thời điểm không, phạm vi thực tế là gì, có tạo đường leo thang đặc quyền không và cần phản ứng thế nào**.
+A **privilege anomaly** is a state or behavior involving **high-sensitivity access permissions** that is inconsistent with an identity's approved permissions, current duties, policy, or legitimate usage patterns. Anomalies can arise **when granting permissions, activating permissions, using permissions, modifying policies, or revoking permissions**. The goal of identity monitoring is not merely to detect that someone just performed an admin action, but to answer **where that permission came from, whether it was valid at that exact time, what its actual scope is, whether it creates a privilege escalation path, and how to respond**.
 
-Ví dụ, Bình chuyển từ Finance Maker sang Audit Reviewer vào lúc 09:00. IdP đã gỡ group `payment-maker` nhưng ứng dụng tài chính vẫn giữ một **direct role assignment** cho phép Bình tạo giao dịch. Đến 09:15, Bình gọi API tạo thanh toán bằng token cũ. Đây là hai dấu hiệu khác nhau: **quyền tồn dư sau Mover** (*residual privilege*) và **việc sử dụng quyền không còn phù hợp** (*privileged use anomaly*). Nếu SIEM chỉ nhìn log đăng nhập và thấy MFA thành công, nó có thể bỏ sót cả hai.
+For example, Binh transfers from Finance Maker to Audit Reviewer at 09:00. The IdP removed the `payment-maker` group, yet the finance application retains a **direct role assignment** allowing Binh to create transactions. At 09:15, Binh calls the payment creation API with an old token. These are two distinct signals: **residual privilege after Mover** (*residual privilege*) and **inappropriate use of a privilege** (*privileged use anomaly*). If the SIEM only checks login logs and sees successful MFA, it can miss both.
 
-Một ví dụ khác: service principal dùng bởi CI/CD được cấp quyền `iam.roles.update` trên toàn cloud account, dù pipeline chỉ cần triển khai một ứng dụng. Không có người đăng nhập lạ hay thất bại MFA; bất thường xuất hiện tại **quan hệ principal–permission–resource**, chứ không phải địa chỉ IP. Đây cũng là privilege anomaly.
+Another example: a service principal used by CI/CD is granted `iam.roles.update` across the entire cloud account, even though the pipeline only needs to deploy one application. There is no strange human login or MFA failure; the anomaly lies in the **principal–permission–resource relationship**, not an IP address. This is also a privilege anomaly.
 
-Bài thuộc chương **Identity monitoring** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Module nghiên cứu quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi vai trò thay đổi; kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** nhằm giảm quyền truy cập tồn dư. Privilege anomaly là chủ đề giám sát nối trực tiếp **lifecycle intent, trạng thái quyền tại đích, phiên/token và hành động được API thực thi**.
+This lesson belongs to the **Identity monitoring** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. The module studies **Joiner–Mover–Leaver (JML)** identity lifecycle management, from verification, account creation, and permission provisioning to review and revocation when roles change; connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing** to reduce residual access. Privilege anomaly is a monitoring topic that directly bridges **lifecycle intent, target permission state, sessions/tokens, and API-enforced actions**.
 
-Sau bài học, bạn có thể phân biệt các kiểu bất thường đặc quyền; xây dựng nguồn dữ liệu và baseline; thiết kế rule phát hiện cấp admin ngoài chuẩn, privilege escalation, SoD conflict, quyền còn sau Mover/Leaver, JIT quá hạn và service identity bị mở rộng quyền; hiểu hạn chế của risk scoring và UEBA; thực hiện triage, containment, revoke và xác minh hiệu lực; đồng thời thiết kế audit, KPI, ma trận kiểm thử và quy trình vận hành có thể giải trình.
+After this lesson, you will be able to distinguish types of privilege anomalies; build data sources and baselines; design rules to detect out-of-band admin grants, privilege escalation, SoD conflicts, post-Mover/Leaver residual rights, expired JIT access, and over-privileged service identities; understand limitations of risk scoring and UEBA; perform triage, containment, revocation, and effectiveness verification; and design accountable audits, KPIs, test matrices, and operational procedures.
 
-> **Nguyên tắc:** “Bất thường” không đồng nghĩa “đã bị tấn công”. Một grant admin có thể được phê duyệt trong incident, còn một grant nhìn bình thường có thể là đường leo thang nghiêm trọng. Phải đánh giá **nguồn cấp quyền, nhiệm vụ, phạm vi, thời điểm, chủ thể, đường kế thừa và bằng chứng hành động**, rồi mới đưa ra kết luận hoặc biện pháp phản ứng.
+> **Principle:** "Anomalous" does not equate to "compromised." An admin grant may be approved during an incident, while a seemingly normal grant can be a serious escalation path. Evaluate **grant source, duties, scope, timing, subject, inheritance paths, and action evidence** before drawing conclusions or responding.
 
-## 1. Privilege anomaly thực sự là gì?
+## 1. What Actually Is a Privilege Anomaly?
 
-Trong IAM, **privilege** không chỉ là role tên `admin`. Đó có thể là khả năng:
-- Đọc, sửa hoặc xóa dữ liệu nhạy cảm.
-- Tạo/sửa user, group, role và authorization policy.
-- Đọc hoặc rotate credential và secret.
-- Tự cấp quyền, sửa trust policy hoặc assume một role mạnh hơn.
-- Thực hiện giao dịch tài chính có ảnh hưởng.
-- Thay đổi cấu hình production, backup hoặc audit.
-- Kích hoạt JIT/PAM/break-glass.
-- Truy cập resource vượt tenant, project hoặc môi trường được giao.
+In IAM, **privilege** is not just a role named `admin`. It can be the capability to:
+- Read, modify, or delete sensitive data.
+- Create/modify users, groups, roles, and authorization policies.
+- Read or rotate credentials and secrets.
+- Self-grant permissions, modify trust policies, or assume a stronger role.
+- Execute high-impact financial transactions.
+- Modify production, backup, or audit configurations.
+- Activate JIT/PAM/break-glass.
+- Access resources beyond assigned tenants, projects, or environments.
 
-Một anomaly có thể là:
+An anomaly can be:
 
-1. **Quyền được cấp bất thường:** role/permission mới rộng hơn nhu cầu hoặc không có approval.
-2. **Đường quyền bất thường:** group inheritance, trust, delegation hoặc resource policy mở đường truy cập ngoài baseline.
-3. **Kích hoạt quyền bất thường:** JIT role được active ngoài ticket, thời hạn hoặc thiết bị cho phép.
-4. **Sử dụng quyền bất thường:** account hợp lệ thực hiện action nhạy cảm không khớp nhiệm vụ, thời điểm hoặc đối tượng.
-5. **Quyền tồn dư:** entitlement phải thu hồi theo JML hoặc decommission nhưng vẫn effective.
-6. **Tự nâng quyền:** một principal dùng quyền hiện có để tạo quyền mới cho chính mình hoặc principal có thể điều khiển.
-7. **Vi phạm SoD:** một actor có thể hoặc đã thực hiện những bước cần độc lập.
-8. **Bất thường của workload:** service principal/CI bot được cấp hoặc sử dụng quyền ngoài purpose.
+1. **Anomalously granted permission:** a new role/permission broader than needed or lacking approval.
+2. **Anomalous permission path:** group inheritance, trust, delegation, or resource policy opening access outside baseline.
+3. **Anomalous permission activation:** a JIT role activated outside allowed tickets, durations, or devices.
+4. **Anomalous permission usage:** a valid account performing sensitive actions inconsistent with duties, timing, or target objects.
+5. **Residual permission:** an entitlement required to be revoked under JML or decommission that remains effective.
+6. **Self-escalation:** a principal using existing permissions to grant new permissions to itself or a principal it controls.
+7. **SoD violation:** a single actor can or did perform steps requiring independence.
+8. **Workload anomaly:** a service principal/CI bot granted or using permissions outside its purpose.
 
-### 1.1. Không có “role admin” vẫn có thể có đặc quyền
+### 1.1. Privilege Can Exist Without an "Admin Role"
 
-| Ví dụ | Vì sao là quyền nhạy cảm? |
-| --- | --- |
-| `billing.refund.create` | Có thể ảnh hưởng dòng tiền |
-| `users.password.reset` | Có thể dẫn đến takeover account |
-| `groups.members.add` | Có thể giúp đạt quyền khác qua group |
-| `secrets.read` | Có thể lấy credential của hệ thống |
-| `iam.policy.attach` | Có thể tự mở rộng khả năng truy cập |
-| `audit.logs.delete` | Có thể che giấu hoạt động |
-| `backups.delete` | Có thể phá khả năng khôi phục |
-| `cloud.role.assume` | Có thể tới resource khác thông qua trust |
-| `database.schema.alter` | Có thể gây mất dữ liệu hoặc làm sai logic |
-| `payments.approve` | Có thể hoàn tất nghiệp vụ nhạy cảm |
+| Example | Why Is It a Sensitive Permission? |
+|---|---|
+| `billing.refund.create` | Can impact cash flow |
+| `users.password.reset` | Can lead to account takeover |
+| `groups.members.add` | Can gain other permissions via groups |
+| `secrets.read` | Can retrieve system credentials |
+| `iam.policy.attach` | Can expand one's own access capabilities |
+| `audit.logs.delete` | Can conceal activity |
+| `backups.delete` | Can destroy recovery capability |
+| `cloud.role.assume` | Can reach other resources via trust |
+| `database.schema.alter` | Can cause data loss or alter logic |
+| `payments.approve` | Can finalize sensitive business operations |
 
-Phân loại privilege dựa vào **khả năng thực tế, resource scope, effect và các đường kế thừa**, không chỉ tìm chuỗi `admin` trong tên role.
+Classify privileges based on **actual capability, resource scope, effect, and inheritance paths**, not merely searching for the string `admin` in role names.
 
-## 2. Năm lớp cần giám sát: Desired, Assigned, Effective, Activated và Used
+## 2. Five Layers to Monitor: Desired, Assigned, Effective, Activated, and Used
 
-| Lớp | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Desired** | Theo HR, service catalog, policy và approval, quyền nào nên tồn tại? | Bình là `audit-reader` |
-| **Assigned/Observed** | Target hiện đang gán role, group, ACL, key/trust nào? | SaaS còn `payment-maker` |
-| **Effective** | Trong ngữ cảnh cụ thể, hệ thống thực sự có thể Permit action gì? | API còn cho `payment.create` |
-| **Activated** | Quyền đủ điều kiện có đang được kích hoạt trong phiên/JIT không? | Admin role active tới 10:00 |
-| **Used** | Chủ thể đã gọi action gì và nghiệp vụ có commit không? | Tạo giao dịch lúc 09:15 |
+| Layer | Question | Example |
+|---|---|---|
+| **Desired** | Per HR, service catalog, policy, and approvals, what permissions should exist? | Binh is `audit-reader` |
+| **Assigned/Observed** | What roles, groups, ACLs, keys/trusts are currently assigned at the target? | SaaS still holds `payment-maker` |
+| **Effective** | In a specific context, what actions can the system actually Permit? | API still allows `payment.create` |
+| **Activated** | Are eligible permissions currently activated in a session/JIT? | Admin role active until 10:00 |
+| **Used** | What actions did the subject invoke, and did the business action commit? | Created transaction at 09:15 |
 
 **Desired ≠ Assigned ≠ Effective ≠ Activated ≠ Used.**
 
-Một role được gán có thể bị policy Deny; một role đã revoke có thể còn trong token cũ; một permission effective có thể chưa bao giờ được dùng. Giám sát đặc quyền phải biết mình đang nói về **quyền sở hữu, khả năng sử dụng hay hành động thực hiện**.
+An assigned role may be blocked by a Deny policy; a revoked role may linger in an old token; an effective permission may never have been used. Privilege monitoring must know whether it is referring to **ownership of rights, ability to use, or executed actions**.
 
-### 2.1. Ví dụ hậu quả của việc đánh đồng
+### 2.1. Examples of Conflating Layers
 
-- IAM phát `REVOKE_REQUESTED` nhưng target trả timeout: không được báo `VERIFIED_REVOKED`.
-- PAM session kết thúc nhưng direct admin grant ngoài PAM còn tồn tại: không được kết luận toàn bộ admin access đã hết.
-- Audit chỉ thấy một API Permit nhưng transaction fail: chưa thể nói giao dịch đã hoàn tất.
-- Không thấy admin action trong 90 ngày: không chứng minh role admin không tồn tại.
-- Đã bỏ user khỏi IdP group nhưng SaaS direct assignment còn: vẫn có quyền ngoài đường IdP.
+- IAM emits `REVOKE_REQUESTED` yet target times out: do not report `VERIFIED_REVOKED`.
+- PAM session ends yet direct admin grants outside PAM remain: do not conclude all admin access is gone.
+- Audit shows only an API Permit yet the transaction failed: cannot claim the transaction completed.
+- No admin actions seen in 90 days: does not prove no admin role exists.
+- User removed from IdP group yet SaaS direct assignment remains: access persists outside the IdP path.
 
-## 3. Phân loại privilege anomaly theo nguồn và hành vi
+## 3. Classifying Privilege Anomalies by Source and Behavior
 
-| Loại | Dấu hiệu | Rủi ro chính |
-| --- | --- | --- |
-| **Unexpected grant** | Một role/permission mới không có request hoặc IaC được duyệt | Cấp quyền ngoài chuẩn |
-| **Excessive scope** | Read-only job có `tenant.admin` | Blast radius lớn |
-| **Privilege escalation** | Principal thay policy, group hoặc role để tăng quyền | Chiếm quyền điều khiển |
-| **Self-grant / self-approval** | Người yêu cầu tự duyệt quyền admin của mình | Vi phạm thẩm quyền |
-| **Role chaining** | Assume một role qua trust hoặc delegation bất thường | Đi vòng qua kiểm soát trực tiếp |
-| **Residual entitlement** | Mover/Leaver vẫn còn direct grant, token hoặc session | Quyền tồn dư |
-| **Privilege creep** | Quyền tích lũy qua nhiều nhiệm vụ và dự án | Vượt nhu cầu hiện tại |
-| **SoD conflict** | Một subject vừa tạo vừa duyệt cùng nghiệp vụ | Thiếu độc lập |
-| **Unusual privileged use** | Admin API ngoài tác vụ hoặc change window | Misuse/compromise cần điều tra |
-| **Break-glass misuse** | Emergency role dùng hằng ngày | Né kiểm soát thông thường |
-| **Expired JIT still usable** | JIT hết hạn nhưng target/API vẫn Permit | Thu hồi chưa hiệu lực |
-| **Shadow admin** | Local/cloud/SaaS admin ngoài inventory | Khó rà soát và thu hồi |
-| **Dormant admin activated** | Privileged account lâu không dùng bỗng hoạt động | Có thể misuse, cũng có thể DR |
-| **Privileged service key** | API key/workload identity có quyền IAM vượt mục đích | Rủi ro NHI |
-| **Audit-control tampering** | Admin sửa logging, retention hoặc policy cảnh báo | Che giấu hoặc làm giảm quan sát |
-| **Unexpected delegation** | Cấp quyền quản trị cho external identity | Mở rộng trust boundary |
+| Type | Indicator | Primary Risk |
+|---|---|---|
+| **Unexpected grant** | New role/permission without an approved request or IaC | Out-of-band provisioning |
+| **Excessive scope** | Read-only job holds `tenant.admin` | Large blast radius |
+| **Privilege escalation** | Principal edits policy, group, or role to gain power | Control takeover |
+| **Self-grant / self-approval** | Requester self-approves their own admin access | Authority violation |
+| **Role chaining** | Assuming another role via trust or unusual delegation | Bypassing direct controls |
+| **Residual entitlement** | Mover/Leaver retains direct grants, tokens, or sessions | Residual privilege |
+| **Privilege creep** | Permissions accumulated across multiple roles and projects | Exceeds current need |
+| **SoD conflict** | One subject can both create and approve the same workflow | Lack of independence |
+| **Unusual privileged use** | Admin API outside task or change window | Misuse/compromise to investigate |
+| **Break-glass misuse** | Emergency role used routinely | Bypassing normal controls |
+| **Expired JIT still usable** | JIT expired yet target/API still returns Permit | Revocation not effective |
+| **Shadow admin** | Local/cloud/SaaS admin outside inventory | Hard to review and revoke |
+| **Dormant admin activated** | Long-unused privileged account suddenly active | May be misuse or DR |
+| **Privileged service key** | API key/workload identity has IAM rights beyond purpose | NHI risk |
+| **Audit-control tampering** | Admin alters logging, retention, or alert policies | Hiding tracks or blinding monitoring |
+| **Unexpected delegation** | Administrative rights granted to external identity | Expanding trust boundary |
 
-### 3.1. Bất thường cấu hình và bất thường hành vi
+### 3.1. Configuration Anomalies vs Behavioral Anomalies
 
-**Configuration anomaly** là grant/trust/role quá rộng dù chưa sử dụng. **Behavioral anomaly** là cách dùng quyền lệch mẫu. Cả hai cần dữ liệu khác nhau:
-- Cấu hình: target IAM snapshot, role/ACL/trust, policy version, baseline.
-- Hành vi: API/PAM/OS/DB audit, session, action, resource, outcome, time.
-- Kết hợp: ai được cấp gì, lúc nào, và có hành động nào sau grant.
+A **configuration anomaly** is an overly broad grant/trust/role even if unused. A **behavioral anomaly** is usage deviating from patterns. Both need different data:
+- Configuration: target IAM snapshots, roles/ACLs/trusts, policy versions, baselines.
+- Behavior: API/PAM/OS/DB audits, sessions, actions, resources, outcomes, timestamps.
+- Combined: who was granted what, when, and what actions followed the grant.
 
-Chỉ dùng SIEM login logs không đủ phát hiện **quyền mạnh chưa bị sử dụng**. Chỉ quét IAM config không đủ phát hiện **hành động đã xảy ra**.
+SIEM login logs alone cannot detect **unused powerful permissions**. IAM config scans alone cannot detect **actions that already happened**.
 
-## 4. Privilege được định nghĩa theo tác động và phạm vi
+## 4. Privilege Defined by Impact and Scope
 
-Có thể phân tầng quyền theo **mức ảnh hưởng**:
+Permissions can be tiered by **impact level**:
 
-| Tier tham khảo | Quyền mẫu | Tình huống |
-| --- | --- | --- |
-| **Routine** | Đọc dashboard nội bộ đã duyệt | Nhiệm vụ thường ngày |
-| **Sensitive read** | Xem dữ liệu cá nhân hoặc tài chính | Need-to-know, audit |
-| **Sensitive write** | Sửa hồ sơ nhân viên, hóa đơn | Object authorization |
-| **Privileged operator** | Deploy/restart production service | Change control |
-| **Security admin** | Sửa IAM policy, reset MFA, rotate secret | Kiểm soát chặt và SoD |
-| **Recovery/root** | Khôi phục IdP, tenant admin, xóa backup | Quyền rất cao, break-glass |
-| **Indirect privileged** | Có thể sửa CI job để lấy cloud admin token | Quyền gián tiếp qua dependency |
+| Reference Tier | Sample Permissions | Context |
+|---|---|---|
+| **Routine** | Read approved internal dashboards | Daily duties |
+| **Sensitive read** | View personal or financial data | Need-to-know, audit |
+| **Sensitive write** | Edit employee records, invoices | Object authorization |
+| **Privileged operator** | Deploy/restart production services | Change control |
+| **Security admin** | Edit IAM policy, reset MFA, rotate secrets | Strict controls and SoD |
+| **Recovery/root** | Recover IdP, tenant admin, delete backups | Very high privilege, break-glass |
+| **Indirect privileged** | Can edit CI job to obtain cloud admin token | Indirect privilege via dependency |
 
-Đây chỉ là **mô hình ví dụ**; tổ chức cần đánh giá capability thật. Đặc biệt, một permission **đổi policy hoặc tạo token** có thể mạnh hơn nhiều thao tác dữ liệu trực tiếp.
+This is only an **illustrative model**; organizations must evaluate actual capabilities. Notably, a permission to **edit policies or mint tokens** can be stronger than many direct data operations.
 
-### 4.1. Scope làm thay đổi mức rủi ro
+### 4.1. Scope Changes Risk Level
 
-`reports.read` trên một tenant khác `reports.read` trên toàn tổ chức. `role.admin` ở staging khác `role.admin` ở production. Một permission có thể “nhỏ” theo tên nhưng **lớn theo số resource**.
+`reports.read` on one tenant differs from `reports.read` organization-wide. `role.admin` in staging differs from `role.admin` in production. A permission that sounds "small" by name can be **massive by resource count**.
 
-### 4.2. Blast radius
+### 4.2. Blast Radius
 
-Khi phân loại anomaly, xét:
-- Bao nhiêu tenant/project/resource bị ảnh hưởng?
-- Có quyền sửa authorization, audit hoặc credential không?
-- Có thể di chuyển từ environment này sang environment khác?
-- Có đường truy cập tới dữ liệu/khôi phục production?
-- Là human, service, shared account hay third-party principal?
-- Có thể tạo thêm principal hoặc key mới không?
+When classifying an anomaly, evaluate:
+- How many tenants/projects/resources are affected?
+- Can it modify authorization, auditing, or credentials?
+- Can it pivot from one environment to another?
+- Is there a path to production data or recovery?
+- Is it a human, service, shared account, or third-party principal?
+- Can it create additional principals or new keys?
 
-## 5. Quan hệ quyền là một đồ thị, không phải một danh sách role phẳng
+## 5. Permission Relationships Form a Graph, Not a Flat Role List
 
-Một subject có thể nhận quyền qua:
+A subject can receive permissions via:
 - Direct assignment.
 - Group membership, nested groups.
 - Role hierarchy.
-- Resource policy hoặc ACL.
-- Trust relationship/assume-role.
-- Application permissions và OAuth scopes.
-- Database role/ownership.
+- Resource policies or ACLs.
+- Trust relationships/assume-role.
+- Application permissions and OAuth scopes.
+- Database roles/ownership.
 - Kubernetes RoleBinding/ClusterRoleBinding.
 - PAM/JIT activation.
-- Delegation hoặc service-account impersonation.
-- CI/CD service connection và quyền sửa pipeline.
+- Delegation or service-account impersonation.
+- CI/CD service connections and pipeline edit rights.
 
 ```mermaid
 flowchart LR
@@ -164,135 +164,135 @@ flowchart LR
     BASE[Approved policy + purpose] -->|expected rights| P
 ```
 
-Một privilege anomaly có thể ẩn trong **đường nối**, ví dụ user chỉ có quyền sửa membership của một group, nhưng group đó có role admin. Nếu dashboard chỉ đếm direct admin assignments, đường tăng quyền này có thể bị bỏ sót.
+A privilege anomaly can hide in **edges**—for example, a user only has permission to edit membership of a group, yet that group holds an admin role. If dashboards count only direct admin assignments, this escalation path goes unseen.
 
-### 5.1. Direct privilege vs indirect privilege
+### 5.1. Direct Privilege vs Indirect Privilege
 
-| Đường quyền | Bằng chứng cần |
-| --- | --- |
-| Role admin gán trực tiếp | Grant ID, scope, approver |
-| Group được gán admin | Membership history + role assignment |
-| Có thể assume cloud role | Trust policy, allowed principals, conditions |
-| Có thể sửa CI workflow để dùng prod token | Repo permissions, workflow trust, CI environment policy |
-| Có thể thay role mapping IGA | Policy edit privilege và deployment controls |
-| Có thể đọc vault credential admin | Secret path access, key/lease lifecycle |
-| Có thể quản lý service account có quyền cao | Impersonation/act-as policy, target bindings |
+| Permission Path | Evidence Needed |
+|---|---|
+| Directly assigned admin role | Grant ID, scope, approver |
+| Group assigned admin | Membership history + role assignment |
+| Can assume cloud role | Trust policy, allowed principals, conditions |
+| Can edit CI workflow to use prod token | Repo permissions, workflow trust, CI environment policy |
+| Can alter IGA role mappings | Policy edit privilege and deployment controls |
+| Can read admin vault credentials | Secret path access, key/lease lifecycle |
+| Can manage high-privilege service account | Impersonation/act-as policy, target bindings |
 
-**Không đồng nhất “chưa có admin role trực tiếp” với “không thể đạt đặc quyền admin”.** Để đánh giá các đường gián tiếp cần phân tích quan hệ quyền và trust.
+**Do not equate "no direct admin role" with "cannot reach admin privilege."** Evaluating indirect paths requires analyzing permission relationships and trust.
 
-## 6. Baseline đặc quyền: So với cái gì là “bất thường”?
+## 6. Privilege Baselines: "Anomalous" Compared to What?
 
-Một baseline có thể lấy từ:
-1. **Role catalog và least-privilege policy** đã duyệt.
-2. **Access request/approval** có scope và expiry.
-3. **HR JML status** và vai trò hiện hành.
-4. **Service catalog/workload purpose** cho non-human identities.
-5. **IaC/GitOps desired state** với version và approval.
-6. **Target IAM snapshot** cho quyền đang tồn tại.
-7. **Historical usage** đã xác minh để đánh giá hành vi.
-8. **Peer group** có nhiệm vụ tương đồng, nhưng không nên coi số đông luôn đúng.
+A baseline can come from:
+1. Approved **role catalog and least-privilege policies**.
+2. **Access requests/approvals** with scope and expiry.
+3. **HR JML status** and current duties.
+4. **Service catalog/workload purpose** for non-human identities.
+5. **IaC/GitOps desired state** with versions and approvals.
+6. **Target IAM snapshots** for existing permissions.
+7. Verified **historical usage** to evaluate behavior.
+8. **Peer groups** with similar duties, without assuming the majority is always right.
 9. **PAM/JIT eligibility/activation rules**.
-10. **Business SoD policy** và object-level constraints.
+10. **Business SoD policies** and object-level constraints.
 
-### 6.1. Baseline policy và baseline hành vi khác nhau
+### 6.1. Policy Baselines Differ from Behavioral Baselines
 
-| Baseline | Câu hỏi | Hạn chế |
-| --- | --- | --- |
-| **Normative/policy** | Theo thẩm quyền, subject *được phép* có quyền gì? | Cần cập nhật đúng vai trò và nghiệp vụ |
-| **Observed state** | Hiện target thực sự cấp quyền gì? | Có thể đã chứa quyền sai |
-| **Behavioral** | Subject thường làm gì? | Thường xuyên làm sai không biến thành đúng |
-| **Peer-group** | Những chủ thể cùng công việc có pattern gì? | Peer group có thể sai hoặc không phù hợp |
-| **Risk/context** | Ở thời điểm này, action nhạy cảm tới mức nào? | Tín hiệu có thể thiếu/sai/stale |
+| Baseline | Question | Limitation |
+|---|---|---|
+| **Normative/policy** | By authority, what permissions is the subject *allowed* to hold? | Must stay updated with roles and business changes |
+| **Observed state** | What permissions does the target actually grant now? | May already contain wrong grants |
+| **Behavioral** | What does the subject usually do? | Doing something wrongly often does not make it right |
+| **Peer-group** | What pattern do peers in the same job have? | Peer group itself may be over-privileged or ill-matched |
+| **Risk/context** | At this moment, how sensitive is the action? | Signals can be missing/wrong/stale |
 
-**Không học “normal” chỉ từ dữ liệu từng được Permit**. Nếu một account admin ngoài chuẩn hoạt động mỗi ngày, behavior baseline sẽ coi thường xuyên, nhưng policy baseline vẫn phát hiện quyền bất hợp lệ.
+**Do not learn "normal" solely from previously Permitted traffic.** If an out-of-policy admin account operates daily, a behavioral baseline treats it as normal, whereas a policy baseline still flags the unauthorized right.
 
-### 6.2. Thời hạn và scope của baseline
+### 6.2. Baseline Validity Windows and Scope
 
-Bản ghi baseline cần:
+A baseline record requires:
 - Version.
-- Owner/phê duyệt.
-- Valid-from/valid-to hoặc effectiveAt.
-- Môi trường, tenant/resource.
+- Owner/approver.
+- Valid-from/valid-to or effectiveAt.
+- Environment, tenant/resource.
 - User/workload category.
-- Mức rủi ro và quyền ngoại lệ có hạn.
-- Source và confidence.
+- Risk tier and time-bound exceptions.
+- Source and confidence.
 
-Một baseline cũ trước Mover không được dùng để giữ role cũ sau khi HR event có hiệu lực.
+An old baseline from before a Mover must not be used to retain old roles after the HR event takes effect.
 
-## 7. Nguồn dữ liệu cần thu thập
+## 7. Data Sources to Collect
 
-| Nguồn | Tín hiệu về đặc quyền | Lỗ hổng thường gặp |
-| --- | --- | --- |
-| **HRIS/lifecycle registry** | Joiner, Mover, Leaver, owner status | Không mô tả trực tiếp grant tại target |
-| **IdP/directory** | Group/role changes, MFA, sign-in sessions | Không thấy local/direct SaaS grants |
-| **IGA/access requests** | Approved entitlements, reviewer decisions | Desired không phải effective |
-| **SCIM/provisioning** | Create/update/disable, target response | 202 Accepted không phải đã áp |
-| **Cloud IAM** | Role bindings, trust, policy changes, assume-role | Cross-account delegation phức tạp |
+| Source | Privilege Signals | Common Blind Spots |
+|---|---|---|
+| **HRIS/lifecycle registry** | Joiner, Mover, Leaver, owner status | Does not directly describe target grants |
+| **IdP/directory** | Group/role changes, MFA, sign-in sessions | Misses local/direct SaaS grants |
+| **IGA/access requests** | Approved entitlements, reviewer decisions | Desired is not effective |
+| **SCIM/provisioning** | Create/update/disable, target responses | 202 Accepted is not applied |
+| **Cloud IAM** | Role bindings, trusts, policy changes, assume-role | Complex cross-account delegation |
 | **Kubernetes** | RoleBinding, ClusterRoleBinding, SA access | Ephemeral tokens, namespaces |
-| **Database/OS** | Privileged user/role, sudo, DDL | Audit coverage có thể thiếu |
-| **PAM/JIT** | Activation, session, expiry, checkout | Direct grants ngoài PAM vẫn còn |
-| **Secrets manager/PKI** | Key/cert issuance, read, rotate, revoke | Secret metadata không chứng minh usage |
-| **CI/CD** | Pipeline permissions, service connections, deploy runs | Code/approval lineage có thể thiếu |
-| **API gateway/app PEP** | Privileged action Permit/Deny, resource ID | Không thấy endpoint bypass |
-| **SIEM/UEBA** | Correlation, behavior anomaly | Chỉ thấy những nguồn đã ingest |
-| **Service/CMDB catalog** | Workload purpose/owner/decommission | Có thể stale hoặc không bao phủ manual principals |
-| **Policy/IaC repository** | Desired grants, rule version, change approval | Không thấy manual drift nếu không readback |
+| **Database/OS** | Privileged users/roles, sudo, DDL | Audit coverage may be missing |
+| **PAM/JIT** | Activation, sessions, expiry, checkout | Direct grants outside PAM remain |
+| **Secrets manager/PKI** | Key/cert issuance, reads, rotations, revokes | Secret metadata does not prove usage |
+| **CI/CD** | Pipeline permissions, service connections, deploy runs | Code/approval lineage may be missing |
+| **API gateway/app PEP** | Privileged action Permit/Deny, resource ID | Misses endpoint bypasses |
+| **SIEM/UEBA** | Correlation, behavioral anomalies | Sees only ingested sources |
+| **Service/CMDB catalog** | Workload purpose/owner/decommission | Can be stale or miss manual principals |
+| **Policy/IaC repository** | Desired grants, rule versions, change approvals | Misses manual drift without readback |
 
-### 7.1. Coverage là một thuộc tính bắt buộc
+### 7.1. Coverage Is a Mandatory Attribute
 
-Một detection engine báo `NO_ANOMALY` nhưng chưa quét một cloud account hoặc mất SCIM logs thì không thể tuyên bố toàn hệ thống an toàn.
+A detection engine reporting `NO_ANOMALY` while skipping a cloud account or missing SCIM logs cannot claim the entire system is safe.
 
-Cần ghi:
-- Những tenant/account/project/cluster/app đã quét.
+Record:
+- Which tenants/accounts/projects/clusters/apps were scanned.
 - Connector permissions/last successful scan.
 - Log ingestion lag.
-- Event types không được nguồn hỗ trợ.
-- Khoảng mất dữ liệu.
-- Trạng thái completeness: `COMPLETE`, `PARTIAL`, `UNKNOWN`.
+- Event types unsupported by the source.
+- Data gap windows.
+- Completeness state: `COMPLETE`, `PARTIAL`, `UNKNOWN`.
 
-**Không thấy grant không đồng nghĩa grant không tồn tại** khi nguồn không được đọc đầy đủ.
+**Seeing no grant does not mean no grant exists** when the source is not fully read.
 
-## 8. Chuẩn hóa dữ liệu đặc quyền thành entitlement graph
+## 8. Normalizing Privilege Data into an Entitlement Graph
 
-Để phát hiện bất thường xuyên hệ thống, cần tách các thực thể:
+To detect cross-system anomalies, separate these entities:
 
-| Thực thể | Trường quan trọng |
-| --- | --- |
+| Entity | Key Fields |
+|---|---|
 | **Identity** | Canonical ID, human/service, lifecycle status |
 | **Native account** | Provider, tenant, immutable native ID |
 | **Workload** | Service ID, environment, owner, purpose |
 | **Role/permission** | Action, resource type, effect |
 | **Grant** | Direct/inherited, source, approval, scope, expiry |
-| **Group/trust edge** | Membership, assume-role, delegation, condition |
+| **Group/trust edge** | Membership, assume-role, delegation, conditions |
 | **Credential/session** | Key/token/session reference, validity/state |
 | **Privileged action** | Request ID, actor, resource, result |
 | **Policy** | Version, effective date, SoD constraints |
 | **Finding** | Anomaly type, evidence, confidence, owner, status |
 
-### 8.1. Canonical identity không dựa vào displayName
+### 8.1. Canonical Identity Must Not Rely on displayName
 
-`admin-prod` có thể trùng giữa nhiều tenants. Một Kubernetes ServiceAccount bị xóa/tạo lại cùng tên có native UID khác. Tên người/email cũng có thể đổi.
+`admin-prod` can collide across multiple tenants. A Kubernetes ServiceAccount deleted and recreated with the same name has a different native UID. Human names/emails can also change.
 
-Phải gắn:
+Bind:
 - Native immutable ID.
 - Security boundary (tenant/account/cluster).
 - Canonical identity/workload ID.
-- Historical mapping theo effective interval.
+- Historical mapping by effective interval.
 
-Nếu mapping chưa chắc chắn, đánh dấu `MAPPING_AMBIGUOUS`; không tự đổ hành vi của hai principals vào cùng một người.
+If mapping is uncertain, mark `MAPPING_AMBIGUOUS`; do not attribute the behavior of two principals to the same person.
 
-### 8.2. Một quyền có thể có nhiều đường cấp
+### 8.2. A Single Permission Can Have Multiple Grant Paths
 
-Giả sử `reports.write` tồn tại qua:
+Suppose `reports.write` exists through:
 - Approved baseline role.
-- JIT role đang active.
-- Direct SaaS grant ngoài IaC.
+- Active JIT role.
+- Direct SaaS grant outside IaC.
 
-Thu hồi JIT không đồng nghĩa permission mất hiệu lực nếu direct grant vẫn tồn tại. Giám sát phải liệt kê **mọi grant path** và xác minh action tại target khi cần.
+Revoking JIT does not mean the permission loses effect if the direct grant remains. Monitoring must enumerate **all grant paths** and verify actions at the target when needed.
 
-## 9. Mô hình sự kiện Privilege anomaly
+## 9. Privilege Anomaly Event Model
 
-Một event nên mang **bằng chứng, thời gian, policy context và liên kết đường quyền**.
+An event should carry **evidence, timing, policy context, and permission path linkage**.
 
 ```json
 {
@@ -315,31 +315,31 @@ Một event nên mang **bằng chứng, thời gian, policy context và liên k�
 }
 ```
 
-**JSON là ví dụ minh họa**. Một log thực tế cần tránh raw token, password, client secret và thông tin cá nhân không cần thiết.
+**This JSON is an illustrative example**. Production logs must avoid raw tokens, passwords, client secrets, and unnecessary personal data.
 
-### 9.1. Đừng thiếu actor chain
+### 9.1. Do Not Omit the Actor Chain
 
-Một privileged action có thể do automation thay người dùng thực hiện. Nên lưu:
-- Human initiator nếu có và được xác thực.
-- Workload principal thực gọi target.
-- Approver hoặc JIT ticket.
-- Target resource và action.
-- Policy decision và PEP enforcement.
+A privileged action may be executed by automation on behalf of a user. Store:
+- Verified human initiator if present.
+- Workload principal calling the target.
+- Approver or JIT ticket.
+- Target resource and action.
+- Policy decision and PEP enforcement.
 - Business outcome.
 
-**Service principal không mặc định là “người duyệt độc lập”** khi một người có thể điều khiển automation.
+**A service principal is not by default an "independent approver"** when one person can control the automation.
 
-## 10. Mẫu phát hiện 1 — Unapproved privilege grant
+## 10. Detection Pattern 1 — Unapproved Privilege Grant
 
-Một role nhạy cảm được gán mà không tìm thấy approval/policy source hợp lệ.
+A sensitive role is assigned without a valid matching approval/policy source.
 
 Rule logic:
-1. Quan sát `GRANT_CREATED` tại target.
+1. Observe `GRANT_CREATED` at the target.
 2. Resolve principal/resource/scope.
-3. Phân loại role/permission có đặc quyền không.
-4. Tìm access request hoặc IaC change đã phê duyệt cho **chính scope**.
-5. Kiểm tra effective time, approval owner, expiry.
-6. Nếu không có căn cứ hoặc approval không khớp, tạo finding.
+3. Classify whether the role/permission is privileged.
+4. Search for an approved access request or IaC change for that **exact scope**.
+5. Check effective time, approval owner, and expiry.
+6. If no basis exists or approval mismatches, emit a finding.
 
 ```text
 if observedGrant.isPrivileged:
@@ -356,326 +356,326 @@ if observedGrant.isPrivileged:
         emitFinding("GRANT_PROVENANCE_UNKNOWN")
 ```
 
-### 10.1. Không suy approval từ ticket ID do requester tự nhập
+### 10.1. Do Not Infer Approval from a Self-Entered Ticket ID
 
-Một trường `ticket=CHG-123` không đủ. Phải đọc **trạng thái approval, phạm vi và người phê duyệt** từ workflow tin cậy. Ticket có thể đã bị đóng, từ chối hoặc áp cho resource khác.
+A field `ticket=CHG-123` is not enough. Read **approval status, scope, and approver** from a trusted workflow. A ticket could be closed, rejected, or intended for another resource.
 
-### 10.2. Ngoại lệ hợp lệ
+### 10.2. Valid Exceptions
 
-Có thể có emergency break-glass theo quy trình riêng. Cần xác nhận incident, actor, scope, TTL và hậu kiểm. **Không tự bỏ qua rule chỉ vì tên role chứa `emergency`**.
+Emergency break-glass may follow a separate process. Confirm incident, actor, scope, TTL, and post-review. **Do not skip rules automatically simply because a role name contains `emergency`**.
 
-## 11. Mẫu phát hiện 2 — Privilege creep qua Joiner–Mover–Leaver
+## 11. Detection Pattern 2 — Privilege Creep Across Joiner–Mover–Leaver
 
 ### 11.1. Joiner
 
-Một nhân viên vừa gia nhập chưa được onboarding xong nhưng đã có role admin ở nhiều hệ thống.
+A newly hired employee has not finished onboarding yet already holds admin roles across multiple systems.
 
-Cần kiểm:
+Check:
 - HR effective start.
-- Role baseline theo nhiệm vụ.
-- Approval, separation of duties.
+- Baseline roles per duties.
+- Approvals, separation of duties.
 - Target grants.
 - Credential/MFA enrollment.
-- Đối soát scope sau provisioning.
+- Scope reconciliation post-provisioning.
 
-Một Joiner có nhiều quyền **không tự là vi phạm** nếu nhiệm vụ admin được phê duyệt; vấn đề là quyền không khớp purpose/approval.
+A Joiner having many permissions **is not automatically a violation** if admin duties are approved; the issue is permissions mismatching purpose/approvals.
 
 ### 11.2. Mover
 
-Người dùng chuyển nhóm nhưng giữ quyền cũ:
+User changes teams yet retains old permissions:
 - HR Mover effective.
-- Desired entitlements tính lại.
-- New roles có thể đã cấp.
-- Old group bị gỡ trong IdP.
-- Target direct grant/DB role còn.
-- Session/token cũ vẫn dùng.
+- Desired entitlements recalculated.
+- New roles may have been granted.
+- Old group removed in IdP.
+- Target direct grant/DB role remains.
+- Old session/token still used.
 
-Tín hiệu: `POST_MOVER_RESIDUAL_PRIVILEGE`.
+Signal: `POST_MOVER_RESIDUAL_PRIVILEGE`.
 
 ### 11.3. Leaver
 
-Sau ngày hiệu lực, một account vẫn:
-- Được enabled.
-- Có cloud role.
-- Được PAM/JIT active.
-- Có personal access token.
-- Gọi API thành công.
-- Có local OS/DB account.
+After the effective date, an account remains:
+- Enabled.
+- Holding cloud roles.
+- PAM/JIT active.
+- Holding personal access tokens.
+- Calling APIs successfully.
+- Retaining local OS/DB accounts.
 
-Tín hiệu: `POST_LEAVER_PRIVILEGE_PRESENT` hoặc `POST_LEAVER_PRIVILEGED_ACTION`.
+Signal: `POST_LEAVER_PRIVILEGE_PRESENT` or `POST_LEAVER_PRIVILEGED_ACTION`.
 
-**Leaver có hiệu lực thường là điều kiện chặn truy cập theo policy, không chỉ điểm rủi ro để tính trung bình.** Nếu tài khoản dịch vụ do người Leaver tạo còn chạy hợp lệ, phải phân biệt human account với workload principal.
+**An effective Leaver is typically a policy access-blocking condition, not merely a risk score to average out.** If a service account created by the Leaver still runs legitimately, distinguish the human account from the workload principal.
 
-### 11.4. Lịch sử role phải có phiên bản
+### 11.4. Role History Must Be Versioned
 
-Nếu snapshot role hiện tại cho thấy user chỉ còn Reviewer, không thể suy họ **chưa từng có Maker** tại thời điểm giao dịch. Cần lưu role assignment intervals và policy version để tái dựng quyền lịch sử.
+If a current role snapshot shows the user only holds Reviewer, one cannot infer they **never held Maker** at the time of a transaction. Store role assignment intervals and policy versions to reconstruct historical permissions.
 
-## 12. Mẫu phát hiện 3 — Privilege escalation và đường tăng quyền gián tiếp
+## 12. Detection Pattern 3 — Privilege Escalation and Indirect Escalation Paths
 
-Privilege escalation có thể xuất hiện khi subject:
-- Thêm mình vào privileged group.
-- Tự gán policy/role.
-- Thay trust policy để assume role khác.
-- Thay IAM permission boundary hoặc account policy.
-- Tạo service principal rồi cấp quyền mạnh.
-- Sửa pipeline có thể truy xuất production secret.
-- Đổi workflow approval để bỏ checker.
-- Đổi policy engine/default deny hoặc rule ưu tiên.
-- Sửa audit settings để che giấu thay đổi.
+Privilege escalation can occur when a subject:
+- Adds themselves to a privileged group.
+- Self-assigns a policy/role.
+- Modifies a trust policy to assume another role.
+- Alters an IAM permission boundary or account policy.
+- Creates a service principal and grants it strong permissions.
+- Edits a pipeline able to fetch production secrets.
+- Changes an approval workflow to bypass checkers.
+- Modifies policy engine/default deny or rule precedence.
+- Edits audit settings to hide changes.
 
-### 12.1. Tự cấp quyền không chỉ là direct self-grant
+### 12.1. Self-Escalation Is Not Only Direct Self-Grant
 
-Một user không có `role.admin` nhưng có `groups.members.add` vào group Admin có **đường gián tiếp**. Rule cần xem privilege closure, không chỉ actor == grantee trực tiếp.
+A user without `role.admin` who has `groups.members.add` on the Admin group has an **indirect path**. Rules must inspect privilege closure, not just `actor == direct grantee`.
 
-### 12.2. Tách detection và prevention
+### 12.2. Separate Detection from Prevention
 
-**Detection:** cảnh báo có hành động thay IAM policy hoặc phát hiện đường tăng quyền mới.
+**Detection:** alerts when IAM policies change or a new escalation path appears.
 
-**Prevention:** authorization/PDP/permission boundary, protected change workflow và SoD phải **chặn hành động không hợp lệ trước khi được áp** khi có thể.
+**Prevention:** authorization/PDP/permission boundaries, protected change workflows, and SoD must **block invalid actions before they are applied** wherever possible.
 
-**Giám sát không thay thế kiểm soát phòng ngừa**. Một alert tới SOC sau khi root role đã bị cấp có thể quá muộn.
+**Monitoring does not replace preventive controls.** An alert reaching the SOC after a root role has been granted may be too late.
 
-### 12.3. Chuỗi hành vi
+### 12.3. Behavioral Sequences
 
-Một chuỗi nhiều event có thể đáng chú ý hơn một event:
-1. User nhận role có thể sửa group.
-2. Thêm service principal vào privileged group.
-3. Service principal nhận token.
-4. Token được dùng để thay IAM policy.
-5. Audit configuration bị tắt.
+A multi-event sequence can matter more than one event:
+1. User receives a role able to edit groups.
+2. Adds a service principal to a privileged group.
+3. Service principal acquires a token.
+4. Token is used to modify IAM policies.
+5. Audit configuration is disabled.
 
-Correlation dựa trên **principal/grant/role/credential IDs, event time và causal links** giúp nhận diện đường tăng quyền; không chỉ ghép theo IP.
+Correlation based on **principal/grant/role/credential IDs, event times, and causal links** identifies escalation paths; do not join solely by IP.
 
-## 13. Mẫu phát hiện 4 — SoD conflict
+## 13. Detection Pattern 4 — SoD Conflicts
 
-**Segregation of Duties** yêu cầu những nhiệm vụ xung đột được tách theo policy, chẳng hạn:
-- Tạo và duyệt thanh toán.
-- Thêm nhà cung cấp và phê duyệt chi trả.
-- Yêu cầu và tự duyệt privileged access.
-- Sửa IAM policy và tự duyệt thay đổi.
-- Thay production config và xóa audit.
+**Segregation of Duties** requires conflicting duties to be separated by policy, such as:
+- Creating and approving payments.
+- Adding vendors and approving disbursements.
+- Requesting and self-approving privileged access.
+- Modifying IAM policies and self-approving the change.
+- Modifying production config and deleting audits.
 
-| Loại SoD | Cần kiểm |
-| --- | --- |
-| **Static SoD** | Một subject có đồng thời các role xung đột? |
-| **Dynamic SoD** | Hai role xung đột có được active cùng ngữ cảnh? |
-| **Transaction SoD** | Maker và Checker của cùng business object có độc lập? |
-| **Cross-system SoD** | Quyền qua SaaS A và ERP B tạo xung đột? |
-| **Delegation SoD** | Automation thay người có che giấu actor thực? |
+| SoD Type | What to Check |
+|---|---|
+| **Static SoD** | Does one subject simultaneously hold conflicting roles? |
+| **Dynamic SoD** | Are two conflicting roles activated in the same context? |
+| **Transaction SoD** | Are Maker and Checker of the same business object independent? |
+| **Cross-system SoD** | Do rights across SaaS A and ERP B create a conflict? |
+| **Delegation SoD** | Does automation acting for a human mask the true actor? |
 
-### 13.1. “Có hai accounts” chưa chứng minh SoD
+### 13.1. "Having Two Accounts" Does Not Prove SoD
 
-Nếu Bình dùng human account tạo payment và cùng kiểm soát bot `payment-checker` để phê duyệt, đây có thể là SoD violation dù log hiển thị hai principals.
+If Binh uses a human account to create a payment and controls bot `payment-checker` to approve it, this may be an SoD violation even though logs show two principals.
 
-Cần liên kết:
+Link:
 - Human initiator.
 - Workload executor.
 - Business object ID.
-- Approver được xác thực.
+- Verified approver.
 - Policy, delegation constraints.
 - Action/commit outcome.
 
-**Bất thường SoD có thể là ràng buộc cứng**; không chờ behavior model xác nhận.
+**SoD anomalies can be hard constraints**; do not wait for a behavioral model to confirm them.
 
-## 14. Mẫu phát hiện 5 — Privileged use ngoài nhiệm vụ hoặc lịch sử
+## 14. Detection Pattern 5 — Privileged Use Outside Duties or History
 
-Một người có quyền hợp lệ vẫn có thể dùng quyền bất thường:
-- Xóa nhiều dữ liệu production.
-- Tạo hàng loạt admin accounts.
-- Export dữ liệu nhạy cảm lần đầu.
-- Truy cập ngoài change window.
-- Sửa audit configuration ngay sau privileged access.
-- Chạy DDL trên database production không có change request.
-- Reset MFA của nhiều account.
-- Đọc nhiều secrets không thuộc service vận hành.
+Someone with valid permissions can still use them anomalously:
+- Deleting large amounts of production data.
+- Creating batches of admin accounts.
+- Exporting sensitive data for the first time.
+- Accessing outside change windows.
+- Editing audit configurations right after privileged access.
+- Running DDL on a production database without a change request.
+- Resetting MFA on multiple accounts.
+- Reading multiple secrets outside their operating service.
 
-### 14.1. Baseline hành vi có ngữ cảnh
+### 14.1. Context-Aware Behavioral Baselines
 
-| Yếu tố | Câu hỏi |
-| --- | --- |
-| Work role | Đây có phải nhiệm vụ thường ngày? |
-| Resource | Production hay staging? Dữ liệu nhạy cảm? |
-| Action | Đọc, viết, xóa hay sửa quyền? |
+| Factor | Question |
+|---|---|
+| Work role | Is this a routine duty? |
+| Resource | Production or staging? Sensitive data? |
+| Action | Read, write, delete, or edit permissions? |
 | Time | Change window, on-call, incident? |
-| Session | JIT activation có hợp lệ không? |
-| Device | Managed device và assurance? |
-| Volume | Bao nhiêu object, so với workload bình thường? |
-| Pattern | Nhiều action hiếm có cùng chuỗi sự kiện? |
-| Outcome | API Deny hay nghiệp vụ đã commit? |
-| Approval | Có ticket được duyệt đúng resource/scope? |
+| Session | Is JIT activation valid? |
+| Device | Managed device and assurance? |
+| Volume | How many objects, compared to normal workload? |
+| Pattern | Multiple rare actions in an event sequence? |
+| Outcome | API Deny or business transaction committed? |
+| Approval | Is there an approved ticket matching resource/scope? |
 
-**“Lần đầu làm” không tự là tấn công**: người dùng có thể là on-call mới, vừa Mover hoặc đang xử lý sự cố. Nên đánh giá confidence và thêm triage, không gắn nhãn độc hại vĩnh viễn.
+**"First time doing something" is not automatically an attack**: a user might be newly on-call, a recent Mover, or handling an incident. Assess confidence and triage rather than permanently labeling malicious.
 
-### 14.2. Một event vs chuỗi event
+### 14.2. Single Event vs Event Sequence
 
-Một `users.resetPassword` có thể là ticket hợp lệ. Nhưng **hàng chục reset, sau đó tạo new admin role và tắt logging** có thể cho tín hiệu cao hơn. Cần lưu thứ tự thời gian, actor lineage và service correlation.
+One `users.resetPassword` may be a valid ticket. However, **dozens of resets followed by creating a new admin role and disabling logging** carries a stronger signal. Preserve chronological order, actor lineage, and service correlation.
 
-## 15. Mẫu phát hiện 6 — Privileged access qua PAM và JIT
+## 15. Detection Pattern 6 — Privileged Access via PAM and JIT
 
-PAM/JIT cho phép:
-- Principal đủ điều kiện nhận role cao.
-- Quyền được active trong thời hạn/tác vụ.
-- Access được ghi audit/session.
-- Hết hạn thì revoke và kiểm tra target.
+PAM/JIT allows:
+- Eligible principals to receive elevated roles.
+- Permissions activated for a bounded duration/task.
+- Access recorded via audit/sessions.
+- Revocation upon expiry and target verification.
 
-Các anomaly:
-1. Activate role không có incident/change ticket.
-2. Activate từ identity không eligible.
-3. TTL vượt giới hạn được duyệt.
-4. Scope resource rộng hơn request.
-5. Một actor vừa request vừa approve nếu SoD cấm.
-6. Đăng nhập trực tiếp vào target bỏ qua PAM.
-7. Session/credential vẫn active sau khi hết hạn.
-8. Key được checkout nhưng không rotate sau session nhạy cảm.
-9. Repeated break-glass dùng thay workflow thường ngày.
-10. Audit hoặc session recording bị vô hiệu.
+Anomalies:
+1. Activating a role without an incident/change ticket.
+2. Activating from an ineligible identity.
+3. TTL exceeding approved limits.
+4. Resource scope broader than requested.
+5. One actor both requesting and approving when SoD forbids it.
+6. Direct login to target bypassing PAM.
+7. Session/credential remaining active past expiration.
+8. Key checked out yet not rotated after a sensitive session.
+9. Repeated break-glass usage replacing routine workflows.
+10. Auditing or session recording disabled.
 
-### 15.1. Hết phiên không đồng nghĩa mất hết quyền
+### 15.1. Session End Does Not Equal Loss of All Rights
 
-Một PAM session kết thúc nhưng:
-- Direct grant ngoài PAM còn.
-- Token JWT đã được phát còn hiệu lực.
-- Cloud role session còn TTL.
-- Account OS/DB đang enabled.
-- Credential checkout vẫn dùng được.
+A PAM session ends, yet:
+- Direct grants outside PAM remain.
+- Already-issued JWTs remain valid.
+- Cloud role sessions still have TTL left.
+- OS/DB accounts remain enabled.
+- Checked-out credentials still work.
 
-Vì vậy finding `JIT_EXPIRED_BUT_EFFECTIVE` cần kết hợp **PAM logs, target readback và PEP outcome**.
+Thus, `JIT_EXPIRED_BUT_EFFECTIVE` requires combining **PAM logs, target readback, and PEP outcomes**.
 
-### 15.2. Emergency không được tự coi là anomaly malicious
+### 15.2. Emergency Access Must Not Be Treated as Malicious by Default
 
-Break-glass có thể là hoạt động hợp lệ nếu incident, actor, mục đích và hậu kiểm đầy đủ. Tín hiệu “emergency role activated” nên kích hoạt **high-assurance audit/review**, không tự động block khi control plane thông thường đang outage mà không có recovery route.
+Break-glass can be legitimate when incident, actor, purpose, and post-review are complete. An "emergency role activated" signal should trigger **high-assurance audit/review**, rather than auto-blocking during a normal control-plane outage with no recovery route.
 
-## 16. Mẫu phát hiện 7 — Non-human identity có đặc quyền bất thường
+## 16. Detection Pattern 7 — Non-Human Identities with Anomalous Privileges
 
-Service identity có thể:
-- Được cấp tenant-wide admin trong khi chỉ cần gọi API.
-- Dùng chung key giữa nhiều workloads.
-- Bị tạo ngoài IaC.
-- Có owner đã Leaver.
-- Được gán role mới không có approval.
-- Có workload federation trust mở cho mọi branch/repo.
-- Gọi API xóa hoặc sửa policy ngoài purpose.
-- Dùng production credential từ dev/staging.
-- Tiếp tục có quyền sau workload decommission.
+A service identity may:
+- Hold tenant-wide admin when it only needs to call one API.
+- Share keys across multiple workloads.
+- Be created outside IaC.
+- Have a Leaver owner.
+- Receive new roles without approval.
+- Have workload federation trust open to all branches/repos.
+- Call delete or policy-edit APIs outside purpose.
+- Use production credentials from dev/staging.
+- Retain permissions after workload decommissioning.
 
-### 16.1. Bảng so sánh baseline của human và machine
+### 16.1. Comparison Table: Human vs Machine Baselines
 
-| Chiều | Human privileged account | Service/workload identity |
-| --- | --- | --- |
+| Dimension | Human Privileged Account | Service/Workload Identity |
+|---|---|---|
 | Ownership | HR + manager/team | Service catalog + technical owner |
-| Authentication | MFA, device, SSO | Federation, secret, certificate, token |
-| Expected activity | Nhiệm vụ/on-call/change window | Job schedule, deployment, API purpose |
-| Anomaly về session | Login lạ, session hijack | Token exchange từ issuer/branch lạ |
-| Anomaly về quyền | Unexpected admin grant | Overprivileged service principal |
-| JML | Joiner/Mover/Leaver trực tiếp | Owner JML + workload lifecycle |
-| Revoke | Account/role/session/token | Principal/grants/trust/secret/session |
+| Authentication | MFA, device, SSO | Federation, secrets, certificates, tokens |
+| Expected activity | Duties/on-call/change window | Job schedule, deployments, API purpose |
+| Session anomalies | Unusual login, session hijack | Token exchange from odd issuer/branch |
+| Permission anomalies | Unexpected admin grant | Overprivileged service principal |
+| JML | Direct Joiner/Mover/Leaver | Owner JML + workload lifecycle |
+| Revocation | Account/role/session/token | Principal/grants/trust/secret/session |
 | Evidence | Human initiator, approvals | Workload run ID, CI job, owner, trust |
 
-**Không áp cùng một bộ tín hiệu MFA/GeoIP của con người cho workload đa vùng**, vì nó có thể gây false positive hàng loạt mà không phát hiện nguy cơ thật.
+**Do not apply the same human MFA/GeoIP rules to multi-region workloads**, as it causes massive false positives without catching real threats.
 
-### 16.2. Credential exposure là tín hiệu về quyền đang có thể bị lợi dụng
+### 16.2. Credential Exposure Is a Signal of Exploitable Privilege
 
-Nếu static key bị lộ và key có quyền `iam.policy.write`, risk không chỉ là “secret exposed” mà là **privilege accessible by possession of credential**. Cần:
-- Tìm mọi principals/grants liên quan.
-- Revoke/rotate key theo incident response.
-- Kiểm tra token/session dẫn xuất.
-- Đối soát những action thực tế đã xảy ra.
-- Giảm quyền và thay auth mechanism nếu phù hợp.
+If a static key is leaked and holds `iam.policy.write`, the risk is not merely "secret exposed" but **privilege accessible by possession of the credential**. You must:
+- Locate all associated principals/grants.
+- Revoke/rotate the key per incident response.
+- Check derived tokens/sessions.
+- Reconcile actual actions that occurred.
+- Narrow permissions and change auth mechanisms if appropriate.
 
-## 17. Mẫu phát hiện 8 — Shadow admin và unmanaged access
+## 17. Detection Pattern 8 — Shadow Admins and Unmanaged Access
 
-Một quyền có thể tồn tại:
-- Local root/sudo trên host.
+A permission can exist as:
+- Local root/sudo on a host.
 - Database superuser.
-- SaaS app administrator trực tiếp.
-- Cloud role được gán ngoài IaC.
+- Direct SaaS app administrator.
+- Cloud role assigned outside IaC.
 - Kubernetes ClusterRoleBinding.
-- Token đặc quyền trong CI/CD.
-- Emergency account không có owner.
+- Privileged token inside CI/CD.
+- Ownerless emergency account.
 - Resource-level delegation.
 
-Nếu inventory chỉ lấy IdP roles, những quyền này bị “vô hình”.
+If inventory collects only IdP roles, these permissions are "invisible."
 
-### 17.1. Discovery và reconciliation
+### 17.1. Discovery and Reconciliation
 
-Kết hợp:
+Combine:
 - Scheduled target scans.
 - Event-driven grant changes.
 - Native IAM/DB/OS/Kubernetes APIs.
 - IaC desired state.
 - Access request/approval registry.
-- Privileged usage audit.
+- Privileged usage audits.
 
-**Không thấy account trong catalog không có nghĩa được phép xóa ngay**. Nó có thể đang phục vụ backup/DR. Cần finding có owner và deadline, xác minh dependency trước decommission, trong khi áp containment theo rủi ro nếu cần.
+**Absence from the catalog does not permit immediate deletion.** It could serve backup/DR. Raise a finding with owner and deadline, verify dependencies before decommissioning, while applying risk-based containment if needed.
 
-## 18. Mẫu phát hiện 9 — Policy và audit tampering
+## 18. Detection Pattern 9 — Policy and Audit Tampering
 
-Người có quyền cao có thể cố:
-- Giảm retention log.
-- Tắt audit emitter.
-- Xóa SIEM export.
-- Sửa IAM policy để permit rộng.
-- Thay role mapping.
-- Gỡ security alerts.
-- Tắt MFA requirement cho privileged role.
-- Thay trust issuer hoặc audience.
-- Bỏ approval gate trong CI/CD.
+Highly privileged actors may attempt to:
+- Reduce log retention.
+- Disable audit emitters.
+- Delete SIEM exports.
+- Edit IAM policies to permit broadly.
+- Change role mappings.
+- Remove security alerts.
+- Disable MFA requirements for privileged roles.
+- Change trust issuers or audiences.
+- Bypass approval gates in CI/CD.
 
-Những event này có thể hợp lệ trong change được duyệt, nhưng **tác động phòng vệ rất lớn**, cần monitor ưu tiên cao và audit độc lập.
+These events may be legitimate within approved changes, but their **defensive impact is huge**, requiring high-priority monitoring and independent audits.
 
-### 18.1. Đừng chỉ dựa vào log của hệ thống đang bị thay
+### 18.1. Do Not Rely Only on Logs from the System Being Modified
 
-Nếu user có quyền tắt logging tại nguồn, cần có:
-- Control-plane audit từ provider khi khả dụng.
-- Forward logs sớm ra kho bảo vệ.
-- Tamper-evident storage và access separation.
-- Detector theo dõi **heartbeat/coverage**, vì “không còn log” có thể là tín hiệu sự cố.
-- Policy chặn unauthorized disabling khi có thể.
+If a user has rights to disable logging at the source, maintain:
+- Provider-level control-plane audits when available.
+- Early forwarding of logs to protected storage.
+- Tamper-evident storage and access separation.
+- Detectors monitoring **heartbeats/coverage**, since "no more logs" can itself be an incident signal.
+- Policies blocking unauthorized disabling wherever possible.
 
-## 19. Mẫu phát hiện 10 — Cross-tenant và cross-environment privilege
+## 19. Detection Pattern 10 — Cross-Tenant and Cross-Environment Privileges
 
-Một user/service được duyệt trong:
-- Tenant A nhưng nhận quyền ở tenant B.
-- Staging nhưng có production role.
-- Project nhỏ nhưng được cấp organization-wide rights.
-- Namespace `orders` nhưng được ClusterRoleBinding toàn cluster.
-- Read-only customer data nhưng có export all tenants.
+A user/service approved in:
+- Tenant A receives permissions in Tenant B.
+- Staging holds a production role.
+- A small project receives organization-wide rights.
+- Namespace `orders` receives a cluster-wide ClusterRoleBinding.
+- Read-only customer data holds export-all-tenants.
 
-Phát hiện cần kiểm tra **resource scope và trust boundary**, không chỉ permission name.
+Detection must inspect **resource scope and trust boundaries**, not just permission names.
 
-### 19.1. Đừng tin tenant do client tự khai
+### 19.1. Never Trust Client-Supplied Tenant Claims
 
-API request body ghi `tenantId=org-17` không phải bằng chứng được phép truy cập org-17. Resource ownership/classification phải được resolve từ **trusted target registry** hoặc theo tài nguyên được xác thực.
+An API request body containing `tenantId=org-17` is not proof of authorization to access org-17. Resource ownership/classification must resolve from a **trusted target registry** or authenticated resource.
 
-### 19.2. Cross-account role assumption
+### 19.2. Cross-Account Role Assumption
 
-Cloud principal có thể assume một role khác qua trust. Phát hiện escalation phải:
-- Đi theo trust edges.
-- Kiểm tra condition.
-- Lấy policy của assumed role.
-- Ghi session principal thật và source identity khi khả dụng.
-- So với approved workload purpose.
+A cloud principal can assume another role via trust. Escalation detection must:
+- Traverse trust edges.
+- Inspect conditions.
+- Retrieve policies of the assumed role.
+- Record the real session principal and source identity when available.
+- Compare against approved workload purpose.
 
-## 20. Phát hiện theo rule, graph và hành vi
+## 20. Rule-Based, Graph, and Behavioral Detection
 
-Ba cách bổ sung:
+Three complementary approaches:
 
-| Phương pháp | Phù hợp | Hạn chế |
-| --- | --- | --- |
-| **Deterministic rules** | Leaver still enabled, unapproved admin, JIT expired | Phụ thuộc metadata và đúng logic policy |
-| **Graph/path analysis** | Indirect escalation, nested groups, trust chaining | Cần normalize policy và hiệu lực |
-| **Behavior/UEBA** | Usage tăng đột ngột, action hiếm, chuỗi bất thường | False positives, data drift và thiếu ground truth |
-| **Statistical threshold** | Grant spikes, privileged downloads | Ngưỡng khác nhau theo workload |
-| **Correlation/time windows** | Grant → admin action → audit disabled | Nhiều nguồn và clock skew |
-| **Target reconciliation** | Desired vs observed/effective mismatch | Snapshot interval có độ trễ |
+| Method | Best Suited For | Limitations |
+|---|---|---|
+| **Deterministic rules** | Leaver still enabled, unapproved admin, expired JIT | Relies on metadata and accurate policy logic |
+| **Graph/path analysis** | Indirect escalation, nested groups, trust chaining | Requires normalizing policies and effective status |
+| **Behavior/UEBA** | Sudden usage spikes, rare actions, unusual sequences | False positives, data drift, lack of ground truth |
+| **Statistical thresholds** | Grant spikes, privileged downloads | Thresholds differ across workloads |
+| **Correlation/time windows** | Grant → admin action → audit disabled | Multiple sources and clock skew |
+| **Target reconciliation** | Desired vs observed/effective mismatch | Snapshot intervals introduce lag |
 
-**Không nên chọn một kỹ thuật rồi bỏ các kỹ thuật còn lại**. Rule có thể bắt một account Leaver vẫn admin kể cả không có action; behavior có thể bắt người dùng hợp lệ bắt đầu thao tác nguy hiểm; graph phát hiện đường quyền gián tiếp.
+**Do not pick one technique and discard the rest.** Rules catch a Leaver account still holding admin even with zero actions; behavioral analytics catch valid users starting dangerous actions; graphs expose indirect privilege paths.
 
-### 20.1. Rule chính xác hơn risk score chung
+### 20.1. Precise Rules Outweigh Generic Risk Scores
 
-Một signal `PRIVILEGED_GRANT_WITHOUT_APPROVAL` có thể cần rule hard finding. Nó không nên bị triệt tiêu bởi device compliant, IP quen thuộc hoặc MFA mạnh.
+A `PRIVILEGED_GRANT_WITHOUT_APPROVAL` signal may warrant a hard rule finding. It must not be suppressed by a compliant device, familiar IP, or strong MFA.
 
-## 21. Kiến trúc phát hiện end-to-end
+## 21. End-to-End Detection Architecture
 
 ```mermaid
 flowchart TD
@@ -697,39 +697,39 @@ flowchart TD
     FIN --> ENG
 ```
 
-### 21.1. Phải có hai đường giám sát
+### 21.1. Two Monitoring Paths Are Required
 
-- **Event-driven:** phát hiện nhanh khi grant, session hoặc policy thay đổi.
-- **Scheduled scan/reconciliation:** phát hiện manual grants, missed events, slow propagation, quyền ngoài IaC.
+- **Event-driven:** fast detection when grants, sessions, or policies change.
+- **Scheduled scan/reconciliation:** catches manual grants, missed events, slow propagation, and out-of-IaC rights.
 
-Event stream không tự bảo đảm đầy đủ: connector có thể offline, sự kiện có thể đến trễ hoặc bị mất.
+Event streams alone do not guarantee completeness: connectors can go offline, and events can arrive late or drop.
 
-## 22. Event schema cho privilege monitoring
+## 22. Event Schema for Privilege Monitoring
 
-Một event normalized nên phân biệt **change, assignment, authorization và usage**.
+A normalized event should separate **change, assignment, authorization, and usage**.
 
-| Trường | Mục đích |
-| --- | --- |
-| `eventId` | Chống trùng, chain of custody |
+| Field | Purpose |
+|---|---|
+| `eventId` | Deduplication, chain of custody |
 | `eventType` | GRANT/REVOKE/ACTIVATE/USE/POLICY_CHANGE |
-| `subjectId` | Identity được cấp quyền |
-| `actorId` | Ai thực hiện thay đổi |
-| `workloadId` | Nếu actor là automation |
-| `resourceId` | Tài nguyên liên quan |
-| `permissionId` | Quyền/role cụ thể |
+| `subjectId` | Identity receiving permissions |
+| `actorId` | Who executed the change |
+| `workloadId` | If actor is automation |
+| `resourceId` | Related resource |
+| `permissionId` | Specific permission/role |
 | `grantPath` | Direct/group/trust/JIT |
 | `scope` | Tenant/project/namespace |
 | `status` | REQUESTED/APPLIED/DENIED/VERIFIED |
-| `occurredAt` | Event time từ nguồn |
+| `occurredAt` | Source event time |
 | `ingestedAt` | Ingestion time |
-| `policyVersion` | Phiên bản áp dụng |
-| `approvalRef` | Provenance của quyền |
-| `correlationId` | Ghép JML/request/API |
-| `sourceTrust` | Nguồn có thẩm quyền |
-| `completeness` | Độ phủ của quan sát |
-| `evidenceRef` | Tham chiếu log/target readback |
+| `policyVersion` | Applied version |
+| `approvalRef` | Permission provenance |
+| `correlationId` | Links JML/request/API |
+| `sourceTrust` | Authoritative source |
+| `completeness` | Observation coverage |
+| `evidenceRef` | Log/target readback reference |
 
-### 22.1. Example event
+### 22.1. Example Event
 
 ```yaml
 eventId: priv-grant-20261123-501
@@ -759,64 +759,64 @@ context:
 correlationId: jml-mover-811
 ```
 
-**Đây là schema minh họa**, không phải chuẩn của SCIM, SIEM hoặc một cloud provider. Trong production cần xác minh authority, xử lý version và tránh tiết lộ secret/raw token.
+**This is an illustrative schema**, not a standard of SCIM, SIEM, or any cloud provider. Production must verify authority, handle versions, and avoid leaking secrets/raw tokens.
 
-## 23. Chuẩn hóa thời gian và thứ tự sự kiện
+## 23. Normalizing Timestamps and Event Ordering
 
-Một chuỗi JML có nhiều mốc:
-- `effectiveAt`: thời điểm quyền phải thay theo HR/policy.
-- `eventOccurredAt`: khi target ghi nhận thay đổi.
-- `ingestedAt`: khi SIEM nhận.
-- `appliedAt`: khi target thực sự hoàn tất.
-- `verifiedAt`: khi đọc lại.
-- `expiresAt`: deadline của JIT/grant.
-- `lastUsedAt`: bằng chứng sử dụng cuối, có độ tin cậy.
+A JML sequence has multiple timestamps:
+- `effectiveAt`: when permissions must change per HR/policy.
+- `eventOccurredAt`: when the target recorded the change.
+- `ingestedAt`: when SIEM received it.
+- `appliedAt`: when the target actually completed it.
+- `verifiedAt`: when readback occurred.
+- `expiresAt`: JIT/grant deadline.
+- `lastUsedAt`: latest usage evidence, with confidence level.
 
-### 23.1. Event đến muộn và đảo thứ tự
+### 23.1. Late and Out-of-Order Events
 
-Không giả định event vào queue cuối cùng là trạng thái mới nhất. Ví dụ:
+Never assume the last event entering a queue represents the newest state. For example:
 1. HR Leaver effective.
-2. IAM revoke.
-3. Callback từ một grant cũ đến muộn.
-4. Provisioner thử cấp lại.
+2. IAM revokes.
+3. Delayed callback from an old grant arrives.
+4. Provisioner attempts to regrant.
 
-Cần **version/generation và kiểm tra lifecycle hiện hành** để không cho callback cũ tái cấp quyền.
+Use **version/generation checks and current lifecycle validation** to prevent old callbacks from regranting permissions.
 
-### 23.2. Clock skew
+### 23.2. Clock Skew
 
-Hai máy lệch vài phút có thể làm sai kết luận “admin action sau khi revoke”. Ghi nguồn thời gian, UTC offset, đồng hồ và confidence. Khi phải xác định trách nhiệm, cần đối soát logs từ target, IdP và gateway thay vì kết luận theo một timestamp thiếu kiểm chứng.
+Two machines skewed by a few minutes can distort whether an "admin action occurred after revocation." Record time source, UTC offset, clock, and confidence. When establishing accountability, cross-reference target, IdP, and gateway logs instead of trusting a single unverified timestamp.
 
-## 24. Logic đối soát Desired–Observed–Effective
+## 24. Desired–Observed–Effective Reconciliation Logic
 
-Một detector nên xem các trường hợp:
+A detector should evaluate cases such as:
 
 | Desired | Observed | Effective | Finding |
-| --- | --- | --- | --- |
-| Chỉ read role | Có admin direct grant | Admin Permit | EXCESS_PRIVILEGE |
-| Role cũ phải REVOKED | Target còn role | Có thể Permit | RESIDUAL_AFTER_MOVER |
-| Leaver disabled | Account enabled | Có session Permit | POST_LEAVER_ACCESS |
-| JIT expired | Role vẫn assigned | Token còn Permit | JIT_REVOCATION_INCOMPLETE |
-| Không có app principal | Target có service principal | Chưa đủ telemetry | SHADOW_IDENTITY |
-| Approved admin | Target admin đúng scope | Action admin trong change window | Không nhất thiết anomaly |
-| Approved admin | Target admin đúng scope | Thực hiện xóa audit trái policy | PRIVILEGED_MISUSE |
-| Không có grant | Scan thiếu quyền đọc | UNKNOWN | COVERAGE_GAP, không khẳng định absent |
+|---|---|---|---|
+| Read role only | Direct admin grant present | Admin Permit | EXCESS_PRIVILEGE |
+| Old role must be REVOKED | Target still holds role | Can Permit | RESIDUAL_AFTER_MOVER |
+| Leaver disabled | Account enabled | Session Permit | POST_LEAVER_ACCESS |
+| JIT expired | Role still assigned | Token still Permits | JIT_REVOCATION_INCOMPLETE |
+| No app principal | Target has service principal | Insufficient telemetry | SHADOW_IDENTITY |
+| Approved admin | Target admin matches scope | Admin action in change window | Not necessarily anomalous |
+| Approved admin | Target admin matches scope | Deletes audit out of policy | PRIVILEGED_MISUSE |
+| No grant | Scan lacks read permission | UNKNOWN | COVERAGE_GAP, do not claim absent |
 
-### 24.1. Effective permission khó liệt kê hoàn toàn
+### 24.1. Effective Permissions Are Hard to Enumerate Completely
 
-Một số policy dựa trên ABAC, thời gian, resource properties, deny rule hoặc request context. Không có công cụ nào chắc chắn liệt kê mọi khả năng trong mọi điều kiện.
+Some policies depend on ABAC, time, resource properties, deny rules, or request context. No tool can reliably enumerate every capability under every condition.
 
-Có thể kết hợp:
-- Readback assignments/trust/resource policy.
-- Simulate policy khi provider hỗ trợ.
-- Kiểm tra **critical action** bằng negative tests không phá hủy.
-- Log PEP Permit/Deny thực tế.
-- Ghi giới hạn và confidence của kết luận.
+Combine:
+- Readback of assignments/trusts/resource policies.
+- Policy simulation where supported by the provider.
+- Testing **critical actions** via non-destructive negative tests.
+- Logging actual PEP Permit/Deny outcomes.
+- Documenting limitations and conclusion confidence.
 
-**Không thực hiện thao tác thật như xóa dữ liệu production chỉ để thử đặc quyền**. Có thể dùng API simulate/dry-run hoặc test resource an toàn nếu được phê duyệt.
+**Do not execute real destructive operations like deleting production data just to test privileges**. Use simulate/dry-run APIs or safe test resources if approved.
 
-## 25. Correlation: Gắn thay đổi quyền với hành động
+## 25. Correlation: Linking Permission Changes to Actions
 
-Một chuỗi sự kiện:
+An event chain:
 
 ```text
 T0  HR Mover effective
@@ -831,60 +831,60 @@ T8  Token/session invalidated or expired
 T9  Effective access verified DENY
 ```
 
-Một anomaly đáng tin cần có:
+A trustworthy anomaly needs:
 - **Causal links**: HR event → provisioning operation → target assignment.
 - **Identity lineage**: human user → native account → session/token.
 - **Permission path**: role/group/direct grant/trust → action.
 - **Business object**: transaction/resource ID.
-- **Time ordering** có xét skew.
-- **Outcome**: PEP Permit, business commit, revoke verified.
+- **Time ordering** accounting for skew.
+- **Outcome**: PEP Permit, business commit, verified revocation.
 
-### 25.1. Correlation ID không thay authorization
+### 25.1. Correlation IDs Do Not Replace Authorization
 
-Một request có ticket ID hợp lệ chưa chắc đúng principal, action hoặc resource. Một log có correlation ID trùng chưa chứng minh workflow được duyệt. Cần đối chiếu trusted request/approval state.
+A request with a valid ticket ID may not match the right principal, action, or resource. Matching correlation IDs in logs do not prove an approved workflow. Cross-check trusted request/approval state.
 
-### 25.2. Giới hạn ghép theo IP
+### 25.2. Limitations of Joining by IP
 
-Một IP có thể là NAT của hàng nghìn người hoặc proxy CI. Không kết luận nhiều actions cùng IP là cùng principal nếu không có account/session/credential binding tin cậy.
+An IP may be NAT for thousands of people or a CI proxy. Do not conclude multiple actions from the same IP belong to the same principal without trusted account/session/credential bindings.
 
-## 26. Privilege anomaly score: Có thể dùng, nhưng không thay hard rules
+## 26. Privilege Anomaly Scoring: Useful, Yet Never Replaces Hard Rules
 
-Một mô hình scoring tham khảo:
+A reference scoring model:
 
-| Tín hiệu | Trọng số minh họa |
-| --- | ---: |
+| Signal | Illustrative Weight |
+|---|---:|
 | Unapproved privileged grant | +45 |
 | Production resource | +15 |
-| Account vừa MFA reset | +10 |
-| Privileged action ngoài change window | +15 |
+| Account recently reset MFA | +10 |
+| Privileged action outside change window | +15 |
 | Cross-tenant/unknown resource | +20 |
-| Credential exposure confirmed | +50 |
+| Confirmed credential exposure | +50 |
 | Target grant residual after Leaver | Hard Deny / Critical finding |
 | SoD transaction conflict | Hard Deny |
-| Source incomplete | UNKNOWN, không phải 0 |
+| Incomplete source | UNKNOWN, not 0 |
 
-Các trọng số **không phải mặc định chuẩn**, không được áp vào production thiếu calibration. Chúng minh họa cách tín hiệu thay đổi ưu tiên điều tra.
+These weights are **not standard defaults** and must not be applied to production without calibration. They illustrate how signals adjust investigation priority.
 
-### 26.1. Severity khác confidence
+### 26.1. Severity Differs from Confidence
 
-- **Severity/impact:** nếu đúng, rủi ro lớn tới mức nào?
-- **Confidence:** bằng chứng đáng tin tới đâu?
-- **Urgency:** cần hành động nhanh không?
-- **Coverage:** detector đã thấy đủ nguồn chưa?
+- **Severity/impact:** if true, how large is the risk?
+- **Confidence:** how trustworthy is the evidence?
+- **Urgency:** how quickly must action occur?
+- **Coverage:** did the detector see enough sources?
 
-Một role admin production ngoài catalog có severity cao nhưng chưa rõ provenance; cần triage nhanh. Một login lạ có confidence thấp không tự chứng minh attacker.
+An out-of-catalog production admin role carries high severity even if provenance is unclear; triage quickly. A strange login with low confidence does not by itself prove an attacker.
 
-### 26.2. Tránh cộng trùng
+### 26.2. Avoid Double Counting
 
-Một grant IAM mới có thể sinh:
-- Cloud audit event.
-- SIEM normalized event.
-- IGA change event.
-- API gateway notification.
+One new IAM grant can emit:
+- A cloud audit event.
+- A SIEM normalized event.
+- An IGA change event.
+- An API gateway notification.
 
-Đó có thể là **một thay đổi**, không phải bốn lần escalation. Deduplicate qua native operation ID/source lineage.
+That may be **one change**, not four escalations. Deduplicate via native operation ID/source lineage.
 
-## 27. Phát hiện dựa trên luật: Pseudocode
+## 27. Rule-Based Detection: Pseudocode
 
 ```text
 detectPrivilegeAnomalies(identity, target, evaluationTime):
@@ -930,48 +930,48 @@ detectPrivilegeAnomalies(identity, target, evaluationTime):
     assignEvidenceConfidenceOwnerAndSLA()
 ```
 
-**Giả mã mô tả logic**, không phải thuật toán đầy đủ. Sự vắng mặt của approval có thể do connector lỗi; cần phân biệt `APPROVAL_ABSENT` với `APPROVAL_SOURCE_UNKNOWN`. Không tự xóa quyền production khi dữ liệu thiếu hoặc chưa điều tra dependency.
+**Pseudocode illustrates logic**, not a complete algorithm. Absence of approval could stem from connector failure; distinguish `APPROVAL_ABSENT` from `APPROVAL_SOURCE_UNKNOWN`. Never auto-delete production permissions when data is missing or dependencies are uninvestigated.
 
-### 27.1. Thứ tự đánh giá
+### 27.1. Evaluation Order
 
-Để tránh cấp lại quyền sai:
-1. Lifecycle/incident restrictions có thẩm quyền.
-2. Entitlement và policy/SoD.
-3. Privilege graph và trust paths.
-4. Context risk/behavior.
-5. Decision/enforcement và verification.
+To prevent erroneously regranting permissions:
+1. Authoritative lifecycle/incident restrictions.
+2. Entitlements and policy/SoD.
+3. Privilege graph and trust paths.
+4. Contextual risk/behavior.
+5. Decision/enforcement and verification.
 
-**Không dùng “behavior bình thường” để hợp thức hóa một quyền bị cấm theo JML hoặc policy**.
+**Do not use "normal behavior" to legitimize a permission forbidden by JML or policy**.
 
-## 28. Cảnh báo phải mô tả sự kiện hành động được
+## 28. Alerts Must Describe Actionable Events
 
-Một alert chỉ ghi `admin anomaly detected` là chưa đủ.
+An alert stating only `admin anomaly detected` is insufficient.
 
-Một finding nên gồm:
+A finding should include:
 
-| Trường | Mục đích |
-| --- | --- |
-| `findingId` | Theo dõi triage và remediation |
+| Field | Purpose |
+|---|---|
+| `findingId` | Tracks triage and remediation |
 | `anomalyType` | UNAPPROVED_GRANT, POST_LEAVER… |
-| `severity` | Mức ưu tiên |
-| `confidence` | Độ tin cậy |
-| `identityId` | Subject canonical |
-| `nativePrincipalRef` | Principal target |
-| `permission/grantPath` | Đường quyền bất thường |
-| `resourceScope` | Tác động tới resource nào |
-| `expectedState` | Policy/baseline đã duyệt |
-| `observedState` | Grant/usage nhìn thấy |
+| `severity` | Priority level |
+| `confidence` | Reliability level |
+| `identityId` | Canonical subject |
+| `nativePrincipalRef` | Target principal |
+| `permission/grantPath` | Anomalous permission path |
+| `resourceScope` | Affected resources |
+| `expectedState` | Approved policy/baseline |
+| `observedState` | Observed grant/usage |
 | `effectiveEvidence` | Readback/PDP/PEP observation |
-| `sourceRefs` | Log/snapshot/ticket |
-| `correlationId` | Ghép event và case |
-| `firstSeen/lastSeen` | Cửa sổ phát hiện |
-| `ownerTeam` | Ai điều tra và sửa |
+| `sourceRefs` | Logs/snapshots/tickets |
+| `correlationId` | Links events and cases |
+| `firstSeen/lastSeen` | Detection window |
+| `ownerTeam` | Who investigates and fixes |
 | `status` | Open/Triaging/Contained/Verified… |
-| `actionDeadline` | SLA theo rủi ro |
-| `policyVersion` | Rule có hiệu lực |
-| `coverage` | Scope đầy đủ hay chưa |
+| `actionDeadline` | Risk-based SLA |
+| `policyVersion` | Effective rule |
+| `coverage` | Whether scope is complete |
 
-### 28.1. Ví dụ JSON finding
+### 28.1. JSON Finding Example
 
 ```json
 {
@@ -999,420 +999,420 @@ Một finding nên gồm:
 }
 ```
 
-**Ví dụ không chứa secret và không khẳng định user cố ý vi phạm**. Finding chỉ phản ánh bằng chứng kỹ thuật về quyền tồn dư.
+**The example contains no secrets and does not assert intentional user violation**. The finding solely reflects technical evidence of residual privilege.
 
-## 29. Triage: Không coi mọi anomaly là incident đã xác nhận
+## 29. Triage: Do Not Treat Every Anomaly as a Confirmed Incident
 
-Khi SOC/IAM nhận alert, nên:
+When SOC/IAM receives an alert:
 
-1. **Xác minh nguồn và integrity:** event có đúng native ID, timestamp, source không?
-2. **Xác định scope:** principal, role, resource, environment, tenant.
-3. **Kiểm tra approval và change window:** có ticket được duyệt đúng scope không?
-4. **Xác minh lifecycle:** Joiner/Mover/Leaver, decommission, on-call.
-5. **Kiểm tra đường quyền:** direct/inherited/trust/JIT/credential.
-6. **Đánh giá usage:** có action thật? PEP Permit hay transaction commit?
-7. **Tìm nguồn độc lập:** target readback, cloud audit, app logs.
-8. **Đánh giá business impact và blast radius**.
-9. **Chọn containment** theo mức khẩn và ảnh hưởng vận hành.
-10. **Ghi trạng thái:** Confirmed, Benign, Needs Investigation, Data Quality, v.v.
+1. **Verify source and integrity:** Do native ID, timestamp, and source match?
+2. **Determine scope:** principal, role, resource, environment, tenant.
+3. **Check approvals and change windows:** Is there an approved ticket for the exact scope?
+4. **Verify lifecycle:** Joiner/Mover/Leaver, decommission, on-call.
+5. **Inspect permission paths:** direct/inherited/trust/JIT/credential.
+6. **Assess usage:** Were there real actions? PEP Permit or committed transaction?
+7. **Consult independent sources:** target readback, cloud audit, app logs.
+8. **Assess business impact and blast radius**.
+9. **Select containment** balancing urgency and operational impact.
+10. **Record status:** Confirmed, Benign, Needs Investigation, Data Quality, etc.
 
-### 29.1. Những câu hỏi kỹ thuật quan trọng
+### 29.1. Key Technical Questions
 
-- Grant vừa xuất hiện hay vừa được phát hiện qua scan?
-- Principal còn ACTIVE không?
-- Nó có quyền **thay IAM policy** để tự phục hồi sau revoke không?
-- Có token/session/credential dẫn xuất không?
-- Ngoài quyền trực tiếp còn đường nào khác?
-- Ứng dụng có endpoint bypass PEP không?
-- Một workflow khẩn có hợp lệ và đang active không?
-- Có tài khoản dịch vụ đang dùng cùng principal không?
+- Did the grant just appear, or was it newly discovered by a scan?
+- Is the principal still ACTIVE?
+- Does it have permission to **modify IAM policies** to restore itself after revocation?
+- Are there derived tokens/sessions/credentials?
+- Beyond direct permissions, are there other paths?
+- Does the app have endpoints bypassing the PEP?
+- Is a valid emergency workflow active?
+- Is a service account using the same principal?
 
-### 29.2. Không tự đóng alert vì hiện trạng đã bình thường
+### 29.2. Do Not Auto-Close Alerts Merely Because Current State Looks Normal
 
-Một role vừa bị gỡ không có nghĩa giai đoạn trước đó không có hành động sai. Cần kiểm tra **timeline của privileged usage, giao dịch và artifact liên quan** trước khi đóng.
+A recently removed role does not mean no wrongful actions occurred earlier. Check **the timeline of privileged usage, transactions, and related artifacts** before closing.
 
-## 30. Định mức severity theo tác động và bằng chứng
+## 30. Calibrating Severity by Impact and Evidence
 
-Một ma trận tham khảo:
+A reference matrix:
 
-| Tình huống | Severity có thể cao khi | Phản ứng |
-| --- | --- | --- |
-| Unapproved admin grant | Production/root/cross-tenant | Triage khẩn, hạn quyền/contain |
-| Post-Leaver Permit | API nhạy cảm hoặc account privileged | Chặn truy cập và điều tra |
-| Expired JIT | Vẫn Permit privileged action | Revoke/verify, kiểm tra session |
-| Self-approval | Giao dịch tài chính/đổi IAM policy | Chặn transaction, review SoD |
-| Role tạo nhầm dev | Ít tác động, chưa dùng | Remediate có kiểm soát |
-| Dormant admin login | DR hợp lệ hay không chưa rõ | Check runbook và owner |
-| Audit logging disabled | Có thể làm mất bằng chứng | Khôi phục giám sát, bảo vệ nguồn khác |
+| Scenario | Severity Likely High When | Response |
+|---|---|---|
+| Unapproved admin grant | Production/root/cross-tenant | Urgent triage, restrict/contain |
+| Post-Leaver Permit | Sensitive API or privileged account | Block access and investigate |
+| Expired JIT | Still Permits privileged actions | Revoke/verify, inspect sessions |
+| Self-approval | Financial transaction/IAM policy change | Block transaction, review SoD |
+| Role miscreated in dev | Low impact, unused | Controlled remediation |
+| Dormant admin login | Unclear if valid DR | Check runbook and owner |
+| Audit logging disabled | Can cause loss of evidence | Restore monitoring, protect other sources |
 | Unowned service admin key | Static secret + global scope | Assign owner, contain/rotate |
 
-**Mức severity là chính sách nội bộ dựa trên threat model**, không phải con số pháp lý hay sự thật áp dụng mọi hệ thống.
+**Severity levels are internal policy based on threat models**, not legal mandates or universal truths across all systems.
 
-### 30.1. Confidence không được dùng để bỏ qua critical finding
+### 30.1. Confidence Must Not Be Used to Dismiss Critical Findings
 
-Một production admin grant có severity cao và confidence MEDIUM nên mở điều tra có ưu tiên, xác minh thêm evidence. Không tự kết luận benign chỉ vì không có API usage.
+A production admin grant with high severity and MEDIUM confidence should open a priority investigation to verify additional evidence. Do not conclude benign solely due to lack of API usage.
 
-## 31. Containment và remediation: Tách ngăn chặn với sửa nguyên nhân
+## 31. Containment and Remediation: Separating Stopping Impact from Fixing Root Cause
 
-**Containment:** giảm khả năng tiếp tục gây tác động.
-- Tạm suspend account/key hoặc session.
-- Revoke JIT grant hoặc restrict trust.
-- Block một action ở PEP.
-- Hạn network/tenant scope có kiểm soát.
-- Protect audit/backup nếu có dấu hiệu tampering.
+**Containment:** reduces ongoing impact capability.
+- Temporarily suspend account/key or session.
+- Revoke JIT grant or restrict trust.
+- Block an action at the PEP.
+- Restrict network/tenant scope with controls.
+- Protect audits/backups if signs of tampering appear.
 
-**Remediation:** đưa hệ thống về trạng thái policy đúng.
-- Gỡ direct grant ngoài chuẩn.
-- Sửa role mapping/approval workflow.
-- Thu hẹp IAM policy và federation trust.
-- Chuyển owner và rotate credential.
-- Đồng bộ target permission qua IaC/SCIM.
-- Khắc phục race condition trong provisioning.
-- Thêm preventive SoD hoặc permission boundary.
+**Remediation:** brings the system back to proper policy state.
+- Remove out-of-band direct grants.
+- Fix role mappings/approval workflows.
+- Narrow IAM policies and federation trusts.
+- Transfer owners and rotate credentials.
+- Sync target permissions via IaC/SCIM.
+- Fix provisioning race conditions.
+- Add preventive SoD or permission boundaries.
 
-### 31.1. Lưu ý với production services
+### 31.1. Caution with Production Services
 
-Không tự xóa service principal hoặc admin key đang phục vụ production chỉ vì inventory thiếu owner, trừ khi chính sách sự cố yêu cầu containment ngay. Cần xác định dependency và recovery path, nhưng **không trì hoãn vô hạn** đối với credential đã bị lộ hoặc quyền tấn công nghiêm trọng.
+Do not automatically delete a service principal or admin key serving production merely because inventory lacks an owner, unless incident policy mandates immediate containment. Identify dependencies and recovery paths, yet **do not delay indefinitely** for exposed credentials or severe active exploits.
 
-### 31.2. Revoke không đủ nếu principal có nhiều đường quyền
+### 31.2. Revoke Is Insufficient if the Principal Has Multiple Permission Paths
 
-Sau khi xóa role A:
-- Group B có thể vẫn cấp cùng permission.
-- Token cũ còn hiệu lực.
-- Resource policy có thể cho truy cập.
-- Assume-role trust vẫn tồn tại.
-- Local/DB admin account khác vẫn hoạt động.
+After deleting role A:
+- Group B may still grant the same permission.
+- Old tokens remain valid.
+- Resource policies may grant access.
+- Assume-role trusts remain intact.
+- Other local/DB admin accounts remain active.
 
-Phải đối soát **effective access theo mọi đường quan trọng**.
+Reconcile **effective access across all critical paths**.
 
-## 32. Xác minh thu hồi và tránh quyền tồn dư
+## 32. Verifying Revocation and Avoiding Residual Access
 
-Một lifecycle remediation được xem là hoàn tất khi:
-1. Quyền không còn có căn cứ đã được nhận diện.
-2. Lệnh revoke/disable được thực thi tại các đích bắt buộc.
-3. Target readback xác nhận grant/status.
-4. Token/session/secret có liên quan được xử lý theo khả năng nền tảng.
-5. API/PEP không còn Permit action cấm trong những kiểm thử an toàn cần thiết.
-6. Reconciliation không thấy đường quyền thừa còn lại.
-7. Audit và owner xác nhận outcome.
-8. Nếu còn thiếu dữ liệu, giữ `PARTIAL/UNKNOWN` thay vì “Closed Verified”.
+Lifecycle remediation is complete when:
+1. Unjustified permissions are identified.
+2. Revoke/disable commands execute on required targets.
+3. Target readback confirms grants/status.
+4. Related tokens/sessions/secrets are handled per platform capabilities.
+5. API/PEP no longer Permits forbidden actions in necessary safe tests.
+6. Reconciliation sees no remaining excess permission paths.
+7. Audit and owner confirm the outcome.
+8. If data is still missing, maintain `PARTIAL/UNKNOWN` rather than "Closed Verified."
 
-### 32.1. Ba mức kết quả
+### 32.1. Outcome Granularity
 
-| Trạng thái | Có thể khẳng định |
-| --- | --- |
-| `REVOKE_REQUESTED` | Đã gửi yêu cầu |
-| `REVOKE_APPLIED` | Target báo đã đổi trạng thái |
-| `VERIFIED_REVOKED` | Đã có evidence cần thiết về chặn quyền |
-| `PARTIAL/UNKNOWN` | Chưa đủ bằng chứng hoặc còn đường tồn dư |
+| Status | What Can Be Asserted |
+|---|---|
+| `REVOKE_REQUESTED` | Request has been sent |
+| `REVOKE_APPLIED` | Target reported state changed |
+| `VERIFIED_REVOKED` | Necessary evidence obtained showing access blocked |
+| `PARTIAL/UNKNOWN` | Insufficient evidence or residual paths remain |
 
-Một API trả `202 Accepted` chưa chứng minh revoke hoàn tất. Target có thể eventual consistent hoặc token cache trễ.
+An API returning `202 Accepted` does not prove revocation completed. Targets can be eventually consistent or have lagging token caches.
 
-### 32.2. Không làm test phá hoại để chứng minh Deny
+### 32.2. Never Perform Destructive Tests to Prove Deny
 
-Có thể dùng:
-- Policy simulator.
-- Dry-run endpoint.
-- Test resource không nhạy cảm và được duyệt.
-- Revoke readback.
-- Audit của request Deny an toàn.
+Use:
+- Policy simulators.
+- Dry-run endpoints.
+- Non-sensitive approved test resources.
+- Revoke readbacks.
+- Audits of safe Deny requests.
 
-**Không thực hiện xóa user, dữ liệu hoặc production resource chỉ để thử quyền**.
+**Never delete users, data, or production resources just to test permissions**.
 
-## 33. Quan hệ với risk-based access
+## 33. Relationship with Risk-Based Access
 
-Privilege anomaly có thể là **risk signal**, nhưng không phải mọi anomaly chỉ cần “cộng điểm”.
+A privilege anomaly can serve as a **risk signal**, yet not every anomaly is merely a "point addition."
 
-| Dạng | Xử lý đúng |
-| --- | --- |
-| Login từ network mới trong phiên admin | Risk signal cho adaptive control |
-| Privileged action ngoài window | Triage/step-up/hạn chế theo policy |
-| User không có entitlement | Hard Deny |
-| Leaver đã có hiệu lực | Hard Deny/deprovision |
-| JIT expired | Revoke/deny theo state |
-| Self-approval trái SoD | Hard Deny |
-| Credential confirmed exposed | Contain/revoke theo incident workflow |
-| Thiếu log từ một target | Data quality finding, không xem là “low risk” |
+| Case | Proper Handling |
+|---|---|
+| Login from new network in admin session | Risk signal for adaptive controls |
+| Privileged action outside window | Triage/step-up/restrict per policy |
+| User lacks entitlement | Hard Deny |
+| Effective Leaver | Hard Deny/deprovision |
+| JIT expired | Revoke/deny per state |
+| Self-approval violating SoD | Hard Deny |
+| Credential confirmed exposed | Contain/revoke per incident workflow |
+| Missing logs from a target | Data quality finding, do not treat as "low risk" |
 
-**Risk thấp không cấp permission**. Risk cao không tự chứng minh attacker; nhưng các điều kiện bắt buộc như SoD và Leaver không nên chờ risk score.
+**Low risk never grants permissions.** High risk does not automatically prove an attacker; however, mandatory constraints like SoD and Leaver must not wait on a risk score.
 
-### 33.1. Adaptive authentication không thay dynamic authorization
+### 33.1. Adaptive Authentication Does Not Replace Dynamic Authorization
 
-MFA step-up xác minh mạnh hơn, nhưng sau đó vẫn phải kiểm tra quyền ở API theo action/resource, tenant và trạng thái lifecycle mới nhất.
+Step-up MFA establishes stronger assurance, yet APIs must still authorize actions/resources, tenants, and latest lifecycle state afterward.
 
-## 34. Token, session và stale authorization context
+## 34. Tokens, Sessions, and Stale Authorization Context
 
-Một grant có thể bị revoke nhưng:
-- JWT access token cũ còn claim role.
-- Session cookie còn hiệu lực.
-- Cloud STS session chưa hết hạn.
-- App cache permission lâu.
-- PEP không kiểm tra revocation state.
-- Database connection đang giữ role.
+A grant may be revoked yet:
+- Old JWT access tokens still carry the role claim.
+- Session cookies remain valid.
+- Cloud STS sessions have not expired.
+- Apps cache permissions for long intervals.
+- PEPs do not check revocation state.
+- Database connections retain active roles.
 
-Vì vậy detector cần:
-- Biết token/session issuance và expiry.
-- Biết resource server có introspection hay offline validation.
-- Biết khả năng revoke và invalidation.
-- Ghi event `POST_REVOKE_PRIVILEGED_PERMIT` với độ tin cậy phù hợp.
-- Đánh giá cache TTL và quyền của phiên tại thời điểm action.
+Therefore, detectors need to:
+- Know token/session issuance and expiry.
+- Know whether resource servers use introspection or offline validation.
+- Know revocation and invalidation capabilities.
+- Log `POST_REVOKE_PRIVILEGED_PERMIT` events with appropriate confidence.
+- Evaluate cache TTL and session permissions at action time.
 
-### 34.1. “Logout” không phải luôn là revoke mọi token
+### 34.1. "Logout" Does Not Always Revoke Every Token
 
-SSO logout có thể kết thúc trình duyệt nhưng không làm token tự chứa ở API hết hiệu lực ngay. Không được dựa vào một IdP session log để tuyên bố effective admin access đã mất.
+SSO logout may terminate browser sessions without immediately invalidating self-contained API tokens. Never rely on a single IdP session log to declare effective admin access terminated.
 
-### 34.2. State change mới phải thắng snapshot cũ
+### 34.2. Newer State Changes Must Override Older Snapshots
 
-Một access review chọn KEEP từ snapshot tháng trước không được làm provisioner khôi phục role đã bị gỡ do Leaver hoặc incident sau đó. Cần versioning, policy revalidation và guardrail chống stale regrant.
+An access review selecting KEEP from last month's snapshot must not let the provisioner restore a role removed due to a subsequent Leaver or incident. Enforce versioning, policy revalidation, and stale-regrant guardrails.
 
-## 35. Quản trị ngoại lệ quyền đặc biệt
+## 35. Governing Special Privilege Exceptions
 
-Một số quyền cao cần hợp lệ trong giai đoạn giới hạn:
-- Migration dữ liệu.
-- Production restore.
-- Security incident response.
-- Infrastructure upgrade.
+Some elevated rights are legitimately needed for bounded intervals:
+- Data migrations.
+- Production restores.
+- Security incident responses.
+- Infrastructure upgrades.
 - Disaster recovery.
-- Khắc phục lỗi IAM/IdP.
+- Fixing IAM/IdP failures.
 
-Ngoại lệ cần:
-- Purpose và scope.
-- Owner và người duyệt độc lập nếu policy yêu cầu.
-- Start/end time.
+Exceptions require:
+- Purpose and scope.
+- Owner and independent approver if policy requires.
+- Start/end times.
 - Resource/tenant.
-- Credential hoặc JIT plan.
+- Credential or JIT plan.
 - Monitoring/recording.
 - Compensating controls.
-- Review và evidence revoke.
+- Review and revocation evidence.
 
-### 35.1. Không “tắt rule” vô thời hạn
+### 35.1. Do Not "Disable Rules" Indefinitely
 
-Một allowlist cho account break-glass không nên khiến mọi hành động admin của nó **không bao giờ xuất hiện trong SIEM**. Ngoại lệ hợp lệ có thể giảm false positive cho loại quyền đã duyệt, nhưng phải tiếp tục giám sát:
-- Usage ngoài thời gian/scope.
+An allowlist for a break-glass account must not cause its admin actions to **never appear in SIEM**. Valid exceptions can reduce false positives for approved privilege types, yet must continue monitoring:
+- Usage outside approved time/scope.
 - SoD violations.
-- Grant escalation.
-- Token after expiry.
+- Grant escalations.
+- Post-expiry tokens.
 - Audit configuration changes.
 
-## 36. Cảnh báo sai: False positive và false negative
+## 36. False Alerts: False Positives and False Negatives
 
-| Nguyên nhân | False positive ví dụ | False negative ví dụ |
-| --- | --- | --- |
-| Baseline lỗi thời | Mover hợp lệ bị coi role bất thường | Privilege creep tồn tại nhiều tháng thành “normal” |
-| Approval mapping thiếu | Grant theo change được duyệt bị báo unapproved | Ticket giả được coi approval |
-| Event ordering | Revoke đi trước grant trong SIEM do delay | Mất revoke event che quyền tồn dư |
-| Shared identity | Bot dùng token bị quy cho người tạo | Không thấy workload thực thi |
-| Cloud trust | Assume-role hợp lệ trong DR bị cảnh báo | Trust rộng được coi bình thường |
-| Telemetry gap | Thiếu PEP logs bị coi misuse | Privileged action không được ghi |
-| Peer group bias | Người mới on-call hành động khác thường | Cả nhóm đang overprivileged |
-| JIT cache | Session cũ bị báo còn active dù đã chặn | Token cũ Permit ở API khác |
-| Device/IP | Corporate VPN tạo anomaly | Attacker dùng known egress |
+| Cause | False Positive Example | False Negative Example |
+|---|---|---|
+| Outdated baseline | Valid Mover flagged as anomalous role | Months-long privilege creep becomes "normal" |
+| Missing approval mapping | Grant under approved change flagged unapproved | Fake ticket accepted as approval |
+| Event ordering | Revoke arrives before grant in SIEM due to delay | Dropped revoke event masks residual rights |
+| Shared identity | Bot using token blamed on creator | Executing workload goes unseen |
+| Cloud trust | Valid DR assume-role triggers alert | Broad trust considered normal |
+| Telemetry gap | Missing PEP logs flagged as misuse | Privileged actions go unlogged |
+| Peer group bias | New on-call user acts unusually | Entire peer group is overprivileged |
+| JIT cache | Old session flagged active despite being blocked | Old token Permits on another API |
+| Device/IP | Corporate VPN triggers anomaly | Attacker uses known egress |
 
-### 36.1. Feedback loop
+### 36.1. Feedback Loop
 
-Khi analyst xác nhận legitimate/false positive:
-- Ghi evidence, reviewer, reason.
-- Cập nhật baseline hoặc detector mapping nếu hợp lý.
-- Không loại hẳn principal khỏi mọi monitoring.
-- Dùng holdout/test set để đánh giá rule mới.
-- Kiểm tra bỏ sót trường hợp nguy hiểm sau tuning.
+When analysts confirm legitimate/false positives:
+- Record evidence, reviewer, and reason.
+- Update baselines or detector mappings where reasonable.
+- Never remove a principal entirely from all monitoring.
+- Use holdout/test sets to evaluate modified rules.
+- Verify dangerous cases are not missed after tuning.
 
-**Không dùng mọi alert bị đóng là “ground truth an toàn”**; có case bị đóng vì thiếu dữ liệu, hết thời gian hoặc không xác minh được.
+**Do not treat every closed alert as "safe ground truth"**; some cases are closed due to missing data, timeout, or inability to verify.
 
-## 37. Quality gates cho detector
+## 37. Quality Gates for Detectors
 
-Một detector nên theo dõi:
+A detector should monitor:
 - Source freshness.
 - Event completeness.
-- Coverage của tenant/project/app.
+- Tenant/project/app coverage.
 - Identity mapping confidence.
 - Privilege catalog coverage.
 - Approval source availability.
-- Rule/policy version.
-- Late-arriving event rate.
-- Duplicate/out-of-order rate.
+- Rule/policy versions.
+- Late-arriving event rates.
+- Duplicate/out-of-order rates.
 - Target readback success.
 - Case triage quality.
 
-### 37.1. UNKNOWN khác ABSENT
+### 37.1. UNKNOWN Differs from ABSENT
 
-Nếu target connector bị lỗi:
-- `UNKNOWN`: không biết hiện có admin grant hay không.
-- `ABSENT`: đã có readback đáng tin xác minh không có.
-- `PRESENT`: có grant hoặc đường quyền.
-- `CONFLICTING`: nguồn đưa thông tin không khớp.
+If a target connector fails:
+- `UNKNOWN`: unknown whether an admin grant currently exists.
+- `ABSENT`: trusted readback confirmed absence.
+- `PRESENT`: grant or permission path exists.
+- `CONFLICTING`: sources report conflicting information.
 
-Không chuyển `UNKNOWN` thành `ABSENT` để làm đẹp dashboard.
+Never turn `UNKNOWN` into `ABSENT` just to make dashboards look good.
 
-### 37.2. Dừng auto-remediation khi nguồn không đáng tin
+### 37.2. Halt Auto-Remediation When Sources Are Untrustworthy
 
-Một connector bị compromise có thể báo grant không tồn tại để trigger xóa account quan trọng, hoặc báo “đã revoke” dù không. Cần source authentication, versioning và **cross-check** theo risk cho thay đổi có tác động.
+A compromised connector could falsely report a grant absent to trigger deleting critical accounts, or report "revoked" when it was not. Require source authentication, versioning, and risk-based **cross-checks** for high-impact changes.
 
-## 38. Tín hiệu bất thường trong cloud IAM
+## 38. Anomaly Signals in Cloud IAM
 
-Một số nhóm cần giám sát:
-- Role binding mới ở account/project production.
-- Organization policy thay đổi.
-- Trust policy mới cho external principal.
-- Access key được tạo cho privileged service identity.
-- Assume-role từ principal ngoài baseline.
-- Permission boundary bị thay.
-- Resource policy mở public/cross-account.
-- Admin role không owner.
-- Managed identity bị gán role nhạy cảm ngoài scope.
-- Cloud audit service bị tắt hoặc giảm lưu log.
+Key groups to monitor:
+- New role bindings in production accounts/projects.
+- Organization policy modifications.
+- New trust policies for external principals.
+- Access keys created for privileged service identities.
+- Assume-role from principals outside baseline.
+- Modified permission boundaries.
+- Resource policies opened to public/cross-account.
+- Ownerless admin roles.
+- Managed identities assigned sensitive out-of-scope roles.
+- Cloud audit services disabled or log retention reduced.
 
-### 38.1. Privilege thông qua resource policy
+### 38.1. Privilege via Resource Policies
 
-Một principal không có direct IAM admin role vẫn có thể truy cập resource qua **resource-based policy** hoặc assume-role trust. Detector cần đọc cả principal policy và resource/trust policies trong phạm vi có thẩm quyền.
+A principal lacking a direct IAM admin role can still access resources via **resource-based policies** or assume-role trusts. Detectors must inspect both principal policies and resource/trust policies within authorized scope.
 
-### 38.2. Không mặc định một cloud event là xấu
+### 38.2. Do Not Automatically Assume Every Cloud Event Is Bad
 
-Infrastructure-as-Code deployment được duyệt có thể thay hàng trăm role bindings. Cần phân biệt planned change, actor/pipeline identity, scope và drift so desired state.
+An approved Infrastructure-as-Code deployment can modify hundreds of role bindings. Distinguish planned changes, actor/pipeline identity, scope, and drift against desired state.
 
-## 39. Tín hiệu trong Kubernetes và database
+## 39. Signals in Kubernetes and Databases
 
 ### 39.1. Kubernetes
 
-- ServiceAccount nhận ClusterRoleBinding admin.
-- RoleBinding chuyển namespace ngoài scope.
-- Subject có quyền `impersonate`, `bind` hoặc `escalate` theo Kubernetes policy.
-- ServiceAccount token được dùng từ deployment lạ.
-- Admission/RBAC policy bị sửa.
-- Một workload dev được quyền truy cập production cluster.
+- ServiceAccount receiving admin ClusterRoleBindings.
+- RoleBinding crossing namespaces out of scope.
+- Subjects with `impersonate`, `bind`, or `escalate` verbs under Kubernetes policy.
+- ServiceAccount tokens used from unfamiliar deployments.
+- Modified admission/RBAC policies.
+- Dev workloads granted access to production clusters.
 
-**Không chỉ tìm `cluster-admin`**. Những verb hoặc quyền tạo/sửa workload có thể tạo đường leo thang tùy cấu hình cụ thể.
+**Do not look only for `cluster-admin`**. Verbs or permissions to create/edit workloads can create escalation paths depending on configuration.
 
-### 39.2. Database
+### 39.2. Databases
 
-- User được cấp superuser/DBA.
-- Application account nhận DDL/GRANT OPTION.
-- Stored procedure hoặc role ownership làm tăng quyền.
-- Privileged connection từ job ngoài mục đích.
-- Permission tồn sau ứng dụng decommission.
-- DDL nhạy cảm ngoài change window.
+- Users granted superuser/DBA.
+- Application accounts receiving DDL/GRANT OPTION.
+- Stored procedures or role ownership escalating permissions.
+- Privileged connections from off-purpose jobs.
+- Permissions lingering after application decommissioning.
+- Sensitive DDL outside change windows.
 
-DB audit có thể khác nhiều so với cloud IAM. Cần normalize **principal, database instance, schema, action, connection, result** và quyền effective tại đích.
+DB audits can differ greatly from cloud IAM. Normalize **principal, database instance, schema, action, connection, result**, and effective permissions at the target.
 
-## 40. Mẫu tình huống 1 — Mover giữ quyền Maker sau khi chuyển role
+## 40. Scenario Pattern 1 — Mover Retains Maker Permission After Role Transfer
 
-Bình là nhân viên Finance Maker, chuyển sang Reviewer theo HR effectiveAt 09:00.
+Binh is a Finance Maker employee transferring to Reviewer at HR effectiveAt 09:00.
 
-| Thời điểm | Sự kiện |
-| --- | --- |
+| Time | Event |
+|---|---|
 | 09:00 | HR Mover effective |
-| 09:01 | IAM gửi revoke Maker |
+| 09:01 | IAM sends Maker revoke |
 | 09:03 | IdP group removed |
-| 09:04 | SaaS direct Maker role vẫn PRESENT |
-| 09:08 | Bình gọi `payment.create` |
-| 09:08 | API trả Permit |
-| 09:09 | Transaction commit |
-| 09:12 | Detector mở `POST_MOVER_RESIDUAL_PRIVILEGE` |
+| 09:04 | SaaS direct Maker role still PRESENT |
+| 09:08 | Binh calls `payment.create` |
+| 09:08 | API returns Permit |
+| 09:09 | Transaction commits |
+| 09:12 | Detector opens `POST_MOVER_RESIDUAL_PRIVILEGE` |
 | 09:14 | Target grant removed |
-| 09:17 | API action bị Deny sau xử lý token/session |
-| 09:18 | Finding chuyển VERIFIED_RESOLVED |
+| 09:17 | API action returns Deny after handling token/session |
+| 09:18 | Finding moves to VERIFIED_RESOLVED |
 
-### Phân tích
+### Analysis
 
-- IdP group removed không đủ vì còn direct grant.
-- MFA thành công không hợp thức hóa quyền Maker.
-- Phải xem business transaction thật đã commit chưa.
-- Cần giải thích thời gian chồng quyền và approval của role mới.
-- Không xóa lịch sử sau khi grant được revoke.
+- IdP group removal was insufficient because a direct grant existed.
+- Successful MFA does not validate Maker permissions.
+- Check whether the actual business transaction committed.
+- Explain the overlapping window and approval for the new role.
+- Do not delete history after the grant is revoked.
 
-**Bài học:** Giám sát cần nối JML effective time với **target grant và effective authorization**, không chỉ HR/IdP snapshots.
+**Lesson:** Monitoring must connect JML effective times to **target grants and effective authorization**, not just HR/IdP snapshots.
 
-## 41. Mẫu tình huống 2 — Service principal được cấp admin ngoài IaC
+## 41. Scenario Pattern 2 — Service Principal Granted Admin Outside IaC
 
-Pipeline `report-deploy-prod` chỉ cần deploy Reporting API, nhưng target cloud xuất hiện direct `tenant.admin` grant ngoài repository IaC.
+Pipeline `report-deploy-prod` only needs to deploy the Reporting API, yet the cloud target exhibits a direct `tenant.admin` grant outside the IaC repository.
 
-### Bằng chứng
+### Evidence
 
-| Nguồn | Kết quả |
-| --- | --- |
+| Source | Outcome |
+|---|---|
 | Service catalog | Workload `report-deploy-prod` |
-| Purpose | Deploy một service |
-| IaC | Chỉ role deploy hẹp |
+| Purpose | Deploy one service |
+| IaC | Narrow deploy role only |
 | Cloud IAM | Direct admin grant |
-| Approval | Không tìm thấy grant request hợp lệ trong nguồn đủ coverage |
-| CI | Token gần đây lấy từ protected environment |
-| Usage | Chưa thấy admin action trong telemetry hiện có |
+| Approval | No valid grant request found in sources with sufficient coverage |
+| CI | Token recently fetched from protected environment |
+| Usage | No admin actions observed in current telemetry |
 
-### Hành động
+### Actions
 
-1. Xác minh native principal ID và grant.
-2. Kiểm tra quyền tạo credential hoặc sửa IAM policies.
-3. Xem actor tạo direct grant và thời điểm.
-4. Đánh giá rủi ro, containment.
-5. Gỡ quyền thừa sau approval/incident flow phù hợp.
-6. Kiểm tra mọi token/trust/secret và target readback.
-7. Thêm detective/preventive guardrails chống direct grant ngoài IaC.
+1. Verify native principal ID and grant.
+2. Check permissions to create credentials or edit IAM policies.
+3. Identify the actor that created the direct grant and when.
+4. Assess risk and apply containment.
+5. Remove excess rights following appropriate approval/incident flows.
+6. Check all tokens/trusts/secrets and target readback.
+7. Add detective/preventive guardrails against out-of-IaC direct grants.
 
-**Bài học:** Chưa dùng admin quyền không có nghĩa grant hợp lệ; đây là **configuration anomaly**.
+**Lesson:** Not having used an admin permission does not make the grant valid; this is a **configuration anomaly**.
 
-## 42. Mẫu tình huống 3 — JIT đã hết hạn nhưng session vẫn Permit
+## 42. Scenario Pattern 3 — JIT Expired Yet Session Still Permits
 
-Một admin kích hoạt JIT role tới 10:00. Lúc 10:05, API production vẫn cho phép sửa policy.
+An admin activates a JIT role until 10:00. At 10:05, a production API still allows modifying policies.
 
-Các khả năng:
-- Role chưa bị gỡ.
-- Token đã phát còn hiệu lực.
-- Gateway cache permission.
-- Resource policy mở đường khác.
-- Session chưa bị terminate.
+Possibilities:
+- Role has not been removed.
+- Issued token remains valid.
+- Gateway caches permissions.
+- Resource policy opens another path.
+- Session has not been terminated.
 
-Quy trình:
-1. Xác minh JIT expiry và activation ID.
-2. Target readback và role path analysis.
-3. Kiểm tra token/session validity và PEP.
-4. Thu hồi đường hiệu lực phù hợp, không chỉ đóng PAM session.
-5. Chạy negative test an toàn/kiểm tra audit.
-6. Ghi `VERIFIED_REVOKED` chỉ khi có evidence đủ.
+Workflow:
+1. Verify JIT expiry and activation ID.
+2. Target readback and role path analysis.
+3. Check token/session validity and PEP.
+4. Revoke effective paths appropriately, not just closing the PAM session.
+5. Run safe negative tests/check audits.
+6. Record `VERIFIED_REVOKED` only with sufficient evidence.
 
-**Bài học:** Activation expiry không tự chứng minh effective privilege expiry.
+**Lesson:** Activation expiry does not prove effective privilege expiry.
 
-## 43. Mẫu tình huống 4 — SoD vượt qua bằng bot
+## 43. Scenario Pattern 4 — SoD Bypassed Using a Bot
 
-Bình tạo payment bằng human account nhưng hệ thống dùng robot `payment-bot` để tự phê duyệt.
+Binh creates a payment with a human account, yet the system uses robot `payment-bot` to self-approve.
 
-| Thành phần | Kiểm tra |
-| --- | --- |
-| Human initiator | Bình |
-| Maker | Bình |
+| Component | Check |
+|---|---|
+| Human initiator | Binh |
+| Maker | Binh |
 | Executor | `payment-bot` |
-| Approver thực sự | Không có checker độc lập |
-| IAM scopes | Bot có `payment.approve` |
+| True approver | No independent checker |
+| IAM scopes | Bot holds `payment.approve` |
 | Risk | Transaction SoD bypass |
 
-Không thể kết luận hợp lệ vì log cho thấy “hai accounts khác nhau”. Phải gắn trusted initiator và transaction ID, enforce maker-checker tại business PEP và phân quyền service automation thích hợp.
+Cannot conclude compliance just because logs show "two different accounts." Bind trusted initiator and transaction ID, enforce maker-checker at the business PEP, and scope service automation privileges appropriately.
 
-**Bài học:** Privilege anomaly không chỉ là role conflict ở một user, mà còn là **delegation và giao dịch nhiều hệ thống**.
+**Lesson:** Privilege anomalies are not only role conflicts on a single user, but also **delegation and cross-system transactions**.
 
-## 44. Mẫu tình huống 5 — Break-glass được dùng hằng ngày
+## 44. Scenario Pattern 5 — Break-Glass Used Daily
 
-Một emergency admin account vốn phục vụ IdP recovery nhưng được team vận hành dùng để cấu hình thông thường vì dễ hơn xin JIT.
+An emergency admin account intended for IdP recovery is used by operations teams for routine configuration because it is easier than requesting JIT.
 
-Dấu hiệu:
-- Frequent activation ngoài incident.
-- Không có post-use review.
-- Nhiều ngày hoạt động kéo dài.
-- Credential không rotate sau sử dụng.
-- Session không đi qua PAM khi hệ thống bình thường.
+Signals:
+- Frequent activations outside incidents.
+- Lack of post-use reviews.
+- Multi-day extended activity.
+- Credentials not rotated after use.
+- Sessions bypassing PAM during normal system availability.
 
-Hướng xử lý:
-- Không xóa ngay đường cứu hộ cần thiết.
-- Phân tích vì sao workflow thông thường không đáp ứng.
-- Chuyển việc thường ngày sang role/JIT đúng scope.
-- Siết quản lý emergency credentials và dual control.
-- Bổ sung alert và review mọi lần sử dụng.
+Handling:
+- Do not immediately delete necessary rescue paths.
+- Analyze why normal workflows fail to meet operational needs.
+- Migrate routine work to properly scoped roles/JIT.
+- Tighten emergency credential management and dual control.
+- Add alerts and review every usage.
 
-**Bài học:** Quyền có thể được cấp hợp lệ ban đầu nhưng cách dùng về sau không còn khớp purpose.
+**Lesson:** A permission may have been validly granted initially yet later used inconsistently with its purpose.
 
-## 45. Mẫu tình huống 6 — Privilege escalation qua trust và CI/CD
+## 45. Scenario Pattern 6 — Privilege Escalation via Trust and CI/CD
 
-Một người có quyền sửa CI configuration của repository A. Workload federation trust lại cho phép mọi branch của repository A đổi lấy production cloud role. Người này thay workflow từ branch thử nghiệm rồi yêu cầu token.
+Someone has permission to edit CI config in repository A. Workload federation trust allows any branch of repository A to exchange for a production cloud role. They modify the workflow on an experimental branch and request a token.
 
-Đây là đường gián tiếp:
+This is an indirect path:
 
 ```text
 Repository write privilege
@@ -1422,84 +1422,84 @@ Repository write privilege
     -> Production admin action
 ```
 
-Phát hiện cần:
+Detection requires:
 - CI commit/workflow/job provenance.
-- Issuer, subject, audience và trust policy.
-- Cloud token exchange và assumed principal.
-- Permission của role cloud.
-- Approval của environment/release.
+- Issuer, subject, audience, and trust policies.
+- Cloud token exchange and assumed principals.
+- Cloud role permissions.
+- Environment/release approvals.
 
-Khắc phục: thu hẹp trust conditions, protected environments/approval, tách workload identities, giảm permission và revoke session/credential nếu cần.
+Remediation: narrow trust conditions, enforce protected environments/approvals, separate workload identities, reduce permissions, and revoke sessions/credentials if needed.
 
-**Bài học:** Tên role CI nhìn “developer” vẫn có thể tạo quyền cao qua **chain of trust**.
+**Lesson:** A CI role named "developer" can still yield high privilege via a **chain of trust**.
 
-## 46. Mẫu tình huống 7 — Leaver và personal token còn hiệu lực
+## 46. Scenario Pattern 7 — Leaver with Still-Valid Personal Token
 
-An nghỉ việc lúc 18:00. IdP disable human account nhưng một personal access token vẫn gọi SaaS API lúc 18:20.
+An leaves the company at 18:00. The IdP disables the human account, yet a personal access token still calls a SaaS API at 18:20.
 
-Có thể:
-- Target chưa revoke PAT.
-- SaaS token độc lập với SSO session.
-- Một script vẫn chạy với PAT của An.
-- Token bị lộ.
+Possibilities:
+- Target has not revoked PATs.
+- SaaS tokens are independent of SSO sessions.
+- A script still runs using An's PAT.
+- Token was leaked.
 
-Không được khẳng định An trực tiếp thực hiện hành động chỉ từ log có creator An. Điều tra cần:
+Do not assert An personally performed the action based solely on `creator=An` in logs. Investigation requires:
 - Token ID/fingerprint, principal binding.
 - Workload consumers.
 - Source IP/device/CI run.
-- SaaS app logs và transaction outcome.
+- SaaS app logs and transaction outcomes.
 - Credential revocation semantics.
 
-**Bài học:** Offboarding phải phát hiện **effective access sau Leaver**, đồng thời phân biệt con người với automation.
+**Lesson:** Offboarding must detect **effective access after Leaver**, while distinguishing humans from automation.
 
-## 47. Mẫu tình huống 8 — Detector im lặng vì mất log
+## 47. Scenario Pattern 8 — Detector Silent Due to Lost Logs
 
-Trong sự cố, SIEM không nhận cloud IAM events từ một project. Dashboard hiển thị zero anomalous grants.
+During an incident, SIEM receives no cloud IAM events from a project. The dashboard displays zero anomalous grants.
 
-Khi kiểm tra:
-- Cloud connector đã lỗi 36 giờ.
-- Không có heartbeat.
-- Scanner thiếu permission ở project mới.
-- Một direct admin grant được tạo trong thời gian đó.
+On inspection:
+- Cloud connector had failed for 36 hours.
+- No heartbeat existed.
+- Scanner lacked permissions in the new project.
+- A direct admin grant was created during that gap.
 
-Đây là **monitoring coverage anomaly** trước khi là privilege finding. Cần:
-1. Ghi trạng thái UNKNOWN/INCOMPLETE.
-2. Khôi phục connector/permissions.
-3. Backfill audit nếu nguồn còn.
-4. Quét lại target.
-5. Reconcile grants với desired.
-6. Đánh giá tác động và mọi event không thể thu hồi.
+This is a **monitoring coverage anomaly** prior to being a privilege finding. Steps:
+1. Record UNKNOWN/INCOMPLETE status.
+2. Restore connector/permissions.
+3. Backfill audits if the source retains them.
+4. Rescan targets.
+5. Reconcile grants against desired state.
+6. Assess impact and any irreversible events.
 
-**Bài học:** Số lượng alert bằng 0 không chứng minh không có privilege anomalies.
+**Lesson:** Zero alerts does not prove zero privilege anomalies.
 
-## 48. Mẫu tình huống 9 — Identity được review KEEP nhưng quyền đã bị revoke
+## 48. Scenario Pattern 9 — Identity Reviewed KEEP Yet Permissions Were Revoked
 
-Kỳ recertification tháng trước reviewer chọn KEEP cho role admin. Sau đó HR Leaver có hiệu lực và IAM revoke. Một callback từ hệ thống review cũ đến trễ yêu cầu tái cấp role.
+Last month's recertification reviewer selected KEEP for an admin role. Later HR Leaver took effect and IAM revoked it. A delayed callback from the old review system requests re-granting the role.
 
-Phòng vệ:
-- Kiểm tra lifecycle và policy version hiện hành.
-- Không coi KEEP là lệnh GRANT tự động.
-- Chống stale callbacks bằng generation/CAS.
-- Ghi alert `STALE_PRIVILEGE_REGRANT_ATTEMPT`.
-- Không bật lại account vì desired state cũ.
+Defenses:
+- Check current lifecycle and policy versions.
+- Do not treat KEEP as an automatic GRANT command.
+- Guard against stale callbacks with generations/CAS.
+- Log alert `STALE_PRIVILEGE_REGRANT_ATTEMPT`.
+- Never re-enable accounts from stale desired states.
 
-**Bài học:** Quyết định review có giá trị tại thời điểm và phạm vi riêng; không được thắng trạng thái nhân sự mới hơn.
+**Lesson:** Review decisions hold for their specific time and scope; they must not override newer HR states.
 
-## 49. Mẫu tình huống 10 — Quyền làm thay đổi audit log
+## 49. Scenario Pattern 10 — Permission to Alter Audit Logs
 
-Một service principal có permission `audit.retention.update` dù purpose chỉ là monitoring. Nó giảm retention rồi thực hiện một thay đổi IAM nhạy cảm.
+A service principal holds `audit.retention.update` despite its purpose being monitoring-only. It lowers retention and then makes a sensitive IAM change.
 
-Detector cần:
-- Policy change event và target config readback.
-- Log export heartbeat.
-- Role source và owner.
-- Các privileged actions trước/sau thay đổi.
-- Evidence độc lập nếu source audit bị ảnh hưởng.
-- Incident containment và khôi phục retention policy.
+Detectors need:
+- Policy change events and target config readback.
+- Log export heartbeats.
+- Role source and owner.
+- Privileged actions before/after the change.
+- Independent evidence if source audits were affected.
+- Incident containment and retention policy restoration.
 
-**Bài học:** Giám sát đặc quyền phải bảo vệ **chính khả năng giám sát**, không chỉ quyền trên dữ liệu nghiệp vụ.
+**Lesson:** Privilege monitoring must protect **monitoring capability itself**, not only business data permissions.
 
-## 50. Quy trình xử lý finding từ phát hiện đến đóng
+## 50. Finding Handling Workflow from Detection to Closure
 
 ```mermaid
 flowchart TD
@@ -1522,293 +1522,293 @@ flowchart TD
     J --> G
 ```
 
-### 50.1. Trạng thái finding
+### 50.1. Finding Statuses
 
-- `OPEN`: mới phát hiện.
-- `TRIAGING`: xác minh bằng chứng.
-- `CONFIRMED`: anomaly xác nhận có vấn đề theo policy.
-- `BENIGN_APPROVED`: có căn cứ hợp lệ.
-- `CONTAINED`: đã giảm khả năng gây tác động.
-- `REMEDIATION_IN_PROGRESS`: đang sửa.
-- `PENDING_VERIFICATION`: chưa có readback đủ.
-- `PARTIAL/UNKNOWN`: còn đường quyền hoặc thiếu thông tin.
-- `VERIFIED_RESOLVED`: kiểm chứng đạt theo tiêu chí.
-- `EXCEPTION_ACTIVE`: lệch chuẩn được phê duyệt có hạn.
+- `OPEN`: newly detected.
+- `TRIAGING`: verifying evidence.
+- `CONFIRMED`: anomaly confirmed as a policy issue.
+- `BENIGN_APPROVED`: valid basis exists.
+- `CONTAINED`: ongoing impact capability reduced.
+- `REMEDIATION_IN_PROGRESS`: fixing in progress.
+- `PENDING_VERIFICATION`: insufficient readback yet.
+- `PARTIAL/UNKNOWN`: remaining permission paths or missing info.
+- `VERIFIED_RESOLVED`: verified compliant against criteria.
+- `EXCEPTION_ACTIVE`: approved time-bound deviation.
 
-**Không tự đánh đồng `CONTAINED` và `VERIFIED_RESOLVED`**, vì containment tạm có thể hết hiệu lực hoặc quyền gián tiếp vẫn tồn tại.
+**Do not equate `CONTAINED` with `VERIFIED_RESOLVED`**, because temporary containment can expire or indirect paths may persist.
 
-## 51. Bảo mật pipeline Privilege monitoring
+## 51. Securing the Privilege Monitoring Pipeline
 
-Một hệ thống monitor thường cần đọc:
+A monitoring system typically reads:
 - Cloud/IdP/DB entitlements.
 - Target audit logs.
-- Resource classification.
-- HR lifecycle state.
+- Resource classifications.
+- HR lifecycle states.
 - PAM activations.
 - Service catalog.
 
-Đây là nguồn nhạy cảm. Cần:
-- Connector read-only nếu chức năng chỉ discovery.
-- Phân tách detector và remediation executor.
-- Quyền thực thi revoke có approval/policy rõ.
-- Mã hóa transport và storage.
-- Kiểm tra authenticity của source events.
-- Audit mọi thay đổi detector rule/allowlist.
-- Giới hạn export privileged identity graph.
-- Không ghi raw token/password/API key/SSH private key vào SIEM.
-- Bảo vệ secret của connector trong vault.
-- Giám sát chính principal dùng để quét quyền.
+These are sensitive sources. Require:
+- Read-only connectors if the function is discovery-only.
+- Separation of detector and remediation executor.
+- Explicit approvals/policies for revocation execution rights.
+- Encryption in transit and at rest.
+- Authenticity verification of source events.
+- Auditing all changes to detector rules/allowlists.
+- Restricting exports of the privileged identity graph.
+- Never logging raw tokens/passwords/API keys/SSH private keys to SIEM.
+- Protecting connector secrets in a vault.
+- Monitoring the scanning principals themselves.
 
-### 51.1. Detector không được tự có quyền global admin vô điều kiện
+### 51.1. Detectors Must Not Hold Unconditional Global Admin
 
-Chỉ vì cần liệt kê mọi grant không có nghĩa mọi connector cần quyền thay đổi IAM policy. Đặt read-only grant, phân vùng tenant/project khi có thể và dùng executor riêng cho remediate có kiểm soát.
+Needing to list every grant does not mean every connector needs rights to edit IAM policies. Grant read-only access, partition by tenant/project where possible, and use a separate controlled executor for remediation.
 
-### 51.2. Chống sự kiện giả
+### 51.2. Defending Against Spoofed Events
 
-Không tin webhook từ nguồn chưa xác thực, header do client tự đặt, hoặc ticket ID không được xác minh. Nếu kẻ tấn công có thể tạo giả sự kiện `USER_PRIVILEGED`, họ có thể gây DoS bằng auto-disable người dùng hợp lệ.
+Never trust unauthenticated webhooks, client-controlled headers, or unverified ticket IDs. If an attacker can forge `USER_PRIVILEGED` events, they can trigger DoS by auto-disabling legitimate users.
 
-## 52. Privacy, data minimization và retention
+## 52. Privacy, Data Minimization, and Retention
 
-Privilege monitoring có thể chứa:
-- Danh tính và account IDs.
+Privilege monitoring may contain:
+- Identities and account IDs.
 - HR JML effective dates.
-- Hành vi ứng dụng.
+- Application behaviors.
 - IP/device metadata.
-- Resource/data classification.
+- Resource/data classifications.
 - Business transaction IDs.
 - Privileged command logs.
 
-Cần:
-- Ghi đúng mục đích an ninh và audit.
-- Chỉ thu trường cần để đánh giá.
-- Phân quyền đọc theo need-to-know.
-- Bảo vệ cross-tenant separation.
-- Tránh raw secret, token và payload PII không cần.
-- Có retention schedule được duyệt cho raw logs, findings và evidence.
-- Legal/preservation hold theo quy trình hợp lệ.
-- Giám sát export/truy xuất dữ liệu nhạy cảm.
+Requirements:
+- Collect strictly for security and audit purposes.
+- Collect only fields required for evaluation.
+- Enforce need-to-know read permissions.
+- Maintain cross-tenant separation.
+- Avoid raw secrets, tokens, and unnecessary PII payloads.
+- Follow approved retention schedules for raw logs, findings, and evidence.
+- Apply legal/preservation holds via valid workflows.
+- Monitor exports/queries of sensitive data.
 
-### 52.1. Evidence vs raw payload
+### 52.1. Evidence vs Raw Payload
 
-Một finding chỉ cần `roleId`, `resourceRef`, `actorId`, time và proof link; không cần sao chép toàn bộ hồ sơ HR hoặc payload thanh toán.
+A finding only needs `roleId`, `resourceRef`, `actorId`, timestamp, and proof link; it does not need copying an entire HR dossier or payment payload.
 
-### 52.2. Retention không vô hạn
+### 52.2. Retention Is Not Infinite
 
-Giữ bằng chứng đủ cho investigation và audit theo yêu cầu áp dụng; không giữ mọi session transcript, IP và object payload mãi mãi vì “có thể hữu ích”. Thời hạn thực tế theo Legal/Privacy/GRC, không có con số phổ quát cho mọi tổ chức.
+Retain evidence long enough for investigations and audits per applicable requirements; do not keep all session transcripts, IPs, and object payloads forever "just in case." Actual durations follow Legal/Privacy/GRC, with no universal number across all organizations.
 
-## 53. KPI và SLO của privilege anomaly monitoring
+## 53. KPIs and SLOs for Privilege Anomaly Monitoring
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| **Privileged identities discovered** | Độ phủ principals có quyền nhạy cảm |
-| **Target privilege scan coverage** | Tenant/project/app đã quét thành công |
-| **Unmanaged privileged grants** | Quyền không có nguồn approval/IaC |
-| **Post-Mover residual privileges** | Quyền cũ còn sau đổi vai trò |
-| **Post-Leaver effective access** | Quyền còn sử dụng được sau offboarding |
-| **Unverified JIT revocations** | Privileged access quá hạn chưa xác minh |
-| **Privilege escalation paths** | Số đường lên role nhạy cảm mới xuất hiện |
-| **Cross-tenant/cross-env privilege drift** | Quyền ngoài trust/scope |
-| **Privileged SoD conflicts** | Role hoặc transaction conflict |
-| **Time to detect (MTTD)** | Từ event tới finding |
-| **Time to contain** | Từ finding tới giảm rủi ro |
-| **Time to verified revoke** | Từ quyết định gỡ quyền tới evidence |
-| **False positive rate** | Cảnh báo hợp lệ bị gắn sai |
-| **High-risk false negatives** | Những trường hợp bỏ sót được điều tra xác minh |
-| **Rule precision by category** | Chất lượng từng detector |
-| **Evidence completeness** | Finding có source/policy/approval/PEP evidence |
-| **Privileged action log coverage** | Bao nhiêu API/action quan trọng được ghi |
-| **Event ingestion lag** | Độ trễ dữ liệu giữa nguồn và SIEM |
-| **Orphan privileged service identities** | Principal không owner |
-| **Emergency-use post-review completion** | Đảm bảo hậu kiểm break-glass |
-| **Unauthorized audit config changes** | Bảo vệ monitoring pipeline |
+| Metric | Meaning |
+|---|---|
+| **Privileged identities discovered** | Coverage of principals with sensitive rights |
+| **Target privilege scan coverage** | Successfully scanned tenants/projects/apps |
+| **Unmanaged privileged grants** | Rights lacking approval/IaC source |
+| **Post-Mover residual privileges** | Old permissions remaining after role change |
+| **Post-Leaver effective access** | Usable permissions remaining after offboarding |
+| **Unverified JIT revocations** | Expired privileged access lacking verification |
+| **Privilege escalation paths** | Newly emerging paths to sensitive roles |
+| **Cross-tenant/cross-env privilege drift** | Rights outside trust/scope |
+| **Privileged SoD conflicts** | Role or transaction conflicts |
+| **Time to detect (MTTD)** | From event to finding |
+| **Time to contain** | From finding to risk reduction |
+| **Time to verified revoke** | From removal decision to evidence |
+| **False positive rate** | Legitimate activity flagged erroneously |
+| **High-risk false negatives** | Missed cases confirmed via investigation |
+| **Rule precision by category** | Quality per detector |
+| **Evidence completeness** | Findings having source/policy/approval/PEP evidence |
+| **Privileged action log coverage** | Share of critical APIs/actions logged |
+| **Event ingestion lag** | Data latency between source and SIEM |
+| **Orphan privileged service identities** | Ownerless principals |
+| **Emergency-use post-review completion** | Ensuring break-glass post-reviews |
+| **Unauthorized audit config changes** | Protecting the monitoring pipeline |
 
-### 53.1. Không chỉ tối ưu số alert
+### 53.1. Do Not Optimize Alert Volume Alone
 
-Giảm 90% alert bằng cách tắt detector có thể cải thiện dashboard nhưng làm mất độ phủ. Nên xem **true actionable findings, false positives, coverage, remediation success và business impact** cùng nhau.
+Cutting alerts by 90% by disabling detectors improves dashboards yet destroys coverage. Evaluate **true actionable findings, false positives, coverage, remediation success, and business impact** together.
 
-### 53.2. Độ trễ theo giai đoạn
+### 53.2. Latency by Stage
 
-Phân biệt:
+Separate:
 - Source event time → ingestion.
 - Ingestion → detection.
 - Detection → triage.
 - Triage → containment.
 - Remediation → verified safe.
 
-Nếu MTTD thấp nhưng remediation kéo dài, quyền nguy hiểm vẫn tồn tại.
+If MTTD is low yet remediation drags on, dangerous permissions persist.
 
-## 54. Ma trận kiểm thử privilege anomaly
+## 54. Privilege Anomaly Test Matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
-| --- | --- |
-| Admin grant có ticket đúng scope, còn hiệu lực | Không báo unapproved |
-| Ticket tồn tại nhưng chưa được approve | Finding |
-| Ticket đã duyệt cho tenant A nhưng grant ở tenant B | Finding scope mismatch |
-| Role admin qua direct grant ngoài IaC | Finding |
-| Role admin qua nested group | Graph phát hiện đường quyền |
-| Tên role không có chữ admin nhưng được sửa IAM policy | Phân loại privileged |
-| Service principal có quyền đọc vault admin secret | Đánh giá indirect privilege |
-| CI repo write dẫn tới prod role assumption | Path analysis phát hiện |
-| Workload federation trust mở cho branch không tin cậy | Finding |
-| Joiner chưa đến effective start nhưng đã có admin | Lifecycle anomaly |
-| Mover còn direct grant cũ | POST_MOVER_RESIDUAL_PRIVILEGE |
-| Mover role cũ đã revoke, token cũ vẫn Permit | Effective residual finding |
+| Test Case | Expected Result |
+|---|---|
+| Admin grant with valid, in-scope ticket | Not flagged unapproved |
+| Ticket exists but unapproved | Finding |
+| Ticket approved for tenant A, grant in tenant B | Scope mismatch finding |
+| Admin role via direct grant outside IaC | Finding |
+| Admin role via nested group | Graph detects permission path |
+| Role name lacks "admin" yet can edit IAM policy | Classified privileged |
+| Service principal can read vault admin secret | Evaluated as indirect privilege |
+| CI repo write leads to prod role assumption | Path analysis detects |
+| Workload federation trust open to untrusted branch | Finding |
+| Joiner before effective start already holds admin | Lifecycle anomaly |
+| Mover retains old direct grant | POST_MOVER_RESIDUAL_PRIVILEGE |
+| Mover old role revoked, old token still Permits | Effective residual finding |
 | Leaver account enabled | POST_LEAVER_PRIVILEGE |
-| Leaver PAT dùng SaaS API | Điều tra principal/token/usage |
-| Service principal do Leaver tạo còn phục vụ workload | Chuyển owner, không tự xóa |
-| Role được revoke nhưng group khác vẫn cấp cùng quyền | Không báo fully resolved |
-| JIT expired nhưng PAM session đóng | Kiểm tra target/tokens trước VERIFIED |
-| Break-glass có incident hợp lệ và review | Recognize approved exception |
-| Break-glass dùng hằng ngày không incident | Misuse finding |
-| Privileged action trong change window nhưng target khác | Scope anomaly |
-| Privileged action được Allow nhưng giao dịch fail | Không báo business commit |
-| API privileged action Permit sau revoke | Residual access finding |
-| SoD maker-checker cùng human | Deny/finding |
-| Maker human, checker bot do cùng người điều khiển | Phát hiện delegation SoD khi có evidence |
-| One source thiếu events nhưng SIEM báo zero alerts | Coverage UNKNOWN |
-| Event duplicate từ nhiều connectors | Dedup một thay đổi |
-| Hai grant khác nhau cùng thời điểm | Không dedup nhầm |
-| Event Mover đến trễ sau Leaver | Không regrant |
-| Access review KEEP từ snapshot cũ | Không tự khôi phục role |
-| Identity displayName giống ở tenants khác | Không gộp principal |
-| ServiceAccount xóa/tạo lại cùng tên | Phân biệt UID/generation |
-| Cloud target scan thiếu quyền một project | PARTIAL, không ABSENT |
-| Admin role gán ở staging | Đánh giá scope, không mặc định CRITICAL |
-| Tenant-wide read trên dữ liệu nhạy cảm | Đánh giá blast radius |
-| Personal token dùng thay automation | Credential/owner finding |
-| Policy rule bị disable không change | Audit/control anomaly |
-| Log retention bị giảm | Privileged policy change alert |
+| Leaver PAT calls SaaS API | Investigate principal/token/usage |
+| Service principal created by Leaver still serves workload | Transfer owner, do not auto-delete |
+| Role revoked yet another group grants same permission | Do not mark fully resolved |
+| JIT expired and PAM session closed | Check target/tokens before VERIFIED |
+| Break-glass with valid incident and review | Recognize approved exception |
+| Break-glass used daily without incident | Misuse finding |
+| Privileged action in change window on different target | Scope anomaly |
+| Privileged action Allowed yet transaction failed | Do not report business commit |
+| API privileged action Permits after revoke | Residual access finding |
+| SoD maker-checker same human | Deny/finding |
+| Human maker, bot checker controlled by same person | Detect delegation SoD when evidenced |
+| One source missing events while SIEM shows zero alerts | Coverage UNKNOWN |
+| Duplicate events from multiple connectors | Dedup to one change |
+| Two distinct grants at the same timestamp | Do not erroneously dedup |
+| Delayed Mover event arrives after Leaver | Do not regrant |
+| Access review KEEP from stale snapshot | Do not automatically restore role |
+| Same identity displayName in different tenants | Do not merge principals |
+| ServiceAccount deleted/recreated with same name | Distinguish UID/generation |
+| Cloud target scan lacks permission on one project | PARTIAL, not ABSENT |
+| Admin role assigned in staging | Evaluate scope, not CRITICAL by default |
+| Tenant-wide read on sensitive data | Evaluate blast radius |
+| Personal token used for automation | Credential/owner finding |
+| Policy rule disabled without change | Audit/control anomaly |
+| Log retention reduced | Privileged policy change alert |
 | SIEM connector health down | Visibility finding |
-| Threat intel đánh IP nghi vấn | Không coi tự thân là privilege misuse |
-| PAM role self-approved trái policy | SoD/approval finding |
-| Actor tự sửa IAM policy để nâng quyền | Escalation path finding |
-| Credential của cloud principal exposed | Containment/revoke workflow |
-| Revoke API trả 202 | Pending verification |
-| Revoke xong token vẫn Permit | Chưa VERIFIED_REVOKED |
-| Không có usage 180 ngày | Dormancy review, không tự xóa |
-| Backup/DR admin chỉ dùng hằng quý | Kiểm tra runbook trước kết luận anomaly |
-| Negative test cần hành động phá hủy | Dùng simulation/test resource an toàn |
-| Alert không có owner/approval source | Escalate data quality, không tự close |
-| Finding được đánh dấu benign không có evidence | Không chấp nhận auto-suppression |
-| Detector tự có global admin quyền write | Vi phạm separation/read-only principle |
-| Client gửi header giả `role=admin` | Không tin user-controlled context |
-| Reviewer yêu cầu exception vĩnh viễn | Chặn/đòi expiry và approval |
-| Risk LOW nhưng user không có entitlement | Deny |
-| Device compliant nhưng Leaver effective | Deny |
-| Quyền gỡ ở IdP nhưng SaaS direct grant còn | Detector phát hiện drift |
-| Source role assignment có permission chưa giải mã | UNKNOWN, không kết luận non-privileged |
+| Threat intel flags suspicious IP | Not by itself privilege misuse |
+| PAM role self-approved violating policy | SoD/approval finding |
+| Actor modifies IAM policy to elevate self | Escalation path finding |
+| Cloud principal credential exposed | Containment/revoke workflow |
+| Revoke API returns 202 | Pending verification |
+| Revoked yet token still Permits | Not VERIFIED_REVOKED |
+| No usage for 180 days | Dormancy review, do not auto-delete |
+| Backup/DR admin used only quarterly | Check runbook before concluding anomaly |
+| Negative test requires destructive action | Use simulation/safe test resource |
+| Alert lacks owner/approval source | Escalate data quality, do not auto-close |
+| Finding marked benign without evidence | Reject auto-suppression |
+| Detector itself holds global admin write rights | Violates separation/read-only principle |
+| Client sends forged `role=admin` header | Never trust user-controlled context |
+| Reviewer requests permanent exception | Block/require expiry and approval |
+| Risk LOW yet user lacks entitlement | Deny |
+| Compliant device yet effective Leaver | Deny |
+| Permission removed at IdP yet SaaS direct grant stays | Detector catches drift |
+| Source role assignment has unresolved permissions | UNKNOWN, do not conclude non-privileged |
 
-Bộ kiểm thử phải chứng minh **grant mapping, hiệu lực quyền, actor lineage, nguồn phê duyệt, sự kiện JML, độ phủ và kết quả xử lý tại target**; không chỉ kiểm tra một phép đếm role có tên “Admin”.
+The test suite must prove **grant mapping, permission effectiveness, actor lineage, approval sources, JML events, coverage, and target handling outcomes**; not merely counting roles named "Admin."
 
-## 55. Checklist thiết kế và vận hành
+## 55. Design and Operations Checklist
 
-1. Đã định nghĩa **privileged actions/resources** theo capability và impact, không chỉ tên role chưa?
-2. Có inventory đủ **human/service identities**, native principals và trust scopes không?
-3. Có phân biệt **desired, assigned, effective, activated và used privilege** không?
-4. Có nguồn HR/JML và service catalog có thẩm quyền không?
-5. Có readback từ IdP, SaaS, cloud, Kubernetes, DB, OS và PAM trong scope cần quản trị không?
-6. Có tính **direct/inherited/group/resource/trust/JIT permissions** không?
-7. Có phát hiện grant outside approval/IaC và role scope vượt baseline không?
-8. Có phân biệt approval **không tìm thấy** và connector approval **không khả dụng** không?
-9. Mọi privileged grant có source, ticket/approval, owner và expiry không?
-10. Có phát hiện privilege creep sau Mover hoặc role change không?
-11. Có phát hiện access/token/session sau Leaver không?
-12. Có phát hiện self-grant, permission boundary/trust policy changes và escalation paths không?
-13. SoD có được kiểm tra trên role, session, transaction và automation delegation không?
-14. Break-glass có incident, bounded scope, credential rotation và hậu kiểm không?
-15. JIT TTL và target revoke có được kiểm chứng không?
-16. Có service identity owner và purpose rõ, không dùng shared admin keys ngoài chuẩn không?
-17. Có event-driven alerts **và** scheduled reconciliation không?
-18. Có identity correlation bằng immutable ID và security boundary không?
-19. Có nguồn chứng minh policy version, effective time, resource scope và action outcome không?
-20. Có phát hiện source telemetry missing, stale hoặc event out-of-order không?
-21. Có cảnh báo khi audit logging/retention/security policy bị thay trái chuẩn không?
-22. Detector connectors có read-only và quyền tối thiểu không?
-23. Remediation actions có workflow, approval và chặn stale regrant không?
-24. Triage có đánh giá confidence, impact, blast radius, dependency và business context không?
-25. Có tách containment, remediation, readback và verified closure không?
-26. Có xử lý token/session/trust đường khác sau revoke role không?
-27. Có hạn chế false positives từ on-call, DR, migrations và legitimate admin windows không?
-28. Có quản trị ngoại lệ theo scope, time limit và independent reviewer không?
-29. Có audit mọi privileged access event mà không ghi raw secret/PII thừa không?
-30. Có KPI đo coverage, latency, SoD, residual rights, false positives và verified revoke không?
-31. Có safe negative tests hoặc policy simulation cho quyền nhạy cảm không?
-32. Có thể giải thích một finding bằng câu: **“Ai có đường quyền nào, tại sao không hợp lệ, đã làm gì, còn rủi ro gì và ai xác minh khắc phục?”** không?
+1. Have **privileged actions/resources** been defined by capability and impact, not role names alone?
+2. Is there a complete inventory of **human/service identities**, native principals, and trust scopes?
+3. Are **desired, assigned, effective, activated, and used privileges** separated?
+4. Are authoritative HR/JML and service catalog sources present?
+5. Is readback implemented across IdP, SaaS, cloud, Kubernetes, DB, OS, and PAM in governance scope?
+6. Are **direct/inherited/group/resource/trust/JIT permissions** computed?
+7. Are grants outside approval/IaC and role scopes exceeding baseline detected?
+8. Is approval **not found** distinguished from approval connector **unavailable**?
+9. Does every privileged grant have source, ticket/approval, owner, and expiry?
+10. Is privilege creep after Mover or role changes detected?
+11. Is post-Leaver access/tokens/sessions detected?
+12. Are self-grants, permission boundary/trust policy edits, and escalation paths detected?
+13. Is SoD checked across roles, sessions, transactions, and automation delegation?
+14. Does break-glass enforce incident ties, bounded scope, credential rotation, and post-review?
+15. Are JIT TTL and target revocation verified?
+16. Do service identities have clear owners and purposes without unauthorized shared admin keys?
+17. Are both event-driven alerts **and** scheduled reconciliation running?
+18. Does identity correlation use immutable IDs and security boundaries?
+19. Are policy versions, effective times, resource scopes, and action outcomes evidenced?
+20. Are missing, stale, or out-of-order source telemetry detected?
+21. Do unauthorized changes to audit logging/retention/security policies trigger alerts?
+22. Are detector connectors read-only with least privilege?
+23. Do remediation actions use workflows, approvals, and stale-regrant prevention?
+24. Does triage assess confidence, impact, blast radius, dependencies, and business context?
+25. Are containment, remediation, readback, and verified closure separated?
+26. Are alternative token/session/trust paths handled after role revocation?
+27. Are false positives from on-call, DR, migrations, and valid admin windows mitigated?
+28. Are exceptions governed by scope, time limits, and independent reviewers?
+29. Are all privileged access events audited without logging unnecessary raw secrets/PII?
+30. Do KPIs measure coverage, latency, SoD, residual rights, false positives, and verified revokes?
+31. Are safe negative tests or policy simulations run for sensitive privileges?
+32. Can any finding be explained as: **"Who has what permission path, why is it invalid, what did they do, what residual risk remains, and who verified the fix?"**
 
-## 56. Câu hỏi tự kiểm tra
+## 56. Self-Check Questions
 
-**Câu 1.** Privilege anomaly có nghĩa account chắc chắn đã bị hack không?
+**Question 1.** Does a privilege anomaly mean the account was definitely hacked?
 
-**Trả lời:** Không. Anomaly là trạng thái/hành vi không phù hợp baseline hoặc policy và cần xác minh. Có thể do provisioning lỗi, incident hợp lệ, manual grant, Mover, hay attacker. Kết luận phải dựa vào bằng chứng.
+**Answer:** No. An anomaly is a state or behavior deviating from baseline or policy and requires verification. It could be provisioning bugs, valid incidents, manual grants, Movers, or attackers. Conclusions must rest on evidence.
 
-**Câu 2.** Một user không có direct admin role thì chắc chắn không có quyền admin?
+**Question 2.** If a user lacks a direct admin role, do they definitely lack admin privilege?
 
-**Trả lời:** Không. Họ có thể nhận quyền qua group, nested role, trust, impersonation, JIT, resource policy hoặc khả năng sửa CI workflow. Cần phân tích **đường quyền hiệu lực**.
+**Answer:** No. They may obtain rights via groups, nested roles, trust, impersonation, JIT, resource policies, or editing CI workflows. **Effective permission paths** must be analyzed.
 
-**Câu 3.** Desired state nói role đã revoke. Có thể báo đã an toàn không?
+**Question 3.** Desired state says the role was revoked. Can we report the system is safe?
 
-**Trả lời:** Không. Phải so với observed target grants, token/session và effective authorization tại API. Desired là mục tiêu, không phải bằng chứng hoàn tất.
+**Answer:** No. Compare against observed target grants, tokens/sessions, and effective API authorization. Desired is the target goal, not proof of completion.
 
-**Câu 4.** Vì sao sử dụng quyền sau Mover dễ bị bỏ sót?
+**Question 4.** Why is post-Mover privilege usage easily missed?
 
-**Trả lời:** Vì IdP group đã gỡ nhưng target có direct grant/role khác hoặc token cũ. Monitoring cần nối HR effectiveAt, provisioning, target readback và PEP action.
+**Answer:** Because the IdP group was removed while the target holds another direct grant/role or an old token. Monitoring must connect HR effectiveAt, provisioning, target readback, and PEP actions.
 
-**Câu 5.** Risk score LOW có cho phép user Leaver dùng role admin cũ không?
+**Question 5.** Does a LOW risk score allow a Leaver user to keep using an old admin role?
 
-**Trả lời:** Không. Trạng thái Leaver và entitlement/SoD là ràng buộc có thẩm quyền; không dùng điểm rủi ro để khôi phục quyền đã hết căn cứ.
+**Answer:** No. Leaver status and entitlement/SoD are authoritative constraints; never use risk scores to reinstate expired rights.
 
-**Câu 6.** Một admin login ngoài giờ có đủ kết luận misuse không?
+**Question 6.** Is an off-hours admin login enough to conclude misuse?
 
-**Trả lời:** Không tự động. Có thể là on-call/incident/change window hợp lệ. Cần ticket, actor, resource/action, session và business outcome.
+**Answer:** Not automatically. It could be valid on-call/incident/change window work. Inspect tickets, actors, resources/actions, sessions, and business outcomes.
 
-**Câu 7.** JIT grant đã expired có nghĩa mọi token đặc quyền hết hiệu lực ngay?
+**Question 7.** Does an expired JIT grant mean all privileged tokens expire immediately?
 
-**Trả lời:** Không nhất thiết. Token/session/cache và direct assignments có vòng đời riêng; phải xác minh effective access ở target.
+**Answer:** Not necessarily. Tokens/sessions/caches and direct assignments have independent lifecycles; verify effective access at the target.
 
-**Câu 8.** Một bot phê duyệt payment do Bình tạo có tự động đáp ứng SoD vì principal khác Bình không?
+**Question 8.** Does a bot approving a payment created by Binh automatically satisfy SoD because its principal differs from Binh?
 
-**Trả lời:** Không. Cần kiểm tra human initiator và approval độc lập ở transaction level; tách username không đủ.
+**Answer:** No. Inspect the human initiator and independent approval at the transaction level; separate usernames are insufficient.
 
-**Câu 9.** Một service principal được cấp tenant admin nhưng chưa từng dùng. Có cần finding không?
+**Question 9.** A service principal was granted tenant admin yet never used it. Is a finding needed?
 
-**Trả lời:** Có thể rất cần. Đây là **configuration anomaly** và làm tăng blast radius nếu credential bị lộ. Không cần chờ usage mới xử lý.
+**Answer:** Very likely yes. This is a **configuration anomaly** that increases blast radius if credentials leak. Do not wait for usage to address it.
 
-**Câu 10.** Vì sao detector phải giám sát cả audit configuration changes?
+**Question 10.** Why must detectors also monitor audit configuration changes?
 
-**Trả lời:** Vì quyền sửa/xóa log có thể che hành vi đặc quyền. Monitoring phải bảo vệ chính nguồn bằng chứng và phát hiện mất telemetry.
+**Answer:** Because permissions to edit/delete logs can hide privileged behavior. Monitoring must protect the evidence source itself and detect telemetry loss.
 
-**Câu 11.** Có nên tự động xóa mọi privileged account không tìm thấy trong CMDB không?
+**Question 11.** Should all privileged accounts absent from CMDB be auto-deleted?
 
-**Trả lời:** Không. Account có thể phục vụ production/DR nhưng thiếu registry. Cần finding, owner/dependency triage, containment theo rủi ro và decommission có kiểm chứng.
+**Answer:** No. An account may serve production/DR while missing from the registry. Create a finding, triage owner/dependencies, contain per risk, and decommission with verification.
 
-**Câu 12.** Một grant bị phát hiện lần đầu khi quét hôm nay. Có chắc nó được tạo hôm nay không?
+**Question 12.** A grant is first discovered by a scan today. Was it definitely created today?
 
-**Trả lời:** Không. `firstSeenAt` là lúc detector thấy; `createdAt` phải lấy từ native event/history đáng tin. Nếu không có, giữ UNKNOWN, không bịa timeline.
+**Answer:** No. `firstSeenAt` is when the detector saw it; `createdAt` must come from trusted native events/history. If absent, keep UNKNOWN rather than fabricating timelines.
 
-**Câu 13.** Nếu PAM session đã đóng, có thể đánh dấu role revoked không?
+**Question 13.** Once a PAM session closes, can the role be marked revoked?
 
-**Trả lời:** Không. Phải kiểm target role/grant, tokens và các đường direct/inherited khác. Đóng session không đồng nghĩa hết mọi quyền.
+**Answer:** No. Check target roles/grants, tokens, and other direct/inherited paths. Closing a session does not end all permissions.
 
-**Câu 14.** Trạng thái `UNKNOWN` của target nên được coi là quyền không tồn tại không?
+**Question 14.** Should a target's `UNKNOWN` state be treated as no permission existing?
 
-**Trả lời:** Không. Unknown phản ánh thiếu dữ liệu/coverage. Cần khắc phục connector và readback, tránh khẳng định an toàn giả.
+**Answer:** No. Unknown reflects missing data/coverage. Fix the connector and perform readback, avoiding false assurances of safety.
 
-**Câu 15.** Tại sao cần policy version và approval scope trong finding?
+**Question 15.** Why are policy version and approval scope needed in a finding?
 
-**Trả lời:** Để chứng minh tại thời điểm đó quyền có được phép không, phê duyệt áp đúng principal/action/resource/TTL không, và tránh dùng policy hiện tại để giải thích sai lịch sử.
+**Answer:** To prove whether the permission was allowed at that moment, whether approval covered the exact principal/action/resource/TTL, and to avoid misinterpreting history using current policy.
 
-**Câu 16.** Khi nào đóng finding là VERIFIED_RESOLVED?
+**Question 16.** When can a finding be closed as VERIFIED_RESOLVED?
 
-**Trả lời:** Khi đã khắc phục theo policy, đọc lại target và xác minh những đường quyền quan trọng không còn cho phép action bị cấm; có audit và owner. Nếu còn token/session hoặc target không đọc được, phải giữ PARTIAL/UNKNOWN.
+**Answer:** When remediated per policy, read back at the target, and verified that critical permission paths no longer permit forbidden actions, with audit and owner. If tokens/sessions remain or the target is unreadable, keep PARTIAL/UNKNOWN.
 
-**Câu 17.** Vì sao số lượng alert thấp không tự có nghĩa monitoring tốt?
+**Question 17.** Why does a low alert count not automatically mean good monitoring?
 
-**Trả lời:** Detector có thể thiếu coverage, source down hoặc rule bị tắt. Phải đo completeness, false negatives, triage quality và time to verified remediation.
+**Answer:** Detectors may lack coverage, sources may be down, or rules disabled. Measure completeness, false negatives, triage quality, and time to verified remediation.
 
-**Câu 18.** Có thể chỉ dùng anomaly detection bằng học máy thay review entitlement không?
+**Question 18.** Can ML-based anomaly detection alone replace entitlement reviews?
 
-**Trả lời:** Không. Hành vi thường xuyên không tự hợp lệ. Cần **normative policy baseline**, JML, approval, SoD, graph privilege và target reconciliation song song với behavioral analytics.
+**Answer:** No. Frequent behavior is not automatically valid. **Normative policy baselines**, JML, approvals, SoD, privilege graphs, and target reconciliation are needed alongside behavioral analytics.
 
-## Kết luận
+## Conclusion
 
-**Privilege anomaly trong Identity monitoring là năng lực nhận diện và xử lý những quyền hoặc hành vi đặc quyền không còn phù hợp với nhiệm vụ, chính sách, thời điểm và phạm vi thực tế.** Hệ thống phải phân biệt **desired, assigned/observed, effective, activated và used privileges**, đồng thời nhìn thấy **direct grants, group inheritance, trust, delegation, PAM/JIT, resource policies và service identities** thay vì chỉ đếm role “Admin”. Với **Joiner–Mover–Leaver**, cần theo dõi quyền cấp sai ban đầu, quyền tồn dư sau Mover, access sau Leaver và stale callbacks; với **RBAC/ABAC/PBAC, SoD, IdP/SSO, SCIM, API và cloud**, cần nối decision ở PDP/PEP với hành động thực tế và business outcome. Các rule cứng, phân tích graph, baseline hành vi, event correlation và scheduled reconciliation bổ sung cho nhau; không có alert không đồng nghĩa không có rủi ro khi telemetry thiếu. Quy trình vận hành đầy đủ phải **triage, đánh giá ảnh hưởng, contain, remediate, readback và xác minh effective revoke**, đồng thời bảo vệ audit, credential và privacy. Kết quả cần đạt không phải “đã gửi cảnh báo” hay “đã yêu cầu revoke”, mà là **có bằng chứng quyền không hợp lệ đã được xử lý, đường truy cập tồn dư đã bị chặn và nguyên nhân tái diễn được giảm thiểu**.
+**Privilege anomaly in Identity monitoring is the capability to identify and remediate privileged permissions or behaviors inconsistent with current duties, policies, timing, and actual scope.** Systems must distinguish **desired, assigned/observed, effective, activated, and used privileges**, while seeing **direct grants, group inheritance, trust, delegation, PAM/JIT, resource policies, and service identities** rather than simply counting "Admin" roles. Across **Joiner–Mover–Leaver**, monitor initial misprovisioning, post-Mover residual rights, post-Leaver access, and stale callbacks; across **RBAC/ABAC/PBAC, SoD, IdP/SSO, SCIM, APIs, and cloud**, connect PDP/PEP decisions to actual actions and business outcomes. Deterministic rules, graph analysis, behavioral baselines, event correlation, and scheduled reconciliation reinforce each other; zero alerts does not mean zero risk when telemetry is missing. Full operational workflows must **triage, assess impact, contain, remediate, read back, and verify effective revocation**, while safeguarding audits, credentials, and privacy. Success is not "alert sent" or "revoke requested," but **proof that invalid permissions were addressed, residual paths blocked, and root causes of recurrence mitigated**.

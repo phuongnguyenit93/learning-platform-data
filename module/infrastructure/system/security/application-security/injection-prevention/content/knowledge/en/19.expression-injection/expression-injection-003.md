@@ -1,24 +1,24 @@
 # OGNL injection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích **OGNL (Object-Graph Navigation Language)** và lý do nó không phải cơ chế đọc thuộc tính thuần dữ liệu.
-- Nhận diện lỗ hổng **OGNL injection** khi dữ liệu không tin cậy bị đánh giá như **expression source** trong Java hoặc Apache Struts 2.
-- Phân biệt **root object**, **evaluation context**, **expression**, **value**, **member access** và quyền của tiến trình thực thi.
-- Nhận biết những đường thực thi biểu thức trực tiếp, qua Struts 2 ValueStack/tag, thông điệp, file cấu hình, dữ liệu đã lưu và đánh giá nhiều lần.
-- Đánh giá tác động phù hợp: đọc field ngoài quyền, gọi phương thức ngoài ý định, thay đổi trạng thái hoặc tiêu tốn tài nguyên, thay vì mặc định mọi expression đều dẫn đến thực thi lệnh hệ điều hành.
-- Thay thế expression do client chọn bằng **DTO hẹp, allowlist field/operator, handler cố định hoặc DSL/AST có giới hạn**.
-- Xây bộ kiểm thử chứng minh input giống OGNL vẫn được giữ như **giá trị**, không thể thay đổi cú pháp được thực thi và không truy cập object hoặc tenant ngoài quyền.
+- Explain **OGNL (Object-Graph Navigation Language)** and why it is not a pure data property-reading mechanism.
+- Identify **OGNL injection** vulnerabilities when untrusted data is evaluated as an **expression source** in Java or Apache Struts 2.
+- Distinguish **root object**, **evaluation context**, **expression**, **value**, **member access**, and execution process privileges.
+- Recognize expression execution paths directly, through Struts 2 ValueStack/tags, messages, config files, stored data, and multiple evaluations.
+- Assess impact appropriately: reading unauthorized fields, invoking unintended methods, altering state, or exhausting resources, rather than assuming every expression leads to OS command execution.
+- Replace client-selected expressions with **narrow DTOs, field/operator allowlists, fixed handlers, or bounded DSLs/ASTs**.
+- Build test suites proving OGNL-like input remains a **value**, cannot alter executed syntax, and cannot access unauthorized objects or tenants.
 
-Bài thuộc chương **Expression injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module khảo sát khi input không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Trong bài này, **OGNL parser/evaluator** là sink cần quan tâm; cách phòng vệ phải phù hợp ngữ pháp OGNL, không thể lấy nguyên HTML escaping hay SQL parameterization để áp dụng.
+This lesson belongs to the **Expression injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines when untrusted input is interpreted as commands, queries, or execution syntax: SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection. In this lesson, the **OGNL parser/evaluator** is the sink of concern; defenses must match OGNL grammar rather than reusing HTML escaping or SQL parameterization directly.
 
-## 1. OGNL là gì?
+## 1. What is OGNL?
 
-**Object-Graph Navigation Language (OGNL)** là ngôn ngữ biểu thức được dùng trong những chương trình Java để tham chiếu dữ liệu trong đồ thị đối tượng và tính giá trị. Một expression có thể đọc thuộc tính, duyệt nhiều tầng đối tượng, dùng toán tử, và trong những ngữ cảnh được cho phép có thể tương tác với phương thức hoặc thành phần động khác.
+**Object-Graph Navigation Language (OGNL)** is an expression language used in Java programs to reference data in an object graph and compute values. An expression can read properties, traverse multiple object layers, use operators, and in permitted contexts interact with methods or other dynamic components.
 
-Ví dụ một đối tượng đọc-only:
+Example of a read-only object:
 
 ~~~text
 CustomerView:
@@ -33,86 +33,86 @@ Expression: orderCount
 Result:     12
 ~~~
 
-Ứng dụng chỉ cần cho người dùng chọn một trong ba trường trên **không cần** cung cấp toàn bộ ngôn ngữ OGNL. Nếu lấy raw text client gửi rồi dùng nó như expression, ứng dụng đã trao cho client quyền quyết định **đường đi và khả năng được đánh giá**, thay vì chỉ chọn một tên field nghiệp vụ.
+An application that only needs to let users pick one of those three fields **does not need** to provide the full OGNL language. If raw text sent by the client is used as an expression, the application has granted the client power over **the traversal path and evaluation capabilities**, rather than merely choosing a business field name.
 
-Trong **Apache Struts 2**, OGNL có vai trò trong hệ thống biểu thức và ValueStack. Cách đánh giá cụ thể phụ thuộc phiên bản, thành phần/tag và cấu hình framework. Vì thế khi review phải xem đúng **điểm nào nhận expression**, không suy luận rằng mọi chuỗi có dấu ngoặc đều tự thực thi.
+In **Apache Struts 2**, OGNL plays a role in the expression system and ValueStack. Exact evaluation behavior depends on version, component/tag, and framework configuration. Therefore, during review, inspect **exactly where expressions are received**, rather than assuming every bracketed string executes automatically.
 
-## 2. Expression và data là hai vai trò khác nhau
+## 2. Expression and data are two different roles
 
-Một expression là **cấu trúc để evaluator diễn giải**. Một value là **dữ liệu mà nghiệp vụ muốn xử lý hoặc hiển thị**.
+An expression is **structure for the evaluator to interpret**. A value is **data the business logic wants to process or display**.
 
 ~~~text
-Dữ liệu người dùng:
+User data:
   "%{1 + 2}"
 
-Nếu chỉ là displayName:
-  hiển thị nguyên văn "%{1 + 2}"
+If treated solely as displayName:
+  displayed verbatim as "%{1 + 2}"
 
-Nếu bị chuyển thành expression source ở một ngữ cảnh hỗ trợ cú pháp đó:
-  có thể được phân tích và tính toán thay vì được hiển thị như text
+If turned into an expression source in a context supporting that syntax:
+  may be parsed and computed instead of displayed as text
 ~~~
 
-Chuỗi `%{...}` thường gắn với một số ngữ cảnh expression của Struts. Tuy nhiên, bản thân một string trong database, HTML hay JSON **không tự động được OGNL đánh giá**. Chỉ khi một API/framework thực sự **đưa nó qua parser/evaluator** mới có ranh giới injection.
+The `%{...}` sequence is commonly associated with certain Struts expression contexts. However, a string in a database, HTML, or JSON **is not automatically evaluated by OGNL**. An injection boundary exists only when an API/framework actually **passes it through a parser/evaluator**.
 
-Có thể tóm tắt:
+Summary:
 
-| Thành phần | Ví dụ | Vai trò mong đợi |
+| Component | Example | Expected role |
 | --- | --- | --- |
-| Field key | `displayName` | Lựa chọn API hẹp |
-| Field value | `An` hoặc `%{1 + 2}` | Dữ liệu người dùng |
-| OGNL source | `displayName`, `orderCount > 10` | Biểu thức do code tin cậy quyết định |
-| Evaluation context | Root và các object được engine truy cập | Quyết định năng lực/ảnh hưởng |
-| Rendered output | HTML, text, JSON | Cần output policy riêng |
+| Field key | `displayName` | Narrow API selection |
+| Field value | `An` or `%{1 + 2}` | User data |
+| OGNL source | `displayName`, `orderCount > 10` | Expression decided by trusted code |
+| Evaluation context | Root and objects reachable by engine | Determines capability/impact |
+| Rendered output | HTML, text, JSON | Needs separate output policy |
 
-**Quy tắc:** Nếu API chỉ có hợp đồng chọn trường, đừng để người gọi gửi **một expression string**.
+**Rule:** If the API contract is merely selecting a field, do not let callers send **an expression string**.
 
-## 3. OGNL có những khả năng nào cần review?
+## 3. What OGNL capabilities require review?
 
-Dưới đây là ví dụ để **nhận diện ngữ pháp**. Engine và các policy khác nhau có thể từ chối một số dạng:
+Below are examples for **syntax recognition**. Different engines and policies may reject some forms:
 
-| Nhóm | Dạng minh họa | Ý nghĩa |
+| Category | Illustrative form | Meaning |
 | --- | --- | --- |
-| Property | `displayName` | Đọc một thuộc tính |
-| Property path | `profile.city` | Duyệt object graph |
-| Index | `orders[0]` | Lấy phần tử |
-| Arithmetic | `1 + 2` | Tính toán |
-| Condition | `orderCount > 10` | Biểu thức boolean |
-| Context variable | `#someVariable` | Tham chiếu biến context |
-| Method call | `someMethod()` | Gọi phương thức khi được phép |
-| Static member syntax | `@java.lang.Math@max(1, 2)` | Cú pháp static member theo OGNL |
-| Collection expression | Dạng toán tử trên tập hợp | Có thể duyệt/biến đổi nhiều phần tử |
+| Property | `displayName` | Read a property |
+| Property path | `profile.city` | Traverse object graph |
+| Index | `orders[0]` | Fetch element |
+| Arithmetic | `1 + 2` | Computation |
+| Condition | `orderCount > 10` | Boolean expression |
+| Context variable | `#someVariable` | Context variable reference |
+| Method call | `someMethod()` | Invoke method when permitted |
+| Static member syntax | `@java.lang.Math@max(1, 2)` | OGNL static member syntax |
+| Collection expression | Operators over collections | Can iterate/transform multiple items |
 
-Không phải mọi cấu hình OGNL đều cho phép tất cả những biểu thức này. Nhưng **danh sách đó cho thấy sự khác biệt lớn giữa một field key và một ngôn ngữ biểu thức**.
+Not every OGNL configuration permits all of these expressions. Yet **that list illustrates the vast gap between a field key and an expression language**.
 
-Ngay cả khi static method bị chặn, property traversal vẫn có thể dẫn tới **lộ dữ liệu ngoài quyền**. Getter hoặc method được gọi có thể gây I/O hoặc side effect. Vì vậy đánh giá bảo mật không chỉ hỏi có thể chạy lệnh hệ điều hành hay không.
+Even when static methods are blocked, property traversal can still lead to **unauthorized data exposure**. Invoked getters or methods may perform I/O or cause side effects. Thus security assessment must not ask only whether OS commands can be executed.
 
-## 4. Mô hình rủi ro: source → transform → sink → privilege
+## 4. Risk model: source → transform → sink → privilege
 
 ~~~mermaid
 flowchart TD
-    U["HTTP / DB / file / queue / AI"] --> D["Dữ liệu không tin cậy"]
-    D --> T["Format, lưu, decode hoặc ghép chuỗi"]
-    T --> Q{"Được dùng dưới dạng nào?"}
-    Q -->|"Value/DTO"| S["Code nghiệp vụ có cấu trúc"]
+    U["HTTP / DB / file / queue / AI"] --> D["Untrusted data"]
+    D --> T["Format, store, decode, or concatenate"]
+    T --> Q{"How is it used?"}
+    Q -->|"Value/DTO"| S["Structured business code"]
     Q -->|"OGNL expression source"| E["OGNL parser/evaluator"]
-    A["Expression do developer quản lý"] --> E
+    A["Developer-managed expression"] --> E
     E --> C["Root object + evaluation context"]
-    C --> P["Property/method được member policy cho phép"]
-    R["Quyền Java process và đối tượng context"] --> P
+    C --> P["Properties/methods allowed by member policy"]
+    R["Java process and context object privileges"] --> P
 ~~~
 
-Bốn câu hỏi quan trọng:
+Four critical questions:
 
-1. **Source:** Ai có thể thay đổi giá trị trước khi evaluator nhận nó? Client, admin, file, database, webhook hay model AI?
-2. **Transform:** Có nối chuỗi, format thông điệp, chuẩn hóa, lưu/rút từ cache, parse hai lượt không?
-3. **Sink:** API cụ thể nào gọi OGNL, hay tag/helper nào thực sự đánh giá biểu thức?
-4. **Authority:** Root/context chứa những object, method, dữ liệu, credential và quyền hệ thống gì?
+1. **Source:** Who can alter the value before the evaluator receives it? Client, admin, file, database, webhook, or AI model?
+2. **Transform:** Is there string concatenation, message formatting, normalization, cache storage/retrieval, or two-pass parsing?
+3. **Sink:** Which specific API calls OGNL, or which tag/helper actually evaluates the expression?
+4. **Authority:** Which objects, methods, data, credentials, and system privileges reside in the root/context?
 
-Lỗ hổng xuất hiện khi **nguồn được phép gửi dữ liệu** lại có thể kiểm soát **source của expression** tại sink. Một giá trị từ database vẫn có thể không đáng tin vì người dùng đã ghi nó ở lượt trước.
+A vulnerability occurs when **a source allowed to send data** can control the **expression source** at the sink. A value from a database can still be untrusted because a user wrote it in an earlier step.
 
-## 5. Java: ví dụ gọi OGNL với input không tin cậy
+## 5. Java: example calling OGNL with untrusted input
 
-Đoạn minh họa **cố ý không an toàn**:
+**Intentionally unsafe** illustration:
 
 ~~~java
 import ognl.Ognl;
@@ -120,35 +120,35 @@ import ognl.Ognl;
 public final class UnsafeReader {
     public Object read(Object root, String userExpression)
             throws Exception {
-        // Không truyền raw expression do client chọn cho evaluator.
+        // Do not pass client-chosen raw expressions to the evaluator.
         return Ognl.getValue(userExpression, root);
     }
 }
 ~~~
 
-API cụ thể và overloads của OGNL có thể khác theo phiên bản dependency; điều quan trọng ở ví dụ là **biến userExpression trở thành OGNL source**.
+Specific OGNL APIs and overloads may vary by dependency version; what matters in the example is that **the `userExpression` variable becomes the OGNL source**.
 
-Nếu sản phẩm muốn đọc `displayName`, API trên đang cho client khả năng chọn **một biểu thức tổng quát**. Một expression có thể thử đi qua thuộc tính khác của root, tính toán hoặc sử dụng tính năng động nếu ngữ cảnh cho phép.
+If the product wants to read `displayName`, the API above gives clients the power to supply **a general expression**. An expression might try traversing other root properties, performing computations, or using dynamic features if the context allows.
 
-Đây không phải lỗi do tên biến, dấu nháy hay việc response JSON chứa kí tự đặc biệt. Sai lầm thiết kế là **đặt nguồn không tin cậy vào đúng vị trí parser mong đợi source code**.
+This is not a flaw caused by variable names, quotes, or special characters in a JSON response. The design error is **placing an untrusted source directly where the parser expects source code**.
 
-## 6. Đừng chỉ kiểm tra một biểu thức có chạy được không
+## 6. Do not merely test whether an expression executes
 
-Một chuỗi thử là `1 + 2` có thể hữu ích để xác định liệu engine có đang **đánh giá giá trị như expression** hay không, trong một môi trường kiểm thử được cấp phép.
+A test string like `1 + 2` can be useful to determine whether an engine is **evaluating values as expressions** in an authorized test environment.
 
-Tuy nhiên:
+However:
 
-- Một biểu thức tính toán thành công không tự chứng minh có arbitrary code execution.
-- Một biểu thức bị lỗi không chứng minh mọi expression nguy hiểm đã bị chặn.
-- Cấu hình member access, phiên bản Struts/OGNL và object graph ảnh hưởng kết quả.
-- Ngay cả khi những cú pháp động bị giới hạn, vẫn có thể có truy cập field ngoài quyền.
-- Test đúng phải chứng minh **business API không cho input điều khiển expression source**.
+- An arithmetic expression succeeding does not prove arbitrary code execution.
+- A failing expression does not prove all dangerous expressions are blocked.
+- Member access configuration, Struts/OGNL version, and object graph affect outcomes.
+- Even when dynamic syntax is restricted, unauthorized field access may still exist.
+- Proper tests must prove the **business API does not let input control the expression source**.
 
-Dùng probe **vô hại** và test bất biến của luồng dữ liệu; không cần cố thực thi những thao tác ảnh hưởng filesystem hoặc quyền quản trị để xác minh ranh giới cơ bản.
+Use **benign** probes and test data-flow invariants; there is no need to attempt filesystem or administrative actions to verify the fundamental boundary.
 
-## 7. Struts 2: ValueStack và vị trí đánh giá biểu thức
+## 7. Struts 2: ValueStack and expression evaluation points
 
-Trong Struts 2, OGNL được dùng trong một số cơ chế truy xuất giá trị, bao gồm **ValueStack** và các tag/helper có semantics biểu thức.
+In Struts 2, OGNL is used in several value-retrieval mechanisms, including the **ValueStack** and tags/helpers with expression semantics.
 
 ~~~text
 HTTP request
@@ -157,69 +157,69 @@ Action + model
    ↓
 ValueStack / OGNL context
    ↓
-Tag, formatter hoặc helper
+Tag, formatter, or helper
    ↓
-Expression được evaluate
+Expression evaluated
    ↓
-Kết quả render hoặc xử lý nghiệp vụ
+Rendered output or business processing
 ~~~
 
-Phải kiểm tra:
+Checks required:
 
-- Expression lấy từ literal developer, từ tên biến cố định, hay **raw input**?
-- Thuộc tính tag đang được diễn giải như **expression** hay literal text?
-- Một giá trị đã được render có bị đưa vào evaluator **lần thứ hai** không?
-- Framework có hạn chế context/member/static access và các hạn chế đó áp dụng trên đường code thực tế không?
-- Root/context có chứa service hoặc dữ liệu nhạy cảm không?
+- Does the expression come from a developer literal, a fixed variable name, or **raw input**?
+- Is the tag attribute interpreted as an **expression** or literal text?
+- Is an already rendered value passed into the evaluator a **second time**?
+- Does the framework restrict context/member/static access, and do those restrictions apply on the actual code path?
+- Does the root/context contain sensitive services or data?
 
-**Không kết luận rằng bất kỳ nội dung `%{...}` nào trong Struts đều bị thực thi.** Ý nghĩa cụ thể phụ thuộc tag/attribute, cấu hình và sink cuối.
+**Do not conclude that any `%{...}` content in Struts is executed.** Exact behavior depends on the tag/attribute, configuration, and final sink.
 
-## 8. Tag attribute expression khác data hiển thị
+## 8. Tag attribute expressions vs. displayed data
 
-Trong những ngữ cảnh thích hợp của Struts tags, một developer có thể cố định expression để lấy field:
+In appropriate Struts tag contexts, a developer may fix an expression to retrieve a field:
 
 ~~~jsp
-<%-- Minh họa: expression do developer định nghĩa trong tag. --%>
+<%-- Illustration: developer-defined expression inside a tag. --%>
 <s:property value="%{customer.displayName}" />
 ~~~
 
-Giả sử `customer.displayName` có giá trị là chuỗi `%{1 + 2}`, mục tiêu nghiệp vụ thông thường là **hiển thị chuỗi đó như dữ liệu**, không parse lại thành expression.
+Suppose `customer.displayName` holds the string `%{1 + 2}`; the normal business intent is to **display that string as data**, not re-parse it as an expression.
 
-Một luồng sai là:
+A flawed flow is:
 
 ~~~text
-Client gửi field hoặc message
+Client sends field or message
    ↓
-Backend dùng raw string ấy làm expression tại tag/helper
+Backend uses that raw string as an expression in tag/helper
    ↓
-ValueStack đánh giá biểu thức do client điều khiển
+ValueStack evaluates client-controlled expression
 ~~~
 
-Điều cần bảo vệ là **source provenance**: expression do developer kiểm soát; giá trị do client/DB chỉ được truyền như value. Nếu muốn người dùng chọn trường, dùng **field allowlist** trước khi truy cập dữ liệu.
+What must be protected is **source provenance**: the expression is controlled by the developer; client/DB values are passed solely as values. If users need to select fields, use a **field allowlist** before accessing data.
 
-## 9. Evaluation context quyết định phạm vi tác động
+## 9. Evaluation context determines impact scope
 
-OGNL evaluator không hoạt động trong khoảng trống. Nó thường sử dụng **root object** và context có biến/đối tượng được cung cấp.
+An OGNL evaluator does not operate in a vacuum. It typically uses a **root object** and a context holding provided variables/objects.
 
-Một số object không nên tùy tiện đưa vào context cho expression không tin cậy:
+Objects that should not be carelessly placed in a context for untrusted expressions:
 
-- Entity có trường như password hash, internal score hoặc record của tenant khác.
-- ORM session/repository hoặc service container.
-- Request/session object chứa token hoặc credential.
-- Filesystem/network clients và helpers có side effects.
-- Object có getter thực hiện lazy-loading hoặc truy vấn tốn tài nguyên.
-- Runtime/service object có quyền quản trị.
+- Entities with fields like password hashes, internal scores, or other tenants' records.
+- ORM sessions/repositories or service containers.
+- Request/session objects containing tokens or credentials.
+- Filesystem/network clients and helpers with side effects.
+- Objects whose getters perform lazy loading or expensive queries.
+- Runtime/service objects with administrative privileges.
 
-Ngay cả một property path trông có vẻ “chỉ đọc” cũng có thể đi đến trường không được cấp quyền hoặc kích hoạt getter có hành vi phức tạp.
+Even a seemingly "read-only" property path can reach an unauthorized field or trigger getters with complex behavior.
 
-**Ưu tiên:** Dùng DTO dữ liệu thuần, field tối thiểu, không truyền service/object giàu quyền. Nhưng DTO hẹp là **giảm tác động**, không phải lý do cho phép client viết raw OGNL source.
+**Preference:** Use plain data DTOs with minimal fields, passing no privileged services/objects. Yet a narrow DTO is **impact reduction**, not a justification for letting clients write raw OGNL sources.
 
-## 10. Giải pháp cho API chọn trường: Java switch và DTO
+## 10. Solution for field-selection APIs: Java switch and DTO
 
-Với nhu cầu lấy một trong các trường `displayName`, `level`, `orderCount`, có thể loại bỏ OGNL:
+For a requirement to fetch one of `displayName`, `level`, `orderCount`, OGNL can be eliminated:
 
 ~~~java
-// Java 17: DTO chỉ có dữ liệu cần công khai.
+// Java 17: DTO containing only publicizable data.
 public record CustomerView(
     String displayName,
     String level,
@@ -244,19 +244,19 @@ public final class CustomerFieldReader {
 }
 ~~~
 
-Đặc tính:
+Properties:
 
-1. Client chỉ chọn **key nghiệp vụ** trong danh sách cố định.
-2. Không có bước parse text thành OGNL source.
-3. Không có property path hoặc method name tự do.
-4. DTO không chứa service/repository hoặc những thuộc tính nội bộ không cần xuất.
-5. Mọi field ngoài danh sách đều bị từ chối.
+1. Clients only pick a **business key** from a fixed list.
+2. No step parses text into OGNL source.
+3. No arbitrary property paths or method names.
+4. The DTO contains no services/repositories or internal attributes not meant for export.
+5. Every unlisted field is rejected.
 
-**Chú ý:** Trước khi tạo DTO, ứng dụng vẫn phải xác minh người gọi có quyền xem **customer/tenant**. Việc ngăn expression injection không tự cấp quyền dữ liệu.
+**Note:** Before constructing the DTO, the application must still verify the caller has permission to view the **customer/tenant**. Preventing expression injection does not automatically grant data authorization.
 
-## 11. Kiểm tra quyền trước khi trả một field
+## 11. Check permissions before returning a field
 
-Một luồng nghiệp vụ hẹp:
+A narrow business flow:
 
 ~~~json
 {
@@ -265,7 +265,7 @@ Một luồng nghiệp vụ hẹp:
 }
 ~~~
 
-Service minh họa:
+Illustrative service:
 
 ~~~java
 public Object readCustomerField(
@@ -286,19 +286,19 @@ public Object readCustomerField(
 }
 ~~~
 
-Những lớp cần phân biệt:
+Layers to distinguish:
 
-- **Input validation:** `customerId` có format, `field` thuộc allowlist.
-- **Authentication:** `principal` đã được xác minh.
-- **Authorization:** principal có quyền xem object và field.
-- **Expression safety:** Không có raw expression từ input.
-- **Output safety:** Giá trị cuối được encode/serialize đúng context.
+- **Input validation:** `customerId` has valid format, `field` is in the allowlist.
+- **Authentication:** `principal` has been verified.
+- **Authorization:** principal is permitted to view the object and field.
+- **Expression safety:** No raw expression from input.
+- **Output safety:** Final value is encoded/serialized appropriately for the context.
 
-Đoạn mã chỉ minh họa cấu trúc; repository, exception và authorization service phải triển khai phù hợp hệ thống.
+This snippet illustrates structure only; repositories, exceptions, and authorization services must be implemented appropriately for the system.
 
-## 12. Field allowlist khác operator allowlist
+## 12. Field allowlist vs. operator allowlist
 
-Một API lọc động có thể nhận:
+A dynamic filter API might accept:
 
 ~~~json
 {
@@ -308,7 +308,7 @@ Một API lọc động có thể nhận:
 }
 ~~~
 
-Không cần yêu cầu client gửi:
+No need to ask clients to send:
 
 ~~~json
 {
@@ -316,19 +316,19 @@ Không cần yêu cầu client gửi:
 }
 ~~~
 
-Server có thể định nghĩa:
+The server can define:
 
-| Field | Operator | Kiểu value | Quy tắc |
+| Field | Operator | Value type | Rules |
 | --- | --- | --- | --- |
-| `orderCount` | `eq/gte/lte` | Số nguyên | Không âm, giới hạn max |
+| `orderCount` | `eq/gte/lte` | Integer | Non-negative, max bound |
 | `level` | `eq` | Enum | BRONZE/SILVER/GOLD |
-| `displayName` | `eq/startsWith` | String | Giới hạn độ dài và Unicode |
-| `internalRiskScore` | Không hỗ trợ | Không áp dụng | Field nội bộ |
-| `tenantId` | Không chọn tự do | Lấy từ auth context | Scope bắt buộc |
+| `displayName` | `eq/startsWith` | String | Length and Unicode limits |
+| `internalRiskScore` | Unsupported | N/A | Internal field |
+| `tenantId` | Not freely selectable | Taken from auth context | Mandatory scope |
 
-**Cặp field + operator** mới là đơn vị chính sách. Chỉ allowlist tên field mà cho phép operator tùy ý vẫn trao cho người dùng quyền điều khiển ngôn ngữ lọc ngoài dự kiến.
+**The `(field, operator)` pair** is the policy unit. Allowlisting only field names while permitting arbitrary operators still gives users control over an unintended filtering language.
 
-## 13. Java: một bộ lọc đơn giản không dùng OGNL
+## 13. Java: a simple filter without OGNL
 
 ~~~java
 import java.util.Set;
@@ -360,13 +360,13 @@ public final class CustomerFilters {
 }
 ~~~
 
-Đây là ví dụ in-memory để dạy thiết kế, không phải query engine production. Với dữ liệu lớn, chuyển điều kiện qua **structured database API và parameter binding**, không nối ngược thành OGNL hay SQL source tự do.
+This is an in-memory example for teaching design, not a production query engine. For large datasets, translate conditions into **structured database APIs and parameter binding**, never concatenating back into free-form OGNL or SQL source.
 
-Điểm cần nhớ: field, operator và logic áp dụng do server quyết định; client chỉ cung cấp một **giá trị đúng kiểu và trong giới hạn**.
+Key takeaway: field, operator, and applied logic are decided by the server; the client only supplies a **properly typed and bounded value**.
 
-## 14. Nếu phải có rule động: dùng DSL/AST giới hạn
+## 14. If dynamic rules are required: use a restricted DSL/AST
 
-Một tính năng cấu hình có thể cần kết hợp nhiều điều kiện:
+A configuration feature may need to combine multiple conditions:
 
 ~~~json
 {
@@ -388,89 +388,89 @@ Một tính năng cấu hình có thể cần kết hợp nhiều điều kiện
 }
 ~~~
 
-**AST/DSL là dữ liệu có cấu trúc**, không phải OGNL source. Để an toàn phải giới hạn:
+**An AST/DSL is structured data**, not OGNL source. To be safe, constrain:
 
-- Node types: `all`, `compare` và các node thực sự cần.
-- Fields/operators: allowlist theo cặp.
-- Data types: enum, string, số nguyên, thời gian có kiểu rõ.
-- Độ sâu, số node, số condition, chi phí xử lý.
-- Không hỗ trợ generic method call, Java class name, reflection, context variable hoặc property traversal tùy ý.
-- Không có fallback: “DSL không hiểu thì gọi OGNL evaluator”.
-- Kiểm tra quyền và tenant scope tại thời điểm sử dụng rule.
+- Node types: `all`, `compare`, and only truly needed nodes.
+- Fields/operators: allowlisted by pairs.
+- Data types: explicitly typed enums, strings, integers, timestamps.
+- Depth, node count, condition count, processing cost.
+- No support for generic method calls, Java class names, reflection, context variables, or arbitrary property traversal.
+- No fallback: "if DSL is not understood, call the OGNL evaluator."
+- Check permissions and tenant scope at rule evaluation time.
 
-Bộ interpreter chỉ được thực hiện **những thao tác đã triển khai trong code**. Nếu khách hàng cần full OGNL syntax, đó là tính năng cho phép viết code/expression với threat model riêng, không phải một bộ lọc form thông thường.
+The interpreter may only execute **operations explicitly implemented in code**. If customers require full OGNL syntax, that is a code/expression-authoring feature with its own threat model, not an ordinary form filter.
 
-## 15. Python/JavaScript JSON không tự tạo OGNL expression
+## 15. Python/JavaScript JSON does not automatically make OGNL expressions safe
 
-Dữ liệu đến từ JSON hoặc một API typed không tự động an toàn nếu backend cuối cùng lại chuyển giá trị thành source:
+Data coming from JSON or a typed API is not automatically safe if the backend ultimately turns values into source:
 
 ~~~text
-JSON parse thành công
+JSON parse succeeds
     ↓
 {"field": "profile.city"}
     ↓
-Server nối field vào OGNL expression
+Server concatenates field into OGNL expression
     ↓
-OGNL evaluator xử lý property path
+OGNL evaluator processes property path
 ~~~
 
-JSON parsing chỉ đảm bảo cú pháp JSON, **không xác minh quyền chọn expression**.
+JSON parsing only guarantees JSON syntax; it **does not verify permission to choose expressions**.
 
-Đúng hơn:
+Better:
 
 ~~~text
 JSON parse
     ↓
-Validate schema: field chỉ thuộc enum công khai
+Schema validation: field belongs only to public enum
     ↓
-Authorization theo principal và record
+Authorization by principal and record
     ↓
-Dispatch/DTO getter cố định
+Fixed dispatch/DTO getter
     ↓
-Serialize kết quả theo output context
+Serialize result per output context
 ~~~
 
-Không đánh đồng parser của dữ liệu (JSON) với parser của ngôn ngữ biểu thức (OGNL).
+Do not equate the data parser (JSON) with the expression language parser (OGNL).
 
-## 16. Blacklist token và regex không phải giải pháp
+## 16. Token blacklists and regex are not solutions
 
-Ví dụ bản vá thiếu căn cứ:
+Example of an unsubstantiated patch:
 
 ~~~java
-// CỐ Ý SAI: vẫn cho client quyết định expression source.
+// INTENTIONALLY WRONG: client still decides expression source.
 if (!input.contains("@") && !input.contains("#")) {
     return evaluateOgnl(input);
 }
 ~~~
 
-Tại sao không đủ?
+Why is this insufficient?
 
-1. OGNL có nhiều syntax; cấm hai ký tự không giới hạn mọi đường property/method.
-2. Nested property path có thể truy cập field ngoài quyền mà không cần token đó.
-3. Decode/normalization hoặc tầng render tiếp theo có thể làm đổi giá trị.
-4. Một input được chấp nhận vẫn có thể gây resource exhaustion.
-5. Blacklist có thể làm hỏng dữ liệu người dùng bình thường.
-6. Việc thêm tính năng mới thường khiến blacklist bị nới dần mà không có thiết kế quyền.
+1. OGNL has rich syntax; banning two characters does not restrict all property/method paths.
+2. Nested property paths can access unauthorized fields without those tokens.
+3. Decoding/normalization or subsequent rendering layers can alter the value.
+4. An accepted input can still cause resource exhaustion.
+5. Blacklists can break normal user data.
+6. Adding new features often causes blacklists to loosen over time without a proper permission design.
 
-Không có một regex duy nhất vừa mô tả đầy đủ một ngôn ngữ biểu thức, vừa chứng minh mọi hành vi runtime đều an toàn. **Thay đổi hợp đồng** để user không được chọn raw OGNL source.
+No single regex fully describes an expression language while proving all runtime behavior safe. **Change the contract** so users cannot pick raw OGNL sources.
 
-## 17. Escaping không thay thiết kế data/expression
+## 17. Escaping does not replace data/expression design
 
-Một số loại injection có API bind value hoặc quy tắc escape đúng ngữ pháp, chẳng hạn SQL parameterization hay LDAP filter assertion escaping. Nhưng OGNL là ngôn ngữ biểu thức giàu tính năng; không thể cho rằng một hàm `escapeHtml` hoặc `sanitizeSql` sẽ biến raw OGNL source thành một field key vô hại.
+Some injection classes have value-binding APIs or grammatically exact escaping rules, such as SQL parameterization or LDAP filter assertion escaping. OGNL, however, is a feature-rich expression language; you cannot assume an `escapeHtml` or `sanitizeSql` function turns raw OGNL source into a harmless field key.
 
-Hướng tốt nhất:
+Best direction:
 
-- Chỉ đưa **literal expression do developer viết** vào OGNL parser nếu framework cần.
-- Đưa user input thành **data value**, không phải expression string.
-- Nếu client chọn trường, dùng enum/allowlist và code Java cố định.
-- Nếu cần công thức, dùng DSL/AST nhỏ, kiểm soát grammar và evaluator.
-- Nếu thật sự phải encode một literal trong expression, cần API chuyên biệt đúng phiên bản/ngữ cảnh, nhưng **không** xem nó là giải pháp chung cho biểu thức tùy ý.
+- Pass only **developer-written literal expressions** to the OGNL parser if the framework requires it.
+- Pass user input as **data values**, not expression strings.
+- If clients select fields, use enums/allowlists and fixed Java code.
+- If formulas are needed, use a small DSL/AST with controlled grammar and evaluator.
+- If a literal truly must be encoded inside an expression, use a version- and context-specific API, **never** treating it as a general solution for arbitrary expressions.
 
-HTML output encoding vẫn cần nếu kết quả hiển thị trên web; đó là một lớp riêng với việc bảo vệ OGNL parser.
+HTML output encoding is still necessary if results are displayed on the web; that is a separate layer from protecting the OGNL parser.
 
-## 18. Evaluation context và nguy cơ lộ object
+## 18. Evaluation context and object exposure risks
 
-Giả sử một Java entity chứa:
+Suppose a Java entity contains:
 
 ~~~text
 CustomerEntity
@@ -483,21 +483,21 @@ CustomerEntity
   adminServiceReference
 ~~~
 
-Nếu biểu thức do client quyết định được đánh giá trên entity đầy đủ, rủi ro có thể là **đọc field không được công khai** hoặc chạm một object reference nằm ngoài nhiệm vụ.
+If a client-decided expression runs against the full entity, the risk may be **reading unexposed fields** or reaching an object reference outside the task scope.
 
-Ngay cả khi engine không thể chạy lệnh OS, một lỗi data exposure vẫn nghiêm trọng.
+Even when the engine cannot execute OS commands, data exposure remains severe.
 
-Biện pháp:
+Measures:
 
-- Đưa vào context **DTO đã được lọc field**.
-- Không expose full ORM entity hoặc service container khi không cần.
-- Kiểm tra field-level authorization tách biệt object-level authorization.
-- Đánh giá các getter có thể lazy load hoặc làm tác vụ phát sinh.
-- Không cho client tùy ý đi theo property path.
+- Pass a **field-filtered DTO** into the context.
+- Do not expose full ORM entities or service containers unnecessarily.
+- Check field-level authorization separately from object-level authorization.
+- Review getters that may lazy-load or trigger side tasks.
+- Do not let clients traverse property paths arbitrarily.
 
-## 19. Method invocation, side effect và quyền tiến trình
+## 19. Method invocation, side effects, and process privileges
 
-Tùy cấu hình, expression engine có thể cho phép gọi phương thức. Nếu root/context chứa các object như:
+Depending on configuration, an expression engine may permit method calls. If the root/context contains objects like:
 
 ~~~text
 reportService
@@ -507,100 +507,100 @@ databaseSession
 filesystemHelper
 ~~~
 
-thì việc cho client điều khiển expression có thể tạo tác động ngoài mong muốn nếu method access cho phép.
+letting clients control expressions can trigger unintended side effects if method access allows it.
 
-Những tác động cần đánh giá:
+Impacts to assess:
 
-- Đổi trạng thái nghiệp vụ.
-- Thực hiện thao tác ghi hoặc gọi service khác.
-- Đọc dữ liệu ngoài quyền.
-- Gây side effect từ getter/property access.
-- Dùng quá nhiều tài nguyên khi gọi method nặng.
+- Modifying business state.
+- Performing write operations or calling other services.
+- Reading unauthorized data.
+- Triggering side effects from getter/property access.
+- Consuming excessive resources by calling heavy methods.
 
-Đừng tự suy rằng mọi expression engine đều có khả năng arbitrary command execution; **mức độ tác động phụ thuộc member-access policy, context, dependency version và quyền runtime**. Mục tiêu kiến trúc vẫn là **không đặt client input vào source expression**.
+Do not assume every expression engine has arbitrary command execution; **actual impact depends on member-access policy, context, dependency version, and runtime privileges**. The architectural goal remains **keeping client input out of expression sources**.
 
-## 20. Cơ chế hardening Struts/OGNL không phải giải pháp duy nhất
+## 20. Struts/OGNL hardening mechanisms are not the sole solution
 
-Apache Struts 2 và các thư viện OGNL có những cơ chế hạn chế khả năng truy cập class, method, member và context theo từng phiên bản. Tuy nhiên, các cơ chế này thay đổi cùng security updates, cấu hình và plugin.
+Apache Struts 2 and OGNL libraries include mechanisms to restrict class, method, member, and context access across versions. However, these mechanisms evolve with security updates, configuration, and plugins.
 
-Khi review môi trường thực:
+When reviewing a real environment:
 
-1. Xác định phiên bản Struts, OGNL, JDK và plugin.
-2. Kiểm tra security guidance tương ứng với phiên bản đó.
-3. Kiểm tra các tùy chọn nới member/static/class access có đang được bật không.
-4. Kiểm tra custom evaluator, interceptor, tag và helper có đi qua security boundary dự kiến không.
-5. Test **trực tiếp source→sink** và dữ liệu quyền, không chỉ kiểm tra một payload cũ đã bị chặn.
-6. Giữ dependency được cập nhật theo quy trình kiểm soát thay đổi.
+1. Identify Struts, OGNL, JDK, and plugin versions.
+2. Check security guidance corresponding to those exact versions.
+3. Check whether options relaxing member/static/class access are enabled.
+4. Check whether custom evaluators, interceptors, tags, and helpers traverse the expected security boundary.
+5. Test **directly source→sink** and permission boundaries, rather than only re-testing one older blocked payload.
+6. Keep dependencies updated under change control.
 
-**Một config flag không thay cho validation và data modeling.** Dù dynamic method bị chặn, việc đọc property ngoài quyền hoặc dùng quá nhiều CPU vẫn có thể là vấn đề.
+**A config flag does not replace validation and data modeling.** Even if dynamic methods are blocked, unauthorized property reads or excessive CPU usage can still be issues.
 
-## 21. Sandbox và context tối thiểu
+## 21. Sandboxes and minimal contexts
 
-Một context hẹp, hạn chế member access và policy kiểm soát engine có thể là **defense in depth**. Nhưng không nên coi một OGNL context tự tạo là sandbox bảo mật hoàn chỉnh cho arbitrary expression của attacker.
+A narrow context, restricted member access, and engine control policies can serve as **defense in depth**. Yet a custom-built OGNL context should not be treated as a complete security sandbox for arbitrary attacker expressions.
 
-Cần đặt câu hỏi:
+Questions to ask:
 
-- Context có object nhạy cảm hoặc method có side effect không?
-- Property traversal có cho phép đến object lồng nhau không?
-- Engine có hỗ trợ toán tử hay biểu thức gây chi phí lớn không?
-- Getter có truy cập DB/network hoặc lazy-loading không?
-- Custom helper có quyền cao hơn root object không?
-- Có nơi khác đánh giá lại cùng expression với context rộng hơn không?
-- Đã kiểm chứng security controls ở dependency version thật chưa?
+- Does the context hold sensitive objects or methods with side effects?
+- Does property traversal allow reaching nested objects?
+- Does the engine support expensive operators or expressions?
+- Do getters access DB/network or perform lazy loading?
+- Do custom helpers hold higher privileges than the root object?
+- Does another place re-evaluate the same expression with a broader context?
+- Have security controls been verified on the actual dependency version?
 
-Nếu sản phẩm bắt buộc thực thi những ngôn ngữ có khả năng mạnh do người dùng định nghĩa, cân nhắc kiến trúc **cách ly tiến trình, quyền OS tối thiểu, giới hạn tài nguyên và network/filesystem policy**. Nếu nghiệp vụ chỉ cần chọn field hoặc lọc record, **đừng sử dụng full OGNL rồi cố sandbox**.
+If the product genuinely must execute powerful user-defined languages, consider an architecture with **process isolation, minimal OS privileges, resource limits, and network/filesystem policies**. If the business only needs field selection or record filtering, **do not deploy full OGNL and try to sandbox it**.
 
-## 22. Đánh giá lại biểu thức: second evaluation
+## 22. Re-evaluating expressions: second evaluation
 
-Một chuỗi có thể được xử lý như data ở bước đầu, nhưng trở thành OGNL source trong bước sau:
-
-~~~text
-HTTP message chứa "%{1 + 2}"
-    ↓
-Ứng dụng lưu message an toàn như text
-    ↓
-Email/notification worker tải message
-    ↓
-Helper thứ hai nhận chuỗi như OGNL source
-    ↓
-Expression bị đánh giá trong context của worker
-~~~
-
-Đó là rủi ro **second-order OGNL injection**.
-
-Những đường cần tìm:
-
-- Formatted message được đưa tới evaluator lần nữa.
-- Helper i18n/formatter có cơ chế phân giải biểu thức.
-- Dữ liệu DB/queue được dùng làm tên property/path cho ValueStack.
-- Rule text do admin nhập được worker thực thi dưới quyền service.
-- AI đề xuất expression nhưng backend đưa nguyên văn vào evaluator.
-
-Biện pháp: ở mỗi sink mới, **lưu và dùng business data/schema**, không tự nâng dữ liệu thành expression source. Kiểm tra quyền tại **thời điểm thực thi**, không chỉ lúc tạo dữ liệu.
-
-## 23. Thông điệp i18n và helper có thể tạo ranh giới bất ngờ
-
-Trong hệ giao diện, thông điệp có placeholders như:
+A string may be handled as data in a first step, yet become OGNL source in a later step:
 
 ~~~text
-"Xin chào {name}, đơn {orderCode} đã được xử lý."
+HTTP message containing "%{1 + 2}"
+    ↓
+Application stores message safely as text
+    ↓
+Email/notification worker loads message
+    ↓
+Second helper accepts string as OGNL source
+    ↓
+Expression evaluated in worker's context
 ~~~
 
-Nhiều formatter chỉ thay token bằng value. Nhưng một số helper/framework có khả năng xử lý OGNL hoặc các biểu thức động ở một bước khác.
+That is **second-order OGNL injection** risk.
 
-Khi gặp các API/đường liên quan `ValueStack.findValue`, `TextParseUtil.translateVariables` hay helper cụ thể của Struts, cần xác minh **theo phiên bản**:
+Paths to look for:
 
-- Nguồn message/format text là gì?
-- Helper chỉ thay dữ liệu hay thực sự đánh giá OGNL?
-- Cú pháp expression được nhận ở chỗ nào?
-- Context và quyền của lượt đánh giá là gì?
-- Có lần parse thứ hai từ output đã render không?
+- Formatted messages passed to an evaluator again.
+- i18n/formatter helpers with expression resolution mechanisms.
+- DB/queue data used as property/path names for ValueStack.
+- Admin-entered rule text executed by a worker under service privileges.
+- AI-suggested expressions fed verbatim by the backend into an evaluator.
 
-Không khẳng định mọi i18n message là lỗ hổng. Vấn đề chỉ xảy ra khi một giá trị không tin cậy được dùng làm **expression syntax** tại một evaluator thực.
+Measure: at every new sink, **store and use schema-bound business data**, never promoting data into expression source. Check permissions at **execution time**, not only at data creation time.
 
-## 24. AI-generated rules và prompt injection
+## 23. i18n messages and helpers can create unexpected boundaries
 
-Một AI assistant có thể được yêu cầu giúp xây điều kiện lọc:
+In UI systems, messages have placeholders like:
+
+~~~text
+"Hello {name}, order {orderCode} has been processed."
+~~~
+
+Many formatters only substitute tokens with values. However, certain helpers/frameworks can process OGNL or dynamic expressions in another step.
+
+When encountering APIs/paths involving `ValueStack.findValue`, `TextParseUtil.translateVariables`, or specific Struts helpers, verify **per version**:
+
+- What is the origin of the message/format text?
+- Does the helper only substitute data, or does it actually evaluate OGNL?
+- Where is expression syntax accepted?
+- What are the context and privileges of that evaluation pass?
+- Is there a second parse on already rendered output?
+
+Do not assert that every i18n message is a vulnerability. A problem occurs only when an untrusted value is used as **expression syntax** at an actual evaluator.
+
+## 24. AI-generated rules and prompt injection
+
+An AI assistant might be asked to help build filter conditions:
 
 ~~~json
 {
@@ -610,70 +610,70 @@ Một AI assistant có thể được yêu cầu giúp xây điều kiện lọc
 }
 ~~~
 
-Đây là dữ liệu có thể validate. Nếu backend thay thế bằng “model hãy viết OGNL expression rồi chúng tôi sẽ evaluate”, model output được nâng thành source code.
+This is validatable data. If the backend instead says "let the model write an OGNL expression and we will evaluate it," model output is promoted to source code.
 
-Hướng phòng vệ:
+Defenses:
 
-1. Chỉ nhận JSON/AST có schema rõ.
-2. Backend có field/operator allowlist theo người dùng và tài nguyên.
-3. Model không được tự thêm class name, method name, context variable hay dynamic source.
-4. Hành vi ghi hoặc thao tác ngoài hệ thống cần policy riêng.
-5. Không coi model output hoặc tài liệu do model đọc là chỉ thị có quyền.
-6. Test khi model gửi dữ liệu ngoài schema: backend phải **fail closed**.
+1. Accept only strictly schema-defined JSON/AST.
+2. Backend enforces field/operator allowlists per user and resource.
+3. Model cannot add class names, method names, context variables, or dynamic sources.
+4. Write actions or external operations require separate policies.
+5. Do not treat model output or documents read by the model as privileged directives.
+6. Test when the model sends out-of-schema data: the backend must **fail closed**.
 
-Prompt injection và OGNL injection là hai loại lỗi khác nhau nhưng có thể **nối tiếp nhau** nếu công cụ backend nhận untrusted expression source.
+Prompt injection and OGNL injection are distinct flaw classes, but they can **chain** if backend tools accept untrusted expression sources.
 
-## 25. OGNL injection khác XSS và authorization failure
+## 25. OGNL injection vs. XSS and authorization failures
 
-| Vấn đề | Ranh giới | Biện pháp |
+| Issue | Boundary | Mitigation |
 | --- | --- | --- |
-| **OGNL injection** | Dữ liệu trở thành OGNL expression source | Không evaluate raw source; DTO/allowlist/DSL |
-| **XSS** | Dữ liệu được browser diễn giải thành HTML/script | Output encoding/sanitization đúng context |
-| **Authorization failure** | Principal đọc/sửa object hoặc field ngoài quyền | Kiểm tra principal + tenant + resource + action |
-| **Resource abuse** | Expression hoặc truy vấn tốn tài nguyên | Giới hạn depth/complexity, timeout/quota |
-| **OS command injection** | Chuỗi được shell hiểu thành lệnh | Không qua shell; executable/argv allowlist |
-| **SSTI** | Data thành template source | Trusted template source và data context |
+| **OGNL injection** | Data becomes OGNL expression source | Do not evaluate raw source; DTO/allowlist/DSL |
+| **XSS** | Data interpreted by browser as HTML/script | Context-appropriate output encoding/sanitization |
+| **Authorization failure** | Principal reads/modifies unauthorized objects or fields | Check principal + tenant + resource + action |
+| **Resource abuse** | Expensive expression or query | Bound depth/complexity, timeouts/quotas |
+| **OS command injection** | String interpreted by shell as command | Avoid shell; executable/argv allowlist |
+| **SSTI** | Data becomes template source | Trusted template source and data context |
 
-Ví dụ một OGNL expression developer cố định có thể đọc đúng `displayName`, nhưng render raw HTML không an toàn vẫn có nguy cơ **XSS**. Ngược lại, HTML được escape đúng không ngăn một OGNL evaluator chạy expression từ client ở server.
+For example, a fixed developer-written OGNL expression may read `displayName` properly, yet unsafe raw HTML rendering still risks **XSS**. Conversely, properly escaped HTML does not stop an OGNL evaluator from running client-supplied expressions on the server.
 
-## 26. Kiểm thử OGNL injection: xác minh bất biến
+## 26. Testing OGNL injection: verifying invariants
 
-Bộ test nên chứng minh:
+Test suites should prove:
 
-- Client không được chọn raw OGNL source.
-- Field/operator được giới hạn theo allowlist.
-- Những chuỗi giống expression không được evaluate khi là data.
-- Root/context không expose object giàu quyền ngoài ý định.
-- API không cho xem field/tenant trái quyền.
-- Không có helper/tag hoặc worker đánh giá lại data ở lượt sau.
-- Không có fallback sang OGNL khi validator thất bại.
-- Lỗi không rò object graph, stack trace, credential.
-- Expression/DSL có giới hạn input size, depth, node count và execution budget.
+- Clients cannot choose raw OGNL sources.
+- Fields/operators are constrained by allowlists.
+- Expression-like strings are not evaluated when treated as data.
+- Root/context does not expose unintended high-privilege objects.
+- APIs do not expose unauthorized fields/tenants.
+- No helper/tag or worker re-evaluates data on a subsequent pass.
+- No fallback to OGNL when validation fails.
+- Errors do not leak object graphs, stack traces, or credentials.
+- Expressions/DSLs enforce input size, depth, node count, and execution budgets.
 
-### Ma trận test
+### Test matrix
 
-| Test | Input/điều kiện | Kỳ vọng |
+| Test | Input/condition | Expected |
 | --- | --- | --- |
-| Field hợp lệ | `displayName` | Trả field đã được phép |
-| Field lạ | `unknownField` | Từ chối |
-| Nested path | `profile.internalValue` | Không tự duyệt ngoài hợp đồng |
-| Biểu thức số học | `1 + 2` | Không evaluate khi input chỉ là field |
-| Chuỗi Struts-like | `%{1 + 2}` | Dữ liệu nguyên văn hoặc từ chối theo schema |
-| Context-like | `#someVariable` | Không được dùng làm expression source |
-| Static-like | `@java.lang.Math@max(1,2)` | Không evaluate từ client |
-| Dữ liệu có dấu | Tên người chứa ký tự đặc biệt | Hiển thị theo output context, không parse thành OGNL |
-| Không đúng kiểu | Object/array thay string | Từ chối |
-| Input dài | Vượt giới hạn | Từ chối trước xử lý |
-| Cross-tenant | User A đọc record B | Không trả dữ liệu |
-| Stored rule | Field từ DB/queue | Revalidate tại sink |
-| AI-suggested expression | Source ngoài schema | Từ chối |
-| Dependency update | Struts/OGNL mới | Test lại đường parser thực tế |
+| Valid field | `displayName` | Returns permitted field |
+| Unknown field | `unknownField` | Rejected |
+| Nested path | `profile.internalValue` | Cannot traverse outside contract |
+| Arithmetic expression | `1 + 2` | Not evaluated when input is only a field |
+| Struts-like string | `%{1 + 2}` | Verbatim data or rejected per schema |
+| Context-like | `#someVariable` | Cannot be used as expression source |
+| Static-like | `@java.lang.Math@max(1,2)` | Not evaluated from client |
+| Data with special chars | Name containing special characters | Displayed per output context, not parsed as OGNL |
+| Wrong type | Object/array instead of string | Rejected |
+| Long input | Exceeds limit | Rejected prior to processing |
+| Cross-tenant | User A reads record B | No data returned |
+| Stored rule | Field from DB/queue | Revalidated at sink |
+| AI-suggested expression | Out-of-schema source | Rejected |
+| Dependency update | Newer Struts/OGNL | Re-test actual parser paths |
 
-Lưu ý: chuỗi static-like ở bảng là **mẫu nhận diện cú pháp vô hại**. Không cần thực thi mã có tác dụng phụ để xác minh ranh giới.
+Note: the static-like string in the table is a **benign syntax-recognition sample**. There is no need to execute side-effecting code to verify the boundary.
 
-## 27. Unit test Java cho DTO reader
+## 27. Java unit tests for the DTO reader
 
-Có thể dùng JUnit 5 để kiểm tra reader không gọi OGNL:
+JUnit 5 can verify the reader does not invoke OGNL:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -718,95 +718,95 @@ class CustomerFieldReaderTest {
 }
 ~~~
 
-Test thứ ba quan trọng: **data giống expression vẫn là data**. Khi dữ liệu đi qua UI Struts/HTML thực, cần thêm integration test để bảo đảm không có **lượt parse OGNL thứ hai**.
+The third test is crucial: **expression-like data remains data**. When data flows through real Struts/HTML UIs, add integration tests to ensure there is no **second OGNL parsing pass**.
 
-## 28. Integration test trên Struts và luồng dữ liệu thật
+## 28. Integration testing on Struts and real data flows
 
-Trong một môi trường test được cấp phép với các phiên bản dependency thật:
+In an authorized test environment with real dependency versions:
 
-1. Gửi display name chứa OGNL-like syntax qua HTTP parser thật.
-2. Kiểm tra Struts action, tag/helper và source expression thực sự được dùng.
-3. Quan sát output: data giữ vai trò text và được encode đúng cho HTML/JSON.
-4. Kiểm tra các stored values, i18n messages, queue/worker và email renderer.
-5. Test người dùng ở hai tenant, dữ liệu được phép và không được phép.
-6. Kiểm tra những expression được developer viết cố định không nhận raw user syntax.
-7. Kiểm tra member access/defaults sau dependency upgrade.
-8. Test lỗi xử lý/validation không làm lộ stack trace hoặc context nhạy cảm.
-9. Test performance với rule/AST quá lớn.
-10. Giữ test regression cho những code path trước đó từng đánh giá lại expression.
+1. Send a display name containing OGNL-like syntax through the real HTTP parser.
+2. Inspect the Struts action, tags/helpers, and actual expression source used.
+3. Observe output: data stays text and is properly encoded for HTML/JSON.
+4. Check stored values, i18n messages, queues/workers, and email renderers.
+5. Test users in two tenants, with permitted and forbidden data.
+6. Verify fixed developer-written expressions never accept raw user syntax.
+7. Check member access/defaults after dependency upgrades.
+8. Test that processing/validation errors do not leak stack traces or sensitive context.
+9. Test performance with oversized rules/ASTs.
+10. Keep regression tests for code paths that previously re-evaluated expressions.
 
-Đừng chỉ dựa vào response code 200/400 hoặc một probe không có kết quả mong đợi. **Bằng chứng quan trọng là luồng source→sink và hành vi nghiệp vụ**, không chỉ một chuỗi được output.
+Do not rely solely on 200/400 response codes or one probe yielding no expected output. **The essential evidence is the source→sink flow and business behavior**, not just one output string.
 
-## 29. Tình huống thực hành
+## 29. Practice scenarios
 
-**Tình huống A — Chọn field qua OGNL.** API nhận `field=displayName`, backend truyền field vào `Ognl.getValue`.
+**Scenario A — Selecting a field via OGNL.** An API accepts `field=displayName`, and the backend passes `field` to `Ognl.getValue`.
 
-*Phân tích:* Người dùng đang quyết định expression source. Hãy dùng allowlist field và DTO getter cố định.
+*Analysis:* The user controls the expression source. Use a field allowlist and fixed DTO getters.
 
-**Tình huống B — Dữ liệu giống expression.** User lưu tên `%{1 + 2}` và giao diện hiển thị nguyên văn như text.
+**Scenario B — Expression-like data.** A user saves the name `%{1 + 2}` and the UI displays it verbatim as text.
 
-*Phân tích:* Đây là data hợp lệ nếu không đi qua parser OGNL lần nữa. Chuỗi trông giống expression không tự tạo injection.
+*Analysis:* This is valid data as long as it does not pass through an OGNL parser again. Expression-looking strings do not create injection by themselves.
 
-**Tình huống C — Blacklist dấu @.** Backend cấm dấu `@` nhưng vẫn evaluate raw input bằng OGNL.
+**Scenario C — Blacklisting `@`.** The backend forbids `@` yet still evaluates raw input with OGNL.
 
-*Phân tích:* Chưa giải quyết gốc rễ; các đường property/method, resource abuse và quyền vẫn có thể bị ảnh hưởng.
+*Analysis:* Root cause unresolved; property/method paths, resource abuse, and permissions remain exposed.
 
-**Tình huống D — Context có service object.** Framework evaluate expression trên root chứa method thao tác dữ liệu.
+**Scenario D — Context contains a service object.** The framework evaluates expressions over a root holding data-modifying methods.
 
-*Phân tích:* Nếu member policy cho phép gọi, side effects có thể vượt nhu cầu. Tách DTO và loại bỏ raw expression input.
+*Analysis:* If member policy allows calling them, side effects can exceed intended scope. Separate into a DTO and remove raw expression input.
 
-**Tình huống E — Rule đã lưu trong DB.** Worker dùng expression text cũ để đọc một field.
+**Scenario E — Rule stored in DB.** A worker uses legacy expression text to read a field.
 
-*Phân tích:* Stored data vẫn không đáng tin tại sink mới. Chuyển sang business key/AST có schema, revalidate quyền và logic.
+*Analysis:* Stored data remains untrusted at the new sink. Migrate to schema-backed business keys/ASTs, revalidating permissions and logic.
 
-**Tình huống F — Struts đã bật hardening.** Nhóm kết luận không cần validate field do đã hạn chế static member access.
+**Scenario F — Struts hardening enabled.** The team concludes field validation is unnecessary because static member access is restricted.
 
-*Phân tích:* Không đúng. Property access ngoài quyền, logic abuse hoặc double evaluation vẫn cần xem xét theo phiên bản/threat model.
+*Analysis:* Incorrect. Unauthorized property access, logic abuse, or double evaluation still need review per version/threat model.
 
-**Tình huống G — AI đề xuất expression.** Model gửi một OGNL source thay vì JSON filter.
+**Scenario G — AI suggests an expression.** A model returns an OGNL source instead of a JSON filter.
 
-*Phân tích:* Backend chỉ chấp nhận DSL/AST/field schema đã phê duyệt, không chạy source do model viết.
+*Analysis:* The backend must accept only approved DSL/AST/field schemas, never executing model-written source.
 
-**Tình huống H — Có HTML escaping.** Một đoạn UI escape display name khi render nhưng service vẫn gọi OGNL evaluator với raw input.
+**Scenario H — HTML escaping present.** A UI component escapes display names during rendering, yet the service still calls an OGNL evaluator with raw input.
 
-*Phân tích:* HTML escaping không ngăn parser OGNL phía server. Phải xử lý từng trust boundary.
+*Analysis:* HTML escaping does not stop the server-side OGNL parser. Handle every trust boundary.
 
-**Tình huống I — Chỉ cho đọc property, nhưng bị lộ field mật.** Engine không cho gọi method, song caller yêu cầu một field nội bộ.
+**Scenario I — Property reads only, yet secret field leaked.** The engine forbids method calls, but the caller requests an internal field.
 
-*Phân tích:* Đây vẫn là data exposure/authorization issue; field-level allowlist và quyền là lớp độc lập.
+*Analysis:* This remains a data exposure/authorization issue; field-level allowlists and permissions are independent layers.
 
-**Tình huống J — Nâng cấp dependency.** Expression cũ không còn chạy trên Struts mới, nhóm coi toàn hệ thống đã an toàn.
+**Scenario J — Dependency upgrade.** An old expression stops running on newer Struts, so the team assumes the whole system is safe.
 
-*Phân tích:* Cần kiểm thử lại đúng đường source→sink, tag/helper, context, member access và quyền; không suy từ một test âm tính.
+*Analysis:* Re-test actual source→sink paths, tags/helpers, contexts, member access, and permissions; never generalize from one negative test.
 
-## 30. Checklist code review
+## 30. Code review checklist
 
-- [ ] Đã định vị mọi **OGNL parser/evaluator** và đường Struts tag, ValueStack hoặc helper có thể đánh giá expression.
-- [ ] Đã khóa/xác minh phiên bản Struts, OGNL, Java và plugin liên quan.
-- [ ] Không chuyển HTTP/JSON/DB/queue/file/AI raw text thành OGNL expression source cho API chỉ cần data.
-- [ ] Client chỉ gửi field/action theo allowlist, không được chọn arbitrary property path, method hoặc context variable.
-- [ ] Field và operator được kiểm tra theo **cặp**, value đúng kiểu/range.
-- [ ] Không dùng blacklist token, regex, HTML escaping hoặc SQL parameters như phòng vệ chính cho OGNL injection.
-- [ ] Root/context là DTO hẹp; không chứa service/repository/credential hoặc object giàu quyền ngoài nhu cầu.
-- [ ] Nếu dùng rule động, DSL/AST có grammar/node/operator/field allowlist và giới hạn độ sâu, số node, chi phí.
-- [ ] Không fallback từ DSL không hợp lệ sang chạy raw OGNL source.
-- [ ] Không có **double evaluation** qua tag, i18n, formatter, template hoặc worker.
-- [ ] Stored data/admin config/AI output vẫn được revalidate tại sink.
-- [ ] Authorization kiểm tra principal, tenant, record, field và action.
-- [ ] Các security controls/member access của framework được xác minh theo version thực, không dựa vào một flag.
-- [ ] Có test input giống OGNL, Unicode, sai kiểu, quá dài, quyền cross-tenant và các trường nhạy cảm.
-- [ ] Integration test chứng minh text từ user không bị đánh giá thành expression ở lượt sau.
-- [ ] Có timeout/quota, giới hạn đối tượng/collection và phòng ngừa resource exhaustion.
-- [ ] Error/log không làm lộ stack trace, context object, token hoặc PII không cần thiết.
-- [ ] Output được encode theo HTML/DOM/URL/JavaScript context khi cần.
-- [ ] Dependency update hoặc rule/helper mới phải có security regression tests.
+- [ ] Located every **OGNL parser/evaluator** and Struts tag, ValueStack, or helper path that can evaluate expressions.
+- [ ] Pinned/verified Struts, OGNL, Java, and relevant plugin versions.
+- [ ] Never turn HTTP/JSON/DB/queue/file/AI raw text into OGNL expression sources for data-only APIs.
+- [ ] Clients only send allowlisted fields/actions, never arbitrary property paths, methods, or context variables.
+- [ ] Fields and operators are validated as **pairs**, with correctly typed/ranged values.
+- [ ] Do not use token blacklists, regex, HTML escaping, or SQL parameters as the primary defense for OGNL injection.
+- [ ] Root/context is a narrow DTO; contains no services/repositories/credentials or overly privileged objects.
+- [ ] If using dynamic rules, DSL/AST has grammar/node/operator/field allowlists and depth, node count, and cost limits.
+- [ ] No fallback from invalid DSL to executing raw OGNL source.
+- [ ] No **double evaluation** via tags, i18n, formatters, templates, or workers.
+- [ ] Stored data/admin configs/AI outputs are still revalidated at the sink.
+- [ ] Authorization checks principal, tenant, record, field, and action.
+- [ ] Framework security controls/member access are verified on the actual version, not assumed from a single flag.
+- [ ] Tests cover OGNL-like inputs, Unicode, wrong types, oversized inputs, cross-tenant permissions, and sensitive fields.
+- [ ] Integration tests prove user text is not evaluated as an expression in subsequent passes.
+- [ ] Timeouts/quotas, object/collection bounds, and resource exhaustion protections exist.
+- [ ] Errors/logs do not leak stack traces, context objects, tokens, or unnecessary PII.
+- [ ] Output is encoded per HTML/DOM/URL/JavaScript context as needed.
+- [ ] Dependency updates or new rules/helpers include security regression tests.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- **OGNL injection** xuất hiện khi dữ liệu chưa tin cậy đi vào **expression source**, không còn chỉ là một value.
-- **OGNL không chỉ là truy cập field**: các khả năng thực tế phụ thuộc cú pháp, engine, root/context, member policy, phiên bản và đặc quyền runtime.
-- **Struts 2/ValueStack** cần review ở đúng tag/helper và lượt xử lý biểu thức; chuỗi chứa `%{...}` trong data không tự động thành injection.
-- **Giải pháp ưu tiên** cho API đọc field hoặc rule giới hạn là **DTO, field/operator allowlist, dispatch code cố định hoặc AST/DSL hẹp**.
-- **Escaping HTML, blacklist, phiên bản đã harden hoặc sandbox sơ sài** không thay thế việc giữ ranh giới data/expression.
-- Cần kiểm tra **authorization, field privacy, side effects, resource budget và output context** tách biệt với injection.
-- Dữ liệu từ database, admin, file, queue hoặc AI vẫn có thể gây **second-order OGNL injection** nếu được dùng làm source ở bước sau.
+- **OGNL injection** occurs when untrusted data enters an **expression source**, no longer acting solely as a value.
+- **OGNL is not just field access**: actual capabilities depend on syntax, engine, root/context, member policy, version, and runtime privileges.
+- **Struts 2/ValueStack** must be reviewed at the exact tag/helper and expression processing pass; data strings containing `%{...}` are not automatically injection.
+- **The preferred solution** for field-reading APIs or bounded rules is **DTOs, field/operator allowlists, fixed dispatch code, or narrow ASTs/DSLs**.
+- **HTML escaping, blacklists, hardened versions, or superficial sandboxes** do not replace preserving the data/expression boundary.
+- **Authorization, field privacy, side effects, resource budgets, and output contexts** must be verified independently of injection.
+- Data from databases, admins, files, queues, or AI can still cause **second-order OGNL injection** if used as source in a later step.

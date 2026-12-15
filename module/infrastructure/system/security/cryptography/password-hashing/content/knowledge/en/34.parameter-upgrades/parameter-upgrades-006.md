@@ -1,197 +1,197 @@
-# Rehash sau xác minh: nâng cấp tham số password hashing mà không làm mất mật khẩu
+# Rehash After Verification: Upgrading Password Hashing Parameters Without Losing Passwords
 
-## 1. Bài toán: mật khẩu đúng, nhưng hash đã dùng cấu hình cũ
+## 1. The Problem: Right Password, Outdated Hash Configuration
 
-Một nền tảng học tập lưu mật khẩu an toàn theo chính sách tại thời điểm người dùng đăng ký. Tài khoản được tạo năm trước có thể mang hash Argon2id với memory cost thấp hơn cấu hình hiện tại, bcrypt với cost cũ hoặc PBKDF2 với ít iterations hơn. Khi phần cứng phát triển và hệ thống nâng chuẩn bảo mật, những verifier đó cần được chuyển sang cấu hình mới.
+A learning platform stores passwords securely under the policy active when users registered. Accounts created years ago may hold Argon2id hashes with lower memory cost than current configuration, older bcrypt costs, or PBKDF2 with fewer iterations. As hardware advances and the system raises security standards, those verifiers must be migrated to the new configuration.
 
-Có một ràng buộc quan trọng: **database chỉ chứa password hash, salt và metadata; không chứa mật khẩu gốc**. Hệ thống không thể lấy `Argon2id(password_mới)` từ một verifier bcrypt/PBKDF2 cũ chỉ bằng cách sửa trường `algorithm` hay `cost`.
+There is an important constraint: **the database stores only password hashes, salts, and metadata—not the original passwords**. The system cannot produce `Argon2id(new_password)` from an old bcrypt/PBKDF2 verifier merely by editing the `algorithm` or `cost` column.
 
-**Rehash sau xác minh** (*rehash after successful verification*) giải quyết bài toán này: khi người dùng nhập mật khẩu và hệ thống đã **verify thành công bằng thuật toán, salt, work factor và quy tắc input của bản ghi cũ**, ứng dụng có thể dùng **chính mật khẩu ứng viên đã được kiểm tra** để tạo verifier mới bằng cấu hình mạnh hơn, salt ngẫu nhiên mới, rồi cập nhật an toàn vào database.
+**Rehash after verification** (*rehash after successful verification*) solves this problem: when a user enters a password and the system has **successfully verified it using the old record's algorithm, salt, work factor, and input rules**, the application can use **that verified candidate password** to create a new verifier with the stronger configuration and a fresh random salt, then safely update the database.
 
-Bài **“Rehash sau xác minh”** thuộc chương **Parameter upgrade** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Toàn mô-đun tập trung vào lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2, sử dụng salt, điều chỉnh cost, nâng cấp hash và bảo vệ luồng đăng nhập.
+The lesson **"Rehash after verification"** belongs to the **Parameter upgrade** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The entire module covers storing and verifying passwords against offline guessing risks, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, salting, tuning costs, upgrading hashes, and protecting the login flow.
 
-Sau bài, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **verify, rehash, đổi mật khẩu, reset mật khẩu và thay thuật toán**.
-2. Nêu rõ vì sao chỉ rehash được khi có **password ứng viên đã verify**, không thể rehash từ một hash cũ.
-3. Quyết định **khi nào thật sự cần nâng profile**, tránh vô tình hạ work factor khi thư viện đổi default.
-4. Thiết kế luồng verify-then-rehash với **input policy lịch sử, MFA, rate limiting và giới hạn CPU/RAM**.
-5. Dùng **conditional update/compare-and-swap** để tránh việc rehash ghi đè mật khẩu vừa đổi hoặc reset.
-6. Triển khai theo giai đoạn, đo tác động, bảo đảm rollback và kiểm thử các phiên bản hash cũ.
+1. Distinguish **verify, rehash, password change, password reset, and algorithm migration**.
+2. Explain clearly why rehashing is only possible with a **verified candidate password**, never from an old hash alone.
+3. Decide **when a profile genuinely needs upgrading**, avoiding unintended work factor downgrades when library defaults change.
+4. Design a verify-then-rehash flow with **historical input policies, MFA, rate limiting, and CPU/RAM bounds**.
+5. Use **conditional updates/compare-and-swap** to prevent rehashing from overwriting concurrent password changes or resets.
+6. Roll out in phases, measure impact, ensure rollback safety, and test older hash versions.
 
-**Điểm cốt lõi:** xác minh mật khẩu bằng **quy tắc cũ**, tạo hash mới bằng **policy đích đã được phê duyệt**, cập nhật **có điều kiện**, không đánh đồng rehash với hành động người dùng đổi bí mật.
+**Core takeaway:** verify passwords using the **old rules**, generate new hashes using the **approved target policy**, persist **conditionally**, and never conflate rehashing with a user changing their secret.
 
-## 2. Phân biệt những hành động thường bị gọi chung là “đổi hash”
+## 2. Distinguishing Actions Commonly Lumped Together as "Changing the Hash"
 
-| Hành động | Password input từ đâu? | Có thay bí mật người dùng nhớ? | Metadata/vòng đời |
+| Action | Where does password input come from? | Changes the secret the user remembers? | Metadata/lifecycle |
 | --- | --- | --- | --- |
-| **Verify password** | Mật khẩu ứng viên từ request | Không | Dùng salt/cost/encoding lịch sử, không sinh salt mới |
-| **Rehash cùng mật khẩu** | Mật khẩu ứng viên **vừa verify đúng** | **Không** | Tạo verifier mới, salt/cost mới; giữ `password_changed_at` |
-| **Tăng cost trong metadata** mà không rehash | Không có password | Không tạo verifier hợp lệ | **Sai**: không được tự sửa iterations/`m,t,p` trong hash |
-| **Đổi mật khẩu** | Mật khẩu mới sau khi người dùng được xác thực đủ | **Có** | Hash mới, salt mới, cập nhật `password_changed_at` và phiên bản credential |
-| **Reset mật khẩu** | Mật khẩu mới sau quy trình recovery đã xác minh | **Có** | Token recovery đúng mục đích, hạn ngắn, một lần; xử lý session/MFA |
-| **Chuyển thuật toán** | Thường là password đã verify hoặc password mới qua reset | Có thể không thay bí mật | Chuyển bcrypt/PBKDF2/scrypt sang Argon2id theo chiến lược migration |
-| **Pepper rotation** | Phụ thuộc công thức/khả năng verify và quản lý khóa | Thường không | Cần quản lý version khóa, KMS/HSM, không chỉ sửa database |
+| **Verify password** | Candidate password from request | No | Uses historical salt/cost/encoding; generates no new salt |
+| **Rehash same password** | Candidate password **just verified matching** | **No** | New verifier, fresh salt/cost; preserves `password_changed_at` |
+| **Raising cost in metadata** without rehashing | No password | Does not produce a valid verifier | **Wrong**: never manually edit iterations/`m,t,p` in a hash |
+| **Password change** | New password after sufficient user authentication | **Yes** | New hash, fresh salt, updates `password_changed_at` and credential version |
+| **Password reset** | New password after verified recovery process | **Yes** | Purpose-bound, short-lived, single-use recovery token; handle sessions/MFA |
+| **Algorithm migration** | Usually verified password or new password via reset | May keep secret unchanged | Moves bcrypt/PBKDF2/scrypt to Argon2id per migration strategy |
+| **Pepper rotation** | Depends on formula/verify support and key management | Usually no | Requires key versioning, KMS/HSM, not just DB edits |
 
-Một hash mới có thể được tạo hôm nay trong khi **mật khẩu vẫn là passphrase người dùng đã chọn từ hai năm trước**. Vì thế `hash_updated_at` và `password_changed_at` có ý nghĩa khác nhau.
+A new hash can be created today while the **password remains the passphrase the user chose two years ago**. Thus `hash_updated_at` and `password_changed_at` have different meanings.
 
-### 2.1. Mật khẩu không “giải mã” được từ hash
+### 2.1. Passwords Cannot Be "Decrypted" From Hashes
 
-Sai:
+Wrong:
 
 ```text
 stored_hash = bcrypt(password)
-password = decrypt(stored_hash)          # Không tồn tại.
+password = decrypt(stored_hash)          # Does not exist.
 new_hash = Argon2id(password)
 ```
 
-Sai theo một cách khác:
+Wrong in another way:
 
 ```text
 new_hash = Argon2id(stored_bcrypt_hash)
 ```
 
-Trường hợp thứ hai chỉ băm **một chuỗi đại diện cho hash cũ**, không băm mật khẩu gốc. Nếu bản sao verifier cũ bị lộ, nó có thể trở thành password-equivalent secret hoặc làm hệ thống không còn tương thích với mật khẩu người dùng nhập. Đừng coi “hash của hash” là migration thông thường.
+The second approach only hashes **a string representing the old hash**, not the original password. If a copy of the old verifier leaks, it could become a password-equivalent secret or break compatibility with what the user enters. Do not treat "hash of a hash" as standard migration.
 
-Đúng:
+Right:
 
 ```text
-1. Nhận password ứng viên qua kênh an toàn.
-2. Verify bằng stored_hash + đúng thuật toán/salt/cost/input policy lịch sử.
-3. Nếu khớp và chính sách cho phép nâng cấp:
-      new_hash = Argon2id.hash(password_đã_verify, salt_mới, cost_mới)
-4. UPDATE có điều kiện, không ghi đè thay đổi mới hơn.
+1. Receive candidate password over a secure channel.
+2. Verify using stored_hash + exact historical algorithm/salt/cost/input policy.
+3. If matching and policy permits upgrade:
+      new_hash = Argon2id.hash(verified_password, fresh_salt, new_cost)
+4. Conditional UPDATE, never overwriting newer changes.
 ```
 
-## 3. Tại sao phải dùng salt và tham số lịch sử ở bước verify?
+## 3. Why Must Verification Use Historical Salt and Parameters?
 
-Một verifier mật khẩu là **kết quả gắn với thuật toán và tham số đã dùng khi tạo**. Với Argon2id, định dạng PHC thường chứa:
+A password verifier is an **output tied to the algorithm and parameters used at creation**. For Argon2id, the PHC format typically looks like:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 ```
 
-Chuỗi trên là **mẫu format**, không phải một verifier thật. Nó mô tả variant, version, memory cost, time cost, parallelism, salt và kết quả. Hash bcrypt thường chứa prefix phiên bản và cost; PBKDF2/scrypt tùy thư viện có thể lưu metadata trong chuỗi định dạng riêng hoặc trong các cột riêng.
+The string above is a **format template**, not a real verifier. It records variant, version, memory cost, time cost, parallelism, salt, and result. Bcrypt hashes typically carry version prefixes and cost; PBKDF2/scrypt may store metadata in custom formatted strings or separate columns depending on the library.
 
-Một phép verify đúng có dạng:
+A proper verification takes the form:
 
 ```text
 stored = (algorithm_old, salt_old, cost_old, digest_old, input_policy_old)
-candidate = password người dùng vừa nhập
+candidate = password just entered by user
 
 prepared = transform(candidate, input_policy_old)
 matched = verify_with_legacy_algorithm(stored, prepared)
 ```
 
-Không được:
+Never:
 
-- Sinh salt ngẫu nhiên rồi hash lại ứng viên, đem **so toàn chuỗi hash** với bản ghi cũ.
-- Dùng profile cost hiện hành để **diễn giải** một verifier cũ có cost khác.
-- Bỏ qua metadata `input_policy` của hash legacy rồi tự `trim()`, `casefold()` hoặc NFC/NFKC.
-- Cho client gửi `algorithm=sha256` hay `iterations=1` để chọn verifier.
-- Khi verifier cũ gặp lỗi, thử mọi thuật toán hoặc mọi cách chuẩn hóa có thể nghĩ đến.
+- Generate a fresh random salt, hash the candidate, and **compare full hash strings** against the old record.
+- Use current cost profile to **interpret** an old verifier with a different cost.
+- Ignore legacy hash `input_policy` metadata and silently `trim()`, `casefold()`, or NFC/NFKC-normalize.
+- Let clients send `algorithm=sha256` or `iterations=1` to choose the verifier.
+- On old verifier failure, try every conceivable algorithm or normalization.
 
-**Parser và registry của server** phải chọn đúng verifier lịch sử thuộc allowlist, với giới hạn chi phí trước khi gọi KDF. Hash không rõ định dạng hoặc bị hỏng cần xử lý lỗi an toàn và đường recovery phù hợp, không có bypass.
+**The server's parser and registry** must select the right allowlisted historical verifier with cost bounds enforced before calling the KDF. Unknown formats or corrupt hashes require safe error handling and appropriate recovery paths, with no bypasses.
 
-## 4. Tham số nào được nâng cấp ở các KDF phổ biến?
+## 4. Which Parameters Are Upgraded in Common KDFs?
 
-| Thuật toán | Tham số quan trọng | Điểm mạnh và giới hạn cần xem |
+| Algorithm | Key parameters | Strengths and limits to review |
 | --- | --- | --- |
-| **Argon2id** | `memory_cost (m)`, `time_cost (t)`, `parallelism (p)`, salt, output length | Memory-hard; mỗi phép verify/rehash có thể tiêu RAM đáng kể |
-| **scrypt** | `N`, `r`, `p`, salt, derived-key length | Memory-hard; memory cap và concurrency phải được đánh giá |
-| **bcrypt** | `cost` (logarithmic), salt, prefix/variant | Cost làm tăng chi phí; nhiều thư viện có vấn đề giới hạn 72 byte |
-| **PBKDF2-HMAC-SHA256** | `iterations`, PRF, salt, output length | Được dùng khi phù hợp chính sách/provider; thường cần nhiều vòng HMAC |
+| **Argon2id** | `memory_cost (m)`, `time_cost (t)`, `parallelism (p)`, salt, output length | Memory-hard; each verify/rehash can consume substantial RAM |
+| **scrypt** | `N`, `r`, `p`, salt, derived-key length | Memory-hard; memory caps and concurrency must be evaluated |
+| **bcrypt** | `cost` (logarithmic), salt, prefix/variant | Cost raises computation; many libraries have ~72-byte limit issues |
+| **PBKDF2-HMAC-SHA256** | `iterations`, PRF, salt, output length | Used when policy/provider aligns; often requires many HMAC rounds |
 
-**Salt phải khác nhau cho các hash mới** và được sinh bằng CSPRNG, kể cả khi password không đổi. Salt không cần giấu, có thể lưu trong chuỗi verifier hoặc metadata. **Work factor** cần được chọn dựa trên chính sách, thực nghiệm thời gian và năng lực CPU/RAM của hệ thống, không phải cứ lấy số lớn nhất có thể.
+**Salts must differ for new hashes** and be generated via CSPRNG, even when the password did not change. Salts need not be secret and can be stored inside the verifier string or metadata. **Work factors** must be chosen from policy, timing experiments, and system CPU/RAM capacity—not by simply picking the largest possible number.
 
-### 4.1. Không có thước đo chi phí chung tuyệt đối
+### 4.1. No Absolute Universal Cost Yardstick
 
-Không thể so `bcrypt cost=12` với `PBKDF2 iterations=600000` bằng cách so hai con số; mô hình tính toán khác nhau. Ngay trong Argon2id, `m,t,p` tạo nhiều đánh đổi, không tồn tại phép so sánh “số nào lớn hơn” đơn giản cho mọi cấu hình.
+You cannot compare `bcrypt cost=12` against `PBKDF2 iterations=600000` by comparing two numbers; their computational models differ. Even within Argon2id, `m,t,p` present tradeoffs without a simple "which number is larger" ordering across all configurations.
 
-Vì thế việc nâng tham số nên được biểu diễn bằng **profile có phiên bản do ứng dụng phê duyệt**, ví dụ:
+Therefore, parameter upgrades should be expressed via **application-approved versioned profiles**, for example:
 
 ```text
-legacy_argon2id_2023:   m/t/p theo profile từng phát hành
-legacy_bcrypt_2b:       cost theo bản ghi lịch sử
-current_argon2id_v3:    m/t/p theo benchmark và chính sách hiện tại
+legacy_argon2id_2023:   m/t/p per prior release profile
+legacy_bcrypt_2b:       cost per historical record
+current_argon2id_v3:    m/t/p per current benchmarks and policy
 ```
 
-Đây là **tên minh họa**, không phải bảng tham số mặc định áp dụng cho mọi dịch vụ. Registry xác định profile nào được phép verify, profile nào được phép **tạo mới**, và đường chuyển đổi nào hợp lệ.
+These are **illustrative names**, not a default parameter table for every service. The registry defines which profiles are allowed to verify, which are allowed to **create new**, and which migration transitions are valid.
 
-### 4.2. Thư viện mới không đồng nghĩa profile mạnh hơn
+### 4.2. A Newer Library Does Not Guarantee a Stronger Profile
 
-Khi nâng `argon2-cffi` hoặc runtime, default của thư viện có thể đổi. Một API như `check_needs_rehash` có thể báo “khác cấu hình hiện hành”, nhưng **khác không có nghĩa tốt hơn**. Nếu cấu hình mới vô tình bị giảm memory/time cost, rehash tự động có thể làm yếu hàng loạt verifier.
+When upgrading `argon2-cffi` or a runtime, library defaults can change. An API like `check_needs_rehash` may report "differs from current configuration", yet **different does not mean better**. If a new configuration accidentally lowered memory/time cost, blind auto-rehashing could weaken verifiers en masse.
 
-Ứng dụng cần xác nhận **policy đích được duyệt** trước khi gọi `hash()`. Có thể kiểm tra profile ID, danh sách nguồn được phép nâng và version migration; không chỉ dựa trên việc thư viện báo khác.
+The application must confirm an **approved target policy** before calling `hash()`. Check profile IDs, eligible source profiles, and migration versions rather than relying solely on the library reporting a difference.
 
-## 5. Quy tắc ra quyết định: khi nào cần rehash?
+## 5. Decision Rules: When Should Rehashing Happen?
 
-Rehash là thao tác **vừa tốn tài nguyên vừa thay đổi dữ liệu xác thực**, không nhất thiết cần chạy ở mọi lần đăng nhập.
+Rehashing is **resource-intensive and mutates authentication data**, so it does not necessarily run on every login.
 
-Một chính sách hợp lý thường xét:
+A sound policy typically checks:
 
-1. **Password verify thành công** bằng verifier hiện tại hoặc verifier legacy được phép.
-2. Account không ở trạng thái **compromise, forced reset, suspended** hoặc điều kiện đặc biệt yêu cầu quy trình khác.
-3. Hash hiện tại thuộc **profile được xác định đáng tin** và nằm trong lộ trình chuyển đổi đã duyệt.
-4. Profile mới **không yếu hơn** theo chính sách đã thẩm định.
-5. Hệ thống có **ngân sách KDF** để chạy thêm phép hash mà không gây quá tải.
-6. Đường ghi database có **CAS/transaction** để không ghi đè password change/reset đồng thời.
-7. Nếu đổi thuật toán/format, cả **rolling deployment và rollback** đều có đường đọc được hash mới.
+1. **Password verification succeeded** against the current or an allowed legacy verifier.
+2. Account is not in **compromised, forced-reset, suspended**, or special-workflow state.
+3. Current hash belongs to a **known trustworthy profile** on an approved migration path.
+4. New profile is **not weaker** per vetted policy.
+5. System has **KDF budget** to run an extra hash without overloading.
+6. Database write path uses **CAS/transactions** to avoid overwriting concurrent password changes/resets.
+7. If switching algorithms/formats, both **rolling deployments and rollbacks** can read the new hash.
 
-| Kết quả kiểm tra | Hành động |
+| Check outcome | Action |
 | --- | --- |
-| Password sai | Từ chối; **không rehash** |
-| Password đúng, hash hiện hành đạt profile | Không cần rehash |
-| Password đúng, profile legacy thuộc allowlist | Rehash theo policy nếu điều kiện rủi ro/tải cho phép |
-| Password đúng nhưng tài khoản đang bị nghi chiếm | Ưu tiên xác minh bổ sung/recovery; không coi rehash là giải quyết compromise |
-| Hash malformed hoặc không có verifier tin cậy | Không thử bừa; recovery/điều tra |
-| KDF quota đầy | Trì hoãn nâng cấp theo chính sách, không hạ cost; login vẫn phải tuân thủ yêu cầu xác thực |
-| KMS/pepper không sẵn | Không bypass pepper, không tuyên bố verify thành công |
+| Wrong password | Reject; **do not rehash** |
+| Right password, hash already at target profile | No rehash needed |
+| Right password, legacy profile on allowlist | Rehash per policy if risk/load conditions allow |
+| Right password, account suspected compromised | Prioritize step-up/recovery; never treat rehash as resolving compromise |
+| Malformed hash or no trusted verifier | Do not guess blindly; recovery/investigation |
+| KDF quota full | Defer upgrade per policy, do not lower cost; login still enforces auth checks |
+| KMS/pepper unavailable | Do not omit pepper, do not report verification succeeded |
 
-### 5.1. “Rehash sau xác minh” không phải “rehash chỉ sau MFA” trong mọi kiến trúc
+### 5.1. "Rehash After Verification" Is Not Always "Rehash Only After MFA"
 
-Việc **verify mật khẩu** và việc **đăng nhập hoàn tất MFA** là hai sự kiện khác nhau. Có hai cách bố trí thường cần cân nhắc:
+**Verifying the password** and **completing MFA login** are distinct events. Two layouts must be weighed:
 
-- **Sau password verify, trước MFA:** password ứng viên còn trong request; có thể rehash ngay rồi xóa plaintext sớm. Tuy nhiên một request biết đúng mật khẩu nhưng chưa vượt MFA có thể gây thêm tải KDF; account state và risk policy vẫn phải được kiểm tra, và **không được cấp full session**.
-- **Sau MFA/login hoàn tất:** giảm việc tạo rehash do những lượt xác thực chưa hoàn thành. Nhưng **không được giữ mật khẩu rõ trong session, database, queue hoặc job nền** để chờ MFA. Nếu secret không còn trong bộ nhớ, bỏ qua lần rehash này hoặc yêu cầu nhập lại password trong một luồng hợp lệ khác.
+- **After password verify, before MFA:** the candidate password is still in-request; you can rehash immediately and clear plaintext early. However, an attacker knowing the password without passing MFA can trigger extra KDF load; account state and risk policy must still be checked, and **no full session may be issued**.
+- **After full MFA/login:** cuts rehash work from incomplete attempts. However, **never persist plaintext passwords in sessions, databases, queues, or background jobs** waiting for MFA. If the secret is gone from memory, skip rehashing this time or re-prompt for the password in another valid flow.
 
-Không có một thứ tự duy nhất cho mọi hệ thống; hãy chọn theo threat model, thời gian sống secret và năng lực tính toán. **Bất biến:** không rehash khi verify sai, không rehash từ hash cũ và không dùng việc rehash để bỏ qua MFA.
+There is no single order for all systems; choose based on threat model, secret lifetime, and compute capacity. **Invariant:** never rehash on failed verify, never rehash from an old hash, and never use rehashing to skip MFA.
 
-## 6. Luồng end-to-end từ xác minh đến nâng cấp
+## 6. End-to-End Flow From Verification to Upgrade
 
 ```mermaid
 flowchart TD
-    A["POST /login với password qua TLS"] --> B["Validate body, rate limit, quota KDF"]
-    B --> C["Tra cứu account + profile và input policy đã lưu"]
-    C --> D{"Hash/profile hợp lệ và được phép?"}
-    D -->|Không| E["Từ chối an toàn hoặc recovery đã xác minh"]
-    D -->|Có| F["Verify bằng thuật toán, salt, cost lịch sử"]
-    F --> G{"Password khớp?"}
-    G -->|Không| H["Phản hồi lỗi chung, không cấp session"]
-    G -->|Có| I["Đánh giá credential state, MFA/risk policy"]
-    I --> J{"Có đủ điều kiện rehash?"}
-    J -->|Không| K["Đi tiếp theo chính sách đăng nhập"]
-    J -->|Có| L["Dành KDF budget, hash password đã verify bằng profile mới"]
-    L --> M["Sinh salt mới; conditional update với version cũ"]
-    M --> N{"Update thành công?"}
-    N -->|Không| O["Xung đột: đọc lại trạng thái, không ghi đè"]
-    N -->|Có| P["Ghi metrics/audit tối thiểu"]
+    A["POST /login with password over TLS"] --> B["Validate body, rate limit, KDF quota"]
+    B --> C["Lookup account + stored profile and input policy"]
+    C --> D{"Hash/profile valid and allowed?"}
+    D -->|No| E["Safe rejection or verified recovery"]
+    D -->|Yes| F["Verify with historical algorithm, salt, cost"]
+    F --> G{"Password matches?"}
+    G -->|No| H["Generic error response, no session"]
+    G -->|Yes| I["Evaluate credential state, MFA/risk policy"]
+    I --> J{"Eligible for rehash?"}
+    J -->|No| K["Continue per login policy"]
+    J -->|Yes| L["Reserve KDF budget, hash verified password with new profile"]
+    L --> M["Fresh salt; conditional update against old version"]
+    M --> N{"Update succeeded?"}
+    N -->|No| O["Conflict: reload state, do not overwrite"]
+    N -->|Yes| P["Record minimal metrics/audit"]
     O --> K
     P --> K
-    K --> Q["Chỉ tạo session sau MFA/authorization/risk policy"]
+    K --> Q["Issue session only after MFA/authorization/risk policy"]
 ```
 
-Sơ đồ trình bày **luồng logic**, không phải một endpoint có thể copy nguyên xi. Trong production, nếu version credential thay đổi giữa lúc verify và lúc cấp session, ứng dụng cần **đánh giá lại tính hợp lệ của kết quả xác thực trước khi cấp quyền**. Một thao tác reset password vừa hoàn tất có thể khiến kết quả verify password cũ trước đó trở nên lỗi thời, dù câu lệnh CAS rehash đã từ chối ghi đè.
+The diagram shows **logical flow**, not a copy-paste endpoint. In production, if credential version changed between verification and session issuance, the application must **re-evaluate authentication validity before granting access**. A just-completed password reset can invalidate an earlier password verification even when the CAS rehash properly refused to overwrite.
 
-### 6.1. Hạn chế account enumeration
+### 6.1. Limiting Account Enumeration
 
-Ứng dụng không nên trả “hash quá cũ, đang chuyển Argon2id” cho tài khoản tồn tại và “không có account” cho định danh không tồn tại. Lỗi công khai cần nhất quán, và chi tiết profile chỉ xuất hiện trong log/metrics nội bộ đã kiểm soát.
+The application must not return "hash too old, upgrading to Argon2id" for existing accounts and "no such account" for nonexistent identifiers. Public errors must be uniform, with profile details restricted to access-controlled internal logs/metrics.
 
-Nếu dùng dummy verify để giảm chênh lệch timing, nó vẫn tiêu CPU/RAM; đặt rate limit và concurrency budget **trước** khi chạy. Việc hash cũ và hash mới có thời gian khác nhau có thể tạo side channel về loại tài khoản; cân bằng nguy cơ và hiệu năng theo môi trường.
+Using a dummy verification to reduce timing differences still consumes CPU/RAM; enforce rate limits and concurrency budgets **before** executing it. Different runtimes between old and new hashes can leak account-type side channels; balance risk and performance for your environment.
 
-## 7. Ví dụ Python: verify và nhận biết nhu cầu rehash Argon2id
+## 7. Python Example: Verifying and Detecting Argon2id Rehash Need
 
-Đây là ví dụ **giáo dục** sử dụng `argon2-cffi`, giả định profile hiện tại đã được **đánh giá và phê duyệt**. Nó không chứa database, MFA, session, limiter hay KMS hoàn chỉnh.
+This is an **educational** example using `argon2-cffi`, assuming the current profile is already **evaluated and approved**. It omits full database, MFA, session, limiter, and KMS components.
 
 ```python
 from dataclasses import dataclass
@@ -203,8 +203,8 @@ from argon2.exceptions import (
 )
 
 
-# Các giá trị chỉ để minh họa cách PIN cấu hình.
-# Phải benchmark lại dựa trên CPU/RAM, tải và chính sách thật.
+# Values only illustrate how to PIN configuration.
+# Must be re-benchmarked for real CPU/RAM, load, and policy.
 CURRENT_ARGON2ID = PasswordHasher(
     time_cost=3,
     memory_cost=65536,  # KiB ~ 64 MiB
@@ -229,9 +229,9 @@ def verify_and_propose_argon2id_rehash(
     target_profile_is_approved: bool,
     rehash_budget_available: bool,
 ) -> VerificationOutcome:
-    # Ở đây giả định input_policy không đổi và hash Argon2id hợp lệ.
-    # Production phải validate profile, kích thước, phiên bản, cost,
-    # thuật toán và trạng thái account trước khi gọi KDF.
+    # Assumes input_policy unchanged and valid Argon2id hash.
+    # Production must validate profile, size, version, cost,
+    # algorithm, and account state before calling KDF.
     if not legacy_profile_is_approved:
         return VerificationOutcome(False, None, False)
 
@@ -240,21 +240,21 @@ def verify_and_propose_argon2id_rehash(
     except (VerifyMismatchError, InvalidHashError, VerificationError):
         return VerificationOutcome(False, None, False)
 
-    # Khác profile != mạnh hơn. Chính sách đích do server quản lý.
+    # Different profile != stronger. Target policy is server-managed.
     different = CURRENT_ARGON2ID.check_needs_rehash(stored_hash)
     if not different:
         return VerificationOutcome(True, None, False)
 
-    # Không được tự động hạ cost do default thư viện thay đổi.
+    # Never silently downgrade cost due to changed library defaults.
     if not target_profile_is_approved or not rehash_budget_available:
         return VerificationOutcome(True, None, True)
 
-    # API tạo salt CSPRNG mới cho mỗi lần hash.
+    # API generates a fresh CSPRNG salt on every hash call.
     new_hash = CURRENT_ARGON2ID.hash(candidate)
     return VerificationOutcome(True, new_hash, True)
 ```
 
-Ví dụ kiểm tra ý tưởng:
+Concept check example:
 
 ```python
 old_hasher = PasswordHasher(
@@ -282,65 +282,65 @@ assert CURRENT_ARGON2ID.verify(result.proposed_rehash, synthetic_password)
 assert result.proposed_rehash != old_hash
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- `old_hasher` tạo hash bằng profile cũ **trong cùng runtime**. Kiểm thử tương thích thực tế cần fixture **được tạo bởi phiên bản thư viện đã từng dùng**.
-- `legacy_profile_is_approved` và `target_profile_is_approved` là **quyết định phía server**, không phải field boolean từ client. Production nên dùng profile ID + registry đáng tin hơn là chỉ tin cờ đơn giản.
-- Hàm chỉ đề xuất chuỗi hash; **không ghi database**. Không được lưu `candidate` vào job nền, cache, log hoặc session.
-- `check_needs_rehash` là phép kiểm tra khác tham số, **không đánh giá độ mạnh**; migration policy phải chịu trách nhiệm cho quyết định nâng cấp.
-- Nếu KDF mới lỗi vì thiếu RAM, service phải giám sát và xử lý theo policy availability; **không** fallback sang hash yếu hơn để “cho qua”.
-- Với tài khoản có MFA, `password_verified=True` không tự cấp full session.
+- `old_hasher` generates the old-profile hash **in the same runtime**. Real compatibility tests require fixtures **generated by the historical library versions actually used**.
+- `legacy_profile_is_approved` and `target_profile_is_approved` are **server-side decisions**, not client-supplied booleans. Production should use profile IDs plus a trusted registry rather than bare flags.
+- The function only proposes a hash string; **it does not write to the DB**. Never save `candidate` into background jobs, caches, logs, or sessions.
+- `check_needs_rehash` checks parameter difference, **not strength**; migration policy owns the upgrade decision.
+- If the new KDF fails due to insufficient RAM, monitor and follow availability policy; **never** fall back to a weaker hash to "let it through".
+- For MFA-enabled accounts, `password_verified=True` does not issue a full session.
 
-### 7.1. Đừng ghi đè hash nếu chi phí rehash chưa được dành chỗ
+### 7.1. Do Not Overwrite Hash if Rehash Cost Was Not Reserved
 
-Đăng nhập đúng có thể phải chạy **hai phép KDF**: verify hash lịch sử rồi hash lại theo profile mới. Nếu cố rehash tất cả đồng thời trong đợt rollout, latency và RAM có thể vượt ngưỡng. Hãy dành budget riêng hoặc dùng semaphore chung phù hợp; giới hạn queue; không lưu password rõ vào message queue để xử lý muộn.
+A valid login may have to run **two KDF calls**: verifying the historical hash then rehashing under the new profile. Trying to rehash everyone simultaneously during rollout can breach latency and RAM thresholds. Reserve a dedicated budget or use a shared semaphore; bound queues; never store plaintext passwords in message queues for deferred processing.
 
-## 8. Đường chuyển đổi từ bcrypt/scrypt/PBKDF2 sang Argon2id
+## 8. Migration Path From bcrypt/scrypt/PBKDF2 to Argon2id
 
-Không phải mọi hệ thống chỉ tăng tham số trong cùng một thuật toán. Có thể muốn loại bỏ hash quá cũ:
+Not every upgrade merely tweaks parameters within one algorithm. You may want to retire outdated hashes:
 
 ```text
 credential.profile_id = "bcrypt_2b_legacy"
 credential.hash_value = "... bcrypt ..."
 
-candidate_password được verify bằng bcrypt adapter cũ.
+candidate_password is verified via legacy bcrypt adapter.
 
-Nếu hợp lệ và policy cho phép:
+If valid and policy allows:
     new_record.profile_id = "argon2id_current"
     new_record.hash_value = Argon2id.hash(candidate_password)
-    new_record.input_policy = chính sách input được xử lý nhất quán
+    new_record.input_policy = consistently handled input policy
     CAS(old_record, new_record)
 ```
 
-### 8.1. Registry verifier phải do server kiểm soát
+### 8.1. Verifier Registry Must Be Server-Controlled
 
-| Profile lịch sử | Cách xử lý |
+| Historical profile | How to handle |
 | --- | --- |
-| Argon2id profile cũ | Verify theo `m/t/p` trong PHC hash, sau đó rehash khi được phép |
-| bcrypt variant cũ | Verify với thư viện/semantics đúng theo phiên bản, nhất là đầu vào dài |
-| scrypt profile cũ | Verify bằng `N/r/p`, salt và input policy đã lưu, có memory cap |
-| PBKDF2-HMAC-SHA256 cũ | Verify bằng PRF, salt và iterations lịch sử, constant-time compare nếu tự tạo verifier |
-| Hash thiếu metadata/unknown | **Không đoán bừa** thuật toán; điều tra hoặc reset/recovery đã xác minh |
+| Old Argon2id profile | Verify using `m/t/p` in PHC hash, then rehash when permitted |
+| Old bcrypt variant | Verify with version-accurate library/semantics, especially long inputs |
+| Old scrypt profile | Verify using stored `N/r/p`, salt, and input policy, with memory cap |
+| Old PBKDF2-HMAC-SHA256 | Verify using historical PRF, salt, and iterations; constant-time compare if custom verifier |
+| Hash missing metadata/unknown | **Never guess** the algorithm; investigate or use verified reset/recovery |
 
-Không cho frontend gửi `algorithm="bcrypt"` hay `iterations=1` để quyết định verification. Nếu metadata lịch sử bị hỏng, không dùng “thử từng thuật toán đến khi một cái đúng”; đó là một dạng fallback khó kiểm toán, có thể làm yếu chính sách và gây DoS.
+Never allow frontends to submit `algorithm="bcrypt"` or `iterations=1` to steer verification. If historical metadata is corrupted, never "try every algorithm until one matches"; that is an unauditable fallback that can weaken policy and enable DoS.
 
-### 8.2. PBKDF2/scrypt cần lưu metadata riêng khi không có format chuẩn
+### 8.2. PBKDF2/scrypt Require Dedicated Metadata Without a Standard Format
 
-Ví dụ PBKDF2 ghi:
+PBKDF2 record example:
 
 ```text
 algorithm: pbkdf2_hmac_sha256
 input_policy: raw_utf8_v0
-salt: binary hoặc encoding có định nghĩa
-iterations: số vòng thực tế đã dùng
-digest: output với độ dài xác định
+salt: binary or defined encoding
+iterations: actual round count used
+digest: fixed-length output
 ```
 
-Khi verify, **không lấy iterations hiện tại** thay cho iterations cũ. Sau khi khớp, tạo Argon2id hash mới với salt riêng và profile đích. Nếu hệ thống thuộc chế độ tuân thủ buộc dùng một KDF/provider cụ thể, thuật toán đích phải phù hợp yêu cầu đó.
+During verification, **never substitute current iterations** for the old iterations. Once matched, generate a new Argon2id hash with its own fresh salt and target profile. If the system operates under compliance rules mandating a specific KDF/provider, the target algorithm must satisfy those rules.
 
-### 8.3. Bcrypt và vấn đề 72 byte
+### 8.3. Bcrypt and the 72-Byte Issue
 
-Nhiều triển khai bcrypt lịch sử chỉ dùng tối đa **72 byte đầu vào**, không phải 72 ký tự. Ví dụ:
+Many historical bcrypt implementations consume at most **72 input bytes**, not 72 characters. Example:
 
 ```python
 password = "🔒" * 19
@@ -348,13 +348,13 @@ assert len(password) == 19
 assert len(password.encode("utf-8")) == 76
 ```
 
-Một số phiên bản thư viện cũ **cắt ngầm**; phiên bản mới có thể ném exception đối với mật khẩu dài. Khi verify bcrypt legacy, cần hiểu chính xác ứng dụng đã xử lý chuỗi ra sao và có đường tương thích **được phê duyệt và giới hạn**. Không tiếp tục tạo bcrypt hash mới bằng cách cắt âm thầm.
+Some older library versions **silently truncate**; newer versions throw an exception on long passwords. When verifying legacy bcrypt, know exactly how your app originally processed strings and provide an **approved, bounded** compatibility path. Never keep generating new bcrypt hashes with silent truncation.
 
-Khi chuyển sang Argon2id sau verify legacy, việc dùng **đúng password ứng viên** hoặc đúng byte theo input policy lịch sử cần được đặc tả. Thay normalization hoặc bỏ cắt byte bừa bãi có thể thay đổi tập password được chấp nhận. Những trường hợp có rủi ro không thể giải quyết an toàn có thể cần **đổi/reset mật khẩu có xác minh**, không âm thầm “chữa” bằng mọi biến thể.
+When migrating to Argon2id after legacy verification, using the **exact candidate password** or exact bytes per historical input policy must be specified explicitly. Blindly changing normalization or dropping truncation changes the set of accepted passwords. Cases with unresolvable ambiguity may require a **verified password change/reset** rather than silently "patching" across variants.
 
-## 9. Input policy và Unicode phải được giữ tương thích
+## 9. Input Policy and Unicode Must Remain Compatible
 
-Password KDF thực tế xử lý **dãy byte**. Người dùng có thể nhập chữ tiếng Việt precomposed/decomposed, emoji, khoảng trắng, ký tự kết hợp hoặc NUL. Nếu profile cũ dùng raw UTF-8 và profile mới dùng NFC, không thể tự nói “rehash cùng mật khẩu” trong khi đã biến đổi input policy mà không đánh giá tác động.
+Password KDFs process **byte sequences**. Users may enter precomposed/decomposed Vietnamese letters, emoji, whitespace, combining characters, or NULs. If the old profile used raw UTF-8 and the new uses NFC, you cannot claim "rehash same password" while changing the input policy without assessing impact.
 
 ```python
 import unicodedata
@@ -370,62 +370,62 @@ assert (
 )
 ```
 
-### 9.1. Hai lựa chọn có thể phải tách nhau
+### 9.1. Two Choices That May Need Separation
 
-| Trạng thái legacy | Khi rehash KDF | Khi người dùng đổi/reset mật khẩu |
+| Legacy state | During KDF rehash | During user password change/reset |
 | --- | --- | --- |
-| `raw_utf8_v0` | Có thể giữ nguyên **input policy** và đổi riêng thuật toán/cost | Có thể chuyển sang `nfc_utf8_v1` theo chính sách hiện hành |
-| `nfc_utf8_v1` | Áp NFC giống lúc verify, chỉ đổi KDF/cost | Tiếp tục chính sách hiện hành hoặc migration đã được phê duyệt |
-| Encoding custom không rõ | Không tự suy bằng mắt/regex | Phân tích provenance, hoặc reset đã xác minh |
+| `raw_utf8_v0` | May preserve **input policy** and change only algorithm/cost | May switch to `nfc_utf8_v1` per current policy |
+| `nfc_utf8_v1` | Apply NFC identically to verify, changing only KDF/cost | Follow current policy or approved migration |
+| Unknown custom encoding | Do not guess by eye/regex | Analyze provenance or verified reset |
 
-Nếu rehash đồng thời đổi input policy, có thể làm một chuỗi vốn **không được verifier cũ chấp nhận** trở thành hợp lệ, hoặc khóa người dùng trên thiết bị khác. Việc thay đổi đó là **migration ngữ nghĩa mật khẩu**, cần thiết kế/test riêng; không phải hệ quả tự nhiên của tăng memory cost Argon2id.
+Changing input policy during rehash can make a string that was **rejected by the old verifier** become valid, or lock users out on another device. That change is a **password-semantics migration** requiring dedicated design/testing, not a side effect of raising Argon2id memory cost.
 
-### 9.2. Không tự ý xóa khoảng trắng hoặc case-fold
+### 9.2. Do Not Silently Strip Whitespace or Case-Fold
 
-Tránh `strip()`, `trim()`, `lower()`, `casefold()`, xóa dấu hay chuyển Unicode không có version; những phép biến đổi này có thể làm password khác nhau trở thành giống nhau. Đăng nhập với hash legacy phải dùng đúng input policy lịch sử. Đừng áp policy độ dài mật khẩu **mới** để từ chối verify mật khẩu cũ trước khi cho người dùng chuyển đổi hợp lệ.
+Avoid unversioned `strip()`, `trim()`, `lower()`, `casefold()`, accent removal, or Unicode conversions; these transformations can collapse distinct passwords together. Logins against legacy hashes must apply the exact historical input policy. Never apply a **new** password-length minimum to reject legacy password verification before users can migrate cleanly.
 
-## 10. Database: cập nhật rehash phải chống ghi đè thay đổi đồng thời
+## 10. Database: Rehash Updates Must Prevent Overwriting Concurrent Changes
 
-Đây là lỗi nguy hiểm nhất thường xảy ra khi viết rehash-on-login một cách đơn giản.
+This is the most dangerous bug commonly introduced when writing rehash-on-login naively.
 
-### 10.1. Tình huống cạnh tranh
+### 10.1. Race Scenario
 
 ```text
-T1: Request A lấy hash của password CŨ và verify thành công.
-T2: Request A bắt đầu tính Argon2id hash theo profile mới.
-T3: Request B hoàn tất password reset, ghi hash cho password MỚI.
-T4: Request A tính xong, UPDATE password_hash theo account_id.
+T1: Request A fetches hash of OLD password and verifies successfully.
+T2: Request A starts computing Argon2id hash under new profile.
+T3: Request B completes password reset, writes hash for NEW password.
+T4: Request A finishes, runs UPDATE password_hash WHERE account_id.
 
-Nếu UPDATE không có điều kiện:
-    Hash mật khẩu MỚI bị ghi đè bởi hash mật khẩu CŨ.
-    => Password cũ lại hợp lệ, reset không còn ý nghĩa.
+If UPDATE is unconditional:
+    NEW password hash is overwritten by OLD password hash.
+    => Old password works again; reset is negated.
 ```
 
-Không làm:
+Do not write:
 
 ```sql
--- PHẢN VÍ DỤ: không kiểm tra trạng thái đã đọc.
+-- ANTI-PATTERN: ignores read state.
 UPDATE accounts
 SET password_hash = :rehash_result
 WHERE account_id = :account_id;
 ```
 
-### 10.2. Compare-and-swap (CAS) minh họa
+### 10.2. Illustrative Compare-and-Swap (CAS)
 
-Giả sử hệ thống lưu:
+Suppose the system stores:
 
-- `password_hash` — chuỗi verifier hiện tại.
-- `credential_profile_id` — profile định nghĩa thuật toán và encoding.
-- `password_secret_version` — tăng khi **người dùng thực sự đổi/reset mật khẩu**, hoặc credential được thu hồi theo chính sách.
-- `hash_revision` — tăng khi bản ghi verifier bị thay bởi rehash; dùng cho CAS và lịch sử bảo trì.
-- `password_changed_at` — lần người dùng chọn secret mới; **không** đổi khi rehash.
-- `hash_updated_at` — lần verifier được tạo mới.
+- `password_hash` — current verifier string.
+- `credential_profile_id` — profile defining algorithm and encoding.
+- `password_secret_version` — increments when the **user actually changes/resets their password**, or credential is revoked per policy.
+- `hash_revision` — increments when the verifier record changes due to rehash; used for CAS and maintenance history.
+- `password_changed_at` — when user chose a new secret; **does not** change on rehash.
+- `hash_updated_at` — when verifier was regenerated.
 
-Một câu lệnh SQL minh họa:
+Illustrative SQL statement:
 
 ```sql
--- Chạy sau khi password đã verify bằng bản ghi đã đọc.
--- new_hash đã được tạo bằng Argon2id profile đích và salt mới.
+-- Run after password verified against the read record.
+-- new_hash was generated with target Argon2id profile and fresh salt.
 
 UPDATE accounts
 SET password_hash = :new_hash,
@@ -439,112 +439,112 @@ WHERE account_id = :account_id
   AND hash_revision = :observed_hash_revision
   AND must_reset_password = FALSE;
 
--- Đọc số hàng cập nhật:
--- 1 hàng: đã ghi rehash vào đúng version còn hợp lệ.
--- 0 hàng: xung đột / state thay đổi / migration đã diễn ra.
---         Không ghi đè bằng password cũ. Kiểm tra lại trạng thái.
+-- Check affected row count:
+-- 1 row: rehash written against still-valid version.
+-- 0 rows: conflict / state changed / migration already occurred.
+--         Do not overwrite with old password. Re-check state.
 ```
 
-Lưu ý:
+Notes:
 
-1. Đây là SQL **minh họa**, tên field và cú pháp phụ thuộc DB; production cần constraint, transaction, index, xử lý lỗi và test.
-2. Rehash **không cập nhật `password_changed_at`**, không xóa cờ compromise/forced reset và không tự thu hồi/khôi phục session theo cách của một **password change**.
-3. Khi **password change/reset thật**, hệ thống nên tăng `password_secret_version`, cập nhật `password_changed_at`, xử lý session/refresh token theo chính sách.
-4. Nếu có metadata hash tách ra nhiều bảng/cột, mọi thay đổi phải **atomic**; không để password_hash đã mới nhưng profile vẫn cũ.
-5. Không tự ghi lại bằng cách bỏ `WHERE` khi CAS thất bại. Chỉ đọc trạng thái mới và quyết định lại bằng quy trình đáng tin, thường **không cần rehash nữa**.
+1. This SQL is **illustrative**; field names and syntax depend on the DB; production requires constraints, transactions, indexes, error handling, and tests.
+2. Rehashing **does not update `password_changed_at`**, clear compromise/forced-reset flags, or revoke/restore sessions like a **password change**.
+3. On a **real password change/reset**, increment `password_secret_version`, update `password_changed_at`, and handle sessions/refresh tokens per policy.
+4. If hash metadata spans multiple tables/columns, all changes must be **atomic**; never leave a new `password_hash` paired with an old profile.
+5. Never retry by dropping `WHERE` conditions after CAS fails. Simply read current state and re-decide via trusted logic—usually **no further rehash is needed**.
 
-### 10.3. CAS thất bại không đồng nghĩa vẫn được cấp session
+### 10.3. CAS Failure Does Not Mean a Session Can Still Be Issued
 
-Giả sử password reset thật đã diễn ra ở request B khi request A vẫn giữ kết quả verify password **cũ**. CAS rehash từ chối ghi đè — tốt. Nhưng nếu ứng dụng sau đó vẫn phát hành full session cho A dựa trên kết quả cũ, có thể gây **race với việc thu hồi mật khẩu**.
+Suppose a real password reset occurred in Request B while Request A still holds an **old** password verification result. CAS rehash refuses to overwrite—good. Yet if the app still issues a full session to A from the stale result, it causes a **race against password revocation**.
 
-Vì thế, trước khi cấp session/hoàn tất authentication, kiểm tra phiên bản secret/credential còn phù hợp. Nếu `password_secret_version` đã đổi kể từ khi verify, phải **hủy bằng chứng xác thực cũ hoặc yêu cầu xác minh lại theo policy**, không dùng thành công verify trước reset để vượt qua credential mới.
+Therefore, before issuing a session or completing authentication, check that secret/credential versions still match. If `password_secret_version` changed since verification, **discard the stale auth evidence or require re-verification per policy**, never using a pre-reset match to bypass a new credential.
 
-## 11. Lập ngân sách CPU/RAM cho verify + rehash
+## 11. CPU/RAM Budgeting for Verify + Rehash
 
-Một lần đăng nhập thông thường cần một phép KDF verify. Khi rehash, có thể cần **thêm một phép hash với cost mạnh hơn**. Với số lượng lớn tài khoản legacy, rollout có thể làm tải tăng đột biến ngay giờ cao điểm.
+A normal login requires one KDF verification. When rehashing, it may need **an extra hash at a higher cost**. With a large pool of legacy accounts, rollout can trigger load spikes right at peak hours.
 
-### 11.1. Tính sơ bộ RAM theo Argon2id
+### 11.1. Rough Argon2id RAM Estimate
 
-Ví dụ chỉ để hình dung, một profile Argon2id minh họa dùng khoảng **64 MiB RAM làm việc mỗi phép hash** và instance cho tối đa **24 tác vụ KDF đồng thời**:
+For illustration only, suppose an Argon2id profile uses about **64 MiB working RAM per hash** and an instance allows at most **24 concurrent KDF tasks**:
 
 ```text
-24 × 64 MiB = 1.536 MiB ≈ 1,5 GiB
+24 × 64 MiB = 1,536 MiB ≈ 1.5 GiB
 ```
 
-Chưa tính memory overhead, runtime, queue, kết nối, các tác vụ verify khác, native allocator và page cache. Không được chọn giới hạn concurrency chỉ từ phép tính này; cần đo **peak RSS, CPU, p95/p99 latency, throughput, timeout và OOM** trên image production-like.
+This excludes memory overhead, runtime, queues, connections, other verify tasks, native allocators, and page cache. Never pick concurrency caps from this arithmetic alone; measure **peak RSS, CPU, p95/p99 latency, throughput, timeouts, and OOMs** on a production-like image.
 
-### 11.2. Những lớp bảo vệ nên có
+### 11.2. Defensive Layers to Include
 
-| Lớp | Công dụng |
+| Layer | Purpose |
 | --- | --- |
-| Rate limit theo account, nguồn và toàn dịch vụ | Giảm brute force, spraying, credential stuffing và lạm dụng rehash |
-| Admission control trước KDF | Không chạy KDF cho mọi request không giới hạn |
-| Semaphore/concurrency cap | Giới hạn RAM/CPU tức thời |
-| Quota riêng cho rehash | Không để migration chiếm hết năng lực phục vụ đăng nhập |
-| Timeout/queue có giới hạn | Tránh hàng đợi dài và giữ password trong RAM quá lâu |
-| Profile target đã benchmark | Kiểm soát độ trễ, không thay bằng default thiếu kiểm định |
-| Metrics và feature flag | Có thể tạm ngừng rehash khi quá tải mà vẫn verify đúng |
+| Per-account, source, and global rate limits | Curb brute force, spraying, credential stuffing, and rehash abuse |
+| Pre-KDF admission control | Prevent running KDFs for unbounded requests |
+| Semaphore/concurrency cap | Bound instantaneous RAM/CPU |
+| Dedicated rehash quota | Prevent migration from starving login capacity |
+| Bounded timeouts/queues | Prevent long queues and keeping passwords in RAM too long |
+| Benchmarked target profile | Control latency instead of trusting unvetted defaults |
+| Metrics and feature flag | Pause rehashing under overload while continuing to verify accurately |
 
-### 11.3. Khi tài nguyên không đủ
+### 11.3. When Resources Are Insufficient
 
-Không tự **giảm cost** Argon2id/scrypt hoặc số vòng PBKDF2 chỉ để rehash nhanh hơn. Có thể:
+Never **lower cost** on Argon2id/scrypt or PBKDF2 rounds just to rehash faster. You can:
 
-- Cho phép xác minh và hoàn tất luồng xác thực hợp lệ **mà không rehash lần đó** nếu chính sách cho phép.
-- Điều tiết tỷ lệ rehash, quota theo instance hoặc tenant.
-- Thực hiện nâng cấp khi người dùng đăng nhập lần khác.
-- Lên kế hoạch tăng năng lực phục vụ hoặc thay đổi cách triển khai.
+- Permit verification and complete valid authentication **without rehashing that time** if policy allows.
+- Throttle rehash rates or per-instance/tenant quotas.
+- Upgrade when the user logs in next.
+- Plan capacity expansion or deployment changes.
 
-**Không đưa mật khẩu rõ vào background job** để rehash “khi server rảnh”. Job queue, retry, log, persisted payload và worker memory đều mở rộng bề mặt lộ. Nếu muốn tách hoạt động, phải có thiết kế chứng minh secret không bị giữ và đảm bảo quyền xác thực, không coi queue là nơi lưu trữ mật khẩu.
+**Never push plaintext passwords into background jobs** to rehash "when the server is idle". Job queues, retries, logs, persisted payloads, and worker memory all widen the leak surface. If separating execution, design so secrets are never persisted and authentication validity is enforced—never treat a queue as password storage.
 
-## 12. Nguy cơ rò bí mật trong quá trình rehash
+## 12. Secret Leakage Risks During Rehashing
 
-Rehash là lúc password ứng viên tồn tại trong memory để verify và hash lại. Không lưu giá trị này trong DB, log, trace, error report, event bus hay telemetry.
+Rehashing is when the candidate password sits in memory for both verify and rehash. Never store this value in DBs, logs, traces, error reports, event buses, or telemetry.
 
-### 12.1. Điều gì thường bị sao chép?
+### 12.1. What Commonly Gets Copied?
 
 ```text
 HTTP body
-  -> parser tạo string/bytes
-  -> normalization/UTF-8 tạo vùng byte khác
-  -> thư viện legacy verify có thể tạo bản sao native
-  -> thư viện Argon2id hash mới có thể tạo bản sao native
-  -> GC/heap có thể giữ dữ liệu đã giải phóng tạm thời
+  -> parser allocates string/bytes
+  -> normalization/UTF-8 allocates another byte buffer
+  -> legacy verify library may make native copies
+  -> new Argon2id library may make native copies
+  -> GC/heap may retain freed data temporarily
 ```
 
-Với Python, `str` và `bytes` bất biến nên khó zeroize; `bytearray` cho phép ghi đè buffer do ứng dụng sở hữu nhưng **không chắc xóa các bản sao**. Tốt nhất là **giữ thời gian sống của plaintext ngắn, giảm bản sao, không log secret và kiểm soát heap/core dump**.
+In Python, `str` and `bytes` are immutable and hard to zeroize; `bytearray` lets application-owned buffers be overwritten but **does not guarantee clearing native/runtime copies**. Best practice is **keeping plaintext lifetimes short, minimizing copies, never logging secrets, and controlling heap/core dumps**.
 
-### 12.2. Password hashing không thay TLS, MFA hoặc session security
+### 12.2. Password Hashing Does Not Replace TLS, MFA, or Session Security
 
-Verify/rehash đúng không ngăn kẻ tấn công đánh cắp cookie, lừa lấy OTP hoặc chiếm kênh recovery. Luồng login vẫn cần:
+Accurate verify/rehash does not stop attackers from stealing cookies, phishing OTPs, or hijacking recovery channels. Login flows still need:
 
-- TLS/HTTPS, giới hạn input, rate limiting và kiểm tra account state.
-- MFA/step-up nếu tài khoản/hành động yêu cầu.
-- Cookie/session an toàn, rotate/revoke khi cần.
-- Reset token entropy cao, hạn ngắn, đúng mục đích, dùng một lần.
-- Log tối thiểu không chứa password, pepper, verifier đầy đủ hoặc token.
+- TLS/HTTPS, input bounds, rate limiting, and account state checks.
+- MFA/step-up when account or action requires it.
+- Secure cookies/sessions, rotated/revoked as needed.
+- High-entropy, short-lived, purpose-bound, single-use reset tokens.
+- Minimal logs free of passwords, peppers, full verifiers, or tokens.
 
-Đừng xem việc một hash được nâng cấp là bằng chứng “tài khoản đã an toàn hoàn toàn”, nhất là khi mật khẩu người dùng dễ đoán hoặc đã bị lộ.
+Never treat an upgraded hash as proof that "the account is completely safe", especially if the user's password is guessable or already leaked.
 
-## 13. Rehash không làm mật khẩu yếu trở nên khó đoán
+## 13. Rehashing Does Not Make Weak Passwords Hard to Guess
 
-Giả sử người dùng chọn `12345678`. Argon2id với salt và work factor mạnh khiến việc kiểm tra một ứng viên tốn nhiều chi phí hơn so với SHA-256 trực tiếp, nhưng **không làm passphrase `12345678` khó dự đoán hơn về mặt lựa chọn của con người**.
+Suppose a user picked `12345678`. Argon2id with a salt and strong work factor makes testing a candidate far more costly than direct SHA-256, yet **does not make the passphrase `12345678` any less predictable as a human choice**.
 
-| Biện pháp | Giảm rủi ro nào? | Không giải quyết |
+| Control | Risk reduced | What it does not solve |
 | --- | --- | --- |
-| Rehash sang Argon2id mạnh hơn | Chi phí brute-force trên database hash bị lộ | Password bị lộ qua phishing hoặc tái sử dụng |
-| Salt CSPRNG riêng từng hash | Ngăn trùng verifier và bảng precompute chung | Không tự tăng entropy của password |
-| Blocklist mật khẩu yếu/đã lộ khi đặt mới | Giảm password dễ đoán | Không thay các biện pháp chống dò đoán online |
-| MFA chống phishing/passkey | Giảm nguy cơ chiếm tài khoản chỉ bằng password | Không thay password KDF của hệ thống |
-| Rate limiting | Giảm thử password trực tuyến | Không giới hạn kẻ đã lấy dump hash offline |
-| Incident response/password reset | Xử lý bằng chứng compromise | Không được bỏ MFA/recovery policy |
+| Rehash to stronger Argon2id | Brute-force cost on leaked hash DB | Passwords leaked via phishing or reuse |
+| Unique per-hash CSPRNG salt | Prevents duplicate verifiers and shared precomputed tables | Does not add entropy to the password itself |
+| Weak/leaked password blocklist on set | Reduces guessable passwords | Does not replace online guessing defenses |
+| Phishing-resistant MFA/passkeys | Reduces account takeover from password alone | Does not replace system password KDF |
+| Rate limiting | Reduces online password attempts | Does not limit offline attackers with hash dumps |
+| Incident response/password reset | Addresses evidence of compromise | Must not skip MFA/recovery policies |
 
-Nếu mật khẩu đã được xác nhận bị lộ hoặc account có dấu hiệu chiếm quyền, **chỉ rehash cùng secret** không giải quyết việc kẻ tấn công đã biết bí mật. Có thể cần **đổi/reset mật khẩu có xác minh, thu hồi session, kiểm tra MFA và thông báo**.
+If a password is confirmed leaked or an account shows compromise signs, **rehashing the same secret** does not address that attackers already know it. Require **verified password change/reset, session revocation, MFA review, and notifications**.
 
-## 14. Pepper và phiên bản khóa khi rehash
+## 14. Pepper and Key Versioning During Rehash
 
-Một hệ thống có thể bổ sung **pepper** nằm ngoài database, chẳng hạn một thao tác HMAC/khóa bí mật theo thiết kế được duyệt. Pepper không phải salt: nó là bí mật cần phân quyền và quản lý vòng đời tại KMS/secret manager/HSM.
+A system may add a **pepper** stored outside the database, such as an HMAC/secret-key step per an approved design. A pepper is not a salt: it is a secret requiring access control and lifecycle management in KMS/secret manager/HSM.
 
-### 14.1. Metadata phiên bản
+### 14.1. Version Metadata
 
 ```text
 credential_profile_id = legacy_argon2id_with_pepper_v1
@@ -557,115 +557,115 @@ pepper_key_id         = password-pepper-key-v2
 password_hash         = <new-verifier>
 ```
 
-Đây là **mẫu metadata**; công thức pepper cụ thể phụ thuộc thiết kế hệ thống. Không có một phép “thay chuỗi key ID” trong database để biến hash cũ thành hash mới.
+This is a **metadata template**; exact pepper construction depends on system design. There is no "swap key ID string" in the database to turn an old hash into a new one.
 
-### 14.2. Nguyên tắc khi đổi pepper cùng rehash
+### 14.2. Principles When Rotating Pepper Alongside Rehash
 
-1. Verify bằng **công thức và pepper key version lịch sử**, nếu chính sách còn cho phép.
-2. Khi có password ứng viên đã xác minh, tạo verifier mới bằng **công thức/secret version đích** được duyệt.
-3. Ghi **hash mới, profile mới và pepper key version mới cùng một transaction/CAS**.
-4. Giữ key cũ cho đến khi không còn bản ghi cần nó hoặc có đường reset đủ an toàn; không xóa key cũ trước khi reader có thể xử lý các tài khoản tồn đọng.
-5. Nếu KMS lỗi, **không bỏ pepper**, không fallback tự động sang hash không pepper.
+1. Verify using the **historical formula and pepper key version**, if policy still permits.
+2. With a verified candidate password, create the new verifier using the **approved target formula/secret version**.
+3. Write **new hash, new profile, and new pepper key version in the same transaction/CAS**.
+4. Retain the old key until no records depend on it or a safe reset path exists; never delete old keys before readers can handle remaining accounts.
+5. If KMS fails, **do not omit the pepper** or silently fall back to an unpeppered hash.
 
-Không cho caller tự chọn key ID hoặc gửi pepper secret qua request; các thông tin này thuộc ranh giới tin cậy backend.
+Never let callers choose key IDs or pass pepper secrets in requests; those belong strictly inside the backend trust boundary.
 
-## 15. Triển khai nhiều phiên bản: reader trước, writer sau
+## 15. Multi-Version Deployment: Reader First, Writer Second
 
-Trong lúc rolling deployment, một số instance có thể chạy phiên bản cũ và một số chạy phiên bản mới. Nếu instance mới **ghi Argon2id profile mà phiên bản cũ không verify được**, một người dùng có thể đăng nhập được ở node A nhưng lỗi ở node B.
+During rolling deployments, some instances run old builds while others run new builds. If a new instance **writes an Argon2id profile that older builds cannot verify**, a user may log in on Node A yet fail on Node B.
 
-### 15.1. Compatibility matrix
+### 15.1. Compatibility Matrix
 
-| Trạng thái | Node cũ | Node mới | Chính sách |
+| State | Old node | New node | Policy |
 | --- | --- | --- | --- |
-| Verify hash cũ | Có | Phải có | Giữ compatibility test |
-| Verify hash mới | Có thể không | Có | Không bật writer mới cho đến khi mọi reader cần thiết hỗ trợ |
-| Rehash-on-login | Chưa có | Có thể có | Feature flag server-side, rollout có kiểm soát |
-| Rollback code | Có thể không hiểu hash mới | Có | Chuẩn bị bản rollback vẫn đọc định dạng đã ghi |
-| Schema metadata mới | Chưa có cột | Đã dùng cột | Schema additive/expand-contract khi thích hợp |
+| Verify old hash | Yes | Must have | Keep compatibility tests |
+| Verify new hash | Possibly not | Yes | Do not enable new writer until all required readers support it |
+| Rehash-on-login | Not yet | Available | Server-side feature flag, controlled rollout |
+| Code rollback | May not understand new hash | Yes | Keep rollback builds able to read written formats |
+| New schema metadata | Lacks column | Uses column | Additive/expand-contract schema where appropriate |
 
-### 15.2. Quy trình triển khai gợi ý
+### 15.2. Suggested Rollout Procedure
 
-1. Kiểm kê profile/hash hiện tại, số tài khoản legacy, input policy, pepper version và hạn chế tương thích.
-2. Chuẩn bị bộ **fixture synthetic từ thư viện lịch sử**, test verifier cũ/mới và KDF budget.
-3. Deploy **reader mới** biết verify cả format cũ và mới, nhưng **giữ writer theo format cũ** cho đến khi các node tương thích.
-4. Kiểm tra metrics, API/login/MFA/reset và dữ liệu đang được ghi.
-5. Bật rehash/new-hash writer qua **feature flag do server quản lý**, có thể canary theo một phần lưu lượng.
-6. Theo dõi exception, rehash rate, memory, latency, xung đột CAS và số tài khoản legacy.
-7. Sau khi ổn định, tăng rollout; chỉ loại bỏ legacy verifier khi không còn tài khoản phụ thuộc hoặc có reset đã xác minh.
+1. Inventory current profiles/hashes, legacy account counts, input policies, pepper versions, and compatibility constraints.
+2. Prepare **synthetic fixtures from historical libraries**; test old/new verifiers and KDF budgets.
+3. Deploy **new readers** able to verify both old and new formats, while **keeping writers on the old format** until nodes are compatible.
+4. Check metrics, login/MFA/reset APIs, and written data.
+5. Enable rehash/new-hash writers via a **server-managed feature flag**, optionally canarying a slice of traffic.
+6. Monitor exceptions, rehash rates, memory, latency, CAS conflicts, and remaining legacy accounts.
+7. Once stable, expand rollout; retire legacy verifiers only when no accounts depend on them or verified resets exist.
 
-### 15.3. Rollback code không đảo ngược hash đã ghi
+### 15.3. Code Rollback Does Not Undo Written Hashes
 
-Quay ứng dụng về một image cũ **không phục hồi** các verifier vừa được rehash bằng thuật toán/cost mới. Nếu bản rollback không đọc được format mới, nó sẽ khóa người dùng. Do đó kế hoạch rollback phải **bao gồm khả năng đọc dữ liệu đã ghi**, hoặc phải trì hoãn bật writer mới trong cửa sổ rollback.
+Reverting the application to an older image **does not revert** verifiers already rehashed with a new algorithm or cost. If the rollback image cannot read the new format, it locks users out. Therefore, rollback plans must **preserve readability of already-written data**, or delay enabling new writers until outside the rollback window.
 
-Không hạ toàn bộ hash về cấu hình yếu để rollback dễ, không xóa metadata profile mới và không làm “recovery” bằng cách bỏ qua password verify.
+Never downgrade all hashes to weak configurations for easy rollback, never delete new profile metadata, and never "recover" by skipping password verification.
 
-## 16. Quan sát và vận hành migration tham số
+## 16. Observing and Operating Parameter Migrations
 
-Để biết rehash có hoạt động, hệ thống nên thu thập số liệu **metadata tổng hợp**, không export verifier/mật khẩu.
+To verify rehashing works, collect **aggregated metadata metrics** without exporting verifiers or passwords.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `credential_profile_distribution` | Tỷ lệ tài khoản ở profile current/legacy/unknown |
-| `rehash_proposed`, `rehash_succeeded` | Có bao nhiêu lần nâng cấp được đề xuất/ghi thành công |
-| `rehash_skipped_due_to_budget` | Tải KDF đang giới hạn mức migration |
-| `rehash_cas_conflict` | Race với password change/reset hoặc node khác |
-| `password_verify_failure_by_profile` | Phát hiện regression theo thuật toán lịch sử |
-| `password_verify_exception_rate` | Hash malformed, library incompatibility, KMS outage |
-| `password_verify_p95_p99` | Tác động độ trễ sau nâng cost |
-| `argon2_memory_peak`, `kdf_concurrent_jobs` | Nguy cơ cạn RAM/CPU |
-| `mfa_completion_rate` | Không nhầm password verified với login completed |
-| `account_recovery_request_rate` | Người dùng có bị khóa vì migration lỗi? |
-| `app_version`, `kdf_library_version` | Định vị canary/node gây lỗi |
+| `credential_profile_distribution` | Account shares in current/legacy/unknown profiles |
+| `rehash_proposed`, `rehash_succeeded` | How many upgrades were proposed/committed |
+| `rehash_skipped_due_to_budget` | KDF load capping migration rate |
+| `rehash_cas_conflict` | Races with password change/reset or other nodes |
+| `password_verify_failure_by_profile` | Detect regressions per historical algorithm |
+| `password_verify_exception_rate` | Malformed hashes, library incompatibility, KMS outages |
+| `password_verify_p95_p99` | Latency impact after raising cost |
+| `argon2_memory_peak`, `kdf_concurrent_jobs` | RAM/CPU exhaustion risk |
+| `mfa_completion_rate` | Do not confuse password verified with login completed |
+| `account_recovery_request_rate` | Are users locked out by migration bugs? |
+| `app_version`, `kdf_library_version` | Pinpoint failing canary/node |
 
-Không log **password**, salt+hash đầy đủ, pepper, token reset, session cookie hoặc OTP. Metadata cost/profile có thể hữu ích cho audit nội bộ nhưng cần kiểm soát quyền và retention. Một số nhóm profile rất nhỏ có thể vô tình để lộ thông tin tài khoản; báo cáo tổng hợp phải phù hợp chính sách riêng tư.
+Never log **passwords**, full salt+hash strings, peppers, reset tokens, session cookies, or OTPs. Cost/profile metadata helps internal auditing but requires access controls and retention limits. Very small profile cohorts can inadvertently reveal account identity; aggregate reporting must respect privacy policies.
 
-### 16.1. Runbook khi tỷ lệ lỗi tăng
+### 16.1. Runbook When Error Rates Rise
 
-1. Dừng mở rộng rollout; nếu phù hợp, **tắt rehash writer** bằng feature flag nhưng vẫn giữ khả năng verify profile đã ghi.
-2. So sánh exception/login failure theo profile và app version; dùng fixture tổng hợp để tái hiện.
-3. Xem CPU/RAM, KDF queue, giới hạn concurrency, timeout và tình trạng KMS.
-4. Kiểm tra các lỗi Unicode/bcrypt >72 byte, parser metadata và tình huống CAS.
-5. Nếu rollback, bảo đảm **bản rollback đọc được tất cả verifier đã ghi**.
-6. Không xử lý lỗi bằng cách trả “login success” khi verify exception, bỏ MFA hoặc giảm cost âm thầm.
+1. Stop expanding rollout; if appropriate, **disable the rehash writer** via feature flag while retaining verification of already-written profiles.
+2. Compare exceptions/login failures by profile and app version; reproduce with synthetic fixtures.
+3. Inspect CPU/RAM, KDF queues, concurrency caps, timeouts, and KMS health.
+4. Check Unicode/bcrypt >72-byte bugs, metadata parsers, and CAS scenarios.
+5. If rolling back, ensure the **rollback build reads all written verifiers**.
+6. Never resolve errors by returning "login success" on verify exceptions, skipping MFA, or silently lowering costs.
 
-## 17. Bộ kiểm thử rehash sau xác minh
+## 17. Test Suite for Rehash After Verification
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| RH-01 | Đăng nhập đúng với Argon2id profile cũ | Verify thành công bằng hash cũ, có đề xuất rehash |
-| RH-02 | Sai password trên profile cũ | Không tạo hash mới; không cấp session |
-| RH-03 | Hash đã đạt profile đích | Không rehash lặp lại mỗi lần login |
-| RH-04 | Thư viện đổi default sang cost thấp | Không tự downgrade vì `check_needs_rehash` |
-| RH-05 | Bcrypt hash lịch sử | Verify đúng variant/cost/encoding rồi chuyển profile khi hợp lệ |
-| RH-06 | Bcrypt legacy có input quá 72 byte | Hành vi theo policy đã phát hành, không cắt ngầm cho hash mới |
-| RH-07 | PBKDF2 iterations cũ | Verify bằng iterations/salt lịch sử, không lấy default mới |
-| RH-08 | scrypt N/r/p lịch sử | Verify đúng metadata với memory cap |
-| RH-09 | Hash malformed hoặc scheme không rõ | Lỗi an toàn, không thử đoán nhiều thuật toán |
-| RH-10 | Argon2id profile metadata yêu cầu RAM quá lớn | Từ chối trước KDF, không OOM |
-| RH-11 | Input Unicode composed/decomposed | Theo input policy lịch sử, không đổi ngầm |
-| RH-12 | Mật khẩu có dấu cách đầu/cuối | Không trim/lowercase âm thầm |
-| RH-13 | Salt của hash mới | Salt CSPRNG khác mỗi lần hash |
-| RH-14 | Rehash đúng password thành công | Password vẫn đăng nhập được bằng verifier mới |
-| RH-15 | Rehash cùng password | `password_changed_at` không đổi |
-| RH-16 | User reset password giữa verify và rehash | CAS thất bại, hash mới không bị ghi đè |
-| RH-17 | User reset password trước khi session được cấp | Kết quả verify cũ bị vô hiệu bởi credential version |
-| RH-18 | Hai request đồng thời cùng rehash | Tối đa một CAS cập nhật record dự kiến; không làm hỏng metadata |
-| RH-19 | Rehash quota đầy | Không giữ plaintext vào background queue, policy skip/delay hoạt động |
-| RH-20 | Mức đồng thời KDF cao | Memory cap/queue/timeout giữ an toàn tải |
-| RH-21 | Tài khoản chưa có MFA hoàn tất | Rehash không tự cấp session đầy đủ |
-| RH-22 | Tài khoản có bằng chứng compromise | Chỉ rehash không xóa cờ sự cố, quy trình reset/step-up vẫn áp dụng |
-| RH-23 | Pepper v1 sang v2 | Verify với key lịch sử, ghi hash/key ID mới nhất quán |
-| RH-24 | KMS unavailable | Không bỏ pepper hoặc cấp login |
-| RH-25 | Node cũ nhận hash mới | Reader compatibility hoặc writer mới chưa bật |
-| RH-26 | Rollback sau canary | Bản rollback còn đọc được format/profile mới |
-| RH-27 | App bị ngắt giữa hash và DB update | Hash cũ vẫn hoạt động, không ghi trạng thái nửa vời |
-| RH-28 | Hash và profile nằm ở hai cột | Update atomic, không lệch metadata |
-| RH-29 | Request bị rate-limit trước KDF | Không chạy verify hoặc rehash cho request đã bị chặn |
-| RH-30 | Logger/debug khi xảy ra lỗi | Không chứa password/hash đầy đủ/pepper/token |
-| RH-31 | Tài khoản không tồn tại | Không lộ account qua body/status hoặc timing dễ nhận thấy |
-| RH-32 | Account lâu không đăng nhập | Có lộ trình reset/recovery khi cần ngừng hỗ trợ legacy |
+| RH-01 | Valid login with old Argon2id profile | Verifies against old hash, proposes rehash |
+| RH-02 | Wrong password on old profile | Creates no new hash; issues no session |
+| RH-03 | Hash already meets target profile | Does not rehash on every login |
+| RH-04 | Library lowers default cost | Does not auto-downgrade due to `check_needs_rehash` |
+| RH-05 | Historical bcrypt hash | Verifies exact variant/cost/encoding then migrates when eligible |
+| RH-06 | Legacy bcrypt input > 72 bytes | Behaves per published policy; no silent truncation for new hash |
+| RH-07 | Old PBKDF2 iterations | Verifies with historical iterations/salt, not new default |
+| RH-08 | Historical scrypt N/r/p | Verifies exact metadata with memory cap |
+| RH-09 | Malformed hash or unknown scheme | Safe failure, does not guess across algorithms |
+| RH-10 | Argon2id metadata requesting excessive RAM | Rejected before KDF, no OOM |
+| RH-11 | Composed/decomposed Unicode input | Follows historical input policy, no silent conversion |
+| RH-12 | Password with leading/trailing spaces | Never silently trimmed/lowercased |
+| RH-13 | Salt of new hash | Different CSPRNG salt per hash |
+| RH-14 | Successful rehash of right password | Password still logs in using new verifier |
+| RH-15 | Rehash of same password | `password_changed_at` unchanged |
+| RH-16 | User resets password between verify and rehash | CAS fails, new hash not overwritten |
+| RH-17 | User resets password before session issued | Old verify result invalidated by credential version |
+| RH-18 | Two concurrent requests rehash same account | At most one CAS updates expected record; metadata intact |
+| RH-19 | Rehash quota full | Plaintext not queued in background; skip/delay policy works |
+| RH-20 | High KDF concurrency | Memory cap/queue/timeout keep load safe |
+| RH-21 | Account with incomplete MFA | Rehash does not grant full session |
+| RH-22 | Account with evidence of compromise | Rehash alone does not clear incident flag; reset/step-up enforced |
+| RH-23 | Pepper v1 to v2 | Verifies with historical key, updates hash/key ID atomically |
+| RH-24 | KMS unavailable | Does not omit pepper or grant login |
+| RH-25 | Old node receives new hash | Reader compatibility or new writer still disabled |
+| RH-26 | Rollback after canary | Rollback build still reads new format/profile |
+| RH-27 | App interrupted between hash and DB update | Old hash still works, no half-written state |
+| RH-28 | Hash and profile in two columns | Atomic update, no metadata drift |
+| RH-29 | Request rate-limited before KDF | Runs neither verify nor rehash for blocked request |
+| RH-30 | Logger/debugger on errors | Contains no password/full hash/pepper/token |
+| RH-31 | Nonexistent account | Does not leak existence via body/status or noticeable timing |
+| RH-32 | Long-dormant account | Verified reset/recovery path ready when retiring legacy support |
 
-### 17.1. Test cho helper minh họa
+### 17.1. Tests for the Illustrative Helper
 
 ```python
 def test_verified_password_can_be_rehashed():
@@ -711,90 +711,90 @@ def test_rehash_budget_can_be_skipped_without_weakening_verify():
     assert outcome.proposed_rehash is None
 ```
 
-**Giới hạn của các unit test:** chúng kiểm tra nhánh code minh họa, chưa chứng minh compatibility với hash do thư viện nhiều năm trước tạo. Cần test **fixture lịch sử tổng hợp**, DB CAS transaction, MFA, session version, concurrency, Unicode, pepper/KMS và tải thật. Không chạy benchmark nặng hoặc fuzz endpoint trên production khi chưa được phép.
+**Limitations of these unit tests:** they exercise illustrative code branches, not compatibility with hashes produced by libraries years ago. Test with **synthetic historical fixtures**, DB CAS transactions, MFA, session versions, concurrency, Unicode, pepper/KMS, and real load. Never run heavy benchmarks or fuzz production endpoints without authorization.
 
-## 18. Case study: rehash làm sống lại mật khẩu vừa reset
+## 18. Case Study: Rehashing Resurrects a Just-Reset Password
 
-Một dịch vụ có quy tắc:
+A service uses this pattern:
 
 ```python
-# PHẢN VÍ DỤ: không dùng trong sản phẩm.
+# ANTI-PATTERN: never use in production.
 def login(username, password):
     account = load_account(username)
     if verify_old_hash(account.password_hash, password):
         if needs_rehash(account.password_hash):
             new_hash = hash_with_new_cost(password)
-            save_hash(account.id, new_hash)  # UPDATE không CAS!
+            save_hash(account.id, new_hash)  # UPDATE without CAS!
         return create_session(account)
     return unauthorized()
 ```
 
-Đội phát triển tin rằng code “đúng” vì đã verify password trước khi hash mới. Nhưng khi request rehash tốn vài trăm mili giây, người dùng có thể hoàn tất password reset trong một request khác.
+The dev team believed the code was "safe" because it verified the password before rehashing. However, when rehashing takes several hundred milliseconds, the user can complete a password reset in another concurrent request.
 
-### 18.1. Ba lỗi cần nhận ra
+### 18.1. Three Bugs to Spot
 
-1. **Không CAS:** `save_hash` có thể ghi đè password đã reset bằng hash của password cũ.
-2. **Không kiểm tra credential version trước cấp session:** một kết quả verify cũ có thể được dùng để cấp session sau khi mật khẩu đã bị thu hồi.
-3. **Không thấy MFA/risk policy:** `create_session` có thể cấp phiên đầy đủ khi chỉ có password đúng hoặc khi tài khoản cần forced reset.
+1. **No CAS:** `save_hash` can overwrite the newly reset password with a hash of the old password.
+2. **No credential version check before session issuance:** a stale verify result can still issue a session after the password was revoked.
+3. **No MFA/risk policy visible:** `create_session` may grant a full session on password match alone or when the account requires a forced reset.
 
-### 18.2. Sửa theo từng lớp
+### 18.2. Fixing Layer by Layer
 
-**Lớp verifier:** chỉ verify bằng thuật toán/metadata lịch sử được phép, có giới hạn KDF. Nếu không khớp, dừng; không hash mới.
+**Verifier layer:** verify only with allowed historical algorithms/metadata, bounded KDFs. On mismatch, stop; never hash anew.
 
-**Lớp policy:** quyết định profile đích theo allowlist đã duyệt, account state và risk; quota rehash không được lấy hết RAM.
+**Policy layer:** select target profile from an approved allowlist, account state, and risk; rehash quotas must not exhaust RAM.
 
-**Lớp ghi dữ liệu:** dùng CAS so old hash/profile/version, cập nhật atomically. CAS thất bại thì bỏ kết quả rehash, không viết đè.
+**Persistence layer:** use CAS comparing old hash/profile/version, updating atomically. On CAS failure, discard the rehash result—never overwrite.
 
-**Lớp phiên:** trước khi cấp full session, kiểm tra password secret version còn phù hợp và hoàn tất MFA/step-up; revoke session khi password thực sự đổi/reset.
+**Session layer:** before issuing a full session, check that password secret version still matches and complete MFA/step-up; revoke sessions on real password changes/resets.
 
-**Lớp vận hành:** reader trước writer, canary, metrics và rollback có khả năng verify hash mới.
+**Operations layer:** reader before writer, canary, metrics, and rollbacks able to verify new hashes.
 
-### 18.3. Câu hỏi thực hành
+### 18.3. Practice Questions
 
-1. Vì sao hai hash Argon2id tạo từ cùng password thường khác nhau?
-2. Salt/cost nào được dùng khi verify bản ghi legacy? Salt/cost nào khi hash mới?
-3. `check_needs_rehash()` trả `True` có đủ bằng chứng profile mới mạnh hơn không?
-4. Nếu password đã verify nhưng MFA chưa hoàn tất, có nên cấp session không?
-5. Vì sao background queue giữ mật khẩu để rehash sau có thể nguy hiểm?
-6. Đổi `password_changed_at` khi rehash có thể ảnh hưởng expiration/audit thế nào?
-7. CAS ngăn lỗi ghi đè ra sao, và vì sao vẫn cần check version trước cấp session?
-8. Nếu bản mới đã ghi hash mà bản cũ không verify được, rollback code có an toàn không?
-9. Nếu mật khẩu bị lộ, rehash cùng secret đã xử lý đủ sự cố chưa?
-10. Trường hợp account không đăng nhập trong nhiều năm, rehash-on-login có tự giúp tài khoản ấy nâng cấp được không?
+1. Why do two Argon2id hashes created from the same password normally differ?
+2. Which salt/cost is used when verifying a legacy record? Which when creating a new hash?
+3. Is `check_needs_rehash()` returning `True` sufficient proof that the new profile is stronger?
+4. If the password matched but MFA is incomplete, should a session be issued?
+5. Why can keeping passwords in a background queue to rehash later be dangerous?
+6. How can updating `password_changed_at` on rehash affect expiration policies and audits?
+7. How does CAS prevent overwrites, and why check version again before issuing a session?
+8. If the new release already wrote hashes that the old release cannot verify, is a code rollback safe?
+9. If a password was leaked, does rehashing the same secret fully resolve the incident?
+10. When an account does not log in for years, can rehash-on-login upgrade that account automatically?
 
-## 19. Checklist triển khai và kết luận
+## 19. Deployment Checklist and Conclusion
 
-- [ ] Phân biệt verify, rehash, đổi/reset mật khẩu và chuyển thuật toán.
-- [ ] **Không thể giải mã hash** hoặc chuyển hash cũ thành hash mới mà không có password ứng viên đã được xác minh.
-- [ ] Verify bằng thuật toán, salt, cost và input policy **lịch sử**, không dùng default mới.
-- [ ] Registry legacy verifier có allowlist và kiểm tra tham số/byte trước KDF.
-- [ ] Profile đích được **phê duyệt**, không mặc định coi `check_needs_rehash` là tín hiệu “mạnh hơn”.
-- [ ] Hash mới dùng KDF thích hợp, **salt CSPRNG mới**, tham số đã benchmark.
-- [ ] Không rehash khi verify sai, khi account đang cần recovery đặc biệt hoặc khi policy chưa cho phép.
-- [ ] Rehash không được xóa cờ compromise, forced reset hoặc thay `password_changed_at`.
-- [ ] Có `hash_updated_at`, profile ID và version phục vụ CAS/audit.
-- [ ] CAS/transaction ngăn rehash ghi đè password change/reset đồng thời.
-- [ ] Kiểm tra lại credential version trước khi cấp phiên để tránh dùng bằng chứng verify đã lỗi thời.
-- [ ] Không cấp full session trước khi hoàn tất MFA/step-up/account state.
-- [ ] Duy trì Unicode/input policy lịch sử; có kế hoạch riêng nếu muốn đổi normalization.
-- [ ] Xử lý đúng giới hạn 72 byte của bcrypt legacy, không cắt ngầm cho hash mới.
-- [ ] Quota KDF, rate limiting, concurrency limit, bounded queue bảo vệ CPU/RAM.
-- [ ] Không lưu password rõ vào queue/log/cache/session hay telemetry.
-- [ ] Peppered verifier cần quản lý phiên bản khóa, không fail-open khi KMS lỗi.
-- [ ] Deployment reader-first/writer-later, canary và rollback đọc được dữ liệu đã ghi.
-- [ ] Có synthetic fixtures của các thư viện/profiles lịch sử, test race, MFA, Unicode và hiệu năng.
-- [ ] Khi hash unknown/không thể verify hoặc secret bị compromise, dùng reset/recovery có xác minh phù hợp.
+- [ ] Distinguish verify, rehash, password change/reset, and algorithm migration.
+- [ ] **Hashes cannot be decrypted** or converted from old hashes without a verified candidate password.
+- [ ] Verify using **historical** algorithm, salt, cost, and input policy—not new defaults.
+- [ ] Legacy verifier registry has an allowlist and checks parameters/bytes prior to KDF.
+- [ ] Target profile is **approved**, never blindly treating `check_needs_rehash` as "stronger".
+- [ ] New hashes use an appropriate KDF, **fresh CSPRNG salt**, and benchmarked parameters.
+- [ ] Never rehash on failed verify, when accounts need special recovery, or when policy forbids it.
+- [ ] Rehashing must never clear compromise/forced-reset flags or alter `password_changed_at`.
+- [ ] Track `hash_updated_at`, profile ID, and versions for CAS/audit.
+- [ ] CAS/transactions prevent rehash from overwriting concurrent password changes/resets.
+- [ ] Re-check credential version before issuing sessions to avoid using stale verification evidence.
+- [ ] Never grant full sessions before MFA/step-up/account-state checks finish.
+- [ ] Preserve historical Unicode/input policy; maintain a separate plan if changing normalization.
+- [ ] Handle legacy bcrypt's 72-byte limit properly, without silent truncation on new hashes.
+- [ ] KDF quotas, rate limits, concurrency limits, and bounded queues protect CPU/RAM.
+- [ ] Never persist plaintext passwords in queues/logs/caches/sessions or telemetry.
+- [ ] Peppered verifiers require key version management and must not fail open on KMS errors.
+- [ ] Reader-first/writer-later deployments, canaries, and rollbacks able to read written data.
+- [ ] Maintain synthetic fixtures of historical libraries/profiles, plus race, MFA, Unicode, and performance tests.
+- [ ] When hashes are unknown/unverifiable or secrets are compromised, use verified reset/recovery.
 
-**Điểm cần ghi nhớ:** rehash sau xác minh giúp hệ thống nâng cấp chi phí chống dò đoán ngoại tuyến mà **không bắt mọi người dùng đổi mật khẩu định kỳ**. Nó chỉ an toàn khi dùng **mật khẩu ứng viên đã verify theo metadata lịch sử**, tạo **salt mới và profile đích mạnh đã duyệt**, cập nhật **có điều kiện để chống race**, giữ nguyên ngữ nghĩa đổi mật khẩu và tiếp tục bảo vệ MFA/session. Rehash không thay thế password policy, rate limiting, recovery hoặc biện pháp xử lý khi mật khẩu thật sự bị lộ.
+**Key takeaway:** rehashing after verification lets a system raise offline guessing costs **without forcing all users to rotate passwords periodically**. It is safe only when using a **candidate password verified against historical metadata**, generating a **fresh salt and approved strong target profile**, updating **conditionally to prevent races**, preserving password-change semantics, and continuing to enforce MFA/session protections. Rehashing does not replace password policies, rate limiting, recovery, or incident response when a password is truly compromised.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id/scrypt/bcrypt/PBKDF2, salt, work factor, pepper và nâng cấp hash.
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — password verification, reauthentication, rate limiting, account state và MFA.
-- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset có xác minh, token một lần và xử lý credential bị mất.
-- Python, [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — `verify()`, `hash()` và `check_needs_rehash()`.
-- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — tham số và mô hình bảo mật Argon2id.
-- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt và chi phí bộ nhớ.
-- RFC 8018, [PKCS #5: Password-Based Cryptography Specification v2.1](https://www.rfc-editor.org/rfc/rfc8018.html) — PBKDF2 và tham số dẫn xuất.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — lưu memorized secrets, độ bảo đảm và chính sách xác thực.
-- OWASP, [Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — MFA, recovery và tránh bypass khi thay đổi thông tin xác thực.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id/scrypt/bcrypt/PBKDF2, salts, work factors, peppers, and hash upgrades.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — password verification, reauthentication, rate limiting, account state, and MFA.
+- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — verified resets, one-time tokens, and handling lost credentials.
+- Python, [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — `verify()`, `hash()`, and `check_needs_rehash()`.
+- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2id parameters and security model.
+- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt and memory costs.
+- RFC 8018, [PKCS #5: Password-Based Cryptography Specification v2.1](https://www.rfc-editor.org/rfc/rfc8018.html) — PBKDF2 and derivation parameters.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — storing memorized secrets, assurance levels, and authentication policies.
+- OWASP, [Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — MFA, recovery, and preventing bypasses during credential updates.

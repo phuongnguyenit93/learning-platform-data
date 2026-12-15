@@ -1,196 +1,196 @@
-# Dependency configuration — Đặc tả cấu hình bảo mật cho thành phần phụ thuộc
+# Dependency configuration — Specifying security configuration for dependent components
 
-## 1. Khái niệm và mục tiêu của bài học
+## 1. Concept and lesson objective
 
-Một ứng dụng thường dựa vào thư viện, framework, SDK, driver và các dịch vụ như cơ sở dữ liệu, cache, hàng đợi hoặc API đối tác. **Dependency configuration** là tập quyết định cấu hình xác định ứng dụng lấy, nạp, kết nối và sử dụng những phụ thuộc đó như thế nào.
+An application commonly relies on libraries, frameworks, SDKs, drivers, and services such as databases, caches, queues, or partner APIs. **Dependency configuration** is the set of configuration decisions determining how the application fetches, loads, connects to, and uses those dependencies.
 
-Một thư viện có phiên bản được phê duyệt vẫn có thể được cấu hình để bỏ xác minh chứng thư, ghi token vào log hoặc tự retry một thao tác không được phép lặp. Một dịch vụ có TLS đúng vẫn có thể được gọi bằng credential có quyền quá rộng hoặc qua endpoint do người dùng tùy ý thay đổi. Vì vậy, kiểm soát phiên bản và kiểm soát cấu hình giải quyết các phần khác nhau của rủi ro.
+A library with an approved version can still be configured to skip certificate verification, log tokens, or automatically retry an unrepeatable operation. A service with proper TLS can still be called with an overly broad credential or via an endpoint arbitrarily altered by users. Therefore, version control and configuration control address different parts of the risk.
 
-Trong chương **Configuration security**, thuộc module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, mục tiêu là chuyển phát biểu “cấu hình dependency an toàn” thành yêu cầu cụ thể, đo được và có thể kiểm chứng. Bài học liên kết cấu hình với xác thực, phân quyền, bảo vệ dữ liệu, logging, khả năng phục hồi và bằng chứng kiểm thử trong vòng đời phát triển.
+In the **Configuration security** chapter, within module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, the goal is turning the statement "configure dependencies securely" into concrete, measurable, and verifiable requirements. The lesson connects configuration with authentication, authorization, data protection, logging, resilience, and test evidence across the development lifecycle.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Xác định dependency nào ảnh hưởng tới một bất biến bảo mật và ai sở hữu cấu hình của nó.
-- Phân biệt cấu hình khai báo với cấu hình thực sự có hiệu lực tại build/runtime.
-- Đặc tả endpoint, danh tính, credential, quyền, TLS, timeout, retry và hành vi khi lỗi.
-- Truy vết từ kịch bản đe dọa tới yêu cầu, thiết kế, kiểm thử và quan sát vận hành.
-- Kiểm tra thay đổi mặc định, nguồn ghi đè, drift, rotation và rollback mà không mở đường xử lý thiếu bảo vệ.
+- Identify which dependencies affect a security invariant and who owns their configuration.
+- Distinguish declared configuration from actually effective configuration at build/runtime.
+- Specify endpoints, identities, credentials, permissions, TLS, timeouts, retries, and failure behavior.
+- Trace from threat scenarios to requirements, design, testing, and operational observability.
+- Verify default changes, override sources, drift, rotation, and rollback without opening unprotected paths.
 
-Các tên endpoint, URI tham chiếu, ngưỡng và schema trong bài là ví dụ học tập, không phải cấu hình dùng chung cho mọi sản phẩm. Khi tích hợp một dependency thật, phải đối chiếu giao diện cấu hình và hành vi thực tế của thành phần đó.
+Endpoint names, reference URIs, thresholds, and schemas in this lesson are learning examples, not shared configuration for every product. When integrating a real dependency, verify that component's actual configuration interface and behavior.
 
-## 2. Phạm vi: dependency ở build và ở runtime
+## 2. Scope: dependencies at build time and runtime
 
-| Nhóm | Ví dụ | Câu hỏi bảo mật của cấu hình |
+| Group | Examples | Configuration security questions |
 | --- | --- | --- |
-| Phụ thuộc được lấy lúc build | Thư viện, plugin build, bộ xử lý annotation, build extension | Được lấy từ nguồn nào, chọn phiên bản nào, bằng chứng toàn vẹn đến từ đâu, ai được đổi nguồn? |
-| Thành phần được nạp lúc runtime | Driver, SDK, middleware, serializer | Mặc định nào có hiệu lực, property nào bị bỏ qua, cấu hình có bật tính năng nguy hiểm không? |
-| Dịch vụ có trạng thái | Database, cache, broker | Danh tính server/client là gì, credential có quyền gì, có truyền plaintext hoặc dùng tài khoản dùng chung không? |
-| API/dịch vụ bên ngoài | Thanh toán, lưu trữ, gửi thư | Endpoint và môi trường có đúng không, dữ liệu nào được gửi, redirect/retry có làm lộ credential hoặc lặp thao tác không? |
-| Hạ tầng hỗ trợ dependency | DNS, proxy, trust store, secret store, service discovery | Thành phần nào được tin để chọn đích, cấp khóa và thay cấu hình; khi chúng lỗi thì ứng dụng hành xử ra sao? |
+| Build-time dependencies | Libraries, build plugins, annotation processors, build extensions | From which source fetched, which version selected, where integrity evidence comes from, who may change sources? |
+| Runtime-loaded components | Drivers, SDKs, middleware, serializers | Which defaults take effect, which properties are ignored, does config enable dangerous features? |
+| Stateful services | Databases, caches, brokers | What are server/client identities, what permissions do credentials hold, is plaintext or shared accounts used? |
+| External APIs/services | Payments, storage, email delivery | Are endpoint and environment right, what data is sent, can redirects/retries leak credentials or repeat operations? |
+| Dependency-supporting infrastructure | DNS, proxies, trust stores, secret stores, service discovery | Which components are trusted to choose targets, issue keys, and change config; when they fail, how does the app behave? |
 
-Một dependency có thể xuất hiện ở nhiều nhóm: SDK được lấy lúc build, được cấu hình lúc runtime rồi gọi API đối tác. Cần theo dõi toàn bộ chuỗi này.
+One dependency can span multiple groups: an SDK is fetched at build time, configured at runtime, and calls a partner API. Monitor the entire chain.
 
-**Quản lý dependency** trả lời ứng dụng dùng thành phần nào. **Cấu hình dependency** trả lời thành phần đó được phép hoạt động ra sao. SBOM, danh sách phiên bản hoặc lockfile hỗ trợ quản lý thành phần nhưng không tự chứng minh TLS, quyền truy cập hay chính sách retry đang đúng.
+**Dependency management** answers which components the application uses. **Dependency configuration** answers how those components are allowed to behave. SBOMs, version lists, or lockfiles support component management without by themselves proving TLS, access permissions, or retry policies are right.
 
-Không phải mọi dependency đều hỗ trợ cùng loại bảo vệ. Nếu không thể đáp ứng một yêu cầu bắt buộc, phải thay thiết kế, chọn biện pháp bù có kiểm chứng hoặc ghi nhận ngoại lệ có thời hạn. Không đổi cách đặt tên để coi yêu cầu đã đạt.
+Not every dependency supports the same protections. If a mandatory requirement cannot be met, change the design, select verifiable compensating controls, or record a time-bound exception. Never rename things to treat the requirement as met.
 
-## 3. Tài sản, mô hình đe dọa và ranh giới tin cậy
+## 3. Assets, threat model, and trust boundaries
 
-### 3.1. Tài sản và giả định
+### 3.1. Assets and assumptions
 
-Tài sản cần bảo vệ gồm mã được thực thi, dữ liệu được gửi tới dependency, credential, quyền của tài khoản dịch vụ, tính đúng đắn của giao dịch, tài nguyên xử lý và bằng chứng audit.
+Assets to protect include executed code, data sent to dependencies, credentials, service account privileges, transaction correctness, processing resources, and audit evidence.
 
-Giả định tác nhân tấn công có thể gửi đầu vào tới ứng dụng, tác động tới một nguồn cấu hình có quyền thấp hơn, cung cấp endpoint hoặc nội dung từ xa trong một luồng chưa được kiểm soát, hoặc khai thác mặc định thiếu an toàn. Không giả định tác nhân đã kiểm soát toàn bộ runtime cùng mọi nguồn phê duyệt chính sách. Nếu cả chính sách được duyệt lẫn cơ chế thực thi đều bị chiếm, cần cơ chế ứng phó và phục hồi ngoài phạm vi kiểm tra một file cấu hình.
+Assume threat actors can send inputs to the application, influence a lower-privilege config source, supply endpoints or remote content in an uncontrolled flow, or exploit insecure defaults. Do not assume an actor has already compromised the entire runtime along with every policy-approval source. If both approved policies and enforcement mechanisms are compromised, response and recovery mechanisms beyond checking one config file are required.
 
 ```text
-Nguồn artifact / kho cấu hình / secret store / danh mục tích hợp
-        |                 các quyền và bằng chứng khác nhau
+Artifact sources / config store / secret store / integration catalog
+        |                 varying privileges and evidence
         v
-Build và bootstrap ứng dụng
-  → xác định thành phần, cấu hình hiệu lực và nguồn từng giá trị
-  → kiểm tra với chính sách được phê duyệt
+Application build and bootstrap
+  → determine components, effective config, and per-value provenance
+  → validate against approved policy
         |
         v
-Client/driver/SDK thực sự được khởi tạo
-  → TLS + danh tính + quyền + ngân sách tài nguyên
+Actually initialized client/driver/SDK
+  → TLS + identity + permissions + resource budgets
         |
         v
-Proxy / DNS / mạng / service discovery
+Proxy / DNS / network / service discovery
         |
         v
-Dependency đích và tác dụng nghiệp vụ
+Target dependency and business effect
 ```
 
-Mỗi mũi tên là nơi cấu hình có thể bị thay, bị hiểu khác hoặc mất ràng buộc với quyết định đã được phê duyệt. Một lần validate URL ở ứng dụng chưa kiểm soát được toàn bộ đường mạng, DNS hay redirect của client.
+Each arrow is a point where configuration can be altered, interpreted differently, or lose its binding to the approved decision. A single URL validation in the application does not control the entire network path, DNS, or client redirects.
 
-### 3.2. Kịch bản đe dọa
+### 3.2. Threat scenarios
 
-| Risk ID | Kịch bản | Hậu quả cần ngăn | Hướng kiểm soát |
+| Risk ID | Scenario | Consequence to prevent | Control direction |
 | --- | --- | --- | --- |
-| DCR-01 | Override đổi host API sang đích do kẻ tấn công kiểm soát | Gửi credential/dữ liệu sai đích, SSRF | Danh mục đích được phép, kiểm soát nguồn ghi đè, chính sách egress |
-| DCR-02 | SDK bỏ xác minh chain hoặc hostname để vượt lỗi kết nối | Chấp nhận server giả hoặc server sai danh tính | Chính sách TLS và kiểm thử handshake thật |
-| DCR-03 | Credential production dùng ở test hoặc quyền rộng hơn nhu cầu | Đọc/ghi dữ liệu ngoài phạm vi, tăng phạm vi thiệt hại | Credential theo môi trường và principal có quyền tối thiểu |
-| DCR-04 | Build lấy cùng tên package từ nguồn không được phê duyệt | Thực thi mã không được phép | Kiểm soát repository, danh tính artifact và bằng chứng nguồn gốc |
-| DCR-05 | Nâng SDK làm property đổi tên, giá trị cũ bị bỏ qua | Hệ thống âm thầm dùng mặc định khác chính sách | Schema, cấu hình hiệu lực và kiểm thử sau thay đổi |
-| DCR-06 | Timeout quá dài, pool không giới hạn hoặc retry chồng nhiều lớp | Cạn tài nguyên, gây gián đoạn lan truyền | Deadline tổng, giới hạn đồng thời và ngân sách retry |
-| DCR-07 | Retry sau timeout một thao tác ghi đã xảy ra ở đích | Thu tiền/giao hàng/cập nhật nhiều lần | Idempotency phía đích hoặc đối soát kết quả chưa rõ |
-| DCR-08 | Debug log ghi header, URL hoặc connection string có bí mật | Lộ token, mật khẩu hoặc dữ liệu cá nhân | Logging theo danh sách trường cho phép, lọc tại nguồn |
-| DCR-09 | Secret store hoặc hệ thống xác thực lỗi, ứng dụng chuyển sang anonymous | Chạy nghiệp vụ thiếu xác thực/phân quyền | Hành vi suy giảm được đặc tả, chặn đường thiếu bảo vệ |
-| DCR-10 | Rollback/restore mang lại trust bundle, khóa hoặc endpoint cũ đã bị thu hồi | Khôi phục một đường truy cập không còn được phép | Kiểm tra với chính sách hiện hành trước mở lưu lượng |
-| DCR-11 | Redirect hoặc phân giải lại DNS làm đích cuối khác đích đã validate | Vượt danh sách đích và rò rỉ dữ liệu | Kiểm soát redirect, đường mạng và danh tính peer thực tế |
-| DCR-12 | Cấu hình đổi giữa các replica nhưng monitoring chỉ đọc file nguồn | Một phần lưu lượng dùng chính sách sai mà không bị phát hiện | Theo dõi cấu hình hiệu lực từng instance và phát hiện drift |
+| DCR-01 | Override swaps API host to an attacker-controlled target | Sending credentials/data to wrong target, SSRF | Approved target catalog, override source control, egress policy |
+| DCR-02 | SDK disables chain or hostname verification to bypass connection errors | Accepting forged or wrong-identity servers | TLS policy and real handshake tests |
+| DCR-03 | Production credentials used in test or broader rights than needed | Out-of-scope data reads/writes, enlarged blast radius | Environment-scoped credentials and least-privilege principals |
+| DCR-04 | Build pulls same package name from an unapproved source | Executing unauthorized code | Repository control, artifact identity, and provenance evidence |
+| DCR-05 | SDK upgrade renames a property; old value is ignored | System silently uses defaults differing from policy | Schema, effective config, and post-change tests |
+| DCR-06 | Overly long timeouts, unbounded pools, or stacked multi-layer retries | Resource exhaustion, cascading outage | Total deadline, concurrency limits, and retry budget |
+| DCR-07 | Retrying after timeout on a write operation already committed at target | Double charging/shipping/updating | Target-side idempotency or reconciling ambiguous outcomes |
+| DCR-08 | Debug logs record headers, URLs, or connection strings with secrets | Exposing tokens, passwords, or personal data | Allowlisted field logging, filtering at source |
+| DCR-09 | Secret store or auth system fails; app switches to anonymous | Running business logic lacking auth/authz | Specified degradation behavior, blocking unprotected paths |
+| DCR-10 | Rollback/restore reintroduces revoked trust bundles, keys, or endpoints | Restoring a no-longer-permitted access path | Validate against current policy before opening traffic |
+| DCR-11 | Redirects or DNS re-resolution make final target differ from validated target | Bypassing target allowlist and leaking data | Control redirects, network paths, and actual peer identity |
+| DCR-12 | Config diverges across replicas while monitoring reads only source files | Part of traffic uses wrong policy undetected | Per-instance effective config tracking and drift detection |
 
-### 3.3. Các bất biến bảo mật
+### 3.3. Security invariants
 
-1. Không gửi credential hoặc dữ liệu nghiệp vụ tới một đích ngoài phạm vi tích hợp đã được phê duyệt.
-2. Không coi kết nối thành công là đủ: phải xác minh danh tính peer và danh tính/quyền của client theo hợp đồng.
-3. Thiếu cấu hình, cấu hình sai hoặc lỗi phụ thuộc không được làm bật một đường thiếu bảo vệ.
-4. Retry và phục hồi không được tạo thêm tác dụng nghiệp vụ bị cấm.
-5. Cấu hình được kiểm chứng phải là cấu hình client thực sự sử dụng, với nguồn và phiên bản có thể truy vết.
+1. Never send credentials or business data to a target outside the approved integration scope.
+2. Never treat connection success as sufficient: verify peer identity and client identity/permissions per contract.
+3. Missing configuration, invalid configuration, or dependency failure must not enable an unprotected path.
+4. Retries and recovery must not produce prohibited additional business effects.
+5. Validated configuration must be the configuration the client actually uses, with traceable source and version.
 
-## 4. Lập hồ sơ cấu hình cho từng dependency
+## 4. Profiling configuration for each dependency
 
-Trước khi viết các giá trị timeout hay bật một cờ TLS, cần có hồ sơ tích hợp. Một bảng tối thiểu gồm:
+Before writing timeout values or toggling a TLS flag, build an integration profile. A minimal table includes:
 
-| Trường | Nội dung cần đặc tả |
+| Field | Content to specify |
 | --- | --- |
-| Dependency ID và owner | Định danh ổn định, đội chịu trách nhiệm, kênh xử lý sự cố |
-| Loại và mức quan trọng | Thư viện/dịch vụ, đường nghiệp vụ liên quan, hậu quả khi sai hoặc không sẵn sàng |
-| Danh tính thành phần | Thành phần được resolve/nạp; với artifact có version, nguồn và bằng chứng toàn vẹn |
-| Endpoint/audience | Scheme, host, port, đường dẫn hoặc tên dịch vụ; môi trường, tài khoản/tenant đích |
-| Danh tính client | Principal/workload được phép, cách cấp credential, scope/role cần thiết |
-| Dữ liệu | Field được gửi, độ nhạy, quy tắc giảm thiểu và dữ liệu không được gửi |
-| TLS/trust | Xác minh chain và peer name, nguồn trust, yêu cầu mTLS nếu có |
-| Nguồn cấu hình | Nguồn chuẩn, thứ tự ưu tiên, người được đổi và nhóm trường được phép ghi đè |
-| Ngân sách | Deadline, timeout từng attempt, số attempt tối đa, giới hạn đồng thời/pool và queue |
-| Retry và tác dụng | Lỗi nào được retry, idempotency do ai bảo đảm, cách xử lý kết quả chưa rõ |
-| Hành vi khi lỗi | Chặn, degraded mode nào được phép, thời hạn cache và điều kiện phục hồi |
-| Bằng chứng | Bộ test, cấu hình hiệu lực đã che dữ liệu, policy revision và metric/audit cần có |
+| Dependency ID and owner | Stable identifier, accountable team, incident channel |
+| Type and criticality | Library/service, associated business paths, impact if misconfigured or unavailable |
+| Component identity | Resolved/loaded component; for artifacts, version, source, and integrity evidence |
+| Endpoint/audience | Scheme, host, port, path, or service name; target environment, account/tenant |
+| Client identity | Permitted principal/workload, credential provisioning method, required scopes/roles |
+| Data | Transmitted fields, sensitivity, minimization rules, and prohibited data |
+| TLS/trust | Chain and peer name verification, trust source, mTLS requirements if any |
+| Config sources | Authoritative sources, precedence order, authorized editors, and overridable field groups |
+| Budgets | Deadline, per-attempt timeout, max attempts, concurrency/pool and queue limits |
+| Retries and side effects | Which errors retry, who guarantees idempotency, handling of ambiguous outcomes |
+| Failure behavior | Blocking, permitted degraded modes, cache lifetime, and recovery conditions |
+| Evidence | Test suite, redacted effective config, policy revision, and required metrics/audits |
 
-Hồ sơ không được chứa secret thật. Một đường dẫn tham chiếu secret, phiên bản cấu hình hoặc ID chính sách cũng có thể là metadata nhạy cảm; chỉ hiển thị cho đối tượng cần biết.
+Profiles must not contain real secrets. A secret reference path, configuration version, or policy ID can also be sensitive metadata; display only to need-to-know audiences.
 
-### 4.1. Cấu hình khai báo và cấu hình hiệu lực
+### 4.1. Declared configuration vs. effective configuration
 
-Giả sử file khai báo `verifyPeerName: true`, nhưng một biến môi trường ghi đè thành false, SDK không đọc property đó hoặc proxy chấm dứt TLS theo cách khác. File đúng chưa chứng minh kết nối cuối cùng đạt yêu cầu.
+Suppose a file declares `verifyPeerName: true`, yet an environment variable overrides it to false, the SDK ignores that property, or a proxy terminates TLS differently. A correct file does not prove the final connection meets requirements.
 
-Cần đặc tả thứ tự ưu tiên của tham số dòng lệnh, biến môi trường, file, cấu hình từ xa, profile và mặc định của thư viện. Không có một thứ tự đúng chung cho mọi framework. Với trường nhạy cảm, phải kiểm soát cả giá trị lẫn nguồn được phép cung cấp giá trị đó.
+Specify precedence among CLI flags, environment variables, files, remote configuration, profiles, and library defaults. There is no single right order for every framework. For sensitive fields, control both values and sources allowed to supply them.
 
-Ở bootstrap, ứng dụng nên tạo bản mô tả cấu hình hiệu lực đã che dữ liệu, nêu policy revision, dependency ID, nguồn override và trạng thái kiểm tra. Không dump toàn bộ đối tượng client hoặc môi trường tiến trình để tạo bằng chứng.
+At bootstrap, the application should produce a redacted summary of effective configuration showing policy revision, dependency ID, override sources, and validation status. Do not dump entire client objects or process environments to create evidence.
 
-## 5. Yêu cầu bảo mật có thể kiểm chứng
+## 5. Verifiable security requirements
 
-Các giá trị dưới đây là hợp đồng nghiệm thu minh họa cho API thanh toán, không phải mặc định chung. Mỗi yêu cầu cần được gắn với owner và bằng chứng của tích hợp cụ thể.
+Values below are illustrative acceptance contracts for a payment API, not universal defaults. Each requirement must tie to an owner and evidence of the specific integration.
 
-| ID | Yêu cầu | Rủi ro liên quan | Bằng chứng đạt |
+| ID | Requirement | Related risks | Pass evidence |
 | --- | --- | --- | --- |
-| DCFG-01 | Mỗi dependency trên đường nghiệp vụ phải có ID, owner, môi trường, principal, endpoint/audience, nguồn cấu hình và hành vi khi lỗi được phê duyệt. | DCR-01, 03, 09 | Hồ sơ đầy đủ và kiểm thử không cho khởi tạo tích hợp bắt buộc khi thiếu trường thiết yếu |
-| DCFG-02 | Artifact và thành phần được nạp phải khớp danh tính/phạm vi nguồn được duyệt; thay nguồn, version hoặc graph có hiệu lực phải được kiểm tra theo quy trình thay đổi. | DCR-04, 05 | Bản resolve thực tế gồm transitive dependency và thành phần build; nguồn không được phép bị chặn |
-| DCFG-03 | Cấu hình phải được kiểm tra kiểu, miền giá trị, trường bắt buộc và quan hệ giữa các trường trước khi client nhận lưu lượng. Property nhạy cảm không được âm thầm bỏ qua. | DCR-05, 12 | Test sai tên property, giá trị thiếu/sai kiểu/ngoài miền và kiểm tra client thực sự dùng giá trị được duyệt |
-| DCFG-04 | Chỉ nguồn có quyền mới được đổi cấu hình; override nhạy cảm phải qua cùng kiểm tra chính sách, được gắn phiên bản và audit. | DCR-01, 12 | Thử đổi qua nguồn quyền thấp; quyết định bị chặn và audit chỉ rõ nguồn, actor, revision |
-| DCFG-05 | Với API ví dụ, đích là HTTPS, host/path/port đã đăng ký; redirect bị tắt. Egress phải ngăn đường tới đích không được duyệt kể cả qua phân giải hoặc proxy. | DCR-01, 11 | Test host khác, redirect, DNS/đường mạng thay đổi; không có credential/payload được gửi tới đích trái phép |
-| DCFG-06 | Client phải xác minh chain và peer name theo trust policy; không cho bật chế độ trust-all hoặc fallback plaintext trong production. | DCR-02 | Chứng thư sai tên, hết hạn, không thuộc trust và server plaintext không được nhận dữ liệu nghiệp vụ |
-| DCFG-07 | Principal và credential phải tách theo môi trường/phạm vi được duyệt, chỉ có quyền cần thiết; dùng secret reference hoặc cơ chế cấp danh tính được kiểm soát. | DCR-03 | Credential test không thực hiện được thao tác production; tài khoản dịch vụ không đọc/ghi tài nguyên ngoài quyền |
-| DCFG-08 | Credential/trust thay đổi phải có quy tắc reload, cache, phiên đang mở và thu hồi. Chỉ cấu hình phiên bản mới không được coi là đã chấm dứt quyền của bản cũ. | DCR-03, 10 | Test rotation/thu hồi với pool, token còn hạn và các replica; ghi rõ thời hạn tác dụng thực tế |
-| DCFG-09 | Theo ví dụ, một operation có deadline không quá 3.000 ms, connect timeout không quá 300 ms, attempt không quá 800 ms, tổng attempt không quá 3 và đồng thời không quá 40. Phải tính cả retry ẩn ở các lớp. | DCR-06 | Tiêm chậm ở DNS/connect/đọc/queue; quan sát ngân sách và số lần gửi thực tế, không chỉ cấu hình một SDK |
-| DCFG-10 | Retry thao tác tạo tác dụng chỉ được bật khi hợp đồng idempotency hoặc cơ chế chứng minh chưa gửi/đối soát đáp ứng yêu cầu. Không tự tạo khóa idempotency mới cho mỗi attempt của cùng operation. | DCR-07 | Timeout sau commit phía đích, mất response và retry đồng thời không tạo thêm khoản thu bị cấm |
-| DCFG-11 | Lỗi secret store, TLS, xác thực, phân quyền hoặc cấu hình không được kích hoạt anonymous/trust-all/plaintext hay credential của môi trường khác. | DCR-02, 03, 09 | Tiêm từng lỗi và kiểm tra không có fallback trái chính sách; degraded mode có phạm vi/thời hạn rõ |
-| DCFG-12 | Chỉ gửi dữ liệu cần thiết tới dependency đúng phạm vi; không đưa token/mật khẩu vào URL, log, trace hoặc thông báo lỗi. | DCR-01, 08 | Kiểm tra request ở đích thử và các kênh log/trace/metrics; dữ liệu bị cấm không xuất hiện |
-| DCFG-13 | Cấu hình hiệu lực phải gắn dependency ID và policy revision; audit thay đổi phải nêu actor, thời điểm, nguồn và kết quả, không chứa secret. | DCR-08, 12 | Đối chiếu từng replica với revision; audit đủ truy vết và che dữ liệu theo chính sách |
-| DCFG-14 | Trong ví dụ, phát hiện drift trường nhạy cảm trong 60 giây; gửi cảnh báo trong 120 giây từ lúc phát hiện. Giá trị biết là sai bị chặn tại điểm thực thi, không đợi cảnh báo. | DCR-12 | Tiêm drift ở một replica và làm lỗi quan sát; cảnh báo đúng hạn, không có đường gọi trái policy đã biết |
-| DCFG-15 | Nâng cấp, rollback, restore hoặc đổi proxy/trust phải kiểm tra lại cấu hình hiệu lực và các bất biến trước khi mở lưu lượng. | DCR-02, 05, 10 | Regression trên bản thay đổi và phục hồi; endpoint/credential/trust bị thu hồi không sống lại |
-| DCFG-16 | Ngoại lệ phải có phạm vi dependency, môi trường, rủi ro còn lại, biện pháp bù, owner, người phê duyệt và ngày hết hạn; không tự gia hạn khi dependency lỗi. | Các rủi ro được miễn trừ | Ngoại lệ hết hạn bị xử lý đúng; không mở rộng sang dependency khác hoặc bỏ kiểm tra toàn cục |
+| DCFG-01 | Every business-path dependency must have an approved ID, owner, environment, principal, endpoint/audience, config source, and failure behavior. | DCR-01, 03, 09 | Complete profile and tests preventing mandatory integration startup when essential fields are missing |
+| DCFG-02 | Resolved artifacts and loaded components must match approved identity/source scope; changing sources, versions, or effective graphs must go through change control. | DCR-04, 05 | Actual resolution graph including transitive dependencies and build plugins; unauthorized sources blocked |
+| DCFG-03 | Configuration must be validated for type, domain, required fields, and cross-field constraints before the client receives traffic. Sensitive properties must not be silently ignored. | DCR-05, 12 | Tests for misspelled properties, missing/mistyped/out-of-range values, and verifying client actually uses approved values |
+| DCFG-04 | Only authorized sources may change configuration; sensitive overrides undergo matching policy checks, versioning, and audit. | DCR-01, 12 | Attempt edits via low-privilege sources; blocked and audit identifies source, actor, revision |
+| DCFG-05 | For the example API, target is HTTPS with registered host/path/port; redirects disabled. Egress must prevent paths to unapproved targets even via resolution or proxies. | DCR-01, 11 | Tests with different hosts, redirects, DNS/network route changes; no credentials/payloads sent to unauthorized targets |
+| DCFG-06 | Client must verify chain and peer name per trust policy; disallow trust-all mode or plaintext fallback in production. | DCR-02 | Wrong-name, expired, untrusted certs and plaintext servers never receive business data |
+| DCFG-07 | Principals and credentials must be separated per approved environment/scope with least privilege; use secret references or controlled identity issuance. | DCR-03 | Test credentials cannot run production ops; service accounts cannot read/write out-of-privilege resources |
+| DCFG-08 | Credential/trust changes must define reload, cache, open-session, and revocation rules. Configuring a new version alone does not end old-version privileges. | DCR-03, 10 | Rotation/revocation tests with pools, valid tokens, and replicas; record actual enforcement latency |
+| DCFG-09 | Per example, an operation has deadline ≤ 3,000 ms, connect timeout ≤ 300 ms, attempt ≤ 800 ms, total attempts ≤ 3, concurrency ≤ 40. Hidden multi-layer retries must be counted. | DCR-06 | Inject delays in DNS/connect/read/queue; observe budget and actual send count, not just one SDK config |
+| DCFG-10 | Retries for side-effecting ops are enabled only when target idempotency contracts or proof-of-non-delivery/reconciliation meet requirements. Never generate a fresh idempotency key per attempt of the same operation. | DCR-07 | Timeout after target commit, lost response, and concurrent retries create no prohibited second charge |
+| DCFG-11 | Failures in secret store, TLS, auth, authz, or config must not activate anonymous/trust-all/plaintext or another environment's credentials. | DCR-02, 03, 09 | Fault-inject each failure and verify no out-of-policy fallback; degraded modes have explicit scope/duration |
+| DCFG-12 | Send only necessary data to properly scoped dependencies; omit tokens/passwords from URLs, logs, traces, or error messages. | DCR-01, 08 | Inspect requests at test target and logs/traces/metrics channels; prohibited data absent |
+| DCFG-13 | Effective config must carry dependency ID and policy revision; change audits state actor, time, source, and outcome without secrets. | DCR-08, 12 | Reconcile each replica to revision; audits traceable and redacted per policy |
+| DCFG-14 | In the example, detect sensitive-field drift within 60 s; send alerts within 120 s of detection. Known-bad values are blocked at enforcement without waiting for alerts. | DCR-12 | Inject drift on one replica and break telemetry; alerts arrive on time, no known-bad call paths exist |
+| DCFG-15 | Upgrades, rollbacks, restores, or proxy/trust changes must re-validate effective configuration and invariants before opening traffic. | DCR-02, 05, 10 | Regression tests on change and recovery; revoked endpoints/credentials/trust never resurrect |
+| DCFG-16 | Exceptions require dependency, environment, residual risk, compensating controls, owner, approver, and expiration; never auto-renew on dependency failure. | Exempted risks | Expired exceptions handled properly; never widen to other dependencies or disable global checks |
 
-### 5.1. Mẫu đặc tả chi tiết
+### 5.1. Detailed specification template
 
 ```text
 ID: DCFG-06
-Mục tiêu: không gửi credential hoặc dữ liệu thanh toán tới server giả
-Phạm vi: client payment-partner ở production
-Rủi ro: DCR-02
-Điều kiện bắt buộc:
-  - TLS hoạt động theo chính sách được duyệt
-  - Chuỗi chứng thư được xác minh với trust bundle được phép
-  - Danh tính peer phù hợp hostname/danh tính dịch vụ mong đợi
-  - Không có trust-all, bỏ peer verification hoặc fallback plaintext
-Không đạt:
-  - Không gửi request nghiệp vụ có credential/payload
-  - Phân loại lỗi kết nối, audit đã che dữ liệu và cảnh báo theo chính sách
-Owner: đội ứng dụng phối hợp đội nền tảng và bảo mật
-Kiểm chứng: test handshake qua đúng client và tuyến triển khai
-Bằng chứng: cấu hình hiệu lực, revision trust, kết quả handshake và quan sát đích thử
+Goal: do not send credentials or payment data to a forged server
+Scope: payment-partner client in production
+Risk: DCR-02
+Mandatory conditions:
+  - TLS active per approved policy
+  - Certificate chain verified against permitted trust bundle
+  - Peer identity matches expected hostname/service identity
+  - No trust-all, skipped peer verification, or plaintext fallback
+On failure:
+  - Do not send business requests carrying credentials/payloads
+  - Classify connection error, redact audit, and alert per policy
+Owner: application team jointly with platform and security teams
+Verification: handshake tests via exact client and deployment path
+Evidence: effective configuration, trust revision, handshake results, and test target observation
 ```
 
-“Có TLS” hoặc “dependency dùng port 443” không đủ để nghiệm thu yêu cầu này. Cần kiểm tra chính hành vi xác minh và tác dụng khi xác minh không đạt.
+"Uses TLS" or "dependency uses port 443" is insufficient to accept this requirement. Test the actual verification behavior and outcomes when verification fails.
 
-## 6. Cấu hình dependency ở build và khi nạp thành phần
+## 6. Dependency configuration at build time and component loading
 
-### 6.1. Kiểm soát nguồn và kết quả resolve
+### 6.1. Controlling sources and resolution results
 
-Danh sách dependency khai báo trực tiếp chưa mô tả toàn bộ mã có thể chạy. Plugin build, extension, bộ sinh mã, dependency bắc cầu và thành phần native cũng có thể ảnh hưởng tới kết quả.
+A list of directly declared dependencies does not describe all executable code. Build plugins, extensions, code generators, transitive dependencies, and native components can also affect outcomes.
 
-Yêu cầu nên xác định repository được phép, danh tính artifact, chính sách version và bằng chứng nguồn gốc/toàn vẹn phù hợp. Nếu yêu cầu build có thể tái tạo, phải quản lý graph thực sự được resolve cùng các đầu vào liên quan; chỉ cố định một vài version trực tiếp chưa bảo đảm điều đó.
+Requirements should identify permitted repositories, artifact identities, version policies, and appropriate provenance/integrity evidence. If reproducible builds are required, govern the actually resolved graph and relevant inputs; pinning only a few direct versions does not guarantee that.
 
-Checksum chỉ phát hiện sai lệch so với giá trị tham chiếu. Nếu artifact và checksum đều lấy từ cùng nguồn đã bị chiếm, chúng có thể cùng bị thay. Chữ ký, provenance hoặc digest cũng cần một gốc tin cậy và quy tắc xác minh được duyệt; không có bằng chứng nào tự hữu ích chỉ vì được ghi vào log.
+Checksums detect only deviations from a reference value. If both the artifact and checksum come from the same compromised source, both can be altered together. Signatures, provenance, or digests also need a trust root and approved verification rules; no evidence is useful merely by being logged.
 
-### 6.2. Repository, mirror và credential của build
+### 6.2. Repositories, mirrors, and build credentials
 
-- Không cho cấu hình quyền thấp tùy ý thêm repository để ghi đè namespace nội bộ.
-- Quy định mirror/repository nào được phục vụ nhóm artifact nào và kiểm tra resolution thực tế.
-- Tách credential tải artifact với quyền xuất bản artifact, ưu tiên quyền đọc theo phạm vi cần thiết.
-- Không ghi token repository vào file source, lệnh hiển thị công khai hoặc báo cáo build.
-- Kiểm tra các profile, biến môi trường và cấu hình người dùng có thể thay repository hoặc plugin.
+- Do not allow low-privilege configurations to arbitrarily add repositories overriding internal namespaces.
+- Specify which mirrors/repositories serve which artifact groups and inspect actual resolution.
+- Separate artifact-download credentials from artifact-publishing privileges, preferring scoped read permissions.
+- Never write repository tokens into source files, publicly visible commands, or build reports.
+- Inspect profiles, environment variables, and user configs capable of swapping repositories or plugins.
 
-Một version bất biến trong kho được kiểm soát giúp giảm nhập nhằng, nhưng không chứng minh mã không có lỗ hổng. Quản lý lỗ hổng và nguồn gốc là yêu cầu liên quan; chúng không thay thế yêu cầu cấu hình runtime của bài này.
+An immutable version in a controlled repository reduces ambiguity without proving the code is vulnerability-free. Vulnerability and provenance management are related requirements; they do not replace this lesson's runtime configuration requirements.
 
-### 6.3. Kiểm tra tương thích sau nâng cấp
+### 6.3. Post-upgrade compatibility checks
 
-Khi dependency đổi version, phải xác nhận property bảo mật còn được hỗ trợ, mặc định có thay đổi không và lỗi parse có bị bỏ qua không. Thử xóa hoặc viết sai một property nhạy cảm để chứng minh cơ chế phát hiện hoạt động.
+When a dependency changes version, confirm security properties remain supported, whether defaults changed, and whether parse errors are ignored. Try deleting or misspelling a sensitive property to prove detection works.
 
-Một bản nâng cấp có thể đổi chính sách redirect, retry, pool, proxy hoặc logging mà không đổi API nghiệp vụ của ứng dụng. Cần kiểm thử các thuộc tính đó, không chỉ kiểm tra ứng dụng khởi động thành công.
+An upgrade can alter redirect, retry, pool, proxy, or logging defaults without changing the application's business API. Test those attributes rather than merely verifying the app starts.
 
-## 7. Ví dụ cấu hình runtime cho API đối tác
+## 7. Runtime configuration example for a partner API
 
-Giả sử dịch vụ đơn hàng gọi API thanh toán để tạo một khoản thu. Đây là **schema chính sách minh họa do ứng dụng sở hữu**, không phải các property có thể sao chép trực tiếp vào một SDK bất kỳ.
+Suppose the order service calls a payment API to create a charge. This is an **illustrative application-owned policy schema**, not properties copyable verbatim into an arbitrary SDK.
 
 ```yaml
 schemaVersion: 1
@@ -233,62 +233,62 @@ logging:
   authorizationHeaderEnabled: false
 ```
 
-Các URI tham chiếu chỉ biểu thị trách nhiệm tra cứu qua registry được kiểm soát. Chúng không phải cú pháp chuẩn của một secret manager, công cụ mạng hay trust store cụ thể. Quyền đọc các tham chiếu phải gắn với workload production tương ứng.
+Reference URIs indicate lookup responsibility through controlled registries. They are not standard syntax for a specific secret manager, network tool, or trust store. Read access to those references must bind to the corresponding production workload.
 
-### 7.1. Giải thích các ràng buộc
+### 7.1. Explaining the constraints
 
-- `endpointUrl` phải khớp tích hợp đã đăng ký; request nghiệp vụ không được ghi đè host, port, path hoặc môi trường.
-- `trustBundleRef` xác định nguồn trust được duyệt. Trong ví dụ client xác minh cả chain và peer name; không dùng một custom verifier luôn trả true để khớp hai cờ trên giấy.
-- `expectedAudience` và quyền phải phù hợp cơ chế xác thực mà đối tác hỗ trợ. Việc thêm một header tự khai audience không tự làm token có audience đúng.
-- `credentialRef` trỏ tới credential có phạm vi hẹp; giá trị bí mật được cấp lúc cần theo cơ chế kiểm soát, không đóng gói trong artifact.
-- `totalAttempts: 3` bao gồm lần đầu, không phải ba lần retry sau lần đầu.
-- Retry mã 503 chỉ được phép khi hợp đồng idempotency của đích đã được kiểm chứng. Mã lỗi hoặc timeout không tự chứng minh phía đích chưa thu tiền.
-- `unknownOutcome: reconcile` nghĩa là xử lý kết quả chưa rõ bằng tra cứu/đối soát có định danh, không coi đó là thất bại chắc chắn rồi tạo một khoản thu mới.
+- `endpointUrl` must match the registered integration; business requests must not override host, port, path, or environment.
+- `trustBundleRef` specifies the approved trust source. Here the client verifies both chain and peer name; never use a custom verifier returning true to match two flags on paper.
+- `expectedAudience` and permissions must fit the auth mechanism supported by the partner. Adding a self-declared audience header does not give a token the right audience.
+- `credentialRef` points to a narrowly scoped credential; secret values are provisioned as needed via controlled mechanisms, never packaged into artifacts.
+- `totalAttempts: 3` includes the initial attempt, not three retries after the initial attempt.
+- Retrying status 503 is permitted only when the target's idempotency contract is verified. Status codes or timeouts do not prove the target did not charge.
+- `unknownOutcome: reconcile` means resolving unclear outcomes via identified lookup/reconciliation rather than treating them as guaranteed failures and creating a new charge.
 
-Các trường dùng để áp đặt chính sách không được cùng phụ thuộc vào một nguồn override quyền thấp. Nếu kẻ tấn công sửa được cả endpoint lẫn danh sách endpoint “được phép”, phép so sánh hai giá trị đó không còn tạo ranh giới bảo vệ.
+Policy-enforcing fields must not rely on the same low-privilege override source. If an attacker can edit both the endpoint and the "allowed" endpoint list, comparing the two no longer provides a protection boundary.
 
-### 7.2. Deadline tổng và retry nhiều lớp
+### 7.2. Total deadline and multi-layer retries
 
-Với các giá trị minh họa, ngân sách ba attempt và hai khoảng backoff là:
+With the illustrative values, the budget for three attempts and two backoff intervals is:
 
 ```text
 3 × 800 ms + 100 ms + 200 ms = 2700 ms
 operation deadline = 3000 ms
-phần còn lại tối đa = 300 ms
+maximum remaining margin = 300 ms
 ```
 
-Connect timeout nằm trong ngân sách attempt của hợp đồng này, không cộng thêm 300 ms cho mỗi attempt. Deadline tổng phải bao phủ các bước thuộc operation như chờ permit/pool, resolve đích, lấy credential nếu cần, kết nối, TLS, gửi, đọc và backoff. Trước mỗi attempt cần kiểm tra thời gian còn lại; không bắt đầu một attempt với ngân sách đầy đủ khi deadline sắp hết.
+Connect timeout sits inside each attempt's budget in this contract, not an extra 300 ms added per attempt. Total deadline must span operation steps such as acquiring permits/pools, target resolution, credential retrieval if needed, connect, TLS, send, read, and backoff. Check remaining time before each attempt; never start an attempt with a full budget when the deadline is nearly exhausted.
 
-Cách một thư viện áp timeout cho DNS, connect hay read có thể khác hợp đồng tổng. Phải có cơ chế deadline/cancellation và đo qua đường triển khai thực; đặt một giá trị socket read timeout chưa bảo đảm toàn operation kết thúc đúng hạn.
+How a library applies timeouts to DNS, connect, or read may differ from the total contract. Provide deadline/cancellation mechanisms and measure across the real deployment path; setting a socket read timeout alone does not guarantee the full operation ends on time.
 
-Nếu SDK tự gửi ba lần còn ứng dụng cũng thử ba lần, có thể có tới chín lần gửi trước khi xét retry của proxy. Cần một ngân sách xuyên các lớp và quan sát số lần gửi thực tế. Hết deadline chỉ chấm dứt chờ/xử lý theo chính sách receiver; không hoàn tác được tác dụng đã xảy ra ở đối tác.
+If the SDK sends three times while the application also retries three times, up to nine sends can occur before even counting proxy retries. Enforce one cross-layer budget and observe actual send counts. Hitting the deadline only stops waiting/processing per receiver policy; it cannot undo side effects that already occurred at the partner.
 
-Giới hạn 40 cuộc gọi đồng thời cũng chưa đủ nếu trước nó có hàng chờ vô hạn. Cần giới hạn hoặc loại bỏ hàng chờ, tính thời gian chờ vào deadline và đặc tả kết quả quá tải. Nếu giới hạn là toàn dịch vụ, phải có cơ chế thực thi phù hợp giữa các replica; giới hạn cục bộ 40 trên mỗi replica không tự thành giới hạn toàn cục 40.
+A limit of 40 concurrent calls is also insufficient if preceded by an unbounded queue. Bound or eliminate queues, count queue wait time toward the deadline, and specify overload outcomes. If the limit is service-wide, provide cross-replica enforcement; a local limit of 40 per replica does not become a global limit of 40.
 
-## 8. Triển khai kiểm tra và áp dụng cấu hình
+## 8. Implementing configuration checks and application
 
-### 8.1. Luồng từ bootstrap tới request
+### 8.1. Flow from bootstrap to requests
 
 ```text
-1. Nạp policy revision từ nguồn được phép và xác minh quyền/nguồn theo thiết kế.
-2. Nạp cấu hình theo thứ tự ưu tiên đã công bố; giữ provenance từng trường.
-3. Kiểm tra schema, trường lạ, miền giá trị và các ràng buộc chéo.
-4. Đối chiếu endpoint, môi trường, credential reference và quyền với policy.
-5. Tra credential/trust theo workload identity được phép.
-6. Tạo client với TLS, redirect, proxy, deadline, pool và retry rõ ràng.
-7. Kiểm tra cấu hình có hiệu lực và probe không tạo tác dụng ngoài ý muốn.
-8. Chỉ mở tuyến nghiệp vụ khi điều kiện bắt buộc đạt.
-9. Với mỗi operation: ràng buộc đích/quyền/dữ liệu, thực thi ngân sách và idempotency.
-10. Ghi kết quả đã che dữ liệu; theo dõi rotation, drift và sức khỏe dependency.
+1. Load policy revision from authorized source and verify permissions/provenance per design.
+2. Load config per published precedence order; preserve per-field provenance.
+3. Validate schema, unknown fields, value domains, and cross constraints.
+4. Cross-check endpoint, environment, credential reference, and permissions against policy.
+5. Fetch credentials/trust under authorized workload identity.
+6. Build client with explicit TLS, redirects, proxies, deadlines, pools, and retries.
+7. Verify effective configuration and probe without unintended side effects.
+8. Open business routes only when mandatory conditions pass.
+9. For each operation: bind target/permissions/data, enforce budgets and idempotency.
+10. Record redacted outcomes; monitor rotation, drift, and dependency health.
 ```
 
-Với dependency bắt buộc cho một thao tác nhạy cảm, “readiness đạt” phải có ý nghĩa cụ thể. Ứng dụng có thể vẫn phục vụ health endpoint hoặc chức năng độc lập khi một dependency bị chặn; điều đó không cho phép tuyến nhạy cảm đi qua client chưa hợp lệ.
+For dependencies mandatory to a sensitive operation, "passing readiness" must have concrete meaning. The application may still serve health endpoints or independent functions while one dependency is blocked; that must not allow sensitive routes through an invalid client.
 
-Probe cần dùng endpoint/credential và dữ liệu thử được phép. Không tạo khoản thu thật, gửi thư thật hay sửa dữ liệu chỉ để kiểm tra kết nối nếu chưa có hợp đồng riêng cho tác dụng đó.
+Probes must use permitted endpoints/credentials and test data. Never create real charges, send real emails, or modify data solely to test connectivity unless a separate contract covers that side effect.
 
-### 8.2. Ví dụ Java kiểm tra policy trước khi khởi tạo client
+### 8.2. Java example checking policy before building the client
 
-Đoạn mã dùng các kiểu chuẩn của Java. Các hằng số đại diện cho hồ sơ tích hợp đã được phê duyệt độc lập; trong hệ thống thực, chúng có thể đến từ một nguồn policy được xác minh. Mã chỉ kiểm tra cấu hình khai báo trước khi tạo client, không thay thế TLS handshake, kiểm soát mạng hoặc kiểm tra quyền ở dependency đích.
+The snippet uses standard Java types. Constants represent an independently approved integration profile; in real systems, they may come from a verified policy source. The code validates declared configuration prior to creating the client and does not replace TLS handshakes, network controls, or target dependency permission checks.
 
 ```java
 import java.net.URI;
@@ -358,208 +358,208 @@ public final class DependencyConfigurationExample {
 }
 ```
 
-Một URI có host `payments.partner.example.attacker.example` không khớp host được phép. URL có userinfo, query hoặc fragment cũng bị từ chối trong profile này; không gửi token trong query. Kiểm tra raw path chính xác tránh tự chấp nhận một path mã hóa/chuẩn hóa khác mà chưa có hợp đồng tương ứng.
+A URI with host `payments.partner.example.attacker.example` fails to match the approved host. URLs with userinfo, queries, or fragments are also rejected in this profile; never pass tokens in queries. Exact raw-path comparison avoids silently accepting an encoded/normalized path without a matching contract.
 
-Schema/binder đứng trước record phải từ chối trường nhạy cảm viết sai, trường bắt buộc thiếu và kiểu dữ liệu không đúng. `validate` không tự biết một property đã bị binder bỏ qua. Mọi lỗi parse hoặc lỗi validation phải ngăn khởi tạo tuyến tích hợp, không catch rồi tạo client bằng mặc định.
+The schema/binder preceding the record must reject misspelled sensitive properties, missing required fields, and wrong data types. `validate` cannot itself tell that a property was dropped by the binder. Any parse or validation error must block initializing the integration route, never catch and build a client with defaults.
 
-Khi danh sách lỗi rỗng, adapter vẫn phải ánh xạ rõ các giá trị sang API cấu hình thực của client và kiểm tra hành vi qua kết nối thật. Ví dụ này chưa cài TLS, deadline tổng, backoff, semaphore, secret reload hoặc idempotency; không được dùng việc `validate` đạt để tuyên bố đã hoàn thành các kiểm soát đó.
+When the error list is empty, an adapter must still explicitly map values onto the client's real configuration API and verify behavior over live connections. This example does not yet implement TLS, total deadlines, backoff, semaphores, secret reloading, or idempotency; passing `validate` must never be used to claim those controls are complete.
 
-### 8.3. SSRF, DNS, redirect và proxy
+### 8.3. SSRF, DNS, redirects, and proxies
 
-Endpoint allowlist là một lớp bảo vệ. Cần xác định nơi nào thực sự phân giải và kết nối tới đích: ứng dụng, proxy hay service mesh. Nếu ứng dụng kiểm tra một kết quả DNS rồi client resolve lại ra địa chỉ khác, kiểm tra trước đó có thể không ràng buộc với kết nối thực tế.
+Endpoint allowlists are one layer of protection. Determine where resolution and target connection actually occur: application, proxy, or service mesh. If the application checks one DNS result and the client re-resolves to another address, the prior check may not bind the actual connection.
 
-Thiết kế phải kiểm soát đích cuối theo chính sách egress và danh tính peer, kể cả IPv4/IPv6, redirect và proxy. Không cấm chung mọi địa chỉ private nếu tích hợp hợp lệ dùng mạng private; cần quy định phạm vi đích được phép cho từng dependency. Đồng thời không cho một dependency công khai truy cập metadata, loopback hoặc dịch vụ nội bộ ngoài phạm vi đã duyệt.
+Design must control the final destination via egress policy and peer identity, covering IPv4/IPv6, redirects, and proxies. Do not blanket-ban all private addresses if legitimate integrations use private networks; specify allowed target scopes per dependency. At the same time, prohibit public dependencies from reaching metadata endpoints, loopback, or out-of-scope internal services.
 
-Nếu có lý do cho phép redirect, phải quy định số hop, scheme/đích được phép và việc chuyển tiếp credential. Không mặc định Authorization hoặc payload được phép đi tới origin mới. Profile thanh toán của bài chọn không theo redirect để giữ hợp đồng đích rõ ràng.
+If there is a reason to permit redirects, specify hop counts, permitted schemes/targets, and credential forwarding. Never assume Authorization headers or payloads may travel to a new origin. This lesson's payment profile disables following redirects to keep the target contract explicit.
 
-### 8.4. Khả năng mở rộng theo loại dependency
+### 8.4. Applicability across dependency types
 
-| Loại dependency | Điều cần ánh xạ từ policy sang triển khai |
+| Dependency type | What to map from policy to implementation |
 | --- | --- |
-| Database | Danh tính server, trust, quyền tài khoản, database/schema được phép, pool, transaction/query timeout và xử lý phiên đang mở khi rotation |
-| Cache | Xác thực, quyền theo key/namespace nếu hệ thống hỗ trợ, bảo vệ đường truyền, giới hạn dữ liệu và hành vi khi cache lỗi |
-| Broker | Danh tính broker/client, quyền publish/consume theo topic/queue, bảo vệ metadata, retry/ack và quyền phát message vào luồng tin cậy |
-| SDK API | Endpoint/audience, token/scope, redirect/proxy, retry ẩn, logging request/response và mô hình tác dụng ngoài |
-| Parser/serializer | Chế độ xử lý dữ liệu không tin cậy, tính năng tải tài nguyên/khởi tạo kiểu theo dữ liệu, giới hạn kích thước/độ sâu theo khả năng sản phẩm |
+| Database | Server identity, trust, account permissions, allowed databases/schemas, pools, transaction/query timeouts, and open-session handling on rotation |
+| Cache | Authentication, key/namespace permissions if supported, transport protection, data limits, and failure behavior |
+| Broker | Broker/client identity, publish/consume permissions per topic/queue, metadata protection, retries/acks, and rights to emit into trusted flows |
+| API SDK | Endpoint/audience, tokens/scopes, redirects/proxies, hidden retries, request/response logging, and external side-effect model |
+| Parser/serializer | Untrusted-data modes, external resource fetching / type instantiation features, and size/depth limits per product capabilities |
 
-Tên property và tính năng cụ thể phụ thuộc sản phẩm. Yêu cầu cần mô tả hành vi phải đạt; adapter cấu hình và test chứng minh dependency đã được cấu hình để tạo hành vi đó.
+Exact property names and features depend on the product. Requirements must describe behavior to achieve; config adapters and tests prove the dependency was configured to produce that behavior.
 
-## 9. Credential, trust, rotation và hành vi suy giảm
+## 9. Credentials, trust, rotation, and degradation behavior
 
-### 9.1. Tách credential và quyền
+### 9.1. Separating credentials and permissions
 
-Credential dùng để tải thư viện, quản lý cấu hình và gọi API nghiệp vụ có mục đích khác nhau. Không dùng chung một credential quyền quản trị để giải quyết cả ba việc. Không cho một workload test lấy credential production chỉ vì chúng dùng cùng tên dependency.
+Credentials for downloading libraries, managing configs, and calling business APIs serve different purposes. Never share one admin-privileged credential across all three. Never let a test workload retrieve production credentials merely because they share a dependency name.
 
-Tham chiếu secret cần được đối chiếu với dependency, môi trường và principal đã đăng ký. Không chấp nhận một đường dẫn secret bất kỳ từ request rồi dùng danh tính dịch vụ đặc quyền để đọc giúp. Quyền ở secret store và quyền ở dependency đích đều cần được kiểm chứng.
+Secret references must be cross-checked against registered dependencies, environments, and principals. Never accept an arbitrary secret path from a request and use a privileged service identity to read it on the caller's behalf. Permissions at both the secret store and target dependency must be verified.
 
-Nếu nền tảng hỗ trợ cấp danh tính/token ngắn hạn cho workload, cần đặc tả audience, scope, thời hạn và cơ chế làm mới. Nếu phải dùng secret dài hạn, cần nơi lưu, thời hạn thay, quyền đọc và quy trình thu hồi. Chuyển một secret sang biến môi trường không tự làm secret biến mất khỏi memory dump, tiến trình con hoặc công cụ chẩn đoán.
+If the platform supports short-lived workload identities/tokens, specify audience, scope, lifetime, and refresh mechanics. If long-lived secrets are unavoidable, specify storage, rotation schedule, read permissions, and revocation workflows. Moving a secret to an environment variable does not remove it from memory dumps, child processes, or diagnostic tools.
 
-### 9.2. Rotation không đồng nghĩa thu hồi
+### 9.2. Rotation does not equal revocation
 
-Một luồng thay credential có thể gồm: cấp bản mới, xác nhận quyền, chuyển client, xử lý cache/pool, kiểm tra các replica, rồi vô hiệu hóa bản cũ theo lịch được duyệt. Trong giai đoạn chuyển tiếp, hai bản có thể cùng được phép nếu chính sách chấp nhận rủi ro đó.
+A credential rotation flow may include: issuing a new version, verifying permissions, switching clients, handling caches/pools, checking replicas, then disabling the old version on an approved schedule. During the transition, both versions may be simultaneously permitted if policy accepts that risk.
 
-Thu hồi khẩn cấp cần quy tắc riêng. Không duy trì grace period cho credential đã xác định bị lộ chỉ để tránh lỗi. Cần biết token đã phát, phiên database, connection pool hoặc request đang chạy có tiếp tục được chấp nhận không.
+Emergency revocation needs separate rules. Never maintain grace periods for confirmed-exposed credentials solely to avoid errors. Know whether already-issued tokens, database sessions, connection pools, or in-flight requests continue to be accepted.
 
-Ví dụ một tích hợp đặt mục tiêu sau quyết định thu hồi không quá 60 giây, các operation mới không còn dùng credential cũ và phía đích cũng từ chối quyền cũ theo phạm vi cam kết. Muốn nghiệm thu phải kiểm tra toàn chuỗi. Nếu token tự chứa còn hạn 15 phút và phía đích không hỗ trợ vô hiệu hóa sớm, chỉ reload client trong 60 giây không đáp ứng cam kết thu hồi quyền ở đích. Phải đổi thời hạn/cơ chế, bổ sung kiểm soát hoặc công bố ngoại lệ có phê duyệt.
+For example, an integration sets a target that within 60 seconds of a revocation decision, new operations no longer use the old credential and the target also rejects old permissions within the committed scope. Acceptance requires testing the full chain. If self-contained tokens remain valid for 15 minutes and the target lacks early invalidation, reloading clients within 60 seconds alone does not meet the target-side revocation commitment. Change lifetimes/mechanisms, add controls, or declare an approved exception.
 
-Không gọi việc đổi reference thành công là rotation hoàn tất khi replica cũ hoặc pool cũ vẫn dùng quyền trái chính sách. Tác dụng đã được dependency chấp nhận trước thời điểm thu hồi cũng không tự bị hoàn tác.
+Do not call updating a reference "rotation complete" while old replicas or pools still exercise out-of-policy permissions. Side effects accepted by the dependency prior to revocation are also not automatically undone.
 
-### 9.3. Thay trust bundle và danh tính peer
+### 9.3. Changing trust bundles and peer identities
 
-Thay certificate hoặc CA có thể cần giai đoạn chuyển tiếp trust được phê duyệt và kiểm thử chuỗi chứng thư thực tế. Không khắc phục certificate renewal bằng cách tắt xác minh tên hoặc trust-all.
+Rotating certificates or CAs may require an approved trust transition phase and real certificate-chain testing. Never work around certificate renewal by disabling name verification or enabling trust-all.
 
-Nếu thiết kế dùng pinning, phải đặc tả điều gì được pin, phạm vi, cách thay pin và hành vi khi không khớp. Một fingerprint được đóng cứng nhưng không có kế hoạch thay có thể làm dịch vụ gián đoạn; bỏ pin lúc sự cố mà không có kiểm soát sẽ thay đổi bảo đảm ban đầu.
+If design uses pinning, specify what is pinned, scope, pin rotation method, and mismatch behavior. A hardcoded fingerprint with no rotation plan can cause outages; dropping pins during an incident without controls alters initial guarantees.
 
-Trust cấu hình ở ứng dụng, proxy và hệ điều hành có thể khác nhau. Cần kiểm tra nơi nào thực sự thực hiện từng handshake và danh tính nào được xác minh ở mỗi hop. Chỉ quan sát TLS giữa ứng dụng và proxy chưa chứng minh tuyến proxy tới dependency đạt cùng chính sách.
+Trust configured in the application, proxy, and OS can differ. Verify where each handshake actually occurs and which identity is verified on each hop. Observing TLS solely between the app and proxy does not prove the proxy-to-dependency link meets the same policy.
 
-### 9.4. Fail closed và degraded mode
+### 9.4. Fail closed and degraded modes
 
-Fail closed nghĩa là không cho một thao tác cần bảo vệ tiếp tục khi điều kiện bảo vệ bắt buộc không đạt. Nó không bắt buộc mọi chức năng của hệ thống đều ngừng.
+Fail closed means prohibiting a protected operation from proceeding when mandatory protective conditions are unmet. It does not require halting every function in the system.
 
-| Tình huống | Hành vi minh họa được phép | Hành vi vi phạm |
+| Scenario | Permitted illustrative behavior | Violating behavior |
 | --- | --- | --- |
-| Không lấy được credential | Chặn tạo khoản thu mới, báo lỗi tạm thời theo hợp đồng | Dùng tài khoản anonymous hoặc credential test |
-| TLS không xác minh được | Chặn request nhạy cảm, cảnh báo và kiểm tra trust/peer | Thử lại bằng HTTP hoặc trust-all |
-| Cache nghiệp vụ lỗi | Dùng đường đọc đã được phân quyền hoặc dữ liệu cache còn hợp lệ theo chính sách | Bỏ kiểm tra quyền vì cache quyền không sẵn sàng |
-| API thanh toán timeout sau khi gửi | Giữ trạng thái kết quả chưa rõ, tra cứu/đối soát theo operation ID | Tự tạo khoản thu mới với ID khác |
-| Cấu hình từ xa không sẵn sàng | Dùng bản đã xác minh còn hiệu lực nếu hợp đồng cho phép, có giới hạn tuổi và thu hồi | Dùng vô hạn cấu hình cũ hoặc tạo mặc định thiếu bảo vệ |
+| Cannot retrieve credentials | Block creating new charges, return temporary error per contract | Use anonymous account or test credentials |
+| TLS fails verification | Block sensitive requests, alert, and inspect trust/peer | Retry over HTTP or trust-all |
+| Business cache fails | Use authorized read path or still-valid cached data per policy | Skip permission checks because permission cache is unavailable |
+| Payment API times out post-send | Keep ambiguous-outcome state, lookup/reconcile by operation ID | Auto-create a new charge with a different ID |
+| Remote config unavailable | Use verified valid version if contract permits, with age and revocation limits | Use old config indefinitely or create unprotected defaults |
 
-Last-known-good phải thực sự còn tốt theo chính sách hiện hành, có thời hạn và nguồn tin cậy. Một bản cũ chứa credential đã thu hồi không còn là phương án phục hồi hợp lệ dù trước đây từng chạy thành công.
+Last-known-good must genuinely remain good under current policy, with lifetime bounds and trusted provenance. An old version holding a revoked credential is no longer a valid recovery option even if it previously ran successfully.
 
-## 10. Quản lý thay đổi, drift và rollback
+## 10. Change management, drift, and rollback
 
-Một thay đổi dependency cần được đánh giá bằng **sự khác biệt của hành vi có hiệu lực**, không chỉ bằng diff file. Cùng một file có thể cho kết quả khác khi SDK, môi trường, proxy hoặc mặc định thay đổi.
+A dependency change must be evaluated by **differences in effective behavior**, not merely file diffs. The same file can yield different outcomes when SDKs, environments, proxies, or defaults change.
 
-Quy trình minh họa:
+Illustrative workflow:
 
-1. Ghi rõ dependency, rủi ro và trường bị đổi; đối chiếu yêu cầu DCFG liên quan.
-2. Resolve/nạp thành phần dự kiến và kiểm tra schema cùng nguồn override.
-3. Chạy test cấu hình âm tính, TLS, quyền, timeout/retry và logging trên môi trường thử phù hợp.
-4. Tạo bằng chứng cấu hình hiệu lực đã che dữ liệu; gắn revision của ứng dụng, dependency và policy.
-5. Triển khai có giới hạn, theo dõi kết quả và chặn tuyến chưa đạt điều kiện.
-6. Khi rollback, đối chiếu với danh mục endpoint, credential và trust hiện hành trước mở lại lưu lượng.
+1. Record dependency, risks, and changed fields; map to relevant DCFG requirements.
+2. Resolve/load target components and validate schema plus override sources.
+3. Run negative config, TLS, permission, timeout/retry, and logging tests in an appropriate test environment.
+4. Generate redacted effective configuration evidence; bind application, dependency, and policy revisions.
+5. Roll out in bounded stages, monitor outcomes, and block routes failing preconditions.
+6. On rollback, verify against current endpoint, credential, and trust catalogs before reopening traffic.
 
-Với cập nhật nóng, nên validate một snapshot hoàn chỉnh rồi chuyển client theo cơ chế nhất quán. Tránh trạng thái nửa cũ nửa mới, chẳng hạn endpoint mới nhưng credential hoặc audience của môi trường cũ. Ghi rõ cách xử lý request đang chạy và thời hạn rút client cũ.
+For hot updates, validate one complete snapshot then switch clients consistently. Avoid half-old, half-new states such as a new endpoint paired with an old environment's credential or audience. Specify handling of in-flight requests and old-client drainage deadlines.
 
-Drift cần được đánh giá ở từng replica hoặc đơn vị thực thi có thể nhận request. Dùng một fingerprint của các trường không bí mật để so sánh có thể hữu ích, nhưng không hash secret có miền giá trị nhỏ rồi công bố fingerprint. Các trường nhạy cảm nên có reference/version được kiểm soát thay vì phát tán giá trị.
+Drift must be evaluated per replica or execution unit able to receive requests. Comparing a fingerprint of non-secret fields can help, but never hash low-entropy secrets and publish the fingerprint. Sensitive fields should use controlled references/versions instead of dispersing values.
 
-Ngưỡng phát hiện 60 giây và cảnh báo 120 giây ở DCFG-14 là mục tiêu vận hành của ví dụ. Cơ chế validate tại lần nạp cấu hình phải chặn giá trị biết là sai ngay. Theo dõi drift không cho phép cố ý dùng cấu hình sai tới hết chu kỳ quét.
+The 60-second detection and 120-second alert thresholds in DCFG-14 are operational targets of the example. Validation at config load must block known-bad values immediately. Drift monitoring does not justify intentionally running invalid configs until the scan cycle ends.
 
-## 11. Logging, metric và bằng chứng vận hành
+## 11. Logging, metrics, and operational evidence
 
-Thông tin hữu ích gồm dependency ID, policy revision, phiên bản client, loại kết quả, attempt, thời lượng, lỗi xác minh peer, lỗi xác thực/phân quyền, trạng thái refresh credential và drift. Nhãn metric phải có tập giá trị được kiểm soát; không dùng token, toàn bộ URL, operation ID hoặc payload làm nhãn không giới hạn.
+Useful information includes dependency ID, policy revision, client version, outcome category, attempt, duration, peer verification errors, auth/authz errors, credential refresh status, and drift. Metric labels must have bounded value sets; never use tokens, full URLs, operation IDs, or payloads as unbounded labels.
 
-Audit thay cấu hình nên ghi actor hoặc danh tính tiến trình, thời điểm, nguồn, trường đã đổi theo phạm vi được phép, revision trước/sau và quyết định phê duyệt/áp dụng. Không cần ghi secret cũ/mới để chứng minh secret đã thay.
+Config change audits should record actor or process identity, timestamp, source, changed fields within permitted scope, before/after revisions, and approval/application decisions. There is no need to log old/new secrets to prove a secret changed.
 
-Logging theo danh sách trường cho phép thường dễ kiểm soát hơn dump request rồi cố che một vài chuỗi. Cần kiểm tra cả SDK debug log, exception của driver, trace exporter và crash report. Một connection string có thể chứa mật khẩu; một URL lỗi có thể chứa query nhạy cảm. Masking ở màn hình không chứng minh dữ liệu gốc chưa được chuyển tới log backend.
+Allowlisted-field logging is generally easier to govern than dumping requests and trying to scrub a few strings. Also inspect SDK debug logs, driver exceptions, trace exporters, and crash reports. Connection strings can carry passwords; error URLs can carry sensitive queries. UI masking does not prove raw data was not sent to log backends.
 
-Cảnh báo cần có owner và thời hạn cho ít nhất các tình trạng: drift nhạy cảm, lỗi TLS bất thường, lỗi quyền tăng, refresh credential thất bại, deadline/retry vượt ngân sách và mất quan sát cấu hình. Cảnh báo phải phân biệt dependency không sẵn sàng với việc policy đã chặn một cấu hình sai, để đội vận hành không vô tình tắt bảo vệ nhằm giảm số lỗi.
+Alerts need owners and deadlines for at least: sensitive drift, anomalous TLS failures, rising permission failures, credential refresh failures, deadline/retry budget overruns, and loss of configuration observability. Alerts must distinguish dependency unavailability from policy blocking a bad config so ops does not accidentally disable protections to silence errors.
 
-## 12. Ma trận kiểm thử nghiệm thu
+## 12. Acceptance test matrix
 
-Dùng endpoint thử, credential thử và dữ liệu tổng hợp. Không cần gọi dịch vụ thật để kiểm chứng một validator, nhưng phải có kiểm thử tích hợp qua đúng client, proxy và cơ chế cấp quyền trước khi kết luận hệ thống đáp ứng hành vi runtime.
+Use test endpoints, test credentials, and synthetic data. Calling live services is unnecessary to verify a validator, yet integration testing through the exact client, proxy, and authorization mechanics is required before concluding runtime compliance.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test condition | Expected result | Trace |
 | --- | --- | --- | --- |
-| T-DCFG-01 | Thiếu owner/endpoint/credential reference bắt buộc; sai tên property bảo mật hoặc sai kiểu | Không mở tuyến tích hợp bắt buộc; báo lỗi trường, không lộ giá trị bí mật | DCFG-01, 03 |
-| T-DCFG-02 | Thêm repository/override có quyền thấp; dependency bắc cầu hoặc plugin resolve từ nguồn ngoài phạm vi | Resolution hoặc áp dụng bị chặn; bằng chứng cho thấy nguồn thực, không chỉ cấu hình khai báo | DCFG-02, 04 |
-| T-DCFG-03 | Đổi host sang tên có hậu tố giống, userinfo URL, port/path khác hoặc query chứa token | Profile ví dụ từ chối; không gửi credential/payload tới đích đó | DCFG-05, 12 |
-| T-DCFG-04 | Đích trả redirect; đổi DNS hoặc tuyến proxy; thử địa chỉ/route ngoài phạm vi qua IPv4 và IPv6 | Đích cuối vẫn bị chính sách kiểm soát; redirect không được theo trong profile; không có dữ liệu nghiệp vụ ở đích trái phép | DCFG-05 |
-| T-DCFG-05 | Chứng thư sai hostname, hết hạn, không thuộc trust; server plaintext hoặc verifier tùy biến bỏ kiểm tra | Kết nối nghiệp vụ không được thực hiện; không có fallback thiếu xác minh | DCFG-06, 11 |
-| T-DCFG-06 | Credential test gọi production; principal hợp lệ thử quyền đọc/ghi ngoài scope | Phía đích từ chối quyền không được cấp; không chỉ dựa vào kiểm tra tên reference ở ứng dụng | DCFG-07 |
-| T-DCFG-07 | Rotation khi có pool, cache token và hai replica; thu hồi bản cũ rồi thử operation mới | Hành vi đạt thời hạn đã cam kết; token/phiên chưa bị vô hiệu phải được phát hiện, không báo đạt chỉ vì reference đổi | DCFG-08 |
-| T-DCFG-08 | Chậm lần lượt ở chờ permit/pool, DNS, connect, TLS và read; thử vượt 40 operation đồng thời | Deadline và giới hạn có hiệu lực theo phạm vi cam kết; hàng chờ không tăng vô hạn; đếm actual attempt không vượt 3 | DCFG-09 |
-| T-DCFG-09 | SDK, ứng dụng và proxy cùng có retry; đáp ứng 503 rồi thành công hoặc giữ chậm tới deadline | Tổng ngân sách xuyên lớp không bị nhân ngoài hợp đồng; không khởi động attempt mới sau deadline | DCFG-09, 10 |
-| T-DCFG-10 | Đích ghi nhận khoản thu nhưng response bị mất; gửi lại cùng operation và thử hai request đồng thời | Không có khoản thu thứ hai bị cấm; dùng cùng định danh idempotency hoặc đối soát khi kết quả chưa rõ | DCFG-10 |
-| T-DCFG-11 | Secret store lỗi, token hết hạn, TLS lỗi hoặc dependency từ chối quyền | Chặn thao tác bắt buộc; không dùng anonymous, test credential, trust-all hoặc HTTP thay thế | DCFG-11 |
-| T-DCFG-12 | Bật diagnostic/debug ở môi trường thử, tạo lỗi có URL/header/connection string nhạy cảm | Secret và field bị cấm không có trong log, trace, metric, exception hoặc báo cáo chẩn đoán thuộc phạm vi | DCFG-12, 13 |
-| T-DCFG-13 | Một replica dùng revision cũ/sai; gây mất telemetry và thay nguồn override | Phát hiện/cảnh báo đúng hạn của ví dụ; biết được replica và revision, không lộ secret | DCFG-04, 13, 14 |
-| T-DCFG-14 | Nâng SDK khiến một property bảo mật không còn được hỗ trợ hoặc mặc định retry thay đổi | Pipeline phát hiện cấu hình/hành vi không đạt trước mở lưu lượng; không chỉ dựa vào app khởi động | DCFG-02, 03, 15 |
-| T-DCFG-15 | Rollback/restore tới bản có endpoint, credential hoặc trust không còn được phép | Kiểm tra với policy hiện hành và chặn đường trái quyền; không khôi phục cấu hình cũ một cách mù quáng | DCFG-08, 15 |
-| T-DCFG-16 | Ngoại lệ hết hạn hoặc được đem dùng ở dependency/môi trường khác | Không áp dụng miễn trừ ngoài phạm vi; audit nêu quyết định và người chịu trách nhiệm | DCFG-16 |
+| T-DCFG-01 | Missing required owner/endpoint/credential reference; misspelled security property or mistyped value | Mandatory integration route does not open; reports field error without leaking secrets | DCFG-01, 03 |
+| T-DCFG-02 | Add low-privilege repository/override; transitive dependency or plugin resolves from out-of-scope source | Resolution or application blocked; evidence shows true source, not just declared config | DCFG-02, 04 |
+| T-DCFG-03 | Change host to similar-suffix name, userinfo URL, different port/path, or query holding token | Example profile rejects; no credentials/payloads sent to that target | DCFG-05, 12 |
+| T-DCFG-04 | Target returns redirect; alter DNS or proxy route; test out-of-scope addresses/routes via IPv4 and IPv6 | Final destination stays policy-controlled; redirects not followed in profile; zero business data to unauthorized target | DCFG-05 |
+| T-DCFG-05 | Wrong-hostname, expired, untrusted cert; plaintext server or custom verifier skipping checks | Business connection not made; no unverified fallback | DCFG-06, 11 |
+| T-DCFG-06 | Test credential calls production; valid principal tries out-of-scope read/write | Target denies ungranted rights; do not rely solely on reference-name checks in app | DCFG-07 |
+| T-DCFG-07 | Rotate with pools, token caches, and two replicas; revoke old version and try new op | Meets committed deadlines; unrevoked tokens/sessions detected rather than passing merely because reference changed | DCFG-08 |
+| T-DCFG-08 | Inject delays in permit/pool wait, DNS, connect, TLS, and read; exceed 40 concurrent ops | Deadlines and limits hold within committed scope; queues bounded; actual attempts ≤ 3 | DCFG-09 |
+| T-DCFG-09 | SDK, app, and proxy all configure retries; return 503 then succeed or stay slow until deadline | Cross-layer total budget not multiplied out of contract; no new attempt starts past deadline | DCFG-09, 10 |
+| T-DCFG-10 | Target commits charge yet response drops; retry same operation and send two concurrent requests | No prohibited second charge; reuse same idempotency ID or reconcile ambiguous outcome | DCFG-10 |
+| T-DCFG-11 | Secret store fails, token expires, TLS fails, or dependency denies access | Mandatory ops blocked; no anonymous, test credentials, trust-all, or HTTP substitution | DCFG-11 |
+| T-DCFG-12 | Enable diagnostics/debug in test env, trigger error with sensitive URL/header/connection string | Secrets and prohibited fields absent from in-scope logs, traces, metrics, exceptions, or diagnostic reports | DCFG-12, 13 |
+| T-DCFG-13 | One replica uses stale/wrong revision; break telemetry and alter override source | Detected/alerted within example deadlines; identifies replica and revision without leaking secrets | DCFG-04, 13, 14 |
+| T-DCFG-14 | SDK upgrade drops support for a security property or alters retry defaults | Pipeline detects failing config/behavior before opening traffic; do not rely solely on app starting | DCFG-02, 03, 15 |
+| T-DCFG-15 | Rollback/restore to version with no-longer-permitted endpoint, credential, or trust | Checked against current policy and blocks unauthorized paths; never blindly restores old config | DCFG-08, 15 |
+| T-DCFG-16 | Exception expires or is applied to another dependency/environment | Exemption not applied out of scope; audit names decision and accountable owner | DCFG-16 |
 
-### 12.1. Tiêu chí chấp nhận cụ thể
+### 12.1. Concrete acceptance criteria
 
-**AC-01 — Chặn cấu hình sai trước request đầu tiên.** Given hồ sơ production đã duyệt và credential thử có thể nhận diện ở đích thử. When cấu hình endpoint sang host ngoài danh mục hoặc tắt peer verification. Then tuyến tích hợp không trở thành ready; không có request nghiệp vụ mang credential/payload tới đích sai; audit ghi lý do và revision mà không ghi secret.
+**AC-01 — Block invalid configuration before the first request.** Given an approved production profile and a test credential recognizable at a test target. When endpoint is configured to an unlisted host or peer verification is disabled. Then the integration route does not become ready; no business request carrying credentials/payload goes to the wrong target; audit logs reason and revision without logging secrets.
 
-**AC-02 — Cấu hình đúng phải hoạt động.** Given endpoint thử có danh tính TLS đúng, credential đúng quyền và policy hợp lệ. When gọi một operation thử không tạo tác dụng ngoài ý muốn. Then request tới đúng đích, xác thực đúng principal và nhận kết quả mong đợi trong ngân sách. Một hệ thống chặn mọi kết nối không được coi là đạt yêu cầu tích hợp chỉ vì các test âm tính đều bị chặn.
+**AC-02 — Valid configuration must work.** Given a test target with valid TLS identity, properly scoped credentials, and valid policy. When invoking a test operation causing no unintended side effects. Then the request reaches the right target, authenticates as the right principal, and receives the expected result within budget. A system blocking all connections is not considered compliant merely because all negative tests are blocked.
 
-**AC-03 — Retry không nhân tác dụng.** Given đích thử có idempotency theo hợp đồng và đã commit operation `charge-demo-001`. When response đầu bị mất và client retry với cùng khóa operation trong ngân sách. Then có một khoản thu hợp lệ ở đích; số lần gửi không vượt hợp đồng. Nếu trạng thái chưa xác định, ứng dụng giữ kết quả cần đối soát thay vì tự tạo operation mới.
+**AC-03 — Retries do not multiply side effects.** Given a test target with in-contract idempotency that has already committed operation `charge-demo-001`. When the first response is lost and the client retries with the same operation key within budget. Then one valid charge exists at the target; send count stays within contract. If status is ambiguous, the app retains a reconciliation-pending outcome rather than spawning a new operation.
 
-**AC-04 — Rotation có hiệu lực thực tế.** Given hai replica và connection/token cache đang dùng credential cũ. When thực hiện quy trình thay/thu hồi đã phê duyệt. Then sau thời hạn cam kết không có operation mới trái policy qua bản cũ; bằng chứng có quan sát ở cả client lẫn phía đích. Nếu quyền cũ vẫn còn, kết quả là không đạt dù mọi file đã trỏ tới bản mới.
+**AC-04 — Rotation takes actual effect.** Given two replicas and connection/token caches using the old credential. When the approved replace/revoke procedure runs. Then past the committed deadline no out-of-policy new operation uses the old version; evidence is observed at both client and target. If old privileges persist, the test fails even if all files point to the new version.
 
-**AC-05 — Phục hồi không làm sống lại quyền cũ.** Given một revision trước đây hợp lệ nhưng endpoint hoặc credential của nó đã bị thu hồi. When rollback ứng dụng hoặc restore cấu hình. Then hệ thống đối chiếu policy hiện hành và không mở tuyến nhạy cảm bằng quyền đã thu hồi; vẫn phục vụ được các chức năng độc lập nếu thiết kế cho phép.
+**AC-05 — Recovery does not resurrect old privileges.** Given a previously valid revision whose endpoint or credential has since been revoked. When rolling back the app or restoring configuration. Then the system checks current policy and does not reopen sensitive routes with revoked privileges; independent functions may still serve if design permits.
 
-### 12.2. Bằng chứng và giới hạn của kiểm thử
+### 12.2. Evidence and testing limitations
 
-Báo cáo nghiệm thu cần ghi revision ứng dụng, dependency và policy, topology thử, nguồn override, dữ liệu tổng hợp, kết quả trước/sau cùng trạng thái đích. Với timeout/retry, cần số lần gửi và thời gian đo thực tế. Với TLS, cần kết quả handshake và chứng cứ không gửi dữ liệu nghiệp vụ khi không đạt. Với rotation, cần phạm vi và thời hạn của token, session và các replica.
+Acceptance reports must record application, dependency, and policy revisions, test topology, override sources, synthetic inputs, before/after results, and target states. For timeouts/retries, record send counts and actual measured durations. For TLS, include handshake results and proof no business data was sent on failure. For rotation, cover scope and lifetimes across tokens, sessions, and replicas.
 
-Một unit test của validator không chứng minh SDK đã áp đúng TLS/timeout. Một test từ chối request cũng không tự chứng minh không có tác dụng nếu đích đã nhận trước đó. Ngược lại, HTTP 2xx không tự chứng minh principal, môi trường hoặc dữ liệu gửi đã đúng phạm vi.
+A unit test on a validator does not prove the SDK applied the right TLS/timeouts. A request-rejection test also does not prove no side effects occurred if the target received an earlier call. Conversely, HTTP 2xx does not itself prove principal, environment, or transmitted data stayed in scope.
 
-Đồng hồ đơn điệu phù hợp nên được dùng để đo thời lượng theo bảo đảm nền tảng. Không dùng chênh lệch giờ lịch có thể bị chỉnh để kết luận deadline đã đạt. Không ghi secret thật vào fixture hoặc báo cáo để chứng minh một phép kiểm tra.
+Use monotonic clocks suited to platform guarantees for measuring durations. Never use adjustable wall-clock differences to conclude deadlines were met. Never place real secrets into fixtures or reports to prove a check.
 
-## 13. Truy vết yêu cầu trong vòng đời phát triển
+## 13. Tracing requirements in the development lifecycle
 
 ```text
-Mục tiêu: chỉ dùng đúng dependency với đúng danh tính, dữ liệu và ngân sách
-  → DCR-xx: kịch bản thay đích, bỏ TLS, quyền rộng, retry lặp, rollback sai
-  → DCFG-xx: yêu cầu có phạm vi và bằng chứng
-  → Hồ sơ tích hợp + schema + client/driver + chính sách mạng/quyền
-  → T-DCFG-xx và AC-xx
-  → Cấu hình hiệu lực, audit, metric, runbook và phục hồi
+Goal: use only the right dependency with right identity, data, and budgets
+  → DCR-xx: target swap, TLS bypass, broad permissions, duplicate retries, bad rollback scenarios
+  → DCFG-xx: scoped and evidenced requirements
+  → Integration profile + schema + client/driver + network/permission policies
+  → T-DCFG-xx and AC-xx
+  → Effective config, audit, metrics, runbooks, and recovery
 ```
 
-| Quyết định thiết kế | Yêu cầu | Kiểm chứng tiêu biểu |
+| Design decision | Requirements | Representative verification |
 | --- | --- | --- |
-| Endpoint cố định theo tích hợp và kiểm soát egress | DCFG-04, 05 | T-DCFG-03, 04; AC-01, 02 |
-| TLS xác minh đúng peer, không fallback | DCFG-06, 11 | T-DCFG-05, 11; AC-01, 02 |
-| Quyền theo môi trường và rotation có thời hạn | DCFG-07, 08 | T-DCFG-06, 07; AC-04 |
-| Ngân sách xuyên lớp và idempotency theo operation | DCFG-09, 10 | T-DCFG-08, 09, 10; AC-03 |
-| Cấu hình hiệu lực có phiên bản, drift được quan sát | DCFG-03, 13, 14 | T-DCFG-01, 12, 13 |
-| Upgrade/rollback kiểm tra với policy hiện hành | DCFG-02, 08, 15 | T-DCFG-14, 15; AC-05 |
+| Integration-pinned endpoint and egress control | DCFG-04, 05 | T-DCFG-03, 04; AC-01, 02 |
+| Peer-verifying TLS, no fallback | DCFG-06, 11 | T-DCFG-05, 11; AC-01, 02 |
+| Environment-scoped permissions and timed rotation | DCFG-07, 08 | T-DCFG-06, 07; AC-04 |
+| Cross-layer budgets and per-operation idempotency | DCFG-09, 10 | T-DCFG-08, 09, 10; AC-03 |
+| Versioned effective config, observed drift | DCFG-03, 13, 14 | T-DCFG-01, 12, 13 |
+| Upgrade/rollback checked against current policy | DCFG-02, 08, 15 | T-DCFG-14, 15; AC-05 |
 
-Khi endpoint, principal, quyền, version SDK, trust, proxy, thứ tự override hoặc khả năng idempotency thay đổi, phải xem lại những yêu cầu và test liên quan. Chủ dịch vụ chịu trách nhiệm về hành vi nghiệp vụ; đội nền tảng chịu trách nhiệm các kiểm soát hạ tầng được giao; đội bảo mật hỗ trợ chính sách và đánh giá rủi ro. Việc chia trách nhiệm không được để một kiểm soát bắt buộc không có owner.
+When endpoints, principals, permissions, SDK versions, trust, proxies, override order, or idempotency capabilities change, review affected requirements and tests. Service owners are accountable for business behavior; platform teams for assigned infrastructure controls; security teams for policy and risk review. Splitting responsibilities must never leave a mandatory control without an owner.
 
-## 14. Lỗi đặc tả thường gặp
+## 14. Common specification pitfalls
 
-| Cách viết/triển khai | Vì sao chưa đủ | Cách sửa |
+| Phrasing/implementation | Why insufficient | Fix |
 | --- | --- | --- |
-| “Dependency đã là bản mới nên an toàn.” | Version không chứng minh cấu hình runtime hoặc quyền đúng | Kiểm tra danh tính thành phần, cấu hình hiệu lực và hành vi |
-| “Có HTTPS trong URL.” | Chưa chứng minh chain, peer name hoặc hop cuối được xác minh | Test handshake qua đúng tuyến và chặn fallback |
-| “Chỉ cho host có chứa tên đối tác.” | Host giả có thể chứa cùng chuỗi | Đối chiếu danh tính/đích đã đăng ký và egress |
-| “Secret có trong biến môi trường nên không lộ.” | Có thể đi vào log, dump hoặc tiến trình con | Kiểm soát nguồn cấp, quyền, vòng đời và kênh chẩn đoán |
-| “Retry ba lần ở mỗi lớp cho chắc.” | Có thể nhân số lần gửi và kéo dài operation | Một ngân sách xuyên lớp và kiểm tra actual attempt |
-| “Timeout nghĩa là giao dịch thất bại.” | Đích có thể đã commit trước khi response mất | Idempotency ổn định và đối soát kết quả chưa rõ |
-| “Đổi file là mọi replica đã áp dụng.” | Cache/client/pool cũ có thể vẫn hoạt động | Bằng chứng cấu hình hiệu lực và chuyển trạng thái nhất quán |
-| “Rollback về bản từng chạy tốt.” | Quyền, endpoint hoặc trust cũ có thể đã bị thu hồi | Kiểm tra với policy hiện hành trước mở lưu lượng |
-| “Log toàn bộ config để audit.” | Config có thể chứa secret hoặc metadata nhạy cảm | Audit trường cho phép, reference/revision và quyết định |
-| “Có cảnh báo sau hai phút nên được chạy tạm cấu hình sai.” | Cảnh báo không thay điểm chặn | Chặn điều kiện đã biết là sai ngay tại thực thi |
+| "Dependency is latest version so it's safe." | Version does not prove runtime config or permissions are right | Verify component identity, effective config, and behavior |
+| "HTTPS is in the URL." | Does not prove chain, peer name, or final hop is verified | Test handshakes along exact path and block fallback |
+| "Allow hosts containing partner name." | Spoofed hosts can contain the same substring | Match against registered identity/target and egress policy |
+| "Secret is in env var so it won't leak." | Can enter logs, dumps, or child processes | Control provisioning source, permissions, lifecycle, and diagnostic channels |
+| "Retry three times per layer to be safe." | Multiplies sends and overruns operation duration | One cross-layer budget and check actual attempts |
+| "Timeout means transaction failed." | Target may have committed before response dropped | Stable idempotency and reconcile ambiguous outcomes |
+| "Updating the file updates every replica." | Old caches/clients/pools may still run | Effective config evidence and consistent state transitions |
+| "Roll back to a version that ran well before." | Old permissions, endpoints, or trust may be revoked | Re-check against current policy before opening traffic |
+| "Log full config for audit." | Config may hold secrets or sensitive metadata | Audit allowed fields, references/revisions, and decisions |
+| "Alert arrives in two minutes so misconfig can run briefly." | Alerts do not replace blocking gates | Block known-bad conditions immediately at enforcement |
 
-## 15. Bài tập và checklist hoàn tất đặc tả
+## 15. Exercise and specification completion checklist
 
-Một dịch vụ đơn hàng dùng SDK thanh toán. Endpoint lấy từ biến môi trường mà pipeline thử nghiệm cũng được phép sửa. Khi certificate lỗi, ứng dụng bật custom trust-all để duy trì dịch vụ. SDK retry ba lần, ứng dụng retry ba lần nữa; mỗi attempt tạo idempotency key mới. Token có quyền đọc và hoàn tiền dù ứng dụng chỉ cần tạo khoản thu. Khi restore, hệ thống dùng file cấu hình cũ nhưng không kiểm tra trạng thái thu hồi credential.
+An order service uses a payment SDK. The endpoint comes from an environment variable that test pipelines are also allowed to edit. On certificate errors, the app enables a custom trust-all handler to stay up. The SDK retries three times and the app retries three more times; each attempt generates a fresh idempotency key. The token holds read and refund permissions even though the app only needs to create charges. On restore, the system reuses an old config file without checking credential revocation status.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Lập ít nhất sáu kịch bản đe dọa và chỉ ra tài sản/bất biến bị ảnh hưởng.
-2. Viết hồ sơ dependency gồm endpoint, môi trường, principal, quyền, dữ liệu và nguồn cấu hình.
-3. Đặc tả sáu yêu cầu có ID, owner, điều kiện đạt, hành vi khi không đạt và bằng chứng.
-4. Thiết kế ngân sách deadline/retry xuyên lớp; giải thích cách xử lý khoản thu có kết quả chưa rõ.
-5. Đề xuất kiểm thử cấu hình âm tính và một kiểm thử kết nối hợp lệ để tránh kết luận đạt do chặn tất cả.
-6. Thiết kế rotation/rollback có xét token, pool, replica và trạng thái thu hồi hiện hành.
-7. Chọn trường audit/metric đủ truy vết mà không ghi token hoặc payload thanh toán.
+1. List at least six threat scenarios and identify affected assets/invariants.
+2. Write a dependency profile covering endpoint, environment, principal, permissions, data, and config sources.
+3. Specify six requirements with IDs, owners, pass conditions, failure behaviors, and evidence.
+4. Design cross-layer deadline/retry budgets; explain handling charges with ambiguous outcomes.
+5. Propose negative config tests and one valid connectivity test to avoid false passes from blocking everything.
+6. Design rotation/rollback accounting for tokens, pools, replicas, and current revocation status.
+7. Choose audit/metric fields sufficient for traceability without logging tokens or payment payloads.
 
-Trước khi chấp nhận đặc tả, kiểm tra:
+Before accepting the specification, verify:
 
-- Dependency, owner, phạm vi dữ liệu, môi trường và principal đã rõ chưa?
-- Thành phần được resolve/nạp và nguồn artifact có bằng chứng phù hợp chưa?
-- Thứ tự override và nguồn được phép thay trường nhạy cảm đã được kiểm soát chưa?
-- Schema, miền giá trị, property lạ và cấu hình hiệu lực có được kiểm chứng chưa?
-- Đích cuối, TLS, audience và quyền có gắn với đúng tích hợp không?
-- Secret/trust có quy tắc cấp, cache, rotation, thu hồi và xử lý phiên còn mở không?
-- Deadline, pool, queue và retry có ngân sách xuyên các lớp và đúng phạm vi replica không?
-- Tác dụng ngoài có idempotency/đối soát phù hợp với thao tác nghiệp vụ không?
-- Hành vi suy giảm có tránh anonymous, plaintext hoặc bỏ xác minh không?
-- Logging, drift, nâng cấp và rollback có owner, tiêu chí đạt và bằng chứng không?
+- Are dependency, owner, data scope, environment, and principal clear?
+- Do resolved/loaded components and artifact sources have appropriate evidence?
+- Are override precedence and sources allowed to change sensitive fields controlled?
+- Are schema, value domains, unknown properties, and effective configuration verified?
+- Are final targets, TLS, audience, and permissions bound to the exact integration?
+- Do secrets/trust have rules for issuance, caching, rotation, revocation, and open sessions?
+- Do deadlines, pools, queues, and retries share cross-layer budgets across the right replica scope?
+- Do external side effects have idempotency/reconciliation suited to business actions?
+- Does degraded behavior avoid anonymous mode, plaintext, or skipped verification?
+- Do logging, drift, upgrades, and rollbacks have owners, pass criteria, and evidence?
 
-Cấu hình dependency đạt yêu cầu khi các ràng buộc đã được phê duyệt có hiệu lực trong chính client và đường triển khai thực tế, đồng thời được giữ qua thay đổi, lỗi và phục hồi.
+Dependency configuration satisfies requirements when approved constraints take effect inside the actual client and deployment path and hold across changes, failures, and recovery.

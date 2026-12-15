@@ -1,108 +1,108 @@
-# Chọn credential phù hợp — Bài thực hành ra quyết định cho hệ thống xác thực
+# Choosing the Right Credential — Decision-Making Practice for Authentication Systems
 
-## Bối cảnh bài thực hành
+## Practice Context
 
-Bạn là thành viên nhóm thiết kế IAM cho một nền tảng SaaS tên An Tâm Cloud. Nền tảng phục vụ doanh nghiệp vừa và lớn, lưu dữ liệu khách hàng, hợp đồng và đơn hàng; hỗ trợ thanh toán, quản trị tenant, tích hợp đối tác và các workload chạy trên cloud. Hệ thống hiện dùng password cho người dùng, một số tài khoản có TOTP, service account dùng API key dài hạn và pipeline CI/CD giữ client secret trong biến môi trường.
+You are on the IAM design team for a SaaS platform named An Tam Cloud. The platform serves mid-to-large enterprises, storing customer data, contracts, and orders; it supports payments, tenant administration, partner integrations, and cloud workloads. Currently, the system uses passwords for users, TOTP on some accounts, long-lived API keys for service accounts, and client secrets stored in environment variables for CI/CD pipelines.
 
-Sau một đợt credential stuffing, nhóm phát hiện một số password bị dùng lại từ nguồn rò rỉ khác. Một nhân viên cũng bị lừa nhập OTP vào trang phishing. Trong đợt rà soát tiếp theo, nhóm phát hiện API key dùng chung giữa nhiều worker và một certificate client không có owner rõ ràng. Ban lãnh đạo yêu cầu thiết kế lại credential policy, nhưng không muốn áp dụng cùng một phương thức cho mọi chủ thể.
+Following a credential stuffing wave, the team discovered several passwords reused from external breaches. An employee was also tricked into entering an OTP on a phishing site. During a subsequent audit, the team found a shared API key used across multiple workers and a client certificate with no clear owner. Leadership asked to redesign the credential policy without forcing the same method onto every principal.
 
-Nhiệm vụ của bạn là **chọn credential phù hợp theo chủ thể, tài sản, hành động và threat model**, rồi mô tả cách credential được đăng ký, sử dụng, thay thế, thu hồi và kiểm chứng. Kết quả phải giải thích vì sao một credential phù hợp trong một ngữ cảnh, những rủi ro còn lại và các control cần đi kèm.
+Your task is to **choose suitable credentials by principal, asset, action, and threat model**, then describe how credentials are enrolled, used, rotated, revoked, and verified. The deliverable must explain why a credential fits a given context, what residual risks remain, and which accompanying controls are needed.
 
-Đây là bài thực hành tổng hợp của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Học phần bao quát credential, password, MFA, passkey, certificate, token, session, identity federation và account recovery; mục tiêu là biết mô hình hóa trust boundary, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn. Các tổ chức, số liệu, role và tình huống trong bài là giả định để luyện ra quyết định.
+This is a capstone practice for the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module covers credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery; the goal is to know how to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows. Organizations, figures, roles, and scenarios in this exercise are hypothetical for decision-making practice.
 
-## 1. Mục tiêu và sản phẩm cần nộp
+## 1. Objectives and Deliverables
 
-Sau bài thực hành, bạn có thể:
+After this practice, you can:
 
-- Phân loại principal: human user, privileged user, external partner, service workload và CI/CD workload.
-- Phân loại tài sản, hành động và hậu quả nếu credential bị compromise.
-- Xây dựng threat model cho credential theft, phishing, replay, brute force, recovery abuse và key compromise.
-- So sánh password, TOTP, push MFA, passkey/security key, client certificate, API key, managed identity và workload federation.
-- Chọn credential theo assurance, phishing resistance, replay resistance, key protection, usability và operational cost.
-- Thiết kế credential lifecycle từ issuance/enrollment tới rotation, revocation, recovery và decommission.
-- Phân biệt authentication với authorization; xác định audience, scope, session và delegation.
-- Viết test case chứng minh credential sai hoặc bị thu hồi bị từ chối.
+- Classify principals: human user, privileged user, external partner, service workload, and CI/CD workload.
+- Classify assets, actions, and consequences if a credential is compromised.
+- Build a threat model for credential theft, phishing, replay, brute force, recovery abuse, and key compromise.
+- Compare passwords, TOTP, push MFA, passkeys/security keys, client certificates, API keys, managed identities, and workload federation.
+- Select credentials based on assurance, phishing resistance, replay resistance, key protection, usability, and operational cost.
+- Design the credential lifecycle from issuance/enrollment through rotation, revocation, recovery, and decommissioning.
+- Distinguish authentication from authorization; define audience, scope, session, and delegation.
+- Write test cases proving invalid or revoked credentials are rejected.
 
-**Sản phẩm cần nộp** là một credential decision record gồm:
+**Required deliverable** is a credential decision record containing:
 
-1. Bảng phân loại chủ thể và hành động.
-2. Threat model và trust boundary.
-3. Ma trận lựa chọn credential kèm lý do.
-4. Luồng enrollment/login hoặc service authentication.
-5. Quy tắc session/token và authorization.
-6. Kế hoạch recovery, rotation và revocation.
-7. Test plan và bằng chứng chấp nhận.
-8. Danh sách giả định, ngoại lệ và rủi ro còn lại.
+1. Principal and action classification table.
+2. Threat model and trust boundaries.
+3. Credential selection matrix with rationale.
+4. Enrollment/login or service authentication flows.
+5. Session/token and authorization rules.
+6. Recovery, rotation, and revocation plan.
+7. Test plan and acceptance evidence.
+8. List of assumptions, exceptions, and residual risks.
 
-## 2. Hồ sơ hệ thống An Tâm Cloud
+## 2. An Tam Cloud System Profile
 
-### 2.1. Thành phần
+### 2.1. Components
 
-| Thành phần | Chức năng | Dữ liệu/quyền |
+| Component | Function | Data/Permissions |
 | --- | --- | --- |
-| Customer Portal | Người dùng doanh nghiệp quản lý đơn hàng | Dữ liệu thuộc tenant |
-| Tenant Admin Console | Quản lý user, role và tích hợp | Quyền quản trị trong tenant |
-| Platform Operations | Nhân viên An Tâm Cloud vận hành nền tảng | Có thể ảnh hưởng nhiều tenant |
-| Partner API | Đối tác gửi/nhận trạng thái đơn hàng | API theo hợp đồng và scope |
-| Order Service | Xử lý đơn hàng | Quyền đọc/ghi đơn hàng |
-| Payment Service | Tạo payment intent và trạng thái thanh toán | Thao tác tài chính nhạy cảm |
-| Reporting Worker | Tạo báo cáo bất đồng bộ | Đọc dữ liệu được cấp theo task |
-| CI/CD Pipeline | Build và deploy workload | Có thể thay đổi production |
+| Customer Portal | Enterprise users manage orders | Tenant-scoped data |
+| Tenant Admin Console | Manage users, roles, and integrations | Tenant-level administrative privileges |
+| Platform Operations | An Tam Cloud staff operating the platform | Can affect multiple tenants |
+| Partner API | Partners send/receive order statuses | Contract- and scope-bound API |
+| Order Service | Processes orders | Order read/write permissions |
+| Payment Service | Creates payment intents and payment status | Sensitive financial operations |
+| Reporting Worker | Generates asynchronous reports | Reads data granted per task |
+| CI/CD Pipeline | Builds and deploys workloads | Can modify production |
 
-### 2.2. Chủ thể
+### 2.2. Principals
 
-| Principal | Trust context | Điều cần bảo vệ |
+| Principal | Trust Context | What Needs Protection |
 | --- | --- | --- |
-| Customer user | Browser/mobile, mạng không tin cậy | Tài khoản và dữ liệu tenant |
-| Tenant admin | Browser và quyền quản trị tenant | Role, user lifecycle, integration |
-| Platform operator | Thiết bị nhân viên, privileged workstation | Toàn nền tảng và nhiều tenant |
-| External partner client | Hệ thống ngoài tổ chức | API contract và dữ liệu được chia sẻ |
-| Order/Payment workload | Runtime cloud nội bộ | Gọi đúng service và đúng scope |
-| Reporting worker | Job runner/queue | Chỉ xử lý task đã được authorize |
-| CI/CD workload | Pipeline và build environment | Deploy đúng repo, branch, environment |
+| Customer user | Browser/mobile, untrusted network | Account and tenant data |
+| Tenant admin | Browser and tenant admin privileges | Roles, user lifecycle, integrations |
+| Platform operator | Employee device, privileged workstation | Entire platform and multiple tenants |
+| External partner client | External organizational system | API contract and shared data |
+| Order/Payment workload | Internal cloud runtime | Calling right services and scopes |
+| Reporting worker | Job runner/queue | Processing only authorized tasks |
+| CI/CD workload | Pipeline and build environment | Deploying right repo, branch, environment |
 
-### 2.3. Tài sản và mức tác động
+### 2.3. Assets and Impact Levels
 
-| Tài sản | Tác động nếu bị chiếm | Mức ưu tiên tham khảo |
+| Asset | Impact if Compromised | Reference Priority |
 | --- | --- | --- |
-| Customer account | Lộ hoặc sửa dữ liệu trong tenant | Cao |
-| Tenant admin account | Thêm user, đổi role, cấu hình integration | Rất cao |
-| Platform operator account | Ảnh hưởng nhiều tenant và control plane | Critical |
-| Partner API credential | Truy cập API theo hợp đồng | Cao, tùy scope |
-| Payment workload identity | Tạo hoặc thay đổi payment intent | Critical |
-| Reporting worker identity | Đọc/xuất dữ liệu qua nhiều tenant nếu cấu hình sai | Cao |
-| CI/CD deploy identity | Thay đổi artifact hoặc production workload | Critical |
+| Customer account | Exposure or modification of tenant data | High |
+| Tenant admin account | Add users, change roles, configure integrations | Very high |
+| Platform operator account | Impact multiple tenants and control plane | Critical |
+| Partner API credential | API access per contract | High, depending on scope |
+| Payment workload identity | Create or alter payment intents | Critical |
+| Reporting worker identity | Read/export data across tenants if misconfigured | High |
+| CI/CD deploy identity | Alter artifacts or production workloads | Critical |
 
-Mức ưu tiên chỉ là đánh giá ban đầu. Nhóm phải xác định owner, blast radius, data classification và hành động cụ thể trước khi chốt policy.
+Priority levels are only initial assessments. The team must determine owners, blast radius, data classification, and specific actions before finalizing policy.
 
-## 3. Bước 1 — Phân tích threat model
+## 3. Step 1 — Threat Model Analysis
 
-Trước khi chọn công nghệ, hãy trả lời các câu hỏi:
+Before selecting technology, answer these questions:
 
-- Attacker có thể lấy password từ breach, phishing hoặc malware không?
-- Attacker có thể relay OTP hoặc lừa người dùng approve push không?
-- Private key có thể bị export, copy từ image hoặc lấy từ CI log không?
-- Token có thể bị replay, dùng sai audience hoặc lưu trong queue không?
-- Recovery email/phone có thể bị chiếm hoặc support bị social engineer không?
-- Nhiều service có dùng chung một API key không?
-- Credential có được cấp bởi issuer/CA đáng tin và đúng environment không?
-- Có validator nào không nhận được revoke event hoặc dùng cache cũ không?
+- Can an attacker obtain passwords from breaches, phishing, or malware?
+- Can an attacker relay OTPs or trick users into approving pushes?
+- Can private keys be exported, copied from images, or leaked via CI logs?
+- Can tokens be replayed, used against the wrong audience, or stored in queues?
+- Can recovery email/phone be hijacked or support socially engineered?
+- Do multiple services share a single API key?
+- Are credentials issued by a trusted issuer/CA for the right environment?
+- Might any validator miss revocation events or use stale caches?
 
-### 3.1. Threat register
+### 3.1. Threat Register
 
-| Threat | Principal/tài sản | Tín hiệu | Control cần cân nhắc |
+| Threat | Principal/Asset | Signals | Controls to Consider |
 | --- | --- | --- | --- |
-| Credential stuffing | Customer user | Login failure từ nhiều nguồn, password reuse | MFA/passkey, breached password checks, rate limit |
-| Phishing/OTP relay | Customer user, tenant admin | Login context bất thường, MFA challenge sequence | Passkey/security key, origin binding, step-up |
-| MFA fatigue | User/admin | Nhiều push deny/timeout rồi approval | Number matching, challenge limit, alert |
-| Session theft | User/operator | Session reuse từ context khác | Secure cookie, session revoke, short lifetime, device/risk checks |
-| API key leakage | Partner/workload | Key xuất hiện trong repo/log hoặc request bất thường | Per-client key, secret manager, scope, rotation |
-| Certificate compromise | Workload | Certificate/private key bị copy hoặc dùng từ runtime lạ | mTLS, short-lived cert, attestation, revocation |
-| Token replay | User/workload | Reuse nonce, refresh token hoặc proof | One-time consume, token family, sender constraint |
-| Recovery abuse | User/admin | Recovery method đổi ngay sau login rủi ro | Step-up, proofing, hold, notification |
-| CI/CD trust abuse | Pipeline | Token phát hành từ branch/repo không mong đợi | Workload federation với subject/environment constraints |
+| Credential stuffing | Customer user | Login failures from many sources, password reuse | MFA/passkey, breached password checks, rate limit |
+| Phishing/OTP relay | Customer user, tenant admin | Anomalous login context, MFA challenge sequence | Passkey/security key, origin binding, step-up |
+| MFA fatigue | User/admin | Multiple push denies/timeouts then approval | Number matching, challenge limit, alerts |
+| Session theft | User/operator | Session reuse from another context | Secure cookie, session revoke, short lifetime, device/risk checks |
+| API key leakage | Partner/workload | Key appears in repo/log or anomalous requests | Per-client key, secret manager, scope, rotation |
+| Certificate compromise | Workload | Certificate/private key copied or used from unknown runtime | mTLS, short-lived cert, attestation, revocation |
+| Token replay | User/workload | Reuse of nonce, refresh token, or proof | One-time consume, token family, sender constraint |
+| Recovery abuse | User/admin | Recovery method changed right after risky login | Step-up, proofing, hold, notification |
+| CI/CD trust abuse | Pipeline | Token issued from unexpected branch/repo | Workload federation with subject/environment constraints |
 
-### 3.2. Trust boundary
+### 3.2. Trust Boundaries
 
 ~~~mermaid
 flowchart TD
@@ -122,427 +122,427 @@ flowchart TD
     EDGE --> AUDIT
 ~~~
 
-Browser, partner network, CI runner và message queue không tự động là trusted. Mỗi boundary cần xác thực caller, kiểm tra context và authorization riêng. Credential của human không dùng thay workload identity; mTLS của workload cũng không chứng minh user cuối có quyền thực hiện giao dịch.
+Browsers, partner networks, CI runners, and message queues are not automatically trusted. Each boundary requires authenticating callers, validating context, and separate authorization. Human credentials must not replace workload identities; workload mTLS likewise does not prove an end user is authorized to execute a transaction.
 
-## 4. Bước 2 — Xác định tiêu chí lựa chọn
+## 4. Step 2 — Define Selection Criteria
 
-Không chọn credential chỉ vì quen thuộc hoặc dễ tích hợp. Chấm từng phương án theo tiêu chí:
+Do not pick a credential merely because it is familiar or easy to integrate. Score each option against criteria:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to Answer |
 | --- | --- |
-| Assurance | Credential có đáp ứng mức tin cậy cần cho principal/action không? |
-| Phishing resistance | Proof có bị chuyển tiếp từ domain giả mạo không? |
-| Replay resistance | Proof/challenge cũ có thể dùng lại không? |
-| Key protection | Private/shared secret lưu ở đâu, có export/copy được không? |
-| Binding | Credential gắn với origin, RP ID, audience, workload hoặc transaction nào? |
-| Lifecycle | Enrollment, rotation, recovery và revocation có khả thi không? |
-| Availability | Có phụ thuộc thiết bị, mạng, IdP hoặc nhà cung cấp duy nhất không? |
-| Usability/accessibility | Người dùng có thể sử dụng và khôi phục an toàn không? |
-| Scalability | Có thể quản lý ở quy mô user, service và tenant không? |
-| Auditability | Có thể chứng minh ai dùng credential nào, khi nào và theo policy nào không? |
-| Blast radius | Nếu credential bị lộ, phạm vi ảnh hưởng lớn đến đâu? |
-| Operational cost | Đội ngũ có vận hành PKI, device fleet, key rotation và incident response được không? |
+| Assurance | Does the credential meet the trust level required for the principal/action? |
+| Phishing resistance | Can the proof be relayed from a spoofed domain? |
+| Replay resistance | Can an old proof/challenge be reused? |
+| Key protection | Where is the private/shared secret stored; can it be exported/copied? |
+| Binding | Which origin, RP ID, audience, workload, or transaction is the credential bound to? |
+| Lifecycle | Are enrollment, rotation, recovery, and revocation feasible? |
+| Availability | Does it depend on a single device, network, IdP, or provider? |
+| Usability/accessibility | Can users use and recover it safely? |
+| Scalability | Can it be managed at user, service, and tenant scale? |
+| Auditability | Can you prove who used which credential, when, and under what policy? |
+| Blast radius | If the credential leaks, how large is the impact? |
+| Operational cost | Can the team operate PKI, device fleet, key rotation, and incident response? |
 
-### 4.1. Ma trận so sánh credential
+### 4.1. Credential Comparison Matrix
 
-| Credential/phương thức | Phù hợp thường gặp | Điểm mạnh | Giới hạn/rủi ro |
+| Credential/Method | Common Fit | Strengths | Limits/Risks |
 | --- | --- | --- | --- |
-| Password | Human login, tương thích rộng | Dễ triển khai, dễ thay | Phishing, reuse, stuffing, cần KDF và rate limit |
-| TOTP | MFA chuyển tiếp hoặc môi trường chưa hỗ trợ passkey | Offline, phổ biến | OTP có thể bị phishing/relay; seed cần bảo vệ |
-| Push MFA | User login nếu có number matching và context | UX thuận tiện | Fatigue, thiết bị/push channel bị chiếm |
-| Passkey/WebAuthn | Human login, admin và thao tác rủi ro cao | Origin binding, chống phishing tốt | Enrollment/recovery và đồng bộ thiết bị cần policy |
-| Hardware security key | Admin/operator và user rủi ro cao | Private key được bảo vệ trong thiết bị | Cần quản lý mất thiết bị và spare key |
-| Client certificate/mTLS | Partner và service-to-service | Xác thực mật mã, có thể mutual | PKI, key custody, rotation/revocation |
-| API key | Tích hợp legacy hoặc partner có giới hạn | Đơn giản, dễ phân quyền theo client | Bearer secret dài hạn, dễ lộ/copy |
-| Managed identity | Workload trong cloud hỗ trợ | Giảm secret tĩnh, cấp credential ngắn hạn | Gắn với cloud trust/config và quyền runtime |
-| Workload federation/OIDC | CI/CD và workload ngoài cloud | Credential ngắn hạn, không cần secret dài hạn | Trust condition phải giới hạn repo/branch/environment |
+| Password | Human login, broad compatibility | Easy to deploy, easy to change | Phishing, reuse, stuffing; needs KDF and rate limit |
+| TOTP | Transitional MFA or environments lacking passkey support | Offline, widespread | OTP can be phished/relayed; seed needs protection |
+| Push MFA | User login if number matching and context exist | Convenient UX | Fatigue, device/push channel compromise |
+| Passkey/WebAuthn | Human login, admins, and high-risk operations | Origin binding, strong phishing resistance | Enrollment/recovery and device sync need policy |
+| Hardware security key | Admins/operators and high-risk users | Private key protected inside device | Requires managing lost devices and spare keys |
+| Client certificate/mTLS | Partners and service-to-service | Cryptographic auth, can be mutual | PKI, key custody, rotation/revocation |
+| API key | Legacy or scope-limited partner integrations | Simple, easy per-client scoping | Long-lived bearer secret, easy to leak/copy |
+| Managed identity | Supported cloud workloads | Reduces static secrets, issues short-lived credentials | Tied to cloud trust/config and runtime permissions |
+| Workload federation/OIDC | CI/CD and external workloads | Short-lived credentials, no long-lived secrets needed | Trust conditions must constrain repo/branch/environment |
 
-### 4.2. Không cộng điểm máy móc
+### 4.2. Do Not Score Mechanically
 
-Một bảng điểm giúp so sánh nhưng không thay thế threat model. Ví dụ, API key có thể chấp nhận cho một webhook partner chỉ có quyền ghi trạng thái trong một tenant, nhưng không phù hợp cho Payment Service có quyền tài chính rộng. Passkey có thể rất phù hợp cho admin, nhưng không phải credential tương tác dành cho một worker không có người dùng. Hãy nêu điều kiện và giới hạn thay vì tuyên bố một phương thức luôn tốt nhất.
+A scorecard aids comparison but does not replace a threat model. For instance, an API key may be acceptable for a partner webhook permitted only to write status within one tenant, yet unsuitable for Payment Service holding broad financial authority. Passkeys suit admins well, yet are not interactive credentials for headless workers. State conditions and limits rather than declaring one method universally best.
 
-## 5. Bước 3 — Chọn credential cho từng principal
+## 5. Step 3 — Choose Credentials per Principal
 
-### 5.1. Customer user
+### 5.1. Customer User
 
-**Lựa chọn đề xuất:** passkey làm phương thức ưu tiên; TOTP được giữ như phương án MFA chuyển tiếp hoặc fallback có kiểm soát; password chỉ được duy trì nếu cần tương thích và phải đi cùng bảo vệ chống stuffing.
+**Recommended choice:** passkey as the preferred method; TOTP retained as transitional MFA or controlled fallback; password kept only if compatibility requires and accompanied by stuffing protections.
 
-Lý do:
+Rationale:
 
-- Browser/mobile là môi trường không tin cậy và có nguy cơ phishing.
-- Passkey ràng buộc proof với origin/RP ID, giảm nguy cơ credential bị nhập vào domain giả.
-- TOTP tăng bảo vệ so với password-only nhưng vẫn có thể bị relay.
-- Recovery phải được thiết kế đủ mạnh để không biến email đơn thuần thành đường vòng.
+- Browser/mobile is an untrusted environment exposed to phishing.
+- Passkeys bind proof to origin/RP ID, reducing the risk of credentials being entered on fake domains.
+- TOTP improves protection over password-only but can still be relayed.
+- Recovery must be designed strongly enough not to turn plain email into a bypass.
 
-Control đi kèm:
+Accompanying controls:
 
-- Enrollment passkey sau khi xác minh session hiện tại và step-up phù hợp.
-- Challenge ngẫu nhiên, one-time, có expiry và kiểm tra origin/RP ID.
-- Password KDF, breached-password screening và rate limit nếu vẫn hỗ trợ password.
-- Session idle/absolute lifetime, revoke và step-up cho export/thao tác nhạy cảm.
-- Thông báo khi authenticator hoặc recovery method thay đổi.
+- Passkey enrollment after verifying current session and appropriate step-up.
+- Random, one-time, expiring challenges with origin/RP ID verification.
+- Password KDF, breached-password screening, and rate limiting if passwords remain supported.
+- Session idle/absolute lifetime, revoke, and step-up for exports/sensitive actions.
+- Notifications when authenticators or recovery methods change.
 
-### 5.2. Tenant admin
+### 5.2. Tenant Admin
 
-**Lựa chọn đề xuất:** passkey hoặc hardware security key chống phishing là bắt buộc theo policy; TOTP chỉ là fallback có điều kiện, giới hạn quyền và thời hạn.
+**Recommended choice:** phishing-resistant passkey or hardware security key mandatory by policy; TOTP only as a conditional fallback with restricted privileges and time limit.
 
-Lý do:
+Rationale:
 
-- Admin có thể thay đổi role, mời user và cấu hình integration.
-- Một tài khoản admin bị chiếm có thể mở rộng ảnh hưởng trong tenant.
-- Phishing resistance có giá trị cao hơn tiện lợi của OTP.
+- Admins can alter roles, invite users, and configure integrations.
+- One compromised admin account can expand blast radius within the tenant.
+- Phishing resistance outweighs OTP convenience.
 
-Control đi kèm:
+Accompanying controls:
 
-- Re-authentication trước add/remove authenticator và thay đổi role.
-- Session freshness ngắn hơn user thường cho hành động quản trị.
-- Audit mọi role assignment, recovery override và policy change.
-- Không cho phép admin tự miễn MFA cho chính mình mà không có approval.
+- Re-authentication before adding/removing authenticators and changing roles.
+- Shorter session freshness than regular users for admin actions.
+- Audit all role assignments, recovery overrides, and policy changes.
+- Do not let admins exempt themselves from MFA without approval.
 
-### 5.3. Platform operator
+### 5.3. Platform Operator
 
-**Lựa chọn đề xuất:** hardware-backed passkey/security key, privileged access workflow và tài khoản quản trị tách biệt.
+**Recommended choice:** hardware-backed passkey/security key, privileged access workflow, and separate administrative account.
 
-Lý do:
+Rationale:
 
-- Operator có thể ảnh hưởng nhiều tenant và control plane.
-- Password/TOTP fallback có thể làm giảm assurance của toàn bộ flow.
-- Cần tách tài khoản công việc thường khỏi tài khoản có quyền cao.
+- Operators can impact multiple tenants and the control plane.
+- Password/TOTP fallback could degrade assurance of the entire flow.
+- Regular work accounts must be separated from high-privilege accounts.
 
-Control đi kèm:
+Accompanying controls:
 
-- Phishing-resistant MFA bắt buộc.
-- Just-in-time elevation, approval và thời hạn quyền ngắn.
-- Managed workstation/device posture theo risk policy.
-- Break-glass account riêng, giám sát và rotation sau sử dụng.
-- Session recording/audit cho thao tác đặc quyền theo chính sách.
+- Mandatory phishing-resistant MFA.
+- Just-in-time elevation, approval, and short permission duration.
+- Managed workstation/device posture per risk policy.
+- Dedicated break-glass accounts, monitored and rotated after use.
+- Session recording/audit for privileged operations per policy.
 
-### 5.4. External partner client
+### 5.4. External Partner Client
 
-**Lựa chọn đề xuất:** ưu tiên mTLS client certificate hoặc OAuth client authentication với private key; API key chỉ dùng khi đối tác chưa hỗ trợ phương thức mạnh hơn và scope được giới hạn.
+**Recommended choice:** prefer mTLS client certificates or OAuth client authentication with private keys; use API keys only when the partner does not yet support stronger methods and scope is restricted.
 
-Lý do:
+Rationale:
 
-- Không có human interaction ở mỗi request.
-- Partner cần xác thực hệ thống gọi API.
-- Credential phải có owner, expiry, rotation và audit.
+- No human interaction per request.
+- Partners must authenticate the system calling the API.
+- Credentials must have owners, expiry, rotation, and audit.
 
-Control đi kèm:
+Accompanying controls:
 
-- Credential riêng theo partner/environment, không dùng chung.
-- Audience/resource và scope theo API operation.
-- Rate limit, request signing hoặc sender constraint khi threat model yêu cầu.
-- Certificate/key rotation có overlap ngắn, deadline và verification.
-- Revoke partner credential khi hợp đồng hoặc quyền truy cập kết thúc.
+- Dedicated credentials per partner/environment, never shared.
+- Audience/resource and scope per API operation.
+- Rate limits, request signing, or sender constraints when the threat model demands.
+- Certificate/key rotation with short overlap, deadlines, and verification.
+- Revoke partner credentials when contracts or access end.
 
-### 5.5. Order và Payment workload
+### 5.5. Order and Payment Workloads
 
-**Lựa chọn đề xuất:** cloud managed identity hoặc workload federation cấp token ngắn hạn; mTLS/workload certificate cho xác thực service-to-service theo kiến trúc.
+**Recommended choice:** cloud managed identity or workload federation issuing short-lived tokens; mTLS/workload certificates for service-to-service authentication per architecture.
 
-Lý do:
+Rationale:
 
-- Workload không phải human user và không nên dùng password/MFA tương tác.
-- Secret tĩnh trong environment dễ bị copy từ runtime, log hoặc image.
-- Identity ngắn hạn giảm cửa sổ lạm dụng và giúp audit theo workload.
+- Workloads are not human users and should not use interactive password/MFA.
+- Static secrets in environment variables are easily copied from runtimes, logs, or images.
+- Short-lived identities shrink the abuse window and support per-workload auditing.
 
-Control đi kèm:
+Accompanying controls:
 
-- Mỗi service có workload identity riêng.
-- Payment chỉ nhận token có audience Payment API và scope cần thiết.
-- Order xác thực workload caller bằng mTLS/identity assertion.
-- Authorization kiểm tra user subject nếu request thực hiện thay mặt user.
-- Không dùng quyền của Order Service để bỏ qua quyền của user; chống confused deputy.
+- Each service has its own workload identity.
+- Payment accepts only tokens with Payment API audience and required scopes.
+- Order authenticates caller workloads via mTLS/identity assertions.
+- Authorization checks user subject if the request executes on behalf of a user.
+- Do not use Order Service's privileges to bypass user permissions; prevent confused deputy.
 
-### 5.6. Reporting worker
+### 5.6. Reporting Worker
 
-**Lựa chọn đề xuất:** workload identity riêng cộng task authorization/reference. Không lưu bearer token người dùng dài hạn trong queue.
+**Recommended choice:** dedicated workload identity plus task authorization/reference. Do not store long-lived user bearer tokens in queues.
 
-Lý do:
+Rationale:
 
-- Job có thể chạy sau khi user session hết hạn.
-- Message có thể retry hoặc replay.
-- Worker cần chứng minh workload identity và kiểm tra task đã được authorize.
+- Jobs may run after user sessions expire.
+- Messages may be retried or replayed.
+- Workers must prove workload identity and verify the task was authorized.
 
-Control đi kèm:
+Accompanying controls:
 
-- Message envelope chỉ mang subject reference, tenant, purpose và authorization reference.
-- Consumer xác thực producer/broker và worker identity.
-- Quy định rõ authorize-at-enqueue hay authorize-at-consume.
-- Idempotency và one-time task capability nếu cần.
+- Message envelope carries only subject reference, tenant, purpose, and authorization reference.
+- Consumer authenticates producer/broker and worker identity.
+- Explicitly define authorize-at-enqueue vs authorize-at-consume.
+- Idempotency and one-time task capabilities if needed.
 
-### 5.7. CI/CD workload
+### 5.7. CI/CD Workload
 
-**Lựa chọn đề xuất:** OIDC workload federation với trust condition ràng buộc repository, workflow, branch/tag và environment; không giữ cloud client secret dài hạn trong pipeline.
+**Recommended choice:** OIDC workload federation with trust conditions binding repository, workflow, branch/tag, and environment; do not hold long-lived cloud client secrets in pipelines.
 
-Lý do:
+Rationale:
 
-- CI runner có thể ephemeral và nằm ngoài cloud runtime.
-- Identity provider có thể phát credential ngắn hạn dựa trên assertion từ pipeline.
-- Trust condition giới hạn pipeline nào được deploy production.
+- CI runners may be ephemeral and outside the cloud runtime.
+- The identity provider can issue short-lived credentials based on pipeline assertions.
+- Trust conditions limit which pipelines can deploy to production.
 
-Control đi kèm:
+Accompanying controls:
 
-- Subject/audience allowlist cụ thể.
-- Approval cho production environment.
-- Không tin branch hoặc repository do workflow input tự khai.
-- Audit artifact digest, workflow run và principal đã phát hành token.
-- Revoke federation trust khi repo/runner bị compromise.
+- Specific subject/audience allowlists.
+- Approval for production environments.
+- Do not trust branch or repository self-reported via workflow inputs.
+- Audit artifact digests, workflow runs, and token-issuing principals.
+- Revoke federation trust if a repo/runner is compromised.
 
-## 6. Bước 4 — Quyết định theo use case, không chỉ theo principal
+## 6. Step 4 — Decide by Use Case, Not Just by Principal
 
-Cùng một user có thể cần assurance khác nhau cho từng hành động:
+The same user may need different assurance for different actions:
 
-| Hành động | Credential/session yêu cầu | Vì sao |
+| Action | Required Credential/Session | Why |
 | --- | --- | --- |
-| Đăng nhập và xem dashboard | Passkey hoặc password + MFA theo policy | Xác minh account với mức rủi ro cơ bản |
-| Xem dữ liệu tenant | Session hợp lệ và authorization tenant-aware | Ngăn truy cập chéo tenant |
-| Export dữ liệu lớn | Step-up gần thời điểm export | Giảm nguy cơ session cũ bị lạm dụng |
-| Thêm passkey mới | Re-authentication mạnh | Ngăn attacker gắn credential của họ |
-| Đổi email recovery | Step-up, notification và hold theo risk | Ngăn chiếm đường recovery |
-| Thêm người thụ hưởng | Step-up và transaction confirmation | Gắn proof với thay đổi tài chính |
-| Thay role admin | Phishing-resistant re-authentication và approval | Tác động quyền lớn |
-| Order gọi Payment | Workload identity + token audience/scope riêng | Xác thực caller và giới hạn quyền downstream |
-| CI deploy production | Federated workload credential + environment approval | Ràng buộc identity với pipeline được phép |
+| Sign in and view dashboard | Passkey or password + MFA per policy | Verify account at baseline risk |
+| View tenant data | Valid session and tenant-aware authorization | Prevent cross-tenant access |
+| Large data export | Recent step-up near export time | Reduce risk of stolen old sessions being abused |
+| Add new passkey | Strong re-authentication | Prevent attacker from attaching their credential |
+| Change recovery email | Step-up, notification, and risk-based hold | Prevent hijacking the recovery path |
+| Add beneficiary | Step-up and transaction confirmation | Bind proof to financial change |
+| Change admin role | Phishing-resistant re-authentication and approval | High permission impact |
+| Order calls Payment | Workload identity + dedicated token audience/scope | Authenticate caller and limit downstream permissions |
+| CI deploys production | Federated workload credential + environment approval | Bind identity to authorized pipeline |
 
-Một credential mạnh không tự cấp authorization. Payment Service vẫn cần kiểm tra subject, actor, tenant, order ownership và scope. Passkey xác minh người dùng; policy quyết định người dùng có quyền thanh toán đơn hàng đó hay không.
+A strong credential does not automatically grant authorization. Payment Service must still check subject, actor, tenant, order ownership, and scope. Passkeys verify the user; policy decides whether that user is allowed to pay for that order.
 
-## 7. Bước 5 — Thiết kế credential lifecycle
+## 7. Step 5 — Design the Credential Lifecycle
 
-Credential phù hợp phải có lifecycle có thể vận hành:
+A suitable credential must have an operational lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> ISSUED: policy và identity proof hợp lệ
-    ISSUED --> ACTIVE: enrollment/verification hoàn tất
-    ACTIVE --> ROTATION_PENDING: sắp hết hạn hoặc thay key
-    ROTATION_PENDING --> ACTIVE: credential mới được xác minh
-    ACTIVE --> SUSPENDED: nghi compromise hoặc risk
-    SUSPENDED --> REVOKED: xác nhận cần thu hồi
-    ACTIVE --> REVOKED: hết quyền / incident / offboarding
+    REQUESTED --> ISSUED: valid policy and identity proof
+    ISSUED --> ACTIVE: enrollment/verification complete
+    ACTIVE --> ROTATION_PENDING: nearing expiry or key replacement
+    ROTATION_PENDING --> ACTIVE: new credential verified
+    ACTIVE --> SUSPENDED: suspected compromise or risk
+    SUSPENDED --> REVOKED: revocation confirmed
+    ACTIVE --> REVOKED: access ended / incident / offboarding
     REVOKED --> [*]
 ~~~
 
-### 7.1. Enrollment/issuance
+### 7.1. Enrollment/Issuance
 
-- Xác minh principal và quyền yêu cầu credential.
-- Chọn issuer/authority tin cậy.
-- Ràng buộc credential với subject, purpose, audience hoặc workload.
-- Lưu metadata/reference an toàn; private/shared secret được bảo vệ.
-- Xác minh proof-of-possession trước khi đánh dấu active.
-- Ghi audit về actor, policy version và credential reference.
+- Verify principal and authority to request the credential.
+- Select a trusted issuer/authority.
+- Bind credential to subject, purpose, audience, or workload.
+- Store metadata/references securely; private/shared secrets are protected.
+- Verify proof-of-possession before marking active.
+- Record audit covering actor, policy version, and credential reference.
 
-### 7.2. Rotation/replacement
+### 7.2. Rotation/Replacement
 
-- Tạo key/credential mới bằng entropy và thuật toán phù hợp.
-- Phát hành qua authority được kiểm soát.
-- Cập nhật consumer theo rollout.
-- Giới hạn thời gian overlap.
-- Theo dõi request dùng credential cũ.
-- Revoke credential cũ và xác minh validator từ chối.
+- Generate new keys/credentials with suitable entropy and algorithms.
+- Issue through controlled authorities.
+- Update consumers in a rollout.
+- Limit overlap windows.
+- Monitor requests using old credentials.
+- Revoke old credentials and verify validators reject them.
 
 ### 7.3. Revocation
 
-Revoke phải được lan tới mọi điểm chấp nhận credential: IdP, gateway, API, service mesh, cache và downstream. Với JWT tự xác minh, issuer đánh dấu revoked không tự làm chữ ký mất hiệu lực; cần TTL ngắn, introspection, denylist, session epoch hoặc cơ chế khác theo SLA.
+Revocation must propagate to every point accepting credentials: IdP, gateway, API, service mesh, caches, and downstream services. For self-verifying JWTs, marking revoked at the issuer does not invalidate signatures automatically; short TTLs, introspection, denylists, session epochs, or other mechanisms are needed per SLA.
 
 ### 7.4. Recovery
 
-Recovery không được yếu hơn login hoặc enrollment. Hãy xác định proof độc lập, support approval, delay, notification, session revoke và giới hạn quyền recovery session. Không dùng email/phone đang nghi bị chiếm làm bằng chứng duy nhất.
+Recovery must not be weaker than login or enrollment. Define independent proof, support approvals, delays, notifications, session revocation, and capability limits on recovery sessions. Do not use a potentially compromised email/phone as sole proof.
 
-### 7.5. Decommission
+### 7.5. Decommissioning
 
-Khi user nghỉ việc, partner hết hợp đồng hoặc workload bị xóa:
+When a user leaves, a partner contract ends, or a workload is deleted:
 
-- Revoke credential, token family, certificate và delegated grant.
-- Xóa role binding và federation trust không còn cần.
-- Kiểm tra bản sao trong CI, secret manager, image, backup và config.
-- Giữ audit tombstone theo retention policy.
-- Xác minh không còn request được chấp nhận từ credential cũ.
+- Revoke credentials, token families, certificates, and delegated grants.
+- Remove unneeded role bindings and federation trusts.
+- Check for copies in CI, secret managers, images, backups, and configs.
+- Retain audit tombstones per retention policy.
+- Verify no requests are accepted from old credentials.
 
-## 8. Bước 6 — Thiết kế session, token và delegation
+## 8. Step 6 — Design Sessions, Tokens, and Delegation
 
-Human authentication và workload authentication thường dẫn tới token/session khác nhau:
+Human authentication and workload authentication typically lead to different tokens/sessions:
 
-| Luồng | Credential đầu vào | Kết quả | Ràng buộc |
+| Flow | Input Credential | Output | Constraints |
 | --- | --- | --- | --- |
-| Human login | Passkey hoặc password + MFA | Browser session/access token | Principal, tenant, auth time, assurance |
-| Admin action | Session + step-up proof | Session context được nâng assurance có thời hạn | Action, freshness, policy version |
-| Partner API | Client certificate/private key | Client access token hoặc mTLS-authenticated request | Client, audience, scope |
-| Service-to-service | Workload identity | Token ngắn hạn hoặc mTLS identity | Workload subject, audience, scope |
+| Human login | Passkey or password + MFA | Browser session/access token | Principal, tenant, auth time, assurance |
+| Admin action | Session + step-up proof | Time-limited elevated assurance session context | Action, freshness, policy version |
+| Partner API | Client certificate/private key | Client access token or mTLS-authenticated request | Client, audience, scope |
+| Service-to-service | Workload identity | Short-lived token or mTLS identity | Workload subject, audience, scope |
 | User-delegated call | User context + workload actor | Token exchange/OBO result | Subject, actor, audience, scope |
 | Async job | Authorized task reference + worker identity | Task-scoped execution | Purpose, tenant, idempotency |
 
-### 8.1. Audience và scope
+### 8.1. Audience and Scope
 
-Token dành cho Order API không tự động được Payment API chấp nhận. Nếu Order cần gọi Payment, dùng token exchange hoặc flow delegation được issuer hỗ trợ để lấy token audience Payment với scope tối thiểu. Payment phải xác minh issuer, audience, expiry, scope, subject/actor và tenant.
+Tokens for Order API are not automatically accepted by Payment API. If Order must call Payment, use token exchange or an issuer-supported delegation flow to obtain a token with Payment audience and minimal scope. Payment must verify issuer, audience, expiry, scope, subject/actor, and tenant.
 
-### 8.2. Không truyền bearer token qua mọi hop
+### 8.2. Do Not Forward Bearer Tokens Across Every Hop
 
-Không forward token chỉ vì nó có sẵn. Không đặt token trong URL, log hoặc message queue. Cache token phải phân biệt issuer, subject, actor, audience, scope và tenant. Refresh token không được chia sẻ giữa các service như một secret chung.
+Do not forward a token simply because it is available. Do not put tokens in URLs, logs, or message queues. Token caches must key on issuer, subject, actor, audience, scope, and tenant. Refresh tokens must not be shared across services as a common secret.
 
-### 8.3. Authorization vẫn là bước riêng
+### 8.3. Authorization Remains a Separate Step
 
-Authentication chứng minh principal kiểm soát credential. Authorization kiểm tra quyền đối với resource/action. Không tin role hoặc tenant do client tự gửi; lấy từ policy/data đã xác minh và kiểm tra tại resource server.
+Authentication proves the principal controls the credential. Authorization checks permissions against resources/actions. Do not trust client-supplied roles or tenants; derive them from verified policy/data and enforce at the resource server.
 
-## 9. Bước 7 — Ma trận quyết định tổng hợp
+## 9. Step 7 — Consolidated Decision Matrix
 
-Ma trận dưới đây là đề xuất cho An Tâm Cloud. Khi hoàn thành bài, hãy sửa các ô nếu threat model hoặc constraint của tổ chức giả định khác.
+The matrix below is proposed for An Tam Cloud. When completing the exercise, adjust cells if hypothetical organizational threat models or constraints differ.
 
-| Principal | Credential chính | Dự phòng/fallback | Token/session | Control bắt buộc |
+| Principal | Primary Credential | Backup/Fallback | Token/Session | Mandatory Controls |
 | --- | --- | --- | --- | --- |
-| Customer user | Passkey | TOTP hoặc password + MFA theo policy | Session có idle/absolute lifetime | Recovery an toàn, rate limit, tenant authorization |
-| Tenant admin | Passkey/security key chống phishing | Fallback giới hạn, có approval | Session freshness ngắn cho admin action | Step-up, audit, notification |
-| Platform operator | Hardware-backed security key/passkey | Break-glass được kiểm soát | Privileged session/JIT | PAM, approval, device posture, audit |
-| Partner client | mTLS certificate/private key | API key per-client nếu tạm thời cần | Client token audience/scope hẹp | Rotation, owner, rate limit, revoke |
-| Order workload | Managed identity/workload federation | Không dùng shared static secret | Short-lived token cho Order API | Workload identity riêng, mTLS nếu cần |
-| Payment workload | Managed identity/workload federation | Emergency credential có thời hạn | Token audience Payment API | Scope tối thiểu, subject/actor check |
-| Reporting worker | Workload identity + task reference | Task capability giới hạn | Task-scoped execution | Queue ACL, idempotency, tenant isolation |
-| CI/CD workload | OIDC federation | Emergency deploy path có dual control | Short-lived deployment token | Repo/branch/environment binding, approval |
+| Customer user | Passkey | TOTP or password + MFA per policy | Session with idle/absolute lifetime | Secure recovery, rate limit, tenant authorization |
+| Tenant admin | Phishing-resistant passkey/security key | Restricted fallback with approval | Short session freshness for admin actions | Step-up, audit, notification |
+| Platform operator | Hardware-backed security key/passkey | Controlled break-glass | Privileged session/JIT | PAM, approval, device posture, audit |
+| Partner client | mTLS certificate/private key | Per-client API key if temporarily needed | Narrow audience/scope client token | Rotation, owner, rate limit, revoke |
+| Order workload | Managed identity/workload federation | No shared static secrets | Short-lived token for Order API | Dedicated workload identity, mTLS if needed |
+| Payment workload | Managed identity/workload federation | Time-limited emergency credential | Payment API audience token | Least-privilege scope, subject/actor checks |
+| Reporting worker | Workload identity + task reference | Limited task capability | Task-scoped execution | Queue ACL, idempotency, tenant isolation |
+| CI/CD workload | OIDC federation | Dual-control emergency deploy path | Short-lived deployment token | Repo/branch/environment binding, approval |
 
-### 9.1. Quy tắc loại bỏ
+### 9.1. Elimination Rules
 
-Loại phương án nếu:
+Eliminate an option if:
 
-- Không chứng minh được principal hoặc workload nào sở hữu credential.
-- Secret không có nơi lưu và rotation được kiểm soát.
-- Credential không thể revoke trong thời gian yêu cầu.
-- Token không giới hạn audience/scope khi đi qua nhiều resource.
-- Recovery yếu hơn mức assurance cần đạt.
-- Phương thức không chống được threat bắt buộc trong policy.
-- Không thể thu thập bằng chứng mà không lưu secret.
+- You cannot prove which principal or workload owns the credential.
+- Secrets lack controlled storage and rotation.
+- Credentials cannot be revoked within the required timeframe.
+- Tokens fail to restrict audience/scope across multiple resources.
+- Recovery is weaker than the required assurance level.
+- The method fails to defend against threats mandated by policy.
+- Evidence cannot be collected without logging secrets.
 
-## 10. Bước 8 — Ví dụ ra quyết định chi tiết
+## 10. Step 8 — Detailed Decision Examples
 
-### Tình huống A: user chỉ có password
+### Scenario A: Password-Only User
 
-**Bối cảnh:** Customer user cần đăng nhập từ browser cá nhân; password có thể bị reuse.
+**Context:** Customer user needs to sign in from a personal browser; passwords may be reused.
 
-**Quyết định:** Yêu cầu MFA; khuyến nghị passkey, giữ TOTP trong giai đoạn chuyển đổi. Nếu vẫn hỗ trợ password-only do constraint, giới hạn quyền và yêu cầu enrollment trước khi truy cập dữ liệu nhạy cảm.
+**Decision:** Require MFA; recommend passkey, keeping TOTP during transition. If password-only must still be supported due to constraints, limit permissions and require enrollment before accessing sensitive data.
 
-**Rủi ro còn lại:** TOTP phishing/relay, recovery abuse, malware lấy session cookie.
+**Residual risks:** TOTP phishing/relay, recovery abuse, malware stealing session cookies.
 
-**Bằng chứng:** MFA policy, enrollment report, test password-only không tạo full session, audit và alert.
+**Evidence:** MFA policy, enrollment report, tests showing password-only does not create a full session, audits, and alerts.
 
-### Tình huống B: tenant admin đổi role
+### Scenario B: Tenant Admin Changes Roles
 
-**Bối cảnh:** Admin có session từ sáng và muốn cấp quyền quản trị cho nhân viên mới.
+**Context:** Admin has a session from the morning and wants to grant admin permissions to a new employee.
 
-**Quyết định:** Re-authentication phishing-resistant trong freshness window, kiểm tra quyền hiện tại, approval nếu policy yêu cầu và audit.
+**Decision:** Phishing-resistant re-authentication within freshness window, check current permissions, approval if policy requires, and audit.
 
-**Rủi ro còn lại:** Endpoint role assignment có thể bị gọi trực tiếp hoặc tenant context bị giả mạo.
+**Residual risks:** Role assignment endpoint could be called directly or tenant context spoofed.
 
-**Bằng chứng:** API test sai audience/tenant, step-up expiry test, audit actor/resource và authorization denial.
+**Evidence:** API tests with wrong audience/tenant, step-up expiry tests, actor/resource audit, and authorization denials.
 
-### Tình huống C: partner webhook
+### Scenario C: Partner Webhook
 
-**Bối cảnh:** Đối tác gửi trạng thái đơn hàng theo hợp đồng.
+**Context:** Partner sends order status updates under contract.
 
-**Quyết định:** mTLS client certificate hoặc signed request theo profile; credential riêng cho partner và environment. API key chỉ là phương án chuyển tiếp có scope hẹp.
+**Decision:** mTLS client certificate or profile-based signed requests; dedicated credentials per partner and environment. API keys only as a narrowly scoped transitional option.
 
-**Rủi ro còn lại:** Private key bị copy, partner bị compromise, certificate revocation cache trễ.
+**Residual risks:** Private key copied, partner compromised, delayed certificate revocation cache.
 
-**Bằng chứng:** Certificate inventory, SAN/issuer validation, rotation drill, revoked cert negative test và request audit.
+**Evidence:** Certificate inventory, SAN/issuer validation, rotation drill, revoked cert negative test, and request audit.
 
-### Tình huống D: Payment Service gọi từ Order Service
+### Scenario D: Payment Service Called from Order Service
 
-**Bối cảnh:** Order Service tạo payment intent thay mặt user.
+**Context:** Order Service creates a payment intent on behalf of a user.
 
-**Quyết định:** Xác thực workload Order bằng managed identity/mTLS; dùng token exchange/OBO cho user delegation nếu Payment cần quyền user. Token có audience Payment API và scope payment intent tối thiểu.
+**Decision:** Authenticate Order workload via managed identity/mTLS; use token exchange/OBO for user delegation if Payment needs user authority. Token has Payment API audience and minimal payment intent scope.
 
-**Rủi ro còn lại:** Confused deputy nếu Payment chỉ tin role của Order mà bỏ qua user authorization.
+**Residual risks:** Confused deputy if Payment blindly trusts Order's role and skips user authorization.
 
-**Bằng chứng:** Wrong audience test, actor/subject audit, tenant isolation, scope downscoping và workload identity verification.
+**Evidence:** Wrong audience test, actor/subject audit, tenant isolation, scope downscoping, and workload identity verification.
 
-### Tình huống E: CI/CD deploy production
+### Scenario E: CI/CD Production Deployment
 
-**Bối cảnh:** Pipeline build và deploy từ repository.
+**Context:** Pipeline builds and deploys from repository.
 
-**Quyết định:** OIDC federation với subject/audience condition ràng buộc repo, workflow, branch/tag và protected environment. Không lưu client secret dài hạn.
+**Decision:** OIDC federation with subject/audience conditions binding repo, workflow, branch/tag, and protected environment. Store no long-lived client secrets.
 
-**Rủi ro còn lại:** Pipeline hoặc dependency bị compromise, approval bị bypass, trust condition quá rộng.
+**Residual risks:** Compromised pipeline or dependency, bypassed approvals, overly broad trust conditions.
 
-**Bằng chứng:** Token exchange từ branch không được phép bị từ chối; production environment yêu cầu approval; audit gắn workflow run và artifact digest.
+**Evidence:** Token exchange from unauthorized branch denied; production environment requires approval; audit ties workflow run and artifact digest.
 
-## 11. Bước 9 — Test plan chứng minh credential được chọn đúng
+## 11. Step 9 — Test Plan Proving the Chosen Credentials Work Correctly
 
-Một quyết định credential chỉ hoàn chỉnh khi có test. Hãy kiểm tra cả positive, negative, lifecycle và abuse.
+A credential decision is complete only when tested. Cover positive, negative, lifecycle, and abuse cases.
 
-| Nhóm | Test | Kết quả mong đợi |
+| Group | Test | Expected Result |
 | --- | --- | --- |
-| Password | Sai password, unknown user, verifier hỏng | Không tạo full session; public error không enumerate |
-| MFA | OTP sai, hết hạn, replay | Từ chối; challenge consume tối đa một lần |
-| Passkey | Origin/RP ID/challenge/signature sai | Assertion bị từ chối |
-| Enrollment | Thêm authenticator khi session cũ/weak | Yêu cầu re-authentication theo policy |
-| Recovery | Mất mọi factor, email nghi compromise | Không dùng email đó làm proof duy nhất |
-| Session | Session revoked hoặc quá freshness | Protected action bị từ chối/step-up |
-| Token | Sai issuer/audience/scope/expiry | Resource server từ chối |
-| Delegation | Workload hợp lệ nhưng user thiếu quyền | Payment authorization từ chối |
-| Certificate | Expired/revoked/wrong SAN | mTLS/client authentication thất bại |
-| API key | Key cũ sau rotation | Key cũ bị từ chối sau deadline |
-| Workload | CI branch không allowlist | Không cấp deployment token |
-| Async | Message replay hoặc consumer retry | Idempotency ngăn side effect lặp |
-| Revocation | Validator cache stale | Propagation test phát hiện; không đánh dấu complete trước SLA |
-| Privacy | Log/trace chứa secret marker | Redaction test phải pass |
-| Resilience | IdP/KMS/replay store timeout | Không fail-open ngoài policy |
+| Password | Wrong password, unknown user, corrupted verifier | No full session created; public error does not enumerate |
+| MFA | Wrong, expired, replayed OTP | Denied; challenge consumed at most once |
+| Passkey | Wrong origin/RP ID/challenge/signature | Assertion rejected |
+| Enrollment | Add authenticator with old/weak session | Re-authentication required per policy |
+| Recovery | Lost all factors, email suspected compromised | That email not used as sole proof |
+| Session | Revoked or stale session | Protected action denied/step-up requested |
+| Token | Wrong issuer/audience/scope/expiry | Resource server rejects |
+| Delegation | Valid workload but user lacks permission | Payment authorization denies |
+| Certificate | Expired/revoked/wrong SAN | mTLS/client authentication fails |
+| API key | Old key after rotation | Old key rejected after deadline |
+| Workload | Non-allowlisted CI branch | No deployment token issued |
+| Async | Message replay or consumer retry | Idempotency prevents duplicate side effects |
+| Revocation | Stale validator cache | Propagation test catches it; not marked complete before SLA |
+| Privacy | Log/trace contains secret marker | Redaction test must pass |
+| Resilience | IdP/KMS/replay store timeout | Does not fail-open outside policy |
 
-### 11.1. Test oracle
+### 11.1. Test Oracle
 
-Không chỉ kiểm tra HTTP 401/403. Với request bị từ chối, xác minh:
+Do not check only HTTP 401/403. For denied requests, verify:
 
-- Không tạo session/access token/refresh token hoặc grant.
-- Không thay đổi authenticator/recovery mapping.
-- Không gọi downstream operation trái phép.
-- Không có cross-tenant data access.
-- Audit ghi reason category và correlation reference.
-- Không có password, OTP, token, cookie hoặc private key trong log.
+- No session/access token/refresh token or grant is created.
+- No authenticator/recovery mapping is altered.
+- No unauthorized downstream operation is invoked.
+- No cross-tenant data access occurs.
+- Audit records reason category and correlation reference.
+- No passwords, OTPs, tokens, cookies, or private keys appear in logs.
 
-### 11.2. Kiểm thử rotation/revocation
+### 11.2. Rotation/Revocation Testing
 
-1. Phát hành credential test.
-2. Dùng credential để gọi resource hợp lệ.
-3. Revoke credential tại authority.
-4. Đợi propagation theo SLA đã định.
-5. Thử lại tại từng gateway/resource server/worker.
-6. Xác minh mọi validator từ chối credential cũ.
-7. Kiểm tra credential mới hoạt động đúng scope.
+1. Issue test credential.
+2. Use credential to call a valid resource.
+3. Revoke credential at authority.
+4. Wait per defined propagation SLA.
+5. Retry at each gateway/resource server/worker.
+6. Verify every validator rejects the old credential.
+7. Verify the new credential works within the right scope.
 
-## 12. Kế hoạch rollout và vận hành
+## 12. Rollout and Operations Plan
 
-### Giai đoạn 1: inventory và policy
+### Phase 1: Inventory and Policy
 
-- Lập inventory human, partner, service và CI/CD principal.
-- Gắn owner, purpose, scope, expiry và nơi lưu credential.
-- Phân loại action theo rủi ro.
-- Chọn authenticator profile và định nghĩa fallback.
-- Xác định session/revocation SLA và audit evidence.
+- Inventory human, partner, service, and CI/CD principals.
+- Assign owners, purposes, scopes, expiries, and credential storage locations.
+- Classify actions by risk.
+- Select authenticator profiles and define fallbacks.
+- Define session/revocation SLAs and audit evidence.
 
-### Giai đoạn 2: pilot
+### Phase 2: Pilot
 
-- Pilot passkey với nhóm customer user và admin tự nguyện.
-- Enforce phishing-resistant MFA cho operator.
-- Chuyển một partner sang mTLS.
-- Chuyển một workload và một CI pipeline sang short-lived identity.
-- Chạy negative tests, recovery drill và revoke drill.
+- Pilot passkeys with volunteer customer users and admins.
+- Enforce phishing-resistant MFA for operators.
+- Migrate one partner to mTLS.
+- Migrate one workload and one CI pipeline to short-lived identities.
+- Run negative tests, recovery drills, and revoke drills.
 
-### Giai đoạn 3: enforce và migrate
+### Phase 3: Enforce and Migrate
 
-- Bắt buộc policy theo tenant/role/action.
-- Loại bỏ shared API key và secret dài hạn theo lịch.
-- Thu hẹp fallback, ghi exception có expiry.
-- Theo dõi enrollment, login success, recovery volume và support load.
+- Enforce policy by tenant/role/action.
+- Retire shared API keys and long-lived secrets on schedule.
+- Narrow fallbacks, log time-bounded exceptions.
+- Monitor enrollment, login success, recovery volume, and support load.
 
-### Giai đoạn 4: review liên tục
+### Phase 4: Continuous Review
 
-- Review credential owner và scope định kỳ.
-- Kiểm tra certificate/key expiry và rotation.
-- Đo revocation propagation.
-- Diễn tập account takeover, token theft và workload compromise.
-- Review alert false positive/false negative.
-- Cập nhật policy theo incident, threat model và yêu cầu mới.
+- Periodically review credential owners and scopes.
+- Audit certificate/key expiry and rotation.
+- Measure revocation propagation.
+- Drill account takeover, token theft, and workload compromise.
+- Review alert false positives/false negatives.
+- Update policy for new incidents, threat models, and requirements.
 
-## 13. Credential decision record — Mẫu điền
+## 13. Credential Decision Record — Fillable Template
 
-Sử dụng mẫu sau để ghi quyết định cho từng principal/action:
+Use this template to record decisions per principal/action:
 
 ~~~yaml
 decision_id: AUTH-CRED-EXAMPLE
@@ -581,65 +581,65 @@ exceptions:
   approval: none
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema cấu hình để nạp trực tiếp vào hệ thống. Giá trị như policy_defined hoặc defined_by_risk phải được thay bằng thông số đã phê duyệt trước triển khai.
+This is an illustrative structure, not a configuration schema to load directly into a system. Placeholders such as `policy_defined` or `defined_by_risk` must be replaced with approved parameters prior to deployment.
 
-## 14. Các quyết định sai thường gặp
+## 14. Common Wrong Decisions
 
-| Quyết định sai | Hệ quả | Cách sửa |
+| Wrong Decision | Consequence | Fix |
 | --- | --- | --- |
-| Chọn một credential cho mọi principal | Không phù hợp human, admin, partner và workload | Chọn theo principal/action/threat |
-| Coi TOTP là phishing-resistant | Đánh giá assurance quá cao | Ghi rõ OTP có thể bị relay |
-| Dùng API key dài hạn cho mọi service | Secret bị copy, blast radius lớn | Per-workload identity và token ngắn hạn |
-| Chỉ đổi password sau incident | Session/token cũ có thể còn hiệu lực | Revoke session/token/factor liên quan |
-| Recovery chỉ cần email | Attacker chiếm email có thể bypass MFA | Proofing độc lập và controlled recovery |
-| Token dùng chung mọi audience | Confused deputy và token substitution | Token exchange, audience/scope hẹp |
-| Tin header user/role do client gửi | Identity spoofing và privilege escalation | Server-side verified context |
-| Không có owner cho certificate/key | Credential orphaned không được rotate | Inventory, owner và expiry |
-| Allowlist fallback vô thời hạn | Fallback trở thành đường yếu thường trực | Exception có scope, expiry và review |
-| Đánh dấu revoke thành công ngay sau API 200 | Validator có thể vẫn accept credential cũ | Probe từng validator và đo propagation |
+| Pick one credential for all principals | Unsuited for humans, admins, partners, and workloads | Choose by principal/action/threat |
+| Treat TOTP as phishing-resistant | Overestimates assurance | Document that OTP can be relayed |
+| Use long-lived API keys for all services | Secrets copied, huge blast radius | Per-workload identity and short-lived tokens |
+| Only change password after an incident | Old sessions/tokens remain valid | Revoke related sessions/tokens/factors |
+| Recovery via email alone | Attacker owning email bypasses MFA | Independent proofing and controlled recovery |
+| Share tokens across all audiences | Confused deputy and token substitution | Token exchange, narrow audience/scope |
+| Trust client-sent user/role headers | Identity spoofing and privilege escalation | Server-side verified context |
+| No owner for certificates/keys | Orphaned credentials go unrotated | Inventory, owner, and expiry |
+| Indefinite allowlisted fallback | Fallback becomes permanent weak path | Scoped, expiring exceptions with review |
+| Mark revoke complete right after API 200 | Validators may still accept old credentials | Probe each validator and measure propagation |
 
-## 15. Rubric đánh giá kết quả
+## 15. Evaluation Rubric
 
-| Tiêu chí | Đạt | Cần bổ sung |
+| Criterion | Meets Bar | Needs Improvement |
 | --- | --- | --- |
-| Principal và action | Phân biệt human, admin, partner, workload, CI/CD và hành động | Gộp mọi principal thành một nhóm |
-| Threat model | Có phishing, replay, theft, recovery abuse và blast radius | Chỉ liệt kê password sai |
-| Credential selection | Có lý do theo assurance, binding, lifecycle và vận hành | Chọn theo độ phổ biến hoặc tiện lợi |
-| MFA/passkey | Phân biệt OTP với phishing-resistant authenticator | Gọi mọi MFA là chống phishing |
-| Workload identity | Không dùng MFA tương tác/shared password cho service | Dùng chung API key dài hạn |
-| Session/token | Có audience, scope, freshness, revoke và delegation | Chỉ mô tả login |
-| Recovery | Không yếu hơn mức bảo đảm cần khôi phục | Chỉ gửi reset link qua email |
-| Lifecycle | Có owner, expiry, rotation, revoke và decommission | Không có vòng đời |
-| Testing | Kiểm tra response, state, side effect, replay và fail-closed | Chỉ kiểm tra status code |
-| Evidence | Có audit, test report, inventory và revoke proof | Chỉ có screenshot cấu hình |
-| Exceptions | Có owner, approval, expiry và compensating controls | Allowlist không thời hạn |
+| Principals and actions | Distinguishes human, admin, partner, workload, CI/CD, and actions | Lumps all principals into one group |
+| Threat model | Includes phishing, replay, theft, recovery abuse, and blast radius | Lists only wrong password |
+| Credential selection | Justified by assurance, binding, lifecycle, and operations | Chosen by popularity or convenience |
+| MFA/passkey | Distinguishes OTP from phishing-resistant authenticators | Calls all MFA phishing-resistant |
+| Workload identity | No interactive MFA/shared passwords for services | Shares long-lived API keys |
+| Session/token | Covers audience, scope, freshness, revoke, and delegation | Describes login only |
+| Recovery | Not weaker than the assurance level being recovered | Sends email reset links only |
+| Lifecycle | Has owner, expiry, rotation, revoke, and decommission | No lifecycle |
+| Testing | Verifies response, state, side effects, replay, and fail-closed | Checks status codes only |
+| Evidence | Includes audits, test reports, inventories, and revoke proofs | Config screenshots only |
+| Exceptions | Has owner, approval, expiry, and compensating controls | Unbounded allowlists |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Hãy hoàn thiện quyết định cho các tình huống sau:
+Complete decisions for the following scenarios:
 
-1. Một customer user chỉ có điện thoại cũ không hỗ trợ passkey; người dùng vẫn cần truy cập dữ liệu cá nhân.
-2. Một tenant admin muốn dùng SMS OTP vì không muốn mang security key.
-3. Một partner chỉ hỗ trợ API key nhưng cần ghi trạng thái đơn hàng.
-4. Payment Service đang dùng API key chung với Order Service.
-5. Reporting Worker nhận message có access token người dùng và xử lý sau vài giờ.
-6. CI pipeline có client secret production được lưu trong biến môi trường.
-7. Một certificate đã hết hợp đồng nhưng vẫn được API gateway chấp nhận.
-8. Một user báo mất thiết bị sau khi phát hiện refresh token reuse.
+1. A customer user only has an older phone without passkey support; they still need to access personal data.
+2. A tenant admin wants to use SMS OTP because they do not want to carry a security key.
+3. A partner only supports API keys but needs to write order statuses.
+4. Payment Service is sharing an API key with Order Service.
+5. Reporting Worker receives a message containing a user access token and processes it several hours later.
+6. A CI pipeline stores a production client secret in an environment variable.
+7. A certificate whose contract expired is still accepted by the API gateway.
+8. A user reports a lost device after refresh token reuse is detected.
 
-Với mỗi tình huống, ghi:
+For each scenario, document:
 
-- Principal, action, asset và threat.
-- Credential được chọn hoặc bị từ chối.
-- Assurance/phishing/replay property cần đạt.
-- Enrollment/issuance và binding.
+- Principal, action, asset, and threats.
+- Chosen or rejected credentials.
+- Required assurance/phishing/replay properties.
+- Enrollment/issuance and binding.
 - Session/token/authorization context.
-- Fallback/recovery và exception.
-- Rotation/revocation/decommission.
-- Test và evidence chứng minh quyết định.
+- Fallback/recovery and exceptions.
+- Rotation/revocation/decommissioning.
+- Tests and evidence proving the decision.
 
-**Gợi ý đánh giá:** một câu trả lời tốt không chỉ nêu tên credential. Nó phải giải thích credential phù hợp với principal/action nào, threat nào còn tồn tại, lifecycle vận hành ra sao và bằng chứng nào cho thấy hệ thống thực sự thực thi policy.
+**Evaluation tip:** a good answer does not merely name a credential. It explains which principal/action the credential fits, which threats remain, how the lifecycle operates, and what evidence proves the system actually enforces policy.
 
 ---
 
-**Ghi nhớ:** chọn credential là quyết định dựa trên **chủ thể, hành động, tài sản, threat model và lifecycle**. Human user có thể cần passkey/MFA; privileged user cần phishing-resistant authentication và kiểm soát đặc quyền; partner cần credential riêng, có owner/scope/rotation; workload và CI/CD cần identity ngắn hạn, audience hẹp và trust condition rõ. Không có credential nào tự giải quyết authorization, recovery, session theft hoặc revocation. Quyết định chỉ hoàn chỉnh khi có threat rationale, fallback có kiểm soát, test negative và bằng chứng vận hành.
+**Remember:** choosing a credential is a decision grounded in **principal, action, asset, threat model, and lifecycle**. Human users may need passkey/MFA; privileged users need phishing-resistant authentication and privileged controls; partners need dedicated credentials with owners/scopes/rotation; workloads and CI/CD need short-lived identities, narrow audiences, and explicit trust conditions. No single credential solves authorization, recovery, session theft, or revocation on its own. A decision is complete only when backed by threat rationale, controlled fallbacks, negative tests, and operational evidence.

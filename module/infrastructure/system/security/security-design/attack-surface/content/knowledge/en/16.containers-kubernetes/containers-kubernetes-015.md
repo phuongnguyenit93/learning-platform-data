@@ -1,16 +1,16 @@
-# Privileged container: kiểm kê và kiểm soát workload có đặc quyền
+# Privileged container: inventorying and controlling privileged workloads
 
-**Privileged container** là container được cấu hình chạy ở chế độ đặc quyền của container runtime. Trong Kubernetes, thuộc tính `securityContext.privileged: true` yêu cầu runtime cấp cho container mức quyền cao hơn đáng kể so với container thông thường. Trên Linux, chế độ này thường cấp toàn bộ Linux capabilities, cho phép truy cập nhiều thiết bị của host và làm suy yếu hoặc vô hiệu hóa một số lớp cô lập như seccomp hay LSM tùy runtime. Một tiến trình bị chiếm trong container như vậy có thể tác động đến kernel, thiết bị hoặc tài nguyên node với phạm vi lớn hơn nhiều.
+A **privileged container** is a container configured to run in the container runtime's privileged mode. In Kubernetes, `securityContext.privileged: true` instructs the runtime to grant the container significantly elevated privileges compared to a standard container. On Linux, this mode typically grants all Linux capabilities, allows access to many host devices, and weakens or disables isolation layers such as seccomp or LSM depending on the runtime. A compromised process inside such a container can affect the kernel, devices, or node resources over a far broader scope.
 
-Trong quản lý bề mặt tấn công container và Kubernetes, **privileged container surface** là tập hợp các container, Pod, workload controller, node và quyền host liên quan đến việc chạy ở chế độ đặc quyền hoặc có khả năng tương đương. Không chỉ tìm `privileged: true`: các cấu hình như `hostPath` tới runtime socket, host namespace, device access, capability nguy hiểm, quyền sửa workload và service account rộng cũng có thể tạo đường đi đến node hoặc workload khác.
+In container and Kubernetes attack surface management, the **privileged container surface** is the set of containers, Pods, workload controllers, nodes, and host privileges associated with running in privileged mode or holding equivalent capabilities. Do not look only for `privileged: true`: configurations like `hostPath` to runtime sockets, host namespaces, device access, dangerous capabilities, workload-editing permissions, and overly broad service accounts can likewise create paths to the node or other workloads.
 
-`privileged: true` không tự động đồng nghĩa container đã trở thành root trên host trong mọi cấu hình. Tác động thực tế còn phụ thuộc user trong container, namespace, mount, thiết bị, runtime, kernel và cấu hình node. Tuy nhiên, đây là một ngoại lệ có rủi ro cao vì làm giảm mạnh các lớp phòng vệ mặc định. Cần tránh dùng cho workload ứng dụng thông thường; nếu một agent hạ tầng thực sự cần quyền host, phải giới hạn chức năng, node, danh tính, đường mạng, thời hạn và bằng chứng phê duyệt.
+`privileged: true` does not automatically mean the container has become host root in every setup. Actual impact still depends on the user inside the container, namespaces, mounts, devices, runtime, kernel, and node configuration. Nonetheless, it is a high-risk exception because it sharply lowers default defensive barriers. Avoid it for normal application workloads; if an infrastructure agent genuinely requires host privileges, restrict function, nodes, identity, network paths, duration, and approval evidence.
 
-## 1. Privileged container là gì?
+## 1. What is a privileged container?
 
-Container thông thường dựa vào Linux namespaces, cgroups, Linux capabilities, seccomp và các cơ chế LSM như AppArmor hoặc SELinux để giới hạn những gì tiến trình có thể làm. Container runtime thiết lập các giới hạn này khi tạo container. Chế độ privileged yêu cầu runtime nới lỏng nhiều giới hạn và cấp quyền bổ sung để container thực hiện các tác vụ hệ thống.
+Standard containers rely on Linux namespaces, cgroups, Linux capabilities, seccomp, and LSM mechanisms like AppArmor or SELinux to constrain what processes can do. The container runtime sets these boundaries at container creation. Privileged mode instructs the runtime to relax many limits and grant extra privileges so the container can perform system-level operations.
 
-Trong Kubernetes, cấu hình thường nằm ở cấp container:
+In Kubernetes, this setting usually lives at the container level:
 
 ```yaml
 spec:
@@ -20,101 +20,101 @@ spec:
         privileged: true
 ```
 
-Thuộc tính này có thể xuất hiện trong container ứng dụng, init container hoặc container được thêm cho mục đích debug tùy API và policy cluster. Vì vậy, kiểm kê cần kiểm tra tất cả container trong Pod spec và các đối tượng runtime liên quan, không chỉ container chính.
+This attribute can appear in application containers, init containers, or containers added for debugging depending on cluster API and policies. Inventorying must therefore inspect every container in the Pod spec and related runtime objects, not solely the primary container.
 
-### 1.1. Privileged khác với chạy bằng root
+### 1.1. Privileged vs. running as root
 
-`runAsUser: 0` hoặc chạy tiến trình UID 0 trong container không tự động tương đương `privileged: true`. Root trong container thông thường vẫn chịu ảnh hưởng của user namespace, capabilities được cấp, seccomp, LSM, mount namespace và các giới hạn runtime. Ngược lại, container privileged thường được cấp toàn bộ capabilities và quyền truy cập thiết bị rộng hơn, ngay cả khi cần xem xét riêng UID/GID và các namespace khác.
+`runAsUser: 0` or running a process as UID 0 inside a container is not automatically equivalent to `privileged: true`. Root inside a standard container remains constrained by user namespaces, granted capabilities, seccomp, LSMs, mount namespaces, and runtime limits. Conversely, a privileged container typically receives all capabilities and broader device access, even while UID/GID and namespaces still merit separate review.
 
-| Cấu hình | Ý nghĩa | Rủi ro chính |
+| Configuration | Meaning | Primary risk |
 |---|---|---|
-| `runAsUser: 0` | Tiến trình chạy với UID 0 trong user namespace của container | Quyền trong container cao; tác động lên host phụ thuộc cơ chế cô lập và quyền khác |
-| `privileged: true` | Runtime cấp chế độ đặc quyền và nới lỏng nhiều hạn chế | Tăng mạnh khả năng tác động đến host/kernel/device |
-| `allowPrivilegeEscalation: true` | Cho phép tiến trình có thể đạt quyền cao hơn qua một số cơ chế hệ điều hành | Tạo thêm đường nâng quyền trong container |
-| `CAP_SYS_ADMIN` | Cấp một capability Linux rất rộng | Có thể cho phép nhiều thao tác quản trị kernel/mount/namespace tùy môi trường |
-| `hostPath` tới `/var/run/...` | Mount một đường dẫn từ filesystem node | Có thể lộ socket hoặc dữ liệu host; tác động tùy quyền và loại đường dẫn |
+| `runAsUser: 0` | Process runs with UID 0 in the container's user namespace | High in-container privileges; host impact depends on isolation mechanisms and other rights |
+| `privileged: true` | Runtime grants privileged mode and relaxes many restrictions | Sharp increase in ability to affect host/kernel/devices |
+| `allowPrivilegeEscalation: true` | Allows processes to gain higher privileges via certain OS mechanisms | Creates additional privilege elevation paths inside the container |
+| `CAP_SYS_ADMIN` | Grants a very broad Linux capability | Can permit extensive kernel/mount/namespace admin operations depending on environment |
+| `hostPath` to `/var/run/...` | Mounts a path from the node filesystem | Can expose sockets or host data; impact depends on permissions and path type |
 
-Không đánh giá chỉ bằng UID. Cần xem `privileged`, capabilities, device, host namespace, mount, service account, node placement và runtime policy cùng nhau.
+Never assess purely by UID. Evaluate `privileged`, capabilities, devices, host namespaces, mounts, service accounts, node placement, and runtime policies together.
 
-Trong Kubernetes, `allowPrivilegeEscalation` được xem là bật khi container chạy privileged hoặc được cấp `CAP_SYS_ADMIN`. Vì vậy, đặt `allowPrivilegeEscalation: false` không thể bù lại rủi ro của `privileged: true` hay capability này; cần loại bỏ quyền gốc hoặc thiết kế lại workload.
+In Kubernetes, `allowPrivilegeEscalation` is effectively enabled whenever a container runs privileged or receives `CAP_SYS_ADMIN`. Setting `allowPrivilegeEscalation: false` therefore cannot offset the risk of `privileged: true` or that capability; remove the underlying privilege or redesign the workload.
 
-### 1.2. Privileged không tự động bật host namespace
+### 1.2. Privileged does not automatically enable host namespaces
 
-`hostNetwork`, `hostPID`, `hostIPC` và `privileged` là các thuộc tính riêng. Bật privileged không tự động có nghĩa Pod đã chia sẻ network, PID hoặc IPC namespace của node. Tuy vậy, privileged container có quyền hệ thống rộng hơn và có thể tương tác với thiết bị/kernel theo cách container thường không được phép. Nếu đồng thời bật host namespace hoặc mount host filesystem, ranh giới bị suy yếu thêm.
+`hostNetwork`, `hostPID`, `hostIPC`, and `privileged` are separate attributes. Enabling `privileged` does not automatically mean the Pod shares the node's network, PID, or IPC namespaces. However, a privileged container holds broader system rights and can interact with devices/kernel in ways standard containers cannot. Combining it with host namespaces or host filesystem mounts weakens boundaries further.
 
-## 2. Vì sao privileged container mở rộng attack surface?
+## 2. Why privileged containers expand the attack surface
 
-Một container ứng dụng thông thường nên chỉ có quyền thực hiện chức năng nghiệp vụ. Khi được chạy privileged, một lỗi trong ứng dụng hoặc dependency có thể chuyển thành quyền thao tác hệ thống sâu hơn. Phạm vi tác động có thể vượt khỏi dữ liệu của chính container.
+A standard application container should hold only the privileges needed for its business function. When run privileged, an application or dependency flaw can translate into deeper system-level manipulation. Impact can reach beyond the container's own data.
 
-Các khả năng cần đánh giá:
+Capabilities to evaluate:
 
-- Truy cập thiết bị trong `/dev` hoặc các interface kernel mà runtime cho phép.
-- Sử dụng capabilities rộng để thực hiện thao tác mount, network administration hoặc process inspection.
-- Tương tác với kernel interface và subsystem vốn bị hạn chế trong container thông thường.
-- Thay đổi network interface, route hoặc firewall nếu capability và namespace cho phép.
-- Truy cập filesystem host khi kết hợp với mount phù hợp.
-- Tương tác với container runtime hoặc kubelet khi có socket/đường truy cập tương ứng.
-- Quan sát hoặc tác động đến process khác nếu host PID namespace hoặc quyền liên quan được bật.
-- Tạo đường di chuyển ngang đến workload khác trên cùng node.
+- Accessing devices in `/dev` or kernel interfaces permitted by the runtime.
+- Using broad capabilities for mounts, network administration, or process inspection.
+- Interacting with kernel interfaces and subsystems normally restricted in standard containers.
+- Modifying network interfaces, routes, or firewalls if capabilities and namespaces allow.
+- Accessing the host filesystem when combined with matching mounts.
+- Interacting with the container runtime or kubelet when sockets/access paths exist.
+- Observing or interfering with other processes if host PID namespace or related rights are enabled.
+- Creating lateral movement paths to other workloads on the same node.
 
-Đây là các khả năng phụ thuộc cấu hình, không phải kết quả chắc chắn của mọi container privileged. Khi rà soát, cần xác minh capability thực tế, thiết bị, mount, namespace và runtime thay vì suy diễn chỉ từ một trường cấu hình.
+These capabilities depend on configuration rather than being automatic outcomes of every privileged container. When reviewing, verify live capabilities, devices, mounts, namespaces, and runtime rather than inferring from a single field alone.
 
-## 3. Các loại workload có thể yêu cầu quyền host
+## 3. Workloads that may require host privileges
 
-Một số thành phần hạ tầng cần tương tác sâu với node. Điều này không làm cho mọi workload đó mặc nhiên an toàn; nó chỉ cho thấy cần phân loại chức năng và đánh giá quyền theo từng tác vụ.
+Certain infrastructure components need deep node interaction. That does not make all such workloads inherently safe; it simply means classifying functions and evaluating permissions task by task.
 
-| Loại workload | Lý do có thể cần quyền cao | Kiểm soát cần xem xét |
+| Workload type | Why high privileges may be needed | Controls to consider |
 |---|---|---|
-| CNI/network agent | Cấu hình interface, route, eBPF hoặc dataplane | Chỉ chạy trên node cần thiết, image tin cậy, capability cụ thể và policy riêng |
-| CSI/storage node plugin | Mount/unmount volume hoặc tương tác thiết bị lưu trữ | Tách node plugin khỏi workload ứng dụng, giới hạn hostPath và quyền mount |
-| Node monitoring/observability agent | Thu thập metric, log hoặc thông tin kernel/process | Chỉ đọc dữ liệu cần thiết, giới hạn host mount và egress |
-| Runtime/security sensor | Quan sát syscall, process hoặc event runtime | Giới hạn node, quyền đọc, version và cơ chế cập nhật |
-| Device plugin/GPU agent | Phát hiện và phân phối thiết bị chuyên dụng | Chỉ truy cập device cần thiết, kiểm soát driver và node pool |
-| Backup/restore agent | Đọc snapshot hoặc filesystem được bảo vệ | Tách danh tính, scope volume và thao tác ghi/khôi phục |
-| Debug/forensics workload | Điều tra sự cố cần quan sát host | Break-glass, thời hạn ngắn, approval, recording và cleanup |
+| CNI/network agent | Configuring interfaces, routes, eBPF, or dataplane | Run only on needed nodes, trusted images, specific capabilities, and dedicated policy |
+| CSI/storage node plugin | Mounting/unmounting volumes or interacting with storage devices | Separate node plugins from app workloads; restrict `hostPath` and mount rights |
+| Node monitoring/observability agent | Collecting metrics, logs, or kernel/process telemetry | Read-only access to needed data; restrict host mounts and egress |
+| Runtime/security sensor | Observing syscalls, processes, or runtime events | Restrict nodes, read rights, versions, and update mechanisms |
+| Device plugin/GPU agent | Discovering and allocating specialized hardware | Access only required devices; control drivers and node pools |
+| Backup/restore agent | Reading protected snapshots or filesystems | Separate identities, volume scopes, and write/restore actions |
+| Debug/forensics workload | Incident investigation needing host visibility | Break-glass, short duration, approval, recording, and cleanup |
 
-Trước khi chấp nhận privileged, xác định chính xác tác vụ yêu cầu, API/thiết bị cần dùng và liệu có thể đạt được bằng capability cụ thể, device plugin, CSI/CNI interface, read-only mount hoặc agent chạy trên host được quản lý. Không chấp nhận lý do chung chung như “ứng dụng cần quyền root”.
+Before approving `privileged`, pinpoint the exact required task, needed APIs/devices, and whether narrow capabilities, device plugins, CSI/CNI interfaces, read-only mounts, or managed host agents can satisfy it. Never accept vague justifications like "the application needs root."
 
-## 4. Kiểm kê privileged container surface
+## 4. Inventorying the privileged container surface
 
-Inventory cần liên kết cấu hình mong muốn với trạng thái runtime. Một Pod có thể có nhiều container với quyền khác nhau; một DaemonSet có thể triển khai trên nhiều node; một init container privileged có thể chỉ chạy ngắn nhưng vẫn có quyền cao trong lúc khởi tạo.
+Inventory must tie desired configuration to live runtime state. One Pod can hold multiple containers with varying privileges; a DaemonSet can span many nodes; a privileged init container may run briefly yet still hold elevated privileges during startup.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to record | Questions to answer |
 |---|---|---|
-| Định danh | Cluster, namespace, Pod UID, workload, revision | Workload nào sở hữu container? |
-| Container | Tên, loại app/init/sidecar/ephemeral, image digest | Thành phần nào chạy với quyền cao? |
-| Privilege | `privileged`, UID/GID, `allowPrivilegeEscalation` | Chế độ đặc quyền được bật ở đâu? |
-| Capabilities | Capabilities được add/drop | Có quyền nào rộng hơn nhu cầu? |
-| Device | `devices`, device plugin, `/dev` mount | Container truy cập thiết bị nào? |
-| Host namespace | `hostNetwork`, `hostPID`, `hostIPC` | Pod chia sẻ namespace nào với node? |
-| Host filesystem | `hostPath`, mount propagation, runtime socket | Đường dẫn host nào được mount và theo mode nào? |
-| Runtime | RuntimeClass, container runtime, kernel/node version | Cơ chế cô lập thực tế là gì? |
-| Placement | Node selector, affinity, toleration, node pool | Pod có thể chạy trên node nào? |
-| Identity | Service account, RBAC, cloud workload identity | Container có quyền API/cloud nào? |
-| Network | NetworkPolicy, ingress/egress, service exposure | Container giao tiếp được với ai? |
-| Admission | PSS/PSA, Gatekeeper/Kyverno hoặc policy khác | Ai ngăn cấu hình đặc quyền không được phép? |
-| Supply chain | Registry, digest, signature, SBOM, build owner | Image và dependency có đáng tin không? |
-| Operations | Owner, approval, exception expiry, audit | Ai chịu trách nhiệm và ngoại lệ hết hạn khi nào? |
+| Identification | Cluster, namespace, Pod UID, workload, revision | Which workload owns the container? |
+| Container | Name, type (app/init/sidecar/ephemeral), image digest | Which component runs with high privileges? |
+| Privilege | `privileged`, UID/GID, `allowPrivilegeEscalation` | Where is privileged mode enabled? |
+| Capabilities | Added/dropped capabilities | Are any privileges broader than needed? |
+| Device | `devices`, device plugins, `/dev` mounts | Which devices does the container access? |
+| Host namespaces | `hostNetwork`, `hostPID`, `hostIPC` | Which namespaces does the Pod share with the node? |
+| Host filesystem | `hostPath`, mount propagation, runtime sockets | Which host paths are mounted and in what mode? |
+| Runtime | `RuntimeClass`, container runtime, kernel/node version | What isolation mechanism is actually active? |
+| Placement | Node selectors, affinity, tolerations, node pool | On which nodes can the Pod run? |
+| Identity | Service account, RBAC, cloud workload identity | Which API/cloud privileges does the container hold? |
+| Network | `NetworkPolicy`, ingress/egress, service exposure | Whom can the container communicate with? |
+| Admission | PSS/PSA, Gatekeeper/Kyverno, or other policy | What prevents unauthorized privileged configs? |
+| Supply chain | Registry, digest, signatures, SBOM, build owner | Are the image and dependencies trustworthy? |
+| Operations | Owner, approval, exception expiry, auditing | Who is accountable and when does the exception expire? |
 
-### 4.1. Nguồn phát hiện
+### 4.1. Discovery sources
 
-Đối chiếu các nguồn sau:
+Reconcile these sources:
 
-- Pod spec đang chạy và Pod template của Deployment, StatefulSet, DaemonSet, Job, CronJob.
-- Init container, sidecar và ephemeral container configuration.
-- GitOps/IaC repository cùng bản manifest đã triển khai.
-- Admission controller, Pod Security Admission và policy engine.
-- Node inventory, RuntimeClass, container runtime và kernel version.
-- RBAC, service account, RoleBinding và ClusterRoleBinding.
-- Volume, hostPath, device plugin, CSI/CNI manifest và socket mount.
-- Image registry, digest, chữ ký, provenance và SBOM.
-- Kubernetes audit log, runtime telemetry và node security events.
+- Live Pod specs and Pod templates of Deployments, StatefulSets, DaemonSets, Jobs, and CronJobs.
+- Init container, sidecar, and ephemeral container configurations.
+- GitOps/IaC repositories alongside deployed manifests.
+- Admission controllers, Pod Security Admission, and policy engines.
+- Node inventory, `RuntimeClass`, container runtime, and kernel versions.
+- RBAC, service accounts, `RoleBinding`, and `ClusterRoleBinding`.
+- Volumes, `hostPath`, device plugins, CSI/CNI manifests, and socket mounts.
+- Image registry, digests, signatures, provenance, and SBOMs.
+- Kubernetes audit logs, runtime telemetry, and node security events.
 
-Manifest trong repository có thể khác Pod thực tế do admission mutation, controller, patch thủ công hoặc drift. Đối chiếu desired state với live state; ghi nhận ai tạo thay đổi và vì sao. Không chỉ tìm chuỗi `privileged: true`: cần tìm cả capability nguy hiểm, hostPath, runtime socket, device và quyền tạo workload.
+Repository manifests can diverge from live Pods due to admission mutation, controllers, manual patches, or drift. Reconcile desired state against live state; record who made changes and why. Do not grep only for `privileged: true`: also check dangerous capabilities, `hostPath`, runtime sockets, devices, and workload creation rights.
 
-### 4.2. Quan sát cấu hình bằng lệnh chỉ đọc
+### 4.2. Observing configuration with read-only commands
 
-Trong cluster/namespace thuộc phạm vi, có thể đọc Pod spec:
+In an in-scope cluster/namespace, inspect Pod specs with:
 
 ```bash
 kubectl get pods -A -o wide
@@ -122,38 +122,38 @@ kubectl get pod <pod-name> -n <namespace> -o yaml
 kubectl describe pod <pod-name> -n <namespace>
 ```
 
-Để kiểm tra template controller:
+To inspect controller templates:
 
 ```bash
 kubectl get deployment,statefulset,daemonset,job,cronjob -n <namespace> -o yaml
 ```
 
-Các lệnh này chỉ đọc trạng thái Kubernetes; output có thể chứa annotation, image path, Secret reference và dữ liệu nội bộ. Không đưa output đầy đủ vào nơi công khai. Không chạy `exec`, `debug`, `attach` hoặc tạo Pod privileged để kiểm tra trên production nếu chưa có phê duyệt riêng.
+These commands only read Kubernetes state; outputs can contain annotations, image paths, Secret references, and internal data. Never post full outputs publicly. Never run `exec`, `debug`, `attach`, or launch privileged Pods to test in production without explicit approval.
 
-## 5. Linux capabilities và quyền hệ thống
+## 5. Linux capabilities and system privileges
 
-Linux capabilities chia quyền root truyền thống thành các nhóm nhỏ hơn. Thay vì cấp toàn bộ quyền, có thể chỉ cấp capability cần thiết cho một tác vụ cụ thể. Ví dụ, một ứng dụng cần bind port thấp có thể chỉ cần `CAP_NET_BIND_SERVICE`; một agent quản trị network có thể cần một tập quyền khác nhưng phải được giới hạn theo chức năng.
+Linux capabilities split traditional root authority into smaller subsets. Instead of granting full privilege, you can grant only the capability needed for a specific task. For instance, an application binding a low port may need only `CAP_NET_BIND_SERVICE`; a network management agent may require another subset yet remain scoped to its function.
 
-Một số capability cần rà soát kỹ:
+Capabilities requiring close inspection:
 
-| Capability | Khả năng tổng quát | Lưu ý |
+| Capability | General capability | Notes |
 |---|---|---|
-| `CAP_SYS_ADMIN` | Nhóm thao tác quản trị hệ thống rất rộng | Tránh cấp cho ứng dụng thông thường; thường là dấu hiệu cần xem xét lại thiết kế |
-| `CAP_SYS_MODULE` | Thao tác với kernel module | Có thể ảnh hưởng kernel; không cấp cho workload ứng dụng |
-| `CAP_SYS_RAWIO` | Truy cập I/O mức thấp | Có thể tác động phần cứng hoặc bộ nhớ theo môi trường |
-| `CAP_SYS_PTRACE` | Tracing/quan sát process | Có thể lộ dữ liệu hoặc điều khiển tiến trình khác tùy namespace/policy |
-| `CAP_NET_ADMIN` | Thay đổi cấu hình network | Có thể thay route/interface/firewall trong namespace được phép |
-| `CAP_NET_RAW` | Tạo raw/packet socket | Có thể mở rộng khả năng thao tác packet và discovery mạng |
-| `CAP_DAC_OVERRIDE` | Bỏ qua một số kiểm tra quyền truy cập file | Có thể đọc/ghi file trong phạm vi filesystem mà tiến trình nhìn thấy |
-| `CAP_CHOWN` | Thay đổi owner file | Có thể thay quyền sở hữu dữ liệu trong filesystem được mount |
-| `CAP_SETUID` / `CAP_SETGID` | Thay đổi UID/GID tiến trình | Có thể hỗ trợ chuyển danh tính trong container |
-| `CAP_MKNOD` | Tạo special file/device node | Cần kiểm soát cùng device cgroup và runtime policy |
+| `CAP_SYS_ADMIN` | Very broad set of system administration operations | Avoid for ordinary apps; usually signals a need to redesign |
+| `CAP_SYS_MODULE` | Kernel module manipulation | Can impact the kernel; never grant to application workloads |
+| `CAP_SYS_RAWIO` | Low-level I/O access | Can affect hardware or memory depending on environment |
+| `CAP_SYS_PTRACE` | Process tracing/observation | Can expose data or manipulate other processes depending on namespaces/policies |
+| `CAP_NET_ADMIN` | Modifying network configuration | Can alter routes/interfaces/firewalls within permitted namespaces |
+| `CAP_NET_RAW` | Creating raw/packet sockets | Can expand packet crafting and network discovery capabilities |
+| `CAP_DAC_OVERRIDE` | Bypassing selected file access checks | Can read/write files across filesystems visible to the process |
+| `CAP_CHOWN` | Changing file ownership | Can alter data ownership across mounted filesystems |
+| `CAP_SETUID` / `CAP_SETGID` | Changing process UID/GID | Can assist identity switching inside the container |
+| `CAP_MKNOD` | Creating special files/device nodes | Must be governed alongside device cgroups and runtime policies |
 
-Ý nghĩa chính xác còn phụ thuộc kernel, user namespace và các cơ chế kiểm soát khác. Không nên coi một capability đơn lẻ luôn dẫn đến host compromise, nhưng các quyền như `SYS_ADMIN`, `SYS_MODULE` hoặc `SYS_RAWIO` cần được xem là đặc biệt nhạy cảm.
+Exact implications depend on kernel, user namespaces, and other controls. A single capability does not automatically cause host compromise, yet rights like `SYS_ADMIN`, `SYS_MODULE`, or `SYS_RAWIO` must be treated as highly sensitive.
 
-### 5.1. Drop all và chỉ thêm quyền cần thiết
+### 5.1. Drop all and add back only what is needed
 
-Với workload thông thường, bắt đầu bằng việc drop toàn bộ capability rồi chỉ thêm lại capability cụ thể nếu có yêu cầu được chứng minh:
+For standard workloads, start by dropping all capabilities and add back specific capabilities only with proven justification:
 
 ```yaml
 securityContext:
@@ -162,7 +162,7 @@ securityContext:
       - ALL
 ```
 
-Nếu cần bind port thấp, có thể cân nhắc:
+If binding a low port is required, consider:
 
 ```yaml
 securityContext:
@@ -173,89 +173,89 @@ securityContext:
       - NET_BIND_SERVICE
 ```
 
-Kiểm tra capability thực tế trong container/runtime và policy admission. Không thêm `SYS_ADMIN` như cách sửa nhanh cho lỗi mount hoặc permission nếu chưa xác định chính xác thao tác hệ thống cần thiết.
+Verify effective capabilities in the container/runtime and admission policies. Never add `SYS_ADMIN` as a quick fix for mount or permission errors without pinpointing the exact system call needed.
 
-## 6. Privileged kết hợp với host namespace, hostPath và device
+## 6. Privileged combined with host namespaces, hostPath, and devices
 
-Rủi ro thường tăng khi privileged xuất hiện cùng các cấu hình cho phép container nhìn thấy hoặc tác động trực tiếp đến tài nguyên node.
+Risk escalates when `privileged` co-occurs with settings allowing the container to observe or directly manipulate node resources.
 
-### 6.1. Host namespace
+### 6.1. Host namespaces
 
-- `hostPID: true` cho phép Pod dùng PID namespace của host; tiến trình trong Pod có thể quan sát process host tùy quyền và cơ chế bảo vệ.
-- `hostNetwork: true` cho phép Pod dùng network namespace của host; Pod chia sẻ network stack và port space của node.
-- `hostIPC: true` cho phép Pod dùng IPC namespace của host.
+- `hostPID: true` lets the Pod share the host's PID namespace; processes inside the Pod can observe host processes per permissions and protections.
+- `hostNetwork: true` lets the Pod share the host's network namespace; the Pod shares the node's network stack and port space.
+- `hostIPC: true` lets the Pod share the host's IPC namespace.
 
-Các thuộc tính này độc lập với `privileged`. Khi được kết hợp, chúng làm tăng phạm vi quan sát và tương tác với node. Chỉ bật khi chức năng hạ tầng thực sự cần và có node pool/identity/policy riêng.
+These settings are independent of `privileged`. Combined, they widen node visibility and interaction. Enable them only when infrastructure functions genuinely require them and dedicated node pools/identities/policies exist.
 
-### 6.2. hostPath và runtime socket
+### 6.2. hostPath and runtime sockets
 
-`hostPath` mount một đường dẫn từ filesystem node vào container. Các đường dẫn như `/var/run`, `/run/containerd`, `/var/lib/kubelet`, `/etc`, `/proc` hoặc `/sys` có thể chứa socket, cấu hình, credential hoặc interface quản trị. Tác động phụ thuộc đường dẫn, mount mode, user, capability và runtime.
+`hostPath` mounts a node filesystem path into the container. Paths such as `/var/run`, `/run/containerd`, `/var/lib/kubelet`, `/etc`, `/proc`, or `/sys` can hold sockets, configurations, credentials, or administrative interfaces. Impact depends on path, mount mode, user, capabilities, and runtime.
 
-Đặc biệt, mount Docker/containerd/CRI socket có thể cho phép container điều khiển runtime với quyền rất cao nếu socket cho phép. `readOnly: true` trên mount không tự biến API socket thành an toàn: thao tác điều khiển qua socket vẫn có thể thay đổi trạng thái nếu giao thức cho phép. Tránh mount runtime socket vào ứng dụng; nếu agent hạ tầng cần truy cập, giới hạn node, danh tính, image, network và audit.
+In particular, mounting Docker/containerd/CRI sockets can allow the container to control the runtime with very high privileges if the socket permits. Setting `readOnly: true` on the mount does not make the socket API safe: control operations sent over the socket can still mutate state if allowed by the protocol. Avoid mounting runtime sockets into applications; if an infrastructure agent must access them, constrain nodes, identities, images, networks, and auditing.
 
 ### 6.3. Device access
 
-Truy cập `/dev` hoặc thiết bị host có thể cho phép workload giao tiếp trực tiếp với phần cứng hoặc driver. Kubernetes có device plugin để phân phối thiết bị theo resource và giới hạn nhu cầu; ưu tiên cơ chế này thay vì mount device tùy ý. Ghi nhận loại device, node pool, quyền truy cập và driver.
+Accessing `/dev` or host devices can let workloads communicate directly with hardware or drivers. Kubernetes provides device plugins to allocate hardware as resources and constrain demand; prefer that mechanism over arbitrary device mounts. Record device types, node pools, access permissions, and drivers.
 
 ### 6.4. Mount propagation
 
-Mount propagation có thể làm thay đổi mount trong một mount namespace xuất hiện ở namespace khác theo cấu hình. Các chế độ `Bidirectional` hoặc `HostToContainer` cần được rà soát kỹ, nhất là khi dùng hostPath và agent quản lý mount. Chỉ dùng chế độ cần thiết và giới hạn thư mục host được phép.
+Mount propagation can cause mounts created in one mount namespace to appear in another per configuration. Modes `Bidirectional` or `HostToContainer` require careful review, especially alongside `hostPath` and mount-managing agents. Use only the required mode and restrict permitted host directories.
 
-## 7. Privileged container và ranh giới node
+## 7. Privileged containers and the node boundary
 
-Container thông thường chia sẻ kernel với node nhưng bị giới hạn bởi runtime. Privileged container làm giảm các lớp giới hạn đó. Nếu tiến trình bị khai thác có thể tác động đến kernel hoặc runtime, sự cố có thể ảnh hưởng các Pod khác trên cùng node.
+Standard containers share the node kernel while constrained by the runtime. Privileged containers reduce those constraints. If an exploited process can impact the kernel or runtime, the incident can affect other Pods on the same node.
 
-Các biện pháp giảm phạm vi:
+Scope-reduction measures:
 
-- Không chạy workload privileged trên node dùng chung với workload ứng dụng không tin cậy nếu có thể tránh.
-- Tạo node pool riêng cho agent cần quyền host; dùng taint/toleration và admission policy để giới hạn placement.
-- Không cho Pod đặc quyền chạy trên control-plane node nếu không có lý do vận hành được phê duyệt.
-- Cân nhắc cluster riêng cho workload có mức tin cậy khác biệt lớn.
-- Giữ kernel, kubelet, container runtime và firmware được vá theo quy trình.
-- Dùng RuntimeClass/sandbox runtime cho workload không tin cậy khi phù hợp; không giả định sandbox bảo vệ được một container được cấp host privilege rộng.
-- Giới hạn egress, service account, secret và host mount ngay cả khi workload cần quyền đặc biệt.
+- Avoid running privileged workloads on nodes shared with untrusted application workloads wherever possible.
+- Create dedicated node pools for agents requiring host privileges; use taints/tolerations and admission policies to restrict placement.
+- Prevent privileged Pods from running on control-plane nodes without approved operational justification.
+- Consider separate clusters for workloads with starkly different trust levels.
+- Keep kernels, kubelet, container runtimes, and firmware patched per procedure.
+- Use `RuntimeClass`/sandbox runtimes for untrusted workloads when appropriate; never assume a sandbox protects a container granted broad host privileges.
+- Restrict egress, service accounts, secrets, and host mounts even when a workload needs special privileges.
 
-Tách node pool giảm khả năng ảnh hưởng chéo nhưng không loại bỏ rủi ro nếu node pool vẫn chia sẻ control plane, storage, cloud identity hoặc mạng quản trị. Đánh giá toàn bộ đường truy cập và quyền điều khiển.
+Separating node pools reduces cross-impact, yet does not eliminate risk if pools still share control plane, storage, cloud identities, or management networks. Evaluate all access paths and control privileges.
 
-## 8. Vì sao không nên dùng privileged cho ứng dụng thông thường?
+## 8. Why privileged should not be used for ordinary applications
 
-Một ứng dụng web, API, worker hoặc batch processor thường chỉ cần đọc/ghi dữ liệu được mount, mở port trong container và gọi một số dịch vụ downstream. Các nhu cầu này thường có thể đáp ứng bằng user không đặc quyền, volume phù hợp, capability hẹp, service account và network policy.
+A web app, API, worker, or batch processor typically only needs to read/write mounted data, open container ports, and call selected downstream services. Those needs are normally satisfied using unprivileged users, appropriate volumes, narrow capabilities, service accounts, and network policies.
 
-Dùng privileged cho ứng dụng thông thường tạo các vấn đề:
+Using `privileged` for ordinary applications causes several issues:
 
-- Một lỗi RCE trong ứng dụng có thể có tác động lớn hơn dự kiến.
-- Kẻ tấn công có thể sử dụng capability/device để tìm đường tác động đến node.
-- Admission policy khó phân biệt workload cần quyền thật với cấu hình tiện tay.
-- Mọi Pod được schedule trên node có thể chịu ảnh hưởng nếu ranh giới node bị vượt qua.
-- Khó chứng minh quyền thực tế và khó thu hồi vì ứng dụng có thể phụ thuộc vào quyền rộng không được tài liệu hóa.
-- Runtime detection có thể khó phân biệt hành vi quản trị hợp lệ với hoạt động bất thường.
+- An application RCE vulnerability can carry far greater impact.
+- Attackers can leverage capabilities/devices to seek paths affecting the node.
+- Admission policies struggle to distinguish genuine privilege needs from convenience settings.
+- Every Pod scheduled on that node can be impacted if the node boundary is breached.
+- Effective rights become hard to verify and revoke because apps may rely on undocumented broad access.
+- Runtime detection struggles to separate legitimate admin actions from anomalous activity.
 
-Nếu một ứng dụng không chạy khi tắt privileged, hãy xác định syscall, file, device hoặc thao tác cụ thể bị từ chối. Từ đó cấp capability, volume hoặc API phù hợp; không bật privileged chỉ để làm lỗi biến mất.
+If an application fails when `privileged` is turned off, pinpoint the exact denied syscall, file, device, or operation. Grant the matching capability, volume, or API instead of enabling `privileged` just to make errors disappear.
 
-## 9. Các biện pháp thay thế privileged
+## 9. Alternatives to privileged
 
-Trước khi cấp quyền cao, xác định nhu cầu thực tế và thử các phương án hẹp hơn.
+Before granting broad privileges, pinpoint the real requirement and evaluate narrower options.
 
-| Nhu cầu | Phương án ưu tiên xem xét | Điều cần xác minh |
+| Requirement | Preferred alternative to consider | What to verify |
 |---|---|---|
-| Bind port dưới 1024 | `CAP_NET_BIND_SERVICE` hoặc bind port cao sau Service | Ứng dụng có thể chạy ở port cao không? |
-| Đọc log host | Host log agent chuyên dụng, mount read-only đúng thư mục | Agent chỉ đọc log cần thiết và không truy cập secret khác |
-| Quan sát metric | Node exporter/agent với capability và mount tối thiểu | Trường dữ liệu nào cần đọc? |
-| Quản lý network | CNI/plugin hoặc agent chuyên biệt | Có thể giới hạn capability và node pool không? |
-| Mount volume | CSI driver hoặc storage interface được hỗ trợ | Quyền mount có thể tách khỏi ứng dụng không? |
-| Truy cập GPU/device | Kubernetes device plugin và resource request | Thiết bị có được cấp theo node/resource cụ thể không? |
-| Debug host | Công cụ break-glass có thời hạn, audit và approval | Có thể dùng snapshot/telemetry thay cho shell đặc quyền không? |
-| Quản lý container runtime | API quản trị qua service identity hoặc node agent | Có thể giới hạn thao tác và xác thực caller không? |
-| Cần ghi file tạm | `emptyDir` hoặc volume riêng | Có thể dùng read-only root filesystem không? |
-| Cần sửa permission | UID/GID, `fsGroup`, init container hẹp hoặc CSI ownership | Có thể sửa quyền tại thời điểm provision thay vì runtime không? |
+| Bind ports below 1024 | `CAP_NET_BIND_SERVICE` or bind high port behind Service | Can the app bind a high port? |
+| Read host logs | Dedicated host log agent with read-only mount of exact directory | Agent reads only required logs without accessing other secrets |
+| Observe metrics | Node exporter/agent with minimal capabilities and mounts | Which fields must be read? |
+| Manage networking | Dedicated CNI/plugin or agent | Can capabilities and node pools be restricted? |
+| Mount volumes | Supported CSI driver or storage interface | Can mount privileges stay separated from the app? |
+| Access GPU/devices | Kubernetes device plugins and resource requests | Are devices allocated per specific node/resource? |
+| Host debugging | Time-bound break-glass tools with auditing and approval | Can snapshots/telemetry replace privileged shells? |
+| Manage container runtime | Admin API via service identity or node agent | Can actions be scoped and callers authenticated? |
+| Write temporary files | `emptyDir` or dedicated volume | Can read-only root filesystem be used? |
+| Fix file permissions | UID/GID, `fsGroup`, narrow init container, or CSI ownership | Can permissions be set at provisioning rather than runtime? |
 
-Phương án thay thế cũng cần được đánh giá. Ví dụ, một init container có quyền rộng vẫn là workload đặc quyền; chuyển tác vụ sang sidecar không làm rủi ro biến mất nếu quyền vẫn như cũ. Mục tiêu là giảm quyền thực tế và phạm vi truy cập.
+Alternatives must also be evaluated. For example, an over-privileged init container remains a privileged workload; moving tasks to a sidecar does not remove risk if privileges stay identical. The goal is reducing effective privileges and access scope.
 
-## 10. Pod Security Standards và admission control
+## 10. Pod Security Standards and admission control
 
-Pod Security Standards xác định các mức cấu hình Pod. Mức **Restricted** không cho phép container chạy privileged; **Baseline** cũng chặn privileged và nhiều cấu hình host nguy hiểm phổ biến; **Privileged** không áp dụng các hạn chế PSS. Pod Security Admission có thể enforce, audit và warn theo namespace.
+Pod Security Standards define Pod configuration levels. **Restricted** disallows privileged containers; **Baseline** also blocks privileged and common dangerous host settings; **Privileged** applies no PSS constraints. Pod Security Admission can `enforce`, `audit`, and `warn` per namespace.
 
-Ví dụ áp dụng mức Restricted cho namespace ứng dụng:
+Example applying `Restricted` to an application namespace:
 
 ```yaml
 apiVersion: v1
@@ -268,28 +268,28 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
-Namespace cần workload privileged, nếu thực sự có, nên được tách riêng và có owner. Không gắn nhãn `privileged` cho toàn cluster chỉ để một DaemonSet hoạt động. Có thể dùng admission policy bổ sung để giới hạn chính xác workload được phép, image registry, service account, node selector, hostPath và capability.
+Namespaces needing privileged workloads, if genuinely required, should be isolated with an explicit owner. Never label the entire cluster `privileged` just to let one DaemonSet run. Use supplemental admission policies to restrict exact permitted workloads, image registries, service accounts, node selectors, `hostPath`, and capabilities.
 
-### 10.1. Kiểm soát ở cấp admission
+### 10.1. Admission-level controls
 
-Policy nên kiểm tra:
+Policies should inspect:
 
-- `securityContext.privileged` trên mọi app/init/ephemeral container được API hỗ trợ.
-- `allowPrivilegeEscalation`, capability add/drop và `runAsNonRoot`.
-- `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort` và mount propagation.
-- Device access, RuntimeClass và node placement.
-- Namespace, workload identity, image registry/digest và owner label.
-- Ngoại lệ theo tên workload/service account/namespace cụ thể cùng thời hạn.
+- `securityContext.privileged` across all API-supported app/init/ephemeral containers.
+- `allowPrivilegeEscalation`, capability additions/drops, and `runAsNonRoot`.
+- `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort`, and mount propagation.
+- Device access, `RuntimeClass`, and node placement.
+- Namespaces, workload identities, image registries/digests, and owner labels.
+- Exceptions scoped to specific workload/service account/namespace names with expirations.
 
-Admission policy cần được kiểm tra trên các loại workload và API path thực tế. Nếu chỉ kiểm tra Deployment, một DaemonSet, Job hoặc Pod tạo trực tiếp có thể đi theo đường khác. Rà soát cả update và subresource phù hợp, cũng như mutating webhook có thể thay đổi spec sau khi policy khác đánh giá.
+Test admission policies across all actual workload types and API paths. Checking only Deployments lets DaemonSets, Jobs, or direct Pods take another route. Inspect updates, relevant subresources, and mutating webhooks that could alter specs after other policies run.
 
-### 10.2. Không coi nhãn namespace là bằng chứng duy nhất
+### 10.2. Do not treat namespace labels as sole proof
 
-Namespace label chỉ thể hiện cấu hình yêu cầu. Cần xác minh Pod Security Admission thực sự được bật, version policy phù hợp, request bị enforce và các admission webhook khác không tạo đường bỏ qua. Kiểm tra cả audit event và hành vi từ một manifest thử nghiệm trong cluster lab.
+Namespace labels represent requested configuration. Verify Pod Security Admission is actually enabled, the policy version fits, requests are enforced, and other admission webhooks do not bypass it. Verify via audit events and test manifests in a lab cluster.
 
-## 11. Ví dụ workload ứng dụng không cần privileged
+## 11. Example application workload without privileged
 
-Ví dụ dưới đây minh họa Pod ứng dụng chạy non-root, tắt privilege escalation, drop capability, dùng seccomp RuntimeDefault và root filesystem read-only:
+The following example illustrates an application Pod running non-root, disabling privilege escalation, dropping capabilities, applying `RuntimeDefault` seccomp, and using a read-only root filesystem:
 
 ```yaml
 apiVersion: v1
@@ -326,11 +326,11 @@ spec:
           memory: 512Mi
 ```
 
-Đây là cấu hình khởi điểm, không phải cấu hình hoàn chỉnh cho mọi ứng dụng. Cần xác minh image hỗ trợ UID/GID, thư mục ghi được mount riêng nếu cần, runtime hỗ trợ seccomp, service account không có quyền không cần thiết và NetworkPolicy giới hạn luồng mạng. Nếu ứng dụng cần capability cụ thể, thêm đúng capability đó sau khi có bằng chứng; không bật privileged như phương án thay thế.
+This is a starting baseline, not a complete configuration for every application. Verify the image supports the UID/GID, writable directories are mounted separately if needed, the runtime supports seccomp, the service account has no unnecessary permissions, and `NetworkPolicy` restricts flows. If the app needs a specific capability, add only that capability with evidence rather than substituting `privileged`.
 
-## 12. Ví dụ workload hạ tầng cần ngoại lệ có kiểm soát
+## 12. Example infrastructure workload requiring a controlled exception
 
-Một node agent có thể cần quyền host để thu thập telemetry hoặc quản lý một thành phần hạ tầng. Ví dụ này chỉ minh họa hồ sơ kiểm soát; không phải khuyến nghị bật privileged mặc định:
+A node agent may need host privileges to collect telemetry or manage an infrastructure component. This example illustrates a control record, not a recommendation to enable `privileged` by default:
 
 ```yaml
 privileged_workload_exception:
@@ -375,119 +375,119 @@ privileged_workload_exception:
     review_frequency: quarterly
 ```
 
-Các giá trị trên là placeholder cần thay bằng bằng chứng thật. Đặc biệt, `required_capabilities`, host paths và thiết bị phải được liệt kê cụ thể; không chấp nhận mô tả “vendor needs full access” nếu chưa có tài liệu và thử nghiệm xác minh. Nếu có thể chạy bằng capability hẹp hoặc cơ chế device/CSI/CNI chuyên biệt, ưu tiên phương án đó.
+Values above are placeholders needing real evidence. Specifically, `required_capabilities`, host paths, and devices must be itemized explicitly; never accept "vendor needs full access" without documentation and verification tests. If narrow capabilities or dedicated device/CSI/CNI interfaces suffice, prefer those options.
 
-## 13. Kiểm tra quyền và cấu hình có phạm vi
+## 13. Scoped permission and configuration inspection
 
-Rà soát bắt đầu từ YAML, live Pod spec, admission policy và RBAC. Chỉ thực hiện thử nghiệm tạo Pod hoặc thay đổi cấu hình trong cluster lab hoặc namespace thử nghiệm được phê duyệt.
+Reviews begin with YAML, live Pod specs, admission policies, and RBAC. Only test Pod creation or configuration changes in approved lab clusters or test namespaces.
 
-Các bước xác minh:
+Verification steps:
 
-1. Liệt kê Pod và controller; xác định owner, namespace, node và image digest.
-2. Tìm `privileged: true` trong app container, init container và cấu hình debug được phép.
-3. Kiểm tra capability add/drop, UID/GID, `allowPrivilegeEscalation` và seccomp.
-4. Rà soát `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort`, device và mount propagation.
-5. Kiểm tra service account, token mount, RoleBinding và ClusterRoleBinding.
-6. Xác định quyền tạo/sửa Pod, DaemonSet, Job, ephemeral container và admission policy.
-7. Kiểm tra image registry, digest, signature, provenance, SBOM và lỗ hổng.
-8. Đối chiếu node placement, RuntimeClass, kernel/runtime version và node pool.
-9. Xác minh NetworkPolicy/CNI, egress và các đường đến metadata hoặc control plane.
-10. Kiểm tra audit log, runtime event và cảnh báo khi workload đặc quyền được tạo hoặc thay đổi.
-11. Đối chiếu ngoại lệ với owner, lý do, phạm vi, kiểm soát bù và ngày hết hạn.
-12. Xác minh cấu hình sau thay đổi và cập nhật inventory.
+1. List Pods and controllers; identify owners, namespaces, nodes, and image digests.
+2. Search for `privileged: true` across app containers, init containers, and authorized debug configs.
+3. Inspect capability additions/drops, UID/GID, `allowPrivilegeEscalation`, and seccomp.
+4. Review `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort`, devices, and mount propagation.
+5. Inspect service accounts, token mounts, `RoleBinding`, and `ClusterRoleBinding`.
+6. Determine permissions to create/modify Pods, DaemonSets, Jobs, ephemeral containers, and admission policies.
+7. Verify image registries, digests, signatures, provenance, SBOMs, and vulnerabilities.
+8. Reconcile node placement, `RuntimeClass`, kernel/runtime versions, and node pools.
+9. Verify `NetworkPolicy`/CNI, egress, and paths to metadata or the control plane.
+10. Inspect audit logs, runtime events, and alerts when privileged workloads are created or changed.
+11. Reconcile exceptions against owners, justifications, scope, compensating controls, and expirations.
+12. Verify configurations post-change and update inventory.
 
-Có thể kiểm tra quyền API của danh tính được cấp bằng `kubectl auth can-i` trong phạm vi được phép. Không thử khai thác container escape, truy cập host filesystem, thao tác device hoặc chạy lệnh phá hoại trên production. Nếu cần chứng minh ranh giới runtime, dùng môi trường lab và bài kiểm thử do tổ chức phê duyệt.
+Granted identity permissions can be verified using `kubectl auth can-i` within permitted scope. Never attempt container escape exploits, host filesystem reads, device manipulation, or destructive commands in production. When runtime boundaries must be demonstrated, use lab environments and organization-approved test suites.
 
-## 14. Logging, audit và runtime detection
+## 14. Logging, auditing, and runtime detection
 
-Privileged workload cần giám sát chặt hơn vì hành động của nó có thể ảnh hưởng node. Kết hợp Kubernetes audit log, node log, container runtime telemetry và cloud audit.
+Privileged workloads require closer monitoring because their actions can affect the node. Combine Kubernetes audit logs, node logs, container runtime telemetry, and cloud audits.
 
-Sự kiện cần theo dõi:
+Events to monitor:
 
-- Tạo hoặc cập nhật Pod có `privileged: true`.
-- Thay đổi capability, host namespace, hostPath, device hoặc mount propagation.
-- Tạo DaemonSet/Job mới trong namespace có quyền đặc biệt.
-- Thay đổi service account, RBAC hoặc quyền tạo ephemeral container.
-- Image digest, registry hoặc signature của privileged workload thay đổi.
-- Pod được schedule lên node pool ngoài dự kiến.
-- Truy cập runtime socket, kubelet, host filesystem hoặc metadata endpoint bất thường.
-- Process, syscall, module, mount hoặc network behavior khác baseline của agent.
-- Thay đổi admission policy hoặc nhãn PSS/PSA.
-- Sử dụng ngoại lệ sau ngày hết hạn hoặc không có change record.
+- Creating or updating Pods with `privileged: true`.
+- Changes to capabilities, host namespaces, `hostPath`, devices, or mount propagation.
+- New DaemonSets/Jobs in namespaces holding special privileges.
+- Changes to service accounts, RBAC, or ephemeral container creation permissions.
+- Changes to image digests, registries, or signatures of privileged workloads.
+- Pods scheduled onto unexpected node pools.
+- Anomalous access to runtime sockets, kubelet, host filesystems, or metadata endpoints.
+- Processes, syscalls, modules, mounts, or network behavior deviating from agent baselines.
+- Changes to admission policies or PSS/PSA labels.
+- Use of exceptions past expiration or lacking change records.
 
-Log nên liên kết cluster, namespace, Pod UID, owner controller, container ID, image digest, node, service account, actor và request ID. Không ghi Secret value, token hoặc nội dung nhạy cảm. Log tập trung cần được bảo vệ để Pod đặc quyền không thể dễ dàng sửa hoặc xóa bằng chính quyền của nó.
+Logs should correlate cluster, namespace, Pod UID, owner controller, container ID, image digest, node, service account, actor, and request ID. Never log Secret values, tokens, or sensitive content. Centralized logs must be protected so privileged Pods cannot easily alter or delete them using their own permissions.
 
-## 15. Attack path thường gặp
+## 15. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động có thể xảy ra |
+| Entry point | Weak condition | Potential impact path |
 |---|---|---|
-| Lỗ hổng RCE trong ứng dụng | Ứng dụng chạy privileged | Chiếm tiến trình → dùng capability/device → tác động kernel hoặc node |
-| Image node agent bị xâm phạm | DaemonSet privileged trên nhiều node | Mã độc chạy trên diện rộng với quyền host |
-| Runtime socket được mount | Container có thể truy cập socket điều khiển runtime | Tạo/sửa workload hoặc truy cập tài nguyên node theo quyền runtime |
-| hostPath nhạy cảm | Mount writable hoặc quyền đọc quá rộng | Đọc credential/cấu hình hoặc sửa file host |
-| Service account có RBAC rộng | Token được mount vào container | Gọi Kubernetes API để đọc Secret hoặc sửa workload |
-| Capability nguy hiểm được cấp | Không có seccomp/LSM và workload bị khai thác | Tăng khả năng thao tác kernel/network/process |
-| Node dùng chung nhiều tenant | Ranh giới runtime/kernel yếu | Sự cố ở một Pod ảnh hưởng workload khác trên node |
+| Application RCE vulnerability | Application runs `privileged` | Process compromise → abuse capabilities/devices → impact kernel or node |
+| Compromised node agent image | Privileged DaemonSet across many nodes | Malicious code executes broadly with host privileges |
+| Mounted runtime socket | Container accesses runtime control socket | Create/edit workloads or access node resources via runtime rights |
+| Sensitive `hostPath` | Writable mount or overly broad read rights | Read credentials/configs or alter host files |
+| Service account with broad RBAC | Token mounted into container | Call Kubernetes API to read Secrets or alter workloads |
+| Dangerous capabilities granted | Missing seccomp/LSM and workload exploited | Expanded kernel/network/process manipulation |
+| Multi-tenant shared nodes | Weak runtime/kernel boundaries | Incident in one Pod affects co-located workloads on node |
 
-Các đường này phụ thuộc cấu hình và lỗ hổng cụ thể. Privileged không tự động cấp quyền cluster-admin, cũng không tự động mở hostPID hoặc hostNetwork. Cần xác minh cả đường host và đường Kubernetes API riêng biệt.
+These paths depend on specific configurations and vulnerabilities. `privileged` does not automatically grant `cluster-admin`, nor automatically enable `hostPID` or `hostNetwork`. Verify both host paths and Kubernetes API paths separately.
 
-## 16. Ưu tiên phát hiện và hướng xử lý
+## 16. Prioritizing findings and remediation direction
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| Ứng dụng nghiệp vụ chạy privileged | Lỗi ứng dụng có thể có tác động đến host lớn hơn | Tắt privileged, chạy non-root và cấp quyền hẹp |
-| Privileged DaemonSet chạy trên mọi node | Một image bị xâm phạm có thể ảnh hưởng toàn cluster | Giới hạn node pool, image và quyền; chia nhỏ phạm vi triển khai |
-| `CAP_SYS_ADMIN` hoặc capability rộng không có lý do | Tăng khả năng thao tác kernel/mount/namespace | Xác định syscall/tác vụ và thay bằng capability cụ thể |
-| Mount runtime socket | Có thể điều khiển runtime và workload trên node | Loại bỏ; dùng API/agent giới hạn nếu có thể |
-| hostPath writable tới thư mục nhạy cảm | Có thể đọc/sửa dữ liệu host | Bỏ mount hoặc giới hạn path, read-only và node scope |
-| Kết hợp privileged với hostPID/hostNetwork/hostIPC | Tăng mức quan sát và tương tác với node | Tắt thuộc tính không cần, tách node và kiểm soát egress |
-| Không có admission policy chặn privileged | Workload mới có thể tự bật quyền cao | Enforce PSS/PSA và policy ngoại lệ theo owner |
-| Image không pin digest hoặc không xác minh chữ ký | Code privileged có thể bị thay thế | Registry allowlist, digest, signature và provenance |
-| Service account privileged workload có quyền quá rộng | Từ host-level compromise có thể mở rộng sang control plane | Tách identity và RBAC least privilege |
-| Không có audit/runtime monitoring | Khó phát hiện hoặc điều tra hành vi host | Central audit, runtime detection và alert |
-| Ngoại lệ không có thời hạn | Quyền đặc biệt tồn tại lâu dài | Owner, approval, expiry và review định kỳ |
+| Business application running `privileged` | Application flaws carry amplified host impact | Disable `privileged`, run non-root, and grant narrow privileges |
+| Privileged DaemonSet running on all nodes | One compromised image impacts the entire cluster | Restrict node pools, images, and rights; narrow deployment scope |
+| Unjustified `CAP_SYS_ADMIN` or broad capabilities | Expands kernel/mount/namespace manipulation | Identify syscalls/tasks and replace with specific capabilities |
+| Mounted runtime socket | Can control runtime and workloads on the node | Remove; use scoped APIs/agents where possible |
+| Writable `hostPath` to sensitive directories | Can read/alter host data | Remove mount or restrict path, read-only, and node scope |
+| Combining `privileged` with `hostPID`/`hostNetwork`/`hostIPC` | Widens node visibility and interaction | Disable unneeded flags, isolate nodes, and control egress |
+| Missing admission policy blocking `privileged` | New workloads can self-enable high privileges | Enforce PSS/PSA and owner-scoped exception policies |
+| Unpinned digest or unverified signature | Privileged code can be substituted | Registry allowlist, digests, signatures, and provenance |
+| Privileged workload SA holds overly broad rights | Host-level compromise can expand to control plane | Separate identities and RBAC least privilege |
+| Missing audit/runtime monitoring | Hard to detect or investigate host activity | Central auditing, runtime detection, and alerts |
+| Unexpiring exceptions | Special privileges persist indefinitely | Owners, approvals, expirations, and periodic reviews |
 
-Ưu tiên cao với privileged container chạy trên node dùng chung, có runtime socket/hostPath writable, quyền `SYS_ADMIN`/`SYS_MODULE`, image không được xác minh hoặc service account có quyền rộng. Workload đặc quyền cần thiết vẫn phải được xem là tài sản rủi ro cao và có kiểm soát bù tương ứng.
+Prioritize privileged containers running on shared nodes, with runtime sockets/writable `hostPath`, `SYS_ADMIN`/`SYS_MODULE`, unverified images, or over-privileged service accounts. Necessary privileged workloads must still be treated as high-risk assets backed by compensating controls.
 
-## 17. Vòng đời và quản lý ngoại lệ
+## 17. Lifecycle and exception management
 
-Quyền privileged thường xuất hiện trong DaemonSet hoặc agent cài đặt ở giai đoạn đầu, sau đó bị giữ lại dù chức năng đã thay đổi. Cần đưa ngoại lệ vào vòng đời workload và rà soát khi image, node, capability hoặc đường truy cập thay đổi.
+Privileged permissions often appear in DaemonSets or agents installed early on, then linger even after functions change. Embed exceptions into the workload lifecycle and re-evaluate whenever images, nodes, capabilities, or access paths change.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Đăng ký:** ghi workload, container, mục đích và owner.
-2. **Chứng minh nhu cầu:** liệt kê syscall, device, path hoặc API thực sự cần.
-3. **Đánh giá phương án thay thế:** capability hẹp, device plugin, CSI/CNI, host agent hoặc read-only mount.
-4. **Thiết kế phạm vi:** namespace, node pool, service account, network và image.
-5. **Phê duyệt:** xác nhận rủi ro, kiểm soát bù và ngày hết hạn.
-6. **Triển khai:** admission policy cho phép đúng workload đã đăng ký.
-7. **Vận hành:** giám sát thay đổi, runtime behavior, node và image provenance.
-8. **Rà soát:** xác minh nhu cầu còn tồn tại, capability/host path còn cần và owner vẫn chịu trách nhiệm.
-9. **Thu hồi:** tắt privileged, xóa mount/device, thu hồi role và gỡ ngoại lệ khi không còn cần.
+1. **Registration:** record workload, container, purpose, and owner.
+2. **Justification:** list exact syscalls, devices, paths, or APIs genuinely needed.
+3. **Evaluate alternatives:** narrow capabilities, device plugins, CSI/CNI, host agents, or read-only mounts.
+4. **Design scope:** namespace, node pool, service account, network, and image.
+5. **Approval:** confirm risk, compensating controls, and expiration date.
+6. **Deployment:** admission policy permits only the registered workload.
+7. **Operations:** monitor changes, runtime behavior, nodes, and image provenance.
+8. **Review:** confirm need persists, capabilities/host paths are still required, and owner remains accountable.
+9. **Revocation:** disable `privileged`, remove mounts/devices, revoke roles, and retire the exception when unneeded.
 
-Mỗi ngoại lệ cần chỉ rõ workload, container, namespace, cluster, node pool, image digest, quyền cần thiết, owner, approver, kiểm soát bù và ngày hết hạn. Nếu image digest hoặc mục đích thay đổi, đánh giá lại thay vì tự động kế thừa phê duyệt cũ.
+Every exception must specify workload, container, namespace, cluster, node pool, image digest, needed privileges, owner, approver, compensating controls, and expiration date. If the image digest or purpose changes, re-evaluate rather than automatically inheriting old approvals.
 
-## 18. Checklist kiểm kê privileged container
+## 18. Privileged container inventory checklist
 
-- [ ] Đã kiểm kê Pod instance và controller template, bao gồm app/init/sidecar/ephemeral container.
-- [ ] Đã tìm `privileged: true` và các quyền tương đương như capability rộng, device, hostPath hoặc runtime socket.
-- [ ] Mỗi workload đặc quyền có mục đích kỹ thuật và owner xác định.
-- [ ] Đã phân biệt privileged với UID 0, `allowPrivilegeEscalation` và host namespace.
-- [ ] Capabilities được drop mặc định và chỉ thêm quyền cụ thể có bằng chứng.
-- [ ] `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_SYS_RAWIO`, `CAP_SYS_PTRACE` và `CAP_NET_ADMIN` được rà soát riêng.
-- [ ] `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort`, device và mount propagation được giới hạn.
-- [ ] Runtime socket không được mount vào ứng dụng thông thường.
-- [ ] Workload chạy non-root khi có thể; seccomp/LSM được áp dụng nếu runtime hỗ trợ.
-- [ ] Privileged workload được tách node pool/cluster theo mức tin cậy phù hợp.
-- [ ] Service account và cloud identity có quyền tối thiểu, token không tự mount nếu không cần.
-- [ ] Image được lấy từ registry tin cậy, pin digest và xác minh signature/provenance.
-- [ ] Pod Security Admission/PSS và admission policy chặn cấu hình đặc quyền không được phê duyệt.
-- [ ] Ngoại lệ giới hạn đúng workload, namespace, node và thời hạn.
-- [ ] Network ingress/egress và downstream access được giới hạn.
-- [ ] Kubernetes audit, node audit và runtime detection được bật phù hợp.
-- [ ] Kiểm thử chỉ thực hiện trong cluster/namespace/node thuộc phạm vi phê duyệt.
-- [ ] Có quy trình rà soát, thu hồi quyền và xóa ngoại lệ khi workload không còn cần.
+- [ ] Inventoried Pod instances and controller templates, including app/init/sidecar/ephemeral containers.
+- [ ] Searched for `privileged: true` and equivalent rights such as broad capabilities, devices, `hostPath`, or runtime sockets.
+- [ ] Every privileged workload has a technical purpose and identified owner.
+- [ ] Distinguished `privileged` from UID 0, `allowPrivilegeEscalation`, and host namespaces.
+- [ ] Capabilities dropped by default and only justified permissions added back.
+- [ ] `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_SYS_RAWIO`, `CAP_SYS_PTRACE`, and `CAP_NET_ADMIN` reviewed individually.
+- [ ] `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `hostPort`, devices, and mount propagation restricted.
+- [ ] Runtime sockets never mounted into normal applications.
+- [ ] Workloads run non-root where possible; seccomp/LSM applied if supported by runtime.
+- [ ] Privileged workloads isolated onto dedicated node pools/clusters matching trust level.
+- [ ] Service accounts and cloud identities hold minimal rights; tokens not auto-mounted when unneeded.
+- [ ] Images come from trusted registries, pinned by digest, with verified signatures/provenance.
+- [ ] Pod Security Admission/PSS and admission policies block unapproved privileged configs.
+- [ ] Exceptions scoped strictly to specific workloads, namespaces, nodes, and expirations.
+- [ ] Network ingress/egress and downstream access restricted.
+- [ ] Kubernetes audits, node audits, and runtime detection enabled appropriately.
+- [ ] Testing conducted strictly within approved cluster/namespace/node scope.
+- [ ] Workflows exist to review, revoke privileges, and delete exceptions when workloads retire.
 
-## Kết luận
+## Conclusion
 
-Privileged container làm giảm đáng kể các lớp cô lập mặc định và có thể mở rộng tác động của một lỗi ứng dụng đến thiết bị, kernel hoặc node. Kiểm kê cần bao phủ mọi container trong Pod, Linux capabilities, host namespace, hostPath, device, runtime socket, service account, image và node placement. Với workload ứng dụng thông thường, nên chạy non-root, drop capabilities, tắt privilege escalation và dùng seccomp cùng filesystem read-only. Khi agent hạ tầng thực sự cần quyền host, hãy giới hạn node, danh tính, network, image và thời hạn, đồng thời áp dụng admission policy, audit và runtime monitoring. Mỗi ngoại lệ phải có lý do kỹ thuật, owner, kiểm soát bù và kế hoạch thu hồi để quyền đặc biệt không trở thành đường tấn công tồn tại lâu dài.
+Privileged containers sharply reduce default isolation layers and can extend the impact of an application bug to devices, the kernel, or the node. Inventorying must cover every container in a Pod, Linux capabilities, host namespaces, `hostPath`, devices, runtime sockets, service accounts, images, and node placement. For ordinary application workloads, run non-root, drop capabilities, disable privilege escalation, and use seccomp with read-only filesystems. When infrastructure agents genuinely need host privileges, restrict nodes, identities, networking, images, and duration while enforcing admission policies, auditing, and runtime monitoring. Every exception must carry technical justification, an owner, compensating controls, and a retirement plan so special privileges never turn into permanent attack paths.

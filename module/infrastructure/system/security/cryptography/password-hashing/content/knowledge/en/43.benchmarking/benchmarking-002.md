@@ -1,391 +1,391 @@
-# Benchmark theo phần cứng: chọn password KDF phù hợp với máy chủ thực tế
+# Hardware Benchmarking: Choosing a Password KDF Suited for Real Servers
 
-**Chương:** Benchmark  
-**Chủ đề:** Benchmark theo phần cứng  
-**Phạm vi module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt và PBKDF2; dùng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập.
+**Chapter:** Benchmarking  
+**Topic:** Hardware Benchmarking  
+**Module Scope:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — securely storing and verifying passwords against offline guessing threats; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning work factors, upgrading hashes, and protecting the login flow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao cùng một password KDF có hiệu năng khác nhau trên CPU, RAM, kiến trúc và môi trường triển khai khác nhau.
-2. Nhận biết các yếu tố phần cứng ảnh hưởng đến Argon2id, bcrypt, scrypt và PBKDF2: CPU microarchitecture, instruction set, cache, RAM bandwidth, NUMA và giới hạn năng lượng/nhiệt.
-3. Thiết kế benchmark công bằng giữa các KDF mà không nhầm lẫn tham số cost hoặc làm suy yếu security profile để đạt tốc độ.
-4. Phân biệt thời gian hash, verify, wall-clock latency, CPU time, throughput, memory footprint và p95/p99.
-5. Benchmark trên máy vật lý, VM, container và cloud instance có cấu hình gần production.
-6. Đo riêng hiệu năng đơn request, tải đồng thời, mixed workload và peak traffic.
-7. Tạo báo cáo benchmark có thể tái lập với cấu hình phần cứng, OS, runtime, thư viện, KDF parameters và ngày đo.
-8. Đọc kết quả để chọn work factor đáp ứng security policy, latency SLO, CPU/RAM budget và khả năng chống KDF DoS.
-9. Xác định khi nào cần benchmark lại sau khi thay CPU, RAM, runtime, container quota, thư viện hoặc cloud instance family.
-10. Sử dụng ví dụ Python để đo hash/verify của Argon2id, bcrypt, scrypt và PBKDF2 mà không in password hoặc verifier.
+1. Explain why the same password KDF performs differently across CPUs, RAM configurations, architectures, and deployment environments.
+2. Recognize hardware factors affecting Argon2id, bcrypt, scrypt, and PBKDF2: CPU microarchitecture, instruction sets, caches, RAM bandwidth, NUMA, and power/thermal limits.
+3. Design fair benchmarks across KDFs without conflating cost parameters or weakening the security profile for speed.
+4. Distinguish hash time, verify time, wall-clock latency, CPU time, throughput, memory footprint, and p95/p99.
+5. Benchmark on physical machines, VMs, containers, and cloud instances with production-like configurations.
+6. Measure single-request performance, concurrent load, mixed workloads, and peak traffic separately.
+7. Produce reproducible benchmark reports containing hardware configuration, OS, runtime, libraries, KDF parameters, and measurement date.
+8. Interpret results to select a work factor that meets security policy, latency SLOs, CPU/RAM budgets, and KDF DoS resistance.
+9. Determine when to re-benchmark after changing CPUs, RAM, runtimes, container quotas, libraries, or cloud instance families.
+10. Use Python examples to measure hash/verify for Argon2id, bcrypt, scrypt, and PBKDF2 without printing passwords or verifiers.
 
-## 1. Vì sao phải benchmark theo phần cứng?
+## 1. Why Benchmark by Hardware?
 
-Password KDF được thiết kế để tiêu tốn tài nguyên có chủ đích. Khi lưu password, server tạo verifier bằng một thuật toán và work factor đã chọn. Khi login, server phải chạy lại phép tính tương ứng để kiểm tra password người dùng nhập.
+Password KDFs are intentionally designed to consume resources. When storing a password, the server creates a verifier using a chosen algorithm and work factor. During login, the server must run the corresponding computation to verify the password entered by the user.
 
-Một cấu hình có thể chạy nhanh trên laptop developer nhưng chậm trên container production vì:
+A configuration can run fast on a developer laptop yet slow down in a production container because:
 
-- Laptop có CPU desktop xung cao, trong khi container chạy trên CPU cloud chia sẻ.
-- Máy developer có RAM nhiều kênh và băng thông cao; VM production có giới hạn memory bandwidth.
-- Container bị CPU quota hoặc memory limit.
-- Cloud instance có CPU generation khác nhau dù cùng số vCPU.
-- Native library được biên dịch với compiler flags hoặc instruction set khác.
-- Runtime, kernel, hypervisor và scheduler tạo overhead khác nhau.
-- CPU bị thermal throttling hoặc giới hạn năng lượng trong sustained load.
-- Nhiều request KDF đồng thời cạnh tranh cache, RAM và CPU.
+- Laptops have high-clock desktop CPUs, whereas containers run on shared cloud CPUs.
+- Developer machines have multi-channel, high-bandwidth RAM; production VMs may have limited memory bandwidth.
+- Containers are constrained by CPU quotas or memory limits.
+- Cloud instances can have different CPU generations despite having the same vCPU count.
+- Native libraries may be compiled with different compiler flags or instruction sets.
+- Runtimes, kernels, hypervisors, and schedulers introduce different overheads.
+- CPUs experience thermal throttling or power limits under sustained load.
+- Many concurrent KDF requests contend for cache, RAM, and CPU.
 
-Do đó, **tốc độ của KDF không phải một hằng số của thuật toán**. Nó là kết quả của thuật toán, parameters, implementation, input profile, hardware và workload cụ thể.
+Therefore, **a KDF's speed is not a constant of the algorithm**. It is the outcome of the specific algorithm, parameters, implementation, input profile, hardware, and workload.
 
-### Hai quyết định khác nhau
+### Two Distinct Decisions
 
-Benchmark hỗ trợ hai quyết định:
+Benchmarking supports two decisions:
 
-1. **Security profile:** chọn thuật toán và parameters đáp ứng chính sách chống offline guessing.
-2. **Deployment capacity:** xác định phần cứng, concurrency và số instance cần để phục vụ login trong SLO.
+1. **Security profile:** selecting the algorithm and parameters that meet the offline-guessing resistance policy.
+2. **Deployment capacity:** determining the hardware, concurrency, and instance count needed to serve logins within the SLO.
 
-Không đảo thứ tự bằng cách chọn cost thấp nhất để vừa với một máy chủ hiện có. Nếu phần cứng không đáp ứng security profile, cần thay đổi capacity hoặc kiến trúc phục vụ, không tự động làm yếu password verifier.
+Do not invert this order by picking the lowest cost just to fit an existing server. If the hardware cannot meet the security profile, change capacity or serving architecture—do not automatically weaken password verifiers.
 
-## 2. Phần cứng tác động đến KDF như thế nào?
+## 2. How Does Hardware Affect KDFs?
 
-### CPU architecture và microarchitecture
+### CPU Architecture and Microarchitecture
 
-Các CPU khác nhau về:
+CPUs differ in:
 
-- Số core vật lý và số hardware threads.
-- Instruction pipeline, execution ports và cache hierarchy.
+- Physical core count and hardware threads.
+- Instruction pipelines, execution ports, and cache hierarchies.
 - SIMD/vector instructions.
-- Tập lệnh hỗ trợ tăng tốc cryptographic primitives.
-- Tần số base/turbo và giới hạn điện năng.
-- Hiệu quả khi chạy nhiều tác vụ đồng thời.
-- Hiệu năng mỗi core và khả năng duy trì tải dài.
+- Instruction sets that accelerate cryptographic primitives.
+- Base/turbo frequencies and power limits.
+- Efficiency when running multiple concurrent tasks.
+- Per-core performance and ability to sustain long-running loads.
 
-Hai instance đều quảng cáo 8 vCPU không nhất thiết có cùng throughput KDF. vCPU là đơn vị cấp phát của nền tảng; nó không luôn tương đương một core vật lý độc lập.
+Two instances both advertised as 8 vCPUs do not necessarily deliver the same KDF throughput. A vCPU is a platform allocation unit; it does not always equal an independent physical core.
 
-### RAM và memory subsystem
+### RAM and Memory Subsystem
 
-Với Argon2id và scrypt, RAM là thành phần thiết kế quan trọng. Kết quả có thể phụ thuộc:
+For Argon2id and scrypt, RAM is a critical design component. Results can depend on:
 
-- Dung lượng RAM khả dụng.
-- Số memory channels.
+- Available RAM capacity.
+- Number of memory channels.
 - Memory bandwidth.
 - Memory latency.
-- Cache size và cache miss rate.
-- NUMA topology và vị trí cấp phát memory.
-- Memory pressure do workload khác.
-- Page faults, swapping và cgroup memory limits.
+- Cache size and cache miss rate.
+- NUMA topology and memory allocation placement.
+- Memory pressure from other workloads.
+- Page faults, swapping, and cgroup memory limits.
 
-Một máy có CPU mạnh nhưng memory bandwidth thấp có thể không tăng throughput Argon2id tương ứng với số core.
+A machine with a fast CPU but low memory bandwidth may fail to scale Argon2id throughput proportionally with core count.
 
-### CPU cache
+### CPU Cache
 
-KDF memory-hard có working set lớn hơn cache. Cache vẫn có vai trò, nhưng không thể giả định toàn bộ memory cost nằm trong L1/L2/L3. Khi nhiều verify đồng thời, working sets có thể cạnh tranh cache và memory controller.
+Memory-hard KDFs have working sets larger than CPU cache. Cache still matters, but you cannot assume the entire memory cost fits inside L1/L2/L3. When many verifications run concurrently, working sets compete for cache and the memory controller.
 
 ### NUMA
 
-Trên server nhiều socket hoặc NUMA nodes, memory truy cập từ node khác có thể chậm hơn local memory. Thread placement, process affinity và allocator behavior có thể làm latency khác nhau giữa các lần benchmark.
+On multi-socket servers or NUMA nodes, accessing memory from a remote node can be slower than local memory. Thread placement, process affinity, and allocator behavior can cause latency to vary across benchmark runs.
 
-### Nhiệt độ và power management
+### Thermal and Power Management
 
-Turbo boost có thể giúp benchmark ngắn, nhưng sustained workload làm CPU nóng và giảm xung. Máy laptop có thể đạt kết quả tốt trong warm-up ngắn rồi chậm rõ rệt khi đo vài phút. Server cũng có thể bị giới hạn điện năng hoặc thermal policy.
+Turbo boost can help short benchmarks, but sustained workloads heat the CPU and reduce clock speeds. A laptop may achieve great results during a brief warm-up and then slow down markedly over a few minutes. Servers can also hit power caps or thermal policies.
 
-**Benchmark chỉ kéo dài vài giây không đại diện cho tải login kéo dài.**
+**A benchmark lasting only a few seconds does not represent sustained login load.**
 
-## 3. Bốn KDF phản ứng khác nhau với phần cứng
+## 3. Four KDFs React Differently to Hardware
 
-Không có một loại CPU duy nhất tối ưu cho tất cả password KDF. Hãy đo từng thuật toán trên hardware và implementation mục tiêu.
+No single CPU type is optimal for all password KDFs. Measure each algorithm on the target hardware and implementation.
 
-| KDF | Công việc chính | Phần cứng ảnh hưởng đáng chú ý | Điều cần đo |
+| KDF | Primary Work | Notable Hardware Influences | What to Measure |
 | --- | --- | --- | --- |
-| **Argon2id** | Memory-hard, nhiều pass trên memory blocks | RAM bandwidth/latency, CPU, cache, NUMA, parallelism | Wall latency, CPU time, peak memory, concurrency |
-| **scrypt** | Memory-hard ROMix với Salsa20/8 | RAM capacity/bandwidth, cache, CPU | Peak memory, memory pressure, throughput |
-| **bcrypt** | EksBlowfish key setup lặp nhiều vòng | Hiệu năng CPU/core, compiler/library implementation | Verify/hash latency, CPU utilization |
-| **PBKDF2-HMAC** | Lặp PRF/HMAC theo số iterations | CPU, implementation HMAC, instruction acceleration | CPU time, throughput, latency distribution |
+| **Argon2id** | Memory-hard, multiple passes over memory blocks | RAM bandwidth/latency, CPU, cache, NUMA, parallelism | Wall latency, CPU time, peak memory, concurrency |
+| **scrypt** | Memory-hard ROMix with Salsa20/8 | RAM capacity/bandwidth, cache, CPU | Peak memory, memory pressure, throughput |
+| **bcrypt** | Iterative EksBlowfish key setup across rounds | CPU/core performance, compiler/library implementation | Verify/hash latency, CPU utilization |
+| **PBKDF2-HMAC** | Iterating PRF/HMAC by iteration count | CPU, HMAC implementation, instruction acceleration | CPU time, throughput, latency distribution |
 
 ### Argon2id
 
-Argon2id kết hợp đặc tính của Argon2i và Argon2d để cân bằng khả năng chống side-channel và chống tấn công song song trên GPU. Các tham số thường gặp:
+Argon2id combines properties of Argon2i and Argon2d to balance side-channel resistance and resistance to parallel GPU attacks. Common parameters:
 
 - m: memory cost.
-- t: time cost/số pass.
+- t: time cost / number of passes.
 - p: parallelism.
-- Salt và output length.
+- Salt and output length.
 
-Tăng memory cost có thể làm giảm số verify chạy đồng thời trong một giới hạn RAM nhất định. Tăng time cost thường làm tăng công việc xử lý. Parallelism ảnh hưởng cách thuật toán phân chia lanes/threads; hiệu quả thực tế tùy CPU và thư viện.
+Increasing memory cost can reduce how many verifications run concurrently within a given RAM limit. Increasing time cost generally increases processing work. Parallelism affects how the algorithm splits lanes/threads; real-world effectiveness depends on CPU and library.
 
-Không kết luận p càng cao thì càng nhanh hoặc càng an toàn tuyến tính. Benchmark đầy đủ tuple m/t/p và concurrency.
+Do not assume higher `p` is linearly faster or linearly more secure. Benchmark the full `(m, t, p)` tuple and concurrency.
 
 ### scrypt
 
-scrypt dùng memory-hard ROMix và có các tham số N, r, p. Ước lượng memory lõi thường được biểu diễn gần đúng là 128 × N × r bytes, nhưng implementation còn có overhead. N, r, p phải được kiểm tra trước khi verify để encoded verifier bất thường không buộc ứng dụng cấp phát RAM quá mức.
+scrypt uses memory-hard ROMix and has parameters `N`, `r`, `p`. Core memory is commonly approximated as `128 × N × r` bytes, though implementations add overhead. `N`, `r`, and `p` must be validated before verification so malformed encoded verifiers cannot force the application to allocate excessive RAM.
 
-Một máy có RAM bandwidth tốt có thể xử lý scrypt khác đáng kể so với VM bị giới hạn memory bandwidth.
+A machine with high RAM bandwidth can process scrypt substantially differently from a memory-bandwidth-throttled VM.
 
 ### bcrypt
 
-bcrypt có cost factor thường lưu trong encoded hash. Work lõi tăng gần theo cấp số nhân khi cost tăng một đơn vị. Nó chủ yếu gây tải CPU; số core, hiệu năng mỗi core và cách thư viện native được build có ảnh hưởng rõ.
+bcrypt has a cost factor typically stored inside the encoded hash. Core work grows roughly exponentially as cost increases by one unit. It primarily creates CPU load; core count, per-core performance, and how the native library is built have a clear impact.
 
-Các triển khai bcrypt truyền thống có giới hạn input 72 bytes. Benchmark phải dùng cùng input profile với production và ghi nhận behavior của thư viện; tăng cost không khắc phục truncation.
+Traditional bcrypt implementations have a 72-byte input limit. Benchmarks must use the same input profile as production and record library behavior; increasing cost does not fix truncation.
 
 ### PBKDF2-HMAC
 
-PBKDF2 lặp PRF như HMAC-SHA-256 theo số iterations. Nó thường chủ yếu tiêu thụ CPU. Thư viện native có thể được hưởng lợi từ tối ưu HMAC và instruction set trên một số CPU, nên hai thế hệ CPU có thể cho kết quả khác nhau dù cùng số core.
+PBKDF2 iterates a PRF such as HMAC-SHA-256 for a number of iterations. It primarily consumes CPU. Native libraries can benefit from HMAC optimizations and instruction sets on certain CPUs, so two CPU generations can yield different results even with identical core counts.
 
-PBKDF2 không memory-hard như Argon2id/scrypt. Một kết quả PBKDF2 nhanh hơn trên một CPU không chứng minh nó có cùng khả năng chống GPU/ASIC.
+PBKDF2 is not memory-hard like Argon2id/scrypt. A faster PBKDF2 result on one CPU does not prove equivalent resistance to GPUs/ASICs.
 
-## 4. Không so sánh trực tiếp các con số cost
+## 4. Do Not Compare Cost Numbers Directly
 
-Các tham số của KDF có ý nghĩa khác nhau:
+KDF parameters have different meanings:
 
-| KDF | Ví dụ tham số | Không thể diễn giải như |
+| KDF | Example Parameter | Cannot Be Interpreted As |
 | --- | --- | --- |
-| Argon2id | m=65536 KiB, t=3, p=1 | “Cost 3” tương đương bcrypt cost 3 |
-| bcrypt | cost=12 | “12” tương đương 12 iterations |
-| scrypt | N=32768, r=8, p=1 | “N=32768” tương đương 32768 PBKDF2 rounds |
-| PBKDF2-HMAC | 600000 iterations | “600000” tương đương một mức Argon2 memory cost |
+| Argon2id | m=65536 KiB, t=3, p=1 | “Cost 3” equivalent to bcrypt cost 3 |
+| bcrypt | cost=12 | “12” equivalent to 12 iterations |
+| scrypt | N=32768, r=8, p=1 | “N=32768” equivalent to 32768 PBKDF2 rounds |
+| PBKDF2-HMAC | 600000 iterations | “600000” equivalent to an Argon2 memory cost level |
 
-Các số trên chỉ minh họa cách biểu diễn tham số, **không phải một bảng cấu hình bảo mật tương đương**.
+These numbers merely illustrate parameter representations, **not a table of equivalent security configurations**.
 
-Một benchmark hợp lý phải:
+A sound benchmark must:
 
-1. Xác định security guidance/policy cho từng scheme.
-2. Chọn một hoặc nhiều profile hợp lệ theo policy.
-3. Benchmark từng profile trên hardware mục tiêu.
-4. So sánh latency, CPU, RAM và throughput của các profile đó.
-5. Loại bỏ cấu hình không đạt yêu cầu bảo mật, dù nó nhanh hơn.
-6. Chọn phần cứng/capacity đáp ứng cả security và availability.
+1. Determine the security guidance/policy for each scheme.
+2. Select one or more policy-valid profiles.
+3. Benchmark each profile on the target hardware.
+4. Compare latency, CPU, RAM, and throughput across those profiles.
+5. Eliminate configurations that fail security requirements, even if they are faster.
+6. Choose hardware/capacity that satisfies both security and availability.
 
-Không giảm iterations/memory/cost để làm bảng so sánh đẹp hơn. Không gọi hai cấu hình “tương đương bảo mật” chỉ vì chúng có cùng latency.
+Do not lower iterations/memory/cost just to make a comparison table look nicer. Do not call two configurations “security-equivalent” merely because they have the same latency.
 
-## 5. Xác định câu hỏi benchmark trước khi đo
+## 5. Define Benchmark Questions Before Measuring
 
-Trước khi chạy benchmark, cần xác định mục tiêu cụ thể.
+Before running benchmarks, define concrete objectives.
 
-| Câu hỏi | Phép đo phù hợp |
+| Question | Appropriate Measurement |
 | --- | --- |
-| Một verify mất bao lâu trên một core? | Single-operation latency và CPU time |
-| Một instance xử lý được bao nhiêu login? | Sustained throughput dưới concurrency |
-| Argon2id có gây OOM không? | Peak RSS, memory pressure, concurrency |
-| KDF có bị CPU throttling? | CPU quota/throttled time |
-| Người dùng thấy chậm ở đâu? | Full login p50/p95/p99 |
-| Rehash có tạo spike? | Mixed verify + new hash workload |
-| Cloud instance A hay B tốt hơn? | Cùng profile, cùng harness, cùng tải |
-| Có thể scale số replicas ra sao? | Per-instance capacity × replica budget, có headroom |
-| Nâng library có thay hiệu năng không? | A/B benchmark cùng hardware và parameters |
-| CPU mới có tăng tốc PBKDF2 không? | Cùng implementation/profile trên CPU khác |
+| How long does one verify take on one core? | Single-operation latency and CPU time |
+| How many logins can one instance handle? | Sustained throughput under concurrency |
+| Does Argon2id cause OOM? | Peak RSS, memory pressure, concurrency |
+| Is the KDF hitting CPU throttling? | CPU quota/throttled time |
+| Where do users perceive slowness? | Full login p50/p95/p99 |
+| Does rehashing cause spikes? | Mixed verify + new hash workload |
+| Is cloud instance A or B better? | Same profile, same harness, same load |
+| How can replicas scale? | Per-instance capacity × replica budget, with headroom |
+| Does upgrading the library change performance? | A/B benchmark with same hardware and parameters |
+| Does a newer CPU accelerate PBKDF2? | Same implementation/profile across different CPUs |
 
-Không chạy benchmark mà không biết kết quả sẽ được dùng để quyết định điều gì. Nếu chỉ cần latency đơn request, đừng suy ra throughput production từ một phép đo tuần tự.
+Never run a benchmark without knowing what decision the results will inform. If you only need single-request latency, do not extrapolate production throughput from a sequential measurement.
 
-## 6. Phân biệt hash time và verify time
+## 6. Distinguish Hash Time and Verify Time
 
-Khi đăng ký hoặc đặt password mới, ứng dụng tạo verifier. Khi login, ứng dụng xác minh password candidate với verifier đã lưu.
+During registration or setting a new password, the application generates a verifier. During login, the application verifies the candidate password against the stored verifier.
 
-| Operation | Nội dung | Cần benchmark? |
+| Operation | Content | Benchmark Needed? |
 | --- | --- | --- |
-| Hash/create | Tạo salt và derived verifier | Có |
-| Verify | Tính lại KDF và so sánh kết quả | Có |
-| Parse encoded verifier | Parse scheme, version và parameters | Có trong production path |
-| Rehash decision | Kiểm tra verifier có cần upgrade không | Có thể đo riêng, thường rất nhỏ |
-| CAS/database update | Ghi verifier mới và revision | Đo ở integration/full-flow |
-| Full login | Lookup + verify + MFA/risk/session | Bắt buộc cho SLO sản phẩm |
+| Hash/create | Generate salt and derived verifier | Yes |
+| Verify | Recompute KDF and compare result | Yes |
+| Parse encoded verifier | Parse scheme, version, and parameters | Yes, in production path |
+| Rehash decision | Check whether verifier needs upgrade | Can measure separately, usually very small |
+| CAS/database update | Write new verifier and revision | Measure in integration/full-flow |
+| Full login | Lookup + verify + MFA/risk/session | Mandatory for product SLO |
 
-Với nhiều KDF, hash và verify có lượng công việc KDF gần nhau khi dùng cùng parameters, nhưng API wrapper, parsing, random salt generation và comparison có thể tạo overhead khác. Không giả định hai operation hoàn toàn bằng nhau.
+For many KDFs, hash and verify perform nearly the same KDF work when using identical parameters, but API wrappers, parsing, random salt generation, and comparison can introduce different overheads. Do not assume the two operations are strictly identical.
 
-### Benchmark cả high-level API production dùng
+### Benchmark the High-Level API Production Uses
 
-Một low-level function có thể đo phần KDF thuần. Nhưng production thường dùng high-level API có encoded format, parser, validation, exception mapping và policy checks. Nên có cả:
+A low-level function can measure pure KDF cost. However, production typically calls a high-level API with encoded formats, parsers, validation, exception mapping, and policy checks. Include all three:
 
-- Microbenchmark low-level để hiểu cost của primitive.
-- Benchmark API thực tế để đo code path production.
-- End-to-end test để đo DB, network, MFA và session overhead.
+- Low-level microbenchmark to understand primitive cost.
+- Realistic API benchmark to measure the production code path.
+- End-to-end test to measure DB, network, MFA, and session overhead.
 
-## 7. Môi trường benchmark phải được mô tả đầy đủ
+## 7. Benchmark Environment Must Be Fully Described
 
-Một kết quả chỉ có ý nghĩa khi biết nó được đo ở đâu.
+A result is only meaningful when you know where it was measured.
 
 ### CPU
 
-Ghi lại:
+Record:
 
-- Vendor/model/family nếu có thể.
-- Số socket, core vật lý và logical processors.
-- vCPU quota và CPU affinity.
-- Base/turbo frequency hoặc power policy nếu quan sát được.
-- Instruction set flags liên quan.
-- CPU generation và virtualization platform.
+- Vendor/model/family where possible.
+- Socket count, physical cores, and logical processors.
+- vCPU quota and CPU affinity.
+- Base/turbo frequency or power policy if observable.
+- Relevant instruction set flags.
+- CPU generation and virtualization platform.
 
-Không chỉ ghi “8 cores” nếu thực tế là 8 vCPU trên cloud VM.
+Do not simply write “8 cores” if it is actually 8 vCPUs on a cloud VM.
 
 ### RAM
 
-Ghi lại:
+Record:
 
-- Tổng RAM.
-- RAM available cho process/container.
-- Memory limit và memory reservation.
-- Memory channels/speed nếu có thông tin.
+- Total RAM.
+- RAM available to the process/container.
+- Memory limit and memory reservation.
+- Memory channels/speed if known.
 - NUMA nodes.
 - Swap policy.
-- Peak RSS và memory pressure trong test.
+- Peak RSS and memory pressure during the test.
 
-### Runtime và software
+### Runtime and Software
 
-Ghi lại:
+Record:
 
-- OS và kernel version.
+- OS and kernel version.
 - Container image/base image.
-- Language runtime và version.
+- Language runtime and version.
 - KDF package/library version.
-- Native crypto provider và build options.
-- Compiler/build flags nếu tự build.
+- Native crypto provider and build options.
+- Compiler/build flags if self-built.
 - Container CPU/memory quota.
 - Benchmark harness commit/version.
 
 ### Cloud/VM
 
-Ghi lại:
+Record:
 
 - Instance family/size.
-- Dedicated/shared/burstable class nếu biết.
-- CPU credit state với burstable instances.
+- Dedicated/shared/burstable class if known.
+- CPU credit state for burstable instances.
 - Region/zone.
-- Hypervisor/host class nếu provider công bố.
+- Hypervisor/host class if disclosed by the provider.
 - Autoscaling/placement behavior.
-- Noisy-neighbor signals nếu có thể quan sát.
+- Noisy-neighbor signals if observable.
 
-Không đưa secret, password, salt, verifier hoặc token vào benchmark report.
+Do not include secrets, passwords, salts, verifiers, or tokens in benchmark reports.
 
-## 8. Benchmark laptop, VM, container và cloud không giống nhau
+## 8. Laptop, VM, Container, and Cloud Benchmarks Are Not the Same
 
-| Môi trường | Điểm cần chú ý |
+| Environment | Points to Watch |
 | --- | --- |
-| Laptop developer | Turbo ngắn hạn, thermal throttling, power saver, tác vụ nền |
-| Workstation/server vật lý | NUMA, memory channels, BIOS power profile, CPU affinity |
-| VM tự quản lý | vCPU scheduling, hypervisor, noisy neighbors |
+| Developer laptop | Short-term turbo, thermal throttling, power saver, background tasks |
+| Physical workstation/server | NUMA, memory channels, BIOS power profile, CPU affinity |
+| Self-managed VM | vCPU scheduling, hypervisor, noisy neighbors |
 | Container | CPU quota, throttling, memory limit, cgroup version |
-| Cloud general purpose | Thế hệ CPU, shared host, instance family |
-| Cloud burstable | CPU credits và hiệu năng suy giảm sau khi hết credits |
+| Cloud general purpose | CPU generation, shared host, instance family |
+| Cloud burstable | CPU credits and performance degradation once credits deplete |
 | Serverless | Cold start, runtime lifecycle, concurrency model, memory/CPU coupling |
 
-### Container CPU quota
+### Container CPU Quota
 
-Một container được cấp 4 vCPU có thể bị throttle khi dùng hết quota trong period, dù host còn CPU rảnh. Điều này làm latency dao động và throughput thấp hơn kỳ vọng.
+A container allocated 4 vCPUs can still be throttled once it exhausts its quota within a period, even when the host has idle CPU. This causes latency jitter and lower-than-expected throughput.
 
-### Burst workloads
+### Burst Workloads
 
-Cloud instance burstable có thể chạy nhanh trong thời gian ngắn nhờ CPU credits. Benchmark ngắn dễ tạo kết quả quá lạc quan. Hãy chạy sustained workload đủ lâu để quan sát khi credits giảm hoặc hết.
+Burstable cloud instances can run fast briefly using CPU credits. Short benchmarks easily produce overly optimistic numbers. Run sustained workloads long enough to observe behavior when credits drop or run out.
 
-### Noisy neighbors
+### Noisy Neighbors
 
-VM có thể chia sẻ host với workloads khác. Nếu kết quả thay đổi lớn giữa lần chạy, kiểm tra CPU steal time, throttling, host contention và scheduling. Không lấy một lần chạy bất thường làm baseline duy nhất.
+VMs may share a physical host with other workloads. If results vary widely across runs, inspect CPU steal time, throttling, host contention, and scheduling. Never treat one anomalous run as the sole baseline.
 
-## 9. Chuẩn hóa input và salt trong benchmark
+## 9. Standardize Input and Salt in Benchmarks
 
-Để so sánh công bằng:
+For fair comparison:
 
-- Dùng cùng một password fixture giả cho mọi scheme.
-- Dùng input profile tương đương production, bao gồm encoding/normalization.
-- Dùng salt đúng độ dài theo scheme/library và tạo salt mới khi benchmark hash.
-- Với verify, tạo verifier một lần rồi đo nhiều lần xác minh cùng record.
-- Không đưa password thật hoặc verifier production vào harness.
-- Không dùng một salt rỗng hoặc salt cố định như cấu hình production.
-- Không in password, salt hay derived digest trong output.
+- Use the same synthetic password fixture across all schemes.
+- Use an input profile equivalent to production, including encoding/normalization.
+- Use scheme/library-appropriate salt lengths and generate a fresh salt when benchmarking hash.
+- For verify, generate a verifier once and measure repeated verifications against that record.
+- Do not put real passwords or production verifiers into the harness.
+- Do not use an empty salt or a fixed salt as a production configuration.
+- Do not print passwords, salts, or derived digests in output.
 
-Một số điểm cần chú ý:
+Key points to watch:
 
-### Hash benchmark
+### Hash Benchmark
 
-Mỗi lần hash nên dùng salt ngẫu nhiên mới để phản ánh đường tạo verifier thực tế. Salt generation thường rất rẻ so với KDF, nhưng nếu production API tạo salt bên trong, hãy benchmark cả API đó.
+Each hash operation should use a fresh random salt to reflect the real verifier-creation path. Salt generation is usually cheap relative to the KDF, but if the production API generates the salt internally, benchmark that full API.
 
-### Verify benchmark
+### Verify Benchmark
 
-Để đo verify, tạo một verifier fixture hợp lệ trước. Sau đó đo nhiều lần verify candidate đúng. Nếu cần đo mismatch, tạo riêng benchmark với candidate sai; không trộn hai kết quả mà không ghi rõ.
+To measure verify, pre-generate a valid verifier fixture. Then measure repeated verification of the correct candidate. If measuring mismatch, create a separate benchmark with an incorrect candidate; do not mix the two results without explicitly noting it.
 
-### Input length
+### Input Length
 
-Password có độ dài khác nhau có thể ảnh hưởng một số implementation, đặc biệt bcrypt và input preprocessing. Ghi lại length bucket của fixture nhưng không ghi plaintext. Không dùng password quá ngắn làm benchmark duy nhất nếu production hỗ trợ passphrase dài.
+Different password lengths can affect some implementations, especially bcrypt and input preprocessing. Record the fixture's length bucket without recording plaintext. Do not benchmark solely with very short passwords if production supports long passphrases.
 
-## 10. Warm-up, repetitions và phân phối latency
+## 10. Warm-Up, Repetitions, and Latency Distribution
 
-Một lần đo không đủ để kết luận.
+A single measurement is insufficient for drawing conclusions.
 
-### Warm-up
+### Warm-Up
 
-Warm-up giúp loại bớt chi phí khởi tạo runtime, dynamic library, allocator, cache lạnh và JIT nếu có. Tuy nhiên không warm-up quá lâu đến mức vô tình che giấu cold-start behavior cần đo.
+Warm-up helps eliminate initial runtime, dynamic library, allocator, cold-cache, and JIT initialization costs. However, do not warm up so long that you inadvertently hide cold-start behavior that needs to be measured.
 
 ### Repetitions
 
-Chạy đủ số lần để có phân phối. Báo cáo:
+Run enough iterations to obtain a distribution. Report:
 
-- Minimum: chỉ để tham khảo.
-- p50/median: trải nghiệm điển hình.
-- p95: tail latency quan trọng.
-- p99: tail latency nghiêm trọng hơn.
-- Mean: hữu ích cho tổng CPU demand, nhưng nhạy với outliers.
-- Standard deviation hoặc spread: độ ổn định.
+- Minimum: for reference only.
+- p50/median: typical experience.
+- p95: important tail latency.
+- p99: stricter tail latency.
+- Mean: useful for total CPU demand, but sensitive to outliers.
+- Standard deviation or spread: stability.
 
-### Vì sao minimum không đại diện production?
+### Why Minimum Does Not Represent Production
 
-Minimum thường xảy ra khi máy ít tải, cache nóng và CPU ở trạng thái thuận lợi. Người dùng thật trải nghiệm queue, scheduler, contention và network. Không chọn cost chỉ dựa trên best-case minimum.
+Minimums typically happen when the machine is idle, caches are hot, and the CPU is in a favorable state. Real users experience queues, schedulers, contention, and network latency. Do not choose a cost based solely on best-case minimum.
 
-### Repetitions không được làm máy quá nóng rồi dừng sớm
+### Do Not Overheat the Machine and Stop Early
 
-Ghi thời lượng test và quan sát thermal/power state. Một benchmark dài hơn có thể cho thấy CPU giảm xung hoặc memory pressure tăng; đó là dữ liệu có giá trị, không phải nhiễu cần xóa bỏ.
+Record test duration and monitor thermal/power state. A longer benchmark showing CPU downclocking or rising memory pressure provides valuable data, not noise to discard.
 
-## 11. Single-thread và concurrent benchmark
+## 11. Single-Thread and Concurrent Benchmarks
 
-Hai kiểu benchmark trả lời hai câu hỏi khác nhau.
+These two benchmark types answer different questions.
 
-### Single-thread/single-operation
+### Single-Thread/Single-Operation
 
-- Đo latency của một phép hash/verify.
-- Hữu ích để hiểu cost cơ bản và UX tối thiểu.
-- Không phản ánh throughput toàn instance.
-- Không cho biết RAM và CPU cạnh tranh ở peak.
+- Measures latency of one hash/verify operation.
+- Useful for understanding baseline cost and minimum UX latency.
+- Does not reflect instance-wide throughput.
+- Does not reveal RAM and CPU contention at peak.
 
-### Concurrent/sustained
+### Concurrent/Sustained
 
-- Chạy nhiều phép KDF đồng thời.
-- Đo throughput, queue, p95/p99, CPU và RAM.
-- Phản ánh tốt hơn login peak.
-- Phát hiện memory bandwidth bottleneck, CPU throttling và OOM.
+- Runs multiple KDF operations concurrently.
+- Measures throughput, queueing, p95/p99, CPU, and RAM.
+- Better reflects login peak.
+- Exposes memory bandwidth bottlenecks, CPU throttling, and OOM.
 
-### Không tăng concurrency vô hạn
+### Do Not Increase Concurrency Unboundedly
 
-Một phép KDF memory-hard có thể dùng hàng chục MiB hoặc hơn tùy policy. Tăng số workers có thể tăng throughput ban đầu rồi làm latency tăng mạnh, RAM bão hòa và hệ thống swap/OOM.
+A memory-hard KDF operation can use tens of MiB or more depending on policy. Adding workers can initially raise throughput and then cause latency to spike, RAM to saturate, and the system to swap/OOM.
 
-Tìm concurrency cap bằng load test theo SLO và resource budget, không bằng cách tăng threads tới khi máy không còn phản hồi.
+Find the concurrency cap via load testing against the SLO and resource budget, not by increasing threads until the machine becomes unresponsive.
 
-## 12. CPU time, wall latency và throughput
+## 12. CPU Time, Wall Latency, and Throughput
 
-Ba đại lượng không thể thay thế cho nhau:
+These three quantities cannot substitute for one another:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| CPU time | Tổng thời gian CPU thực thi cho operation |
-| Wall-clock latency | Thời gian người gọi phải chờ |
-| Throughput | Số operation hoàn tất trên giây |
-| CPU utilization | Tỷ lệ CPU capacity đang dùng |
-| Queue wait | Thời gian chờ worker trước KDF |
-| In-flight | Số KDF đang chạy cùng lúc |
+| CPU time | Total CPU execution time spent on the operation |
+| Wall-clock latency | Elapsed time the caller waits |
+| Throughput | Number of operations completed per second |
+| CPU utilization | Proportion of CPU capacity currently used |
+| Queue wait | Time spent waiting for a worker before KDF |
+| In-flight | Number of KDF operations executing concurrently |
 
-Một KDF có wall latency 200 ms không có nghĩa tiêu thụ chính xác 0,2 CPU-seconds. Nếu thư viện dùng nhiều threads, CPU time tổng có thể lớn hơn. Nếu process bị throttle hoặc chờ memory bandwidth, wall time có thể lớn hơn dù lượng CPU work không tăng tương ứng.
+A KDF with 200 ms wall latency does not necessarily consume exactly 0.2 CPU-seconds. If the library uses multiple threads, total CPU time can be higher. If the process is throttled or waiting on memory bandwidth, wall time can be higher without a proportional increase in CPU work.
 
-### Ví dụ capacity
+### Capacity Example
 
-Nếu benchmark đo một verify trung bình dùng 0,10 CPU-seconds và peak traffic là 50 verify/giây:
+If a benchmark measures an average verify consuming 0.10 CPU-seconds and peak traffic is 50 verifications/second:
 
 ~~~text
 CPU demand ≈ 50 × 0.10
            = 5 CPU-seconds/second
 ~~~
 
-Đó là khoảng 5 core-equivalents dành cho KDF nếu workload ổn định và phép đo CPU time đúng. Nếu muốn giữ utilization dưới 65%, cần capacity lớn hơn 5 cores và còn phải tính web runtime, DB, TLS, MFA, telemetry cùng headroom.
+That is roughly 5 core-equivalents dedicated to KDF if workload is steady and CPU-time measurement is accurate. To keep utilization under 65%, more than 5 cores are needed, plus room for web runtime, DB, TLS, MFA, telemetry, and headroom.
 
-Đây chỉ là ước lượng ban đầu. Dùng concurrent load test để xác nhận.
+This is only an initial estimate. Confirm with concurrent load testing.
 
-## 13. Memory benchmark cho Argon2id và scrypt
+## 13. Memory Benchmarking for Argon2id and scrypt
 
-Đối với memory-hard KDF, peak memory per operation ảnh hưởng trực tiếp đến concurrency.
+For memory-hard KDFs, peak memory per operation directly governs concurrency.
 
 ~~~text
 KDF memory budget
@@ -398,33 +398,33 @@ Memory-based concurrency ceiling
 ≈ floor(KDF memory budget / measured peak memory per KDF)
 ~~~
 
-Đây là trần sơ bộ; CPU, bandwidth, latency SLO và allocator overhead có thể buộc cap thấp hơn.
+This is a preliminary ceiling; CPU, bandwidth, latency SLO, and allocator overhead may force a lower cap.
 
-### Đo memory như thế nào?
+### How to Measure Memory
 
-- Peak RSS/working set của process.
+- Process peak RSS/working set.
 - Container memory usage.
-- cgroup memory.current/memory.peak nếu có.
+- `cgroup` `memory.current`/`memory.peak` where available.
 - Major/minor page faults.
 - Swap-in/swap-out.
-- OOM kills và memory pressure.
-- Memory bandwidth/cache counters nếu phần cứng và tooling hỗ trợ.
+- OOM kills and memory pressure.
+- Memory bandwidth/cache counters if supported by hardware and tooling.
 
-Không dùng tổng RAM của host làm memory budget cho một container. Container có thể có limit thấp hơn nhiều.
+Do not use total host RAM as the memory budget for a container. A container may have a much lower limit.
 
-### Argon2id memory cost và observed RSS
+### Argon2id Memory Cost and Observed RSS
 
-Memory cost trong KDF là tham số thuật toán, không đồng nghĩa toàn bộ process RSS tăng đúng một con số duy nhất. Có runtime overhead, allocator, native library, thread stacks và các request khác. Hãy đo peak memory trong workload thực tế.
+KDF memory cost is an algorithmic parameter, not the exact single figure by which process RSS increases. There is runtime, allocator, native library, thread stack, and concurrent-request overhead. Measure peak memory under realistic workloads.
 
-### scrypt memory
+### scrypt Memory
 
-Ước lượng bộ nhớ lõi thường là 128 × N × r bytes cho một instance ROMix, nhưng implementation và p/concurrency có thể làm footprint tổng cao hơn. Kiểm tra semantics của thư viện và đo thật; đừng chỉ dựa vào công thức.
+Core memory is commonly estimated as `128 × N × r` bytes for a single ROMix instance, but implementation and `p`/concurrency can raise the total footprint. Check library semantics and measure empirically; do not rely solely on the formula.
 
-## 14. CPU counters và profiling
+## 14. CPU Counters and Profiling
 
-Nếu có quyền trên môi trường benchmark, hardware performance counters giúp hiểu vì sao một KDF chậm:
+If permissions allow in the benchmark environment, hardware performance counters help explain why a KDF is slow:
 
-- Cycles và instructions.
+- Cycles and instructions.
 - Instructions per cycle (IPC).
 - Cache references/misses.
 - Branch misses.
@@ -432,16 +432,16 @@ Nếu có quyền trên môi trường benchmark, hardware performance counters 
 - CPU migrations.
 - Page faults.
 - CPU steal/throttled time.
-- Memory bandwidth hoặc uncore counters nếu được hỗ trợ.
+- Memory bandwidth or uncore counters if supported.
 
-### Công cụ theo nền tảng
+### Platform Tools
 
-- Linux: perf, time, pidstat, vmstat và cgroup metrics.
-- Windows: Performance Monitor, ETW/WPA và công cụ profiling phù hợp.
-- macOS: Instruments và Activity Monitor cho quan sát cơ bản.
-- Cloud: provider metrics cho CPU credits, throttling, memory và instance health.
+- Linux: `perf`, `time`, `pidstat`, `vmstat`, and cgroup metrics.
+- Windows: Performance Monitor, ETW/WPA, and appropriate profiling tools.
+- macOS: Instruments and Activity Monitor for basic observation.
+- Cloud: provider metrics for CPU credits, throttling, memory, and instance health.
 
-Ví dụ Linux minh họa:
+Illustrative Linux example:
 
 ~~~bash
 /usr/bin/time -v python benchmark_password_kdf.py
@@ -449,11 +449,11 @@ perf stat -e cycles,instructions,cache-misses,context-switches \
   python benchmark_password_kdf.py
 ~~~
 
-Các counter và quyền truy cập phụ thuộc kernel, CPU và cấu hình hệ thống. Không phải mọi môi trường cloud/container đều cho phép perf counters. Không chạy profiling nặng trên production nếu chưa có kế hoạch.
+Available counters and permissions depend on the kernel, CPU, and system configuration. Not all cloud/container environments permit `perf` counters. Do not run heavy profiling on production without a plan.
 
-## 15. Tách benchmark primitive và benchmark full login
+## 15. Separate Primitive Benchmarks from Full Login Benchmarks
 
-Microbenchmark KDF đo phần mật mã, nhưng login thật có thêm:
+KDF microbenchmarks measure the cryptographic portion, while real logins also include:
 
 ~~~text
 HTTP parsing
@@ -467,118 +467,118 @@ HTTP parsing
   → response
 ~~~
 
-Nếu chỉ đo KDF, không thể suy ra full login latency. Nếu full login chậm, cũng không nên kết luận KDF là bottleneck mà chưa tách span/timing.
+Measuring only the KDF cannot predict full login latency. Conversely, if full login is slow, do not conclude the KDF is the bottleneck without separating spans/timings.
 
-Nên có ba tầng:
+Maintain three tiers:
 
-1. **KDF microbenchmark:** hash/verify và resource cost thuần.
-2. **Auth service benchmark:** DB lookup, policy checks, worker pool, rehash và KDF.
-3. **End-to-end benchmark:** client, network, gateway, MFA, session store và toàn bộ latency.
+1. **KDF microbenchmark:** pure hash/verify and resource cost.
+2. **Auth service benchmark:** DB lookup, policy checks, worker pool, rehash, and KDF.
+3. **End-to-end benchmark:** client, network, gateway, MFA, session store, and overall latency.
 
-Đảm bảo tracing không thu password, reset token hoặc encoded verifier.
+Ensure tracing never collects passwords, reset tokens, or encoded verifiers.
 
-## 16. Benchmark theo production request mix
+## 16. Benchmark Against the Production Request Mix
 
-Traffic thực tế không phải mọi request đều là một Argon2id verify giống nhau.
+Real traffic does not consist solely of identical Argon2id verifications.
 
-Một mix có thể gồm:
+A realistic mix may include:
 
-- Login current Argon2id.
-- Login legacy bcrypt/scrypt/PBKDF2.
-- Login thành công cần rehash.
-- Login sai password.
+- Current Argon2id login.
+- Legacy bcrypt/scrypt/PBKDF2 login.
+- Successful login requiring rehash.
+- Wrong-password login.
 - Signup.
 - Password reset.
 - Password change.
-- Account không tồn tại nếu dùng dummy verifier.
-- MFA challenge và session issuance.
+- Non-existent account if dummy verification is used.
+- MFA challenge and session issuance.
 
-### Vì sao mix quan trọng?
+### Why the Mix Matters
 
-Một request legacy thành công có thể chạy verify cũ và tạo hash mới. Signup/reset tạo hash mới. Một burst reset sau incident có thể gây tải khác hẳn login bình thường.
+A successful legacy request may run an old verify plus create a new hash. Signup/reset create a new hash. A post-incident reset burst can create a load profile very different from normal logins.
 
-Benchmark chỉ có verify current hash có thể đánh giá thấp CPU/RAM demand khi migration hoặc recovery campaign diễn ra.
+Benchmarks containing only current-hash verifications can underestimate CPU/RAM demand during migrations or recovery campaigns.
 
-### Báo cáo request mix
+### Reporting the Request Mix
 
-Ghi tỷ lệ từng loại operation trong test. Dùng synthetic accounts đại diện scheme/cost buckets; không lấy credential dump production làm dataset benchmark.
+Document the proportion of each operation type in the test. Use synthetic accounts representing scheme/cost buckets; never use a production credential dump as a benchmark dataset.
 
-## 17. Chọn hardware: không chỉ nhìn số core
+## 17. Selecting Hardware: Look Beyond Core Count
 
-Một bảng so sánh phần cứng nên có:
+A hardware comparison table should include:
 
-| Thuộc tính | Instance A | Instance B | Instance C |
+| Attribute | Instance A | Instance B | Instance C |
 | --- | --- | --- | --- |
-| CPU generation/model | Ghi thực tế | Ghi thực tế | Ghi thực tế |
-| vCPU / physical cores | Ghi rõ loại | Ghi rõ loại | Ghi rõ loại |
-| RAM | Dung lượng | Dung lượng | Dung lượng |
-| Memory bandwidth | Nếu đo được | Nếu đo được | Nếu đo được |
+| CPU generation/model | Record actual | Record actual | Record actual |
+| vCPU / physical cores | Specify type | Specify type | Specify type |
+| RAM | Capacity | Capacity | Capacity |
+| Memory bandwidth | If measurable | If measurable | If measurable |
 | NUMA | Topology | Topology | Topology |
-| CPU quota/throttle | Quan sát | Quan sát | Quan sát |
-| Runtime/library | Cùng version | Cùng version | Cùng version |
-| Argon2id profile | Cùng tuple | Cùng tuple | Cùng tuple |
-| bcrypt profile | Cùng cost | Cùng cost | Cùng cost |
-| scrypt profile | Cùng N/r/p | Cùng N/r/p | Cùng N/r/p |
-| PBKDF2 profile | Cùng PRF/iterations | Cùng PRF/iterations | Cùng PRF/iterations |
-| p95 verify latency | Đo | Đo | Đo |
-| Verify throughput | Đo | Đo | Đo |
-| Peak RSS | Đo | Đo | Đo |
-| CPU-seconds/op | Đo | Đo | Đo |
+| CPU quota/throttle | Observe | Observe | Observe |
+| Runtime/library | Same version | Same version | Same version |
+| Argon2id profile | Same tuple | Same tuple | Same tuple |
+| bcrypt profile | Same cost | Same cost | Same cost |
+| scrypt profile | Same N/r/p | Same N/r/p | Same N/r/p |
+| PBKDF2 profile | Same PRF/iterations | Same PRF/iterations | Same PRF/iterations |
+| p95 verify latency | Measure | Measure | Measure |
+| Verify throughput | Measure | Measure | Measure |
+| Peak RSS | Measure | Measure | Measure |
+| CPU-seconds/op | Measure | Measure | Measure |
 
-Chỉ thay đổi hardware trong phép so sánh A/B; giữ nguyên KDF parameters, library version, runtime, input profile, repetitions và concurrency. Nếu thay nhiều biến cùng lúc, không biết nguyên nhân cải thiện.
+Only vary hardware in an A/B comparison; hold KDF parameters, library versions, runtime, input profile, repetitions, and concurrency constant. If multiple variables change at once, you cannot tell what caused an improvement.
 
-## 18. Benchmark cloud instances và CPU credits
+## 18. Benchmarking Cloud Instances and CPU Credits
 
-Cloud instance cùng số vCPU có thể khác CPU generation, memory bandwidth, dedicated/shared characteristics và quota. Burstable instance có thể dùng CPU credits để tăng tốc trong một khoảng thời gian.
+Cloud instances with the same vCPU count can differ in CPU generation, memory bandwidth, dedicated/shared characteristics, and quotas. Burstable instances can use CPU credits to burst briefly.
 
-### Test burstable đúng cách
+### Testing Burstable Instances Properly
 
-1. Ghi trạng thái CPU credits trước test.
-2. Chạy warm-up và sustained workload.
-3. Theo dõi credits trong khi test.
-4. Ghi CPU throttling/credit exhaustion.
-5. Đo latency và throughput trước/sau khi credits giảm.
-6. Lặp lại trong điều kiện tương đương.
+1. Record CPU credit state before the test.
+2. Run warm-up and sustained workload.
+3. Monitor credits during the test.
+4. Record CPU throttling/credit exhaustion.
+5. Measure latency and throughput before and after credits deplete.
+6. Repeat under equivalent conditions.
 
-Nếu benchmark chạy lúc credits đầy và dừng trước khi credits giảm, kết quả không đại diện sustained peak.
+If a benchmark runs while credits are full and stops before credits deplete, the results do not represent sustained peak performance.
 
-### Region và placement
+### Region and Placement
 
-Instance family giống nhau ở region khác nhau có thể được đặt trên hardware generation khác nhau theo thời điểm. Ghi region/zone và quan sát thông tin CPU thực tế khi provider cho phép.
+The same instance family in different regions may land on different hardware generations over time. Record region/zone and inspect actual CPU info where the provider allows.
 
-Không đưa thông tin instance nội bộ nhạy cảm hoặc account IDs vào public benchmark report.
+Do not include sensitive internal instance metadata or account IDs in public benchmark reports.
 
-## 19. Benchmark container và orchestration
+## 19. Benchmarking Containers and Orchestration
 
-Trong Kubernetes/container runtime:
+In Kubernetes/container runtimes:
 
-- CPU request là mức scheduler dùng để đặt workload, không nhất thiết là hard cap.
-- CPU limit có thể tạo throttling khi process vượt quota.
-- Memory limit có thể khiến container bị OOMKilled.
-- Pod density và noisy neighbors ảnh hưởng kết quả.
-- Node autoscaling và scheduling có thể thay đổi hardware giữa các lần chạy.
-- Sidecars/telemetry agents tiêu thụ resource chung.
-- CPU pinning/Guaranteed QoS có thể làm kết quả khác BestEffort/Burstable QoS.
+- CPU request is used by the scheduler for placement, not necessarily as a hard cap.
+- CPU limit can cause throttling when a process exceeds its quota.
+- Memory limit can cause the container to be OOMKilled.
+- Pod density and noisy neighbors affect results.
+- Node autoscaling and scheduling can alter underlying hardware across runs.
+- Sidecars/telemetry agents consume shared resources.
+- CPU pinning/Guaranteed QoS can yield different results than BestEffort/Burstable QoS.
 
-### Ghi lại
+### Record
 
 - Pod CPU request/limit.
 - Pod memory request/limit.
-- Node instance type và CPU model.
+- Node instance type and CPU model.
 - Container runtime/kernel/cgroup version.
-- Number of replicas và worker cap.
+- Number of replicas and worker cap.
 - Sidecar resource usage.
 - CPU throttled periods/time.
 - Pod restart/OOM events.
-- Placement/NUMA nếu quan sát được.
+- Placement/NUMA if observable.
 
-Benchmark trên máy host rồi áp kết quả trực tiếp cho container có quota thấp hơn là một lỗi phổ biến.
+Benchmarking on a host machine and applying the numbers directly to a container with tighter quotas is a common mistake.
 
-## 20. Python benchmark harness: Argon2id, bcrypt, scrypt và PBKDF2
+## 20. Python Benchmark Harness: Argon2id, bcrypt, scrypt, and PBKDF2
 
-Ví dụ dưới đây đo riêng hash và verify latency bằng thư viện thực tế. Nó dùng password fixture giả, salt ngẫu nhiên mới cho mỗi lần hash và không in password, salt, digest hoặc encoded verifier.
+The example below measures hash and verify latency separately using real libraries. It uses a synthetic password fixture, a fresh random salt for each hash, and never prints passwords, salts, digests, or encoded verifiers.
 
-Cài các dependency ngoài standard library:
+Install external dependencies beyond the standard library:
 
 ~~~bash
 python -m pip install argon2-cffi bcrypt
@@ -799,141 +799,141 @@ if __name__ == "__main__":
     main()
 ~~~
 
-### Cách đọc kết quả
+### How to Interpret Results
 
-- p50/p95/p99 là latency của operation trong lần chạy tuần tự.
-- throughput ở script là số operation hoàn tất chia tổng thời gian đo; nó không phải throughput production dưới concurrency.
-- Hash dùng salt mới mỗi lần.
-- Verify dùng một verifier fixture đã tạo trước.
-- Script không đo peak RSS, CPU throttling, memory bandwidth hoặc full login.
-- Processor string có thể trống hoặc không đủ mô tả CPU; bổ sung hardware inventory từ hệ điều hành/cloud.
-- Script là baseline để so sánh cùng máy và cùng cấu hình; cần bổ sung load generator cho concurrent benchmark.
+- p50/p95/p99 represent operation latencies in the sequential run.
+- `throughput` in the script is completed operations divided by total measured time; it is not production throughput under concurrency.
+- Hash uses a new salt on each run.
+- Verify uses a pre-generated verifier fixture.
+- The script does not measure peak RSS, CPU throttling, memory bandwidth, or full login.
+- The `processor` string may be blank or insufficient to describe the CPU; supplement it with hardware inventory from the OS/cloud.
+- The script provides a baseline for comparing on the same machine and configuration; add a load generator for concurrent benchmarks.
 
-**Không dùng sample parameters trong script làm khuyến nghị bảo mật cho production.** Xác định profile theo guidance hiện hành, policy tổ chức và threat model trước khi benchmark.
+**Do not use the sample parameters in the script as production security recommendations.** Determine profiles according to current guidance, organizational policy, and threat model before benchmarking.
 
-## 21. Cách chạy benchmark công bằng
+## 21. Running Benchmarks Fairly
 
-Một lần chạy đơn giản:
+A simple invocation:
 
 ~~~bash
 python benchmark_password_kdf.py --warmups 5 --repetitions 100
 ~~~
 
-Chạy từng hardware class với:
+Run each hardware class with:
 
-- Cùng source/harness version.
-- Cùng Python/runtime version.
-- Cùng versions của argon2-cffi và bcrypt.
-- Cùng KDF parameters.
-- Cùng input fixture và input profile.
-- Cùng số warmups/repetitions.
-- Cùng concurrency cho mỗi phép so sánh.
-- Cùng container limits hoặc ghi rõ khác biệt.
-- Cùng thời lượng sustained load.
-- Cùng điều kiện power/thermal nếu có thể.
+- Same source/harness version.
+- Same Python/runtime version.
+- Same versions of `argon2-cffi` and `bcrypt`.
+- Same KDF parameters.
+- Same input fixture and input profile.
+- Same warmups/repetitions count.
+- Same concurrency per comparison.
+- Same container limits, or explicitly document differences.
+- Same sustained-load duration.
+- Same power/thermal conditions where possible.
 
-### Chạy lặp lại
+### Repeated Runs
 
-Nên chạy nhiều lượt độc lập, lưu timestamp và điều kiện máy. Nếu kết quả giữa các lượt dao động mạnh, điều tra CPU contention, thermal, credits, garbage collection, scheduler hoặc background workloads trước khi lấy trung bình.
+Run multiple independent trials, saving timestamps and machine state. If results fluctuate widely across runs, investigate CPU contention, thermals, credits, garbage collection, scheduler behavior, or background workloads before averaging.
 
-Không xóa các lần chạy chậm chỉ vì chúng làm kết quả kém đẹp. Ghi outlier và lý do loại trừ nếu có bằng chứng.
+Do not delete slow runs merely because they make the results look worse. Record outliers and exclusion rationales when backed by evidence.
 
-## 22. Benchmark concurrent bằng load generator
+## 22. Concurrent Benchmarking with a Load Generator
 
-Harness tuần tự không trả lời instance phục vụ được bao nhiêu verify/giây khi nhiều request đồng thời.
+A sequential harness does not tell you how many verifications/second an instance serves when many requests arrive concurrently.
 
-Một load test concurrency nên:
+A concurrency load test should:
 
-1. Tạo pool account fixtures cho từng scheme/cost bucket.
-2. Sinh candidate password giả tương ứng.
-3. Gửi verify requests qua cùng API/worker path production.
-4. Giới hạn offered rate và concurrency.
-5. Ghi latency histogram, accepted/rejected rate và throughput.
-6. Theo dõi CPU/RAM/throttling/queue.
-7. Tăng tải theo các bước có kiểm soát.
-8. Dừng trước ngưỡng gây OOM hoặc làm hỏng môi trường.
-9. Kiểm tra hệ thống phục hồi queue sau burst.
-10. Lặp lại với request mix có rehash/signup/reset.
+1. Create a pool of synthetic account fixtures for each scheme/cost bucket.
+2. Generate matching synthetic candidate passwords.
+3. Send verify requests through the production API/worker path.
+4. Cap offered rate and concurrency.
+5. Record latency histograms, accepted/rejected rates, and throughput.
+6. Track CPU/RAM/throttling/queue metrics.
+7. Ramp load in controlled steps.
+8. Stop before thresholds that cause OOM or damage the environment.
+9. Verify queue recovery after bursts.
+10. Repeat with a request mix including rehash/signup/reset.
 
-### Không chỉ đo throughput tối đa
+### Do Not Measure Maximum Throughput Alone
 
-Throughput tối đa có thể đạt được khi p99 đã vượt xa SLO và hệ thống gần OOM. Capacity vận hành nên là throughput đạt được **trong giới hạn latency, error rate, CPU/RAM headroom và security policy**.
+Maximum throughput can occur when p99 has already blown past the SLO and the system is near OOM. Operational capacity should be the throughput achieved **within latency, error-rate, CPU/RAM headroom, and security-policy limits**.
 
-### Offered load và achieved throughput
+### Offered Load vs. Achieved Throughput
 
-- Offered load: số request load generator gửi.
-- Accepted load: số request được admission cho chạy.
-- Completed throughput: số operation hoàn tất.
-- Rejected/throttled: số bị chặn trước KDF.
-- Queue depth: backlog đang chờ.
+- Offered load: requests sent by the load generator.
+- Accepted load: requests admitted to run.
+- Completed throughput: operations completed.
+- Rejected/throttled: requests blocked prior to KDF.
+- Queue depth: waiting backlog.
 
-Nếu chỉ báo completed throughput mà không báo offered/rejected, một hệ thống từ chối phần lớn traffic có thể trông như đang hoạt động ổn định.
+If you report only completed throughput without reporting offered/rejected counts, a system dropping most traffic can appear stable.
 
-## 23. Thiết kế ma trận benchmark
+## 23. Designing a Benchmark Matrix
 
-Một ma trận nên thay đổi từng yếu tố có kiểm soát.
+A matrix should vary one factor at a time in a controlled manner.
 
-| Trục | Các biến thể |
+| Axis | Variants |
 | --- | --- |
 | Hardware | CPU generation A/B, instance family A/B |
 | Memory | RAM size, bandwidth class, NUMA layout |
 | Deployment | Bare metal, VM, container |
 | KDF | Argon2id, bcrypt, scrypt, PBKDF2 |
-| Parameters | Các profile đã được security policy phê duyệt |
+| Parameters | Security-policy-approved profiles |
 | Operation | Hash, verify, full login |
-| Concurrency | 1, 2, 4, 8, 16 hoặc theo capacity |
+| Concurrency | 1, 2, 4, 8, 16, or per capacity |
 | Load shape | Steady, burst, mixed workload |
-| Runtime | Version được hỗ trợ và version ứng viên |
-| Library | Current và candidate upgrade |
-| Resource cap | CPU quota/memory limit production |
-| Duration | Short baseline và sustained run |
+| Runtime | Supported version and candidate version |
+| Library | Current and candidate upgrade |
+| Resource cap | Production CPU quota/memory limit |
+| Duration | Short baseline and sustained run |
 
-Không chạy tất cả tổ hợp nếu chi phí quá lớn. Chọn ma trận theo câu hỏi cụ thể, giữ nguyên các biến không cần thay đổi và lưu cấu hình chính xác.
+Do not run every combination if the cost is excessive. Tailor the matrix to specific questions, hold unrelated variables constant, and save exact configurations.
 
-## 24. Đọc kết quả: latency, throughput và resource cost
+## 24. Reading Results: Latency, Throughput, and Resource Cost
 
-Một báo cáo benchmark nên có bảng riêng cho từng scheme/profile.
+A benchmark report should include a dedicated table for each scheme/profile.
 
 | Hardware | Scheme/profile | Hash p95 | Verify p95 | Verify p99 | Verify/s | CPU/op | Peak RSS |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Instance A | Argon2id profile A | Đo | Đo | Đo | Đo | Đo | Đo |
-| Instance A | bcrypt profile B | Đo | Đo | Đo | Đo | Đo | Đo |
-| Instance A | scrypt profile C | Đo | Đo | Đo | Đo | Đo | Đo |
-| Instance A | PBKDF2 profile D | Đo | Đo | Đo | Đo | Đo | Đo |
-| Instance B | Cùng các profile | Đo | Đo | Đo | Đo | Đo | Đo |
+| Instance A | Argon2id profile A | Measure | Measure | Measure | Measure | Measure | Measure |
+| Instance A | bcrypt profile B | Measure | Measure | Measure | Measure | Measure | Measure |
+| Instance A | scrypt profile C | Measure | Measure | Measure | Measure | Measure | Measure |
+| Instance A | PBKDF2 profile D | Measure | Measure | Measure | Measure | Measure | Measure |
+| Instance B | Same profiles | Measure | Measure | Measure | Measure | Measure | Measure |
 
-Đây là template, không phải kết quả benchmark giả định.
+This is a template, not hypothetical benchmark results.
 
-### Đọc các dấu hiệu
+### Interpreting the Signals
 
-- **Latency tăng, CPU gần bão hòa:** có thể thiếu CPU capacity hoặc contention.
-- **Latency tăng, CPU thấp, RAM pressure cao:** kiểm tra memory bandwidth, swapping, NUMA và KDF concurrency.
-- **Throughput plateau khi concurrency tăng:** có thể chạm CPU, RAM, memory bandwidth hoặc pool limit.
-- **p99 tăng nhanh hơn p50:** queueing, contention hoặc noisy neighbors.
-- **KDF latency ổn nhưng full login chậm:** xem DB, network, MFA, session store và rate-limit service.
-- **Hash nhanh nhưng verify chậm:** kiểm tra API path, parsing, comparison và input profile; không giả định điều này là behavior của KDF.
-- **Lượt chạy đầu chậm hơn:** có thể do cold-start, library initialization hoặc cache/CPU state.
+- **Latency rising, CPU near saturation:** likely insufficient CPU capacity or contention.
+- **Latency rising, low CPU, high RAM pressure:** inspect memory bandwidth, swapping, NUMA, and KDF concurrency.
+- **Throughput plateaus as concurrency grows:** likely hitting CPU, RAM, memory bandwidth, or pool limits.
+- **p99 rises faster than p50:** queueing, contention, or noisy neighbors.
+- **KDF latency stable but full login slow:** inspect DB, network, MFA, session store, and rate-limit service.
+- **Hash fast but verify slow:** inspect API path, parsing, comparison, and input profile; do not assume this is intrinsic KDF behavior.
+- **First run slower:** likely cold-start, library initialization, or cache/CPU state.
 
-Không suy ra nguyên nhân chỉ từ một metric; dùng profile/counters và benchmark A/B.
+Do not infer root cause from a single metric; use profiling/counters and A/B benchmarks.
 
-## 25. Chọn phần cứng dựa trên security profile và SLO
+## 25. Choosing Hardware Based on Security Profile and SLO
 
-Một quy trình quyết định:
+A decision process:
 
-1. Xác định security profile được phê duyệt cho password verifier mới.
-2. Benchmark profile đó trên từng hardware candidate.
-3. Đo verify và hash latency, throughput, CPU-seconds và peak memory.
-4. Đo concurrency ở mức latency SLO.
-5. Tính capacity theo peak login, signup, reset, change và rehash traffic.
-6. Dành headroom cho burst, failure và autoscaling.
-7. So sánh chi phí mỗi instance với số replicas cần thiết.
-8. Kiểm tra instance behavior khi sustained load, credits và thermal state.
-9. Chọn hardware đáp ứng SLO mà không hạ KDF policy.
-10. Lưu baseline để benchmark lại sau thay đổi.
+1. Determine the approved security profile for new password verifiers.
+2. Benchmark that profile on each hardware candidate.
+3. Measure verify and hash latency, throughput, CPU-seconds, and peak memory.
+4. Measure concurrency at the latency SLO threshold.
+5. Size capacity for peak login, signup, reset, password change, and rehash traffic.
+6. Reserve headroom for bursts, failures, and autoscaling.
+7. Compare per-instance cost against the required replica count.
+8. Check instance behavior under sustained load, credits, and thermal state.
+9. Select hardware that meets the SLO without lowering the KDF policy.
+10. Save the baseline to re-benchmark after future changes.
 
-### Cost per login
+### Cost per Login
 
-Có thể ước lượng chi phí hạ tầng:
+You can estimate infrastructure cost:
 
 ~~~text
 KDF CPU cost per login
@@ -946,11 +946,11 @@ Monthly KDF CPU demand
   × seconds per month
 ~~~
 
-Đây chỉ là một phần chi phí. Thêm memory, instance idle capacity, replicas dự phòng, network, database, KMS, observability và peak headroom. Không tối ưu chi phí bằng cách làm yếu work factor mà không có security approval.
+This is only part of the cost. Include memory, idle instance capacity, standby replicas, network, database, KMS, observability, and peak headroom. Never optimize cost by weakening the work factor without security approval.
 
-## 26. Benchmark rehash và migration
+## 26. Benchmarking Rehash and Migration
 
-Khi nâng bcrypt/PBKDF2/scrypt legacy sang Argon2id, một login thành công có thể thực hiện:
+When upgrading legacy bcrypt/PBKDF2/scrypt to Argon2id, a successful login may execute:
 
 ~~~text
 lookup old verifier
@@ -959,24 +959,24 @@ lookup old verifier
   → CAS update credential revision
 ~~~
 
-Benchmark riêng:
+Benchmark separately:
 
-- Verify legacy theo từng cost bucket.
-- Hash target Argon2id.
+- Legacy verification per cost bucket.
+- Target Argon2id hashing.
 - Combined verify + rehash.
 - CAS/database update.
-- Rehash rate khi nhiều account legacy login cùng lúc.
-- CPU/RAM/latency khi migration song song với traffic bình thường.
+- Rehash rate when many legacy accounts log in simultaneously.
+- CPU/RAM/latency during migration alongside normal traffic.
 
-### Không batch rehash bằng hash cũ
+### Do Not Batch Rehash Using Old Hashes
 
-Password KDF một chiều không thể chuyển trực tiếp một verifier bcrypt thành verifier Argon2id mà không biết password candidate. Rehash cần password người dùng vừa nhập sau khi verify thành công, hoặc một flow đặt password mới.
+A one-way password KDF cannot directly convert a bcrypt verifier into an Argon2id verifier without knowing the candidate password. Rehashing requires the password the user just entered after successful verification, or a new-password flow.
 
-Không lưu plaintext password trong queue để đợi CPU rảnh. Giới hạn rehash concurrency và thực hiện trong flow đã xác minh theo policy.
+Never store plaintext passwords in a queue waiting for idle CPU. Cap rehash concurrency and perform it within verified flows according to policy.
 
-## 27. Reproducibility: lưu benchmark report như một artifact kỹ thuật
+## 27. Reproducibility: Storing the Benchmark Report as an Engineering Artifact
 
-Một báo cáo có thể chứa:
+A report can include:
 
 ~~~yaml
 benchmark:
@@ -1019,191 +1019,191 @@ benchmark:
     - "record throttling, noisy-neighbor and thermal conditions"
 ~~~
 
-Các giá trị là placeholder. Dùng số đo thật, không điền dữ liệu giả để làm báo cáo trông hoàn chỉnh.
+These values are placeholders. Use real measurements, and never fabricate data to make a report look complete.
 
-### Report không được chứa
+### Reports Must Never Contain
 
-- Password fixture plaintext.
-- Password thật.
-- Encoded verifier.
-- Salt hoặc digest.
-- Pepper, KMS keys hoặc token.
-- Account identifiers thật.
+- Plaintext fixture passwords.
+- Real passwords.
+- Encoded verifiers.
+- Salts or digests.
+- Peppers, KMS keys, or tokens.
+- Real account identifiers.
 - Production database dumps.
 
-Có thể ghi password length bucket hoặc fixture ID không nhạy cảm thay vì plaintext.
+You may record a non-sensitive password length bucket or fixture ID instead of plaintext.
 
-## 28. Khi nào cần benchmark lại?
+## 28. When Must You Re-Benchmark?
 
-Benchmark lại khi có thay đổi đáng kể:
+Re-benchmark whenever there is a significant change to:
 
-- CPU generation hoặc cloud instance family.
-- vCPU count/quota hoặc container limit.
-- RAM, memory channels hoặc NUMA layout.
+- CPU generation or cloud instance family.
+- vCPU count/quota or container limits.
+- RAM, memory channels, or NUMA layout.
 - OS/kernel/container base image.
 - Language runtime.
 - Argon2/bcrypt/scrypt/PBKDF2 library version.
 - Native crypto provider/compiler flags.
 - KDF target parameters.
 - Concurrency/worker pool.
-- Login request mix hoặc rehash rate.
+- Login request mix or rehash rate.
 - Region/placement model.
-- CPU power policy hoặc burstable credit model.
+- CPU power policy or burstable credit model.
 
-Không nhất thiết benchmark toàn bộ mọi tổ hợp sau mỗi bản vá nhỏ. Nhưng cần xác định thay đổi có thể tác động tới KDF path hay resource scheduling không; nếu có, chạy regression benchmark tương ứng.
+You do not necessarily need to benchmark every combination after every minor patch. However, evaluate whether a change can impact the KDF path or resource scheduling; if so, run the corresponding regression benchmark.
 
-### Performance regression gate
+### Performance Regression Gate
 
-Có thể đặt ngưỡng nội bộ cho:
+Internal thresholds can be set for:
 
 - p95/p99 verify latency.
-- Throughput ở concurrency mục tiêu.
+- Throughput at target concurrency.
 - Peak memory.
 - CPU-seconds per operation.
 - Queue wait/rejection rate.
 - Full login latency.
 
-Ngưỡng phải dựa baseline production-like và SLO, không sao chép một con số chung từ dự án khác.
+Thresholds must be based on a production-like baseline and SLO, not copied generically from another project.
 
-## 29. Những sai lầm phổ biến khi benchmark password KDF
+## 29. Common Mistakes When Benchmarking Password KDFs
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Benchmark trên laptop rồi suy ra production | Hardware/power khác | Đo trên production-like hardware |
-| So số cost giữa các KDF | Tham số không cùng ý nghĩa | So profile được security policy phê duyệt |
-| Chọn cấu hình nhanh nhất dù cost quá thấp | Làm yếu offline-guessing resistance | Security gate trước performance |
-| Chỉ đo một lần | Nhiễu và outlier | Warm-up và repetitions |
-| Chỉ báo minimum | Best case không đại diện | Báo p50/p95/p99 và mean |
-| Chỉ đo single-thread | Không biết capacity concurrency | Concurrent sustained test |
-| Chỉ đo throughput tối đa | Có thể vượt SLO/OOM | Throughput trong resource/SLO budget |
-| Bỏ qua RAM | Argon2id/scrypt có thể OOM | Peak RSS và memory budget |
-| Bỏ qua CPU quota | Container bị throttling | Ghi cgroup limits/counters |
-| Bỏ qua CPU credits | Burstable instance chỉ nhanh ngắn hạn | Sustained test |
-| Không ghi library version | Không tái lập được | Pin và report version |
-| Dùng salt cố định cho hash benchmark | Không phản ánh salt generation | Salt ngẫu nhiên mỗi lần hash |
-| Dùng production passwords | Rò bí mật | Synthetic fixtures |
-| In verifier trong output | Tạo thêm credential copy | Chỉ in timing/metadata |
-| Không tách hash và verify | Không biết operation nào chậm | Benchmark riêng |
-| Chỉ benchmark KDF, kết luận full login | Bỏ DB/MFA/network | End-to-end benchmark |
-| Bỏ rehash traffic | Đánh giá thấp peak CPU/RAM | Mixed workload |
-| Tăng concurrency tới OOM | Không tìm capacity vận hành | Dừng theo safety thresholds |
-| Xóa outlier không giải thích | Che noisy neighbor/throttling | Giữ và ghi nguyên nhân |
-| So hardware nhưng đổi library cùng lúc | Không biết biến nào tạo khác biệt | Thay một biến mỗi phép A/B |
-| Chạy test quá ngắn | Bỏ qua thermal/CPU credits | Sustained run |
-| Không ghi region/instance class | Kết quả khó lặp | Ghi environment metadata |
-| Dùng VM replica stale để giảm cost | Sai semantics auth trong load test | Dùng authoritative path tương đương |
-| Hạ work factor để đạt SLO | Security downgrade | Tăng capacity/tối ưu vận hành |
+| Benchmarking on a laptop and extrapolating to production | Different hardware/power | Measure on production-like hardware |
+| Comparing cost numbers across KDFs | Parameters have different meanings | Compare security-policy-approved profiles |
+| Picking the fastest config despite too-low cost | Weakens offline-guessing resistance | Security gate before performance |
+| Measuring only once | Noise and outliers | Warm-up and repetitions |
+| Reporting only minimum | Best case is unrepresentative | Report p50/p95/p99 and mean |
+| Measuring single-threaded only | Unknown concurrent capacity | Concurrent sustained test |
+| Measuring maximum throughput only | May exceed SLO/OOM | Throughput within resource/SLO budget |
+| Ignoring RAM | Argon2id/scrypt can OOM | Peak RSS and memory budget |
+| Ignoring CPU quota | Container gets throttled | Record cgroup limits/counters |
+| Ignoring CPU credits | Burstable instances are only fast briefly | Sustained test |
+| Omitting library versions | Not reproducible | Pin and report versions |
+| Using fixed salt in hash benchmark | Does not reflect salt generation | Random salt per hash |
+| Using production passwords | Secret leakage | Synthetic fixtures |
+| Printing verifiers in output | Creates extra credential copies | Print only timings/metadata |
+| Not separating hash and verify | Unknown which operation is slow | Benchmark separately |
+| Benchmarking KDF only, concluding full login | Misses DB/MFA/network | End-to-end benchmark |
+| Omitting rehash traffic | Underestimates peak CPU/RAM | Mixed workload |
+| Increasing concurrency until OOM | Fails to find operational capacity | Stop at safety thresholds |
+| Deleting outliers without explanation | Hides noisy neighbors/throttling | Keep and document causes |
+| Changing hardware and library simultaneously | Unknown which variable caused difference | Vary one variable per A/B test |
+| Running tests too briefly | Misses thermal/CPU credits | Sustained run |
+| Omitting region/instance class | Hard to reproduce results | Record environment metadata |
+| Using stale VM replicas to cut costs | Wrong auth semantics in load test | Use an equivalent authoritative path |
+| Lowering work factor to meet SLO | Security downgrade | Increase capacity/optimize operations |
 
-## 30. Bài tập tình huống
+## 30. Case Study Exercise
 
-Một nhóm phát triển đang chọn hardware cho authentication service. Họ benchmark Argon2id trên laptop developer và một cloud VM. Laptop cho kết quả nhanh hơn đáng kể. Cloud VM có 8 vCPU và 16 GiB RAM, nhưng container bị CPU limit 4 vCPU. Một benchmark chạy 20 giây đạt latency tốt; khi sustained load 10 phút, p99 tăng và CPU throttling xuất hiện.
+An engineering team is selecting hardware for an authentication service. They benchmark Argon2id on a developer laptop and on a cloud VM. The laptop yields significantly faster results. The cloud VM has 8 vCPUs and 16 GiB RAM, but the container has a 4 vCPU limit. A 20-second benchmark achieves good latency; during a 10-minute sustained load test, p99 increases and CPU throttling appears.
 
-### Câu hỏi 1. Có thể kết luận laptop là lựa chọn production tốt hơn không?
+### Question 1. Can you conclude the laptop is a better production choice?
 
-**Gợi ý:** Không. Cần so sánh hardware, CPU quota, runtime, library, parameters, concurrency và môi trường tương đương production.
+**Hint:** No. You must compare hardware, CPU quota, runtime, libraries, parameters, concurrency, and a production-equivalent environment.
 
-### Câu hỏi 2. Vì sao ghi 8 vCPU là chưa đủ?
+### Question 2. Why is recording “8 vCPUs” insufficient?
 
-**Gợi ý:** Container chỉ được cấp 4 vCPU theo limit. Cần ghi cả host/VM vCPU và effective container quota.
+**Hint:** The container is only allocated 4 vCPUs via its limit. Both the host/VM vCPUs and the effective container quota must be recorded.
 
-### Câu hỏi 3. Vì sao benchmark 20 giây có thể quá lạc quan?
+### Question 3. Why can a 20-second benchmark be overly optimistic?
 
-**Gợi ý:** Chưa phản ánh thermal state, sustained CPU throttling, memory pressure hoặc CPU credits.
+**Hint:** It does not reflect thermal state, sustained CPU throttling, memory pressure, or CPU credits.
 
-### Câu hỏi 4. Có nên giảm Argon2id memory/time cost để p99 trở lại thấp?
+### Question 4. Should you lower Argon2id memory/time cost to bring p99 back down?
 
-**Gợi ý:** Không tự ý. Giữ security profile, đo bottleneck, giới hạn concurrency và tăng capacity hoặc chọn hardware phù hợp.
+**Hint:** Not arbitrarily. Keep the security profile, measure bottlenecks, bound concurrency, and add capacity or choose suitable hardware.
 
-### Câu hỏi 5. Nếu Argon2id p95 tốt nhưng peak RSS tăng mạnh khi 16 workers, điều gì cần làm?
+### Question 5. If Argon2id p95 is good but peak RSS climbs sharply at 16 workers, what should you do?
 
-**Gợi ý:** Xác định memory-based concurrency ceiling, test các mức concurrency thấp hơn và đặt KDF worker cap theo cả RAM lẫn CPU.
+**Hint:** Determine the memory-based concurrency ceiling, test lower concurrency levels, and set KDF worker caps based on both RAM and CPU.
 
-### Câu hỏi 6. Có thể so bcrypt cost 12 với PBKDF2 600000 iterations bằng cách nhìn con số không?
+### Question 6. Can you compare bcrypt cost 12 and PBKDF2 600000 iterations just by looking at the numbers?
 
-**Gợi ý:** Không. Các tham số có ý nghĩa khác nhau; benchmark từng profile đã được phê duyệt.
+**Hint:** No. Parameters mean different things; benchmark each approved profile.
 
-### Câu hỏi 7. Tại sao phải đo rehash?
+### Question 7. Why must rehashing be measured?
 
-**Gợi ý:** Legacy login có thể verify old KDF rồi tạo verifier mới, làm tăng CPU/RAM và DB writes.
+**Hint:** A legacy login may verify the old KDF and then generate a new verifier, increasing CPU/RAM and DB writes.
 
-### Câu hỏi 8. Một kết quả benchmark nên ghi những metadata nào?
+### Question 8. What metadata should a benchmark result record?
 
-**Gợi ý:** CPU model/vCPU quota, RAM, OS/kernel, runtime, library versions, parameters, input profile, warmups/repetitions, concurrency, duration, latency, throughput, CPU và peak memory.
+**Hint:** CPU model/vCPU quota, RAM, OS/kernel, runtime, library versions, parameters, input profile, warmups/repetitions, concurrency, duration, latency, throughput, CPU, and peak memory.
 
-### Câu hỏi 9. Nếu kết quả hai lượt benchmark dao động 30%, có nên lấy lượt nhanh hơn?
+### Question 9. If two benchmark runs fluctuate by 30%, should you take the faster run?
 
-**Gợi ý:** Không. Điều tra noisy neighbors, throttling, thermal, CPU credits, scheduling và workload nền; giữ lại cả dữ liệu/outlier có giải thích.
+**Hint:** No. Investigate noisy neighbors, throttling, thermals, CPU credits, scheduling, and background workloads; retain data/outliers with explanations.
 
-### Câu hỏi 10. Một benchmark KDF tốt có thay thế full login load test không?
+### Question 10. Does a good KDF benchmark replace a full login load test?
 
-**Gợi ý:** Không. Full login còn DB, rate limit, MFA, network, session issuance và side effects.
+**Hint:** No. Full login also involves DB, rate limits, MFA, network, session issuance, and side effects.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**1. Vì sao cùng một KDF chạy khác tốc độ trên hai máy?**  
-Do CPU microarchitecture, RAM, cache, NUMA, quota, runtime, library và workload khác nhau.
+**1. Why does the same KDF run at different speeds on two machines?**  
+Because CPU microarchitecture, RAM, cache, NUMA, quotas, runtime, libraries, and workloads differ.
 
-**2. Argon2id và scrypt cần đo ngoài CPU điều gì?**  
-Peak RAM, memory bandwidth/pressure và concurrency.
+**2. What must be measured for Argon2id and scrypt beyond CPU?**  
+Peak RAM, memory bandwidth/pressure, and concurrency.
 
-**3. Vì sao không so trực tiếp bcrypt cost với PBKDF2 iterations?**  
-Các tham số biểu diễn lượng công việc khác nhau và không tạo equivalence bảo mật.
+**3. Why should bcrypt cost not be compared directly to PBKDF2 iterations?**  
+The parameters represent different amounts of work and do not establish security equivalence.
 
-**4. Vì sao benchmark laptop không đại diện cloud container?**  
-Cloud có CPU generation, vCPU scheduling, quota, memory limits và noisy neighbors khác.
+**4. Why does a laptop benchmark not represent a cloud container?**  
+Cloud environments differ in CPU generation, vCPU scheduling, quotas, memory limits, and noisy neighbors.
 
-**5. Warm-up có tác dụng gì?**  
-Giảm ảnh hưởng khởi tạo runtime/library và một số cold-start effects, nhưng không được che sustained behavior.
+**5. What is the purpose of warm-up?**  
+Reduces runtime/library initialization and certain cold-start effects, though it must not mask sustained behavior.
 
-**6. Vì sao phải đo p95/p99?**  
-Tail latency cho thấy queueing, contention và request chậm mà mean/minimum có thể che khuất.
+**6. Why must p95/p99 be measured?**  
+Tail latencies reveal queueing, contention, and slow requests that mean/minimum can hide.
 
-**7. Hash và verify có cần benchmark riêng không?**  
-Có. API path, salt generation, parsing và comparison có thể tạo overhead khác nhau.
+**7. Do hash and verify need to be benchmarked separately?**  
+Yes. API paths, salt generation, parsing, and comparison can introduce different overheads.
 
-**8. Throughput tối đa có phải capacity production không?**  
-Không nếu nó đạt được khi p99 vượt SLO hoặc CPU/RAM gần cạn.
+**8. Is maximum throughput the same as production capacity?**  
+No, if it is reached while p99 violates the SLO or CPU/RAM are nearly exhausted.
 
-**9. Vì sao container CPU limit quan trọng?**  
-Process bị throttle khi vượt quota, dù host còn CPU.
+**9. Why do container CPU limits matter?**  
+Processes get throttled when exceeding quota, even when the host has spare CPU.
 
-**10. CPU credits ảnh hưởng benchmark burstable instance thế nào?**  
-Test ngắn có thể nhanh khi credits đầy; sustained test cho thấy hiệu năng sau khi credits giảm.
+**10. How do CPU credits affect benchmarks on burstable instances?**  
+Short tests can run fast while credits are full; sustained tests show performance after credits drop.
 
-**11. Tại sao benchmark cần ghi library version?**  
-Implementation và native optimization thay đổi theo version, ảnh hưởng kết quả.
+**11. Why must benchmarks record library versions?**  
+Implementations and native optimizations change across versions, affecting results.
 
-**12. Có nên dùng production password trong benchmark không?**  
-Không. Dùng synthetic fixture, không in password/hash/salt.
+**12. Should production passwords be used in benchmarks?**  
+No. Use synthetic fixtures and never print passwords/hashes/salts.
 
-**13. Vì sao cần concurrent benchmark?**  
-Để thấy throughput, queue, memory pressure và tail latency khi nhiều login chạy cùng lúc.
+**13. Why is concurrent benchmarking needed?**  
+To observe throughput, queueing, memory pressure, and tail latency when many logins run simultaneously.
 
-**14. Vì sao phải benchmark rehash?**  
-Một request legacy có thể chạy verify và tạo hash mới, gần gấp đôi công việc KDF.
+**14. Why must rehashing be benchmarked?**  
+A legacy request may perform both verification and new hash creation, nearly doubling KDF work.
 
-**15. Khi nào cần benchmark lại?**  
-Khi thay hardware, quota, RAM, runtime, library, KDF parameters, concurrency hoặc request mix có ảnh hưởng.
+**15. When should benchmarks be re-run?**  
+When hardware, quotas, RAM, runtime, libraries, KDF parameters, concurrency, or request mix change in impactful ways.
 
-**16. Nếu hardware không đạt SLO với security profile đã duyệt, nên làm gì?**  
-Tăng capacity, điều chỉnh worker/queue hoặc chọn hardware khác; không tự hạ work factor.
+**16. If hardware cannot meet the SLO with the approved security profile, what should be done?**  
+Add capacity, tune workers/queues, or choose different hardware; never unilaterally lower the work factor.
 
-## Ghi nhớ cốt lõi
+## Core Takeaways
 
-**Benchmark password KDF phải gắn với phần cứng và môi trường triển khai thật.** Argon2id/scrypt nhạy với RAM, memory bandwidth và concurrency; bcrypt/PBKDF2 thường thể hiện rõ chi phí CPU, nhưng mọi scheme đều phụ thuộc implementation và CPU generation. Trước khi so sánh, cố định **security profile, parameters, input, library/runtime và workload**; đo riêng hash/verify, sau đó đo concurrent và full login. Ghi **p50/p95/p99, throughput, CPU-seconds, peak RSS, queue, throttling và thời lượng sustained run**. Với cloud/container, phải ghi vCPU quota, instance family, CPU credits, region và memory limits. Không chọn cấu hình nhanh nhất nếu nó không đáp ứng security policy; hãy chọn phần cứng và concurrency đáp ứng cả **offline-guessing resistance, login SLO và resource budget**. Lưu báo cáo có thể tái lập, không chứa password/hash/salt/pepper, và benchmark lại khi hardware, runtime, thư viện hoặc traffic thay đổi.
+**Password KDF benchmarking must be tied to real hardware and deployment environments.** Argon2id/scrypt are sensitive to RAM, memory bandwidth, and concurrency; bcrypt/PBKDF2 typically highlight CPU cost, yet every scheme depends on implementation and CPU generation. Before comparing, lock down **security profile, parameters, input, library/runtime, and workload**; measure hash and verify separately, then measure concurrent and full login flows. Record **p50/p95/p99, throughput, CPU-seconds, peak RSS, queueing, throttling, and sustained-run duration**. For cloud/containers, record vCPU quotas, instance families, CPU credits, regions, and memory limits. Never pick the fastest configuration if it fails security policy; select hardware and concurrency that satisfy **offline-guessing resistance, login SLOs, and resource budgets**. Save reproducible reports without passwords/hashes/salts/peppers, and re-benchmark whenever hardware, runtimes, libraries, or traffic change.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lựa chọn KDF, work factor, salt và migration.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id, memory/time cost và parallelism.
-- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt N/r/p và memory-hard design.
-- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC và iterations.
-- [OpenBSD bcrypt manual](https://man.openbsd.org/crypt) — bcrypt password hashing interface và cost format.
-- [Python hashlib documentation](https://docs.python.org/3/library/hashlib.html) — scrypt và PBKDF2-HMAC APIs.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/en/stable/) — Python Argon2 API và parameter handling.
-- [bcrypt Python package documentation](https://bcrypt.readthedocs.io/en/stable/) — hash/checkpw API và implementation details.
-- [Linux perf documentation](https://perf.wiki.kernel.org/index.php/Main_Page) — CPU performance counters và profiling.
-- [Linux cgroup v2 documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html) — CPU/memory controller và resource limits.
-- [Google SRE Book — Handling Overload](https://sre.google/sre-book/handling-overload/) — capacity, overload và latency.
-- [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/) — latency, throughput và resource observability.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets và xác thực.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDF selection, work factors, salts, and migration.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id, memory/time cost, and parallelism.
+- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt N/r/p and memory-hard design.
+- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC and iterations.
+- [OpenBSD bcrypt manual](https://man.openbsd.org/crypt) — bcrypt password hashing interface and cost format.
+- [Python hashlib documentation](https://docs.python.org/3/library/hashlib.html) — scrypt and PBKDF2-HMAC APIs.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/en/stable/) — Python Argon2 API and parameter handling.
+- [bcrypt Python package documentation](https://bcrypt.readthedocs.io/en/stable/) — hash/checkpw API and implementation details.
+- [Linux perf documentation](https://perf.wiki.kernel.org/index.php/Main_Page) — CPU performance counters and profiling.
+- [Linux cgroup v2 documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html) — CPU/memory controllers and resource limits.
+- [Google SRE Book — Handling Overload](https://sre.google/sre-book/handling-overload/) — capacity, overload, and latency.
+- [OpenTelemetry Metrics](https://opentelemetry.io/docs/concepts/signals/metrics/) — latency, throughput, and resource observability.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets and authentication.

@@ -1,447 +1,447 @@
 # DNSSEC
 
-**DNSSEC (Domain Name System Security Extensions)** là tập hợp cơ chế mở rộng DNS để **xác thực nguồn gốc dữ liệu DNS** (*data origin authentication*) và **kiểm tra tính toàn vẹn của dữ liệu trả lời** (*data integrity*) thông qua chữ ký số và chuỗi tin cậy. Khi DNSSEC được triển khai đúng và bên phân giải thực hiện kiểm tra hợp lệ, kẻ tấn công khó có thể thay một bản ghi DNS đã được ký bằng dữ liệu giả mà vẫn khiến câu trả lời vượt qua quá trình xác minh.
+**DNSSEC (Domain Name System Security Extensions)** is a suite of DNS extensions providing **data origin authentication** and **data integrity verification** through digital signatures and a chain of trust. When DNSSEC is properly deployed and resolvers perform validation, attackers can hardly replace a signed DNS record with forged data and still have the answer pass verification.
 
-DNSSEC giải quyết một vấn đề cụ thể: **làm thế nào để biết dữ liệu DNS nhận được tương ứng với dữ liệu do vùng DNS có thẩm quyền công bố và được xác thực theo chuỗi tin cậy?** DNSSEC không mã hóa truy vấn, không che tên miền người dùng tra cứu và không khẳng định website hay IP đích an toàn. Nó cũng không ngăn người quản trị hợp lệ vô tình ký một bản ghi sai.
+DNSSEC solves a specific problem: **how do we know the DNS data received matches what the authoritative DNS zone published and was verified along a chain of trust?** DNSSEC does not encrypt queries, does not hide which domain a user looks up, and does not certify that the target website or IP is safe. Nor does it stop an authorized administrator from accidentally signing a wrong record.
 
-Trong module **SECURITY_NETWORK_SECURITY**, DNSSEC là một lớp bảo vệ DNS cần phối hợp với phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, mạng không dây, cloud, giám sát truy vấn và bảo vệ ứng dụng. Bài học tập trung vào cách DNSSEC hoạt động, cách triển khai – kiểm tra – giám sát và cách xử lý sự cố khi quá trình xác thực thất bại.
+In the **SECURITY_NETWORK_SECURITY** module, DNSSEC is one DNS defensive layer that must work alongside network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, wireless security, cloud controls, query monitoring, and application security. This lesson focuses on how DNSSEC works, how to deploy, test, and monitor it, and how to troubleshoot validation failures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các thuộc tính bảo mật DNSSEC cung cấp và những thuộc tính nó **không** cung cấp.
-2. Mô tả quan hệ giữa **authoritative DNS**, **recursive resolver**, **validating resolver** và client.
-3. Nhận diện vai trò của **DNSKEY, RRSIG, DS, NSEC và NSEC3**.
-4. Giải thích **chain of trust** từ root qua TLD tới vùng tên miền cần xác thực.
-5. Phân biệt kết quả xác thực **secure**, **insecure**, **bogus** và **indeterminate**.
-6. Hiểu ý nghĩa thực tế của các cờ **DO, AD, CD** khi tra cứu DNS.
-7. Lập kế hoạch ký vùng, công bố DS, thay khóa và di chuyển DNS provider mà không gây gián đoạn phân giải.
-8. Chẩn đoán tình huống DNSSEC dẫn đến SERVFAIL, chữ ký hết hạn hoặc DS không còn khớp.
-9. Xây dựng bài kiểm tra và hệ thống giám sát DNSSEC trong môi trường được phép.
+1. Explain the security properties DNSSEC provides and those it **does not** provide.
+2. Describe the relationships among **authoritative DNS**, **recursive resolvers**, **validating resolvers**, and clients.
+3. Identify the roles of **DNSKEY, RRSIG, DS, NSEC, and NSEC3**.
+4. Explain the **chain of trust** from root through TLD down to the target domain zone.
+5. Distinguish validation outcomes: **secure**, **insecure**, **bogus**, and **indeterminate**.
+6. Understand the practical meaning of the **DO, AD, and CD** flags in DNS queries.
+7. Plan zone signing, DS publication, key rollovers, and DNS provider migrations without causing resolution outages.
+8. Diagnose DNSSEC scenarios causing SERVFAIL, expired signatures, or DS mismatches.
+9. Build DNSSEC testing and monitoring in authorized environments.
 
-## 2. Vì sao DNS truyền thống cần bổ sung bảo mật?
+## 2. Why Does Traditional DNS Need Security Extensions?
 
-DNS chuyển tên như **www.shop.example** thành dữ liệu tài nguyên, ví dụ địa chỉ IP, MX, CNAME hoặc các bản ghi khác. Trong mô hình DNS truyền thống, việc nhận được một phản hồi **không tự mang bằng chứng chữ ký số** chứng minh dữ liệu đó được vùng có thẩm quyền công bố.
+DNS translates names like **www.shop.example** into resource data, such as IP addresses, MX, CNAME, or other records. In traditional DNS, receiving a response **carries no digital signature proof** demonstrating the data was published by the authoritative zone.
 
-Nếu kẻ tấn công kiểm soát được một điểm trong đường phân giải, lợi dụng lỗ hổng phần mềm hoặc đầu độc cache, người dùng có thể nhận bản ghi giả, ví dụ một địa chỉ IP không thuộc dịch vụ thật. **DNS cache poisoning** là một trong những rủi ro khiến DNSSEC được phát triển. DNSSEC sử dụng chữ ký số để validating resolver kiểm tra tính xác thực của dữ liệu đã ký, nhờ đó giảm nguy cơ chấp nhận câu trả lời bị sửa trái phép trên đường truyền hoặc trong cache.
+If an attacker controls a point along the resolution path, exploits a software vulnerability, or poisons a cache, users may receive forged records, such as an IP address outside the real service. **DNS cache poisoning** is one of the risks that drove DNSSEC's creation. DNSSEC uses digital signatures so validating resolvers verify the authenticity of signed data, thereby reducing the risk of accepting answers tampered with in transit or in cache.
 
-Tuy nhiên, cần phân biệt ba câu hỏi:
+However, distinguish three separate questions:
 
-| Câu hỏi | Lớp kiểm soát phù hợp |
+| Question | Appropriate Control Layer |
 | --- | --- |
-| Dữ liệu DNS được vùng có thẩm quyền ký và không bị thay đổi trái phép? | **DNSSEC** khi có chuỗi tin cậy và validator hợp lệ |
-| Truy vấn và phản hồi giữa client với resolver có được bảo vệ khỏi nghe lén và sửa đổi trên đường đó? | **DoT/DoH**, hoặc kênh bảo mật tương đương tùy kiến trúc |
-| Ứng dụng HTTPS có kết nối đúng máy chủ và mã hóa dữ liệu ứng dụng không? | **TLS**, kiểm tra chứng thư và danh tính dịch vụ |
+| Was the DNS data signed by the authoritative zone and protected from unauthorized modification? | **DNSSEC** with a valid trust chain and validator |
+| Are queries and responses between client and resolver protected from eavesdropping and tampering on that path? | **DoT/DoH**, or an equivalent secure channel depending on architecture |
+| Does the HTTPS application connect to the right server and encrypt application data? | **TLS**, checking certificates and service identity |
 
-Ba mục tiêu liên quan nhưng **không thể thay thế cho nhau**. DNSSEC không bảo vệ tính bí mật của tên miền được tra cứu; DoH/DoT mã hóa đường truyền tới resolver nhưng không tự chứng minh resolver đã xác thực dữ liệu nguồn bằng DNSSEC.
+These three goals are related yet **cannot substitute for one another**. DNSSEC does not protect the confidentiality of queried domain names; DoH/DoT encrypts transit to the resolver but does not itself prove the resolver validated source data with DNSSEC.
 
-## 3. Các thành phần trong đường phân giải DNSSEC
+## 3. Components in the DNSSEC Resolution Path
 
-| Thành phần | Vai trò | Trách nhiệm liên quan DNSSEC |
+| Component | Role | DNSSEC-Related Responsibility |
 | --- | --- | --- |
-| **Client / stub resolver** | Gửi truy vấn DNS để ứng dụng sử dụng | Có thể tin cậy resolver đã cấu hình hoặc tự xác minh DNSSEC nếu có hỗ trợ |
-| **Recursive resolver** | Hỏi các máy chủ DNS khác và cache kết quả | Lấy dữ liệu cần thiết, xử lý cache và trả lời client |
-| **Validating resolver** | Recursive resolver hoặc thành phần có chức năng xác minh DNSSEC | Kiểm tra chữ ký và chuỗi tin cậy từ trust anchor |
-| **Authoritative nameserver** | Công bố bản ghi thuộc vùng mà nó có thẩm quyền | Phục vụ RRset, DNSKEY, RRSIG và chứng cứ không tồn tại khi vùng được ký |
-| **DNS operator / DNS provider** | Vận hành vùng DNS và quy trình thay đổi | Ký vùng, quản lý khóa, gia hạn chữ ký, đảm bảo nameserver nhất quán |
-| **Registrar / registry / parent zone** | Quản lý ủy quyền tên miền và thông tin parent | Đưa bản ghi DS thích hợp vào vùng cha theo quy trình |
+| **Client / stub resolver** | Sends DNS queries for applications | Trusts configured resolvers or validates DNSSEC itself if supported |
+| **Recursive resolver** | Queries other DNS servers and caches results | Fetches required data, manages caching, and answers clients |
+| **Validating resolver** | Recursive resolver or component performing DNSSEC verification | Checks signatures and trust chains starting from trust anchors |
+| **Authoritative nameserver** | Publishes records for zones over which it has authority | Serves RRsets, DNSKEY, RRSIG, and proof of non-existence when signed |
+| **DNS operator / DNS provider** | Operates DNS zones and change workflows | Signs zones, manages keys, renews signatures, keeps nameservers consistent |
+| **Registrar / registry / parent zone** | Manages domain delegation and parent information | Places the appropriate DS record into the parent zone per procedure |
 
-Một resolver có khả năng truy vấn recursive **không nhất thiết đã bật DNSSEC validation**. Tương tự, một tên miền đã được ký **không đảm bảo mọi thiết bị cuối đều nhận được kết quả đã xác thực** nếu client dùng resolver không kiểm tra, hoặc nếu đường từ resolver đến client bị thao túng.
+A resolver capable of recursive queries **does not necessarily have DNSSEC validation enabled**. Likewise, a signed domain **does not guarantee all end devices receive validated results** if clients use a non-validating resolver or if the resolver-to-client path is tampered with.
 
-### 3.1. Dữ liệu được ký ở đâu và xác thực ở đâu?
+### 3.1. Where Is Data Signed and Where Is It Validated?
 
-Việc **ký vùng** thường do người vận hành authoritative DNS hoặc hệ thống ký chuyên dụng thực hiện. Khi truy vấn tới, nameserver cung cấp dữ liệu đã ký. Bên xác minh thường là **validating resolver**, nơi biết một **trust anchor** đáng tin cậy và có thể kiểm tra đường liên kết chữ ký đến zone đích.
+**Zone signing** is typically performed by the authoritative DNS operator or a dedicated signing pipeline. When queried, nameservers serve the signed data. Verification is typically performed by a **validating resolver**, which holds a trusted **trust anchor** and validates the signature chain down to the target zone.
 
 ~~~mermaid
 flowchart LR
-    C["Ứng dụng / stub resolver"] -->|"Truy vấn"| R["Recursive + validating resolver"]
-    R -->|"Hỏi dữ liệu tin cậy"| ROOT["Root DNS"]
-    R -->|"Hỏi ủy quyền / DS"| TLD["TLD / parent zone"]
-    R -->|"Hỏi RRset, RRSIG, DNSKEY"| AUTH["Authoritative DNS của zone"]
-    ROOT -. "Chuỗi tin cậy" .-> TLD
-    TLD -. "DS xác thực DNSKEY" .-> AUTH
-    R -->|"Kết quả xác thực hoặc lỗi"| C
+    C["Application / stub resolver"] -->|"Query"| R["Recursive + validating resolver"]
+    R -->|"Fetch trusted data"| ROOT["Root DNS"]
+    R -->|"Query delegation / DS"| TLD["TLD / parent zone"]
+    R -->|"Query RRset, RRSIG, DNSKEY"| AUTH["Zone authoritative DNS"]
+    ROOT -. "Chain of trust" .-> TLD
+    TLD -. "DS authenticates DNSKEY" .-> AUTH
+    R -->|"Validated result or error"| C
 ~~~
 
-Sơ đồ thể hiện các vai trò logic: trong thực tế có cache, nhiều authoritative server, resolver chuyển tiếp và các truy vấn không nhất thiết được gửi lại cho tất cả thành phần mỗi lần.
+This diagram shows logical roles: in practice there are caches, multiple authoritative servers, forwarding resolvers, and queries are not necessarily re-sent to every component each time.
 
-## 4. Các loại bản ghi cốt lõi
+## 4. Core Record Types
 
-### 4.1. DNSKEY: khóa công khai của vùng
+### 4.1. DNSKEY: The Zone's Public Key
 
-**DNSKEY** công bố khóa công khai mà validator sử dụng để xác minh chữ ký DNSSEC. Khóa bí mật tương ứng phải được bảo vệ bởi hệ thống vận hành vùng DNS; **không được công khai private key trong DNS hoặc repository**.
+**DNSKEY** publishes the public key that validators use to verify DNSSEC signatures. The corresponding private key must be protected by the DNS zone operations system; **never expose private keys in DNS or source repositories**.
 
-Trong mô hình vận hành truyền thống thường phân biệt:
+In traditional operations, two roles are often distinguished:
 
-- **Zone Signing Key (ZSK):** khóa dùng ký phần lớn các RRset dữ liệu của vùng.
-- **Key Signing Key (KSK):** khóa thường dùng ký RRset DNSKEY; bản ghi DS ở parent thường trỏ tới KSK.
+- **Zone Signing Key (ZSK):** key used to sign most of the zone's data RRsets.
+- **Key Signing Key (KSK):** key commonly used to sign the DNSKEY RRset; the parent DS record typically points to the KSK.
 
-Đây là **cách phân vai vận hành**, không phải yêu cầu bắt buộc rằng mọi zone phải có hai khóa vật lý khác nhau. Một zone có thể dùng **Combined Signing Key (CSK)** hoặc cách quản lý khóa khác, miễn các quan hệ DNSSEC phù hợp giao thức.
+This is an **operational separation of roles**, not a strict mandate that every zone use two distinct physical keys. A zone can use a **Combined Signing Key (CSK)** or other key management schemes, as long as DNSSEC protocol relationships hold.
 
-### 4.2. RRSIG: chữ ký cho tập bản ghi
+### 4.2. RRSIG: Signature for a Record Set
 
-DNSSEC ký theo **RRset** (*Resource Record Set*): các bản ghi có cùng owner name, class và type được xem là một tập. **RRSIG** là bản ghi chứa chữ ký số và thông tin để validator xác minh RRset đó bằng DNSKEY phù hợp.
+DNSSEC signs by **RRset** (*Resource Record Set*): records sharing the same owner name, class, and type form one set. **RRSIG** holds the digital signature and metadata enabling validators to verify that RRset with the matching DNSKEY.
 
-Một RRSIG có các thông tin như thuật toán, key tag, thời điểm chữ ký bắt đầu có hiệu lực (*inception*), thời điểm hết hạn (*expiration*) và loại RRset được ký. Vì vậy **đồng hồ sai hoặc chữ ký hết hạn** có thể khiến một vùng được ký trở nên không hợp lệ đối với validating resolver.
+An RRSIG includes fields such as algorithm, key tag, signature inception time (*inception*), expiration time (*expiration*), and the signed RRset type. Hence **skewed clocks or expired signatures** can render a signed zone invalid to validating resolvers.
 
-**DNSSEC chứng minh tính xác thực của cả tập bản ghi**, không có nghĩa bản ghi trỏ đến hệ thống đúng hoặc còn hoạt động. Ví dụ, một địa chỉ IP sai do người quản trị đưa vào zone rồi ký hợp lệ vẫn có thể vượt qua DNSSEC validation.
+**DNSSEC proves the authenticity of the entire record set**, not that the record points to the right or healthy system. For instance, an erroneous IP entered and validly signed by an administrator will still pass DNSSEC validation.
 
-### 4.3. DS: liên kết vùng cha tới vùng con
+### 4.3. DS: Linking Parent Zone to Child Zone
 
-**DS (Delegation Signer)** được công bố trong **vùng cha** và chứa thông tin tóm tắt mã hóa (*digest*) gắn với một DNSKEY của vùng con. Vùng cha có DNSSEC bảo vệ DS để validator kiểm tra khóa của vùng con có được ủy quyền từ chuỗi tin cậy phía trên hay không.
+**DS (Delegation Signer)** is published in the **parent zone** and contains a cryptographic digest tied to one of the child zone's DNSKEYs. A DNSSEC-enabled parent zone protects DS so validators can verify that the child's key is authorized from the trust chain above.
 
-Ví dụ khái niệm:
+Conceptual example:
 
-- Vùng cha **example** công bố DS cho vùng con **shop.example**.
-- Vùng con **shop.example** công bố DNSKEY và RRSIG của chính nó.
-- Validator kiểm tra DS được vùng cha xác thực, rồi dùng DS để liên kết tới DNSKEY phù hợp của vùng con.
+- Parent zone **example** publishes a DS for child zone **shop.example**.
+- Child zone **shop.example** publishes its own DNSKEY and RRSIGs.
+- Validators verify the DS authenticated by the parent, then use the DS to link to the child's matching DNSKEY.
 
-Các tên ở đây chỉ là **mô hình giả lập phục vụ học tập**. Trên Internet thật, registry/registrar có quy trình quản lý DS riêng. **DS nằm tại parent, không phải một bản ghi có thể tự thêm ở child rồi coi như đã tạo trust chain công khai.**
+These names are **illustrative training models**. On the live Internet, registries/registrars enforce specific DS management workflows. **DS lives at the parent—not as a record you can merely add inside the child zone and assume forms a public trust chain.**
 
-### 4.4. NSEC và NSEC3: bằng chứng về việc không tồn tại
+### 4.4. NSEC and NSEC3: Proof of Non-Existence
 
-DNSSEC không chỉ xác nhận những bản ghi **có tồn tại**. Khi một tên hoặc loại bản ghi không tồn tại, resolver cần xác minh rằng câu trả lời phủ định (NXDOMAIN hoặc NODATA) không bị giả mạo.
+DNSSEC does not only authenticate records that **exist**. When a name or record type does not exist, resolvers must verify that negative answers (NXDOMAIN or NODATA) were not forged.
 
-- **NSEC** cung cấp chứng cứ có ký số về khoảng tên/bản ghi không tồn tại, đồng thời có thể làm lộ cấu trúc tên của zone qua cơ chế liệt kê.
-- **NSEC3** sử dụng giá trị băm của tên nhằm giảm khả năng liệt kê trực tiếp một số tên; tuy nhiên **không đảm bảo che giấu hoàn toàn tên miền** trước đoán từ điển, phân tích bản ghi công khai hoặc những nguồn dữ liệu khác.
+- **NSEC** provides signed proof of intervals of non-existent names/types, though it can expose zone name structures via enumeration.
+- **NSEC3** uses hashed names to hinder direct enumeration of certain names; however, **it does not guarantee complete domain hiding** against dictionary guessing, public record analysis, or other data sources.
 
-NSEC3 có lựa chọn triển khai như opt-out với những đánh đổi về xác thực và vận hành; cần tuân thủ tài liệu của nền tảng ký vùng thay vì bật mặc định mà không hiểu ảnh hưởng.
+NSEC3 includes deployment options like opt-out with validation and operational trade-offs; follow your signing platform's documentation rather than enabling defaults blindly without understanding their impact.
 
-### 4.5. Bảng tóm tắt
+### 4.5. Summary Table
 
-| Record | Vị trí thường gặp | Mục đích |
+| Record | Typical Location | Purpose |
 | --- | --- | --- |
-| DNSKEY | Zone được ký | Công bố khóa công khai dùng để xác minh |
-| RRSIG | Cùng zone với RRset được ký | Chữ ký số và thời hạn hiệu lực của RRset |
-| DS | Parent zone của zone được ủy quyền | Gắn khóa vùng con vào chuỗi tin cậy của vùng cha |
-| NSEC | Zone ký theo NSEC | Xác thực sự không tồn tại của tên/loại bản ghi |
-| NSEC3 | Zone ký theo NSEC3 | Xác thực phủ định sử dụng tên băm, giảm lộ danh sách trực tiếp |
+| DNSKEY | Signed zone | Publishes public keys used for verification |
+| RRSIG | Same zone as signed RRset | Digital signature and validity window of the RRset |
+| DS | Parent zone of delegated zone | Anchors child zone key into parent's trust chain |
+| NSEC | Zone signed with NSEC | Authenticates non-existence of names/record types |
+| NSEC3 | Zone signed with NSEC3 | Authenticated denial using hashed names to reduce direct listing |
 
-Những thuật ngữ như **KSK**, **ZSK** mô tả vai trò khóa; **DNSKEY**, **RRSIG**, **DS** mới là các loại bản ghi DNS.
+Terms like **KSK** and **ZSK** describe key roles; **DNSKEY**, **RRSIG**, and **DS** are the actual DNS record types.
 
-## 5. Chain of trust hoạt động ra sao?
+## 5. How Does the Chain of Trust Work?
 
-**Chain of trust** (chuỗi tin cậy) là mối liên hệ xác thực từ một trust anchor mà validator tin tưởng đến DNSKEY và chữ ký của zone cần kiểm tra.
+**Chain of trust** is the verification link from a trust anchor trusted by the validator down to the target zone's DNSKEY and signatures.
 
-Đối với DNS công khai, nhiều validating resolver bắt đầu từ **trust anchor của root DNS** được cung cấp/cập nhật theo cơ chế tin cậy của resolver. Root ký dữ liệu ủy quyền cần thiết để xác thực TLD; TLD ký DS liên kết tới vùng con; cuối cùng zone con ký RRset chứa dữ liệu cần trả lời.
+For public DNS, most validating resolvers start from the **root DNS trust anchor** provisioned and updated through the resolver's trust mechanism. Root signs delegation data validating the TLD; the TLD signs the DS linking to the child zone; finally the child zone signs RRsets containing answer records.
 
 ~~~mermaid
 flowchart TD
-    TA["Trust anchor: root DNSKEY được tin cậy"] --> R["Xác minh DNSKEY/RRSIG của root"]
-    R --> D1["Xác minh DS cho TLD"]
-    D1 --> K1["Đối chiếu DNSKEY của TLD và chữ ký"]
-    K1 --> D2["Xác minh DS của zone con tại TLD"]
-    D2 --> K2["Đối chiếu DNSKEY của zone con"]
-    K2 --> A["Xác minh RRSIG trên RRset A/AAAA/MX/..."]
-    A --> OK["Kết quả được xác thực theo chuỗi tin cậy"]
+    TA["Trust anchor: trusted root DNSKEY"] --> R["Verify root DNSKEY/RRSIG"]
+    R --> D1["Verify DS for TLD"]
+    D1 --> K1["Match TLD DNSKEY and signature"]
+    K1 --> D2["Verify child zone DS at TLD"]
+    D2 --> K2["Match child zone DNSKEY"]
+    K2 --> A["Verify RRSIG on A/AAAA/MX/... RRset"]
+    A --> OK["Result authenticated along chain of trust"]
 ~~~
 
-Nếu một vùng cha **đã được ký** chứng thực rằng **không có DS** cho một delegation, validator có thể nhận biết đường tới vùng con đó là **insecure delegation** theo mô hình DNSSEC, thay vì mặc nhiên coi đó là tấn công. Nhưng nếu parent công bố DS và DNSKEY/RRSIG của child **không khớp**, kết quả có thể bị đánh giá là **bogus** và quá trình phân giải thất bại.
+If a **signed** parent zone proves there is **no DS** for a delegation, validators recognize the path to that child zone as an **insecure delegation** under DNSSEC rather than automatically treating it as an attack. Conversely, if the parent publishes a DS and the child's DNSKEY/RRSIG **do not match**, the result can be deemed **bogus** and resolution fails.
 
-### 5.1. Ví dụ tình huống hợp lệ
+### 5.1. Valid Scenario Example
 
-Giả sử người quản trị ký zone **shop.example** trong một môi trường đào tạo có parent và trust anchor tương ứng. Vùng con công bố DNSKEY, RRSIG cho bản ghi web, còn parent công bố DS phù hợp. Một validating resolver có trust anchor của môi trường đó sẽ:
+Suppose an administrator signs zone **shop.example** in a training environment with an appropriate parent and trust anchor. The child publishes DNSKEY and RRSIGs for web records, while the parent publishes the matching DS. A validating resolver holding that environment's trust anchor will:
 
-1. Xác thực dữ liệu DNSSEC của parent từ trust anchor.
-2. Kiểm tra DS của shop.example và đối chiếu với DNSKEY vùng con.
-3. Xác minh RRSIG của RRset chứa địa chỉ web.
-4. Trả dữ liệu khi tất cả bước hợp lệ, theo chính sách resolver.
+1. Validate the parent's DNSSEC data from the trust anchor.
+2. Inspect shop.example's DS and match it against the child DNSKEY.
+3. Verify the RRSIG on the RRset holding web addresses.
+4. Return the data once all steps validate, per resolver policy.
 
-Các tên **.example** dùng để minh họa, không phải ví dụ một chuỗi DNSSEC công khai có thể phân giải ngay trên Internet.
+Names under **.example** are for illustration, not an example of a public DNSSEC chain resolvable on the live Internet.
 
-### 5.2. Khi có DS nhưng không có khóa phù hợp
+### 5.2. When DS Exists Without a Matching Key
 
-Nếu registrar/registry còn giữ DS trỏ đến khóa cũ nhưng nhà cung cấp DNS mới đã ngừng công bố DNSKEY đó, resolver có thể không xác minh được vùng con. Trong mô hình validating resolver thông thường, việc xác thực thất bại dẫn đến **SERVFAIL** hoặc một lỗi phân giải tương đương, dù nameserver vẫn trả dữ liệu A/AAAA.
+If a registrar/registry still holds a DS pointing to an old key while a new DNS provider stopped publishing that DNSKEY, resolvers cannot validate the child zone. In a normal validating resolver, validation failure produces **SERVFAIL** or an equivalent resolution error, even while nameservers still serve A/AAAA data.
 
-**Đây là lỗi vận hành rất quan trọng:** di chuyển DNS provider, xoay khóa hoặc tắt ký zone phải được phối hợp với trạng thái DS ở parent, thời gian cache và chính sách xác thực.
+**This is a critical operational pitfall:** migrating DNS providers, rotating keys, or turning off zone signing must be coordinated with parent DS state, cache lifetimes, and validation policies.
 
-## 6. Trạng thái kết quả DNSSEC validation
+## 6. DNSSEC Validation Outcome States
 
-Các trạng thái khái niệm thường gặp:
+Common conceptual states:
 
-| Trạng thái | Ý nghĩa | Cách diễn giải |
+| State | Meaning | Interpretation |
 | --- | --- | --- |
-| **Secure** | Có chuỗi tin cậy và dữ liệu được xác minh hợp lệ | Chữ ký phù hợp tại thời điểm xác minh; không đồng nghĩa máy chủ đích an toàn |
-| **Insecure** | Phần dữ liệu không có chuỗi ký DNSSEC bắt buộc, và trạng thái thiếu ký được chấp nhận hợp lệ trong mô hình ủy quyền | Không được bảo vệ bằng DNSSEC end-to-end; không tự là lỗi |
-| **Bogus** | Dữ liệu phải xác thực theo chuỗi tin cậy nhưng kiểm tra thất bại | Thường dẫn tới SERVFAIL tại validating resolver |
-| **Indeterminate** | Không đủ cơ sở hoặc thiếu trust anchor thích hợp để đưa ra kết luận xác thực | Cần xem cấu hình và ngữ cảnh resolver |
+| **Secure** | Valid trust chain exists and data validated cleanly | Signature valid at validation time; does not mean target host is safe |
+| **Insecure** | Data lacks a required DNSSEC signing chain, and unsigned state is validly confirmed in delegation model | Not protected end-to-end by DNSSEC; not an error itself |
+| **Bogus** | Data expected to validate along trust chain failed verification | Typically leads to SERVFAIL at validating resolvers |
+| **Indeterminate** | Insufficient basis or missing suitable trust anchor to reach a validation conclusion | Check resolver configuration and context |
 
-**Secure** không chứng minh “trang web sạch mã độc”; nó chỉ nói dữ liệu DNS được xác thực theo cơ chế DNSSEC. **Insecure** không tự chứng minh có đầu độc DNS; tên miền có thể đơn giản chưa triển khai DNSSEC.
+**Secure** does not certify "the website is free of malware"; it only states the DNS data authenticated under DNSSEC. **Insecure** does not prove DNS poisoning; the domain may simply not deploy DNSSEC yet.
 
-### 6.1. SERVFAIL khác NXDOMAIN
+### 6.1. SERVFAIL Is Not NXDOMAIN
 
-- **NXDOMAIN:** theo ngữ nghĩa DNS, tên được hỏi không tồn tại; đối với vùng ký DNSSEC có thể kèm bằng chứng phủ định được ký.
-- **NOERROR/NODATA:** tên có thể tồn tại nhưng không có RRset đúng loại đang hỏi; với DNSSEC có thể được xác thực bằng NSEC/NSEC3.
-- **SERVFAIL:** resolver gặp lỗi xử lý, truy vấn hoặc xác thực; **không đồng nghĩa tên miền không tồn tại**.
+- **NXDOMAIN:** in DNS semantics, the queried name does not exist; for DNSSEC-signed zones, accompanied by signed proof of non-existence.
+- **NOERROR/NODATA:** the name may exist, yet lacks an RRset of the queried type; with DNSSEC, authenticated via NSEC/NSEC3.
+- **SERVFAIL:** the resolver encountered a processing, upstream query, or validation error; **never means the domain does not exist**.
 
-Do đó, một tên miền ký DNSSEC bị SERVFAIL không nên được xử lý bằng cách tự động đổi nó thành NXDOMAIN hoặc thay đổi bản ghi nếu chưa biết nguyên nhân.
+Therefore, a DNSSEC-signed domain returning SERVFAIL must not be "fixed" by blindly turning it into NXDOMAIN or editing records before finding the root cause.
 
-## 7. Cờ DO, AD và CD trong truy vấn và phản hồi
+## 7. DO, AD, and CD Flags in Queries and Responses
 
-Ba cờ thường được dùng khi quan sát DNSSEC:
+Three flags commonly appear when inspecting DNSSEC:
 
-| Cờ | Ý nghĩa | Điều cần nhớ |
+| Flag | Meaning | Key Reminder |
 | --- | --- | --- |
-| **DO** (*DNSSEC OK*) | Bit trong phần mở rộng EDNS cho biết client/resolver sẵn sàng nhận dữ liệu DNSSEC liên quan | Yêu cầu dữ liệu phục vụ DNSSEC, **không tự bật DNSSEC validation** |
-| **AD** (*Authenticated Data*) | Bit trong DNS header có thể cho biết resolver đã xác thực dữ liệu liên quan theo chính sách | Chỉ có ý nghĩa đáng tin nếu tin cậy resolver và đường phản hồi; không phải chữ ký |
-| **CD** (*Checking Disabled*) | Yêu cầu resolver không áp dụng kiểm tra DNSSEC theo cách thông thường đối với truy vấn | Hữu ích trong chẩn đoán; không phải cách sửa lỗi hay biện pháp bảo mật |
+| **DO** (*DNSSEC OK*) | Bit in EDNS extension indicating client/resolver accepts related DNSSEC data | Requests DNSSEC data; **does not itself enable DNSSEC validation** |
+| **AD** (*Authenticated Data*) | Bit in DNS header indicating resolver validated relevant data per policy | Trustworthy only if you trust the resolver and response path; not a signature |
+| **CD** (*Checking Disabled*) | Requests resolver bypass normal DNSSEC validation checks for the query | Useful for diagnostics; neither a fix nor a security control |
 
-Ví dụ, công cụ **dig +dnssec** thường yêu cầu các bản ghi DNSSEC bằng DO bit, nhưng **dig mặc định không thực hiện đầy đủ quá trình xác minh chữ ký chỉ vì có tham số này**. Nếu thấy AD trên phản hồi, cần hiểu đó là tín hiệu của resolver mà bạn đang hỏi, không phải bằng chứng bất biến có thể tin trên một đường kết nối không được bảo vệ.
+For instance, **`dig +dnssec`** sets the DO bit to request DNSSEC records, yet **`dig` by default does not perform full signature verification merely because this flag is passed**. If you see AD in a response, recognize it as a signal from the resolver you queried—not immutable proof to trust over an unprotected link.
 
-### 7.1. Một số giới hạn khi diễn giải phản hồi
+### 7.1. Limitations When Interpreting Responses
 
-- Một resolver có thể đã kiểm tra DNSSEC nhưng không đặt AD do chính sách hoặc cách client gửi truy vấn.
-- Một phản hồi không có RRSIG trong phần ANSWER không tự chứng minh zone không ký, do cách truy vấn, cache hoặc cách resolver trả lời.
-- Có thể yêu cầu CD để tìm dữ liệu phục vụ điều tra lỗi validation, nhưng **không được coi việc bật CD cho người dùng cuối là giải pháp lâu dài**.
-- Nếu đang sử dụng forwarder, cần biết thành phần **nào thật sự thực hiện validation** và đường từ nó tới client có được tin cậy không.
+- A resolver may have checked DNSSEC without setting AD due to policy or how the client sent the query.
+- A response lacking RRSIG in the ANSWER section does not prove a zone is unsigned, depending on query type, caching, or resolver behavior.
+- You may set CD to retrieve data while investigating a validation failure, but **never enable CD for end users as a permanent workaround**.
+- When using forwarders, know **which component actually performs validation** and whether the path from it to the client is trusted.
 
-## 8. Vòng đời triển khai DNSSEC cho một zone
+## 8. Lifecycle of Deploying DNSSEC for a Zone
 
-Để triển khai DNSSEC an toàn cần phối hợp **vùng DNS, khóa ký, parent DS, thời gian truyền cache và khả năng giám sát**.
+Safe DNSSEC deployment requires coordinating **DNS zones, signing keys, parent DS, cache propagation windows, and monitoring**.
 
-### Bước 1 – Kiểm kê và xác định trách nhiệm
+### Step 1 – Inventory and Ownership Mapping
 
-Xác định tên miền và những zone đang quản lý, nhà cung cấp authoritative DNS, registrar, tài khoản quản trị, người có quyền sửa DS, chính sách backup và địa chỉ liên hệ khi xảy ra sự cố.
+Identify managed domains and zones, authoritative DNS providers, registrars, admin accounts, who has permission to edit DS, backup policies, and incident contacts.
 
-Kiểm tra các dịch vụ phụ thuộc DNS: web, API, email, VPN, DNS resolver nội bộ, cloud workloads và những điểm tích hợp của đối tác. Cần hiểu **ai sở hữu zone** và **ai có quyền chỉnh bản ghi ở parent**.
+Audit DNS-dependent services: web, API, email, VPN, internal DNS resolvers, cloud workloads, and partner integrations. Establish **who owns the zone** and **who can edit records at the parent**.
 
-### Bước 2 – Kiểm tra năng lực nhà cung cấp
+### Step 2 – Verify Provider Capabilities
 
-Xác định authoritative DNS có hỗ trợ DNSSEC signing, DNSKEY/RRSIG, NSEC/NSEC3, xoay khóa tự động và monitoring không. Nếu dùng nhiều DNS provider, phải có chiến lược ký đa nhà cung cấp phù hợp; không đơn giản cộng RRset từ các provider chưa đồng bộ.
+Confirm whether authoritative DNS supports DNSSEC signing, DNSKEY/RRSIG, NSEC/NSEC3, automated key rollover, and monitoring. If using multiple DNS providers, establish an appropriate multi-provider signing strategy; never naively combine unsynchronized RRsets across providers.
 
-### Bước 3 – Chuẩn bị khóa và ký vùng
+### Step 3 – Prepare Keys and Sign the Zone
 
-Chọn cơ chế quản lý khóa và thuật toán được hệ sinh thái resolver hỗ trợ, theo chính sách của tổ chức và nhà cung cấp. Private key phải được kiểm soát quyền, lưu giữ an toàn và có khả năng phục hồi trong trường hợp cần thiết. Nên có lịch giám sát chữ ký và gia hạn tự động trước khi hết hạn.
+Select key management practices and algorithms supported by the resolver ecosystem, aligned with organizational and provider policies. Private keys must be access-controlled, securely stored, and recoverable if needed. Schedule signature monitoring and automatic re-signing before expiration.
 
-### Bước 4 – Xác minh nội dung ký trước khi công bố DS
+### Step 4 – Verify Signed Contents Before Publishing DS
 
-Kiểm tra rằng DNSKEY xuất hiện đầy đủ ở authoritative nameserver, RRSIG có thời hạn hợp lệ, RRset được phục vụ nhất quán và phản hồi phủ định có NSEC/NSEC3 khi cần. Trong giai đoạn chuẩn bị, DNSSEC có thể chưa được liên kết từ parent; kết quả xác thực công khai khi đó còn phụ thuộc tình trạng delegation.
+Verify that DNSKEYs appear cleanly on authoritative nameservers, RRSIGs have valid lifetimes, RRsets are served consistently, and negative responses include NSEC/NSEC3 where needed. During staging, DNSSEC is not yet linked from the parent; public validation results will reflect that delegation state.
 
-### Bước 5 – Công bố DS tại parent theo quy trình registrar
+### Step 5 – Publish DS at the Parent via Registrar Workflow
 
-Khi child đã sẵn sàng, đưa thông tin DS phù hợp lên parent qua registrar hoặc registry. Không tự giả định rằng đã bật tính năng DNSSEC ở DNS provider thì DS tự xuất hiện và chính xác ở parent.
+Once the child is ready, push the matching DS details to the parent through the registrar or registry. Never assume enabling DNSSEC at the DNS provider automatically publishes an accurate DS at the parent.
 
-**Giai đoạn công bố DS là điểm chuyển quan trọng:** khi validating resolver nhận được chuỗi từ parent đến child, mọi lỗi khóa hoặc chữ ký có thể khiến truy vấn cho zone chuyển thành bogus.
+**Publishing DS is a critical transition:** once validating resolvers observe the parent-to-child chain, any key or signature error can turn queries for the zone bogus.
 
-### Bước 6 – Kiểm thử từ nhiều validating resolver
+### Step 6 – Test from Multiple Validating Resolvers
 
-Kiểm tra bản ghi phổ biến, bản ghi phủ định, IPv4/IPv6, cả UDP/TCP DNS và thời điểm trước/sau TTL. Theo dõi phản hồi của authoritative DNS và kết quả validation độc lập để xác định lỗi thuộc zone, parent hay mạng.
+Test common records, negative queries, IPv4/IPv6, both UDP and TCP DNS, and before/after TTL windows. Inspect authoritative DNS responses and independent validation results to pinpoint whether issues stem from the zone, parent, or network.
 
-### Bước 7 – Duy trì, giám sát và xoay khóa
+### Step 7 – Maintain, Monitor, and Roll Keys
 
-Thiết lập cảnh báo cho:
+Configure alerts for:
 
-- RRSIG sắp hết hạn hoặc đã hết hạn.
-- DNSKEY và DS thiếu, sai hoặc không nhất quán.
-- Thay đổi đột ngột ở parent delegation hoặc nameserver.
-- SERVFAIL và lỗi validation tăng.
-- Kết nối DNS TCP/UDP thất bại, response bị cắt hoặc gián đoạn phân giải.
+- Expiring or expired RRSIGs.
+- Missing, mismatched, or inconsistent DNSKEY and DS records.
+- Unexpected changes in parent delegation or nameservers.
+- Spikes in SERVFAIL and validation failures.
+- TCP/UDP DNS connectivity failures, truncated responses, or resolution outages.
 
-Lưu lại quy trình **key rollover, chuyển nhà cung cấp, khóa bị lộ và khôi phục** trước khi cần sử dụng trong sự cố.
+Document procedures for **key rollovers, provider migrations, key compromise, and recovery** before you need them in an incident.
 
-## 9. KSK, ZSK, CSK và key rollover
+## 9. KSK, ZSK, CSK, and Key Rollover
 
-**Key rollover** là quá trình thay khóa ký mà vẫn duy trì khả năng xác minh cho dữ liệu có thể còn nằm trong cache ở resolver.
+**Key rollover** is replacing signing keys while preserving verifiability for data that may still reside in resolver caches.
 
-### 9.1. Rollover ZSK
+### 9.1. ZSK Rollover
 
-Trong mô hình dùng KSK và ZSK tách biệt, thay ZSK chủ yếu liên quan đến những RRset dữ liệu được ký bằng ZSK. Quy trình thường bao gồm:
+In a split KSK/ZSK model, changing the ZSK primarily affects data RRsets signed by the ZSK. The workflow typically involves:
 
-1. Chuẩn bị khóa mới và lịch hiệu lực.
-2. Công bố DNSKEY cần thiết để validator có thể xác minh chữ ký mới.
-3. Chuyển ký RRset theo cơ chế nhà cung cấp, có tính tới thời gian cache và RRSIG.
-4. Chỉ gỡ khóa hoặc chữ ký cũ khi những dữ liệu còn dùng khóa cũ đã hết vòng đời cần thiết.
-5. Quan sát validation trong suốt quá trình và xác minh hậu chuyển đổi.
+1. Preparing the new key and validity schedule.
+2. Publishing the required DNSKEY so validators can verify new signatures.
+3. Transitioning RRset signing per provider mechanism, factoring in cache durations and RRSIG lifetimes.
+4. Removing the old key or signatures only after data referencing the old key has aged out.
+5. Monitoring validation throughout the process and verifying post-transition.
 
-Chi tiết **pre-publish**, **double-signature** hoặc các phương pháp khác thay đổi theo nền tảng. Không tự chọn một khoảng chờ cứng nếu chưa tính TTL, thời gian lan truyền và cơ chế ký của hệ thống.
+Details of **pre-publish**, **double-signature**, or other methods vary by platform. Never pick an arbitrary hardcoded wait time without accounting for TTL, propagation time, and your system's signing mechanism.
 
-### 9.2. Rollover KSK và DS ở parent
+### 9.2. KSK Rollover and Parent DS
 
-Khi thay khóa được DS liên kết, cần phối hợp **DNSKEY ở child** với **DS ở parent**. Nếu parent trỏ tới khóa đã bị xóa hoặc child chưa công bố khóa phù hợp, validating resolver có thể coi zone là bogus.
+When rotating a key linked by DS, coordinate **child DNSKEY** with **parent DS**. If the parent points to a deleted key or the child has not published the matching key, validating resolvers may treat the zone as bogus.
 
-Một kế hoạch bảo thủ thường phải cho phép giai đoạn **đồng tồn tại** cần thiết giữa khóa cũ và mới, công bố/cập nhật DS theo quy trình parent, chờ dữ liệu cache hết hiệu lực và kiểm tra validation trước khi rút hoàn toàn khóa cũ.
+A conservative plan normally allows an adequate **overlap period** between old and new keys, updates DS through the parent workflow, waits for cached records to expire, and verifies validation before withdrawing the old key completely.
 
-Không có một thứ tự đơn lẻ phù hợp mọi quy trình nhà cung cấp, nhất là khi chuyển provider hoặc dùng CSK. **Dùng runbook được thử nghiệm của nhà cung cấp/registry và thực hiện thay đổi có giám sát.**
+No single sequence fits every provider workflow, especially during provider migrations or CSK setups. **Use a tested provider/registry runbook and perform changes under monitoring.**
 
-### 9.3. Rủi ro do private key bị lộ
+### 9.3. Private Key Compromise Risk
 
-DNSSEC chỉ bảo vệ được khi khóa ký được bảo vệ. Nếu một private key bị lộ, kẻ có khóa có thể tạo chữ ký hợp lệ theo phạm vi khóa/chuỗi tin cậy và làm suy yếu mục tiêu xác thực. Cần có kế hoạch thay thế khóa, thay DS nếu liên quan, quản lý bằng chứng và khóa cũ, đồng thời bảo vệ tài khoản DNS/registrar bằng MFA và quyền tối thiểu.
+DNSSEC only protects as long as signing keys remain protected. If a private key is compromised, an attacker holding it can generate valid signatures within that key's/trust chain's scope and undermine authentication. Maintain a plan to rotate keys, update DS if applicable, preserve evidence and retire old keys, and lock down DNS/registrar accounts with MFA and least privilege.
 
-## 10. Di chuyển authoritative DNS provider và xử lý DS
+## 10. Migrating Authoritative DNS Providers and Handling DS
 
-Di chuyển zone DNS là một trong những tình huống dễ gây lỗi DNSSEC.
+Migrating a DNS zone is one of the easiest ways to trigger a DNSSEC outage.
 
-Giả sử zone đang được ký tại **Provider A**, parent đang có DS trỏ tới khóa của A. Doanh nghiệp đổi sang **Provider B** nhưng B sử dụng khóa khác. Nếu nameserver được chuyển sang B trong khi DS tại parent vẫn trỏ tới khóa A và B không công bố khóa được tin cậy tương ứng, kết quả có thể là **SERVFAIL trên validating resolver**.
+Suppose a zone is signed at **Provider A**, and the parent has a DS pointing to A's key. The organization switches to **Provider B**, which uses different keys. If nameservers switch to B while the parent DS still points to A's key and B does not publish a trusted matching key, the result can be **SERVFAIL across validating resolvers**.
 
-Các hướng xử lý phụ thuộc năng lực provider và yêu cầu sẵn sàng:
+Approaches depend on provider capabilities and availability requirements:
 
-- **Chuyển đổi giữ chuỗi tin cậy:** phối hợp DNSKEY, DS, ký zone và thời điểm chuyển NS theo một kế hoạch ký đa nhà cung cấp hoặc chuyển khóa được hỗ trợ.
-- **Chuyển đổi qua giai đoạn chưa được liên kết bằng DS:** có thể dùng trong những hoàn cảnh thích hợp khi phải di chuyển giữa các nền tảng không tương thích; điều này **tạm làm mất bảo vệ DNSSEC theo chuỗi công khai** và cần đánh giá rủi ro, thời gian cache, approval và kiểm tra cẩn thận.
+- **Trust-chain-preserving migration:** coordinate DNSKEY, DS, zone signing, and NS cutover timing via a supported multi-provider signing or key-transfer plan.
+- **Migration via an unsigned/unlinked DS phase:** applicable in appropriate circumstances when moving between incompatible platforms; this **temporarily removes public DNSSEC chain protection** and requires careful risk evaluation, cache waiting, approval, and verification.
 
-Không nên coi “xóa DS ngay lập tức” là thao tác khắc phục không có rủi ro: bản ghi DS cũ có thể còn trong cache, và việc bỏ DS làm mất xác thực DNSSEC tại delegation. Cần phối hợp với registrar, DNS provider, SOC/NOC và chủ dịch vụ.
+Do not treat "deleting DS right away" as a risk-free fix: old DS records can linger in caches, and removing DS drops DNSSEC authentication at the delegation. Coordinate with the registrar, DNS providers, SOC/NOC, and service owners.
 
-### 10.1. Checklist di chuyển
+### 10.1. Migration Checklist
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Questions to Answer |
 | --- | --- |
-| Parent DS | DS hiện tại trỏ tới khóa nào, ai có quyền sửa, TTL liên quan? |
-| Child DNSKEY | Provider mới công bố những khóa nào và ai ký chúng? |
-| RRSIG | Chữ ký còn hạn đến khi nào, cả hai provider có trả dữ liệu nhất quán không? |
-| NS delegation | NS ở parent và NS trong child được cập nhật theo trình tự nào? |
-| Cache | Dữ liệu cũ còn được resolver giữ trong bao lâu? |
-| Monitoring | Có kiểm tra secure/bogus từ nhiều mạng và thời điểm không? |
-| Rollback | Có thể quay lại trạng thái được ký hợp lệ mà không tạo DS mismatch không? |
+| Parent DS | Which key does current DS point to, who can edit it, what is its TTL? |
+| Child DNSKEY | Which keys does the new provider publish and what signs them? |
+| RRSIG | When do signatures expire, and do both providers serve consistent data? |
+| NS delegation | In what sequence are parent NS and child NS updated? |
+| Caching | How long can resolvers retain old data? |
+| Monitoring | Are secure/bogus checks running across multiple networks and times? |
+| Rollback | Can you revert to a validly signed state without creating a DS mismatch? |
 
-## 11. Vận hành kiểm tra DNSSEC bằng công cụ
+## 11. Checking DNSSEC Operations with Tools
 
-Những lệnh dưới đây **chỉ minh họa cách đọc kết quả**. Thay tên miền bằng zone bạn sở hữu hoặc được phép kiểm tra, và thay IP resolver bằng địa chỉ **resolver thử nghiệm đang hoạt động**. Không kỳ vọng một tên minh họa trong tài liệu sẽ trả về dữ liệu thực.
+The commands below **only demonstrate how to read outputs**. Substitute a zone you own or are authorized to test, and replace the resolver IP with an **active test resolver**. Do not expect documentation placeholder names to return live data.
 
-### 11.1. Yêu cầu dữ liệu DNSSEC với dig
+### 11.1. Requesting DNSSEC Data with dig
 
 ~~~bash
-# Hỏi DNSKEY ở apex và yêu cầu dữ liệu DNSSEC.
+# Query apex DNSKEY and request DNSSEC data.
 dig +dnssec +multi @127.0.0.1 your-domain.tld DNSKEY
 
-# Hỏi DS: trong mô hình DNSSEC, DS của zone do parent công bố.
+# Query DS: in DNSSEC, a zone's DS is published by its parent.
 dig +dnssec +multi @127.0.0.1 your-domain.tld DS
 
-# Hỏi dữ liệu A và các bản ghi DNSSEC liên quan khi resolver cung cấp.
+# Query A record and related DNSSEC records when provided by the resolver.
 dig +dnssec +multi @127.0.0.1 www.your-domain.tld A
 
-# Kiểm tra phản hồi phủ định (tên được chọn không tồn tại trong zone thử nghiệm).
+# Test negative response (chosen name does not exist in test zone).
 dig +dnssec +multi @127.0.0.1 missing-label.your-domain.tld A
 ~~~
 
-**Lưu ý:** các lệnh gửi DNS query thật tới resolver ở địa chỉ đã chọn. Nếu trên máy không có resolver tại **127.0.0.1**, cần thay bằng resolver trong lab. **dig +dnssec** yêu cầu DO bit và in các dữ liệu DNSSEC được trả về; nó **không tự tạo quy trình xác minh hoàn chỉnh** giống validating resolver.
+**Note:** these commands send real DNS queries to the chosen resolver IP. If there is no resolver at **127.0.0.1**, replace it with your lab resolver. **`dig +dnssec`** sets the DO bit and prints returned DNSSEC records; it **does not execute the full verification workflow** of a validating resolver by itself.
 
-### 11.2. Kiểm tra validation
+### 11.2. Checking Validation
 
-Trong môi trường có **delv** và trust anchor phù hợp, có thể kiểm tra khả năng xác minh:
+Where **delv** and an appropriate trust anchor are available, you can verify validation capability:
 
 ~~~bash
 delv @127.0.0.1 www.your-domain.tld A
 ~~~
 
-Công cụ và các trust anchor có sẵn phụ thuộc máy cài đặt. Với một **zone riêng trong lab** không thuộc chuỗi root công khai, phải cấu hình trust anchor riêng theo hướng dẫn resolver/công cụ; không thể mong các resolver Internet xác nhận zone tùy ý.
+Tool availability and built-in trust anchors vary by machine. For a **private lab zone** outside the public root chain, configure a custom trust anchor per resolver/tool documentation; public Internet resolvers cannot validate arbitrary private zones.
 
-### 11.3. Các bước đọc kết quả
+### 11.3. Steps to Read Results
 
-1. Kiểm tra **response code**: NOERROR, NXDOMAIN, SERVFAIL hay lỗi vận chuyển.
-2. Kiểm tra **DO/AD/CD**, nguồn resolver đang hỏi và có tin cậy nó không.
-3. Kiểm tra **DNSKEY, DS và RRSIG** có mặt khi phù hợp, thời gian hiệu lực và thuật toán có được hỗ trợ không.
-4. Với kết quả phủ định, kiểm tra chứng cứ **NSEC/NSEC3** và sự hợp lệ của chữ ký.
-5. Nếu chỉ validating resolver trả SERVFAIL, nhưng authoritative vẫn cung cấp dữ liệu, cần điều tra validation chain thay vì sửa bản ghi A vội vàng.
+1. Check **response code**: NOERROR, NXDOMAIN, SERVFAIL, or transport error.
+2. Check **DO/AD/CD**, which resolver answered, and whether you trust it.
+3. Check that **DNSKEY, DS, and RRSIG** are present where expected, within validity windows, and using supported algorithms.
+4. For negative results, check **NSEC/NSEC3** proof and signature validity.
+5. If only validating resolvers return SERVFAIL while authoritatives still serve data, investigate the validation chain instead of hastily editing A records.
 
-Không được dựa vào một phản hồi duy nhất để kết luận toàn bộ deployment đã đúng. Cần xét cache, nhiều nameserver, nhiều mạng, IPv4/IPv6 và quá trình chuyển khóa.
+Never rely on a single response to declare an entire deployment healthy. Account for caches, multiple nameservers, multiple networks, IPv4/IPv6, and key rollovers.
 
-## 12. Các lỗi DNSSEC thường gặp và cách khoanh vùng
+## 12. Common DNSSEC Errors and Isolation
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible Cause | Priority Checks |
 | --- | --- | --- |
-| Resolver xác thực trả SERVFAIL, non-validating resolver có vẻ trả được A | Chữ ký không hợp lệ, DS mismatch, DNSKEY thiếu hoặc dữ liệu DNSSEC lỗi | Kiểm tra chuỗi DS → DNSKEY → RRSIG; xem log validator |
-| Chỉ xảy ra sau khi đổi DNS provider | Parent DS còn trỏ tới khóa cũ, DNSKEY/NS chưa đồng bộ | Đối chiếu parent DS và child DNSKEY, trạng thái cache |
-| Chỉ một số tên hoặc loại bản ghi lỗi | RRset/RRSIG thiếu hoặc không nhất quán; bằng chứng phủ định lỗi | Kiểm tra RRset, RRSIG cùng tên/type, NSEC/NSEC3 |
-| Lỗi xuất hiện gần thời điểm hết hạn chữ ký | RRSIG đã hết hạn hoặc đồng hồ sai | Kiểm tra inception/expiration và thời gian máy ký/validator |
-| UDP DNS thất bại nhưng TCP DNS dùng được | Vấn đề kích thước phản hồi, EDNS, MTU, phân mảnh hoặc lọc đường mạng | Kiểm tra resolver, firewall UDP/TCP 53, phản hồi cắt ngắn |
-| Một số resolver lỗi, số khác hoạt động | Cache khác nhau, trust anchor, thuật toán hoặc chính sách xác thực khác | So sánh log, thời điểm, danh sách resolver |
-| NXDOMAIN có chữ ký nhưng client không truy cập được | Tên thật sự thiếu hoặc ứng dụng hỏi sai tên | Phân biệt phủ định hợp lệ với lỗi cấu hình dữ liệu |
-| Thấy DNSKEY và RRSIG nhưng không có trạng thái secure | Chưa có DS ở parent hoặc không có trust anchor phù hợp | Kiểm tra chuỗi từ parent và cấu hình validator |
+| Validating resolver returns SERVFAIL; non-validating appears to return A | Invalid signature, DS mismatch, missing DNSKEY, or broken DNSSEC data | Trace DS → DNSKEY → RRSIG chain; inspect validator logs |
+| Occurs right after DNS provider change | Parent DS still points to old key; DNSKEY/NS out of sync | Compare parent DS vs. child DNSKEY and cache state |
+| Fails only for certain names or record types | Missing or inconsistent RRset/RRSIG; bad denial of existence | Inspect RRset, matching RRSIG, and NSEC/NSEC3 |
+| Errors appear near signature expiration | Expired RRSIG or skewed clocks | Check inception/expiration and signer/validator clocks |
+| UDP DNS fails while TCP DNS works | Response size, EDNS, MTU, fragmentation, or path filtering | Check resolver, UDP/TCP 53 firewalls, truncated flags |
+| Some resolvers fail, others succeed | Differing caches, trust anchors, algorithms, or validation policies | Compare logs, timestamps, and resolver lists |
+| Signed NXDOMAIN prevents client access | Name truly missing or app querying wrong name | Distinguish valid denial from misconfigured zone data |
+| DNSKEY and RRSIG exist, yet state is not secure | No DS at parent or missing matching trust anchor | Check parent chain and validator configuration |
 
-### 12.1. Vì sao SERVFAIL không đủ chẩn đoán?
+### 12.1. Why SERVFAIL Alone Is Not a Diagnosis
 
-SERVFAIL có thể xuất hiện do **DNSSEC validation thất bại**, nhưng cũng có thể do authoritative server không truy cập được, timeout, chuyển tiếp lỗi hoặc những vấn đề resolver khác. Muốn kết luận DNSSEC là nguyên nhân, phải xem **validation log, chuỗi chữ ký, trạng thái parent/child và khả năng truy cập các nameserver**.
+SERVFAIL can arise from **DNSSEC validation failure**, or from unreachable authoritative servers, timeouts, forwarding bugs, or other resolver issues. To conclude DNSSEC is the cause, inspect **validation logs, signature chains, parent/child state, and nameserver reachability**.
 
-### 12.2. RRSIG hết hạn và vấn đề đồng hồ
+### 12.2. Expired RRSIGs and Clock Issues
 
-Chữ ký DNSSEC có các mốc inception/expiration. Nếu hệ thống ký vùng ngừng hoạt động và không gia hạn chữ ký trước khi hết hạn, validating resolver có thể từ chối dữ liệu vốn vẫn còn nằm trong authoritative zone. Đồng hồ ở server ký hoặc validating resolver sai cũng có thể gây lỗi thời gian.
+DNSSEC signatures carry inception/expiration timestamps. If a signing pipeline stalls and fails to re-sign before expiry, validating resolvers reject records that still sit in the authoritative zone. Skewed clocks on either the signer or the validating resolver can also trigger time-validity errors.
 
-Biện pháp: theo dõi **thời gian còn hiệu lực của RRSIG** và hệ thống đồng bộ thời gian, cảnh báo đủ sớm để khắc phục; đừng chờ người dùng gặp SERVFAIL mới phát hiện.
+Mitigation: monitor **remaining RRSIG validity** and time synchronization (NTP), alerting early enough to intervene; never wait for users to hit SERVFAIL.
 
-### 12.3. UDP/TCP, EDNS và phản hồi lớn
+### 12.3. UDP/TCP, EDNS, and Large Responses
 
-Phản hồi DNSSEC có thể lớn hơn DNS không ký do RRSIG, DNSKEY và chứng cứ phủ định. Khi phản hồi UDP không truyền được đầy đủ, DNS có thể cần cơ chế **truncated response** và thử lại bằng **TCP 53**. Firewall hoặc network ACL chặn TCP 53, xử lý EDNS không đúng hoặc làm mất mảnh UDP có thể gây lỗi phân giải không ổn định.
+DNSSEC responses can be larger than unsigned DNS due to RRSIG, DNSKEY, and denial-of-existence proofs. When a UDP response cannot fit cleanly, DNS relies on **truncated responses** and retrying over **TCP 53**. Firewalls or ACLs blocking TCP 53, mishandled EDNS, or dropped UDP fragments can cause intermittent resolution failures.
 
-Do đó, bảo vệ DNS không đồng nghĩa “chỉ cho UDP 53”. Cần kiểm thử đường UDP và TCP, kích thước phản hồi, EDNS buffer và MTU trong phạm vi hạ tầng được quản lý.
+Therefore, securing DNS never means "allow UDP 53 only." Test both UDP and TCP paths, response sizes, EDNS buffer sizes, and MTU across managed infrastructure.
 
-## 13. DNSSEC không giải quyết những rủi ro nào?
+## 13. Which Risks Does DNSSEC Not Solve?
 
-| Rủi ro / nhu cầu | DNSSEC có giải quyết trực tiếp không? | Biện pháp bổ sung |
+| Risk / Requirement | Does DNSSEC Solve It Directly? | Complementary Controls |
 | --- | --- | --- |
-| Đầu độc bản ghi của zone đã ký khi validator hoạt động đúng | Có, bằng xác thực nguồn gốc và toàn vẹn trong giới hạn chuỗi tin cậy | Cập nhật resolver, bảo vệ trust anchor và vận hành khóa |
-| Nghe lén tên miền trong truy vấn DNS | **Không** | DoT/DoH hoặc kênh bảo mật, cùng chính sách quyền riêng tư |
-| Giả mạo phản hồi giữa stub và resolver không được tin cậy | Không tự đảm bảo toàn bộ đoạn này | Resolver đáng tin cậy, kênh bảo mật hoặc validation tại client |
-| DNS provider hoặc tài khoản registrar bị chiếm quyền | **Không** | MFA, least privilege, audit, khóa bảo vệ và quy trình thay đổi |
-| Chủ zone ký một bản ghi sai hoặc độc hại | **Không** | Quy trình kiểm soát thay đổi, asset inventory, kiểm tra dữ liệu |
-| Website dùng chứng thư TLS không hợp lệ | **Không** | Xác minh TLS và danh tính máy chủ |
-| DDoS vào authoritative DNS | **Không** | Anycast/capacity, DDoS protection, giám sát và dự phòng |
-| DNS tunneling và dữ liệu đi qua DNS hợp lệ | Không tự ngăn | DNS monitoring, egress policy, IDS/IPS và điều tra |
-| Tấn công lừa người dùng bằng tên miền khác đã được đăng ký | Không tự ngăn | Nhận diện tên miền, bảo vệ trình duyệt/email, giáo dục và cảnh báo |
-| Tên miền nội bộ chưa có chain of trust phù hợp | Không tự tạo trust anchor | Thiết kế trust anchor và DNSSEC nội bộ nếu có yêu cầu |
+| Cache poisoning of signed zones when validators work properly | Yes, via origin authentication and integrity within the trust chain | Patch resolvers, protect trust anchors and key operations |
+| Eavesdropping on queried domain names | **No** | DoT/DoH or secure channel, plus privacy policies |
+| Spoofing replies between stub and untrusted resolver | Does not automatically protect this whole segment | Trusted resolvers, encrypted channels, or client-side validation |
+| Compromised DNS provider or registrar account | **No** | MFA, least privilege, auditing, domain locks, and change control |
+| Zone owner signing an incorrect or malicious record | **No** | Change control, asset inventory, record validation |
+| Website presenting an invalid TLS certificate | **No** | TLS and server identity verification |
+| Volumetric DDoS against authoritative DNS | **No** | Anycast/capacity, DDoS mitigation, monitoring, and redundancy |
+| DNS tunneling and data exfiltration over valid DNS | Does not block by itself | DNS monitoring, egress policies, IDS/IPS, and investigation |
+| Phishing using a separate registered lookalike domain | Does not prevent by itself | Domain detection, browser/email protections, user awareness |
+| Internal domains lacking a suitable trust chain | Does not automatically create trust anchors | Design internal trust anchors and DNSSEC if required |
 
-**Một DNSSEC signature hợp lệ chứng minh dữ liệu thuộc vùng được ký theo cơ chế tin cậy; nó không phải chứng chỉ “nội dung an toàn”.** Đừng dùng DNSSEC làm lý do bỏ qua kiểm tra HTTPS, phân quyền API hoặc giám sát DNS.
+**A valid DNSSEC signature proves the data came from the signed zone under the trust model; it is not a "safe content" badge.** Never use DNSSEC as an excuse to skip HTTPS checks, API authorization, or DNS monitoring.
 
-## 14. Phối hợp DNSSEC với DoH, DoT, DANE và các lớp bảo vệ mạng
+## 14. Combining DNSSEC with DoH, DoT, DANE, and Network Defenses
 
-### 14.1. DNSSEC và DNS over HTTPS / DNS over TLS
+### 14.1. DNSSEC and DNS over HTTPS / DNS over TLS
 
-**DoH** và **DoT** bảo vệ truy vấn/responses giữa client và resolver ở mức kênh, nhằm giảm nguy cơ nghe lén hoặc sửa đổi trên đoạn đó. **DNSSEC** bảo vệ dữ liệu đã ký từ authoritative zone theo chuỗi tin cậy tới nơi validation. Một kiến trúc có thể dùng **cả DNSSEC validation tại resolver và DoH/DoT giữa client với resolver**.
+**DoH** and **DoT** protect queries/responses between client and resolver at the transport layer to curb eavesdropping or tampering on that segment. **DNSSEC** protects signed data from authoritative zones along the chain of trust to the validator. An architecture can deploy **both DNSSEC validation at the resolver and DoH/DoT between clients and the resolver**.
 
-Nếu resolver không xác thực DNSSEC, việc mã hóa kết nối tới resolver vẫn không tự chứng minh các bản ghi nhận được là đúng theo authoritative zone.
+If the resolver does not validate DNSSEC, encrypting the link to the resolver still does not verify that returned records are authentic per the authoritative zone.
 
-### 14.2. DANE và TLSA
+### 14.2. DANE and TLSA
 
-**DANE (DNS-based Authentication of Named Entities)** là họ cơ chế sử dụng DNSSEC để xác thực những liên kết liên quan TLS, thường thông qua bản ghi **TLSA** trong những dịch vụ hỗ trợ. Một số hệ thống email có thể dùng DANE theo thiết kế phù hợp.
+**DANE (DNS-based Authentication of Named Entities)** is a family of mechanisms using DNSSEC to authenticate TLS-related bindings, typically via **TLSA** records on supporting services. Some email systems use DANE when properly designed.
 
-DANE **không phải tên gọi khác của DNSSEC**. Nó cần DNSSEC hợp lệ để tin cậy vào dữ liệu TLSA và còn phụ thuộc cách giao thức/ứng dụng sử dụng. Không nên mặc định mọi trình duyệt web hiện đại đều xác minh TLS theo DANE.
+DANE **is not another name for DNSSEC**. It depends on valid DNSSEC to trust TLSA data and varies by protocol/application support. Do not assume modern web browsers verify TLS via DANE by default.
 
-### 14.3. Segmentation, firewall và VPN
+### 14.3. Segmentation, Firewalls, and VPNs
 
-DNS resolver nội bộ cần được đưa vào ma trận kết nối:
+Internal DNS resolvers must be explicitly modeled in connectivity matrices:
 
-- Client chỉ nên hỏi những resolver được phê duyệt theo chính sách, tránh tự ý cho mọi máy liên lạc với mọi DNS server.
-- Resolver cần đường ra phù hợp tới authoritative DNS qua UDP/TCP 53 hoặc đến forwarder được phê duyệt.
-- Giao diện quản trị DNS và quyền đổi DS/DNSKEY phải tách khỏi mạng khách và giới hạn theo người quản trị.
-- Nếu DNS lưu thông qua VPN, cần xác định nơi resolver thực thi validation và đường tới authoritative server.
+- Clients should query only policy-approved resolvers rather than allowing arbitrary hosts to talk to arbitrary DNS servers.
+- Resolvers need appropriate outbound access to authoritative DNS over UDP/TCP 53 or approved forwarders.
+- DNS admin interfaces and DS/DNSKEY update permissions must be isolated from guest networks and restricted to authorized admins.
+- When DNS traverses VPNs, define where validation executes and the path to authoritative servers.
 
-**Packet filtering không xác minh được DNSSEC signature**; nó điều khiển khả năng kết nối. Một rule cho phép UDP 53 không thay thế validation.
+**Packet filtering cannot verify DNSSEC signatures**; it controls reachability. A rule permitting UDP 53 does not replace validation.
 
-### 14.4. IDS/IPS và DNS logging
+### 14.4. IDS/IPS and DNS Logging
 
-IDS/IPS có thể phát hiện mẫu truy vấn DNS bất thường, lưu lượng không đúng chính sách hoặc dấu hiệu DNS tunneling trong phần dữ liệu quan sát được. Nhưng **việc một câu trả lời có chữ ký DNSSEC hợp lệ** không chứng minh nó không chứa tên miền độc hại hoặc không bị người dùng lợi dụng sai mục đích. Cần kết hợp DNS logs, threat intelligence có kiểm chứng và nhật ký ứng dụng.
+IDS/IPS can flag anomalous DNS query patterns, out-of-policy traffic, or signs of DNS tunneling in observable traffic. However, **a response carrying a valid DNSSEC signature** does not prove the domain is benign or not being abused. Combine DNS logs, vetted threat intelligence, and application telemetry.
 
-### 14.5. Cloud và mạng không dây
+### 14.5. Cloud and Wireless Networks
 
-Trong cloud, DNS resolver hoặc DNS zone có thể là managed service. Cần xác định nhà cung cấp hỗ trợ signing, validation, DS delegation, audit và rollover ở mức nào; đừng nhầm khả năng ký zone với khả năng validation của resolver.
+In the cloud, DNS resolvers or zones may be managed services. Clarify how far the provider supports signing, validation, DS delegation, auditing, and rollovers; never confuse zone-signing support with resolver validation.
 
-Với mạng Wi-Fi, khách kết nối có thể nhận resolver qua DHCP hoặc cấu hình tương đương. Nếu client tin một resolver không được quản lý và kết nối không được bảo vệ, DNSSEC ở authoritative zone chưa đủ để bảo đảm đoạn phản hồi tới client được tin cậy. Cần bảo vệ cấp phát cấu hình mạng, giới hạn DNS egress và chọn kênh resolver phù hợp.
+On Wi-Fi networks, connected clients may receive resolvers via DHCP or equivalent mechanisms. If a client trusts an unmanaged resolver over an unprotected link, DNSSEC at the authoritative zone alone is insufficient to guarantee trusted delivery to the client. Secure network provisioning, restrict DNS egress, and choose safe resolver channels.
 
-## 15. Kiến trúc triển khai và vận hành: ví dụ giả lập
+## 15. Deployment and Operations Architecture: Synthetic Example
 
-Một doanh nghiệp có dịch vụ web, email và VPN. Các thành phần:
+An enterprise operates web, email, and VPN services. Components:
 
-- Vùng DNS công khai **shop.example** được ký DNSSEC trong một lab có trust anchor/parent tương ứng.
-- Hai authoritative nameserver do DNS provider quản lý, cần đồng bộ RRset và chữ ký.
-- Recursive validating resolver dành cho ứng dụng nội bộ.
-- Edge firewall chỉ cho phép những luồng DNS cần thiết, bao gồm UDP và TCP 53 theo thiết kế.
-- SOC giám sát lỗi validation, SERVFAIL, DNSKEY/DS và các chỉ số availability.
+- Public DNS zone **shop.example** signed with DNSSEC in a lab with matching parent/trust anchor.
+- Two authoritative nameservers managed by a DNS provider, keeping RRsets and signatures synchronized.
+- Recursive validating resolver serving internal applications.
+- Edge firewall permitting only required DNS flows, including both UDP and TCP 53 as designed.
+- SOC monitoring validation errors, SERVFAIL, DNSKEY/DS, and availability metrics.
 
 ~~~mermaid
 flowchart TD
-    U["User / ứng dụng"] -->|"DNS qua kênh được quản lý"| V["Validating resolver"]
+    U["Users / applications"] -->|"DNS via managed channel"| V["Validating resolver"]
     V -->|"DNS UDP/TCP 53"| F{"Network policy"}
     F --> P["Parent DNS: DS"]
     F --> A["Authoritative DNS: DNSKEY, RRSIG, RRset"]
     P -. "Chain of trust" .-> V
-    A -. "Dữ liệu đã ký" .-> V
-    V -->|"Dữ liệu secure hoặc lỗi validation"| U
-    P -. "Thay đổi DS" .-> S["Registrar / DNS operations"]
-    A -. "Ký vùng / rollover" .-> S
+    A -. "Signed data" .-> V
+    V -->|"Secure data or validation error"| U
+    P -. "DS updates" .-> S["Registrar / DNS operations"]
+    A -. "Zone signing / rollover" .-> S
     V -. "SERVFAIL, validation, latency" .-> M["SOC / Monitoring"]
     A -. "RRSIG expiry, DNSKEY" .-> M
 ~~~
 
-### 15.1. Mẫu hồ sơ cấu hình/giám sát
+### 15.1. Sample Operations/Monitoring Profile
 
 ~~~yaml
 dnssecOperations:
@@ -476,102 +476,102 @@ dnssecOperations:
     limitDnsAndRegistrarAdminAccess: true
 ~~~
 
-YAML trên chỉ là **mô hình vận hành**, không phải cấu hình cho BIND, Unbound, PowerDNS, cloud DNS hay bất kỳ registrar nào. Với môi trường thật, phải đối chiếu tài liệu của sản phẩm và quy trình bảo mật của tổ chức.
+The YAML above is purely an **operational model**, not configuration for BIND, Unbound, PowerDNS, cloud DNS, or any registrar. For real environments, consult vendor documentation and organizational security standards.
 
-## 16. Kịch bản sự cố: người dùng nhận SERVFAIL sau khi đổi DNS provider
+## 16. Incident Scenario: Users Get SERVFAIL After Changing DNS Providers
 
-Giả sử một doanh nghiệp đang dùng DNSSEC ở Provider A, sau đó chuyển authoritative nameserver sang Provider B. Người dùng dùng validating resolver báo lỗi không vào được website; một số resolver không bật validation vẫn trả về A record.
+Suppose an organization used DNSSEC at Provider A and then switched authoritative nameservers to Provider B. Users on validating resolvers report they cannot reach the website, while some non-validating resolvers still return the A record.
 
-### 16.1. Những dữ kiện cần kiểm tra
+### 16.1. Facts to Check
 
-1. **Parent:** DS hiện tại có còn trỏ tới DNSKEY của A không?
-2. **Child:** Provider B đang công bố DNSKEY nào? Có RRSIG hợp lệ cho các RRset được yêu cầu không?
-3. **Resolver:** kết quả validation là bogus, insecure hay có timeout do mạng?
-4. **Thời gian:** những bản ghi cũ ở parent/child đã hết TTL chưa? RRSIG có còn hiệu lực theo đồng hồ validator không?
-5. **Đường mạng:** UDP/TCP 53 và khả năng truy cập tất cả authoritative nameserver có ổn định không?
-6. **Phạm vi:** lỗi xuất hiện ở mọi resolver hay chỉ một số resolver/cache hoặc tuyến?
+1. **Parent:** Does the current DS still point to Provider A's DNSKEY?
+2. **Child:** Which DNSKEYs does Provider B publish? Are valid RRSIGs present for the requested RRsets?
+3. **Resolver:** Is the validation outcome bogus, insecure, or a network timeout?
+4. **Timing:** Have older parent/child records aged out of caches? Are RRSIGs valid against validator clocks?
+5. **Network path:** Are UDP/TCP 53 and reachability to all authoritative nameservers healthy?
+6. **Scope:** Does the failure occur across all resolvers or only specific resolvers/caches/paths?
 
-### 16.2. Phân tích và quyết định
+### 16.2. Analysis and Decision
 
-Nếu parent DS khớp khóa A nhưng child chỉ có khóa B, chuỗi tin cậy bị đứt. Đây là **lỗi DNSSEC vận hành**, không tự chứng minh có tấn công vào DNS. Đội vận hành cần phục hồi chuỗi DS–DNSKEY–RRSIG hợp lệ theo kế hoạch và có thể cần phối hợp registrar/provider.
+If the parent DS matches Key A while the child publishes only Key B, the trust chain is broken. This is an **operational DNSSEC failure**, not automatic proof of an attack on DNS. Operations must restore a valid DS–DNSKEY–RRSIG chain per plan, potentially coordinating with the registrar and providers.
 
-Không nên “khắc phục nhanh” bằng cách vô hiệu validation cho tất cả client hoặc xóa DS khi chưa hiểu cache và đánh đổi bảo mật. Hành động khẩn cấp phải có người có thẩm quyền phê duyệt, đường rollback và xác minh từ các validating resolver sau thay đổi.
+Never "quick-fix" this by disabling validation for all clients or deleting DS without understanding caches and security trade-offs. Emergency changes require authorized approval, a rollback path, and verification from validating resolvers afterward.
 
-### 16.3. Xác nhận khôi phục
+### 16.3. Confirming Recovery
 
-Kiểm tra dữ liệu A/AAAA/MX quan trọng, NXDOMAIN/NODATA có chứng cứ hợp lệ, trạng thái secure tại resolver được tin cậy và tỷ lệ SERVFAIL giảm. Đồng thời kiểm tra website HTTPS, email hoặc VPN hoạt động vì **DNSSEC hợp lệ không tự xác minh toàn bộ dịch vụ nghiệp vụ đã phục hồi**.
+Verify critical A/AAAA/MX records, valid negative proofs for NXDOMAIN/NODATA, secure status on trusted resolvers, and declining SERVFAIL rates. Also verify HTTPS websites, email, or VPN operation, because **valid DNSSEC does not automatically verify that the entire business service has recovered**.
 
-## 17. Bài tập và câu hỏi tự kiểm tra
+## 17. Exercises and Self-Check Questions
 
-### Câu hỏi 1
+### Question 1
 
-DNSSEC bảo vệ tính bí mật của truy vấn DNS hay tính xác thực/toàn vẹn của dữ liệu DNS? Cần công nghệ gì để bảo vệ đường truyền client–resolver?
+Does DNSSEC protect DNS query confidentiality or DNS data authenticity/integrity? What technology protects the client–resolver transport path?
 
-**Gợi ý:** DNSSEC bảo vệ xác thực nguồn và toàn vẹn dữ liệu đã ký; dùng DoT/DoH hoặc kênh bảo mật phù hợp để bảo vệ truy vấn/responses trên đoạn client–resolver.
+**Hint:** DNSSEC protects origin authentication and integrity of signed data; use DoT/DoH or another suitable secure channel to protect queries/responses on the client–resolver segment.
 
-### Câu hỏi 2
+### Question 2
 
-Tại sao ký zone và xuất hiện DNSKEY/RRSIG chưa đủ để kết luận zone đã được bảo vệ theo chuỗi tin cậy của DNS root công khai?
+Why are signing a zone and seeing DNSKEY/RRSIG insufficient to conclude a zone is protected along the public DNS root chain of trust?
 
-**Gợi ý:** cần liên kết hợp lệ từ parent thông qua DS và cấu hình trust anchor phía validator.
+**Hint:** A valid link from the parent via DS and properly configured trust anchors on the validator are also required.
 
-### Câu hỏi 3
+### Question 3
 
-DS đặt tại child zone hay parent zone? Điều gì xảy ra nếu parent DS còn trỏ tới khóa đã bị xóa ở child?
+Does DS live in the child zone or the parent zone? What happens if a parent DS still points to a key removed from the child?
 
-**Gợi ý:** DS nằm ở parent; mismatch có thể làm validating resolver đánh giá zone là bogus và trả lỗi phân giải.
+**Hint:** DS lives at the parent; a mismatch can cause validating resolvers to mark the zone bogus and return resolution errors.
 
-### Câu hỏi 4
+### Question 4
 
-Trong một vùng ký DNSSEC, làm sao resolver xác minh câu trả lời rằng tên hoặc RRset không tồn tại?
+In a DNSSEC-signed zone, how does a resolver verify an answer stating a name or RRset does not exist?
 
-**Gợi ý:** dùng chứng cứ phủ định có chữ ký qua NSEC/NSEC3, theo giao thức và trạng thái zone.
+**Hint:** Using signed proof of non-existence via NSEC/NSEC3, per protocol and zone configuration.
 
-### Câu hỏi 5
+### Question 5
 
-Khác biệt giữa **insecure delegation** và **bogus validation** là gì?
+What is the difference between **insecure delegation** and **bogus validation**?
 
-**Gợi ý:** insecure có thể là sự thiếu DS được chấp nhận hợp lệ; bogus là dữ liệu lẽ ra phải xác thực nhưng không vượt qua kiểm tra.
+**Hint:** Insecure can mean an expected, validly confirmed absence of DS; bogus means data expected to validate failed verification.
 
-### Câu hỏi 6
+### Question 6
 
-Tại sao dig +dnssec không tự chứng minh dữ liệu đã được xác minh? Bit AD có giới hạn gì?
+Why does `dig +dnssec` not prove data was verified? What are the limitations of the AD bit?
 
-**Gợi ý:** yêu cầu DO bit không tự thực hiện xác minh; AD là dấu hiệu do resolver đặt và chỉ đáng tin theo quan hệ tin cậy/kênh trả lời.
+**Hint:** Requesting the DO bit does not perform validation; AD is a flag set by the resolver and is only as trustworthy as the resolver and response channel.
 
-### Câu hỏi 7
+### Question 7
 
-Vì sao DNSSEC làm tăng nhu cầu kiểm thử DNS TCP 53 cũng như UDP 53?
+Why does DNSSEC increase the importance of testing DNS TCP 53 as well as UDP 53?
 
-**Gợi ý:** chữ ký và DNSKEY làm phản hồi lớn hơn; có thể cần fallback sang TCP khi UDP bị cắt ngắn hoặc không phù hợp kích thước đường truyền.
+**Hint:** Signatures and DNSKEYs enlarge responses; fallback to TCP may be required when UDP answers truncate or exceed path limits.
 
-### Câu hỏi 8
+### Question 8
 
-Một bản ghi A sai được người quản trị công bố rồi ký hợp lệ có vượt qua validation không? Điều này cho thấy giới hạn gì?
+If an administrator publishes an incorrect A record and signs it validly, will it pass validation? What limitation does this illustrate?
 
-**Gợi ý:** có thể vẫn hợp lệ về mặt DNSSEC; công nghệ không đánh giá địa chỉ có đúng nghiệp vụ hay không.
+**Hint:** It can still validate cleanly under DNSSEC; the protocol does not evaluate whether an address is operationally right or safe.
 
-### Bài tập thực hành trên giấy
+### Paper Design Exercise
 
-Thiết kế kế hoạch kích hoạt DNSSEC cho zone thuộc quyền quản lý của bạn (hoặc zone giả lập trong lab). Bài làm phải có:
+Design a DNSSEC activation plan for a zone you manage (or a simulated lab zone). Your plan must include:
 
-1. Danh mục authoritative DNS, recursive validating resolver, registrar và chủ sở hữu.
-2. Sơ đồ **root/parent → DS → DNSKEY/RRSIG ở child → RRset**.
-3. Kế hoạch công bố DS, TTL/cache và cách xác nhận chuỗi trước/sau chuyển đổi.
-4. Các phép kiểm thử positive response và negative response, trạng thái secure/insecure/bogus.
-5. Danh sách log/counter theo dõi RRSIG expiry, DS mismatch, SERVFAIL, UDP/TCP 53.
-6. Phương án khôi phục nếu khóa hết hạn hoặc di chuyển provider làm đứt chuỗi.
-7. Những kiểm soát còn cần ngoài DNSSEC: TLS, DoH/DoT, MFA, firewall, VPN, IDS/IPS và quản lý thay đổi.
+1. Inventory of authoritative DNS, recursive validating resolvers, registrar, and owners.
+2. Diagram of **root/parent → DS → child DNSKEY/RRSIG → RRset**.
+3. DS publication plan, TTL/cache timeline, and pre/post-change chain verification.
+4. Positive and negative test cases covering secure/insecure/bogus states.
+5. Logs/counters tracking RRSIG expiry, DS mismatches, SERVFAIL, and UDP/TCP 53.
+6. Recovery procedure if keys expire or a provider migration breaks the chain.
+7. Required complementary controls beyond DNSSEC: TLS, DoH/DoT, MFA, firewalls, VPN, IDS/IPS, and change management.
 
-Một kế hoạch đạt yêu cầu khi **bảo vệ được chuỗi tin cậy mà vẫn duy trì tính sẵn sàng của phân giải DNS**, có phân công chủ sở hữu và bằng chứng kiểm thử.
+A plan is complete when it **preserves the chain of trust while maintaining DNS resolution availability**, with assigned owners and test evidence.
 
-## 18. Những điều cần ghi nhớ
+## 18. Key Takeaways
 
-- **DNSSEC xác thực nguồn gốc và tính toàn vẹn của dữ liệu DNS đã ký**, không mã hóa truy vấn và không tự chứng minh website/IP an toàn.
-- **DNSKEY là khóa công khai, RRSIG là chữ ký RRset, DS ở parent tạo liên kết tin cậy**, còn NSEC/NSEC3 chứng minh sự không tồn tại của tên/loại bản ghi.
-- **Chuỗi tin cậy và validating resolver là điều kiện quyết định.** Một zone có DNSKEY/RRSIG chưa chắc đã được xác thực từ trust anchor công khai.
-- **Secure, insecure, bogus và indeterminate có ý nghĩa khác nhau**; SERVFAIL có thể do DNSSEC lỗi nhưng cũng có thể do sự cố DNS khác.
-- **DO không đồng nghĩa validation; AD cần quan hệ tin cậy với resolver; CD chỉ phục vụ những mục đích như chẩn đoán.**
-- **Key rollover và thay DNS provider đòi hỏi phối hợp DS, DNSKEY, RRSIG, TTL và cache** để tránh biến zone hợp lệ thành bogus.
-- **Phải giám sát chữ ký hết hạn, DS mismatch, thời gian, phản hồi UDP/TCP và khả năng phục vụ của authoritative/resolver.**
-- **DNSSEC là một lớp trong phòng vệ mạng nhiều tầng**, cần phối hợp TLS, DoH/DoT, IAM/MFA, firewall, IDS/IPS, giám sát và kiểm soát thay đổi.
+- **DNSSEC authenticates origin and integrity of signed DNS data**, without encrypting queries or proving a website/IP is safe.
+- **DNSKEY is the public key, RRSIG is the RRset signature, and DS at the parent establishes the trust link**, while NSEC/NSEC3 prove non-existence of names/types.
+- **The chain of trust and a validating resolver are decisive.** A zone publishing DNSKEY/RRSIG is not necessarily validated from the public trust anchor.
+- **Secure, insecure, bogus, and indeterminate have distinct meanings**; SERVFAIL can stem from DNSSEC errors or from other DNS failures.
+- **DO does not equal validation; AD requires trusting the resolver; CD is for diagnostics.**
+- **Key rollovers and DNS provider migrations require coordinating DS, DNSKEY, RRSIG, TTL, and caching** to avoid turning a valid zone bogus.
+- **Monitor signature expiration, DS mismatches, system clocks, UDP/TCP responses, and authoritative/resolver availability.**
+- **DNSSEC is one layer in defense-in-depth**, working alongside TLS, DoH/DoT, IAM/MFA, firewalls, IDS/IPS, monitoring, and change control.

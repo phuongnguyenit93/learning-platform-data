@@ -1,99 +1,99 @@
-# Rate limit user feedback: Phản hồi khi người dùng bị giới hạn tần suất khôi phục
+# Rate limit user feedback
 
-Rate limiting trong khôi phục tài khoản có thể chặn gửi yêu cầu, gửi lại mã, thử OTP hoặc gọi một bước xác minh quá nhiều lần. Người dùng bị giới hạn có thể đang mất mật khẩu, điện thoại, MFA hoặc passkey và không biết phải làm gì tiếp theo.
+Rate limiting in account recovery can block submitting requests, resending codes, trying OTPs, or calling a verification step too many times. A rate-limited user may have lost their password, phone, MFA, or passkey and not know what to do next.
 
-Phản hồi tốt cần giúp họ hiểu **thao tác nào đang tạm dừng, khi nào có thể thử lại và còn lựa chọn an toàn nào**. Đồng thời, phản hồi không được tiết lộ sự tồn tại của tài khoản, nội dung chính sách chống lạm dụng hoặc bí mật xác thực.
+Good feedback should help them understand **which action is paused, when they can try again, and what safe options remain**. At the same time, feedback must not disclose account existence, anti-abuse policy internals, or authentication secrets.
 
-Bài học tập trung vào hợp đồng phản hồi giữa backend, frontend và người dùng. Các mã ứng dụng, trường JSON, thời gian chờ và mẫu câu dưới đây là ví dụ thiết kế; không phải cấu hình bắt buộc cho mọi dịch vụ.
+This lesson focuses on the response contract between backend, frontend, and user. The application codes, JSON fields, wait durations, and sample copy below are design examples, not mandatory configurations for every service.
 
-## 1. Giới hạn tần suất không đồng nghĩa tài khoản bị khóa
+## 1. Rate limiting does not mean the account is locked
 
-Cần phân biệt các trạng thái có thể trông giống nhau trên giao diện:
+Distinguish states that may look similar in the UI:
 
-| Tình trạng | Ý nghĩa | Người dùng cần biết |
+| Condition | Meaning | What the user needs to know |
 | --- | --- | --- |
-| Giới hạn tạo yêu cầu | Chưa được gửi thêm một yêu cầu khôi phục | Cần chờ trước khi thử lại thao tác này |
-| Giới hạn gửi lại mã | Chưa được gửi thêm thông báo hoặc mã | Không nhất thiết phải dừng nhập mã hiện có |
-| Giới hạn thử mã tạm thời | Bước xác minh đang tạm dừng | Khi nào có thể thử lại, nếu biết |
-| Challenge hết lượt hoặc bị hủy | Challenge hiện tại không còn dùng được | Chờ đơn thuần có thể không khôi phục challenge |
-| Flow hết hạn | Hành trình khôi phục hiện tại đã hết hiệu lực | Cần quay lại điểm bắt đầu phù hợp |
-| Lỗi dịch vụ tạm thời | Hệ thống chưa thể xử lý | Đây không phải lời kết luận rằng người dùng đã gửi quá nhiều |
-| Tài khoản bị hạn chế vì sự cố bảo mật | Có một quyết định bảo mật riêng | Cần đi theo quy trình được phép thay vì chỉ đợi bộ đếm |
+| Request creation limit | Cannot submit another recovery request yet | Need to wait before retrying this action |
+| Code resend limit | Cannot send another notification or code yet | Does not necessarily stop entering an existing code |
+| Temporary code-attempt limit | Verification step is paused | When they can try again, if known |
+| Challenge exhausted or canceled | Current challenge can no longer be used | Simply waiting may not restore the challenge |
+| Flow expired | Current recovery journey is no longer valid | Need to return to an appropriate starting point |
+| Temporary service error | System could not process the request | This does not mean the user sent too many requests |
+| Account restricted due to security incident | A separate security decision is in effect | Must follow an authorized process rather than merely waiting on a counter |
 
-Nếu backend chỉ chặn nút “Gửi lại mã”, không nên hiển thị “Tài khoản của bạn đã bị khóa”. Câu đó làm người dùng hiểu sai phạm vi tác động và có thể tìm đến hỗ trợ giả mạo vì tưởng không còn đường khôi phục.
+If the backend only blocks the "Resend code" button, do not display "Your account has been locked." That phrasing misleads users about the scope of impact and may push them toward fake support scams thinking no recovery path remains.
 
-Cũng không nên khẳng định “Bạn đã nhập sai quá nhiều lần” nếu request bị chặn trước khi hệ thống kiểm tra mã. Phản hồi cần phản ánh điều hệ thống thực sự biết.
+Likewise, do not state "You entered the wrong code too many times" if the request was blocked before the system checked the code. Feedback must reflect what the system actually knows.
 
-## 2. Một thông báo hữu ích có bốn thành phần
+## 2. A helpful message has four parts
 
-Một mẫu thông báo nên trả lời:
+A message template should answer:
 
-1. **Trạng thái hiện tại:** chưa thể thực hiện thao tác.
-2. **Phạm vi:** gửi yêu cầu, gửi lại mã hay thử xác minh.
-3. **Thời gian:** khoảng chờ trước lần thử tiếp theo, nếu có thông tin đáng tin cậy.
-4. **Bước tiếp theo:** chờ, dùng bước hiện tại còn hợp lệ hoặc tìm hỗ trợ chính thức.
+1. **Current status:** the action cannot be performed right now.
+2. **Scope:** submitting a request, resending a code, or attempting verification.
+3. **Timing:** wait interval before the next attempt, if reliable information is available.
+4. **Next step:** wait, use a still-valid current step, or seek official support.
 
-Ví dụ cho thao tác gửi lại mã:
+Example for resending a code:
 
-> Hiện chưa thể gửi thêm mã. Bạn có thể thử gửi lại sau ít nhất 60 giây. Nếu mã hiện có vẫn còn hiệu lực, bạn có thể tiếp tục nhập mã đó.
+> Unable to send another code right now. You can try resending after at least 60 seconds. If your current code is still valid, you can continue entering it.
 
-Chỉ dùng câu cuối nếu hệ thống thực sự cho phép tiếp tục xác minh và giao diện có quyền hiển thị trạng thái tương ứng. Giới hạn gửi thông báo và giới hạn thử mã là hai chính sách riêng.
+Include the final sentence only if the system genuinely allows verification to proceed and the UI is authorized to display that state. Notification-sending limits and code-attempt limits are separate policies.
 
-Ví dụ khi chưa có thời điểm thử lại đáng tin cậy:
+Example when no reliable retry time is available:
 
-> Hiện chưa thể xử lý thêm lần xác minh này. Vui lòng thử lại sau hoặc mở mục Trợ giúp khôi phục từ ứng dụng hay website chính thức.
+> Unable to process another verification attempt right now. Please try again later or open Recovery Help from the official app or website.
 
-Không hiển thị một đồng hồ 60 giây chỉ vì sản phẩm cần có bộ đếm. Một thời gian bịa ra khiến người dùng tiếp tục bị chặn ngay khi đồng hồ về 0.
+Do not display a 60-second timer merely because the product design asks for a countdown. A fabricated duration causes users to keep getting blocked as soon as the timer hits zero.
 
-### Dùng giọng điệu trung tính
+### Use a neutral tone
 
-Có thể nhiều người cùng dùng một mạng hoặc một nguồn đang bị hạn chế. Câu “Bạn đang tấn công hệ thống” hoặc “Bạn đã vi phạm chính sách” không phù hợp chỉ từ một quyết định rate limit.
+Many people may share a network or source currently being throttled. Phrases like "You are attacking the system" or "You violated policy" are inappropriate based solely on a rate-limit decision.
 
-Nên nói về khả năng thực hiện hành động: “Chưa thể gửi thêm yêu cầu”. Giữ giải thích dài hơn trong mục có thể mở rộng, thay vì bắt người dùng đọc toàn bộ cơ chế chống lạm dụng.
+Speak in terms of action availability: "Unable to send additional requests right now." Keep longer explanations inside an expandable section instead of forcing users to read the entire anti-abuse mechanism.
 
-## 3. Không biến phản hồi thành công cụ dò tài khoản
+## 3. Do not turn feedback into an account enumeration tool
 
-Một thiết kế có thể dùng cùng câu “Vui lòng thử lại sau” nhưng vẫn để lộ thông tin qua HTTP status, header hoặc thời gian xử lý.
+A design can use the exact same text "Please try again later" and still leak information via HTTP status, headers, or processing time.
 
-Ví dụ có vấn đề:
+Problematic example:
 
 ~~~text
-Email tồn tại, đã đạt giới hạn theo tài khoản:
+Email exists, per-account limit reached:
   429 + Retry-After: 600
 
-Email không tồn tại:
-  202, không có Retry-After
+Email does not exist:
+  202, no Retry-After
 ~~~
 
-Người gửi không cần đọc câu thông báo để phân biệt hai trường hợp.
+The sender does not need to read the message text to tell the two cases apart.
 
-OWASP khuyến nghị phản hồi yêu cầu đặt lại mật khẩu nhất quán cho tài khoản tồn tại và không tồn tại, đồng thời tránh chênh lệch thời gian xử lý làm lộ thông tin. [OWASP Forgot Password: Yêu cầu đặt lại mật khẩu](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP recommends consistent password-reset request responses for existing and non-existent accounts, while avoiding processing-time discrepancies that leak information. [OWASP Forgot Password: Password Reset Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-### Tách giới hạn công khai và giới hạn nội bộ theo đích
+### Separate public limits from internal per-target limits
 
-Một lựa chọn thiết kế là phân biệt:
+One design option distinguishes:
 
-- **Giới hạn theo nguồn hoặc thao tác công khai:** áp dụng mà không phụ thuộc tài khoản đích có tồn tại hay không. Có thể trả phản hồi giới hạn thống nhất.
-- **Giới hạn nội bộ theo tài khoản hoặc kênh nhận:** có thể ngăn phát thêm thông báo, nhưng không làm phản hồi công khai đổi theo sự tồn tại hoặc hoạt động của tài khoản.
-- **Trạng thái trong ngữ cảnh khôi phục đã được cho phép:** có thể cung cấp thông tin phù hợp với quyền xem trạng thái mà người dùng đã chứng minh.
+- **Source or public-action limits:** applied regardless of whether the target account exists. Can return a unified limit response.
+- **Internal per-account or per-channel limits:** can suppress sending additional notifications without changing the public response based on account existence or activity.
+- **State inside an authorized recovery context:** can provide details matching the state-viewing permissions the user has proven.
 
-Ví dụ, endpoint tiếp nhận công khai có thể trả `202` với cùng thông báo có điều kiện dù hệ thống quyết định không gửi thêm email cho một đích đang bị hạn chế. Đây là xác nhận tiếp nhận để xử lý, không phải xác nhận đã gửi hoặc đã giao thông báo.
+For instance, a public intake endpoint can return `202` with the same conditional notice even when the system decides not to send more emails to a throttled destination. This acknowledges intake for processing, not that a notification was sent or delivered.
 
-Mẫu câu:
+Sample phrasing:
 
-> Nếu thông tin phù hợp và yêu cầu đủ điều kiện, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký.
+> If the details match and the request is eligible, recovery instructions will be sent through your registered channel.
 
-Không hiển thị “Email đã được gửi thành công” nếu dịch vụ chỉ mới tiếp nhận yêu cầu hoặc đã chủ động không gửi thêm.
+Do not display "Email sent successfully" if the service only accepted the request or intentionally suppressed sending another message.
 
-Nếu giới hạn theo nguồn bị vượt, `429` cần được áp dụng nhất quán cho các đích theo cùng chính sách công khai. Không dùng nó như nhãn để phân biệt tài khoản có thật.
+When a source limit is exceeded, `429` must be applied consistently across targets under the same public policy. Never use it as a signal distinguishing real accounts.
 
-Có `flowId` hoặc cookie do trình duyệt nhận được chưa tự chứng minh quyền biết tài khoản đích tồn tại. Quyết định tiết lộ chi tiết phải dựa trên quyền của ngữ cảnh đó, không chỉ trên việc đã chuyển sang trang thứ hai.
+Possessing a `flowId` or a browser cookie does not prove permission to know that the target account exists. Decisions to disclose details must rest on the authority of that context, not merely on having advanced to a second page.
 
-## 4. Hợp đồng HTTP cho phản hồi giới hạn
+## 4. HTTP contract for rate-limit responses
 
-HTTP `429 Too Many Requests` mô tả tình trạng có quá nhiều request trong một khoảng thời gian. RFC 6585 khuyến nghị nội dung phản hồi giải thích tình trạng và cho phép gửi `Retry-After`. [RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+HTTP `429 Too Many Requests` describes sending too many requests within a given amount of time. RFC 6585 recommends response content explaining the condition and permits sending `Retry-After`. [RFC 6585, section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Ví dụ cho một giới hạn công khai không phụ thuộc sự tồn tại của tài khoản:
+Example for a public limit independent of account existence:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -103,84 +103,84 @@ Retry-After: 60
 
 {
   "code": "RECOVERY_REQUEST_THROTTLED",
-  "message": "Hiện chưa thể gửi thêm yêu cầu. Vui lòng chờ trước khi thử lại.",
+  "message": "Unable to submit more requests right now. Please wait before trying again.",
   "action": "REQUEST_RECOVERY",
   "retryAfterSeconds": 60,
   "correlationId": "req-example-007"
 }
 ~~~
 
-Trong hợp đồng minh họa:
+In this illustrative contract:
 
-- `code` là mã ổn định để client xử lý.
-- `message` là nội dung hiển thị đã được kiểm soát.
-- `action` xác định đúng thao tác đang bị hạn chế.
-- `retryAfterSeconds` dùng cùng quyết định với header, không tính lại độc lập theo một chính sách khác.
-- `correlationId` hỗ trợ tra cứu; nó không có quyền xác thực.
+- `code` is a stable code for client handling.
+- `message` is controlled display copy.
+- `action` identifies the exact throttled operation.
+- `retryAfterSeconds` comes from the same decision as the header, not recalculated independently under another policy.
+- `correlationId` aids lookup; it grants no authentication authority.
 
-Không trả `accountExists`, khóa bộ đếm nội bộ, đầy đủ địa chỉ nhận, số lượt sai của người khác hoặc lý do chi tiết của bộ phát hiện lạm dụng.
+Never return `accountExists`, internal counter keys, full recipient addresses, someone else's failure count, or detailed abuse-detector reasons.
 
-`Cache-Control: no-store` được đặt rõ trong ví dụ để hạn chế lưu lại phản hồi nhạy cảm. Cấu hình gateway và cache phải phù hợp với hợp đồng recovery, tránh dùng một trang chặn của người này cho người khác.
+`Cache-Control: no-store` is set explicitly in the example to curb storing sensitive responses. Gateway and cache configurations must align with the recovery contract to avoid serving one user's block page to another.
 
-### Khi không nên dùng 429
+### When not to use 429
 
-Nếu hệ thống lỗi hoặc quá tải tạm thời, `503 Service Unavailable` có thể phù hợp hơn với bản chất sự cố. Không đổi mọi lỗi backend thành `429` rồi đổ nguyên nhân cho người dùng.
+If the system is failing or temporarily overloaded, `503 Service Unavailable` may better match the nature of the incident. Do not turn every backend error into `429` and blame the user.
 
-Nếu một challenge đã kết thúc và sẽ không được mở lại sau thời gian chờ, phản hồi cần mô tả trạng thái bước xác minh theo hợp đồng ứng dụng. Không gắn `Retry-After: 60` để ngụ ý challenge sẽ hồi sinh.
+If a challenge has terminated and will not reopen after waiting, the response should describe the verification step's status per the application contract. Do not attach `Retry-After: 60` implying the challenge will revive.
 
-Các trạng thái khác nhau có thể dùng mẫu giao diện tương tự, nhưng mã ứng dụng và bước tiếp theo phải đúng.
+Different states can use similar UI layouts, provided the application codes and next steps are accurate.
 
-## 5. Diễn giải Retry-After chính xác
+## 5. Interpreting Retry-After accurately
 
-`Retry-After` có thể chứa số giây chờ không âm hoặc một HTTP-date. RFC 9110 định nghĩa đây là thời gian client nên chờ trước request tiếp theo; nó cũng mô tả cách dùng header với phản hồi `503`. [RFC 9110, mục 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+`Retry-After` can contain a non-negative number of wait seconds or an HTTP-date. RFC 9110 defines this as how long the client should wait before making a follow-up request; it also describes using the header with `503` responses. [RFC 9110, section 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
 
-Ví dụ:
+Example:
 
 ~~~http
 Retry-After: 60
 ~~~
 
-Giá trị này là 60 giây, không phải 60 mili giây. Với dạng số giây, client tính khoảng chờ từ lúc nhận phản hồi.
+This value means 60 seconds, not 60 milliseconds. With integer seconds, the client counts the wait period from when it receives the response.
 
-Có ba điểm quan trọng cho nội dung hiển thị:
+Three key points for displayed copy:
 
-1. Thời gian chờ không phải thời hạn OTP.
-2. Hết thời gian chờ không bảo đảm request tiếp theo sẽ được chấp nhận.
-3. Thời gian chờ không kéo dài flow, token hoặc challenge đã được phát hành.
+1. Wait duration is not the OTP expiration time.
+2. Waiting out the timer does not guarantee the next request will be accepted.
+3. Wait duration does not extend an already-issued flow, token, or challenge.
 
-Vì vậy, nên dùng “Có thể thử lại sau…” thay vì “Tài khoản chắc chắn được mở khóa sau…”.
+Therefore, use "You can try again after…" rather than "Your account is guaranteed to unlock after…".
 
-Nếu đồng thời có nhiều giới hạn đang có hiệu lực và có thể tính thời điểm thử lại, máy chủ cần đưa ra khoảng chờ phù hợp với các giới hạn đang chặn thao tác đó. Không chọn thời điểm ngắn nhất rồi hiển thị như đã hết mọi hạn chế.
+If multiple limits are active simultaneously and a retry time can be calculated, the server must report a wait period matching all limits blocking that action. Do not pick the shortest timer and present it as though all restrictions have cleared.
 
-Khi vẫn có điều kiện rủi ro không xác định được thời gian kết thúc, không hứa một thời điểm chính xác. Có thể cung cấp hướng dẫn chờ hoặc đường hỗ trợ thay vì một giá trị đếm ngược gây hiểu nhầm.
+When risk conditions remain without a determinable end time, do not promise an exact timestamp. Provide wait guidance or support channels instead of a misleading countdown.
 
-## 6. Bộ đếm trên giao diện là hướng dẫn, không phải quyền truy cập
+## 6. UI timers are guidance, not access authorization
 
-Frontend có thể mô hình hóa trạng thái:
+The frontend can model state transitions:
 
 ~~~text
 READY
   |
-  | người dùng chọn gửi
+  | user chooses submit
   v
 SUBMITTING
   |                         |
-  | phản hồi giới hạn       | tiếp nhận yêu cầu
+  | rate-limit response     | request admitted
   v                         v
 WAITING                  ACCEPTED
   |
-  | hết khoảng chờ cục bộ
+  | local wait expires
   v
 READY_TO_RETRY
 ~~~
 
-`READY_TO_RETRY` chỉ nói giao diện cho phép thử lại. Backend vẫn phải kiểm tra giới hạn và trạng thái khôi phục trên mỗi request.
+`READY_TO_RETRY` only means the UI allows retrying. The backend must still check limits and recovery state on every request.
 
-Không mở quyền xác minh chỉ vì trình duyệt đã đếm đủ giây. Đổi giờ máy, tải lại trang hoặc gọi API trực tiếp không được vô hiệu hóa quyết định phía máy chủ.
+Never grant verification authority simply because the browser finished counting seconds. Changing the system clock, reloading the page, or calling the API directly must not override server-side decisions.
 
-### Tính thời gian mà không tạo kỳ vọng sai
+### Calculating time without creating false expectations
 
-Với khoảng chờ dạng số giây:
+For a wait period in seconds:
 
 ~~~text
 receivedAt = monotonicNow()
@@ -194,163 +194,163 @@ remainingMs = max(
 displaySeconds = ceil(remainingMs / 1000)
 ~~~
 
-Đây là phác thảo cho khoảng chờ trong một phiên giao diện; cần xử lý giá trị không hợp lệ và tràn số trong triển khai.
+This is a sketch for a wait interval within a UI session; implementations must handle invalid values and integer overflows.
 
-Dùng nguồn thời gian đơn điệu giúp hạn chế ảnh hưởng của việc đổi giờ hệ thống trong cùng phiên. Không coi một mốc thời gian đơn điệu lưu lại là có thể dùng nguyên vẹn sau khi tải lại trang hoặc chuyển tiến trình.
+Using a monotonic clock reduces the impact of system-clock changes during the same session. Do not treat a saved monotonic timestamp as directly reusable across page reloads or process switches.
 
-Với HTTP-date, client phải xử lý ngày giờ đúng và cân nhắc độ lệch đồng hồ, có thể dựa thêm vào thời gian máy chủ theo hợp đồng. Không dùng thời gian cục bộ thiếu tin cậy để bảo đảm rằng hạn chế đã hết.
+With HTTP-date, the client must parse date-times properly and account for clock skew, optionally referencing server time per contract. Never rely on untrusted local time to guarantee that a restriction has expired.
 
-Khi ứng dụng được mở lại hoặc trở về từ trạng thái nền, đồng hồ hiển thị cần được tính lại phù hợp. Có thể đối chiếu trạng thái qua cơ chế được phép, nhưng không thăm dò liên tục chỉ để cập nhật từng giây.
+When the app is reopened or returns from background, displayed timers should recalculate appropriately. Status can be refreshed via authorized mechanisms, without polling every second just to update the display.
 
-### Chỉ hạn chế đúng hành động
+### Restrict only the affected action
 
-Nếu đang chờ gửi lại mã, ô nhập mã có thể vẫn dùng được theo chính sách hiện hành. Nếu bước xác minh bị giới hạn, không để nút gửi OTP liên tục hoạt động như một lối thoát không được thiết kế.
+While waiting to resend a code, the code-entry field may still remain usable under current policy. If verification is rate-limited, do not leave the send-OTP button continuously active as an unintended escape hatch.
 
-Không xóa toàn bộ dữ liệu biểu mẫu hoặc bắt người dùng lập lại hồ sơ chỉ vì một lần gặp `429`. Với bí mật như mật khẩu hay OTP, việc giữ dữ liệu trong bộ nhớ giao diện cần theo chính sách bảo vệ dữ liệu; không đưa chúng vào lưu trữ lâu dài chỉ để tiện tiếp tục.
+Do not clear the entire form or force users to restart their case over a single `429`. For secrets such as passwords or OTPs, retaining values in UI memory must follow data-protection policies; never write them to persistent storage merely for convenience.
 
-## 7. Không để cơ chế retry làm tăng lạm dụng
+## 7. Do not let retry mechanisms amplify abuse
 
-Một client tự gửi lại request mỗi giây trong khi hiển thị “Vui lòng chờ” làm hệ thống chịu thêm tải và có thể kéo dài tình trạng bị hạn chế.
+A client automatically resending requests every second while showing "Please wait" adds load to the system and can prolong the throttled state.
 
-Với thao tác có tác dụng phụ như gửi email, SMS hoặc tạo hồ sơ khôi phục, lựa chọn mặc định hợp lý thường là chờ người dùng chủ động thử lại. Không tự động gửi một mã mới ngay khi bộ đếm về 0 nếu người dùng chưa yêu cầu.
+For side-effecting operations such as sending emails, SMS, or creating recovery cases, the sensible default is usually waiting for explicit user retry. Do not automatically dispatch a new code the instant the timer hits zero without user action.
 
-Nếu có retry tự động được thiết kế rõ, có thể dùng nguyên tắc:
+If automatic retries are explicitly designed, a principle like the following can be used:
 
 ~~~text
 waitMs = max(serverSuggestedDelayMs, localBackoffMs)
          + nonNegativeJitterMs
 ~~~
 
-Cách này không cố tình gửi sớm hơn khoảng chờ hợp lệ của máy chủ. Client cần giới hạn số lần retry và tổng thời gian, đồng thời hủy tác vụ khi người dùng rời hành trình.
+This avoids intentionally sending earlier than the server's valid wait period. Clients must cap retry counts and total duration, and cancel tasks when the user leaves the flow.
 
-Nếu máy chủ yêu cầu chờ lâu hơn giới hạn mà client hỗ trợ tự động, dừng tự retry và hiển thị hướng dẫn. Không cắt ngắn khoảng chờ để tiếp tục gửi sớm.
+If the server requests a wait longer than the client supports for automatic retries, stop auto-retrying and display guidance. Never shorten the wait interval to send early.
 
-### Timeout khác với bị từ chối rõ ràng
+### Timeouts differ from explicit rejections
 
-Khi nhận phản hồi giới hạn trước tác vụ, client xử lý theo hợp đồng rằng lần thử chưa được thực hiện. Khi mất kết nối hoặc timeout, client có thể chưa biết tác vụ đã xảy ra hay chưa.
+When receiving a rate-limit response before execution, the client operates under the contract that the attempt was not performed. On connection loss or timeout, the client may not know whether the operation occurred.
 
-Không hiển thị “Chưa gửi mã” chỉ từ việc không nhận được phản hồi. Không tạo yêu cầu mới ngay lập tức để bù cho một kết quả chưa rõ.
+Do not display "Code not sent" solely from a missing response. Do not immediately fire a new request to compensate for an uncertain outcome.
 
-Một dịch vụ có thể cung cấp idempotency hoặc trạng thái thao tác gắn với đúng ngữ cảnh khôi phục để xử lý trường hợp này. Việc lấy lại kết quả không được cấp quyền cho người chỉ biết mã tra cứu hoặc làm lộ sự tồn tại của tài khoản.
+A service may provide idempotency or operation status bound to the exact recovery context to handle this case. Retrieving outcomes must not grant access to someone holding only a lookup code or expose account existence.
 
-## 8. Phản hồi khi flow hoặc mã hết hạn trong lúc chờ
+## 8. Feedback when a flow or code expires during the wait
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-12:00:00  Phát hành một mã, thời hạn tới 12:03:00.
-12:02:30  Bước xác minh bị tạm dừng; khoảng chờ là 60 giây.
-12:03:30  Giao diện hết khoảng chờ.
+12:00:00  A code is issued, expiring at 12:03:00.
+12:02:30  Verification step is paused; wait time is 60 seconds.
+12:03:30  UI wait interval ends.
 ~~~
 
-Lúc đó, mã cũ đã hết hạn. Không thể chỉ bật lại nút xác minh và nói “Bây giờ mã đã dùng được”.
+At that point, the old code has expired. You cannot simply re-enable the verify button and say "Now your code can be used."
 
-Cần phân biệt các đồng hồ:
+Distinguish the timers:
 
-| Đồng hồ | Điều nó chi phối |
+| Timer | What it governs |
 | --- | --- |
-| Chờ gửi lại | Khi nào có thể thử yêu cầu phát thông báo tiếp theo |
-| Chờ thử xác minh | Khi nào có thể thử gửi bằng chứng tiếp theo |
-| Hết hạn mã/token | Bằng chứng hiện tại có còn được chấp nhận không |
-| Hết hạn flow | Hành trình hiện tại có còn hiệu lực không |
-| Thời gian xử lý hỗ trợ | Khi nào hồ sơ dự kiến được xem xét, nếu có cam kết |
+| Resend cooldown | When the next notification dispatch can be requested |
+| Verification attempt wait | When the next evidence submission can be attempted |
+| Code/token expiration | Whether current evidence is still accepted |
+| Flow expiration | Whether the current journey remains valid |
+| Support processing time | Expected case review window, if a commitment exists |
 
-Nếu có quyền hiển thị trạng thái challenge, giao diện có thể thông báo:
+If authorized to display challenge state, the UI can inform the user:
 
-> Mã của bước này đã hết hạn. Khi có thể yêu cầu mã mới, hãy dùng chức năng Gửi lại mã để tiếp tục.
+> The code for this step has expired. When a new code can be requested, use Resend code to continue.
 
-Câu đó chỉ phù hợp nếu flow còn hiệu lực và có hỗ trợ phát mã mới. Nếu flow cũng đã hết hạn, cần hướng về điểm bắt đầu chính thức.
+That message fits only if the flow remains valid and issuing a new code is supported. If the flow has also expired, direct the user back to the official starting point.
 
-Không tự kéo dài hiệu lực OTP hoặc đặt lại ngân sách thử chỉ để đồng bộ với bộ đếm giao diện. Điều chỉnh trải nghiệm phải đi cùng chính sách bảo mật phía máy chủ.
+Do not automatically extend OTP validity or reset attempt budgets merely to match the UI timer. UX adjustments must align with server-side security policy.
 
-## 9. Khả năng tiếp cận và bản địa hóa
+## 9. Accessibility and localization
 
-Người dùng công cụ hỗ trợ cần biết rằng hành động chưa thể thực hiện và khi nào trạng thái thay đổi. WCAG 2.2 mô tả yêu cầu để status message có thể được công nghệ hỗ trợ nhận biết mà không nhất thiết chuyển focus. [W3C: Hiểu tiêu chí 4.1.3 về status messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html).
+Users of assistive technologies need to know that an action cannot be taken yet and when state changes. WCAG 2.2 describes requirements for status messages to be programmatically determinable by assistive technologies without necessarily shifting focus. [W3C: Understanding Success Criterion 4.1.3 Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html).
 
-Áp dụng vào phản hồi giới hạn:
+Applied to rate-limit feedback:
 
-- Đặt thông báo gần hành động liên quan và có liên kết ngữ nghĩa phù hợp.
-- Dùng vùng thông báo trạng thái thích hợp; không chỉ đổi màu nút.
-- Thông báo khi bắt đầu chờ và khi có thể thử lại; tránh đọc lại từng giây qua screen reader.
-- Không tự chuyển focus hoặc mở hộp thoại lặp lại mỗi lần bộ đếm cập nhật.
-- Giữ đường truy cập bằng bàn phím đến trợ giúp và các hành động còn khả dụng.
-- Nếu một nút bị vô hiệu hóa, giải thích nguyên nhân bằng nội dung vẫn đọc được.
+- Place notices near the related action with appropriate semantic associations.
+- Use proper status-message regions; do not rely solely on changing button colors.
+- Announce when waiting begins and when retrying becomes available; avoid having screen readers announce every second.
+- Do not move focus automatically or repeatedly open dialogs on each timer tick.
+- Keep keyboard access intact to help and remaining available actions.
+- If a button is disabled, explain why using readable content.
 
-Mẫu nội dung tĩnh:
+Static message sample:
 
-> Hiện chưa thể gửi lại mã. Thời gian chờ còn khoảng một phút.
+> Unable to resend code right now. Wait time remaining is about one minute.
 
-Mẫu khi hoàn tất khoảng chờ cục bộ:
+Sample when the local wait finishes:
 
-> Bạn có thể thử gửi lại mã.
+> You can try resending the code now.
 
-Không dùng “Đã gửi mã mới” cho trạng thái chỉ vừa cho phép thử lại.
+Do not use "New code sent" for a state that only just re-enabled retrying.
 
-Về bản địa hóa, nên có mã lỗi ổn định và chuỗi dịch theo ngữ cảnh. Tránh ghép các mảnh câu khiến số ít/số nhiều hoặc thứ tự từ sai. Hiển thị đơn vị thời gian rõ ràng; nếu dùng thời điểm tuyệt đối, cần chỉ rõ múi giờ hoặc diễn giải theo giao diện địa phương.
+For localization, use stable error codes and context-aware translated strings. Avoid concatenating sentence fragments that break pluralization or word order. Display time units clearly; when showing absolute timestamps, specify the time zone or format per local UI conventions.
 
-Không bắt người dùng tìm hiểu các từ như `token bucket`, `quota key` hoặc `risk score` để hiểu phải làm gì. Những chi tiết đó thuộc vận hành nội bộ.
+Do not force users to understand terms like `token bucket`, `quota key`, or `risk score` to know what to do. Those details belong to internal operations.
 
-## 10. Giữ hợp đồng nhất quán qua gateway và các kênh
+## 10. Keeping contracts consistent across gateways and channels
 
-Phản hồi có thể phát sinh ở CDN, API gateway, dịch vụ recovery hoặc hệ thống gửi thông báo. Nếu các lớp đưa ra các thông điệp khác nhau, người dùng sẽ gặp tình huống nút ghi “thử lại sau 30 giây” nhưng trang lỗi lại yêu cầu chờ 10 phút.
+Responses may originate at the CDN, API gateway, recovery service, or notification system. If layers emit conflicting messages, users encounter situations where the button says "retry in 30 seconds" while an error page demands waiting 10 minutes.
 
-Cần thống nhất:
+Unify:
 
 ~~~text
-quyết định hạn chế
-    -> phạm vi hành động
-    -> mã phản hồi công khai
-    -> thời gian chờ có thể công bố
-    -> nội dung theo ngôn ngữ
-    -> hành động tiếp theo được phép
+throttle decision
+    -> action scope
+    -> public response code
+    -> safely disclosable wait duration
+    -> localized message copy
+    -> permitted next actions
 ~~~
 
-Header và body nên được tạo từ cùng một quyết định. Nếu hạ tầng chỉ trả HTML thay vì JSON, client phải có phản hồi dự phòng an toàn thay vì lỗi phân tích dữ liệu hoặc màn hình trống.
+Headers and body should be generated from the same decision. If infrastructure returns only HTML instead of JSON, the client must have a safe fallback response rather than failing parsing or showing a blank screen.
 
-Không hiển thị nguyên body kỹ thuật từ upstream cho người dùng. Nội dung đó có thể chứa khóa nội bộ, đường dẫn hệ thống hoặc lý do chặn không phù hợp để công khai.
+Never display raw technical upstream bodies to users. Such content may contain internal keys, system paths, or block reasons unfit for public disclosure.
 
-Một request bị gateway từ chối có thể chưa tới dịch vụ recovery. Hệ thống theo dõi cần phân biệt điều này để nhân viên không kết luận người dùng đã thử sai OTP chỉ vì thấy nhiều `429`.
+A request rejected by the gateway may never have reached the recovery service. Monitoring systems must distinguish this so staff do not conclude a user guessed OTPs wrongly merely from seeing many `429`s.
 
-Ứng dụng web, di động và hỗ trợ khách hàng nên dùng cùng khái niệm về thời gian chờ. Nhân viên không nên khuyên “bấm gửi lại liên tục” trong khi giao diện đang yêu cầu dừng.
+Web, mobile apps, and customer support should share the same concept of wait durations. Support agents should not advise "keep clicking resend" while the UI asks the user to wait.
 
-## 11. Đường hỗ trợ cho người đã mất phương thức xác thực
+## 11. Support paths for users who lost authentication methods
 
-Người dùng đang khôi phục có thể không đăng nhập được để mở mục hỗ trợ thông thường. Nếu thông báo giới hạn chỉ dẫn “hãy đăng nhập để liên hệ”, họ có thể rơi vào vòng lặp.
+Users in recovery may be unable to sign in to open standard support portals. If a rate-limit notice tells them "sign in to contact support," they get trapped in a loop.
 
-Một đường trợ giúp phù hợp cần:
+An appropriate help path should:
 
-- Có điểm vào chính thức có thể tìm được khi chưa đăng nhập.
-- Giải thích các lựa chọn phù hợp với việc mất mật khẩu, MFA, passkey hoặc thiết bị.
-- Thu thập thông tin tối thiểu cần thiết cho hồ sơ.
-- Không yêu cầu người dùng gửi OTP, mã dự phòng hoặc liên kết khôi phục qua chat.
-- Không tự bỏ yêu cầu xác minh chỉ vì người dùng đang bị rate limit.
+- Have an official entry point discoverable while signed out.
+- Explain options suited to losing a password, MFA, passkey, or device.
+- Collect only the minimum information required for the case.
+- Never ask users to send OTPs, backup codes, or recovery links over chat.
+- Never drop verification requirements merely because the user hit a rate limit.
 
-Không yêu cầu chuyển sang một kênh yếu hơn chỉ để né thời gian chờ. Một phương thức thay thế phải đáp ứng chính sách khôi phục riêng, có giới hạn và kiểm soát rủi ro phù hợp.
+Do not tell users to switch to a weaker channel just to bypass wait durations. Any alternative method must meet its own recovery policy, with appropriate limits and risk controls.
 
-Với người dùng đang dùng chung mạng, hướng dẫn không nên là “đổi IP để vượt giới hạn”. Nên cung cấp khoảng chờ, cách tiếp tục an toàn hoặc kênh xem xét tình trạng hạn chế.
+For users on shared networks, guidance should not say "change IP to bypass the limit." Offer wait guidance, safe continuation paths, or a channel to review throttling status.
 
-Thông báo cần tránh biến hỗ trợ thành một cổng mở khóa tùy ý. Nhân viên có thể giải thích trạng thái được phép công bố hoặc xử lý hồ sơ theo quyền hạn, không xác nhận công khai tài khoản tồn tại cho bất kỳ ai biết địa chỉ email.
+Messaging must avoid turning support into an arbitrary unlock portal. Agents may explain disclosable status or process cases within their authority, without publicly confirming account existence to anyone who happens to know an email address.
 
-## 12. Ví dụ hành trình: Gửi lại mã trong khi mất điện thoại
+## 12. Journey example: resending a code after losing a phone
 
-Lan mất điện thoại chứa ứng dụng MFA và đang thực hiện một nhánh khôi phục đã được dịch vụ hỗ trợ. Cô chưa nhận được thông báo theo hướng dẫn nên bấm Gửi lại nhiều lần.
+Lan loses her phone containing her MFA app and is going through a service-supported recovery branch. Having not yet received her instruction notification, she clicks Resend repeatedly.
 
-Hệ thống từ chối gửi thêm trong một khoảng ngắn. Nếu ngữ cảnh hiện tại có quyền nhận thông tin tương ứng, giao diện hiển thị:
+The system blocks sending further messages for a brief period. If the current context is authorized to receive corresponding details, the UI displays:
 
-> Hiện chưa thể gửi thêm thông báo. Bạn có thể thử lại sau ít nhất 60 giây. Không cần bấm Gửi lại trong lúc chờ.
+> Unable to send another notification right now. You can try again after at least 60 seconds. There is no need to click Resend while waiting.
 
-Trong lúc chờ:
+While waiting:
 
-1. Chỉ chức năng gửi lại bị hạn chế theo quyết định này.
-2. Giao diện không khẳng định tài khoản đã bị khóa hoặc OTP đã sai.
-3. Không tự gửi request mới mỗi giây.
-4. Các bước còn hiệu lực vẫn được xử lý theo chính sách của chúng.
-5. Mục Trợ giúp khôi phục vẫn có thể truy cập được.
+1. Only the resend action is restricted under this decision.
+2. The UI does not claim the account is locked or the OTP is wrong.
+3. It does not automatically fire new requests every second.
+4. Still-valid steps continue processing under their own policies.
+5. Recovery Help remains accessible.
 
-Khi đồng hồ về 0, nút chuyển sang trạng thái cho phép thử lại. Máy chủ kiểm tra lại mọi điều kiện khi Lan chọn gửi; không có bảo đảm rằng request sẽ được chấp nhận chỉ vì đã hết khoảng chờ trước đó.
+When the timer reaches 0, the button transitions to allow retrying. The server rechecks every condition when Lan chooses to submit; there is no guarantee the request will be accepted merely because the prior wait elapsed.
 
-Nếu flow đã hết hạn, giao diện hướng Lan bắt đầu lại đúng quy trình. Nếu hệ thống gửi thông báo đang gặp sự cố, phản hồi nói về khả năng xử lý của dịch vụ thay vì buộc tội Lan đã gửi quá nhiều.
+If the flow has expired, the UI guides Lan to restart the proper process. If the notification system is experiencing an outage, feedback describes service availability rather than blaming Lan for sending too many requests.
 
-Đối với điểm tiếp nhận công khai chưa có quyền tiết lộ trạng thái tài khoản, dùng thông điệp có điều kiện và chính sách phản hồi thống nhất, thay vì tiết lộ chi tiết từ hành trình trên.
+For public intake endpoints not authorized to disclose account status, use conditional phrasing and a uniform response policy instead of exposing details from the journey above.
 
-Một phản hồi giới hạn tốt giúp người dùng tiếp tục khôi phục có chủ đích: hiểu đúng bước đang chờ, tránh gửi thêm không cần thiết và tìm được lối hỗ trợ chính thức. Quyền quyết định vẫn thuộc máy chủ, còn giao diện truyền đạt đúng những gì hệ thống có thể công bố và thực hiện.
+Good rate-limit feedback helps users continue recovery purposefully: understanding which step is paused, avoiding unnecessary extra requests, and finding official help paths. Decision authority remains with the server, while the interface communicates accurately what the system can disclose and carry out.

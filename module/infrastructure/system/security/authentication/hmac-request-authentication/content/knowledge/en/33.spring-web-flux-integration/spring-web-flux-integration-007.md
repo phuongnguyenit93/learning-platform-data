@@ -1,94 +1,94 @@
-# Reactive authentication trong Spring WebFlux khi xác thực HTTP request bằng HMAC
+# Reactive Authentication in Spring WebFlux for HMAC HTTP Request Authentication
 
-## 1. Reactive authentication là gì và giải quyết vấn đề nào?
+## 1. What Is Reactive Authentication and What Problem Does It Solve?
 
-Trong hệ thống Spring WebFlux, HTTP request được xử lý bằng các chuỗi `Publisher` bất đồng bộ, phổ biến là `Mono` và `Flux` của Project Reactor. Xác thực không chỉ là một hàm trả về `true` hoặc `false`: ứng dụng phải có thể truy xuất khóa, tính và so sánh chữ ký, kiểm tra timestamp/nonce, nhận diện client, thiết lập security context và tiếp tục authorization mà không làm nghẽn event-loop.
+In Spring WebFlux systems, HTTP requests are processed using asynchronous `Publisher` chains, most commonly Project Reactor's `Mono` and `Flux`. Authentication is not simply a function returning `true` or `false`: the application must retrieve keys, compute and compare signatures, validate timestamps/nonces, identify the client, establish a security context, and proceed to authorization without blocking the event loop.
 
-Với module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client tạo HMAC từ **shared secret** và **canonical request** theo hợp đồng ký. Dữ liệu được ký có thể bao gồm HTTP method, URI, header đã chọn và hash body. Server phải xác minh chữ ký, chống replay bằng timestamp và nonce, hỗ trợ key rotation, kiểm thử hành vi sau proxy/gateway và phân biệt **authentication** với **authorization**.
+With the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client generates an HMAC from a **shared secret** and a **canonical request** per the signing contract. Signed data may include the HTTP method, URI, selected headers, and a body hash. The server must verify the signature, prevent replay attacks using timestamps and nonces, support key rotation, test behavior behind proxies/gateways, and distinguish **authentication** from **authorization**.
 
-Trong Spring WebFlux:
+In Spring WebFlux:
 
-- **Authentication**: xác minh request đến từ client sở hữu shared secret hợp lệ và tạo principal đáng tin cậy.
-- **Authorization**: kiểm tra principal đã xác thực có authority hoặc quyền trên tài nguyên/tenant cụ thể.
-- **Reactive authentication**: thực hiện các bước xác thực thông qua các toán tử Reactor; mọi thao tác I/O chờ kho khóa hoặc kho nonce nên dùng API không chặn.
-- **Security context**: tồn tại trong **Reactor Context** của chuỗi xử lý, không dựa vào một `ThreadLocal` cố định xuyên suốt request như cách thường thấy trong servlet blocking.
+- **Authentication**: verifies that the request comes from a client holding a valid shared secret and creates a trusted principal.
+- **Authorization**: checks whether the authenticated principal holds the authority or permissions for a specific resource/tenant.
+- **Reactive authentication**: performs authentication steps through Reactor operators; any I/O waiting on a key store or nonce store should use non-blocking APIs.
+- **Security context**: lives in the **Reactor Context** of the processing chain, rather than relying on a fixed `ThreadLocal` throughout the request as commonly done in blocking servlets.
 
-Ví dụ: client ký `POST /api/orders` với body JSON. Chữ ký đúng nhưng client chỉ có `orders:read`: request **đã được xác thực** nhưng sẽ nhận `403 Forbidden` khi authorization yêu cầu `orders:create`. Chữ ký sai: request chưa được xác thực và thường nhận `401 Unauthorized`.
+For example: a client signs `POST /api/orders` with a JSON body. The signature is valid, yet the client holds only `orders:read`: the request **is authenticated** but receives `403 Forbidden` when authorization requires `orders:create`. If the signature is invalid, the request is unauthenticated and typically receives `401 Unauthorized`.
 
-Mục tiêu của bài là triển khai được một đường đi request có cấu trúc, bảo toàn chính xác bytes đã ký và trả lỗi nhất quán **trước khi handler có side effect**.
+The goal of this lesson is to implement a structured request path that preserves the exact signed bytes and returns consistent errors **before the handler causes any side effects**.
 
-## 2. Luồng bảo mật WebFlux so với Spring MVC
+## 2. WebFlux Security Flow Compared to Spring MVC
 
-Spring MVC Servlet thường dùng `SecurityFilterChain`, `OncePerRequestFilter` và `HttpServletRequest`. Spring WebFlux sử dụng những API khác:
+Spring MVC Servlet typically uses `SecurityFilterChain`, `OncePerRequestFilter`, and `HttpServletRequest`. Spring WebFlux uses different APIs:
 
-| Servlet / Spring MVC | Reactive / Spring WebFlux | Vai trò |
+| Servlet / Spring MVC | Reactive / Spring WebFlux | Role |
 | --- | --- | --- |
-| `SecurityFilterChain` | `SecurityWebFilterChain` | Định nghĩa filter và policy cho HTTP request |
-| `FilterChainProxy` | `WebFilterChainProxy` | Chọn/điều phối security web filters |
-| `OncePerRequestFilter` | `WebFilter` | Chặn, chuyển tiếp hoặc biến đổi request/response |
-| `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` | Truy cập HTTP request và exchange |
-| `AuthenticationManager` | `ReactiveAuthenticationManager` | Xác thực credential |
-| `AuthenticationFilter` hoặc filter tự viết | `AuthenticationWebFilter` | Chuyển credential thành authenticated principal |
-| `AuthenticationConverter` (Servlet) | `ServerAuthenticationConverter` | Trích xuất credential từ request |
-| `SecurityContextHolder` | `ReactiveSecurityContextHolder` | Đọc security context tương thích Reactor |
-| `AuthenticationEntryPoint` | `ServerAuthenticationEntryPoint` | Phản hồi khi cần xác thực, thường 401 |
-| `AccessDeniedHandler` | `ServerAccessDeniedHandler` | Phản hồi khi đã xác thực nhưng thiếu quyền, thường 403 |
-| `MockMvc` | `WebTestClient` | Kiểm thử HTTP/filter chain |
+| `SecurityFilterChain` | `SecurityWebFilterChain` | Defines filters and policies for HTTP requests |
+| `FilterChainProxy` | `WebFilterChainProxy` | Selects and dispatches security web filters |
+| `OncePerRequestFilter` | `WebFilter` | Intercepts, forwards, or transforms requests/responses |
+| `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` | Accesses the HTTP request and exchange |
+| `AuthenticationManager` | `ReactiveAuthenticationManager` | Validates credentials |
+| `AuthenticationFilter` or custom filter | `AuthenticationWebFilter` | Converts credentials into an authenticated principal |
+| `AuthenticationConverter` (Servlet) | `ServerAuthenticationConverter` | Extracts credentials from the request |
+| `SecurityContextHolder` | `ReactiveSecurityContextHolder` | Reads the Reactor-compatible security context |
+| `AuthenticationEntryPoint` | `ServerAuthenticationEntryPoint` | Responds when authentication is required, typically 401 |
+| `AccessDeniedHandler` | `ServerAccessDeniedHandler` | Responds when authenticated but lacking permission, typically 403 |
+| `MockMvc` | `WebTestClient` | Tests HTTP/filter chains |
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến WebFlux"] --> B["Spring Security WebFilterChainProxy"]
-    B --> C["Body buffer có giới hạn / replay nếu ký body"]
+    A["HTTP request arrives at WebFlux"] --> B["Spring Security WebFilterChainProxy"]
+    B --> C["Bounded body buffer / replay if body is signed"]
     C --> D["AuthenticationWebFilter"]
     D --> E["ServerAuthenticationConverter"]
     E --> F["ReactiveAuthenticationManager"]
-    F --> G{"HMAC, timestamp,\nnonce, key hợp lệ?"}
-    G -->|Không| H["Failure handler / 401"]
-    G -->|Có| I["Authenticated principal\ntrong Reactor Context"]
+    F --> G{"HMAC, timestamp,\nnonce, key valid?"}
+    G -->|No| H["Failure handler / 401"]
+    G -->|Yes| I["Authenticated principal\nin Reactor Context"]
     I --> J["AuthorizationWebFilter"]
-    J -->|Thiếu quyền| K["Access denied / 403"]
-    J -->|Đủ quyền| L["WebFlux Handler + Service"]
+    J -->|Insufficient permission| K["Access denied / 403"]
+    J -->|Authorized| L["WebFlux Handler + Service"]
 ```
 
-Sơ đồ cho thấy quan hệ logic; thứ tự các filter khác (CORS, security context, headers...) phụ thuộc cấu hình. Với request body được ký, phần buffer phải diễn ra trước bước converter/verifier đọc body. Nếu không ký body, có thể không cần buffer.
+The diagram shows logical relationships; the ordering of other filters (CORS, security context, headers, etc.) depends on configuration. For signed request bodies, buffering must happen before the converter/verifier reads the body. If the body is not signed, buffering may be unnecessary.
 
-**Không chuyển nguyên mã Servlet sang WebFlux**: `HttpServletRequestWrapper`, `OncePerRequestFilter` và việc gọi `SecurityContextHolder.getContext()` không tương đương với `ServerHttpRequestDecorator`, `WebFilter` và Reactor Context.
+**Do not port Servlet code verbatim to WebFlux**: `HttpServletRequestWrapper`, `OncePerRequestFilter`, and calling `SecurityContextHolder.getContext()` are not equivalent to `ServerHttpRequestDecorator`, `WebFilter`, and Reactor Context.
 
-## 3. Các thành phần lõi của reactive authentication
+## 3. Core Components of Reactive Authentication
 
 ### 3.1. `ServerAuthenticationConverter`
 
-`ServerAuthenticationConverter` nhận một `ServerWebExchange` và trả về `Mono<Authentication>`. Nhiệm vụ của nó là **trích xuất credential**, ví dụ key ID, timestamp, nonce, signature và thông tin canonical request.
+`ServerAuthenticationConverter` accepts a `ServerWebExchange` and returns `Mono<Authentication>`. Its responsibility is **extracting credentials**, such as key ID, timestamp, nonce, signature, and canonical request data.
 
-- `Mono.just(authentication)`: đã trích xuất credential và muốn thử xác thực.
-- `Mono.empty()`: không có attempt xác thực cho đường đi được phép bỏ qua; chỉ phù hợp khi policy đã cho phép request đi theo hướng đó.
-- `Mono.error(new BadCredentialsException(...))`: credential sai hoặc thiếu ở endpoint buộc phải có HMAC.
+- `Mono.just(authentication)`: credentials extracted and authentication should be attempted.
+- `Mono.empty()`: no authentication attempt on a path permitted to skip; appropriate only when policy explicitly allows requests to follow that path.
+- `Mono.error(new BadCredentialsException(...))`: invalid or missing credentials on an endpoint requiring HMAC.
 
-Converter **không được** tự coi một header `X-Signature` hiện diện là chứng cứ xác thực thành công. Nó chỉ tạo token chưa xác thực để manager kiểm chứng.
+The converter **must never** treat the mere presence of an `X-Signature` header as proof of successful authentication. It only builds an unauthenticated token for the manager to verify.
 
 ### 3.2. `ReactiveAuthenticationManager`
 
-`ReactiveAuthenticationManager.authenticate(Authentication)` trả về `Mono<Authentication>`. Manager phải gọi verifier, tra credential/key hợp lệ, kiểm tra signature, timestamp, nonce và ánh xạ authorities từ nguồn tin cậy. Khi thành công, nó tạo một `Authentication` đã xác thực.
+`ReactiveAuthenticationManager.authenticate(Authentication)` returns `Mono<Authentication>`. The manager must invoke the verifier, look up valid credentials/keys, verify signature, timestamp, and nonce, and map authorities from a trusted source. On success, it produces an authenticated `Authentication`.
 
-Các cuộc gọi I/O tới key store hoặc nonce store phải duy trì pipeline reactive. Tránh `block()`, `toFuture().get()`, `Thread.sleep()` và tự gọi `subscribe()` bên trong converter, manager hoặc filter. `subscribe()` ngoài chuỗi chính dễ làm mất propagation của error, cancellation và security context.
+I/O calls to the key store or nonce store must preserve the reactive pipeline. Avoid `block()`, `toFuture().get()`, `Thread.sleep()`, and manual `subscribe()` calls inside converters, managers, or filters. Out-of-band `subscribe()` calls easily break error propagation, cancellation, and security context propagation.
 
 ### 3.3. `AuthenticationWebFilter`
 
-`AuthenticationWebFilter` kết nối converter, manager và các handler của authentication. Khi xác thực thành công, nó tạo security context và chuyển tiếp filter chain. Khi thất bại, nó gọi `ServerAuthenticationFailureHandler`, có thể sử dụng `ServerAuthenticationEntryPointFailureHandler` để trả `401`.
+`AuthenticationWebFilter` connects the converter, manager, and authentication handlers. When authentication succeeds, it establishes the security context and continues the filter chain. On failure, it invokes `ServerAuthenticationFailureHandler`, which can use `ServerAuthenticationEntryPointFailureHandler` to return `401`.
 
-Dành cho API stateless, thường cấu hình `NoOpServerSecurityContextRepository` để không duy trì identity trong web session. Danh tính vẫn được truyền tới phần xử lý downstream trong Reactor Context của request hiện tại.
+For stateless APIs, `NoOpServerSecurityContextRepository` is typically configured so identity is not persisted in a web session. Identity still propagates to downstream processing in the Reactor Context of the current request.
 
-### 3.4. `SecurityWebFilterChain` và authorization
+### 3.4. `SecurityWebFilterChain` and Authorization
 
-`ServerHttpSecurity.authorizeExchange(...)` xác định policy cho route. Ví dụ `POST /api/orders` cần `orders:create`. Sau khi manager xác thực, filter authorization kiểm tra principal và authorities. Một client HMAC hợp lệ vẫn có thể nhận `403`.
+`ServerHttpSecurity.authorizeExchange(...)` defines route policies. For instance, `POST /api/orders` requires `orders:create`. After the manager authenticates, the authorization filter checks the principal and authorities. A valid HMAC client can still receive `403`.
 
-Authorization theo tenant/ownership còn phải được thực hiện ở service hoặc trong chính sách bảo vệ tài nguyên; authority tổng quát như `orders:read` không cho phép đọc đơn hàng của tenant bất kỳ.
+Tenant/ownership authorization must also be enforced in services or resource-protection policies; a broad authority such as `orders:read` does not permit reading orders belonging to an arbitrary tenant.
 
-## 4. Vì sao Reactor Context quan trọng?
+## 4. Why Is Reactor Context Important?
 
-Trong ứng dụng reactive, một chuỗi xử lý có thể chuyển từ thread này sang thread khác. `ThreadLocal` không phải nơi đáng tin cậy để lưu principal xuyên suốt các toán tử và scheduler.
+In a reactive application, a processing chain may hop from one thread to another. `ThreadLocal` is not a reliable place to hold principals across operators and schedulers.
 
-Ví dụ service truy cập danh tính hiện tại:
+Example service accessing the current identity:
 
 ```java
 public Mono<String> currentClientId() {
@@ -100,7 +100,7 @@ public Mono<String> currentClientId() {
 }
 ```
 
-Giả định manager đã tạo `HmacClientPrincipal` đúng kiểu. Khi xử lý WebFlux controller, cũng có thể dùng `@AuthenticationPrincipal`:
+This assumes the manager produced an `HmacClientPrincipal` of that type. In a WebFlux controller, you can also use `@AuthenticationPrincipal`:
 
 ```java
 @RestController
@@ -126,45 +126,45 @@ public class OrderController {
 }
 ```
 
-`OrderService`, `CreateOrderRequest` và `OrderResponse` là kiểu ứng dụng. Service cần xử lý I/O theo cách reactive khi dùng stack này. Không sử dụng `SecurityContextHolder.getContext()` của imperative flow làm nguồn mặc định cho identity trong WebFlux.
+`OrderService`, `CreateOrderRequest`, and `OrderResponse` are application types. Services should handle I/O reactively when using this stack. Never use imperative `SecurityContextHolder.getContext()` as the default source of identity in WebFlux.
 
-Quan trọng: khi tự phát sinh một chain mới bằng `subscribe()` thủ công, ngữ cảnh và lỗi không tự nhiên đi theo chuỗi request. Để Spring Security quản lý authentication, hãy trả về `Mono`/`Flux` và compose chúng bằng `map`, `flatMap`, `then`, `onErrorResume` theo mục đích.
+Important: when spawning a new chain via manual `subscribe()`, context and errors do not naturally flow with the request chain. To let Spring Security manage authentication, return `Mono`/`Flux` and compose them intentionally with `map`, `flatMap`, `then`, and `onErrorResume`.
 
-## 5. Vấn đề đặc biệt: request body WebFlux là Flux<DataBuffer>
+## 5. Special Problem: WebFlux Request Body Is Flux<DataBuffer>
 
-`ServerHttpRequest.getBody()` trả về `Flux<DataBuffer>`. Mỗi `DataBuffer` có thể tham chiếu bộ nhớ được quản lý theo cơ chế pooled/reference-counted (chẳng hạn Netty). Không nên giả định luồng body có thể được subscribe vô hạn lần; nhiều HTTP request thực tế cung cấp body chỉ dùng một lần.
+`ServerHttpRequest.getBody()` returns `Flux<DataBuffer>`. Each `DataBuffer` may reference pooled/reference-counted memory (such as Netty). Do not assume the body stream can be subscribed to indefinitely; many real HTTP requests provide a single-use body.
 
-Nếu HMAC ký hash body, verifier cần có **chính những byte mà handler sẽ nhận**. Nếu authentication converter đọc body rồi phần xử lý sau đọc lại request gốc, downstream có thể thấy stream rỗng hoặc gặp lỗi subscription. Nếu đợi handler đọc xong mới xác minh, side effect có thể đã xảy ra trước khi từ chối request.
+If HMAC signs a body hash, the verifier needs the **exact bytes the handler will receive**. If the authentication converter reads the body and downstream reads the original request again, downstream may see an empty stream or a subscription error. If verification waits until the handler finishes reading, side effects may have already occurred before rejecting the request.
 
-Giải pháp dành cho API JSON nhỏ:
+Solution for small JSON APIs:
 
-1. Đặt giới hạn body cụ thể tại gateway/container và trong ứng dụng.
-2. Gom body thành byte array **có giới hạn** trước bước xác thực.
-3. Giải phóng `DataBuffer` theo hợp đồng của Spring WebFlux.
-4. Tái tạo request bằng `ServerHttpRequestDecorator`, `getBody()` phát lại chính các byte đã được kiểm tra.
-5. Đưa body bytes đã gom vào dữ liệu đầu vào của HMAC verifier.
-6. Chỉ cho request chạy tới controller sau khi verify HMAC, timestamp/nonce và key thành công.
+1. Enforce explicit body limits at the gateway/container and in the application.
+2. Aggregate the body into a **bounded** byte array before authentication.
+3. Release `DataBuffer` instances per Spring WebFlux's contract.
+4. Reconstruct the request with `ServerHttpRequestDecorator`, whose `getBody()` replays the exact verified bytes.
+5. Pass the aggregated body bytes as input to the HMAC verifier.
+6. Allow the request to reach the controller only after HMAC, timestamp/nonce, and key checks succeed.
 
-`DataBufferUtils.join(publisher, maxByteCount)` hỗ trợ gom các buffer với giới hạn số byte. Không gọi `collectList()` hoặc `join()` không giới hạn cho body nhận từ Internet. Dùng `DataBufferUtils.release(...)` sau khi đã đọc xong returned buffer; nếu pipeline bị cancel hoặc quá giới hạn, phải dựa vào hợp đồng cleanup đúng của `DataBufferUtils` và kiểm thử với container thực.
+`DataBufferUtils.join(publisher, maxByteCount)` helps aggregate buffers within a byte limit. Never call `collectList()` or unbounded `join()` on bodies coming from the Internet. Call `DataBufferUtils.release(...)` after reading the returned buffer; if the pipeline is cancelled or exceeds the limit, rely on `DataBufferUtils`'s cleanup contract and test with the real container.
 
-### Vì sao không dùng cách đọc blocking?
+### Why Not Use Blocking Reads?
 
 ```java
-// Sai trong WebFlux handler/filter:
+// Wrong in a WebFlux handler/filter:
 byte[] body = request.getBody()
         .map(this::bytes)
         .collectList()
-        .block() // Chặn event-loop và phá cách compose reactive.
+        .block() // Blocks event loop and breaks reactive composition.
         .get(0);
 ```
 
-Ngoài việc blocking, ví dụ này còn không giới hạn body và không đảm bảo release buffer. Reactive authentication cần trả publisher để phần xử lý sau tiếp tục khi dữ liệu và kết quả xác thực sẵn sàng.
+Besides blocking, this example imposes no body limit and fails to guarantee buffer release. Reactive authentication must return a publisher so downstream proceeds once data and authentication results are ready.
 
-## 6. Mẫu WebFilter gom body có giới hạn và phát lại cho downstream
+## 6. Pattern for a Bounded Body-Buffering WebFilter That Replays Downstream
 
-Một cách rõ ràng để giữ các trách nhiệm độc lập là dùng **WebFilter gom body** chạy trước `AuthenticationWebFilter`. HMAC converter sau đó lấy body đã gom từ thuộc tính nội bộ của exchange và không đọc lại body stream.
+A clean way to keep responsibilities separate is a **body-buffering `WebFilter`** running before `AuthenticationWebFilter`. The HMAC converter then reads the buffered body from an internal exchange attribute without reading the body stream again.
 
-Đoạn code sau minh họa API JSON blocking-free với body tối đa 1 MiB; **không áp dụng nguyên xi cho streaming upload, multipart hay nội dung rất lớn**.
+The code below illustrates a blocking-free JSON API with a 1 MiB body cap; **do not apply it verbatim to streaming uploads, multipart requests, or very large payloads**.
 
 ```java
 public final class SignedBodyBufferingWebFilter implements WebFilter {
@@ -180,7 +180,7 @@ public final class SignedBodyBufferingWebFilter implements WebFilter {
         String path = exchange.getRequest()
                 .getPath().pathWithinApplication().value();
 
-        // Endpoint được định nghĩa public, không cần đọc body để HMAC.
+        // Endpoint defined as public; no need to read body for HMAC.
         if ("/api/health".equals(path)) {
             return chain.filter(exchange);
         }
@@ -198,7 +198,7 @@ public final class SignedBodyBufferingWebFilter implements WebFilter {
                 })
                 .defaultIfEmpty(new byte[0])
                 .flatMap(bytes -> {
-                    // Byte[] thuộc exchange hiện tại, tránh giữ qua requests.
+                    // byte[] scoped to current exchange; avoid retaining across requests.
                     exchange.getAttributes().put(ATTR_BODY, bytes.clone());
 
                     ServerHttpRequest replayable =
@@ -225,27 +225,27 @@ public final class SignedBodyBufferingWebFilter implements WebFilter {
 }
 ```
 
-Ví dụ sử dụng các kiểu từ `org.springframework.web.server`, `org.springframework.http.server.reactive`, `org.springframework.core.io.buffer` và Reactor; các import được lược cho dễ theo dõi.
+The example uses types from `org.springframework.web.server`, `org.springframework.http.server.reactive`, `org.springframework.core.io.buffer`, and Reactor; imports are omitted for readability.
 
-Các chi tiết cần nắm:
+Key details to understand:
 
-- `join(..., MAX_BODY_BYTES)` hạn chế tổng bytes được gom. Trường hợp body rỗng được chuyển thành `byte[0]`.
-- `DataBufferUtils.release(buffer)` nằm trong `finally` vì buffer được join có thể cần release.
-- `Flux.defer(...)` tạo một publisher mới trên mỗi subscription; `bytes.clone()` bảo toàn dữ liệu của request khỏi việc sửa mảng trong quá trình đọc của downstream.
-- Filter lưu bản sao bytes vào exchange attribute cho converter. Không dùng attribute chứa body làm cache toàn cục; không đưa raw body vào log.
-- Vượt kích thước nhận `413 Content Too Large` và dừng pipeline trước authentication/handler.
-- Ví dụ chỉ xử lý body trong phạm vi filter áp dụng. Với nhiều chain/route, cần đồng bộ matcher để tránh gom body không cần thiết.
-- Cơ chế `Content-Length` là metadata; vẫn phải đo **bytes thực nhận** vì header có thể thiếu hoặc sai.
+- `join(..., MAX_BODY_BYTES)` caps the total bytes collected. Empty bodies become `byte[0]`.
+- `DataBufferUtils.release(buffer)` sits in `finally` because the joined buffer may require releasing.
+- `Flux.defer(...)` creates a fresh publisher per subscription; `bytes.clone()` protects request data from downstream reads mutating the array.
+- The filter stores a copy of bytes in an exchange attribute for the converter. Never use body-holding attributes as a global cache; never log raw bodies.
+- Exceeding the size limit returns `413 Content Too Large` and halts the pipeline before authentication/handlers.
+- The example processes bodies only within the filter's scope. With multiple chains/routes, align matchers to avoid buffering bodies unnecessarily.
+- `Content-Length` is metadata; always measure **actual received bytes** since the header may be missing or forged.
 
-Chi phí memory xấp xỉ kích thước body nhân với số request đồng thời và các bản sao. Nếu giới hạn 1 MiB nhưng có nhiều nghìn request cùng lúc, áp lực heap vẫn có thể lớn. Cần limit tại gateway, timeout đọc, connection/rate limits và backpressure phù hợp. Với payload lớn, chọn thiết kế xác thực stream hoặc tách tuyến tiếp nhận upload.
+Memory cost is roughly body size multiplied by concurrent requests and copies. Even with a 1 MiB limit, thousands of concurrent requests can create heavy heap pressure. Enforce gateway limits, read timeouts, connection/rate limits, and appropriate backpressure. For large payloads, choose a streaming verification design or separate upload ingestion path.
 
-**Điểm cần sửa cho production:** Khi có CORS preflight hoặc endpoint public khác, bổ sung matcher skip chính xác. Không cho một preflight thiếu signature bị đối xử như API business, đồng thời không mở lỗ hổng bằng cách skip mọi method `OPTIONS` vô điều kiện trên endpoint bảo vệ.
+**Production fix needed:** When CORS preflight or other public endpoints exist, add precise skip matchers. Never treat an unsigned preflight as a business API call, and never open a vulnerability by unconditionally skipping every `OPTIONS` request on protected endpoints.
 
-## 7. Converter: tạo token chưa xác thực từ request
+## 7. Converter: Building an Unauthenticated Token from the Request
 
-Converter lấy header HMAC, phương thức HTTP, URI/query và bytes body. Nó không tự truy cập shared secret hoặc tự gắn authority.
+The converter extracts HMAC headers, HTTP method, URI/query, and body bytes. It never accesses the shared secret directly or grants authorities itself.
 
-Giả sử hợp đồng dùng bốn header `X-Key-Id`, `X-Request-Timestamp`, `X-Request-Nonce` và `X-Signature`; ví dụ chỉ đưa `Content-Type` vào nhóm header ký. Thực tế phải thống nhất danh sách và cách canonicalize header với client.
+Assume the contract uses four headers `X-Key-Id`, `X-Request-Timestamp`, `X-Request-Nonce`, and `X-Signature`; the example includes only `Content-Type` among signed headers. In practice, agree on the header list and canonicalization rules with the client.
 
 ```java
 public record HmacEvidence(
@@ -284,7 +284,7 @@ public final class HmacServerAuthenticationConverter
         byte[] body = exchange.getAttribute(
                 SignedBodyBufferingWebFilter.ATTR_BODY);
         if (body == null) {
-            // Lỗi cấu hình/order filter, không giả thành credential hợp lệ.
+            // Misconfiguration/filter-order error; never treat as valid credential.
             return Mono.error(new IllegalStateException(
                     "HMAC body buffer is missing"));
         }
@@ -321,15 +321,15 @@ public final class HmacServerAuthenticationConverter
 }
 ```
 
-`HmacEvidence` là đối tượng credential **chưa xác thực**. Không được sử dụng `UsernamePasswordAuthenticationToken.authenticated(...)` ở converter vì nó chưa so sánh chữ ký.
+`HmacEvidence` is an **unauthenticated** credential object. Never use `UsernamePasswordAuthenticationToken.authenticated(...)` in the converter because the signature has not been compared yet.
 
-Phần parse cần đặt giới hạn độ dài từng header, từ chối header trùng lặp/mơ hồ theo hợp đồng, validate định dạng timestamp, nonce và signature. Việc gọi `getFirst(...)` chỉ phù hợp nếu hợp đồng **cấm** duplicate authentication headers và ứng dụng đã kiểm tra chúng, tránh bên ký và server hiểu các giá trị khác nhau.
+Parsing should enforce length limits per header, reject duplicate/ambiguous headers per contract, and validate timestamp, nonce, and signature formats. Calling `getFirst(...)` is acceptable only if the contract **forbids** duplicate authentication headers and the application/ingress checks for them, preventing signer and server from interpreting different values.
 
-`getRawPath()` và `getRawQuery()` là biểu diễn mà server quan sát được tại thời điểm đó. Khi có gateway rewrite path hay normalize query, phải xác định rõ biểu diễn canonical cần ký và chỉ tin forwarding headers từ proxy đã được kiểm soát. Không lấy `@PathVariable` hay object JSON đã parse để tự suy ra raw URI/body.
+`getRawPath()` and `getRawQuery()` reflect the representation observed by the server at that moment. When a gateway rewrites paths or normalizes queries, specify the exact canonical representation to sign and trust forwarding headers only from controlled proxies. Never use `@PathVariable` or parsed JSON objects to reconstruct the raw URI/body.
 
-## 8. ReactiveAuthenticationManager: xác minh HMAC và tạo principal
+## 8. ReactiveAuthenticationManager: Verifying HMAC and Creating the Principal
 
-Xét một verifier do ứng dụng cung cấp:
+Consider an application-provided verifier:
 
 ```java
 public record HmacClientPrincipal(String clientId, String tenantId) {
@@ -346,16 +346,16 @@ public interface ReactiveHmacVerifier {
 }
 ```
 
-Verifier chịu trách nhiệm:
+The verifier is responsible for:
 
-1. Tra credential từ `keyId` trong store tin cậy và kiểm tra phiên bản key còn active. Nếu có rotation overlap, chỉ dùng những key version đang được phép.
-2. Tái tạo canonical request theo hợp đồng: method, path/query, các header đã chọn, hash raw body, timestamp/nonce.
-3. Tính HMAC bằng shared secret (ví dụ thuật toán `HmacSHA256`) và so sánh chữ ký **trên bytes** với thao tác phù hợp chống rò rỉ thời gian; từ chối signature sai.
-4. Kiểm tra timestamp trong cửa sổ chấp nhận theo UTC/clock skew đã định nghĩa.
-5. Chống replay bằng nonce theo phạm vi client/key thích hợp, dùng thao tác atomic trong store dùng chung giữa các instance.
-6. Trả principal và authorities ánh xạ từ server policy, **không tin role/tenant do client tự khai**.
+1. Looking up the credential from `keyId` in a trusted store and confirming the key version is active. During rotation overlap, accept only authorized key versions.
+2. Reconstructing the canonical request per contract: method, path/query, selected headers, raw body hash, and timestamp/nonce.
+3. Computing the HMAC with the shared secret (e.g., `HmacSHA256`) and comparing signatures **byte-wise** using a timing-safe operation; rejecting invalid signatures.
+4. Checking the timestamp within the defined UTC/clock-skew acceptance window.
+5. Preventing replay using the nonce within the appropriate client/key scope, via an atomic operation in a store shared across instances.
+6. Returning the principal and authorities mapped from server policy, **never trusting caller-declared roles/tenants**.
 
-Manager có thể nhỏ gọn:
+The manager can be compact:
 
 ```java
 public final class HmacReactiveAuthenticationManager
@@ -383,50 +383,50 @@ public final class HmacReactiveAuthenticationManager
                 .map(verified ->
                         UsernamePasswordAuthenticationToken.authenticated(
                                 verified.principal(),
-                                null, // Không lưu secret vào Authentication.
+                                null, // Do not store secret in Authentication.
                                 verified.authorities()));
     }
 }
 ```
 
-Ví dụ sử dụng `UsernamePasswordAuthenticationToken` vì nó phù hợp cho việc minh họa trạng thái authenticated/unauthenticated; production có thể tạo `AbstractAuthenticationToken` riêng cho HMAC để biểu diễn type, metadata và chính sách xóa credential rõ ràng.
+The example uses `UsernamePasswordAuthenticationToken` because it clearly illustrates authenticated/unauthenticated state; production systems can define a dedicated `AbstractAuthenticationToken` for HMAC to express types, metadata, and credential-erasure policies cleanly.
 
-Một contract hợp lý cho `ReactiveHmacVerifier`: lỗi xác thực thông thường ném `BadCredentialsException` hoặc lớp con `AuthenticationException`; lỗi dịch vụ key/nonce store không hoạt động là lỗi hệ thống, không âm thầm chuyển thành “chữ ký sai”. Tránh `onErrorReturn(validPrincipal)` hoặc fail-open khi thiếu store chống replay.
+A sensible contract for `ReactiveHmacVerifier`: ordinary authentication failures throw `BadCredentialsException` or a subclass of `AuthenticationException`; key/nonce store outages are system failures, not silently turned into "wrong signature." Avoid `onErrorReturn(validPrincipal)` or failing open when the anti-replay store is unavailable.
 
-### 8.1. Quy tắc anti-replay phản ứng với concurrency
+### 8.1. Anti-Replay Rules Under Concurrency
 
-Sau khi chữ ký và timestamp hợp lệ, verifier cần đánh dấu nonce đã được dùng bằng thao tác **atomic**. Ví dụ với Redis, một phương án là `SET key value NX EX ttl` hoặc primitive transaction/unique constraint tương đương. API repository có thể:
+After signature and timestamp pass, the verifier must mark the nonce as used via an **atomic** operation. With Redis, one approach is `SET key value NX EX ttl` or an equivalent transactional/unique-constraint primitive. A repository API could look like:
 
 ```java
 public interface ReactiveNonceStore {
-    // true nếu reserve thành công; false nếu nonce đã tồn tại.
+    // true if reservation succeeded; false if nonce already exists.
     Mono<Boolean> reserveOnce(
             String credentialId, String nonce, Duration ttl);
 }
 ```
 
-Phạm vi key nên dùng identity/credential đã xác minh, không dùng nonce toàn cục. TTL ít nhất phải phù hợp với cửa sổ chấp nhận replay và độ lệch đồng hồ; cần có chiến lược key rotation để nonce cũ không mở ra cửa sổ chấp nhận ngoài dự kiến.
+Key scope should use the verified identity/credential rather than a global nonce. TTL must at least cover the replay acceptance window plus clock skew; key rotation strategies must ensure old nonces do not reopen unexpected acceptance windows.
 
-Không dùng quy trình tách rời `exists()` rồi `put()` vì hai request song song có thể cùng thấy “chưa tồn tại”. Nếu store trả lỗi, verifier phải fail closed và phản hồi lỗi dịch vụ phù hợp (ví dụ `503`), tránh xử lý request khi anti-replay không đảm bảo.
+Never use a split `exists()` followed by `put()` flow because two concurrent requests can both see "not present." If the store returns an error, the verifier must fail closed and respond with an appropriate service error (e.g., `503`), avoiding processing requests when anti-replay cannot be guaranteed.
 
-### 8.2. Tách lỗi authentication với lỗi vận hành
+### 8.2. Separating Authentication Errors from Operational Errors
 
-| Tình huống | Phân loại | Phản hồi HTTP khuyến nghị |
+| Scenario | Classification | Recommended HTTP Response |
 | --- | --- | --- |
-| Thiếu signature hoặc header bắt buộc trên route có HMAC | Không xác thực | `401` |
-| `keyId` không tồn tại, key bị revoke hoặc signature mismatch | Xác thực thất bại | `401` với thông báo chung |
-| Timestamp ngoài cửa sổ hoặc nonce đã dùng | Freshness/replay không hợp lệ | Thường `401` theo hợp đồng |
-| Đã xác thực nhưng thiếu `orders:create` | Thiếu quyền | `403` |
-| Body vượt giới hạn đã công bố | Kích thước request không hợp lệ | `413` |
-| Media type/JSON sai sau xác thực | Lỗi input tại WebFlux handler | `415` / `400` |
-| Key store hoặc nonce store mất kết nối | Lỗi vận hành | `503` hoặc `5xx` thích hợp |
-| Lỗi lập trình trong converter/filter | Lỗi nội bộ | `5xx`, không tạo authenticated principal |
+| Missing signature or required header on HMAC route | Unauthenticated | `401` |
+| Nonexistent `keyId`, revoked key, or signature mismatch | Authentication failed | `401` with generic message |
+| Timestamp outside window or reused nonce | Invalid freshness/replay | Typically `401` per contract |
+| Authenticated but missing `orders:create` | Insufficient permission | `403` |
+| Body exceeds published limit | Invalid request size | `413` |
+| Bad media type/JSON after authentication | Input error at WebFlux handler | `415` / `400` |
+| Key store or nonce store disconnected | Operational failure | `503` or appropriate `5xx` |
+| Programming bug in converter/filter | Internal error | `5xx`, no authenticated principal created |
 
-Mã lỗi và nội dung chi tiết là một phần của hợp đồng API; không có quy tắc phổ dụng buộc mọi API phải cùng mã với nonce/timestamp. Không lộ trạng thái key hoặc chữ ký kỳ vọng ra response công khai.
+Exact error codes and response bodies are part of the API contract; no universal rule forces every API to return identical codes for nonce/timestamp errors. Never disclose key status or expected signatures in public responses.
 
-## 9. Cấu hình SecurityWebFilterChain tích hợp
+## 9. Integrated SecurityWebFilterChain Configuration
 
-Ví dụ hoàn chỉnh ở mức wiring kết nối các thành phần đã định nghĩa:
+Complete wiring example connecting the components defined above:
 
 ```java
 @Configuration
@@ -492,7 +492,7 @@ public class ReactiveApiSecurityConfiguration {
                 MediaType.APPLICATION_PROBLEM_JSON);
 
         if (challenge) {
-            // HMAC là scheme do chính hợp đồng API này định nghĩa.
+            // HMAC is the scheme defined by this API's own contract.
             response.getHeaders().set(
                     HttpHeaders.WWW_AUTHENTICATE,
                     "HMAC realm=\"service-api\"");
@@ -509,26 +509,26 @@ public class ReactiveApiSecurityConfiguration {
 }
 ```
 
-Đoạn cấu hình sử dụng API Spring Security WebFlux trên Spring Security 6, Spring Framework 6, Java 17+. Import được lược. Các class `HmacServerAuthenticationConverter`, `SignedBodyBufferingWebFilter`, `HmacReactiveAuthenticationManager` và interface verifier là thành phần minh họa được định nghĩa ở những mục trên.
+This configuration uses Spring Security WebFlux APIs on Spring Security 6, Spring Framework 6, Java 17+. Imports are omitted. `HmacServerAuthenticationConverter`, `SignedBodyBufferingWebFilter`, `HmacReactiveAuthenticationManager`, and the verifier interface are illustrative components defined in the sections above.
 
-Chú ý các điểm ảnh hưởng đến thiết kế:
+Note the key design considerations:
 
-- `SecurityWebFiltersOrder.FIRST` làm bộ gom body chạy trước `AUTHENTICATION`. Thứ tự này phục vụ luồng đọc body; khi dùng nhiều filter/chain cần kiểm thử thứ tự cụ thể.
-- Khi xác thực thành công, `AuthenticationWebFilter` dùng success flow để tiếp tục chain, security context được truyền trong Reactor Context. Không cần tự `contextWrite` hoặc gọi `subscribe()` trong ứng dụng thông thường.
-- `NoOpServerSecurityContextRepository` tránh lưu security context vào WebSession. Mỗi request HMAC phải tự chứng minh credential.
-- Public `/api/health` được bộ gom body bỏ qua và converter trả `Mono.empty()`; rule `permitAll` cho phép route đó tiếp tục. Mỗi route public khác phải được xét riêng.
-- `csrf(...disable)` chỉ phù hợp với API stateless sử dụng header credentials, không dựa vào cookie phiên tự động do browser gửi. Hệ thống có browser login cần chain/CSRF riêng.
-- `ServerAuthenticationEntryPointFailureHandler` chuyển `AuthenticationException` từ manager/converter sang phản hồi xác thực. Các lỗi khác vẫn cần cơ chế xử lý vận hành phù hợp.
-- `WWW-Authenticate: HMAC ...` chỉ là ví dụ scheme theo hợp đồng riêng; không mặc nhiên có một challenge HMAC chuẩn chung cho mọi nhà cung cấp.
-- Đừng đăng ký cùng một authentication filter lần hai như một `WebFilter` toàn cục nếu đã đưa vào security chain.
+- `SecurityWebFiltersOrder.FIRST` places the body buffer filter before `AUTHENTICATION`. This ordering serves body-reading flow; when combining multiple filters/chains, test the exact ordering.
+- On successful authentication, `AuthenticationWebFilter` uses its success flow to continue the chain, propagating security context in Reactor Context. Manual `contextWrite` or `subscribe()` is unnecessary in typical usage.
+- `NoOpServerSecurityContextRepository` avoids saving the security context into `WebSession`. Every HMAC request must prove its credentials independently.
+- Public `/api/health` is skipped by the body buffer filter and the converter returns `Mono.empty()`; `permitAll` allows that route to proceed. Every other public route must be evaluated explicitly.
+- `csrf(...disable)` suits only stateless APIs using header credentials rather than browser-sent session cookies. Systems with browser logins need separate chains/CSRF protection.
+- `ServerAuthenticationEntryPointFailureHandler` translates `AuthenticationException` from the manager/converter into authentication responses. Other errors still require appropriate operational error handling.
+- `WWW-Authenticate: HMAC ...` is merely a custom contract scheme example; there is no single universal HMAC challenge across all providers.
+- Never register the same authentication filter a second time as a global `WebFilter` if it is already added to the security chain.
 
-**Giới hạn cấu hình minh họa:** Không cấu hình CORS browser hoặc endpoint streaming. Nếu bật CORS, preflight phải được xử lý trước yêu cầu chữ ký và bộ gom body cần skip route/method phù hợp; preflight không được trở thành lối đi cho request nghiệp vụ chưa xác thực.
+**Limitations of this illustrative configuration:** It does not configure browser CORS or streaming endpoints. If CORS is enabled, preflight requests must be handled prior to signature requirements and the body buffer filter must skip matching routes/methods; preflight handling must never become an unauthenticated path for business requests.
 
-## 10. Canonical request trong môi trường reactive
+## 10. Canonical Requests in a Reactive Environment
 
-HMAC đúng phụ thuộc **đúng cùng một chuỗi byte được ký** ở client và server. Việc dùng reactive publisher không thay đổi yêu cầu mật mã.
+Correct HMAC relies on **the exact same byte sequence being signed** by client and server. Using reactive publishers does not alter cryptographic requirements.
 
-Một hợp đồng minh họa:
+An illustrative contract:
 
 ```text
 UPPERCASE_METHOD + "\n" +
@@ -539,20 +539,20 @@ TIMESTAMP + "\n" +
 NONCE
 ```
 
-Đây là ví dụ do ứng dụng quy định, không phải định dạng universal. Cần thống nhất:
+This is an application-defined example, not a universal format. Both sides must agree on:
 
-| Thành phần | Những quyết định phải nêu trong hợp đồng |
+| Component | Decisions Required in the Contract |
 | --- | --- |
-| Method | Chuẩn hóa `GET`/`POST` ra sao? |
-| URI | Raw path, context path, percent encoding, query order, duplicate keys |
-| Header | Các tên nào được ký, case folding, trim whitespace, duplicate values |
-| Body | Raw bytes hay biểu diễn sau content decoding, body rỗng, checksum encoding |
-| Timestamp | Epoch seconds hay ISO-8601, clock skew, vùng UTC |
-| Nonce | Entropy, độ dài, thời gian sống, phạm vi client/key |
-| Key ID | Key version, trạng thái, overlap và revoke khi rotation |
-| Proxy | Public URL hay upstream URL được dùng để verify |
+| Method | How are `GET`/`POST` normalized? |
+| URI | Raw path, context path, percent-encoding, query order, duplicate keys |
+| Headers | Which header names are signed, case folding, whitespace trimming, duplicate values |
+| Body | Raw bytes vs. representation after content decoding, empty body, checksum encoding |
+| Timestamp | Epoch seconds vs. ISO-8601, clock skew, UTC timezone |
+| Nonce | Entropy, length, lifetime, client/key scope |
+| Key ID | Key version, status, rotation overlap and revocation |
+| Proxy | Public URL vs. upstream URL used for verification |
 
-Hai JSON tương đương về mặt ứng dụng không nhất thiết tương đương về raw bytes:
+Two application-equivalent JSON payloads are not necessarily raw-byte equivalent:
 
 ```json
 {"amount":1000,"currency":"VND"}
@@ -562,37 +562,37 @@ Hai JSON tương đương về mặt ứng dụng không nhất thiết tương 
 { "currency": "VND", "amount": 1000 }
 ```
 
-Nếu hợp đồng ký hash raw body, hai body sẽ có digest khác nhau. Không thể lấy object đã qua `@RequestBody`, serialize lại rồi cho rằng digest phải giống dữ liệu client gửi.
+If the contract signs the raw body hash, these two bodies have different digests. You cannot take an object deserialized via `@RequestBody`, re-serialize it, and expect its digest to match what the client sent.
 
-### 10.1. Proxy/gateway thay đổi gì?
+### 10.1. What Do Proxies/Gateways Change?
 
-Client có thể ký `/v1/orders?id=7`, nhưng gateway rewrite thành `/internal/orders?id=7`. Nếu verifier dùng `exchange.getRequest().getURI()` sau rewrite còn client ký đường dẫn trước rewrite, chữ ký không khớp.
+A client may sign `/v1/orders?id=7`, while the gateway rewrites it to `/internal/orders?id=7`. If the verifier uses `exchange.getRequest().getURI()` after rewriting while the client signed the pre-rewrite path, the signature will not match.
 
-Các header `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Original-URI` có thể giúp xây một URL public, **nhưng chỉ được tin khi do proxy đáng tin cậy đặt sau khi loại bỏ header do client tự khai**. Cần xác minh trust boundary ở ingress, không ghép tùy ý header của request Internet vào canonical string.
+Headers like `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and `X-Original-URI` can help reconstruct a public URL, **but may be trusted only when set by a trusted proxy after stripping caller-supplied headers**. Verify the trust boundary at ingress rather than blindly incorporating Internet request headers into the canonical string.
 
-Các test vectors nên gồm:
+Test vectors should include:
 
-- URI percent encoded (ví dụ `%2F`), dấu `+` và `%20`, query lặp thứ tự khác nhau.
-- Header tên viết hoa/thường, nhiều giá trị, whitespace và header do gateway thêm/bớt.
-- Body Unicode, body rỗng, JSON whitespace và body có Content-Encoding.
-- Server ở sau TLS termination, path prefix rewrite và multi-proxy.
-- Key rotation đang overlap, key revoke, client/key không tồn tại.
+- Percent-encoded URIs (e.g., `%2F`), `+` vs. `%20`, and repeated query keys in differing order.
+- Uppercase/lowercase header names, multi-value headers, whitespace, and gateway-added/removed headers.
+- Unicode bodies, empty bodies, JSON whitespace, and bodies with `Content-Encoding`.
+- Servers behind TLS termination, path-prefix rewriting, and multi-proxy hops.
+- Overlapping key rotation, revoked keys, and nonexistent clients/keys.
 
-Nếu gateway thay đổi body, phải xác định nơi ký và nơi xác minh đủ rõ để không có bước biến đổi bất ngờ giữa hai điểm đó.
+If a gateway modifies the body, make the signing and verification locations explicit so no unexpected transformation occurs between them.
 
-## 11. Error handling, cancellation và an toàn vận hành
+## 11. Error Handling, Cancellation, and Operational Safety
 
-Reactive authentication có thêm những failure mode liên quan tới publisher lifecycle:
+Reactive authentication introduces additional failure modes tied to publisher lifecycles:
 
-### 11.1. Không phát ra authenticated principal khi lỗi
+### 11.1. Never Emit an Authenticated Principal on Error
 
-Verifier trả `Mono.error(...)` khi không thể chứng minh yêu cầu an toàn. Không biến lỗi I/O thành `Mono.empty()` rồi để một route protected đi tiếp dưới identity cũ; không trả lại một `Authentication` đã xác thực chỉ vì signature header hiện diện.
+The verifier returns `Mono.error(...)` whenever it cannot prove a request is safe. Never convert I/O failures into `Mono.empty()` and allow a protected route to proceed under an old identity; never return an authenticated `Authentication` merely because a signature header is present.
 
-`Mono.empty()` của converter có nghĩa “không có attempt xác thực”; ở route đòi HMAC, nên coi credential thiếu là lỗi rõ ràng hoặc đảm bảo authorization yêu cầu authenticated principal và trả `401`.
+`Mono.empty()` from a converter means "no authentication attempt"; on HMAC-required routes, treat missing credentials as an explicit error or ensure authorization requires an authenticated principal and returns `401`.
 
-### 11.2. Không dùng blocking I/O trên event-loop
+### 11.2. Never Use Blocking I/O on the Event Loop
 
-Khi kho key/nonce chỉ có driver blocking, lựa chọn tốt nhất thường là dùng client/database driver reactive. Nếu bắt buộc phải gọi API blocking, phải cô lập trên scheduler được quản lý thích hợp (chẳng hạn `Schedulers.boundedElastic()`) với timeout, hạn mức concurrency và giám sát rõ ràng:
+When the key/nonce store has only a blocking driver, the best option is typically migrating to a reactive client/database driver. If a blocking API call is unavoidable, isolate it on an appropriately managed scheduler (such as `Schedulers.boundedElastic()`) with timeouts, concurrency limits, and explicit monitoring:
 
 ```java
 Mono<KeyRecord> loadKey(String keyId) {
@@ -601,27 +601,27 @@ Mono<KeyRecord> loadKey(String keyId) {
 }
 ```
 
-Đây là biện pháp chuyển tiếp cho I/O blocking, không biến repository thành nonblocking thật. Không offload tùy tiện toàn bộ request hoặc dùng `parallel()` để giải quyết vấn đề có thể xử lý bằng I/O reactive.
+This is a transitional measure for blocking I/O and does not make the repository truly non-blocking. Never offload the entire request indiscriminately or use `parallel()` to solve what reactive I/O can handle natively.
 
-### 11.3. DataBuffer và cancel
+### 11.3. DataBuffer and Cancellation
 
-Reactive pipeline có thể bị cancel khi client ngắt kết nối hoặc timeout. Đảm bảo buffer đã cấp phát được release đúng theo hợp đồng Spring WebFlux. Sau `DataBufferUtils.join`, dữ liệu được đọc thành byte array, rồi release composite buffer trong `finally` như ví dụ.
+A reactive pipeline can be cancelled when a client disconnects or times out. Ensure allocated buffers are released properly per Spring WebFlux's contract. After `DataBufferUtils.join`, read data into a byte array and release the composite buffer in `finally` as shown in the example.
 
-Đừng giữ `DataBuffer` có pooled memory trong cache toàn cục hoặc trong principal. Nếu lưu body bytes để kiểm thử/debug, chỉ lưu theo phạm vi request và tuân thủ retention/PII policy.
+Never store pooled-memory `DataBuffer` instances in a global cache or inside a principal. If storing body bytes for testing/debugging, keep them request-scoped and follow retention/PII policies.
 
-### 11.4. Bảo vệ log và response
+### 11.4. Protecting Logs and Responses
 
-Response `401` nên dùng thông điệp chung như “Unauthorized”, không tiết lộ sự tồn tại của key ID, key version nào đã khớp, expected signature, shared secret hoặc canonical string chứa body nhạy cảm. Log nội bộ có thể ghi request ID, client identifier đã giảm nhạy cảm và mã lý do như `signature_mismatch`, `replay_detected`, `key_store_unavailable`.
+A `401` response should use a generic message such as "Unauthorized," revealing neither key ID existence, which key version matched, expected signatures, shared secrets, nor canonical strings containing sensitive bodies. Internal logs can record request ID, minimized client identifier, and reason codes like `signature_mismatch`, `replay_detected`, `key_store_unavailable`.
 
-Security metrics nên phân biệt sai credential, replay bị chặn, thiếu quyền và outage vận hành. Không log body thô hoặc chữ ký đầy đủ như một phương án mặc định.
+Security metrics should distinguish invalid credentials, blocked replays, insufficient permissions, and operational outages. Never log raw bodies or full signatures by default.
 
-### 11.5. Retry và idempotency
+### 11.5. Retries and Idempotency
 
-Nonce chống replay cho một credential trong một khoảng thời gian; nó không phải idempotency key. Với request tạo đơn hàng, retry sau timeout bằng cùng nonce có thể bị chặn dù request đầu đã thành công. Retry dùng nonce mới có thể tạo đơn hàng thứ hai nếu không có idempotency ở service. Hai hợp đồng phải được thiết kế song song.
+A nonce prevents replay for a credential within a time window; it is not an idempotency key. For order-creation requests, retrying after a timeout with the same nonce may be blocked even if the first request succeeded. Retrying with a new nonce can create a second order unless the service enforces idempotency. Both contracts must be designed alongside each other.
 
-## 12. Kiểm thử reactive authentication bằng WebTestClient
+## 12. Testing Reactive Authentication with WebTestClient
 
-Dùng `WebTestClient` với ứng dụng thực chạy qua `SecurityWebFilterChain` và routing WebFlux. Ví dụ Spring Boot:
+Use `WebTestClient` against the real application running through `SecurityWebFilterChain` and WebFlux routing. Spring Boot example:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -646,8 +646,8 @@ class HmacReactiveAuthenticationIT {
                 {"sku":"A1","quantity":1}
                 """.getBytes(StandardCharsets.UTF_8);
 
-        // signedHeaders phải tính chữ ký đúng trên body byte[],
-        // theo key, timestamp, nonce mới và canonical URI của fixture.
+        // signedHeaders must compute the signature over the exact body byte[],
+        // using the key, fresh timestamp/nonce, and canonical URI of the fixture.
         HttpHeaders headers = signedHeaders(
                 "POST", "/api/orders", body, "client-with-orders-create");
 
@@ -661,71 +661,71 @@ class HmacReactiveAuthenticationIT {
 }
 ```
 
-`signedHeaders` là helper do test fixture cung cấp, không phải API Spring. Test cần tạo nonce duy nhất hoặc cô lập replay store giữa các lần chạy; ký **cùng một mảng byte** thực sự gửi lên.
+`signedHeaders` is a helper supplied by the test fixture, not a Spring API. Tests must generate unique nonces or isolate the replay store across runs, and sign **the exact byte array** actually sent.
 
-Ma trận test tối thiểu:
+Minimum test matrix:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Thiếu signature trên route protected | `401`; handler/service không chạy |
-| Key không biết đến, revoked hoặc signature sai | `401` không lộ trạng thái khóa |
-| HMAC hợp lệ, đủ authority | `2xx` theo endpoint; handler nhận đúng body |
-| HMAC hợp lệ, thiếu authority | `403`; không tạo side effect |
-| HMAC hợp lệ, tenant/ownership sai | Từ chối theo policy, không rò dữ liệu tenant |
-| Body bị đổi một byte sau khi ký | `401`, không vào handler |
-| Timestamp ngoài cửa sổ | Từ chối trước handler |
-| Nonce phát lại trên một hoặc nhiều instance | Request lặp bị chặn; race đồng thời tối đa một request vượt qua |
-| Key rotation overlap và revoke | Chỉ phiên bản key được phép xác thực |
-| Body rỗng, Unicode, query lặp, header trùng | Kết quả khớp canonical test vectors |
-| Body vượt `MAX_BODY_BYTES` | `413`; không cấp principal |
-| Publisher bị cancel giữa lúc đọc body | Không còn buffer pooled bị giữ lại bất thường |
-| Kho key hoặc nonce ngừng hoạt động | Fail closed và phản hồi lỗi dịch vụ phù hợp |
-| Gateway rewrite path/body/header | HMAC xác minh theo representation đã công bố |
-| `/api/health` public | Không cần HMAC và vẫn vào handler |
-| Nhiều security chain | Route bảo vệ khớp chain HMAC đúng thứ tự |
-| Handler/blocking dependency | Không chặn event-loop một cách không kiểm soát |
+| Missing signature on protected route | `401`; handler/service does not run |
+| Unknown/revoked key or wrong signature | `401` without leaking key state |
+| Valid HMAC, sufficient authority | `2xx` per endpoint; handler receives exact body |
+| Valid HMAC, missing authority | `403`; no side effects created |
+| Valid HMAC, wrong tenant/ownership | Rejected per policy, no tenant data leaked |
+| Single byte altered in body after signing | `401`, does not reach handler |
+| Timestamp outside window | Rejected before handler |
+| Replayed nonce on one or multiple instances | Duplicate rejected; concurrent race admits at most one request |
+| Key rotation overlap and revocation | Only authorized key versions authenticate |
+| Empty body, Unicode, repeated query params, duplicate headers | Outcome matches canonical test vectors |
+| Body exceeds `MAX_BODY_BYTES` | `413`; no principal issued |
+| Publisher cancelled mid-body read | No pooled buffers remain retained abnormally |
+| Key store or nonce store down | Fail closed with appropriate service error response |
+| Gateway rewrites path/body/headers | HMAC verifies against published representation |
+| Public `/api/health` | Does not require HMAC and reaches handler |
+| Multiple security chains | Protected routes match the HMAC chain in proper order |
+| Handler/blocking dependencies | Event loop is not blocked uncontrolledly |
 
-Nên kiểm tra **handler/service không được gọi** khi signature sai, replay, body quá lớn hoặc thiếu quyền. Status code đơn lẻ không chứng minh rằng request đã bị chặn trước khi tạo side effect.
+Assert that **handlers/services are not invoked** on bad signatures, replays, oversized bodies, or missing permissions. A status code alone does not prove the request was stopped before causing side effects.
 
-### Unit test của verifier và manager
+### Unit Testing the Verifier and Manager
 
-Tách kiểm thử canonicalization/HMAC thành unit test với test vectors xác định, bao gồm:
+Separate canonicalization/HMAC verification into deterministic unit tests with test vectors covering:
 
-- Chữ ký hợp lệ theo HMAC-SHA256, chữ ký thay đổi một byte, signature encoding không hợp lệ.
-- Timestamp sát ranh giới cửa sổ, đồng hồ lệch, nonce lặp sau khi request đầu reserve thành công.
-- Hai request song song vào `reserveOnce` và lỗi dependency.
-- Client từ tenant khác có đúng HMAC nhưng không được gán authority/ownership không hợp lệ.
+- Valid HMAC-SHA256 signatures, single-byte signature mutations, and invalid signature encodings.
+- Timestamps right at window boundaries, clock skew, and duplicated nonces after a first request succeeds in reserving.
+- Two concurrent requests entering `reserveOnce` and dependency failures.
+- Clients from another tenant having valid HMAC yet never receiving invalid authorities/ownership.
 
-Có thể dùng `StepVerifier` để kiểm tra kết quả `Mono` hoặc `Flux` và chứng minh đường lỗi phát `onError` tương ứng, không bị chuyển sang success/empty ngoài dự kiến. Không dùng `block()` trong production chỉ để tiện đọc kết quả của publisher.
+Use `StepVerifier` to inspect `Mono`/`Flux` outcomes and confirm error paths emit the expected `onError` signals without unexpectedly turning into success or empty signals. Never use `block()` in production merely for convenience reading publisher results.
 
-## 13. Sai lầm phổ biến
+## 13. Common Mistakes
 
-1. **Dùng filter Servlet trong WebFlux.** `OncePerRequestFilter`/`HttpServletRequestWrapper` không phải API xử lý HTTP native của WebFlux.
-2. **Xem `Mono.empty()` từ converter là “xác thực thành công”.** Empty chỉ nghĩa là không có attempt; protected route vẫn cần identity.
-3. **Đặt principal vào `ThreadLocal`.** Reactive chain có thể đổi thread; cần Reactor Context do Spring Security quản lý.
-4. **Gọi `block()` hoặc `subscribe()` thủ công trong verifier.** Dễ nghẽn event-loop, mất error propagation và tạo side effect tách khỏi request lifecycle.
-5. **Đọc `Flux<DataBuffer>` rồi không phát lại body.** Handler có thể nhận body rỗng hoặc publisher không còn đọc được.
-6. **Gom body không giới hạn hoặc quên release DataBuffer.** Gây rủi ro memory và leak trong API bị gọi nhiều.
-7. **Dùng body hash do client gửi mà không tính lại.** Kẻ tấn công có thể đổi body mà signature không bảo vệ dữ liệu thực.
-8. **Cho request đi tiếp khi nonce store lỗi.** Không còn bảo đảm replay protection; phải fail closed.
-9. **Nhầm HMAC hợp lệ với đủ quyền.** Authority và tenant vẫn cần kiểm tra bằng chính sách phía server.
-10. **Chỉ test qua loopback, bỏ gateway.** URI rewriting, forwarding headers và body transformation có thể phá canonical request.
-11. **Trả nguyên lỗi khóa/chữ ký cho client.** Lộ thông tin nhạy cảm; dùng response tổng quát và log nội bộ phù hợp.
-12. **Bỏ qua CORS preflight hoặc public route trong filter.** Cần matcher cụ thể, không mặc nhiên buộc mọi request HTTP phải có HMAC.
+1. **Using Servlet filters in WebFlux.** `OncePerRequestFilter`/`HttpServletRequestWrapper` are not native WebFlux HTTP APIs.
+2. **Treating `Mono.empty()` from a converter as "authentication succeeded."** Empty only means no attempt; protected routes still require an identity.
+3. **Storing principals in `ThreadLocal`.** Reactive chains switch threads; use Spring Security-managed Reactor Context.
+4. **Calling `block()` or manual `subscribe()` inside a verifier.** Stalls the event loop, drops error propagation, and creates side effects detached from the request lifecycle.
+5. **Reading `Flux<DataBuffer>` without replaying the body.** The handler may receive an empty body or an unreadable publisher.
+6. **Buffering bodies unboundedly or forgetting to release `DataBuffer`s.** Risks memory exhaustion and leaks under high request rates.
+7. **Using a client-supplied body hash without recomputing it.** Attackers can swap the body while the signature fails to cover the actual payload.
+8. **Letting requests pass when the nonce store fails.** Breaks replay protection guarantees; always fail closed.
+9. **Confusing valid HMAC with sufficient permissions.** Authorities and tenants must still be verified against server-side policy.
+10. **Testing only over loopback and skipping gateways.** URI rewriting, forwarding headers, and body transformations can break canonical requests.
+11. **Returning raw key/signature errors to clients.** Leaks sensitive information; return generic responses and log internally as appropriate.
+12. **Ignoring CORS preflight or public routes in the filter.** Use explicit matchers rather than blindly requiring HMAC on every HTTP request.
 
-## 14. Bài thực hành: reactive HMAC API từ đầu đến cuối
+## 14. Hands-On Exercise: End-to-End Reactive HMAC API
 
-Xây một API `POST /api/orders` với WebFlux và Spring Security. Hợp đồng ký gồm method, raw path/query, `Content-Type`, SHA-256 raw body, timestamp và nonce; header `X-Key-Id` chọn khóa theo phiên bản hợp lệ. API yêu cầu authority `orders:create`, và tenant của order phải khớp principal phía server.
+Build a `POST /api/orders` API using WebFlux and Spring Security. The signing contract covers method, raw path/query, `Content-Type`, raw-body SHA-256, timestamp, and nonce; header `X-Key-Id` selects a valid key version. The API requires authority `orders:create`, and the order's tenant must match the server-side principal.
 
-Thực hiện theo thứ tự:
+Follow this order:
 
-1. Viết canonicalizer có test vectors cho URI, header, raw JSON bytes và encoding.
-2. Viết `ReactiveHmacVerifier` dùng key store + nonce store reactive, xác minh HMAC và reserve nonce atomic.
-3. Viết body buffering `WebFilter` có `DataBufferUtils.join(..., maxByteCount)`, release và `ServerHttpRequestDecorator` phát lại body.
-4. Tạo `ServerAuthenticationConverter` để lấy credential và `ReactiveAuthenticationManager` để tạo `Authentication` đã xác thực.
-5. Cấu hình `AuthenticationWebFilter`, `SecurityWebFilterChain`, `401` entry point, `403` denied handler và route public.
-6. Xây controller nhận `Mono<@Valid ...>` hoặc DTO phù hợp, xử lý nghiệp vụ bằng reactive service, kiểm tra tenant và idempotency.
-7. Dùng `WebTestClient` kiểm thử success/failure, replay, key rotation, body bytes, proxy path rewrite và lỗi dependency; xác nhận request bị từ chối không chạy handler.
-8. Quan sát metrics và đánh giá memory khi nhiều request đồng thời, tránh log secret/body và kiểm tra cancellation.
+1. Write a canonicalizer with test vectors covering URI, headers, raw JSON bytes, and encoding.
+2. Write `ReactiveHmacVerifier` using reactive key and nonce stores to verify HMAC and atomically reserve nonces.
+3. Write a body-buffering `WebFilter` using `DataBufferUtils.join(..., maxByteCount)`, release, and `ServerHttpRequestDecorator` to replay the body.
+4. Create `ServerAuthenticationConverter` to extract credentials and `ReactiveAuthenticationManager` to produce an authenticated `Authentication`.
+5. Configure `AuthenticationWebFilter`, `SecurityWebFilterChain`, `401` entry point, `403` denied handler, and public routes.
+6. Build the controller accepting `Mono<@Valid ...>` or an appropriate DTO, executing business logic through a reactive service while checking tenant and idempotency.
+7. Use `WebTestClient` to test success/failure, replay, key rotation, body bytes, proxy path rewrites, and dependency errors; assert rejected requests never run the handler.
+8. Observe metrics and evaluate memory under concurrent requests, avoiding logging secrets/bodies and testing cancellation.
 
-**Tiêu chí hoàn thành:** Mọi request protected chỉ được vào WebFlux handler sau khi HMAC/canonical request, timestamp, nonce và khóa đã được xác minh; body downstream nhận đúng bytes đã ký; danh tính được lan truyền qua Reactor Context; authorization vẫn có thể trả `403`; luồng xác thực không chặn event-loop hoặc bỏ qua kiểm tra khi phụ thuộc gặp lỗi. Đây là nền tảng cho reactive authentication an toàn trong Spring WebFlux.
+**Completion criteria:** Every protected request reaches the WebFlux handler only after HMAC/canonical request, timestamp, nonce, and key are verified; downstream receives the exact signed body bytes; identity propagates through Reactor Context; authorization can still return `403`; and the authentication flow never blocks the event loop or skips checks when dependencies fail. This forms the foundation for secure reactive authentication in Spring WebFlux.

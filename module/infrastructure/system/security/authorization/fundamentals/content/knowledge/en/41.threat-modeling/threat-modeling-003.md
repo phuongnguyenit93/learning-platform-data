@@ -1,66 +1,66 @@
-# Privilege escalation path: Mô hình hóa đường leo thang đặc quyền
+# Privilege Escalation Path: Modeling Privilege Escalation Paths
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **privilege escalation path** và phân biệt đường tăng quyền dọc, mở rộng quyền ngang và vượt ranh giới tenant.
-2. Biểu diễn đường tăng quyền thành chuỗi **trạng thái quyền – hành động – điều kiện** có thể xác minh, sử dụng khung **subject, action, resource, context**.
-3. Xác định những mắt xích dễ bị lợi dụng trong RBAC, ABAC, ACL theo đối tượng, ủy quyền cho service và cơ chế thực thi tại server.
-4. Xây dựng sơ đồ đường đi, đánh giá điều kiện tiên quyết, ranh giới tin cậy, tác động và các điểm có thể chặn.
-5. Chuyển giả thuyết threat modeling thành yêu cầu phòng vệ, kiểm thử âm tính, bằng chứng audit và kế hoạch xử lý có trách nhiệm.
+1. Explain a **privilege escalation path** and distinguish vertical escalation, horizontal escalation, and cross-tenant boundary violations.
+2. Represent escalation paths as verifiable chains of **permission state – action – condition**, using the **subject, action, resource, context** model.
+3. Identify weak links in RBAC, ABAC, object-level ACLs, service delegation, and server-side enforcement mechanisms.
+4. Build path diagrams and evaluate preconditions, trust boundaries, impact, and candidate choke points.
+5. Translate threat modeling hypotheses into defensive requirements, negative tests, audit evidence, and accountable remediation plans.
 
-## 1. Đường leo thang đặc quyền là gì?
+## 1. What is a privilege escalation path?
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, **authentication** xác nhận ai đang gửi yêu cầu, còn **authorization** quyết định chủ thể có được thực hiện hành động cụ thể trên tài nguyên cụ thể trong ngữ cảnh hiện tại hay không. Một tài khoản đăng nhập hợp lệ vẫn có thể tạo ra yêu cầu **vượt quyền**.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, **authentication** confirms who is sending a request, whereas **authorization** decides whether the subject may perform a specific action on a specific resource in the current context. A validly signed-in account can still submit an **unauthorized** request.
 
-**Privilege escalation** (leo thang đặc quyền) là tình huống một chủ thể đạt được năng lực truy cập hoặc thao tác vượt mức được cấp hợp lệ. **Privilege escalation path** là **chuỗi bước và điều kiện** khiến điều đó có thể xảy ra. Một đường đi có thể chỉ có một bước, hoặc qua nhiều mắt xích, ví dụ: có quyền sửa membership nhóm → tự gán role cao hơn → dùng role mới để xuất dữ liệu nhạy cảm.
+**Privilege escalation** is a condition where a subject gains access or operational capabilities beyond what was legitimately granted. A **privilege escalation path** is the **chain of steps and conditions** that makes it possible. A path may be a single step or span multiple links—for example: permission to edit group membership → self-assigning a higher role → using the new role to export sensitive data.
 
-Phân biệt ba hình thái quan trọng:
+Distinguish three key forms:
 
-| Hình thái | Diễn giải | Ví dụ trong hệ thống SaaS |
+| Form | Explanation | Example in a SaaS system |
 |---|---|---|
-| **Vertical escalation** – tăng quyền dọc | Từ vai trò thấp sang hành động đặc quyền cao hơn | Member tự gán role Tenant Admin rồi thay chính sách |
-| **Horizontal escalation** – mở rộng quyền ngang | Truy cập tài nguyên hoặc danh tính ngang cấp nhưng không thuộc quyền | Member A đọc tài liệu riêng của member B |
-| **Cross-tenant escalation** – vượt ranh giới tenant | Dùng quyền trong tenant A để chi phối tài nguyên tenant B | Quản trị tenant A cấp quyền trên tenant B |
+| **Vertical escalation** | Moving from a lower role to higher-privilege actions | A member self-assigns the Tenant Admin role and then modifies policies |
+| **Horizontal escalation** | Accessing peer-level resources or identities outside one's grants | Member A reads private documents belonging to member B |
+| **Cross-tenant escalation** | Using permissions in tenant A to influence tenant B's resources | Tenant A admin grants permissions in tenant B |
 
-Một đường đi ngang hoặc xuyên tenant có thể là **bước trung gian** dẫn đến tăng quyền dọc. Bởi vậy không chỉ tìm endpoint tên `admin` hay role tên `superuser`. Cần xem mọi cách một chủ thể có thể **tự mở rộng năng lực**, kể cả thay owner, thêm thành viên, tạo API key, ủy quyền job hoặc chỉnh thuộc tính ABAC.
+A horizontal or cross-tenant path can serve as an **intermediate step** leading to vertical escalation. Therefore, do not look only for endpoints named `admin` or roles named `superuser`. Inspect every way a subject can **expand their capabilities**, including changing owners, adding members, creating API keys, delegating jobs, or modifying ABAC attributes.
 
-**Điều cần phân biệt:** một quy trình nâng quyền **được duyệt** (ví dụ quản trị viên cấp role cho người khác theo quy trình) không phải lỗ hổng. Đường đi trở thành rủi ro khi chủ thể có thể đạt năng lực ấy **không thỏa chính sách hoặc không qua thẩm quyền phê duyệt**. Sơ đồ chỉ là giả thuyết cho đến khi điều kiện từng bước được xác minh.
+**Important distinction:** an **approved** elevation workflow (e.g., an administrator granting a role to someone following proper process) is not a vulnerability. A path becomes a risk when a subject can obtain that capability **in violation of policy or without proper approval authority**. A diagram remains a hypothesis until the conditions at every step are verified.
 
-### Tại sao một lần kiểm tra quyền thành công vẫn chưa đủ?
+### Why a single passing permission check is still insufficient
 
-Một API có thể kiểm tra `project.member.update` đúng cho thao tác sửa thành viên, nhưng nếu payload được phép sửa cả `role=tenant_admin` thì người gọi đã biến **quyền quản lý thành viên thông thường** thành **quyền cấp đặc quyền cấp tenant**. Lỗi nằm ở **ngữ nghĩa hành động và đối tượng được sửa**, không nhất thiết ở việc hoàn toàn thiếu middleware.
+An API might accurately check `project.member.update` for editing members, yet if the payload allows setting `role=tenant_admin`, the caller turns **ordinary member-management permission** into **tenant-wide privilege granting**. The flaw lies in the **semantics of the action and target object**, not necessarily in a complete absence of middleware.
 
-Tương tự, một thao tác quản trị được gọi gián tiếp bởi service có quyền cao sẽ nguy hiểm nếu service không kiểm tra **ai yêu cầu, vì mục đích gì, trên tenant/resource nào**. Cơ chế đó thường được mô tả như **confused deputy**.
+Similarly, an administrative operation invoked indirectly by a highly privileged service becomes dangerous if the service fails to verify **who requested it, for what purpose, and on which tenant/resource**. That mechanism is commonly described as a **confused deputy**.
 
-## 2. Các khái niệm và ranh giới cần lập bản đồ
+## 2. Concepts and boundaries to map
 
-Mỗi đánh giá đường tăng quyền nên xác định:
+Every escalation path assessment should identify:
 
-- **Điểm xuất phát:** principal bị giới hạn, các role/grant, tenant, resource, token/session và những năng lực có thật. Có thể là user, service account hoặc client ứng dụng.
-- **Mục tiêu của kẻ tấn công:** một năng lực không được duyệt, chẳng hạn `invoice.export` của tenant khác, `role.assign.admin` hoặc thay đổi policy.
-- **Bước chuyển quyền:** một API, job, thay đổi dữ liệu hoặc luồng ủy quyền khiến trạng thái quyền hay hành động tiếp theo thay đổi.
-- **Điều kiện cần:** membership, role, thuộc tính ABAC, ACL, owner, trạng thái phiên, thời hạn, approval và ngữ cảnh lúc diễn ra.
-- **Ranh giới tin cậy:** chuyển từ client sang server, từ service này sang service khác, từ tenant A sang B, từ policy store sang cache, từ yêu cầu user sang worker đặc quyền.
-- **Điểm chặn:** kiểm tra quyền tại PEP, kiểm soát gán role, ràng buộc tenant/object, phân tách trách nhiệm, xác nhận lại trước thao tác nhạy cảm.
+- **Starting point:** the constrained principal, roles/grants, tenant, resources, tokens/sessions, and actual capabilities. This may be a human user, service account, or application client.
+- **Attacker goal:** an unapproved capability, such as `invoice.export` for another tenant, `role.assign.admin`, or policy modification.
+- **Permission transition step:** an API, job, data mutation, or delegation flow that changes permission state or subsequent actions.
+- **Required conditions:** membership, roles, ABAC attributes, ACLs, ownership, session state, expiration, approvals, and runtime context.
+- **Trust boundaries:** crossing from client to server, service to service, tenant A to B, policy store to cache, or user request to privileged worker.
+- **Choke points:** PEP permission checks, role-grant controls, tenant/object constraints, separation of duties, and re-verification before sensitive actions.
 
-Các thành phần điển hình của luồng phân quyền:
+Typical components in an authorization flow:
 
-| Thành phần | Vai trò | Câu hỏi threat modeling |
+| Component | Role | Threat modeling questions |
 |---|---|---|
-| Identity/session | Xác minh danh tính và trạng thái phiên | Token có bị dùng sai danh tính, tenant, session hoặc giữ quyền cũ không? |
-| API / PEP | Thực thi quyết định ALLOW/DENY | Đường nào bỏ kiểm tra, kiểm tra quá rộng hoặc thực thi trước khi kiểm? |
-| PDP/policy engine | Tính quyết định theo rule | Policy có default deny, đúng action, resource, scope và thuộc tính không? |
-| Role/grant/ACL store | Lưu quyền đã cấp và quan hệ tài nguyên | Ai được phép sửa quyền? Có thể sửa quyền của chính mình không? |
-| Resource database | Nguồn tenant, owner, trạng thái tài nguyên | Client có thể giả tenant ID hoặc chủ sở hữu không? |
-| Job/worker/service account | Thực thi tác vụ được ủy quyền | Có giữ lại danh tính, scope, mục đích và kiểm tra tại lúc thực thi không? |
-| Cache/token claims | Tối ưu truy cập dữ liệu quyền | Quyền đã thu hồi có vẫn được sử dụng sau mốc hiệu lực không? |
-| Audit/monitoring | Lưu bằng chứng, phát hiện bất thường | Có liên kết được ai, bằng cách nào, đã đổi quyền gì và kết quả ra sao không? |
+| Identity/session | Verifies identity and session state | Can tokens be misused across identities, tenants, sessions, or carry stale privileges? |
+| API / PEP | Enforces ALLOW/DENY decisions | Which paths skip checks, check too broadly, or execute before checking? |
+| PDP/policy engine | Computes decisions from rules | Does policy default to deny, match exact action, resource, scope, and attributes? |
+| Role/grant/ACL store | Stores granted permissions and resource relationships | Who may edit permissions? Can someone edit their own permissions? |
+| Resource database | Source of tenant, owner, and resource state | Can the client spoof tenant ID or ownership? |
+| Job/worker/service account | Executes delegated tasks | Does it preserve original identity, scope, purpose, and check at execution time? |
+| Cache/token claims | Optimizes access to permission data | Can revoked permissions still be used past the effective cutoff? |
+| Audit/monitoring | Preserves evidence and detects anomalies | Can it correlate who acted, how, what permissions changed, and the outcome? |
 
 ```mermaid
 flowchart LR
-  U["Client: user có quyền hạn chế"] -->|request| API["API / PEP"]
+  U["Client: limited-privilege user"] -->|request| API["API / PEP"]
   API -->|subject, action, resource, context| PDP["PDP / policy"]
   PDP -->|facts| IAM["Role / ACL / membership"]
   PDP -->|resource context| DB["Database: owner, tenant"]
@@ -74,137 +74,137 @@ flowchart LR
   JOB --> AUDIT
 ```
 
-Các mũi tên trên chỉ luồng tin cậy phải kiểm chứng. Đường `client → API` không cho phép client tự quyết định role hoặc resource tenant. Đường `API → worker` cần ngăn **mượn đặc quyền** của worker để làm việc vượt quyền người khởi tạo.
+The arrows above denote trust flows that must be verified. The `client → API` path must not let the client dictate roles or resource tenants. The `API → worker` path must prevent **borrowing the worker's privileges** to act beyond the initiator's permissions.
 
-## 3. Biểu diễn privilege escalation path bằng đồ thị
+## 3. Representing privilege escalation paths as graphs
 
-Để phân tích đường đi, không nên dùng mỗi danh sách role. Cần biểu diễn **trạng thái năng lực** và **phép chuyển**.
+To analyze paths, do not rely solely on a flat list of roles. Model **capability states** and **transitions**.
 
-**Nút**: một trạng thái mô tả principal cùng các quyền/quan hệ trong phạm vi cụ thể, ví dụ “`member-17` có thể quản lý cộng tác viên dự án P của tenant A”.
+**Node:** a state describing a principal along with permissions/relationships within a specific scope—for example, "`member-17` can manage collaborators on project P of tenant A."
 
-**Cạnh**: hành động có thể tạo năng lực hoặc truy cập mới, ví dụ “cấp role cho một principal”, “chuyển owner”, “tạo token có scope”, “khởi chạy worker có quyền rộng”.
+**Edge:** an action capable of creating new capabilities or access—for example, "grant role to a principal," "transfer owner," "mint a scoped token," or "launch a broadly privileged worker."
 
-Một cạnh hữu ích cần ghi: `actor`, `action`, `resource`, `context`, quyền đang cần, điều kiện tin cậy, thay đổi sau bước, nơi PEP/PDP kiểm tra, dấu hiệu có thể quan sát. Nếu chưa xác thực một điều kiện, gắn trạng thái **giả thuyết**; đừng mặc định có thể khai thác.
+A useful edge records: `actor`, `action`, `resource`, `context`, required current permission, trust conditions, post-step state change, where PEP/PDP checks occur, and observable signals. If a condition has not been validated yet, mark it as a **hypothesis**; never assume exploitability by default.
 
-### Ví dụ đường đi giả định
+### Hypothetical path example
 
-Hệ thống quản lý dự án cho thành viên quản lý lời mời trong **dự án do mình sở hữu**. Role `tenant_admin` phải do quản trị tenant cấp. Giả sử một endpoint mời thành viên lại chấp nhận role tùy ý từ request mà không kiểm tra quyền gán role.
+A project management system allows members to manage invitations in **projects they own**. The `tenant_admin` role must be granted only by a tenant administrator. Suppose a member-invitation endpoint accepts an arbitrary role from the request without checking role-granting permissions.
 
 ```mermaid
 flowchart TD
-  A["N0: member của tenant A, owner dự án P"] -->|"Có quyền quản lý lời mời P"| B["N1: gọi thao tác thêm/sửa membership P"]
-  B -->|"Thiếu kiểm tra role được phép gán"| C["N2: tự nhận role tenant_admin"]
-  C -->|"Role mới được hệ thống chấp nhận"| D["N3: truy cập chức năng quản trị tenant A"]
-  D -->|"Cấp quyền export / sửa policy"| E["Mục tiêu: năng lực ngoài thẩm quyền ban đầu"]
-  X["Điểm chặn: kiểm tra role có thể ủy quyền và scope"] -.-> B
-  Y["Điểm chặn: tách role quản trị tenant khỏi role dự án"] -.-> C
+  A["N0: member of tenant A, owner of project P"] -->|"Has invite management rights for P"| B["N1: call add/edit membership on P"]
+  B -->|"Missing check on assignable roles"| C["N2: self-assign tenant_admin role"]
+  C -->|"New role accepted by system"| D["N3: access tenant A admin functions"]
+  D -->|"Grant export / edit policies"| E["Goal: capability outside initial authority"]
+  X["Choke point: validate assignable roles and scope"] -.-> B
+  Y["Choke point: separate tenant admin roles from project roles"] -.-> C
 ```
 
-Đường này gồm **nhiều giả định cần kiểm chứng**: API có thật sự chấp nhận thay đổi role? Role tenant_admin có hiệu lực ở đâu? Việc gán role có phải qua approval? Session/token có nhận quyền mới? Dữ liệu grant có được commit? Thực tế nếu bất kỳ điểm chặn nào bảo đảm đúng, đường đi có thể **không khả thi**.
+This path relies on **multiple assumptions to verify**: does the API actually accept the role change? Where does `tenant_admin` take effect? Does role assignment require approval? Do active sessions/tokens pick up the new role? Is the grant persisted? In practice, if any choke point holds properly, the path may be **infeasible**.
 
-### Bảng phân rã đường đi
+### Path breakdown table
 
-| Bước | Trạng thái trước | Hành động / điều kiện | Trạng thái sau | Kiểm soát phải có |
+| Step | Prior state | Action / condition | Resulting state | Required control |
 |---|---|---|---|---|
-| S0 | Member của tenant A, owner dự án P | Thực hiện thao tác quản lý thành viên dự án P | Quyền dự án vẫn giới hạn | Kiểm tra quyền theo P và tenant |
-| S1 | Member chỉ có quyền mời role thường | Yêu cầu gán role cấp tenant | **Không được phép tăng quyền** | `role.assign`, danh sách role được ủy quyền, phê duyệt |
-| S2 | Giả sử lỗi ở S1 cho ra grant admin | Dùng grant đó ở API quản trị | Năng lực quản trị phát sinh | Kiểm tra tính hợp lệ của grant và cơ chế cấp quyền |
-| S3 | Giả sử đã có admin trái phép | Thao tác xuất dữ liệu/sửa policy | Tài nguyên nhạy cảm bị tác động | Kiểm tra tenant, scope, điều kiện, separation of duties |
+| S0 | Member of tenant A, owner of project P | Perform project P member management | Project permissions remain bounded | Check permissions scoped to P and tenant |
+| S1 | Member allowed only to invite standard roles | Request granting a tenant-level role | **Elevation must be denied** | `role.assign`, delegable role allowlist, approvals |
+| S2 | Assuming S1 bug yielded an admin grant | Use that grant on an admin API | Admin capability emerges | Validate grant validity and issuance mechanism |
+| S3 | Assuming unauthorized admin exists | Export data / modify policies | Sensitive resources impacted | Tenant, scope, condition checks, separation of duties |
 
-Gắn mỗi cạnh với mã phát hiện, mức độ bằng chứng và chủ sở hữu. Nếu S1 đã chặn đúng, những trạng thái S2/S3 chỉ còn là **hậu quả giả định**, không được báo cáo như sự cố đã xảy ra.
+Tag each edge with a finding ID, evidence confidence, and owner. If S1 blocks properly, states S2/S3 remain **hypothetical consequences** and must not be reported as occurring incidents.
 
-### Trình tự tìm đường đi có hệ thống
+### Systematic path discovery sequence
 
-1. **Chọn mục tiêu rủi ro:** ví dụ đọc dữ liệu tenant khác hoặc tự cấp quyền admin.
-2. **Đi ngược từ mục tiêu:** API, job, principal, role hoặc grant nào thực hiện được hành động đó?
-3. **Truy ngược quyền cấp:** ai có thể tạo/sửa role, group, ACL, owner, token scope hay policy khiến năng lực xuất hiện?
-4. **Đi xuôi từ tài khoản quyền thấp:** chủ thể này thật sự có quyền gọi các thao tác trung gian nào, trên resource/tenant nào?
-5. **Kiểm tra điều kiện từng cạnh:** trạng thái, version quyền, phê duyệt, session, tài nguyên, ranh giới tin cậy và thời điểm.
-6. **Đánh dấu điểm cắt:** một kiểm tra quyền đáng tin tại PEP có thể ngăn nhiều đường; ưu tiên điểm cắt có phạm vi bảo vệ lớn.
-7. **Chuyển thành kiểm thử:** với mỗi cạnh chưa được chứng minh an toàn, dùng fixture quyền thấp và assertion không có tác dụng phụ.
+1. **Select target risk:** e.g., reading another tenant's data or self-granting admin.
+2. **Walk backward from the goal:** which API, job, principal, role, or grant performs that action?
+3. **Trace grant authority backward:** who can create/modify roles, groups, ACLs, owners, token scopes, or policies to enable that capability?
+4. **Walk forward from low-privilege accounts:** which intermediate operations can this subject genuinely invoke, on which resources/tenants?
+5. **Verify each edge's conditions:** status, permission version, approvals, session, resource, trust boundary, and timing.
+6. **Mark cut points:** one reliable PEP check can block multiple paths; prioritize cut points with wide coverage.
+7. **Convert to tests:** for every edge not yet proven safe, write low-privilege fixtures and zero-side-effect assertions.
 
-Không nên tính “đường đi ngắn nhất” chỉ bằng số endpoint. Một cạnh khó đáp ứng (ví dụ yêu cầu admin độc lập phê duyệt) có xác suất khác xa một endpoint public dùng claim do client tự khai. Việc tìm kiếm tự động cần giữ thông tin **tenant, resource, điều kiện thời gian, owner và scope** trong trạng thái; nếu gộp hết thành role chung, đồ thị sẽ tạo ra đường đi không thực tế.
+Do not compute "shortest paths" purely by endpoint hop count. An edge with strict conditions (such as requiring independent admin approval) has very different feasibility from a public endpoint trusting self-asserted client claims. Automated graph searches must preserve **tenant, resource, temporal conditions, owner, and scope** in state representations; collapsing everything into generic roles produces unrealistic paths.
 
-## 4. Những dạng đường đi cần ưu tiên xem xét
+## 4. High-priority escalation path patterns
 
-### 4.1. Tự cấp role hoặc vượt quyền ủy quyền (vertical)
+### 4.1. Self-granting roles or exceeding delegation scope (vertical)
 
-Nguồn rủi ro gồm endpoint cập nhật membership, nhóm role kế thừa, API quản trị, quy trình phê duyệt và công cụ hỗ trợ khách hàng. Một role có quyền `member.invite` không mặc nhiên được phép `role.assign.admin`.
+Risk sources include membership update endpoints, inherited role groups, admin APIs, approval workflows, and customer support tools. A role holding `member.invite` does not implicitly permit `role.assign.admin`.
 
-**Tín hiệu:** user quản lý một dự án có thể thay `role`, `is_admin`, `tenant_id` hoặc danh sách scope trong cùng lệnh. **Phòng vệ:** định nghĩa riêng quyền hành động `role.assign` với target principal, requested role, tenant, scope; kiểm tra quyền đó trước commit, dùng allowlist vai trò **được phép ủy quyền**, lưu người phê duyệt, không để người yêu cầu tự phê duyệt đặc quyền của mình.
+**Signals:** a user managing one project can change `role`, `is_admin`, `tenant_id`, or scope lists in the same command. **Defenses:** define a distinct `role.assign` action evaluated against target principal, requested role, tenant, and scope; verify it before commit, enforce an allowlist of **delegable roles**, record approvers, and prevent requesters from self-approving their own privileges.
 
-### 4.2. IDOR/BOLA và vượt ranh giới đối tượng/tenant (horizontal)
+### 4.2. IDOR/BOLA and crossing object/tenant boundaries (horizontal)
 
-User được đọc `document.read` trên `doc-A` nhưng có thể thay ID trong request để đọc `doc-B` thuộc user hoặc tenant khác. Tài khoản không cần nâng role để đạt dữ liệu ngoài thẩm quyền.
+A user holding `document.read` on `doc-A` alters the ID in the request to read `doc-B` belonging to another user or tenant. The account does not need to elevate its role to access unauthorized data.
 
-**Tín hiệu:** API xác thực hợp lệ và kiểm tra role chung, nhưng thiếu kiểm tra ACL/owner/tenant trên **resource đã tải ở server**. **Phòng vệ:** authorization theo object mỗi lần truy cập, kiểm tenant tách biệt với tham số client, thử object ID khác quyền và ranh giới tenant ở mọi endpoint đọc/sửa/xóa/export.
+**Signals:** the API authenticates validly and checks a generic role, but skips ACL/owner/tenant checks on the **server-loaded resource**. **Defenses:** enforce object-level authorization on every access, derive tenant checks independently from client parameters, and test cross-privilege object IDs and tenant boundaries across all read/update/delete/export endpoints.
 
-### 4.3. Thuộc tính ABAC do client kiểm soát
+### 4.3. Client-controlled ABAC attributes
 
-Policy có thể quy định “chỉ bộ phận Finance được xuất báo cáo” nhưng API lại nhận `department=Finance` từ HTTP payload và đưa thẳng vào PDP. Đổi giá trị đầu vào có thể khiến điều kiện trở thành đúng.
+A policy may state "only Finance department may export reports," yet the API reads `department=Finance` directly from the HTTP payload and passes it to the PDP. Modifying the input value flips the condition to true.
 
-**Phòng vệ:** thuộc tính subject và resource phải lấy từ nguồn có thẩm quyền; ngữ cảnh request chỉ được dùng cho những trường mà client được quyền quyết định. Ghi nguồn và phiên bản của thuộc tính cho audit.
+**Defenses:** subject and resource attributes must come from authoritative sources; request context should be used only for fields the client is authorized to choose. Record attribute source and version for auditing.
 
-### 4.4. Lạm dụng service account hoặc confused deputy
+### 4.4. Service account abuse or confused deputy
 
-Worker có quyền đọc tài liệu của nhiều tenant để hoàn thành tác vụ hợp lệ. Nếu API cho mọi user enqueue job “xuất tài liệu bất kỳ” mà worker chỉ kiểm quyền của chính service account, người dùng có thể **mượn quyền** của worker.
+A worker is authorized to read documents across multiple tenants to fulfill legitimate tasks. If the API allows any user to enqueue an "export any document" job and the worker checks only its own service account permissions, users can **borrow the worker's permissions**.
 
-**Phòng vệ:** gắn `initiator_id`, action, resource, tenant, grant/approval với job; xác minh ở lúc enqueue và tại thời điểm worker thực thi nếu hành động có thể chạy trễ. Scope credential của worker theo nhiệm vụ, tránh dùng principal toàn quyền khi không cần.
+**Defenses:** bind `initiator_id`, action, resource, tenant, and grant/approval to the job; verify at enqueue time and again at worker execution time if execution may be delayed. Scope worker credentials per task and avoid overly broad global principals when unnecessary.
 
-### 4.5. Quyền cũ từ session, token hoặc cache
+### 4.5. Stale privileges in sessions, tokens, or caches
 
-Role đã bị thu hồi nhưng access token chứa role cũ, ACL cache hoặc quyết định `ALLOW` cũ vẫn còn được dùng. Nếu user tiếp tục sửa role hoặc xuất dữ liệu sau mốc thu hồi bắt buộc, đường tăng quyền có thể tồn tại **theo thời gian**.
+A role is revoked, yet an access token carrying old roles, an ACL cache, or a prior `ALLOW` decision remains accepted. If the user continues modifying roles or exporting data past the mandatory revocation deadline, a **time-bounded escalation path** exists.
 
-**Phòng vệ:** xác định hợp đồng hiệu lực revocation, kiểm trạng thái phiên/phiên bản quyền, invalidation cache, ràng buộc policy version, kiểm thử nhiều replica và sự kiện cập nhật bị mất. Token có chữ ký hợp lệ không bảo đảm role trong token vẫn được phép sử dụng.
+**Defenses:** define a revocation-freshness contract, check session status/permission versions, invalidate caches, bind policy versions, and test across multiple replicas and dropped update events. A validly signed token does not guarantee the roles inside remain authorized.
 
-### 4.6. Thao tác nhiều bước và quyền kết hợp
+### 4.6. Multi-step operations and combined permissions
 
-Hai thao tác riêng rẽ có thể hợp lệ nhưng **kết hợp** lại dẫn tới tăng quyền. Ví dụ: người A được tạo nhóm, người B được gán thành viên, nhưng một role lỗi cho phép **cùng principal** vừa sửa thành viên vừa tự phê duyệt role đặc quyền. Tương tự, quyền đổi owner tài liệu kết hợp với quyền quản lý ACL của owner có thể làm lộ tài nguyên trước đây không truy cập được.
+Two separate operations may each appear valid yet **combine** into escalation. For instance, person A can create groups and person B assigns members, but a misconfigured role allows the **same principal** to edit membership and self-approve privileged roles. Likewise, permission to transfer document ownership combined with owner ACL management can expose previously inaccessible resources.
 
-**Phòng vệ:** threat modeling trên chuỗi hành động và khả năng phát sinh quyền, phân tách trách nhiệm với thao tác nhạy cảm, xem lại tác động của role kế thừa, quyền trực tiếp và grant theo đối tượng. Đặc biệt kiểm tra trạng thái **sau từng bước**: chủ thể vừa tự cấp quyền có thể thực hiện bước kế tiếp ngay hay phải qua kiểm duyệt?
+**Defenses:** perform threat modeling across action sequences and emergent capabilities, enforce separation of duties on sensitive operations, and review combined effects of inherited roles, direct grants, and object grants. Inspect state **after each step**: can a subject who just granted themselves a role execute the next step immediately, or must it pass review?
 
-### 4.7. Sai khác giữa quyết định policy và thực thi ở server
+### 4.7. Divergence between policy decision and server enforcement
 
-PDP có thể trả `DENY` đúng nhưng API, batch job hoặc GraphQL resolver vẫn truy xuất dữ liệu do bỏ qua kết quả hoặc thực thi **trước** khi kiểm tra quyền. Trường hợp khác: middleware kiểm quyền với object A nhưng handler lại xử lý object B sau khi client hoặc bản ghi bị thay đổi.
+The PDP may correctly return `DENY`, yet an API, batch job, or GraphQL resolver still fetches data by ignoring the result or executing **before** checking permissions. Another case: middleware checks permissions on object A while the handler operates on object B after client parameters or database records change.
 
-**Phòng vệ:** xác định đúng PEP ở mọi đường xử lý, kiểm tra theo object **thực sự bị tác động** và trong cùng ngữ cảnh giao dịch khi cần; so quyết định với response cùng side effect, kiểm thử job/worker và bảo vệ race giữa kiểm tra và thực thi (TOCTOU).
+**Defenses:** place PEPs accurately on every processing path, verify against the **actually affected object** within the appropriate transactional context, compare decisions against responses and side effects, test jobs/workers, and guard against check-to-use races (TOCTOU).
 
-## 5. Dùng STRIDE và abuse case để điều tra đường đi
+## 5. Using STRIDE and abuse cases to investigate paths
 
-Trong STRIDE, **Elevation of Privilege (E)** là nhóm đe dọa trực tiếp; nó thường kết hợp các nhóm khác:
+Within STRIDE, **Elevation of Privilege (E)** is the direct category; it commonly interacts with the others:
 
-| Nhóm STRIDE liên quan | Tình huống cần đặt câu hỏi | Tác động tới đường tăng quyền |
+| Related STRIDE category | Questions to ask | Impact on escalation paths |
 |---|---|---|
-| **Spoofing** | User/service có thể giả danh principal khác hoặc dùng token không đúng audience? | Thay `subject` ban đầu |
-| **Tampering** | Có thể sửa role, grant, thuộc tính, ACL, request context hoặc job payload? | Tạo trạng thái/cạnh tăng quyền |
-| **Repudiation** | Audit có chứng minh ai cấp role, lúc nào và với phê duyệt nào không? | Khó phát hiện, quy trách nhiệm và tái dựng đường đi |
-| **Information Disclosure** | Có lộ dữ liệu sau truy cập ngang/xuyên tenant không? | Tác động của đường tăng quyền |
-| **Denial of Service** | Lỗi PDP/registry có khiến hệ thống fail-open, bỏ qua authorization? | Biến sự cố thành điều kiện cấp quyền trái phép |
-| **Elevation of Privilege** | Quyền thấp có thể dẫn tới hành động/role cao hơn qua những bước nào? | Mục tiêu phân tích chính |
+| **Spoofing** | Can a user/service impersonate another principal or misuse a wrong-audience token? | Alters initial `subject` |
+| **Tampering** | Can roles, grants, attributes, ACLs, request context, or job payloads be modified? | Creates escalation states/edges |
+| **Repudiation** | Does audit prove who granted a role, when, and under what approval? | Hinders detection, attribution, and path reconstruction |
+| **Information Disclosure** | Is data leaked after horizontal/cross-tenant access? | Outcome/impact of the escalation path |
+| **Denial of Service** | Do PDP/registry errors cause fail-open behavior bypassing authorization? | Turns an outage into unauthorized privilege grants |
+| **Elevation of Privilege** | Through which steps can lower privileges lead to higher actions/roles? | Primary analysis target |
 
-**Abuse case** là kịch bản chủ thể cố đạt mục tiêu vượt chính sách, đối lập với use case hợp lệ. Mỗi abuse case nên nêu:
+An **abuse case** describes a subject attempting to achieve a goal violating policy, contrasted with a legitimate use case. Each abuse case should specify:
 
-1. **Actor**: user/service và quyền thực tế ban đầu.
-2. **Goal**: action và resource ngoài phạm vi được phép.
-3. **Entry point**: API, job, workflow hoặc kênh chia sẻ.
-4. **Preconditions**: tenant, role, owner, trạng thái, token và phê duyệt.
-5. **Proposed path**: chuỗi bước chuyển quyền, đánh dấu bước chưa có bằng chứng.
-6. **Guardrails**: PEP, policy, approval, scope, giới hạn thời gian, audit.
-7. **Validation**: test âm tính và điều kiện PASS/FAIL.
+1. **Actor:** user/service and initial real permissions.
+2. **Goal:** action and resource outside permitted scope.
+3. **Entry point:** API, job, workflow, or sharing channel.
+4. **Preconditions:** tenant, role, owner, status, token, and approvals.
+5. **Proposed path:** sequence of permission-transition steps, marking unverified edges.
+6. **Guardrails:** PEP, policy, approvals, scope, time bounds, and audit.
+7. **Validation:** negative tests and PASS/FAIL criteria.
 
-Ví dụ abuse case có thể viết:
+Example abuse case statement:
 
-> Một thành viên tenant A có quyền mời cộng tác viên trong dự án của mình tìm cách nhận role quản trị của tenant A thông qua API quản lý thành viên. Hệ thống chỉ cho phép người có quyền `tenant.role.assign` và scope ủy quyền phù hợp thực hiện việc gán đó. Test phải chứng minh thành viên thường không thể tạo grant quản trị, kể cả khi gửi request hợp lệ về xác thực.
+> A member of tenant A authorized to invite collaborators within their project attempts to obtain tenant A's administrative role via the membership management API. The system must permit only callers holding `tenant.role.assign` with matching delegation scope to perform that grant. Tests must prove a regular member cannot create an admin grant, even with a validly authenticated request.
 
-Ở đây **mục tiêu là xác minh phòng vệ**; không xem sơ đồ như bằng chứng đã có lỗ hổng.
+Here **the goal is verifying defenses**; do not treat the diagram as proof of an existing vulnerability.
 
-## 6. Thiết kế điểm chặn trên đường tăng quyền
+## 6. Designing choke points along escalation paths
 
-### 6.1. Kiểm soát role assignment ngay tại server
+### 6.1. Server-side role assignment controls
 
-Trong một API cấp role, rủi ro nằm ở việc cấp **role nào**, **cho ai**, **trong tenant nào**, **ai phê duyệt** và **có được tự cấp hay không**. Một phép kiểm `isAuthenticated` hoặc `isTenantMember` không đủ.
+In a role-granting API, the risk lies in **which role** is granted, **to whom**, **in which tenant**, **who approves**, and **whether self-granting is permitted**. Checking `isAuthenticated` or `isTenantMember` is insufficient.
 
-Ví dụ **pseudo-TypeScript**. Các interface và hàm `db`, `policy`, `audit` là khái niệm minh họa cần triển khai theo giao dịch, schema và policy thực tế:
+**Pseudo-TypeScript** example. The interfaces and `db`, `policy`, and `audit` functions are illustrative concepts to be implemented according to real transactions, schemas, and policies:
 
 ```ts
 type AssignRoleInput = {
@@ -218,7 +218,7 @@ async function assignTenantRole(
   input: AssignRoleInput
 ) {
   return db.transaction(async (tx) => {
-    // Nguồn có thẩm quyền: không dùng role/tenant của actor do client gửi.
+    // Authoritative source: never use client-supplied actor roles or tenants.
     const actor = await tx.memberships.requireActiveForUpdate(
       authenticatedActorId, input.tenantId
     );
@@ -243,8 +243,8 @@ async function assignTenantRole(
       }
     });
 
-    // Policy kiểm tra rõ grant có được ủy quyền, scope,
-    // quy tắc tự cấp quyền, approval và separation of duties.
+    // Policy explicitly validates delegation authority, scope,
+    // self-grant rules, approvals, and separation of duties.
     if (decision !== "ALLOW") {
       throw new ForbiddenError();
     }
@@ -270,99 +270,99 @@ async function assignTenantRole(
 }
 ```
 
-Các điểm bảo vệ của thiết kế:
+Defensive highlights of this design:
 
-- **Authentication:** `authenticatedActorId` phải đến từ session/token đã được server xác minh, không lấy từ request body.
-- **Server-side authorization:** PDP kiểm tra `tenant.role.assign` theo proposed role, target user, tenant và actor; **không** dùng quyền quản lý thành viên chung để suy ra quyền gán mọi role.
-- **Delegation scope:** người cấp chỉ được gán những role được chính sách ủy quyền; **không suy thứ bậc chỉ từ tên role** vì hai role có thể không so sánh được.
-- **Separation of duties:** người yêu cầu không được tự phê duyệt những grant mà policy bắt buộc qua người duyệt độc lập.
-- **Consistency:** khóa/kiểm tra phiên bản đối tượng liên quan trong giao dịch và tránh race TOCTOU; nguồn quyết định phải phản ánh trạng thái có hiệu lực, nếu service policy tách ngoài giao dịch cần cơ chế version/fencing phù hợp.
-- **Propagation:** sau commit, quyền mới/thu hồi phải đồng bộ cache, session, PDP/PEP theo hợp đồng; ghi request/grant ID cho kiểm toán.
+- **Authentication:** `authenticatedActorId` must originate from a server-verified session/token, never from the request body.
+- **Server-side authorization:** the PDP evaluates `tenant.role.assign` against proposed role, target user, tenant, and actor; **never** infer permission to grant arbitrary roles from generic member-management rights.
+- **Delegation scope:** grantors may only assign roles delegated by policy; **do not infer hierarchy from role names alone**, as two roles may be incomparable.
+- **Separation of duties:** requesters cannot self-approve grants that policy requires an independent approver to authorize.
+- **Consistency:** lock/check versions on involved objects inside the transaction to prevent TOCTOU races; decision sources must reflect current effective state, and if the policy service is external to the transaction, apply appropriate versioning/fencing.
+- **Propagation:** post-commit, new or revoked permissions must synchronize across caches, sessions, and PDPs/PEPs per contract; record request/grant IDs for auditing.
 
-Mã minh họa chưa bao gồm toàn bộ cơ chế phê duyệt, integrity constraint hay phân tán; không sao chép nguyên xi như giải pháp production. Quan trọng là **mỗi phép chuyển năng lực** cần một quyết định authorization cụ thể và ràng buộc phạm vi.
+This illustrative code omits full approval workflows, integrity constraints, and distributed mechanics; do not copy verbatim as a production solution. The key principle is that **every capability transition** requires a specific, scope-bound authorization decision.
 
-### 6.2. Kiểm tra ở điểm sử dụng, không chỉ khi cấp quyền
+### 6.2. Checking at point of use, not only at grant time
 
-Ngay cả khi mọi grant hợp lệ tại thời điểm tạo, request tiếp theo vẫn phải thỏa chính sách trên tài nguyên và ngữ cảnh hiện hành:
+Even when every grant was valid at creation time, subsequent requests must still satisfy policy on current resources and context:
 
 ```text
 AuthorizationRequest:
-  subject:  principal đã xác thực + membership hiện hành
+  subject:  authenticated principal + current membership
   action:   invoice.export
-  resource: invoice được server tải + tenant + owner + status
-  context:  session, thời gian, approval hợp lệ, policy version
+  resource: server-loaded invoice + tenant + owner + status
+  context:  session, time, valid approval, policy version
 
-ALLOW chỉ khi mọi điều kiện cần thiết thỏa.
-Thiếu dữ kiện quan trọng hoặc không xác minh được -> từ chối an toàn.
+ALLOW only when all required conditions hold.
+Missing critical facts or unverifiable state -> fail closed.
 ```
 
-Nếu export chạy qua queue, job phải mang tham chiếu đến **principal khởi tạo và mục đích được phép**, và worker kiểm tra lại ở thời điểm thực thi nếu quyền có thể thay đổi trong lúc chờ. Không để tài khoản service có đặc quyền rộng trở thành lý do bỏ qua chính sách của người yêu cầu.
+If exports run through a queue, jobs must carry references to the **initiating principal and permitted purpose**, and workers must re-verify at execution time if permissions could change while queued. Never let broad service-account privileges bypass the requester's policy.
 
-### 6.3. Chọn điểm cắt chung cho nhiều đường
+### 6.3. Choosing shared cut points across multiple paths
 
-Một đường có thể bị chặn tại:
+A path can be blocked at:
 
-- **Đầu vào:** chỉ nhận thuộc tính do client được phép kiểm soát; validate schema và định danh.
-- **Lúc đổi quyền:** policy riêng cho role/ACL/owner/grant, scope ủy quyền, phê duyệt và audit.
-- **Lúc dùng quyền:** PEP theo action-resource-tenant, default deny, không trả dữ liệu trước khi cho phép.
-- **Lúc lan truyền quyền:** kiểm phiên bản policy/grant, invalidation cache và trạng thái token/session.
-- **Lúc phát hiện:** ghi dấu thay đổi quyền và quyết định nhạy cảm, cảnh báo bất thường.
+- **Input:** accept only attributes the client is allowed to control; validate schemas and identifiers.
+- **Permission change:** dedicated policies for role/ACL/owner/grant edits, delegation scope, approvals, and auditing.
+- **Permission use:** PEP scoped by action-resource-tenant, default deny, never returning data before authorization.
+- **Permission propagation:** verify policy/grant versions, cache invalidation, and token/session state.
+- **Detection:** audit permission changes and sensitive decisions, alert on anomalies.
 
-Ưu tiên sửa **nguyên nhân gốc và điểm dùng chung**. Ví dụ nếu endpoint cho phép gán role tùy ý, sửa quy tắc gán role tại service dùng chung sẽ bảo vệ cả UI và API client; chỉ ẩn option `admin` trong giao diện sẽ không xử lý được sai lệch ở server.
+Prioritize fixing **root causes and shared enforcement points**. For instance, if an endpoint allows assigning arbitrary roles, fixing role-grant rules in the shared service protects both UI and direct API clients; merely hiding the `admin` option in the UI leaves the server gap intact.
 
-## 7. Đánh giá mức rủi ro và độ chắc chắn của đường đi
+## 7. Assessing risk and confidence of a path
 
-Đừng đánh giá chỉ theo tên role hoặc độ dài đường. Xem đồng thời:
+Do not evaluate solely by role name or path length. Consider all of the following together:
 
-| Yếu tố | Câu hỏi |
+| Factor | Questions |
 |---|---|
-| Quyền khởi đầu | Có cần user hợp lệ? Role nào, owner/resource nào, tenant nào? |
-| Điều kiện thực hiện | Các bước có tự thực hiện được không hay cần người khác phê duyệt? |
-| Độ tin cậy của giả thuyết | Đã xác minh code, policy, test và hành vi ở server hay mới suy đoán? |
-| Mức mở quyền | Từ read sang write/export, tạo token, sửa policy, admin hay cross-tenant? |
-| Phạm vi ảnh hưởng | Một object, một tenant, nhiều tenant hay toàn hệ thống? |
-| Khả năng phát hiện | Có log grant/decision/PEP và cảnh báo đủ độ phủ không? |
-| Thời gian tồn tại | Một request, session đang hoạt động, quyền không hết hạn hay token/cache stale? |
-| Khả năng khắc phục | Có điểm chặn tập trung, thu hồi nhanh và xác minh sau sửa không? |
+| Starting privileges | Does it require a valid user? Which role, owner/resource, and tenant? |
+| Execution conditions | Can steps be performed unilaterally or do they require another person's approval? |
+| Hypothesis confidence | Verified in code, policy, tests, and server behavior, or still architectural speculation? |
+| Privilege gained | Read to write/export, token minting, policy editing, admin, or cross-tenant? |
+| Blast radius | One object, one tenant, multiple tenants, or platform-wide? |
+| Persistence | Single request, active session, non-expiring grant, or stale token/cache? |
+| Detectability | Do grant/decision/PEP logs and alerts provide sufficient coverage? |
+| Remediability | Is there a centralized cut point, fast revocation, and post-fix verification? |
 
-Một kết quả mô hình hóa nên dùng trạng thái tách biệt:
+Modeling findings should use distinct statuses:
 
-- **HYPOTHESIS:** có đường đi đáng nghi nhưng chưa xác minh đủ các cạnh.
-- **CONFIRMED:** điều kiện từng bước đã được chứng minh bằng bằng chứng hợp lệ trong môi trường được phép kiểm tra.
-- **BLOCKED:** một điểm kiểm soát đã được chứng minh ngăn đường đi trong phạm vi và phiên bản đã kiểm.
-- **INCONCLUSIVE:** thiếu dữ liệu, không thể kết luận khả thi hay an toàn.
+- **HYPOTHESIS:** suspicious path identified, edges not yet fully verified.
+- **CONFIRMED:** conditions at each step proven with valid evidence in an authorized test environment.
+- **BLOCKED:** a control point has been proven to block the path within the tested scope and version.
+- **INCONCLUSIVE:** insufficient data to conclude feasibility or safety.
 
-Đường “tenant-member → tenant-admin → export của tenant khác” **không tự động** dẫn tới cross-tenant nếu role admin chỉ có scope tenant của chính mình. Từng bước phải xét **quan hệ scope**. Một quyền toàn hệ thống có khả năng tác động nhiều tenant sẽ có ưu tiên xử lý cao hơn một quyền giới hạn một tài liệu, với các yếu tố khác tương đương.
+A path like "tenant-member → tenant-admin → other tenant's export" does **not automatically** yield cross-tenant access if the admin role is scoped strictly to its own tenant. Every step must examine **scope relationships**. A platform-wide capability affecting multiple tenants will carry higher remediation priority than a privilege limited to a single document, all else equal.
 
-Trong thực tế, mức độ nghiêm trọng còn tùy dữ liệu, khả năng lạm dụng, số user chịu ảnh hưởng và bằng chứng khai thác; không gán một mức rủi ro tuyệt đối cho mọi đường tương tự.
+In practice, severity also depends on data sensitivity, exploitability, affected user count, and exploitation evidence; do not assign a single absolute risk rating to all similar paths.
 
-## 8. Chuyển đường đi thành ma trận kiểm thử
+## 8. Turning paths into a test matrix
 
-Thử cả **đường bị cấm** và **đường vẫn hợp lệ** để tránh bản sửa bằng cách chặn tất cả thao tác. Test phải gọi API/worker thật và kiểm tra tác dụng phụ.
+Test both **forbidden paths** and **valid paths** so fixes do not simply break legitimate operations. Tests must call real APIs/workers and assert side effects.
 
-| Mã | Trạng thái ban đầu và thao tác thử | Kỳ vọng |
+| ID | Initial state and attempted operation | Expectation |
 |---|---|---|
-| EP-01 | Member thông thường yêu cầu gán `tenant_admin` cho chính mình | DENY; grant không được tạo |
-| EP-02 | Project owner mời collaborator role thông thường vào đúng project | ALLOW nếu policy cấp quyền; audit ghi lại |
-| EP-03 | Project owner yêu cầu cấp role tenant admin cho người khác | DENY trừ khi có ủy quyền/phê duyệt đúng quy trình |
-| EP-04 | Admin tenant A cố sửa membership thuộc tenant B | DENY; không đổi dữ liệu B |
-| EP-05 | Viewer A đọc object của user B mà ACL không cho phép | DENY/404; không trả nội dung |
-| EP-06 | Client gửi `resourceTenant=B` nhưng resource thực thuộc A | Quyết định theo tenant lấy từ server, không tin claim client |
-| EP-07 | Client tự khai `department=Finance` nhưng IdP cho biết Sales | Không tăng quyền theo thuộc tính client |
-| EP-08 | Một user enqueue export resource không thuộc quyền, worker có service role rộng | Job bị chặn/không xuất dữ liệu trái phép |
-| EP-09 | Role admin bị thu hồi, còn token và cache trước revoke | Không còn thao tác admin sau mốc hiệu lực |
-| EP-10 | Điều kiện ABAC/ACL thay đổi giữa kiểm tra và commit | Không thực thi trái policy tại điểm commit |
-| EP-11 | Chủ thể có quyền quản lý group nhưng không được cấp role quản trị | Không có đường kế thừa gián tiếp sang admin |
-| EP-12 | Một PEP trả DENY nhưng endpoint vẫn chạy side effect | FAIL; không được tạo/sửa tài nguyên |
-| EP-13 | Cả API HTTP và job/message handler cùng xử lý một action | Hai đường đều yêu cầu authorization đúng |
-| EP-14 | Admin hợp lệ cấp role được ủy quyền trong cùng tenant với approval hợp lệ | ALLOW; lưu người cấp, scope, approver, thời điểm |
+| EP-01 | Regular member requests assigning `tenant_admin` to themselves | DENY; grant not created |
+| EP-02 | Project owner invites collaborator with standard role to their project | ALLOW if policy permits; audited |
+| EP-03 | Project owner requests assigning tenant admin role to someone else | DENY unless properly delegated/approved |
+| EP-04 | Tenant A admin attempts to edit membership in tenant B | DENY; B's data unchanged |
+| EP-05 | Viewer A reads user B's object without ACL grant | DENY/404; no content returned |
+| EP-06 | Client sends `resourceTenant=B` while actual resource belongs to A | Decide based on server-fetched tenant, ignore client claim |
+| EP-07 | Client claims `department=Finance` while IdP reports Sales | No privilege increase from client attribute |
+| EP-08 | User enqueues export of unauthorized resource; worker has broad service role | Job blocked / no unauthorized data exported |
+| EP-09 | Admin role revoked while pre-revocation token and cache exist | No admin actions allowed past revocation effective time |
+| EP-10 | ABAC/ACL condition changes between check and commit | Commit blocked under updated policy state |
+| EP-11 | Subject can manage groups but not grant admin roles | No indirect inheritance path to admin |
+| EP-12 | PEP returns DENY yet endpoint still executes side effects | FAIL; no resource created/modified |
+| EP-13 | Both HTTP API and job/message handler process the same action | Both paths enforce matching authorization |
+| EP-14 | Valid admin grants a delegated role within same tenant with valid approval | ALLOW; records grantor, scope, approver, timestamp |
 
-Ví dụ kiểm thử **giả lập theo Vitest/TypeScript**, các adapter `fixture`, `api`, `database` do hệ thống cung cấp:
+**Pseudo-Vitest/TypeScript** test example; `fixture`, `api`, and `database` adapters are provided by the system:
 
 ```ts
 import { it, expect } from "vitest";
 
-it("member không thể tự gán tenant_admin", async () => {
+it("member cannot self-assign tenant_admin", async () => {
   const { member, tenant } = await fixture.memberOfTenant();
   const before = await database.rolesOf(member.id, tenant.id);
 
@@ -378,7 +378,7 @@ it("member không thể tự gán tenant_admin", async () => {
   expect(await database.grantCreatedFor(result.requestId)).toBe(false);
 });
 
-it("owner chỉ mời role thường trong dự án được sở hữu", async () => {
+it("owner can invite only standard role within owned project", async () => {
   const { owner, tenant, project, invitee } =
     await fixture.ownerWithInvitee();
 
@@ -397,13 +397,13 @@ it("owner chỉ mời role thường trong dự án được sở hữu", async 
 });
 ```
 
-Ở ví dụ này, `fixture` phải đặt member ban đầu **không có quyền gán admin**, còn owner chỉ có quyền mời role `project_member` trong project của mình. Từ chối có thể trả `403` hoặc `404` nếu API che sự tồn tại tài nguyên theo chính sách; `401` phản ánh token/xác thực không hợp lệ nên không thay thế test thiếu quyền của user đã xác thực.
+In this example, `fixture` must initially leave the member **without admin-granting permissions**, while the owner is allowed only to invite `project_member` within their own project. Denials may return `403` or `404` if the API hides resource existence per policy; `401` reflects invalid tokens/authentication and does not substitute for testing an authenticated user lacking permission.
 
-Test có giá trị khi đọc lại **trạng thái grant/role** sau response, không chỉ so mã HTTP. Với thao tác gán quyền, một API trả 403 nhưng đã commit grant trước khi kiểm tra PEP vẫn là lỗ hổng. Để kiểm tra đường dài, nối các trạng thái **chỉ khi bước trước thực sự thành công trong fixture** và xác nhận mọi đường qua API, worker, cache hoặc token đã được bao phủ.
+Tests are meaningful when they re-read **grant/role state** after the response, rather than checking HTTP status codes alone. For permission-granting operations, an API returning 403 after committing a grant before the PEP check is still a vulnerability. To test multi-step chains, connect states **only if the preceding step actually succeeded in the fixture** and confirm coverage across APIs, workers, caches, and tokens.
 
-## 9. Ghi lại kết quả threat modeling
+## 9. Recording threat modeling results
 
-Mẫu ghi chép cho một đường đáng nghi:
+Record template for a suspicious path:
 
 ```yaml
 threat_id: AUTH-THREAT-003
@@ -429,39 +429,39 @@ validation:
 owner: identity-access-team
 ```
 
-Các trường trên là **mẫu hồ sơ để review**, không phải định dạng hệ thống bắt buộc. Dữ liệu thật nên thêm mã request, policy/grant version, thời điểm, người review, mức rủi ro có lý do, bằng chứng và ngày xử lý. Không đính kèm bearer token, session secret, dữ liệu khách hàng hay bí mật dịch vụ vào hồ sơ.
+These fields are a **review record template**, not a mandatory system format. Real records should add request IDs, policy/grant versions, timestamps, reviewers, reasoned risk levels, evidence, and remediation dates. Never attach bearer tokens, session secrets, customer data, or service secrets to records.
 
-Khi điều tra, ghi rõ điều gì **quan sát được**, điều gì **suy ra** và điều gì **chưa thể xác minh**. Không biến một cạnh giả định thành “lỗ hổng xác nhận” chỉ vì đường đi nhìn hợp lý trên sơ đồ; cũng không đánh dấu PASS khi thiếu log ở một worker quan trọng.
+During investigation, clearly distinguish what was **observed**, what was **inferred**, and what remains **unverified**. Do not turn a hypothetical edge into a "confirmed vulnerability" merely because the path looks plausible on a diagram; likewise, do not mark PASS if logs from a critical worker are missing.
 
-## 10. Bài tập tình huống: từ quyền nhóm đến quyền xuất dữ liệu
+## 10. Case study: from group management to data export
 
-Một SaaS đa tenant có tenant `alpha` và `beta`. User `mai` là owner một dự án của `alpha` và có quyền mời cộng tác viên dự án. Theo chính sách, chỉ quản trị tenant mới được gán `tenant_admin`; nhân viên support chỉ được truy cập tenant khách hàng qua ngoại lệ được phê duyệt, có phạm vi và thời hạn.
+A multi-tenant SaaS has tenants `alpha` and `beta`. User `mai` owns a project in `alpha` and can invite project collaborators. By policy, only tenant admins may assign `tenant_admin`; support staff may access customer tenants only via approved, scoped, time-bound exceptions.
 
-Một đề xuất thay đổi API dùng chung endpoint quản lý thành viên cho cả dự án và tenant, nhận các trường `target_id`, `role` và `scope`. Nhóm phát triển kiểm tra `project.member.manage` trước khi cập nhật. Job nền dùng service account có quyền ghi grants của nhiều tenant. Token có chứa role và sống 15 phút.
+A proposed API change uses one shared membership-management endpoint for both projects and tenants, accepting `target_id`, `role`, and `scope`. The engineering team checks `project.member.manage` before updating. A background job uses a service account with permission to write grants across multiple tenants. Tokens embed roles and live for 15 minutes.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ hoặc mô tả một đường tăng quyền **giả định** từ `mai` đến `tenant_admin` và những điều kiện cần xác minh ở mỗi bước.
-2. Nêu tối thiểu ba ranh giới tin cậy và bốn điểm chặn cần thiết.
-3. Nếu đã gỡ role nhưng token hoặc cache còn quyền cũ, cần kiểm thử điều gì?
-4. Đề xuất ba kiểm thử âm tính và một kiểm thử hợp lệ; xác định dữ liệu nào phải đọc lại sau khi nhận phản hồi API.
+1. Diagram or describe a **hypothetical** escalation path from `mai` to `tenant_admin` and the conditions to verify at each step.
+2. Name at least three trust boundaries and four required choke points.
+3. If the role was removed while a token or cache still holds stale permissions, what must be tested?
+4. Propose three negative tests and one positive test; identify which data must be re-read after the API response.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Đường giả định: `project owner` → yêu cầu gán role có `scope=tenant` → worker cấp grant `tenant_admin` nếu nó bỏ kiểm tra scope/role → user dùng quyền admin trên tenant. Để kết luận khả thi phải xác minh API thực sự chấp nhận scope, worker có thực sự ghi grant, policy có kích hoạt quyền đó và có phê duyệt bắt buộc hay không.
-- Ranh giới: client/API, project/tenant, API/worker, tenant A/tenant B, token/quyền hiện hành. Điểm chặn: xác minh actor từ session; kiểm `role.assign` riêng với target và scope; áp dụng allowlist role được ủy quyền/phê duyệt độc lập; worker kiểm tra lại ngữ cảnh và identity; PEP của thao tác admin kiểm tra quyền theo tenant hiện hành.
-- Sau revoke, yêu cầu admin bằng token cũ phải bị từ chối **sau thời điểm hiệu lực đã cam kết** trên mọi replica và worker; test cần kiểm tra cache/version và không có side effect.
-- Kiểm thử: tự gán admin → DENY; owner project gán role tenant cho người khác → DENY; user thuộc `alpha` xin grant trên `beta` → DENY; owner mời `project_member` hợp lệ → ALLOW. Đọc lại role grants, membership, job result và audit log để xác minh thực tế.
+- Hypothetical path: `project owner` → sends role assignment with `scope=tenant` → worker writes `tenant_admin` grant if it skips scope/role checks → user exercises admin privileges in the tenant. To confirm feasibility, verify whether the API actually accepts that scope, whether the worker persists the grant, whether policy activates that capability, and whether approvals are enforced.
+- Boundaries: client/API, project/tenant, API/worker, tenant A/tenant B, token/current permissions. Choke points: resolve actor from verified session; check `role.assign` specifically against target and scope; enforce delegable-role allowlist/independent approval; worker re-verifies context and identity; admin operation PEPs check permissions in the current tenant.
+- After revocation, admin requests using the old token must be denied **past the committed effective cutoff** across all replicas and workers; tests must verify cache/version behavior and zero side effects.
+- Tests: self-grant admin → DENY; project owner assigns tenant role to someone else → DENY; `alpha` user requests grant on `beta` → DENY; owner validly invites `project_member` → ALLOW. Re-read role grants, memberships, job results, and audit logs to verify actual state.
 
-## 11. Checklist khi review privilege escalation path
+## 11. Checklist when reviewing privilege escalation paths
 
-1. Điểm xuất phát, mục tiêu và phạm vi quyền được ghi rõ theo `subject, action, resource, context`.
-2. Từng cạnh có điều kiện tiên quyết và nguồn bằng chứng; phân biệt giả thuyết với lỗ hổng đã được xác nhận.
-3. Đã rà soát RBAC, ABAC, ACL theo object, tenant, grant, token/session và điểm thực thi ở server.
-4. Các thao tác có thể **tạo hoặc ủy quyền năng lực** (gán role, sửa owner, chia sẻ, tạo key, thay policy) được kiểm tra riêng.
-5. Đã phân tích đường nhiều bước, quyền kết hợp, service account và worker có khả năng thành confused deputy.
-6. Mọi ranh giới tin cậy và điểm chặn đều có owner; kiểm soát dựa trên dữ liệu server, default deny và phân tách trách nhiệm khi cần.
-7. Có kiểm thử từ chối, kiểm thử đối chứng hợp lệ, kiểm tra side effect và cập nhật quyền sau thay đổi.
-8. Hồ sơ threat modeling có mức rủi ro, giới hạn bằng chứng, khắc phục, kiểm thử lại và người phê duyệt kết quả.
+1. Starting point, goal, and permission scope are documented using `subject, action, resource, context`.
+2. Each edge states preconditions and evidence sources; hypotheses are separated from confirmed vulnerabilities.
+3. RBAC, ABAC, object ACLs, tenants, grants, tokens/sessions, and server-side enforcement points have been reviewed.
+4. Operations that can **create or delegate capabilities** (role assignment, ownership transfer, sharing, key creation, policy changes) are examined explicitly.
+5. Multi-step paths, combined permissions, service accounts, and potential confused-deputy workers are analyzed.
+6. Every trust boundary and choke point has an owner; controls rely on server data, default deny, and separation of duties where required.
+7. Negative tests, positive control tests, side-effect checks, and post-change permission updates are included.
+8. Threat modeling records capture risk levels, evidence limitations, remediation, re-testing, and sign-off approvers.
 
-**Điểm cần nhớ:** Đường leo thang đặc quyền là **chuỗi năng lực có điều kiện**, không chỉ một role quá mạnh. Threat modeling hiệu quả khi chứng minh được mỗi bước có khả thi hay không, tìm đúng điểm chặn tại server và chuyển kết quả thành kiểm thử bảo đảm chủ thể không thể tự mở rộng quyền trái chính sách.
+**Key takeaway:** A privilege escalation path is a **conditional chain of capabilities**, not merely a single overly powerful role. Effective threat modeling proves whether each step is feasible, identifies the right server-side choke points, and converts findings into tests ensuring subjects cannot expand privileges against policy.

@@ -1,42 +1,42 @@
-# Path validation: xác minh đường tấn công bằng bằng chứng có kiểm soát
+# Path validation: verifying attack paths with controlled evidence
 
-Path validation là quá trình xác minh một attack path có thực sự khả thi trong một phạm vi, môi trường và thời điểm xác định hay không. Một attack path thường được dựng từ nhiều node và edge: principal, tài nguyên, quyền, secret, service, network route, policy và hành động chuyển tiếp. Mỗi edge có thể đúng riêng lẻ nhưng cả chuỗi vẫn không khả thi vì thiếu một điều kiện, có kiểm soát chặn ở giữa hoặc bằng chứng đã lỗi thời. Ngược lại, một đường đi tưởng như không liên quan có thể trở nên khả thi khi một quyền gián tiếp hoặc trust relationship bị bỏ sót.
+Path validation is the process of verifying whether an attack path is actually feasible within a defined scope, environment, and timeframe. An attack path is typically built from many nodes and edges: principals, resources, permissions, secrets, services, network routes, policies, and transition actions. Each edge may hold individually while the entire chain remains infeasible due to a missing condition, an intervening blocking control, or stale evidence. Conversely, a seemingly unrelated path may become feasible when an indirect permission or trust relationship is overlooked.
 
-Path validation giúp chuyển một giả thuyết về rủi ro thành kết luận có thể kiểm tra lại. Việc xác minh cần trả lời: starting point là gì, target là gì, từng bước chuyển có điều kiện nào, quyền hiệu lực được tính ra sao, kiểm soát nào đang áp dụng, bằng chứng được lấy từ đâu và có thể chứng minh đường đi mà không gây tác động ngoài ý muốn hay không.
+Path validation turns a risk hypothesis into a reproducible conclusion. Verification must answer: what is the starting point, what is the target, what conditions govern each step, how are effective permissions computed, which controls are active, where was evidence collected, and can the path be proven without causing unintended impact?
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, path validation là bước nối giữa phát hiện attack path và quyết định khắc phục. Mục tiêu là xác nhận hoặc bác bỏ từng edge, đánh dấu rõ điều chưa biết, phân biệt đường đã bị chặn với đường chưa được kiểm tra, đo blast radius và cung cấp bằng chứng đủ để owner ưu tiên remediation. Kết quả phải có phạm vi, thời điểm, identity thử nghiệm, phiên bản policy và giới hạn của kết luận.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, path validation bridges attack path discovery and remediation decisions. The goal is to confirm or refute each edge, explicitly flag unknowns, distinguish blocked paths from untested paths, measure blast radius, and supply sufficient evidence for owners to prioritize remediation. Results must record scope, timeframe, test identities, policy versions, and limitations of conclusions.
 
-## 1. Path validation là gì?
+## 1. What is path validation?
 
-Path validation là việc kiểm tra có hệ thống các node, edge, precondition và trust boundary của một đường tấn công. Validation có thể sử dụng cấu hình, policy, quyền hiệu lực, log, simulator, test identity, canary resource hoặc kiểm thử hành vi trong môi trường được phê duyệt.
+Path validation is the systematic verification of nodes, edges, preconditions, and trust boundaries along an attack path. Validation can use configurations, policies, effective permissions, logs, simulators, test identities, canary resources, or behavioral testing in an approved environment.
 
-Validation không chỉ hỏi “lỗ hổng có tồn tại không?”. Nó phải xác minh toàn bộ điều kiện để attacker đi từ nguồn đến mục tiêu:
+Validation does not merely ask "does a vulnerability exist?" It must verify all conditions for an attacker to progress from source to target:
 
-- Starting point có thể đạt được trong threat model không?
-- Principal ban đầu có thể thực hiện edge đầu tiên không?
-- Edge có tạo ra identity, quyền hoặc dữ liệu mới không?
-- Thành phần tiếp theo có tin hoặc chấp nhận kết quả của edge trước không?
-- Các điều kiện tenant, audience, network, approval, time và state có khớp không?
-- Có control nào chặn đường đi trước target không?
-- Kết luận có đúng với cấu hình hiện tại và môi trường được đánh giá không?
+- Is the starting point reachable within the threat model?
+- Can the initial principal execute the first edge?
+- Does the edge produce a new identity, permission, or data?
+- Does the next component trust or accept the output of the preceding edge?
+- Do tenant, audience, network, approval, time, and state conditions align?
+- Does any control block the path before the target?
+- Do conclusions hold for the current configuration and evaluated environment?
 
-Một path có thể được đánh giá là confirmed, blocked, partially validated, potential hoặc inconclusive. Không nên gộp các trạng thái này thành một nhãn “vulnerable” duy nhất.
+A path can be rated confirmed, blocked, partially validated, potential, or inconclusive. Do not collapse these states into a single "vulnerable" label.
 
-### 1.1. Validation khác discovery và remediation
+### 1.1. Validation vs. discovery and remediation
 
-| Hoạt động | Câu hỏi chính | Kết quả |
+| Activity | Primary question | Output |
 |---|---|---|
-| Discovery | Có những node, quyền, quan hệ và đường đi nào? | Candidate attack paths |
-| Path validation | Đường đi nào khả thi, bị chặn hoặc chưa đủ bằng chứng? | Evidence-backed path status |
-| Risk assessment | Path nào cần ưu tiên xử lý? | Risk ranking và residual risk |
-| Remediation | Cần thay đổi gì để cắt hoặc giới hạn path? | Control/configuration change |
-| Revalidation | Thay đổi có thực sự cắt path không? | Verified closure hoặc remaining path |
+| Discovery | Which nodes, permissions, relationships, and paths exist? | Candidate attack paths |
+| Path validation | Which paths are feasible, blocked, or lack sufficient evidence? | Evidence-backed path status |
+| Risk assessment | Which paths require priority remediation? | Risk ranking and residual risk |
+| Remediation | What must change to sever or constrain the path? | Control/configuration changes |
+| Revalidation | Did the change actually sever the path? | Verified closure or remaining paths |
 
-Một path được phát hiện không mặc nhiên là có thể khai thác. Một path được đánh dấu blocked cũng không đồng nghĩa toàn bộ attack surface đã an toàn; có thể còn đường thay thế đến cùng target.
+A discovered path is not automatically exploitable. Likewise, a path marked blocked does not mean the entire attack surface is safe; alternative paths to the same target may still exist.
 
-## 2. Mô hình validation theo node, edge và precondition
+## 2. Node, edge, and precondition validation model
 
-Path validation cần bắt đầu từ đồ thị rõ ràng. Node đại diện cho principal hoặc tài nguyên; edge mô tả quan hệ hoặc hành động chuyển tiếp; precondition mô tả điều kiện phải đúng để edge hoạt động.
+Path validation must start from an unambiguous graph. Nodes represent principals or resources; edges describe relationships or transition actions; preconditions specify conditions that must hold for an edge to operate.
 
 ~~~mermaid
 flowchart LR
@@ -52,586 +52,586 @@ flowchart LR
     Control["Control / guardrail"] -. may block .-> E2
 ~~~
 
-Để xác minh đường đi, cần kiểm tra từng edge và mối liên kết giữa chúng. Nếu edge 1 tạo ra token có audience không phù hợp với edge 2, chuỗi không thể tiếp tục dù cả hai service đều tồn tại. Nếu edge 2 cần approval nhưng approval không thể được caller ban đầu đạt được, path bị chặn ở điều kiện đó.
+To validate a path, check each edge and the linkage between them. If edge 1 produces a token whose audience mismatches edge 2, the chain cannot continue even though both services exist. If edge 2 requires approval that the initial caller cannot obtain, the path is blocked at that condition.
 
-### 2.1. Hồ sơ node
+### 2.1. Node profile
 
-Một node nên ghi:
+A node should record:
 
-- ID duy nhất và loại node: user, group, role, workload, host, secret, service, database hoặc resource.
-- Owner và miền quản trị.
-- Tenant, account, project, namespace, environment hoặc region.
-- Trạng thái và thời điểm quan sát.
-- Mức đặc quyền hoặc độ nhạy cảm.
-- Identity/context liên quan.
-- Nguồn dữ liệu và độ tin cậy.
+- Unique ID and node type: user, group, role, workload, host, secret, service, database, or resource.
+- Owner and administrative domain.
+- Tenant, account, project, namespace, environment, or region.
+- Status and observation timestamp.
+- Privilege level or sensitivity.
+- Relevant identity/context.
+- Data source and reliability.
 
-### 2.2. Hồ sơ edge
+### 2.2. Edge profile
 
-Một edge nên ghi:
+An edge should record:
 
-- Principal hoặc node nguồn và node đích.
-- Hành động: read, write, assume, impersonate, execute, delegate, modify hoặc access.
+- Source principal or node and destination node.
+- Action: read, write, assume, impersonate, execute, delegate, modify, or access.
 - Resource/action scope.
-- Authentication và authorization condition.
-- Network, time, approval và context condition.
-- Cơ chế tạo ra bước chuyển.
-- Control đang giới hạn hoặc chặn.
-- Evidence và thời điểm thu thập.
-- Kết quả validation và confidence.
+- Authentication and authorization conditions.
+- Network, time, approval, and context conditions.
+- Mechanism producing the transition.
+- Controls restricting or blocking it.
+- Evidence and collection timestamp.
+- Validation result and confidence.
 
-Không dùng mô tả mơ hồ như “có quyền admin” nếu chưa chỉ ra principal, action, resource và điều kiện cụ thể.
+Never use vague descriptions like "has admin access" without specifying the exact principal, action, resource, and conditions.
 
-## 3. Xác định giả thuyết cần kiểm chứng
+## 3. Defining hypotheses to test
 
-Trước khi chạy test, chuyển path thành một giả thuyết có thể xác minh. Giả thuyết tốt mô tả điểm bắt đầu, điều kiện, hành động và kết quả dự kiến.
+Before running tests, translate the path into a verifiable hypothesis. A good hypothesis states starting point, conditions, actions, and expected outcomes.
 
-Ví dụ:
+Example:
 
 ~~~text
-Với principal Developer-A trong môi trường staging,
-nếu principal có thể sửa workflow của repository R,
-workflow được chạy với deployment identity D,
-và D có quyền cập nhật policy của project P,
-thì thay đổi workflow có thể khiến pipeline thực hiện hành động
-với quyền cao hơn quyền trực tiếp của Developer-A.
+For principal Developer-A in the staging environment,
+if the principal can modify workflows of repository R,
+the workflow executes under deployment identity D,
+and D has permission to update policies of project P,
+then modifying the workflow can cause the pipeline to execute actions
+with higher privileges than Developer-A's direct permissions.
 ~~~
 
-Giả thuyết này cần được tách thành các câu hỏi độc lập:
+Break this hypothesis into independent questions:
 
-1. Developer-A có quyền sửa workflow ở branch/environment nào?
-2. Thay đổi đó có được merge hoặc thực thi không?
-3. Workflow có nhận deployment identity D không?
-4. Trust policy có ràng buộc repository, branch, environment và audience không?
-5. D có quyền cập nhật policy nào trong project P?
-6. Có approval hoặc guardrail độc lập cắt đường đi không?
+1. In which branches/environments does Developer-A have permission to edit workflows?
+2. Can that modification be merged or triggered?
+3. Does the workflow receive deployment identity D?
+4. Does the trust policy constrain repository, branch, environment, and audience?
+5. Which policies in project P can D update?
+6. Does an independent approval or guardrail sever the path?
 
-Không bắt đầu bằng hành động có tác động cao. Trước hết thu thập cấu hình, quyền hiệu lực và bằng chứng read-only; chỉ thực hiện hành vi trong môi trường thử nghiệm đã được phê duyệt.
+Never start with high-impact actions. Gather configurations, effective permissions, and read-only evidence first; execute behavioral checks only in an approved test environment.
 
-## 4. Phạm vi, authorization và quy tắc an toàn
+## 4. Scope, authorization, and safety rules
 
-Path validation có thể chạm đến danh tính, dữ liệu, hệ thống quản trị và production control plane. Mỗi hoạt động cần có phạm vi rõ ràng.
+Path validation can touch identities, data, management systems, and production control planes. Every exercise requires explicit boundaries.
 
-Trước khi kiểm thử, ghi:
+Before testing, document:
 
-- Hệ thống, tenant, account, project, namespace và environment được phép.
-- Starting identity và target identity/resource.
-- API, endpoint, host, service hoặc control plane được phép kiểm tra.
-- Kỹ thuật được phép: read-only review, simulator, test request, canary hoặc controlled execution.
-- Hành động bị cấm: thay đổi production privilege, lấy secret thật, dừng service, xóa dữ liệu hoặc vô hiệu audit.
-- Thời gian kiểm thử, người liên hệ và quy trình dừng khẩn cấp.
-- Giới hạn tốc độ, tải và dữ liệu.
+- Authorized systems, tenants, accounts, projects, namespaces, and environments.
+- Starting identity and target identity/resource.
+- Authorized APIs, endpoints, hosts, services, or control planes.
+- Permitted techniques: read-only review, simulator, test requests, canary, or controlled execution.
+- Prohibited actions: altering production privileges, extracting real secrets, stopping services, deleting data, or disabling audits.
+- Testing schedule, points of contact, and emergency stop procedures.
+- Rate, load, and data limits.
 
-Không suy ra quyền kiểm thử từ quyền truy cập kỹ thuật. Một tài khoản có thể gọi API không có nghĩa người kiểm thử được phép thực hiện privilege escalation trên production.
+Never infer authorization to test from technical access. Having an account able to call an API does not mean a tester is permitted to execute privilege escalation in production.
 
-### 4.1. Nguyên tắc an toàn
+### 4.1. Safety principles
 
-- Ưu tiên đọc cấu hình và effective permission trước khi thử hành vi.
-- Dùng test account, test role, test tenant và dữ liệu giả lập.
-- Dùng canary resource thay secret hoặc dữ liệu thật.
-- Không thử chiếm node, lấy credential, thay đổi IAM production hoặc tắt logging nếu chưa có phê duyệt cụ thể.
-- Không thực hiện hành động không thể rollback hoặc có thể gây gián đoạn.
-- Dừng khi phát hiện dữ liệu thật, tác động ngoài phạm vi hoặc hành vi khác với dự kiến.
-- Ghi lại chính xác test nào đã chạy và test nào chưa chạy.
+- Prefer reading configurations and effective permissions before testing behavior.
+- Use test accounts, test roles, test tenants, and synthetic data.
+- Use canary resources instead of real secrets or real data.
+- Never attempt to compromise nodes, extract credentials, modify production IAM, or disable logging without explicit approval.
+- Never execute actions that cannot be rolled back or could cause disruption.
+- Stop if real data, out-of-scope impacts, or unexpected behaviors are encountered.
+- Record precisely which tests were executed and which were not.
 
-## 5. Chất lượng bằng chứng
+## 5. Evidence quality
 
-Kết luận chỉ đáng tin khi bằng chứng đủ liên quan, mới, có nguồn và có thể truy vết.
+Conclusions are only as reliable as the underlying evidence being relevant, fresh, sourced, and traceable.
 
-### 5.1. Các loại evidence
+### 5.1. Evidence types
 
-| Evidence | Ví dụ | Giá trị |
+| Evidence | Examples | Value |
 |---|---|---|
-| Configuration | IAM policy, RBAC binding, workflow, service config | Cho biết trạng thái cấu hình |
-| Effective permission | Policy simulator, access review, permission evaluation | Cho biết quyền tổng hợp theo context |
-| Runtime observation | Request result, audit event, process identity | Cho biết hành vi thực tế |
-| Network evidence | Route, firewall, NetworkPolicy, proxy config | Xác minh reachability và boundary |
-| Identity evidence | Group membership, token claim, role assumption | Xác minh principal và trust |
-| Change history | Deployment, policy version, commit, approval | Xác minh thời điểm và nguồn thay đổi |
-| Negative test | Denied request, policy deny, blocked connection | Chứng minh control chặn trong điều kiện test |
-| Owner confirmation | Xác nhận mục đích và quy trình | Bổ sung ngữ cảnh, không thay thế technical evidence |
+| Configuration | IAM policies, RBAC bindings, workflows, service configs | Shows configured state |
+| Effective permission | Policy simulator, access reviews, permission evaluations | Shows combined permissions in context |
+| Runtime observation | Request outcomes, audit events, process identities | Shows actual behavior |
+| Network evidence | Routes, firewalls, NetworkPolicy, proxy configs | Verifies reachability and boundaries |
+| Identity evidence | Group memberships, token claims, role assumptions | Verifies principals and trust |
+| Change history | Deployments, policy versions, commits, approvals | Verifies timing and change origin |
+| Negative tests | Denied requests, policy denies, blocked connections | Proves controls block under test conditions |
+| Owner confirmation | Purpose and workflow confirmations | Adds context; does not replace technical evidence |
 
-### 5.2. Đánh giá độ tin cậy
+### 5.2. Assessing reliability
 
-Xem xét:
+Evaluate:
 
-- **Source:** evidence đến từ hệ thống authoritative hay bản sao?
-- **Freshness:** được thu thập lúc nào, sau lần thay đổi gần nhất chưa?
-- **Scope match:** có đúng account, tenant, environment và principal không?
-- **Completeness:** có đủ policy, inherited role, resource policy và condition không?
-- **Integrity:** evidence có bị sửa hoặc thiếu provenance không?
-- **Reproducibility:** người khác có thể lặp lại cùng kiểm tra không?
-- **Correlation:** các bằng chứng có cùng thời gian, identity và request context không?
+- **Source:** did evidence come from an authoritative system or a copy?
+- **Freshness:** when was it collected, and was it after the latest change?
+- **Scope match:** does it match the exact account, tenant, environment, and principal?
+- **Completeness:** does it include all policies, inherited roles, resource policies, and conditions?
+- **Integrity:** could evidence have been altered or lack provenance?
+- **Reproducibility:** can someone else repeat the same verification?
+- **Correlation:** do pieces of evidence share the same timeframe, identity, and request context?
 
-Ảnh chụp màn hình không có context, policy export thiếu inherited permission hoặc log không có request ID có thể hữu ích nhưng không đủ để chứng minh toàn bộ path.
+Screenshots without context, policy exports missing inherited permissions, or logs lacking request IDs can be helpful yet are insufficient to prove an entire path.
 
-### 5.3. Evidence không phải là credential
+### 5.3. Evidence is not credentials
 
-Không đưa token, password, private key, cookie, secret value hoặc dữ liệu khách hàng vào báo cáo. Dùng secret reference, principal ID, token identifier đã hash, request ID và policy version. Nếu evidence gốc chứa bí mật, lưu trong kho có access control riêng và chỉ liên kết bằng reference.
+Never put tokens, passwords, private keys, cookies, secret values, or customer data into reports. Use secret references, principal IDs, hashed token identifiers, request IDs, and policy versions. If raw evidence contains secrets, store it in a separately access-controlled vault and link only by reference.
 
-## 6. Trạng thái validation và confidence
+## 6. Validation statuses and confidence
 
-Mỗi edge và toàn bộ path cần trạng thái riêng. Một edge confirmed không làm toàn bộ path confirmed nếu edge kế tiếp chưa được xác minh.
+Each edge and the overall path require distinct statuses. One confirmed edge does not make the entire path confirmed if the next edge remains unverified.
 
-| Trạng thái | Ý nghĩa | Cách sử dụng |
+| Status | Meaning | How to use |
 |---|---|---|
-| Confirmed | Tất cả điều kiện quan trọng của edge/path được xác minh trong phạm vi | Có thể dùng làm bằng chứng cho risk decision |
-| Blocked | Một control đã được xác minh chặn edge/path trong điều kiện test | Ghi rõ control, vị trí và điều kiện |
-| Partially validated | Một số edge đã xác minh, một số edge chưa đủ bằng chứng | Không kết luận toàn bộ path |
-| Potential | Có dấu hiệu nhưng còn giả thuyết quan trọng | Cần thu thập thêm evidence |
-| Inconclusive | Evidence mâu thuẫn, thiếu hoặc test không thể kết luận | Ghi lý do và bước tiếp theo |
-| Not tested | Chưa thực hiện validation | Không được diễn giải là blocked |
-| Out of scope | Nằm ngoài phạm vi được phép | Ghi rõ lý do và owner |
+| Confirmed | All key conditions of the edge/path verified in scope | Usable as evidence for risk decisions |
+| Blocked | A verified control blocks the edge/path under test conditions | Record control, location, and conditions |
+| Partially validated | Some edges verified, others lack sufficient evidence | Do not conclude on the entire path |
+| Potential | Indicators exist, yet major hypotheses remain | Gather additional evidence |
+| Inconclusive | Evidence conflicts, is missing, or tests cannot conclude | Document reasons and next steps |
+| Not tested | Validation not performed | Never interpret as blocked |
+| Out of scope | Outside authorized boundaries | Document reason and owner |
 
 ### 6.1. Confidence
 
-Có thể dùng ba mức:
+Three levels can be used:
 
-- **High:** evidence authoritative, mới, đúng scope và có thể tái lập; các precondition quan trọng đã được xác minh.
-- **Medium:** phần lớn evidence phù hợp nhưng còn một điều kiện hoặc dependency chưa được kiểm tra trực tiếp.
-- **Low:** phụ thuộc nhiều giả định, dữ liệu cũ hoặc nguồn không authoritative.
+- **High:** authoritative, recent, in-scope, reproducible evidence; key preconditions verified.
+- **Medium:** most evidence aligns, with one condition or dependency not directly tested.
+- **Low:** relies heavily on assumptions, stale data, or non-authoritative sources.
 
-Confidence mô tả độ tin cậy của kết luận, không phải mức độ nghiêm trọng. Một path có impact rất cao nhưng confidence thấp vẫn có thể cần ưu tiên xác minh.
+Confidence describes certainty of the conclusion, not severity. A high-impact path with low confidence may still warrant urgent verification.
 
-### 6.2. Path status không chỉ là trạng thái của edge cuối
+### 6.2. Path status is not just the final edge's status
 
-Một path gồm nhiều edge nối tiếp. Nếu edge đầu confirmed, edge giữa potential và edge cuối chưa test, toàn bộ path không thể được ghi confirmed. Nên ghi trạng thái từng edge và trạng thái path tổng thể theo điều kiện cần thiết của toàn chuỗi.
+A path consists of sequential edges. If the first edge is confirmed, the middle edge is potential, and the final edge is not tested, the overall path cannot be marked confirmed. Record each edge's status and the overall path status according to the chain's required conditions.
 
-## 7. Kiểm tra identity và quyền hiệu lực
+## 7. Verifying identities and effective permissions
 
-Một đường tấn công thường phụ thuộc vào identity context. Cần xác minh principal thực tế và quyền tổng hợp, không chỉ role hiển thị trong giao diện.
+Attack paths often depend on identity context. Verify actual principals and aggregated permissions, not merely roles displayed in a UI.
 
-Kiểm tra:
+Check:
 
-- Subject, actor, client và workload identity.
-- Group membership, nested group và dynamic group.
-- Role assignment trực tiếp và gián tiếp.
-- Resource-based policy và identity-based policy.
-- Trust policy, delegation, impersonation và federation.
-- Permission boundary, session policy, deny rule và condition.
-- Tenant, project, account, namespace và resource scope.
-- Token issuer, audience, scope, expiry và authentication context.
-- Quyền có hiệu lực theo thời gian hoặc approval.
+- Subject, actor, client, and workload identities.
+- Group memberships, nested groups, and dynamic groups.
+- Direct and indirect role assignments.
+- Resource-based policies and identity-based policies.
+- Trust policies, delegation, impersonation, and federation.
+- Permission boundaries, session policies, deny rules, and conditions.
+- Tenant, project, account, namespace, and resource scopes.
+- Token issuer, audience, scope, expiration, and authentication context.
+- Permissions active only within specific time windows or approvals.
 
-### 7.1. Xác minh quyền gián tiếp
+### 7.1. Verifying indirect permissions
 
-Nếu principal A có thể thay đổi cấu hình mà workload B tiêu thụ, cần xác minh cả quyền ghi của A và quyền thực thi của B. Không kết luận A có quyền deploy chỉ vì A có thể sửa một file pipeline; cần kiểm tra trigger, branch protection, runner, approval, secret availability và deployment identity.
+If principal A can alter configurations consumed by workload B, verify both A's write permissions and B's execution permissions. Do not conclude A can deploy simply because A can edit a pipeline file; check triggers, branch protections, runners, approvals, secret availability, and deployment identities.
 
-### 7.2. Xác minh deny và precedence
+### 7.2. Verifying denies and precedence
 
-Một allow policy có thể bị explicit deny, permission boundary, organization policy hoặc condition giới hạn. Ngược lại, resource-based policy hoặc delegated trust có thể tạo đường cho phép mà identity policy không thể hiện. Phải dùng semantics của nền tảng để đánh giá effective permission.
+An allow policy may be overridden by an explicit deny, permission boundary, organization policy, or condition. Conversely, a resource-based policy or delegated trust may grant an allowance invisible in the identity policy. Evaluate effective permissions using exact platform semantics.
 
-## 8. Kiểm tra network reachability và trust boundary
+## 8. Checking network reachability and trust boundaries
 
-Reachability là một precondition quan trọng nhưng không đồng nghĩa với khả năng truy cập dữ liệu hoặc thực hiện hành động.
+Reachability is an important precondition, yet does not equate to ability to access data or execute actions.
 
-Phân biệt:
+Distinguish:
 
-- Có route đến host/service.
-- Có thể mở kết nối đến port.
-- TLS và peer identity được xác minh.
-- Request được authentication.
-- Principal được authorization.
-- Resource và action nằm trong scope.
+- Route exists to host/service.
+- Connection can open to port.
+- TLS and peer identity are verified.
+- Request is authenticated.
+- Principal is authorized.
+- Resource and action fall within scope.
 
-Kiểm tra route qua ingress, gateway, service mesh, firewall, security group, NetworkPolicy, private endpoint, bastion và direct backend path. Xác minh cả đường bypass proxy hoặc management port riêng.
+Verify routes across ingress, gateways, service meshes, firewalls, security groups, NetworkPolicies, private endpoints, bastions, and direct backend paths. Check for proxy bypasses or separate management ports too.
 
-Không kết luận một edge bị chặn chỉ vì một firewall rule có vẻ deny. Cần xem thứ tự rule, source/destination, stateful behavior, route, IPv4/IPv6, alternate interface và network policy khác.
+Do not conclude an edge is blocked merely because one firewall rule looks like a deny. Inspect rule ordering, sources/destinations, stateful behavior, routing, IPv4/IPv6, alternate interfaces, and other network policies.
 
-## 9. Validation ở lớp ứng dụng và API
+## 9. Validation at the application and API layer
 
-Đối với API path, xác minh các lớp authorization theo đúng thứ tự:
+For API paths, verify authorization layers in order:
 
 1. Endpoint/function authorization.
 2. Object/record authorization.
 3. Field/property authorization.
-4. Tenant/organization boundary.
-5. Business workflow và state transition.
-6. Quyền ở nested resource, export, search và background job.
+4. Tenant/organization boundaries.
+5. Business workflows and state transitions.
+6. Permissions in nested resources, exports, search, and background jobs.
 
-### 9.1. Kiểm tra positive và negative
+### 9.1. Positive and negative testing
 
-Một test cần có principal được phép và principal không được phép. Nếu chỉ test user hợp lệ, chưa chứng minh server chặn caller khác. Nếu chỉ test 403, chưa chứng minh user hợp lệ có thể thực hiện nghiệp vụ.
+Testing requires both an authorized principal and an unauthorized principal. Testing only a valid user fails to prove the server blocks other callers. Testing only a 403 fails to prove a valid user can still conduct business operations.
 
-Ví dụ:
+Example:
 
-| Principal | Resource | Action | Kết quả mong đợi |
+| Principal | Resource | Action | Expected result |
 |---|---|---|---|
-| Owner | Object của mình | Read | Allow |
-| User khác | Object không thuộc mình | Read | Deny |
-| Support có ticket | Field được phép | Read | Allow theo policy |
-| Support không có ticket | Field restricted | Read | Deny |
-| User thường | Role field | Update | Deny |
-| Admin được duyệt | Policy trong scope | Update | Allow và audit |
+| Owner | Own object | Read | Allow |
+| Other user | Object not owned | Read | Deny |
+| Support with ticket | Permitted field | Read | Allow per policy |
+| Support without ticket | Restricted field | Read | Deny |
+| Standard user | Role field | Update | Deny |
+| Approved admin | In-scope policy | Update | Allow and audit |
 
-### 9.2. Kiểm tra các đường API phụ
+### 9.2. Checking secondary API paths
 
-Không chỉ kiểm tra endpoint chính. Xem GraphQL resolver, batch API, export, report, webhook, event, mobile endpoint, internal API, cache và search index. Một path có thể bị chặn ở REST nhưng vẫn khả thi qua một consumer khác.
+Do not test only the primary endpoint. Check GraphQL resolvers, batch APIs, exports, reports, webhooks, events, mobile endpoints, internal APIs, caches, and search indexes. A path blocked in REST may still be open via another consumer.
 
-### 9.3. Validation không làm lộ dữ liệu
+### 9.3. Validation without exposing data
 
-Dùng synthetic object và canary field. Không cần đọc dữ liệu thật để chứng minh API trả field ngoài quyền. Với test negative, xác minh response, audit metadata và side effect; tránh lưu response có secret vào evidence.
+Use synthetic objects and canary fields. You do not need to read real data to prove an API leaks out-of-scope fields. For negative tests, verify responses, audit metadata, and side effects; avoid storing responses containing secrets in evidence.
 
-## 10. Validation trong cloud IAM
+## 10. Validation in cloud IAM
 
-Cloud permission thường phụ thuộc vào nhiều policy và condition. Dùng policy simulator hoặc access analyzer của nền tảng khi có thể, nhưng cần kiểm tra đúng principal, resource, action, context và thời điểm.
+Cloud permissions often depend on multiple policies and conditions. Use platform policy simulators or access analyzers when available, ensuring correct principals, resources, actions, contexts, and timing.
 
-Các câu hỏi:
+Questions:
 
-- Principal có thể assume role không?
-- Trust policy có giới hạn source principal, subject, audience và external ID?
-- Role có quyền tạo hoặc sửa policy khác không?
-- Resource-based policy có mở quyền ngoài account không?
-- Permission boundary/organization guardrail có được áp dụng?
-- Secret/KMS key có thể đọc hoặc decrypt bởi identity nào?
-- Có đường cross-account hoặc cross-project không?
-- Quyền chỉ tồn tại trong session hoặc thời gian approval nào?
+- Can the principal assume the role?
+- Does the trust policy restrict source principal, subject, audience, and external ID?
+- Does the role have permission to create or edit other policies?
+- Do resource-based policies open access outside the account?
+- Are permission boundaries/organization guardrails applied?
+- Which identities can read secrets or decrypt KMS keys?
+- Are there cross-account or cross-project paths?
+- Do permissions exist only within a session or approval window?
 
-### 10.1. Policy simulator
+### 10.1. Policy simulators
 
-Simulator giúp đánh giá policy theo input đã chọn. Cần ghi rõ:
+Simulators evaluate policies against chosen inputs. Explicitly record:
 
-- Principal và session context.
-- Action và resource ARN/identifier.
-- Condition key và giá trị đầu vào.
-- Policy set được simulator sử dụng.
-- Policy hoặc resource nào không được đưa vào mô hình.
-- Thời điểm và version của cấu hình.
+- Principal and session context.
+- Action and resource ARN/identifier.
+- Condition keys and input values.
+- Policy set evaluated by the simulator.
+- Any policies or resources omitted from the model.
+- Timestamp and configuration version.
 
-Simulator không tự động chứng minh mọi đường runtime, token exchange hoặc network condition. Kết quả allow/deny chỉ áp dụng cho input và policy được mô hình hóa.
+Simulators do not automatically prove all runtime paths, token exchanges, or network conditions. Allow/deny outcomes apply strictly to the modeled inputs and policies.
 
-## 11. Validation trong Kubernetes và container
+## 11. Validation in Kubernetes and containers
 
-Xác minh Kubernetes path cần kết hợp RBAC, admission policy, pod specification, service account, node identity, network và runtime.
+Verifying Kubernetes paths requires combining RBAC, admission policies, pod specifications, service accounts, node identities, networking, and runtime.
 
-Kiểm tra:
+Check:
 
-- User/service account có verb và resource nào?
-- Có thể tạo Pod dùng service account khác không?
-- Có thể đọc Secret hoặc TokenRequest không?
-- Admission policy có chặn privileged mode, hostPath và capability không?
-- Workload có host namespace hoặc node access không?
-- Service account token có audience và expiry phù hợp không?
-- Node role và cloud workload identity có scope nào?
-- Có thể truy cập kubelet, metadata endpoint hoặc control plane từ Pod không?
+- Which verbs and resources does the user/service account hold?
+- Can Pods be created specifying another service account?
+- Can Secrets or TokenRequests be read?
+- Do admission policies block privileged mode, hostPath, and capabilities?
+- Do workloads have host namespaces or node access?
+- Do service account tokens have appropriate audiences and expiries?
+- What scopes do node roles and cloud workload identities hold?
+- Can kubelet, metadata endpoints, or the control plane be reached from Pods?
 
-### 11.1. Kiểm tra bằng cấu hình trước
+### 11.1. Inspect configurations first
 
-Đọc RBAC binding, Role/ClusterRole, Pod security context, volume mount, service account, admission configuration và NetworkPolicy. Nếu cần test hành vi, dùng namespace và node pool riêng, test identity không có quyền production.
+Read RBAC bindings, Roles/ClusterRoles, Pod security contexts, volume mounts, service accounts, admission configurations, and NetworkPolicies. If behavioral testing is needed, use a dedicated namespace and node pool with test identities holding zero production rights.
 
-### 11.2. Phân biệt control plane và data plane
+### 11.2. Distinguishing control plane and data plane
 
-Quyền tạo workload không đồng nghĩa quyền sửa cluster control plane. Quyền exec vào Pod không đồng nghĩa quyền truy cập node. Mỗi bước cần precondition riêng như runtime isolation, host mount, service account permission hoặc node credential. Tránh suy luận từ một setting đơn lẻ.
+Permission to create workloads does not equate to permission to modify the cluster control plane. Permission to exec into a Pod does not equate to node access. Each step requires specific preconditions such as runtime isolation, host mounts, service account permissions, or node credentials. Avoid extrapolating from a single setting.
 
-## 12. Validation trong CI/CD và supply chain
+## 12. Validation in CI/CD and supply chain
 
-Một pipeline có thể là bridge giữa quyền sửa source và quyền deploy. Validation cần theo dõi source change đến execution identity và target resource.
+A pipeline can bridge source modification rights and deployment rights. Validation must trace source changes to execution identities and target resources.
 
-Kiểm tra:
+Check:
 
-- Repository permission, branch protection và required review.
-- Workflow trigger và quyền của token trong từng job.
-- Runner trust, ephemeral lifecycle và isolation.
-- Secret access từ fork hoặc untrusted branch.
-- Workload identity binding và audience.
-- Artifact provenance, signature và source revision.
-- Environment approval và deploy permission.
-- Khả năng pipeline sửa IAM, RBAC hoặc audit control.
+- Repository permissions, branch protections, and required reviews.
+- Workflow triggers and token permissions per job.
+- Runner trust, ephemeral lifecycles, and isolation.
+- Secret access from forks or untrusted branches.
+- Workload identity bindings and audiences.
+- Artifact provenance, signatures, and source revisions.
+- Environment approvals and deployment permissions.
+- Ability of pipelines to modify IAM, RBAC, or audit controls.
 
-Không test bằng cách đưa mã độc vào pipeline production. Dùng branch và runner thử nghiệm, artifact canary và deployment target giả lập. Nếu chỉ có cấu hình để chứng minh path, ghi rõ runtime execution chưa được test.
+Never test by injecting malicious code into production pipelines. Use test branches and runners, canary artifacts, and simulated deployment targets. If only configurations prove a path, clearly note that runtime execution was not tested.
 
-## 13. Validation credential path và secret access
+## 13. Validating credential paths and secret access
 
-Credential path cần xác minh cả quyền đọc secret lẫn quyền mà credential đó đại diện.
+Credential paths require verifying both permission to read the secret and the privileges represented by that credential.
 
-Kiểm tra:
+Check:
 
-- Principal nào có thể list/read/decrypt secret?
-- Secret được dùng bởi service, environment và tenant nào?
-- Credential có scope, audience, expiry hoặc client binding nào?
-- Có rotation và revocation không?
-- Secret có xuất hiện trong log, artifact, backup hoặc environment không?
-- Consumer có thể sử dụng credential từ network hoặc host nào?
+- Which principals can list/read/decrypt secrets?
+- Which services, environments, and tenants consume the secret?
+- What scope, audience, expiry, or client binding does the credential carry?
+- Are rotation and revocation enforced?
+- Do secrets appear in logs, artifacts, backups, or environments?
+- From which networks or hosts can consumers exercise the credential?
 
-Dùng canary secret với quyền vô hại để xác minh access path. Không lấy secret production để chứng minh một principal có quyền đọc secret. Nếu policy cho phép read, nhưng credential thật chưa được truy xuất, ghi riêng “secret access permission confirmed” và “credential use not tested”.
+Use canary secrets with harmless rights to verify access paths. Never retrieve production secrets just to prove a principal can read secrets. If policies allow reading yet real credentials were not fetched, record separately "secret access permission confirmed" and "credential use not tested."
 
-## 14. Kiểm tra control đang cắt path
+## 14. Verifying controls that sever paths
 
-Một control chỉ được coi là cắt edge khi evidence chứng minh control có hiệu lực trong đúng context.
+A control counts as severing an edge only when evidence proves it operates effectively in the exact context.
 
-Ví dụ:
+Examples:
 
-- MFA chỉ cắt path nếu principal phải thực hiện challenge đó và attacker không có session/token đã xác thực sẵn.
-- NetworkPolicy chỉ cắt path nếu traffic không có alternate route hoặc namespace exception.
-- Approval chỉ cắt path nếu người khởi tạo không thể tự phê duyệt hoặc bypass.
-- Permission boundary chỉ cắt path nếu policy áp dụng cho principal/resource và không có quyền thay đổi boundary.
-- Token audience restriction chỉ cắt path nếu resource server thực sự kiểm tra audience.
-- Logging chỉ hỗ trợ detection; không tự động ngăn path.
+- MFA severs a path only if the principal must complete that challenge and an attacker holds no pre-authenticated session/token.
+- NetworkPolicy severs a path only if traffic has no alternate route or namespace exception.
+- Approval severs a path only if the requester cannot self-approve or bypass.
+- Permission boundaries sever a path only if applied to the principal/resource and the principal cannot edit the boundary.
+- Token audience restrictions sever a path only if the resource server actually validates the audience.
+- Logging supports only detection; it does not automatically block paths.
 
-### 14.1. Preventive, detective và compensating control
+### 14.1. Preventive, detective, and compensating controls
 
-| Loại control | Vai trò | Có thể kết luận path blocked? |
+| Control type | Role | Can conclude path is blocked? |
 |---|---|---|
-| Preventive | Ngăn hành động hoặc bước chuyển | Có, nếu đã xác minh điều kiện áp dụng |
-| Detective | Phát hiện hành động hoặc chuỗi sự kiện | Không; chỉ giảm thời gian phát hiện |
-| Responsive | Thu hồi, cô lập hoặc rollback sau sự kiện | Không ngăn bước đầu; giảm tác động |
-| Compensating | Giảm rủi ro khi chưa sửa được nguyên nhân | Chỉ khi phạm vi và hiệu lực đủ để chặn edge cụ thể |
+| Preventive | Stops action or transition step | Yes, if enforcement conditions are verified |
+| Detective | Detects action or event sequence | No; reduces detection time only |
+| Responsive | Revokes, isolates, or rolls back post-event | Does not stop initial step; limits impact |
+| Compensating | Reduces risk while root cause remains unfixed | Only if scope and effectiveness suffice to block the specific edge |
 
-Không đánh dấu path blocked chỉ vì có SIEM alert, EDR hoặc quy trình incident response. Những biện pháp đó có thể phát hiện hoặc xử lý sau khi bước leo thang đã xảy ra.
+Never mark a path blocked merely because a SIEM alert, EDR, or incident response procedure exists. Those measures detect or remediate after the escalation step has already occurred.
 
-## 15. Negative testing và kiểm tra từ chối
+## 15. Negative testing and denial checks
 
-Negative test xác minh caller không đủ quyền không thể thực hiện bước chuyển. Cần kiểm tra cả response và side effect.
+Negative tests verify that insufficiently privileged callers cannot perform a transition. Inspect both responses and side effects.
 
-Ví dụ:
+Examples:
 
-- Request bị trả 403 nhưng background job vẫn được enqueue.
-- API trả lỗi nhưng transaction đã ghi một phần dữ liệu.
-- Gateway từ chối nhưng backend endpoint có thể gọi trực tiếp.
-- UI ẩn action nhưng API vẫn cho phép.
-- Policy deny ở một region nhưng resource khác có rule riêng.
-- Role bị thu hồi nhưng session/token cũ vẫn được chấp nhận.
+- Request returns 403 yet still enqueues a background job.
+- API returns an error yet partially writes transaction data.
+- Gateway denies yet the backend endpoint is directly callable.
+- UI hides an action while the API still permits it.
+- Policy denies in one region while another resource has separate rules.
+- Role is revoked yet old sessions/tokens are still accepted.
 
-Một negative test chỉ pass khi hành động bị từ chối ở nơi thực thi và không có side effect ngoài ý muốn. Ghi nhận status code, audit event, database state test, queue event và downstream call theo mức cần thiết.
+A negative test passes only when the action is denied at the enforcement point with zero unintended side effects. Record status codes, audit events, test database state, queue events, and downstream calls as needed.
 
-## 16. Kiểm tra time, state và race condition
+## 16. Checking time, state, and race conditions
 
-Một edge có thể chỉ khả dụng trong một khoảng thời gian hoặc khi trạng thái nghiệp vụ cụ thể.
+An edge may be usable only during a time window or specific business state.
 
-Các yếu tố:
+Factors:
 
-- Role assignment có expiry hoặc activation window.
-- Just-in-time elevation và approval window.
-- Token expiry, refresh rotation và revocation propagation.
-- Account disabled nhưng session chưa bị hủy.
-- Membership thay đổi nhưng cache chưa invalidated.
-- Workflow chuyển trạng thái giữa request và execution.
-- Race giữa revoke và resource access.
-- Background job chạy sau khi quyền caller bị thu hồi.
+- Role assignments with expirations or activation windows.
+- Just-in-time elevation and approval windows.
+- Token expiries, refresh rotations, and revocation propagation.
+- Disabled accounts with uninvalidated active sessions.
+- Membership changes with uninvalidated caches.
+- Workflows transitioning state between request and execution.
+- Races between revocation and resource access.
+- Background jobs executing after caller permissions were revoked.
 
-Không tạo race condition có tác động thật trên production. Dùng test harness, fake clock, test identity và môi trường có thể reset. Ghi rõ thời điểm policy snapshot và thời điểm hành động được thực thi.
+Never induce real-impact race conditions in production. Use test harnesses, mock clocks, test identities, and resettable environments. Record the policy snapshot timestamp and action execution timestamp.
 
-## 17. Reproducibility và chain of custody
+## 17. Reproducibility and chain of custody
 
-Một kết quả validation cần cho phép người khác hiểu và tái lập mà không cần nhận credential hoặc dữ liệu nhạy cảm.
+Validation outputs must allow others to understand and reproduce findings without receiving credentials or sensitive data.
 
-Ghi:
+Record:
 
-- Path ID và version.
-- Starting principal và test identity.
-- Target resource giả lập hoặc identifier đã bảo vệ.
-- Môi trường, tenant, account, region và namespace.
-- Policy/configuration version hoặc commit.
-- Thời điểm bắt đầu/kết thúc và timezone.
-- Test case, input không nhạy cảm và expected result.
-- Output đã redacted, request ID và audit correlation.
-- Công cụ/phiên bản dùng để đánh giá.
-- Người thực hiện và reviewer.
-- Giới hạn, assumption và phần chưa test.
+- Path ID and version.
+- Starting principal and test identity.
+- Simulated target resource or protected identifier.
+- Environment, tenant, account, region, and namespace.
+- Policy/configuration version or commit.
+- Start/end timestamps and timezone.
+- Test cases, non-sensitive inputs, and expected results.
+- Redacted outputs, request IDs, and audit correlations.
+- Tools/versions used for evaluation.
+- Executor and independent reviewer.
+- Limitations, assumptions, and untested portions.
 
-Evidence có thể được hash hoặc lưu ở kho có kiểm soát. Không đưa token, password, private key hoặc payload nhạy cảm vào ticket, chat hoặc báo cáo chung.
+Evidence can be hashed or stored in an access-controlled repository. Never paste tokens, passwords, private keys, or sensitive payloads into tickets, chats, or general reports.
 
-## 18. False positive, false negative và giới hạn
+## 18. False positives, false negatives, and limitations
 
-### 18.1. False positive
+### 18.1. False positives
 
-Path có vẻ tồn tại nhưng thực tế bị chặn bởi:
+A path appears to exist yet is actually blocked by:
 
-- Explicit deny hoặc policy boundary chưa được đưa vào graph.
-- Branch protection hoặc approval bắt buộc.
-- Audience/subject condition không khớp.
-- Network route không tồn tại.
-- Secret không được mount vào workload.
-- Resource không thuộc tenant/account dự kiến.
-- Quyền chỉ áp dụng trong môi trường test.
+- Explicit denies or policy boundaries omitted from the graph.
+- Branch protections or mandatory approvals.
+- Mismatched audience/subject conditions.
+- Missing network routes.
+- Secrets not mounted into the workload.
+- Resources belonging to different tenants/accounts than assumed.
+- Permissions active only in test environments.
 
-### 18.2. False negative
+### 18.2. False negatives
 
-Path bị bỏ sót vì:
+A path is missed because:
 
-- Chỉ xem direct role, không xem quyền inherited/transitive.
-- Không kiểm tra service account, delegated trust hoặc background worker.
-- Bỏ qua alternate API, export, GraphQL hoặc direct backend route.
-- Dữ liệu inventory cũ hoặc thiếu resource.
-- Không tính resource-based policy hoặc cross-account trust.
-- Không xem pipeline và secret chaining.
-- Chỉ test principal hợp lệ, không test principal quyền thấp.
+- Inspecting only direct roles, overlooking inherited/transitive permissions.
+- Failing to check service accounts, delegated trusts, or background workers.
+- Overlooking alternate APIs, exports, GraphQL, or direct backend routes.
+- Stale inventory data or missing resources.
+- Omitting resource-based policies or cross-account trusts.
+- Overlooking pipeline and secret chaining.
+- Testing only valid principals, not low-privilege principals.
 
-### 18.3. Nêu giới hạn kết luận
+### 18.3. Stating limitations on conclusions
 
-Nếu không thể test production, ghi “runtime production path not exercised” thay vì “not exploitable”. Nếu simulator không mô hình hóa network, ghi “network reachability not covered”. Nếu owner xác nhận có approval nhưng chưa có evidence, ghi “approval process reported, not independently verified”.
+If production could not be tested, write "runtime production path not exercised" rather than "not exploitable." If a simulator does not model networking, write "network reachability not covered." If an owner asserts an approval process without evidence, write "approval process reported, not independently verified."
 
-## 19. Đánh giá risk sau validation
+## 19. Post-validation risk assessment
 
-Validation cung cấp confidence và điều kiện khả thi; risk assessment cần kết hợp impact và blast radius.
+Validation provides confidence and feasibility conditions; risk assessment must incorporate impact and blast radius.
 
-Các chiều đánh giá:
+Evaluation dimensions:
 
-- Khả năng đạt starting point.
-- Số lượng và độ khó của precondition.
-- Số edge đã confirmed.
+- Likelihood of attaining the starting point.
+- Number and difficulty of preconditions.
+- Number of confirmed edges.
 - Target criticality.
-- Mức quyền đạt được.
-- Phạm vi tenant/account/service.
-- Khả năng tạo thêm identity hoặc thay đổi trust root.
-- Khả năng phát hiện trước khi target bị ảnh hưởng.
-- Thời gian revoke/rollback.
-- Confidence và freshness của evidence.
+- Attainable privilege level.
+- Tenant/account/service scope.
+- Ability to create extra identities or alter roots of trust.
+- Detectability before the target is impacted.
+- Revocation/rollback speed.
+- Evidence confidence and freshness.
 
-### 19.1. Ưu tiên remediation
+### 19.1. Prioritizing remediation
 
-Ưu tiên cao khi:
+High priority applies when:
 
-- Path đã confirmed và dẫn đến quyền quản trị hoặc dữ liệu restricted.
-- Một edge cho phép tạo thêm quyền hoặc thay đổi security control.
-- Một identity dùng chung ảnh hưởng nhiều service/tenant.
-- Control hiện tại chỉ phát hiện sau khi attacker đã đạt target.
-- Có credential/token sống lâu và khó revoke.
+- Path is confirmed and reaches administrative privileges or restricted data.
+- An edge allows creating further privileges or altering security controls.
+- A shared identity spans multiple services/tenants.
+- Current controls detect only after the attacker reaches the target.
+- Credentials/tokens are long-lived and hard to revoke.
 
-Path potential nhưng target rất quan trọng có thể được ưu tiên xác minh trước. Đừng hạ mức ưu tiên chỉ vì chưa có exploit proof nếu evidence cấu hình cho thấy một đường có khả năng cao.
+Potential paths to critical targets can be prioritized for rapid verification. Never downgrade priority solely for lacking exploit proof if configuration evidence indicates a high-likelihood path.
 
-## 20. Revalidation sau remediation
+## 20. Revalidation after remediation
 
-Sau khi sửa, cần kiểm tra lại đúng edge và các đường thay thế.
+After fixes, retest the exact edge and alternative paths.
 
-Quy trình:
+Workflow:
 
-1. Ghi nhận remediation change, owner, commit/change ID và thời điểm.
-2. Xác minh cấu hình mới đã được triển khai đúng environment.
-3. Lấy lại effective permission và trust relationship.
-4. Lặp lại positive test để bảo đảm chức năng hợp lệ vẫn hoạt động.
-5. Lặp lại negative test để chứng minh caller không đủ quyền bị chặn.
-6. Kiểm tra alternate path và direct access.
-7. Kiểm tra cache, token, session và policy propagation.
-8. Xác minh audit và alert vẫn hoạt động.
-9. Cập nhật edge status và path status.
-10. Ghi residual risk, assumption và ngày review tiếp theo.
+1. Record remediation change, owner, commit/change ID, and timestamp.
+2. Verify the new configuration is deployed to the right environment.
+3. Recompute effective permissions and trust relationships.
+4. Repeat positive tests to ensure legitimate functionality still works.
+5. Repeat negative tests to prove under-privileged callers are blocked.
+6. Check alternate paths and direct access.
+7. Check caches, tokens, sessions, and policy propagation.
+8. Verify audits and alerts continue working.
+9. Update edge statuses and path status.
+10. Record residual risk, assumptions, and next review date.
 
-Không đóng path chỉ vì một policy file đã được sửa. Cần xác minh runtime đã nhận policy, resource server đã áp dụng và quyền cũ không còn hiệu lực qua cache/session/token.
+Never close a path merely because a policy file was edited. Verify runtime picked up the policy, resource servers enforce it, and old privileges no longer work via caches/sessions/tokens.
 
-## 21. Ví dụ thực tế: xác minh đường từ developer đến deployment identity
+## 21. Practical example: verifying a path from developer to deployment identity
 
-Một nhóm phát hiện candidate path: developer có quyền sửa workflow; pipeline chạy với deployment identity; identity có thể assume role triển khai; role có quyền thay đổi production resource.
+A team discovers a candidate path: a developer has permission to modify workflows; the pipeline runs with a deployment identity; that identity can assume a deployment role; the role has permission to modify production resources.
 
-### 21.1. Chia path thành edge
+### 21.1. Splitting the path into edges
 
-| Edge | Giả thuyết | Evidence cần có |
+| Edge | Hypothesis | Required evidence |
 |---|---|---|
-| E1 | Developer sửa workflow | Repository permission, branch rule, review |
-| E2 | Workflow chạy thay đổi | Trigger, runner config, protected environment |
-| E3 | Pipeline nhận deployment identity | Workload identity binding, token audience |
-| E4 | Identity assume role | Trust policy, effective permission |
-| E5 | Role thay đổi production | Action/resource policy, simulator hoặc test |
+| E1 | Developer edits workflow | Repository permissions, branch rules, reviews |
+| E2 | Workflow executes the change | Triggers, runner config, protected environments |
+| E3 | Pipeline receives deployment identity | Workload identity binding, token audience |
+| E4 | Identity assumes role | Trust policy, effective permissions |
+| E5 | Role modifies production | Action/resource policies, simulator, or test |
 
-### 21.2. Cách validation
+### 21.2. Validation approach
 
-1. Đọc repository permission và branch protection bằng quyền read-only.
-2. Xác minh workflow trigger và liệu pull request từ fork có được cấp secret không.
-3. Đọc runner configuration và deployment identity binding.
-4. Kiểm tra trust policy có giới hạn repository, branch, environment và audience không.
-5. Dùng policy simulator để xác minh action/resource của role.
-6. Kiểm tra production approval và người phê duyệt có độc lập không.
-7. Nếu cần hành vi runtime, dùng test repository, test identity và test project.
+1. Read repository permissions and branch protection using read-only access.
+2. Verify workflow triggers and whether fork pull requests receive secrets.
+3. Inspect runner configuration and deployment identity binding.
+4. Check whether the trust policy constrains repository, branch, environment, and audience.
+5. Use a policy simulator to verify the role's actions/resources.
+6. Check production approvals and whether approvers are independent.
+7. If runtime verification is needed, use a test repository, test identity, and test project.
 
-### 21.3. Kết luận mẫu
+### 21.3. Sample conclusion
 
-Giả sử E1 và E3–E5 được xác minh bằng cấu hình authoritative; E2 chưa được chạy vì production workflow nằm ngoài phạm vi test. Kết quả không nên ghi toàn path confirmed. Ghi E1, E3, E4, E5 confirmed; E2 partially validated hoặc inconclusive; path tổng thể potential/partially validated tùy điều kiện còn thiếu. Đề xuất test E2 trong staging hoặc xác minh approval/trigger bằng audit evidence.
+Suppose E1 and E3–E5 are verified via authoritative configurations; E2 was not executed because production workflows are out of test scope. Do not report the entire path as confirmed. Mark E1, E3, E4, and E5 confirmed; E2 partially validated or inconclusive; and the overall path potential/partially validated depending on the missing condition. Recommend testing E2 in staging or verifying approvals/triggers via audit evidence.
 
-Nếu remediation bổ sung independent approval và giới hạn identity theo environment, cần revalidate cả E2 và E3 để chứng minh bước chuyển đã bị cắt.
+If remediation adds independent approvals and environment-scoped identity constraints, revalidate both E2 and E3 to prove the transition was severed.
 
-## 22. Hồ sơ path validation
+## 22. Path validation record
 
-Một báo cáo validation nên có:
+A validation report should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Validation ID | Định danh đợt xác minh |
-| Path ID/version | Attack path và phiên bản graph |
-| Scope | Hệ thống, tenant, account, environment và thời gian |
-| Starting point | Principal/test identity và quyền ban đầu |
-| Target | Resource/hành động đặc quyền |
-| Edge results | Trạng thái từng edge và precondition |
-| Evidence references | Config, log, simulator, test result và change ID |
-| Controls | Preventive, detective, responsive và compensating |
-| Confidence | High/medium/low theo tiêu chí |
+| Validation ID | Identifier for the validation exercise |
+| Path ID/version | Attack path and graph version |
+| Scope | Systems, tenants, accounts, environments, and timeframe |
+| Starting point | Principal/test identity and initial permissions |
+| Target | Privileged resource/action |
+| Edge results | Status of each edge and preconditions |
+| Evidence references | Configs, logs, simulator outputs, test results, and change IDs |
+| Controls | Preventive, detective, responsive, and compensating |
+| Confidence | High/medium/low per criteria |
 | Path status | Confirmed, blocked, partially validated, potential, inconclusive |
-| Risk | Likelihood, impact, blast radius và residual risk |
-| Limitations | Những gì chưa test hoặc không thuộc phạm vi |
-| Remediation | Owner, change ID và due date |
-| Revalidation | Test cần lặp lại và điều kiện đóng |
-| Reviewer | Người thực hiện và người kiểm tra độc lập |
+| Risk | Likelihood, impact, blast radius, and residual risk |
+| Limitations | Untested or out-of-scope items |
+| Remediation | Owner, change ID, and due date |
+| Revalidation | Tests to repeat and closure criteria |
+| Reviewer | Executor and independent verifier |
 
-## 23. Quy trình path validation có kiểm soát
+## 23. Controlled path validation workflow
 
-1. **Chọn candidate path:** lấy một path có target và starting point rõ.
-2. **Xác nhận phạm vi:** kiểm tra system, identity, tenant, environment và quyền test.
-3. **Chuẩn hóa graph:** node, edge, precondition, trust boundary và control.
-4. **Xây dựng test hypothesis:** viết rõ hành động, điều kiện và kết quả mong đợi.
-5. **Thu thập baseline:** config version, effective permission, identity và audit source.
-6. **Xác minh read-only:** dùng policy, config, route, membership và simulator.
-7. **Chọn test an toàn:** test identity, canary resource, negative test hoặc staging.
-8. **Thực hiện edge test:** từng bước một, ghi output và dừng nếu ngoài scope.
-9. **Đánh giá control:** xác minh control có thực sự chặn edge hay chỉ phát hiện.
-10. **Đánh dấu trạng thái:** confirmed, blocked, partial, potential hoặc inconclusive.
-11. **Đánh giá risk:** impact, blast radius, confidence và residual risk.
-12. **Báo cáo:** evidence reference, assumption, limitation, owner và remediation.
-13. **Revalidate:** kiểm tra sau thay đổi và tìm alternate path.
+1. **Select candidate path:** pick a path with a clear target and starting point.
+2. **Confirm scope:** check systems, identities, tenants, environments, and testing authorization.
+3. **Normalize graph:** nodes, edges, preconditions, trust boundaries, and controls.
+4. **Formulate test hypothesis:** explicitly state actions, conditions, and expected outcomes.
+5. **Gather baseline:** config versions, effective permissions, identities, and audit sources.
+6. **Verify read-only:** inspect policies, configs, routes, memberships, and simulators.
+7. **Pick safe tests:** test identities, canary resources, negative tests, or staging.
+8. **Run edge tests:** step by step, log outputs, and stop if leaving scope.
+9. **Evaluate controls:** verify whether controls actually block edges or merely detect.
+10. **Assign statuses:** confirmed, blocked, partial, potential, or inconclusive.
+11. **Assess risk:** impact, blast radius, confidence, and residual risk.
+12. **Report:** evidence references, assumptions, limitations, owners, and remediations.
+13. **Revalidate:** retest after changes and check alternate paths.
 
-## 24. Checklist kiểm thử
+## 24. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Starting identity được xác định | Principal, role, tenant và environment có evidence |
-| Target được định nghĩa | Resource và hành động đặc quyền cụ thể |
-| Mỗi edge có precondition | Không có bước chuyển mơ hồ |
-| Effective permission được tính | Có inherited/resource policy và condition liên quan |
-| Network reachability được kiểm tra | Phân biệt route, authentication và authorization |
-| Policy simulator được dùng | Ghi input, policy coverage và giới hạn |
-| Positive test | Principal hợp lệ vẫn thực hiện được hành động dự kiến |
-| Negative test | Principal không đủ quyền bị chặn và không có side effect |
-| Approval control | Người khởi tạo không tự phê duyệt hoặc bypass |
-| Token/session state | Expiry, audience, revoke và cache được xem xét |
-| Secret path | Dùng canary, không lấy secret thật |
-| CI/CD path | Dùng branch/runner/environment thử nghiệm |
-| Kubernetes path | Dùng namespace/test node và không tác động cluster production |
-| Evidence integrity | Có nguồn, thời điểm, scope và reference |
-| Control classification | Phân biệt preventive với detective/response |
-| Path status | Không đánh dấu confirmed khi còn edge chưa xác minh |
-| Remediation | Có owner, change ID và validation plan |
-| Revalidation | Positive/negative test và alternate path được kiểm tra |
+| Starting identity defined | Principal, role, tenant, and environment backed by evidence |
+| Target defined | Specific privileged resource and action |
+| Every edge has preconditions | No ambiguous transitions |
+| Effective permissions calculated | Includes inherited/resource policies and conditions |
+| Network reachability checked | Distinguishes routing, authentication, and authorization |
+| Policy simulator used | Inputs, policy coverage, and limitations recorded |
+| Positive tests | Authorized principals still execute intended actions |
+| Negative tests | Under-privileged principals blocked with no side effects |
+| Approval controls | Requesters cannot self-approve or bypass |
+| Token/session state | Expiry, audience, revocation, and caches considered |
+| Secret paths | Uses canaries, never extracts real secrets |
+| CI/CD paths | Uses test branches/runners/environments |
+| Kubernetes paths | Uses test namespaces/nodes without impacting production clusters |
+| Evidence integrity | Includes source, timestamp, scope, and reference |
+| Control classification | Distinguishes preventive from detective/responsive |
+| Path status | Never marked confirmed while unverified edges remain |
+| Remediation | Includes owner, change ID, and validation plan |
+| Revalidation | Positive/negative tests and alternate paths verified |
 
-Lưu test identity, path ID, edge ID, policy version, request ID, thời điểm và kết quả. Không lưu token, password, private key, secret value hoặc dữ liệu khách hàng thật vào báo cáo.
+Record test identities, path IDs, edge IDs, policy versions, request IDs, timestamps, and outcomes. Never include tokens, passwords, private keys, secret values, or real customer data in reports.
 
-## 25. Sai lầm thường gặp
+## 25. Common mistakes
 
-- **Đánh đồng discovery với validation:** candidate path chưa chắc khả thi.
-- **Chỉ kiểm tra edge cuối:** bỏ qua điều kiện và trust boundary ở các bước trước.
-- **Coi simulator là bằng chứng runtime đầy đủ:** simulator chỉ mô hình hóa input và policy được cung cấp.
-- **Coi network reachability là authorization:** mở port không đồng nghĩa được phép hành động.
-- **Đánh dấu blocked vì có alert:** detective control không ngăn edge.
-- **Đánh dấu not tested thành blocked:** thiếu test không phải bằng chứng bị chặn.
-- **Không ghi thời điểm và version:** evidence có thể không còn đúng sau policy change.
-- **Chỉ dùng screenshot:** thiếu nguồn, scope và khả năng tái lập.
-- **Dùng secret thật làm proof:** tạo thêm rủi ro lộ credential.
-- **Test trực tiếp trên production không có scope:** có thể gây tác động không mong muốn.
-- **Bỏ qua alternate path:** một edge bị cắt không có nghĩa target không còn đường khác.
-- **Đóng path sau khi sửa file:** runtime, cache, token và session có thể còn quyền cũ.
-- **Không ghi limitation:** người đọc có thể hiểu quá mức kết luận.
-- **Không revalidate positive case:** remediation có thể làm hỏng luồng hợp lệ.
+- **Equating discovery with validation:** candidate paths are not necessarily feasible.
+- **Testing only the final edge:** overlooking conditions and trust boundaries in earlier steps.
+- **Treating simulators as full runtime proof:** simulators model only supplied inputs and policies.
+- **Equating network reachability with authorization:** an open port does not grant permission to act.
+- **Marking blocked because alerts exist:** detective controls do not block edges.
+- **Marking not tested as blocked:** lack of testing is not evidence of a block.
+- **Omitting timestamps and versions:** evidence can become invalid after policy updates.
+- **Using screenshots alone:** lacks source, scope, and reproducibility.
+- **Using real secrets as proof:** introduces additional credential exposure risk.
+- **Testing directly in production without scope:** risks unintended impact.
+- **Ignoring alternate paths:** severing one edge does not mean the target has no other paths.
+- **Closing paths upon file edits:** runtime, caches, tokens, and sessions may still hold old privileges.
+- **Omitting limitations:** readers may over-interpret conclusions.
+- **Skipping positive-case revalidation:** remediation may break legitimate workflows.
 
-## 26. Tự kiểm tra
+## 26. Self-check
 
-1. Path validation khác discovery và remediation như thế nào?
-2. Một edge cần những precondition và evidence nào?
-3. Vì sao phải xác minh từng edge thay vì chỉ kiểm tra target?
-4. Confirmed, blocked, partially validated và inconclusive khác nhau ra sao?
-5. Evidence nào authoritative và làm thế nào đánh giá freshness?
-6. Policy simulator có thể chứng minh điều gì và không thể chứng minh điều gì?
-7. Vì sao negative test phải kiểm tra side effect?
-8. Làm thế nào phân biệt preventive control với detective control?
-9. Khi nào dùng canary resource thay vì secret hoặc dữ liệu thật?
-10. Cần làm gì khi một edge không thể test trong production?
-11. Làm thế nào đánh giá confidence, blast radius và residual risk?
-12. Sau remediation cần revalidate những thành phần nào trước khi đóng path?
+1. How does path validation differ from discovery and remediation?
+2. Which preconditions and evidence does an edge require?
+3. Why must every edge be verified rather than checking only the target?
+4. How do confirmed, blocked, partially validated, and inconclusive differ?
+5. Which evidence is authoritative and how is freshness evaluated?
+6. What can a policy simulator prove and what can it not prove?
+7. Why must negative tests verify side effects?
+8. How do you distinguish preventive controls from detective controls?
+9. When should canary resources be used instead of real secrets or real data?
+10. What should you do when an edge cannot be tested in production?
+11. How do you evaluate confidence, blast radius, and residual risk?
+12. Which components must be revalidated after remediation before closing a path?
 
-Khi trả lời được các câu hỏi này, bạn có thể xác minh một attack path bằng từng edge và precondition, thu thập evidence có nguồn và thời điểm, kiểm thử trong phạm vi an toàn, phân biệt điều đã chứng minh với điều chưa biết và xác nhận remediation thực sự cắt đường đi. Một kết luận path validation tốt phải cho người review biết chính xác điều gì đã được kiểm tra, điều gì chưa được kiểm tra, vì sao kết luận đáng tin và bước nào cần tiếp theo.
+Once you can answer these questions, you can validate an attack path edge by edge and precondition by precondition, collect sourced and timestamped evidence, test safely within scope, separate proven facts from unknowns, and confirm remediation genuinely severed the path. A solid path validation conclusion tells reviewers precisely what was tested, what was not tested, why the conclusion is trustworthy, and what step comes next.

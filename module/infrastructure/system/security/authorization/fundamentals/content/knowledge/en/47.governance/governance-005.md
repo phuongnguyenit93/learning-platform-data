@@ -1,264 +1,264 @@
-# Risk acceptance: chấp nhận rủi ro phân quyền có kiểm soát
+# Risk acceptance: Controlled acceptance of authorization risk
 
-Một doanh nghiệp phát hiện một thành phần của hệ thống phân quyền chưa đạt tiêu chuẩn mong muốn. Đội kỹ thuật đề xuất “tạm chấp nhận rủi ro” để tiếp tục vận hành. Câu nói này chỉ có giá trị quản trị khi xác định rõ **rủi ro nào**, **ảnh hưởng đến ai**, **còn biện pháp bảo vệ nào**, **ai có thẩm quyền quyết định**, **đến khi nào**, và **điều gì khiến quyết định phải được xem xét lại**.
+An organization discovers that part of its authorization system falls short of desired standards. Engineering proposes "temporarily accepting the risk" to keep operations running. That statement carries governance value only when it specifies **which risk**, **who is affected**, **what protections remain**, **who has authority to decide**, **until when**, and **what triggers re-evaluation**.
 
-Nếu “risk accepted” được dùng như lý do bỏ kiểm tra tenant, owner hoặc quyền cấp đối tượng, một sự cố kỹ thuật có thể trở thành lỗ hổng **BOLA/IDOR** hoặc truy cập chéo tenant. Chấp nhận rủi ro là một **quyết định chịu trách nhiệm với rủi ro còn lại**, không phải một trạng thái `ALLOW` trong hệ thống authorization.
+If "risk accepted" is used as an excuse to skip tenant, owner, or object-level checks, a technical defect can become a **BOLA/IDOR** or cross-tenant vulnerability. Risk acceptance is a **decision to take accountability for residual risk**, not an `ALLOW` effect in the authorization engine.
 
-Bài thuộc chương **Governance** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Người học kết hợp quản trị rủi ro với mô hình **subject–action–resource–context**, RBAC/ABAC, quyền theo đối tượng và tenant, cưỡng chế ở server, quản lý chính sách, audit và kiểm thử các đường vượt quyền.
+This lesson belongs to the **Governance** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. Learners combine risk governance with the **subject–action–resource–context** model, RBAC/ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and testing bypass paths.
 
-## 1. Risk acceptance là gì và không phải là gì?
+## 1. What risk acceptance is—and is not
 
-**Risk acceptance (chấp nhận rủi ro)** là quyết định có thẩm quyền cho phép tổ chức **tạm thời hoặc trong phạm vi xác định** tiếp tục chịu một mức **rủi ro còn lại (residual risk)** sau khi đã đánh giá rủi ro, các biện pháp kiểm soát đang có và các phương án xử lý.
+**Risk acceptance** is an authorized decision allowing an organization **temporarily or within a defined scope** to bear a level of **residual risk** after evaluating the risk, existing controls, and treatment options.
 
-Ví dụ phù hợp để cân nhắc: sự kiện kiểm toán từ chối truy cập ở một luồng rủi ro thấp có thể đến dashboard chậm trong một khoảng ngắn, nhưng **vẫn được ghi bền vững** và có cảnh báo khi độ trễ vượt ngưỡng. Tổ chức có thể đánh giá rủi ro phát hiện chậm, đưa ra thời hạn khắc phục và phê duyệt một ngoại lệ vận hành có giới hạn.
+Appropriate example to consider: access-denial audit events in a low-risk flow arrive on a monitoring dashboard with slight delay for a brief window, while **still being durably recorded** and triggering alerts if lag crosses a threshold. The organization can evaluate the delayed-detection risk, set a remediation deadline, and approve a bounded operational exception.
 
-Ví dụ **không nên được hợp thức hóa bằng một dòng “đã chấp nhận”**: API cho phép một editor sửa tài liệu của người khác ở tenant khác chỉ vì dịch vụ PDP không phản hồi. Ở đây **ranh giới phân quyền cơ bản đã mất**; cần chặn thao tác, cô lập đường lỗi và khắc phục, không dùng hồ sơ rủi ro để biến DENY thành ALLOW.
+Example **that must never be legitimized with an "accepted" label**: an API allows an editor to modify another user's document in another tenant simply because the PDP service failed to respond. Here **basic authorization boundaries have collapsed**; you must block the operation, isolate the failure path, and fix it—never use a risk record to turn `DENY` into `ALLOW`.
 
-### Các khái niệm dễ nhầm
+### Commonly confused concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| **Threat** (mối đe dọa) | Điều gì có thể gây hại? | Caller dùng ID của tài liệu thuộc user khác |
-| **Vulnerability/control gap** | Điều kiện yếu nào cho phép nguy cơ xảy ra? | Repository update thiếu kiểm tra `owner_id` |
-| **Inherent risk** | Rủi ro trước khi tính các kiểm soát đang áp dụng là gì? | Khả năng sửa trái phép dữ liệu nhiều tenant |
-| **Compensating control** | Biện pháp thay thế nào làm giảm khả năng/tác động? | Scoped SQL + negative integration tests |
-| **Residual risk** | Sau các kiểm soát xác minh được, còn rủi ro gì? | Khả năng phát hiện sự kiện deny bị trễ |
-| **Risk acceptance** | Ai đồng ý chịu residual risk trong điều kiện nào? | Owner phê duyệt rủi ro audit delay trong thời hạn |
-| **Policy exception/waiver** | Tạm không đáp ứng một yêu cầu kiểm soát cụ thể như thế nào? | Chưa đáp ứng chỉ số delivery audit, có ngoại lệ được phê duyệt |
-| **Authorization decision** | Chủ thể có được thực hiện action trên resource không? | PDP trả `ALLOW` hoặc `DENY` |
+| **Threat** | What could cause harm? | Caller uses another user's document ID |
+| **Vulnerability/control gap** | What weakness lets the threat occur? | Repository update omits `owner_id` check |
+| **Inherent risk** | What is the risk before existing controls? | Potential unauthorized edits across multi-tenant data |
+| **Compensating control** | What alternative measure reduces likelihood/impact? | Scoped SQL + negative integration tests |
+| **Residual risk** | After verifiable controls, what risk remains? | Delayed visibility of deny events |
+| **Risk acceptance** | Who agrees to bear residual risk under what conditions? | Owner approves audit-delay risk within a timebox |
+| **Policy exception/waiver** | How is a specific control requirement temporarily unmet? | Audit delivery SLA unmet, backed by approved waiver |
+| **Authorization decision** | May the subject perform the action on the resource? | PDP returns `ALLOW` or `DENY` |
 
-**Risk acceptance là một hồ sơ quản trị**, còn `ALLOW/DENY` là kết quả thực thi chính sách quyền trên một request. Hai kết quả không thay thế cho nhau.
+**Risk acceptance is a governance record**, whereas `ALLOW/DENY` is the runtime outcome of policy enforcement on a request. The two do not substitute for one another.
 
-## 2. Vì sao quản trị chấp nhận rủi ro cần thiết cho authorization?
+## 2. Why is risk-acceptance governance needed for authorization?
 
-Trong hệ thống thật, quá trình cải tiến quyền thường gặp nhiều giới hạn: dữ liệu ACL cũ chưa chuẩn hóa, policy engine được di chuyển theo từng service, độ trễ đồng bộ membership, thiếu telemetry ở một luồng legacy, hoặc một số công cụ chưa hỗ trợ kiểm soát mong muốn.
+In real systems, improving authorization faces practical constraints: legacy ACL data not yet normalized, incremental service-by-service policy engine migrations, membership sync lag, missing telemetry in legacy flows, or tools lacking desired controls.
 
-Không thể tuyên bố mọi rủi ro đều được triệt tiêu ngay. Nhưng cũng không thể cho mọi đội tự ghi “accepted” rồi bỏ qua trách nhiệm. Một quy trình rõ ràng giúp:
+You cannot claim every risk is eliminated overnight. Nor can you let every team mark "accepted" and walk away from accountability. A clear workflow ensures you:
 
-1. Không che giấu **lỗ hổng đang tồn tại** sau câu “chúng tôi đã biết”.
-2. Xác định ai chịu trách nhiệm kinh doanh đối với tác động lên dữ liệu và người dùng.
-3. So sánh xử lý ngay, tạm dừng chức năng, giảm phạm vi, thay đổi kiến trúc hoặc chấp nhận residual risk.
-4. Buộc ngoại lệ có **scope, thời hạn, điều kiện giám sát và điểm dừng**.
-5. Giữ bằng chứng để audit, điều tra sự cố, rà soát tuân thủ và học từ các lần chấp nhận trước.
-6. Ngăn quá trình “gia hạn mãi” biến kiểm soát tạm thời thành tiêu chuẩn yếu hơn trong thực tế.
+1. Never hide **active vulnerabilities** behind "we already know about it."
+2. Identify who holds business accountability for impacts on data and users.
+3. Weigh immediate remediation, pausing a feature, narrowing scope, changing architecture, or accepting residual risk.
+4. Force exceptions to carry **scope, expiration, monitoring conditions, and a stop point**.
+5. Preserve evidence for audits, incident investigations, compliance reviews, and learning from past acceptances.
+6. Prevent endless "renewals" from turning temporary compromises into a weaker de facto standard.
 
-Quyết định chấp nhận rủi ro **không xóa bỏ** nghĩa vụ pháp lý, hợp đồng, bảo vệ dữ liệu cá nhân hay yêu cầu bảo mật bắt buộc. Nếu vượt thẩm quyền hoặc xung đột quy định, phải chuyển lên cấp có thẩm quyền/pháp chế và có thể phải ngừng luồng nghiệp vụ liên quan.
+A risk-acceptance decision **never erases** legal, contractual, personal-data protection, or mandatory security requirements. If it exceeds authority or conflicts with regulations, escalate to authorized leadership/legal and potentially halt the affected business flow.
 
-## 3. Chọn cách xử lý rủi ro, không mặc định phải chấp nhận
+## 3. Choose risk treatment options—do not default to accepting
 
-Trước khi xin chấp nhận, nhóm thực hiện nên trình bày các phương án:
+Before requesting acceptance, teams should present alternatives:
 
-| Chiến lược | Ý nghĩa | Ví dụ đối với authorization |
+| Strategy | Meaning | Authorization example |
 |---|---|---|
-| **Avoid** (tránh) | Không thực hiện hoạt động tạo rủi ro | Tạm tắt export từ endpoint chưa có object-level check |
-| **Mitigate** (giảm) | Thêm kiểm soát để giảm likelihood hoặc impact | Sửa scoped query, PEP, kiểm thử tenant/owner |
-| **Transfer/share** (chuyển/chia sẻ) | Sắp xếp một phần hậu quả tài chính/trách nhiệm với bên khác nếu phù hợp | Hợp đồng bảo hiểm hoặc dịch vụ quản lý; không chuyển trách nhiệm bảo mật cốt lõi |
-| **Accept** (chấp nhận) | Chịu residual risk trong thẩm quyền và giới hạn | Chấp nhận thời gian phát hiện deny audit trễ có kiểm soát |
-| **Contain/stop pending remediation** | Chặn đường truy cập hoặc giới hạn phạm vi trong lúc sửa | Disable action high-risk khi PDP/PIP không thể xác minh quyền |
+| **Avoid** | Stop performing the risky activity | Temporarily disable exports from an endpoint lacking object-level checks |
+| **Mitigate** | Add controls to cut likelihood or impact | Fix scoped queries, PEP, tenant/owner tests |
+| **Transfer/share** | Arrange sharing financial/operational impact with another party where suitable | Insurance or managed service; never transfers core security accountability |
+| **Accept** | Bear residual risk within authority and bounds | Accept controlled audit-dashboard lag |
+| **Contain/stop pending remediation** | Block access paths or narrow scope while fixing | Disable high-risk actions when PDP/PIP cannot verify permissions |
 
-Một lựa chọn thường tốt hơn “để nguyên lỗ hổng”: **giảm bề mặt chức năng**. Ví dụ nếu chưa có thể áp dụng ACL cho endpoint batch export, tạm vô hiệu hóa batch export và vẫn giữ endpoint đọc object đã được bảo vệ. Việc mất một tính năng có thể là chi phí hợp lý hơn so với rò dữ liệu.
+A better option than "leaving the hole open" is often **reducing the functional surface**. For example, if ACLs cannot yet be applied to a batch export endpoint, temporarily disable batch export while keeping protected single-object reads running. Losing one feature is often a reasonable price compared to a data breach.
 
-**Không nên nhầm khả năng chuyển rủi ro tài chính với quyền cho phép truy cập trái phép.** Bên thứ ba chịu một phần thiệt hại không làm thay đổi trách nhiệm cưỡng chế authorization của tổ chức.
+**Do not confuse transferring financial risk with permission to allow unauthorized access.** A third party covering part of the damages does not alter the organization's duty to enforce authorization.
 
-## 4. Ranh giới tối thiểu không được bị “accept” bằng cách bỏ guard
+## 4. Minimum boundaries that cannot be "accepted" by dropping guards
 
-Trong module phân quyền, có những bất biến phải được bảo vệ ngay cả khi có risk acceptance:
+In this authorization module, certain invariants must be protected even under a risk acceptance:
 
 ~~~text
-No verified principal       -> không cấp quyền yêu cầu authentication
-No active tenant membership  -> không tự cấp quyền tài nguyên tenant
-Resource tenant mismatch     -> không vượt ranh giới tenant
-Missing required attributes  -> không tự chuyển thành ALLOW
-PDP/PIP unavailable          -> không tự động fail open
-DENY decision                -> PEP không thực thi business mutation
-No permission for action     -> không suy quyền từ một action khác
+No verified principal        -> do not grant rights requiring authentication
+No active tenant membership  -> do not self-grant tenant resource access
+Resource tenant mismatch     -> never cross tenant boundaries
+Missing required attributes  -> never default to ALLOW
+PDP/PIP unavailable          -> never fail open automatically
+DENY decision                -> PEP executes no business mutation
+No permission for action     -> never infer permission from another action
 ~~~
 
-**Đây là các bất biến của thiết kế an toàn được học trong module**, không phải tuyên bố mọi hệ thống phải dùng cùng HTTP status, cùng RBAC hoặc không bao giờ có một luồng public. Một resource thực sự công khai được xử lý bởi **policy public rõ ràng**, không phải do ngoại lệ cho phép bỏ PEP.
+**These are secure-design invariants taught in the module**, not claims that every system must use identical HTTP statuses, the same RBAC, or never have a public flow. Genuinely public resources are governed by an **explicit public policy**, not an exception skipping the PEP.
 
-Giới hạn của một hồ sơ chấp nhận:
+Limits on an acceptance record:
 
-- Không cấp thêm quyền cho principal trong IAM/RBAC bằng cách tự đặt trạng thái `accepted`.
-- Không cho developer dùng flag `skipAuthorization` chỉ vì một ticket được duyệt.
-- Không biến lỗi PDP thành ALLOW.
-- Không áp dụng rủi ro của tenant A sang tenant B mà chưa có đánh giá, thẩm quyền và phạm vi.
-- Không thay đổi quyền một cách âm thầm thông qua cache, worker hoặc API khác.
+- Never grant extra privileges to a principal in IAM/RBAC simply by setting `accepted`.
+- Never let developers use a `skipAuthorization` flag because a ticket was approved.
+- Never convert a PDP error into `ALLOW`.
+- Never apply tenant A's risk acceptance to tenant B without separate assessment, authority, and scope.
+- Never silently alter permissions via caches, workers, or alternate APIs.
 
-Nếu thật sự cần **thay đổi chính sách quyền**, đó là một **policy change** riêng: được đặc tả, review, kiểm thử, triển khai và audit như một thay đổi bảo mật. Risk acceptance không phải là cách đi vòng quy trình đó.
+If an actual **authorization policy change** is needed, treat it as a separate **policy change**: specified, reviewed, tested, deployed, and audited as a security change. Risk acceptance is not a shortcut around that process.
 
-## 5. Đánh giá rủi ro gắn với subject–action–resource–context
+## 5. Risk assessment tied to subject–action–resource–context
 
-Một đánh giá chỉ ghi “có lỗ hổng IAM” quá mơ hồ. Cần mô tả:
+An assessment stating only "there is an IAM bug" is too vague. Document:
 
-| Chiều | Cần ghi | Ví dụ |
+| Dimension | What to record | Example |
 |---|---|---|
-| **Subject** | User, role, group, service principal, tenant membership nào | Editor active tenant A, worker export |
+| **Subject** | Which users, roles, groups, service principals, tenant memberships | Active editor in tenant A, export worker |
 | **Action** | Read, update, delete, share, export, grant permission | `document.read`, `document.update` |
-| **Resource** | Loại và phạm vi dữ liệu; tài sản bị ảnh hưởng | Private document, report, object storage |
-| **Context** | Tenant, owner, status, ACL, assurance, thời gian, môi trường | Chỉ staging? Chỉ draft? Chỉ tenant A? |
-| **Trust boundary** | Gateway, service, worker, PDP/PIP, repository, cache | Service đang tin header do client gửi |
-| **Failure/abuse path** | Những bước tạo ra tác động | Đổi ID → API cập nhật bản ghi người khác |
-| **Exposure** | Có ai có thể kích hoạt? Tần suất/điều kiện? | Internet, mạng nội bộ hay pipeline CI |
-| **Impact** | Tính bí mật, toàn vẹn, sẵn sàng, tuân thủ | Lộ PII, mất dữ liệu, sai vai trò |
-| **Existing controls** | Đang có kiểm soát nào **được chứng minh**? | SQL tenant scope, alert, audit |
-| **Residual uncertainty** | Điều gì chưa biết? | Chưa có test worker retry trong failover |
+| **Resource** | Data type and scope; affected assets | Private document, report, object storage |
+| **Context** | Tenant, owner, status, ACL, assurance, time, environment | Staging only? Draft only? Tenant A only? |
+| **Trust boundary** | Gateway, service, worker, PDP/PIP, repository, cache | Service trusting a client-sent header |
+| **Failure/abuse path** | Steps producing impact | Swapping ID → API updates another user's record |
+| **Exposure** | Who can trigger it? Frequency/conditions? | Internet, internal network, or CI pipeline |
+| **Impact** | Confidentiality, integrity, availability, compliance | PII exposure, data loss, wrong role |
+| **Existing controls** | Which **proven** controls are currently active? | SQL tenant scope, alerts, audit |
+| **Residual uncertainty** | What remains unknown? | Worker retry behavior during failover untested |
 
-Ví dụ `GET /tenants/A/documents/{id}` có thể hoạt động an toàn khi đọc một document nhưng endpoint `/export` dùng lại `id` mà không kiểm tra owner. Rủi ro không được đánh giá chỉ bằng tên service: cần xét **từng entrypoint và action thực tế**.
+For instance, `GET /tenants/A/documents/{id}` might safely read a document while `/export` reuses `{id}` without checking the owner. Risk cannot be assessed by service name alone: examine **each actual entry point and action**.
 
-### Inherent risk và residual risk
+### Inherent risk vs. residual risk
 
-Có thể dùng ma trận likelihood × impact để hỗ trợ ưu tiên. Một thang **minh họa**:
+A likelihood × impact matrix can help prioritize. An **illustrative** scale:
 
-| Mức | Likelihood | Impact |
+| Level | Likelihood | Impact |
 |---|---|---|
-| 1 | Hiếm, đòi nhiều điều kiện đặc biệt | Ảnh hưởng nhỏ, phục hồi đơn giản |
-| 2 | Ít xảy ra, phạm vi hạn chế | Gián đoạn hoặc dữ liệu ít nhạy cảm |
-| 3 | Có khả năng xảy ra theo một số kịch bản | Gián đoạn đáng kể hoặc ảnh hưởng dữ liệu |
-| 4 | Dễ bị kích hoạt trong điều kiện thực tế | Ảnh hưởng nghiêm trọng nhiều user/tenant |
-| 5 | Rất dễ xảy ra hoặc đã thấy tái diễn | Hậu quả rất nghiêm trọng/khó khắc phục |
+| 1 | Rare, requires special conditions | Minor impact, easy recovery |
+| 2 | Unlikely, limited scope | Disruption or low-sensitivity data |
+| 3 | Possible in certain scenarios | Significant disruption or data impact |
+| 4 | Easy to trigger in realistic conditions | Severe impact across multiple users/tenants |
+| 5 | Very easy or already observed recurring | Critical/irreversible consequences |
 
-Ví dụ rủi ro ban đầu được xếp likelihood 4, impact 5 và có điểm 20 theo **phép nhân thứ bậc minh họa**, sau khi có các kiểm soát đã được xác minh có thể được đánh giá lại. **Điểm số không phải xác suất khoa học**; không suy “20 nghĩa là xác suất 20%” hoặc dùng điểm trung bình để che hậu quả rất lớn.
+For example, an initial risk rated likelihood 4, impact 5—scoring 20 under this **illustrative ordinal multiplication**—may be re-evaluated after verified controls are applied. **Scores are not scientific probabilities**; never conclude "20 means 20% probability" or use an average score to mask catastrophic impact.
 
-Độ nhạy cảm dữ liệu, phạm vi tenant, khả năng khai thác, sự tồn tại đường bypass, tốc độ phát hiện, thời gian phơi nhiễm và giới hạn pháp lý đều ảnh hưởng đánh giá. Nếu bằng chứng yếu, ghi **uncertainty/confidence** thay vì giả định likelihood thấp.
+Data sensitivity, tenant scope, exploitability, presence of bypass paths, detection speed, exposure duration, and regulatory limits all shape the assessment. When evidence is weak, note **uncertainty/confidence** rather than assuming low likelihood.
 
-## 6. Một hồ sơ risk acceptance cần những trường nào?
+## 6. Required fields in a risk acceptance record
 
-Một mẫu tối thiểu:
+A minimal template:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `riskId` | ID ổn định để tra cứu |
-| `title` / `description` | Mô tả cụ thể control gap |
-| `scope` | Service, môi trường, tenant/resource/action, phiên bản liên quan |
-| `threatScenario` | Kịch bản gây hại có thể kiểm chứng |
-| `assets/dataClassification` | Dữ liệu và độ nhạy cảm |
-| `inherentRisk` | Rủi ro trước kiểm soát |
-| `existingControls` | Kiểm soát hiện hữu và bằng chứng hoạt động |
-| `compensatingControls` | Kiểm soát bù đắp, owner, nguồn kiểm chứng |
-| `residualRisk` | Rủi ro còn lại được chấp nhận |
-| `riskOwner` | Người chịu trách nhiệm rủi ro với nghiệp vụ |
-| `approvals` | Người/cấp phê duyệt theo thẩm quyền |
-| `acceptedAt` / `expiresAt` | Thời điểm chấp nhận và hết hạn |
-| `reviewAt` | Ngày tái đánh giá trước hết hạn |
-| `remediation` | Chủ xử lý, ticket, milestone và tiêu chí đóng |
-| `triggers` | Sự kiện phải ngừng/chuyển cấp/xem xét lại |
-| `monitoringEvidence` | Metric, dashboard, audit hoặc báo cáo |
+| `riskId` | Stable ID for lookup |
+| `title` / `description` | Specific description of the control gap |
+| `scope` | Service, environment, tenant/resource/action, relevant versions |
+| `threatScenario` | Testable harm scenario |
+| `assets/dataClassification` | Data and sensitivity level |
+| `inherentRisk` | Risk prior to controls |
+| `existingControls` | Current controls and operational evidence |
+| `compensatingControls` | Compensating controls, owners, verification sources |
+| `residualRisk` | Remaining risk being accepted |
+| `riskOwner` | Person accountable to the business for the risk |
+| `approvals` | Approvers/tiers per authority |
+| `acceptedAt` / `expiresAt` | Acceptance and expiration timestamps |
+| `reviewAt` | Re-assessment date prior to expiration |
+| `remediation` | Owner, ticket, milestones, and closure criteria |
+| `triggers` | Events requiring stop/escalation/re-evaluation |
+| `monitoringEvidence` | Metrics, dashboards, audits, or reports |
 | `status` | Proposed, accepted, expired, revoked, remediated |
-| `decisionRationale` | Vì sao các phương án khác chưa phù hợp |
+| `decisionRationale` | Why alternative options are unsuitable |
 
-Một hồ sơ không có **người chịu trách nhiệm, hạn hết hiệu lực và phương án thoát** thường không phải risk acceptance có kiểm soát; đó chỉ là ghi nhận tồn tại của vấn đề.
+A record lacking an **accountable owner, expiration date, and exit plan** is generally not controlled risk acceptance; it is merely logging that a problem exists.
 
-**Phạm vi là thành phần đặc biệt quan trọng.** “Chấp nhận thiếu audit” khác rất nhiều so với “chấp nhận tối đa 10 phút độ trễ xuất hiện event deny rủi ro thấp trên dashboard trong môi trường X, event vẫn được ghi bền vững”.
+**Scope is especially critical.** "Accept missing audit" differs dramatically from "accept up to 10 minutes of dashboard delivery lag for low-risk deny events in environment X while events remain durably written."
 
-## 7. Ai được quyền chấp nhận rủi ro?
+## 7. Who has authority to accept risk?
 
-Risk acceptance cần rõ thẩm quyền và **separation of duties**:
+Risk acceptance requires clear authority and **separation of duties**:
 
-| Vai trò | Trách nhiệm phù hợp |
+| Role | Appropriate responsibility |
 |---|---|
-| **Engineering / control owner** | Xác định nguyên nhân, hiệu quả kiểm soát, thời gian sửa và bằng chứng |
-| **Risk owner / business owner** | Chịu trách nhiệm tác động nghiệp vụ và quyết định trong mức thẩm quyền |
-| **Security / risk function** | Thẩm định kịch bản, đo residual risk, yêu cầu kiểm soát và điều kiện giám sát |
-| **Data owner / privacy / legal** | Đánh giá dữ liệu nhạy cảm, nghĩa vụ hợp đồng/pháp luật khi liên quan |
-| **Approver có thẩm quyền** | Chấp thuận hoặc từ chối theo chính sách rủi ro đã ban hành |
-| **Implementer / release owner** | Thực hiện hành động khắc phục, không tự mở rộng phạm vi ngoại lệ |
-| **Independent reviewer / audit** | Kiểm tra chứng cứ, việc hết hạn/gia hạn và việc áp dụng quy trình |
+| **Engineering / control owner** | Identify root cause, control effectiveness, fix timeline, and evidence |
+| **Risk owner / business owner** | Accountable for business impact and deciding within authority limits |
+| **Security / risk function** | Validate scenario, measure residual risk, require controls and monitoring |
+| **Data owner / privacy / legal** | Evaluate sensitive data and contractual/legal duties where applicable |
+| **Authorized approver** | Approve or reject per published risk policy |
+| **Implementer / release owner** | Execute remediation; never self-expand exception scope |
+| **Independent reviewer / audit** | Inspect evidence, expirations/renewals, and process compliance |
 
-Quy tắc mẫu: người phát hiện hoặc viết code **không tự chấp nhận** lỗ hổng do mình tạo. Một approver không có thẩm quyền đối với dữ liệu tenant B cũng không được tuyên bố chấp nhận tác động liên quan tenant B.
+Sample rule: the person who discovered or wrote the code **cannot self-accept** a vulnerability they introduced. An approver lacking authority over tenant B data also cannot accept impacts affecting tenant B.
 
-**“Security đã biết” không đồng nghĩa “risk owner đã phê duyệt”.** Cần phân biệt người được tham vấn, người đề xuất và người chấp nhận cuối cùng. Nếu mức rủi ro vượt ngưỡng được giao, phải chuyển cấp; không chia nhỏ ticket để hạ mức độ giả tạo.
+**"Security is aware" does not equal "the risk owner approved."** Distinguish consulted parties, proposers, and final acceptors. If risk exceeds delegated thresholds, escalate; never split tickets to artificially lower severity.
 
-## 8. Quy trình chấp nhận rủi ro theo vòng đời
+## 8. Lifecycle workflow for risk acceptance
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện control gap] --> B[Định nghĩa scope và threat scenario]
-    B --> C[Đánh giá inherent risk và kiểm soát hiện hữu]
-    C --> D{Có phương án khắc phục/giảm/tránh ngay?}
-    D -->|Có| E[Khắc phục hoặc cô lập rủi ro]
-    D -->|Chưa thể| F[Đánh giá residual risk và nghĩa vụ bắt buộc]
-    F --> G{Trong ngưỡng chấp nhận & đúng thẩm quyền?}
-    G -->|Không| H[Escalate / dừng chức năng / khắc phục]
-    G -->|Có| I[Đề nghị timebox + compensating controls]
-    I --> J{Independent review và approval?}
-    J -->|Từ chối| H
-    J -->|Duyệt| K[Register + triển khai kiểm soát + monitoring]
-    K --> L{Trigger, expiry, thay đổi scope?}
-    L -->|Có| M[Reassess / revoke / remediate]
-    L -->|Không| N[Review định kỳ đến lúc closure]
+    A[Control gap detected] --> B[Define scope and threat scenario]
+    B --> C[Assess inherent risk and existing controls]
+    C --> D{Can fix / mitigate / avoid immediately?}
+    D -->|Yes| E[Remediate or isolate risk]
+    D -->|Not yet| F[Assess residual risk and mandatory obligations]
+    F --> G{Within tolerance & proper authority?}
+    G -->|No| H[Escalate / disable feature / fix]
+    G -->|Yes| I[Propose timebox + compensating controls]
+    I --> J{Independent review and approval?}
+    J -->|Rejected| H
+    J -->|Approved| K[Register + deploy controls + monitoring]
+    K --> L{Trigger, expiry, or scope change?}
+    L -->|Yes| M[Reassess / revoke / remediate]
+    L -->|No| N[Periodic review until closure]
     N --> L
 ~~~
 
-### Bước 1 — Phát hiện và ghi nhận
+### Step 1 — Detect and record
 
-Nguồn có thể là penetration test, policy diff, audit, incident, CI security test, review IAM, theo dõi `403/404`, hoặc kết quả rà soát PEP/PDP. Ghi mô tả tái hiện trên **môi trường được phép**, tránh đưa token, dữ liệu khách hàng thật hoặc hướng dẫn khai thác trái phép vào risk register.
+Sources include penetration tests, policy diffs, audits, incidents, CI security tests, IAM reviews, `403/404` monitoring, or PEP/PDP reviews. Record reproduction steps in **authorized environments**; avoid putting live tokens, real customer data, or unauthorized exploit instructions in the risk register.
 
-### Bước 2 — Xác định tác động thực tế
+### Step 2 — Determine real impact
 
-Xác nhận dữ liệu và entrypoint ảnh hưởng, phân biệt lỗi về bảo mật với lỗi về observability/availability. Ví dụ authorization decision vẫn đúng nhưng log audit được chuyển tới dashboard chậm là rủi ro **phát hiện/chứng cứ**, không phải tự động là rủi ro **quyền truy cập trái phép**.
+Identify affected data and entry points, distinguishing security defects from observability/availability gaps. For instance, authorization decisions remaining accurate while audit logs reach dashboards slowly is a **detection/evidence** risk, not automatically an **unauthorized access** risk.
 
-Nếu đã xảy ra truy cập trái phép, xử lý **incident** song song; không dùng hồ sơ chấp nhận về sau để thay cho điều tra, thông báo hoặc khắc phục cần thiết.
+If unauthorized access has already occurred, handle the **incident** in parallel; never use a retroactive acceptance record to substitute for investigation, notification, or required fixes.
 
-### Bước 3 — Chọn kiểm soát bù đắp có thể kiểm chứng
+### Step 3 — Choose verifiable compensating controls
 
-Compensating control phải giảm rủi ro theo một cơ chế cụ thể, ví dụ durable outbox, scoped repository, read-only isolation, monitoring và alert. “Team sẽ chú ý hơn” không phải kiểm soát kỹ thuật đủ rõ cho rủi ro cao.
+Compensating controls must reduce risk via a concrete mechanism, such as a durable outbox, scoped repository, read-only isolation, monitoring, and alerting. "The team will be more careful" is not a sufficiently clear technical control for high risks.
 
-Mỗi kiểm soát cần **owner**, phương pháp xác minh, điều kiện không còn hiệu quả và cách vận hành khi dependency lỗi.
+Each control requires an **owner**, verification method, failure conditions, and behavior when dependencies fail.
 
-### Bước 4 — Phê duyệt đúng thẩm quyền
+### Step 4 — Obtain authorized approval
 
-Cấp phê duyệt dựa trên risk appetite và phân quyền nội bộ. Cần chữ ký/quyết định có thể kiểm tra thời điểm, rationale, bản đánh giá và điều kiện áp dụng. Việc tự thêm tên người duyệt trong một file do người đề nghị kiểm soát không đủ chứng minh đã được phê duyệt.
+Approval level follows risk appetite and internal delegation. Require verifiable decisions/signatures capturing timestamp, rationale, assessment, and applicability conditions. Adding an approver's name inside a file controlled by the requester does not prove approval.
 
-### Bước 5 — Theo dõi và kết thúc
+### Step 5 — Monitor and close
 
-Sau khi được duyệt, theo dõi thời hạn, trigger, action khắc phục, số lần gia hạn và residual risk. Khi hết hạn, ngoại lệ không còn hiệu lực; hệ thống cần **chặn việc tiếp tục dựa vào ngoại lệ**, chuyển xử lý/escalation và áp dụng biện pháp an toàn phù hợp.
+Post-approval, track expiration, triggers, remediation actions, renewal counts, and residual risk. Upon expiration, the exception ceases to be valid; the system must **stop relying on the exception**, escalate, and apply appropriate safeguards.
 
-Không nên tự động đóng ticket chỉ vì dashboard không báo lỗi mới. Cần có bằng chứng khắc phục, test hồi quy và xác nhận của người chịu trách nhiệm.
+Never auto-close tickets merely because a dashboard reports no new errors. Require remediation evidence, regression tests, and accountable sign-off.
 
-## 9. Case study: chấp nhận có thời hạn độ trễ gửi audit event
+## 9. Case study: Time-bounded acceptance of audit event delivery lag
 
-Một service phân quyền phát event `authorization.decision` cho các request đọc tài liệu. Event được ghi vào **durable outbox** trong storage có bảo đảm phù hợp, sau đó chuyển sang hệ audit/search. Khi tải cao, dashboard có thể nhận event chậm; thực thi phân quyền vẫn cần chính xác.
+An authorization service emits `authorization.decision` events for document reads. Events are written to a **durable outbox** in appropriately guaranteed storage before forwarding to an audit/search system. Under heavy load, the dashboard may receive events slowly; authorization enforcement must stay accurate.
 
-**Tình huống giả định**, không phải phê duyệt thực tế:
+**Hypothetical scenario**, not an actual approval:
 
-- Phạm vi: `document.read` trong một environment đã xác định; không gồm `admin.grant`, thay ownership, xóa tenant hoặc các action high-risk.
-- Gap: dashboard đôi lúc nhận **event DENY** trễ so với mục tiêu nội bộ.
-- Nguy cơ: người trực vận hành phát hiện hành vi dò ID hoặc tenant muộn hơn mong muốn.
-- Kiểm soát đang có: PEP/PDP vẫn chặn DENY, DB giữ tenant/owner scope; event được ghi bền vững, có kiểm tra số lượng và khả năng replay.
-- Biện pháp bù đắp: metric queue age, alert khi vượt ngưỡng, đối soát outbox với sink, on-call runbook và không xóa event chưa giao thành công.
-- Phạm vi bị loại trừ: sự kiện thay đổi quyền high-risk có yêu cầu audit bắt buộc; nếu không bảo đảm ghi bền vững cho những sự kiện đó, dừng action hoặc dùng cơ chế giao dịch phù hợp.
-- Hạn chấp nhận: có mốc bắt đầu, ngày review, ngày hết hạn và đầu việc sửa throughput/backpressure.
+- Scope: `document.read` in a defined environment; excludes `admin.grant`, ownership transfers, tenant deletion, or high-risk actions.
+- Gap: the dashboard occasionally receives **DENY events** slower than internal targets.
+- Threat: on-call staff detect ID or tenant enumeration attempts later than desired.
+- Existing controls: PEP/PDP still block DENYs, DB enforces tenant/owner scope; events are durably written with count checks and replay capability.
+- Compensating controls: queue-age metrics, threshold alerts, outbox-to-sink reconciliation, on-call runbook, and never dropping undelivered events.
+- Excluded scope: high-risk permission changes with mandatory auditing; if durable recording cannot be guaranteed for those, halt the action or use appropriate transactional mechanisms.
+- Acceptance window: defined start date, review date, expiration date, and engineering tasks to fix throughput/backpressure.
 
-### Dòng thời gian minh họa
+### Illustrative timeline
 
 ~~~text
-D0:  Phát hiện delivery lag của audit sink.
-D1:  Xác nhận source-of-truth event còn nguyên, PEP không bypass.
-D2:  Control owner triển khai alert và dashboard queue age.
-D3:  Risk owner xem hồ sơ và phê duyệt có điều kiện nếu đủ thẩm quyền.
-D7:  Review telemetry và tình trạng fix pipeline.
-D28: Hết hạn; chứng minh đã sửa hoặc re-assess bằng quy trình mới.
+D0:  Audit sink delivery lag detected.
+D1:  Verified source-of-truth events intact, PEP not bypassed.
+D2:  Control owner deploys queue-age alerts and dashboard.
+D3:  Risk owner reviews record and conditionally approves within authority.
+D7:  Review telemetry and pipeline fix progress.
+D28: Expiration; prove fix or re-assess through a fresh workflow.
 ~~~
 
-Nếu durable outbox không còn ghi được, các event bị mất, tồn tại dữ liệu vượt tenant hoặc có dấu hiệu thao tác trái phép, đây là **trigger bắt buộc** để đánh giá lại ngay, không chờ D28.
+If the durable outbox fails to write, events are lost, cross-tenant data surfaces, or unauthorized actions appear, these are **mandatory triggers** for immediate reassessment without waiting for D28.
 
-### Vì sao đây có thể là risk acceptance hợp lệ?
+### Why might this be a valid risk acceptance?
 
-Vì có thể mô tả **residual risk về thời gian phát hiện**, không cần nới quyền ALLOW, có kiểm soát bù đắp đo được và có thời hạn khắc phục. Tổ chức vẫn cần xem nghĩa vụ tuân thủ của từng loại event và thực tế độ bền outbox. Nếu quy định yêu cầu nhận event trong thời gian ngắn hơn, không được chấp nhận ngoại lệ trái quy định.
+Because it defines a **detection-time residual risk**, requires no widening of `ALLOW` permissions, has measurable compensating controls, and has a remediation deadline. The organization must still check compliance obligations per event type and real outbox durability. If regulations mandate shorter delivery bounds, an exception violating those bounds cannot be accepted.
 
-## 10. Phản ví dụ: “chấp nhận” API bị BOLA/IDOR
+## 10. Counter-example: "Accepting" a BOLA/IDOR API bug
 
-Giả sử endpoint:
+Consider the endpoint:
 
 ~~~http
 PATCH /tenants/A/documents/doc-bob
-Authorization: Bearer <token-cua-alice>
+Authorization: Bearer <token-for-alice>
 Content-Type: application/json
 
 {"title":"Overwritten"}
 ~~~
 
-Gateway xác thực Alice là editor active của tenant A, nhưng service gọi:
+The gateway authenticates Alice as an active editor of tenant A, yet the service runs:
 
 ~~~sql
 UPDATE documents
@@ -266,19 +266,19 @@ SET title = $1
 WHERE id = $2;
 ~~~
 
-Dù Alice không sở hữu tài liệu của Bob, query vẫn có thể cập nhật được vì **thiếu owner và tenant guard**. Đây là một lỗ hổng truy cập cấp đối tượng. **Không nên xin chấp nhận rủi ro để tiếp tục cho phép thao tác này trong production** chỉ vì “tần suất khai thác dự kiến thấp”.
+Even though Alice does not own Bob's document, the query can update it because **owner and tenant guards are missing**. This is an object-level access vulnerability. **Never request risk acceptance to keep allowing this operation in production** simply because "expected exploit frequency is low."
 
-Cách xử lý:
+How to handle:
 
-1. Ngăn hoặc vô hiệu hóa đường cập nhật bị lỗi cho đến khi có kiểm soát đáng tin.
-2. Bổ sung PEP tại service đánh giá **subject–action–resource–context** từ nguồn có thẩm quyền.
-3. Ràng buộc tenant/owner/role/status/version ở repository/DB theo policy để chống TOCTOU.
-4. Thêm negative tests: Alice sửa tài liệu Bob, editor A sửa tài liệu tenant B, user suspended, role reader, resource locked.
-5. Kiểm tra các đường khác: batch, GraphQL, worker, export, cache.
-6. Rà soát audit để xác định có ảnh hưởng trước thời điểm sửa không.
-7. Nếu cần ghi risk register, phân loại là **rủi ro chưa xử lý hoặc đang được giảm**, không ghi “accepted” nhằm che thực trạng.
+1. Block or disable the defective update path until trusted controls exist.
+2. Add a service PEP evaluating **subject–action–resource–context** from authoritative sources.
+3. Constrain tenant/owner/role/status/version in the repository/DB per policy to prevent TOCTOU.
+4. Add negative tests: Alice editing Bob's doc, editor A editing tenant B doc, suspended user, reader role, locked resource.
+5. Check other paths: batch, GraphQL, workers, exports, caches.
+6. Review audit logs to check for prior impact before the fix.
+7. If logged in a risk register, classify as **open or mitigating risk**, never "accepted" to mask reality.
 
-Một query minh họa có guard:
+An illustrative guarded query:
 
 ~~~sql
 UPDATE documents AS d
@@ -298,31 +298,31 @@ WHERE d.id = $2
 RETURNING d.id, d.version;
 ~~~
 
-Policy minh họa: editor/admin chỉ được sửa bản nháp do mình sở hữu trong tenant đã xác minh. Nếu policy thật có quyền ACL, group, delegation hoặc admin override, điều kiện phải được xây tương ứng và kiểm thử. **0 hàng được cập nhật không phải thành công.**
+Illustrative policy: editors/admins may update only drafts they own in a verified tenant. If real policy includes ACLs, groups, delegation, or admin overrides, build and test conditions accordingly. **0 rows updated is not success.**
 
-Điểm cần nhớ: **chấp nhận rủi ro không được thực thi thành một fallback ALLOW** khi kiểm soát bảo vệ dữ liệu không có bằng chứng hợp lệ.
+Key point: **risk acceptance must never be implemented as a fallback `ALLOW`** when data-protection controls lack valid evidence.
 
-## 11. Risk acceptance không đồng nghĩa policy exception hoặc emergency access
+## 11. Risk acceptance vs. policy exceptions and emergency access
 
-Ba tình huống khác nhau:
+Three distinct scenarios:
 
-| Tình huống | Mục đích | Điều kiện |
+| Scenario | Purpose | Conditions |
 |---|---|---|
-| **Risk acceptance** | Chịu residual risk đã xác định | Chủ rủi ro, giới hạn, thời hạn, monitoring và bằng chứng |
-| **Control exception** | Cho phép một kiểm soát chưa đạt chuẩn trong phạm vi xác định | Waiver riêng, thay thế an toàn, approver đúng thẩm quyền |
-| **Authorized access exception** | Cấp quyền đặc biệt theo nghiệp vụ hoặc break-glass | Policy ALLOW explicit, identity/step-up, scope hẹp, expiry, audit |
+| **Risk acceptance** | Bear identified residual risk | Risk owner, bounds, expiration, monitoring, and evidence |
+| **Control exception** | Permit a control to fall short within a defined scope | Separate waiver, safe substitute, authorized approver |
+| **Authorized access exception** | Grant special access for business or break-glass | Explicit ALLOW policy, identity/step-up, narrow scope, expiry, audit |
 
-Một user có thể được cấp quyền `report.export` qua một **temporary grant** đã được quản lý đúng. Đó là **authorization policy/permission change**, không chỉ vì phiếu risk acceptance tồn tại.
+A user may be granted `report.export` via a properly governed **temporary grant**. That is an **authorization policy/permission change**, not something implied by a risk acceptance ticket existing.
 
-**Break-glass** cũng phải có chính sách bảo mật riêng: principal xác minh, approval/step-up nếu cần, TTL, hành động/phạm vi chính xác, audit và hậu kiểm. Không dùng tài khoản “emergency” không giới hạn để bỏ qua tenant checks.
+**Break-glass** also requires its own security policy: verified principal, approval/step-up when needed, TTL, exact action/scope, audit, and post-action review. Never use unbounded "emergency" accounts to skip tenant checks.
 
-## 12. Risk register dạng YAML: minh bạch nhưng không có hiệu lực cấp quyền
+## 12. YAML risk registers: Transparent, yet holding no grant power
 
-Dưới đây là **ví dụ schema nội bộ do bài học tự định nghĩa**, không phải cấu hình của một PDP, Rego, Cedar hay tính năng mặc định của Git hosting:
+Below is an **internal illustrative schema defined for this lesson**, not a configuration for a PDP, Rego, Cedar, or a default feature of any Git host:
 
 ~~~yaml
 riskId: AUTH-RISK-024
-title: "Chậm chuyển sự kiện DENY của document.read sang audit dashboard"
+title: "Delayed delivery of document.read DENY events to audit dashboard"
 status: accepted
 scope:
   environment: production
@@ -335,16 +335,16 @@ scope:
     - ownership.transfer
   dataClass: internal
 scenario:
-  threat: "Hành vi dò ID có thể được phát hiện muộn"
-  controlGap: "Độ trễ chuyển event từ durable outbox sang audit sink"
+  threat: "ID enumeration activity may be detected late"
+  controlGap: "Delivery lag from durable outbox to audit sink"
   inherentRisk: high
   residualRisk: low
 controls:
   required:
-    - "PEP/PDP deny-by-default vẫn hoạt động"
-    - "Durable outbox ghi event không mất dữ liệu"
-    - "Alert queue age và đối soát event"
-    - "Không áp dụng cho audit high-risk bắt buộc"
+    - "PEP/PDP deny-by-default remains active"
+    - "Durable outbox records events without data loss"
+    - "Queue-age alerts and event reconciliation"
+    - "Does not apply to mandatory high-risk audits"
 approval:
   riskOwner: "business-owner-role"
   securityReviewer: "security-risk-reviewer-role"
@@ -356,24 +356,24 @@ dates:
 remediation:
   owner: "audit-pipeline-team"
   ticket: "AUD-438"
-  successCriteria: "Event delivery latency đạt ngưỡng mục tiêu được duyệt"
+  successCriteria: "Event delivery latency meets approved target threshold"
 triggers:
-  - "Mất event trong outbox hoặc sink"
-  - "PDP/PEP bỏ qua DENY"
-  - "Queue age vượt ngưỡng emergency"
-  - "Scope mở rộng sang high-risk action"
+  - "Event loss in outbox or sink"
+  - "PDP/PEP bypasses DENY"
+  - "Queue age exceeds emergency threshold"
+  - "Scope expands to high-risk actions"
 evidence:
   baseline: "link-to-evidence-bundle"
   monitoring: "link-to-secured-dashboard"
 ~~~
 
-Các tên role, mã ticket, thời điểm và mức rủi ro là dữ liệu **giả định**. Hệ thống thật cần xác nhận approval bằng nguồn thẩm quyền, chữ ký hoặc event đáng tin và kiểm soát sửa hồ sơ. Một người có quyền sửa YAML **không tự động được quyền phê duyệt rủi ro của chính mình**.
+Role names, ticket IDs, timestamps, and risk levels are **hypothetical data**. Production systems must verify approvals via authoritative sources, signatures, or trusted events and control edits to the record. Someone allowed to edit YAML **does not automatically gain authority to approve their own risk**.
 
-Hồ sơ có thể lưu trong GRC, issue tracker hoặc repository với bảo vệ branch. Nếu dùng Git, cần CODEOWNERS, required review và history; tuy nhiên **approval trong PR không nhất thiết bằng phê duyệt risk owner** trừ khi quy trình tổ chức xác định rõ.
+Records may live in GRC tools, issue trackers, or branch-protected repositories. If using Git, require CODEOWNERS, mandatory reviews, and history; however, **a PR approval does not necessarily equal risk-owner approval** unless explicitly defined by organizational process.
 
-## 13. Thiết kế trạng thái và hiệu lực chấp nhận rủi ro
+## 13. Designing state and validity for risk acceptance
 
-Một vòng đời mẫu:
+A sample lifecycle:
 
 ~~~text
 PROPOSED  -> UNDER_REVIEW -> ACCEPTED
@@ -385,24 +385,24 @@ ACCEPTED -> REMEDIATED -> CLOSED
 EXPIRED  -> REASSESSMENT_REQUIRED
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- **Proposed** không có hiệu lực.
-- **Accepted** chỉ có hiệu lực quản trị trong scope, thời gian và điều kiện đã duyệt.
-- **Expired** không tiếp tục được coi là ngoại lệ đang có hiệu lực.
-- **Revoked** khi xuất hiện trigger nghiêm trọng hoặc approver thu hồi.
-- **Remediated** cần bằng chứng đã sửa, test và xác nhận đóng.
-- **Renewal** là một quyết định mới trên đánh giá cập nhật, không tự tăng `expiresAt` mà giữ nguyên chữ ký cũ.
+- **Proposed** carries no effect.
+- **Accepted** holds governance validity only within approved scope, timeframe, and conditions.
+- **Expired** is no longer an active exception.
+- **Revoked** applies when a serious trigger occurs or an approver revokes.
+- **Remediated** requires fix evidence, tests, and closure confirmation.
+- **Renewal** is a fresh decision based on updated assessment, never bumping `expiresAt` while keeping an old signature.
 
-Nếu phạm vi rủi ro thay đổi (thêm tenant, action, resource type, dữ liệu nhạy cảm hơn), hồ sơ cũ **không tự bao phủ** phạm vi mới. Thay đổi phải đánh giá và phê duyệt lại trước khi tiếp tục sử dụng ngoại lệ.
+If the risk scope changes (adding tenants, actions, resource types, or higher data sensitivity), the old record **does not automatically cover** the new scope. Changes must be reassessed and re-approved before continuing exception use.
 
-### Không để quá hạn phụ thuộc vào thao tác thủ công duy nhất
+### Do not let expiration rely solely on manual action
 
-Hệ thống theo dõi có thể phát cảnh báo trước hạn, chuyển trạng thái quá hạn và tạo nhiệm vụ escalation. Nhưng hành động vận hành cần được xác định trước: một ngoại lệ về audit lag hết hạn có thể dẫn đến rollback, tăng kiểm soát, giới hạn chức năng hoặc quy trình phê duyệt lại. Không nên thiết kế một “auto-ALLOW khi accepted” rồi “auto-DENY khi expired” vì đó là lẫn lộn quản trị rủi ro với quyền truy cập.
+Tracking systems can send pre-expiry warnings, transition overdue states, and open escalation tasks. Operational responses must be pre-defined: an expired audit-lag exception might trigger a rollback, tighter controls, feature restriction, or a re-approval workflow. Never design "auto-ALLOW when accepted" and "auto-DENY when expired," as that conflates risk governance with access permissions.
 
-## 14. Ví dụ TypeScript: kiểm tra hiệu lực hồ sơ mà không cấp quyền
+## 14. TypeScript example: Checking record validity without granting access
 
-Ví dụ sau chỉ phục vụ **GRC dashboard / workflow**, không tham gia quyết định `ALLOW/DENY` của API. Các đối tượng đã được tải từ registry có kiểm soát và người duyệt phải được xác thực ở nguồn quản trị thực.
+The example below serves **only a GRC dashboard / workflow** and never participates in an API's `ALLOW/DENY` decision. Objects are loaded from a controlled registry, and approvers must be authenticated against real governance sources.
 
 ~~~typescript
 type RiskAcceptance = {
@@ -451,17 +451,17 @@ function assessAcceptanceRecord(
 }
 ~~~
 
-Đây là **hàm đánh dấu dashboard minh họa**, không phải trình xác minh approval an toàn đầy đủ. Production phải kiểm tra chữ ký/role approver, revision, ngưỡng rủi ro, scope đầy đủ, trigger và chứng cứ từ nguồn độc lập. `approvedBy.length > 0` tuyệt đối **không đủ** để phê duyệt thật.
+This is an **illustrative dashboard flagging function**, not a complete secure approval verifier. Production must verify approver signatures/roles, revisions, risk thresholds, full scope, triggers, and independent evidence. `approvedBy.length > 0` is **never sufficient** for real approval.
 
-Quan trọng nhất:
+Most importantly:
 
 ~~~typescript
-// SAI: hồ sơ risk acceptance không được dùng để bypass authorization.
+// WRONG: a risk acceptance record must never be used to bypass authorization.
 if (riskRecord.state === "accepted") {
   return "ALLOW";
 }
 
-// ĐÚNG: authorization chỉ được quyết định theo policy hiện hành.
+// RIGHT: authorization is decided solely by active policy.
 const decision = await pdp.evaluate({
   subject: verifiedSubject,
   action,
@@ -471,183 +471,183 @@ const decision = await pdp.evaluate({
 if (decision !== "ALLOW") throw new AccessDeniedError();
 ~~~
 
-Nếu PDP trả lỗi hoặc timeout, PEP phải **fail closed** theo hợp đồng; không đọc risk register rồi suy ra một fallback ALLOW.
+If the PDP errors or times out, the PEP must **fail closed** per contract; never read the risk register to infer a fallback `ALLOW`.
 
-## 15. Giám sát residual risk và điều kiện kích hoạt đánh giá lại
+## 15. Monitoring residual risk and reassessment triggers
 
-Sau phê duyệt, vận hành phải đo được rủi ro còn lại có đang vượt điều kiện chấp nhận hay không.
+Post-approval, operations must measure whether residual risk stays within accepted conditions.
 
-| Nguồn tín hiệu | Ví dụ metric/event | Trigger |
+| Signal source | Example metric/event | Trigger |
 |---|---|---|
-| **Authorization decisions** | ALLOW/DENY/ERROR theo action/resource type | Tỷ lệ bất thường hoặc decision thiếu policy version |
-| **Tenant boundary** | Cross-tenant denied attempts trong test/telemetry | Có ALLOW vượt tenant hoặc rò dữ liệu |
-| **Audit pipeline** | Queue age, event mismatch, outbox backlog | Delivery vượt ngưỡng, mất event |
-| **Permission changes** | Grant/revoke/admin role change | Thu hồi quyền không có hiệu lực đúng hạn |
-| **Policy lifecycle** | Version skew, policy diff DENY→ALLOW | Rule mở quyền ngoài scope hoặc reviewer không duyệt |
-| **Exception registry** | Sắp hết hạn, quá hạn, nhiều lần gia hạn | Không có action sửa hoặc phê duyệt lại |
-| **Incidents** | Incident về cùng control gap | Mức impact/likelihood phải đánh giá lại |
-| **Assets/data** | Thay đổi classification, thêm tenant hoặc data category | Scope ban đầu không còn đại diện |
-| **Dependencies** | PDP/PIP timeout, cache stale | Compensating control không còn đáng tin |
+| **Authorization decisions** | ALLOW/DENY/ERROR by action/resource type | Anomalous rates or decisions missing policy version |
+| **Tenant boundary** | Cross-tenant denied attempts in tests/telemetry | Any cross-tenant ALLOW or data leak |
+| **Audit pipeline** | Queue age, event mismatch, outbox backlog | Delivery exceeds threshold, dropped events |
+| **Permission changes** | Grant/revoke/admin role changes | Revocation fails to take effect on time |
+| **Policy lifecycle** | Version skew, policy diff DENY→ALLOW | Out-of-scope expansion or unapproved rule |
+| **Exception registry** | Expiring soon, overdue, repeated renewals | No remediation action or re-approval |
+| **Incidents** | Incident involving the same control gap | Impact/likelihood requires reassessment |
+| **Assets/data** | Classification change, added tenant or data category | Original scope no longer representative |
+| **Dependencies** | PDP/PIP timeout, stale cache | Compensating control no longer reliable |
 
-Telemetry không nên chứa raw token, cookie, OTP, toàn bộ payload document hoặc thông tin nhạy cảm. Dùng requestId, decisionId, action, policy version và reference tối thiểu ở hệ thống audit được phân quyền.
+Telemetry must not contain raw tokens, cookies, OTPs, full document payloads, or sensitive data. Log `requestId`, `decisionId`, action, policy version, and minimal references in an access-controlled audit system.
 
-### Hai lớp audit phải phân biệt
+### Two audit layers to distinguish
 
-1. **Audit sự kiện quyền thực tế:** principal thực hiện `permission.grant`, `document.read`, `document.update`, quyết định PDP, outcome ở database.
-2. **Audit quyết định quản trị rủi ro:** ai đề nghị, ai phản biện, ai chấp nhận, scope, thời điểm, expiration, lần gia hạn, thay đổi kiểm soát và bằng chứng closure.
+1. **Runtime authorization audit:** principal performs `permission.grant`, `document.read`, `document.update`, PDP decision, and DB outcome.
+2. **Risk governance audit:** who proposed, who challenged, who accepted, scope, timestamp, expiration, renewals, control changes, and closure evidence.
 
-Không dùng event “risk accepted” để thay thế event “authorization denied” hoặc “role changed”. Một hồ sơ GRC không tái dựng được một mutation nếu PEP/DB audit đã bị bỏ qua.
+Never use a "risk accepted" event in place of "authorization denied" or "role changed." A GRC record cannot reconstruct a mutation if PEP/DB auditing was skipped.
 
-## 16. Risk acceptance trong CI/CD và policy-as-code
+## 16. Risk acceptance in CI/CD and policy-as-code
 
-Một quy trình cấp quyền có kiểm soát nên liên kết hồ sơ rủi ro với chuỗi release, nhưng không để hồ sơ đó trở thành **nút tắt bảo mật**.
+A controlled release pipeline should link risk records to releases without turning those records into a **security off-switch**.
 
-Ví dụ luồng đúng:
+Example proper flow:
 
 ~~~mermaid
 flowchart TD
-    A[PR thay đổi authorization/policy] --> B[Security tests + policy diff]
-    B --> C{Có control gap?}
-    C -->|Không| D[Review và merge theo branch protection]
-    C -->|Có| E[Đánh giá khả năng sửa / giảm / tránh]
-    E --> F{Có thể chấp nhận residual risk hợp lệ?}
-    F -->|Không| G[Block release / giảm phạm vi / sửa]
-    F -->|Có| H[Risk owner + security review + timebox]
-    H --> I[Evidence và compensating controls]
-    I --> J[Chỉ mở gate phi-bảo-mật được quy định; giữ authz tests]
+    A[PR modifying authorization/policy] --> B[Security tests + policy diff]
+    B --> C{Control gap?}
+    C -->|No| D[Review and merge per branch protection]
+    C -->|Yes| E[Assess fix / mitigate / avoid options]
+    E --> F{Can residual risk be validly accepted?}
+    F -->|No| G[Block release / narrow scope / fix]
+    F -->|Yes| H[Risk owner + security review + timebox]
+    H --> I[Evidence and compensating controls]
+    I --> J[Open only designated non-security gate; keep authz tests]
     J --> D
-    D --> K[Deploy kiểm soát + monitoring]
+    D --> K[Deploy controls + monitoring]
     K --> L[Expiry / trigger / remediation]
 ~~~
 
-Cổng có thể được xem xét ngoại lệ, nếu chính sách tổ chức cho phép, là một yêu cầu **vận hành** như delivery latency vào dashboard trong phạm vi nêu ở case study. Nhưng kiểm thử chặn BOLA, tenant isolation, không fail-open và cưỡng chế PEP phải tiếp tục; chúng không tự biến thành optional vì có ticket.
+A gate eligible for an exception—if organizational policy allows—is an **operational** requirement such as dashboard delivery latency within the scope shown in the case study. However, tests blocking BOLA, tenant isolation, no fail-open, and PEP enforcement must remain mandatory; they do not become optional because a ticket exists.
 
-### Các biện pháp bảo vệ change control
+### Change-control protections
 
-- Required checks có nguồn trusted và chạy trên commit/merge candidate phù hợp.
-- CODEOWNER hoặc security reviewer cho file policy, PEP, repository, IAM, workflow và risk governance.
-- Mọi thay đổi scope/expiry/approver của ngoại lệ được review độc lập.
-- Bot không được tự tạo approval rồi merge thay đổi quyền của chính mình.
-- Deploy từ artifact/commit được phê duyệt; policy version và risk record ID được liên kết bằng evidence, không phải bằng chuỗi do client tự khai.
-- Audit việc bỏ một **gate được cho phép ngoại lệ** và phân biệt với việc xóa hay giả mạo required check.
-- Khi risk record hết hạn hoặc bị revoke, release/deployment pipeline phải theo quy trình block/escalate phù hợp; không để môi trường chạy ngoài kiểm soát vô thời hạn.
+- Required checks come from trusted sources and run on the exact commit/merge candidate.
+- CODEOWNERS or security reviewers cover policy, PEP, repository, IAM, workflow, and risk governance files.
+- Any change to an exception's scope/expiry/approvers undergoes independent review.
+- Bots must not self-approve and merge their own permission changes.
+- Deploy from approved artifacts/commits; bind policy version and risk record ID via evidence, never client-declared strings.
+- Audit bypassing an **exception-eligible gate** and distinguish it from deleting or spoofing a required check.
+- When a risk record expires or is revoked, the release/deployment pipeline must enforce appropriate block/escalate workflows; never let environments run unchecked indefinitely.
 
-## 17. Các lỗi quản trị phổ biến
+## 17. Common governance mistakes
 
-| Sai sót | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Ghi “accepted” nhưng không có risk owner | Không ai chịu trách nhiệm với hậu quả |
-| Cho author của code tự duyệt residual risk | Xung đột lợi ích, thiếu review độc lập |
-| Không xác định tenant/action/resource scope | Ngoại lệ bị áp rộng sang dữ liệu khác |
-| Không có thời hạn và review date | Ngoại lệ trở thành chính sách vĩnh viễn không kiểm soát |
-| Tự động gia hạn chỉ để dashboard xanh | Che rủi ro chưa được xử lý |
-| Dùng risk acceptance làm lý do bỏ `tenant_id`/owner guard | BOLA/IDOR, rò dữ liệu |
-| Dùng `skipAuthorizationOnError` khi PDP timeout | Mất ranh giới DENY/ERROR, fail-open |
-| Đánh giá rủi ro bằng điểm số mà không xét nghĩa vụ pháp lý | Phê duyệt vượt thẩm quyền |
-| Gọi một alert không hoạt động là “compensating control” | Residual risk được tính thấp giả tạo |
-| Không kiểm tra quyền của approver | Bất kỳ người sửa file nào cũng có thể “chấp nhận” |
-| Không liên kết hồ sơ với PR/release và policy version | Khó biết ngoại lệ đang áp dụng ở đâu |
-| Không đánh giá lại sau incident hoặc thay đổi scope | Quyết định cũ không còn phản ánh hiện trạng |
-| Gộp audit nghiệp vụ và audit quản trị | Mất bằng chứng ai đã làm gì và ai đã duyệt |
-| Tắt required security tests vì ticket đã accepted | Không phát hiện bug/phạm vi vượt quyền mới |
-| Thay bối cảnh risk bằng “thường không ai gọi API này” | Bỏ qua đường khai thác thực tế và uncertainty |
-| Tiếp tục ALLOW trong cache sau revoke vì đã chấp nhận TTL | Mở quyền trái chính sách về hiệu lực thu hồi |
+| Marking "accepted" without a risk owner | No one accountable for outcomes |
+| Letting the code author self-approve residual risk | Conflict of interest, lacks independent review |
+| Omitting tenant/action/resource scope | Exception expands broadly across unrelated data |
+| No expiration or review date | Exception becomes permanent unchecked policy |
+| Auto-renewing just to keep dashboards green | Masks unresolved risk |
+| Using risk acceptance to drop `tenant_id`/owner guards | BOLA/IDOR, data leakage |
+| Using `skipAuthorizationOnError` on PDP timeout | Collapses DENY/ERROR boundary, fail-open |
+| Assessing risk purely by score without legal duties | Unauthorized out-of-bounds approval |
+| Calling a broken alert a "compensating control" | Residual risk artificially underestimated |
+| Not verifying approver authority | Anyone able to edit a file can "accept" |
+| Failing to link records to PRs/releases and policy versions | Unclear where exceptions apply |
+| Not reassessing after incidents or scope changes | Old decisions no longer match reality |
+| Mixing business audit with governance audit | Loses evidence of who acted and who approved |
+| Disabling required security tests because a ticket was accepted | Fails to detect new bugs/privilege expansion |
+| Replacing risk context with "nobody usually calls this API" | Ignores real exploit paths and uncertainty |
+| Continuing cached ALLOWs post-revoke due to accepted TTL | Grants access violating revocation effectiveness policy |
 
-## 18. Kiểm thử quy trình risk acceptance
+## 18. Testing risk acceptance workflows
 
-Governance cũng cần negative tests, không chỉ kiểm thử trường hợp hồ sơ hợp lệ.
+Governance also needs negative tests, not just happy-path tests for valid records.
 
-| # | Kịch bản | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Đề nghị có scope hẹp, risk owner đúng và bằng chứng đầy đủ | Có thể chuyển review |
-| 2 | Hồ sơ thiếu threat scenario hoặc residual risk | Không phê duyệt |
-| 3 | User tự điền `approvedBy` trong YAML | Không được coi là approval đáng tin |
-| 4 | Người tạo code tự làm approver trái segregation policy | Bị từ chối hoặc chuyển review độc lập |
-| 5 | Rủi ro vượt ngưỡng phê duyệt của risk owner | Escalate, không tự duyệt |
-| 6 | Risk acceptance xung đột nghĩa vụ bắt buộc | Không hợp thức hóa vi phạm |
-| 7 | Chưa có compensating control đã xác minh | Không gán residual risk thấp giả |
-| 8 | `expiresAt` trước hoặc bằng `acceptedAt` | Invalid |
-| 9 | Hồ sơ còn `proposed` nhưng pipeline cố dùng để bypass gate | Bị từ chối |
-| 10 | Hồ sơ `revoked` hoặc `expired` | Không còn hiệu lực quản trị |
-| 11 | Scope mở từ `document.read` sang `tenant.delete` | Bắt buộc đánh giá và phê duyệt mới |
-| 12 | Thêm tenant B khi hồ sơ chỉ duyệt tenant A | Không tự được bao phủ |
-| 13 | Queue audit có dấu hiệu mất event | Trigger khẩn và re-assessment |
-| 14 | Alert/monitoring của control bù đắp bị vô hiệu | Không tiếp tục coi điều kiện đã đáp ứng |
-| 15 | Phát hiện BOLA khi đang có một acceptance về telemetry | Xử lý BOLA độc lập, không viện dẫn acceptance |
-| 16 | PDP timeout và hồ sơ rủi ro đang `accepted` | API vẫn fail closed, không ALLOW |
-| 17 | Cache ALLOW cũ sau revoke | Regression test phải phát hiện bypass |
-| 18 | SQL update bỏ owner/tenant guard | Security gate fail dù hồ sơ được duyệt |
-| 19 | Gia hạn lần thứ ba nhưng không có tiến độ remediation | Escalate, đánh giá lại risk appetite |
-| 20 | Record bị sửa sau approval mà không có ký/xác minh version | Approval cũ không được xem là phê duyệt nội dung mới |
-| 21 | API trả 404/DENY nhưng database vẫn cập nhật | Test FAIL, vì enforcement sai |
-| 22 | Đóng risk khi fix đã merge nhưng chưa deploy | Chưa đủ bằng chứng closure |
-| 23 | Fix đã deploy, test dương/âm và audit đạt | Có thể xác nhận remediated |
-| 24 | Incident làm classification của dữ liệu tăng lên | Reassess ngay residual risk |
-| 25 | Export/worker có entrypoint không qua gateway | Vẫn phải enforce tenant/object permission |
-| 26 | Reviewer tra cứu hồ sơ một năm sau | Có bản đánh giá, approvals, evidence và lịch sử thay đổi |
+| 1 | Proposal with narrow scope, right risk owner, and full evidence | May proceed to review |
+| 2 | Record missing threat scenario or residual risk | Not approved |
+| 3 | User fills `approvedBy` themselves in YAML | Not treated as trusted approval |
+| 4 | Code author acts as approver against segregation policy | Rejected or routed to independent review |
+| 5 | Risk exceeds risk owner's approval threshold | Escalated, not self-approved |
+| 6 | Risk acceptance conflicts with mandatory obligations | Violation not legitimized |
+| 7 | No verified compensating control yet | Cannot assign artificially low residual risk |
+| 8 | `expiresAt` before or equal to `acceptedAt` | Invalid |
+| 9 | Record still `proposed` yet pipeline tries to bypass gate | Rejected |
+| 10 | Record `revoked` or `expired` | No longer holds governance effect |
+| 11 | Scope expands from `document.read` to `tenant.delete` | Mandatory new assessment and approval |
+| 12 | Tenant B added when record covers only tenant A | Not automatically covered |
+| 13 | Audit queue shows dropped events | Urgent trigger and re-assessment |
+| 14 | Compensating control alert/monitor disabled | Conditions no longer treated as met |
+| 15 | BOLA discovered while a telemetry acceptance exists | Handle BOLA independently; never cite acceptance |
+| 16 | PDP times out while risk record is `accepted` | API still fails closed, no ALLOW |
+| 17 | Stale cached ALLOW after revoke | Regression test must detect bypass |
+| 18 | SQL update omits owner/tenant guard | Security gate fails despite approved risk record |
+| 19 | Third renewal with zero remediation progress | Escalate, reassess risk appetite |
+| 20 | Record edited post-approval without signature/version check | Old approval does not apply to modified content |
+| 21 | API returns 404/DENY yet database still updates | Test FAILS due to broken enforcement |
+| 22 | Risk closed when fix merged but not deployed | Insufficient closure evidence |
+| 23 | Fix deployed, positive/negative tests and audit pass | May confirm remediated |
+| 24 | Incident elevates data classification | Immediately reassess residual risk |
+| 25 | Export/worker has entry point bypassing gateway | Must still enforce tenant/object permissions |
+| 26 | Reviewer inspects record a year later | Assessment, approvals, evidence, and change history exist |
 
-Test tích hợp nên có fixture ít nhất **hai tenant**, hai user cùng role nhưng khác owner và nhiều entrypoint (HTTP, worker, batch, export). Một bộ test chỉ xác minh hồ sơ YAML tồn tại không thể chứng minh authorization an toàn.
+Integration tests should seed fixtures with at least **two tenants**, two users with the same role but different owners, and multiple entry points (HTTP, worker, batch, export). A test suite checking only that a YAML file exists cannot prove secure authorization.
 
-### Kiểm tra “governance drift”
+### Checking for "governance drift"
 
-Một risk register có thể ghi nhận “accepted” đúng lúc phê duyệt, nhưng triển khai thực đã thay đổi:
+A risk register may accurately read "accepted" at approval time while real deployment changed:
 
-- PEP mới bị xóa guard.
-- Policy version mới mở rộng quyền ngoài scope.
-- Phần outbox bền vững không còn hoạt động.
-- Tenant mới dùng chung worker hoặc cache.
-- Hồ sơ hết hạn mà status chưa được cập nhật.
+- A new PEP had its guard removed.
+- A new policy version expanded permissions beyond scope.
+- Durable outbox processing stopped working.
+- A new tenant shares the worker or cache.
+- A record expired without its status updating.
 
-Phải có đối soát **hồ sơ quản trị ↔ cấu hình thực tế ↔ telemetry ↔ artifact/release version**. Đừng chỉ tin một bảng danh sách rủi ro được cập nhật thủ công.
+Reconcile **governance records ↔ real configuration ↔ telemetry ↔ artifact/release versions**. Never trust a manually updated risk spreadsheet alone.
 
-## 19. Runbook khi acceptance trigger xảy ra
+## 19. Runbook when an acceptance trigger fires
 
-Khi monitoring báo điều kiện chấp nhận không còn đúng:
+When monitoring signals that acceptance conditions no longer hold:
 
-1. **Xác định trigger:** outage của compensating control, phát hiện dữ liệu bị lộ, policy drift, hết hạn hoặc tăng impact.
-2. **Bảo vệ dữ liệu trước:** chặn action hoặc hạn chế scope nếu không chứng minh được quyền; không bật fallback ALLOW.
-3. **Thông báo:** risk owner, control owner, security/on-call và các bên liên quan theo cấp độ sự cố.
-4. **Đánh giá incident:** nếu đã xảy ra truy cập trái phép, xử lý theo incident response, lưu evidence phù hợp.
-5. **Thu hồi hoặc tạm đình chỉ acceptance:** ghi thời điểm, actor và lý do bằng nguồn đáng tin.
-6. **Khắc phục:** sửa control, phục hồi audit, patch PEP/PDP/SQL hoặc rollback release.
-7. **Kiểm thử lại:** positive/negative, cross-tenant, owner, cache, worker, outage và side effect.
-8. **Chỉ duy trì/đưa lại chấp nhận khi đáp ứng quy trình mới:** không tự tạo hiệu lực hồi tố cho khoảng rủi ro đã vượt ngưỡng.
-9. **Kết thúc:** có bằng chứng deploy, review và hậu kiểm.
+1. **Identify the trigger:** compensating control outage, data leak detected, policy drift, expiration, or increased impact.
+2. **Protect data first:** block the action or restrict scope if permissions cannot be proven; never enable fallback `ALLOW`.
+3. **Notify:** risk owner, control owner, security/on-call, and stakeholders per incident severity.
+4. **Assess incident:** if unauthorized access occurred, follow incident response and preserve evidence.
+5. **Revoke or suspend acceptance:** record timestamp, actor, and reason via a trusted source.
+6. **Remediate:** fix controls, restore auditing, patch PEP/PDP/SQL, or roll back release.
+7. **Retest:** positive/negative, cross-tenant, owner, cache, worker, outage, and side effects.
+8. **Maintain/reinstate acceptance only through a fresh process:** never grant retroactive validity for out-of-bounds exposure windows.
+9. **Close:** with deployment evidence, review, and post-incident inspection.
 
-Không cần đợi hết hạn nếu xuất hiện một sự cố nghiêm trọng hoặc khi scope/điều kiện đã thay đổi. Trigger cần được viết sao cho một ca trực vận hành có thể nhận biết và hành động.
+Do not wait for expiration if a severe incident arises or scope/conditions change. Triggers must be written so an on-call operator can recognize and act on them.
 
-## 20. Checklist trước khi ký chấp nhận rủi ro
+## 20. Pre-signature risk acceptance checklist
 
-- [ ] Xác định rõ vulnerability/control gap và kịch bản lạm dụng, không chỉ tên hệ thống.
-- [ ] Có subject, action, resource, tenant, môi trường và phạm vi entrypoint cụ thể.
-- [ ] Đánh giá inherent risk, impact/likelihood, độ nhạy cảm dữ liệu và uncertainty.
-- [ ] Đã xem xét avoid, mitigate, contain và các phương án khác trước accept.
-- [ ] Kiểm tra các nghĩa vụ pháp lý, hợp đồng, khách hàng và giới hạn risk appetite.
-- [ ] Compensating controls có owner, bằng chứng hoạt động và metric giám sát.
-- [ ] Residual risk được giải thích, không chỉ là một điểm số.
-- [ ] Risk owner và approver có thẩm quyền; review độc lập theo phân tách nhiệm vụ.
-- [ ] Có ngày bắt đầu, review, hết hạn và giới hạn gia hạn.
-- [ ] Có trigger dừng/escalation khi monitor hỏng, dữ liệu thay đổi hoặc phát hiện incident.
-- [ ] Có ticket remediation, owner, milestone, tiêu chí xác nhận đã sửa và đường rollback.
-- [ ] Risk record không trực tiếp cấp `ALLOW`, không bypass PEP/PDP hoặc SQL tenant guard.
-- [ ] CI/CD và policy-as-code vẫn giữ những security tests bắt buộc.
-- [ ] Audit thay đổi rủi ro, policy, release và business actions được lưu tách biệt.
-- [ ] Đã kiểm thử expired/revoked/scope-expansion/approver-spoofing/trigger và cross-tenant.
-- [ ] Có người chịu trách nhiệm rà soát định kỳ và đóng hồ sơ với bằng chứng thực.
+- [ ] Clearly identifies vulnerability/control gap and abuse scenario, not just a system name.
+- [ ] Specifies subject, action, resource, tenant, environment, and exact entry-point scope.
+- [ ] Assesses inherent risk, impact/likelihood, data sensitivity, and uncertainty.
+- [ ] Evaluates avoid, mitigate, contain, and alternatives before accepting.
+- [ ] Checks legal, contractual, customer obligations, and risk appetite limits.
+- [ ] Compensating controls have owners, operational evidence, and monitoring metrics.
+- [ ] Residual risk is explained, not just reduced to a score.
+- [ ] Authorized risk owner and approvers; independent review per separation of duties.
+- [ ] Includes start, review, expiration dates, and renewal limits.
+- [ ] Defines stop/escalation triggers when monitors fail, data changes, or incidents occur.
+- [ ] Includes remediation ticket, owner, milestones, verification criteria, and rollback path.
+- [ ] Risk record does not directly grant `ALLOW`, bypass PEP/PDP, or skip SQL tenant guards.
+- [ ] CI/CD and policy-as-code retain mandatory security tests.
+- [ ] Audits for risk changes, policies, releases, and business actions are stored separately.
+- [ ] Tested expired/revoked/scope-expansion/approver-spoofing/trigger and cross-tenant scenarios.
+- [ ] Assigned owner for periodic review and closure with real evidence.
 
-### Tự kiểm tra
+### Self-check
 
-1. Vì sao risk acceptance không phải là một policy effect `ALLOW` trong hệ thống phân quyền?
-2. Inherent risk khác residual risk ở đâu? Vì sao không nên cho điểm số thay thế bằng chứng về kiểm soát?
-3. Những chiều nào của subject–action–resource–context cần ghi trong một hồ sơ có ảnh hưởng đến nhiều tenant?
-4. Khi nào chọn chặn một tính năng nguy hiểm thay vì tạm chấp nhận rủi ro?
-5. Vì sao người viết code cần được tách khỏi người chấp nhận residual risk?
-6. Một hồ sơ có approver và expiry nhưng compensating control đã hỏng có còn hiệu lực thực tế không?
-7. Nếu một acceptance chỉ liên quan độ trễ dashboard audit, nó có thể cho phép bỏ check owner trên API update không?
-8. Nếu PDP timeout, hệ thống có thể đọc risk register để quyết định ALLOW không? Phải xử lý thế nào?
-9. Cần những bằng chứng gì để đóng một risk sau khi fix đã merge vào main?
-10. Làm sao phát hiện một acceptance bị mở rộng từ `document.read` sang `tenant.delete` mà không có phê duyệt mới?
-11. Gia hạn rủi ro nhiều lần nhưng không có tiến độ sửa nên được xử lý như thế nào?
-12. Vì sao audit của quyết định quản trị rủi ro không thay thế audit của truy cập tài nguyên?
+1. Why is risk acceptance not an `ALLOW` policy effect in an authorization system?
+2. How does inherent risk differ from residual risk? Why shouldn't scores replace control evidence?
+3. Which dimensions of subject–action–resource–context must be captured in a multi-tenant risk record?
+4. When should you disable a dangerous feature instead of temporarily accepting risk?
+5. Why must the code author be separated from the residual-risk acceptor?
+6. If a record has an approver and expiry yet its compensating control failed, is it still effectively valid?
+7. If an acceptance covers only audit-dashboard lag, can it justify skipping owner checks on an update API?
+8. If the PDP times out, may the system read the risk register to decide ALLOW? How should it behave?
+9. What evidence is needed to close a risk after a fix merges to `main`?
+10. How do you detect an acceptance expanding from `document.read` to `tenant.delete` without fresh approval?
+11. How should repeated risk renewals with no remediation progress be handled?
+12. Why does auditing risk governance decisions not replace auditing resource access?
 
-**Ghi nhớ:** **Risk acceptance** là quyết định chịu trách nhiệm với **residual risk trong một phạm vi và thời hạn có kiểm soát**, được hỗ trợ bởi bằng chứng, owner, reviewer, compensating controls và monitoring. Nó không phải cách hợp thức hóa mất ranh giới **subject–action–resource–context**, bỏ tenant/owner guard, hay biến lỗi PDP thành ALLOW. Quản trị tốt làm rõ rủi ro; **authorization tại server và database vẫn phải cưỡng chế quyền thực tế của từng request**.
+**Remember:** **Risk acceptance** is an accountable decision to bear **residual risk within a controlled scope and timeframe**, backed by evidence, owners, reviewers, compensating controls, and monitoring. It is not a way to legitimize losing **subject–action–resource–context** boundaries, dropping tenant/owner guards, or turning PDP failures into `ALLOW`. Good governance clarifies risk; **server and database authorization must still enforce real per-request permissions**.

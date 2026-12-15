@@ -1,114 +1,114 @@
 # Static analysis
 
-## 1. Mục tiêu trong phát triển an toàn
+## 1. Objectives in secure development
 
-Static analysis là phân tích mã nguồn hoặc biểu diễn của chương trình để suy ra các thuộc tính mà không cần chạy ứng dụng theo một kịch bản nghiệp vụ cụ thể. Trong bảo mật, phân tích tĩnh giúp phát hiện những mẫu nguy hiểm, luồng dữ liệu không tin cậy và cách sử dụng API vi phạm chính sách.
+Static analysis is the analysis of source code or program representations to infer properties without running the application in a specific business scenario. In security, static analysis helps detect dangerous patterns, untrusted data flows, and API usage that violates policy.
 
-Trong chương Secure development, yêu cầu bảo mật cần đi xa hơn câu “phải chạy công cụ SAST”. Cần đặc tả:
+In the Secure development chapter, security requirements must go beyond "must run a SAST tool." One must specify:
 
-- Rủi ro nào phải được kiểm tra bằng phân tích tĩnh.
-- Những ngôn ngữ, module, biến thể build và loại mã nào thuộc phạm vi.
-- Quy tắc và mô hình dữ liệu nào được sử dụng.
-- Cách xác định lần phân tích đã hoàn tất đủ phạm vi.
-- Finding nào phải chặn thay đổi hoặc phát hành.
-- Ai phân tích finding, cách xử lý false positive và ngoại lệ.
-- Bằng chứng nào nối kết quả với đúng revision và artifact liên quan.
+- Which risks must be checked by static analysis.
+- Which languages, modules, build variants, and code types are in scope.
+- Which rules and data models are used.
+- How to determine whether an analysis run completed with sufficient scope.
+- Which findings must block changes or releases.
+- Who triages findings, and how false positives and exceptions are handled.
+- What evidence links results to the exact revision and relevant artifacts.
 
-SAST là cách gọi thường dùng cho kiểm thử bảo mật ứng dụng bằng phân tích tĩnh. Mức bảo đảm phụ thuộc kỹ thuật, mô hình, độ bao phủ và cách kết quả được sử dụng trong quy trình phát triển.
+SAST is the common term for static application security testing. The level of assurance depends on techniques, models, coverage, and how results are used in the development workflow.
 
-Bài học dùng dịch vụ xử lý đơn hàng làm ví dụ. Các mã yêu cầu, ngưỡng thời gian và quyết định chính sách là minh họa thiết kế, cần được lựa chọn theo rủi ro của sản phẩm thực tế.
+This lesson uses an order-processing service as an example. Requirement IDs, time thresholds, and policy decisions are design illustrations and must be tailored to the actual product's risk.
 
-## 2. Phân tích tĩnh kiểm tra những gì?
+## 2. What does static analysis check?
 
-| Nhóm kỹ thuật | Ví dụ điều được kiểm tra | Giới hạn cần hiểu |
+| Technique group | Examples of what is checked | Limitations to understand |
 | --- | --- | --- |
-| So khớp mẫu | Chuỗi hoặc cấu trúc gần một cách dùng API nguy hiểm | Có thể thiếu ngữ cảnh và bỏ sót các cách viết khác |
-| Phân tích cú pháp và kiểu | Cách gọi phương thức, đối tượng, cấu trúc AST | Cần hiểu đúng ngôn ngữ và phiên bản cú pháp |
-| Phân tích luồng điều khiển | Các nhánh và điều kiện có thể dẫn tới một điểm xử lý | Phụ thuộc cách xấp xỉ các đường thực thi |
-| Phân tích luồng dữ liệu | Giá trị đi qua phép gán, tham số và giá trị trả về | Có thể khó theo dõi qua framework hoặc cơ chế động |
-| Taint analysis | Dữ liệu từ nguồn không tin cậy tới một nơi sử dụng nhạy cảm | Cần mô hình source, propagation, sink và xử lý an toàn theo ngữ cảnh |
-| Phân tích liên thủ tục | Quan hệ giữa các hàm hoặc module | Có chi phí và giới hạn mô hình hóa |
-| Phân tích cấu hình liên quan mã | Bật debug, kiểm soát truy cập hoặc cấu hình nhạy cảm | Cần xác định cấu hình hiệu lực và môi trường áp dụng |
+| Pattern matching | Strings or structures resembling dangerous API usage | May lack context and miss alternate ways of writing |
+| Syntax and type analysis | Method calls, objects, AST structures | Requires accurate language and syntax-version understanding |
+| Control-flow analysis | Branches and conditions that can reach a processing point | Depends on approximations of execution paths |
+| Data-flow analysis | Values flowing through assignments, parameters, and return values | Can struggle to trace through frameworks or dynamic mechanisms |
+| Taint analysis | Data from untrusted sources reaching sensitive sinks | Requires models of sources, propagation, sinks, and context-aware handling |
+| Interprocedural analysis | Relationships across functions or modules | Carries cost and modeling limits |
+| Code-related config analysis | Debug enabled, access controls, or sensitive configuration | Must determine effective configuration and applicable environment |
 
-Một công cụ có thể kết hợp nhiều kỹ thuật. Không nên suy ra khả năng phân tích liên module hoặc theo luồng dữ liệu chỉ từ việc công cụ có nhãn “security”.
+A tool may combine multiple techniques. Do not infer inter-module or data-flow analysis capabilities simply because a tool carries a "security" label.
 
-Khái niệm quan trọng là **mô hình xấp xỉ**. Công cụ không luôn biết chính xác mọi trạng thái và đường đi của chương trình. Một mô hình rộng có thể báo những đường không thực sự xảy ra; một mô hình thiếu có thể bỏ sót đường nguy hiểm.
+A key concept is the **approximation model**. A tool does not always know every exact state and path of a program. Over-approximate models may report paths that cannot actually occur; under-approximate models may miss dangerous paths.
 
-Vì vậy, yêu cầu phải nêu phạm vi bảo đảm và cách xử lý bất định. “Không có finding” chỉ phản ánh kết quả của phép phân tích trong phạm vi đã thực hiện, không chứng minh chương trình không có lỗi bảo mật.
+Therefore, requirements must state the assurance scope and how uncertainty is handled. "No findings" only reflects the outcome of the analysis within the executed scope; it does not prove the program is free of security defects.
 
-## 3. Liên kết với mô hình đe dọa và yêu cầu bảo mật
+## 3. Linking with threat models and security requirements
 
-Bắt đầu từ các tài sản, ranh giới tin cậy và hành vi cần ngăn chặn:
+Start from assets, trust boundaries, and behaviors to prevent:
 
-| Rủi ro | Yêu cầu về hành vi chương trình | Hướng phân tích tĩnh |
+| Risk | Program behavior requirement | Static analysis direction |
 | --- | --- | --- |
-| Dữ liệu người dùng làm thay đổi cấu trúc SQL | Giá trị truy vấn phải được bind; thành phần cấu trúc động phải được kiểm soát | Theo luồng input tới API thực thi SQL và vị trí tạo câu lệnh |
-| Bí mật bị đưa vào log | Không ghi token, khóa hoặc dữ liệu bí mật ngoài chính sách | Theo luồng dữ liệu được phân loại nhạy cảm tới logger |
-| Input điều khiển lệnh hệ điều hành | Không ghép dữ liệu không tin cậy vào chuỗi lệnh ngoài hợp đồng | Kiểm tra luồng tới API tạo tiến trình |
-| Input điều khiển file được đọc hoặc ghi | Đường truy cập phải nằm trong phạm vi đã được phép | Kiểm tra cách xây dựng và sử dụng đường dẫn, kết hợp thiết kế filesystem |
-| URL từ bên ngoài điều khiển kết nối nội bộ | Đích mạng phải được xác định và kiểm soát theo chính sách | Theo luồng URL tới HTTP client, xem xét mô hình kiểm tra đích |
-| Một nhánh đặc quyền thiếu kiểm soát | Mọi thao tác đặc quyền phải có điều kiện truy cập phù hợp | Dùng rule tùy chỉnh và review ngữ cảnh nghiệp vụ |
+| User data alters SQL structure | Query values must be bound; dynamic structural parts must be controlled | Trace input flows to SQL execution APIs and statement construction sites |
+| Secrets placed into logs | Do not log tokens, keys, or secret data outside policy | Trace data classified as sensitive to loggers |
+| Input controls OS commands | Do not concatenate untrusted data into command strings outside contract | Inspect flows to process-creation APIs |
+| Input controls files read or written | Access paths must stay within permitted bounds | Inspect path construction and usage alongside filesystem design |
+| External URL drives internal connections | Network destinations must be identified and controlled per policy | Trace URL flows to HTTP clients and examine target-check models |
+| Privileged branch lacks controls | Every privileged operation requires appropriate access checks | Use custom rules and business-context review |
 
-Cần phân biệt yêu cầu bảo mật của sản phẩm với quy tắc công cụ.
+Distinguish product security requirements from tool rules.
 
-Ví dụ:
+For example:
 
-- **Yêu cầu sản phẩm:** dữ liệu người dùng không được thay đổi cấu trúc câu lệnh SQL.
-- **Quy tắc phân tích:** phát hiện dữ liệu từ HTTP request đi tới SQL sink qua phép nối chuỗi.
-- **Tiêu chí bằng chứng:** mẫu lỗi đại diện bị phát hiện; mã đã sửa được phân tích; kiểm thử liên quan xác nhận hành vi đúng.
+- **Product requirement:** user data must not alter SQL statement structure.
+- **Analysis rule:** detect data from HTTP requests reaching a SQL sink via string concatenation.
+- **Evidence criteria:** representative defective samples are detected; fixed code is analyzed; related tests confirm correct behavior.
 
-Một rule không bao phủ hết mọi cách vi phạm yêu cầu. Ngược lại, một finding chưa chắc là vi phạm thực tế nếu công cụ không hiểu một ràng buộc hợp lệ. Cần giữ chuỗi truy vết giữa rủi ro, yêu cầu, rule và cách kiểm chứng bổ sung.
+A rule does not cover every way to violate a requirement. Conversely, a finding is not necessarily a real violation if the tool does not understand a valid constraint. Maintain traceability across risks, requirements, rules, and complementary verification.
 
-## 4. Hiểu source, sink và biện pháp xử lý theo ngữ cảnh
+## 4. Understanding sources, sinks, and context-appropriate handling
 
-### 4.1. Source và propagation
+### 4.1. Sources and propagation
 
-Source là điểm đưa dữ liệu cần theo dõi vào chương trình, chẳng hạn:
+A source is a point where tracked data enters the program, such as:
 
-- Trường của HTTP request.
-- Thông điệp từ một queue có thể nhận dữ liệu không tin cậy.
-- Nội dung file hoặc cấu hình do bên ngoài kiểm soát.
-- Dữ liệu từ hệ thống khác qua một ranh giới tin cậy.
-- Dữ liệu nhạy cảm cần theo dõi để ngăn rò rỉ.
+- Fields of an HTTP request.
+- Messages from a queue that may carry untrusted data.
+- Contents of files or configurations controlled externally.
+- Data from another system crossing a trust boundary.
+- Sensitive data that must be tracked to prevent leaks.
 
-Dữ liệu có thể đi qua DTO, mapper, service và repository trước khi đến điểm sử dụng. Nếu công cụ chỉ nhìn từng file riêng lẻ, nó có thể mất dấu đường đi này.
+Data can travel through DTOs, mappers, services, and repositories before reaching its point of use. If a tool inspects only individual files in isolation, it may lose track of this path.
 
-Một tên biến như `validatedInput` hoặc `trustedTenant` không tự chứng minh thuộc tính bảo mật. Mô hình cần dựa trên hành vi và hợp đồng thực tế.
+A variable name such as `validatedInput` or `trustedTenant` does not prove security properties. Models must rely on actual behavior and contracts.
 
-### 4.2. Sink
+### 4.2. Sinks
 
-Sink là điểm mà dữ liệu có thể tạo tác động nhạy cảm:
+A sink is a point where data can cause a sensitive effect:
 
-- Thực thi truy vấn.
-- Tạo tiến trình.
-- Đọc hoặc ghi file.
-- Gửi request mạng.
-- Ghi log hoặc xuất dữ liệu.
-- Diễn giải template hoặc biểu thức.
+- Executing queries.
+- Spawning processes.
+- Reading or writing files.
+- Sending network requests.
+- Writing logs or exporting data.
+- Interpreting templates or expressions.
 
-Mức độ nguy hiểm phụ thuộc cách dữ liệu được sử dụng. Dữ liệu được bind thành giá trị SQL có ý nghĩa khác với dữ liệu được ghép vào cấu trúc SQL.
+Risk severity depends on how data is used. Data bound as a SQL value differs fundamentally from data concatenated into SQL structure.
 
-### 4.3. Xử lý an toàn phải gắn với thuộc tính cần bảo vệ
+### 4.3. Safe handling must match the property being protected
 
-Một phép kiểm tra hoặc chuyển đổi chỉ có hiệu lực trong phạm vi nó chứng minh được.
+A check or transformation is only effective for the property it proves.
 
-Ví dụ:
+For example:
 
-- Bind tham số SQL bảo vệ vị trí giá trị được bind.
-- Kiểm tra độ dài không tự bảo vệ cấu trúc truy vấn.
-- Encode cho một ngữ cảnh hiển thị không tạo bảo đảm chung cho SQL hoặc lệnh hệ điều hành.
-- Chỉ kiểm tra URL bắt đầu bằng HTTPS không chứng minh đích mạng được phép.
-- Chuẩn hóa chuỗi đường dẫn chưa bao phủ mọi điều kiện liên quan filesystem và liên kết.
+- SQL parameter binding protects bound value positions.
+- Length validation does not automatically protect query structure.
+- Encoding for one display context provides no general guarantee for SQL or OS commands.
+- Checking that a URL starts with HTTPS does not prove the network destination is permitted.
+- String-based path normalization does not cover all filesystem and symlink conditions.
 
-Không gắn một hàm tiện ích là “sanitizer cho mọi đầu vào” chỉ để giảm số finding. Mô hình sai có thể làm công cụ ngừng theo dõi những luồng vẫn còn nguy hiểm.
+Do not mark a utility function as a "universal sanitizer for all inputs" just to reduce finding counts. Wrong models can cause the tool to stop tracking flows that remain dangerous.
 
-Với framework tùy chỉnh, cần xác định rõ source, sink, wrapper và hợp đồng của validator. Mỗi mô hình quan trọng nên có ví dụ đúng và sai để kiểm tra lại khi framework thay đổi.
+For custom frameworks, explicitly define sources, sinks, wrappers, and validator contracts. Every important model should have positive and negative examples to re-verify when the framework changes.
 
-## 5. Ví dụ Java: từ finding SQL tới yêu cầu có thể kiểm tra
+## 5. Java example: from SQL finding to testable requirement
 
-### 5.1. Mẫu cần bị phát hiện
+### 5.1. Pattern that must be detected
 
-Một đoạn mã minh họa:
+Illustrative snippet:
 
 ```java
 String sql =
@@ -119,21 +119,21 @@ String sql =
 statement.executeQuery(sql);
 ```
 
-Nếu `customerName` đến từ request, có đường dữ liệu không tin cậy tham gia tạo cấu trúc SQL. Công cụ cần phát hiện theo source và sink, kể cả khi hai điểm nằm ở các lớp khác nhau.
+If `customerName` comes from a request, an untrusted data path participates in building SQL structure. The tool must detect this across source and sink, even if they sit in different layers.
 
-Một finding hữu ích nên chỉ ra:
+A useful finding should identify:
 
-1. Source đưa dữ liệu vào.
-2. Các bước truyền hoặc biến đổi liên quan.
-3. Vị trí tạo câu lệnh.
-4. Sink thực thi.
-5. Mã rule, mức độ và giới hạn phân tích.
+1. The source introducing data.
+2. Relevant propagation or transformation steps.
+3. Statement construction location.
+4. Executing sink.
+5. Rule ID, severity, and analysis limitations.
 
-Chỉ hiển thị một dòng ở sink có thể làm người sửa khó xác định nguyên nhân.
+Showing only a single line at the sink can make it hard for the fixer to pinpoint the root cause.
 
-### 5.2. Mẫu sử dụng tham số
+### 5.2. Parameterized pattern
 
-Ví dụ dưới đây dùng Java 17 trở lên và API JDBC của thư viện chuẩn:
+The example below uses Java 17+ and the standard library JDBC API:
 
 ```java
 import java.sql.Connection;
@@ -177,130 +177,130 @@ public final class OrdersRepository {
 }
 ```
 
-Ở đây, cấu trúc SQL cố định và các giá trị được bind. Giới hạn 100 dòng chỉ là một lựa chọn minh họa; phân trang và yêu cầu hiệu năng cần hợp đồng riêng.
+Here, SQL structure is fixed and values are bound. The 100-row limit is an illustrative choice; pagination and performance requirements need their own contracts.
 
-Tên `verifiedTenantId` biểu đạt hợp đồng mà bên gọi phải đáp ứng: tenant phải được suy ra từ ngữ cảnh xác thực và quyền thành viên đã được kiểm tra. Tên biến không thay thế việc thực hiện kiểm tra đó.
+The name `verifiedTenantId` expresses a contract callers must satisfy: tenant must be derived from verified authentication context and membership checks. The variable name does not substitute for performing that check.
 
-Ví dụ cũng chưa mô tả toàn bộ quyền xem đơn hàng của từng người dùng. Phân quyền nghiệp vụ cần được cưỡng chế ở thiết kế phù hợp và kiểm tra riêng.
+The example also does not depict full per-user order-viewing permissions. Business authorization must be enforced in the appropriate design and tested separately.
 
-### 5.3. Những điểm rule cần phân biệt
+### 5.3. Distinctions rules must make
 
-- Gọi `prepareStatement` với SQL đã ghép input vẫn có thể vi phạm yêu cầu.
-- Bind giá trị không cho phép tùy ý bind tên bảng, tên cột hoặc từ khóa.
-- Nếu cần cấu trúc động, nên ánh xạ một lựa chọn hợp lệ sang cấu trúc cố định đã được phép.
-- Rule phải nhận diện wrapper JDBC hoặc thư viện truy vấn trong phạm vi thực tế.
-- Bản sửa cần được kiểm tra ở đường thực thi liên quan, không chỉ thay tên API để finding biến mất.
+- Calling `prepareStatement` with input-concatenated SQL can still violate the requirement.
+- Value binding does not allow arbitrarily binding table names, column names, or keywords.
+- When dynamic structure is needed, map valid choices to approved fixed structures.
+- Rules must recognize actual JDBC wrappers or query libraries in scope.
+- Fixes must be verified on the relevant execution paths rather than merely changing an API name so the finding disappears.
 
-Đây là ví dụ về SQL injection. Cùng phương pháp phân tích không tự chứng minh người dùng được phép xem đúng tài nguyên, vì quy tắc phân quyền có thể phụ thuộc ngữ cảnh nghiệp vụ mà công cụ chưa biết.
+This is a SQL injection example. The same analysis method does not prove users are authorized to view the exact resource, as authorization rules may depend on business context unknown to the tool.
 
-## 6. Đặc tả phạm vi và độ bao phủ
+## 6. Specifying scope and coverage
 
-### 6.1. Những gì phải được kiểm kê
+### 6.1. What must be inventoried
 
-Hồ sơ phân tích nên xác định:
+An analysis record should identify:
 
-- Repository, revision và candidate được kiểm tra.
-- Các module và ngôn ngữ.
-- Source thuộc production, test hoặc công cụ build.
-- Biến thể build và điều kiện biên dịch.
-- Mã sinh tự động, template và cấu hình liên quan.
-- Dependency hoặc bytecode cần cho phân tích kiểu và liên thủ tục.
-- Các vùng bị loại trừ cùng lý do và thẩm quyền.
+- Repository, revision, and candidate under inspection.
+- Modules and languages.
+- Production, test, or build-tool sources.
+- Build variants and compilation conditions.
+- Generated code, templates, and related configurations.
+- Dependencies or bytecode needed for type and interprocedural analysis.
+- Excluded areas along with rationale and authority.
 
-Không mặc định một lần quét ở thư mục gốc đã bao phủ tất cả module. Một module có thể bị bỏ qua do cấu hình, lỗi build, ngôn ngữ chưa hỗ trợ hoặc đường dẫn không khớp.
+Do not assume a scan at the root directory covers all modules. A module may be skipped due to configuration, build errors, unsupported languages, or mismatched paths.
 
-Mã được vendor hoặc sinh tự động có thể đi vào sản phẩm. Cần quyết định cách kiểm soát nó dựa trên rủi ro và nguồn gốc, thay vì loại bỏ toàn bộ chỉ để giảm nhiễu.
+Vendored or generated code can ship into the product. Control decisions must be based on risk and origin rather than blanket-excluding all of it just to reduce noise.
 
-### 6.2. Phân tích hoàn tất phải có bằng chứng
+### 6.2. Completed analysis requires evidence
 
-Cần xác định các tín hiệu như:
+Identify signals such as:
 
-- Số lượng và tập source dự kiến trong phạm vi.
-- Tập source thực sự được phân tích.
-- Lỗi parse, lỗi dựng mô hình hoặc lỗi biên dịch liên quan.
-- Ngôn ngữ hoặc tính năng không được hỗ trợ.
-- Rule bundle và các rule bắt buộc đã được bật.
-- Mô hình source/sink/framework đã nạp.
-- Các bước phân tích bị giảm mức hoặc bỏ qua.
+- Count and set of expected in-scope sources.
+- Set of sources actually analyzed.
+- Relevant parse, modeling, or compilation errors.
+- Unsupported languages or features.
+- Rule bundles and mandatory rules enabled.
+- Loaded source/sink/framework models.
+- Analysis steps downgraded or skipped.
 
-Một tiến trình trả mã thành công không tự chứng minh mọi điều kiện này đều đạt. Cơ chế đánh giá phải hiểu ngữ nghĩa đầu ra của công cụ được chọn.
+A process exiting with success does not prove all these conditions hold. Evaluation mechanisms must understand the output semantics of the chosen tool.
 
-Nếu engine cần bytecode hoặc classpath nhưng không có dữ liệu đó, phải ghi rõ mức phân tích thực hiện được. Không mô tả một phép so khớp văn bản thay thế như phân tích luồng dữ liệu đầy đủ.
+If an engine requires bytecode or a classpath that is unavailable, state clearly the level of analysis achieved. Do not describe a regex text match as full data-flow analysis.
 
-### 6.3. Phạm vi chưa hỗ trợ
+### 6.3. Unsupported scope
 
-Với ngôn ngữ hoặc cơ chế chưa được hỗ trợ, cần:
+For unsupported languages or mechanisms:
 
-1. Ghi nhận khoảng trống.
-2. Đánh giá rủi ro.
-3. Chọn kiểm soát bổ sung như review chuyên biệt hoặc kiểm thử phù hợp.
-4. Chỉ định chủ sở hữu và thời hạn.
-5. Áp ngoại lệ nếu policy yêu cầu.
+1. Record the gap.
+2. Assess the risk.
+3. Choose complementary controls such as specialized review or appropriate testing.
+4. Assign an owner and deadline.
+5. Apply an exception if required by policy.
 
-Một ngoại lệ có thể cho phép phát hành trong phạm vi được duyệt. Báo cáo vẫn phải phản ánh phần chưa được phân tích, không đổi độ bao phủ thực tế thành đầy đủ.
+An exception may allow release within approved scope. Reports must still reflect unanalyzed parts rather than changing actual coverage to complete.
 
-## 7. Chọn và quản lý rule theo rủi ro
+## 7. Selecting and managing rules by risk
 
-### 7.1. Rule bắt buộc phải truy vết được
+### 7.1. Mandatory rules must be traceable
 
-Mỗi nhóm rule quan trọng nên có:
+Each major rule group should document:
 
-- Rủi ro hoặc yêu cầu liên quan.
-- Ngôn ngữ và API được hỗ trợ.
-- Source, sink và điều kiện xử lý an toàn.
-- Mức độ do công cụ đề xuất và cách policy sử dụng.
-- Hạn chế đã biết.
-- Bộ ví dụ để kiểm tra hành vi mong đợi.
+- Related risks or requirements.
+- Supported languages and APIs.
+- Sources, sinks, and safe-handling conditions.
+- Tool-suggested severity and how policy uses it.
+- Known limitations.
+- Example suite for verifying expected behavior.
 
-Rule kiểm tra cách gọi API có thể phù hợp với một yêu cầu cấm cụ thể. Rule luồng dữ liệu phù hợp khi rủi ro phụ thuộc nguồn của dữ liệu. Không cần dùng cùng một kỹ thuật cho mọi yêu cầu.
+API-usage rules may fit a specific prohibition. Data-flow rules fit when risk depends on data origin. Not every requirement needs the same technique.
 
-### 7.2. Rule và mô hình cũng có vòng đời
+### 7.2. Rules and models also have a lifecycle
 
-Khi thêm rule, đổi engine hoặc cập nhật framework, cần xem:
+When adding rules, changing engines, or updating frameworks, examine:
 
-- Finding mới có phản ánh rủi ro hay do mô hình thay đổi?
-- Rule có còn nhận diện wrapper của ứng dụng không?
-- Có pattern an toàn nào bị hiểu sai không?
-- Có pattern nguy hiểm mới bị bỏ qua không?
-- Kết quả cũ hoặc suppression nào cần đánh giá lại?
+- Do new findings reflect risk or a modeling change?
+- Do rules still recognize application wrappers?
+- Are any safe patterns being misinterpreted?
+- Are any new dangerous patterns being missed?
+- Which old results or suppressions need re-evaluation?
 
-Phiên bản engine, rule và model cần được ghi trong báo cáo để giải thích khác biệt giữa các lần chạy.
+Engine, rule, and model versions must appear in reports to explain differences across runs.
 
-Không tự động tắt một rule chỉ vì nó tạo nhiều finding. Cần xác định nguyên nhân: lỗi thật tồn đọng, mô hình thiếu, rule quá rộng hay phạm vi cấu hình sai.
+Do not automatically disable a rule just because it emits many findings. Determine the root cause: genuine technical debt, missing models, overly broad rules, or misconfigured scope.
 
-### 7.3. Kiểm chứng rule bằng ví dụ có kiểm soát
+### 7.3. Verifying rules with controlled examples
 
-Bộ ví dụ cho một rule có thể gồm:
+An example suite for a rule may include:
 
-- Luồng dữ liệu nguy hiểm trực tiếp.
-- Luồng qua nhiều hàm hoặc wrapper.
-- Luồng an toàn theo hợp đồng.
-- Nhánh không đủ dữ liệu để kết luận.
-- Cú pháp hoặc framework mà sản phẩm sử dụng.
+- Direct dangerous data flow.
+- Flow across multiple functions or wrappers.
+- Contract-compliant safe flow.
+- Branch lacking sufficient data to conclude.
+- Syntax or frameworks used by the product.
 
-Tỷ lệ phát hiện trên bộ ví dụ chỉ đo khả năng với tập đó. Không dùng nó để tuyên bố phát hiện 100% lỗ hổng trong chương trình thực.
+Detection rate on an example suite measures capability only on that set. Never use it to claim 100% vulnerability detection in real programs.
 
-Các fixture cố ý chứa mẫu lỗi cần được quản lý riêng để không làm nhiễu gate của sản phẩm. Việc loại trừ fixture phải có phạm vi hẹp; không tạo đường để mã production được đặt vào vùng bỏ qua.
+Fixtures intentionally containing defective patterns must be managed separately so they do not pollute product gates. Fixture exclusions must be narrowly scoped; never create a path where production code can be placed in an ignored area.
 
-## 8. Phân loại finding và trách nhiệm xử lý
+## 8. Triaging findings and remediation ownership
 
-### 8.1. Dữ liệu tối thiểu của finding
+### 8.1. Minimum finding metadata
 
-Một finding cần có:
+A finding needs:
 
-- Rule ID, phiên bản và nhóm rủi ro.
-- Repository, revision và phạm vi phân tích.
-- Vị trí liên quan cùng luồng dữ liệu nếu có.
-- Mức độ, độ chắc chắn hoặc dữ liệu hỗ trợ tương ứng.
-- Chủ sở hữu xử lý.
-- Kết luận, lý do và bằng chứng.
-- Liên kết tới thay đổi sửa và kết quả kiểm tra lại.
+- Rule ID, version, and risk group.
+- Repository, revision, and analysis scope.
+- Relevant locations and data flows if available.
+- Severity, confidence, or corresponding supporting data.
+- Remediation owner.
+- Conclusion, rationale, and evidence.
+- Links to fix changes and re-verification results.
 
-Finding cần định danh đủ ổn định để theo dõi khi số dòng thay đổi. Tuy vậy, một fingerprint giống nhau không chứng minh logic không đổi; thay đổi ở source, sink, caller hoặc model có thể yêu cầu đánh giá lại.
+Findings need stable identifiers to track across line-number shifts. However, an identical fingerprint does not prove logic is unchanged; edits to sources, sinks, callers, or models may require re-evaluation.
 
-### 8.2. Tách các loại trạng thái
+### 8.2. Separating status dimensions
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```text
 analysisStatus:
@@ -319,243 +319,243 @@ gateDecision:
   PASS | BLOCK | INCOMPLETE | PASS_WITH_EXCEPTION
 ```
 
-Một finding được chấp nhận rủi ro vẫn có thể là CONFIRMED và OPEN. Nó không trở thành false positive.
+A finding with an accepted risk may remain CONFIRMED and OPEN. It does not become a false positive.
 
-Một lần phân tích COMPLETE vẫn có thể có finding phải BLOCK. Một lần PARTIAL không trở thành kết quả sạch chỉ vì không có finding.
+A COMPLETE analysis can still contain findings that must BLOCK. A PARTIAL run does not become clean merely because zero findings were reported.
 
-### 8.3. Triage theo ngữ cảnh
+### 8.3. Contextual triage
 
-Người xử lý cần xác minh:
+Triage owners must verify:
 
-1. Dữ liệu có thực sự đến từ nguồn cần theo dõi không?
-2. Luồng có thể tồn tại trong cấu hình thuộc phạm vi không?
-3. Sink có tạo tác động mà rule mô tả không?
-4. Có kiểm soát nào thỏa đúng thuộc tính cần bảo vệ không?
-5. Hậu quả và độ phơi lộ là gì?
-6. Có giới hạn mô hình nào làm kết luận chưa chắc chắn không?
+1. Does data truly come from a tracked source?
+2. Can the flow exist under in-scope configurations?
+3. Does the sink cause the impact described by the rule?
+4. Does any control satisfy the exact property needing protection?
+5. What are the consequences and exposure?
+6. Do modeling limitations leave the conclusion uncertain?
 
-Với reflection, dependency injection, plugin và hành vi sinh mã, cần thận trọng khi kết luận không có đường thực thi.
+With reflection, dependency injection, plugins, and code generation, exercise caution before concluding no execution path exists.
 
-Không thấy một đường trong trace chạy thử chưa đủ chứng minh không thể có đường đó. Kết luận false positive phải dựa trên điều kiện kỹ thuật có thể kiểm tra.
+Not seeing a path in a test trace does not prove the path cannot exist. A false-positive conclusion must rest on verifiable technical conditions.
 
-## 9. Baseline, suppression và ngoại lệ
+## 9. Baselines, suppressions, and exceptions
 
-### 9.1. Baseline quản lý tồn đọng
+### 9.1. Baselines manage backlog
 
-Baseline giúp phân biệt finding đã biết với finding mới. Nó không biến các lỗi tồn đọng thành rủi ro được chấp nhận.
+Baselines separate known findings from new ones. They do not turn legacy defects into accepted risks.
 
-Cần bảo vệ:
+Protect:
 
-- Thời điểm và revision tạo baseline.
-- Quyền thêm finding vào baseline.
-- Chủ sở hữu và thời hạn của finding tồn đọng.
-- Quy tắc cho các lỗi nghiêm trọng đã có từ trước.
-- Lịch sử thay đổi baseline.
+- Timestamp and revision creating the baseline.
+- Permissions to add findings to the baseline.
+- Owner and deadline for legacy findings.
+- Rules for pre-existing critical/severe defects.
+- Baseline change history.
 
-Không tự tạo lại baseline từ kết quả mới mỗi lần build, vì cách đó có thể đưa lỗi mới vào nhóm đã biết mà không có quyết định.
+Do not regenerate the baseline from new results on every build, as that can silently fold new defects into the known group without a decision.
 
-### 9.2. Không chỉ xem dòng thay đổi
+### 9.2. Do not inspect only changed lines
 
-Một thay đổi nhỏ có thể tạo đường dữ liệu tới sink ở file không sửa. Ví dụ, controller mới truyền input tới một repository cũ vốn chỉ nhận giá trị nội bộ.
+A small edit can create a data path to a sink in an untouched file. For example, a new controller passes input to an older repository that previously only received internal values.
 
-Phân tích tăng dần cần đủ ngữ cảnh và cơ chế phát hiện thay đổi đường đi. Gate có thể ưu tiên finding mới phát sinh từ thay đổi, nhưng không nên chỉ lọc theo số dòng nằm trong diff.
+Incremental analysis needs sufficient context and path-change detection. Gates may prioritize new findings caused by the change, but should not filter solely by line numbers inside the diff.
 
-Cần có lần phân tích đầy đủ theo policy để phát hiện drift, thay đổi rule hoặc các ảnh hưởng mà phép phân tích tăng dần chưa bao phủ.
+Periodic full analyses per policy are required to catch drift, rule updates, or impacts missed by incremental analysis.
 
-### 9.3. Suppression phải có căn cứ
+### 9.3. Suppressions require justification
 
-Một suppression cần ràng buộc với:
+A suppression must bind to:
 
-- Rule và finding hoặc mẫu luồng cụ thể.
-- Lý do kỹ thuật.
-- Artifact hoặc revision, phạm vi mã và giả định liên quan.
-- Người xem xét có thẩm quyền.
-- Hạn sử dụng hoặc điều kiện tái đánh giá.
+- Rule and specific finding or flow pattern.
+- Technical rationale.
+- Artifact or revision, code scope, and relevant assumptions.
+- Authorized reviewer.
+- Expiration or re-evaluation triggers.
 
-Không tắt cả nhóm rule hay toàn thư mục vì một false positive cục bộ.
+Do not disable an entire rule group or directory because of a local false positive.
 
-Nếu suppression dựa trên một validator, thay đổi validator, caller hoặc model cần kích hoạt xem xét lại. Việc dịch chuyển số dòng không nhất thiết làm mất suppression, nhưng thay đổi ngữ nghĩa có thể làm cơ sở cũ không còn đúng.
+If a suppression relies on a validator, changes to the validator, callers, or models must trigger re-evaluation. Line-number shifts do not necessarily invalidate a suppression, whereas semantic changes can invalidate its original basis.
 
-### 9.4. Ngoại lệ là quyết định rủi ro
+### 9.4. Exceptions are risk decisions
 
-Ngoại lệ cho finding thật cần có rủi ro còn lại, biện pháp bù, chủ sở hữu sửa, người chấp nhận rủi ro và thời hạn.
+Exceptions for real findings require residual risk, compensating controls, remediation owner, risk acceptor, and expiration.
 
-Một comment trong source không tự cấp thẩm quyền bỏ gate. Hệ thống cần kiểm tra quyền, phạm vi và hiệu lực của quyết định.
+A source-code comment does not grant authority to bypass a gate. Systems must verify authority, scope, and validity of the decision.
 
-Nếu finding hết thời hạn được chấp nhận mà chưa sửa, policy phải nêu hành vi chặn hoặc nâng cấp xử lý; không tự gia hạn chỉ vì build cần chạy.
+If a finding reaches its acceptance expiration unfixed, policy must specify blocking or escalation behavior; do not auto-renew just so builds pass.
 
-## 10. Yêu cầu bảo mật và tiêu chí nghiệm thu
+## 10. Security requirements and acceptance criteria
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance criteria |
 | --- | --- | --- |
-| SEC-SAST-01 | Mọi candidate phát hành phải được phân tích theo phạm vi bắt buộc | Có revision, module, ngôn ngữ và tập source dự kiến; khoảng trống được phản ánh rõ |
-| SEC-SAST-02 | Rule bắt buộc phải gắn với rủi ro và được kiểm chứng | Mẫu lỗi đại diện bị phát hiện; mẫu an toàn được diễn giải theo hợp đồng |
-| SEC-SAST-03 | Kết quả phải ghi engine, rule, model và cấu hình | Có thể tái dựng căn cứ phân tích và giải thích khác biệt giữa các lần chạy |
-| SEC-SAST-04 | Lỗi parse, thiếu dữ liệu hoặc bỏ qua phạm vi phải tạo trạng thái thiếu bằng chứng | Không nhận PASS mặc định chỉ vì số finding bằng 0 |
-| SEC-SAST-05 | Finding phải có đủ ngữ cảnh và chủ sở hữu để xử lý | Có source/sink hoặc bằng chứng tương ứng, revision, rule và kết luận triage |
-| SEC-SAST-06 | Rủi ro vượt chính sách phải chặn phát hành nếu không có ngoại lệ hợp lệ | Finding confirmed thuộc nhóm chặn tạo BLOCK |
-| SEC-SAST-07 | Finding nghiêm trọng chưa được phân loại phải được giữ ở trạng thái cần xử lý | Không tự coi là false positive hoặc bỏ qua vì thiếu ngữ cảnh |
-| SEC-SAST-08 | Suppression, baseline và ngoại lệ phải được kiểm soát | Không tự đưa lỗi mới vào baseline; ngoại lệ sai phạm vi hoặc hết hạn không vượt gate |
-| SEC-SAST-09 | Bản sửa phải được xác minh với độ bao phủ tương ứng | Finding biến mất do mã sửa được phân tích, không do rule hoặc đường mã bị bỏ qua |
-| SEC-SAST-10 | Kết quả phải liên kết với đúng candidate và quy trình tạo artifact | Không dùng kết quả của revision cũ để duyệt candidate đã đổi |
-| SEC-SAST-11 | Phân tích mã chưa tin cậy không được làm lộ bí mật hoặc cấp quyền phát hành | Runner và các bước build hỗ trợ có quyền phù hợp nguồn đầu vào |
-| SEC-SAST-12 | Kết quả và bằng chứng phải được bảo vệ | Kiểm soát quyền đọc/sửa và không đưa dữ liệu nhạy cảm ngoài phạm vi cho phép |
+| SEC-SAST-01 | Every release candidate must be analyzed across mandatory scope | Captures revision, modules, languages, and expected sources; gaps clearly reflected |
+| SEC-SAST-02 | Mandatory rules must tie to risks and be verified | Representative defective samples detected; safe samples interpreted per contract |
+| SEC-SAST-03 | Results must record engine, rules, models, and configuration | Basis of analysis can be reconstructed and cross-run differences explained |
+| SEC-SAST-04 | Parse errors, missing data, or skipped scope must yield insufficient-evidence status | No default PASS solely because finding count equals 0 |
+| SEC-SAST-05 | Findings must include sufficient context and owners for resolution | Includes source/sink or equivalent evidence, revision, rule, and triage conclusion |
+| SEC-SAST-06 | Policy-violating risks must block release absent valid exceptions | Confirmed blocking-tier findings produce BLOCK |
+| SEC-SAST-07 | Unclassified severe findings must remain pending resolution | Never auto-marked false positive or ignored due to missing context |
+| SEC-SAST-08 | Suppressions, baselines, and exceptions must be governed | No unapproved entry of new bugs into baseline; out-of-scope or expired exceptions do not pass gate |
+| SEC-SAST-09 | Fixes must be verified with corresponding coverage | Finding disappears because fixed code was analyzed, not because rules or paths were dropped |
+| SEC-SAST-10 | Results must link to the exact candidate and artifact build process | Old revision results cannot approve a modified candidate |
+| SEC-SAST-11 | Analyzing untrusted code must not leak secrets or grant release authority | Runners and supporting build steps hold privileges commensurate with input trust |
+| SEC-SAST-12 | Results and evidence must be protected | Enforces read/write access control and avoids exposing sensitive data out of scope |
 
-### Chính sách gate minh họa
+### Illustrative gate policy
 
-- Finding high hoặc critical đã xác nhận: BLOCK, trừ ngoại lệ còn hiệu lực.
-- Finding high hoặc critical chưa đủ triage: INCOMPLETE, chờ quyết định có căn cứ.
-- Phân tích thiếu phạm vi bắt buộc hoặc rule bắt buộc không chạy: INCOMPLETE.
-- Finding thấp hơn đã được phân loại: xử lý theo thời hạn và điều kiện policy.
-- Finding nằm trong baseline vẫn chịu các quy tắc rủi ro và ngoại lệ tương ứng.
-- Ngoại lệ hợp lệ: PASS_WITH_EXCEPTION trong phạm vi được duyệt, không hiển thị như không có lỗi.
+- Confirmed high or critical finding: BLOCK, unless covered by an active valid exception.
+- High or critical finding lacking sufficient triage: INCOMPLETE, awaiting a grounded decision.
+- Analysis missing mandatory scope or mandatory rules unrun: INCOMPLETE.
+- Triaged lower-severity findings: handled per policy deadlines and conditions.
+- Baseline findings remain subject to corresponding risk and exception rules.
+- Valid exception: PASS_WITH_EXCEPTION within approved scope, never displayed as defect-free.
 
-### Thời hạn minh họa
+### Illustrative deadlines
 
-Dịch vụ có thể cam kết:
+A service might commit to:
 
-- Hoàn tất triage ban đầu cho critical trong 4 giờ và high trong 24 giờ.
-- Đặt thời hạn khắc phục critical là 72 giờ, high là 7 ngày.
-- Đánh giá lại suppression khi thay đổi phần mã hoặc mô hình làm cơ sở kết luận.
-- Rà soát thay đổi rule được tiếp nhận từ nguồn đã phê duyệt trong 7 ngày.
+- Completing initial triage for critical within 4 hours and high within 24 hours.
+- Setting remediation deadlines of 72 hours for critical and 7 days for high.
+- Re-evaluating suppressions when code or models underlying the conclusion change.
+- Reviewing rule updates received from approved sources within 7 days.
 
-Thời gian xử lý finding tính từ lúc nhận kết quả đáng tin cậy cho candidate thuộc phạm vi, không đặt lại bằng cách đổi ticket hoặc chạy lại công cụ.
+Finding handling clocks start upon receiving reliable results for an in-scope candidate, and are not reset by recreating tickets or re-running tools.
 
-Các mốc này là lựa chọn minh họa. Dấu hiệu khai thác thực tế hoặc rủi ro đặc biệt cần quy trình ứng phó phù hợp, thay vì mặc định chờ hết thời hạn thông thường.
+These milestones are illustrative choices. Active exploitation signs or special risks require dedicated incident response rather than passively waiting out standard timers.
 
-## 11. Tích hợp pipeline và ràng buộc candidate
+## 11. Pipeline integration and candidate binding
 
-Một luồng tham khảo:
+Reference flow:
 
 ```mermaid
 flowchart LR
-    A[Revision ứng viên] --> B[Kiểm kê phạm vi và dữ liệu phân tích]
-    B --> C[Chạy engine, rule và model đã chọn]
-    C --> D[Đánh giá độ đầy đủ]
-    D --> E[Triage finding và ngoại lệ]
-    E --> F[Quyết định gate]
-    F --> G[Build và phát hành có truy vết]
-    G --> H[Xác minh bản sửa và theo dõi]
+    A[Candidate revision] --> B[Inventory scope and analysis inputs]
+    B --> C[Run selected engine, rules, and models]
+    C --> D[Evaluate completeness]
+    D --> E[Triage findings and exceptions]
+    E --> F[Gate decision]
+    F --> G[Traceable build and release]
+    G --> H[Verify fixes and monitor]
 ```
 
-### 11.1. Candidate phải được định danh bất biến
+### 11.1. Candidates must have immutable identifiers
 
-Kết quả cần gắn với revision đầy đủ hoặc định danh tương đương của source được xét. Nếu pipeline kiểm tra một nhánh rồi triển khai một trạng thái mới hơn của nhánh đó, bằng chứng không còn khớp.
+Results must bind to the full revision or equivalent identifier of the inspected source. If the pipeline checks a branch and deploys a newer state of that branch, the evidence no longer matches.
 
-Với candidate được tạo từ kết quả tích hợp nhiều thay đổi, cần kiểm tra đúng trạng thái tích hợp theo policy. Không chỉ dựa vào kết quả của từng nhánh khi cấu hình hoặc đường đi có thể đổi sau khi kết hợp.
+For candidates created by integrating multiple changes, inspect the exact integrated state per policy. Do not rely solely on individual branch results when configurations or paths can change after merging.
 
-Nếu phân tích phụ thuộc bytecode, dependency graph hoặc cấu hình build, cần lưu định danh các đầu vào tương ứng.
+If analysis depends on bytecode, dependency graphs, or build configurations, record identifiers of those inputs as well.
 
-### 11.2. Phân tích source và bảo đảm artifact
+### 11.2. Source analysis and artifact assurance
 
-SAST trên source cung cấp bằng chứng về source và mô hình đã xét. Để sử dụng trong quyết định phát hành artifact, cần chuỗi truy vết giữa source, cấu hình build và artifact cuối cùng.
+SAST on source provides evidence about the inspected source and models. To use it in artifact release decisions, maintain traceability across source, build configuration, and final artifact.
 
-Không mặc định một kết quả source scan tự chứng minh mọi byte trong artifact đều được phân tích. Mã sinh, bước đóng gói, thư viện nhúng hoặc input build khác cần các kiểm soát liên quan.
+Do not assume a source scan proves every byte inside an artifact was analyzed. Generated code, packaging steps, embedded libraries, or other build inputs require relevant controls.
 
-### 11.3. Bảo vệ môi trường phân tích
+### 11.3. Securing the analysis environment
 
-Bản thân phân tích tĩnh không cần chạy ứng dụng theo nghiệp vụ, nhưng pipeline có thể chạy compiler, generator hoặc plugin để chuẩn bị dữ liệu.
+Static analysis itself does not execute business logic, yet pipelines may invoke compilers, generators, or plugins to prepare inputs.
 
-Với mã đầu vào chưa tin cậy:
+For untrusted input code:
 
-- Tách quyền và môi trường phù hợp.
-- Không cấp bí mật production hoặc quyền ký phát hành.
-- Giới hạn truy cập mạng và tài nguyên theo nhiệm vụ.
-- Kiểm soát cache và đầu vào từ các lần chạy khác.
-- Bảo vệ cấu hình rule và logic gate khỏi việc ứng viên tự nới lỏng.
+- Isolate privileges and environments appropriately.
+- Do not mount production secrets or release-signing privileges.
+- Restrict network and resource access to the task.
+- Control caches and inputs from other runs.
+- Protect rule configs and gate logic from candidate self-relaxation.
 
-Một thay đổi source không được tự tắt rule bắt buộc rồi dùng báo cáo đó làm bằng chứng đã đạt chính sách.
+A source change must not disable mandatory rules and then use the resulting report as proof of policy compliance.
 
-## 12. Kiểm thử yêu cầu phân tích tĩnh
+## 12. Testing static analysis requirements
 
-| Tình huống | Kết quả mong đợi | Yêu cầu liên quan |
+| Scenario | Expected result | Related requirements |
 | --- | --- | --- |
-| Input HTTP được nối vào SQL sink | Có finding đúng source, sink và đường dữ liệu | SEC-SAST-02, SEC-SAST-05 |
-| Luồng nguy hiểm đi qua wrapper hoặc nhiều module | Được phát hiện trong phạm vi mô hình đã cam kết | SEC-SAST-01, SEC-SAST-02 |
-| SQL cấu trúc cố định và bind giá trị | Không bị kết luận sai do thiếu mô hình, hoặc có triage được kiểm chứng | SEC-SAST-02 |
-| API prepare được gọi với SQL đã ghép input | Không coi tên API là đủ an toàn | SEC-SAST-02 |
-| Một validator chỉ kiểm tra độ dài | Không loại bỏ taint cho thuộc tính bảo vệ SQL | SEC-SAST-02 |
-| Thiếu module trong cấu hình scan | Phát hiện khoảng trống, không PASS mặc định | SEC-SAST-01, SEC-SAST-04 |
-| Parser không hỗ trợ cú pháp hoặc thiếu classpath | PARTIAL hoặc FAILED theo phạm vi ảnh hưởng | SEC-SAST-04 |
-| Rule bắt buộc bị ứng viên tắt | Gate từ chối cấu hình hoặc báo thiếu bằng chứng | SEC-SAST-02, SEC-SAST-11 |
-| Tiến trình công cụ thành công nhưng không phân tích source dự kiến | Không nhận PASS dựa trên exit code riêng lẻ | SEC-SAST-04 |
-| Finding high confirmed không có ngoại lệ | BLOCK | SEC-SAST-06 |
-| Finding high chưa đủ ngữ cảnh | INCOMPLETE, không tự coi là false positive | SEC-SAST-07 |
-| Finding mới bị thêm vào baseline không có quyết định | Không được dùng baseline để vượt policy | SEC-SAST-08 |
-| Caller mới đưa input tới sink ở dòng không sửa | Phân tích hoặc kiểm soát bổ sung phát hiện ảnh hưởng | SEC-SAST-01, SEC-SAST-08 |
-| Suppression đúng rule nhưng sai ngữ cảnh | Không tự bỏ finding mới | SEC-SAST-08 |
-| Ngoại lệ hết hạn | Không tiếp tục vượt gate | SEC-SAST-08 |
-| Finding biến mất vì module bị bỏ khỏi scan | Không đánh dấu đã sửa | SEC-SAST-04, SEC-SAST-09 |
-| Finding biến mất sau bản sửa với coverage còn đủ | Ghi nhận FIXED_IN_CANDIDATE kèm bằng chứng | SEC-SAST-09 |
-| Candidate đổi sau khi scan | Không dùng kết quả cũ để duyệt trạng thái mới | SEC-SAST-10 |
-| Pipeline chuẩn bị phân tích thử tiếp cận bí mật ngoài quyền | Bị từ chối và có bằng chứng phù hợp | SEC-SAST-11 |
-| Báo cáo chứa đoạn source nhạy cảm | Chỉ xuất qua kênh và quyền được phép | SEC-SAST-12 |
+| HTTP input concatenated into SQL sink | Finding with accurate source, sink, and data flow | SEC-SAST-02, SEC-SAST-05 |
+| Dangerous flow across wrappers or multiple modules | Detected within committed model scope | SEC-SAST-01, SEC-SAST-02 |
+| Fixed-structure SQL with bound values | Not misjudged due to missing model, or has verified triage | SEC-SAST-02 |
+| Prepare API called with concatenated SQL | API name not treated as sufficient safety | SEC-SAST-02 |
+| Validator checking only length | Does not clear taint for SQL protection property | SEC-SAST-02 |
+| Module missing from scan configuration | Gap detected; no default PASS | SEC-SAST-01, SEC-SAST-04 |
+| Parser syntax unsupported or missing classpath | PARTIAL or FAILED depending on impact scope | SEC-SAST-04 |
+| Mandatory rule disabled by candidate | Gate rejects configuration or reports insufficient evidence | SEC-SAST-02, SEC-SAST-11 |
+| Tool process succeeds without analyzing expected source | No PASS based solely on exit code | SEC-SAST-04 |
+| Confirmed high finding without exception | BLOCK | SEC-SAST-06 |
+| High finding lacking sufficient context | INCOMPLETE, not auto-marked false positive | SEC-SAST-07 |
+| New finding added to baseline without decision | Baseline cannot bypass policy | SEC-SAST-08 |
+| New caller sends input to sink on untouched line | Analysis or complementary control detects impact | SEC-SAST-01, SEC-SAST-08 |
+| Suppression matches rule but wrong context | Does not auto-suppress new finding | SEC-SAST-08 |
+| Expired exception | Stops passing the gate | SEC-SAST-08 |
+| Finding disappears because module dropped from scan | Not marked fixed | SEC-SAST-04, SEC-SAST-09 |
+| Finding disappears after fix with sufficient coverage | Recorded FIXED_IN_CANDIDATE with evidence | SEC-SAST-09 |
+| Candidate changes after scan | Old results cannot approve new state | SEC-SAST-10 |
+| Analysis-prep pipeline tries accessing out-of-scope secrets | Denied with appropriate evidence | SEC-SAST-11 |
+| Report contains sensitive source snippets | Exported only via authorized channels and permissions | SEC-SAST-12 |
 
-### Ví dụ Given/When/Then cho độ đầy đủ
+### Given/When/Then example for completeness
 
 ```text
 Given:
-  Dịch vụ có hai module production thuộc phạm vi SAST.
-  Policy yêu cầu phân tích cả hai module.
-  Một module bị bỏ qua do lỗi dựng mô hình.
+  The service has two in-scope SAST production modules.
+  Policy requires analyzing both modules.
+  One module is skipped due to a modeling error.
 
 When:
-  Pipeline nhận báo cáo không có finding từ module còn lại.
+  The pipeline receives a report with zero findings from the remaining module.
 
 Then:
-  Kết quả tổng thể không phải PASS.
-  Báo cáo ghi rõ module thiếu và nguyên nhân.
-  Gate trả INCOMPLETE nếu không có ngoại lệ phù hợp.
-  Không diễn giải số finding bằng 0 thành bằng chứng đủ phạm vi.
+  The overall result is not PASS.
+  The report clearly identifies the missing module and cause.
+  The gate returns INCOMPLETE absent a valid exception.
+  Zero findings are not interpreted as proof of sufficient scope.
 ```
 
-Kiểm thử cần chứng minh cả đường phát hiện và đường công cụ không hoàn tất. Chỉ có các mẫu vulnerability được phát hiện chưa đủ để kiểm chứng gate và quản lý bằng chứng.
+Tests must prove both detection paths and incomplete-tool paths. Merely detecting vulnerable samples is insufficient to verify gates and evidence governance.
 
-## 13. Xác minh bản sửa và đo hiệu quả
+## 13. Fix verification and effectiveness measurement
 
-### 13.1. Điều kiện xác minh bản sửa
+### 13.1. Fix verification conditions
 
-Khi finding không còn xuất hiện, cần kiểm tra:
+When a finding no longer appears, check:
 
-1. Đúng revision chứa thay đổi đã được phân tích.
-2. Module, rule và model liên quan vẫn được chạy.
-3. Không có suppression mới che finding mà chưa được phê duyệt.
-4. Đường dữ liệu hoặc điều kiện gây lỗi đã được thay đổi phù hợp.
-5. Kiểm thử bổ sung xác nhận thuộc tính bảo mật tại ranh giới cần thiết.
+1. The exact revision containing the change was analyzed.
+2. Relevant modules, rules, and models still ran.
+3. No unapproved new suppression hid the finding.
+4. The data path or defect condition was appropriately altered.
+5. Complementary tests confirm the security property at the needed boundary.
 
-Nếu yêu cầu là đã xử lý ở một môi trường triển khai, cần thêm bằng chứng artifact từ bản sửa đã được đưa vào môi trường đó. “Đã sửa trong candidate” và “đã thay thế bản đang chạy” là hai phạm vi kết luận khác nhau.
+If the requirement is resolution in a deployed environment, add evidence that the fixed artifact was rolled out to that environment. "Fixed in candidate" and "replaced in running instances" are two distinct conclusion scopes.
 
-### 13.2. Chỉ số hữu ích
+### 13.2. Useful metrics
 
-Có thể theo dõi:
+Track:
 
-- Độ bao phủ source và rule bắt buộc.
-- Tỷ lệ phân tích PARTIAL hoặc FAILED.
-- Thời gian triage và khắc phục theo mức rủi ro.
-- Finding bị mở lại do sửa chưa đủ.
-- Ngoại lệ, suppression và finding tồn đọng quá hạn.
-- Số lần gate bị vượt ngoài quy trình.
-- Khả năng phát hiện trên bộ ví dụ kiểm chứng đã biết.
+- Coverage of sources and mandatory rules.
+- Rate of PARTIAL or FAILED analyses.
+- Triage and remediation times by risk tier.
+- Reopened findings due to incomplete fixes.
+- Overdue exceptions, suppressions, and legacy findings.
+- Out-of-process gate bypass count.
+- Detection capability against known verification suites.
 
-Tỷ lệ finding được xác nhận trong tập đã triage có thể phản ánh mức hữu ích của rule ở tập đó. Cần ghi rõ cách lấy mẫu, vì tập đã review có thể không đại diện cho mọi finding.
+The rate of confirmed findings among triaged items can reflect rule utility in that set. Record sampling methodology, as reviewed items may not represent all findings.
 
-Không thể suy ra tỷ lệ bỏ sót thực tế chỉ từ những lỗi công cụ đã tìm thấy. Muốn đánh giá điểm mù, cần kết hợp review, kiểm thử động, sự cố và tập ví dụ có kết quả kỳ vọng.
+One cannot infer actual miss rates solely from bugs tools found. Evaluating blind spots requires combining reviews, dynamic testing, incidents, and benchmark sets with expected outcomes.
 
-Số finding giảm có thể do sửa lỗi, nhưng cũng có thể do giảm coverage hoặc tắt rule. Báo cáo cần liên kết số liệu với thay đổi phạm vi và cấu hình.
+A drop in finding counts may stem from fixing bugs, or from losing coverage or disabling rules. Reports must link metrics to scope and configuration changes.
 
-## 14. Truy vết trong vòng đời phát triển
+## 14. Traceability across the development lifecycle
 
-| Rủi ro | Yêu cầu | Điểm cưỡng chế | Bằng chứng |
+| Risk | Requirement | Enforcement point | Evidence |
 | --- | --- | --- | --- |
-| R-SAST-01: dữ liệu không tin cậy đi tới sink nguy hiểm | SEC-SAST-02, SEC-SAST-05 | Rule và model luồng dữ liệu | Mẫu lỗi, flow report và kết luận triage |
-| R-SAST-02: bỏ sót module rồi công bố kết quả sạch | SEC-SAST-01, SEC-SAST-04 | Kiểm kê phạm vi và gate | Test thiếu module, lỗi parse và số source được xét |
-| R-SAST-03: finding thật bị ẩn bằng cấu hình | SEC-SAST-08, SEC-SAST-11 | Quản lý baseline, suppression và quyền sửa policy | Audit thay đổi và test quyền vượt gate |
-| R-SAST-04: dùng báo cáo của mã cũ | SEC-SAST-10 | Ràng buộc candidate và chuỗi build | Revision, cấu hình và liên kết artifact |
-| R-SAST-05: kết luận đã sửa khi rule không còn chạy | SEC-SAST-09 | Kiểm tra lại coverage và bản sửa | Báo cáo so sánh và kiểm thử hành vi |
-| R-SAST-06: lộ source hoặc bí mật qua pipeline | SEC-SAST-11, SEC-SAST-12 | Quyền runner và kho bằng chứng | Test quyền truy cập, log và đường xuất báo cáo |
+| R-SAST-01: untrusted data reaches dangerous sinks | SEC-SAST-02, SEC-SAST-05 | Data-flow rules and models | Defect samples, flow reports, and triage conclusions |
+| R-SAST-02: module skipped then clean result published | SEC-SAST-01, SEC-SAST-04 | Scope inventory and gate | Missing-module tests, parse errors, and analyzed source counts |
+| R-SAST-03: real findings hidden via configuration | SEC-SAST-08, SEC-SAST-11 | Baseline, suppression, and policy-edit privileges | Change audits and gate-bypass privilege tests |
+| R-SAST-04: using reports from stale code | SEC-SAST-10 | Candidate binding and build chain | Revision, configuration, and artifact linkage |
+| R-SAST-05: marking fixed when rules no longer run | SEC-SAST-09 | Coverage and fix re-verification | Comparison reports and behavioral tests |
+| R-SAST-06: exposing source or secrets via pipeline | SEC-SAST-11, SEC-SAST-12 | Runner privileges and evidence store | Access tests, logs, and report export paths |
 
-Trong thiết kế, xác định yêu cầu bảo mật và các ranh giới mà SAST có thể hỗ trợ kiểm tra. Khi hiện thực, chọn rule, mô hình và phạm vi phù hợp với kiến trúc. Trước phát hành, kiểm tra độ đầy đủ, xử lý finding và ràng buộc kết quả với đúng candidate. Sau đó duy trì rule, xem xét ngoại lệ và học từ các lỗi mà phân tích tĩnh chưa phát hiện.
+During design, identify security requirements and boundaries that SAST can help check. During implementation, select rules, models, and scope matching the architecture. Before release, verify completeness, handle findings, and bind results to the exact candidate. Afterward, maintain rules, review exceptions, and learn from defects static analysis missed.
 
-Review thủ công, kiểm thử động, phân tích dependency và kiểm tra bí mật bổ sung các góc nhìn khác nhau. Đặc tả cần phân công rõ mỗi loại bằng chứng phục vụ yêu cầu nào.
+Manual review, dynamic testing, dependency analysis, and secret checks contribute distinct perspectives. Specifications must explicitly assign which evidence satisfies which requirement.
 
-Một yêu cầu static analysis đủ rõ giúp người triển khai biết phải phân tích gì, người kiểm thử biết khi nào kết quả chưa đủ và người chịu trách nhiệm rủi ro biết vì sao một candidate được phép phát hành. Giá trị bảo mật đến từ chuỗi rủi ro, quy tắc, độ bao phủ, quyết định và bằng chứng có thể kiểm chứng.
+Clear static analysis requirements tell implementers what to analyze, testers when results are insufficient, and risk owners why a candidate is permitted to release. Security value comes from the chain of risk, rules, coverage, decisions, and verifiable evidence.

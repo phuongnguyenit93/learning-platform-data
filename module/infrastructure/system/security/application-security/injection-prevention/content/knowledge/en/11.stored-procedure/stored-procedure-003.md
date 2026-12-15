@@ -1,202 +1,202 @@
-# Procedure privilege: thiết kế quyền thực thi stored procedure an toàn
+# Procedure privilege: designing secure stored procedure execution privileges
 
-> **Chương:** Stored procedure  
-> **Bài học:** Procedure privilege  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Module bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection; đồng thời nhấn mạnh tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này tập trung vào **đặc quyền của stored procedure/routine**, đặc biệt khi procedure là ranh giới giữa code ứng dụng và dữ liệu nhạy cảm.
+> **Chapter:** Stored procedure  
+> **Lesson:** Procedure privilege  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — studies injection when untrusted data is interpreted as commands, queries, or executable syntax. The module covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, while emphasizing parameterization, output encoding, testing, and context-specific defense. This lesson focuses on **stored procedure/routine privileges**, especially when procedures serve as the boundary between application code and sensitive data.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **quyền gọi procedure** với **quyền thao tác bảng/tài nguyên** mà procedure sử dụng.
-2. Giải thích **definer-rights** và **invoker-rights** cùng tác động của chúng tới phạm vi thực thi khi xảy ra injection hoặc lỗi phân quyền.
-3. Thiết kế quyền `EXECUTE`, chủ sở hữu routine, quyền schema/bảng và tài khoản ứng dụng theo **least privilege**.
-4. Nhận diện nguy cơ **privilege escalation** khi procedure có quyền cao xử lý dynamic SQL hoặc chọn sai đối tượng.
-5. Đọc và so sánh ví dụ của PostgreSQL, MySQL, SQL Server và Oracle mà không đánh đồng cơ chế đặc quyền giữa các DBMS.
-6. Xây dựng kiểm thử cho các role được phép/không được phép, quyền truy cập dữ liệu, dynamic SQL và hành vi của procedure trong môi trường triển khai.
+1. Distinguish **routine invocation privileges** from **table/resource manipulation privileges** used by the procedure.
+2. Explain **definer-rights** and **invoker-rights** and their impact on execution scope when injection or authorization flaws occur.
+3. Design `EXECUTE` grants, routine ownership, schema/table permissions, and application accounts following **least privilege**.
+4. Identify **privilege escalation** risks when high-privilege procedures process dynamic SQL or select the wrong objects.
+5. Read and compare examples across PostgreSQL, MySQL, SQL Server, and Oracle without conflating privilege mechanisms across DBMSs.
+6. Build tests for allowed/denied roles, data access permissions, dynamic SQL, and procedure behavior in deployment environments.
 
-## 1. Procedure privilege là gì?
+## 1. What is procedure privilege?
 
-**Stored procedure** là routine lưu trong hệ quản trị cơ sở dữ liệu (DBMS), được gọi để thực hiện một tập thao tác đã định. Một DBMS còn có thể hỗ trợ **function** có giá trị trả về, các loại routine khác, hoặc thủ tục với các đặc điểm transaction riêng. Các quy tắc phân quyền cụ thể phụ thuộc sản phẩm và phiên bản.
+A **stored procedure** is a routine stored inside a database management system (DBMS) and invoked to perform a defined set of operations. A DBMS may also support **functions** with return values, other routine types, or procedures with distinct transaction characteristics. Specific authorization rules depend on the product and version.
 
-**Procedure privilege** là tập quyền và ngữ cảnh bảo mật quyết định:
+**Procedure privilege** is the set of permissions and security context that determines:
 
-- Ai có quyền **gọi** procedure?
-- Khi procedure chạy, các câu SQL bên trong được kiểm tra bằng **quyền của ai**?
-- Procedure được phép đọc, sửa hoặc xóa những bảng, cột, schema và đối tượng nào?
-- Khi procedure dùng **dynamic SQL**, hệ thống có giữ được ranh giới dữ liệu/cú pháp và quyền đã dự kiến không?
-- Có thể lợi dụng procedure để thực hiện hành động mà caller không có quyền trực tiếp hay không?
+- Who is permitted to **call** the procedure?
+- When the procedure runs, **whose privileges** are used to check the internal SQL statements?
+- Which tables, columns, schemas, and objects is the procedure allowed to read, modify, or delete?
+- When the procedure uses **dynamic SQL**, does the system preserve the intended data/syntax boundary and privileges?
+- Can the procedure be abused to perform actions the caller does not have direct permission to perform?
 
-Ví dụ, một account ứng dụng không có quyền `UPDATE` trực tiếp trên bảng `orders` nhưng được cấp quyền `EXECUTE` lên routine `submit_order(...)`. Routine có thể thực hiện một thay đổi cụ thể mà ứng dụng cần, trong phạm vi chính sách do người quản trị xác định.
+For example, an application account has no direct `UPDATE` permission on the `orders` table, yet is granted `EXECUTE` on the `submit_order(...)` routine. The routine can perform a specific modification needed by the application, within the policy scope defined by the administrator.
 
-Đây có thể là một cơ chế **đóng gói quyền** rất hữu ích. Nhưng nếu routine cho phép caller đưa vào tên bảng, câu SQL tùy ý hoặc ID của người dùng khác rồi thực thi với quyền cao, nó có thể trở thành **đường leo thang đặc quyền**, thậm chí khi client không truy cập bảng trực tiếp được.
+This can be a very useful **privilege encapsulation** mechanism. However, if the routine lets the caller supply a table name, arbitrary SQL, or another user's ID and then executes it with elevated privileges, it can become a **privilege escalation path**, even when the client cannot access the table directly.
 
-## 2. Hai lớp quyền phải tách biệt
+## 2. Two privilege layers that must be separated
 
-Giả sử có procedure `app.approve_request(request_id)`:
+Suppose there is a procedure `app.approve_request(request_id)`:
 
 ```text
 Caller: app_runtime
         |
-        | Có quyền EXECUTE?
+        | Has EXECUTE privilege?
         v
 Stored procedure: app.approve_request
         |
-        | Thực thi theo quyền caller hay owner?
+        | Executes as caller or owner?
         v
 UPDATE private.requests
         |
-        | Quyền sửa bảng/row và chính sách tenant?
+        | Table/row privileges and tenant policy?
         v
-Dữ liệu được cập nhật
+Data updated
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
+| Control layer | Question | Example |
 |---|---|---|
-| **Quyền gọi routine** | Caller có được phép gọi routine này? | `GRANT EXECUTE ON ...` |
-| **Ngữ cảnh thực thi** | SQL bên trong chạy theo quyền caller hay principal khác? | `SECURITY INVOKER` / `SECURITY DEFINER` |
-| **Quyền trên đối tượng** | Ngữ cảnh hiện hành có `SELECT/INSERT/UPDATE/DELETE` trên bảng? | GRANT hạn chế theo đối tượng |
-| **Quyền nghiệp vụ** | Caller có được chấp thuận **đối tượng cụ thể** này? | Không duyệt đơn hàng của tenant khác |
-| **Ranh giới cú pháp SQL** | Input có được bind hay trở thành dynamic SQL? | `EXECUTE ... USING` / `sp_executesql` |
-| **Quyền bên ngoài DB** | Routine có khả năng gọi network, file, extension, job? | Chỉ cấp khi thật sự cần |
+| **Routine invocation privilege** | Is the caller allowed to invoke this routine? | `GRANT EXECUTE ON ...` |
+| **Execution context** | Does internal SQL run under the caller or another principal? | `SECURITY INVOKER` / `SECURITY DEFINER` |
+| **Object privileges** | Does the active context have `SELECT/INSERT/UPDATE/DELETE` on the table? | Object-scoped GRANTs |
+| **Business authorization** | Is the caller allowed to approve **this specific object**? | Do not approve another tenant's order |
+| **SQL syntax boundary** | Is input bound or turned into dynamic SQL? | `EXECUTE ... USING` / `sp_executesql` |
+| **External DB privileges** | Can the routine invoke network, filesystem, extensions, or jobs? | Grant only when truly needed |
 
-Một role có quyền `EXECUTE` không mặc nhiên được cấp quyền trực tiếp trên mọi bảng procedure chạm tới. Ngược lại, quyền `EXECUTE` có thể đủ để **gián tiếp kích hoạt** một hành động trên những bảng mà caller không được quyền truy cập trực tiếp, nếu routine chạy với quyền cao hơn.
+A role with `EXECUTE` is not automatically granted direct privileges on every table the procedure touches. Conversely, `EXECUTE` may be sufficient to **indirectly trigger** actions on tables the caller cannot access directly, if the routine executes with higher privileges.
 
-**Nguyên tắc trọng tâm:** đánh giá **quyền hiệu lực khi chạy** (*effective privileges*), không chỉ tên tài khoản đăng nhập hoặc một câu lệnh GRANT duy nhất.
+**Core principle:** evaluate **effective privileges at runtime**, not merely a login account name or a single `GRANT` statement.
 
-## 3. Definer-rights và invoker-rights
+## 3. Definer-rights and invoker-rights
 
-### 3.1. Invoker-rights: chạy trong ngữ cảnh người gọi
+### 3.1. Invoker-rights: running in the caller's context
 
-Với cơ chế *invoker-rights*, các quyền truy cập đối tượng do câu lệnh bên trong routine thực hiện thường được đánh giá theo **người gọi**, có tính tới quy tắc roles, ownership và cơ chế riêng của DBMS.
-
-```text
-Role A gọi routine
-        |
-        v
-Ràng buộc quyền của A
-        |
-        v
-Chỉ truy cập được tài nguyên A được phép
-```
-
-Ưu điểm là hạn chế việc procedure vô tình cho caller một đặc quyền mạnh hơn. Hạn chế: caller có thể phải được cấp quyền trên những bảng/đối tượng mà routine sử dụng; điều này không phù hợp với mọi mô hình đóng gói quyền.
-
-### 3.2. Definer-rights: chạy theo quyền chủ sở hữu/principal định nghĩa
-
-Với *definer-rights*, một phần hoặc toàn bộ phép kiểm tra quyền bên trong routine được thực hiện bằng **quyền của principal định nghĩa/được chỉ định**, tùy DBMS.
+Under *invoker-rights*, object access checks for statements inside the routine are typically evaluated against the **caller**, factoring in DBMS-specific rules for roles, ownership, and mechanisms.
 
 ```text
-Role A chỉ có quyền gọi procedure
+Role A calls routine
         |
         v
-Procedure chạy theo quyền của owner
+Privilege constraints of A
         |
         v
-Có thể truy cập tài nguyên A không thể truy cập trực tiếp
+Can access only resources A is allowed to access
 ```
 
-Mẫu này hữu ích khi muốn **cấp một thao tác hẹp** mà không cấp quyền bảng rộng. Tuy nhiên, chủ sở hữu procedure có quyền quá cao có thể khiến một lỗi kiểm tra tham số, dynamic SQL hoặc object authorization gây tác động lớn hơn nhiều.
+The advantage is limiting accidental elevation of a caller's privileges via the procedure. The limitation is that callers may need grants on the tables/objects used by the routine, which does not fit every privilege-encapsulation model.
 
-### 3.3. So sánh thực hành
+### 3.2. Definer-rights: running under the owner/defining principal's privileges
 
-| Tiêu chí | Invoker-rights | Definer-rights |
+Under *definer-rights*, some or all privilege checks inside the routine are performed using the **privileges of the defining or designated principal**, depending on the DBMS.
+
+```text
+Role A only has permission to call the procedure
+        |
+        v
+Procedure runs with owner's privileges
+        |
+        v
+Can access resources A cannot access directly
+```
+
+This pattern is useful when you want to **grant a narrow operation** without granting broad table privileges. However, a procedure owner with overly broad privileges can make a parameter-validation, dynamic-SQL, or object-authorization flaw have a much larger impact.
+
+### 3.3. Practical comparison
+
+| Criterion | Invoker-rights | Definer-rights |
 |---|---|---|
-| Nguồn quyền chủ đạo | Người gọi, theo quy tắc DBMS | Principal sở hữu/định nghĩa routine |
-| Caller cần quyền bảng trực tiếp? | Thường có, trừ các cơ chế cấp quyền khác | Có thể không cần |
-| Phù hợp | Truy vấn dựa trên quyền của chính caller | Đóng gói một thao tác đặc biệt đã giới hạn |
-| Rủi ro đáng chú ý | Cấp quyền bảng rộng cho app role để procedure chạy được | Mở rộng quyền ngoài ý muốn qua procedure |
-| Khi cần kiểm tra kỹ | Quyền role, tenant, query được gọi | Chủ sở hữu, schema resolution, dynamic SQL, tất cả input |
-| Bảo vệ injection có tự động? | **Không** | **Không** |
+| Primary privilege source | Caller, per DBMS rules | Principal owning/defining the routine |
+| Caller needs direct table privileges? | Usually yes, barring other grant mechanisms | May not be required |
+| Best suited for | Queries based on the caller's own privileges | Encapsulating a restricted special operation |
+| Notable risk | Granting broad table rights to app role so the procedure can run | Unintended privilege expansion through the procedure |
+| What to inspect closely | Role permissions, tenant, called queries | Owner, schema resolution, dynamic SQL, all inputs |
+| Automatic injection protection? | **No** | **No** |
 
-Chính sách mặc định **khác nhau giữa các DBMS**. Đừng sao chép một giả định “procedure luôn chạy bằng quyền owner” hoặc “luôn chạy bằng quyền caller” sang hệ khác.
+Default policies **differ across DBMSs**. Never copy an assumption that "procedures always run as owner" or "always run as caller" from one system to another.
 
-## 4. Procedure privilege liên quan gì đến injection?
+## 4. How does procedure privilege relate to injection?
 
-Injection xảy ra khi dữ liệu không tin cậy bị diễn giải như **cú pháp/chỉ thị**. Quyền procedure quyết định **mức ảnh hưởng** khi điều đó xảy ra.
+Injection occurs when untrusted data is interpreted as **syntax/instructions**. Procedure privilege determines the **blast radius** when that happens.
 
 ```text
-API input / import / queue / DB đã lưu
+API input / import / queue / stored DB data
                      |
                      v
-           Parameter của procedure
+            Procedure parameters
                      |
                      v
-            Validation / Authorization
+          Validation / Authorization
                      |
             +--------+---------+
             |                  |
             v                  v
-     Static SQL + bind     Dynamic SQL từ chuỗi
+     Static SQL + bind     Dynamic SQL from string
             |                  |
             v                  v
-      Dữ liệu tách biệt     Có thể đổi cấu trúc câu SQL
+       Data separated      Can alter SQL structure
             |                  |
             +--------+---------+
                      |
                      v
-          Effective privilege của routine
+       Effective privilege of the routine
                      |
                      v
-      Dữ liệu / đối tượng / hành động bị tác động
+       Affected data / objects / actions
 ```
 
-Nếu procedure chạy với quyền rộng và tự nối `p_filter`, `p_table`, `p_sort` vào SQL, đầu vào có thể trở thành một đoạn truy vấn có **quyền của procedure owner**, không chỉ quyền mà caller có trực tiếp.
+If a procedure runs with broad privileges and concatenates `p_filter`, `p_table`, or `p_sort` into SQL, the input can become a query fragment running with the **procedure owner's privileges**, not just the caller's direct privileges.
 
-Ngược lại, một procedure dùng hoàn toàn static SQL và bind parameter vẫn có thể mắc lỗi **ủy quyền nghiệp vụ**: caller được chạy `approve_invoice(id)` nhưng có thể truyền ID hóa đơn của một tenant khác. Đây là lỗi kiểm soát truy cập (IDOR/BOLA), không nhất thiết là injection.
+Conversely, a procedure using exclusively static SQL and bound parameters can still suffer from a **business authorization bug**: a caller allowed to invoke `approve_invoice(id)` may pass an invoice ID belonging to another tenant. That is an access-control flaw (IDOR/BOLA), not necessarily injection.
 
-Hai yếu tố cần xử lý song song:
+Two aspects must be addressed in parallel:
 
-1. **Dữ liệu không được tự thay đổi cấu trúc truy vấn** — parameterization, allowlist, API có cấu trúc.
-2. **Caller không được lợi dụng quyền procedure vượt phạm vi hành động được phép** — EXECUTE tối thiểu, owner ít quyền, kiểm tra đối tượng/tenant.
+1. **Data must not alter query structure** — parameterization, allowlists, structured APIs.
+2. **Callers must not abuse procedure privileges beyond permitted actions** — minimal `EXECUTE`, low-privilege owner, object/tenant checks.
 
-## 5. Bảng quyền mẫu cho một hệ thống
+## 5. Sample privilege matrix for a system
 
-Giả sử ứng dụng có ba role:
+Suppose an application has three roles:
 
-- `report_reader`: chỉ xem thông tin báo cáo đã xuất bản.
-- `job_runner`: chạy thao tác xử lý công việc nền được phê duyệt.
-- `routine_owner`: sở hữu các routine giới hạn quyền và bảng liên quan; không phải superuser.
+- `report_reader`: views published report data only.
+- `job_runner`: executes approved background job processing operations.
+- `routine_owner`: owns privilege-bounded routines and related tables; not a superuser.
 
-Một policy ví dụ:
+An example policy:
 
-| Role | Đọc bảng nội bộ trực tiếp | Gọi `get_public_price` | Gọi `set_job_priority` | Thay định nghĩa routine |
+| Role | Direct read on internal tables | Call `get_public_price` | Call `set_job_priority` | Alter routine definition |
 |---|---|---|---|---|
-| `report_reader` | Không | Có | Không | Không |
-| `job_runner` | Theo nhu cầu tối thiểu | Theo chức năng | Có | Không |
-| `routine_owner` | Chỉ bảng cần thiết | Có thể | Có thể | Có trên routine được sở hữu |
-| Role quản trị triển khai | Trong cửa sổ quản trị | Theo policy | Theo policy | Có qua pipeline kiểm soát |
+| `report_reader` | No | Yes | No | No |
+| `job_runner` | Minimal as needed | As required by function | Yes | No |
+| `routine_owner` | Only required tables | Maybe | Maybe | Yes on owned routines |
+| Deployment admin role | Within maintenance window | Per policy | Per policy | Yes via controlled pipeline |
 
-Đây là **mô hình minh họa**, không phải cú pháp GRANT áp dụng nguyên vẹn cho mọi DBMS.
+This is an **illustrative model**, not verbatim `GRANT` syntax applicable across all DBMSs.
 
-Các quyết định quan trọng:
+Key decisions:
 
-- Quyền `EXECUTE` nên được cấp cho **role chức năng**, không tự cấp cho mọi account hoặc `PUBLIC`.
-- Chủ sở hữu routine không nên là **superuser/DBA** nếu routine chỉ cần một vài quyền bảng.
-- Application runtime không được có quyền **thay đổi định nghĩa routine**, chỉnh owner hoặc tạo object trong schema mà routine tin cậy.
-- Cần kiểm soát khả năng **caller tác động trực tiếp/gián tiếp** tới các bảng routine sử dụng, nhất là khi dữ liệu nằm trong nhiều tenant.
-- Các routine có side effect lớn, ví dụ xóa dữ liệu hoặc tạo thanh toán, cần chính sách riêng dù cùng được gọi từ một service.
+- `EXECUTE` should be granted to **functional roles**, not automatically to every account or `PUBLIC`.
+- The routine owner should not be a **superuser/DBA** if the routine only needs access to a few tables.
+- Application runtime must not have privileges to **alter routine definitions**, change owners, or create objects in schemas trusted by the routine.
+- Control the ability of **callers to directly/indirectly affect** tables used by the routine, especially in multi-tenant data.
+- Routines with major side effects, such as deleting data or issuing payments, need distinct policies even when called by the same service.
 
-## 6. PostgreSQL: SECURITY INVOKER, SECURITY DEFINER và EXECUTE
+## 6. PostgreSQL: SECURITY INVOKER, SECURITY DEFINER, and EXECUTE
 
-PostgreSQL hỗ trợ `SECURITY INVOKER` và `SECURITY DEFINER` trên function/procedure ở những phiên bản hỗ trợ cú pháp tương ứng.
+PostgreSQL supports `SECURITY INVOKER` and `SECURITY DEFINER` on functions/procedures in versions supporting the respective syntax.
 
-- `SECURITY INVOKER`: mặc định; kiểm tra quyền trong ngữ cảnh người gọi.
-- `SECURITY DEFINER`: routine thực thi với quyền của chủ sở hữu theo quy tắc PostgreSQL.
-- Quyền `EXECUTE` trên function/procedure cho phép caller gọi routine đó.
-- Tên hàm có thể **overload theo kiểu tham số**; câu GRANT/REVOKE cần chỉ đúng signature.
-- PostgreSQL còn có `USAGE` trên schema; việc thấy routine trong schema và việc có quyền gọi routine là hai lớp khác nhau.
+- `SECURITY INVOKER`: default; checks privileges in the caller's context.
+- `SECURITY DEFINER`: routine executes with the owner's privileges per PostgreSQL rules.
+- `EXECUTE` privilege on a function/procedure allows the caller to invoke it.
+- Function names can be **overloaded by parameter types**; `GRANT`/`REVOKE` statements must specify the exact signature.
+- PostgreSQL also has `USAGE` on schemas; seeing a routine in a schema and having permission to invoke it are two separate layers.
 
-**Lưu ý quan trọng:** trong PostgreSQL, quyền `EXECUTE` cho function/procedure mới có thể được cấp mặc định cho `PUBLIC` theo default privileges. Với routine nhạy cảm, cần thu hồi quyền này **trong cùng transaction với lúc tạo** trước khi routine trở nên khả dụng cho session khác; đồng thời kiểm tra chính sách default privileges của môi trường.
+**Important note:** in PostgreSQL, `EXECUTE` on a newly created function/procedure may be granted to `PUBLIC` by default via default privileges. For sensitive routines, revoke this privilege **within the same transaction as creation** before the routine becomes visible to other sessions; also audit the environment's default privileges policy.
 
-### 6.1. Static SQL với SECURITY DEFINER: ví dụ có phạm vi hẹp
+### 6.1. Static SQL with SECURITY DEFINER: a narrowly scoped example
 
-Giả sử `app_private.catalog_price` là bảng nội bộ chứa giá và trạng thái xuất bản. Chỉ cho application đọc **giá đang được công bố**, không cho role ứng dụng đọc trực tiếp bảng.
+Suppose `app_private.catalog_price` is an internal table storing prices and publication status. Allow the application to read **only published prices**, without granting the application role direct table read access.
 
 ```sql
--- Thực thi trong migration đáng tin, với owner/role phù hợp.
+-- Execute in a trusted migration with appropriate owner/roles.
 BEGIN;
 
 CREATE FUNCTION app_private.get_public_price(p_sku text)
@@ -222,20 +222,20 @@ TO report_reader;
 COMMIT;
 ```
 
-Điều kiện vận hành cần có:
+Required operational conditions:
 
-1. **Owner thật của function** phải có quyền `SELECT` trên bảng tương ứng; owner chỉ cần đúng quyền đó, không nên là superuser.
-2. `report_reader` không được cấp quyền `SELECT` trực tiếp trên bảng nội bộ nếu thiết kế là chỉ đọc qua function.
-3. Schema `app_private` và mọi schema được dùng để phân giải tên trong function phải là **schema tin cậy**, không cho role bên ngoài tạo object tại đó.
-4. Logic `is_published = true` là một ràng buộc nghiệp vụ cụ thể; nếu giá khác nhau theo tenant/customer, phải có cơ chế kiểm tra quyền tương ứng.
-5. Khai báo `search_path` hạn chế khả năng tên object bị thay đổi ý nghĩa bởi schema do caller kiểm soát. Đặt `pg_temp` cuối giúp tránh một số dạng che khuất tên relation/type qua bảng tạm.
-6. Cần test trên PostgreSQL version, owner, GRANT/REVOKE và schema thực tế. Đây là ví dụ **function** để minh họa cùng nguyên lý privilege áp dụng cho routine; không phải quy định rằng mọi business operation phải viết thành function.
+1. **The actual function owner** must have `SELECT` on the target table; the owner needs only that privilege and should not be a superuser.
+2. `report_reader` must not be granted direct `SELECT` on the internal table if the design intends reading only through the function.
+3. Schema `app_private` and every schema used for name resolution inside the function must be **trusted schemas** where external roles cannot create objects.
+4. `is_published = true` is a specific business constraint; if prices vary by tenant/customer, corresponding authorization checks must be present.
+5. Declaring `search_path` restricts the possibility of object names changing meaning via caller-controlled schemas. Placing `pg_temp` last helps avoid certain forms of relation/type shadowing via temporary tables.
+6. Test against the actual PostgreSQL version, owner, `GRANT`/`REVOKE`, and schemas. This **function** example illustrates the same privilege principles applicable to routines; it does not prescribe writing every business operation as a function.
 
-Cần tạo sẵn schema, bảng và roles trước khi chạy đoạn này; không tự suy ra tên môi trường thật từ ví dụ.
+Schemas, tables, and roles must exist before running this snippet; do not infer real environment names from the example.
 
-### 6.2. Procedure có side effect giới hạn
+### 6.2. Procedure with bounded side effects
 
-Ví dụ một role công việc nền được quyền chỉnh độ ưu tiên các công việc đang xếp hàng:
+Example where a background worker role is authorized to adjust priority of queued jobs:
 
 ```sql
 BEGIN;
@@ -272,46 +272,46 @@ TO job_runner;
 COMMIT;
 ```
 
-Ở ví dụ này, `job_runner` là role nội bộ **được chính sách cho phép đổi ưu tiên của các job đang queued**. Nếu chức năng chạy cho nhiều tenant hoặc caller khác nhau, bắt buộc phải thêm kiểm tra **job ownership/tenant/role**; riêng điều kiện `state = 'queued'` không đủ cho phân quyền đa tenant.
+In this example, `job_runner` is an internal role **authorized by policy to change priorities of queued jobs**. If the feature serves multiple tenants or distinct callers, **job ownership/tenant/role** checks are mandatory; `state = 'queued'` alone is insufficient for multi-tenant authorization.
 
-Trong PL/pgSQL, các biến `p_job_id`, `p_priority` được tham chiếu trong **static SQL** như giá trị, không được nối vào query text. Nếu đổi đoạn `UPDATE` sang dynamic SQL, phải xem lại cơ chế bind và quyền.
+In PL/pgSQL, `p_job_id` and `p_priority` are referenced in **static SQL** as values, not concatenated into query text. If the `UPDATE` is changed to dynamic SQL, binding and privileges must be re-evaluated.
 
-**Đặc điểm PostgreSQL:** procedure `SECURITY DEFINER` và procedure có attached `SET` clause bị hạn chế thực hiện transaction control như `COMMIT`/`ROLLBACK` bên trong. Đây là chi tiết quan trọng khi triển khai workflow cần transaction riêng; không thêm transaction control vào ví dụ mà không xem tài liệu/version và nhu cầu thực tế.
+**PostgreSQL characteristic:** `SECURITY DEFINER` procedures and procedures with an attached `SET` clause are restricted from performing transaction control like `COMMIT`/`ROLLBACK` inside. This is an important detail when implementing workflows that need internal transactions; do not add transaction control to examples without checking documentation/version and actual requirements.
 
-## 7. PostgreSQL: search_path, schema và object shadowing
+## 7. PostgreSQL: search_path, schemas, and object shadowing
 
-Một điểm yếu đặc thù của routine chạy với quyền owner là **tên đối tượng chưa phân giải đầy đủ** (*unqualified names*) trong SQL. PostgreSQL sử dụng `search_path` để tìm function, relation, operator và đối tượng theo quy tắc namespace tương ứng.
+A specific weakness of routines running with owner privileges is **unqualified object names** in SQL. PostgreSQL uses `search_path` to locate functions, relations, operators, and objects according to namespace resolution rules.
 
-Nếu routine `SECURITY DEFINER` tham chiếu một tên mà caller có thể làm nó phân giải sang object do mình tạo, hành vi trong ngữ cảnh quyền cao có thể bị ảnh hưởng.
+If a `SECURITY DEFINER` routine references a name that a caller can cause to resolve to an object the caller created, behavior in the elevated-privilege context can be subverted.
 
-Ví dụ giả định có function định nghĩa bằng quyền cao nhưng gọi một function helper không định rõ schema:
+Hypothetical example of a high-privilege function calling an unqualified helper function:
 
 ```sql
--- Mẫu cần review: "calculate_fee" được phân giải qua search_path.
+-- Pattern to review: "calculate_fee" is resolved via search_path.
 SELECT calculate_fee(p_amount);
 ```
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Đặt `SET search_path` cố định chỉ gồm những schema đáng tin; thường đặt `pg_catalog`, schema sở hữu object tin cậy và `pg_temp` ở cuối cho các tình huống cần xét temp relation.
-- Schema-qualify những object quan trọng, ví dụ `app_private.jobs` hoặc `app_private.calculate_fee(...)`.
-- Không cấp `CREATE` trong schema thuộc trusted search path cho role không tin cậy.
-- Tránh chạy routine dưới owner có quyền quá cao; `search_path` không thay quyền tối thiểu.
-- Xem xét overload, loại dữ liệu, operator và ảnh hưởng từ schema/user-defined objects; không chỉ so sánh tên bảng.
-- Kiểm thử với role caller thực sự, có khả năng tạo object tại những schema được cấp, để phát hiện sai khác giữa môi trường dev và production.
+- Set a fixed `SET search_path` containing only trusted schemas; typically include `pg_catalog`, the schema owning trusted objects, and `pg_temp` last when temporary relations must be accounted for.
+- Schema-qualify critical objects, e.g., `app_private.jobs` or `app_private.calculate_fee(...)`.
+- Never grant `CREATE` in schemas within the trusted search path to untrusted roles.
+- Avoid running routines under an overly privileged owner; `search_path` does not replace least privilege.
+- Review overloads, data types, operators, and effects from schemas/user-defined objects; do not compare only table names.
+- Test with an actual caller role that has object-creation permissions in whatever schemas are granted to it, to catch differences between dev and production.
 
-**Không gán độ tin cậy cho một schema chỉ vì nó tên là `public`.** Quyền `CREATE` và default privileges trên schema phụ thuộc cấu hình/version/migration; phải kiểm tra hệ thống đang triển khai.
+**Do not assume a schema is trusted simply because it is named `public`.** `CREATE` and default privileges on schemas depend on configuration, version, and migrations; inspect the actual deployed system.
 
-## 8. MySQL: DEFINER, SQL SECURITY và EXECUTE
+## 8. MySQL: DEFINER, SQL SECURITY, and EXECUTE
 
-MySQL hỗ trợ đặc tính `SQL SECURITY DEFINER` và `SQL SECURITY INVOKER` cho stored routines. `DEFINER` xác định account định nghĩa để DBMS xét quyền trong chế độ definer; chế độ áp dụng còn phụ thuộc đối tượng và cú pháp.
+MySQL supports `SQL SECURITY DEFINER` and `SQL SECURITY INVOKER` characteristics for stored routines. `DEFINER` specifies the defining account used by the DBMS to evaluate privileges in definer mode; exact applicability also depends on the object and syntax.
 
-Ở MySQL, `SQL SECURITY DEFINER` là chế độ mặc định thường gặp khi routine không khai báo rõ, nên khi review code **không được giả định** procedure chạy theo quyền người gọi chỉ vì caller dùng `CALL`.
+In MySQL, `SQL SECURITY DEFINER` is the common default when a routine omits the clause, so during code review **never assume** a procedure runs with caller privileges just because the caller executes `CALL`.
 
-### 8.1. Ví dụ routine chỉ trả giá đã công bố
+### 8.1. Example routine returning only published prices
 
 ```sql
--- Minh họa MySQL: account DEFINER phải tồn tại và có quyền cần thiết.
+-- MySQL illustration: DEFINER account must exist and hold required privileges.
 CREATE DEFINER = 'routine_owner'@'localhost'
 PROCEDURE app.get_public_price(IN p_sku VARCHAR(64))
 SQL SECURITY DEFINER
@@ -325,38 +325,38 @@ GRANT EXECUTE ON PROCEDURE app.get_public_price
 TO 'app_client'@'localhost';
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `app_client` được phép gọi routine, không cần tự có `SELECT` trực tiếp trên bảng nếu thiết kế privilege đáp ứng quy tắc MySQL tương ứng.
-- `routine_owner` phải là account được quản trị, có **quyền tối thiểu** cho operation; tránh dùng tài khoản DBA có đặc quyền rộng.
-- Routine chỉ có thể đọc giá đang công bố theo filter cố định. Nếu có giá theo tenant hoặc đối tác, logic này **không đủ** và cần ràng buộc đối tượng theo quyền.
-- Các account host pattern, cách deploy `DEFINER`, role activation và quyền dynamic privileges phụ thuộc phiên bản/cấu hình MySQL.
-- Câu lệnh nhiều statement trong công cụ MySQL client có thể cần cách đặt delimiter thích hợp; ví dụ trên dùng **một câu SELECT** làm thân procedure nhằm minh họa quyền mà không tạo khối `BEGIN ... END`.
+- `app_client` is permitted to invoke the routine without needing direct `SELECT` on the table if the privilege design satisfies the corresponding MySQL rules.
+- `routine_owner` must be a managed account with **least privilege** for the operation; avoid using a DBA account with broad privileges.
+- The routine can only read published prices under a fixed filter. If prices vary by tenant or partner, this logic is **insufficient** and requires authorization constraints on the target object.
+- Account host patterns, `DEFINER` deployment practices, role activation, and dynamic privileges depend on the MySQL version and configuration.
+- Multi-statement routines in MySQL client tools may require setting an appropriate `DELIMITER`; the example above uses a **single SELECT** as the procedure body to illustrate privileges without needing a `BEGIN ... END` block.
 
 ### 8.2. Invoker-rights
 
-Khi routine là `SQL SECURITY INVOKER`, quyền truy cập đối tượng bên trong thường xét theo quyền của account gọi. Nếu caller chỉ có `EXECUTE` mà không có quyền `SELECT` trên bảng, routine có thể không thực hiện được thao tác đọc.
+When a routine is `SQL SECURITY INVOKER`, internal object access is generally checked against the calling account's privileges. If the caller only has `EXECUTE` and lacks `SELECT` on the table, the routine may fail to read.
 
-Việc chọn chế độ **không phải tối ưu hóa cú pháp**; nó là quyết định kiến trúc phân quyền:
+Choosing the mode is **not syntax optimization**; it is an authorization architecture decision:
 
-- Invoker khi caller đã có hoặc nên có quyền trên dữ liệu.
-- Definer khi cần cấp **một hoạt động hẹp**, thay vì cấp quyền bảng rộng.
-- Nếu definer có quyền rộng, phải review từng input và mọi dynamic SQL trong routine.
+- Invoker when the caller already has or should have permissions on the data.
+- Definer when you need to grant **a narrow operation** instead of broad table privileges.
+- If the definer holds broad privileges, review every input and every dynamic SQL statement in the routine.
 
-MySQL còn có quyền tạo/sửa/xóa routine, grant options và cơ chế account/role. Không nên cho role runtime có quyền `ALTER ROUTINE`, `CREATE ROUTINE` hoặc thay đổi routine owner nếu điều đó làm vô hiệu ranh giới bảo mật.
+MySQL also has routine create/alter/drop privileges, grant options, and account/role mechanisms. Runtime roles should not be granted `ALTER ROUTINE`, `CREATE ROUTINE`, or the ability to change routine owners if doing so would bypass security boundaries.
 
-## 9. SQL Server: EXECUTE AS, ownership chaining và module signing
+## 9. SQL Server: EXECUTE AS, ownership chaining, and module signing
 
-SQL Server có cơ chế phân quyền riêng, không sử dụng từ khóa `SECURITY DEFINER` của PostgreSQL hay `SQL SECURITY DEFINER` của MySQL.
+SQL Server has its own authorization mechanisms and does not use PostgreSQL's `SECURITY DEFINER` or MySQL's `SQL SECURITY DEFINER` keywords.
 
-Các lựa chọn cần biết:
+Key options to know:
 
-- Procedure có thể thực thi theo `CALLER` (ngữ cảnh người gọi) hoặc theo principal được chỉ định qua `EXECUTE AS`, như `OWNER`, `SELF` hoặc user phù hợp với cú pháp/phiên bản.
-- **Ownership chaining** có thể cho phép một routine đã được cấp quyền thực thi truy cập object có cùng owner mà không cần caller có quyền trực tiếp trên mọi object, tùy chuỗi quyền và cấu hình.
-- **Dynamic SQL** có quy tắc kiểm tra quyền khác static SQL trong ownership chain; đừng coi cùng một quyền là đủ trong cả hai trường hợp.
-- **Module signing bằng certificate** là một lựa chọn cấp thêm quyền có kiểm soát cho module mà không cần chạy toàn bộ procedure dưới một principal đặc quyền rộng; cần triển khai/quản lý chữ ký đúng quy trình.
+- A procedure can execute as `CALLER` (the caller's context) or as a principal specified via `EXECUTE AS`, such as `OWNER`, `SELF`, or a specific user depending on syntax/version.
+- **Ownership chaining** can allow a routine with `EXECUTE` permission to access objects sharing the same owner without requiring direct caller privileges on every object, depending on the ownership chain and configuration.
+- **Dynamic SQL** follows different permission-checking rules from static SQL in an ownership chain; do not assume the same privileges suffice in both cases.
+- **Certificate-based module signing** is an option to grant controlled additional permissions to a specific module without running the entire procedure under a broadly privileged principal; signing must follow proper lifecycle and key-management processes.
 
-### Ví dụ static procedure và quyền gọi
+### Static procedure and invocation privilege example
 
 ```sql
 CREATE OR ALTER PROCEDURE dbo.GetPublishedPrice
@@ -373,27 +373,27 @@ BEGIN
 END;
 ```
 
-Sau khi tạo, DBA/migration có thể cấp quyền `EXECUTE` cho role:
+After creation, a DBA/migration can grant `EXECUTE` to a role:
 
 ```sql
 GRANT EXECUTE ON OBJECT::dbo.GetPublishedPrice
 TO AppReadRole;
 ```
 
-**Cảnh báo khi đọc ví dụ:** việc `AppReadRole` có thể gọi thành công không chỉ phụ thuộc `EXECUTE`, mà còn phụ thuộc quyền bảng, ownership chaining và cấu hình ownership. Chỉ định `CALLER` không tự chứng minh rằng mọi quyền trực tiếp đều bắt buộc; SQL Server có cơ chế ownership chain có thể cho phép thao tác qua procedure.
+**Warning when reading the example:** whether `AppReadRole` succeeds depends not only on `EXECUTE`, but also on table privileges, ownership chaining, and ownership configuration. Specifying `CALLER` does not by itself prove direct permissions are always required; SQL Server's ownership chaining may allow operations through the procedure.
 
-Với routine đặc quyền cao, cân nhắc so sánh `EXECUTE AS` với **certificate signing** để tránh cấp rộng và để quyền bổ sung được gắn với một module cụ thể. Không chọn `EXECUTE AS OWNER` chỉ vì nó “chạy được”, khi owner có nhiều quyền không cần thiết.
+For high-privilege routines, compare `EXECUTE AS` against **certificate signing** to avoid broad grants and bind extra privileges to a specific module. Never pick `EXECUTE AS OWNER` just because "it makes things work" when the owner holds unnecessary privileges.
 
-## 10. Oracle: AUTHID DEFINER và AUTHID CURRENT_USER
+## 10. Oracle: AUTHID DEFINER and AUTHID CURRENT_USER
 
-Trong Oracle, stored PL/SQL program units có cơ chế **definer's rights** và **invoker's rights** thông qua `AUTHID`:
+In Oracle, stored PL/SQL program units support **definer's rights** and **invoker's rights** through `AUTHID`:
 
-- `AUTHID DEFINER`: chạy theo quyền của owner theo quy tắc Oracle; là chế độ mặc định thường gặp.
-- `AUTHID CURRENT_USER`: invoker's rights; kiểm tra quyền theo caller/ngữ cảnh hiện hành, bao gồm những quy tắc riêng về roles và object resolution.
-- Quyền `EXECUTE` cho phép caller chạy routine theo cơ chế tương ứng.
-- Các yêu cầu **direct grants** và việc roles có hiệu lực trong compile/runtime của PL/SQL có quy tắc chi tiết, khác với PostgreSQL/MySQL/SQL Server.
+- `AUTHID DEFINER`: executes with the owner's privileges per Oracle rules; the common default.
+- `AUTHID CURRENT_USER`: invoker's rights; checks privileges against the caller/current context, including specific rules for roles and object resolution.
+- `EXECUTE` allows the caller to run the routine under the respective mechanism.
+- Requirements for **direct grants** and how roles take effect during PL/SQL compile/runtime follow detailed rules that differ from PostgreSQL, MySQL, and SQL Server.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```sql
 CREATE OR REPLACE PROCEDURE get_public_price (
@@ -402,20 +402,20 @@ CREATE OR REPLACE PROCEDURE get_public_price (
 AUTHID DEFINER
 AS
 BEGIN
-    -- Truy vấn tĩnh có điều kiện nghiệp vụ,
-    -- không ghép input thành SQL động.
+    -- Static query with business predicates,
+    -- never concatenating input into dynamic SQL.
     NULL;
 END;
 /
 ```
 
-Đây là ví dụ **khung** nhấn mạnh `AUTHID`, không phải implementation thực hiện truy vấn. Với Oracle, dynamic SQL thông qua `EXECUTE IMMEDIATE` hoặc DBMS_SQL phải được kiểm soát bằng **bind variables cho giá trị**, identifier được allowlist và kiểm tra quyền. Thực thi trong schema đặc quyền có thể làm khuếch đại tác động của một mảnh SQL động không tin cậy.
+This is a **skeleton** example highlighting `AUTHID`, not a query implementation. In Oracle, dynamic SQL via `EXECUTE IMMEDIATE` or `DBMS_SQL` must be controlled using **bind variables for values**, allowlisted identifiers, and authorization checks. Executing inside a privileged schema can amplify the impact of an untrusted dynamic SQL fragment.
 
-**Không dùng một ma trận “mọi DBMS giống nhau”** để suy về quyền của Oracle. Cần test với owner, grants trực tiếp, invoker và phiên bản Oracle đang vận hành.
+**Do not use a "all DBMSs work the same" matrix** to extrapolate Oracle privileges. Test against the actual owner, direct grants, invoker, and Oracle version in operation.
 
-## 11. Dynamic SQL bên trong procedure: điểm dễ vượt quyền
+## 11. Dynamic SQL inside procedures: an easy point of privilege bypass
 
-Stored procedure có thể hoàn toàn dùng **static SQL**:
+A stored procedure can use purely **static SQL**:
 
 ```sql
 UPDATE app_private.jobs
@@ -423,23 +423,23 @@ SET priority = p_priority
 WHERE id = p_job_id;
 ```
 
-Đối với PL/pgSQL, đây là câu SQL với biến thủ tục là **giá trị**, không phải chuỗi do caller lắp ráp thành cú pháp.
+In PL/pgSQL, this is a SQL statement where procedure variables act as **values**, not strings assembled by the caller into syntax.
 
-Trái lại, ví dụ rủi ro:
+In contrast, a risky example:
 
 ```sql
--- Ví dụ PL/pgSQL có nguy cơ: p_order_column do caller kiểm soát.
+-- Risky PL/pgSQL example: p_order_column is controlled by the caller.
 EXECUTE 'SELECT id FROM app_private.jobs ORDER BY ' || p_order_column;
 ```
 
-Nếu procedure có quyền cao, tên cột hoặc mảnh SQL do caller gửi có thể được diễn giải với **quyền hiệu lực của routine**. Một input được kiểm tra bằng regex “chỉ chữ và số” chưa chắc thuộc trường được phép; có thể trỏ tới cột nội bộ hoặc tạo phép xử lý ngoài hợp đồng.
+If the procedure runs with elevated privileges, a column name or SQL fragment sent by the caller can be interpreted with the **routine's effective privileges**. An input validated with an "alphanumeric only" regex may still point to an internal column or trigger unintended operations outside the contract.
 
-### 11.1. Bind giá trị, allowlist cấu trúc
+### 11.1. Bind values, allowlist structure
 
-Ví dụ PL/pgSQL dùng một `sort_key` hữu hạn:
+PL/pgSQL example using a finite `sort_key`:
 
 ```sql
--- Ví dụ là một đoạn trong function/procedure đã được khai báo biến phù hợp.
+-- Snippet inside a function/procedure with appropriately declared variables.
 IF p_sort_key = 'newest' THEN
     v_column := 'created_at';
 ELSIF p_sort_key = 'priority' THEN
@@ -458,323 +458,323 @@ RETURN QUERY EXECUTE format(
 USING p_team_id;
 ```
 
-Đoạn này là **minh họa phần thân của một set-returning function**, không phải một procedure `CALL` nguyên vẹn. `v_column` chỉ có thể là một trong hai identifier hằng. `format('%I', ...)` quote identifier theo grammar PostgreSQL, còn `USING p_team_id` bind dữ liệu vào placeholder `$1` của dynamic SQL PL/pgSQL.
+This snippet **illustrates the body of a set-returning function**, not a standalone `CALL` procedure. `v_column` can only be one of two constant identifiers. `format('%I', ...)` quotes the identifier per PostgreSQL grammar, while `USING p_team_id` binds data into the `$1` placeholder of PL/pgSQL dynamic SQL.
 
-**Lưu ý phân quyền:** `p_team_id` chỉ là một giá trị; nếu caller có thể đặt ID nhóm tùy ý, procedure vẫn có thể trả dữ liệu ngoài quyền. Trong routine quyền cao, cần áp chính sách actor/tenant độc lập. Tránh cho caller trực tiếp điều khiển bảng/schema hay câu query tùy ý.
+**Authorization note:** `p_team_id` is just a value; if the caller can pass an arbitrary team ID, the procedure can still return unauthorized data. In high-privilege routines, enforce actor/tenant policies independently. Avoid letting callers directly control tables, schemas, or arbitrary queries.
 
-### 11.2. %I, %L và %s khác nhau
+### 11.2. Differences among %I, %L, and %s
 
-Với `format` của PostgreSQL:
+For PostgreSQL's `format`:
 
-| Placeholder | Ý nghĩa | Dùng để làm gì? |
+| Placeholder | Meaning | What is it for? |
 |---|---|---|
-| `%I` | Quote một SQL identifier | Tên cột/bảng **đã được phép** khi buộc phải động |
-| `%L` | Quote một SQL literal | Dữ liệu literal khi API bind không phù hợp, cần cân nhắc |
-| `%s` | Chèn chuỗi theo dạng text | Chỉ dành cho fragment SQL đáng tin, **không** cho raw input |
-| `EXECUTE ... USING` | Bind các giá trị dữ liệu | Ưu tiên cho giá trị ở vị trí SQL hỗ trợ |
+| `%I` | Quote a SQL identifier | **Allowed** column/table names when dynamic SQL is unavoidable |
+| `%L` | Quote a SQL literal | Literal data when binding APIs do not fit; use carefully |
+| `%s` | Insert string as plain text | Only for trusted SQL fragments, **never** for raw input |
+| `EXECUTE ... USING` | Bind data values | Preferred for values wherever SQL supports parameters |
 
-Identifier quoting bảo vệ **cú pháp**, không bảo vệ **quyền chọn identifier**. Nếu caller chọn một cột nhạy cảm nhưng tên cột đã được quote hợp lệ, query vẫn có thể trái policy. Do đó phải có allowlist theo nghiệp vụ.
+Identifier quoting protects **syntax**, not **authorization to choose an identifier**. If a caller selects a sensitive column whose name is validly quoted, the query can still violate policy. Therefore, a business allowlist is required.
 
-### 11.3. Mẫu tương đương trên các DBMS
+### 11.3. Equivalents across DBMSs
 
-- **PostgreSQL:** PL/pgSQL `EXECUTE ... USING`, `format('%I',...)` cho identifier đã qua policy.
-- **SQL Server:** `sp_executesql` với tham số cho giá trị; `QUOTENAME` cho identifier sau allowlist khi cần. Không ghép raw `@sql` từ client.
-- **MySQL:** prepared statement từ SQL text động và cơ chế binding phù hợp phiên bản; identifier không phải giá trị bind, cần mapping allowlist. Review thêm quyền definer.
-- **Oracle:** `EXECUTE IMMEDIATE ... USING`, `DBMS_SQL` và API kiểm tra identifier phù hợp; không xem quoting/validation cú pháp là quyền truy cập.
+- **PostgreSQL:** PL/pgSQL `EXECUTE ... USING`, `format('%I', ...)` for policy-approved identifiers.
+- **SQL Server:** `sp_executesql` with parameters for values; `QUOTENAME` for identifiers after allowlisting when needed. Never concatenate raw `@sql` from clients.
+- **MySQL:** prepared statements from dynamic SQL text and version-appropriate binding mechanisms; identifiers are not bindable values and require allowlist mapping. Also review definer privileges.
+- **Oracle:** `EXECUTE IMMEDIATE ... USING`, `DBMS_SQL`, and appropriate identifier-checking APIs; do not treat quoting/syntax validation as access authorization.
 
-Không có **một cú pháp chung** cho mọi DBMS; cùng một thiết kế cần được triển khai và kiểm thử theo driver, grammar và quyền của hệ thống đó.
+There is **no single universal syntax** across all DBMSs; the same design must be implemented and tested according to each system's drivers, grammar, and privilege model.
 
-## 12. EXECUTE privilege không đồng nghĩa với authorization nghiệp vụ
+## 12. EXECUTE privilege does not equal business authorization
 
-Giả sử routine `approve_invoice(p_invoice_id)` dùng static SQL và chạy với quyền definer. Chỉ role `accountant_app` có quyền gọi procedure. Nhưng tài khoản ứng dụng phục vụ **nhiều khách hàng**.
+Suppose routine `approve_invoice(p_invoice_id)` uses static SQL and runs with definer rights. Only role `accountant_app` has permission to call the procedure. However, the application account serves **multiple customers**.
 
-Nếu caller có thể truyền bất kỳ `p_invoice_id` nào, routine có thể duyệt hóa đơn của tenant khác dù không có injection.
+If a caller can pass any `p_invoice_id`, the routine may approve another tenant's invoice even without injection.
 
 ```text
-Ứng dụng nhiều tenant
+Multi-tenant application
    |
-   | Caller được quyền EXECUTE approve_invoice
+   | Caller has EXECUTE on approve_invoice
    v
-Procedure nhận invoice_id
+Procedure receives invoice_id
    |
-   | Thiếu kiểm tra owner/tenant
+   | Missing owner/tenant check
    v
-UPDATE invoice bất kỳ -> sai phân quyền
+UPDATE arbitrary invoice -> broken authorization
 ```
 
-Đây là **lỗi authorization ở mức đối tượng**, thường được mô tả như IDOR/BOLA, và có thể nghiêm trọng như injection trong một số ngữ cảnh.
+This is an **object-level authorization flaw**, often classified as IDOR/BOLA, and can be just as severe as injection in some contexts.
 
-### Thiết kế tốt hơn
+### Better design
 
-1. Xác định **danh tính và quyền thực của người gọi nghiệp vụ**, không chỉ tên DB role dùng chung.
-2. Bảo đảm `invoice_id` thuộc đúng tenant/chủ sở hữu được phép và trạng thái có thể chuyển.
-3. Không tin tham số `p_actor_id` hay `p_tenant_id` nếu caller có quyền tự sửa những giá trị đó. Nếu chỉ có một DB role chung cho toàn bộ user, phải có cách xác thực caller đáng tin ở ứng dụng hoặc cơ chế DB session context được bảo vệ.
-4. Giữ SQL/PL cố định hoặc bind giá trị, kể cả khi điều kiện phân quyền đã tồn tại.
-5. Giới hạn số dòng cập nhật và quan sát side effect, đặc biệt với routine quyền cao.
+1. Determine the **actual business identity and permissions of the caller**, not only a shared DB role name.
+2. Ensure `invoice_id` belongs to the authorized tenant/owner and is in a valid state for transition.
+3. Do not trust `p_actor_id` or `p_tenant_id` parameters if callers can tamper with those values. If a single shared DB role serves all users, there must be trusted caller authentication in the application or a protected DB session context mechanism.
+4. Keep SQL/PL fixed or bind values even when authorization conditions exist.
+5. Limit affected row counts and observe side effects, especially on high-privilege routines.
 
-**Đặc quyền của database account không thay thế quyền của người dùng cuối.** Hai loại danh tính có thể khác nhau hoàn toàn.
+**Database account privileges do not replace end-user authorization.** The two identities can be completely distinct.
 
-## 13. Row-level security, ownership và SECURITY DEFINER
+## 13. Row-level security, ownership, and SECURITY DEFINER
 
-Một số DBMS hỗ trợ cơ chế bảo mật theo dòng (RLS) hoặc tương đương. Việc routine definer có tuân RLS như caller hay không **phụ thuộc DBMS, chủ sở hữu đối tượng và cấu hình**.
+Some DBMSs support row-level security (RLS) or equivalents. Whether a definer routine obeys RLS like the caller **depends on the DBMS, object owner, and configuration**.
 
-Đặc biệt với PostgreSQL:
+Specifically in PostgreSQL:
 
-- Table owner thường có thể **bỏ qua RLS** trừ khi bảng dùng `FORCE ROW LEVEL SECURITY`.
-- Superuser và role có thuộc tính `BYPASSRLS` có thể bỏ qua RLS theo các quy tắc PostgreSQL.
-- `SECURITY DEFINER` sử dụng ngữ cảnh quyền owner của routine; bởi vậy cần xem xét RLS có được áp dụng thực sự đối với role này hay không.
-- Một function definer dùng `SELECT ... WHERE id = p_id` nhưng không gắn tenant có thể trở thành đường đọc bản ghi ngoài tenant nếu owner bypass RLS.
+- A table owner can normally **bypass RLS** unless the table uses `FORCE ROW LEVEL SECURITY`.
+- Superusers and roles with the `BYPASSRLS` attribute can bypass RLS under PostgreSQL rules.
+- `SECURITY DEFINER` runs under the routine owner's privilege context; therefore, you must verify whether RLS is actually enforced for that role.
+- A definer function running `SELECT ... WHERE id = p_id` without a tenant filter can become a cross-tenant read path if the owner bypasses RLS.
 
-Do đó, trước khi cho một routine đọc/sửa dữ liệu đa tenant:
+Therefore, before letting a routine read or modify multi-tenant data:
 
-1. Xác định **ai là owner của routine** và ai là owner của bảng.
-2. Kiểm tra RLS/row policy trên bảng và tác động của quyền owner/BYPASSRLS.
-3. Không dựa vào giả định “đã bật RLS thì mọi procedure đều tự được bảo vệ”.
-4. Xác minh bằng test dưới **role đúng và đường gọi đúng**, không chỉ dùng tài khoản DBA.
-5. Nếu cần áp policy theo user, thiết kế nguồn user identity không thể giả mạo và được ràng buộc tại điểm kiểm tra quyền.
+1. Identify **who owns the routine** and who owns the table.
+2. Inspect RLS/row policies on the table and the effects of owner/`BYPASSRLS` privileges.
+3. Never rely on the assumption that "since RLS is enabled, every procedure is automatically protected."
+4. Verify via tests under the **actual role and call path**, not only using a DBA account.
+5. If applying user-based policies, design an unforgeable source of user identity bound at the authorization check point.
 
-RLS là lớp hỗ trợ mạnh khi thiết kế đúng, nhưng **không miễn trừ việc kiểm tra quyền của routine**.
+RLS is a strong supporting layer when properly configured, but **it does not exempt routines from authorization checks**.
 
-## 14. Quyền tạo, sửa và sở hữu routine
+## 14. Privileges to create, alter, and own routines
 
-Tài khoản chỉ có `EXECUTE` có phạm vi khác hoàn toàn với tài khoản có khả năng `CREATE`, `ALTER`, `DROP` hoặc thay đổi chủ sở hữu routine.
+An account with only `EXECUTE` has a completely different scope from an account capable of `CREATE`, `ALTER`, `DROP`, or changing routine ownership.
 
-Một kế hoạch quyền nên tách:
+A privilege plan should separate:
 
-- **Migration/deployment role:** tạo/đổi routine có kiểm soát, thực hiện GRANT/REVOKE.
-- **Routine owner:** chủ thể tối thiểu sở hữu routine và có đúng quyền bảng/function cần thiết.
-- **Application runtime:** chỉ có `EXECUTE` trên routine cần gọi và quyền schema phù hợp.
-- **Read-only consumer:** chỉ gọi routine đọc dữ liệu đã cho phép.
-- **Auditor/operator:** có quyền quan sát thích hợp, không đồng nghĩa với quyền sửa procedure.
+- **Migration/deployment role:** creates/modifies routines in a controlled way, executes `GRANT`/`REVOKE`.
+- **Routine owner:** least-privilege principal owning the routine and holding only the required table/function privileges.
+- **Application runtime:** holds only `EXECUTE` on required routines and appropriate schema usage privileges.
+- **Read-only consumer:** invokes only authorized data-reading routines.
+- **Auditor/operator:** has appropriate observability rights, which does not mean permission to modify procedures.
 
-Rủi ro cấu hình thường gặp:
+Common configuration risks:
 
-1. Tạo routine bởi tài khoản quản trị cao nhất, vô tình cấp quyền definer rộng.
-2. Để `PUBLIC` hoặc một role dùng chung được `EXECUTE` trên procedure có side effect nhạy cảm.
-3. Cấp `CREATE` trên schema tin cậy cho account có thể gửi input không tin cậy.
-4. Cho application runtime `ALTER ROUTINE` hoặc quyền thay body procedure.
-5. Migration thay owner hoặc default privileges mà không rà soát policy cũ.
-6. Cho routine tự gọi các routine khác mạnh hơn thông qua chain quyền không được review.
-7. Để tài khoản definer bị xóa/đổi khi triển khai sang môi trường khác, làm routine lỗi hoặc chạy không đúng ngữ cảnh kỳ vọng.
+1. Creating routines under a top-level admin account, inadvertently granting broad definer privileges.
+2. Leaving `PUBLIC` or a shared role with `EXECUTE` on procedures that have sensitive side effects.
+3. Granting `CREATE` on a trusted schema to an account that can submit untrusted input.
+4. Giving application runtime `ALTER ROUTINE` or the ability to replace procedure bodies.
+5. Migrations changing owners or default privileges without reviewing existing policies.
+6. Letting routines call more powerful routines through unreviewed privilege chains.
+7. Letting a definer account get deleted or altered during deployment to another environment, breaking the routine or changing its expected context.
 
-**Ownership phải là một phần của review bảo mật**, không chỉ là chi tiết kỹ thuật của migration.
+**Ownership must be part of security review**, not merely a technical detail of migrations.
 
-## 15. Khi nào dùng procedure như một API bảo mật?
+## 15. When should a procedure be used as a security API?
 
-Có ba mô hình phổ biến.
+There are three common models.
 
-### 15.1. Chỉ dùng truy vấn ở application layer
+### 15.1. Queries only at the application layer
 
-Ứng dụng kết nối DB bằng role có các quyền bảng cần thiết, dùng prepared statements/ORM, authorization ở service và có thể RLS. Không cần tạo definer routine chỉ để gọi một câu `SELECT` đơn giản.
+The application connects to the DB using a role with the needed table privileges, using prepared statements/ORMs, service-layer authorization, and optionally RLS. No need to create a definer routine just to wrap a simple `SELECT`.
 
-**Ưu:** hệ thống ít lớp hơn; có thể dễ quan sát và test. **Nhược:** application role cần quyền trực tiếp trên một số đối tượng; phải quản lý kỹ phạm vi.
+**Pros:** fewer layers; can be easier to observe and test. **Cons:** application role needs direct privileges on some objects; scope must be carefully managed.
 
-### 15.2. Procedure invoker cho logic chung
+### 15.2. Invoker procedure for shared logic
 
-Procedure đóng gói một thao tác/phép tính, nhưng vẫn chạy dưới quyền caller. Phù hợp khi các caller đã được cấp quyền dữ liệu tương ứng và không cần trao thêm privilege.
+The procedure encapsulates an operation or computation, while still running under caller privileges. Fits when callers already have the corresponding data permissions and no privilege elevation is needed.
 
-**Ưu:** giới hạn rủi ro leo thang quyền. **Nhược:** cần bảo đảm quyền bảng/role phù hợp với mỗi caller và ngữ cảnh.
+**Pros:** limits privilege-escalation risk. **Cons:** must ensure table/role permissions match each caller and context.
 
-### 15.3. Procedure definer như một capability hẹp
+### 15.3. Definer procedure as a narrow capability
 
-Application role **không có quyền bảng rộng**, chỉ được gọi một routine duy nhất thực hiện một tác vụ rất cụ thể với input đã được kiểm soát.
+The application role **has no broad table privileges**, and can only call a single routine performing a very specific task with controlled inputs.
 
-Ví dụ: role chỉ được gọi `get_public_price` hoặc một routine ghi audit theo chính sách nghiêm ngặt, chứ không được `UPDATE` mọi bảng.
+For example: the role can only call `get_public_price` or an audit-writing routine under strict policy, instead of being allowed to `UPDATE` arbitrary tables.
 
-**Ưu:** giới hạn bề mặt DB được cấp cho app. **Nhược:** đòi hỏi review kỹ owner, quyền, schema resolution, parameter binding và authorization vì procedure là một **ranh giới đặc quyền**.
+**Pros:** limits the DB surface exposed to the app. **Cons:** requires careful review of owner, privileges, schema resolution, parameter binding, and authorization because the procedure is a **privilege boundary**.
 
-Cách chọn phải dựa trên threat model, tính năng, cơ chế DBMS và năng lực kiểm thử; không coi definer luôn tốt hơn hoặc kém hơn invoker.
+The choice must depend on the threat model, functionality, DBMS mechanisms, and testing capability; never treat definer as universally better or worse than invoker.
 
-## 16. Case study: xuất báo cáo hóa đơn đa tenant
+## 16. Case study: multi-tenant invoice report export
 
-### Bối cảnh
+### Context
 
-Một dịch vụ báo cáo dùng một DB role chung để phục vụ nhiều tenant. Ứng dụng được cấp quyền `EXECUTE` trên procedure `export_invoices(p_tenant_id, p_sort)` chạy theo definer; role chủ sở hữu có quyền đọc bảng hóa đơn của mọi tenant.
+A reporting service uses a shared DB role to serve multiple tenants. The application is granted `EXECUTE` on `export_invoices(p_tenant_id, p_sort)`, which runs as definer; the owner role has read access to the invoice table across all tenants.
 
-### Phiên bản dễ tổn thương
+### Vulnerable version
 
 ```text
-Client gửi tenant_id và sort tùy ý
+Client sends arbitrary tenant_id and sort
               |
               v
-Ứng dụng chuyển thẳng vào procedure
+Application forwards straight to procedure
               |
               v
-Procedure chạy bằng quyền owner
+Procedure runs with owner privileges
     |                    |
-    | Không kiểm tra     | Ghép p_sort vào ORDER BY
-    | quyền tenant       | (dynamic SQL không an toàn)
+    | No tenant          | Concatenates p_sort into ORDER BY
+    | authorization      | (unsafe dynamic SQL)
     v                    v
-Rò dữ liệu tenant khác   SQL injection với quyền owner
+Cross-tenant data leak   SQL injection with owner privileges
 ```
 
-Ở đây tồn tại **hai lỗi khác nhau**: phân quyền đối tượng thiếu kiểm soát và cú pháp SQL bị điều khiển bởi input. Cả hai được khuếch đại nếu owner có quyền rất rộng.
+Here **two distinct flaws** exist: unchecked object authorization and input-controlled SQL syntax. Both are amplified if the owner holds very broad privileges.
 
-### Thiết kế cải thiện
+### Improved design
 
-1. Ứng dụng xác thực người dùng và kiểm tra họ được phép xem tenant nào.
-2. Chỉ định tenant từ **ngữ cảnh đáng tin** và xác minh lại ở lớp phù hợp nếu DB có thể nhận lệnh từ nhiều caller.
-3. Procedure chỉ hỗ trợ lựa chọn `sort_key` hữu hạn, ví dụ `created`/`amount`; map sang identifier đã định.
-4. Tham số `tenant_id` và giá trị lọc được **bind** trong câu SQL, không nối text.
-5. Routine owner chỉ có `SELECT` trên các bảng cần đọc, không có quyền sửa/xóa schema hoặc đọc dữ liệu ngoài nhu cầu nếu có thể tách role.
-6. Nếu muốn RLS áp dụng, xác minh quyền owner và chính sách RLS thực tế.
-7. `EXECUTE` chỉ cấp cho role dịch vụ báo cáo; thu hồi quyền từ `PUBLIC` hoặc role không được phép.
-8. Giới hạn số dòng, timeout, trường export và xử lý output encoding/CSV theo ngữ cảnh.
-9. Test cả việc role thông thường không thể gọi routine, và việc một tenant không đọc được hóa đơn của tenant khác.
+1. The application authenticates the user and verifies which tenants they may view.
+2. Set the tenant from a **trusted context** and re-verify at the appropriate layer if the DB can accept commands from multiple callers.
+3. The procedure supports only a finite `sort_key` choice, e.g., `created`/`amount`, mapped to predefined identifiers.
+4. `tenant_id` and filter values are **bound** in the SQL statement, never text-concatenated.
+5. The routine owner holds only `SELECT` on the needed tables, with no permissions to modify/drop schemas or read unneeded data if roles can be separated.
+6. If RLS is expected to apply, verify actual owner privileges and RLS policies.
+7. Grant `EXECUTE` only to the reporting service role; revoke from `PUBLIC` or unauthorized roles.
+8. Enforce row limits, timeouts, exported field restrictions, and context-aware output/CSV encoding.
+9. Test both that ordinary roles cannot invoke the routine and that one tenant cannot read another tenant's invoices.
 
-**Bài học:** không nên sửa lỗi chỉ bằng cách đưa query từ application vào stored procedure. Nếu procedure vẫn nhận cấu trúc do client viết hoặc chạy quyền quá rộng, rủi ro có thể tăng.
+**Lesson:** never try to fix vulnerabilities simply by moving queries from the application into stored procedures. If the procedure still accepts client-written structure or runs with excessive privileges, risk can actually increase.
 
-## 17. Quy trình kiểm thử procedure privilege
+## 17. Procedure privilege testing process
 
-Kiểm thử phải đi từ **quyền thực tế** và **hành vi**, không chỉ xem DDL có `GRANT`.
+Testing must evaluate **actual effective privileges** and **behavior**, not just read DDL for `GRANT` statements.
 
-### 17.1. Ma trận kiểm thử quyền
+### 17.1. Privilege test matrix
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected behavior |
 |---|---|
-| Role có `EXECUTE` trên routine đọc | Gọi thành công, chỉ đọc dữ liệu đúng phạm vi |
-| Role không được cấp `EXECUTE` | Bị từ chối gọi routine |
-| Role có `EXECUTE` nhưng không có quyền bảng trực tiếp | Đúng hành vi đã thiết kế với definer; không thể đọc bảng bằng query riêng |
-| Procedure invoker trên bảng mà caller thiếu quyền | Thao tác bị từ chối theo policy DBMS |
-| Procedure definer với owner tối thiểu | Chạy được hành động cần thiết, không mở quyền bảng khác |
-| Role runtime cố `CREATE/ALTER` routine trong schema tin cậy | Bị từ chối |
-| Caller truyền ID ngoài tenant | Không trả/sửa dữ liệu ngoài quyền |
-| Caller truyền tên cột ngoài allowlist | Bị từ chối trước khi dynamic SQL chạy |
-| Tên người có dấu nháy hoặc chuỗi trông như SQL | Được coi là dữ liệu khi bind |
-| Dữ liệu đã lưu trước đó được job dùng lại | Không trở thành dynamic SQL không tin cậy |
-| RLS bật và definer là owner bảng | Test xác nhận RLS có/không được áp theo ý định |
-| Schema khác có object trùng tên | Không đổi đối tượng mà security-definer routine truy cập |
-| Deploy thay owner hoặc role | Bộ quyền thực tế vẫn đúng sau migration |
+| Role with `EXECUTE` on a read routine | Calls successfully; reads only in-scope data |
+| Role not granted `EXECUTE` | Invocation denied |
+| Role with `EXECUTE` but no direct table privileges | Matches intended definer design; cannot read table with a direct query |
+| Invoker procedure on a table where caller lacks privilege | Operation denied per DBMS policy |
+| Definer procedure with least-privilege owner | Performs required action; does not expose other table rights |
+| Runtime role attempting `CREATE/ALTER` routine in trusted schema | Denied |
+| Caller passes cross-tenant ID | Does not return/modify out-of-scope data |
+| Caller passes column name outside allowlist | Rejected before dynamic SQL executes |
+| Person's name with quote or SQL-like string | Treated as data when bound |
+| Previously stored data reused by a job | Does not become untrusted dynamic SQL |
+| RLS enabled and definer is table owner | Test confirms whether RLS applies as intended |
+| Another schema contains an identically named object | Does not alter which object the security-definer routine accesses |
+| Deployment changes owner or roles | Effective privilege set remains accurate after migration |
 
-### 17.2. Kiểm thử bằng role thật
+### 17.2. Testing with real roles
 
-Trong môi trường staging được phép, DBA có thể dùng một session ở quyền admin để thử lệnh dưới role đích (cú pháp phụ thuộc DBMS):
+In an authorized staging environment, a DBA may use an admin session to test commands under the target role (syntax depends on DBMS):
 
 ```sql
--- Minh họa PostgreSQL trên staging do quản trị viên kiểm soát.
+-- PostgreSQL illustration on administrator-controlled staging.
 SET ROLE report_reader;
 
--- Phải được phép theo policy:
+-- Must be permitted per policy:
 SELECT app_private.get_public_price('SKU-123');
 
--- Nếu role không được cấp SELECT trực tiếp, lệnh này phải bị từ chối:
+-- If the role has no direct SELECT, this statement must be denied:
 SELECT * FROM app_private.catalog_price;
 
 RESET ROLE;
 ```
 
-Kỳ vọng còn phải được xác thực bằng **trạng thái GRANT, owner và dữ liệu fixture**. Chỉ chạy `SET ROLE` khi tài khoản test được quyền chuyển role; không xem `SET ROLE` như khả năng mà người dùng ứng dụng bất kỳ đều có.
+Expectations must also be verified against **GRANT state, ownership, and fixture data**. Only run `SET ROLE` when the test account is permitted to switch roles; never treat `SET ROLE` as a capability available to arbitrary application users.
 
-Để kiểm thử role không được gọi, dùng role staging khác không có `EXECUTE` và xác nhận quyền không bị cấp gián tiếp qua role membership hoặc `PUBLIC`.
+To test unauthorized roles, use another staging role without `EXECUTE` and confirm the privilege is not inherited indirectly via role membership or `PUBLIC`.
 
-### 17.3. Test điểm injection
+### 17.3. Testing injection points
 
-- Dùng giá trị có dấu nháy trong tham số dữ liệu để bảo đảm static SQL/bind không đổi nghĩa.
-- Thử `sort_key` hoặc identifier không nằm trong allowlist, xác minh bị từ chối.
-- Kiểm tra code review cho ``EXECUTE` dynamic, `sp_executesql`, `EXECUTE IMMEDIATE` và API tương tự.
-- Đối với procedure có quyền cao, kiểm tra đầu vào từ queue/job/config đã lưu, không chỉ từ HTTP.
-- Xác minh role của procedure không có quyền thao tác ngoài phạm vi được phép, **kể cả khi điều kiện bảo vệ sai**.
+- Use values containing single quotes in data parameters to verify static SQL/binding does not change semantics.
+- Try `sort_key` or identifiers outside the allowlist and verify rejection.
+- Code-review dynamic `EXECUTE`, `sp_executesql`, `EXECUTE IMMEDIATE`, and equivalent APIs.
+- For high-privilege procedures, check inputs from queues/jobs/stored configs, not only HTTP.
+- Verify the procedure's role cannot operate outside its authorized scope, **even if guard conditions fail**.
 
-### 17.4. Test deploy và rollback
+### 17.4. Deployment and rollback testing
 
-Một routine có thể an toàn trong local dev nhưng sai quyền ở staging/production nếu owner khác, schema khác, default grants khác hoặc migration không thu hồi `PUBLIC`. Vì vậy cần xác minh **sau deploy**: owner, execute grants, grants trên schema, quyền bảng, search path, RLS và role membership.
+A routine can be safe in local dev yet have incorrect privileges in staging/production if the owner differs, schemas differ, default grants differ, or a migration fails to revoke `PUBLIC`. Therefore verify **post-deploy**: owner, execute grants, schema grants, table privileges, search path, RLS, and role memberships.
 
-Các migration cần có quy trình rollback/redeploy mà không vô tình khôi phục quyền mặc định quá rộng.
+Migrations must have rollback/redeploy procedures that do not inadvertently restore overly broad default privileges.
 
-## 18. Audit, logging và vận hành quyền procedure
+## 18. Auditing, logging, and operating procedure privileges
 
-Quản trị quyền không dừng ở câu lệnh `GRANT`.
+Privilege governance does not stop at `GRANT` statements.
 
-- **Inventory:** lưu danh sách procedure/function đặc quyền, owner, mode definer/invoker, caller roles và đối tượng được truy cập.
-- **Review thay đổi:** mọi thay đổi body/owner/execute grants/schema/search path cần review bảo mật.
-- **Logging:** ghi actor, routine, kết quả, loại hành động và phạm vi đối tượng theo policy; tránh ghi plaintext token, secret hoặc toàn bộ payload nhạy cảm.
-- **Giám sát:** phát hiện routine có side effect lớn bị gọi bất thường, số lần lỗi quyền tăng hoặc sự kiện thay đổi đặc quyền.
-- **Tách tài khoản:** runtime dùng credential riêng, migration/DBA không trộn vào pool application.
-- **Quản lý secret:** không đưa credential quản trị vào procedure body, source, log hoặc output của truy vấn.
-- **Kiểm tra phụ thuộc:** routine được gọi gián tiếp từ trigger, job scheduler hoặc routine khác cũng cần rà soát chain quyền.
+- **Inventory:** maintain a list of privileged procedures/functions, owners, definer/invoker modes, caller roles, and accessed objects.
+- **Change review:** every change to body, owner, execute grants, schema, or search path requires security review.
+- **Logging:** log actor, routine, outcome, action type, and object scope per policy; avoid logging plaintext tokens, secrets, or full sensitive payloads.
+- **Monitoring:** detect unusual calls to high-side-effect routines, spikes in permission errors, or privilege-change events.
+- **Account separation:** runtime uses dedicated credentials; migration/DBA accounts are never mixed into the application pool.
+- **Secret management:** never embed administrative credentials in procedure bodies, source code, logs, or query outputs.
+- **Dependency inspection:** routines invoked indirectly from triggers, job schedulers, or other routines also need privilege-chain review.
 
-Nếu log được hiển thị trong web UI, dữ liệu input trong log vẫn phải **output encode** để tránh XSS; nếu pipeline nhận nội dung log đưa vào LLM, phải coi đó là dữ liệu không tin cậy, không phải chỉ thị.
+If logs are displayed in a web UI, input data inside logs must still be **output encoded** to prevent XSS; if a pipeline feeds log contents into an LLM, treat them as untrusted data, not instructions.
 
-## 19. Những hiểu nhầm thường gặp
+## 19. Common misconceptions
 
-### “Stored procedure tự chống SQL injection”
+### "Stored procedures automatically prevent SQL injection"
 
-Không đúng. Static SQL dùng tham số có thể hạn chế injection, nhưng dynamic SQL ghép input bên trong procedure vẫn có thể gây SQLi. Stored procedure chỉ đổi **vị trí sink**, không làm biến mất ranh giới dữ liệu/cú pháp.
+False. Static SQL using parameters can mitigate injection, but dynamic SQL concatenating input inside a procedure can still introduce SQLi. Stored procedures only move **where the sink lives**; they do not erase the data/syntax boundary.
 
-### “Đã GRANT EXECUTE thì caller được quyền mọi bảng”
+### "Granting EXECUTE gives the caller rights to every table"
 
-Không đúng. Quyền gọi routine và quyền thao tác đối tượng là hai lớp khác nhau; tác động thực tế còn phụ thuộc definer/invoker, ownership chain, grants và DBMS.
+False. Routine invocation privileges and object manipulation privileges are two separate layers; actual impact depends on definer/invoker, ownership chains, grants, and the DBMS.
 
-### “SECURITY DEFINER luôn an toàn hơn”
+### "SECURITY DEFINER is always safer"
 
-Definer có thể đóng gói một capability hẹp, nhưng cũng làm khuếch đại rủi ro khi routine có input không kiểm soát, search path không tin cậy hoặc owner quá nhiều quyền.
+Definer can encapsulate a narrow capability, but it also amplifies risk when the routine has unchecked inputs, untrusted search paths, or an overly privileged owner.
 
-### “SQL SECURITY INVOKER luôn an toàn hơn”
+### "SQL SECURITY INVOKER is always safer"
 
-Invoker giảm một số rủi ro leo thang, nhưng có thể buộc ứng dụng cấp quyền bảng rộng hơn cho caller. Chọn theo mô hình quyền, không theo một khẩu hiệu đơn giản.
+Invoker reduces certain escalation risks, but can force the application to grant broader table rights to callers. Choose based on the privilege model, not a simplistic slogan.
 
-### “Có quyền EXECUTE tức là được quyền sửa mọi record mà routine chạm tới”
+### "Having EXECUTE means permission to modify any record the routine touches"
 
-`EXECUTE` chỉ là quyền gọi theo chính sách DBMS. **Quyền nghiệp vụ theo actor, tenant và object** cần được kiểm tra trong đường thực thi phù hợp.
+`EXECUTE` is only an invocation permission under DBMS policy. **Business authorization by actor, tenant, and object** must be checked along the appropriate execution path.
 
-### “Quote identifier là đủ”
+### "Quoting identifiers is enough"
 
-Quote identifier giúp bảo vệ grammar nhưng không tự xác minh caller được chọn bảng/cột đó. Allowlist theo nghiệp vụ vẫn cần, nhất là với routine chạy quyền cao.
+Identifier quoting protects grammar but does not verify that the caller may select that table/column. A business allowlist is still required, especially for high-privilege routines.
 
-### “RLS luôn bảo vệ procedure definer”
+### "RLS always protects definer procedures"
 
-Không thể giả định. Chủ sở hữu bảng, `FORCE ROW LEVEL SECURITY`, `BYPASSRLS` và quyền của definer có thể làm thay đổi việc áp policy theo DBMS.
+Never assume so. Table ownership, `FORCE ROW LEVEL SECURITY`, `BYPASSRLS`, and definer privileges can alter how policies apply depending on the DBMS.
 
-### “Quyền trên dev giống production”
+### "Dev privileges match production"
 
-Default privileges, owner, role memberships, schema `public`, chức năng module signing và cách deploy có thể khác nhau. Phải test quyền dưới role thực tế trên staging/production theo quy trình.
+Default privileges, owners, role memberships, `public` schema rights, module signing setup, and deployment mechanisms can differ. Test privileges under actual roles in staging/production per process.
 
-### “Chỉ cần giảm quyền DB, không cần bind”
+### "Just reduce DB privileges, no need to bind"
 
-Least privilege giảm phạm vi tác động nhưng không thay thế phương pháp tách dữ liệu khỏi SQL. Một query đọc sai phạm vi vẫn có thể gây rò rỉ dữ liệu nghiêm trọng dù không có quyền ghi.
+Least privilege reduces blast radius but does not replace separating data from SQL. A query reading outside its intended scope can still cause severe data leaks even without write permissions.
 
-### “Tài khoản DB dùng chung đại diện cho quyền của từng user”
+### "A shared DB account represents individual user privileges"
 
-Một connection pool có thể dùng một DB role cho hàng nghìn người dùng. DBA thấy một principal không có nghĩa DB đã biết quyền trên từng user/tenant; phải có cách truyền/xác thực ngữ cảnh nghiệp vụ an toàn.
+One connection pool can share a single DB role across thousands of users. Seeing a single principal does not mean the DB knows per-user/tenant rights; business context must be passed and verified securely.
 
-## 20. Checklist cho PR và migration
+## 20. Checklist for PRs and migrations
 
-- [ ] Đã xác định rõ **caller role**, **routine owner**, **security mode** và **đối tượng** mà routine chạm tới.
-- [ ] Có lý do nghiệp vụ rõ ràng khi dùng definer-rights thay cho invoker-rights.
-- [ ] Owner chỉ có các quyền bảng/schema/routine tối thiểu; không phải superuser nếu không thật sự cần.
-- [ ] Quyền `EXECUTE` chỉ cấp cho đúng role cần gọi; kiểm tra quyền `PUBLIC` và role membership.
-- [ ] Application runtime không được sửa định nghĩa routine hoặc tạo object trong trusted schema.
-- [ ] Mọi dữ liệu truyền vào dynamic SQL được bind theo API DBMS; identifier/operator động đi qua allowlist.
-- [ ] Security-definer routine dùng search path hoặc object resolution được kiểm soát, không gọi object từ schema không tin cậy.
-- [ ] Đã kiểm tra tenant/owner/actor và quyền trên **từng đối tượng**, không chỉ quyền gọi procedure.
-- [ ] Đã kiểm tra RLS, ownership chaining, definer/invoker và quyền của owner theo DBMS thật.
-- [ ] Query và thao tác thay đổi dữ liệu có giới hạn tài nguyên, số bản ghi, timeout và side effect phù hợp.
-- [ ] Các routine gọi chéo, trigger, job và dữ liệu đã lưu được xem xét trong dataflow.
-- [ ] Có test với role được phép và bị từ chối, bao gồm khả năng đọc bảng trực tiếp và gọi routine.
-- [ ] Có test input đặc biệt, sort key lạ, object trùng tên, dữ liệu cross-tenant và quyền sau deploy.
-- [ ] Logging/audit không làm lộ secret, và dữ liệu log được xử lý an toàn khi xuất sang hệ thống khác.
-- [ ] Chính sách quyền, owner và việc thu hồi EXECUTE được đưa vào migration trong transaction/đường triển khai phù hợp.
-- [ ] Review tính đúng đắn của ví dụ và cú pháp theo **đúng phiên bản PostgreSQL/MySQL/SQL Server/Oracle** được sử dụng.
+- [ ] Clearly identified **caller role**, **routine owner**, **security mode**, and **objects** touched by the routine.
+- [ ] Clear business justification when using definer-rights instead of invoker-rights.
+- [ ] Owner holds only minimal table/schema/routine privileges; not a superuser unless strictly required.
+- [ ] `EXECUTE` granted only to the specific roles that need to call it; `PUBLIC` and role memberships verified.
+- [ ] Application runtime cannot modify routine definitions or create objects in trusted schemas.
+- [ ] All data passed into dynamic SQL is bound via DBMS API; dynamic identifiers/operators go through an allowlist.
+- [ ] Security-definer routines use a controlled search path or object resolution, never resolving objects from untrusted schemas.
+- [ ] Tenant/owner/actor and **per-object** permissions verified, not just procedure invocation rights.
+- [ ] RLS, ownership chaining, definer/invoker, and owner privileges verified on the actual DBMS.
+- [ ] Queries and data-modifying operations have appropriate resource limits, row limits, timeouts, and side-effect bounds.
+- [ ] Cross-called routines, triggers, jobs, and stored data reviewed in the dataflow.
+- [ ] Tests exist for both allowed and denied roles, including direct table reads and routine invocation.
+- [ ] Tests exist for special inputs, unexpected sort keys, colliding object names, cross-tenant data, and post-deploy privileges.
+- [ ] Logging/auditing does not leak secrets, and log data is handled safely when exported to other systems.
+- [ ] Privilege policies, ownership, and `EXECUTE` revocations included in migrations within appropriate transactions/deployment paths.
+- [ ] Examples and syntax reviewed for accuracy against the **exact PostgreSQL/MySQL/SQL Server/Oracle version** in use.
 
-## 21. Liên hệ với các nhóm injection khác
+## 21. Relationship to other injection classes
 
-Procedure privilege nhấn mạnh **phạm vi hành động mà một interpreter có thể thực hiện**, nên có liên hệ trực tiếp với những chủ đề trong module injection prevention.
+Procedure privilege emphasizes **the scope of actions an interpreter can perform**, connecting directly to the other topics in the injection prevention module.
 
-| Nhóm injection | Ranh giới cần bảo vệ | Vai trò của quyền |
+| Injection class | Boundary to protect | Role of privileges |
 |---|---|---|
-| **SQL injection** | Giá trị không trở thành cú pháp SQL, kể cả dynamic SQL trong procedure | Role/definer quyết định bảng và thao tác bị ảnh hưởng |
-| **NoSQL injection** | Filter/operator không do client tùy ý điều khiển | DB role chỉ được thực hiện thao tác đúng scope |
-| **OS command injection** | Không ghép input thành shell command | Process identity và quyền filesystem/network giới hạn hậu quả |
-| **LDAP injection** | Filter/DN không bị dữ liệu thay đổi cú pháp | LDAP bind principal giới hạn đối tượng có thể đọc/sửa |
-| **XPath injection** | Expression không được ghép từ input | Quyền truy cập nguồn XML và output giới hạn tác động |
-| **Template injection** | Template source do ứng dụng quản lý | Giới hạn object/capability mà template engine có thể gọi |
-| **XSS** | Nội dung không tin cậy được encode theo HTML/DOM context | Same-origin và quyền phiên người dùng quyết định tác động |
-| **Prompt injection** | Tài liệu/website không trở thành policy của agent | Tool scope và authorization ở server hạn chế hành động mô hình đề xuất |
+| **SQL injection** | Values do not become SQL syntax, including dynamic SQL inside procedures | Role/definer determines which tables and operations are affected |
+| **NoSQL injection** | Filters/operators are not arbitrarily controlled by clients | DB role can only perform in-scope operations |
+| **OS command injection** | Never concatenate input into shell commands | Process identity and filesystem/network permissions bound the impact |
+| **LDAP injection** | Filters/DNs cannot have syntax altered by data | LDAP bind principal limits readable/modifiable objects |
+| **XPath injection** | Expressions are not concatenated from input | Access rights to XML sources and outputs limit impact |
+| **Template injection** | Template source is managed by the application | Restricts objects/capabilities callable by the template engine |
+| **XSS** | Untrusted content is encoded for the HTML/DOM context | Same-origin policy and user session privileges determine impact |
+| **Prompt injection** | Documents/websites do not become agent policy | Tool scope and server-side authorization restrict model-proposed actions |
 
-Đối với SQL procedure, **parameterization** là phòng vệ tại parser; **EXECUTE/owner privileges** là phòng vệ tại quyền; **authorization** là phòng vệ tại tài nguyên nghiệp vụ. Chúng hỗ trợ nhau, không thay thế nhau.
+For SQL procedures, **parameterization** is defense at the parser; **`EXECUTE`/owner privileges** are defense at permissions; **authorization** is defense at business resources. They reinforce rather than replace one another.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Procedure privilege** là thiết kế quyền **ai được gọi routine**, **routine chạy với quyền của ai**, và **quyền ấy được dùng để đọc hoặc thay đổi tài nguyên nào**. Cơ chế definer-rights có thể cung cấp một capability hẹp cho application role mà không phải trao quyền bảng rộng, nhưng cũng có thể khuếch đại tác động của SQL injection, lỗi search path hoặc thiếu kiểm tra tenant.
+**Procedure privilege** is the design of **who may invoke a routine**, **whose privileges the routine executes under**, and **which resources those privileges may read or modify**. Definer-rights can provide a narrow capability to an application role without granting broad table rights, yet can also amplify the impact of SQL injection, search-path flaws, or missing tenant checks.
 
-Để áp dụng an toàn, hãy **chọn invoker/definer có chủ đích, dùng owner ít quyền, thu hẹp EXECUTE, giữ static SQL hoặc bind giá trị của dynamic SQL, allowlist mọi thành phần cấu trúc, xác minh quyền theo đối tượng và kiểm thử với role thực tế**. Một stored procedure an toàn là sự kết hợp của **ranh giới cú pháp, ranh giới quyền và ranh giới nghiệp vụ**, chứ không phải chỉ là việc đưa câu SQL vào bên trong database.
+To apply it safely, **choose invoker/definer deliberately, use low-privilege owners, narrow `EXECUTE`, keep static SQL or bind values in dynamic SQL, allowlist all structural elements, verify object-level authorization, and test with real roles**. A secure stored procedure combines **syntax boundaries, privilege boundaries, and business boundaries**, rather than merely moving SQL statements inside the database.

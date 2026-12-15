@@ -1,584 +1,584 @@
 # Prepare
 
-Prepare là bước chuẩn bị để tổ chức và nhóm phát triển có cùng một cách hiểu về hệ thống cần bảo vệ, rủi ro cần quản lý, trách nhiệm ra quyết định và đầu vào cho việc đặc tả yêu cầu bảo mật. Nếu chưa rõ dữ liệu đi đâu, ai chịu trách nhiệm hoặc mức thiệt hại nào có thể chấp nhận, nhóm rất dễ chọn kiểm soát theo thói quen và viết yêu cầu không thể kiểm chứng.
+Prepare is the preparation step so the organization and development team share a common understanding of the system to protect, the risks to manage, decision-making responsibilities, and inputs for specifying security requirements. Without clarity on where data goes, who is accountable, or what level of harm is acceptable, teams easily pick controls out of habit and write unverifiable requirements.
 
-Trong chương **Risk management và compliance**, bài học dùng bước Prepare của **NIST Risk Management Framework (RMF)** làm khung tham chiếu. NIST mô tả mục đích của bước này là chuẩn bị các cấp của tổ chức để quản lý rủi ro về an toàn thông tin và quyền riêng tư. Các đầu ra nổi bật gồm vai trò, chiến lược quản lý rủi ro, mức chấp nhận rủi ro, nhận diện kiểm soát dùng chung và định hướng giám sát liên tục. [Nguồn: NIST — RMF Prepare Step](https://csrc.nist.gov/projects/risk-management/about-rmf/prepare-step).
+Within the **Risk management and compliance** chapter, this lesson uses the Prepare step of the **NIST Risk Management Framework (RMF)** as a reference framework. NIST describes this step's purpose as preparing organizational levels to manage security and privacy risks. Key outputs include roles, risk management strategy, risk tolerance, identification of common controls, and continuous monitoring direction. [Source: NIST — RMF Prepare Step](https://csrc.nist.gov/projects/risk-management/about-rmf/prepare-step).
 
-Phần áp dụng trong bài tập trung vào thiết kế yêu cầu bảo mật: chuyển bối cảnh nghiệp vụ, dữ liệu và mô hình đe dọa thành yêu cầu có chủ sở hữu, có nơi thực thi trong kiến trúc và có tiêu chí kiểm thử. Các biểu mẫu, ngưỡng và tình huống áp dụng bên dưới là ví dụ do bài học xây dựng, không phải bộ biểu mẫu bắt buộc của NIST.
+The practical section focuses on security requirements design: turning business context, data, and threat models into requirements with owners, architectural enforcement points, and test criteria. Forms, thresholds, and scenarios below are examples built for this lesson, not mandatory NIST templates.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích Prepare tạo nền tảng gì cho quản lý rủi ro và compliance.
-- Xác định phạm vi hệ thống, các bên liên quan, tài sản và vòng đời dữ liệu.
-- Phân biệt yêu cầu bắt nguồn từ rủi ro với nghĩa vụ bắt nguồn từ nguồn tuân thủ đã xác định.
-- Làm rõ quyền quyết định, quyền chấp nhận rủi ro và trách nhiệm cung cấp bằng chứng.
-- Chuyển kết quả chuẩn bị thành yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi.
-- Phân bổ yêu cầu cho hệ thống, nền tảng hoặc nhà cung cấp dùng chung.
-- Xác định khi nào hồ sơ đủ sẵn sàng cho các hoạt động tiếp theo và khi nào cần cập nhật.
+- Explain what foundation Prepare establishes for risk management and compliance.
+- Define system scope, stakeholders, assets, and data life cycles.
+- Distinguish risk-derived requirements from obligations originating from identified compliance sources.
+- Clarify decision authority, risk acceptance authority, and evidence-provision responsibilities.
+- Translate preparation outputs into requirements for authentication, authorization, data, logging, and recovery.
+- Allocate requirements to the system, platform, or shared providers.
+- Determine when records are ready for subsequent activities and when they must be updated.
 
-Kết quả mong muốn của Prepare là một tập quyết định và đầu vào có thể sử dụng, không chỉ là tập tài liệu đã điền đủ ô.
+The desired output of Prepare is a usable set of decisions and inputs, not merely a document with every box filled in.
 
-## 2. Vị trí của Prepare trong RMF và vòng đời phát triển
+## 2. Position of Prepare in RMF and the development life cycle
 
-### 2.1. Khung tham chiếu
+### 2.1. Reference framework
 
-Trong NIST SP 800-37 Revision 2, các nhiệm vụ Prepare được chia thành nhóm cấp tổ chức và nhóm cấp hệ thống. Bảng sau rút gọn tên nhiệm vụ để định hướng tra cứu:
+In NIST SP 800-37 Revision 2, Prepare tasks are divided into organization-level and system-level groups. The table below summarizes task names for lookup guidance:
 
-| Nhóm | Mã | Nội dung rút gọn |
+| Group | ID | Short summary |
 |---|---|---|
-| Tổ chức | P-1 | Vai trò quản lý rủi ro |
-| Tổ chức | P-2 | Chiến lược quản lý rủi ro |
-| Tổ chức | P-3 | Rủi ro toàn tổ chức |
-| Tổ chức | P-4 | Baseline/profile theo tổ chức |
-| Tổ chức | P-5 | Kiểm soát dùng chung |
-| Tổ chức | P-6 | Ưu tiên theo mức tác động |
-| Tổ chức | P-7 | Chiến lược giám sát liên tục |
-| Hệ thống | P-8 | Sứ mệnh/nghiệp vụ |
-| Hệ thống | P-9 | Bên liên quan |
-| Hệ thống | P-10 | Tài sản |
-| Hệ thống | P-11 | Ranh giới phê duyệt |
-| Hệ thống | P-12 | Loại thông tin |
-| Hệ thống | P-13 | Vòng đời thông tin |
-| Hệ thống | P-14 | Rủi ro hệ thống |
-| Hệ thống | P-15 | Định nghĩa yêu cầu |
-| Hệ thống | P-16 | Kiến trúc doanh nghiệp |
-| Hệ thống | P-17 | Phân bổ yêu cầu |
-| Hệ thống | P-18 | Đăng ký hệ thống |
+| Organization | P-1 | Risk management roles |
+| Organization | P-2 | Risk management strategy |
+| Organization | P-3 | Organization-wide risk |
+| Organization | P-4 | Organizational baselines/profiles |
+| Organization | P-5 | Common controls |
+| Organization | P-6 | Impact-level prioritization |
+| Organization | P-7 | Continuous monitoring strategy |
+| System | P-8 | Mission/business |
+| System | P-9 | Stakeholders |
+| System | P-10 | Assets |
+| System | P-11 | Authorization boundary |
+| System | P-12 | Information types |
+| System | P-13 | Information life cycle |
+| System | P-14 | System risk |
+| System | P-15 | Requirements definition |
+| System | P-16 | Enterprise architecture |
+| System | P-17 | Requirements allocation |
+| System | P-18 | System registration |
 
-P-4 và P-6 là các nhiệm vụ được đánh dấu tùy chọn trong tài liệu tham chiếu. Cách triển khai cần xét bối cảnh và phạm vi áp dụng. [Nguồn: NIST SP 800-37 Rev. 2, mục 3.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-37r2.pdf).
+P-4 and P-6 are marked optional in the reference document. Implementation must consider context and applicable scope. [Source: NIST SP 800-37 Rev. 2, Section 3.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-37r2.pdf).
 
-### 2.2. Dòng công việc thực tế
+### 2.2. Practical workflow
 
-Trong một dự án phần mềm, có thể tổ chức công việc như sau:
+In a software project, work can be organized as follows:
 
 ```mermaid
 flowchart LR
-    B["Bối cảnh nghiệp vụ"] --> S["Phạm vi và trách nhiệm"]
-    S --> D["Tài sản và luồng dữ liệu"]
-    D --> R["Rủi ro và nghĩa vụ áp dụng"]
-    R --> Q["Yêu cầu bảo mật"]
-    Q --> A["Phân bổ vào kiến trúc"]
-    A --> V["Tiêu chí kiểm chứng"]
-    V --> H["Đầu vào cho các bước tiếp theo"]
-    H --> C["Thay đổi hoặc phát hiện mới"]
+    B["Business context"] --> S["Scope and responsibilities"]
+    S --> D["Assets and data flows"]
+    D --> R["Risks and applicable obligations"]
+    R --> Q["Security requirements"]
+    Q --> A["Allocation to architecture"]
+    A --> V["Verification criteria"]
+    V --> H["Inputs for next steps"]
+    H --> C["Changes or new findings"]
     C --> S
 ```
 
-Sơ đồ này là cách tổ chức hoạt động học và triển khai yêu cầu, không thay thế toàn bộ trình tự hay nhiệm vụ của RMF.
+This diagram shows how learning and requirement implementation activities are organized; it does not replace the full RMF sequence or tasks.
 
-Prepare cần được xem lại khi có thay đổi quan trọng: thêm loại dữ liệu, kết nối nhà cung cấp, mở thị trường, đổi kiến trúc xác thực, thêm tính năng quản trị hoặc phát hiện một đường tấn công mới. Chuẩn bị từ đầu giúp giảm việc sửa thiết kế muộn; cập nhật khi hệ thống thay đổi giúp giữ hồ sơ phù hợp với thực tế.
+Prepare must be revisited when significant changes occur: adding data types, connecting providers, entering new markets, changing authentication architecture, adding admin features, or discovering a new attack path. Preparing upfront reduces late design rework; updating when the system changes keeps records aligned with reality.
 
-### 2.3. Chuẩn bị đầu vào và xác nhận kết quả là hai việc khác nhau
+### 2.3. Preparing inputs and confirming results are two separate things
 
-Prepare có thể xác định rằng hệ thống phải thu hồi quyền tải dữ liệu trong một thời hạn đã chốt. Việc chứng minh hệ thống thực hiện đúng yêu cầu đó cần bằng chứng kiểm thử hoặc đánh giá ở giai đoạn phù hợp.
+Prepare may establish that the system must revoke data-download permissions within an agreed deadline. Proving the system fulfills that requirement needs testing or assessment evidence at the appropriate stage.
 
-Tương tự, hồ sơ ghi “dùng dịch vụ định danh tập trung” chỉ là một quyết định kiến trúc và phụ thuộc. Muốn kết luận đăng nhập an toàn, còn phải xác minh cấu hình, cách ứng dụng kiểm tra danh tính, xử lý phiên và các đường bỏ qua.
+Similarly, recording "use centralized identity service" is only an architectural and dependency decision. Concluding that login is secure still requires verifying configuration, how the application validates identity, session handling, and bypass paths.
 
-Hồ sơ Prepare vì vậy nên phân biệt rõ:
+Prepare records should therefore clearly distinguish:
 
-- Đã biết và đã có căn cứ.
-- Đã quyết định nhưng chưa triển khai.
-- Còn giả định cần xác minh.
-- Còn câu hỏi cần người có thẩm quyền trả lời.
-- Còn rủi ro cần xử lý trước một mốc đã định.
+- Known and substantiated.
+- Decided but not yet implemented.
+- Remaining assumptions needing verification.
+- Open questions needing answers from authorized roles.
+- Risks requiring treatment before an agreed milestone.
 
-## 3. Thiết lập bối cảnh và quyền ra quyết định
+## 3. Establishing context and decision authority
 
-### 3.1. Bắt đầu từ mục tiêu nghiệp vụ
+### 3.1. Start from business objectives
 
-Trước khi hỏi “dùng thuật toán mã hóa nào”, cần hiểu:
+Before asking "which encryption algorithm should we use," understand:
 
-- Hệ thống hỗ trợ quy trình nào?
-- Ai phụ thuộc vào kết quả của hệ thống?
-- Một quyết định sai hoặc dữ liệu bị sửa có hậu quả gì?
-- Dịch vụ ngừng hoạt động bao lâu thì ảnh hưởng đáng kể?
-- Dữ liệu nào cần được giữ chính xác, giữ bí mật hoặc truy cập kịp thời?
-- Việc xử lý dữ liệu có thể gây bất lợi cho cá nhân dù không xảy ra rò rỉ hay không?
-- Hệ thống kết nối với tổ chức và dịch vụ nào khác?
+- Which processes does the system support?
+- Who depends on the system's outputs?
+- What are the consequences of an incorrect decision or modified data?
+- How long can the service be down before causing significant impact?
+- Which data must remain accurate, confidential, or available on time?
+- Could data processing harm individuals even without a data breach?
+- Which other organizations and services does the system connect to?
 
-Ví dụ, một cổng hóa đơn doanh nghiệp có thể gây thiệt hại khi lộ hóa đơn, làm sai người nhận, tạo chứng từ trùng hoặc không truy xuất được trong kỳ đối soát. Chỉ tập trung vào mật khẩu đăng nhập sẽ bỏ sót nhiều rủi ro liên quan đến dữ liệu và vận hành.
+For example, an enterprise invoicing portal can cause harm through invoice disclosure, misdirected recipients, duplicate documents, or unavailability during reconciliation periods. Focusing solely on login passwords misses many data and operational risks.
 
-### 3.2. Làm rõ định hướng và ngưỡng quyết định
+### 3.2. Clarifying tolerance direction and decision thresholds
 
-Các thuật ngữ về mức chấp nhận rủi ro cần được tổ chức định nghĩa thống nhất. Trong cách dùng của bài học:
+Risk tolerance terms need consistent organizational definitions. As used in this lesson:
 
-- **Định hướng chấp nhận rủi ro:** mô tả loại và mức rủi ro tổ chức sẵn sàng cân nhắc để đạt mục tiêu.
-- **Ngưỡng vận hành:** các giới hạn cụ thể dùng để phân loại, xử lý hoặc chuyển cấp quyết định.
-- **Chấp nhận rủi ro còn lại:** quyết định đối với một rủi ro cụ thể sau khi đã biết phạm vi, biện pháp và phần chưa xử lý.
+- **Risk tolerance direction:** describes types and levels of risk the organization is willing to consider to achieve objectives.
+- **Operational thresholds:** concrete limits used to categorize, treat, or escalate decisions.
+- **Residual risk acceptance:** decision on a specific risk after knowing scope, measures, and unaddressed parts.
 
-Ví dụ về định hướng: dịch vụ có thể chấp nhận một mức chậm trễ nhỏ của tính năng xuất dữ liệu, nhưng không chấp nhận đường đọc chéo tenant chưa được kiểm soát.
+Example direction: the service may tolerate a minor delay in data export features, but will not accept an uncontrolled cross-tenant read path.
 
-Để có thể hành động, cần chuyển định hướng thành quy tắc cụ thể, chẳng hạn:
+To be actionable, direction must become concrete rules, such as:
 
-> Nếu phát hiện người dùng tenant A có thể đọc nội dung tenant B, tính năng bị ảnh hưởng phải được chặn hoặc sửa trước khi phát hành. Người chịu trách nhiệm phát hành không được dựa vào việc “URL khó đoán” để coi rủi ro đã được xử lý.
+> If a tenant A user is found able to read tenant B content, the affected feature must be blocked or fixed before release. Release owners must not rely on "hard-to-guess URLs" to treat the risk as resolved.
 
-Đây là quy tắc minh họa của dự án, không phải ngưỡng chung cho mọi tổ chức. Các thời hạn và ngưỡng phục hồi cần được chủ sở hữu nghiệp vụ chốt dựa trên tác động và khả năng cung cấp dịch vụ.
+This is an illustrative project rule, not a universal threshold for all organizations. Recovery deadlines and thresholds must be finalized by business owners based on impact and service-delivery capability.
 
-### 3.3. Phân công vai trò
+### 3.3. Assigning roles
 
-| Vai trò trong ví dụ | Trách nhiệm chính | Quyết định hoặc đầu ra cần cung cấp |
+| Role in the example | Primary responsibility | Decision or output to provide |
 |---|---|---|
-| Chủ sở hữu nghiệp vụ | Giải thích giá trị, mức tác động và ưu tiên | Quy trình quan trọng, giới hạn gián đoạn chấp nhận được |
-| Chủ sở hữu hệ thống | Chịu trách nhiệm về phạm vi và thực trạng hệ thống | Danh mục thành phần, phụ thuộc, kế hoạch xử lý |
-| Người có thẩm quyền quyết định rủi ro | Quyết định trong phạm vi quyền được giao | Chấp nhận, yêu cầu giảm thiểu hoặc chuyển cấp |
-| Kiến trúc sư và kỹ sư bảo mật | Chuyển rủi ro thành yêu cầu và điểm thực thi | Mô hình đe dọa, đặc tả, phân bổ yêu cầu |
-| Chủ sở hữu dữ liệu và người phụ trách quyền riêng tư | Làm rõ loại dữ liệu, mục đích, vòng đời | Quy tắc thu thập, truy cập, lưu giữ, hủy |
-| Người phụ trách compliance | Xác định nguồn nghĩa vụ và cách áp dụng | Danh mục nghĩa vụ có căn cứ và phạm vi |
-| Nhóm vận hành/nền tảng | Cung cấp năng lực dùng chung và vận hành | Giới hạn dịch vụ, giám sát, phục hồi, bằng chứng cấu hình |
-| Nhóm xác minh | Xác định cách đánh giá yêu cầu | Tiêu chí kiểm thử và kế hoạch bằng chứng |
-| Đại diện nhà cung cấp | Làm rõ phần dịch vụ được cam kết | Phạm vi dịch vụ, trách nhiệm và bằng chứng có thể cung cấp |
+| Business owner | Explains value, impact levels, and priorities | Critical processes, acceptable disruption limits |
+| System owner | Accountable for scope and actual system state | Component inventory, dependencies, treatment plans |
+| Risk decision authority | Decides within delegated authority | Accept, require mitigation, or escalate |
+| Security architects and engineers | Translate risks into requirements and enforcement points | Threat model, specification, requirement allocation |
+| Data owner and privacy lead | Clarify data types, purposes, life cycle | Rules for collection, access, retention, disposal |
+| Compliance lead | Identify obligation sources and applicability | Substantiated obligation registry and scope |
+| Operations/platform team | Provide shared capabilities and operations | Service limits, monitoring, recovery, configuration evidence |
+| Verification team | Define how requirements are assessed | Test criteria and evidence plan |
+| Provider representative | Clarify committed service parts | Service scope, responsibilities, and available evidence |
 
-Đây là phân công minh họa, không phải bảng chức danh bắt buộc của một tiêu chuẩn. Một người có thể đảm nhiệm nhiều vai trò tùy tổ chức, nhưng quyền ra quyết định và người chịu trách nhiệm cuối cùng vẫn cần rõ.
+This is an illustrative assignment, not a mandatory standard title chart. One person may hold multiple roles depending on the organization, yet decision authority and final accountability must remain clear.
 
-Người triển khai một kiểm soát có thể đề xuất chấp nhận phần hạn chế của kiểm soát đó. Đề xuất này chưa trở thành quyết định cho đến khi người có thẩm quyền xem xét và ghi nhận.
+An implementer of a control can propose accepting a limitation of that control. That proposal does not become a decision until reviewed and recorded by the authorized official.
 
-## 4. Xác định phạm vi hệ thống
+## 4. Defining system scope
 
-### 4.1. Những câu hỏi phải trả lời
+### 4.1. Questions that must be answered
 
-Một mô tả phạm vi sử dụng được cần thể hiện:
+A usable scope description must show:
 
-- Các thành phần thuộc hệ thống được quản lý.
-- Các môi trường thuộc phạm vi: phát triển, thử nghiệm, vận hành, dự phòng.
-- Các tập dữ liệu và nơi lưu trữ liên quan.
-- Các giao diện đi vào và đi ra.
-- Các dịch vụ dùng chung hoặc nhà cung cấp bên ngoài.
-- Những phần trách nhiệm thuộc hệ thống và những phần thuộc bên khác.
-- Cách xử lý phụ thuộc khi chúng suy giảm, lỗi hoặc thay đổi chính sách.
+- Components belonging to the managed system.
+- Environments in scope: development, testing, production, standby.
+- Datasets and associated storage locations.
+- Inbound and outbound interfaces.
+- Shared services or external providers.
+- Responsibilities belonging to the system versus external parties.
+- How dependencies are handled when degraded, failing, or changing policies.
 
-“Chạy trên cloud” chưa phải mô tả phạm vi. Vẫn cần biết tài khoản nào, cấu hình nào, quyền quản trị nào và dữ liệu nào thuộc trách nhiệm của nhóm.
+"Runs on the cloud" is not a scope description. It is still necessary to know which accounts, configurations, admin permissions, and data fall under the team's responsibility.
 
-### 4.2. Ranh giới phê duyệt và ranh giới tin cậy
+### 4.2. Authorization boundary and trust boundary
 
-**Ranh giới phê duyệt vận hành** xác định phạm vi hệ thống được đưa vào một quyết định quản lý rủi ro hoặc phê duyệt vận hành. Cách xác định phụ thuộc mô hình quản trị và các quan hệ dịch vụ.
+The **operational authorization boundary** defines the system scope brought into a risk management decision or operational approval. How it is drawn depends on governance models and service relationships.
 
-**Ranh giới tin cậy** chỉ ra nơi dữ liệu hoặc thao tác đi giữa các vùng có giả định tin cậy khác nhau, chẳng hạn trình duyệt sang API hoặc ứng dụng sang nhà cung cấp.
+A **trust boundary** marks where data or operations cross between zones with different trust assumptions, such as browser to API or application to external provider.
 
-Hai ranh giới có thể khác nhau. Một hệ thống nằm trong cùng phạm vi quản lý vẫn có nhiều ranh giới tin cậy nội bộ. Một dịch vụ nằm ngoài phạm vi quản lý vẫn có thể tạo rủi ro nghiêm trọng cho hệ thống.
+The two boundaries can differ. A system within a single management scope still has multiple internal trust boundaries. A service outside the management scope can still create severe risk for the system.
 
-Không được loại một phụ thuộc khỏi phân tích rủi ro chỉ vì phụ thuộc đó nằm ngoài ranh giới phê duyệt.
+Do not exclude a dependency from risk analysis merely because it sits outside the authorization boundary.
 
-### 4.3. Ví dụ cổng hóa đơn nhiều tenant
+### 4.3. Multi-tenant invoice portal example
 
-Giả sử cổng hóa đơn có các thành phần:
+Suppose the invoice portal has these components:
 
 ```mermaid
 flowchart TB
-    U["Người dùng"] --> UI["Giao diện"]
+    U["Users"] --> UI["UI"]
     UI --> API
-    subgraph SYS["Phạm vi hệ thống hóa đơn trong ví dụ"]
-        API["API hóa đơn"] --> DB["Cơ sở dữ liệu"]
-        API --> Q["Hàng đợi"]
-        Q --> W["Worker xuất hóa đơn"]
+    subgraph SYS["Invoice system scope in the example"]
+        API["Invoice API"] --> DB["Database"]
+        API --> Q["Queue"]
+        Q --> W["Invoice export worker"]
         W --> DB
-        W --> O["Kho tệp hóa đơn"]
+        W --> O["Invoice file store"]
     end
-    IDP["Dịch vụ định danh dùng chung"] --> API
-    API --> AUD["Kho audit tập trung"]
-    W --> KEY["Dịch vụ quản lý khóa"]
-    W --> MAIL["Nhà cung cấp thông báo"]
+    IDP["Shared identity service"] --> API
+    API --> AUD["Centralized audit store"]
+    W --> KEY["Key management service"]
+    W --> MAIL["Notification provider"]
 ```
 
-Sơ đồ là bản đơn giản hóa cho ví dụ. Trong triển khai thật, cần bổ sung các luồng dữ liệu và kết nối quản trị thực sự tồn tại, bao gồm luồng audit từ worker, cơ chế phân phối khóa, backup, cache và công cụ hỗ trợ.
+The diagram is simplified for the example. In real deployments, actual data flows and administrative connections must be added, including audit flows from workers, key distribution, backups, caches, and support tools.
 
-Từ sơ đồ, cần xác định các câu hỏi như:
+From the diagram, identify questions such as:
 
-- Ai cấu hình client của ứng dụng tại dịch vụ định danh?
-- Ai quản lý quyền của worker đối với kho tệp?
-- Ai sở hữu policy khóa mã hóa?
-- Email thông báo có đính kèm hóa đơn hay chỉ báo có dữ liệu mới?
-- Dữ liệu nào xuất hiện trong hàng đợi và log lỗi?
-- Khi phục hồi, metadata tenant có được khôi phục nhất quán với tệp không?
+- Who configures the application's client in the identity service?
+- Who manages worker permissions to the file store?
+- Who owns the encryption key policy?
+- Does the notification email attach the invoice or only notify of new data?
+- What data appears in queues and error logs?
+- During recovery, is tenant metadata restored consistently with files?
 
-Sơ đồ có ích khi nó làm lộ ra câu hỏi và trách nhiệm còn thiếu.
+A diagram is useful when it exposes missing questions and responsibilities.
 
-## 5. Lập danh mục tài sản và vòng đời thông tin
+## 5. Inventorying assets and information life cycles
 
-### 5.1. Phân biệt tài sản với loại thông tin
+### 5.1. Distinguishing assets from information types
 
-Tài sản có thể là dữ liệu, phần mềm, tài khoản dịch vụ, khóa, hạ tầng, giao diện hoặc một năng lực nghiệp vụ cần bảo vệ.
+Assets can be data, software, service accounts, keys, infrastructure, interfaces, or a business capability needing protection.
 
-Loại thông tin mô tả nội dung được xử lý, chẳng hạn thông tin liên hệ khách hàng, nội dung hóa đơn, lịch sử phân quyền hoặc sự kiện audit. Một loại thông tin có thể xuất hiện trên nhiều tài sản.
+Information types describe processed content, such as customer contact info, invoice content, authorization history, or audit events. One information type can appear across multiple assets.
 
-Ví dụ, dữ liệu hóa đơn có thể nằm trong database, tệp xuất, bản sao lưu, hàng đợi retry và công cụ hỗ trợ. Chỉ kiểm kê database sẽ tạo cảm giác phạm vi nhỏ hơn thực tế.
+For instance, invoice data may reside in the database, export files, backups, retry queues, and support tools. Inventorying only the database creates an artificially narrow view of scope.
 
-### 5.2. Danh mục thông tin minh họa
+### 5.2. Illustrative information inventory
 
-| Loại thông tin | Mục đích | Vị trí cần xét | Tác động cần phân tích | Câu hỏi còn phải chốt |
+| Information type | Purpose | Locations to examine | Impacts to analyze | Open questions to settle |
 |---|---|---|---|---|
-| Thông tin liên hệ khách hàng | Gửi thông báo nghiệp vụ | Database, nhà cung cấp thông báo | Lộ danh tính, dùng sai mục đích | Trường nào thật sự cần truyền ra ngoài? |
-| Nội dung hóa đơn | Lập, tra cứu, đối soát | Database, tệp, backup | Lộ dữ liệu, sửa sai giá trị | Ai được xem và ai được sửa ở từng trạng thái? |
-| Metadata tenant | Cô lập dữ liệu | Database, job, tệp, cache | Gán sai tenant gây truy cập chéo | Kiểm tra tính nhất quán ở đâu? |
-| Dữ liệu xác thực/phiên | Xác định danh tính | Dịch vụ định danh, API, client | Chiếm quyền tài khoản | Dữ liệu nào được phép lưu và trong bao lâu? |
-| Audit | Truy vết hành động quan trọng | Kho audit, bản xuất điều tra | Mất dấu vết hoặc lộ dữ liệu qua log | Ai được đọc, sửa, xuất, hủy? |
-| Khóa và bí mật dịch vụ | Bảo vệ truy cập và mã hóa | Kho bí mật, dịch vụ khóa | Mất khóa, lộ khóa, ngừng dịch vụ | Ai có quyền dùng, xoay vòng và thu hồi? |
+| Customer contact info | Send business notifications | Database, notification provider | Identity disclosure, misuse | Which fields genuinely need to leave the system? |
+| Invoice content | Create, query, reconcile | Database, files, backups | Data disclosure, value tampering | Who may view and who may edit in each state? |
+| Tenant metadata | Data isolation | Database, jobs, files, cache | Wrong tenant assignment causing cross-access | Where is consistency checked? |
+| Auth/session data | Identify principals | Identity service, API, client | Account takeover | Which data may be stored and for how long? |
+| Audit | Trace critical actions | Audit store, investigation exports | Trail loss or data leak via logs | Who may read, edit, export, destroy? |
+| Keys and service secrets | Protect access and encryption | Secret store, key service | Key loss, key leak, service outage | Who has access to use, rotate, and revoke? |
 
-Đánh giá tác động ở Prepare có thể bắt đầu từ mô tả định tính và giả định. Những quyết định phân loại chính thức cần được thực hiện theo phương pháp và thẩm quyền mà tổ chức áp dụng, thay vì suy ra tự động từ nhãn “nhạy cảm”.
+Impact assessment in Prepare can start from qualitative descriptions and assumptions. Formal categorization decisions must follow the organization's adopted methodology and authority, rather than being inferred automatically from a "sensitive" label.
 
-### 5.3. Theo dõi cả vòng đời
+### 5.3. Tracking the full life cycle
 
-Với từng loại thông tin, cần lần theo:
+For each information type, trace through:
 
 ```text
-Thu thập hoặc tạo
-→ Kiểm tra và xử lý
-→ Lưu trữ
-→ Truy cập và chia sẻ
-→ Sao chép, xuất và sao lưu
-→ Lưu giữ
-→ Hủy hoặc kết thúc khả năng truy cập
+Collection or creation
+→ Validation and processing
+→ Storage
+→ Access and sharing
+→ Copying, exporting, and backup
+→ Retention
+→ Disposal or termination of accessibility
 ```
 
-Ở mỗi chặng, ghi nhận người xử lý, mục đích, nơi lưu, thời hạn, quyền truy cập và khả năng tạo bản sao.
+At each stage, record the handler, purpose, storage location, retention period, access permissions, and copy-creation capability.
 
-Ví dụ: xóa một hóa đơn khỏi database vận hành chưa cho biết tệp xuất, backup, email đính kèm và log có còn dữ liệu hay không. Yêu cầu về hủy dữ liệu phải mô tả phạm vi và cách xử lý các bản sao theo nghĩa vụ và thiết kế đã được chốt.
+For example, deleting an invoice from the production database does not tell whether export files, backups, email attachments, and logs still retain the data. Data disposal requirements must describe scope and handling of copies according to settled obligations and design.
 
-Nguy cơ quyền riêng tư cũng có thể đến từ việc thu thập quá nhiều hoặc dùng thông tin ngoài mục đích đã định, ngay cả khi mọi tài khoản truy cập đều hợp lệ. Vì vậy, danh mục không nên chỉ có cột “đã mã hóa hay chưa”.
+Privacy risks can also stem from over-collection or using information outside intended purposes, even when every accessing account is legitimate. Hence, the inventory should not just have an "encrypted or not" column.
 
-## 6. Nhận diện rủi ro ban đầu
+## 6. Initial risk identification
 
-### 6.1. Viết kịch bản thay vì chỉ ghi tên điểm yếu
+### 6.1. Write scenarios instead of naming weaknesses only
 
-Một bản ghi “lỗi phân quyền” quá ngắn để định hướng yêu cầu. Nên mô tả:
+An entry saying "authorization bug" is too brief to guide requirements. Describe instead:
 
-> Trong điều kiện nào, chủ thể hoặc sự kiện nào có thể tác động lên tài sản nào, qua đường nào và gây hậu quả gì?
+> Under what conditions can which actor or event affect which asset, via which path, and with what consequence?
 
-Ví dụ:
+For example:
 
-> Người dùng hợp lệ của tenant A thay mã hóa đơn trong API tải tệp. Nếu API chỉ kiểm tra đăng nhập và không đối chiếu tenant của hóa đơn, người dùng có thể đọc hóa đơn tenant B, làm lộ thông tin khách hàng và giao dịch.
+> A valid user of tenant A alters the invoice ID in the file download API. If the API checks login only and does not match the invoice's tenant, the user can read tenant B's invoice, exposing customer and transaction information.
 
-Từ kịch bản này có thể nhận diện rõ tài sản, điều kiện tấn công, điểm thực thi và tiêu chí kiểm chứng. Không cần chờ có mã nguồn hoàn chỉnh để viết kịch bản đầu tiên.
+From this scenario, the asset, attack condition, enforcement point, and verification criteria are clear. You do not need completed source code to write initial scenarios.
 
-Rủi ro cũng có thể đến từ sự kiện không có chủ ý: cấu hình sai, mất dịch vụ khóa, lỗi đồng bộ, khôi phục thiếu dữ liệu hoặc nhân viên gửi nhầm thông báo.
+Risks can also come from unintentional events: misconfiguration, key service outage, sync failure, incomplete data recovery, or staff sending notifications to the wrong recipient.
 
-### 6.2. Risk register ban đầu
+### 6.2. Initial risk register
 
-| Mã | Kịch bản | Tác động chính | Căn cứ/độ tin cậy hiện có | Hướng xử lý cần làm rõ |
+| ID | Scenario | Primary impact | Current basis/confidence | Treatment direction to clarify |
 |---|---|---|---|---|
-| R-01 | API tải tệp thiếu kiểm tra tenant | Lộ hóa đơn chéo tenant | Có sơ đồ luồng; chưa có bằng chứng triển khai | Kiểm tra tenant tại điểm đọc và kiểm thử truy cập chéo |
-| R-02 | Quyền đã thu hồi nhưng job chờ vẫn chạy | Xuất dữ liệu vượt quyền hiện tại | Thiết kế dùng cache quyền; độ trễ chưa chốt | Chốt giới hạn thu hồi và kiểm tra tại worker |
-| R-03 | Log lỗi ghi token và toàn bộ nội dung hóa đơn | Lộ dữ liệu qua hệ thống hỗ trợ | Có đề xuất log request body; chưa triển khai | Quy định schema audit và trường cấm |
-| R-04 | Nhà cung cấp thông báo nhận toàn bộ hóa đơn dù chỉ cần gửi tin có dữ liệu mới | Xử lý dữ liệu vượt nhu cầu | Mục đích thông báo đã rõ; payload chưa thiết kế | Giới hạn nội dung truyền và quyền phía nhà cung cấp |
-| R-05 | Khôi phục database nhưng thiếu tệp hoặc sai metadata tenant | Mất dữ liệu, gián đoạn, truy cập sai | Chưa có thiết kế phục hồi nhất quán | Chốt phạm vi và tiêu chí phục hồi |
-| R-06 | Dịch vụ khóa ngừng hoạt động và ứng dụng bỏ mã hóa để tiếp tục | Lưu dữ liệu dưới cấu hình không được phép | Có đề xuất fallback; chưa được quyết định | Đặc tả hành vi khi không thể áp dụng mã hóa |
+| R-01 | File download API lacks tenant check | Cross-tenant invoice disclosure | Flow diagram exists; no implementation evidence | Check tenant at read point and test cross-access |
+| R-02 | Revoked permission still allows queued jobs to run | Data exported beyond current permissions | Design uses permission cache; latency unsettled | Set revocation bound and check inside worker |
+| R-03 | Error logs record tokens and full invoice content | Data disclosure via support systems | Logging request body proposed; unimplemented | Define audit schema and prohibited fields |
+| R-04 | Notification provider receives full invoice despite only needing new-data alert | Excessive data processing | Notification purpose clear; payload undesigned | Limit transmitted content and provider permissions |
+| R-05 | Database restored without files or with mismatched tenant metadata | Data loss, disruption, wrong access | No consistent recovery design yet | Set recovery scope and criteria |
+| R-06 | Key service fails and app skips encryption to keep running | Data stored under unpermitted configuration | Fallback proposed; undecided | Specify behavior when encryption cannot be applied |
 
-Mỗi rủi ro cần thêm chủ sở hữu, trạng thái, thời điểm cập nhật và mốc xử lý. Các hàng trên thể hiện tình trạng hiểu biết ban đầu, không phải kết luận rằng hệ thống đang có các lỗ hổng đó.
+Each risk also needs an owner, status, update timestamp, and treatment milestone. The rows above show initial understanding, not a conclusion that the system currently has those vulnerabilities.
 
-### 6.3. Đánh giá với mức chắc chắn phù hợp
+### 6.3. Assessing with appropriate certainty
 
-Có thể dùng mức định tính để ưu tiên, nhưng phải ghi căn cứ:
+Qualitative levels can be used for prioritization, provided the rationale is recorded:
 
-- Khả năng xảy ra được đánh giá từ đường truy cập, năng lực chủ thể, mức phơi lộ và điều kiện cần.
-- Tác động dựa vào phạm vi dữ liệu, hậu quả nghiệp vụ và khả năng phục hồi.
-- Độ tin cậy cho biết kết luận đang dựa trên bằng chứng hay giả định.
+- Likelihood is evaluated from access paths, actor capability, exposure, and prerequisites.
+- Impact relies on data scope, business consequences, and recoverability.
+- Confidence shows whether the conclusion rests on evidence or assumptions.
 
-Nếu dùng điểm số thứ bậc, cần thống nhất ý nghĩa từng mức. Không diễn giải phép nhân hai điểm thứ bậc như một xác suất thiệt hại chính xác.
+If using ordinal scores, agree on the meaning of each level. Do not interpret multiplying two ordinal scores as a precise loss probability.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Rủi ro trước các biện pháp đang xét.
-- Rủi ro trong trạng thái triển khai hiện tại.
-- Rủi ro còn lại dự kiến sau khi thực hiện biện pháp.
-- Rủi ro còn lại đã được đánh giá dựa trên bằng chứng.
+- Risk prior to measures under consideration.
+- Risk in the current deployment state.
+- Projected residual risk after implementing measures.
+- Residual risk assessed based on evidence.
 
-Một biện pháp mới nằm trong backlog chưa làm giảm rủi ro hiện tại chỉ vì đã được gán người thực hiện.
+A measure sitting in the backlog does not reduce current risk simply because an assignee was named.
 
-## 7. Chuẩn bị nguồn nghĩa vụ compliance
+## 7. Preparing compliance obligation sources
 
-### 7.1. Xác định nguồn và tính áp dụng
+### 7.1. Identifying sources and applicability
 
-Một yêu cầu có thể đến từ nhiều nguồn:
+A requirement can come from several sources:
 
-- Nghĩa vụ pháp lý được xác định là áp dụng cho hoạt động cụ thể.
-- Hợp đồng và cam kết với khách hàng.
-- Chính sách nội bộ đã được ban hành.
-- Điều kiện của đối tác hoặc nhà cung cấp.
-- Framework hay baseline mà tổ chức quyết định áp dụng.
-- Mục tiêu giảm rủi ro do tổ chức lựa chọn.
+- Legal obligations determined applicable to the specific activity.
+- Contracts and customer commitments.
+- Issued internal policies.
+- Partner or provider conditions.
+- Frameworks or baselines the organization chooses to adopt.
+- Risk-reduction goals chosen by the organization.
 
-Các nguồn có thẩm quyền và phạm vi khác nhau. Một checklist trên Internet hoặc một bài viết kỹ thuật không tự trở thành nghĩa vụ áp dụng cho sản phẩm.
+Sources differ in authority and scope. An Internet checklist or technical blog post does not automatically become an obligation binding the product.
 
-Trong Prepare, cần lập danh mục nguồn với các thông tin:
+In Prepare, build a source registry with these fields:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Source ID | Định danh ổn định để truy vết |
-| Tên và phiên bản | Xác định đúng tài liệu có hiệu lực |
-| Điều khoản hoặc đoạn liên quan | Chỉ ra căn cứ cụ thể |
-| Điều kiện áp dụng | Loại dịch vụ, dữ liệu, chủ thể, địa điểm, hợp đồng hoặc phạm vi tổ chức |
-| Người xác nhận | Người chịu trách nhiệm về cách hiểu và phạm vi áp dụng |
-| Nghĩa vụ được diễn giải | Điều hệ thống hoặc quy trình phải đáp ứng |
-| Yêu cầu liên quan | Các Requirement ID thực hiện nghĩa vụ |
-| Ngày rà soát và trigger | Khi nào cần kiểm tra lại tính áp dụng |
-| Bằng chứng mong đợi | Cấu hình, test, hồ sơ hoặc thủ tục cần cung cấp |
+| Source ID | Stable identifier for traceability |
+| Name and version | Identifies the exact effective document |
+| Relevant clause or section | Points to concrete basis |
+| Applicability conditions | Service type, data, actors, location, contract, or organizational scope |
+| Confirming role | Person responsible for interpretation and applicability scope |
+| Interpreted obligation | What the system or process must satisfy |
+| Related requirements | Requirement IDs implementing the obligation |
+| Review date and trigger | When applicability must be re-checked |
+| Expected evidence | Configuration, tests, records, or procedures to supply |
 
-Không cần đưa nguyên văn tài liệu dài vào đặc tả kỹ thuật. Cần giữ liên kết đủ chính xác để người có trách nhiệm kiểm tra được cách diễn giải.
+Long source texts do not need to be copied verbatim into technical specs. Keep precise enough references so accountable reviewers can verify the interpretation.
 
-### 7.2. Ví dụ diễn giải nguồn thành yêu cầu
+### 7.2. Example interpreting a source into requirements
 
-Giả sử hợp đồng minh họa `CON-01` quy định quyền quản trị phải được bảo vệ bằng xác thực tăng cường, và chính sách nội bộ `POL-LOG-02` cấm ghi bí mật xác thực vào log.
+Suppose illustrative contract `CON-01` requires administrative privileges to be protected by step-up authentication, and internal policy `POL-LOG-02` prohibits logging authentication secrets.
 
-Từ đó, nhóm cần xác định:
+From there, the team must determine:
 
-- Hành động nào thuộc quản trị?
-- Sự kiện xác thực nào đủ mạnh theo chính sách?
-- Chứng cứ xác thực được kiểm tra ở phía nào?
-- Có tài khoản dịch vụ hoặc cơ chế hỗ trợ nào cần đặc tả riêng?
-- Log nào thuộc phạm vi cấm?
-- Nhánh lỗi, tracing và hệ thống hỗ trợ có tạo bản sao bí mật không?
-- Test nào và review nào chứng minh các yêu cầu đã được đáp ứng?
+- Which actions count as administrative?
+- Which authentication event is strong enough per policy?
+- On which side is authentication evidence verified?
+- Are there service accounts or support mechanisms needing separate specification?
+- Which logs fall under the prohibition?
+- Do error paths, tracing, and support systems create copies of secrets?
+- Which tests and reviews prove the requirements are met?
 
-Các mã nguồn này là ví dụ hư cấu phục vụ bài học. Chúng không đại diện cho điều khoản của một đạo luật hay tiêu chuẩn cụ thể.
+These source codes are fictitious examples for the lesson. They do not represent clauses of any specific statute or standard.
 
-### 7.3. Xử lý xung đột và ngoại lệ
+### 7.3. Handling conflicts and exceptions
 
-Có thể xuất hiện xung đột giữa mục tiêu nghiệp vụ, quy tắc dữ liệu và khả năng kỹ thuật, ví dụ yêu cầu hủy dữ liệu vận hành trong một thời hạn nhưng backup có lịch lưu giữ khác.
+Conflicts can arise between business goals, data rules, and technical capabilities, such as requiring operational data deletion within a deadline while backups follow a different retention schedule.
 
-Cần ghi rõ:
+Document clearly:
 
-1. Nguồn nào đặt ra từng nghĩa vụ.
-2. Phạm vi của từng loại bản sao dữ liệu.
-3. Người có thẩm quyền xác nhận cách xử lý.
-4. Biện pháp kỹ thuật và quy trình tương ứng.
-5. Cách kiểm chứng.
-6. Vấn đề còn mở và mốc phải giải quyết.
+1. Which source imposes each obligation.
+2. Scope of each type of data copy.
+3. Authorized role confirming the resolution approach.
+4. Corresponding technical and procedural measures.
+5. How it is verified.
+6. Open issues and resolution milestones.
 
-Một quyết định chấp nhận rủi ro trong nội bộ không tự làm mất hiệu lực của nghĩa vụ áp dụng. Cơ chế ngoại lệ chỉ được dùng trong phạm vi mà nguồn nghĩa vụ và thẩm quyền quản trị cho phép.
+An internal risk acceptance decision does not invalidate an applicable obligation. Exceptions may only be used within limits allowed by the obligation source and governance authority.
 
-Nếu chưa xác định được tính áp dụng hoặc cách xử lý, giữ trạng thái “cần làm rõ” thay vì đánh dấu “đã tuân thủ”.
+If applicability or handling remains undetermined, keep status as "needs clarification" instead of marking "compliant."
 
-## 8. Từ rủi ro và nghĩa vụ đến yêu cầu bảo mật
+## 8. From risks and obligations to security requirements
 
-### 8.1. Mẫu yêu cầu có thể sử dụng
+### 8.1. Usable requirement template
 
-Một yêu cầu nên nêu:
+A requirement should state:
 
-> Khi [điều kiện], [thành phần hoặc quy trình] phải [hành vi] đối với [đối tượng], trong [giới hạn]; kết quả được kiểm chứng bằng [tiêu chí quan sát].
+> When [condition], [component or process] must [behavior] for [target], within [limits]; outcome is verified by [observable criteria].
 
-Các trường quản lý đi kèm:
+Accompanying management fields:
 
 ```text
 Requirement ID / revision
-Nguồn nghiệp vụ, rủi ro hoặc nghĩa vụ
-Phạm vi và giả định
-Nội dung yêu cầu
-Tiêu chí chấp nhận
-Chủ sở hữu
-Điểm thực thi dự kiến
-Phương pháp kiểm chứng
-Phụ thuộc và câu hỏi còn mở
+Business, risk, or obligation source
+Scope and assumptions
+Requirement statement
+Acceptance criteria
+Owner
+Intended enforcement points
+Verification method
+Dependencies and open questions
 ```
 
-“Có cơ chế xác thực tốt” chưa đủ rõ. “Các API hóa đơn thuộc danh sách được bảo vệ phải từ chối phiên thiếu, hết hạn hoặc không hợp lệ và không trả nội dung hóa đơn” tạo ra một nghĩa vụ có thể quan sát.
+"Have good authentication" is unclear. "Protected invoice APIs must reject missing, expired, or invalid sessions and return no invoice content" creates an observable obligation.
 
-Nếu yêu cầu có quá nhiều kết quả độc lập, nên tách thành các yêu cầu hoặc nghĩa vụ con để phân bổ và xác minh chính xác.
+If a requirement has too many independent outcomes, split it into sub-requirements or sub-obligations for accurate allocation and verification.
 
-### 8.2. Bộ yêu cầu ban đầu cho ví dụ
+### 8.2. Initial requirement set for the example
 
-Các ngưỡng thời gian trong bảng là giả định thiết kế của ví dụ, cần được người có trách nhiệm xác nhận trước khi trở thành yêu cầu chính thức.
+Time thresholds in the table are example design assumptions requiring confirmation by accountable roles before becoming official requirements.
 
-| Mã | Yêu cầu và tiêu chí chấp nhận chính | Nguồn chính |
+| ID | Requirement and primary acceptance criteria | Primary source |
 |---|---|---|
-| REQ-AUTHN-01 | API được bảo vệ phải kiểm tra phiên theo hợp đồng định danh đã chốt; phiên thiếu, hết hạn hoặc không hợp lệ bị từ chối bằng 401, không tạo job hoặc trả nội dung hóa đơn. | Mục tiêu bảo vệ dữ liệu; mô hình đe dọa |
-| REQ-AUTHN-02 | Trước hành động thay đổi quyền quản trị, dịch vụ phải xác minh sự kiện xác thực tăng cường được chính sách chấp nhận, còn hiệu lực trong cửa sổ 5 phút; thông tin này không được tin chỉ từ trường do client tự gửi. | CON-01 |
-| REQ-AUTHZ-01 | API và worker chỉ được xử lý hóa đơn thuộc tenant mà chủ thể có quyền tương ứng; tenant do client khai không được dùng làm căn cứ duy nhất; dữ liệu trả về phải thuộc đúng phạm vi được phép. | R-01 |
-| REQ-AUTHZ-02 | Chậm nhất 60 giây sau khi hệ thống nguồn xác nhận thu hồi quyền có hiệu lực, các quyết định truy cập hóa đơn mới tại API và worker phải áp dụng việc thu hồi đó. Quyết định đang thực hiện cần được đặc tả riêng. | R-02; ngưỡng do nghiệp vụ chốt |
-| REQ-DATA-01 | Tệp hóa đơn mới phải áp dụng cấu hình mã hóa và khóa được phê duyệt; nếu không thể áp dụng, thao tác không được hoàn tất thành công hoặc lưu dưới cấu hình yếu hơn. | R-06; chính sách dữ liệu |
-| REQ-DATA-02 | Thông báo gửi qua nhà cung cấp chỉ chứa các trường đã phê duyệt cho mục đích thông báo; không gửi toàn bộ hóa đơn khi luồng nghiệp vụ chỉ cần thông báo có dữ liệu mới. | R-04 |
-| REQ-AUDIT-01 | Mỗi thay đổi quyền quản trị phải tạo sự kiện gồm chủ thể đã xác minh, đối tượng, hành động, kết quả, thời điểm và mã tương quan; không chứa token hoặc nội dung hóa đơn. Quyền đọc/ghi/hủy audit phải được đặc tả riêng. | POL-LOG-02; R-03 |
-| REQ-REC-01 | Trong phạm vi phục hồi đã chốt, RPO không quá 15 phút và RTO không quá 60 phút; dữ liệu hóa đơn, tệp và metadata tenant phải nhất quán, và kiểm soát truy cập phải hoạt động trước khi xác nhận dịch vụ sẵn sàng. | R-05; mục tiêu liên tục nghiệp vụ |
+| REQ-AUTHN-01 | Protected APIs must validate sessions per agreed identity contract; missing, expired, or invalid sessions are rejected with 401 without creating jobs or returning invoice content. | Data protection goal; threat model |
+| REQ-AUTHN-02 | Before changing admin permissions, the service must verify a policy-accepted step-up auth event valid within a 5-minute window; this must not trust client-supplied fields alone. | CON-01 |
+| REQ-AUTHZ-01 | APIs and workers may process only invoices belonging to tenants the subject is authorized for; client-declared tenant must not be the sole basis; returned data must fit allowed scope. | R-01 |
+| REQ-AUTHZ-02 | Within 60 seconds after the authoritative source confirms revocation effective, new invoice access decisions at API and worker must enforce that revocation. In-flight decisions need separate spec. | R-02; business-set threshold |
+| REQ-DATA-01 | New invoice files must apply approved encryption and key config; if unable to apply, the operation must not succeed or store under a weaker configuration. | R-06; data policy |
+| REQ-DATA-02 | Notifications sent via provider contain only fields approved for notification; do not send full invoices when business flow only requires a new-data alert. | R-04 |
+| REQ-AUDIT-01 | Each admin permission change must generate an event with verified actor, target, action, outcome, timestamp, and correlation ID; no tokens or invoice content. Audit read/write/destroy permissions specified separately. | POL-LOG-02; R-03 |
+| REQ-REC-01 | Within agreed recovery scope, RPO <= 15 minutes and RTO <= 60 minutes; invoice data, files, and tenant metadata must be consistent, and access controls active before confirming readiness. | R-05; business continuity goal |
 
-Đây là tập yêu cầu minh họa để thấy kết quả Prepare có thể sử dụng ra sao. Nó chưa bao phủ toàn bộ quản lý phiên, dữ liệu, audit, lưu giữ, ứng cứu hoặc vận hành của một sản phẩm.
+This is an illustrative requirement set showing how Prepare outputs can be used. It does not cover all session, data, audit, retention, incident response, or operational needs of a product.
 
-### 8.3. Giữ câu hỏi chưa giải quyết ở trạng thái mở
+### 8.3. Keeping unresolved questions open
 
-Ví dụ, tổ chức chưa chốt thời hạn lưu từng loại hóa đơn và audit. Khi đó:
+For instance, the organization has not finalized retention durations for each invoice and audit type. Record:
 
 ```text
 OPEN-RET-01
-Nội dung: Chưa xác định lịch lưu giữ/hủy theo từng loại dữ liệu và bản sao.
-Người xử lý: Chủ sở hữu dữ liệu phối hợp người phụ trách compliance.
-Ảnh hưởng: Chưa thể chốt yêu cầu hủy dữ liệu và lịch backup liên quan.
-Mốc cần quyết định: Trước khi phê duyệt thiết kế lưu trữ.
-Trạng thái: OPEN
+Description: Retention/disposal schedule per data type and copy not yet defined.
+Owner: Data owner coordinating with compliance lead.
+Impact: Cannot finalize data disposal requirements and related backup schedules.
+Decision milestone: Before storage design approval.
+Status: OPEN
 ```
 
-Không chọn một số ngày tùy ý rồi ghi thành yêu cầu chính thức. Cũng không coi việc đã lập ticket là đã giải quyết câu hỏi.
+Do not pick an arbitrary number of days and write it as an official requirement. Also do not treat opening a ticket as resolving the question.
 
-## 9. Phân bổ yêu cầu vào kiến trúc và dịch vụ dùng chung
+## 9. Allocating requirements to architecture and shared services
 
-### 9.1. Yêu cầu phải có nơi thực thi
+### 9.1. Requirements must have enforcement points
 
-Một yêu cầu có thể được thực hiện tại nhiều nơi:
+A requirement can be implemented in several places:
 
-- Logic ứng dụng.
-- Cấu hình nền tảng.
-- Dịch vụ dùng chung.
-- Quy trình vận hành.
-- Cam kết của nhà cung cấp.
-- Tổ hợp của các phần trên.
+- Application logic.
+- Platform configuration.
+- Shared services.
+- Operational procedures.
+- Provider commitments.
+- Combinations of the above.
 
-Phân bổ yêu cầu cần nêu rõ phần nào thuộc ai, giả định nào đi kèm và bằng chứng nào xác nhận phần đó hoạt động.
+Requirement allocation must state who owns which part, accompanying assumptions, and what evidence confirms that part works.
 
-| Yêu cầu | Ứng dụng/hệ thống | Nền tảng hoặc dịch vụ dùng chung | Bằng chứng dự kiến |
+| Requirement | Application/system | Platform or shared service | Expected evidence |
 |---|---|---|---|
-| AUTHN-01 | Kiểm tra thông tin phiên đúng hợp đồng và bảo vệ mọi API thuộc phạm vi | Cung cấp danh tính, cấu hình phiên và cơ chế xác minh | Test phiên hợp lệ/không hợp lệ; review cấu hình client |
-| AUTHN-02 | Kiểm tra độ mới và loại sự kiện trước hành động quản trị | Cung cấp dấu hiệu xác thực tăng cường đáng tin cậy | Test thiếu, hết hạn, giả mạo tín hiệu; review policy |
-| AUTHZ-01 | Áp dụng tenant và quyền tại API, worker, truy vấn | Cung cấp dữ liệu quyền hoặc dịch vụ policy nếu có | Test chéo tenant, test dữ liệu đầu ra, review điểm thực thi |
-| AUTHZ-02 | Không dùng cache quá giới hạn và kiểm tra tại thời điểm đã định | Phát hành trạng thái quyền hiện hành, có thông tin phiên bản/thời điểm | Test thu hồi quyền có kiểm soát thời gian |
-| DATA-01 | Yêu cầu mã hóa đúng và xử lý lỗi khóa theo đặc tả | Cung cấp khóa, cấu hình kho và quyền sử dụng | Inspection cấu hình hiệu lực; test object thực; test lỗi khóa |
-| DATA-02 | Chỉ gửi payload theo danh sách trường cho phép | Nhà cung cấp xử lý trong phạm vi đã xác định | Test payload; kiểm tra cấu hình tích hợp và cam kết liên quan |
-| AUDIT-01 | Tạo sự kiện có schema và loại bỏ dữ liệu cấm | Tiếp nhận, lưu và bảo vệ kho audit theo trách nhiệm được chốt | Test sự kiện và review quyền kho |
-| REC-01 | Kiểm tra tính nhất quán và quyền sau khôi phục | Cung cấp backup, hạ tầng và công cụ phục hồi | Diễn tập có đo thời gian, đối chiếu dữ liệu và test truy cập |
+| AUTHN-01 | Check session per contract and protect all in-scope APIs | Provide identity, session config, and verification mechanism | Valid/invalid session tests; client config review |
+| AUTHN-02 | Check freshness and event type before admin actions | Provide reliable step-up auth signal | Tests for missing, expired, forged signals; policy review |
+| AUTHZ-01 | Enforce tenant and permissions at API, worker, queries | Provide permission data or policy service if any | Cross-tenant tests, output tests, enforcement-point review |
+| AUTHZ-02 | Avoid over-caching and check at specified time | Publish current permission state with version/timestamp info | Time-controlled revocation tests |
+| DATA-01 | Enforce proper encryption and handle key errors per spec | Provide keys, store config, and usage permissions | Effective config inspection; real object test; key error test |
+| DATA-02 | Send payload using allowed field list only | Provider processes within defined scope | Payload test; integration config and commitment check |
+| AUDIT-01 | Emit events with schema and strip prohibited data | Receive, store, and protect audit store per agreed duties | Event tests and store permission review |
+| REC-01 | Verify consistency and permissions post-recovery | Provide backup, infrastructure, and recovery tools | Timed drill, data reconciliation, and access tests |
 
-Các mã viết gọn trong bảng tương ứng với Requirement ID có tiền tố `REQ-` tại mục 8.
+Short IDs in the table correspond to `REQ-` prefixed Requirement IDs in Section 8.
 
-### 9.2. Kế thừa kiểm soát có điều kiện
+### 9.2. Conditional control inheritance
 
-Một hệ thống có thể sử dụng năng lực chung, ví dụ dịch vụ định danh, kho audit hoặc quản lý khóa. Để sử dụng bằng chứng của bên cung cấp, cần hiểu:
+A system may rely on shared capabilities such as an identity service, audit store, or key management. To use provider evidence, understand:
 
-- Năng lực nào được cung cấp và phạm vi nào được bao phủ?
-- Môi trường hoặc cấu hình nào đủ điều kiện?
-- Bên sử dụng phải cấu hình gì?
-- Những hành vi nào vẫn thuộc trách nhiệm ứng dụng?
-- Bằng chứng hiện hành là gì?
-- Ai thông báo khi cấu hình hoặc mức bảo đảm thay đổi?
-- Khi dịch vụ không đáp ứng, hệ thống xử lý ra sao?
+- Which capability is provided and what scope is covered?
+- Which environments or configurations qualify?
+- What must the consumer configure?
+- Which behaviors remain the application's responsibility?
+- What is the current evidence?
+- Who notifies when configuration or assurance levels change?
+- How does the system behave when the service is unavailable?
 
-Ví dụ, dịch vụ định danh hỗ trợ MFA không có nghĩa mọi thao tác quản trị của ứng dụng đã yêu cầu MFA. Ứng dụng vẫn phải kiểm tra đúng tín hiệu, đúng thời điểm và bảo vệ các đường quản trị liên quan.
+For instance, an identity service supporting MFA does not mean all application admin operations require MFA. The application must still check the right signal at the right time and protect relevant admin paths.
 
-Một chứng nhận hoặc báo cáo của nhà cung cấp cần được đối chiếu với dịch vụ, phạm vi và thời kỳ được đánh giá. Tên nhà cung cấp xuất hiện trên tài liệu không đủ để kết luận toàn bộ hệ thống của khách hàng đã đáp ứng mọi nghĩa vụ.
+A provider certificate or report must be checked against the exact service, scope, and period assessed. A provider's name on a document does not suffice to conclude the customer's whole system meets all obligations.
 
-### 9.3. Theo dõi khoảng trống phân bổ
+### 9.3. Tracking allocation gaps
 
-Nếu yêu cầu thu hồi quyền áp dụng trong 60 giây nhưng dịch vụ policy chỉ cam kết đồng bộ trong 5 phút, cần ghi khoảng trống thiết kế. Có thể phải thay đổi cơ chế, giới hạn chức năng hoặc chuyển vấn đề lên người có thẩm quyền.
+If permission revocation requires enforcement within 60 seconds while the policy service only guarantees 5-minute sync, log a design gap. The team may need to change mechanisms, limit features, or escalate to an authorized official.
 
-Không phân bổ phần khó cho “nền tảng” rồi bỏ qua kiểm tra năng lực thực tế. Phân bổ chỉ có giá trị khi bên nhận xác nhận trách nhiệm và giới hạn thực hiện.
+Do not offload hard parts to "platform" and skip checking real capability. Allocation is valid only when the receiving party confirms responsibility and execution limits.
 
-## 10. Chuẩn bị tiêu chí kiểm chứng và bằng chứng
+## 10. Preparing verification criteria and evidence
 
-### 10.1. Xác định cách chứng minh ngay từ yêu cầu
+### 10.1. Define proof methods alongside requirements
 
-Prepare chưa cần tạo toàn bộ bộ test hoàn chỉnh, nhưng mỗi yêu cầu quan trọng nên có phương pháp kiểm chứng dự kiến. Điều này giúp phát hiện sớm các câu yêu cầu mơ hồ hoặc không có điểm quan sát.
+Prepare need not build a complete test suite, yet each critical requirement should have an intended verification method. This catches vague or unobservable requirements early.
 
-| Nghĩa vụ | Cách kiểm chứng dự kiến | Đầu vào cần chuẩn bị |
+| Obligation | Intended verification method | Inputs to prepare |
 |---|---|---|
-| Chặn đọc chéo tenant | Integration test trên API và worker | Hai tenant, quyền khác nhau, dữ liệu tổng hợp có dấu nhận diện |
-| Áp dụng thu hồi quyền trong 60 giây | Test có điều khiển thứ tự và thời gian | Mốc thu hồi từ nguồn quyền, phiên bản cache/policy, cơ chế giữ worker ở điểm chờ |
-| Không ghi token vào audit | Kiểm tra sự kiện và review đường serialize | Token thử nghiệm, schema sự kiện, đường ghi lỗi |
-| Tệp được mã hóa đúng | Inspection cấu hình và test với kho thực trong môi trường thử nghiệm | Khóa và cấu hình được phê duyệt, quyền truy cập metadata object |
-| Phục hồi đúng dữ liệu và thời gian | Diễn tập phục hồi | Dữ liệu kiểm tra, kịch bản sự cố, mốc đo và tiêu chí sẵn sàng |
+| Block cross-tenant reads | Integration tests on API and worker | Two tenants, distinct roles, synthetic data with marker IDs |
+| Enforce revocation within 60 seconds | Order- and time-controlled tests | Revocation timestamp from authority, cache/policy version, mechanism to hold worker |
+| Keep tokens out of audit | Event inspection and serialization path review | Test tokens, event schema, error logging paths |
+| Files properly encrypted | Config inspection and real store test in test environment | Approved keys and config, object metadata access |
+| Recover data and meet time target | Recovery drill | Test data, incident scenario, measurement points, readiness criteria |
 
-Với test bị từ chối, cần cả kiểm tra đầu ra và tác dụng phụ. Ví dụ, API trả 403 nhưng vẫn đưa job vào hàng đợi thì chưa đáp ứng yêu cầu “không tạo job”.
+For denied tests, verify both output and side effects. For example, an API returning 403 while still enqueuing a job fails the "no job created" requirement.
 
-Cũng cần có đối chứng cho đường được phép. Một dịch vụ hỏng khiến mọi request đều thất bại có thể làm các test từ chối đạt mà không chứng minh phân quyền đúng.
+Also include positive controls for allowed paths. A broken service failing all requests could pass denial tests without proving authorization works.
 
-### 10.2. Phân biệt các loại bằng chứng
+### 10.2. Distinguishing evidence types
 
-| Loại hồ sơ | Nó chứng minh được gì? |
+| Record type | What does it prove? |
 |---|---|
-| Biên bản chốt yêu cầu | Các bên có trách nhiệm đã thống nhất điều phải đáp ứng |
-| Sơ đồ kiến trúc và bảng phân bổ | Yêu cầu dự kiến được thực hiện ở đâu |
-| Cấu hình có phiên bản | Một trạng thái cấu hình cụ thể đã được khai báo hoặc triển khai, tùy loại bằng chứng |
-| Kết quả kiểm thử | Hành vi quan sát được trên bản dựng, dữ liệu và môi trường đã ghi nhận |
-| Kết quả diễn tập | Quy trình và năng lực phục hồi trong kịch bản đã thực hiện |
-| Quyết định rủi ro | Người có thẩm quyền đã quyết định cách xử lý rủi ro trong phạm vi ghi nhận |
+| Requirements sign-off minutes | Accountable parties agreed on what must be satisfied |
+| Architecture diagram and allocation table | Where requirements are intended to be enforced |
+| Versioned configuration | A specific configuration state was declared or deployed, depending on evidence type |
+| Test results | Behavior observed on the recorded build, data, and environment |
+| Drill results | Recovery procedures and capability in the executed scenario |
+| Risk decision | Authorized role decided how to handle risk within recorded scope |
 
-Không dùng biên bản thiết kế để thay cho kết quả thực thi. Không dùng kết quả thực thi từ một phiên bản khác mà không đánh giá tác động của thay đổi.
+Do not use design minutes in place of execution results. Do not reuse execution results from another version without assessing change impact.
 
-### 10.3. Chuẩn bị khả năng quan sát an toàn
+### 10.3. Preparing safe observability
 
-Nhóm có thể cần correlation ID, metadata phiên bản policy, trạng thái job, log quyết định và dữ liệu đối chiếu phục hồi. Những điểm quan sát này nên được thiết kế có chủ đích.
+The team may need correlation IDs, policy version metadata, job states, decision logs, and recovery reconciliation data. These observation points should be designed intentionally.
 
-Bằng chứng không cần chứa bí mật thực. Dùng dữ liệu tổng hợp, định danh tương quan và bản trích đã loại bỏ dữ liệu nhạy cảm. Quyền đọc bằng chứng và thời hạn lưu cũng cần được quản lý.
+Evidence need not contain real secrets. Use synthetic data, correlation IDs, and sanitized excerpts. Access permissions and retention for evidence must also be managed.
 
-Nếu không có cách xác định phiên bản quyền mà worker đang dùng, việc chứng minh giới hạn 60 giây sẽ khó. Prepare có thể tạo ra yêu cầu bổ sung về khả năng quan sát trước khi nhóm viết test.
+Without a way to identify which policy version a worker used, proving the 60-second limit becomes difficult. Prepare can generate additional observability requirements before tests are written.
 
-## 11. Chuẩn bị giám sát và điều kiện đánh giá lại
+## 11. Preparing monitoring and re-evaluation triggers
 
-### 11.1. Chọn tín hiệu gắn với rủi ro
+### 11.1. Choosing risk-linked signals
 
-Giám sát nên trả lời các câu hỏi có thể hành động:
+Monitoring should answer actionable questions:
 
-| Rủi ro/nghĩa vụ | Tín hiệu cần cân nhắc | Hành động khi bất thường |
+| Risk/obligation | Signals to consider | Action when anomalous |
 |---|---|---|
-| Truy cập chéo tenant | Quyết định từ chối có ngữ cảnh tenant đã kiểm soát; phát hiện bất nhất tenant | Điều tra, chặn đường lỗi nếu xác nhận vi phạm |
-| Quyền thu hồi áp dụng chậm | Độ trễ phát hành/nạp policy; phiên bản cache | Cảnh báo và áp dụng hành vi suy giảm đã chốt |
-| Audit không đầy đủ | Hàng đợi sự kiện, lỗi chuyển tiếp, kiểm tra đối chiếu | Xử lý pipeline theo yêu cầu bảo đảm audit |
-| Mã hóa cấu hình sai | Kiểm tra drift và metadata object | Ngăn thao tác không đáp ứng chính sách và xử lý dữ liệu bị ảnh hưởng |
-| Backup/phục hồi không đáp ứng | Lỗi backup, độ mới bản sao, kết quả diễn tập | Khắc phục năng lực và đánh giá lại mức rủi ro |
+| Cross-tenant access | Denial decisions with controlled tenant context; tenant mismatch detections | Investigate; block faulty path if violation confirmed |
+| Slow permission revocation | Policy publish/load latency; cache version | Alert and apply agreed degraded behavior |
+| Incomplete audit | Event backlog, forwarding errors, reconciliation checks | Fix pipeline per audit assurance requirements |
+| Misconfigured encryption | Drift checks and object metadata | Prevent non-compliant operations and handle affected data |
+| Unmet backup/recovery | Backup failures, copy freshness, drill results | Remediate capability and re-assess risk level |
 
-Đếm số lần bị từ chối không đủ chứng minh không có truy cập trái phép. Một đường phân quyền bị bỏ qua có thể không tạo ra sự kiện từ chối nào. Vì vậy, giám sát cần phối hợp với kiểm thử và kiểm tra cấu hình.
+Counting denial events alone does not prove there is no unauthorized access. A bypassed authorization path may produce zero denial events. Thus, monitoring must pair with testing and configuration checks.
 
-### 11.2. Chốt người nhận và tần suất
+### 11.2. Assigning recipients and cadence
 
-Mỗi nhóm tín hiệu cần có:
+Each signal group needs:
 
-- Người hoặc nhóm chịu trách nhiệm tiếp nhận.
-- Điều kiện phát cảnh báo và cách tránh bỏ sót sự kiện quan trọng.
-- Thời hạn phản hồi phù hợp với mức tác động.
-- Quy trình điều tra và chuyển cấp.
-- Cách bảo vệ dữ liệu trong tín hiệu.
-- Thời điểm xem lại ngưỡng, cách đo và hiệu quả cảnh báo.
+- Responsible person or team receiving alerts.
+- Alert firing conditions and safeguards against missing critical events.
+- Response deadlines aligned with impact level.
+- Investigation and escalation procedures.
+- Protection of data inside signals.
+- Schedule for reviewing thresholds, measurements, and alert effectiveness.
 
-Không thu thập mọi request body chỉ vì “có thể cần điều tra”. Dữ liệu giám sát phải phù hợp mục đích và yêu cầu bảo vệ dữ liệu đã chốt.
+Do not collect every request body just because "it might be needed for investigation." Monitoring data must fit purpose and agreed data-protection requirements.
 
-### 11.3. Trigger quay lại Prepare
+### 11.3. Triggers to return to Prepare
 
-Hồ sơ chuẩn bị cần được xem lại khi:
+Preparation records must be reviewed when:
 
-- Thêm loại thông tin hoặc mục đích xử lý.
-- Thêm tenant có đặc điểm vận hành khác đáng kể.
-- Thêm đường truy cập như tải trực tiếp, API đối tác hoặc thao tác hỗ trợ.
-- Đổi dịch vụ định danh, nhà cung cấp, vùng triển khai hoặc cơ chế backup.
-- Đổi nguồn nghĩa vụ hay phạm vi hợp đồng.
-- Thay đổi yêu cầu về gián đoạn hoặc mức mất dữ liệu.
-- Có sự cố, kết quả test trái ngược hoặc bằng chứng về giả định sai.
+- Adding information types or processing purposes.
+- Adding tenants with markedly different operational traits.
+- Adding access paths like direct downloads, partner APIs, or support actions.
+- Changing identity service, providers, deployment regions, or backup mechanisms.
+- Changing obligation sources or contract scope.
+- Changing disruption or data-loss requirements.
+- Incidents, contradictory test results, or evidence of wrong assumptions occur.
 
-Mục đích là cập nhật phần bị ảnh hưởng. Không cần mặc định viết lại mọi tài liệu khi chỉ có một thay đổi nhỏ, nhưng phải có căn cứ xác định phạm vi tác động.
+The goal is updating affected sections. You do not need to rewrite every document by default for a minor change, but you need a sound basis to determine impact scope.
 
-## 12. Bộ đầu ra và điều kiện sẵn sàng
+## 12. Output package and readiness criteria
 
-### 12.1. Hồ sơ Prepare gọn nhưng sử dụng được
+### 12.1. Lean but usable Prepare package
 
-| Đầu ra | Nội dung tối thiểu hữu ích |
+| Output | Minimum useful content |
 |---|---|
-| Hồ sơ hệ thống | Định danh hệ thống, chủ sở hữu, mục tiêu nghiệp vụ, trạng thái và nơi quản lý hồ sơ |
-| Bảng vai trò và quyết định | Ai cung cấp thông tin, ai thực hiện, ai có thẩm quyền quyết định |
-| Mô tả phạm vi | Thành phần, môi trường, dữ liệu, giao diện và phụ thuộc |
-| Danh mục tài sản/thông tin | Tài sản quan trọng, loại thông tin, vị trí, chủ sở hữu và vòng đời |
-| Mô hình đe dọa/risk register ban đầu | Kịch bản, tác động, căn cứ, chủ sở hữu và cách xử lý dự kiến |
-| Danh mục nguồn nghĩa vụ | Nguồn, phiên bản, tính áp dụng, người xác nhận |
-| Tập yêu cầu ban đầu | ID, nguồn, phạm vi, tiêu chí, trạng thái và câu hỏi mở |
-| Bảng phân bổ | Điểm thực thi, trách nhiệm, phụ thuộc và phần dùng chung |
-| Kế hoạch kiểm chứng | Phương pháp, điều kiện, bằng chứng và người thực hiện |
-| Định hướng giám sát | Tín hiệu quan trọng, chủ sở hữu và trigger đánh giá lại |
+| System profile | System ID, owner, business goals, status, and where records are managed |
+| Role and decision table | Who supplies info, who implements, who holds decision authority |
+| Scope description | Components, environments, data, interfaces, and dependencies |
+| Asset/information inventory | Critical assets, info types, locations, owners, and life cycles |
+| Initial threat model/risk register | Scenarios, impacts, rationale, owners, and intended treatment |
+| Obligation source registry | Sources, versions, applicability, confirming roles |
+| Initial requirement set | IDs, sources, scope, criteria, status, and open questions |
+| Allocation table | Enforcement points, responsibilities, dependencies, shared parts |
+| Verification plan | Methods, conditions, evidence, and executors |
+| Monitoring direction | Key signals, owners, and re-assessment triggers |
 
-Có thể quản lý các đầu ra trong công cụ hoặc kho hồ sơ mà tổ chức đang sử dụng. Việc đăng ký hệ thống cần liên kết đến một định danh ổn định và chủ sở hữu, giúp các nhóm tìm được đúng hồ sơ khi thay đổi hoặc xảy ra sự cố.
+Outputs can be managed in tools or repositories the organization already uses. System registration should link to a stable identifier and owner so teams find the right records during changes or incidents.
 
-### 12.2. Tiêu chí đi tiếp
+### 12.2. Readiness criteria to proceed
 
-Nhóm có thể đặt các tiêu chí sẵn sàng sau:
+Teams can set these readiness criteria:
 
-1. Phạm vi và luồng dữ liệu chính đã được người có trách nhiệm xác nhận.
-2. Tài sản, loại thông tin và phụ thuộc quan trọng đã được nhận diện.
-3. Vai trò quyết định rủi ro và người sở hữu hệ thống đã rõ.
-4. Rủi ro đáng kể có chủ sở hữu và hướng xử lý.
-5. Các nguồn nghĩa vụ quan trọng đã được xác định tính áp dụng hoặc có blocker rõ ràng.
-6. Yêu cầu quan trọng có tiêu chí chấp nhận và phương pháp kiểm chứng dự kiến.
-7. Các phần phân bổ cho nền tảng hoặc nhà cung cấp có xác nhận về trách nhiệm và giới hạn.
-8. Câu hỏi còn mở có người xử lý, mốc quyết định và đánh giá ảnh hưởng.
-9. Hồ sơ có định danh, phiên bản và cơ chế cập nhật.
+1. Scope and primary data flows confirmed by accountable roles.
+2. Critical assets, information types, and dependencies identified.
+3. Risk decision roles and system owner clearly assigned.
+4. Significant risks have owners and treatment directions.
+5. Key obligation sources have applicability determined or clear blockers recorded.
+6. Key requirements have acceptance criteria and intended verification methods.
+7. Allocations to platform or providers have confirmed responsibilities and limits.
+8. Open questions have owners, decision milestones, and impact assessments.
+9. Records have IDs, versions, and update mechanisms.
 
-Tiêu chí đi tiếp nên gắn với mốc công việc. Ví dụ, chưa chốt lịch lưu giữ có thể chặn phê duyệt thiết kế lưu trữ, trong khi chưa chốt một chi tiết giao diện không liên quan đến dữ liệu có thể được xử lý sau.
+Proceeding criteria should tie to work milestones. For example, unsettled retention schedules may block storage design approval, while an unsettled UI detail unrelated to data may be resolved later.
 
-“Đủ sẵn sàng để thiết kế tiếp” không phải kết luận rằng hệ thống đã kiểm chứng đạt hoặc được phép vận hành. Báo cáo phải nêu đúng loại quyết định đang được đưa ra.
+"Ready for further design" is not a conclusion that the system passed verification or is authorized to operate. Reports must state the exact type of decision being made.
 
-## 13. Mẫu hồ sơ Prepare
+## 13. Prepare record template
 
-Mẫu sau có thể được rút gọn theo quy mô, miễn là vẫn giữ được phạm vi, căn cứ và trách nhiệm:
+The template below can be scaled down by size, provided scope, rationale, and accountability remain intact:
 
 ```text
 PREPARE RECORD
@@ -642,52 +642,52 @@ Date / next review:
 - Work not yet implemented or verified:
 ```
 
-Mẫu không nên biến thành nơi sao chép nguyên trạng mọi tài liệu. Dùng tham chiếu có phiên bản để giữ một nguồn dữ liệu chính cho từng loại quyết định.
+The template should not become a place to copy every document verbatim. Use versioned references to keep a single source of truth for each decision type.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Bắt đầu bằng danh sách công cụ | Kiểm soát không gắn với rủi ro thực | Chốt nghiệp vụ, tài sản và kịch bản trước |
-| Coi sơ đồ triển khai là toàn bộ phạm vi | Bỏ sót con người, dữ liệu, quy trình và nhà cung cấp | Bổ sung luồng thông tin và trách nhiệm |
-| Để nhóm bảo mật quyết định mọi rủi ro | Người hiểu tác động nghiệp vụ không tham gia | Chốt thẩm quyền và trách nhiệm theo loại quyết định |
-| Dùng cùng một yêu cầu cho mọi hệ thống | Ngưỡng và cách thực hiện không phù hợp | Ghi rõ nguồn, phạm vi, tham số và giả định |
-| Tự chọn thời hạn lưu hoặc RTO/RPO | Đặc tả thiếu căn cứ và khó đáp ứng | Chốt cùng chủ sở hữu dữ liệu/nghiệp vụ và người có trách nhiệm |
-| Gọi mọi khuyến nghị là nghĩa vụ tuân thủ | Ưu tiên sai và tạo cam kết không rõ | Phân biệt nguồn bắt buộc, chính sách và lựa chọn giảm rủi ro |
-| Coi nhà cung cấp xử lý toàn bộ bảo mật | Bỏ sót cấu hình và tích hợp của ứng dụng | Lập bảng trách nhiệm và điều kiện sử dụng năng lực chung |
-| Ghi kiểm soát dự kiến như đã triển khai | Rủi ro hiện tại bị báo cáo thấp hơn thực tế | Tách kế hoạch, triển khai và bằng chứng |
-| Đánh dấu đóng câu hỏi khi mới có ticket | Che khuất đầu vào còn thiếu | Chỉ đóng khi có quyết định hoặc kết quả được ghi nhận |
-| Không cập nhật khi thêm luồng dữ liệu | Yêu cầu và phạm vi trở nên lỗi thời | Đặt trigger đánh giá tác động |
-| Cố hoàn tất tài liệu rồi mới nói chuyện với các bên | Các giả định sai tồn tại quá lâu | Dùng hồ sơ làm công cụ trao đổi và chốt quyết định từng phần |
+| Starting with a tool list | Controls detached from real risks | Lock business goals, assets, and scenarios first |
+| Treating deployment diagrams as full scope | Misses people, data, processes, and providers | Add information flows and responsibilities |
+| Letting security decide all risks | People who understand business impact are excluded | Set authority and duties by decision type |
+| Using the same requirement for every system | Unfitting thresholds and implementations | Record source, scope, parameters, and assumptions |
+| Picking retention or RTO/RPO arbitrarily | Unfounded specs hard to meet | Finalize with data/business owners and accountable roles |
+| Calling every recommendation a compliance obligation | Skewed priorities and unclear commitments | Separate mandatory sources, policies, and risk-reduction choices |
+| Assuming providers handle all security | Misses application config and integration | Build responsibility tables and shared-capability conditions |
+| Marking planned controls as implemented | Current risk reported lower than reality | Separate plans, implementation, and evidence |
+| Closing questions when a ticket is opened | Masks missing inputs | Close only when a recorded decision or result exists |
+| Failing to update when adding data flows | Requirements and scope go stale | Set impact-assessment triggers |
+| Trying to finish docs before talking to stakeholders | Wrong assumptions persist too long | Use records as collaboration tools to lock decisions incrementally |
 
-## 15. Bàn giao sang thiết kế và xác minh
+## 15. Handoff to design and verification
 
-Một lần bàn giao có ích cần chỉ ra điều đã được chốt, điều còn mở và bên nhận cần làm tiếp. Ví dụ với cổng hóa đơn:
+A useful handoff clearly separates what is locked, what remains open, and what the receiving team must do next. Example for the invoice portal:
 
 ```text
-Đã chốt:
-- Phạm vi API, worker, dữ liệu hóa đơn và kho tệp.
-- Quyền truy cập phải xét tenant và quyền của chủ thể.
-- Thu hồi quyền áp dụng cho quyết định mới trong tối đa 60 giây.
-- Phục hồi bao gồm tính nhất quán giữa database, metadata và tệp.
+Confirmed:
+- Scope covers API, worker, invoice data, and file store.
+- Access must check tenant and subject permissions.
+- Permission revocation applies to new decisions within 60 seconds max.
+- Recovery includes consistency across database, metadata, and files.
 
-Cần triển khai/thiết kế chi tiết:
-- Cơ chế nạp và hết hạn cache quyền.
-- Kiểm tra tenant tại các đường xử lý thực tế.
-- Cấu hình khóa và hành vi khi không dùng được khóa.
-- Schema audit và quyền bảo vệ kho audit.
+Needs detailed design/implementation:
+- Permission cache loading and expiration mechanism.
+- Tenant checks across actual processing paths.
+- Key configuration and behavior when keys are unavailable.
+- Audit schema and audit store protection permissions.
 
-Còn mở:
-- Lịch lưu giữ từng loại dữ liệu và bản sao.
-- Cam kết cụ thể của dịch vụ thông báo.
-- Cách xử lý các thao tác đang chạy tại thời điểm thu hồi quyền.
+Open:
+- Retention schedule per data type and copy.
+- Specific commitments of the notification service.
+- Handling in-flight operations at the time of permission revocation.
 
-Chưa có kết luận:
-- Các yêu cầu đã được triển khai đúng.
-- Các ngưỡng đã đạt trong kiểm thử hoặc diễn tập.
-- Hệ thống đã được phê duyệt vận hành.
+Not yet concluded:
+- Requirements are implemented correctly.
+- Thresholds are met in testing or drills.
+- System is authorized to operate.
 ```
 
-Các điểm còn mở phải được đưa vào kế hoạch phù hợp, không được biến mất khi chuyển nhóm hoặc chuyển giai đoạn. Thiết kế chi tiết cần giữ liên kết từ rủi ro và nghĩa vụ đến Requirement ID; kế hoạch xác minh tiếp tục liên kết Requirement ID đến test, bằng chứng và kết quả.
+Open items must enter appropriate plans and never vanish across team or phase handoffs. Detailed design must preserve links from risks and obligations to Requirement IDs; verification plans continue linking Requirement IDs to tests, evidence, and results.
 
-Prepare làm cho các quyết định bảo mật có căn cứ: hệ thống nào đang được xét, dữ liệu nào cần bảo vệ, ai chịu trách nhiệm, rủi ro nào dẫn đến yêu cầu nào và cách nào sẽ dùng để kiểm chứng. Khi các đầu vào này rõ ràng, nhóm mới có nền tảng vững để chọn kiểm soát, triển khai, đánh giá và duy trì chúng trong vòng đời phát triển.
+Prepare grounds security decisions: which system is in scope, what data needs protection, who is accountable, which risk drives which requirement, and how it will be verified. Once these inputs are clear, the team has a solid foundation to select, implement, assess, and maintain controls throughout the development life cycle.

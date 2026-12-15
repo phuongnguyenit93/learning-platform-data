@@ -1,341 +1,341 @@
-# Giữ dữ liệu vì có thể hữu ích: Anti-pattern “Just-in-case retention” trong phân loại và tối thiểu hóa dữ liệu
+# Keeping Data "Just in Case": The Just-in-Case Retention Anti-pattern in Classification and Data Minimization
 
-> **Chương:** Anti-pattern  
-> **Chủ đề:** Giữ dữ liệu vì có thể hữu ích  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Anti-pattern  
+> **Topic:** Keeping data because it might be useful  
+> **Module:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Design data classification and minimization policies from inventory and sensitivity labeling to defining usage purposes and sharing scopes. Learners apply masking, collection limitation, retention, data deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện anti-pattern **“giữ lại phòng khi có ích”** tại điểm thu thập, lưu trữ, xử lý, chia sẻ, logging, analytics, AI và sao lưu.
-2. Phân biệt **mục đích cụ thể, nhu cầu có thể chứng minh và quyền lưu giữ hợp lệ** với những lý do mơ hồ như “sau này làm AI”, “biết đâu phải điều tra” hoặc “storage rẻ”.
-3. Phân tích tác động của việc giữ thừa lên **bề mặt tấn công, IAM, classification, data subject rights, incident response, backups, vendor contracts và chi phí kỹ thuật**.
-4. Thực hiện đánh giá tối thiểu hóa theo **field, row, subject, độ chính xác, tần suất, thời gian, số bản sao và phạm vi người nhận**.
-5. Xây dựng **data inventory, lineage, purpose-to-field matrix, retention decision và owner approval** để xác định cái gì thật sự cần giữ.
-6. Phân biệt **deletion, restriction, masking, anonymization, aggregation, archival, encryption và retention hold**; không tự coi chúng tương đương.
-7. Thiết kế **điểm chặn từ đầu nguồn** trong Spring Boot, API DTO, SQL projection, Kafka event, SDK telemetry, AI/RAG và SaaS.
-8. Lập kế hoạch xử lý tồn đọng **dữ liệu đã tích lũy** trên database, cache, CDC, DLQ, object versions, logs, search index, analytics, provider và backup.
-9. Mô tả **ngoại lệ có căn cứ** như bằng chứng giao dịch, preservation hold, khôi phục dịch vụ hoặc mục đích pháp lý/hợp đồng áp dụng, kèm scope, người có thẩm quyền và kiểm tra định kỳ.
-10. Viết ví dụ **YAML policy-as-code, PostgreSQL SQL, Java 17/Spring Boot và JUnit** để kiểm thử thực thi field/retention policies.
-11. Dùng **synthetic fixtures** và test độc lập để chứng minh dữ liệu không được thu hoặc không được lưu quá phạm vi; không chỉ tin kết quả ticket “deleted”.
-12. Áp dụng một **case study nền tảng giao vận đa tenant**, ma trận kiểm thử end-to-end và checklist ra quyết định trước khi đưa thêm dữ liệu vào hệ thống.
+1. Identify the **"keep just in case"** anti-pattern at collection, storage, processing, sharing, logging, analytics, AI, and backup boundaries.
+2. Distinguish **specific purpose, demonstrable necessity, and valid retention authority** from vague rationales like "for AI later," "in case we need to investigate," or "storage is cheap."
+3. Analyze how excess retention affects **attack surface, IAM, classification, data subject rights, incident response, backups, vendor contracts, and engineering costs**.
+4. Perform minimization assessments across **fields, rows, subjects, precision, frequency, duration, copy count, and recipient scope**.
+5. Build **data inventories, lineage, purpose-to-field matrices, retention decisions, and owner approvals** to determine what genuinely needs to be kept.
+6. Distinguish **deletion, restriction, masking, anonymization, aggregation, archival, encryption, and retention holds** without treating them as equivalent.
+7. Design **source-side blocking points** in Spring Boot, API DTOs, SQL projections, Kafka events, SDK telemetry, AI/RAG, and SaaS.
+8. Plan remediation for accumulated **legacy data** across databases, caches, CDC, DLQs, object versions, logs, search indexes, analytics, providers, and backups.
+9. Define **justified exceptions** such as transaction evidence, preservation holds, service recovery, or applicable legal/contractual purposes, with scope, authorized approvers, and periodic reviews.
+10. Write **YAML policy-as-code, PostgreSQL SQL, Java 17/Spring Boot, and JUnit** examples to test enforcement of field/retention policies.
+11. Use **synthetic fixtures** and independent tests to prove data is neither collected nor retained out of scope, rather than trusting a "deleted" ticket status.
+12. Apply a **multi-tenant delivery platform case study**, an end-to-end test matrix, and a decision checklist before introducing more data into a system.
 
-## 1. Anti-pattern “Giữ dữ liệu vì có thể hữu ích” là gì?
+## 1. What Is the "Keep Data Just in Case" Anti-pattern?
 
-**Just-in-case retention** là hành vi thu hoặc giữ dữ liệu mà chưa xác định được **mục đích sử dụng hiện tại hoặc đã được phê duyệt đủ rõ**, chưa chứng minh **từng loại dữ liệu cần thiết đến mức nào**, hoặc không có quyết định **khi nào/nguyên nhân nào phải ngừng dùng, xóa, hạn chế hoặc đánh giá lại**.
+**Just-in-case retention** is collecting or keeping data without a **sufficiently clear current or approved usage purpose**, without proving **how much of each data category is needed**, or without a decision on **when and why to stop using, delete, restrict, or re-evaluate it**.
 
-Những câu nói thường mở đầu anti-pattern:
+Phrases that typically signal this anti-pattern:
 
-- “Cứ giữ nguyên raw payload, biết đâu sau này debug.”
-- “Sau này làm machine learning sẽ cần nhiều dữ liệu hơn.”
-- “Database còn nhiều dung lượng, xóa làm gì?”
-- “Cứ backup vĩnh viễn cho chắc.”
-- “Không chắc luật yêu cầu gì nên tốt nhất đừng xóa.”
-- “Đã có consent thì giữ mọi loại dữ liệu cho mọi tính năng.”
-- “Cứ gửi toàn bộ CustomerEntity, partner sẽ chọn field cần.”
-- “Data lake có quyền nội bộ nên cứ ingest hết.”
-- “Thay vì sửa collector, thêm DLP vào cuối đường ống.”
-- “Xóa UI thôi, giữ bảng ẩn để có thể khôi phục.”
+- "Keep the raw payload; we might need it for debugging later."
+- "We'll do machine learning later and will need more data."
+- "The database has plenty of space—why delete?"
+- "Just keep backups forever to be safe."
+- "Not sure what the law requires, so better not delete anything."
+- "We have consent, so keep every data type for every feature."
+- "Send the whole `CustomerEntity`; the partner will pick the fields it needs."
+- "The data lake has internal permissions, so ingest everything."
+- "Instead of fixing the collector, add DLP at the end of the pipeline."
+- "Only delete in the UI; keep a hidden table so we can restore it."
 
-Không phải mọi trường hợp **giữ dữ liệu cho một nhu cầu tương lai** đều sai. Một mục đích tương lai đã xác định, có căn cứ, có giới hạn và được duyệt có thể khác hoàn toàn việc giữ vô hạn vì hy vọng dữ liệu hữu ích. Anti-pattern nằm ở **thiếu mục đích, thiếu giới hạn, thiếu căn cứ quyết định hoặc không kiểm soát bản sao**, không phải ở thời gian lưu dài một cách máy móc.
+Not every instance of **retaining data for a future need** is wrong. A defined, justified, bounded, and approved future purpose differs completely from keeping data indefinitely in hopes it proves useful. The anti-pattern lies in **missing purpose, missing limits, missing decision basis, or uncontrolled copies**, not mechanically in long retention periods.
 
-### 1.1. Định nghĩa thực dụng
+### 1.1. Pragmatic Definition
 
-Một tập dữ liệu đang bị giữ “just in case” khi người chịu trách nhiệm **không trả lời kiểm chứng được** những câu hỏi sau:
+A dataset is being kept "just in case" when the accountable owner **cannot provide verifiable answers** to:
 
-1. Dữ liệu cụ thể nào và thuộc **ai/tenant nào**?
-2. **Mục đích, đầu ra hoặc nghĩa vụ** nào cần nó?
-3. Tại sao không thể dùng **ít field hơn, ít bản ghi hơn, ít chính xác hơn hoặc ít thời gian hơn**?
-4. Ai được **xem, sửa, xuất, phân tích hoặc chia sẻ**?
-5. Dữ liệu đi qua những **bản sao, nhà cung cấp và hệ thống dẫn xuất** nào?
-6. Điều kiện **kết thúc mục đích** là gì?
-7. Ai duyệt và bằng chứng nào cho thấy **retention/exception đang được thực hiện đúng**?
+1. Which specific data is held, and to **which person/tenant** does it belong?
+2. Which **purpose, output, or obligation** requires it?
+3. Why can we not use **fewer fields, fewer records, lower precision, or shorter duration**?
+4. Who is permitted to **view, modify, export, analyze, or share** it?
+5. Which **copies, providers, and derived systems** does the data pass through?
+6. What is the **end-of-purpose condition**?
+7. Who approved it, and what evidence shows **retention/exceptions are enforced properly**?
 
-Khi không thể trả lời, trạng thái phù hợp là **NEEDS_PURPOSE_REVIEW/UNJUSTIFIED_RETENTION**, chứ không tự nâng dữ liệu thành Public hay tự xóa mọi thứ mà chưa đánh giá tác động.
+When these cannot be answered, the appropriate state is **NEEDS_PURPOSE_REVIEW/UNJUSTIFIED_RETENTION**—never auto-downgrade data to Public or delete everything without an impact assessment.
 
-### 1.2. Khác biệt “có thể hữu ích” và “cần thiết”
+### 1.2. Difference Between "Might Be Useful" and "Necessary"
 
-Một trường như **recipientPhone** có thể rất hữu ích cho nhân viên giao hàng đang được phân công, nhưng không có nghĩa nó cần thiết để tính **tỷ lệ giao đúng giờ theo quận**. Business utility là một yếu tố cần xem xét; **necessity trong đúng purpose, audience, operation và lifecycle** mới quyết định lượng dữ liệu nên xử lý.
+A field like `recipientPhone` can be very useful to an assigned delivery courier, yet that does not make it necessary to compute **on-time delivery rates by district**. Business utility is one factor to weigh; **necessity within the exact purpose, audience, operation, and lifecycle** determines how much data should be processed.
 
-### 1.3. Anti-pattern có thể tồn tại dù dữ liệu được bảo mật tốt
+### 1.3. The Anti-pattern Can Exist Even When Data Is Well Secured
 
-DB có encryption at rest, IAM, network ACL và backup đều tốt vẫn có thể **giữ quá mức** nếu một schema chứa raw dữ liệu không còn purpose. Bảo mật và tối thiểu hóa hỗ trợ nhau nhưng **không thay thế** nhau.
+A DB with strong encryption at rest, IAM, network ACLs, and backups can still **over-retain** if a schema holds raw data with no remaining purpose. Security and minimization reinforce each other but **do not replace** each other.
 
-## 2. Vì sao anti-pattern dễ xuất hiện?
+## 2. Why Does This Anti-pattern Appear So Easily?
 
-Đội kỹ thuật thường tối ưu trước cho **khả năng debug, độ linh hoạt analytics và giảm chi phí thay đổi schema**, trong khi nghĩa vụ về mục đích, đối tượng dữ liệu và vòng đời lại nằm ở nhiều team khác nhau.
+Engineering teams often optimize first for **debuggability, analytics flexibility, and avoiding schema change costs**, while obligations around purpose, data subjects, and lifecycles span multiple teams.
 
-| Động lực | Lợi ích ngắn hạn | Hậu quả tiềm ẩn |
+| Driver | Short-Term Benefit | Potential Consequence |
 | --- | --- | --- |
-| “Cứ lưu raw JSON” | Điều tra incident nhanh hơn | Tăng PII trong storage/logs/backups |
-| “Ingest all columns” | Tránh sửa ETL về sau | Consumers có thể đọc dữ liệu không cần |
-| “Giữ mọi event vĩnh viễn” | Replay/backfill linh hoạt | Rehydrate dữ liệu đã bị sửa/xóa |
-| “Backup không bao giờ xóa” | Tâm lý phục hồi an toàn | Giữ dữ liệu ngoài lifecycle, tăng recovery risk |
-| “SDK bật autocapture” | Không cần thiết kế event | Thu input, location hoặc identifiers thừa |
-| “Gửi nguyên object tới vendor” | Tích hợp nhanh | Chia sẻ ngoài purpose và khó thu hồi |
-| “Làm data lake cho AI tương lai” | Có corpus ban đầu | Consent/purpose/processor/retention chưa rõ |
-| “Soft-delete mọi thứ” | Khôi phục nhầm lẫn dễ | Dữ liệu vẫn có thể được truy vấn/đưa vào BI |
-| “Không rõ ai là owner” | Không bị cản release | Không ai review mục đích và expiry |
-| “Không có job xóa” | Không phải xây lifecycle | Retention trở thành vô hạn thực tế |
+| "Just store raw JSON" | Faster incident investigation | Increases PII in storage/logs/backups |
+| "Ingest all columns" | Avoids updating ETL later | Consumers can read unneeded data |
+| "Keep all events forever" | Flexible replay/backfill | Rehydrates modified/deleted data |
+| "Never expire backups" | Perceived recovery safety | Retains data outside lifecycle, increases recovery risk |
+| "Enable SDK autocapture" | No event design needed | Collects excess inputs, locations, or identifiers |
+| "Send whole object to vendor" | Fast integration | Sharing outside purpose and hard to retract |
+| "Build a lake for future AI" | Ready initial corpus | Unclear consent/purpose/processor/retention |
+| "Soft-delete everything" | Easy recovery from mistakes | Data remains queryable/ingested into BI |
+| "Unclear owner" | Does not block releases | No one reviews purpose and expiry |
+| "No deletion job" | No lifecycle to build | Retention becomes effectively infinite |
 
-### 2.1. Chi phí lưu trữ không phải thước đo rủi ro
+### 2.1. Storage Cost Is Not the Measure of Risk
 
-Giá lưu một cột hoặc object có thể thấp, nhưng chi phí **IAM, encryption keys, processor review, data subject request, incident containment, legal discovery, migration, restore và lineage** tăng theo số nơi dữ liệu hiện diện.
+Storing one column or object may look cheap, yet the costs of **IAM, encryption keys, processor reviews, data subject requests, incident containment, legal discovery, migrations, restores, and lineage** scale with the number of places data resides.
 
-### 2.2. Tâm lý “để đó an toàn hơn”
+### 2.2. The "Safer to Keep It" Mindset
 
-Giữ lại có thể giảm nguy cơ xóa nhầm, nhưng **gia tăng khả năng tiết lộ và dùng sai**. Phương án tốt không phải “xóa hết ngay” mà là **mô hình decision với safeguard, verification, hold và rollback phù hợp**.
+Keeping data may reduce accidental deletion risk, yet it **increases disclosure and misuse risk**. The sound approach is not "delete everything immediately," but a **decision model with proper safeguards, verification, holds, and rollback**.
 
-### 2.3. Phân tách owner không rõ
+### 2.3. Unclear Ownership Boundaries
 
-Business owner quyết định purpose, kỹ thuật tạo storage, data science sử dụng downstream, vendor giữ bản sao. Nếu không có người chịu trách nhiệm **xuyên asset và recipient**, mọi team đều có động lực giữ thêm một bản “cho chắc”.
+Business owners decide purpose, engineering provisions storage, data science consumes downstream, and vendors hold copies. Without someone accountable **across assets and recipients**, every team has an incentive to keep an extra copy "just to be safe."
 
-### 2.4. Đo lường lệch mục tiêu
+### 2.4. Misaligned Metrics
 
-Một dashboard đo **số records, dung lượng lake, số events và model feature coverage** dễ khuyến khích giữ thêm, nhưng không đo **tỷ lệ fields không có purpose, data age không có exception, số raw copies hay deletion effectiveness**.
+A dashboard measuring **record counts, lake volume, event volume, and model feature coverage** encourages keeping more, while failing to measure **the share of fields without a purpose, data age without an exception, raw copy count, or deletion effectiveness**.
 
-## 3. Threat model: Từ một field dư đến nhiều đường rủi ro
+## 3. Threat Model: From One Extra Field to Multiple Risk Paths
 
 ~~~mermaid
 flowchart TD
-    A[Thu thập thêm dữ liệu không cần] --> B[Primary database và event history]
+    A[Collect unnecessary extra data] --> B[Primary database and event history]
     B --> C[Application logs/APM]
     B --> D[CDC, Kafka, DLQ]
-    B --> E[BI và analytics]
+    B --> E[BI and analytics]
     B --> F[SaaS/partner API]
     B --> G[Backup/DR]
     E --> H[AI/RAG, training, exports]
-    D --> I[Replay và tái tạo bản cũ]
-    F --> J[Subprocessor và provider caches]
-    C --> K[SIEM và support tickets]
-    G --> L[Restore mang dữ liệu cũ]
-    H --> M[Tăng linkability và exposure]
+    D --> I[Replay and recreating old copies]
+    F --> J[Subprocessors and provider caches]
+    C --> K[SIEM and support tickets]
+    G --> L[Restores reintroducing old data]
+    H --> M[Increased linkability and exposure]
     I --> M
     J --> M
     K --> M
     L --> M
 ~~~
 
-### 3.1. Bề mặt tấn công tăng theo đường đi
+### 3.1. Attack Surface Expands Along Data Paths
 
-Một bản ghi contact dư có thể được **sao chép sang log, ETL và provider** dù ứng dụng không chủ đích chia sẻ. Số đường cần kiểm soát, phân quyền, giám sát và xử lý khi có sự cố tăng theo data graph, không chỉ database size.
+An unneeded contact record can be **copied to logs, ETL, and providers** even when the application did not intend to share it. The number of paths to govern, authorize, monitor, and contain during an incident grows with the data graph, not merely database size.
 
-### 3.2. Rủi ro sai người và sai mục đích
+### 3.2. Wrong-Actor and Wrong-Purpose Risks
 
-Một service account có quyền SELECT cả CustomerEntity nhưng job chỉ cần status có thể trở thành đường **cross-tenant export** nếu thiếu authorization. Một AI retrieval tool lấy raw support notes để trả “đơn đã giao chưa?” vừa làm thừa prompt data vừa có thể tiết lộ dữ liệu người khác.
+A service account with `SELECT` on the entire `CustomerEntity` when a job only needs `status` can become a **cross-tenant export** vector if authorization is missing. An AI retrieval tool pulling raw support notes to answer "was the order delivered?" both bloats prompt data and risks disclosing someone else's data.
 
-### 3.3. Rủi ro data resurrection
+### 3.3. Data Resurrection Risk
 
-Xóa contact ở source hôm nay nhưng **ETL backfill, Kafka replay, old cache hoặc backup restore** ngày mai có thể phục hồi giá trị cũ. Chỉ thiết kế xóa primary row không giải quyết anti-pattern giữ bản sao.
+Deleting contact data at the source today can be undone tomorrow by **ETL backfills, Kafka replays, stale caches, or backup restores** rehydrating old values. Designing deletion solely for the primary row does not solve copy retention.
 
-### 3.4. Rủi ro chứng cứ không còn kiểm soát
+### 3.4. Uncontrolled "Audit Evidence" Risk
 
-Lưu raw data “để có thể audit” có thể tạo chính hệ thống không có ACL/retention. Evidence tốt thường là **metadata, event type, policyRef, decisionRef, result và restricted vault khi cần**, không phải dump toàn bộ bản ghi vào mỗi ticket.
+Storing raw data "in case we need to audit" can create an un-ACL'd, un-retention-managed system of its own. Good evidence usually consists of **metadata, event type, `policyRef`, `decisionRef`, result, and a restricted vault when needed**—not dumping full records into every ticket.
 
-## 4. Nhận diện anti-pattern theo từng lớp dữ liệu
+## 4. Spotting the Anti-pattern Across Data Layers
 
-| Lớp | Dấu hiệu “giữ phòng khi cần” | Câu hỏi kiểm tra |
+| Layer | "Just in Case" Sign | Inspection Question |
 | --- | --- | --- |
-| Form/collection | Trường bắt buộc nhưng feature không dùng | Có quyết định necessity không? |
-| Mobile SDK | Autocapture tất cả screen inputs | Network egress có field dư không? |
-| API | Nhận và persist full request payload | Có strict DTO/allowed fields không? |
-| Database | Unused columns, soft-delete vĩnh viễn | Có lifecycle owner và end event không? |
-| Event broker | Before/after image mọi column | Subscriber nào có purpose? |
-| Debug logs | Request/response body được ghi đầy đủ | Có thể dùng structured metadata? |
-| BI/data lake | Raw tables được replicate hàng loạt | Query có cần row/identifier không? |
-| Search/OCR | Text/chunks vẫn tồn tại sau source change | Có lineage và propagation không? |
-| AI context | Full profile đưa vào prompt | Có tool-level projection không? |
-| SaaS | Sync mọi contact vào nhiều provider | Recipient contract có đúng scope? |
-| Nonprod | Clone prod không có expiry | Synthetic data có đáp ứng được? |
-| Backup/DR | Snapshot không có inventory/retention | Có restore gate/hold decision không? |
-| Export/file | CSV lưu ở shared drive vô thời hạn | Recipient, expiry, dispose evidence? |
-| Audit | Lưu raw proofs vì “cần chứng minh” | Có evidence tối thiểu thay thế? |
+| Form/collection | Required fields unused by features | Is there a documented necessity decision? |
+| Mobile SDK | Autocapture of all screen inputs | Does network egress carry extra fields? |
+| API | Accepts and persists full request payload | Are there strict DTOs/allowed fields? |
+| Database | Unused columns, permanent soft-deletes | Is there a lifecycle owner and end event? |
+| Event broker | Before/after images of every column | Which subscribers have a valid purpose? |
+| Debug logs | Full request/response bodies logged | Can structured metadata suffice? |
+| BI/data lake | Raw tables replicated wholesale | Do queries need rows/identifiers? |
+| Search/OCR | Text/chunks persist after source changes | Is there lineage and propagation? |
+| AI context | Full profile injected into prompts | Is there tool-level projection? |
+| SaaS | Sync all contacts to multiple providers | Is the recipient contract properly scoped? |
+| Nonprod | Prod clones without expiry | Would synthetic data suffice? |
+| Backup/DR | Snapshots without inventory/retention | Are there restore gates/hold decisions? |
+| Export/file | CSVs on shared drives indefinitely | Recipient, expiry, disposition evidence? |
+| Audit | Raw proofs stored "to prove things" | Is minimal evidence an alternative? |
 
-### 4.1. Một field không được dùng chưa chắc có thể xóa ngay
+### 4.1. An Unused Field Cannot Necessarily Be Deleted Immediately
 
-Có thể field phục vụ **khôi phục, reconciliation, fraud review, dispute resolution, audit hoặc nghĩa vụ hồ sơ hợp lệ** dù không xuất hiện trong API hiện tại. Cần xác định **owner/obligation/retention policy có thẩm quyền**, không kết luận chỉ bằng static code search.
+A field may serve **recovery, reconciliation, fraud review, dispute resolution, audit, or valid recordkeeping obligations** even if it does not appear in current APIs. Identify the **authoritative owner/obligation/retention policy**, rather than concluding from static code search alone.
 
-### 4.2. Một field đang được dùng chưa chắc được phép giữ
+### 4.2. A Used Field Is Not Automatically Permitted to Keep
 
-Code hiện đang đọc recipientPhone để hiển thị dashboard không tự chứng minh **business need hoặc purpose hợp lệ**. Trước khi viết lại pipeline, phân biệt **current technical dependency** và **approved processing requirement**.
+Code currently reading `recipientPhone` to render a dashboard does not prove **business need or valid purpose**. Before rewriting a pipeline, separate **current technical dependencies** from **approved processing requirements**.
 
-### 4.3. Không lấy “không thấy ai dùng” làm bằng chứng đủ
+### 4.3. Do Not Treat "No Observed Usage" as Sufficient Proof
 
-Query log có thể không bao phủ offline jobs, disaster recovery hoặc legally required hold. Nên kết hợp **lineage, owner consultation, access/use metrics, application tests và preservation review**.
+Query logs may miss offline jobs, disaster recovery, or legally required holds. Combine **lineage, owner consultation, access/usage metrics, application tests, and preservation reviews**.
 
-## 5. Phân biệt data minimization và retention limitation
+## 5. Distinguishing Data Minimization From Retention Limitation
 
-**Data minimization** trả lời **thu và xử lý bao nhiêu, ở chi tiết nào, cho ai/mục đích gì**. **Retention limitation** trả lời **giữ đến điều kiện/thời điểm nào, xử lý ra sao khi purpose kết thúc**. Hai cơ chế liên quan nhưng không trùng nhau.
+**Data minimization** answers **how much to collect and process, at what granularity, and for whom/which purpose**. **Retention limitation** answers **until what condition or time to retain, and how to handle data when the purpose ends**. The two mechanisms are related but distinct.
 
-### 5.1. Bảy trục đánh giá tối thiểu hóa
+### 5.1. Seven Axes of Minimization Assessment
 
-| Trục | Câu hỏi | Ví dụ cải thiện |
+| Axis | Question | Improvement Example |
 | --- | --- | --- |
-| Field | Có cần cột này? | Không lấy recipientPhone cho status BI |
-| Record/subject | Có cần mọi khách/đơn? | Chỉ assigned shipments |
-| Precision | Cần độ chính xác nào? | Zone thay exact GPS |
-| Frequency | Cần thu bao nhiêu lần? | On-change thay continuous tracking |
-| Time window | Cần bao nhiêu lịch sử? | Bucket thời gian phục vụ báo cáo |
-| Copy count | Cần bao nhiêu nơi lưu? | Không gửi raw body vào APM/CRM |
-| Recipient/operation | Ai cần xem/làm gì? | Mask for support, omit for analytics |
+| Field | Is this column needed? | Omit `recipientPhone` from status BI |
+| Record/subject | Are all customers/orders needed? | Assigned shipments only |
+| Precision | What precision is required? | Zone instead of exact GPS |
+| Frequency | How often must we collect? | On-change instead of continuous tracking |
+| Time window | How much history is needed? | Time buckets for reporting |
+| Copy count | How many places store it? | Stop sending raw bodies to APM/CRM |
+| Recipient/operation | Who needs to view/do what? | Mask for support, omit for analytics |
 
-### 5.2. Tối thiểu hóa không chỉ là xóa sau khi thu
+### 5.2. Minimization Is Not Just Deleting After Collection
 
-Nếu mobile SDK đã gửi exact location sang vendor và backend xóa ngay sau đó, **data đã vượt trust boundary**. Mô hình mạnh hơn là **không thu hoặc coarsen trước egress**.
+If a mobile SDK already sent exact location to a vendor and the backend deletes it immediately afterward, **data has already crossed the trust boundary**. Stronger design **avoids collecting or coarsens before egress**.
 
-### 5.3. Retention phải có trigger
+### 5.3. Retention Must Have a Trigger
 
-“Giữ 90 ngày kể từ lúc tạo” chỉ là một **ví dụ cấu hình giả định**; có case retention tính từ **kết thúc hợp đồng, hoàn tất delivery, giải quyết tranh chấp, cuối chu kỳ báo cáo hoặc event pháp lý**. Không dùng số ngày chung thay policy được phê duyệt.
+"Keep 90 days from creation" is merely an **illustrative config example**; some cases measure retention from **contract end, delivery completion, dispute resolution, reporting cycle close, or a legal event**. Never substitute a generic day count for an approved policy.
 
-### 5.4. Không trộn retention với availability
+### 5.4. Do Not Conflate Retention With Availability
 
-Một backup phục vụ restore không tự được dùng cho analytics. Một tài liệu giữ trong restricted evidence vault không tự được chia sẻ với marketing. **Keep for purpose A** không mang nghĩa **may use for purpose B**.
+A backup retained for restore is not automatically usable for analytics. A document held in a restricted evidence vault is not automatically shareable with marketing. **Keep for purpose A** does not mean **may use for purpose B**.
 
-## 6. Mục đích cụ thể và câu hỏi “nếu bỏ đi, điều gì hỏng?”
+## 6. Specific Purpose and the "If Removed, What Breaks?" Test
 
-Trước khi quyết định giữ, cần mô tả **purpose có thể kiểm tra**: ai thực hiện, đầu ra gì, dữ liệu nào, điều kiện dừng và rủi ro nếu không có dữ liệu.
+Before deciding to retain data, specify a **testable purpose**: who acts, what output is produced, which data is used, stop conditions, and the impact if the data is absent.
 
-### 6.1. Purpose statement yếu và mạnh
+### 6.1. Weak vs. Stronger Purpose Statements
 
-| Yếu | Mạnh hơn |
+| Weak | Stronger |
 | --- | --- |
-| “Dùng cho vận hành” | Đối soát trạng thái của đơn giao đang hoạt động |
-| “Có thể phục vụ AI” | Đánh giá bộ test hư cấu cho phát hiện ticket route sai trong thử nghiệm đã duyệt |
-| “Phân tích sau” | Báo cáo số đơn giao chậm theo zone và tuần |
-| “Phòng khi cần điều tra” | Lưu bằng chứng theo category/case và hold đã được phê duyệt |
-| “Giữ để support” | Hỗ trợ ticket cụ thể trong khoảng xử lý được phép |
-| “Cho compliance” | Theo chính sách lưu hồ sơ được người có thẩm quyền xác nhận |
-| “Cho marketing” | Gửi loại thông tin cụ thể theo purpose và quyền áp dụng |
+| "For operations" | Reconciling status of active delivery orders |
+| "Might help AI" | Evaluating synthetic test sets for misrouted-ticket detection in an approved trial |
+| "Analyze later" | Reporting late delivery counts by zone and week |
+| "In case of investigation" | Preserving evidence by approved case/category and hold |
+| "Keep for support" | Assisting a specific ticket within its permitted handling window |
+| "For compliance" | Per recordkeeping policy confirmed by authorized roles |
+| "For marketing" | Sending specific communications per applicable purpose and authority |
 
-Một purpose mô tả cụ thể **chưa tự hợp lệ về mặt pháp lý**; còn cần đánh giá basis/conditions/hợp đồng theo bối cảnh. Nhưng nó cho phép chủ sở hữu và tester xác định mức data thực sự cần.
+A specifically worded purpose **is not automatically lawful**; it still requires evaluating basis/conditions/contracts in context. Yet it enables owners and testers to determine the data actually needed.
 
-### 6.2. The deletion challenge
+### 6.2. The Deletion Challenge
 
-Đối với mỗi field, hỏi:
+For each field, ask:
 
-1. Nếu **không thu từ đầu**, tính năng nào thất bại?
-2. Nếu chỉ giữ **coarse/aggregate value**, kết quả nào thay đổi?
-3. Nếu xóa sau end event, có **nghĩa vụ hoặc use case đã duyệt** nào bị ảnh hưởng?
-4. Nếu consumer cần lại, có thể **thu lại đúng lúc từ nguồn có thẩm quyền** thay vì tích trữ trước?
-5. Nếu phải giữ, có thể **isolate/quarantine/restrict** thay vì mở quyền chung?
+1. If **not collected at all**, which feature fails?
+2. If only a **coarse/aggregate value** is kept, which outcome changes?
+3. If deleted after the end event, which **approved obligation or use case** is impacted?
+4. If a consumer needs it later, can it be **fetched just-in-time from an authoritative source** rather than stockpiled?
+5. If retention is required, can it be **isolated/quarantined/restricted** instead of broadly accessible?
 
-Kết quả không nên là một cuộc thi xóa dữ liệu; nó là **necessity assessment với evidence**.
+The outcome should not be a race to delete data; it should be an **evidence-backed necessity assessment**.
 
-### 6.3. Business utility cần được chứng minh
+### 6.3. Business Utility Must Be Substantiated
 
-Một phát biểu “AI có thể tăng conversion 5%” chưa đủ nếu không có **scope, giả thuyết, phương pháp kiểm thử, alternative dữ liệu tối thiểu, approval và disposal plan**. Không được bịa một lợi ích định lượng để hợp thức hóa retention.
+A claim that "AI might lift conversion by 5%" is insufficient without **scope, hypothesis, test methodology, lower-data alternatives, approval, and a disposal plan**. Never invent quantitative benefits to justify retention.
 
-### 6.4. Purpose thay đổi thì quyết định cần review
+### 6.4. Purpose Changes Require Re-evaluation
 
-Dữ liệu được thu để hoàn tất giao hàng không tự được **training model hoặc gửi cho BI vendor khác**. New purpose có thể cần assessment và authorization mới, dù source field giống nhau.
+Data collected to fulfill delivery cannot automatically be used for **model training or sent to another BI vendor**. A new purpose can require a fresh assessment and authorization even when the source fields are identical.
 
-## 7. Ma trận field–purpose: Ví dụ nền tảng giao vận
+## 7. Field–Purpose Matrix: Delivery Platform Example
 
-Xét một hệ thống giao hàng có **Courier App, Customer Status API, Partner Status Webhook và Analytics Dashboard**.
+Consider a delivery system with a **Courier App, Customer Status API, Partner Status Webhook, and Analytics Dashboard**.
 
-| Field | Courier được phân công | Status API khách | Partner status | Analytics dashboard |
+| Field | Assigned Courier | Customer Status API | Partner Status | Analytics Dashboard |
 | --- | --- | --- | --- | --- |
-| partnerShipmentRef | Có thể cần | Có thể cần dạng scoped | Có | Không nếu aggregate đủ |
-| deliveryStatus | Có | Có | Có | Theo category |
-| statusUpdatedAt | Có | Có | Có thể | Time bucket |
-| recipientName | Có thể cần | Không mặc định | Không | Không |
-| recipientPhone | Có thể cần | Không | Không | Không |
-| fullDeliveryAddress | Có thể cần | Không mặc định | Không | Không |
-| zone | Có | Có thể | Có thể | Có |
-| exactGPS | Chỉ nếu task hợp lệ cần | Không mặc định | Không | Không |
-| deliveryNote | Có thể cho task | Không | Không | Không |
-| proofDocumentBytes | Chỉ theo quyền | Không mặc định | Không | Không |
-| proofAvailable | Có thể | Có thể | Có thể | Không nếu không cần |
-| JWT/accessToken | Chỉ auth boundary | Không trong data output | Không | Không |
-| tenantRef | Trusted server context | Trusted auth scope | Recipient scoping | Không làm public identifier |
+| `partnerShipmentRef` | May be needed | May be needed (scoped) | Yes | No if aggregates suffice |
+| `deliveryStatus` | Yes | Yes | Yes | By category |
+| `statusUpdatedAt` | Yes | Yes | Possibly | Time bucket |
+| `recipientName` | May be needed | No by default | No | No |
+| `recipientPhone` | May be needed | No | No | No |
+| `fullDeliveryAddress` | May be needed | No by default | No | No |
+| `zone` | Yes | Possibly | Possibly | Yes |
+| `exactGPS` | Only if valid task needs | No by default | No | No |
+| `deliveryNote` | Possibly for task | No | No | No |
+| `proofDocumentBytes` | Only per permission | No by default | No | No |
+| `proofAvailable` | Possibly | Possibly | Possibly | No if unneeded |
+| `JWT/accessToken` | Auth boundary only | Never in data output | No | No |
+| `tenantRef` | Trusted server context | Trusted auth scope | Recipient scoping | Not as public identifier |
 
-Bảng trên là **minh họa cho bài học**, không áp đặt cùng requirements cho mọi dịch vụ giao vận. Cần business owner/records/security/privacy quyết định những phần phụ thuộc hợp đồng, pháp lý và vận hành.
+This table is **illustrative for this lesson**, not a uniform requirement for every delivery service. Business owners, records, security, and privacy must decide what depends on contracts, laws, and operations.
 
-### 7.1. Vì sao giữ full OrderEntity là anti-pattern?
+### 7.1. Why Keeping the Full `OrderEntity` Is an Anti-pattern
 
-Partner chỉ cần **status, partnerShipmentRef và occurredAt**. Gửi nguyên **OrderEntity** tiết lộ những field người nhận không cần; về sau khi entity thêm **recipientIdDocument**, webhook có thể leak thêm dù change vẫn tương thích JSON.
+A partner only needs **status, `partnerShipmentRef`, and `occurredAt`**. Sending the full `OrderEntity` exposes fields the recipient does not need; later, if `recipientIdDocument` is added to the entity, the webhook may silently leak it even though the JSON remains backwards-compatible.
 
-### 7.2. Mục tiêu khác nhau không dùng chung raw export
+### 7.2. Distinct Goals Do Not Share Raw Exports
 
-Courier cần contact trong đúng assignment; dashboard chỉ cần counts. Không nên thiết kế một endpoint **/orders/full** cho cả mobile courier và BI với lời hứa “consumer tự bỏ các cột thừa”.
+Couriers need contact info during active assignments; dashboards only need counts. Never design a single `/orders/full` endpoint for both mobile couriers and BI with the promise "the consumer will drop unneeded columns."
 
-### 7.3. Thực thi tối thiểu hóa ở upstream
+### 7.3. Enforce Minimization Upstream
 
-Tạo **DTO, query projection, field allowlist, schema contract và recipient authorization** trước serialization. Mask sau khi payload đã rời service không ngăn downstream copies.
+Build **DTOs, query projections, field allowlists, schema contracts, and recipient authorization** before serialization. Masking after a payload has left the service does not stop downstream copies.
 
-### 7.4. Làm sao chứng minh giảm giữ thừa?
+### 7.4. How to Prove Excess Retention Was Reduced
 
-Dùng synthetic A/B tenants cùng local orderRef, fake contact marker, test sink; verify **partner không nhận contact ở body/header/query**, BI không truy cập base phone columns và logs không có raw values. Chỉ test response 200 là chưa đủ.
+Use synthetic tenants A/B with the same local `orderRef`, fake contact markers, and test sinks; verify **the partner receives no contact info in body/headers/query**, BI cannot access base phone columns, and logs contain no raw values. Testing only for HTTP 200 is not enough.
 
-## 8. Retention có căn cứ khác hẳn “không dám xóa”
+## 8. Justified Retention Differs From "Afraid to Delete"
 
-Có những mục đích hoặc điều kiện cần giữ dữ liệu, như **chứng cứ giao dịch, tính toàn vẹn kiểm toán, xử lý tranh chấp, bảo mật, khôi phục hoặc nghĩa vụ theo luật/hợp đồng**. Điểm cốt lõi là **căn cứ, phạm vi, trách nhiệm và điều kiện kết thúc/review**.
+There are legitimate purposes and conditions requiring data retention, such as **transaction evidence, audit integrity, dispute handling, security, recovery, or applicable legal/contractual obligations**. The crux is **basis, scope, accountability, and end/review conditions**.
 
-### 8.1. So sánh hai cách giữ
+### 8.1. Comparing Two Approaches to Retention
 
-| Giữ “phòng khi hữu ích” | Giữ có căn cứ và giới hạn |
+| Keeping "Just in Case" | Justified and Bounded Retention |
 | --- | --- |
-| Không có mục đích cụ thể | purposeRef/obligationRef rõ |
-| “Bất cứ ai cần” | Role, tenant, operation scoping |
-| Giữ mọi field | Field/record category cần thiết |
-| Không biết khi nào hết | Retention trigger/policy |
-| Cứ copy sang lake | Inventory và approved recipients |
-| Không biết ai duyệt | Owner/approver và review |
-| Không phân biệt serve/preserve | Restricted archive/hold handling |
-| Ticket ghi “done” | Per-target evidence và limitation |
-| Delete trái giờ là sợ mất | Backup/recovery và safety rails có thể test |
+| No specific purpose | Clear `purposeRef`/`obligationRef` |
+| "Anyone who needs it" | Role, tenant, and operation scoping |
+| Keep every field | Necessary fields/record categories |
+| Unknown expiration | Retention trigger/policy |
+| Copy straight to lake | Inventory and approved recipients |
+| Unknown approver | Owner/approver and review |
+| No serve vs. preserve split | Restricted archive/hold handling |
+| Ticket says "done" | Per-target evidence and limitations |
+| Fear deleting breaks things | Testable backup/recovery and safety rails |
 
-### 8.2. Trường hợp legitimate preservation
+### 8.2. Legitimate Preservation Case
 
-Một invoice có thể phải giữ theo retention rule áp dụng dù profile liên hệ đã được xử lý. Nhưng **giữ invoice** không tự cho phép giữ **marketing export và APM raw body** của cùng subject. Hold phải được xác định theo **asset/record/category/purpose**.
+An invoice may have to be retained under an applicable retention rule even after a contact profile has been dispositioned. Yet **retaining the invoice** does not authorize keeping **marketing exports and raw APM bodies** for the same subject. Holds must be scoped by **asset/record/category/purpose**.
 
-### 8.3. Exception cần được review, không phải lối thoát mặc định
+### 8.3. Exceptions Require Review, Not a Default Escape Hatch
 
-Nếu chưa có khả năng xóa một loại object từ backup, có thể cần **restore safeguards, lifecycle plan, restricted access, timebound review** theo policy. “Không xóa được” không đồng nghĩa quyền giữ vô hạn hoặc được phát lại khi restore.
+If an immutable backup cannot yet selectively erase one object type, policy may require **restore safeguards, lifecycle plans, restricted access, and time-bound reviews**. "Cannot delete it" does not mean infinite retention rights or permission to replay it on restore.
 
-### 8.4. Không tự áp một thời hạn pháp luật
+### 8.4. Never Invent a Universal Statutory Period
 
-Quyền và thời hạn retention/deletion phụ thuộc **jurisdiction, data category, role của tổ chức, hợp đồng, hold và hoàn cảnh**. Bài dùng policyRefs và sự kiện kết thúc, không đưa ra số ngày như kết luận phổ quát.
+Retention/deletion rights and durations depend on **jurisdiction, data category, organizational role, contracts, holds, and context**. This lesson uses `policyRefs` and end events rather than presenting day counts as universal conclusions.
 
-## 9. Data inventory: Không thể xóa cái mình không biết đang giữ
+## 9. Data Inventory: You Cannot Delete What You Do Not Know You Hold
 
-Một tổ chức muốn loại dữ liệu thừa trước hết phải biết **đã thu dữ liệu gì, ở đâu, với mục đích nào, ai được nhận và bản sao nào đã phát sinh**. Inventory không chỉ liệt kê bảng database.
+To eliminate excess data, an organization must first know **what was collected, where it resides, for what purpose, who receives it, and what copies were created**. An inventory is more than a list of database tables.
 
-### 9.1. Inventory contract tối thiểu
+### 9.1. Minimum Inventory Contract
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| assetRef/sourceRef | Dataset, object, message hay document |
-| ownerRef/stewardRef | Người quyết định mục đích và người duy trì metadata |
-| classificationRef | Loại/sensitivity và nguồn gắn nhãn |
-| fieldCategoryRefs | Contact, location, financial, identifier, free text... |
-| purposeRefs | Mục đích đã được phê duyệt cho mỗi processing |
-| collectionPointRefs | Form, API, SDK, OCR, producer, vendor import |
-| recipientRefs | Internal workload, employee roles, provider/subprocessor |
-| subjectMappingRef | Cách liên kết với người/tenant |
-| retentionPolicyRef | Trigger, duration rule, hold/exceptions |
-| endOfPurposeEvent | Điều kiện kết thúc nhu cầu |
-| lifecycleActionRef | Delete/restrict/archive/aggregate theo scope |
-| derivedAssetRefs | Search, logs, BI, cache, outbox, AI, backup |
-| accessControlRefs | IAM/ABAC/RLS/token scopes |
-| lastObservedAt | Evidence data/copy hiện diện ở thời điểm nào |
-| status | KNOWN/UNOWNED/UNMAPPED/UNDER_REVIEW |
-| dispositionEvidenceRefs | Bằng chứng xử lý và limitation |
+| `assetRef`/`sourceRef` | Dataset, object, message, or document |
+| `ownerRef`/`stewardRef` | Purpose decision-maker and metadata maintainer |
+| `classificationRef` | Category/sensitivity and labeling provenance |
+| `fieldCategoryRefs` | Contact, location, financial, identifier, free text... |
+| `purposeRefs` | Approved purposes for each processing activity |
+| `collectionPointRefs` | Forms, APIs, SDKs, OCR, producers, vendor imports |
+| `recipientRefs` | Internal workloads, employee roles, providers/subprocessors |
+| `subjectMappingRef` | How records link to a person/tenant |
+| `retentionPolicyRef` | Trigger, duration rule, holds/exceptions |
+| `endOfPurposeEvent` | Condition terminating the need |
+| `lifecycleActionRef` | Delete/restrict/archive/aggregate by scope |
+| `derivedAssetRefs` | Search, logs, BI, cache, outbox, AI, backups |
+| `accessControlRefs` | IAM/ABAC/RLS/token scopes |
+| `lastObservedAt` | Evidence of when data/copies existed |
+| `status` | KNOWN/UNOWNED/UNMAPPED/UNDER_REVIEW |
+| `dispositionEvidenceRefs` | Disposition evidence and limitations |
 
-### 9.2. Không cần chép raw dữ liệu vào inventory
+### 9.2. Do Not Copy Raw Data Into the Inventory
 
-Để ghi “Shipment.deliveryAddress chứa thông tin liên hệ/địa điểm”, catalog không cần chứa **địa chỉ thật**. Dùng schema, classification, field path, count/band, source lineage và safe evidenceRef. Inventory metadata vẫn nhạy cảm ở mức độ nhất định, nên phải phân quyền.
+To record that `Shipment.deliveryAddress` contains contact/location data, the catalog does not need **real addresses**. Use schemas, classifications, field paths, counts/bands, source lineage, and safe `evidenceRefs`. Inventory metadata still carries sensitivity and must be access-controlled.
 
-### 9.3. Unknown copies là một trạng thái quản trị
+### 9.3. Unknown Copies Are a Governance State
 
-Một SaaS connector hoặc APM vendor có thể giữ bản sao chưa quan sát. Không được coi inventory **không liệt kê** đồng nghĩa **không có**. Ghi unknown path, risk, owner, investigation step và review trigger.
+A SaaS connector or APM vendor may hold unobservable copies. Never equate **not listed in inventory** with **does not exist**. Record unknown paths, risks, owners, investigation steps, and review triggers.
 
-### 9.4. Inventory coverage theo thời điểm
+### 9.4. Point-in-Time Inventory Coverage
 
-Thay đổi schema, SDK, export job, đối tác hoặc DR có thể tạo copies mới. Một báo cáo 100% coverage trên snapshot tuần trước không tự chứng minh hôm nay không có shadow data.
+Schema, SDK, export job, partner, or DR changes can spawn new copies. A 100% coverage report on last week's snapshot does not prove there is no shadow data today.
 
-## 10. Data lineage: Một field dư sinh ra bao nhiêu bản sao?
+## 10. Data Lineage: How Many Copies Does One Extra Field Spawn?
 
 ~~~mermaid
 flowchart LR
@@ -358,87 +358,87 @@ flowchart LR
     M --> I
 ~~~
 
-### 10.1. Edge cũng cần purpose
+### 10.1. Edges Also Need a Purpose
 
-Source DB → Kafka có thể là operational event, nhưng Kafka → BI và BI → AI evaluation là **mục đích/recipient khác**. Nếu không gắn reason/field contract cho từng edge, không thể biết bản sao nào còn cần giữ.
+Source DB → Kafka may be an operational event, while Kafka → BI and BI → AI evaluation involve **distinct purposes and recipients**. Without attaching reasons and field contracts to each edge, you cannot know which copies remain justified.
 
-### 10.2. Data lineage trong workflow bất đồng bộ
+### 10.2. Data Lineage in Asynchronous Workflows
 
-Một delete event có thể được ACK ở broker nhưng **consumer chưa apply, DLQ giữ raw payload hoặc backfill nạp lại bản cũ**. Thực thi lifecycle phải có **version, idempotency, per-target evidence và replay guard**.
+A delete event can be ACKed at the broker while a **consumer has not applied it, a DLQ retains the raw payload, or a backfill reloads old versions**. Lifecycle execution requires **versioning, idempotency, per-target evidence, and replay guards**.
 
-### 10.3. Bản sao dẫn xuất vẫn có thể linkable
+### 10.3. Derived Copies Can Still Be Linkable
 
-Hashed customerRef, vector embedding, OCR text, indexed support note và analytics small cells có thể còn liên kết với subject. Không loại chúng khỏi graph chỉ vì không còn tên/phone dưới dạng nguyên văn.
+Hashed `customerRef`, vector embeddings, OCR text, indexed support notes, and small analytics cells may still link back to a subject. Do not drop them from the graph merely because literal names or phone numbers are gone.
 
-### 10.4. Bản sao lịch sử khác serving current data
+### 10.4. Historical Copies Differ From Serving Current Data
 
-Đôi khi event history cần được bảo toàn có phạm vi; nhưng operational read model phải phản ánh correction/restriction hiện hành. Map **preserve vs serve/process** theo mục đích thay vì áp một quy tắc xóa chung cho mọi target.
+Sometimes event history must be preserved within scope; however, operational read models must reflect current corrections and restrictions. Map **preserve vs. serve/process** by purpose instead of applying one deletion rule to every target.
 
-## 11. Database anti-pattern: Lưu mọi trường vì schema đã có
+## 11. Database Anti-pattern: Storing Every Field Because the Schema Already Has It
 
-Một entity lớn thường phát triển từ vài trường cần thiết thành kho dữ liệu phụ trợ. Khi mọi use case query **SELECT *** hoặc serialize trực tiếp entity, số trường được giữ/đọc tăng theo schema mà không có purpose review.
+A large entity often grows from a few essential fields into an auxiliary data warehouse. When every use case runs `SELECT *` or serializes the entity directly, retained/read fields expand with the schema without purpose reviews.
 
-### 11.1. Dấu hiệu kỹ thuật
+### 11.1. Technical Signs
 
-- Một bảng **customers** có previous_phone_1, previous_phone_2, old_address, temporary_note không được quản trị retention.
-- Cột **raw_request_json** giữ nguyên payload dù structured fields đã xử lý.
-- Entity quan hệ eager-load personal contacts vào status API.
-- **soft_deleted_at** được set nhưng bản ghi vẫn hiện trong analytics hoặc exported backups.
-- JSONB chứa **unknown nested fields** làm bypass field catalog.
-- ETL copy toàn bộ bảng sang lake “cho phòng khi làm report”.
-- Quyền SELECT base table quá rộng cho reporting role.
-- Migration chỉ thêm column, không có deprecation/cleanup plan.
+- A `customers` table holds `previous_phone_1`, `previous_phone_2`, `old_address`, `temporary_note` with no retention governance.
+- A `raw_request_json` column retains full payloads even after structured fields are extracted.
+- Entity relationships eager-load personal contacts into status APIs.
+- `soft_deleted_at` is set, yet records still appear in analytics or exported backups.
+- JSONB columns hold **unknown nested fields** bypassing the field catalog.
+- ETL copies entire tables to the lake "in case we build reports later."
+- `SELECT` grants on base tables are overly broad for reporting roles.
+- Migrations only add columns, with no deprecation/cleanup plan.
 
-### 11.2. Ba câu hỏi cho mỗi cột
+### 11.2. Three Questions for Every Column
 
-1. **Source purpose:** Field có phục vụ operation hiện tại/được phê duyệt nào không?
-2. **Storage necessity:** Có cần giữ raw field sau khi output được tạo không?
-3. **Lifecycle:** Khi nào field hoặc bản ghi hết purpose và bản sao nào phải cùng xử lý?
+1. **Source purpose:** Does the field serve a current/approved operation?
+2. **Storage necessity:** Must the raw field be kept after the output is generated?
+3. **Lifecycle:** When does the field or record reach end-of-purpose, and which copies must be handled alongside it?
 
-Nếu có câu trả lời “đang được code sử dụng” nhưng không có approved purpose, đánh dấu **NEEDS_PURPOSE_REVIEW**.
+If the answer is "code currently uses it" without an approved purpose, mark it **NEEDS_PURPOSE_REVIEW**.
 
-### 11.3. Split data và restricted evidence
+### 11.3. Splitting Data and Restricted Evidence
 
-Không nhất thiết tách database vật lý cho mọi category, nhưng có thể tách **purpose-specific tables/views, row/column grants, restricted evidence storage và retention policies**. Mục tiêu là tránh để status consumer truy cập full CustomerEntity chỉ vì cùng transaction database.
+You do not necessarily need separate physical databases for every category, yet you can separate **purpose-specific tables/views, row/column grants, restricted evidence storage, and retention policies**. The goal is preventing a status consumer from accessing the full `CustomerEntity` merely because it shares a transactional database.
 
-### 11.4. Column drop chưa phải kết thúc
+### 11.4. Dropping a Column Is Not the End
 
-Một cột được DROP khỏi source có thể vẫn ở **backups, CDC before images, old WAL/snapshot, BI staging tables và test clones**. Cần lifecycle plan và evidence cho copies. Không đưa ra claim “physically erased everywhere” khi chưa xác minh.
+A column `DROP`ped from the source may persist in **backups, CDC before-images, old WAL/snapshots, BI staging tables, and test clones**. You need a lifecycle plan and copy evidence. Never claim "physically erased everywhere" without verification.
 
-## 12. Logging anti-pattern: Giữ raw body “để debug khi cần”
+## 12. Logging Anti-pattern: Keeping Raw Bodies "To Debug When Needed"
 
-Lý do debug thường được dùng để ghi cả **Authorization headers, user contact, delivery notes, prompts, response payload và SQL bind values** vào application logs/APM. Điều này tạo một nguồn PII mới có audience và retention khác source.
+Debugging is frequently used to justify writing **Authorization headers, user contacts, delivery notes, prompts, response payloads, and SQL bind values** into application logs/APM. This creates a new PII store with a different audience and retention than the source.
 
-### 12.1. Lựa chọn thay thế
+### 12.1. Alternatives
 
-| Mục đích debug | Không nên giữ mặc định | Metadata có thể đủ |
+| Debug Need | Should Not Keep by Default | Metadata That May Suffice |
 | --- | --- | --- |
-| API request failure | Full JSON body | endpoint, schemaVersion, errorCode, traceRef |
-| Partner delivery error | Entire customer payload | recipientRef, statusCode, deliveryAttempt |
-| DLP violation | Matched raw phone/token | fieldCategory, ruleRef, action, evidenceRef |
-| SQL latency | Full bind values | queryFingerprint, timingBucket, rows |
-| AI tool failure | Raw prompt và tool result | toolRef, policyVersion, failureCode |
-| Auth debugging | JWT/cookie/refresh token | tokenType, grantRef, decision outcome |
-| Data quality anomaly | Raw bad record trong broad dashboard | validation rule/count/sourceVersion |
-| Retry troubleshooting | Original sensitive message | opaque operationRef, replay state |
+| API request failure | Full JSON body | `endpoint`, `schemaVersion`, `errorCode`, `traceRef` |
+| Partner delivery error | Entire customer payload | `recipientRef`, `statusCode`, `deliveryAttempt` |
+| DLP violation | Matched raw phone/token | `fieldCategory`, `ruleRef`, `action`, `evidenceRef` |
+| SQL latency | Full bind values | `queryFingerprint`, `timingBucket`, `rows` |
+| AI tool failure | Raw prompt and tool result | `toolRef`, `policyVersion`, `failureCode` |
+| Auth debugging | JWT/cookie/refresh token | `tokenType`, `grantRef`, `decision outcome` |
+| Data quality anomaly | Raw bad record in broad dashboard | Validation rule/count/`sourceVersion` |
+| Retry troubleshooting | Original sensitive message | Opaque `operationRef`, replay state |
 
-### 12.2. Test trước và sau log redaction
+### 12.2. Test Before and After Log Redaction
 
-Dùng fake contact/token markers trong sandbox; kiểm tra **application log, APM span attributes, gateway access logs, error telemetry, exception handlers và outbound vendor trace**. Redaction cuối pipeline không đủ nếu một agent đã gửi raw content trước đó.
+Use fake contact/token markers in a sandbox; inspect **application logs, APM span attributes, gateway access logs, error telemetry, exception handlers, and outbound vendor traces**. Downstream pipeline redaction is insufficient if an agent already transmitted raw content beforehand.
 
-### 12.3. Forensic exception không biến thành mặc định
+### 12.3. Forensic Exceptions Must Not Become the Default
 
-Có trường hợp cần raw evidence để điều tra; phải có **caseRef, justification, restricted storage, role/time limit, approval, audit và disposal plan** theo policy. Không mở request-body logging cho toàn production vô thời hạn.
+Sometimes raw evidence is needed for an investigation; it requires a **`caseRef`, justification, restricted storage, role/time limits, approval, audit, and disposal plan** per policy. Never leave request-body logging enabled across production indefinitely.
 
-### 12.4. Scanner không quan sát được khác CLEAN
+### 12.4. An Unobservable Scanner Differs From CLEAN
 
-Nếu logging scanner không parse một file nén/encrypted hoặc ngừng hoạt động, báo **UNSCANNABLE/UNKNOWN**, không “no PII found”. Zero alerts có thể là collector offline.
+If a logging scanner cannot parse a compressed/encrypted file or stops running, report **UNSCANNABLE/UNKNOWN**, not "no PII found." Zero alerts can mean the collector is offline.
 
-## 13. Analytics/data lake anti-pattern: “Ingest first, govern later”
+## 13. Analytics/Data Lake Anti-pattern: "Ingest First, Govern Later"
 
-Một lake nạp toàn bộ production tables có thể tạo data products nhanh, nhưng làm **purpose, access, classification, retention và subject-data lineage** khó kiểm soát.
+A lake ingesting all production tables can accelerate data product delivery, yet makes **purpose, access, classification, retention, and subject-data lineage** hard to govern.
 
-### 13.1. Thiết kế raw lake dễ lỗi
+### 13.1. Error-Prone Raw Lake Design
 
 ~~~text
 Operational CustomerEntity
@@ -450,107 +450,107 @@ Operational CustomerEntity
   -> Vendor analytics and archive
 ~~~
 
-Trong sơ đồ này, “chỉ một pipeline ETL” thực tế có thể tạo **nhiều copies và recipients**. Mỗi consumer không mặc nhiên có quyền với dữ liệu nguồn.
+In this diagram, "just one ETL pipeline" actually creates **multiple copies and recipients**. Each consumer does not automatically hold rights to source data.
 
-### 13.2. Alternatives có điều kiện
+### 13.2. Conditional Alternatives
 
-- **Purpose-specific extract** với explicit columns/row scopes.
-- **Aggregations** ở ranh giới nguồn khi báo cáo không cần subject-level records.
-- **Coarse zones/time buckets** thay exact location/timestamp.
-- **Pseudonymous IDs có mapping/access được quản trị** khi cần linkage.
-- **Data products có owner, schema, classification, allowed consumers và retention**.
-- **Access views/role grants** thay cấp SELECT base table.
-- **Ephemeral experiment datasets** với review và lifecycle.
-- **Privacy-preserving analytics** khi use case và quality criteria phù hợp.
+- **Purpose-specific extracts** with explicit column/row scopes.
+- **Aggregations** at the source boundary when reports do not need subject-level records.
+- **Coarse zones/time buckets** instead of exact locations/timestamps.
+- **Pseudonymous IDs with governed mapping/access** when linkage is required.
+- **Data products with an owner, schema, classification, allowed consumers, and retention**.
+- **Access views/role grants** instead of granting `SELECT` on base tables.
+- **Ephemeral experiment datasets** with reviews and lifecycles.
+- **Privacy-preserving analytics** where use case and quality criteria fit.
 
-Không có giải pháp nào tự làm data anonymous; re-identification và join risks cần đánh giá theo context.
+No technique automatically renders data anonymous; re-identification and join risks must be assessed in context.
 
-### 13.3. Tách lưu trữ khỏi quyền sử dụng
+### 13.3. Separate Storage Authority From Usage Rights
 
-Ngay cả khi một restricted raw zone cần tồn tại vì purpose hợp lệ, không vì vậy mọi analyst có quyền đọc. Data lake phải tách **source retention authority** và **consumer-purpose authorization**; không mở raw dataset chỉ vì “nội bộ”.
+Even when a restricted raw zone must exist for a valid purpose, that does not grant every analyst read access. A data lake must separate **source retention authority** from **consumer-purpose authorization**; never open raw datasets simply because access is "internal."
 
-### 13.4. Kiểm thử thực
+### 13.4. Practical Testing
 
-Dùng reporting role thử SELECT contact columns, synthetic cross-tenant query, export contract diff và lineage reconciliation. Nếu pipeline trả exact phone khi dashboard chỉ cần count, đó là anti-pattern bất kể volume của raw zone.
+Test `SELECT` on contact columns using a reporting role, run synthetic cross-tenant queries, diff export contracts, and reconcile lineage. If a pipeline outputs exact phone numbers when the dashboard only needs counts, it is an anti-pattern regardless of raw zone size.
 
-## 14. AI/ML anti-pattern: Tích trữ dữ liệu cho mô hình chưa được định nghĩa
+## 14. AI/ML Anti-pattern: Hoarding Data for Undefined Models
 
-“Sau này có thể fine-tune” nghe có vẻ chiến lược nhưng thường thiếu **specific task, measurable hypothesis, lawful conditions, provider controls, dataset necessity, training/evaluation boundaries và retention**.
+"We might fine-tune later" sounds strategic, yet usually lacks a **specific task, measurable hypothesis, lawful conditions, provider controls, dataset necessity, training/evaluation boundaries, and retention**.
 
-### 14.1. Những câu hỏi trước khi lập corpus
+### 14.1. Questions Before Building a Corpus
 
-1. Model giải quyết bài toán nào và **metric thành công** là gì?
-2. Có thể bắt đầu với **synthetic data, aggregate features hoặc curated minimal subset** không?
-3. Có cần raw identifiers, unstructured support notes, exact geolocation không?
-4. Có cần lưu raw prompts/completions hay chỉ metrics/labels?
-5. Có phải chia sẻ dữ liệu với **provider, trainer, evaluator, annotator hoặc subprocessor** không?
-6. Data có bị kết hợp với corpus khác gây tái định danh không?
-7. Nếu subject correction/restriction/deletion, những copies nào phải được xử lý?
-8. Khi experiment kết thúc/không đạt, data và artifacts được dispose thế nào?
-9. Ai có quyền duyệt purpose mới, ai xác nhận training restrictions?
-10. Evidence nào cho biết actual model/tool/provider nhận đúng fields?
+1. Which problem does the model solve, and what is the **success metric**?
+2. Can we start with **synthetic data, aggregate features, or a curated minimal subset**?
+3. Are raw identifiers, unstructured support notes, or exact geolocation required?
+4. Must raw prompts/completions be stored, or do metrics/labels suffice?
+5. Will data be shared with **providers, trainers, evaluators, annotators, or subprocessors**?
+6. Could combining data with another corpus cause re-identification?
+7. Upon subject correction/restriction/deletion, which copies must be updated?
+8. When the experiment ends or fails, how are data and artifacts disposed of?
+9. Who approves the new purpose and verifies training restrictions?
+10. What evidence shows the actual model/tool/provider receives only approved fields?
 
-### 14.2. Prompt minimization khác output filtering
+### 14.2. Prompt Minimization Differs From Output Filtering
 
-Nếu assistant chỉ cần trạng thái đơn, tool nên đưa **status + masked reference + authorized scope**, không toàn bộ address/support ticket rồi bảo model “đừng lộ PII”. Prompt input đã là **data sharing/processing** trước khi output được kiểm tra.
+If an assistant only needs order status, the tool should pass **status + masked reference + authorized scope**, rather than passing full addresses/support tickets and instructing the model "don't leak PII." Prompt input is already **data sharing/processing** before outputs are checked.
 
-### 14.3. Embedding không tự vô danh
+### 14.3. Embeddings Are Not Automatically Anonymous
 
-Vector/embedding/chunk có thể còn gắn metadata hoặc cho phép retrieval nội dung gần gốc. Inventory và lifecycle phải liên kết với **source data lineage, tool permissions và delete/reindex policy**.
+Vectors, embeddings, and chunks may carry metadata or allow retrieval of near-original content. Inventory and lifecycle must link to **source data lineage, tool permissions, and delete/reindex policies**.
 
-### 14.4. Experiment có thời hạn và quyết định tiếp tục
+### 14.4. Time-Bound Experiments and Continuation Decisions
 
-Một thử nghiệm có thể được duyệt dùng dataset tối thiểu trong một cửa sổ cụ thể. Nếu không đạt quality threshold, không nên tự động nâng storage thành permanent lake. Nếu muốn mở rộng, tạo **new purpose/scope decision** thay dựa approval cũ.
+An experiment may be approved to use a minimal dataset within a specific window. If it misses its quality threshold, do not automatically promote storage into a permanent lake. To expand it, issue a **new purpose/scope decision** rather than relying on the old approval.
 
-## 15. SaaS/third-party anti-pattern: Đồng bộ mọi dữ liệu cho đối tác
+## 15. SaaS/Third-Party Anti-pattern: Syncing All Data to Partners
 
-Một integration partner chỉ cần trạng thái giao hàng nhưng connector gửi toàn bộ CustomerEntity sẽ làm **data recipient giữ dữ liệu không cần**; tổ chức nguồn cũng mất khả năng thu hồi các copies đã phát.
+An integration partner needing only delivery status whose connector transmits the full `CustomerEntity` causes the **data recipient to hold unneeded data**; the source organization also loses the ability to retract distributed copies.
 
-### 15.1. Recipient-specific contract
+### 15.1. Recipient-Specific Contract
 
-| Thuộc tính | Điều cần xác nhận |
+| Attribute | What to Confirm |
 | --- | --- |
-| recipientRef/account | Đúng vendor project và tenant |
-| purposeRef | Mục đích đủ rõ |
-| allowedFields | Field và nested paths tối thiểu |
-| deniedCategories | Contact, free text, secrets, exact location... |
-| rowScope | Assigned cases/shipments |
-| operation | Read/status sync/export/correction... |
-| classification | Sensitive tags/handling conditions |
-| onwardProcessorRefs | Vendors/subprocessors và transfer rules |
-| retentionPolicyRef | Chu kỳ sử dụng/lưu và disposition |
-| contractVersion | Scope theo hợp đồng được phê duyệt |
-| evidenceRefs | Actual payload/sink, ACL, vendor status |
-| offboarding | Credential revoke, copies and exports review |
+| `recipientRef`/account | Exact vendor project and tenant |
+| `purposeRef` | Sufficiently specific purpose |
+| `allowedFields` | Minimal fields and nested paths |
+| `deniedCategories` | Contact, free text, secrets, exact location... |
+| `rowScope` | Assigned cases/shipments |
+| `operation` | Read/status sync/export/correction... |
+| `classification` | Sensitive tags/handling conditions |
+| `onwardProcessorRefs` | Vendors/subprocessors and transfer rules |
+| `retentionPolicyRef` | Usage/retention cycle and disposition |
+| `contractVersion` | Scope per approved contract |
+| `evidenceRefs` | Actual payload/sink, ACL, vendor status |
+| `offboarding` | Credential revocation, copies and exports review |
 
-### 15.2. “Vendor đã ký DPA” không tự hợp thức hóa mọi trường
+### 15.2. "The Vendor Signed a DPA" Does Not Legitimize Every Field
 
-Một contract có thể có nghĩa vụ sử dụng và bảo vệ, nhưng quyết định **what is necessary** vẫn cần mapping từng purpose. Khi payload gửi sai dữ liệu, ký hợp đồng không làm bytes đã tới recipient tự biến mất.
+A contract establishes usage and protection obligations, yet deciding **what is necessary** still requires per-purpose mapping. When a payload sends wrong data, a signed contract does not make bytes already sent to the recipient disappear.
 
-### 15.3. ACK khác đã xử lý
+### 15.3. ACK Differs From Processed
 
-HTTP 202 từ vendor cho lệnh delete có thể chỉ nghĩa đã nhận task. Không tự báo **all external copies deleted** khi vendor archive, backup hoặc onward transfer còn UNKNOWN.
+An HTTP 202 from a vendor for a delete command may only mean the task was accepted. Never report **all external copies deleted** while vendor archives, backups, or onward transfers remain UNKNOWN.
 
-### 15.4. Offboarding phải kiểm tra dữ liệu lịch sử
+### 15.4. Offboarding Must Inspect Historical Data
 
-Revoke API key và xóa integration ngăn new access nhưng không thu hồi CSV/file đã download hoặc provider historical copies. Có **per-recipient data disposition và evidence limits**, không chỉ dashboard ghi “Disconnected”.
+Revoking API keys and removing integrations stops new access, yet does not retract downloaded CSVs/files or provider historical copies. Maintain **per-recipient data disposition and evidence limits**, not merely a dashboard showing "Disconnected."
 
-## 16. Event/CDC anti-pattern: Giữ full before/after image vĩnh viễn
+## 16. Event/CDC Anti-pattern: Keeping Full Before/After Images Forever
 
-CDC, event sourcing và audit histories có legitimate purposes, nhưng một pipeline gửi **toàn bộ before/after của mỗi entity** tới mọi topic/consumer có thể giữ PII ngoài nhu cầu.
+CDC, event sourcing, and audit histories have legitimate purposes, yet a pipeline sending **full before/after images of every entity** to all topics and consumers can retain PII beyond need.
 
-### 16.1. Các trường cần xem xét
+### 16.1. Aspects to Review
 
-- **Event body:** Có field nào cần cho subscribers hay chỉ producer debug?
-- **Key/header:** Có đặt email/phone/access token để routing tiện không?
-- **Retention/compaction:** Policy có phù hợp mục đích và subscriber semantics không?
-- **Retry/DLQ:** Raw original message và exception stack bị giữ bao lâu?
-- **Mirror:** Replication region/account có được duyệt không?
-- **Consumer inventory:** Có team/service cũ vẫn đọc topic raw không?
-- **Deletion/correction:** Current decisions có được replay/rebuild đúng?
-- **Data quality:** Có mapping error khiến old contact trở lại read model không?
+- **Event body:** Which fields do subscribers need vs. producer debugging?
+- **Key/header:** Were emails, phones, or access tokens placed there for routing convenience?
+- **Retention/compaction:** Does policy match purpose and subscriber semantics?
+- **Retry/DLQ:** How long are raw original messages and exception stacks kept?
+- **Mirrors:** Are replication regions/accounts approved?
+- **Consumer inventory:** Are legacy teams/services still reading raw topics?
+- **Deletion/correction:** Are current decisions replayed/rebuilt properly?
+- **Data quality:** Could mapping errors reintroduce old contacts into read models?
 
-### 16.2. Event tối thiểu cho status
+### 16.2. Minimal Status Event
 
 ~~~json
 {
@@ -562,47 +562,47 @@ CDC, event sourcing và audit histories có legitimate purposes, nhưng một pi
 }
 ~~~
 
-Một event status không tự cần phone, address, proof image hoặc full customer profile. Nếu một consumer khác thực sự cần contact cho **assigned delivery purpose**, thiết kế flow/permission riêng, không cho tất cả subscribers cùng nhận raw entity.
+A status event does not automatically need phone numbers, addresses, proof images, or full customer profiles. If another consumer genuinely needs contact details for an **assigned delivery purpose**, build a separate flow/permission rather than sending raw entities to all subscribers.
 
-### 16.3. Historical immutable event có thể cần giữ, nhưng use phải bị giới hạn
+### 16.3. Immutable History May Be Retained, but Use Must Be Restricted
 
-Không sửa bất biến một cách tùy tiện nếu event log phục vụ legitimate audit/financial integrity. Tuy nhiên, **read models và consumer outputs** phải tuân theo current decisions; event history giữ có scope khác việc tái phát raw data cho analytics.
+Do not arbitrarily mutate immutable logs if an event log serves legitimate audit/financial integrity. However, **read models and consumer outputs** must obey current decisions; scoped historical retention differs from re-emitting raw data for analytics.
 
-### 16.4. Replay làm sống dữ liệu đã delete
+### 16.4. Replays Resurrecting Deleted Data
 
-Một topic lưu old update có thể ghi lại contact sau tombstone. Test cần **authoritative lifecycle decision ledger, version ordering, idempotent per-target handling và restore/replay gate**; không chỉ thấy delete ACK rồi kết luận dữ liệu biến mất.
+A topic retaining old updates can overwrite contact fields after a tombstone. Tests require an **authoritative lifecycle decision ledger, version ordering, idempotent per-target handling, and restore/replay gates**—never conclude data is gone based solely on a delete ACK.
 
-## 17. Backups và replicas: Vì sao “cứ giữ mãi” không phải chiến lược khôi phục?
+## 17. Backups and Replicas: Why "Keep Forever" Is Not a Recovery Strategy
 
-Sao lưu phục vụ **khả năng phục hồi**, và đôi khi records phải được bảo toàn theo rule. Nhưng khi backup không có scope, owner, access, version, retention hay restore gate, nó trở thành kho dữ liệu không có vòng đời rõ ràng.
+Backups serve **resilience**, and sometimes records must be preserved by rule. Yet when backups lack scope, owners, access controls, versions, retention, or restore gates, they become a data store with no clear lifecycle.
 
-### 17.1. Bốn lỗi phổ biến
+### 17.1. Four Common Mistakes
 
-1. **Snapshot trùng lặp không có inventory:** bản local, cross-region, object export và vendor archive cùng giữ dữ liệu.
-2. **Không ràng retention:** bản cũ chỉ tăng theo thời gian; không biết có exception nào đang active.
-3. **Restore không reconcile:** khôi phục cả old contact/consent/deletion state từ trước khi request được thực thi.
-4. **Backup access quá rộng:** môi trường DR hoặc người có role hạ tầng có thể đọc bản dữ liệu ngoài purpose.
+1. **Duplicate snapshots without inventory:** local, cross-region, object exports, and vendor archives holding the same data.
+2. **Unbound retention:** old snapshots only grow over time; unclear which exceptions are active.
+3. **Unreconciled restores:** restoring old contacts, consent flags, or deleted states from before a request was executed.
+4. **Overbroad backup access:** DR environments or infrastructure roles able to read data out of purpose.
 
-### 17.2. Thiết kế decision theo bản sao
+### 17.2. Per-Copy Decision Design
 
-| Thuộc tính backup | Câu hỏi |
+| Backup Attribute | Question |
 | --- | --- |
-| snapshotRef/sourceVersion | Bản sao xuất phát từ data version nào? |
-| destinationRegion/account | Nằm ở đâu và được duyệt không? |
-| dataCategory/label | Classification có theo source không? |
-| keyRef/decryptPermission | Ai có thể giải mã? |
-| retentionPolicyRef | Điều kiện hết hạn bản sao? |
-| holdRef | Có legitimate preservation hold không? |
-| owner/custodian | Ai quyết định và ai vận hành? |
-| restoreGateRef | Có áp current decisions trước serving? |
-| verificationRefs | Restore drill và effective access probes? |
-| downstreamCopies | Các bản xuất/replica khác đã được liệt kê? |
+| `snapshotRef`/`sourceVersion` | Which data version did the copy originate from? |
+| `destinationRegion`/account | Where does it reside and is it approved? |
+| `dataCategory`/label | Does classification match the source? |
+| `keyRef`/`decryptPermission` | Who can decrypt it? |
+| `retentionPolicyRef` | What triggers copy expiration? |
+| `holdRef` | Is there a legitimate preservation hold? |
+| `owner`/custodian | Who decides and who operates? |
+| `restoreGateRef` | Are current decisions applied before serving? |
+| `verificationRefs` | Restore drills and effective access probes? |
+| `downstreamCopies` | Are other exports/replicas inventoried? |
 
-### 17.3. Đừng đồng nhất xóa snapshot với đáp ứng mọi deletion request
+### 17.3. Do Not Equate Snapshot Deletion With Every Deletion Request
 
-Trong một số kiến trúc, không thể xóa chọn lọc một field khỏi immutable backup ngay lập tức. Điều đó đòi hỏi **policy được duyệt, access isolation, retention/disposition plan và reconciliation sau restore**, chứ không tự kết luận giữ dữ liệu vô thời hạn là hợp lệ.
+In some architectures, a single field cannot be selectively erased from an immutable backup immediately. That requires an **approved policy, access isolation, a retention/disposition plan, and post-restore reconciliation**, rather than assuming indefinite retention is automatically valid.
 
-### 17.4. Restore gate minh họa
+### 17.4. Illustrative Restore Gate
 
 ~~~mermaid
 flowchart TD
@@ -615,42 +615,42 @@ flowchart TD
     F -->|No| H[Isolate and escalate]
 ~~~
 
-**RESTORE_COMPLETED** chỉ là trạng thái kỹ thuật của backup. **PRIVACY_RECONCILED** phải được chứng minh riêng.
+**RESTORE_COMPLETED** is only a technical backup state. **PRIVACY_RECONCILED** must be proven separately.
 
-## 18. Quyền truy cập: Giữ dữ liệu thừa biến thành rủi ro overprivilege
+## 18. Access Control: Excess Retention Turns Into Overprivilege Risk
 
-Một tổ chức có thể thu dữ liệu trong một purpose hợp lệ nhưng **giữ lại sau purpose** rồi tiếp tục cấp quyền cho team/role cũ. Kết hợp retention thừa với IAM rộng làm tăng nguy cơ truy cập không đúng mục đích.
+An organization may collect data for a valid purpose, **retain it past that purpose**, and leave old teams/roles with access. Combining excess retention with broad IAM increases out-of-purpose access risk.
 
-### 18.1. Những đường thường lỗi
+### 18.1. Common Failure Paths
 
-| Situation | Anti-pattern | Control thay thế |
+| Situation | Anti-pattern | Alternative Control |
 | --- | --- | --- |
-| Support agent có full database read | “Phòng trường hợp cần hỗ trợ” | Case-assignment ABAC + minimal view |
-| BI service account đọc cả contact | “Sau này viết report mới” | Aggregation view/column grants |
-| Courier cũ còn contact cache | “Có thể giao lại đơn này” | Revoke/invalidate after assignment |
-| Vendor OAuth grant không expire | “Đỡ cấu hình lại” | Scoped token/expiry/review |
-| Shared export folder | “Để mọi team tiện lấy” | Authorized sharing workflow and cleanup |
-| Admin SQL query trả full rows | “Để debug nhanh” | Bounded read approval, restricted evidence |
-| AI tool đọc tất cả tickets | “Để assistant trả lời tốt” | Tool/tenant/case scoping |
-| Legacy API trả full entity | “Không muốn phá client cũ” | Versioned minimal contract/migration |
+| Support agent has full DB read | "In case support needs it" | Case-assignment ABAC + minimal view |
+| BI service account reads contacts | "For future reports" | Aggregation view/column grants |
+| Former courier retains contact cache | "Might reassign this order" | Revoke/invalidate after assignment |
+| Non-expiring vendor OAuth grant | "Avoid reconfiguring" | Scoped token/expiry/review |
+| Shared export folder | "Easy for every team to grab" | Authorized sharing workflow and cleanup |
+| Admin SQL query returns full rows | "Quick debugging" | Bounded read approval, restricted evidence |
+| AI tool reads all tickets | "Help assistant answer better" | Tool/tenant/case scoping |
+| Legacy API returns full entity | "Don't break old clients" | Versioned minimal contract/migration |
 
-### 18.2. Role-based không tự đủ
+### 18.2. Role-Based Alone Is Not Enough
 
-Một user có role Support vẫn cần **case/tenant/resource purpose** để đọc specific contact. Không dùng role “internal” để hợp thức hóa việc giữ và truy cập mọi record.
+A user with the Support role still needs **case/tenant/resource purpose** to read a specific contact. Never use an "internal" role to justify holding and accessing every record.
 
-### 18.3. Revocation là một phép kiểm thử hành vi
+### 18.3. Revocation Is a Behavioral Test
 
-Admin API báo “revoke success” chưa chứng minh **token, download link, cache hoặc read replica** không còn phục vụ data. Test effective denied request với principal cũ, cả sau restore.
+An admin API returning "revoke success" does not prove **tokens, download links, caches, or read replicas** have stopped serving data. Test effective denied requests with the old principal, including after restore.
 
-### 18.4. Data minimization giảm cả blast radius
+### 18.4. Data Minimization Shrinks the Blast Radius
 
-Nếu analytics warehouse không bao giờ nhận contact, sự cố credential của analytics không thể lộ contact qua warehouse đó. Đây là lợi ích của **not storing in the first place**, khác với encrypting/storing rồi liên tục bảo vệ.
+If an analytics warehouse never ingests contacts, an analytics credential compromise cannot leak contacts through that warehouse. This is the advantage of **not storing in the first place**, distinct from encrypting/storing and defending continuously.
 
-## 19. Data subject requests: Sự tích trữ thừa làm khó sửa, xóa và truy cập
+## 19. Data Subject Requests: Hoarding Complicates Correction, Erasure, and Access
 
-Các yêu cầu của chủ thể dữ liệu (khi quyền áp dụng) có thể bao gồm **truy cập, chỉnh sửa, xóa, hạn chế xử lý, phản đối, rút lại chấp thuận hoặc di chuyển dữ liệu**. Dữ liệu just-in-case khiến khó tìm **tất cả nguồn và bản sao**, phân biệt retention hợp lệ với dữ liệu không còn need.
+Data subject requests (where rights apply) can include **access, correction, erasure, restriction of processing, objection, consent withdrawal, or data portability**. Just-in-case data makes it hard to locate **all sources and copies** and separate valid retention from unneeded data.
 
-### 19.1. Ví dụ yêu cầu xóa sau khi giao hàng kết thúc
+### 19.1. Example Deletion Request After Delivery Ends
 
 ~~~text
 Subject A requests scoped deletion
@@ -665,36 +665,36 @@ Subject A requests scoped deletion
   backup snapshots         restore reconciliation and expiry
 ~~~
 
-Không thể xử lý bằng một DELETE FROM users rồi trả “all personal data erased”.
+This cannot be handled with `DELETE FROM users` followed by returning "all personal data erased."
 
-### 19.2. Tách các trạng thái
+### 19.2. Separating Statuses
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| REQUEST_RECEIVED | Đã ghi nhận yêu cầu |
-| IDENTITY_VERIFIED | Đúng requester/authority theo policy |
-| APPLICABILITY_REVIEWED | Quyền, exceptions, data scope đã xét |
-| APPROVED_FOR_TARGET | Target được phê duyệt action |
-| ACTION_DISPATCHED | Worker/vendor nhận task |
-| APPLIED_REPORTED | Hệ thống báo xử lý |
-| VERIFIED_FOR_TARGET | Có bằng chứng hiệu lực tại target |
-| APPROVED_EXCEPTION | Có căn cứ được duyệt để giữ/hạn |
-| PENDING/UNKNOWN | Chưa đủ evidence |
-| RESPONSE_DELIVERED | Kênh trả lời được kiểm tra đúng scope |
+| REQUEST_RECEIVED | Request logged |
+| IDENTITY_VERIFIED | Requester/authority verified per policy |
+| APPLICABILITY_REVIEWED | Rights, exceptions, and data scope assessed |
+| APPROVED_FOR_TARGET | Action approved for the target |
+| ACTION_DISPATCHED | Worker/vendor received the task |
+| APPLIED_REPORTED | System reported processing |
+| VERIFIED_FOR_TARGET | Effective evidence at the target |
+| APPROVED_EXCEPTION | Approved basis to retain/restrict |
+| PENDING/UNKNOWN | Insufficient evidence |
+| RESPONSE_DELIVERED | Response channel verified for proper scope |
 
-### 19.3. Không dùng “đang kiện tụng” làm blanket retention
+### 19.3. Never Use "Litigation" as Blanket Retention
 
-Một hold cho dữ liệu giao dịch cụ thể không tự cho giữ **marketing profile, raw APM logs và test dataset** của cùng người. Cần **scoped hold**, isolation và review. Không tự đoán thời hạn hoặc điều kiện của quyền trong luật.
+A hold for specific transaction records does not authorize keeping **marketing profiles, raw APM logs, and test datasets** for the same individual. Enforce **scoped holds**, isolation, and reviews. Never guess statutory durations or conditions.
 
-### 19.4. Quyền truy cập và response cũng có nguy cơ
+### 19.4. Access Requests and Responses Also Carry Risk
 
-Nếu lưu thừa data, file ACCESS/PORTABILITY xuất từ SELECT * có thể chứa **dữ liệu người khác hoặc internal notes**. Test đúng requester/tenant/field scope và secure delivery, không tự export toàn bộ dữ liệu lưu trong hệ thống.
+When over-retaining data, an ACCESS/PORTABILITY export built from `SELECT *` can leak **other people's data or internal notes**. Test requester/tenant/field scope and secure delivery rather than dumping everything stored in the system.
 
-## 20. Preservation hold, legal obligations và ngoại lệ có căn cứ
+## 20. Preservation Holds, Legal Obligations, and Justified Exceptions
 
-Anti-pattern “giữ phòng khi cần” khác với dữ liệu **phải hoặc được phép bảo toàn có giới hạn** theo applicable rules. Một hệ thống an toàn phải hỗ trợ cả **tránh xóa trái quy định** và **tránh lấy hold làm lý do giữ thừa**.
+The "keep just in case" anti-pattern differs from data that **must or may be preserved within limits** under applicable rules. A sound system prevents both **improper deletion** and **using holds as an excuse for excess retention**.
 
-### 20.1. Mẫu decision record
+### 20.1. Sample Decision Record
 
 ~~~yaml
 retentionDecision:
@@ -718,98 +718,98 @@ retentionDecision:
   evidenceRef: SYN-EVIDENCE-041
 ~~~
 
-Đây là **policy model minh họa**, không khẳng định invoice này phải giữ theo một luật cụ thể. Các values không là config của sản phẩm GRC thực.
+This is an **illustrative policy model**, not a claim that this invoice must be kept under a specific law. Values do not configure any real GRC product.
 
-### 20.2. Những điều bắt buộc xem xét
+### 20.2. Mandatory Considerations
 
-- **Legal/contract applicability** và phê duyệt bởi vai trò có thẩm quyền.
-- Asset/record/field scope đúng; không giữ hết mọi dữ liệu một subject.
-- Phân biệt **preserve bytes** và **serve/process/share bytes**.
-- ACL, encryption, privacy, purpose restrictions cho evidence vault.
-- Hold expiry/review event và trigger sau khi được gỡ.
-- Copies/backup/vendors có cần hold riêng không?
-- Có cách cung cấp response trung thực cho data subject mà không lộ protected evidence?
-- Có chứng cứ đã xóa/giới hạn các targets **không thuộc hold** chưa?
+- **Legal/contract applicability** and approval by authorized roles.
+- Accurate asset/record/field scope; do not hold all data of a subject.
+- Distinguish **preserving bytes** from **serving/processing/sharing bytes**.
+- ACLs, encryption, privacy, and purpose restrictions for evidence vaults.
+- Hold expiry/review events and post-release triggers.
+- Whether copies/backups/vendors require separate holds.
+- How to give a truthful response to a data subject without disclosing protected evidence.
+- Evidence that targets **outside the hold** were deleted or restricted.
 
-### 20.3. Không tự chấp nhận ngoại lệ chỉ vì một đội ngại xóa
+### 20.3. Never Accept Exceptions Merely Because a Team Fears Deletion
 
-Quyết định giữ phải là **reasoned approval**, không phải comment “rủi ro nếu xóa” không có scope, owner hay review. Nếu chưa đủ thông tin, có thể tạm **quarantine/restrict pending decision** theo risk policy, không âm thầm mở quyền tiếp tục sử dụng.
+A retention decision must be a **reasoned approval**, not a comment saying "risky to delete" without scope, owner, or review. When information is insufficient, temporarily **quarantine/restrict pending decision** per risk policy rather than silently leaving general access open.
 
-### 20.4. Đặt thời điểm review không đồng nghĩa tự hủy hồ sơ
+### 20.4. Setting a Review Trigger Does Not Mean Auto-Destruction
 
-Những nghĩa vụ lưu hồ sơ có thể không dùng simple TTL; việc xóa phải xét applicable rule, lawful hold và system constraints. Review trigger là **điểm kiểm tra quyết định**, không tự hợp thức hóa một scheduled delete không có bảo vệ.
+Recordkeeping obligations may not map to a simple TTL; deletion must consider applicable rules, lawful holds, and system constraints. A review trigger is a **decision checkpoint**, not automatic authorization for an unguarded scheduled delete.
 
-## 21. Khi xóa dữ liệu có thể gây hại: Tránh anti-pattern đối nghịch
+## 21. When Deleting Data Can Cause Harm: Avoiding the Opposite Anti-pattern
 
-Một phản ứng cực đoan khác là “data minimization = xóa càng nhanh càng tốt”, dẫn đến mất chứng cứ, lỗi đối soát, gián đoạn dịch vụ hoặc xóa dữ liệu người khác. Bài học về just-in-case retention phải đặt cạnh **integrity và availability**.
+Another extreme reaction is "data minimization = delete as fast as possible," causing lost evidence, reconciliation errors, service outages, or deleting someone else's data. Lessons on just-in-case retention must stand alongside **integrity and availability**.
 
-### 21.1. Rủi ro của blind deletion
+### 21.1. Risks of Blind Deletion
 
-| Thao tác vội | Hậu quả | Safety rail |
+| Hasty Action | Consequence | Safety Rail |
 | --- | --- | --- |
-| Delete toàn customer row | Cascade mất đơn/invoice liên quan | Referential review and scoped plan |
-| Xóa mọi event history | Mất audit/order reconciliation | Purpose/retention policy |
-| Delete theo email trùng | Xóa người/tenant khác | Verified subject binding |
-| Hard delete backup không xét DR | Mất khả năng khôi phục | Approved recovery plan |
-| Xóa active delivery address | Courier không thực hiện nhiệm vụ | Purpose/status-aware lifecycle |
-| Quên preservation hold | Phá dữ liệu được giữ hợp lệ | Hold check |
-| Deleting shared document | Mất dữ liệu người khác | Mixed-data/field decision |
-| Purge logs không xét incident | Mất forensic evidence cần giữ | Security/records authority |
-| Masked value lưu trở lại source | Hỏng dữ liệu nghiệp vụ | Separate redaction vs correction |
-| Xóa tất cả pseudonyms | Sai identity mapping/evidence | Scoped subject/copy lineage |
+| Delete entire customer row | Cascades and drops related orders/invoices | Referential review and scoped plan |
+| Wipe all event history | Breaks audit/order reconciliation | Purpose/retention policy |
+| Delete by matching email | Deletes another person/tenant | Verified subject binding |
+| Hard-delete backups ignoring DR | Destroys recovery capability | Approved recovery plan |
+| Delete active delivery address | Courier cannot complete job | Purpose/status-aware lifecycle |
+| Ignore preservation hold | Destroys validly held evidence | Hold check |
+| Delete shared document | Destroys others' data | Mixed-data/field decision |
+| Purge logs ignoring incident | Destroys needed forensic evidence | Security/records authority |
+| Write masked value back to source | Corrupts business data | Separate redaction vs. correction |
+| Delete all pseudonyms | Breaks identity mapping/evidence | Scoped subject/copy lineage |
 
-### 21.2. Quy trình quyết định đúng
+### 21.2. Sound Decision Workflow
 
-1. Xác định asset/subject/tenant/field.
-2. Xác định purpose/obligation và policy hiện hành.
-3. Chỉ định approver/exception reviewer.
-4. Kiểm tra record đang trong active workflow không.
-5. Xem data graph và dependent systems.
-6. Chọn **delete, minimize, restrict, archive có kiểm soát, anonymize, aggregate hoặc preserve** theo mục tiêu.
-7. Thiết kế idempotent operations/backup/rollback guards.
-8. Test synthetic before rollout, canary và monitor.
+1. Identify asset/subject/tenant/field.
+2. Determine purpose/obligation and current policy.
+3. Assign approver/exception reviewer.
+4. Check whether the record is in an active workflow.
+5. Inspect the data graph and dependent systems.
+6. Select **delete, minimize, restrict, controlled archive, anonymize, aggregate, or preserve** per objective.
+7. Design idempotent operations and backup/rollback guards.
+8. Test synthetically before rollout, canary, and monitor.
 9. Verify per-target outcomes.
-10. Lưu evidence tối thiểu và residual UNKNOWN.
+10. Store minimal evidence and residual UNKNOWNs.
 
-### 21.3. Data preservation và dữ liệu dư cần tách
+### 21.3. Separate Data Preservation From Excess Data
 
-Có thể một bản invoice vẫn phải giữ nhưng copy marketing full customer profile phải xóa; một operational message còn cần cho delivery trong giờ làm việc nhưng offline cache phải invalidate sau khi assignment kết thúc. Thiết kế **purpose-scoped dispositions**, không một global lifetime cho mọi use case.
+An invoice may still need retention while a full customer profile marketing copy must be deleted; an operational message may be needed during delivery hours while an offline cache must be invalidated once the assignment ends. Design **purpose-scoped dispositions**, not one global lifetime across all use cases.
 
-## 22. Quy trình phân loại dữ liệu nào “đang cần”, “có thể giảm” và “giữ thừa”
+## 22. Process to Classify What Is "Needed," "Reducible," and "Excess"
 
-Một data minimization review có thể chia dữ liệu thành nhóm, nhưng quyết định cuối phải theo **rule, approved business purpose và evidence**.
+A data minimization review can group data, yet final decisions must follow **rules, approved business purposes, and evidence**.
 
-### 22.1. Decision matrix
+### 22.1. Decision Matrix
 
-| Trạng thái đề xuất | Tiêu chí sơ bộ | Hành động |
+| Proposed Status | Preliminary Criteria | Action |
 | --- | --- | --- |
-| ACTIVE_NECESSARY | Có purpose/owner rõ và field thực cần | Maintain with controls and review |
-| MINIMIZABLE | Purpose có thể dùng subset/coarse/aggregate | Change contract, migrate consumers |
-| RESTRICTED_PRESERVE | Có approved preservation/hold | Isolate, narrow operations, review |
-| EXPERIMENT_SCOPE | Hypothesis/data subset/expiry đã duyệt | Ephemeral restricted experiment |
-| DUPLICATE_COPY | Copy không còn legitimate function | Dispose/reconcile after dependency review |
-| UNUSED_UNJUSTIFIED | Không xác định purpose hợp lệ | Escalate/dispose under approved process |
-| UNKNOWN_DEPENDENCY | Không đủ lineage/owner/evidence | Quarantine/review, không auto delete/allow |
-| ACTIVE_EXCEPTION | Scoped, approved, timebound risk acceptance | Monitor and replace underlying gap |
-| POLICY_CONFLICT | Rules/owners bất đồng | Escalate; preserve only authorized minimum |
+| `ACTIVE_NECESSARY` | Clear purpose/owner and field genuinely needed | Maintain with controls and review |
+| `MINIMIZABLE` | Purpose can use subset/coarse/aggregate | Update contract, migrate consumers |
+| `RESTRICTED_PRESERVE` | Approved preservation/hold | Isolate, narrow operations, review |
+| `EXPERIMENT_SCOPE` | Approved hypothesis/data subset/expiry | Ephemeral restricted experiment |
+| `DUPLICATE_COPY` | Copy with no remaining legitimate function | Dispose/reconcile after dependency review |
+| `UNUSED_UNJUSTIFIED` | No valid purpose identified | Escalate/dispose under approved process |
+| `UNKNOWN_DEPENDENCY` | Insufficient lineage/owner/evidence | Quarantine/review; do not auto-delete or allow |
+| `ACTIVE_EXCEPTION` | Scoped, approved, time-bound risk acceptance | Monitor and fix underlying gap |
+| `POLICY_CONFLICT` | Rules/owners disagree | Escalate; preserve only authorized minimum |
 
-### 22.2. Tránh nhầm unused với unnecessary
+### 22.2. Avoid Confusing Unused With Unnecessary
 
-Một immutable proof record có thể ít được đọc nhưng vẫn cần theo quyết định đã duyệt. Ngược lại, một SDK hiện “sử dụng” raw location không chứng minh cần exact location. Review phải kết hợp **use, purpose, contractual/legal requirement, access và desired output**.
+An immutable proof record may be read rarely yet remain required under an approved decision. Conversely, an SDK currently "using" raw location does not prove exact location is necessary. Reviews must combine **usage, purpose, contractual/legal requirements, access, and desired output**.
 
-### 22.3. Counterfactual testing
+### 22.3. Counterfactual Testing
 
-Với một field candidate, thử bỏ field khỏi **synthetic staging pipeline** và xem feature/SLO nào thực sự fail. Nếu dashboard không đổi khi phone bị omit, đó là evidence ủng hộ việc giảm; nếu courier flow fail khi thiếu active address, giữ trong đúng assignment có thể cần thiết.
+For a candidate field, try omitting it from a **synthetic staging pipeline** and observe which feature or SLO actually fails. If the dashboard stays unchanged when `phone` is omitted, that supports reduction; if the courier flow fails without an active address, keeping it within active assignment scope may be necessary.
 
-### 22.4. Không đánh đồng anonymization với masking
+### 22.4. Do Not Equate Anonymization With Masking
 
-Masking UI thường chỉ che hiển thị; pseudonymization vẫn linkable; anonymization cần đánh giá re-identification theo context. Không tự chuyển data sang “no retention needed” hoặc “out of subject rights” chỉ vì hash một field.
+UI masking usually only hides display; pseudonymization remains linkable; anonymization requires a contextual re-identification assessment. Never transition data to "no retention needed" or "out of subject rights" merely because a field was hashed.
 
-## 23. Thiết kế cơ chế ngăn giữ thừa ngay từ nguồn
+## 23. Designing Controls to Prevent Excess Retention at the Source
 
-Cách xử lý mạnh nhất là **không thu/không phát/không sao chép dữ liệu thừa**. Xóa sau khi đã gửi cho nhiều processors chỉ là kiểm soát khắc phục với nhiều hạn chế.
+The strongest mitigation is **never collecting, emitting, or copying excess data**. Deleting after sending data to multiple processors is a corrective control with many limitations.
 
-### 23.1. Phân tầng kiểm soát
+### 23.1. Layered Controls
 
 ~~~mermaid
 flowchart TD
@@ -830,67 +830,67 @@ flowchart TD
     J --> G
 ~~~
 
-### 23.2. Chặn field thừa ở biên phù hợp
+### 23.2. Block Excess Fields at the Right Boundary
 
-Một API contract có thể **reject unknown sensitive fields** hoặc bỏ qua field theo approved semantics. Nhưng một gateway từ chối request **sau khi log raw body** vẫn đã lưu data thừa. Vì vậy test những intermediaries trước điểm validation.
+An API contract may **reject unknown sensitive fields** or ignore them under approved semantics. Yet a gateway that rejects a request **after logging the raw body** has already stored excess data. Test intermediaries upstream of validation.
 
-### 23.3. Tối thiểu hóa với backwards compatibility
+### 23.3. Minimization With Backwards Compatibility
 
-Legacy clients có thể đang nhận full entity. Để chuyển sang DTO nhỏ hơn, cần **consumer inventory, staged API version, deprecation schedule, canary, contract tests và rollback an toàn**. Không giữ full entity mãi chỉ vì khó thay đổi.
+Legacy clients may consume full entities. Moving to smaller DTOs requires **consumer inventory, staged API versioning, deprecation schedules, canaries, contract tests, and safe rollbacks**. Never keep full entities forever simply because change is hard.
 
-### 23.4. Control không đồng nghĩa business approval
+### 23.4. Technical Controls Do Not Equal Business Approval
 
-A DTO allowlist kỹ thuật phải dựa **purpose/field decision được duyệt**, không do developer tự tuyên bố phone “chắc không cần”. Khi nghiệp vụ thay đổi, thiết kế lại contract và kiểm thử.
+A technical DTO allowlist must rest on an **approved purpose/field decision**, not a developer guessing that a phone number "probably isn't needed." When business needs evolve, redesign contracts and re-test.
 
-## 24. Kế hoạch dọn dữ liệu lịch sử không làm gián đoạn nghiệp vụ
+## 24. Historical Data Cleanup Plan Without Business Disruption
 
-Đối với data đã tích lũy, remediation cần nhiều bước hơn một SQL DELETE; có thể có **replicas, consumers cũ, retention holds, schema constraints, vendors và data subjects**.
+For accumulated data, remediation takes more than a SQL `DELETE`; there may be **replicas, legacy consumers, retention holds, schema constraints, vendors, and data subjects**.
 
-### 24.1. Lộ trình theo đợt
+### 24.1. Phased Roadmap
 
-| Giai đoạn | Việc thực hiện | Cổng nghiệm thu |
+| Phase | Actions | Acceptance Gate |
 | --- | --- | --- |
 | 1. Discover | Inventory fields, copies, recipients, owners | Known-scope graph + unknowns |
 | 2. Decide | Purpose, retention, obligations, holds | Approved per-category decisions |
-| 3. Stop new excess | DTO/SDK/egress/log changes | Test sinks không nhận field thừa |
-| 4. Consumer migration | Đổi query, schemas, contracts | Known consumers không phụ thuộc field |
-| 5. Protect backlog | Restrict access/quarantine | Wrong-purpose queries bị deny |
+| 3. Stop new excess | DTO/SDK/egress/log changes | Test sinks receive no excess fields |
+| 4. Consumer migration | Update queries, schemas, contracts | Known consumers no longer depend on field |
+| 5. Protect backlog | Restrict access/quarantine | Wrong-purpose queries denied |
 | 6. Dispose eligible source | Bounded idempotent job | Target effect verified |
 | 7. Propagate | Search/BI/cache/vendor/retry | Per-target results |
-| 8. Reconcile backup/restore | Decision-aware recovery gates | Restored read models đúng policy |
+| 8. Reconcile backup/restore | Decision-aware recovery gates | Restored read models obey policy |
 | 9. Audit | Minimal decision/evidence metadata | No raw PII in reports |
 | 10. Monitor | Detect new collection/copy drift | Alert owner, regression tests |
 
-### 24.2. Ưu tiên “chặn dòng vào” trước “xả kho”
+### 24.2. Prioritize "Stopping the Inflow" Before "Draining the Reservoir"
 
-Nếu producer tiếp tục gửi phone vào data lake, job xóa hàng đêm chỉ xóa hậu quả trong khi data vẫn đi qua provider. Dừng new excess collection/share trước khi cleanup backlog khi điều kiện nghiệp vụ và risk cho phép.
+If a producer keeps streaming phone numbers into a data lake, nightly cleanup jobs only erase symptoms while data still passes through providers. Halt new excess collection/sharing before backlog cleanup whenever business and risk conditions allow.
 
-### 24.3. Migration với dependent consumers
+### 24.3. Migrating Dependent Consumers
 
-Một field không còn hợp lệ cho BI nhưng đang được report sử dụng có thể cần **alternate derived feature, approved aggregate, schema migration, backfill**. Không vì có dependencies mà auto-approve raw field vĩnh viễn, nhưng cũng không xóa mù.
+A field no longer valid for BI yet read by an existing report may need an **alternate derived feature, approved aggregate, schema migration, and backfill**. Dependencies do not justify permanently approving a raw field, nor should you delete blindly.
 
-### 24.4. Evidence và rollback
+### 24.4. Evidence and Rollback
 
-Ghi **decisionRef, targetRef, expected count/band, operation version, idempotencyRef, outcome và evidenceRef**. Rollback code có thể tái bật SDK autocapture; rollback DB có thể khôi phục old values. Test **safe rollback/reconciliation** thay giả định có thể undo mọi deletion.
+Record `decisionRef`, `targetRef`, expected count/band, operation version, `idempotencyRef`, outcome, and `evidenceRef`. A code rollback can re-enable SDK autocapture; a DB rollback can restore old values. Test **safe rollback/reconciliation** rather than assuming every deletion can be undone.
 
-## 25. Data owner accountability: Ai được phép quyết định giữ thêm?
+## 25. Data Owner Accountability: Who May Authorize Keeping More?
 
-Tối thiểu hóa không nên là quyết định tùy hứng của một developer hoặc database administrator. Cần có **business data owner** xác định purpose và necessity, phối hợp **privacy/legal/security** theo policy; **data steward** cung cấp inventory và **technical custodian** thực thi.
+Minimization must not be an arbitrary choice by a developer or DBA. A **business data owner** must establish purpose and necessity with **privacy/legal/security** per policy; **data stewards** maintain inventory and **technical custodians** execute controls.
 
-### 25.1. Quy trình duyệt một yêu cầu “giữ thêm”
+### 25.1. Workflow for Approving a "Keep More" Request
 
-1. **Request purpose:** Use case hoặc nghĩa vụ cụ thể là gì?
-2. **Inventory/source:** Data hiện ở đâu và có copies nào?
-3. **Alternatives:** Có thể dùng aggregate, coarsened, on-demand fetch hoặc synthetic data?
+1. **Request purpose:** What is the exact use case or obligation?
+2. **Inventory/source:** Where does the data currently live and what copies exist?
+3. **Alternatives:** Can aggregates, coarsened values, on-demand fetches, or synthetic data work?
 4. **Minimum scope:** Fields/rows/subjects/precision/frequency/retention/recipients.
-5. **Applicable restrictions:** Classification, consent/basis, contracts, holds và access.
-6. **Approval authority:** Owner và reviewers theo domain/risk charter.
-7. **Implementation contract:** SDK/API/DB/event/BI/vendor fields và versions.
+5. **Applicable restrictions:** Classification, consent/basis, contracts, holds, and access.
+6. **Approval authority:** Owner and reviewers per domain/risk charter.
+7. **Implementation contract:** SDK/API/DB/event/BI/vendor fields and versions.
 8. **Verification:** Actual bytes, permissions, consumer and copy evidence.
 9. **Review triggers:** Feature sunset, purpose end, data subject request, new vendor/SDK.
-10. **Closure:** Disposed/restricted hoặc legitimate preservation có evidence.
+10. **Closure:** Disposed/restricted or legitimate preservation with evidence.
 
-### 25.2. Decision record giả định
+### 25.2. Illustrative Decision Record
 
 ~~~json
 {
@@ -912,19 +912,19 @@ Tối thiểu hóa không nên là quyết định tùy hứng của một devel
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải quyết định pháp lý hoặc approval thực. **APPROVED_WITH_EXCLUSIONS** không tự chứng minh runtime đã omit đúng fields.
+This is illustrative data, not a legal decision or real approval. `APPROVED_WITH_EXCLUSIONS` does not prove runtime actually omitted those fields.
 
-### 25.3. RACI không thay kiểm tra hiệu lực
+### 25.3. RACI Does Not Replace Effectiveness Testing
 
-Owner **Accountable** cho data purpose, engineer **Responsible** triển khai DTO/queries, security/privacy kiểm tra rule, QA verifier xác nhận **consumer thật nhận gì**. Một phiếu ký không đủ để tuyên bố toàn pipeline đã tối thiểu.
+The owner is **Accountable** for data purpose, engineers are **Responsible** for DTOs/queries, security/privacy review rules, and QA verifiers confirm **what the consumer actually receives**. A signed ticket does not prove the pipeline is minimized.
 
-### 25.4. Khi không có owner
+### 25.4. When There Is No Owner
 
-Unknown owner hoặc purpose cần **REVIEW/ESCALATION**, không auto-approve ingestion vì feature sắp ra mắt. Có thể áp restricted temporary handling theo risk policy để giữ tính toàn vẹn trong khi làm rõ.
+An unknown owner or purpose requires **REVIEW/ESCALATION**, not auto-approving ingestion because a feature is about to launch. Apply temporary restricted handling per risk policy to preserve integrity while clarifying ownership.
 
-## 26. Policy-as-code: Yêu cầu dữ liệu phải chứng minh “vì sao giữ”
+## 26. Policy-as-Code: Requiring Data to Prove "Why Keep It"
 
-Pseudo YAML sau định nghĩa **minimization/retention decision points**, không phải config native của Spring Security, cloud DLP hoặc framework cụ thể.
+The following pseudo-YAML defines **minimization/retention decision points**, not native syntax for Spring Security, cloud DLP, or any specific framework.
 
 ~~~yaml
 policy_id: avoid_just_in_case_retention
@@ -1018,30 +1018,30 @@ governance:
     - INCIDENT
 ~~~
 
-### 26.1. Chưa có purpose không có nghĩa xóa ngay tất cả
+### 26.1. Missing Purpose Does Not Mean Delete Everything Immediately
 
-Default deny cho **new collection/egress** là lựa chọn an toàn theo policy. Với dữ liệu **đang lưu** nhưng thiếu metadata, cần review source dependencies và holds, có thể restrict temporarily; không tự hard delete hàng loạt.
+Default deny for **new collection/egress** is a safe policy stance. For **existing stored data** missing metadata, review source dependencies and holds and restrict temporarily if needed; do not run bulk hard deletes.
 
-### 26.2. Policy cần được enforce ở nhiều boundary
+### 26.2. Policies Must Be Enforced Across Boundaries
 
-Nếu YAML cho phép chỉ ba fields nhưng producer vẫn serialize nguyên OrderEntity, đó là **enforcement FAIL**. Cần tests cho DTO, network payload, access roles, Kafka key/header, logs và replicas.
+If YAML allows only three fields while the producer still serializes the full `OrderEntity`, that is an **enforcement FAIL**. Test DTOs, network payloads, access roles, Kafka keys/headers, logs, and replicas.
 
-### 26.3. PolicyRef không tự xác nhận nghĩa vụ pháp lý
+### 26.3. `PolicyRef` Does Not Confirm Legal Obligations
 
-RECORDS-AUTHORITY-APPROVED là reference giả định. Thời hạn và căn cứ phải được xác nhận bởi owner và bộ phận có thẩm quyền, không suy từ tên field hoặc bài học.
+`RECORDS-AUTHORITY-APPROVED` is a fictional reference. Durations and legal bases must be verified by owners and competent authorities, never inferred from field names or course examples.
 
-### 26.4. Policy change có hiệu lực theo version
+### 26.4. Policy Changes Take Effect by Version
 
-Worker xử lý event cũ hoặc restore snapshot phải đối chiếu **current authoritative decision**, không dùng mãi version trong old payload. Test replay/rollback để chặn hồi sinh dữ liệu.
+Workers processing old events or restoring snapshots must check the **current authoritative decision**, not rely forever on the version embedded in old payloads. Test replay/rollback to block data resurrection.
 
-## 27. Java 17/Spring Boot: Đừng serialize toàn bộ entity “cho tiện”
+## 27. Java 17/Spring Boot: Do Not Serialize Full Entities "For Convenience"
 
-Ví dụ giả định: application có OrderEntity chứa phone, address và notes; partner status API chỉ cần ba fields. Thiết kế nên **truy xuất đúng trường và tạo DTO bất biến**, không trả entity rồi để client tự bỏ dữ liệu.
+Illustrative scenario: an application has `OrderEntity` containing phone, address, and notes; a partner status API only needs three fields. The design must **query only the required fields and construct an immutable DTO**, rather than returning the entity and asking the client to drop fields.
 
-### 27.1. Ví dụ anti-pattern
+### 27.1. Anti-pattern Example
 
 ~~~java
-// Anti-pattern minh họa: không triển khai trong hệ thống thật.
+// Illustrative anti-pattern: do not deploy in real systems.
 @GetMapping("/partner/shipments/{id}")
 public OrderEntity getOrderForStatusPartner(
         @PathVariable String id) {
@@ -1049,9 +1049,9 @@ public OrderEntity getOrderForStatusPartner(
 }
 ~~~
 
-Đoạn trên bỏ qua cả **tenant/resource authorization** và **field projection**. Khi OrderEntity thêm property, serializer có thể phát ra field mới mà controller không đổi. Đây là cách thiết kế **không nên dùng**.
+This omits both **tenant/resource authorization** and **field projection**. Whenever a property is added to `OrderEntity`, the serializer may emit it without any controller change. This design **should not be used**.
 
-### 27.2. DTO giới hạn theo purpose
+### 27.2. Purpose-Scoped DTO
 
 ~~~java
 import java.time.Instant;
@@ -1062,9 +1062,9 @@ public record PartnerShipmentStatus(
         Instant occurredAt) {}
 ~~~
 
-Tạo DTO **không tự cung cấp authorization**; cần current identity/assignment và resource scope trước khi lấy dữ liệu.
+Creating a DTO **does not provide authorization on its own**; current identity/assignment and resource scope must be verified before fetching data.
 
-### 27.3. Domain ports với quyền rõ ràng
+### 27.3. Domain Ports With Explicit Authorization
 
 ~~~java
 import java.time.Instant;
@@ -1124,21 +1124,21 @@ public final class PartnerStatusService {
 }
 ~~~
 
-Đây là khung Java 17 cho **domain boundary**, không phải implementation hoàn chỉnh. **requireAuthorized** phải đối chiếu trusted principal, tenant, resource, purpose, assignment và policy; repository phải query đúng role/fields.
+This is a Java 17 skeleton for a **domain boundary**, not a complete implementation. `requireAuthorized` must validate trusted principal, tenant, resource, purpose, assignment, and policy; the repository must query with least-privilege roles and projected fields.
 
-### 27.4. Sai lầm chuyển entity sang JSON rồi mới remove fields
+### 27.4. Mistake of Serializing an Entity to JSON Then Stripping Fields
 
-Nếu service serialize full entity vào byte[] trước, raw data đã hình thành trong memory/log hoặc tracing hook. Cách mạnh hơn là **lấy đúng projection ở DB và tạo DTO tối thiểu**, sau đó serialize. Đặt control trước boundary nhạy cảm.
+If a service serializes the full entity into `byte[]` first, raw data has already entered memory, logs, or tracing hooks. A stronger approach **projects only required fields at the DB and builds a minimal DTO**, then serializes. Place controls upstream of sensitive boundaries.
 
-### 27.5. Field omission khác masking
+### 27.5. Field Omission Differs From Masking
 
-Nếu contract yêu cầu **không gửi recipientPhone**, nên omit field; không cần thêm trường recipientPhone đã che nếu cả trường đó không cần. Masking có thể phù hợp cho UI actor được xem một phần, không mở rộng purpose.
+If a contract specifies **do not send `recipientPhone`**, omit the field; do not add a masked `recipientPhone` field when the field itself is unneeded. Masking fits UI actors permitted partial visibility, not expanding purposes.
 
-## 28. PostgreSQL: Phát hiện cột và bản sao không có purpose rõ ràng
+## 28. PostgreSQL: Detecting Columns and Copies Without a Clear Purpose
 
-SQL có thể giúp **tìm candidate** nhưng không kết luận một mình field không còn cần; cần đối chiếu owner, obligation, lineage, consumers, holds và rules. Ví dụ PostgreSQL dưới là schema metadata trong sandbox.
+SQL can help **surface candidates**, yet cannot alone conclude a field is no longer needed; check owners, obligations, lineage, consumers, holds, and rules. The PostgreSQL examples below use sandbox metadata schemas.
 
-### 28.1. Catalog quyết định tối thiểu
+### 28.1. Minimal Decision Catalog
 
 ~~~sql
 CREATE TABLE data_purpose_field_decision (
@@ -1180,9 +1180,9 @@ CREATE TABLE data_disposition_evidence (
 );
 ~~~
 
-Schema lưu **metadata tham chiếu**, không raw contact/ID document. Refs cũng có thể linkable nên cần ACL, audit, retention và trusted writers. Foreign keys/version controls cần bổ sung khi triển khai thực.
+This schema stores **reference metadata**, not raw contacts or ID documents. References can still be linkable and require ACLs, audits, retention, and trusted writers. Foreign keys and version controls must be added in real deployments.
 
-### 28.2. Tìm copies không có purpose/owner
+### 28.2. Finding Copies Missing Purpose or Owner
 
 ~~~sql
 SELECT copy_ref, source_asset_ref, target_asset_ref,
@@ -1195,9 +1195,9 @@ WHERE purpose_ref IS NULL
 ORDER BY target_kind, copy_ref;
 ~~~
 
-Query tìm **candidates cần review**, không tự suy mọi copy trái policy. Backup có thể gắn retention ở asset cha, derived cache có thể do domain owner khác phụ trách; cần metadata mapping chính xác.
+This query surfaces **candidates needing review**, without assuming every listed copy violates policy. A backup may inherit retention from its parent asset, or a derived cache may be stewarded by another domain owner; accurate metadata mapping is required.
 
-### 28.3. Field decisions đến kỳ review
+### 28.3. Field Decisions Due for Review
 
 ~~~sql
 SELECT decision_ref, asset_ref, field_path,
@@ -1211,21 +1211,21 @@ WHERE decision_state IN ('REVIEW_REQUIRED', 'UNJUSTIFIED')
 ORDER BY asset_ref, field_path;
 ~~~
 
-Một field decision cũ có usage mới cần review. **ACTIVE** không tự chứng minh hiện đúng purpose hoặc implemented tại runtime.
+An old field decision encountering new usage requires review. `ACTIVE` does not prove current purpose alignment or runtime enforcement.
 
-### 28.4. SQL string check không chứng minh data minimization
+### 28.4. Checking SQL Text Does Not Prove Minimization
 
-Tìm câu SELECT * không bao phủ procedures/views/ORM. Test **actual columns/rows returned với reporting principal**, đồng thời xác minh trusted tenant context và per-purpose permissions.
+Searching for `SELECT *` misses stored procedures, views, and ORMs. Test **actual columns/rows returned to the reporting principal**, while verifying trusted tenant context and per-purpose permissions.
 
-### 28.5. Không dùng DELETE FROM làm remediation tùy tiện
+### 28.5. Do Not Use `DELETE FROM` as Arbitrary Remediation
 
-Không chạy xóa customers chỉ dựa vào last_seen date. Cần **applicable retention decision, active workflow guards, verified subject/tenant binding, hold checks và per-target evidence**. SQL chỉ hỗ trợ khám phá/thiết kế, không thay approval.
+Never delete customers solely by `last_seen` date. You need an **applicable retention decision, active workflow guards, verified subject/tenant binding, hold checks, and per-target evidence**. SQL supports discovery and design, not bypassing approval.
 
-## 29. JUnit: Kiểm thử DTO tối thiểu và quyền theo tenant
+## 29. JUnit: Testing Minimal DTOs and Tenant Scoping
 
-Unit tests nên chứng minh **kết quả chỉ chứa fields được duyệt** và **không cấp quyền khi requester không hợp lệ**. Nhưng unit test chưa đủ kiểm tra serializer, database role, logs hoặc vendor sink.
+Unit tests should prove **outputs contain only approved fields** and **unauthorized requesters are denied**. Yet unit tests alone do not verify serializers, database roles, logs, or vendor sinks.
 
-### 29.1. JUnit Jupiter với các domain types mục 27
+### 29.1. JUnit Jupiter With Section 27 Domain Types
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1311,23 +1311,23 @@ class PartnerStatusServiceTest {
 }
 ~~~
 
-### 29.2. Giới hạn của các tests
+### 29.2. Limitations of These Tests
 
-Verifier và query trong ví dụ là **test doubles**. Unit test có thể pass trong khi production connector lấy sai tenant, JSON serializer thêm field hoặc APM log raw request. Cần integration với **trusted auth source, actual DB projection, network test sink và telemetry scan**.
+The verifier and query here are **test doubles**. Unit tests can pass while a production connector reads the wrong tenant, a JSON serializer adds extra fields, or APM logs raw requests. Integration tests with **trusted auth sources, actual DB projections, network test sinks, and telemetry scans** are required.
 
-### 29.3. Regression khi schema thêm field
+### 29.3. Regression When Schema Adds a Field
 
-Khi developer thêm recipientPhone vào DTO, test field set FAIL. Đồng thời CI cần verify **compiled schema, actual HTTP bytes và Kafka event payload** vì dữ liệu có thể được gửi qua boundary khác không dùng DTO này.
+If a developer adds `recipientPhone` to the DTO, the field-set test fails. Simultaneously, CI must verify **compiled schemas, actual HTTP bytes, and Kafka event payloads**, as data may leave through another boundary bypassing this DTO.
 
-### 29.4. Positive và negative test cân bằng
+### 29.4. Balancing Positive and Negative Tests
 
-Quá nghiêm dẫn tới deny tất cả operations và gây outage; quá lỏng gây leak. Test cả **authorized courier receives minimum contact for active assignment** và **status analytics/partner cannot read contact**, theo chính sách được duyệt.
+Excessive strictness denies all operations and causes outages; excessive laxity causes leaks. Test both that **an authorized courier receives minimum contact for an active assignment** and that **status analytics/partners cannot read contacts**, per approved policy.
 
-## 30. Integration/E2E: Chứng minh “không thu, không giữ, không chia sẻ”
+## 30. Integration/E2E: Proving "Not Collected, Not Retained, Not Shared"
 
-Kiểm thử minimization phải quan sát **actual behavior ở từng ranh giới** thay vì chỉ tin cấu hình hoặc tên method.
+Minimization testing must observe **actual behavior at every boundary** rather than trusting config files or method names.
 
-### 30.1. Test harness với dữ liệu synthetic
+### 30.1. Test Harness With Synthetic Data
 
 ~~~yaml
 fixtureSetRef: SYN-JUST-IN-CASE-RETENTION-V3
@@ -1362,274 +1362,274 @@ controls:
   preserveRawTestOutputsByDefault: false
 ~~~
 
-Fixtures có cùng localOrderRef giữa tenants để bắt lỗi khi một query thiếu tenant predicate. Tên markers hoàn toàn hư cấu. Không gửi sang live email/SMS/partner endpoints.
+Fixtures share the same `localOrderRef` across tenants to catch queries missing a tenant predicate. Marker names are wholly fictional. Never transmit to live email/SMS/partner endpoints.
 
-### 30.2. Test levels và oracle
+### 30.2. Test Levels and Oracles
 
-| Level | Có thể chứng minh | Không tự chứng minh |
+| Level | What It Can Prove | What It Cannot Prove Alone |
 | --- | --- | --- |
-| Unit DTO | Field type/set mong muốn | Runtime egress bytes |
-| SQL integration | Query/projection and role results | APM/logger copy |
-| HTTP integration | Request/response serialization | Kafka/SDK/vender |
-| SDK network capture | Event body/destination thực | Vendor historical retention |
-| Broker replay test | Lifecycle/version guard | Search index đã cập nhật nếu chưa probe |
-| DLP test sink | Detection/block at one channel | Mọi channel/format |
-| Vendor sandbox | Connector behavior within test | Production subprocessor copies |
-| Restore drill | Reconciliation under test snapshot | Mọi snapshot/region |
-| Governance review | Approved reason/rights | Enforcement PASS |
+| Unit DTO | Desired field types/set | Runtime egress bytes |
+| SQL integration | Query/projection and role results | APM/logger copies |
+| HTTP integration | Request/response serialization | Kafka/SDK/vendor |
+| SDK network capture | Actual event body/destination | Vendor historical retention |
+| Broker replay test | Lifecycle/version guards | Search index updated if unprobed |
+| DLP test sink | Detection/blocking on one channel | Every channel/format |
+| Vendor sandbox | Connector behavior in test | Production subprocessor copies |
+| Restore drill | Reconciliation on test snapshot | Every snapshot/region |
+| Governance review | Approved reasons/rights | Enforcement PASS |
 
-### 30.3. “Không thấy dữ liệu” chỉ có ý nghĩa khi test đủ phạm vi
+### 30.3. "Not Observed" Only Means Something When Scope Is Adequate
 
-Nếu tester không thấy phone trong API response, vẫn có thể phone đã vào request log. Nếu BI view không có raw contact, data lake bronze vẫn có. E2E bao phủ **known sources/targets, interception points, derivatives, supported formats và versions**, báo UNKNOWN cho nơi chưa kiểm chứng.
+If a tester sees no phone in the API response, the phone may still be in request logs. If the BI view omits raw contacts, the bronze lake may still store them. E2E testing must cover **known sources/targets, interception points, derivatives, supported formats, and versions**, reporting UNKNOWN for unverified areas.
 
-### 30.4. Bằng chứng tối thiểu
+### 30.4. Minimum Evidence
 
-Lưu **caseRef, input marker category, allowed/denied fields, boundaryRef, testVersion, observed outcome, evidenceRef, timestamp**. Không đính kèm full raw payload hoặc credential vào ticket; dùng restricted synthetic test sink nếu cần đối chiếu bytes.
+Record `caseRef`, input marker category, allowed/denied fields, `boundaryRef`, `testVersion`, observed outcome, `evidenceRef`, and timestamp. Never attach full raw payloads or credentials to tickets; use a restricted synthetic test sink when byte-level comparison is needed.
 
-## 31. Metrics và tín hiệu “dữ liệu đang bị tích trữ quá mức”
+## 31. Metrics and Signals That Data Is Over-Retained
 
-Một chương trình minimization cần số đo đủ chỉ ra **vì sao dữ liệu tồn tại**, không đánh giá sự thành công bằng việc disk đã dùng bao nhiêu TB.
+A minimization program needs metrics showing **why data exists**, rather than measuring success by how many terabytes of disk are used.
 
-### 31.1. Metrics quan trọng
+### 31.1. Key Metrics
 
-| Metric | Tác dụng | Caveat |
+| Metric | Purpose | Caveat |
 | --- | --- | --- |
-| Assets có purpose/owner rõ | Governance coverage | Unknown assets làm denominator sai |
-| Fields không có purpose approval | Prioritized review backlog | Không tự kết luận phải xóa |
-| Data copies chưa có retention policy | Lifecycle coverage gap | Some metadata inherited |
-| Unused/rarely used fields by approved window | Candidates for review | Legitimate infrequent use |
-| New schema fields not classified | Change-control risk | Classifier có false negatives |
-| External recipients per sensitive dataset | Sharing exposure | Cần phân biệt active/retired |
-| Raw log findings | Excess telemetry | Scanner coverage giới hạn |
-| SDK autocapture destinations | Collection scope drift | Remote config có thể đổi |
-| Expired experiments with retained copies | Cleanup debt | Approved exception có thể còn |
-| Retention exceptions overdue review | Governance debt | Một hold có thể vẫn hợp lệ |
-| Deletion targets still pending/unknown | Lifecycle debt | Independent proof may be unavailable |
-| Data subject correction replay failures | Integrity/resurrection risk | Test scope không exhaustive |
-| Storage by category/age/purpose | Cost/risk insight | Không dùng để suy legal retention |
-| Ratio of aggregate to raw analytics use | Minimization direction | Aggregate small-cell có risk |
-| Evidence freshness/coverage | Confidence in results | PASS version cũ stale |
-| Reintroduced removed fields after deploy | Regression detection | CI schema coverage có thể thiếu |
+| Assets with clear purpose/owner | Governance coverage | Unknown assets distort denominator |
+| Fields without purpose approval | Prioritized review backlog | Does not auto-imply deletion |
+| Data copies lacking retention policy | Lifecycle coverage gap | Some metadata may be inherited |
+| Unused/rarely used fields in window | Review candidates | Legitimate infrequent use exists |
+| Unclassified new schema fields | Change-control risk | Classifiers have false negatives |
+| External recipients per sensitive dataset | Sharing exposure | Distinguish active vs. retired |
+| Raw log findings | Excess telemetry | Limited scanner coverage |
+| SDK autocapture destinations | Collection scope drift | Remote config can change |
+| Expired experiments retaining copies | Cleanup debt | Approved exceptions may exist |
+| Overdue retention exceptions | Governance debt | A hold may remain valid |
+| Deletion targets pending/unknown | Lifecycle debt | Independent proof may be unavailable |
+| Subject correction replay failures | Integrity/resurrection risk | Test scope is not exhaustive |
+| Storage by category/age/purpose | Cost/risk insight | Never infer legal retention |
+| Aggregate vs. raw analytics ratio | Minimization direction | Small-cell aggregates carry risk |
+| Evidence freshness/coverage | Confidence in results | Old PASS version becomes stale |
+| Reintroduced removed fields post-deploy | Regression detection | CI schema coverage may be incomplete |
 
-### 31.2. Tránh metric chỉ thúc đẩy xóa
+### 31.2. Avoid Metrics That Only Incentivize Deletion
 
-Nếu KPI là “xóa nhiều rows nhất”, team có thể xóa cả records cần giữ. Đo **tỷ lệ dữ liệu không có purpose đã được review và xử lý đúng**, **tỷ lệ newly introduced fields được duyệt trước release**, và **số paths có effective minimization**.
+If the KPI is "delete the most rows," teams may erase records required to be kept. Measure the **share of purposeless data reviewed and properly dispositioned**, the **share of newly introduced fields approved before release**, and the **number of paths with effective minimization**.
 
-### 31.3. Dashboard phải công bố blind spots
+### 31.3. Dashboards Must Surface Blind Spots
 
-Một tổng hợp 95% known asset coverage chưa phản ánh **shadow SaaS, unscanned PDFs hoặc historical backups**. Gắn **inventory confidence, unsupported format count, unknown recipient count và evidence age** với mọi claim.
+A headline of 95% known asset coverage hides **shadow SaaS, unscanned PDFs, and historical backups**. Pair every claim with **inventory confidence, unsupported format counts, unknown recipient counts, and evidence age**.
 
-### 31.4. Metrics không trở thành kho PII
+### 31.4. Metrics Must Not Become a PII Store
 
-Không dùng customerEmail, phone, exactGPS hoặc orderRef thật làm high-cardinality labels. Dùng **purposeRef, assetCategory, riskBand, outcome, serviceVersion và aggregated counts**; exception investigation phải giữ riêng quyền.
+Never use `customerEmail`, phone, `exactGPS`, or real `orderRef` as high-cardinality metric labels. Use `purposeRef`, `assetCategory`, `riskBand`, `outcome`, `serviceVersion`, and aggregated counts; keep exception investigations separately access-controlled.
 
-## 32. Sai lầm khi đo, giả định và chứng minh đã xử lý
+## 32. Pitfalls in Measurement, Assumptions, and Proof of Remediation
 
-Anti-pattern giữ data vì có thể hữu ích thường có **bằng chứng yếu nhưng lời khẳng định mạnh**. Một vài lỗi kiểm thử/gov phổ biến:
+The just-in-case retention anti-pattern often exhibits **weak evidence paired with strong claims**. Common testing and governance mistakes include:
 
-### 32.1. “Zero access = no need”
+### 32.1. "Zero Access = No Need"
 
-Một bằng chứng giao dịch có thể hợp lệ dù chỉ truy cập vài lần một năm. Access frequency thấp chỉ là **candidate signal**, cần phối hợp records/retention owner.
+A transaction record may be valid even if accessed only a few times a year. Low access frequency is merely a **candidate signal** requiring coordination with the records/retention owner.
 
-### 32.2. “Có một query đọc = có purpose”
+### 32.2. "A Query Reads It = Valid Purpose"
 
-Một analyst script SELECT contact hằng ngày không chứng minh raw contact cần cho báo cáo. Phải xem **approved purpose và feasible minimal alternative**.
+An analyst script running `SELECT contact` daily does not prove raw contact data is needed for the report. Verify **approved purpose and feasible minimal alternatives**.
 
-### 32.3. “Encrypted = safe to keep forever”
+### 32.3. "Encrypted = Safe to Keep Forever"
 
-Encryption là safeguard quan trọng, nhưng data thừa vẫn tạo **key management, privileged access, leaks ở decrypt endpoints và subject rights overhead**. KMS có thể không thu hồi plaintext downloaded copies.
+Encryption is an important safeguard, yet excess data still creates **key management, privileged access, decrypt-endpoint leaks, and subject-rights overhead**. KMS cannot retract plaintext copies already downloaded.
 
-### 32.4. “Masked UI = data deleted”
+### 32.4. "Masked UI = Data Deleted"
 
-Masked display hoặc SQL view chỉ giảm visibility ở một lớp. Backend/source/BI/backup có thể còn raw value. Mapping phải mô tả **masked, restricted, omitted, anonymized, disposed** là các trạng thái khác nhau.
+Masked display or SQL views only restrict visibility at one layer. Backends, sources, BI, and backups may still hold raw values. Mapping must treat **masked, restricted, omitted, anonymized, and disposed** as distinct states.
 
-### 32.5. “Soft deleted = no retention risk”
+### 32.5. "Soft Deleted = No Retention Risk"
 
-Một row có deleted_at vẫn có thể bị internal query, CDC hoặc export đọc; query cần đúng predicates nhưng **underlying retention** vẫn phải quyết định.
+A row with `deleted_at` set can still be read by internal queries, CDC, or exports; queries need proper predicates, and **underlying retention** still must be decided.
 
-### 32.6. “Vendor ACK = all copies erased”
+### 32.6. "Vendor ACK = All Copies Erased"
 
-API ACK có thể chỉ là acceptance. Cần per-target evidence với rõ **provider main data, onward processors, backups và limitations**.
+An API ACK may only mean acceptance. Require per-target evidence distinguishing **provider primary data, onward processors, backups, and limitations**.
 
-### 32.7. “No scanner alert = no personal data”
+### 32.7. "No Scanner Alerts = No Personal Data"
 
-Scanner có false negatives, unsupported formats và blind paths. Một file encrypted không scan được phải là UNKNOWN/UNSCANNABLE, không CLEAN.
+Scanners have false negatives, unsupported formats, and blind paths. An encrypted unscannable file is UNKNOWN/UNSCANNABLE, not CLEAN.
 
-### 32.8. “Xóa source rồi backup restore sau cũng được”
+### 32.8. "Delete Source Now, Backup Restore Doesn't Matter"
 
-Nếu restore không reapply decisions trước serving, data cũ có thể quay lại API/index. Thiết kế restore gate và thử thật với snapshots synthetic.
+If restore fails to reapply current decisions before serving, old data returns to APIs and indexes. Design restore gates and test them on synthetic snapshots.
 
-### 32.9. “Mọi người đều có thể giữ vì compliance”
+### 32.9. "Anyone Can Keep Data for Compliance"
 
-Compliance obligations có **scope/authority/time/purpose**, không là quyền lưu mọi raw field vô thời hạn. Gắn retentionPolicyRef, holdRef và reviewers theo context.
+Compliance obligations have **scope, authority, duration, and purpose**—never a blanket right to keep all raw fields forever. Bind `retentionPolicyRef`, `holdRef`, and reviewers to context.
 
-### 32.10. “Đã có data lake thì cho AI dùng luôn”
+### 32.10. "We Have a Data Lake, So Let AI Use It"
 
-Model training/evaluation là processing purpose cần đánh giá riêng. Approval ingestion không tự bao gồm **AI provider, model logs, RAG tools và derived embeddings**.
+Model training and evaluation are separate processing purposes requiring dedicated assessment. Ingestion approval does not cover **AI providers, model logs, RAG tools, or derived embeddings**.
 
-### 32.11. “Data đã ẩn danh vì hash customerId”
+### 32.11. "Data Is Anonymous Because We Hashed `customerId`"
 
-Hash/tokenization có thể link được qua dictionary, mapping vault hoặc joins. Cần re-identification risk assessment trước khi coi dữ liệu không liên quan tới subject.
+Hashes and tokenization can be linkable via dictionaries, mapping vaults, or joins. Perform a re-identification risk assessment before treating data as unrelated to a subject.
 
-### 32.12. “Test PASS tức production luôn PASS”
+### 32.12. "Staging PASS Means Production PASS"
 
-SDK remote config, vendor accounts, IAM roles và data schema có thể khác staging. Ghi **environment, version, time window, sampled path, evidence freshness**. Không reuse PASS vô thời hạn.
+SDK remote config, vendor accounts, IAM roles, and schemas can differ from staging. Record **environment, version, time window, sampled paths, and evidence freshness**. Never reuse PASS indefinitely.
 
-## 33. Governance workflow: Phản biện một đề xuất “giữ lại cho chắc”
+## 33. Governance Workflow: Challenging a "Keep Just to Be Safe" Proposal
 
-Khi một nhóm đề nghị giữ thêm fields hoặc lâu hơn, cần quy trình phản biện **mang tính hỗ trợ thiết kế**, không chỉ trả lời yes/no bằng cảm tính. Kết quả tốt nhất có thể là **minimize, restrict, preserve có căn cứ, defer, approve bounded experiment hoặc reject**.
+When a team proposes keeping more fields or keeping them longer, the challenge process should **support good design** rather than relying on gut yes/no answers. Valid outcomes include **minimize, restrict, justified preserve, defer, approve a bounded experiment, or reject**.
 
-### 33.1. Mẫu hội thoại review
+### 33.1. Sample Review Dialogue
 
-**Đề xuất:** “Giữ toàn bộ deliveryNote và lịch sử exact GPS trong data lake vì tương lai có thể phân tích tối ưu tuyến.”
+**Proposal:** "Store full `deliveryNote` and exact GPS history in the data lake because we may analyze route optimization in the future."
 
-**Câu hỏi của owner:**
-- Đầu ra hoặc bài toán quyết định tuyến nào đã được xác nhận?
-- Có cần full free text hay chỉ **zone, timeBucket và routeDeviationBand**?
-- Có dữ liệu **synthetic hoặc aggregate** đủ chứng minh ý tưởng không?
-- Model/BI consumer có cần lịch sử subject-level không?
-- Những recipients/providers nào sẽ nhận dữ liệu?
-- Có nhu cầu một **bounded pilot** không? Tiêu chí kết thúc là gì?
-- Data đã được thu/lưu vì purpose nào trước đây?
-- Nếu kết quả pilot không đạt, cleanup source/derived copies thế nào?
+**Owner questions:**
+- Which concrete output or routing decision has been confirmed?
+- Is full free text needed, or do **`zone`, `timeBucket`, and `routeDeviationBand`** suffice?
+- Can **synthetic or aggregate data** validate the idea?
+- Does the model/BI consumer need subject-level history?
+- Which recipients/providers will receive the data?
+- Is a **bounded pilot** needed, and what are its exit criteria?
+- For what purpose was the data originally collected/stored?
+- If the pilot fails, how will source and derived copies be cleaned up?
 
-**Quyết định mẫu:** Không duyệt raw bulk export; chấp nhận một **synthetic pilot và aggregate route metrics** với output cụ thể, kiểm thử re-identification, review lại nếu business đề xuất raw scope mới.
+**Sample decision:** Reject raw bulk export; approve a **synthetic pilot and aggregate route metrics** with a defined output, re-identification testing, and re-review if the business later proposes a raw scope.
 
-### 33.2. Mô hình người có trách nhiệm
+### 33.2. Accountability Model
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Business data owner | Approve necessity/purpose và giới hạn |
-| Product owner | Chứng minh use case, metrics và dependency |
-| Data steward | Inventory, source lineage, classification và review |
-| Data engineer | Projection, storage, cleanup và migrations |
-| Security | Least privilege, egress, incidents, encryption and logs |
+| Business data owner | Approve necessity/purpose and boundaries |
+| Product owner | Substantiate use case, metrics, and dependencies |
+| Data steward | Inventory, source lineage, classification, and review |
+| Data engineer | Projection, storage, cleanup, and migrations |
+| Security | Least privilege, egress, incidents, encryption, and logs |
 | Privacy/legal/records | Applicable rights, contracts, retention/hold decisions |
 | Vendor/processor manager | Recipient/onward use/data lifecycle evidence |
-| QA/assurance | Synthetic test, effective access/egress checks |
-| SRE/DR | Backup, restore reconciliation, operational risk |
+| QA/assurance | Synthetic tests, effective access/egress checks |
+| SRE/DR | Backups, restore reconciliation, operational risk |
 
-Bảng là **minh họa RACI**, không áp một vai trò pháp lý cố định cho mọi tổ chức. Những approval bắt buộc phải theo charter và applicable rules.
+This table is an **illustrative RACI**, not a rigid legal role assignment for every organization. Mandatory approvals must follow organizational charters and applicable rules.
 
-### 33.3. Approval không là implementation proof
+### 33.3. Approval Is Not Proof of Implementation
 
-Một owner có thể duyệt only-status fields nhưng Kafka producer vẫn gửi raw contact. State phải là **APPROVED_NOT_VERIFIED** hoặc **ENFORCEMENT_FAILED**, không được nâng thành COMPLIANT chỉ vì ticket Approved.
+An owner may approve status-only fields while the Kafka producer still emits raw contacts. The state must remain **APPROVED_NOT_VERIFIED** or **ENFORCEMENT_FAILED**, never marked COMPLIANT simply because a ticket was Approved.
 
-### 33.4. Gắn approval với version
+### 33.4. Bind Approvals to Versions
 
-Nếu SDK, DTO, vendor region, schema hoặc purpose thay đổi, approval có thể không còn đúng. Mapping cần **decisionRef + policyVersion + implementationVersion + recipientRef + end/review triggers**.
+If an SDK, DTO, vendor region, schema, or purpose changes, prior approvals may no longer hold. Mappings require **`decisionRef` + `policyVersion` + `implementationVersion` + `recipientRef` + end/review triggers**.
 
-## 34. Failure injection: Khi dọn dữ liệu thừa gặp hệ thống phân tán
+## 34. Failure Injection: When Excess Data Cleanup Meets Distributed Systems
 
-Data cleanup thường thất bại không phải vì SQL sai mà vì **một target lỗi, event replay trái thứ tự, batch chạy trùng hoặc dependencies chưa được tìm thấy**. Không nên biến một lỗi trong job thành mất dữ liệu hợp lệ hoặc báo xóa hoàn tất giả.
+Data cleanup often fails not from bad SQL, but because **a target fails, events replay out of order, batches overlap, or undiscovered dependencies exist**. Job failures must neither destroy valid data nor falsely report cleanup complete.
 
-### 34.1. Ma trận failure
+### 34.1. Failure Matrix
 
-| Failure mode | Đòi hỏi xử lý |
+| Failure Mode | Required Handling |
 | --- | --- |
-| Worker timeout sau khi DB commit | Idempotent retry, readback state |
-| Kafka delete event phát lặp | No double harmful actions |
-| Correction V4 đến sau deletion V5 | No data resurrection |
-| Search reindex chạy từ stale source | Current lifecycle guard |
-| Vendor nhận DELETE HTTP 202 nhưng chưa callback | PENDING_EXTERNAL, escalation |
+| Worker timeout after DB commit | Idempotent retry, state readback |
+| Duplicate Kafka delete event | No harmful duplicate actions |
+| Correction V4 arrives after deletion V5 | No data resurrection |
+| Search reindex runs from stale source | Current lifecycle guard |
+| Vendor returns HTTP 202 for DELETE without callback | `PENDING_EXTERNAL`, escalation |
 | Provider says record deleted but backups unknown | Evidence limitation |
-| Retention job thấy hold mới | Re-evaluate before destructive action |
-| Hold release khi job đang pause | Plan/version re-evaluation |
-| DB migration làm legacy client lỗi | Staged contract release |
-| Restore snapshot cũ | Reapply current decisions before serving |
-| S3 versioned object còn old raw data | Version/lifecycle inventory |
-| Log processor đã log body trước redaction | Remediate raw log copies |
-| Analytics exports đã tải xuống | Recipient/copy disposition review |
-| CI synthetic file chưa được cleanup | Test artifact lifecycle |
-| SDK rollback bật lại autocapture | Rollback guard and new tests |
-| Owner approval expired giữa job | Stop/review sensitive new egress |
-| Resource thuộc nhiều subjects | Mixed-data protection |
-| Two tenants trùng local order ID | Trusted tenant binding |
+| Retention job encounters new hold | Re-evaluate before destructive action |
+| Hold released while job paused | Plan/version re-evaluation |
+| DB migration breaks legacy client | Staged contract release |
+| Old snapshot restored | Reapply current decisions before serving |
+| S3 versioned object retains old raw data | Version/lifecycle inventory |
+| Log processor logged body before redaction | Remediate raw log copies |
+| Analytics exports already downloaded | Recipient/copy disposition review |
+| CI synthetic file left uncleaned | Test artifact lifecycle |
+| SDK rollback re-enables autocapture | Rollback guard and new tests |
+| Owner approval expires mid-job | Stop/review sensitive new egress |
+| Resource spans multiple subjects | Mixed-data protection |
+| Two tenants share local order ID | Trusted tenant binding |
 
-### 34.2. Các trạng thái khác nhau
+### 34.2. Distinct Statuses
 
-**REQUESTED** nghĩa task đã tạo; **APPLIED_REPORTED** nghĩa worker/provider báo có tác động; **VERIFIED_FOR_TARGET** nghĩa có evidence hiệu lực; **EXCEPTION_APPROVED** nghĩa còn giữ theo policy có scope; **UNKNOWN** nghĩa chưa đủ quan sát. **DONE** ở dashboard không được tự đồng nhất tất cả những điều trên.
+**REQUESTED** means the task was created; **APPLIED_REPORTED** means the worker/provider reported an effect; **VERIFIED_FOR_TARGET** means effective evidence exists; **EXCEPTION_APPROVED** means retained under scoped policy; **UNKNOWN** means insufficient visibility. A dashboard `DONE` must never conflate all of these.
 
-### 34.3. Không undo deletion trái quyết định
+### 34.3. Never Undo Decisions With Rollbacks
 
-Nếu cleanup đúng đã xóa raw phone, một feature deploy rollback không được tự restore nó từ backup để “phục hồi tính năng” mà không có current policy review. Compensation phải theo **authorized purpose, evidence và data lifecycle**, không phải tự tạo lại bản sao thừa.
+If proper cleanup deleted a raw phone number, a feature deploy rollback must not restore it from backup to "bring back the feature" without current policy review. Compensation must follow **authorized purpose, evidence, and data lifecycle**, not re-creating excess copies.
 
-### 34.4. Sự kiện chậm trong offline clients
+### 34.4. Delayed Events in Offline Clients
 
-Mobile clients có thể lưu event chứa data cũ rồi flush sau khi user thay đổi consent/purpose hoặc dữ liệu đã bị hạn. Test current decision ở **sending boundary và downstream ingestion**, không tin event timestamp/client state làm authority.
+Mobile clients can queue events containing stale data and flush them after a user changes consent/purpose or data is restricted. Test current decisions at the **sending boundary and downstream ingestion**, rather than trusting event timestamps or client state as authority.
 
-## 35. Lộ trình thay anti-pattern bằng kiến trúc ít dữ liệu hơn
+## 35. Roadmap to Replace the Anti-pattern With a Lower-Data Architecture
 
-Một tổ chức lâu năm không thể chuyển tất cả legacy tables sang minimal DTO trong một đêm. Roadmap nên giảm exposure **từng lớp** với ưu tiên theo risk/impact và dependencies.
+A mature organization cannot refactor all legacy tables into minimal DTOs overnight. A roadmap should reduce exposure **layer by layer**, prioritized by risk, impact, and dependencies.
 
-### 35.1. Wave 0 — Bảo vệ ngay những nơi rủi ro cao
+### 35.1. Wave 0 — Immediately Protect High-Risk Surfaces
 
-- Ngăn log raw bearer tokens, secrets và contact ở broad telemetry.
-- Review public object shares, bulk exports và vendor egress.
-- Hạn chế access vào raw data lake; audit actual privileges.
-- Ngừng new unapproved SDK autocapture và new raw fields.
-- Không chạy large delete trước khi owner/hold/source review.
-- Tạo incident/exception process nếu có affected real data.
+- Stop logging raw bearer tokens, secrets, and contacts in broad telemetry.
+- Review public object shares, bulk exports, and vendor egress.
+- Restrict access to raw data lakes; audit effective privileges.
+- Halt new unapproved SDK autocapture and new raw fields.
+- Never run large deletes before owner/hold/source reviews.
+- Establish incident/exception workflows where real data is impacted.
 
-### 35.2. Wave 1 — Đặt scope cho future collection
+### 35.2. Wave 1 — Scope Future Collection
 
 - Purpose catalog, owner assignments, field contracts.
-- Strict DTO projections và consumer/schema registry.
-- Access/tenant resource policies theo current assignments.
-- Recipient-specific output và no-live test sinks.
+- Strict DTO projections and consumer/schema registries.
+- Access/tenant resource policies tied to current assignments.
+- Recipient-specific outputs and non-live test sinks.
 - Automated schema/SDK/egress drift gates.
-- Safe telemetry và synthetic negative tests.
+- Safe telemetry and synthetic negative tests.
 
-### 35.3. Wave 2 — Giảm và xử lý dữ liệu đã tích lũy
+### 35.3. Wave 2 — Reduce and Disposition Accumulated Data
 
-- Xác định **unused/unjustified candidates** bằng inventory và use metrics.
-- Review retention/holds, legal/contract conditions.
-- Migrate dependent BI/analytics/reports sang minimal views.
-- Delete/restrict/archive có scope và idempotency.
-- Propagate đến cache/search/OCR/events/SaaS/backup mechanisms.
-- Verify per-target state, lưu evidence tối thiểu.
+- Identify **unused/unjustified candidates** via inventory and usage metrics.
+- Review retention/holds and legal/contractual conditions.
+- Migrate dependent BI/analytics/reports to minimal views.
+- Execute scoped, idempotent delete/restrict/archive actions.
+- Propagate across caches, search, OCR, events, SaaS, and backup mechanisms.
+- Verify per-target states and store minimal evidence.
 
-### 35.4. Wave 3 — Assurance liên tục
+### 35.4. Wave 3 — Continuous Assurance
 
-- Change-event ownership review khi schema/SDK/vendor đổi.
-- Periodic retention and exception review theo policy risk.
-- Reconciliation sau DR restore, CDC reprocessing, major migration.
-- CI/CD kiểm thử field/row/recipient contracts và wrong-tenant cases.
-- Dashboard có coverage confidence và UNKNOWN targets.
-- Incident learnings cập nhật contracts và owner decisions.
+- Change-event ownership reviews when schemas/SDKs/vendors change.
+- Periodic retention and exception reviews per policy risk.
+- Reconciliation after DR restores, CDC reprocessing, and major migrations.
+- CI/CD testing of field/row/recipient contracts and wrong-tenant cases.
+- Dashboards displaying coverage confidence and UNKNOWN targets.
+- Incident learnings feeding back into contracts and owner decisions.
 
-### 35.5. Tiêu chí ưu tiên
+### 35.5. Prioritization Criteria
 
-Ưu tiên data có **sensitivity cao, nhiều recipients/copies, quyền truy cập rộng, thiếu purpose, live external egress, ingestion rate lớn và evidence yếu**. Nhưng không dùng risk score để loại bỏ các mandatory obligations hoặc xóa hồ sơ trái quy định.
+Prioritize data with **high sensitivity, many recipients/copies, broad access, missing purpose, live external egress, high ingestion rate, and weak evidence**. Never use risk scores to bypass mandatory obligations or improperly delete records.
 
-### 35.6. Cắt giảm kỹ thuật phải đo bằng kết quả
+### 35.6. Technical Reduction Must Be Measured by Outcomes
 
-Một code change remove field không đủ nếu publisher khác vẫn gửi, warehouse chứa historical copies hoặc vendor tiếp tục serving old data. Mỗi wave cần **actual field/copy results** và case cho rollback/restore.
+A code change removing a field is insufficient if another publisher still sends it, the warehouse holds historical copies, or a vendor keeps serving old data. Every wave needs **actual field/copy outcomes** and rollback/restore test cases.
 
-## 36. Incident playbook: Khi dữ liệu “để dành” bị lộ hoặc dùng ngoài mục đích
+## 36. Incident Playbook: When "Saved Just in Case" Data Leaks or Is Misused
 
-Một sự cố có thể xuất phát từ **dữ liệu đã được tích trữ lâu**, dù code mới không còn dùng chúng. Ví dụ một APM account bị xâm phạm làm lộ raw request bodies; một partner cũ còn file export; AI tool đọc archived support cases.
+An incident can originate from **long-hoarded data**, even if current code no longer uses it—such as a compromised APM account exposing raw request bodies, a former partner retaining export files, or an AI tool reading archived support cases.
 
-### 36.1. Trình tự triage/containment
+### 36.1. Triage and Containment Sequence
 
-1. **Record findingRef:** Điểm phát hiện, phạm vi asset, category và time window.
-2. **Phân loại thực tế:** Synthetic failure, suspected event hay verified exposure.
-3. **Xác định owner và authority:** Business, security incident lead, privacy/legal/records.
-4. **Contain new flow:** Chặn new egress, tắt raw logging/SDK capture, revoke grants.
-5. **Bảo toàn evidence cần thiết với ACL:** Không dump raw sample lên chat/ticket chung.
+1. **Record `findingRef`:** detection point, asset scope, category, and time window.
+2. **Classify reality:** synthetic failure, suspected event, or verified exposure.
+3. **Identify owners and authority:** business, security incident lead, privacy/legal/records.
+4. **Contain new flows:** block new egress, disable raw logging/SDK capture, revoke grants.
+5. **Preserve required evidence with ACLs:** never dump raw samples into shared chats/tickets.
 6. **Inventory historical copies:** DB, logs, SIEM, CDC, DLQ, BI, SaaS, backups, local exports.
-7. **Đánh giá purpose/legal/contract:** Cái gì đang giữ đúng căn cứ; cái gì thừa.
-8. **Tách correction cho new flow và historical disposition**.
-9. **Đánh giá downstream recipient/subprocessor:** Actual bytes, contractual handling.
-10. **Chọn remediation:** Delete/restrict/rotate/rekey/quarantine khi phù hợp.
-11. **Kiểm thử hiệu lực:** Synthetic egress, role deny, restored snapshot, query results.
-12. **Thông tin trung thực:** Phân biệt APPLIED, VERIFIED, EXCEPTION, UNKNOWN.
-13. **Đánh giá nghĩa vụ thông báo theo rule áp dụng:** Không tự bịa ngưỡng hoặc thời hạn.
-14. **Root cause:** Tại sao purpose/retention/lineage review chưa phát hiện?
-15. **Prevent recurrence:** DTO/SDK policy, owner review, CI tests, monitoring.
-16. **Close by scope:** Chỉ đóng những mục có bằng chứng phù hợp; còn lại có owner/next action.
+7. **Evaluate purpose/legal/contract:** what is validly retained vs. excess.
+8. **Separate fixing new flows from historical disposition**.
+9. **Assess downstream recipients/subprocessors:** actual bytes, contractual handling.
+10. **Select remediation:** delete/restrict/rotate/rekey/quarantine as appropriate.
+11. **Verify effectiveness:** synthetic egress, role denies, restored snapshots, query results.
+12. **Communicate honestly:** separate APPLIED, VERIFIED, EXCEPTION, UNKNOWN.
+13. **Assess notification duties per applicable rules:** never invent thresholds or deadlines.
+14. **Root cause:** why did purpose/retention/lineage reviews miss it?
+15. **Prevent recurrence:** DTO/SDK policies, owner reviews, CI tests, monitoring.
+16. **Close by scope:** close only items with sufficient evidence; keep owners/next actions on the rest.
 
-### 36.2. Mẫu finding metadata-only
+### 36.2. Metadata-Only Finding Sample
 
 ~~~json
 {
@@ -1648,21 +1648,21 @@ Một sự cố có thể xuất phát từ **dữ liệu đã được tích tr
 }
 ~~~
 
-Đây là ví dụ với synthetic marker; không lưu raw phone, token, full request hoặc passport scan vào finding record.
+This example uses a synthetic marker; never store raw phones, tokens, full requests, or passport scans inside finding records.
 
-### 36.3. Incident closure không đồng nghĩa mọi copy biến mất
+### 36.3. Incident Closure Does Not Mean Every Copy Disappeared
 
-Một APM hotfix có thể chặn collection mới, nhưng **historical vendor log archives** vẫn đang trong review hoặc chưa có proof. Report **future collection fixed, old copies pending/unknown** thay thông báo “đã giải quyết toàn bộ”.
+An APM hotfix can halt new collection while **historical vendor log archives** remain under review or lack proof. Report **future collection fixed; old copies pending/unknown** instead of claiming "fully resolved."
 
-### 36.4. Lessons learned hướng vào nguyên nhân tổ chức
+### 36.4. Lessons Learned Target Organizational Root Causes
 
-Nếu nguyên nhân là **không có data owner, không có field-purpose contract, ký DPA nhưng không kiểm tra payload, hoặc thiếu restore gate**, hãy sửa chính process này. Chỉ thêm regex redaction mà vẫn giữ full entity everywhere là vá một lớp, anti-pattern còn tồn tại.
+If the root cause is **missing data owners, missing field-purpose contracts, signing DPAs without checking payloads, or missing restore gates**, fix those processes directly. Adding regex redaction while keeping full entities everywhere only patches one layer while the anti-pattern persists.
 
-## 37. Case study: Nền tảng giao vận giữ dữ liệu “cho AI sau này”
+## 37. Case Study: Delivery Platform Keeping Data "For Future AI"
 
-### 37.1. Bối cảnh giả định
+### 37.1. Hypothetical Context
 
-Một nền tảng **giao vận đa tenant** có Spring Boot backend, mobile courier app, Kafka, PostgreSQL, object storage, BI warehouse, APM và SaaS hỗ trợ khách hàng. Sau một năm vận hành, product team đề xuất xây **Status Intelligence** để báo cáo tỷ lệ giao đúng giờ và tối ưu phân công.
+A **multi-tenant delivery platform** runs a Spring Boot backend, courier mobile app, Kafka, PostgreSQL, object storage, BI warehouse, APM, and customer support SaaS. After a year of operation, the product team proposes **Status Intelligence** to report on-time delivery rates and optimize dispatch.
 
 ~~~text
 Customer and Shipment source DB
@@ -1677,30 +1677,30 @@ Customer and Shipment source DB
   -> CRM SaaS and backup/DR
 ~~~
 
-Đội tích hợp ban đầu chọn gửi **full OrderEntity** đến data lake và vendor, với lý do **“giữ tất cả để có thể làm machine learning sau này”**. Object chứa recipientPhone, fullDeliveryAddress, exactGPS, deliveryNote, proofDocumentRef và nhiều fields không dùng trong dashboard.
+The integration team initially chose to send the **full `OrderEntity`** to the data lake and vendor, reasoning **"keep everything so we can do machine learning later."** The object includes `recipientPhone`, `fullDeliveryAddress`, `exactGPS`, `deliveryNote`, `proofDocumentRef`, and many fields unused by the dashboard.
 
-### 37.2. Synthetic inventory
+### 37.2. Synthetic Inventory
 
-| Asset/field | Tình trạng hiện tại | Risk/necessity |
+| Asset/field | Current State | Risk/Necessity |
 | --- | --- | --- |
-| Shipment.status | Cần cho giao hàng và báo cáo | Keep scoped |
-| statusUpdatedAt | Cần nhưng analytics chỉ cần timeBucket | Coarsen for BI |
-| orderRef | Cần ở operational source | Partner alias/aggregate in BI |
-| recipientPhone | Cần cho assigned courier case | Not for status partner/BI |
-| deliveryAddress | Cần cho active delivery | Not for analytics/raw history by default |
-| exactGPS | Được thu mọi vài giây | Assess purpose, precision and frequency |
-| deliveryNote | Free-text ở logs/Kafka | High sensitivity/overcollection risk |
-| proof PDF | Đã tạo OCR text và vector chunks | Separate evidence/derived lifecycle |
-| crash logs | Raw request/response body | Immediate logging review |
-| support SaaS | Sync whole customer profile | Recipient contract gap |
-| backups | Snapshots nhiều môi trường | Restore/retention/hold review |
-| test database | Copy từ prod cũ | Replace with synthetic and cleanup |
+| `Shipment.status` | Needed for delivery and reporting | Keep scoped |
+| `statusUpdatedAt` | Needed, yet analytics only needs `timeBucket` | Coarsen for BI |
+| `orderRef` | Needed at operational source | Partner alias/aggregate in BI |
+| `recipientPhone` | Needed for assigned courier case | Not for status partner/BI |
+| `deliveryAddress` | Needed for active delivery | Not for analytics/raw history by default |
+| `exactGPS` | Collected every few seconds | Assess purpose, precision, and frequency |
+| `deliveryNote` | Free-text in logs/Kafka | High sensitivity/overcollection risk |
+| Proof PDF | Generated OCR text and vector chunks | Separate evidence/derived lifecycle |
+| Crash logs | Raw request/response bodies | Immediate logging review |
+| Support SaaS | Syncs whole customer profile | Recipient contract gap |
+| Backups | Multi-environment snapshots | Restore/retention/hold review |
+| Test database | Old prod clone | Replace with synthetic and clean up |
 
-Không phải cột nào “có nguy cơ” cũng phải xóa ngay. Mỗi field/copy phải qua purpose/retention/hold và technical dependency review.
+Not every "at-risk" column should be deleted immediately. Each field/copy must undergo purpose/retention/hold and technical dependency review.
 
-### 37.3. Chứng minh dashboard chỉ cần aggregate
+### 37.3. Proving the Dashboard Only Needs Aggregates
 
-Output cần là:
+The required output is:
 
 ~~~json
 {
@@ -1711,40 +1711,40 @@ Output cần là:
 }
 ~~~
 
-Dữ liệu trên hoàn toàn giả định. Kỹ thuật viên kiểm tra user story và BI queries: dashboard không hiển thị recipientPhone, deliveryNote hay exactGPS. Chủ dữ liệu yêu cầu chuyển từ **raw CDC full entity** sang **purpose-specific aggregate view**, cùng đánh giá small-cell/linkability và quyền truy cập.
+This data is wholly fictional. Engineers inspect user stories and BI queries: the dashboard displays neither `recipientPhone`, `deliveryNote`, nor `exactGPS`. The data owner mandates migrating from **raw CDC full entities** to a **purpose-specific aggregate view**, paired with small-cell/linkability review and access controls.
 
-### 37.4. Field-purpose decision
+### 37.4. Field–Purpose Decisions
 
-| Field | Courier đang được phân công | Customer status | BI dashboard | Status partner |
+| Field | Assigned Courier | Customer Status | BI Dashboard | Status Partner |
 | --- | --- | --- | --- | --- |
-| status | Keep for task | Include allowed | Aggregate | Include |
-| occurredAt | Keep | Include if needed | Bucket | Include |
-| partnerShipmentRef | Keep | Scoped reference | Omit raw | Include |
-| recipientPhone | Conditionally keep | Omit | Omit | Omit |
-| fullAddress | Conditionally keep | Omit | Omit | Omit |
-| exactGPS | Only approved operational purpose | Omit | Coarsen/not collect | Omit |
-| deliveryNote | Only case/task | Omit | Omit | Omit |
-| proofDocument | Approved evidence access | Separate permission | Omit | Omit |
+| `status` | Keep for task | Include allowed | Aggregate | Include |
+| `occurredAt` | Keep | Include if needed | Bucket | Include |
+| `partnerShipmentRef` | Keep | Scoped reference | Omit raw | Include |
+| `recipientPhone` | Conditionally keep | Omit | Omit | Omit |
+| `fullAddress` | Conditionally keep | Omit | Omit | Omit |
+| `exactGPS` | Only approved operational purpose | Omit | Coarsen/not collect | Omit |
+| `deliveryNote` | Only case/task | Omit | Omit | Omit |
+| `proofDocument` | Approved evidence access | Separate permission | Omit | Omit |
 
-**Conditionally keep** không phải permission tự động. Nó đòi current actor/resource assignment, scope, valid purpose và lifecycle.
+**Conditionally keep** is not an automatic permission. It requires current actor/resource assignment, scope, valid purpose, and lifecycle.
 
-### 37.5. Kế hoạch kỹ thuật
+### 37.5. Engineering Plan
 
-1. **Không mở rộng data lake thêm:** Dừng new full entity export sau khi có migration path an toàn.
-2. **Tạo PartnerShipmentStatus DTO** và Spring Boot service authorization theo assignment.
-3. **Chuyển BI sang aggregate view**, deny raw contact columns với reporting principal.
-4. **Đổi Kafka status event**, bỏ contact/location/free text khỏi key/header/body.
-5. **Tắt/giới hạn SDK autocapture**, kiểm tra offline queue và crash reporting.
-6. **Đổi APM logging** sang category/errorCode/traceRef, không lưu raw body/token.
-7. **Review support SaaS fields**, partner/subprocessor retention và downloaded exports.
-8. **Tách document/evidence vault** theo quyền, review OCR/search/vector copy lineage.
-9. **Chốt retention/hold decisions** theo asset/category và applicable policy.
-10. **Dọn backlog theo đợt** với canary và idempotent operations.
-11. **Đối soát backup/restore gate** với current data subject decisions.
-12. **Tạo regression suite** để future schema/SDK changes không tái phát.
-13. **Báo PARTIAL/UNKNOWN** nếu vendor archives/backup targets thiếu independent proof.
+1. **Stop expanding the data lake:** halt new full-entity exports once a safe migration path exists.
+2. **Create `PartnerShipmentStatus` DTO** and Spring Boot service authorization by assignment.
+3. **Move BI to an aggregate view**, denying raw contact columns to the reporting principal.
+4. **Update Kafka status events** to drop contacts, locations, and free text from keys, headers, and bodies.
+5. **Disable/limit SDK autocapture**, auditing offline queues and crash reporting.
+6. **Switch APM logging** to category/`errorCode`/`traceRef` without storing raw bodies/tokens.
+7. **Review support SaaS fields**, partner/subprocessor retention, and downloaded exports.
+8. **Isolate the document/evidence vault** by permissions and review OCR/search/vector copy lineage.
+9. **Finalize retention/hold decisions** per asset/category and applicable policy.
+10. **Clean backlog in waves** using canaries and idempotent operations.
+11. **Reconcile backup/restore gates** with current data subject decisions.
+12. **Build a regression suite** so future schema/SDK changes do not regress.
+13. **Report PARTIAL/UNKNOWN** where vendor archives/backup targets lack independent proof.
 
-### 37.6. Sơ đồ remediation
+### 37.6. Remediation Diagram
 
 ~~~mermaid
 flowchart TD
@@ -1761,19 +1761,19 @@ flowchart TD
     K --> H
 ~~~
 
-### 37.7. Tình huống bất ngờ số một: Partner còn raw CSV
+### 37.7. Surprise #1: Partner Still Holds Raw CSV
 
-API mới không còn phone, nhưng một vendor đã tải full CSV từ legacy export. Revoke API token không xóa downloaded copy. Vendor-management owner cần **contractual follow-up, disposition/retention evidence và limits**; không báo rằng hotfix đã thu hồi mọi copies.
+The new API no longer exposes phone numbers, yet a vendor already downloaded a full CSV from a legacy export. Revoking the API token does not erase downloaded copies. The vendor-management owner needs **contractual follow-up, disposition/retention evidence, and limits**—never claim a hotfix retracted all copies.
 
-### 37.8. Tình huống bất ngờ số hai: Backup restore hồi sinh old phone
+### 37.8. Surprise #2: Backup Restore Resurrects Old Phone
 
-Source DB đã dọn một contact field; DR restore từ snapshot trước dọn và rebuild search index đã tái đưa old phone vào query. Release gate phải **load current decisions, reconcile/delete/restrict affected records và test authorized serving** trước khi mở traffic.
+The source DB cleaned up a contact field; a DR restore from a pre-cleanup snapshot followed by a search index rebuild put the old phone back into queries. The release gate must **load current decisions, reconcile/delete/restrict affected records, and test authorized serving** before reopening traffic.
 
-### 37.9. Tình huống bất ngờ số ba: Dữ liệu “aggregate” vẫn suy người
+### 37.9. Surprise #3: "Aggregate" Data Still Identifies a Person
 
-Một zone/timeBucket chỉ có một shipment có thể khiến report suy ra một cá nhân khi kết hợp với nguồn khác. Owner cần **aggregation inference-risk review, suppression/threshold/coarsening** phù hợp thay vì auto coi mọi aggregate anonymous.
+A zone/`timeBucket` with a single shipment can let a report identify an individual when combined with external sources. Owners need **aggregation inference-risk reviews and appropriate suppression/thresholds/coarsening** rather than assuming every aggregate is anonymous.
 
-### 37.10. Kết quả nghiệm thu hư cấu
+### 37.10. Fictional Acceptance Results
 
 ~~~text
 STATUS_PARTNER_FIELD_SET:            VERIFIED
@@ -1790,100 +1790,100 @@ LEGACY_CSV_EXPORT_COPIES:           UNKNOWN
 OVERALL: PARTIAL
 ~~~
 
-Dù new collection đã được giảm đáng kể, overall còn PARTIAL khi historical copies chưa đủ chứng cứ. Đây là **kết quả mô phỏng**, không phải đánh giá bất kỳ doanh nghiệp thực nào.
+Even though new collection was cut substantially, overall remains PARTIAL while historical copies lack sufficient evidence. These are **simulated results**, not an evaluation of any real enterprise.
 
-### 37.11. Câu hỏi thảo luận
+### 37.11. Discussion Questions
 
-1. Vì sao dữ liệu hữu ích cho courier không tự hữu ích/hợp lệ cho BI?
-2. Nếu dashboard không dùng phone, tại sao vẫn phải xét liệu operational source có cần phone?
-3. Một field ít được truy cập nhưng có hold hợp lệ nên xử lý thế nào?
-4. Nếu product muốn exactGPS liên tục “để có thể tối ưu tuyến”, câu hỏi necessity nào cần trả lời?
-5. Vì sao Kafka key/header và DLQ cũng thuộc data inventory?
-6. Mask phone trong UI có làm raw phone biến mất khỏi BI không?
-7. Nếu vendor trả HTTP 202 cho delete, điều gì chưa được chứng minh?
-8. Restore gate cần nạp nguồn quyết định nào?
-9. AI prompt được lọc output nhưng vẫn nhận full customer profile, anti-pattern nằm ở đâu?
-10. Khi một data owner nghỉ việc giữa cleanup, những quyết định và quyền nào cần chuyển?
-11. Vì sao snapshot production không mặc nhiên được dùng làm QA fixture?
-12. Một DLP scanner báo zero finding có thể đang thiếu điều gì?
-13. Vì sao cần two tenants cùng local orderRef trong tests?
-14. Nếu bỏ deliveryNote làm courier workflow fail, có thể giữ nguyên raw note cho mọi vendor không?
-15. Những metrics nào cho biết việc tích trữ thừa thật sự đang giảm?
-16. Kết luận “mọi dữ liệu đã được xóa” cần bằng chứng ở những targets nào?
+1. Why is data useful to a courier not automatically useful or lawful for BI?
+2. If the dashboard does not use phone numbers, why must we still examine whether the operational source needs them?
+3. How should a rarely accessed field under a valid hold be handled?
+4. If product asks for continuous `exactGPS` "for future route optimization," what necessity questions must be answered?
+5. Why do Kafka keys/headers and DLQs belong in the data inventory?
+6. Does masking phone numbers in the UI remove raw phones from BI?
+7. If a vendor returns HTTP 202 for deletion, what remains unproven?
+8. Which decision sources must a restore gate load?
+9. If an AI prompt filters outputs yet still receives the full customer profile, where does the anti-pattern lie?
+10. When a data owner leaves mid-cleanup, which decisions and authorities must transfer?
+11. Why is a production snapshot not automatically usable as a QA fixture?
+12. What might a DLP scanner reporting zero findings be missing?
+13. Why do tests need two tenants sharing the same local `orderRef`?
+14. If omitting `deliveryNote` breaks the courier workflow, does that mean keeping the raw note for every vendor?
+15. Which metrics indicate excess hoarding is actually declining?
+16. Which targets require evidence before concluding "all data has been deleted"?
 
-## 38. Ma trận kiểm thử end-to-end của anti-pattern “Giữ dữ liệu vì có thể hữu ích”
+## 38. End-to-End Test Matrix for the "Just-in-Case Retention" Anti-pattern
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| New field không có purposeRef | Review/reject collection |
-| Field có purpose nhưng không có owner | Ownership review |
-| Product nói “sau này dùng AI” không có task | Needs purpose/experiment decision |
-| Một field không được đọc trong window | Candidate review, not automatic delete |
-| Một field đang được code đọc nhưng purpose không rõ | Still review |
-| Data phục vụ active delivery | Không xóa trước khi xét workflow |
-| Invoice thuộc scoped approved hold | Preserve under restricted operations |
-| Hold cho invoice được áp lên marketing data | Hold scope FAIL |
-| Retention config không có trigger | Review, not indefinite default |
-| Backup không có retention/owner | Inventory and risk finding |
-| Backup restore đưa old consent flag | Restore/replay guard FAIL |
-| Browser SDK autocapture contact | New excess collection FAIL |
-| Mobile SDK rollback bật lại capture | Regression FAIL |
-| Mobile offline queue gửi event cũ sau withdrawal | Current purpose guard |
-| API nhận unknown sensitive nested field | Reject/controlled omission theo policy |
-| API trả full CustomerEntity | Field scope FAIL |
-| API status thêm recipientPhone khi schema đổi | Contract regression FAIL |
-| Partner only status gets deliveryNote | Egress minimization FAIL |
-| Gateway block nhưng test sink vẫn nhận contact | Actual enforcement FAIL |
-| User A và B trùng local orderRef | No cross-tenant data leak |
-| Client tự đặt tenantRef của B | Trusted binding/deny |
-| Courier không còn assignment vẫn đọc contact | Effective access revoke FAIL |
-| Support agent xem case không được giao | ABAC deny |
-| Reporting DB role SELECT raw phone | Column scope FAIL |
-| BI chỉ dùng zone counts | Minimum output test |
+| New field without `purposeRef` | Review/reject collection |
+| Field has purpose but no owner | Ownership review |
+| Product says "for AI later" with no task | Needs purpose/experiment decision |
+| Field unread during window | Review candidate, not auto-delete |
+| Field read by code with unclear purpose | Still review |
+| Data serving active delivery | Do not delete before workflow check |
+| Invoice under scoped approved hold | Preserve under restricted operations |
+| Invoice hold applied to marketing data | Hold scope FAIL |
+| Retention config lacks trigger | Review, not indefinite default |
+| Backup lacks retention/owner | Inventory and risk finding |
+| Backup restore brings back old consent flag | Restore/replay guard FAIL |
+| Browser SDK autocaptures contact | New excess collection FAIL |
+| Mobile SDK rollback re-enables capture | Regression FAIL |
+| Mobile offline queue sends old event post-withdrawal | Current purpose guard |
+| API accepts unknown sensitive nested field | Reject/controlled omission per policy |
+| API returns full `CustomerEntity` | Field scope FAIL |
+| Status API adds `recipientPhone` on schema change | Contract regression FAIL |
+| Status-only partner receives `deliveryNote` | Egress minimization FAIL |
+| Gateway blocks yet test sink receives contact | Actual enforcement FAIL |
+| Users A and B share local `orderRef` | No cross-tenant data leak |
+| Client self-sets B's `tenantRef` | Trusted binding/deny |
+| Courier no longer assigned still reads contact | Effective access revoke FAIL |
+| Support agent views unassigned case | ABAC deny |
+| Reporting DB role runs `SELECT` on raw phone | Column scope FAIL |
+| BI uses only zone counts | Minimum output test |
 | BI small-cell aggregate linkable | Inference review |
 | Data lake CDC copies all contact columns | Purpose/consumer review |
-| Kafka key chứa phone | Event contract FAIL |
-| Kafka DLQ lưu full old payload | Copy/retention finding |
-| Kafka replay V1 hồi sinh field đã delete | Lifecycle guard FAIL |
-| Application log chứa raw body | Safe telemetry FAIL |
-| APM ghi Authorization header | Credential leak FAIL |
-| DLP alert chứa matched phone | Evidence minimization FAIL |
-| Zero DLP alerts khi scanner offline | Coverage UNKNOWN |
-| PDF visible black box nhưng text layer còn phone | Redaction FAIL |
-| OCR/search copy còn sau source delete | Target disposition incomplete |
-| Vector index chứa linkable chunks | Derived copy lifecycle review |
-| AI tool đọc unrelated tenant profile | Tool authorization FAIL |
-| AI prompt còn contact mặc dù output không hiển thị | Input minimization FAIL |
-| Provider prompt logging không inventory | Recipient/copy gap |
-| Vendor DPA nhưng payload full profile | Recipient purpose FAIL |
-| SaaS connector đổi account/region | Sharing review |
-| Vendor backup chỉ ACK | Not VERIFIED |
-| Vendor offboard nhưng old CSV vẫn nằm ở partner | Copy disposition unresolved |
-| CI dùng prod clone cho routine tests | Synthetic policy FAIL |
-| CI artifact chứa raw token | Test artifact cleanup FAIL |
-| Test SMTP gửi tới inbox thật | Sandbox egress FAIL |
-| Soft-deleted rows vẫn được BI SELECT | Serving restriction FAIL |
-| Field bị DROP nhưng backup/raw lake còn | Data graph remediation pending |
-| Dọn cleanup khi hold mới được đặt | Re-evaluate decision |
-| Delete nhầm subject trùng email | Identity precision FAIL |
-| DELETE worker retry sau timeout | Idempotent outcome |
-| Correction V4 đến sau DELETE V5 | No old value resurrection |
-| Reviewer phê duyệt field mà không có applicable basis review | Governance gate |
-| Approval có nhưng runtime serialize extra fields | Enforcement FAIL |
-| Retention exception không có scope/review trigger | Exception governance FAIL |
-| Unknown consumer không nằm trong graph | Coverage UNKNOWN |
-| Data inventory ghi 100% nhưng new vendor chưa có | Denominator drift finding |
-| Test kết quả PASS trên old SDK V2, production V3 | Evidence stale |
-| DSR response ghi all deleted khi vendor pending | Truthful response FAIL |
-| Cleanup job success nhưng data vẫn phục vụ qua cache | Effective test FAIL |
-| Encryption enabled nhưng over-shared data | Minimization still FAIL |
-| Masked UI nhưng downloaded CSV raw | Export boundary FAIL |
-| Data source đã dọn, restore chưa reconcile | Overall PARTIAL |
-| Chủ thể rút request, pending operations vẫn chạy | Policy-defined cancellation/review |
-| Data history cần legit forensic preservation | Scoped retention, not blind delete |
-| Experiment kết thúc nhưng evaluation corpus còn | Expiry/cleanup finding |
+| Kafka key contains phone | Event contract FAIL |
+| Kafka DLQ stores full old payload | Copy/retention finding |
+| Kafka replay V1 resurrects deleted field | Lifecycle guard FAIL |
+| Application log contains raw body | Safe telemetry FAIL |
+| APM records `Authorization` header | Credential leak FAIL |
+| DLP alert contains matched phone | Evidence minimization FAIL |
+| Zero DLP alerts while scanner offline | Coverage UNKNOWN |
+| PDF visible black box leaves phone in text layer | Redaction FAIL |
+| OCR/search copy remains after source delete | Target disposition incomplete |
+| Vector index holds linkable chunks | Derived copy lifecycle review |
+| AI tool reads unrelated tenant profile | Tool authorization FAIL |
+| AI prompt contains contact though output hides it | Input minimization FAIL |
+| Provider prompt logging uninventoried | Recipient/copy gap |
+| Vendor DPA signed yet payload is full profile | Recipient purpose FAIL |
+| SaaS connector changes account/region | Sharing review |
+| Vendor backup only ACKed | Not VERIFIED |
+| Vendor offboarded while old CSV sits at partner | Copy disposition unresolved |
+| CI uses prod clone for routine tests | Synthetic policy FAIL |
+| CI artifact contains raw token | Test artifact cleanup FAIL |
+| Test SMTP sends to real inbox | Sandbox egress FAIL |
+| Soft-deleted rows still `SELECT`ed by BI | Serving restriction FAIL |
+| Field `DROP`ped while backup/raw lake retains it | Data graph remediation pending |
+| Cleanup runs as new hold is placed | Re-evaluate decision |
+| Wrong subject deleted due to duplicate email | Identity precision FAIL |
+| DELETE worker retries after timeout | Idempotent outcome |
+| Correction V4 arrives after DELETE V5 | No old value resurrection |
+| Reviewer approves field without applicability basis check | Governance gate |
+| Approval exists yet runtime serializes extra fields | Enforcement FAIL |
+| Retention exception lacks scope/review trigger | Exception governance FAIL |
+| Unknown consumer missing from graph | Coverage UNKNOWN |
+| Data inventory says 100% while new vendor omitted | Denominator drift finding |
+| Test PASS from old SDK V2 on production V3 | Stale evidence |
+| DSR response claims all deleted while vendor pending | Truthful response FAIL |
+| Cleanup job succeeds while cache still serves data | Effective test FAIL |
+| Encryption enabled yet data overshared | Minimization still FAIL |
+| Masked UI while downloaded CSV is raw | Export boundary FAIL |
+| Data source cleaned, restore unreconciled | Overall PARTIAL |
+| Subject withdraws request, pending ops still run | Policy-defined cancellation/review |
+| Data history needs legit forensic preservation | Scoped retention, not blind delete |
+| Experiment ends while evaluation corpus remains | Expiry/cleanup finding |
 
-### 38.1. Given–When–Then: Analytics không nhận raw contact
+### 38.1. Given–When–Then: Analytics Receives No Raw Contact
 
 ~~~text
 Given:
@@ -1899,7 +1899,7 @@ Then:
   - Schema version and evidence scope recorded
 ~~~
 
-### 38.2. Given–When–Then: Giữ hợp lệ nhưng không dùng sai
+### 38.2. Given–When–Then: Valid Preservation Without Misuse
 
 ~~~text
 Given:
@@ -1914,7 +1914,7 @@ Then:
   - Hold review and exception evidence stay recorded
 ~~~
 
-### 38.3. Given–When–Then: Vendor ACK không là xóa
+### 38.3. Given–When–Then: Vendor ACK Is Not Erasure
 
 ~~~text
 Given:
@@ -1930,7 +1930,7 @@ Then:
   - Owner and next verification step are assigned
 ~~~
 
-### 38.4. Given–When–Then: Restore không hồi sinh
+### 38.4. Given–When–Then: Restore Does Not Resurrect
 
 ~~~text
 Given:
@@ -1944,54 +1944,47 @@ Then:
   - Copy/lifecycle evidence records actual scope and gaps
 ~~~
 
-## 39. Checklist thực hành tránh giữ dữ liệu vì “có thể hữu ích”
+## 39. Practical Checklist to Prevent "Just-in-Case" Retention
 
-- **Purpose:** Có use case/output/obligation đủ cụ thể, owner xác nhận?
-- **Applicability:** Legal/privacy/contract conditions được xem xét khi cần?
-- **Necessity:** Mỗi field có rationale và alternative ít dữ liệu hơn?
-- **Fields:** DTO/API/event không serialize toàn entity?
-- **Rows:** Query có tenant/assignment/case scope?
-- **Precision:** Zone/coarse data đủ thay exact GPS/address không?
-- **Frequency:** Event theo thay đổi có đủ thay continuous collection không?
-- **Time window:** Lịch sử cần bao lâu và vì event nào?
-- **Copies:** Database, cache, logs, Kafka, BI, search, AI, SaaS, backup?
-- **Owner:** Accountable data owner, steward, custodian và verifier?
-- **Classification:** Labels/derived-content/linkability được review?
-- **Unknown:** Unmapped field, missing purpose, unsupported scan được xử lý?
-- **Collection points:** SDK/autocapture/forms/OCR/APM có inventory?
-- **Consumer scope:** BI/AI/support/courier có approved purpose riêng?
-- **Recipients:** Vendor/project/subprocessor/region được xác định?
-- **Access:** Role, record, purpose, operation và revoke có kiểm chứng?
-- **Masks:** Omit vs mask vs redact vs token vs anonymize đã phân biệt?
-- **Retention:** Start/end events, policyRef và review trigger?
-- **Holds:** Preservation scope không lan sang unrelated data?
-- **Data subject:** Access/correction/delete/restrict flows được mapping?
-- **Telemetry:** Không raw request body/token/phone trong logs/alerts?
-- **Messaging:** Kafka key/header/payload, retry/DLQ và CDC copies có controls?
-- **AI:** Minimal prompt/tool context, embeddings và provider logs?
+- **Purpose:** Is there a specific use case/output/obligation confirmed by an owner?
+- **Applicability:** Were legal/privacy/contract conditions evaluated where needed?
+- **Necessity:** Does each field have a rationale and lower-data alternatives check?
+- **Fields:** Do DTOs/APIs/events avoid serializing entire entities?
+- **Rows:** Do queries enforce tenant/assignment/case scopes?
+- **Precision:** Can zone/coarse data replace exact GPS/addresses?
+- **Frequency:** Do change-based events suffice instead of continuous collection?
+- **Time window:** How much history is needed and anchored to which event?
+- **Copies:** Database, cache, logs, Kafka, BI, search, AI, SaaS, backups?
+- **Owner:** Accountable data owner, steward, custodian, and verifier?
+- **Classification:** Are labels, derived content, and linkability reviewed?
+- **Unknown:** Are unmapped fields, missing purposes, and unsupported scans handled?
+- **Collection points:** Are SDKs/autocapture/forms/OCR/APM inventoried?
+- **Consumer scope:** Do BI/AI/support/couriers each have separate approved purposes?
+- **Recipients:** Are vendors/projects/subprocessors/regions identified?
+- **Access:** Are role, record, purpose, operation, and revocation verified?
+- **Masks:** Are omit vs. mask vs. redact vs. token vs. anonymize distinguished?
+- **Retention:** Start/end events, `policyRef`, and review triggers?
+- **Holds:** Does preservation scope avoid spilling onto unrelated data?
+- **Data subject:** Are access/correction/delete/restrict flows mapped?
+- **Telemetry:** No raw request bodies/tokens/phones in logs/alerts?
+- **Messaging:** Do Kafka keys/headers/payloads, retry/DLQ, and CDC copies have controls?
+- **AI:** Minimal prompt/tool context, embeddings, and provider logs?
 - **Nonprod:** Synthetic fixtures, no production PII/live recipients?
-- **Backup:** Retention, access, classification và restore gate?
-- **Migration:** Consumers được đổi sang minimal views/DTO trước cleanup?
-- **Disposal:** Per-target operation, idempotency, rollback/replay guard?
-- **Evidence:** Test actual bytes/roles/queries, không chỉ ticket Approved?
-- **Vendor:** ACK, applied, verified và unknown copies được tách?
+- **Backup:** Retention, access, classification, and restore gates?
+- **Migration:** Are consumers moved to minimal views/DTOs before cleanup?
+- **Disposal:** Per-target operations, idempotency, rollback/replay guards?
+- **Evidence:** Test actual bytes/roles/queries, not just Approved tickets?
+- **Vendor:** Are ACK, applied, verified, and unknown copies separated?
 - **KPI:** Unjustified fields, copies, exception age, coverage confidence?
-- **Incident:** Containment, processor copies, legal/security reviews khi cần?
-- **Regression:** New field/SDK/vendor/schema/AI tool gây review và tests?
-- **No overclaim:** Chỉ kết luận những phần đã có evidence; PARTIAL/UNKNOWN rõ.
-- **Closure:** Dữ liệu giữ lại có reason/conditions; dữ liệu bỏ đi có result.
+- **Incident:** Containment, processor copies, legal/security reviews as needed?
+- **Regression:** Do new fields/SDKs/vendors/schemas/AI tools trigger reviews and tests?
+- **No overclaim:** Conclude only what evidence supports; state PARTIAL/UNKNOWN clearly.
+- **Closure:** Retained data has reasons/conditions; disposed data has verified results.
 
-## 40. Tổng kết
+## 40. Summary
 
-**“Giữ dữ liệu vì có thể hữu ích”** là một anti-pattern vì nó biến sự không chắc chắn về nhu cầu tương lai thành **sự tích lũy dữ liệu ở hiện tại**. Dữ liệu được thu thừa sẽ đi từ form/API tới database, logs, broker, analytics, AI, test snapshots, SaaS và backup; mỗi bản sao làm tăng công việc phân loại, phân quyền, bảo mật, retention, sửa/xóa, khôi phục và xử lý sự cố.
+**"Keeping data just in case"** is an anti-pattern because it turns uncertainty about future needs into **present-day data accumulation**. Overcollected data flows from forms and APIs into databases, logs, brokers, analytics, AI, test snapshots, SaaS, and backups; every copy multiplies classification, access control, security, retention, correction/deletion, recovery, and incident-response work.
 
-Cách thay thế không phải xóa mọi dữ liệu thật nhanh. Quy trình hợp lý là **xác định mục đích cụ thể và điều kiện áp dụng → chứng minh field/row/precision/frequency/time/copy/recipient necessity → chọn cách xử lý tối thiểu → phê duyệt có thẩm quyền → enforce tại nguồn và boundary → kiểm thử actual effects → quản lý retention/holds → xử lý dữ liệu lịch sử theo target → kiểm chứng và review khi thay đổi**. Dữ liệu phục vụ nghĩa vụ lưu hồ sơ, bảo toàn chứng cứ hoặc khôi phục có thể được giữ trong **phạm vi có căn cứ**, với access/purpose restrictions và review; không vì một bản cần giữ mà giữ mọi bản khác.
+The alternative is not deleting everything as fast as possible. A sound workflow is **define specific purpose and applicable conditions → prove field/row/precision/frequency/time/copy/recipient necessity → choose minimal processing → obtain authorized approval → enforce at source and boundaries → test actual effects → manage retention/holds → disposition historical data per target → verify and re-review on change**. Data needed for recordkeeping, evidence preservation, or recovery can be retained within a **justified scope**, with access/purpose restrictions and reviews—never retain all other copies simply because one copy must stay.
 
-Khi không biết một field có còn cần không, câu trả lời tốt là **inventory, kiểm tra dependency và review**, không mặc định giữ vô hạn hoặc xóa mù. Khi source đã xóa nhưng vendor chỉ ACK, search index chưa cập nhật hoặc backup chưa reconcile, kết quả đúng có thể vẫn là **PENDING, PARTIAL hoặc UNKNOWN**. Mục tiêu của data minimization là **giữ đúng dữ liệu, cho đúng mục đích, đúng người, đúng thời gian, ở đúng nơi và có bằng chứng** — thay vì giữ tất cả với hy vọng một ngày nào đó sẽ có ích.
-
-
-
-
-
-
-
+When unsure whether a field is still needed, the right answer is **inventory, dependency checking, and review**, not indefinite retention or blind deletion. When a source has been deleted yet a vendor only ACKed, a search index has not updated, or backups remain unreconciled, the truthful result may still be **PENDING, PARTIAL, or UNKNOWN**. The goal of data minimization is **keeping the right data, for the right purpose, for the right people, for the right duration, in the right place, with evidence**—rather than keeping everything in hopes it might one day be useful.

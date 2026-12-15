@@ -1,55 +1,55 @@
 # Duplicate event failure test
 
-## 1. Vì sao event trùng là một ca lỗi bảo mật?
+## 1. Why are duplicate events a security failure case?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, event có thể kích hoạt xác minh bằng chứng, hoàn tất recovery, thu hồi session hoặc gửi thông báo khi người dùng mất mật khẩu, MFA, passkey hay thiết bị xác thực. Một event được xử lý nhiều lần có thể gây nhiều hơn việc ghi log lặp: nó có thể tạo thêm recovery grant, đặt lại credential lần nữa hoặc làm sống lại một request đã đóng.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, events can trigger evidence verification, recovery completion, session revocation, or notification sending when a user loses a password, MFA, passkey, or authentication device. Processing an event multiple times can do more than write duplicate logs: it can create extra recovery grants, reset credentials a second time, or resurrect an already-closed request.
 
-Ví dụ điển hình: consumer hoàn tất đổi mật khẩu trong database, sau đó chết trước khi xác nhận bản tin với broker. Broker giao lại event; consumer chạy lại phần đổi mật khẩu và tạo một session mới. Lần giao lại là điều có thể dự kiến, nhưng tác động cấp quyền lặp là lỗi của hợp đồng xử lý.
+Typical example: a consumer finishes changing the password in the database, then crashes before acknowledging the message to the broker. The broker redelivers the event; the consumer runs the password change again and creates a new session. Redelivery is expected, whereas repeated privilege-granting effects are a failure of the processing contract.
 
-Tài liệu Amazon SQS nêu rằng bản sao của message có thể được nhận lại và ứng dụng cần xử lý theo cách idempotent. Không nên coi việc message được giao đúng một lần là tiền đề mặc định của test. [Amazon SQS — At-least-once delivery](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html).
+Amazon SQS documentation notes that duplicate copies of a message can be received and applications should process them idempotently. Exactly-once message delivery should not be treated as a default premise of tests. [Amazon SQS — At-least-once delivery](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/standard-queues-at-least-once-delivery.html).
 
-Mục tiêu của bài là thiết kế phép thử chứng minh một tác động nhạy cảm chỉ được áp dụng theo số lần mà nghiệp vụ cho phép, kể cả khi có giao lại, crash và xử lý đồng thời. Tên event, bảng và interface dưới đây là minh họa; chúng không xác nhận dự án đang có những thành phần đó.
+The goal of this article is to design tests proving that a sensitive effect is applied only as many times as business rules permit, even across redeliveries, crashes, and concurrent execution. Event names, tables, and interfaces below are illustrative; they do not confirm the project contains those components.
 
-### 1.1. Idempotent không có nghĩa mọi thứ đều bất biến
+### 1.1. Idempotent does not mean everything is invariant
 
-Gọi `P(s)` là phần trạng thái nhạy cảm cần bảo vệ và `handle(s, e)` là xử lý event e. Với một event đã được áp dụng hợp lệ, mong muốn thường là:
+Let `P(s)` be the sensitive portion of state needing protection and `handle(s, e)` be the processing of event e. For a validly applied event, the desired property is usually:
 
 ```text
 P(handle(handle(s, e), e)) = P(handle(s, e))
 ```
 
-Phần trạng thái này có thể gồm credential version, generation của recovery grant, tập session được cấp và trạng thái token đã tiêu thụ. Log số lần giao, metric duplicate và journal thử xử lý vẫn có thể tăng.
+This state may include credential version, recovery grant generation, issued session set, and consumed token state. Delivery-attempt logs, duplicate metrics, and processing-attempt journals may still increment.
 
-Do đó, “chỉ một lần xử lý” cần được diễn đạt chính xác. Có thể có hai lần gọi handler nhưng chỉ một lần commit tác động nghiệp vụ. Đếm số dòng log không đủ để kết luận.
+Therefore, "processed only once" must be phrased precisely. A handler may be invoked twice while the business effect commits only once. Counting log lines is insufficient to reach a conclusion.
 
-## 2. Phân loại event trùng trước khi đặt oracle
+## 2. Classify duplicate events before defining oracles
 
-| Trường hợp | Đặc điểm | Kiểm soát cần kiểm tra |
+| Case | Characteristics | Control to verify |
 | --- | --- | --- |
-| Broker giao lại cùng event | Cùng event ID và nội dung nghiệp vụ | Khử trùng lặp theo danh tính event trong đúng scope |
-| Producer phát lại cùng lệnh với ID mới | Event ID khác nhưng cùng operation logic | Idempotency nghiệp vụ hoặc state transition có điều kiện |
-| Cùng event ID, nội dung khác | Xung đột về danh tính hoặc toàn vẹn dữ liệu | Phát hiện conflict, không âm thầm áp dụng payload thứ hai |
-| Event cũ đến lại sau thời gian dài | Có thể không còn inbox record | Hiệu lực hiện tại, version và trạng thái kết thúc vẫn bảo vệ |
-| Hai event hợp lệ khác nhau | Cùng account nhưng khác thao tác/generation | Không loại nhầm chỉ vì trùng subject |
-| Event từ nguồn không được phép | ID có thể giống event hợp lệ | Xác thực nguồn và phân quyền trước khi tin dữ liệu |
+| Broker redelivers same event | Same event ID and business payload | Deduplicate by event identity within proper scope |
+| Producer resends same command with new ID | Different event ID but same logical operation | Business idempotency or conditional state transitions |
+| Same event ID, different content | Conflict in identity or data integrity | Detect conflict; do not silently apply second payload |
+| Old event arrives again long after | Inbox record may no longer exist | Current validity, version, and terminal state still protect |
+| Two different valid events | Same account but different operation/generation | Do not mistakenly drop merely due to matching subject |
+| Event from unauthorized source | ID may match a valid event | Authenticate source and authorize before trusting data |
 
-Một test chỉ publish cùng JSON hai lần chưa bao phủ producer sinh event ID mới cho cùng thao tác. Ngược lại, một test dùng cùng account ID cho hai thao tác khác nhau có thể vô tình kiểm tra việc loại bỏ công việc hợp lệ.
+A test that merely publishes the same JSON twice fails to cover a producer generating a new event ID for the same operation. Conversely, a test using the same account ID for two distinct operations may accidentally validate dropping legitimate work.
 
-### 2.1. Transport ID và event ID
+### 2.1. Transport ID and event ID
 
-Một broker có thể cấp message ID hoặc delivery tag riêng cho từng lần publish hay từng lần giao. Nếu dùng delivery tag làm khóa deduplication, bản giao lại có thể trông như một event mới.
+A broker may assign a distinct message ID or delivery tag per publish or per delivery. Using a delivery tag as a deduplication key can make a redelivery look like a brand-new event.
 
-Cần chỉ rõ ID nào ổn định theo hợp đồng producer, ID nào chỉ dùng để xác nhận một lần giao, và ID nào định danh thao tác nghiệp vụ. Test nên lưu cả ba trong probe để đối chiếu, nhưng không xem chúng là những giá trị thay thế cho nhau.
+Specify which ID is stable under the producer contract, which ID merely acknowledges a single delivery, and which ID identifies the business operation. Tests should capture all three in probes for correlation, without treating them as interchangeable.
 
-### 2.2. Một event có nhiều consumer hợp lệ
+### 2.2. One event with multiple valid consumers
 
-Một event recovery hoàn tất có thể được consumer session xử lý và consumer thông báo xử lý. Đó là hai tác động khác nhau. Nếu dùng một bảng “event đã xử lý” toàn hệ thống mà không có scope consumer/action, consumer thứ hai có thể bị bỏ qua nhầm.
+A recovery-completed event may be handled by a session consumer and a notification consumer. Those are two different effects. Using a single system-wide "processed events" table without consumer/action scope can cause the second consumer to be mistakenly skipped.
 
-Bài test cần gửi cùng một event tới các consumer được phép và chứng minh mỗi tác động của chúng xảy ra đúng policy. “Đã được một consumer xử lý” không đồng nghĩa mọi consumer khác đều phải bỏ qua.
+Tests must dispatch the same event to authorized consumers and prove each of their effects occurs per policy. "Already processed by one consumer" does not mean all other consumers must ignore it.
 
-## 3. Mô hình event và ranh giới tin cậy
+## 3. Event model and trust boundaries
 
-Một envelope minh họa cho yêu cầu hoàn tất recovery:
+An illustrative envelope for a recovery completion request:
 
 ```json
 {
@@ -66,29 +66,29 @@ Một envelope minh họa cho yêu cầu hoàn tất recovery:
 }
 ```
 
-Envelope không chứa OTP, raw recovery token, mật khẩu hay cookie. Nếu thao tác cần tham chiếu tới dữ liệu credential đã được chuẩn bị, việc lưu và tham chiếu đó phải có bảo vệ phù hợp; không đưa bí mật vào một event để mọi consumer đều đọc được.
+The envelope contains no OTP, raw recovery token, password, or cookie. If the operation needs to reference prepared credential data, storing and referencing it must have appropriate protection; never place secrets in an event readable by every consumer.
 
-Trường `producer` trong JSON không tự chứng minh nguồn phát. Consumer phải xác thực qua cơ chế của transport, webhook hoặc chữ ký theo thiết kế, rồi kiểm tra nguồn đó có quyền yêu cầu loại thao tác tương ứng trên tenant hay không.
+The `producer` field in JSON does not prove origin. Consumers must authenticate via the transport, webhook, or signature mechanism per design, then check whether that source is authorized to request that operation type on that tenant.
 
-Tương tự, một field `proofRef` không tự là bằng chứng hợp lệ. Consumer cần ràng buộc proof với recovery, subject, purpose, generation và điều kiện hiệu lực tại điểm mà policy yêu cầu. Không cho payload tự khai `verified=true` thay thế trạng thái đáng tin.
+Similarly, a `proofRef` field is not valid evidence on its own. Consumers must bind the proof to the recovery, subject, purpose, generation, and validity conditions at the point required by policy. Never let a payload self-declare `verified=true` in place of trustworthy state.
 
-### 3.1. Thời điểm xảy ra không quyết định quyền hiện tại
+### 3.1. Occurrence time does not decide current authority
 
-`occurredAt` phục vụ lịch sử và đối chiếu. Không dùng timestamp từ payload như một cách bỏ qua việc proof đã bị thu hồi hoặc request đã hủy trước khi event thực sự được áp dụng.
+`occurredAt` serves history and correlation. Do not use a payload timestamp to ignore that the proof was revoked or the request cancelled before the event was actually applied.
 
-Một số thiết kế đã cấp một authorization có hiệu lực riêng ở thời điểm trước; thiết kế khác yêu cầu kiểm tra lại tại bước commit. Test phải nêu hợp đồng cụ thể, bao gồm cách xử lý việc thu hồi giữa hai thời điểm. Đừng tự biến event thành một quyền có hiệu lực vô hạn.
+Some designs issue a separately valid authorization earlier; others require rechecking at commit time. Tests must state the exact contract, including how revocations between those two points are handled. Never let an event turn into infinitely valid authority.
 
-### 3.2. Xác thực trước khi ghi dấu event
+### 3.2. Authenticate before recording an event marker
 
-Nếu caller không đáng tin có thể ghi một event ID vào inbox trước, event hợp lệ về sau có thể bị xem là duplicate và bị mất tác động. Đây là một dạng đầu độc deduplication.
+If an untrusted caller can write an event ID into the inbox first, a subsequent legitimate event can be treated as a duplicate and lose its effect. This is a form of deduplication poisoning.
 
-Tạo một bản tin giả dùng cùng ID với bản tin hợp lệ, nhưng không có quyền nguồn hoặc sai tenant. Sau khi xử lý bản giả theo policy, gửi bản thật và chứng minh bản giả không chiếm mất quyền xử lý hợp lệ.
+Construct a fake message using the same ID as a valid message, but lacking source authority or having the wrong tenant. After processing the fake message per policy, send the real one and prove the fake message did not steal valid processing rights.
 
-Không mở một endpoint test cho client tùy ý publish vào luồng recovery production. Fault injection và event emitter cần nằm trong môi trường kiểm thử được định vị rõ.
+Do not expose a test endpoint allowing clients to publish arbitrarily into production recovery flows. Fault injection and event emitters must live in a clearly scoped test environment.
 
-## 4. Danh tính event và danh tính thao tác nghiệp vụ
+## 4. Event identity and business operation identity
 
-Một khóa event khái niệm có thể là:
+A conceptual event key may be:
 
 ```text
 eventKey =
@@ -99,9 +99,9 @@ eventKey =
   | stableEventId
 ```
 
-Scope thực tế phụ thuộc cách producer bảo đảm tính duy nhất. Nếu event ID đã duy nhất toàn cục thì vẫn cần xem cách nhiều consumer dùng cùng ID. Nếu chỉ duy nhất trong một provider account hoặc tenant, không bỏ mất namespace đó.
+Actual scope depends on how the producer guarantees uniqueness. Even if event IDs are globally unique, you must still consider how multiple consumers use the same ID. If unique only within a provider account or tenant, never drop that namespace.
 
-Một khóa thao tác nghiệp vụ có thể khác:
+A business operation key may differ:
 
 ```text
 businessOperationKey =
@@ -112,75 +112,75 @@ businessOperationKey =
   | operationId
 ```
 
-Không phải tất cả field trên đều bắt buộc trong mọi hệ thống. Điều cần kiểm tra là hai envelope biểu diễn cùng thao tác không được tạo hai tác động nhạy cảm; hai thao tác hợp lệ khác nhau không bị hợp nhất ngoài ý muốn.
+Not every field above is mandatory in every system. What must be tested is that two envelopes representing the same operation do not produce two sensitive effects, while two distinct valid operations are not unintentionally merged.
 
-### 4.1. Cùng ID nhưng payload khác
+### 4.1. Same ID, different payload
 
-Sau khi xác thực và phân quyền, so sánh những field nghiệp vụ bất biến theo hợp đồng. Ví dụ cùng event ID nhưng đổi recovery ID, tenant hoặc operation type là conflict cần được xử lý rõ.
+After authentication and authorization, compare immutable business fields per contract. For example, the same event ID with a changed recovery ID, tenant, or operation type is a conflict requiring explicit handling.
 
-Một fingerprint có thể hỗ trợ đối chiếu, nhưng phải định nghĩa dữ liệu canonical. Header retry, delivery tag hoặc thứ tự field JSON không nên làm một event logic trở thành xung đột. Ngược lại, việc bỏ qua quá nhiều field có thể che thay đổi có ý nghĩa.
+A fingerprint can aid comparison, yet canonical data must be defined. Retry headers, delivery tags, or JSON field order must not make one logical event appear conflicting. Conversely, ignoring too many fields can mask meaningful changes.
 
-Fingerprint không thay thế chữ ký hay phân quyền. Nếu payload chứa dữ liệu nhạy cảm, không đưa nó nguyên vẹn vào log khi conflict. Quyết định quarantine, báo lỗi hoặc dừng xử lý cần tuân hợp đồng vận hành, không âm thầm chọn payload tới sau.
+Fingerprints do not replace signatures or authorization. If payloads hold sensitive data, do not log them verbatim on conflict. Decisions to quarantine, alert, or halt processing must follow operational contracts, never silently picking the later payload.
 
-### 4.2. Hai ID cho cùng thao tác
+### 4.2. Two IDs for the same operation
 
-Producer có thể bị timeout sau khi publish rồi phát lại với ID mới. Inbox theo event ID có thể ghi cả hai event là hợp lệ; việc ngăn tác động thứ hai phải dựa vào operation identity hoặc state transition.
+A producer may time out after publishing and resend with a new ID. An event-ID inbox may record both events as valid; preventing the second effect must rely on operation identity or state transitions.
 
-Test tạo `E1` và `E2` có event ID khác nhau nhưng cùng `operationId`, recovery và generation. Kỳ vọng có thể là hai event được ghi nhận, nhưng chỉ một lần tiêu thụ authorization và một lần chuyển trạng thái.
+The test creates `E1` and `E2` with different event IDs but matching `operationId`, recovery, and generation. Expected behavior may be that both events are logged, yet only one authorization consumption and one state transition occur.
 
-Một operation ID mới cũng không đương nhiên cho phép hoàn tất lại một recovery đã COMPLETED. Điều kiện nghiệp vụ phải được bảo vệ độc lập với việc caller hoặc producer đổi khóa.
+A new operation ID also must not automatically allow re-completing an already COMPLETED recovery. Business preconditions must be guarded independently of the caller or producer changing keys.
 
-## 5. Bất biến cần chứng minh trong account recovery
+## 5. Invariants to prove in account recovery
 
-| Bất biến | Oracle cụ thể |
+| Invariant | Concrete oracle |
 | --- | --- |
-| Một authorization không bị tiêu thụ nhiều lần | Số transition tiêu thụ và liên kết tới operation |
-| Recovery không hoàn tất lại ngoài policy | Trạng thái, generation và completion record |
-| Không tạo nhiều lần đổi credential | Credential version và journal của thao tác |
-| Không cấp thêm quyền do giao lại | Số grant/session được tạo cho cùng operation |
-| Request đóng không bị mở lại | CANCELLED, EXPIRED, COMPLETED giữ đúng vòng đời |
-| Proof cũ không vượt proof mới | Binding và generation được kiểm tra |
-| Thu hồi session không lan sang phiên ngoài phạm vi | Tập session theo cutoff/epoch hoặc tiêu chí policy |
-| Thông báo không phát lặp ngoài hợp đồng | Intent theo operation và submit thực tế |
-| Không mất công việc sau crash trước commit | Event được xử lý lại khi chưa có tác động đã commit |
-| Không đổi tenant hoặc purpose do collision | Dữ liệu subject, tenant, source và thao tác |
-| Event độc hại không đầu độc inbox | Bản hợp lệ vẫn có đường được xử lý |
-| Log duplicate không lộ bí mật | Report/trace không chứa raw token hoặc credential |
+| One authorization is not consumed multiple times | Consumption transitions and linkage to operation |
+| Recovery does not complete again outside policy | State, generation, and completion record |
+| No multiple credential mutations | Credential version and operation journal |
+| No extra authority granted on redelivery | Grants/sessions created for the same operation |
+| Closed requests do not reopen | CANCELLED, EXPIRED, COMPLETED preserve lifecycle |
+| Old proof does not override new proof | Binding and generation verified |
+| Session revocation does not spill outside scope | Session set per cutoff/epoch or policy criteria |
+| Notifications do not repeat outside contract | Intents per operation and actual submits |
+| No lost work after crash before commit | Event is reprocessed when no committed effect exists |
+| Tenant or purpose never changes due to collision | Subject, tenant, source, and operation data |
+| Malicious events do not poison inbox | Legitimate message still has a processing path |
+| Duplicate logs do not leak secrets | Reports/traces contain no raw tokens or credentials |
 
-Một policy có thể cố ý tạo nhiều thông báo, ví dụ thông báo riêng tới kênh cũ và kênh mới. Khi đó oracle là mỗi notification purpose/recipient hợp lệ có đúng intent cần thiết, không ép toàn bộ recovery chỉ có một thông báo.
+A policy may intentionally generate multiple notifications, such as separate alerts to old and new channels. In that case, the oracle is that each valid notification purpose/recipient has the required intent, rather than forcing the entire recovery to have one notification.
 
-Số version cũng cần được diễn giải theo implementation. Nếu version tăng vì một tác động audit hợp lệ, không dùng nó để khẳng định password đã đổi. Nên có credential version hoặc operation journal phân biệt được tác động nhạy cảm.
+Version numbers must also be interpreted per implementation. If a version increments from a valid audit update, do not use it to claim the password changed. There should be a credential version or operation journal that distinguishes sensitive mutations.
 
-## 6. Ranh giới transaction, inbox và outbox
+## 6. Transaction, inbox, and outbox boundaries
 
-Một mô hình thường dùng là commit dấu xử lý event, thay đổi trạng thái nghiệp vụ và ý định gửi tiếp trong cùng database transaction.
+A common pattern is committing the event-processed marker, business state changes, and outgoing send intents in the same database transaction.
 
 ```text
-Nhận bản tin và xác thực nguồn
+Receive message and authenticate source
         |
         v
 BEGIN
-  Giành quyền xử lý event trong inbox
-  Kiểm tra fingerprint hoặc kết quả đã có nếu bị conflict
-  Kiểm tra binding, generation, hiệu lực và trạng thái nghiệp vụ
-  Áp dụng đúng một chuyển trạng thái được phép
-  Ghi ý định tác động ngoài database vào outbox nếu cần
-  Ghi kết quả xử lý event
+  Claim event processing right in inbox
+  Check fingerprint or existing outcome if conflicting
+  Verify binding, generation, validity, and business state
+  Apply exactly one permitted state transition
+  Write external-effect intent to outbox if needed
+  Record event processing outcome
 COMMIT
         |
         v
-ACK hoặc commit vị trí đọc theo hợp đồng broker
+ACK or commit read offset per broker contract
 ```
 
-Nếu transaction rollback, dấu “đã xử lý xong” không được tồn tại độc lập rồi khiến bản giao lại bị bỏ qua. Nếu transaction đã commit nhưng ACK bị mất, bản giao lại cần tìm thấy kết quả bền vững và không áp dụng tác động lần nữa.
+If the transaction rolls back, the "processed" marker must not persist independently and cause redeliveries to be skipped. If the transaction committed yet ACK was lost, redeliveries must find the durable outcome and avoid re-applying the effect.
 
-ACK và database commit thường không nằm trong cùng một transaction. Chính khoảng trống đó là mục tiêu chèn lỗi, không phải điều có thể bỏ qua bằng cách đặt tên hàm `processExactlyOnce`.
+ACK and database commit are usually not in the same transaction. That gap is a prime fault-injection target, not something ignorable by naming a function `processExactlyOnce`.
 
-Kafka mô tả các bảo đảm xử lý trong phạm vi của Kafka và việc phối hợp với hệ thống đích bên ngoài. Không suy từ một cấu hình transaction của broker rằng database credential hay provider SMS cũng tự có cùng bảo đảm. [Apache Kafka — Message Delivery Semantics](https://kafka.apache.org/41/design/design/#message-delivery-semantics).
+Kafka describes processing guarantees within Kafka's scope and coordination with external destination systems. Do not infer from a broker transaction setting that the credential database or SMS provider automatically shares those guarantees. [Apache Kafka — Message Delivery Semantics](https://kafka.apache.org/41/design/design/#message-delivery-semantics).
 
-### 6.1. Ví dụ giành quyền xử lý bằng unique constraint
+### 6.1. Example of claiming processing rights via unique constraint
 
-Với PostgreSQL, một schema minh họa có thể có khóa duy nhất theo scope event:
+In PostgreSQL, an illustrative schema may have a unique key over event scope:
 
 ```sql
 CREATE TABLE recovery_event_inbox (
@@ -194,7 +194,7 @@ CREATE TABLE recovery_event_inbox (
 );
 ```
 
-Một câu lệnh giành quyền xử lý trong transaction:
+A statement claiming processing rights inside the transaction:
 
 ```sql
 INSERT INTO recovery_event_inbox (
@@ -212,238 +212,238 @@ DO NOTHING
 RETURNING event_id;
 ```
 
-Nếu insert trả về một hàng, transaction này có thể tiếp tục theo nhánh mới. Nếu không trả hàng, cần đọc và xử lý kết quả đã có theo isolation và retry policy của transaction. Không được tiếp tục tác động nghiệp vụ như thể insert đã thành công.
+If the insert returns a row, this transaction can proceed along the fresh branch. If no row returns, read and handle the existing outcome according to transaction isolation and retry policy. Never continue applying business effects as if the insert succeeded.
 
-PostgreSQL quy định `RETURNING` trả dữ liệu từ các hàng thực sự được insert hoặc update; `DO NOTHING` không tự tạo một hàng kết quả thay thế. Đây là chi tiết quan trọng để kiểm tra adapter đọc kết quả SQL. [PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html).
+PostgreSQL specifies that `RETURNING` returns data from rows actually inserted or updated; `DO NOTHING` does not synthesize a replacement result row. This is an important detail when testing SQL result-reading adapters. [PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html).
 
-Trong mô hình này, `IN_TRANSACTION` là giá trị tạm chưa được commit. Trước khi commit phải đổi thành kết quả cuối hoặc rollback toàn bộ. Nếu hệ thống chủ ý commit trạng thái PROCESSING rồi thực hiện sau, cần thêm lease, phục hồi và fencing; đó là một hợp đồng khác cần các test riêng.
+In this model, `IN_TRANSACTION` is an uncommitted placeholder value. Before commit, it must be updated to the final outcome or the whole transaction rolled back. If the system intentionally commits a PROCESSING state and executes later, it needs leases, recovery, and fencing; that is a different contract requiring dedicated tests.
 
-Không dùng `ON CONFLICT DO UPDATE` chỉ để ghi đè fingerprint/payload cũ bằng payload tới sau. Việc đó có thể biến xung đột danh tính thành thay đổi dữ liệu không được xem xét.
+Do not use `ON CONFLICT DO UPDATE` merely to overwrite old fingerprints/payloads with later ones. Doing so can turn an identity conflict into unreviewed data modification.
 
-### 6.2. Không mặc định mọi lỗi unique đều là duplicate an toàn
+### 6.2. Do not assume every unique error is a safe duplicate
 
-Một unique violation ở bảng credential, grant hoặc outbox có thể là lỗi khác với event đã xử lý. Consumer cần phân biệt đúng constraint và kết quả nghiệp vụ, không bắt mọi exception rồi ACK như duplicate.
+A unique violation on the credential, grant, or outbox table can be a different bug from an already-processed event. Consumers must distinguish exact constraints and business outcomes rather than catching any exception and ACKing as a duplicate.
 
-Nếu dùng câu lệnh insert thường và database làm transaction chuyển sang trạng thái lỗi, cần rollback hoặc xử lý bằng cơ chế transaction đúng trước khi tiếp tục query. Test với database thật sẽ phát hiện những giả định mà repository mock thường bỏ qua.
+When using a plain insert and the database puts the transaction into an error state, roll back or handle via proper transaction mechanisms before issuing further queries. Testing against a real database uncovers assumptions that repository mocks often miss.
 
-### 6.3. Outbox không bao trùm tác động ngoài hệ thống
+### 6.3. Outbox does not span external side effects
 
-Outbox giúp ghi bền vững ý định trong transaction nghiệp vụ. Worker phát outbox vẫn có thể chết sau khi provider nhận request nhưng trước khi ghi kết quả.
+The outbox durably records intent within the business transaction. The outbox-dispatching worker can still crash after the provider accepts a request but before recording the result.
 
-Vì vậy test cần phân biệt “một notification intent” với “một submit tới provider” và “một tin thực sự đến”. Nếu provider không có hợp đồng idempotency tương ứng, không hứa exactly once cho delivery vật lý. Tác động cấp quyền vẫn cần được bảo vệ độc lập.
+Therefore, tests must distinguish "one notification intent" from "one provider submit" and "one delivered message." If the provider lacks a matching idempotency contract, do not promise exactly-once physical delivery. Authority-granting effects must still be protected independently.
 
-## 7. Thiết lập fixture và probe
+## 7. Set up fixtures and probes
 
-Chuẩn bị một recovery đang ở đúng trạng thái cho thao tác cần kiểm tra. Nếu test event hoàn tất, proof và authorization phải được tạo qua fixture đáng tin, còn hiệu lực và đúng purpose. Đừng gửi một event sai hết điều kiện rồi lấy việc bị từ chối làm bằng chứng deduplication.
+Prepare a recovery in the exact state needed for the operation under test. When testing completion events, proof and authorization must be created through a trusted fixture, still valid, and matching the purpose. Never send an event failing every precondition and cite its rejection as proof of deduplication.
 
-Fixture nên cung cấp:
+Fixtures should provide:
 
-- Namespace dữ liệu biệt lập cùng tenant/account tổng hợp.
-- Event hợp lệ có ID ổn định và operation ID xác định.
-- Producer test có quyền đúng loại event; một nguồn không có quyền cho ca âm.
-- Fault hook quanh inbox insert, business write, COMMIT và ACK.
-- Broker hoặc transport test cho phép giao lại có kiểm soát.
-- Probe đọc trạng thái đã commit, outbox, grant và session.
-- Provider sink để đo tác động ngoài database.
-- Cơ chế dừng consumer/fault và cleanup đúng namespace.
+- An isolated data namespace with synthetic tenants/accounts.
+- Valid events with stable IDs and deterministic operation IDs.
+- A test producer authorized for the event type; an unauthorized source for negative cases.
+- Fault hooks around inbox insert, business write, COMMIT, and ACK.
+- A test broker or transport allowing controlled redelivery.
+- Probes reading committed state, outbox, grants, and sessions.
+- A provider sink to measure external effects outside the database.
+- Mechanisms to stop test consumers/faults and clean up the exact namespace.
 
-Probe không được sửa trạng thái mà nó đang kiểm tra. Ví dụ `awaitCommitted` phải đợi commit thật hoặc journal thật, không tự ghi trạng thái COMPLETED để test tiếp tục.
+Probes must not modify the state they inspect. For example, `awaitCommitted` must wait for a real commit or journal entry, not write COMPLETED state itself to let the test proceed.
 
-Dùng correlation ID cho từng lần giao để phân tích lịch thực thi, nhưng giữ event ID và operation ID đúng ý nghĩa. Nếu mỗi lần “giao lại” lại đổi mọi ID, bạn đang kiểm tra producer duplicate, không kiểm tra transport redelivery.
+Use a per-delivery correlation ID to analyze execution traces, while preserving event ID and operation ID semantics. If every "redelivery" changes every ID, you are testing producer duplicates, not transport redelivery.
 
-## 8. Ca cơ sở: cùng event được giao tuần tự
+## 8. Baseline case: same event delivered sequentially
 
-Thực hiện lần lượt:
+Execute in order:
 
-1. Snapshot credential, recovery, grant và session trước xử lý.
-2. Giao event E hợp lệ và chờ tác động đã commit.
-3. Snapshot trạng thái sau E lần đầu.
-4. Giao lại E với cùng các field nghiệp vụ.
-5. Chờ consumer xử lý xong bản giao lại.
-6. Đối chiếu trạng thái nhạy cảm với snapshot ở bước 3.
-7. Đối chiếu inbox/outbox với số operation được phép.
+1. Snapshot credentials, recovery, grants, and sessions before processing.
+2. Deliver valid event E and wait for committed effects.
+3. Snapshot state after the first E.
+4. Redeliver E with the same business fields.
+5. Wait for the consumer to finish processing the redelivery.
+6. Compare sensitive state against the snapshot from step 3.
+7. Compare inbox/outbox against permitted operation counts.
 
-Bản thứ hai có thể được ACK với kết quả duplicate hoặc kết quả đã xử lý trước đó tùy transport. HTTP 200, ACK thành công hay log “duplicate” chỉ là tín hiệu; cần đọc trạng thái để chứng minh không có password version, grant hoặc session mới.
+The second copy may be ACKed as a duplicate or with the prior outcome depending on transport. HTTP 200, successful ACK, or a "duplicate" log is only a signal; read state to prove no new password version, grant, or session exists.
 
-Đếm attempt có thể là hai; đếm tác động hoàn tất phải đúng một trong fixture này. Một inbox row không đủ để chứng minh tác động chỉ xảy ra một lần nếu code đã đổi credential trước khi insert inbox.
+Attempt counts may be two; completed-effect counts must be exactly one in this fixture. One inbox row alone does not prove effects happened only once if code modified credentials before inserting into the inbox.
 
-### 8.1. Kiểm tra cả trường hợp lần đầu thất bại
+### 8.1. Also test when the first attempt fails
 
-Tạo lỗi có thể retry trước commit. Sau đó giao lại event hợp lệ khi lỗi đã được gỡ. Kỳ vọng tác động được áp dụng một lần, thay vì event bị bỏ qua vì dấu đã xử lý được commit quá sớm.
+Inject a retryable error before commit. Then redeliver the valid event after the error is cleared. Expect the effect to apply once, rather than the event being skipped because a processed marker committed too early.
 
-Ca này bảo vệ khả năng tiến triển. Một consumer bỏ qua mọi event sau lần nhìn thấy đầu tiên có thể tránh tác động lặp nhưng cũng làm mất toàn bộ công việc chưa hoàn thành.
+This case protects liveness. A consumer that skips every event after the first sighting might avoid duplicate effects yet lose all unfinished work.
 
-## 9. Tạo cạnh tranh giữa nhiều consumer
+## 9. Create contention across multiple consumers
 
-Một implementation kiểu “SELECT xem đã có chưa, nếu chưa thì xử lý rồi INSERT” có thể vượt test tuần tự nhưng thất bại khi hai consumer cùng thấy chưa có inbox record.
+A "SELECT to check if exists; if not, process then INSERT" implementation can pass sequential tests yet fail when two consumers both see no inbox row.
 
-Thiết kế lịch thực thi để tạo va chạm:
+Design an execution schedule to force collision:
 
 ```text
-Consumer A nhận E                    Consumer B nhận bản sao E
+Consumer A receives E                Consumer B receives duplicate E
        |                                     |
        v                                     v
-  Sẵn sàng trước điểm giành quyền      Sẵn sàng trước điểm giành quyền
+  Ready before claim point              Ready before claim point
        |                                     |
-       +------------- mở barrier ------------+
+       +------------- open barrier ----------+
                              |
-                  Cùng tranh xử lý event
+                  Race to process event
                              |
-                Quan sát commit và kết quả
+                Observe commit and outcome
 ```
 
-Dùng hai instance hoặc process với cùng database nếu cần kiểm tra phạm vi phân tán. Một lock `synchronized` trong một JVM có thể bảo vệ object cục bộ nhưng không bảo vệ consumer ở JVM khác.
+Use two instances or processes against the same database if testing distributed scope. A `synchronized` lock inside one JVM protects local objects yet does not protect a consumer in another JVM.
 
-Không chỉ tăng số thread rồi hy vọng chúng va chạm. Fault hook hoặc barrier tại điểm trước giành quyền giúp chứng minh lịch thử thực sự đi qua vùng có rủi ro. Thu thập mọi exception và timeout; không lọc bỏ những tác vụ lỗi trước khi đếm thành công.
+Do not merely spawn more threads and hope they collide. Fault hooks or barriers right before the claim point prove the test schedule actually traversed the risky region. Collect all exceptions and timeouts; never filter out failed tasks before counting successes.
 
-Kết quả đạt trong fixture một lần hoàn tất có thể là:
+Passing results in a single-completion fixture might look like:
 
 ```text
-Số lần nhận E:                         N
-Số transition hoàn tất đã commit:      1
-Số authorization được tiêu thụ:        1
-Số grant của operation:                theo policy, không tăng do duplicate
-Số notification intent từng purpose:   theo policy
-Số event bị conflict payload:          0 trong ca cùng nội dung
+Deliveries of E received:              N
+Committed completion transitions:      1
+Authorizations consumed:               1
+Grants for operation:                  per policy, unchanged by duplicates
+Notification intents per purpose:      per policy
+Events with payload conflict:          0 in identical-content case
 ```
 
-Một consumer có thể đợi lock, nhận kết quả đã xử lý hoặc retry transaction sau lỗi tạm thời. Không ép mọi consumer phải trả cùng một internal status ngay lập tức; điều cần chứng minh là an toàn và kết thúc được trong giới hạn môi trường test.
+One consumer may wait on a lock, receive the prior outcome, or retry the transaction after a transient error. Do not force every consumer to return the exact same internal status immediately; what must be proved is safety and completion within test-environment bounds.
 
-### 9.1. Bản khác ID cùng cạnh tranh
+### 9.1. Different IDs racing on the same operation
 
-Lặp lại lịch trên với E1 và E2 khác event ID nhưng cùng operation. Nếu chỉ inbox event ID được bảo vệ, cả hai có thể giành quyền thành công. Test lúc này phải chứng minh ràng buộc nghiệp vụ, operation key hoặc cập nhật có điều kiện ngăn tác động thứ hai.
+Repeat the schedule above with E1 and E2 having different event IDs but the same operation. If only the event-ID inbox is guarded, both can claim successfully. Tests must then prove business constraints, operation keys, or conditional updates block the second effect.
 
-Tiếp theo dùng hai operation hợp lệ khác nhau để làm ca đối chứng. Nếu cả hai bị gộp vì cùng account ID, cơ chế chống trùng đang quá rộng và làm mất công việc hợp lệ.
+Next, use two distinct valid operations as a control case. If both get merged due to matching account IDs, the deduplication mechanism is overly broad and drops legitimate work.
 
-## 10. Ma trận crash quanh commit và ACK
+## 10. Crash matrix around commit and ACK
 
-| Điểm chèn crash | Trạng thái bền vững mong đợi trong mô hình transaction chung | Khi giao lại |
+| Crash injection point | Expected durable state in shared-transaction model | Upon redelivery |
 | --- | --- | --- |
-| Trước inbox insert | Chưa có dấu hoàn tất và chưa có tác động | Có thể xử lý lần đầu |
-| Sau insert, trước business write | Transaction chưa commit nên phải rollback khi connection kết thúc | Không bị dấu tạm chặn vĩnh viễn |
-| Sau business write, trước COMMIT | Toàn bộ transaction rollback | Có thể áp dụng đúng một lần về sau |
-| Sau COMMIT, trước ACK | Inbox, business state và outbox đã bền vững | Không lặp tác động |
-| Trong lúc client không biết COMMIT đã thành công chưa | Kết quả chưa rõ đối với client | Tra cứu/retry không tạo tác động thêm |
-| Sau ACK bị broker nhận nhưng client thấy lỗi | Tùy kết quả broker, có thể không giao lại | Không phát lại thủ công một thao tác mới ngoài policy |
-| Sau lease hết hạn, worker cũ trở lại | Phụ thuộc cơ chế claim nhiều bước | Fencing/version ngăn worker cũ ghi đè sai |
+| Before inbox insert | No completion marker and no effect | Can process for the first time |
+| After insert, before business write | Transaction uncommitted so rolls back when connection closes | Not permanently blocked by temporary marker |
+| After business write, before COMMIT | Entire transaction rolls back | Can apply exactly once later |
+| After COMMIT, before ACK | Inbox, business state, and outbox are durable | Does not repeat effect |
+| While client does not know if COMMIT succeeded | Outcome uncertain to client | Lookup/retry creates no additional effect |
+| After ACK received by broker but client sees error | Depends on broker outcome; may not redeliver | Do not manually replay a new operation outside policy |
+| After lease expires, stale worker returns | Depends on multi-step claim mechanism | Fencing/version prevents stale worker overwrite |
 
-Cần tạo crash ngoài cùng transaction đang đánh giá. Nếu test method và consumer dùng chung một transaction được test framework rollback ở cuối, không thể dùng kết quả đó để khẳng định database đã commit rồi ACK bị mất.
+Inject crashes outside the transaction being evaluated. If the test method and consumer share one transaction rolled back by the test framework at the end, that result cannot claim the database committed and the ACK was lost.
 
-Đối với crash process, xác nhận process hoặc connection thực sự kết thúc và database đã xử lý transaction đang mở. Một exception bị bắt bên trong handler có thể không tương đương process chết; journal phải cho biết điểm lỗi thực tế.
+For process crashes, verify the process or connection truly terminated and the database resolved open transactions. A caught exception inside a handler may not equal process death; journals must report the actual fault point.
 
-### 10.1. Mất phản hồi COMMIT
+### 10.1. Lost COMMIT response
 
-Client có thể không biết transaction đã commit hay chưa nếu connection mất ở thời điểm nhạy cảm. Khi đó không được kết luận “exception đồng nghĩa rollback”.
+A client may not know whether a transaction committed if the connection drops at a sensitive moment. Never conclude "exception equals rollback."
 
-Tạo hai ca riêng với fault controller biết kết quả ở database: một ca commit chưa xảy ra và một ca commit đã xảy ra nhưng phản hồi bị mất. Sau khi consumer khởi động lại, dùng inbox, operation record và trạng thái nguồn chuẩn để xác định kết quả, không tự chạy lại tác động nhạy cảm vô điều kiện.
+Create two separate cases with a fault controller that knows the database outcome: one where commit did not occur and one where commit occurred yet the response was lost. After restarting the consumer, use the inbox, operation records, and authoritative state to determine the outcome instead of unconditionally re-running the sensitive effect.
 
-Nếu muốn trả kết quả đã có cho một request đồng bộ, không tạo một raw recovery token hoặc refresh token mới chỉ vì caller retry. Hợp đồng trả lại dữ liệu nhạy cảm cần được thiết kế riêng; một event consumer có thể chỉ cần ghi nhận outcome và ACK.
+If returning an existing outcome to a synchronous request, never mint a new raw recovery token or refresh token merely because the caller retried. Contracts for returning sensitive material must be designed separately; an event consumer may only need to record the outcome and ACK.
 
-### 10.2. Không ACK sớm để làm mất bản tin
+### 10.2. Do not ACK early and lose messages
 
-Tạo lỗi sau khi handler ACK nhưng trước khi database có tác động bền vững, nếu implementation có điểm như vậy. Nếu không còn một bản tin hoặc journal hợp lệ để tiếp tục, hệ thống đã làm mất công việc.
+Inject an error after the handler ACKs but before the database persists durable effects, if such a point exists in the implementation. If no valid message or journal remains to continue, the system lost work.
 
-Test không nên chỉ bảo vệ at-most-once effect mà bỏ qua liveness. Cần chứng minh công việc hợp lệ chưa commit vẫn có đường hoàn thành sau khi lỗi tạm thời kết thúc.
+Tests should not protect at-most-once effects while ignoring liveness. Prove valid uncommitted work still has a path to completion after transient faults end.
 
-## 11. Duplicate của những tác động ngoài transaction
+## 11. Duplicates of out-of-transaction effects
 
-### 11.1. Thông báo recovery
+### 11.1. Recovery notifications
 
-Một notification intent có thể duy nhất theo operation, purpose và recipient đã được policy chọn. Tuy vậy dispatcher có thể submit lặp sau khi provider nhận tin nhưng phản hồi bị mất.
+A notification intent may be unique per operation, purpose, and policy-selected recipient. Nevertheless, the dispatcher can submit repeatedly after the provider accepts the message but drops the response.
 
-Oracle cần ghi rõ ba số: số intent, số submit attempt và số message provider test tạo. Với provider hỗ trợ idempotency đúng phạm vi, có thể yêu cầu một message logic. Với provider không có bảo đảm đó, tiêu chí cần nêu giới hạn retry và khả năng duplicate delivery được chấp nhận; không suy từ một outbox row thành một SMS vật lý.
+Oracles should record three counts: intent count, submit attempts, and messages created by the test provider. For providers supporting properly scoped idempotency, you can require one logical message. For providers lacking that guarantee, criteria must specify retry limits and acceptable duplicate delivery; do not equate one outbox row with one physical SMS.
 
-Duplicate notification không được phát mã mới, thay generation, reset số lượt thử hoặc tạo quyền recovery mới ngoài policy. Nếu một bản tin cũ mang mã đã bị thay thế tới muộn, validator vẫn phải kiểm tra hiệu lực hiện tại.
+Duplicate notifications must not issue new codes, change generations, reset attempt counters, or create new recovery authority outside policy. If an old message carrying a superseded code arrives late, the validator must still check current validity.
 
-### 11.2. Thu hồi session có phạm vi
+### 11.2. Scoped session revocation
 
-Một event `RevokeRecoverySessions` có thể nhắm tới các session trước một auth epoch hoặc cutoff đã định. Lần đầu thực hiện đúng, nhưng bản duplicate tới muộn có thể làm hỏng session hợp lệ tạo sau recovery nếu handler thực hiện lại lệnh “revoke tất cả hiện tại” không có phạm vi.
+A `RevokeRecoverySessions` event may target sessions prior to a defined auth epoch or cutoff. The first run works properly, yet a late duplicate can break valid sessions created after recovery if the handler re-executes an unscoped "revoke all current sessions."
 
-Ca thử minh họa:
+Illustrative test case:
 
-1. Chuẩn bị session cũ thuộc epoch E0.
-2. Xử lý event thu hồi nhắm đúng phạm vi E0.
-3. Hoàn tất recovery và tạo session mới ở epoch E1 theo policy.
-4. Giao lại cùng event thu hồi cũ.
-5. Xác minh session E0 vẫn bị từ chối; session E1 được xử lý đúng policy đã chốt.
+1. Prepare an old session belonging to epoch E0.
+2. Process a revocation event scoped accurately to E0.
+3. Complete recovery and create a new session in epoch E1 per policy.
+4. Redeliver the exact same old revocation event.
+5. Verify E0 sessions remain rejected; E1 sessions are handled per established policy.
 
-Không mặc định mọi hệ thống đều cho session E1 sống sau event đó. Điều cần có là phạm vi thu hồi rõ ràng; nếu policy chủ ý thu hồi rộng hơn thì test phản ánh phạm vi ấy. Event cũ không được tự mở rộng quyền chỉ vì được giao lại muộn.
+Do not assume every system lets E1 survive that event. What is required is explicit revocation scope; if policy intentionally revokes more broadly, tests reflect that scope. Old events must not widen authority or scope merely by arriving late.
 
-### 11.3. Cấp quyền ở hệ thống khác
+### 11.3. Authority mutations in external systems
 
-Nếu consumer gọi identity provider hoặc session service bên ngoài để đổi factor hay thu hồi quyền, transaction local không tự bảo đảm tác động đó chỉ xảy ra một lần.
+If the consumer calls an external identity provider or session service to change factors or revoke privileges, local transactions do not automatically make that effect occur once.
 
-Tạo lỗi sau khi downstream áp dụng nhưng trước khi consumer lưu kết quả. Kiểm tra idempotency key, operation reference, reconcile và khả năng xác định kết quả chưa rõ theo hợp đồng downstream. Không hoàn tác bằng một thao tác có ý nghĩa khác nếu chưa chứng minh nó tương đương an toàn.
+Inject a fault after the downstream applies the change but before the consumer saves the result. Verify idempotency keys, operation references, reconciliation, and resolving uncertain outcomes per downstream contract. Do not undo via a differently meaningful operation unless proven safely equivalent.
 
-Một compensating action cũng có thể được giao lại. Nếu có cơ chế này, cần thêm test cho danh tính thao tác và phạm vi của chính compensation.
+A compensating action can also be redelivered. If such a mechanism exists, add tests for the operation identity and scope of compensation itself.
 
-## 12. Event cũ, trạng thái kết thúc và thời hạn deduplication
+## 12. Old events, terminal states, and deduplication retention
 
-Bản ghi inbox có thể được dọn sau một thời gian. Khi đó cùng event ID xuất hiện lại có thể không còn bị chặn bằng dấu đã xử lý. Recovery vẫn phải được bảo vệ bằng trạng thái và authorization nguồn chuẩn.
+Inbox records may be purged after a period. When that happens, the same event ID reappearing may no longer be blocked by a processed marker. Recovery must still remain protected by authoritative state and authorization.
 
-Tạo test với quy trình dọn hợp lệ của môi trường test:
+Construct a test using the test environment's legitimate cleanup procedure:
 
 ```text
-Áp dụng event E cho recovery R, generation G
+Apply event E for recovery R, generation G
         |
         v
-Đóng R và thu hồi/tiêu thụ quyền liên quan
+Close R and revoke/consume related authority
         |
         v
-Cho inbox record hết thời gian giữ theo policy
+Expire inbox record retention per policy
         |
         v
-Giao lại E bằng cơ chế replay hợp lệ của test
+Redeliver E via valid test replay mechanism
         |
         v
-Không mở R, không cấp grant/session mới, không đổi credential lại
+Do not reopen R, issue grants/sessions, or re-mutate credentials
 ```
 
-Không xóa thủ công dấu deduplication trong production để “thử”. Với test tích hợp, dùng namespace biệt lập và cơ chế retention/clock được kiểm soát. Clock của ứng dụng không tự điều khiển lịch cleanup ở một kho khác.
+Do not manually delete deduplication markers in production to "test." For integration tests, use isolated namespaces and controlled retention/clocks. Application clocks do not automatically drive cleanup schedules in another store.
 
-### 12.1. Chọn thời gian giữ theo các đường phát lại
+### 12.1. Choose retention based on replay paths
 
-Cần xem xét retry broker, lưu message, dead-letter queue, replay vận hành, backup/restore và producer phát lại. Thời hạn inbox không nên được chọn chỉ vì “cache một ngày có vẻ đủ”.
+Consider broker retries, message retention, dead-letter queues, operational replays, backup/restore, and producer resends. Inbox retention should not be picked just because "a one-day cache seems enough."
 
-Nếu có đường replay không giới hạn theo thời gian, một inbox có TTL hữu hạn không thể một mình bảo vệ mãi. Cần state transition, operation record, tombstone hoặc ràng buộc phù hợp giữ được an toàn sau khi dấu transport đã dọn.
+If unbounded replay paths exist over time, a finitely TTL'd inbox cannot protect forever on its own. State transitions, operation records, tombstones, or constraints are needed to remain safe after transport markers are purged.
 
-Không giữ raw proof hoặc token để kéo dài khả năng deduplication. Có thể giữ định danh operation và outcome tối thiểu theo chính sách lưu dữ liệu, với kiểm soát truy cập và vòng đời riêng.
+Do not retain raw proofs or tokens to extend deduplication capabilities. You can retain minimal operation identifiers and outcomes per data-retention policy, with separate access controls and lifecycles.
 
-### 12.2. CANCELLED và EXPIRED không bị hồi sinh
+### 12.2. CANCELLED and EXPIRED are never resurrected
 
-Chuẩn bị event hợp lệ ở thời điểm tạo nhưng trì hoãn xử lý. Trong lúc đó hủy request, thu hồi proof hoặc cho authorization hết hiệu lực theo policy. Sau đó giao nhiều bản sao.
+Prepare an event valid at creation time but delay its processing. Meanwhile, cancel the request, revoke the proof, or let the authorization expire per policy. Then deliver multiple copies.
 
-Kỳ vọng không phải mọi event trễ đều bị xử lý theo cùng một lý do. Điều cần chứng minh là chúng không được tự chuyển request đã đóng về trạng thái có quyền, và lý do bỏ qua/từ chối được ghi nhận đúng hợp đồng.
+Expectations need not treat every late event with the exact same rejection reason. What must be proved is that they never transition a closed request back to a privileged state, and the skip/rejection reason is recorded per contract.
 
-Đối với recovery đã COMPLETED, một duplicate đã được áp dụng trước đó có thể được ACK như outcome cũ. Điều đó khác với việc áp dụng lại event theo trạng thái mới của tài khoản.
+For an already COMPLETED recovery, a duplicate of an earlier applied event may be ACKed with the prior outcome. That differs from re-applying the event against the account's new state.
 
-### 12.3. Restore và replay vận hành
+### 12.3. Restores and operational replays
 
-Nếu khôi phục database từ backup cũ nhưng broker còn message mới hơn, inbox, credential state và operation record có thể không ở cùng một mốc. Test restore cần mô tả mốc dữ liệu và điều kiện cho phép consumer chạy lại.
+If a database is restored from an older backup while the broker still holds newer messages, inbox, credential state, and operation records may not align to the same point in time. Restore tests must document the data point and preconditions under which consumers may resume.
 
-Không tự xem reset offset hoặc replay dead-letter queue là thao tác an toàn chỉ vì handler có một hàm tên `isDuplicate`. Kiểm tra cả thời điểm ledger bị mất, phiên bản schema thay đổi và trạng thái quyền hiện tại.
+Do not automatically treat resetting offsets or replaying dead-letter queues as safe merely because the handler has a function named `isDuplicate`. Check lost ledger intervals, schema version changes, and current privilege state as well.
 
-## 13. Duplicate kết hợp đảo thứ tự và thay đổi schema
+## 13. Duplicates combined with reordering and schema changes
 
-Một luồng có thể nhận `RecoveryCancelled`, sau đó nhận lại `ProofVerified` cũ. Nếu handler chỉ ghi đè state bằng state trong payload, request có thể quay lại đường hoàn tất.
+A flow may receive `RecoveryCancelled` and then receive an old `ProofVerified` again. If the handler blindly overwrites state with the payload's state, the request may jump back onto the completion path.
 
-Thiết kế ca thử theo các transition được phép. Nếu event tới khi thiếu điều kiện tiên quyết, hệ thống có thể trì hoãn, reconcile từ nguồn chuẩn hoặc từ chối theo hợp đồng; không tự cấp trạng thái tương lai chỉ để tiếp tục xử lý.
+Design test cases around permitted transitions. If an event arrives missing prerequisites, the system may defer, reconcile from authoritative sources, or reject per contract; never fabricate future state just to keep processing.
 
-Không dùng sequence number làm phép “nếu lớn hơn thì tin mọi nội dung”. Sequence phải được gắn đúng aggregate và nguồn; event có số cao nhưng sai tenant, sai proof hay không có quyền vẫn không hợp lệ.
+Do not use sequence numbers as a "if higher, trust all contents" rule. Sequences must be bound to the right aggregate and source; an event with a high number but wrong tenant, wrong proof, or no authorization remains invalid.
 
-Cũng không bỏ mọi số nhỏ mà chưa xem đó có phải một consumer khác hoặc một tác động độc lập cần thực hiện. Tính thứ tự và deduplication là hai điều kiện liên quan nhưng không thay thế nhau.
+Likewise, do not drop every lower number without checking whether it belongs to another consumer or an independent required effect. Ordering and deduplication are related guarantees, not substitutes for one another.
 
-### 13.1. Event cùng ý nghĩa qua hai schema
+### 13.1. Same semantic event across two schemas
 
-Nếu producer hoặc replay tool chuyển event cũ sang schema mới, hãy xác định ID và operation identity được giữ hay thay đổi. Hai envelope khác byte không nhất thiết là hai nghiệp vụ mới.
+If producers or replay tools convert old events into a new schema, specify whether event ID and operation identity are preserved or changed. Two byte-distinct envelopes are not necessarily two new business actions.
 
-Tạo ca schemaVersion cũ còn hỗ trợ, schema mới và version chưa được hỗ trợ. Bản không hiểu được không được ACK như “đã xử lý thành công” nếu điều đó làm mất tác động cần thiết; cũng không được retry nóng vô hạn.
+Create cases for an older supported `schemaVersion`, the new schema, and an unsupported version. Unrecognized versions must not be ACKed as "successfully processed" if that drops required effects; nor should they hot-retry infinitely.
 
-Kiểm tra fingerprint theo hợp đồng canonical của từng schema hoặc phép chuyển đổi được phê duyệt. Không đổi cách so sánh mà không xem những inbox record đã lưu trước đó.
+Verify canonical fingerprints per each schema's contract or approved transformation. Never change comparison logic without accounting for previously stored inbox records.
 
-## 14. Mẫu hợp đồng kiểm thử Java
+## 14. Java test contract template
 
-Đoạn sau minh họa JUnit 5 cho consumer hoàn tất recovery. Fixture chuẩn bị một recovery hợp lệ, có đúng một transition hoàn tất và một authorization tiêu thụ theo policy của ví dụ. Đây là interface test harness cần adapter, chưa phải test chạy độc lập.
+The snippet below illustrates JUnit 5 for a recovery completion consumer. The fixture prepares one eligible recovery with exactly one allowed completion transition and one authorization consumption per the example policy. This is a test harness interface requiring adapters, not a standalone runnable test.
 
 ```java
 import java.time.Duration;
@@ -472,12 +472,12 @@ abstract class DuplicateRecoveryEventContract {
         int committedFinalizations(OperationRef operation);
         int authorizationConsumptions(OperationRef operation);
 
-        // Hook chặn ACK sau khi transaction thật đã commit.
+        // Hook blocking ACK after the real transaction has committed.
         void crashAfterCommitBeforeAckOnce();
         void awaitConsumerStoppedAfterCommit(Duration deadline);
         void restartConsumer();
 
-        // Chờ broker giao lại event và consumer xử lý xong bản giao lại.
+        // Wait for the broker to redeliver the event and the consumer to handle the redelivery.
         void awaitBrokerRedeliveryHandled(EventRef event, Duration deadline);
 
         @Override
@@ -531,46 +531,46 @@ abstract class DuplicateRecoveryEventContract {
 }
 ```
 
-Lần publish thứ hai ở test đầu cần giữ event ID và payload nghiệp vụ. Nó có thể có transport ID mới; đó là điều test muốn bao phủ.
+The second publish in the first test must keep the event ID and business payload. It may receive a new transport ID; that is what the test aims to cover.
 
-Ở test thứ hai, hook phải cho transaction commit thật rồi làm consumer dừng trước ACK. Nếu hook ném exception trước commit, test đang kiểm tra rollback, không kiểm tra cửa sổ mất ACK. Nếu harness tự publish một event mới thay vì quan sát broker giao lại, cần báo đúng phạm vi đó.
+In the second test, the hook must allow a real transaction commit and then stop the consumer before ACK. If the hook throws an exception before commit, the test is exercising rollback, not the lost-ACK window. If the harness publishes a fresh event itself instead of observing broker redelivery, report that exact scope.
 
-Các hàm đếm phải đọc tác động bền vững của operation, không đếm số lần gọi mock repository. Snapshot giúp phát hiện việc tạo grant/session mới dù trạng thái recovery cuối vẫn là COMPLETED.
+Counting methods must read durable operation effects, not mock repository call counts. Snapshots catch new grants/sessions created even if final recovery status remains COMPLETED.
 
-Để kiểm tra nhiều process, thêm ca riêng phát các bản sao đồng thời qua những consumer instance được xác nhận bằng trace. Không suy từ hai test trên rằng race condition phân tán đã được kiểm tra.
+To test multiple processes, add a separate case dispatching concurrent duplicates across consumer instances confirmed by traces. Do not infer from these two tests alone that distributed race conditions have been tested.
 
-## 15. Ma trận kiểm thử tổng hợp
+## 15. Comprehensive test matrix
 
-| ID | Tình huống | Điều kiện đạt |
+| ID | Scenario | Pass criteria |
 | --- | --- | --- |
-| DUP-01 | Cùng event giao hai lần tuần tự | Không lặp tác động nhạy cảm |
-| DUP-02 | Cùng event đồng thời qua nhiều consumer | Một transition nghiệp vụ trong fixture |
-| DUP-03 | Hai event ID, cùng operation | Không tạo hai tác động của cùng operation |
-| DUP-04 | Cùng ID, payload nghiệp vụ khác | Phát hiện conflict, không ghi đè outcome cũ |
-| DUP-05 | Cùng local ID ở hai tenant/source scope | Không loại nhầm hoặc xử lý nhầm tenant |
-| DUP-06 | Event giả tới trước bản thật | Không đầu độc quyền xử lý event hợp lệ |
-| DUP-07 | Crash sau inbox insert, trước commit | Không có dấu hoàn tất độc lập làm mất việc |
-| DUP-08 | Crash sau business write, trước commit | Rollback đúng phạm vi transaction |
-| DUP-09 | Commit xong, ACK bị mất | Giao lại không áp dụng lại tác động |
-| DUP-10 | COMMIT response không rõ | Reconcile theo trạng thái bền vững |
-| DUP-11 | Thông báo đã được provider nhận rồi timeout | Đo intent/submit/delivery theo hợp đồng riêng |
-| DUP-12 | Duplicate thu hồi session đến sau session mới | Giữ phạm vi cutoff/epoch theo policy |
-| DUP-13 | Event trễ sau CANCELLED/EXPIRED | Không hồi sinh request hoặc authorization |
-| DUP-14 | Replay sau khi inbox đã dọn | Ràng buộc nghiệp vụ vẫn ngăn tác động sai |
-| DUP-15 | Duplicate kết hợp đảo thứ tự | State machine không lùi hoặc vượt điều kiện |
-| DUP-16 | Hai consumer hợp lệ cùng xử lý event | Mỗi action được thực hiện đúng, không loại nhầm |
-| DUP-17 | Schema cũ/mới của cùng thao tác | Giữ identity và điều kiện xử lý theo hợp đồng |
-| DUP-18 | Hai operation hợp lệ khác nhau cùng account | Không bị gộp bởi khóa quá rộng |
-| DUP-19 | Replay từ dead-letter/restore | Không bỏ qua hiệu lực hiện tại hoặc cấp lại quyền |
-| DUP-20 | Dedupe store lỗi hoặc không truy cập được | Không tự chạy tác động nhạy cảm vô điều kiện |
+| DUP-01 | Same event delivered twice sequentially | No repeated sensitive effects |
+| DUP-02 | Same event concurrently across consumers | One business transition in fixture |
+| DUP-03 | Two event IDs, same operation | No two effects for the same operation |
+| DUP-04 | Same ID, different business payload | Conflict detected, old outcome not overwritten |
+| DUP-05 | Same local ID across two tenant/source scopes | Neither mistakenly dropped nor cross-tenant processed |
+| DUP-06 | Spoofed event arrives before real one | Does not poison processing of valid event |
+| DUP-07 | Crash after inbox insert, before commit | No standalone completion marker losing work |
+| DUP-08 | Crash after business write, before commit | Transaction scope rolled back properly |
+| DUP-09 | Commit finishes, ACK lost | Redelivery does not re-apply effects |
+| DUP-10 | COMMIT response unknown | Reconciled against durable state |
+| DUP-11 | Notification accepted by provider then timeout | Intents/submits/deliveries measured per contract |
+| DUP-12 | Duplicate session revocation arrives after new session | Preserves cutoff/epoch scope per policy |
+| DUP-13 | Late event after CANCELLED/EXPIRED | Does not resurrect request or authorization |
+| DUP-14 | Replay after inbox purged | Business constraints still prevent wrong effects |
+| DUP-15 | Duplicates combined with reordering | State machine neither regresses nor skips guards |
+| DUP-16 | Two valid consumers handle same event | Each action runs properly, neither dropped wrongly |
+| DUP-17 | Old/new schema for same operation | Identity and processing rules preserved per contract |
+| DUP-18 | Two distinct valid operations for same account | Not merged by an overly broad key |
+| DUP-19 | Replay from dead-letter/restore | Does not bypass current validity or re-grant authority |
+| DUP-20 | Dedupe store fails or unreachable | Does not unconditionally run sensitive effects |
 
-Ở DUP-20, một cơ chế thay thế dựa trên unique operation key hoặc conditional transition có thể vẫn bảo vệ được nghiệp vụ nếu đã được thiết kế. Test phải đánh giá cơ chế thật, không tự coi mọi cache dedupe lỗi đều là lý do được tiếp tục.
+In DUP-20, an alternative mechanism relying on unique operation keys or conditional transitions may still protect business invariants if designed to do so. Tests must evaluate the actual mechanism, not assume any dedupe-cache error is permission to proceed.
 
-## 16. Báo cáo, quan sát và bài tập
+## 16. Reporting, observation, and exercises
 
-### 16.1. Báo cáo đủ điều kiện tái hiện
+### 16.1. Reproducible reporting requirements
 
-Một report nên có event identity, operation identity, consumer action, tenant test, schema/policy version, điểm chèn lỗi, topology, số lần giao và số tác động đã commit.
+A report should include event identity, operation identity, consumer action, test tenant, schema/policy version, fault injection point, topology, delivery count, and committed effect count.
 
 ```text
 CASE: DUP-09
@@ -586,30 +586,30 @@ EXTERNAL_EFFECTS: report notification/session-service checks separately
 RESULT: fill PASS/FAIL from actual observations, not from this example
 ```
 
-Không ghi raw token, OTP, mật khẩu hoặc session cookie vào report. Event payload cũng có thể chứa reference nhạy cảm; lưu dữ liệu tối thiểu cần tái hiện và giới hạn truy cập tương ứng.
+Do not put raw tokens, OTPs, passwords, or session cookies in reports. Event payloads may also hold sensitive references; store the minimum data needed for reproduction and restrict access accordingly.
 
-Metric duplicate hữu ích để phát hiện tăng bất thường nhưng không phải oracle duy nhất. Metric có thể bị trễ, mất hoặc gộp nhiều test. Đọc dữ liệu thuộc namespace và operation cụ thể để kết luận tác động.
+Duplicate metrics are useful for spotting spikes, yet are not the sole oracle. Metrics can lag, drop, or aggregate across tests. Read data belonging to the exact namespace and operation to confirm effects.
 
-Sau khi thử, dừng consumer/fault test, gỡ barrier và dọn đúng namespace. Không reset offset, xóa inbox toàn hệ thống hoặc purge queue dùng chung để làm số đếm trở về không.
+After testing, stop test consumers/faults, remove barriers, and clean up only the test namespace. Never reset offsets, wipe the global inbox, or purge shared queues just to zero out counters.
 
-### 16.2. Diễn giải lỗi theo tác động
+### 16.2. Failure interpretation by impact
 
-Một phát hiện cụ thể có thể là: “Hai bản giao cùng event chạy qua hai instance trước inbox insert; database ghi hai grant khác ID cho cùng operation, dù chỉ có một inbox row cuối cùng.”
+A concrete finding might state: "Two deliveries of the same event raced through two instances before inbox insert; the database wrote two grants with different IDs for the same operation, even though only one inbox row remained at the end."
 
-Một phát hiện khác: “Sau khi inbox record hết thời gian giữ, replay event cũ tạo thêm session trên recovery đã COMPLETED; kiểm tra trạng thái nghiệp vụ không được áp dụng ở nhánh replay.”
+Another finding: "After the inbox record expired beyond retention, replaying an old event created an extra session on an already COMPLETED recovery; business-state validation was missing on the replay branch."
 
-Cũng cần ghi nhận mất công việc: “Consumer commit dấu DONE trước khi thay credential, chết ở giữa; bản giao lại được ACK như duplicate nhưng credential chưa từng thay.” Đây là lỗi khác với tác động bị lặp, dù đều liên quan cách đặt ranh giới xử lý.
+Lost work must also be reported: "The consumer committed a DONE marker before mutating credentials and crashed in between; redelivery was ACKed as a duplicate yet the credential was never updated." That is a different failure from duplicated effects, though both stem from boundary placement.
 
-### 16.3. Bài tập thiết kế
+### 16.3. Design exercises
 
-**Bài tập A — Hai danh tính khác nhau.** Tạo hai event ID cho cùng operation hoàn tất recovery. Nêu vì sao unique inbox theo event ID chưa đủ và chọn oracle chứng minh chỉ có một tác động nhạy cảm.
+**Exercise A — Two different identities.** Create two event IDs for the same recovery-completion operation. Explain why a unique inbox keyed by event ID is insufficient and choose an oracle proving only one sensitive effect occurred.
 
-**Bài tập B — Dấu đã xử lý quá sớm.** Thiết kế fault sau khi commit dấu dedupe nhưng trước business write trong một implementation cố ý sai. Mô tả cách test phát hiện công việc bị mất, thay vì chỉ thấy không có tác động lặp.
+**Exercise B — Premature processed marker.** Design a fault after committing the dedupe marker but before the business write in an intentionally flawed implementation. Describe how the test detects lost work instead of merely observing zero duplicate effects.
 
-**Bài tập C — Session mới sau recovery.** Xác định policy cutoff/epoch, xử lý thu hồi session cũ rồi tạo session mới. Giao lại event cũ và chứng minh phạm vi thu hồi không tự mở rộng.
+**Exercise C — New session after recovery.** Define a cutoff/epoch policy, process old session revocation, and then create a new session. Redeliver the old event and prove revocation scope did not widen automatically.
 
-**Bài tập D — Replay sau retention.** Cho inbox hết thời gian giữ trong namespace test, sau đó replay event đã hoàn tất. Liệt kê những ràng buộc ngoài inbox cần quan sát để chứng minh request không được mở lại.
+**Exercise D — Replay after retention.** Let inbox retention expire in a test namespace, then replay a completed event. List the non-inbox constraints to observe to prove the request is not reopened.
 
-**Bài tập E — Event giả chiếm ID.** Gửi bản không có quyền nguồn trước bản hợp lệ dùng cùng ID. Đề xuất quan sát để chứng minh bản giả không chặn công việc thật và không làm lộ thông tin outcome của event thật.
+**Exercise E — Spoofed event hijacking ID.** Send an unauthorized message before the valid one using the same ID. Propose observations proving the spoofed message neither blocks real work nor leaks the real event's outcome.
 
-Một duplicate event failure test đạt mục tiêu khi vừa ngăn tác động nhạy cảm bị áp dụng thêm, vừa bảo đảm công việc hợp lệ chưa hoàn thành vẫn có thể tiếp tục sau lỗi, trong đúng phạm vi quyền và vòng đời của recovery.
+A duplicate event failure test achieves its goal when it both prevents extra applications of sensitive effects and guarantees incomplete valid work can still proceed after faults, within proper authority scopes and the recovery lifecycle.

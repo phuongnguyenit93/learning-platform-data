@@ -1,12 +1,12 @@
-# Header forwarding và kiểm soát X-Forwarded-For: Xác định đúng client sau reverse proxy
+# Header Forwarding and X-Forwarded-For Controls: Identifying Clients Behind Reverse Proxies
 
-## 1. Tại sao header forwarding là vấn đề bảo mật?
+## 1. Why Is Header Forwarding a Security Issue?
 
-Trong hạ tầng hiện đại, request hiếm khi đi trực tiếp từ trình duyệt đến ứng dụng. Nó thường qua **CDN, WAF, reverse proxy, load balancer, ingress controller, API gateway hoặc service mesh**. Mỗi thành phần có thể kết thúc TLS, chọn backend, thực thi chính sách và chuyển tiếp thông tin của request bằng **HTTP headers**.
+In modern infrastructure, requests rarely travel straight from a browser to an application. They pass through **CDNs, WAFs, reverse proxies, load balancers, ingress controllers, API gateways, or service meshes**. Each hop may terminate TLS, select backends, enforce policies, and pass request metadata onward via **HTTP headers**.
 
-Khi TCP connection tới ứng dụng xuất phát từ reverse proxy, địa chỉ IP mà ứng dụng quan sát ở **socket peer** là IP của proxy, không còn là địa chỉ IP client kết nối vào ranh giới đầu tiên. Vì vậy, các triển khai thường dùng `X-Forwarded-For` (XFF) để truyền thông tin về những địa chỉ đã đi qua. Nhưng **HTTP request headers có thể được client tự tạo**. Nếu ứng dụng tin mọi giá trị XFF mà không xác minh đường đi, attacker có thể giả mạo “IP client” trên log, vượt qua chính sách giới hạn tốc độ hoặc cố gây nhầm lẫn trong kiểm soát truy cập.
+When the TCP connection hitting the application comes from a reverse proxy, the IP address observed at the application's **socket peer** is the proxy's IP—not the client IP that reached the outer boundary. Deployments therefore use `X-Forwarded-For` (XFF) to pass along traversed addresses. However, **HTTP request headers can be fabricated by clients**. If an application trusts any XFF value without verifying the network path, an attacker can spoof a "client IP" in logs, evade rate limits, or attempt to confuse access controls.
 
-Ví dụ, client trực tiếp gửi:
+For instance, a direct client might send:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -14,27 +14,27 @@ Host: shop.example.test
 X-Forwarded-For: 10.9.9.9
 ~~~
 
-`10.9.9.9` chỉ là **văn bản trong header**, không chứng minh request đến từ máy sở hữu IP đó. Ứng dụng chỉ có thể coi thông tin forward là đáng tin **nếu đường truyền thực tế và các proxy trung gian được kiểm soát đúng cách**.
+`10.9.9.9` is just **text in a header**; it proves nothing about the machine owning that IP. An application can treat forwarded metadata as trustworthy **only when the transport path and intermediate proxies are properly controlled**.
 
-Chủ đề thuộc chương **Proxy reverse proxy và cân bằng tải**, module **SECURITY_NETWORK_SECURITY**. Kiểm soát header forwarding liên quan trực tiếp tới firewall và segmentation, VPN, IDS/IPS, NAC, DNS, TLS termination, load balancing và giám sát truy cập: đường mạng xác định ai có thể nối tới proxy; proxy phải xử lý header đúng; ứng dụng cần dùng **danh tính client đã chuẩn hóa** một cách nhất quán.
+This topic belongs to the **Proxies, Reverse Proxies, and Load Balancing** chapter of **SECURITY_NETWORK_SECURITY**. Header forwarding controls connect directly to firewalls and segmentation, VPNs, IDS/IPS, NAC, DNS, TLS termination, load balancing, and access monitoring: the network layer restricts who can connect to proxies; proxies sanitize and rebuild headers; and applications consume a **normalized client identity** consistently.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích sự khác biệt giữa **socket peer IP**, **client IP đã xác minh**, **X-Forwarded-For** và chuỗi proxy hops.
-2. Đọc được các header `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `Forwarded` và hiểu những giới hạn của chúng.
-3. Mô tả **trust boundary**: edge tin cậy tạo header, proxy trung gian nối chuỗi, backend chỉ tin các hop được ủy quyền.
-4. Nhận diện các lỗi như **spoof XFF, direct-to-origin bypass, host/proto header poisoning, trust proxy quá rộng và log sai**.
-5. Hiểu những tùy chọn Nginx `proxy_set_header`, `$proxy_add_x_forwarded_for`, `real_ip_header`, `set_real_ip_from`, `real_ip_recursive`.
-6. Áp dụng nguyên tắc tương đương vào ứng dụng/framework, CDN, Kubernetes ingress và load balancer mà không đồng nhất các nhà cung cấp.
-7. Xây ma trận kiểm thử header hợp lệ/giả mạo, đo tác động lên rate limiting, WAF, audit và các chức năng ứng dụng.
+1. Explain the differences between **socket peer IP**, **verified client IP**, **X-Forwarded-For**, and proxy hop chains.
+2. Interpret `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `Forwarded` headers along with their limits.
+3. Describe the **trust boundary**: trusted edge creates headers, intermediate proxies append, and backends trust only authorized hops.
+4. Identify flaws such as **XFF spoofing, direct-to-origin bypass, host/proto header poisoning, overly broad trust-proxy configs, and misleading logs**.
+5. Understand Nginx directives including `proxy_set_header`, `$proxy_add_x_forwarded_for`, `real_ip_header`, `set_real_ip_from`, and `real_ip_recursive`.
+6. Apply equivalent principles to apps/frameworks, CDNs, Kubernetes ingress, and load balancers without conflating vendor behaviors.
+7. Build test matrices covering valid vs. spoofed headers and measure impact on rate limiting, WAF, auditing, and application behavior.
 
-> **Giới hạn thực hành:** các tên miền `example.test` và IP `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` chỉ để minh họa. Những bài test gửi header tùy chỉnh chỉ được thực hiện trên **lab hoặc dịch vụ được cấp quyền**. Không dùng các ví dụ để thử vượt rate limit, bypass IP allowlist hoặc làm sai log của dịch vụ bên thứ ba.
+> **Practice boundaries:** domains like `example.test` and IPs `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` are illustrative only. Custom-header tests must run solely against **authorized labs or owned services**. Never use these examples to bypass rate limits, circumvent IP allowlists, or corrupt logs on third-party services.
 
-## 2. Từ TCP peer đến địa chỉ client được tin cậy
+## 2. From TCP Peer to Trusted Client Address
 
-### 2.1. Mô hình có nhiều hop
+### 2.1. Multi-Hop Model
 
 ~~~mermaid
 flowchart LR
@@ -42,80 +42,80 @@ flowchart LR
     E --> L["Load balancer<br/>10.20.0.10"]
     L --> P["Reverse proxy<br/>10.20.0.20"]
     P --> A["Application<br/>10.30.0.30"]
-    F["Firewall / origin ACL"] -. "Chỉ cho trusted hops truy cập" .-> P
-    P -. "Header đã chuẩn hóa" .-> A
+    F["Firewall / origin ACL"] -. "Allow trusted hops only" .-> P
+    P -. "Normalized headers" .-> A
 ~~~
 
-Trong sơ đồ:
+In this diagram:
 
-- **Client thực:** `198.51.100.24`, chỉ là địa chỉ mà edge quan sát trong kịch bản giả định, chưa nhất thiết là người dùng cuối duy nhất vì còn NAT, CGNAT hoặc corporate proxy.
-- **Edge:** nhận kết nối từ bên ngoài và là điểm bắt đầu **chuỗi tin cậy**. Edge phải xác định địa chỉ nguồn kết nối thật và xử lý header đến từ vùng không tin cậy.
-- **Load balancer:** nhận request từ edge; có thể thêm thông tin peer mà nó trực tiếp nhìn thấy.
-- **Reverse proxy:** tiếp tục chuyển request và các thông tin đã kiểm soát về ứng dụng.
-- **Application:** thấy socket peer là reverse proxy; không nên sử dụng một header tùy ý làm danh tính mạng nếu chưa có chính sách xác minh hop.
+- **Actual client:** `198.51.100.24`, an illustrative edge-observed peer address—not necessarily a single end user due to NAT, CGNAT, or corporate proxies.
+- **Edge:** receives external connections and starts the **chain of trust**. The edge must determine the true incoming peer and sanitize untrusted incoming headers.
+- **Load balancer:** receives requests from the edge and may append the peer it directly observes.
+- **Reverse proxy:** forwards requests and validated metadata onward to the application.
+- **Application:** sees the reverse proxy as its socket peer; never use arbitrary headers as network identity without hop verification.
 
-### 2.2. Những giá trị dễ bị nhầm lẫn
+### 2.2. Commonly Confused Values
 
-| Giá trị | Nguồn thông tin | Có thể tin ngay? | Dùng để làm gì? |
+| Value | Source of information | Trustworthy immediately? | Intended use |
 |---|---|---|---|
-| **TCP peer IP / remote address** | Địa chỉ của kết nối đến ở tầng vận chuyển | Là địa chỉ peer của kết nối đang quan sát, **không chắc là người dùng cuối** | Kiểm tra nguồn kết nối, trust boundary |
-| **`X-Forwarded-For`** | Header do client/proxy có thể gửi | **Không**, khi chưa kiểm soát nguồn và chuỗi hop | Chuyển thông tin IP qua proxy |
-| **`X-Real-IP`** | Header triển khai riêng, thường chứa một IP | **Không** nếu nhận từ vùng không tin cậy | Thông tin client do proxy trusted cung cấp |
-| **`Forwarded`** | Header chuẩn hóa theo RFC 7239 | **Không** nếu không có chính sách tin cậy tương ứng | Truyền `for`, `by`, `proto`, `host` theo cú pháp chuẩn |
-| **IP đã được hệ thống xác minh** | Kết quả của thuật toán trust proxy và kết nối thật | Có thể dùng cho mục tiêu được thiết kế, trong giới hạn NAT/proxy | Log, abuse detection, một số rate limit |
-| **User/service identity** | Login session, token, mTLS hoặc cơ chế định danh khác | Theo cơ chế authentication/authorization riêng | Phân quyền nghiệp vụ |
+| **TCP peer IP / remote address** | Source address of incoming transport connection | Accurate for the **direct connection peer**, **not necessarily the end user** | Verifying connection source, trust boundaries |
+| **`X-Forwarded-For`** | Header sent by clients or proxies | **No**, unless sender and hop chain are verified | Propagating IP chains across proxies |
+| **`X-Real-IP`** | Implementation-specific header, typically one IP | **No** if received from untrusted zones | Single client IP asserted by a trusted proxy |
+| **`Forwarded`** | RFC 7239 standardized header | **No** without matching trust policy | Standard syntax for `for`, `by`, `proto`, `host` |
+| **System-verified IP** | Output of trusted-proxy algorithm and verified connections | Usable for designed purposes within NAT/proxy limits | Logging, abuse detection, certain rate limits |
+| **User/service identity** | Login session, token, mTLS, or identity protocol | Governed by dedicated authentication/authorization | Business access control |
 
-**Điểm then chốt:** IP là một **tín hiệu mạng**, không phải danh tính người dùng có độ đảm bảo như authentication. Nhiều người dùng có thể chia sẻ một public IP qua NAT; người dùng di động có thể đổi IP; VPN/proxy có thể che địa chỉ thiết bị gốc một cách hợp pháp.
+**Key point:** an IP address is a **network signal**, not high-assurance user identity like authentication. Many users share a public IP via NAT; mobile devices switch IPs; VPNs and proxies legitimately mask device addresses.
 
-### 2.3. Điều gì xảy ra khi không có header?
+### 2.3. What Happens Without Headers?
 
-Nếu ứng dụng chỉ thấy socket peer `10.20.0.20` và không có cơ chế cung cấp original client address, nó chỉ biết **proxy đã kết nối đến mình**. Trong một số triển khai, L4 load balancer có thể dùng **PROXY protocol** để truyền peer information bằng một cơ chế **khác HTTP header**; hoặc có cách bảo toàn source IP ở tầng mạng.
+If an app sees only socket peer `10.20.0.20` with no original-client mechanism, it knows only **which proxy connected**. In some deployments, L4 LBs pass peer metadata via **PROXY protocol** (a non-HTTP mechanism), or network layers preserve source IP directly.
 
-Không nên **tự đoán** client IP từ các trường HTTP rời rạc. Nếu trust chain chưa được thiết kế, lựa chọn an toàn là ghi nhận peer thật, đánh dấu client IP **unknown/unverified**, đồng thời sửa kiến trúc để có nguồn dữ liệu đáng tin.
+Never **guess** client IP from arbitrary HTTP fields. Without a verified trust chain, record the actual socket peer, mark client IP as **unknown/unverified**, and fix the architecture to establish a trusted metadata path.
 
-## 3. X-Forwarded-For là gì?
+## 3. What Is X-Forwarded-For?
 
-### 3.1. Cú pháp phổ biến
+### 3.1. Common Syntax
 
-`X-Forwarded-For` là một **de facto HTTP header**, không phải một định nghĩa cú pháp được chuẩn hóa trong cùng cách như `Forwarded` của RFC 7239. Dạng thông dụng là danh sách địa chỉ IP phân tách bằng dấu phẩy:
+`X-Forwarded-For` is a **de facto HTTP header**, lacking the formal grammar specification of RFC 7239 `Forwarded`. Its typical form is a comma-separated list of IP addresses:
 
 ~~~http
 X-Forwarded-For: 198.51.100.24, 203.0.113.10, 10.20.0.10
 ~~~
 
-Trong một pipeline **được triển khai và xác minh theo quy tắc append**, mỗi proxy thường nối thêm IP của **peer mà nó trực tiếp quan sát** vào cuối danh sách. Vì vậy:
+In a pipeline **verified to follow append rules**, each proxy appends the **direct peer IP it observed** to the end of the list. Thus:
 
-- Bên trái thường là IP client ban đầu mà proxy đầu tiên chấp nhận/ghi nhận.
-- Bên phải là các IP proxy trung gian được thêm sau.
-- Tuy nhiên, **client có thể tự viết phần đầu header**, và proxy có thể **overwrite, append, chuẩn hóa hoặc không gửi** tùy cấu hình.
+- Leftmost entries generally reflect earlier hops or the client recorded by the first proxy.
+- Rightmost entries reflect intermediate proxies added later.
+- However, **clients can inject a fake prefix**, and proxies may **overwrite, append, normalize, or omit** the header depending on configuration.
 
-**Không áp dụng quy tắc “phần tử đầu tiên luôn là IP thật”**. Câu đúng phải là: IP được chấp nhận phụ thuộc **nguồn kết nối trực tiếp, danh sách trusted proxies và cách từng hop xử lý header**.
+**Never rely on "the first element is always the real IP."** Instead: the accepted IP depends on the **direct connection source, the trusted proxy list, and how each hop processes the header**.
 
-### 3.2. Một chuỗi được hình thành đúng
+### 3.2. A Properly Constructed Chain
 
 ~~~text
-Kịch bản: client không dùng proxy riêng và tất cả hop tin cậy hoạt động đúng.
+Scenario: client uses no external proxy and all trusted hops behave properly.
 
 1. Client 198.51.100.24 -> Edge 203.0.113.10
-   Edge ghi đè/chuẩn hóa XFF thành:
+   Edge overwrites/normalizes XFF to:
      X-Forwarded-For: 198.51.100.24
 
 2. Edge -> Load balancer 10.20.0.10
-   LB quan sát peer 203.0.113.10 và nối thêm:
+   LB observes peer 203.0.113.10 and appends:
      X-Forwarded-For: 198.51.100.24, 203.0.113.10
 
 3. LB -> Reverse proxy 10.20.0.20
-   Reverse proxy quan sát peer 10.20.0.10, nối thêm:
+   Reverse proxy observes peer 10.20.0.10 and appends:
      X-Forwarded-For: 198.51.100.24, 203.0.113.10, 10.20.0.10
 
 4. Reverse proxy -> Application
-   Socket peer tại application: 10.20.0.20
-   XFF nhận được: 198.51.100.24, 203.0.113.10, 10.20.0.10
+   Socket peer at application: 10.20.0.20
+   Received XFF: 198.51.100.24, 203.0.113.10, 10.20.0.10
 ~~~
 
-Đây là **ví dụ lý tưởng**, giả định edge loại bỏ header không tin cậy và danh sách trusted hops đã được khai báo chính xác. Trong thực tế còn có IPv6, NAT, proxy của khách hàng, service mesh hoặc gateway khác, nên không tự suy từ số dấu phẩy mà ra danh tính chắc chắn.
+This is an **idealized example** assuming the edge strips untrusted headers and trusted hops are listed accurately. Real environments include IPv6, NAT, customer proxies, service meshes, and gateways—never deduce identity by counting commas.
 
-### 3.3. Client có thể chèn một địa chỉ giả ở bên trái
+### 3.3. A Client Can Prepend a Spoofed Address on the Left
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -123,171 +123,171 @@ Host: shop.example.test
 X-Forwarded-For: 10.9.9.9
 ~~~
 
-Nếu edge **chỉ nối** `198.51.100.24` mà không xử lý giá trị đầu vào, một downstream proxy có thể thấy:
+If the edge **only appends** `198.51.100.24` without stripping incoming values, downstream components see:
 
 ~~~text
 10.9.9.9, 198.51.100.24, 203.0.113.10, 10.20.0.10
 ~~~
 
-Ứng dụng đọc **bên trái nhất** sẽ nhầm `10.9.9.9` thành client IP, dù đó là chuỗi được người gửi tự khai báo. Thuật toán dựa trên **trusted chain** có thể xác định `198.51.100.24` là điểm ngoài chuỗi trusted ở bên phải; tốt hơn nữa là để **edge loại bỏ XFF do client gửi** khi không có nhu cầu bảo tồn một upstream đáng tin.
+An application reading **leftmost** mistakes `10.9.9.9` for the client IP, even though the caller typed it. A **trusted-chain** algorithm scanning right-to-left identifies `198.51.100.24` as the first untrusted entry; better still, have the **edge strip client-sent XFF** unless preserving an authenticated upstream chain is required.
 
-### 3.4. Duplicated headers và giá trị không hợp lệ
+### 3.4. Duplicate Headers and Invalid Values
 
-HTTP có thể mang nhiều trường cùng tên hoặc giá trị phân tách bằng dấu phẩy; cách proxy/framework gộp chúng phụ thuộc HTTP version và triển khai. Các đầu vào như:
+HTTP messages can carry multiple headers with the same name or comma-separated values; merging/handling depends on HTTP version and parser. Inputs such as:
 
 ~~~http
 X-Forwarded-For: 198.51.100.24
 X-Forwarded-For: 10.9.9.9
 ~~~
 
-hoặc giá trị chứa khoảng trắng, dấu ngoặc IPv6, token bất thường, chuỗi trống, nhiều phần tử, địa chỉ không hợp lệ cần được xử lý **theo parser đã được thử nghiệm và chính sách rõ ràng**. Không tự viết hàm tách bằng dấu phẩy rồi chọn phần tử đầu tiên mà bỏ giới hạn độ dài/số hops. Nếu input không hợp lệ, có thể từ chối request hoặc gắn trạng thái **untrusted** tùy security policy; tuyệt đối không “fallback” về giá trị tùy ý do client tự khai báo.
+or entries with whitespace, IPv6 brackets, weird tokens, empty items, excessive hops, or invalid IPs must be handled by a **tested parser and explicit policy**. Never write ad-hoc `.split(',')` code grabbing index zero without length/hop bounds. Reject malformed values or mark them **untrusted** per security policy—never fall back to arbitrary client-supplied text.
 
-## 4. Trust boundary: chỉ tin header từ những proxy mình kiểm soát
+## 4. Trust Boundary: Trust Only Proxies You Control
 
-### 4.1. Nguyên tắc “trust the hop, not the string”
+### 4.1. Principle: "Trust the Hop, Not the String"
 
-Xác thực một XFF chain không phải kiểm tra “chuỗi trông giống IP hợp lệ”. Câu hỏi đầu tiên phải là: **socket peer nào đang gửi thông tin này?** Nếu peer không thuộc danh sách/trust boundary được chấp nhận, ứng dụng/proxy không nên dùng giá trị XFF do peer gửi làm client identity.
+Validating an XFF chain is not checking whether "a string looks like a valid IP." The first question is always: **which socket peer sent this request?** If the peer is not inside your trusted boundary/allowlist, neither the proxy nor app should treat XFF from that peer as client identity.
 
-Sau đó, nếu socket peer là proxy tin cậy, mới kiểm tra **quy tắc mà hop đó đảm bảo**: nó có xóa XFF từ nguồn không đáng tin? Có append địa chỉ peer chính xác? Có giới hạn nguồn kết nối và bảo vệ TLS/mTLS? Có dùng `Forwarded` thay cho XFF? Có một cơ chế identity độc lập không?
+Only when the socket peer is a trusted proxy should you evaluate **the contract that hop upholds**: did it strip untrusted XFF? Does it append exact peer IPs? Are sources network-restricted and TLS/mTLS-authenticated? Does it use `Forwarded` instead of XFF? Is an independent identity mechanism present?
 
 ~~~mermaid
 flowchart TD
-    A["Request tới backend"] --> B["Lấy socket peer thật"]
-    B --> C{"Peer thuộc trusted proxy set?"}
-    C -- "Không" --> D["Bỏ qua forwarded IP từ request"]
-    C -- "Có" --> E["Kiểm tra header theo hợp đồng proxy"]
-    E --> F{"Định dạng và chuỗi hop hợp lệ?"}
-    F -- "Không" --> G["Reject hoặc đánh dấu untrusted theo policy"]
-    F -- "Có" --> H["Duyệt chuỗi từ phải sang trái qua trusted hops"]
-    H --> I["Chọn địa chỉ ngoài trusted chain gần nhất nếu có"]
-    I --> J["Log peer + client IP có provenance"]
+    A["Request reaches backend"] --> B["Read actual socket peer"]
+    B --> C{"Is peer in trusted proxy set?"}
+    C -- "No" --> D["Ignore request forwarded IPs"]
+    C -- "Yes" --> E["Validate header per proxy contract"]
+    E --> F{"Valid format and hop chain?"}
+    F -- "No" --> G["Reject or mark untrusted per policy"]
+    F -- "Yes" --> H["Walk chain right-to-left past trusted hops"]
+    H --> I["Select nearest address outside trusted chain if found"]
+    I --> J["Log peer + client IP with provenance"]
     D --> J
 ~~~
 
-### 4.2. Duyệt từ phải qua trái: mô hình có điều kiện
+### 4.2. Right-to-Left Traversal: Conditional Model
 
-Một cách xác định địa chỉ **gần nhất nằm ngoài chuỗi trusted proxies** là:
+To find the address **immediately outside the trusted proxy chain**:
 
-1. Bắt đầu từ **IP của socket peer thực** tới backend.
-2. Nếu peer không tin cậy: **không dùng XFF để quyết định client IP**.
-3. Nếu peer tin cậy: xem các hop trong XFF **từ phải sang trái**.
-4. Bỏ qua các hop mà mạng của mình xác minh là **trusted proxies**.
-5. Gặp IP **không được tin cậy đầu tiên** thì coi đây là **điểm ngoài trust boundary gần nhất**, với điều kiện proxy đầu vào đã duy trì đúng quy tắc.
-6. Nếu toàn bộ chuỗi là trusted hoặc parser không xác định được, cần chính sách **fallback rõ**, không đoán rằng địa chỉ bất kỳ trong header là người dùng cuối.
+1. Start from the **actual socket peer IP** hitting the backend.
+2. If the peer is untrusted: **ignore XFF when determining client IP**.
+3. If the peer is trusted: inspect XFF hops **from right to left**.
+4. Skip hops verified as **trusted proxies** in your infrastructure.
+5. Stop at the **first untrusted IP** and treat it as the **nearest external boundary address**, assuming the ingress edge maintained the contract.
+6. If every entry is trusted or unparseable, apply an explicit **fallback policy** rather than guessing an arbitrary header IP is the end user.
 
-Trong ví dụ mục 3.3, nếu tin `10.20.0.20`, `10.20.0.10` và `203.0.113.10` **vì chúng thật sự là hạ tầng do mình quản lý**, kết quả có thể là `198.51.100.24` thay vì chuỗi giả `10.9.9.9`.
+In Section 3.3, if `10.20.0.20`, `10.20.0.10`, and `203.0.113.10` **are genuinely managed infrastructure**, right-to-left traversal yields `198.51.100.24` instead of the spoofed `10.9.9.9`.
 
-> Thuật toán này **không tự chứng minh danh tính cá nhân**. Nếu có một HTTP proxy do người dùng điều khiển ở phía ngoài edge, IP gần nhất ngoài trust boundary có thể là IP proxy đó. Địa chỉ trước proxy do người dùng cung cấp vẫn không được tin nếu không có một hợp đồng tin cậy khác.
+> This algorithm **does not prove individual user identity**. If an external user routes through their own HTTP proxy ahead of your edge, the nearest IP outside your trust boundary is that external proxy's IP. Addresses preceding an external proxy remain untrusted without a separate trust agreement.
 
-### 4.3. CIDR tin cậy không được là “toàn Internet”
+### 4.3. Trusted CIDRs Must Never Mean "The Whole Internet"
 
-Một lỗi nguy hiểm là cấu hình trusted proxies bằng `0.0.0.0/0`, `::/0` hoặc tin mọi request chỉ vì server “đặt phía sau load balancer”. Khi đó, **client có thể tự tạo XFF và được ứng dụng chấp nhận** nếu đường vào không bị khóa.
+A dangerous misconfiguration sets trusted proxies to `0.0.0.0/0`, `::/0`, or trusts all requests simply because the server "sits behind a load balancer." Any reachable client can then **forge XFF and have the app accept it**.
 
-Trusted ranges phải phản ánh **địa chỉ egress của những proxy thực sự được kiểm soát**, và cần cập nhật khi topology thay đổi. Không chỉ dựa vào việc IP thuộc RFC1918: một client VPN, pod hoặc máy nội bộ **không mặc nhiên là proxy đáng tin**.
+Trusted ranges must match the **exact egress addresses of controlled proxies**, updated whenever topology changes. Never equate RFC1918 space with "trusted proxy": a VPN client, pod, or internal workstation **is not automatically a trusted proxy**.
 
-### 4.4. Network enforcement và application validation phải đi cùng nhau
+### 4.4. Network Enforcement and Application Validation Must Work Together
 
-Hai lớp bảo vệ bổ sung cho nhau:
+Two complementary layers:
 
-- **Mạng:** chỉ edge/CDN/LB/proxy được phép kết nối trực tiếp tới backend bằng firewall, security group, ACL, mTLS hoặc mechanism thích hợp; hạn chế truy cập trực tiếp vào origin.
-- **Ứng dụng:** vẫn chỉ tin header khi **socket peer hợp lệ**, parser đúng, số hop phù hợp và được xử lý theo hợp đồng.
+- **Network:** restrict direct backend access via firewalls, security groups, ACLs, mTLS, or platform controls so only approved edges/CDNs/LBs/proxies can connect; block direct origin exposure.
+- **Application:** still verify the **socket peer**, parse strictly, bound hop counts, and honor the header contract.
 
-Chỉ whitelist XFF ở ứng dụng nhưng bỏ mở origin công khai dễ tạo **direct-to-origin bypass**. Chỉ chặn origin bằng firewall nhưng để app tin chuỗi giả từ edge lại tạo rủi ro **spoofed client identity**.
+Validating XFF in code while leaving the origin publicly exposed creates **direct-to-origin bypass**. Blocking origin ports via firewall while trusting client-injected strings from the edge creates **spoofed client identity**.
 
-## 5. Quyết định quan trọng tại edge: overwrite, append hay preserve?
+## 5. Key Edge Decision: Overwrite, Append, or Preserve?
 
-### 5.1. Edge nhận trực tiếp từ Internet không tin XFF đầu vào
+### 5.1. Internet-Facing Edges Must Not Trust Incoming XFF
 
-Với edge đầu tiên nhận kết nối từ Internet, nếu không có upstream proxy tin cậy đã được thỏa thuận, chính sách đơn giản và an toàn thường là:
+For the first edge receiving direct Internet connections without an agreed upstream trusted proxy, the cleanest, safest policy is:
 
-1. Xóa/ghi đè mọi header biểu thị client IP đến từ phía **untrusted client**.
-2. Tạo XFF từ **địa chỉ nguồn kết nối edge thực quan sát**.
-3. Ghi các giá trị nguồn không tin cậy vào một vùng log chẩn đoán **được kiểm soát**, nếu thật sự cần và đã xử lý privacy/log injection.
-4. Chỉ forward qua những kênh và hostname được phép đến backend.
+1. Strip/overwrite all client-IP headers arriving from **untrusted clients**.
+2. Set XFF strictly from the **peer address directly observed by the edge**.
+3. Record untrusted incoming values only in a **controlled diagnostic field** if genuinely required, with privacy and log-injection protections.
+4. Forward only over authorized channels and hostnames to backends.
 
 ~~~text
-Client gửi:
+Client sends:
   Source socket IP  = 198.51.100.24
   X-Forwarded-For   = 10.9.9.9  (untrusted)
 
-Edge tạo lại:
+Edge rebuilds:
   X-Forwarded-For   = 198.51.100.24
 ~~~
 
-Nếu doanh nghiệp dùng một CDN phía trước edge và **cần giữ IP client ban đầu**, edge phải có cơ chế **xác minh socket peer thực sự đến từ CDN được duyệt**, đọc trường client IP do CDN cam kết cung cấp, kiểm tra format rồi **tái phát hành** dữ liệu đã xác minh. Không đơn giản tin `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP` hoặc bất kỳ tên header vendor nào khi nó đến từ một request Internet bất kỳ.
+If a CDN sits in front of your edge and you **need the original client IP**, the edge must **verify the socket peer actually belongs to the approved CDN**, read the CDN's designated client-IP header, validate its format, and **re-emit** verified metadata. Never blindly trust `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, or any vendor header arriving from an arbitrary Internet socket.
 
-### 5.2. Proxy trung gian có thể append
+### 5.2. Intermediate Proxies May Append
 
-Sau khi đi qua edge đã chuẩn hóa, một proxy downstream có thể nối thêm **socket peer IP** của chính kết nối đến, miễn nó thực sự ở phía sau đường trusted và biết rõ các proxy trước đó xử lý header thế nào.
+Once traffic crosses a sanitizing edge, downstream proxies may append their observed **socket peer IP**, provided they strictly sit behind the trusted boundary and align with upstream header rules.
 
-Không nên **append mù** một chuỗi client-supplied rồi truyền tới app nếu app có code `xff.split(',')[0]`. Cấu hình ở nhiều lớp phải hợp thành một **hợp đồng thống nhất**, không để mỗi hop đặt ra định nghĩa client IP riêng.
+Never **blindly append** to a client-supplied string if downstream apps run `xff.split(',')[0]`. Every layer must uphold one **consistent contract** rather than inventing conflicting definitions of client IP.
 
-### 5.3. Overwrite có thể làm mất thông tin nếu đặt sai vị trí
+### 5.3. Overwriting in the Wrong Place Erases Information
 
-Nếu một LB ở giữa pipeline **ghi đè XFF bằng IP của CDN**, ứng dụng sẽ không còn biết IP client ban đầu (trừ khi dùng trường đã xác minh khác). Đây thường là lỗi observability/định danh rate limit, không nhất thiết là lỗi mật mã. Cần tài liệu hóa **hop nào tạo gốc, hop nào append, hop nào có quyền chuẩn hóa lại**.
+If an internal LB mid-pipeline **overwrites XFF with the CDN's IP**, the application loses the original client IP (unless carried in another verified field). That is typically an observability and rate-limiting bug rather than a cryptographic flaw. Document **which hop originates, which appends, and which normalizes**.
 
-## 6. Các forwarded headers liên quan ngoài XFF
+## 6. Related Forwarded Headers Beyond XFF
 
 ### 6.1. `X-Forwarded-Proto`
 
-`X-Forwarded-Proto` thường biểu thị protocol/scheme phía client dùng với proxy ở ranh giới, ví dụ `https`:
+`X-Forwarded-Proto` typically conveys the protocol/scheme used by the client at the outer boundary, such as `https`:
 
 ~~~http
 X-Forwarded-Proto: https
 ~~~
 
-Khi reverse proxy giải mã TLS và nói chuyện với backend bằng HTTP, ứng dụng có thể thấy socket nội bộ không mã hóa nhưng cần biết **external request scheme** để tạo HTTPS redirects/absolute URLs và xử lý secure cookies theo đúng kiến trúc.
+When a reverse proxy terminates TLS and speaks HTTP to the backend, the app sees an unencrypted local socket yet needs the **external request scheme** to emit HTTPS redirects/URLs and `Secure` cookies properly.
 
-**Rủi ro:** tin một `X-Forwarded-Proto: https` do client tự gửi có thể làm app hiểu sai mức an toàn của kết nối hoặc xây redirect/cookie không đúng. Proxy tin cậy phải **thiết lập từ trạng thái kết nối thực tại ranh giới**, không chấp nhận giá trị tùy ý.
+**Risk:** trusting a client-supplied `X-Forwarded-Proto: https` can mislead apps about connection security or break redirects and cookies. Trusted proxies must **derive it from the actual edge connection state**, rejecting arbitrary caller input.
 
-### 6.2. `X-Forwarded-Host` và `X-Forwarded-Port`
+### 6.2. `X-Forwarded-Host` and `X-Forwarded-Port`
 
 ~~~http
 X-Forwarded-Host: shop.example.test
 X-Forwarded-Port: 443
 ~~~
 
-Các trường này có thể giúp backend dựng URL public khi nằm sau ingress. Nhưng chúng có thể ảnh hưởng tới **absolute links, email reset password, OAuth redirect URIs, callback URLs và cache keys**. Nếu ứng dụng tin host do client tự khai, có thể xảy ra **host header poisoning, open redirect hoặc cache confusion** tùy chức năng.
+These help backends construct public URLs behind an ingress, yet affect **absolute links, password-reset emails, OAuth redirect URIs, callback URLs, and cache keys**. Trusting client-supplied host values enables **host header poisoning, open redirects, or cache confusion**.
 
-Chỉ chấp nhận **hostname có trong allowlist**, chuẩn hóa tại trusted proxy và kiểm tra đồng nhất với route được thiết kế. Không xây URL chứa token nhạy cảm dựa trên một forwarded host chưa xác thực.
+Accept only **allowlisted hostnames**, normalized at the trusted proxy and checked against designed routes. Never build URLs containing sensitive tokens from an unverified forwarded host.
 
 ### 6.3. `X-Real-IP`
 
-`X-Real-IP` thường mang một địa chỉ đơn lẻ do proxy thiết lập:
+`X-Real-IP` normally carries a single proxy-assigned IP address:
 
 ~~~http
 X-Real-IP: 198.51.100.24
 ~~~
 
-Nó không chứa được toàn bộ provenance của chuỗi hop như XFF dạng danh sách. **Tên header không làm dữ liệu đáng tin**; nên xem đây là một trường do trusted proxy **chủ động tạo** sau khi tính toán client IP. Nếu cả `X-Real-IP` và XFF cùng có, cần định nghĩa nguồn chuẩn và chính sách khi chúng khác nhau.
+It omits multi-hop provenance unlike a list in XFF. **The header name creates no inherent trust**; treat it strictly as a value **actively generated by a trusted proxy** after resolving client IP. If both `X-Real-IP` and XFF are present, define a single canonical source and mismatch policy.
 
-### 6.4. `Forwarded` chuẩn hóa theo RFC 7239
+### 6.4. Standardized `Forwarded` (RFC 7239)
 
-RFC 7239 định nghĩa header chuẩn `Forwarded` với các tham số như `for`, `by`, `proto`, `host`:
+RFC 7239 standardizes the `Forwarded` header with parameters like `for`, `by`, `proto`, and `host`:
 
 ~~~http
 Forwarded: for=198.51.100.24;proto=https;host=shop.example.test
 ~~~
 
-Ví dụ nhiều phần tử:
+Multi-element example:
 
 ~~~http
 Forwarded: for=198.51.100.24;proto=https, for=203.0.113.10;by=10.20.0.10
 ~~~
 
-**Lưu ý kỹ thuật:** cú pháp RFC 7239 có quy tắc riêng về dấu ngoặc kép, địa chỉ IPv6, cổng, token, `unknown` và obfuscated identifiers. Một số thiết bị không hỗ trợ hoặc diễn giải khác, vì vậy cần **parser đúng chuẩn**, kiểm tra độ dài và trust chain; không trộn `Forwarded` với XFF bằng cách nối chuỗi tùy tiện.
+**Technical note:** RFC 7239 specifies strict quoting rules, IPv6 brackets, ports, tokens, `unknown`, and obfuscated identifiers. Not all proxies implement or parse it identically; use a **standards-compliant parser**, bound lengths, and verify the trust chain—never concatenate `Forwarded` and XFF strings carelessly.
 
-`Forwarded` chuẩn hóa **hình thức trao đổi thông tin**, không tự làm mọi proxy thành đáng tin hoặc chống spoofing. Nếu client được phép gửi `Forwarded` trực tiếp, nó cũng có thể giả mạo giá trị. Cần chọn **nguồn dữ liệu canonical** tại ranh giới và xử lý mâu thuẫn theo policy.
+`Forwarded` standardizes **syntax**, not proxy trustworthiness or spoofing resistance. Clients sending `Forwarded` directly can still forge values. Pick one **canonical source** at the boundary and define conflict handling.
 
-## 7. Nginx: ghi đè XFF tại Internet-facing edge
+## 7. Nginx: Overwriting XFF at an Internet-Facing Edge
 
-### 7.1. Mẫu cấu hình minh họa
+### 7.1. Illustrative Config Pattern
 
-Khi Nginx đóng vai trò **edge trực tiếp nhận TCP connections từ client không tin cậy**, và không có CDN/trusted proxy phía trước, có thể thiết kế để **ghi đè** XFF bằng `$remote_addr` thay vì dùng `$proxy_add_x_forwarded_for` tại hop đầu tiên.
+When Nginx acts as the **edge directly accepting TCP connections from untrusted clients** with no upstream CDN/trusted proxy, configure it to **overwrite** XFF with `$remote_addr` instead of using `$proxy_add_x_forwarded_for` on the first hop.
 
 ~~~nginx
-# LAB ONLY — minh họa một edge trực tiếp nhận client.
-# Đặt trong ngữ cảnh http{} đã có TLS certificate/secret hợp lệ.
+# LAB ONLY — illustrates an edge receiving direct client connections.
+# Place inside an http{} block with valid TLS certs/secrets.
 server {
     listen 443 ssl;
     server_name shop.example.test;
@@ -296,19 +296,19 @@ server {
     ssl_certificate_key /etc/tls-lab/shop-key.pem;
 
     location / {
-        # Nếu public hostname cố định, không chuyển Host không kiểm soát.
+        # For a fixed public hostname, never forward arbitrary Host values.
         proxy_set_header Host shop.example.test;
 
-        # ĐẶC BIỆT: không dùng header XFF mà client Internet tự gửi.
+        # CRITICAL: discard any XFF sent by the Internet client.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP       $remote_addr;
 
-        # Scheme của kết nối mà chính edge quan sát.
+        # Scheme observed on this edge connection.
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host  shop.example.test;
         proxy_set_header X-Forwarded-Port  443;
 
-        # Không chuyển tiếp Forwarded do client không tin cậy gửi.
+        # Strip untrusted Forwarded headers from clients.
         proxy_set_header Forwarded "";
 
         proxy_pass http://10.20.0.10:8080;
@@ -316,37 +316,37 @@ server {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `$remote_addr` là địa chỉ peer mà Nginx nhìn thấy, **trừ khi trước đó module realip hoặc cấu hình khác đã thay thế địa chỉ hiệu lực**. Ví dụ này giả định edge không bật realip với nguồn không tin cậy.
-- `$proxy_add_x_forwarded_for` thường lấy **XFF hiện có** rồi nối thêm `$remote_addr`; dùng ngay ở Internet-facing edge mà không chuẩn hóa input có thể làm header giả tiếp tục tồn tại.
-- `$scheme` là scheme mà Nginx nhận trên hop **này**. Nếu Nginx nằm sau một TLS terminator khác và chỉ nhận HTTP, `$scheme` là `http`, không đại diện cho scheme public. Muốn giữ scheme public phải xây **hợp đồng trusted headers** riêng.
-- `proxy_set_header Forwarded ""` là cách minh họa loại bỏ header được forward khi không có giá trị; các header/proxy vendor khác cũng cần inventory và kiểm soát.
-- Ví dụ chuyển tiếp tới upstream HTTP để tập trung vào header. Nếu trust boundary yêu cầu **mã hóa nội bộ**, phải bổ sung TLS tới backend và **xác minh certificate** chứ không coi cấu hình này đã đủ an toàn.
+- `$remote_addr` is the peer Nginx sees, **unless previously rewritten by the `realip` module or similar config**. This example assumes `realip` is not enabled for untrusted sources.
+- `$proxy_add_x_forwarded_for` takes any **existing XFF** and appends `$remote_addr`; using it directly at an Internet edge without prior stripping preserves forged prefixes.
+- `$scheme` reflects the scheme Nginx received on **this** hop. If Nginx sits behind another TLS terminator speaking HTTP to Nginx, `$scheme` becomes `http`, not the public scheme; preserve public scheme only via a **trusted header contract**.
+- `proxy_set_header Forwarded ""` clears incoming `Forwarded` values; inventory and sanitize vendor-specific proxy headers as well.
+- The snippet proxies over HTTP purely to spotlight header directives. Where trust boundaries demand **internal encryption**, enable upstream TLS with **certificate verification**.
 
-**Không copy thẳng cấu hình vào production.** Cần có TLS hardening, Host allowlist hoặc default-server rejection, hạn chế origin network, timeout/body limits, WAF, logging, rate limiting và test theo phiên bản Nginx đang triển khai.
+**Never copy directly into production.** Add TLS hardening, Host allowlists / default-server rejection, origin network locks, timeouts/body limits, WAF, logging, rate limiting, and version-specific testing.
 
-### 7.2. Khi Nginx không phải edge đầu tiên
+### 7.2. When Nginx Is Not the First Edge
 
-Giả sử Nginx đứng sau CDN/LB: `$remote_addr` khi đó có thể là IP **CDN/LB**, không phải client. Nếu cứ overwrite bằng `$remote_addr`, backend chỉ thấy địa chỉ proxy và mất thông tin client có giá trị. Một thiết kế khác là **tin một trường client IP được CDN/LB đã xác minh, sau khi peer được chứng minh thuộc đúng provider/trust range**, rồi tái phát hành XFF sạch.
+If Nginx sits behind a CDN/LB, `$remote_addr` is the **CDN/LB's IP**, not the client's. Blindly overwriting with `$remote_addr` hides client IPs from backends. Instead, **read the CDN/LB's client-IP header only after verifying the socket peer belongs to the provider's trusted ranges**, then re-emit clean XFF.
 
-Các nhà cung cấp có thể định nghĩa những header khác nhau, thậm chí có hành vi riêng với IPv6, worker/edge requests hoặc proxy chaining. Trước khi cấu hình cần xác nhận:
+Providers use distinct headers and special behaviors for IPv6, edge workers, or chained proxies. Before configuring, verify:
 
-1. Nguồn IP của **socket peer** tới Nginx phải thuộc danh sách egress CDN/LB đáng tin, được chặn đường bypass.
-2. Header vendor nào chứa địa chỉ client và điều kiện nó được điền như thế nào.
-3. CDN có xóa XFF/Forwarded client-supplied ở edge không.
-4. Nếu header vendor bị thiếu hoặc sai định dạng, ứng dụng dùng chính sách nào để **không tin dữ liệu giả**.
-5. Cách cập nhật provider CIDR, rotation và test khi provider thay đổi egress ranges.
+1. The **socket peer IP** reaching Nginx belongs to trusted CDN/LB egress ranges with bypass paths blocked.
+2. Which vendor header holds the client IP and under what conditions it is populated.
+3. Whether the CDN strips client-sent XFF/Forwarded at its edge.
+4. Fallback policy when the vendor header is missing or malformed so forged data is never trusted.
+5. Processes for updating, rotating, and testing provider CIDR lists when egress ranges change.
 
-## 8. Nginx ở hop trung gian: append và realip
+## 8. Nginx at Intermediate Hops: Append and `realip`
 
-### 8.1. `$proxy_add_x_forwarded_for` dùng khi nào?
+### 8.1. When to Use `$proxy_add_x_forwarded_for`
 
-Một Nginx downstream có thể dùng:
+A downstream Nginx may use:
 
 ~~~nginx
-# LAB: Nginx downstream chỉ nhận từ load balancer 10.20.0.10.
-# Phải có firewall / network policy giới hạn direct-to-origin.
+# LAB: downstream Nginx accepting connections solely from LB 10.20.0.10.
+# Pair with firewall / network policy blocking direct-to-origin access.
 server {
     listen 8080;
     server_name internal-proxy.example.test;
@@ -355,7 +355,7 @@ server {
         allow 10.20.0.10;
         deny all;
 
-        # Chỉ append nếu upstream LB đã đảm bảo XFF đầu vào an toàn.
+        # Append ONLY when upstream LB guarantees sanitized incoming XFF.
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Host shop.example.test;
         proxy_pass http://10.30.0.30:8080;
@@ -363,74 +363,74 @@ server {
 }
 ~~~
 
-Trong pipeline ví dụ, XFF từ LB là `198.51.100.24, 203.0.113.10`; Nginx thấy peer `10.20.0.10`, rồi nối thêm `10.20.0.10`. Nhưng nếu LB đã cho phép header XFF giả đi vào, việc append **không biến chuỗi giả thành đúng**.
+In the example pipeline, the LB sends `198.51.100.24, 203.0.113.10`; Nginx sees peer `10.20.0.10` and appends `10.20.0.10`. Yet if the LB allowed a forged XFF in, appending **never turns a forged prefix into a valid one**.
 
-Đây là minh họa lớp HTTP. `allow/deny` giới hạn theo IP như Nginx quan sát, nhưng **không thay thế firewall và không phải authentication mạnh**; trong mạng có NAT, service mesh hoặc proxy khác, phải xem địa chỉ peer thực tế. Nếu cấu hình realip cùng instance, `$remote_addr` có thể bị thay đổi trước khi áp dụng rule và append: **không suy nguyên xi snippet này cho hệ thống có realip**.
+This illustrates HTTP-layer checks. Nginx `allow/deny` checks Nginx's observed IP and **neither replaces a firewall nor provides strong authentication**; check actual peer addresses across NAT, service meshes, and proxies. If `realip` runs on the same instance, `$remote_addr` may change before `allow/deny` and appending execute—**do not apply this snippet verbatim alongside `realip`**.
 
-### 8.2. `ngx_http_realip_module`: thay đổi remote address theo nguồn tin cậy
+### 8.2. `ngx_http_realip_module`: Replacing Remote Address from Trusted Sources
 
-Nginx có các directive thường gặp:
+Common Nginx directives:
 
-- `set_real_ip_from`: khai báo địa chỉ/CIDR của nguồn **được phép cung cấp** thông tin client IP.
-- `real_ip_header`: tên header chứa thông tin địa chỉ thay thế, ví dụ `X-Forwarded-For`.
-- `real_ip_recursive on`: khi có chuỗi XFF và nguồn trực tiếp đáng tin, chọn **địa chỉ cuối cùng không thuộc trusted ranges** trong danh sách (theo ngữ nghĩa của module).
-- `$realip_remote_addr`: giữ địa chỉ remote ban đầu trước khi realip thay đổi, hữu ích để so sánh socket peer với địa chỉ đã chuẩn hóa khi module được bật.
+- `set_real_ip_from`: declares IPs/CIDRs **authorized to supply** client-IP headers.
+- `real_ip_header`: header carrying the replacement IP (e.g., `X-Forwarded-For`).
+- `real_ip_recursive on`: when given an XFF list from a trusted peer, picks the **last address not matching trusted ranges** per module semantics.
+- `$realip_remote_addr`: preserves the original peer address prior to `realip` substitution, useful for comparing socket peer vs. normalized client IP.
 
-Ví dụ ở một proxy lab nhận từ LB `10.20.0.10`, với CDN `203.0.113.10` cũng là hop **do chính tổ chức quản lý và đã được xác minh**:
+Lab example receiving from LB `10.20.0.10` behind organization-controlled CDN `203.0.113.10`:
 
 ~~~nginx
-# LAB ONLY — phạm vi tin cậy dựa trên topology minh họa.
-# Tránh đặt 0.0.0.0/0 hoặc ::/0 ở đây.
+# LAB ONLY — trust scope reflects illustrative topology.
+# Never set 0.0.0.0/0 or ::/0 here.
 set_real_ip_from 10.20.0.10;
 set_real_ip_from 203.0.113.10;
 
 real_ip_header X-Forwarded-For;
 real_ip_recursive on;
 
-# Có thể ghi log đồng thời:
-# $remote_addr          = client IP được realip xác định theo cấu hình
-# $realip_remote_addr   = địa chỉ peer trước khi thay thế (nếu có)
-# $http_x_forwarded_for = header XFF nhận được, vẫn là dữ liệu cần kiểm soát
+# Optionally log together:
+# $remote_addr          = client IP derived by realip config
+# $realip_remote_addr   = peer address prior to replacement (if set)
+# $http_x_forwarded_for = raw received XFF header (still verify provenance)
 ~~~
 
-**Điều kiện bắt buộc:**
+**Mandatory preconditions:**
 
-- **Đúng peer**: request phải thực sự tới từ một trusted peer; nếu có đường public bypass thì cấu hình không mang lại ranh giới an toàn như mong muốn.
-- **Đúng chuỗi**: edge/CDN đã loại bỏ input không đáng tin; LB append như hợp đồng; trusted ranges không chứa khách hàng hoặc bất kỳ IP tùy ý.
-- **Đúng ngữ cảnh**: nếu có thêm hop bên trong nhưng không khai báo, kết quả có thể là IP của một proxy thay vì client.
-- **Đúng logging**: sau realip, `$remote_addr` có thể không còn là transport peer; giữ thêm trường peer ban đầu và trạng thái xử lý để điều tra.
+- **Verified peer:** requests must arrive strictly from trusted peers; any public bypass invalidates the trust boundary.
+- **Clean chain:** the edge/CDN stripped untrusted inputs; LBs appended per contract; trusted ranges exclude clients and arbitrary IPs.
+- **Complete hop awareness:** omitting an internal proxy hop yields that proxy's IP instead of the client's.
+- **Clear logging:** after `realip`, `$remote_addr` no longer equals the transport peer; log the raw peer and derivation state separately for forensics.
 
-Không bật `set_real_ip_from` cho toàn bộ mạng private chỉ vì “proxy chạy trong data center”: một workload khác trong CIDR đó có thể kết nối vào và làm giả header. Phạm vi CIDR nên nhỏ nhất có thể, kết hợp network enforcement.
+Never put an entire private network in `set_real_ip_from` just because "proxies run in the data center": another workload inside that CIDR could connect and spoof headers. Keep CIDRs minimal and back them with network ACLs.
 
-### 8.3. Cẩn thận khi dùng realip và append trên cùng một hop
+### 8.3. Watch Out When Using `realip` and Append on the Same Hop
 
-Nếu Nginx đã thay `$remote_addr` bằng client IP thông qua realip, `$proxy_add_x_forwarded_for` có thể append **giá trị đã thay thế**, không nhất thiết là IP socket peer của Nginx trước khi rewrite. Hệ quả là XFF downstream có thể có **địa chỉ lặp lại hoặc khác kỳ vọng chuỗi hop**.
+If Nginx replaces `$remote_addr` with the client IP via `realip`, `$proxy_add_x_forwarded_for` may append the **replaced client IP** rather than the pre-rewrite proxy peer IP, causing downstream XFF to contain **duplicate addresses or unexpected hop sequences**.
 
-Vì vậy cần chọn rõ một trong những kiến trúc:
+Choose one clean design:
 
-- Proxy A chỉ chuẩn hóa XFF, proxy B chỉ append IP peer thật rồi chuyển tiếp;
-- Một ingress đã resolve client IP, sau đó **phát hành một trường canonical mới** cho downstream, kèm bảo đảm downstream chỉ nhận từ ingress;
-- Sử dụng cơ chế provider/controller hỗ trợ để giữ **raw peer + normalized client IP** riêng, thay vì để mọi hop tự viết lại.
+- Proxy A normalizes XFF; Proxy B appends only the real peer IP without `realip` rewriting.
+- An edge ingress resolves client IP and **emits a dedicated canonical field** downstream while locking down direct downstream access.
+- Use platform features preserving **raw peer + normalized client IP** separately rather than rewriting chains repeatedly.
 
-**Không kết luận đúng chỉ vì log cuối có vẻ là public IP**. Hãy dùng test có XFF giả, nhiều proxy và bypass để xem địa chỉ nào được dùng thực sự.
+**Never conclude configs work merely because the final log shows a public IP.** Run tests with forged XFF, multi-proxy hops, and bypass paths to verify which IP is actually enforced.
 
-## 9. Trust proxy ở tầng ứng dụng
+## 9. Trusting Proxies at the Application Layer
 
-### 9.1. Lỗi phổ biến: đọc trực tiếp phần tử đầu tiên
+### 9.1. Common Anti-Pattern: Reading the First Element Directly
 
-Pseudocode sau **không an toàn** nếu request có thể đến từ client không tin cậy:
+The pseudocode below is **unsafe** if requests can arrive from untrusted clients:
 
 ~~~javascript
-// Ví dụ PHẢN DIỆN — không triển khai để ra quyết định bảo mật.
+// ANTI-PATTERN — never deploy for security decisions.
 const clientIp = request.headers["x-forwarded-for"]?.split(",")[0]
   ?? request.socket.remoteAddress;
 ~~~
 
-Nó không kiểm tra socket peer, không biết proxy nào append, không phân biệt header giả và không bảo đảm parser chấp nhận đúng IP.
+It never checks the socket peer, ignores which proxy appended entries, cannot spot forged prefixes, and skips IP syntax validation.
 
-Một app chỉ nên nhận **client IP đã chuẩn hóa từ middleware/framework được cấu hình trusted proxies** hoặc một tầng ingress mà nó xác thực theo mạng/mTLS.
+Apps should obtain **normalized client IPs solely from framework/middleware configured with explicit trusted proxies**, or an ingress authenticated by network/mTLS controls.
 
-### 9.2. Pseudocode có trust boundary
+### 9.2. Trust-Boundary Pseudocode
 
 ~~~text
 function resolveClientIp(socketPeer, rawXff, trustedProxySet):
@@ -449,14 +449,14 @@ function resolveClientIp(socketPeer, rawXff, trustedProxySet):
     return { ip: null, source: "unverified", error: "no-boundary-client" }
 ~~~
 
-**Đây là thuật toán học tập**, chưa phải parser HTTP/IP chuẩn sản xuất. Phải có thêm xác thực hợp đồng của từng upstream, xử lý header trùng, IPv6, port, định dạng, giới hạn số hop, canonicalization, proxy protocol và trường hợp thiếu header. Các ứng dụng nên **dùng middleware phổ biến và đã được kiểm thử**, không tự triển khai logic mới chỉ từ ví dụ.
+**This is an educational algorithm**, not a production-grade HTTP/IP parser. Real implementations must enforce upstream contracts, handle duplicate headers, IPv6, ports, strict formatting, hop limits, canonicalization, PROXY protocol, and missing headers. Prefer **battle-tested framework middleware** over custom string splitting.
 
 ### 9.3. Express / Node.js: `trust proxy`
 
-Express hỗ trợ cấu hình `trust proxy` để xác định cách xử lý proxy headers cho các thuộc tính như `req.ip`, `req.ips`, `req.protocol`, `req.hostname` tùy phiên bản:
+Express configures forwarded-header handling for `req.ip`, `req.ips`, `req.protocol`, and `req.hostname` via `trust proxy` (varies by version):
 
 ~~~javascript
-// Ví dụ định hướng trong lab, CIDR phải phản ánh đúng peer thực tế.
+// Illustrative lab config; CIDRs must match actual trusted peers.
 app.set("trust proxy", [
   "loopback",
   "10.20.0.10/32",
@@ -465,180 +465,180 @@ app.set("trust proxy", [
 ]);
 
 app.get("/health", (req, res) => {
-  // Không phản hồi các thông tin IP/headers nhạy cảm ra public API.
+  // Never expose sensitive IP/header details on public APIs.
   res.status(200).send("ok");
 });
 ~~~
 
-**Giới hạn và điều kiện:** giá trị `trust proxy` cần phù hợp topology thật và định nghĩa của phiên bản Express. Đặc biệt, **đừng bật `app.set('trust proxy', true)` một cách mù quáng** khi client có thể đi qua đường khác nhau hoặc kết nối trực tiếp; ứng dụng có thể tin dữ liệu forward do client chèn. Kiểm tra hành vi từ **từng ingress path** thay vì chỉ thử một đường cân bằng tải.
+**Limits and preconditions:** align `trust proxy` with real topology and your exact Express version's semantics. **Never blindly set `app.set('trust proxy', true)`** when callers can reach alternate paths or connect directly, as Express will trust client-injected headers. Test behavior across **every ingress path**, not just one LB path.
 
-Các thuộc tính `req.protocol`/`req.hostname` cũng có thể phụ thuộc `X-Forwarded-Proto`/`X-Forwarded-Host`; phải bảo đảm ingress đã **ghi đè và allowlist** các trường đó, không chỉ bảo vệ XFF.
+`req.protocol` and `req.hostname` also depend on `X-Forwarded-Proto` and `X-Forwarded-Host`; ensure the ingress **overwrites and allowlists** those fields too, not just XFF.
 
-### 9.4. Java/Spring Boot và reverse proxy
+### 9.4. Java / Spring Boot and Reverse Proxies
 
-Trong hệ sinh thái Java, servlet container hoặc framework có thể có cơ chế xử lý forwarded headers và cấu hình strategy tương ứng. Các lựa chọn cụ thể khác nhau theo **Spring Boot version, embedded Tomcat/Jetty/Undertow, Spring MVC/WebFlux, cloud platform**:
+In Java ecosystems, servlet containers and frameworks provide forwarded-header handling with options varying by **Spring Boot version, embedded Tomcat/Jetty/Undertow, Spring MVC/WebFlux, and cloud platform**:
 
-- Servlet/container có thể dùng cơ chế kiểu **RemoteIpValve** hoặc cấu hình tương đương.
-- Framework có thể dùng **ForwardedHeaderFilter** hoặc cơ chế forwarded-header handling.
-- Reverse proxy phải **xóa/ghi đè headers không đáng tin** trước khi framework diễn giải chúng.
-- Ứng dụng cần thống nhất nguồn canonical IP/scheme/host thay vì mỗi filter, interceptor và security component dùng một tiêu chí.
+- Servlet containers may use **`RemoteIpValve`** or equivalent container configs.
+- Frameworks may use **`ForwardedHeaderFilter`** or built-in forwarded-header strategies.
+- Reverse proxies must **strip/overwrite untrusted headers** before the framework evaluates them.
+- Standardize on one canonical IP/scheme/host source so filters, interceptors, and security components never disagree.
 
-**Quan trọng:** bật xử lý forwarded headers trong Spring **không tự tạo trusted proxy network boundary**. Một request trực tiếp có khả năng gửi header tùy ý vẫn nguy hiểm nếu không được chặn hoặc không được middleware kiểm tra. Cần xác minh behavior bằng test và tài liệu của đúng phiên bản đang sử dụng.
+**Critical:** enabling forwarded-header support in Spring **does not create a trusted proxy network boundary**. Direct requests carrying forged headers remain dangerous if unblocked or unverified by middleware. Verify behavior against your exact framework version's docs and integration tests.
 
-### 9.5. Khi ứng dụng ở sau nhiều ingress paths
+### 9.5. Applications Behind Multiple Ingress Paths
 
-Một ứng dụng có thể nhận request từ:
+An application might receive traffic via:
 
 1. Internet → CDN → LB → ingress.
 2. VPN → internal LB → ingress.
 3. Service mesh → sidecar → ingress.
 4. Admin/batch jobs → private API.
 
-Các đường có **số hop khác nhau**, nên cấu hình trust proxy dựa trên **số hop cố định** có thể sai nếu có đường ngắn hơn mà attacker điều khiển. Ưu tiên **trust danh sách địa chỉ/CIDR proxy cụ thể và chặn đường bypass**, sau đó kiểm tra từng đường với sơ đồ thực và log.
+These paths have **different hop counts**, so configuring trust by a **fixed hop count** breaks if a shorter attacker-reachable path exists. Prefer **explicit trusted proxy IP/CIDR allowlists paired with bypass blocking**, then test every path against live logs.
 
-## 10. Header forwarding với TLS, Host và URL generation
+## 10. Header Forwarding, TLS, Host, and URL Generation
 
-### 10.1. TLS termination làm thay đổi scheme app quan sát
+### 10.1. TLS Termination Changes the App-Observed Scheme
 
-Kịch bản:
+Scenario:
 
 ~~~text
 Browser --> HTTPS --> Edge/LB --> HTTP --> Application
 
 Browser URL: https://shop.example.test/checkout
-Edge thấy scheme: https
-Application thấy upstream hop: http
+Edge observes scheme: https
+Application observes upstream hop: http
 ~~~
 
-Nếu ứng dụng cần xây redirect tuyệt đối hoặc đặt cookie `Secure`, nó có thể cần thông tin **external scheme** từ ingress. Nhưng trường đó phải do **edge tin cậy tạo**; nếu lấy `X-Forwarded-Proto` từ bất kỳ request trực tiếp nào, một attacker có thể tác động cách app quyết định redirect/secure context.
+To construct absolute redirects or `Secure` cookies, the app needs the **external scheme** from ingress. That field must come from a **trusted edge**; accepting `X-Forwarded-Proto` from direct requests lets attackers manipulate redirects and secure-context logic.
 
-Giải pháp phụ thuộc framework: sử dụng **public base URL đã cấu hình**, trusted-proxy middleware, HSTS và kiểm tra rằng app luôn xử lý HTTPS theo yêu cầu; không dùng một header chưa xác thực để quyết định tính an toàn của request.
+Framework solutions: configure a **fixed public base URL**, trusted-proxy middleware, HSTS, and enforce HTTPS handling—never let unauthenticated headers decide whether a request is secure.
 
-### 10.2. `Host` và `X-Forwarded-Host` có thể gây lỗi bảo mật
+### 10.2. `Host` and `X-Forwarded-Host` Security Risks
 
-Các header có thể được app dùng để tạo:
+Apps commonly use these headers to generate:
 
-- URL trong email khôi phục mật khẩu;
-- Redirect của OAuth/OIDC hoặc SSO;
-- Link signed download;
-- Absolute asset URLs và canonical links;
-- Cache keys hoặc multi-tenant routing.
+- Password-reset email links;
+- OAuth/OIDC or SSO redirects;
+- Signed download links;
+- Absolute asset URLs and canonical links;
+- Cache keys or multi-tenant routing.
 
-Nếu ingress giữ nguyên `Host` hoặc `X-Forwarded-Host` do attacker kiểm soát và backend dựng URL từ đó, app có thể tạo link trỏ sang hostname do attacker chọn. **Đây là lỗi phân quyền dữ liệu đầu vào, không chỉ lỗi định dạng header**.
+If the ingress passes attacker-controlled `Host` or `X-Forwarded-Host` through untouched and the backend builds URLs from it, generated links can point to attacker domains. **This is an untrusted-input trust issue, not a minor header formatting bug.**
 
-**Nguyên tắc:** xác định public hostname từ cấu hình/tập **allowlist**; tại edge chỉ route những host được phục vụ, ghi đè forwarded host, và ở app xác thực hostname trước khi đưa vào bất kỳ workflow nhạy cảm nào. Nếu nhiều tenant, mapping **tenant ↔ hostname** phải dựa trên dữ liệu đáng tin.
+**Rule:** derive public hostnames from a **configured allowlist**; restrict routed hosts at the edge, overwrite forwarded hosts, and validate hostnames in apps before generating sensitive links. In multi-tenant setups, bind **tenant ↔ hostname** using trusted server-side state.
 
-### 10.3. Phân biệt `X-Forwarded-Proto` với chứng minh TLS
+### 10.3. Distinguishing `X-Forwarded-Proto` from TLS Proof
 
-`X-Forwarded-Proto: https` là **một khẳng định do proxy gửi**, không phải bằng chứng mật mã rằng ứng dụng đã trực tiếp thực hiện TLS. Với một hop nội bộ HTTP, ứng dụng chỉ có thể tin assertion đó nếu:
+`X-Forwarded-Proto: https` is an **assertion from a proxy**, not cryptographic proof that the app ran TLS directly. On an internal HTTP hop, the app can trust that assertion only if:
 
-1. Đường đến app chỉ cho trusted proxy;
-2. Proxy thực sự đo scheme của kết nối public;
-3. Header client-supplied được loại bỏ;
-4. Proxy và đường truyền tới backend được bảo vệ theo threat model;
-5. App đã xác minh hop là trusted trước khi tiêu thụ header.
+1. Only trusted proxies can reach the app;
+2. The proxy actually measures the public connection's scheme;
+3. Client-supplied headers were stripped;
+4. Proxy and backend links are secured per the threat model;
+5. The app verified the hop is trusted before reading the header.
 
-Nếu yêu cầu bảo vệ dữ liệu nội bộ, cần **re-encrypt hoặc mTLS cho upstream**, không coi có forwarded proto là dữ liệu đã được mã hóa trên mọi hop.
+Where internal encryption is required, deploy **upstream re-encryption or mTLS** rather than treating `X-Forwarded-Proto: https` as encryption on every hop.
 
-## 11. Dùng verified client IP trong WAF, rate limiting và access control
+## 11. Using Verified Client IPs in WAF, Rate Limiting, and Access Control
 
-### 11.1. Rate limiting cần đầu vào đúng
+### 11.1. Rate Limiting Needs Clean Inputs
 
-Nếu backend rate limit bằng **phần tử đầu tiên của XFF** do client tự gửi, đối phương có thể đưa thông tin IP giả vào trường header và làm sai việc nhóm request theo IP. Ngược lại, nếu backend chỉ dùng socket peer IP của proxy, mọi client đi qua cùng một LB có thể bị gom vào một bucket và bị chặn nhầm.
+If a backend rate limits by the **first element of client-supplied XFF**, attackers can rotate forged header IPs to evade limits. Conversely, keying by the proxy's socket peer IP collapses all users behind one LB into a single bucket and triggers false lockouts.
 
-Chọn khóa giới hạn theo mục đích:
+Choose limiting keys by purpose:
 
-| Mục đích | Nguồn chính sách phù hợp | Giới hạn |
+| Purpose | Suitable policy input | Limitation |
 |---|---|---|
-| DDoS/abuse tại edge | Socket peer IP và các tín hiệu WAF/bot ở edge | Peer có thể là NAT, VPN hoặc proxy doanh nghiệp |
-| Rate limit API không đăng nhập | Verified client IP từ trusted chain, path, loại request | Không có tính duy nhất theo cá nhân |
-| Rate limit người dùng xác thực | Account/user ID/API credential đã xác thực, kết hợp verified IP nếu cần | Tránh khóa cả NAT vì một tài khoản |
-| Phòng chống lạm dụng tài nguyên | Identity + endpoint + hành vi và rủi ro | Phải tránh false positive và ảnh hưởng availability |
-| Forensic và audit | Verified IP kèm socket peer, user identity, request ID | Không được dùng raw XFF để quy kết cá nhân |
+| Edge DDoS/abuse | Edge socket peer IP plus WAF/bot signals | Peer may be NAT, VPN, or corporate proxy |
+| Unauthenticated API rate limits | Verified client IP from trusted chain, path, request type | Not unique per individual |
+| Authenticated user rate limits | Verified account/user ID/API credential, paired with verified IP if needed | Avoid locking out an entire NAT over one user |
+| Resource abuse prevention | Identity + endpoint + behavioral and risk signals | Watch false positives and availability impact |
+| Forensics and auditing | Verified IP alongside socket peer, user identity, request ID | Never attribute individuals solely from raw XFF |
 
-**IP không phải danh tính người dùng.** Nhiều người có thể chia sẻ một địa chỉ qua NAT/CGNAT, trong khi một thiết bị di động hoặc IPv6 client có thể thay đổi địa chỉ. IP allowlist chỉ nên là lớp kiểm soát bổ sung; các API quan trọng vẫn cần authentication, authorization và phân đoạn.
+**An IP is not a person.** Many users share IPs behind NAT/CGNAT, while mobile/IPv6 clients change IPs frequently. Treat IP allowlists as supplementary layers only; critical APIs still require authentication, authorization, and segmentation.
 
-### 11.2. WAF phía CDN và WAF phía backend
+### 11.2. CDN WAF vs. Backend WAF
 
-WAF ở Internet edge thường thấy địa chỉ source socket public. WAF phía sau CDN có thể thấy egress IP của CDN và phải dùng **nguồn thông tin client được xác minh theo hợp đồng CDN**. Nếu hai WAF sử dụng những định nghĩa IP khác nhau, rate limit, geo-policy và log có thể trái ngược nhau.
+An Internet-facing edge WAF observes public socket peers. A backend WAF behind a CDN observes CDN egress IPs and must use the **CDN-verified client IP source**. If two WAFs derive different client IPs, rate limits, geo-policies, and logs conflict.
 
-Hãy chọn một **canonical client IP field** và ghi provenance: từ edge hoặc từ parser trusted chain nào, những hop nào tin cậy và điều kiện fallback khi thiếu header. Không để WAF tin `X-Real-IP`, app tin leftmost XFF, còn hệ thống log tin `Forwarded` vô điều kiện.
+Standardize on one **canonical client IP field** with explicit provenance: which edge or trusted-chain parser produced it, which hops are trusted, and fallback behavior when missing. Never let the WAF read `X-Real-IP`, the app read leftmost XFF, and logs read `Forwarded` unchecked.
 
-### 11.3. IP allowlist cho API quản trị
+### 11.3. IP Allowlists for Admin APIs
 
-Một lỗi nghiêm trọng là cho phép truy cập endpoint quản trị khi XFF chứa địa chỉ nội bộ, ví dụ `10.9.9.9`, nhưng không kiểm tra header có đến từ trusted proxy hay không. Nếu code tin chuỗi client-supplied, IP allowlist có thể bị bỏ qua.
+A critical flaw is granting access to admin endpoints whenever XFF lists an internal IP like `10.9.9.9` without verifying the header arrived from a trusted proxy. If code trusts client-sent values, IP allowlists fail completely.
 
-Thiết kế nên dùng **private endpoint/VPN, firewall, mTLS hoặc xác thực nguồn**, sau đó mới kết hợp verified IP như một tín hiệu phụ. Phân quyền user/service theo vai trò và hành động vẫn là bước riêng. Trong test, phải thử cả đường hợp lệ và **direct-to-origin path**, không chỉ gửi request từ một browser bình thường.
+Secure designs require **private endpoints/VPNs, firewalls, mTLS, or source authentication**, using verified IP solely as an auxiliary signal alongside user/service role authorization. Test both valid paths and **direct-to-origin paths**, not just normal browser flows.
 
-## 12. Direct-to-origin bypass và sai cấu hình trust
+## 12. Direct-to-Origin Bypass and Misconfigured Trust
 
-### 12.1. Đường đi vòng qua CDN/WAF
+### 12.1. Bypassing CDN/WAF
 
 ~~~mermaid
 flowchart LR
-    C["Client ngoài Internet"] --> E["CDN/WAF"]
+    C["External Internet client"] --> E["CDN/WAF"]
     E --> LB["Origin Load Balancer"]
     LB --> APP["Application"]
-    C -. "Đường bypass nếu origin mở public" .-> LB
+    C -. "Bypass path if origin is public" .-> LB
 ~~~
 
-Nếu backend còn được truy cập trực tiếp từ Internet, client có thể đi **bỏ qua CDN, WAF, edge sanitization và chính sách rate limit**. App vẫn có thể nhận XFF giả nếu trust proxy được bật quá rộng.
+If backends remain reachable directly from the Internet, callers can **skip the CDN, WAF, edge header sanitization, and rate limits**. Apps with overly broad `trust proxy` configs may even accept spoofed XFF on direct hits.
 
-Biện pháp: chỉ cho origin nhận từ edge đã xác thực, dùng security groups/ACL/firewall/mTLS hoặc origin authentication theo khả năng sản phẩm. App cũng phải xử lý **socket peer không trusted** bằng cách không tin forwarded headers. Khi provider IP ranges thay đổi, cập nhật theo quy trình thay vì mở origin toàn Internet.
+Mitigation: accept origin traffic only from authenticated edges using security groups/ACLs/firewalls/mTLS or origin authentication per platform capabilities, and ensure apps ignore forwarded headers from **untrusted socket peers**. Update provider IP ranges via controlled processes rather than opening origins to the Internet.
 
-### 12.2. Địa chỉ RFC1918 không đồng nghĩa proxy tin cậy
+### 12.2. RFC1918 Addresses Do Not Imply Trusted Proxies
 
-Các dải `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` có thể chứa **máy người dùng VPN, pod, máy phát triển hoặc workload không tin cậy**. Nếu khai báo toàn bộ các dải đó là trusted proxies, một máy nội bộ không đáng tin có thể được đối xử như ingress hợp lệ.
+`10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` frequently contain **VPN users, pods, developer machines, or untrusted workloads**. Marking all RFC1918 space as trusted proxies lets untrusted internal hosts impersonate valid ingress proxies.
 
-Phạm vi tin cậy nên chỉ gồm **IP/CIDR cụ thể của trusted proxy egress**. Thêm kiểm soát network ingress và mTLS khi phù hợp.
+Restrict trust to **exact egress IPs/CIDRs of dedicated proxies**, reinforced with network ingress controls and mTLS where appropriate.
 
-### 12.3. Nhiều đường ingress và hop count
+### 12.3. Multiple Ingress Paths and Hop Counts
 
 ~~~text
 Path A: Client -> CDN -> LB -> App
 Path B: Client -> Internal LB -> App
-Path C: Client -> App (đường bypass ngoài thiết kế)
+Path C: Client -> App (unintended bypass path)
 ~~~
 
-Nếu framework chỉ cấu hình “tin đúng N hop” mà các đường đi có số hop khác nhau, app có thể vô tình chọn một phần tử XFF mà client tự điều khiển. Chỉ dùng hop count khi đã **chứng minh mọi đường có cùng cấu trúc**, hoặc dùng trusted proxy IP/CIDR và chặn path rút gọn.
+If frameworks trust "exactly N hops" across paths of differing lengths, callers can control XFF elements on shorter paths. Use fixed hop counts only when **all paths strictly match in length**, or configure explicit trusted proxy IPs/CIDRs and block shorter bypass paths.
 
-### 12.4. Parser differences và input khó
+### 12.4. Parser Discrepancies and Edge-Case Inputs
 
-Các trường hợp cần thử gồm duplicated XFF headers, whitespace, phần tử trống, IPv6, giá trị cực dài, địa chỉ không hợp lệ, số hop bất thường, XFF mâu thuẫn với vendor header và `Forwarded` với `for="..."`, `unknown` hoặc obfuscated identifier. HTTP/1.1, HTTP/2 và HTTP/3 có thể được proxy chuyển đổi với hành vi parser khác nhau.
+Test duplicate XFF headers, whitespace, empty items, IPv6, oversized strings, invalid IPs, excessive hop counts, XFF conflicting with vendor headers, and `Forwarded` containing `for="..."`, `unknown`, or obfuscated tokens. Proxies translating between HTTP/1.1, HTTP/2, and HTTP/3 may also normalize headers differently.
 
-Dùng parser được kiểm thử, giới hạn độ dài và số hop, không tự cắt chuỗi rồi “làm sạch” thành một IP trông có vẻ hợp lệ. Khi input không nhất quán, cần quy tắc reject hoặc **unverified**, không làm theo dữ liệu attacker gửi.
+Use tested parsers, bound length and hop counts, and never truncate garbage strings into "plausible-looking IPs." On inconsistent inputs, reject or mark **unverified** rather than acting on caller-supplied data.
 
-## 13. PROXY protocol, CDN và Kubernetes ingress
+## 13. PROXY Protocol, CDNs, and Kubernetes Ingress
 
-### 13.1. PROXY protocol khác với XFF
+### 13.1. PROXY Protocol vs. XFF
 
-**PROXY protocol** cho phép một load balancer/proxy truyền metadata về kết nối đến backend theo định dạng riêng, thường ở đầu luồng TCP hoặc transport được hỗ trợ. Đây **không phải một HTTP header**. PROXY protocol có phiên bản và các trường bổ sung tùy khả năng của LB, proxy và server.
+**PROXY protocol** lets a load balancer/proxy pass connection metadata to backends in a dedicated preamble at the start of TCP/transport connections. It **is not an HTTP header**, and has distinct versions and extensions depending on LB, proxy, and server support.
 
 ~~~text
 Client -> L4 Load balancer -> Backend
                              ^
                              |
                   PROXY protocol metadata
-                  trước dữ liệu ứng dụng
+                  preceding application bytes
 ~~~
 
-**Không tự tin chỉ vì dùng PROXY protocol.** Một listener chấp nhận PROXY metadata từ nguồn không tin cậy cũng có thể nhận dữ liệu địa chỉ giả. Backend phải giới hạn những socket peers có quyền cung cấp metadata; đồng thời cả hai đầu phải bật chế độ tương thích. Nếu server không chờ PROXY protocol nhưng LB gửi preamble, handshake TLS hoặc HTTP có thể hỏng.
+**Never blindly trust PROXY protocol.** A listener accepting PROXY metadata from untrusted senders accepts spoofed addresses just like unvalidated XFF. Backends must restrict accepted socket peers to authorized LBs with matching protocol modes on both ends; if one side sends PROXY bytes without the other parsing them, TLS/HTTP breaks.
 
-Khi hệ thống dùng cả PROXY protocol và XFF, hãy xác định một **nguồn canonical** và xử lý mismatch theo policy. Không tùy ý chọn “IP nhìn giống IP thật hơn”.
+When both PROXY protocol and XFF are present, designate one **canonical source** and handle mismatches explicitly—never pick whichever IP "looks more real."
 
-### 13.2. Header riêng của CDN
+### 13.2. CDN-Specific Headers
 
-Một số CDN phát hành header client IP chuyên biệt. Giá trị chỉ được coi là có provenance nếu:
+Some CDNs emit dedicated client-IP headers. Treat their values as having verified provenance only when:
 
-1. Request được nhận từ socket peer là **đúng CDN egress** đã kiểm soát.
-2. Origin không có đường bypass hoặc có xác thực nguồn tương đương.
-3. CDN có cam kết rõ về cách **tạo, ghi đè và xử lý header đến từ client**.
-4. IP và định dạng nhận được được parser xác minh.
-5. Egress CIDR, IPv6 support, CDN Workers và các tuyến multi-CDN được kiểm thử thường xuyên.
+1. Socket peers belong to **verified, controlled CDN egress ranges**.
+2. Origins block direct bypass or enforce equivalent source authentication.
+3. The CDN explicitly guarantees how it **sets, overwrites, and sanitizes client-sent headers**.
+4. IPs and formats pass strict parser validation.
+5. Egress CIDRs, IPv6, CDN Workers, and multi-CDN paths are tested regularly.
 
-Không tin một header có tên quen thuộc chỉ vì nó trông giống do provider tạo. Client cũng có thể viết cùng tên khi nó không đi qua CDN.
+Never trust a familiar-looking header name merely because a vendor uses it; direct clients can send identical header names when bypassing the CDN.
 
-### 13.3. Kubernetes, ingress controllers và service mesh
+### 13.3. Kubernetes, Ingress Controllers, and Service Meshes
 
 ~~~mermaid
 flowchart LR
@@ -646,48 +646,48 @@ flowchart LR
     LB --> IG["Ingress controller"]
     IG --> S["Kubernetes Service"]
     S --> P["Application Pod"]
-    M["NetworkPolicy / Firewall"] -. "Chặn đường bypass" .-> P
+    M["NetworkPolicy / Firewall"] -. "Blocks bypass paths" .-> P
 ~~~
 
-Những câu hỏi cần trả lời theo từng hạ tầng:
+Questions to answer for every cluster:
 
-- LB có bảo toàn source IP hay ứng dụng sẽ chỉ thấy địa chỉ LB/node?
-- LB truyền original client address bằng XFF, header riêng hay PROXY protocol?
-- Ingress có tính năng trusted CIDRs/real-ip và **overwrite** ở ranh giới không?
-- NetworkPolicy, security group hoặc service mesh có ngăn kết nối trực tiếp từ workload khác tới backend không?
-- Sidecar có **thêm hop**, rewrite `Forwarded` hay tạo request nội bộ?
-- App framework có cùng định nghĩa `verified_client_ip` như ingress hay không?
+- Does the LB preserve source IP, or do apps see LB/node IPs?
+- Does the LB pass client IP via XFF, vendor headers, or PROXY protocol?
+- Does the Ingress support trusted CIDRs / `real-ip` and **overwrite** at the boundary?
+- Do NetworkPolicies, security groups, or service meshes block direct connections from other workloads to backends?
+- Do sidecars **add hops**, rewrite `Forwarded`, or originate internal requests?
+- Do app frameworks share the ingress's exact definition of `verified_client_ip`?
 
-Các cấu hình như `externalTrafficPolicy`, cloud LB annotations, forwarded-header settings và source-IP preservation phụ thuộc cloud, CNI, loại Service và phiên bản ingress. **Không áp dụng một file YAML tham số chung cho mọi nhà cung cấp** mà không xác minh mạng thực.
+Settings like `externalTrafficPolicy`, cloud LB annotations, forwarded-header flags, and source-IP preservation vary by cloud, CNI, Service type, and ingress version. **Never apply a generic YAML snippet across providers** without verifying real network behavior.
 
-### 13.4. IPv6, NAT và proxy của người dùng
+### 13.4. IPv6, NAT, and User Proxies
 
-Địa chỉ trong header có thể là IPv4, IPv6 hoặc xuất hiện dưới dạng biểu diễn khác nhau. RFC 7239 có cú pháp riêng cho IPv6, cổng và quoted strings. XFF không có một tiêu chuẩn cú pháp chặt tương đương.
+Header addresses may be IPv4, IPv6, or mixed formats. RFC 7239 mandates specific quoting/bracketing for IPv6 and ports, whereas XFF has no equally strict formal grammar.
 
-Khi chuẩn hóa để log/rate limit:
+When normalizing for logging and rate limits:
 
-- Dùng IP parser đủ khả năng IPv4/IPv6 và canonicalization.
-- Không tự loại mọi địa chỉ có dấu hai chấm, không cắt chuỗi bằng regex đơn giản.
-- Xem IPv4-mapped IPv6, NAT64, CGNAT và privacy addresses theo đặc tính nền tảng.
-- Đánh giá giới hạn theo IPv6 address/prefix có phù hợp threat model và ảnh hưởng người dùng không.
-- Chấp nhận rằng **IP phía ngoài trusted chain có thể là một VPN hoặc HTTP proxy hợp pháp**, không nhất thiết IP thiết bị cuối.
+- Use a dual-stack IPv4/IPv6 parser with canonicalization.
+- Never reject addresses containing colons or split naively with fragile regexes.
+- Account for IPv4-mapped IPv6, NAT64, CGNAT, and privacy addresses per platform.
+- Assess whether prefix-level IPv6 rate limiting aligns with your threat model and user impact.
+- Recognize that **the IP outside your trusted chain may still be a legitimate VPN or HTTP proxy**, not necessarily the user's device.
 
-## 14. Audit log: lưu cả transport peer và nguồn suy luận
+## 14. Audit Logging: Store Both Transport Peer and Derived Source
 
-### 14.1. Một trường `client_ip` là không đủ
+### 14.1. A Single `client_ip` Field Is Insufficient
 
-Trong điều tra bảo mật cần phân biệt **địa chỉ quan sát từ mạng** và **địa chỉ suy luận từ header**:
+Security investigations need to separate **network-observed peer addresses** from **header-derived addresses**:
 
-| Trường | Ý nghĩa | Nguồn |
+| Field | Meaning | Source |
 |---|---|---|
-| `socket_peer_ip` | IP kết nối đến thành phần log | Transport/socket trước thay thế realip nếu có |
-| `verified_client_ip` | IP được xác định theo hợp đồng trusted chain | Ingress/verified middleware |
-| `client_ip_source` | Mức nguồn tin cậy: `socket`, `trusted-chain`, `unverified` | Chính sách hệ thống |
-| `raw_xff` | Giá trị raw XFF nếu cần lưu để điều tra | **Dữ liệu người gửi có thể làm giả** |
-| `ingress_id` | Edge/LB/proxy path | Cấu hình mạng đã duyệt |
-| `request_id` | Mã tương quan logs nhiều hop | Nên chuẩn hóa tại edge hoặc dùng trace policy |
-| `authenticated_identity` | User/service identity được xác thực | IAM, token, mTLS, ứng dụng |
-| `policy_action` | Allow/deny/challenge/rate-limit | Nơi thực thi chính sách |
+| `socket_peer_ip` | Peer IP connecting to the logging component | Transport socket before `realip` substitution if applicable |
+| `verified_client_ip` | IP derived per trusted-chain contract | Ingress / verified middleware |
+| `client_ip_source` | Trust provenance: `socket`, `trusted-chain`, `unverified` | System policy |
+| `raw_xff` | Raw XFF if retained for investigation | **Sender-supplied, potentially forged** |
+| `ingress_id` | Edge/LB/proxy path identifier | Approved network config |
+| `request_id` | Multi-hop log correlation key | Normalized at edge or per trace policy |
+| `authenticated_identity` | Verified user/service principal | IAM, token, mTLS, application |
+| `policy_action` | Allow/deny/challenge/rate-limit | Policy enforcement point |
 
 ~~~json
 {
@@ -706,114 +706,114 @@ Trong điều tra bảo mật cần phân biệt **địa chỉ quan sát từ m
 }
 ~~~
 
-Đây là dữ liệu **giả định**, không phải log của người dùng thật. Trong môi trường production cần chuẩn hóa timestamp, request ID, kết quả thực thi và cách ẩn dữ liệu nhạy cảm.
+This is **synthetic sample data**, not real user logs. Production pipelines must standardize timestamps, request IDs, enforcement outcomes, and PII redaction.
 
-### 14.2. Log injection và quyền riêng tư
+### 14.2. Log Injection and Privacy
 
-Vì XFF là input, không nối raw value trực tiếp vào dòng log thiếu escaping. Hãy:
+Because XFF is caller input, never concatenate raw values unescaped into log lines:
 
-- Giới hạn độ dài header và số IP; escape control characters, newline và ký tự đặc biệt khi lưu.
-- Lưu log có cấu trúc, phân biệt **raw untrusted** và **verified normalized**.
-- Không ghi credential, cookie/session token, mật khẩu hoặc private key.
-- Không nhận `X-Request-ID` của client là ID có quyền cao nếu chưa kiểm soát; ingress có thể phát hành ID chuẩn và lưu ID client ở trường khác.
-- Áp dụng quyền truy cập, retention và chính sách xử lý dữ liệu cá nhân cho IP, thời gian, user identity.
+- Bound header length and IP count; escape control characters, newlines, and special bytes.
+- Emit structured logs separating **raw untrusted** from **verified normalized** fields.
+- Never log credentials, cookies/session tokens, passwords, or private keys.
+- Never trust client-sent `X-Request-ID` as authoritative; generate canonical IDs at ingress and store client IDs separately if retained.
+- Enforce RBAC, retention limits, and privacy policies on logged IPs, timestamps, and user identities.
 
-### 14.3. SOC cần gì khi điều tra header spoofing?
+### 14.3. What SOC Needs When Investigating Header Spoofing
 
-1. Xác định thời gian UTC, request ID, user identity nếu có và endpoint bị ảnh hưởng.
-2. Đối chiếu **socket peer** ở edge, LB, reverse proxy và app.
-3. So sánh raw XFF, normalized XFF và địa chỉ canonical sau từng hop.
-4. Kiểm tra direct-to-origin access, trusted CIDRs, network ACL và thay đổi cấu hình gần đây.
-5. Xem hệ thống nào đã dùng **raw header** cho WAF, rate limiting, auditing hoặc authorization.
-6. Phân loại tác động thực tế và khôi phục chính sách tin cậy trước khi quy kết client IP.
+1. Pinpoint UTC timestamp, request ID, user identity if present, and affected endpoint.
+2. Compare **socket peers** across edge, LB, reverse proxy, and app.
+3. Compare raw XFF, normalized XFF, and canonical IP at each hop.
+4. Check for direct-to-origin access, trusted CIDRs, network ACLs, and recent config changes.
+5. Identify which components relied on **raw headers** for WAF, rate limits, auditing, or authorization.
+6. Scope actual impact and restore trust boundaries before attributing an IP to an actor.
 
-Không dựa một mình vào leftmost XFF để khẳng định cá nhân hoặc máy nào đã thực hiện hành động.
+Never accuse a user or host solely from a leftmost XFF entry.
 
-## 15. Thiết kế end-to-end cho một chuỗi forwarding đáng tin
+## 15. End-to-End Design of a Trusted Forwarding Chain
 
-### 15.1. Quyết định rõ “nguồn sự thật” ở từng lớp
+### 15.1. Define Clear "Sources of Truth" at Each Layer
 
-Một kiến trúc nhất quán nên xác định:
+A consistent architecture establishes:
 
 ~~~text
 Edge:
-  - Peer là client/VPN/proxy bên ngoài; không tin raw incoming XFF.
-  - Chuẩn hóa client IP theo nguồn kết nối hợp lệ.
-  - Phát hành XFF và forwarded proto/host theo public ingress.
-  - Ghi edge request ID và provenance.
+  - Peers are external clients/VPNs/proxies; never trust raw incoming XFF.
+  - Derive client IP from verified connection peer.
+  - Emit clean XFF and forwarded proto/host per public ingress.
+  - Record edge request ID and provenance.
 
 Middle proxies:
-  - Chỉ nhận từ những hop đã được duyệt.
-  - Append hoặc preserve theo một hợp đồng duy nhất.
-  - Không tự suy danh tính nếu input không thỏa điều kiện.
+  - Accept connections only from approved upstream hops.
+  - Append or preserve under one unified contract.
+  - Never guess identity when inputs fail validation.
 
 Backend:
-  - Chỉ nhận trusted immediate peer qua mạng/mTLS.
-  - Dùng middleware verified-client-IP; không parse raw XFF trong controller.
-  - Dùng public base URL/host allowlist cho redirect và link nhạy cảm.
-  - Ghi cả peer IP, verified IP, request ID và authentication identity.
+  - Accept only trusted immediate peers via network/mTLS controls.
+  - Use verified-client-IP middleware; never parse raw XFF in controllers.
+  - Use configured public base URL/host allowlists for redirects and sensitive links.
+  - Log peer IP, verified IP, request ID, and authenticated identity.
 ~~~
 
-### 15.2. Bảy bước triển khai
+### 15.2. Seven Implementation Steps
 
-1. **Lập sơ đồ hop:** client, ISP/VPN, CDN, WAF, L4/L7 LB, ingress, proxy, app, service mesh; ghi rõ kết nối HTTP/TLS/PROXY protocol.
-2. **Đánh dấu trust boundary:** hop Internet-facing và các điểm có thể tạo, overwrite, append, bỏ header.
-3. **Khóa đường backend:** private networking, network policy, ACL/security group, origin authentication hoặc mTLS.
-4. **Chọn canonical client identity:** một thuật toán trusted chain, danh sách proxy CIDRs thực, xử lý header trùng/sai, IPv6.
-5. **Chuẩn hóa proto/host:** chỉ hostname có trong allowlist và external scheme xác định từ kết nối trusted; tránh tự tạo absolute link từ header tùy ý.
-6. **Cập nhật WAF/app/log:** cùng dùng verified IP và provenance, phối hợp với authentication/authorization thực.
-7. **Thử hồi quy và giám sát:** test header giả, direct-to-origin, thiếu header, IPv6, nhiều ingress paths, CDN failover và thay đổi provider ranges.
+1. **Map every hop:** client, ISP/VPN, CDN, WAF, L4/L7 LB, ingress, proxy, app, service mesh; note HTTP/TLS/PROXY protocol usage.
+2. **Mark trust boundaries:** Internet-facing hops and points that create, overwrite, append, or strip headers.
+3. **Lock down backend paths:** private networking, network policies, ACLs/SGs, origin auth, or mTLS.
+4. **Select canonical client identity:** one trusted-chain algorithm, exact proxy CIDRs, duplicate/invalid handling, IPv6 support.
+5. **Normalize proto/host:** allowlisted hostnames and trusted external schemes; never construct sensitive links from raw headers.
+6. **Align WAF/app/logs:** share one verified IP and provenance alongside real authentication/authorization.
+7. **Regression test and monitor:** forged headers, direct-to-origin, missing headers, IPv6, multiple ingress paths, CDN failover, and provider IP updates.
 
-### 15.3. Khả năng phục hồi khi thay đổi topology
+### 15.3. Resilience Across Topology Changes
 
-Khi thêm CDN mới, chuyển LB, bật service mesh hay thay ingress controller, danh sách trusted proxies và số hops có thể đổi. Phải thực hiện **change control cho forwarding policy** như với firewall và TLS:
+Adding a CDN, swapping LBs, enabling a service mesh, or switching ingress controllers changes trusted proxies and hop counts. Treat **forwarding policy under strict change control** like firewalls and TLS:
 
-- Cấu hình hiện hành và thay đổi được review dưới version control.
-- Có người sở hữu danh sách CDN/LB CIDRs; tự động cập nhật có bước xác minh.
-- Có canary hoặc test ở môi trường gần production, không chỉ unit test parser.
-- Có rollback bảo toàn security boundary, không mở public origin để tránh outage.
-- Alert nếu IP suy ra đột nhiên thành IP của proxy cho mọi request, hoặc số lượng IP giả/invalid tăng bất thường.
+- Store configs under version control with peer review.
+- Assign ownership for CDN/LB CIDR lists; verify automated updates before rollout.
+- Test in canary or production-like environments beyond unit parser tests.
+- Maintain rollbacks that preserve security boundaries—never open public origins during outages.
+- Alert if derived client IPs suddenly collapse to proxy IPs or invalid/forged IP rates spike.
 
-## 16. Thực hành quan sát header forwarding an toàn
+## 16. Safe Practice: Observing Header Forwarding
 
-### 16.1. Chuẩn bị môi trường
+### 16.1. Lab Environment Setup
 
-Để thực hành, giả sử có **một lab được phép** gồm:
+Assume an **authorized lab** containing:
 
-| Thành phần | Địa chỉ ví dụ | Nhiệm vụ |
+| Component | Illustrative address | Role |
 |---|---|---|
-| Client test | `198.51.100.24` | Tạo request có kiểm soát |
-| Edge test | `192.0.2.10` | Nhận HTTPS, ghi đè XFF |
-| Load balancer test | `10.20.0.10` | Append địa chỉ peer của edge |
-| Reverse proxy test | `10.20.0.20` | Append theo hợp đồng |
-| Application test | `10.30.0.30` | Chỉ ghi nhận/quan sát verified IP qua log nội bộ |
-| Hostname public lab | `shop.example.test` | Tên URL và certificate identity |
+| Test client | `198.51.100.24` | Sends controlled requests |
+| Test edge | `192.0.2.10` | Terminates HTTPS, overwrites XFF |
+| Test load balancer | `10.20.0.10` | Appends edge peer address |
+| Test reverse proxy | `10.20.0.20` | Appends per contract |
+| Test application | `10.30.0.30` | Records/observes verified IP in internal logs only |
+| Public lab hostname | `shop.example.test` | URL name and certificate identity |
 
-Các IP/tên trên chỉ là dữ liệu tài liệu; lab cần cấu hình thực nếu muốn lệnh có kết quả. **Không phát hiện bằng cách đoán IP ngoài phạm vi quản trị**.
+These IPs/names are documentation data; a working lab requires live infrastructure. **Never probe guessed IPs outside your administrative scope.**
 
-### 16.2. Một HEAD request bình thường
+### 16.2. Normal HEAD Request
 
 ~~~bash
-# Một request HTTPS; chỉ thành công khi lab có route, DNS/TLS và endpoint phù hợp.
+# HTTPS request; succeeds only when lab routing, DNS/TLS, and endpoint exist.
 curl --head --verbose \
   --connect-timeout 3 --max-time 10 \
   https://shop.example.test/health
 
-# Nếu muốn thử endpoint ở IP cụ thể nhưng vẫn giữ hostname/TLS SNI,
-# dùng --resolve thay cho việc sửa URL thành địa chỉ IP.
+# To target a specific IP while preserving hostname/TLS SNI,
+# use --resolve instead of putting an IP literal in the URL.
 curl --head --verbose \
   --resolve shop.example.test:443:192.0.2.10 \
   --connect-timeout 3 --max-time 10 \
   https://shop.example.test/health
 ~~~
 
-Kết quả HTTP `200` hoặc `204` tùy endpoint chỉ chứng minh **đường kiểm tra ứng dụng hoạt động**, chưa chứng minh client IP logging đúng. Cần đọc **edge/app log từ người có quyền** để biết socket peer, XFF sau normalization và verified client IP.
+An HTTP `200` or `204` proves only that the **health endpoint answered**, not that client IP logging works. Inspect **authorized edge/app logs** to verify socket peer, normalized XFF, and verified client IP.
 
-### 16.3. Kiểm thử XFF giả trên endpoint do mình quản lý
+### 16.3. Testing Spoofed XFF Against an Owned Endpoint
 
 ~~~bash
-# CHỈ lab được phép: gửi đúng một request với header tự khai báo.
-# Chỉ quan sát log/server state; KHÔNG dùng như một cách vượt rate limit.
+# AUTHORIZED LAB ONLY: send a single request with a forged header.
+# Observe logs/server state only; NEVER use to evade rate limits.
 curl --head --verbose \
   --resolve shop.example.test:443:192.0.2.10 \
   --header "X-Forwarded-For: 10.9.9.9" \
@@ -821,15 +821,15 @@ curl --head --verbose \
   https://shop.example.test/health
 ~~~
 
-**PASS khi:** edge không nhận `10.9.9.9` làm client IP, app không dùng chuỗi giả làm policy key; verified client IP tương ứng với nguồn được edge xác minh hoặc được báo không xác minh theo hợp đồng lab.
+**PASS when:** the edge rejects/overwrites `10.9.9.9`, the app never keys policy on the forged string, and `verified_client_ip` matches the edge-observed peer (or marks unverified per lab contract).
 
-**Không coi chỉ một response code là bằng chứng PASS.** Cần đối chiếu log/cấu hình của chính điểm ingress. Một client có thể nằm sau NAT nên source IP do edge quan sát khác IP mà người vận hành nghĩ là “IP thiết bị”.
+**Status codes alone never prove PASS.** Check ingress logs/configs directly, remembering clients behind NAT present the NAT's IP to the edge rather than a workstation's local IP.
 
-### 16.4. Kiểm tra X-Forwarded-Proto/Host theo positive và negative cases
+### 16.4. Positive/Negative Tests for `X-Forwarded-Proto` and `Host`
 
 ~~~bash
-# Chỉ dùng trên endpoint lab đã phê duyệt: quan sát xem ingress có
-# bỏ qua/ghi đè forwarded proto và host do client tự khai báo không.
+# Approved lab endpoint only: verify ingress ignores or overwrites
+# client-declared forwarded proto and host headers.
 curl --head --verbose \
   --resolve shop.example.test:443:192.0.2.10 \
   --header "X-Forwarded-Proto: http" \
@@ -838,122 +838,122 @@ curl --head --verbose \
   https://shop.example.test/health
 ~~~
 
-**Kỳ vọng:** application vẫn hiểu public scheme/hostname theo nguồn trusted, không tạo redirect hoặc absolute link tới `unexpected.example.test`, không thay đổi secure-cookie policy từ input giả. Kiểm tra cả HTTP response và ứng dụng/log có giới hạn; không thử gửi token hoặc làm password reset thực ở môi trường ngoài lab.
+**Expected:** the app preserves trusted public scheme/hostname, emits no redirects or links to `unexpected.example.test`, and keeps `Secure` cookie policies intact. Verify both HTTP responses and scoped app/proxy logs without triggering real tokens or password resets outside the lab.
 
-### 16.5. Kiểm tra trạng thái Nginx và raw peer
+### 16.5. Checking Nginx State and Raw Peers
 
 ~~~bash
-# Thực hiện ở Nginx lab nơi bạn có quyền quản trị.
-# Kiểm tra cú pháp cấu hình, không ghi đè hoặc reload.
+# Run on a lab Nginx host with admin permission.
+# Validates syntax only; does not overwrite or reload.
 nginx -t
 
-# Chỉ xem cấu hình hiệu lực nếu được phép; đầu ra có thể chứa
-# thông tin nhạy cảm như upstream names, paths, CIDRs.
+# View effective config only if authorized; output may expose
+# sensitive upstream names, paths, and CIDRs.
 nginx -T
 ~~~
 
-Khi cấu hình `real_ip_header`, đối chiếu các log có `$remote_addr`, `$realip_remote_addr` và `$http_x_forwarded_for` khi được phép. Nếu log hiện không có các trường này, hãy lên kế hoạch bổ sung **structured logging theo quy trình thay đổi**; không tự thay đổi cấu hình production trong một phép thử read-only.
+When configuring `real_ip_header`, inspect logs emitting `$remote_addr`, `$realip_remote_addr`, and `$http_x_forwarded_for` where permitted. If fields are missing, schedule **structured logging additions via change control** rather than editing production configs ad hoc.
 
-### 16.6. Không dùng tcpdump để thay cho phân tích HTTP/TLS
+### 16.6. Do Not Substitute `tcpdump` for HTTP/TLS Analysis
 
-Packet capture trong lab có thể giúp xác minh nguồn **socket peer**, nhưng khi proxy giao tiếp qua TLS, nội dung header có thể **không hiển thị** trong capture ở bên ngoài TLS endpoint. Khi cần xác nhận XFF, ưu tiên log tại proxy đã xử lý header theo chính sách và hệ thống tracing phù hợp, không chủ động thu tràn lan payload/credentials.
+Lab packet captures confirm **socket peers**, yet when proxies communicate over TLS, HTTP headers remain **hidden** outside TLS endpoints. To verify XFF across hops, rely on logs at policy-enforcing proxies and tracing systems rather than capturing bulk payloads or credentials.
 
-## 17. Bài toán suy luận IP qua các trường hợp
+## 17. IP Derivation Walkthrough Across Edge Cases
 
-### 17.1. Trust list và cách đọc
+### 17.1. Trust List and Rules
 
-Giả định:
+Assume:
 
 ~~~text
 Trusted proxies:
-  10.20.0.20   (Reverse proxy tới application)
+  10.20.0.20   (Reverse proxy to application)
   10.20.0.10   (Load balancer)
-  203.0.113.10 (CDN edge do tổ chức kiểm soát)
+  203.0.113.10 (Organization-controlled CDN edge)
 
-Client ngoài:
+External client:
   198.51.100.24
 ~~~
 
-Đối với các dòng có trusted peer, thuật toán minh họa đọc XFF từ phải sang trái để lấy **địa chỉ đầu tiên không nằm trong tập trusted**. Với peer không trusted, bỏ qua XFF.
+When the socket peer is trusted, our illustrative right-to-left algorithm picks the **first address outside the trusted set**. When the socket peer is untrusted, ignore XFF completely.
 
-| Trường hợp | Socket peer ứng dụng thấy | XFF nhận | Kết quả hợp lý |
+| Case | App socket peer | Received XFF | Expected outcome |
 |---|---|---|---|
-| A: pipeline bình thường | `10.20.0.20` | `198.51.100.24, 203.0.113.10, 10.20.0.10` | `198.51.100.24` nếu hợp đồng được đảm bảo |
-| B: client chèn prefix giả, edge chỉ append | `10.20.0.20` | `10.9.9.9, 198.51.100.24, 203.0.113.10, 10.20.0.10` | `198.51.100.24`; **không** chọn leftmost |
-| C: client nối trực tiếp tới app | `198.51.100.24` | `10.9.9.9` | Chỉ tin **socket peer**; bỏ XFF |
-| D: XFF không hợp lệ | `10.20.0.20` | `not-an-ip, ???` | Reject hoặc **unverified** theo policy |
-| E: mọi phần tử đều thuộc trusted list | `10.20.0.20` | `203.0.113.10, 10.20.0.10` | Không đoán một client IP ngoài boundary |
-| F: thiếu khai báo CDN là trusted | `10.20.0.20` | `198.51.100.24, 203.0.113.10, 10.20.0.10` | Kết quả có thể là **IP CDN**, cần sửa trust config |
-| G: edge overwrite sạch input | `10.20.0.20` | `198.51.100.24, 203.0.113.10, 10.20.0.10` | `198.51.100.24` theo thiết kế |
+| A: normal pipeline | `10.20.0.20` | `198.51.100.24, 203.0.113.10, 10.20.0.10` | `198.51.100.24` when upstream contract holds |
+| B: client injects fake prefix; edge appends only | `10.20.0.20` | `10.9.9.9, 198.51.100.24, 203.0.113.10, 10.20.0.10` | `198.51.100.24`; **never** leftmost |
+| C: client connects directly to app | `198.51.100.24` | `10.9.9.9` | Trust **socket peer** only; ignore XFF |
+| D: malformed XFF | `10.20.0.20` | `not-an-ip, ???` | Reject or mark **unverified** per policy |
+| E: all entries in trusted list | `10.20.0.20` | `203.0.113.10, 10.20.0.10` | Never invent an external client IP |
+| F: forgot to trust CDN | `10.20.0.20` | `198.51.100.24, 203.0.113.10, 10.20.0.10` | Yields **CDN IP**; fix trust config |
+| G: edge strips/overwrites cleanly | `10.20.0.20` | `198.51.100.24, 203.0.113.10, 10.20.0.10` | `198.51.100.24` by design |
 
-**Cảnh báo:** kết quả của bảng không phải một khẳng định rằng mọi thư viện/proxy sẽ xử lý y hệt. Một framework có thể chọn thuật toán khác hoặc cần extra trust settings. Muốn đạt yêu cầu phải **kiểm thử chính implementation đang triển khai** và chứng minh tính đúng của upstream normalization.
+**Warning:** these outputs do not guarantee every library/proxy matches identically. Frameworks vary in algorithm and trust flags. **Test your actual deployed implementation** and verify upstream normalization.
 
-### 17.2. Phân biệt “không xác minh được” với một IP không mong muốn
+### 17.2. Distinguishing "Unverifiable" from an Arbitrary IP
 
-Nếu không biết chắc một hop có phải trusted, một phương án an toàn là:
+When provenance is uncertain, safe defaults are:
 
-- Giữ socket peer thực ở log;
-- Đặt `verified_client_ip = null` hoặc trạng thái riêng tương đương;
-- Không áp dụng allowlist đặc quyền dựa trên header;
-- Áp dụng rate limit an toàn ở edge hoặc fallback đã được thiết kế;
-- Gửi sự kiện tới telemetry để điều tra sai lệch.
+- Log the actual socket peer;
+- Set `verified_client_ip = null` or an explicit unverified marker;
+- Never grant header-based allowlist privileges;
+- Apply safe edge rate limits or designed fallbacks;
+- Emit telemetry to investigate the discrepancy.
 
-Không được **ép một chuỗi không hợp lệ thành IP hợp lệ** chỉ để dashboard có đủ cột.
+Never **coerce an invalid string into a fake valid IP** just to populate a dashboard column.
 
-## 18. Case study: API bị sai rate limit vì tin leftmost XFF
+## 18. Case Study: API Rate Limiting Broken by Trusting Leftmost XFF
 
-### 18.1. Bối cảnh giả định
+### 18.1. Hypothetical Context
 
-Một API quản lý phiên đăng nhập được triển khai qua một CDN và LB:
+A login-session API sits behind a CDN and LB:
 
 ~~~text
 Client -> CDN/WAF -> LB -> Application
 ~~~
 
-Ở frontend, WAF tính giới hạn theo source IP mà edge quan sát. Nhưng application dùng middleware tự viết:
+At the frontend, the WAF rate limits by edge-observed source IP. However, the app runs custom middleware:
 
 ~~~javascript
-// CODE PHẢN DIỆN: tin giá trị người gửi có thể điều khiển.
+// ANTI-PATTERN: trusts a value controllable by the sender.
 const ip = req.headers["x-forwarded-for"]?.split(",")[0];
-// ip sau đó được dùng làm rate-limit bucket.
+// ip is then used as the rate-limit bucket.
 ~~~
 
-CDN/lớp trung gian chưa được thiết lập chính sách thống nhất để **xóa header XFF do client gửi từ Internet**. Trong lab giả định, application ghi nhận nhiều client IP không tương ứng edge telemetry, khiến rate limiting ở app không còn phân nhóm đúng và log điều tra mất nhất quán.
+The CDN and middle proxies lacked a unified policy to **strip Internet client-sent XFF headers**. In lab simulations, the app recorded varied client IPs diverging from edge telemetry, breaking per-IP rate-limit bucketing and forensic log consistency.
 
-### 18.2. Điều tra theo các lớp
+### 18.2. Layered Investigation
 
-| Bằng chứng cần có | Điều muốn xác minh |
+| Evidence needed | What to verify |
 |---|---|
-| Socket peer IP mà CDN thấy | Nguồn kết nối Internet thực đến edge |
-| Header XFF client gửi vào lab | Giá trị nào do vùng không tin cậy tạo |
-| XFF sau CDN và sau LB | Hop nào append hoặc overwrite |
-| `req.ip`/normalized address ở app | App đang chọn địa chỉ nào, theo policy nào |
-| Rate-limit key / WAF action | Quyết định chặn được áp dụng theo trường nào |
-| Origin network policy | Có direct-to-origin path hay không |
-| Authentication/session logs | IP có bị nhầm thành identity hay không |
+| Socket peer observed by CDN | Actual Internet connection source hitting edge |
+| Raw XFF sent by lab client | Untrusted caller input |
+| XFF after CDN and after LB | Which hops append vs. overwrite |
+| `req.ip` / normalized IP in app | Which IP the app selects and under what rule |
+| Rate-limit key / WAF action | Which field triggers throttling |
+| Origin network policy | Whether a direct-to-origin path exists |
+| Auth/session logs | Whether IP was conflated with user identity |
 
-**Không kết luận lỗi chỉ vì app log hiển thị IP khác browser.** NAT và VPN có thể làm IP khác hợp lý. Cần kiểm tra **provenance và trust rules** để xác định giá trị nào được tính từ một nguồn đáng tin.
+**Never jump to conclusions solely because app logs differ from browser IP.** NAT and VPNs legitimately alter IPs; trace **provenance and trust rules** to see which component trusted an unverified source.
 
-### 18.3. Cách khắc phục
+### 18.3. Remediation
 
-1. Quy định edge **overwrite** XFF từ socket peer hoặc nguồn CDN identity đã xác minh; không tin header Internet.
-2. Chỉ cho LB/backend nhận từ trusted edge; hạn chế direct origin.
-3. Downstream append đúng theo hợp đồng và cấu hình trusted CIDRs tối thiểu.
-4. Ứng dụng bỏ parser `split(',')[0]`, chuyển sang middleware trusted proxy đã kiểm thử.
-5. Chọn khóa rate-limit phù hợp: verified IP cho traffic chưa xác thực, identity hoặc API key cho traffic đã xác thực, cộng tín hiệu hành vi.
-6. Ghi cả socket peer, normalized client IP, source/provenance, user ID khi có và request ID.
-7. Thử positive/negative, sai header, thiếu header, route bypass và trường hợp NAT/IPv6.
+1. Configure the edge to **overwrite** XFF from its observed socket peer or verified CDN client IP—never trust raw Internet headers.
+2. Restrict LB/backends to trusted edges only; close direct origin paths.
+3. Have downstream hops append per contract with minimal trusted CIDRs.
+4. Replace `split(',')[0]` with tested trusted-proxy framework middleware.
+5. Choose proper rate-limit keys: verified IP for unauthenticated endpoints, authenticated identity/API key for logged-in routes, plus behavioral signals.
+6. Log socket peer, normalized client IP, source/provenance, user ID if present, and request ID.
+7. Test positive/negative cases, malformed/missing headers, bypass paths, and NAT/IPv6.
 
-### 18.4. Bảng before/after (chỉ là mục tiêu thử)
+### 18.4. Before/After Summary (Test Targets Only)
 
 ~~~text
-BEFORE (lab giả định):
+BEFORE (hypothetical lab):
   Incoming client-supplied XFF: 10.9.9.9
   Application rate-limit key: 10.9.9.9
   Actual observed edge peer: 198.51.100.24
   Result: FAIL - rate-limit key derives from untrusted header
 
-AFTER (mục tiêu cấu hình):
+AFTER (configuration target):
   Edge normalized XFF: 198.51.100.24
   Application verified client IP: 198.51.100.24
   Application rate-limit key: derived from verified source / identity policy
@@ -961,41 +961,41 @@ AFTER (mục tiêu cấu hình):
   Result: PENDING authorized validation
 ~~~
 
-**Bài học:** việc các thành phần **đều đọc một header tên XFF** không chứng minh chúng có cùng định nghĩa đáng tin. Chỉ khi **trust boundary + edge normalization + downstream enforcement + application policy** nhất quán, client IP mới phù hợp làm tín hiệu chống abuse và giám sát.
+**Lesson:** every layer reading an `XFF` header **does not mean they share one definition of truth**. Client IPs become reliable abuse/audit signals only when **trust boundaries, edge normalization, downstream network enforcement, and app policies** align.
 
-## 19. Ma trận kiểm thử forwarding và trust boundary
+## 19. Forwarding and Trust Boundary Test Matrix
 
-Một hệ thống phải chứng minh cả **địa chỉ IP được suy ra đúng** lẫn **chính sách sử dụng địa chỉ đó không bị làm sai**. Các phép thử dưới đây chỉ dành cho lab hoặc cửa sổ kiểm thử được phê duyệt.
+Systems must prove both **accurate IP derivation** and **immunity of security policies to spoofed headers**. Run these tests strictly in labs or authorized test windows.
 
-| Test ID | Mục tiêu | Phương pháp | PASS khi |
+| Test ID | Objective | Method | PASS when |
 |---|---|---|---|
-| **BASE-01** | Request bình thường qua pipeline | Quan sát request ID, peer và XFF ở các hop | Verified IP phản ánh nguồn ngoài trusted chain; app hoạt động |
-| **XFF-01** | Edge không tin XFF client-supplied | Gửi một request lab có XFF giả | Edge overwrite hoặc loại bỏ dữ liệu giả theo policy |
-| **XFF-02** | Proxy trung gian append đúng | So log XFF trước/sau LB | Chỉ thêm địa chỉ peer thực được quan sát |
-| **XFF-03** | Không chọn leftmost một cách mù | Request lab có chuỗi nhiều hop và prefix giả | Thuật toán trusted-chain chọn điểm ngoài trust boundary hợp lệ |
-| **XFF-04** | Request thiếu XFF được xử lý an toàn | Gửi request khi edge/lab đã hỗ trợ tình huống thiếu header | Ghi socket/unverified, không cấp đặc quyền |
-| **XFF-05** | Header sai định dạng được xử lý rõ | Một request lab với dữ liệu malformed đã chuẩn bị | Reject hoặc unverified; không suy ra IP giả |
-| **XFF-06** | Duplicate headers không tạo parser confusion | Thử trường cùng tên theo HTTP version lab | Kết quả thống nhất với policy parser, không lẫn giữa WAF/app |
-| **TRUST-01** | Chỉ immediate peers được tin | Kết nối trong lab từ peer không thuộc allowlist | Bỏ qua forwarded headers hoặc từ chối theo policy |
-| **TRUST-02** | Không tin toàn mạng private | Kiểm thử host lab cùng RFC1918 nhưng không phải trusted proxy | Host đó không thể cung cấp trusted client IP |
-| **BYPASS-01** | Không có direct-to-origin bypass | Kiểm tra ACL/network flow trong lab | Origin chỉ nhận từ nguồn được duyệt; đường khác bị chặn |
-| **PROTO-01** | Scheme phản ánh external TLS | Gửi `X-Forwarded-Proto` sai trong lab | App giữ scheme trusted; không tạo redirect/cookie sai |
-| **HOST-01** | Không có host poisoning | Gửi `X-Forwarded-Host` lạ vào endpoint lab | Host không được duyệt không ảnh hưởng absolute links/redirect |
-| **FWD-01** | `Forwarded` và XFF không mâu thuẫn | So nhiều kiểu header được parser hỗ trợ | Canonical source rõ; xung đột bị xử lý an toàn |
-| **IPV6-01** | IPv6 được xử lý nhất quán | Lab client IPv6, proxy IPv4/IPv6 | Không mất/thay địa chỉ sai vì cú pháp IPv6 |
-| **CDN-01** | Header provider chỉ đáng tin từ CDN | Tạo đường thử qua CDN và trực tiếp theo quyền | Request không qua CDN không thể mạo danh CDN |
-| **MULTI-01** | Nhiều ingress paths không tạo short-path exploit | So CDN path, VPN path, private ingress path | Mỗi path có trust policy đúng, không tin hop giả |
-| **RATE-01** | Rate-limit key không lấy từ input giả | So log khóa giới hạn từ một request lab | Khóa lấy từ verified IP hoặc auth identity |
-| **LOG-01** | Log lưu provenance chính xác | So peer, verified IP, request ID và source | Không nhầm raw XFF với trusted identity |
-| **REG-01** | Sau đổi CDN/LB config không có hồi quy | Chạy lại bộ test trước/sau thay đổi | Không xuất hiện false trust hoặc mất header hợp lệ |
+| **BASE-01** | Normal request through pipeline | Inspect request ID, peer, and XFF across hops | Verified IP matches external boundary peer; app succeeds |
+| **XFF-01** | Edge rejects client-supplied XFF | Send lab request with spoofed XFF | Edge overwrites or strips forged prefix per policy |
+| **XFF-02** | Intermediate proxy appends properly | Compare XFF before/after LB | Appends observed peer IP only |
+| **XFF-03** | Never blindly pick leftmost | Multi-hop lab request with forged prefix | Trusted-chain logic stops at valid external peer |
+| **XFF-04** | Missing XFF handled safely | Send request without XFF where supported | Logs socket/unverified; grants no privilege |
+| **XFF-05** | Malformed headers handled explicitly | Send prepared malformed lab XFF | Rejected or marked unverified; no fake IP derived |
+| **XFF-06** | Duplicate headers avoid parser confusion | Repeat headers across supported HTTP versions | Consistent policy outcome; WAF and app agree |
+| **TRUST-01** | Trust immediate peers only | Connect in lab from non-allowlisted peer | Forwarded headers ignored or request denied |
+| **TRUST-02** | Do not trust all private networks | Test non-proxy RFC1918 host in lab | Host cannot inject trusted client IP |
+| **BYPASS-01** | No direct-to-origin bypass | Test network ACLs/flows in lab | Origin accepts approved sources only; direct blocked |
+| **PROTO-01** | Scheme matches external TLS | Send forged `X-Forwarded-Proto` in lab | App keeps trusted scheme; cookies/redirects stay valid |
+| **HOST-01** | No host poisoning | Send unexpected `X-Forwarded-Host` in lab | Unapproved host cannot alter links/redirects |
+| **FWD-01** | `Forwarded` and XFF stay consistent | Test mixed supported header styles | Clear canonical source; conflicts handled safely |
+| **IPV6-01** | IPv6 handled consistently | IPv6 lab client, IPv4/IPv6 proxies | No truncated/corrupted IPv6 syntax |
+| **CDN-01** | Provider headers trusted only from CDN | Test via CDN vs. direct if authorized | Non-CDN callers cannot spoof CDN provenance |
+| **MULTI-01** | Multiple ingress paths avoid short-path bugs | Compare CDN, VPN, and private ingress paths | Each path enforces proper trust policy |
+| **RATE-01** | Rate-limit keys resist forged headers | Inspect rate-limit bucket logs on lab request | Keys use verified IP or auth identity |
+| **LOG-01** | Logs record accurate provenance | Compare peer, verified IP, request ID, source | Raw XFF never mistaken for trusted identity |
+| **REG-01** | No regressions after CDN/LB changes | Re-run suite before/after config updates | No over-broad trust or lost client metadata |
 
-### 19.1. Điều kiện PASS / FAIL / INCONCLUSIVE
+### 19.1. PASS / FAIL / INCONCLUSIVE Criteria
 
-- **PASS:** có bằng chứng từ cả điểm ingress và app chứng minh địa chỉ canonical được suy ra theo hợp đồng, chính sách truy cập không bị header không tin cậy tác động.
-- **FAIL:** có bằng chứng raw header giả ảnh hưởng client IP dùng cho allowlist/rate-limit, hoặc direct-to-origin bypass WAF, hoặc forwarded host lạ ảnh hưởng redirect/token link.
-- **INCONCLUSIVE:** không có log đúng hop, test bị lỗi DNS/TLS/route, origin không phản hồi, parser version khác hoặc chưa biết chính sách của CDN. **Một HTTP 200/403 đơn lẻ không đủ** để chứng minh xử lý XFF đúng/sai.
+- **PASS:** ingress and application evidence both confirm canonical IPs follow the contract and untrusted headers never sway access policies.
+- **FAIL:** forged headers influence allowlists/rate limits, direct-to-origin bypasses the WAF, or unapproved forwarded hosts alter redirects/token links.
+- **INCONCLUSIVE:** missing hop logs, DNS/TLS/route errors, unresponsive origins, unknown parser versions, or undocumented CDN behavior. **A lone HTTP 200 or 403 never proves XFF correctness.**
 
-### 19.2. Mẫu test evidence
+### 19.2. Sample Test Evidence Record
 
 ~~~yaml
 test_id: XFF-SPOOF-LAB-01
@@ -1018,157 +1018,152 @@ evidence_required:
 result: pending-execution
 ~~~
 
-Mẫu trên **không khẳng định bài test đã được chạy**. Trên production không nên xuất header giả để thử nghiệm khi chưa có authorization, và cần quản lý việc ghi log IP theo chính sách riêng tư.
+This template **does not imply execution**. Never inject spoofed headers into production without explicit authorization, and govern logged IPs under privacy policies.
 
-## 20. Troubleshooting: vì sao client IP trong log không khớp?
+## 20. Troubleshooting: Why Do Logged Client IPs Mismatch?
 
-| Triệu chứng | Giả thuyết | Cần kiểm tra |
+| Symptom | Hypothesis | Checks |
 |---|---|---|
-| Mọi request đều ghi IP reverse proxy | App chỉ dùng socket peer; LB không gửi header; realip chưa đúng | RIB/connection path, header tại từng hop, app middleware |
-| App ghi IP nội bộ do client tự khai | App tin leftmost XFF hoặc trust all | So raw input/verified output, trust configuration |
-| CDN nhìn public IP nhưng app ghi CDN IP | Thiếu khai báo trusted CDN hop hoặc edge overwrite sai | CDN egress list, XFF chain, `real_ip_recursive` |
-| XFF có IP lặp lại | realip thay `$remote_addr` trước append, nhiều hop append sai | `$remote_addr`, `$realip_remote_addr`, config mỗi Nginx |
-| Một vài user bị rate limit tập thể | NAT/CGNAT hoặc app bucket theo LB IP | Rate-limit key, auth identity, provider topology |
-| Một số user khác vượt giới hạn | XFF hoặc API key không được xác minh; policy key thay đổi | WAF/app logs, source IP derivation |
-| Truy cập URL public đúng, backend tạo link `http://` | External scheme bị mất tại TLS terminator | `X-Forwarded-Proto`, proxy trust, public base URL |
-| Email reset password dẫn sang host lạ | X-Forwarded-Host/Host chưa allowlist | Public hostname policy, absolute link generator |
-| IP sai chỉ trên IPv6 | IPv6 parsing, PROXY protocol mapping, trusted ranges | IPv6 chain, parser, v4-mapped behavior |
-| Đường CDN hợp lệ nhưng VPN lỗi | Khác ingress hop count, trusted CIDR không bao phủ | Trusted paths, socket peers và middleware |
-| Sau nâng ingress, mọi log ghi node IP | LB/source-IP preservation thay đổi | Cloud LB settings, Service/ingress topology |
-| Đột nhiên xuất hiện hàng nghìn client IP khác thường | Raw XFF được tin, log ingestion lỗi hoặc thay đổi provider | Raw vs normalized log, edge policy, change ticket |
-| HTTP health OK nhưng app security middleware sai | Health bypass middleware hoặc chưa đi qua ingress thật | Path test, policy point, trace hop |
-| Backend chấp nhận request không qua WAF | Origin mở hoặc trust all private range | Firewall/security group và direct-path verification |
-| `Forwarded` và XFF khác nhau | Các proxy tạo hai header với quy tắc khác | Canonical source, provider implementation, parser |
+| Every request logs the reverse proxy IP | App reads socket peer; LB omits headers; `realip` misconfigured | Connection path, per-hop headers, app middleware |
+| App logs client-forged internal IP | App trusts leftmost XFF or `trust all` | Raw input vs. derived IP, trust configs |
+| CDN sees public IP; app logs CDN IP | CDN missing from trusted hops or edge overwrote wrongly | CDN egress list, XFF chain, `real_ip_recursive` |
+| Duplicate IPs inside XFF | `realip` rewrote `$remote_addr` before append; redundant appends | `$remote_addr`, `$realip_remote_addr`, per-Nginx config |
+| Multiple users rate-limited together | Shared NAT/CGNAT or app buckets on LB IP | Rate-limit key, auth identity, provider topology |
+| Some users evade rate limits | Unverified XFF or API key; policy key shifted | WAF/app logs, IP derivation logic |
+| Valid HTTPS URL generates `http://` links | External scheme lost at TLS terminator | `X-Forwarded-Proto`, proxy trust, public base URL |
+| Password-reset email links to strange host | Unvalidated `X-Forwarded-Host` / `Host` | Public hostname policy, absolute URL generator |
+| Wrong IP only over IPv6 | IPv6 parsing, PROXY protocol mapping, missing v6 trust ranges | IPv6 chain, parser, v4-mapped handling |
+| CDN traffic works, VPN path fails | Different hop counts; missing VPN ingress CIDRs | Trusted paths, socket peers, middleware |
+| After ingress upgrade, logs show node IP | LB/source-IP preservation behavior changed | Cloud LB settings, Service/ingress topology |
+| Sudden flood of weird client IPs | Raw XFF trusted, ingestion bug, or CDN change | Raw vs. normalized logs, edge policy, change tickets |
+| HTTP health passes while app security fails | Health bypasses ingress/middleware | Path testing, policy placement, hop tracing |
+| Backend handles requests missing from WAF | Open origin or overly broad private trust | Firewalls/SGs and direct-path checks |
+| `Forwarded` and XFF disagree | Proxies emit both under differing rules | Canonical source, vendor behavior, parsers |
 
-### 20.1. Trình tự chẩn đoán một request
+### 20.1. Request Diagnostic Sequence
 
-1. **Định danh request:** timestamp UTC, URL/host, source network, request ID, client đã xác thực nếu có.
-2. **Vẽ đường transport thực:** client → CDN/WAF → LB → ingress → backend; xác định socket peer ở từng chặng.
-3. **Thu header có kiểm soát:** raw XFF/Forwarded/vendor headers, không tin chúng trước khi xác minh.
-4. **Xác nhận hợp đồng hop:** thành phần nào overwrite, append, pass-through hoặc xóa từng header.
-5. **Kiểm tra trusted CIDRs:** có quá rộng, thiếu provider IP mới hoặc bao gồm host không đáng tin không?
-6. **Đối chiếu app:** framework trust-proxy settings, middleware order, IPv6 parser, nguồn rate-limit key, chính sách Host/Proto.
-7. **Kiểm tra network bypass:** origin direct path, service mesh/ingress thay đổi, VPN hoặc internal endpoint.
-8. **Chạy regression tests:** positive/negative, thiếu header, malformed header, app behavior, log provenance.
-9. **Đánh giá tác động:** WAF rules, audit trail, rate limits, authz hoặc redirect nào đã dùng IP/header sai.
-10. **Khôi phục và lưu bằng chứng:** rollback hoặc sửa cấu hình theo approval, cập nhật runbook, cảnh báo và config inventory.
+1. **Identify the request:** UTC timestamp, URL/host, source network, request ID, authenticated client if present.
+2. **Trace real transport hops:** client → CDN/WAF → LB → ingress → backend; identify socket peer at each leg.
+3. **Inspect raw headers safely:** raw XFF/Forwarded/vendor headers without trusting them prematurely.
+4. **Verify hop contracts:** confirm which component overwrites, appends, passes through, or strips each header.
+5. **Audit trusted CIDRs:** overly broad, missing new provider IPs, or including untrusted hosts?
+6. **Check application layer:** framework `trust proxy` settings, middleware order, IPv6 parser, rate-limit key, Host/Proto logic.
+7. **Check network bypasses:** direct origin paths, service mesh/ingress changes, VPN, or internal endpoints.
+8. **Run regression tests:** positive/negative, missing headers, malformed headers, app behavior, log provenance.
+9. **Assess impact:** determine which WAF rules, audit logs, rate limits, authz, or redirects acted on bad data.
+10. **Remediate and document:** fix/roll back per approval; update runbooks, alerts, and config inventory.
 
-### 20.2. Tách vấn đề header với vấn đề TLS và routing
+### 20.2. Separating Header Issues from TLS and Routing Issues
 
-Khi HTTPS request không đến được app, nguyên nhân có thể là **DNS, TLS certificate, SNI, firewall, route, upstream health hoặc connection timeout**. `X-Forwarded-For` chỉ là dữ liệu HTTP được xử lý **sau khi kết nối tới tầng HTTP thích hợp đã được thiết lập**.
+When HTTPS requests fail to reach an app, the root cause may be **DNS, TLS certificates, SNI, firewalls, routing, upstream health, or connection timeouts**. `X-Forwarded-For` is HTTP data evaluated **only after an HTTP connection succeeds**.
 
-Vì vậy, không kết luận “XFF bị chặn” chỉ vì một `curl` timeout. Hãy xác minh path và TLS trước, sau đó đối chiếu header/decision trong log. Các forwarded headers không sửa được route bị blackhole hay một certificate không khớp hostname.
+Never blame "XFF blocked" for a `curl` timeout. Verify network reachability and TLS first, then inspect headers and policy logs. Forwarded headers cannot fix a blackholed route or a mismatched certificate.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-### Bài 1 — XFF đầu vào
+### Exercise 1 — Incoming XFF
 
-Client có socket IP `198.51.100.24` gửi `X-Forwarded-For: 10.9.9.9` trực tiếp tới edge. Edge nên xử lý thế nào khi không có upstream trusted proxy?
+A client at socket IP `198.51.100.24` sends `X-Forwarded-For: 10.9.9.9` directly to the edge. How should the edge respond if no upstream trusted proxy exists?
 
-**Gợi ý:** bỏ hoặc overwrite giá trị do client gửi; tạo thông tin client IP từ socket peer đã quan sát.
+**Hint:** strip or overwrite the client-sent value and emit client IP solely from the observed socket peer.
 
-### Bài 2 — Chọn IP qua nhiều hop
+### Exercise 2 — Picking the IP Across Multiple Hops
 
-App thấy socket peer `10.20.0.20`, XFF `10.9.9.9, 198.51.100.24, 203.0.113.10, 10.20.0.10`; trusted hops là `10.20.0.20`, `10.20.0.10`, `203.0.113.10`. IP nào nên được coi là điểm ngoài trusted chain?
+The app sees socket peer `10.20.0.20` and XFF `10.9.9.9, 198.51.100.24, 203.0.113.10, 10.20.0.10`; trusted hops are `10.20.0.20`, `10.20.0.10`, and `203.0.113.10`. Which IP lies just outside the trusted chain?
 
-**Đáp án gợi ý:** `198.51.100.24` theo mô hình duyệt từ phải sang trái và hợp đồng upstream đúng. `10.9.9.9` có thể là giá trị client khai giả.
+**Suggested answer:** `198.51.100.24` via right-to-left traversal assuming compliant upstream handling. `10.9.9.9` is potentially spoofed client text.
 
-### Bài 3 — Trust all
+### Exercise 3 — Trust All
 
-Một kỹ sư đặt `trust proxy = true` vì “backend chỉ chạy sau load balancer”. Điều gì phải được chứng minh trước khi kết luận cấu hình an toàn?
+An engineer sets `trust proxy = true` because "the backend only runs behind a load balancer." What must be proven before calling that safe?
 
-**Gợi ý:** mọi ingress path bắt buộc qua proxy đã chuẩn hóa header, không có direct-to-origin/short paths, peer source được xác thực; tốt hơn thường dùng danh sách trusted CIDRs cụ thể.
+**Hint:** every ingress path must traverse header-sanitizing proxies with zero direct-to-origin/short paths, and peers must be authenticated; explicit trusted CIDRs are far safer.
 
-### Bài 4 — NAT
+### Exercise 4 — NAT
 
-Hàng trăm người dùng chung một public IP từ mạng doanh nghiệp bị chặn khi rate limit theo IP. Hệ thống có thể cải tiến gì?
+Hundreds of employees sharing one corporate public IP get rate-limited out. How can the system improve?
 
-**Gợi ý:** xét account/API key đã xác thực, behavior, endpoint sensitivity, rate-limit nhiều lớp, phù hợp với NAT; không cố dùng IP làm identity duy nhất.
+**Hint:** key by verified user accounts/API keys, behavioral signals, endpoint sensitivity, and layered NAT-aware quotas rather than treating IP as unique identity.
 
-### Bài 5 — X-Forwarded-Proto
+### Exercise 5 — `X-Forwarded-Proto`
 
-Ứng dụng sau TLS terminator nhận HTTP nội bộ và cần tạo URL HTTPS public. Có nên tin `X-Forwarded-Proto` đến trực tiếp từ mọi client không?
+An app behind a TLS terminator receives internal HTTP and needs to emit public HTTPS URLs. Should it trust `X-Forwarded-Proto` from any client?
 
-**Đáp án:** không. Chỉ tin thông tin do ingress đáng tin tạo từ kết nối ngoài và đã chuẩn hóa; hoặc dùng public base URL cố định.
+**Answer:** no. Trust it only when emitted/normalized by a verified ingress observing the external connection, or use a fixed public base URL.
 
-### Bài 6 — X-Forwarded-Host
+### Exercise 6 — `X-Forwarded-Host`
 
-Một email reset password có hostname lạ dù domain dịch vụ không đổi. Những headers và điểm kiểm soát nào cần kiểm tra?
+A password-reset email contains an unexpected hostname even though the service domain never changed. Which headers and controls need review?
 
-**Gợi ý:** `Host`, `X-Forwarded-Host`, `Forwarded;host=...`, routing/default virtual host, trusted-proxy settings, public hostname allowlist và URL generator.
+**Hint:** `Host`, `X-Forwarded-Host`, `Forwarded;host=...`, routing/default virtual hosts, trusted-proxy configs, public hostname allowlists, and URL generation code.
 
-### Bài 7 — CDN và origin
+### Exercise 7 — CDN and Origin
 
-Ứng dụng tin header client IP do CDN gửi nhưng origin vẫn công khai. Nguy cơ là gì?
+An app trusts the CDN's client-IP header while the origin remains public. What is the risk?
 
-**Gợi ý:** direct request có thể bypass CDN normalization/WAF và tự gửi header giống CDN. Khóa origin và xác minh immediate peer.
+**Hint:** direct callers can bypass CDN normalization/WAF and forge the CDN header. Lock down the origin and verify immediate peers.
 
-### Bài 8 — PROXY protocol
+### Exercise 8 — PROXY Protocol
 
-PROXY protocol có tự bảo đảm địa chỉ client là chính xác khi listener mở cho Internet không?
+Does PROXY protocol guarantee accurate client IPs when the listener is open to the Internet?
 
-**Đáp án:** không. Cần chỉ cho trusted peers gửi metadata và đồng bộ cấu hình giữa LB/backend.
+**Answer:** no. Restrict metadata senders exclusively to trusted peers and keep LB/backend configs synchronized.
 
-### Bài 9 — Nginx realip
+### Exercise 9 — Nginx `realip`
 
-Vì sao bật `real_ip_recursive on` mà thiếu danh sách trusted CDN có thể khiến app nhận IP CDN thay vì client?
+Why does enabling `real_ip_recursive on` without listing CDN IPs as trusted cause apps to log the CDN's IP instead of the client's?
 
-**Gợi ý:** thuật toán duyệt XFF từ phải sang trái có thể dừng ở hop không được đánh dấu trusted; cần đối chiếu topology và source validation.
+**Hint:** right-to-left traversal stops at the first hop not marked trusted; align trusted CIDRs with topology and validate sources.
 
-### Bài 10 — Ứng dụng Java
+### Exercise 10 — Java Applications
 
-Spring Boot có cơ chế forwarded header handling. Vì sao bật feature này chưa đủ bảo vệ khỏi spoofing?
+Spring Boot includes forwarded-header filters. Why is enabling them insufficient against spoofing?
 
-**Gợi ý:** framework diễn giải header nhưng không tự chứng minh socket peer và edge sanitization an toàn; cần network boundary, trusted proxy policy và integration test.
+**Hint:** the framework parses headers without proving socket peer or edge sanitization; you still need network boundaries, trusted-proxy policies, and integration tests.
 
-### Bài 11 — Đọc log
+### Exercise 11 — Reading Logs
 
-Log chỉ có `client_ip=10.20.0.20`. Có thể khẳng định người dùng thật đến từ `10.20.0.20` không?
+A log shows only `client_ip=10.20.0.20`. Can you conclude the real user sits at `10.20.0.20`?
 
-**Đáp án:** không; có thể đó là reverse proxy. Cần socket peer ở nhiều hop, verified client IP cùng provenance, và user identity nếu có.
+**Answer:** no; that may be a reverse proxy. You need multi-hop socket peers, verified client IP with provenance, and user identity if available.
 
-### Bài 12 — Bài thực hành tổng hợp
+### Exercise 12 — Synthesis Lab
 
-Thiết kế một kiểm thử chứng minh XFF giả **không làm thay đổi policy rate limit** của API trong lab.
+Design a test proving spoofed XFF **does not alter API rate-limit policy** in a lab.
 
-**Gợi ý:** chuẩn bị request hợp lệ và một request có `X-Forwarded-For` giả, giữ nguyên nguồn/đường ingress, đối chiếu edge normalization, app canonical IP, policy key, log và kết quả; không cần tạo lưu lượng lớn hoặc tìm cách vượt giới hạn.
+**Hint:** send a baseline valid request and an identical request carrying forged `X-Forwarded-For` along the same ingress path; compare edge normalization, app canonical IP, policy bucket key, logs, and enforcement without flooding traffic.
 
-## 22. Checklist triển khai Header Forwarding và XFF
+## 22. Header Forwarding and XFF Implementation Checklist
 
-- [ ] Có sơ đồ **toàn bộ proxy hops**, nguồn socket IP, TLS termination, kênh nội bộ và ingress paths.
-- [ ] Xác định **edge nào nhận input không tin cậy**, nơi XFF được overwrite/loại bỏ và nơi được append.
-- [ ] `X-Forwarded-For` do client tự gửi **không được coi là danh tính đáng tin**.
-- [ ] Trusted proxy ranges là **IP/CIDR nhỏ nhất và có owner**, không cấu hình trust all hoặc toàn bộ RFC1918 vô điều kiện.
-- [ ] Origin/backend bị hạn chế kết nối trực tiếp bằng **firewall/security group/network policy/mTLS** theo threat model.
-- [ ] Mỗi downstream hop dùng **một hợp đồng header nhất quán** và biết cách xử lý duplicated/malformed values.
-- [ ] `Forwarded`, `X-Real-IP`, vendor headers và PROXY protocol có **nguồn canonical**, không dùng tùy ý khi mâu thuẫn.
-- [ ] Bảo đảm **IPv4/IPv6, NAT/CGNAT, CDN changes, VPN và multiple ingress paths** được kiểm tra.
-- [ ] Ứng dụng dùng **trusted proxy middleware** phù hợp framework, không tự lấy `xff.split(',')[0]`.
-- [ ] WAF, rate limiting, logging và abuse detection dùng **verified client IP**, kết hợp identity khi phù hợp.
-- [ ] IP allowlist không thay thế **authentication, authorization, firewall và phân đoạn**.
-- [ ] `X-Forwarded-Proto`, `X-Forwarded-Host`, `Host` và port đã được chuẩn hóa/allowlist tại trusted ingress.
-- [ ] HSTS, TLS backend và absolute URL/cookie policy được xác minh theo **TLS termination topology**.
-- [ ] Log có **socket peer + verified IP + provenance + request ID**, không ghi credentials hoặc raw header không kiểm soát.
-- [ ] Có **negative tests** về XFF giả, host giả, direct origin, malformed header, missing header, CDN/VPN short path.
-- [ ] Có positive control chứng minh request hợp lệ vẫn hoạt động, tránh coi timeout là tín hiệu bảo mật PASS.
-- [ ] Những thay đổi CDN/LB/ingress/mesh có **change review, regression tests, rollback và cảnh báo sau triển khai**.
+- [ ] Maintain a complete diagram of **all proxy hops**, socket peers, TLS terminations, internal hops, and ingress paths.
+- [ ] Identify **which edges face untrusted input**, where XFF is overwritten/stripped, and where it is appended.
+- [ ] Client-supplied `X-Forwarded-For` is **never treated as trusted identity**.
+- [ ] Trusted proxy ranges use **minimal, owned IPs/CIDRs**, never `trust all` or blanket RFC1918 space.
+- [ ] Origins/backends block direct connections via **firewalls/security groups/network policies/mTLS** per threat model.
+- [ ] Downstream hops follow **one consistent header contract**, handling duplicates and malformed inputs explicitly.
+- [ ] `Forwarded`, `X-Real-IP`, vendor headers, and PROXY protocol designate one **canonical source** with clear conflict handling.
+- [ ] Verified across **IPv4/IPv6, NAT/CGNAT, CDN updates, VPNs, and multiple ingress paths**.
+- [ ] Applications use tested **trusted proxy middleware**, never manual `xff.split(',')[0]`.
+- [ ] WAF, rate limiting, logging, and abuse detection consume **verified client IP**, paired with identity where suitable.
+- [ ] IP allowlists never replace **authentication, authorization, firewalls, and segmentation**.
+- [ ] `X-Forwarded-Proto`, `X-Forwarded-Host`, `Host`, and ports are normalized/allowlisted at trusted ingress.
+- [ ] HSTS, backend TLS, and absolute URL/cookie policies align with the **TLS termination topology**.
+- [ ] Logs capture **socket peer + verified IP + provenance + request ID**, never credentials or unescaped raw headers.
+- [ ] Automated **negative tests** cover forged XFF, forged Host, direct origin access, malformed/missing headers, and CDN/VPN short paths.
+- [ ] Positive controls prove valid requests work, avoiding mistaking timeouts for security PASS results.
+- [ ] CDN/LB/ingress/mesh updates require **change review, regression tests, rollback plans, and post-deploy alerts**.
 
-**Kết luận:** `X-Forwarded-For` hữu ích để bảo toàn thông tin địa chỉ qua các lớp proxy, nhưng **giá trị header không có độ tin cậy mặc định**. Một hệ thống an toàn cần tin **đúng socket peer**, kiểm soát **ai có quyền viết header**, chuẩn hóa ở **edge**, xác minh **toàn bộ trust chain**, chặn đường bypass và dùng client IP đã xác minh theo đúng mục đích. Đây là nền tảng để rate limit, WAF, audit và chính sách ứng dụng hoạt động nhất quán trong kiến trúc proxy và cân bằng tải.
+**Conclusion:** `X-Forwarded-For` preserves address context across proxy hops, yet **header values carry zero inherent trustworthiness**. Secure systems trust **verified socket peers**, control **who writes headers**, normalize at the **edge**, validate the **entire trust chain**, block bypasses, and apply verified client IPs carefully. That foundation keeps rate limiting, WAF, auditing, and application policies consistent across reverse proxies and load balancers.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): cú pháp `Forwarded`, tham số `for`, `by`, `proto`, `host` và cảnh báo về độ tin cậy.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ý nghĩa các trường HTTP và cách diễn giải request/response.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): các quy tắc HTTP/1.1 liên quan field parsing/connection handling.
-- [NGINX — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_set_header` và `$proxy_add_x_forwarded_for`.
-- [NGINX — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html): `set_real_ip_from`, `real_ip_header`, `real_ip_recursive`.
-- [Express — Express behind proxies](https://expressjs.com/en/guide/behind-proxies.html): cấu hình `trust proxy` và yêu cầu sanitization.
-- [MDN — X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-For): cách dùng header và rủi ro bảo mật khi tin client-supplied input.
-- [HAProxy — PROXY protocol specification](https://www.haproxy.org/download/2.8/doc/proxy-protocol.txt): khái niệm truyền metadata kết nối ngoài HTTP header.
-- [OWASP — HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html): thực hành quản lý các HTTP headers liên quan bảo mật.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): ghi log có cấu trúc và hạn chế dữ liệu không tin cậy.
-
-
-
-
-
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): `Forwarded` syntax, `for`/`by`/`proto`/`host` parameters, and trust warnings.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP field semantics and request/response interpretation.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): HTTP/1.1 field parsing and connection rules.
+- [NGINX — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_set_header` and `$proxy_add_x_forwarded_for`.
+- [NGINX — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html): `set_real_ip_from`, `real_ip_header`, and `real_ip_recursive`.
+- [Express — Express behind proxies](https://expressjs.com/en/guide/behind-proxies.html): `trust proxy` configuration and sanitization considerations.
+- [MDN — X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-For): usage and security risks of trusting client-supplied values.
+- [HAProxy — PROXY protocol specification](https://www.haproxy.org/download/2.8/doc/proxy-protocol.txt): passing connection metadata outside HTTP headers.
+- [OWASP — HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html): security practices for managing HTTP headers.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): structured logging and handling untrusted inputs.

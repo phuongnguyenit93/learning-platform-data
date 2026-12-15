@@ -1,49 +1,49 @@
-# Overlay network và underlay network
+# Overlay network and underlay network
 
-Trong một hệ thống kết nối mạng hiện đại, đường đi mà ứng dụng **nhìn thấy** không nhất thiết trùng với đường đi mà thiết bị vật lý **thực sự chuyển gói tin**. Một máy ảo ở rack A và một máy ảo ở rack B có thể được đặt trong cùng mạng logic dù hai rack kết nối qua nhiều router. Một chi nhánh cũng có thể truy cập ứng dụng trung tâm qua một đường hầm VPN chạy trên Internet.
+In modern networked systems, the path an application **sees** does not necessarily match the path physical hardware **actually uses to forward packets**. A virtual machine in rack A and a virtual machine in rack B can be placed on the same logical network even if the two racks connect through multiple routers. Likewise, a branch office can reach headquarters applications over a VPN tunnel running across the Internet.
 
-Hai khái niệm giúp giải thích các kiến trúc này là **underlay network** (mạng nền vận chuyển) và **overlay network** (mạng logic được xây dựng bên trên mạng nền). Với module **SECURITY_NETWORK_SECURITY**, điều quan trọng không chỉ là gói tin đi được từ nguồn tới đích, mà còn là **ai có thể tạo đường kết nối, dữ liệu được bảo vệ ở lớp nào, chính sách phân đoạn được thực thi ở đâu và khi xảy ra sự cố phải quan sát lớp nào**.
+Two concepts explain these architectures: **underlay network** (the underlying transport network) and **overlay network** (the logical network built on top of the transport). Within **SECURITY_NETWORK_SECURITY**, what matters is not only whether packets travel from source to destination, but also **who can establish tunnel paths, at which layer data is protected, where segmentation policies are enforced, and which layer must be observed during an incident**.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt underlay với overlay theo chức năng, địa chỉ, phạm vi định tuyến và khả năng quan sát.
-2. Mô tả cách gói tin được đóng gói, định tuyến qua underlay rồi được giải đóng gói tại đầu cuối đường hầm.
-3. Giải thích vai trò của tunnel endpoint, VTEP, VNI, control plane và data plane trong mạng VXLAN/EVPN.
-4. Nhận biết sự khác nhau giữa **kết nối logic**, **phân đoạn bảo mật** và **mã hóa đường truyền**.
-5. Phân tích chi phí encapsulation, MTU, ECMP, độ trễ, đường đi bất đối xứng và các điểm lỗi của hai lớp.
-6. Xây dựng cách kiểm tra, giám sát và mô hình hóa mối đe dọa cho hệ thống dùng overlay.
+1. Distinguish underlay from overlay by function, addressing, routing scope, and observability.
+2. Describe how packets are encapsulated, routed across the underlay, and decapsulated at tunnel endpoints.
+3. Explain the roles of tunnel endpoints, VTEPs, VNIs, the control plane, and the data plane in VXLAN/EVPN networks.
+4. Recognize the difference between **logical connectivity**, **security segmentation**, and **transport encryption**.
+5. Analyze encapsulation overhead, MTU, ECMP, latency, asymmetric paths, and failure points across both layers.
+6. Build verification, monitoring, and threat-modeling approaches for overlay-based systems.
 
-## 1. Định nghĩa: hai góc nhìn về cùng một luồng mạng
+## 1. Definitions: two perspectives on the same network flow
 
-**Underlay network** là hạ tầng chuyển tiếp bên dưới, cung cấp khả năng kết nối IP/L2 thực tế giữa các điểm có thể tạo hoặc kết thúc tunnel. Underlay có thể bao gồm switch, router, cáp quang, Wi-Fi, kết nối nhà mạng, fabric trung tâm dữ liệu và các chính sách định tuyến/ACL áp dụng trên các chặng đó. Trong nhiều mạng hiện đại, underlay thường là IP fabric định tuyến L3, nhưng underlay không bắt buộc phải có một thiết kế duy nhất.
+An **underlay network** is the underlying forwarding infrastructure providing physical/IP reachability among endpoints capable of originating or terminating tunnels. The underlay can include switches, routers, fiber links, Wi-Fi, carrier circuits, data-center fabrics, and routing/ACL policies along those hops. In many modern networks, the underlay is a Layer 3 routed IP fabric, though an underlay is not restricted to a single design.
 
-**Overlay network** là một mạng logic được tạo trên nền kết nối đó. Overlay định nghĩa những endpoint logic, subnet, tenant hoặc thành phần nào được coi là cùng mạng; nó có thể sử dụng encapsulation/tunnel để đưa lưu lượng đi qua underlay. Overlay có thể mang L2 qua mạng L3 (ví dụ VXLAN) hoặc tạo các kết nối L3 logic được bảo vệ (ví dụ một mạng VPN IPsec hoặc WireGuard).
+An **overlay network** is a logical network built atop that transport connectivity. The overlay defines which logical endpoints, subnets, tenants, or components belong to the same network; it may use encapsulation/tunneling to carry traffic across the underlay. An overlay can carry Layer 2 over a Layer 3 network (e.g., VXLAN) or establish protected logical Layer 3 links (e.g., an IPsec or WireGuard VPN).
 
-| Tiêu chí | Underlay | Overlay |
+| Criterion | Underlay | Overlay |
 | --- | --- | --- |
-| Vai trò chính | Đảm bảo các điểm tunnel/thiết bị có thể trao đổi gói tin qua hạ tầng. | Tạo topology, phân đoạn hoặc tuyến kết nối logic phục vụ ứng dụng/tenant. |
-| Địa chỉ phổ biến | IP của router, interface, loopback, địa chỉ tunnel endpoint. | IP/MAC của workload, subnet tenant, địa chỉ trong VPN. |
-| Cơ chế chuyển tiếp | Switching/routing, ARP/ND, IGP/BGP, ECMP, ACL trên fabric. | Mapping endpoint, tunnel, encapsulation, VRF/VNI, route/policy logic. |
-| Một điểm lỗi thường gặp | Không tới được IP tunnel endpoint, lỗi route, link, MTU hoặc mất gói. | Sai mapping/VNI, sai route tenant, policy nội bộ, tunnel hoặc control plane. |
-| Nhìn từ ứng dụng | Thường bị che phía dưới. | Thường là mạng ứng dụng tưởng mình đang sử dụng. |
-| Kiểm soát bảo mật | Chặn nguồn không hợp lệ tới tunnel endpoint; bảo vệ thiết bị, hạ tầng và định tuyến. | Cách ly tenant/workload, kiểm soát quyền và lưu lượng nội bộ, mã hóa nếu chọn đúng công nghệ. |
+| Primary role | Ensure tunnel endpoints/devices can exchange packets over infrastructure. | Create logical topologies, segments, or routing paths for apps/tenants. |
+| Common addresses | Router, interface, loopback, and tunnel endpoint IPs. | Workload IPs/MACs, tenant subnets, addresses inside a VPN. |
+| Forwarding mechanisms | Switching/routing, ARP/ND, IGP/BGP, ECMP, fabric ACLs. | Endpoint mapping, tunnels, encapsulation, VRF/VNI, logical routes/policies. |
+| Common failure points | Unreachable tunnel endpoint IP, routing/link/MTU issues, packet loss. | Bad VNI/mapping, wrong tenant route, internal policy, tunnel or control-plane fault. |
+| Application view | Usually hidden underneath. | Usually the network the application believes it is using. |
+| Security controls | Block unauthorized sources to tunnel endpoints; protect devices, infra, and routing. | Isolate tenants/workloads, govern permissions and internal flows, encrypt if chosen. |
 
-**Không có một quan hệ 1–1 cố định:** nhiều overlay có thể dùng chung một underlay; một overlay có thể dùng nhiều đường underlay; overlay này cũng có thể trở thành mạng nền cho một overlay khác. Vì vậy cần xác định rõ *lớp nào được gọi là underlay* trong sơ đồ đang phân tích.
+**There is no fixed 1-to-1 mapping:** many overlays can share one underlay; one overlay can span multiple underlay paths; and one overlay can itself become the transport underlay for another overlay. Always specify *which layer is being called the underlay* in the diagram under analysis.
 
-### Ví dụ đơn giản
+### Simple example
 
-- Máy A có IP ứng dụng `10.10.1.10` đặt tại rack A; máy B có IP ứng dụng `10.10.1.20` đặt tại rack B.
-- Host hoặc thiết bị mạng ở rack A có điểm kết thúc VXLAN (VTEP) `192.0.2.11`; phía rack B là `192.0.2.12`.
-- Hai máy được gắn vào cùng phân đoạn logic có **VNI 10010**.
-- Underlay chỉ cần chuyển tiếp được IP từ `192.0.2.11` tới `192.0.2.12`. Nó không nhất thiết biết địa chỉ `10.10.1.10` hoặc `10.10.1.20`.
+- Host A has application IP `10.10.1.10` in rack A; host B has application IP `10.10.1.20` in rack B.
+- The host or network device in rack A has VXLAN tunnel endpoint (VTEP) `192.0.2.11`; rack B's VTEP is `192.0.2.12`.
+- Both hosts are attached to the same logical segment with **VNI 10010**.
+- The underlay only needs IP reachability from `192.0.2.11` to `192.0.2.12`. It does not need to know about `10.10.1.10` or `10.10.1.20`.
 
-Các địa chỉ `192.0.2.0/24` trong ví dụ thuộc dải dành cho tài liệu. Khi học kiến trúc, nên phân biệt **địa chỉ bên ngoài của tunnel (outer IP)** và **địa chỉ bên trong của workload (inner IP)**.
+The `192.0.2.0/24` addresses in this example belong to a documentation range. When studying architectures, always separate **outer tunnel addresses (outer IP)** from **inner workload addresses (inner IP)**.
 
-## 2. Gói tin đi qua underlay và overlay như thế nào?
+## 2. How packets traverse the underlay and overlay
 
-Một luồng đi từ máy A đến máy B trong VXLAN Ethernet-over-IP có thể được mô tả như sau:
+A flow from host A to host B in VXLAN Ethernet-over-IP can be described as follows:
 
 ```mermaid
 flowchart LR
@@ -52,162 +52,162 @@ flowchart LR
       VA["VTEP A<br/>192.0.2.11"]
     end
     subgraph FAB["IP underlay"]
-      R1["Router / switch L3"]
-      R2["Router / switch L3"]
+      R1["L3 router / switch"]
+      R2["L3 router / switch"]
     end
     subgraph LB["Rack B"]
       VB["VTEP B<br/>192.0.2.12"]
       B["VM B<br/>10.10.1.20"]
     end
-    A -->|"Ethernet frame nội bộ"| VA
+    A -->|"Inner Ethernet frame"| VA
     VA -->|"Outer IP + UDP + VXLAN"| R1
-    R1 -->|"Định tuyến theo outer IP"| R2
+    R1 -->|"Routed by outer IP"| R2
     R2 -->|"Outer IP + UDP + VXLAN"| VB
-    VB -->|"Ethernet frame khôi phục"| B
+    VB -->|"Restored Ethernet frame"| B
 ```
 
-Quy trình chuyển tiếp điển hình:
+Typical forwarding steps:
 
-1. **Máy A phát frame:** ứng dụng gửi dữ liệu theo mạng logic của nó. Frame mang địa chỉ IP nguồn/đích của workload.
-2. **VTEP A tìm điểm đến:** VTEP cần biết MAC/IP đích của tenant tương ứng nằm tại local port hay tại remote VTEP nào. Thông tin có thể đến từ bảng học MAC hoặc control plane như BGP EVPN, tùy kiến trúc.
-3. **VTEP A đóng gói:** thêm VXLAN header có VNI và thêm UDP/IP header ngoài; đích outer IP là `192.0.2.12`.
-4. **Underlay chuyển tiếp:** các router/switch nền chọn next hop bằng outer destination IP. Underlay có thể có nhiều tuyến ECMP và không nhất thiết hiểu địa chỉ workload nằm trong frame.
-5. **VTEP B giải đóng gói:** kiểm tra header, VNI và mapping, rồi chuyển frame tới máy B trong phân đoạn logic phù hợp.
-6. **Chính sách bảo mật có thể áp dụng ở nhiều điểm:** tại workload, tại VTEP, tại firewall giữa phân đoạn và tại fabric. Phải xác định chính xác thứ tự áp dụng theo nền tảng triển khai.
+1. **Host A transmits a frame:** the application sends data over its logical network. The frame carries workload source/destination IPs.
+2. **VTEP A finds the target:** the VTEP determines whether the tenant's destination MAC/IP sits on a local port or behind a remote VTEP. This information comes from MAC learning or a control plane such as BGP EVPN, depending on design.
+3. **VTEP A encapsulates:** adds a VXLAN header containing the VNI and outer UDP/IP headers; the outer destination IP is `192.0.2.12`.
+4. **Underlay forwards:** fabric routers/switches pick next hops using the outer destination IP. The underlay may use multiple ECMP paths and does not need to understand workload addresses inside the frame.
+5. **VTEP B decapsulates:** checks the header, VNI, and mapping, then delivers the frame to host B in the matching logical segment.
+6. **Security policies may apply at multiple points:** at the workload, at the VTEP, at inter-segment firewalls, and on the fabric. Verify the exact evaluation order for the deployed platform.
 
-Từ góc nhìn máy A, nó trao đổi với một máy cùng mạng logic. Từ góc nhìn fabric, nó chuyển tiếp lưu lượng UDP giữa hai VTEP. **Hai góc nhìn đều đúng**, và đều cần thiết khi điều tra sự cố hoặc tấn công.
+From host A's viewpoint, it talks to a machine on the same logical network. From the fabric's viewpoint, it forwards UDP packets between two VTEPs. **Both views are accurate**, and both are needed when investigating outages or attacks.
 
-### 2.1. Cấu trúc gói VXLAN
+### 2.1. VXLAN packet structure
 
-Minh họa giản lược cho IPv4 underlay, VXLAN chuẩn và Ethernet phía trong:
+Simplified illustration for an IPv4 underlay, standard VXLAN, and inner Ethernet:
 
 ```text
-| Ethernet ngoài | IPv4 ngoài | UDP ngoài | VXLAN | Ethernet trong | IP trong | TCP/UDP + dữ liệu |
-|<--------------- gói được vận chuyển qua underlay ------------------------------->|
-                                    VNI          MAC VM A/VM B       10.10.1.x
-                     192.0.2.11 -> 192.0.2.12
+| Outer Ethernet | Outer IPv4 | Outer UDP | VXLAN | Inner Ethernet | Inner IP | TCP/UDP + data |
+|<------------------- packet transported across underlay ------------------------------>|
+                                            VNI      MAC VM A/VM B     10.10.1.x
+                          192.0.2.11 -> 192.0.2.12
 ```
 
-Với VXLAN thông dụng, UDP destination port là **4789** và trường VNI dài **24 bit**. VNI xác định một phân đoạn logic ở cấp overlay; **không phải khóa mã hóa hoặc cơ chế xác thực**. Nếu một thiết bị được cấu hình sai mapping VNI/tenant, tính cô lập có thể bị phá vỡ dù đường underlay hoàn toàn hoạt động.
+In standard VXLAN, the destination UDP port is **4789** and the VNI field is **24 bits** wide. The VNI identifies an overlay logical segment; **it is not an encryption key or authentication mechanism**. If a device is misconfigured with the wrong VNI/tenant mapping, isolation can break even while the underlay functions normally.
 
-### 2.2. Phân biệt ba mặt phẳng
+### 2.2. Distinguishing three planes
 
-- **Underlay forwarding plane:** chuyển gói IP giữa các VTEP, phụ thuộc route, link, next hop, MTU và chính sách của fabric.
-- **Overlay data plane:** đóng/gỡ tunnel, vận chuyển frame/packet theo VNI, tunnel ID hoặc route logic.
-- **Overlay control plane:** phân phối hoặc xác định thông tin endpoint, MAC/IP, VNI, tuyến tenant; trong EVPN-VXLAN thường sử dụng BGP EVPN.
+- **Underlay forwarding plane:** forwards IP packets between VTEPs, governed by routes, links, next hops, MTU, and fabric policies.
+- **Overlay data plane:** encapsulates/decapsulates tunnels and transports frames/packets by VNI, tunnel ID, or logical routes.
+- **Overlay control plane:** distributes or resolves endpoint info, MAC/IP bindings, VNIs, and tenant routes; EVPN-VXLAN commonly uses BGP EVPN.
 
-Nhiều hệ thống có thêm **management plane**: API, controller, cloud console, tài khoản điều hành, công cụ IaC. Người kiểm soát được management plane có thể thay đổi cả phân đoạn logic và chính sách underlay dù không truy cập trực tiếp máy ứng dụng. Vì thế đây là thành phần bắt buộc trong threat model bảo mật mạng.
+Many systems also have a **management plane**: APIs, controllers, cloud consoles, operator accounts, and IaC tools. Anyone controlling the management plane can change both logical segmentation and underlay policies without directly accessing application servers. It is therefore mandatory in any network security threat model.
 
-## 3. Những công nghệ thường gặp và mục đích sử dụng
+## 3. Common technologies and their purposes
 
-| Công nghệ / mô hình | Vận chuyển qua mạng nền | Điều cần hiểu về bảo mật |
+| Technology / model | Transport over underlay | Security takeaways |
 | --- | --- | --- |
-| **VXLAN** | Ethernet frame trong UDP/IP; thường dùng trong data center, virtualized networking. | Mang phân đoạn theo VNI; **không tự mã hóa hoặc xác thực** dữ liệu. Cần bảo vệ VTEP, underlay và quyền cấu hình. |
-| **BGP EVPN + VXLAN** | BGP EVPN phân phối thông tin endpoint/route; VXLAN mang lưu lượng. | An toàn của BGP peering, route import/export, RT/VRF và mapping VNI ảnh hưởng trực tiếp đến cô lập tenant. |
-| **Geneve** | Encapsulation linh hoạt qua UDP/IP; có các trường tùy chọn để mang metadata. | Metadata có thể phục vụ chính sách; không suy ra rằng mọi triển khai Geneve đều mã hóa. UDP port mặc định theo chuẩn là **6081**. |
-| **GRE** | Đóng gói giao thức khác trong IP, thường dùng cho tunnel L3. | GRE thuần không cung cấp mã hóa/bảo đảm nguồn gốc; khi cần bảo mật có thể dùng với IPsec. |
-| **IPsec VPN** | Bảo vệ lưu lượng IP giữa peer/host qua underlay, thường tạo đường hầm L3. | Có thể cung cấp mã hóa, toàn vẹn và xác thực peer nếu cấu hình và quản lý khóa đúng. Phân quyền truy cập vẫn cần riêng. |
-| **WireGuard** | Tunnel L3 qua UDP với mã hóa và xác thực bằng khóa. | Phải quản lý khóa, AllowedIPs và policy host/firewall; kết nối đã mã hóa không đồng nghĩa mọi truy cập bên trong đều hợp lệ. |
-| **MPLS L3VPN / EVPN** | Dùng nhãn và định tuyến của nhà mạng/fabric để tách dịch vụ logic. | Phân tách forwarding/VRF **không mặc nhiên cung cấp mã hóa** dữ liệu khi đi qua miền không tin cậy. |
-| **SD-WAN** | Xây kết nối logic giữa site trên nhiều đường Internet/MPLS/LTE tùy sản phẩm. | Phải kiểm tra cơ chế mã hóa, danh tính site, policy application-aware và bảo vệ controller cụ thể. |
-| **Container/Kubernetes overlay CNI** | Một số CNI dùng VXLAN/Geneve/IP-in-IP; một số dùng route L3 trực tiếp. | **Không mặc định Kubernetes dùng overlay**; NetworkPolicy chỉ có hiệu lực khi CNI thực thi chính sách. |
+| **VXLAN** | Ethernet frames inside UDP/IP; common in data centers and virtualized networking. | Separates segments by VNI; **does not encrypt or authenticate** data by itself. Protect VTEPs, underlay, and config rights. |
+| **BGP EVPN + VXLAN** | BGP EVPN distributes endpoint/route info; VXLAN carries traffic. | Security of BGP peering, route import/export, RTs/VRFs, and VNI mappings directly determines tenant isolation. |
+| **Geneve** | Flexible encapsulation over UDP/IP with optional metadata fields. | Metadata can support policy enforcement; do not assume all Geneve deployments encrypt. Standard default UDP port is **6081**. |
+| **GRE** | Encapsulates other protocols inside IP, often for L3 tunnels. | Plain GRE provides no encryption or origin authentication; pair with IPsec when confidentiality/auth is needed. |
+| **IPsec VPN** | Protects IP traffic between peers/hosts across an underlay, often as an L3 tunnel. | Can provide confidentiality, integrity, and peer auth when configured and keyed properly. Access authorization is still separate. |
+| **WireGuard** | L3 tunnel over UDP using key-based encryption and authentication. | Manage keys, AllowedIPs, and host/firewall policies; an encrypted link does not mean all inner access is authorized. |
+| **MPLS L3VPN / EVPN** | Uses provider/fabric labels and routing to logically separate services. | Forwarding/VRF separation **does not automatically encrypt** data over untrusted domains. |
+| **SD-WAN** | Builds logical site-to-site links across Internet/MPLS/LTE depending on product. | Verify encryption mechanisms, site identity, application-aware policy, and controller hardening. |
+| **Container/Kubernetes overlay CNI** | Some CNIs use VXLAN/Geneve/IP-in-IP; others route L3 directly. | **Do not assume Kubernetes always uses an overlay**; NetworkPolicies work only if the CNI enforces them. |
 
-Một công nghệ có thể có nhiều chế độ hoặc cấu hình. Chẳng hạn **EVPN là cách phân phối thông tin điều khiển**, không phải tên gọi đồng nghĩa của VXLAN; EVPN có thể dùng với các data plane khác. Cũng cần phân biệt VPN phục vụ bảo mật kết nối với mạng overlay phục vụ topology và multi-tenancy: chúng có thể kết hợp nhưng giải quyết các yêu cầu khác nhau.
+One technology can support multiple modes. For example, **EVPN is a control-plane distribution method**, not a synonym for VXLAN; EVPN can pair with other data planes. Likewise, distinguish VPNs built for link security from overlays built for topology and multi-tenancy: they can work together, but solve different problems.
 
-## 4. Tại sao cần overlay thay vì chỉ dùng underlay?
+## 4. Why use an overlay instead of only an underlay?
 
-### 4.1. Tách topology ứng dụng khỏi topology thiết bị
+### 4.1. Decouple application topology from hardware topology
 
-Ứng dụng có thể mở rộng từ rack này sang rack khác mà không đòi hỏi mỗi switch underlay phải mang cấu hình L2/VLAN của tất cả tenant. Các VTEP tạo và hủy tunnel/mapping theo vòng đời workload. Với môi trường nhiều tenant, những mạng logic có thể dùng dải IP trùng nhau khi được cách ly bằng VRF/VNI và chính sách tương ứng.
+Applications can scale across racks without requiring every underlay switch to carry L2/VLAN configs for every tenant. VTEPs create and tear down tunnels/mappings dynamically with workload lifecycles. In multi-tenant environments, logical networks can reuse overlapping IP ranges when isolated via VRFs/VNIs and matching policies.
 
-### 4.2. Di chuyển workload và mở rộng phân đoạn
+### 4.2. Workload mobility and segment expansion
 
-Máy ảo di chuyển sang host khác có thể giữ địa chỉ logic nếu kiến trúc overlay hỗ trợ. Điều này hữu ích cho môi trường ảo hóa và data center fabric. Tuy nhiên kéo dài L2 không phải lựa chọn luôn tốt: broadcast domain lớn, sự kiện MAC mobility và các vấn đề ARP/ND có thể gây khó vận hành. Khi có thể, thiết kế L3 và phân đoạn rõ ràng thường dễ mở rộng và quan sát hơn.
+A VM migrating to another host can keep its logical address if the overlay architecture supports it. This helps in virtualization and data-center fabrics. Still, stretching Layer 2 is not always ideal: large broadcast domains, MAC mobility churn, and ARP/ND issues complicate operations. Where feasible, Layer 3 designs with explicit segmentation scale and observe more cleanly.
 
-### 4.3. Tối ưu đường vật lý độc lập
+### 4.3. Optimize physical paths independently
 
-Underlay có thể dùng ECMP để trải lưu lượng qua nhiều đường giữa VTEP. Overlay quyết định quan hệ logic; underlay quyết định cách vận chuyển. Tính dự phòng của underlay giúp các tunnel tồn tại khi một đường vật lý hỏng, **nếu** routing hội tụ và các tuyến thay thế hoạt động.
+The underlay can use ECMP to spread tunnel flows across multiple links between VTEPs. The overlay governs logical relationships; the underlay governs physical transport. Underlay redundancy keeps tunnels alive when a physical link fails, **provided** routing converges and backup paths stay valid.
 
-### 4.4. Triển khai nhanh từ phần mềm
+### 4.4. Rapid software-driven provisioning
 
-Cloud và hạ tầng ảo hóa thường tạo subnet, mạng workload, gateway và policy theo API mà không cần cấu hình thủ công từng dây mạng. Mặt trái là cấu hình logic có thể thay đổi nhanh hơn quy trình kiểm kê và đánh giá bảo mật truyền thống. Cần giám sát thay đổi controller, định danh API và cấu hình IaC.
+Cloud and virtualized platforms create subnets, workload networks, gateways, and policies via APIs without rewiring cables. The downside is that logical configs can change faster than traditional asset inventories and security reviews. Monitor controller changes, API identities, and IaC pipelines.
 
-## 5. Underlay tốt cần đáp ứng điều gì?
+## 5. What must a good underlay provide?
 
-Overlay phụ thuộc vào mạng nền. Những yếu tố chính:
+Overlays depend on the underlying network. Key requirements:
 
-- **Reachability:** các VTEP/tunnel peer được phép và định tuyến tới nhau theo đúng địa chỉ nguồn/đích.
-- **Ổn định định tuyến:** hội tụ khi link hoặc thiết bị lỗi; tránh blackhole, vòng lặp và route bất đối xứng gây lỗi với stateful firewall.
-- **MTU đồng nhất trên đường đi:** chứa được gói ngoài sau encapsulation, tránh bị rơi gói lớn hoặc fragment không mong muốn.
-- **ECMP và hashing:** phân tải các luồng tunnel qua nhiều đường; cần quan sát mất cân bằng, reordering và tác động của NAT/tunnel port.
-- **Độ trễ và jitter:** tunnel không loại bỏ giới hạn vật lý. Trải qua nhiều hop hoặc mã hóa sẽ tăng công việc xử lý và có thể ảnh hưởng ứng dụng.
-- **Kiểm soát lưu lượng:** chỉ cho phép tunnel port và peer cần thiết; tách control plane và management plane; chống thay đổi route trái phép.
-- **Quan sát:** có log, flow telemetry, packet capture được cấp quyền và khả năng liên hệ outer flow với tenant/inner workload.
+- **Reachability:** VTEPs/tunnel peers can reach each other by routing and policy on exact source/destination addresses.
+- **Routing stability:** fast convergence on link or node faults; avoid blackholes, loops, and asymmetric routes that break stateful firewalls.
+- **Consistent path MTU:** accommodates outer encapsulation headers to prevent blackholed large packets or unwanted fragmentation.
+- **ECMP and hashing:** balances tunnel flows across links; watch for imbalance, packet reordering, and NAT/tunnel-port effects.
+- **Latency and jitter:** tunnels do not remove physical limits. Extra hops or encryption add processing work that can affect apps.
+- **Traffic control:** allow only necessary tunnel ports and peers; isolate control and management planes; prevent unauthorized route changes.
+- **Observability:** logs, flow telemetry, authorized packet captures, and correlation between outer flows and inner tenant workloads.
 
-Underlay hoạt động không ổn định có thể làm mọi tenant trên cùng fabric bị ảnh hưởng, dù cấu hình từng overlay chính xác. Đây là lý do không nên phân tích hiệu năng hoặc sự cố an ninh chỉ từ dấu hiệu bên trong máy ảo.
+An unstable underlay can disrupt every tenant on the fabric even when every overlay config is accurate. That is why performance or security incidents must not be diagnosed solely from symptoms inside a VM.
 
-## 6. MTU và chi phí đóng gói
+## 6. MTU and encapsulation overhead
 
-Encapsulation thêm header. Nếu bỏ qua phần tăng kích thước này, ứng dụng có thể gặp hiện tượng **gói nhỏ đi được, gói lớn bị mất**. Lỗi thường xuất hiện với file upload, TLS record lớn hoặc kết nối đi qua nhiều tunnel.
+Encapsulation adds headers. Ignoring this extra size causes **small packets to succeed while large packets drop**. Failures typically surface during file uploads, large TLS records, or nested tunnels.
 
-Với **VXLAN chuẩn, IPv4 outer và Ethernet inner không có tag bổ sung**, phần tăng kích thước của gói IP khi truyền trên underlay thường được tính:
+For **standard VXLAN, IPv4 outer, and untagged inner Ethernet**, the size increase over the inner IP packet on the underlay is typically calculated as:
 
-| Thành phần thêm | Số byte |
+| Added header | Bytes |
 | --- | ---: |
-| IPv4 header ngoài (không option) | 20 |
-| UDP header ngoài | 8 |
+| Outer IPv4 header (no options) | 20 |
+| Outer UDP header | 8 |
 | VXLAN header | 8 |
-| Ethernet header bên trong | 14 |
-| **Tổng tăng so với inner IP packet** | **50** |
+| Inner Ethernet header | 14 |
+| **Total overhead over inner IP packet** | **50** |
 
-Ví dụ, nếu một link underlay có IP MTU **1500 byte** thì để giữ toàn bộ VXLAN packet trong giới hạn, inner IP MTU tối đa khoảng **1450 byte** theo các giả định trên: `1500 − 50 = 1450`. Dùng outer IPv6 cơ bản thay cho IPv4 làm header ngoài tăng thêm 20 byte, nên giới hạn tương ứng khoảng **1430 byte**. Outer VLAN tag, Ethernet/FCS và những cơ chế tunnel khác có các quy ước tính kích thước riêng; Geneve có thể chứa option header thay đổi độ dài. Không sao chép một con số MTU cho mọi kiến trúc.
+For instance, if an underlay link has an IP MTU of **1500 bytes**, keeping the entire VXLAN packet within that limit yields a maximum inner IP MTU around **1450 bytes** under these assumptions: `1500 − 50 = 1450`. Using basic outer IPv6 instead of IPv4 adds 20 more bytes to the outer header, lowering the inner limit to about **1430 bytes**. Outer VLAN tags, Ethernet/FCS, and other tunnel formats have their own overhead calculations; Geneve can carry variable-length option headers. Never copy a single MTU number blindly across architectures.
 
-Nếu muốn giữ MTU 1500 cho workload, underlay cần hỗ trợ tối thiểu IP MTU 1550 trên toàn tuyến trong ví dụ VXLAN/IPv4 này, hoặc dùng một mức MTU lớn hơn phù hợp chính sách thiết bị. Các mạng data center có thể cấu hình jumbo frame, nhưng **cả đường đi phải hỗ trợ**; tăng MTU tại một interface đơn lẻ không giải quyết được đường hầm.
+If workloads must keep a 1500-byte MTU, the underlay must support at least 1550-byte IP MTU end-to-end in this VXLAN/IPv4 example, or a larger fabric MTU per device policy. Data-center networks often configure jumbo frames, yet **every hop along the path must support them**; raising MTU on a single interface does not fix the tunnel path.
 
-Các nguyên tắc vận hành:
+Operational practices:
 
-1. Kiểm tra MTU trên interface workload, VTEP và từng đoạn underlay; đối chiếu các lớp đóng gói bổ sung.
-2. Bảo đảm **Path MTU Discovery** hoạt động; tránh chặn toàn bộ ICMP cần thiết cho PMTUD (như IPv4 fragmentation-needed và ICMPv6 Packet Too Big).
-3. Nếu dùng MSS clamping cho TCP, xem đó là biện pháp phù hợp với thiết kế chứ không phải cách chữa mọi lỗi MTU; UDP cũng cần được xem xét.
-4. Giám sát dropped packets, fragmentation, ICMP báo lỗi, retransmission và tunnel counters; đừng kết luận chỉ vì ping payload nhỏ thành công.
+1. Check MTU on workload interfaces, VTEPs, and every underlay segment; verify any extra encapsulation layers.
+2. Ensure **Path MTU Discovery** works; avoid blocking essential ICMP messages needed by PMTUD (such as IPv4 fragmentation-needed and ICMPv6 Packet Too Big).
+3. If using TCP MSS clamping, treat it as a deliberate design aid rather than a universal MTU fix; UDP traffic also needs attention.
+4. Monitor dropped packets, fragmentation, ICMP error messages, retransmissions, and tunnel counters; never conclude health solely because small pings pass.
 
-## 7. Ba điều thường bị nhầm: overlay, segmentation và encryption
+## 7. Three easily confused concepts: overlay, segmentation, and encryption
 
-**Overlay** trả lời: *tạo và vận chuyển mạng logic như thế nào?*
+**Overlay** answers: *how is a logical network built and transported?*
 
-**Segmentation** trả lời: *những nhóm workload/tài khoản nào được phép liên lạc?*
+**Segmentation** answers: *which workload or account groups are permitted to communicate?*
 
-**Encryption** trả lời: *người quan sát trên đường truyền có thể đọc hoặc sửa dữ liệu mà không bị phát hiện không?*
+**Encryption** answers: *can an on-path observer read or alter data undetected?*
 
-Ba mục tiêu liên quan nhưng không đồng nhất.
+These three goals relate closely but are not identical.
 
-Ví dụ, VXLAN với VNI 10010 và 20020 có thể chia traffic của hai tenant thành hai phân đoạn logic. Nhưng nếu policy tại VTEP, gateway, VRF hoặc route leak cho phép lưu lượng không mong muốn, việc có hai VNI không đủ để chứng minh an toàn. Ngược lại, tunnel WireGuard có mã hóa tốt vẫn có thể cấp cho người dùng quyền tới cả subnet quản trị nếu firewall/AllowedIPs cấu hình quá rộng.
+For example, VXLAN with VNI 10010 and VNI 20020 splits two tenants' traffic into two logical segments. Yet if policies on VTEPs, gateways, VRFs, or route leaks allow unwanted traffic, two VNIs do not prove security. Conversely, an encrypted WireGuard tunnel can still grant a user access to the whole management subnet if firewall rules or `AllowedIPs` are too broad.
 
-| Câu hỏi an ninh | Tính năng liên quan | Cần kiểm chứng thêm |
+| Security question | Related mechanism | What else to verify |
 | --- | --- | --- |
-| Hai tenant dùng cùng dải `10.0.0.0/8` nhưng không nhìn thấy nhau? | VNI/VRF và route isolation. | Route import/export, gateway, ACL và thử nghiệm lưu lượng chéo tenant. |
-| VTEP A trao đổi gói với VTEP B qua mạng không tin cậy? | Đường tunnel/underlay có thể được bảo vệ bằng IPsec hoặc giải pháp mã hóa khác. | Danh tính peer, quản lý khóa, thuật toán và thực tế traffic có đi qua tunnel bảo vệ. |
-| Nhân viên được dùng app nhưng không được chạm SSH database? | Firewall, zero trust policy, identity-aware gateway. | Quyền từng vai trò và reachability thực tế từ nhiều nguồn. |
-| Thiết bị giám sát có nhìn thấy lưu lượng ứng dụng? | Sensor trước/sau điểm encapsulation hoặc tại endpoint/VTEP. | Lưu lượng mã hóa, độ phủ mirror, quyền truy cập telemetry. |
-| Một VTEP lạ gửi gói VXLAN giả vào fabric? | ACL/chặn nguồn tới UDP 4789, xác thực hạ tầng, bảo vệ control plane. | Danh sách peer hợp lệ và kiểm tra spoofing trên underlay. |
+| Two tenants use `10.0.0.0/8` without seeing each other? | VNI/VRF and route isolation. | Route import/export, gateways, ACLs, cross-tenant reachability tests. |
+| VTEP A exchanges packets with VTEP B over untrusted network? | Tunnel/underlay protected via IPsec or other encryption. | Peer identity, key management, ciphers, and whether traffic really enters the protected tunnel. |
+| Employees can use an app but cannot SSH to the DB? | Firewall, zero-trust policy, identity-aware gateway. | Per-role permissions and actual reachability from multiple sources. |
+| Monitoring tools see application traffic? | Sensors placed before/after encapsulation or at endpoint/VTEP. | Encrypted traffic, mirror coverage, telemetry access controls. |
+| Rogue VTEP injects forged VXLAN packets into fabric? | ACLs blocking untrusted sources to UDP 4789, infra auth, control-plane hardening. | Valid peer allowlists and anti-spoofing checks on the underlay. |
 
-Đừng dùng **VNI làm tín hiệu định danh người dùng** hoặc **tồn tại tunnel làm bằng chứng đã mã hóa**. Chính sách Zero Trust cần xác minh danh tính, trạng thái thiết bị, quyền truy cập tài nguyên và ngữ cảnh phiên ngay cả khi traffic được vận chuyển trong một mạng overlay riêng.
+Never use a **VNI as a user-identity signal** or **a tunnel's existence as proof of encryption**. Zero Trust policies verify identity, device posture, resource authorization, and session context even when traffic rides inside a private overlay.
 
-## 8. Mô hình hóa mối đe dọa cho kiến trúc overlay/underlay
+## 8. Threat modeling an overlay/underlay architecture
 
-Một sơ đồ kiến trúc phải nêu rõ các ranh giới: endpoint/workload → VTEP, VTEP → underlay, underlay → VTEP đích, giữa các VNI/VRF, controller → thiết bị mạng, và giao diện quản trị → người quản trị.
+An architectural diagram should highlight every boundary: endpoint/workload → VTEP, VTEP → underlay, underlay → destination VTEP, across VNIs/VRFs, controller → network gear, and admin UI → administrators.
 
 ```mermaid
 flowchart TB
     subgraph T1["Tenant A - VNI 10010"]
-      APP["Ứng dụng A"]
+      APP["App A"]
       DB["Database A"]
     end
     subgraph T2["Tenant B - VNI 20020"]
-      BAPP["Ứng dụng B"]
+      BAPP["App B"]
     end
-    subgraph O["Overlay gateways và policy"]
-      GW["Gateway / firewall tenant"]
+    subgraph O["Overlay gateways and policy"]
+      GW["Tenant gateway / firewall"]
       VA["VTEP / workload networking"]
       VB["VTEP / workload networking"]
     end
@@ -216,7 +216,7 @@ flowchart TB
     end
     subgraph C["Control & management"]
       CP["EVPN controller / BGP peers"]
-      ADM["IAM + API quản trị"]
+      ADM["IAM + management API"]
     end
     APP --> VA
     DB --> VA
@@ -225,203 +225,202 @@ flowchart TB
     FAB <--> VB
     VA <--> GW
     VB <--> GW
-    CP -. "Phân phối endpoint/route" .-> VA
-    CP -. "Phân phối endpoint/route" .-> VB
-    ADM -. "Cấu hình được ủy quyền" .-> CP
+    CP -. "Distribute endpoints/routes" .-> VA
+    CP -. "Distribute endpoints/routes" .-> VB
+    ADM -. "Authorized config" .-> CP
 ```
 
-Đường giữa tenant A và B chỉ hợp lệ khi có **chính sách cho phép rõ ràng** tại gateway/firewall tương ứng. Sơ đồ cho thấy điểm kiểm tra, không hàm ý controller, gateway và VTEP phải là các thiết bị vật lý riêng trong mọi sản phẩm.
+Paths between Tenant A and Tenant B are valid only when governed by an **explicit allow policy** at the corresponding gateway/firewall. The diagram shows inspection points and does not imply controllers, gateways, and VTEPs must be separate physical boxes in every product.
 
-| Mối đe dọa | Điều kiện hoặc tác động có thể xảy ra | Kiểm soát/đối chứng |
+| Threat | Condition or potential impact | Controls / verification |
 | --- | --- | --- |
-| **Giả mạo VTEP hoặc gửi tunnel packet trái phép** | Nguồn không hợp lệ chạm được tunnel endpoint, có thể thử tiêm frame/packet vào VNI. | Chỉ cho VTEP được quản lý trao đổi tunnel, chống IP spoofing, xác minh peer và sự kiện drop. |
-| **Lộ dữ liệu trên underlay** | Encapsulation thuần (VXLAN/GRE) truyền payload không mã hóa qua miền không tin cậy. | Dùng tunnel có bảo vệ mật mã khi threat model yêu cầu, kết hợp TLS/mTLS cấp ứng dụng nếu phù hợp. |
-| **Route leak giữa tenant** | Sai import/export route target, VRF, policy hoặc map VNI gây mất cô lập. | Template chuẩn, kiểm thử kết nối chéo tenant, review và cảnh báo thay đổi route. |
-| **Chiếm management/control plane** | Token quản trị, BGP peering hoặc controller bị lạm dụng để đổi mapping/route/policy. | IAM tối thiểu, MFA quản trị, bảo vệ kênh/peering, audit log, kiểm soát thay đổi. |
-| **Lateral movement trong cùng VNI** | Workload bị chiếm có thể kết nối sang máy khác cùng segment khi không có policy east-west. | Microsegmentation, host firewall, identity-based authorization và detection. |
-| **DoS hoặc quá tải VTEP** | Flood traffic/unknown unicast, bảng MAC lớn, quá tải encapsulation hay CPU. | Rate limit theo thiết kế, giới hạn BUM, capacity planning, giám sát control/data plane. |
-| **Điểm mù IDS/IPS** | Sensor tại underlay thấy outer header mà không giải mã/giải đóng gói inner traffic. | Đặt sensor tại endpoint/VTEP hoặc dùng giải pháp nhận biết tunnel; kết hợp log ứng dụng. |
-| **MTU blackhole** | Gói có encapsulation vượt MTU, ICMP PMTUD bị chặn. | Kiểm tra MTU toàn tuyến, cho phép ICMP cần thiết, giám sát packet drop. |
+| **VTEP spoofing or unauthorized tunnel packets** | Unauthorized source reaches tunnel endpoint and tries injecting frames/packets into a VNI. | Permit tunnels only between managed VTEPs, anti-spoofing, peer validation, drop monitoring. |
+| **Data exposure on the underlay** | Plain encapsulation (VXLAN/GRE) sends unencrypted payloads over untrusted links. | Use cryptographically protected tunnels when threat model requires, plus app-level TLS/mTLS where suitable. |
+| **Cross-tenant route leak** | Misconfigured route target import/export, VRF, policy, or VNI map breaks isolation. | Standard templates, cross-tenant negative tests, reviews, route-change alerts. |
+| **Management/control plane compromise** | Stolen admin tokens, BGP peering, or controller abused to rewrite mappings/routes/policies. | Least-privilege IAM, admin MFA, protected control channels/peering, audit logs, change control. |
+| **Lateral movement inside one VNI** | Compromised workload reaches peers in the same segment lacking east–west rules. | Microsegmentation, host firewalls, identity-based authorization, detection. |
+| **DoS or VTEP overload** | Unknown-unicast flooding, MAC table bloat, encapsulation or CPU exhaustion. | Designed rate limits, BUM suppression, capacity planning, control/data plane monitoring. |
+| **IDS/IPS blind spots** | Underlay sensor sees only outer headers without decrypting/decapsulating inner traffic. | Place sensors at endpoints/VTEPs or use tunnel-aware inspection; correlate app logs. |
+| **MTU blackhole** | Encapsulated packets exceed MTU and PMTUD ICMP is blocked. | End-to-end MTU checks, permit required ICMP, monitor packet drops. |
 
-### 8.1. STRIDE đặt vào từng ranh giới
+### 8.1. Applying STRIDE at each boundary
 
-- **Spoofing:** ai có thể giả mạo tunnel peer, MAC/IP workload hoặc danh tính quản trị?
-- **Tampering:** route/VNI/policy hoặc dữ liệu trong tunnel có thể bị thay đổi ở đâu?
-- **Repudiation:** log có ghi ai tạo overlay, thay đổi route target, mở tunnel port hay cấp quyền không?
-- **Information disclosure:** payload có lộ trên fabric/nhà mạng? Route leak có làm lộ tenant khác không?
-- **Denial of service:** bão BUM, lỗi fabric hoặc controller có ảnh hưởng đồng thời nhiều tenant không?
-- **Elevation of privilege:** từ một máy trong VNI có vượt qua gateway hoặc chiếm quyền cấu hình hạ tầng được không?
+- **Spoofing:** who can spoof a tunnel peer, workload MAC/IP, or admin identity?
+- **Tampering:** where can routes/VNIs/policies or in-tunnel data be altered?
+- **Repudiation:** do logs record who created overlays, altered route targets, opened tunnel ports, or granted permissions?
+- **Information disclosure:** are payloads exposed on the fabric/carrier? Can route leaks expose another tenant?
+- **Denial of service:** can BUM storms, fabric faults, or controller outages impact multiple tenants simultaneously?
+- **Elevation of privilege:** can a host inside a VNI bypass a gateway or take over infrastructure configuration?
 
-Mô hình hóa phải bắt đầu từ một năng lực thực tế của tác nhân: người ngoài Internet, đối tác có tài khoản VPN, workload đã bị xâm nhập hoặc người quản trị có quyền giới hạn. Không mặc định mọi tác nhân đều điều khiển được underlay hoặc control plane.
+Threat modeling should start from realistic actor capabilities: an external Internet attacker, a partner with a VPN account, a compromised workload, or an admin with scoped permissions. Do not assume every actor already controls the underlay or control plane.
 
-### 8.2. Phòng vệ nhiều lớp
+### 8.2. Defense in depth
 
-Một kiến trúc thực tế có thể dùng đồng thời: underlay ACL giới hạn peer, thiết lập kênh tunnel bảo mật khi cần, VRF/VNI phân tách forwarding, firewall/NetworkPolicy kiểm soát east-west, TLS/mTLS cho dịch vụ nhạy cảm, MFA/IAM cho management plane, và IDS/IPS/flow log để phát hiện bất thường. **Mỗi lớp phải có phạm vi và bằng chứng thực thi**, tránh coi nhiều cấu hình trên giấy là nhiều lớp phòng vệ có hiệu lực.
+A realistic architecture may combine: underlay ACLs limiting peers, encrypted tunnel transports where needed, VRF/VNI forwarding separation, firewalls/NetworkPolicies controlling east–west flows, TLS/mTLS for sensitive services, MFA/IAM on the management plane, and IDS/IPS/flow logs for anomaly detection. **Every layer must have clear scope and verification evidence** rather than mistaking paper configs for effective defense in depth.
 
-## 9. Thiết kế phân đoạn và giám sát ở đâu?
+## 9. Where should segmentation and monitoring be placed?
 
-Đặt chính sách chỉ ở một nơi có thể để lại đường vòng. Ví dụ workload cùng VNI chuyển tiếp tại VTEP mà không đi qua firewall trung tâm, do đó policy firewall giữa VLAN/VRF ở gateway không tự động chặn giao tiếp trong cùng segment.
+Enforcing policy at a single place can leave bypass paths. For instance, workloads in the same VNI may forward directly between VTEPs without passing through a central firewall, meaning inter-VLAN/inter-VRF firewall policies at a gateway do not automatically block intra-segment traffic.
 
-Một cách suy nghĩ theo luồng:
+Thinking by flow path:
 
-| Điểm triển khai | Nhìn thấy loại lưu lượng | Việc nên kiểm tra |
+| Enforcement / observation point | Traffic visible | What to inspect |
 | --- | --- | --- |
-| Workload/host firewall | IP và port của ứng dụng trước đóng gói hoặc sau giải đóng gói. | Quyền từng dịch vụ, east-west traffic, quy tắc theo workload. |
-| VTEP / distributed firewall | Mapping tenant/VNI và thông tin inner traffic tùy nền tảng. | Phân đoạn tenant, chống spoofing, policy trước/sau encapsulation. |
-| Underlay switch/router | Outer IP, outer UDP port, ECMP next hop, MTU và thống kê flow. | Peer VTEP hợp lệ, khả năng định tuyến, drop và congestion. |
-| Inter-VRF/tenant gateway | Lưu lượng được định tuyến qua ranh giới tenant. | Chính sách truy cập chéo tenant và ghi log; kiểm tra đường bypass. |
-| Controller/BGP EVPN | Thông tin phân phối endpoint, MAC/IP, route, RT/VRF. | Thay đổi mapping bất thường, sai route import/export, bảo mật peering. |
-| Cloud/API/IaC | Ý định cấu hình và quyền tạo/chỉnh sửa overlay, policy. | Audit thay đổi public endpoint, VNI/route/security rule và tài khoản cấp quyền. |
+| Workload/host firewall | Application IPs and ports before encapsulation or after decapsulation. | Per-service permissions, east–west traffic, workload-level rules. |
+| VTEP / distributed firewall | Tenant/VNI mappings and inner traffic details depending on platform. | Tenant isolation, anti-spoofing, pre/post-encapsulation policy. |
+| Underlay switch/router | Outer IPs, outer UDP ports, ECMP next hops, MTU, flow stats. | Valid VTEP peers, reachability, drops, congestion. |
+| Inter-VRF/tenant gateway | Traffic routed across tenant boundaries. | Cross-tenant access policies and logging; verify no bypass paths exist. |
+| Controller/BGP EVPN | Endpoint distribution, MAC/IP bindings, routes, RTs/VRFs. | Anomalous mapping changes, wrong import/export, peering security. |
+| Cloud/API/IaC | Configuration intent and permissions to create/edit overlays and policies. | Audits of public endpoints, VNI/route/security rule changes, privileged accounts. |
 
-Ví dụ cơ bản: muốn ngăn database tenant A truy cập từ tenant B, cần đặt policy ở **đường kết nối thực sự được dùng**. Nếu traffic liên tenant đi qua gateway, firewall tại gateway rất có giá trị. Nếu có một route, interface hoặc tunneling path khác đi thẳng giữa hai mạng, phải kiểm tra và loại bỏ đường vòng đó.
+Basic example: to prevent Tenant B from accessing Tenant A's database, enforce policy along **the actual path taken**. If inter-tenant traffic passes through a gateway, a gateway firewall is valuable. If another route, interface, or direct tunnel connects both networks, find and eliminate that bypass.
 
-## 10. Những tình huống triển khai phổ biến
+## 10. Common deployment scenarios
 
-### 10.1. Data center: EVPN-VXLAN trên IP fabric
+### 10.1. Data center: EVPN-VXLAN over an IP fabric
 
-Spine-leaf cung cấp underlay IP với ECMP. Leaf hoặc hypervisor đóng vai trò VTEP. VXLAN mang những phân đoạn tenant qua fabric; BGP EVPN có thể phân phối MAC/IP reachability và prefix. Các rack có thể chứa workload cùng tenant mà không cần kéo mọi VLAN qua từng cổng vật lý.
+Spine-leaf topologies provide an IP underlay with ECMP. Leaf switches or hypervisors act as VTEPs. VXLAN carries tenant segments across the fabric; BGP EVPN distributes MAC/IP reachability and prefixes. Racks can host workloads from the same tenant without stretching every VLAN across every physical switch port.
 
-Bảo mật cần tập trung vào việc chỉ cho phép VTEP hợp lệ, kiểm soát inter-VRF routing, quản lý BGP peering, áp dụng policy east-west và bảo vệ hệ thống automation. Khi một tenant mất kết nối, phải phân biệt lỗi underlay tới VTEP với lỗi EVPN/VNI mapping.
+Security focuses on permitting only valid VTEPs, governing inter-VRF routing, securing BGP peering, enforcing east–west policies, and protecting automation. When a tenant loses connectivity, separate underlay reachability to the VTEP from EVPN/VNI mapping faults.
 
-### 10.2. Kubernetes và container networking
+### 10.2. Kubernetes and container networking
 
-Pod có thể mang địa chỉ mạng riêng của cluster; tùy CNI, luồng giữa pod ở hai node được tunnel bằng VXLAN/Geneve, route L3 trực tiếp hoặc chuyển tiếp theo cơ chế khác. **Pod network không đồng nghĩa chắc chắn với overlay**.
+Pods receive cluster-managed IPs via the CNI; depending on the CNI, cross-node pod traffic may be tunneled with VXLAN/Geneve, routed directly at L3, or forwarded via another mechanism. **Pod networking does not automatically imply an overlay.**
 
-Bài toán an ninh là xác định:
+Security analysis verifies:
 
-1. Pod CIDR, node IP, gateway và đường thực tế giữa các node.
-2. CNI có tạo tunnel không, giao thức gì và pod-to-pod traffic được xử lý ở chỗ nào.
-3. NetworkPolicy có được CNI thực thi không; policy mặc định cho ingress/egress và namespace có đáp ứng yêu cầu không.
-4. Có traffic đi vòng qua policy qua hostNetwork, NodePort, Service, gateway hay đường quản trị không; kết luận phải dựa trên triển khai cụ thể.
-5. Quan sát được pod-to-pod flow ở đâu khi underlay chỉ thấy node IP hoặc tunnel packet.
+1. Pod CIDRs, node IPs, gateways, and actual paths between nodes.
+2. Whether the CNI builds tunnels, which protocol it uses, and where pod-to-pod traffic is processed.
+3. Whether NetworkPolicies are enforced by the CNI; whether default ingress/egress and namespace rules meet requirements.
+4. Whether traffic can bypass policies via `hostNetwork`, NodePort, Services, gateways, or admin paths; base conclusions on the actual deployment.
+5. Where pod-to-pod flows are observable when the underlay sees only node IPs or tunnel packets.
 
-### 10.3. Kết nối chi nhánh qua VPN hoặc SD-WAN
+### 10.3. Connecting branches via VPN or SD-WAN
 
-Hai site có thể dùng Internet, leased line và LTE làm underlay, đồng thời thiết lập tunnel có mã hóa cho lưu lượng nghiệp vụ. Chính sách chọn đường có thể phụ thuộc độ trễ, mất gói và ứng dụng; thay đổi underlay route có thể không làm thay đổi địa chỉ logic bên trong VPN.
+Sites can use the Internet, leased lines, and LTE as an underlay while establishing encrypted tunnels for business traffic. Path selection may consider latency, packet loss, and application type; underlay route changes need not change logical addresses inside the VPN.
 
-Cần xác thực từng thiết bị/site, giới hạn subnet được phép đi qua tunnel, tách mạng khách/IoT/máy trạm và giám sát cả thiết lập tunnel lẫn trạng thái từng ISP. VPN hoạt động không bảo đảm ứng dụng đầu cuối có quyền truy cập đúng.
+Authenticate every device/site, limit subnets permitted across tunnels, isolate guest/IoT/workstation networks, and monitor both tunnel status and individual ISP circuits. An active VPN does not guarantee end applications have right access controls.
 
-### 10.4. Cloud và hybrid cloud
+### 10.4. Cloud and hybrid cloud
 
-VPC/VNet, virtual router, endpoint/private link, cloud load balancer và kết nối site-to-site tạo ra các mạng logic được điều khiển bằng API; cơ chế underlay/overlay nội bộ tùy nhà cung cấp. Không nên suy diễn rằng mọi VPC thực thi bằng VXLAN hay mọi mạng private đều không có đường ra Internet.
+VPCs/VNets, virtual routers, endpoints/private links, cloud load balancers, and site-to-site interconnects form API-driven logical networks whose internal underlay/overlay implementation belongs to the provider. Never assume every VPC runs VXLAN or that every private network lacks an Internet path.
 
-Bên cạnh sơ đồ subnet, phải kiểm tra route table, security group, network ACL, peering/transit gateway, private/public endpoint và IAM. Kết nối hybrid đòi hỏi xem cả định tuyến site-to-site, DNS hai phía và phạm vi traffic được cho phép trên từng hướng.
+Beyond subnet diagrams, verify route tables, security groups, network ACLs, peering/transit gateways, private/public endpoints, and IAM. Hybrid links require checking site-to-site routing, bidirectional DNS, and permitted traffic in each direction.
 
-## 11. Hướng dẫn phân tích lưu lượng và xử lý sự cố theo từng lớp
+## 11. Layer-by-layer traffic analysis and troubleshooting guide
 
-Hãy dùng thứ tự điều tra sau để tránh nhầm triệu chứng ở overlay với nguyên nhân tại underlay.
+Follow this sequence to avoid confusing an overlay symptom with an underlay root cause.
 
-### Bước 1 — Mô tả luồng nghiệp vụ
+### Step 1 — Describe the business flow
 
-Ghi rõ `workload A -> workload B`, IP và port phía trong, VNI/VRF, tenant, tên service, thời điểm và lỗi ứng dụng. Phân biệt không kết nối được, kết nối chậm, chỉ lỗi payload lớn hay truy cập bị từ chối do policy.
+Document `workload A -> workload B`, inner IPs and ports, VNI/VRF, tenant, service name, timestamp, and application error. Distinguish total failure, high latency, large-payload-only failure, or policy denial.
 
-### Bước 2 — Xác định tunnel và đường dưới
+### Step 2 — Identify the tunnel and underlay path
 
-Xem hai workload nằm cùng node, cùng VNI, liên VNI hay liên site. Tìm IP VTEP ở hai đầu và giao thức tunnel; kiểm tra reachability và route giữa peer theo hướng đi và hướng về. **Đừng kiểm tra chỉ route tới inner IP trên router underlay** nếu nó không tham gia định tuyến các prefix đó.
+Check whether the two workloads sit on the same node, same VNI, different VNIs, or different sites. Identify both endpoint VTEP IPs and the tunnel protocol; verify reachability and bidirectional routes between peers. **Do not look up inner workload IPs on an underlay router** if it does not route tenant prefixes.
 
-Các lệnh minh họa trên Linux, chỉ trên thiết bị bạn được phép quản trị:
+Illustrative Linux commands, run only on systems you are authorized to manage:
 
 ```bash
-# Xem interface, route và MTU của host/VTEP
+# Inspect interfaces, routes, and MTU on the host/VTEP
 ip -br address
 ip route
 ip -d link show
 
-# Nếu VTEP đích trong bài tập là 192.0.2.12
+# If the target VTEP in the exercise is 192.0.2.12
 ip route get 192.0.2.12
 
-# Kiểm tra các interface VXLAN do Linux network stack quản lý
+# Inspect VXLAN interfaces managed by the Linux network stack
 ip -d link show type vxlan
 
-# Bảng forwarding L2 trên bridge; một số nền tảng không dùng bridge Linux
+# L2 forwarding database on a bridge; some platforms do not use Linux bridges
 bridge fdb show
 ```
 
-Các lệnh trên có thể không thể hiện đầy đủ trạng thái của thiết bị switch phần cứng, giải pháp eBPF hoặc CNI riêng. Khi đó phải dùng telemetry hoặc giao diện quan sát được hỗ trợ bởi nền tảng tương ứng.
+These commands may not show state managed by hardware switches, eBPF datapaths, or custom CNIs. Use the observability tools or telemetry supported by that platform.
 
-### Bước 3 — Kiểm tra data plane của tunnel
+### Step 3 — Inspect the tunnel data plane
 
-Nếu dùng VXLAN chuẩn, có thể quan sát outer UDP 4789 tại interface underlay; ví dụ về cách lọc gói trong môi trường lab và được phê duyệt:
+With standard VXLAN, outer UDP 4789 can be observed on the underlay interface; example packet filter in an authorized lab environment:
 
 ```bash
-# Chỉ capture tại interface và hệ thống thuộc phạm vi bạn có quyền kiểm tra
+# Capture only on interfaces and systems you are authorized to inspect
 sudo tcpdump -ni eth0 'udp port 4789'
 
-# Nếu ứng dụng dùng IPsec/WireGuard/Geneve, điều chỉnh bộ lọc
-# theo giao thức và cổng thực tế thay vì giả định mọi tunnel dùng 4789.
+# If using IPsec/WireGuard/Geneve, adjust the filter
+# to the actual protocol and port instead of assuming 4789.
 ```
 
-Bản capture ở underlay có thể chứa thông tin nhạy cảm và chưa chắc thấy inner payload vì thiết bị, offload, encapsulation hoặc mã hóa; chỉ thu thập khi có quyền và bảo vệ file capture. Sự xuất hiện của outer UDP **không chứng minh** frame được đưa tới đúng tenant hoặc được ứng dụng chấp nhận.
+Underlay captures can contain sensitive data and might not reveal inner payloads due to hardware offload, encapsulation, or encryption; capture only with authorization and protect capture files. Seeing outer UDP packets **does not prove** frames reached the right tenant or were accepted by the application.
 
-### Bước 4 — Kiểm tra control plane và mapping tenant
+### Step 4 — Inspect the control plane and tenant mappings
 
-Nếu kiến trúc dùng BGP EVPN, kiểm tra session/neighbor, route type liên quan, MAC/IP advertisement, next hop, VNI/VRF và route target bằng công cụ đọc trạng thái của thiết bị. Nếu overlay dùng controller khác, kiểm tra trạng thái endpoint và chính sách trong controller đó. Một đường underlay thông suốt vẫn không sửa được lỗi thiếu route overlay hoặc mapping VNI sai.
+If the architecture uses BGP EVPN, check sessions/neighbors, relevant route types, MAC/IP advertisements, next hops, VNIs/VRFs, and route targets with device read commands. If another controller manages the overlay, inspect endpoint and policy state in that controller. A healthy underlay cannot fix missing overlay routes or wrong VNI mappings.
 
-### Bước 5 — Kiểm tra firewall và danh tính
+### Step 5 — Check firewalls and identities
 
-Tìm policy thực sự được áp trên đường đi: host firewall, network policy, distributed firewall, security group, gateway liên tenant, ACL ở VTEP. Đối chiếu deny log với nguồn, đích, port và định danh workload. Với VPN, xác minh peer đã xác thực và route/AllowedIPs đúng; với API, tiếp tục kiểm tra xác thực và ủy quyền ở ứng dụng.
+Locate every policy enforced along the path: host firewalls, network policies, distributed firewalls, security groups, inter-tenant gateways, VTEP ACLs. Correlate deny logs by source, destination, port, and workload identity. For VPNs, verify authenticated peers and routes/`AllowedIPs`; for APIs, continue checking application auth and authorization.
 
-### Bước 6 — Loại trừ MTU và vấn đề chất lượng đường
+### Step 6 — Rule out MTU and link-quality issues
 
-So sánh tải gói nhỏ/lớn trong phạm vi kiểm thử được phép; kiểm tra counters dropped, ECMP link, PMTUD, congestion và những path chỉ lỗi khi một link bị thay đổi. Xác minh kết quả **theo từng chiều** vì route bất đối xứng có thể làm stateful inspection và troubleshooting khó hơn.
+Compare small and large payload transfers within authorized test limits; check drop counters, ECMP links, PMTUD, congestion, and paths failing only when a specific link changes. Verify results **per direction** because asymmetric routing complicates stateful inspection and troubleshooting.
 
-### Ma trận triệu chứng
+### Symptom matrix
 
-| Hiện tượng | Nơi nên kiểm tra đầu tiên | Lý do |
+| Symptom | Where to check first | Reason |
 | --- | --- | --- |
-| Tất cả tenant trên hai rack đều gián đoạn | Underlay route, link, VTEP reachability, UDP tunnel ACL. | Vấn đề chung thường nằm trên đường vận chuyển hoặc tunnel endpoint. |
-| Chỉ một VNI không liên lạc được | VNI mapping, EVPN routes, VRF/RT, tenant ACL. | Underlay vẫn có thể hoạt động cho những VNI khác. |
-| Gói nhỏ được, tải lớn thất bại | End-to-end MTU, encapsulation overhead, PMTUD. | Header ngoài làm tăng kích thước gói qua fabric. |
-| Hai tenant bất ngờ truy cập được nhau | Inter-VRF routes, route leak, gateway/firewall, bypass path. | VNI riêng không tự chứng minh có cách ly quyền. |
-| VPN hiển thị up nhưng không mở được API | Inner route, AllowedIPs, DNS, firewall, API auth. | Tunnel handshake thành công chỉ xác nhận một phần đường kết nối. |
-| IDS underlay không có cảnh báo dù workload gặp sự cố | Sensor placement, tunnel awareness, endpoint và application logs. | Sensor có thể chỉ nhìn thấy outer header hoặc payload đã mã hóa. |
+| All tenants across two racks lose connectivity | Underlay routes, links, VTEP reachability, tunnel UDP ACLs. | Widespread issues usually sit on the transport path or tunnel endpoints. |
+| Only one VNI loses connectivity | VNI mappings, EVPN routes, VRF/RTs, tenant ACLs. | Underlay still works for other VNIs. |
+| Small packets pass, large payloads fail | End-to-end MTU, encapsulation overhead, PMTUD. | Outer headers expand packet size across the fabric. |
+| Two tenants unexpectedly reach each other | Inter-VRF routes, route leaks, gateways/firewalls, bypass paths. | Separate VNIs alone do not prove access isolation. |
+| VPN shows "up" yet API is unreachable | Inner routes, AllowedIPs, DNS, firewalls, API auth. | A completed tunnel handshake verifies only part of the path. |
+| Underlay IDS raises no alerts despite workload incident | Sensor placement, tunnel awareness, endpoint and app logs. | Sensors may see only outer headers or encrypted payloads. |
 
-## 12. Checklist thiết kế an toàn cho overlay và underlay
+## 12. Secure design checklist for overlay and underlay
 
-| Hạng mục | Câu hỏi xác minh | Bằng chứng mong đợi |
+| Item | Verification question | Expected evidence |
 | --- | --- | --- |
-| **Sơ đồ mạng** | Đâu là underlay, đâu là overlay, điểm terminate tunnel nằm ở đâu? | Sơ đồ hiển thị VTEP/peer, tenant, giao thức và ranh giới tin cậy. |
-| **Danh tính tunnel peer** | Ai được phép tạo tunnel tới VTEP/endpoint? | Allowlist peer, ACL, cấu hình xác thực/mã hóa khi cần. |
-| **Ranh giới tenant** | VNI/VRF nào có thể trao đổi và theo policy nào? | Route/RT mapping, firewall rules và kiểm tra chéo tenant. |
-| **Mặt phẳng điều khiển** | Ai được thêm endpoint, chỉnh route, sửa policy? | IAM/MFA, BGP/controller protection, audit log. |
-| **Bảo vệ dữ liệu** | Có phải đi qua miền không tin cậy? Có yêu cầu confidentiality/integrity? | TLS/mTLS, IPsec/WireGuard hoặc cơ chế bảo vệ phù hợp với mô hình đe dọa. |
-| **MTU và định tuyến** | Đã tính đủ encapsulation? Có nhiều đường và hỗ trợ PMTUD? | Sơ đồ MTU, route/ECMP, counters và bài kiểm chứng gói lớn. |
-| **Quan sát hai lớp** | Có liên kết được outer flow với inner workload/VNI? | Tunnel logs, flow logs, endpoint logs, telemetry và thời gian đồng bộ. |
-| **Lỗi chung và dự phòng** | Nếu VTEP, controller hoặc underlay link lỗi, tenant nào bị ảnh hưởng? | Failure-domain map, cảnh báo và kết quả diễn tập chuyển đường. |
-| **Quản lý thay đổi** | Thêm VNI/peer/subnet có qua review và tự động kiểm tra policy không? | IaC, change record, kiểm tra trước/sau và kế hoạch rollback. |
+| **Network diagrams** | What is the underlay, what is the overlay, and where do tunnels terminate? | Diagrams showing VTEPs/peers, tenants, protocols, and trust boundaries. |
+| **Tunnel peer identity** | Who is allowed to establish tunnels to VTEPs/endpoints? | Peer allowlists, ACLs, auth/encryption config where needed. |
+| **Tenant boundaries** | Which VNIs/VRFs may exchange traffic and under what policy? | Route/RT mappings, firewall rules, cross-tenant negative tests. |
+| **Control plane** | Who can add endpoints, modify routes, or edit policies? | IAM/MFA, BGP/controller hardening, audit logs. |
+| **Data protection** | Does traffic cross untrusted domains? Are confidentiality/integrity required? | TLS/mTLS, IPsec/WireGuard, or protections matching the threat model. |
+| **MTU and routing** | Is encapsulation overhead accounted for? Are multipath and PMTUD supported? | MTU diagrams, route/ECMP checks, counters, large-payload tests. |
+| **Two-layer observability** | Can outer flows be correlated to inner workloads/VNIs? | Tunnel logs, flow logs, endpoint logs, telemetry, synced clocks. |
+| **Shared faults & redundancy** | If a VTEP, controller, or underlay link fails, which tenants are impacted? | Failure-domain map, alerts, failover drill results. |
+| **Change management** | Do new VNIs/peers/subnets pass review and automated policy checks? | IaC, change records, pre/post checks, rollback plans. |
 
-Một kiến trúc tốt cần chứng minh cả **kết nối đúng**, **cách ly đúng** và **khả năng phát hiện/sửa lỗi đúng lớp**. Lưu lượng chạy thông không tự chứng minh rằng dữ liệu được mã hóa hoặc quyền truy cập đã được giới hạn.
+A sound architecture proves **correct connectivity**, **proper isolation**, and **layer-accurate detection/remediation**. Passing traffic alone does not prove data is encrypted or access is restricted.
 
-## 13. Bài tập tình huống: hai tenant trên cùng IP fabric
+## 13. Case study: two tenants on a shared IP fabric
 
-Một doanh nghiệp có hai nhóm dịch vụ được triển khai trên bốn host trong hai rack:
+An enterprise deploys two service groups across four hosts in two racks:
 
-- **Tenant A** xử lý thanh toán, dùng mạng logic `10.10.1.0/24`, VNI `10010`.
-- **Tenant B** quản lý marketing, dùng mạng logic `10.20.1.0/24`, VNI `20020`.
-- Hai rack dùng underlay IP với hai VTEP `192.0.2.11` và `192.0.2.12`; UDP 4789 được phép đi giữa chúng.
-- Ứng dụng thanh toán cần gọi một API thuộc Tenant B trên TCP 443, nhưng không được truy cập SSH hoặc database của Tenant B.
-- Nhóm vận hành phát hiện traffic giữa hai rack chỉ ổn định với payload nhỏ; đồng thời một máy thuộc Tenant B kết nối được TCP 22 tới máy của Tenant A.
+- **Tenant A** processes payments on logical network `10.10.1.0/24`, VNI `10010`.
+- **Tenant B** runs marketing on logical network `10.20.1.0/24`, VNI `20020`.
+- Both racks share an IP underlay with two VTEPs `192.0.2.11` and `192.0.2.12`; UDP 4789 is permitted between them.
+- The payment application must call one Tenant B API on TCP 443, but must never reach Tenant B's SSH or databases (and Tenant B must not reach Tenant A's SSH).
+- Operations discovers traffic between the two racks works only for small payloads, and meanwhile a Tenant B host can open TCP 22 to a Tenant A host.
 
-**Yêu cầu:** (1) Chỉ ra phân đoạn overlay và hạ tầng underlay; (2) xác định hai vấn đề có thể độc lập; (3) đề xuất vị trí đặt policy; (4) nêu cách thu thập bằng chứng; (5) xác định mức độ ưu tiên xử lý.
+**Tasks:** (1) Identify overlay segments and underlay infrastructure; (2) isolate the two potentially independent issues; (3) propose policy placement; (4) specify evidence to collect; (5) prioritize remediation.
 
-### Gợi ý lời giải
+### Suggested solution
 
-**Vấn đề 1 — payload lớn thất bại:** kiểm tra MTU của VTEP và tất cả link underlay, kết quả PMTUD và tunnel drop. Với VXLAN IPv4 không option, nếu outer IP MTU 1500 mà inner IP MTU 1500, gói có thể vượt giới hạn do chi phí khoảng 50 byte. Cần giảm inner MTU phù hợp hoặc tăng MTU underlay toàn tuyến theo thiết kế, rồi xác minh kết quả. Đừng coi tình trạng này là bằng chứng của tấn công.
+**Issue 1 — large payloads fail:** inspect MTU on VTEPs and all underlay links, PMTUD behavior, and tunnel drops. With un-optioned VXLAN over IPv4, if outer IP MTU is 1500 while inner IP MTU is 1500, encapsulated packets exceed the limit due to ~50 bytes of overhead. Lower inner MTU appropriately or raise underlay MTU end-to-end per design, then re-verify. Do not treat this symptom as evidence of an attack.
 
-**Vấn đề 2 — Tenant B truy cập SSH của Tenant A:** đây là lỗi có thể liên quan đến **phân đoạn/ủy quyền**, dù VXLAN đang chuyển gói đúng. Kiểm tra inter-VRF routing, gateway ACL, distributed firewall/host firewall và các đường vòng cho traffic chéo tenant. Mô tả rõ source IP, destination IP, đường thực tế và rule cho phép; hạn chế SSH, chỉ cho phép API TCP 443 trong luồng nghiệp vụ được phê duyệt. Ưu tiên điều tra ngay vì có thể tạo đường lateral movement đến một tenant nhạy cảm.
+**Issue 2 — Tenant B reaches Tenant A SSH:** this indicates a **segmentation/authorization failure**, even though VXLAN forwards packets properly. Inspect inter-VRF routing, gateway ACLs, distributed/host firewalls, and bypass paths for cross-tenant flows. Document source IP, destination IP, actual path, and the permitting rule; block SSH and permit only the approved Tenant A ↔ Tenant B TCP 443 API flow. Prioritize immediate investigation because this creates a lateral-movement path into a sensitive tenant.
 
-**Bằng chứng cần thu thập:** cấu hình VNI/VRF, VTEP peer và route import/export; log kết nối TCP 22/443; rule/firewall hit counters; MTU và interface drops; capture outer tunnel khi được cấp phép; thử nghiệm traffic từ hai phía sau khi sửa. Những kết luận về isolation phải dựa trên **kiểm thử kết nối thực tế cộng với cấu hình**.
+**Evidence to collect:** VNI/VRF configs, VTEP peers, and route import/export rules; TCP 22/443 connection logs; rule/firewall hit counters; MTU and interface drops; authorized outer tunnel captures; bidirectional traffic tests after remediation. Conclusions about isolation must rest on **live connectivity testing combined with configuration inspection**.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao router underlay có thể chuyển gói cho hai workload mà không có route tới IP riêng của chúng?
-2. VTEP, VNI, outer IP và inner IP giữ vai trò khác nhau như thế nào?
-3. EVPN và VXLAN có phải là cùng một giao thức không?
-4. VXLAN có tự cung cấp mã hóa và xác thực giữa hai VTEP không?
-5. Tại sao hệ thống vẫn có thể mất cô lập tenant khi VNI đã tách riêng?
-6. Khi chỉ gói lớn lỗi, vì sao nên nghi ngờ MTU và PMTUD?
-7. Với IDS đặt trên underlay, loại dữ liệu nào có thể bị che bởi encapsulation hoặc mã hóa?
-8. Tại sao cần bảo vệ controller/IaC và BGP EVPN bên cạnh firewall của workload?
+1. Why can underlay routers forward traffic for two workloads without having routes to their private IPs?
+2. How do VTEP, VNI, outer IP, and inner IP play different roles?
+3. Are EVPN and VXLAN the same protocol?
+4. Does VXLAN natively provide encryption and authentication between two VTEPs?
+5. Why can a system still lose tenant isolation even when VNIs are separated?
+6. When only large packets fail, why suspect MTU and PMTUD?
+7. For an IDS placed on the underlay, what data can be hidden by encapsulation or encryption?
+8. Why protect controllers/IaC and BGP EVPN alongside workload firewalls?
 
-**Ghi nhớ:** Underlay trả lời **gói ngoài đi qua hạ tầng nào**; overlay trả lời **mạng logic và điểm cuối nào đang trao đổi**; security policy trả lời **ai thực sự được phép trao đổi**; và encryption trả lời **dữ liệu có được bảo vệ trên đoạn truyền tương ứng hay không**. Phân biệt bốn câu hỏi này giúp thiết kế phân đoạn, phân tích lưu lượng, giám sát xâm nhập và xây dựng mạng an toàn ngay cả khi hệ thống gồm nhiều data center, cloud hoặc chi nhánh.
-
+**Key takeaway:** Underlay answers **which physical/IP infrastructure outer packets traverse**; overlay answers **which logical network and endpoints communicate**; security policy answers **who is actually permitted to communicate**; and encryption answers **whether data is protected across the corresponding transit segment**. Separating these four questions makes segmentation, traffic analysis, intrusion monitoring, and secure network design manageable even across multiple data centers, clouds, and branch sites.

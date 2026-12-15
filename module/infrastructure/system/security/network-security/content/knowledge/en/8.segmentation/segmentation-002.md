@@ -1,96 +1,96 @@
-# Physical và logical segmentation: phân đoạn mạng vật lý và logic
+# Physical and Logical Segmentation
 
-**Network segmentation (phân đoạn mạng)** là việc chia hạ tầng thành các vùng với **ranh giới kết nối và chính sách truy cập rõ ràng**. Mục đích là để thiết bị chỉ liên lạc với những hệ thống cần thiết, giới hạn phạm vi ảnh hưởng khi một thành phần bị xâm nhập và tạo các điểm quan sát lưu lượng có thể quản trị. Hai cách tiếp cận nền tảng là **physical segmentation (phân đoạn vật lý)** và **logical segmentation (phân đoạn logic)**.
+**Network segmentation** is the practice of dividing infrastructure into zones with **clear connectivity boundaries and access policies**. The goal is to ensure devices communicate only with the systems they need, limit the blast radius when a component is compromised, and establish manageable traffic observation points. The two foundational approaches are **physical segmentation** and **logical segmentation**.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, phân đoạn là một phần quan trọng của phòng vệ nhiều lớp, phối hợp với firewall, VPN, Network Access Control (NAC), IDS/IPS, bảo vệ DNS, mạng không dây và kiểm soát mạng đám mây. Khi phân tích lưu lượng hoặc mô hình hóa mối đe dọa, câu hỏi cần trả lời là: **vùng nào được phép nói chuyện với vùng nào, qua đường nào, bằng giao thức gì và ai thực thi quyết định đó?**
+Within the **SECURITY_NETWORK_SECURITY** module, segmentation is a vital part of defense in depth, working alongside firewalls, VPNs, Network Access Control (NAC), IDS/IPS, DNS protection, wireless security, and cloud network controls. When analyzing traffic or threat modeling, the questions to answer are: **which zone is allowed to talk to which zone, over which path, using which protocol, and what enforces that decision?**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-1. Phân biệt phân đoạn vật lý và phân đoạn logic theo **hạ tầng, điểm thực thi, chi phí và mức độ cô lập**.
-2. Giải thích vai trò của **VLAN, subnet, VRF, ACL, firewall, overlay và microsegmentation**.
-3. Vẽ luồng truy cập **north–south** và **east–west**, xác định ranh giới tin cậy và nơi có nguy cơ di chuyển ngang.
-4. Thiết kế ma trận chính sách theo **nguồn – đích – dịch vụ – điều kiện**, ưu tiên quyền tối thiểu.
-5. Xác minh một thiết kế phân đoạn bằng cấu hình, bảng định tuyến, log và phép thử kết nối được ủy quyền.
-6. Nhận ra những sai lầm như **coi VLAN là firewall**, định tuyến làm rò rỉ vùng hoặc chỉ lọc ở biên Internet.
+1. Distinguish between physical and logical segmentation by **infrastructure, enforcement point, cost, and isolation level**.
+2. Explain the roles of **VLANs, subnets, VRFs, ACLs, firewalls, overlays, and microsegmentation**.
+3. Diagram **north–south** and **east–west** access flows, identifying trust boundaries and lateral movement risks.
+4. Design a policy matrix structured by **source – destination – service – condition**, prioritizing least privilege.
+5. Verify a segmentation design using configurations, routing tables, logs, and authorized connectivity tests.
+6. Recognize pitfalls such as **treating a VLAN as a firewall**, routing that leaks across zones, or filtering only at the Internet perimeter.
 
-## 2. Vì sao cần phân đoạn mạng?
+## 2. Why Is Network Segmentation Necessary?
 
-Giả sử một công ty có máy người dùng, API nội bộ, cơ sở dữ liệu, thiết bị IoT, hệ thống quản trị và mạng khách. Nếu mọi thành phần cùng truy cập được tất cả các thành phần khác, một laptop bị nhiễm mã độc có thể dễ dàng thử kết nối tới các máy chủ, thiết bị quản trị hoặc camera không liên quan đến công việc của nó.
+Suppose a company has user machines, internal APIs, databases, IoT devices, management systems, and a guest network. If every component can reach every other component, a malware-infected laptop can easily probe servers, management appliances, or cameras unrelated to its work.
 
-Phân đoạn nhằm giảm các đường liên lạc **không cần thiết**. Một thiết kế tốt hỗ trợ:
+Segmentation aims to eliminate **unnecessary** communication paths. A sound design supports:
 
-- **Giới hạn lateral movement:** thiết bị bị xâm nhập không tự do truy cập máy khác chỉ vì cùng mạng tổ chức.
-- **Bảo vệ dữ liệu quan trọng:** vùng cơ sở dữ liệu chỉ nhận truy cập từ ứng dụng có quyền, thay vì mọi máy nhân viên.
-- **Phân tách mức tin cậy:** khách, thiết bị cá nhân (BYOD), IoT, máy quản trị và dịch vụ sản xuất có chính sách khác nhau.
-- **Tạo điểm kiểm soát và giám sát:** firewall, ACL, IDS/IPS hoặc chính sách workload có thể ghi nhận các luồng qua ranh giới.
-- **Giảm phạm vi sự cố vận hành:** lỗi broadcast, thay đổi cấu hình hoặc thiết bị có hành vi bất thường có thể được giới hạn trong một phần hạ tầng tùy thiết kế.
-- **Hỗ trợ vận hành và kiểm toán:** giải thích ai được tiếp cận hệ thống nào và vì sao.
+- **Limiting lateral movement:** a compromised device cannot freely access other machines just because it sits on the corporate network.
+- **Protecting critical data:** the database zone accepts access only from authorized applications rather than every employee machine.
+- **Separating trust levels:** guests, personal devices (BYOD), IoT, management workstations, and production services have distinct policies.
+- **Creating control and monitoring points:** firewalls, ACLs, IDS/IPS, or workload policies can log flows crossing boundaries.
+- **Reducing operational blast radius:** broadcast issues, configuration errors, or misbehaving devices can be contained within a portion of the infrastructure depending on design.
+- **Supporting operations and auditing:** explaining who may access which systems and why.
 
-**Phân đoạn không thay thế xác thực hoặc bản vá.** Nếu một dịch vụ được phép nhận kết nối nhưng có lỗ hổng, rủi ro vẫn tồn tại. Phân đoạn chỉ giảm những con đường có thể bị lợi dụng; cần kết hợp bảo vệ host, kiểm soát danh tính, mã hóa và theo dõi.
+**Segmentation does not replace authentication or patching.** If a permitted service has a vulnerability, risk remains. Segmentation only reduces exploitable paths; it must be combined with host hardening, identity controls, encryption, and monitoring.
 
-## 3. Physical segmentation: phân đoạn bằng hạ tầng vật lý
+## 3. Physical Segmentation: Separating via Physical Infrastructure
 
-**Phân đoạn vật lý** dùng hạ tầng hoặc đường kết nối riêng để tạo ranh giới giữa các miền mạng. Tùy yêu cầu, có thể tách switch, cáp, router, đường truyền WAN, thiết bị bảo mật và thậm chí tủ/rack hoặc vị trí đặt hệ thống.
+**Physical segmentation** uses separate hardware or transmission links to create boundaries between network domains. Depending on requirements, this can isolate switches, cabling, routers, WAN links, security appliances, and even racks or physical locations.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-         MẠNG NGHIỆP VỤ                MẠNG THIẾT BỊ ĐẶC THÙ
+         BUSINESS NETWORK              SPECIALIZED DEVICE NETWORK
 
-  [Laptop nhân viên]                   [Bộ điều khiển OT]
-           │                                   │
-     [Switch riêng A]                    [Switch riêng B]
-           │                                   │
-     [Router/Firewall A]                 [Gateway riêng B]
-           │                                   │
-    Mạng doanh nghiệp                Mạng vận hành hạn chế
+   [Employee Laptop]                   [OT Controller]
+            │                                   │
+     [Dedicated Switch A]                [Dedicated Switch B]
+            │                                   │
+     [Router/Firewall A]                 [Dedicated Gateway B]
+            │                                   │
+      Enterprise Network                Restricted Ops Network
 
-     Không có kết nối chéo trực tiếp theo thiết kế.
+        No direct cross-connection by design.
 ~~~
 
-Nếu không có đường dẫn dữ liệu giữa hai miền, lưu lượng IP không thể đi trực tiếp từ miền này sang miền kia bằng việc định tuyến thông thường. Tuy nhiên, **cô lập vật lý thực tế phụ thuộc mọi kết nối tồn tại**: một máy hai card mạng, đường truy cập quản trị, modem, Wi-Fi phụ, thiết bị sao lưu hoặc USB có thể tạo cầu nối ngoài ý định. Vì vậy, không nên kết luận “air gap” chỉ từ việc hai mạng dùng switch khác nhau.
+If no data path exists between the two domains, IP traffic cannot travel directly from one to the other via normal routing. However, **actual physical isolation depends on every existing connection**: a dual-homed machine, administrative access link, modem, secondary Wi-Fi, backup device, or USB drive can create an unintended bridge. Therefore, do not conclude an environment is "air-gapped" merely because two networks use separate switches.
 
-### 3.1. Ví dụ áp dụng
+### 3.1. Application Examples
 
-- **Mạng quản trị out-of-band (OOB):** cổng quản trị của thiết bị mạng hoặc máy chủ đi qua hệ thống switch/đường quản trị riêng, với tài khoản và phương án truy cập được kiểm soát.
-- **Hệ thống công nghiệp/OT hoặc thiết bị an toàn:** có thể yêu cầu mạng vật lý riêng vì khả năng tương thích, yêu cầu vận hành hoặc mức tác động khi sự cố xảy ra.
-- **Môi trường thử nghiệm có rủi ro cao:** thiết bị và đường uplink thử nghiệm được tách ra để hạn chế ảnh hưởng tới sản xuất.
-- **Hạ tầng có yêu cầu cô lập đặc biệt:** một số tài sản cần tài nguyên truyền dẫn và thiết bị chuyên dụng để giảm các phụ thuộc dùng chung.
+- **Out-of-band (OOB) management network:** management ports of network devices or servers traverse a dedicated management switch/link with controlled accounts and access methods.
+- **Industrial/OT systems or safety equipment:** may require separate physical networks due to compatibility, operational demands, or incident impact.
+- **High-risk test environments:** test equipment and uplinks are separated to limit impact on production.
+- **Infrastructure with special isolation requirements:** certain assets require dedicated transmission resources and appliances to reduce shared dependencies.
 
-### 3.2. Ưu điểm và giới hạn
+### 3.2. Advantages and Limitations
 
-| Điểm mạnh | Giới hạn và chi phí |
+| Strengths | Limitations and Costs |
 |---|---|
-| Ranh giới dễ chỉ ra bằng thiết bị, cổng và đường dây cụ thể | Cần thêm switch, cáp, router, không gian, điện và năng lực vận hành |
-| Giảm sự phụ thuộc vào cấu hình chia sẻ như VLAN/VRF trên cùng hạ tầng | Việc mở rộng hoặc di chuyển tài sản có thể đòi hỏi thay đổi vật lý |
-| Có thể giảm tác động của một số lỗi cấu hình hoặc lỗi phần mềm của hạ tầng dùng chung | Không loại bỏ cấu hình sai trên thiết bị trong từng miền |
-| Thuận lợi cho một số yêu cầu về mạng OOB và hệ thống nhạy cảm | Vẫn phải kiểm tra các kết nối phụ, quản trị từ xa, sao lưu và người dùng hai mạng |
+| Boundaries are easy to identify via specific devices, ports, and cables | Requires additional switches, cables, routers, space, power, and operational capacity |
+| Reduces reliance on shared configurations like VLANs/VRFs on the same hardware | Scaling or moving assets may require physical changes |
+| Can reduce the impact of certain misconfigurations or software bugs on shared hardware | Does not eliminate misconfigurations on devices within each domain |
+| Well-suited for certain OOB network and sensitive system requirements | Must still inspect side connections, remote management, backups, and dual-network users |
 
-**Khác switch chưa chắc đã khác miền bảo mật.** Nếu hai switch được nối vào một router cho phép định tuyến không giới hạn, các máy ở hai phía vẫn có thể liên lạc. Đường cáp riêng tạo ranh giới vật lý, nhưng **chính sách kết nối** tại mọi điểm nối mới quyết định khả năng đi qua ranh giới.
+**Separate switches do not guarantee separate security domains.** If two switches connect to a router allowing unrestricted routing, hosts on both sides can still communicate. Separate cabling creates a physical boundary, but **connectivity policies** at every interconnection determine what can cross it.
 
-## 4. Logical segmentation: phân đoạn trên hạ tầng chia sẻ
+## 4. Logical Segmentation: Partitioning Shared Infrastructure
 
-**Phân đoạn logic** sử dụng các cơ chế cấu hình hoặc ảo hóa để chia một hạ tầng vật lý dùng chung thành những miền lưu lượng và quyền khác nhau. Không nhất thiết phải có một switch riêng cho mỗi nhóm tài sản.
+**Logical segmentation** uses configuration or virtualization mechanisms to divide shared physical infrastructure into distinct traffic and privilege domains. A separate physical switch is not required for every asset group.
 
-Các thành phần thường được kết hợp:
+Commonly combined mechanisms:
 
-| Cơ chế | Tác dụng chính | Giới hạn cần hiểu |
+| Mechanism | Primary Function | Limitations to Understand |
 |---|---|---|
-| **VLAN (IEEE 802.1Q)** | Tách miền quảng bá Ethernet Layer 2 trên thiết bị hỗ trợ | **VLAN không tự chặn định tuyến giữa các VLAN**; cần kiểm soát tại L3 |
-| **IP subnet** | Xác định phạm vi địa chỉ và quy tắc định tuyến ở Layer 3 | Khác subnet không bảo đảm bị cấm truy cập nếu router cho phép |
-| **VRF (Virtual Routing and Forwarding)** | Duy trì bảng định tuyến độc lập trên cùng router/thiết bị hỗ trợ | Route leaking, kết nối service hoặc cấu hình sai có thể cho phép liên lạc giữa các VRF |
-| **ACL (Access Control List)** | Cho phép/từ chối theo nguồn, đích, giao thức, cổng và các thuộc tính được thiết bị hỗ trợ | Phạm vi theo giao diện/chiều, thứ tự rule và chính sách mặc định phải rõ ràng |
-| **Firewall stateful** | Thực thi chính sách và theo dõi trạng thái phiên tại ranh giới | Có thể bỏ sót luồng đi đường khác hoặc traffic cùng vùng không qua firewall |
-| **VXLAN / overlay networking** | Chở các mạng logic trên nền IP, thường dùng trong data center/cloud | Overlay không mặc nhiên tạo chính sách bảo mật; cần kiểm soát kết nối và định tuyến |
-| **Security group / NSG / NACL cloud** | Chính sách theo network interface, subnet hoặc tài nguyên tùy nền tảng | Khác nhau về stateful/stateless, hướng lưu lượng và phạm vi áp dụng |
-| **Microsegmentation** | Cấp quyền chi tiết giữa workload, máy ảo, container hoặc dịch vụ | Cần inventory, danh tính/nhãn nhất quán, kiểm soát thay đổi và bao phủ mọi đường đi |
+| **VLAN (IEEE 802.1Q)** | Separates Layer 2 Ethernet broadcast domains on supported devices | **VLANs do not block inter-VLAN routing by themselves**; L3 controls are required |
+| **IP subnet** | Defines address scope and Layer 3 routing rules | Different subnets do not guarantee blocked access if the router permits it |
+| **VRF (Virtual Routing and Forwarding)** | Maintains independent routing tables on the same router/supported device | Route leaking, service connections, or misconfigurations can allow inter-VRF communication |
+| **ACL (Access Control List)** | Permits/denies by source, destination, protocol, port, and device-supported attributes | Interface/direction scope, rule order, and default policy must be clear |
+| **Stateful firewall** | Enforces policy and tracks session state at boundaries | May miss flows taking alternative paths or intra-zone traffic bypassing the firewall |
+| **VXLAN / overlay networking** | Carries logical networks over IP, common in data centers/cloud | Overlays do not inherently create security policies; connectivity and routing must still be controlled |
+| **Cloud security group / NSG / NACL** | Policy per network interface, subnet, or resource depending on platform | Differ in stateful/stateless behavior, traffic direction, and scope |
+| **Microsegmentation** | Grants granular permissions between workloads, VMs, containers, or services | Requires inventory, consistent identity/labels, change control, and full path coverage |
 
-Sơ đồ logic trên một hạ tầng switch dùng chung:
+Logical diagram on a shared switching infrastructure:
 
 ~~~text
-                    [Switch vật lý dùng chung]
+                    [Shared Physical Switch]
                        │      │       │
                   VLAN 10  VLAN 20  VLAN 30
                   Employee  Server   Guest
@@ -99,15 +99,15 @@ Sơ đồ logic trên một hạ tầng switch dùng chung:
                               │
                   [L3 Gateway / Firewall]
                               │
-            Quyết định traffic giữa các vùng
-            theo ACL, route, state và policy
+            Decides traffic between zones via
+              ACLs, routes, state, and policy
 ~~~
 
-**Không nên đồng nhất VLAN, subnet và security zone.** Một VLAN thường ánh xạ với một subnet IPv4/IPv6 trong thiết kế đơn giản, nhưng đó là **quy ước triển khai**, không phải quy luật bắt buộc. Một **security zone** là nhóm tài sản có chính sách tin cậy giống nhau; một zone có thể gồm nhiều VLAN/subnet và được thực thi ở những điểm khác nhau.
+**Do not equate VLANs, subnets, and security zones.** One VLAN often maps to one IPv4/IPv6 subnet in simple designs, but that is an **implementation convention**, not a mandatory rule. A **security zone** is a group of assets sharing the same trust policy; a zone may span multiple VLANs/subnets and be enforced at multiple points.
 
-### 4.1. VLAN tách broadcast domain, không tự tạo firewall
+### 4.1. VLANs Separate Broadcast Domains, Not Create Firewalls
 
-VLAN 10 và VLAN 20 thường không trao đổi frame Layer 2 trực tiếp như những máy cùng VLAN. Tuy nhiên, nếu router hoặc Layer 3 switch có giao diện ở cả hai VLAN và cho phép route giữa chúng, máy VLAN 10 **vẫn có thể gửi IP traffic đến VLAN 20**.
+VLAN 10 and VLAN 20 normally do not exchange Layer 2 frames directly like hosts in the same VLAN. However, if a router or Layer 3 switch has interfaces in both VLANs and permits routing between them, hosts in VLAN 10 **can still send IP traffic to VLAN 20**.
 
 ~~~text
 Host A (VLAN 10)                        Server B (VLAN 20)
@@ -115,25 +115,25 @@ Host A (VLAN 10)                        Server B (VLAN 20)
         ▼                                      │
     [Switch] ──> [Inter-VLAN Routing] ─────────┘
                         │
-             Có ACL/firewall kiểm tra?
+             ACL/firewall inspection?
                         │
-                Có: áp chính sách.
-                Không: có thể route bình thường.
+                Yes: apply policy.
+                No: routes normally.
 ~~~
 
-Điểm thực thi có thể là SVI trên Layer 3 switch, router, firewall hoặc một nền tảng mạng phân tán. Thiết kế phải chỉ rõ **ai kiểm tra, theo chiều nào và quy tắc mặc định là gì**, thay vì chỉ liệt kê các VLAN.
+The enforcement point may be an SVI on a Layer 3 switch, a router, a firewall, or a distributed network platform. Designs must specify **what inspects, in which direction, and what the default rule is**, rather than just listing VLANs.
 
-### 4.2. VRF, routing domain và điểm kết nối chéo
+### 4.2. VRFs, Routing Domains, and Cross-Connection Points
 
-VRF thường cho phép cùng một router giữ nhiều bảng định tuyến độc lập. Ví dụ, route tới mạng quản trị không xuất hiện trong VRF dành cho khách trừ khi được cấu hình để kết nối hoặc chia sẻ route.
+VRFs typically allow a single router to maintain multiple independent routing tables. For instance, routes to the management network do not appear in the guest VRF unless configured to connect or share routes.
 
-Tuy nhiên, **route leaking** giữa VRF, kết nối qua firewall tập trung, dịch vụ dùng chung hoặc tunnel có thể mở đường cho traffic qua vùng. Việc xem các bảng định tuyến và điểm nối chéo là bắt buộc khi đánh giá thực tế.
+However, **route leaking** between VRFs, connections via a centralized firewall, shared services, or tunnels can open cross-zone traffic paths. Reviewing routing tables and cross-connection points is mandatory during real-world assessments.
 
-### 4.3. Microsegmentation đi sâu tới workload
+### 4.3. Microsegmentation Goes Down to the Workload
 
-Phân đoạn truyền thống thường tập trung **giữa VLAN, subnet hoặc zone**. Microsegmentation bổ sung chính sách **giữa các workload**, thậm chí những workload đang cùng một subnet.
+Traditional segmentation typically focuses **between VLANs, subnets, or zones**. Microsegmentation adds policies **between workloads**, even those sharing the same subnet.
 
-Ví dụ một hệ thống ba tầng:
+Three-tier system example:
 
 ~~~text
        [Web/API workload] ── TLS :8443 ──> [Application workload]
@@ -142,40 +142,40 @@ Ví dụ một hệ thống ba tầng:
                                                 ▼
                                           [Database]
 
-       [Employee laptop] ── KHÔNG được đi thẳng ──> [Database]
-       [Workload khác]   ── KHÔNG được đi thẳng ──> [Database]
+       [Employee laptop] ── MUST NOT go directly ──> [Database]
+       [Other workload]  ── MUST NOT go directly ──> [Database]
 ~~~
 
-Chính sách có thể được thực thi tại host firewall, hypervisor, virtual switch, Kubernetes NetworkPolicy/CNI tương thích hoặc service gateway. **Không phải mọi chính sách container mặc định đều giới hạn ingress và egress**, và hiệu quả phụ thuộc CNI/nền tảng hỗ trợ. Cần xác nhận chính sách được thực thi ở đúng điểm, đúng cả chiều yêu cầu và phản hồi.
+Policies can be enforced at host firewalls, hypervisors, virtual switches, compatible Kubernetes NetworkPolicies/CNIs, or service gateways. **Not all container policies restrict both ingress and egress by default**, and effectiveness depends on CNI/platform support. Verify that policy is enforced at the right point, covering both request and response directions.
 
-## 5. So sánh physical và logical segmentation
+## 5. Comparing Physical and Logical Segmentation
 
-| Tiêu chí | Physical segmentation | Logical segmentation |
+| Criterion | Physical Segmentation | Logical Segmentation |
 |---|---|---|
-| **Cách tạo ranh giới** | Hạ tầng, đường truyền hoặc thiết bị riêng | Cấu hình VLAN/VRF, route, ACL, firewall, overlay, chính sách workload |
-| **Tài nguyên sử dụng** | Có thể tách riêng switch/router/cáp | Thường dùng chung một phần hạ tầng vật lý |
-| **Linh hoạt mở rộng** | Thay đổi có thể cần cấp phát thiết bị và đi dây | Thường dễ mở rộng hơn bằng quản trị cấu hình và tự động hóa |
-| **Chi phí trực tiếp** | Thường tăng phần cứng, không gian và vận hành | Giảm nhu cầu thiết bị riêng nhưng tăng yêu cầu quản lý policy |
-| **Lỗi cấu hình đáng chú ý** | Kết nối chéo, dual-homed host, kết nối phụ không được kiểm kê | Trunk sai, route leaking, ACL quá rộng, chính sách workload chưa bao phủ |
-| **Điểm kiểm tra** | Sơ đồ cáp, interface, uplink, gateway và mọi đường nối | VLAN/VRF, route table, policy, firewall rule, security group và luồng thực tế |
-| **Giới hạn bảo vệ** | Vẫn tồn tại rủi ro từ người vận hành, thiết bị trung gian, đường quản trị | Vẫn phụ thuộc phần mềm thiết bị, chất lượng cấu hình và thực thi ở đúng chỗ |
-| **Tình huống thường dùng** | OOB management, OT nhạy cảm, môi trường đặc biệt | Campus, Wi-Fi khách/nhân viên, data center, cloud, microservices |
+| **How boundaries are created** | Dedicated hardware, links, or appliances | VLAN/VRF configs, routes, ACLs, firewalls, overlays, workload policies |
+| **Resource usage** | Can separate switches/routers/cabling | Typically shares part of the physical infrastructure |
+| **Scaling flexibility** | Changes may require provisioning hardware and cabling | Usually easier to scale via configuration management and automation |
+| **Direct cost** | Often increases hardware, space, and operational overhead | Reduces dedicated hardware needs but increases policy management demands |
+| **Notable misconfigurations** | Cross-connections, dual-homed hosts, uninventoried side links | Bad trunks, route leaking, overly broad ACLs, incomplete workload policy coverage |
+| **Inspection points** | Cabling diagrams, interfaces, uplinks, gateways, and all links | VLANs/VRFs, route tables, policies, firewall rules, security groups, and actual flows |
+| **Protection limits** | Risk remains from operators, intermediate devices, management paths | Still depends on device software, configuration quality, and proper enforcement placement |
+| **Common use cases** | OOB management, sensitive OT, specialized environments | Campus, guest/employee Wi-Fi, data centers, cloud, microservices |
 
-**Không có lựa chọn nào luôn an toàn hơn trong mọi tình huống.** Hạ tầng vật lý riêng nhưng có đường quản trị mở rộng có thể kém an toàn hơn một hệ thống logic được kiểm soát nghiêm. Ngược lại, những hệ thống đặc biệt có thể cần cô lập phần cứng để giảm mức phụ thuộc dùng chung. Nhiều tổ chức sử dụng **kết hợp**: tách mạng OOB/OT trọng yếu bằng hạ tầng riêng, đồng thời chia nhiều vùng logic trên mạng nghiệp vụ.
+**Neither option is universally more secure in all situations.** Separate physical hardware with broad management access can be less secure than a strictly controlled logical system. Conversely, specialized systems may require hardware isolation to reduce shared dependencies. Many organizations use a **hybrid approach**: separating critical OOB/OT networks physically while dividing business networks into multiple logical zones.
 
-## 6. North–south và east–west traffic: cần phân đoạn những hướng nào?
+## 6. North–South and East–West Traffic: Which Directions Need Segmentation?
 
-Hai khái niệm giúp xác định nơi chính sách cần được đặt:
+Two concepts help identify where policies should be placed:
 
-- **North–south traffic:** lưu lượng đi vào/ra một miền hoặc data center, ví dụ Internet ↔ ứng dụng công khai, máy nhân viên ↔ dịch vụ SaaS. Cách định nghĩa ranh giới tùy kiến trúc.
-- **East–west traffic:** lưu lượng giữa các máy/workload trong cùng miền hạ tầng, ví dụ API ↔ database, pod ↔ pod, host ↔ host.
+- **North–south traffic:** traffic entering or leaving a domain or data center, e.g., Internet ↔ public application, employee machine ↔ SaaS service. Boundary definitions depend on the architecture.
+- **East–west traffic:** traffic between machines/workloads within the same infrastructure domain, e.g., API ↔ database, pod ↔ pod, host ↔ host.
 
 ~~~text
                      [Internet]
                          │
                  North–south traffic
                          │
-                 [Firewall biên]
+                 [Perimeter Firewall]
                          │
          ┌───────────────┼────────────────┐
          │               │                │
@@ -185,68 +185,68 @@ Hai khái niệm giúp xác định nơi chính sách cần được đặt:
                  East–west policy
 ~~~
 
-Firewall biên chỉ kiểm tra lưu lượng **đi qua chính nó**. Nếu API 1 và API 2 có thể giao tiếp trực tiếp trong nội bộ mà không qua điểm thực thi, một rule firewall biên không kiểm soát được luồng đó. Vì vậy cần xem xét host firewall, microsegmentation hoặc đường ép lưu lượng qua firewall nội bộ theo thiết kế.
+A perimeter firewall only inspects traffic that **passes through it**. If API 1 and API 2 can communicate directly internally without traversing an enforcement point, a perimeter firewall rule cannot control that flow. Therefore, consider host firewalls, microsegmentation, or routing designs that force traffic through an internal firewall.
 
-**Lưu lượng được phép đi qua không đồng nghĩa đã được xác thực ứng dụng.** TLS/mTLS, quản lý danh tính dịch vụ và authorization vẫn cần thiết, đặc biệt với traffic east–west giữa các workload.
+**Permitted traffic does not equal application-level authentication.** TLS/mTLS, service identity management, and authorization remain necessary, especially for east–west traffic between workloads.
 
-## 7. Thiết kế segmentation dựa trên tài sản và luồng nghiệp vụ
+## 7. Designing Segmentation Around Assets and Business Flows
 
-Thay vì bắt đầu bằng câu hỏi “cần bao nhiêu VLAN?”, hãy bắt đầu bằng **tài sản, dòng dữ liệu và rủi ro**.
+Instead of starting with "how many VLANs do we need?", start with **assets, data flows, and risk**.
 
-### Bước 1. Kiểm kê và phân nhóm tài sản
+### Step 1. Inventory and Group Assets
 
-Ghi lại loại máy, chủ sở hữu, môi trường, vị trí và độ nhạy dữ liệu. Ví dụ:
+Document machine types, owners, environments, locations, and data sensitivity. For example:
 
-| Nhóm tài sản | Dữ liệu hoặc chức năng | Mức ưu tiên bảo vệ |
+| Asset Group | Data or Function | Protection Priority |
 |---|---|---|
-| Máy nhân viên | Truy cập ứng dụng nghiệp vụ | Trung bình đến cao, tùy quyền người dùng |
-| API ứng dụng | Xử lý yêu cầu của người dùng và backend | Cao |
-| Database | Lưu dữ liệu kinh doanh hoặc thông tin nhạy cảm | Cao |
-| Máy quản trị / jump host | Truy cập hệ thống vận hành | Rất cao |
-| IoT, máy in, camera | Chức năng thiết bị chuyên biệt | Tùy môi trường; thường cần hạn chế giao tiếp |
-| Mạng khách | Thiết bị bên ngoài tổ chức | Không được tin cậy để truy cập nội bộ |
+| Employee machines | Access business applications | Medium to high, depending on user privileges |
+| Application APIs | Process user requests and backend logic | High |
+| Databases | Store business data or sensitive information | High |
+| Admin / jump hosts | Access operational systems | Very high |
+| IoT, printers, cameras | Specialized device functions | Environment-dependent; usually need restricted communication |
+| Guest network | External devices | Untrusted for internal access |
 
-### Bước 2. Vẽ đường đi cần thiết
+### Step 2. Map Required Paths
 
-Đối với mỗi ứng dụng, hỏi:
+For each application, ask:
 
-1. **Ai khởi tạo** kết nối?
-2. **Đến đâu**, bằng DNS name, IP, cổng và giao thức nào?
-3. Đường đi qua VPN, gateway, load balancer, firewall hoặc NAT nào?
-4. Luồng nào là **bắt buộc cho hoạt động**, luồng nào chỉ xuất hiện do cấu hình rộng từ trước?
-5. Phản hồi của phiên được thiết bị stateful xử lý ra sao?
-6. Có traffic IPv6, đường dự phòng, luồng quản trị, backup, giám sát hoặc cập nhật phần mềm không?
+1. **Who initiates** the connection?
+2. **To where**, by which DNS name, IP, port, and protocol?
+3. Which VPN, gateway, load balancer, firewall, or NAT does the path traverse?
+4. Which flows are **required for operations**, and which only exist due to legacy broad rules?
+5. How is session return traffic handled by stateful devices?
+6. Is there IPv6 traffic, backup paths, or management, backup, monitoring, or software update flows?
 
-### Bước 3. Nhận diện ranh giới tin cậy
+### Step 3. Identify Trust Boundaries
 
-Ví dụ: guest ↔ corporate, employee ↔ server, application ↔ database, production ↔ development, management ↔ production, on-premises ↔ cloud.
+Examples: guest ↔ corporate, employee ↔ server, application ↔ database, production ↔ development, management ↔ production, on-premises ↔ cloud.
 
-Ranh giới cần rõ **điểm kiểm tra**, chẳng hạn switch ACL, inter-VLAN firewall, host firewall, cloud security group hoặc identity-aware proxy. Nếu một đường đi có thể vòng qua điểm kiểm tra, chính sách trên điểm đó có thể không đủ.
+Boundaries need clear **inspection points**, such as switch ACLs, inter-VLAN firewalls, host firewalls, cloud security groups, or identity-aware proxies. If a path can bypass the inspection point, policy at that point is insufficient.
 
-### Bước 4. Xây ma trận truy cập
+### Step 4. Build an Access Matrix
 
-Một ma trận truy cập có thể biểu diễn **luồng được phép và luồng bị cấm**, là nền để cấu hình và kiểm thử.
+An access matrix represents **permitted and prohibited flows**, serving as the basis for configuration and testing.
 
-| Nguồn | Đích | Giao thức/cổng (ví dụ) | Quyết định | Lý do |
+| Source | Destination | Protocol/Port (example) | Decision | Rationale |
 |---|---|---|---|---|
-| Internet | Reverse proxy công khai | TCP/443 | Allow | Tiếp nhận HTTPS công khai |
-| Internet | Database | Mọi kết nối trực tiếp | Deny | DB không phải dịch vụ công khai |
-| Mạng nhân viên | API nội bộ | TCP/443 | Allow theo policy | Truy cập nghiệp vụ được xác thực |
-| Mạng nhân viên | Database | TCP/5432 | Deny | Chỉ application workload được kết nối DB |
-| Application workload | Database | TCP/5432 | Allow theo danh tính/nguồn | Giao tiếp tầng ứng dụng đến dữ liệu |
-| Jump host quản trị | Server quản trị | SSH TCP/22 hoặc kênh quản trị phù hợp | Allow có kiểm soát | Quản trị qua điểm đã xác thực |
-| Mạng khách | Mạng nội bộ | Mọi kết nối trực tiếp | Deny | Không có nhu cầu truy cập tài nguyên nội bộ |
-| IoT camera | Máy chủ ghi hình | Cổng ứng dụng được định nghĩa | Allow hạn chế | Chỉ truyền dữ liệu tới hệ thống quản lý |
+| Internet | Public reverse proxy | TCP/443 | Allow | Serve public HTTPS |
+| Internet | Database | Any direct connection | Deny | DB is not a public service |
+| Employee network | Internal API | TCP/443 | Policy-based allow | Authenticated business access |
+| Employee network | Database | TCP/5432 | Deny | Only application workloads may connect to DB |
+| Application workload | Database | TCP/5432 | Identity/source-based allow | App-to-data tier communication |
+| Admin jump host | Managed servers | SSH TCP/22 or appropriate admin channel | Controlled allow | Administration via authenticated point |
+| Guest network | Internal network | Any direct connection | Deny | No business need to reach internal resources |
+| IoT cameras | Video recording server | Defined application port | Restricted allow | Transmit data only to management system |
 
-**Các cổng trong bảng chỉ là ví dụ**, không đại diện mọi ứng dụng. Một số kết nối hỗ trợ như DHCP, DNS, NTP, monitoring, PKI/OCSP/CRL, cập nhật hoặc backup có thể cần đưa vào ma trận sau khi xác minh yêu cầu thực tế.
+**Ports in the table are examples**, not universal across all applications. Supporting connections like DHCP, DNS, NTP, monitoring, PKI/OCSP/CRL, updates, or backups may need to be added to the matrix after verifying actual needs.
 
-### Bước 5. Áp dụng mặc định từ chối và ghi ngoại lệ
+### Step 5. Apply Default Deny and Document Exceptions
 
-Chính sách hướng tới **deny by default** giữa các vùng, sau đó mở đúng luồng có nhu cầu. Mỗi rule cần mô tả nguồn, đích, dịch vụ, hướng, owner, lý do, thời hạn ngoại lệ khi có và bằng chứng phê duyệt. Với firewall stateful, lưu lượng phản hồi thuộc phiên hợp lệ thường được phép tự động; không nên tự động tạo rule hai chiều quá rộng nếu nền tảng không yêu cầu.
+Policies should aim for **deny by default** between zones, then open only needed flows. Each rule should specify source, destination, service, direction, owner, rationale, exception expiration if applicable, and approval evidence. With stateful firewalls, return traffic for valid sessions is typically allowed automatically; avoid creating overly broad bidirectional rules when the platform does not require them.
 
-## 8. Ví dụ kiến trúc phân đoạn cho tổ chức nhỏ
+## 8. Reference Segmentation Architecture for a Small Organization
 
-Giả sử công ty thiết kế các vùng sau trên hệ thống logic, đồng thời có đường quản trị thiết bị riêng:
+Suppose a company designs the following zones on a logical system, along with a separate device management path:
 
 ~~~text
                       Internet
@@ -267,31 +267,31 @@ Giả sử công ty thiết kế các vùng sau trên hệ thống logic, đồn
                     [Database Zone]
                        VLAN 30
 
-      [Guest VLAN 50] ──> Internet only (theo policy)
-      [IoT VLAN 60]   ──> Thiết bị quản lý được chỉ định
+      [Guest VLAN 50] ──> Internet only (per policy)
+      [IoT VLAN 60]   ──> Designated management devices
 
-      [OOB Switch riêng] ──> Cổng quản trị thiết bị
-      (Có chính sách truy cập và tài khoản quản trị riêng)
+      [Dedicated OOB Switch] ──> Device management ports
+      (With separate access policies and admin accounts)
 ~~~
 
-**Ví dụ địa chỉ dành cho lab**, sử dụng RFC 1918, không phải thông tin của hệ thống thực:
+**Lab addressing example** using RFC 1918 ranges, not real production information:
 
-| Zone | VLAN mẫu | Subnet IPv4 mẫu | Mục đích |
+| Zone | Sample VLAN | Sample IPv4 Subnet | Purpose |
 |---|---:|---|---|
-| Employee | 10 | 10.20.10.0/24 | Laptop nhân viên |
-| Application | 20 | 10.20.20.0/24 | Dịch vụ ứng dụng |
-| Database | 30 | 10.20.30.0/24 | Hệ quản trị cơ sở dữ liệu |
-| Management | 40 | 10.20.40.0/24 | Máy quản trị và jump host |
-| Guest | 50 | 10.20.50.0/24 | Khách và BYOD giới hạn |
-| IoT | 60 | 10.20.60.0/24 | Camera, máy in, thiết bị đặc thù |
+| Employee | 10 | 10.20.10.0/24 | Employee laptops |
+| Application | 20 | 10.20.20.0/24 | Application services |
+| Database | 30 | 10.20.30.0/24 | Database management systems |
+| Management | 40 | 10.20.40.0/24 | Admin machines and jump hosts |
+| Guest | 50 | 10.20.50.0/24 | Guests and restricted BYOD |
+| IoT | 60 | 10.20.60.0/24 | Cameras, printers, specialized devices |
 
-Cần phân biệt **phân tách đường truyền** với **vị trí thực thi**: các VLAN có thể cùng đi trên một trunk vật lý, trong khi firewall kiểm soát inter-VLAN traffic. Nếu inter-VLAN routing xảy ra trực tiếp trên switch L3 trước khi tới firewall, phải có ACL tương đương hoặc thiết kế buộc traffic đi qua đúng điểm kiểm tra.
+Distinguish **link separation** from **enforcement placement**: VLANs may share a single physical trunk while a firewall controls inter-VLAN traffic. If inter-VLAN routing occurs directly on an L3 switch before reaching the firewall, equivalent ACLs or a design forcing traffic through the right inspection point must be in place.
 
-### Ví dụ biểu diễn policy theo ý nghĩa nghiệp vụ
+### Example Policy Expression by Business Intent
 
 ~~~yaml
-# Ví dụ mô tả chính sách; không phải cấu hình dùng trực tiếp
-# cho một firewall hoặc thiết bị mạng cụ thể.
+# Policy illustration example; not a directly usable config
+# for a specific firewall or network appliance.
 rules:
   - source_zone: employee
     destination_zone: application
@@ -315,113 +315,113 @@ rules:
     reason: default-isolation
 ~~~
 
-Đây là **ý tưởng policy**, không phải cấu hình có thể copy trực tiếp. Thứ tự xử lý, các ngoại lệ cụ thể, rule ưu tiên, NAT, stateful behavior và cú pháp triển khai phụ thuộc từng thiết bị. Đặc biệt, rule tổng quát phía cuối cần được kiểm tra để không vô tình chặn cả luồng hợp lệ từ application do thứ tự rule hoặc cách xử lý nhóm.
+This is a **policy concept**, not a copy-pasteable configuration. Processing order, specific exceptions, rule priority, NAT, stateful behavior, and deployment syntax depend on each device. In particular, broad catch-all rules at the end must be checked so they do not inadvertently block legitimate application flows due to rule order or group handling.
 
-## 9. Phân đoạn trong cloud và môi trường container
+## 9. Segmentation in Cloud and Container Environments
 
-Trong cloud, các vùng mạng thường sử dụng **VPC/VNet, subnet, route table, security group/NSG, NACL, cloud firewall, private endpoint, VPN và kết nối chuyên dụng**, tùy nền tảng. Tách subnet là điều kiện tổ chức tài nguyên, nhưng **không tự chứng minh các tài nguyên không thể truy cập nhau**.
+In the cloud, network zones typically use **VPCs/VNets, subnets, route tables, security groups/NSGs, NACLs, cloud firewalls, private endpoints, VPNs, and dedicated links**, depending on the platform. Separating subnets is an organizational structure, **not self-evident proof that resources cannot reach one another**.
 
-Điểm cần quan sát:
+Points to inspect:
 
-- **Routing:** hai subnet trong cùng VPC/VNet có thể có đường nội bộ; peering, transit gateway hoặc VPN có thể mở rộng khả năng kết nối.
-- **Network policy:** security group và NACL có thể áp dụng tại phạm vi khác nhau, với hành vi stateful/stateless khác nhau theo nền tảng.
-- **Workload identity:** VM/container được phép có IP private vẫn cần xác thực với dịch vụ và quyền ứng dụng.
-- **Private service connectivity:** kết nối private endpoint giúp giới hạn đường đi nhưng vẫn cần quyền ở cấp dịch vụ và DNS phù hợp.
-- **Egress:** chỉ chặn inbound không ngăn được workload xâm nhập gửi dữ liệu ra ngoài bằng đường egress được phép.
-- **Lưu lượng nội bộ:** traffic giữa các VM/pod có thể không đi qua thiết bị firewall biên nếu không có thiết kế kiểm soát phân tán.
+- **Routing:** two subnets in the same VPC/VNet can have internal paths; peering, transit gateways, or VPNs can expand connectivity.
+- **Network policy:** security groups and NACLs can apply at different scopes, with stateful/stateless behavior differing by platform.
+- **Workload identity:** a VM/container with a permitted private IP still needs service authentication and application authorization.
+- **Private service connectivity:** private endpoints restrict the network path but still require service-level permissions and proper DNS.
+- **Egress:** blocking only inbound traffic does not stop a compromised workload from exfiltrating data over permitted egress paths.
+- **Internal traffic:** traffic between VMs/pods may bypass perimeter firewalls if distributed controls are not designed.
 
-### Container và Kubernetes
+### Containers and Kubernetes
 
-Trong cụm Kubernetes, **namespace** là cơ chế phân nhóm tài nguyên và quyền quản trị, **không mặc nhiên cách ly toàn bộ mạng giữa pod**. Muốn microsegmentation, cần thiết kế **NetworkPolicy** hoặc chính sách của nền tảng CNI và bảo đảm plugin mạng có hỗ trợ thực thi.
+In a Kubernetes cluster, a **namespace** is a mechanism for grouping resources and administrative permissions; it **does not isolate all pod-to-pod networking by default**. For microsegmentation, design **NetworkPolicies** or CNI platform policies and ensure the network plugin supports enforcement.
 
-Ví dụ mô tả ý tưởng:
+Conceptual illustration:
 
 ~~~text
-Namespace: frontend   ── được phép ──> API service TCP/8443
-Namespace: analytics  ── bị chặn ────> DB service TCP/5432
-API workload          ── được phép ──> DB service TCP/5432
-Khác                  ── mặc định từ chối theo chính sách
+Namespace: frontend   ── allowed ──> API service TCP/8443
+Namespace: analytics  ── blocked ──> DB service TCP/5432
+API workload          ── allowed ──> DB service TCP/5432
+Others                ── default deny per policy
 ~~~
 
-Một số policy chỉ áp dụng cho traffic pod và không kiểm soát đồng nhất mọi traffic từ host, node hoặc các luồng qua dịch vụ ngoài cụm. Cần hiểu triển khai thực tế, kiểm tra cả **ingress** và **egress**, DNS, health check và các thành phần quản trị trước khi khẳng định đã cô lập.
+Some policies apply only to pod traffic and do not uniformly govern all traffic from hosts, nodes, or flows through external cluster services. Understand the actual implementation and verify both **ingress** and **egress**, DNS, health checks, and administrative components before claiming isolation.
 
-## 10. Liên hệ segmentation với NAC, firewall, VPN và IDS/IPS
+## 10. Connecting Segmentation with NAC, Firewalls, VPN, and IDS/IPS
 
-| Lớp bảo vệ | Vai trò khi phân đoạn | Điểm cần chú ý |
+| Defense Layer | Role in Segmentation | Key Considerations |
 |---|---|---|
-| **Network Access Control (NAC), 802.1X** | Xác thực người dùng/thiết bị và có thể gán role/VLAN/ACL phù hợp | Gán VLAN chỉ là một phần; quyền giữa các VLAN vẫn cần policy |
-| **Firewall/ACL** | Quyết định traffic nào được đi qua giữa zone hoặc workload | Bảo đảm lưu lượng thật sự đi qua đúng điểm thực thi; kiểm soát cả đường dự phòng |
-| **VPN / kết nối chi nhánh** | Cung cấp đường truyền có xác thực/mã hóa theo cấu hình giữa các địa điểm | Tunnel có thể mở tuyến vào nhiều zone; vẫn phải giới hạn quyền bên trong |
-| **IDS/IPS** | Giám sát hoặc chặn các luồng đi qua điểm quan sát | Cần visibility east–west; IDS đặt ngoài đường traffic không thấy mọi luồng |
-| **DNS bảo mật** | Kiểm soát resolver, tên đích và một phần dấu hiệu truy cập | DNS không thay thế ACL; kiểm tra cả IP literal, IPv6 và đường egress khác |
-| **Wi-Fi isolation** | Tách mạng nhân viên, khách và IoT theo SSID/VLAN/role | Nhiều SSID không bảo đảm phân đoạn đúng nếu gateway cho phép thông nhau |
-| **Cloud security policy** | Phân đoạn theo subnet, interface hoặc nhãn workload | Quy tắc phụ thuộc nền tảng, cần kiểm tra route, peering và egress |
+| **Network Access Control (NAC), 802.1X** | Authenticates users/devices and can assign roles/VLANs/ACLs | VLAN assignment is only part of it; inter-VLAN permissions still need policies |
+| **Firewall/ACL** | Decides which traffic may pass between zones or workloads | Ensure traffic actually traverses the enforcement point; control backup paths too |
+| **VPN / branch links** | Provides authenticated/encrypted transport per configuration between sites | Tunnels may open routes into multiple zones; internal permissions must still be restricted |
+| **IDS/IPS** | Monitors or blocks flows crossing observation points | Needs east–west visibility; out-of-path IDS misses unmirrored flows |
+| **DNS security** | Controls resolvers, destination names, and some access indicators | DNS does not replace ACLs; check IP literals, IPv6, and alternative egress paths |
+| **Wi-Fi isolation** | Separates employee, guest, and IoT networks by SSID/VLAN/role | Multiple SSIDs do not guarantee proper segmentation if the gateway allows cross-talk |
+| **Cloud security policy** | Segments by subnet, interface, or workload label | Rules are platform-dependent; inspect routes, peering, and egress |
 
-Một biện pháp phòng vệ không thể thay thế toàn bộ các biện pháp khác. **Firewall không tự xác thực máy**, **NAC không quyết định mọi quyền ứng dụng**, **VPN không làm mọi endpoint trở nên an toàn**, và **IDS không thấy traffic ngoài điểm đặt sensor**.
+No single defense can replace all others. **Firewalls do not authenticate machines on their own**, **NAC does not govern every application permission**, **VPNs do not make endpoints secure**, and **IDS cannot see traffic outside sensor placement**.
 
-## 11. Rủi ro và đường vòng phá vỡ ranh giới phân đoạn
+## 11. Risks and Bypass Paths That Break Segmentation Boundaries
 
-Mô hình hóa rủi ro nên xét cả lỗi cấu hình lẫn đường đi hợp lệ bị lạm dụng:
+Risk modeling should evaluate both misconfigurations and abuse of legitimate paths:
 
-| Tình huống | Vì sao gây rủi ro? | Cách giảm thiểu |
+| Scenario | Why It Poses Risk | Mitigation |
 |---|---|---|
-| **Inter-VLAN routing mở rộng** | VLAN tách L2 nhưng router vẫn kết nối tới mọi subnet | ACL/firewall theo zone; mặc định từ chối các luồng không được phê duyệt |
-| **Sai trunk/native VLAN hoặc cấu hình switch** | Có thể khiến traffic xuất hiện ở VLAN không mong muốn hoặc tạo nguy cơ tấn công L2 | Hạn chế VLAN allowed trên trunk, tắt trunk trên access port, tránh thiết kế native VLAN thiếu kiểm soát |
-| **Route leaking giữa VRF/VPC** | Kết nối chéo làm vùng độc lập có thể thấy nhau | Kiểm tra route table, peering, transit và quy tắc policy theo nguồn/đích |
-| **Dual-homed host / jump host** | Một máy có kết nối tới hai vùng có thể trở thành điểm trung chuyển | Hardening, tắt IP forwarding khi không cần, kiểm soát phiên quản trị và ghi log |
-| **Rule any-to-any hoặc ngoại lệ lâu ngày** | Mất mục tiêu phân đoạn sau nhiều thay đổi | Owner và hạn ngoại lệ, rà soát rule định kỳ, dọn quyền không dùng |
-| **Kết nối VPN quá rộng** | Một user từ xa có thể đi vào nhiều subnet ngoài nhu cầu | Phân quyền theo vai trò, giới hạn route/service, MFA và log |
-| **Traffic east–west không qua firewall** | Điểm kiểm soát trung tâm không nhìn thấy traffic trong cùng vùng | Host firewall, microsegmentation hoặc kiến trúc buộc luồng qua điểm lọc |
-| **Chỉ áp dụng IPv4** | IPv6 có thể tồn tại đường truy cập ngoài chính sách IPv4 | Kiểm kê dual-stack, kiểm tra firewall/ACL/ND/RA cho IPv6 |
-| **Đường quản trị/backup/monitoring bỏ quên** | Dịch vụ vận hành tạo kênh truy cập khác đường ứng dụng | Mô hình hóa toàn bộ đường quản trị và dịch vụ phụ trợ |
-| **Tài khoản/ứng dụng được cấp quyền rộng** | Kẻ tấn công lợi dụng luồng vốn được cho phép | mTLS, authorization, quản lý khóa, EDR, least privilege tại ứng dụng |
+| **Broad inter-VLAN routing** | VLANs isolate L2, yet the router connects all subnets | Zone-based ACLs/firewalls; default deny unapproved flows |
+| **Misconfigured trunk/native VLAN or switch** | Can place traffic in unintended VLANs or enable L2 attacks | Restrict allowed VLANs on trunks, disable trunking on access ports, avoid uncontrolled native VLANs |
+| **Route leaking across VRFs/VPCs** | Cross-connections make isolated domains visible to each other | Inspect route tables, peering, transit, and source/destination policy rules |
+| **Dual-homed host / jump host** | A machine connected to two zones can act as a relay | Hardening, disable unneeded IP forwarding, control and log admin sessions |
+| **Any-to-any rules or stale exceptions** | Erodes segmentation goals over accumulated changes | Rule owners and exception expirations, periodic reviews, prune unused rules |
+| **Overly broad VPN access** | A remote user can reach many subnets beyond need | Role-based access, restrict routes/services, MFA, and logging |
+| **East–west traffic bypassing firewalls** | Central controls cannot see intra-zone traffic | Host firewalls, microsegmentation, or architectures forcing traffic through filters |
+| **IPv4-only rules** | IPv6 may provide access outside IPv4 policies | Inventory dual-stack, check IPv6 firewalls/ACLs/ND/RA |
+| **Overlooked management/backup/monitoring paths** | Operational services create channels outside application paths | Model all administrative and supporting service paths |
+| **Over-privileged accounts/applications** | Attackers abuse legitimately permitted flows | mTLS, authorization, key management, EDR, application least privilege |
 
-**Phân đoạn an toàn cần kiểm soát cả luồng “được phép”.** Nếu một API được phép kết nối database, việc API bị xâm nhập vẫn có thể gây nguy hại cho dữ liệu. Giảm quyền của tài khoản DB, lọc câu lệnh ở ứng dụng và giám sát hành vi cần được thực hiện song song.
+**Secure segmentation must also control "permitted" flows.** If an API is allowed to connect to a database, compromising the API can still endanger data. Limiting DB account privileges, filtering queries in the application, and monitoring behavior must be done in parallel.
 
-## 12. Triển khai theo giai đoạn và quản lý thay đổi
+## 12. Phased Rollout and Change Management
 
-Cắt mạng thành nhiều phân đoạn mà không hiểu luồng nghiệp vụ có thể gây mất kết nối nghiêm trọng. Một quy trình triển khai có kiểm soát:
+Splitting a network into segments without understanding business flows can cause severe outages. A controlled rollout process:
 
-1. **Khảo sát:** xác định tài sản, chủ sở hữu, ứng dụng, dependency, đường Internet/VPN/backup, IPv4/IPv6 và các luồng quản trị.
-2. **Thu thập baseline:** flow logs, firewall logs, switch/router route table, DNS, dữ liệu inventory và cấu hình thực tế; phân biệt luồng cần thiết với luồng lịch sử không còn dùng.
-3. **Đề xuất vùng và chính sách:** xác định zone, đường đi và điểm thực thi; tạo ma trận truy cập, bao gồm quyền phản hồi và ngoại lệ.
-4. **Chạy thử trong lab hoặc phạm vi nhỏ:** xác minh cả lưu lượng cần cho phép và lưu lượng phải chặn.
-5. **Triển khai từng phần:** dùng quy trình thay đổi, thông báo lịch, giám sát tỷ lệ lỗi, có cách hoàn tác cấu hình trong trường hợp gián đoạn.
-6. **Giám sát sau thay đổi:** đối chiếu log drop/allow, lỗi DNS, kết nối ứng dụng, health check, độ trễ và đường dự phòng.
-7. **Rà soát định kỳ:** thu hẹp quy tắc rộng, loại bỏ exception cũ, cập nhật ma trận khi ứng dụng thay đổi và kiểm tra lại sau nâng cấp mạng.
+1. **Discovery:** identify assets, owners, applications, dependencies, Internet/VPN/backup paths, IPv4/IPv6, and administrative flows.
+2. **Baseline collection:** flow logs, firewall logs, switch/router route tables, DNS, inventory data, and actual configs; distinguish active needs from obsolete legacy flows.
+3. **Propose zones and policies:** define zones, paths, and enforcement points; build an access matrix including return traffic and exceptions.
+4. **Pilot in lab or small scope:** verify both traffic that must pass and traffic that must be blocked.
+5. **Incremental deployment:** use change control, schedule windows, monitor error rates, and maintain a rollback method in case of disruption.
+6. **Post-change monitoring:** check drop/allow logs, DNS errors, application connectivity, health checks, latency, and failover paths.
+7. **Periodic review:** tighten broad rules, retire old exceptions, update the matrix when applications change, and re-verify after network upgrades.
 
-Đối với hệ thống OT và thiết bị khó cập nhật, cần kết hợp đánh giá an toàn vận hành và ý kiến của chủ hệ thống; không áp dụng ngay các thay đổi ACL hoặc quét chủ động có thể làm gián đoạn quy trình sản xuất.
+For OT systems and hard-to-patch devices, combine operational safety assessments with system owner input; do not abruptly deploy ACL changes or active scans that could disrupt production processes.
 
-### Khi cần chia sẻ dịch vụ giữa các zone
+### When Services Must Be Shared Across Zones
 
-Một số dịch vụ được nhiều vùng sử dụng, chẳng hạn DNS resolver, NTP, cập nhật phần mềm, identity provider, logging, PKI, backup hoặc hệ thống quản lý cấu hình. Có thể đặt chúng trong **shared services zone** với rule cụ thể cho từng nhóm nguồn, thay vì mở kết nối tự do giữa mọi vùng.
+Some services are used by multiple zones, such as DNS resolvers, NTP, software updates, identity providers, logging, PKI, backups, or configuration management. Place them in a **shared services zone** with specific rules per source group, rather than opening free communication across all zones.
 
-Ví dụ, mạng khách có thể được dùng resolver được phép nhưng không được dùng đường DNS như cầu nối tới hệ thống quản trị. Cần xem xét cả giao thức và quyền ứng dụng: cho phép TCP/443 tới shared service không đồng nghĩa mọi API trên dịch vụ đó đều được sử dụng.
+For example, the guest network may use an approved resolver, but must not use DNS paths as a bridge to management systems. Consider both protocol and application rights: allowing TCP/443 to a shared service does not mean all APIs on that service should be accessible.
 
-## 13. Kiểm chứng hiệu lực phân đoạn
+## 13. Verifying Segmentation Effectiveness
 
-Thiết kế chỉ thực sự có ý nghĩa khi kiểm chứng được rằng các đường **được phép hoạt động** và các đường **bị cấm được chặn tại điểm kiểm soát**.
+A design is only meaningful when you can verify that **permitted paths work** and **prohibited paths are blocked at the control point**.
 
-### 13.1. Kiểm tra cấu hình và đường đi
+### 13.1. Inspecting Configurations and Paths
 
-Trong môi trường được phép quản trị, có thể đọc các nguồn thông tin sau:
+In authorized administrative environments, read the following sources:
 
-- **Switch:** VLAN membership, trunk allowed VLAN, access port, MAC table, SVI và ACL gắn interface.
-- **Router/L3 switch:** interface, route table, VRF, route leaking, default route, chính sách giữa các zone.
-- **Firewall:** security zone, nguồn/đích, port/service, thứ tự rule, rule hit count, session và log allow/deny.
-- **Cloud:** subnet, route table, peering/transit, security group/NSG, NACL, firewall, private endpoint.
-- **Endpoint:** host firewall, trạng thái dịch vụ lắng nghe, địa chỉ IPv4/IPv6 và tuyến mạng.
+- **Switch:** VLAN membership, trunk allowed VLANs, access ports, MAC tables, SVIs, and interface ACLs.
+- **Router/L3 switch:** interfaces, route tables, VRFs, route leaking, default routes, inter-zone policies.
+- **Firewall:** security zones, source/destination, port/service, rule order, rule hit counts, sessions, and allow/deny logs.
+- **Cloud:** subnets, route tables, peering/transit, security groups/NSGs, NACLs, firewalls, private endpoints.
+- **Endpoint:** host firewall, listening service state, IPv4/IPv6 addresses, and local routes.
 
-Ví dụ một số lệnh **chỉ đọc** trên máy Linux do bạn quản trị:
+Examples of **read-only** commands on a Linux host you administer:
 
 ~~~bash
-ip -br addr           # Interface và địa chỉ mạng
-ip route              # Bảng định tuyến IPv4
-ip -6 route           # Bảng định tuyến IPv6
-ss -lnt               # Các socket TCP đang lắng nghe
+ip -br addr           # Interfaces and network addresses
+ip route              # IPv4 routing table
+ip -6 route           # IPv6 routing table
+ss -lnt               # Listening TCP sockets
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~text
 ipconfig /all
@@ -429,79 +429,79 @@ route print
 netstat -ano
 ~~~
 
-Những lệnh này chỉ cho biết góc nhìn của máy đang kiểm tra; chúng **không thể tự xác minh toàn bộ** VLAN/VRF/firewall policy của hạ tầng.
+These commands only show the perspective of the host being inspected; they **cannot verify the entire infrastructure's** VLAN/VRF/firewall policies on their own.
 
-### 13.2. Kiểm thử ma trận truy cập trong lab được ủy quyền
+### 13.2. Testing the Access Matrix in an Authorized Lab
 
-Giả sử lab dùng ứng dụng thử nghiệm và các máy thuộc subnet ví dụ:
+Suppose the lab uses test applications and hosts in sample subnets:
 
-| Nguồn thử | Đích thử | Kỳ vọng | Bằng chứng cần ghi |
+| Test Source | Test Destination | Expected | Evidence to Record |
 |---|---|---|---|
-| Employee | API TCP/443 | Allow | Kết nối thành công, log firewall và xác thực ứng dụng |
-| Employee | Database TCP/5432 | Deny | Kết nối bị chặn tại đúng rule, log tương ứng |
-| Guest | API nội bộ TCP/443 | Deny | Không thể kết nối, có log chặn hoặc xác nhận route/policy |
-| Application | Database TCP/5432 | Allow | Kết nối đúng từ workload được duyệt; DB yêu cầu xác thực |
-| IoT | Máy quản trị TCP/22 | Deny | ACL/firewall chặn; không có đường ngoại lệ |
-| Jump host | Máy chủ quản trị TCP/22 | Allow có điều kiện | Tài khoản quản trị hợp lệ, log phiên và ACL phù hợp |
+| Employee | API TCP/443 | Allow | Successful connection, firewall log, and application auth |
+| Employee | Database TCP/5432 | Deny | Blocked at expected rule, corresponding log |
+| Guest | Internal API TCP/443 | Deny | Cannot connect, deny log or route/policy confirmation |
+| Application | Database TCP/5432 | Allow | Connected from approved workload; DB requires authentication |
+| IoT | Admin machine TCP/22 | Deny | ACL/firewall blocks; no exception path |
+| Jump host | Managed server TCP/22 | Conditional allow | Valid admin account, session log, and matching ACL |
 
-Cần lưu ý **timeout không đủ để chứng minh bị firewall chặn đúng chính sách**. Một route thiếu, host tắt hoặc service không lắng nghe cũng gây timeout. Phải kiểm tra log tại điểm thực thi, route thực tế và cấu hình dịch vụ để biết chính xác nguyên nhân.
+Note that **a timeout alone is not enough to prove a firewall blocked traffic per policy**. A missing route, powered-off host, or non-listening service also causes timeouts. Always check enforcement-point logs, actual routes, and service configuration to confirm the exact cause.
 
-### 13.3. Cách ghi nhận một phép thử
+### 13.3. Recording a Test Result
 
 ~~~text
 Test ID:      SEG-EMP-DB-01
-Thời gian:    [timestamp + timezone]
-Nguồn:        Employee VLAN / IP thử nghiệm
-Đích:         Database IP / TCP 5432
+Time:         [timestamp + timezone]
+Source:       Employee VLAN / test IP
+Destination:  Database IP / TCP 5432
 Expected:     DENY
-Observed:     [kết quả thực tế]
-Route:        [đường đi đã xác minh]
-Policy hit:   [ID rule/ACL, allow hoặc deny]
-Evidence:     [log, packet capture, kiểm tra service]
+Observed:     [actual result]
+Route:        [verified path]
+Policy hit:   [rule/ACL ID, allow or deny]
+Evidence:     [logs, packet capture, service check]
 Result:       PASS / FAIL / INCONCLUSIVE
-Owner:        [người chịu trách nhiệm]
+Owner:        [responsible person]
 ~~~
 
-Trạng thái **INCONCLUSIVE** quan trọng khi không đủ bằng chứng. Không nên ghi PASS chỉ vì một lần kết nối không thành công nếu chưa biết có thực sự đi tới điểm kiểm soát dự kiến hay không.
+The **INCONCLUSIVE** status is critical when evidence is insufficient. Do not mark PASS simply because a connection attempt failed if you have not confirmed it reached the intended control point.
 
-## 14. Tình huống thực tế: mạng khách truy cập được API nội bộ
+## 14. Real-World Scenario: Guest Network Reaching an Internal API
 
-**Bối cảnh giả định:** Một tổ chức có mạng khách ở VLAN 50 và API nội bộ ở VLAN 20. Chính sách viết rõ **guest → internal = DENY**. Trong kiểm tra định kỳ đã được phê duyệt, nhóm vận hành thấy một máy khách kết nối thành công tới API trên TCP/443.
+**Hypothetical scenario:** An organization places its guest network on VLAN 50 and an internal API on VLAN 20. Policy explicitly states **guest → internal = DENY**. During an approved periodic check, operations finds a guest machine successfully connecting to the API on TCP/443.
 
-**Dữ liệu quan sát ban đầu:**
+**Initial observed data:**
 
 ~~~text
 Guest:        10.20.50.25/24
 API:          10.20.20.10:443
 Expected:     DENY
-Observed:     TCP/TLS kết nối thành công
-Network:      Switch L3 và firewall biên dùng chung
+Observed:     TCP/TLS connection succeeded
+Network:      Shared L3 switch and perimeter firewall
 ~~~
 
-Sự kiện này cho thấy **chính sách dự kiến có thể chưa được thực thi trên đường thực tế**, nhưng chưa khẳng định nguyên nhân. Quy trình phân tích:
+This event indicates the **intended policy may not be enforced on the actual path**, though the root cause is not yet confirmed. Investigation steps:
 
-1. **Xác minh đích và nguồn thực:** máy khách có thật trong VLAN 50 không? Tên miền có trỏ tới reverse proxy khác IP nội bộ không?
-2. **Đọc route:** liệu đường guest → API được xử lý trực tiếp trên SVI của L3 switch và **không đi qua firewall biên**?
-3. **Tìm điểm thực thi:** ACL ở SVI, VRF, firewall nội bộ hay host firewall nào được thiết kế để chặn luồng?
-4. **Đối chiếu policy:** rule allow có phạm vi quá rộng không, có NAT hoặc đường ngoại lệ nào cho phép luồng này không?
-5. **Đánh giá tác động:** tài nguyên nào nằm trong zone nội bộ, API có xác thực và phân quyền ứng dụng không, có bằng chứng truy cập dữ liệu trái phép không?
-6. **Khắc phục có kiểm soát:** đặt rule tại đúng đường đi, giữ đường cần thiết cho DHCP/DNS/Internet của mạng khách, xác minh ảnh hưởng và khả năng hoàn tác.
-7. **Kiểm thử lại:** xác nhận guest → API bị chặn, employee → API vẫn hoạt động và log ghi nhận đúng quy tắc.
+1. **Verify actual source and destination:** is the client truly in VLAN 50? Does the domain resolve to a reverse proxy rather than the internal IP?
+2. **Inspect routes:** is the guest → API path routed directly on the L3 switch's SVIs, **bypassing the perimeter firewall**?
+3. **Locate enforcement points:** which SVI ACL, VRF, internal firewall, or host firewall was intended to block the flow?
+4. **Check policies:** is an allow rule overly broad, or is there NAT or an exception allowing this flow?
+5. **Assess impact:** what assets exist in the internal zone, does the API enforce authentication and authorization, and is there evidence of unauthorized data access?
+6. **Remediate under change control:** place rules on the actual path while preserving needed DHCP/DNS/Internet paths for guests; verify impact and rollback capability.
+7. **Retest:** confirm guest → API is blocked, employee → API still works, and logs record the expected rule match.
 
-Nếu nguyên nhân là inter-VLAN routing không qua firewall, chỉ thêm rule vào **firewall biên Internet** có thể không giải quyết sự cố. Phải thực thi tại **đường traffic thực sự đi qua**, hoặc thay đổi kiến trúc định tuyến để traffic buộc đi qua điểm kiểm soát.
+If the cause is inter-VLAN routing bypassing the firewall, adding a rule solely to the **Internet perimeter firewall** will not fix the issue. Enforcement must occur on **the path traffic actually traverses**, or routing architecture must be changed to force traffic through the inspection point.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chia mạng thành hai VLAN không đủ để đảm bảo chúng không truy cập nhau?
-2. Một router có hai VRF riêng nhưng có route leaking có được xem là cô lập hoàn toàn không?
-3. Khi nào nên cân nhắc hạ tầng vật lý riêng thay vì chỉ phân đoạn logic?
-4. Vì sao chỉ kiểm thử kết nối “bị chặn” qua timeout có thể cho kết luận sai?
-5. API ↔ database là traffic north–south hay east–west trong một data center thông thường?
-6. Vai trò của NAC, firewall và xác thực ứng dụng khác nhau thế nào trong việc bảo vệ dữ liệu?
-7. Vì sao IPv6, các đường VPN/backup và route dự phòng phải có trong ma trận phân đoạn?
+1. Why is splitting a network into two VLANs insufficient to guarantee they cannot access each other?
+2. Can a router with two separate VRFs that have route leaking be considered completely isolated?
+3. When should dedicated physical infrastructure be considered instead of logical segmentation alone?
+4. Why can testing "blocked" connections solely via timeouts lead to false conclusions?
+5. In a typical data center, is API ↔ database north–south or east–west traffic?
+6. How do the roles of NAC, firewalls, and application authentication differ in protecting data?
+7. Why must IPv6, VPN/backup paths, and failover routes be included in the segmentation matrix?
 
-## 15. Ghi nhớ trọng tâm
+## 15. Core Takeaways
 
-**Physical segmentation** tạo ranh giới bằng hạ tầng kết nối riêng; **logical segmentation** chia một phần hạ tầng dùng chung bằng VLAN, VRF, subnet, firewall, ACL, overlay hoặc chính sách workload. **VLAN chủ yếu tách miền Layer 2; việc có hay không có đường kết nối IP còn phụ thuộc định tuyến và chính sách Layer 3 trở lên.** Hai cách có thể kết hợp để phù hợp với mức độ rủi ro và yêu cầu vận hành.
+**Physical segmentation** builds boundaries via separate hardware and links; **logical segmentation** partitions shared infrastructure using VLANs, VRFs, subnets, firewalls, ACLs, overlays, or workload policies. **VLANs primarily separate Layer 2 domains; IP reachability still depends on routing and Layer 3+ policies.** Both approaches can be combined to fit risk levels and operational needs.
 
-Phân đoạn mạng hiệu quả bắt đầu từ **tài sản, luồng dữ liệu, ranh giới tin cậy và ma trận quyền tối thiểu**, sau đó đặt kiểm soát tại đúng điểm traffic đi qua. Cần quan sát cả **north–south** và **east–west**, kiểm tra IPv4/IPv6, VPN, dịch vụ dùng chung, cloud và đường quản trị. **Chỉ tuyên bố phân đoạn thành công khi kiểm thử được cả đường cho phép và đường từ chối, đồng thời có bằng chứng từ định tuyến và policy đang thực thi.**
+Effective network segmentation begins with **assets, data flows, trust boundaries, and a least-privilege matrix**, then places controls right where traffic passes. Inspect both **north–south** and **east–west** traffic, verify IPv4/IPv6, VPNs, shared services, cloud, and management paths. **Only declare segmentation successful after testing both permitted and denied paths, backed by evidence from active routing and enforced policies.**

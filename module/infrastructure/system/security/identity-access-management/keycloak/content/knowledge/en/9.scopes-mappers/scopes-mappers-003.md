@@ -1,20 +1,20 @@
-# Liên kết client scope với client
+# Linking client scopes to clients
 
-Client scope trong Keycloak là một đơn vị cấu hình có thể dùng lại, thường chứa protocol mappers và role scope mappings. Tạo một client scope mới chưa làm mọi ứng dụng sử dụng nó. **Liên kết client scope với client xác định ứng dụng nào được áp dụng cấu hình đó và áp dụng theo kiểu mặc định hay tùy chọn.**
+A client scope in Keycloak is a reusable configuration unit, typically containing protocol mappers and role scope mappings. Creating a new client scope does not make every application use it. **Linking a client scope to a client determines which applications apply that configuration and whether it is applied as default or optional.**
 
-Ví dụ, nền tảng có scope `profile-minimal` để phát hành thông tin hiển thị tối thiểu và scope `tenant-context` để phát hành ngữ cảnh tenant theo một hợp đồng được quản trị. Ứng dụng nào cần thông tin gì phải được quyết định tại liên kết của chính ứng dụng đó.
+For example, a platform may have a `profile-minimal` scope to issue minimal display information and a `tenant-context` scope to issue tenant context under a governed contract. Which applications receive what information must be decided at each application's own association.
 
-Bài này hướng dẫn cách chọn kiểu liên kết, thực hiện qua Admin Console hoặc Admin REST API, kiểm chứng dữ liệu phát hành và quản lý thay đổi. Ví dụ chính dùng OIDC; khi tích hợp SAML cần giữ đúng protocol và cơ chế mapper tương ứng.
+This lesson walks through choosing association types, performing links via the Admin Console or Admin REST API, verifying issued data, and managing changes. The main examples use OIDC; when integrating SAML, keep the corresponding protocol and mapper mechanisms intact.
 
-## 1. Ba đối tượng cần nhận diện
+## 1. Three objects to identify
 
-| Đối tượng | Ví dụ | Vai trò |
+| Object | Example | Role |
 |---|---|---|
-| Realm | `workforce` | Phạm vi quản lý danh tính và cấu hình |
-| Client | `finance-web` | Ứng dụng tham gia giao thức |
-| Client scope | `tenant-context` | Gói cấu hình được liên kết cho client |
+| Realm | `workforce` | Identity and configuration management boundary |
+| Client | `finance-web` | Application participating in the protocol |
+| Client scope | `tenant-context` | Configuration package linked to the client |
 
-Một client scope có thể được nhiều client sử dụng. Cùng một scope cũng có thể được gắn kiểu default cho client này và optional cho client khác.
+A client scope can be used by multiple clients. The same scope can also be attached as default for one client and optional for another.
 
 ```mermaid
 flowchart LR
@@ -23,27 +23,27 @@ flowchart LR
     P[Client scope: profile-minimal] -->|default| B
 ```
 
-Trong sơ đồ, việc sửa mapper bên trong `tenant-context` có thể tác động cả hai client. Nhưng thay kiểu liên kết của `finance-web` không tự đổi kiểu liên kết của `tenant-console`.
+In the diagram, editing mappers inside `tenant-context` can affect both clients. However, changing the association type on `finance-web` does not automatically change the association type on `tenant-console`.
 
-### Tên và ID phục vụ mục đích khác nhau
+### Names and IDs serve different purposes
 
-Với OIDC, tên optional client scope được dùng trong tham số `scope` khi yêu cầu phù hợp. Admin REST API thường yêu cầu ID nội bộ của client và client scope.
+In OIDC, the optional client scope's name is used in the `scope` parameter when appropriately requested. The Admin REST API typically requires the internal IDs of the client and the client scope.
 
 ```text
 clientId: finance-web
-client internal ID: định danh quản trị của đối tượng client
+client internal ID: administrative identifier of the client object
 
 client scope name: tenant-context
-client scope ID: định danh quản trị của đối tượng scope
+client scope ID: administrative identifier of the scope object
 ```
 
-Không dùng tên scope thay cho ID trong endpoint liên kết nếu endpoint yêu cầu ID. Không dùng ID nội bộ làm chuỗi scope OIDC chỉ vì đã lấy được nó từ API.
+Do not use the scope name in place of the ID in linking endpoints if the endpoint requires an ID. Do not use the internal ID as an OIDC scope string simply because you retrieved it from the API.
 
 ## 2. Default client scope
 
-Default client scope được xét áp dụng theo cấu hình liên kết của client mà không cần yêu cầu riêng tên nó như optional scope. Nó phù hợp với dữ liệu hoặc quy tắc mà client luôn cần trong những luồng tương ứng.
+A default client scope is evaluated for application according to the client's link configuration without requiring its name to be requested separately like an optional scope. It fits data or rules the client always needs in the corresponding flows.
 
-Ví dụ:
+For example:
 
 ```text
 finance-web
@@ -51,23 +51,23 @@ finance-web
     profile-minimal
 ```
 
-Nếu `profile-minimal` có mapper cho tên hiển thị, mapper đó có thể tham gia phát hành khi đủ điều kiện. Kết quả còn phụ thuộc cấu hình mapper, loại token, dữ liệu nguồn và điều kiện sử dụng scope.
+If `profile-minimal` has a display name mapper, that mapper can participate in issuance when conditions are met. The result still depends on mapper configuration, token type, source data, and scope usage conditions.
 
-**Default không có nghĩa cấp cho người dùng một quyền mới.** Một role scope mapping bên trong default scope chỉ ảnh hưởng phạm vi role được phép trình bày theo cơ chế đó; nó không thay role assignment.
+**Default does not mean granting the user a new permission.** A role scope mapping inside a default scope only affects the scope of roles permitted to be presented via that mechanism; it does not replace role assignments.
 
-### Chọn nội dung mặc định có chủ đích
+### Choose default contents deliberately
 
-Các thông tin được áp dụng thường xuyên cần đáp ứng nhu cầu rõ ràng. Không đưa toàn bộ hồ sơ, cây group hoặc metadata nội bộ vào scope default chỉ để các đội khỏi phải hỏi xin sau này.
+Information applied routinely must serve a clear need. Do not place the entire profile, group tree, or internal metadata into a default scope just so teams won't have to ask for it later.
 
-Nếu client chỉ cần một định danh ổn định và vài thuộc tính, scope mặc định nên phản ánh nhu cầu đó. Dữ liệu nhạy cảm hoặc chỉ cần ở một chức năng có thể cần scope tùy chọn hoặc một thiết kế truy xuất khác.
+If a client only needs a stable identifier and a few attributes, the default scope should reflect that need. Sensitive data or data needed only in one feature may require an optional scope or a different retrieval design.
 
-Default cũng không đồng nghĩa bỏ qua consent khi realm/client yêu cầu consent. Consent và kiểu liên kết là hai cấu hình liên quan nhưng có trách nhiệm khác nhau.
+Default also does not mean bypassing consent when the realm/client requires consent. Consent and association type are two related configurations with distinct responsibilities.
 
 ## 3. Optional client scope
 
-Optional client scope được liên kết để client có thể yêu cầu trong luồng hỗ trợ. Với OIDC, client thường yêu cầu bằng tên scope trong tham số `scope`.
+An optional client scope is linked so the client can request it in supported flows. In OIDC, the client typically requests it by scope name in the `scope` parameter.
 
-Ví dụ:
+For example:
 
 ```text
 finance-web
@@ -75,163 +75,163 @@ finance-web
     tenant-context
 ```
 
-Request có thể yêu cầu giá trị:
+The request can ask for:
 
 ```text
 scope=openid tenant-context
 ```
 
-Trong URL, khoảng trắng được mã hóa phù hợp. Đây chỉ là một phần của request; luồng thực tế vẫn cần những tham số như redirect URI, state và PKCE theo hồ sơ của ứng dụng.
+In URLs, spaces are encoded appropriately. This is only one part of the request; the actual flow still requires parameters such as redirect URI, state, and PKCE per the application's profile.
 
-### Cần đủ ba điều kiện
+### Three conditions must be met
 
-Một optional scope không được áp dụng chỉ vì tên nó xuất hiện trong URL. Cần kiểm tra:
+An optional scope is not applied merely because its name appears in the URL. Check:
 
-1. Scope tồn tại trong đúng realm và đúng protocol.
-2. Scope đã được liên kết optional với đúng client.
-3. Request và chủ thể đáp ứng điều kiện sử dụng scope theo cấu hình.
+1. The scope exists in the right realm and right protocol.
+2. The scope is linked as optional to the right client.
+3. The request and subject meet configured scope usage conditions.
 
-Nếu scope có role scope mappings hoặc điều kiện liên quan, việc chủ thể được phép sử dụng cần được xét theo cơ chế thực tế. Không suy ra mọi người dùng đều nhận cùng dữ liệu chỉ vì cùng gửi một tên scope.
+If the scope has role scope mappings or related conditions, whether the subject is allowed to use it must be evaluated under the actual mechanism. Do not assume all users receive the same data merely because they send the same scope name.
 
-### Optional không tự tạo ra một ranh giới chống client đã được phép
+### Optional does not automatically create a boundary against an already-permitted client
 
-Chuyển một scope từ default sang optional có thể giảm dữ liệu trong các request không yêu cầu nó. Tuy nhiên, client vẫn có thể yêu cầu scope đó nếu liên kết optional và các điều kiện còn cho phép.
+Switching a scope from default to optional can reduce data in requests that do not ask for it. However, the client can still request that scope as long as the optional link and conditions permit it.
 
-Nếu mục tiêu là client không còn được sử dụng scope, cần gỡ quyền liên kết phù hợp hoặc thay chính sách, rồi đánh giá token/phiên đã tồn tại. Chỉ đổi kiểu liên kết không phải thu hồi hoàn toàn.
+If the goal is for the client to no longer use the scope, remove the appropriate link or adjust policies, then assess existing tokens/sessions. Changing association type alone is not full revocation.
 
-## 4. Dedicated scope không phải scope dùng lại tùy ý
+## 4. Dedicated scopes are not arbitrary reusable scopes
 
-Trong một số phiên bản giao diện, client có dedicated scope thể hiện cấu hình mapper và scope riêng cho chính client. Có thể thấy tên hiển thị liên quan tới Client ID.
+In some UI versions, a client has a dedicated scope representing mappers and scope configuration specific to that client. You may see a display name related to the Client ID.
 
-Cần phân biệt:
+Distinguish:
 
-| Loại cấu hình | Mục đích |
+| Configuration type | Purpose |
 |---|---|
-| Client scope dùng lại | Chia sẻ một hợp đồng mapper/role scope cho nhiều client |
-| Dedicated scope/cấu hình riêng của client | Lưu cấu hình đặc thù của một client theo mô hình giao diện tương ứng |
+| Reusable client scope | Share a mapper/role scope contract across multiple clients |
+| Dedicated scope/client-specific config | Store settings specific to one client per the corresponding UI model |
 
-Không coi dedicated scope là một client scope độc lập cần gắn sang mọi client khác. Không suy ra có thể yêu cầu tên dedicated scope trong tham số `scope` như một optional scope bình thường.
+Do not treat a dedicated scope as an independent client scope to be attached to every other client. Do not assume a dedicated scope's name can be requested in the `scope` parameter like a normal optional scope.
 
-Khi chỉ một ứng dụng cần một claim đặc thù, cấu hình riêng có thể phù hợp. Khi nhiều ứng dụng cùng dùng một hợp đồng ổn định, scope dùng lại có thể giảm trùng lặp. Lựa chọn cần tính đến phạm vi thay đổi và chủ sở hữu dữ liệu.
+When only one application needs a specific claim, client-specific configuration may fit. When multiple applications share a stable contract, a reusable scope can reduce duplication. The choice should account for blast radius and data ownership.
 
-## 5. Phân biệt mặc định cấp realm và liên kết tại client
+## 5. Distinguishing realm-level defaults from client-level associations
 
-Keycloak có thể có cấu hình các client scope mặc định ở cấp realm, phục vụ việc gán scope cho client mới theo kiểu default hoặc optional.
+Keycloak can configure default client scopes at the realm level, used to assign scopes to newly created clients as default or optional.
 
-Đây không phải cùng một khái niệm với liên kết đang có trên một client cụ thể.
+This is not the same concept as the links currently present on a specific client.
 
 ```text
-Mặc định cấp realm:
-  quy tắc/cấu hình dùng khi tạo client theo đường hỗ trợ
+Realm-level default:
+  rule/configuration used when creating a client via supported paths
 
-Liên kết tại finance-web:
-  tập default và optional scopes thực tế của finance-web
+Links at finance-web:
+  actual set of default and optional scopes of finance-web
 ```
 
-Khi sửa danh sách mặc định cấp realm, không mặc định mọi client cũ đã được đồng bộ hồi tố theo mong muốn. Kiểm tra hành vi của phiên bản/đường tạo client và đọc lại liên kết của các client hiện hữu.
+When editing the realm-level default list, do not assume every existing client has been retroactively synchronized as desired. Check version/client-creation behavior and read back the associations of existing clients.
 
-Một sai lầm phổ biến là đổi loại của scope trên danh sách quản trị realm rồi chỉ nhìn tên client scope để kết luận ứng dụng cũ đã áp dụng. Bằng chứng cần là liên kết thực tế và token/request của chính client đó.
+A common mistake is changing a scope's type in the realm administration list and then looking only at the client scope name to conclude old apps applied it. Evidence must be the actual client link and tokens/requests of that specific client.
 
-Nếu tổ chức muốn tất cả client đáp ứng một baseline mới, cần một kế hoạch cập nhật và kiểm chứng client hiện có, không chỉ thay mặc định dành cho lần tạo mới.
+If an organization wants all clients to meet a new baseline, an update and verification plan for existing clients is needed, not just changing defaults for new creations.
 
-## 6. Chuẩn bị hợp đồng trước khi liên kết
+## 6. Prepare the contract before linking
 
-Với mỗi scope, nên biết rõ:
+For each scope, know clearly:
 
-| Câu hỏi | Ví dụ câu trả lời |
+| Question | Example answer |
 |---|---|
-| Scope dùng cho việc gì? | Phát hành ngữ cảnh tenant cho Billing |
-| Ai sở hữu? | Đội nền tảng danh tính cùng chủ dữ liệu tenant |
-| Mapper phát hành gì? | `tenant_ids` dạng danh sách |
-| Nguồn dữ liệu là gì? | Nguồn membership/thuộc tính đã được quản trị |
-| Phát hành ở đâu? | Access token hoặc vị trí được chọn theo nhu cầu |
-| Có ảnh hưởng role không? | Có/không, liệt kê role scope mappings |
-| Có ảnh hưởng audience không? | Xác định mapper liên quan |
-| Client nào được dùng? | Danh sách/nhóm client đã được duyệt |
-| Kiểu liên kết nào? | Default hoặc optional theo từng client |
+| What is the scope for? | Issuing tenant context for Billing |
+| Who owns it? | Identity platform team together with tenant data owner |
+| What do mappers emit? | `tenant_ids` as a list |
+| What is the data source? | Governed membership/attribute source |
+| Where is it emitted? | Access token or chosen locations as needed |
+| Does it affect roles? | Yes/no, list role scope mappings |
+| Does it affect audience? | Identify related mappers |
+| Which clients may use it? | Approved list/group of clients |
+| Which association type? | Default or optional per client |
 
-Một tên như `tenant-context` không tự chứng minh claim đáng tin. Nếu dữ liệu nguồn có thể bị người dùng tự sửa, liên kết scope có thể phát hành dữ liệu không phù hợp cho phân quyền.
+A name like `tenant-context` does not prove a claim is trustworthy. If the source data can be self-edited by users, linking the scope may emit data unsuitable for authorization.
 
-Với những thuộc tính có nhiều nguồn hoặc nhiều giá trị, cần quy tắc xử lý xung đột. Không phát hành một `tenant_id` đơn trị bằng cách chọn tùy tiện giá trị đầu tiên từ nhiều group.
+For attributes with multiple sources or multiple values, define conflict-resolution rules. Do not emit a single-valued `tenant_id` by arbitrarily picking the first value from multiple groups.
 
-Không đưa secret, private key, token của hệ thống khác hoặc dữ liệu nội bộ không cần thiết vào mapper. Client scope không phải cơ chế phân phối bí mật đến trình duyệt.
+Do not place secrets, private keys, tokens from other systems, or unnecessary internal data in mappers. Client scopes are not a mechanism for distributing secrets to browsers.
 
-## 7. Liên kết bằng Admin Console
+## 7. Linking via Admin Console
 
-Tên tab và bố cục có thể khác theo phiên bản Keycloak. Trình tự sau mô tả trạng thái cần đạt.
+Tab names and layout may vary by Keycloak version. The following sequence describes the target state.
 
-### Bước 1: Chọn realm và client
+### Step 1: Select the realm and client
 
-Chọn đúng realm, mở Clients và chọn `finance-web`. Xác nhận đây là client của môi trường cần cấu hình, không phải client cùng tên ở realm khác.
+Select the right realm, open Clients, and select `finance-web`. Confirm this is the client for the target environment, not a client with the same name in another realm.
 
-### Bước 2: Xem các liên kết hiện tại
+### Step 2: Inspect current associations
 
-Mở khu vực Client scopes của client. Ghi nhận scope đã được gắn, kiểu default/optional và cấu hình dedicated nếu có.
+Open the client's Client scopes area. Note currently attached scopes, default/optional types, and dedicated configurations if any.
 
-Không chỉ xem những scope sắp thêm. Một default scope hiện hữu có thể đã phát hành cùng claim hoặc mở rộng role/audience ngoài dự kiến.
+Do not look only at the scopes about to be added. An existing default scope may already emit the same claim or expand roles/audience unexpectedly.
 
-### Bước 3: Chọn scope phù hợp protocol
+### Step 3: Select a scope matching the protocol
 
-Chọn scope đúng realm và protocol. Một scope OIDC có mapper JSON không thể được coi là cùng hợp đồng với scope SAML chỉ vì tên giống nhau.
+Select a scope in the right realm and protocol. An OIDC scope with JSON mappers cannot be treated as the same contract as a SAML scope merely because the names match.
 
-Với realm có nhiều scope gần giống nhau, kiểm tra description, mapper, role mappings và chủ sở hữu thay vì chọn theo tên có vẻ phù hợp nhất.
+In realms with several similarly named scopes, inspect descriptions, mappers, role mappings, and owners rather than picking the most plausible-looking name.
 
-### Bước 4: Gắn theo kiểu mong muốn
+### Step 4: Attach with the desired type
 
-Ví dụ:
+For example:
 
 ```text
 profile-minimal -> default
 tenant-context  -> optional
 ```
 
-Nếu thay kiểu của một liên kết cũ, kiểm tra trạng thái cuối cùng rõ ràng. Không để công cụ tự động hóa hoặc thao tác giao diện tạo một kết quả không đúng với kế hoạch vì hiểu sai việc chuyển kiểu.
+If changing the type of an existing link, explicitly verify the final state. Do not let automation or UI actions leave an unintended state due to misunderstanding type transitions.
 
-### Bước 5: Đọc lại và kiểm chứng
+### Step 5: Read back and verify
 
-Xác nhận danh sách gắn của client sau khi lưu. Dùng tính năng đánh giá client scopes nếu phiên bản có để xem cấu hình dự kiến, sau đó phát hành token bằng luồng ứng dụng thật.
+Confirm the client's attachment list after saving. Use client scope evaluation features if available in your version to view expected configuration, then issue a token through the real application flow.
 
-Công cụ đánh giá hỗ trợ chẩn đoán, không thay thế kiểm chứng API với token thực tế.
+Evaluation tools assist troubleshooting; they do not replace API verification with real tokens.
 
-## 8. Liên kết bằng Admin REST API
+## 8. Linking via Admin REST API
 
-Các ví dụ chỉ minh họa tài nguyên quản trị. Token quản trị cần quyền phù hợp và không được ghi vào log hoặc mã nguồn.
+Examples only illustrate administrative resources. Management tokens require appropriate permissions and must never be written to logs or source code.
 
-### Tìm client và scope
+### Find client and scope
 
-Tra cứu client theo Client ID rồi lấy ID nội bộ:
+Look up the client by Client ID to obtain its internal ID:
 
 ```http
 GET /admin/realms/{realm}/clients?clientId=finance-web
 Authorization: Bearer <admin-access-token>
 ```
 
-Đọc danh sách scope và xác định đúng đối tượng theo tên cùng protocol:
+Read the scope list and identify the exact object by name and protocol:
 
 ```http
 GET /admin/realms/{realm}/client-scopes
 Authorization: Bearer <admin-access-token>
 ```
 
-Không lấy một phần tử chỉ vì nó xuất hiện đầu tiên. Kiểm tra field `id`, `name`, `protocol` và nội dung cấu hình cần thiết theo response/hợp đồng API thực tế.
+Do not pick an item just because it appears first. Verify `id`, `name`, `protocol`, and required configuration contents against the actual API response/contract.
 
-### Gắn default scope
+### Attach a default scope
 
 ```http
 PUT /admin/realms/{realm}/clients/{client-internal-id}/default-client-scopes/{client-scope-id}
 Authorization: Bearer <admin-access-token>
 ```
 
-### Gắn optional scope
+### Attach an optional scope
 
 ```http
 PUT /admin/realms/{realm}/clients/{client-internal-id}/optional-client-scopes/{client-scope-id}
 Authorization: Bearer <admin-access-token>
 ```
 
-Các endpoint trên dùng ID nội bộ của hai đối tượng. Trong request OIDC, ứng dụng vẫn dùng Client ID và tên scope, không dùng những ID quản trị này.
+The endpoints above use internal IDs of both objects. In OIDC requests, applications still use the Client ID and scope name, not these administrative IDs.
 
-### Đọc lại liên kết
+### Read back associations
 
 ```http
 GET /admin/realms/{realm}/clients/{client-internal-id}/default-client-scopes
@@ -243,53 +243,53 @@ GET /admin/realms/{realm}/clients/{client-internal-id}/optional-client-scopes
 Authorization: Bearer <admin-access-token>
 ```
 
-Đối chiếu trạng thái sau ghi với cấu hình mong muốn. Việc request cập nhật không trả lỗi chưa đủ để chứng minh đã chọn đúng client và scope.
+Compare the post-write state against the desired configuration. An update request returning no error is insufficient to prove the right client and scope were chosen.
 
-### Gỡ liên kết
+### Unlink
 
 ```http
 DELETE /admin/realms/{realm}/clients/{client-internal-id}/optional-client-scopes/{client-scope-id}
 Authorization: Bearer <admin-access-token>
 ```
 
-Tương tự, liên kết default có tài nguyên tương ứng theo kiểu đó. Gỡ liên kết ở client không đồng nghĩa xóa đối tượng client scope dùng chung trong realm.
+Similarly, default links have a corresponding resource for that type. Unlinking from a client does not mean deleting the shared client scope object in the realm.
 
-Không xóa scope toàn cục chỉ để một ứng dụng ngừng sử dụng. Các client khác có thể vẫn phụ thuộc vào mapper và role scope mappings của nó.
+Do not delete a global scope just to stop one application from using it. Other clients may still depend on its mappers and role scope mappings.
 
-## 9. Tự động hóa theo trạng thái mong muốn
+## 9. Automating toward desired state
 
-Một pipeline có thể quản lý liên kết theo mô hình:
+A pipeline can manage associations following this model:
 
 ```text
-đọc trạng thái default/optional hiện tại
-đọc cấu hình mong muốn đã được duyệt
-phân giải đúng client ID nội bộ và scope ID
-xác định liên kết cần thêm, chuyển kiểu hoặc bỏ
-áp dụng thay đổi theo hợp đồng API
-đọc lại và so sánh
-kiểm chứng token/request đại diện
+read current default/optional state
+read approved desired configuration
+resolve exact internal client ID and scope ID
+determine links to add, switch type, or remove
+apply changes per API contract
+read back and compare
+verify representative tokens/requests
 ```
 
-Cần xác định pipeline quản lý toàn bộ tập liên kết hay chỉ một phần. Nếu chỉ sở hữu vài scope, không được xóa các scope khác đơn giản vì không xuất hiện trong file của pipeline đó.
+Determine whether the pipeline owns the entire set of links or only a subset. If it owns only a few scopes, it must not delete other scopes simply because they do not appear in that pipeline's file.
 
-Khi chuyển từ default sang optional hoặc ngược lại, kiểm tra cách API của phiên bản xử lý quan hệ và đọc lại cả hai danh sách. Không dựa vào giả định một PUT luôn tự dọn sạch kiểu liên kết trước đó.
+When switching from default to optional or vice versa, check how your version's API handles the relationship and read back both lists. Do not rely on assuming a PUT always cleans up the previous association type automatically.
 
-Giữ bằng chứng về client, scope, kiểu liên kết trước–sau, người/thành phần thực hiện và yêu cầu thay đổi. Không cần lưu token đầy đủ để chứng minh thao tác quản trị đã hoàn thành.
+Retain evidence of the client, scope, before-and-after association type, actor/component, and change request. Storing full tokens is unnecessary to prove an administrative action succeeded.
 
-## 10. Liên kết ảnh hưởng những gì trong token?
+## 10. What does linking affect in a token?
 
-Một client scope có thể tác động nhiều hơn một claim hiển thị:
+A client scope can impact more than one visible claim:
 
-- Thêm hoặc thay đổi mapper thông tin hồ sơ.
-- Cho phép một tập role tham gia quá trình phát hành.
-- Tác động audience qua mapper tương ứng.
-- Phát hành group hoặc thuộc tính nhiều giá trị.
-- Thay đổi dữ liệu trên access token, ID token hoặc UserInfo theo lựa chọn mapper.
-- Tác động giao diện consent theo cấu hình.
+- Add or modify profile information mappers.
+- Allow a set of roles to participate in token issuance.
+- Affect audience through corresponding mappers.
+- Emit groups or multivalued attributes.
+- Change data on access token, ID token, or UserInfo per mapper selections.
+- Affect consent UI per configuration.
 
-### Ví dụ optional scope được yêu cầu
+### Example of a requested optional scope
 
-Giả sử `tenant-context` được liên kết optional, request hợp lệ yêu cầu nó và mapper lấy dữ liệu từ nguồn tin cậy. Access token có thể có payload rút gọn:
+Suppose `tenant-context` is linked as optional, a valid request asks for it, and the mapper pulls from a trusted source. The access token may have an abbreviated payload:
 
 ```json
 {
@@ -301,130 +301,130 @@ Giả sử `tenant-context` được liên kết optional, request hợp lệ y�
 }
 ```
 
-Đây là ví dụ hợp đồng, không phải kết quả mặc định khi tạo scope cùng tên. Claim, audience và việc tên scope xuất hiện trong `scope` đều phải có cấu hình phù hợp.
+This is a contract example, not the default result of creating a scope with the same name. The claim, audience, and inclusion of the scope name in `scope` all require appropriate configuration.
 
-### Claim `scope` không phải danh sách đầy đủ của mọi cấu hình áp dụng
+### The `scope` claim is not a complete list of applied configurations
 
-Một client scope có thể được cấu hình không đưa tên vào token scope string, trong khi mapper của nó vẫn được áp dụng. Vì vậy:
-
-```text
-không thấy tên trong claim scope
-  không tự chứng minh mapper của client scope không chạy
-```
-
-Ngược lại, thấy một chuỗi scope không đủ để kết luận một role nghiệp vụ đã được cấp. Role assignment, role scope mappings, Full Scope Allowed và mapper role cần được kiểm tra riêng.
-
-### Role scope mapping không gán quyền
-
-Nếu scope cho phép `billing-api:invoice.approve` nhưng Lan không có role đó từ nguồn cấp quyền, liên kết scope không tự biến Lan thành người duyệt trong đường phát hành role chuẩn.
-
-Nếu Full Scope Allowed đang bật hoặc scope khác mở rộng tập role, kết quả có thể rộng hơn dự kiến từ scope vừa thêm. Cần xem cấu hình hiệu lực của toàn client, không đánh giá một scope độc lập.
-
-## 11. Tránh xung đột và lan truyền cấu hình dùng chung
-
-### Hai mapper cùng ghi một claim
-
-Giả sử một mapper riêng của client và một mapper trong shared scope cùng ghi `tenant_ids`. Không dựa vào thứ tự mà hy vọng mapper mong muốn sẽ luôn ghi đè mapper còn lại.
-
-Cần xác định một chủ sở hữu cho claim hoặc tách namespace/hợp đồng. Hành vi tổng hợp và ưu tiên phải được kiểm tra theo loại mapper và phiên bản, không theo thứ tự hiển thị trên giao diện.
-
-### Sửa shared scope tác động nhiều client
-
-Trước khi sửa mapper hoặc role mappings của một client scope dùng lại, tìm các client đang liên kết và kiểu liên kết. Optional scope vẫn có consumer thực sự nếu ứng dụng đang yêu cầu nó.
-
-Một thay đổi từ chuỗi sang mảng, thêm dữ liệu nhạy cảm hoặc thêm audience có thể làm hỏng hợp đồng hoặc mở rộng nơi token được chấp nhận.
-
-Nếu hai nhóm ứng dụng cần hợp đồng khác nhau, có thể cần scope khác hoặc cấu hình riêng thay vì sửa shared scope để phục vụ một ngoại lệ.
-
-### Xóa scope là thay đổi toàn realm
-
-Gỡ một liên kết chỉ tác động ứng dụng đó theo những luồng sau thay đổi. Xóa đối tượng scope có thể làm nhiều ứng dụng mất dữ liệu hoặc quyền được phát hành.
-
-Không dùng xóa–tạo lại cùng tên như một thao tác cập nhật thông thường. ID có thể thay đổi và các liên kết hoặc công cụ quản trị có thể không còn trỏ tới đối tượng cũ.
-
-## 12. Token, consent và phiên sau thay đổi
-
-Token đã phát hành không tự đổi payload khi liên kết scope thay đổi. Ứng dụng có thể tiếp tục giữ access token, ID token hoặc phiên riêng mang dữ liệu cũ trong thời hạn của chúng.
-
-Khi kiểm chứng, cần phân biệt:
+A client scope can be configured to exclude its name from the token scope string while its mappers still apply. Therefore:
 
 ```text
-token cũ trước thay đổi
-refresh của một luồng đã được cấp trước đó
-một authorization request mới yêu cầu tập scope mới
+not seeing the name in the scope claim
+  does not automatically prove the client scope's mappers did not run
 ```
 
-Không dùng refresh như một cách tùy ý xin thêm optional scope ngoài phạm vi đã được cấp. Luồng cần quyền/dữ liệu mới phải dùng cơ chế phù hợp và được kiểm chứng theo thiết kế ứng dụng.
+Conversely, seeing a scope string is insufficient to conclude a business role was granted. Role assignments, role scope mappings, Full Scope Allowed, and role mappers must be inspected separately.
 
-Nếu consent được yêu cầu, việc thay nội dung scope có thể ảnh hưởng những gì người dùng đang đồng ý hoặc cần được hỏi lại theo cơ chế hỗ trợ. Một dòng mô tả consent không tự là kiểm soát quyền; role và API policy vẫn độc lập.
+### Role scope mapping does not assign permissions
 
-Khi cần thu hồi khẩn cấp quyền hoặc dữ liệu đã phát hành, việc unlink scope chỉ là một phần. Phải đánh giá token đang lưu hành, phiên Keycloak, phiên ứng dụng và cache theo yêu cầu thu hồi thực tế.
+If a scope allows `billing-api:invoice.approve` but Lan lacks that role from permission sources, linking the scope does not automatically make Lan an approver in the standard role-issuance path.
 
-## 13. Chẩn đoán scope không tạo ra kết quả mong muốn
+If Full Scope Allowed is enabled or another scope broadens the role set, the result may be wider than expected from the newly added scope. Inspect the entire client's effective configuration rather than evaluating one scope in isolation.
 
-### Scope đã tạo nhưng token không có claim
+## 11. Avoiding conflicts and shared-configuration propagation
 
-Kiểm tra:
+### Two mappers writing the same claim
 
-1. Scope được tạo trong đúng realm chưa?
-2. Scope đúng protocol và được gắn cho đúng client chưa?
-3. Kiểu liên kết là default hay optional?
-4. Nếu optional, ứng dụng có yêu cầu tên scope chính xác không?
-5. Chủ thể có đủ điều kiện sử dụng scope không?
-6. Mapper có lấy được dữ liệu nguồn không?
-7. Mapper có bật vào loại token/response đang xem không?
-8. Có đang đọc token mới của đúng client không?
+Suppose a client-specific mapper and a mapper in a shared scope both write `tenant_ids`. Do not rely on ordering and hope the desired mapper always overrides the other.
 
-Không thêm cùng mapper vào nhiều chỗ như cách sửa nhanh. Có thể tạo claim trùng hoặc phát hành dữ liệu cho những ứng dụng không cần.
+Designate a single owner for the claim or separate namespaces/contracts. Aggregation and precedence behavior must be tested by mapper type and version, not by UI display order.
 
-### Thấy scope string nhưng thiếu role
+### Editing a shared scope affects multiple clients
 
-Kiểm tra role hiệu lực, role scope mappings, composite, Full Scope Allowed và mapper role. Scope name không thay thế role assignment.
+Before editing mappers or role mappings of a reusable client scope, find all linked clients and their association types. Optional scopes still have real consumers if applications are requesting them.
 
-### Claim có trong ID token nhưng API không thấy
+Changing from string to array, adding sensitive data, or adding an audience can break contracts or widen where tokens are accepted.
 
-Xem ứng dụng đang gửi token nào và mapper được bật ở đâu. API thường cần access token đúng audience; không đổi sang gửi ID token chỉ vì ID token đang chứa claim mong muốn.
+If two groups of applications need different contracts, separate scopes or dedicated configuration may be needed rather than editing a shared scope to serve one exception.
 
-### Một client hoạt động, client khác không
+### Deleting a scope is a realm-wide change
 
-Cùng tồn tại trong một realm không có nghĩa có cùng liên kết. So sánh default/optional, request scope, mapper riêng, audience, role scope và dữ liệu của chủ thể.
+Removing a link affects only that application on flows after the change. Deleting the scope object can cause multiple applications to lose issued data or permissions.
 
-### Bỏ liên kết nhưng ứng dụng vẫn thấy claim
+Do not use delete-and-recreate with the same name as a routine update operation. IDs may change, and existing links or management tools may no longer point to the old object.
 
-Có thể đang dùng token cũ, phiên/cache ứng dụng cũ hoặc một mapper khác vẫn phát hành cùng claim. Cần truy nguồn thay vì tiếp tục xóa thêm cấu hình không liên quan.
+## 12. Tokens, consent, and sessions after changes
 
-## 14. Liên kết trong nền tảng nhiều ứng dụng và tenant
+Already issued tokens do not rewrite their payloads when scope links change. Applications may continue holding access tokens, ID tokens, or their own sessions carrying old data for their lifetime.
 
-Một shared scope cần được quản lý như hợp đồng dùng chung. Nên có chủ sở hữu và danh sách consumer để đánh giá thay đổi.
+When verifying, distinguish:
 
-Với tenant:
+```text
+old tokens before the change
+refreshes of a previously granted flow
+a new authorization request asking for the new scope set
+```
 
-- Không để tenant tự liên kết một scope chứa dữ liệu toàn realm nếu họ không được phép nhận dữ liệu đó.
-- Quyền quản trị liên kết và sửa mapper cần được giới hạn phù hợp.
-- Một claim `tenant_ids` phải dựa trên nguồn dữ liệu đáng tin cậy.
-- API phải xác minh tenant của tài nguyên với phạm vi được cấp, không chỉ tin tenant do trình duyệt lựa chọn.
+Do not use refresh as an arbitrary way to ask for additional optional scopes outside the previously granted scope. Flows needing new permissions/data must use the appropriate mechanism and be verified per application design.
 
-Liên kết `tenant-context` không tự tạo cách ly tenant. Tên scope và vị trí client trong danh mục cũng không thay thế policy dữ liệu tại API.
+If consent is required, changing scope contents can affect what users agreed to or whether they should be re-prompted per supported mechanisms. A consent description line is not itself an access control; roles and API policies remain independent.
 
-Với SAML, cần kiểm tra client scope và mapper cùng protocol, hình thức attribute và điều kiện assertion. Không gửi tham số `scope=...` theo OIDC rồi kỳ vọng một ứng dụng SAML xử lý tương tự.
+When emergency revocation of issued permissions or data is required, unlinking a scope is only one part. Evaluate in-flight tokens, Keycloak sessions, application sessions, and caches per actual revocation requirements.
 
-## 15. Ma trận kiểm chứng liên kết
+## 13. Diagnosing when scopes do not produce expected results
 
-| Tình huống | Kết quả cần xác nhận |
+### Scope created, but token lacks claim
+
+Check:
+
+1. Was the scope created in the right realm?
+2. Is the scope the right protocol and attached to the right client?
+3. Is the association type default or optional?
+4. If optional, is the application requesting the exact scope name?
+5. Is the subject eligible to use the scope?
+6. Can the mapper retrieve the source data?
+7. Is the mapper enabled for the token/response type being inspected?
+8. Are you reading a newly issued token from the right client?
+
+Do not duplicate the same mapper across multiple places as a quick fix. That can create duplicate claims or emit data to applications that do not need it.
+
+### Scope string is visible, but role is missing
+
+Check effective roles, role scope mappings, composites, Full Scope Allowed, and role mappers. A scope name does not replace role assignment.
+
+### Claim appears in ID token, but API does not see it
+
+Check which token the application is sending and where the mapper is enabled. APIs typically require an access token with the right audience; do not switch to sending the ID token just because the ID token contains the desired claim.
+
+### One client works, another does not
+
+Coexisting in one realm does not mean having identical links. Compare default/optional links, requested scopes, dedicated mappers, audience, role scopes, and subject data.
+
+### Unlinked, yet application still sees the claim
+
+It may be using an old token, old application session/cache, or another mapper still emitting the same claim. Trace the source rather than deleting additional unrelated settings.
+
+## 14. Linking in multi-app and multi-tenant platforms
+
+A shared scope must be governed like a shared contract. It should have an owner and consumer list for evaluating changes.
+
+For tenants:
+
+- Do not allow tenants to self-link a scope containing realm-wide data if they are not permitted to receive that data.
+- Administrative permissions for linking and editing mappers must be bounded appropriately.
+- A `tenant_ids` claim must be backed by a trustworthy data source.
+- APIs must verify the resource's tenant against granted scope, not merely trust a tenant chosen by the browser.
+
+Linking `tenant-context` does not automatically create tenant isolation. Scope names and a client's catalog placement do not replace data policies at the API.
+
+For SAML, inspect client scopes and mappers with the matching protocol, attribute formats, and assertion conditions. Do not send OIDC `scope=...` parameters and expect a SAML application to process them identically.
+
+## 15. Link verification matrix
+
+| Scenario | Result to confirm |
 |---|---|
-| Scope default đủ điều kiện, không yêu cầu riêng tên | Cấu hình được áp dụng theo hợp đồng |
-| Scope optional đã gắn nhưng không yêu cầu | Không tự áp dụng như một default scope |
-| Optional scope được yêu cầu hợp lệ | Mapper/role scope tương ứng được xét áp dụng |
-| Gửi tên scope chưa liên kết | Không tự tạo quyền sử dụng scope |
-| Chủ thể không có role cần thiết | Scope không tự cấp role còn thiếu |
-| Mapper chỉ bật cho ID token | Không mặc định xuất hiện trong access token |
-| Tên scope bị ẩn khỏi scope string | Không suy ra mapper không được áp dụng |
-| Hai mapper cùng ghi một claim | Không có kết quả ngoài hợp đồng hoặc phụ thuộc thứ tự mơ hồ |
-| Đổi mặc định cấp realm | Kiểm tra riêng liên kết của client cũ và mới |
-| Chuyển default thành optional | Client vẫn có thể yêu cầu nếu còn được phép; không coi là thu hồi hoàn toàn |
-| Unlink một client | Scope dùng chung vẫn phục vụ client khác đúng dự kiến |
-| Thay shared scope | Các consumer được đánh giá về schema, dữ liệu và audience |
-| Token cũ sau thay đổi | Hiệu lực được xử lý theo vòng đời token/phiên |
-| API nhận claim tenant | Vẫn kiểm tra chữ ký, issuer, audience và phạm vi tài nguyên |
+| Eligible default scope, name not explicitly requested | Configuration applied per contract |
+| Linked optional scope not requested | Does not apply automatically like a default scope |
+| Optional scope validly requested | Corresponding mappers/role scopes are evaluated for application |
+| Sending an unlinked scope name | Does not grant permission to use the scope |
+| Subject lacks required role | Scope does not automatically grant the missing role |
+| Mapper enabled only for ID token | Does not appear in access token by default |
+| Scope name hidden from `scope` claim | Do not infer the mapper did not run |
+| Two mappers write the same claim | No out-of-contract output or ambiguous order dependency |
+| Changing realm-level defaults | Inspect existing and new clients' associations separately |
+| Switching default to optional | Client can still request if permitted; not treated as full revocation |
+| Unlinking one client | Shared scope continues serving other clients as expected |
+| Modifying shared scope | Consumers evaluated for schema, data, and audience |
+| Old tokens after change | Validity handled per token/session lifecycle |
+| API receives tenant claim | Still checks signature, issuer, audience, and resource scope |
 
-Liên kết client scope là một quyết định về hợp đồng dữ liệu và quyền được trình bày cho từng ứng dụng. Khi default, optional, cấu hình riêng và mặc định cấp realm được phân biệt rõ, đội vận hành có thể thay đổi tập ứng dụng nhận dữ liệu mà không làm mất kiểm soát toàn bộ realm.
+Linking a client scope is a decision about the data and permission contract presented to each application. When default, optional, dedicated settings, and realm-level defaults are clearly distinguished, operations teams can adjust which applications receive data without losing control of the entire realm.

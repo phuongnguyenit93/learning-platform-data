@@ -1,10 +1,10 @@
-# TLS và certificate validation
+# TLS and certificate validation
 
-## 1. Vì sao xác minh chứng chỉ là một phần của bảo mật token?
+## 1. Why is certificate validation part of token security?
 
-Trong module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, access token và refresh token là credential có thể cấp quyền xác thực hoặc ủy quyền trong OAuth 2.0/OpenID Connect (OIDC). Một bearer access token có thể là JWT hoặc opaque, nhưng điểm chung quan trọng là: **bên sở hữu token có thể trình token để truy cập trong phạm vi và thời hạn được cấp**, nếu token không bị ràng buộc với người gửi.
+In the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, access tokens and refresh tokens are credentials that can grant authentication or authorization in OAuth 2.0/OpenID Connect (OIDC). A bearer access token may be JWT or opaque, yet the critical shared property is: **any party holding the token can present it for access within its granted scope and lifetime**, unless the token is sender-constrained.
 
-Giả sử ứng dụng `sales-dashboard` gửi:
+Suppose the `sales-dashboard` application sends:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -12,83 +12,83 @@ Host: orders.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu kết nối đến `orders.example.test` bị kẻ tấn công đứng giữa (*man-in-the-middle*, MITM) giả mạo, bearer token có thể bị đánh cắp **trước khi resource server kiểm tra bất kỳ claim nào**. Nếu ứng dụng có HTTPS nhưng **không xác minh chứng chỉ máy chủ đúng cách**, kẻ tấn công có thể đưa một chứng chỉ không đáng tin rồi chặn hoặc sửa traffic. Chỉ việc mã hóa đường truyền chưa đủ: client còn phải biết **đang mã hóa với đúng máy chủ**.
+If the connection to `orders.example.test` is intercepted by a man-in-the-middle (MITM) attacker, the bearer token can be stolen **before the resource server checks a single claim**. If the application uses HTTPS yet **fails to validate the server certificate properly**, an attacker can present an untrusted certificate and intercept or tamper with traffic. Encrypting the channel alone is not enough: the client must also know **it is encrypting traffic to the right server**.
 
-Trong chương **Token transport**, bài **TLS và certificate validation** tập trung vào:
+In the **Token transport** chapter, **TLS and certificate validation** focuses on:
 
-1. TLS bảo vệ dữ liệu nào và điều gì TLS **không** giải quyết.
-2. Kiểm tra chuỗi chứng chỉ theo trust anchor, hostname/SAN, hiệu lực thời gian, mục đích sử dụng và trạng thái thu hồi.
-3. Cách bảo vệ các kết nối **client → authorization server**, **client → resource server**, **resource server → introspection/JWKS**, và các hop qua gateway/service mesh.
-4. Phân biệt **HTTPS server authentication** với **mutual TLS (mTLS)** và access token ràng buộc chứng chỉ theo RFC 8705.
-5. Cấu hình Java/Spring Security an toàn, tránh `trust-all` và vô hiệu hostname verification.
-6. Vận hành certificate rotation, kiểm thử âm và xử lý sự cố mà không mở lỗ hổng token theft/replay.
+1. What TLS protects and what TLS **does not** solve.
+2. Validating certificate chains against trust anchors, hostname/SAN, validity periods, key usage/purposes, and revocation status.
+3. Securing connections for **client → authorization server**, **client → resource server**, **resource server → introspection/JWKS**, and hops across gateways/service meshes.
+4. Distinguishing **HTTPS server authentication** from **mutual TLS (mTLS)** and certificate-bound access tokens per RFC 8705.
+5. Configuring Java/Spring Security safely while avoiding `trust-all` and disabled hostname verification.
+6. Operating certificate rotation, negative testing, and incident response without opening token theft/replay vulnerabilities.
 
-> **Nguyên tắc:** Dùng TLS đúng phiên bản/cấu hình, xác minh danh tính peer bằng certificate validation và hostname verification, chỉ gửi token tới endpoint đã tin cậy. Sau TLS, **vẫn phải xác minh access token và phân quyền tại API**.
+> **Principle:** Use proper TLS versions and configurations, verify peer identity via certificate validation and hostname verification, and send tokens only to trusted endpoints. After TLS, **still validate the access token and enforce authorization at the API**.
 
-## 2. Ba mục tiêu của TLS trong hệ thống dùng token
+## 2. Three goals of TLS in token-based systems
 
-TLS (Transport Layer Security) bảo vệ một kết nối giữa các endpoint được thiết lập đúng cách.
+TLS (Transport Layer Security) protects a connection between properly configured endpoints.
 
-| Thuộc tính | TLS hỗ trợ gì? | Nếu thiếu hoặc triển khai sai |
+| Property | What does TLS provide? | If missing or misconfigured |
 | --- | --- | --- |
-| **Confidentiality** (bí mật) | Mã hóa access token, refresh token, client secret, authorization code và response trong quá trình truyền | Kẻ quan sát mạng có thể đọc credential |
-| **Integrity** (toàn vẹn) | Phát hiện thay đổi trái phép trong nội dung TLS records | Request/response có thể bị chèn hoặc sửa |
-| **Peer authentication** (xác thực peer) | Client có thể xác minh chứng chỉ server; mTLS cho server xác minh cả chứng chỉ client | Attacker có thể giả endpoint token/introspection/API |
-| **Fresh session keys** | Handshake hiện đại tạo khóa phiên cho kết nối | Giảm an toàn của phiên nếu dùng thiết lập lỗi thời |
+| **Confidentiality** | Encrypts access tokens, refresh tokens, client secrets, authorization codes, and responses in transit | Network observers can read credentials |
+| **Integrity** | Detects unauthorized modification of TLS records | Requests/responses can be injected or tampered with |
+| **Peer authentication** | Client can verify the server certificate; mTLS lets the server verify the client certificate | Attackers can impersonate token, introspection, or API endpoints |
+| **Fresh session keys** | Modern handshakes establish ephemeral session keys for the connection | Weakened session security if legacy settings are used |
 
-TLS **không tự**:
+TLS **does not by itself**:
 
-- Kiểm tra `iss`, `aud`, `exp`, `nbf`, scope, chữ ký JWS, trạng thái opaque token hay quyền truy cập đơn hàng.
-- Ngăn XSS lấy token từ browser, log ghi nguyên `Authorization` hoặc backend bị chiếm quyền.
-- Làm cho bearer token không thể phát lại **sau khi đã bị đánh cắp ở endpoint**.
-- Chứng minh end-user Alice là ai, trừ khi ứng dụng có cơ chế xác thực/ủy quyền phù hợp; chứng chỉ TLS của máy chủ chỉ xác thực peer/endpoint, không phải OAuth principal của người dùng.
-- Tự bảo vệ traffic **sau điểm TLS termination** nếu proxy truyền HTTP plaintext đến backend.
+- Validate `iss`, `aud`, `exp`, `nbf`, scopes, JWS signatures, opaque token state, or order access permissions.
+- Prevent XSS from stealing tokens in the browser, logs recording raw `Authorization` headers, or backend compromise.
+- Make a bearer token un-replayable **after it has been stolen at an endpoint**.
+- Prove who end-user Alice is unless the application has an appropriate authentication/authorization mechanism; a server's TLS certificate authenticates the peer/endpoint, not the user's OAuth principal.
+- Automatically protect traffic **beyond the TLS termination point** if a proxy forwards plaintext HTTP to the backend.
 
-### 2.1. Phân biệt TLS, JWT signature và token binding
+### 2.1. Distinguishing TLS, JWT signatures, and token binding
 
-Ba lớp bảo vệ trả lời ba câu hỏi khác nhau:
+These three protection layers answer three different questions:
 
 ~~~text
 TLS server authentication:
-    Tôi đang nói chuyện với đúng auth.example.test / orders.example.test không?
+    Am I talking to the real auth.example.test / orders.example.test?
 
 JWT signature + claims validation:
-    Token có do issuer tin cậy cấp, không bị sửa,
-    còn hạn và dành cho orders-api không?
+    Was this token issued by a trusted issuer, untampered,
+    unexpired, and intended for orders-api?
 
-Sender-constrained token (DPoP hoặc mTLS-bound):
-    Người gửi có chứng minh sở hữu khóa/chứng chỉ
-    mà access token được ràng buộc không?
+Sender-constrained token (DPoP or mTLS-bound):
+    Did the sender prove possession of the key/certificate
+    to which the access token is bound?
 ~~~
 
-**JWT ký số hợp lệ không thay TLS**: JWT vẫn có thể bị chặn đọc trong đường truyền plaintext hoặc một TLS connection giả endpoint nếu client bỏ qua xác minh chứng chỉ. **TLS đúng không thay JWT validation**: token sai audience, hết hạn hoặc bị revoke phải tiếp tục bị từ chối.
+**A validly signed JWT does not replace TLS**: a JWT can still be intercepted over plaintext transit or over a TLS connection to a spoofed endpoint if the client skips certificate validation. **Proper TLS does not replace JWT validation**: tokens with the wrong audience, expired timestamps, or revoked status must still be rejected.
 
-### 2.2. Đường đi của một token trong kiến trúc thực tế
+### 2.2. A token's path in real-world architectures
 
 ~~~mermaid
 flowchart LR
     B["Browser / Mobile Client"] -->|"HTTPS + cert validation"| AS["Authorization Server"]
     B -->|"HTTPS + cert validation"| GW["API Gateway"]
-    GW -->|"TLS/mTLS nội bộ theo policy"| RS["orders-api"]
+    GW -->|"Internal TLS/mTLS per policy"| RS["orders-api"]
     RS -->|"HTTPS + cert validation"| INT["Introspection endpoint"]
     RS -->|"HTTPS + cert validation"| JWKS["Trusted JWKS endpoint"]
-    RS -->|"TLS/mTLS nội bộ nếu dùng"| DB["Backend service"]
+    RS -->|"Internal TLS/mTLS if used"| DB["Backend service"]
 ~~~
 
-Mỗi mũi tên là **một kết nối cần được đánh giá riêng**. Client xác minh cert của gateway không chứng minh gateway đã bảo vệ kết nối của nó đến `orders-api`. Tương tự, RS tải JWKS qua TLS đúng không chứng minh **chính các khóa trong JWKS** thuộc issuer được phép nếu URL JWKS là do JWT chưa xác minh chỉ định.
+Each arrow is **a separate connection that must be evaluated individually**. The client validating the gateway's certificate does not prove the gateway secured its connection to `orders-api`. Likewise, the RS fetching JWKS over valid TLS does not prove **the keys inside the JWKS** belong to a permitted issuer if the JWKS URL came from an unverified JWT.
 
-## 3. TLS handshake và certificate validation diễn ra ở đâu?
+## 3. Where do the TLS handshake and certificate validation occur?
 
-Khi client kết nối tới `https://auth.example.test/oauth2/token`, thư viện TLS thường:
+When a client connects to `https://auth.example.test/oauth2/token`, the TLS library typically:
 
-1. Phân giải endpoint và thiết lập TCP (hoặc cơ chế transport được hỗ trợ như QUIC với HTTP/3).
-2. Thương lượng TLS version/cipher suite cùng những tham số handshake cần thiết.
-3. Nhận chứng chỉ server và tài liệu liên quan đến chuỗi tin cậy.
-4. **Xác minh chứng chỉ theo trust configuration**: chain, trust anchor, tên máy chủ, thời gian, key usage/EKU, thuật toán và chính sách revocation nếu được bật.
-5. Xác minh server chứng minh quyền sở hữu private key tương ứng trong handshake.
-6. Chỉ sau khi handshake thành công, trao đổi HTTP request/response có chứa credential.
+1. Resolves the endpoint and establishes TCP (or a supported transport such as QUIC for HTTP/3).
+2. Negotiates the TLS version, cipher suite, and required handshake parameters.
+3. Receives the server certificate and trust-chain materials.
+4. **Validates the certificate against trust configuration**: chain, trust anchor, hostname, validity dates, key usage/EKU, algorithms, and revocation policy if enabled.
+5. Verifies that the server proves possession of the corresponding private key during the handshake.
+6. Only after the handshake succeeds does it exchange HTTP requests/responses carrying credentials.
 
-Ví dụ một luồng OAuth token request:
+Example OAuth token request flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -98,63 +98,63 @@ sequenceDiagram
     C->>S: TLS ClientHello (SNI: auth.example.test)
     S-->>C: TLS handshake + certificate chain
     C->>C: Validate trust chain, SAN hostname, dates, policy
-    alt Cert hợp lệ
-        C->>S: Hoàn thành handshake an toàn
-        C->>S: POST /oauth2/token (credential trong TLS)
-        S-->>C: Access token / refresh token trong TLS
-    else Cert không hợp lệ
-        C--xS: Dừng kết nối, KHÔNG gửi credential
+    alt Valid cert
+        C->>S: Complete secure handshake
+        C->>S: POST /oauth2/token (credentials inside TLS)
+        S-->>C: Access token / refresh token inside TLS
+    else Invalid cert
+        C--xS: Abort connection, DO NOT send credentials
     end
 ~~~
 
-Các chi tiết handshake TLS 1.2 và TLS 1.3 khác nhau; sơ đồ mô tả ranh giới bảo mật chứ không phải transcript chính xác từng bản tin. SNI (*Server Name Indication*) giúp server chọn chứng chỉ khi hosting nhiều tên miền, nhưng **SNI không phải kết quả xác minh hostname**. Client vẫn phải đối chiếu chứng chỉ nhận được với danh tính endpoint đã yêu cầu.
+TLS 1.2 and TLS 1.3 handshake details differ; the diagram illustrates the security boundary rather than an exact wire transcript. SNI (*Server Name Indication*) helps the server select a certificate when hosting multiple domains, yet **SNI is not the result of hostname verification**. The client must still match the received certificate against the requested endpoint identity.
 
-## 4. Certificate chain và trust anchors
+## 4. Certificate chains and trust anchors
 
-Một chứng chỉ TLS server thường được CA (*Certificate Authority*) cấp; phía client xác minh đường tin cậy bằng chuẩn PKIX tới **trust anchor** mà hệ thống đã phê duyệt.
+A TLS server certificate is normally issued by a CA (*Certificate Authority*); the client validates the trust path using PKIX rules up to an approved **trust anchor**.
 
-Ví dụ chain:
+Example chain:
 
 ~~~text
-Trust anchor: Company Root CA (nằm trong truststore được phép)
+Trust anchor: Company Root CA (inside an authorized truststore)
              ↓
 Intermediate CA: Company Issuing CA
              ↓
 Leaf certificate: auth.example.test
 ~~~
 
-Khi xác minh, cần phân biệt:
+During validation, distinguish:
 
-| Thành phần | Vai trò | Điều cần tránh |
+| Component | Role | What to avoid |
 | --- | --- | --- |
-| **Leaf certificate** | Xác định danh tính server và public key | Tin bất kỳ leaf self-signed do peer gửi |
-| **Intermediate CA** | Chứng nhận leaf, nối đến trust anchor | Bỏ qua chain validation hoặc cho intermediate tùy ý làm root |
-| **Root/trust anchor** | Nguồn tin cậy cấu hình ở client | Lấy CA root từ chính server không đáng tin rồi tự thêm vào truststore |
-| **Truststore** | Tập CA/chứng chỉ mà ứng dụng tin | Dùng chung truststore quá rộng cho mọi hệ thống nhạy cảm mà không kiểm soát |
+| **Leaf certificate** | Identifies the server and its public key | Trusting arbitrary self-signed leaf certificates sent by a peer |
+| **Intermediate CA** | Signs the leaf, chaining up to the trust anchor | Skipping chain validation or letting arbitrary intermediates act as roots |
+| **Root/trust anchor** | Client-configured root of trust | Downloading a root CA from an untrusted server and adding it to the truststore |
+| **Truststore** | Set of CAs/certificates trusted by the application | Sharing an overly broad truststore across sensitive systems without control |
 
-Một TLS peer có thể gửi chain thiếu intermediate; nhiều client sẽ thất bại nếu không dựng được chuỗi từ nguồn sẵn có. Đây là lỗi cần sửa ở **server certificate deployment** (cung cấp đủ intermediates) hoặc trust configuration đã được xác minh, không phải lý do tắt certificate verification.
+A TLS peer may omit intermediate certificates from its chain; many clients will fail if they cannot build the path from available sources. That is an issue to fix in **server certificate deployment** (serving full intermediates) or verified trust configuration, never a reason to disable certificate verification.
 
-### 4.1. Public CA và private enterprise CA
+### 4.1. Public CAs vs. private enterprise CAs
 
-- Với endpoint công khai có chứng chỉ do public CA đáng tin cấp, Java có thể dùng **default truststore** đi kèm runtime/OS theo cấu hình.
-- Với endpoint nội bộ dùng **private CA**, chỉ thêm đúng enterprise trust anchor đã được quản trị vào truststore cần thiết.
-- Với môi trường dev/test, có thể dùng CA test **chỉ tin ở môi trường test**; không nhập test CA hoặc bypass TLS sang production.
-- Nếu cần tin cả public CA và internal CA, thiết kế truststore có chủ đích; đừng ghi đè `cacerts` toàn hệ thống một cách không kiểm soát.
+- For public endpoints with certificates issued by trusted public CAs, Java can use the **default truststore** shipped with the runtime/OS per configuration.
+- For internal endpoints using a **private CA**, add only the governed enterprise trust anchor to the required truststore.
+- For dev/test environments, test CAs may be used **and trusted only in test environments**; never import test CAs or TLS bypasses into production.
+- When both public CAs and internal CAs must be trusted, design truststores deliberately; never overwrite the system-wide `cacerts` indiscriminately.
 
-**Certificate pinning** có thể được dùng khi threat model yêu cầu, nhưng không phải thay thế phổ quát cho PKIX/hostname validation. Pinning sai dễ làm ứng dụng mất kết nối khi rotation; pin theo SPKI/public key cần kế hoạch backup pins, thay khóa và phân phối cấu hình an toàn. Đừng pin một leaf certificate duy nhất trong ứng dụng mobile mà không thiết kế vòng đời thay thế.
+**Certificate pinning** may be used when warranted by the threat model, though it is not a universal substitute for PKIX/hostname validation. Poorly designed pinning can easily break connectivity during rotation; pinning SPKI/public keys requires backup pins, key rollover plans, and secure configuration distribution. Never pin a single leaf certificate in a mobile app without a rotation lifecycle.
 
-### 4.2. Trust anchor khác signing key của JWT
+### 4.2. Trust anchors differ from JWT signing keys
 
-Trong hệ thống OAuth:
+In an OAuth system:
 
-- **TLS truststore** dùng để tin certificate authority/peer TLS khi kết nối đến `https://auth.example.test`.
-- **JWKS** của issuer chứa public keys mà resource server dùng để xác minh JWS của **JWT access token**.
+- The **TLS truststore** establishes trust in TLS certificate authorities/peers when connecting to `https://auth.example.test`.
+- The issuer's **JWKS** holds public keys that the resource server uses to verify the JWS signature of **JWT access tokens**.
 
-Không được nhầm hai loại khóa. Một HTTPS endpoint có cert hợp lệ do CA công khai cấp **không có nghĩa** JWKS ở endpoint đó được phép xác minh token của mọi issuer. Ngược lại, JWT ký đúng với `kid` đã tin **không làm hợp lệ một TLS connection sai hostname**. Nguồn JWKS phải được thiết lập từ issuer/metadata tin cậy; không fetch `jku` chưa tin từ JWT để tự xây trust store.
+Never confuse these two key sets. An HTTPS endpoint with a valid public-CA certificate **does not mean** the JWKS served there is authorized to verify tokens for any issuer. Conversely, a JWT signed with a trusted `kid` **does not validate a TLS connection with a mismatched hostname**. JWKS sources must come from trusted issuer/administrative metadata; never fetch an untrusted `jku` from a JWT to dynamically build trust.
 
-## 5. Kiểm tra hostname: SAN quan trọng hơn CN
+## 5. Hostname verification: SAN matters more than CN
 
-Client cần xác minh server certificate phù hợp **tên máy chủ của URL mà nó dự kiến kết nối**. Với chứng chỉ HTTPS hiện đại, hostname được mô tả trong extension **Subject Alternative Name (SAN)**, chẳng hạn:
+The client must verify that the server certificate matches the **hostname of the URL it intends to contact**. In modern HTTPS certificates, hostnames are listed in the **Subject Alternative Name (SAN)** extension, such as:
 
 ~~~text
 X509v3 Subject Alternative Name:
@@ -162,30 +162,30 @@ X509v3 Subject Alternative Name:
     DNS:login.example.test
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-1. `https://auth.example.test` cần chứng chỉ có `DNS:auth.example.test` hoặc một SAN wildcard phù hợp quy tắc hostname verifier.
-2. `https://api.example.test` **không được** chấp nhận chứng chỉ chỉ dành cho `auth.example.test`, dù cả hai thuộc cùng công ty.
-3. Nếu kết nối bằng IP literal như `https://192.0.2.10`, việc xác minh cần SAN loại **IP address** thích hợp; một `DNS:192.0.2.10` không thể mặc nhiên được coi tương đương.
-4. `CN` (Common Name) là cơ chế cũ cho identity; đừng dựa vào CN fallback như một chính sách bảo mật hiện đại khi SAN không có.
-5. Wildcard như `*.example.test` không tự bao phủ `example.test` hoặc mọi cấp subdomain; phải theo quy tắc matching của thư viện, không tự xây matcher bằng `endsWith()`.
+1. `https://auth.example.test` requires a certificate containing `DNS:auth.example.test` or a wildcard SAN matching hostname verifier rules.
+2. `https://api.example.test` **must not** accept a certificate issued solely for `auth.example.test`, even if both belong to the same company.
+3. When connecting by IP literal such as `https://192.0.2.10`, verification requires an appropriate **IP address** SAN; `DNS:192.0.2.10` cannot be treated as equivalent by default.
+4. `CN` (Common Name) is a legacy identity mechanism; never rely on CN fallback as a modern security policy when SAN is absent.
+5. A wildcard like `*.example.test` does not automatically cover `example.test` or multi-level subdomains; follow standard library matching rules rather than writing custom `endsWith()` matchers.
 
-Ví dụ:
+Examples:
 
-| URL client gọi | SAN trên leaf certificate | Kỳ vọng |
+| Client Target URL | SAN on Leaf Certificate | Expected Outcome |
 | --- | --- | --- |
-| `https://auth.example.test` | `DNS:auth.example.test` | Khớp hostname (còn phải qua các kiểm tra khác) |
-| `https://orders.example.test` | `DNS:auth.example.test` | Từ chối |
-| `https://a.example.test` | `DNS:*.example.test` | Có thể khớp một nhãn theo quy tắc verifier |
-| `https://deep.a.example.test` | `DNS:*.example.test` | Không khớp wildcard một nhãn |
-| `https://192.0.2.10` | `DNS:auth.example.test` | Không khớp IP |
-| `https://192.0.2.10` | `IP:192.0.2.10` | Có thể khớp IP, còn phải xác minh chain |
+| `https://auth.example.test` | `DNS:auth.example.test` | Hostname matches (still subject to remaining checks) |
+| `https://orders.example.test` | `DNS:auth.example.test` | Reject |
+| `https://a.example.test` | `DNS:*.example.test` | May match single label per verifier rules |
+| `https://deep.a.example.test` | `DNS:*.example.test` | Does not match single-label wildcard |
+| `https://192.0.2.10` | `DNS:auth.example.test` | IP mismatch |
+| `https://192.0.2.10` | `IP:192.0.2.10` | May match IP; still requires chain validation |
 
-Nếu server trả cert sai vì không có SNI hoặc reverse proxy cấu hình nhầm, **sửa cert/SNI/hostname**. Không tắt hostname verifier, không “tạm” chuyển sang HTTP để token endpoint hoạt động.
+If a server returns the wrong certificate due to missing SNI or reverse proxy misconfiguration, **fix the certificate, SNI, or hostname**. Never disable hostname verification or "temporarily" downgrade to HTTP so the token endpoint works.
 
-### 5.1. URL nguồn phải cố định và được phê duyệt
+### 5.1. Target URLs must be pinned and approved
 
-Không chỉ kiểm tra cert cuối cùng: OAuth client/RS cần biết nó đang gọi **đúng endpoint** trước khi mở kết nối. Ví dụ:
+Checking only the final certificate is not enough: OAuth clients and RSs must know they are calling **the right endpoint** before opening a connection. Example:
 
 ~~~text
 Token endpoint:        https://auth.example.test/oauth2/token
@@ -195,152 +195,152 @@ JWKS URI:              https://auth.example.test/oauth2/jwks
 Resource API:          https://orders.example.test/
 ~~~
 
-Đây là endpoint minh họa. Trong thực tế, cấu hình cần lấy từ **trusted issuer metadata/administrative configuration** và được kiểm tra nhất quán, không dùng URL do request hoặc JWT chưa xác minh tùy ý đưa vào. Kể cả HTTPS + cert hợp lệ, một URL do attacker kiểm soát như `https://attacker.example.test/collect` có thể có chứng chỉ hợp lệ **cho chính tên attacker** và vẫn thu thập token nếu ứng dụng gửi credential tới đó.
+These are illustrative endpoints. In production, configuration must come from **trusted issuer metadata or administrative configuration** and be consistently enforced, never from arbitrary URLs in incoming requests or unverified JWTs. Even with HTTPS and a valid cert, an attacker-controlled URL like `https://attacker.example.test/collect` can hold a valid certificate **for the attacker's own domain** and still harvest tokens if the application sends credentials there.
 
-## 6. Thời hạn, thuật toán, EKU và revocation của chứng chỉ
+## 6. Certificate validity, algorithms, EKU, and revocation
 
-Certificate validation không chỉ là kiểm tra tên miền:
+Certificate validation goes beyond checking the domain name:
 
-| Kiểm tra | Mục đích | Khi thất bại |
+| Check | Purpose | On Failure |
 | --- | --- | --- |
-| **Validity period** (`notBefore`/`notAfter`) | Chứng chỉ chưa bắt đầu hoặc đã hết hạn? | Từ chối |
-| **Signature/path validation** | Chain có chữ ký đúng và dẫn đến trust anchor hợp lệ? | Từ chối |
-| **Basic Constraints** | Certificate có được dùng làm CA nếu là CA? | Từ chối chain sai vai trò |
-| **Key Usage / Extended Key Usage** | Leaf phù hợp mục đích TLS server/client authentication? | Từ chối theo chính sách PKIX/TLS |
-| **Algorithms/key strength** | Chữ ký/key/cipher tuân theo policy hiện đại? | Từ chối cấu hình yếu/cấm |
-| **Name constraints/policy** | Chain có tuân ràng buộc tên/CA khi áp dụng? | Từ chối |
-| **Certificate revocation** | Certificate bị CA thu hồi trước `notAfter`? | Áp chính sách CRL/OCSP và fail-mode đã thiết kế |
+| **Validity period** (`notBefore`/`notAfter`) | Is the certificate active and not expired? | Reject |
+| **Signature/path validation** | Does the chain have valid signatures leading to a valid trust anchor? | Reject |
+| **Basic Constraints** | Is a CA certificate permitted to act as a CA? | Reject invalid chain role |
+| **Key Usage / Extended Key Usage** | Is the leaf valid for TLS server/client authentication? | Reject per PKIX/TLS policy |
+| **Algorithms/key strength** | Do signatures, keys, and ciphers meet modern policy? | Reject weak or prohibited algorithms |
+| **Name constraints/policy** | Does the chain satisfy name/CA constraints where applied? | Reject |
+| **Certificate revocation** | Was the certificate revoked by the CA before `notAfter`? | Apply designed CRL/OCSP and fail-mode policy |
 
-### 6.1. Hết hạn cert khác hết hạn token
+### 6.1. Certificate expiration differs from token expiration
 
-Server certificate hết hạn không làm `exp` của JWT tự đổi; ngược lại JWT hết hạn không làm TLS certificate sai. Chúng là hai vòng đời riêng:
+An expired server certificate does not alter a JWT's `exp`; conversely, an expired JWT does not invalidate a TLS certificate. They are two separate lifecycles:
 
 ~~~text
-TLS certificate notAfter: kiểm soát khả năng xác thực endpoint TLS
-JWT exp:                 kiểm soát thời hạn chấp nhận JWT
-Refresh token expiry:    kiểm soát khả năng xin access token mới
-Client secret expiry:    kiểm soát xác thực OAuth client
+TLS certificate notAfter: governs ability to authenticate the TLS endpoint
+JWT exp:                  governs acceptance lifetime of the JWT
+Refresh token expiry:     governs ability to request new access tokens
+Client secret expiry:     governs OAuth client authentication
 ~~~
 
-Nếu cert của AS hết hạn, OAuth client **phải ngừng gửi credential qua kết nối không xác minh được**, dù hoạt động cấp token bị gián đoạn. Nếu cert của resource API hợp lệ nhưng JWT quá hạn, API vẫn phải từ chối JWT.
+If the AS certificate expires, the OAuth client **must stop sending credentials over the unverifiable connection**, even if token issuance is interrupted. If the resource API certificate is valid while the JWT is expired, the API must still reject the JWT.
 
-### 6.2. CRL, OCSP và giới hạn của revocation checking
+### 6.2. CRL, OCSP, and limits of revocation checking
 
-Certificate revocation có thể được triển khai qua CRL, OCSP hoặc OCSP stapling theo khả năng của PKI, TLS stack và chính sách tổ chức. Tuy nhiên:
+Certificate revocation may be implemented via CRL, OCSP, or OCSP stapling depending on PKI, TLS stack capabilities, and organizational policy. However:
 
-- **Không mặc định mọi JVM/browser kiểm tra revocation theo cùng cách**. Cấu hình, cache, network và fail-open/fail-closed khác nhau.
-- OCSP/CRL responder có thể không truy cập được; phải xác định chính sách phù hợp với threat model và yêu cầu sẵn sàng.
-- Stapling có thể giúp server gửi thông tin trạng thái phù hợp, nhưng client phải **thực sự kiểm tra** theo policy; việc server gửi dữ liệu không tự đảm bảo an toàn.
-- Cert bị thu hồi không đồng nghĩa toàn bộ bearer tokens đã bị revoke ở AS; đó là những hệ thống trạng thái khác nhau.
+- **Do not assume every JVM or browser checks revocation identically.** Configuration, caching, network reachability, and fail-open vs. fail-closed behavior vary.
+- OCSP/CRL responders can become unreachable; policies must balance the threat model against availability requirements.
+- Stapling enables the server to deliver status responses, yet the client must **actually verify** them per policy; server delivery alone does not guarantee safety.
+- A revoked certificate does not automatically revoke all bearer tokens at the AS; those are separate state systems.
 
-Đối với kênh nhạy cảm như token endpoint, chính sách certificate revocation có thể chặt hơn các kết nối thông thường, nhưng phải đo tác động vận hành. Không viết một `TrustManager` tự chế bỏ qua mọi lỗi chỉ vì OCSP/CRL gây timeout.
+For sensitive channels like the token endpoint, revocation policy may be stricter than for ordinary connections, while measuring operational impact. Never write a custom `TrustManager` that swallows all errors just because OCSP/CRL timed out.
 
-## 7. TLS version, cipher suite và 0-RTT replay
+## 7. TLS versions, cipher suites, and 0-RTT replay
 
-Không nên dựa vào TLS 1.0/1.1 hoặc các cipher suite cũ để vận chuyển bearer tokens. Khi thiết kế mới, **ưu tiên TLS 1.3** và cho phép **TLS 1.2 với cipher suite hiện đại** nếu cần tương thích, theo chính sách an toàn của nền tảng và tổ chức.
+Do not rely on TLS 1.0/1.1 or legacy cipher suites to transport bearer tokens. For new designs, **prefer TLS 1.3**, and allow **TLS 1.2 with modern cipher suites** only when compatibility is required by platform and organizational policy.
 
-| Thuộc tính | Cách tiếp cận |
+| Property | Approach |
 | --- | --- |
-| TLS version | Bật TLS 1.3; chỉ hỗ trợ TLS 1.2 khi có nhu cầu; tắt các phiên bản lỗi thời |
-| Cipher suite | Ưu tiên AEAD, forward secrecy theo cấu hình TLS stack hiện đại; loại bỏ suite yếu và thuật toán cấm |
-| Certificate key/signature | RSA/ECDSA và kích thước/thuật toán phù hợp chính sách PKI, tránh key/signature không đủ mạnh |
-| Handshake errors | Từ chối kết nối khi không đàm phán được chính sách; không fallback sang HTTP |
-| Session resumption | Có thể sử dụng theo TLS stack, nhưng không bỏ qua yêu cầu xác minh danh tính/endpoint |
-| TLS 1.3 early data (0-RTT) | **Không xử lý token/grant-changing requests từ early data có thể bị replay** nếu không có cơ chế an toàn chống replay |
+| TLS version | Enable TLS 1.3; support TLS 1.2 only when needed; disable legacy versions |
+| Cipher suites | Prefer AEAD and forward secrecy per modern TLS stack defaults; eliminate weak suites and banned algorithms |
+| Certificate key/signature | RSA/ECDSA with sizes and algorithms compliant with PKI policy; avoid weak keys/signatures |
+| Handshake errors | Reject connections that fail policy negotiation; never fall back to HTTP |
+| Session resumption | Usable per TLS stack, without bypassing endpoint identity verification |
+| TLS 1.3 early data (0-RTT) | **Do not process token/grant-changing requests from replayable early data** unless safe anti-replay protections exist |
 
-### 7.1. Vì sao 0-RTT đáng chú ý với token endpoint?
+### 7.1. Why is 0-RTT notable for token endpoints?
 
-TLS 1.3 có khả năng gửi **early data (0-RTT)** trong một số tình huống session resumption, giúp giảm độ trễ nhưng dữ liệu này có những rủi ro **replay ở tầng ứng dụng** theo RFC 8446 và RFC 8470. Một kẻ tấn công có thể khiến một early-data request được xử lý nhiều lần trong những điều kiện nhất định.
+TLS 1.3 supports sending **early data (0-RTT)** during certain session resumption flows to reduce latency, yet this data carries **application-layer replay risks** per RFC 8446 and RFC 8470. Under certain conditions, an attacker can cause an early-data request to be processed multiple times.
 
-Đối với:
+For:
 
-- `POST /oauth2/token` đổi authorization code hoặc refresh token.
-- `POST /oauth2/revoke` thay đổi trạng thái grant/token.
-- Endpoint cấp token, token exchange hoặc thao tác có hiệu ứng bảo mật khác.
+- `POST /oauth2/token` exchanging an authorization code or refresh token.
+- `POST /oauth2/revoke` altering grant/token state.
+- Other token-issuing, token-exchange, or security-state-changing endpoints.
 
-...phải cấu hình **không nhận/không xử lý early data thiếu bảo đảm chống replay**; server/proxy có thể từ chối early data và yêu cầu client gửi lại sau full handshake theo quy tắc giao thức. Với một số request đọc trạng thái, cũng nên phân tích rò rỉ/side effects riêng, không mặc định “GET luôn an toàn”.
+...configure the system **not to accept or process early data lacking anti-replay guarantees**; the server or proxy can reject early data and instruct the client to retry after the full handshake per protocol rules. Even for state-reading requests, evaluate side effects and leakage individually rather than assuming "GET is always safe."
 
-**TLS 1.3 không tự làm mọi request idempotent.** Authorization code vẫn single-use, refresh token rotation vẫn phải atomic, và AS phải bảo vệ replay **cả khi không có 0-RTT**. Việc chặn 0-RTT giúp loại bỏ một đường replay bổ sung, không thay thế logic grant.
+**TLS 1.3 does not automatically make requests idempotent.** Authorization codes remain single-use, refresh token rotation must still be atomic, and the AS must protect against replay **even without 0-RTT**. Blocking 0-RTT removes an extra replay vector rather than replacing grant logic.
 
-### 7.2. HTTP/2, HTTP/3 và stream multiplexing
+### 7.2. HTTP/2, HTTP/3, and stream multiplexing
 
-HTTP/2/HTTP/3 có thể truyền nhiều request trên một kết nối bảo mật, nhưng mỗi HTTP request vẫn cần authorization riêng. Đừng cho rằng chỉ vì connection đã TLS-authenticated mà toàn bộ request trong connection có cùng OAuth user/scope. Gateway dùng connection pooling hay HTTP/2 multiplexing phải phân biệt bearer token và principal theo **request**, không chỉ theo socket.
+HTTP/2 and HTTP/3 can carry many requests over a single secure connection, yet each HTTP request still requires independent authorization. Never assume that because a connection is TLS-authenticated, every request on that connection shares the same OAuth user or scope. Gateways using connection pooling or HTTP/2 multiplexing must isolate bearer tokens and principals **per request**, not per socket.
 
-## 8. TLS termination ở reverse proxy, API Gateway và service mesh
+## 8. TLS termination at reverse proxies, API Gateways, and service meshes
 
-Trong production, HTTPS thường được kết thúc ở ingress/reverse proxy, sau đó traffic đi vào service nội bộ:
+In production, HTTPS commonly terminates at an ingress or reverse proxy before traffic reaches internal services:
 
 ~~~mermaid
 flowchart LR
     C["OAuth Client"] -->|"HTTPS; verify api.example.test"| G["Ingress / Gateway"]
-    G -->|"mTLS hoặc TLS nội bộ"| S["orders-api"]
-    S -->|"mTLS hoặc TLS nội bộ"| D["Domain backend"]
-    G -.->|"Nếu dùng HTTP nội bộ: rủi ro plaintext"| R["Chỉ chấp nhận qua mạng cô lập nếu threat model cho phép"]
+    G -->|"Internal mTLS or TLS"| S["orders-api"]
+    S -->|"Internal mTLS or TLS"| D["Domain backend"]
+    G -.->|"If using internal HTTP: plaintext risk"| R["Acceptable only on isolated networks if threat model permits"]
 ~~~
 
-Khi gateway giải mã HTTPS, request bên trong (kể cả `Authorization` header) có thể tồn tại plaintext **trong bộ nhớ gateway**. Nếu gateway kết nối tiếp tới backend qua HTTP plaintext, token có thể bị quan sát trong mạng nội bộ hoặc sidecar/host bị xâm nhập.
+Once the gateway decrypts HTTPS, the inner request (including the `Authorization` header) exists in plaintext **in gateway memory**. If the gateway then forwards plaintext HTTP to the backend, tokens can be observed on the internal network or from a compromised sidecar/host.
 
-### 8.1. End-to-end TLS hay hop-by-hop TLS?
+### 8.1. End-to-end TLS vs. hop-by-hop TLS
 
-Hai phương án thường gặp:
+Two common approaches:
 
-1. **TLS passthrough:** gateway chuyển TLS traffic mà không giải mã, backend trực tiếp xác thực server certificate/hoàn tất TLS; gateway hạn chế quan sát HTTP headers.
-2. **TLS termination + re-encryption:** gateway kết thúc TLS từ client rồi **thiết lập kết nối TLS/mTLS mới** đến backend, với chính sách trust và hostname/service identity riêng cho hop đó.
+1. **TLS passthrough:** the gateway forwards TLS traffic without decrypting it, and the backend directly presents its server certificate/completes TLS; the gateway has limited visibility into HTTP headers.
+2. **TLS termination + re-encryption:** the gateway terminates client TLS and **establishes a new TLS/mTLS connection** to the backend, enforcing separate trust and hostname/service identity policies for that hop.
 
-Trong cả hai, mỗi hop đều có **trust boundary riêng**. Không được hiểu “người dùng thấy ổ khóa trên browser” là “mọi đoạn giữa gateway, service, database và AS đều được mã hóa”.
+In both models, each hop has a **distinct trust boundary**. Never equate "the user sees a padlock in the browser" with "every link between gateway, service, database, and AS is encrypted."
 
-### 8.2. Khi dùng service mesh mTLS
+### 8.2. When using service mesh mTLS
 
-Service mesh có thể:
+A service mesh can:
 
-- Cấp workload identities và chứng chỉ ngắn hạn cho các service.
-- Thực hiện mTLS giữa sidecars/proxies.
-- Xác thực workload peer và áp chính sách east–west traffic.
+- Issue workload identities and short-lived certificates to services.
+- Enforce mTLS between sidecars/proxies.
+- Authenticate peer workloads and enforce east–west traffic policies.
 
-Tuy nhiên, ứng dụng vẫn cần phân quyền OAuth token theo `iss`, `aud`, `scope`, user/tenant/ACL khi thích hợp. **Workload mTLS chứng minh service identity**; nó không tự đại diện cho quyền của Alice trong access token. Mesh policy cũng không tự ngăn một service có quyền mạng sử dụng token sai audience.
+However, the application must still authorize OAuth tokens by `iss`, `aud`, `scope`, and user/tenant/ACL as appropriate. **Workload mTLS proves service identity**; it does not represent Alice's permissions in an access token. Mesh policies alone also cannot stop a network-authorized service from using a token with the wrong audience.
 
-Nếu sidecar kết thúc mTLS trước ứng dụng và chuyển identity qua header nội bộ, header đó phải được tạo bởi thành phần tin cậy, không thể bị client bên ngoài giả mạo. Không dựa vào `X-Client-Cert` hoặc `X-User` do request client tự gửi để cấp quyền.
+If a sidecar terminates mTLS in front of an application and passes identity in an internal header, that header must be generated by a trusted component and impossible for external clients to spoof. Never rely on `X-Client-Cert` or `X-User` supplied by a client request to grant permissions.
 
-### 8.3. Forwarded headers và spoofing
+### 8.3. Forwarded headers and spoofing
 
-Sau TLS termination, backend có thể thấy `http://internal-service` dù client ngoài dùng HTTPS. Một số framework sử dụng `Forwarded` hoặc `X-Forwarded-Proto` để dựng URL, redirect, callback OAuth và quyết định Secure cookie.
+After TLS termination, a backend may see `http://internal-service` even though the external client used HTTPS. Some frameworks use `Forwarded` or `X-Forwarded-Proto` to construct URLs, redirects, OAuth callbacks, and Secure cookie flags.
 
-Nguy hiểm xảy ra khi client tự gửi:
+Danger arises when a client injects:
 
 ~~~http
 X-Forwarded-Proto: http
 X-Forwarded-Host: attacker.example.test
 ~~~
 
-rồi backend tin ngay. Gateway phải **loại bỏ/ghi đè các forwarding headers do client không tin gửi**, backend chỉ tin một proxy chain allowlist. Với OAuth/OIDC, `redirect_uri` phải được xác minh theo giá trị đã đăng ký chặt chẽ tại AS, không lắp ghép từ header không đáng tin.
+and the backend trusts it blindly. The gateway must **strip/overwrite forwarding headers sent by untrusted clients**, and the backend must trust only an explicit proxy chain allowlist. In OAuth/OIDC, `redirect_uri` must be strictly validated against registered values at the AS, never assembled from untrusted headers.
 
-### 8.4. Không log bearer header ở điểm terminate TLS
+### 8.4. Never log bearer headers at TLS termination points
 
-Gateway và APM thường log URL, headers, body và lỗi. Vì TLS đã được giải mã tại gateway nên token có thể rơi vào logs:
+Gateways and APMs frequently log URLs, headers, bodies, and errors. Because TLS is decrypted at the gateway, tokens can easily enter logs:
 
 ~~~text
 UNSAFE: Authorization: Bearer eyJhbGciOi...
 UNSAFE: POST /oauth2/token body=refresh_token=...
 ~~~
 
-Hệ thống cần redact `Authorization`, `Cookie`, `Set-Cookie`, `client_secret`, `code`, `code_verifier`, `access_token`, `refresh_token`, client assertion và credential khác ở **mọi** hop. TLS không bảo vệ token sau khi phần mềm đã ghi nó vào log.
+Redact `Authorization`, `Cookie`, `Set-Cookie`, `client_secret`, `code`, `code_verifier`, `access_token`, `refresh_token`, client assertions, and other credentials at **every** hop. TLS cannot protect a token after software writes it to a log file.
 
-## 9. OAuth endpoints: bảo vệ những kết nối nào?
+## 9. OAuth endpoints: which connections must be protected?
 
-| Kết nối | Credential/dữ liệu nhạy cảm | Yêu cầu chính |
+| Connection | Credentials / Sensitive Data | Primary Requirements |
 | --- | --- | --- |
-| Browser/client → **authorization endpoint** | Authorization code, session cookie, state, PKCE challenge, user login | HTTPS và origin/redirect validation; bảo vệ cookie/session |
-| Client → **token endpoint** | Authorization code, PKCE verifier, client credentials, refresh token; token response | TLS + cert validation bắt buộc, endpoint tin cậy, không log body |
-| Client → **resource server** | Bearer access token, business data | HTTPS, đúng host, JWT/introspection + audience/scope/ACL |
-| RS → **JWKS endpoint** | Public keys để verify JWT | HTTPS + cert validation; issuer/JWKS source pinning; cache/rotation |
-| RS → **introspection endpoint** | Access token cần introspect và RS client credentials | HTTPS + cert validation, xác thực RS, fail closed |
-| Client → **revocation endpoint** | Refresh/access token và client authentication | HTTPS + cert validation; không rò token qua URL/log |
-| RP ↔ **OIDC provider** | Discovery, authorization response, ID token, logout notification | Trust metadata, HTTPS, token/signature/issuer/audience checks riêng |
-| AS ↔ **storage/HSM/KMS** | Grant/token state, signing operations, secret material | Kênh bảo vệ và identity theo kiến trúc; không lộ private key |
+| Browser/client → **authorization endpoint** | Authorization code, session cookie, state, PKCE challenge, user login | HTTPS and origin/redirect validation; protect cookies/sessions |
+| Client → **token endpoint** | Authorization code, PKCE verifier, client credentials, refresh token; token response | Mandatory TLS + cert validation, trusted endpoint, no body logging |
+| Client → **resource server** | Bearer access token, business data | HTTPS, exact host, JWT/introspection + audience/scope/ACL |
+| RS → **JWKS endpoint** | Public keys for JWT verification | HTTPS + cert validation; issuer/JWKS source pinning; cache/rotation |
+| RS → **introspection endpoint** | Access token to introspect and RS client credentials | HTTPS + cert validation, RS authentication, fail closed |
+| Client → **revocation endpoint** | Refresh/access tokens and client authentication | HTTPS + cert validation; no token leakage in URL/logs |
+| RP ↔ **OIDC provider** | Discovery, authorization response, ID token, logout notifications | Trusted metadata, HTTPS, separate token/signature/issuer/audience checks |
+| AS ↔ **storage/HSM/KMS** | Grant/token state, signing operations, key/secret material | Protected channel and architectural identity; never leak private keys |
 
-### 9.1. Token endpoint có chứng chỉ đúng nhưng URL sai vẫn nguy hiểm
+### 9.1. A token endpoint with a valid certificate but the wrong URL is still dangerous
 
-Ví dụ ứng dụng lấy token URL từ input người dùng:
+Suppose an application reads a token URL from user input:
 
 ~~~text
 Configured destination = userInput.tokenEndpoint
@@ -348,61 +348,61 @@ User supplies           = https://lookalike-auth.example/collect
 TLS cert                = valid for lookalike-auth.example
 ~~~
 
-TLS có thể **hoàn toàn hợp lệ cho hostname của attacker**, nhưng ứng dụng vẫn gửi refresh token hoặc client secret **tới endpoint sai**. Cần pin danh sách AS/token endpoints đã phê duyệt theo issuer/tenant/client registration; không làm SSRF và không cho attacker quyết định đích nhận token.
+TLS may be **completely valid for the attacker's hostname**, yet the application still sends refresh tokens or client secrets **to the wrong endpoint**. Pin approved AS/token endpoints per issuer/tenant/client registration; prevent SSRF and never let an attacker dictate the token destination.
 
-Điều tương tự áp dụng cho `jku`/`x5u` trong JOSE header chưa xác minh: một HTTPS URL có chứng chỉ hợp lệ **không chứng minh** khóa ở URL đó được ủy quyền xác minh token của issuer mà resource server tin cậy.
+The same applies to `jku`/`x5u` in unverified JOSE headers: an HTTPS URL with a valid certificate **does not prove** the keys hosted at that URL are authorized to verify tokens for the issuer trusted by the resource server.
 
-### 9.2. Redirect và HTTP downgrade
+### 9.2. Redirects and HTTP downgrades
 
-Khi gửi `Authorization: Bearer ...`, client **không nên tự động chuyển credential qua redirect đến host khác**. Dù thư viện HTTP có quy tắc loại bỏ `Authorization` khi cross-origin redirect, ứng dụng vẫn nên cấu hình redirect policy rõ:
+When sending `Authorization: Bearer ...`, clients **should not automatically follow redirects to other hosts with credentials attached**. Even when HTTP libraries strip `Authorization` on cross-origin redirects, applications should configure explicit redirect policies:
 
-- Không chấp nhận chuyển từ HTTPS sang HTTP rồi gửi token.
-- Không chuyển bearer token, refresh token hoặc client secret sang origin/host chưa được tin cậy.
-- Token endpoint thường nên sử dụng URL cố định, **không tự follow redirect** tới nơi khác khi gửi credential.
-- Nếu hệ thống đổi hostname, cập nhật metadata/endpoint và trust configuration có kiểm soát thay vì dựa vào redirect mang credential.
+- Never allow redirects from HTTPS to HTTP carrying tokens.
+- Never forward bearer tokens, refresh tokens, or client secrets to untrusted origins or hosts.
+- Token endpoints should use fixed URLs and **never auto-follow redirects** elsewhere while sending credentials.
+- If a system changes hostnames, update metadata/endpoints and trust configuration cleanly instead of relying on credential-bearing redirects.
 
-Đừng đặt access token trong query string để “tránh mất Authorization header” khi redirect. URL có thể bị ghi ở browser history, reverse proxy, analytics, Referrer và nhiều nơi khác.
+Never put access tokens in query strings to "avoid losing the Authorization header" during redirects. URLs can be recorded in browser history, reverse proxies, analytics, `Referer`, and elsewhere.
 
-### 9.3. HSTS, Secure cookies và trình duyệt
+### 9.3. HSTS, Secure cookies, and browsers
 
-**HTTP Strict Transport Security (HSTS)** giúp browser ghi nhớ chỉ dùng HTTPS cho origin được cấu hình sau khi nhận header từ nguồn an toàn; HSTS **không tự thay thế certificate validation** và không làm các Java HTTP clients tự có chính sách tương đương browser.
+**HTTP Strict Transport Security (HSTS)** instructs browsers to use HTTPS exclusively for a configured origin after receiving the header securely; HSTS **does not replace certificate validation** and does not automatically give Java HTTP clients browser-equivalent policies.
 
-Với browser session/cookie:
+For browser sessions/cookies:
 
-- Dùng `Secure` để cookie không được gửi qua HTTP.
-- Dùng `HttpOnly` khi cookie không cần đọc bằng JavaScript.
-- Đặt `SameSite` và CSRF defense phù hợp vì cookie có thể được gửi tự động.
-- Hạn chế XSS, token trong browser storage và CORS sai cấu hình.
+- Set `Secure` so cookies are not sent over HTTP.
+- Set `HttpOnly` when cookies do not need to be read by JavaScript.
+- Configure `SameSite` and CSRF defenses properly because cookies can be sent automatically.
+- Mitigate XSS, risky browser storage of tokens, and misconfigured CORS.
 
-**Cookie session là một credential khác bearer token trong header**, dù đều có thể bị đánh cắp. Việc chuyển sang cookie không giải quyết mọi vấn đề nếu ứng dụng bỏ CSRF, session expiry và quyền trên tài nguyên.
+**Session cookies are a different credential from bearer headers**, even though both can be stolen. Switching to cookies solves nothing if the application skips CSRF defense, session expiration, and resource-level authorization.
 
-## 10. Server-authenticated TLS và mutual TLS không giống nhau
+## 10. Server-authenticated TLS and mutual TLS are not the same
 
-Trong HTTPS thông thường, **client xác minh chứng chỉ của server**. Trong **mutual TLS (mTLS)**, server còn yêu cầu và xác minh **chứng chỉ của client**, có thể dùng làm cơ sở nhận diện workload hoặc client.
+In standard HTTPS, the **client verifies the server's certificate**. In **mutual TLS (mTLS)**, the server also requests and verifies the **client's certificate**, which can serve as the basis for workload or client identity.
 
 ~~~mermaid
 flowchart LR
-    A["OAuth Client"] -->|"Server-auth TLS: client verify server certificate"| B["Authorization/Resource Server"]
-    C["OAuth Client có private key + cert"] -->|"mTLS: hai bên verify cert peer"| D["Authorization/Resource Server"]
-    D --> E["Token binding/policy phải kiểm tra riêng"]
+    A["OAuth Client"] -->|"Server-auth TLS: client verifies server certificate"| B["Authorization/Resource Server"]
+    C["OAuth Client with private key + cert"] -->|"mTLS: both sides verify peer certificate"| D["Authorization/Resource Server"]
+    D --> E["Token binding/policy must be checked separately"]
 ~~~
 
-| Kiểu | Server được xác thực? | Client được xác thực bằng cert? | Token tự được sender-constrained? |
+| Type | Server Authenticated? | Client Authenticated by Cert? | Token Automatically Sender-Constrained? |
 | --- | --- | --- | --- |
-| TLS thông thường | Có, nếu client kiểm tra cert đúng | Không bắt buộc | **Không** |
-| mTLS giữa client và AS | Có | Có, nếu AS validate client cert | **Chưa chắc**; phải xem profile/binding cấp token |
-| mTLS giữa client và RS | Có | Có, nếu RS validate client cert | **Chưa chắc**; cần kiểm tra access token ↔ cert binding |
-| mTLS service mesh | Có peer identity giữa workloads nếu cấu hình đúng | Có tại mesh/proxy | Không tự ràng buộc OAuth token với cert của end-user/client |
+| Standard TLS | Yes, if client validates cert properly | Not required | **No** |
+| mTLS between client and AS | Yes | Yes, if AS validates client cert | **Not necessarily**; depends on token issuance profile/binding |
+| mTLS between client and RS | Yes | Yes, if RS validates client cert | **Not necessarily**; must verify access token ↔ cert binding |
+| Service mesh mTLS | Peer identity between workloads if configured properly | At mesh/proxy layer | Does not automatically bind OAuth token to end-user/client cert |
 
-### 10.1. mTLS client authentication ở token endpoint
+### 10.1. mTLS client authentication at the token endpoint
 
-RFC 8705 mô tả các cách dùng mutual TLS cho OAuth 2.0, bao gồm cơ chế xác thực client và access token ràng buộc chứng chỉ. Khi AS dùng mTLS client authentication, AS phải xác minh chứng chỉ client theo phương thức/profile đã đăng ký (PKI-based hoặc self-signed client certificate method theo RFC), cùng client identity và policy.
+RFC 8705 specifies mutual TLS usage for OAuth 2.0, including client authentication and certificate-bound access tokens. When an AS uses mTLS client authentication, it must verify the client certificate under the registered method/profile (PKI-based or self-signed client certificate method per RFC), along with client identity and policy.
 
-Chỉ “client gửi một certificate” không đủ: server phải chứng minh handshake mTLS tương ứng private key, xác minh chain hoặc certificate identifier đã đăng ký và xác định đúng OAuth client. **Đừng** tin giá trị `client_cert` trong request body/header tùy ý thay vì chứng chỉ TLS peer được xác minh ở trust boundary.
+Merely "receiving a certificate from the client" is not enough: the server must verify proof of private key possession in the mTLS handshake, validate the chain or registered certificate identifier, and map it to the exact OAuth client. **Never** trust an arbitrary `client_cert` header/body value instead of the verified TLS peer certificate at the trust boundary.
 
-### 10.2. Certificate-bound access token theo RFC 8705
+### 10.2. Certificate-bound access tokens under RFC 8705
 
-AS có thể cấp access token ràng buộc với certificate của client. Với JWT access token, profile có thể biểu diễn binding ở claim `cnf`:
+The AS may issue an access token bound to the client's certificate. In a JWT access token, the profile can represent this binding in the `cnf` claim:
 
 ~~~json
 {
@@ -417,53 +417,53 @@ AS có thể cấp access token ràng buộc với certificate của client. V�
 }
 ~~~
 
-`x5t#S256` trong ví dụ là thumbprint SHA-256 của DER-encoded client certificate được biểu diễn Base64url theo profile; đây **không phải** giá trị tùy ý do client gửi trong header.
+`x5t#S256` in the example is the Base64url-encoded SHA-256 thumbprint of the DER-encoded client certificate per profile; it is **not** an arbitrary header value sent by the client.
 
-Khi RS nhận access token certificate-bound:
+When the RS receives a certificate-bound access token:
 
-1. Xác minh access token JWT hoặc opaque introspection từ issuer/AS tin cậy; kiểm tra `aud`, `exp`, scope và quyền.
-2. Xác minh mTLS connection và **client certificate thực sự được trình** trên kết nối được tin.
-3. Tính certificate thumbprint/đọc binding metadata theo profile và so khớp với `cnf` của access token.
-4. Từ chối nếu token hợp lệ nhưng client gửi request không có certificate hoặc certificate **khác** với token đã ràng buộc.
+1. Validate the JWT access token or opaque introspection from the trusted issuer/AS; check `aud`, `exp`, scope, and permissions.
+2. Verify the mTLS connection and the **actual client certificate presented** over that trusted connection.
+3. Compute the certificate thumbprint / read binding metadata per profile and match it against the access token's `cnf`.
+4. Reject if the token is valid yet the client sends no certificate or presents a **different** certificate from the bound one.
 
-Token này không thể bị phát lại chỉ bằng cách sao chép chuỗi bearer token nếu attacker không có private key/certificate phù hợp. Tuy nhiên, **token còn cần TTL và audience đúng**; client hợp lệ sở hữu key không được dùng token dành cho API A tại API B.
+Such a token cannot be replayed merely by copying the bearer string unless the attacker also possesses the matching private key and certificate. However, **the token still requires proper TTL and audience validation**; a legitimate client holding the key must not be able to use a token issued for API A at API B.
 
-### 10.3. Trường hợp TLS termination gây mất binding
+### 10.3. When TLS termination breaks binding
 
-Nếu ingress terminates mTLS, backend không trực tiếp thấy certificate peer. Một số kiến trúc truyền identity/certificate fingerprint qua header nội bộ, nhưng chỉ được tin khi:
+If an ingress terminates mTLS, the backend does not directly observe the peer certificate. Some architectures pass identity or certificate fingerprints via internal headers, which are trustworthy only when:
 
-- Ingress đã **xác minh mTLS client certificate**, không chỉ nhận PEM tự khai.
-- Header do ingress tạo và **ghi đè** mọi header cùng tên từ client.
-- Kết nối ingress → backend có authentication/integrity (ví dụ mTLS), backend chỉ tin ingress được phê duyệt.
-- Backend có cách kiểm tra rằng certificate identity được truyền thuộc **đúng request và đúng token binding**.
+- The ingress **actually verified the mTLS client certificate**, rather than accepting a self-asserted PEM.
+- The header is generated by the ingress and **overwrites** any same-named header from the client.
+- The ingress → backend connection has strong authentication/integrity (e.g., mTLS), and the backend trusts only approved ingresses.
+- The backend can verify that the forwarded certificate identity belongs to **the exact request and exact token binding**.
 
-Không cho một HTTP client bên ngoài tự gửi:
+Never allow an external HTTP client to send:
 
 ~~~http
 X-Client-Cert-Thumbprint: <arbitrary-value>
 ~~~
 
-rồi dùng header đó để “thỏa mãn” `cnf`. Đây là lỗi trust boundary rất nghiêm trọng.
+and accept that header to "satisfy" `cnf`. That is a critical trust-boundary vulnerability.
 
-### 10.4. So sánh với DPoP
+### 10.4. Comparison with DPoP
 
-DPoP (RFC 9449) dùng proof ký ở lớp HTTP để chứng minh sở hữu private key được ràng buộc vào access token. **DPoP không yêu cầu mTLS** nhưng vẫn yêu cầu TLS server authentication khi gửi token đến AS/RS và xác minh `htu`, `htm`, `iat`, `jti`/nonce, `ath`, key binding theo profile.
+DPoP (RFC 9449) uses an HTTP-layer signed proof to demonstrate possession of a private key bound to the access token. **DPoP does not require mTLS**, yet it still requires TLS server authentication when sending tokens to the AS/RS and verifying `htu`, `htm`, `iat`, `jti`/nonce, `ath`, and key binding per profile.
 
-| Cơ chế | Ràng buộc token với | Vị trí proof | Phụ thuộc đặc biệt |
+| Mechanism | Binds Token To | Proof Location | Key Dependencies |
 | --- | --- | --- | --- |
-| Bearer token thông thường | Không ràng buộc người gửi | Chỉ trình token | Token lộ có thể bị sao chép/phát lại |
-| mTLS certificate-bound | Chứng chỉ client/private key | TLS handshake | TLS termination và cert binding phải khớp |
-| DPoP-bound token | Public key của DPoP proof | DPoP HTTP header/JWS proof | RS/AS phải verify replay protection và request binding |
+| Standard bearer token | No sender binding | Token presentation only | Leaked token can be copied/replayed |
+| mTLS certificate-bound | Client certificate / private key | TLS handshake | TLS termination and cert binding must align |
+| DPoP-bound token | DPoP proof public key | DPoP HTTP header / JWS proof | RS/AS must enforce replay protection and request binding |
 
-TLS, mTLS và DPoP không nên bị trộn thành “bật HTTPS là đã proof-of-possession”. HTTPS có cert server đúng **chỉ là điều kiện nền** để vận chuyển credential an toàn.
+TLS, mTLS, and DPoP must not be conflated into "turning on HTTPS equals proof-of-possession." HTTPS with a valid server certificate **is only the baseline requirement** for safely transporting credentials.
 
-## 11. Java/Spring: sử dụng certificate validation an toàn
+## 11. Java/Spring: using certificate validation safely
 
-Trong Java, nhiều ứng dụng dùng JVM truststore và TLS implementation mặc định để xác minh HTTPS server. Cách tiếp cận an toàn là **giữ mặc định xác minh**, cấu hình trust anchors và endpoint hợp lệ, rồi bổ sung đúng chính sách mTLS nếu cần. **Không tự viết `X509TrustManager` chấp nhận mọi chứng chỉ hoặc `HostnameVerifier` luôn trả `true`.**
+In Java, most applications rely on the JVM truststore and default TLS implementation to verify HTTPS servers. The safe approach is to **preserve default verification**, configure valid trust anchors and endpoints, and add proper mTLS policies if required. **Never implement an `X509TrustManager` that accepts all certificates or a `HostnameVerifier` that always returns `true`.**
 
-### 11.1. Java HttpClient: kết nối HTTPS với truststore mặc định
+### 11.1. Java HttpClient: HTTPS connections with the default truststore
 
-Ví dụ Java 17+ tải JWKS từ endpoint đã được quản trị:
+Java 17+ example fetching JWKS from a governed endpoint:
 
 ~~~java
 import java.net.URI;
@@ -500,16 +500,16 @@ public final class TrustedJwksClient {
 }
 ~~~
 
-**Điểm an toàn của ví dụ:**
+**Security highlights of this example:**
 
-- URL `https://auth.example.test/oauth2/jwks` được cấu hình cố định, **không** lấy từ `jku` trong JWT chưa xác minh.
-- `java.net.http.HttpClient` sử dụng TLS/HTTPS certificate validation mặc định của runtime, bao gồm kiểm tra danh tính endpoint ở chế độ chuẩn, miễn là ứng dụng không thay thế bằng cấu hình TLS không an toàn.
-- Tắt tự follow redirect để một response từ endpoint tin cậy không tự điều hướng sang URL khác.
-- Có connect/request timeout để tránh giữ request vô hạn.
+- The URL `https://auth.example.test/oauth2/jwks` is pinned in configuration, **not** taken from a `jku` field in an unverified JWT.
+- `java.net.http.HttpClient` uses the runtime's default TLS/HTTPS certificate validation, including endpoint identification checks in standard mode, as long as the application does not override it with an insecure TLS configuration.
+- Automatic redirects are disabled so a response from a trusted endpoint cannot silently redirect the client elsewhere.
+- Connect and request timeouts prevent hanging indefinitely.
 
-**Tải JWKS qua HTTPS đúng chưa đủ:** Resource server vẫn phải ràng buộc JWKS với đúng issuer và policy thuật toán, cache/rotation, `kid`, signature validation, `iss`, `aud`, `exp` và scope. Trên thực tế, nên dùng JWT/JWK decoder được framework hỗ trợ thay vì tự triển khai verifier JWS.
+**Fetching JWKS over valid HTTPS is not enough by itself:** the resource server must still bind JWKS to the right issuer and algorithm policy, handle caching/rotation, `kid`, signature validation, `iss`, `aud`, `exp`, and scope. In practice, use a framework-supported JWT/JWK decoder rather than writing a custom JWS verifier.
 
-### 11.2. Spring Security Resource Server dùng issuer tin cậy
+### 11.2. Spring Security Resource Server with a trusted issuer
 
 ~~~yaml
 spring:
@@ -520,13 +520,13 @@ spring:
           issuer-uri: https://auth.example.test
 ~~~
 
-Khi dùng `issuer-uri`, Spring Security có thể dùng issuer metadata để tìm JWKS theo cơ chế framework hỗ trợ. Kết nối discovery/JWKS là **TLS client** và phải xác minh chứng chỉ server. Nếu AS dùng private CA, ứng dụng cần cấu hình truststore thích hợp thay vì cài `trust-all`.
+When `issuer-uri` is configured, Spring Security can use issuer metadata to locate JWKS through framework-supported mechanisms. Discovery/JWKS requests act as a **TLS client** and must validate the server certificate. If the AS uses a private CA, configure an appropriate truststore rather than installing `trust-all`.
 
-**Lưu ý:** Cấu hình issuer không tự bảo đảm audience. Resource server còn phải kiểm tra `aud` dự kiến của API, thời gian, scope và quyền nghiệp vụ. Trong hệ thống nhiều issuer, chỉ cho phép các issuer đã được đăng ký/kiểm soát; không dùng `iss` chưa xác minh để tự gọi một URL chưa được cấp quyền.
+**Note:** Configuring `issuer-uri` does not automatically enforce audience checks. The resource server must also validate the API's expected `aud`, timestamps, scope, and business permissions. In multi-issuer systems, permit only registered/controlled issuers; never let an unverified `iss` trigger calls to an unauthorized URL.
 
-### 11.3. Spring RestClient với JDK HttpClient được cấu hình chặt
+### 11.3. Spring RestClient with a hardened JDK HttpClient
 
-Ví dụ dùng Spring Framework 6.1+:
+Example using Spring Framework 6.1+:
 
 ~~~java
 import java.net.http.HttpClient;
@@ -553,7 +553,7 @@ public final class OrdersApiClientFactory {
 }
 ~~~
 
-Khi sử dụng:
+Usage:
 
 ~~~java
 String response = ordersClient.get()
@@ -563,11 +563,11 @@ String response = ordersClient.get()
         .body(String.class);
 ~~~
 
-Biến `validatedAccessToken` là credential được token manager lấy và giữ an toàn, **không phải chuỗi hardcode**; client phải bảo đảm token dành cho `orders-api` và đúng scope. Do `setBearerAuth` gửi token trên request, tuyệt đối không để caller thay `baseUrl` thành host tùy ý hoặc tùy tiện gửi token qua cross-origin redirect. Cần kiểm tra phiên bản Spring và HTTP client cụ thể; một số factory/framework có chính sách timeout/redirect khác nhau.
+The `validatedAccessToken` variable holds a credential retrieved and managed safely by a token manager, **never a hardcoded string**; the client must ensure the token targets `orders-api` with the proper scope. Because `setBearerAuth` transmits the token on the request, never let callers alter `baseUrl` to an arbitrary host or forward tokens across cross-origin redirects. Always verify behavior for your specific Spring and HTTP client versions, as request factories and frameworks differ in timeout and redirect defaults.
 
-### 11.4. Truststore tùy chỉnh cho private CA
+### 11.4. Custom truststore for private CAs
 
-Với nội bộ sử dụng enterprise CA, có thể tạo truststore PKCS#12 chỉ chứa CA mà ứng dụng được phép tin. Java minh họa:
+For internal environments using an enterprise CA, create a PKCS#12 truststore containing only the CAs the application is authorized to trust. Illustrative Java code:
 
 ~~~java
 import java.io.InputStream;
@@ -599,7 +599,7 @@ public final class EnterpriseTls {
 }
 ~~~
 
-Khi cấu hình:
+Configuration:
 
 ~~~java
 SSLContext context = EnterpriseTls.create(
@@ -613,13 +613,13 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ~~~
 
-Đây là **server-auth TLS client** với truststore riêng. Không có code nào bỏ qua trust chain. Hostname verification vẫn phải được duy trì bởi HTTPS client: **đừng** dùng system property tắt endpoint identification hoặc `SSLParameters` vô hiệu hóa hostname verification. Các đường dẫn, mật khẩu và CA được dùng trong ví dụ phải được cấp phát từ cấu hình/secret manager bảo vệ.
+This builds a **server-auth TLS client** with a dedicated truststore. No code disables trust chain verification. Hostname verification must still be preserved by the HTTPS client: **never** set system properties that disable endpoint identification or configure `SSLParameters` to turn off hostname verification. Paths, passwords, and CAs used here must be provisioned via protected configuration or a secret manager.
 
-**Một chi tiết vận hành quan trọng:** Khi truyền một truststore riêng vào `TrustManagerFactory`, tập CA tin cậy có thể **chỉ** bao gồm CA trong truststore đó thay vì tự kết hợp default public CAs. Nếu ứng dụng cũng phải gọi endpoint public, hãy thiết kế rõ các truststores/HTTP clients theo từng nhóm endpoint, không thêm mọi CA vào một kho tin quá rộng.
+**Important operational detail:** Passing a custom truststore to `TrustManagerFactory` means trusted CAs may include **only** those inside that truststore instead of automatically merging with default public CAs. If the application must call public endpoints as well, design separate truststores/HTTP clients per endpoint group rather than dumping every CA into one overly broad store.
 
-### 11.5. Thêm client certificate cho mTLS (không tắt server verification)
+### 11.5. Adding a client certificate for mTLS (without disabling server verification)
 
-mTLS client vừa cần **client private key + certificate chain** để trình cho server, vừa cần **truststore** để xác minh server. Ví dụ:
+An mTLS client needs both a **client private key + certificate chain** to present to the server and a **truststore** to verify the server. Example:
 
 ~~~java
 import java.io.InputStream;
@@ -664,26 +664,26 @@ public final class MutualTlsFactory {
 }
 ~~~
 
-Sử dụng `SSLContext` này với một HTTPS client có hostname verification chuẩn. Private key/certificate phải do PKI/workload identity được quản lý và không commit vào repository. Mật khẩu private key/truststore được lấy từ secret manager hoặc giải pháp tương đương; giới hạn quyền đọc các file PKCS#12.
+Use this `SSLContext` with an HTTPS client enforcing standard hostname verification. Client private keys/certificates must be provisioned by managed PKI/workload identity and never committed to repositories. Passwords for private keys and truststores must come from a secret manager or equivalent mechanism, with strict file read permissions on PKCS#12 files.
 
-Nếu mTLS client cert được cấp lại trong khi token còn hạn, **certificate-bound access token có thể cần được cấp lại** vì thumbprint ràng buộc với cert cũ. Việc rotation chứng chỉ cần được phối hợp với token refresh/re-issuance; không cho phép verifier bỏ so `cnf` chỉ vì cert đã đổi.
+If an mTLS client certificate is reissued while a token is still valid, **certificate-bound access tokens may need to be reissued**, because the thumbprint binds to the old certificate. Coordinate certificate rotation with token refresh/re-issuance; never allow the verifier to skip matching `cnf` simply because the certificate rotated.
 
-### 11.6. Anti-pattern cần loại bỏ trong code review
+### 11.6. Anti-patterns to eliminate in code review
 
 ~~~java
-// KHÔNG TRIỂN KHAI: minh họa sai về mặt bảo mật
+// DO NOT DEPLOY: security anti-pattern illustration
 HostnameVerifier unsafe = (hostname, session) -> true;
-// Hoặc X509TrustManager mà checkServerTrusted(...) để trống.
-// Hoặc đặt global property để bỏ HTTPS hostname verification.
+// Or an X509TrustManager with an empty checkServerTrusted(...) method.
+// Or setting global properties to disable HTTPS hostname verification.
 ~~~
 
-Đây là **mẫu cần tìm và loại bỏ**, không phải code hướng dẫn sử dụng. Cả “trust all certificates” lẫn “accept any hostname” đều vô hiệu hóa một phần cốt lõi của TLS authentication. Nếu cert test self-signed gây lỗi, phải đưa CA test hợp lệ vào truststore **chỉ của môi trường test** và triển khai cert đúng SAN, không thêm ngoại lệ “tạm thời” rồi để lại production.
+These are **patterns to detect and remove**, not usable sample code. Both "trust all certificates" and "accept any hostname" disable core parts of TLS authentication. If a self-signed test certificate fails, import the test CA cleanly into a **test-only** truststore and issue certs with valid SANs—never add "temporary" bypasses that leak into production.
 
-## 12. Kiểm tra kết nối bằng công cụ mà không làm lộ token
+## 12. Inspecting connections with CLI tools without leaking tokens
 
-Công cụ dòng lệnh giúp chẩn đoán chain, SAN và TLS handshake trước khi thử gửi credential. Dùng endpoint thử nghiệm, không in bearer token thật vào terminal history hoặc support ticket.
+Command-line tools help diagnose chains, SANs, and TLS handshakes before attempting to send credentials. Use test endpoints and never paste real bearer tokens into terminal history or support tickets.
 
-### 12.1. OpenSSL kiểm tra hostname và chain
+### 12.1. OpenSSL to inspect hostname and chain
 
 ~~~bash
 openssl s_client \
@@ -693,7 +693,7 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Nếu sử dụng private CA, thêm CA bundle đáng tin đã được cấp:
+If using a private CA, supply the approved CA bundle:
 
 ~~~bash
 openssl s_client \
@@ -704,9 +704,9 @@ openssl s_client \
   -CAfile company-root-ca.pem
 ~~~
 
-Lưu ý: `openssl s_client` nếu không dùng tùy chọn xác minh đúng có thể thiết lập kết nối **dù certificate validation lỗi** để phục vụ debug. Vì vậy “kết nối được” không đồng nghĩa cert hợp lệ. Cần kiểm tra kết quả verification, SAN, chain và kiểm thử lại bằng **runtime Java thực tế** vì OpenSSL và JSSE có thể sử dụng truststores/chính sách khác nhau.
+Note: without proper verification flags, `openssl s_client` may still establish a connection **even when certificate validation fails** for debugging convenience. Hence "it connected" does not mean the certificate is valid. Check the verification output, SANs, chain, and retest in the **actual Java runtime**, since OpenSSL and JSSE can use different truststores and policies.
 
-### 12.2. curl xác minh endpoint với CA phù hợp
+### 12.2. curl verifying an endpoint with the right CA
 
 ~~~bash
 curl --cacert company-root-ca.pem \
@@ -715,9 +715,9 @@ curl --cacert company-root-ca.pem \
   https://auth.example.test/.well-known/openid-configuration
 ~~~
 
-Chỉ sử dụng URL discovery nếu nó thuộc issuer đã được phê duyệt. Không dùng `curl -k`/`--insecure` để đưa client secret, RT hoặc access token qua kết nối có certificate validation bị tắt. Nếu `curl` chạy được nhưng Java không chạy được, kiểm tra CA store, hostname verification, proxy, SNI, TLS versions và môi trường deployment, **không lập tức kết luận Java bị lỗi bảo mật**.
+Use discovery URLs only if they belong to an approved issuer. Never use `curl -k`/`--insecure` to send client secrets, RTs, or access tokens over a connection with certificate validation disabled. If `curl` succeeds while Java fails, inspect CA stores, hostname verification, proxies, SNI, TLS versions, and the deployment environment—**never immediately conclude Java has a security bug**.
 
-### 12.3. Kiểm tra truststore mà không xuất private key
+### 12.3. Inspecting a truststore without exporting private keys
 
 ~~~bash
 keytool -list -v \
@@ -725,255 +725,255 @@ keytool -list -v \
   -keystore company-truststore.p12
 ~~~
 
-`keytool` có thể yêu cầu mật khẩu. Không đặt mật khẩu trực tiếp trong lệnh có thể bị lưu history hoặc process list. Khi kiểm tra leaf certificate, có thể xem SAN, validity và issuer mà không xuất secret; private key vẫn phải được bảo vệ.
+`keytool` will prompt for a password. Never pass passwords directly on the command line where they enter shell history or process listings. When inspecting leaf certificates, you can examine SANs, validity, and issuer without exporting secrets; private keys must remain protected.
 
-### 12.4. Kết quả cần được kiểm tra
+### 12.4. Expected verification outcomes
 
-1. Chứng chỉ còn trong khoảng `notBefore`–`notAfter` và chain về đúng trust anchor.
-2. SAN chứa đúng hostname của **URL mà ứng dụng gọi**.
-3. Client đã thương lượng TLS version/cipher theo policy.
-4. Không có HTTP downgrade hoặc redirect bất ngờ tới host khác.
-5. Proxy/backend chain được bảo vệ theo thiết kế, không chỉ hop ngoài.
-6. Không có raw token trong command history, log hay diagnostic output.
+1. Certificate is within `notBefore`–`notAfter` and chains up to the right trust anchor.
+2. SAN contains the exact hostname of **the URL the application calls**.
+3. Client negotiated a policy-compliant TLS version and cipher suite.
+4. No HTTP downgrade or unexpected redirect to another host occurred.
+5. The proxy/backend chain is protected as designed, not just the outer hop.
+6. No raw tokens appear in command history, logs, or diagnostic output.
 
-## 13. Vận hành certificate rotation và sự cố PKI
+## 13. Operating certificate rotation and PKI incidents
 
-Certificate và CA có vòng đời độc lập với OAuth access/refresh token. Một hệ thống phát hành JWT có thể dùng cùng AS nhiều năm nhưng TLS leaf certificate được thay mỗi vài tháng theo chính sách PKI.
+Certificates and CAs have lifecycles independent of OAuth access/refresh tokens. A JWT-issuing system may run the same AS for years while TLS leaf certificates rotate every few months under PKI policy.
 
-### 13.1. Kế hoạch rotation bình thường
+### 13.1. Normal rotation planning
 
-1. Theo dõi `notAfter` và cảnh báo sớm trước khi chứng chỉ hết hạn; dùng hệ thống inventory cho AS, JWKS, introspection, revocation, gateway, service mesh.
-2. Cấp chứng chỉ mới với **SAN, EKU, chain và thuật toán phù hợp** cho từng endpoint.
-3. Nếu thay intermediate/root CA, phân phối trust anchor mới **qua kênh quản trị đáng tin** trước khi chuyển server sang chain mới, nếu policy cho phép giai đoạn overlap.
-4. Triển khai cert/chain và private key mới an toàn; tránh ghi private key trong log, artifacts hoặc image layer.
-5. Kiểm thử certificate validation từ **các client thực tế** (Java runtime, service mesh, mobile, proxy) trước và sau cutover.
-6. Thu hồi/loại bỏ cert và trust anchor cũ theo kế hoạch; không giữ CA cũ vô hạn để “tránh lỗi”.
+1. Monitor `notAfter` and alert early before expiration; maintain an inventory across AS, JWKS, introspection, revocation, gateways, and service meshes.
+2. Issue new certificates with **proper SANs, EKUs, chains, and algorithms** for each endpoint.
+3. When rotating intermediate or root CAs, distribute the new trust anchor **via governed administrative channels** before switching servers to the new chain, allowing an overlap period if policy permits.
+4. Deploy new certs/chains and private keys safely; avoid leaking private keys in logs, artifacts, or container image layers.
+5. Verify certificate validation from **actual clients** (Java runtime, service mesh, mobile, proxies) before and after cutover.
+6. Retiring/removing old certs and trust anchors on schedule; never keep expired or legacy CAs indefinitely "just to avoid errors."
 
-### 13.2. Root CA compromise khác leaf certificate hết hạn
+### 13.2. Root CA compromise differs from leaf expiration
 
-Nếu leaf cert hết hạn thông thường, cần gia hạn/triển khai cert mới. Nếu **private key của leaf hoặc CA bị lộ**, có thể cần revoke cert, rotate key, cập nhật truststore, kiểm tra logs và khởi động incident response. Trong thời gian bị nghi MITM, cần cân nhắc **credential đã có thể bị lộ**, bao gồm RT, client secret và bearer AT; rotation/revocation credential phải được xử lý riêng, vì sửa TLS cert **không xóa bản sao token attacker đã lấy được**.
+For routine leaf certificate expiration, renew and deploy a new certificate. If a **leaf or CA private key is compromised**, revoke certificates, rotate keys, update truststores, audit logs, and initiate incident response. During any suspected MITM window, assume **credentials may have been exposed**, including RTs, client secrets, and bearer ATs; token rotation/revocation must be handled separately, because fixing a TLS cert **does not invalidate stolen token copies**.
 
-Nếu CA nội bộ bị compromise, việc chỉ cấp lại leaf bằng **chính CA đó** có thể không đủ; phải xem xét trust anchors và độ tin cậy toàn chuỗi. Thay CA cũng có thể ảnh hưởng mTLS workloads và TLS-bound tokens, cần phối hợp AS, RS, service mesh và client.
+If an internal CA is compromised, merely reissuing leaf certs from **that same CA** is insufficient; trust anchors and full-chain trust must be re-evaluated. Replacing a CA may also impact mTLS workloads and TLS-bound tokens, requiring coordination across AS, RS, service mesh, and clients.
 
-### 13.3. Không “fail open” khi cert hết hạn
+### 13.3. Never "fail open" when a certificate expires
 
-Khi AS certificate hết hạn hoặc hostname không khớp, client nên **dừng gửi token/secret** và ghi cảnh báo vận hành không chứa credential. Không áp ngoại lệ `trust-all` cho một môi trường production bị lỗi để “chạy tạm”. Nếu cần duy trì dịch vụ, dùng một endpoint/certificate dự phòng đã được phê duyệt từ trước, với trust/issuer/redirect policy tương ứng.
+When an AS certificate expires or has a hostname mismatch, clients must **stop sending tokens/secrets** and emit credential-free operational alerts. Never deploy a `trust-all` exception in a failing production environment as a "temporary workaround." To maintain availability, fail over to a pre-approved backup endpoint/certificate with matching trust, issuer, and redirect policies.
 
-### 13.4. Observability an toàn
+### 13.4. Safe observability
 
-Nên theo dõi:
+Monitor:
 
-- Ngày hết hạn, issuer CA, fingerprint của cert public (không phải private key), chain health và hostname coverage.
-- Tỷ lệ TLS handshake failure, unknown CA, expired certificate, name mismatch, protocol/cipher negotiation failures.
-- Số lần TLS/mTLS client-auth failure theo workload/service, không đưa raw token vào metrics labels.
-- Tỷ lệ lỗi fetch trusted JWKS, introspection timeout và token endpoint failure, phân biệt lỗi TLS với lỗi token invalid.
-- Độ sẵn sàng của cert rotation automation, secret delivery và truststore reload.
+- Expiration dates, issuing CA, public certificate fingerprints (never private keys), chain health, and hostname coverage.
+- Rates of TLS handshake failures, unknown CAs, expired certificates, name mismatches, and protocol/cipher negotiation failures.
+- Counts of TLS/mTLS client-auth failures per workload/service, without putting raw tokens into metric labels.
+- Trusted JWKS fetch error rates, introspection timeouts, and token endpoint failures, separating TLS errors from invalid-token errors.
+- Readiness of certificate rotation automation, secret delivery, and truststore reloads.
 
-Khi lỗi xác minh cert, log một **mã nguyên nhân không nhạy cảm** cùng endpoint id/correlation id. Không log full HTTP headers, RT, token response, client private key hay password truststore để tìm lỗi.
+When certificate validation fails, log a **non-sensitive reason code** alongside endpoint ID and correlation ID. Never log full HTTP headers, RTs, token responses, client private keys, or truststore passwords while debugging.
 
-## 14. Chẩn đoán đúng lớp lỗi: TLS khác OAuth token validation
+## 14. Diagnosing the right error layer: TLS vs. OAuth token validation
 
-Khi request gọi `orders-api` hoặc `/oauth2/token` thất bại, phải biết request đã đi qua TLS handshake chưa. Không phải lỗi nào cũng là `401 invalid_token`.
+When a call to `orders-api` or `/oauth2/token` fails, determine whether the request completed the TLS handshake first. Not every failure is `401 invalid_token`.
 
-| Triệu chứng | Lớp lỗi thường gặp | Cách khắc phục đúng |
+| Symptom | Typical Error Layer | Correct Remediation |
 | --- | --- | --- |
-| `SSLHandshakeException: PKIX path building failed` | Không dựng được chain tới CA tin cậy | Kiểm tra cert chain, intermediate và truststore đúng môi trường |
-| `No subject alternative DNS name matching ...` | Certificate SAN không khớp hostname | Cấp/deploy cert đúng SAN, kiểm tra URL/SNI |
-| Certificate expired / not yet valid | Chứng chỉ ngoài khoảng hiệu lực, hoặc đồng hồ sai | Gia hạn cert và đồng bộ clock; không tắt validation |
-| Handshake không tìm được protocol/cipher chung | TLS policy/version/cipher mismatch | Cấu hình TLS 1.2/1.3 phù hợp ở hai phía |
-| mTLS client certificate required/unknown | Server yêu cầu client certificate nhưng client không có/cert không tin | Kiểm tra client identity, certificate chain, EKU và AS registration |
-| HTTP `401` với `invalid_token` | HTTP request đã tới RS, access token không hợp lệ | Kiểm tra issuer, audience, signature/introspection, expiry, profile |
-| HTTP `403` với `insufficient_scope` | Token có thể hợp lệ nhưng thiếu quyền | Xin quyền hợp lệ hoặc sửa policy, không tắt TLS |
-| HTTP `429` hoặc `5xx` tại token endpoint | Quota hoặc lỗi AS/proxy sau/ngoài TLS | Theo retry policy/grant, không retry mù quáng credential single-use |
-| JWKS fetch lỗi | Không tải được khóa từ endpoint tin cậy | Kiểm tra truststore, hostname, network và JWKS cache/rotation |
-| Introspection timeout/TLS failure | RS không xác minh được opaque token | Fail closed, không dùng `active:true` mặc định |
+| `SSLHandshakeException: PKIX path building failed` | Cannot build chain to a trusted CA | Verify cert chain, intermediates, and environment truststore |
+| `No subject alternative DNS name matching ...` | Certificate SAN does not match hostname | Issue/deploy cert with matching SAN; check URL/SNI |
+| Certificate expired / not yet valid | Outside validity window or clock skew | Renew cert and sync clocks; never disable validation |
+| Handshake fails to negotiate common protocol/cipher | TLS policy/version/cipher mismatch | Align TLS 1.2/1.3 settings on both sides |
+| mTLS client certificate required/unknown | Server requires client cert, client lacks one or cert is untrusted | Verify client identity, cert chain, EKU, and AS registration |
+| HTTP `401` with `invalid_token` | HTTP reached RS; access token is invalid | Check issuer, audience, signature/introspection, expiry, profile |
+| HTTP `403` with `insufficient_scope` | Token may be valid, yet lacks required permission | Request proper scopes or fix policy; never disable TLS |
+| HTTP `429` or `5xx` at token endpoint | Quota or AS/proxy outage beyond TLS | Follow retry/grant policy; never blindly retry single-use credentials |
+| JWKS fetch error | Cannot fetch keys from trusted endpoint | Check truststore, hostname, network, and JWKS cache/rotation |
+| Introspection timeout/TLS failure | RS cannot verify opaque token | Fail closed; never default to `active:true` |
 
-### 14.1. “Cert của chúng tôi đúng” có thể chưa đủ
+### 14.1. "Our cert looks fine" may not be enough
 
-Nếu người vận hành mở `https://auth.example.test` trên laptop và browser hiển thị kết nối an toàn, chưa chắc Java Pod ở production cũng tin endpoint:
+If an operator opens `https://auth.example.test` on a laptop and the browser shows a secure padlock, a Java Pod in production might still reject the endpoint:
 
-- Laptop và Pod có thể sử dụng **khác truststore**.
-- Pod có thể có runtime Java cũ, thiếu intermediate/private root hoặc dùng DNS/proxy khác.
-- Load balancer có thể phân phối đến **một node** chưa triển khai cert mới.
-- URL Java dùng IP hoặc alias khác hostname browser đã kiểm tra.
-- mTLS ingress/server có thể yêu cầu client certificate trong khi browser chỉ kiểm tra server certificate.
+- Laptop and Pod may use **different truststores**.
+- The Pod may run an older Java runtime, lack intermediates/private roots, or route through different DNS/proxies.
+- A load balancer may route to **one node** that missed certificate deployment.
+- The Java URL may use an IP or alias differing from the hostname tested in the browser.
+- An mTLS ingress/server may demand a client certificate while the browser only tested server authentication.
 
-Hãy kiểm thử từ **đúng môi trường và HTTP/TLS client library**. Không chấp nhận cách xử lý “fix nhanh” là `TrustManager` trống hoặc bật global trust-all.
+Always test from the **exact target environment and HTTP/TLS client library**. Never accept an empty `TrustManager` or global trust-all flag as a "quick fix."
 
-### 14.2. Không biến lỗi TLS thành một đường fallback không an toàn
+### 14.2. Never turn TLS errors into insecure fallback paths
 
-Lỗi kiểm tra certificate không được khiến ứng dụng tự:
+Certificate validation failures must never cause an application to automatically:
 
-1. Thử lại URL `http://...` cùng token/secret.
-2. Chuyển credential sang host khác do server redirect không được phê duyệt.
-3. Tải CA certificate từ URL vừa thất bại rồi thêm vào truststore.
-4. Bỏ hostname verification cho riêng endpoint “vừa gặp sự cố”.
-5. Coi opaque token `active:true` hoặc JWT hợp lệ chỉ vì không thể gọi JWKS/introspection.
+1. Retry over `http://...` with the same tokens/secrets.
+2. Forward credentials to another host via an unapproved server redirect.
+3. Download a CA certificate from the failing URL and add it to the truststore.
+4. Disable hostname verification just for the "problematic endpoint."
+5. Treat an opaque token as `active:true` or a JWT as valid merely because JWKS/introspection is unreachable.
 
-**Fail closed** nghĩa là không cấp quyền khi thiếu bằng chứng xác thực đáng tin. Hệ thống có thể trả lỗi vận hành phù hợp thay vì 401 khi không truy cập được AS, nhưng không được coi sự cố TLS là xác thực thành công.
+**Fail closed** means denying access whenever trusted authentication proof is unavailable. The system may return an appropriate operational error rather than 401 when the AS is unreachable, yet it must never equate a TLS failure with successful authentication.
 
-## 15. Bộ kiểm thử âm và kiểm thử tích hợp cho TLS/certificate
+## 15. Negative and integration test suite for TLS/certificates
 
-Thiết lập môi trường test với CA và cert riêng. Mỗi ca nên quan sát **kết quả handshake, số lần credential được gửi, các HTTP requests đã đến backend và trạng thái token**, không chỉ kiểm tra exception type. Tuyệt đối không thử tắt TLS verification trên production để mô phỏng attacker.
+Set up a test environment with dedicated CAs and certificates. Each test should observe **handshake outcomes, whether credentials were transmitted, which HTTP requests reached the backend, and token state**—not merely exception types. Never disable TLS verification in production to simulate an attacker.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | HTTPS endpoint với chain, SAN và thời hạn hợp lệ | Kết nối thành công, HTTP request tiếp tục |
-| T02 | Leaf cert self-signed không có trong truststore | TLS client từ chối trước khi gửi token |
-| T03 | Intermediate CA không được dựng/thiếu và client không có | TLS client từ chối; sửa chain thay vì trust-all |
-| T04 | Root CA không được phép | Từ chối, không tự thêm CA do server cung cấp |
-| T05 | Cert chỉ có `DNS:auth.example.test` nhưng URL là `orders.example.test` | Từ chối hostname mismatch |
-| T06 | URL dùng IP, cert chỉ có DNS SAN | Từ chối khi không có IP SAN đúng |
-| T07 | Wildcard `*.example.test` được dùng cho `deep.api.example.test` | Từ chối theo hostname verifier |
-| T08 | Chứng chỉ đã hết hạn `notAfter` | TLS handshake/certificate validation thất bại |
-| T09 | Chứng chỉ chưa tới `notBefore` | Từ chối |
-| T10 | Cert có EKU/key usage không hợp mục đích server auth | Từ chối theo PKIX/TLS policy |
-| T11 | Chain dùng algorithm/key yếu bị policy cấm | Từ chối |
-| T12 | Cert đã bị revoke, revocation checking bật và có dữ liệu đáng tin | Từ chối theo revocation policy |
-| T13 | OCSP/CRL responder lỗi | Kết quả đúng fail-mode được thiết kế; không trust-all |
-| T14 | TLS version/cipher không giao nhau | Kết nối thất bại, không fallback HTTP |
-| T15 | Proxy trả cert sai do SNI hoặc một backend chưa rotate | Phát hiện theo hostname/chain, không gửi credential |
-| T16 | `POST /oauth2/token` bị gửi qua HTTP hoặc HTTPS downgrade | Client/chính sách chặn, không phát RT/client secret |
-| T17 | Token endpoint trả 302 sang host lạ | Không tự gửi token/credential sang host lạ |
-| T18 | JWKS URL lấy từ `jku` attacker nhưng có TLS cert hợp lệ | Không fetch vì nguồn khóa chưa được trust |
-| T19 | OAuth metadata `token_endpoint` do issuer chưa được phê duyệt quảng bá | Không tự tin URL; từ chối theo trust policy |
-| T20 | TLS ở gateway tốt nhưng hop gateway → backend là HTTP trái policy | Phát hiện vi phạm cấu hình/kiểm thử nội bộ |
-| T21 | Client giả `X-Forwarded-Proto` hoặc `X-Client-Cert` | Ingress loại bỏ/ghi đè; backend không cấp quyền theo header giả |
-| T22 | mTLS client thiếu certificate khi endpoint bắt buộc | Từ chối client authentication |
-| T23 | mTLS client dùng cert không thuộc CA/identity được cho phép | Từ chối |
-| T24 | mTLS cert hợp lệ nhưng access token `cnf` bind cert khác | RS từ chối token |
-| T25 | Client sở hữu cert đúng nhưng token `aud` là API khác | RS từ chối theo audience |
-| T26 | DPoP token/proof hợp lệ về ký nhưng HTTPS server certificate giả | Client vẫn từ chối TLS peer, không gửi credential |
-| T27 | TLS 1.3 early-data request có thể thay đổi grant tại `/token` | Endpoint không xử lý early data replayable trái policy |
-| T28 | Gateway có `Authorization` header logging bật nhầm | Redaction kiểm thử đảm bảo không lộ token |
-| T29 | Private CA mới được deploy đúng truststore trước đổi leaf | Kết nối vẫn hợp lệ qua giai đoạn rotation đã định |
-| T30 | Private CA cũ bị loại bỏ theo policy | Certificate/chain không còn được tin thì bị từ chối |
-| T31 | AS cert mới, JWT signing key cũ vẫn hợp lệ và token còn hạn | Không nhầm TLS cert rotation với JWT token/key revocation |
-| T32 | Introspection TLS lỗi | RS không cấp quyền cho opaque token chưa xác minh |
+| T01 | HTTPS endpoint with valid chain, SAN, and validity dates | Connection succeeds; HTTP request proceeds |
+| T02 | Self-signed leaf cert absent from truststore | TLS client rejects before sending token |
+| T03 | Missing/unbuildable intermediate CA not held by client | TLS client rejects; fix chain instead of trust-all |
+| T04 | Disallowed Root CA | Reject; never auto-import server-supplied CA |
+| T05 | Cert has `DNS:auth.example.test` only while URL is `orders.example.test` | Reject hostname mismatch |
+| T06 | URL uses IP while cert only has DNS SAN | Reject when matching IP SAN is missing |
+| T07 | Wildcard `*.example.test` used for `deep.api.example.test` | Reject per hostname verifier |
+| T08 | Certificate past `notAfter` | TLS handshake/certificate validation fails |
+| T09 | Certificate prior to `notBefore` | Reject |
+| T10 | Cert EKU/key usage invalid for server auth | Reject per PKIX/TLS policy |
+| T11 | Chain uses policy-prohibited weak algorithm/key | Reject |
+| T12 | Revoked cert with revocation checking enabled and reliable data | Reject per revocation policy |
+| T13 | OCSP/CRL responder unavailable | Matches designed fail-mode; never trust-all |
+| T14 | Non-overlapping TLS version/cipher | Connection fails; no HTTP fallback |
+| T15 | Proxy returns wrong cert due to SNI or unrotated node | Caught by hostname/chain check; no credentials sent |
+| T16 | `POST /oauth2/token` sent over HTTP or HTTPS downgrade | Blocked by client/policy; no RT/client secret sent |
+| T17 | Token endpoint returns 302 to unknown host | Never automatically send tokens/credentials to unknown host |
+| T18 | JWKS URL from attacker `jku` has a valid TLS cert | Not fetched because key source is untrusted |
+| T19 | OAuth metadata `token_endpoint` advertised by unapproved issuer | Do not trust URL automatically; reject per trust policy |
+| T20 | Gateway TLS is valid while gateway → backend uses policy-violating HTTP | Caught in configuration/internal testing |
+| T21 | Client spoofs `X-Forwarded-Proto` or `X-Client-Cert` | Ingress strips/overwrites; backend ignores spoofed headers |
+| T22 | mTLS client missing certificate on mandatory endpoint | Reject client authentication |
+| T23 | mTLS client presents cert outside allowed CA/identity | Reject |
+| T24 | Valid mTLS cert while access token `cnf` binds a different cert | RS rejects token |
+| T25 | Client owns valid cert yet token `aud` targets another API | RS rejects on audience |
+| T26 | Validly signed DPoP token/proof against spoofed HTTPS server cert | Client rejects TLS peer and sends no credentials |
+| T27 | TLS 1.3 early-data request capable of mutating grants at `/token` | Endpoint refuses replayable early data per policy |
+| T28 | Gateway accidentally enables `Authorization` header logging | Redaction tests confirm zero token leakage |
+| T29 | New private CA deployed to truststore before leaf rotation | Connections remain valid across planned rotation overlap |
+| T30 | Legacy private CA removed per policy | Untrusted certs/chains are rejected |
+| T31 | New AS cert deployed while old JWT signing key and token remain valid | Do not confuse TLS cert rotation with JWT token/key revocation |
+| T32 | Introspection TLS failure | RS denies access for unverified opaque tokens |
 
-### 15.1. Kiểm thử âm phải có kiểm thử dương song hành
+### 15.1. Negative tests must pair with positive tests
 
-Nếu mọi request đều thất bại vì DNS hoặc route lỗi, trường hợp “cert sai hostname bị từ chối” chưa chứng minh hostname verification đang hoạt động. Để test đúng:
+If every request fails because of broken DNS or routing, a "wrong-hostname cert is rejected" case proves nothing about hostname verification. To test properly:
 
-1. Một cert chain **hợp lệ, đúng SAN** phải kết nối thành công.
-2. Cùng chain/issuer nhưng **sai SAN** phải bị từ chối.
-3. Cùng SAN nhưng CA **không nằm trong truststore** phải bị từ chối.
-4. Sau khi thêm CA đúng qua cấu hình tin cậy, request phù hợp thành công **mà không tắt verification**.
-5. Client nhận response phải kiểm tra đúng issuer/token profile/scope/audience ở lớp OAuth; TLS thành công không đồng nghĩa token đúng.
+1. A **valid cert chain with matching SAN** must connect successfully.
+2. The same chain/issuer with a **mismatched SAN** must be rejected.
+3. The same SAN under a CA **absent from the truststore** must be rejected.
+4. Adding the right CA via trusted configuration makes valid requests succeed **without disabling verification**.
+5. The client receiving the response must still validate issuer, token profile, scope, and audience at the OAuth layer; TLS success does not guarantee valid tokens.
 
-Sử dụng mock AS/RS/cert của test harness để tạo tình huống khác nhau, không tạo mạng MITM thực tế với credential production. Với kiểm thử mTLS binding, cấp cert cho client A và client B; dùng access token bind A với kết nối trình cert B để xác nhận từ chối.
+Use mock AS/RS/certs in the test harness to simulate scenarios; never run live MITM tests with production credentials. For mTLS binding tests, issue separate certificates to Client A and Client B, and present an access token bound to A over a connection presenting B's certificate to confirm rejection.
 
-### 15.2. Kiểm tra đủ các hop
+### 15.2. Test every hop
 
-Trong hệ thống có ingress, gateway, mesh sidecar và nhiều API, kiểm thử:
+In architectures with ingress, gateways, mesh sidecars, and multiple APIs, verify:
 
-- Client → gateway: cert của hostname public.
-- Gateway → backend: certificate identity nội bộ, trust anchors và re-encryption.
-- Resource server → AS: TLS khi fetch discovery/JWKS/introspection.
-- AS → HSM/KMS/database: kết nối theo policy infrastructure.
-- Native app/mobile → AS: truststore/PKI và xử lý cert rotation phù hợp nền tảng.
+- Client → gateway: certificate for the public hostname.
+- Gateway → backend: internal certificate identity, trust anchors, and re-encryption.
+- Resource server → AS: TLS when fetching discovery/JWKS/introspection.
+- AS → HSM/KMS/database: connections per infrastructure policy.
+- Native/mobile apps → AS: platform truststores/PKI and certificate rotation handling.
 
-Nếu chỉ kiểm thử bằng browser từ laptop, không đủ để xác nhận TLS của **các kết nối machine-to-machine** đã bảo vệ RT và client secrets.
+Testing solely with a laptop browser is insufficient to verify that TLS on **machine-to-machine connections** protects RTs and client secrets.
 
-## 16. Bốn tình huống phân tích
+## 16. Four analytical scenarios
 
-### Tình huống A: Dev tắt certificate verification để gọi AS nội bộ
+### Scenario A: Developer disables certificate verification to call an internal AS
 
-Ứng dụng Java gọi `https://auth.internal.example.test/oauth2/token` và nhận lỗi `PKIX path building failed` vì CA nội bộ chưa được cài vào truststore container. Một developer thêm `TrustManager` chấp nhận mọi cert rồi triển khai lên staging, sau đó production.
+A Java app calls `https://auth.internal.example.test/oauth2/token` and hits `PKIX path building failed` because the internal CA is missing from the container's truststore. A developer adds an accept-all `TrustManager` and deploys it to staging, then production.
 
-**Vấn đề:** Ai có thể chiếm DNS/proxy hoặc đứng giữa có thể giả endpoint và lấy client secret/RT, dù request vẫn bắt đầu bằng `https://`.
+**Issue:** Anyone able to hijack DNS/proxies or intercept traffic can impersonate the endpoint and harvest client secrets/RTs, even though the URL still starts with `https://`.
 
-**Cách xử lý:** Cấp cert có SAN đúng hostname, triển khai đầy đủ chain, phân phối private CA trust anchor theo quy trình quản trị, xác minh bằng Java runtime thực tế. Xóa trust-all code và thêm negative test cert không tin cậy/sai SAN.
+**Remediation:** Issue a cert with the right SAN hostname, deploy the complete chain, distribute the private CA trust anchor through governed processes, and verify in the real Java runtime. Remove all trust-all code and add negative tests for untrusted CAs and mismatched SANs.
 
-### Tình huống B: Gateway có HTTPS nhưng backend thấy token qua HTTP
+### Scenario B: Gateway uses HTTPS, yet backend sees tokens over HTTP
 
-Người dùng gọi `https://orders.example.test`. Gateway kết thúc TLS và chuyển HTTP plaintext qua mạng Pod tới `orders-service`. Một thành phần trong mạng nội bộ có khả năng đọc traffic và lấy `Authorization: Bearer ...`, sau đó thử phát lại token.
+Users call `https://orders.example.test`. The gateway terminates TLS and forwards plaintext HTTP over the Pod network to `orders-service`. A component on the internal network sniffs traffic, steals `Authorization: Bearer ...`, and replays the token.
 
-**Vấn đề:** TLS chỉ bảo vệ hop client–gateway. Ranh giới mạng nội bộ có thể không đủ an toàn theo threat model.
+**Issue:** TLS only protected the client–gateway leg. The internal network boundary may be insufficiently secure under the threat model.
 
-**Cách xử lý:** Dùng TLS/mTLS giữa gateway và backend hoặc giải pháp bảo vệ tương đương được chứng minh; quản lý workload identity, chặn spoofed forwarding headers; vẫn kiểm tra issuer/audience/scope/ACL, TTL và thu hồi tại RS.
+**Remediation:** Enforce TLS/mTLS between gateway and backend or an equivalent verified safeguard; manage workload identities, block spoofed forwarding headers, and keep validating issuer/audience/scope/ACL, TTLs, and revocation at the RS.
 
-### Tình huống C: HTTPS endpoint hợp lệ nhưng do kẻ tấn công kiểm soát
+### Scenario C: Valid HTTPS endpoint controlled by an attacker
 
-Một JWT chưa được verify chứa `jku=https://attacker.example.test/jwks.json`. Resource server tải JWKS từ đó vì endpoint HTTPS có cert hợp lệ rồi dùng key attacker để “xác minh” token.
+An unverified JWT contains `jku=https://attacker.example.test/jwks.json`. The resource server fetches JWKS from that URL because the HTTPS cert is valid, and uses the attacker's key to "verify" the token.
 
-**Vấn đề:** Certificate validation xác thực đúng **attacker.example.test**, chứ không cấp thẩm quyền cho attacker ký token của `https://auth.example.test`. Đây là **trust source confusion** chứ không phải lỗi TLS.
+**Issue:** Certificate validation authenticated **`attacker.example.test`**, not authority to sign tokens for `https://auth.example.test`. This is **trust source confusion**, not a TLS failure.
 
-**Cách xử lý:** Ràng buộc JWKS với issuer đã được phê duyệt, lấy metadata từ kênh tin cậy, từ chối URL tùy ý từ token. Sau khi verify chữ ký, vẫn kiểm tra `iss`, `aud`, `exp` và quyền.
+**Remediation:** Bind JWKS exclusively to approved issuers, fetch metadata over trusted channels, and reject arbitrary URLs from tokens. After verifying signatures, still validate `iss`, `aud`, `exp`, and permissions.
 
-### Tình huống D: mTLS cert đã rotate nhưng token còn bind cert cũ
+### Scenario D: mTLS cert rotated while token remains bound to old cert
 
-Service `inventory-worker` có access token chứa `cnf.x5t#S256` của client certificate cũ. PKI rotate chứng chỉ và private key; service tiếp tục sử dụng access token cũ, trình cert mới đến `inventory-api`.
+Service `inventory-worker` holds an access token containing `cnf.x5t#S256` for its old client certificate. PKI rotates the certificate and private key; the service keeps using the old access token while presenting the new cert to `inventory-api`.
 
-**Vấn đề:** TLS handshake có thể hợp lệ với cert mới nhưng token binding không khớp; RS phải từ chối token cũ. Nếu bỏ kiểm tra `cnf` để “khôi phục service”, sender constraint bị vô hiệu.
+**Issue:** The TLS handshake succeeds with the new cert, yet the token binding mismatches; the RS must reject the old token. Skipping `cnf` validation to "recover the service" breaks sender constraint enforcement.
 
-**Cách xử lý:** Phối hợp certificate rotation với access-token reissuance, cache key theo binding identity, đợi cert cũ/ngữ cảnh cũ hết hạn đúng policy hoặc thu hồi thích hợp, bảo đảm không tự động mở lại bearer semantics khi cert đổi.
+**Remediation:** Coordinate certificate rotation with access-token re-issuance, key caches by binding identity, wait out old cert/context lifecycles per policy or revoke appropriately, and never revert to bearer semantics when certs rotate.
 
-## 17. Checklist triển khai và câu hỏi tự kiểm tra
+## 17. Deployment checklist and self-check questions
 
-### 17.1. Checklist trước production
+### 17.1. Pre-production checklist
 
-1. **Endpoint pinning:** AS, token/introspection/revocation, JWKS và API endpoints được lấy từ cấu hình/issuer tin cậy, không từ input chưa xác thực?
-2. **HTTPS ở mọi hop:** Credential được bảo vệ client → gateway → service → AS, gồm kết nối nội bộ theo threat model?
-3. **TLS policy:** Đã chọn TLS 1.3/1.2 hiện đại, cipher/key phù hợp và ngăn downgrade sang HTTP?
-4. **Trust anchors:** Runtime Java/client sử dụng public/private CA đã phê duyệt, có phân tách dev/test/prod?
-5. **Certificate validation:** Có kiểm tra chain, SAN hostname, validity, EKU/key usage, thuật toán và revocation theo policy?
-6. **Không có bypass:** Codebase/config không chứa `trust-all`, `HostnameVerifier=true`, `curl -k` trong luồng production, hoặc flag tắt certificate validation?
-7. **Proxy/service mesh:** TLS termination/re-encryption và forwarding headers được quản trị, header client giả bị loại bỏ?
-8. **OAuth token policy:** TLS thành công vẫn phải xác minh JWT/JWKS hoặc opaque introspection, issuer, audience, scope, expiry và ACL?
-9. **mTLS binding:** Nếu dùng certificate-bound access token, AS/RS có xác minh cert và `cnf`, kể cả khi ingress terminate mTLS?
-10. **Redirect/0-RTT:** Không chuyển credential qua cross-host redirect/HTTP downgrade; token-changing requests không xử lý replayable early data?
-11. **Rotation và sự cố:** Có cảnh báo cert hết hạn, overlap trust anchor có kiểm soát, kế hoạch xử lý key/CA compromise và token đã có thể bị lộ?
-12. **Kiểm thử/quan sát:** Có test cert sai SAN/CA/hết hạn, gateway backend, AS/JWKS/introspection, mTLS mismatch và token redaction?
+1. **Endpoint pinning:** Are AS, token/introspection/revocation, JWKS, and API endpoints sourced from trusted config/issuers rather than unvalidated input?
+2. **HTTPS across all hops:** Are credentials protected across client → gateway → service → AS, including internal links per threat model?
+3. **TLS policy:** Are modern TLS 1.3/1.2 settings and ciphers/keys enforced, with HTTP downgrades blocked?
+4. **Trust anchors:** Do Java/client runtimes use approved public/private CAs with strict dev/test/prod separation?
+5. **Certificate validation:** Are chains, SAN hostnames, validity periods, EKU/key usage, algorithms, and revocation checked per policy?
+6. **Zero bypasses:** Is the codebase/config free of `trust-all`, `HostnameVerifier=true`, `curl -k` in production flows, or validation-disabling flags?
+7. **Proxy/service mesh:** Are TLS termination/re-encryption and forwarding headers governed, with spoofed client headers stripped?
+8. **OAuth token policy:** After TLS succeeds, do APIs still validate JWT/JWKS or opaque introspection, issuer, audience, scope, expiry, and ACLs?
+9. **mTLS binding:** If using certificate-bound access tokens, do AS/RS verify the certificate and `cnf`, even when an ingress terminates mTLS?
+10. **Redirects/0-RTT:** Are credentials blocked from cross-host redirects and HTTP downgrades; do token-changing endpoints refuse replayable early data?
+11. **Rotation and incidents:** Are expiration alerts, controlled trust-anchor overlap, and key/CA compromise plus exposed-token playbooks in place?
+12. **Testing/observability:** Do tests cover wrong SAN/CA/expired certs, gateway-backend hops, AS/JWKS/introspection, mTLS mismatches, and token redaction?
 
-### 17.2. Câu hỏi tự kiểm tra
+### 17.2. Self-check questions
 
-**1. HTTPS kết nối thành công nhưng client không kiểm tra hostname. Token có an toàn trên đường truyền không?**
+**1. HTTPS connects successfully, yet the client skips hostname checking. Are tokens safe in transit?**
 
-Chưa đủ bảo đảm. Một cert hợp lệ cho **tên khác** có thể bị dùng trong kết nối sai nếu hostname verification bị tắt; client phải xác minh certificate chain **và** đúng hostname/SAN.
+Not adequately. A valid certificate for **a different name** can be presented on a misdirected connection if hostname verification is disabled; clients must validate both the certificate chain **and** the expected hostname/SAN.
 
-**2. JWT đã được ký đúng thì có thể gửi access token qua HTTP không?**
+**2. If a JWT is validly signed, can the access token be sent over HTTP?**
 
-Không. Chữ ký bảo vệ tính toàn vẹn/chủ thể phát hành, không che token khỏi kẻ đọc được mạng. Bearer token bị sao chép có thể bị phát lại trong khoảng hiệu lực.
+No. A signature protects integrity and issuer authenticity; it does not hide the token from network eavesdroppers. A copied bearer token can be replayed while still valid.
 
-**3. JWKS URL dùng HTTPS và cert hợp lệ thì có được tin mọi public key trong đó không?**
+**3. If a JWKS URL uses HTTPS with a valid certificate, can all public keys inside it be trusted?**
 
-Không. JWKS phải thuộc **issuer được phê duyệt** và trust configuration được thiết lập an toàn. HTTPS chỉ xác thực endpoint đích, không cho phép URL do attacker chọn trở thành nguồn ký JWT được tin.
+No. JWKS must belong to an **approved issuer** with securely established trust configuration. HTTPS only authenticates the target endpoint; it never authorizes an attacker-chosen URL to serve trusted JWT signing keys.
 
-**4. API Gateway có HTTPS, nhưng gửi Authorization header qua HTTP đến backend. Có thể khẳng định token luôn được bảo vệ không?**
+**4. The API Gateway uses HTTPS, yet sends the `Authorization` header over HTTP to the backend. Is the token guaranteed to be protected?**
 
-Không. Đây là bảo vệ theo từng hop. Phải đánh giá và bảo vệ hop nội bộ phù hợp bằng TLS/mTLS hoặc cơ chế tương đương.
+No. Protection is hop-by-hop. Internal hops must be evaluated and secured using TLS/mTLS or equivalent safeguards.
 
-**5. mTLS client certificate hợp lệ có đủ cho phép client dùng mọi access token không?**
+**5. Is a valid mTLS client certificate enough to let a client use any access token?**
 
-Không. Với certificate-bound token, RS phải kiểm tra token `cnf` khớp certificate thực tế, đồng thời xác minh issuer, audience, thời hạn, scope và quyền nghiệp vụ.
+No. For certificate-bound tokens, the RS must verify that `cnf` matches the presented certificate, while also verifying issuer, audience, expiry, scope, and business permissions.
 
-**6. Server đổi TLS certificate có làm mọi JWT do server phát hành lập tức mất hiệu lực không?**
+**6. Does rotating the server's TLS certificate immediately invalidate every JWT issued by that server?**
 
-Không. TLS certificate và JWT signing keys/claims có vòng đời khác nhau. JWT hết hiệu lực theo `exp`/revocation/trust policy riêng.
+No. TLS certificates and JWT signing keys/claims have separate lifecycles. JWTs expire or get revoked according to their own `exp`/revocation/trust policies.
 
-**7. TLS 1.3 0-RTT có an toàn mặc định cho POST đổi refresh token không?**
+**7. Is TLS 1.3 0-RTT safe by default for a POST exchanging a refresh token?**
 
-Không. Early data có nguy cơ replay; token-changing endpoints phải có chính sách không xử lý dữ liệu replayable hoặc bảo vệ chặt theo giao thức, ngoài logic single-use/rotation bình thường.
+No. Early data carries replay risks; token-changing endpoints must enforce policies rejecting replayable data or protect strictly per protocol, in addition to single-use/rotation logic.
 
-**8. AS có private CA nhưng ứng dụng Java báo PKIX path failure. Phương án đúng là gì?**
+**8. The AS uses a private CA and the Java app reports a PKIX path failure. What is the right solution?**
 
-Xác minh chain, SAN, CA và cấu hình truststore riêng đã được quản trị; không tạo `X509TrustManager` bỏ qua validation.
+Verify the chain, SAN, and CA, and configure a governed dedicated truststore; never create an `X509TrustManager` that skips validation.
 
-## Tài liệu chuẩn tham khảo
+## Referenced standards
 
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS 1.3 và các thuộc tính handshake/early data.
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): phiên bản, cipher và chính sách sử dụng TLS an toàn.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): PKIX certification path và kiểm tra chứng chỉ/CRL.
-- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): xác minh danh tính service, SAN và quy tắc hostname matching hiện đại.
-- [RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470): xử lý replay risk khi dùng TLS early data với HTTP.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS/client/RS và yêu cầu bảo vệ token endpoint/credentials.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token transport, nguy cơ token disclosure và TLS.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): security BCP trong OAuth 2.0.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS client auth và certificate thumbprint `cnf`.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access tokens qua DPoP.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh JWT và trạng thái opaque token.
-- [Java Secure Socket Extension (JSSE) Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): `SSLContext`, truststore/keystore và TLS trong Java.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): cấu hình issuer/JWKS và JWT validation.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS 1.3 and handshake/early-data properties.
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): versions, ciphers, and policies for secure TLS usage.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): PKIX certification paths and certificate/CRL validation.
+- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): service identity verification, SAN, and modern hostname matching rules.
+- [RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470): handling replay risks when using TLS early data with HTTP.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): AS/client/RS and requirements to protect token endpoints/credentials.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token transport, token disclosure risks, and TLS.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): OAuth 2.0 security BCP.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS client auth and certificate thumbprint `cnf`.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access tokens via DPoP.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): JWT validation and opaque token state.
+- [Java Secure Socket Extension (JSSE) Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): `SSLContext`, truststores/keystores, and TLS in Java.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): issuer/JWKS configuration and JWT validation.
 
-**Điểm cần nhớ:** **TLS bảo vệ đường truyền, certificate validation xác minh endpoint mà ứng dụng đang nói chuyện**, còn JWT/introspection kiểm tra token và authorization quyết định quyền truy cập. Một hệ thống có HTTPS nhưng chấp nhận mọi chứng chỉ, bỏ hostname verification, tải JWKS từ URL chưa tin hoặc bỏ bảo vệ hop nội bộ vẫn có thể để lộ bearer/refresh token. Thiết kế an toàn cần **TLS đúng chuẩn + chain/SAN validation + nguồn endpoint/JWKS đáng tin + kiểm tra token/claims + quản lý secret và certificate rotation**, và khi sử dụng mTLS-bound token, phải kiểm tra ràng buộc giữa token với **chứng chỉ client thực tế** trên kết nối đã xác minh.
+**Key takeaway:** **TLS protects the channel and certificate validation verifies the endpoint the application is talking to**, while JWT/introspection checks the token and authorization decides access rights. A system running HTTPS that accepts all certificates, disables hostname verification, loads JWKS from untrusted URLs, or leaves internal hops unprotected can still leak bearer and refresh tokens. Secure design requires **standards-compliant TLS + chain/SAN validation + trusted endpoint/JWKS sources + token/claims validation + secret and certificate rotation management**, and when using mTLS-bound tokens, validating the binding between the token and the **actual client certificate** on a verified connection.

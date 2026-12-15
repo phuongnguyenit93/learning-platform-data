@@ -1,80 +1,80 @@
-# Authorization decision cache: Bộ nhớ đệm quyết định phân quyền
+# Authorization decision cache: Authorization Decision Cache
 
-Trong một ứng dụng có nhiều API, mỗi request có thể cần trả lời câu hỏi: **chủ thể này có được thực hiện hành động này trên tài nguyên này, trong ngữ cảnh hiện tại hay không?** Nếu quyết định dựa vào nhiều bảng vai trò, quyền theo đối tượng, quan hệ tenant và chính sách ABAC, việc tính toán lặp lại có thể tạo độ trễ và tải lớn. **Authorization decision cache** lưu tạm một kết quả đánh giá phân quyền để dùng lại trong những điều kiện tương đương.
+In an application with many APIs, each request may need to answer the question: **is this subject allowed to perform this action on this resource, in the current context?** If the decision relies on multiple role tables, object-level permissions, tenant relationships, and ABAC policies, repeated computation can create high latency and load. An **authorization decision cache** temporarily stores an authorization evaluation result for reuse under equivalent conditions.
 
-Bài thuộc chương **Caching** của `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Trong phạm vi module phân quyền theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, nội dung kết nối RBAC, ABAC, quyền cấp đối tượng/tenant, thực thi phía server, quản lý policy, audit và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Caching** chapter of `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Within the **subject – action – resource – context** authorization module, the content connects RBAC, ABAC, object/tenant-level permissions, server-side enforcement, policy management, auditing, and access vulnerability testing.
 
-Điểm cốt lõi: kết quả `allow` chỉ có thể được tái sử dụng khi **toàn bộ dữ kiện có thể làm đổi quyết định vẫn còn đúng**. Cache giúp tăng tốc một phép kiểm tra; nó không thay thế nguồn sự thật về quyền và không tự làm quyền có hiệu lực.
+The core point: an `allow` result can only be reused when **all facts that could change the decision remain true**. Caching speeds up a check; it does not replace the source of truth for permissions and does not make permissions valid on its own.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt cache quyết định phân quyền với cache session xác thực, quyền hiệu lực và dữ liệu tài nguyên.
-2. Xác định đầy đủ các yếu tố tạo nên một cache key an toàn cho RBAC, ABAC, quyền theo đối tượng và hệ thống đa tenant.
-3. Chọn khi nào được cache, thời hạn TTL và chiến lược invalidation theo yêu cầu nhất quán của hệ thống.
-4. Thiết kế luồng kiểm tra ở server có khả năng xử lý cache miss, thay đổi quyền, lỗi cache và yêu cầu có độ nhạy cao.
-5. Kiểm thử các lỗi phổ biến như truy cập chéo tenant, BOLA/IDOR, quyền đã thu hồi nhưng cache vẫn cho phép và cache poisoning.
+1. Distinguish an authorization decision cache from an authentication session cache, effective permissions cache, and resource data cache.
+2. Identify all factors that make up a safe cache key for RBAC, ABAC, object-level permissions, and multi-tenant systems.
+3. Choose when to cache, TTL duration, and invalidation strategy based on the system's consistency requirements.
+4. Design a server-side check flow capable of handling cache misses, permission changes, cache failures, and high-sensitivity requests.
+5. Test for common bugs such as cross-tenant access, BOLA/IDOR, revoked permissions still allowed by cache, and cache poisoning.
 
-## 1. Cache quyết định gì và ở đâu?
+## 1. What does the cache decide and where?
 
-Hàm phân quyền có dạng khái niệm:
+The authorization function conceptually takes the form:
 
 ```text
 authorize(subject, action, resource, context, policyState)
   -> ALLOW | DENY
 ```
 
-Ví dụ:
+Example:
 
 ```text
 subject    = user:u_42 (tenant=t_alpha)
 action     = document:update
 resource   = document:doc_17 (tenant=t_alpha, owner=u_42)
-context    = MFA đã xác minh, giờ làm việc, trạng thái tài liệu=draft
-policy     = phiên bản v12
+context    = MFA verified, business hours, document status=draft
+policy     = version v12
 decision   = ALLOW
 ```
 
-Nếu người dùng `u_42` gửi request thứ hai với cùng điều kiện, có thể cân nhắc sử dụng lại `ALLOW`. Nhưng nếu tài liệu chuyển sang `locked`, tài khoản bị thu hồi vai trò hoặc thời gian chuyển ra ngoài giờ làm việc, kết quả cũ có thể sai.
+If user `u_42` sends a second request under the same conditions, reusing `ALLOW` can be considered. However, if the document transitions to `locked`, the account has a role revoked, or the time moves outside business hours, the old result may be wrong.
 
-| Loại cache | Dữ liệu được lưu | Câu hỏi cần chú ý |
+| Cache type | Stored data | Question to pay attention to |
 | --- | --- | --- |
-| Cache xác thực/session | Danh tính hoặc phiên đăng nhập đã được xác minh | Phiên còn hợp lệ không? Token có bị thu hồi không? |
-| Cache role/membership | Danh sách vai trò, nhóm, quyền gắn với chủ thể | Quan hệ thành viên hoặc phạm vi quyền đã thay đổi chưa? |
-| Cache dữ liệu tài nguyên | Chủ sở hữu, tenant, trạng thái, quan hệ cha-con | Metadata ảnh hưởng policy đã thay đổi chưa? |
-| **Cache quyết định phân quyền** | Kết quả `allow/deny` cho một bộ đầu vào | **Tất cả dữ kiện đã dùng để quyết định còn tương đương không?** |
+| Authentication/session cache | Verified identity or login session | Is the session still valid? Has the token been revoked? |
+| Role/membership cache | List of roles, groups, permissions attached to a subject | Have memberships or permission scopes changed? |
+| Resource data cache | Owner, tenant, status, parent-child relationships | Has metadata affecting the policy changed? |
+| **Authorization decision cache** | `allow/deny` result for a set of inputs | **Are all facts used to make the decision still equivalent?** |
 
-Không nên suy ra rằng **đã xác thực** đồng nghĩa với **được phép**. Cache của `GET /documents/doc_17` cũng không tự chứng minh người đang gọi API được xem nội dung: server vẫn phải thực thi chính sách phân quyền.
+It must not be inferred that **authenticated** means **authorized**. A cache of `GET /documents/doc_17` also does not by itself prove the API caller is allowed to view the content: the server must still enforce authorization policies.
 
-### 1.1. Các lớp cache thường gặp
+### 1.1. Common cache layers
 
-- **Trong một request (request-scoped memoization):** dùng lại quyết định khi cùng thao tác bị kiểm tra nhiều lần trong quá trình xử lý một request. Phạm vi sống ngắn, dễ kiểm soát; vẫn phải bảo đảm dữ kiện không bị thay đổi giữa các lần dùng.
-- **Trong một tiến trình (in-memory cache):** tiết kiệm round-trip nhưng mỗi instance có cache riêng. Khi thay đổi quyền, việc vô hiệu hóa trên mọi instance là một bài toán phân tán.
-- **Cache chia sẻ (Redis hoặc hệ thống tương đương):** nhiều instance dùng chung, thuận lợi cho TTL và điều phối invalidation; vẫn phải xử lý lỗi mạng, điều kiện tranh chấp và chính sách nhất quán.
-- **Cache tại gateway/edge:** chỉ phù hợp khi gateway có đủ thông tin tin cậy và cùng policy với server. Không dùng cache phản hồi HTTP công khai để lưu quyết định cá nhân hóa nếu không kiểm soát khóa, header và phạm vi người dùng.
+- **Within a single request (request-scoped memoization):** reuses a decision when the same operation is checked multiple times during processing of one request. Short-lived scope, easy to control; must still ensure facts are not mutated between uses.
+- **Within a single process (in-memory cache):** saves round-trips, but each instance has its own cache. When permissions change, invalidating across all instances is a distributed problem.
+- **Shared cache (Redis or equivalent system):** shared by multiple instances, convenient for TTL and coordinating invalidation; must still handle network errors, race conditions, and consistency policies.
+- **Cache at gateway/edge:** only suitable when the gateway has sufficient trusted information and shares the same policy as the server. Do not use a public HTTP response cache to store personalized decisions without controlling keys, headers, and user scope.
 
-Một luồng chuẩn:
+A standard flow:
 
 ```mermaid
 flowchart TD
-    A[Request đến server] --> B[Xác thực phiên và xác định tenant tin cậy]
-    B --> C[Nạp dữ kiện phân quyền, phiên bản liên quan]
-    C --> D{Đầu vào an toàn để cache?}
-    D -- Không --> E[Policy engine đánh giá trực tiếp]
-    D -- Có --> F[Tạo cache key đầy đủ]
-    F --> G{Cache hit còn hợp lệ?}
-    G -- Có --> H[Áp dụng quyết định đã lưu]
-    G -- Không --> E
-    E --> I[Áp dụng quyết định]
-    I --> J{Kết quả đủ điều kiện lưu?}
-    J -- Có --> K[Lưu ngắn hạn với TTL phù hợp]
-    J -- Không --> L[Không cache]
+    A[Request arrives at server] --> B[Authenticate session and determine trusted tenant]
+    B --> C[Load authorization facts and relevant revisions]
+    C --> D{Inputs safe to cache?}
+    D -- No --> E[Policy engine evaluates directly]
+    D -- Yes --> F[Build full cache key]
+    F --> G{Cache hit still valid?}
+    G -- Yes --> H[Apply cached decision]
+    G -- No --> E
+    E --> I[Apply decision]
+    I --> J{Result eligible to store?}
+    J -- Yes --> K[Store short-term with appropriate TTL]
+    J -- No --> L[Do not cache]
 ```
 
-## 2. Thế nào là một quyết định có thể dùng lại?
+## 2. What makes a decision reusable?
 
-Kết quả không chỉ phụ thuộc vào role của user. Có thể xem decision như:
+The result does not depend only on the user's role. The decision can be viewed as:
 
 ```text
 D = f(principal, action, resource, tenant, scope,
@@ -82,34 +82,34 @@ D = f(principal, action, resource, tenant, scope,
       environment, policyVersion, authenticationContext)
 ```
 
-Để cache hit chính xác, mọi thành phần mà `f` thực sự dùng phải **không đổi về ý nghĩa**. Điều này có hai chiều:
+For a cache hit to be accurate, every component that `f` actually uses must remain **meaningfully unchanged**. This has two sides:
 
-- **Không được dùng nhầm cho đối tượng khác:** `allow` của `u_42` không được cấp cho `u_43`; quyền tại `t_alpha` không được dùng ở `t_beta`.
-- **Không được dùng sau khi dữ kiện phụ thuộc đổi:** khi role bị thu hồi, chủ sở hữu tài liệu đổi, chính sách cập nhật hoặc điều kiện ABAC hết hiệu lực, quyết định cũ phải được đánh giá lại theo yêu cầu nhất quán.
+- **Must not be misused for another entity:** `allow` for `u_42` must not be granted to `u_43`; permissions in `t_alpha` must not be used in `t_beta`.
+- **Must not be used after dependent facts change:** when a role is revoked, a document owner changes, a policy is updated, or an ABAC condition expires, the old decision must be re-evaluated according to consistency requirements.
 
-Ví dụ `project_editor` được phép `document:update` **chỉ khi** tài liệu nằm trong dự án mà người đó được cấp role và `status=draft`. Cache theo cặp `(userId, action)` sẽ cho phép sửa mọi tài liệu, vì nó bỏ qua `projectId`, `documentId` và `status`. Cache theo `(userId, roleId)` còn thiếu cả hành động.
+For example, `project_editor` is allowed `document:update` **only when** the document belongs to a project where that person is granted the role and `status=draft`. Caching by `(userId, action)` would allow editing any document, because it ignores `projectId`, `documentId`, and `status`. Caching by `(userId, roleId)` even omits the action.
 
-### 2.1. Chọn trường cho cache key
+### 2.1. Choosing fields for the cache key
 
-| Nhóm | Trường cần phân biệt trong khóa hoặc điều kiện cache | Lỗi nếu bỏ qua |
+| Group | Fields to distinguish in the key or cache condition | Bug if omitted |
 | --- | --- | --- |
-| Chủ thể | `principalId`, loại principal, tenant, thông tin ủy quyền nếu có | Quyền user/service này dùng cho user/service khác |
-| Hành động | `action` đã chuẩn hóa (ví dụ `document:read`, `document:update`) | Quyền đọc bị dùng cho quyền sửa/xóa |
-| Tài nguyên | Loại tài nguyên, ID định danh nội bộ, tenant, scope/hierarchy liên quan | BOLA/IDOR: quyền của đối tượng A dùng cho B |
-| Chính sách | Phiên bản hoặc revision tương ứng của policy/role definition | Cho phép theo policy cũ sau khi policy đổi |
-| Gán quyền | Revision đáng tin cậy của role membership, group hoặc ACL | Thu hồi quyền nhưng cache vẫn còn `ALLOW` |
-| Thuộc tính tài nguyên | Revision của owner, status, classification, project membership... | Tài liệu bị khóa/đổi chủ nhưng vẫn cho sửa |
-| Ngữ cảnh động | MFA, network zone, device trust, thời gian, trạng thái phiên... nếu ảnh hưởng policy | Cache được tái dùng khi điều kiện ABAC không còn thỏa |
+| Subject | `principalId`, principal type, tenant, delegation info if any | Permissions of one user/service applied to another |
+| Action | Normalized `action` (e.g., `document:read`, `document:update`) | Read permission used for edit/delete |
+| Resource | Resource type, internal identifier ID, tenant, relevant scope/hierarchy | BOLA/IDOR: permission for object A used for B |
+| Policy | Corresponding version or revision of policy/role definition | Allowing based on old policy after policy changes |
+| Permission assignment | Trusted revision of role membership, group, or ACL | Permission revoked but cache still holds `ALLOW` |
+| Resource attributes | Revision of owner, status, classification, project membership... | Document locked/owner changed yet editing still allowed |
+| Dynamic context | MFA, network zone, device trust, time, session state... if affecting policy | Cache reused when ABAC conditions are no longer met |
 
-**Không phải mọi chính sách đều có thể cache** bằng một khóa cố định. Chỉ cần thiếu một dependency quan trọng là nên đánh giá trực tiếp.
+**Not every policy can be cached** with a fixed key. Missing even one critical dependency is reason enough to evaluate directly.
 
-Một khóa *không an toàn*:
+An *unsafe* key:
 
 ```text
-authz:user:u_42:document:update  # Thiếu tenant và resource
+authz:user:u_42:document:update  # Missing tenant and resource
 ```
 
-Ví dụ cấu trúc key tốt hơn cho một chính sách dùng role, tenant và phiên bản trạng thái tài nguyên:
+Example of a better key structure for a policy using roles, tenant, and resource state revision:
 
 ```json
 {
@@ -128,13 +128,13 @@ Ví dụ cấu trúc key tốt hơn cho một chính sách dùng role, tenant v�
 }
 ```
 
-Trong thực tế, chuẩn hóa cấu trúc (thứ tự field ổn định) rồi băm key, chẳng hạn `authz:v3:<sha256(canonical-json)>`, để giới hạn độ dài và tránh phơi ID trong tên key. Hash chỉ giúp định danh/giấu bớt dữ liệu trên khóa; **không thay thế phân quyền đọc/ghi cache**. Không đưa trực tiếp password, access token, JWT, session cookie hoặc dữ liệu bí mật vào key.
+In practice, canonicalize the structure (stable field ordering) and hash the key, such as `authz:v3:<sha256(canonical-json)>`, to bound length and avoid exposing IDs in key names. Hashing only helps identify/obscure data in the key; **it does not replace cache read/write access control**. Do not put passwords, access tokens, JWTs, session cookies, or secrets directly into the key.
 
-Nếu policy dựa vào khu vực mạng, thời gian, mức độ rủi ro, nhãn dữ liệu hay số lần truy cập, phải đưa điều kiện đó vào key hoặc **không cache**. Với `time < 18:00`, việc chỉ ghi `hour=17` vẫn có thể sai ngay khi đồng hồ chuyển sang 18:00; TTL phải kết thúc trước ranh giới thời gian theo chính sách.
+If the policy relies on network zone, time, risk level, data label, or access count, include that condition in the key or **do not cache**. With `time < 18:00`, recording only `hour=17` can still become wrong the moment the clock hits 18:00; the TTL must end before the policy time boundary.
 
-### 2.2. Quyết định phức tạp hơn `true/false`
+### 2.2. Decisions more complex than `true/false`
 
-Policy engine có thể trả về:
+A policy engine may return:
 
 ```json
 {
@@ -147,47 +147,47 @@ Policy engine có thể trả về:
 }
 ```
 
-`obligations` là những việc phải thực hiện kèm quyết định: yêu cầu xác thực mạnh thêm, che một số trường, giới hạn xuất dữ liệu, ghi nhận phê duyệt, v.v. Nếu ứng dụng chỉ cache `allow=true` và bỏ qua obligations, nó có thể vô hiệu hóa chính sách. Cách bảo thủ là **không cache quyết định có obligations hoặc phụ thuộc tác dụng phụ**, trừ khi cơ chế cache lưu và thực hiện chính xác toàn bộ nghĩa vụ mỗi lần dùng.
+`obligations` are actions that must be performed alongside the decision: requiring additional strong authentication, masking certain fields, limiting data export, recording approval, etc. If the application only caches `allow=true` and ignores obligations, it can bypass the policy. The conservative approach is **not to cache decisions that have obligations or depend on side effects**, unless the cache mechanism stores and faithfully executes all obligations on every use.
 
-## 3. TTL, phiên bản và cơ chế vô hiệu hóa cache
+## 3. TTL, versioning, and cache invalidation mechanisms
 
-**TTL (time to live)** là thời gian tối đa một entry được giữ, không phải cam kết rằng decision vẫn đúng cho đến cuối TTL. Nếu policy yêu cầu thu hồi quyền có hiệu lực tức thì, TTL vài giây vẫn có thể gây vi phạm.
+**TTL (time to live)** is the maximum duration an entry is kept, not a guarantee that the decision remains valid until the end of the TTL. If the policy requires permission revocation to take effect immediately, a TTL of a few seconds can still cause a violation.
 
-### 3.1. Những sự kiện phải xem xét invalidation
+### 3.1. Events that must trigger invalidation consideration
 
-- Cấp, thu hồi hoặc sửa **role assignment** của user, nhóm hoặc service account.
-- Thay đổi **định nghĩa role**, quyền trong role, chính sách RBAC/ABAC hoặc ràng buộc ủy quyền.
-- Chuyển user giữa tenant, thay đổi membership/group hoặc vô hiệu hóa tài khoản/phiên.
-- Đổi tenant/scope, owner, classification, trạng thái tài nguyên, quan hệ dự án/đối tượng cha.
-- Thay đổi ngữ cảnh mà policy dùng: thời hạn MFA, mức độ tin cậy thiết bị, vùng mạng, thời điểm bắt đầu/kết thúc quyền tạm thời.
+- Granting, revoking, or modifying a **role assignment** for a user, group, or service account.
+- Changing a **role definition**, permissions within a role, RBAC/ABAC policies, or delegation constraints.
+- Moving a user between tenants, changing membership/groups, or disabling an account/session.
+- Changing tenant/scope, owner, classification, resource status, or project/parent-object relationships.
+- Changing context used by the policy: MFA expiration, device trust level, network zone, start/end times of temporary grants.
 
-Trong thiết kế dùng **revision**, mỗi thay đổi ảnh hưởng quyền làm tăng số phiên bản tương ứng. Cache key có revision cũ sẽ không còn match với request sử dụng revision mới. Có thể kết hợp xóa key cũ để giải phóng bộ nhớ và TTL để dọn rác.
+In a design using **revisions**, every change affecting permissions increments the corresponding version number. A cache key with an old revision will no longer match requests using the new revision. Deleting old keys to free memory can be combined with TTL for garbage collection.
 
-**Điều kiện quan trọng:** revision phải được lấy từ nguồn đáng tin cậy, đủ mức nhất quán so với thao tác thay đổi quyền. Nếu instance đọc revision cũ từ replica trễ đồng bộ hoặc nhận sự kiện invalidation muộn, hệ thống vẫn có thể gặp stale `ALLOW`. Chỉ dùng revision trong key **không tự bảo đảm** thu hồi tức thì.
+**Critical condition:** the revision must be obtained from a trusted source with sufficient consistency relative to the permission-changing operation. If an instance reads an old revision from a lagging replica or receives invalidation events late, the system can still encounter a stale `ALLOW`. Merely using a revision in the key **does not by itself guarantee** immediate revocation.
 
-### 3.2. Các chiến lược thường dùng
+### 3.2. Common strategies
 
-| Chiến lược | Cách hoạt động | Giới hạn |
+| Strategy | How it works | Limitations |
 | --- | --- | --- |
-| TTL ngắn | Entry tự hết hạn sau thời gian định trước | Trong TTL vẫn có cửa sổ cho phép sai khi quyền đổi |
-| Evict theo sự kiện | Role/ACL/policy đổi thì phát event xóa key liên quan | Event trễ, mất, xử lý sai thứ tự; khó biết đủ các key phụ thuộc |
-| Versioned key | Dùng revision của principal, resource và policy trong key | Mỗi lần kiểm tra phải có revision tin cậy, đủ mới |
-| Không cache thao tác nhạy cảm | Luôn hỏi nguồn quyền khi cấp role, xóa hàng loạt, truy cập dữ liệu quan trọng | Độ trễ tăng, nhưng giảm nguy cơ stale `ALLOW` |
-| Request-scoped memoization | Chỉ lưu trong request hiện tại | Không giảm chi phí giữa nhiều request |
+| Short TTL | Entry expires automatically after a preset time | Within the TTL window, stale grants can occur when permissions change |
+| Event-driven eviction | When role/ACL/policy changes, emit an event to delete related keys | Events delayed, lost, or out of order; hard to know all dependent keys |
+| Versioned key | Include revisions of principal, resource, and policy in the key | Every check must obtain a trusted, sufficiently fresh revision |
+| Do not cache sensitive operations | Always query the permission authority when granting roles, bulk deleting, or accessing critical data | Higher latency, but reduces risk of stale `ALLOW` |
+| Request-scoped memoization | Store only within the current request | Does not reduce cost across multiple requests |
 
-Trong hệ thống thông thường, có thể phối hợp **TTL ngắn + invalidation + revision**. Trong hệ thống yêu cầu **thu hồi ngay lập tức**, đường ra quyết định cần đọc trạng thái quyền đủ nhất quán ở thời điểm request, hoặc dùng một cơ chế xác minh revision đáng tin cậy trên mọi cache hit. Không thể hứa mức nhất quán mạnh chỉ bằng pub/sub hay TTL.
+In typical systems, **short TTL + invalidation + revision** can be combined. In systems requiring **immediate revocation**, the decision path needs to read permission state with sufficient consistency at request time, or use a reliable revision verification mechanism on every cache hit. Strong consistency cannot be promised solely via pub/sub or TTL.
 
-**Ví dụ cửa sổ rủi ro:** API cache `ALLOW` trong 60 giây lúc 10:00:00. Admin thu hồi role lúc 10:00:10. Nếu không có invalidation đáng tin cậy, user có thể tiếp tục truy cập đến gần 10:01:00. Với dữ liệu nhạy cảm, đây có thể là hành vi không chấp nhận được.
+**Risk window example:** An API caches `ALLOW` for 60 seconds at 10:00:00. An admin revokes the role at 10:00:10. Without reliable invalidation, the user may continue accessing until nearly 10:01:00. For sensitive data, this behavior may be unacceptable.
 
-### 3.3. Khi nào không nên cache?
+### 3.3. When not to cache?
 
-Hãy tính trực tiếp nếu quyết định phụ thuộc vào dữ liệu biến động liên tục như số dư, hạn mức, quota, tình trạng khóa đối tượng, phê duyệt dùng một lần, độ tin cậy thiết bị thời gian thực hoặc điều kiện rủi ro thay đổi nhanh. Tương tự, ưu tiên kiểm tra trực tiếp cho các hành động đặc quyền: `role_assignment.grant`, `role_assignment.revoke`, thay đổi policy, đổi quyền quản trị tenant, xuất dữ liệu nhạy cảm và thao tác có hậu quả lớn.
+Compute directly if the decision depends on continuously changing data such as balance, limits, quota, object lock state, one-time approvals, real-time device trust, or rapidly changing risk conditions. Similarly, prefer direct checks for privileged actions: `role_assignment.grant`, `role_assignment.revoke`, policy changes, tenant admin permission changes, sensitive data exports, and high-impact operations.
 
-Các kết quả `DENY` cũng có thể bị stale: sau khi admin cấp role, user vẫn bị từ chối vì negative cache chưa hết hạn. Vì vậy, **cache cả allow lẫn deny đều cần xem xét invalidation**. Không cache lỗi kỹ thuật (timeout policy engine, DB unreachable) thành `DENY` mang vẻ như quyết định chính sách; trả lỗi hệ thống hoặc xử lý theo chính sách fail closed, đồng thời giám sát lỗi.
+`DENY` results can also become stale: after an admin grants a role, a user remains denied because a negative cache has not expired. Therefore, **caching both allow and deny requires invalidation consideration**. Do not cache technical errors (policy engine timeout, DB unreachable) as a `DENY` that looks like a policy decision; return a system error or handle according to a fail-closed policy, while monitoring errors.
 
-## 4. Luồng hiện thực ở server
+## 4. Server-side implementation flow
 
-Đoạn TypeScript sau là **mã minh họa** về việc kiểm tra quyền tại server. Các hàm nạp dữ liệu, policy và cache tùy thuộc stack thực tế:
+The following TypeScript snippet is **illustrative code** for server-side permission checking. Data loading, policy, and cache functions depend on the actual stack:
 
 ```ts
 type Effect = "allow" | "deny";
@@ -203,10 +203,10 @@ async function authorize(
   action: string,
   ref: ResourceRef
 ): Promise<Decision> {
-  // Đã xác thực trước khi dùng cache; không tin tenant do client tự khai.
+  // Already authenticated before using cache; do not trust client-supplied tenant.
   const input = await loadTrustedAuthzInput(authenticated, action, ref);
-  // Hàm trên xác minh resource/tenant/scope, lấy dữ liệu và các revision
-  // đủ nhất quán theo yêu cầu của thao tác. Không trả dữ liệu tenant khác.
+  // The function above verifies resource/tenant/scope, fetches data and revisions
+  // sufficiently consistent for the operation's requirements. Does not return cross-tenant data.
 
   if (input.requiresFreshDecision || !input.dependenciesKnown) {
     return policyEngine.evaluate(input);
@@ -224,12 +224,12 @@ async function authorize(
     principalAuthzRevision: input.principalAuthzRevision,
     resourceAuthzRevision: input.resourceAuthzRevision,
     policyRevision: input.policyRevision,
-    decisionContext: input.relevantContext, // Đã chuẩn hóa, không có secret.
+    decisionContext: input.relevantContext, // Canonicalized, contains no secrets.
   };
   const key = "authz:v3:" + sha256(canonicalJson(keyMaterial));
   const now = Date.now();
 
-  // Cache lỗi thì đánh giá trực tiếp; không tự động ALLOW.
+  // On cache error, evaluate directly; do not default to ALLOW.
   let hit: { decision: Decision; expiresAtMs: number } | null = null;
   try {
     hit = await cache.get(key);
@@ -241,7 +241,7 @@ async function authorize(
   }
 
   const decision = await policyEngine.evaluate(input);
-  const maxTtlMs = 3_000; // Giá trị minh họa; cần chọn theo policy/rủi ro.
+  const maxTtlMs = 3_000; // Illustrative value; choose based on policy/risk.
   const ttlMs = Math.min(maxTtlMs, decision.validUntilMs - Date.now());
 
   if (decision.cacheable && decision.obligations.length === 0 && ttlMs > 0) {
@@ -253,7 +253,7 @@ async function authorize(
       );
     } catch (error) {
       metrics.increment("authz_cache_write_error");
-      // Policy engine đã đưa ra quyết định; bỏ qua lỗi cache.
+      // Policy engine already made the decision; ignore cache error.
     }
   }
 
@@ -261,105 +261,105 @@ async function authorize(
 }
 ```
 
-Mã trên giả định `loadTrustedAuthzInput` đã giải quyết vấn đề then chốt: xác minh principal và resource cùng tenant, nạp đủ thuộc tính ABAC, lấy revision có mức nhất quán cần thiết. Nếu revision được lấy từ một snapshot không đồng bộ với dữ liệu mà policy engine đánh giá, khóa có thể đại diện cho **phiên bản sai**. Ở hệ thống yêu cầu mạnh, cần dùng snapshot/transaction hợp lệ hoặc bỏ qua cache cho thao tác đó.
+The code above assumes `loadTrustedAuthzInput` has solved the core problem: verifying principal and resource belong to the same tenant, loading all ABAC attributes, and obtaining revisions with the required consistency level. If the revision is fetched from a snapshot out of sync with the data evaluated by the policy engine, the key may represent the **wrong version**. In systems with strong requirements, use a valid snapshot/transaction or bypass the cache for that operation.
 
-Các quy tắc thực thi:
+Enforcement rules:
 
-1. **Xác thực trên mỗi request** trước khi tra cache; không dùng cache để bỏ qua kiểm tra phiên hết hạn, token bị thu hồi hoặc tenant hiện tại.
-2. **Xây dựng input tin cậy tại server**; không cho client cung cấp `policyRevision`, `isAdmin`, `resourceOwner` hay cache key đã ký sẵn như bằng chứng quyền.
-3. **Cô lập tenant và resource** cả trong truy vấn metadata lẫn cache key; trước khi trả resource thật vẫn phải qua quyết định phân quyền.
-4. **Có chính sách fallback:** cache không sẵn sàng thì đánh giá trực tiếp nếu nguồn quyền hoạt động; nếu không thể đưa ra quyết định đáng tin cậy thì từ chối hoặc trả lỗi theo chính sách, tuyệt đối không mặc định allow.
-5. **Không bỏ sót nghĩa vụ của policy:** `allow` có điều kiện có thể cần kiểm tra MFA, giới hạn số lần hoặc lọc dữ liệu trong từng request.
-6. **Giữ audit độc lập:** log/cache metrics nên ghi cache hit/miss cùng `request_id`; sự kiện quản trị cấp/thu hồi role phải được audit tại nguồn thay đổi, không bị bỏ qua do dùng cache.
+1. **Authenticate on every request** before looking up the cache; do not use cache to skip checking expired sessions, revoked tokens, or current tenant.
+2. **Build trusted inputs on the server**; do not let clients supply `policyRevision`, `isAdmin`, `resourceOwner`, or pre-signed cache keys as proof of authorization.
+3. **Isolate tenant and resource** both in metadata queries and cache keys; before returning the actual resource, it must still pass the authorization decision.
+4. **Have a fallback policy:** if the cache is unavailable, evaluate directly when the permission authority is operational; if a reliable decision cannot be made, deny or return an error per policy, never default to allow.
+5. **Do not omit policy obligations:** conditional `allow` may require checking MFA, rate limits, or filtering data on each request.
+6. **Keep auditing independent:** logs/cache metrics should record cache hit/miss with `request_id`; administrative events granting/revoking roles must be audited at the source of change, not skipped due to caching.
 
-### 4.1. Tính nhất quán khi thay đổi quyền
+### 4.1. Consistency during permission changes
 
-Giả sử người quản trị thu hồi `project_editor` của `u_42`:
+Suppose an administrator revokes `u_42`'s `project_editor`:
 
 ```text
 T0: authorize(u_42, update, doc_17) -> ALLOW (revision=81)
-T1: Admin revoke role (commit; principalAuthzRevision tăng lên 82)
+T1: Admin revokes role (commit; principalAuthzRevision increments to 82)
 T2: authorize(u_42, update, doc_17)
-    -> lấy revision 82 từ nguồn đủ mới
-    -> cache key mới, miss
-    -> policy đánh giá DENY
-T3: worker xóa dần key revision 81 / TTL tự hết hạn
+    -> reads revision 82 from a sufficiently fresh source
+    -> new cache key, miss
+    -> policy evaluates DENY
+T3: worker gradually deletes revision 81 keys / TTL expires naturally
 ```
 
-Nếu `T2` vẫn đọc revision 81, cache hit có thể gây truy cập sai. Với quyền nhạy cảm, yêu cầu kiểm tra revision phải được định nghĩa như một phần của cam kết nhất quán và đối chiếu trực tiếp với nguồn có thẩm quyền khi cần.
+If `T2` still reads revision 81, a cache hit can cause unauthorized access. For sensitive permissions, the revision check requirement must be defined as part of the consistency guarantee and verified directly against the authoritative source when needed.
 
-Đối với invalidation theo event, nên phát sau khi transaction thay đổi role/ACL/policy đã commit, ví dụ từ transactional outbox. Consumer xử lý lặp an toàn; nếu thứ tự không được bảo đảm, dùng revision tăng đơn điệu để tránh ghi đè phiên bản mới bằng thông tin cũ. Giám sát backlog, dead-letter và độ trễ phát sự kiện; mất tín hiệu invalidation là một vấn đề bảo mật, không chỉ là vấn đề hiệu năng.
+For event-based invalidation, emit events after the role/ACL/policy change transaction has committed, for example from a transactional outbox. Consumers must handle duplicates idempotently; if ordering is not guaranteed, use monotonically increasing revisions to avoid overwriting a newer version with stale information. Monitor backlog, dead-letter queues, and event delivery latency; losing invalidation signals is a security issue, not merely a performance issue.
 
-### 4.2. Hiệu năng và độ tin cậy
+### 4.2. Performance and reliability
 
-Cache quyết định chỉ có ích khi lợi ích lớn hơn chi phí **nạp dependencies, xây key, đọc cache và duy trì nhất quán**. Nếu phải đọc tất cả role/ACL/resource từ DB mỗi lần để tính revision, đường cache có thể tốn gần bằng gọi policy engine. Khi đó cân nhắc:
+A decision cache is only beneficial when the gain outweighs the cost of **loading dependencies, building keys, reading cache, and maintaining consistency**. If all roles/ACLs/resources must be read from the DB every time to compute revisions, the cache path may cost nearly as much as calling the policy engine. In that case consider:
 
-- Cache role/membership hoặc metadata tài nguyên theo cơ chế phiên bản phù hợp.
-- Gom nhiều kiểm tra quyền trong một lần truy vấn/batch evaluation.
-- Sử dụng memoization trong request hoặc triển khai policy engine gần dữ liệu.
-- Giới hạn TTL và kích thước cache, giảm cache stampede trên key nóng.
-- Bỏ cache ở những endpoint dễ gây nhầm quyền hoặc có policy thay đổi quá nhanh.
+- Caching role/membership or resource metadata using an appropriate versioning mechanism.
+- Batching multiple permission checks into a single query/batch evaluation.
+- Using request-scoped memoization or deploying the policy engine close to the data.
+- Limiting TTL and cache size, and mitigating cache stampede on hot keys.
+- Disabling cache on endpoints prone to permission confusion or with rapidly changing policies.
 
-Khi giới hạn dung lượng cache, eviction sớm chỉ gây thêm cache miss; **không được coi eviction là cơ chế bảo vệ quyền**. Kiểm soát truy cập kho cache, mã hóa đường truyền và tách namespace tenant/ứng dụng phù hợp.
+When bounding cache capacity, early eviction only causes additional cache misses; **eviction must never be treated as a permission enforcement mechanism**. Control access to the cache store, encrypt transport, and isolate tenant/application namespaces appropriately.
 
-## 5. Những lỗi bảo mật thường gặp
+## 5. Common security pitfalls
 
-| Lỗi | Kịch bản | Cách phòng tránh |
+| Pitfall | Scenario | Prevention |
 | --- | --- | --- |
-| Key thiếu tenant | User có cùng ID cục bộ ở hai tenant, decision dùng chung | Tenant tin cậy luôn thuộc key và dữ kiện kiểm tra |
-| Key thiếu resource | User sửa được tài liệu A rồi sửa trái phép tài liệu B | Phân biệt tài nguyên, scope và quan hệ cấp đối tượng |
-| Key thiếu action | `document:read` bị tái dùng cho `document:delete` | Action chuẩn hóa bắt buộc thuộc key |
-| Cache role lâu sau revoke | Quyền đã thu hồi nhưng quyết định `allow` còn hiệu lực | Revision/invalidation, TTL theo rủi ro, đường kiểm tra nhất quán |
-| Cache ABAC mà thiếu context | MFA hết hạn hoặc tài liệu chuyển trạng thái `locked` | Đưa dependency vào key/revision hoặc không cache |
-| Cache kết quả lỗi | Timeout được hiểu nhầm thành chính sách `deny` hoặc `allow` | Phân biệt lỗi kỹ thuật, fail closed theo chính sách |
-| Bỏ qua bước thực thi ở server | Giao diện ẩn nút nhưng API chấp nhận request | Server luôn kiểm tra quyền trước khi thực hiện hành động |
-| Bỏ qua obligations | Policy yêu cầu bước xác minh bổ sung, cached `allow` bỏ qua | Không cache hoặc tái thực thi đúng toàn bộ obligations |
-| Cache poisoning | Client kiểm soát role, tenant hoặc key trong đầu vào | Nạp thuộc tính và revision từ nguồn tin cậy, canonicalize key |
+| Key missing tenant | Users share the same local ID across two tenants, decision shared | Trusted tenant must always be part of the key and check facts |
+| Key missing resource | User allowed to edit doc A then unauthorizedly edits doc B | Distinguish resource, scope, and object-level relationships |
+| Key missing action | `document:read` reused for `document:delete` | Normalized action must be in the key |
+| Caching roles long after revoke | Permission revoked yet `allow` decision remains active | Revision/invalidation, risk-based TTL, consistent check path |
+| Caching ABAC without context | MFA expired or document transitioned to `locked` | Include dependency in key/revision or do not cache |
+| Caching error results | Timeout mistaken for policy `deny` or `allow` | Distinguish technical errors, fail closed per policy |
+| Skipping server enforcement | UI hides button yet API accepts request | Server always checks permissions before executing action |
+| Ignoring obligations | Policy requires extra verification step, cached `allow` skips it | Do not cache or faithfully re-execute all obligations |
+| Cache poisoning | Client controls role, tenant, or key in input | Load attributes and revisions from trusted sources, canonicalize key |
 
-## 6. Kiểm thử authorization decision cache
+## 6. Testing authorization decision cache
 
-Cần kiểm thử **kết quả quyền** cùng **trạng thái cache**, đặc biệt các chuyển đổi grant/revoke. Bảng gợi ý cho integration và security test:
+Both **permission outcomes** and **cache state** must be tested, especially grant/revoke transitions. Suggested table for integration and security tests:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Cùng principal/action/resource/scope và policy không đổi | Lần thứ hai có thể cache hit và giữ đúng quyết định |
-| Cùng principal nhưng khác resource | Không dùng nhầm `allow` của đối tượng thứ nhất |
-| Khác tenant, cùng ID cục bộ | Không có cache hit chéo tenant hoặc truy vấn metadata chéo tenant |
-| Role bị thu hồi | Request sau khi revoke có hiệu lực theo cam kết nhất quán phải `deny`, dù trước đó đã hit `allow` |
-| Role vừa được cấp | Không bị giữ `deny` quá thời gian/điều kiện đã cam kết |
-| Policy hoặc role definition thay đổi | Revision mới buộc đánh giá lại |
-| Resource đổi owner/status/classification | Quyết định cũ không được tái dùng sai |
-| MFA hết hạn hoặc session bị vô hiệu hóa | Cache không vượt qua kiểm tra xác thực và điều kiện ABAC |
-| Thay đổi quyền đồng thời với cache hit/miss | Không làm lộ stale `allow` ngoài mức nhất quán đã thiết kế |
-| Redis/cache mất kết nối | Nếu policy engine hoạt động, đánh giá trực tiếp; không mặc định `allow` |
-| Event invalidation bị trễ, gửi lặp, sai thứ tự | Revision/TTL/fallback vẫn bảo vệ yêu cầu nhất quán |
-| Policy trả `allow` kèm obligations | Mọi obligations vẫn được thực hiện hoặc quyết định không cache |
+| Same principal/action/resource/scope and unchanged policy | Second request may cache hit and keep the exact decision |
+| Same principal but different resource | Does not misuse `allow` from the first object |
+| Different tenant, same local ID | No cross-tenant cache hit or cross-tenant metadata query |
+| Role revoked | Requests after revocation takes effect per consistency SLA must `deny`, even if previously hitting `allow` |
+| Role newly granted | Does not remain `deny` past committed time/conditions |
+| Policy or role definition changed | New revision forces re-evaluation |
+| Resource changes owner/status/classification | Old decision is not wrongly reused |
+| MFA expired or session invalidated | Cache does not bypass authentication checks and ABAC conditions |
+| Permission change concurrent with cache hit/miss | Does not expose stale `allow` beyond the designed consistency level |
+| Redis/cache connection lost | If policy engine is operational, evaluate directly; do not default to `allow` |
+| Invalidation event delayed, duplicated, out of order | Revision/TTL/fallback still protects consistency requirements |
+| Policy returns `allow` with obligations | All obligations are still enforced or decision is not cached |
 
-Trong test, dùng dữ liệu thực tế với user, tenant, resource và policy nhiều cấp; xác nhận cả response API lẫn tài nguyên có bị sửa/xem trái phép hay không. Không chỉ kiểm tra mock cache đã được gọi. Các biến thể tấn công quan trọng gồm **BOLA/IDOR**, bỏ qua ranh giới tenant, sửa action, cập nhật owner giữa hai request, thử tự cấp role và yêu cầu trực tiếp endpoint khi UI ẩn thao tác.
+In tests, use realistic data with multi-level users, tenants, resources, and policies; verify both the API response and whether the resource was actually modified/viewed unauthorizedly. Do not only assert that a mock cache was called. Key attack variants include **BOLA/IDOR**, bypassing tenant boundaries, modifying action, updating owner between two requests, attempting self-role assignment, and calling endpoints directly when the UI hides the action.
 
-### 6.1. Theo dõi vận hành
+### 6.1. Operational monitoring
 
-Những số liệu nên có: `hit_rate`, `miss_rate`, độ trễ `authorize` (p50/p95/p99), số lần đánh giá policy, `cache_read_error`, `cache_write_error`, độ trễ invalidation và số lượng quyết định bị phát hiện stale khi đối chiếu mẫu. Có thể giám sát có chọn lọc bằng cách đánh giá lại quyết định trong chế độ quan sát để so sánh với cache, nhưng phải kiểm soát chi phí và dữ liệu log.
+Recommended metrics: `hit_rate`, `miss_rate`, `authorize` latency (p50/p95/p99), policy evaluation count, `cache_read_error`, `cache_write_error`, invalidation latency, and count of decisions detected as stale during sample verification. Selective monitoring can be done by re-evaluating decisions in shadow/observation mode to compare against cache, while controlling cost and log data.
 
-Để điều tra sự cố, nên liên kết `request_id`, `tenant_id`, `policyRevision` và nguồn quyết định (`cache_hit` hoặc `policy_evaluation`) vào log phù hợp. Tránh log raw token, thông tin bí mật và dữ liệu cá nhân không cần thiết. Khi phát hiện lỗi key hoặc invalidation, nên có khả năng vô hiệu hóa toàn bộ decision cache an toàn hoặc nâng phiên bản namespace theo phạm vi ảnh hưởng.
+For incident investigation, correlate `request_id`, `tenant_id`, `policyRevision`, and decision source (`cache_hit` or `policy_evaluation`) in appropriate logs. Avoid logging raw tokens, secrets, and unnecessary personal data. When a key or invalidation bug is detected, there should be a safe way to invalidate the entire decision cache or bump the namespace version by affected scope.
 
-## 7. Bài tập thực hành
+## 7. Practical exercise
 
-Giả sử ứng dụng SaaS có hai tenant `t_alpha`, `t_beta`. Trong `t_alpha`, `u_21` có role `project_editor` tại `p_5`; tài liệu `doc_A` thuộc `p_5` đang `draft`. `doc_B` thuộc `p_9` và `doc_C` thuộc `t_beta`.
+Suppose a SaaS application has two tenants `t_alpha`, `t_beta`. In `t_alpha`, `u_21` has role `project_editor` on `p_5`; document `doc_A` belongs to `p_5` and is `draft`. `doc_B` belongs to `p_9` and `doc_C` belongs to `t_beta`.
 
-Chính sách: `document:update` được `allow` khi user là editor của dự án chứa tài liệu, tài liệu đang `draft` và phiên xác thực còn hợp lệ.
+Policy: `document:update` is `allow` when the user is an editor of the project containing the document, the document is `draft`, and the authentication session is valid.
 
-Xem xét chuỗi sự kiện:
+Consider the sequence of events:
 
-1. `u_21` sửa `doc_A` hai lần trong cùng trạng thái.
-2. `u_21` thử sửa `doc_B`, rồi thử sửa `doc_C`.
-3. Admin thu hồi `project_editor` của `u_21` tại `p_5`.
-4. User tiếp tục sửa `doc_A`; sau đó admin cấp role lại nhưng `doc_A` đã chuyển `locked`.
+1. `u_21` edits `doc_A` twice in the same state.
+2. `u_21` tries to edit `doc_B`, then tries to edit `doc_C`.
+3. Admin revokes `u_21`'s `project_editor` on `p_5`.
+4. User continues trying to edit `doc_A`; then admin re-grants the role, but `doc_A` has already changed to `locked`.
 
-Hãy xác định decision ở từng bước, đề xuất key và cách invalidation tương ứng, cùng ba test bắt buộc.
+Determine the decision at each step, propose a corresponding key and invalidation approach, and list three mandatory tests.
 
-**Gợi ý đáp án:** Bước 1 có thể `allow` và cache hit lần thứ hai nếu input giữ nguyên. Bước 2 phải `deny` vì khác scope hoặc tenant, dù trước đó có cached `allow` cho `doc_A`. Bước 3 tăng revision role assignment và phát invalidation sau commit. Ở bước 4, theo cam kết thu hồi của hệ thống, request mới phải `deny`; sau khi cấp lại role, trạng thái `locked` cũng phải dẫn đến `deny`. Các test quan trọng: chéo tenant; revoke khi còn cached `allow`; thay đổi resource status ngay trước cache hit.
+**Suggested answer:** Step 1 can `allow` and cache hit the second time if inputs stay unchanged. Step 2 must `deny` due to different scope or tenant, even with a prior cached `allow` for `doc_A`. Step 3 increments the role assignment revision and emits invalidation after commit. In step 4, per the system's revocation guarantee, the new request must `deny`; after re-granting the role, the `locked` status must also lead to `deny`. Key tests: cross-tenant; revoke while cached `allow` exists; changing resource status right before a cache hit.
 
-## 8. Ghi nhớ
+## 8. Key takeaways
 
-Authorization decision cache phải duy trì cùng **ranh giới chủ thể, hành động, tài nguyên, ngữ cảnh và tenant** như policy engine. Khóa cache phải biểu diễn các dependency thực sự ảnh hưởng quyết định; TTL chỉ giới hạn thời gian sống của dữ liệu; revision và invalidation có hiệu lực khi chúng cung cấp độ mới đáp ứng yêu cầu nghiệp vụ. Với quyền nhạy cảm hoặc điều kiện biến động liên tục, đánh giá trực tiếp tại server thường là lựa chọn an toàn hơn. Cache được xem là tối ưu hóa sau khi đã chứng minh **đúng quyền**, **đúng thời điểm** và **đúng phạm vi**.
+An authorization decision cache must maintain the exact same **subject, action, resource, context, and tenant boundaries** as the policy engine. The cache key must represent the dependencies that actually affect the decision; TTL only bounds data lifetime; revisions and invalidation are effective when they provide freshness matching business requirements. For sensitive permissions or continuously changing conditions, direct server-side evaluation is usually the safer choice. Caching is an optimization applied only after proving **the right permissions**, **at the right time**, and **within the right scope**.

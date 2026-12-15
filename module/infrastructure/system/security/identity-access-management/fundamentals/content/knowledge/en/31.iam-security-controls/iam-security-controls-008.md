@@ -1,61 +1,61 @@
 # Authorization on every request
 
-## 1. Kiểm tra quyền trên mỗi request nghĩa là gì?
+## 1. What does authorization on every request mean?
 
-**Authorization on every request** nghĩa là mỗi yêu cầu sử dụng tài nguyên được bảo vệ đều phải đi qua cơ chế quyết định và thực thi quyền phù hợp trước khi dữ liệu được tiết lộ hoặc hành động được thực hiện.
+**Authorization on every request** means that every request accessing a protected resource must pass through an appropriate authorization decision and enforcement mechanism before data is disclosed or an action is performed.
 
-Một lần đăng nhập thành công không tạo ra quyền thực hiện mọi hành động trong phần còn lại của phiên. Mỗi request có thể nhắm tới một tài nguyên, tenant, trường dữ liệu hoặc thao tác khác, trong khi quyền và trạng thái hệ thống cũng có thể đã thay đổi.
+One successful login does not grant permission to perform every action for the rest of the session. Each request may target a different resource, tenant, data field, or operation, while permissions and system state may also have changed.
 
-Ví dụ, Lan được xem tài liệu `doc-82` trong tenant An. Điều đó chưa trả lời được Lan có được:
+For example, Lan is permitted to view document `doc-82` in tenant An. That alone does not answer whether Lan is allowed to:
 
-- Xem `doc-99` hay không.
-- Xóa `doc-82` hay không.
-- Đọc tài liệu của tenant Bình hay không.
-- Tải tệp gốc có chứa dữ liệu nhạy cảm hay chỉ xem metadata.
-- Tiếp tục truy cập sau khi membership bị đình chỉ.
+- View `doc-99`.
+- Delete `doc-82`.
+- Read documents belonging to tenant Binh.
+- Download the original file containing sensitive data rather than viewing metadata only.
+- Continue access after membership is suspended.
 
-Mỗi hành động trên là một yêu cầu cần được đánh giá theo ngữ cảnh tương ứng.
+Each action above is a request that must be evaluated in its corresponding context.
 
-Nguyên tắc này không yêu cầu người dùng nhập mật khẩu hoặc thực hiện MFA ở mọi request. Nó cũng không bắt buộc mỗi request phải gọi một dịch vụ phân quyền từ xa hoặc truy vấn toàn bộ cơ sở dữ liệu. Điều bắt buộc là request không được bỏ qua kiểm soát quyền, và bằng chứng được sử dụng phải có phạm vi, hiệu lực và độ mới phù hợp với chính sách.
+This principle does not require users to enter a password or perform MFA on every request. Nor does it mandate that every request call a remote authorization service or query the entire database. What is mandatory is that requests must not bypass permission controls, and the evidence used must have scope, validity, and freshness matching policy.
 
-## 2. Xác thực và phân quyền là hai bước khác nhau
+## 2. Authentication and authorization are two distinct steps
 
-| Câu hỏi | Kiểm soát tương ứng | Ví dụ |
+| Question | Corresponding control | Example |
 |---|---|---|
-| Ai đang gửi request hoặc credential đại diện cho ai? | Authentication | Phiên hợp lệ ánh xạ tới subject `u-174` |
-| Chủ thể đó được làm gì trên tài nguyên đang yêu cầu? | Authorization | Được đọc nhưng không được xóa tài liệu |
-| Hành động được cho phép có được giới hạn đúng không? | Enforcement | Chỉ trả các trường được phép |
-| Quyết định và hành động có thể được truy vết không? | Audit | Ghi subject, tenant, action, resource và kết quả |
+| Who is sending the request, or whom does the credential represent? | Authentication | Valid session maps to subject `u-174` |
+| What is that subject allowed to do on the requested resource? | Authorization | Allowed to read but not delete the document |
+| Is the permitted action constrained properly? | Enforcement | Return only permitted fields |
+| Can the decision and action be traced? | Audit | Record subject, tenant, action, resource, and outcome |
 
-Một token còn hạn và có chữ ký hợp lệ có thể giúp xác thực request. Nó không tự chứng minh chủ thể có quyền hiện tại trên mọi tài nguyên.
+An unexpired token with a valid signature can help authenticate a request. It does not automatically prove the subject holds current permission on every resource.
 
-Tương tự, một session cookie hợp lệ không làm cho tất cả endpoint trong ứng dụng trở thành hợp lệ đối với người giữ cookie. Người dùng đã đăng nhập vẫn có thể gửi resource ID của người khác hoặc gọi một chức năng quản trị mà giao diện không hiển thị.
+Similarly, a valid session cookie does not make every endpoint in the application valid for the cookie holder. A signed-in user can still submit someone else's resource ID or call an administrative function hidden from the UI.
 
-Một lỗi khái niệm thường gặp:
+A common conceptual mistake:
 
 ```text
-nếu session đã đăng nhập:
-    thực hiện hành động với resource ID client gửi
+if session is logged in:
+    perform action with client-sent resource ID
 ```
 
-Điều kiện “đã đăng nhập” chỉ kiểm tra một phần của luồng. Trước hành động, hệ thống còn cần biết chủ thể được phép làm gì với đúng resource đó.
+The "logged in" condition checks only part of the flow. Before acting, the system also needs to know what the subject is allowed to do with that exact resource.
 
-Các biện pháp như chống giả mạo request trong phiên cookie, xác thực đầu vào và bảo vệ injection vẫn cần thiết. Phân quyền trên mỗi request không thay thế các kiểm soát có mục tiêu khác.
+Measures such as CSRF protection on cookie sessions, input validation, and injection protection remain necessary. Authorization on every request does not replace other targeted controls.
 
-## 3. Một quyết định quyền cần gắn với những gì?
+## 3. What must an authorization decision be bound to?
 
-Có thể biểu diễn yêu cầu phân quyền bằng các thành phần:
+An authorization request can be represented by these components:
 
 ```text
 subject
-caller và ủy quyền nếu có
-tenant hoặc phạm vi tổ chức
+caller and delegation if any
+tenant or organizational scope
 action
 resource
-thuộc tính và trạng thái liên quan
+relevant attributes and state
 ```
 
-Ví dụ:
+For example:
 
 ```text
 subject = u-174
@@ -64,65 +64,65 @@ action  = document.read
 resource = doc-82
 ```
 
-Quyết định cho bộ đầu vào này không tự được dùng cho `document.delete`, cho `doc-99` hoặc cho tenant khác.
+A decision for this set of inputs must not automatically be reused for `document.delete`, for `doc-99`, or for another tenant.
 
-### 3.1. Hành động nghiệp vụ
+### 3.1. Business actions
 
-Một route có thể phục vụ nhiều khả năng khác nhau. Xem danh sách, xem chi tiết, tải tệp gốc, xuất hàng loạt và chia sẻ ra ngoài có thể cần các permission riêng.
+One route may serve multiple capabilities. Listing, viewing details, downloading raw files, bulk exporting, and external sharing may require separate permissions.
 
-Không đồng nhất “được gọi API” với “được thực hiện mọi thao tác mà API có thể gây ra”. Cũng không dùng HTTP method làm mô tả duy nhất của quyền; cần xét tác động nghiệp vụ thực sự.
+Do not equate "allowed to call the API" with "allowed to perform every operation the API can cause". Nor should HTTP method be used as the sole description of permission; evaluate actual business impact.
 
-### 3.2. Tài nguyên và tenant
+### 3.2. Resources and tenants
 
-Resource ID do client cung cấp là dữ liệu đầu vào, không phải bằng chứng sở hữu. Tenant ID trong URL hoặc header cũng chỉ là phạm vi được yêu cầu cho tới khi máy chủ kiểm tra nó với danh tính và chính sách.
+A client-supplied resource ID is input data, not proof of ownership. A tenant ID in a URL or header is likewise only a requested scope until the server checks it against identity and policy.
 
-Thuộc tính quan trọng của tài nguyên hiện có, như tenant, owner hoặc mức phân loại, cần lấy từ nguồn có thẩm quyền. Không tin một request tự khai `owner_id` là người gửi rồi cho phép sửa tài nguyên.
+Critical attributes of existing resources, such as tenant, owner, or classification level, must be fetched from authoritative sources. Do not trust a request self-declaring `owner_id` to be the sender and then allow modifying the resource.
 
-### 3.3. Trạng thái hiện tại
+### 3.3. Current state
 
-Ngoài role, có thể cần xét:
+Beyond roles, it may be necessary to examine:
 
-- Tài khoản có bị khóa không.
-- Membership còn ACTIVE không.
-- Tenant còn hoạt động không.
-- Grant hoặc ủy quyền còn hiệu lực không.
-- Tài nguyên có đang ở trạng thái cho phép thao tác không.
-- Chính sách có yêu cầu xác thực gần đây hoặc điều kiện bổ sung không.
+- Whether the account is locked.
+- Whether membership is still `ACTIVE`.
+- Whether the tenant is still active.
+- Whether the grant or delegation remains valid.
+- Whether the resource is in a state allowing the operation.
+- Whether policy requires recent authentication or additional conditions.
 
-Các điều kiện phụ thuộc hành động và mô hình hệ thống. Không có một cờ `authorized=true` chung cho toàn bộ session thay thế được chúng.
+Conditions depend on the action and system model. No single session-wide `authorized=true` flag can replace them.
 
-## 4. Thiết kế luồng request có kiểm soát quyền
+## 4. Designing a request flow with permission control
 
-Một luồng điển hình:
+A typical flow:
 
 ```text
-Nhận request
+Receive request
     |
     v
-Xác thực và dựng identity context
+Authenticate and build identity context
     |
     v
-Phân giải hành động, tenant và tài nguyên
+Resolve action, tenant, and resource
     |
     v
-Lấy thuộc tính và trạng thái cần thiết
+Fetch required attributes and state
     |
     v
-Đánh giá quyền
+Evaluate permissions
     |
-    +-- không được phép hoặc chưa đủ căn cứ --> dừng
-    |
-    v
-Thực thi giới hạn bắt buộc
+    +-- not permitted or insufficient basis --> stop
     |
     v
-Đọc/ghi đúng tài nguyên đã đánh giá
+Enforce mandatory restrictions
     |
     v
-Ghi nhận kết quả và trả response phù hợp
+Read/write the exact evaluated resource
+    |
+    v
+Record outcome and return appropriate response
 ```
 
-Pseudocode cho việc đọc tài liệu:
+Pseudocode for reading a document:
 
 ```text
 readDocument(request):
@@ -155,51 +155,51 @@ readDocument(request):
     return readAndRenderSameResource(resource, decision)
 ```
 
-Đây là pseudocode mô tả trách nhiệm. `identity` phải được tạo từ cơ chế xác thực đáng tin cậy; request body không được tự cung cấp một đối tượng identity đã được coi là xác minh.
+This pseudocode describes responsibilities. `identity` must be constructed from a trusted authentication mechanism; the request body must not supply an already-trusted identity object.
 
-Service có thể cần đọc metadata nội bộ để đánh giá quyền, nhưng không được trả metadata đó cho caller trước khi được phép. Nội dung nhạy cảm cũng không được đi vào response hoặc log ở nhánh bị từ chối.
+The service may need to read internal metadata to evaluate permissions, but must not return that metadata to the caller before authorization succeeds. Sensitive content must not enter responses or logs on the denied branch either.
 
-Một kết quả ALLOW có thể kèm giới hạn, như chỉ được xem metadata hoặc một tập trường. Nếu tầng trả dữ liệu không thực hiện được giới hạn bắt buộc, không được bỏ qua nó rồi trả toàn bộ entity.
+An `ALLOW` result may carry restrictions, such as viewing only metadata or a subset of fields. If the data-returning layer cannot enforce mandatory restrictions, it must not ignore them and return the entire entity.
 
-## 5. Đặt kiểm tra ở nơi không dễ bị bỏ qua
+## 5. Placing checks where they cannot be easily bypassed
 
-### 5.1. Giao diện không phải nơi bảo vệ cuối cùng
+### 5.1. The UI is not the final line of defense
 
-Ẩn nút “Delete” giúp giao diện phù hợp với quyền, nhưng caller vẫn có thể gửi request trực tiếp. Máy chủ phải kiểm tra lại hành động xóa.
+Hiding a "Delete" button aligns the UI with permissions, yet callers can still send requests directly. The server must re-check the delete action.
 
-Tương tự, một danh sách tài liệu chỉ hiển thị tài liệu được phép không làm endpoint chi tiết an toàn. Client có thể yêu cầu một ID khác ngoài danh sách.
+Similarly, a document list showing only permitted documents does not make the detail endpoint safe. Clients can request another ID outside the list.
 
-### 5.2. Gateway và service có trách nhiệm riêng
+### 5.2. Gateways and services have distinct responsibilities
 
-Gateway có thể xác thực, giới hạn route hoặc kiểm tra scope tổng quát. Service sở hữu tài nguyên thường có thông tin để kiểm tra tenant, owner, nhóm và trạng thái đối tượng.
+Gateways can authenticate, restrict routes, or check coarse scopes. The service owning the resource usually holds the data needed to check tenant, owner, groups, and object state.
 
-Không bỏ kiểm tra quyền ở service chỉ vì request đã đi qua gateway. Cần bảo đảm các đường gọi nội bộ hoặc đường khác tới service không làm mất lớp kiểm soát bắt buộc.
+Do not skip permission checks in the service simply because a request passed through the gateway. Ensure internal call paths or alternate routes to the service do not drop mandatory controls.
 
-Danh tính gateway hoặc một workload quen thuộc cũng không chứng minh caller được hành động thay mọi người dùng. Luồng thay mặt cần bảo toàn subject, caller, phạm vi ủy quyền và đích nhận phù hợp.
+A gateway identity or familiar workload does not prove the caller can act on behalf of every user. Delegation flows must preserve subject, caller, delegation scope, and intended target appropriately.
 
-### 5.3. Các điểm vào khác HTTP controller
+### 5.3. Entry points beyond HTTP controllers
 
-Cùng một thao tác nghiệp vụ có thể được gọi từ:
+The same business operation may be invoked from:
 
-- API người dùng.
-- API quản trị.
-- Consumer của queue.
-- Scheduler.
-- CLI vận hành.
-- Một service khác.
-- Workflow tự động.
+- User APIs.
+- Administrative APIs.
+- Queue consumers.
+- Schedulers.
+- Operational CLIs.
+- Another service.
+- Automated workflows.
 
-Nếu chỉ kiểm tra ở controller mà một job gọi trực tiếp hàm ghi dữ liệu, nguyên tắc chưa được bao phủ.
+Checking only in an HTTP controller while a background job directly calls the data-writing function leaves the principle unfulfilled.
 
-Có thể đặt enforcement tại một ranh giới service dùng chung, hoặc thiết kế PEP thích hợp cho từng đường. Điều cần chứng minh là mọi đường thực hiện tác động đều có kiểm tra quyền tương ứng, không chỉ là code có xuất hiện một hàm `checkPermission`.
+Enforcement can be placed at a shared service boundary, or an appropriate PEP can be designed for each path. What must be demonstrated is that every path executing side effects performs corresponding permission checks, not merely that a `checkPermission` function exists somewhere in the codebase.
 
-## 6. Kiểm tra ở mức đối tượng và trường dữ liệu
+## 6. Checks at object and field level
 
-### 6.1. Mức đối tượng
+### 6.1. Object level
 
-Lan được đọc một tài liệu không có nghĩa được đọc mọi tài liệu cùng loại.
+Lan being allowed to read one document does not mean Lan may read every document of that type.
 
-Ví dụ, truy vấn có tenant scope:
+For example, a tenant-scoped query:
 
 ```sql
 SELECT document_id, tenant_id, owner_id, classification, version
@@ -208,92 +208,92 @@ WHERE tenant_id = :requested_and_checked_tenant_id
   AND document_id = :document_id;
 ```
 
-Điều kiện tenant giúp giới hạn việc phân giải tài nguyên, nhưng vẫn cần kiểm tra quyền theo tài liệu nếu chính sách yêu cầu. Trong cùng tenant, tài liệu có thể chỉ cho một nhóm cụ thể đọc.
+The tenant condition helps scope resource resolution, yet document-level permission checks are still needed if policy requires them. Within the same tenant, a document may be readable only by a specific group.
 
-Ngược lại, kiểm tra role mà sau đó thực hiện truy vấn không giữ tenant scope có thể làm kết quả được áp dụng sai phạm vi.
+Conversely, checking a role and then running a query without maintaining tenant scope can cause results to be applied to the wrong scope.
 
-### 6.2. Mức trường
+### 6.2. Field level
 
-Quyền chỉnh hồ sơ có thể chỉ bao gồm tên hiển thị và số liên lạc. Không vì vậy cho phép cập nhật `role`, `tenant_id` hoặc trạng thái xác thực bằng cùng một payload.
+Profile editing permission might cover only display name and contact number. That must not allow updating `role`, `tenant_id`, or verification status via the same payload.
 
-Cần xác định những trường được phép ghi và những hành động nhạy cảm cần permission riêng. Không bind mọi field từ request vào entity rồi hy vọng quyền trên endpoint đã đủ.
+Define which fields are writable and which sensitive actions need separate permissions. Do not bind every request field directly onto an entity and hope endpoint-level permissions suffice.
 
-Ở chiều đọc, một người có thể được xem thông tin yêu cầu hỗ trợ nhưng không được xem ghi chú mật hoặc credential đi kèm. Response cần phản ánh đúng quyền trên dữ liệu, thay vì serialize toàn bộ đối tượng nội bộ.
+On the read side, someone may view support ticket details without viewing confidential notes or attached credentials. Responses must reflect data-level permissions rather than serializing the entire internal object.
 
-### 6.3. Quan hệ tài nguyên
+### 6.3. Resource relationships
 
-Với URL như:
+With a URL such as:
 
 ```http
 GET /projects/project-12/documents/doc-82
 ```
 
-Cần xác minh `doc-82` thực sự thuộc `project-12`, rồi đánh giá quyền theo các quan hệ đúng. Không kiểm tra quyền trên project được phép rồi tải một document ID không liên quan ở bước sau.
+Verify that `doc-82` actually belongs to `project-12`, then evaluate permissions along the proper relationships. Do not check permission on an allowed project and subsequently load an unrelated document ID.
 
-## 7. Mỗi request không nhất thiết là một lần đọc lại mọi dữ liệu
+## 7. Every request does not necessarily re-read all data
 
-Cơ chế phân quyền có thể dùng policy cục bộ, session phía máy chủ, token có phạm vi hoặc cache quyết định. Tuy vậy, cách tối ưu phải giữ đúng ý nghĩa và giới hạn của bằng chứng.
+Authorization mechanisms may use local policies, server-side sessions, scoped tokens, or decision caches. Still, optimizations must preserve the meaning and limits of the evidence.
 
-### 7.1. Snapshot trong token
+### 7.1. Snapshots inside tokens
 
-Role hoặc scope trong token thường phản ánh thông tin ở lúc phát hành. Nó có thể không còn khớp sau khi quyền bị thay đổi.
+Roles or scopes in a token typically reflect state at issuance time. They may become stale after permissions change.
 
-Scope cũng thường là giới hạn của những hành động mà credential có thể yêu cầu, không phải bằng chứng độc lập rằng subject được phép đối với mọi resource ID.
+Scopes also typically limit which actions a credential may request, rather than serving as standalone proof that the subject is authorized for every resource ID.
 
-Cần xác định rõ điều kiện nào API chấp nhận từ token, điều kiện nào phải lấy từ trạng thái hiện tại và cơ chế thu hồi áp dụng.
+Clearly define which conditions the API accepts from the token, which must come from current state, and what revocation mechanism applies.
 
-### 7.2. Cache quyết định
+### 7.2. Decision caching
 
-Một cache an toàn về ý nghĩa cần xét những đầu vào ảnh hưởng tới quyền, chẳng hạn:
+A semantically safe cache must account for inputs affecting permissions, such as:
 
 ```text
 subject + tenant + action + resource
-+ caller/ủy quyền nếu chính sách sử dụng
-+ phiên bản quyền và thuộc tính liên quan
++ caller/delegation if used by policy
++ permission version and relevant attributes
 ```
 
-Có thể dùng phiên bản hoặc cơ chế vô hiệu hóa thay cho việc nhồi mọi thuộc tính vào khóa. Nhưng cache chỉ theo user ID không đủ nếu người dùng có quyền khác nhau theo tenant và tài nguyên.
+Versions or invalidation mechanisms can replace stuffing every attribute into the key. However, caching solely by user ID is insufficient when a user holds different permissions across tenants and resources.
 
-Một ALLOW cho đọc tài liệu không được dùng cho xóa tài liệu. Một ALLOW trước khi tài liệu chuyển thành hạn chế không được giữ vô hạn sau thay đổi đó.
+An `ALLOW` to read a document must not be used to delete it. An `ALLOW` cached before a document became restricted must not persist indefinitely after that change.
 
-### 7.3. Độ trễ thu hồi
+### 7.3. Revocation latency
 
-Giả sử:
+Suppose:
 
 ```text
-T0: Lan được cấp quyền đọc.
-T1: API cho phép một request hợp lệ.
-T2: Quyền của Lan bị thu hồi.
-T3: Lan gửi request mới bằng token còn hạn.
+T0: Lan is granted read permission.
+T1: API allows a valid request.
+T2: Lan's permission is revoked.
+T3: Lan sends a new request with an unexpired token.
 ```
 
-T3 cần được xử lý theo cơ chế thu hồi và giới hạn độ trễ mà hệ thống đã định nghĩa. Nếu yêu cầu thu hồi tức thời, kiến trúc phải có cơ chế kiểm tra đủ mới hoặc vô hiệu hóa tương ứng; chỉ chờ token tự hết hạn không đáp ứng yêu cầu đó.
+T3 must be handled per the system's defined revocation mechanism and latency bounds. If immediate revocation is required, the architecture needs sufficiently fresh state checks or corresponding invalidation; merely waiting for tokens to expire does not meet that requirement.
 
-Không tuyên bố “đã kiểm tra trên mỗi request nên thu hồi ngay” khi mỗi lần kiểm tra vẫn dùng cùng một snapshot cũ.
+Do not claim "checked on every request so revocation is immediate" when every check still consults the same stale snapshot.
 
-## 8. Cạnh tranh giữa kiểm tra và thực hiện
+## 8. Races between checking and execution
 
-Kiểm tra ở đầu request chưa tự bảo đảm điều kiện còn đúng ở thời điểm cập nhật.
+Checking at the start of a request does not automatically guarantee conditions remain true at update time.
 
-Ví dụ:
+For example:
 
 ```text
-1. Request được phép sửa vì Lan là owner.
-2. Một giao dịch khác chuyển owner.
-3. Request đầu tiên ghi dữ liệu theo kết quả cũ.
+1. Request is permitted to edit because Lan is the owner.
+2. Another transaction transfers ownership.
+3. The first request writes data based on the stale check.
 ```
 
-Cần xác định điểm nhất quán mà nghiệp vụ yêu cầu và những thay đổi làm quyết định mất hiệu lực.
+Identify the consistency guarantees required by the business logic and which changes invalidate a decision.
 
-Các biện pháp có thể gồm:
+Measures can include:
 
-- Giao dịch với cơ chế khóa được các luồng liên quan cùng tuân thủ.
-- Kiểm tra phiên bản tài nguyên khi ghi.
-- Kiểm tra phiên bản quyền hoặc trạng thái grant theo cơ chế phù hợp.
-- Thao tác dữ liệu có điều kiện.
-- Đánh giá lại trước một giai đoạn nhạy cảm của workflow.
+- Transactions with locking followed consistently by all relevant flows.
+- Checking resource version upon write.
+- Checking permission version or grant state through an appropriate mechanism.
+- Conditional data operations.
+- Re-evaluating before sensitive workflow stages.
 
-Ví dụ kiểm tra phiên bản đối tượng:
+Example checking object version:
 
 ```sql
 UPDATE documents
@@ -304,121 +304,121 @@ WHERE tenant_id = :checked_tenant_id
   AND version = :evaluated_version;
 ```
 
-Câu lệnh này giúp phát hiện tài liệu đã thay đổi so với phiên bản được đánh giá. Nó chưa tự xử lý thay đổi membership hoặc policy nằm ở nơi khác. Cần có cơ chế tương ứng với từng điều kiện muốn bảo đảm.
+This statement detects if the document changed since the evaluated version. It does not by itself handle membership or policy changes stored elsewhere. Corresponding mechanisms are needed for each condition you intend to assure.
 
-Nếu không còn hàng nào khớp, ứng dụng cần xử lý kết quả thay vì báo cập nhật thành công. Không chuyển nhánh không khớp thành một lần thử lại bỏ kiểm tra quyền hoặc bỏ tenant scope.
+If zero rows match, the application must handle that outcome instead of reporting update success. Do not turn a mismatch branch into a retry that drops permission checks or tenant scope.
 
-## 9. Danh sách, batch, export và request lặp
+## 9. Lists, batches, exports, and repeated requests
 
-### 9.1. Danh sách và tìm kiếm
+### 9.1. Lists and search
 
-Quyền gọi endpoint tìm kiếm không cho phép trả toàn bộ kết quả trong hệ thống.
+Permission to call a search endpoint does not allow returning all results in the system.
 
-Có thể biểu diễn chính sách bằng bộ lọc truy vấn hoặc đánh giá phù hợp trên tập tài nguyên. Không bắt buộc mỗi hàng phải gọi PDP từ xa riêng lẻ, nhưng kết quả cuối cùng và dữ liệu liên quan phải nằm trong phạm vi được phép.
+Policies can be expressed as query filters or appropriate evaluations over the resource set. Calling a remote PDP separately per row is not mandatory, provided final results and related data remain strictly within permitted scope.
 
-Tổng số kết quả, facet, gợi ý, preview và số trang cũng có thể tiết lộ dữ liệu ngoài quyền. Không chỉ ẩn nội dung từng hàng mà bỏ qua các trường tổng hợp này.
+Total counts, facets, suggestions, previews, and page counts can also disclose out-of-scope data. Do not hide row contents while overlooking these aggregate fields.
 
-### 9.2. Batch
+### 9.2. Batches
 
-Một batch có nhiều ID cần kiểm tra quyền đối với các phần tử liên quan, không chỉ ID đầu tiên hoặc tenant của request.
+A batch containing multiple IDs must check permissions for the relevant items, not just the first ID or the request's tenant.
 
-Ứng dụng phải xác định hợp đồng: toàn bộ cùng thành công hay cho phép kết quả từng phần. Nếu yêu cầu nguyên tử, cần kết hợp đánh giá quyền với cơ chế thực hiện dữ liệu phù hợp; không cập nhật vài đối tượng rồi mới phát hiện một đối tượng bị cấm.
+The application must define its contract: all-or-nothing or partial results. If atomicity is required, pair permission evaluation with appropriate data execution; do not update several objects only to discover later that one object was forbidden.
 
-### 9.3. Export
+### 9.3. Exports
 
-Quyền xem một trang dữ liệu không nhất thiết bao gồm quyền xuất toàn bộ. Export cần xem xét phạm vi, số lượng, loại dữ liệu và nơi nhận theo chính sách.
+Permission to view a page of data does not necessarily include permission to export everything. Exports must evaluate scope, volume, data types, and destination per policy.
 
-Job export còn cần được kiểm tra tại lúc thực thi theo mô hình grant hoặc ủy quyền đã chọn. File kết quả là một tài nguyên riêng; tải file cũng cần có quyền thích hợp.
+Export jobs also need execution-time checks under the chosen grant or delegation model. The resulting file is a separate resource; downloading that file also requires appropriate permission.
 
-### 9.4. Retry và idempotency
+### 9.4. Retries and idempotency
 
-Idempotency giúp tránh lặp tác động, không thay thế phân quyền.
+Idempotency prevents duplicate side effects; it does not replace authorization.
 
-Một request lặp có cùng idempotency key vẫn cần được gắn với chủ thể, tenant và thao tác đúng. Không cho một người dùng nhận lại response nhạy cảm của người khác chỉ vì đoán được hoặc tái sử dụng key.
+A repeated request with the same idempotency key must still be bound to the right subject, tenant, and operation. Do not let one user receive another user's sensitive response merely by guessing or reusing a key.
 
-Khi quyền đã thay đổi, việc trả kết quả cũ hoặc cho tiếp tục truy cập cần tuân theo chính sách hiện tại và hợp đồng của thao tác. Không dùng “đã chạy lần trước” làm lý do bỏ mọi kiểm tra ở request sau.
+When permissions have changed, returning cached old results or continuing access must follow current policy and the operation's contract. Do not use "already ran last time" as a reason to skip checks on subsequent requests.
 
-## 10. Async, kết nối dài và liên kết truy cập trực tiếp
+## 10. Async, long-lived connections, and direct access links
 
-### 10.1. Queue và tác vụ nền
+### 10.1. Queues and background tasks
 
-Message có `user_id` không tự chứng minh job được hành động thay người đó. Consumer cần xác thực nguồn và kiểm tra grant hoặc ủy quyền theo mô hình đã chọn.
+A message containing `user_id` does not automatically prove the job may act on that user's behalf. Consumers must authenticate the source and check grants or delegations under the chosen model.
 
-Người khởi tạo được lưu cho audit và chủ thể có quyền thực thi có thể khác nhau. Một job hệ thống có grant riêng cần được đánh giá như workload; một job theo ủy quyền người dùng cần tôn trọng giới hạn và hiệu lực của ủy quyền.
+The initiator recorded for auditing and the subject holding execution rights may differ. A system job with its own grant must be evaluated as a workload; a job acting under user delegation must respect delegation limits and validity.
 
-Tenant bị khóa hoặc grant hết hạn trước lúc consumer chạy phải được xử lý theo chính sách, thay vì mặc định cho phép vì message được tạo trước đó.
+A tenant locked or grant expired before the consumer runs must be handled per policy, rather than defaulting to allow because the message was enqueued earlier.
 
-### 10.2. WebSocket và stream
+### 10.2. WebSockets and streams
 
-Xác thực khi mở kết nối không tự cấp quyền cho mọi message và subscription trên kết nối.
+Authenticating on connection open does not automatically authorize every message and subscription over that connection.
 
-Cần kiểm tra khi đăng ký tài nguyên hoặc kênh mới, khi thực hiện hành động và khi điều kiện yêu cầu đánh giá lại xuất hiện. Với luồng server chủ động đẩy dữ liệu, phải có cơ chế ngừng gửi khi quyền thay đổi theo yêu cầu thu hồi.
+Check permissions when subscribing to new resources or channels, when performing actions, and when triggers requiring re-evaluation occur. For server-pushed streams, there must be a mechanism to stop sending when permissions change per revocation requirements.
 
-Không nhất thiết kiểm tra lại từng byte dữ liệu. Cần xác định đơn vị hành động, điểm đánh giá lại và độ trễ chấp nhận được, sao cho phiên dài không trở thành quyền vô thời hạn.
+Checking every single byte is unnecessary. Define the unit of action, re-evaluation points, and acceptable latency so long-lived sessions do not turn into perpetual permissions.
 
-### 10.3. Liên kết tải trực tiếp
+### 10.3. Direct download links
 
-Một URL cho phép tải object có thể đóng vai trò quyền truy cập trong điều kiện mà nơi lưu trữ thực thi. Việc cấp URL phải được phân quyền và phạm vi tải cần được giới hạn phù hợp.
+A URL granting object download acts as an access capability under conditions enforced by the storage service. Issuing the URL must be authorized, and download scope appropriately bounded.
 
-Sau khi URL được phát hành, khóa phiên ứng dụng không tự bảo đảm URL hết hiệu lực. Nếu cần thu hồi sớm, kiến trúc phải dùng cơ chế được nơi phục vụ object hỗ trợ hoặc một cổng tải có thể kiểm tra quyền.
+Once issued, locking the application session does not guarantee the URL stops working. If early revocation is required, the architecture must use a mechanism supported by the object store or a download gateway capable of checking permissions.
 
-### 10.4. Cache response và các biến thể request
+### 10.4. Response caching and request variants
 
-Không để cache response có dữ liệu riêng tái sử dụng kết quả cho subject hoặc tenant khác chỉ vì URL giống nhau.
+Never let cached responses containing private data be reused across subjects or tenants merely because URLs match.
 
-Request chỉ lấy metadata, HEAD hoặc request có điều kiện vẫn có thể tiết lộ sự tồn tại, phiên bản hoặc thuộc tính tài nguyên. Chúng cần đi qua chính sách phù hợp; không mặc định bỏ kiểm tra vì không trả toàn bộ nội dung.
+Metadata-only, `HEAD`, or conditional requests can still disclose resource existence, version, or attributes. They must pass through appropriate policies; do not skip checks merely because full content is not returned.
 
-## 11. Xử lý thiếu bằng chứng, lỗi và tài nguyên công khai
+## 11. Handling missing evidence, errors, and public resources
 
-Default deny có nghĩa request không có căn cứ cho phép phù hợp không được thực hiện tác động được bảo vệ. Thiếu một field bắt buộc hoặc lỗi đánh giá không nên trở thành quyền mặc định.
+Default deny means requests without a matching allow basis must not perform protected actions. A missing required field or evaluation error should not become an implicit grant.
 
-Cần phân biệt:
+Distinguish between:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 |---|---|
-| Credential không hợp lệ hoặc không đáp ứng yêu cầu xác thực | Chưa có danh tính được chấp nhận cho luồng |
-| Danh tính hợp lệ nhưng không có quyền | Quyết định từ chối theo chính sách |
-| Không thể lấy thuộc tính hoặc đánh giá policy | Lỗi vận hành hoặc chưa đủ căn cứ |
-| Tài nguyên công khai theo một policy rõ ràng | Có thể cho anonymous thực hiện hành động được công khai |
+| Invalid credential or authentication requirement unmet | No accepted identity for the flow yet |
+| Valid identity without permission | Policy-based denial decision |
+| Unable to retrieve attributes or evaluate policy | Operational error or insufficient basis |
+| Public resource under an explicit policy | Anonymous callers may perform the published action |
 
-Các tình huống này có thể cần phản hồi khác nhau, nhưng không được làm lộ dữ liệu trước khi quyền được xác nhận. Quy ước phản hồi cũng cần cân nhắc việc tiết lộ sự tồn tại của tài nguyên.
+These situations may warrant different responses, yet none may disclose data before permissions are confirmed. Response conventions must also consider resource-existence disclosure.
 
-Khi hệ thống phân quyền lỗi, không chuyển sang “cho phép mọi user đã đăng nhập”. Nếu có chế độ suy giảm, nó cần được thiết kế trước với nguồn chính sách được tin cậy, hiệu lực và phạm vi hành động rõ ràng.
+When the authorization system fails, do not switch to "allow all logged-in users". If a degraded mode exists, it must be pre-designed with trusted policy sources, clear validity, and explicit action scope.
 
-“Trên mỗi request” không có nghĩa buộc mọi trang công khai phải có user account. Nó có nghĩa quyền truy cập công khai cũng là một quyết định rõ ràng cho hành động và tài nguyên đó. Các endpoint hạ tầng hoặc request hỗ trợ giao thức cần có chính sách riêng; không được dùng chúng như lối vào để bỏ qua kiểm tra trên hành động nghiệp vụ.
+"On every request" does not mean forcing every public page to require a user account. It means public access is itself an explicit decision for that action and resource. Infrastructure endpoints or protocol-helper requests need dedicated policies; never use them as entry points to bypass business action checks.
 
-Xác thực bổ sung có thể là điều kiện để cho phép một hành động nhạy cảm. Nhưng người đã bị thu hồi membership không được lấy lại quyền chỉ bằng việc thực hiện MFA.
+Additional authentication may be a condition to allow a sensitive action. However, someone whose membership was revoked must not regain permissions merely by completing MFA.
 
-## 12. Ví dụ kiểm chứng theo chuỗi request
+## 12. Request-sequence verification examples
 
-Giả sử:
+Suppose:
 
 ```text
 Lan / tenant-an:
-    doc-82: được đọc, không được xóa
-    doc-99: không được đọc
+    doc-82: readable, not deletable
+    doc-99: not readable
 
 Lan / tenant-binh:
-    không có membership
+    no membership
 ```
 
-Các request cần được xử lý độc lập theo đầu vào của chúng:
+Requests must be handled independently according to their inputs:
 
-| Request hoặc thay đổi | Kết quả mong đợi |
+| Request or change | Expected result |
 |---|---|
-| Đọc doc-82 trong tenant An | Trả dữ liệu trong phạm vi được phép |
-| Đọc doc-99 bằng cùng session | Từ chối |
-| Xóa doc-82 sau lần đọc thành công | Từ chối |
-| Đổi tenant trong URL sang tenant Bình | Không sử dụng quyền tenant An |
-| Gửi owner hoặc role tự khai trong body | Không lấy làm bằng chứng cấp quyền |
-| Gọi endpoint nội bộ để đọc doc-99 | Vẫn kiểm tra quyền tương ứng |
-| Batch chứa doc-82 và doc-99 | Áp dụng chính sách cho từng phần tử và hợp đồng batch |
-| Lan bị đình chỉ rồi gọi lại bằng token còn hạn | Áp dụng cơ chế thu hồi với độ trễ đã xác định |
-| PDP không trả lời | Không tự mở quyền |
-| Một request lặp dùng idempotency key của người khác | Không trả lại dữ liệu ngoài quyền |
-| Đăng ký thêm tài liệu trên WebSocket | Kiểm tra quyền đối với subscription mới |
-| Một job cũ chạy sau khi tenant bị khóa | Xử lý theo trạng thái và grant hợp lệ hiện tại |
+| Read doc-82 in tenant An | Return data within permitted scope |
+| Read doc-99 using the same session | Deny |
+| Delete doc-82 after a successful read | Deny |
+| Switch tenant in URL to tenant Binh | Does not use tenant An permissions |
+| Send self-declared owner or role in body | Not treated as authorization evidence |
+| Call internal endpoint to read doc-99 | Still checks corresponding permissions |
+| Batch containing doc-82 and doc-99 | Applies policy to each item and follows batch contract |
+| Lan suspended then calls again with unexpired token | Applies revocation mechanism within defined latency |
+| PDP fails to respond | Does not automatically open access |
+| Repeated request uses another user's idempotency key | Does not return out-of-scope data |
+| Subscribe to additional document on WebSocket | Checks permissions for the new subscription |
+| Old job runs after tenant is locked | Handled per current state and valid grant |
 
-Audit hữu ích khi liên kết được subject, caller, tenant, action, resource, quyết định và kết quả thực thi. Không ghi token hoặc secret vào log. Những lần từ chối cũng cần có thông tin đủ để phân biệt lỗi cấu hình với hành vi yêu cầu ngoài phạm vi, trong giới hạn lưu trữ và truy cập đã được quy định.
+Auditing is useful when linking subject, caller, tenant, action, resource, decision, and execution outcome. Never log tokens or secrets. Denials also need enough detail to distinguish configuration errors from out-of-scope attempts, within defined retention and access limits.
 
-Authorization on every request giữ cho quyền truy cập luôn gắn với hành động cụ thể thay vì một lần đăng nhập trong quá khứ. Kiểm soát này có hiệu lực khi bao phủ mọi đường thực hiện tác động, sử dụng ngữ cảnh đáng tin cậy và giữ đúng phạm vi cùng hiệu lực của các quyết định được dùng lại.
+Authorization on every request keeps access rights tied to specific actions rather than a past login event. This control is effective when covering every side-effect path, using trusted context, and preserving proper scope and validity for reused decisions.

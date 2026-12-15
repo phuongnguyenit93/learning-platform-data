@@ -1,12 +1,12 @@
-# JWK trong JOSE Header và rủi ro tin vào khóa nhúng do bên gửi cung cấp
+# JWK in the JOSE Header and the Risk of Trusting Sender-Supplied Embedded Keys
 
-## 1. JWK trong JOSE Header là gì?
+## 1. What Is a JWK in the JOSE Header?
 
-JSON Web Key (JWK) là cấu trúc JSON biểu diễn một khóa mật mã cùng metadata liên quan như loại khóa, mục đích sử dụng và thuật toán. JOSE Header Parameter **jwk** cho phép nhúng trực tiếp một JWK vào header của JWS hoặc JWE.
+A JSON Web Key (JWK) is a JSON structure representing a cryptographic key along with related metadata such as key type, intended use, and algorithm. The JOSE Header Parameter **jwk** allows embedding a JWK directly into the header of a JWS or JWE.
 
-Theo RFC 7515, **jwk trong JWS biểu diễn khóa công khai tương ứng với khóa đã dùng để ký JWS**. Theo RFC 7516, **jwk trong JWE biểu diễn khóa công khai của recipient mà JWE được mã hóa tới**, giúp recipient xác định khóa riêng cần dùng để giải mã.
+Per RFC 7515, **jwk in a JWS represents the public key corresponding to the key used to sign the JWS**. Per RFC 7516, **jwk in a JWE represents the recipient's public key to which the JWE was encrypted**, helping the recipient identify the private key needed for decryption.
 
-Ví dụ JWS:
+JWS example:
 
 ~~~json
 {
@@ -21,7 +21,7 @@ Ví dụ JWS:
 }
 ~~~
 
-Ví dụ JWE:
+JWE example:
 
 ~~~json
 {
@@ -35,46 +35,46 @@ Ví dụ JWE:
 }
 ~~~
 
-Các giá trị trong ví dụ là placeholder, không phải khóa có thể sử dụng.
+The values in these examples are placeholders, not usable keys.
 
-JWK trong header là tham số tùy chọn. Nó giúp mang thông tin khóa cùng đối tượng JOSE, nhưng **không tự chứng minh khóa thuộc về một issuer, người dùng, tổ chức hay recipient cụ thể**. Đây là điểm quan trọng nhất khi xử lý khóa do chính bên gửi nhúng vào token.
+An embedded JWK in the header is an optional parameter. It helps carry key information alongside the JOSE object, but **does not by itself prove that the key belongs to a specific issuer, user, organization, or recipient**. This is the most critical point when handling keys embedded by the sender inside the token itself.
 
-## 2. Phân biệt JWK hợp lệ với khóa đáng tin cậy
+## 2. Distinguishing a Valid JWK from a Trusted Key
 
-Một JWK có thể chứa đầy đủ tham số toán học để thư viện import khóa và thực hiện thao tác mật mã. Điều đó chỉ trả lời câu hỏi:
+A JWK may contain complete mathematical parameters enabling a library to import the key and perform cryptographic operations. That only answers the question:
 
-> Khóa này có đúng cấu trúc và có thể dùng cho thuật toán được chỉ định hay không?
+> Is this key well-formed and usable with the specified algorithm?
 
-Nó chưa trả lời:
+It does not answer:
 
-> Ai sở hữu khóa này, ai đã đăng ký nó, và vì sao ứng dụng phải tin dữ liệu được bảo vệ bằng khóa này?
+> Who owns this key, who registered it, and why should the application trust data protected by this key?
 
-Ví dụ, một public JWK RSA hợp lệ có thể chứa kty, n và e. Thư viện có thể import khóa đó và xác minh một chữ ký RSA thành công. Nhưng bất kỳ ai cũng có thể tự tạo một cặp khóa RSA, công bố phần public trong JWK và ký dữ liệu bằng phần private của họ.
+For example, a valid RSA public JWK may contain kty, n, and e. A library can import that key and successfully verify an RSA signature. However, anyone can generate an RSA key pair, publish the public part in a JWK, and sign data with their private part.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish carefully:
 
-| Khái niệm | Điều nó chứng minh |
+| Concept | What It Proves |
 | --- | --- |
-| JWK hợp lệ về cú pháp | Dữ liệu khóa có cấu trúc phù hợp với định dạng JWK |
-| Khóa phù hợp thuật toán | Loại khóa và tham số có thể dùng với thuật toán dự kiến |
-| Chữ ký xác minh thành công bằng JWK nhúng | Người tạo chữ ký có quyền sử dụng private key tương ứng với public key được nhúng |
-| Khóa thuộc issuer đáng tin | Cần cơ chế xác lập nguồn gốc và liên kết khóa với issuer độc lập với lời khai trong token |
+| Syntactically valid JWK | Key data conforms to the JWK format |
+| Algorithm-compatible key | Key type and parameters can be used with the expected algorithm |
+| Signature verifies using embedded JWK | The signer had access to the private key matching the embedded public key |
+| Key belongs to a trusted issuer | Requires an origin and issuer-binding mechanism independent of token claims |
 
-Một chữ ký hợp lệ bằng khóa do token tự mang chỉ xác nhận **tính nhất quán mật mã giữa chữ ký và khóa đó**. Nó không tự xác nhận danh tính của bên phát hành. RFC 7515 mục 10.3 yêu cầu kỹ thuật quản lý khóa dùng để lấy public key phải xác thực nguồn gốc của khóa; nếu không, bên nhận không biết thực thể nào đã ký thông điệp.
+A valid signature under a key carried by the token itself confirms only **cryptographic consistency between the signature and that key**. It does not verify the issuer's identity. RFC 7515 Section 10.3 requires that the key management technique used to obtain the public key validate the origin of the key; otherwise, the recipient has no way to know which entity signed the message.
 
-## 3. Rủi ro tự cung cấp khóa trong JWS
+## 3. The Risk of Self-Supplied Keys in JWS
 
-Đây là tình huống nguy hiểm nhất khi ứng dụng sử dụng JWK trong header như nguồn khóa xác minh duy nhất.
+This is the most dangerous scenario when an application uses a JWK in the header as its sole verification key source.
 
-Giả sử một API chỉ nên chấp nhận access token do issuer https://identity.example phát hành. Kẻ tấn công có thể:
+Suppose an API should accept only access tokens issued by https://identity.example. An attacker can:
 
-1. Tạo cặp khóa riêng/công khai của chính họ.
-2. Đưa public key vào JOSE Header dưới tham số jwk.
-3. Tạo payload có các claim như iss, sub, aud và exp theo ý muốn.
-4. Ký JWS bằng private key của họ.
-5. Gửi token tới API.
+1. Generate their own private/public key pair.
+2. Put the public key into the JOSE Header under the jwk parameter.
+3. Craft a payload with desired claims such as iss, sub, aud, and exp.
+4. Sign the JWS with their private key.
+5. Send the token to the API.
 
-Header và payload minh họa:
+Illustrative header and payload:
 
 ~~~json
 {
@@ -98,23 +98,23 @@ Header và payload minh họa:
 }
 ~~~
 
-Nếu API lấy public key trực tiếp từ jwk, xác minh chữ ký bằng chính khóa đó rồi tin các claim mà không kiểm tra quan hệ giữa khóa và issuer, chữ ký sẽ hợp lệ. Kẻ tấn công đã tạo cả khóa lẫn chữ ký nên phép xác minh không phát hiện được việc khóa không thuộc issuer.
+If the API extracts the public key directly from jwk, verifies the signature with that key, and trusts the claims without verifying the relationship between the key and the issuer, the signature will check out. Because the attacker generated both the key and the signature, verification fails to detect that the key does not belong to the issuer.
 
-**Sai lầm cốt lõi:** dùng khóa mà token tự khai để chứng minh chính token đó đến từ một issuer đã được tin cậy.
+**Core mistake:** using a key self-declared by the token to prove that the very same token came from a trusted issuer.
 
-### Chữ ký có bảo vệ jwk thì đã đủ chưa?
+### Does Signature Protection over jwk Suffice?
 
-Trong JWS Compact Serialization, toàn bộ protected header được đưa vào signing input. Vì vậy, jwk trong protected header được bảo vệ cùng chữ ký. Điều đó ngăn người trung gian sửa khóa mà không làm chữ ký mất hiệu lực.
+In JWS Compact Serialization, the entire protected header is included in the signing input. Hence, jwk in the protected header is covered by the signature, preventing an intermediary from altering the key without invalidating the signature.
 
-Tuy nhiên, kẻ tấn công tạo token từ đầu vẫn có thể đưa **khóa công khai của chính họ** vào protected header rồi ký toàn bộ header và payload bằng private key tương ứng. Chữ ký bảo vệ mối liên hệ giữa token và khóa được khai báo; nó không tạo ra một mối liên hệ đáng tin cậy giữa khóa đó và issuer.
+However, an attacker creating a token from scratch can put **their own public key** into the protected header and sign both header and payload with the corresponding private key. The signature protects the binding between the token and the declared key; it creates no trusted binding between that key and the issuer.
 
-Nói cách khác, tính toàn vẹn của header và nguồn gốc đáng tin cậy của khóa là hai vấn đề khác nhau.
+In other words, header integrity and trusted key provenance are two separate problems.
 
-## 4. Rủi ro và cách hiểu jwk trong JWE
+## 4. Risks and Interpretation of jwk in JWE
 
-Trong JWE, jwk có vai trò khác JWS. Theo RFC 7516, nó biểu diễn public key mà JWE được mã hóa tới và có thể giúp recipient xác định private key tương ứng để giải mã.
+In JWE, jwk serves a different role from JWS. Per RFC 7516, it represents the public key to which the JWE was encrypted and may help the recipient identify the corresponding private key for decryption.
 
-Ví dụ, bên gửi mã hóa CEK hoặc nội dung theo cơ chế sử dụng public key của recipient. Header có thể mang JWK của public key đó:
+For example, the sender encrypts the CEK or content using the recipient's public key. The header may carry the JWK of that public key:
 
 ~~~json
 {
@@ -128,36 +128,36 @@ Ví dụ, bên gửi mã hóa CEK hoặc nội dung theo cơ chế sử dụng p
 }
 ~~~
 
-Recipient có thể dùng thông tin này để tìm private key tương ứng trong kho khóa của mình. Các giới hạn quan trọng:
+The recipient can use this information to locate the matching private key in its keystore. Crucial constraints:
 
-- JWK nhúng phải được đối chiếu với khóa recipient đã được quản trị hoặc cấu hình tin cậy.
-- Không import một khóa riêng tùy ý từ token để thay thế kho khóa recipient.
-- Không để jwk quyết định tùy ý tenant, tài khoản, kho khóa hoặc phạm vi giải mã.
-- Nếu public key không khớp với một khóa recipient được phép, từ chối JWE.
+- The embedded JWK must be matched against an administratively governed or trusted configured recipient key.
+- Never import an arbitrary private key from a token to replace or augment the recipient keystore.
+- Never let jwk arbitrarily choose tenant, account, keystore, or decryption scope.
+- If the public key does not match an allowed recipient key, reject the JWE.
 
-**Giải mã JWE thành công không tự chứng minh danh tính người gửi.** Với cơ chế mã hóa dùng public key recipient, bất kỳ ai có public key đó đều có thể tạo ciphertext gửi cho recipient. Authentication tag của JWE bảo vệ tính toàn vẹn của ciphertext/plaintext theo cơ chế mã hóa có xác thực; nó không tự tạo chữ ký định danh issuer. Nếu cần xác minh nguồn phát hành, phải có chữ ký JWS hoặc một cơ chế xác thực nguồn gốc khác theo profile.
+**Successful JWE decryption does not automatically prove the sender's identity.** With encryption using the recipient's public key, anyone possessing that public key can craft ciphertext for the recipient. The JWE authentication tag protects ciphertext/plaintext integrity via authenticated encryption; it does not produce a signature identifying the issuer. If issuer verification is needed, a JWS signature or another profile-defined origin authentication mechanism must be used.
 
-Không nhầm jwk với epk trong các thuật toán ECDH-ES. epk biểu diễn ephemeral public key phục vụ phép thỏa thuận khóa; nó có vai trò và quy tắc riêng.
+Do not confuse jwk with epk in ECDH-ES algorithms. epk represents an ephemeral public key used in key agreement; it has its own role and rules.
 
-## 5. JWK cần một trust anchor độc lập
+## 5. A JWK Requires an Independent Trust Anchor
 
-Để tin một public JWK, ứng dụng cần cơ chế độc lập liên kết khóa với danh tính hoặc vai trò được phép. Một số mô hình thường dùng:
+To trust a public JWK, an application needs an independent mechanism binding the key to an authorized identity or role. Common models include:
 
-| Cơ chế | Cách xác lập tin cậy |
+| Mechanism | How Trust Is Established |
 | --- | --- |
-| Khóa được cấu hình/pin trước | So sánh JWK hoặc thumbprint với khóa đã được quản trị và gắn với issuer |
-| JWKS đã cấu hình cho issuer | Tìm khóa trong JWKS lấy từ nguồn tin cậy đã gắn với issuer; không lấy nguồn từ token |
-| PKIX/X.509 | Xác minh certificate chain tới trust anchor, kiểm tra danh tính và xác nhận public key trong JWK khớp public key của certificate |
-| Đăng ký khóa ngoài băng | Khóa được đăng ký qua quy trình xác thực danh tính và cấp quyền độc lập với token đang xác minh |
-| Ràng buộc khóa trong một giao thức chuyên biệt | Kiểm tra thumbprint/confirmation claim hoặc bằng chứng sở hữu khóa theo đúng profile |
+| Preconfigured / pinned key | Compare the JWK or thumbprint against a key governed and bound to the issuer |
+| Configured issuer JWKS | Locate the key in a JWKS fetched from a trusted source bound to the issuer; never take the source from the token |
+| PKIX/X.509 | Validate the certificate chain to a trust anchor, check identity, and confirm the public key in the JWK matches the certificate's public key |
+| Out-of-band key registration | Key is registered via an identity-verified and authorized workflow independent of the token being verified |
+| Key binding in a specialized protocol | Verify thumbprint/confirmation claims or proof of possession per the exact profile |
 
-RFC 7517 mục 9.1 nhấn mạnh rằng mức độ tin cậy dành cho dữ liệu được bảo vệ bằng một khóa không thể cao hơn mức tin cậy dành cho cách lấy khóa và thực thể xác nhận mối liên hệ giữa danh tính với khóa.
+RFC 7517 Section 9.1 emphasizes that the trust placed in data protected by a key can be no greater than the trust placed in how the key was obtained and the entity vouching for the binding between the identity and the key.
 
-### Dùng thumbprint để so khớp khóa
+### Using Thumbprints to Match Keys
 
-RFC 7638 định nghĩa JWK Thumbprint: một fingerprint được tính từ tập thành viên JWK bắt buộc đã chuẩn hóa cho loại khóa tương ứng. Thumbprint có thể được dùng để pin hoặc đối chiếu public key.
+RFC 7638 defines the JWK Thumbprint: a fingerprint computed from a canonicalized set of required JWK members for the corresponding key type. Thumbprints can be used to pin or match public keys.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 expected = configuredThumbprintForIssuer
@@ -166,96 +166,96 @@ received = jwkThumbprint(publicJwkFromHeader)
 require safeEquality(expected, received)
 ~~~
 
-Không tính fingerprint bằng cách hash nguyên văn JSON JWK tùy ý, vì thứ tự thuộc tính, khoảng trắng và metadata bổ sung có thể khác nhau. Hãy dùng đúng thuật toán chuẩn hóa và thành viên được RFC 7638 quy định. Thumbprint giúp nhận diện chính xác vật liệu khóa; bản thân thumbprint cũng phải đến từ cấu hình hoặc kênh tin cậy.
+Do not compute a fingerprint by hashing arbitrary raw JWK JSON text, because property order, whitespace, and extra metadata can vary. Use the exact canonicalization algorithm and member set specified in RFC 7638. Thumbprints help uniquely identify key material; the expected thumbprint itself must also come from trusted configuration or a trusted channel.
 
-## 6. Kiểm tra JWK nhúng trước khi sử dụng
+## 6. Validating an Embedded JWK Before Use
 
-Ngay cả khi public JWK đến từ nguồn tin cậy, ứng dụng vẫn phải kiểm tra cấu trúc và sự phù hợp với chính sách.
+Even when a public JWK originates from a trusted source, the application must still validate its structure and policy compliance.
 
-### Kiểm tra loại khóa và tham số
+### Checking Key Type and Parameters
 
-- kty phải thuộc loại khóa mà profile cho phép, chẳng hạn RSA, EC hoặc OKP.
-- Với EC, kiểm tra crv và các tọa độ public key hợp lệ trên đường cong được phép.
-- Với RSA, kiểm tra modulus, public exponent và kích thước khóa theo yêu cầu an toàn hiện hành.
-- Với OKP, kiểm tra đúng đường cong/biến thể và độ dài public key.
-- Từ chối tham số bắt buộc bị thiếu, sai kiểu, ngoài miền hợp lệ hoặc có encoding không hợp lệ.
-- Kiểm tra alg, use và key_ops nếu có; các giá trị này phải tương thích với thao tác dự kiến.
-- Allowlist thuật toán phải do ứng dụng cấu hình; không để JWK hoặc JOSE Header tự mở rộng allowlist.
+- kty must be a key type permitted by the profile, such as RSA, EC, or OKP.
+- For EC, validate crv and valid public key coordinates on an allowed curve.
+- For RSA, validate modulus, public exponent, and key size per current security requirements.
+- For OKP, validate the exact curve/variant and public key length.
+- Reject missing required parameters, wrong types, out-of-range values, or invalid encodings.
+- Validate alg, use, and key_ops when present; these values must align with the intended operation.
+- The algorithm allowlist must be configured by the application; never let the JWK or JOSE Header expand the allowlist.
 
-### Chỉ chấp nhận public key trong JOSE Header
+### Accept Only Public Keys in the JOSE Header
 
-Tham số jwk của JWS/JWE mô tả public key theo định nghĩa tương ứng. Không đưa private key hoặc symmetric secret vào một header có thể được truyền, ghi log, lưu trữ hoặc quan sát bởi bên không được phép.
+The jwk parameter of JWS/JWE describes a public key per the corresponding specification. Never place private keys or symmetric secrets in a header that may be transmitted, logged, stored, or observed by unauthorized parties.
 
-Các thành viên JWK nhạy cảm có thể gồm:
+Sensitive JWK members can include:
 
-| Loại khóa | Thành viên private/secret cần bảo vệ |
+| Key Type | Private/Secret Members to Protect |
 | --- | --- |
 | RSA | d, p, q, dp, dq, qi, oth |
 | EC | d |
 | OKP | d |
-| Octet sequence (khóa đối xứng) | k |
+| Octet sequence (symmetric key) | k |
 
-Nếu phát hiện private hoặc symmetric key material trong jwk công khai, không sử dụng khóa đó; cần coi đây là sự cố lộ bí mật, đánh giá nơi token đã được gửi/lưu và thực hiện xoay vòng hoặc thu hồi khóa tương ứng.
+If private or symmetric key material is detected in a public jwk, do not use that key; treat it as a secret exposure incident, assess where tokens were sent or stored, and rotate or revoke the affected key.
 
-### Kiểm tra metadata và certificate
+### Validating Metadata and Certificates
 
-Nếu JWK chứa x5c, certificate đầu tiên phải chứa public key tương ứng với các thành viên khóa trong JWK. Nếu ứng dụng dùng certificate để xác lập danh tính, phải kiểm tra chuỗi certificate tới trust anchor, thời hạn, mục đích sử dụng và danh tính theo chính sách. Chỉ thấy x5c trong JWK không có nghĩa certificate đã được tin cậy.
+If a JWK contains x5c, the first certificate must hold the public key corresponding to the key members in the JWK. If the application uses certificates to establish identity, it must validate the certificate chain to a trust anchor, validity window, key usage, and identity per policy. Merely seeing x5c in a JWK does not mean the certificate is trusted.
 
-Các metadata như kid, use, key_ops và alg hỗ trợ lựa chọn và giới hạn thao tác; chúng không thay thế trust anchor.
+Metadata such as kid, use, key_ops, and alg assist in key selection and operation scoping; they do not replace a trust anchor.
 
-## 7. Bảo vệ và xử lý header trong các serialization
+## 7. Protecting and Processing Headers Across Serializations
 
 ### JWS Compact
 
-JWS Compact không có unprotected header riêng. JOSE Header nằm trong phần protected header và được đưa vào signing input. Tuy nhiên, như đã giải thích, chữ ký có thể được tạo bởi bất kỳ ai sở hữu private key tương ứng với JWK tự nhúng.
+JWS Compact has no separate unprotected header. The JOSE Header sits in the protected header and is part of the signing input. However, as explained, a signature can be created by anyone holding the private key matching a self-embedded JWK.
 
 ### JWS JSON Serialization
 
-JWS JSON Serialization có thể có protected header và unprotected header. RFC 7515 mục 6 quy định các tham số dùng để nhận diện khóa phải được integrity-protected nếu thông tin mà chúng mang được sử dụng trong một quyết định tin cậy. RFC cũng nêu ngoại lệ: nếu thông tin duy nhất được dùng trong quyết định là bản thân khóa, thay đổi tham số khiến một khóa khác được chọn sẽ làm xác minh thất bại.
+JWS JSON Serialization may have both protected and unprotected headers. RFC 7515 Section 6 requires parameters used to identify a key to be integrity-protected if the information they convey is used in a trust decision. The RFC also notes an exception: if the sole information used in the decision is the key itself, changing the parameter so a different key is chosen will cause verification to fail.
 
-Trong thiết kế xác thực issuer, nên đặt jwk và mọi metadata nhận diện danh tính/nguồn khóa trong protected header, đồng thời xác minh mối liên hệ với trust anchor độc lập. Không dựa vào giá trị unprotected để quyết định issuer, role hoặc quyền.
+In issuer-authentication designs, place jwk and all identity/key-source identification metadata in the protected header, and still verify the binding to an independent trust anchor. Never rely on unprotected values to decide issuer, role, or permissions.
 
 ### JWE
 
-Trong JWE Compact, protected header được xác thực trong quá trình mã hóa có xác thực. Trong JWE JSON Serialization, có protected header chung, shared unprotected header và header theo recipient. Ứng dụng phải tuân theo đúng phạm vi bảo vệ của từng tham số; metadata dùng trong quyết định tin cậy phải được bảo vệ và ràng buộc với recipient/key policy.
+In JWE Compact, the protected header is authenticated during authenticated encryption. In JWE JSON Serialization, there are shared protected, shared unprotected, and per-recipient headers. Applications must respect each parameter's protection scope; metadata used in trust decisions must be protected and bound to recipient/key policy.
 
-## 8. Quy trình xác minh JWS có jwk an toàn
+## 8. Safe JWS Verification Flow with jwk
 
-Giả sử một API chỉ chấp nhận access token do issuer đã cấu hình phát hành. API có thể xử lý như sau:
+Suppose an API only accepts access tokens issued by a configured issuer. The API can process them as follows:
 
-1. Chọn issuer và profile từ endpoint hoặc cấu hình tin cậy.
-2. Parse JWS và protected header theo quy tắc nghiêm ngặt; từ chối JSON sai định dạng hoặc tham số trùng lặp.
-3. Kiểm tra alg nằm trong allowlist của profile.
-4. Nếu header có jwk, parse như public JWK; từ chối private/secret material và kiểm tra loại khóa/tham số.
-5. So khớp JWK với khóa được pin, JWKS tin cậy hoặc cơ chế đăng ký đã xác thực. Nếu không có liên kết tin cậy, không chấp nhận JWK như căn cứ xác thực issuer.
-6. Chọn đúng một khóa xác minh phù hợp; không fallback sang thuật toán khác khi kiểm tra thất bại.
-7. Xác minh chữ ký JWS.
-8. Sau khi chữ ký hợp lệ, kiểm tra iss, aud, exp, nbf, typ, scope/quyền và các claim theo profile.
-9. Chỉ tạo ngữ cảnh xác thực và cấp quyền khi mọi điều kiện đều đạt.
+1. Select issuer and profile from the endpoint or trust configuration.
+2. Parse the JWS and protected header under strict rules; reject malformed JSON or duplicate parameters.
+3. Verify alg is in the profile's allowlist.
+4. If the header contains jwk, parse it as a public JWK; reject private/secret material and validate key type/parameters.
+5. Match the JWK against a pinned key, trusted JWKS, or verified registration mechanism. If no trusted binding exists, do not accept the JWK as proof of issuer.
+6. Select a single matching verification key; never fall back to another algorithm when checks fail.
+7. Verify the JWS signature.
+8. Once the signature is valid, validate iss, aud, exp, nbf, typ, scopes/permissions, and profile claims.
+9. Establish an authenticated context and grant permissions only when all conditions pass.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWS chưa tin cậy"] --> B["Chọn issuer/profile từ cấu hình endpoint"]
-    B --> C["Parse protected header và kiểm tra alg"]
-    C --> D{"Có jwk nhúng?"}
-    D -- Không --> E["Chọn khóa từ nguồn tin cậy đã cấu hình"]
-    D -- Có --> F["Parse public JWK và kiểm tra tham số"]
-    F --> G{"Có private/secret material?"}
-    G -- Có --> X["Từ chối và xử lý sự cố lộ khóa"]
-    G -- Không --> H["So khớp thumbprint/khóa với trust anchor"]
-    H --> I{"Khóa được tin cậy cho issuer?"}
-    I -- Không --> X
-    I -- Có --> E
-    E --> J["Xác minh chữ ký bằng thuật toán được phép"]
-    J --> K{"Chữ ký hợp lệ?"}
-    K -- Không --> X
-    K -- Có --> L["Kiểm tra iss, aud, thời hạn và profile"]
-    L --> M{"Claims hợp lệ?"}
-    M -- Không --> X
-    M -- Có --> N["Chấp nhận token"]
+    A["Receive untrusted JWS"] --> B["Select issuer/profile from endpoint config"]
+    B --> C["Parse protected header and check alg"]
+    C --> D{"Embedded jwk present?"}
+    D -- No --> E["Select key from preconfigured trusted source"]
+    D -- Yes --> F["Parse public JWK and validate parameters"]
+    F --> G{"Private/secret material present?"}
+    G -- Yes --> X["Reject and handle key exposure incident"]
+    G -- No --> H["Match thumbprint/key against trust anchor"]
+    H --> I{"Key trusted for issuer?"}
+    I -- No --> X
+    I -- Yes --> E
+    E --> J["Verify signature with allowed algorithm"]
+    J --> K{"Signature valid?"}
+    K -- No --> X
+    K -- Yes --> L["Validate iss, aud, lifetime, and profile"]
+    L --> M{"Claims valid?"}
+    M -- No --> X
+    M -- Yes --> N["Accept token"]
 ~~~
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 function verifyAccessToken(token, endpoint):
@@ -285,82 +285,82 @@ function verifyAccessToken(token, endpoint):
     return claims
 ~~~
 
-Đây là mã giả minh họa. Một profile có thể cấm hoàn toàn jwk trong header và chỉ dùng JWKS đã cấu hình. Nếu profile cho phép JWK nhúng, nó vẫn phải định nghĩa rõ cách liên kết khóa với issuer hoặc danh tính đã đăng ký.
+This is illustrative pseudocode. A profile may forbid jwk in headers altogether and rely solely on configured JWKS. If a profile allows embedded JWKs, it must explicitly define how keys are bound to an issuer or registered identity.
 
-## 9. Trường hợp giao thức chủ động dùng JWK nhúng
+## 9. When Protocols Intentionally Use Embedded JWKs
 
-Không phải mọi trường hợp nhúng JWK đều là lỗi. Một số giao thức cần public key ngay trong đối tượng để chứng minh quyền sở hữu khóa hoặc hỗ trợ trao đổi khóa. Điều kiện là giao thức phải có **quy tắc ràng buộc khóa với ngữ cảnh tin cậy**.
+Not every embedded JWK is a vulnerability. Some protocols require a public key inside the object to prove key possession or facilitate key exchange. The condition is that the protocol must have **rules binding the key to a trusted context**.
 
-Ví dụ DPoP (Demonstrating Proof of Possession) dùng một public JWK trong protected header của proof JWT. Resource server không được xem JWK đó như issuer key để xác minh access token. Nó phải kiểm tra proof theo RFC 9449, bao gồm các claim yêu cầu như htm, htu, iat, jti, nonce khi được yêu cầu và ràng buộc thumbprint của public key với access token qua cnf.jkt khi áp dụng.
+For instance, DPoP (Demonstrating Proof of Possession) uses a public JWK in the protected header of a proof JWT. A resource server must not treat that JWK as an issuer key to verify access tokens. It must verify the proof under RFC 9449, including required claims such as htm, htu, iat, jti, nonce when required, and binding the public key thumbprint to the access token via cnf.jkt when applicable.
 
-Đây là ví dụ về cách một giao thức có thể chấp nhận khóa do bên yêu cầu cung cấp nhưng vẫn ràng buộc khóa với quyền hoặc token đã được xác thực. Không được lấy riêng ví dụ DPoP để suy ra rằng mọi JWS có jwk đều đáng tin.
+This illustrates how a protocol can accept a requester-supplied key while still binding it to an authenticated token or privilege. Never extrapolate from DPoP alone to assume that every JWS with a jwk is trustworthy.
 
-## 10. So sánh jwk, jku, kid và x5c
+## 10. Comparing jwk, jku, kid, and x5c
 
-| Tham số | Dữ liệu mang theo | Vai trò | Điều kiện tin cậy |
+| Parameter | Data Carried | Role | Trust Requirement |
 | --- | --- | --- | --- |
-| jwk | Một JWK trực tiếp trong header | Cung cấp public key tương ứng với chữ ký JWS hoặc public key recipient của JWE | So khớp với trust anchor/khóa đã đăng ký; không tin chỉ vì được nhúng |
-| jku | URI tới JWKS | Cho biết nơi có thể lấy tập khóa | Nguồn URI phải được cấu hình/cho phép và truy cập an toàn |
-| kid | Chuỗi định danh khóa | Gợi ý chọn khóa trong tập khóa | Chỉ tra cứu trong tập khóa gắn với issuer/ngữ cảnh tin cậy |
-| x5c | Chuỗi certificate X.509 | Mang certificate chain chứa public key | Xác minh chain, trust anchor, danh tính và key usage |
+| jwk | A JWK directly in the header | Provides public key matching JWS signature or recipient public key of JWE | Match against trust anchor/registered key; never trust merely because embedded |
+| jku | URI to a JWKS | Indicates where a key set may be retrieved | URI source must be configured/allowed and fetched securely |
+| kid | Key identifier string | Hint for selecting a key within a key set | Look up only in the key set bound to the trusted issuer/context |
+| x5c | X.509 certificate chain | Carries a certificate chain holding the public key | Validate chain, trust anchor, identity, and key usage |
 
-Các tham số này có thể hỗ trợ tìm khóa, nhưng không tự tạo ra danh tính đáng tin. Chọn một tham số khác không loại bỏ yêu cầu xác thực nguồn gốc khóa.
+These parameters can assist key discovery, but none establishes trusted identity by itself. Switching to a different parameter never removes the requirement to validate key origin.
 
-## 11. Các lỗi bảo mật thường gặp
+## 11. Common Security Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Xác minh chữ ký bằng bất kỳ JWK nào trong header rồi tin claim | Kẻ tấn công tự tạo khóa, chữ ký và token giả | Chỉ chấp nhận khóa đã được ràng buộc với issuer/danh tính qua trust anchor |
-| Nghĩ protected header làm JWK trở nên đáng tin | Chỉ bảo vệ lời khai tự thân của người tạo token | Phân biệt integrity với key provenance |
-| Tin iss vì JWK trong cùng token xác minh được chữ ký | Claim issuer và khóa cùng do kẻ tấn công kiểm soát | So khớp issuer với trust configuration độc lập |
-| Dùng JWK của JWS để xác minh mọi loại token | Nhầm khóa/thuật toán hoặc mục đích giữa các profile | Ràng buộc khóa với issuer, token type, audience và thuật toán |
-| Dùng jwk của JWE như bằng chứng người gửi | Nhầm xác thực recipient/encryption với xác thực nguồn phát hành | Dùng chữ ký hoặc cơ chế xác thực nguồn gốc riêng |
-| Cho phép JWK chứa private/symmetric key material | Lộ khóa và có thể bị giả mạo/giải mã | Từ chối, xử lý như sự cố lộ bí mật và xoay vòng khóa |
-| Bỏ qua kty, crv, kích thước hoặc tham số khóa | Khóa không an toàn hoặc không tương thích có thể được dùng | Kiểm tra cấu trúc và chính sách mật mã |
-| Tin kid, use hoặc alg trong JWK như metadata đã xác thực | Metadata do bên gửi tự khai có thể gây chọn sai khóa | Đối chiếu với chính sách độc lập |
-| Dùng x5c mà không xác minh certificate chain | Chấp nhận certificate do attacker tự tạo | Xác minh tới trust anchor và kiểm tra danh tính |
-| Fallback sang khóa/thuật toán khác khi JWK không khớp | Mở rộng bề mặt algorithm confusion | Từ chối khi không có một khóa duy nhất phù hợp |
+| Verifying signatures with any JWK in the header and trusting claims | Attacker creates their own key, signature, and forged token | Accept only keys bound to an issuer/identity via a trust anchor |
+| Thinking the protected header makes the JWK trusted | Protects only the token creator's self-asserted claim | Distinguish integrity from key provenance |
+| Trusting iss because the JWK in the same token verifies the signature | Issuer claim and key are both controlled by the attacker | Match issuer against independent trust configuration |
+| Using a JWS JWK to verify all token types | Confusion of keys/algorithms or purpose across profiles | Bind keys to issuer, token type, audience, and algorithm |
+| Treating a JWE jwk as proof of sender | Confusing recipient/encryption verification with origin authentication | Use a signature or separate origin authentication mechanism |
+| Allowing JWK to contain private/symmetric key material | Key exposure and potential forgery/decryption | Reject, handle as secret exposure incident, and rotate keys |
+| Ignoring kty, crv, size, or key parameters | Weak or incompatible keys may be used | Validate structure and cryptographic policy |
+| Trusting kid, use, or alg inside JWK as verified metadata | Sender-supplied metadata can trigger wrong key selection | Validate against independent policy |
+| Using x5c without validating the certificate chain | Accepting attacker-created certificates | Validate to trust anchor and check identity |
+| Falling back to other keys/algorithms when JWK fails to match | Expands algorithm confusion surface | Reject unless a single matching key is found |
 
-## 12. Bộ ca kiểm thử cho jwk
+## 12. Test Suite for jwk
 
-Giả sử API chỉ nhận access token JWS từ issuer https://identity.example, dùng thuật toán ES256 và có một public key đã đăng ký/pin.
+Suppose an API accepts only JWS access tokens from issuer https://identity.example using ES256 and has a registered/pinned public key.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Không có jwk, khóa lấy từ JWKS tin cậy, chữ ký và claims hợp lệ | **Chấp nhận** |
-| jwk nhúng có thumbprint khớp khóa đã pin, public key hợp lệ, chữ ký và claims hợp lệ | **Chấp nhận** nếu profile cho phép jwk |
-| jwk nhúng là khóa do attacker tạo, chữ ký đúng bằng khóa đó, iss khai issuer hợp lệ | **Từ chối** vì khóa không gắn với issuer tin cậy |
-| JWK hợp lệ về cú pháp nhưng không có trong trust store/JWKS đã cấu hình | **Từ chối** |
-| JWK có thumbprint khác khóa đã đăng ký | **Từ chối** |
-| JWK dùng kty RSA trong khi profile chỉ cho ES256 | **Từ chối** |
-| JWK EC dùng đường cong khác P-256 | **Từ chối** |
-| JWK thiếu tọa độ public key hoặc có tham số ngoài miền hợp lệ | **Từ chối** |
-| JWK chứa d hoặc thành viên private RSA | **Từ chối** và xử lý sự cố lộ khóa |
-| JWK chứa k của khóa đối xứng | **Từ chối** và xử lý sự cố lộ secret |
-| JWK khai use enc nhưng dùng để xác minh chữ ký | **Từ chối** |
-| JWK có key_ops không cho phép verify | **Từ chối** |
-| JWS JSON đặt metadata định danh issuer trong unprotected header | **Từ chối** theo profile yêu cầu bảo vệ metadata |
-| JWE mang JWK recipient không khớp bất kỳ private key recipient được phép | **Từ chối** |
-| JWE giải mã được nhưng ứng dụng yêu cầu xác thực issuer mà không có chữ ký/cơ chế xác thực nguồn | **Từ chối** |
-| JWS có jwk đúng nhưng sai iss, aud hoặc hết hạn | **Từ chối** |
+| No jwk, key fetched from trusted JWKS, valid signature and claims | **Accept** |
+| Embedded jwk whose thumbprint matches pinned key, valid public key, valid signature and claims | **Accept** if profile allows jwk |
+| Embedded jwk is attacker-created key, valid signature with that key, iss claims valid issuer | **Reject** (key not bound to trusted issuer) |
+| Syntactically valid JWK absent from trust store/configured JWKS | **Reject** |
+| JWK thumbprint differs from registered key | **Reject** |
+| JWK uses kty RSA while profile only allows ES256 | **Reject** |
+| EC JWK uses a curve other than P-256 | **Reject** |
+| JWK missing public coordinates or has out-of-range parameters | **Reject** |
+| JWK contains d or RSA private members | **Reject** and handle key exposure incident |
+| JWK contains symmetric key k | **Reject** and handle secret exposure incident |
+| JWK declares use enc but is used for signature verification | **Reject** |
+| JWK has key_ops disallowing verify | **Reject** |
+| JWS JSON puts issuer-identifying metadata in unprotected header | **Reject** per profile requiring protected metadata |
+| JWE carries recipient JWK matching no allowed recipient private key | **Reject** |
+| JWE decrypts successfully, yet app requires issuer authentication with no signature/origin proof | **Reject** |
+| JWS has valid jwk but wrong iss, aud, or expired | **Reject** |
 
-Các kiểm thử phải xác nhận rằng việc chữ ký thành công bằng một khóa tự cung cấp không tự tạo danh tính đã xác thực hoặc quyền truy cập. Không được phát hành authenticated context trước khi hoàn tất kiểm tra nguồn gốc khóa và claims.
+Tests must confirm that a signature succeeding with a self-supplied key never establishes an authenticated identity or grants access. Never construct an authenticated context before completing key provenance and claim validation.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- jwk nhúng một JWK vào JOSE Header; trong JWS, nó là public key tương ứng với khóa ký; trong JWE, nó là public key recipient mà JWE được mã hóa tới.
-- Public JWK có thể giúp xác minh chữ ký hoặc chọn khóa giải mã, nhưng **không tự xác nhận danh tính issuer/người gửi**.
-- Kẻ tấn công có thể tự tạo cặp khóa, nhúng public key và ký token; chữ ký hợp lệ chỉ chứng minh quyền sử dụng private key tương ứng.
-- Chỉ tin JWK khi khóa được liên kết với issuer/danh tính qua cấu hình, JWKS tin cậy, certificate chain hoặc cơ chế đăng ký/ràng buộc khóa phù hợp.
-- Không đưa private key hoặc symmetric secret vào JOSE Header; phát hiện chúng là dấu hiệu lộ khóa cần xử lý.
-- Kiểm tra kty, tham số khóa, alg, use, key_ops, thumbprint và profile trước khi sử dụng.
-- Với JWE, giải mã thành công không thay thế xác thực nguồn phát hành.
+- jwk embeds a JWK in the JOSE Header; in JWS, it is the public key matching the signing key; in JWE, it is the recipient public key to which the JWE was encrypted.
+- A public JWK can help verify a signature or select a decryption key, but **does not by itself confirm issuer/sender identity**.
+- Attackers can generate key pairs, embed the public key, and sign tokens; a valid signature only proves access to the corresponding private key.
+- Trust a JWK only when the key is bound to an issuer/identity via configuration, trusted JWKS, certificate chain, or an appropriate registration/key-binding mechanism.
+- Never put private keys or symmetric secrets in the JOSE Header; detecting them indicates a key exposure incident requiring response.
+- Validate kty, key parameters, alg, use, key_ops, thumbprint, and profile before use.
+- For JWE, successful decryption does not replace issuer authentication.
 
-### Tài liệu chuẩn tham khảo
+### Standards References
 
-- [RFC 7515 — JSON Web Signature (JWS), mục 4.1.3, 6 và 10.3](https://www.rfc-editor.org/rfc/rfc7515): jwk trong JWS, nhận diện khóa và xác thực nguồn gốc khóa.
-- [RFC 7516 — JSON Web Encryption (JWE), mục 4.1.5 và 6](https://www.rfc-editor.org/rfc/rfc7516): jwk trong JWE và nhận diện public key recipient.
-- [RFC 7517 — JSON Web Key (JWK), mục 4 và 9.1–9.2](https://www.rfc-editor.org/rfc/rfc7517): cấu trúc JWK, nguồn gốc/độ tin cậy của khóa và bảo vệ private key material.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): cách tính thumbprint chuẩn hóa cho JWK.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT theo issuer, loại token và ngữ cảnh tin cậy.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): public JWK trong DPoP proof và ràng buộc khóa proof với access token.
+- [RFC 7515 — JSON Web Signature (JWS), Sections 4.1.3, 6, and 10.3](https://www.rfc-editor.org/rfc/rfc7515): jwk in JWS, key identification, and key origin verification.
+- [RFC 7516 — JSON Web Encryption (JWE), Sections 4.1.5 and 6](https://www.rfc-editor.org/rfc/rfc7516): jwk in JWE and recipient public key identification.
+- [RFC 7517 — JSON Web Key (JWK), Sections 4 and 9.1–9.2](https://www.rfc-editor.org/rfc/rfc7517): JWK structure, key provenance/trust, and protecting private key material.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): computing standardized thumbprints for JWKs.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification by issuer, token type, and trust context.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): public JWK in DPoP proofs and binding proof keys to access tokens.

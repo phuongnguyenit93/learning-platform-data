@@ -1,101 +1,101 @@
 # Automation identity
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **API và automation** của module **Privileged Access Management (PAM)**, automation identity là danh tính mà một tiến trình tự động dùng để được xác thực, được cấp quyền và chịu trách nhiệm cho những thao tác của nó. Danh tính này có thể đại diện cho một workload đang chạy, một controller, một pipeline hoặc một tác vụ theo lịch. Nó không phải là tên gọi khác của mật khẩu dùng chung cho mọi script.
+In the **API and automation** chapter of the **Privileged Access Management (PAM)** module, an automation identity is the identity an automated process uses to be authenticated, authorized, and held accountable for its operations. This identity may represent a running workload, a controller, a pipeline, or a scheduled task. It is not another name for a shared password used by every script.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh tính của automation, thông tin xác thực, quyền được cấp và phiên thực thi.
-- Thiết kế đường đi từ bằng chứng workload đến quyền đặc biệt có thời hạn.
-- Chọn ranh giới danh tính phù hợp cho pipeline, ứng dụng và hạ tầng.
-- Kiểm soát vòng đời credential, thu hồi quyền và bằng chứng kiểm toán.
-- Phân tích những tình huống thất bại thường gặp mà không biến tài khoản máy thành cửa hậu quản trị.
+- Distinguish automation identity, authentication credentials, granted privileges, and execution sessions.
+- Design the path from workload evidence to time-bounded privileged access.
+- Choose appropriate identity boundaries for pipelines, applications, and infrastructure.
+- Control credential lifecycle, privilege revocation, and audit evidence.
+- Analyze common failure scenarios without turning machine accounts into administrative backdoors.
 
-Phạm vi bài học là kiểm soát quyền đặc biệt của automation đối với tài khoản quản trị, dịch vụ và hạ tầng nhạy cảm. Các cấu hình và giao thức bên dưới là mô hình minh họa, không phải cấu hình có thể đưa thẳng vào một sản phẩm PAM cụ thể.
+The scope of this lesson is controlling privileged access of automation to administrative accounts, services, and sensitive infrastructure. The configurations and protocols below are illustrative models, not configurations to drop directly into a specific PAM product.
 
-## 1. Vì sao automation cần một danh tính riêng?
+## 1. Why does automation need a separate identity?
 
-Giả sử đội vận hành có một script triển khai ứng dụng. Ban đầu, người viết script dùng tài khoản quản trị của chính mình để chạy nó. Sau đó, mật khẩu được đưa vào kho biến của hệ thống CI để job có thể chạy ban đêm. Nhiều repository cùng dùng biến đó và một số script cũng được sao chép sang máy quản trị.
+Suppose the operations team has an application deployment script. Initially, the script author uses their own administrative account to run it. Later, the password is placed into the CI system's variable store so jobs can run overnight. Multiple repositories share that variable, and some scripts are also copied onto administrative hosts.
 
-Khi có thay đổi trái phép, nhật ký chỉ ghi nhận tài khoản của người viết script. Bạn không biết thay đổi do người đó thực hiện trực tiếp, pipeline nào gây ra hay credential đã bị sao chép sang đâu. Khi người đó nghỉ việc, vô hiệu hóa tài khoản có thể làm ngừng triển khai. Nếu giữ tài khoản hoạt động để tránh gián đoạn, tổ chức tiếp tục duy trì một danh tính không còn chủ sở hữu phù hợp.
+When an unauthorized change occurs, logs only record the script author's account. You cannot tell whether the change was performed directly by that person, which pipeline caused it, or where the credential was copied. When that person leaves the company, disabling their account may break deployments. If the account is kept active to avoid disruption, the organization continues maintaining an identity without a proper owner.
 
-Một automation identity được thiết kế tốt tách các quan hệ đó ra:
+A well-designed automation identity separates those relationships:
 
-- Con người sở hữu, phê duyệt và bảo trì automation.
-- Workload có danh tính riêng khi nó chạy.
-- Chính sách quyết định workload đó được phép làm gì.
-- Credential hoặc token chứng minh danh tính hay mang quyền trong một khoảng thời gian.
-- Nhật ký liên kết thao tác với workload, lần chạy và người chịu trách nhiệm.
+- Humans own, approve, and maintain the automation.
+- The workload has its own identity when it runs.
+- Policies determine what that workload is allowed to do.
+- Credentials or tokens prove identity or carry privileges for a bounded period.
+- Logs link operations to the workload, run, and accountable owner.
 
-Điều quan trọng không phải là đặt tên tài khoản có tiền tố `svc-`. Mục tiêu là tạo một chuỗi tin cậy có thể kiểm tra: **ai chịu trách nhiệm, workload nào đang chạy, quyền nào được cấp, thao tác nào đã xảy ra và quyền đã kết thúc chưa**.
+What matters is not prefixing an account name with `svc-`. The goal is to build a verifiable chain of trust: **who is accountable, which workload is running, what privileges were granted, what operations occurred, and whether the privileges have ended**.
 
-## 2. Bốn khái niệm không nên gộp làm một
+## 2. Four concepts that should not be merged into one
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Identity | Chủ thể nào đang yêu cầu truy cập? | Workload triển khai dịch vụ thanh toán vào production |
-| Authenticator hoặc credential | Chủ thể đưa ra bằng chứng gì? | Token được ký, chứng thư hoặc một secret được quản lý |
-| Authorization hoặc grant | Chủ thể được phép làm gì trên tài nguyên nào? | Khởi động lại một dịch vụ trong một cụm cụ thể |
-| Execution hoặc session | Lần sử dụng quyền cụ thể là gì? | Lần triển khai có mã `run-7f21` vào lúc được phê duyệt |
+| Identity | Which principal is requesting access? | Workload deploying the payment service to production |
+| Authenticator or credential | What proof does the principal present? | Signed token, certificate, or a managed secret |
+| Authorization or grant | What is the principal allowed to do on which resource? | Restart a service in a specific cluster |
+| Execution or session | What is the specific instance of privilege use? | Deployment run `run-7f21` at an approved time |
 
-Một identity có thể tồn tại nhiều năm trong danh mục quản lý, nhưng mỗi credential của nó chỉ tồn tại vài phút. Ngược lại, một secret có thể được dùng suốt nhiều năm dù các workload sử dụng nó liên tục thay đổi. Tuổi thọ identity và tuổi thọ credential là hai đại lượng khác nhau.
+An identity can exist for years in a managed directory, while each of its credentials lives for only a few minutes. Conversely, a secret might be used for years even as the workloads using it constantly change. Identity lifetime and credential lifetime are two distinct quantities.
 
-Một tên identity cũng không tự tạo ra sự tin cậy. Nếu script gửi chuỗi `identity=prod-deployer` trong một request, đó chỉ là lời tự khai. Hệ thống phải kiểm tra bằng chứng do một nguồn được tin cậy phát hành và ánh xạ bằng chứng đó sang identity theo chính sách.
+An identity name alone also creates no trust. If a script sends the string `identity=prod-deployer` in a request, that is merely a self-assertion. The system must verify proof issued by a trusted source and map that proof to an identity per policy.
 
-### 2.1. Automation identity và service account
+### 2.1. Automation identity and service account
 
-Service account thường là một biểu diễn tài khoản trong hệ thống cụ thể, chẳng hạn một tài khoản cơ sở dữ liệu, hệ điều hành hoặc ứng dụng. Automation identity là khái niệm rộng hơn, mô tả danh tính của tác nhân tự động và cách nó được quản lý.
+A service account is usually an account representation inside a specific system, such as a database, operating system, or application account. Automation identity is a broader concept describing the identity of an automated actor and how it is governed.
 
-Một workload có thể được xác thực bằng danh tính liên kết rồi nhận credential cho service account ở hệ thống đích. Trong mô hình đó có hai chủ thể cần theo dõi:
+A workload may authenticate using a federated identity and then receive a credential for a service account on the target system. In that model, two principals must be tracked:
 
-1. Identity nguồn của workload.
-2. Tài khoản đích mà workload được phép sử dụng.
+1. The source identity of the workload.
+2. The target account the workload is permitted to use.
 
-Nếu hệ thống đích chỉ ghi tài khoản đích, PAM hoặc proxy phải lưu ánh xạ giữa hai chủ thể. Việc vault đã trả mật khẩu không đủ chứng minh lệnh nào thực sự được thực thi tại đích.
+If the target system only logs the target account, PAM or a proxy must store the mapping between the two principals. The mere fact that a vault returned a password does not prove which commands were actually executed on the target.
 
-### 2.2. Automation identity và tài khoản cá nhân
+### 2.2. Automation identity and personal accounts
 
-Tài khoản cá nhân phục vụ một con người; quy trình xác thực có thể bao gồm tương tác, thiết bị cá nhân và MFA. Automation chạy không giám sát không nên phụ thuộc vào việc một người xác nhận MFA cho từng lần khởi động hoặc lưu lại phiên đăng nhập cá nhân.
+Personal accounts serve a human; authentication flows can involve interactivity, personal devices, and MFA. Unattended automation should not rely on a human confirming MFA for each startup or saving a personal login session.
 
-Automation không có thao tác nhập mã MFA không đồng nghĩa với việc được bỏ xác thực mạnh. Bằng chứng workload, khóa gắn với môi trường chạy, xác minh nguồn phát hành và giới hạn quyền phải tạo thành chuỗi kiểm soát phù hợp cho tác nhân máy.
+Automation lacking an MFA code prompt does not mean strong authentication can be skipped. Workload evidence, environment-bound keys, issuer verification, and privilege restrictions must form an appropriate control chain for machine actors.
 
-Phê duyệt của con người vẫn có thể là điều kiện để cấp quyền đặc biệt. Nó là một bước ủy quyền riêng, không phải hành vi giả lập một người dùng để automation đăng nhập.
+Human approval can still be a condition for granting privileged access. That is a separate authorization step, not an act of emulating a human user so automation can log in.
 
-## 3. Chia identity theo ranh giới rủi ro
+## 3. Partitioning identities by risk boundary
 
-Một lỗi phổ biến là tạo tài khoản `automation-admin` rồi cấp cho mọi job. Cách làm này thuận tiện lúc đầu nhưng khiến một workload bị xâm nhập trở thành điểm truy cập vào nhiều hệ thống.
+A common mistake is creating an `automation-admin` account and assigning it to every job. This approach is convenient initially, but makes a single compromised workload an entry point into many systems.
 
-Nên cân nhắc các chiều sau khi xác định ranh giới identity:
+Consider the following dimensions when defining identity boundaries:
 
-| Chiều phân tách | Câu hỏi thiết kế | Rủi ro nếu gộp quá rộng |
+| Separation dimension | Design question | Risk if merged too broadly |
 |---|---|---|
-| Chức năng | Job triển khai và job sao lưu có cần cùng quyền không? | Job chỉ cần đọc có thể lấy được quyền ghi |
-| Môi trường | Development có dùng chung identity với production không? | Mã thử nghiệm trở thành đường vào production |
-| Ứng dụng hoặc miền dữ liệu | Các dịch vụ có cùng chủ sở hữu và độ nhạy không? | Một sự cố lan sang dữ liệu không liên quan |
-| Nguồn mã và workflow | Ai có thể sửa mã đang chạy dưới identity này? | Quyền sửa repository chuyển thành quyền quản trị |
-| Nơi thực thi | Runner dùng chung có đủ cách ly không? | Job khác có thể lấy credential còn tồn tại |
-| Vùng quản trị | Có vượt tenant, tài khoản cloud hay miền quản trị không? | Phá vỡ ranh giới kiểm soát giữa các đơn vị |
+| Function | Do deployment jobs and backup jobs need the same privileges? | A read-only job may gain write privileges |
+| Environment | Does development share an identity with production? | Experimental code becomes a path into production |
+| Application or data domain | Do services share the same owner and sensitivity? | One incident spreads to unrelated data |
+| Code source and workflow | Who can modify the code running under this identity? | Repository write access turns into administrative privilege |
+| Execution location | Do shared runners provide sufficient isolation? | Another job may grab leftover credentials |
+| Administrative domain | Does it cross tenants, cloud accounts, or admin domains? | Breaks control boundaries between organizational units |
 
-Không cần tạo một identity bền vững mới cho mọi lần chạy. Có thể giữ identity logic ổn định theo chức năng, nhưng cấp credential ngắn hạn gắn với mã lần chạy. Nhờ đó danh mục identity vẫn quản lý được, trong khi hoạt động từng lần vẫn truy vết riêng.
+There is no need to create a new persistent identity for every single run. A logical identity can remain stable by function while issuing short-lived credentials bound to the run ID. That keeps the identity inventory manageable while keeping each run's activity individually traceable.
 
-Cũng không nên phân tách một cách máy móc. Nếu hàng nghìn identity có chính sách giống nhau nhưng không rõ owner, tổ chức chỉ chuyển từ một tài khoản quá mạnh sang một danh mục khó quản trị. Ranh giới cần phản ánh khác biệt về quyền, nguồn tin cậy, chủ sở hữu hoặc tác động khi bị xâm nhập.
+Nor should identities be split mechanically. If thousands of identities share identical policies without clear owners, the organization merely trades one over-privileged account for an unmanageable directory. Boundaries should reflect differences in privilege, trust source, owner, or compromise impact.
 
-### Ví dụ về ranh giới hợp lý
+### Example of reasonable boundaries
 
-Một hệ thống thanh toán có thể dùng ba identity logic:
+A payment system might use three logical identities:
 
-- `payment-build-dev`: xây dựng và kiểm thử trong môi trường phát triển.
-- `payment-deploy-prod`: triển khai artifact đã được phê duyệt vào một phạm vi production.
-- `payment-backup-prod`: tạo bản sao lưu theo lịch, có quyền khác với triển khai.
+- `payment-build-dev`: builds and tests in the development environment.
+- `payment-deploy-prod`: deploys approved artifacts into a production scope.
+- `payment-backup-prod`: creates scheduled backups with privileges distinct from deployment.
 
-Việc cả ba cùng thuộc một đội không phải lý do để dùng chung credential. Đội sở hữu là thuộc tính quản trị; tập quyền là quyết định bảo mật của từng workload.
+Belonging to the same team is no reason for all three to share credentials. Owning team is a governance attribute; permission set is a security decision for each workload.
 
-## 4. Danh mục identity là điểm xuất phát của PAM
+## 4. The identity inventory is the starting point of PAM
 
-PAM không thể kiểm soát tốt một automation mà tổ chức không biết đang tồn tại. Mỗi identity có quyền đặc biệt nên có hồ sơ tối thiểu.
+PAM cannot effectively govern automation that the organization does not know exists. Every identity with privileged access should have a minimal record.
 
-Ví dụ hồ sơ dưới đây chỉ mô tả thiết kế:
+The example record below illustrates design only:
 
 ```yaml
 identity:
@@ -124,126 +124,126 @@ lifecycle:
   retirement_condition: production-workflow-removed
 ```
 
-Các con số trong ví dụ là giả định để thảo luận. Chu kỳ rà soát và thời lượng quyền phải dựa trên tác vụ, độ nhạy, khả năng thu hồi và năng lực vận hành của hệ thống thực tế.
+The numbers in the example are hypothetical for discussion. Review cycles and privilege durations must be based on the task, sensitivity, revocation capability, and operational capacity of the real system.
 
-Hồ sơ cần trả lời được thêm những câu hỏi sau:
+The record should also answer the following questions:
 
-- Ai có quyền sửa workflow, mã nguồn, image và chính sách cấp quyền?
-- Credential được phát hành ở đâu và có thể xuất hiện ở những vị trí nào?
-- Identity được phép truy cập những tài khoản đích nào?
-- Điều gì xảy ra khi owner thay đổi hoặc không còn phản hồi?
-- Cách vô hiệu hóa khẩn cấp và khôi phục vận hành là gì?
-- Những log nào chứng minh quyền đã được dùng và đã kết thúc?
+- Who is permitted to modify workflows, source code, images, and authorization policies?
+- Where are credentials issued and in which locations can they appear?
+- Which target accounts is the identity permitted to access?
+- What happens when the owner changes or stops responding?
+- What are the emergency disablement and operational recovery procedures?
+- Which logs prove that privileges were used and have ended?
 
-“Đội DevOps quản lý” là mô tả quá rộng nếu không có đầu mối chịu trách nhiệm và người thay thế. Một identity hoạt động liên tục nhưng không còn owner hợp lệ là khoản nợ kiểm soát cần xử lý.
+"Managed by DevOps team" is too broad if there is no accountable point of contact and backup. An active identity with no valid owner is control debt that must be addressed.
 
-## 5. Chuỗi tin cậy từ workload đến hệ thống đích
+## 5. Trust chain from workload to target system
 
-Một luồng truy cập có thể được hình dung như sau:
+An access flow can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
-    participant I as Issuer tin cậy
-    participant P as PAM hoặc access broker
-    participant A as Hệ thống phê duyệt
-    participant T as Hệ thống đích
+    participant I as Trusted issuer
+    participant P as PAM or access broker
+    participant A as Approval system
+    participant T as Target system
 
-    W->>I: Xin bằng chứng cho workload đang chạy
-    I-->>W: Assertion ngắn hạn, có audience
-    W->>P: Assertion + yêu cầu thao tác + phạm vi
-    P->>P: Xác minh bằng chứng và đánh giá chính sách
-    opt Tác vụ cần phê duyệt
-        P->>A: Yêu cầu phê duyệt có phạm vi và thời hạn
-        A-->>P: Quyết định phê duyệt
+    W->>I: Request evidence for running workload
+    I-->>W: Short-lived assertion with audience
+    W->>P: Assertion + requested operation + scope
+    P->>P: Verify evidence and evaluate policy
+    opt Task requires approval
+        P->>A: Request scoped, time-bound approval
+        A-->>P: Approval decision
     end
-    P-->>W: Grant hoặc credential giới hạn
-    W->>T: Thực hiện thao tác được phép
-    T-->>P: Sự kiện hoặc kết quả đối soát
-    P->>P: Hết hạn, thu hồi và lưu bằng chứng
+    P-->>W: Bounded grant or credential
+    W->>T: Execute permitted operation
+    T-->>P: Events or reconciliation results
+    P->>P: Expire, revoke, and store evidence
 ```
 
-Đây là mô hình logic. Trong triển khai qua proxy, workload có thể không bao giờ nhận credential của tài khoản đích; proxy giữ credential và thực hiện kết nối. Trong mô hình khác, broker cấp credential trực tiếp cho workload. Mỗi lựa chọn có ranh giới rủi ro khác nhau.
+This is a logical model. In a proxy-based deployment, the workload may never receive the target account credential; the proxy holds the credential and establishes the connection. In another model, the broker issues credentials directly to the workload. Each option has different risk boundaries.
 
-### 5.1. Kiểm tra bằng chứng đầu vào
+### 5.1. Validating input evidence
 
-Nếu sử dụng token được ký hoặc một assertion tương tự, broker phải thực hiện các kiểm tra phù hợp với giao thức và cấu hình đã chọn, chẳng hạn:
+If signed tokens or similar assertions are used, the broker must perform checks appropriate to the chosen protocol and configuration, such as:
 
-- Chữ ký hợp lệ từ issuer đã cấu hình trước.
-- Khóa xác minh được chọn theo quy tắc tin cậy, không theo URL tùy ý do request cung cấp.
-- Audience khớp mục đích trao đổi token của broker.
-- Thời điểm phát hành, bắt đầu hiệu lực và hết hạn phù hợp.
-- Subject cùng các thuộc tính nguồn được ánh xạ theo chính sách.
-- Thuật toán và định dạng nằm trong tập được cho phép.
-- Điều kiện chống phát lại hoặc ràng buộc với bên giữ khóa, nếu thiết kế yêu cầu.
+- Valid signature from a pre-configured issuer.
+- Verification key selected by trust rules, not from an arbitrary request-supplied URL.
+- Audience matching the broker's token-exchange purpose.
+- Appropriate issued-at, not-before, and expiration timestamps.
+- Subject and source attributes mapped per policy.
+- Algorithm and format within the permitted set.
+- Replay protection or proof-of-possession binding if required by the design.
 
-Audience ngăn token dành cho một dịch vụ bị sử dụng ở một dịch vụ khác. Audience không tự chứng minh workload có quyền triển khai; nó chỉ là một điều kiện trong quá trình kiểm tra.
+Audience prevents a token meant for one service from being used at another. Audience alone does not prove the workload has permission to deploy; it is just one condition in the verification process.
 
-Không giải mã payload rồi tin ngay các claim. Nội dung token có thể đọc được mà chưa hề được xác thực.
+Never decode a payload and immediately trust its claims. Token contents can be read without ever having been authenticated.
 
-### 5.2. Thuộc tính được xác minh phải đủ mạnh
+### 5.2. Verified attributes must be strong enough
 
-Một điều kiện như “repository có tên payments” thường chưa đủ. Có thể cần kết hợp định danh ổn định của repository, tổ chức sở hữu, workflow được bảo vệ, môi trường, loại sự kiện và điều kiện kiểm soát thay đổi.
+A condition like "repository named payments" is usually insufficient. It may be necessary to combine a stable repository identifier, owning organization, protected workflow, environment, event type, and change-control conditions.
 
-Đặc biệt, phải phân biệt:
+In particular, distinguish:
 
-- Claim do issuer tạo từ trạng thái đã được xác minh.
-- Giá trị do workflow hoặc mã chạy trong job tự truyền vào.
-- Giá trị do request gửi đến broker tự khai.
+- Claims generated by the issuer from verified state.
+- Values injected by the workflow or code running inside the job.
+- Values self-asserted in the request sent to the broker.
 
-Nếu một pull request không được tin cậy có thể tự khai `environment=production`, broker không được coi chuỗi đó là bằng chứng môi trường production. Quyền sửa dữ liệu đầu vào của một policy là một phần quan trọng của mô hình đe dọa.
+If an untrusted pull request can self-declare `environment=production`, the broker must not treat that string as production environment proof. Authority to modify policy input data is a critical part of the threat model.
 
-### 5.3. Broker cũng là một hệ thống đặc quyền
+### 5.3. The broker is also a privileged system
 
-Một broker có thể giữ credential gốc hoặc quyền tạo credential động. Vì vậy nó cần được bảo vệ như hạ tầng quản trị:
+A broker may hold root credentials or the authority to generate dynamic credentials. Therefore, it must be protected like administrative infrastructure:
 
-- Tách quyền quản trị broker khỏi quyền chạy workload.
-- Hạn chế mạng và quyền truy cập kho khóa.
-- Kiểm soát thay đổi policy, cấu hình issuer và ánh xạ tài khoản đích.
-- Lưu dấu vết các thao tác quản trị.
-- Kiểm thử khôi phục và thu hồi khi broker bị xâm nhập.
+- Separate broker administration privileges from workload execution privileges.
+- Restrict network access and key store permissions.
+- Control changes to policies, issuer configuration, and target account mappings.
+- Retain audit trails of administrative operations.
+- Test recovery and revocation in case the broker is compromised.
 
-Đưa mọi secret vào broker không làm biến mất rủi ro; nó tập trung rủi ro để có thể quản lý bằng các kiểm soát chặt hơn.
+Putting every secret into a broker does not eliminate risk; it concentrates risk so it can be managed with tighter controls.
 
-## 6. Chọn cơ chế xác thực phù hợp
+## 6. Choosing an appropriate authentication mechanism
 
-Không phải hệ thống nào cũng hỗ trợ cùng một cơ chế. Thiết kế nên ưu tiên bằng chứng gắn với workload và giảm secret dài hạn khi có thể, đồng thời có cách quản lý rõ ràng cho các hệ thống cũ.
+Not every system supports the same mechanism. Designs should prefer workload-bound evidence and minimize long-lived secrets where possible, while maintaining clear governance for legacy systems.
 
-| Cơ chế | Điểm hữu ích | Điều cần kiểm soát |
+| Mechanism | Strengths | Conditions and limits to understand |
 |---|---|---|
-| Danh tính nền tảng hoặc workload federation | Có thể tránh phân phối secret bootstrap dài hạn cho từng job | Issuer, subject, audience, ranh giới runner và điều kiện trao đổi |
-| Chứng thư hoặc khóa bất đối xứng | Hữu ích khi cần chứng minh quyền giữ khóa hoặc xác thực hai chiều | Bảo vệ private key, gia hạn, thu hồi và nguồn cấp chứng thư |
-| Secret tĩnh trong vault | Có thể tích hợp với hệ thống đích cũ | Bootstrap, quyền đọc secret, rotation và nơi secret bị sao chép |
-| Tài khoản được broker sử dụng qua proxy | Workload có thể không nhận credential đích | Quyền broker, phạm vi thao tác, đường truy cập trực tiếp và log tương quan |
+| Platform identity or workload federation | Can avoid distributing long-lived bootstrap secrets to every job | Issuer, subject, audience, runner boundaries, and exchange conditions |
+| Certificates or asymmetric keys | Useful when proof of key possession or mutual authentication is required | Private key protection, renewal, revocation, and certificate issuance source |
+| Static secrets in a vault | Can integrate with legacy target systems | Bootstrap, secret read permissions, rotation, and locations where secrets are copied |
+| Accounts used by a broker via proxy | Workload may avoid receiving target credentials | Broker privileges, operation scope, direct access paths, and correlation logs |
 
-“Không có mật khẩu” không đồng nghĩa với “không có credential”. Private key, token và cookie phiên đều có thể trở thành vật mang quyền. Một bearer token bị sao chép có thể được dùng bởi người đang giữ nó trong giới hạn của token, trừ khi có thêm ràng buộc phù hợp.
+"Passwordless" does not mean "credential-less." Private keys, tokens, and session cookies can all become bearer capabilities. A copied bearer token can be used by whoever holds it within the token's limits, unless additional appropriate bindings are in place.
 
-Cũng không có cơ chế nào bù được việc workflow được phép chạy mã tùy ý dưới quyền quá rộng. Nếu kẻ tấn công điều khiển workload hợp lệ trong cửa sổ cấp quyền, hệ thống cần giảm thiệt hại bằng phạm vi, thời hạn, giới hạn thao tác và kiểm soát thay đổi.
+Nor can any mechanism compensate for a workflow permitted to run arbitrary code under overly broad privileges. If an attacker controls a legitimate workload during an access window, the system must limit blast radius via scope, lifetime, operation restrictions, and change control.
 
-### 6.1. Bài toán bootstrap
+### 6.1. The bootstrap problem
 
-Một script cần secret để đăng nhập vault, nhưng secret đăng nhập vault lại được lưu cạnh script. Khi đó vault chưa giải quyết được điểm yếu ban đầu.
+A script needs a secret to log into the vault, yet the vault login secret is stored next to the script. In that case, the vault has not solved the initial weakness.
 
-Các hướng giải quyết có thể bao gồm danh tính do nền tảng cấp, khóa được bảo vệ trong môi trường thực thi hoặc một cơ chế đăng ký workload được kiểm soát. Nếu buộc phải có secret bootstrap, cần giới hạn quyền của nó vào việc lấy đúng credential, hạn chế nơi sử dụng, đặt lịch rotation và theo dõi truy cập.
+Solutions can include platform-issued identities, keys protected within the execution environment, or controlled workload registration mechanisms. If a bootstrap secret is unavoidable, restrict its permissions strictly to retrieving the exact credential, limit where it can be used, schedule rotation, and monitor access.
 
-Không giấu secret bootstrap trong một repository riêng rồi coi đó là kiểm soát đầy đủ. Bất cứ ai đọc được repository đó có thể có được cùng năng lực xác thực.
+Do not hide a bootstrap secret in a separate repository and treat that as sufficient control. Anyone who can read that repository gains the same authentication capability.
 
-## 7. Least privilege, JIT và JEA cho automation
+## 7. Least privilege, JIT, and JEA for automation
 
-Với automation, “cần quyền quản trị để chạy được” thường là một mô tả chưa đủ chi tiết. Hãy tách tác vụ thành các thao tác đích.
+For automation, "needs admin permissions to run" is usually an insufficiently detailed description. Break the task down into target operations.
 
-Ví dụ, triển khai ứng dụng có thể cần:
+For example, deploying an application might require:
 
-1. Đọc artifact đã được duyệt.
-2. Cập nhật một nhóm tài nguyên triển khai.
-3. Kiểm tra trạng thái.
-4. Khôi phục phiên bản trước trong phạm vi xác định.
+1. Reading an approved artifact.
+2. Updating one group of deployment resources.
+3. Checking rollout status.
+4. Rolling back to a previous version within a defined scope.
 
-Không phải bước nào cũng cần quyền đọc secret của toàn bộ hệ thống, tạo tài khoản quản trị hoặc sửa chính sách IAM.
+Not every step needs permission to read secrets across the entire system, create administrative accounts, or modify IAM policies.
 
-### 7.1. Quyền theo bộ ba thao tác, tài nguyên và điều kiện
+### 7.1. Permissions by operation, resource, and condition
 
-Một policy minh họa có thể được diễn đạt như sau:
+An illustrative policy can be expressed as follows:
 
 ```yaml
 policy:
@@ -268,68 +268,68 @@ policy:
       - audit.disable
 ```
 
-Đây là ngôn ngữ minh họa. Các tên action không đại diện cho API của nhà cung cấp nào. Một policy thực tế chỉ có hiệu lực nếu hệ thống thực thi hiểu và áp dụng các giới hạn đó; ghi một điều kiện vào YAML không tự tạo ra kiểm soát.
+This is an illustrative language. Action names do not represent any vendor's API. A real policy only takes effect if the enforcement system understands and applies those limits; writing a condition in YAML does not enforce a control by itself.
 
-Danh sách action cũng cần được xem xét về khả năng leo thang gián tiếp. Chẳng hạn, quyền sửa mã của một dịch vụ đang chạy dưới tài khoản rất mạnh có thể dẫn đến sử dụng quyền của dịch vụ đó. “Không có quyền gán role” chưa đủ để kết luận không thể leo thang.
+Action lists must also be evaluated for indirect escalation. For example, permission to modify the code of a service running under a very powerful account can lead to exercising that service's privileges. "No permission to assign roles" is insufficient to conclude escalation is impossible.
 
-### 7.2. JIT: quyền xuất hiện khi cần
+### 7.2. JIT: privileges appear when needed
 
-Just-in-time access giảm thời gian tồn tại của quyền đặc biệt. Workload nhận quyền sau khi điều kiện được thỏa mãn và mất quyền khi tác vụ kết thúc hoặc hết hạn.
+Just-in-time access reduces the lifetime of privileged access. The workload receives privileges after conditions are satisfied and loses them when the task completes or expires.
 
-Cần phân biệt ít nhất bốn thời hạn:
+At least four lifetimes must be distinguished:
 
-- Thời hạn của assertion dùng để xác thực workload.
-- Thời hạn của grant mà broker cấp.
-- Thời hạn của credential đích.
-- Thời gian sống của phiên hoặc công việc đã bắt đầu tại đích.
+- Lifetime of the assertion used to authenticate the workload.
+- Lifetime of the grant issued by the broker.
+- Lifetime of the target credential.
+- Lifetime of the session or job already started on the target.
 
-Một assertion hết hạn không nhất thiết thu hồi credential được phát hành trước đó. Một credential hết hạn cũng không chắc chấm dứt phiên đã xác thực, tùy hành vi hệ thống đích. Một tác vụ từ xa được tạo trong cửa sổ hợp lệ có thể tiếp tục chạy sau khi grant hết hạn.
+An expired assertion does not necessarily revoke a previously issued credential. An expired credential does not certainly terminate an already-authenticated session, depending on target system behavior. A remote job started within a valid window may keep running after the grant expires.
 
-Vì vậy, thiết kế JIT phải xác định điều gì thực sự kết thúc quyền tại đích, cách thu hồi phiên và cách xử lý tác vụ vẫn đang chạy.
+Therefore, JIT design must determine what actually ends privilege on the target, how sessions are revoked, and how still-running tasks are handled.
 
-### 7.3. JEA: chỉ đủ năng lực để hoàn thành tác vụ
+### 7.3. JEA: just enough capability to complete the task
 
-Just enough administration hướng tới giảm năng lực được trao. Thay vì cấp một shell quản trị không giới hạn, có thể cung cấp API vận hành hẹp hoặc tập hành động có tham số được kiểm tra.
+Just enough administration aims to reduce the capability granted. Instead of granting an unrestricted administrative shell, expose a narrow operational API or a set of actions with validated parameters.
 
-Ví dụ, một endpoint `restartPaymentService` kiểm tra identity, môi trường và tên dịch vụ có thể dễ giới hạn hơn quyền chạy chuỗi lệnh tùy ý. Tuy nhiên, endpoint hẹp vẫn có thể nguy hiểm nếu tham số cho phép chèn lệnh, chọn đường dẫn tùy ý hoặc gọi sang một tài nguyên ngoài phạm vi.
+For instance, a `restartPaymentService` endpoint that verifies identity, environment, and service name can be easier to constrain than permission to run arbitrary command strings. However, a narrow endpoint can still be dangerous if parameters allow command injection, arbitrary path selection, or calls to out-of-scope resources.
 
-Nếu giới hạn theo lệnh, phải đánh giá cả chương trình được gọi, tham số, file cấu hình, biến môi trường, script được nạp và khả năng ghi vào những thành phần đó. Chặn vài chuỗi ký tự trong lệnh không phải một ranh giới quyền vững chắc.
+If restricting by command, evaluate the invoked program, arguments, config files, environment variables, loaded scripts, and write permissions on those components. Blocking a few character strings in a command is not a solid privilege boundary.
 
-## 8. Phê duyệt cho automation phải gắn với yêu cầu cụ thể
+## 8. Approvals for automation must bind to specific requests
 
-Không phải mọi lần chạy đều cần một người phê duyệt trực tiếp. Chính sách có thể cho phép tự động các tác vụ rủi ro thấp, lặp lại và có phạm vi hẹp. Các thao tác tác động lớn có thể cần phê duyệt từ người hoặc hệ thống thay đổi có thẩm quyền.
+Not every run requires direct human approval. Policies may allow automatic execution for low-risk, repeatable, narrowly scoped tasks. High-impact operations may require approval from an authorized person or change-management system.
 
-Một quyết định phê duyệt nên gắn với các thuộc tính có ý nghĩa:
+An approval decision should bind to meaningful attributes:
 
-- Identity và lần chạy dự kiến.
-- Môi trường, tài nguyên và tập thao tác.
-- Artifact hoặc đầu vào đã được kiểm soát.
-- Cửa sổ thời gian.
-- Mã thay đổi và người phê duyệt.
-- Phiên bản policy được dùng để quyết định.
+- Identity and intended run.
+- Environment, resource, and operation set.
+- Controlled artifact or inputs.
+- Time window.
+- Change reference and approver.
+- Policy version used to make the decision.
 
-Nếu người duyệt chấp nhận triển khai artifact A nhưng job thay bằng artifact B trước khi chạy, phê duyệt cũ không nên còn đủ điều kiện. Broker phải kiểm tra lại những thuộc tính quan trọng tại thời điểm cấp quyền.
+If the approver accepts deploying artifact A, but the job swaps in artifact B before running, the old approval should no longer qualify. The broker must re-verify critical attributes at grant-issuance time.
 
-Mã ticket không phải credential. Chỉ gửi một chuỗi giống mã ticket không chứng minh yêu cầu đã được duyệt, còn hiệu lực hay có đúng phạm vi. Cần lấy trạng thái từ nguồn có thẩm quyền hoặc kiểm tra một quyết định phê duyệt được bảo vệ phù hợp.
+A ticket ID is not a credential. Simply sending a ticket-like string does not prove the request was approved, is still valid, or matches the scope. Status must be fetched from an authoritative source or a properly protected approval decision must be verified.
 
-Tách nhiệm vụ cũng cần xét quyền sửa automation. Một người có quyền thay mã chạy dưới identity đặc quyền và đồng thời tự phê duyệt lần chạy có thể kiểm soát toàn bộ đường thực thi.
+Separation of duties must also consider permission to modify automation. Someone permitted to modify code running under a privileged identity while also self-approving runs can control the entire execution path.
 
-## 9. Ví dụ xuyên suốt: pipeline triển khai production
+## 9. End-to-end example: production deployment pipeline
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Đội Payments triển khai một dịch vụ vào production. Tác vụ chỉ được cập nhật tài nguyên của dịch vụ đó và đọc trạng thái rollout. Nó không được sửa identity, đọc toàn bộ secret hay thao tác trên ứng dụng khác.
+The Payments team deploys a service into production. The task is only permitted to update resources of that service and read rollout status. It must not modify identities, read all secrets, or operate on other applications.
 
-Thiết kế ban đầu dùng một tài khoản quản trị chung. Thiết kế mới có:
+The initial design used a shared administrative account. The new design has:
 
-- Identity logic `payment-deploy-prod`.
-- Runner production được cách ly với job không được tin cậy.
-- Bằng chứng workload từ issuer đã được phê duyệt.
-- Policy cấp quyền cho đúng môi trường và tài nguyên.
-- Credential hoặc kết nối qua broker có thời hạn.
-- Bằng chứng liên kết lần chạy, grant và thao tác đích.
+- Logical identity `payment-deploy-prod`.
+- Production runners isolated from untrusted jobs.
+- Workload evidence from an approved issuer.
+- Policies granting access for the exact environment and resource.
+- Time-bounded credentials or connections through the broker.
+- Evidence linking run, grant, and target operations.
 
-### 9.2. Yêu cầu cấp quyền minh họa
+### 9.2. Illustrative authorization request
 
 ```json
 {
@@ -343,13 +343,13 @@ Thiết kế ban đầu dùng một tài khoản quản trị chung. Thiết k�
 }
 ```
 
-Request không chứa claim tự khai để thay thế cho xác thực. Broker lấy identity thực từ bằng chứng đã kiểm tra, rồi so sánh yêu cầu với policy. Trường `requested_duration_seconds` cũng chỉ là đề nghị; broker quyết định thời lượng được cấp.
+The request does not contain self-asserted claims to substitute for authentication. The broker derives the real identity from verified proof, then compares the request against policy. `requested_duration_seconds` is also just a request; the broker decides the granted duration.
 
-Digest minh họa là định danh artifact, không phải secret. Dù vậy, broker vẫn cần xác minh artifact đó liên quan đến quyết định phê duyệt và nguồn phát hành được tin cậy. Một digest bất kỳ không chứng minh artifact an toàn hay đã được duyệt.
+The illustrative digest is an artifact identifier, not a secret. Still, the broker must verify that the artifact relates to an approval decision and a trusted source. An arbitrary digest does not prove the artifact is safe or approved.
 
-### 9.3. Quyết định và thực thi
+### 9.3. Decision and execution
 
-Luồng xử lý có thể diễn đạt bằng mã giả:
+The flow can be expressed in pseudocode:
 
 ```text
 claims = verify_workload_assertion(
@@ -377,129 +377,129 @@ finally:
     record_cleanup_attempt(grant.id)
 ```
 
-Khối `finally` chỉ minh họa cơ chế dọn dẹp trên đường chạy bình thường. Nếu runner bị tắt đột ngột, mã dọn dẹp có thể không chạy. Vì vậy phải có TTL và một bộ đối soát phía máy chủ phát hiện grant quá hạn hoặc tài nguyên tạm chưa được xóa.
+The `finally` block only illustrates cleanup on the normal execution path. If the runner is terminated abruptly, cleanup code may not run. Therefore, TTLs and a server-side reconciler detecting overdue grants or leftover temporary resources are required.
 
-“Đã yêu cầu cleanup” và “đã thu hồi thành công” là hai trạng thái khác nhau. Không ghi kết quả thu hồi thành công chỉ vì request đã được gửi.
+"Cleanup requested" and "successfully revoked" are two different states. Do not record successful revocation merely because the request was sent.
 
-### 9.4. Trường hợp phải từ chối
+### 9.4. Cases that must be denied
 
-Cùng identity logic nhưng yêu cầu cần bị từ chối nếu:
+With the same logical identity, the request must be denied if:
 
-- Job xuất phát từ một ngữ cảnh nguồn không đáp ứng policy.
-- Artifact khác với artifact đã được phê duyệt.
-- Yêu cầu thêm quyền sửa role hoặc xuất secret.
-- Tài nguyên thuộc một ứng dụng khác.
-- Phê duyệt đã hết hiệu lực.
-- Bằng chứng có audience sai hoặc không xác minh được.
-- Điều kiện runner không còn thỏa mãn.
+- The job originates from a source context that fails policy.
+- The artifact differs from the approved artifact.
+- Additional permissions to edit roles or export secrets are requested.
+- The resource belongs to another application.
+- Approval has expired.
+- Evidence has the wrong audience or fails verification.
+- Runner conditions are no longer satisfied.
 
-Nhật ký từ chối phải đủ giải thích quyết định nhưng không để lộ token, private key, mật khẩu hoặc nội dung secret.
+Denial logs must sufficiently explain the decision without exposing tokens, private keys, passwords, or secret contents.
 
-## 10. Quản lý credential trong quá trình chạy
+## 10. Managing credentials during execution
 
-Credential ngắn hạn vẫn có thể bị rò rỉ trong cửa sổ còn hiệu lực. Môi trường chạy cần hạn chế số nơi credential xuất hiện.
+Short-lived credentials can still leak within their validity window. The runtime environment must limit the places where credentials appear.
 
-### 10.1. Những vị trí dễ làm lộ credential
+### 10.1. Locations prone to exposing credentials
 
-- In toàn bộ biến môi trường để chẩn đoán lỗi.
-- Đặt token trong tham số dòng lệnh có thể bị quan sát.
-- Bật chế độ trace khiến header xác thực xuất hiện trong log.
-- Lưu file cấu hình vào workspace rồi tải workspace thành artifact.
-- Tạo crash dump hoặc bản chụp bộ nhớ.
-- Giữ credential trong cache dùng chung giữa nhiều job.
-- Đưa secret vào URL rồi để proxy ghi lại URL đó.
+- Printing all environment variables for troubleshooting.
+- Placing tokens in observable command-line arguments.
+- Enabling trace modes that expose authentication headers in logs.
+- Saving config files into the workspace and uploading the workspace as an artifact.
+- Generating crash dumps or memory snapshots.
+- Keeping credentials in caches shared across multiple jobs.
+- Putting secrets into URLs logged by proxies.
 
-Các kênh truyền credential đều có đánh đổi. Biến môi trường, file tạm và bộ nhớ không tự động an toàn; lựa chọn cần dựa trên mô hình cách ly, quyền quan sát tiến trình và hành vi công cụ sử dụng credential.
+All credential-passing channels carry trade-offs. Environment variables, temporary files, and memory are not automatically safe; choices must reflect isolation models, process-inspection rights, and tool behavior.
 
-Nên giảm thời gian tồn tại, giới hạn quyền truy cập file hoặc tiến trình, tránh ghi ra đĩa khi không cần và làm sạch tài nguyên khi kết thúc. Xóa một file không đảm bảo dữ liệu chưa từng xuất hiện ở cache, log, snapshot hoặc artifact.
+Minimize lifetime, restrict file or process permissions, avoid writing to disk unnecessarily, and clean up resources upon completion. Deleting a file does not guarantee the data never appeared in caches, logs, snapshots, or artifacts.
 
-### 10.2. Masking log chỉ là một lớp hỗ trợ
+### 10.2. Log masking is only a supporting layer
 
-Che chuỗi secret đã biết trong log có ích nhưng không thể bảo đảm phát hiện mọi biến thể mã hóa, cắt nhỏ hoặc biến đổi của secret. Không nên thiết kế quy trình phụ thuộc vào việc “cứ in ra rồi hệ thống sẽ che”.
+Masking known secret strings in logs is helpful, but cannot guarantee detection of every encoded, truncated, or transformed variant of a secret. Workflows should not rely on "just print it and the system will mask it."
 
-Cần rà soát cả log của client, broker, proxy, hệ thống đích và bộ thu thập telemetry. Một ứng dụng không in token nhưng một proxy bật debug header vẫn có thể làm lộ token.
+Logs from clients, brokers, proxies, target systems, and telemetry collectors must all be reviewed. An application that avoids printing tokens can still have them exposed by a proxy with debug headers enabled.
 
-### 10.3. Cache phải tôn trọng identity và vòng đời quyền
+### 10.3. Caches must respect identity and privilege lifecycle
 
-Nếu cần cache token để giảm tải, khóa cache phải phân biệt đúng identity, audience, phạm vi, môi trường và những điều kiện liên quan. Không dùng một token của job trước cho job sau chỉ vì hai job cùng chạy trên một runner.
+If caching tokens is needed to reduce load, cache keys must accurately distinguish identity, audience, scope, environment, and relevant conditions. Never reuse a previous job's token for the next job simply because both ran on the same runner.
 
-Khi token sắp hết hạn, workload nên yêu cầu token mới theo quy trình xác thực và ủy quyền hiện hành. Gia hạn vô hạn bằng quyền tự gia hạn có thể biến credential ngắn hạn thành quyền tồn tại lâu dài trên thực tế.
+When a token nears expiration, the workload should request a new token under current authentication and authorization processes. Unlimited renewal via self-renewal permissions can turn short-lived credentials into effectively standing access.
 
-## 11. Rotation và thu hồi quyền
+## 11. Rotation and privilege revocation
 
-### 11.1. Rotation không đồng nghĩa với thu hồi tức thời
+### 11.1. Rotation does not equal immediate revocation
 
-Thay mật khẩu có thể ngăn lần đăng nhập mới bằng mật khẩu cũ, nhưng một phiên đang mở có thể vẫn hoạt động. Thu hồi một token ở broker có thể không tác động đến token mà hệ thống đích chỉ xác minh ngoại tuyến đến khi hết hạn.
+Changing a password may prevent new logins with the old password, but an open session may stay active. Revoking a token at the broker may not affect a token that a target system only verifies offline until it expires.
 
-Cần lập bản đồ cho từng cơ chế:
+Each mechanism must be mapped:
 
-| Đối tượng | Hành động cần có | Bằng chứng cần kiểm tra |
+| Object | Required action | Evidence to verify |
 |---|---|---|
-| Identity nguồn | Vô hiệu hóa hoặc chặn ánh xạ | Yêu cầu cấp quyền mới bị từ chối |
-| Grant tại broker | Thu hồi grant | Trạng thái thu hồi được xác nhận |
-| Credential đích | Rotate, revoke hoặc chờ hết hạn có kiểm soát | Credential cũ không dùng được cho truy cập mới |
-| Phiên đang hoạt động | Đóng phiên khi hệ thống hỗ trợ | Phiên đã kết thúc tại điểm thực thi |
-| Tác vụ đã tạo tại đích | Hủy, cô lập hoặc tiếp tục theo quyết định vận hành | Trạng thái thực của tác vụ được xác nhận |
+| Source identity | Disable or block mapping | New privilege requests are denied |
+| Grant at broker | Revoke grant | Revocation status is confirmed |
+| Target credential | Rotate, revoke, or wait for controlled expiry | Old credential cannot be used for new access |
+| Active session | Terminate session when supported by system | Session has ended at enforcement point |
+| Tasks created at target | Cancel, isolate, or continue per operational decision | Actual task state is confirmed |
 
-Không phải hệ thống nào cũng có khả năng thu hồi giống nhau. Nếu không thể thu hồi tức thời, thiết kế phải phản ánh khoảng phơi nhiễm còn lại và dùng TTL, hạn chế mạng hoặc các biện pháp giảm thiệt hại phù hợp.
+Not all systems share identical revocation capabilities. Where immediate revocation is impossible, designs must reflect remaining exposure windows and apply TTLs, network restrictions, or compensating mitigations.
 
-### 11.2. Rotation cho secret tĩnh
+### 11.2. Rotation for static secrets
 
-Với hệ thống cũ, rotation có thể cần phối hợp giữa vault và nhiều consumer. Quy trình nên xác định nguồn dữ liệu có thẩm quyền, thứ tự cập nhật, cách kiểm tra consumer và điểm thu hồi credential cũ.
+For legacy systems, rotation may require coordination between a vault and multiple consumers. Procedures should define the authoritative source, update sequence, consumer verification, and old credential revocation point.
 
-Một số hệ thống hỗ trợ khoảng chồng lấn hai credential để giảm gián đoạn; một số hệ thống chỉ có một credential tại một thời điểm. Không áp dụng cùng một chiến lược cho mọi đích.
+Some systems support overlapping two credentials to reduce disruption; others allow only one credential at a time. Do not apply the same strategy to every target.
 
-Nếu rotation thất bại, không tự quay về secret cũ đã nghi bị lộ chỉ để làm job chạy lại. Cần quy trình phục hồi có kiểm soát, trạng thái rõ ràng và người chịu trách nhiệm.
+If rotation fails, do not automatically revert to an old secret suspected of compromise just to keep jobs running. Controlled recovery, clear status, and accountable ownership are required.
 
-### 11.3. Credential động
+### 11.3. Dynamic credentials
 
-Credential động có thể được tạo riêng theo lần chạy với thời hạn và phạm vi phù hợp. Lợi ích là giảm chia sẻ và tăng khả năng gắn hoạt động với grant cụ thể.
+Dynamic credentials can be created per run with appropriate lifetimes and scopes. The benefit is reducing sharing and strengthening attribution to specific grants.
 
-Đổi lại, cần kiểm soát quyền tạo tài khoản hoặc lease của broker, giới hạn số lượng tài nguyên tạm, xử lý cleanup thất bại và đối soát các tài khoản đích còn sót lại. “Được tạo tự động” không có nghĩa “sẽ tự biến mất”.
+In return, control the broker's authority to create accounts or leases, limit the number of temporary resources, handle failed cleanups, and reconcile leftover target accounts. "Automatically created" does not mean "will automatically disappear."
 
-## 12. Vận hành an toàn khi có lỗi, retry và chạy đồng thời
+## 12. Safe operation under errors, retries, and concurrency
 
-Automation thường retry để tăng độ ổn định. Với quyền đặc biệt, retry có thể làm nhân bản grant hoặc lặp lại một thao tác nguy hiểm.
+Automation often retries to improve reliability. For privileged access, retries can duplicate grants or repeat dangerous operations.
 
-### 12.1. Tính lặp an toàn
+### 12.1. Safe repeatability
 
-Một request cấp quyền nên có mã tương quan và cơ chế chống tạo bản sao phù hợp. Khi cùng một yêu cầu được gửi lại do mất phản hồi, broker cần biết đang tiếp tục yêu cầu cũ hay đang tạo một lần cấp quyền mới.
+An authorization request should have a correlation ID and appropriate duplicate-prevention mechanism. When the same request is resent due to a lost response, the broker must know whether it is resuming the prior request or creating a new grant.
 
-Khóa idempotency không thay thế kiểm tra quyền. Broker vẫn phải xác nhận identity của bên gửi lại, nội dung yêu cầu, thời hạn và chính sách áp dụng. Không để một bên lấy kết quả cấp quyền của bên khác chỉ bằng cách đoán mã yêu cầu.
+Idempotency keys do not replace authorization checks. The broker must still verify the resending caller's identity, request contents, expiration, and applicable policy. Never let one party retrieve another's grant result just by guessing a request ID.
 
-Tác vụ đích cũng cần xét tính lặp an toàn. “Cập nhật trạng thái mong muốn” có hành vi khác với “tạo thêm một tài khoản quản trị”. Retry ở tầng HTTP không đảm bảo thao tác nghiệp vụ không bị lặp.
+Target operations also require repeatability analysis. "Update desired state" behaves differently from "create another admin account." HTTP-layer retries do not guarantee business operations are not duplicated.
 
-### 12.2. Chạy đồng thời
+### 12.2. Concurrency
 
-Hai job có thể cùng muốn triển khai hoặc cùng rotate một credential. Thiết kế cần cơ chế điều phối khi thao tác xung đột, chẳng hạn khóa có thời hạn, phiên bản trạng thái hoặc quy tắc chỉ cho một tác vụ thay đổi tài nguyên tại một thời điểm.
+Two jobs might attempt to deploy or rotate the same credential simultaneously. Designs need coordination when operations conflict, such as timed leases, state versioning, or rules permitting only one task to modify a resource at a time.
 
-Không để job A thu hồi credential mà job B vẫn đang được phép sử dụng chỉ vì cả hai dùng chung tài khoản đích. Nếu hệ thống cũ buộc chia sẻ tài khoản, phải mô tả rõ cách phân phối, rotation và truy vết trong tình huống đồng thời.
+Never let job A revoke a credential that job B is still authorized to use simply because both share a target account. If legacy systems force shared accounts, document distribution, rotation, and tracing under concurrency clearly.
 
-### 12.3. Broker hoặc issuer không khả dụng
+### 12.3. Broker or issuer unavailable
 
-Nếu không thể xác minh identity hoặc đánh giá policy, tác vụ đặc quyền mới nên tuân theo hành vi lỗi đã thiết kế. Không tự chuyển sang tài khoản quản trị chung như một phương án dự phòng ẩn.
+If identity cannot be verified or policies evaluated, new privileged tasks should follow designed failure behavior. Never fail over to a shared administrative account as a hidden fallback.
 
-Tính sẵn sàng có thể được cải thiện bằng dự phòng, giới hạn cache phù hợp và quy trình khôi phục. Truy cập khẩn cấp cần một luồng break-glass riêng với phạm vi, thời hạn, người chịu trách nhiệm và hậu kiểm rõ ràng.
+Availability can be improved through redundancy, bounded caching, and recovery procedures. Emergency access requires a separate break-glass flow with clear scope, lifetime, accountable individuals, and post-incident review.
 
-### 12.4. Lỗi từng phần
+### 12.4. Partial failures
 
-Một tình huống điển hình:
+A classic scenario:
 
-1. Broker tạo credential đích thành công.
-2. Phản hồi về runner bị mất.
-3. Runner retry.
-4. Broker tạo thêm credential thứ hai.
-5. Job chỉ dọn credential thứ hai.
+1. Broker creates target credential successfully.
+2. Response back to runner is lost.
+3. Runner retries.
+4. Broker creates a second credential.
+5. Job cleans up only the second credential.
 
-Credential thứ nhất có thể tồn tại mà không được dùng hoặc không được theo dõi đúng. Để xử lý, cần trạng thái yêu cầu bền vững, đối soát phía máy chủ và giới hạn thời gian sống ở đích khi có thể.
+The first credential may persist unused or untracked. Handling this requires durable request state, server-side reconciliation, and target-side lifetime limits where possible.
 
-Đối soát phải dựa trên trạng thái thực tế, không chỉ dựa vào giả định rằng luồng client đã hoàn tất.
+Reconciliation must rely on actual state, not assumptions that the client flow completed.
 
-## 13. Nhật ký và bằng chứng kiểm toán
+## 13. Logs and audit evidence
 
-Đối với automation, ghi lại màn hình thường không diễn tả được toàn bộ hoạt động. Nhiều tác vụ chỉ gọi API. Bằng chứng cần tập trung vào quyết định cấp quyền, request có cấu trúc, kết quả tại đích và tương quan giữa các hệ thống.
+For automation, screen recording often fails to capture full activity. Many tasks only call APIs. Evidence must focus on authorization decisions, structured requests, target outcomes, and cross-system correlation.
 
-Một sự kiện cấp quyền có thể bao gồm:
+A grant issuance event might include:
 
 ```json
 {
@@ -517,179 +517,179 @@ Một sự kiện cấp quyền có thể bao gồm:
 }
 ```
 
-Thời gian trong ví dụ chỉ minh họa định dạng. Một sự kiện thực tế cần thời điểm phát sinh và đồng bộ thời gian phù hợp giữa các thành phần.
+Timestamps in the example only illustrate formatting. Real events need occurrence timestamps and proper clock synchronization across components.
 
-Không ghi bearer token hoặc credential đích vào log để “chứng minh đã phát hành”. Sử dụng định danh grant, lease hoặc session không có năng lực xác thực. Nếu thiết kế dùng dấu vân tay credential để tương quan, phải đánh giá khả năng dò đoán và việc biến nó thành dữ liệu nhạy cảm; không mặc định một phép băm luôn làm secret trở nên an toàn.
+Never log bearer tokens or target credentials to "prove issuance." Use grant, lease, or session identifiers lacking authentication capability. If a design uses credential fingerprints for correlation, evaluate guessability and sensitivity; never assume hashing automatically makes a secret safe.
 
-### 13.1. Ba lớp bằng chứng khác nhau
+### 13.1. Three distinct layers of evidence
 
-- **Được cấp:** broker cho phép quyền nào, theo policy nào.
-- **Đã sử dụng:** hệ thống đích hoặc điểm thực thi quan sát thao tác nào.
-- **Đã kết thúc:** grant, credential, phiên và tài nguyên tạm đã được xử lý ra sao.
+- **Granted:** what permissions the broker allowed, under which policy.
+- **Used:** what operations the target system or execution point observed.
+- **Terminated:** how grants, credentials, sessions, and temporary resources were disposed of.
 
-Log “vault trả secret thành công” chỉ thuộc lớp cấp hoặc lấy credential. Nó không chứng minh thao tác triển khai thành công và cũng không chứng minh không có thao tác khác.
+A log stating "vault returned secret successfully" belongs only to the issuance or retrieval layer. It does not prove deployment succeeded, nor does it prove no other operations occurred.
 
-Nếu đích không hỗ trợ ghi identity nguồn, cần ánh xạ tài khoản đích, thời gian, phiên, kết nối và grant. Với tài khoản dùng chung và nhiều phiên đồng thời, việc quy trách nhiệm có thể không hoàn hảo; cần ghi nhận giới hạn đó thay vì khẳng định truy vết tuyệt đối.
+If the target does not support logging the source identity, correlate target account, timestamps, sessions, connections, and grants. With shared accounts and concurrent sessions, attribution may be imperfect; document that limitation instead of claiming absolute traceability.
 
-### 13.2. Giám sát hành vi bất thường
+### 13.2. Monitoring anomalous behavior
 
-Có thể theo dõi những dấu hiệu như:
+Useful indicators to monitor include:
 
-- Identity dùng ngoài lịch hoặc ngoài runner dự kiến.
-- Tăng đột biến số lần lấy credential.
-- Yêu cầu truy cập tài nguyên mới.
-- Nhiều lần bị từ chối do sai audience hoặc sai phạm vi.
-- Grant còn hoạt động sau khi job kết thúc.
-- Identity vốn chỉ đọc bắt đầu yêu cầu quyền ghi.
-- Một lần chạy xuất hiện từ nhiều vị trí không phù hợp với thiết kế.
+- Identity used off-schedule or from unexpected runners.
+- Sudden spike in credential retrievals.
+- Requests to access new resources.
+- Repeated denials due to wrong audience or scope.
+- Grants remaining active after job completion.
+- Normally read-only identity starting to request write privileges.
+- One run appearing from multiple locations inconsistent with design.
 
-Một dấu hiệu đơn lẻ chưa đủ kết luận có xâm nhập. Cần đối chiếu với thay đổi đã được duyệt và hoạt động vận hành. Tuy nhiên, identity máy có hành vi khá lặp lại nên những thay đổi về phạm vi hoặc nguồn thực thi thường đáng chú ý.
+A single indicator is insufficient to conclude compromise. Correlate with approved changes and operational activity. However, machine identities behave quite repetitively, so shifts in scope or execution origin warrant attention.
 
-## 14. Các đường tấn công cần đưa vào thiết kế
+## 14. Attack paths to include in the design
 
-| Tình huống | Điều kẻ tấn công có thể đạt được | Kiểm soát liên quan |
+| Scenario | What an attacker could achieve | Related controls |
 |---|---|---|
-| Sửa workflow được tin cậy | Chạy mã tùy ý dưới identity hợp lệ | Bảo vệ thay đổi, review và giới hạn quyền đích |
-| Chiếm runner | Lấy credential trong cửa sổ thực thi | Cách ly, thời hạn ngắn, giảm lưu trữ và thu hồi |
-| Dùng token sai ngữ cảnh | Đổi token dành cho mục đích khác thành quyền PAM | Kiểm tra issuer, audience và ràng buộc nguồn |
-| Đánh cắp secret bootstrap | Lấy credential từ vault như một workload hợp lệ | Giới hạn bootstrap, rotation và xác thực gắn workload |
-| Sửa policy hoặc ánh xạ identity | Mở rộng quyền mà không cần sửa workload | Tách nhiệm vụ, kiểm soát thay đổi và audit quản trị |
-| Bỏ qua broker để đi thẳng tới đích | Né một phần kiểm soát và bằng chứng PAM | Giới hạn mạng, quyền đích và quản lý đường truy cập trực tiếp |
-| Thay artifact sau phê duyệt | Chạy nội dung khác với nội dung đã được duyệt | Gắn phê duyệt với artifact và kiểm tra lại lúc cấp quyền |
+| Modifying a trusted workflow | Run arbitrary code under a valid identity | Change protection, code review, and target privilege limits |
+| Compromising a runner | Capture credentials during execution window | Isolation, short lifetimes, minimized storage, and revocation |
+| Using a token out of context | Exchange a token meant for another purpose for PAM privileges | Verify issuer, audience, and source bindings |
+| Stealing bootstrap secret | Retrieve credentials from vault like a legitimate workload | Restrict bootstrap, rotation, and workload-bound authentication |
+| Modifying policy or identity mapping | Expand privileges without touching workload | Separation of duties, change control, and admin audit |
+| Bypassing broker directly to target | Evade part of PAM controls and evidence | Network restrictions, target permissions, and direct-access governance |
+| Swapping artifact after approval | Run different content than approved | Bind approval to artifact and re-verify at grant issuance |
 
-Mỗi biện pháp chỉ bảo vệ một phần đường đi. Chẳng hạn, xác thực workload rất chặt vẫn không cứu được một policy cho phép identity đó quản trị mọi môi trường. Ngược lại, policy hẹp sẽ khó có giá trị nếu một job không được tin cậy có thể mạo danh đúng identity.
+Each control protects only part of the path. For instance, strict workload authentication cannot save a policy allowing that identity to administer all environments. Conversely, a narrow policy has little value if an untrusted job can impersonate the exact identity.
 
-## 15. Vòng đời từ tạo mới đến ngừng sử dụng
+## 15. Lifecycle from creation to retirement
 
-### 15.1. Tạo mới
+### 15.1. Creation
 
-Yêu cầu một mục đích rõ ràng, owner và phạm vi tài nguyên trước khi cấp quyền. Xác định nguồn bằng chứng và người có quyền thay đổi nguồn đó. Đặt hành vi lỗi và quy trình thu hồi ngay từ đầu.
+Require a clear purpose, owner, and resource scope before granting privileges. Identify evidence sources and who can modify them. Define failure behaviors and revocation procedures from the outset.
 
-### 15.2. Hoạt động
+### 15.2. Operation
 
-Theo dõi grant, credential, mức sử dụng và các lần từ chối. Đối soát trạng thái giữa broker và hệ thống đích. Kiểm tra rằng tác vụ vẫn cần những quyền đã được cấp.
+Monitor grants, credentials, usage levels, and denials. Reconcile state between the broker and target systems. Verify tasks still require their granted privileges.
 
-### 15.3. Thay đổi
+### 15.3. Change
 
-Khi chuyển repository, runner, đội sở hữu hoặc môi trường, phải xem lại ánh xạ danh tính và policy. Sao chép workflow sang repository mới không nên mặc nhiên mang theo quyền production.
+When moving repositories, runners, owning teams, or environments, review identity mappings and policies. Copying a workflow to a new repository should not implicitly carry production privileges.
 
-Việc đổi owner cần có xác nhận tiếp nhận trách nhiệm. Đổi tên hiển thị đơn thuần không đủ nếu thông tin liên hệ, nhóm quản trị và quyền phê duyệt vẫn trỏ tới đội cũ.
+Changing owners requires acknowledgment of responsibility transfer. Simply renaming a display label is insufficient if contacts, admin groups, and approval rights still point to the old team.
 
-### 15.4. Rà soát
+### 15.4. Review
 
-Owner nên xác nhận mục đích còn tồn tại, quyền còn cần thiết và không có đường sử dụng ngoài thiết kế. Dữ liệu không sử dụng trong một thời gian là tín hiệu để xem xét, không tự chứng minh identity có thể xóa an toàn; tác vụ khôi phục hoặc tác vụ hiếm có thể chỉ chạy khi sự cố xảy ra.
+Owners should confirm the purpose still exists, privileges remain necessary, and no out-of-design usage paths exist. Inactivity over time is a signal to review, not proof an identity can be safely deleted; recovery or rare tasks may run only during incidents.
 
-### 15.5. Ngừng sử dụng
+### 15.5. Retirement
 
-Vô hiệu hóa việc phát hành quyền mới, thu hồi grant còn hoạt động, xử lý credential đích, đóng phiên khi cần và xóa các binding không còn dùng. Đồng thời loại bỏ cấu hình trong pipeline, runner, vault và policy.
+Disable new privilege issuance, revoke active grants, handle target credentials, close sessions as needed, and delete unused bindings. Remove configurations from pipelines, runners, vaults, and policies as well.
 
-Giữ bằng chứng cần thiết theo quy định lưu trữ của tổ chức. Không giữ một credential hoạt động chỉ để giữ lịch sử kiểm toán; lịch sử cần được lưu trong hệ thống bằng chứng thích hợp.
+Retain required evidence per organizational retention policy. Never keep an active credential just to preserve audit history; history must live in an appropriate evidence store.
 
-## 16. Khi nghi ngờ identity bị xâm nhập
+## 16. When an identity is suspected of compromise
 
-Giả sử `payment-deploy-prod` có dấu hiệu gọi API ngoài lịch và từ nguồn thực thi bất thường.
+Suppose `payment-deploy-prod` shows signs of calling the API off-schedule and from an unusual execution origin.
 
-Một trình tự xử lý có thể là:
+A response sequence may be:
 
-1. Chặn việc cấp grant mới cho identity hoặc binding bị ảnh hưởng.
-2. Thu hồi grant và credential còn hiệu lực theo khả năng của từng hệ thống.
-3. Xác định phiên và tác vụ đích vẫn hoạt động.
-4. Cô lập runner hoặc nguồn thực thi bị nghi ngờ.
-5. Bảo toàn log, artifact và thông tin tương quan phù hợp.
-6. Kiểm tra thay đổi đã xảy ra tại đích và các identity mới được tạo.
-7. Khắc phục nguồn xâm nhập trước khi bật lại automation.
-8. Khôi phục bằng credential mới và binding đã được kiểm tra.
+1. Block issuance of new grants for the affected identity or binding.
+2. Revoke active grants and credentials per each system's capabilities.
+3. Identify still-active target sessions and tasks.
+4. Isolate suspected runners or execution origins.
+5. Preserve logs, artifacts, and relevant correlation data.
+6. Inspect actual changes at targets and newly created identities.
+7. Remediate the compromise source before re-enabling automation.
+8. Restore using fresh credentials and verified bindings.
 
-Phạm vi thu hồi phải tính đến credential đã được phát hành trước khi chặn identity. Chỉ tắt pipeline trong giao diện CI có thể không làm mất hiệu lực các token hoặc tài khoản đích mà kẻ tấn công đã lấy.
+Revocation scope must account for credentials issued before blocking the identity. Simply disabling a pipeline in the CI UI may not invalidate tokens or target accounts an attacker has already taken.
 
-Nếu hệ thống cần phục hồi dịch vụ khẩn cấp, sử dụng quy trình break-glass được quản trị. Không phân phối lại một secret quản trị chung qua kênh chat để thay thế luồng đã bị chặn.
+If emergency service restoration is needed, use a governed break-glass process. Never redistribute a shared admin secret over chat to replace the blocked flow.
 
-## 17. Kiểm chứng thiết kế trước khi vận hành
+## 17. Verifying the design before operation
 
-Các kiểm tra nên tập trung vào ranh giới quyền và điều kiện thất bại, không chỉ việc job chạy thành công.
+Checks should focus on privilege boundaries and failure conditions, not just whether the job runs successfully.
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 |---|---|
-| Workload hợp lệ yêu cầu đúng thao tác, đúng đích | Có grant phù hợp và bằng chứng tương quan |
-| Assertion sai issuer hoặc audience | Bị từ chối trước khi cấp quyền |
-| Job không được tin cậy yêu cầu identity production | Không được ánh xạ vào identity đặc quyền |
-| Yêu cầu vượt phạm vi tài nguyên | Bị từ chối và có lý do phù hợp |
-| Phê duyệt cho artifact khác | Không được dùng để cấp quyền |
-| Runner dừng trước cleanup | Grant hoặc tài nguyên tạm được đối soát và xử lý |
-| Request cấp quyền bị gửi lại | Không tạo quyền dư ngoài thiết kế |
-| Identity bị vô hiệu hóa | Không cấp quyền mới; quyền cũ được xử lý riêng |
-| Credential hết hạn nhưng phiên còn mở | Hành vi thực tế được xác nhận và kiểm soát |
-| Rotation thất bại giữa chừng | Có trạng thái rõ ràng và quy trình phục hồi |
+| Valid workload requests right operation and target | Appropriate grant issued with correlated evidence |
+| Assertion with wrong issuer or audience | Denied before privilege issuance |
+| Untrusted job requests production identity | Not mapped to privileged identity |
+| Request exceeding resource scope | Denied with appropriate reason |
+| Approval for a different artifact | Not usable to issue grant |
+| Runner stops before cleanup | Grant or temporary resources reconciled and handled |
+| Privilege request resent | No extra privileges created outside design |
+| Identity disabled | No new privileges issued; old privileges handled separately |
+| Credential expires while session open | Actual behavior confirmed and controlled |
+| Rotation fails mid-way | Clear state and recovery procedure exist |
 
-Cần thực hiện các kiểm tra có tác động trong môi trường được phép và với tài nguyên thử nghiệm phù hợp. Một thử nghiệm từ chối quyền không nên dựa vào việc thử thao tác phá hủy trên dữ liệu production.
+Perform impactful tests in authorized environments with appropriate test resources. Denial testing should not rely on attempting destructive operations on production data.
 
-Tiêu chí hoàn thành không chỉ là “pipeline xanh”. Cần chứng minh pipeline được phép chạy trong điều kiện đúng, bị chặn trong điều kiện sai và không để lại quyền đặc biệt ngoài vòng đời đã thiết kế.
+Completion criteria go beyond "green pipeline." Prove the pipeline runs under right conditions, is blocked under wrong conditions, and leaves no privileged access beyond its designed lifecycle.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-### “Có vault là đã giải quyết automation identity”
+### "Having a vault solves automation identity"
 
-Vault quản lý credential, nhưng identity, bootstrap, ánh xạ quyền và nơi thực thi vẫn cần được thiết kế. Nếu mọi job dùng cùng một token vault có quyền đọc toàn bộ secret, mức độ tập trung credential tăng lên nhưng phân tách quyền chưa được cải thiện.
+Vaults manage credentials, while identity, bootstrap, privilege mapping, and execution points still require design. If every job uses the same vault token able to read all secrets, credential concentration increases without improving privilege separation.
 
-### “Token sống ngắn thì không cần thu hồi”
+### "Short-lived tokens don't need revocation"
 
-TTL giảm cửa sổ rủi ro. Nó không thay thế thu hồi khẩn cấp và không đảm bảo phiên hoặc tác vụ đích kết thúc. Cần hiểu hành vi thực tế của từng điểm thực thi.
+TTL shrinks the risk window. It does not replace emergency revocation and does not guarantee target sessions or tasks end. Understand actual behavior at each enforcement point.
 
-### “Service account không tương tác nên không cần owner”
+### "Service accounts are non-interactive, so they don't need an owner"
 
-Chính vì không có một người đăng nhập trực tiếp, trách nhiệm sở hữu càng phải được ghi rõ. Owner chịu trách nhiệm về mục đích, phạm vi và vòng đời; không có nghĩa owner phải giữ credential.
+Precisely because no human logs in interactively, ownership accountability must be documented clearly. Owners are responsible for purpose, scope, and lifecycle; this does not mean owners hold credentials.
 
-### “Policy chỉ cần kiểm tra tên branch”
+### "Policy only needs to check branch name"
 
-Tên branch có thể là điều kiện hữu ích nhưng không tự chứng minh mã đã được review, workflow an toàn hay nguồn request được tin cậy. Phải xét các thuộc tính được issuer xác minh và quyền thay đổi chúng.
+Branch name can be a useful condition, but does not prove code was reviewed, the workflow is safe, or the request origin is trusted. Evaluate issuer-verified attributes and who can alter them.
 
-### “Cho quyền rộng trước, sẽ thu hẹp sau”
+### "Grant broad privileges first, narrow later"
 
-Automation thường trở thành hạ tầng thiết yếu rất nhanh. Khi quyền rộng đã tồn tại lâu, việc thu hẹp khó hơn vì không còn biết tác vụ thực sự phụ thuộc quyền nào. Nên phân tích thao tác và kiểm thử quyền tối thiểu ngay từ giai đoạn đầu.
+Automation rapidly becomes critical infrastructure. Once broad privileges persist, narrowing them becomes harder because dependencies are unknown. Analyze operations and test least privilege early.
 
-### “Log lấy secret đủ để quy trách nhiệm”
+### "Secret-retrieval logs are enough for attribution"
 
-Nó chỉ chứng minh một sự kiện truy xuất. Cần liên kết với lần chạy và hành động tại đích. Nếu không có dữ liệu đích, phải nêu rõ mức bằng chứng thực sự có được.
+They prove only a retrieval event. Correlate with runs and target actions. Where target data is missing, document actual evidence limits explicitly.
 
-## 19. Bài tập áp dụng
+## 19. Applied exercises
 
-### Bài tập 1: Tách identity
+### Exercise 1: Separating identities
 
-Một tài khoản `svc-ops` đang được dùng bởi pipeline triển khai, job sao lưu và script tạo tài khoản. Cả ba chạy ở development và production.
+An account `svc-ops` is currently used by a deployment pipeline, a backup job, and an account-creation script. All three run in development and production.
 
-Hãy đề xuất ranh giới identity dựa trên chức năng và môi trường. Với mỗi identity, xác định owner, quyền đích, nguồn bằng chứng và tình huống cần phê duyệt.
+Propose identity boundaries based on function and environment. For each identity, define owner, target privileges, evidence source, and situations requiring approval.
 
-Gợi ý: không chỉ đổi tên sáu tài khoản rồi giữ nguyên quyền quản trị toàn cục. Phải chứng minh mỗi identity có tập quyền phù hợp và không lấy được credential của chức năng khác.
+Hint: do not merely rename six accounts while keeping global admin rights. Prove each identity has appropriate permissions and cannot retrieve another function's credentials.
 
-### Bài tập 2: Phân tích thời hạn
+### Exercise 2: Lifetime analysis
 
-Một assertion có hiệu lực 5 phút, grant có hiệu lực 15 phút, credential đích có hiệu lực 30 phút và phiên đích không tự đóng khi credential hết hạn.
+An assertion is valid for 5 minutes, a grant for 15 minutes, a target credential for 30 minutes, and the target session does not automatically close when the credential expires.
 
-Hãy giải thích tại sao không thể khẳng định quyền chỉ tồn tại 5 phút. Đề xuất các điểm cần đồng bộ thời hạn, khả năng thu hồi và bằng chứng xác nhận kết thúc phiên.
+Explain why you cannot claim privileges only exist for 5 minutes. Propose points to align lifetimes, revocation capabilities, and evidence confirming session termination.
 
-### Bài tập 3: Phục hồi sau lỗi từng phần
+### Exercise 3: Partial failure recovery
 
-Broker đã tạo credential động nhưng runner không nhận được phản hồi. Runner gửi lại yêu cầu với cùng mã tương quan.
+The broker created a dynamic credential, but the runner did not receive the response. The runner resends the request with the same correlation ID.
 
-Hãy thiết kế cách phát hiện yêu cầu cũ, tránh cấp trùng ngoài ý muốn, theo dõi credential đã tạo và xử lý khi runner biến mất hoàn toàn.
+Design how to detect the prior request, avoid unintended duplicate issuance, track created credentials, and handle cases where the runner disappears completely.
 
-### Bài tập 4: Kiểm tra chuỗi phê duyệt
+### Exercise 4: Verifying the approval chain
 
-Một ticket duyệt triển khai artifact A vào dịch vụ X. Job gửi yêu cầu dùng artifact B vào dịch vụ Y nhưng kèm đúng mã ticket đó.
+A ticket approves deploying artifact A to service X. A job sends a request using artifact B to service Y while attaching that same ticket ID.
 
-Hãy xác định các thuộc tính broker phải đối chiếu và những log cần có để chứng minh quyết định từ chối. Không sử dụng nội dung token hoặc credential làm bằng chứng log.
+Identify the attributes the broker must cross-check and the logs needed to prove the denial decision. Do not use token or credential contents as log evidence.
 
-## 20. Tự đánh giá
+## 20. Self-assessment
 
-1. Identity khác credential như thế nào trong một pipeline chạy theo lịch?
-2. Vì sao tài khoản cá nhân được lưu trong CI gây vấn đề ngay cả khi mật khẩu nằm trong vault?
-3. Những ai có thể gián tiếp kiểm soát một automation identity thông qua quyền sửa mã hoặc workflow?
-4. Audience đúng có đủ để cấp quyền đặc biệt không?
-5. Khi nào cần tách identity theo môi trường hoặc chức năng?
-6. JIT và JEA giải quyết hai chiều rủi ro nào?
-7. Vì sao request cleanup thành công ở tầng gửi chưa chứng minh quyền đã bị thu hồi?
-8. Cần những lớp bằng chứng nào để phân biệt được cấp quyền, đã dùng quyền và đã kết thúc quyền?
-9. Khi identity nguồn bị vô hiệu hóa, các credential đã phát hành có thể còn tác dụng ra sao?
-10. Cơ chế nào xử lý tài nguyên đặc quyền bị bỏ lại khi runner dừng đột ngột?
+1. How does identity differ from credential in a scheduled pipeline?
+2. Why do personal accounts stored in CI cause issues even when passwords sit in a vault?
+3. Who can indirectly control an automation identity through permission to edit code or workflows?
+4. Is a matching audience sufficient to grant privileged access?
+5. When should identities be split by environment or function?
+6. Which two risk dimensions do JIT and JEA address?
+7. Why does a successful cleanup request on the sending side not prove privileges were revoked?
+8. What evidence layers are needed to distinguish privilege granted, privilege used, and privilege terminated?
+9. When a source identity is disabled, how might already-issued credentials remain effective?
+10. What mechanism handles leftover privileged resources when a runner terminates abruptly?
 
-Một thiết kế automation identity có thể vận hành được khi mỗi tác vụ có danh tính xác minh được, quyền đủ hẹp, thời hạn rõ ràng, chủ sở hữu chịu trách nhiệm và bằng chứng nối được từ quyết định cấp quyền đến trạng thái cuối cùng tại hệ thống đích.
+An automation identity design is operable when each task has a verifiable identity, sufficiently narrow privileges, clear lifetimes, an accountable owner, and evidence linking grant decisions to final target state.

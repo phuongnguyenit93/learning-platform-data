@@ -1,16 +1,16 @@
-# App redirect — Thiết kế callback đăng nhập an toàn cho ứng dụng mobile
+# App redirects — Designing secure sign-in callbacks for mobile applications
 
-Một người dùng mở ứng dụng ngân hàng trên điện thoại và chọn đăng nhập. Ứng dụng chuyển sang trang xác thực của identity provider trong browser hệ thống. Sau khi người dùng xác thực và đồng ý, browser điều hướng về ứng dụng bằng một redirect URI. Ứng dụng nhận authorization code rồi trao đổi code lấy token. Nếu nhiều ứng dụng có thể đăng ký cùng một custom URI scheme, một ứng dụng độc hại có thể giành quyền nhận callback. Nếu app dùng embedded WebView, nó có thể kiểm soát trang đăng nhập hoặc thu thập thông tin xác thực. Nếu app không ràng buộc callback với transaction đã khởi tạo, response cũ hoặc response của một login khác có thể bị chấp nhận.
+A user opens a banking app on their phone and chooses to sign in. The app transitions to the identity provider's authentication page in the system browser. After the user authenticates and consents, the browser navigates back to the app using a redirect URI. The app receives an authorization code and exchanges it for tokens. If multiple apps can register the same custom URI scheme, a malicious app can compete to intercept the callback. If the app uses an embedded WebView, it can control the login page or capture credentials. If the app fails to bind the callback to an initiated transaction, a stale response or a response from another login could be accepted.
 
-**App redirect** là cơ chế đưa browser hoặc identity provider quay lại một ứng dụng mobile sau một thao tác như đăng nhập, consent hoặc xác minh. Trong OAuth/OIDC, redirect URI là một phần của authorization flow và phải được đăng ký, ràng buộc chính xác với client. Ứng dụng native cần bảo vệ callback khỏi app khác chiếm URI, response injection, code interception, open redirect và replay.
+An **app redirect** is the mechanism that returns the browser or identity provider back to a mobile application after an action such as sign-in, consent, or verification. In OAuth/OIDC, the redirect URI is part of the authorization flow and must be registered and bound accurately to the client. Native apps must protect callbacks from URI hijacking by other apps, response injection, code interception, open redirects, and replay.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này giúp người học thiết kế redirect cho Android/iOS, hiểu khác biệt giữa private-use URI scheme và claimed HTTPS app/universal links, áp dụng OAuth 2.0 Authorization Code Flow với PKCE, ràng buộc state/nonce với browser transaction, xác minh callback trước khi đổi code và quản lý vòng đời session sau redirect. Mục tiêu là bảo đảm chỉ đúng ứng dụng, đúng transaction và đúng identity provider mới có thể hoàn tất đăng nhập.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson helps learners design redirects for Android/iOS, understand the difference between private-use URI schemes and claimed HTTPS app/universal links, apply OAuth 2.0 Authorization Code Flow with PKCE, bind `state`/`nonce` to the browser transaction, validate callbacks before exchanging codes, and manage session lifecycle after redirect. The goal is to ensure that only the right app, the right transaction, and the right identity provider can complete sign-in.
 
-## 1. App redirect trong mobile authentication
+## 1. App redirects in mobile authentication
 
-Ứng dụng native thường không tự hiển thị form đăng nhập của identity provider. Thay vào đó, app mở một external user-agent (thường là browser hệ thống hoặc authentication session do OS cung cấp), để người dùng xác thực tại origin của identity provider. Khi flow hoàn tất, authorization server chuyển browser tới redirect URI của ứng dụng.
+Native apps typically should not render the identity provider's login form themselves. Instead, the app opens an external user-agent (usually the system browser or an OS-provided authentication session) so the user authenticates on the identity provider's origin. When the flow finishes, the authorization server redirects the browser to the app's redirect URI.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -18,95 +18,95 @@ sequenceDiagram
     participant B as System browser
     participant I as Identity provider
     participant T as Token endpoint
-    A->>A: Tạo state, nonce, PKCE verifier
-    A->>B: Mở authorization request
+    A->>A: Generate state, nonce, PKCE verifier
+    A->>B: Open authorization request
     B->>I: HTTPS authorization request
-    I->>I: Người dùng xác thực và consent
+    I->>I: User authenticates and consents
     I-->>B: Redirect URI + authorization code + state
-    B->>A: OS mở app qua redirect callback
-    A->>A: Kiểm tra state và transaction
-    A->>T: Gửi code + PKCE verifier
+    B->>A: OS opens app via redirect callback
+    A->>A: Validate state and transaction
+    A->>T: Send code + PKCE verifier
     T-->>A: Token response
-    A->>A: Xác minh ID token và tạo app session
+    A->>A: Verify ID token and establish app session
 ~~~
 
-Các thành phần có vai trò riêng:
+Each component has a distinct role:
 
-- **Mobile app:** khởi tạo transaction, tạo PKCE verifier, nhận callback và trao đổi code.
-- **System browser/authentication session:** hiển thị trang xác thực ở user-agent tách biệt với app.
-- **Identity provider / authorization server:** xác thực người dùng, phát authorization code và chuyển hướng về redirect URI.
-- **Operating system:** định tuyến callback tới ứng dụng đã đăng ký URI scheme hoặc domain association.
-- **Token endpoint:** xác minh code, client và PKCE verifier rồi cấp token.
+- **Mobile app:** initiates the transaction, creates the PKCE verifier, receives the callback, and exchanges the code.
+- **System browser/authentication session:** renders the authentication page in a user-agent isolated from the app.
+- **Identity provider / authorization server:** authenticates the user, issues the authorization code, and redirects to the redirect URI.
+- **Operating system:** routes the callback to the app declaring the URI scheme or domain association.
+- **Token endpoint:** verifies the code, client, and PKCE verifier, then issues tokens.
 
-Redirect chỉ là phương tiện chuyển response về app. Nó không tự xác thực người dùng và không thay thế kiểm tra state, PKCE, issuer, audience, nonce hay chữ ký token.
+The redirect is only a transport mechanism delivering the response back to the app. It does not by itself authenticate the user and does not replace checking `state`, PKCE, `issuer`, `audience`, `nonce`, or token signatures.
 
-## 2. External user-agent và embedded WebView
+## 2. External user-agent vs. embedded WebView
 
-Với native app, nên dùng external user-agent theo thực hành OAuth cho native applications. Browser hệ thống tách cookie và trang đăng nhập khỏi môi trường JavaScript của app, giúp identity provider kiểm soát origin, TLS, password manager và session browser.
+For native apps, use an external user-agent per OAuth best practices for native applications. The system browser isolates cookies and login pages from the app's JavaScript environment, enabling the identity provider to control origin, TLS, password managers, and browser sessions.
 
-Không nên nhúng trang đăng nhập của identity provider vào WebView do app tự kiểm soát:
+Do not embed the identity provider's login page inside an app-controlled WebView:
 
-- App có thể quan sát nội dung trang và tương tác của người dùng.
-- Người dùng khó xác minh origin thật và chứng chỉ.
-- Cookie/session có thể không được chia sẻ đúng với browser hệ thống.
-- Identity provider khó áp dụng các biện pháp chống phishing và quản lý phiên nhất quán.
-- Một WebView tùy biến có thể làm suy yếu SSO, passkey hoặc MFA.
+- The app can inspect page content and user interactions.
+- Users struggle to verify the real origin and certificate.
+- Cookies/sessions may not be shared properly with the system browser.
+- The identity provider cannot consistently enforce phishing defenses and session management.
+- A customized WebView can break SSO, passkeys, or MFA.
 
-Một số SDK cung cấp system browser tab hoặc authentication session với callback OS-native. Dùng API được nền tảng hỗ trợ và tuân theo hướng dẫn của identity provider. Không tự dựng browser giả để hiển thị trang đăng nhập.
+Some SDKs provide a system browser tab or authentication session with an OS-native callback. Use platform-supported APIs and follow the identity provider's guidance. Never build a fake browser UI to display a login page.
 
-### 2.1. Lựa chọn user-agent
+### 2.1. Choosing a user-agent
 
-| Cách mở trang xác thực | Đặc điểm | Đánh giá |
+| Approach to opening login page | Characteristics | Assessment |
 | --- | --- | --- |
-| System browser | Browser độc lập, session và origin rõ | Lựa chọn phổ biến cho native OAuth |
-| Android Custom Tabs | Giao diện browser do browser provider cung cấp | Dùng khi cần trải nghiệm tích hợp nhưng vẫn là external user-agent |
-| iOS AuthenticationServices / ASWebAuthenticationSession | OS quản lý authentication session và callback | Lựa chọn phù hợp cho native sign-in |
-| Embedded WebView | App sở hữu context hiển thị và có thể kiểm soát nội dung | Tránh dùng cho OAuth authorization request |
+| System browser | Independent browser, clear session and origin | Common choice for native OAuth |
+| Android Custom Tabs | Browser UI provided by the browser provider | Use when integrated UX is needed while staying an external user-agent |
+| iOS AuthenticationServices / ASWebAuthenticationSession | OS manages authentication session and callback | Suitable choice for native sign-in |
+| Embedded WebView | App owns the rendering context and can control content | Avoid for OAuth authorization requests |
 
-Nếu app cần đăng nhập bằng tài khoản nội bộ không phải OAuth, vẫn phải bảo vệ credential entry, origin, session và callback theo threat model riêng. Không dùng WebView để giả giao diện IdP bên ngoài.
+If an app needs login using internal non-OAuth accounts, it must still protect credential entry, origin, session, and callbacks under its own threat model. Never use a WebView to mimic an external IdP interface.
 
-## 3. Chọn redirect URI: custom scheme hay HTTPS app link?
+## 3. Choosing a redirect URI: custom scheme or HTTPS app link?
 
-Có hai nhóm callback thường gặp:
+Two callback categories are common:
 
-1. **Private-use URI scheme:** ví dụ `com.example.mobile:/oauth2redirect`.
-2. **Claimed HTTPS redirect:** ví dụ `https://login.example.com/mobile/callback`, được OS liên kết với ứng dụng qua cơ chế xác minh domain.
+1. **Private-use URI scheme:** e.g., `com.example.mobile:/oauth2redirect`.
+2. **Claimed HTTPS redirect:** e.g., `https://login.example.com/mobile/callback`, linked by the OS to the app via domain verification.
 
-| Thuộc tính | Private-use URI scheme | Claimed HTTPS link |
+| Attribute | Private-use URI scheme | Claimed HTTPS link |
 | --- | --- | --- |
-| Ví dụ | `com.example.app:/callback` | `https://login.example.com/callback` |
-| OS dispatch | Dựa trên app đăng ký scheme | Dựa trên association đã xác minh giữa domain và app |
-| Rủi ro app khác chiếm callback | Có thể xảy ra nếu scheme không được độc quyền | Giảm đáng kể khi domain association được xác minh đúng |
-| Cấu hình | Scheme/intent filter/URL type | Android App Links hoặc Apple Universal Links |
-| Phụ thuộc domain | Không nhất thiết | Có; cần asset association file và domain control |
-| Khuyến nghị | Chỉ dùng khi không có lựa chọn claimed HTTPS phù hợp | Thường ưu tiên cho app production khi nền tảng hỗ trợ |
+| Example | `com.example.app:/callback` | `https://login.example.com/callback` |
+| OS dispatch | Based on app-registered scheme | Based on verified association between domain and app |
+| Risk of another app hijacking callback | Can occur if scheme is not exclusive | Substantially reduced when domain association is properly verified |
+| Configuration | Scheme/intent filter/URL type | Android App Links or Apple Universal Links |
+| Domain dependency | Not necessarily | Yes; requires asset association file and domain control |
+| Recommendation | Use only when no suitable claimed HTTPS option exists | Generally preferred for production apps where platform supports it |
 
-Không dùng custom scheme chung như `myapp`, `login` hoặc `auth` nếu có thể chọn scheme gắn với reverse-domain của tổ chức. Tuy nhiên, tên dài và khó đoán không tạo ra bảo đảm độc quyền; app khác vẫn có thể đăng ký cùng scheme. PKCE là lớp bảo vệ quan trọng khi callback bị app khác nhận.
+Avoid generic custom schemes like `myapp`, `login`, or `auth` when an organization's reverse-domain scheme can be used. Still, long or obscure names do not create exclusivity; another app can declare the same scheme. PKCE is an essential defense when callbacks can be intercepted by another app.
 
-### 3.1. Claimed HTTPS redirect
+### 3.1. Claimed HTTPS redirects
 
-Android App Links và Apple Universal Links cho phép OS kiểm tra mối liên kết giữa domain HTTPS và ứng dụng. Khi association được xác minh, OS có thể ưu tiên mở app đã được domain claim thay vì hiển thị lựa chọn ứng dụng tùy ý.
+Android App Links and Apple Universal Links allow the OS to verify the relationship between an HTTPS domain and an application. When the association is verified, the OS can prioritize opening the domain-claimed app instead of showing an arbitrary app chooser.
 
-Lợi ích:
+Benefits:
 
-- Giảm nguy cơ một app không liên quan chiếm callback bằng cách đăng ký cùng URI scheme.
-- Người dùng có thể dùng cùng domain callback cho browser và app theo cấu hình.
-- Domain association là một trust statement có thể kiểm tra và quản lý.
-- Redirect URI vẫn thuộc namespace HTTPS đã đăng ký tại authorization server.
+- Reduces the risk of an unrelated app hijacking callbacks by registering the same URI scheme.
+- Users can share the same callback domain across browser and app per configuration.
+- Domain association is a verifiable, manageable trust statement.
+- The redirect URI remains within an HTTPS namespace registered at the authorization server.
 
-Giới hạn:
+Limitations:
 
-- Domain hoặc website association file bị compromise có thể ảnh hưởng trust.
-- Cấu hình sai package/bundle ID hoặc signing fingerprint khiến link không được xác minh.
-- OS version, browser và app state có thể ảnh hưởng cách dispatch.
-- Nếu app chưa cài, link có thể mở website; website fallback không được làm lộ code/token.
-- Universal/App Links không thay PKCE, state hay exact redirect URI validation.
+- Compromising the domain or website association file can undermine trust.
+- Misconfigured package/bundle IDs or signing fingerprints prevent link verification.
+- OS version, browser, and app state can affect dispatch behavior.
+- If the app is not installed, the link may open the website; the fallback webpage must not leak codes/tokens.
+- Universal/App Links do not replace PKCE, `state`, or exact redirect URI validation.
 
-## 4. Android App Links và intent filters
+## 4. Android App Links and intent filters
 
-Android có thể dùng intent filter với `android:autoVerify="true"` cho HTTPS domain. Website cần cung cấp asset links association để xác nhận package name và signing certificate fingerprint.
+Android can use intent filters with `android:autoVerify="true"` for HTTPS domains. The website must serve asset links associations confirming the package name and signing certificate fingerprint.
 
-Ví dụ intent filter khái niệm:
+Conceptual intent filter example:
 
 ~~~xml
 <activity
@@ -124,21 +124,21 @@ Ví dụ intent filter khái niệm:
 </activity>
 ~~~
 
-Website tại domain tương ứng cần phục vụ `/.well-known/assetlinks.json` với package và fingerprint phù hợp. Phải kiểm tra fingerprint của signing certificate dùng cho bản phát hành thực tế; debug signing key không được đưa vào association production.
+The corresponding domain must serve `/.well-known/assetlinks.json` with the matching package and fingerprint. Always verify fingerprints for actual release signing certificates; debug signing keys must never appear in production associations.
 
-### 4.1. Xử lý callback Android
+### 4.1. Handling Android callbacks
 
-Activity callback phải xem intent là input không tin cậy. Kiểm tra:
+The callback Activity must treat the intent as untrusted input. Verify:
 
-- Scheme, host, port và path chính xác.
-- Chỉ chấp nhận callback cho transaction đang chờ.
-- State khớp với giá trị được lưu trước khi mở browser.
-- Không có tham số trùng lặp hoặc tham số không hợp lệ.
-- Authorization code chỉ được chuyển tới token endpoint tin cậy.
-- PKCE verifier được lấy từ transaction local, không lấy từ callback.
-- Intent không chứa token/identity do app khác tự thêm rồi được tin.
+- Exact scheme, host, port, and path.
+- Accept callbacks only for a pending transaction.
+- `state` matches the value saved before opening the browser.
+- No duplicate or invalid parameters.
+- Authorization codes are sent only to the trusted token endpoint.
+- PKCE verifier is retrieved from the local transaction, never from the callback.
+- The intent does not carry caller-injected tokens/identities that get trusted blindly.
 
-Ví dụ Kotlin minh họa kiểm tra callback:
+Kotlin example illustrating callback checks:
 
 ~~~kotlin
 fun handleAuthCallback(intent: Intent) {
@@ -177,35 +177,35 @@ fun handleAuthCallback(intent: Intent) {
         sessionStore.commitForTransaction(claim.id, tokens)
         pendingTransactions.markCompleted(claim.id)
     } catch (error: TokenExchangeException) {
-        // Nếu không rõ token endpoint đã consume code hay chưa, không mở lại transaction.
+        // If it is unclear whether the token endpoint consumed the code, do not reopen the transaction.
         pendingTransactions.markFailedOrOutcomeUnknown(claim.id)
         rejectCallback()
     }
 }
 ~~~
 
-Đây là pseudocode. Android URI parsing APIs và cách lấy query parameters cần được triển khai cẩn thận để phát hiện duplicate parameter, malformed encoding và parser differences. Chuyển transaction nguyên tử từ pending sang exchanging trước khi gọi token endpoint để ngăn hai callback đồng thời đổi cùng code. Nếu timeout khiến không biết authorization code đã được consume hay chưa, không đưa transaction trở lại pending một cách mù quáng; đánh dấu outcome unknown và yêu cầu khởi động flow mới nếu không thể khôi phục kết quả an toàn. Không log raw code hoặc verifier.
+This is pseudocode. Android URI parsing APIs and query-parameter extraction must be implemented carefully to detect duplicate parameters, malformed encodings, and parser discrepancies. Transition the transaction atomically from `pending` to `exchanging` before calling the token endpoint so two concurrent callbacks cannot exchange the same code. If a timeout leaves it unknown whether the authorization code was consumed, do not blindly revert the transaction to `pending`; mark the outcome unknown and require starting a fresh flow if the result cannot be safely recovered. Never log raw codes or verifiers.
 
-### 4.2. Custom scheme trên Android
+### 4.2. Custom schemes on Android
 
-Nếu dùng private-use scheme, intent filter phải giới hạn scheme, host/path và activity cụ thể. Không dùng wildcard rộng. Cần giả định app khác có thể đăng ký cùng scheme; vì vậy callback không được tự tin vào việc OS mở đúng app. PKCE verifier phải được giữ trong app đã khởi tạo transaction và code bị chặn ở app khác sẽ không đổi được token nếu verifier không có.
+If using a private-use scheme, the intent filter must constrain the specific scheme, host/path, and activity. Avoid broad wildcards. Assume another app can register the same scheme; callbacks must never blindly rely on the OS opening the right app. The PKCE verifier must stay inside the app that initiated the transaction so an intercepted code in another app cannot be exchanged without it.
 
-## 5. iOS Universal Links và URL schemes
+## 5. iOS Universal Links and URL schemes
 
-Apple Universal Links dùng HTTPS domain đã liên kết với app qua Associated Domains entitlement và file `apple-app-site-association` (AASA). OS xác minh association để quyết định mở app cho link thuộc domain đã claim.
+Apple Universal Links use an HTTPS domain linked to the app via the Associated Domains entitlement and an `apple-app-site-association` (AASA) file. The OS verifies the association to decide whether to open the app for links on the claimed domain.
 
-Các bước khái niệm:
+Conceptual steps:
 
-1. Cấu hình Associated Domains entitlement cho app, ví dụ `applinks:login.example.com`.
-2. Phục vụ file AASA đúng domain qua HTTPS, không redirect sai và với nội dung hợp lệ.
-3. Khai báo app identifier và path/component được phép mở trong app.
-4. Kiểm tra bundle ID/team ID và môi trường signing.
-5. Xử lý URL trong callback của NSUserActivity hoặc scene lifecycle tùy kiến trúc.
-6. Xác minh callback state/PKCE/transaction trước khi trao đổi code.
+1. Configure the Associated Domains entitlement for the app, e.g., `applinks:login.example.com`.
+2. Serve the AASA file on the exact domain over HTTPS without improper redirects and with valid content.
+3. Declare allowed app identifiers and paths/components that can open in the app.
+4. Verify bundle ID/team ID and signing environment.
+5. Handle the URL in the `NSUserActivity` or scene lifecycle callback depending on architecture.
+6. Verify callback `state`/PKCE/transaction before exchanging the code.
 
-### 5.1. Universal Link callback
+### 5.1. Universal Link callbacks
 
-App nhận URL trong callback của NSUserActivity hoặc scene lifecycle tùy kiến trúc. Chỉ xử lý URL nếu host/path/scheme khớp chính xác với callback đã cấu hình.
+The app receives the URL in the `NSUserActivity` or scene lifecycle callback depending on architecture. Process the URL only if host/path/scheme exactly match the configured callback.
 
 Swift pseudocode:
 
@@ -248,31 +248,31 @@ func handleUniversalLink(_ url: URL) {
 }
 ~~~
 
-Pseudocode cần được điều chỉnh theo API Swift/SDK thực tế. URLComponents giúp parse có cấu trúc, nhưng app vẫn cần exact callback validation, duplicate parameter handling, state binding, expiry và atomic consume. Không ghi callback URL đầy đủ vào analytics/crash report.
+Adapt pseudocode to actual Swift/SDK APIs. `URLComponents` provides structured parsing, yet the app still needs exact callback validation, duplicate parameter handling, `state` binding, expiry, and atomic consumption. Never send full callback URLs to analytics/crash reports.
 
-### 5.2. Custom URL scheme trên iOS
+### 5.2. Custom URL schemes on iOS
 
-URL type có thể đăng ký scheme riêng trong app bundle. Scheme này không tạo ra quyền sở hữu độc quyền; một app khác có thể khai báo cùng scheme. Khi callback đến nhầm app, PKCE giúp ngăn app đó đổi authorization code nếu nó không có verifier. Ưu tiên Universal Links khi có thể quản lý domain association đáng tin cậy.
+URL types can register custom schemes in the app bundle. This scheme does not grant exclusive ownership; another app can declare the same scheme. If a callback lands in the wrong app, PKCE prevents that app from exchanging the authorization code without the verifier. Prefer Universal Links whenever reliable domain association can be managed.
 
-## 6. OAuth Authorization Code Flow với PKCE
+## 6. OAuth Authorization Code Flow with PKCE
 
-Native app là public client: binary và dữ liệu cài trên thiết bị không thể giữ client secret như một confidential server. Không nhúng client secret cố định vào APK, IPA hoặc source code. Dùng Authorization Code Flow với PKCE.
+Native apps are public clients: binaries and data installed on user devices cannot hold client secrets like confidential servers. Never embed static client secrets in an APK, IPA, or source code. Use Authorization Code Flow with PKCE.
 
-### 6.1. Khởi tạo transaction
+### 6.1. Initiating the transaction
 
-Trước khi mở browser, app tạo:
+Before opening the browser, the app generates:
 
-- `code_verifier`: chuỗi ngẫu nhiên có entropy cao, chỉ giữ trong app transaction.
-- `code_challenge`: BASE64URL(SHA256(code_verifier)).
-- `state`: giá trị ngẫu nhiên gắn với transaction/browser session.
-- `nonce`: giá trị ngẫu nhiên cho OIDC, được kiểm tra trong ID token.
-- `redirect_uri`: URI chính xác đã đăng ký.
+- `code_verifier`: high-entropy random string kept strictly within the app transaction.
+- `code_challenge`: `BASE64URL(SHA256(code_verifier))`.
+- `state`: random value bound to the transaction/browser session.
+- `nonce`: random value for OIDC, verified in the ID token.
+- `redirect_uri`: exact registered URI.
 
-App lưu transaction trong vùng lưu trữ phù hợp, gắn với thời hạn và trạng thái pending. Không ghi verifier hoặc token vào log. Tránh lưu verifier ở nơi app khác có thể đọc.
+The app stores the transaction in suitable storage with an expiration and `pending` status. Never log verifiers or tokens. Avoid storing verifiers where other apps can read them.
 
 ### 6.2. Authorization request
 
-Ví dụ request khái niệm:
+Conceptual request example:
 
 ~~~http
 GET /authorize?
@@ -287,138 +287,138 @@ GET /authorize?
 Host: id.example.org
 ~~~
 
-Authorization server cần exact-match redirect URI với client registration, yêu cầu PKCE S256 cho native public client và không cho phép redirect tới domain tùy ý. Không dùng `plain` PKCE khi S256 được hỗ trợ.
+The authorization server must exact-match the redirect URI against client registration, require `S256` PKCE for native public clients, and disallow redirects to arbitrary domains. Never use `plain` PKCE when `S256` is supported.
 
-### 6.3. Callback và token exchange
+### 6.3. Callback and token exchange
 
-Khi app nhận callback:
+When the app receives the callback:
 
-1. Kiểm tra scheme/host/port/path chính xác.
-2. Parse query/form response theo protocol; từ chối duplicate hoặc malformed parameter.
-3. Tìm transaction đang pending bằng state và kiểm tra state khớp.
-4. Kiểm tra transaction chưa hết hạn, chưa consume và thuộc đúng app/client.
-5. Xử lý OAuth error response an toàn nếu có.
-6. Gửi authorization code, code_verifier, client_id và redirect_uri đúng tới token endpoint qua HTTPS.
-7. Xác minh token response và OIDC ID token: issuer, audience, signature, expiry, nonce và các claim cần thiết.
-8. Atomically claim transaction bằng trạng thái pending → exchanging trước token exchange; sau khi xác minh response, lưu session và đánh dấu completed.
-9. Xóa verifier/state khỏi bộ nhớ transaction sau khi hoàn tất.
+1. Verify exact scheme/host/port/path.
+2. Parse query/form response per protocol; reject duplicate or malformed parameters.
+3. Look up the pending transaction by `state` and confirm `state` matches.
+4. Verify the transaction is unexpired, unconsumed, and belongs to the right app/client.
+5. Handle OAuth error responses safely if present.
+6. Send authorization code, `code_verifier`, `client_id`, and exact `redirect_uri` to the token endpoint over HTTPS.
+7. Validate the token response and OIDC ID token: `issuer`, `audience`, signature, expiry, `nonce`, and required claims.
+8. Atomically claim the transaction via `pending -> exchanging` before token exchange; after verifying the response, save the session and mark `completed`.
+9. Delete the verifier/`state` from transaction memory upon completion.
 
-PKCE ngăn app khác dùng authorization code bị chặn ở callback nếu app đó không có code_verifier. State ràng buộc response với transaction đã khởi tạo và chống response injection/login CSRF. OIDC nonce ràng buộc ID token với authentication request. Không cơ chế nào thay thế hoàn toàn cơ chế khác.
+PKCE stops another app from using an authorization code captured at the callback if it lacks `code_verifier`. `state` binds the response to the initiated transaction and prevents response injection/login CSRF. OIDC `nonce` binds the ID token to the authentication request. None of these mechanisms fully replaces another.
 
-## 7. Redirect URI registration và validation
+## 7. Redirect URI registration and validation
 
-Authorization server cần quản lý redirect URI theo client registration. Không cho client gửi một redirect URI mới bất kỳ trong request rồi tin đó là đích hợp lệ.
+The authorization server must manage redirect URIs per client registration. Never let a client submit an arbitrary new redirect URI in a request and treat it as a valid destination.
 
 ### 7.1. Exact matching
 
-- Đăng ký URI cụ thể cho từng app/environment.
-- So khớp scheme, host, port, path và quy tắc query theo protocol.
-- Không dùng wildcard host/path rộng.
-- Không chấp nhận userinfo hoặc fragment nếu profile không cho phép.
-- Không tự động chuẩn hóa theo cách khiến hai URI khác nhau trở thành cùng một callback ngoài ý muốn.
-- Không redirect theo return_to, next hoặc URL do callback query tự khai.
+- Register specific URIs for each app/environment.
+- Match scheme, host, port, path, and query rules per protocol.
+- Disallow broad host/path wildcards.
+- Reject `userinfo` or fragments unless explicitly permitted by the profile.
+- Avoid automatic normalization that makes two distinct URIs unexpectedly resolve to the same callback.
+- Never redirect based on `return_to`, `next`, or URLs asserted in callback query parameters.
 
-Với custom scheme, đăng ký đúng reverse-domain scheme và callback path theo policy. Với claimed HTTPS redirect, đăng ký origin/path chính xác và duy trì domain association.
+For custom schemes, register exact reverse-domain schemes and callback paths per policy. For claimed HTTPS redirects, register exact origin/path and maintain domain associations.
 
-### 7.2. Môi trường dev/staging/production
+### 7.2. Dev/staging/production environments
 
-Không dùng chung redirect URI và signing association giữa mọi môi trường nếu có thể tránh. Một app debug hoặc staging bị compromise không nên có khả năng nhận callback production. Tách client ID, redirect URI, signing fingerprint và trust configuration.
+Avoid sharing redirect URIs and signing associations across all environments whenever possible. A compromised debug or staging build must never be able to receive production callbacks. Separate client IDs, redirect URIs, signing fingerprints, and trust configurations.
 
-### 7.3. Error callback
+### 7.3. Error callbacks
 
-OAuth error response cũng phải được ràng buộc với state transaction. Không hiển thị nguyên error_description từ authorization server như HTML tin cậy; escape output và chỉ hiển thị thông báo phù hợp. Xóa transaction pending khi user hủy hoặc flow thất bại theo policy, tránh state cũ được tái sử dụng.
+OAuth error responses must also bind to the `state` transaction. Never render raw `error_description` values from the authorization server as trusted HTML; escape output and display safe messages. Clear pending transactions when the user cancels or the flow fails per policy so stale `state` values cannot be reused.
 
-## 8. Callback hijacking và code interception
+## 8. Callback hijacking and code interception
 
 ### 8.1. Custom scheme hijacking
 
-Nhiều app có thể khai báo cùng một private-use scheme. OS có thể hỏi người dùng, chọn app mặc định hoặc dispatch theo platform behavior. Attacker có thể tạo app giả đăng ký cùng scheme và nhận authorization code.
+Multiple apps can declare the same private-use scheme. The OS may prompt the user, pick a default app, or dispatch per platform rules. An attacker can ship a fake app registering the same scheme to receive authorization codes.
 
-Giảm thiểu:
+Mitigations:
 
-- Ưu tiên claimed HTTPS redirect (App Links/Universal Links).
-- Dùng PKCE S256; verifier chỉ có trong app khởi tạo.
-- Dùng state và OIDC nonce gắn transaction.
-- Không nhúng client secret trong app.
-- Giới hạn scope và lifetime của code/token.
-- Authorization server exact-match redirect URI và yêu cầu PKCE.
-- Phát hiện callback không khớp transaction; không đổi code nếu state sai.
+- Prefer claimed HTTPS redirects (App Links/Universal Links).
+- Use PKCE S256; the verifier exists only in the initiating app.
+- Use transaction-bound `state` and OIDC `nonce`.
+- Never embed client secrets in the app.
+- Limit code/token scopes and lifetimes.
+- Authorization server exact-matches redirect URIs and enforces PKCE.
+- Detect callbacks without a matching transaction; never exchange a code if `state` is wrong.
 
 ### 8.2. Authorization code interception
 
-Code là credential tạm nhưng vẫn nhạy cảm. Nếu attacker chặn code:
+The code is temporary yet sensitive. If an attacker intercepts the code:
 
-- PKCE làm code không đủ để đổi token khi thiếu verifier.
-- Authorization code phải ngắn hạn và one-time.
-- Token endpoint phải ràng buộc code với client và redirect URI.
-- Không đưa code vào log, analytics hoặc crash report.
-- Không chuyển tiếp code tới app/service khác.
+- PKCE prevents exchanging the code for tokens without the verifier.
+- Authorization codes must be short-lived and single-use.
+- The token endpoint must bind the code to the client and redirect URI.
+- Never include codes in logs, analytics, or crash reports.
+- Never forward codes to other apps/services.
 
-### 8.3. Response injection và login CSRF
+### 8.3. Response injection and login CSRF
 
-Attacker có thể cố đưa callback của một transaction do họ khởi tạo vào browser/app của nạn nhân. Nếu app không kiểm tra state và transaction binding, nạn nhân có thể bị đăng nhập vào account của attacker hoặc gắn nhầm session.
+An attacker may try injecting a callback from a transaction they initiated into the victim's browser/app. If the app fails to verify `state` and transaction binding, the victim could be logged into the attacker's account or attached to the wrong session.
 
-State phải ngẫu nhiên, khó đoán, gắn với transaction đang chờ và chỉ dùng một lần. Không dùng một state cố định cho mọi lần đăng nhập. Không coi việc callback đến đúng URI là bằng chứng response thuộc lần login mà app vừa mở.
+`state` must be random, unpredictable, bound to a pending transaction, and single-use. Never reuse a fixed `state` across logins. Never treat arrival at the right callback URI as proof that the response belongs to the login the app just opened.
 
-## 9. Deep link và app navigation
+## 9. Deep links and app navigation
 
-Không phải mọi deep link đều là authentication callback. App có thể nhận link mở invoice, profile, payment hoặc password reset. Deep link là input bên ngoài và phải được validate như request.
+Not every deep link is an authentication callback. Apps can receive links opening invoices, profiles, payments, or password resets. Deep links are external input and must be validated like any request.
 
-Kiểm soát:
+Controls:
 
-- Chỉ allowlist scheme, host, path và action cần thiết.
-- Parse URL bằng thư viện chuẩn; tránh nối chuỗi thủ công.
-- Không cho deep link gọi thẳng route đặc quyền hoặc bỏ qua login.
-- Kiểm tra user/session hiện tại có quyền với resource được chỉ định.
-- Không để query parameter ghi đè tenant, role hoặc user identity.
-- Dùng one-time state cho link reset/verification và kiểm tra expiry.
-- Không auto-execute hành động tài chính hoặc destructive chỉ vì app được mở qua link.
-- Với link nhạy cảm, hiển thị confirmation và step-up phù hợp.
+- Allowlist only needed schemes, hosts, paths, and actions.
+- Parse URLs with standard libraries; avoid manual string concatenation.
+- Never let deep links directly invoke privileged routes or bypass login.
+- Verify the current user/session has authorization for the specified resource.
+- Never let query parameters override `tenant`, `role`, or user identity.
+- Use single-use `state` and expiry checks for reset/verification links.
+- Never auto-execute financial or destructive actions just because the app opened via a link.
+- For sensitive links, show explicit confirmation and step-up as appropriate.
 
-Ví dụ, deep link `https://app.example.com/invoice/123` chỉ yêu cầu app mở màn hình hóa đơn. Backend vẫn phải kiểm tra user có quyền đọc invoice 123. Không suy ra quyền từ việc link đã được ký hoặc domain đã được xác minh.
+For example, `https://app.example.com/invoice/123` only asks the app to open the invoice screen. The backend must still verify the user is authorized to read invoice 123. Never infer authorization from a signed link or verified domain.
 
-## 10. Session lifecycle sau redirect
+## 10. Session lifecycle after redirect
 
-Sau khi token exchange thành công, app cần tạo session local an toàn:
+After successful token exchange, the app must create a safe local session:
 
-- Lưu refresh token hoặc credential dài hạn trong secure storage của OS khi flow yêu cầu.
-- Access token ngắn hạn có thể giữ trong memory/cache theo policy.
-- Không lưu token trong log, clipboard, notification payload hoặc analytics.
-- Ràng buộc account/session với issuer, subject và client.
-- Rotate refresh token nếu authorization server hỗ trợ và xử lý reuse detection.
-- Xóa session local khi logout; revoke server-side token/session khi cần.
-- Khi đổi account, xóa transaction/token cache của account cũ và tránh trộn state.
-- Reauthenticate/step-up trước thao tác nhạy cảm theo auth age và risk.
+- Store refresh tokens or long-lived credentials in OS secure storage when the flow requires them.
+- Short-lived access tokens may stay in memory/cache per policy.
+- Never store tokens in logs, clipboards, notification payloads, or analytics.
+- Bind the account/session to `issuer`, `subject`, and `client`.
+- Rotate refresh tokens if supported by the authorization server and handle reuse detection.
+- Clear local sessions on logout; revoke server-side tokens/sessions when needed.
+- When switching accounts, clear old account transaction/token caches and avoid mixing state.
+- Re-authenticate/step-up prior to sensitive actions based on auth age and risk.
 
 ### 10.1. Android secure storage
 
-Android Keystore có thể tạo/giữ key không xuất được khỏi keystore; app có thể mã hóa dữ liệu token cần lưu bằng key được bảo vệ. Không lưu token plaintext trong SharedPreferences hoặc file log. Nếu dùng encrypted preferences/storage, bảo vệ master key bằng Android Keystore và xử lý backup/restore để secret không bị sao chép ngoài ý muốn.
+Android Keystore can generate/hold non-exportable keys; the app can encrypt persisted token data with a protected key. Never store plaintext tokens in `SharedPreferences` or log files. If using encrypted preferences/storage, protect the master key with Android Keystore and handle backup/restore so secrets are not copied unintentionally.
 
 ### 10.2. iOS Keychain
 
-iOS Keychain cung cấp vùng lưu credential được hệ điều hành quản lý. Chọn accessibility class phù hợp với yêu cầu thiết bị khóa, background access và đồng bộ. Không bật Keychain sync cho credential nhạy cảm nếu không có yêu cầu và threat model rõ. Xóa item khi logout hoặc account bị thu hồi theo policy.
+iOS Keychain provides OS-managed credential storage. Choose accessibility classes aligned with device-lock, background-access, and sync requirements. Do not enable Keychain sync for sensitive credentials without explicit justification and a threat model. Delete items on logout or account revocation per policy.
 
-Secure storage không bảo vệ token khỏi malware hoặc code đã chạy trong process app khi app đang sử dụng token. Giảm thời gian token ở memory, hạn chế logging và bảo vệ integrity của app.
+Secure storage does not protect tokens from malware or code already running inside the app process while the app uses the token. Minimize token lifetime in memory, limit logging, and protect app integrity.
 
-## 11. Account switching, cancellation và retry
+## 11. Account switching, cancellation, and retries
 
-Mobile app có thể có nhiều login transaction đồng thời: người dùng mở hai tab, chuyển account hoặc nhấn login nhiều lần. Nếu app dùng một biến global pendingState hoặc currentVerifier, transaction sau có thể ghi đè transaction trước.
+Mobile apps can run concurrent login transactions: a user opens two tabs, switches accounts, or taps sign-in repeatedly. If the app uses a single global `pendingState` or `currentVerifier`, later transactions overwrite earlier ones.
 
-Thiết kế:
+Design:
 
-- Mỗi login transaction có ID riêng và state/verifier/nonce riêng.
-- Callback tìm đúng transaction bằng state, không dùng transaction mới nhất.
-- Mỗi transaction có TTL và trạng thái pending/consumed/cancelled.
-- Callback đến trễ sau khi user hủy phải bị từ chối.
-- Token response phải được gắn với transaction và account tương ứng.
-- Atomic consume tránh hai callback đồng thời hoàn tất cùng transaction.
-- Khi retry, tạo transaction và verifier mới; không tái dùng code verifier/state cũ ngoài policy.
+- Each login transaction has a unique ID and its own `state`/verifier/`nonce`.
+- Callbacks look up the exact transaction by `state`, never the "latest" transaction.
+- Each transaction has a TTL and `pending`/`consumed`/`cancelled` status.
+- Late callbacks arriving after user cancellation must be rejected.
+- Token responses must be tied to the matching transaction and account.
+- Atomic consumption prevents two concurrent callbacks from completing the same transaction.
+- On retry, generate a fresh transaction and verifier; never reuse stale code verifiers/`state` outside policy.
 
-Nếu app bị OS dừng trong lúc browser mở, transaction có thể cần lưu bền vững an toàn để app khởi động lại tiếp tục. Dữ liệu lưu phải được mã hóa/bảo vệ và có expiry; không dựa vào biến RAM duy nhất nếu UX cần process restoration.
+If the OS kills the app while the browser is open, transactions may need durable secure persistence so the relaunched app can resume. Stored state must be encrypted/protected and expire; never rely solely on RAM variables if UX requires process restoration.
 
-## 12. Java/Kotlin và Swift: callback handling
+## 12. Java/Kotlin and Swift: callback handling
 
-Các ví dụ dưới đây là pseudocode minh họa nguyên tắc. Trong production, ưu tiên AppAuth hoặc SDK OAuth/OIDC được duy trì và API authentication session của nền tảng.
+The examples below are pseudocode illustrating core principles. In production, prefer AppAuth or maintained OAuth/OIDC SDKs alongside platform authentication session APIs.
 
 ### 12.1. Android transaction model
 
@@ -458,7 +458,7 @@ fun beginLogin(): AuthorizationRequest {
 }
 ~~~
 
-Transaction store cần mã hóa verifier, ràng buộc với app/client và có thao tác consume nguyên tử. Không ghi verifier hoặc state raw vào log.
+The transaction store must encrypt the verifier, bind it to the app/client, and perform atomic consumption. Never log raw verifiers or `state`.
 
 ### 12.2. Callback validation
 
@@ -492,7 +492,7 @@ fun completeLogin(callback: Uri): Result<Session> {
 }
 ~~~
 
-Đây là pseudocode; production phải xử lý OAuth error callback, duplicate parameter, network retry sau token exchange, transaction state transition và session commit sao cho không tạo trạng thái nửa hoàn tất. Nếu token endpoint đã consume code nhưng response bị mất, retry code có thể thất bại; không được mở lại transaction cũ và coi callback đó là mới. Thư viện OAuth/OIDC chuẩn thường đã xử lý nhiều chi tiết protocol và nên được ưu tiên.
+This is pseudocode; production code must handle OAuth error callbacks, duplicate parameters, network retries after token exchange, transaction state transitions, and session commits without creating half-completed states. If the token endpoint consumed the code but the response was lost, retrying the code may fail; never reopen the old transaction and treat that callback as fresh. Standard OAuth/OIDC libraries already handle many protocol nuances and should be preferred.
 
 ### 12.3. iOS authentication session
 
@@ -514,87 +514,87 @@ session.prefersEphemeralWebBrowserSession = false
 session.start()
 ~~~
 
-Ví dụ minh họa API hệ thống; với claimed HTTPS callback, cấu hình callback handling theo SDK/API và phiên bản OS đang dùng. callbackURLScheme không tự xác minh state, PKCE, issuer hoặc exact path. Auth coordinator vẫn phải kiểm tra transaction và token response. Chọn ephemeral browser session chỉ khi policy SSO/privacy yêu cầu; nó thay đổi cookie reuse và trải nghiệm đăng nhập.
+Example illustrating the system API; for claimed HTTPS callbacks, configure callback handling per the SDK/API and OS version in use. `callbackURLScheme` does not automatically verify `state`, PKCE, issuer, or exact path. The auth coordinator must still verify the transaction and token response. Enable ephemeral browser sessions only when SSO/privacy policy requires it; it changes cookie reuse and login UX.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hậu quả | Cải thiện |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng embedded WebView cho OAuth login | App có thể kiểm soát hoặc quan sát trang xác thực | External user-agent/system browser |
-| Custom scheme chung | App khác có thể đăng ký cùng callback | Claimed HTTPS link hoặc reverse-domain scheme + PKCE |
-| Không dùng PKCE | App nhận nhầm code có thể đổi token | Authorization Code + PKCE S256 |
-| Không kiểm tra state | Response injection/login CSRF | State ngẫu nhiên, transaction binding, one-time |
-| Bỏ OIDC nonce | ID token có thể bị ghép từ authentication request khác | Nonce riêng và kiểm tra trong ID token |
-| Redirect URI wildcard | Code có thể bị gửi tới host/path attacker | Exact registration và matching |
-| Client secret nhúng trong app | Secret có thể bị trích xuất từ binary | Public client + PKCE |
-| Tin callback chỉ vì OS mở app | Callback có thể sai transaction hoặc bị app khác gửi | Validate URI, state, expiry và transaction |
-| Chấp nhận duplicate query parameters | Parser khác nhau có thể chọn giá trị khác | Từ chối duplicate/ambiguous parameters |
-| Dùng global pending verifier | Concurrent login/account switching làm lẫn transaction | Store theo transaction ID/state |
-| Log callback URL hoặc code | Lộ authorization code và metadata | Redaction và URL hygiene |
-| Lưu refresh token trong plaintext | Backup/file compromise làm lộ credential | Keystore/Keychain và rotation |
-| Deep link tự thực hiện action | Link ngoài có thể kích hoạt thao tác nhạy cảm | Authorization và explicit confirmation |
-| Universal/App Links cấu hình sai | App không nhận link hoặc domain trust bị chiếm | Verify association, signing fingerprint và domain |
-| Chỉ dựa vào PKCE mà bỏ state | Vẫn có thể gặp login CSRF/response mix-up | PKCE, state và nonce theo đúng vai trò |
-| Token exchange retry không idempotent | Callback có thể tạo session/side effect lặp | Transaction state machine và xử lý code one-time |
+| Using embedded WebView for OAuth login | App can control or observe the auth page | External user-agent/system browser |
+| Generic custom scheme | Another app can register the same callback | Claimed HTTPS link or reverse-domain scheme + PKCE |
+| Omitting PKCE | An app receiving the wrong code can exchange it for tokens | Authorization Code + PKCE S256 |
+| Skipping `state` checks | Response injection/login CSRF | Random `state`, transaction binding, single-use |
+| Omitting OIDC `nonce` | ID token can be spliced from another auth request | Per-request `nonce` verified in ID token |
+| Wildcard redirect URIs | Code can be sent to attacker host/path | Exact registration and matching |
+| Client secret embedded in app | Secret can be extracted from binary | Public client + PKCE |
+| Trusting callback just because OS opened app | Callback could belong to wrong transaction or another app | Validate URI, `state`, expiry, and transaction |
+| Accepting duplicate query parameters | Different parsers may select different values | Reject duplicate/ambiguous parameters |
+| Using a global pending verifier | Concurrent logins/account switches mix transactions | Store keyed by transaction ID/`state` |
+| Logging callback URLs or codes | Exposes authorization codes and metadata | Redaction and URL hygiene |
+| Storing refresh tokens in plaintext | Backups/file extraction expose credentials | Keystore/Keychain and rotation |
+| Deep link auto-executes actions | External links can trigger sensitive operations | Authorization and explicit confirmation |
+| Misconfigured Universal/App Links | App misses links or domain trust is hijacked | Verify association, signing fingerprints, and domain |
+| Relying on PKCE without `state` | Still exposed to login CSRF/response mix-up | Use PKCE, `state`, and `nonce` in their respective roles |
+| Non-idempotent token exchange retry | Callback can create duplicate sessions/side effects | Transaction state machine and single-use code handling |
 
-## 14. Ma trận kiểm thử app redirect
+## 14. App redirect test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Login bình thường qua system browser | Callback đúng app và đúng transaction |
-| Callback có state không khớp | Từ chối, không đổi code |
-| Callback state đã dùng | Từ chối replay |
-| Callback transaction hết hạn | Từ chối |
-| App khác đăng ký cùng custom scheme | Không thể đổi code nếu thiếu PKCE verifier |
-| Authorization code bị chặn ở callback | Token endpoint từ chối nếu thiếu/wrong verifier |
-| PKCE challenge dùng plain khi policy yêu cầu S256 | Authorization server từ chối |
-| Redirect URI khác path/host/port đã đăng ký | Authorization server hoặc app từ chối |
-| Callback có code/state trùng lặp | Từ chối ambiguous response |
-| Callback có issuer/authorization server không mong đợi | Từ chối theo issuer/transaction binding |
-| ID token nonce sai | Từ chối authentication result |
-| Custom scheme bị app giả chiếm | PKCE/state ngăn hoàn tất transaction |
-| Android App Links association sai fingerprint | Domain verification không đạt; không tin association |
-| iOS AASA thiếu app identifier/path | Universal Link không được xác minh cho route |
-| App nhận deep link tới resource khác tenant | Backend authorization từ chối |
-| Người dùng hủy browser session | Transaction bị đánh dấu cancelled/expired |
-| Hai login transaction chạy đồng thời | Callback hoàn tất đúng transaction theo state |
-| Callback đến sau khi user đổi account | Không gắn token vào account/session khác |
-| App bị kill rồi khởi động lại | Chỉ resume transaction còn hạn và được lưu an toàn |
-| Token exchange timeout sau khi code có thể đã consume | Retry/restart theo protocol; không tạo session mơ hồ |
-| Refresh token lưu trữ | Dùng secure storage và không xuất hiện trong backup/log ngoài policy |
-| Logout | Session/token bị revoke hoặc xóa theo policy; callback cũ không tái đăng nhập |
-| Error callback từ IdP | State được xác minh; error text được escape |
-| Callback URL được gửi tới analytics | Test xác nhận code/verifier/token không bị gửi |
-| Embedded WebView được bật cho OAuth | Architecture/test policy phát hiện và từ chối |
+| Normal sign-in via system browser | Callback reaches right app and right transaction |
+| Callback with mismatched `state` | Rejected, code not exchanged |
+| Callback with already-used `state` | Replay rejected |
+| Callback for expired transaction | Rejected |
+| Another app registers same custom scheme | Cannot exchange code without PKCE verifier |
+| Authorization code intercepted at callback | Token endpoint rejects missing/wrong verifier |
+| PKCE challenge uses `plain` when policy requires `S256` | Authorization server rejects |
+| Redirect URI differs in path/host/port from registration | Authorization server or app rejects |
+| Callback with duplicate `code`/`state` | Ambiguous response rejected |
+| Callback from unexpected issuer/authorization server | Rejected by issuer/transaction binding |
+| Wrong OIDC ID token `nonce` | Authentication result rejected |
+| Custom scheme hijacked by rogue app | PKCE/`state` prevents completing transaction |
+| Android App Links wrong fingerprint | Domain verification fails; association untrusted |
+| iOS AASA missing app identifier/path | Universal Link not verified for route |
+| App receives deep link to another tenant's resource | Backend authorization rejects |
+| User cancels browser session | Transaction marked cancelled/expired |
+| Two concurrent login transactions | Callback completes exact transaction matching `state` |
+| Callback arrives after user switches account | Token not attached to another account/session |
+| App killed and relaunched | Resume only unexpired, securely persisted transaction |
+| Token exchange times out after code may be consumed | Retry/restart per protocol; no ambiguous session |
+| Refresh token storage | Uses secure storage; absent from backups/logs outside policy |
+| Logout | Session/tokens revoked or deleted per policy; old callback cannot re-login |
+| Error callback from IdP | `state` verified; error text escaped |
+| Callback URL sent to analytics | Test confirms code/verifier/tokens are omitted |
+| Embedded WebView enabled for OAuth | Architecture/test policy detects and rejects |
 
-### Tình huống thực hành
+### Practical scenario
 
-Một app Android dùng custom scheme `companyauth://callback`. App không dùng PKCE vì developer cho rằng scheme chỉ thuộc app của công ty. App giữ một biến `pendingState` và một `pendingVerifier` toàn cục. Người dùng nhấn đăng nhập hai lần cho hai account. Một app khác trên thiết bị cũng đăng ký scheme đó và nhận callback đầu tiên. Backend authorization server chấp nhận redirect URI wildcard cho mọi path của scheme.
+An Android app uses the custom scheme `companyauth://callback`. It omits PKCE because the developer believes the scheme belongs exclusively to the company's app. It keeps a single global `pendingState` and `pendingVerifier`. A user taps login twice for two accounts. Another app on the device also registers that scheme and receives the first callback. The backend authorization server accepts a wildcard redirect URI for any path under the scheme.
 
-**Yêu cầu:** xác định lỗi và thiết kế lại.
+**Task:** identify the flaws and redesign.
 
-**Hướng phân tích:**
+**Analysis guide:**
 
-1. Custom scheme không có quyền sở hữu độc quyền; app khác có thể nhận callback.
-2. Chuyển sang claimed HTTPS App Link nếu có domain control; nếu chưa thể, dùng reverse-domain private scheme và PKCE S256.
-3. Authorization server exact-match redirect URI, yêu cầu PKCE cho public client và không dùng wildcard.
-4. Mỗi login có state, verifier, nonce và transaction ID riêng; lưu an toàn, có TTL và consume một lần.
-5. Callback kiểm tra exact URI, một state/code duy nhất, transaction pending và expiry trước token exchange.
-6. Token endpoint xác minh code, client, redirect URI và verifier; app xác minh ID token issuer/audience/signature/nonce.
-7. Không nhúng client secret; không log code/state/verifier/token.
-8. Hủy transaction cũ khi user cancel/account switch; không để callback cũ tạo session sau khi đổi account.
+1. Custom schemes do not grant exclusive ownership; another app can receive callbacks.
+2. Migrate to a claimed HTTPS App Link if domain control exists; otherwise use a reverse-domain private scheme and PKCE S256.
+3. Authorization server must exact-match redirect URIs, enforce PKCE for public clients, and forbid wildcards.
+4. Each login gets its own `state`, verifier, `nonce`, and transaction ID; persist securely with a TTL and single-use consumption.
+5. Callbacks verify exact URI, single `state`/`code`, pending transaction, and expiry prior to token exchange.
+6. Token endpoint verifies code, client, redirect URI, and verifier; app validates ID token `issuer`/`audience`/signature/`nonce`.
+7. Never embed a client secret; never log code/`state`/verifier/tokens.
+8. Cancel stale transactions on user cancel/account switch; prevent late callbacks from creating sessions after switching accounts.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. **App redirect là gì?** Là cơ chế browser/IdP đưa người dùng quay lại native app qua URI đã đăng ký sau một bước xác thực hoặc consent.
-2. **Vì sao native app nên dùng external user-agent?** Giữ trang xác thực trong browser/OS context đáng tin, giảm app quan sát credential và hỗ trợ SSO.
-3. **Custom URI scheme có rủi ro gì?** App khác có thể đăng ký cùng scheme và nhận authorization response.
-4. **Claimed HTTPS App Links/Universal Links giúp gì?** OS xác minh quan hệ domain-app, giảm nguy cơ app không liên quan chiếm callback.
-5. **PKCE bảo vệ điều gì?** Authorization code bị chặn không đủ để đổi token nếu attacker không có code_verifier.
-6. **State và nonce khác nhau thế nào?** State ràng buộc callback với transaction của client; OIDC nonce ràng buộc ID token với authentication request.
-7. **Vì sao redirect URI phải exact-match?** Ngăn authorization code bị chuyển tới host/path ngoài ý muốn.
-8. **Có nên lưu client secret trong APK/IPA?** Không. Native app là public client; dùng PKCE và cơ chế client phù hợp.
-9. **Deep link đã được xác minh có tự cấp quyền đọc tài nguyên không?** Không. Backend vẫn phải kiểm tra user/session, tenant và object authorization.
-10. **Vì sao mỗi login transaction cần verifier riêng?** Tránh callback của login này dùng state/verifier hoặc session của login khác.
+1. **What is an app redirect?** The mechanism by which the browser/IdP returns the user to a native app via a registered URI after an authentication or consent step.
+2. **Why should native apps use an external user-agent?** It keeps the authentication page in a trusted browser/OS context, reduces app credential observation, and supports SSO.
+3. **What risk do custom URI schemes carry?** Another app can register the same scheme and receive the authorization response.
+4. **How do claimed HTTPS App Links/Universal Links help?** The OS verifies the domain-app relationship, reducing the risk of unrelated apps hijacking callbacks.
+5. **What does PKCE protect?** An intercepted authorization code is insufficient to exchange for tokens if the attacker lacks `code_verifier`.
+6. **How do `state` and `nonce` differ?** `state` binds the callback to the client transaction; OIDC `nonce` binds the ID token to the authentication request.
+7. **Why must redirect URIs be exact-matched?** To prevent authorization codes from being sent to unintended hosts/paths.
+8. **Should a client secret be stored in an APK/IPA?** No. Native apps are public clients; use PKCE and appropriate client controls.
+9. **Does a verified deep link automatically grant permission to read a resource?** No. The backend must still verify user/session, tenant, and object authorization.
+10. **Why does each login transaction need its own verifier?** To prevent one login's callback from using another login's `state`/verifier or session.
 
-**Ghi nhớ:** App redirect là một ranh giới xác thực nhạy cảm giữa browser, OS và native app. Dùng external user-agent, Authorization Code Flow với PKCE S256, redirect URI exact-match, ưu tiên claimed HTTPS App Links/Universal Links, và ràng buộc callback bằng state/nonce/transaction riêng. Xem mọi deep link là input không tin cậy, lưu verifier/token trong secure storage phù hợp, xử lý callback một lần và không để app khác hoặc callback cũ hoàn tất đăng nhập thay người dùng.
+**Key takeaway:** App redirects form a sensitive authentication boundary across the browser, OS, and native app. Use an external user-agent, Authorization Code Flow with PKCE S256, exact-match redirect URIs, prefer claimed HTTPS App Links/Universal Links, and bind callbacks with per-transaction `state`/`nonce`. Treat every deep link as untrusted input, store verifiers/tokens in suitable secure storage, process callbacks once, and prevent other apps or stale callbacks from completing sign-in on a user's behalf.

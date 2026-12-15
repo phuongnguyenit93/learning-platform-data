@@ -1,271 +1,271 @@
-# LAPS và local admin password
+# LAPS and local admin passwords
 
-## 1. Vấn đề cần giải quyết
+## 1. The problem to solve
 
-Một doanh nghiệp có thể bảo vệ tài khoản Domain Admin rất chặt nhưng vẫn để hàng trăm máy Windows dùng cùng mật khẩu local administrator. Khi kẻ tấn công lấy được bí mật xác thực của tài khoản đó trên một máy, họ có thể thử dùng lại nó trên những máy khác. Mật khẩu dùng chung biến một sự cố tại endpoint thành đường di chuyển ngang trong hệ thống.
+An enterprise can protect Domain Admin accounts very tightly yet still leave hundreds of Windows machines using the same local administrator password. When an attacker obtains the authentication secret for that account on one machine, they can try reusing it on other machines. Shared passwords turn an endpoint incident into a lateral movement path across the system.
 
-Windows LAPS, viết tắt của **Local Administrator Password Solution**, giúp quản lý mật khẩu của tài khoản quản trị cục bộ trên từng thiết bị Windows. Thay vì phân phối một mật khẩu chung, mỗi thiết bị có mật khẩu riêng, được thay đổi theo chính sách và sao lưu vào đích lưu trữ được hỗ trợ. Người được ủy quyền có thể truy xuất mật khẩu cho một nhu cầu hỗ trợ cụ thể.
+Windows LAPS, short for **Local Administrator Password Solution**, manages the password of the local administrative account on each Windows device. Instead of distributing a shared password, each device has a unique password that is rotated by policy and backed up to a supported storage destination. Authorized personnel can retrieve the password for a specific support need.
 
-Trong Privileged Access Management, giá trị của LAPS không chỉ là tạo mật khẩu mạnh. Cần quản lý toàn bộ chuỗi:
+In Privileged Access Management, the value of LAPS is not merely generating strong passwords. The entire chain must be managed:
 
-**Tài khoản được quản lý → thiết bị thuộc phạm vi → quyền truy xuất → mục đích sử dụng → đổi mật khẩu → bằng chứng kiểm toán.**
+**Managed account → in-scope devices → retrieval permissions → usage purpose → password rotation → audit evidence.**
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt local administrator, quản trị viên miền và phạm vi của LAPS.
-- Thiết kế nơi sao lưu, chính sách mật khẩu và quyền truy xuất.
-- Phân biệt expiration, rotation, backup và xử lý phiên đăng nhập.
-- Vận hành một ca hỗ trợ có kiểm soát và xác minh kết quả.
-- Nhận diện cấu hình sai, tài khoản bị bỏ sót và quyền đọc quá rộng.
+- Distinguish local administrator, domain administrators, and the scope of LAPS.
+- Design the backup destination, password policy, and retrieval permissions.
+- Distinguish expiration, rotation, backup, and logon session handling.
+- Operate a controlled support case and verify the outcome.
+- Identify misconfigurations, missed accounts, and overly broad read permissions.
 
-## 2. Local administrator và phạm vi đặc quyền
+## 2. Local administrator and privilege scope
 
-### 2.1. Cùng tên không có nghĩa cùng danh tính
+### 2.1. Same name does not mean same identity
 
-Tài khoản local thuộc về từng máy Windows. Ví dụ, `WIN-APP-017\Administrator` thuộc máy `WIN-APP-017`; nó khác `CORP\Administrator` trong Active Directory.
+Local accounts belong to each Windows machine. For example, `WIN-APP-017\Administrator` belongs to `WIN-APP-017`; it differs from `CORP\Administrator` in Active Directory.
 
-Hai máy có thể cùng có tài khoản tên Administrator nhưng đó là hai danh tính khác nhau. Rủi ro xuất hiện khi chúng dùng cùng một mật khẩu: một bí mật có thể được tái sử dụng để truy cập nhiều máy.
+Two machines can both have an account named Administrator, yet they are two distinct identities. Risk arises when they use the same password: one secret can be reused to access multiple machines.
 
-Tài khoản Administrator tích hợp có định danh SID với RID kết thúc bằng `-500`. Đổi tên không biến nó thành tài khoản mới và không thay thế việc quản lý mật khẩu. Khi dùng cơ chế nhắm tài khoản tích hợp của Windows LAPS, cần hiểu chính sách nhận diện tài khoản thay vì chỉ dựa vào tên hiển thị.
+The built-in Administrator account has a SID ending in RID `-500`. Renaming it does not turn it into a new account and does not replace password management. When using Windows LAPS mechanisms targeting the built-in account, understand how policy identifies the account rather than relying solely on display name.
 
-### 2.2. LAPS không quản lý mọi loại đặc quyền
+### 2.2. LAPS does not manage all privilege types
 
-LAPS không phải công cụ thay mật khẩu Domain Admin, không tự quản lý mọi tài khoản dịch vụ và không tự kiểm soát thành viên của mọi nhóm quản trị.
+LAPS is not a tool for rotating Domain Admin passwords, does not automatically manage all service accounts, and does not automatically control membership of administrative groups.
 
-Windows LAPS còn có khả năng quản lý mật khẩu DSRM trên domain controller khi đáp ứng điều kiện tương ứng. DSRM phục vụ phục hồi dịch vụ thư mục, khác với local administrator thông thường trên member server. Cần thiết kế luồng quản lý riêng cho domain controller.
+Windows LAPS can also manage the DSRM password on domain controllers when corresponding prerequisites are met. DSRM serves directory services recovery, unlike a standard local administrator on a member server. A separate management flow is needed for domain controllers.
 
-| Việc cần làm | Câu hỏi kiểm soát | Vai trò của LAPS |
+| Work needed | Control question | Role of LAPS |
 |---|---|---|
-| Kiểm soát quyền local admin | Ai cần quyền quản trị trên máy? | Phải phối hợp quản trị nhóm và cơ chế elevation |
-| Quản lý mật khẩu | Bí mật được tạo, lưu và đổi thế nào? | Chức năng cốt lõi |
-| Kiểm soát sử dụng | Ai lấy mật khẩu, dùng để làm gì, trong bao lâu? | Cần quy trình PAM, ticket và giám sát |
-| Thu hồi truy cập | Phiên hoặc quyền nào cần chấm dứt? | Rotation chỉ là một phần |
+| Control local admin rights | Who needs admin rights on the machine? | Must pair with group management and elevation mechanisms |
+| Manage passwords | How are secrets generated, stored, and changed? | Core capability |
+| Control usage | Who retrieves the password, for what, and for how long? | Requires PAM workflow, tickets, and monitoring |
+| Revoke access | Which sessions or privileges must end? | Rotation is only part of it |
 
-Có LAPS không phải lý do để duy trì quyền local admin thường trực cho mọi người dùng. Quản lý mật khẩu và loại bỏ đặc quyền không cần thiết là hai biện pháp bổ trợ nhau.
+Having LAPS is not a reason to keep standing local admin rights for all users. Password management and removing unnecessary privileges are complementary measures.
 
-## 3. Windows LAPS và Microsoft LAPS cũ
+## 3. Windows LAPS and legacy Microsoft LAPS
 
-Tên “LAPS” có thể chỉ hai thế hệ giải pháp.
+The name "LAPS" can refer to two generations of the solution.
 
-**Microsoft LAPS cũ**, thường gọi là legacy LAPS, dùng cơ chế client và các thuộc tính AD tương ứng. Khi khảo sát môi trường cũ, có thể gặp `ms-Mcs-AdmPwd` và `ms-Mcs-AdmPwdExpirationTime`.
+**Legacy Microsoft LAPS** uses a client-side mechanism and corresponding AD attributes. When surveying older environments, you may encounter `ms-Mcs-AdmPwd` and `ms-Mcs-AdmPwdExpirationTime`.
 
-**Windows LAPS** là cơ chế tích hợp trong các phiên bản Windows phù hợp, với bộ chính sách, công cụ PowerShell và khả năng lưu trữ riêng. Tùy nền tảng và cấu hình, nó có thể sao lưu vào AD DS hoặc Microsoft Entra ID. Với AD DS, dữ liệu sử dụng họ thuộc tính `msLAPS-*`; khả năng mã hóa và lịch sử mật khẩu cần các điều kiện tương ứng.
+**Windows LAPS** is a built-in mechanism in supported Windows versions, with its own policies, PowerShell tools, and storage options. Depending on platform and configuration, it can back up to AD DS or Microsoft Entra ID. With AD DS, data uses the `msLAPS-*` attribute family; encryption and password history require corresponding prerequisites.
 
-Không coi hai thế hệ là hoàn toàn tương đương:
+Do not treat the two generations as completely equivalent:
 
-- Có dữ liệu legacy không chứng minh Windows LAPS đang xử lý chính sách mới.
-- Đọc được mật khẩu legacy không chứng minh có thể giải mã mật khẩu Windows LAPS.
-- Công cụ, thuộc tính, quyền và hành vi phải khớp với thế hệ đang triển khai.
-- Cần xác định thành phần thực sự quản lý tài khoản và nguồn mật khẩu hiện hành.
+- Having legacy data does not prove Windows LAPS is processing the new policy.
+- Being able to read a legacy password does not prove you can decrypt a Windows LAPS password.
+- Tools, attributes, permissions, and behavior must match the generation being deployed.
+- You must identify which component actually manages the account and what the authoritative password source is.
 
-Khi di chuyển, dùng nhóm thử nghiệm riêng, kiểm tra tương tác với cấu hình cũ và xác nhận cơ chế có hiệu lực. Tránh để hai công cụ độc lập cùng thay mật khẩu của một tài khoản.
+When migrating, use a separate test group, check interactions with legacy configuration, and confirm which mechanism takes effect. Avoid having two independent tools rotate the password of the same account.
 
-Các ví dụ trong bài sử dụng Windows LAPS. Khả năng phụ thuộc phiên bản Windows, mức chức năng miền và phương thức quản lý phải được đối chiếu với môi trường triển khai trước khi đưa vào production.
+Examples in this lesson use Windows LAPS. Capabilities depend on Windows version, domain functional level, and management method, and must be verified against the target environment before production rollout.
 
-## 4. Vòng đời mật khẩu
+## 4. Password lifecycle
 
-Một vòng đời vận hành điển hình:
+A typical operational lifecycle:
 
-1. Thiết bị nhận chính sách và xác định tài khoản cần quản lý.
-2. Thành phần LAPS trên máy xử lý chính sách, tạo hoặc thay mật khẩu khi đủ điều kiện.
-3. Thiết bị sao lưu dữ liệu mật khẩu vào đích được cấu hình.
-4. Người được ủy quyền truy xuất mật khẩu theo nhu cầu đã phê duyệt.
-5. Người đó dùng tài khoản trên đúng máy, trong phạm vi công việc.
-6. Mật khẩu được đổi theo lịch, sau sử dụng hoặc theo yêu cầu xử lý sự cố.
-7. Người vận hành xác minh kết quả, lưu bằng chứng và kết thúc quyền truy cập tạm thời nếu có.
+1. Device receives policy and identifies the managed account.
+2. LAPS component on the machine processes policy and generates or rotates the password when eligible.
+3. Device backs up password data to the configured destination.
+4. Authorized operator retrieves the password for an approved need.
+5. Operator uses the account on the exact machine within the scope of work.
+6. Password is rotated on schedule, post-use, or upon incident response request.
+7. Operator verifies outcome, stores evidence, and closes temporary access if any.
 
-Thiết bị phải thực sự xử lý chính sách để hoàn tất phần thay đổi phía máy. Sửa một thuộc tính trong thư mục không đồng nghĩa mật khẩu trên máy đổi ngay.
+The device must actually process policy to complete the machine-side change. Modifying an attribute in the directory does not mean the password on the machine changes immediately.
 
-### 4.1. Bốn trạng thái dễ nhầm
+### 4.1. Four easily confused states
 
-| Trạng thái | Ý nghĩa | Chưa chứng minh |
+| State | Meaning | Not yet proven |
 |---|---|---|
-| Chính sách đã được gán | Thiết bị thuộc phạm vi cấu hình | Máy đã nhận và áp dụng thành công |
-| Có mật khẩu trong kho lưu | Tồn tại dữ liệu sao lưu | Dữ liệu chắc chắn khớp trạng thái máy hiện tại |
-| Đã yêu cầu hết hạn | Đã tạo điều kiện cho rotation | Mật khẩu trên máy đã được đổi |
-| Rotation và backup được xác nhận | Chu kỳ xử lý có kết quả kiểm chứng | Mọi phiên đăng nhập cũ đã chấm dứt |
+| Policy assigned | Device is within configuration scope | Machine received and successfully applied it |
+| Password exists in store | Backup data exists | Data certainly matches current machine state |
+| Expiration requested | Conditions created for rotation | Password on the machine has changed |
+| Rotation and backup confirmed | Processing cycle has verified outcome | All old logon sessions have ended |
 
-Máy offline, restore từ snapshot hoặc gặp lỗi kết nối có thể làm sai giả định về thời điểm cập nhật. Quy trình phải xác minh cả kết quả tại thiết bị và nơi sao lưu.
+Offline machines, snapshot restores, or connectivity errors can invalidate assumptions about update timing. Workflows must verify outcomes at both the device and the backup store.
 
-### 4.2. Đổi mật khẩu không tự thu hồi mọi phiên
+### 4.2. Changing password does not automatically revoke all sessions
 
-Đổi mật khẩu làm bí mật cũ không còn phù hợp cho lần xác thực tiếp theo khi mật khẩu mới có hiệu lực. Nó không bảo đảm đóng mọi phiên đã đăng nhập, token đã cấp hoặc kết nối đang tồn tại.
+Changing a password makes the old secret invalid for subsequent authentications once the new password takes effect. It does not guarantee closing already signed-in sessions, issued tokens, or existing connections.
 
-Nếu mục tiêu là chấm dứt truy cập, cần kiểm tra phiên, tiến trình và các cơ chế thu hồi liên quan. Hành động sau xác thực của Windows LAPS có thể hỗ trợ tùy nền tảng và cấu hình; phải kiểm thử hành vi cụ thể trước khi dựa vào chúng.
+If the goal is to terminate access, check sessions, processes, and related revocation mechanisms. Windows LAPS post-authentication actions can help depending on platform and configuration; test exact behavior before relying on them.
 
-## 5. Chọn nơi sao lưu
+## 5. Choosing a backup destination
 
 ### 5.1. AD DS
 
-Trong mô hình AD DS, dữ liệu gắn với đối tượng máy tính. Cần chuẩn bị schema, quyền để máy cập nhật dữ liệu của chính nó và quyền cho các nhóm vận hành.
+In the AD DS model, data is attached to the computer object. You must prepare the schema, permissions for machines to update their own data, and permissions for operational groups.
 
-Thiết kế cần trả lời:
+Design must answer:
 
-- Máy nằm trong OU nào, chính sách bao phủ đúng phạm vi không?
-- Máy có quyền ghi các thuộc tính LAPS cần thiết không?
-- Nhóm nào được đọc dữ liệu và nhóm nào được giải mã?
-- Quyền kế thừa và các quyền quản trị rộng ảnh hưởng thế nào?
-- Khi không truy cập được AD, quy trình phục hồi hoạt động ra sao?
+- Which OU are machines in, and does policy cover the right scope?
+- Do machines have permission to write required LAPS attributes?
+- Which groups can read data and which groups can decrypt?
+- How do inherited permissions and broad administrative rights affect access?
+- When AD is unreachable, how does the recovery workflow operate?
 
-Windows LAPS có thể lưu mật khẩu AD dưới dạng mã hóa hoặc không mã hóa ở cấp thuộc tính, tùy cấu hình. Mã hóa mật khẩu yêu cầu mức chức năng miền phù hợp, tối thiểu Windows Server 2016, cùng cấu hình giải mã hợp lệ.
+Windows LAPS can store AD passwords in encrypted or unencrypted form at the attribute level, depending on configuration. Password encryption requires an appropriate domain functional level, at least Windows Server 2016, along with valid decryption configuration.
 
-Mã hóa tăng thêm một ranh giới bảo vệ, nhưng không biến một miền đã bị chiếm quyền quản trị thành kho bí mật độc lập và an toàn tuyệt đối. Vẫn cần bảo vệ danh tính quản trị, backup AD và các cơ chế kiểm soát quyền.
+Encryption adds a protective boundary, but it does not turn a domain whose administration has been compromised into an independent, completely safe secret store. You still need to protect administrative identities, AD backups, and permission controls.
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `msLAPS-PasswordExpirationTime` | Thời điểm hết hạn dùng trong điều phối vòng đời |
-| `msLAPS-Password` | Dữ liệu mật khẩu khi dùng cơ chế lưu không mã hóa của Windows LAPS |
-| `msLAPS-EncryptedPassword` | Dữ liệu mật khẩu đã mã hóa |
+| `msLAPS-PasswordExpirationTime` | Expiration timestamp used in lifecycle orchestration |
+| `msLAPS-Password` | Password data when using Windows LAPS unencrypted storage |
+| `msLAPS-EncryptedPassword` | Encrypted password data |
 
-Không đưa giá trị thuộc tính chứa mật khẩu vào báo cáo kiểm kê thông thường. Báo cáo trạng thái chỉ cần thiết bị, thời gian, chính sách và kết quả.
+Do not include password-containing attribute values in routine inventory reports. Status reports only need device, timestamp, policy, and outcome.
 
 ### 5.2. Microsoft Entra ID
 
-Với kiểu thiết bị và mô hình join được hỗ trợ, Windows LAPS có thể sao lưu mật khẩu vào Microsoft Entra ID. Cấu hình tenant, chính sách thiết bị và quyền truy xuất phải được thiết kế đồng bộ.
+For supported device types and join models, Windows LAPS can back up passwords to Microsoft Entra ID. Tenant configuration, device policy, and retrieval permissions must be designed consistently.
 
-Cần kiểm tra:
+Verify:
 
-- Kiểu join có phù hợp với phương thức sao lưu không?
-- Tenant đã cho phép khả năng cần dùng và thiết bị đã nhận chính sách chưa?
-- Người hỗ trợ có quyền đọc credential hay chỉ được xem thông tin thiết bị?
-- Quyền có thể được giới hạn phạm vi và kích hoạt tạm thời không?
-- Sự kiện truy xuất và thay đổi cấu hình có được thu thập không?
+- Does the join type match the backup method?
+- Has the tenant enabled the required capability and have devices received policy?
+- Do support staff have permission to read credentials or only view device information?
+- Can permissions be scoped and activated temporarily?
+- Are retrieval and configuration-change events collected?
 
-Xem danh sách thiết bị và đọc mật khẩu local administrator là hai năng lực khác nhau về mức độ nhạy cảm.
+Viewing a device list and reading local administrator passwords are two capabilities with different sensitivity levels.
 
-### 5.3. Hybrid join không có nghĩa sao lưu kép
+### 5.3. Hybrid join does not mean dual backup
 
-Một thiết bị hybrid joined không vì thế mà tự có hai bản sao lưu mật khẩu đồng thời. Chính sách sao lưu của Windows LAPS chọn một đích cho cấu hình đang áp dụng.
+A hybrid joined device does not automatically maintain two simultaneous password backups. Windows LAPS backup policy selects one destination for the active configuration.
 
-Phải biết nguồn nào thực sự chứa mật khẩu hiện hành. Không xây dựng quy trình dựa trên giả định “AD không có thì chắc Entra có” khi chưa kiểm chứng.
+You must know which source actually holds the current password. Do not build workflows based on an unverified assumption that "if AD doesn't have it, Entra probably does."
 
-## 6. Xác định tài khoản được quản lý
+## 6. Identifying the managed account
 
-### 6.1. Tài khoản tích hợp hay tài khoản riêng?
+### 6.1. Built-in account or dedicated account?
 
-Có thể chọn Administrator tích hợp hoặc một tài khoản local administrator riêng phù hợp với thiết kế tổ chức.
+You can choose the built-in Administrator or a dedicated local administrator account aligned with organizational design.
 
-Với tài khoản tích hợp, cần hiểu cơ chế nhận diện của chính sách khi tài khoản bị đổi tên. Với tài khoản riêng, phải bảo đảm tài khoản tồn tại và có trạng thái phù hợp.
+With the built-in account, understand how policy identifies it if the account is renamed. With a dedicated account, ensure the account exists and is in an appropriate state.
 
-**Chỉ cấu hình tên tài khoản không mặc nhiên tạo tài khoản trên mọi phiên bản Windows.** Khả năng tự động tạo hoặc quản lý tài khoản chỉ có trên nền tảng phù hợp và khi cấu hình tương ứng được bật. Nếu không dùng khả năng đó, việc tạo tài khoản thuộc quy trình provisioning riêng.
+**Merely configuring an account name does not automatically create the account on every Windows version.** Automatic account creation or management capabilities exist only on eligible platforms when the corresponding configuration is enabled. Otherwise, creating the account belongs to a separate provisioning workflow.
 
-Quản lý mật khẩu thành công cũng không chứng minh tài khoản có thể đăng nhập bằng mọi phương thức. Còn phải xét trạng thái enabled, quyền đăng nhập, chính sách xác thực và đường kết nối.
+Successful password management also does not prove the account can sign in by every method. You must also consider enabled state, logon rights, authentication policies, and connection paths.
 
-### 6.2. Không bỏ sót các local admin khác
+### 6.2. Do not miss other local admins
 
-Không giả định một cấu hình Windows LAPS sẽ tự luân chuyển mật khẩu của mọi tài khoản local administrator trên máy.
+Do not assume a single Windows LAPS configuration automatically rotates passwords for every local administrator account on a machine.
 
-| Tài khoản ví dụ | Trạng thái | Việc cần làm |
+| Example account | State | Action needed |
 |---|---|---|
-| Administrator tích hợp | Được LAPS quản lý | Kiểm tra đúng tài khoản, chính sách và backup |
-| `support-old` | Tài khoản cũ dùng chung mật khẩu | Xác minh owner, loại bỏ hoặc quản lý riêng |
-| `vendor-maint` | Nhà cung cấp sử dụng | Đánh giá nhu cầu, thời hạn và đường truy cập |
+| Built-in Administrator | Managed by LAPS | Verify right account, policy, and backup |
+| `support-old` | Legacy account sharing password | Verify owner, remove, or manage separately |
+| `vendor-maint` | Used by vendor | Evaluate need, duration, and access path |
 
-Nếu chỉ bảo vệ tài khoản đầu tiên nhưng giữ các tài khoản khác với mật khẩu dùng chung, đường di chuyển ngang vẫn tồn tại.
+If only the first account is protected while others retain shared passwords, lateral movement paths persist.
 
-### 6.3. Không dùng tài khoản LAPS làm service account
+### 6.3. Do not use the LAPS account as a service account
 
-Dịch vụ, scheduled task hoặc automation phụ thuộc mật khẩu của tài khoản này có thể lỗi sau rotation.
+Services, scheduled tasks, or automation depending on this account's password can break after rotation.
 
-Cần dùng danh tính dịch vụ và cơ chế quản lý credential phù hợp với workload. Không kéo dài vô hạn tuổi mật khẩu LAPS chỉ để duy trì một phụ thuộc dịch vụ sai thiết kế.
+Use service identities and credential management mechanisms suited to the workload. Do not extend LAPS password age indefinitely just to sustain a poorly designed service dependency.
 
-## 7. Thiết kế chính sách
+## 7. Policy design
 
-Chính sách cần bao phủ nhiều hơn độ dài mật khẩu.
+Policy needs to cover more than password length.
 
-| Nhóm cấu hình | Quyết định cần đưa ra |
+| Configuration area | Decision to make |
 |---|---|
-| Đích sao lưu | AD DS hay Entra ID |
-| Tài khoản | Tài khoản nào được quản lý, cách tạo và duy trì |
-| Đặc tính mật khẩu | Độ dài, quy tắc sinh và tương thích công cụ hỗ trợ |
-| Tuổi mật khẩu | Chu kỳ đổi và xử lý thiết bị vắng mặt lâu |
-| Bảo vệ dữ liệu AD | Mã hóa, principal giải mã, lịch sử nếu cần |
-| Sau xác thực | Khoảng chờ và hành động được hỗ trợ |
-| Vận hành | Ai được đọc, ai được yêu cầu rotation, cách lưu bằng chứng |
+| Backup destination | AD DS or Entra ID |
+| Account | Which account is managed, how it is created and maintained |
+| Password characteristics | Length, generation rules, and support-tool compatibility |
+| Password age | Rotation cycle and handling long-offline devices |
+| AD data protection | Encryption, decryption principals, history if needed |
+| Post-authentication | Grace period and supported actions |
+| Operations | Who can read, who can request rotation, how evidence is saved |
 
-### 7.1. Tuổi mật khẩu theo rủi ro
+### 7.1. Risk-based password age
 
-Tuổi mật khẩu cần cân bằng mức độ nhạy cảm, khả năng thiết bị offline và yêu cầu hỗ trợ.
+Password age must balance sensitivity, device offline likelihood, and support demands.
 
-Ví dụ, tổ chức có thể chọn chu kỳ vài tuần cho workstation và chính sách khác cho máy nhạy cảm. Đây là lựa chọn minh họa, không phải một giá trị áp dụng cho mọi môi trường.
+For example, an organization might choose a few weeks for workstations and a different policy for sensitive machines. This is an illustrative choice, not a universal value for every environment.
 
-Không dùng chu kỳ ngắn để che giấu quyền đọc quá rộng. Nếu quá nhiều người luôn có thể đọc mật khẩu hiện hành, thay đổi nhanh chỉ giảm một phần thời gian tồn tại của bản sao cũ.
+Do not use short cycles to mask overly broad read permissions. If too many people can always read the current password, fast rotation only shortens part of an old copy's validity window.
 
-### 7.2. Rotation theo lịch và sau sử dụng
+### 7.2. Scheduled vs. post-use rotation
 
-Rotation theo lịch giới hạn tuổi của bí mật. Rotation sau sử dụng giảm thời gian một mật khẩu đã được con người biết tiếp tục còn giá trị.
+Scheduled rotation limits secret age. Post-use rotation limits how long a human-known password remains valid.
 
-Tùy nền tảng, Windows LAPS có cơ chế post-authentication action sau khi phát hiện việc sử dụng tài khoản được quản lý. Cần kiểm tra sự kiện nào được phát hiện, thời gian chờ và hành động được hỗ trợ.
+Depending on platform, Windows LAPS has post-authentication actions after detecting usage of the managed account. Check which events are detected, grace periods, and supported actions.
 
-Đọc mật khẩu từ thư mục không đồng nghĩa thiết bị đã nhận biết một lần đăng nhập. Đổi mật khẩu và kết thúc phiên cũng không phải cùng một thao tác.
+Reading a password from the directory does not mean the device has detected a logon. Changing a password and terminating a session are also not the same operation.
 
-Các hành động sau xác thực có thể ảnh hưởng phiên quản trị và công việc đang chạy. Phải thử với phương thức hỗ trợ thật, bao gồm console và các công cụ remote support được tổ chức cho phép.
+Post-authentication actions can affect administrative sessions and running work. Test with real support methods, including console and organization-approved remote support tools.
 
-### 7.3. Tránh nguồn chính sách mâu thuẫn
+### 7.3. Avoid conflicting policy sources
 
-Thiết bị có thể nhận cấu hình từ GPO, MDM hoặc cơ chế khác. Khi có nhiều nguồn, phải hiểu cách Windows LAPS lựa chọn chính sách trong môi trường đó.
+Devices may receive configurations from GPO, MDM, or other mechanisms. When multiple sources exist, understand how Windows LAPS selects policy in that environment.
 
-Không kết luận cấu hình có hiệu lực chỉ từ ảnh chụp một GPO hoặc trang quản trị. Cần kiểm tra trạng thái tại thiết bị, sự kiện xử lý và bản sao lưu tương ứng.
+Do not conclude effective configuration solely from a screenshot of one GPO or management page. Check device state, processing events, and corresponding backup records.
 
-## 8. Least privilege cho quyền truy xuất
+## 8. Least privilege for retrieval permissions
 
-### 8.1. Tách năng lực vận hành
+### 8.1. Separating operational capabilities
 
-Nên phân biệt ba năng lực:
+Three capabilities should be separated:
 
-1. **Xem trạng thái**: biết thiết bị có chính sách, backup hoặc lỗi nào.
-2. **Truy xuất mật khẩu**: nhận credential có thể cho quyền quản trị trên thiết bị.
-3. **Yêu cầu hết hạn**: tác động vòng đời mật khẩu theo quyền được giao.
+1. **View status**: know which policy, backup, or errors a device has.
+2. **Retrieve password**: receive credentials capable of granting admin rights on the device.
+3. **Request expiration**: affect password lifecycle within assigned scope.
 
-Quyền yêu cầu hết hạn không tự động là quyền đọc. Người đọc mật khẩu cũng không mặc nhiên cần quyền sửa toàn bộ chính sách triển khai.
+Permission to request expiration is not automatically permission to read. A password reader also does not inherently need permission to edit the entire deployment policy.
 
-Helpdesk phụ trách workstation trong một OU không nên được đọc mật khẩu của server hoặc máy quản trị Tier 0.
+Helpdesk responsible for workstations in one OU should not be able to read passwords for servers or Tier 0 administrative machines.
 
-### 8.2. Quyền đọc và giải mã trong AD
+### 8.2. Read and decrypt permissions in AD
 
-Với mật khẩu được mã hóa, cần xét cả quyền truy cập dữ liệu và danh tính có thể giải mã. Hai lớp này phải được cấu hình và kiểm tra cùng nhau.
+For encrypted passwords, evaluate both attribute data access and decryption-capable identities. These two layers must be configured and tested together.
 
-Có quyền đọc thuộc tính không có nghĩa luôn lấy được plaintext nếu không có khả năng giải mã phù hợp. Cấu hình principal giải mã cũng không thay thế kiểm soát ACL hoặc quản trị nhóm.
+Having attribute read rights does not mean plaintext can always be retrieved without appropriate decryption capability. Configuring decryption principals also does not replace ACL controls or group management.
 
-Các quyền như “All Extended Rights”, quyền kế thừa rộng và quyền quản trị đối tượng có thể làm phạm vi thực tế lớn hơn dự kiến. Không chỉ xem nhóm đọc LAPS vừa tạo; phải kiểm tra quyền hữu hiệu và đường cấp quyền.
+Rights such as "All Extended Rights," broad inherited permissions, and object management rights can make actual scope larger than intended. Do not inspect only the newly created LAPS reader group; check effective permissions and grant paths.
 
-### 8.3. Quyền tạm thời vẫn cần rotation
+### 8.3. Temporary rights still require rotation
 
-Có thể yêu cầu người hỗ trợ kích hoạt quyền đọc trong thời gian ngắn, liên kết với ticket và giới hạn phạm vi.
+Support personnel can be required to activate read permissions for a short time, linked to a ticket and scoped appropriately.
 
-Tuy nhiên, quyền hết hạn không làm bí mật đã đọc tự biến mất khỏi trí nhớ, clipboard hoặc một bản sao ngoài kiểm soát. Rotation và vệ sinh môi trường hỗ trợ vẫn cần thiết.
+However, permission expiration does not make a secret already read disappear from memory, clipboard, or an uncontrolled copy. Rotation and support-environment hygiene remain necessary.
 
-Khi đổi membership trong AD, phải xét token và phiên đăng nhập hiện có. Xóa một người khỏi nhóm không có nghĩa mọi quyền và mọi phiên cũ bị thu hồi tức thì.
+When changing AD membership, account for existing tokens and logon sessions. Removing someone from a group does not mean all privileges and old sessions are revoked instantaneously.
 
-## 9. Ví dụ triển khai Windows LAPS với AD DS
+## 9. Windows LAPS deployment example with AD DS
 
-Các lệnh sau minh họa miền giả định `corp.example`. Thay tên OU, nhóm và máy bằng đối tượng được phê duyệt trong môi trường thực tế.
+The following commands illustrate the hypothetical domain `corp.example`. Replace OU, group, and machine names with approved objects in the actual environment.
 
-Đây là các thao tác có thể thay đổi schema, quyền hoặc vòng đời credential. Thực hiện trong lab hoặc change đã được tổ chức cho phép, bằng tài khoản có quyền phù hợp với từng việc.
+These are operations that can alter schema, permissions, or credential lifecycles. Execute in a lab or organization-approved change, using an account with appropriate task-specific privileges.
 
-### 9.1. Chuẩn bị schema và self permission
+### 9.1. Preparing schema and self permission
 
-Mở rộng schema có phạm vi toàn forest, cần nằm trong kế hoạch thay đổi hạ tầng.
+Extending the schema has forest-wide scope and must belong to an infrastructure change plan.
 
 ~~~powershell
-# Thực hiện trong quy trình chuẩn bị AD đã được phê duyệt.
+# Run within an approved AD preparation workflow.
 Update-LapsADSchema
 
-# Cho máy trong OU cập nhật dữ liệu LAPS của chính nó.
+# Allow machines in the OU to update their own LAPS data.
 Set-LapsADComputerSelfPermission `
     -Identity 'OU=Workstations,DC=corp,DC=example'
 ~~~
 
-Cấp self permission không thay thế chính sách tại máy và không chứng minh tất cả máy đã backup. Vẫn phải triển khai cấu hình và kiểm tra kết quả.
+Granting self permission does not replace machine-side policy and does not prove all machines have backed up. Configuration must still be deployed and outcomes verified.
 
-### 9.2. Ủy quyền theo nhóm
+### 9.2. Delegating by group
 
-Giả sử tổ chức đã có:
+Suppose the organization has:
 
-- `CORP\GG-LAPS-Workstation-Readers`: được truy xuất theo quy trình.
-- `CORP\GG-LAPS-Workstation-Resetters`: được yêu cầu hết hạn.
+- `CORP\GG-LAPS-Workstation-Readers`: permitted to retrieve per workflow.
+- `CORP\GG-LAPS-Workstation-Resetters`: permitted to request expiration.
 
 ~~~powershell
 Set-LapsADReadPasswordPermission `
@@ -277,272 +277,272 @@ Set-LapsADResetPasswordPermission `
     -AllowedPrincipals 'CORP\GG-LAPS-Workstation-Resetters'
 ~~~
 
-Nếu bật mã hóa AD, cần cấu hình principal giải mã phù hợp trong chính sách Windows LAPS. Hai lệnh ủy quyền trên không tự hoàn tất toàn bộ cấu hình mã hóa và giải mã.
+If AD encryption is enabled, configure appropriate decryption principals in Windows LAPS policy. The two delegation commands above do not by themselves complete full encryption and decryption configuration.
 
-Tên nhóm “Readers” không chứng minh phạm vi đã an toàn. Cần kiểm tra membership, owner, quyền sửa membership và quy trình cấp quyền.
+A group named "Readers" does not prove the scope is safe. Check membership, owner, membership-edit permissions, and provisioning workflows.
 
-### 9.3. Khảo sát quyền mở rộng
+### 9.3. Surveying extended rights
 
 ~~~powershell
 Find-LapsADExtendedRights `
     -Identity 'OU=Workstations,DC=corp,DC=example'
 ~~~
 
-Kết quả giúp phát hiện principal có quyền mở rộng trong phạm vi khảo sát. Cần đánh giá thêm kế thừa, nhóm lồng nhau và các quyền cho phép sửa ACL hoặc đối tượng.
+Output helps detect principals with extended rights within the surveyed scope. Further evaluate inheritance, nested groups, and rights allowing ACL or object modification.
 
-Kiểm thử bằng người chỉ có vai trò được ủy quyền: xác nhận họ truy xuất được máy trong phạm vi và bị từ chối ở phạm vi không được phép. Không dùng Domain Admin cho mọi kiểm thử vì quyền rộng có thể che mất lỗi ủy quyền.
+Test using an operator who holds only the delegated role: confirm they can retrieve in-scope machines and are denied out-of-scope machines. Do not use Domain Admin for all testing because broad privileges mask delegation errors.
 
-### 9.4. Áp dụng chính sách trên nhóm thử nghiệm
+### 9.4. Applying policy on a test group
 
-Chính sách cần chỉ rõ đích sao lưu, tài khoản, đặc tính mật khẩu, tuổi mật khẩu, mã hóa và hành động sau xác thực.
+Policy must clearly specify backup destination, account, password characteristics, password age, encryption, and post-authentication actions.
 
-Nếu dùng tài khoản tùy chỉnh mà không dùng cơ chế tự tạo được hỗ trợ, phải chuẩn bị tài khoản qua quy trình riêng trước khi kiểm tra rotation.
+If using a custom account without supported auto-creation, prepare the account via a separate process before testing rotation.
 
-Trên thiết bị thử nghiệm, trong phiên có quyền phù hợp:
+On the test device, in a session with appropriate privileges:
 
 ~~~powershell
 Invoke-LapsPolicyProcessing
 ~~~
 
-Lệnh yêu cầu xử lý chính sách; không tự chứng minh mọi bước thành công. Kiểm tra kết quả và kênh nhật ký `Microsoft-Windows-LAPS/Operational`.
+The command triggers policy processing; it does not by itself prove every step succeeded. Check results and the `Microsoft-Windows-LAPS/Operational` log channel.
 
-Không ép xử lý lặp trên hàng nghìn máy khi chưa hiểu lỗi. Nguồn chính sách, quyền hoặc kết nối sai sẽ không được sửa chỉ bằng cách chạy lại nhiều lần.
+Do not force repeated processing across thousands of machines before understanding an error. Wrong policy source, permissions, or connectivity will not be fixed simply by re-running repeatedly.
 
-## 10. Quy trình hỗ trợ có kiểm soát
+## 10. Controlled support workflow
 
-Tình huống: kỹ thuật viên cần sửa cấu hình trên `WIN-APP-017` mà tài khoản thông thường không đủ quyền.
+Scenario: a technician needs to fix configuration on `WIN-APP-017` where regular accounts lack sufficient privileges.
 
-### 10.1. Trước khi lấy mật khẩu
+### 10.1. Before retrieving the password
 
-Cần có ticket, đúng thiết bị, phạm vi thao tác, điều kiện phê duyệt và kênh hỗ trợ phù hợp. Người vận hành cần kế hoạch kết thúc phiên và rotation sau sử dụng.
+Require a ticket, exact device, operation scope, approval conditions, and appropriate support channel. The operator needs a plan for ending the session and post-use rotation.
 
-Xác minh đối tượng máy chính xác, tránh lấy mật khẩu của đối tượng cũ có tên tương tự hoặc đối tượng trước khi máy được cài lại.
+Verify the exact computer object to avoid retrieving the password of an old similarly named object or a pre-reimage object.
 
-### 10.2. Truy xuất trong phiên được phép xử lý bí mật
+### 10.2. Retrieving in a session authorized to handle secrets
 
-Ví dụ với AD DS:
+Example with AD DS:
 
 ~~~powershell
 Get-LapsADPassword -Identity 'WIN-APP-017' -AsPlainText
 ~~~
 
-`-AsPlainText` yêu cầu trả mật khẩu ở dạng đọc được khi người gọi có quyền và dữ liệu có thể được giải mã phù hợp. Đây là thao tác làm lộ bí mật vào phiên hỗ trợ.
+`-AsPlainText` requests returning the password in readable form when the caller has permission and data can be appropriately decrypted. This operation exposes the secret into the support session.
 
-Không dùng ví dụ trong terminal mà stdout, transcript hoặc ảnh ghi phiên có thể phát tán mật khẩu. Sử dụng kênh được tổ chức thiết kế để bảo vệ hoặc che bí mật trong khi vẫn giữ bằng chứng truy xuất. Không tự tắt cơ chế audit bắt buộc để thực hiện thao tác.
+Do not use this example in a terminal where stdout, transcripts, or session recordings could leak the password. Use an organization-designed channel to protect or mask secrets while preserving retrieval evidence. Do not disable mandatory auditing to run the operation.
 
-Không xuất kết quả vào CSV, gửi qua chat, dán vào ticket hoặc đặt mật khẩu trong đối số dòng lệnh. Ticket cần ghi **ai truy xuất, lúc nào, cho máy nào, để làm gì**, không cần chứa mật khẩu.
+Do not export results to CSV, send via chat, paste into tickets, or pass passwords in command-line arguments. Tickets need to record **who retrieved, when, for which machine, and why**, without needing to contain the password.
 
-### 10.3. Sử dụng đúng ngữ cảnh
+### 10.3. Using the right context
 
-Khi dùng tài khoản local, chỉ rõ ngữ cảnh phù hợp với công cụ, chẳng hạn `WIN-APP-017\Administrator` hoặc cách biểu diễn tài khoản cục bộ mà công cụ hỗ trợ.
+When using a local account, specify the appropriate context for the tool, such as `WIN-APP-017\Administrator` or the local account representation supported by the tool.
 
-Có mật khẩu không có nghĩa luôn RDP hoặc quản trị từ xa được. Đường truy cập còn phụ thuộc quyền đăng nhập, firewall, chính sách xác thực và các hạn chế khác.
+Having the password does not mean RDP or remote administration is always possible. Access paths also depend on logon rights, firewalls, authentication policies, and other restrictions.
 
-Không mở rộng quyền đăng nhập hoặc tắt kiểm soát bảo mật chỉ để “cho LAPS hoạt động”. LAPS cung cấp credential; đường quản trị vẫn phải tuân thủ kiến trúc được thiết kế.
+Do not broaden logon rights or disable security controls just to "make LAPS work." LAPS supplies credentials; administrative paths must still follow the designed architecture.
 
-### 10.4. Kết thúc và yêu cầu rotation
+### 10.4. Closing and requesting rotation
 
-Sau công việc, kết thúc phiên và xử lý bí mật tạm theo quy định. Nếu quy trình yêu cầu, đánh dấu mật khẩu cần hết hạn trong AD:
+After work finishes, terminate the session and handle temporary secrets per policy. If workflow requires, mark the password expired in AD:
 
 ~~~powershell
 Set-LapsADPasswordExpirationTime -Identity 'WIN-APP-017'
 ~~~
 
-Thao tác cập nhật expiration để thiết bị xử lý tiếp. **Nó không trực tiếp đăng nhập vào máy và đổi mật khẩu ngay.**
+This updates expiration so the device processes next. **It does not directly log on to the machine and change the password immediately.**
 
-Nếu đang vận hành trên chính thiết bị và có quyền phù hợp, có thể yêu cầu reset bằng:
+If operating on the device itself with appropriate rights, reset can be requested with:
 
 ~~~powershell
 Reset-LapsPassword
 ~~~
 
-Xác minh kết quả xử lý và backup. Không ghi “đã rotate” chỉ vì lệnh được gửi hoặc ticket đã đổi trạng thái.
+Verify processing outcome and backup. Do not mark "rotated" merely because the command was sent or the ticket status changed.
 
-Rotation cũng không thay thế việc kiểm tra phiên còn tồn tại. Với mục tiêu thu hồi truy cập, cần xử lý cả phiên và token phù hợp.
+Rotation also does not replace checking for surviving sessions. When the goal is revoking access, handle sessions and tokens appropriately.
 
-### 10.5. Bằng chứng đóng ticket
+### 10.5. Ticket closure evidence
 
-Ghi nhận thiết bị, tài khoản, người truy xuất, phê duyệt, thời gian làm việc, yêu cầu rotation và kết quả xác nhận.
+Record device, account, retriever, approval, work duration, rotation request, and confirmation result.
 
-Nếu chưa hoàn tất, ghi rõ lỗi, owner và bước xử lý tiếp. Không truy xuất thêm plaintext chỉ để chụp ảnh chứng minh mật khẩu đã đổi; ưu tiên thời gian, trạng thái và sự kiện không chứa bí mật.
+If incomplete, note the error, owner, and next step. Do not retrieve plaintext again solely to take a screenshot proving the password changed; prefer timestamps, statuses, and events that do not contain secrets.
 
-## 11. Giám sát và bằng chứng kiểm toán
+## 11. Monitoring and audit evidence
 
-### 11.1. Kết nối ba lớp
+### 11.1. Connecting three layers
 
-| Lớp | Bằng chứng cần quan sát |
+| Layer | Evidence to observe |
 |---|---|
-| Thiết bị | Xử lý chính sách, rotation, backup, lỗi, hành động sau xác thực |
-| Kho lưu và danh tính | Người đọc credential, thay đổi quyền, nhóm và chính sách |
-| Hoạt động quản trị | Đăng nhập và công việc bằng tài khoản local |
+| Device | Policy processing, rotation, backup, errors, post-auth actions |
+| Store and identity | Credential readers, permission, group, and policy changes |
+| Administrative activity | Logons and work performed using local accounts |
 
-Nhật ký LAPS tại máy không tự chứng minh ai đọc mật khẩu trong AD hoặc Entra. Sự kiện đọc credential cũng không chứng minh người đó đăng nhập thành công.
+LAPS logs on the machine do not themselves prove who read the password in AD or Entra. Credential-read events also do not prove that person logged on successfully.
 
-Với AD DS, audit việc truy cập thuộc tính phụ thuộc cấu hình audit, SACL và thu thập sự kiện tại nơi phù hợp. Không giả định mọi lần đọc mật khẩu đều có log chỉ vì LAPS đã bật.
+With AD DS, auditing attribute access depends on audit configuration, SACLs, and event collection at appropriate places. Do not assume every password read is logged simply because LAPS is enabled.
 
-### 11.2. Tín hiệu đáng điều tra
+### 11.2. Signals worth investigating
 
-- Một người đọc mật khẩu của nhiều máy trong thời gian ngắn.
-- Truy xuất ngoài giờ hoặc thiếu ticket phù hợp.
-- Nhóm đọc LAPS được thêm thành viên ngoài quy trình.
-- OU nhạy cảm kế thừa quyền rộng ngoài thiết kế.
-- Máy không backup hoặc rotate quá ngưỡng vận hành.
-- Đổi đích sao lưu, tắt mã hóa hoặc đổi principal giải mã ngoài change.
-- Tài khoản LAPS được sử dụng như tài khoản làm việc thường ngày.
+- One person reading passwords for many machines within a short period.
+- Retrieval outside working hours or without a matching ticket.
+- LAPS reader group gaining members out-of-band.
+- Sensitive OU inheriting broad permissions outside design.
+- Machines failing to back up or rotate past operational thresholds.
+- Changing backup destination, disabling encryption, or changing decryption principals outside change control.
+- LAPS account used as a daily work account.
 
-Cảnh báo nên gắn ngữ cảnh thiết bị, mức độ nhạy cảm và phạm vi phụ trách. Không cần thu thập plaintext để xây các cảnh báo này.
+Alerts should carry device context, sensitivity level, and assigned scope. Plaintext does not need to be collected to build these alerts.
 
-### 11.3. Chỉ số hữu ích
+### 11.3. Useful metrics
 
-Theo dõi tỷ lệ thiết bị áp dụng chính sách và có backup hợp lệ; tỷ lệ rotation thành công; số máy ngoại lệ; tài khoản admin ngoài quản lý; số người có quyền đọc thường trực; tỷ lệ truy xuất gắn ticket và có xác minh sau sử dụng.
+Track percentage of devices applying policy and holding valid backups; rotation success rate; count of exception machines; unmanaged admin accounts; count of users with standing read permissions; and percentage of retrievals linked to tickets with post-use verification.
 
-“Tất cả OU đã link GPO” chỉ phản ánh việc gán cấu hình, chưa chứng minh triển khai thành công trên thiết bị.
+"All OUs have linked GPO" reflects only configuration assignment, not proven deployment on devices.
 
-## 12. Chẩn đoán lỗi
+## 12. Diagnosing failures
 
-### 12.1. Không có mật khẩu sao lưu
+### 12.1. No backup password
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Nền tảng có hỗ trợ khả năng cần dùng không?
-2. Có đang xem đúng thiết bị và đối tượng trong kho lưu không?
-3. Chính sách nào có hiệu lực, chọn đích sao lưu nào?
-4. Tài khoản được quản lý tồn tại và phù hợp không?
-5. Thiết bị có kết nối và quyền ghi cần thiết không?
-6. Nhật ký xử lý cho biết lỗi ở bước nào?
+1. Does the platform support the required capability?
+2. Are you looking at the exact device and directory object?
+3. Which policy is effective, and which backup destination is selected?
+4. Does the managed account exist and is it eligible?
+5. Does the device have connectivity and required write permissions?
+6. At which step do processing logs show an error?
 
-Không đặt một mật khẩu dùng chung cho cả nhóm máy để “tạm hoàn tất triển khai”.
+Do not set one shared password across a group of machines to "temporarily finish deployment."
 
-### 12.2. Có dữ liệu nhưng không đọc được
+### 12.2. Data exists but cannot be read
 
-Phân biệt thiếu quyền đọc, thiếu khả năng giải mã, principal sai, membership/token chưa phù hợp, công cụ sai thế hệ hoặc nhầm đích sao lưu.
+Distinguish missing read permission, missing decryption capability, wrong principal, stale membership/token, wrong generation of tooling, or wrong backup destination.
 
-Sửa đúng lớp cấu hình và quyền. Cấp Domain Admin cho helpdesk để vượt lỗi không phải giải pháp ủy quyền phù hợp.
+Fix the exact configuration and permission layer. Granting Domain Admin to helpdesk to bypass errors is not an appropriate delegation solution.
 
-### 12.3. Có mật khẩu nhưng đăng nhập thất bại
+### 12.3. Password retrieved but logon fails
 
-Có thể chọn nhầm domain thay vì tài khoản local, tài khoản bị vô hiệu hóa, phương thức đăng nhập không được phép hoặc bản sao lưu không khớp sau restore/reimage.
+Possible causes include choosing the domain instead of the local account, disabled account, disallowed logon method, or mismatched backup after restore/reimage.
 
-Kiểm tra tên máy, tài khoản, nguồn mật khẩu, thời gian backup, trạng thái thiết bị và đường truy cập. Không thử nhiều credential đặc quyền trên một máy chưa xác định rõ trạng thái.
+Check machine name, account, password source, backup time, device status, and access path. Do not try multiple privileged credentials on a machine whose state is unclear.
 
-Nếu nghi mật khẩu không khớp, dùng kênh phục hồi được phê duyệt để đưa máy về trạng thái quản lý hợp lệ.
+If password mismatch is suspected, use an approved recovery channel to bring the machine back into a valid managed state.
 
-### 12.4. Yêu cầu hết hạn nhưng chưa đổi
+### 12.4. Expiration requested but not rotated
 
-Máy có thể offline, chưa xử lý chính sách hoặc gặp lỗi quyền và backup. Expiration tại kho lưu không thay thế bằng chứng xử lý tại máy.
+The machine may be offline, may not have processed policy yet, or may have encountered permission or backup errors. Expiration in the store does not replace processing evidence on the machine.
 
-Giữ công việc ở trạng thái chờ xác minh, nêu nguyên nhân và owner. Không coi yêu cầu đã gửi là rotation hoàn tất.
+Keep the work item pending verification, noting cause and owner. Do not treat sending the request as completed rotation.
 
-### 12.5. Restore, clone và cài lại
+### 12.5. Restore, clone, and reinstall
 
-Restore có thể đưa mật khẩu local về trạng thái cũ trong khi kho lưu chứa bản mới. Reimage có thể tạo tài khoản hoặc đối tượng máy khác với giả định.
+A restore can roll the local password back to an older state while the store holds a newer version. A reimage can create an account or computer object differing from assumptions.
 
-Quy trình cấp phát và khôi phục phải kiểm tra LAPS trở lại trạng thái hợp lệ và không giữ mật khẩu từ image dùng chung. Nếu dùng lịch sử mật khẩu được hỗ trợ, quyền đọc lịch sử cũng phải được kiểm soát như quyền đọc bí mật hiện hành.
+Provisioning and recovery workflows must verify LAPS returns to a valid state and does not retain passwords from a shared image. If supported password history is used, history read permissions must be controlled just like current secret read permissions.
 
-## 13. Break-glass và ứng phó sự cố
+## 13. Break-glass and incident response
 
-LAPS có thể hỗ trợ truy cập local khi đường quản trị thông thường gặp lỗi. Tính sẵn sàng phụ thuộc khả năng truy xuất kho lưu, quyền người xử lý và trạng thái đồng bộ gần nhất.
+LAPS can support local access when normal administrative paths fail. Availability depends on store reachability, operator permissions, and most recent sync state.
 
-Nếu đường truy xuất phụ thuộc hạ tầng đang hỏng, chỉ nói “đã có LAPS” chưa đủ cho break-glass. Cần diễn tập mất kết nối, không truy cập được AD/Entra hoặc máy lâu không online.
+If the retrieval path depends on the failing infrastructure, simply saying "we have LAPS" is insufficient for break-glass. Drill connectivity loss, AD/Entra unavailability, or long-offline machines.
 
-Không giải quyết bằng cách xuất toàn bộ mật khẩu ra bảng tính. Nếu tổ chức dùng cơ chế escrow bổ sung được phê duyệt, cơ chế đó cần mã hóa, kiểm soát truy cập, thời hạn lưu, audit và cập nhật phù hợp.
+Do not solve this by exporting all passwords to a spreadsheet. If the organization uses an approved supplemental escrow mechanism, that mechanism requires encryption, access control, retention limits, auditing, and appropriate updates.
 
-Khi một máy bị chiếm quyền:
+When a machine is compromised:
 
-- Không đưa credential quản trị miền giá trị cao vào máy nghi bị kiểm soát.
-- Cô lập và điều tra theo quy trình incident response.
-- Xác định mật khẩu LAPS có bị đọc hoặc lộ trong phiên hỗ trợ không.
-- Rotation và xác minh trong phạm vi ảnh hưởng.
-- Xử lý phiên, token và persistence riêng.
-- Rà soát quyền đọc nếu nguồn lộ là tài khoản hỗ trợ hoặc kho quản trị.
+- Do not enter high-value domain admin credentials onto a machine suspected of compromise.
+- Isolate and investigate per incident response workflows.
+- Determine whether LAPS passwords were read or exposed during support sessions.
+- Rotate and verify within the affected scope.
+- Handle sessions, tokens, and persistence separately.
+- Review read permissions if the exposure source was a support account or admin store.
 
-Mật khẩu riêng từng máy hạn chế tái sử dụng credential giữa các máy; nó không loại bỏ quyền kiểm soát của kẻ đã có đặc quyền cao trên một thiết bị.
+Per-machine passwords limit credential reuse across machines; they do not remove the control held by an attacker who already has high privileges on a device.
 
-## 14. Tình huống thực hành
+## 14. Practice scenario
 
-### 14.1. Bối cảnh và thiết kế
+### 14.1. Context and design
 
-Công ty có 600 workstation. Image cũ chứa một tài khoản local admin dùng chung mật khẩu. Helpdesk cần hỗ trợ một số tác vụ; server do đội khác phụ trách.
+A company has 600 workstations. The old image contains a local admin account with a shared password. Helpdesk needs to support certain tasks; servers are handled by another team.
 
-Mục tiêu là chấm dứt mật khẩu dùng chung, hỗ trợ được khi cần và có bằng chứng kiểm toán.
+The goal is to end shared passwords, enable support when needed, and retain audit evidence.
 
-Tổ chức chọn tài khoản phù hợp để Windows LAPS quản lý, sao lưu vào AD DS và bật mã hóa khi đáp ứng điều kiện. Helpdesk chỉ được đọc trong phạm vi workstation; nhóm server có quyền riêng.
+The organization selects an appropriate account for Windows LAPS management, backs up to AD DS, and enables encryption where prerequisites are met. Helpdesk can read only within workstation scope; the server team has separate permissions.
 
-Máy chưa áp dụng chính sách, tài khoản admin dư thừa và máy lâu không online được theo dõi như ngoại lệ cần xử lý, không loại khỏi mẫu số báo cáo để tăng tỷ lệ hoàn thành.
+Machines not yet applying policy, surplus admin accounts, and long-offline machines are tracked as exceptions needing resolution, not excluded from reporting denominators to inflate completion rates.
 
-Quyền đọc gắn vai trò, thời gian và ticket. Sau sử dụng, quy trình yêu cầu rotation và kiểm tra kết quả.
+Read access is tied to role, duration, and ticket. After use, the workflow requires rotation and outcome verification.
 
-### 14.2. Bài kiểm thử
+### 14.2. Test suite
 
-1. Chọn nhóm máy đại diện cho phiên bản và điều kiện sử dụng.
-2. Gán chính sách, kiểm tra tài khoản, backup và nhật ký.
-3. Dùng người hỗ trợ đúng quyền để lấy mật khẩu máy thử nghiệm.
-4. Xác nhận người không có quyền bị từ chối và helpdesk không đọc được server.
-5. Dùng đường hỗ trợ được phép, thực hiện thao tác nhỏ rồi kết thúc phiên.
-6. Yêu cầu rotation, xác minh kết quả và kiểm tra hành vi phiên cũ.
-7. Thử máy offline hoặc lỗi quyền có kiểm soát để kiểm chứng chẩn đoán.
-8. Kiểm tra ticket, log và công cụ ghi phiên có phát tán bí mật không.
+1. Select a representative group of machines covering OS versions and usage conditions.
+2. Assign policy, verify account, backup, and logs.
+3. Have a properly authorized support user retrieve the test machine's password.
+4. Confirm unauthorized users are denied and helpdesk cannot read servers.
+5. Use the permitted support path, perform a minor operation, then terminate the session.
+6. Request rotation, verify outcome, and check old session behavior.
+7. Test an offline machine or controlled permission failure to validate diagnostics.
+8. Verify tickets, logs, and session recording tools do not leak secrets.
 
-Không cần hiển thị hai mật khẩu cạnh nhau để chứng minh khác nhau. Có thể đánh giá vòng đời bằng thời gian, kết quả xử lý và bài kiểm thử xác thực trong lab được kiểm soát.
+You do not need to display two passwords side-by-side to prove they differ. Lifecycle can be evaluated by timestamps, processing outcomes, and controlled-lab authentication tests.
 
-### 14.3. Điều kiện chấp nhận
+### 14.3. Acceptance criteria
 
-- Máy thuộc phạm vi có chính sách và backup được xác nhận.
-- Không còn mật khẩu dùng chung hoặc admin bị bỏ quên trong phạm vi nghiệm thu.
-- Quyền đọc/giải mã đúng phạm vi và được thử bằng vai trò thực tế.
-- Rotation sau sử dụng có kết quả kiểm chứng.
-- Log liên kết được truy xuất, đăng nhập và ticket mà không lưu plaintext không cần thiết.
-- Quy trình phục hồi được diễn tập và có owner cho ngoại lệ.
+- In-scope machines have verified policy and backups.
+- No shared passwords or forgotten admins remain in acceptance scope.
+- Read/decrypt permissions match scope and are tested with real roles.
+- Post-use rotation has verified results.
+- Logs link retrieval, logon, and ticket without unnecessary plaintext storage.
+- Recovery procedures are drilled and exceptions have owners.
 
-Chỉ tạo GPO hoặc thấy thuộc tính có dữ liệu chưa đủ để xác nhận các điều kiện trên.
+Merely creating a GPO or seeing populated attributes is insufficient to certify the criteria above.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Rủi ro | Hướng xử lý |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Tiếp tục dùng chung mật khẩu | Bí mật có thể dùng trên nhiều máy | Quản lý riêng từng thiết bị |
-| Cho helpdesk quyền đọc toàn miền | Một danh tính bị lộ ảnh hưởng nhiều tầng | Giới hạn phạm vi và thời gian |
-| Dùng mã hóa thay cho ACL | Bỏ sót quyền đọc, giải mã hoặc quản trị | Đánh giá các lớp quyền cùng nhau |
-| Chỉ định tài khoản chưa tồn tại | Không quản lý được đúng đối tượng | Chuẩn bị tài khoản phù hợp |
-| Dùng tài khoản LAPS chạy dịch vụ | Rotation làm hỏng workload | Tách danh tính dịch vụ |
-| Ghi mật khẩu vào ticket | Tăng bản sao và người tiếp cận | Chỉ ghi metadata, bằng chứng |
-| Gọi cập nhật expiration là rotation | Bỏ qua máy offline hoặc lỗi | Xác nhận xử lý và backup |
-| Cho rằng đổi mật khẩu đóng phiên | Phiên/token cũ có thể còn | Thu hồi phiên riêng |
-| Chỉ thử bằng Domain Admin | Che mất lỗi least privilege | Thử bằng vai trò được giao |
-| Giữ quyền local admin vì đã có LAPS | Đặc quyền không cần thiết còn nguyên | Phối hợp least privilege/elevation |
+| Continuing shared passwords | Secret usable across many machines | Manage each device individually |
+| Giving helpdesk domain-wide read | One compromised identity impacts multiple tiers | Limit scope and duration |
+| Using encryption instead of ACLs | Misses read, decrypt, or admin rights | Evaluate all permission layers together |
+| Targeting a non-existent account | Fails to manage the right object | Prepare the appropriate account |
+| Running services with LAPS account | Rotation breaks workloads | Separate service identities |
+| Writing passwords in tickets | Increases copies and viewers | Record only metadata and evidence |
+| Calling expiration update rotation | Ignores offline or failing machines | Confirm processing and backup |
+| Assuming password change closes sessions | Old sessions/tokens may persist | Revoke sessions separately |
+| Testing only as Domain Admin | Masks least-privilege defects | Test using assigned roles |
+| Keeping standing local admin because LAPS exists | Unnecessary privileges remain | Pair with least privilege/elevation |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-**Hai máy có tài khoản Administrator cùng tên có cùng danh tính không?**
+**Do two machines with an Administrator account of the same name share the same identity?**
 
-Không. Đó là hai tài khoản local khác nhau. Rủi ro tái sử dụng xuất hiện khi bí mật xác thực được dùng chung.
+No. They are two separate local accounts. Reuse risk arises when the authentication secret is shared.
 
-**Có LAPS thì có thể cho mọi người dùng giữ local admin không?**
+**With LAPS, can all users keep local admin?**
 
-Không. Quyền quản trị vẫn cần được cấp theo nhu cầu và thời gian phù hợp.
+No. Administrative privileges still need to be granted according to need and appropriate duration.
 
-**Đặt expiration về hiện tại chứng minh gì?**
+**What does setting expiration to the present prove?**
 
-Nếu thao tác thành công, yêu cầu hết hạn đã được cập nhật tại kho lưu. Cần thiết bị xử lý và có bằng chứng kết quả trước khi kết luận mật khẩu đã đổi.
+If the operation succeeds, an expiration request has been updated in the store. Device processing and outcome evidence are still required before concluding the password has changed.
 
-**Được đọc dữ liệu AD có chắc đọc được plaintext đã mã hóa không?**
+**Does AD read permission guarantee reading encrypted plaintext?**
 
-Không. Cần xét khả năng giải mã, principal được phép và điều kiện thực tế.
+No. Decryption capability, allowed principals, and actual prerequisites must be considered.
 
-**Hybrid joined có tự backup vào cả AD DS lẫn Entra ID không?**
+**Does hybrid joined automatically back up to both AD DS and Entra ID?**
 
-Không. Phải kiểm tra đích được cấu hình và trạng thái thực tế.
+No. Check the configured destination and actual state.
 
-**Vì sao cần rotation sau khi kỹ thuật viên dùng mật khẩu?**
+**Why is rotation needed after a technician uses the password?**
 
-Để giới hạn thời gian một bí mật đã tiết lộ tiếp tục có giá trị. Rotation không thay thế kết thúc phiên.
+To limit how long an exposed secret remains valid. Rotation does not replace session termination.
 
-**Báo cáo kiểm toán có cần chứa mật khẩu không?**
+**Do audit reports need to contain passwords?**
 
-Không. Cần người truy xuất, thiết bị, mục đích, thời gian, quyền và kết quả; plaintext chỉ làm tăng rủi ro.
+No. They need retriever, device, purpose, timestamp, permissions, and outcome; plaintext only increases risk.
 
-**LAPS có loại bỏ mã độc trên máy đã bị chiếm quyền không?**
+**Does LAPS remove malware on a compromised machine?**
 
-Không. Việc cô lập, điều tra, xử lý persistence và phục hồi vẫn cần quy trình riêng.
+No. Isolation, investigation, persistence cleanup, and recovery still require separate procedures.
 
-LAPS đạt giá trị PAM khi mật khẩu riêng từng thiết bị đi cùng quyền truy xuất hẹp, mục đích rõ ràng, rotation được xác minh và bằng chứng đủ để truy vết.
+LAPS achieves PAM value when unique per-device passwords are paired with narrow retrieval rights, clear purpose, verified rotation, and traceable evidence.

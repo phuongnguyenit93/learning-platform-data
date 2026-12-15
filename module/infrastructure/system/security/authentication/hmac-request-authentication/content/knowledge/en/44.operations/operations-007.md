@@ -1,183 +1,183 @@
-# Xử lý clock drift trong vận hành xác thực HTTP request bằng HMAC
+# Handling Clock Drift in HMAC Request Authentication Operations
 
-## 1. Bài toán và kết quả học tập
+## 1. Problem Statement and Learning Outcomes
 
-Trong chương **Operations**, chủ đề **Xử lý clock drift** trả lời câu hỏi: khi đồng hồ của client, gateway, backend hoặc cụm lưu nonce không nhất quán, hệ thống HMAC phải vận hành thế nào để vừa hạn chế request hợp lệ bị từ chối, vừa không tạo ra cơ hội phát lại hay đường bỏ qua xác thực?
+Within the **Operations** chapter, the topic **Handling Clock Drift** answers a core operational question: when clocks across clients, gateways, backends, or the nonce store drift out of sync, how should an HMAC system operate so it minimizes false rejections of valid requests without creating replay windows or authentication bypasses?
 
-Bài thuộc mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Theo hợp đồng, client dùng **shared secret** để tạo HMAC trên **canonical request**, có thể bao gồm method, URI, signed headers và/hoặc body. Timestamp và nonce phải nằm trong dữ liệu đã ký để server kiểm độ mới và chống replay; key rotation, proxy/gateway, authentication và authorization là những ranh giới liên quan. Một request có tag HMAC đúng **vẫn không được xác thực** nếu timestamp không hợp lệ, nonce đã dùng hoặc key hết hiệu lực.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. By contract, the client uses a **shared secret** to compute an HMAC over a **canonical request**, which may include method, URI, signed headers, and/or body. Timestamp and nonce must be part of the signed data so the server can validate freshness and prevent replay; key rotation, proxies/gateways, authentication, and authorization form the adjacent boundaries. A request with a valid HMAC tag **still fails authentication** if the timestamp is invalid, the nonce was already used, or the key is no longer valid.
 
-Thực tế vận hành có nhiều nguyên nhân làm lệch thời gian: dịch vụ NTP/chrony không đồng bộ, VM tạm dừng rồi resume, host/container mất kết nối time source, một node bước đồng hồ ngược, mobile client bị chỉnh giờ, timestamp được tạo quá sớm trong queue, gateway retry sau timeout hoặc ứng dụng nhầm timezone/đơn vị giây và mili giây. Dấu hiệu thường thấy là tăng 401/`TIMESTAMP_EXPIRED` hoặc `TIMESTAMP_TOO_FAR_IN_FUTURE` sau deploy, nhưng **không thể kết luận có clock drift chỉ từ HTTP status**.
+In production, many issues cause time discrepancies: unsynchronized NTP/chrony services, VM pause/resume, hosts/containers losing reachability to time sources, backward clock steps on a node, manual time adjustments on mobile clients, timestamps generated too early inside a queue, gateway retries after timeouts, or applications confusing timezones or seconds vs milliseconds. A common symptom is a spike in `401`/`TIMESTAMP_EXPIRED` or `TIMESTAMP_TOO_FAR_IN_FUTURE` after a deploy, yet **clock drift cannot be concluded solely from HTTP status codes**.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **wall-clock time**, **monotonic elapsed time**, **clock offset/skew** và **clock drift**.
-- Định nghĩa hợp đồng timestamp, cửa sổ chấp nhận trước/sau, quy tắc biên, yêu cầu đồng bộ nguồn thời gian và độ sai số được phép.
-- Phân biệt lỗi clock thật với lỗi canonicalization, Base64, key rotation, signed timestamp mutation và replay.
-- Tính và kiểm TTL nonce đủ bao phủ cửa sổ timestamp trên nhiều node có sai số đồng hồ.
-- Dùng Java `Clock` để tách logic khỏi đồng hồ hệ thống, viết kiểm thử ranh giới và fault injection.
-- Quan sát NTP health, server time offset, rejected reasons, request latency và gateway/Redis health mà không gắn raw timestamp/nonce làm metric label.
-- Lập runbook triage–containment–recovery an toàn khi một cụm bị clock skew hoặc time source không đáng tin.
+- Distinguish **wall-clock time**, **monotonic elapsed time**, **clock offset/skew**, and **clock drift**.
+- Define timestamp contracts, past/future acceptance windows, boundary rules, time-source synchronization requirements, and tolerated uncertainty bounds.
+- Separate real clock issues from canonicalization errors, Base64 mismatches, key rotation, tampered signed timestamps, and replays.
+- Calculate and validate nonce TTLs covering the full timestamp window across multiple nodes with clock skew.
+- Use Java `Clock` to decouple logic from system clocks, writing boundary and fault-injection tests.
+- Monitor NTP health, server time offsets, rejection reasons, request latency, and gateway/Redis health without putting raw timestamps/nonces into metric labels.
+- Build safe triage–containment–recovery runbooks when a cluster experiences clock skew or untrusted time sources.
 
-**Nguyên tắc xuyên suốt:** clock drift là một vấn đề **đồng bộ thời gian và chính sách xác thực**, không phải lý do để tắt timestamp/nonce hoặc âm thầm nới cửa sổ chấp nhận không giới hạn.
+**Core principle:** clock drift is a **time synchronization and verification policy** problem—never a reason to disable timestamps/nonces or silently widen acceptance windows indefinitely.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Liên hệ với HMAC |
-| --- | --- | --- |
-| **Wall clock** | Thời gian lịch, như UTC instant tại một thời điểm. Có thể bị điều chỉnh hoặc nhảy. | Dùng để so signed timestamp với giới hạn `now ± window`. |
-| **Monotonic clock** | Bộ đo khoảng thời gian trôi qua theo tiến trình, không phụ thuộc việc đổi múi giờ/điều chỉnh lịch thông thường. | Đo timeout/latency trong một process; **không** trực tiếp thay thế UTC timestamp từ client. |
-| **Clock offset / skew** | Chênh lệch giữa hai đồng hồ ở cùng một thời điểm tham chiếu. | Server nhanh/chậm hơn client làm timestamp tưởng như quá cũ hoặc quá xa tương lai. |
-| **Clock drift** | Tốc độ chạy của một đồng hồ lệch chuẩn, khiến offset tăng theo thời gian. | Một node có thể đang đúng lúc khởi động nhưng lệch dần sau nhiều giờ. |
-| **Clock step** | Thời gian wall clock được chỉnh nhảy đột ngột. | Có thể khiến request mới bị reject hoặc kéo dài/thu hẹp cửa sổ freshness tức thì. |
-| **Clock slew** | Đồng hồ được hiệu chỉnh dần bằng thay đổi tốc độ. | Thường giảm nhảy thời gian nhưng vẫn cần giám sát offset trong khi chỉnh. |
-| **Timestamp freshness window** | Khoảng tuổi request server cho phép so với trusted `now`. | Giới hạn request ký cũ/tương lai có thể được chấp nhận. |
-| **Replay window** | Thời gian có thể phát lại một request ký hợp lệ nếu nonce guard không hoạt động. | Càng nới freshness window thì càng cần bảo đảm lưu nonce đủ lâu. |
-| **Clock uncertainty** | Giới hạn mức sai số có thể tin của nguồn thời gian. | Khi sai số quá lớn, không thể khẳng định freshness đúng; cần containment/fail closed. |
+| Term | Meaning | Relation to HMAC |
+|---|---|---|
+| **Wall clock** | Calendar time, such as a UTC instant. Can be adjusted or stepped. | Used to compare the signed timestamp against `now ± window`. |
+| **Monotonic clock** | Process-level elapsed duration counter, unaffected by timezone changes or typical wall-clock adjustments. | Measures timeouts/latency inside one process; **cannot** directly replace client UTC timestamps. |
+| **Clock offset / skew** | Difference between two clocks at the same reference instant. | Server running faster/slower than client makes timestamps look expired or too far in the future. |
+| **Clock drift** | Rate at which a clock runs off-standard, causing offset to grow over time. | A node may boot accurately and gradually drift hours later. |
+| **Clock step** | Sudden jump in wall-clock time. | Can reject fresh requests or instantaneously shrink/expand the freshness window. |
+| **Clock slew** | Gradual clock correction by adjusting tick speed. | Avoids sudden jumps, yet offset must still be monitored during correction. |
+| **Timestamp freshness window** | Permitted age range of a request relative to trusted `now`. | Bounds how old or future-dated a signed request may be accepted. |
+| **Replay window** | Duration during which a validly signed request could be replayed if nonce guards fail. | Widening the freshness window requires retaining nonces proportionally longer. |
+| **Clock uncertainty** | Trustworthy error bound of a time source. | When uncertainty is too high, freshness cannot be asserted safely; contain or fail closed. |
 
-### 2.1. Ví dụ skew đơn giản
+### 2.1. Simple Skew Example
 
-Giả sử client và server tại cùng một instant thực:
+Suppose client and server sit at the same true physical instant:
 
 ```text
-Thời gian đúng tham chiếu:       12:00:00 UTC
-Client clock:                     12:00:40 UTC (nhanh 40 giây)
+True reference time:              12:00:00 UTC
+Client clock:                     12:00:40 UTC (40 seconds fast)
 Server clock:                     12:00:00 UTC
-Client tạo X-Timestamp:          12:00:40 UTC
+Client creates X-Timestamp:       12:00:40 UTC
 ```
 
-Nếu server chỉ chấp nhận timestamp **tối đa 30 giây trong tương lai**, request bị `TIMESTAMP_TOO_FAR_IN_FUTURE` dù MAC được tạo đúng. Điều này khác với việc attacker sửa `X-Timestamp` sau khi ký: khi header timestamp là một phần canonical request, sửa header mà giữ tag cũ sẽ gây **MAC mismatch**, không phải bằng chứng clock drift.
+If the server accepts timestamps **at most 30 seconds in the future**, the request fails with `TIMESTAMP_TOO_FAR_IN_FUTURE` even though the MAC is valid. This differs from an attacker modifying `X-Timestamp` after signing: when the timestamp header is part of the canonical request, altering it with the old tag yields a **MAC mismatch**, not evidence of clock drift.
 
-Ngược lại, một client chậm 400 giây với cửa sổ quá khứ 300 giây có thể tạo request có MAC đúng nhưng bị xem là expired. Clock offset mang tính quan hệ: không chỉ client nhanh/chậm mà **server, gateway hoặc node được chọn** cũng có thể sai.
+Conversely, a client 400 seconds slow against a 300-second past window produces requests with valid MACs that get rejected as expired. Clock offset is relative: either the client, **the server, the gateway, or a specific backend node** may be wrong.
 
-### 2.2. Wall time khác elapsed time
+### 2.2. Wall Time Differs From Elapsed Time
 
-- Để đọc `X-Timestamp` của request, dùng **trusted wall-clock UTC** của verifier, ví dụ `Instant.now(clock)`.
-- Để đo “việc xác thực mất bao lâu”, dùng timer dựa trên nguồn elapsed/monotonic thích hợp của framework (`Timer` của Micrometer hoặc `System.nanoTime()` để tính duration trong cùng JVM).
-- Không lấy `System.nanoTime()` để đổi thành một thời điểm UTC cho timestamp validation: gốc của giá trị nanosecond là tùy process/runtime, không phải Unix epoch.
-- Không dùng `LocalDateTime.now()` và timezone máy làm timestamp HMAC khi hợp đồng yêu cầu UTC; `Instant` biểu diễn thời điểm độc lập múi giờ.
+- To evaluate request `X-Timestamp`, use the verifier's **trusted UTC wall clock**, e.g., `Instant.now(clock)`.
+- To measure "how long verification took," use an elapsed/monotonic timer from your framework (Micrometer `Timer` or `System.nanoTime()` for intra-JVM durations).
+- Never convert `System.nanoTime()` into a UTC instant for timestamp validation: nanosecond origins are process/runtime-arbitrary, not Unix epoch.
+- Never use `LocalDateTime.now()` or local host timezones for HMAC timestamps when contracts require UTC; `Instant` represents a timezone-independent point in time.
 
-## 3. Hợp đồng timestamp phải chính xác đến định dạng và biên
+## 3. Timestamp Contracts Must Be Exact on Format and Boundaries
 
-Một ví dụ contract `HMAC-V1` để học:
+An illustrative learning contract `HMAC-V1`:
 
-- `X-Timestamp` bắt buộc, **đúng một giá trị**.
-- Timestamp dùng UTC ISO-8601 chính xác đến giây, dạng `yyyy-MM-dd'T'HH:mm:ss'Z'`, ví dụ `2026-11-28T03:00:00Z`.
-- Không nhận giá trị thiếu `Z`, thêm phần nghìn giây, dùng offset `+07:00` hoặc epoch milliseconds nếu contract không công bố hỗ trợ.
-- Timestamp được đưa vào **canonical request** cùng version, method, URI, signed headers, body digest và nonce.
-- `maxPast = 300 giây`; `maxFuture = 30 giây` là **cấu hình minh họa**, không phải giới hạn mặc định của HMAC hay Spring Security.
-- Tại một giá trị `now` duy nhất đọc từ clock verifier, timestamp hợp lệ khi:
+- `X-Timestamp` is mandatory and **strictly single-valued**.
+- Timestamp uses UTC ISO-8601 at whole-second precision (`yyyy-MM-dd'T'HH:mm:ss'Z'`), e.g., `2026-11-28T03:00:00Z`.
+- Reject values missing `Z`, including fractional seconds, using offsets like `+07:00`, or using epoch milliseconds unless explicitly declared by the contract.
+- Timestamp is included in the **canonical request** alongside version, method, URI, signed headers, body digest, and nonce.
+- `maxPast = 300 seconds` and `maxFuture = 30 seconds` are **illustrative settings**, not universal defaults of HMAC or Spring Security.
+- Against a single `now` reading from the verifier clock, a timestamp is valid when:
 
 ```text
 now - maxPast <= signedTimestamp <= now + maxFuture
 ```
 
-Hai ranh giới trên **được bao gồm** theo ví dụ; production phải quyết định rõ tính bao gồm hay loại trừ và kiểm thử tương ứng.
+Both boundaries are **inclusive** in this example; production must explicitly specify inclusive vs exclusive behavior and test accordingly.
 
-| Server now | Signed timestamp | Tuổi request theo server | Kết quả ví dụ |
-| --- | --- | --- | --- |
-| `03:00:00Z` | `02:54:59Z` | 301 giây trước | `EXPIRED` |
-| `03:00:00Z` | `02:55:00Z` | 300 giây trước | `VALID` |
-| `03:00:00Z` | `03:00:00Z` | Hiện tại | `VALID` |
-| `03:00:00Z` | `03:00:30Z` | 30 giây tương lai | `VALID` |
-| `03:00:00Z` | `03:00:31Z` | 31 giây tương lai | `TOO_FAR_IN_FUTURE` |
-| `03:00:00Z` | `03:00:00.000Z` | Sai định dạng HMAC-V1 demo | `MALFORMED` |
-| `03:00:00Z` | `10:00:00+07:00` | Cùng instant nhưng wire format không đúng | `MALFORMED` |
+| Server now | Signed timestamp | Request age per server | Example outcome |
+|---|---|---|---|
+| `03:00:00Z` | `02:54:59Z` | 301 seconds ago | `EXPIRED` |
+| `03:00:00Z` | `02:55:00Z` | 300 seconds ago | `VALID` |
+| `03:00:00Z` | `03:00:00Z` | Current | `VALID` |
+| `03:00:00Z` | `03:00:30Z` | 30 seconds ahead | `VALID` |
+| `03:00:00Z` | `03:00:31Z` | 31 seconds ahead | `TOO_FAR_IN_FUTURE` |
+| `03:00:00Z` | `03:00:00.000Z` | Invalid `HMAC-V1` demo format | `MALFORMED` |
+| `03:00:00Z` | `10:00:00+07:00` | Same instant, wrong wire format | `MALFORMED` |
 
-**Không dùng phép đo thời gian để thay phép kiểm MAC.** Timestamp nằm trong message được ký để attacker không thể dịch chuyển tuổi request bằng cách sửa header. Nếu hợp đồng có một signed field khác bị đổi, MAC phải sai; freshness và signature integrity là hai điều kiện độc lập cần được kiểm.
+**Never substitute time checks for MAC verification.** Timestamp resides inside the signed payload so an attacker cannot shift request age by editing headers. If another signed field is modified, the MAC must fail; freshness and signature integrity are independent checks that must both pass.
 
-### 3.1. Thứ tự xử lý request
+### 3.1. Request Processing Order
 
-Có thể tối ưu bằng cách parse timestamp và từ chối request **rõ ràng sai format hoặc ngoài cửa sổ** trước khi tính HMAC, nhằm giảm CPU khi gặp traffic giả. Nhưng khi đó outcome chỉ chứng minh **input timestamp trên wire không hợp lệ**, không chứng minh người sở hữu credential đã ký một timestamp sai.
+You may optimize by parsing timestamps and rejecting requests **obviously malformed or outside the window** before computing HMAC to save CPU against bogus traffic. However, that outcome only proves **the wire timestamp input was invalid**, not that the credential holder signed a bad timestamp.
 
-Nếu cần xác nhận nguyên nhân drift của một client **đã xác thực**, cách đáng tin là đánh giá time difference của **timestamp nằm trong request có MAC đúng**. Production thường cần cân bằng:
+To reliably confirm clock drift of an **authenticated** client, evaluate the delta on **timestamps inside requests whose MAC succeeded**. Production often balances both:
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B["Giới hạn size/header + parse grammar"]
-    B --> C{"Timestamp trong cửa sổ sơ bộ?"}
-    C -->|Không| D["Reject freshness; no principal"]
-    C -->|Có| E["Scoped credential/key lookup"]
+    A["HTTP request"] --> B["Size/header limits + grammar parse"]
+    B --> C{"Timestamp in preliminary window?"}
+    C -->|No| D["Reject freshness; no principal"]
+    C -->|Yes| E["Scoped credential/key lookup"]
     E --> F["Canonicalize raw signed fields/body"]
-    F --> G{"HMAC compare hợp lệ?"}
-    G -->|Không| H["Reject signature; no principal"]
-    G -->|Có| I["Kiểm freshness theo clock đáng tin"]
-    I -->|Không| J["Reject timestamp; no principal"]
-    I -->|Có| K["Atomic reserve nonce với TTL"]
+    F --> G{"HMAC comparison valid?"}
+    G -->|No| H["Reject signature; no principal"]
+    G -->|Yes| I["Check freshness against trusted clock"]
+    I -->|No| J["Reject timestamp; no principal"]
+    I -->|Yes| K["Atomic reserve nonce with TTL"]
     K -->|Duplicate| L["Reject replay"]
-    K -->|Store lỗi| M["Fail closed: infrastructure error"]
+    K -->|Store error| M["Fail closed: infrastructure error"]
     K -->|New| N["Authenticated principal"]
-    N --> O["Authorization riêng"]
+    N --> O["Separate authorization"]
 ```
 
-Sơ đồ cho phép một kiểm freshness sơ bộ để giảm tải, rồi kiểm lại theo **đúng thời điểm/policy được định nghĩa**. Không có nghĩa production bắt buộc kiểm freshness hai lần: một pipeline cũng có thể verify MAC trước freshness. Quan trọng là trường hợp request bị delay qua key store/body hashing phải có một mốc thời gian kiểm tra rõ, đồng nhất, không để request đã quá hạn tạo side effect.
+The diagram permits a preliminary freshness filter to shed load, followed by verification at the **exact defined evaluation point and policy**. Production is not strictly forced to check freshness twice: a pipeline may equally verify MAC before freshness. What matters is that requests delayed by key stores or body hashing still use a clear, consistent evaluation instant so expired requests never produce side effects.
 
-**Tuyệt đối không reserve nonce trước khi có bằng chứng MAC/key hợp lệ** nếu điều đó cho phép request giả mạo chiếm nonce namespace của client thật.
+**Never reserve a nonce before proving valid MAC/key** if doing so allows forged requests to consume a legitimate client's nonce namespace.
 
-## 4. Clock drift tác động tới các lớp nào?
+## 4. Which Layers Are Affected by Clock Drift?
 
-### 4.1. Client clock
+### 4.1. Client Clock
 
-- Thiết bị di động/IoT có thể mất đồng bộ thời gian, tắt máy lâu, chỉnh tay hoặc khởi động từ RTC sai.
-- SDK có thể tạo timestamp **khi xây request**, rồi để request nằm trong hàng đợi trước khi gửi.
-- Retry có thể gửi lại cùng request với timestamp cũ và nonce đã được dùng; nếu retry là một **attempt mới**, cần có contract ký mới và idempotency nghiệp vụ.
-- Một client dùng local timezone nhưng serialize thiếu `Z` có thể gửi instant khác hoàn toàn với ý định.
+- Mobile/IoT devices can lose time sync, stay powered off, be manually adjusted, or boot with bad RTCs.
+- SDKs may stamp `X-Timestamp` **when building the request**, then leave it queued for minutes before sending.
+- Retries might resend the exact request with an old timestamp and already-used nonce; if a retry is a **new attempt**, it needs fresh signing and business idempotency.
+- A client serializing local timezone without `Z` may transmit a completely unintended instant.
 
-Giải pháp là kiểm clock synchronization, đặt timestamp càng gần lúc gửi càng tốt, theo policy tin cậy; đồng bộ UTC và dùng thư viện thời gian ổn định. Không cho client tự đặt `X-Timestamp` tùy ý trong request ngoài signer có trách nhiệm kiểm format.
+Remediate by checking clock sync, stamping as close to transmission as possible per trust policy, standardizing on UTC, and using reliable time libraries. Never let callers set arbitrary `X-Timestamp` values outside a format-enforcing signer.
 
-### 4.2. Verifier backend nhiều node
+### 4.2. Multi-Node Verifier Backends
 
-Nếu node A lệch +60 giây, node B lệch -60 giây, cùng một request có thể được đánh giá khác nhau. Load balancer làm lỗi trông “ngẫu nhiên”, nhất là timestamp sát biên.
+If node A is +60 seconds fast and node B is -60 seconds slow, the exact same request gets evaluated differently. Load balancing makes errors look "random," especially near window boundaries.
 
-Giải pháp: mọi node verifier phải có **time-source health policy** và mức sai số cho phép; đưa node có đồng hồ mất tin cậy ra khỏi luồng xử lý yêu cầu freshness thay vì mở rộng window toàn cụm. Sử dụng nguồn thời gian được quản trị, nhất quán với topology và có telemetry trên từng node.
+Solution: every verifier node must enforce a **time-source health policy** and maximum allowed offset; drain nodes with untrusted clocks from freshness-sensitive traffic rather than widening the cluster-wide window. Use managed, topology-consistent time sources and monitor per-node telemetry.
 
-### 4.3. Gateway và TLS termination
+### 4.3. Gateways and TLS Termination
 
-Gateway có thể:
+A gateway may:
 
-- Xác thực HMAC **trước khi** rewrite URI, rồi chuyển assertion danh tính tin cậy sang backend.
-- Chỉ terminate TLS và forward HTTP, còn backend verify HMAC.
-- Ghi nhận `Date`/request time hoặc phân phối qua nhiều region với clock offset khác nhau.
-- Queue/retry request, làm timestamp già đi trước khi tới verifier.
+- Verify HMAC **before** rewriting URIs, then pass a trusted identity assertion to the backend.
+- Simply terminate TLS and proxy HTTP while the backend verifies HMAC.
+- Record `Date`/request times or route across regions with differing clock offsets.
+- Queue/retry requests, aging the timestamp before the verifier sees it.
 
-Cần biết **điểm kiểm freshness có thẩm quyền** là ở đâu. Nếu gateway là verifier thì clock gateway phải đáng tin; nếu backend là verifier, clock backend quyết định, không dùng một header thời gian từ proxy không xác thực để “sửa now”. Header `Date` hoặc `X-Server-Time` tự khai không phải nguồn thời gian tin cậy cho quyết định xác thực.
+Establish where the **authoritative freshness check** lives. If the gateway verifies, the gateway clock must be trusted; if the backend verifies, the backend clock governs—never trust unverified proxy time headers to "correct `now`." Self-declared `Date` or `X-Server-Time` headers are not trustworthy time sources for authentication decisions.
 
-TLS chỉ bảo vệ kênh truyền khi được cấu hình đúng; nó **không** thay cơ chế kiểm timestamp/nonce hoặc khắc phục clock drift.
+TLS only protects the transport channel when properly configured; it **does not** replace timestamp/nonce validation or eliminate clock drift.
 
-### 4.4. Replay store và TTL
+### 4.4. Replay Store and TTL
 
-Khi MAC đúng và freshness đạt, nonce cần được reserve atomically trong kho chia sẻ. Một node nhanh/chậm có thể ảnh hưởng:
+Once MAC and freshness pass, the nonce must be reserved atomically in a shared store. A fast or slow node affects:
 
-- Khoảng thời gian mà nonce phải còn tồn tại.
-- Thời gian hết hạn khi Redis hoặc database sử dụng wall-clock time.
-- Việc tạo nhiều request hợp lệ có timestamp sát ranh giới trên các node khác nhau.
-- Bảo đảm sau failover/eviction/restart nonce không bị quên khi vẫn còn khả năng request được chấp nhận.
+- How long a nonce record must remain retained.
+- Expiration timing when Redis or databases rely on wall-clock time.
+- Boundary handling when multiple valid requests hit different nodes.
+- Ensuring failovers/evictions/restarts do not forget nonces while requests might still be accepted.
 
-Giữ freshness policy, nonce TTL và khả năng mất đồng bộ của **cả verifier lẫn replay store** trong cùng threat model.
+Include freshness policy, nonce TTL, and desynchronization of **both verifiers and the replay store** in the same threat model.
 
-## 5. Tính TTL nonce đúng khi có clock skew
+## 5. Calculating Nonce TTL Safely Under Clock Skew
 
-Một lỗi vận hành phổ biến: cửa sổ quá khứ cho phép 300 giây nên nonce key cũng được lưu đúng 300 giây. Điều này có thể **không đủ**.
+A common operational bug: the past acceptance window is 300 seconds, so nonces are stored with a 300-second TTL. That can be **too short**.
 
-Giả sử:
+Suppose:
 
 - `maxPast = 300s`;
 - `maxFuture = 30s`;
-- Một request đầu tiên tới server khi signed timestamp nằm **30 giây trong tương lai**, vẫn hợp lệ.
+- A first request arrives when its signed timestamp sits **30 seconds in the future**, which is still valid.
 
-Ở thời điểm đầu `T0`:
+At initial time `T0`:
 
 ```text
 serverNow(T0) = 12:00:00
 signedTime    = 12:00:30  (maxFuture)
 lastAllowedBySameClock = 12:05:30  (signedTime + maxPast)
-minimumRemainingLifetime = 330 giây
+minimumRemainingLifetime = 330 seconds
 ```
 
-Nếu TTL chỉ 300 giây từ lúc reserve đầu, Redis có thể xóa nonce lúc 12:05:00 trong khi request có cùng timestamp vẫn hợp lệ đến 12:05:30. Bản sao request **có thể được chấp nhận lần nữa** nếu nonce đã bị xóa.
+If TTL is only 300 seconds from first reservation, Redis may delete the nonce at 12:05:00 while a request carrying the exact same timestamp remains acceptable until 12:05:30. A duplicate request **could be accepted a second time** after the nonce vanished.
 
-### Quy tắc thiết kế bảo thủ
+### Conservative Design Rule
 
-Đối với một cửa sổ đối xứng theo **hai phía** của trusted `now` và TTL bắt đầu tại lần reserve đầu:
+For a two-sided window around trusted `now` with TTL starting at initial reservation:
 
 ```text
 minimumTTL >= maxPast + maxFuture
@@ -185,46 +185,46 @@ minimumTTL >= maxPast + maxFuture
               + safetyMarginForProcessingAndStore
 ```
 
-Công thức là **quy tắc capacity planning mang tính bảo thủ**, không thay thế mô hình chính xác của từng hệ thống. Ví dụ: `300 + 30 + 10 = 340 giây` nếu 10 giây đã được xác định đủ cho chênh lệch giữa node và sai số khác. Các node có lệch lớn hơn margin làm mất bảo đảm; phải khôi phục time synchronization hoặc fail closed.
+This formula is a **conservative capacity-planning rule**, not a substitute for exact per-system modeling. For instance, `300 + 30 + 10 = 340 seconds` if 10 seconds covers inter-node differences and margins. Nodes drifting beyond the margin break the invariant; restore time synchronization or fail closed.
 
-Trong production, có thể tính TTL theo `signedTimestamp + maxPast` và thời điểm reserve của verifier, sau đó cộng margin. Cách đó tiết kiệm memory so với TTL cố định max-window nhưng cần phân tích race, các node có clock khác nhau và min TTL. Đừng giảm TTL dưới mức bảo vệ chỉ để giảm Redis memory.
+In production, you can compute TTL relative to `signedTimestamp + maxPast` from the verifier's reservation time plus a margin. That saves memory compared to fixed worst-case TTLs, though it requires analyzing races, inter-node clock differences, and minimum TTL floors. Never shrink TTL below safe bounds merely to save Redis memory.
 
-### 5.1. Một lệnh reserve nguyên tử
+### 5.1. One Atomic Reserve Command
 
-Với Redis, có thể dùng cú pháp khái niệm:
+With Redis, conceptually use:
 
 ```text
 SET replay:<client-scope>:<keyId>:<nonce> 1 NX PX <ttlMillis>
 ```
 
-- `NX` bảo đảm chỉ tạo key nếu chưa tồn tại.
-- `PX` đặt thời hạn tính theo milliseconds trong **cùng một lệnh nguyên tử**.
-- `SET NX` thành công nghĩa là nonce mới đối với key namespace đó; không dùng `EXISTS` rồi `SET`.
-- Namespace gồm định danh được ràng buộc với credential đã xác minh, không lấy raw tenant/client từ header chưa có MAC làm authority.
-- Không log full Redis key nếu chứa nonce/ID nhạy cảm.
-- Cần giới hạn memory, eviction policy và kiểm độ bền/failover; nếu nonce bị evict sớm, hệ thống có thể bỏ chặn replay dù TTL toán học đúng.
+- `NX` creates the key only if absent.
+- `PX` sets expiration in milliseconds in **the same atomic command**.
+- `SET NX` succeeding proves the nonce is fresh in that key namespace; never run `EXISTS` followed by `SET`.
+- Namespace includes identifiers bound to verified credentials—never trust unauthenticated header tenant/client values as authority.
+- Never log full Redis keys if they contain sensitive nonces/IDs.
+- Enforce memory bounds, eviction policies, and persistence/failover checks; if nonces are evicted early, replay protection fails regardless of mathematical TTL correctness.
 
-**Chú ý đồng hồ Redis:** TTL là chức năng của kho dữ liệu, không phải một chứng cứ rằng clock verifier và clock Redis hoàn toàn đồng bộ. Redis có cơ chế theo thời gian của hệ thống và thay đổi wall clock có thể ảnh hưởng expiration; cần đo/test trên phiên bản/topology thực tế. Khi time source hoặc replay state trở nên không đáng tin, hệ thống có thể cần từ chối request để giữ anti-replay.
+**Watch out for the Redis clock:** TTL is a data-store function, not proof that verifier clocks and Redis clocks are synchronized. Redis uses system time mechanisms where wall-clock jumps can affect expiration; measure and test against your real version/topology. When time sources or replay state become untrustworthy, reject requests to preserve anti-replay.
 
-### 5.2. Hai chiều sai số giữa các node
+### 5.2. Bidirectional Skew Between Nodes
 
-Giả sử node A nhanh hơn tham chiếu 3 giây, node B chậm 3 giây. **Chênh lệch tương đối** có thể là 6 giây. Một nonce được reserve tại A có thể vẫn cần được ghi nhớ khi request đến B, dù cả hai đều nằm trong tolerance ±3 giây so với nguồn chuẩn. Vì thế, margin phải xét **sai số tương đối tối đa** giữa các điểm verify cùng chấp nhận request, không chỉ offset của một node riêng lẻ.
+Suppose node A runs 3 seconds fast and node B runs 3 seconds slow. Their **relative difference** is 6 seconds. A nonce reserved at A may still need to be remembered when hitting B, even though both lie within ±3 seconds of the reference source. Thus, the margin must cover the **maximum relative skew** between all verifying endpoints accepting requests, not just one node's individual offset.
 
-Nếu node không thể chứng minh mình nằm trong time bound đã được thiết kế, đừng tiếp tục xử lý HMAC chỉ vì “thường vẫn đúng”; loại node khỏi traffic yêu cầu freshness, hoặc fail closed với thông báo lỗi hạ tầng phù hợp.
+If a node cannot prove it lies within its designed time bound, stop letting it process HMAC requests "because it usually works"; pull it from freshness-sensitive traffic or fail closed with an appropriate infrastructure error.
 
-## 6. Time source: NTP/chrony, môi trường ảo hóa và đồng bộ đa region
+## 6. Time Sources: NTP/chrony, Virtualization, and Multi-Region Sync
 
-Đồng bộ thời gian là một **control vận hành**, không phải cấu hình tùy ý chỉ phục vụ log. Các yêu cầu thường gồm:
+Time synchronization is an **operational control**, not optional log housekeeping. Typical requirements:
 
-1. Máy host có dịch vụ đồng bộ NTP/chrony hoặc nguồn thời gian của nền tảng được quản lý.
-2. Kết nối tới time source đáng tin với chính sách mạng, xác thực và giám sát phù hợp threat model.
-3. Có nhiều nguồn tham chiếu khi kiến trúc yêu cầu khả năng chịu lỗi; tránh lệ thuộc một endpoint không giám sát.
-4. Theo dõi time offset, trạng thái synchronized, thời gian từ lần update cuối, stratum/quality và các cảnh báo mất đồng bộ.
-5. Có giới hạn **max tolerated offset**, tách khỏi cửa sổ chấp nhận request.
-6. Node mới hoặc vừa resume từ snapshot/VM pause phải kiểm time health **trước khi nhận protected traffic**.
-7. Redis/replay store và các node verifier có time sync policy tương thích, không chỉ application pods.
+1. Hosts run NTP/chrony or a managed platform time service.
+2. Reachability to trusted time sources complies with network, authentication, and monitoring policies for the threat model.
+3. Redundant reference sources when fault tolerance is required; avoid single unmonitored endpoints.
+4. Track time offset, sync status, time since last update, stratum/quality, and desync alerts.
+5. Enforce a **max tolerated offset**, separate from the request acceptance window.
+6. New nodes or VMs resuming from pause/snapshot must pass time-health checks **before receiving protected traffic**.
+7. Redis/replay stores and verifier nodes must share compatible time-sync policies—not just application pods.
 
-Ví dụ trên host Linux sử dụng chrony, những lệnh **chỉ đọc** giúp kiểm tình trạng:
+Example **read-only** diagnostic commands on Linux hosts using chrony:
 
 ```bash
 chronyc tracking
@@ -233,27 +233,27 @@ timedatectl show -p NTPSynchronized -p TimeUSec
 date -u
 ```
 
-Đây là lệnh tham khảo; không phải mọi image/container đều cài chrony hoặc có quyền truy cập daemon trên host. Trên Kubernetes, pod thường dùng **đồng hồ của host kernel**, không thể “sửa NTP trong từng container” như những máy ảo độc lập. Điều tra node/host time synchronization và cơ chế nền tảng, rồi mới đánh giá ảnh hưởng tới pod.
+These are reference commands; not every image/container installs chrony or has access to host daemons. On Kubernetes, pods typically share the **host kernel's clock**, so you cannot "fix NTP inside each container" independently. Investigate node/host time sync and platform behavior first, then assess pod impact.
 
-Khi dùng Windows host, `w32tm /query /status` và `w32tm /query /peers` là ví dụ nguồn quan sát theo hệ điều hành; công cụ cụ thể tùy môi trường. Không ép chạy lệnh chỉnh đồng hồ trên máy đang phục vụ giao dịch chỉ để thực nghiệm, vì điều chỉnh lớn có thể tác động timeout, cache, TLS và dữ liệu audit.
+On Windows hosts, `w32tm /query /status` and `w32tm /query /peers` are OS-level observation examples; tooling varies by environment. Never force sudden clock-adjustment commands on live transaction servers just to experiment, as large jumps disrupt timeouts, caches, TLS, and audit records.
 
-### 6.1. VM resume, snapshot và autoscaling
+### 6.1. VM Resume, Snapshots, and Autoscaling
 
-Một node vừa tạo từ snapshot có thể mang trạng thái clock chưa đồng bộ; một pod vừa được schedule lên host drifted có thể bắt đầu phát 401 sai. Runbook nên yêu cầu:
+A node booted from a snapshot may carry an unsynchronized clock; a pod scheduled onto a drifted host can immediately start emitting spurious 401s. Runbooks should mandate:
 
-- Kiểm host time health trong quy trình readiness của thành phần verifier.
-- Có grace/warm-up phù hợp để time source hội tụ trước khi nhận protected traffic.
-- Gắn metric time sync theo `node/instance` từ inventory đáng tin, không từ dữ liệu request.
-- Không để liveness restart liên tục làm lỗi nghiêm trọng hơn nếu nguyên nhân là nguồn thời gian của host.
-- Tách triệu chứng client time skew với server node drift bằng nguồn tham chiếu độc lập.
+- Checking host time health in verifier readiness checks.
+- Providing warm-up/grace intervals for time sources to converge before serving protected traffic.
+- Tagging time-sync metrics by trusted inventory `node/instance`, never from request fields.
+- Avoiding infinite liveness restarts when the root cause is the host's time source.
+- Separating client skew from server node drift using an independent reference source.
 
-## 7. Java: dùng Clock và Instant thay vì thời gian hệ thống rải rác
+## 7. Java: Using `Clock` and `Instant` Instead of Scattered System Time
 
-Một thiết kế có thể kiểm thử cần **inject `Clock`** vào timestamp verifier. Không gọi `Instant.now()` trực tiếp ở nhiều nơi không kiểm soát khi xác định một decision; lấy `now` một lần, xử lý nhất quán.
+Testable designs **inject `Clock`** into the timestamp verifier. Avoid calling `Instant.now()` in scattered places for a single decision; sample `now` once and evaluate consistently.
 
-### 7.1. Quy tắc parse và freshness
+### 7.1. Parsing and Freshness Rules
 
-Ví dụ sau là **helper ứng dụng** dành cho một hợp đồng demo nhận timestamp đúng dạng UTC giây nguyên. Nó không thay HMAC verifier và không tạo principal.
+The following is an **application helper** for a demo contract accepting exact whole-second UTC timestamps. It does not replace an HMAC verifier or build principals.
 
 ```java
 import java.time.Clock;
@@ -306,7 +306,7 @@ final class HmacTimestampPolicy {
             return FreshnessResult.MISSING_OR_MALFORMED;
         }
 
-        Instant now = clock.instant(); // Một trusted now/decision.
+        Instant now = clock.instant(); // One trusted now per decision.
         if (signedTime.isBefore(now.minus(maxPast))) {
             return FreshnessResult.EXPIRED;
         }
@@ -319,13 +319,13 @@ final class HmacTimestampPolicy {
 }
 ```
 
-**Điều kiện ứng dụng:** regex giới hạn đến grammar, `Instant.parse` còn xác minh ngày/giờ thực sự hợp lệ. Nếu contract cho epoch seconds hoặc fractional seconds, cần parser/version khác và golden tests riêng, **không** tự đoán nhiều định dạng để “chữa” lỗi 401.
+**Application notes:** the regex enforces wire grammar while `Instant.parse` validates calendar/clock values. If a contract allows epoch seconds or fractional seconds, implement a distinct parser/version with separate golden tests—**never** guess multiple formats to "fix" 401 errors.
 
-Mã này cho thấy kiểm cửa sổ bằng `isBefore`/`isAfter`, nên **biên bằng chính xác được chấp nhận**. `Clock` giúp test không lệ thuộc ngày thật hoặc timezone máy. Với ứng dụng production, nên thêm giới hạn kích thước HTTP header và từ chối duplicated signed headers **trước** helper; tránh nhận giá trị do proxy/parser chọn tùy ý.
+Because this checks boundaries with `isBefore`/`isAfter`, **exact boundary instants are accepted**. `Clock` keeps tests independent of wall dates or machine timezones. In production, enforce HTTP header size limits and reject duplicated signed headers **before** calling this helper, avoiding arbitrary proxy/parser header selection.
 
-### 7.2. Cấu hình Clock cho Spring
+### 7.2. Configuring `Clock` in Spring
 
-Có thể đưa clock hệ thống UTC vào DI:
+Provide the UTC system clock via dependency injection:
 
 ```java
 @Configuration
@@ -346,9 +346,9 @@ class TimeConfiguration {
 }
 ```
 
-`Clock.systemUTC()` **không tự bảo đảm đồng hồ host chính xác**. Nó chỉ tạo nguồn thời gian lịch UTC theo clock hệ thống; time sync, readiness và health alert vẫn là yêu cầu vận hành. Không tạo một `Clock.offset(...)` cố định trong production để “bù” client drift mà chưa xác minh và quản lý policy.
+`Clock.systemUTC()` **does not automatically guarantee an accurate host clock**. It simply wraps the host clock in UTC; time sync, readiness gates, and health alerts remain operational requirements. Never configure a permanent `Clock.offset(...)` in production to "compensate" for client drift without explicit policy approval and governance.
 
-### 7.3. Kiểm thử với Clock.fixed
+### 7.3. Testing With `Clock.fixed`
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -407,9 +407,9 @@ class HmacTimestampPolicyTest {
 }
 ```
 
-Các ví dụ có thể đưa vào JUnit 5 trong dự án Java 17+. Test này kiểm **helper timestamp**, chưa chứng minh MAC, key, nonce và Spring Security được tích hợp đúng. Trong test xác thực toàn tuyến, phải tạo request có **MAC hợp lệ trên timestamp đã chọn** để lỗi freshness không bị che bởi signature mismatch.
+These examples drop cleanly into JUnit 5 on Java 17+. They test only the **timestamp helper**, not MAC, key, nonce, or Spring Security integration. In end-to-end auth tests, construct requests with **valid MACs over the chosen test timestamps** so freshness behavior is not masked by signature mismatches.
 
-### 7.4. Mô phỏng drift với Clock.offset
+### 7.4. Simulating Drift With `Clock.offset`
 
 ```java
 Clock reference = Clock.fixed(
@@ -425,17 +425,17 @@ HmacTimestampPolicy driftedVerifier =
         Duration.ofSeconds(300),
         Duration.ofSeconds(30));
 
-// Server nhanh 40s, timestamp đúng theo reference
-// trông như đã cũ đi 40s, nhưng vẫn thuộc maxPast=300s.
+// Server is 40s fast, so a timestamp accurate per reference
+// looks 40s old, yet remains within maxPast=300s.
 assertEquals(FreshnessResult.VALID,
     driftedVerifier.check("2026-11-28T03:00:00Z"));
 ```
 
-Đoạn này minh họa **độ lệch đồng hồ cố định**, không mô phỏng drift rate tích lũy. Muốn test clock step/rollback khi tiến trình chạy, dùng một `Clock` test có trạng thái điều khiển được theo bước, hoặc tạo những `Clock.fixed` khác nhau cho các thời điểm quyết định độc lập. Không chỉnh system clock của máy CI.
+This illustrates a **fixed clock offset**, not cumulative drift rate. To test step/rollback changes mid-process, use a step-controllable test `Clock` or separate `Clock.fixed` instances for independent decision instants. Never alter the system clock of CI runners.
 
-## 8. Tích hợp freshness vào HMAC authentication đúng thứ tự
+## 8. Integrating Freshness Into HMAC Authentication in the Right Order
 
-Giả sử Spring Security sử dụng một custom `AuthenticationProvider` hoặc verifier service. Tập hợp logic nên có ranh giới rõ:
+Suppose Spring Security uses a custom `AuthenticationProvider` or verifier service. The logic should maintain clear boundaries:
 
 ```text
 HTTP request
@@ -451,9 +451,9 @@ HTTP request
   -> Execute business handler
 ```
 
-Đây là thứ tự dễ lý giải, nhưng một pipeline có thể lọc timestamp rõ ràng sai **trước** MAC để chống CPU DoS. Khi đó cần phân loại telemetry theo điểm kiểm, không gọi mọi 401 là “client có MAC đúng nhưng lệch giờ”.
+This order is clean to reason about, though pipelines may filter obviously invalid timestamps **before** MAC to prevent CPU DoS. When doing so, split telemetry by checkpoint so not every 401 gets labeled "valid-MAC client with clock skew."
 
-### 8.1. Java skeleton điều phối
+### 8.1. Java Orchestration Skeleton
 
 ```java
 final class HmacRequestAuthenticator {
@@ -464,7 +464,7 @@ final class HmacRequestAuthenticator {
     private final NonceStore nonceStore;
 
     Authentication authenticate(SignedHttpRequest req) {
-        // req đã qua parser/size checks; đây là pseudocode.
+        // req already passed parser/size checks; pseudocode.
         CandidateKey key =
             keys.lookupWithinClaimedClientScope(req.keyId(),
                                                 req.clientId());
@@ -480,9 +480,9 @@ final class HmacRequestAuthenticator {
                 "Invalid HMAC request");
         }
 
-        // Nonce/key/clientId/timestamp là giá trị đã được MAC ký.
-        // Reserve là thao tác nguyên tử trên shared store.
-        // Store timeout => fail closed, không tạo principal.
+        // Nonce/key/clientId/timestamp are already MAC-signed values.
+        // Reserve is atomic on the shared store.
+        // Store timeout => fail closed, no principal created.
         boolean reserved = nonceStore.reserveIfAbsent(
             key.replayScope(), req.signedNonce());
 
@@ -496,89 +496,89 @@ final class HmacRequestAuthenticator {
 }
 ```
 
-Các lớp là **API ứng dụng minh họa**, không phải những kiểu được Java/Spring cung cấp sẵn; đặc biệt `reserveIfAbsent` trong code demo đã lược bỏ TTL parameter: production phải cung cấp TTL đã được policy tính đúng và xử lý store timeout **khác** với nonce duplicate. Không bỏ qua exception mặc định của Redis. `createAuthenticationFromVerifiedKey` chỉ lấy danh tính/authority từ metadata server-side, **không** từ header chưa được kiểm.
+These classes are **illustrative application APIs**, not built-in Java/Spring types; note `reserveIfAbsent` omits the TTL parameter for brevity—production must supply policy-derived TTLs and distinguish store timeouts from duplicate nonces. Never swallow Redis exceptions silently. `createAuthenticationFromVerifiedKey` reads identity/authorities solely from server-side metadata, **never** from unchecked headers.
 
-### 8.2. Authentication khác authorization
+### 8.2. Authentication Differs From Authorization
 
-- Timestamp đúng, MAC sai → **chưa authenticated**.
-- MAC đúng, timestamp expired → **chưa authenticated**.
-- MAC/timestamp đúng, nonce replay → **chưa authenticated**.
-- MAC/timestamp/nonce/key đúng, thiếu quyền `orders:write` → **authenticated nhưng authorization denied** (thường HTTP 403).
-- Gateway xác thực HMAC thay backend chỉ hợp lệ khi assertion được truyền qua trust boundary có xác thực và backend kiểm scope; backend không được tin `X-Authenticated-Client` do client tự gửi.
+- Valid timestamp, invalid MAC → **unauthenticated**.
+- Valid MAC, expired timestamp → **unauthenticated**.
+- Valid MAC/timestamp, replayed nonce → **unauthenticated**.
+- Valid MAC/timestamp/nonce/key, missing `orders:write` permission → **authenticated, authorization denied** (typically HTTP 403).
+- Gateway authenticating HMAC for the backend works only when assertions cross an authenticated trust boundary and the backend verifies scopes; the backend must never trust caller-supplied `X-Authenticated-Client` headers.
 
-Không điều chỉnh `maxPast` để khắc phục những lỗi 403 do chính sách quyền hoặc `SIGNATURE_INVALID` do canonical URI.
+Never adjust `maxPast` to work around `403` permission errors or `SIGNATURE_INVALID` errors from canonical URI mismatches.
 
-## 9. Runbook nhận diện và điều tra clock drift
+## 9. Runbook for Identifying and Investigating Clock Drift
 
-Khi dashboard xuất hiện tăng `TIMESTAMP_EXPIRED` hoặc `TIMESTAMP_TOO_FAR_IN_FUTURE`, triển khai theo thứ tự sau:
+When dashboards show rising `TIMESTAMP_EXPIRED` or `TIMESTAMP_TOO_FAR_IN_FUTURE`, follow this sequence:
 
-### Bước 1 — Xác nhận đúng loại lỗi
+### Step 1 — Confirm the Exact Error Class
 
-- Phân biệt 401 của HMAC với 403 authorization, 429 gateway rate limit, 5xx hạ tầng và 400 do timestamp malformed.
-- Kiểm internal reason enum `TIMESTAMP_EXPIRED`, `TIMESTAMP_FUTURE`, `MALFORMED_TIMESTAMP`, `SIGNATURE_INVALID`, `NONCE_REPLAY`, `KEY_NOT_ACCEPTED`.
-- Kiểm verifier có thực sự đọc timestamp đã được MAC bảo vệ, hay request đã bị reject sớm trước MAC.
-- Không suy clock drift từ thay đổi tổng HTTP 401.
+- Separate HMAC `401`s from `403` authorization, `429` gateway rate limits, `5xx` infrastructure errors, and `400` malformed timestamps.
+- Inspect internal reason enums: `TIMESTAMP_EXPIRED`, `TIMESTAMP_FUTURE`, `MALFORMED_TIMESTAMP`, `SIGNATURE_INVALID`, `NONCE_REPLAY`, `KEY_NOT_ACCEPTED`.
+- Verify whether the verifier read a MAC-protected timestamp or rejected early before MAC.
+- Never infer clock drift solely from total HTTP 401 counts.
 
-### Bước 2 — Khoanh vùng theo node/route/deployment
+### Step 2 — Isolate by Node/Route/Deployment
 
-- Có tập trung vào một node, availability zone, cluster, gateway hoặc một phiên bản client SDK?
-- Những node lỗi có time sync `unsynchronized`, offset lớn hoặc vừa resume/schedule lại không?
-- Lỗi bắt đầu sau lần triển khai code canonicalizer, đổi proxy path/host, key rotation hay cập nhật NTP config?
-- Số request thành công của cùng client qua node khác có khác thường không? Nếu có, so node clock offset trước khi yêu cầu client sửa đồng hồ.
+- Is it concentrated on one node, availability zone, cluster, gateway, or client SDK version?
+- Do affected nodes show `unsynchronized` time sync, large offsets, or recent resume/reschedule events?
+- Did errors start after a canonicalizer deploy, proxy path/host change, key rotation, or NTP config update?
+- Do requests from the same client succeed on other nodes? If so, check node clock offsets before asking the client to fix its clock.
 
-### Bước 3 — So đồng hồ với nguồn đáng tin
+### Step 3 — Compare Clocks Against a Trusted Reference
 
-- Dùng time sync telemetry hoặc lệnh host được cấp phép; không so tùy ý với một trang web/thiết bị cá nhân không bảo đảm thời gian.
-- Ghi offset/uncertainty, sync status và thời gian từ lần cập nhật cuối, trên **tất cả điểm verify**.
-- Phân biệt “server nhanh hơn client” và “client chậm hơn server” bằng một time reference thứ ba đáng tin khi có thể.
-- Kiểm hệ thống có bị leap/step, VM pause hoặc network partition với time source.
+- Use authorized time-sync telemetry or host commands; never compare casually against personal devices or arbitrary websites.
+- Record offset/uncertainty, sync status, and time since last sync across **all verification points**.
+- Distinguish "server fast relative to client" from "client slow relative to server" using a third trusted time reference whenever possible.
+- Check for leap/step events, VM pauses, or network partitions blocking time sources.
 
-### Bước 4 — Kiểm logic và thứ tự ký request
+### Step 4 — Inspect Signing Logic and Execution Timing
 
-- Client ký timestamp lúc nào: ngay trước gửi hay lúc tạo job nhiều phút trước?
-- Format UTC và đơn vị thời gian có đúng contract không; có nhầm epoch milliseconds thành seconds?
-- `X-Timestamp` có được đưa vào canonical bytes? Gateway có sửa header hay thay `Host`/path đã ký?
-- Nếu lỗi xuất hiện sau deploy, chạy golden vector ký bằng **secret giả** qua proxy test; không bật log raw canonical request của production.
+- When does the client stamp the timestamp: immediately before sending, or when enqueuing a job minutes earlier?
+- Do UTC format and units match the contract; did the client send epoch milliseconds instead of seconds?
+- Is `X-Timestamp` included in canonical bytes? Did the gateway alter headers, `Host`, or signed paths?
+- If errors began after a deploy, run golden vectors signed with a **dummy secret** through a test proxy; never turn on raw canonical request logging in production.
 
-### Bước 5 — Kiểm chống replay
+### Step 5 — Check Anti-Replay
 
-- `NonceStore` dùng chung mọi verifier và thực hiện atomic insert-if-absent?
-- TTL được tính theo `maxPast + maxFuture + margin` hoặc theo thời gian còn lại hợp lệ, đã xét clock differences?
-- Có Redis eviction, failover hoặc đồng hồ kho thay đổi khiến nonce key hết hạn sớm?
-- Có tình huống request được chấp nhận lại sau khi TTL kết thúc trong khi timestamp còn valid?
+- Is `NonceStore` shared across all verifiers using atomic insert-if-absent?
+- Is TTL sized for `maxPast + maxFuture + margin` or remaining valid window, accounting for clock differences?
+- Did Redis evictions, failovers, or store clock jumps expire nonce keys early?
+- Could requests be accepted again after TTL expiry while their timestamps remain valid?
 
-### Bước 6 — Containment và phục hồi
+### Step 6 — Containment and Recovery
 
-- Nếu time sync của một verifier không đáng tin, **gỡ node đó khỏi traffic yêu cầu freshness** bằng readiness/route control an toàn, hoặc fail closed trên endpoint liên quan.
-- Khôi phục time sync theo cơ chế nền tảng; không chỉnh thời gian thủ công trên máy đang có nghiệp vụ nhạy cảm khi chưa đánh giá tác động.
-- Chỉ điều chỉnh freshness window thông qua security policy có review, kiểm TTL nonce, capacity và tất cả client; không tạo ngoại lệ vô hạn cho một client.
-- Quan sát lỗi timestamp theo node/route, nonce replay, body/auth latency và acceptance sau khi node hội tụ.
-- Chạy negative replay test và positive signed test với nonce mới trước khi trả node về full traffic.
+- If a verifier's time sync is untrusted, **drain that node from freshness-sensitive traffic** via safe readiness/route controls, or fail closed on affected endpoints.
+- Restore time sync using platform mechanisms; never manually adjust clocks on live sensitive transaction hosts without impact analysis.
+- Adjust freshness windows only via reviewed security policy changes after validating nonce TTL, Redis capacity, and all clients; never carve out unbounded exceptions for one client.
+- Monitor per-node/route timestamp errors, nonce replays, body/auth latency, and acceptance rates as nodes converge.
+- Run negative replay tests and positive signed tests with fresh nonces before returning nodes to full traffic.
 
-Không bỏ kiểm timestamp hoặc nonce để “giảm lỗi 401”; nếu không biết trusted now, không thể bảo đảm freshness.
+Never drop timestamp or nonce checks to "reduce 401 errors"; without a trusted `now`, freshness cannot be enforced.
 
-## 10. Monitoring: quan sát clock health mà không lộ secret
+## 10. Monitoring: Observing Clock Health Without Exposing Secrets
 
-### 10.1. Các nguồn cần theo dõi
+### 10.1. Signals to Track
 
-| Metric / nguồn | Ý nghĩa | Phạm vi |
-| --- | --- | --- |
-| Time synchronization offset | Độ lệch của node so với nguồn đồng bộ đang dùng. | Theo host/node/instance đã được cấu hình. |
-| Time sync status/quality | Đồng bộ có hoạt động, tuổi mẫu đồng bộ, độ bất định. | Node verifier và replay store host. |
-| `hmac.authentication.requests{reason}` | Số auth rejected do timestamp expired/future/malformed. | Route ID và reason enum hữu hạn. |
-| HMAC compare result | `match` và `mismatch` thực sự được so. | Không đồng nhất với tất cả 401. |
-| Signed timestamp offset histogram | `serverNow - signedTime` cho request có MAC hợp lệ. | Bucket hữu hạn, không dùng raw timestamp hoặc client ID làm nhãn. |
-| `hmac.replay.reservations` | New/duplicate/error theo route. | Chẩn đoán replay guard/TTL. |
-| Client/gateway/HTTP latency | Queue, retry, network delay có khiến timestamp già đi? | Theo điểm đo và route. |
-| Key lifecycle / deployment | Rotation, revocation và change markers. | Phân biệt lỗi time với credential. |
+| Metric / Source | Meaning | Scope |
+|---|---|---|
+| Time synchronization offset | Node clock offset vs active sync source. | By configured host/node/instance. |
+| Time sync status/quality | Sync active, sample age, uncertainty. | Verifier nodes and replay store hosts. |
+| `hmac.authentication.requests{reason}` | Auth rejections for expired/future/malformed timestamps. | Route ID and finite reason enum. |
+| HMAC comparison outcome | Actual `match` and `mismatch` counts. | Never conflate with all 401s. |
+| Signed timestamp offset histogram | `serverNow - signedTime` for MAC-valid requests. | Finite buckets; never label with raw timestamps or client IDs. |
+| `hmac.replay.reservations` | New/duplicate/error counts per route. | Diagnoses replay guard and TTL. |
+| Client/gateway/HTTP latency | Whether queues, retries, or network delays age timestamps. | Per measurement point and route. |
+| Key lifecycle / deployments | Rotations, revocations, change markers. | Separates time faults from credential faults. |
 
-**Chỉ đo signed timestamp delta cho request có MAC đúng** nếu muốn suy được thời gian client đã ký. Với request có timestamp chưa xác thực, attacker có thể tùy ý điền giá trị và làm méo histogram; những request bị reject sơ bộ có thể đo riêng như input validation attempts nhưng không nên được gán là “clock client đã xác minh”.
+**Compute signed timestamp deltas only for MAC-valid requests** when inferring client signing times. For unauthenticated timestamps, attackers can inject arbitrary values and skew histograms; pre-MAC rejections can be tracked separately as input validation drops, never labeled "verified client clock."
 
-Signed timestamp khác server now còn có thể chứa **network delay, queue delay, thời gian client chuẩn bị/ký trước gửi và retry**; nó không đo chính xác clock offset riêng của client. Cần một nguồn thời gian độc lập hoặc telemetry của client để kết luận drift.
+Deltas between signed timestamps and server `now` also capture **network delay, queue delay, pre-send signing delay, and retries**; they do not isolate client clock offset alone. Use independent time sources or client telemetry before concluding drift.
 
-### 10.2. PromQL minh họa
+### 10.2. Illustrative PromQL
 
-Giả sử hệ thống xuất counter theo convention:
+Assuming counters follow these conventions:
 
 ```promql
 sum by (route, reason) (
@@ -588,7 +588,7 @@ sum by (route, reason) (
 )
 ```
 
-Theo dõi lỗi replay store:
+Track replay store errors:
 
 ```promql
 sum by (route) (
@@ -596,7 +596,7 @@ sum by (route) (
 )
 ```
 
-Nếu có metric time sync do exporter cung cấp với tên **minh họa** `time_sync_offset_seconds`:
+If an exporter provides a time-sync metric with **illustrative** name `time_sync_offset_seconds`:
 
 ```promql
 max by (instance) (
@@ -604,30 +604,30 @@ max by (instance) (
 )
 ```
 
-**Lưu ý:** tên và semantics của time sync metric phụ thuộc exporter/nền tảng, không có series `time_sync_offset_seconds` mặc định cho mọi ứng dụng. Cần kiểm tài liệu exporter và output thực tế. Mỗi cảnh báo nên có thời gian duy trì, traffic tối thiểu khi dùng ratio, và độ bất định của mẫu; đừng coi một số đo offset đơn lẻ là bằng chứng mọi request đã bị ảnh hưởng.
+**Note:** time-sync metric names and semantics depend on your exporter/platform; `time_sync_offset_seconds` does not exist universally by default. Verify exporter docs and live output. Alerts need sustained durations, minimum traffic floors when using ratios, and sample uncertainty awareness; never treat one transient offset reading as proof every request failed.
 
-### 10.3. Alerts hữu ích
+### 10.3. Actionable Alerts
 
-- Node verifier **mất đồng bộ** với nguồn thời gian tin cậy hoặc offset vượt operational tolerance trước khi đạt freshness window.
-- Tỷ lệ timestamp reject tăng trên một node hoặc region, với **đủ số request** và thời gian duy trì.
-- Signed timestamp offset histogram dịch chuyển đột ngột ở nhóm client đã xác minh, trong khi node offset ổn định.
-- Nonce replay/replay store error tăng khi freshness policy hoặc time config thay đổi.
-- Một rollback/deployment đã tăng `maxPast/maxFuture` không qua security policy approval.
-- Time synchronization của replay store host không đạt giới hạn hoạt động, nhất là sau failover.
+- Verifier node **loses synchronization** with trusted time sources or offset exceeds operational tolerance well before hitting the freshness window.
+- Timestamp rejection rate spikes on a node or region with **sufficient sample volume** and sustained duration.
+- Signed timestamp offset histogram shifts abruptly across verified clients while node offsets remain flat.
+- Nonce replays or replay store errors spike following freshness policy or time-config changes.
+- A rollback/deploy widens `maxPast/maxFuture` without security policy approval.
+- Replay store host time sync falls out of operational bounds, particularly after failover.
 
-**Tránh alert “timestamp expired > 0”** theo mọi route: một số client gửi request cũ là hành vi bình thường. Alert phải dựa vào baseline, lưu lượng, tác động tới valid client và risk của endpoint.
+**Avoid alerting on "timestamp expired > 0"** globally: some clients legitimately send stale retries. Base alerts on baselines, traffic volume, impact on valid clients, and endpoint risk.
 
-## 11. Time drift và security logging
+## 11. Time Drift and Security Logging
 
-Một số dữ liệu dễ bị ghi quá mức trong lúc debug:
+Fields commonly over-logged during debugging:
 
-- `X-Signature`, expected HMAC tag, shared secret, canonical request đầy đủ.
-- `X-Nonce` và key Redis thô chứa nonce.
-- Raw URI/query hoặc body có token/PII, dù chỉ muốn so timestamp.
-- `X-Key-Id`/client ID với giá trị tùy ý làm Prometheus label.
-- Header `Forwarded`/`X-Original-URI` chưa được kiểm nguồn.
+- `X-Signature`, expected HMAC tags, shared secrets, full canonical requests.
+- `X-Nonce` and raw Redis keys containing nonces.
+- Raw URIs/queries or bodies containing tokens/PII, even when just comparing timestamps.
+- Arbitrary `X-Key-Id`/client IDs as Prometheus labels.
+- Unvalidated `Forwarded`/`X-Original-URI` headers.
 
-Nên dùng một event schema allowlist:
+Use an allowlisted event schema:
 
 ```json
 {
@@ -642,238 +642,238 @@ Nên dùng một event schema allowlist:
 }
 ```
 
-`request_id` do hạ tầng tin cậy tạo; không log raw timestamp nếu chính sách log không cần, và không lấy full exception message làm reason. Nếu cần điều tra theo từng client, dùng hệ thống audit có quyền truy cập riêng và chính sách retention phù hợp, không đưa client ID vô hạn vào metric.
+`request_id` comes from trusted infrastructure; omit raw timestamps unless log policy requires them, and never dump full exception messages as reason codes. When per-client investigation is needed, use access-restricted audit stores with defined retention rather than unbounded client-ID metrics.
 
-Trường `clock_health` là trạng thái đã được hạ tầng đánh giá, không phải một header tự khai. Log `TIMESTAMP_EXPIRED` mà không ghi value vẫn đủ cho phần lớn phân tích trend; nếu cần xem raw request để sửa lỗi signer, dùng fixture giả và môi trường kiểm soát.
+`clock_health` reflects infrastructure-evaluated status, not a self-declared header. Logging `TIMESTAMP_EXPIRED` without the raw value suffices for most trend analysis; to debug signer bugs, use mock fixtures in controlled environments.
 
-## 12. Các kịch bản kiểm thử bắt buộc
+## 12. Mandatory Test Scenarios
 
-Một môi trường test nên có `Clock` inject được, signer **độc lập**, shared replay store test và full Spring Security chain.
+A test environment needs an injectable `Clock`, an **independent** signer, a shared test replay store, and the full Spring Security chain.
 
-| ID | Điều kiện | Mong đợi |
-| --- | --- | --- |
-| `T01` | MAC/key đúng, timestamp = `now`, nonce mới | Authentication đạt, authorization riêng. |
-| `T02` | Timestamp đúng biên quá khứ `now-300s`, signed MAC đúng | Được chấp nhận theo demo policy. |
-| `T03` | Timestamp cũ `now-301s`, signed MAC đúng | `TIMESTAMP_EXPIRED`; handler không chạy. |
-| `T04` | Timestamp đúng biên tương lai `now+30s`, signed MAC đúng | Được chấp nhận; nonce TTL bao phủ đủ. |
-| `T05` | Timestamp tương lai `now+31s`, signed MAC đúng | `TIMESTAMP_TOO_FAR_IN_FUTURE`. |
-| `T06` | Timestamp thiếu/sai format/duplicate header | Từ chối parse/grammar, không cấp principal. |
-| `T07` | Đổi timestamp sau ký nhưng giữ tag | HMAC mismatch, không coi là drift test thuần. |
-| `T08` | Clock của verifier nhanh/chậm trong giới hạn | Kết quả acceptance theo policy trên từng node. |
-| `T09` | Clock bước ngược/nhảy tiến khi traffic đang chạy | Không fail open; time health guard/readiness hoạt động. |
-| `T10` | Client ký từ trước rồi request chờ queue nhiều phút | Expired đúng; không tự gia hạn signature. |
-| `T11` | Hai node có offset khác nhau, gửi lại cùng nonce | Tối đa một accept; TTL không hết hạn sớm. |
-| `T12` | Nonce vừa hết TTL **trong khi** timestamp còn hợp lệ | Đây là **bug**; test phải thất bại, sửa TTL/margin. |
-| `T13` | Replay store timeout/hỏng | Fail closed, không side effect. |
-| `T14` | Redis failover/eviction/host clock step | Không mất bảo đảm replay; nếu không thể bảo đảm, từ chối. |
-| `T15` | Key revoked nhưng MAC/timestamp đúng | Từ chối credential, không bị che bởi freshness. |
-| `T16` | HMAC hợp lệ nhưng thiếu authority | Authorization 403; không là timestamp failure. |
-| `T17` | Gateway rewrite URI/Host/signed headers | Outcome theo canonical contract; không gán nhầm “drift”. |
-| `T18` | Hai client có format timestamp UTC khác nhau | Chỉ định dạng hợp đồng được chấp nhận; test compatibility. |
-| `T19` | Client đặt timestamp bằng epoch milliseconds trong trường seconds | Reject format/range, không gây overflow tùy ý. |
-| `T20` | Node mới từ snapshot chưa đồng bộ giờ | Không nhận protected traffic tới khi clock health đạt. |
+| ID | Condition | Expectation |
+|---|---|---|
+| `T01` | Valid MAC/key, timestamp = `now`, fresh nonce | Authentication passes; separate authorization runs. |
+| `T02` | Timestamp at exact past boundary `now-300s`, valid signed MAC | Accepted per demo policy. |
+| `T03` | Stale timestamp `now-301s`, valid signed MAC | `TIMESTAMP_EXPIRED`; handler does not execute. |
+| `T04` | Timestamp at exact future boundary `now+30s`, valid signed MAC | Accepted; nonce TTL covers window adequately. |
+| `T05` | Future timestamp `now+31s`, valid signed MAC | `TOO_FAR_IN_FUTURE`. |
+| `T06` | Missing/malformed/duplicate timestamp header | Rejected at parser/grammar; no principal issued. |
+| `T07` | Alter timestamp post-signing while keeping tag | HMAC mismatch; not a pure drift test. |
+| `T08` | Verifier clock fast/slow within limits | Acceptance matches policy per node. |
+| `T09` | Clock steps backward/forward mid-traffic | Never fails open; time-health guard/readiness triggers. |
+| `T10` | Client signs early then request waits in queue past window | Rejected expired; fix signing timing and retries. |
+| `T11` | Two nodes with differing offsets receive same nonce | At most one accepted; TTL does not expire prematurely. |
+| `T12` | Nonce expires TTL **while** timestamp remains valid | This is a **bug**; test must fail until TTL/margin fixed. |
+| `T13` | Replay store timeout/failure | Fail closed, zero side effects. |
+| `T14` | Redis failover/eviction/host clock step | Anti-replay preserved; if unprovable, reject. |
+| `T15` | Revoked key with valid MAC/timestamp | Reject credential; not masked by freshness. |
+| `T16` | Valid HMAC lacking authority | Authorization `403`; not a timestamp failure. |
+| `T17` | Gateway rewrites URI/Host/signed headers | Outcome follows canonical contract; not mislabeled "drift." |
+| `T18` | Two clients with differing UTC timestamp formats | Only contract-specified format accepted; test compatibility. |
+| `T19` | Client passes epoch milliseconds in seconds field | Reject format/range without arbitrary overflow. |
+| `T20` | Newly booted node from snapshot with unsynced clock | Blocked from protected traffic until clock health passes. |
 
-### 12.1. Đừng làm test time “xanh giả”
+### 12.1. Avoid "False Green" Time Tests
 
-**Sai:** tạo MAC với timestamp hiện tại, sửa header thành 6 phút trước, nhận 401 rồi kết luận expiration được kiểm. Khi timestamp đã được ký, thao tác sửa header làm MAC sai, nên 401 có thể đến từ chữ ký.
+**Wrong:** compute MAC with current time, edit the header to 6 minutes ago, see `401`, and conclude expiration works. Because timestamp is signed, header tampering breaks the MAC, so the `401` may come from signature failure.
 
-**Đúng:** dùng signer fixture ký **trên timestamp đã hết hạn ngay từ đầu**, với key test đang active và nonce chưa dùng. Cố định `Clock` verifier rồi assert internal reason `TIMESTAMP_EXPIRED` hoặc probe cho thấy đúng nhánh freshness đã từ chối. Đồng thời assert handler/service không chạy.
+**Right:** have the signer fixture sign **an already-expired timestamp from the start**, using an active test key and fresh nonce. Fix the verifier `Clock` and assert internal reason `TIMESTAMP_EXPIRED` or probe that the exact freshness branch rejected. Also assert handlers/services did not run.
 
-### 12.2. Đo nonce TTL bằng fake time và real store
+### 12.2. Testing Nonce TTL With Fake Time and a Real Store
 
-Trong unit tests, có thể dùng fake nonce store có clock kiểm soát để mô phỏng TTL boundary. Nhưng để chứng minh Redis TTL/eviction/failover, cần **integration test với store gần production**; không kết luận kho thật an toàn chỉ vì fake store trả đúng.
+In unit tests, a fake nonce store with a controllable clock can verify TTL boundaries. To prove Redis TTL/eviction/failover behavior, run **integration tests against a production-like store**; never assume a real store is safe solely because a fake map passed.
 
-Một test regression quan trọng:
+An essential regression test:
 
-1. Chọn timestamp `T0 + maxFuture` và ký request hợp lệ.
-2. Reserve nonce ở `T0` qua node A.
-3. Tiến clock test tới gần `T0 + maxPast + maxFuture`, hoặc điều phối bằng môi trường thời gian kiểm soát để tránh chờ dài.
-4. Gửi lại cùng signed request qua node B lúc timestamp vẫn nằm trong cửa sổ cho phép.
-5. Assert vẫn **bị từ chối do replay**. Sau khi timestamp hết cửa sổ, request dù nonce key đã hết TTL vẫn bị từ chối do freshness.
+1. Pick timestamp `T0 + maxFuture` and validly sign a request.
+2. Reserve the nonce at `T0` through node A.
+3. Advance test time near `T0 + maxPast + maxFuture`, or coordinate via controllable test timing to avoid long sleeps.
+4. Resend the exact signed request through node B while the timestamp remains valid.
+5. Assert it is still **rejected as a replay**. Once the timestamp exits the window, the request is rejected for freshness even after the nonce key expires.
 
-Nếu test dùng `Clock.fixed` của application nhưng Redis thật dùng wall time hệ thống, **việc tiến Java Clock không tự làm Redis TTL trôi đi**. Cần test store/TTL riêng với kiểm soát thời gian tương ứng hoặc test integration có thời gian thật và timeout phù hợp.
+When application tests use `Clock.fixed` while real Redis uses OS wall clock, **advancing Java `Clock` does not advance Redis TTL**. Test store/TTL independently with appropriate time control or run integration tests using real elapsed delays and timeouts.
 
-## 13. Vận hành Spring MVC và WebFlux khi thời gian bất thường
+## 13. Operating Spring MVC and WebFlux Under Time Anomalies
 
 ### Spring MVC / Servlet
 
-Trong Spring Security MVC, HMAC verifier có thể nằm ở `OncePerRequestFilter` hoặc `AuthenticationProvider`. Một request ký body cần wrapper phát lại đúng byte cho `@RequestBody`; không sử dụng `ContentCachingRequestWrapper` như thể nó tự phát lại input stream đã tiêu thụ.
+In Spring Security MVC, the HMAC verifier may sit in a `OncePerRequestFilter` or `AuthenticationProvider`. A body-signing request needs a wrapper replaying exact bytes for `@RequestBody`; never assume `ContentCachingRequestWrapper` automatically replays an already-consumed input stream.
 
-Đối với clock drift:
+Regarding clock drift:
 
-- Inject một `Clock` được dùng nhất quán trên mọi lần đánh giá freshness.
-- Bảo đảm filter order và failure mapping không biến `TIMESTAMP_EXPIRED` thành anonymous success.
-- Tách `AuthenticationEntryPoint` (401 hoặc contract error) khỏi `AccessDeniedHandler` (403).
-- Đừng để custom filter bị đăng ký hai lần khiến nonce reserve lần hai thành replay rejection giả.
-- Đo thời gian chờ thread/key lookup/replay store; request có thể expired do queueing trong server, không phải đồng hồ sai.
+- Inject a single `Clock` used consistently across every freshness check.
+- Ensure filter order and failure mapping never convert `TIMESTAMP_EXPIRED` into anonymous success.
+- Separate `AuthenticationEntryPoint` (401 or contract error) from `AccessDeniedHandler` (403).
+- Prevent double-registering custom filters, which reserves the nonce twice and triggers false replay rejections.
+- Measure thread queuing, key lookup, and replay store latencies; requests may expire due to server-side queuing rather than clock skew.
 
 ### Spring WebFlux / Reactive
 
-Trong WebFlux, xử lý bất đồng bộ làm thời điểm đọc `now` quan trọng:
+In WebFlux, asynchronous execution makes when `now` is sampled critical:
 
-- Lấy time khi **thực sự verify** trong reactive subscription/lifecycle, không mặc định lấy `Instant.now()` quá sớm khi tạo `Mono`.
-- Không gọi `block()` để tra key/nonce trên Netty event loop; queueing chậm có thể khiến timestamp hết hạn.
-- `ReactiveSecurityContextHolder` mang identity theo Reactor Context; không dùng Servlet ThreadLocal `SecurityContextHolder` làm sự thật.
-- Khi filter đọc `Flux<DataBuffer>` để hash body, phải cache/decorate có giới hạn và release pooled buffers trên success/error/cancel.
-- Nếu retry/resubscribe làm verifier chạy nhiều lần trên cùng nonce, cần phân biệt actual replay attempt với lỗi logic reactive.
-- Timer đo elapsed time của completion signal, không dùng chênh lệch hai wall-clock `Instant.now()` có thể bước ngược làm latency âm.
+- Sample time when **actually verifying** inside the reactive subscription/lifecycle, not prematurely when assembling the `Mono`.
+- Never call `block()` for key/nonce lookups on Netty event loops; slow queuing can expire timestamps.
+- `ReactiveSecurityContextHolder` carries identity in the Reactor Context; never use Servlet `ThreadLocal` `SecurityContextHolder` as truth.
+- When filters read `Flux<DataBuffer>` to hash bodies, cache/decorate with size bounds and release pooled buffers on success/error/cancel.
+- If retries/resubscriptions re-run the verifier on the same nonce, distinguish genuine replay attempts from reactive logic bugs.
+- Measure latency with completion-signal timers, not subtracting two wall-clock `Instant.now()` calls that could jump backward and yield negative durations.
 
-Một nguyên tắc: dù pipeline là blocking hay reactive, **không cho handler chạy trước khi MAC, key state, freshness và nonce reservation đạt**. Clock drift không thể là lý do tạo principal “tạm thời”.
+Core rule: whether blocking or reactive, **never execute handlers before MAC, key status, freshness, and nonce reservation pass**. Clock drift is never a valid reason to construct a "provisional" principal.
 
-## 14. Quyết định containment khi client hoặc server lệch giờ
+## 14. Containment Decisions When Clients or Servers Drift
 
-| Tình huống | Quyết định an toàn | Không nên làm |
-| --- | --- | --- |
-| Một client có timestamp thường xuyên ở tương lai, server clock khỏe | Cung cấp thông tin đồng bộ giờ/SDK, dùng time endpoint đáng tin nếu kiến trúc có; test client signer. | Mở future window vô hạn cho client đó. |
-| Một node verifier unsynchronized | Gỡ node khỏi protected traffic hoặc fail closed, phục hồi time sync rồi chạy canary. | Để load balancer tiếp tục gửi request vì “đa số node vẫn đúng”. |
-| Gateway queue cao khiến request tới backend quá hạn | Giảm queue/latency, đánh giá retry và timestamp lúc gửi; có thể điều chỉnh policy qua review. | Bỏ timestamp khỏi HMAC. |
-| Toàn region lệch giờ do time-source issue | Incident về nền tảng; containment theo độ nhạy API, fail closed nếu không bảo đảm freshness. | Sửa giờ thủ công hàng loạt mà không kiểm trạng thái transaction. |
-| NTP/chrony chỉ mất nguồn tạm thời nhưng offset hiện vẫn nhỏ | Theo dõi holdover uncertainty, policy readiness và cảnh báo; có thể duy trì có điều kiện nếu time accuracy được bảo đảm. | Tự coi “NTP down” là mọi node đã sai hoặc mặc định “không sao”. |
-| Replay store TTL đang nhỏ hơn freshness window | Điều chỉnh TTL/policy, đánh giá các nonce đã có và nguy cơ replay, kiểm hồi quy. | Chỉ nâng TTL cho nonce mới rồi tuyên bố mọi request lịch sử đã an toàn. |
-| Redis eviction/clock jump khiến nonce mất sớm | Containment/fail closed trong phạm vi liên quan, kiểm capacity và state restoration. | Chuyển sang nonce cache local không đồng bộ. |
-| Key rotation vừa diễn ra, 401 tăng | Kiểm key state/scope, verify-only overlap và cache; phân loại trước khi điều chỉnh time. | Tăng timestamp window để che lỗi key. |
+| Situation | Safe Decision | Avoid |
+|---|---|---|
+| One client consistently sends future timestamps while server clock is healthy | Share time-sync/SDK info, expose trusted time endpoint if architecture provides; test client signer. | Opening an unlimited future window for that client. |
+| One verifier node is unsynchronized | Drain node from protected traffic or fail closed, restore time sync, then canary. | Leaving it in the load balancer because "most nodes are right." |
+| High gateway queuing ages requests past expiration | Reduce queue/latency, evaluate retry and send-time stamping; policy changes only via review. | Removing timestamp from HMAC. |
+| Entire region skewed due to time-source incident | Platform incident; contain based on API sensitivity, fail closed if freshness unprovable. | Bulk manual clock edits without checking transaction states. |
+| NTP/chrony briefly loses upstream while current offset stays small | Monitor holdover uncertainty, readiness policy, and alerts; conditionally continue while accuracy holds. | Assuming "NTP down" means all nodes failed or blindly assuming "it's fine." |
+| Replay store TTL is shorter than freshness window | Fix TTL/policy, assess existing nonces and replay risk, regression test. | Raising TTL only for new nonces and declaring past requests safe. |
+| Redis eviction/clock jump drops nonces early | Contain/fail closed within affected scope; inspect capacity and state restoration. | Falling back to unsynchronized local nonce caches. |
+| Key rotation just occurred, 401s spike | Inspect key state/scope, verify-only overlap, and caches; triage before touching time settings. | Widening timestamp window to mask key errors. |
 
-**Đánh đổi cần được ghi nhận:** cửa sổ rộng làm giảm false rejection do một số sai số, nhưng kéo dài khoảng thời gian request đã ký có thể được sử dụng nếu nonce protection có sự cố. Vì vậy, khi thay window phải đồng thời rà soát TTL, Redis capacity, monitoring, threat model và lịch triển khai của tất cả verifier.
+**Trade-off to document:** wider windows lower false rejections from minor skew, but lengthen how long signed requests remain usable if nonce protection fails. Whenever altering window sizes, simultaneously review TTL, Redis capacity, monitoring, threat model, and deployment schedules across all verifiers.
 
-## 15. Kịch bản sự cố 1: một node Kubernetes bị lệch 90 giây
+## 15. Incident Scenario 1: One Kubernetes Node Drifts by 90 Seconds
 
-### Triệu chứng
+### Symptoms
 
-Cùng client ký request đúng, khi đi qua node A được chấp nhận, qua node B bị `TIMESTAMP_TOO_FAR_IN_FUTURE` hoặc có tỷ lệ expired khác biệt. Node B được schedule lên host có time sync bị gián đoạn.
+The same client signs validly; requests hitting node A succeed, while requests hitting node B fail with `TIMESTAMP_TOO_FAR_IN_FUTURE` or elevated expiration rates. Node B was scheduled onto a host with broken time synchronization.
 
-### Cách điều tra
+### Investigation Steps
 
-1. Xác nhận route/gateway, client signer và key giống nhau bằng request **mới với nonce mới** cho từng attempt; không dùng lại cùng nonce rồi nhầm replay thành skew.
-2. Đọc host/node time sync telemetry, offset và deployment placement; xác định node B là ngoại lệ.
-3. Kiểm timestamp acceptance boundary và trusted clock của verifier, không bắt đầu bằng cách yêu cầu tất cả client đổi thời gian.
-4. Đưa B ra khỏi luồng protected traffic, phục hồi đồng bộ thời gian ở host và kiểm readiness.
-5. Chạy positive HMAC + negative expired/future/replay test qua B; cho B trở lại khi offset và uncertainty trong giới hạn.
-6. Đánh giá các request rejected trong khoảng ảnh hưởng và client notification nếu cần; không tự xử lý lại các POST không có idempotency policy.
+1. Confirm identical route/gateway, client signer, and key using **fresh requests with fresh nonces** per attempt; never reuse a nonce and mistake replay for skew.
+2. Check host/node time-sync telemetry, offsets, and pod placement; confirm node B is the outlier.
+3. Verify timestamp acceptance bounds and verifier trusted clock before asking clients to change their clocks.
+4. Drain node B from protected traffic, fix host time synchronization, and verify readiness.
+5. Run positive HMAC + negative expired/future/replay probes against node B; restore node B once offset and uncertainty return within limits.
+6. Assess rejected requests during the impact window and notify affected clients if needed; never auto-replay `POST`s lacking idempotency policies.
 
-**Học được:** clock drift có thể là lỗi **host** trong Kubernetes, không phải lỗi của từng pod. Khôi phục bằng NTP/time service của host/pool, không cài thêm một cron chỉnh giờ tùy tiện vào container.
+**Lesson learned:** clock drift in Kubernetes can be a **host** issue rather than a per-pod bug. Remediate via host/pool NTP/time services—never install an ad-hoc cron job tweaking clocks inside containers.
 
-## 16. Kịch bản sự cố 2: client queue ký quá sớm
+## 16. Incident Scenario 2: Client Queue Signs Too Early
 
-### Triệu chứng
+### Symptoms
 
-Ứng dụng client tạo JSON, timestamp và signature lúc job được đưa vào queue. Worker chỉ gửi sau 7 phút. Backend từ chối `TIMESTAMP_EXPIRED` mặc dù cả hai đồng hồ được đồng bộ.
+The client app builds JSON, timestamp, and signature when enqueueing a job. A worker sends it 7 minutes later. The backend rejects with `TIMESTAMP_EXPIRED` even though both clocks are synchronized.
 
-### Nguyên nhân
+### Root Cause
 
-Timestamp phản ánh **thời điểm chuẩn bị request**, không phải thời điểm gửi. Đây là lỗi thiết kế signer/retry, không phải clock drift.
+The timestamp reflects **request preparation time**, not transmission time. This is a signer/retry design flaw, not clock drift.
 
-### Khắc phục
+### Remediation
 
-- Chuẩn bị data trước, nhưng tạo timestamp, nonce và HMAC **gần thời điểm gửi thực**.
-- Nếu queue retry lại một operation, cần ký lại request theo đúng contract và dùng **idempotency key nghiệp vụ** để tránh tạo giao dịch trùng. Nonce mới không thay idempotency key.
-- Nếu request đã được server chấp nhận nhưng response mất, retry với nonce mới có thể gây side effect lần nữa; nghiệp vụ phải có idempotency/reconciliation riêng.
-- Có metric client-side `time_from_sign_to_send` nếu đủ quyền quan sát; không gửi raw secret/signature vào telemetry.
+- Prepare payload data ahead of time, but generate timestamp, nonce, and HMAC **close to actual transmission**.
+- When a queue retries an operation, re-sign per contract and keep a **business idempotency key** to avoid duplicate transactions. A fresh nonce does not replace an idempotency key.
+- If the server accepted the first request before response loss, retrying with a new nonce could duplicate side effects; business logic needs independent idempotency/reconciliation.
+- Track client-side `time_from_sign_to_send` if observable; never send raw secrets or signatures in telemetry.
 
-**Không đúng:** tăng `maxPast` lên 15 phút chỉ để che một queue chờ 7 phút mà không đánh giá cửa sổ replay/nonce TTL.
+**Wrong:** raising `maxPast` to 15 minutes merely to hide a 7-minute queue delay without evaluating replay windows and nonce TTLs.
 
-## 17. Kịch bản sự cố 3: TTL nonce ngắn hơn thời gian chấp nhận
+## 17. Incident Scenario 3: Nonce TTL Shorter Than Acceptance Window
 
-### Triệu chứng
+### Symptoms
 
-Server cho phép timestamp tới 30 giây trong tương lai và tối đa 300 giây quá khứ. Nonce store chỉ đặt `EX 300` cho tất cả request. Một bản signed request có timestamp ở tương lai được chấp nhận lúc đầu, sau đó có thể được chấp nhận lần nữa trước khi hết freshness window do nonce đã expire.
+The server accepts timestamps up to 30 seconds in the future and 300 seconds in the past. The nonce store sets `EX 300` on all requests. A future-dated signed request passes initially, then passes a second time before the freshness window ends because the nonce expired.
 
-### Khắc phục
+### Remediation
 
-1. Tái hiện bằng secret giả trong lab và nhiều verifier có time offsets được kiểm soát.
-2. Điều chỉnh policy TTL đủ `maxPast + maxFuture + margin`; kiểm cùng lệnh atomic `SET NX PX` hoặc equivalent.
-3. Kiểm Redis eviction, failover, host time sync và key state; TTL cao hơn vẫn không giúp nếu kho xóa sớm.
-4. Đánh giá tác động và khả năng phát lại các request đã ký trong khoảng trước khi sửa.
-5. Chạy test TTL boundary và multi-node concurrent replay trên stack thật.
-6. Ghi regression test để mọi thay đổi freshness window đều kéo theo kiểm invariant TTL.
+1. Reproduce in lab using dummy secrets and multiple verifiers with controlled offsets.
+2. Adjust policy TTL to cover `maxPast + maxFuture + margin` using atomic `SET NX PX` or equivalent.
+3. Inspect Redis eviction, failover, host time sync, and key state; longer TTLs fail if the store evicts early.
+4. Assess impact and potential replays of requests signed prior to the fix.
+5. Run TTL boundary and multi-node concurrent replay tests on the real stack.
+6. Add regression tests tying any freshness window change to the TTL invariant check.
 
-**Lưu ý:** sau khi đổi TTL cho nonce **mới**, những nonce **đã được lưu với TTL cũ** vẫn có thể expire sớm. Cần một chiến lược migration/containment cho giai đoạn chuyển tiếp khi risk model yêu cầu.
+**Note:** raising TTL for **new** nonces leaves **already-stored nonces** on the old shorter TTL. Plan a transition/containment strategy for the overlap window if your risk model requires it.
 
-## 18. Kịch bản sự cố 4: gateway retry làm request trở nên cũ
+## 18. Incident Scenario 4: Gateway Retries Age Requests Out
 
-### Triệu chứng
+### Symptoms
 
-Gateway retry upstream chậm; lần gửi đầu có thể đã được xử lý, lần sau dùng cùng signed request và nonce. Một số response là `NONCE_REPLAY`; các retry kéo dài thêm có thể là `TIMESTAMP_EXPIRED`.
+The gateway retries a slow upstream; the first attempt may have succeeded, and the retry sends the exact same signed request and nonce. Some retries return `NONCE_REPLAY`; further-delayed retries hit `TIMESTAMP_EXPIRED`.
 
-### Chẩn đoán
+### Diagnosis
 
-- Request đầu có thực sự tới handler và commit không?
-- Retry ở gateway được bật cho method không idempotent hay không?
-- Nonce đã được reserve ở lần đầu hay lỗi thật do drift?
-- Timestamp được tạo ở client và có còn trong cửa sổ khi retry?
-- Gateway có rewrite signed target hoặc signed headers trên lần retry không?
+- Did the first request reach the handler and commit?
+- Is gateway retry enabled on non-idempotent methods?
+- Was the nonce reserved on the first attempt, or is there genuine drift?
+- Was the timestamp generated at the client and still valid during retries?
+- Did the gateway rewrite the signed target or signed headers on retry?
 
-### Hướng xử lý
+### Handling
 
-Định nghĩa retry policy cho signed request: nếu operation không idempotent, cần idempotency/reconciliation; không tự bypass nonce khi thấy request lặp. Nếu client chủ động retry bằng request mới, ký lại với nonce/timestamp mới và giữ idempotency key nghiệp vụ theo hợp đồng. Nếu gateway retry nguyên request đã ký, backend **phải tiếp tục chống replay**; đây không phải lý do nới freshness window vô hạn.
+Define retry policies for signed requests: non-idempotent operations require idempotency/reconciliation—never bypass nonce checks for repeated requests. If the client intentionally retries as a new request, re-sign with fresh nonce/timestamp while keeping the business idempotency key per contract. If the gateway retries the exact signed request, the backend **must keep blocking replays**; this is not a reason to widen freshness windows indefinitely.
 
-## 19. Checklist vận hành trước production
+## 19. Pre-Production Operations Checklist
 
-- [ ] Hợp đồng timestamp ghi rõ format UTC, signed headers, đơn vị, window `maxPast/maxFuture` và tính bao gồm của biên.
-- [ ] Timestamp và nonce là thành phần được MAC bảo vệ, không thể đổi sau ký mà tag vẫn đúng.
-- [ ] Server dùng trusted `Clock`, kiểm time sync status và offset/uncertainty ở mọi verifier node.
-- [ ] Host/container/VM có nguồn thời gian được quản trị; readiness chặn node không đủ tin cậy.
-- [ ] Không dùng `LocalDateTime`/timezone địa phương để kiểm `Instant` của request.
-- [ ] Đã đo network, queue, body buffering, gateway retry và signer time-to-send trước khi kết luận drift.
-- [ ] Có error reasons riêng cho malformed, expired, too-far-future, signature mismatch, replay và key-state failure.
-- [ ] Nonce store dùng chung, atomic insert-if-absent, không bị evict sớm và **fail closed** khi unavailable.
-- [ ] TTL tính đủ `maxPast + maxFuture + boundOnSkew + margin` theo topology hoặc công thức còn lại có chứng minh tương đương.
-- [ ] Redis/replay store và verifier cùng được giám sát time-source health/failover.
-- [ ] Có unit tests bằng `Clock.fixed` và `Clock.offset` ở cả hai biên thời gian.
-- [ ] Integration test dùng **MAC hợp lệ trên timestamp expired/future**, không chỉ sửa header sau ký.
-- [ ] Có test nonce TTL boundary, concurrent replay nhiều node, clock step/rollback, time source outage và gateway retry.
-- [ ] Spring MVC/WebFlux request body verification và security chain được kiểm thực, không tạo principal trước MAC/time/nonce.
-- [ ] Monitoring có offset, sync health, auth reason enum và histogram signed timestamp age chỉ sau MAC hợp lệ.
-- [ ] Log/metric không chứa shared secret, full signature, nonce, raw body, raw canonical string hoặc URL query nhạy cảm.
-- [ ] Thay đổi freshness window đi qua security review, capacity planning và regression tests.
-- [ ] Có runbook khi node mất đồng bộ, lệnh quan sát time source, containment và recovery với canary tests.
-- [ ] Khi HMAC đúng nhưng principal thiếu quyền, vẫn trả authorization failure riêng (thường 403).
+- [ ] Timestamp contract specifies UTC format, signed headers, units, `maxPast/maxFuture` window, and boundary inclusivity.
+- [ ] Timestamp and nonce are MAC-protected so post-signing edits invalidate the tag.
+- [ ] Server uses a trusted `Clock` and verifies time-sync status and offset/uncertainty on all verifier nodes.
+- [ ] Hosts/containers/VMs have managed time sources; readiness gates block untrusted nodes.
+- [ ] Never use `LocalDateTime`/local timezones to evaluate request `Instant`s.
+- [ ] Measured network, queue, body buffering, gateway retry, and signer time-to-send delays before concluding drift.
+- [ ] Distinct error reasons exist for malformed, expired, too-far-future, signature mismatch, replay, and key-state failures.
+- [ ] Shared nonce store uses atomic insert-if-absent, avoids early eviction, and **fails closed** when unavailable.
+- [ ] TTL covers `maxPast + maxFuture + boundOnSkew + margin` per topology or an equivalently proven remaining-lifetime formula.
+- [ ] Redis/replay store and verifiers are both monitored for time-source health and failover.
+- [ ] Unit tests use `Clock.fixed` and `Clock.offset` across both window boundaries.
+- [ ] Integration tests compute **valid MACs on expired/future timestamps**, not merely tampering with headers post-signing.
+- [ ] Tests cover nonce TTL boundaries, multi-node concurrent replay, clock step/rollback, time-source outage, and gateway retries.
+- [ ] Spring MVC/WebFlux body verification and security chains are tested, never issuing principals before MAC/time/nonce pass.
+- [ ] Monitoring tracks offsets, sync health, auth reason enums, and signed-timestamp-age histograms only after valid MAC.
+- [ ] Logs/metrics omit shared secrets, full signatures, nonces, raw bodies, raw canonical strings, and sensitive URL queries.
+- [ ] Freshness window changes undergo security review, capacity planning, and regression tests.
+- [ ] Runbooks exist for unsynchronized nodes, including observation commands, containment, and recovery with canary tests.
+- [ ] Valid HMAC lacking permissions still returns a distinct authorization failure (typically `403`).
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm/sai | Cách đúng |
-| --- | --- | --- |
-| Coi mọi 401 là lệch giờ | 401 có thể do signature/key/nonce. | Phân loại reason và điểm fail. |
-| Chỉ lấy `Date` header làm server time | Header có thể bị sửa, không phải nguồn tin cậy. | Dùng host trusted Clock/time sync health. |
-| Dùng local timezone để ký timestamp | DST/offset làm instant sai hoặc grammar không hợp lệ. | UTC, định dạng rõ, `Instant`. |
-| Cho phép ±15 phút không review | Mở rộng cửa sổ sử dụng lại signed request. | Window theo threat model, TTL tương ứng. |
-| Nonce TTL = maxPast dù cho future timestamp | Nonce hết trước khi timestamp hết hạn. | TTL ≥ past + future + margin đã chứng minh. |
-| Dùng Redis `EXISTS` rồi `SET` | Race cho phép request lặp ở node khác. | Atomic `SET NX PX`. |
-| Fail-open khi clock/NTP không đáng tin | Không thể khẳng định freshness. | Readiness/containment hoặc từ chối có kiểm soát. |
-| Client sửa `X-Timestamp` nhưng giữ tag | Tag sai; không còn là test drift thuần. | Ký mới trên timestamp mục tiêu. |
-| Test fake Clock rồi cho rằng Redis TTL cũng tiến | Java fake time không điều chỉnh Redis time. | Test fake store và integration Redis riêng. |
-| Chỉ sửa client clock khi một node lỗi | Bỏ sót host verifier drift. | So tham chiếu độc lập và per-node time health. |
-| Thêm timestamp vào metric label | Cardinality cao, dễ lộ dữ liệu/cho attacker gây tải metric. | Reason enum, bucket histogram hữu hạn. |
-| Dùng `nanoTime` để so UTC timestamp | Không có epoch UTC. | Wall-clock `Instant` để freshness, monotonic để elapsed. |
-| Bỏ nonce để khắc phục false replay | Có thể cho phép phát lại request có MAC đúng. | Sửa nonce uniqueness/TTL/atomicity. |
-| Nới thời gian vì 403 | 403 là authorization, không phải freshness. | Kiểm principal/authority. |
-| Tắt ký URI/header khi proxy làm sai HMAC | Phá toàn vẹn của routing/signed request. | Sửa canonicalization/trust boundary qua gateway. |
+| Mistake | Why It Is Dangerous / Wrong | Correct Practice |
+|---|---|---|
+| Treating every 401 as clock skew | 401s also stem from signature/key/nonce errors. | Classify reason codes and failure checkpoints. |
+| Using `Date` header as server time | Headers can be forged; untrusted time source. | Use host trusted `Clock`/time-sync health. |
+| Signing timestamps in local timezone | DST/offsets corrupt instants or violate grammar. | UTC, strict format, `Instant`. |
+| Allowing ±15 minutes unreviewed | Widens usable replay window for signed requests. | Threat-model-driven window and matching TTL. |
+| Nonce TTL = `maxPast` despite future skew | Nonces expire before timestamps leave acceptance window. | TTL ≥ past + future + proven margin. |
+| Using Redis `EXISTS` then `SET` | Race condition lets duplicates pass on another node. | Atomic `SET NX PX`. |
+| Failing open when clock/NTP untrusted | Freshness cannot be verified. | Readiness/containment or controlled rejection. |
+| Editing `X-Timestamp` while keeping tag | Breaks MAC; no longer a pure drift test. | Re-sign freshly at the target test timestamp. |
+| Advancing fake `Clock` expecting Redis TTL to advance | Java fake time does not advance real Redis clocks. | Test fake store and real Redis TTL separately. |
+| Fixing client clocks when only one node fails | Misses drifted verifier host. | Compare independent reference and per-node time health. |
+| Labeling metrics with timestamps | High cardinality, leaks data, enables metric DoS. | Finite reason enums and histogram buckets. |
+| Using `nanoTime` for UTC timestamps | Lacks UTC epoch. | Wall-clock `Instant` for freshness; monotonic for elapsed. |
+| Disabling nonces to fix false replays | Enables replays of valid-MAC requests. | Fix nonce uniqueness/TTL/atomicity. |
+| Widening time window for `403`s | `403` is authorization, not freshness. | Inspect principal/authorities. |
+| Dropping URI/headers from signing on proxy errors | Breaks integrity of routing/signed requests. | Fix canonicalization/trust boundaries across gateway. |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Clock offset/skew và clock drift khác nhau ở đâu? Một server có thể offset lớn nhưng drift rate bình thường không?
-2. Vì sao dùng `System.nanoTime()` để so với `X-Timestamp` UTC là sai?
-3. Tại sao `Clock.systemUTC()` chưa chứng minh clock của host chính xác?
-4. Với `maxPast=300s` và `maxFuture=30s`, timestamp tại `now+30s` được nhận hay từ chối theo demo?
-5. Vì sao một timestamp ở `now-301s` phải bị reject dù tag HMAC được tính đúng?
-6. Nếu sửa timestamp header mà giữ signature, test đang kiểm freshness hay MAC integrity?
-7. Client ký request 7 phút trước khi gửi: đó có nhất thiết là clock drift không?
-8. Khi server node A và B có offset đối nghịch, vì sao một request sát biên có thể được nhận/từ chối khác nhau?
-9. Tại sao TTL nonce cố định 300 giây có thể không đủ cho window past=300/future=30?
-10. Margin TTL cần tính offset của một node hay **chênh lệch tương đối tối đa** giữa các verifier?
-11. Vì sao Redis eviction có thể làm mất bảo đảm replay dù đặt TTL đủ dài?
-12. Nếu Redis timeout, có nên bỏ nonce check và vẫn tạo authenticated principal không?
-13. Nên kiểm sync health ở pod, host hay cả platform? Vì sao Kubernetes pod thường dùng host clock?
-14. Clock step ngược có thể ảnh hưởng expiry/replay theo những đường nào?
-15. Làm sao dùng `Clock.fixed` và `Clock.offset` để tạo test biên mà không chỉnh đồng hồ máy CI?
-16. Vì sao metric signed timestamp offset chỉ có ý nghĩa chẩn đoán client time khi MAC đã được xác minh?
-17. Tại sao timestamp offset quan sát được còn chứa network/queue delay, không chỉ clock skew?
-18. Gateway TLS termination có làm backend được quyền tin `X-Server-Time` từ client không?
-19. Khi queue gateway tăng, những metric nào giúp phân biệt latency với host drift?
-20. Nếu một verifier node unsynchronized, containment nào phù hợp mà không làm mất anti-replay?
-21. Nếu gateway retry cùng signed request, nonce replay có thể là hành vi đúng không?
-22. Vì sao nonce HMAC không thay thế idempotency key nghiệp vụ?
-23. Key rotation đang diễn ra và 401 tăng: điều gì cần kiểm trước khi nới timestamp window?
-24. MAC/time/nonce đúng nhưng thiếu authority `orders:write` nên được phân loại thế nào?
-25. Một test real Redis TTL cần gì ngoài fake Java Clock để phản ánh đúng hệ thống production?
+1. How do clock offset/skew and clock drift differ? Can a server have a large offset with a normal drift rate?
+2. Why is using `System.nanoTime()` to compare against a UTC `X-Timestamp` wrong?
+3. Why does `Clock.systemUTC()` not prove the host clock is accurate?
+4. With `maxPast=300s` and `maxFuture=30s`, is a timestamp at `now+30s` accepted or rejected per the demo?
+5. Why must a timestamp at `now-301s` be rejected even if the HMAC tag is computed validly?
+6. If you alter the timestamp header while keeping the signature, are you testing freshness or MAC integrity?
+7. A client signs a request 7 minutes before sending: is that necessarily clock drift?
+8. When server nodes A and B have opposite offsets, why can a boundary request be accepted on one and rejected on the other?
+9. Why is a fixed 300-second nonce TTL insufficient for `maxPast=300` and `maxFuture=30`?
+10. Should the TTL margin account for one node's offset or the **maximum relative difference** across verifiers?
+11. Why can Redis eviction break replay protection even with a sufficiently long TTL?
+12. If Redis times out, should you skip the nonce check and still create an authenticated principal?
+13. Should sync health be monitored at the pod, host, or platform level? Why do Kubernetes pods generally share the host clock?
+14. In what ways can backward clock steps impact expiration and replay protection?
+15. How do you use `Clock.fixed` and `Clock.offset` to write boundary tests without touching CI machine clocks?
+16. Why is the signed-timestamp-offset metric only reliable for client-time diagnosis after MAC verification?
+17. Why does an observed timestamp offset reflect network/queue delays too, not just clock skew?
+18. Does gateway TLS termination let the backend trust a client-supplied `X-Server-Time` header?
+19. When gateway queues back up, which metrics help distinguish latency from host drift?
+20. If a verifier node goes out of sync, what containment maintains anti-replay?
+21. If a gateway retries the exact same signed request, can `nonce_replay` be the expected correct behavior?
+22. Why do HMAC nonces not replace business idempotency keys?
+23. When key rotation is active and `401`s climb, what must be checked before widening the timestamp window?
+24. How should valid MAC/time/nonce lacking `orders:write` authority be classified?
+25. What does a real Redis TTL test need beyond a fake Java `Clock` to accurately reflect production?
 
-**Ghi nhớ:** **Xử lý clock drift** không phải chỉnh thời gian tùy tiện hoặc mở rộng cửa sổ timestamp đến khi hết 401. Hãy quản trị time source tin cậy, dùng UTC `Instant` và `Clock` kiểm thử được, ký timestamp và nonce trong canonical request, xác minh MAC/key/freshness trước khi cấp principal, reserve nonce nguyên tử với TTL bao phủ **cả past window, future window và sai số giữa node**, đồng thời giữ fail-closed khi time/replay state không đáng tin. Chẩn đoán bằng telemetry an toàn, tách clock skew khỏi queueing, key rotation và lỗi phân quyền, rồi kiểm thử đa node/gateway trước khi khôi phục traffic.
+**Takeaway:** **Handling clock drift** is neither tweaking clocks arbitrarily nor expanding timestamp windows until `401`s vanish. Manage trusted time sources, use UTC `Instant` and testable `Clock`s, bind timestamp and nonce inside the canonical request, verify MAC/key/freshness before issuing principals, reserve nonces atomically with TTLs covering **past window, future window, and inter-node skew**, and fail closed whenever time or replay state is untrusted. Diagnose via safe telemetry, separate clock skew from queuing, key rotation, and authorization failures, and test across multiple nodes and gateways before restoring traffic.

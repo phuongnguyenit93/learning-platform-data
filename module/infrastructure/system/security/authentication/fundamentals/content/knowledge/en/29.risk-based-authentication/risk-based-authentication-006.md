@@ -1,516 +1,516 @@
-# Device anomaly
+# Device Anomaly
 
-> **Chương:** Risk-based authentication  
+> **Chapter:** Risk-based authentication  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Nhận diện thiết bị có hành vi hoặc đặc điểm khác thường trong luồng xác thực, đánh giá độ tin cậy của tín hiệu thiết bị và chọn phản ứng phù hợp mà không nhầm thiết bị với danh tính người dùng.
+> **Focus:** Identify devices exhibiting unusual behavior or attributes in authentication flows, evaluate the trustworthiness of device signals, and choose proportional responses without confusing a device with a user's identity.
 
-## 1. Device anomaly là gì?
+## 1. What is a device anomaly?
 
-**Device anomaly (bất thường về thiết bị)** là dấu hiệu cho thấy thiết bị hoặc môi trường client của một yêu cầu xác thực khác đáng kể so với ngữ cảnh đã biết, chính sách mong đợi hoặc các thiết bị tương tự. Hệ thống có thể phát hiện thiết bị mới, thay đổi đột ngột về browser, hệ điều hành, trạng thái bảo mật, khóa thiết bị hoặc cách một tài khoản thường truy cập.
+A **device anomaly** is an indicator that the device or client environment of an authentication request differs significantly from known context, expected policy, or comparable devices. Systems may detect a new device, abrupt changes in browser, operating system, security posture, device keys, or how an account typically accesses resources.
 
-Ví dụ, một nhân viên thường đăng nhập bằng laptop được quản lý bởi công ty, dùng browser đã cập nhật và có khóa bảo mật phần cứng. Một yêu cầu mới xuất hiện từ browser lạ, môi trường không được quản lý và có dấu hiệu tự động hóa. Đây là ngữ cảnh cần đánh giá thêm. Nó chưa đủ để kết luận tài khoản bị chiếm, vì nhân viên có thể vừa đổi máy hoặc đang dùng thiết bị cá nhân được phép.
+For example, an employee normally signs in using a company-managed laptop with an updated browser and a hardware security key. A new request arrives from an unfamiliar browser, an unmanaged environment, and shows signs of automation. This is context requiring further evaluation. It is not enough to conclude the account is compromised, since the employee may have just switched machines or be using an approved personal device.
 
-Device anomaly là một nhóm tín hiệu trong risk-based authentication. Nó giúp hệ thống quyết định có cần step-up, hạn chế hành động, kiểm tra trạng thái thiết bị hoặc thu hồi phiên hay không. Thiết bị quen thuộc không chứng minh người đang cầm thiết bị là chủ tài khoản; thiết bị mới cũng không chứng minh người dùng là kẻ tấn công.
+Device anomaly is a signal group in risk-based authentication. It helps the system decide whether to step-up, restrict actions, verify device posture, or revoke sessions. A familiar device does not prove the person holding the device is the account owner; a new device does not prove the user is an attacker.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nhận diện thiết bị, xác thực người dùng và đánh giá rủi ro thiết bị.
-- Phân loại tín hiệu về thiết bị, browser, hệ điều hành, posture và khóa mật mã.
-- Đánh giá độ tin cậy, độ mới, nguồn gốc và khả năng bị giả mạo của device signal.
-- Thiết kế device recognition và device binding có giới hạn rõ ràng.
-- Hiểu vai trò cũng như giới hạn của fingerprint, cookie thiết bị, attestation và MDM.
-- Chọn phản ứng thích hợp khi thiết bị mới hoặc có dấu hiệu bị xâm nhập.
-- Bảo vệ quyền riêng tư, xử lý false positive và kiểm thử khả năng né tránh.
+- Distinguish device recognition, user authentication, and device risk assessment.
+- Classify signals across device, browser, operating system, posture, and cryptographic keys.
+- Evaluate the confidence, freshness, provenance, and spoofability of device signals.
+- Design device recognition and device binding with clear boundaries.
+- Understand the role and limitations of fingerprints, device cookies, attestation, and MDM.
+- Choose appropriate responses when a device is new or shows signs of compromise.
+- Protect privacy, handle false positives, and test against evasion.
 
-## 2. Thiết bị không phải danh tính
+## 2. A device is not an identity
 
-Thiết bị là một phần của ngữ cảnh truy cập, không phải bằng chứng độc lập về danh tính con người.
+A device is part of access context, not standalone proof of human identity.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Device recognition** | Hệ thống có nhận ra thiết bị hoặc môi trường này không? | Browser có cookie thiết bị đã đăng ký |
-| **Device authentication/binding** | Client có chứng minh đang kiểm soát khóa hoặc thiết bị đã liên kết không? | Thiết bị ký challenge bằng khóa riêng đã đăng ký |
-| **User authentication** | Người đang truy cập có kiểm soát credential của tài khoản không? | Passkey, mật khẩu và MFA |
-| **Device posture** | Thiết bị có đáp ứng chính sách bảo mật không? | MDM báo thiết bị còn được quản lý và mã hóa ổ đĩa |
-| **Risk assessment** | Ngữ cảnh thiết bị có làm tăng nguy cơ của request không? | Thiết bị mới cộng với recovery vừa bị thay đổi |
+| **Device recognition** | Does the system recognize this device or environment? | Browser holds a registered device cookie |
+| **Device authentication/binding** | Did the client prove control of a linked key or device? | Device signs a challenge using a registered private key |
+| **User authentication** | Does the actor control the account's credentials? | Passkey, password, and MFA |
+| **Device posture** | Does the device satisfy security policy? | MDM reports the device is managed and disk-encrypted |
+| **Risk assessment** | Does the device context elevate the request's risk? | New device combined with a recent recovery change |
 
-Một browser có thể được nhận diện nhờ cookie, nhưng cookie có thể bị sao chép. Một laptop có thể thuộc danh sách quản lý của công ty, nhưng người dùng hiện tại có thể không phải nhân viên được cấp máy. Một passkey có thể gắn với authenticator trên thiết bị, nhưng bằng chứng WebAuthn chủ yếu xác minh quyền kiểm soát khóa và ràng buộc RP/origin theo giao thức, không tự chứng minh danh tính pháp lý của người dùng.
+A browser may be recognized via a cookie, yet cookies can be copied. A laptop may belong to the company's managed inventory, yet the current operator might not be the assigned employee. A passkey may reside on a device authenticator, yet WebAuthn evidence primarily verifies key control and RP/origin binding per protocol—it does not by itself prove the user's legal identity.
 
-Vì vậy, thiết kế an toàn phải tách:
+Therefore, a secure design separates:
 
-- Ai là chủ thể đã xác thực?
-- Thiết bị hoặc client nào đang gửi request?
-- Có bằng chứng nào cho thấy client kiểm soát một khóa hoặc đạt posture?
-- Hành động đang yêu cầu có cần thiết bị được quản lý hay không?
-- Những tín hiệu nào chỉ mang tính xác suất?
+- Who is the authenticated subject?
+- Which device or client is sending the request?
+- Is there evidence that the client controls a key or satisfies posture?
+- Does the requested action require a managed device?
+- Which signals are purely probabilistic?
 
-## 3. Các nhóm tín hiệu bất thường về thiết bị
+## 3. Categories of device anomaly signals
 
-### Thiết bị hoặc browser chưa từng thấy
+### Previously unseen device or browser
 
-- Device identifier hoặc cookie thiết bị chưa tồn tại.
-- Browser, ứng dụng hoặc hệ điều hành mới với tài khoản.
-- Thiết bị xuất hiện lần đầu sau một sự kiện recovery hoặc đổi mật khẩu.
-- Nhiều tài khoản khác nhau cùng dùng một định danh thiết bị trong thời gian bất thường.
+- No existing device identifier or device cookie.
+- New browser, application, or operating system for the account.
+- Device appearing for the first time after an account recovery or password change event.
+- Multiple distinct accounts sharing one device identifier within an unusual timeframe.
 
-Thiết bị mới là tín hiệu phổ biến nhưng có độ đặc hiệu thấp. Người dùng thay máy, cài lại hệ điều hành, xóa cookie, dùng profile browser mới hoặc chuyển sang ứng dụng khác đều có thể tạo tín hiệu này.
+A new device is a common signal with low specificity. Users switching phones, reinstalling operating systems, clearing cookies, using new browser profiles, or switching apps all trigger this signal.
 
-### Thay đổi đặc điểm client
+### Changes in client characteristics
 
-- Phiên bản browser hoặc hệ điều hành thay đổi bất thường.
-- User-agent, ngôn ngữ, múi giờ hoặc đặc điểm hiển thị thay đổi đột ngột.
-- Các thuộc tính browser không nhất quán với nhau.
-- Client báo một nền tảng nhưng hành vi hoặc giao thức lại không phù hợp.
-- Thiếu một số API hoặc tính năng vốn có trong môi trường đã biết.
+- Unusual changes in browser or OS version.
+- Sudden changes in user-agent, language, timezone, or display characteristics.
+- Inconsistent browser attributes.
+- Client claims one platform while behavior or protocol traits mismatch.
+- Missing APIs or features normally present in the known environment.
 
-Các thuộc tính client dễ bị giả mạo và thay đổi theo bản cập nhật. Không dùng user-agent hoặc browser fingerprint làm bằng chứng mạnh về danh tính thiết bị.
+Client attributes are easy to spoof and change across updates. Do not use user-agent or browser fingerprints as strong proof of device identity.
 
-### Tín hiệu posture và tính toàn vẹn
+### Posture and integrity signals
 
-- Thiết bị không còn đăng ký trong hệ thống quản lý doanh nghiệp.
-- MDM/endpoint management báo thiết bị mất tuân thủ chính sách.
-- Hệ điều hành quá cũ hoặc thiếu bản vá bắt buộc.
-- Thiết bị bị root/jailbreak nếu nền tảng có tín hiệu đáng tin cậy.
-- Secure boot, disk encryption hoặc screen lock không đáp ứng chính sách.
-- Kết quả attestation không hợp lệ, hết hạn hoặc đến từ nguồn không được tin cậy.
+- Device is no longer enrolled in enterprise management.
+- MDM/endpoint management reports policy non-compliance.
+- Operating system is overly outdated or missing mandatory patches.
+- Device is rooted/jailbroken if the platform provides a reliable signal.
+- Secure boot, disk encryption, or screen lock fails policy requirements.
+- Attestation result is invalid, expired, or from an untrusted source.
 
-Posture signal phụ thuộc nền tảng và phương thức đo. Một ứng dụng web thông thường không thể tự chứng minh chắc chắn trạng thái mã hóa ổ đĩa hoặc secure boot chỉ bằng JavaScript.
+Posture signals depend on the platform and measurement mechanism. A regular web application cannot reliably verify disk encryption or secure boot solely via JavaScript.
 
-### Tín hiệu về khóa và credential gắn với thiết bị
+### Signals related to device-bound keys and credentials
 
-- Khóa thiết bị đã đăng ký không còn sử dụng được.
-- Proof-of-possession không xác minh được.
-- Khóa mới xuất hiện ngay trước hành động nhạy cảm.
-- Một credential có dấu hiệu được đồng bộ hoặc khôi phục trên thiết bị khác.
-- Nhiều phiên sử dụng cùng một khóa theo cách không phù hợp với thiết kế.
-- Passkey backup state hoặc authenticator properties thay đổi.
+- Registered device key is no longer usable.
+- Proof-of-possession fails verification.
+- A new key appears immediately before a sensitive action.
+- A credential shows signs of being synced or restored on another device.
+- Multiple sessions use the same key in a manner inconsistent with design.
+- Passkey backup state or authenticator properties change.
 
-Với passkey/WebAuthn, các thuộc tính như backup eligibility và backup state có thể giúp hiểu credential có khả năng được sao lưu/đồng bộ hay đã được sao lưu. Chúng không phải điểm rủi ro tuyệt đối. Sign counter có thể không tăng đơn điệu với authenticator đồng bộ hoặc một số nền tảng; không kết luận clone chỉ từ counter không tăng nếu chưa xét loại authenticator và profile triển khai.
+With passkeys/WebAuthn, attributes like backup eligibility and backup state help indicate whether a credential is sync-capable or backed up. They are not absolute risk scores. Sign counters may not increment monotonically for synced authenticators or certain platforms; do not conclude cloning solely from a non-incrementing counter without checking authenticator type and deployment profile.
 
-### Tín hiệu hành vi của thiết bị
+### Device behavioral signals
 
-- Request phát sinh từ thiết bị với tốc độ hoặc mẫu tự động hóa bất thường.
-- Một thiết bị tạo nhiều lần thử đăng nhập hoặc recovery.
-- Thiết bị vừa đăng nhập vừa thực hiện hành động có giá trị cao khác thường.
-- Một session chuyển đột ngột giữa các client hoặc môi trường.
-- Dấu hiệu malware, remote control hoặc browser extension độc hại nếu có nguồn phát hiện đáng tin.
+- Requests originating from the device at automated speeds or patterns.
+- One device generating many login or recovery attempts.
+- Device signing in and immediately executing unusually high-value actions.
+- A session jumping abruptly across clients or environments.
+- Indicators of malware, remote control, or malicious browser extensions from trustworthy detection sources.
 
-Hành vi tự động không phải lúc nào cũng độc hại. Đồng bộ nền, accessibility tooling, kiosk và ứng dụng doanh nghiệp có thể tạo request lặp. Cần hiểu chức năng và bối cảnh trước khi chặn.
+Automated behavior is not always malicious. Background syncing, accessibility tooling, kiosks, and enterprise apps can generate repetitive requests. Understand functionality and context before blocking.
 
-## 4. Nguồn tín hiệu và mức độ tin cậy
+## 4. Signal sources and trust levels
 
-Các tín hiệu thiết bị có thể đến từ browser, ứng dụng native, hệ thống quản lý endpoint, nền tảng attestation, khóa thiết bị hoặc hạ tầng backend. Nguồn khác nhau có mức bảo đảm khác nhau.
+Device signals can come from browsers, native apps, endpoint management systems, platform attestation, device keys, or backend infrastructure. Different sources provide different levels of assurance.
 
-| Nguồn | Ví dụ dữ liệu | Giới hạn chính |
+| Source | Example data | Key limitations |
 |---|---|---|
-| Browser/client tự khai | User-agent, screen size, locale | Dễ thay đổi hoặc giả mạo |
-| Cookie/device marker | ID ngẫu nhiên do server cấp | Có thể bị xóa, sao chép hoặc replay |
-| Device fingerprint | Tập hợp thuộc tính browser/hardware | Không ổn định, có thể gây theo dõi và false positive |
-| App attestation | Bằng chứng app/platform theo cơ chế nền tảng | Phụ thuộc trust root, phiên bản và chính sách nhà cung cấp |
-| MDM/endpoint management | Trạng thái tuân thủ thiết bị doanh nghiệp | Chỉ bao phủ thiết bị được quản lý; dữ liệu có thể trễ |
-| Device-bound key | Chữ ký challenge bằng khóa đã đăng ký | Khóa có thể bị chiếm cùng thiết bị; cần quản lý vòng đời |
-| WebAuthn authenticator | Assertion ký challenge, RP ID và origin | Chứng minh quyền kiểm soát credential, không phải danh tính pháp lý hoặc posture toàn thiết bị |
+| Self-reported browser/client | User-agent, screen size, locale | Easy to change or spoof |
+| Cookie/device marker | Server-issued random ID | Can be deleted, copied, or replayed |
+| Device fingerprint | Set of browser/hardware attributes | Unstable; can enable tracking and cause false positives |
+| App attestation | Platform-specific app/platform proof | Depends on trust root, version, and vendor policy |
+| MDM/endpoint management | Corporate device compliance status | Covers only managed devices; data may lag |
+| Device-bound key | Challenge signature using registered key | Key may be compromised along with the device; requires lifecycle management |
+| WebAuthn authenticator | Assertion signing challenge, RP ID, and origin | Proves credential control, not legal identity or full device posture |
 
-### Đánh giá mỗi tín hiệu
+### Evaluating each signal
 
-Trước khi sử dụng, hãy hỏi:
+Before using a signal, ask:
 
-1. Ai tạo tín hiệu và nguồn đó có được tin cậy không?
-2. Dữ liệu có được bảo vệ khỏi sửa đổi trên đường truyền không?
-3. Tín hiệu được quan sát lúc nào và còn mới không?
-4. Kẻ tấn công có thể giả mạo, sao chép hoặc replay không?
-5. Tín hiệu có bao phủ mọi loại thiết bị và nhóm người dùng không?
-6. Nó liên quan thế nào đến hành động đang được yêu cầu?
-7. Có thể kiểm chứng độc lập hay chỉ là dữ liệu client tự khai?
+1. Who generated the signal and is that source trusted?
+2. Is the data protected from tampering in transit?
+3. When was the signal observed and is it still fresh?
+4. Can an attacker spoof, copy, or replay it?
+5. Does the signal cover all device types and user groups?
+6. How does it relate to the requested action?
+7. Can it be independently verified or is it purely client-self-reported?
 
-Không nên gán cùng trọng số cho user-agent và chữ ký challenge được xác minh bằng public key đã đăng ký. Cũng không nên mặc định attestation có giá trị cao nếu trust chain không được xác minh hoặc chứng thư đã bị thu hồi.
+Do not assign equal weight to a user-agent string and a challenge signature verified against a registered public key. Nor should attestation be assumed high value if the trust chain is unverified or the certificate is revoked.
 
-## 5. Device fingerprint và giới hạn
+## 5. Device fingerprints and limitations
 
-**Device fingerprint** là cách kết hợp nhiều thuộc tính của browser hoặc thiết bị để tạo một dấu hiệu nhận diện có tính xác suất. Những thuộc tính có thể gồm browser version, hệ điều hành, ngôn ngữ, múi giờ, kích thước màn hình, font, API hỗ trợ và đặc điểm render.
+A **device fingerprint** combines multiple browser or device attributes to produce a probabilistic recognition marker. Attributes may include browser version, OS, language, timezone, screen size, fonts, supported APIs, and rendering quirks.
 
-Fingerprint có thể giúp nhận biết một môi trường đã xuất hiện trước đó, nhưng không phải một định danh mật mã.
+Fingerprints can help recognize a previously seen environment, but are not cryptographic identifiers.
 
-### Vì sao fingerprint thay đổi?
+### Why do fingerprints change?
 
-- Browser cập nhật và thay đổi cách cung cấp thuộc tính.
-- Người dùng cài extension hoặc thay đổi privacy setting.
-- Thiết bị kết nối màn hình, bàn phím hoặc mạng mới.
-- Browser chống fingerprinting làm giảm độ chi tiết hoặc trả giá trị chuẩn hóa.
-- Cài lại hệ điều hành, reset profile hoặc dùng chế độ riêng tư.
-- Nhiều thiết bị có cấu hình giống nhau.
+- Browsers update and alter exposed attributes.
+- Users install extensions or modify privacy settings.
+- Devices connect to new monitors, keyboards, or networks.
+- Anti-fingerprinting browsers reduce granularity or return standardized values.
+- OS reinstallation, profile resets, or private browsing mode.
+- Many devices share identical configurations.
 
-### Vì sao fingerprint có thể bị giả?
+### Why can fingerprints be spoofed?
 
-Attacker có thể chỉnh user-agent, dùng automation framework, giả lập môi trường hoặc sao chép một phần thuộc tính. Một số thuộc tính có thể bị thu thập từ script do chính website chạy, nên cần xem xét khả năng can thiệp.
+Attackers can alter user-agents, use automation frameworks, emulate environments, or copy a subset of attributes. Some attributes are collected via website scripts, meaning tampering possibilities must be considered.
 
-### Cách dùng phù hợp
+### Proper usage
 
-- Dùng fingerprint như một tín hiệu phụ để phát hiện thay đổi.
-- Kết hợp với lịch sử tài khoản, credential event và tín hiệu có nguồn tin cậy hơn.
-- Không coi fingerprint trùng là bằng chứng cùng một thiết bị vật lý.
-- Không khóa tài khoản chỉ vì fingerprint thay đổi.
-- Giới hạn dữ liệu thu thập, thời hạn lưu và mục đích sử dụng.
+- Use fingerprints as secondary signals to detect changes.
+- Combine with account history, credential events, and higher-trust sources.
+- Never treat matching fingerprints as proof of the same physical device.
+- Never lock an account solely because a fingerprint changed.
+- Limit collected data, retention periods, and usage purposes.
 
-Fingerprint có thể tạo khả năng theo dõi người dùng qua nhiều phiên hoặc dịch vụ. Không xây dựng định danh liên website bền vững nếu không có mục đích, căn cứ và kiểm soát phù hợp.
+Fingerprints can enable cross-session or cross-service user tracking. Do not build persistent cross-site identifiers without a valid purpose, basis, and controls.
 
-## 6. Cookie nhận diện thiết bị
+## 6. Device recognition cookies
 
-Một hệ thống có thể cấp một device marker ngẫu nhiên sau khi người dùng xác thực thành công và chọn ghi nhớ thiết bị. Marker thường được lưu trong cookie hoặc vùng lưu trữ của ứng dụng.
+A system may issue a random device marker after a user authenticates successfully and chooses to remember the device. The marker is typically stored in a cookie or app storage.
 
-### Luồng khái niệm
+### Conceptual flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Browser / Client
     participant A as Authentication service
     participant D as Device registry
-    U->>A: Đăng nhập và hoàn tất MFA
-    A->>D: Tạo device record và marker ngẫu nhiên
+    U->>A: Sign in and complete MFA
+    A->>D: Create device record and random marker
     D-->>A: Device ID + verifier
     A-->>C: Set device cookie
-    C->>A: Request sau đó + device cookie
-    A->>D: Tra marker và trạng thái thiết bị
-    D-->>A: Thiết bị đã biết / trạng thái / thời hạn
-    A->>A: Kết hợp với tín hiệu khác để đánh giá rủi ro
+    C->>A: Subsequent request + device cookie
+    A->>D: Look up marker and device status
+    D-->>A: Known device / status / expiry
+    A->>A: Combine with other signals to assess risk
 ~~~
 
-### Marker không phải credential chính
+### Markers are not primary credentials
 
-Cookie nhận diện thiết bị có thể bị sao chép hoặc đánh cắp. Nó không nên tự động bỏ qua mật khẩu, passkey hoặc MFA. Nếu cookie bị lộ, attacker có thể làm request trông giống thiết bị quen thuộc.
+Device recognition cookies can be copied or stolen. They must never automatically bypass passwords, passkeys, or MFA. If a cookie is exposed, an attacker can make requests appear to come from a familiar device.
 
-Thiết kế cần:
+Design requirements:
 
-- Sinh marker ngẫu nhiên với CSPRNG, không mã hóa account ID hoặc dữ liệu dễ đoán.
-- Lưu verifier/digest phía server nếu cần tra cứu và thu hồi.
-- Dùng cookie Secure, HttpOnly, SameSite và scope domain/path phù hợp.
-- Đặt thời hạn, giới hạn số thiết bị và cho người dùng xem/thu hồi thiết bị.
-- Không dùng marker như một yếu tố duy nhất để khôi phục tài khoản.
-- Thay marker khi nghi ngờ bị sao chép và ghi audit.
+- Generate markers randomly using a CSPRNG; never encode account IDs or predictable data.
+- Store server-side verifiers/digests if lookup and revocation are needed.
+- Use `Secure`, `HttpOnly`, `SameSite` cookies with appropriate domain/path scope.
+- Set expiration, cap device counts, and let users view/revoke devices.
+- Never use a marker as the sole factor for account recovery.
+- Rotate markers when copying is suspected and record audit logs.
 
-### Thiết bị được nhớ không đồng nghĩa thiết bị được tin vô điều kiện
+### A remembered device is not unconditionally trusted
 
-“Remember this device” có thể giảm số lần step-up trong ngữ cảnh rủi ro thấp. Tuy nhiên, khi thiết bị có dấu hiệu bất thường, thay đổi recovery method hoặc thực hiện hành động đặc quyền, hệ thống vẫn có thể yêu cầu xác thực lại.
+"Remember this device" can reduce step-up frequency in low-risk contexts. However, when the device exhibits anomalies, changes recovery methods, or performs privileged actions, the system can still require re-authentication.
 
-## 7. Device binding và bằng chứng mật mã
+## 7. Device binding and cryptographic evidence
 
-**Device binding** liên kết một thiết bị hoặc ứng dụng với một khóa mật mã đã đăng ký. Khi truy cập, client chứng minh quyền kiểm soát khóa bằng cách ký challenge hoặc tạo proof theo giao thức.
+**Device binding** links a device or application to a registered cryptographic key. On access, the client proves key control by signing a challenge or generating a protocol proof.
 
-Khác với fingerprint, bằng chứng mật mã có thể xác minh bằng public key đã lưu ở server. Nhưng nó vẫn chứng minh quyền kiểm soát khóa, không chứng minh tuyệt đối thiết bị sạch malware hoặc người dùng là chủ tài khoản.
+Unlike fingerprints, cryptographic proof can be verified using a server-stored public key. Still, it proves key control—not absolute assurance that the device is malware-free or operated by the account owner.
 
-### Luồng challenge-response
+### Challenge-response flow
 
-1. Server tạo nonce ngẫu nhiên, thời hạn ngắn và gắn với session/request.
-2. Client dùng khóa riêng đã đăng ký ký challenge cùng ngữ cảnh cần ràng buộc.
-3. Client gửi proof và key ID.
-4. Server tìm public key đã đăng ký, xác minh chữ ký, nonce, thời hạn và ngữ cảnh.
-5. Server đánh dấu nonce đã dùng để chống replay.
-6. Kết quả chỉ được dùng trong phạm vi device binding và chính sách đã xác định.
+1. The server generates a short-lived random nonce bound to the session/request.
+2. The client uses its registered private key to sign the challenge along with bound context.
+3. The client sends the proof and key ID.
+4. The server looks up the registered public key and verifies the signature, nonce, expiration, and context.
+5. The server marks the nonce used to prevent replay.
+6. The result is used strictly within defined device-binding and policy boundaries.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client device
     participant S as Server
-    C->>S: Yêu cầu challenge
-    S->>S: Tạo nonce + request context + expiry
+    C->>S: Request challenge
+    S->>S: Generate nonce + request context + expiry
     S-->>C: Challenge
-    C->>C: Ký challenge bằng private key
+    C->>C: Sign challenge with private key
     C->>S: key_id + signature + challenge_id
-    S->>S: Tìm public key, kiểm tra chữ ký và expiry
-    S->>S: Kiểm tra nonce chưa dùng và đánh dấu đã dùng
-    S-->>C: Proof hợp lệ hoặc từ chối
+    S->>S: Lookup public key, verify signature and expiry
+    S->>S: Check nonce unused and mark consumed
+    S-->>C: Valid proof or reject
 ~~~
 
-### Ràng buộc challenge
+### Challenge binding
 
-Challenge nên liên kết với:
+Challenges should bind to:
 
-- Account hoặc subject đang xác thực.
-- Session hoặc request cụ thể.
-- Hành động cần bảo vệ nếu đây là transaction signing.
-- Thời hạn ngắn và nonce dùng một lần.
-- Loại giao thức và phiên bản thuật toán đã cấu hình.
+- The authenticating account or subject.
+- The specific session or request.
+- The action to be protected if performing transaction signing.
+- A short lifetime and single-use nonce.
+- Configured protocol type and algorithm version.
 
-Nếu chữ ký chỉ bao phủ một chuỗi chung không có nonce, attacker có thể replay proof cũ. Nếu không ràng buộc account/session, proof của thiết bị này có thể bị dùng sai ngữ cảnh.
+If the signature covers only a generic string without a nonce, attackers can replay old proofs. Without account/session binding, one device's proof could be misused out of context.
 
-### Bảo vệ private key
+### Protecting private keys
 
-Khóa riêng nên được tạo và giữ trong vùng bảo vệ phù hợp như secure hardware hoặc keystore của nền tảng khi có thể. Không xuất private key ra log hoặc gửi về server. Cần có quy trình đăng ký, đổi thiết bị, backup, thu hồi và xử lý khi thiết bị bị mất.
+Private keys should be generated and kept in appropriate protected storage such as secure hardware or platform keystores where possible. Never output private keys to logs or transmit them to servers. Establish workflows for enrollment, device replacement, backup, revocation, and lost-device handling.
 
-Nếu malware có thể yêu cầu thiết bị ký challenge trong khi người dùng đã đăng nhập, device binding có thể không ngăn được mọi hành động của attacker. Có thể cần user verification, transaction confirmation hoặc step-up độc lập.
+If malware can prompt the device to sign challenges while the user is signed in, device binding alone may not stop every attacker action. User verification, transaction confirmation, or independent step-up may be required.
 
-## 8. Attestation và device posture
+## 8. Attestation and device posture
 
-**Attestation** là cơ chế để một bên chứng minh thuộc tính hoặc trạng thái của ứng dụng/thiết bị bằng bằng chứng được tạo theo trust model của nền tảng. Attestation có thể giúp server đánh giá app có phải bản được phát hành hợp lệ, thiết bị có đáp ứng một số điều kiện hoặc khóa có được tạo trong môi trường bảo vệ hay không.
+**Attestation** is a mechanism allowing a party to prove attributes or state of an app/device using evidence generated under the platform's trust model. Attestation can help servers evaluate whether an app is an authentic release, whether a device satisfies certain conditions, or whether a key was generated in a protected environment.
 
-Attestation không phải một khái niệm đồng nhất. Mỗi nền tảng có định dạng, trust root, mức bảo đảm, chính sách riêng tư và giới hạn khác nhau.
+Attestation is not a uniform concept. Each platform has different formats, trust roots, assurance levels, privacy policies, and limitations.
 
-### Các bước đánh giá
+### Evaluation steps
 
-1. Xác định nền tảng và loại attestation cần dùng.
-2. Xác minh chữ ký/chứng thư theo trust root đã cấu hình.
-3. Kiểm tra thời hạn, trạng thái thu hồi và phiên bản giao thức.
-4. Kiểm tra challenge/nonce để chống replay.
-5. Kiểm tra app identity, package/bundle và các thuộc tính được chứng minh.
-6. Ánh xạ kết quả vào chính sách thiết bị; không suy ra thuộc tính không được attestation bảo đảm.
-7. Lưu kết quả tối thiểu và thời điểm, không lưu dữ liệu dư thừa.
+1. Identify the platform and required attestation type.
+2. Verify signatures/certificates against configured trust roots.
+3. Check expiration, revocation status, and protocol version.
+4. Verify challenge/nonce to prevent replay.
+5. Verify app identity, package/bundle, and attested properties.
+6. Map results into device policy; do not infer properties not guaranteed by the attestation.
+7. Store minimal results and timestamps without retaining excess data.
 
-### MDM và endpoint management
+### MDM and endpoint management
 
-Trong môi trường doanh nghiệp, MDM hoặc endpoint management có thể cung cấp trạng thái thiết bị:
+In enterprise environments, MDM or endpoint management can supply device state:
 
-- Thiết bị còn thuộc tổ chức và được quản lý.
-- Mã hóa ổ đĩa đang bật.
-- Screen lock và chính sách cập nhật đáp ứng yêu cầu.
-- Thiết bị chưa bị đánh dấu mất hoặc thu hồi.
-- Ứng dụng bảo mật endpoint đang hoạt động theo báo cáo gần nhất.
+- Device still belongs to the organization and is managed.
+- Disk encryption is enabled.
+- Screen lock and patch policies meet requirements.
+- Device is not marked lost or retired.
+- Endpoint security agent is active per latest report.
 
-Dữ liệu MDM có thể trễ hoặc không có khi thiết bị offline. Một trạng thái compliant từ vài ngày trước không chứng minh thiết bị hiện tại vẫn compliant. Hãy kiểm tra freshness và có chính sách khi hệ thống quản lý không phản hồi.
+MDM data can lag or be unavailable when a device is offline. A compliant status from days ago does not prove the device is currently compliant. Check freshness and define policies for when management systems do not respond.
 
-### Không biến attestation thành phán quyết tuyệt đối
+### Do not turn attestation into an absolute gate
 
-Attestation có thể không khả dụng trên một số thiết bị hợp lệ, bị giới hạn bởi nền tảng hoặc thay đổi theo phiên bản hệ điều hành. Không nên khóa toàn bộ người dùng chỉ vì thiết bị không hỗ trợ một cơ chế nếu có phương thức thay thế an toàn phù hợp.
+Attestation may be unavailable on some legitimate devices, restricted by platforms, or change across OS versions. Avoid locking out all users simply because a device lacks support for a mechanism when a safe alternative exists.
 
-## 9. WebAuthn và tín hiệu liên quan đến authenticator
+## 9. WebAuthn and authenticator-related signals
 
-Passkey/WebAuthn có thể cung cấp một số thông tin liên quan đến authenticator:
+Passkeys/WebAuthn can provide several authenticator-related details:
 
-- Credential ID và public key đã đăng ký.
-- RP ID và origin được xác minh theo WebAuthn.
-- User presence và user verification flags.
-- Backup eligibility (BE) và backup state (BS).
-- Sign counter nếu authenticator cung cấp.
-- Attestation information trong quá trình đăng ký nếu được yêu cầu và chấp nhận.
+- Registered credential ID and public key.
+- RP ID and origin verified per WebAuthn.
+- User presence and user verification flags.
+- Backup eligibility (BE) and backup state (BS).
+- Sign counter if provided by the authenticator.
+- Attestation information during registration if requested and accepted.
 
-Những thông tin này cần được diễn giải đúng.
+These details must be interpreted accurately.
 
-### User verification không phải device posture
+### User verification is not device posture
 
-UV cho biết authenticator đã thực hiện kiểm tra người dùng theo cơ chế của nó, chẳng hạn PIN hoặc sinh trắc học cục bộ. UV không cho biết hệ điều hành đã cập nhật, ổ đĩa đã mã hóa hoặc thiết bị không có malware.
+UV indicates the authenticator verified the user via its own mechanism, such as a PIN or local biometrics. UV does not indicate that the OS is patched, disk encryption is on, or the device is free of malware.
 
-### Backup eligibility và backup state
+### Backup eligibility and backup state
 
-Credential có thể được thiết kế để sao lưu/đồng bộ qua hệ sinh thái của nhà cung cấp. BE/BS giúp RP hiểu đặc tính backup của credential theo WebAuthn. Không nên mặc định credential đồng bộ là yếu hoặc credential không đồng bộ luôn an toàn hơn; cần xem threat model, khả năng phục hồi và yêu cầu assurance.
+Credentials may be designed to back up/sync across a provider's ecosystem. BE/BS help the RP understand a credential's backup characteristics under WebAuthn. Do not assume synced credentials are inherently weak or non-synced credentials are always safer; consider the threat model, recoverability, and assurance requirements.
 
 ### Sign counter
 
-Một số authenticator cung cấp signature counter để phát hiện một số trường hợp clone. Tuy nhiên, passkey đồng bộ và nhiều authenticator hiện đại có thể không duy trì counter tăng đơn điệu. Counter bằng 0 hoặc không tăng không tự chứng minh credential bị clone. Hãy tuân theo hướng dẫn WebAuthn, xem xét loại authenticator và kết hợp tín hiệu khác.
+Some authenticators provide a signature counter to help detect certain cloning scenarios. However, synced passkeys and many modern authenticators may not maintain a monotonically incrementing counter. A zero or non-incrementing counter does not automatically prove a credential is cloned. Follow WebAuthn guidance, consider authenticator type and deployment profile.
 
-### Attestation trong WebAuthn
+### Attestation in WebAuthn
 
-Attestation có thể cung cấp thông tin về authenticator trong lúc đăng ký, nhưng có hệ sinh thái passkey cố ý giảm hoặc ẩn thông tin định danh thiết bị để bảo vệ quyền riêng tư. RP chỉ nên yêu cầu và sử dụng attestation khi có mục đích rõ, hỗ trợ phù hợp và chính sách đã công bố.
+Attestation can provide authenticator details during registration, though some passkey ecosystems intentionally minimize or omit device-identifying details to protect privacy. RPs should request and use attestation only when there is a clear purpose, appropriate support, and disclosed policy.
 
-## 10. Đánh giá anomaly theo ngữ cảnh
+## 10. Contextual anomaly assessment
 
-Device anomaly không nên được chấm điểm chỉ từ việc thiết bị có mới hay không. Hãy kết hợp tín hiệu với tài khoản, credential, hành động và chất lượng nguồn.
+Device anomalies should not be scored solely on whether a device is new. Combine signals with account, credential, action, and source quality.
 
-### Ví dụ các ngữ cảnh
+### Example contexts
 
-| Ngữ cảnh | Diễn giải có thể phù hợp |
+| Context | Appropriate interpretation |
 |---|---|
-| Thiết bị mới, passkey hợp lệ, không có sự kiện rủi ro khác | Có thể là thay thiết bị hợp pháp; tiếp tục theo chính sách và ghi nhận |
-| Cookie thiết bị quen thuộc nhưng recovery method vừa đổi | Cookie không đủ để giảm rủi ro; step-up hoặc review |
-| Thiết bị được MDM quản lý, posture mới và đạt | Tín hiệu tích cực trong phạm vi dữ liệu MDM chứng minh |
-| Browser fingerprint thay đổi sau cập nhật | Tín hiệu yếu; không tự động chặn |
-| Device-bound proof không hợp lệ hoặc nonce đã dùng | Bằng chứng binding thất bại; từ chối proof và đánh giá request |
-| Thiết bị bị đánh dấu mất trong MDM | Có căn cứ mạnh để chặn hoặc thu hồi thiết bị theo chính sách |
-| Attestation không khả dụng | Unknown; dùng fallback đã phê duyệt |
-| Thiết bị mới đồng thời có credential stuffing | Kết hợp tín hiệu để tăng mức kiểm soát |
+| New device, valid passkey, no other risk events | Likely legitimate device switch; proceed per policy and record |
+| Familiar device cookie, but recovery method recently changed | Cookie is insufficient to lower risk; step-up or review |
+| MDM-managed device, fresh compliant posture | Positive signal within the bounds of what MDM data proves |
+| Browser fingerprint changes after update | Weak signal; do not auto-block |
+| Invalid device-bound proof or reused nonce | Binding proof failed; reject proof and evaluate request |
+| Device marked lost in MDM | Strong basis to block or revoke device per policy |
+| Attestation unavailable | Unknown; use approved fallback |
+| New device concurrent with credential stuffing | Combine signals to raise control level |
 
-### Cẩn trọng với tín hiệu tương quan
+### Beware of correlated signals
 
-Một browser mới có thể đồng thời tạo fingerprint khác, cookie mới và user-agent khác. Đây có thể là ba biểu hiện của cùng một thay đổi môi trường, không phải ba bằng chứng độc lập.
+A new browser can simultaneously produce a different fingerprint, a new cookie, and a different user-agent. These may be three manifestations of one environment change, not three independent pieces of evidence.
 
-Tương tự, IP mới và vị trí mới có thể cùng xuất phát từ một mạng di động. Nếu cộng điểm riêng cho mọi biểu hiện mà không xét tương quan, risk score sẽ phóng đại bất thường.
+Similarly, a new IP and new location may both stem from one mobile network. Scoring every symptom independently without accounting for correlation artificially inflates risk scores.
 
-## 11. Phản ứng thích ứng
+## 11. Adaptive responses
 
-Phản ứng phải tương xứng với độ tin cậy của tín hiệu và hậu quả của hành động.
+Responses must be proportional to signal confidence and action consequences.
 
-| Mức/loại tín hiệu | Phản ứng có thể chọn |
+| Signal level/type | Possible response |
 |---|---|
-| Thiết bị mới nhưng rủi ro thấp | Cho phép sau authentication bình thường; ghi nhận thiết bị mới |
-| Thiết bị mới và hành động nhạy cảm | Step-up bằng passkey/MFA hoặc xác thực lại |
-| Fingerprint bất thường nhưng nguồn yếu | Observe, không tự động khóa tài khoản |
-| Posture không đạt chính sách bắt buộc | Hạn chế tài nguyên doanh nghiệp hoặc yêu cầu thiết bị compliant |
-| Device-bound proof sai | Từ chối proof, không coi thiết bị đã được xác minh |
-| Attestation lỗi hoặc hết hạn | Thử lại có giới hạn hoặc fallback theo chính sách |
-| Thiết bị báo mất/thu hồi từ MDM | Chặn thiết bị và thu hồi session liên quan |
-| Có bằng chứng thiết bị bị xâm nhập | Thu hồi session/token, step-up hoặc incident response |
+| New device, low risk | Allow after normal authentication; record new device |
+| New device and sensitive action | Step-up with passkey/MFA or re-authentication |
+| Unusual fingerprint from weak source | Observe; do not automatically lock account |
+| Posture fails mandatory policy | Restrict enterprise resources or require compliant device |
+| Invalid device-bound proof | Reject proof; do not treat device as verified |
+| Attestation error or expired | Bounded retry or policy fallback |
+| Device reported lost/revoked in MDM | Block device and revoke related sessions |
+| Evidence of device compromise | Revoke sessions/tokens, step-up, or incident response |
 
-### Step-up đúng loại rủi ro
+### Match step-up to the risk type
 
-Nếu rủi ro là thiết bị bị sao chép cookie, chỉ yêu cầu mật khẩu có thể không đủ nếu mật khẩu cũng đã bị lộ. Nếu rủi ro là thiết bị không compliant, yêu cầu OTP không sửa được posture. Cần chọn kiểm soát giải quyết nguyên nhân:
+If the risk is a copied device cookie, requiring only a password may fail if the password is also exposed. If the risk is a non-compliant device, requesting an OTP does not fix posture. Choose controls addressing the root cause:
 
-- Credential theft: passkey hoặc xác thực chống phishing, thu hồi session.
-- Device posture: kiểm tra MDM/attestation hoặc dùng thiết bị compliant.
-- Session replay: thu hồi cookie/token, nonce và sender-constraining.
-- Hành động giá trị cao: xác thực lại và kiểm tra quyền riêng.
+- Credential theft: passkeys or phishing-resistant authentication, session revocation.
+- Device posture: MDM/attestation check or requiring a compliant device.
+- Session replay: cookie/token revocation, nonces, and sender-constraining.
+- High-value actions: re-authentication and separate permission checks.
 
-### Không để risk signal bỏ qua yêu cầu tối thiểu
+### Never let risk signals bypass minimum requirements
 
-Thiết bị quen thuộc hoặc posture đạt không được phép bỏ qua MFA bắt buộc, user verification hoặc kiểm tra quyền. Risk-based authentication chỉ điều chỉnh bước bổ sung; không hạ mức assurance tối thiểu do chính sách yêu cầu.
+A familiar device or passing posture must never bypass mandatory MFA, user verification, or permission checks. Risk-based authentication only adjusts additional steps; it never lowers policy-mandated minimum assurance.
 
-## 12. Vòng đời thiết bị
+## 12. Device lifecycle
 
-Device registry cần có vòng đời rõ ràng, giống như credential registry.
+A device registry requires a clear lifecycle, much like a credential registry.
 
-### Đăng ký
+### Enrollment
 
-- Chỉ đăng ký thiết bị sau khi tài khoản đã được xác thực đủ mạnh.
-- Hiển thị tên/mô tả thiết bị cho người dùng kiểm tra.
-- Lưu loại tín hiệu, nguồn và thời điểm đăng ký.
-- Nếu có khóa mật mã, lưu public key và metadata cần thiết; private key ở lại client.
-- Không cấp trạng thái trusted vĩnh viễn.
+- Enroll devices only after the account is sufficiently authenticated.
+- Display device name/description for user inspection.
+- Store signal type, source, and enrollment timestamp.
+- If using cryptographic keys, store the public key and necessary metadata; keep the private key on the client.
+- Never grant permanent trusted status.
 
-### Cập nhật
+### Updates
 
-- Làm mới posture theo chu kỳ và khi có sự kiện.
-- Ghi nhận thay đổi browser/OS mà không mặc định đó là thiết bị khác.
-- Xác minh lại attestation khi cần.
-- Cập nhật trạng thái sau khi thiết bị được sửa chữa, cài lại hoặc chuyển chủ sở hữu.
+- Refresh posture periodically and upon events.
+- Record browser/OS changes without assuming a different device.
+- Re-verify attestation when needed.
+- Update status after device repair, OS reinstall, or ownership transfer.
 
-### Thu hồi
+### Revocation
 
-Thu hồi khi:
+Revoke when:
 
-- Người dùng báo mất hoặc bán thiết bị.
-- Thiết bị bị xóa khỏi MDM hoặc tổ chức.
-- Khóa thiết bị bị nghi lộ.
-- Phát hiện session theft hoặc hoạt động bất thường.
-- Thiết bị không còn đáp ứng chính sách bắt buộc.
+- The user reports the device lost or sold.
+- The device is removed from MDM or the organization.
+- Device keys are suspected compromised.
+- Session theft or anomalous activity is detected.
+- The device no longer meets mandatory policy.
 
-Thu hồi device marker không nhất thiết thu hồi session cookie đã bị sao chép nếu hai thứ không có mapping. Cần xác định và thu hồi các session/token liên quan theo chính sách.
+Revoking a device marker does not necessarily revoke copied session cookies unless a mapping exists. Identify and revoke related sessions/tokens per policy.
 
-### Thiết bị dùng chung
+### Shared devices
 
-Kiosk, máy quầy, máy phòng lab và máy gia đình dùng chung không nên được đánh dấu “trusted” cho một cá nhân theo cách làm lộ phiên người dùng tiếp theo. Cần:
+Kiosks, counter terminals, lab machines, and shared family computers should not be marked "trusted" for an individual in a way that exposes the next user's session. Requirements:
 
-- Tách user session và device identity.
-- Logout rõ ràng, xóa dữ liệu cục bộ và browser profile khi cần.
-- Không lưu cookie ghi nhớ thiết bị dùng chung nếu không phù hợp.
-- Có timeout ngắn và giới hạn hành động.
-- Yêu cầu người dùng xác thực riêng cho mỗi phiên.
+- Separate user sessions from device identity.
+- Explicit logout, clearing local data and browser profiles as needed.
+- Do not persist remember-device cookies on shared devices when inappropriate.
+- Short timeouts and restricted actions.
+- Require individual user authentication per session.
 
-## 13. Rủi ro riêng tư và khả năng tiếp cận
+## 13. Privacy and accessibility risks
 
-Fingerprint và device tracking có thể tạo hồ sơ dài hạn về thiết bị và hoạt động của một người. Việc thu thập cần giới hạn theo mục đích bảo vệ tài khoản.
+Fingerprints and device tracking can build long-term profiles of a person's devices and activities. Collection must be strictly scoped to account protection.
 
 ### Data minimization
 
-- Chỉ thu thập thuộc tính cần thiết để đánh giá rủi ro cụ thể.
-- Tránh fingerprint bền vững liên website.
-- Đặt thời hạn lưu và xóa dữ liệu thiết bị không còn hoạt động.
-- Hạn chế ai có thể xem device history và posture.
-- Không đưa raw fingerprint, attestation token hoặc private data vào log chung.
-- Thông báo rõ thiết bị nào được ghi nhớ và cách người dùng thu hồi.
+- Collect only attributes needed for specific risk assessments.
+- Avoid persistent cross-site fingerprinting.
+- Set retention periods and purge inactive device data.
+- Restrict who can view device history and posture.
+- Do not put raw fingerprints, attestation tokens, or private data into general logs.
+- Clearly notify users which devices are remembered and how to revoke them.
 
-### Tránh phân biệt đối xử
+### Avoiding discrimination
 
-Người dùng có thể hợp lệ khi:
+Users may legitimately:
 
-- Dùng thiết bị cũ hoặc không hỗ trợ attestation.
-- Thường xuyên xóa cookie vì lý do riêng tư.
-- Dùng browser chống fingerprinting.
-- Sử dụng công nghệ hỗ trợ hoặc cấu hình đặc biệt.
-- Đăng nhập từ máy dùng chung hoặc thiết bị được tổ chức cấp tạm.
+- Use older devices or devices without attestation support.
+- Clear cookies frequently for privacy.
+- Use anti-fingerprinting browsers.
+- Use assistive technology or specialized configurations.
+- Sign in from shared machines or temporary organization-issued hardware.
 
-Không nên biến các đặc điểm đó thành căn cứ tự động từ chối nếu có phương thức xác minh thay thế phù hợp. Đo tỷ lệ step-up và từ chối giữa các loại thiết bị/nhóm người dùng trong phạm vi hợp pháp, rồi điều tra chênh lệch.
+Do not turn such traits into automatic denial grounds when safe alternative verification exists. Measure step-up and denial rates across device types/user groups within legal limits and investigate disparities.
 
-## 14. Tình huống thực hành: thiết bị mới truy cập hệ thống quản trị
+## 14. Practice scenario: new device accessing an admin system
 
-**Bối cảnh:** Một quản trị viên thường đăng nhập bằng laptop công ty có MDM. Hôm nay người này dùng laptop cá nhân để xem bảng điều khiển. Browser fingerprint mới, không có device cookie, nhưng passkey đã đăng ký xác thực thành công với user verification.
+**Context:** An administrator usually signs in with an MDM-managed company laptop. Today they use a personal laptop to view the dashboard. Browser fingerprint is new, there is no device cookie, yet the enrolled passkey authenticates successfully with user verification.
 
-### Đánh giá
+### Assessment
 
-1. Fingerprint và cookie mới chỉ cho biết client chưa được nhận diện.
-2. Passkey hợp lệ xác minh quyền kiểm soát credential và ràng buộc RP/origin theo WebAuthn.
-3. Passkey không chứng minh laptop cá nhân đạt posture của công ty.
-4. Tài khoản có quyền quản trị nên policy có thể yêu cầu thiết bị compliant.
-5. MDM không có bản ghi thiết bị cá nhân; đây là trạng thái unknown, không phải bằng chứng thiết bị độc hại.
+1. New fingerprint and cookie only indicate the client is unrecognized.
+2. Valid passkey verifies credential control and RP/origin binding per WebAuthn.
+3. The passkey does not prove the personal laptop satisfies company posture.
+4. Because the account has admin privileges, policy may require a managed, compliant device.
+5. MDM has no record of the personal laptop; this is an `unknown` state, not proof of a malicious device.
 
-### Phản ứng
+### Response
 
-- Cho phép truy cập trang thông tin công khai hoặc tài nguyên ít nhạy cảm nếu chính sách cho phép.
-- Chặn hoặc giới hạn thao tác quản trị yêu cầu thiết bị được quản lý.
-- Yêu cầu người dùng chuyển sang laptop compliant hoặc thực hiện quy trình ngoại lệ có phê duyệt.
-- Ghi nhận thiết bị mới với thời hạn và quyền tối thiểu nếu người dùng muốn ghi nhớ.
-- Không cấp trạng thái trusted cho laptop cá nhân chỉ vì passkey thành công.
+- Allow viewing public information or low-sensitivity resources if policy permits.
+- Block or restrict administrative actions requiring a managed device.
+- Ask the user to switch to a compliant laptop or follow an approved exception workflow.
+- Record the new device with bounded lifetime and minimal privileges if the user chooses to remember it.
+- Do not grant trusted status to the personal laptop simply because passkey verification succeeded.
 
-### Kịch bản thiết bị bị mất
+### Lost device scenario
 
-Nếu MDM đánh dấu laptop công ty bị mất, hệ thống nên:
+If MDM flags the company laptop as lost, the system should:
 
-1. Thu hồi device binding và marker liên quan.
-2. Thu hồi session/token được liên kết với thiết bị nếu có thể xác định.
-3. Yêu cầu xác thực lại trên thiết bị khác.
-4. Kiểm tra credential hoặc recovery method mới được thêm.
-5. Điều tra request sau thời điểm thiết bị mất.
+1. Revoke related device bindings and markers.
+2. Revoke sessions/tokens linked to the device where identifiable.
+3. Require re-authentication on another device.
+4. Audit recently added credentials or recovery methods.
+5. Investigate requests occurring after the time the device was lost.
 
-## 15. Kiểm thử device anomaly
+## 15. Testing device anomalies
 
-Kiểm thử trong môi trường được phép, dùng tài khoản và thiết bị thử nghiệm:
+Test in authorized environments using test accounts and test devices:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| Đăng nhập từ browser mới | Ghi nhận tín hiệu thiết bị mới; không tự động kết luận chiếm tài khoản |
-| Cookie thiết bị bị xóa | Thiết bị có thể được nhận diện là mới; authentication vẫn bắt buộc |
-| Device marker bị sao chép | Không được coi marker là bằng chứng đủ; phát hiện qua binding/risk khác khi có |
-| User-agent bị giả | Không dùng user-agent làm bằng chứng thiết bị mạnh |
-| Browser cập nhật làm fingerprint thay đổi | Không tự động khóa tài khoản |
-| Device-bound signature sai | Từ chối proof |
-| Challenge hết hạn hoặc nonce đã dùng | Từ chối replay |
-| Public key bị thu hồi | Không chấp nhận proof bằng khóa đó |
-| Attestation signature sai | Từ chối kết quả attestation |
-| Attestation hết hạn hoặc trust chain không hợp lệ | Đánh dấu không hợp lệ/unknown theo chính sách |
-| MDM posture cũ | Không coi dữ liệu cũ là trạng thái hiện tại |
-| Thiết bị bị đánh dấu mất | Chặn hoặc thu hồi theo chính sách |
-| Passkey backup state thay đổi | Đánh giá theo profile; không tự động kết luận clone |
-| Sign counter không tăng với passkey đồng bộ | Không kết luận clone chỉ từ counter |
-| Thiết bị dùng chung | Không gắn session cá nhân lâu dài cho người dùng tiếp theo |
-| Risk engine không nhận được device signal | Fallback an toàn, không bỏ qua authentication bắt buộc |
-| Người dùng hợp lệ dùng browser privacy mode | Có phương thức thay thế, không khóa mặc định |
-| Thiết bị mới yêu cầu hành động quản trị | Step-up/posture check theo chính sách |
+| Sign-in from new browser | Record new-device signal; do not auto-conclude account takeover |
+| Device cookie cleared | Device may be seen as new; authentication remains mandatory |
+| Copied device marker | Never treat marker as sufficient proof; detect via binding/other risk where present |
+| Spoofed user-agent | Do not use user-agent as strong device proof |
+| Browser update changes fingerprint | Do not auto-lock account |
+| Invalid device-bound signature | Reject proof |
+| Expired challenge or reused nonce | Reject replay |
+| Revoked public key | Reject proofs using that key |
+| Invalid attestation signature | Reject attestation result |
+| Expired attestation or invalid trust chain | Mark invalid/unknown per policy |
+| Stale MDM posture | Do not treat stale data as current state |
+| Device flagged lost | Block or revoke per policy |
+| Passkey backup state changes | Evaluate per profile; do not auto-conclude cloning |
+| Non-incrementing sign counter on synced passkey | Do not conclude cloning from counter alone |
+| Shared device | Never persist personal session for the next user |
+| Risk engine misses device signal | Safe fallback; never skip mandatory authentication |
+| Legitimate user in browser privacy mode | Alternative method available; no default lockout |
+| New device requests admin action | Step-up/posture check per policy |
 
-### Chỉ số theo dõi
+### Monitoring metrics
 
-- Tỷ lệ đăng nhập từ thiết bị mới theo ứng dụng và loại client.
-- Tỷ lệ false positive do fingerprint hoặc cookie thay đổi.
-- Tỷ lệ step-up thành công và tỷ lệ người dùng bỏ dở.
-- Tỷ lệ thiết bị compliant/unknown/non-compliant.
-- Tuổi dữ liệu posture và tỷ lệ nguồn MDM không khả dụng.
-- Số device marker hoặc khóa bị thu hồi.
-- Số sự cố session theft có liên quan đến thiết bị.
-- Chênh lệch từ chối giữa loại thiết bị, browser và công nghệ hỗ trợ.
+- New-device sign-in rate by application and client type.
+- False positive rate caused by fingerprint or cookie changes.
+- Step-up success rate and abandonment rate.
+- Ratio of compliant/unknown/non-compliant devices.
+- Posture data age and MDM source unavailability rate.
+- Count of revoked device markers or keys.
+- Session theft incidents involving devices.
+- Denial disparities across device types, browsers, and assistive technologies.
 
-Không tối ưu chỉ theo số lượng thiết bị nhận diện được. Mục tiêu là giảm rủi ro với mức thu thập và ma sát hợp lý.
+Do not optimize solely for how many devices are recognized. The goal is reducing risk with reasonable data collection and friction.
 
-## 16. Checklist thiết kế device anomaly
+## 16. Device anomaly design checklist
 
-- [ ] Phân biệt device recognition, device binding, user authentication và device posture.
-- [ ] Thiết bị mới được xem là tín hiệu, không phải bằng chứng tấn công.
-- [ ] Mỗi signal có nguồn, thời điểm, confidence, integrity và TTL.
-- [ ] User-agent/fingerprint không được coi là định danh mật mã.
-- [ ] Device cookie được sinh ngẫu nhiên, có expiry, verifier và khả năng thu hồi.
-- [ ] Cookie thiết bị không thay thế password/passkey/MFA.
-- [ ] Device binding dùng challenge ngẫu nhiên, hết hạn, gắn với session/request và chống replay.
-- [ ] Private key được bảo vệ ở client; server chỉ lưu public key và metadata cần thiết.
-- [ ] Attestation được xác minh theo trust root, nonce, thời hạn và trạng thái thu hồi.
-- [ ] MDM posture có freshness; trạng thái unknown không bị hiểu nhầm là compliant.
-- [ ] WebAuthn UV, BE/BS và sign counter được diễn giải theo đúng đặc tính authenticator.
-- [ ] Không dùng sign counter đơn lẻ để kết luận passkey bị clone.
-- [ ] Phản ứng risk-based phù hợp với nguyên nhân: step-up, posture check, restrict hoặc revoke.
-- [ ] Thiết bị quen thuộc không được bỏ qua assurance tối thiểu và authorization.
-- [ ] Có quy trình đăng ký, cập nhật, thu hồi, thiết bị mất và thiết bị dùng chung.
-- [ ] Dữ liệu fingerprint/posture được tối thiểu hóa, giới hạn lưu và kiểm soát truy cập.
-- [ ] Có fallback công bằng cho thiết bị không hỗ trợ attestation hoặc browser privacy mode.
-- [ ] Kiểm thử spoofing, replay, cookie theft, stale posture và false positive.
+- [ ] Distinguish device recognition, device binding, user authentication, and device posture.
+- [ ] Treat new devices as signals, not proof of attack.
+- [ ] Every signal has provenance, timestamp, confidence, integrity, and TTL.
+- [ ] User-agent/fingerprints are never treated as cryptographic identifiers.
+- [ ] Device cookies are randomly generated with expiry, verifiers, and revocation support.
+- [ ] Device cookies do not replace passwords/passkeys/MFA.
+- [ ] Device binding uses random, expiring challenges bound to session/request with replay protection.
+- [ ] Private keys are protected on the client; the server stores only public keys and necessary metadata.
+- [ ] Attestation is verified against trust root, nonce, expiration, and revocation status.
+- [ ] MDM posture tracks freshness; `unknown` is never mistaken for `compliant`.
+- [ ] WebAuthn UV, BE/BS, and sign counter are interpreted accurately per authenticator characteristics.
+- [ ] Never use sign counter alone to conclude a passkey was cloned.
+- [ ] Risk-based responses match root causes: step-up, posture check, restrict, or revoke.
+- [ ] Familiar devices never bypass minimum assurance or authorization.
+- [ ] Lifecycles cover enrollment, updates, revocation, lost devices, and shared devices.
+- [ ] Fingerprint/posture data is minimized, retention-limited, and access-controlled.
+- [ ] Fair fallbacks exist for devices lacking attestation support or using browser privacy mode.
+- [ ] Test spoofing, replay, cookie theft, stale posture, and false positives.
 
-## Ghi nhớ
+## Key Takeaways
 
-Device anomaly là tín hiệu về thiết bị hoặc môi trường client khác với ngữ cảnh đã biết. Nó có thể đến từ fingerprint, cookie, posture, attestation, MDM hoặc bằng chứng kiểm soát khóa. Các nguồn này có mức bảo đảm khác nhau: fingerprint và cookie dễ thay đổi hoặc bị sao chép; device-bound proof mạnh hơn về quyền kiểm soát khóa; attestation/MDM chỉ chứng minh những thuộc tính mà trust model của chúng thực sự bảo đảm.
+Device anomaly is a signal indicating a device or client environment differs from known context. It can originate from fingerprints, cookies, posture, attestation, MDM, or key-control proofs. These sources provide differing assurance levels: fingerprints and cookies are easy to alter or copy; device-bound proofs offer stronger evidence of key control; attestation/MDM only prove attributes guaranteed by their specific trust models.
 
-Thiết bị quen thuộc không chứng minh người dùng là chủ tài khoản, và thiết bị mới không chứng minh có tấn công. Hãy kết hợp tín hiệu với credential, lịch sử tài khoản và hành động; chọn step-up hoặc giới hạn theo rủi ro; quản lý vòng đời thiết bị; đồng thời bảo vệ quyền riêng tư và cung cấp phương thức thay thế công bằng.
+A familiar device does not prove the user is the account owner, and a new device does not prove an attack. Combine signals with credentials, account history, and actions; apply risk-based step-up or restrictions; manage the device lifecycle; and protect privacy while offering fair alternatives.

@@ -1,26 +1,26 @@
-# Content-type validation: xác thực kiểu nội dung cho API và JSON để ngăn parser confusion
+# Content-type validation: verifying media types for APIs and JSON to prevent parser confusion
 
-> **Chương:** API và JSON  
+> **Chapter:** APIs and JSON  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Chủ đề:** Content-type validation — kiểm tra và cưỡng chế định dạng body mà API thực sự hỗ trợ, nhất quán giữa gateway, middleware, parser và xử lý nghiệp vụ; phòng tránh việc dữ liệu không tin cậy bị phân tích bởi một interpreter không mong muốn. Đây là một lớp phòng vệ trong injection prevention, **không thay schema validation, parameterization, authorization hoặc kiểm soát tài nguyên**.
+> **Topic:** Content-type validation — inspecting and enforcing the body format an API actually supports, consistently across gateway, middleware, parser, and business logic; preventing untrusted data from being parsed by an unintended interpreter. This is one defense layer within injection prevention, **not a substitute for schema validation, parameterization, authorization, or resource controls**.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **HTTP `Content-Type`**, **`Accept`**, **`Content-Encoding`**, **MIME/media type**, **charset**, định dạng bytes thực tế và schema nghiệp vụ.
-2. Giải thích cách một API chấp nhận quá nhiều media type hoặc tự động “đoán” parser có thể tạo **parser confusion**, ngầm mở XML/YAML/form/multipart decoder, hoặc bypass những chốt kiểm tra đầu vào.
-3. Thiết kế allowlist media type **theo endpoint**, parse header đúng grammar, quy định rõ cách xử lý parameter, vendor `+json`, duplicate/malformed `Content-Type` và body vắng mặt.
-4. Trả mã lỗi theo hợp đồng: `415 Unsupported Media Type` khi không hỗ trợ representation của request; `400` với JSON lỗi cú pháp; `413` cho body quá lớn; `422` khi schema/semantic validation không đạt nếu API chọn quy ước đó.
-5. Đặt kiểm tra media type **trước bộ parser và xử lý side effect**, phối hợp body-byte limit, decompression policy và JSON parsing an toàn.
-6. Áp dụng ví dụ bằng **Node.js/Express**, **Python/FastAPI** và **Java/Spring**, hiểu chính xác phạm vi an toàn của từng mẫu.
-7. Xử lý các luồng đặc biệt: JSON webhooks, HMAC raw body, JSON Patch, GraphQL over HTTP, multipart file upload, HTML/form clients, legacy `text/plain` và compressed requests.
-8. Phân biệt request Content-Type validation với **response Content-Type/nosniff**, **CORS/CSRF** và **file signature/type inspection**.
-9. Viết ma trận kiểm thử end-to-end qua reverse proxy/framework gồm header phân biệt chữ hoa/thường, parameters, charset, duplicate values, missing headers, wrong bytes, decompression và parser mismatch.
+1. Distinguish **HTTP `Content-Type`**, **`Accept`**, **`Content-Encoding`**, **MIME/media types**, **charset**, actual wire bytes, and business schemas.
+2. Explain how an API accepting overly broad media types or auto-"guessing" parsers creates **parser confusion**, silently opens XML/YAML/form/multipart decoders, or bypasses input checks.
+3. Design **per-endpoint** media-type allowlists, parse headers according to proper grammar, and define clear rules for parameters, vendor `+json`, duplicate/malformed `Content-Type`, and absent bodies.
+4. Return contract-compliant status codes: `415 Unsupported Media Type` when the request representation is unsupported; `400` for syntactically invalid JSON; `413` for oversized bodies; `422` for schema/semantic validation failures if chosen by API convention.
+5. Place media-type checks **before parsers and side effects**, pairing them with body-byte caps, decompression policies, and safe JSON parsing.
+6. Apply examples in **Node.js/Express**, **Python/FastAPI**, and **Java/Spring**, understanding the exact safety scope of each pattern.
+7. Handle special flows: JSON webhooks, raw-body HMAC verification, JSON Patch, GraphQL over HTTP, multipart file uploads, HTML/form clients, legacy `text/plain`, and compressed requests.
+8. Distinguish request `Content-Type` validation from **response `Content-Type`/`nosniff`**, **CORS/CSRF**, and **file signature/type inspection**.
+9. Design an end-to-end test matrix through reverse proxies/frameworks covering case sensitivity, parameters, charsets, duplicate headers, missing headers, mismatched bytes, decompression, and parser mismatches.
 
-## 1. Content-Type là gì?
+## 1. What is `Content-Type`?
 
-HTTP header `Content-Type` mô tả **media type của representation** được gửi trong message body. Ví dụ:
+The HTTP `Content-Type` header describes the **media type of the representation** carried in the message body. Example:
 
 ```http
 POST /api/orders
@@ -29,22 +29,22 @@ Content-Type: application/json
 {"productId":"p-1001","quantity":2}
 ```
 
-Header nói rằng client **khai báo** body là JSON. Nó không chứng minh bytes thực sự có JSON hợp lệ, càng không chứng minh các field hợp lệ hoặc người gọi được phép tạo đơn hàng.
+The header states what the client **claims** the body is—JSON. It does not prove the bytes actually form valid JSON, much less that fields are valid or the caller is authorized to create an order.
 
-### 1.1. Bốn câu hỏi khác nhau
+### 1.1. Four distinct questions
 
-| Câu hỏi | Lớp kiểm soát | Ví dụ |
+| Question | Control layer | Example |
 |---|---|---|
-| Client muốn server hiểu body theo **định dạng nào**? | `Content-Type` và endpoint media-type allowlist | `application/json` |
-| Bytes có **đúng cú pháp của định dạng đó** không? | JSON/XML/form parser | `JSON.parse` |
-| Dữ liệu có **đúng schema/kiểu/giới hạn nghiệp vụ** không? | Runtime schema validation | `quantity` là số nguyên trong khoảng cho phép |
-| Caller có **được quyền thực hiện thao tác** không? | Authentication/authorization | User thuộc tenant của `productId` |
+| In **which format** does the client want the server to read the body? | `Content-Type` and endpoint media-type allowlist | `application/json` |
+| Do the bytes match **that format's syntax**? | JSON/XML/form parser | `JSON.parse` |
+| Does the data match **schema/types/business limits**? | Runtime schema validation | `quantity` is an integer within range |
+| Is the caller **authorized to perform the operation**? | Authentication/authorization | User belongs to `productId`'s tenant |
 
-Mỗi lớp bắt một nhóm lỗi khác nhau. Một chuỗi JSON có syntax hợp lệ không tự chứng minh nó an toàn để ghép vào SQL, render thành HTML, dùng làm filename hoặc biến thành shell command.
+Each layer catches a different failure class. Syntactically valid JSON never proves the data is safe to concatenate into SQL, render as HTML, use as a filename, or pass to a shell command.
 
-### 1.2. HTTP header là lời khai của client, không phải tín hiệu tin cậy
+### 1.2. HTTP headers are client claims, not trust signals
 
-Một caller có thể tự gửi:
+A caller can send:
 
 ```http
 POST /api/orders
@@ -53,9 +53,9 @@ Content-Type: text/plain
 {"productId":"p-1001","quantity":2}
 ```
 
-Body nhìn giống JSON nhưng header nói `text/plain`. Nếu endpoint chỉ nhận JSON, ứng dụng nên **từ chối request không hỗ trợ media type**, thay vì cố sniff bytes và parse như JSON để “thân thiện”.
+The body looks like JSON, yet the header says `text/plain`. If the endpoint accepts only JSON, the app should **reject unsupported media types**, rather than sniffing bytes and parsing as JSON to be "helpful".
 
-Ngược lại:
+Conversely:
 
 ```http
 POST /api/orders
@@ -64,48 +64,48 @@ Content-Type: application/json
 productId=p-1001&quantity=2
 ```
 
-Header khai báo JSON nhưng bytes là dữ liệu giống form. Server **không nên fallback sang form parser** khi JSON parsing lỗi. Phản hồi phù hợp là lỗi cú pháp JSON theo hợp đồng.
+The header claims JSON while the bytes look like form data. The server **must not fall back to a form parser** when JSON parsing fails. The proper response is a JSON syntax error per contract.
 
-### 1.3. MIME type và media type
+### 1.3. MIME types and media types
 
-Media type thường có cấu trúc:
+Media types follow the structure:
 
 ```text
 type "/" subtype *( ";" parameter )
 ```
 
-Một số ví dụ:
+Examples:
 
-- `application/json`: JSON thông thường.
-- `application/problem+json`: định dạng JSON cho problem details.
-- `application/merge-patch+json`: JSON Merge Patch, **semantics khác** JSON object thường.
-- `application/json-patch+json`: JSON Patch, chứa danh sách thao tác, không phải request update object bất kỳ.
-- `application/x-www-form-urlencoded`: dữ liệu form được URL-encode.
-- `multipart/form-data; boundary=...`: multipart, cần boundary để tách parts.
+- `application/json`: ordinary JSON.
+- `application/problem+json`: JSON format for problem details.
+- `application/merge-patch+json`: JSON Merge Patch, with **different semantics** from ordinary JSON objects.
+- `application/json-patch+json`: JSON Patch, containing an operation list rather than an arbitrary object update.
+- `application/x-www-form-urlencoded`: URL-encoded form data.
+- `multipart/form-data; boundary=...`: multipart, requiring a boundary to separate parts.
 - `text/plain; charset=utf-8`: plain text.
-- `application/xml` hoặc `text/xml`: XML nếu endpoint thật sự hỗ trợ.
+- `application/xml` or `text/xml`: XML when an endpoint genuinely supports it.
 
-**Mỗi media type được chấp nhận cần gắn với parser và schema riêng**, không chỉ vì mọi định dạng đều “có thể chứa các field tương tự”.
+**Every accepted media type must map to its own parser and schema**, not merely share handling because multiple formats "carry similar fields".
 
-## 2. Content-Type khác Accept và Content-Encoding
+## 2. `Content-Type` vs. `Accept` and `Content-Encoding`
 
-### 2.1. `Content-Type` mô tả representation của request
+### 2.1. `Content-Type` describes the request's representation
 
-Ví dụ `POST /api/orders` nhận JSON:
+For example, `POST /api/orders` expects JSON:
 
 ```http
 Content-Type: application/json
 ```
 
-Nếu gửi `application/xml` vào cùng endpoint mà không hỗ trợ XML, phản hồi có thể là `415 Unsupported Media Type`.
+If `application/xml` is sent to that endpoint without XML support, the response should be `415 Unsupported Media Type`.
 
-### 2.2. `Accept` nói về response mà client muốn nhận
+### 2.2. `Accept` states the response format the client wants
 
 ```http
 Accept: application/json
 ```
 
-`Accept` **không phải** bằng chứng rằng request body là JSON. Client có thể gửi form data nhưng yêu cầu response JSON:
+`Accept` is **not** proof that the request body is JSON. A client may submit form data while requesting a JSON response:
 
 ```http
 POST /api/login
@@ -115,9 +115,9 @@ Accept: application/json
 username=demo&password=example
 ```
 
-Nếu response negotiation không có representation phù hợp, một server có thể dùng `406 Not Acceptable` theo hợp đồng. **Không dùng 406 cho mọi Content-Type request không hỗ trợ** — đó là trách nhiệm của 415.
+If response negotiation finds no suitable representation, a server may return `406 Not Acceptable` per contract. **Never return 406 for unsupported request `Content-Type`**—that is 415's role.
 
-### 2.3. `Content-Encoding` mô tả chuyển đổi bytes như gzip
+### 2.3. `Content-Encoding` describes byte transformations like gzip
 
 ```http
 POST /api/orders
@@ -125,27 +125,27 @@ Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Ở đây body được nén gzip, và **sau giải nén** representation là JSON. Server cần:
+Here the body is gzip-compressed, and **after decompression** the representation is JSON. The server must:
 
-1. Chỉ chấp nhận các encoding có chính sách (ví dụ `identity` hoặc `gzip` nếu hỗ trợ).
-2. Giới hạn **compressed bytes** lẫn **decompressed bytes**; phòng decompression bombs.
-3. Không parse compressed bytes thành JSON.
-4. Không để proxy giải nén một lần, app lại giải nén lần nữa mà không thống nhất thông tin.
-5. Nếu không hỗ trợ encoding, từ chối theo hợp đồng; `415` có thể dùng cho unsupported content coding, và một số ứng dụng có thể thêm `Accept-Encoding` trong response theo chuẩn/phạm vi hỗ trợ.
+1. Accept only policy-approved encodings (e.g., `identity`, or `gzip` when explicitly supported).
+2. Cap both **compressed bytes** and **decompressed bytes** to prevent decompression bombs.
+3. Never feed compressed bytes directly into the JSON parser.
+4. Never let a proxy decompress once and the app decompress again inconsistently.
+5. Reject unsupported encodings per contract; `415` can apply to unsupported content codings, and some apps include `Accept-Encoding` in responses per standard/scope.
 
-**Lưu ý:** `Accept-Encoding` của client nói về content coding mong muốn cho **response**; không được dùng nó để quyết định request body đã được nén hay chưa.
+**Note:** A client's `Accept-Encoding` indicates desired codings for the **response**; never use it to decide whether the request body is compressed.
 
-### 2.4. Content-Type không phải tên file, extension hay body sniffing
+### 2.4. `Content-Type` is not filename, extension, or body sniffing
 
-Một filename `invoice.json` không chứng minh dữ liệu JSON. Magic bytes hoặc detector có thể giúp nhận biết một số file format nhưng **không thay** kiểm tra Content-Type của HTTP endpoint, parser và schema.
+A filename `invoice.json` does not prove the contents are JSON. Magic bytes or detectors help recognize certain file formats, yet **do not replace** HTTP endpoint `Content-Type` checks, parsers, and schemas.
 
-Đối với upload multipart, outer Content-Type thường là `multipart/form-data`, từng part còn có thể có Content-Type riêng. Không so sánh `req.headers["content-type"] === "image/png"` để quyết định ảnh upload vì outer representation không phải ảnh đơn lẻ.
+In multipart uploads, the outer `Content-Type` is `multipart/form-data`, while individual parts carry their own `Content-Type`. Never compare `req.headers["content-type"] === "image/png"` to validate an image upload because the outer representation is not a raw image.
 
-## 3. Threat model: server sai ở đâu khi tin Content-Type?
+## 3. Threat model: where do servers go wrong trusting `Content-Type`?
 
-### 3.1. Endpoint “tự hỗ trợ mọi định dạng” để tiện
+### 3.1. Endpoints "supporting every format" for convenience
 
-Một controller tự chọn:
+A controller tries:
 
 ```text
 if JSON parsing fails -> try XML
@@ -153,47 +153,47 @@ if XML parsing fails -> try YAML
 if YAML parsing fails -> try form
 ```
 
-Mỗi parser có grammar, kiểu dữ liệu, resource behavior và nguy cơ riêng. Việc fallback dựa trên bytes thay vì contract có thể mở các đường ngoài ý định:
+Each parser has its own grammar, types, resource behaviors, and risks. Falling back based on bytes instead of contract opens unintended paths:
 
-- XML với DTD/entity resolution nếu parser không harden.
-- YAML với object tags/constructors nếu loader không an toàn.
-- Form decoder có thể có semantics riêng về duplicate keys và array/object notation.
-- Một parser có thể tự chuyển dữ liệu thành kiểu khác, cho phép bypass validation ở tầng khác.
-- Parser có thể phát sinh side effect trước khi một parser khác kết luận lỗi.
+- XML with DTD/entity resolution if the parser is unhardened.
+- YAML with object tags/constructors if the loader is unsafe.
+- Form decoders with distinct semantics for duplicate keys and array/object notation.
+- Another parser coercing data into unexpected types, bypassing validation at another layer.
+- A parser causing side effects before failing over to the next parser.
 
-**Đúng:** endpoint khai báo đúng những media types được hỗ trợ, map từng type tới **một parser đã cấu hình** và schema cụ thể; không thử lần lượt những parser khác khi syntax lỗi.
+**Right approach:** each endpoint declares the exact media types it supports, mapping each type to **one configured parser** and specific schema; never try alternate parsers sequentially on syntax errors.
 
-### 3.2. Gateway và application thấy các header khác nhau
+### 3.2. Gateway and application see different headers
 
-Reverse proxy, API gateway, WAF, CDN và application framework có thể:
+Reverse proxies, API gateways, WAFs, CDNs, and application frameworks may:
 
-- Gộp, bỏ hoặc từ chối duplicate `Content-Type`.
-- Chuẩn hóa chữ hoa/thường khác nhau.
-- Xử lý parameters, whitespace, quoted strings khác nhau.
-- Giải nén body hoặc thay header trước khi chuyển tiếp.
-- Áp middleware body parser theo thứ tự khác với custom validation.
+- Merge, drop, or reject duplicate `Content-Type` headers.
+- Normalize casing differently.
+- Parse parameters, whitespace, and quoted strings differently.
+- Decompress bodies or rewrite headers before forwarding.
+- Run body-parser middleware in a different order than custom validation.
 
-Nếu gateway xem request là `text/plain` nhưng app lại parse như JSON, **hai lớp kiểm soát không nhìn cùng representation**. Rủi ro được gọi chung là *parser differential* hoặc *parser confusion*. Nó không đồng nhất với HTTP request smuggling (vốn liên quan chủ yếu đến bất đồng thông điệp/framing), nhưng các sai lệch tầng HTTP có thể kết hợp nhau.
+If the gateway sees `text/plain` while the app parses it as JSON, **two control layers disagree on representation**. This risk is broadly called *parser differential* or *parser confusion*. It is distinct from HTTP request smuggling (which primarily involves message framing disagreement), though HTTP-layer discrepancies can compound.
 
-### 3.3. “Valid Content-Type” vẫn không bảo vệ khỏi injection sink
+### 3.3. "Valid `Content-Type`" still does not protect injection sinks
 
-Ngay cả khi có:
+Even with:
 
 ```http
 Content-Type: application/json
 ```
 
-và body JSON hợp lệ:
+and valid JSON:
 
 ```json
 {"search":"name' OR '1'='1"}
 ```
 
-thì resolver/database layer **vẫn phải dùng parameterized query**. Content-Type validation không biến một string thành SQL-safe, HTML-safe, shell-safe hay prompt-safe data.
+the resolver/database layer **must still use parameterized queries**. Content-Type validation does not make strings SQL-safe, HTML-safe, shell-safe, or prompt-safe.
 
-### 3.4. Mass assignment, type confusion và polyglot data
+### 3.4. Mass assignment, type confusion, and polyglot data
 
-Một ứng dụng có thể nhận JSON object với các field bất ngờ:
+An application may receive a JSON object with unexpected fields:
 
 ```json
 {
@@ -203,66 +203,65 @@ Một ứng dụng có thể nhận JSON object với các field bất ngờ:
 }
 ```
 
-Không có vấn đề Content-Type trong mẫu này. Lỗi xảy ra nếu code **mass-assign** object vào model có field đặc quyền hoặc không validate schema/projection. Content-Type chỉ là một lớp ngoài cùng của pipeline.
+There is no Content-Type flaw here. The vulnerability occurs if code **mass-assigns** the object onto a model holding privileged fields or omits schema/projection validation. Content-Type sits only at the outermost layer of the pipeline.
 
-### 3.5. Content-Type không phải authentication/authorization
+### 3.5. `Content-Type` is not authentication or authorization
 
-Nếu user được phép POST JSON nhưng không được phép cập nhật bản ghi ngoài tenant, **Content-Type đúng không có nghĩa request được cấp quyền**. Cần xác thực caller, kiểm tra object-level authorization và quyền trên từng field/hành động.
+If a user is authorized to POST JSON yet not authorized to update records in another tenant, **a valid Content-Type does not grant permission**. Authenticate callers, verify object-level authorization, and check per-field/action rights.
 
-## 4. Định nghĩa contract theo endpoint, không theo “mọi JSON”
+## 4. Define contracts per endpoint, not for "any JSON"
 
-### 4.1. Ma trận media type phù hợp
+### 4.1. Appropriate media-type matrix
 
-| Endpoint | Request media types cho phép | Parser/schema được chọn |
+| Endpoint | Allowed request media types | Selected parser/schema |
 |---|---|---|
 | `POST /api/orders` | `application/json` | JSON parser + CreateOrder DTO |
-| `PATCH /api/profile` | `application/merge-patch+json` nếu thiết kế theo JSON Merge Patch | Merge Patch semantics + authorization riêng từng field |
-| `PATCH /api/documents/:id` | `application/json-patch+json` nếu hỗ trợ JSON Patch | Operation list, path/operation allowlist, authz |
-| `POST /api/attachments` | `multipart/form-data` | Multipart parser, parts/bytes/filename/file-type limits |
-| `POST /api/webhook/provider-x` | Media type được hợp đồng đối tác chỉ định | Raw bytes HMAC verification + parser/schema tương ứng |
-| `POST /api/graphql` | `application/json` và các lựa chọn transport được triển khai có chủ đích | GraphQL request DTO và operation validation/cost budget |
-| `POST /api/events/raw` | `application/octet-stream` **chỉ nếu** nghiệp vụ thực sự cần binary | Bounded byte parser + signature/schema riêng |
+| `PATCH /api/profile` | `application/merge-patch+json` if designed as JSON Merge Patch | Merge Patch semantics + per-field authorization |
+| `PATCH /api/documents/:id` | `application/json-patch+json` if supporting JSON Patch | Operation list, path/op allowlist, authz |
+| `POST /api/attachments` | `multipart/form-data` | Multipart parser, part/byte/filename/file-type limits |
+| `POST /api/webhook/provider-x` | Media type specified by partner contract | Raw-bytes HMAC verification + matching parser/schema |
+| `POST /api/graphql` | `application/json` and intentionally enabled transports | GraphQL request DTO + operation validation/cost budget |
+| `POST /api/events/raw` | `application/octet-stream` **only if** business genuinely needs binary | Bounded byte parser + dedicated signature/schema |
 
-Không chấp nhận `application/octet-stream` ở một JSON endpoint chỉ vì “bytes nào rồi cũng thử decode thành JSON”.
+Never accept `application/octet-stream` on a JSON endpoint just because "any bytes can be attempted as JSON".
 
-### 4.2. Phân biệt “JSON syntax” và “JSON semantics”
+### 4.2. Distinguish "JSON syntax" from "JSON semantics"
 
-`application/merge-patch+json` và `application/json-patch+json` cùng có thể được parse bằng JSON parser, nhưng **không có cùng kiểu dữ liệu và hành động**:
+`application/merge-patch+json` and `application/json-patch+json` can both be parsed by a JSON parser, yet they **do not share data types or actions**:
 
-- Merge Patch phân biệt property vắng mặt với `null` theo semantics patch.
-- JSON Patch chứa các operations như `add`, `remove`, `replace` với `path`; nếu không allowlist field paths, một client có thể sửa field ngoài quyền.
-- Một API tạo đơn hàng chỉ nhận object theo CreateOrder schema, không nên xử lý JSON Patch list như một object thông thường.
+- Merge Patch distinguishes absent properties from `null` per patch semantics.
+- JSON Patch contains operations like `add`, `remove`, `replace` with `path`; without allowlisting field paths, clients can modify unauthorized fields.
+- An order-creation API expects an object matching CreateOrder schema, never a JSON Patch operation array.
 
-**Parser giống nhau không đồng nghĩa endpoint contract giống nhau.**
+**Identical parser syntax does not imply identical endpoint contracts.**
 
-### 4.3. Vendor media type `+json`
+### 4.3. Vendor `+json` media types
 
-Structured syntax suffix `+json` cho biết representation có nền JSON, ví dụ `application/vnd.example.order+json`. Nhưng điều đó **không chứng minh API hỗ trợ semantics của mọi subtype kết thúc bằng `+json`**.
+Structured syntax suffix `+json` indicates a JSON-based representation, such as `application/vnd.example.order+json`. Yet that **does not prove an API supports the semantics of every subtype ending in `+json`**.
 
-Chính sách an toàn:
+Safe policy:
 
-- Chấp nhận `application/json` nếu contract như vậy.
-- Chỉ thêm vendor media types **được liệt kê cụ thể** khi API hỗ trợ.
-- Không viết `if (subtype.endsWith("+json")) accept all` chỉ vì cùng dùng JSON parser.
-- Nếu hỗ trợ một họ `+json` có chủ đích, phải có validation và schema mapping rõ, không coi chúng là tất cả những kiểu tương đương CreateOrder.
+- Accept `application/json` when contracted.
+- Add vendor media types **only by explicit enumeration** when supported by the API.
+- Never write `if (subtype.endsWith("+json")) accept all` merely because they share a JSON parser.
+- When supporting a `+json` family intentionally, enforce explicit validation and schema mapping rather than treating them all as equivalent to CreateOrder.
 
-### 4.4. Endpoint không có request body
+### 4.4. Endpoints without a request body
 
-Một số endpoint `GET` hoặc `DELETE` không dùng body. Một lựa chọn an toàn là **không dựa vào Content-Type để suy ra body có hay không**, mà quy định rõ:
+Some `GET` or `DELETE` endpoints take no body. A safe rule is **never inferring body presence from `Content-Type`**, and instead specifying clearly:
 
-- Body có được phép theo contract không?
-- Nếu không, request có body sẽ bị từ chối theo policy hoặc bị bỏ qua có kiểm soát theo framework semantics.
-- Không cố parse JSON dựa trên `Content-Type` chỉ vì header hiện diện trong một request không có body.
-- Khi body bắt buộc, xử lý body rỗng bằng lỗi contract sau khi đã xác định media type/required body.
+- Is a body permitted by contract?
+- If not, requests carrying bodies are rejected per policy or handled deterministically per framework semantics.
+- Never try parsing JSON based solely on `Content-Type` when no body exists.
+- When a body is required, return a contract error on empty bodies after checking media type / body requirement.
 
-Có thể có HTTP messages mang Content-Type nhưng không có content; **không mặc định sự tồn tại của header chứng minh bytes khác rỗng**.
+HTTP messages can carry `Content-Type` with an empty payload; **never assume header presence implies non-empty bytes**.
 
+## 5. Parsing `Content-Type` syntactically and consistently
 
-## 5. Kiểm tra Content-Type đúng cú pháp và nhất quán
+### 5.1. Media types compare case-insensitively
 
-### 5.1. Media type so sánh không phân biệt chữ hoa/thường
-
-Theo quy tắc media type, type/subtype và parameter names thông thường **không phân biệt chữ hoa/thường**:
+Per media-type rules, type/subtype and parameter names are generally **case-insensitive**:
 
 ```http
 Content-Type: Application/JSON
@@ -270,58 +269,58 @@ Content-Type: application/json
 Content-Type: application/json; charset=UTF-8
 ```
 
-Đây là **ba cách biểu diễn khác nhau trong ba request minh họa**, không phải ba header đồng thời. Nếu hợp đồng chấp nhận JSON UTF-8 thì có thể xử lý chúng tương đương về media type; nhưng phải dùng một media type parser đúng, không tự viết parser thiếu xử lý quoted parameter/whitespace.
+These are **three distinct representations across three example requests**, not three simultaneous headers. If the contract permits UTF-8 JSON, treat them equivalently on media type—using a proper media-type parser rather than DIY splitting that mishandles quoted parameters or whitespace.
 
-### 5.2. Không so sánh raw header bằng string equality
+### 5.2. Never compare raw headers with plain string equality
 
 ```js
-// KHÔNG ĐỦ cho một API cho phép charset parameter.
+// INSUFFICIENT for an API allowing a charset parameter.
 if (req.headers["content-type"] !== "application/json") {
   return res.status(415).end();
 }
 ```
 
-Một client gửi `application/json; charset=utf-8` có thể hợp lệ theo chính sách API nhưng sẽ bị từ chối bởi so sánh trên. Ngược lại, dùng `includes("json")` có thể nhận nhầm kiểu không phải JSON, hoặc các header malformed.
+A client sending `application/json; charset=utf-8` may be valid under API policy yet get rejected above. Conversely, `includes("json")` accidentally accepts non-JSON types or malformed headers.
 
-Nên parse `Content-Type` thành:
+Parse `Content-Type` into:
 
 ```text
 mediaType = application/json
 parameters = { charset: "utf-8" }
 ```
 
-Sau đó kiểm tra **allowlist media type** và **parameters được endpoint hỗ trợ**.
+Then validate against the **media-type allowlist** and **endpoint-supported parameters**.
 
-### 5.3. Tránh `startsWith("application/json")`
+### 5.3. Avoid `startsWith("application/json")`
 
 ```js
-// KHÔNG NÊN:
+// DO NOT:
 if (header.startsWith("application/json")) {
   parseAsJson(body);
 }
 ```
 
-Nó có thể nhận nhầm các chuỗi chứa hậu tố không thuộc media type đã đăng ký, đồng thời không xử lý chữ hoa/thường, quoted parameters hoặc cú pháp lỗi. Một phép kiểm tra text thủ công dễ tạo khác biệt giữa middleware và parser thật.
+This can match unregistered suffixes and mishandles casing, quoted parameters, and malformed syntax. Manual text checks easily diverge between middleware and the real parser.
 
-**Mẫu tốt:** dùng media-type parser thư viện/framework, so sánh type/subtype sau khi parse, rồi áp policy cho từng parameter.
+**Good pattern:** use a library/framework media-type parser, compare parsed type/subtype, and enforce policies per parameter.
 
-### 5.4. JSON và `charset`
+### 5.4. JSON and `charset`
 
-Các JSON được trao đổi giữa các hệ thống không thuộc hệ sinh thái đóng phải dùng **UTF-8** theo quy định của JSON hiện hành. Đăng ký media type `application/json` **không định nghĩa `charset` parameter làm cơ chế chọn encoding** như một số media types khác.
+JSON exchanged outside closed ecosystems must use **UTF-8** per current JSON specs. The `application/json` media-type registration **does not define a `charset` parameter to pick arbitrary encodings** the way some other media types do.
 
-Do tương thích legacy, một số client gửi:
+For legacy compatibility, some clients send:
 
 ```http
 Content-Type: application/json; charset=utf-8
 ```
 
-Một API có thể chọn **chấp nhận duy nhất parameter `charset=utf-8`** hoặc chỉ chấp nhận header không parameter, rồi giải mã JSON UTF-8. Điều quan trọng là **tuyên bố và kiểm thử policy**, không tự chuyển nội dung sang Latin-1/UTF-16 chỉ vì client gửi một `charset` tùy ý.
+An API may choose to **allow solely `charset=utf-8`** or allow only parameterless headers, then decode UTF-8 JSON. What matters is **stating and testing the policy**, never switching to Latin-1/UTF-16 merely because a client sent an arbitrary `charset`.
 
-Nếu client gửi `charset=iso-8859-1`, một API JSON UTF-8 có thể từ chối bằng 415 theo hợp đồng. Nếu nhận UTF-8 có BOM, quyết định accept/reject phải nhất quán: JSON generators không được thêm BOM; parsers có thể chấp nhận BOM, nhưng không nên suy rằng mọi JSON parser sẽ có hành vi giống nhau.
+If a client sends `charset=iso-8859-1`, a UTF-8 JSON API should reject with 415 per contract. For UTF-8 BOMs, enforce consistent acceptance/rejection: JSON generators must omit BOMs; parsers vary, so never assume all parsers agree.
 
-### 5.5. Parameter lạ, sai định dạng hoặc trùng nhau
+### 5.5. Unexpected, malformed, or duplicate parameters
 
-Ví dụ cần test:
+Cases to test:
 
 ```text
 application/json; profile="https://example.invalid/schema"
@@ -332,21 +331,21 @@ application/json; charset=
 application/json; nonsense
 ```
 
-Đừng tự phân tách bằng `header.split(";")` và đoán parameter value vì các dạng quoted-string có thể chứa những ký tự có ý nghĩa đối với phép tách. Một media-type parser cần thực sự xử lý grammar và trả lỗi khi malformed.
+Never split via `header.split(";")` and guess parameter values, because quoted strings can contain semicolons or escapes. A media-type parser must enforce proper grammar and fail on malformed input.
 
-Với API JSON chặt, policy có thể là:
+For strict JSON APIs, policy can:
 
-- Cho phép không có parameters hoặc đúng một `charset=utf-8`.
-- Từ chối `charset` mâu thuẫn, duplicated parameters hoặc không xác định.
-- Từ chối media type syntax lỗi.
-- Với `application/json`, không dùng `boundary` như một chỉ thị parser multipart.
-- Một số endpoint có thể hỗ trợ `profile` hoặc `version` nếu contract thực sự định nghĩa; không tự thêm dynamic parser theo giá trị client.
+- Permit no parameters or solely `charset=utf-8`.
+- Reject conflicting, duplicated, or unrecognized parameters.
+- Reject malformed media-type syntax.
+- Never treat `boundary` on `application/json` as a multipart directive.
+- Support `profile` or `version` only when contracted; never select dynamic parsers from client values.
 
-**Lưu ý:** trạng thái lỗi malformed header có thể được API/gateway phân loại 400 hoặc 415; điều quan trọng là **không chọn parser khác để tiếp tục xử lý**.
+**Note:** malformed headers may yield 400 or 415 depending on API/gateway taxonomy; what matters is **never selecting another parser to proceed**.
 
-### 5.6. Duplicate Content-Type headers
+### 5.6. Duplicate `Content-Type` headers
 
-Một message HTTP chỉ nên có **một lựa chọn representation rõ ràng** cho request body. Ví dụ hai dòng `Content-Type` mâu thuẫn:
+An HTTP message should declare **one unambiguous representation** for its request body. Example with conflicting `Content-Type` headers:
 
 ```http
 POST /api/orders
@@ -356,57 +355,57 @@ Content-Type: application/x-www-form-urlencoded
 {"productId":"p-1001","quantity":2}
 ```
 
-Một số proxy/framework có thể từ chối, chỉ giữ một giá trị hoặc nối thành một header string. Nếu gateway kiểm tra giá trị A nhưng application xử lý giá trị B, policy bị **bypass do differential interpretation**.
+Proxies and frameworks may reject this, keep one value, or fold them into a comma-separated string. If the gateway checks value A while the app reads value B, policy is **bypassed by differential interpretation**.
 
-Cách xử lý bảo thủ:
+Conservative handling:
 
-1. Cấu hình edge/proxy từ chối header lặp hoặc không rõ nghĩa.
-2. Kiểm tra hiện trạng header **trước bước gộp/normalize nếu có thể**.
-3. Không dùng quy tắc “lấy giá trị đầu tiên ở WAF, giá trị cuối ở app”.
-4. Không coi `application/json, text/plain` là một media type hợp lệ chỉ vì đó là một string.
-5. Test cùng một request **qua full HTTP path**; kiểm tra behavior sau reverse proxy chứ không chỉ unit test parser.
+1. Configure the edge/proxy to reject duplicate or ambiguous headers.
+2. Inspect raw header occurrences **before folding/normalization where possible**.
+3. Never adopt rules like "WAF reads first, app reads last".
+4. Never treat `application/json, text/plain` as a valid media type simply because it is a single string.
+5. Test the exact request **across the full HTTP path**, including behind the reverse proxy rather than unit testing parsers alone.
 
-Nếu HTTP library đã loại bỏ duplicates trước khi ứng dụng thấy chúng, bảo vệ phải được đưa đến **gateway/lớp nhận request**; application middleware một mình có thể không phát hiện được thông tin đã mất.
+If the HTTP library collapses duplicates before application code runs, enforcement must sit at the **gateway/ingress layer**; application middleware alone cannot recover discarded header copies.
 
-## 6. HTTP status và error taxonomy
+## 6. HTTP statuses and error taxonomy
 
-Một bảng lỗi rõ giúp client sửa đúng vấn đề, đồng thời tránh phản chiếu exception hoặc nội dung nhạy cảm.
+Clear error mapping helps clients fix mistakes while avoiding exception leaks or sensitive reflections.
 
-| Tình huống | Status thường dùng | Lý do |
-|---|---:|---|
-| `Content-Type` không nằm trong allowlist của endpoint và có body | **415** | Unsupported Media Type |
-| JSON được khai báo nhưng malformed | **400** | Syntax của request body sai |
-| JSON hợp lệ nhưng sai schema/giá trị | **422** hoặc **400** theo contract | Validation failed |
-| Request body vượt giới hạn bytes | **413** | Content/Payload Too Large |
-| Header `Content-Type` malformed/không nhất quán | **400** hoặc **415** theo API policy | Không chọn parser mơ hồ |
-| Content coding không hỗ trợ | **415** theo content-coding policy | Không thể xử lý representation hiện có |
-| `Accept` không cho phép loại response mà server có | **406** khi API chọn strict negotiation | Not Acceptable |
-| Authentication thiếu hoặc sai | **401** nếu phù hợp | Không xác thực |
-| Actor thiếu quyền trên tài nguyên | **403** hoặc **404** theo policy | Authorization |
-| Body không cần thiết ở endpoint bodyless | Theo API contract (ví dụ 400) | Unexpected body |
-| Server parser/config lỗi | **5xx**, fail closed | Không fallback sang parser yếu |
+| Situation | Typical status | Rationale |
+|---|---|---|
+| `Content-Type` not in endpoint allowlist with a body | **415** | Unsupported Media Type |
+| Declared JSON is malformed | **400** | Request body syntax error |
+| Valid JSON fails schema/value rules | **422** or **400** per contract | Validation failed |
+| Request body exceeds byte cap | **413** | Content/Payload Too Large |
+| Malformed/inconsistent `Content-Type` header | **400** or **415** per API policy | Refuse ambiguous parser selection |
+| Unsupported content coding | **415** per content-coding policy | Cannot process active representation |
+| `Accept` disallows available server response types | **406** if API enforces strict negotiation | Not Acceptable |
+| Missing or invalid authentication | **401** where appropriate | Unauthenticated |
+| Actor lacks permission on resource | **403** or **404** per policy | Authorization |
+| Unexpected body on bodyless endpoint | Per API contract (e.g., 400) | Unexpected body |
+| Server parser/config error | **5xx**, fail closed | Never fall back to a weaker parser |
 
-Status là **một phần của hợp đồng**, không phải chứng minh về side effects. Một request bị 400 sau khi parser hoặc resolver đã gọi DB vẫn là một lỗi kiến trúc nếu contract yêu cầu từ chối trước side effects.
+HTTP status is **part of the contract**, not proof of zero side effects. Returning 400 after a parser or resolver already touched the DB is an architectural bug when contracts demand rejecting before side effects.
 
-### 6.1. Thông điệp lỗi công khai
+### 6.1. Public error messages
 
-Ví dụ response tối giản theo phong cách problem details:
+Minimal problem-details response example:
 
 ```json
 {
   "type": "https://example.invalid/problems/unsupported-media-type",
-  "title": "Kiểu nội dung của yêu cầu không được hỗ trợ",
+  "title": "Request content type is not supported",
   "status": 415,
   "code": "UNSUPPORTED_MEDIA_TYPE",
   "requestId": "req-demo-001"
 }
 ```
 
-`example.invalid` chỉ là domain minh họa, không phải một endpoint thực. Không cần trả raw Content-Type chứa toàn bộ client string, parser stack trace, cấu hình nội bộ hoặc đường dẫn file trong response.
+`example.invalid` is an illustrative domain, not a live endpoint. Never return raw client-supplied `Content-Type` strings, parser stack traces, internal configs, or file paths in responses.
 
-### 6.2. Tránh leak ở log
+### 6.2. Avoid leaks in logs
 
-Ghi metadata có giới hạn như:
+Emit bounded metadata:
 
 ```json
 {
@@ -419,27 +418,27 @@ Ghi metadata có giới hạn như:
 }
 ```
 
-Không đưa giá trị header do client chọn vào metric labels không giới hạn (high cardinality), cũng không ghi nguyên request body/authorization token để “debug”. Nếu cần theo dõi media type, normalize thành **enum/bucket được phép**, không lưu raw value chưa kiểm soát.
+Never put client-chosen header values into unbounded-cardinality metric labels, and never log full request bodies or authorization tokens for "debugging". To track media types, map them into a **finite enum/bucket**, never storing arbitrary raw values.
 
-### 6.3. Đặt đúng lỗi theo thứ tự kiểm tra
+### 6.3. Order checks consistently
 
-Một request có thể sai cả media type, authentication và body bytes. **Thứ tự phản hồi** tùy threat model/API/framework; thường:
+A request can fail media type, authentication, and body size simultaneously. **Response precedence** depends on threat model/API/framework; typically:
 
-- Edge giới hạn bytes/framing trước khi cấp phát vô hạn.
-- Authn/rate limit có thể được thực hiện rất sớm.
-- Media type được kiểm tra trước khi parser phù hợp chạy.
-- Parser và schema validation chạy trước business action.
-- Authz object/field chạy trước read/write/execute nhạy cảm.
+- Edge enforces byte/framing limits before unbounded allocation.
+- AuthN / rate limits may execute very early.
+- Media type is validated before the matching parser runs.
+- Parser and schema validation precede business actions.
+- Object/field authz precedes sensitive reads/writes/execution.
 
-Đừng chạy một parser có side effect rồi mới trả 415 vì media type sai. Nhưng cũng không được lộ chi tiết “API hỗ trợ định dạng nào” khi một endpoint yêu cầu authentication đặc biệt, nếu chính sách bảo mật yêu cầu che giấu thông tin.
+Never execute a side-effecting parser before returning 415 for wrong media type. Conversely, avoid leaking "which formats this API supports" on endpoints requiring authentication if your security policy hides endpoint capabilities.
 
-## 7. JSON parser phải được harden sau khi Content-Type PASS
+## 7. Harden the JSON parser after `Content-Type` passes
 
-Khi `Content-Type` đúng, ranh giới tiếp theo là **bytes → JSON syntax tree**.
+Once `Content-Type` passes, the next boundary is **bytes → JSON syntax tree**.
 
-### 7.1. JSON không nhất thiết là object
+### 7.1. JSON does not have to be an object
 
-Các JSON values hợp lệ về syntax có thể gồm:
+Syntactically valid JSON values include:
 
 ```json
 null
@@ -453,78 +452,77 @@ null
 "hello"
 ```
 
-Nếu API `POST /orders` yêu cầu root object, cần runtime check để từ chối null, array hoặc scalar. Một JSON parser “parse thành công” chưa chứng minh request đúng schema.
+If `POST /orders` expects a root object, enforce a runtime check rejecting null, arrays, and scalars. A JSON parser "succeeding" does not prove the request fits the schema.
 
 ### 7.2. Duplicate JSON keys
 
-Ví dụ:
+Example:
 
 ```json
 {"role":"user","role":"admin"}
 ```
 
-JSON có thể biểu diễn object có tên property lặp, nhưng hành vi xử lý duplicate names khác nhau giữa parsers. Nhiều thư viện giữ giá trị cuối, một số giữ giá trị đầu hoặc có thể từ chối/giữ duplicates. Nếu gateway/security validator và application dùng **khác quy tắc**, có thể tạo bypass.
+JSON allows repeated property names in raw text, yet parsers handle duplicates differently. Many keep the last value, some keep the first, and some reject/expose duplicates. If gateway/security validators and the application use **conflicting rules**, bypasses arise.
 
-- Nếu threat model nhạy cảm, dùng **JSON parser có chế độ reject duplicate keys** hoặc một bước pre-parse có hành vi được xác minh.
-- Không chỉ kiểm tra object **sau khi** parser đã làm mất thông tin duplicate keys rồi khẳng định duplicates không tồn tại.
-- Dùng cùng parser/behavior qua validation và execution; test cụ thể trên runtime.
-- Không biến duplicate property khác nhau về case thành “một key” trừ khi schema định nghĩa.
+- For sensitive threat models, use a **JSON parser rejecting duplicate keys** or a verified pre-parse pass.
+- Never inspect objects **after** the parser already collapsed duplicates and claim no duplicates existed.
+- Use consistent parser behavior across validation and execution; test on your real runtime.
+- Never fold keys differing only by case into "one key" unless explicitly contracted.
 
-### 7.3. Prototype pollution và special keys
+### 7.3. Prototype pollution and special keys
 
-Trong JavaScript, `JSON.parse` tạo dữ liệu; key `"__proto__"` trong JSON không tự chứng minh prototype đã bị thay đổi. Tuy nhiên, nếu raw object được đưa qua **recursive merge hoặc property assignment không an toàn**, có thể phát sinh prototype pollution hoặc mass assignment.
+In JavaScript, `JSON.parse` produces plain data; a `"__proto__"` key in JSON does not by itself prove prototypes were modified. Yet passing raw objects through **unsafe recursive merges or property setters** can cause prototype pollution or mass assignment.
 
-Ưu tiên:
+Prefer:
 
-1. Runtime schema reject unknown keys hoặc tạo DTO mới từ allowlisted fields.
-2. Không `Object.assign`/deep merge raw object vào objects có prototype/capabilities nhạy cảm.
-3. Xác minh thư viện merge/validation có patch bảo mật.
-4. Không cho input quyết định tên method/class/template/source.
+1. Runtime schemas rejecting unknown keys or building fresh DTOs from allowlisted fields.
+2. Never calling `Object.assign`/deep merge with raw objects onto sensitive prototypes or capability-bearing objects.
+3. Ensuring merge/validation libraries are security-patched.
+4. Never letting input dictate method/class/template/source names.
 
-Content-Type validation **không sửa** lỗi này; nó chỉ quyết định parser ban đầu.
+`Content-Type` validation **does not fix** this class of bug; it only selects the initial parser.
 
-### 7.4. Giới hạn depth, collection size và string length
+### 7.4. Bound depth, collection sizes, and string lengths
 
-Một JSON body có thể nhỏ vừa nhưng chứa nested arrays/objects sâu; body lớn có thể tiêu tốn CPU/RAM trước khi validation. Cần kết hợp:
+Moderately sized JSON bodies can hide deep nesting, while large bodies burn CPU/RAM prior to validation. Combine:
 
 - Max request bytes.
-- JSON parser depth/token/node count nếu thư viện hỗ trợ.
-- Schema validation về số item, độ dài text, miền giá trị.
-- Request processing timeout/concurrency/rate limits.
-- Không tạo object graph/class arbitrary trong deserialization.
-- Không log raw body khi lỗi.
+- JSON parser depth/token/node limits where supported.
+- Schema validation on item counts, text lengths, and value ranges.
+- Request timeouts, concurrency limits, and rate limits.
+- Never instantiating arbitrary object graphs/classes during deserialization.
+- Never logging raw bodies on failure.
 
-### 7.5. Không sửa charset bằng cách chuyển byte tùy tiện
+### 7.5. Never "fix" charsets by transcoding bytes arbitrarily
 
-Không thực hiện chuỗi xử lý kiểu:
+Avoid pipelines like:
 
 ```text
 Content-Type: application/json; charset=latin-1
-  → decode arbitrary
+  → arbitrary decode
   → re-encode UTF-8
   → JSON.parse
 ```
 
-nếu endpoint không có contract hỗ trợ transcoding. Parser/canonicalization tại nhiều tầng có thể dẫn đến **validation trên representation khác với execution**. Với JSON web APIs thông thường, chọn UTF-8 và enforce nhất quán dễ review hơn.
+unless the endpoint explicitly contracts transcoding. Multi-layer decoding/canonicalization causes **validation to inspect a different representation than execution**. For ordinary JSON web APIs, enforcing UTF-8 consistently is far safer and easier to audit.
 
+## 8. Node.js/Express: checking `Content-Type` before the JSON parser
 
-## 8. Node.js/Express: kiểm tra Content-Type trước JSON parser
+Example using `express`, `content-type` for header parsing, and `zod` for DTO validation. Written in CommonJS, illustrating **only the request validation pipeline**, without full DB persistence or authentication.
 
-Ví dụ dùng `express`, package `content-type` để phân tích header và `zod` để validate DTO. Mẫu sử dụng CommonJS, chỉ minh họa **đường kiểm tra request**, chưa thực hiện thao tác database hay authentication đầy đủ.
-
-### 8.1. Không dùng một parser “thử mọi thứ”
+### 8.1. Never write an "accept anything" parser
 
 ```js
-// KHÔNG NÊN:
-// Nếu JSON lỗi thì thử XML/YAML/form rồi tiếp tục xử lý.
+// DO NOT:
+// If JSON fails, try XML/YAML/form and continue.
 function parseAnything(raw) {
   return tryJson(raw) || tryXml(raw) || tryYaml(raw);
 }
 ```
 
-Mỗi parser có grammar và rủi ro riêng. Hãy gắn mỗi endpoint với một allowlist chính xác.
+Each parser brings distinct grammar and risks. Bind each endpoint to an explicit allowlist.
 
-### 8.2. Middleware kiểm tra media type
+### 8.2. Media-type enforcement middleware
 
 ```js
 const express = require("express");
@@ -536,13 +534,13 @@ const app = express();
 function reject(res, status, code) {
   return res.status(status).json({
     code,
-    message: "Yêu cầu không hợp lệ.",
+    message: "Invalid request.",
   });
 }
 
 function enforceJsonType(req, res, next) {
-  // Header duplicates phải được chặn ở edge nếu proxy
-  // đã gộp/bỏ giá trị trước khi chúng đến Node.
+  // Duplicate headers must be blocked at the edge if proxies
+  // fold/drop values before reaching Node.
   let count = 0;
   for (let i = 0; i < req.rawHeaders.length; i += 2) {
     if (req.rawHeaders[i].toLowerCase() === "content-type") {
@@ -579,7 +577,7 @@ function enforceJsonType(req, res, next) {
     return reject(res, 415, "UNSUPPORTED_CHARSET");
   }
 
-  // Endpoint demo chỉ cho Content-Encoding identity.
+  // Demo endpoint accepts only identity Content-Encoding.
   const coding = req.headers["content-encoding"];
   if (coding && String(coding).toLowerCase() !== "identity") {
     return reject(res, 415, "UNSUPPORTED_CONTENT_CODING");
@@ -608,8 +606,8 @@ app.post(
       return reject(res, 422, "INVALID_ORDER_SCHEMA");
     }
 
-    // Demo: chưa ghi DB. Phải bổ sung authentication,
-    // authorization/tenant, rate limit và transaction.
+    // Demo: no DB writes. Production needs authentication,
+    // tenant/product authorization, rate limits, and transactions.
     return res.status(200).json({
       accepted: true,
       productId: input.data.productId,
@@ -629,26 +627,26 @@ app.use((err, req, res, next) => {
       err?.type === "encoding.unsupported") {
     return reject(res, 415, "UNSUPPORTED_BODY_ENCODING");
   }
-  return next(err); // Global 5xx handler phải không leak stack.
+  return next(err); // Global 5xx handler must not leak stack traces.
 });
 ```
 
-### 8.3. Đọc đúng phạm vi bảo vệ của ví dụ
+### 8.3. Reading the exact protective scope of this example
 
-- `Content-Type` được phân tích bởi một library thay vì so sánh raw string. Policy chỉ cho `application/json`; `application/*+json` không tự được chấp nhận.
-- Parameter có thể là `charset=utf-8` hoặc không có; những parameter khác bị từ chối theo **API contract của ví dụ**.
-- `express.json` chạy **sau** `enforceJsonType`, có byte limit và không giải nén request; production cần byte limit sớm hơn ở gateway và test parser syntax/duplicate parameters.
-- `strict: true` của Express hạn chế top-level JSON values theo behavior của parser, nhưng `orderSchema` mới kiểm soát đúng DTO và field types.
-- `req.rawHeaders` chỉ chứa headers **sau các upstream hops**. Nếu proxy gộp duplicate Content-Type thành một string trước khi chuyển đến Node, chỉ lớp proxy/edge còn đủ thông tin để chặn tình huống ban đầu.
-- Nếu codebase có `app.use(express.text({ type: "*/*" }))` hoặc middleware đã đọc/parse body toàn cục **trước** route, custom check này có thể được áp quá muộn. Cần kiểm tra middleware ordering.
-- Ví dụ không có authentication, authorization và database actions; không sử dụng nguyên mẫu để triển khai production.
+- `Content-Type` is parsed by a library rather than raw string comparison. Policy allows only `application/json`; `application/*+json` is not accepted automatically.
+- Parameters may only be `charset=utf-8` or none; others are rejected per the **example API contract**.
+- `express.json` runs **after** `enforceJsonType`, with byte caps and decompression disabled; production needs earlier byte caps at the gateway and tests for parser syntax/duplicate parameters.
+- Express's `strict: true` limits top-level JSON values per parser behavior, while `orderSchema` enforces the exact DTO and field types.
+- `req.rawHeaders` reflects headers **after upstream hops**. If a proxy folds duplicate `Content-Type` headers into one string before forwarding to Node, only the proxy/edge sees the original duplicates.
+- If the codebase registers global middleware like `app.use(express.text({ type: "*/*" }))` **before** routes, this check runs too late. Audit middleware ordering.
+- This snippet omits authentication, authorization, and database operations; do not deploy verbatim without them.
 
-### 8.4. Không vô ý parse lại thành định dạng khác
+### 8.4. Never accidentally re-parse as a different format
 
-Một code path nguy hiểm có thể là:
+Dangerous pattern:
 
 ```js
-// KHÔNG NÊN:
+// DO NOT:
 // JSON parse failed -> try urlencoded -> continue operation.
 try {
   req.input = JSON.parse(rawBody);
@@ -657,13 +655,13 @@ try {
 }
 ```
 
-Một JSON body malformed nên trả lỗi cú pháp JSON, không được được xử lý như form data. Nếu một endpoint thật sự nhận cả hai, server phải định nghĩa **hai media types trong allowlist**, chọn parser theo header và validate schema riêng sau đó.
+Malformed JSON must return a JSON syntax error, never fall back to form parsing. If an endpoint genuinely accepts both, declare **both media types in the allowlist**, pick the parser strictly from the header, and validate schemas independently.
 
-## 9. Python/FastAPI: kiểm tra header và validate JSON nghiêm ngặt
+## 9. Python/FastAPI: checking headers and validating JSON strictly
 
-FastAPI rất tiện khi nhận một Pydantic model, nhưng contract strict Content-Type cần được **kiểm thử trên phiên bản/framework thực**. Khi muốn chắc chắn từ chối `text/plain` chứa JSON, có thể kiểm tra trước khi gọi `request.json()`.
+FastAPI makes Pydantic models convenient, yet strict `Content-Type` enforcement must be **verified on your exact framework version**. When you must guarantee `text/plain` carrying JSON is rejected, check headers explicitly before `request.json()`.
 
-### 9.1. Ví dụ endpoint JSON-only
+### 9.1. JSON-only endpoint example
 
 ```python
 import json
@@ -681,7 +679,7 @@ class OrderInput(BaseModel):
     quantity: int = Field(strict=True, ge=1, le=100)
 
 def no_nonstandard_number(raw: str):
-    # json.loads mặc định có thể nhận NaN/Infinity.
+    # json.loads by default accepts NaN/Infinity.
     raise ValueError("Nonstandard JSON number")
 
 def no_duplicate_keys(pairs):
@@ -756,8 +754,8 @@ async def create_order(request: Request):
     except ValidationError:
         raise HTTPException(422, "INVALID_ORDER_SCHEMA")
 
-    # Demo không thực hiện database writes.
-    # Sau validate còn phải có authentication và authz.
+    # Demo performs no database writes.
+    # Post-validation still needs authentication and authz.
     return {
         "accepted": True,
         "productId": order.productId,
@@ -765,20 +763,19 @@ async def create_order(request: Request):
     }
 ```
 
-### 9.2. Những điểm giới hạn cần ghi rõ
+### 9.2. Explicit limitations to note
 
-- `request.scope["headers"]` giữ thông tin mà ASGI server đã nhận, không khôi phục duplicates mà proxy đã bỏ/gộp.
-- `email.message.Message` là parser MIME/email có thể **khoan dung với cú pháp lỗi**; dùng ví dụ này để minh họa phân tích parameter, nhưng production nên dùng HTTP media-type parser nghiêm ngặt, giới hạn raw header length và reject malformed/duplicate parameter values tại gateway/layer thích hợp.
-- `request.stream()` giới hạn dữ liệu đọc ở application layer; edge/reverse proxy còn phải hạn chế body trước khi buffer. Không dùng `await request.body()` rồi mới kiểm tra kích thước để kỳ vọng chống cấp phát lớn.
-- `json.loads` của Python có thể chấp nhận `NaN`/`Infinity` mặc định; `parse_constant` ở đây từ chối chúng. `object_pairs_hook` giúp phát hiện duplicate object keys **trước khi collapse**.
-- `Pydantic` xác minh object/field types, độ dài và unknown fields; vẫn không thay việc kiểm tra product/tenant permission.
-- Code chỉ cho `identity` encoding và không làm side effects; nếu sản phẩm hỗ trợ gzip hoặc streaming JSON, cần một pipeline riêng có compressed/decompressed budgets.
-- Một dependency FastAPI khai báo `OrderInput` trực tiếp có thể được framework parse tự động với các media-type behaviors khác; không được suy strict Content-Type chỉ từ annotation Pydantic.
+- `request.scope["headers"]` preserves headers received by the ASGI server, not duplicates already dropped/merged by an upstream proxy.
+- `email.message.Message` is an email/MIME parser that can be **lenient on malformed syntax**; this example illustrates parameter extraction, whereas production should use a strict HTTP media-type parser, cap raw header length, and reject malformed/duplicate parameters at the gateway or appropriate layer.
+- `request.stream()` bounds bytes read at the application layer; edge/reverse proxies must still cap bodies before buffering. Never call `await request.body()` first and check size afterward expecting to prevent large allocations.
+- Python's `json.loads` accepts `NaN`/`Infinity` by default; `parse_constant` rejects them here. `object_pairs_hook` catches duplicate keys **before collapse**.
+- `Pydantic` validates object/field types, lengths, and unknown fields; it still does not replace product/tenant authorization.
+- This snippet permits only `identity` encoding and causes no side effects; if supporting gzip or streaming JSON, build a dedicated pipeline with compressed/decompressed budgets.
+- A FastAPI route declaring `OrderInput` directly as a parameter triggers framework auto-parsing with its own media-type behavior; never assume strict `Content-Type` enforcement solely from Pydantic annotations.
 
+## 10. Java/Spring: `consumes`, message converters, and DTO validation
 
-## 10. Java/Spring: `consumes`, message converters và DTO validation
-
-Spring MVC/Spring Boot có cơ chế chọn handler và `HttpMessageConverter` dựa trên HTTP method/path, `Content-Type`, kiểu đối tượng đích và cấu hình framework. Với API chỉ nhận JSON, khai báo rõ `consumes` ngay trên route:
+Spring MVC/Spring Boot selects handlers and `HttpMessageConverter`s using HTTP method/path, `Content-Type`, target parameter type, and framework settings. For JSON-only APIs, declare `consumes` explicitly on the route:
 
 ```java
 import jakarta.validation.Valid;
@@ -812,9 +809,9 @@ public class OrderController {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     public OrderAccepted create(@Valid @RequestBody CreateOrder input) {
-        // Demo: chưa tạo order thật. Production cần
+        // Demo: does not create a real order. Production needs
         // authentication, tenant/product authorization,
-        // rate limit, transaction và audit.
+        // rate limits, transactions, and auditing.
         return new OrderAccepted(
             true, input.productId(), input.quantity()
         );
@@ -822,28 +819,28 @@ public class OrderController {
 }
 ```
 
-### 10.1. `consumes` và `produces` không thay nhau
+### 10.1. `consumes` and `produces` do not replace each other
 
-- `consumes` ràng buộc **media type của request** để route/converter không tự nhận arbitrary body types.
-- `produces` mô tả **response representation**, gắn với `Accept` của client.
-- `@Valid` chạy schema/constraint validation **sau** quá trình message conversion.
-- JSON parsing thành DTO vẫn cần authorization và không được gắn với side effects trong constructors/setters/custom deserializers.
+- `consumes` constrains the **request media type** so routes/converters never accept arbitrary body types.
+- `produces` describes **response representation**, tied to the client's `Accept` header.
+- `@Valid` runs schema/constraint validation **after** message conversion.
+- Deserializing JSON into a DTO still requires authorization and must never trigger side effects in constructors, setters, or custom deserializers.
 
-Nếu client gửi `application/xml` vào một route chỉ nhận JSON, Spring thường trả **415**, nhưng cần test đúng config/converter/version được triển khai.
+If a client sends `application/xml` to a JSON-only route, Spring typically returns **415**, though you must test your exact deployed config, converters, and version.
 
-### 10.2. Không mặc định unknown fields bị từ chối
+### 10.2. Do not assume unknown fields are rejected automatically
 
-Mặc định và behavior với unknown JSON properties phụ thuộc Jackson mapper/Boot config. Nếu yêu cầu reject unknown fields, cấu hình mapper sử dụng bởi HTTP converter; ví dụ property theo một số phiên bản Spring Boot:
+Defaults and handling for unknown JSON properties depend on Jackson mapper/Boot settings. When unknown fields must be rejected, configure the mapper used by the HTTP converter—for instance, in applicable Spring Boot versions:
 
 ```properties
 spring.jackson.deserialization.fail-on-unknown-properties=true
 ```
 
-Đảm bảo setting thực sự tác động mapper dùng tại endpoint; custom converters/ObjectMappers có thể khác. Không tự coi DTO chỉ có `productId`/`quantity` là bảo đảm một raw `isAdmin` key sẽ bị reject.
+Verify the setting actually applies to the endpoint's active mapper; custom converters or `ObjectMapper` beans may differ. Never assume a DTO containing only `productId`/`quantity` guarantees a raw `isAdmin` key will be rejected.
 
-### 10.3. Map parser/validation errors sang response an toàn
+### 10.3. Map parser/validation errors to safe responses
 
-Ví dụ hướng thiết kế cho Spring Framework 6+:
+Design sketch for Spring Framework 6+:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -882,15 +879,15 @@ public class ApiInputErrors {
 }
 ```
 
-Code chỉ minh họa mapping trên Spring 6+, không phải khuyến nghị response 422 bắt buộc; nhiều API dùng 400 cho validation. Không trả raw `exception.getMessage()`, stack trace, SQL hoặc request body trong public response. Nếu cần request ID, gắn qua cơ chế correlation của service.
+This merely illustrates Spring 6+ error mapping, not a mandate to use 422; many APIs use 400 for validation. Never return raw `exception.getMessage()`, stack traces, SQL, or request bodies in public responses. Add request IDs via your service correlation mechanism where needed.
 
-### 10.4. Review converter và middleware thực tế
+### 10.4. Audit actual converters and middleware
 
-Một service có thể cài XML converters, form converters, custom serializers hoặc mapper có polymorphic default typing. Cần kiểm kê **toàn bộ đường parse body**, không chỉ controller method. Test duplicates, malformed headers, charset, byte limits và JSON unknown fields trên embedded server/reverse proxy thật.
+A service may register XML converters, form converters, custom serializers, or mappers with polymorphic default typing. Inventory the **entire body-parsing pipeline**, not just controller methods. Test duplicates, malformed headers, charsets, byte limits, and unknown JSON fields against the real embedded server and reverse proxy.
 
-## 11. Webhook: raw body verification và Content-Type
+## 11. Webhooks: raw-body verification and `Content-Type`
 
-Webhook thường được xác thực bằng HMAC/chữ ký do provider tạo trên **một biểu diễn bytes xác định**. Ví dụ:
+Webhooks are typically authenticated using provider-generated HMACs/signatures over a **specific byte representation**. Example:
 
 ```http
 POST /webhooks/provider-x
@@ -900,119 +897,118 @@ X-Webhook-Signature: <signature-value>
 {"event":"order.paid","orderId":"ord-1001"}
 ```
 
-### 11.1. Tránh parse rồi serialize lại trước signature verification
+### 11.1. Avoid parsing and re-serializing before signature verification
 
-Một pipeline nguy hiểm:
+A dangerous pipeline:
 
 ```text
 raw request bytes
   → JSON.parse
-  → JSON.stringify (thay whitespace, key order, Unicode escaping)
-  → verify signature trên bytes mới
+  → JSON.stringify (alters whitespace, key order, Unicode escaping)
+  → verify signature on re-serialized bytes
 ```
 
-Nếu provider ký raw bytes, bytes mới có thể khác dữ liệu đã được ký. Hãy làm theo **chính xác contract của provider**:
+If the provider signed raw bytes, re-serialized bytes may no longer match the signed payload. Follow the **provider's exact contract**:
 
 ```text
 bounded raw body + required media type/content coding
   → verify signature/timestamp/replay policy
-  → parse theo media type được hỗ trợ
+  → parse per supported media type
   → validate event type/schema version
   → object/tenant authorization + idempotency
-  → thực hiện hành động
+  → execute action
 ```
 
-Nếu provider ký bytes **sau giải nén** hoặc có canonical representation riêng, phải theo contract đó; không giả định mọi webhook ký trên cùng lớp dữ liệu.
+If the provider signs **decompressed bytes** or a specific canonical form, match that contract rather than assuming all webhooks sign at the exact same layer.
 
-### 11.2. Express raw parser có vị trí riêng
+### 11.2. Express raw parser ordering
 
-Một route webhook có thể cần `express.raw({type:"application/json"})` và một middleware xác minh signature trước `JSON.parse`. Không để global `express.json()` tiêu thụ body trước khi signature verifier nhận bytes. Cần giới hạn kích thước cả ở proxy và route, xử lý Content-Encoding, media-type syntax và replay.
+A webhook route may need `express.raw({type:"application/json"})` and signature verification middleware before `JSON.parse`. Do not let a global `express.json()` consume the body before the signature verifier inspects raw bytes. Bound payload sizes at both proxy and route, and enforce Content-Encoding, media-type syntax, and replay rules.
 
-### 11.3. Chữ ký không cấp quyền cho mọi action
+### 11.3. Signatures do not authorize every action
 
-Một request có signature hợp lệ vẫn có thể chứa event sai schema, object ID ngoài phạm vi, duplicate delivery hoặc string injection vào database/template downstream. **Content-Type, chữ ký, schema, authz và idempotency** là các hàng rào độc lập.
+A request with a valid signature can still carry a malformed event, an out-of-scope object ID, a duplicate delivery, or string injection aimed at downstream databases or templates. **`Content-Type`, signatures, schemas, authz, and idempotency** are independent barriers.
 
-## 12. Multipart: outer media type và part metadata
+## 12. Multipart: outer media type and part metadata
 
-Ví dụ upload:
+Upload example:
 
 ```http
 POST /api/attachments
 Content-Type: multipart/form-data; boundary=demo-boundary
 ```
 
-Part file có thể khai báo:
+A file part may declare:
 
 ```http
 Content-Disposition: form-data; name="file"; filename="invoice.pdf"
 Content-Type: application/pdf
 ```
 
-- Outer `multipart/form-data` chọn **multipart parser**.
-- `boundary` được parser sử dụng để tách các parts; malformed/missing boundary phải bị từ chối.
-- Part `Content-Type` và `filename` là dữ liệu **do client khai báo**, không chứng minh bytes là PDF hoặc caller được phép chọn storage path.
-- File data vẫn cần byte limits, file-type validation/decoding và security scan theo threat model.
+- The outer `multipart/form-data` selects the **multipart parser**.
+- `boundary` is used by the parser to split parts; malformed/missing boundaries must be rejected.
+- Part `Content-Type` and `filename` are **client-declared metadata**, proving neither that the bytes are PDF nor that the caller may pick storage paths.
+- File payloads still require byte caps, content-type/decoding validation, and security scanning per threat model.
 
-### 12.1. Pipeline upload có kiểm soát
+### 12.1. Controlled upload pipeline
 
 ```text
 Authentication + transport body limit
   → allowlist multipart media type
-  → parse multipart với quota part-count/byte-size
-  → validate part names và part schema
-  → inspect file type + nội dung theo contract
-  → sinh private storage key phía server
-  → kiểm tra quyền + scan + transaction
-  → lưu metadata và audit
+  → parse multipart with part-count/byte-size quotas
+  → validate part names and part schemas
+  → inspect file type + contents per contract
+  → generate server-side private storage key
+  → verify permissions + scan + transaction
+  → persist metadata and audit
 ```
 
-Không dùng raw `filename` để mở/ghi tệp. Nếu file là XML/SVG/Office/PDF, những processor sau còn cần giới hạn external resources, depth/size, URI loading và sandbox khi cần; chặn traversal hoặc Content-Type đúng **chưa giải quyết parser vulnerabilities downstream**.
+Never use raw `filename` to open or write files. For XML/SVG/Office/PDF uploads, downstream processors also need limits on external resources, depth/size, URI loading, and sandboxing where needed; blocking path traversal or checking `Content-Type` **does not resolve downstream parser vulnerabilities**.
 
-### 12.2. JSON trong một multipart part
+### 12.2. JSON inside a multipart part
 
-Nếu file upload có part `metadata` chứa JSON, hãy:
+If a file upload includes a `metadata` JSON part:
 
-1. Chỉ nhận tên part đã khai báo.
-2. Giới hạn độ dài/bytes của metadata.
-3. Xác định part Content-Type và một JSON parser cụ thể theo contract.
-4. Validate metadata schema, role/tenant, no unknown privileged fields.
-5. Không cho client override `storageKey`, `tenantId`, `isAdmin` hoặc file path.
-6. Chỉ commit file/DB sau khi mọi bước validate/scan/authz cần thiết đạt.
+1. Accept only declared part names.
+2. Cap metadata length/bytes.
+3. Verify the part `Content-Type` and invoke a single contract-defined JSON parser.
+4. Validate metadata schema, role/tenant, and reject unknown privileged fields.
+5. Never allow clients to override `storageKey`, `tenantId`, `isAdmin`, or file paths.
+6. Commit file/DB records only after all validation, scanning, and authz checks pass.
 
-### 12.3. MIME đúng không chứng minh nội dung an toàn
+### 12.3. Valid MIME does not prove safe file content
 
-Một file có header `image/png` có thể không phải PNG hợp lệ; một file có magic bytes hợp lệ vẫn có thể chứa metadata nguy hiểm hoặc polyglot content. Với upload binary, cần decoder/file-format validation, giới hạn resource, antivirus/scanning nếu cần, private storage và response headers đúng khi phục vụ file.
+A file labeled `image/png` may not be a valid PNG; a file with valid magic bytes can still contain dangerous metadata or polyglot payloads. For binary uploads, perform decoder/format validation, enforce resource limits, scan for malware where needed, store privately, and serve with safe response headers.
 
-## 13. Content-Type, CORS và CSRF: không được lẫn lộn
+## 13. `Content-Type`, CORS, and CSRF: never conflate them
 
-### 13.1. Vì sao fallback `text/plain` có thể làm lộ một đường CSRF
+### 13.1. Why falling back to `text/plain` can expose a CSRF path
 
-Browser có thể gửi một số cross-origin requests dạng **simple request** mà không cần CORS preflight, trong đó Content-Types safelisted gồm các form types và `text/plain` trong điều kiện cụ thể.
+Browsers can issue certain cross-origin **simple requests** without a CORS preflight when using safelisted `Content-Type` values, which under specific rules include form types and `text/plain`.
 
-Nếu server coi `text/plain` chứa bytes giống JSON là JSON hợp lệ, một API dùng cookies/session có thể vô tình nhận những request cross-origin mà nhà phát triển kỳ vọng browser sẽ preflight đối với `application/json`.
+If a server treats `text/plain` carrying JSON-like bytes as valid JSON, a cookie/session-authenticated API can inadvertently accept cross-origin requests that developers assumed browsers would preflight for `application/json`.
 
-**Không chấp nhận `text/plain` như JSON chỉ để né CORS preflight.** Hãy sửa CORS configuration đúng origins/credentials/methods/headers và giữ API contract.
+**Never accept `text/plain` as JSON just to avoid CORS preflight.** Fix your CORS policy for allowed origins, credentials, methods, and headers while keeping the API contract intact.
 
-### 13.2. Content-Type validation không phải CSRF protection
+### 13.2. `Content-Type` validation is not CSRF protection
 
-Còn cần:
+You still need:
 
-- Anti-CSRF token hoặc cơ chế tương đương theo threat model khi authentication dùng cookies.
-- SameSite cookie configuration hợp lý.
-- Origin/Referer verification phù hợp cho sensitive actions.
-- Không cho credentials đi qua các origins ngoài danh sách được duyệt.
-- Object/action authorization không phụ thuộc origin.
+- Anti-CSRF tokens or equivalent defenses per threat model when using cookie authentication.
+- Appropriate `SameSite` cookie attributes.
+- Origin/Referer verification where appropriate for sensitive actions.
+- Preventing credentials from being sent/accepted across unapproved origins.
+- Object/action authorization independent of origin.
 
-CORS chủ yếu kiểm soát **khả năng truy cập response và một số điều kiện gửi request từ scripts trong browser**, không phải xác thực người dùng hay chống CSRF đầy đủ.
+CORS primarily governs **browser script access to responses and certain request-sending preconditions**, not user authentication or full CSRF protection.
 
-### 13.3. Không dựa vào request Content-Type để xác minh nguồn
+### 13.3. Never rely on request `Content-Type` to verify origin
 
-`Content-Type: application/json` có thể được gửi bởi mọi HTTP client, không chỉ ứng dụng frontend của bạn. Nó **không có giá trị xác thực** nguồn gửi hoặc quyền trên resource. Một attacker dùng công cụ HTTP có thể tạo header tùy ý.
+`Content-Type: application/json` can be sent by any HTTP client, not only your official frontend. It provides **zero authentication** of caller origin or resource permissions. Any attacker using an HTTP tool can set arbitrary headers.
 
+## 14. Compressed requests, body framing, and parser consistency
 
-## 14. Request nén, body framing và sự nhất quán giữa các parser
-
-### 14.1. Giới hạn cả compressed và decompressed bytes
+### 14.1. Cap both compressed and decompressed bytes
 
 ```http
 POST /api/import
@@ -1020,45 +1016,45 @@ Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Nếu ứng dụng hỗ trợ gzip, một compressed body nhỏ có thể bung thành dữ liệu rất lớn. Chỉ giới hạn `Content-Length` của dữ liệu nén là chưa đủ.
+When gzip is supported, a tiny compressed body can inflate into massive payloads. Capping compressed `Content-Length` alone is insufficient.
 
-Cần:
+Enforce:
 
-- Giới hạn **compressed bytes** trước giải nén.
-- Giới hạn **decompressed bytes** ngay trong quá trình giải nén.
-- Giới hạn CPU/time/concurrency và compression ratio nếu threat model cần.
-- Tránh proxy giải nén một lần rồi middleware giải nén lần nữa vì không thống nhất `Content-Encoding`.
-- Xác minh chữ ký webhook trên đúng bytes theo hợp đồng provider.
-- Khi gzip/coding invalid, **fail closed**, không thử parser/decoder khác.
-- Nếu không cần gzip, từ chối unsupported content coding và tắt auto inflate ở parser.
+- **Compressed bytes** cap before decompression.
+- **Decompressed bytes** cap incrementally during decompression.
+- CPU, time, concurrency, and compression-ratio limits per threat model.
+- Avoiding double decompression between proxy and middleware due to mismatched `Content-Encoding`.
+- Verifying webhook signatures on the exact bytes specified by the provider contract.
+- **Failing closed** on invalid gzip/coding rather than trying another parser/decoder.
+- Rejecting unsupported content codings and disabling auto-inflation when gzip is unneeded.
 
-### 14.2. Content-Length/Transfer-Encoding là tầng khác
+### 14.2. `Content-Length`/`Transfer-Encoding` operate at a different layer
 
-`Content-Length` và `Transfer-Encoding` mô tả HTTP message framing, **không phải** media type. Chỉ kiểm tra Content-Type không tự chống HTTP request smuggling/desync khi gateway và backend hiểu khác nhau về ranh giới request.
+`Content-Length` and `Transfer-Encoding` define HTTP message framing, **not** media types. Validating `Content-Type` alone does not prevent HTTP request smuggling/desync when gateway and backend disagree on message boundaries.
 
-Cần dùng HTTP server/proxy được cập nhật, từ chối framing mâu thuẫn theo chuẩn, xem xét HTTP/2 → HTTP/1.1 translation, và kiểm thử trên edge. **Media type validation chỉ bảo vệ parser selection**, không thay HTTP framing hardening.
+Run updated HTTP servers/proxies, reject conflicting framing per standard, evaluate HTTP/2 → HTTP/1.1 translation, and test at the edge. **Media-type validation governs parser selection only**, never replacing HTTP framing hardening.
 
-### 14.3. Nested parsing là một trust boundary mới
+### 14.3. Nested parsing creates a new trust boundary
 
-Ví dụ một form field chứa JSON string:
+Example of a form field carrying a JSON string:
 
 ```text
 outer request: application/x-www-form-urlencoded
   -> form parser
-  -> field "payload" chứa JSON text
+  -> field "payload" contains JSON text
   -> JSON.parse(field)
   -> business action
 ```
 
-Nếu API thực sự hỗ trợ “JSON bên trong form”, cần schema, byte limit và parser riêng cho nested field, sau đó authz. Không vô tình cho client “đi vòng” vào một parser khác chỉ vì field có vẻ chứa JSON.
+If an API intentionally supports "JSON inside a form field", enforce schemas, byte limits, and a dedicated parser for the inner field, followed by authz. Never accidentally let clients "pivot" into another parser simply because a field looks like JSON.
 
-### 14.4. Thiếu Content-Type phải được kiểm thử
+### 14.4. Test missing `Content-Type` explicitly
 
-Một số framework có thể parse JSON khi header vắng mặt hoặc body có hình dạng JSON. Nếu contract yêu cầu JSON media type tường minh, **missing header phải bị reject** ở middleware. Đừng dựa vào behavior của official frontend client.
+Some frameworks still parse JSON when the header is missing or the body looks like JSON. If your contract mandates declaring a JSON media type, **missing headers must be rejected** by middleware. Never rely solely on how the official frontend client behaves.
 
-## 15. Response Content-Type và `nosniff`
+## 15. Response `Content-Type` and `nosniff`
 
-Đến đây chúng ta tập trung vào **request** Content-Type. **Response** Content-Type cũng có vai trò riêng vì browser có thể xử lý response trong HTML/script/style contexts.
+So far we focused on **request** `Content-Type`. **Response** `Content-Type` also matters because browsers interpret responses in HTML/script/style contexts.
 
 ```http
 HTTP/1.1 200 OK
@@ -1069,15 +1065,15 @@ Cache-Control: private, no-store
 {"accepted":true}
 ```
 
-`X-Content-Type-Options: nosniff` giúp hạn chế browser tự đoán loại response trong một số ngữ cảnh (đặc biệt script/style), nhưng **không validate request Content-Type** và không thay XSS phòng vệ.
+`X-Content-Type-Options: nosniff` curbs browser MIME sniffing in certain contexts (especially scripts/stylesheets), **yet does not validate request `Content-Type`** and does not replace XSS defenses.
 
-Nếu server phản chiếu nội dung do user tạo ra dưới `Content-Type: text/html`, browser có thể parse thành markup/script. Nếu chỉ cần text, dùng `text/plain`; với file download, dùng `Content-Disposition: attachment` và tách private storage/origin phù hợp. Với HTML thực sự, dùng **contextual output encoding/sanitization**.
+If the server reflects user-supplied content under `Content-Type: text/html`, browsers can execute markup/scripts. When plain text is intended, serve `text/plain`; for file downloads, use `Content-Disposition: attachment` and isolated storage/origins; for real HTML, apply **contextual output encoding/sanitization**.
 
-Đừng nhầm `Content-Type` của request với `Accept` của response. Ví dụ một JSON POST có thể kèm `Accept: application/problem+json` để muốn nhận lỗi theo problem details; điều đó không biến request sang JSON Patch hoặc XML.
+Never confuse request `Content-Type` with response `Accept`. A JSON POST can include `Accept: application/problem+json` requesting problem-details errors without turning the request into JSON Patch or XML.
 
-## 16. JSON Patch, GraphQL, form và protocol-specific semantics
+## 16. JSON Patch, GraphQL, forms, and protocol-specific semantics
 
-### 16.1. JSON Patch không phải CreateOrder JSON
+### 16.1. JSON Patch is not CreateOrder JSON
 
 ```http
 PATCH /api/profile
@@ -1088,9 +1084,9 @@ Content-Type: application/json-patch+json
 ]
 ```
 
-JSON Patch chứa các operation names và JSON Pointer paths. Cần allowlist `op` và `path`, tránh cho user sửa `/isAdmin`, `/tenantId` hoặc field ngoài quyền, giới hạn số operations, kiểm tra transaction/atomicity và validate schema. **Một JSON parser bình thường không tự bảo vệ patch semantics**.
+JSON Patch carries operation names and JSON Pointer paths. Allowlist `op` and `path`, block edits to `/isAdmin`, `/tenantId`, or unauthorized fields, cap operation counts, ensure transaction/atomicity, and validate schemas. **An ordinary JSON parser does not automatically enforce patch semantics.**
 
-### 16.2. JSON Merge Patch có ngữ nghĩa riêng
+### 16.2. JSON Merge Patch has distinct semantics
 
 ```http
 PATCH /api/profile
@@ -1099,9 +1095,9 @@ Content-Type: application/merge-patch+json
 {"displayName":null}
 ```
 
-`null` và missing field có ý nghĩa riêng với JSON Merge Patch. Không tự coi các subtype `+json` có cùng business contract chỉ vì đều được parse thành JSON values.
+`null` and omitted fields carry distinct meanings in JSON Merge Patch. Never treat all `+json` subtypes as having the same business contract merely because they parse as JSON.
 
-### 16.3. GraphQL nằm bên trong JSON transport
+### 16.3. GraphQL inside JSON transport
 
 ```http
 POST /graphql
@@ -1110,9 +1106,9 @@ Content-Type: application/json
 {"query":"query Viewer { viewer { id } }"}
 ```
 
-Content-Type ở đây chọn JSON parser cho HTTP envelope; field `query` còn chứa **GraphQL language** cần GraphQL syntax/schema validation, depth/complexity/aliases/variables budgets và field/object authorization. Không tự cho phép mọi vendor media type hay `application/graphql` nếu transport không hỗ trợ.
+Here `Content-Type` picks the JSON parser for the HTTP envelope; the `query` field holds **GraphQL syntax** requiring GraphQL syntax/schema validation, depth/complexity/alias/variable budgets, and field/object authorization. Do not blindly enable arbitrary vendor types or `application/graphql` if your transport does not harden them.
 
-### 16.4. Form-urlencoded có nhiều semantics khác JSON
+### 16.4. Form-urlencoded differs substantially from JSON
 
 ```http
 POST /api/login
@@ -1121,19 +1117,19 @@ Content-Type: application/x-www-form-urlencoded
 username=demo&password=example
 ```
 
-Khi hỗ trợ form, xác định duplicate keys, nested notation theo thư viện, percent decoding, charset, parameter counts và CSRF. Không dùng form parser như fallback cho JSON syntax lỗi.
+When supporting forms, define rules for duplicate keys, library nested-bracket notation, percent-decoding, charset, parameter counts, and CSRF. Never use a form parser as a fallback for malformed JSON.
 
-### 16.5. Những parser khác có ranh giới riêng
+### 16.5. Other parsers bring their own boundaries
 
-- **XML:** ngăn external entities/DTD/resource loading khi không cần.
-- **YAML:** dùng safe loader, không cho object constructors tùy ý.
-- **CSV:** có dialect/quoting, kích thước, schema; khi xuất sang spreadsheet còn có formula injection.
-- **JSON:** không cho polymorphic `@class`/`$type` chọn arbitrary runtime classes.
-- **Tất cả:** parsed values vẫn không được đưa vào SQL/NoSQL, LDAP, XPath, shell, template hoặc HTML mà thiếu bảo vệ theo sink.
+- **XML:** block external entities/DTDs/resource loading when unneeded.
+- **YAML:** use safe loaders forbidding arbitrary object constructors.
+- **CSV:** enforce dialect/quoting, size, and schema; spreadsheet exports also risk formula injection.
+- **JSON:** prevent polymorphic `@class`/`$type` from picking arbitrary runtime classes.
+- **All:** parsed values must still be protected for SQL/NoSQL, LDAP, XPath, shell, templates, or HTML at every sink.
 
-## 17. Case study: API đặt hàng hỗ trợ JSON sai cách
+## 17. Case study: ordering API mishandling JSON
 
-Hệ thống có API:
+A system exposes:
 
 ```http
 POST /api/orders
@@ -1142,10 +1138,10 @@ Content-Type: application/json
 {"productId":"p-1001","quantity":2}
 ```
 
-Do một client cũ gặp lỗi, developer thêm fallback:
+When an older client failed, a developer added a fallback:
 
 ```js
-// KHÔNG AN TOÀN: fallback parser không phụ thuộc media type.
+// UNSAFE: parser fallback independent of media type.
 let data;
 try {
   data = JSON.parse(rawBody);
@@ -1155,9 +1151,9 @@ try {
 createOrder(data);
 ```
 
-**Vấn đề:** JSON malformed có thể bị parse thành form; `text/plain` có thể được sniff như JSON; các parsers xử lý duplicate keys/numeric coercion khác nhau; authz/schema có thể được áp sai đường.
+**Problems:** malformed JSON gets parsed as form data; `text/plain` gets sniffed as JSON; parsers differ on duplicate keys and numeric coercion; schemas/authz can be applied inconsistently.
 
-### 17.1. Luồng thay thế
+### 17.1. Safer replacement flow
 
 ```mermaid
 flowchart TD
@@ -1175,85 +1171,84 @@ flowchart TD
     I --> J["Transaction + business limits"]
 ```
 
-Nếu thật sự cần form client, dùng **route riêng** hoặc allowlist hai media types một cách tường minh, mỗi type có parser/schema riêng rồi map tới DTO chung, không dùng fallback khi parse thất bại.
+If form clients are genuinely needed, provide a **separate route** or explicitly allowlist both media types—each mapped to its own parser and schema before converting to a shared DTO—never falling back on parse failure.
 
-### 17.2. Kiểm tra side effects
+### 17.2. Verify zero side effects
 
-Với các request sai media type/syntax/schema, test phải xác minh **không có DB write, payment request, queue publish hoặc email send** xảy ra. Trả `415` sau khi đã enqueue order là lỗi dù public response đúng mã.
+For requests failing media type, syntax, or schema checks, tests must confirm **zero DB writes, payment requests, queue publishes, or emails** occur. Returning `415` after enqueueing an order is a bug even though the HTTP status matches.
 
-Các counters `dbWrites=0`, `paymentCalls=0`, `queuePublishes=0` chỉ có ý nghĩa nếu được đo bằng instrumentation thật, không phải gán cố định trong fake log.
+Counters like `dbWrites=0`, `paymentCalls=0`, and `queuePublishes=0` matter only when measured via real instrumentation, not hardcoded in mock logs.
 
-### 17.3. Tình huống upload cùng hệ thống
+### 17.3. Upload flow in the same system
 
-Endpoint `POST /api/orders/:id/attachments` chỉ nhận multipart, trong đó file part `application/pdf` vẫn phải được kiểm tra bytes, file limits và server-generated storage key; metadata JSON part không được override `tenantId`, `isAdmin` hoặc `orderId` đã xác thực.
+Endpoint `POST /api/orders/:id/attachments` accepts solely multipart, where an `application/pdf` file part still requires byte inspection, file limits, and server-generated storage keys; the JSON metadata part must never override authenticated `tenantId`, `isAdmin`, or `orderId`.
 
-**Kết luận:** mỗi endpoint có một hợp đồng media type, parser, schema và quyền độc lập; dữ liệu chỉ được thực thi thành business action **sau khi mọi ranh giới cần thiết đạt yêu cầu**.
+**Conclusion:** every endpoint defines an independent media-type, parser, schema, and permission contract; data triggers business actions **only after every required boundary passes**.
 
+## 18. Content-type validation test matrix
 
-## 18. Ma trận kiểm thử Content-type validation
+Each test must inspect the **HTTP response**, **selected parser**, **side effects**, and **actual behavior behind gateways/frameworks**. Never rely solely on testing an isolated header-parsing helper.
 
-Mỗi ca thử cần quan sát **HTTP response**, **parser đã được chọn**, **side effects** và **hành vi thực tế qua gateway/framework**. Không chỉ test một hàm xử lý header.
-
-| Trường hợp | Request minh họa | Kỳ vọng cho `POST /api/orders` JSON-only |
+| Case | Illustrative request | Expected for JSON-only `POST /api/orders` |
 |---|---|---|
-| Header chuẩn | `Content-Type: application/json` + JSON hợp lệ | Parse JSON, validate DTO, tiếp tục authz. |
-| Chữ hoa/thường | `Application/JSON` | Theo media type case-insensitive policy. |
-| Charset UTF-8 | `application/json; charset=utf-8` | Chấp nhận nếu contract cho phép parameter này. |
-| Charset có quote | `charset="UTF-8"` | Parse đúng parameter; chấp nhận nếu policy. |
-| Charset không hỗ trợ | `charset=iso-8859-1` | 415; không transcoding tùy ý. |
-| Parameter lạ | `application/json; boundary=abc` | Từ chối theo strict contract. |
-| Trùng parameter | `charset=utf-8; charset=utf-16` | Không chọn một giá trị mơ hồ. |
-| Content-Type malformed | Không có subtype hoặc quote sai | 400/415 theo contract, không parse fallback. |
-| Duplicate Content-Type | Hai giá trị mâu thuẫn | Reject tại edge/gateway hoặc app khi còn thông tin. |
-| Header thiếu | Có JSON bytes nhưng không có Content-Type | Reject nếu endpoint đòi khai báo media type. |
-| Media type `text/plain` | JSON-looking bytes | 415, không sniff thành JSON. |
-| Media type `application/xml` | XML bytes | 415; XML parser không được chạy. |
-| Form-urlencoded | `productId=p&quantity=2` | 415; không dùng form parser. |
-| Multipart | `multipart/form-data` | 415 ở JSON-only endpoint. |
-| Vendor JSON lạ | `application/vnd.unknown+json` | 415 nếu không trong allowlist. |
-| JSON Patch type | `application/json-patch+json` | 415 ở CreateOrder; không chạy patch processor. |
-| Problem JSON type | `application/problem+json` | 415 ở CreateOrder nếu không hỗ trợ request type đó. |
-| Octet stream | `application/octet-stream` | 415; không đoán JSON từ bytes. |
-| JSON syntax lỗi | `application/json` + `{` | 400, không retry form/XML parser. |
-| JSON root array | `[]` | 422/400 schema theo contract. |
-| JSON root null | `null` | 422/400 schema, không tạo object. |
-| JSON field sai kiểu | `quantity: "2"` | Reject nếu schema strict integer. |
-| JSON unknown field | `isAdmin: true` | Reject theo DTO policy; không mass-assign. |
-| JSON duplicate key | Hai `quantity` khác nhau | Reject nếu parser policy yêu cầu, không collapse âm thầm. |
-| Nonstandard JSON token | `NaN` hoặc `Infinity` | Reject theo chuẩn JSON parser strict. |
-| JSON invalid UTF-8 | Byte sequence sai UTF-8 | 400, không Latin-1 fallback. |
-| JSON UTF-8 BOM | BOM ở đầu body | Behavior được quy định và kiểm thử, không tự suy. |
-| Empty body | Content-Type JSON nhưng không có bytes | Lỗi thiếu/invalid body nếu route yêu cầu. |
-| Body quá lớn | Vượt request byte quota | 413, không cấp phát vô hạn. |
-| JSON nesting quá sâu | Array/object quá sâu | Depth/node/time/resource limits. |
-| Gzip không hỗ trợ | `Content-Encoding: gzip` | 415; không tự inflate. |
-| Gzip được hỗ trợ | Compressed bytes đúng format | Caps compressed/decompressed, parse JSON sau decode. |
-| Compression bomb nhỏ test | Decompression vượt quota thấp | Từ chối trước memory blowup. |
-| Proxy đã gộp headers | Duplicate upstream bị normalize | Edge từ chối, app không nhìn bản khác. |
-| HTTP framing mâu thuẫn | `Content-Length`/framing sai | HTTP server/gateway reject theo protocol. |
-| Webhook signature | Provider ký raw bytes | Signature verify trên đúng representation. |
-| File upload PDF part | Part `Content-Type: application/pdf` | File bytes/type validation độc lập. |
-| Cross-origin `text/plain` | Client gửi JSON-looking body | Không mở CSRF bypass do sniff. |
-| Cross-tenant resource | JSON hợp lệ với ID tenant khác | Authz từ chối, không ghi DB. |
-| SQL injection trong field | JSON string chứa cú pháp SQL | Database query vẫn parameterized. |
-| Error message | Header/body có dữ liệu nhạy cảm | Không lộ raw body/stack/path. |
-| Parser upgrade | Framework/plugin đổi semantics | Regression tests trên full HTTP path. |
+| Standard header | `Content-Type: application/json` + valid JSON | Parse JSON, validate DTO, proceed to authz. |
+| Case variation | `Application/JSON` | Handled per case-insensitive media-type policy. |
+| UTF-8 charset | `application/json; charset=utf-8` | Accepted if permitted by contract. |
+| Quoted charset | `charset="UTF-8"` | Parse parameter properly; accept if permitted. |
+| Unsupported charset | `charset=iso-8859-1` | 415; never transcode arbitrarily. |
+| Unexpected parameter | `application/json; boundary=abc` | Reject per strict contract. |
+| Duplicate parameters | `charset=utf-8; charset=utf-16` | Never pick one ambiguously. |
+| Malformed `Content-Type` | Missing subtype or broken quotes | 400/415 per contract, no fallback parsing. |
+| Duplicate `Content-Type` | Two conflicting headers | Reject at edge/gateway or app while preserved. |
+| Missing header | JSON bytes with no `Content-Type` | Reject when endpoint requires media type. |
+| `text/plain` media type | JSON-looking bytes | 415; never sniff as JSON. |
+| `application/xml` media type | XML bytes | 415; XML parser never invoked. |
+| Form-urlencoded | `productId=p&quantity=2` | 415; form parser never invoked. |
+| Multipart | `multipart/form-data` | 415 on JSON-only endpoint. |
+| Unknown vendor JSON | `application/vnd.unknown+json` | 415 unless explicitly allowlisted. |
+| JSON Patch type | `application/json-patch+json` | 415 on CreateOrder; patch processor never runs. |
+| Problem JSON type | `application/problem+json` | 415 on CreateOrder if unsupported for requests. |
+| Octet stream | `application/octet-stream` | 415; never guess JSON from bytes. |
+| Malformed JSON syntax | `application/json` + `{` | 400; never retry form/XML parsers. |
+| JSON root array | `[]` | 422/400 schema error per contract. |
+| JSON root null | `null` | 422/400 schema error, never create object. |
+| Wrong field type | `quantity: "2"` | Reject if schema requires strict integer. |
+| Unknown JSON field | `isAdmin: true` | Reject per DTO policy; never mass-assign. |
+| Duplicate JSON key | Two differing `quantity` values | Reject if parser policy requires; never silently collapse. |
+| Nonstandard JSON token | `NaN` or `Infinity` | Reject per strict JSON parser. |
+| Invalid UTF-8 JSON | Invalid UTF-8 bytes | 400; never fall back to Latin-1. |
+| JSON UTF-8 BOM | Leading BOM | Explicit documented & tested behavior, never guesswork. |
+| Empty body | `Content-Type: application/json` with 0 bytes | Missing/invalid body error when route requires body. |
+| Oversized body | Exceeds request byte quota | 413; no unbounded allocation. |
+| Deep JSON nesting | Excessively nested arrays/objects | Bounded by depth/node/time/resource limits. |
+| Unsupported gzip | `Content-Encoding: gzip` | 415; never auto-inflate. |
+| Supported gzip | Valid compressed bytes | Enforce compressed/decompressed caps, parse post-decode. |
+| Small compression bomb test | Inflated size breaches low quota | Rejected before memory blowup. |
+| Proxy folded headers | Upstream duplicates normalized | Edge rejects; app never sees altered intent. |
+| Conflicting HTTP framing | Bad `Content-Length`/framing | Rejected by HTTP server/gateway per protocol. |
+| Webhook signature | Provider signs raw bytes | Signature verified over exact representation. |
+| PDF upload part | Part `Content-Type: application/pdf` | Independent file-byte/type validation. |
+| Cross-origin `text/plain` | Client sends JSON-like body | Does not open CSRF bypass via sniffing. |
+| Cross-tenant resource | Valid JSON with another tenant's ID | Authz denies; zero DB writes. |
+| SQL injection in field | JSON string containing SQL syntax | Database query stays parameterized. |
+| Error message | Sensitive data in header/body | Never leaks raw body, stacks, or paths. |
+| Parser upgrade | Framework/plugin changes semantics | Regression tests across full HTTP path. |
 
-### 18.1. Bộ kiểm thử phải tách nhiều tầng
+### 18.1. Split tests across multiple tiers
 
-**Unit:** media-type parser, charset/parameter allowlist, Pydantic/Zod/Jackson schema, JSON duplicate-key behavior.
+**Unit:** media-type parser, charset/parameter allowlists, Pydantic/Zod/Jackson schemas, JSON duplicate-key behavior.
 
-**Integration:** gửi request qua HTTP adapter thật; đo response và xác minh parser/controller/DB không được gọi khi sai media type hoặc JSON syntax.
+**Integration:** send requests through the real HTTP adapter; inspect responses and assert parsers/controllers/DB were never invoked on invalid media types or JSON syntax.
 
-**End-to-end:** gửi qua chính gateway/CDN/reverse proxy đang chạy, kiểm tra duplicate headers, content coding, body size, CORS, request authentication, response content type và monitoring.
+**End-to-end:** send requests through the actual running gateway/CDN/reverse proxy; test duplicate headers, content codings, body size, CORS, request auth, response `Content-Type`, and monitoring.
 
-Một unit test khẳng định `"APPLICATION/JSON".toLowerCase() === "application/json"` không đủ để chứng minh ứng dụng từ chối duplicate Content-Type tại proxy.
+A unit test asserting `"APPLICATION/JSON".toLowerCase() === "application/json"` does not prove the app rejects duplicate `Content-Type` headers at the proxy.
 
-## 19. Python tests: media type, JSON syntax và schema
+## 19. Python tests: media type, JSON syntax, and schema
 
-Dùng FastAPI route `/api/orders` ở mục 9. Những ví dụ sau dùng `pytest` và `TestClient` để minh họa, **không được chạy trong bước viết Markdown này**.
+Using the FastAPI `/api/orders` route from Section 9. These `pytest` and `TestClient` examples illustrate test design and **are not executed while authoring this document**.
 
-### 19.1. Request hợp lệ và những media types không hỗ trợ
+### 19.1. Valid requests and unsupported media types
 
 ```python
 import pytest
@@ -1296,9 +1291,9 @@ def test_missing_content_type_rejected():
     assert response.status_code == 415
 ```
 
-**Lưu ý:** `TestClient`/HTTP client có thể tự thêm headers tùy cách truyền `data`/`json`; dùng `content=bytes` và kiểm tra thực tế request headers khi test missing header. Với end-to-end, cần raw HTTP fixture hoặc test runner không tự thêm media type.
+**Note:** `TestClient`/HTTP clients may auto-populate headers depending on how `data`/`json` are passed; use `content=bytes` and verify actual outgoing headers when testing missing headers. For end-to-end tests, use raw HTTP fixtures or runners that do not auto-inject media types.
 
-### 19.2. JSON malformed, duplicate keys và schema
+### 19.2. Malformed JSON, duplicate keys, and schemas
 
 ```python
 @pytest.mark.parametrize(
@@ -1340,14 +1335,14 @@ def test_body_limit():
     assert response.status_code == 413
 ```
 
-Các test trên kiểm tra **body parser + schema policy** ở endpoint mẫu. Một library có behavior khác với duplicates/nonstandard numbers có thể cần cấu hình tương ứng trước khi các assertion đúng; đừng điều chỉnh expected thành “thành công” chỉ để test xanh mà không xem threat model.
+These tests verify the **body parser + schema policy** on the sample endpoint. Libraries with differing default duplicate/nonstandard-number behaviors must be configured properly before expecting assertions to pass; never weaken expected statuses just to make tests green without reviewing the threat model.
 
-### 19.3. Parser side effects phải bằng 0 khi bị từ chối
+### 19.3. Zero side effects on rejection
 
-Trong một service thực, tạo fake DB/payment/queue counters:
+In a real service, instrument fake DB/payment/queue counters:
 
 ```python
-# Pseudocode integration test; cần harness thực:
+# Integration test pseudocode; requires a real test harness:
 response = send_request(
     content_type="text/plain",
     body=b'{"productId":"p-1","quantity":2}',
@@ -1359,105 +1354,104 @@ assert fake_payment.call_count == 0
 assert fake_queue.publish_count == 0
 ```
 
-Một HTTP 415 đơn lẻ **không chứng minh** middleware chưa ghi DB. Đặt instrumentation tại downstream business actions và gửi request qua full route.
+An HTTP 415 alone **does not prove** earlier middleware skipped DB writes. Place instrumentation at downstream business actions and exercise the full route.
 
-### 19.4. Integration test duplicate headers và HTTP framing
+### 19.4. Integration tests for duplicate headers and HTTP framing
 
-Một high-level HTTP client có thể tự chuẩn hóa hoặc gộp header, khiến **không thể tạo chính xác request có duplicate Content-Type** trong unit test. Trong môi trường test được cấp phép, dùng công cụ HTTP fixture/proxy test phù hợp để xác minh edge xử lý và backend nhận gì.
+High-level HTTP clients may normalize or merge headers, making it **impossible to construct true duplicate `Content-Type` headers** in unit tests. In authorized test environments, use raw HTTP fixtures or proxy test harnesses to verify how the edge handles them and what reaches the backend.
 
-Mục tiêu là chứng minh **reject hoặc thống nhất representation**; không cần thử kỹ thuật khai thác request smuggling trên production. Với framing ambiguity, dùng bộ kiểm thử giao thức an toàn trên staging và kiểm tra HTTP server/proxy vendor guidance.
+The goal is proving **rejection or consistent representation**; never run request smuggling exploits against production. For framing ambiguities, run safe protocol suites in staging and consult vendor guidance for your HTTP server/proxy.
 
-### 19.5. Test webhook riêng
+### 19.5. Dedicated webhook tests
 
-- Signature hợp lệ trên raw bytes có whitespace/key order khác nhau.
-- Signature sai hoặc timestamp hết hạn.
-- Duplicate event ID / retry delivery.
-- Gzip/coding theo hợp đồng provider.
-- Content-Type không nằm trong danh sách đối tác công bố.
-- Body/schema lỗi, không có DB/queue side effect.
-- Không log raw secrets/signature hoặc payload PII.
+- Valid signatures on raw bytes differing in whitespace or key order.
+- Invalid signatures or expired timestamps.
+- Duplicate event IDs / retry deliveries.
+- Gzip/content coding per provider contract.
+- `Content-Type` outside the partner's published list.
+- Malformed body/schema causing zero DB/queue side effects.
+- Zero logging of raw secrets, signatures, or PII payloads.
 
-## 20. Observability và vận hành
+## 20. Observability and operations
 
-Một dashboard có thể phân biệt:
+A dashboard can separate:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `api_requests_total{route,result}` | Số request và kết quả theo route. |
-| `api_input_rejected_total{code}` | Số request bị từ chối theo lỗi chuẩn hóa. |
-| `api_media_type_rejected_total{route}` | Mức độ client gửi sai media type. |
-| `api_json_parse_error_total` | Tần suất malformed JSON. |
-| `api_body_too_large_total` | Số request vượt byte quota. |
-| `api_request_body_bytes` | Phân phối kích thước input. |
-| `api_decompression_rejected_total` | Lỗi compressed/decompressed budget. |
-| `api_schema_rejected_total` | Data sai schema sau parse. |
-| `api_parser_configuration_failure_total` | Parser/hook security config lỗi. |
+| `api_requests_total{route,result}` | Request count and outcome per route. |
+| `api_input_rejected_total{code}` | Rejected requests by normalized error code. |
+| `api_media_type_rejected_total{route}` | Rate of clients sending wrong media types. |
+| `api_json_parse_error_total` | Frequency of malformed JSON. |
+| `api_body_too_large_total` | Requests exceeding byte quotas. |
+| `api_request_body_bytes` | Input size distribution. |
+| `api_decompression_rejected_total` | Compressed/decompressed budget rejections. |
+| `api_schema_rejected_total` | Post-parse schema failures. |
+| `api_parser_configuration_failure_total` | Parser/hook security configuration failures. |
 
-Không dùng raw `Content-Type`, `Content-Disposition`, arbitrary filename, exception text hoặc request body làm metric labels vì dễ tạo high cardinality và data leakage.
+Never put raw `Content-Type`, `Content-Disposition`, arbitrary filenames, exception strings, or request bodies into metric labels, as that causes high cardinality and data leaks.
 
-### 20.1. Khi lỗi 415 tăng sau deploy
+### 20.1. When 415 errors spike after a deploy
 
-- Kiểm tra official client có thêm `charset` hoặc vendor media type mới không.
-- Xác minh proxy có thay header hoặc middleware ordering không.
-- So sánh với **media type contract** đã công bố.
-- Cập nhật allowlist **chỉ nếu nghiệp vụ thực sự hỗ trợ parser/schema tương ứng**.
-- Không bật sniffing/fallback để “làm cho dashboard xanh”.
-- Nếu parser feature không hỗ trợ security config, **fail closed** và alert.
+- Check whether official clients began sending `charset` or a new vendor media type.
+- Check whether a proxy rewrote headers or middleware ordering changed.
+- Compare against the published **media type contract**.
+- Expand the allowlist **only if the business genuinely supports the corresponding parser and schema**.
+- Never enable sniffing/fallbacks just to "turn the dashboard green".
+- If a parser feature lacks required security configs, **fail closed** and alert.
 
-### 20.2. Khi JSON parse errors tăng
+### 20.2. When JSON parse errors spike
 
-- Kiểm tra encoding và charset policy, không auto convert tùy ý.
-- Xem có client gửi form/XML nhưng khai báo JSON không.
-- Kiểm tra body limit và request framing.
-- Không log toàn bộ raw payload để debug; chỉ log metadata/correlation ID, dùng môi trường kiểm thử riêng khi cần nội dung mẫu.
-- Không retry vô hạn malformed JSON ở queue; phân biệt lỗi input cố định với lỗi hạ tầng tạm thời.
+- Check encoding and charset policies; avoid arbitrary auto-conversion.
+- Check whether clients are sending form/XML labeled as JSON.
+- Check body limits and request framing.
+- Never log full raw payloads for debugging; log metadata/correlation IDs and reproduce with synthetic samples in test environments.
+- Never infinitely retry malformed JSON in queues; separate permanent input errors from transient infrastructure errors.
 
+## 21. Common misconceptions
 
-## 21. Những hiểu lầm thường gặp
+### "Header `application/json` proves the body is safe"
 
-### “Header application/json là bằng chứng body an toàn”
+No. Headers are client declarations. JSON may be malformed, invalid UTF-8, off-schema at root, contain duplicate keys, or carry injection payloads targeting downstream SQL/templates/shells.
 
-Không. Header chỉ là lời khai của client. JSON có thể malformed, sai UTF-8, root sai schema, chứa duplicate keys hoặc dữ liệu gây injection ở SQL/template/shell downstream.
+### "`Accept: application/json` validates JSON requests"
 
-### “Accept application/json kiểm tra được request JSON”
+No. `Accept` applies to responses. `Content-Type` describes the request representation; `Content-Encoding` describes codings such as gzip.
 
-Không. `Accept` liên quan response. `Content-Type` mới mô tả request representation; `Content-Encoding` mô tả content coding như gzip.
+### "Parsing with a JSON parser is enough"
 
-### “Đọc được bằng JSON parser là đủ”
+No. Valid JSON can be `null`, an array, a number, or a string rather than the expected DTO. An object can contain unknown privileged keys or cross-tenant IDs.
 
-Không. Một JSON value có thể là `null`, array, number hoặc string, không phải DTO mong muốn. Một object có thể chứa unknown privileged keys hoặc ID ngoài tenant.
+### "Checking `Content-Length` bounds body bytes"
 
-### “Đếm body bytes dựa Content-Length là đủ”
+No. Chunked requests, gateway buffering, and gzip decompression can still exhaust memory and CPU. Bound bytes while reading and during decompression.
 
-Không. Chunked requests, gateway buffering hoặc gzip decompression có thể khiến memory/CPU vượt mức. Cần giới hạn trong quá trình nhận và khi giải nén.
+### "We can accept any `+json` subtype"
 
-### “Có thể chấp nhận mọi subtype +json”
+No. JSON syntax does not guarantee identical semantics: JSON Patch, Merge Patch, and vendor documents trigger different actions.
 
-Không. Syntax JSON không đảm bảo cùng semantics: JSON Patch, Merge Patch và vendor documents có các hành động khác nhau.
+### "Adding a `text/plain` fallback just improves UX"
 
-### “Thêm text/plain fallback chỉ là cải thiện UX”
+No. It creates content-type bypasses, parser differentials, and in cookie-authenticated browser APIs widens CSRF exposure via simple requests.
 
-Không. Đây có thể là một đường bypass content-type policy, tạo parsing differential, và trong browser/cookie-based API có thể làm tăng bề mặt CSRF qua simple requests.
+### "Pydantic/Jackson/Express automatically enforce strict `Content-Type`"
 
-### “Pydantic/Jackson/Express tự đảm bảo strict Content-Type”
+Not necessarily. Audit framework/converter media-type handling and middleware order, especially when headers are omitted or alternate parsers are active.
 
-Không nhất thiết. Cần kiểm tra media-type handling của framework/converter và thứ tự middlewares, đặc biệt khi request không có header hoặc app bật các parser khác.
+### "CORS or `nosniff` replaces `Content-Type` validation"
 
-### “CORS hoặc nosniff thay Content-Type validation”
+No. CORS governs browser cross-origin behavior and `nosniff` governs response sniffing; neither is a request parser allowlist.
 
-Không. CORS là chính sách browser cross-origin, `nosniff` chủ yếu liên quan response; cả hai không phải request parser allowlist.
+### "Webhook HMAC means data is valid and authorized"
 
-### “Webhook HMAC có nghĩa dữ liệu hợp lệ và được phép”
+No. Signatures verify origin/integrity per protocol, not schemas, object permissions, rate limits, or replay protection.
 
-Không. Chữ ký có thể chứng minh nguồn/integrity theo protocol, nhưng không tự xác minh schema, object permissions, rate limit hoặc replay.
+### "Returning 415 guarantees zero side effects"
 
-### “415 thì chắc chắn không có side effect”
+Never assume so without measuring. Earlier middleware might already have parsed or touched the DB before routing returned 415. Test right at side-effect boundaries.
 
-Không thể khẳng định nếu không đo. Một middleware có thể đã parse/ghi DB trước khi router trả lỗi. Cần test tại chỗ thực hiện side effects.
+## 22. Self-assessment exercises
 
-## 22. Bài tập tự đánh giá
-
-### Bài A — JSON bytes dưới text/plain
+### Exercise A — JSON bytes under `text/plain`
 
 ```http
 POST /api/orders
@@ -1466,25 +1460,25 @@ Content-Type: text/plain
 {"productId":"p-1","quantity":2}
 ```
 
-**Câu hỏi:** endpoint JSON-only nên làm gì?
+**Question:** What should a JSON-only endpoint do?
 
-**Đáp án:** Từ chối `415`, không sniff bytes rồi tự coi là JSON. Nếu hỗ trợ text/plain thật sự phải có contract/parser/schema riêng.
+**Answer:** Reject with `415`; never sniff bytes and treat them as JSON. Supporting `text/plain` requires its own explicit contract, parser, and schema.
 
-### Bài B — UTF-8 có parameter
+### Exercise B — UTF-8 with parameter
 
 ```http
 Content-Type: Application/JSON; charset="UTF-8"
 ```
 
-**Đáp án:** Đây có thể là header phù hợp nếu policy chấp nhận `charset=utf-8`. Media type type/subtype không phân biệt chữ hoa/thường; quoted parameters cần được parse đúng. Không làm raw string equality đơn giản.
+**Answer:** This header can be valid when policy allows `charset=utf-8`. Media type/subtype are case-insensitive; quoted parameters must be parsed properly. Never use naive raw string equality.
 
-### Bài C — Hai Content-Type khác nhau
+### Exercise C — Two conflicting `Content-Type` headers
 
-Request gửi hai dòng, một `application/json` và một `application/x-www-form-urlencoded`; proxy và backend không nhìn cùng giá trị.
+A request carries two lines: one `application/json` and one `application/x-www-form-urlencoded`; proxy and backend see different values.
 
-**Đáp án:** Từ chối ambiguous headers ở edge, thống nhất parser/normalization giữa các tầng, test đường request thật. Không tự “chọn cái đầu hoặc cuối” ở mỗi tầng một cách khác nhau.
+**Answer:** Reject ambiguous headers at the edge, align parser/normalization rules across tiers, and test through the real HTTP path. Never let tiers independently "pick first vs. pick last".
 
-### Bài D — JSON Patch vào CreateOrder
+### Exercise D — JSON Patch sent to CreateOrder
 
 ```http
 POST /api/orders
@@ -1493,141 +1487,126 @@ Content-Type: application/json-patch+json
 [{"op":"replace","path":"/isAdmin","value":true}]
 ```
 
-**Đáp án:** CreateOrder chỉ nhận `application/json`, nên không chấp nhận type này. JSON Patch nếu được dùng ở PATCH endpoint cần operation/path allowlist, resource authorization và atomicity.
+**Answer:** CreateOrder accepts only `application/json`, so reject this media type. When JSON Patch is used on PATCH endpoints, enforce operation/path allowlists, resource authorization, and atomicity.
 
-### Bài E — Multipart PDF
+### Exercise E — Multipart PDF
 
-Part có `Content-Type: application/pdf` và `filename="invoice.pdf"`.
+A part declares `Content-Type: application/pdf` and `filename="invoice.pdf"`.
 
-**Đáp án:** Đó là metadata chưa tin cậy. Cần kiểm tra file bytes/format, giới hạn bytes, tạo storage key phía server, không dùng filename làm path hoặc quyền.
+**Answer:** Both are untrusted client metadata. Validate actual file bytes/format, cap bytes, generate server-side storage keys, and never use filenames as paths or permissions.
 
-### Bài F — Webhook ký raw body
+### Exercise F — Raw-body signed webhook
 
-Server parse JSON rồi serialize lại trước khi HMAC verification.
+The server parses JSON and re-serializes it before HMAC verification.
 
-**Đáp án:** Bytes có thể đã thay đổi. Hãy xác minh chữ ký trên đúng bytes/representation theo provider contract, rồi parse, validate event, kiểm tra replay/idempotency/quyền.
+**Answer:** Bytes may have changed. Verify signatures on the exact bytes/representation specified by the provider contract, then parse, validate events, and check replay, idempotency, and permissions.
 
-### Bài G — Gzip và byte quota
+### Exercise G — Gzip and byte quotas
 
-Một body gzip 40 KB có thể giải nén thành vài MB, nhưng gateway chỉ có quota compressed 100 KB.
+A 40 KB gzip body expands to several MB, yet the gateway enforces only a 100 KB compressed quota.
 
-**Đáp án:** Cần thêm quota decompressed bytes **trong quá trình inflate**, time/CPU/concurrency budget và không double decompress.
+**Answer:** Add a **decompressed bytes quota enforced during inflation**, CPU/time/concurrency budgets, and prevent double decompression.
 
-### Bài H — JSON đúng nhưng query SQL sai
+### Exercise H — Valid JSON carrying a SQL injection string
 
 ```json
 {"search":"name' OR '1'='1"}
 ```
 
-**Đáp án:** Content-Type validation và JSON parsing không thay parameterized SQL. Resolver phải bind value và kiểm tra query structure/tenant.
+**Answer:** Content-Type validation and JSON parsing do not replace parameterized SQL. Resolvers must bind values and enforce query structure and tenant scope.
 
-### Bài I — Header thiếu nhưng framework vẫn parse
+### Exercise I — Missing header yet framework still parses
 
-Một API FastAPI dùng model annotation và nhận JSON khi request không có Content-Type, trái hợp đồng công bố.
+A FastAPI endpoint using a model annotation accepts JSON even when requests lack `Content-Type`, violating the published contract.
 
-**Đáp án:** Thêm explicit media-type guard trước parse, kiểm thử trên framework/runtime thực, không chỉ xem frontend official client.
+**Answer:** Add an explicit media-type guard before parsing, test on the real framework/runtime, and never assume behavior solely from official frontend clients.
 
-### Bài J — Data ngoài tenant
+### Exercise J — Cross-tenant data
 
-Caller gửi body JSON hợp lệ với `orderId` thuộc tenant khác.
+A caller sends a valid JSON body with an `orderId` belonging to another tenant.
 
-**Đáp án:** Phải từ chối theo object-level authorization. Content-Type đúng không cấp quyền hành động.
+**Answer:** Reject via object-level authorization. Valid `Content-Type` grants no permissions.
 
-## 23. Checklist code review: Content-type validation
+## 23. Code review checklist: Content-type validation
 
-### Hợp đồng header
+### Header contract
 
-- [ ] Mỗi endpoint khai báo media-type allowlist riêng; không dựa vào parser `*/*`.
-- [ ] Đã phân biệt request `Content-Type`, response `Accept` và request `Content-Encoding`.
-- [ ] Dùng media-type parser có kiểm thử, không dùng substring/`startsWith` raw header.
-- [ ] Case-insensitive type/subtype và quoted parameters được xử lý theo contract.
-- [ ] Chính sách `charset=utf-8` được định nghĩa rõ; không tự transcoding tùy ý.
-- [ ] Vendor `+json` chỉ được hỗ trợ khi có schema/semantics cụ thể.
-- [ ] Missing, malformed, duplicate headers được từ chối nhất quán ở edge/app.
-- [ ] Proxy và framework không chọn parser khác nhau cho cùng request.
-- [ ] Bodyless/empty-body requests có hợp đồng riêng.
-- [ ] Không fallback sang form/XML/YAML khi JSON syntax lỗi.
+- [ ] Does every endpoint declare its own media-type allowlist instead of relying on `*/*`?
+- [ ] Are request `Content-Type`, response `Accept`, and request `Content-Encoding` distinguished?
+- [ ] Is a vetted media-type parser used instead of raw substring/`startsWith` checks?
+- [ ] Are case-insensitive types/subtypes and quoted parameters handled per contract?
+- [ ] Is `charset=utf-8` policy explicit without arbitrary transcoding?
+- [ ] Are vendor `+json` types supported only with dedicated schemas and semantics?
+- [ ] Are missing, malformed, and duplicate headers rejected consistently at edge and app?
+- [ ] Do proxies and frameworks select the exact same parser for any given request?
+- [ ] Do bodyless/empty-body requests have explicit contracts?
+- [ ] Are form/XML/YAML fallbacks forbidden when JSON syntax fails?
 
-### Parser, schema và quyền
+### Parsers, schemas, and authorization
 
-- [ ] JSON được validate syntax, UTF-8, root type và DTO fields/constraints.
-- [ ] Duplicate keys, nonstandard numbers và unknown properties có policy/test rõ.
-- [ ] Không mass-assign raw JSON vào model có privileged fields.
-- [ ] Không cho metadata `@class`/`$type` chọn arbitrary object constructors.
-- [ ] XML/YAML/multipart/file parsers được harden và có resource limits.
-- [ ] Request được xác thực; object/field/action authorization áp trước side effects.
-- [ ] Webhook chữ ký được xác minh trên đúng bytes theo contract, có replay/idempotency.
-- [ ] Parsed data khi đi vào SQL/NoSQL/LDAP/XPath/shell/template/HTML/AI có bảo vệ theo sink mới.
+- [ ] Is JSON validated for syntax, UTF-8, root type, DTO fields, and constraints?
+- [ ] Are duplicate keys, nonstandard numbers, and unknown properties covered by policy and tests?
+- [ ] Is raw JSON prevented from mass-assigning into models with privileged fields?
+- [ ] Is metadata like `@class`/`$type` blocked from picking arbitrary object constructors?
+- [ ] Are XML/YAML/multipart/file parsers hardened and resource-bounded?
+- [ ] Are requests authenticated, with object/field/action authorization enforced before side effects?
+- [ ] Are webhook signatures verified on exact contract bytes, with replay/idempotency protections?
+- [ ] Is parsed data protected per sink when entering SQL/NoSQL/LDAP/XPath/shell/template/HTML/AI?
 
-### HTTP và vận hành
+### HTTP and operations
 
-- [ ] Có byte limits ở gateway và application, không dựa riêng Content-Length.
-- [ ] Nếu hỗ trợ gzip, có compressed/decompressed/time/CPU quotas.
-- [ ] HTTP framing/duplicate headers và proxy upgrades có test riêng.
-- [ ] CORS không được “sửa” bằng cách chấp nhận `text/plain` như JSON.
-- [ ] Có CSRF protection phù hợp khi dùng cookie-based authentication.
-- [ ] Response có Content-Type đúng; `nosniff`/download headers khi cần.
-- [ ] Upload part metadata không thay content validation, storage confinement và authz.
-- [ ] Error response có mã ổn định, không leak exception/body/stack trace.
-- [ ] Metrics dùng enum/code ổn định thay raw Content-Type/user-controlled labels.
+- [ ] Are byte caps enforced at both gateway and application, never relying solely on `Content-Length`?
+- [ ] When supporting gzip, are compressed/decompressed/time/CPU quotas enforced?
+- [ ] Are HTTP framing, duplicate headers, and proxy upgrades explicitly tested?
+- [ ] Is CORS fixed properly rather than accepting `text/plain` as JSON?
+- [ ] Is CSRF protection present whenever cookie-based authentication is used?
+- [ ] Do responses set exact `Content-Type` plus `nosniff`/download headers where needed?
+- [ ] Do upload part metadata checks sit alongside content validation, storage confinement, and authz?
+- [ ] Do error responses return stable codes without leaking exceptions, bodies, or stack traces?
+- [ ] Do metrics use stable enums/codes instead of raw `Content-Type` or user-controlled labels?
 
-### Kiểm thử và thay đổi
+### Testing and change management
 
-- [ ] Unit tests bao phủ media-type case/charset/parameters/missing/unknown.
-- [ ] Integration tests bao phủ JSON/form/multipart/unknown media parser selection.
-- [ ] Test JSON malformed, duplicate keys, invalid UTF-8, wrong types và oversized bodies.
-- [ ] Test Content-Encoding mismatch và compressed/decompressed limits.
-- [ ] Test authenticated/non-authenticated và cross-tenant permissions.
-- [ ] Test rejected requests không gây DB/queue/payment/network side effect.
-- [ ] Có full-path tests qua reverse proxy, gateway/CDN và client transports được hỗ trợ.
-- [ ] Khi nâng framework/converter/proxy, chạy lại content-type/security regressions.
-- [ ] Không tắt kiểm tra để giảm lỗi 415 mà chưa đánh giá yêu cầu client và bề mặt parser mới.
+- [ ] Do unit tests cover media-type casing, charset, parameters, missing, and unknown types?
+- [ ] Do integration tests cover JSON/form/multipart/unknown parser selection?
+- [ ] Do tests cover malformed JSON, duplicate keys, invalid UTF-8, wrong types, and oversized bodies?
+- [ ] Do tests cover `Content-Encoding` mismatches and compressed/decompressed limits?
+- [ ] Do tests cover authenticated/unauthenticated callers and cross-tenant permissions?
+- [ ] Do tests confirm rejected requests cause zero DB/queue/payment/network side effects?
+- [ ] Are full-path tests run through the reverse proxy, gateway/CDN, and supported client transports?
+- [ ] Are content-type/security regressions re-run when upgrading frameworks, converters, or proxies?
+- [ ] Are checks kept enabled rather than relaxed just to suppress 415 errors without reviewing client needs and parser exposure?
 
-## 24. Cách triển khai chính sách theo từng giai đoạn
+## 24. Phased rollout plan
 
-1. **Kiểm kê:** endpoints, business actions, body formats, parser middlewares, gateway và clients đang dùng.
-2. **Định nghĩa hợp đồng:** với từng route, allowlist media types, charset/parameters, coding, body required và response taxonomy.
-3. **Cưỡng chế ở edge:** request size, duplicates, framing, timeout/rate, TLS và proxy policy.
-4. **Cưỡng chế ở application:** kiểm tra Content-Type trước parser, chọn đúng parser theo endpoint, không sniff/fallback.
-5. **Validation:** strict JSON/schema, unknown keys, field bounds, nested formats và object authorization.
-6. **Resource protection:** compressed/decompressed quotas, parser depth/nodes/parts, connection/CPU budgets.
-7. **Test toàn tuyến:** malformed bodies, wrong media type, absent/duplicate headers, compression, parser mismatch, side effects.
-8. **Migrate clients:** sửa official clients hoặc cung cấp endpoint/format riêng có kiểm soát, không nới wildcard parser.
-9. **Observe:** rejection metrics, client errors, policy health và regression tests sau upgrade.
-
-Luồng tổng quát:
+1. **Inventory:** catalog endpoints, business actions, body formats, parser middleware, gateways, and active clients.
+2. **Define contracts:** for each route, lock down media-type allowlists, charset/parameters, encodings, body requirements, and response taxonomy.
+3. **Enforce at the edge:** request size caps, duplicate rejection, framing, timeouts/rates, TLS, and proxy policies.
+4. **Enforce in the application:** check `Content-Type` before parsers, select strictly one parser per endpoint, and ban sniffing/fallbacks.
+5. **Validation:** strict JSON/schemas, unknown keys, field bounds, nested formats, and object authorization.
+6. **Resource protection:** compressed/decompressed quotas, parser depth/node/part limits, connection/CPU budgets.
+7. **Full-path testing:** malformed bodies, wrong media types, absent/duplicate headers, compression, parser mismatches, and side effects.
+8. **Client migration:** fix official clients or offer separate controlled versioned endpoints rather than loosening wildcard parsers.
 
 ```text
 HTTP framing + body/rate limits
-  -> authentication khi cần
+  -> authentication where required
   -> Content-Type / Content-Encoding allowlist
-  -> parser đã được chọn theo media type
+  -> parser selected strictly by media type
   -> schema/business validation
   -> object/field/action authorization
   -> transaction/side effects
   -> response output encoding + audit
 ```
 
-Thứ tự giữa authentication và media-type checking có thể thay đổi theo threat model, nhưng **không để parser có capability hoặc business side effect chạy trước các điều kiện bảo vệ bắt buộc**.
+The ordering between authentication and media-type checks can vary by threat model, yet **never allow parsers with dangerous capabilities or business side effects to execute prior to required protections**.
 
-## Ghi nhớ
+## Key takeaways
 
-**Content-type validation là việc giới hạn đầu vào theo đúng hợp đồng representation của API.** `Content-Type` là lời khai của client về body, **không chứng minh bytes hợp lệ hoặc dữ liệu an toàn**. Một JSON endpoint nên chỉ đưa body tới JSON parser sau khi header/media type được kiểm tra, không tự sniff/fallback sang XML/YAML/form khi parse lỗi.
+**Content-type validation restricts input to the API's declared representation contract.** `Content-Type` is a client claim about the body, **proving neither valid bytes nor safe data**. A JSON endpoint should send bodies to the JSON parser only after checking headers/media types, never sniffing or falling back to XML/YAML/form parsers on errors.
 
-Cần phân biệt request `Content-Type` với response `Accept` và body `Content-Encoding`; xử lý charset, vendor `+json`, duplicate headers và compression nhất quán qua gateway/framework. `nosniff` chỉ bổ sung chính sách response; CORS và CSRF là các ranh giới khác.
+Distinguish request `Content-Type` from response `Accept` and body `Content-Encoding`; enforce charset, vendor `+json`, duplicate headers, and compression rules consistently across gateways and frameworks. `nosniff` supplements response policies; CORS and CSRF remain separate boundaries.
 
-**Sau khi media type PASS, vẫn cần JSON/schema validation, authentication, object-level authorization, parameterized downstream operations và resource quotas.** Webhook signature, multipart metadata và file MIME đều cần kiểm soát bổ sung theo protocol tương ứng.
+**After `Content-Type` passes, you still need JSON/schema validation, authentication, object-level authorization, parameterized downstream operations, and resource quotas.** Webhook signatures, multipart metadata, and file MIME types each require protocol-specific controls.
 
-**Bất biến cần kiểm chứng:** một request có media type không được hỗ trợ hoặc body không hợp lệ **không được chọn parser khác, gây side effect, bỏ qua phân quyền hoặc biến dữ liệu chưa tin cậy thành cú pháp thực thi ngoài ý định.**
-
-
-
-
-
-
-
-
-
-
-
-
+**Testable invariant:** a request with an unsupported media type or invalid body **must never invoke an unintended parser, trigger side effects, bypass authorization, or turn untrusted data into executable syntax.**

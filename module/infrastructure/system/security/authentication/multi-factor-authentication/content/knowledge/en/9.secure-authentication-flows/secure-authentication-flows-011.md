@@ -1,203 +1,203 @@
-# Phản hồi lỗi an toàn, tránh tiết lộ tài khoản và nguyên nhân nội bộ
+# Safe Error Responses Without Account Enumeration or Internal Cause Leakage
 
-## 1. Một thông báo lỗi có thể tiết lộ nhiều hơn dự định
+## 1. An Error Message Can Reveal More Than Intended
 
-Giả sử một người thử đăng nhập vào dịch vụ bằng địa chỉ email của người khác. Họ nhìn thấy hai thông báo khác nhau:
+Suppose someone tries logging into a service with another person's email address. They see two distinct messages:
 
-- “Tài khoản không tồn tại” nếu email chưa được đăng ký.
-- “Sai mật khẩu” nếu email đã tồn tại.
+- "Account does not exist" if the email is unregistered.
+- "Wrong password" if the email exists.
 
-Chỉ bằng cách gửi nhiều yêu cầu, người đó có thể **xác định danh sách tài khoản hợp lệ** mà chưa cần biết mật khẩu. Sau đó họ tập trung phishing, credential stuffing hoặc thử chiếm quyền vào những tài khoản đã xác định. Đây là **account enumeration** (dò tìm sự tồn tại của tài khoản).
+Simply by sending multiple requests, that person can **compile a list of valid accounts** without knowing any password. Then they focus phishing, credential stuffing, or takeover attempts on those confirmed accounts. This is **account enumeration**.
 
-Trong hệ thống xác thực đa yếu tố (MFA), thông tin rò rỉ còn có thể gồm:
+In Multi-Factor Authentication (MFA) systems, leaked details can also include:
 
-- Một người có bật MFA hay chưa.
-- Tài khoản dùng **SMS, email, TOTP, push, khóa FIDO2** hay phương thức nào.
-- Số điện thoại/email khôi phục, thiết bị hoặc vị trí gần đây.
-- Authenticator đã bị thu hồi, hết hạn hoặc đang bị tạm khóa.
-- Nhà cung cấp danh tính, hệ thống gửi OTP hoặc dịch vụ nội bộ nào đang gặp lỗi.
+- Whether someone has MFA enabled.
+- Whether the account uses **SMS, email, TOTP, push, FIDO2 keys**, or another method.
+- Recovery phone/email, devices, or recent locations.
+- Whether an authenticator was revoked, expired, or temporarily locked.
+- Which identity provider, OTP sender, or internal service is currently failing.
 
-Những chi tiết này có thể hữu ích cho kẻ tấn công trong khi **không cần thiết** để người dùng hoàn thành tác vụ.
+These details help attackers while being **unnecessary** for legitimate users to complete their task.
 
-Bài học thuộc chương **Thiết kế luồng xác thực an toàn** của kiến thức bảo mật MFA tổng quát, không phụ thuộc ngôn ngữ lập trình hay nhà cung cấp cụ thể.
+This lesson belongs to the **Secure Authentication Flow Design** chapter of general MFA security knowledge, independent of programming language or specific vendor.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Nhận biết các dạng rò rỉ danh tính và trạng thái xác thực qua nội dung, mã HTTP, thời gian, chuyển hướng và kênh phụ.
-2. Thiết kế thông báo lỗi **đủ hữu ích cho người dùng nhưng không xác nhận thông tin nhạy cảm cho người chưa xác thực**.
-3. Phân biệt lỗi nghiệp vụ, lỗi xác thực, giới hạn chống lạm dụng và sự cố hệ thống.
-4. Xử lý an toàn các luồng đăng nhập, OTP/MFA, đặt lại mật khẩu, khôi phục tài khoản và SSO.
-5. Ghi log, trả mã tham chiếu và hỗ trợ điều tra mà không làm lộ bí mật hoặc kiến trúc nội bộ.
-6. Xây dựng ma trận kiểm thử chống account enumeration và các kiểu side-channel phổ biến.
+1. Recognize identity and auth-state leaks across text content, HTTP codes, timing, redirects, and side channels.
+2. Design error messages **helpful enough for users without confirming sensitive info to unauthenticated callers**.
+3. Distinguish business errors, authentication failures, anti-abuse limits, and system outages.
+4. Safely handle login, OTP/MFA, password reset, account recovery, and SSO flows.
+5. Log events, return reference IDs, and support investigations without leaking secrets or internal architecture.
+6. Build a test matrix countering account enumeration and common side channels.
 
-> **Nguyên tắc:** đối tượng chưa chứng minh quyền kiểm soát danh tính không nên được cấp thông tin chi tiết về **tài khoản có tồn tại hay không, trạng thái tài khoản, các phương tiện xác thực đã đăng ký hoặc nguyên nhân kiểm tra nội bộ thất bại**.
+> **Principle:** parties who have not proven identity control must not be given details about **whether an account exists, account status, registered authenticators, or which internal verification check failed**.
 
-## 2. Xác định thông tin nào được phép tiết lộ ở mỗi giai đoạn
+## 2. Defining What Information May Be Revealed at Each Stage
 
-Không phải mọi thông báo lỗi đều cần giống nhau. Cần xem **người yêu cầu đã được xác minh đến mức nào** và thông tin đó có thực sự cần cho tác vụ hiện tại không.
+Not every error message has to look identical. Weigh **how far the requester has been verified** and whether the info is truly needed for the current task.
 
-| Giai đoạn | Hệ thống đã biết gì? | Mức thông tin nên hiển thị |
+| Stage | What Does the System Know? | Appropriate Information Level |
 | --- | --- | --- |
-| **Chưa xác thực** | Chỉ có một tên đăng nhập/email người dùng tự khai. | Phản hồi chung cho trường hợp định danh không tồn tại, bí mật sai hoặc trạng thái không thể xác thực. |
-| **Đã qua yếu tố thứ nhất, đang chờ MFA** | Đã có một bằng chứng hợp lệ nhưng **chưa hoàn tất xác thực**. | Hiển thị hướng dẫn phù hợp với challenge vừa được cấp; hạn chế tiết lộ danh sách phương tiện, số liên lạc và lý do nội bộ. |
-| **Đã xác thực theo chính sách** | Người dùng có phiên đã đạt mức bảo đảm cần cho thao tác. | Có thể đưa hướng dẫn cụ thể hơn, ví dụ quản lý phương tiện hoặc lý do một thao tác thay đổi không được phép. |
-| **Thực hiện thao tác nhạy cảm** | Có thể cần xác thực lại/step-up. | Chỉ tiết lộ chi tiết sau khi đáp ứng bảo đảm và kiểm tra quyền cho thao tác đó. |
-| **Nhân viên hỗ trợ/đội vận hành** | Có vai trò riêng và quyền tra cứu được phê duyệt. | Truy cập chi tiết qua công cụ nội bộ có kiểm toán, không qua màn hình đăng nhập công khai. |
+| **Unauthenticated** | Only a caller-claimed username/email. | Generic response covering nonexistent identifier, wrong secret, or ineligible auth state. |
+| **Passed first factor, awaiting MFA** | One valid proof exists yet **authentication is incomplete**. | Display instructions matching the just-issued challenge; avoid exposing full factor lists, contact info, or internal causes. |
+| **Authenticated per policy** | User holds a session meeting the action's assurance level. | May provide specific guidance, e.g., managing factors or why a modification is disallowed. |
+| **Sensitive operation** | May require reauthentication/step-up. | Reveal sensitive details only after meeting assurance and authorization checks for that action. |
+| **Support/operations staff** | Separate role with approved lookup privileges. | Access details via audited internal tools, never through public login screens. |
 
-**Vượt qua mật khẩu không đồng nghĩa đã đăng nhập hoàn chỉnh.** Một bước MFA chưa hoàn tất vẫn có thể bị một kẻ tấn công điều khiển nếu họ đã biết mật khẩu từ vụ rò rỉ. Do đó không nên lộ toàn bộ danh sách authenticator hoặc dữ liệu khôi phục chỉ vì mật khẩu đã đúng.
+**Passing a password does not mean full login.** An incomplete MFA step may still be driven by an attacker holding a leaked password. Therefore avoid exposing the entire authenticator list or recovery details just because the password matched.
 
-### 2.1. Ba lớp phản hồi cần tách
+### 2.1. Three Response Layers to Separate
 
-- **Lớp hiển thị:** thông báo dễ hiểu, không xác nhận dữ liệu nhạy cảm.
-- **Lớp giao thức/API:** status và cấu trúc phản hồi hỗ trợ client hoạt động đúng, nhưng không tạo side-channel cho trạng thái tài khoản.
-- **Lớp chẩn đoán nội bộ:** mã lỗi chi tiết, truy vết, sự kiện kiểm toán, phân quyền và thời hạn lưu phù hợp.
+- **Presentation layer:** clear messages that do not confirm sensitive data.
+- **Protocol/API layer:** status codes and response structure supporting proper client behavior without creating account-state side channels.
+- **Internal diagnostics layer:** detailed error codes, traces, audit events, access controls, and proper retention.
 
-Ví dụ hệ thống có thể ghi nội bộ `AUTH_ACCOUNT_NOT_FOUND` hoặc `AUTH_PASSWORD_MISMATCH`, trong khi cả hai được ánh xạ sang cùng một thông báo công khai: **“Không thể xác minh thông tin đăng nhập. Hãy kiểm tra và thử lại.”**
+For example, the system can log `AUTH_ACCOUNT_NOT_FOUND` or `AUTH_PASSWORD_MISMATCH` internally while mapping both to the same public message: **"Unable to verify your login credentials. Please check and try again."**
 
-Điều quan trọng là **toàn bộ dấu hiệu quan sát được từ bên ngoài** phải được đánh giá, không chỉ chuỗi chữ hiển thị.
+Crucially, **all externally observable signals** must be evaluated, not merely the displayed text string.
 
-## 3. Các loại lỗi nên được phân biệt trong thiết kế
+## 3. Error Categories to Distinguish in Design
 
-Một hệ thống thường có ít nhất các nhóm lỗi sau:
+A system typically has at least these error groups:
 
-| Nhóm | Ví dụ nguyên nhân nội bộ | Phản hồi công khai phù hợp về nguyên tắc |
+| Group | Internal Cause Examples | Principled Public Response |
 | --- | --- | --- |
-| **Thông tin đăng nhập không được xác minh** | Không có tài khoản, mật khẩu sai, tài khoản không đủ điều kiện xác thực. | Thông báo chung, không xác nhận email có tồn tại. |
-| **Thử thách MFA không đạt** | OTP sai, hết hạn, đã dùng, challenge bị hủy hoặc thuộc phiên khác. | “Không xác minh được mã hoặc yêu cầu này. Hãy thử lại theo hướng dẫn.” |
-| **Bằng chứng hoặc quyền chưa đủ** | Thiếu yếu tố bắt buộc, cần step-up, phiên chưa đạt chính sách. | “Cần xác minh thêm để tiếp tục” nếu ngữ cảnh cho phép; không tiết lộ danh sách yếu tố bí mật. |
-| **Thao tác không được phép** | Tài khoản đã xác thực nhưng không có quyền thực hiện tác vụ. | Từ chối quyền, không giải thích dữ liệu nội bộ nhạy cảm. |
-| **Giới hạn chống lạm dụng** | Quá nhiều lần thử, gửi lại mã quá thường xuyên, tín hiệu rủi ro cao. | Thông báo thử lại theo chính sách, không nêu chi tiết giúp đoán khóa chống lạm dụng. |
-| **Sự cố phụ thuộc** | Dịch vụ danh tính, SMS, email, push hoặc kho trạng thái lỗi. | “Tạm thời không thể hoàn tất xác minh. Vui lòng thử lại hoặc dùng phương thức dự phòng được cho phép.” |
-| **Lỗi vận hành không mong đợi** | Timeout, lỗi cấu hình, exception. | Thông báo chung kèm mã tham chiếu; không trả stack trace, hostname hay thông tin secret. |
+| **Unverified credentials** | Account missing, wrong password, account ineligible to authenticate. | Generic message without confirming whether email exists. |
+| **MFA challenge failed** | Wrong OTP, expired, already used, canceled challenge, or wrong session. | "Unable to verify this code or request. Please follow instructions and try again." |
+| **Insufficient proof or level** | Missing mandatory factor, step-up needed, session below policy. | "Additional verification required to continue" if context permits; never list secret factors. |
+| **Unauthorized action** | Authenticated account lacks permission for task. | Deny permission without explaining sensitive internal data. |
+| **Anti-abuse limit** | Too many attempts, frequent resends, high risk signals. | Policy-aligned retry guidance without revealing details that aid tuning around locks. |
+| **Dependency outage** | Identity service, SMS, email, push, or state store failing. | "Temporarily unable to complete verification. Please try again or use a permitted backup method." |
+| **Unexpected operational error** | Timeout, misconfiguration, exception. | Generic message with reference ID; never return stack traces, hostnames, or secrets. |
 
-**Cùng thông báo công khai** không đồng nghĩa **cùng hành động xử lý nội bộ**. Hệ thống cần vẫn phát hiện tài khoản bị tấn công, ghi nhận sự cố OTP hết hạn, ngăn replay, hỗ trợ khôi phục và điều tra outage.
+**Identical public messages** do not mean **identical internal handling**. The system must still detect targeted accounts, log expired OTP events, block replay, support recovery, and investigate outages.
 
-Ngược lại, **không nên che giấu mọi lỗi kỹ thuật thành “sai mật khẩu”**. Khi toàn bộ dịch vụ MFA gặp outage, hiển thị “mật khẩu sai” có thể khiến người dùng đổi mật khẩu không cần thiết và làm hệ thống hỗ trợ quá tải. Thông điệp về sự cố **toàn cục**, không tiết lộ thông tin một tài khoản cụ thể, thường an toàn và hữu ích hơn.
+Conversely, **never disguise every technical outage as "wrong password."** When the entire MFA service goes down, showing "wrong password" pushes users into needless password resets and floods support. Global outage notices that reveal nothing about any specific account are safer and far more helpful.
 
-## 4. Account enumeration xảy ra ở những luồng nào?
+## 4. Where Does Account Enumeration Occur?
 
-Một ứng dụng có thể đã làm đúng ở màn hình login nhưng vẫn lộ sự tồn tại của tài khoản ở một màn hình phụ.
+An application may get the login screen right yet still leak account existence on secondary screens.
 
-| Điểm vào | Cách rò rỉ thường gặp | Định hướng phòng vệ |
+| Entry Point | Common Leak Pattern | Defensive Direction |
 | --- | --- | --- |
-| **Đăng nhập** | “Email không tồn tại” khác “Sai mật khẩu”. | Phản hồi tương đương cho những thất bại không xác minh được danh tính. |
-| **Quên mật khẩu** | “Chúng tôi đã gửi email” chỉ khi account tồn tại; “Không tìm thấy người dùng” ở trường hợp khác. | Thông báo chung về việc **sẽ gửi hướng dẫn nếu tài khoản hợp lệ**. |
-| **Đăng ký tài khoản** | “Email đã được sử dụng” ở một ứng dụng không cần tiết lộ danh sách thành viên. | Thiết kế thông báo và quy trình xác nhận phù hợp bối cảnh, chống dò hàng loạt. |
-| **Gửi lại mã/khôi phục MFA** | Nút hoặc API chỉ trả thành công khi có số/thiết bị được đăng ký. | Dùng luồng có trạng thái thử thách và phản hồi không tiết lộ thông tin cho người chưa đủ bảo đảm. |
-| **Kích hoạt hoặc vô hiệu tài khoản** | “Tài khoản này bị khóa” chỉ xuất hiện nếu username tồn tại. | Phản hồi chung khi chưa đủ tin cậy, thông báo chi tiết qua kênh phù hợp. |
-| **Mời người dùng vào tổ chức** | “Nhân viên này chưa có tài khoản” hoặc khác biệt về redirect. | Kiểm tra quyền người mời, hạn chế suy đoán số lượng thành viên. |
-| **Trang SSO/discovery** | Chuyển hướng sang IdP khác dựa trên email nội bộ. | Đánh giá thông tin nào là công khai, áp giới hạn và chính sách discovery. |
-| **API/mobile app** | JSON `errorCode` khác, HTTP status khác hoặc trường `accountExists`. | Kiểm tra cả response máy đọc và giao diện, không chỉ UI web. |
-| **Công cụ hỗ trợ/chatbot** | Trả lời “không có hồ sơ” cho người chưa được xác minh. | Chỉ tra cứu/tiết lộ sau kiểm tra quyền và xác thực phù hợp. |
+| **Login** | "Email does not exist" vs. "Wrong password." | Equivalent responses for failures that do not verify identity. |
+| **Forgot password** | "We sent an email" only when account exists; "User not found" otherwise. | Generic message that **instructions will be sent if the account is valid**. |
+| **Account registration** | "Email already in use" in apps that need not expose member lists. | Context-fit messaging and confirmation flows guarding against bulk probing. |
+| **OTP resend/MFA recovery** | Button or API returns success only when a registered phone/device exists. | Challenge-state flows and non-disclosing responses for under-verified callers. |
+| **Account activation or lock** | "This account is locked" appears only if username exists. | Generic response until sufficiently trusted; specific notices over proper channels. |
+| **Organization invite** | "Employee has no account yet" or distinct redirect behavior. | Check inviter permissions, curb membership probing. |
+| **SSO/discovery page** | Redirects to a different IdP based on internal email. | Assess what info is public, apply rate limits and discovery policies. |
+| **API/mobile app** | Distinct JSON `errorCode`, HTTP status, or `accountExists` field. | Check machine-readable responses and UI alike, not web UI alone. |
+| **Support tools/chatbots** | Replies "no record found" to unverified callers. | Look up/disclose only after appropriate authentication and authorization checks. |
 
-### 4.1. Không phải mọi sự tồn tại của tài khoản đều là bí mật tuyệt đối
+### 4.1. Not Every Account Existence Is an Absolute Secret
 
-Trong một dịch vụ mạng xã hội có hồ sơ công khai, người dùng có thể được phép tìm kiếm tên thành viên. Điều đó **không có nghĩa** màn hình đăng nhập nên tiết lộ mật khẩu sai, phương thức MFA hay trạng thái bị khóa.
+In a social network with public profiles, users may search member names. That **does not mean** the login screen should reveal wrong passwords, MFA methods, or lock status.
 
-Trong dịch vụ nhân sự, y tế, tài chính hoặc quản trị doanh nghiệp, bản thân việc một địa chỉ có tài khoản có thể đã là thông tin nhạy cảm. Chính sách phải dựa trên **mô hình đe dọa, quyền riêng tư và mục đích dịch vụ**, không áp một câu chữ cho mọi sản phẩm.
+In HR, healthcare, finance, or enterprise administration, the mere fact that an address has an account can itself be sensitive. Policy must reflect **threat model, privacy, and service purpose**, rather than applying identical wording to every product.
 
-## 5. So sánh phản hồi không an toàn và phản hồi an toàn hơn
+## 5. Comparing Unsafe vs. Safer Responses
 
-| Tình huống | Phản hồi dễ rò rỉ | Phản hồi công khai nên cân nhắc |
+| Situation | Leaky Response | Public Response to Consider |
 | --- | --- | --- |
-| Đăng nhập thất bại | “Tài khoản này không tồn tại.” | “Không thể xác minh thông tin đăng nhập. Hãy kiểm tra và thử lại.” |
-| Mật khẩu sai | “Mật khẩu sai của tài khoản đã đăng ký.” | Dùng **cùng** thông báo với trường hợp không có tài khoản. |
-| Tài khoản bị vô hiệu trước xác thực | “Nhân viên này đã nghỉ việc.” | Phản hồi không xác nhận danh tính; hỗ trợ qua kênh được kiểm soát. |
-| Yêu cầu quên mật khẩu | “Không có email này trong hệ thống.” | “Nếu có tài khoản phù hợp, chúng tôi sẽ gửi hướng dẫn qua kênh đã đăng ký.” |
-| Yêu cầu khôi phục MFA chưa được xác minh | “Bạn có khóa A và số điện thoại 09…”. | “Hãy hoàn tất bước xác minh để tiếp tục quy trình khôi phục.” |
-| Mã OTP không được chấp nhận | “Mã đúng nhưng đã dùng từ IP khác tại 10:30.” | “Không thể xác minh mã này. Hãy dùng mã hợp lệ của yêu cầu hiện tại.” |
-| Thông báo push không tới | “Push provider X trả lỗi token Y của thiết bị Z.” | “Hiện chưa thể hoàn tất yêu cầu xác minh. Hãy thử lại theo hướng dẫn.” |
-| Lỗi server | “SQLException at auth-db-02, table credential…” | “Tạm thời không thể xử lý yêu cầu. Mã tham chiếu: …” |
+| Login failed | "This account does not exist." | "Unable to verify login credentials. Please check and try again." |
+| Wrong password | "Incorrect password for registered account." | Use the **exact same** message as for missing accounts. |
+| Account disabled pre-auth | "This employee has left the company." | Non-confirming response; route support through controlled channels. |
+| Forgot password request | "Email not found in system." | "If a matching account exists, we will send instructions via the registered channel." |
+| Unverified MFA recovery request | "You have key A and phone 09…". | "Complete verification to continue the recovery process." |
+| Rejected OTP code | "Code right yet already used from another IP at 10:30." | "Unable to verify this code. Please use a valid code for the current request." |
+| Push notification failed | "Push provider X returned error for device token Y of Z." | "Currently unable to complete verification. Please follow instructions and retry." |
+| Server error | "SQLException at auth-db-02, table credential…" | "Temporarily unable to process request. Reference ID: …" |
 
-**Thông điệp an toàn không phải lời khẳng định sai sự thật.** “Nếu có tài khoản phù hợp…” là cách diễn đạt có điều kiện; đừng nói “đã gửi email thành công” trong khi chưa có thông điệp nào được gửi.
+**Safe messaging does not mean lying.** "If a matching account exists…" is conditional phrasing; never claim "email sent successfully" when no message was actually dispatched.
 
-### 5.1. Cẩn thận với thông báo đa ngôn ngữ
+### 5.1. Watch Out for Multi-Language Messaging
 
-Cùng một trạng thái bảo mật phải nhất quán ở các ngôn ngữ/giao diện. Nếu bản tiếng Việt nói “Không thể xác minh”, nhưng bản tiếng Anh hoặc ứng dụng di động nói “User not found”, người kiểm thử vẫn có thể dò tài khoản qua client còn sót.
+The same security state must stay consistent across languages and clients. If the Vietnamese UI says "Cannot verify," while the English UI or mobile app says "User not found," testers can still enumerate accounts through the overlooked client.
 
-Cần quản lý tập thông điệp theo **mã phản hồi công khai ổn định**, bản dịch và kiểm thử tự động. Không dùng trực tiếp `exception.message` hoặc thông báo database để làm nội dung hiển thị.
+Manage messages via **stable public response codes**, localized translations, and automated tests. Never pipe raw `exception.message` or database errors straight into display text.
 
-## 6. Cùng một câu chữ vẫn có thể lộ qua HTTP và cấu trúc phản hồi
+## 6. Identical Wording Can Still Leak via HTTP and Response Structure
 
-Giả sử hai yêu cầu login đều hiển thị “Thông tin đăng nhập không hợp lệ”, nhưng:
+Suppose two login requests both display "Invalid credentials," yet:
 
-- Tài khoản không tồn tại → HTTP `404`.
-- Mật khẩu sai → HTTP `401`.
-- Tài khoản bị khóa → HTTP `403` và trường `lockReason`.
+- Account missing → HTTP `404`.
+- Wrong password → HTTP `401`.
+- Account locked → HTTP `403` with `lockReason` field.
 
-Kẻ tấn công có thể tự gọi API, không cần nhìn giao diện. Account enumeration vẫn xảy ra qua **mã HTTP hoặc payload**.
+Attackers can call the API directly, ignoring the UI. Account enumeration still succeeds via **HTTP status or payload**.
 
-### 6.1. Không có một HTTP status bắt buộc cho mọi thất bại
+### 6.1. There Is No Single Mandatory HTTP Status for All Failures
 
-Thông thường:
+Typically:
 
-- `401 Unauthorized` liên quan tới yêu cầu xác thực chưa được đáp ứng trong ngữ cảnh giao thức.
-- `403 Forbidden` dùng khi quyền truy cập không được cho phép, dù có thể đã xác thực.
-- `429 Too Many Requests` phản ánh giới hạn tốc độ nếu thích hợp.
-- `5xx` phản ánh sự cố dịch vụ/phụ thuộc, tùy cách hệ thống xử lý.
+- `401 Unauthorized` relates to unmet authentication requirements in protocol context.
+- `403 Forbidden` applies when access is disallowed, potentially even when authenticated.
+- `429 Too Many Requests` reflects rate limiting where appropriate.
+- `5xx` reflects service/dependency outages, depending on error handling.
 
-Cần sử dụng đúng ngữ nghĩa của giao thức/ứng dụng, nhưng **trong cùng một lớp thất bại nhạy cảm**, các khác biệt có thể quan sát phải được đánh giá và giảm thiểu. Không nên ép mọi endpoint trả `200 OK` khi lỗi, vì điều đó có thể làm hỏng client, cơ chế cache/giám sát và xử lý retry.
+Follow protocol/application semantics properly, yet **within the same sensitive failure class**, evaluate and minimize observable differences. Never force every endpoint to return `200 OK` on errors, as that breaks clients, caching/monitoring, and retry logic.
 
-**Ví dụ:** hai trường hợp “không tồn tại” và “sai mật khẩu” có thể cùng trả một kiểu từ chối xác thực ở endpoint login. Trái lại, một người dùng **đã xác thực** nhưng không có quyền mở tài nguyên có thể nhận `403`, miễn là phản hồi không làm lộ nội dung bí mật của tài nguyên.
+**Example:** "missing account" and "wrong password" can share the same auth-rejection response on the login endpoint. Conversely, an **authenticated** user lacking permission to open a resource may receive `403`, provided the response leaks no resource secrets.
 
-### 6.2. Các trường và dấu hiệu cần kiểm tra
+### 6.2. Fields and Signals to Audit
 
-- `status` và mã lỗi máy đọc như `USER_UNKNOWN`, `PASSWORD_WRONG`.
-- Tên thuộc tính trong JSON: `accountExists`, `mfaMethods`, `phoneNumber`, `disabledReason`.
-- Header: `Location`, `WWW-Authenticate`, retry header, cache header và header do framework tự sinh.
-- Cookie được tạo hoặc xóa khác nhau theo trạng thái tài khoản.
-- Kích thước phản hồi, template, asset, hình ảnh hoặc link riêng.
-- Chuyển hướng hoặc URL chứa tham số mã hóa trạng thái tài khoản.
-- Sự khác biệt giữa website, mobile API, giao thức SSO và endpoint cũ.
+- `status` and machine-readable codes like `USER_UNKNOWN`, `PASSWORD_WRONG`.
+- JSON property names: `accountExists`, `mfaMethods`, `phoneNumber`, `disabledReason`.
+- Headers: `Location`, `WWW-Authenticate`, retry headers, cache headers, and framework-generated headers.
+- Cookies created or cleared differently based on account status.
+- Response size, templates, assets, images, or unique links.
+- Redirects or URLs encoding account status parameters.
+- Differences across web, mobile APIs, SSO protocols, and legacy endpoints.
 
-Đối với token/session, không trả về thông tin nội bộ có thể giúp kẻ tấn công xác định phiên nào đã bị thu hồi, tài khoản đang bị theo dõi hoặc phương thức nào có thể bypass MFA.
+For tokens/sessions, avoid returning internal details helping attackers spot which sessions were revoked, which accounts are flagged, or which methods might bypass MFA.
 
-## 7. Thời gian phản hồi là một kênh phụ
+## 7. Response Timing Is a Side Channel
 
-Một endpoint có thể trả cùng status, cùng thông báo nhưng **mất thời gian khác nhau**:
+An endpoint can return identical status and text yet **take different amounts of time**:
 
-- Account không tồn tại: tra cứu rồi trả lỗi ngay.
-- Account tồn tại: chạy hàm kiểm tra mật khẩu tốn tài nguyên, gọi hệ thống rủi ro rồi trả lỗi.
+- Account missing: lookup returns error immediately.
+- Account exists: runs expensive password hash verification, calls risk engine, then returns error.
 
-Nếu chênh lệch đủ ổn định sau nhiều phép đo, kẻ tấn công có thể phân biệt hai trường hợp.
+If the gap stays consistent across repeated measurements, attackers can distinguish the two branches.
 
-### 7.1. Hạn chế rò rỉ thời gian hợp lý
+### 7.1. Reasonable Timing-Leak Mitigation
 
-Khi thiết kế xác minh mật khẩu:
+When designing password verification:
 
-1. Tránh **thoát quá sớm** theo cách tạo khác biệt rõ ràng giữa account không tồn tại và mật khẩu sai.
-2. Dùng phép kiểm tra mật khẩu an toàn và, khi thích hợp, **dummy password hash verification** với tham số tương đương cho tài khoản không tồn tại.
-3. Dùng cơ chế **so sánh bí mật an toàn về thời gian** trong phạm vi phù hợp; không dùng phép so sánh từng ký tự dừng ở ký tự sai đầu tiên.
-4. Đảm bảo các nhánh thất bại có chi phí xử lý tương đối đồng đều khi khả thi.
-5. Giới hạn tần suất và giám sát những yêu cầu lặp lại nhiều lần để giảm khả năng đo đạc.
-6. Thử phân bố độ trễ nhiều lần, không kết luận chỉ từ một request.
+1. Avoid **early exits** creating stark timing gaps between missing accounts and wrong passwords.
+2. Use secure password verification and, where appropriate, **dummy password hash verification** with matching cost parameters for missing accounts.
+3. Use **constant-time secret comparison** where appropriate; never compare character-by-character stopping at the first mismatch.
+4. Keep failure branches roughly comparable in computational cost where feasible.
+5. Rate-limit and monitor repeated requests to reduce measurement precision.
+6. Test latency distributions across many samples rather than concluding from a single request.
 
-**Không có bảo đảm mọi đường chạy sẽ có thời gian giống hệt nhau** trong môi trường mạng phân tán. Cache, mạng, hệ điều hành và cấu hình đồng thời tạo nhiễu. Mục tiêu là giảm tín hiệu có thể khai thác; không dùng “thêm random delay” như biện pháp duy nhất. Chậm ngẫu nhiên không sửa lỗi **một nhánh bỏ qua hash**, và có thể làm tăng tải hoặc cho phép gây từ chối dịch vụ.
+**Nothing guarantees identical execution times** across distributed networks. Caches, networking, OS scheduling, and concurrency add noise. The goal is reducing exploitable signal; never rely on "adding random delay" as a sole fix. Random delays do not fix a **hash-skipping branch**, and can raise load or enable DoS.
 
-### 7.2. Đừng tạo side-channel mới khi đồng nhất thời gian
+### 7.2. Do Not Create New Side Channels While Equalizing Timing
 
-Chạy phép băm giả lập hoặc truy vấn bổ sung cần được thiết kế **không làm lộ chi tiết khác**, chẳng hạn kích thước response, số lần gọi nhà cung cấp OTP, ghi log hoặc resource consumption không kiểm soát.
+Dummy hashes or padded lookups must **not leak other artifacts**, such as response size, OTP provider call counts, log behavior, or unbounded resource consumption.
 
-Không cần gửi SMS, email hoặc push thật tới một tài khoản giả chỉ để “tạo độ trễ giống nhau”. Điều đó có thể gây rò rỉ khác, phát sinh chi phí và tạo công cụ spam. Phản hồi bên ngoài tương đương có thể được kết hợp với **hàng đợi/bộ điều phối có chính sách an toàn** bên trong.
+Do not send real SMS, email, or push messages to fake addresses solely to "match latency." That creates other leaks, incurs costs, and turns into a spam vector. Uniform external responses can pair with internal **policy-governed queues/dispatchers**.
 
-## 8. Lỗi MFA: biết tới đâu, nói tới đó
+## 8. MFA Errors: Know Internally, Share Appropriately
 
-Phản hồi của bước MFA phức tạp hơn login ban đầu vì nhiều lý do có thể dẫn tới cùng kết quả từ chối:
+MFA responses are trickier than initial login because multiple causes produce the same rejection:
 
-| Nguyên nhân nội bộ | Vấn đề nếu lộ trực tiếp | Hướng phản hồi |
+| Internal Cause | Risk If Exposed Directly | Response Guidance |
 | --- | --- | --- |
-| OTP sai | Giúp đối tượng thử phân biệt mã gần đúng hoặc phương thức đúng. | “Không thể xác minh mã này.” |
-| OTP hết hạn | Có thể giúp tính thời hạn chính xác và tăng hiệu quả thử mã. | “Không thể xác minh mã này. Hãy yêu cầu mã mới nếu cần.” |
-| OTP đã được sử dụng | Có thể tiết lộ hoạt động của người dùng hoặc người khác trong tài khoản. | Từ chối replay; không công bố lịch sử sử dụng cụ thể. |
-| Credential bị thu hồi | Tiết lộ trạng thái phòng thủ/tài khoản. | Hướng dẫn dùng phương thức được phép hoặc hỗ trợ phù hợp, tùy mức xác thực đã đạt. |
-| Challenge thuộc phiên khác | Dễ bị khai thác để đoán cấu trúc phiên. | Phản hồi chung, log vi phạm ràng buộc phiên. |
-| Thiết bị push offline | Có thể tiết lộ thiết bị, nhà cung cấp và địa chỉ. | “Chưa thể hoàn tất xác minh”; cung cấp lựa chọn dự phòng an toàn nếu có. |
-| Chính sách yêu cầu mức mạnh hơn | Có thể tiết lộ loại quyền/tác vụ và các phương thức đã đăng ký. | Nếu đã có quyền xem thao tác, yêu cầu **xác thực mạnh hơn** nhưng không lộ chi tiết không cần thiết. |
-| Quá nhiều lần thử | Có thể làm lộ ngưỡng kiểm soát cụ thể. | Thông báo tạm dừng theo chính sách và cách tiếp tục an toàn. |
+| Wrong OTP | Helps attackers distinguish near-guesses or valid methods. | "Unable to verify this code." |
+| Expired OTP | Helps pinpoint exact timing windows and improve guessing. | "Unable to verify this code. Request a new code if needed." |
+| Already-used OTP | Can reveal user or third-party activity on the account. | Reject replay; never disclose specific usage history. |
+| Revoked credential | Exposes account/defense status. | Guide to permitted methods or appropriate support, based on auth level reached. |
+| Challenge belongs to another session | Aids probing session structure. | Generic response, log session-binding violation. |
+| Push device offline | Reveals device, vendor, and address info. | "Unable to complete verification right now"; offer safe backup options if available. |
+| Policy requires stronger factor | Reveals privilege tier and registered methods. | If already authorized to view action, request **stronger authentication** without unnecessary details. |
+| Too many attempts | Reveals exact limiter thresholds. | Policy cooldown notice and safe next steps. |
 
-### 8.1. Không gửi chi tiết phương tiện trước khi đủ quyền
+### 8.1. Never Send Factor Details Before Sufficient Authority
 
-Ví dụ, sau khi người lạ nhập một email, API không nên trả:
+For example, after a stranger enters an email, an API must not return:
 
 ```json
 {
@@ -209,380 +209,380 @@ Ví dụ, sau khi người lạ nhập một email, API không nên trả:
 }
 ```
 
-Các trường trên là **ví dụ phản hồi nên tránh**, không phải mẫu API được khuyến nghị. Chúng cho biết account tồn tại, phương thức hiện có, kênh nhắm mục tiêu và lịch sử.
+These fields are **examples of responses to avoid**, not recommended API patterns. They reveal account existence, enrolled factors, targeting channels, and history.
 
-Chỉ sau khi đạt **điều kiện xác thực/ủy quyền phù hợp**, giao diện có thể đưa thông tin cần thiết cho người dùng quản lý tài khoản, ví dụ danh sách khóa đã đăng ký. Ngay cả khi đã xác thực, vẫn nên che bớt đích liên lạc, không đưa seed, mã recovery hay private key ra response.
+Only after passing **appropriate authentication/authorization conditions** may the UI display needed account-management info, such as registered keys. Even when authenticated, mask contact targets and never return seeds, recovery codes, or private keys in responses.
 
-### 8.2. “Sai mã” và “mất kết nối” không cùng cách khắc phục
+### 8.2. "Wrong Code" and "Disconnected" Have Different Remediations
 
-Có thể dùng **cùng một thông điệp từ chối không tiết lộ lý do nhạy cảm** với các loại OTP thất bại tương tự, nhưng khi có lỗi hệ thống xác minh trên diện rộng, hiển thị lời hướng dẫn phù hợp hơn: “Tạm thời không thể hoàn tất xác minh; hãy thử lại hoặc dùng phương thức dự phòng được phép”.
+You can use **the same non-disclosing denial message** across similar OTP failures, yet during a broad verification outage display helpful guidance: "Temporarily unable to complete verification; try again or use an authorized backup method."
 
-Quan trọng là dù thông điệp nào xuất hiện, verifier **không được chấp nhận MFA khi chưa có bằng chứng hợp lệ**, kể cả nhà cung cấp SMS/push hoặc kho trạng thái gặp sự cố.
+Crucially, regardless of displayed wording, the verifier **must never accept MFA without valid proof**, even if the SMS/push provider or state store fails.
 
-## 9. Quên mật khẩu và khôi phục: trả lời chung nhưng xử lý thật
+## 9. Forgot Password and Recovery: Generic Reply, Real Internal Handling
 
-Luồng **“Quên mật khẩu”** là một điểm kiểm tra account enumeration quan trọng. Nếu người dùng chưa đăng nhập chỉ cần nhập email để nhận câu trả lời “Email chưa có tài khoản”, hệ thống đã trở thành công cụ tra cứu thành viên.
+The **"Forgot password"** flow is a prime account-enumeration test point. If an unauthenticated caller enters an email and gets "Email has no account," the system becomes a membership lookup tool.
 
-Một thông báo công khai hữu ích:
+A useful public message:
 
-> “Nếu thông tin bạn nhập khớp với tài khoản hợp lệ, chúng tôi sẽ gửi hướng dẫn qua kênh đã đăng ký. Vui lòng kiểm tra hộp thư và thử lại sau nếu cần.”
+> "If the details you entered match a valid account, we will send instructions through the registered channel. Check your inbox and try again later if needed."
 
-Thông báo này không xác nhận tài khoản tồn tại và không cam kết rằng dịch vụ **thực sự đã gửi** thông điệp cho mọi input.
+This neither confirms account existence nor promises a message was **actually sent** for every input.
 
-### 9.1. Luồng xử lý an toàn về nguyên tắc
+### 9.1. Principled Safe Processing Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant W as Website / API
-    participant A as Dịch vụ danh tính
-    participant N as Hệ thống gửi thông báo
-    U->>W: Nhập địa chỉ cần khôi phục
-    W->>A: Yêu cầu recovery với giới hạn tốc độ
-    A->>A: Kiểm tra trạng thái và quyền gửi nội bộ
-    alt Tài khoản hợp lệ và đủ điều kiện
-        A->>N: Tạo/gửi hướng dẫn có thời hạn đến kênh đã đăng ký
-    else Không đủ điều kiện hoặc không có tài khoản
-        A->>A: Không tiết lộ kết quả qua phản hồi công khai
+    participant A as Identity Service
+    participant N as Notification System
+    U->>W: Enter recovery address
+    W->>A: Request recovery with rate limiting
+    A->>A: Check internal status and send eligibility
+    alt Valid and eligible account
+        A->>N: Generate/send time-limited instructions to registered channel
+    else Ineligible or missing account
+        A->>A: Reveal no outcome via public response
     end
-    A-->>W: Kết quả công khai không cho dò account
-    W-->>U: Nếu phù hợp, hướng dẫn sẽ được gửi
+    A-->>W: Non-enumerating public result
+    W-->>U: If applicable, instructions will be sent
 ```
 
-**Không vì phản hồi chung mà bỏ các kiểm tra nội bộ:** rate limiting, chống spam, bảo vệ token recovery, thời hạn hiệu lực, kiểm tra kênh và ghi nhận sự kiện đều phải hoạt động.
+**Never skip internal controls just because the public message is generic:** rate limiting, anti-spam, recovery token protection, expiration, channel checks, and event logging must all run.
 
-### 9.2. Các bẫy cần kiểm tra
+### 9.2. Traps to Check
 
-- **Số lần gửi:** tài khoản tồn tại thì trả “Hãy thử sau 60 giây”, account không tồn tại lại trả ngay “Yêu cầu đã nhận” → có thể bị phân biệt.
-- **Độ trễ:** chỉ thực hiện một chuỗi xử lý dài ở trường hợp tồn tại → rò qua timing.
-- **Chuyển hướng:** tài khoản tồn tại đi sang `/check-email`, tài khoản không tồn tại quay về `/forgot-password`.
-- **Chi tiết người nhận:** chỉ tài khoản tồn tại mới hiển thị “Đã gửi tới `a***@example.com`”.
-- **Thư gửi đi:** người kiểm soát một địa chỉ email có thể nhận thông điệp hợp lệ. Điều đó không cấp quyền tra cứu tài khoản khác; vẫn phải bảo vệ nội dung, chống lạm dụng và giải thích mục đích.
-- **Email bị chiếm:** recovery qua email có thể yếu hơn mức xác thực bảo vệ tài nguyên; không mặc nhiên dùng email để gỡ mọi yếu tố MFA của tài khoản đặc quyền.
+- **Send counts:** existing account returns "Try again in 60 seconds," missing account returns immediately "Request received" → distinguishable.
+- **Latency:** long synchronous work runs only when account exists → timing leak.
+- **Redirects:** existing account goes to `/check-email`, missing account stays on `/forgot-password`.
+- **Recipient details:** only existing account displays "Sent to `a***@example.com`."
+- **Outbound email:** someone controlling an email address may receive valid messages. That grants no right to probe other accounts; protect email content, curb abuse, and clarify purpose.
+- **Compromised email:** email recovery may sit below the assurance level protecting resources; never let email automatically strip all MFA factors off privileged accounts.
 
-**Đối với đăng ký tài khoản**, có thể cần xử lý email trùng để phục vụ người dùng. Tuy vậy, nơi mà sự tồn tại của tài khoản là riêng tư, nên cân nhắc thông điệp trung tính, xác minh sở hữu email qua kênh được bảo vệ và chính sách chống dò hàng loạt. Không thể dùng cùng chiến lược cho một diễn đàn công khai và một hệ thống y tế mà không xem yêu cầu nghiệp vụ.
+**For account registration**, duplicate-email UX may still be needed. Where account existence is private, consider neutral wording, protected email ownership verification, and anti-bulk-probing rules. Never apply identical rules to a public forum and a healthcare system without reviewing business needs.
 
-### 9.3. Thay đổi MFA là bước riêng, không phải chỉ một trang email link
+### 9.3. MFA Changes Are Separate, Not Just an Email Link Page
 
-Một mã hoặc đường link khôi phục **không tự động** chứng minh người dùng đáp ứng yêu cầu chống phishing hay mức bảo đảm đã đặt cho tài khoản. Khi mất tất cả phương tiện, cần quy trình **account recovery** có bảo vệ tương xứng; chỉ sau khi điều kiện đạt mới liên kết authenticator mới và thu hồi phương tiện cũ.
+A recovery code or link **does not automatically** prove phishing resistance or meet the account's target assurance level. When all factors are lost, run a commensurately protected **account recovery** workflow; only after conditions pass should new authenticators be bound and old ones revoked.
 
-Thông báo lỗi trong recovery không nên tiết lộ “tài khoản này có ba khóa FIDO2, một ứng dụng TOTP và số điện thoại X” cho người chưa được xác minh. Với người đã được xác minh đủ mạnh, hệ thống có thể hiển thị hướng dẫn cụ thể hơn.
+Recovery errors must not leak "this account has three FIDO2 keys, one TOTP app, and phone number X" to unverified callers. Once sufficiently verified, the system can show specific guidance.
 
-## 10. Giới hạn tốc độ và chống lạm dụng cũng có thể làm lộ trạng thái tài khoản
+## 10. Rate Limiting and Anti-Abuse Can Also Leak Account Status
 
-**Rate limiting, chống brute force và kiểm soát gửi OTP** là bắt buộc về mặt thiết kế an toàn, nhưng nếu áp không nhất quán, chúng có thể vô tình trở thành một kênh dò tài khoản.
+**Rate limiting, anti-brute-force, and OTP send controls** are mandatory for security design, yet if applied inconsistently they can accidentally become an account-enumeration oracle.
 
-Ví dụ:
+Example:
 
-- Tài khoản tồn tại: sau ba lần nhập sai hệ thống trả `429` và “Tài khoản đã bị khóa”.
-- Tài khoản không tồn tại: gửi hàng trăm lần vẫn chỉ trả lỗi chung.
+- Existing account: after three wrong guesses, returns `429` and "Account locked."
+- Missing account: hundreds of requests keep returning the generic error.
 
-Kẻ tấn công đo được khác biệt mà không cần biết mật khẩu.
+Attackers measure the difference without knowing any password.
 
-### 10.1. Nguyên tắc kiểm soát
+### 10.1. Control Principles
 
-1. Giới hạn **theo nhiều chiều** phù hợp: tài khoản/định danh, IP, thiết bị, phiên, tuyến API hoặc các tín hiệu rủi ro khác.
-2. Tránh để một chính sách giới hạn duy nhất phụ thuộc trực tiếp vào “account tồn tại hay không” khiến người ngoài dễ quan sát.
-3. Không tiết lộ **số lần thử còn lại chính xác, bộ đếm nội bộ, quy tắc mở khóa hoặc mức ưu tiên bảo mật** nếu không cần.
-4. Áp cooldown, backoff hoặc challenge bổ sung theo mức rủi ro; đảm bảo đường resend OTP không bypass giới hạn.
-5. Phân biệt chống lạm dụng với hành vi **khóa tài khoản vĩnh viễn**, bởi kẻ tấn công có thể cố gây từ chối dịch vụ cho người dùng hợp lệ.
-6. Có cơ chế hỗ trợ/khôi phục được kiểm soát cho người bị chặn nhầm, không lộ thông tin định danh cho người chưa xác thực.
+1. Rate-limit **across multiple dimensions**: account/identifier, IP, device, session, API route, and other risk signals.
+2. Avoid a single limiter branching directly on "account exists or not" in ways easily observed externally.
+3. Never expose **exact remaining attempts, internal counters, unlock rules, or security tiers** unless necessary.
+4. Apply cooldowns, backoff, or supplemental challenges by risk level; ensure OTP resends cannot bypass limits.
+5. Distinguish anti-abuse from **permanent account locks**, since attackers may deliberately trigger DoS against legitimate users.
+6. Provide controlled support/recovery paths for falsely throttled users without leaking identity info to unauthenticated callers.
 
-Nếu trả `429` và header `Retry-After`, hãy kiểm tra xem **cách áp dụng và giá trị của nó** có tạo tín hiệu dễ dùng để suy ra trạng thái tài khoản không. Việc sử dụng `429` là hợp lý khi thật sự vượt giới hạn; vấn đề là **khác biệt có tương quan với sự tồn tại của tài khoản**.
+When returning `429` and `Retry-After`, test whether **their triggers and values** form a reliable signal of account existence. Returning `429` when genuinely throttled is sound; the bug is **correlating differences directly to account existence**.
 
-### 10.2. Không dùng CAPTCHA như biện pháp duy nhất
+### 10.2. Never Rely on CAPTCHA Alone
 
-CAPTCHA hoặc yêu cầu xác minh bổ sung có thể giúp giảm tốc độ tự động hóa nhưng không sửa được phản hồi “User not found” hoặc khác biệt HTTP. Nó còn có thể gây khó khăn cho người dùng khuyết tật.
+CAPTCHA or extra challenges slow automation yet cannot fix a "User not found" message or differing HTTP codes. They can also burden users with disabilities.
 
-Cần xem CAPTCHA, chống bot, giới hạn tốc độ, phản hồi chung và kiểm tra timing như **các lớp bảo vệ bổ sung**, không phải phương án thay thế lẫn nhau.
+Treat CAPTCHA, bot detection, rate limits, generic responses, and timing checks as **complementary defense layers**, not replacements for one another.
 
-## 11. Xử lý sự cố hệ thống mà không tiết lộ chi tiết nội bộ
+## 11. Handling System Outages Without Leaking Internal Details
 
-Một ứng dụng có thể gặp lỗi ở nhiều tầng:
+Applications can fail at many layers:
 
-- Kết nối cơ sở dữ liệu danh tính thất bại.
-- Nhà cung cấp gửi SMS/push từ chối yêu cầu.
-- Dịch vụ khóa mật mã, verifier hoặc kho trạng thái challenge không khả dụng.
-- IdP/SSO đang bảo trì.
-- Cấu hình chứng thư, CA hoặc hệ thống kiểm tra thu hồi bị lỗi.
+- Identity database connection fails.
+- SMS/push provider rejects requests.
+- Cryptographic key service, verifier, or challenge store becomes unavailable.
+- IdP/SSO enters maintenance.
+- Certificate, CA, or revocation-checking config breaks.
 
-Thông điệp công khai nên nói **người dùng có thể làm gì**, không mô tả chi tiết kiến trúc. Ví dụ:
+Public messages should state **what the user can do**, never describe internal architecture. Examples:
 
-- “Tạm thời không thể xử lý yêu cầu xác minh. Vui lòng thử lại sau.”
-- “Hiện không thể hoàn tất bước xác thực này. Nếu đã đăng ký phương thức dự phòng, bạn có thể chọn phương thức được cho phép.”
-- “Không thể tiếp tục thao tác lúc này. Vui lòng liên hệ hỗ trợ và cung cấp mã tham chiếu.”
+- "Temporarily unable to process verification. Please try again later."
+- "Unable to complete this verification step right now. If you have a registered backup method, select an eligible option."
+- "Cannot continue right now. Please contact support with reference code."
 
-Không hiển thị:
+Never display:
 
-- Stack trace, đường dẫn thư mục/mã nguồn, tên cơ sở dữ liệu hoặc câu truy vấn.
-- Hostname, địa chỉ mạng nội bộ, phiên bản thư viện hoặc tên nhà cung cấp đã lỗi nếu không cần công bố.
-- Tên policy/rule rủi ro bí mật, danh sách yếu tố của tài khoản, trạng thái khóa/mở chính xác.
-- Seed, OTP, khóa riêng, token, cookie hoặc thông tin nhận dạng nhạy cảm.
-- Nội dung raw exception từ SDK hoặc lỗi JSON của nhà cung cấp.
+- Stack traces, source/directory paths, database names, or queries.
+- Hostnames, internal IPs, library versions, or failing vendor names unless intentionally disclosed.
+- Secret risk policy/rule names, account factor lists, exact lock/unlock state.
+- Seeds, OTPs, private keys, tokens, cookies, or sensitive identifiers.
+- Raw SDK exceptions or provider error JSON.
 
-### 11.1. Khi MFA không khả dụng phải làm gì?
+### 11.1. What to Do When MFA Is Unavailable?
 
-**Không được coi “provider không phản hồi” là “người dùng đã qua MFA”.** Hệ thống phải giữ ngưỡng xác thực yêu cầu: không cấp phiên đặc quyền chỉ vì không gửi được OTP hoặc chưa kiểm tra được trạng thái khóa.
+**Never treat "provider timed out" as "user passed MFA."** The system must hold its authentication floor: never grant privileged sessions simply because an OTP failed to send or lock status could not be fetched.
 
-Có thể:
+Options include:
 
-- Yêu cầu người dùng thử lại sau.
-- Cung cấp **authenticator dự phòng đã đăng ký** và đáp ứng cùng chính sách.
-- Cho phép tác vụ ở **mức quyền thấp hơn** khi có bằng chứng đủ cho mức đó, tuyệt đối không gắn nhãn là đã qua MFA mạnh.
-- Chuyển sang account recovery có kiểm soát nếu mất toàn bộ phương tiện.
-- Kích hoạt runbook vận hành cho sự cố diện rộng.
+- Ask the user to retry later.
+- Offer a **registered backup authenticator** satisfying the same policy.
+- Permit tasks at a **lower privilege tier** when existing proof suffices for that tier, never labeling it strong MFA.
+- Route to controlled account recovery if all methods are unavailable.
+- Trigger operational incident runbooks for broad outages.
 
-Một lỗi hệ thống **trên diện rộng** có thể được thông báo công khai ở mức phù hợp (ví dụ tình trạng dịch vụ) mà không làm lộ việc **một tài khoản cụ thể** có tồn tại hay bị khóa.
+A **system-wide** outage can be communicated publicly at an appropriate level (e.g., service status page) without disclosing whether a **specific account** exists or is locked.
 
-### 11.2. Mã tham chiếu an toàn
+### 11.2. Safe Reference Codes
 
-Một mã tham chiếu hữu ích cho hỗ trợ:
+A helpful support reference code:
 
-- Được tạo **ngẫu nhiên hoặc không dễ đoán**, không chứa tên tài khoản, số điện thoại, thời gian bí mật hay định danh hạ tầng.
-- Dùng để **tra cứu log nội bộ** dưới quyền truy cập phù hợp.
-- Không cấp khả năng truy cập tài khoản, reset mật khẩu hoặc vượt xác thực.
-- Có thời hạn lưu, cơ chế tránh lạm dụng và mức độ chi tiết nội bộ tương xứng.
+- Is generated **randomly or unpredictably**, containing no username, phone number, secret timestamp, or infra ID.
+- Maps to **internal logs** under proper access control.
+- Grants no account access, password reset, or auth bypass.
+- Has bounded retention, anti-abuse guards, and proportionate internal detail.
 
-Ví dụ thông điệp: “Không thể hoàn tất yêu cầu. Hãy thử lại sau. Mã hỗ trợ: `R7Q9-N2K4`.” Mã này chỉ là **ví dụ minh họa**, không phải một secret hay token xác thực.
+Example message: "Unable to complete request. Please try again later. Support code: `R7Q9-N2K4`." That code is only an **illustrative example**, not an auth secret or token.
 
-## 12. Tách mã lỗi nội bộ, mã lỗi công khai và hướng dẫn người dùng
+## 12. Separating Internal Error Codes, Public Error Classes, and User Guidance
 
-Một cách thiết kế thực dụng là định nghĩa **bảng ánh xạ lỗi**.
+A practical pattern defines an **error mapping table**.
 
-| Internal reason (chỉ log có quyền) | Public error class | Nội dung người dùng | Hành động hệ thống |
+| Internal Reason (Privileged Logs Only) | Public Error Class | User-Facing Content | System Action |
 | --- | --- | --- | --- |
-| `ACCOUNT_NOT_FOUND` | `AUTH_NOT_VERIFIED` | Không thể xác minh đăng nhập. | Ghi nhận thử thất bại; áp giới hạn phù hợp. |
-| `PASSWORD_MISMATCH` | `AUTH_NOT_VERIFIED` | **Cùng thông điệp** như trên. | Ghi nhận thất bại, không trả chi tiết. |
-| `ACCOUNT_DISABLED` trước khi xác minh | `AUTH_NOT_VERIFIED` | Phản hồi chung theo chính sách. | Không cấp phiên, xử lý account lifecycle. |
-| `OTP_MISMATCH` | `CHALLENGE_NOT_VERIFIED` | Không thể xác minh mã. | Giới hạn thử, kiểm tra challenge. |
-| `OTP_EXPIRED` | `CHALLENGE_NOT_VERIFIED` | Cùng thông điệp, hướng dẫn yêu cầu mã mới. | Không chấp nhận mã cũ. |
-| `OTP_REPLAY` | `CHALLENGE_NOT_VERIFIED` | Cùng thông điệp, không nói ai đã dùng. | Chống dùng lại và cảnh báo khi phù hợp. |
-| `AUTHENTICATOR_REVOKED` | `CHALLENGE_NOT_VERIFIED` hoặc luồng hỗ trợ đã xác thực | Không thể hoàn tất xác minh. | Từ chối credential cũ, không tự cho đăng ký lại. |
-| `RATE_LIMIT` | `RETRY_LATER` | Yêu cầu tạm thời bị giới hạn. | Áp cooldown theo chính sách. |
-| `MFA_PROVIDER_TIMEOUT` | `TEMPORARILY_UNAVAILABLE` | Tạm thời chưa thể xác minh. | Giữ fail-closed; thử phương thức dự phòng được phép. |
-| `UNEXPECTED_EXCEPTION` | `TEMPORARILY_UNAVAILABLE` | Lỗi tạm thời, kèm mã tham chiếu. | Cảnh báo, log đã che secret, không cấp phiên. |
+| `ACCOUNT_NOT_FOUND` | `AUTH_NOT_VERIFIED` | Unable to verify login. | Log failed attempt; enforce appropriate limits. |
+| `PASSWORD_MISMATCH` | `AUTH_NOT_VERIFIED` | **Same message** as above. | Record failure, return no details. |
+| `ACCOUNT_DISABLED` pre-auth | `AUTH_NOT_VERIFIED` | Generic response per policy. | Grant no session, handle account lifecycle. |
+| `OTP_MISMATCH` | `CHALLENGE_NOT_VERIFIED` | Unable to verify code. | Limit attempts, check challenge. |
+| `OTP_EXPIRED` | `CHALLENGE_NOT_VERIFIED` | Same message, prompt requesting new code. | Reject stale code. |
+| `OTP_REPLAY` | `CHALLENGE_NOT_VERIFIED` | Same message, never reveal who used it. | Block reuse and alert as appropriate. |
+| `AUTHENTICATOR_REVOKED` | `CHALLENGE_NOT_VERIFIED` or authenticated support flow | Unable to complete verification. | Reject old credential, disallow unverified re-enrollment. |
+| `RATE_LIMIT` | `RETRY_LATER` | Requests temporarily limited. | Enforce cooldown per policy. |
+| `MFA_PROVIDER_TIMEOUT` | `TEMPORARILY_UNAVAILABLE` | Verification temporarily unavailable. | Fail closed; try permitted backup method. |
+| `UNEXPECTED_EXCEPTION` | `TEMPORARILY_UNAVAILABLE` | Temporary error, with reference code. | Alert, log with secrets masked, issue no session. |
 
-**Bảng minh họa, không phải yêu cầu mỗi hệ thống phải dùng chính xác các mã trên.** Điều cần bảo đảm là một lớp lỗi công khai không làm lộ khác biệt nhạy cảm mà lớp chẩn đoán nội bộ vẫn đủ rõ để vận hành.
+**Illustrative table, not a mandate that every system use these exact code strings.** What matters is that a single public error class conceals sensitive distinctions while internal diagnostics stay clear for operations.
 
-### 12.1. Logic quyết định trung lập với ngôn ngữ
+### 12.1. Language-Agnostic Decision Logic
 
 ```text
-Khi nhận yêu cầu đăng nhập:
-  kiểm tra định dạng yêu cầu và giới hạn chống lạm dụng
-  thực hiện xác minh bằng quy trình phù hợp
+On receiving login request:
+  validate request format and anti-abuse limits
+  execute verification through proper workflow
 
-  nếu danh tính không được xác minh:
-      ghi lý do chi tiết vào log bảo mật có phân quyền
-      trả lớp AUTH_NOT_VERIFIED với thông điệp chung
-      không trả trạng thái account, factor hoặc metadata nội bộ
+  if identity not verified:
+      write detailed reason to access-controlled security log
+      return AUTH_NOT_VERIFIED class with generic message
+      return no account status, factors, or internal metadata
 
-  nếu cần MFA:
-      chỉ tạo challenge phù hợp với danh tính và ngữ cảnh
-      không cấp phiên đầy đủ khi challenge chưa được xác minh
+  if MFA required:
+      create only challenge matching identity and context
+      never issue full session while challenge unverified
 
-Khi xác minh MFA:
-  kiểm tra challenge, phương tiện, thời hạn, replay và chính sách
-  nếu không đạt:
-      ghi lý do nội bộ có kiểm soát
-      trả lớp CHALLENGE_NOT_VERIFIED hoặc TEMPORARILY_UNAVAILABLE
-      không tiết lộ seed, OTP kỳ vọng hoặc nguyên nhân chi tiết
+On verifying MFA:
+  check challenge, authenticator, expiry, replay, and policy
+  if unmet:
+      log internal reason under access control
+      return CHALLENGE_NOT_VERIFIED or TEMPORARILY_UNAVAILABLE
+      never disclose seed, expected OTP, or detailed cause
 
-Khi xảy ra lỗi không mong đợi:
-  không mặc định xác thực thành công
-  tạo mã tham chiếu không nhạy cảm
-  ghi log và cảnh báo qua kênh vận hành
-  trả thông điệp an toàn, có hướng xử lý
+On unexpected error:
+  never default to authentication success
+  generate non-sensitive reference code
+  log and alert via operational channel
+  return safe message with next steps
 ```
 
-Các chi tiết như HTTP status, phiên giao thức SSO và cách kiểm tra timing phải được đặc tả riêng cho từng endpoint. **Không sao chép ví dụ logic này thành mã production mà bỏ qua threat modeling và kiểm thử.**
+Details like HTTP status, SSO protocol flows, and timing checks must be specified per endpoint. **Never copy this example logic straight into production without threat modeling and testing.**
 
-## 13. Log bảo mật: ghi đủ để điều tra, không biến log thành kho bí mật
+## 13. Security Logs: Detailed Enough to Investigate, Never a Secret Vault
 
-Lớp thông điệp công khai nên hạn chế chi tiết, nhưng đội vận hành vẫn cần biết hệ thống đã từ chối vì lý do gì.
+Public messages should withhold details, yet ops teams must know why denials happened.
 
-**Một bản ghi phù hợp có thể gồm:**
+**An appropriate record may contain:**
 
-- Event ID, thời gian từ nguồn đáng tin, dịch vụ/endpoint và correlation ID.
-- Loại sự kiện: đăng nhập thất bại, MFA mismatch, rate limit, challenge expired, session revoked.
-- Lý do nội bộ theo taxonomy ổn định.
-- Định danh tài khoản **đã được xử lý phù hợp**, ví dụ ID nội bộ có phân quyền hoặc giá trị giả danh; không cần đưa email plaintext vào mọi log.
-- Metadata kỹ thuật tối thiểu cần thiết để điều tra, với thời hạn lưu và phân quyền.
-- Kết quả chính sách, nhưng không ghi đầy đủ nội dung quy tắc bí mật ra kênh không được bảo vệ.
+- Event ID, timestamp from trusted source, service/endpoint, and correlation ID.
+- Event type: failed login, MFA mismatch, rate limit, challenge expired, session revoked.
+- Internal reason under a stable taxonomy.
+- **Appropriately protected** account identifier, e.g., access-controlled internal ID or pseudonym; plaintext emails need not enter every log.
+- Minimum technical metadata needed for investigation, with retention and access controls.
+- Policy outcome, without dumping full secret rule definitions to unprotected channels.
 
-**Không ghi:**
+**Do not log:**
 
-- Mật khẩu, PIN, seed TOTP, QR enrollment, OTP nhập vào hoặc OTP kỳ vọng.
-- Access token, refresh token, session cookie, private key, recovery code.
-- Toàn bộ HTTP body chứa thông tin xác thực, header `Authorization` hoặc `Cookie`.
-- Dữ liệu cá nhân vượt quá nhu cầu điều tra, ví dụ số điện thoại đầy đủ khi chỉ cần một ID tham chiếu.
+- Passwords, PINs, TOTP seeds, enrollment QRs, submitted OTPs, or expected OTPs.
+- Access tokens, refresh tokens, session cookies, private keys, recovery codes.
+- Full HTTP bodies carrying credentials, `Authorization` headers, or `Cookie` headers.
+- Personal data beyond investigative need, e.g., full phone numbers when a reference ID suffices.
 
-### 13.1. Phân quyền theo vai trò
+### 13.1. Role-Based Visibility
 
-Một nhân viên hỗ trợ tuyến đầu có thể cần biết “yêu cầu bị từ chối do vấn đề xác thực, chuyển sang quy trình recovery”, nhưng **không nhất thiết có quyền đọc raw security log, danh sách thiết bị, IP chi tiết hoặc cài đặt rủi ro**.
+Frontline support may need to know "request denied due to auth issue, route to recovery," yet **need not read raw security logs, device lists, detailed IPs, or risk thresholds**.
 
-Cần thiết kế **mức hiển thị nội bộ** theo nhiệm vụ: hỗ trợ người dùng, vận hành dịch vụ, điều tra an ninh. Tất cả truy cập dữ liệu nhạy cảm cần được kiểm toán.
+Design **internal visibility tiers** by duty: user support, service operations, security investigations. Audit all access to sensitive data.
 
-### 13.2. Theo dõi dấu hiệu enumeration
+### 13.2. Monitoring Enumeration Indicators
 
-Các tín hiệu có thể hữu ích:
+Useful signals:
 
-- Nhiều yêu cầu login/reset từ cùng một nguồn với nhiều tên người dùng khác nhau.
-- Tỷ lệ account-miss cao bất thường.
-- Nhiều lần yêu cầu gửi lại mã, thiếu tương ứng với lần xác thực thành công.
-- Cố thử các endpoint phụ để tra trạng thái account/MFA.
-- Phân bố request theo IP, ASN, device fingerprint hoặc tài khoản có hành vi bất thường.
+- Many login/reset requests from one source cycling through many usernames.
+- Abnormally high account-miss ratios.
+- Repeated code resend requests lacking matching successful verifications.
+- Probing secondary endpoints to inspect account/MFA state.
+- Anomalous request distributions across IP, ASN, device fingerprint, or accounts.
 
-**Không tự coi tất cả người dùng nhập sai là kẻ tấn công.** Tín hiệu cần được đối chiếu, bảo vệ quyền riêng tư và tránh khóa nhầm người dùng hợp lệ.
+**Never treat every user typing errors as an attacker.** Correlate signals, respect privacy, and avoid wrongly locking legitimate users.
 
-## 14. Thông báo rõ ràng mà không xác nhận dữ liệu nhạy cảm
+## 14. Clear Messages Without Confirming Sensitive Data
 
-Thông báo chung không nên trở thành thông báo mơ hồ đến mức người dùng hợp lệ không biết xử lý thế nào. Có thể thiết kế **hướng dẫn hành động** thay vì tiết lộ **nguyên nhân nội bộ**.
+Generic wording must not become so vague that legitimate users get stuck. Design **actionable guidance** instead of disclosing **internal root causes**.
 
-| Luồng | Thông báo có thể dùng | Hướng tiếp theo |
+| Flow | Usable Message | Next Step |
 | --- | --- | --- |
-| Đăng nhập thất bại | “Không thể xác minh thông tin đăng nhập.” | Kiểm tra thông tin, dùng chức năng khôi phục chính thức nếu cần. |
-| OTP không được chấp nhận | “Không thể xác minh mã cho yêu cầu hiện tại.” | Kiểm tra đúng yêu cầu; nếu đã hết thời gian, yêu cầu mã mới theo giới hạn. |
-| Yêu cầu bị giới hạn | “Có quá nhiều yêu cầu trong thời gian ngắn.” | Thử lại theo thời gian/điều kiện được phép, liên hệ hỗ trợ nếu cần. |
-| Quên mật khẩu | “Nếu có tài khoản phù hợp, hướng dẫn sẽ được gửi.” | Kiểm tra kênh đã đăng ký; không khẳng định có account. |
-| Phương thức chính không khả dụng | “Tạm thời không thể hoàn tất xác minh.” | Chọn phương thức dự phòng đủ mạnh đã đăng ký, hoặc thử lại sau. |
-| Thao tác nhạy cảm cần xác thực lại | “Cần xác minh lại trước khi tiếp tục.” | Thực hiện step-up theo chính sách; không tự giảm quyền bảo vệ. |
-| Lỗi không mong đợi | “Tạm thời không thể xử lý yêu cầu. Mã tham chiếu: …” | Thử lại hoặc cung cấp mã tham chiếu khi liên hệ hỗ trợ. |
+| Login failed | "Unable to verify your login credentials." | Check details, use official recovery if needed. |
+| OTP rejected | "Unable to verify the code for this request." | Verify exact request; if expired, request a new code within limits. |
+| Throttled request | "Too many requests in a short period." | Retry per allowed window/conditions, contact support if needed. |
+| Forgot password | "If a matching account exists, instructions will be sent." | Check registered channel; never confirm account presence. |
+| Primary method unavailable | "Temporarily unable to complete verification." | Pick an authorized registered backup method, or retry later. |
+| Sensitive action needs reauth | "Re-verification required before continuing." | Complete step-up per policy; never lower protection. |
+| Unexpected error | "Temporarily unable to process request. Reference code: …" | Retry or provide reference code to support. |
 
-Thông báo nên **đúng ngữ cảnh, dễ đọc và có thể tiếp cận**: văn bản rõ, không chỉ dùng màu sắc để biểu thị lỗi, có trạng thái để công nghệ hỗ trợ nhận biết, và hướng dẫn tương đương trên thiết bị di động.
+Messages should be **contextual, readable, and accessible**: clear text, never relying on color alone for errors, proper status roles for assistive tech, and equivalent guidance on mobile.
 
-### 14.1. Khi nào có thể nói cụ thể hơn?
+### 14.1. When Can Messaging Be More Specific?
 
-Sau khi người dùng **đã xác thực với mức bảo đảm phù hợp**, chẳng hạn vào khu vực quản lý bảo mật tài khoản, có thể hiển thị:
+Once the user **has authenticated at an appropriate assurance level**, such as inside account security settings, you may show:
 
-- “Khóa bảo mật này đã được thu hồi. Hãy dùng phương thức còn hiệu lực.”
-- “Bạn không thể xóa phương tiện cuối cùng trước khi đăng ký phương tiện thay thế.”
-- “Phiên của thiết bị đã chọn đã được đăng xuất.”
+- "This security key has been revoked. Please use an active factor."
+- "You cannot remove your last factor before registering a replacement."
+- "The selected device session has been signed out."
 
-Tuy nhiên vẫn không nên lộ **seed, khóa riêng, mã khôi phục nguyên văn hoặc chi tiết rủi ro bí mật**. Mức thông tin cho phép còn phụ thuộc vào **authorization** cho đúng tài nguyên, không chỉ việc có một session.
+Even then, avoid exposing **seeds, private keys, plaintext recovery codes, or secret risk details**. Allowed detail still depends on **authorization** for that exact resource, not merely holding any session.
 
-### 14.2. Tôn trọng quyền riêng tư và tránh xác nhận qua thông báo phụ
+### 14.2. Respect Privacy and Avoid Confirming via Secondary Notices
 
-Ngay cả khi trang web trả lời chung, một email cảnh báo đến hộp thư hợp lệ có thể cho người thực sự kiểm soát hộp thư biết có yêu cầu. Đây có thể là chủ đích phục vụ an toàn, **không phải bằng chứng được phép công bố cho người gửi yêu cầu trên trang web**.
+Even if the website replies generically, a warning email to a legitimate mailbox tells the mailbox owner someone triggered a request. That can serve safety intentionally, **not proof to reveal to the website requester**.
 
-Không đặt thông tin nhạy cảm vào subject, URL query, push notification trên màn hình khóa hoặc trang preview nếu không cần. Đặc biệt, một thông báo gửi tới kênh khôi phục **không tự làm người nhận đạt mức xác thực cần cho thao tác**.
+Keep sensitive details out of email subjects, URL queries, lock-screen push notifications, or preview panes where unnecessary. In particular, a notice sent to a recovery channel **does not elevate the recipient to the auth level required for the action**.
 
-## 15. Kiểm thử chống rò rỉ tài khoản và nguyên nhân lỗi
+## 15. Testing Against Account Enumeration and Cause Leakage
 
-Kiểm thử cần so sánh những trạng thái **khác nhau về nội bộ nhưng nên tương đương khi quan sát từ bên ngoài**. Thực hiện trong môi trường được cấp phép, với tài khoản giả lập; không dò tài khoản người thật.
+Tests should compare states that **differ internally yet should appear equivalent externally**. Run in authorized environments with test accounts; never probe real user accounts.
 
-| Kịch bản | Hai nhánh đem so | Điều kiện nghiệm thu |
+| Scenario | Two Branches to Compare | Acceptance Criterion |
 | --- | --- | --- |
-| **Login không có account / sai mật khẩu** | Tên chưa đăng ký và mật khẩu sai của tài khoản test. | Không phân biệt qua thông điệp, payload, status, redirect và dấu hiệu phụ có thể khai thác. |
-| **Account bị vô hiệu** | Credential không được phép so với trạng thái login failure tương ứng. | Không tự tiết lộ lý do bị khóa hoặc tình trạng nhân sự cho người chưa xác thực. |
-| **Forgot password** | Email có account test và email không có account. | Phản hồi công khai không xác nhận tồn tại; gửi thông điệp theo policy nội bộ. |
-| **Resend OTP** | Challenge hợp lệ, hết hạn, không tồn tại hoặc đã bị hủy. | Không tiết lộ kênh/thiết bị hoặc trạng thái account trái chính sách. |
-| **Sai/hết hạn/đã dùng OTP** | Các trạng thái bị từ chối. | Không đưa OTP kỳ vọng, counter, người dùng trước hoặc trạng thái nội bộ ra response. |
-| **MFA chưa đủ bảo đảm** | Phiên chỉ qua yếu tố đầu, phiên đã qua MFA. | Không cấp quyền trước xác minh; chi tiết chỉ hiển thị khi đã được phép. |
-| **Authenticator bị thu hồi** | Khóa hợp lệ và khóa đã bị thu hồi. | Credential cũ không xác thực được, không công bố metadata nhạy cảm. |
-| **Rate limit** | Tên account test tồn tại và không tồn tại khi bị giới hạn. | Khác biệt giới hạn không tạo công cụ dò account đáng tin cậy. |
-| **Timing** | Account tồn tại và không tồn tại với thông tin sai. | Không có chênh lệch hệ thống dễ khai thác, xét nhiều phép đo và nhiễu mạng. |
-| **API vs giao diện** | Web, mobile, endpoint trực tiếp, giao thức cũ. | Không có một client trả `USER_EXISTS` khi client khác đã che. |
-| **HTTP/headers** | Các nhánh thất bại tương đương. | Không lộ qua status, `Location`, header, cookie hoặc `Retry-After` khác biệt nhạy cảm. |
-| **SSO/discovery** | Định danh giả lập thuộc/không thuộc một IdP. | Hành vi phản hồi đáp ứng chính sách công bố danh tính và chống dò. |
-| **Lỗi OTP provider** | Provider không phản hồi hoặc timeout. | Không tiết lộ hostname, key, stack trace; không tự vượt MFA. |
-| **Exception nội bộ** | Lỗi cơ sở dữ liệu hoặc component bảo mật. | Có mã tham chiếu, thông điệp an toàn, log nội bộ được phân quyền. |
-| **Đa ngôn ngữ** | UI tiếng Việt/Anh và các thông điệp mobile. | Không khác biệt mức thông tin tiết lộ khi chuyển ngôn ngữ. |
-| **Khôi phục bằng helpdesk** | Người gọi có/không có bằng chứng danh tính thích hợp. | Không cho nhân viên xác nhận chi tiết hoặc reset khi chưa đạt chính sách. |
+| **Login missing account / wrong password** | Unregistered name vs. test account wrong password. | Indistinguishable across message, payload, status, redirects, and exploitable side signals. |
+| **Disabled account** | Disallowed credential vs. matching login failure state. | Does not disclose lock reason or HR status to unauthenticated callers. |
+| **Forgot password** | Test-account email vs. non-existent email. | Public response confirms neither; dispatches messages per internal policy only. |
+| **Resend OTP** | Valid, expired, missing, or canceled challenge. | Does not leak channel/device or account status against policy. |
+| **Wrong/expired/used OTP** | Rejected challenge states. | Response reveals no expected OTP, counter, prior user, or internal state. |
+| **Insufficient MFA assurance** | First-factor-only session vs. MFA-complete session. | No pre-verification privileges; details appear only once authorized. |
+| **Revoked authenticator** | Valid key vs. revoked key. | Old credential fails authentication without exposing sensitive metadata. |
+| **Rate limit** | Existing vs. non-existent test account under throttling. | Limiter differences do not create a reliable account-enumeration oracle. |
+| **Timing** | Existing vs. missing account with wrong credentials. | No easily exploitable systematic gap across large samples and network noise. |
+| **API vs. UI** | Web, mobile, direct endpoints, legacy protocols. | No forgotten client returns `USER_EXISTS` while others mask it. |
+| **HTTP/headers** | Equivalent failure branches. | No sensitive leakage via status, `Location`, headers, cookies, or `Retry-After`. |
+| **SSO/discovery** | Simulated ID belonging vs. not belonging to an IdP. | Response follows identity-disclosure and anti-enumeration policy. |
+| **OTP provider outage** | Provider unresponsive or timed out. | Exposes no hostname, key, stack trace; never bypasses MFA. |
+| **Internal exception** | Database or security component error. | Safe message with reference code, access-controlled internal logs. |
+| **Multi-language** | Vietnamese/English UI and mobile copy. | No disparity in disclosed info when switching languages. |
+| **Helpdesk recovery** | Caller with vs. without adequate identity proof. | Agents cannot confirm details or reset before meeting policy. |
 
-### 15.1. Kiểm tra các side-channel ít được chú ý
+### 15.1. Inspect Often-Overlooked Side Channels
 
-Đừng chỉ so `message` trong JSON. Kiểm tra:
+Do not compare only `message` in JSON. Inspect:
 
-1. **Kích thước phản hồi** và thời gian phản hồi ở nhiều lượt.
-2. Các **HTTP status/redirect** và trường có thể bị cache.
-3. Cookie hoặc token tạm được tạo khác nhau dù thông báo giống nhau.
-4. Kênh thông báo phụ hoặc callback có sự kiện theo trạng thái tài khoản.
-5. Kết quả CAPTCHA, challenge rủi ro hoặc rate limiting có tiết lộ ngầm.
-6. Hành vi của ứng dụng đã cài cũ, mobile client hoặc API chưa được cập nhật.
+1. **Response size** and latency across repeated trials.
+2. **HTTP statuses/redirects** and cacheable fields.
+3. Temporary cookies or tokens minted differently despite identical error text.
+4. Secondary notification channels or callbacks firing differently by account status.
+5. CAPTCHA triggers, risk challenges, or rate-limit outputs leaking implicitly.
+6. Behavior of older installed apps, mobile clients, or un-updated APIs.
 
-Đo timing phải có **mẫu thử đủ lớn và điều kiện kiểm soát phù hợp**. Kết quả không chứng minh hệ thống “không thể dò” tuyệt đối; mục tiêu là nhận diện tín hiệu thực tế có thể khai thác và xử lý theo mức rủi ro.
+Timing measurements need **large enough sample sizes and controlled conditions**. Results never prove absolute "un-enumerability"; the aim is spotting practical exploitable signals and managing them per risk.
 
-### 15.2. Kiểm tra cả đường lỗi an toàn lẫn trải nghiệm đúng
+### 15.2. Test Both Safe Errors and Good Usability
 
-Một hệ thống có thể che mọi nguyên nhân nhưng trở nên khó sử dụng. Bài nghiệm thu cần đảm bảo:
+A system can mask every cause yet become unusable. Acceptance must confirm:
 
-- Người nhập sai vẫn có **hướng khôi phục chính thức**.
-- Người nhập OTP sát hết hạn nhận được hướng dẫn rõ mà không lộ thông tin nội bộ.
-- Lỗi nhà cung cấp không được hiểu nhầm thành mật khẩu sai.
-- Người dùng có phương tiện dự phòng được phép vẫn sử dụng được phương tiện đó.
-- Người dùng khuyết tật có thể đọc, nghe hoặc điều hướng thông báo an toàn.
-- Đội hỗ trợ có mã tham chiếu và log đủ để xử lý mà không yêu cầu người dùng đưa mã OTP/secret.
+- Users making typos have **official recovery paths**.
+- Users entering OTPs near expiration get clear guidance without internal leaks.
+- Provider outages are not misreported as wrong passwords.
+- Users with permitted backup factors can still use them.
+- Users with disabilities can read, hear, or navigate error messages safely.
+- Support teams get reference codes and logs to troubleshoot without asking users for OTPs/secrets.
 
-## 16. Ba tình huống phân tích
+## 16. Three Analysis Scenarios
 
-### Tình huống A – Thông báo giống nhau nhưng HTTP status khác nhau
+### Scenario A – Identical Message, Different HTTP Status
 
-Hai email giả lập được thử với cùng một mật khẩu sai. UI luôn hiển thị “Không thể xác minh”. Tuy nhiên API trả `404` cho email chưa đăng ký và `401` cho email đã có tài khoản.
+Two test emails are tried with the same wrong password. UI always shows "Cannot verify." Yet the API returns `404` for unregistered emails and `401` for existing accounts.
 
-**Câu hỏi:** kẻ tấn công có còn dò được tài khoản không? Cần kiểm tra những gì ngoài nội dung text? Có phải đổi tất cả response thành HTTP `200` mới sửa được không?
+**Questions:** can attackers still enumerate accounts? What must be checked beyond text content? Must every error change to HTTP `200` to fix this?
 
-**Hướng phân tích:** status vẫn là tín hiệu rò rỉ; cần thống nhất các biểu hiện có thể quan sát trong nhóm thất bại tương đương, đồng thời giữ ngữ nghĩa giao thức hợp lý. Không bắt buộc mọi lỗi đều trả `200`.
+**Analysis direction:** status codes remain a leakage channel; unify externally observable behavior within equivalent failure classes while preserving sound protocol semantics. Switching all errors to `200` is not required.
 
-### Tình huống B – Recovery thông báo chung nhưng thời gian khác nhau
+### Scenario B – Generic Recovery Reply, Different Latency
 
-Luồng “Quên mật khẩu” có cùng câu trả lời cho mọi email. Tuy nhiên account tồn tại phải đợi gửi email đồng bộ nên mất trung bình nhiều giây; account không tồn tại trả gần như ngay lập tức.
+"Forgot password" returns identical copy for every email. Yet existing accounts wait for synchronous email sending taking seconds, while missing accounts return near-instantly.
 
-**Câu hỏi:** thông tin nào có thể bị suy ra qua timing? Có nên gửi email giả cho account không tồn tại để tạo độ trễ không? Các lựa chọn nào cân bằng tính riêng tư và vận hành?
+**Questions:** what can be inferred via timing? Should fake emails be sent for missing accounts to equalize latency? Which options balance privacy and operations?
 
-**Hướng phân tích:** nên đánh giá xử lý bất đồng bộ, các nhánh có chi phí tương đối đồng đều, rate limiting, đo đạc thực tế và chống spam. Không gửi thông điệp vô nghĩa tới bên thứ ba chỉ để che thời gian.
+**Analysis direction:** evaluate asynchronous dispatch, comparable-cost branches, rate limiting, empirical measurement, and anti-spam. Never send meaningless messages to third parties solely to pad timing.
 
-### Tình huống C – MFA provider gặp sự cố
+### Scenario C – MFA Provider Outage
 
-Dịch vụ push đang lỗi. Trong phiên người dùng đã nhập đúng mật khẩu, hệ thống hiển thị nguyên văn: “Provider push P lỗi: token thiết bị `abc123`, host `push-node-07`”. Một phiên bản client khác lại tự cho phép đăng nhập để “tránh gián đoạn”.
+Push service fails. In a session after a valid password, the system prints verbatim: "Push provider P error: device token `abc123`, host `push-node-07`." Another client version lets login proceed "to avoid disruption."
 
-**Câu hỏi:** có mấy lỗi bảo mật khác nhau? Phản hồi nào hợp lý hơn? Khi nào được chuyển sang authenticator dự phòng?
+**Questions:** how many distinct security bugs exist? Which response makes sense? When may backup authenticators be used?
 
-**Hướng phân tích:** lỗi thứ nhất là **lộ hạ tầng và dữ liệu nội bộ**, lỗi thứ hai là **bypass MFA/fail-open**. Cần phản hồi an toàn và chỉ cho phép phương thức khác nếu nó đã được đăng ký và **đáp ứng mức bảo đảm của tài nguyên**.
+**Analysis direction:** the first bug is **leaking internal infrastructure and sensitive data**; the second is **MFA bypass/fail-open**. Return a safe message and permit another method only if already registered and **meeting the resource's assurance level**.
 
-### Bài thực hành thiết kế
+### Design Practice Exercise
 
-Chọn **một hệ thống giả định**, tạo ma trận gồm các endpoint `/login`, `/forgot-password`, `/verify-mfa` và `/recover-account`. Với mỗi endpoint ghi:
+Pick **a hypothetical system** and build a matrix for `/login`, `/forgot-password`, `/verify-mfa`, and `/recover-account`. For each endpoint document:
 
-- Những trạng thái nội bộ cần phân biệt trong log.
-- Các trạng thái nào phải cho phản hồi công khai tương đương.
-- HTTP status, kích thước/định dạng và timing cần kiểm tra.
-- Có thể hướng dẫn người dùng làm gì tiếp theo mà không lộ dữ liệu.
-- Chính sách chống lạm dụng và xử lý lỗi provider.
-- Một phép thử chứng minh hệ thống không tự bypass MFA.
+- Internal states to distinguish in logs.
+- Which states must share equivalent public responses.
+- HTTP statuses, payload sizes/formats, and timing to test.
+- Next-step guidance usable by legitimate users without leaking data.
+- Anti-abuse policy and provider-failure handling.
+- One test proving the system never bypasses MFA automatically.
 
-Không dùng tài khoản thật, không gửi yêu cầu dò tên đăng nhập ngoài môi trường thử nghiệm được cấp phép và không thu thập bí mật đăng nhập của người khác.
+Never use real accounts, probe usernames outside authorized test environments, or harvest others' authentication secrets.
 
-## 17. Checklist nghiệm thu luồng phản hồi lỗi
+## 17. Error-Handling Flow Acceptance Checklist
 
-- [ ] Không xác nhận sự tồn tại của tài khoản cho người chưa có đủ quyền thông qua login, reset, recovery hoặc MFA discovery.
-- [ ] Phản hồi cho các thất bại tương đương không phân biệt được qua thông điệp, status, payload, redirect, header hoặc cookie.
-- [ ] Đã đánh giá khác biệt thời gian và nhánh bỏ qua kiểm tra mật khẩu.
-- [ ] Không trả danh sách authenticator, số liên lạc, trạng thái khóa hoặc thời gian đăng nhập gần nhất trước khi đủ điều kiện.
-- [ ] OTP sai, hết hạn, đã dùng hoặc thuộc phiên khác không làm lộ seed/counter/OTP kỳ vọng.
-- [ ] Giới hạn tốc độ, cooldown và CAPTCHA không tạo kênh enumeration mới dễ khai thác.
-- [ ] Quên mật khẩu có thông báo có điều kiện, không khẳng định đã gửi tới email không tồn tại.
-- [ ] Lỗi hệ thống trả hướng dẫn an toàn, có mã tham chiếu, không chứa stack trace hay hạ tầng nội bộ.
-- [ ] Khi MFA provider hoặc verifier lỗi, hệ thống **không fail-open**.
-- [ ] Đường dự phòng/recovery chỉ cấp quyền theo mức bảo đảm được phép.
-- [ ] Mã lỗi nội bộ và log có phân quyền, được kiểm toán, che toàn bộ mật khẩu/OTP/PIN/token/seed.
-- [ ] API, web, mobile, SSO, client cũ và các bản dịch được kiểm tra cùng mức rò rỉ.
-- [ ] Đội hỗ trợ có công cụ truy vết mà không yêu cầu người dùng cung cấp thông tin xác thực.
-- [ ] Phản hồi vẫn dễ hiểu, dễ tiếp cận và đưa ra hành động tiếp theo phù hợp.
-- [ ] Có giám sát enumeration, password spraying, OTP abuse và sự cố hàng loạt mà không kết luận sai mọi người dùng nhập lỗi là tấn công.
+- [ ] Never confirm account existence to unauthorized callers via login, reset, recovery, or MFA discovery.
+- [ ] Equivalent failures are indistinguishable across message, status, payload, redirect, headers, and cookies.
+- [ ] Evaluated timing differences and branches skipping password checks.
+- [ ] Never return authenticator lists, contact numbers, lock status, or last login time before sufficient verification.
+- [ ] Wrong, expired, used, or cross-session OTPs never expose seeds, counters, or expected OTPs.
+- [ ] Rate limits, cooldowns, and CAPTCHAs do not create new easily exploited enumeration channels.
+- [ ] Forgot password uses conditional phrasing, never claiming delivery to non-existent addresses.
+- [ ] System errors return safe guidance with reference codes, free of stack traces or internal infrastructure details.
+- [ ] When an MFA provider or verifier fails, the system **never fails open**.
+- [ ] Backup/recovery paths grant privileges only at permitted assurance levels.
+- [ ] Internal error codes and logs are access-controlled, audited, and mask all passwords/OTPs/PINs/tokens/seeds.
+- [ ] APIs, web, mobile, SSO, legacy clients, and localized translations tested for parity of non-disclosure.
+- [ ] Support teams have tracing tools without asking users for authentication secrets.
+- [ ] Messages remain understandable, accessible, and provide clear next actions.
+- [ ] Monitoring covers enumeration, password spraying, OTP abuse, and broad outages without falsely branding all typos as attacks.
 
-## 18. Tài liệu tham khảo và kết luận
+## 18. References and Conclusion
 
-Các nguồn sau cung cấp những nguyên tắc cần đối chiếu khi xây dựng chính sách xác thực thật:
+The following sources provide principles to cross-check when building real authentication policies:
 
-- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): phản hồi xác thực chung, chống account enumeration, thời gian xử lý, chống thử đoán và xác thực lại.
-- [OWASP – Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): phản hồi nhất quán, recovery token, giới hạn yêu cầu và bảo vệ tài khoản trong luồng quên mật khẩu.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA challenge, thay yếu tố, khôi phục và rủi ro lừa đảo.
-- [OWASP – Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): phân biệt thông điệp công khai và chẩn đoán nội bộ, không làm lộ exception hoặc dữ liệu nhạy cảm.
-- [OWASP – Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): ghi log bảo mật có cấu trúc, phân quyền và tránh ghi dữ liệu xác thực.
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): quản lý authenticator, xác minh, giới hạn số lần thử, vòng đời và mức bảo đảm.
-- [IETF RFC 9110 – HTTP Semantics](https://datatracker.ietf.org/doc/html/rfc9110): ngữ nghĩa HTTP status và hành vi của client.
-- [IETF RFC 9457 – Problem Details for HTTP APIs](https://datatracker.ietf.org/doc/html/rfc9457): cấu trúc mô tả lỗi API; khi sử dụng vẫn phải tránh đưa nguyên nhân nội bộ hoặc trạng thái account nhạy cảm vào chi tiết công khai.
+- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): generic auth responses, anti-account-enumeration, timing, anti-guessing, and reauthentication.
+- [OWASP – Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): consistent responses, recovery tokens, request limits, and protecting accounts in password reset flows.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA challenges, factor switching, recovery, and phishing risks.
+- [OWASP – Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html): separating public messages from internal diagnostics, preventing exception or sensitive data exposure.
+- [OWASP – Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): structured security logging, access control, and avoiding credential logging.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator management, verification, attempt limits, lifecycle, and assurance levels.
+- [IETF RFC 9110 – HTTP Semantics](https://datatracker.ietf.org/doc/html/rfc9110): HTTP status semantics and client behavior.
+- [IETF RFC 9457 – Problem Details for HTTP APIs](https://datatracker.ietf.org/doc/html/rfc9457): structured API error details; still avoid putting internal causes or sensitive account status into public fields.
 
-**Kết luận:** phản hồi lỗi an toàn trong MFA không chỉ là thay câu “tài khoản không tồn tại” bằng “thông tin đăng nhập không hợp lệ”. Cần **đồng nhất những tín hiệu có thể quan sát** của các thất bại nhạy cảm, bao gồm API/HTTP, thời gian, redirect và kênh phụ, đồng thời giữ log nội bộ đủ rõ để điều tra và vận hành.
+**Conclusion:** safe error handling in MFA is more than swapping "account does not exist" for "invalid credentials." It requires **unifying observable signals** across sensitive failures—including API/HTTP, timing, redirects, and side channels—while keeping internal logs clear enough to investigate and operate.
 
-Mục tiêu là hai yêu cầu cùng lúc: **không giúp người chưa được xác thực khám phá tài khoản hoặc cơ chế bảo vệ**, và **không khiến người dùng hợp lệ mất khả năng xử lý sự cố**. Khi thiếu bằng chứng xác thực bắt buộc, hệ thống phải từ chối hoặc hướng dẫn khôi phục đúng quy trình, **không bao giờ tự cấp quyền chỉ vì một thành phần xác thực bị lỗi**.
+The goal is dual: **never help unauthenticated parties discover accounts or defense internals**, and **never leave legitimate users stranded without remediation**. When mandatory authentication proof is missing, the system must deny or route to proper recovery, **never granting access simply because an authentication component failed**.

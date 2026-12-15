@@ -1,130 +1,130 @@
 # Assess
 
-## 1. Assess nhằm đưa ra kết luận gì?
+## 1. What conclusions does Assess aim to deliver?
 
-Trong quản lý rủi ro và tuân thủ, **Assess** là hoạt động đánh giá có hệ thống để xác định các yêu cầu và kiểm soát bảo mật đã được triển khai đúng, vận hành như dự kiến và tạo ra kết quả bảo vệ cần thiết hay chưa. Kết luận phải dựa trên bằng chứng, có phạm vi, thời điểm và mức độ tin cậy rõ ràng.
+In risk management and compliance, **Assess** is the systematic evaluation determining whether security requirements and controls are implemented correctly, operating as intended, and producing the required protective outcomes. Conclusions must rest on evidence with clear scope, timing, and confidence levels.
 
-Đối với thiết kế yêu cầu bảo mật, Assess nối ba lớp thông tin:
+For security requirements design, Assess bridges three layers of information:
 
-1. **Mục tiêu và rủi ro:** cần bảo vệ tài sản nào trước kịch bản đe dọa nào?
-2. **Yêu cầu và cách triển khai:** hệ thống phải đáp ứng điều kiện gì, bằng những kiểm soát nào?
-3. **Bằng chứng và quyết định:** quan sát thực tế cho thấy điều gì, còn thiếu gì và ai cần hành động?
+1. **Objectives and risks:** which assets need protection against which threat scenarios?
+2. **Requirements and implementation:** what conditions must the system satisfy, using which controls?
+3. **Evidence and decisions:** what do actual observations show, what is still missing, and who must act?
 
-Ví dụ, “ngăn người dùng tenant A đọc dữ liệu tenant B” là một mục tiêu bảo mật. Để đánh giá được, cần chuyển nó thành yêu cầu cụ thể về phân quyền tại API, tác vụ nền và điểm tải dữ liệu. Sau đó phải kiểm tra các đường truy cập đó bằng danh tính và dữ liệu thử nghiệm phù hợp.
+For instance, "prevent tenant A users from reading tenant B data" is a security objective. To assess it, translate it into concrete authorization requirements across APIs, background tasks, and download points, then test those access paths with appropriate synthetic identities and data.
 
-Một báo cáo quét không phát hiện lỗ hổng chưa đủ chứng minh yêu cầu được đáp ứng. Ngược lại, một lỗi kỹ thuật cần được đặt trong bối cảnh tài sản, khả năng khai thác, tác động và kiểm soát đang hoạt động để đánh giá rủi ro.
+A scan report finding no vulnerabilities does not prove requirements are met. Conversely, a technical flaw must be placed in the context of assets, exploitability, impact, and active controls to evaluate risk.
 
-Kết quả Assess hỗ trợ quyết định phát hành, cho phép vận hành, khắc phục hoặc chấp nhận rủi ro theo thẩm quyền. Việc hoàn thành đánh giá không tự cấp quyền chấp nhận mọi rủi ro còn lại.
+Assess outputs support decisions to release, authorize operation, remediate, or accept risk under proper authority. Completing an assessment does not grant authority to accept all residual risks.
 
-Bài học sử dụng một dịch vụ quản lý hồ sơ đa tenant làm ví dụ. Mã yêu cầu, trạng thái, ngưỡng thời gian và quy tắc ưu tiên trong bài là quy ước minh họa cho hệ thống giả định, cần được điều chỉnh trước khi áp dụng vào một tổ chức cụ thể.
+This lesson uses a multi-tenant record management service as an example. Requirement IDs, statuses, time thresholds, and priority rules here are illustrative conventions for a hypothetical system and must be adjusted before applying to a real organization.
 
-## 2. Phân biệt các đối tượng đánh giá
+## 2. Distinguishing assessment subjects
 
-Cùng một hệ thống có thể có nhiều hoạt động được gọi chung là “đánh giá bảo mật”. Cần xác định rõ câu hỏi của từng hoạt động để tránh kết luận quá phạm vi.
+Within one system, many activities may casually be called "security assessment." Define each activity's exact question to avoid overstating conclusions.
 
-| Đối tượng | Câu hỏi chính | Sản phẩm đầu ra |
+| Subject | Primary question | Deliverable |
 | --- | --- | --- |
-| Đặc tả yêu cầu | Yêu cầu có rõ, phù hợp rủi ro và có thể kiểm chứng không? | Yêu cầu được làm rõ, tiêu chí chấp nhận |
-| Thiết kế kiểm soát | Cách thiết kế có thể đáp ứng yêu cầu và các ranh giới tin cậy không? | Nhận xét kiến trúc, khoảng trống thiết kế |
-| Triển khai kiểm soát | Mã, cấu hình và quy trình có thực hiện đúng thiết kế không? | Kết quả kiểm tra và phát hiện |
-| Vận hành kiểm soát | Kiểm soát có hoạt động trong thời gian và phạm vi cần thiết không? | Bằng chứng vận hành, sai lệch và độ bao phủ |
-| Rủi ro | Khoảng trống hiện tại có thể gây hậu quả gì trong bối cảnh nghiệp vụ? | Rủi ro hiện tại, mức ưu tiên, bất định |
-| Tuân thủ | Các nghĩa vụ đã xác định là áp dụng được đáp ứng đến đâu? | Ma trận nghĩa vụ, yêu cầu, bằng chứng và khoảng trống |
+| Requirements specification | Are requirements clear, risk-aligned, and verifiable? | Clarified requirements, acceptance criteria |
+| Control design | Can the design satisfy requirements and trust boundaries? | Architecture review comments, design gaps |
+| Control implementation | Do code, config, and procedures accurately realize the design? | Verification results and findings |
+| Control operation | Do controls work over the required duration and scope? | Operational evidence, drift, and coverage |
+| Risk | What consequences can current gaps cause in business context? | Current risk, priority, uncertainty |
+| Compliance | To what extent are applicable obligations fulfilled? | Obligation matrix, requirements, evidence, and gaps |
 
-Các hoạt động liên hệ với nhau nhưng có sản phẩm khác nhau. Một tài liệu thiết kế mô tả kiểm tra quyền không chứng minh mã đã thực hiện kiểm tra đó. Một kiểm thử thành công tại một thời điểm cũng chưa chứng minh quy trình xét duyệt quyền đã được vận hành đều đặn trong nhiều tháng.
+These activities relate yet yield distinct products. A design document describing permission checks does not prove code enforces them. A passing point-in-time test also does not prove periodic access reviews ran consistently for months.
 
-Trong bài này, trọng tâm Assess là **đánh giá yêu cầu và hiệu lực của kiểm soát**, sau đó chuyển kết quả thành thông tin phục vụ quản lý rủi ro và tuân thủ.
+In this lesson, Assess focuses on **evaluating requirements and control effectiveness**, then turning results into inputs for risk management and compliance.
 
-### Ba lớp cần kiểm tra
+### Three layers to examine
 
-**Thiết kế:** kiểm soát có đủ khả năng xử lý kịch bản đe dọa không? Ví dụ, thiết kế có kiểm tra quyền khi xử lý tác vụ nền hay chỉ ở API tạo tác vụ?
+**Design:** can the control handle the threat scenario? For example, does the design check permissions when running background jobs or only at job-creation APIs?
 
-**Triển khai:** kiểm soát có xuất hiện đúng nơi, đúng cấu hình và đúng phạm vi không? Ví dụ, worker có thực sự dùng định danh tenant đã xác minh thay vì tin tham số do bên gọi cung cấp?
+**Implementation:** does the control appear in the right place, configuration, and scope? For example, does the worker actually use the verified tenant identity instead of trusting caller-supplied parameters?
 
-**Hiệu lực vận hành:** kiểm soát có thực hiện được chức năng trong điều kiện thực tế đã xác định không? Ví dụ, khi thay đổi quyền hoặc khi dịch vụ phụ thuộc lỗi, đường tải kết quả còn giữ đúng ranh giới tenant không?
+**Operational effectiveness:** does the control perform its function under real specified conditions? For example, when permissions change or dependencies fail, do download paths still uphold tenant boundaries?
 
-Một lớp chưa có bằng chứng phải được ghi nhận riêng. Không dùng kết quả của lớp khác để lấp chỗ trống.
+A layer lacking evidence must be recorded separately. Do not use another layer's result to plug the gap.
 
-## 3. Xác định đầu vào, phạm vi và trách nhiệm
+## 3. Defining inputs, scope, and responsibilities
 
-### 3.1. Đầu vào tối thiểu
+### 3.1. Minimum inputs
 
-Trước khi thực hiện đánh giá, cần có hoặc cần xác nhận các thông tin sau:
+Before executing an assessment, obtain or confirm:
 
-- Mục tiêu an toàn thông tin và tài sản nghiệp vụ cần bảo vệ.
-- Ranh giới hệ thống, luồng dữ liệu, thành phần và dịch vụ phụ thuộc.
-- Mô hình đe dọa, danh sách rủi ro và giả định quan trọng.
-- Yêu cầu bảo mật có định danh, phiên bản và tiêu chí chấp nhận.
-- Mô tả kiểm soát, cấu hình có hiệu lực và trách nhiệm triển khai.
-- Các nghĩa vụ tuân thủ đã được xác định là áp dụng.
-- Bằng chứng cũ, ngoại lệ còn hiệu lực, phát hiện chưa đóng và thay đổi kể từ lần đánh giá trước.
-- Phiên bản ứng dụng, môi trường, dữ liệu thử nghiệm và quyền truy cập cần thiết.
+- Information security objectives and business assets needing protection.
+- System boundaries, data flows, components, and dependent services.
+- Threat model, risk register, and critical assumptions.
+- Security requirements with IDs, versions, and acceptance criteria.
+- Control descriptions, effective configurations, and implementation responsibilities.
+- Compliance obligations determined applicable.
+- Prior evidence, active exceptions, open findings, and changes since last assessment.
+- Application version, environment, test data, and needed access permissions.
 
-Thiếu đầu vào không nhất thiết khiến mọi hoạt động phải dừng. Có thể tiếp tục phần độc lập, đồng thời ghi rõ giới hạn. Tuy nhiên, nếu không xác định được tiêu chí chấp nhận cho một yêu cầu, người đánh giá chưa thể đưa ra kết luận đạt yêu cầu đó.
+Missing inputs need not halt everything. Independent parts can proceed while noting limits. However, without defined acceptance criteria for a requirement, an assessor cannot conclude that requirement is met.
 
-Ví dụ, “phục hồi đủ nhanh” cần được làm rõ thành mục tiêu thời gian, điểm bắt đầu, điều kiện kết thúc và phạm vi dữ liệu trước khi chạy diễn tập.
+For example, "recover fast enough" must be clarified into time targets, start markers, completion conditions, and data scope before running drills.
 
-### 3.2. Phạm vi phải đủ cụ thể
+### 3.2. Scope must be concrete enough
 
-Một phạm vi đánh giá cần nêu:
+An assessment scope must state:
 
-| Thuộc tính | Ví dụ minh họa |
+| Attribute | Illustrative example |
 | --- | --- |
-| Hệ thống và luồng nghiệp vụ | Tạo hồ sơ, tìm hồ sơ, tạo export, tải export |
-| Thành phần | API, worker, kho tệp, dịch vụ danh tính, hệ thống audit log |
-| Môi trường | Môi trường đánh giá có cấu hình bảo mật tương ứng với sản xuất |
-| Bản triển khai | Build ứng dụng, phiên bản cấu hình và chính sách quyền xác định |
-| Danh tính | Người dùng, quản trị tenant, quản trị hệ thống, danh tính dịch vụ |
-| Dữ liệu | Dữ liệu tổng hợp của tenant A và B |
-| Khoảng thời gian | Kiểm tra tại một mốc hoặc quan sát vận hành trong một khoảng đã nêu |
-| Loại trừ | Thành phần ngoài phạm vi, lý do và ảnh hưởng đến kết luận |
+| System and business flows | Create record, search records, create export, download export |
+| Components | API, worker, file store, identity service, audit log system |
+| Environment | Assessment environment with security configuration matching production |
+| Deployment | Specific application build, configuration version, and permission policy |
+| Identities | Regular users, tenant admins, system admins, service identities |
+| Data | Synthetic data for tenants A and B |
+| Timeframe | Point-in-time test or operational observation over a stated window |
+| Exclusions | Out-of-scope components, rationale, and impact on conclusions |
 
-Nếu đánh giá trên môi trường thử nghiệm, phải xác định mức tương đồng với sản xuất. Khác biệt về phân quyền, mạng, secret, logging hoặc cách triển khai có thể làm kết quả không đại diện cho hệ thống vận hành.
+If assessing in a test environment, determine equivalence to production. Differences in permissions, networking, secrets, logging, or deployment layout can make results unrepresentative of live operations.
 
-Không nên dùng tên môi trường làm bằng chứng tương đồng. Cần đối chiếu các thuộc tính liên quan đến yêu cầu đang đánh giá.
+Do not treat environment names as proof of equivalence. Compare attributes relevant to the requirements under assessment.
 
-### 3.3. Trách nhiệm và tính độc lập
+### 3.3. Responsibilities and independence
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibility |
 | --- | --- |
-| Chủ sở hữu nghiệp vụ hoặc rủi ro | Xác định tác động và quyết định xử lý rủi ro trong thẩm quyền |
-| Chủ sở hữu hệ thống | Cung cấp phạm vi, nguồn lực, triển khai và kế hoạch khắc phục |
-| Người sở hữu yêu cầu | Làm rõ mục tiêu, tiêu chí chấp nhận và quan hệ với rủi ro |
-| Nhóm phát triển và vận hành | Giải thích triển khai, hỗ trợ thu thập bằng chứng, sửa lỗi |
-| Người đánh giá | Lập và thực hiện thủ tục đánh giá, ghi nhận bằng chứng, kết luận trong phạm vi |
-| Người phụ trách tuân thủ | Xác nhận nghĩa vụ áp dụng và cách liên kết bằng chứng |
-| Người có thẩm quyền quyết định | Xem xét báo cáo, giới hạn đánh giá và rủi ro còn lại trước quyết định |
+| Business or risk owner | Defines impact and decides risk treatment within authority |
+| System owner | Supplies scope, resources, implementation, and remediation plans |
+| Requirement owner | Clarifies objectives, acceptance criteria, and risk links |
+| Development and operations teams | Explain implementation, aid evidence collection, fix bugs |
+| Assessor | Plans and executes assessment procedures, logs evidence, concludes in scope |
+| Compliance lead | Confirms applicable obligations and evidence linkages |
+| Decision authority | Reviews report, assessment limits, and residual risk before deciding |
 
-Mức độc lập cần phù hợp với rủi ro và quy tắc quản trị của tổ chức. Hoạt động tự kiểm tra của nhóm triển khai có giá trị, nhưng các kết luận trọng yếu có thể cần người khác rà soát hoặc đánh giá độc lập.
+Independence level must match risk and organizational governance. Self-testing by builders adds value, yet critical conclusions may need peer review or independent assessment.
 
-Tính độc lập không chỉ nằm ở tên phòng ban. Cần xem ai chọn mẫu, ai kiểm soát bằng chứng, ai có thể thay đổi kết quả và có xung đột lợi ích nào ảnh hưởng đến kết luận.
+Independence is not just department labels. Examine who picks samples, who controls evidence, who can alter outcomes, and what conflicts of interest might skew conclusions.
 
-## 4. Lập kế hoạch đánh giá trước khi kiểm thử
+## 4. Planning assessment before testing
 
-Một kế hoạch đánh giá biến mục tiêu chung thành các thủ tục có thể thực hiện và lặp lại.
+An assessment plan turns general goals into executable, repeatable procedures.
 
-### 4.1. Nội dung của kế hoạch
+### 4.1. Plan contents
 
-1. **Mục tiêu và phạm vi:** yêu cầu, tài sản, hệ thống, môi trường và thời gian.
-2. **Đối tượng đánh giá:** thiết kế, mã, cấu hình, quy trình và hành vi vận hành.
-3. **Tiêu chí:** điều kiện đạt, nguồn của tiêu chí và quy tắc xử lý ngoại lệ.
-4. **Phương pháp:** xem xét tài liệu, phỏng vấn, kiểm thử và quan sát.
-5. **Độ sâu và độ bao phủ:** kiểm tra những đường nào, mẫu nào và vì sao.
-6. **Điều kiện thực hiện:** quyền truy cập, dữ liệu tổng hợp, giới hạn tải và phụ thuộc.
-7. **Bằng chứng:** cần thu gì, định dạng, nơi lưu, phân quyền và thời hạn lưu.
-8. **Vai trò:** ai thực hiện, ai hỗ trợ, ai xử lý trở ngại và ai nhận kết quả.
-9. **Điều kiện dừng hoặc đổi phương án:** ví dụ khi phép thử gây tác động ngoài phạm vi đã thống nhất.
-10. **Quy tắc kết luận và báo cáo:** cách biểu diễn đạt, không đạt, thiếu bằng chứng và chưa đánh giá.
+1. **Objectives and scope:** requirements, assets, systems, environments, and timeframe.
+2. **Assessment objects:** design, code, configuration, procedures, and operational behavior.
+3. **Criteria:** pass conditions, criteria sources, and exception handling rules.
+4. **Methods:** document review, interviews, testing, and observation.
+5. **Depth and coverage:** which paths, samples, and why.
+6. **Execution conditions:** access rights, synthetic data, load limits, dependencies.
+7. **Evidence:** what to collect, format, storage, access control, retention.
+8. **Roles:** who executes, assists, clears blockers, and receives outputs.
+9. **Stop or pivot conditions:** e.g., when a test causes unintended impact outside agreed scope.
+10. **Conclusion and reporting rules:** how to express met, not met, insufficient evidence, and not assessed.
 
-Các giới hạn thực hiện phải cụ thể theo môi trường. Ví dụ, diễn tập phục hồi cần được thực hiện trên phạm vi dữ liệu và hạ tầng đã xác định, có cách xác nhận kết thúc. Không biến một tiêu đề “kiểm thử bảo mật” thành quyền thử mọi hành vi trên mọi tài nguyên.
+Execution limits must fit the environment. For instance, recovery drills must run against defined data and infrastructure with clear finish checks. Never turn a title like "security testing" into blanket permission to try anything on any resource.
 
-### 4.2. Thống nhất tiêu chí trước khi biết kết quả
+### 4.2. Agreeing criteria before seeing results
 
-Giả sử một yêu cầu quy định quyền tải export phải được kiểm tra tại thời điểm tải. Sau khi phát hiện một đường tải không kiểm tra quyền, không thể sửa tiêu chí thành “đã kiểm tra quyền lúc tạo export” chỉ để đổi kết quả.
+Suppose a requirement mandates checking export download permissions at download time. Upon finding a download path lacking permission checks, you cannot rewrite the criterion to "checked permissions at export creation" just to flip the outcome.
 
-Nếu yêu cầu thật sự cần thay đổi, phải đi qua quy trình quản lý thay đổi: xác định rủi ro, người phê duyệt, phiên bản yêu cầu và ảnh hưởng tới kết luận cũ. Phát hiện trên yêu cầu ban đầu vẫn cần được lưu để giữ khả năng truy vết.
+If a requirement genuinely needs updating, route through change management: assess risk, get approval, version the requirement, and evaluate impact on past conclusions. Preserve the finding against the original requirement for traceability.
 
-### 4.3. Ví dụ kế hoạch rút gọn
+### 4.3. Concise plan example
 
 ~~~yaml
 assessmentId: ASM-EXPORT-01
@@ -156,162 +156,163 @@ evidence:
     - production-personal-data
 ~~~
 
-Đây là kế hoạch minh họa cho một luồng nghiệp vụ. Danh sách phương pháp chưa thay thế các thủ tục chi tiết, tiêu chí chấp nhận hoặc quy tắc bảo vệ bằng chứng.
+This is an illustrative plan for one business flow. A method list does not substitute for detailed procedures, acceptance criteria, or evidence-protection rules.
 
-## 5. Chuyển yêu cầu thành mục tiêu và thủ tục đánh giá
+## 5. Translating requirements into assessment objectives and procedures
 
-### 5.1. Chuỗi truy vết
+### 5.1. Traceability chain
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu bảo vệ tài sản"] --> B["Kịch bản đe dọa và rủi ro"]
-    B --> C["Yêu cầu bảo mật"]
-    C --> D["Kiểm soát trong kiến trúc"]
-    D --> E["Mục tiêu đánh giá"]
-    E --> F["Thủ tục và ca kiểm thử"]
-    F --> G["Bằng chứng thực tế"]
-    G --> H["Kết luận và phát hiện"]
-    H --> I["Rủi ro hiện tại và kế hoạch xử lý"]
+    A["Asset protection objective"] --> B["Threat scenarios and risks"]
+    B --> C["Security requirement"]
+    C --> D["Controls in architecture"]
+    D --> E["Assessment objective"]
+    E --> F["Procedures and test cases"]
+    F --> G["Actual evidence"]
+    G --> H["Conclusions and findings"]
+    H --> I["Current risk and treatment plan"]
     I --> C
 ~~~
 
-Một mục tiêu đánh giá nên diễn đạt điều cần xác định, chẳng hạn:
+An assessment objective should state what needs determination, such as:
 
-> Xác định rằng mọi đường tải export kiểm tra danh tính, quyền thao tác và phạm vi tenant ở phía máy chủ trước khi trả dữ liệu.
+> Determine that every export download path verifies identity, action permission, and tenant scope server-side before returning data.
 
-Từ mục tiêu này, người đánh giá cần liệt kê API chính, đường tải trực tiếp qua kho tệp, liên kết đã phát hành trước đó và các đường thay thế thực sự tồn tại trong thiết kế. Không tự thêm đường giả định rồi báo lỗi; cũng không chỉ kiểm tra màn hình người dùng nhìn thấy.
+From this objective, the assessor lists the main API, direct file-store download paths, previously issued links, and alternative paths genuinely present in the design. Do not invent hypothetical paths to log bugs; also do not check only user-visible screens.
 
-### 5.2. Ma trận yêu cầu, kiểm soát và bằng chứng
+### 5.2. Requirement, control, and evidence matrix
 
-| Yêu cầu minh họa | Kiểm soát dự kiến | Mục tiêu đánh giá | Bằng chứng trọng tâm |
+| Illustrative requirement | Intended controls | Assessment objective | Core evidence |
 | --- | --- | --- | --- |
-| SR-AUTHN-01: thao tác quản trị nhạy cảm cần xác minh bổ sung theo chính sách | Cơ chế xác thực và kiểm tra mức xác minh tại API | Thao tác bị từ chối khi danh tính chưa đáp ứng mức xác minh yêu cầu | Cấu hình, ca đạt/từ chối, sự kiện xác thực |
-| SR-AUTHZ-01: chỉ người có quyền trong tenant sở hữu được tạo, xử lý và tải export | Phân quyền ở API, worker và điểm tải | Ranh giới tenant được duy trì trên từng đường và thời điểm đã đặc tả | Quan sát request, quyết định quyền, dữ liệu trả về |
-| SR-DATA-01: secret không xuất hiện trong đầu ra chẩn đoán thuộc phạm vi | Tham chiếu secret, che dữ liệu, hạn chế endpoint | Các đường xuất dữ liệu được xác định không làm lộ secret thử nghiệm | Cấu hình, kiểm thử lỗi, log đã xử lý |
-| SR-LOG-01: thao tác thay đổi quyền quản trị có sự kiện truy vết được | Audit event và đường chuyển log | Sự kiện chứa chủ thể, mục tiêu, kết quả, thời điểm và liên kết yêu cầu | Sự kiện nguồn, sự kiện tại nơi lưu, ca lỗi đường gửi |
-| SR-REC-01: phục hồi dữ liệu đáp ứng mục tiêu đã duyệt | Sao lưu, bản sao phục hồi và quy trình restore | Phục hồi được dữ liệu và chức năng trong điều kiện diễn tập xác định | Báo cáo diễn tập, dấu thời gian, kiểm tra dữ liệu và quyền |
+| SR-AUTHN-01: sensitive admin actions require policy-compliant step-up verification | Auth mechanism and verification-level check at API | Operations are denied when identity lacks required verification level | Config, allow/deny test cases, auth events |
+| SR-AUTHZ-01: only authorized users in owning tenant can create, process, and download exports | Authorization at API, worker, and download point | Tenant boundaries hold across every specified path and timing | Request observations, permission decisions, returned data |
+| SR-DATA-01: secrets never appear in in-scope diagnostic outputs | Secret references, masking, endpoint limits | Identified output paths do not leak synthetic test secrets | Config, error tests, sanitized logs |
+| SR-LOG-01: admin permission changes produce traceable events | Audit events and log transport path | Events hold actor, target, outcome, timestamp, and requirement links | Source events, store events, transport-failure tests |
+| SR-REC-01: data recovery meets approved targets | Backups, recovery copies, and restore procedure | Data and functions recover within defined drill conditions | Drill report, timestamps, data and permission checks |
 
-Một yêu cầu có thể cần nhiều kiểm soát. Chẳng hạn, ranh giới tenant có thể phụ thuộc cả xác thực danh tính, phân quyền ứng dụng, truy vấn dữ liệu và cơ chế cấp liên kết tải.
+One requirement can need multiple controls. For example, tenant boundaries may rely on authentication, app authorization, data queries, and download-link issuance.
 
-Ngược lại, một kiểm soát có thể phục vụ nhiều yêu cầu. Khi kiểm soát chung thất bại, phải rà soát các yêu cầu phụ thuộc thay vì chỉ tạo một phát hiện trong báo cáo của thành phần phát hiện lỗi đầu tiên.
+Conversely, one control can serve many requirements. When a shared control fails, review dependent requirements instead of logging a finding only on the first failing component.
 
-### 5.3. Yêu cầu chưa kiểm chứng được cũng là kết quả quan trọng
+### 5.3. Unverifiable requirements are also key findings
 
-Ví dụ “audit log phải đầy đủ” còn thiếu:
+For instance, "audit logs must be complete" lacks:
 
-- Sự kiện nào bắt buộc?
-- Trường nào phải có?
-- Khi nào sự kiện phải được ghi nhận?
-- Đầy đủ trên những kênh thao tác nào?
-- Hành vi khi đường ghi log bị lỗi là gì?
+- Which events are mandatory?
+- Which fields must be present?
+- When must events be recorded?
+- Complete across which operation channels?
+- What happens when the logging path fails?
 
-Trước khi kiểm thử, cần làm rõ tiêu chí cùng người sở hữu yêu cầu. Nếu chưa thống nhất được, ghi nhận khoảng trống đặc tả và giới hạn đánh giá. Không tự đặt một ngưỡng rồi báo hệ thống tuân thủ toàn bộ yêu cầu ban đầu.
-## 6. Chọn phương pháp: xem xét, phỏng vấn và kiểm thử
+Before testing, clarify criteria with the requirement owner. If unagreed, log a specification gap and assessment limit. Never invent a threshold and report the system compliant with the original requirement.
 
-### 6.1. Xem xét đối tượng và tài liệu
+## 6. Choosing methods: examine, interview, and test
 
-Xem xét giúp xác định thiết kế, quy tắc và cách triển khai dự kiến. Đối tượng có thể gồm mô hình kiến trúc, đặc tả yêu cầu, mã kiểm soát quyền, cấu hình có hiệu lực, quy trình quản trị và bản ghi vận hành.
+### 6.1. Examining artifacts and documents
 
-Cần xác nhận:
+Examining clarifies design, rules, and intended implementation. Objects include architectural models, requirement specs, authorization code, effective configs, admin procedures, and operational logs.
 
-- Tài liệu hoặc artifact thuộc phiên bản nào?
-- Đối tượng đó có nằm trong bản triển khai được đánh giá không?
-- Nó mô tả trạng thái mong muốn hay trạng thái đang hoạt động?
-- Có điểm ghi đè, cơ chế kế thừa hoặc đường bỏ qua nào?
-- Bằng chứng có liên hệ trực tiếp với tiêu chí đang xét không?
+Confirm:
 
-Ví dụ, một policy trong repository có thể cấm truy cập chéo tenant, nhưng cần đối chiếu bản policy được runtime nạp và những luồng thực sự gọi cơ chế quyết định quyền.
+- Which version does the document or artifact belong to?
+- Is that object part of the deployed release under assessment?
+- Does it describe desired state or active running state?
+- Are there overrides, inheritance mechanisms, or bypass paths?
+- Does the evidence tie directly to the criterion under review?
 
-### 6.2. Phỏng vấn người thực hiện và người chịu trách nhiệm
+For example, a repository policy may forbid cross-tenant access, yet you must check what policy loads at runtime and which flows actually call the policy decider.
 
-Phỏng vấn giúp hiểu cách vận hành, xác định giả định và tìm bằng chứng cần kiểm tra.
+### 6.2. Interviewing builders and accountable owners
 
-Những câu hỏi có ích:
+Interviews clarify operational practice, uncover assumptions, and point to evidence worth checking.
 
-- Ai có quyền thay đổi kiểm soát?
-- Khi hệ thống phụ thuộc lỗi, quy trình xử lý ra sao?
-- Ai kiểm tra phát hiện và theo dõi khắc phục?
-- Lần gần nhất quy trình được thực hiện là khi nào?
-- Có trường hợp ngoại lệ nào được sử dụng?
-- Có thể chỉ ra bản ghi của một trường hợp thực tế trong phạm vi đánh giá không?
+Helpful questions:
 
-Lời giải thích cần được đối chiếu với bằng chứng. Phỏng vấn cho biết “nhóm kiểm tra quyền mỗi tháng” chưa đủ để kết luận hoạt động đó đã được thực hiện trong khoảng thời gian cần đánh giá.
+- Who holds permission to modify controls?
+- When dependent systems fail, what is the procedure?
+- Who reviews findings and tracks remediation?
+- When was the procedure last executed?
+- Have any exceptions been used?
+- Can you point to a record of a real instance within the assessment window?
 
-Nếu lời giải thích và bản ghi mâu thuẫn, cần ghi nhận mâu thuẫn, làm rõ nguyên nhân và hạn chế kết luận cho đến khi có cơ sở.
+Explanations must be corroborated with evidence. An interview claiming "we review permissions monthly" does not prove the activity ran during the evaluated window.
 
-### 6.3. Kiểm thử và quan sát hành vi
+When explanations conflict with records, document the discrepancy, investigate root causes, and constrain conclusions until grounded.
 
-Kiểm thử kiểm tra kết quả khi thực hiện một hành động hoặc tạo một điều kiện có kiểm soát.
+### 6.3. Testing and observing behavior
 
-Một bộ thủ tục thường cần:
+Testing checks outcomes when executing an action or creating controlled conditions.
 
-- **Ca được phép:** hành vi hợp lệ hoạt động đúng, tránh nhầm việc chặn mọi thứ là kiểm soát hiệu quả.
-- **Ca không được phép:** yêu cầu sai quyền, sai tenant hoặc không đáp ứng điều kiện bảo mật bị từ chối.
-- **Ca biên:** giá trị giới hạn, thay đổi trạng thái quyền, tài nguyên mới tạo hoặc vừa bị xóa.
-- **Ca lỗi phụ thuộc:** dịch vụ quyền, nguồn cấu hình hoặc đường ghi log không sẵn sàng.
-- **Ca chuyển trạng thái:** triển khai, đổi quyền, xoay secret, phục hồi và hết hạn ngoại lệ.
+A procedure set typically needs:
 
-Kết quả cần quan sát đúng điều kiện bảo mật. Với yêu cầu bảo mật dữ liệu, chỉ thấy giao diện báo lỗi chưa chứng minh API không trả dữ liệu trong response, log hoặc đường tải khác.
+- **Allowed cases:** valid behavior works, avoiding mistaking blanket blocking for effective controls.
+- **Disallowed cases:** wrong permissions, wrong tenant, or unmet security conditions get denied.
+- **Boundary cases:** limit values, permission state changes, newly created or just-deleted resources.
+- **Dependency-failure cases:** permission service, config source, or logging path unavailable.
+- **State-transition cases:** deployments, permission changes, secret rotation, recovery, exception expiration.
 
-Ngược lại, chỉ dựa vào mã HTTP thành công cũng chưa chứng minh đã lộ dữ liệu; phải xác nhận nội dung thực tế và quyền của danh tính thực hiện.
+Observe results against actual security conditions. For data confidentiality, seeing a UI error does not prove the API omitted data from responses, logs, or alternate download paths.
 
-### 6.4. Kiểm soát kế thừa hoặc dùng chung
+Conversely, relying on an HTTP success code alone does not prove data leaked; confirm actual payload content and the executing identity's permissions.
 
-Một dịch vụ có thể dựa vào nền tảng chung để xác thực, mã hóa, logging hoặc sao lưu. Có bằng chứng của nền tảng chưa đủ để bỏ qua trách nhiệm tích hợp của dịch vụ.
+### 6.4. Inherited or shared controls
 
-Cần phân tách:
+A service may rely on shared platforms for authentication, encryption, logging, or backups. Having platform evidence does not waive the service's integration responsibilities.
 
-| Phần trách nhiệm | Ví dụ |
+Separate:
+
+| Responsibility | Example |
 | --- | --- |
-| Nền tảng thực hiện | Cung cấp cơ chế xác minh danh tính và công bố thuộc tính đã xác minh |
-| Dịch vụ cấu hình | Chọn bên phát hành, đối tượng nhận và chính sách được chấp nhận |
-| Dịch vụ thực thi | Dùng đúng danh tính để kiểm tra quyền trên tài nguyên |
-| Hai bên phối hợp | Xử lý thay đổi, lỗi phụ thuộc và thông tin sự kiện |
+| Platform executes | Provides identity verification mechanism and publishes verified attributes |
+| Service configures | Selects issuer, audience, and accepted policies |
+| Service enforces | Uses correct identity to check permissions on resources |
+| Both coordinate | Handles changes, dependency failures, and event information |
 
-Bằng chứng kế thừa phải phù hợp với dịch vụ, phiên bản, môi trường và thời gian đang xét. Những điều kiện sử dụng hoặc trách nhiệm phía dịch vụ chưa được đáp ứng phải được ghi nhận rõ.
+Inherited evidence must match the exact service, version, environment, and period under review. Unmet usage conditions or service-side duties must be explicitly recorded.
 
-## 7. Độ sâu, độ bao phủ và chọn mẫu
+## 7. Depth, coverage, and sampling
 
-### 7.1. Ba khái niệm khác nhau
+### 7.1. Three distinct concepts
 
-**Độ sâu** cho biết kiểm tra kỹ đến mức nào: chỉ đọc mô tả, đối chiếu cấu hình, xem logic thực thi hay thực hiện thử nghiệm có lỗi phụ thuộc.
+**Depth** shows how thoroughly you check: reading descriptions, inspecting configs, tracing execution logic, or testing with dependency failures.
 
-**Độ bao phủ** cho biết đã kiểm tra những đối tượng nào trong tổng thể: API, vai trò, instance, tenant, sự kiện hoặc lần vận hành.
+**Coverage** shows which items of the population were checked: APIs, roles, instances, tenants, events, or operational runs.
 
-**Chọn mẫu** là cách chọn một phần tổng thể để đánh giá khi không thể kiểm tra hết.
+**Sampling** selects a subset when inspecting the entire population is infeasible.
 
-Tăng số request trên cùng một đường API không tự tăng độ bao phủ sang worker hoặc kho tệp. Tăng số tài liệu được đọc cũng không thay thế bằng chứng hành vi.
+Sending more requests to one API route does not expand coverage to workers or file stores. Reading more documents does not replace behavioral evidence.
 
-### 7.2. Lập tổng thể trước khi chọn mẫu
+### 7.2. Defining the population before sampling
 
-Với yêu cầu phân quyền export, các chiều cần xem có thể gồm:
+For export authorization, dimensions to consider may include:
 
-| Chiều | Các phần tử minh họa |
+| Dimension | Illustrative elements |
 | --- | --- |
-| Điểm thực thi | API tạo tác vụ, worker xử lý, API tải, liên kết tải qua kho tệp |
-| Danh tính | Người dùng thường, quản trị tenant, danh tính dịch vụ |
-| Quan hệ tài nguyên | Cùng tenant có quyền, cùng tenant thiếu quyền, khác tenant |
-| Trạng thái | Đang có quyền, vừa bị thu hồi quyền, tài nguyên đã xóa |
-| Điều kiện phụ thuộc | Hoạt động bình thường, dịch vụ quyền lỗi, cache chưa cập nhật |
-| Bản triển khai | Các phiên bản đang cùng phục vụ trong giai đoạn chuyển tiếp |
+| Enforcement points | Job-creation API, processing worker, download API, file-store download links |
+| Identities | Regular user, tenant admin, service identity |
+| Resource relations | Same tenant with permission, same tenant lacking permission, different tenant |
+| States | Active permission, recently revoked permission, deleted resource |
+| Dependency conditions | Normal operation, permission service failure, stale cache |
+| Deployments | Versions concurrently serving during transitions |
 
-Các phần tử chỉ áp dụng nếu chúng thực sự tồn tại và thuộc phạm vi yêu cầu. Người đánh giá cần ghi rõ tổng thể, cách chọn và những tổ hợp chưa kiểm tra.
+Elements apply only if they actually exist and fall within requirement scope. Assessors must record the population, selection method, and untested combinations.
 
-Không nhất thiết phải thử mọi tổ hợp của mọi chiều. Có thể dùng thiết kế mẫu theo rủi ro, ưu tiên các đường nhạy cảm và các cách triển khai khác nhau. Tuy nhiên, một tập mẫu được chọn có chủ đích không tự mang ý nghĩa đại diện thống kê.
+Testing every combination across all dimensions is rarely required. Risk-based sampling can prioritize sensitive paths and distinct implementation variants. However, purposive sampling does not carry statistical representativeness.
 
-Nếu muốn suy luận thống kê, cần thiết kế lấy mẫu và giả định phù hợp. Không thể kiểm tra một vài tài khoản thuận tiện rồi báo một tỷ lệ tin cậy cho toàn hệ thống.
+To make statistical claims, design proper sampling and assumptions. Checking a few convenient accounts does not justify reporting a system-wide confidence percentage.
 
-### 7.3. Kiểm soát điểm thời gian và kiểm soát theo kỳ
+### 7.3. Point-in-time vs. period-of-time controls
 
-Một thử nghiệm đăng nhập tại thời điểm đánh giá có thể hỗ trợ kết luận về hành vi đăng nhập ở thời điểm đó.
+A login test during assessment supports conclusions about login behavior at that point in time.
 
-Để đánh giá quy trình rà soát quyền theo kỳ, cần bằng chứng của các lần thực hiện thuộc khoảng thời gian đã chọn, gồm người thực hiện, phạm vi, quyết định và hành động theo sau. Một biên bản được tạo vào ngày đánh giá chưa chứng minh quy trình đã được vận hành đều đặn trước đó.
+To assess a periodic permission-review process, gather execution records spanning the chosen window, showing executor, scope, decisions, and follow-up actions. A sign-off sheet created on assessment day does not prove regular operation beforehand.
 
-Phạm vi thời gian cần xuất hiện trong kết luận. Nếu chỉ kiểm tra một đợt triển khai hoặc một mẫu vận hành, không mở rộng lời kết luận thành “kiểm soát luôn hoạt động”.
+State the timeframe in conclusions. Testing one deployment or one operational sample does not warrant concluding "the control always operates."
 
-### 7.4. Thủ tục kiểm thử có thể lặp lại
+### 7.4. Repeatable test procedures
 
-Ví dụ cho yêu cầu SR-AUTHZ-01:
+Example for requirement SR-AUTHZ-01:
 
 ~~~gherkin
 Feature: Export isolation between tenants
@@ -338,27 +339,27 @@ Feature: Export isolation between tenants
     And the operational signal required by policy is produced
 ~~~
 
-Thủ tục cần bổ sung cách thiết lập fixture, danh tính, đường API thực tế, điều kiện cache, mã tương quan và nguồn bằng chứng. Không nên dựa vào việc người chạy nhớ các bước chưa được ghi.
+Procedures must add fixture setup, identities, real API paths, cache conditions, correlation IDs, and evidence sources. Never rely on testers remembering unwritten steps.
 
-Nếu yêu cầu có thời hạn thu hồi quyền, phải thêm ca thay đổi quyền và đo đúng giới hạn đó. Kết quả của ca sai tenant không chứng minh việc thu hồi quyền diễn ra đúng hạn.
+If the requirement sets a permission-revocation deadline, add permission-change cases measuring that exact bound. Cross-tenant tests do not prove timely revocation.
 
-## 8. Thu thập và quản lý bằng chứng
+## 8. Collecting and managing evidence
 
-### 8.1. Bằng chứng cần đủ thuộc tính
+### 8.1. Necessary attributes of evidence
 
-Một bằng chứng hữu ích phải có:
+Useful evidence must be:
 
-1. **Liên quan:** trực tiếp hỗ trợ mục tiêu đánh giá.
-2. **Xác định được nguồn:** biết nó đến từ thành phần và môi trường nào.
-3. **Gắn phiên bản:** đối chiếu được ứng dụng, cấu hình và policy đã kiểm tra.
-4. **Có thời gian:** xác định thời điểm hoặc khoảng quan sát.
-5. **Có tính toàn vẹn:** phát hiện được thay đổi ngoài quy trình được phép.
-6. **Có thể kiểm tra lại:** người khác hiểu cách tạo và diễn giải bằng chứng.
-7. **Được bảo vệ:** quyền truy cập và dữ liệu nhạy cảm được xử lý phù hợp.
+1. **Relevant:** directly supports the assessment objective.
+2. **Traceable to source:** identifies producing component and environment.
+3. **Version-bound:** matches tested application, configuration, and policy.
+4. **Timestamped:** identifies observation instant or window.
+5. **Integrity-preserving:** detects unauthorized out-of-process edits.
+6. **Reproducible/verifiable:** others understand how it was produced and interpreted.
+7. **Protected:** access rights and sensitive data handled appropriately.
 
-Một ảnh chụp màn hình thiếu đường dẫn, môi trường và thời gian thường có giá trị hạn chế. Một log đầy đủ kỹ thuật nhưng không chỉ ra danh tính hay tài nguyên đang xét cũng có thể không đủ để kết luận yêu cầu phân quyền.
+A screenshot lacking URL, environment, and timestamp holds limited value. A technically rich log omitting identity or target resource may also fail to substantiate an authorization requirement.
 
-### 8.2. Mẫu bản ghi bằng chứng
+### 8.2. Evidence record template
 
 ~~~yaml
 evidenceId: EV-AUTHZ-014
@@ -388,372 +389,373 @@ artifactRefs:
   - evidence://asm-export-01/authorization-trace
 ~~~
 
-Các giá trị là dữ liệu giả. Bản ghi chỉ ra kết quả kiểm thử, còn mức rủi ro và phạm vi ảnh hưởng phải được đánh giá ở bước tiếp theo.
+Values are synthetic. The record reports a test outcome; risk severity and blast radius must be assessed in the next step.
 
-Nếu một công cụ ghi nhận `decision: allow` bằng cách suy ra từ response, phải mô tả rõ đó là suy luận của công cụ. Không gán kết quả đó cho hệ thống quyết định quyền khi chưa có trace tương ứng.
+If a tool records `decision: allow` by inferring from the HTTP response, explicitly mark it as a tool inference. Never attribute it to the policy decision system without a matching trace.
 
-### 8.3. Bảo vệ dữ liệu và tính toàn vẹn
+### 8.3. Data protection and integrity
 
-Nên ưu tiên dữ liệu tổng hợp và danh tính thử nghiệm riêng. Trước khi lưu request, response hoặc log, cần loại bỏ giá trị xác thực, secret và dữ liệu không cần thiết cho kết luận.
+Prefer synthetic data and dedicated test identities. Before storing requests, responses, or logs, strip auth credentials, secrets, and data unneeded for the conclusion.
 
-Khi che dữ liệu, vẫn phải giữ được mối liên hệ cần thiết: cùng người dùng, cùng tài nguyên và cùng lần gọi. Có thể dùng alias ổn định trong phạm vi hồ sơ đánh giá.
+When redacting, preserve links needed for verification: same user, same resource, same call. Stable aliases work well within assessment records.
 
-Digest có thể hỗ trợ phát hiện artifact bị sửa, nhưng không tự chứng minh nguồn tạo, tính đúng đắn hoặc việc phê duyệt artifact. Cần kết hợp quyền truy cập, nguồn thu thập và lịch sử thao tác.
+Digests help detect modified artifacts, yet do not prove creator, accuracy, or artifact approval. Pair them with access control, collection provenance, and change history.
 
-Không công bố digest của secret như một cách chứng minh secret được bảo vệ. Giá trị dễ dự đoán có thể bị thử đoán bằng cách tính digest và so sánh. Nên dùng định danh phiên bản không nhạy cảm theo phạm vi được phép.
+Do not publish digests of secrets as proof secrets are protected. Predictable values can be guessed by hashing and comparing. Use non-sensitive version identifiers within permitted scope.
 
-### 8.4. Bằng chứng hết tính đại diện
+### 8.4. When evidence loses representativeness
 
-Bằng chứng có thể mất tính đại diện khi thay đổi:
+Evidence can become stale when changing:
 
-- Logic xác thực hoặc phân quyền.
-- Nguồn cấu hình, thứ tự ghi đè hoặc baseline.
-- Thành phần xử lý dữ liệu và đường truyền dữ liệu.
-- Mô hình tenant, vai trò hoặc quyền quản trị.
-- Nhà cung cấp hoặc điều kiện tích hợp kiểm soát dùng chung.
-- Schema, secret, cơ chế sao lưu hoặc cách phục hồi.
-- Phạm vi nghĩa vụ và giả định rủi ro.
+- Authentication or authorization logic.
+- Configuration sources, override order, or baselines.
+- Data-processing components and data-transfer paths.
+- Tenant model, roles, or administrative privileges.
+- Providers or shared-control integration conditions.
+- Schemas, secrets, backup mechanisms, or recovery procedures.
+- Obligation scope and risk assumptions.
 
-Không có một thời hạn hiệu lực chung cho mọi bằng chứng. Cần dựa vào loại kiểm soát, nhịp thay đổi và yêu cầu áp dụng. Khi tái sử dụng bằng chứng cũ, phải ghi rõ vì sao nó còn phù hợp với đối tượng hiện tại.
+There is no single expiration period for all evidence. Base refresh cycles on control type, change rate, and applicable requirements. When reusing old evidence, explain why it remains valid for the current target.
 
-## 9. Kết luận đánh giá và ghi nhận phát hiện
+## 9. Assessment conclusions and recording findings
 
-### 9.1. Phân biệt kết quả kiểm thử với kết luận yêu cầu
+### 9.1. Separating test outcomes from requirement conclusions
 
-Một ca kiểm thử có thể đạt nhưng yêu cầu chưa đủ bằng chứng vì còn các đường chưa được kiểm tra. Ngược lại, một ca bị chặn do môi trường lỗi chưa tự chứng minh kiểm soát bị lỗi.
+A test case can pass while the requirement lacks sufficient evidence because untested paths remain. Conversely, a test blocked by an environment outage does not prove the control is broken.
 
-Quy ước minh họa cho kết luận yêu cầu:
+Illustrative convention for requirement conclusions:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| MET | Bằng chứng đủ để xác định yêu cầu được đáp ứng trong phạm vi và thời gian đã nêu |
-| NOT_MET | Có bằng chứng xác định một hoặc nhiều điều kiện bắt buộc không được đáp ứng |
-| PARTIALLY_MET | Một số tiêu chí được đáp ứng, một số không; phải chỉ rõ từng phần |
-| INCONCLUSIVE | Đã đánh giá nhưng bằng chứng thiếu hoặc mâu thuẫn, chưa đủ kết luận |
-| NOT_ASSESSED | Chưa thực hiện đánh giá theo kế hoạch |
-| NOT_APPLICABLE | Có căn cứ được xác nhận rằng yêu cầu không áp dụng cho đối tượng này |
+| MET | Evidence suffices to determine requirement is met in stated scope and timeframe |
+| NOT_MET | Evidence establishes one or more mandatory conditions are unmet |
+| PARTIALLY_MET | Some criteria met, others not; each part must be specified |
+| INCONCLUSIVE | Assessed, yet missing or conflicting evidence prevents concluding |
+| NOT_ASSESSED | Assessment not yet executed per plan |
+| NOT_APPLICABLE | Confirmed rationale shows requirement does not apply to this target |
 
-Với yêu cầu gồm nhiều tiêu chí bắt buộc, một phần không đạt vẫn khiến yêu cầu chưa đáp ứng đầy đủ. Trạng thái PARTIALLY_MET giúp trình bày chi tiết, không phải điều kiện tự động cho phép phát hành.
+For multi-criteria requirements, failing one part still leaves the requirement unfulfilled. `PARTIALLY_MET` aids detailed reporting, not an automatic release pass.
 
-Không dùng NOT_APPLICABLE cho một kiểm soát khó kiểm tra, chưa triển khai hoặc chưa có ngân sách. Căn cứ không áp dụng phải gắn với phạm vi, đặc tính hệ thống và nguồn yêu cầu.
+Never use `NOT_APPLICABLE` for controls that are hard to test, unbuilt, or unfunded. Non-applicability rationale must tie to scope, system traits, and requirement source.
 
-Quy tắc tổng hợp trạng thái phải được xác định trước. Nếu cần kết quả nhị phân cho một cổng phát hành, phải nêu cách xử lý các trạng thái chưa đáp ứng đầy đủ hoặc chưa kết luận được.
+Status aggregation rules must be set upfront. If a release gate needs a binary result, specify how partially met or inconclusive items are treated.
 
-### 9.2. Một phát hiện cần những thành phần nào?
+### 9.2. What components does a finding need?
 
-Một phát hiện nên gồm:
+A finding should include:
 
-- Mã định danh và tiêu đề mô tả điều kiện quan sát được.
-- Yêu cầu, tiêu chí và kiểm soát bị ảnh hưởng.
-- Đối tượng, môi trường, phiên bản và thời điểm.
-- Điều kiện xảy ra, bước tái hiện và bằng chứng.
-- Kết quả mong đợi so với kết quả thực tế.
-- Phạm vi đã xác nhận và phần ảnh hưởng còn cần kiểm tra.
-- Kịch bản rủi ro, tác động và giả định.
-- Nguyên nhân đã xác minh hoặc giả thuyết cần điều tra.
-- Chủ sở hữu, cách xử lý, thời hạn và tiêu chí kiểm tra lại.
+- Identifier and title describing the observed condition.
+- Affected requirement, criteria, and control.
+- Target, environment, version, and timestamp.
+- Occurrence conditions, reproduction steps, and evidence.
+- Expected outcome vs. actual outcome.
+- Confirmed scope and affected areas still needing checks.
+- Risk scenario, impact, and assumptions.
+- Verified root cause or hypotheses under investigation.
+- Owner, remediation, due date, and retest criteria.
 
-Tránh viết một phát hiện chỉ có câu “phân quyền yếu”. Câu đó không cho biết đường nào, dữ liệu nào, danh tính nào hoặc điều kiện nào đã thất bại.
+Avoid writing findings consisting only of "weak authorization." That omits which path, data, identity, or condition failed.
 
-### 9.3. Ví dụ phát hiện F-01
+### 9.3. Example finding F-01
 
-**Tiêu đề:** API tải export trả dữ liệu tổng hợp của tenant B cho người dùng tenant A.
+**Title:** Export download API returns tenant B synthetic data to tenant A user.
 
-**Tiêu chí:** SR-AUTHZ-01 yêu cầu kiểm tra quyền và tenant sở hữu tại điểm tải.
+**Criterion:** SR-AUTHZ-01 requires verifying permissions and owning tenant at the download endpoint.
 
-**Phạm vi đã xác nhận:** môi trường verification, build app-build-208, cấu hình cfg-1042, đường tải export được kiểm tra bằng hai tenant tổng hợp.
+**Confirmed scope:** verification environment, build app-build-208, config cfg-1042, export download path tested with two synthetic tenants.
 
-**Quan sát:** người dùng A nhận được nội dung fixture của export B qua đường tải được đánh giá, dù danh tính A không có quyền trên tenant B.
+**Observation:** user A received fixture content of export B via the assessed download path, despite identity A lacking privileges on tenant B.
 
-**Bằng chứng:** EV-AUTHZ-014 và các artifact liên quan.
+**Evidence:** EV-AUTHZ-014 and related artifacts.
 
-**Kết luận:** NOT_MET đối với tiêu chí kiểm soát tải chéo tenant. Các đường tạo và xử lý tác vụ có kết quả riêng.
+**Conclusion:** NOT_MET for cross-tenant download control criteria. Creation and processing paths have separate outcomes.
 
-**Kịch bản rủi ro:** một người dùng được xác thực có thể truy cập export ngoài tenant nếu tìm được hoặc nhận được định danh hay đường tải tương ứng.
+**Risk scenario:** an authenticated user can access out-of-tenant exports if they obtain or guess the corresponding ID or download link.
 
-**Phần chưa xác nhận:** khả năng suy đoán định danh, phạm vi các loại export khác và mức tương đồng của cấu hình sản xuất.
+**Unconfirmed areas:** ID guessability, scope of other export types, and equivalence of production configuration.
 
-**Nguyên nhân:** chưa kết luận cho đến khi đối chiếu logic thực thi và các đường tích hợp. Việc chưa thấy một sự kiện từ chối không đủ chứng minh chính xác nguyên nhân mã nguồn.
+**Root cause:** inconclusive until execution logic and integration paths are inspected. Not seeing a denial event does not prove exact source-code cause.
 
-**Tiêu chí đóng:** đường tải và các đường tương tự trong phạm vi đều kiểm tra tenant và quyền đúng yêu cầu; ca hợp lệ vẫn hoạt động; kết quả kiểm tra lại gắn với bản sửa xác định.
+**Closure criteria:** the download path and similar in-scope paths verify tenant and permissions per requirement; valid cases still work; retest results bind to a specific fixed build.
 
-Viết rõ phạm vi đã xác nhận giúp giữ độ chính xác. Không cần khẳng định “mọi dữ liệu sản xuất đã bị lộ” để giải thích rằng một khoảng trống phân quyền cần được xử lý ưu tiên.
-## 10. Chuyển phát hiện thành đánh giá rủi ro
+Stating confirmed scope preserves accuracy. You do not need to claim "all production data leaked" to explain why an authorization gap demands priority remediation.
 
-### 10.1. Viết kịch bản trước khi chọn mức
+## 10. Translating findings into risk assessments
 
-Một phát hiện kỹ thuật cần được diễn giải bằng kịch bản:
+### 10.1. Write scenarios before picking ratings
 
-> Chủ thể nào có thể thực hiện hành động gì, qua điểm yếu nào, ảnh hưởng tài sản nào, dưới điều kiện nào và gây hậu quả gì?
+A technical finding must be expressed as a scenario:
 
-Với F-01:
+> Which actor can perform what action, through which weakness, affecting which asset, under what conditions, and causing what consequence?
 
-- **Chủ thể:** người dùng đã có tài khoản hợp lệ trong một tenant.
-- **Điều kiện:** có được định danh hoặc đường tải export thuộc tenant khác.
-- **Khoảng trống:** điểm tải không thực thi đầy đủ điều kiện quyền và tenant.
-- **Tài sản:** dữ liệu nằm trong export.
-- **Hậu quả:** truy cập trái phép dữ liệu ngoài phạm vi được cấp quyền.
-- **Kiểm soát liên quan:** xác thực, phân quyền, cơ chế cấp đường tải, giới hạn truy cập và giám sát.
+For F-01:
 
-Có thể xác nhận một đường bypass trong môi trường thử nghiệm mà vẫn chưa biết tần suất khai thác ngoài thực tế. Hai thông tin này cần được trình bày riêng.
+- **Actor:** user holding a valid account in one tenant.
+- **Condition:** obtains the ID or download link of an export belonging to another tenant.
+- **Gap:** download point fails to enforce full permission and tenant conditions.
+- **Asset:** data inside the export.
+- **Consequence:** unauthorized access to data outside granted scope.
+- **Related controls:** authentication, authorization, download-link issuance, access restriction, and monitoring.
 
-### 10.2. Khả năng xảy ra, tác động và bất định
+You can confirm a bypass path in test while still not knowing real-world exploitation frequency. Present those two facts separately.
 
-Khả năng xảy ra cần xét điều kiện truy cập, mức phổ biến của danh tính cần thiết, độ khó đạt điều kiện khai thác, mức lộ diện và kiểm soát đang hoạt động.
+### 10.2. Likelihood, impact, and uncertainty
 
-Tác động cần xét loại dữ liệu, quy mô tài nguyên ảnh hưởng, chức năng nghiệp vụ, khả năng khôi phục và các nghĩa vụ liên quan đã được xác định.
+Likelihood considers access conditions, prevalence of required identity, difficulty of meeting prerequisites, exposure, and active controls.
 
-Ví dụ một ma trận định tính nội bộ:
+Impact considers data type, scale of affected resources, business functions, recoverability, and identified obligations.
 
-| Khả năng xảy ra \ Tác động | Thấp | Vừa | Cao |
+Example internal qualitative matrix:
+
+| Likelihood \ Impact | Low | Medium | High |
 | --- | --- | --- | --- |
-| Thấp | Thấp | Thấp | Vừa |
-| Vừa | Thấp | Vừa | Cao |
-| Cao | Vừa | Cao | Rất cao |
+| Low | Low | Low | Medium |
+| Medium | Low | Medium | High |
+| High | Medium | High | Very high |
 
-Ma trận chỉ hữu ích khi các mức có định nghĩa và ví dụ phù hợp với tổ chức. Những nhãn này không phải xác suất hoặc giá trị tổn thất tiền tệ.
+A matrix is useful only when levels have organization-specific definitions and examples. These labels are neither probabilities nor monetary loss figures.
 
-Không nên tự gán “khả năng 80%” chỉ vì một ca kiểm thử thành công. Thử nghiệm có điều kiện cho biết hành vi tồn tại trong điều kiện đó; ước lượng xác suất ngoài thực tế cần dữ liệu và mô hình khác.
+Never assign "80% likelihood" just because one test succeeded. Controlled testing shows behavior exists under those conditions; real-world probability estimates need different data and models.
 
-Báo cáo nên kèm **mức độ tin cậy của nhận định**:
+Reports should include **assessment confidence levels**:
 
-| Nhận định | Cơ sở | Mức tin cậy minh họa |
+| Statement | Basis | Illustrative confidence |
 | --- | --- | --- |
-| Đường tải đã kiểm tra trả dữ liệu chéo tenant | Tái hiện được, có fixture và quan sát đầy đủ | Cao |
-| Các đường tải khác có cùng lỗi | Chưa rà soát đủ | Chưa đủ cơ sở |
-| Sản xuất có cùng hành vi | Cần đối chiếu build, cấu hình và tích hợp | Phụ thuộc bằng chứng tương đồng |
-| Sự cố đã xảy ra với người dùng thật | Chưa có bằng chứng điều tra | Chưa kết luận |
+| Tested download path returns cross-tenant data | Reproducible, with fixtures and full observation | High |
+| Other download paths share the same bug | Not sufficiently reviewed | Insufficient basis |
+| Production exhibits the same behavior | Requires matching build, config, and integration | Depends on equivalence evidence |
+| Incident occurred against real users | No investigation evidence | Inconclusive |
 
-Bất định phải được ghi nhận và xử lý bằng thu thập thông tin, giới hạn phạm vi hoặc quyết định có điều kiện. Thiếu thông tin không phải lý do tự động hạ mức rủi ro.
+Uncertainty must be recorded and addressed via info gathering, scope limits, or conditional decisions. Lack of information is never grounds to lower risk ratings automatically.
 
-### 10.3. Phân biệt rủi ro vốn có, hiện tại và mục tiêu
+### 10.3. Inherent, current, and target risk
 
-**Rủi ro vốn có** là rủi ro được xét trong bối cảnh chưa tính các kiểm soát giảm thiểu đã quy định trong phương pháp.
+**Inherent risk** is risk evaluated without counting mitigating controls defined in the methodology.
 
-**Rủi ro hiện tại hoặc còn lại** xét các kiểm soát đang thực sự được triển khai và có bằng chứng hiệu lực tại thời điểm đánh giá.
+**Current or residual risk** accounts for controls actually implemented with effective evidence at assessment time.
 
-**Rủi ro mục tiêu** là mức dự kiến sau khi thực hiện phương án xử lý. Nó chưa phải kết quả đã đạt.
+**Target risk** is the projected level after executing treatment plans. It is not yet an achieved state.
 
-Ví dụ, nhóm phát triển dự kiến thêm kiểm tra tenant tại điểm tải. Trước khi triển khai và kiểm tra lại, không thể ghi nhận rủi ro hiện tại đã giảm chỉ vì công việc được đưa vào kế hoạch.
+For example, engineering plans to add tenant checks at the download point. Until implemented and retested, do not mark current risk reduced merely because work entered the plan.
 
-Một kiểm soát phát hiện như cảnh báo truy cập bất thường có thể giúp phát hiện hoặc giảm thời gian sự cố. Nó không tự tương đương với kiểm soát ngăn trả dữ liệu sai tenant. Nếu dùng làm kiểm soát bù, phải đánh giá tác dụng thực tế đối với kịch bản rủi ro.
+A detective control like anomalous-access alerts helps spot or shorten incidents. It is not equivalent to a control blocking wrong-tenant data returns. If used as a compensating control, evaluate its real effect on the risk scenario.
 
-### 10.4. Mức độ lỗi khác với mức rủi ro nghiệp vụ
+### 10.4. Bug severity differs from business risk
 
-Mức độ nghiêm trọng kỹ thuật mô tả đặc tính của điểm yếu. Mức rủi ro nghiệp vụ còn phụ thuộc tài sản, điều kiện tiếp cận, quy mô, kiểm soát và hệ quả đối với tổ chức.
+Technical severity describes properties of a weakness. Business risk also depends on assets, access conditions, scale, controls, and organizational consequences.
 
-Không nên cộng các mức rủi ro định tính hoặc lấy trung bình để kết luận một hệ thống “an toàn”. Một khoảng trống trọng yếu có thể quyết định việc phát hành dù nhiều yêu cầu khác đã đạt.
+Do not add qualitative risk levels or average them to conclude a system is "safe." One critical gap can dictate release decisions even when many other requirements pass.
 
-Các thang đo dùng cho ưu tiên phải được công bố cùng quy tắc quyết định. Khi có nhiều bên tham gia, cần giải thích vì sao một phát hiện được ưu tiên thay vì chỉ đưa ra một con số.
+Prioritization scales must be published alongside decision rules. With multiple stakeholders, explain why a finding is prioritized rather than quoting a bare number.
 
-## 11. Liên kết với compliance mà vẫn giữ đúng ý nghĩa bằng chứng
+## 11. Linking with compliance while preserving evidence meaning
 
-### 11.1. Lập ma trận nghĩa vụ
+### 11.1. Building an obligation matrix
 
-Đầu vào compliance cần xác định nguồn nghĩa vụ, đối tượng áp dụng, nội dung cần đáp ứng và người chịu trách nhiệm xác nhận. Nguồn có thể là chính sách nội bộ, hợp đồng hoặc yêu cầu bên ngoài đã được tổ chức xác định là áp dụng.
+Compliance inputs must identify obligation source, applicability target, required fulfillment, and confirming role. Sources can be internal policies, contracts, or external requirements determined applicable by the organization.
 
-Không cần mỗi nghĩa vụ có một kiểm soát riêng. Có thể dùng quan hệ nhiều-nhiều:
+Obligations do not need one control each. Use many-to-many mapping:
 
-| Nghĩa vụ minh họa | Yêu cầu triển khai | Bằng chứng | Kết luận cần ghi |
+| Illustrative obligation | Implementing requirement | Evidence | Conclusion to record |
 | --- | --- | --- | --- |
-| POL-ACCESS-01: giới hạn dữ liệu theo phạm vi được cấp quyền | SR-AUTHZ-01 | Kiểm thử các điểm thực thi quyền | Điều kiện nào đạt, điều kiện nào chưa đạt |
-| POL-TRACE-02: truy vết thay đổi quyền quản trị | SR-LOG-01 | Sự kiện, cấu hình và kiểm tra đường gửi | Kênh nào đã bao phủ và khoảng thời gian nào |
-| POL-RECOVERY-03: chứng minh khả năng phục hồi theo mục tiêu đã duyệt | SR-REC-01 | Diễn tập restore và kiểm tra kết quả | Mục tiêu nào được đo, điều kiện nào còn thiếu |
+| POL-ACCESS-01: restrict data to granted scope | SR-AUTHZ-01 | Tests across permission enforcement points | Which conditions pass, which fail |
+| POL-TRACE-02: trace admin permission changes | SR-LOG-01 | Events, configs, transport path checks | Which channels covered and which timeframe |
+| POL-RECOVERY-03: demonstrate recovery per approved targets | SR-REC-01 | Restore drills and verification results | Which targets measured, what conditions missing |
 
-Các mã POL là chính sách nội bộ giả định cho ví dụ, không đại diện cho một điều khoản pháp lý hoặc tiêu chuẩn bên ngoài.
+POL IDs are hypothetical internal policies for the example, not legal clauses or external standards.
 
-Nếu tính áp dụng của một nghĩa vụ chưa được xác nhận, phải ghi nhận việc cần làm rõ với chủ thể có trách nhiệm. Không suy ra nghĩa vụ chỉ từ tên công nghệ hoặc tên ngành nghề.
+If an obligation's applicability is unconfirmed, record clarification needed with the accountable role. Never infer obligations solely from tech names or industry labels.
 
-### 11.2. Đánh giá sự phù hợp và đánh giá rủi ro có thể cho kết quả khác nhau
+### 11.2. Compliance and risk assessments can diverge
 
-Một tổ chức có thể đã thực hiện đúng quy trình rà soát quyền nhưng vẫn còn rủi ro trong một luồng export mới chưa được mô hình hóa.
+An organization might run its permission-review process faithfully yet still face risk in a new unmodeled export flow.
 
-Ngược lại, một kiểm soát kỹ thuật có thể giảm rủi ro hiệu quả nhưng chưa tạo được hồ sơ hoặc cách phê duyệt mà một nghĩa vụ áp dụng yêu cầu.
+Conversely, a technical control may cut risk effectively yet lack the records or sign-offs mandated by an applicable obligation.
 
-Vì vậy, báo cáo cần trình bày cả:
+Therefore, reports should present all of:
 
-- Khoảng trống so với yêu cầu hoặc nghĩa vụ áp dụng.
-- Kịch bản và mức rủi ro còn lại.
-- Bằng chứng và giới hạn của từng nhận định.
-- Hành động khắc phục hoặc quyết định cần thực hiện.
+- Gaps against applicable requirements or obligations.
+- Residual risk scenarios and levels.
+- Evidence and limits of each finding.
+- Remediation actions or decisions needed.
 
-Không dùng một tỷ lệ chung như “95% yêu cầu đạt” để thay thế phân tích các khoảng trống trọng yếu. Nếu báo cáo tỷ lệ, cần công bố mẫu số, cách xử lý không áp dụng, chưa đánh giá và trọng số nếu có.
+Do not use an overall percentage like "95% requirements met" to replace analyzing critical gaps. When reporting rates, disclose denominator, treatment of N/A and unassessed items, and weights if any.
 
-Một đánh giá nội bộ cũng không tự mang ý nghĩa chứng nhận từ một bên có thẩm quyền khác. Phạm vi và giá trị của báo cáo phải được diễn đạt đúng với hoạt động đã thực hiện.
+An internal assessment also does not by itself constitute certification from another authorizing body. Express report scope and value accurately according to the activity executed.
 
-## 12. Kế hoạch khắc phục, kiểm tra lại và chấp nhận rủi ro
+## 12. Remediation planning, retesting, and risk acceptance
 
-### 12.1. Chuyển phát hiện thành công việc có thể đóng
+### 12.1. Turning findings into closable tasks
 
-| Trường | Ví dụ cho F-01 |
+| Field | Example for F-01 |
 | --- | --- |
-| Chủ sở hữu | Nhóm chịu trách nhiệm API export |
-| Hành động | Kiểm tra tenant và quyền tại điểm tải, rà soát đường tải tương tự |
-| Phụ thuộc | Danh tính và metadata chủ sở hữu export được cung cấp đáng tin |
-| Tiêu chí hoàn thành | Ca hợp lệ đạt; ca chéo tenant và thiếu quyền bị từ chối; không trả nội dung ngoài quyền |
-| Kiểm tra lại | Thực hiện trên build và cấu hình chứa bản sửa |
-| Bằng chứng | Quan sát request, fixture, quyết định quyền và sự kiện liên quan |
-| Thời hạn | Được quyết định theo mức rủi ro và quy tắc quản trị |
-| Rủi ro trong thời gian chờ | Ghi rõ điều kiện hạn chế luồng hoặc kiểm soát bù đang áp dụng |
+| Owner | Team owning export API |
+| Action | Verify tenant and permissions at download point; review similar download paths |
+| Dependencies | Identity and export owner metadata supplied reliably |
+| Completion criteria | Valid cases pass; cross-tenant and lacking-permission cases denied; no unauthorized content returned |
+| Retest | Run on build and config containing the fix |
+| Evidence | Request observations, fixtures, permission decisions, related events |
+| Due date | Set per risk level and governance rules |
+| Interim risk | Document flow restrictions or active compensating controls |
 
-“Đã merge bản sửa” chưa đủ để đóng phát hiện đối với hệ thống đang chạy. Cần xác nhận bản sửa đã đến đúng đối tượng trong phạm vi quyết định và được kiểm tra lại.
+"Fix merged" does not close a finding for a running system. Confirm the fix reached the right target in decision scope and passed retesting.
 
-Nếu báo cáo chỉ đánh giá artifact trước triển khai, có thể đóng phần phát hiện thuộc artifact theo quy tắc đã nêu. Tuy nhiên, kết luận đó vẫn khác với việc xác nhận sản xuất đã được khắc phục.
+If a report only assessed pre-deployment artifacts, artifact findings can close per rules. Yet that conclusion remains distinct from confirming production is fixed.
 
-### 12.2. Kiểm tra lại có trọng tâm
+### 12.2. Focused retesting
 
-Một lần kiểm tra lại cần bao phủ:
+A retest should cover:
 
-1. Điều kiện từng gây lỗi.
-2. Các đường có cùng cơ chế hoặc nguyên nhân đã xác định.
-3. Ca hợp lệ để phát hiện việc sửa lỗi bằng cách chặn mọi truy cập.
-4. Các điều kiện lỗi phụ thuộc có thể làm xuất hiện lại khoảng trống.
-5. Bằng chứng gắn với phiên bản và môi trường chứa bản sửa.
+1. The condition that originally failed.
+2. Paths sharing the identified mechanism or root cause.
+3. Valid cases to catch fixes that simply block all access.
+4. Dependency failure conditions that could reopen the gap.
+5. Evidence bound to the version and environment containing the fix.
 
-Không nhất thiết chạy lại toàn bộ mọi đánh giá nếu thay đổi có phạm vi hẹp và phân tích tác động đủ rõ. Ngược lại, nếu sửa cơ chế phân quyền dùng chung, chỉ kiểm tra lại một endpoint là chưa đủ để đánh giá tác động rộng hơn.
+You need not re-run every assessment if changes are narrow and impact analysis is clear. Conversely, fixing a shared authorization mechanism makes retesting just one endpoint insufficient for broader impact.
 
-Kết quả mới phải liên kết với kết quả cũ và giữ lịch sử. Không xóa phát hiện ban đầu chỉ vì lần thử sau đã thành công.
+Link new results to old ones and preserve history. Do not delete the original finding just because a subsequent test succeeded.
 
-### 12.3. Chấp nhận rủi ro cần một quyết định riêng
+### 12.3. Risk acceptance requires a separate decision
 
-Khi chưa thể khắc phục ngay, chủ thể có thẩm quyền có thể xem xét phương án xử lý theo quy tắc của tổ chức. Hồ sơ cần nêu:
+When immediate remediation is infeasible, an authorized official may evaluate treatment options per organizational rules. Records must state:
 
-- Rủi ro và yêu cầu chưa đáp ứng.
-- Phạm vi hệ thống, dữ liệu, môi trường và phiên bản liên quan.
-- Kiểm soát bù đang có và bằng chứng hiệu lực.
-- Lý do, người quyết định và căn cứ thẩm quyền.
-- Thời hạn, điều kiện hết hiệu lực và mốc đánh giá lại.
-- Người chịu trách nhiệm theo dõi và kế hoạch xử lý tiếp.
+- Risk and unmet requirement.
+- Affected system scope, data, environment, and version.
+- Active compensating controls and effectiveness evidence.
+- Rationale, decision-maker, and authority basis.
+- Expiration date, invalidation conditions, and re-assessment date.
+- Monitoring owner and follow-up remediation plan.
 
-Chấp nhận rủi ro không biến NOT_MET thành MET. Trạng thái kỹ thuật của yêu cầu và trạng thái quyết định rủi ro cần được lưu riêng.
+Risk acceptance does not turn `NOT_MET` into `MET`. Technical requirement status and risk decision status must be stored separately.
 
-Ví dụ, một phát hiện có thể vẫn chưa khắc phục, trong khi một quyết định cho phép vận hành có điều kiện còn hiệu lực. Khi điều kiện thay đổi hoặc quyết định hết hạn, phải xem xét lại; không để ngoại lệ tự trở thành trạng thái vĩnh viễn.
+For example, a finding may remain unfixed while a conditional operating decision stays active. When conditions change or the decision expires, re-assess; never let exceptions silently turn permanent.
 
-### 12.4. Khi nào phát hiện được coi là đóng?
+### 12.4. When is a finding considered closed?
 
-Có thể phân biệt các trạng thái xử lý:
+Distinguish handling states:
 
-- **Open:** đã xác nhận, chưa có hoặc chưa hoàn thành phương án.
-- **Remediating:** đang thực hiện phương án.
-- **Ready for retest:** đã có bản sửa và đủ điều kiện kiểm tra lại.
-- **Closed — verified:** bằng chứng mới chứng minh tiêu chí đóng được đáp ứng.
-- **Risk accepted:** có quyết định rủi ro hợp lệ; không đồng nghĩa đã sửa.
-- **Reopened:** điều kiện lỗi xuất hiện lại hoặc bằng chứng đóng không còn phù hợp.
+- **Open:** confirmed, no plan or plan incomplete.
+- **Remediating:** executing remediation plan.
+- **Ready for retest:** fix exists and retest prerequisites are ready.
+- **Closed — verified:** new evidence proves closure criteria are met.
+- **Risk accepted:** valid risk decision exists; does not mean fixed.
+- **Reopened:** failure condition recurred or closure evidence no longer applies.
 
-Tên trạng thái có thể khác giữa các công cụ. Điều quan trọng là không dùng một trạng thái “Done” chung để làm mất khác biệt giữa đã sửa, đã xác minh và đang chấp nhận rủi ro.
+State names vary across tools. What matters is not using a single generic "Done" state that blurs fixed, verified, and risk-accepted.
 
-## 13. Ví dụ đánh giá phục hồi có thể đo được
+## 13. Measurable recovery assessment example
 
-Giả sử SR-REC-01 quy định:
+Suppose SR-REC-01 specifies:
 
-> Trong điều kiện diễn tập đã xác định, dịch vụ phải khôi phục chức năng hồ sơ trong 60 phút từ thời điểm mất khả dụng, và điểm dữ liệu khôi phục không được cũ hơn 15 phút so với mốc sự cố đã quy định.
+> Under defined drill conditions, the service must restore record functions within 60 minutes from loss of availability, and the recovered data point must be no older than 15 minutes from the defined incident marker.
 
-Cần làm rõ các mốc:
+Clarify markers:
 
-- `t0`: thời điểm mất khả dụng trong kịch bản.
-- `tReady`: thời điểm dịch vụ đáp ứng các kiểm tra chức năng và bảo mật đã quy định.
-- `tCut`: mốc đối chiếu mất dữ liệu trong kịch bản; ở ví dụ này bằng `t0`.
-- `tRecovered`: thời điểm nghiệp vụ của dữ liệu mới nhất đã được xác nhận khôi phục, theo cách đo đã thống nhất.
+- `t0`: timestamp of availability loss in the scenario.
+- `tReady`: timestamp when the service passes specified functional and security checks.
+- `tCut`: data-loss reference marker in the scenario; equal to `t0` in this example.
+- `tRecovered`: business timestamp of the newest data confirmed recovered, per agreed measurement method.
 
-Các phép đo minh họa:
+Illustrative measurements:
 
 ~~~text
 recoveryDuration = tReady - t0
 observedRecoveryPointGap = tCut - tRecovered
 
-Yêu cầu minh họa:
-recoveryDuration <= 60 phút
-observedRecoveryPointGap <= 15 phút
+Illustrative requirements:
+recoveryDuration <= 60 minutes
+observedRecoveryPointGap <= 15 minutes
 ~~~
 
-Để đo điểm khôi phục, có thể tạo các bản ghi đánh dấu tổng hợp có thời gian và xác nhận ghi thành công trước sự cố. Sau restore, kiểm tra bản ghi nào thực sự có mặt và tính nhất quán của chúng.
+To measure recovery point, write timestamped synthetic marker records and confirm successful commit prior to incident. Post-restore, check which markers actually exist and their consistency.
 
-Không lấy thời điểm “job backup thành công” làm thời điểm dữ liệu được khôi phục mà không kiểm tra nội dung. Cũng không dùng thời điểm bắt đầu restore làm điểm bắt đầu đo nếu yêu cầu quy định tính từ lúc dịch vụ mất khả dụng.
+Do not take "backup job succeeded" as the recovered data timestamp without inspecting content. Also do not start the clock at restore start if the requirement measures from availability loss.
 
-Bộ bằng chứng cần có:
+Required evidence package:
 
-1. Điều kiện diễn tập, dung lượng dữ liệu và các phụ thuộc.
-2. Dấu thời gian có thể so sánh được.
-3. Trạng thái backup và artifact được dùng để restore.
-4. Kết quả kiểm tra dữ liệu sau khôi phục.
-5. Kiểm tra chức năng, phân quyền và khả năng truy cập secret sau phục hồi.
-6. Hạn chế của phép thử so với phạm vi vận hành thực tế.
+1. Drill conditions, data volume, and dependencies.
+2. Comparable timestamps.
+3. Backup state and artifact used to restore.
+4. Post-recovery data check results.
+5. Functional, permission, and secret-access checks post-recovery.
+6. Limitations of the test compared to live operational scope.
 
-Nếu chỉ có thông báo backup thành công mà chưa diễn tập restore, không được kết luận SR-REC-01 đã đạt. Có thể xác nhận một phần quy trình sao lưu và ghi phần kiểm chứng phục hồi là chưa đánh giá hoặc chưa đủ bằng chứng tùy hoạt động đã thực hiện.
+Having only backup-success alerts without a restore drill cannot conclude SR-REC-01 is met. You may confirm part of backup execution and mark recovery verification not assessed or inconclusive depending on work done.
 
-Một diễn tập đáp ứng mục tiêu trong một điều kiện chưa chứng minh mọi thảm họa đều khôi phục đúng hạn. Báo cáo phải nêu điều kiện, phạm vi dữ liệu và các phụ thuộc đã được thử.
+A drill meeting targets under one condition does not prove every disaster recovers on time. Reports must state tested conditions, data scope, and dependencies.
 
-## 14. Tổng hợp báo cáo và duy trì đánh giá
+## 14. Reporting synthesis and maintaining assessments
 
-### 14.1. Nội dung báo cáo
+### 14.1. Report contents
 
-Một báo cáo Assess cần đủ để người đọc không tham gia kiểm thử vẫn hiểu được:
+An Assess report must allow someone uninvolved in testing to understand:
 
-- Đã đánh giá hệ thống nào, phiên bản nào, ở đâu và trong khoảng nào.
-- Yêu cầu, baseline, nghĩa vụ và giả định được sử dụng.
-- Phương pháp, độ sâu, độ bao phủ và cách chọn mẫu.
-- Bằng chứng, kết luận, phát hiện và mức độ tin cậy.
-- Rủi ro hiện tại, giới hạn và các điểm chưa xác định.
-- Kế hoạch xử lý, người chịu trách nhiệm và quyết định đang cần.
-- Điều kiện phải đánh giá lại.
+- Which system, version, environment, and timeframe were assessed.
+- Requirements, baselines, obligations, and assumptions used.
+- Methods, depth, coverage, and sampling approach.
+- Evidence, conclusions, findings, and confidence levels.
+- Current risks, limitations, and undetermined items.
+- Remediation plans, owners, and needed decisions.
+- Conditions triggering re-assessment.
 
-Báo cáo kỹ thuật có thể chi tiết, nhưng phần phục vụ quyết định cần nêu rõ khoảng trống nào ảnh hưởng đến việc phát hành hoặc vận hành và vì sao.
+Technical reports may go deep, yet decision summaries must highlight which gaps affect release or operation and why.
 
-### 14.2. Ví dụ tổng hợp kết quả
+### 14.2. Example result synthesis
 
-| Yêu cầu | Kết luận minh họa | Căn cứ hoặc giới hạn | Việc cần làm |
+| Requirement | Illustrative conclusion | Basis or limitation | Action needed |
 | --- | --- | --- | --- |
-| SR-AUTHN-01 | MET trong các thao tác quản trị thuộc phạm vi | Ca có và thiếu mức xác minh đã được thực hiện trên bản xác định | Duy trì kiểm tra khi thay đổi chính sách |
-| SR-AUTHZ-01 | NOT_MET | Có bằng chứng tải chéo tenant tại điểm tải | Khắc phục F-01 và kiểm tra lại |
-| SR-DATA-01 | INCONCLUSIVE | Một đường chẩn đoán chưa truy cập được nên chưa đủ bằng chứng | Bổ sung quyền và hoàn tất đánh giá |
-| SR-LOG-01 | PARTIALLY_MET | Một kênh thay đổi quyền không tạo đủ trường bắt buộc | Sửa kênh đó, kiểm tra cả luồng lỗi |
-| SR-REC-01 | NOT_ASSESSED | Chưa thực hiện thủ tục diễn tập restore | Lập và thực hiện diễn tập |
+| SR-AUTHN-01 | MET for in-scope admin actions | Cases with and without verification level ran on specific build | Maintain checks on policy changes |
+| SR-AUTHZ-01 | NOT_MET | Evidence of cross-tenant download at download point | Remediate F-01 and retest |
+| SR-DATA-01 | INCONCLUSIVE | One diagnostic path inaccessible, lacking evidence | Grant access and finish assessment |
+| SR-LOG-01 | PARTIALLY_MET | One permission-change channel omits required fields | Fix that channel, test error paths |
+| SR-REC-01 | NOT_ASSESSED | Restore drill procedure not yet executed | Plan and execute drill |
 
-Bảng minh họa không có nghĩa cả hệ thống đạt vì một số dòng có MET. Người quyết định phải xem yêu cầu nào bắt buộc, rủi ro nào còn lại và có giới hạn nào khiến chưa thể quyết định.
+This illustrative table does not mean the whole system passes because some rows say `MET`. Decision-makers must inspect which requirements are mandatory, which risks remain, and which limits block decisions.
 
-### 14.3. Các tác nhân đánh giá lại
+### 14.3. Re-assessment triggers
 
-Cần xem xét đánh giá lại khi:
+Consider re-assessing when:
 
-- Có thay đổi đáng kể về dữ liệu, luồng nghiệp vụ hoặc ranh giới tin cậy.
-- Thay đổi danh tính, phân quyền, cấu hình hoặc cơ chế kiểm soát dùng chung.
-- Có sự cố, phát hiện mới hoặc bằng chứng trái với kết luận trước.
-- Kiểm soát bù ngừng hoạt động hoặc quyết định chấp nhận rủi ro hết hiệu lực.
-- Nghĩa vụ áp dụng, mức chấp nhận rủi ro hoặc mục tiêu phục hồi thay đổi.
-- Đến kỳ đánh giá được tổ chức xác định.
+- Significant changes occur to data, business flows, or trust boundaries.
+- Identity, authorization, config, or shared controls change.
+- Incidents, new findings, or evidence contradicting past conclusions emerge.
+- Compensating controls fail or risk-acceptance decisions expire.
+- Applicable obligations, risk tolerance, or recovery targets change.
+- Scheduled organizational review intervals arrive.
 
-Đánh giá lại có thể theo phần bị ảnh hưởng nếu phân tích tác động đủ rõ. Khi không xác định được ảnh hưởng, phạm vi cần được mở rộng để tránh dùng kết quả cũ cho một hệ thống đã khác.
+Re-assessment can scope to affected parts if impact analysis is clear. When impact cannot be bounded, widen scope to avoid applying stale results to a changed system.
 
-## 15. Các lỗi thường gặp và bài tập áp dụng
+## 15. Common mistakes and practice exercise
 
-### 15.1. Các lỗi làm kết luận thiếu tin cậy
+### 15.1. Mistakes undermining conclusion trustworthiness
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ chạy công cụ quét | Bỏ sót logic nghiệp vụ, vận hành và yêu cầu không nằm trong khả năng công cụ | Thiết kế thủ tục từ yêu cầu và kịch bản rủi ro |
-| Chỉ kiểm tra ca hợp lệ | Không biết kiểm soát có chặn hành vi sai quyền không | Thêm ca không được phép và lỗi phụ thuộc |
-| Đánh giá tệp cấu hình thay cho trạng thái thực tế | Kết luận sai khi có ghi đè hoặc drift | Đối chiếu cấu hình có hiệu lực và phiên bản |
-| Tin phỏng vấn mà không đối chiếu | Nhầm mô tả quy trình với việc thực hiện quy trình | Kiểm tra bản ghi và mẫu vận hành |
-| Không ghi tổng thể chọn mẫu | Không hiểu kết luận bao phủ đến đâu | Liệt kê tổng thể, mẫu và phần chưa kiểm tra |
-| Thiếu bằng chứng nhưng ghi đạt | Che mất bất định và làm sai quyết định | Dùng trạng thái chưa kết luận hoặc chưa đánh giá |
-| Chấm rủi ro từ số phát hiện | Bỏ qua tài sản, kịch bản và kiểm soát | Đánh giá từng kịch bản trong bối cảnh |
-| Đóng lỗi khi có kế hoạch sửa | Ghi nhận rủi ro mục tiêu như đã đạt | Kiểm tra lại trên đối tượng đã khắc phục |
-| Chấp nhận rủi ro rồi đổi kết quả thành đạt | Mất sự thật về yêu cầu chưa đáp ứng | Tách trạng thái kỹ thuật và quyết định rủi ro |
-| Tái sử dụng bằng chứng không xét thay đổi | Kết luận trên phiên bản không còn phù hợp | Xác nhận tính đại diện trước khi dùng lại |
+| Running scanners only | Misses business logic, operations, and out-of-tool requirements | Design procedures from requirements and risk scenarios |
+| Testing valid cases only | Unknown whether controls block unauthorized actions | Add disallowed cases and dependency failures |
+| Assessing config files instead of real state | Wrong conclusions when overrides or drift exist | Inspect effective configs and versions |
+| Trusting interviews without corroboration | Confuses documented process with actual execution | Inspect records and operational samples |
+| Omitting sampling population | Unclear how far conclusions reach | List population, sample, and untested parts |
+| Marking met despite missing evidence | Hides uncertainty and distorts decisions | Use inconclusive or not assessed |
+| Scoring risk by finding count | Ignores assets, scenarios, and controls | Evaluate each scenario in context |
+| Closing bugs when a fix plan exists | Records target risk as already achieved | Retest against the remediated target |
+| Accepting risk then flipping status to met | Loses truth about unmet requirements | Separate technical status and risk decisions |
+| Reusing evidence without checking changes | Conclusions bound to obsolete versions | Confirm representativeness before reuse |
 
-### 15.2. Bài tập
+### 15.2. Exercise
 
-Một dịch vụ đa tenant có API, worker export, kho tệp và hệ thống audit log. Nhóm phát triển cung cấp kết quả quét không có phát hiện nghiêm trọng, ảnh chụp cấu hình phân quyền và thông báo backup thành công.
+A multi-tenant service has an API, export worker, file store, and audit log system. Developers supply a clean scan report with no critical findings, authorization config screenshots, and backup-success alerts.
 
-Hãy lập một gói Assess rút gọn:
+Build a concise Assess package:
 
-1. Viết ba yêu cầu đo được cho phân quyền export, logging quản trị và phục hồi.
-2. Xác định mục tiêu đánh giá và điểm thực thi cần kiểm tra cho mỗi yêu cầu.
-3. Chọn phương pháp, mẫu và điều kiện thử; giải thích các phần chưa bao phủ.
-4. Viết ít nhất một ca hợp lệ, một ca sai quyền và một ca lỗi phụ thuộc.
-5. Thiết kế bản ghi bằng chứng không chứa secret nhưng đủ tái kiểm tra.
-6. Giả sử tải chéo tenant thành công trong môi trường thử nghiệm: viết phát hiện, phạm vi xác nhận và các điều chưa biết.
-7. Đánh giá rủi ro hiện tại dựa trên kiểm soát có bằng chứng; tách khỏi rủi ro dự kiến sau sửa.
-8. Nêu tiêu chí đóng phát hiện, điều kiện chấp nhận rủi ro và tác nhân cần đánh giá lại.
+1. Write three measurable requirements for export authorization, admin logging, and recovery.
+2. Identify assessment objectives and enforcement points to check for each requirement.
+3. Choose methods, samples, and test conditions; explain uncovered areas.
+4. Write at least one allowed case, one unauthorized case, and one dependency-failure case.
+5. Design an evidence record containing no secrets yet supporting re-verification.
+6. Assume cross-tenant download succeeds in test: write the finding, confirmed scope, and unknowns.
+7. Assess current risk based on evidenced controls; separate it from post-fix projected risk.
+8. State finding closure criteria, risk-acceptance conditions, and re-assessment triggers.
 
-Một kết quả tốt cho phép người đọc truy ngược từ kết luận về rủi ro đến phát hiện, bằng chứng, thủ tục, yêu cầu và mục tiêu bảo vệ tài sản. Khi còn thiếu một mắt xích, báo cáo cần thể hiện khoảng trống đó để quyết định tiếp theo dựa trên đúng mức độ hiểu biết hiện có.
+A strong result lets readers trace backward from risk conclusions to findings, evidence, procedures, requirements, and asset protection objectives. Whenever a link is missing, the report must expose that gap so subsequent decisions rest on an accurate level of understanding.

@@ -1,91 +1,91 @@
 # Database listener
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định database listener, địa chỉ bind, port và giao thức mà hệ quản trị cơ sở dữ liệu cung cấp.
-- Lập bản đồ đường kết nối từ ứng dụng, người quản trị, proxy và workload tới database.
-- Đánh giá rủi ro listener public, bind trên mọi interface, IPv6, DNS và endpoint failover.
-- Thiết kế network segmentation, private endpoint, firewall rule và allowlist theo nguồn truy cập.
-- Cấu hình authentication, TLS, certificate verification và database account theo least privilege.
-- Phân biệt listener ứng dụng, listener quản trị, replication, cluster, metrics và backup.
-- Giám sát connection, authentication failure, thay đổi cấu hình và truy cập bất thường.
-- Kiểm thử database listener trong phạm vi được phê duyệt bằng phương pháp an toàn, có kiểm soát.
+- Identify database listeners, bind addresses, ports, and protocols exposed by a database management system.
+- Map connection paths from applications, administrators, proxies, and workloads to the database.
+- Assess risks of public listeners, wildcard interface binding, IPv6, DNS, and failover endpoints.
+- Design network segmentation, private endpoints, firewall rules, and source-based allowlists.
+- Configure authentication, TLS, certificate verification, and least-privilege database accounts.
+- Distinguish application listeners, administrative listeners, replication, cluster, metrics, and backup listeners.
+- Monitor connections, authentication failures, configuration changes, and anomalous access.
+- Test database listeners within an approved scope using safe, controlled methods.
 
-## 1. Database listener là gì?
+## 1. What is a database listener?
 
-**Database listener** là thành phần lắng nghe kết nối mạng hoặc IPC để nhận yêu cầu từ client, ứng dụng hay dịch vụ quản trị. Listener có thể là process của database server, proxy, gateway hoặc endpoint do nền tảng cloud quản lý.
+A **database listener** is a component that listens for network or IPC connections to accept requests from clients, applications, or administrative services. A listener can be a database server process, proxy, gateway, or endpoint managed by a cloud platform.
 
-Khi một ứng dụng kết nối database, thông tin đích thường gồm hostname hoặc IP, port, giao thức và tùy chọn bảo mật. Listener tiếp nhận kết nối, thực hiện hoặc chuyển tiếp quá trình xác thực, sau đó cho phép session database được thiết lập theo policy.
+When an application connects to a database, the target details typically include a hostname or IP, port, protocol, and security options. The listener accepts the connection, performs or forwards the authentication process, and then allows a database session to be established according to policy.
 
-Các hệ quản trị phổ biến có listener mặc định hoặc cấu hình thường gặp như:
+Common database management systems have default listeners or typical configurations such as:
 
-| Hệ quản trị | Giao thức/kênh thường gặp | Port mặc định thường gặp |
+| Database Engine | Common Protocol/Channel | Common Default Port |
 |---|---|---:|
-| PostgreSQL | PostgreSQL wire protocol qua TCP | 5432 |
-| MySQL | MySQL protocol qua TCP | 3306 |
+| PostgreSQL | PostgreSQL wire protocol over TCP | 5432 |
+| MySQL | MySQL protocol over TCP | 3306 |
 | MariaDB | MySQL-compatible protocol | 3306 |
-| Microsoft SQL Server | TDS qua TCP | 1433 |
+| Microsoft SQL Server | TDS over TCP | 1433 |
 | Oracle Database | Oracle Net Listener | 1521 |
 | MongoDB | MongoDB wire protocol | 27017 |
-| Redis | RESP qua TCP | 6379 |
+| Redis | RESP over TCP | 6379 |
 | Cassandra | CQL native transport | 9042 |
 
-Port có thể thay đổi theo cấu hình, proxy, managed service hoặc triển khai nhiều instance. Không được coi port mặc định là bằng chứng chắc chắn cho loại dịch vụ hoặc trạng thái bảo mật.
+Ports may vary by configuration, proxy, managed service, or multi-instance deployment. Do not treat a default port as definitive proof of service type or security posture.
 
-Database listener là một phần của **data-store attack surface**. Nếu listener có thể tiếp cận từ mạng không phù hợp, thiếu xác thực hoặc cho phép client không đáng tin thiết lập session, dữ liệu và dịch vụ phụ thuộc có thể bị ảnh hưởng.
+A database listener is part of the **data-store attack surface**. If a listener is reachable from an inappropriate network, lacks authentication, or allows untrusted clients to establish a session, data and dependent services can be impacted.
 
-## 2. Vì sao database listener cần được kiểm kê?
+## 2. Why do database listeners need to be inventoried?
 
-Một hệ thống thường có nhiều listener hơn một endpoint database chính:
+A system often has more listeners than a single primary database endpoint:
 
-- Listener cho ứng dụng production.
-- Listener read replica hoặc reporting.
-- Listener quản trị và maintenance.
-- Listener replication hoặc cluster.
-- Listener metrics, health check và monitoring.
-- Listener backup, restore hoặc data migration.
-- Listener của proxy, connection pooler hoặc database gateway.
-- Listener của managed database và private endpoint.
-- Listener tạm thời trong staging, test hoặc disaster recovery.
+- Listener for production applications.
+- Read replica or reporting listener.
+- Administrative and maintenance listener.
+- Replication or cluster listener.
+- Metrics, health check, and monitoring listener.
+- Backup, restore, or data migration listener.
+- Proxy, connection pooler, or database gateway listener.
+- Managed database and private endpoint listener.
+- Temporary listener in staging, test, or disaster recovery.
 
-Nếu chỉ kiểm tra port chính, tổ chức có thể bỏ sót listener quản trị, endpoint replica, cổng nội bộ hoặc dịch vụ phụ được expose ngoài dự kiến.
+If an organization only inspects the primary port, it may miss administrative listeners, replica endpoints, internal ports, or auxiliary services exposed unexpectedly.
 
-### 2.1. Inventory tối thiểu
+### 2.1. Minimum Inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Listener ID | Mã định danh nội bộ |
-| Database/service | Hệ quản trị và instance/cluster |
-| Hostname/IP | Địa chỉ client sử dụng |
-| Bind address | Interface mà process lắng nghe |
-| Port/protocol | Port TCP/UDP hoặc IPC và giao thức |
-| Environment | Production, staging, development hoặc DR |
-| Owner | Nhóm chịu trách nhiệm |
-| Network zone | Public, private, data, management hoặc isolated |
-| Allowed sources | CIDR, workload identity hoặc principal |
-| Authentication | Cơ chế xác thực client |
-| TLS policy | TLS version, CA và client verification |
-| Listener purpose | App, admin, replication, metrics hoặc proxy |
-| Dependencies | Ứng dụng, proxy, replica và failover |
-| Monitoring | Connection, authentication và configuration event |
-| Evidence/review | Bằng chứng và ngày rà soát |
+| Listener ID | Internal identifier |
+| Database/service | Database engine and instance/cluster |
+| Hostname/IP | Address used by clients |
+| Bind address | Interface on which the process listens |
+| Port/protocol | TCP/UDP port or IPC and protocol |
+| Environment | Production, staging, development, or DR |
+| Owner | Responsible team |
+| Network zone | Public, private, data, management, or isolated |
+| Allowed sources | CIDR, workload identity, or principal |
+| Authentication | Client authentication mechanism |
+| TLS policy | TLS version, CA, and client verification |
+| Listener purpose | App, admin, replication, metrics, or proxy |
+| Dependencies | Applications, proxies, replicas, and failover |
+| Monitoring | Connection, authentication, and configuration events |
+| Evidence/review | Evidence and review date |
 
-Inventory cần liên kết listener với database instance, network security group, firewall, DNS record, owner và consumer thực tế.
+The inventory should link each listener to the database instance, network security group, firewall, DNS record, owner, and actual consumers.
 
-## 3. Database listener trong network attack surface
+## 3. Database listeners in the network attack surface
 
-Listener là điểm tiếp nhận kết nối tới data store. Các thành phần liên quan thường gồm:
+A listener is the connection entry point to a data store. Related components typically include:
 
-- Client application và workload identity.
-- DNS resolver và service discovery.
-- Firewall, router, security group và network ACL.
-- VPN, private link hoặc private endpoint.
-- Load balancer, proxy và connection pooler.
-- Database listener và authentication layer.
-- Database engine, replication và storage.
-- Monitoring, backup và management plane.
+- Client application and workload identity.
+- DNS resolver and service discovery.
+- Firewall, router, security group, and network ACL.
+- VPN, private link, or private endpoint.
+- Load balancer, proxy, and connection pooler.
+- Database listener and authentication layer.
+- Database engine, replication, and storage.
+- Monitoring, backup, and management plane.
 
 ~~~mermaid
 flowchart LR
@@ -101,722 +101,722 @@ flowchart LR
     G --> K[Audit and monitoring]
 ~~~
 
-Sơ đồ thể hiện một mô hình tham khảo. Có hệ thống client kết nối trực tiếp tới listener; có hệ thống bắt buộc đi qua proxy hoặc private endpoint. Cần ghi rõ nơi TLS được kết thúc và principal nào có thể mở session.
+The diagram shows a reference model. In some systems, clients connect directly to the listener; in others, traffic must pass through a proxy or private endpoint. Document clearly where TLS is terminated and which principals can open sessions.
 
-### 3.1. Câu hỏi lập bản đồ
+### 3.1. Mapping Questions
 
-- Listener nào đang mở và process nào sở hữu socket?
-- Listener bind trên loopback, private interface, public interface hay wildcard?
-- Port có thể truy cập từ subnet hoặc Internet nào?
-- IPv4 và IPv6 có policy giống nhau không?
-- Có proxy, NAT, load balancer hoặc tunnel ở giữa không?
-- Ứng dụng nào được phép kết nối?
-- Quản trị viên truy cập qua đường nào?
-- Replication, monitoring và backup dùng listener nào?
-- Authentication và TLS có bắt buộc không?
-- Có endpoint failover hoặc DNS alias cũ không?
+- Which listeners are open, and which process owns each socket?
+- Does the listener bind on loopback, a private interface, a public interface, or a wildcard?
+- Which subnets or parts of the Internet can reach the port?
+- Do IPv4 and IPv6 have the same policy?
+- Is there a proxy, NAT, load balancer, or tunnel in between?
+- Which applications are permitted to connect?
+- Through which path do administrators access the database?
+- Which listeners are used by replication, monitoring, and backup?
+- Are authentication and TLS mandatory?
+- Are there failover endpoints or stale DNS aliases?
 
-## 4. Bind address và network interface
+## 4. Bind addresses and network interfaces
 
-Bind address xác định địa chỉ/interface mà listener nhận kết nối.
+The bind address determines which address/interface the listener accepts connections on.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- 127.0.0.1: chỉ lắng nghe loopback IPv4.
-- ::1: chỉ lắng nghe loopback IPv6.
-- Một private IP cụ thể: lắng nghe trên interface được chọn.
-- 0.0.0.0: lắng nghe trên mọi interface IPv4.
-- Địa chỉ :: lắng nghe trên mọi interface IPv6; hành vi dual-stack phụ thuộc hệ điều hành và cấu hình socket.
+- 127.0.0.1: listens only on IPv4 loopback.
+- ::1: listens only on IPv6 loopback.
+- A specific private IP: listens on the selected interface.
+- 0.0.0.0: listens on all IPv4 interfaces.
+- The `::` address listens on all IPv6 interfaces; dual-stack behavior depends on the operating system and socket configuration.
 
-### 4.1. Bind trên mọi interface
+### 4.1. Binding on All Interfaces
 
-Bind wildcard có thể cần cho container hoặc server có nhiều interface, nhưng làm tăng khả năng listener nhận kết nối qua interface không dự kiến. Firewall và network policy phải giới hạn nguồn thực sự.
+Wildcard binding may be necessary for containers or servers with multiple interfaces, but it increases the chance that the listener accepts connections over an unintended interface. Firewalls and network policies must restrict the actual sources.
 
-Không mặc định 0.0.0.0 đồng nghĩa public Internet; khả năng truy cập còn phụ thuộc routing và firewall. Tuy nhiên, đây là cấu hình cần được kiểm tra kỹ.
+Do not assume 0.0.0.0 automatically means public Internet; reachability also depends on routing and firewalls. However, it is a configuration that requires careful review.
 
-### 4.2. Bind trên loopback
+### 4.2. Binding on Loopback
 
-Loopback phù hợp khi client và database proxy cùng host hoặc khi chỉ cho phép local agent kết nối. Nếu ứng dụng ở node khác cần truy cập, cần dùng private interface hoặc proxy được thiết kế rõ.
+Loopback is appropriate when the client and database proxy share the same host or when only local agents are permitted to connect. If applications on other nodes need access, use a private interface or an explicitly designed proxy.
 
 ### 4.3. IPv6
 
-Một listener chỉ được kiểm tra IPv4 có thể vẫn nhận kết nối IPv6. Kiểm tra địa chỉ IPv6, route, firewall, security group và DNS AAAA. Không giả định policy IPv4 tự động áp dụng cho IPv6.
+A listener checked only for IPv4 may still accept IPv6 connections. Inspect IPv6 addresses, routes, firewalls, security groups, and DNS AAAA records. Do not assume IPv4 policies automatically apply to IPv6.
 
-### 4.4. Bind address không thay thế firewall
+### 4.4. Bind Addresses Do Not Replace Firewalls
 
-Bind address giảm interface nhận kết nối nhưng không thể hiện đầy đủ đường đi mạng. Kết hợp bind policy với firewall, security group, network policy và kiểm tra từ các vùng nguồn hợp lệ.
+A bind address reduces the interfaces accepting connections, but it does not fully express network paths. Combine bind policies with firewalls, security groups, network policies, and verification from legitimate source zones.
 
-## 5. Port và protocol exposure
+## 5. Port and protocol exposure
 
-Port là điểm định tuyến kết nối, không phải cơ chế bảo mật. Đổi port mặc định có thể giảm một số kết nối dò quét đơn giản nhưng không ngăn truy cập trái phép nếu listener vẫn mở.
+A port is a connection routing point, not a security mechanism. Changing the default port may reduce some simple scanning connections, but it does not prevent unauthorized access if the listener remains open.
 
-### 5.1. Chỉ mở port cần thiết
+### 5.1. Open Only Necessary Ports
 
-- Chỉ cho phép nguồn ứng dụng và dịch vụ đã xác định.
-- Không mở listener database tới toàn bộ mạng nội bộ nếu không cần.
-- Tách port quản trị khỏi port ứng dụng khi nền tảng hỗ trợ.
-- Không để cổng debug hoặc metrics không xác thực tiếp cận từ vùng không tin cậy.
-- Xóa firewall rule tạm sau khi hoàn tất migration hoặc troubleshooting.
+- Allow only identified application and service sources.
+- Do not open database listeners to the entire internal network unnecessarily.
+- Separate administrative ports from application ports when supported by the platform.
+- Do not leave unauthenticated debug or metrics ports reachable from untrusted zones.
+- Remove temporary firewall rules after completing migration or troubleshooting.
 
-### 5.2. Không dựa vào port để xác định dịch vụ
+### 5.2. Do Not Rely on Port Numbers to Identify Services
 
-Một port có thể được đổi hoặc dùng bởi proxy. Inventory cần xác minh process, protocol và service owner. Dùng dữ liệu cấu hình hoặc công cụ quản trị được phê duyệt để xác nhận.
+A port may be changed or used by a proxy. The inventory should verify the process, protocol, and service owner. Use configuration data or approved administrative tools to confirm.
 
-### 5.3. TCP và Unix domain socket
+### 5.3. TCP and Unix Domain Sockets
 
-Một số database hỗ trợ Unix domain socket hoặc named pipe ngoài TCP. Kênh local vẫn cần kiểm soát file permission, group membership và process access. Quyền truy cập socket có thể cho phép đăng nhập database theo cấu hình authentication local.
+Some databases support Unix domain sockets or named pipes in addition to TCP. Local channels still require file permission, group membership, and process access controls. Access to the socket can allow database login under local authentication settings.
 
-## 6. Network segmentation và firewall
+## 6. Network segmentation and firewalls
 
-Database thường chứa dữ liệu quan trọng nên cần nằm trong network zone có kiểm soát. Chỉ workload và người vận hành có lý do nghiệp vụ mới nên kết nối tới listener.
+Databases usually store critical data and therefore belong in a controlled network zone. Only workloads and operators with a business need should be able to connect to the listener.
 
-### 6.1. Phân vùng mạng
+### 6.1. Network Zoning
 
-Một mô hình thường gặp:
-- Public zone: frontend hoặc API gateway.
-- Application zone: workload nghiệp vụ.
-- Data zone: database và cache.
-- Management zone: bastion, admin workstation và control tooling.
-- Backup/replication zone: luồng sao lưu hoặc đồng bộ được giới hạn.
+A common model:
+- Public zone: frontend or API gateway.
+- Application zone: business workloads.
+- Data zone: databases and caches.
+- Management zone: bastion, admin workstations, and control tooling.
+- Backup/replication zone: restricted backup or synchronization flows.
 
-Mô hình thực tế phụ thuộc kiến trúc, nhưng phải có ranh giới rõ giữa client không tin cậy, workload ứng dụng và data store.
+The actual model depends on architecture, but clear boundaries must exist between untrusted clients, application workloads, and data stores.
 
-### 6.2. Firewall allowlist
+### 6.2. Firewall Allowlists
 
-Ưu tiên allowlist nguồn cụ thể thay vì mở rộng dải mạng tùy tiện. Rà soát cả inbound và outbound:
-- Inbound tới database listener.
-- Outbound từ database tới replica, backup, DNS, KMS hoặc monitoring.
-- Traffic giữa database node trong cluster.
-- Traffic từ proxy và connection pooler.
+Prefer specific source allowlists instead of arbitrarily broad network ranges. Review both inbound and outbound traffic:
+- Inbound to the database listener.
+- Outbound from the database to replicas, backup, DNS, KMS, or monitoring.
+- Traffic between database nodes in a cluster.
+- Traffic from proxies and connection poolers.
 
-### 6.3. Stateful firewall và network ACL
+### 6.3. Stateful Firewalls and Network ACLs
 
-Hiểu rõ khác biệt giữa security group stateful và network ACL stateless theo cloud provider. Khi thay đổi rule, kiểm tra cả chiều request và response, ephemeral port và route.
+Understand the difference between stateful security groups and stateless network ACLs per cloud provider. When modifying rules, verify both request and response directions, ephemeral ports, and routes.
 
-### 6.4. Egress control
+### 6.4. Egress Control
 
-Database server thường không cần kết nối Internet tùy ý. Giới hạn outbound giúp giảm nguy cơ exfiltration, tải công cụ hoặc truy cập dịch vụ metadata ngoài nhu cầu.
+Database servers rarely need arbitrary Internet connectivity. Restricting outbound traffic helps reduce the risk of exfiltration, tool downloads, or unintended access to metadata services.
 
-### 6.5. Network policy trong Kubernetes
+### 6.5. Network Policies in Kubernetes
 
-Nếu database chạy trong Kubernetes hoặc client workload chạy trong cluster, NetworkPolicy hoặc cơ chế tương đương có thể giới hạn pod nào được kết nối tới listener. Cần xác minh CNI thực sự enforce policy và rule bao phủ cả ingress lẫn egress.
+If the database runs in Kubernetes or client workloads run inside a cluster, NetworkPolicy or an equivalent mechanism can restrict which pods may connect to the listener. Verify that the CNI actually enforces policies and that rules cover both ingress and egress.
 
-## 7. Public exposure và database không xác thực
+## 7. Public exposure and unauthenticated databases
 
-Một database listener có thể bị phơi lộ do:
-- Security group cho phép 0.0.0.0/0 hoặc ::/0.
-- Database bind wildcard trên host có public IP.
-- Kubernetes Service loại LoadBalancer hoặc NodePort không được giới hạn.
-- Public IP được gắn vào managed database.
-- Proxy hoặc bastion chuyển tiếp port rộng.
-- Firewall rule tạm không được xóa.
-- DNS công khai trỏ tới endpoint ngoài dự kiến.
+A database listener may become exposed due to:
+- Security groups allowing 0.0.0.0/0 or ::/0.
+- Wildcard database binding on a host with a public IP.
+- Unrestricted Kubernetes Services of type LoadBalancer or NodePort.
+- A public IP attached to a managed database.
+- A proxy or bastion forwarding ports too broadly.
+- Temporary firewall rules never removed.
+- Public DNS pointing to an unintended endpoint.
 
-### 7.1. Rủi ro
+### 7.1. Risks
 
-- Dò tìm phiên bản và loại database.
-- Thử credential yếu hoặc credential bị tái sử dụng.
-- Khai thác lỗi xác thực hoặc lỗ hổng dịch vụ.
-- Đọc, sửa, xóa dữ liệu nếu có quyền.
-- Tạo session làm cạn connection pool.
-- Lạm dụng chức năng quản trị hoặc replication.
-- Dùng database làm điểm pivot tới mạng nội bộ.
+- Fingerprinting database version and type.
+- Testing weak or reused credentials.
+- Exploiting authentication flaws or service vulnerabilities.
+- Reading, modifying, or deleting data if authorized.
+- Opening sessions that exhaust connection pools.
+- Abusing administrative or replication features.
+- Using the database as a pivot point into internal networks.
 
-### 7.2. Không để listener phụ thuộc vào bí mật của hostname
+### 7.2. Do Not Rely on Hostname Secrecy
 
-Hostname khó đoán, port không mặc định hoặc IP không được công bố không thay thế network access control và authentication.
+Hard-to-guess hostnames, non-default ports, or unpublished IPs do not replace network access control and authentication.
 
-### 7.3. Xử lý public exposure
+### 7.3. Handling Public Exposure
 
-Khi phát hiện listener public ngoài ý muốn:
-1. Ghi nhận endpoint, rule, owner, thời gian và nguồn phát hiện.
-2. Xác định database, dữ liệu và account liên quan.
-3. Bảo toàn audit, connection log và cấu hình.
-4. Thu hẹp network access theo quy trình sự cố.
-5. Kiểm tra authentication failure, session và query bất thường.
-6. Xoay credential nếu có dấu hiệu bị lộ.
-7. Kiểm tra replica, backup và downstream copy.
-8. Sửa guardrail và kiểm thử lại từ các network zone.
+When unintended public listener exposure is discovered:
+1. Record the endpoint, rule, owner, timestamp, and detection source.
+2. Identify the database, data, and accounts involved.
+3. Preserve audit logs, connection logs, and configurations.
+4. Narrow network access per the incident procedure.
+5. Inspect authentication failures, sessions, and anomalous queries.
+6. Rotate credentials if there are signs of exposure.
+7. Check replicas, backups, and downstream copies.
+8. Fix guardrails and retest from all network zones.
 
-## 8. Authentication cho database listener
+## 8. Authentication for database listeners
 
-TLS bảo vệ kênh truyền nhưng không thay thế xác thực client. Listener cần yêu cầu cơ chế authentication phù hợp với database và threat model.
+TLS protects the transport channel but does not replace client authentication. Listeners must require an authentication mechanism suited to the database and threat model.
 
-Các cơ chế thường gặp:
+Common mechanisms:
 - Password authentication.
-- SCRAM hoặc cơ chế challenge-response tương đương.
+- SCRAM or equivalent challenge-response mechanisms.
 - Certificate-based authentication.
-- Kerberos hoặc integrated authentication.
-- IAM/database token ngắn hạn theo provider.
-- mTLS kết hợp database identity mapping.
-- Unix socket peer authentication cho truy cập local.
+- Kerberos or integrated authentication.
+- Short-lived provider IAM/database tokens.
+- mTLS combined with database identity mapping.
+- Unix socket peer authentication for local access.
 
-### 8.1. Không dùng tài khoản dùng chung
+### 8.1. Do Not Use Shared Accounts
 
-Mỗi ứng dụng hoặc workload nên có database identity riêng. Tách account đọc, ghi, migration, reporting và quản trị. Credential riêng giúp giới hạn quyền và truy vết.
+Each application or workload should have a distinct database identity. Separate read, write, migration, reporting, and administrative accounts. Separate credentials help restrict privileges and improve traceability.
 
-### 8.2. Password policy
+### 8.2. Password Policy
 
-Dùng secret ngẫu nhiên, đủ độ dài và duy nhất cho từng dịch vụ. Không lưu password trong source code, image, log hoặc file cấu hình không được bảo vệ. Dùng secret manager và rotation theo policy.
+Use random secrets of sufficient length that are unique per service. Do not store passwords in source code, images, logs, or unprotected configuration files. Use a secret manager and policy-driven rotation.
 
-### 8.3. Default và anonymous account
+### 8.3. Default and Anonymous Accounts
 
-Tắt hoặc thay đổi tài khoản mặc định không cần thiết. Xóa anonymous account nếu database hỗ trợ và không có lý do vận hành được phê duyệt. Không để database chấp nhận kết nối không xác thực chỉ vì listener nằm trong private subnet.
+Disable or change unnecessary default accounts. Remove anonymous accounts if supported by the database and not approved for operations. Never allow unauthenticated database connections merely because the listener resides in a private subnet.
 
-### 8.4. Brute-force và connection abuse
+### 8.4. Brute-Force and Connection Abuse
 
-Giám sát authentication failure, account lockout, connection rate và nguồn kết nối. Rate limit hoặc firewall control cần cân bằng với khả năng phục hồi của ứng dụng và connection pool.
+Monitor authentication failures, account lockouts, connection rates, and connection sources. Rate limits or firewall controls must balance protection with application resilience and connection pool behavior.
 
-### 8.5. Authentication local
+### 8.5. Local Authentication
 
-Cơ chế peer hoặc trust authentication dựa trên user/process local có thể phù hợp cho một số trường hợp, nhưng cần kiểm tra OS account, group và socket permission. Không mở rộng trust rule cho toàn bộ mạng.
+Peer or trust authentication based on local users/processes can fit certain scenarios, but requires verifying OS accounts, groups, and socket permissions. Never extend trust rules across the network.
 
-## 9. Database account và authorization
+## 9. Database accounts and authorization
 
-Sau khi listener xác thực client, database engine áp dụng quyền của database principal.
+After the listener authenticates a client, the database engine enforces the database principal's privileges.
 
-Cần tách:
-- Quyền kết nối database.
-- Quyền đọc schema/table/view.
-- Quyền ghi và thay đổi dữ liệu.
-- Quyền tạo schema, function hoặc extension.
-- Quyền quản trị user/role.
-- Quyền backup, replication và maintenance.
+Separate:
+- Database connection privileges.
+- Read privileges on schemas/tables/views.
+- Write and data modification privileges.
+- Privileges to create schemas, functions, or extensions.
+- User/role administration privileges.
+- Backup, replication, and maintenance privileges.
 
-### 9.1. Least privilege
+### 9.1. Least Privilege
 
-Ứng dụng thông thường không nên dùng tài khoản superuser hoặc database owner. Cấp quyền trên schema/table cần thiết và tách quyền migration khỏi runtime account.
+Normal applications should not use superuser or database owner accounts. Grant permissions only on required schemas/tables and separate migration privileges from runtime accounts.
 
-### 9.2. Quyền quản trị
+### 9.2. Administrative Privileges
 
-Tài khoản DBA và cloud database administrator nên dùng danh tính cá nhân hoặc privileged access workflow, MFA và audit. Không nhúng credential DBA vào ứng dụng.
+DBA and cloud database administrator accounts should use personal identities or privileged access workflows, MFA, and auditing. Do not embed DBA credentials in applications.
 
-### 9.3. Role inheritance
+### 9.3. Role Inheritance
 
-Kiểm tra role membership, group, inherited privilege và quyền được cấp qua role khác. Một account có thể có quyền rộng hơn những gì thể hiện ở grant trực tiếp.
+Inspect role memberships, groups, inherited privileges, and permissions granted via other roles. An account may hold broader effective privileges than direct grants suggest.
 
-### 9.4. Service account lifecycle
+### 9.4. Service Account Lifecycle
 
-Khi workload bị xóa hoặc thay đổi owner, thu hồi database identity và credential cũ. Định kỳ rà soát account không còn hoạt động.
+When a workload is decommissioned or changes owner, revoke old database identities and credentials. Periodically review inactive accounts.
 
-## 10. TLS và mã hóa kết nối database
+## 10. TLS and encrypting database connections
 
-Kết nối database có thể mang dữ liệu cá nhân, token, query và kết quả truy vấn. Nếu đi qua mạng không tin cậy, TLS giúp bảo vệ confidentiality và integrity.
+Database connections may carry personal data, tokens, queries, and query results. When traversing untrusted networks, TLS helps protect confidentiality and integrity.
 
-### 10.1. Bắt buộc TLS khi phù hợp
+### 10.1. Enforce TLS Where Appropriate
 
-Cấu hình database listener và client để yêu cầu TLS trên các đường truyền cần bảo vệ. Không chỉ bật TLS phía server rồi cho client tùy ý kết nối plaintext nếu policy yêu cầu mã hóa bắt buộc.
+Configure both the database listener and clients to require TLS on paths needing protection. Do not merely enable TLS server-side while letting clients fall back to plaintext if policy requires mandatory encryption.
 
-### 10.2. Certificate verification
+### 10.2. Certificate Verification
 
-Client cần xác minh:
-- Certificate chain tới CA tin cậy.
-- Hostname/SAN khớp endpoint.
-- Thời hạn chứng thư.
-- Key usage và mục đích sử dụng.
-- Certificate rotation và trust update.
+Clients must verify:
+- The certificate chain up to a trusted CA.
+- Hostname/SAN matching the endpoint.
+- Certificate validity period.
+- Key usage and extended key usage.
+- Certificate rotation and trust updates.
 
-Chế độ chỉ mã hóa nhưng không xác minh hostname hoặc CA có thể không ngăn được kết nối tới server giả.
+Encryption-only modes that do not verify hostnames or CAs may fail to prevent connections to an impersonating server.
 
-### 10.3. Client certificate và mTLS
+### 10.3. Client Certificates and mTLS
 
-Một số database hỗ trợ xác thực client bằng certificate. Cần ánh xạ certificate identity tới database role hoặc principal và giới hạn quyền. Certificate hợp lệ không tự cấp quyền quản trị.
+Some databases support client certificate authentication. Map certificate identities to database roles or principals and restrict privileges. A valid certificate must not automatically grant administrative permissions.
 
-### 10.4. TLS termination tại proxy
+### 10.4. TLS Termination at Proxies
 
-Nếu proxy kết thúc TLS rồi kết nối plaintext tới database, đoạn proxy-to-database không được TLS bảo vệ. Cần đánh giá trust boundary và bật re-encryption khi threat model yêu cầu.
+If a proxy terminates TLS and connects in plaintext to the database, the proxy-to-database segment is unprotected by TLS. Evaluate the trust boundary and enable re-encryption when required by the threat model.
 
-### 10.5. Protocol và cipher
+### 10.5. Protocols and Ciphers
 
-Dùng phiên bản TLS và cipher policy hiện đại được runtime hỗ trợ. Tắt SSL/TLS cũ và thuật toán lỗi thời theo baseline. Kiểm tra compatibility trước rollout.
+Use modern TLS versions and cipher policies supported by the runtime. Disable legacy SSL/TLS versions and deprecated algorithms per baseline. Verify compatibility prior to rollout.
 
-## 11. DNS, hostname và service discovery
+## 11. DNS, hostnames, and service discovery
 
-Ứng dụng thường dùng DNS name thay vì IP cố định. DNS giúp failover và service discovery nhưng cũng có thể tạo đường kết nối sai nếu record hoặc resolver bị cấu hình nhầm.
+Applications typically use DNS names rather than static IPs. DNS facilitates failover and service discovery, but misconfigured records or resolvers can route connections to the wrong target.
 
-Cần kiểm tra:
-- A/AAAA record và TTL.
-- CNAME và alias.
+Verify:
+- A/AAAA records and TTLs.
+- CNAMEs and aliases.
 - Split-horizon DNS.
-- Search domain và resolver nội bộ.
-- Endpoint read replica.
-- Failover record.
-- Private hosted zone.
-- DNS record cũ sau khi database bị xóa hoặc di chuyển.
+- Search domains and internal resolvers.
+- Read replica endpoints.
+- Failover records.
+- Private hosted zones.
+- Stale DNS records after database deletion or migration.
 
-### 11.1. Hostname verification
+### 11.1. Hostname Verification
 
-TLS client cần xác minh hostname thực sự dùng để kết nối. Nếu DNS alias thay đổi, certificate SAN và client configuration phải cập nhật tương ứng.
+TLS clients must verify the actual hostname used to connect. If a DNS alias changes, certificate SANs and client configurations must be updated accordingly.
 
-### 11.2. DNS spoofing và routing
+### 11.2. DNS Spoofing and Routing
 
-Trong threat model có mạng không tin cậy, đánh giá khả năng giả mạo DNS hoặc chuyển hướng traffic. TLS hostname verification và trust chain đúng giúp phát hiện kết nối tới endpoint giả, nhưng DNS và network vẫn cần được bảo vệ.
+In threat models with untrusted networks, evaluate the risk of DNS spoofing or traffic redirection. Proper TLS hostname verification and trust chains detect connections to spoofed endpoints, though DNS and networking still require protection.
 
-### 11.3. Endpoint failover
+### 11.3. Endpoint Failover
 
-Failover endpoint có thể trỏ sang region, replica hoặc instance khác. Đảm bảo endpoint thay thế có cùng authentication, TLS, network allowlist và monitoring policy.
+Failover endpoints may point to another region, replica, or instance. Ensure the fallback endpoint enforces the same authentication, TLS, network allowlists, and monitoring policies.
 
-## 12. Database proxy và connection pooler
+## 12. Database proxies and connection poolers
 
-Proxy hoặc pooler có thể quản lý connection, multiplexing, routing và authentication.
+Proxies or poolers can manage connections, multiplexing, routing, and authentication.
 
-Ví dụ:
-- PgBouncer cho PostgreSQL.
-- ProxySQL cho MySQL.
-- Cloud database proxy hoặc managed connection gateway.
-- TCP load balancer hoặc service mesh proxy.
+Examples:
+- PgBouncer for PostgreSQL.
+- ProxySQL for MySQL.
+- Cloud database proxies or managed connection gateways.
+- TCP load balancers or service mesh proxies.
 
-### 12.1. Rủi ro proxy
+### 12.1. Proxy Risks
 
-- Proxy listener bị public hoặc bind quá rộng.
-- Proxy có credential database dùng chung.
-- Backend authentication bị bỏ qua do trust cấu hình sai.
-- TLS chỉ được bật client-to-proxy.
-- Admin console hoặc metrics port không được bảo vệ.
-- Connection pool chia sẻ session state không đúng.
-- Proxy log chứa query hoặc credential.
+- Public or overly broad proxy listener bindings.
+- Shared database credentials held by the proxy.
+- Backend authentication bypassed due to misconfigured trust rules.
+- TLS enabled only for client-to-proxy connections.
+- Unprotected admin consoles or metrics ports.
+- Connection pools improperly sharing session state.
+- Proxy logs containing queries or credentials.
 
-### 12.2. Tách client và backend identity
+### 12.2. Separating Client and Backend Identities
 
-Khi proxy xác thực client rồi kết nối database bằng một account chung, database có thể không phân biệt được từng người dùng cuối. Cần giữ audit mapping giữa client identity, application identity và backend session.
+When a proxy authenticates clients and connects to the database using a shared account, the database may not distinguish individual end users. Maintain audit mappings across client identity, application identity, and backend sessions.
 
-### 12.3. Bảo vệ admin interface
+### 12.3. Protecting Admin Interfaces
 
-Chỉ cho phép quản trị proxy từ management network. Không để cổng admin hoặc metrics có thể truy cập từ client application hoặc Internet.
+Allow proxy administration only from the management network. Do not leave admin or metrics ports reachable from client applications or the Internet.
 
-## 13. Listener quản trị và cổng phụ
+## 13. Administrative listeners and auxiliary ports
 
-Database ecosystem có thể mở nhiều listener hoặc endpoint ngoài cổng truy vấn chính:
+A database ecosystem may open multiple listeners or endpoints beyond the primary query port:
 
-- Admin console hoặc management API.
-- Metrics exporter và health endpoint.
-- Replication hoặc cluster communication.
-- Backup/restore service.
-- Debug, profiling hoặc diagnostic interface.
-- Database proxy admin port.
-- Cloud control plane endpoint.
+- Admin consoles or management APIs.
+- Metrics exporters and health endpoints.
+- Replication or cluster communication.
+- Backup/restore services.
+- Debug, profiling, or diagnostic interfaces.
+- Database proxy admin ports.
+- Cloud control plane endpoints.
 
-Các cổng này có thể tiết lộ thông tin hoặc cho phép thay đổi cấu hình. Mỗi listener cần owner, purpose, authentication và network policy riêng.
+These ports can leak sensitive details or allow configuration changes. Each listener needs its own owner, purpose, authentication, and network policy.
 
-### 13.1. Metrics endpoint
+### 13.1. Metrics Endpoints
 
-Metrics có thể tiết lộ hostname, database name, version, query workload, connection count hoặc tenant label. Giới hạn nguồn scrape và không expose metrics không xác thực ra mạng public.
+Metrics can reveal hostnames, database names, versions, query workloads, connection counts, or tenant labels. Restrict scrape sources and never expose unauthenticated metrics to public networks.
 
-### 13.2. Health endpoint
+### 13.2. Health Endpoints
 
-Health check nên trả lượng thông tin tối thiểu. Không để endpoint health hiển thị connection string, credential, schema hoặc query lỗi chi tiết.
+Health checks should return minimal information. Do not let health endpoints expose connection strings, credentials, schemas, or detailed query errors.
 
-### 13.3. Debug endpoint
+### 13.3. Debug Endpoints
 
-Tắt debug/profiling khi không cần. Nếu phải bật, giới hạn thời gian, nguồn truy cập và audit.
+Disable debug/profiling when not needed. If enabled temporarily, restrict duration, access sources, and auditing.
 
-## 14. Replication, clustering và failover listener
+## 14. Replication, clustering, and failover listeners
 
-Database cluster có thể dùng listener riêng cho replication, consensus, node membership hoặc inter-node traffic.
+Database clusters may use separate listeners for replication, consensus, node membership, or inter-node traffic.
 
-Rủi ro:
-- Replication port mở rộng tới mạng không cần thiết.
-- Node mới tham gia cluster không được xác minh đúng.
-- Credential replication có quyền quá rộng.
-- Traffic nội bộ không được mã hóa.
-- Split-brain hoặc failover sai.
-- Endpoint replica cho phép ghi ngoài policy.
-- Log replication tiết lộ dữ liệu hoặc topology.
+Risks:
+- Replication ports open to unnecessary networks.
+- New nodes joining the cluster without proper verification.
+- Overly broad replication credentials.
+- Unencrypted internal traffic.
+- Split-brain or erroneous failover.
+- Replica endpoints allowing unauthorized writes.
+- Replication logs leaking data or topology.
 
-### 14.1. Tách luồng
+### 14.1. Traffic Separation
 
-Tách client traffic, management traffic và replication traffic khi kiến trúc hỗ trợ. Dùng firewall rule riêng cho node/member hợp lệ.
+Separate client traffic, management traffic, and replication traffic when supported by the architecture. Use dedicated firewall rules for valid nodes/members.
 
-### 14.2. Xác thực node
+### 14.2. Node Authentication
 
-Dùng certificate hoặc cơ chế identity riêng cho cluster member. Không chỉ tin IP vì IP có thể thay đổi hoặc bị tái sử dụng.
+Use certificates or dedicated identity mechanisms for cluster members. Do not rely solely on IP addresses, as IPs can change or be reused.
 
-### 14.3. Read replica
+### 14.3. Read Replicas
 
-Read replica thường vẫn chứa dữ liệu nhạy cảm. Áp dụng authentication, TLS, network policy và audit tương đương database nguồn. Không coi replica là bản sao ít quan trọng.
+Read replicas still contain sensitive data. Apply authentication, TLS, network policies, and auditing equivalent to the source database. Do not treat replicas as less critical copies.
 
 ### 14.4. Failover
 
-Khi failover, endpoint mới phải được kiểm tra certificate, policy, DNS, logging và access control. Kiểm thử failover định kỳ trong môi trường được phê duyệt.
+During failover, verify certificates, policies, DNS, logging, and access controls on the new endpoint. Periodically test failover in an approved environment.
 
-## 15. Managed database và private endpoint trên cloud
+## 15. Managed databases and cloud private endpoints
 
-Managed database giảm trách nhiệm vận hành một số thành phần nhưng không loại bỏ cấu hình network và identity.
+Managed databases reduce operational overhead for certain components, but do not eliminate network and identity configuration responsibilities.
 
-Các yếu tố cần kiểm tra:
+Elements to verify:
 - Public accessibility flag.
 - VPC/VNet/subnet placement.
-- Security group và firewall rule.
-- Private endpoint hoặc private service connection.
-- DNS zone và endpoint hostname.
-- Database authentication và IAM integration.
+- Security groups and firewall rules.
+- Private endpoints or private service connections.
+- DNS zones and endpoint hostnames.
+- Database authentication and IAM integration.
 - TLS enforcement.
-- Backup, replica và cross-region configuration.
+- Backup, replica, and cross-region configurations.
 - Admin/control plane permissions.
-- Provider maintenance và certificate rotation.
+- Provider maintenance and certificate rotation.
 
-### 15.1. Private endpoint
+### 15.1. Private Endpoints
 
-Private endpoint cho phép client kết nối qua network private của provider hoặc tổ chức. Cần xác minh DNS phân giải đúng private IP và không có đường public thay thế ngoài ý muốn.
+Private endpoints allow clients to connect over a provider or organizational private network. Verify that DNS resolves to the private IP and that no unintended public path exists.
 
-### 15.2. Public access exception
+### 15.2. Public Access Exceptions
 
-Nếu database cần public access cho đối tác, giới hạn source IP hoặc identity, yêu cầu TLS và authentication mạnh, ghi owner, mục đích và thời hạn review. Không mở public chỉ để tránh cấu hình VPN/private connectivity.
+If a database requires public access for partners, restrict source IPs or identities, enforce TLS and strong authentication, and document the owner, purpose, and review expiration. Do not enable public access simply to avoid configuring VPN/private connectivity.
 
-### 15.3. Cloud control plane khác data plane
+### 15.3. Cloud Control Plane vs. Data Plane
 
-Quyền sửa firewall, bật public access, đổi password hoặc xóa database thuộc control plane. Quyền truy vấn dữ liệu thuộc data plane. Cần audit cả hai.
+Permissions to modify firewalls, enable public access, reset passwords, or delete databases belong to the control plane. Permissions to query data belong to the data plane. Audit both.
 
-## 16. Database trong Kubernetes
+## 16. Databases in Kubernetes
 
-Database có thể chạy trong Pod, StatefulSet hoặc được truy cập từ workload trong cluster.
+Databases may run in Pods or StatefulSets, or be accessed by workloads inside a cluster.
 
-Cần xem xét:
-- Service type ClusterIP, NodePort hoặc LoadBalancer.
-- Service selector và EndpointSlice.
+Review:
+- Service types ClusterIP, NodePort, or LoadBalancer.
+- Service selectors and EndpointSlices.
 - NetworkPolicy ingress/egress.
-- Headless service và DNS record.
-- StatefulSet, persistent volume và storage class.
-- Secret mount và service account.
-- Sidecar proxy hoặc service mesh.
-- Node placement và host networking.
+- Headless services and DNS records.
+- StatefulSets, persistent volumes, and storage classes.
+- Secret mounts and service accounts.
+- Sidecar proxies or service meshes.
+- Node placement and host networking.
 
-### 16.1. Service exposure
+### 16.1. Service Exposure
 
-Database nội bộ thường không cần NodePort hoặc LoadBalancer public. Ưu tiên ClusterIP hoặc private endpoint khi phù hợp, rồi giới hạn namespace và pod nguồn bằng NetworkPolicy.
+Internal databases typically do not require NodePort or public LoadBalancers. Prefer ClusterIP or private endpoints where appropriate, and restrict source namespaces and pods using NetworkPolicy.
 
-### 16.2. StatefulSet và Pod identity
+### 16.2. StatefulSets and Pod Identity
 
-Đảm bảo mỗi database Pod có identity và volume phù hợp. Không chia sẻ credential quản trị giữa ứng dụng và database operator.
+Ensure each database Pod has appropriate identity and volume bindings. Do not share administrative credentials between applications and the database operator.
 
-### 16.3. Service mesh
+### 16.3. Service Mesh
 
-Nếu dùng mTLS service mesh, xác minh database client và database endpoint có được hỗ trợ đúng cách. Không mặc định mesh sidecar tự bảo vệ giao thức hoặc authentication của database.
+If using an mTLS service mesh, verify that database clients and database endpoints are properly supported. Do not assume mesh sidecars automatically secure database protocols or authentication.
 
-### 16.4. NodePort và hostNetwork
+### 16.4. NodePort and hostNetwork
 
-Các cấu hình này có thể mở listener qua node IP hoặc host network. Chỉ sử dụng khi cần và giới hạn nguồn truy cập.
+These configurations can expose listeners via node IPs or the host network. Use only when required and restrict access sources.
 
-## 17. Một số hệ quản trị và cấu hình listener cần chú ý
+## 17. Specific database engines and listener configurations to watch
 
-Các ví dụ dưới đây là điểm rà soát, không phải hướng dẫn thay đổi trực tiếp production. Tên tham số và semantics có thể khác theo phiên bản.
+The examples below serve as review checkpoints, not instructions for direct production changes. Parameter names and semantics may differ across versions.
 
 ### 17.1. PostgreSQL
 
-Các điểm cần xem:
-- listen_addresses: interface mà server lắng nghe.
-- port: port TCP.
-- pg_hba.conf: rule xác thực theo database, user, address và method.
-- ssl: bật TLS.
-- hostssl: rule yêu cầu SSL trong host-based authentication.
-- password_encryption: cơ chế lưu verifier password.
-- Role membership và quyền replication.
-
-Không dùng rule rộng cho mọi database/user/address nếu không có lý do. Review thứ tự và phạm vi rule trong pg_hba.conf.
-
-### 17.2. MySQL và MariaDB
-
-Các điểm cần xem:
-- bind_address: interface lắng nghe.
+Items to inspect:
+- listen_addresses: interfaces on which the server listens.
 - port: TCP port.
-- require_secure_transport: yêu cầu kết nối bảo mật nếu phiên bản hỗ trợ.
-- tls_version: phiên bản TLS được phép.
-- Account host pattern: phạm vi host được phép đăng nhập.
-- User privilege và plugin authentication.
+- pg_hba.conf: authentication rules by database, user, address, and method.
+- ssl: enables TLS.
+- hostssl: rules requiring SSL in host-based authentication.
+- password_encryption: password verifier storage mechanism.
+- Role membership and replication privileges.
 
-Không dùng account kiểu user cho mọi host nếu không cần. Phân biệt account local, subnet ứng dụng và account quản trị.
+Do not use broad rules allowing all databases/users/addresses without justification. Review rule ordering and scope in pg_hba.conf.
+
+### 17.2. MySQL and MariaDB
+
+Items to inspect:
+- bind_address: listening interface.
+- port: TCP port.
+- require_secure_transport: requires secure connections when supported by the version.
+- tls_version: permitted TLS versions.
+- Account host patterns: allowed login host scopes.
+- User privileges and authentication plugins.
+
+Do not use wildcard host patterns for accounts unnecessarily. Distinguish local, application subnet, and administrative accounts.
 
 ### 17.3. Microsoft SQL Server
 
-Các điểm cần xem:
-- TCP/IP protocol và port tĩnh/động.
-- SQL Server Browser nếu được sử dụng.
-- Windows Authentication hoặc SQL Authentication.
-- Force Encryption và certificate configuration.
-- Firewall rule cho instance và management.
-- SQL Server Agent, DAC và endpoint phụ.
+Items to inspect:
+- TCP/IP protocol and static/dynamic ports.
+- SQL Server Browser if enabled.
+- Windows Authentication or SQL Authentication.
+- Force Encryption and certificate configuration.
+- Firewall rules for instances and management.
+- SQL Server Agent, DAC, and auxiliary endpoints.
 
-Không mở SQL Browser hoặc cổng quản trị tới mạng rộng nếu không cần.
+Do not expose SQL Browser or management ports to broad networks unnecessarily.
 
 ### 17.4. MongoDB
 
-Các điểm cần xem:
-- net.bindIp hoặc cấu hình bind tương ứng.
+Items to inspect:
+- net.bindIp or corresponding bind configuration.
 - net.port.
 - security.authorization.
-- TLS mode và CA/certificate.
-- Replica set authentication và keyfile/x.509.
-- Role và database user.
-- Monitoring/diagnostic endpoint.
+- TLS mode and CA/certificate settings.
+- Replica set authentication and keyfile/x.509.
+- Roles and database users.
+- Monitoring/diagnostic endpoints.
 
-Không chạy MongoDB với authorization tắt trên mạng có thể truy cập từ client không tin cậy.
+Never run MongoDB with authorization disabled on networks reachable from untrusted clients.
 
 ### 17.5. Redis
 
-Redis thường được dùng như cache hoặc data store nhưng có thể chứa session, token, queue và dữ liệu nhạy cảm.
+Redis is often used as a cache or data store, yet may hold sessions, tokens, queues, and sensitive data.
 
-Các điểm cần xem:
-- bind và protected mode.
-- Authentication/ACL user.
-- TLS listener nếu được hỗ trợ.
-- Command permission và dangerous administrative command.
-- Replication credential.
-- Sentinel/cluster bus và port phụ.
-- Network allowlist.
+Items to inspect:
+- bind and protected mode.
+- Authentication/ACL users.
+- TLS listener if supported.
+- Command permissions and dangerous administrative commands.
+- Replication credentials.
+- Sentinel/cluster bus and auxiliary ports.
+- Network allowlists.
 
-Không expose Redis trực tiếp ra Internet. Giới hạn listener, yêu cầu authentication và TLS phù hợp, đồng thời phân biệt quyền cache thông thường với quyền quản trị.
+Never expose Redis directly to the Internet. Restrict listeners, require appropriate authentication and TLS, and distinguish standard cache permissions from administrative permissions.
 
 ### 17.6. Oracle Database
 
-Các điểm cần xem:
-- Oracle Net Listener và listener.ora.
-- Port TCP và endpoint service name.
-- TCPS/TLS và wallet/certificate.
+Items to inspect:
+- Oracle Net Listener and listener.ora.
+- TCP ports and service name endpoints.
+- TCPS/TLS and wallet/certificates.
 - Listener administration.
-- Registration của database service.
-- Authentication và quyền DBA.
-- RAC/cluster interconnect và node communication.
+- Database service registration.
+- Authentication and DBA privileges.
+- RAC/cluster interconnect and node communication.
 
-Bảo vệ listener administration và endpoint quản trị tách biệt với client connection.
+Protect listener administration and management endpoints separately from client connections.
 
-## 18. Connection pooling và giới hạn kết nối
+## 18. Connection pooling and connection limits
 
-Một listener có thể bị quá tải bởi quá nhiều connection hoặc session lâu dài. Connection pool giúp tái sử dụng kết nối nhưng có thể tạo điểm tập trung tài nguyên.
+A listener can be overwhelmed by excessive connections or long-lived sessions. Connection pools help reuse connections, but can create resource concentration points.
 
-Cần kiểm soát:
-- Maximum connection per application/service.
-- Pool size và queue length.
-- Connection timeout và idle timeout.
-- Statement timeout và transaction timeout.
-- Retry/backoff khi database unavailable.
-- Connection leak và session cleanup.
-- Fairness giữa tenant hoặc workload.
-- Giới hạn admin và monitoring session.
+Controls needed:
+- Maximum connections per application/service.
+- Pool size and queue length.
+- Connection timeout and idle timeout.
+- Statement timeout and transaction timeout.
+- Retry/backoff when the database is unavailable.
+- Connection leak and session cleanup handling.
+- Fairness across tenants or workloads.
+- Limits on administrative and monitoring sessions.
 
-### 18.1. Connection exhaustion
+### 18.1. Connection Exhaustion
 
-Một client lỗi hoặc bị lạm dụng có thể tạo nhiều connection khiến ứng dụng hợp lệ không kết nối được. Dùng rate control, pool limit và alert theo baseline.
+A buggy or abused client can open many connections, preventing legitimate applications from connecting. Apply rate controls, pool limits, and baseline-based alerting.
 
-### 18.2. Retry storm
+### 18.2. Retry Storms
 
-Khi database chậm hoặc failover, nhiều client có thể retry đồng thời. Dùng exponential backoff, jitter, circuit breaker và giới hạn retry để giảm tải dồn.
+During database slowdowns or failovers, many clients may retry simultaneously. Use exponential backoff, jitter, circuit breakers, and retry caps to reduce burst load.
 
-### 18.3. Session timeout
+### 18.3. Session Timeouts
 
-Đặt idle/session timeout phù hợp với ứng dụng. Không đóng session hợp lệ quá sớm, nhưng tránh để session không hoạt động chiếm tài nguyên vô thời hạn.
+Set idle/session timeouts appropriate for the application. Avoid closing valid sessions prematurely, while preventing inactive sessions from holding resources indefinitely.
 
-## 19. Logging, audit và phát hiện bất thường
+## 19. Logging, auditing, and anomaly detection
 
-Listener và database engine cung cấp nhiều loại telemetry:
+Listeners and database engines provide several types of telemetry:
 
-- Connection accept/reject.
-- Authentication success/failure.
-- Client address và database user.
-- TLS version hoặc certificate identity nếu có.
-- Connection count, duration và idle session.
-- Query audit theo policy.
-- Privilege change và account lifecycle.
-- Configuration change.
-- Listener start/stop hoặc port change.
-- Replication, failover và cluster event.
+- Connection accept/reject events.
+- Authentication success/failure events.
+- Client addresses and database users.
+- TLS versions or certificate identities if available.
+- Connection counts, durations, and idle sessions.
+- Policy-driven query audits.
+- Privilege changes and account lifecycles.
+- Configuration changes.
+- Listener start/stop or port changes.
+- Replication, failover, and cluster events.
 
-### 19.1. Tín hiệu cần theo dõi
+### 19.1. Signals to Monitor
 
-- Listener bắt đầu bind trên interface mới.
-- Public firewall rule hoặc security group thay đổi.
-- Authentication failure tăng từ một nguồn.
-- Một account kết nối từ subnet hoặc workload lạ.
-- Connection count tăng bất thường.
-- Admin account đăng nhập ngoài lịch.
-- TLS bị hạ cấp hoặc client bỏ xác minh certificate.
-- Replica hoặc cluster member mới xuất hiện.
-- Audit logging bị tắt.
-- Database proxy mở thêm port hoặc đổi backend.
+- A listener starts binding on a new interface.
+- Public firewall rules or security groups change.
+- Authentication failures spike from a source.
+- An account connects from an unfamiliar subnet or workload.
+- Connection counts spike abnormally.
+- Administrative accounts log in outside normal schedules.
+- TLS is downgraded or clients skip certificate verification.
+- New replicas or cluster members appear.
+- Audit logging is disabled.
+- A database proxy opens additional ports or switches backends.
 
-### 19.2. Bảo vệ log
+### 19.2. Protecting Logs
 
-Không ghi password, token hoặc connection string đầy đủ. Query log có thể chứa dữ liệu cá nhân hoặc bí mật nghiệp vụ; cần masking, access control và retention.
+Never log passwords, tokens, or full connection strings. Query logs may contain personal data or business secrets; apply masking, access controls, and retention policies.
 
-### 19.3. Đồng bộ thời gian
+### 19.3. Time Synchronization
 
-Đồng bộ clock giữa app, proxy, database và network device để correlation event chính xác. Ghi timestamp theo chuẩn nhất quán và giữ timezone rõ ràng.
+Synchronize clocks across apps, proxies, databases, and network devices for accurate event correlation. Record timestamps in a consistent standard with clear timezones.
 
-## 20. Quản lý cấu hình và thay đổi listener
+## 20. Managing listener configuration and changes
 
-Thay đổi bind address, port, firewall, certificate hoặc authentication có thể làm thay đổi attack surface và gây gián đoạn.
+Changes to bind addresses, ports, firewalls, certificates, or authentication can alter the attack surface and cause service disruption.
 
-Quy trình thay đổi nên có:
-- Request và lý do nghiệp vụ.
-- Owner và người phê duyệt.
-- Listener/endpoint bị ảnh hưởng.
-- Source CIDR và service identity.
-- TLS/authentication requirement.
-- Impact tới client, replica và monitoring.
+A change process should include:
+- Request and business justification.
+- Owner and approver.
+- Affected listeners/endpoints.
+- Source CIDRs and service identities.
+- TLS/authentication requirements.
+- Impact on clients, replicas, and monitoring.
 - Rollback plan.
-- Validation sau triển khai.
-- Expiry của exception hoặc firewall rule tạm.
+- Post-deployment validation.
+- Expiration for exceptions or temporary firewall rules.
 
-Dùng configuration management hoặc infrastructure as code khi phù hợp. Review drift giữa cấu hình mong muốn và cấu hình đang chạy.
+Use configuration management or infrastructure as code where appropriate. Review drift between desired and running configurations.
 
-## 21. Ứng phó khi database listener bị phơi lộ hoặc xâm nhập
+## 21. Responding when a database listener is exposed or compromised
 
-### Bước 1: Xác nhận endpoint
+### Step 1: Confirm the Endpoint
 
-Ghi database, hostname/IP, port, protocol, owner, cloud account, network path và thời gian phát hiện.
+Record the database, hostname/IP, port, protocol, owner, cloud account, network path, and detection time.
 
-### Bước 2: Bảo toàn bằng chứng
+### Step 2: Preserve Evidence
 
-Thu thập firewall/security group, listener config, authentication log, connection log, database audit, proxy log và change history. Bảo vệ dữ liệu bằng chứng khỏi sửa/xóa.
+Collect firewall/security group rules, listener configs, authentication logs, connection logs, database audits, proxy logs, and change history. Protect evidence from modification or deletion.
 
-### Bước 3: Containment
+### Step 3: Containment
 
-Theo incident commander:
-- Thu hẹp network access hoặc tạm đóng listener bị phơi lộ.
-- Chặn source không được phép.
-- Thu hồi session và credential có nguy cơ bị lộ.
-- Hạn chế quyền quản trị hoặc proxy.
-- Cô lập replica hoặc endpoint phụ nếu liên quan.
-- Không xóa log hoặc database trước khi đánh giá tác động.
+With the incident commander:
+- Narrow network access or temporarily close the exposed listener.
+- Block unauthorized sources.
+- Revoke potentially compromised sessions and credentials.
+- Restrict administrative or proxy access.
+- Isolate related replicas or auxiliary endpoints if involved.
+- Do not delete logs or databases before impact assessment.
 
-### Bước 4: Đánh giá truy cập
+### Step 4: Assess Access
 
-Xác định principal, source IP, session, database, object và query có thể bị ảnh hưởng. Kiểm tra dữ liệu đọc/ghi/xóa, privilege escalation và dấu hiệu exfiltration.
+Identify potentially affected principals, source IPs, sessions, databases, objects, and queries. Check for data reads/writes/deletions, privilege escalation, and signs of exfiltration.
 
-### Bước 5: Khắc phục
+### Step 5: Remediation
 
-- Sửa bind address và firewall rule.
-- Bật authentication và TLS policy.
-- Thu hẹp database role và service account.
-- Xoay credential/certificate.
-- Cập nhật proxy, DNS và endpoint failover.
-- Bật logging/alert còn thiếu.
-- Vá database engine hoặc proxy nếu cần.
+- Fix bind addresses and firewall rules.
+- Enforce authentication and TLS policies.
+- Restrict database roles and service accounts.
+- Rotate credentials/certificates.
+- Update proxies, DNS, and failover endpoints.
+- Enable missing logging/alerts.
+- Patch the database engine or proxy if needed.
 
-### Bước 6: Phục hồi
+### Step 6: Recovery
 
-Kiểm tra kết nối của workload hợp lệ, replication, backup và failover. Xác nhận listener chỉ nhận nguồn được phê duyệt.
+Verify connectivity for legitimate workloads, replication, backups, and failover. Confirm the listener accepts only approved sources.
 
-### Bước 7: Rút kinh nghiệm
+### Step 7: Lessons Learned
 
-Cập nhật inventory, network diagram, owner, baseline và quy trình review firewall. Thêm kiểm tra tự động để phát hiện listener public hoặc bind drift.
+Update the inventory, network diagrams, owners, baselines, and firewall review processes. Add automated checks to detect public listeners or bind drift.
 
-## 22. Quy trình kiểm thử database listener có kiểm soát
+## 22. Controlled database listener testing procedure
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm Scope
 
-Ghi hostname/IP, port, database, environment, source network, principal test, thời gian và thao tác được phép. Không dò quét hoặc thử đăng nhập trên database ngoài phạm vi.
+Record hostnames/IPs, ports, databases, environments, source networks, test principals, timing, and permitted actions. Do not scan or attempt logins on out-of-scope databases.
 
-### Bước 2: Thu thập cấu hình
+### Step 2: Gather Configuration
 
-Lấy listener config, bind address, port, firewall/security group, DNS, proxy, authentication và TLS policy. Ưu tiên quyền read-only.
+Obtain listener configs, bind addresses, ports, firewall/security group rules, DNS, proxies, authentication, and TLS policies. Prefer read-only access.
 
-### Bước 3: Kiểm tra socket trên host
+### Step 3: Inspect Host Sockets
 
-Xác minh process sở hữu listener, địa chỉ bind và port. So sánh với inventory và cấu hình mong muốn.
+Verify the process owning each listener, its bind address, and port. Compare against the inventory and desired configuration.
 
-### Bước 4: Kiểm tra đường mạng
+### Step 4: Verify Network Paths
 
-Từ các source network được phê duyệt, xác minh:
-- Workload hợp lệ kết nối được.
-- Network không được phép không tiếp cận listener.
-- IPv4 và IPv6 tuân theo policy.
-- Public path không tồn tại ngoài exception.
+From approved source networks, verify:
+- Legitimate workloads can connect.
+- Unauthorized networks cannot reach the listener.
+- IPv4 and IPv6 comply with policy.
+- No public paths exist outside approved exceptions.
 
-### Bước 5: Kiểm tra authentication
+### Step 5: Verify Authentication
 
-Dùng account test riêng để xác minh kết nối hợp lệ và account không được phép bị từ chối. Không thử password mặc định hoặc credential của người khác.
+Use a dedicated test account to confirm valid connections succeed and unauthorized accounts are rejected. Do not test default passwords or other users' credentials.
 
-### Bước 6: Kiểm tra TLS
+### Step 6: Verify TLS
 
-Xác minh client yêu cầu TLS, certificate chain và hostname đúng, client không chấp nhận certificate không tin cậy. Kiểm tra cả đường client-to-proxy và proxy-to-database.
+Confirm clients require TLS, validate certificate chains and hostnames, and reject untrusted certificates. Check both client-to-proxy and proxy-to-database paths.
 
-### Bước 7: Kiểm tra quyền database
+### Step 7: Verify Database Privileges
 
-Dùng account test để xác nhận chỉ có thể truy cập database/schema/table được cấp. Không thực hiện thao tác phá hủy hoặc thay đổi dữ liệu production.
+Use the test account to confirm access is limited to granted databases/schemas/tables. Perform no destructive operations or production data modifications.
 
-### Bước 8: Kiểm tra listener phụ
+### Step 8: Check Auxiliary Listeners
 
-Rà soát admin, metrics, replication, cluster, backup và debug endpoint. Xác minh owner, authentication và network scope.
+Review admin, metrics, replication, cluster, backup, and debug endpoints. Verify owners, authentication, and network scope.
 
-### Bước 9: Kiểm tra monitoring
+### Step 9: Verify Monitoring
 
-Tạo kết nối test và một lần xác thực thất bại được phê duyệt để xác minh log/alert. Không tạo lượng lớn lỗi đăng nhập hoặc connection flood.
+Generate a test connection and an approved failed authentication event to confirm logs/alerts trigger. Do not cause large volumes of failed logins or connection floods.
 
-### Bước 10: Ghi bằng chứng
+### Step 10: Record Evidence
 
-Ghi listener ID, source zone, thời điểm, principal test, TLS result, status và owner. Che credential, connection string và dữ liệu nhạy cảm.
+Record listener ID, source zone, timestamp, test principal, TLS result, status, and owner. Redact credentials, connection strings, and sensitive data.
 
-## 23. Ví dụ lệnh kiểm tra read-only
+## 23. Read-only inspection command examples
 
-Các lệnh sau minh họa việc kiểm tra listener và cấu hình trong môi trường được phê duyệt. Chúng không thay thế đánh giá policy hoặc authorization.
+The following commands illustrate inspecting listeners and configurations in an approved environment. They do not replace policy or authorization reviews.
 
-Trên Linux, xem TCP listener và process:
+On Linux, view TCP listeners and processes:
 
 ~~~bash
 ss -lntp
 ~~~
 
-Lọc port PostgreSQL thường gặp:
+Filter a common PostgreSQL port:
 
 ~~~bash
 ss -lntp | grep ':5432'
 ~~~
 
-Trên Windows PowerShell, xem TCP listener:
+On Windows PowerShell, view TCP listeners:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen |
   Select-Object LocalAddress, LocalPort, OwningProcess
 ~~~
 
-Xác định process theo PID trên Windows:
+Identify a process by PID on Windows:
 
 ~~~powershell
 Get-Process -Id 1234
 ~~~
 
-Kiểm tra PostgreSQL readiness từ client được phép:
+Check PostgreSQL readiness from an authorized client:
 
 ~~~bash
 pg_isready -h db.internal.example -p 5432
 ~~~
 
-Kiểm tra kết nối MySQL bằng client với account test:
+Check MySQL connectivity using a client with a test account:
 
 ~~~bash
 mysqladmin --host=db.internal.example --port=3306 --user=healthcheck --connect-timeout=3 ping
 ~~~
 
-Xem Kubernetes Service trong namespace được phép kiểm tra:
+View Kubernetes Services in an authorized namespace:
 
 ~~~bash
 kubectl get services,endpoints,endpointslices -n application-namespace
 ~~~
 
-Các lệnh cần quyền phù hợp và output có thể tiết lộ địa chỉ, process hoặc topology. Che dữ liệu nhạy cảm trước khi lưu báo cáo. Không dùng lệnh này để dò quét phạm vi ngoài phê duyệt.
+These commands require appropriate permissions, and output may reveal addresses, processes, or topology. Redact sensitive data before saving reports. Do not use these commands to scan beyond approved scope.
 
-## 24. Ví dụ thực tế: ứng dụng kết nối PostgreSQL private endpoint
+## 24. Practical example: application connecting to a PostgreSQL private endpoint
 
-Một ứng dụng web chạy trong application subnet và truy cập PostgreSQL managed database qua private endpoint. DBA kết nối qua VPN và bastion. Database có read replica phục vụ reporting.
+A web application runs in an application subnet and accesses a managed PostgreSQL database via a private endpoint. DBAs connect via VPN and a bastion. The database has a read replica serving reporting.
 
-Quy trình đánh giá:
+Assessment workflow:
 
-1. **Lập bản đồ:** xác định app subnet, private DNS, private endpoint, database primary, replica, bastion và firewall.
-2. **Listener:** xác minh database không có public accessibility ngoài exception; listener chỉ nhận nguồn application, bastion và replication cần thiết.
-3. **DNS:** xác nhận hostname phân giải tới private address từ workload và không có record cũ.
-4. **Authentication:** app dùng database role riêng; DBA dùng danh tính cá nhân và MFA qua đường quản trị.
-5. **TLS:** client xác minh CA và hostname; replica và proxy cũng dùng policy tương đương.
-6. **Authorization:** app role chỉ có quyền trên schema cần thiết; reporting role chỉ đọc dữ liệu được cấp.
-7. **Network:** firewall tách app, management và replication traffic.
-8. **Monitoring:** ghi connection, authentication failure, admin activity và listener configuration change.
-9. **Failover:** kiểm thử endpoint mới vẫn dùng private DNS, certificate và policy đúng.
-10. **Evidence:** ghi listener inventory, source allowlist, certificate fingerprint và kết quả kết nối test.
+1. **Mapping:** identify the app subnet, private DNS, private endpoint, primary database, replica, bastion, and firewalls.
+2. **Listener:** verify the database has no public accessibility outside exceptions; listeners accept only required application, bastion, and replication sources.
+3. **DNS:** confirm hostnames resolve to private addresses from workloads with no stale records.
+4. **Authentication:** applications use distinct database roles; DBAs use personal identities and MFA through the administrative path.
+5. **TLS:** clients verify CA and hostname; replicas and proxies follow equivalent policies.
+6. **Authorization:** app roles hold privileges only on required schemas; reporting roles can read only granted data.
+7. **Network:** firewalls separate app, management, and replication traffic.
+8. **Monitoring:** log connections, authentication failures, admin activity, and listener configuration changes.
+9. **Failover:** test that failover endpoints retain private DNS, valid certificates, and proper policies.
+10. **Evidence:** record listener inventory, source allowlists, certificate fingerprints, and test connection results.
 
-Kết quả mong muốn là database chỉ nhận kết nối từ workload và người vận hành hợp lệ, mọi session được xác thực, traffic được bảo vệ và endpoint failover duy trì cùng baseline.
+The desired outcome is that the database accepts connections only from legitimate workloads and operators, every session is authenticated, traffic is protected, and failover endpoints preserve the same baseline.
 
-## 25. Mẫu inventory cho database listener
+## 25. Sample database listener inventory
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 listener_id: CUSTOMER-DB-PRIMARY-01
@@ -856,87 +856,86 @@ owner: data-platform
 review_date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Inventory thật phải phản ánh cấu hình, principal, network path và policy đã được owner xác nhận.
+Values are illustrative only. A real inventory must reflect configurations, principals, network paths, and policies confirmed by the owner.
 
-## 26. Những sai lầm thường gặp
+## 26. Common mistakes
 
-**Cho rằng private subnet là đủ:** workload bị xâm nhập hoặc rule nội bộ quá rộng vẫn có thể truy cập database.
+**Assuming a private subnet is sufficient:** compromised workloads or overly broad internal rules can still reach the database.
 
-**Bind wildcard mà không review:** listener có thể nhận kết nối qua interface ngoài dự kiến.
+**Binding wildcard without review:** listeners may accept connections on unintended interfaces.
 
-**Chỉ kiểm tra IPv4:** IPv6 có thể tạo đường truy cập chưa được bảo vệ.
+**Checking only IPv4:** IPv6 may create an unprotected access path.
 
-**Đổi port để thay authorization:** port không phải cơ chế xác thực hoặc kiểm soát quyền.
+**Changing ports as a substitute for authorization:** ports are not an authentication or access-control mechanism.
 
-**Mở database cho toàn bộ VPC:** allowlist cần dựa trên workload và source thực tế.
+**Opening databases to the entire VPC:** allowlists must reflect actual workloads and sources.
 
-**Dùng tài khoản superuser trong ứng dụng:** làm tăng tác động khi credential bị lộ.
+**Using superuser accounts in applications:** increases blast radius if credentials leak.
 
-**Tắt TLS vì traffic nội bộ:** mạng nội bộ vẫn có thể bị nghe lén hoặc chuyển hướng.
+**Disabling TLS for internal traffic:** internal networks can still face eavesdropping or traffic redirection.
 
-**Chỉ mã hóa mà không verify certificate:** client có thể kết nối tới server giả.
+**Encrypting without verifying certificates:** clients may connect to impersonating servers.
 
-**Tin proxy mà bỏ qua backend hop:** đoạn proxy-to-database có thể không được mã hóa hoặc xác thực.
+**Trusting proxies while ignoring backend hops:** the proxy-to-database segment may lack encryption or authentication.
 
-**Quên listener phụ:** admin, metrics, replication và debug port có thể mở đường quản trị.
+**Forgetting auxiliary listeners:** admin, metrics, replication, and debug ports can expose administrative paths.
 
-**Không kiểm tra DNS failover:** endpoint thay thế có thể thiếu certificate, firewall hoặc logging.
+**Not testing DNS failover:** fallback endpoints may lack certificates, firewalls, or logging.
 
-**Bật public access tạm rồi quên:** exception cần owner, expiry và giám sát.
+**Enabling temporary public access and forgetting it:** exceptions require an owner, expiration, and monitoring.
 
-**Chỉ bật control-plane audit:** không đủ để biết ai đã kết nối hoặc đọc dữ liệu.
+**Enabling only control-plane auditing:** insufficient to know who connected or read data.
 
-**Cho rằng read replica ít nhạy cảm:** replica thường chứa dữ liệu tương tự primary và cần bảo vệ tương đương.
+**Treating read replicas as less sensitive:** replicas usually contain data similar to the primary and require equivalent protection.
 
-## 27. Checklist rà soát database listener
+## 27. Database listener review checklist
 
-- [ ] Đã kiểm kê listener chính, replica, admin, metrics, replication và proxy.
-- [ ] Mỗi listener có hostname/IP, port, protocol, owner và purpose.
-- [ ] Bind address chỉ gồm interface cần thiết.
-- [ ] IPv4 và IPv6 được kiểm tra riêng.
-- [ ] Public exposure được chặn hoặc có exception được phê duyệt.
-- [ ] Firewall/security group dùng allowlist nguồn cụ thể.
-- [ ] App, management, replication và backup traffic được phân tách.
-- [ ] DNS, CNAME, private zone và failover endpoint được rà soát.
-- [ ] Authentication bắt buộc và account mặc định được xử lý.
-- [ ] Workload dùng database identity riêng và least privilege.
-- [ ] Không dùng superuser trong ứng dụng thông thường.
-- [ ] TLS được yêu cầu theo policy.
-- [ ] Client xác minh certificate chain và hostname.
-- [ ] Proxy-to-database hop được bảo vệ.
-- [ ] Admin và metrics listener có authentication và network scope riêng.
-- [ ] Replication node và credential được xác minh.
-- [ ] Connection pool, rate và timeout có giới hạn.
-- [ ] Managed database public access và private endpoint được kiểm tra.
-- [ ] Kubernetes Service và NetworkPolicy không expose listener ngoài ý muốn.
-- [ ] Connection, authentication và configuration event được ghi nhận.
-- [ ] Log không chứa password, token hoặc connection string đầy đủ.
-- [ ] Có cảnh báo cho listener mới, bind drift và public rule change.
-- [ ] Có quy trình ứng phó khi listener bị phơi lộ.
-- [ ] Kiểm thử từ nguồn hợp lệ và không hợp lệ đã được ghi bằng chứng.
-- [ ] Owner, exception expiry và lịch review được cập nhật.
+- [ ] Inventoried primary, replica, admin, metrics, replication, and proxy listeners.
+- [ ] Each listener has hostname/IP, port, protocol, owner, and purpose.
+- [ ] Bind addresses include only necessary interfaces.
+- [ ] IPv4 and IPv6 reviewed separately.
+- [ ] Public exposure blocked or governed by an approved exception.
+- [ ] Firewalls/security groups use specific source allowlists.
+- [ ] App, management, replication, and backup traffic are separated.
+- [ ] DNS, CNAMEs, private zones, and failover endpoints reviewed.
+- [ ] Authentication is mandatory and default accounts are addressed.
+- [ ] Workloads use distinct database identities and least privilege.
+- [ ] Superuser accounts are not used in normal applications.
+- [ ] TLS is enforced per policy.
+- [ ] Clients verify certificate chains and hostnames.
+- [ ] Proxy-to-database hops are protected.
+- [ ] Admin and metrics listeners have dedicated authentication and network scopes.
+- [ ] Replication nodes and credentials are verified.
+- [ ] Connection pools, rates, and timeouts have limits.
+- [ ] Managed database public access and private endpoints inspected.
+- [ ] Kubernetes Services and NetworkPolicies do not unintentionally expose listeners.
+- [ ] Connection, authentication, and configuration events are logged.
+- [ ] Logs contain no passwords, tokens, or full connection strings.
+- [ ] Alerts exist for new listeners, bind drift, and public rule changes.
+- [ ] Incident response procedure exists for exposed listeners.
+- [ ] Testing from valid and invalid sources is documented with evidence.
+- [ ] Owners, exception expirations, and review schedules are up to date.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Database listener là điểm tiếp nhận kết nối tới data store và có ảnh hưởng trực tiếp tới khả năng bảo vệ dữ liệu. Attack surface gồm bind address, port, IPv4/IPv6, DNS, firewall, private endpoint, proxy, authentication, TLS, database role, listener quản trị, replication và monitoring.
+Database listeners are the connection entry points to data stores and directly affect data protection. The attack surface spans bind addresses, ports, IPv4/IPv6, DNS, firewalls, private endpoints, proxies, authentication, TLS, database roles, administrative listeners, replication, and monitoring.
 
-Thiết kế an toàn cần chỉ mở listener cho workload và người vận hành có nhu cầu, dùng allowlist và segmentation rõ ràng, yêu cầu authentication, xác minh TLS ở cả client và các hop trung gian, đồng thời tách quyền ứng dụng khỏi quyền quản trị. Inventory và giám sát cần bao phủ cả listener phụ, endpoint failover và data-plane connection event. Kiểm thử từ nhiều network zone bằng principal riêng giúp xác nhận đường truy cập thực tế khớp với policy.
+Secure design requires opening listeners only to workloads and operators with a legitimate need, using clear allowlists and segmentation, enforcing authentication, verifying TLS at both clients and intermediate hops, and separating application privileges from administrative privileges. Inventories and monitoring must cover auxiliary listeners, failover endpoints, and data-plane connection events. Controlled testing from multiple network zones using dedicated principals confirms actual access paths match policy.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-- **Database listener:** thành phần lắng nghe kết nối tới database.
-- **Bind address:** địa chỉ/interface mà process lắng nghe.
-- **Wildcard bind:** cấu hình lắng nghe trên mọi interface phù hợp.
-- **Network segmentation:** phân chia mạng thành vùng có quyền truy cập khác nhau.
-- **Private endpoint:** endpoint truy cập dịch vụ qua network private.
-- **Database proxy:** thành phần trung gian nhận và chuyển tiếp kết nối database.
-- **Connection pooler:** thành phần quản lý và tái sử dụng database connection.
-- **mTLS:** mutual TLS, cơ chế xác thực hai chiều bằng certificate.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-- **Replication listener:** listener phục vụ đồng bộ dữ liệu giữa database node.
-- **Failover endpoint:** endpoint dùng khi chuyển dịch vụ sang instance/region dự phòng.
-- **Data plane:** mặt phẳng thực hiện kết nối và truy vấn dữ liệu.
-- **Control plane:** mặt phẳng quản lý cấu hình, quyền và tài nguyên.
-- **Connection exhaustion:** tình trạng cạn số lượng connection khả dụng.
-- **NetworkPolicy:** policy Kubernetes giới hạn traffic tới/từ Pod.
-
+- **Database listener:** component listening for connections to a database.
+- **Bind address:** address/interface on which a process listens.
+- **Wildcard bind:** configuration listening on all applicable interfaces.
+- **Network segmentation:** dividing a network into zones with distinct access permissions.
+- **Private endpoint:** endpoint accessing a service over a private network.
+- **Database proxy:** intermediary receiving and forwarding database connections.
+- **Connection pooler:** component managing and reusing database connections.
+- **mTLS:** mutual TLS, two-way certificate-based authentication.
+- **Least privilege:** granting only the minimum required permissions.
+- **Replication listener:** listener serving data synchronization between database nodes.
+- **Failover endpoint:** endpoint used when failing over to a standby instance/region.
+- **Data plane:** plane executing connections and data queries.
+- **Control plane:** plane managing configurations, permissions, and resources.
+- **Connection exhaustion:** condition where available connections are depleted.
+- **NetworkPolicy:** Kubernetes policy restricting traffic to/from Pods.

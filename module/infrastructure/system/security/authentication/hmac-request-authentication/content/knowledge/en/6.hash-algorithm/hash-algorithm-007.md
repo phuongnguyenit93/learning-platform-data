@@ -1,98 +1,98 @@
-# Provider support: kiểm tra thuật toán hash và HMAC trong Java
+# Provider Support: Checking Hash and HMAC Algorithms in Java
 
-> **Chương:** Hash algorithm  
-> **Bài học:** Provider support  
-> **Bối cảnh:** Thiết kế xác thực HTTP request bằng **HMAC** với shared secret. Hai bên xây dựng canonical request từ method, URI, các header và/hoặc body theo hợp đồng ký. Bài này tập trung vào câu hỏi: **môi trường Java thực tế có provider nào hỗ trợ SHA-256 và HmacSHA256, cách chọn provider ra sao, và làm thế nào phát hiện lỗi cấu hình trước khi nhận lưu lượng?**
+> **Chapter:** Hash algorithm  
+> **Lesson:** Provider support  
+> **Context:** Designing HTTP request authentication with **HMAC** and a shared secret. Both parties build a canonical request from method, URI, headers, and/or body per a signing contract. This lesson focuses on: **in a real Java environment, which providers support SHA-256 and HmacSHA256, how providers are selected, and how to catch configuration errors before serving traffic?**
 
-## 1. Provider support nghĩa là gì?
+## 1. What Does Provider Support Mean?
 
-Java có kiến trúc mật mã mở rộng được gọi là **Java Cryptography Architecture (JCA)**. Ứng dụng thường thao tác qua các API chuẩn như:
+Java features an extensible cryptographic architecture called **Java Cryptography Architecture (JCA)**. Applications typically use standard APIs such as:
 
-- `java.security.MessageDigest`: tính **hash không khóa**, ví dụ SHA-256 của raw HTTP body.
-- `javax.crypto.Mac`: tính **Message Authentication Code có khóa**, ví dụ HMAC-SHA256 cho chuỗi byte cần ký.
-- `java.security.Security`: truy vấn các provider đã đăng ký trong môi trường chạy.
-- `java.security.Provider`: mô tả một nhà cung cấp triển khai các dịch vụ/thuật toán mật mã.
+- `java.security.MessageDigest`: computes an **unkeyed hash**, e.g., SHA-256 of raw HTTP body bytes.
+- `javax.crypto.Mac`: computes a **keyed Message Authentication Code**, e.g., HMAC-SHA256 over the byte sequence to sign.
+- `java.security.Security`: queries providers registered in the runtime environment.
+- `java.security.Provider`: describes a provider supplying implementations of cryptographic services/algorithms.
 
-**Provider** là thành phần cung cấp triển khai thật của thuật toán cho API JCA/JCE. Ứng dụng gọi `MessageDigest.getInstance("SHA-256")` nhưng một provider cụ thể sẽ thực hiện phép băm. Tương tự, `Mac.getInstance("HmacSHA256")` lấy một implementation MAC do provider cung cấp.
+A **provider** supplies the actual implementation of an algorithm for JCA/JCE APIs. Your application calls `MessageDigest.getInstance("SHA-256")`, and a concrete provider executes the hash. Likewise, `Mac.getInstance("HmacSHA256")` obtains a MAC implementation supplied by a provider.
 
-Từ **support** không nên chỉ hiểu là “tên thuật toán xuất hiện trong tài liệu”. Cần phân biệt:
+**Support** should not be read merely as "the algorithm name appears in docs." Distinguish four levels:
 
-1. **API support:** Java có kiểu API `MessageDigest` và `Mac` để yêu cầu phép tính.
-2. **Algorithm registration:** provider đã đăng ký dịch vụ `MessageDigest.SHA-256` hoặc `Mac.HmacSHA256`.
-3. **Operational support:** provider thực sự cho phép tạo instance, khởi tạo bằng loại key/parameters phù hợp và thực hiện phép tính trong cấu hình runtime hiện tại.
-4. **Policy/compliance support:** thuật toán, key, chế độ và provider được phép dùng theo chính sách môi trường, ví dụ cấu hình FIPS nếu tổ chức áp dụng.
+1. **API support:** Java exposes `MessageDigest` and `Mac` APIs to request computations.
+2. **Algorithm registration:** a provider has registered `MessageDigest.SHA-256` or `Mac.HmacSHA256`.
+3. **Operational support:** the provider actually allows instantiating the engine, initializing it with the appropriate key/parameters, and computing results in the current runtime configuration.
+4. **Policy/compliance support:** the algorithm, key, mode, and provider are permitted by environmental policy, such as FIPS configuration if enforced by the organization.
 
-Một provider có thể **quảng cáo** thuật toán nhưng từ chối một kiểu key nhất định hoặc không sẵn sàng khi cấu hình bảo mật chưa thỏa mãn. Vì vậy, vừa phải **khám phá**, vừa phải **thử hoạt động thực tế**.
+A provider may **advertise** an algorithm yet reject a specific key type or fail when security policies are unmet. Therefore, you must both **discover** registrations and **exercise real operations**.
 
-## 2. Phân biệt support của `MessageDigest` với `Mac`
+## 2. Distinguishing `MessageDigest` Support from `Mac` Support
 
-HMAC-SHA256 sử dụng SHA-256 làm hàm băm bên trong, nhưng hai dịch vụ JCA có **tên và mục đích khác nhau**.
+HMAC-SHA256 uses SHA-256 internally, yet the two JCA services have **different names and purposes**.
 
-| Bài toán | Service type | Tên thuật toán thường dùng | API yêu cầu | Input / output |
+| Task | Service type | Standard algorithm name | Required API | Input / output |
 | --- | --- | --- | --- | --- |
-| Hash raw body | `MessageDigest` | `SHA-256` | `MessageDigest.getInstance("SHA-256")` | Body bytes → digest 32 byte. |
-| Tạo HMAC cho signing input | `Mac` | `HmacSHA256` | `Mac.getInstance("HmacSHA256")` | Secret bytes + signing bytes → tag 32 byte. |
-| Kiểm chữ ký HMAC | `Mac` | `HmacSHA256` | `Mac.init(key)`, `Mac.doFinal(...)` | Tính tag dự kiến rồi so sánh với tag được gửi. |
-| Mã hóa tag cho header | Không phải service hash/MAC | Base64URL / hex | `java.util.Base64` hoặc `HexFormat` | Tag bytes → text trên wire. |
+| Hash raw body | `MessageDigest` | `SHA-256` | `MessageDigest.getInstance("SHA-256")` | Body bytes → 32-byte digest. |
+| Compute HMAC over signing input | `Mac` | `HmacSHA256` | `Mac.getInstance("HmacSHA256")` | Secret bytes + signing bytes → 32-byte tag. |
+| Verify HMAC signature | `Mac` | `HmacSHA256` | `Mac.init(key)`, `Mac.doFinal(...)` | Compute expected tag and compare against received tag. |
+| Encode tag for header | Not a hash/MAC service | Base64URL / hex | `java.util.Base64` or `HexFormat` | Tag bytes → text on the wire. |
 
-**Không đánh đồng `SHA-256` với `HmacSHA256`.** Một provider hỗ trợ dịch vụ `MessageDigest/SHA-256` chưa chắc đã đăng ký `Mac/HmacSHA256`. Chúng có thể đến từ **hai provider khác nhau**. Đừng suy luận “SHA-256 có sẵn thì HMAC chắc chắn hoạt động” mà bỏ qua bước kiểm tra MAC.
+**Do not conflate `SHA-256` with `HmacSHA256`.** A provider supporting `MessageDigest/SHA-256` does not necessarily register `Mac/HmacSHA256`. They can even come from **two separate providers**. Never infer "SHA-256 is available, so HMAC will surely work" and skip checking MAC support.
 
-Tên thuật toán tiêu chuẩn của Java có tính quy ước. Dùng chính xác `SHA-256` cho `MessageDigest` và `HmacSHA256` cho `Mac`. Những biến thể chuỗi như `HMAC-SHA256`, `SHA256` hoặc tên alias do nhà cung cấp tự thêm có thể **không được đăng ký đồng nhất**; chỉ dựa vào alias khi đã kiểm thử trên môi trường triển khai.
+Java's standard algorithm names are specific conventions. Use exact `SHA-256` for `MessageDigest` and `HmacSHA256` for `Mac`. Variants like `HMAC-SHA256`, `SHA256`, or vendor-added aliases may **not be registered consistently**; rely on aliases only after verifying them in the target deployment environment.
 
-### Hash khác HMAC về an ninh
+### Hash vs. HMAC Security Semantics
 
 ```text
 bodyDigest  = SHA-256(rawBodyBytes)
 tag         = HMAC-SHA256(sharedSecretBytes, bytesToSign)
 
-bytesToSign = canonical request và metadata theo hợp đồng ký,
-              có thể chứa bodyDigest và các trường HTTP quan trọng.
+bytesToSign = canonical request and metadata per signing contract,
+              which may include bodyDigest and critical HTTP fields.
 ```
 
-`bodyDigest` là dấu vân tay byte **không dùng khóa**: bất kỳ ai có body đều có thể tính lại. `tag` dùng secret để xác thực các **byte thực sự được ký**. HMAC không mã hóa HTTP body và không tự chống replay; cần HTTPS/TLS, timestamp/nonce được ký và kiểm tra phân quyền sau xác thực.
+`bodyDigest` is an **unkeyed** byte fingerprint: anyone with the body can recompute it. `tag` uses the secret to authenticate **the exact signed bytes**. HMAC does not encrypt the HTTP body and does not prevent replay on its own; HTTPS/TLS, signed timestamps/nonces, and post-auth authorization are still required.
 
-## 3. Runtime chọn provider như thế nào?
+## 3. How Does the Runtime Select a Provider?
 
-Ứng dụng Java thường viết:
+Java applications commonly write:
 
 ```java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 Mac mac = Mac.getInstance("HmacSHA256");
 ```
 
-Khi không chỉ định provider, JCA/JCE tìm implementation phù hợp trong **danh sách provider và quy tắc ưu tiên hiệu lực của runtime**. Các provider đang đăng ký, thứ tự/ưu tiên lựa chọn, JDK/distribution, chính sách an ninh và cấu hình khởi động có thể ảnh hưởng đến kết quả.
+When no provider is specified, JCA/JCE searches for a matching implementation across the **effective registered provider list and priority rules of the runtime**. Registered providers, preference order, JDK/distribution, security policies, and startup flags all affect which provider is chosen.
 
-Không nên mặc định mọi JVM đều dùng một provider có tên cụ thể như `SUN` hoặc `SunJCE`. Đó là những tên gắn với một số bản phân phối/cấu hình; môi trường khác, nhất là có hardware security module (HSM) hoặc chế độ FIPS, có thể khác.
+Never assume every JVM uses a specifically named provider like `SUN` or `SunJCE`. Those names belong to certain distributions/configurations; other environments, especially those with hardware security modules (HSM) or FIPS mode, can differ.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng gọi getInstance(algorithm)"] --> B["JCA/JCE xem cấu hình provider hiệu lực"]
-    B --> C{"Có provider đáp ứng service + algorithm?"}
-    C -->|Không| X["NoSuchAlgorithmException"]
-    C -->|Có| D["Tạo engine instance"]
-    D --> E{"Key / parameters / policy phù hợp?"}
-    E -->|Không| F["Lỗi init / provider / policy"]
-    E -->|Có| G["Tính digest hoặc MAC"]
-    G --> H["Kiểm kết quả bằng known-answer test"]
+    A["App calls getInstance(algorithm)"] --> B["JCA/JCE checks effective provider configuration"]
+    B --> C{"Provider supports service + algorithm?"}
+    C -->|No| X["NoSuchAlgorithmException"]
+    C -->|Yes| D["Create engine instance"]
+    D --> E{"Key / parameters / policy valid?"}
+    E -->|No| F["Init / provider / policy error"]
+    E -->|Yes| G["Compute digest or MAC"]
+    G --> H["Verify result via known-answer test"]
 ```
 
-**Điểm đặc biệt của `Mac`:** một số implementation JCE có thể **trì hoãn việc chọn provider cuối cùng cho tới khi `init(key)`**, để chọn triển khai chấp nhận kiểu key được cung cấp. Vì vậy, nếu muốn ghi log provider thực tế được dùng, nên đọc `mac.getProvider()` **sau khi `mac.init(key)`**. Tự gọi `getProvider()` quá sớm trong một số runtime còn có thể làm thay đổi quá trình lựa chọn provider.
+**Special behavior of `Mac`:** some JCE implementations **defer final provider selection until `init(key)`** so they can pick an implementation accepting the supplied key type. Thus, to log the actual provider used, read `mac.getProvider()` **after calling `mac.init(key)`**. Calling `getProvider()` too early in some runtimes can even alter provider resolution.
 
-## 4. Các API để khám phá khả năng hỗ trợ
+## 4. APIs for Discovering Provider Support
 
-| API | Ý nghĩa | Giới hạn cần biết |
+| API | Meaning | Limitations to know |
 | --- | --- | --- |
-| `Security.getProviders()` | Liệt kê các provider đang đăng ký theo thứ tự hiển thị của runtime. | Chưa chứng minh một thuật toán cụ thể có chạy được với key của ứng dụng. |
-| `Security.getAlgorithms("MessageDigest")` | Liệt kê tên thuật toán digest được quảng cáo. | Chỉ mang tính khám phá; không thay bước tính thử. |
-| `Security.getAlgorithms("Mac")` | Liệt kê các tên MAC được quảng cáo. | Tập tên không cho biết key/parameter nào được chấp nhận. |
-| `provider.getService("MessageDigest", "SHA-256")` | Kiểm tra provider có đăng ký service digest tương ứng. | Provider có thể bị giới hạn bởi cấu hình runtime/chính sách. |
-| `provider.getService("Mac", "HmacSHA256")` | Kiểm tra đăng ký service MAC phù hợp. | Cần `init(secret)` và tính HMAC thật để xác minh hoạt động. |
-| `MessageDigest.getInstance("SHA-256")` | Nhận digest engine theo lựa chọn mặc định. | Có thể ném `NoSuchAlgorithmException`. |
-| `Mac.getInstance("HmacSHA256")` | Nhận MAC engine theo lựa chọn mặc định. | Chỉ có đối tượng chưa đủ; còn phải `init(key)`. |
-| `getInstance(algorithm, provider)` | Buộc chọn provider bằng tên hoặc đối tượng provider. | Provider phải hiện diện và cung cấp thuật toán; có thể làm mất tính di động. |
-| `engine.getProvider()` | Xác định provider gắn với instance. | Với `Mac`, nên đọc sau `init(key)` nếu muốn biết provider thực sự chọn được. |
+| `Security.getProviders()` | Lists registered providers in runtime preference order. | Does not prove a specific algorithm works with your application's keys. |
+| `Security.getAlgorithms("MessageDigest")` | Lists advertised digest algorithm names. | Discovery only; does not replace executing a real calculation. |
+| `Security.getAlgorithms("Mac")` | Lists advertised MAC names. | Name list does not indicate which key/parameter types are accepted. |
+| `provider.getService("MessageDigest", "SHA-256")` | Checks whether the provider registers the digest service. | Provider may still be restricted by runtime config/policy. |
+| `provider.getService("Mac", "HmacSHA256")` | Checks registration of the MAC service. | Must call `init(secret)` and compute a real HMAC to verify operation. |
+| `MessageDigest.getInstance("SHA-256")` | Obtains default digest engine. | Can throw `NoSuchAlgorithmException`. |
+| `Mac.getInstance("HmacSHA256")` | Obtains default MAC engine. | Having an instance isn't enough; must still call `init(key)`. |
+| `getInstance(algorithm, provider)` | Pins a provider by name or `Provider` object. | Provider must be present and support the algorithm; reduces portability. |
+| `engine.getProvider()` | Returns the provider bound to an instance. | For `Mac`, inspect after `init(key)` to see the actually chosen provider. |
 
-Ví dụ truy vấn tên thuật toán:
+Example querying algorithm names:
 
 ```java
 import java.security.Security;
@@ -105,17 +105,17 @@ System.out.println("MessageDigest algorithms: " + digests);
 System.out.println("Mac algorithms: " + macs);
 ```
 
-Đoạn này dùng để **chẩn đoán**, không nên là bước duy nhất quyết định “deploy sẵn sàng”. Danh sách có thể dài, chứa nhiều thuật toán không phù hợp với chính sách bảo mật; **không tự động chọn thuật toán đầu tiên** mà runtime hỗ trợ.
+This snippet is for **diagnostics**, not a sole gate for "deployment ready." Lists can be long and contain algorithms disallowed by security policy; **never automatically pick the first algorithm** supported by the runtime.
 
-## 5. Chương trình Java 17+ kiểm tra provider thật
+## 5. Java 17+ Program to Verify Real Provider Support
 
-Chương trình sau chạy độc lập, chỉ sử dụng thư viện Java chuẩn. Nó:
+The standalone program below uses only the Java standard library. It:
 
-1. Liệt kê provider nào đăng ký `SHA-256` (MessageDigest) và `HmacSHA256` (Mac).
-2. Tính SHA-256 trên chuỗi ASCII `abc` và so với giá trị chuẩn.
-3. Khởi tạo HmacSHA256 bằng khóa **chỉ dành cho test** và tính test vector đã công bố trong RFC 4231.
-4. In provider thực tế của từng engine **sau khi khởi tạo MAC**.
-5. Báo lỗi nếu thuật toán không có, khởi tạo không thành công hoặc kết quả không khớp.
+1. Lists providers registering `SHA-256` (MessageDigest) and `HmacSHA256` (Mac).
+2. Computes SHA-256 on ASCII string `abc` and checks against the standard value.
+3. Initializes HmacSHA256 with a **test-only** key and computes the published RFC 4231 test vector.
+4. Prints each engine's actual provider **after MAC initialization**.
+5. Fails if an algorithm is missing, initialization fails, or outputs mismatch.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -183,37 +183,37 @@ public final class JcaProviderSupportProbe {
 }
 ```
 
-Cách chạy trên Java 17+ khi đã có file chứa class tương ứng:
+How to run on Java 17+ once saved to the corresponding class file:
 
 ```bash
 javac JcaProviderSupportProbe.java
 java JcaProviderSupportProbe
 ```
 
-**Đọc kết quả:**
+**Interpreting results:**
 
-- Có dòng `PASS`: hai engine được chọn đã tính đúng hai known-answer test. Điều này xác nhận thuật toán **cơ bản hoạt động** với bộ test; chưa thay thế kiểm thử integration qua HTTP/gateway.
-- `NoSuchAlgorithmException`: cấu hình runtime hiện tại không tìm được implementation phù hợp cho tên và service yêu cầu.
-- `InvalidKeyException` hoặc lỗi khởi tạo: provider không chấp nhận key/điều kiện khởi tạo được dùng.
-- `IllegalStateException` ở phép đối chiếu: kết quả không khớp test vector; không nên tiếp tục phục vụ request HMAC khi chưa điều tra.
-- `ProviderException` hoặc lỗi phụ thuộc môi trường: provider có thể gặp vấn đề trong cấu hình runtime, thiết bị HSM hoặc chính sách bảo mật.
+- `PASS` printed: both chosen engines passed both known-answer tests. This confirms the algorithms **fundamentally work** for those tests; it does not replace HTTP/gateway integration tests.
+- `NoSuchAlgorithmException`: current runtime configuration cannot find a matching implementation for the requested name and service.
+- `InvalidKeyException` or init error: provider rejects the key or initialization conditions used.
+- `IllegalStateException` on comparison: output mismatched the test vector; do not serve HMAC traffic until investigated.
+- `ProviderException` or environment-dependent failure: provider encountered issues in runtime config, HSM device, or security policy.
 
-**Không sử dụng `testKey` của ví dụ làm secret thực tế.** Bài kiểm thử chạy với khóa công khai cố định chỉ nhằm chứng minh cách provider tính thuật toán. Khóa production cần entropy cao, phạm vi sử dụng cụ thể và quy trình quản lý riêng.
+**Never use the example's `testKey` as a real secret.** This test uses a fixed public key solely to prove algorithm computation. Production keys need high entropy, explicit scope, and dedicated lifecycle management.
 
-### Vì sao kiểm tra đăng ký chưa đủ?
+### Why Checking Registration Is Not Enough
 
-Một provider có thể trả về `getService("Mac", "HmacSHA256") != null`, nhưng khi `init` bằng loại khóa của ứng dụng, chính sách hoặc thiết bị từ chối. Ngược lại, provider cũng có thể cần cấu hình/đăng ký đúng cách trước khi được JCA lựa chọn. Hãy kiểm tra trên **chính artifact/JDK/container/cấu hình sẽ chạy production** và thử với loại key thực tế mà hệ thống sử dụng, đồng thời tránh làm lộ secret.
+A provider may return `getService("Mac", "HmacSHA256") != null`, yet reject `init` with your application's key type due to policy or hardware restrictions. Conversely, a provider may need specific configuration/registration before JCA selects it. Test on **the exact artifact/JDK/container/config intended for production** using realistic key types, while avoiding secret exposure.
 
-## 6. Buộc chọn provider khi nào?
+## 6. When Should You Pin a Provider?
 
-Có hai cách chọn provider:
+There are two ways to resolve a provider:
 
 ```java
-// Lựa chọn theo cấu hình runtime: linh hoạt khi triển khai nhiều môi trường.
+// Runtime-configured resolution: portable across environments.
 Mac defaultMac = Mac.getInstance("HmacSHA256");
 
-// Lựa chọn tường minh: providerName đến từ cấu hình đáng tin cậy,
-// KHÔNG lấy từ header thuật toán do HTTP client gửi.
+// Explicit pinning: providerName comes from trusted config,
+// NEVER from an algorithm header sent by an HTTP client.
 String providerName = configuredProviderName;
 Provider selected = Security.getProvider(providerName);
 if (selected == null) {
@@ -223,50 +223,50 @@ if (selected == null) {
 Mac pinnedMac = Mac.getInstance("HmacSHA256", selected);
 ```
 
-Đoạn trên giả định `configuredProviderName` là cấu hình đã được ứng dụng cung cấp và xác thực; nó minh họa ý tưởng, không phải chương trình độc lập. Nếu provider được chỉ định **không tồn tại** hoặc **không hỗ trợ HmacSHA256**, phải báo lỗi cấu hình. **Không tự âm thầm fallback sang provider bất kỳ** khi yêu cầu của hệ thống là sử dụng provider đã được phê duyệt.
+This snippet assumes `configuredProviderName` comes from validated application config; it illustrates the pattern rather than forming a standalone program. If the pinned provider **does not exist** or **does not support HmacSHA256**, fail with a configuration error. **Never silently fall back to an arbitrary provider** when system policy mandates an approved provider.
 
-| Chiến lược | Ưu điểm | Đổi lại / điều kiện |
+| Strategy | Pros | Trade-offs / conditions |
 | --- | --- | --- |
-| **Không chỉ định provider** | Mã nguồn linh hoạt, dễ chạy trên nhiều JDK. | Phải kiểm soát và ghi nhận provider thực tế của môi trường; kiểm thử sau mỗi thay đổi runtime. |
-| **Chỉ định provider qua cấu hình tin cậy** | Kiểm soát chính xác implementation theo yêu cầu vận hành/chính sách. | Provider phải được cài, đăng ký và hỗ trợ key/algorithm; thay môi trường cần cấu hình tương ứng. |
-| **Dùng provider HSM/KMS đặc thù** | Có thể giới hạn khả năng truy cập khóa thô và tuân thủ chính sách phần cứng. | Key có thể là handle không xuất được; `SecretKeySpec` bằng byte thô không nhất thiết dùng được; cần kiểm thử `init` thực tế. |
+| **Do not pin provider** | Portable code across many JDKs. | Must track and audit actual runtime provider; retest on every runtime change. |
+| **Pin provider via trusted config** | Enforces exact implementation per operational/compliance policy. | Provider must be installed, registered, and support the key/algorithm; environment changes need config updates. |
+| **Use dedicated HSM/KMS provider** | Keeps raw key material inaccessible and meets hardware compliance. | Keys may be non-exportable handles; raw-byte `SecretKeySpec` may fail; test real `init` behavior. |
 
-Trong ứng dụng nhiều môi trường, **không hard-code tên provider của một JDK cụ thể** nếu không có yêu cầu kỹ thuật. Ngược lại, nếu có yêu cầu kiểm soát provider, **không thả nổi lựa chọn** hoặc tự đổi provider khi lỗi mà không có quyết định vận hành rõ ràng.
+In multi-environment applications, **do not hardcode a specific JDK's provider name** unless technically required. Conversely, when provider control is required, **do not leave selection unpinned** or silently switch providers on failure without explicit operational approval.
 
-### HMAC và digest có thể chọn hai provider khác nhau
+### HMAC and Digest Can Use Different Providers
 
-Ví dụ, `MessageDigest.getInstance("SHA-256")` có thể thuộc provider X trong khi `Mac.getInstance("HmacSHA256")` thuộc provider Y. Đây không tự động là lỗi: hai dịch vụ có thể được thực thi độc lập. Quan trọng là chúng thực hiện đúng thuật toán, chấp nhận khóa/byte theo hợp đồng, và đáp ứng chính sách.
+For example, `MessageDigest.getInstance("SHA-256")` might resolve to provider X while `Mac.getInstance("HmacSHA256")` resolves to provider Y. This is not automatically a bug: the two services operate independently. What matters is that both compute the right algorithm, accept keys/bytes per contract, and comply with policy.
 
-**Kết quả HMAC-SHA256 phải giống nhau về mặt byte** khi dùng cùng secret, cùng signing input và thuật toán được triển khai đúng, bất kể provider là gì. Nếu client và server cho tag khác nhau, ưu tiên kiểm tra **byte canonical request, key material, encoding, signed headers và body digest** trước khi quy kết cho provider.
+**HMAC-SHA256 output must be byte-identical** given the same secret, signing input, and compliant algorithm implementation regardless of provider. When client and server produce differing tags, inspect **canonical request bytes, key material, encoding, signed headers, and body digest** before blaming the provider.
 
-## 7. Những lỗi provider thường gặp khi xác thực HTTP request
+## 7. Common Provider Errors in HTTP Request Authentication
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra / hướng giải quyết |
+| Symptom | Common cause | Check / resolution |
 | --- | --- | --- |
-| `NoSuchAlgorithmException: HmacSHA256` | Service MAC chưa được đăng ký hoặc bị giới hạn trong runtime. | Xem `Security.getAlgorithms("Mac")`, provider list và cấu hình hiệu lực; thử `Mac.getInstance(...)`. |
-| `NoSuchAlgorithmException: SHA-256` | Không tìm được service digest cần thiết. | Kiểm tra runtime, `MessageDigest` provider và thuật toán đúng tên. |
-| `NoSuchProviderException` khi chỉ định tên provider | Tên được cấu hình không tồn tại trong danh sách provider. | Kiểm tra tên provider thực tế, cấu hình đăng ký, môi trường container. |
-| `InvalidKeyException` tại `mac.init(key)` | Key sai định dạng/loại/độ dài, provider yêu cầu key đặc thù, policy từ chối. | Kiểm tra key được cung cấp bởi registry/secret store và khả năng tương thích provider. |
-| `InvalidAlgorithmParameterException` (khi dùng overload có parameters) | Tham số không được hỗ trợ cho thuật toán/provider. | Chỉ truyền tham số được hợp đồng và provider hỗ trợ; HmacSHA256 thông dụng thường không cần parameters. |
-| `IllegalStateException` khi `update` hoặc `doFinal` | `Mac` chưa `init` hoặc trạng thái sử dụng sai. | Khởi tạo bằng đúng key trước khi xử lý signing input. |
-| Tag khác trên hai JVM | Signing bytes, key decode, canonicalization, body encoding khác; cũng có thể là config/algorithm khác. | So sánh byte theo từng thành phần bằng fixture **không nhạy cảm**; kiểm known-answer test và provider đã chọn. |
-| Lỗi chỉ ở môi trường staging/production | JDK image, security properties, HSM, FIPS mode, key type khác nhau. | Chạy probe trên chính image/runtime, kiểm provider đã đăng ký và thử key kiểu thực tế. |
-| HMAC đúng trên unit test nhưng request đi qua gateway không khớp | Gateway rewrite URI/query/headers/body; vấn đề thuộc signing contract. | Kiểm thử với đường ingress thực tế, xác định điểm ký/kiểm và byte cần bảo vệ. |
-| Sau rotation, request dùng key mới không xác minh được | Registry chọn sai secret, server cache key cũ, provider không chấp nhận loại key mới. | Xác minh `keyId → secretRef`, trạng thái khóa, `mac.init(keyMới)` và provider support. |
-| Một số request lỗi khi nhiều luồng | Chia sẻ một `Mac` mutable giữa các request, xen kẽ `update/doFinal/reset`. | Dùng một `Mac` đã init đúng key cho **mỗi phép tính**, hoặc có chiến lược ownership rõ ràng. |
+| `NoSuchAlgorithmException: HmacSHA256` | MAC service not registered or restricted in runtime. | Check `Security.getAlgorithms("Mac")`, provider list, and active security properties; probe `Mac.getInstance(...)`. |
+| `NoSuchAlgorithmException: SHA-256` | Required digest service unavailable. | Check runtime, `MessageDigest` providers, and exact algorithm name. |
+| `NoSuchProviderException` when pinning a provider | Configured provider name absent from provider list. | Verify actual provider name, registration config, and container image. |
+| `InvalidKeyException` at `mac.init(key)` | Wrong key format/type/length, provider requires special key object, or policy rejects it. | Check key from registry/secret store and provider compatibility. |
+| `InvalidAlgorithmParameterException` (when using parameterized overload) | Parameters unsupported by algorithm/provider. | Pass only contract- and provider-supported parameters; standard HmacSHA256 typically requires none. |
+| `IllegalStateException` on `update` or `doFinal` | `Mac` not initialized or misused lifecycle state. | Initialize with the proper key before feeding signing input. |
+| Tags differ across two JVMs | Different signing bytes, key decoding, canonicalization, body encoding, or mismatched config/algorithm. | Compare component bytes using **non-sensitive** fixtures; run known-answer tests and check active providers. |
+| Fails only in staging/production | Differing JDK image, security properties, HSM, FIPS mode, or key type. | Run probe on exact target image/runtime, verify providers, and test real key types. |
+| HMAC passes in unit tests but fails through gateway | Gateway rewrites URI/query/headers/body; signing contract mismatch. | Test across real ingress path; lock down signing/verification point and protected bytes. |
+| Requests with new key fail after rotation | Registry selects wrong secret, server caches stale key, or provider rejects new key type. | Verify `keyId → secretRef`, key status, `mac.init(newKey)`, and provider support. |
+| Intermittent failures under concurrency | Sharing one mutable `Mac` across threads/requests, interleaving `update/doFinal/reset`. | Use a dedicated initialized `Mac` **per computation** or strict thread ownership. |
 
-**Đừng “sửa” lỗi `NoSuchAlgorithmException` bằng cách đổi sang SHA-1, MD5 hay ký ít trường hơn.** Đây là một thay đổi giao thức và có thể làm giảm an toàn. Cần sửa môi trường/provider hoặc chủ động thiết kế một **phiên bản hợp đồng ký mới được phê duyệt**.
+**Never "fix" `NoSuchAlgorithmException` by switching to SHA-1, MD5, or signing fewer fields.** That alters protocol security and weakens guarantees. Fix the runtime/provider setup or intentionally design an **approved new signing contract version**.
 
-## 8. Provider support ảnh hưởng hợp đồng ký như thế nào?
+## 8. How Provider Support Interacts with the Signing Contract
 
-Có sự phân biệt giữa **tên thuật toán Java** và **tên thuật toán trong giao thức HTTP**:
+Distinguish **Java algorithm names** from **HTTP protocol labels**:
 
-- **Tên trong Java:** `"SHA-256"` cho `MessageDigest`, `"HmacSHA256"` cho `Mac`.
-- **Nhãn giao thức ví dụ:** `HMAC-SHA256/v1` để client và server xác định một signing contract.
-- **Body digest trên wire/canonical request:** thường là SHA-256 dạng hex hoặc Base64 theo quy tắc đã thống nhất.
-- **HMAC tag trên wire:** thường là Base64URL/hex, được giải mã thành byte trước khi so sánh.
+- **Java names:** `"SHA-256"` for `MessageDigest`, `"HmacSHA256"` for `Mac`.
+- **Example protocol label:** `HMAC-SHA256/v1` identifying a signing contract between client and server.
+- **Body digest on wire/canonical request:** typically hex or Base64 SHA-256 per agreed rules.
+- **HMAC tag on wire:** typically Base64URL/hex, decoded back to bytes before comparison.
 
-Ví dụ hợp đồng ký minh họa:
+Illustrative signing contract:
 
 ```text
 bodyDigest = HEX_LOWER(SHA256(rawBodyBytes))
@@ -282,41 +282,41 @@ tagBytes = HMAC_SHA256(secretBytes, UTF8(stringToSign))
 signatureHeader = "v1=" + BASE64URL_NO_PADDING(tagBytes)
 ```
 
-Đây là **cấu trúc giảng giải**, chưa phải một đặc tả canonicalization hoàn chỉnh cho mọi URI. Trước khi triển khai cần quy định cách encode path/query, duplicate query/header, khoảng trắng, charset, dấu LF và body rỗng.
+This is a **teaching structure**, not a complete canonicalization specification for every URI. Before deployment, specify path/query encoding, duplicate query/headers, whitespace, charset, LF handling, and empty bodies.
 
 ```mermaid
 flowchart LR
-    A["HTTP request: method, URI, headers, body"] --> B["Canonicalization theo signing contract"]
+    A["HTTP request: method, URI, headers, body"] --> B["Canonicalization per signing contract"]
     A --> D["MessageDigest / SHA-256 provider"]
-    D --> E["Body digest 32 byte"]
+    D --> E["32-byte body digest"]
     B --> F["Canonical request"]
     E --> F
     F --> G["String-to-sign bytes"]
-    K["Shared secret theo keyId"] --> H["Mac / HmacSHA256 provider"]
+    K["Shared secret by keyId"] --> H["Mac / HmacSHA256 provider"]
     G --> H
-    H --> I["HMAC tag 32 byte"]
-    I --> J["Encode tag, gửi/kiểm X-Signature"]
+    H --> I["32-byte HMAC tag"]
+    I --> J["Encode tag, send/verify X-Signature"]
 ```
 
-Lỗi trong phần `canonicalPath` hoặc `canonicalQuery` **không được provider sửa giúp**. Provider chỉ xử lý **các byte đã nhận**. HMAC chỉ xác thực đúng những trường được đưa vào signing input; nếu bỏ qua query quyết định tenant hoặc body quyết định số tiền, signature vẫn có thể đúng cho request bị sửa ở các trường đó.
+Bugs in `canonicalPath` or `canonicalQuery` **cannot be fixed by the provider**. Providers only process **the bytes handed to them**. HMAC authenticates only fields included in the signing input; omitting the tenant query or amount body lets signatures remain valid despite tampering in those fields.
 
-### Server xác minh: provider là một bước trong nhiều bước
+### Server Verification: The Provider Is One Step Among Many
 
-1. **Nhận và giới hạn request:** kiểm cú pháp, kích thước, version, key ID, timestamp/nonce và định dạng signature.
-2. **Tra credential đáng tin:** tìm key ID, secret hoặc key handle, principal, trạng thái, thời hạn và phiên bản thuật toán được phép.
-3. **Kiểm thời gian:** timestamp đã ký nằm trong freshness window.
-4. **Dựng lại canonical request:** hash raw body bằng `MessageDigest`, chuẩn hóa các phần HTTP đúng hợp đồng.
-5. **Tính tag dự kiến:** khởi tạo `Mac` bằng đúng secret/khóa của credential, tính HMAC trên signing input và so sánh tag byte theo cách hạn chế rò rỉ thời gian, ví dụ `MessageDigest.isEqual`.
-6. **Chống replay:** chỉ sau xác minh HMAC hợp lệ mới ghi `(keyId, nonce)` vào nonce store bằng thao tác atomic; dùng TTL bao phủ cửa sổ còn hợp lệ.
-7. **Phân quyền:** gán principal từ credential đã xác minh rồi kiểm quyền trên endpoint, tenant, resource; một signature đúng **không tự cấp quyền**.
+1. **Receive and bound request:** validate syntax, size, version, key ID, timestamp/nonce, and signature format.
+2. **Trusted credential lookup:** fetch key ID, secret or key handle, principal, status, validity window, and permitted algorithm version.
+3. **Time freshness:** verify signed timestamp lies inside the freshness window.
+4. **Reconstruct canonical request:** hash raw body with `MessageDigest` and normalize HTTP parts per contract.
+5. **Compute expected tag:** initialize `Mac` with the credential's secret/key, compute HMAC over signing input, and compare tag bytes in a timing-safe manner such as `MessageDigest.isEqual`.
+6. **Replay protection:** only after valid HMAC verification, record `(keyId, nonce)` in a shared nonce store atomically with a TTL covering the validity window.
+7. **Authorization:** establish the principal from the verified credential and check permissions on endpoint, tenant, and resource; a valid signature **does not grant access automatically**.
 
-**Provider support** chỉ giải quyết bước 4 và 5 ở mức tính hash/MAC. Nó **không quyết định** chính sách credential, key rotation, timestamp, nonce, proxy/gateway hay authorization.
+**Provider support** handles only the hash/MAC computation in steps 4 and 5. It **does not handle** credential policies, key rotation, timestamps, nonces, proxies/gateways, or authorization.
 
-## 9. Mối quan hệ giữa provider, key material và rotation
+## 9. Relationship Between Provider, Key Material, and Rotation
 
-Một khóa HMAC thường được cấp dưới dạng **32 byte ngẫu nhiên** từ CSPRNG khi dùng HMAC-SHA256. Client được cấp secret qua kênh bảo mật; server liên kết `keyId` với principal và secret reference. Không gửi shared secret trong request.
+An HMAC key is typically provisioned as **32 random bytes** from a CSPRNG for HMAC-SHA256. The client receives the secret over a secure channel; the server links `keyId` to a principal and secret reference. Never transmit the shared secret in requests.
 
-Khi dùng provider thông thường với khóa byte có thể truy cập, Java có thể tạo:
+When using standard providers with accessible key bytes, Java constructs:
 
 ```java
 SecretKeySpec key = new SecretKeySpec(sharedSecretBytes, "HmacSHA256");
@@ -325,125 +325,125 @@ mac.init(key);
 byte[] expectedTag = mac.doFinal(bytesToSign);
 ```
 
-Với provider HSM/KMS, `sharedSecretBytes` có thể **không tồn tại trong bộ nhớ ứng dụng**. Thay vào đó, provider sử dụng một đối tượng `SecretKey`/handle riêng, và ứng dụng phải khởi tạo `Mac` theo giao diện provider đó hỗ trợ. Việc `SecretKeySpec` chạy với một provider không bảo đảm nó chạy với mọi provider.
+With HSM/KMS providers, `sharedSecretBytes` may **never exist in application memory**. Instead, the provider returns a specialized `SecretKey`/handle, and the application initializes `Mac` through that provider's supported interface. `SecretKeySpec` working on one provider does not guarantee it works on every provider.
 
-**Rotation phải chọn đúng khóa trước khi tính MAC:**
+**Rotation must select the right key before computing MAC:**
 
 ```text
-X-Key-Id: merchant-42-k1  -> credential k1 -> key k1 (có thể VERIFY_ONLY)
+X-Key-Id: merchant-42-k1  -> credential k1 -> key k1 (possibly VERIFY_ONLY)
 X-Key-Id: merchant-42-k2  -> credential k2 -> key k2 (ACTIVE)
 ```
 
-- Server kiểm trạng thái credential và thời hạn; revoked/expired phải bị từ chối dù HMAC có thể khớp với khóa cũ.
-- Mỗi phép xác minh cần `mac.init(selectedKey)` hoặc `Mac` mới được init đúng key. `mac.reset()` **giữ nguyên khóa**, không tự chuyển k1 sang k2.
-- Khi nâng cấp provider hoặc đổi loại key (ví dụ byte key sang HSM handle), cần kiểm thử khả năng khởi tạo và tính MAC trước khi chuyển tải.
-- Khi nghi khóa bị lộ, phải revoke/rotate và điều tra; đổi provider không làm secret bị lộ trở lại an toàn.
+- Server checks credential status and validity; revoked/expired keys must be rejected even if the HMAC matches the old key.
+- Every verification needs `mac.init(selectedKey)` or a fresh `Mac` initialized with the right key. `mac.reset()` **retains the previous key** and never switches k1 to k2.
+- When upgrading providers or changing key types (e.g., raw byte keys to HSM handles), test initialization and MAC calculation before shifting traffic.
+- When key compromise is suspected, revoke/rotate and investigate; swapping providers does not make a leaked secret safe again.
 
-## 10. Môi trường FIPS và các yêu cầu bảo mật
+## 10. FIPS Environments and Security Compliance Requirements
 
-Một số hệ thống chỉ cho phép dùng provider/thiết bị và thuật toán theo chính sách mật mã đã phê duyệt. Khi đó, **provider support** còn bao gồm điều kiện vận hành và tuân thủ:
+Some systems permit only approved providers/devices and cryptographic algorithms. In those environments, **provider support** also encompasses operational and compliance constraints:
 
-| Câu hỏi | Tại sao cần kiểm tra? |
+| Question | Why verify? |
 | --- | --- |
-| Provider/phiên bản/module nào được phép dùng? | Tên thuật toán “HmacSHA256” tự nó không chứng minh đáp ứng một chuẩn tuân thủ cụ thể. |
-| Provider có chạy ở **chế độ** yêu cầu không? | Một module có khả năng hoạt động theo chính sách không có nghĩa mọi chế độ cấu hình đều tương đương. |
-| HMAC key có được sinh và sử dụng đúng đường đi được phê duyệt không? | Key thô trong ứng dụng và key handle trong HSM có thể chịu các yêu cầu khác nhau. |
-| Provider có hỗ trợ cùng service và key type ở test/staging/production không? | Runtime cài đặt khác nhau có thể dẫn tới lỗi `getInstance` hoặc `init`. |
-| Thay provider hoặc JDK có làm thay chính sách lựa chọn không? | Cần chạy probe và kiểm thử tích hợp sau thay đổi image/runtime. |
+| Which provider/version/module is approved? | The algorithm name "HmacSHA256" alone does not prove compliance with a given standard. |
+| Is the provider running in the required **mode**? | A module being capable of compliant operation does not mean every configuration mode qualifies. |
+| Are HMAC keys generated and used along approved paths? | Raw keys in application memory vs. HSM handles may carry distinct compliance rules. |
+| Does the provider support identical services and key types in test/staging/production? | Runtime differences can cause `getInstance` or `init` failures. |
+| Does upgrading the provider or JDK alter selection policy? | Rerun probes and integration tests after image/runtime changes. |
 
-**Không kết luận “FIPS compliant” chỉ vì `Security.getProvider(...)` trả về một provider có tên phù hợp hoặc vì HmacSHA256 chạy thành công.** Cần xem hồ sơ/chứng nhận phạm vi đúng với phiên bản module, cấu hình/chế độ, thuật toán và cách quản lý khóa của hệ thống.
+**Never claim "FIPS compliant" merely because `Security.getProvider(...)` returns a recognized provider name or HmacSHA256 runs without errors.** Verify certification scope against the exact module version, configuration/mode, algorithms, and key-management architecture.
 
-## 11. Kiểm thử provider support trước khi đưa HMAC auth vào sử dụng
+## 11. Testing Provider Support Before Enabling HMAC Auth
 
-Nên kiểm tra từ **unit**, **startup/smoke**, đến **tích hợp HTTP qua gateway**. Dùng dữ liệu thử nghiệm công khai cho kiểm tra thuật toán; dùng credential thử riêng cho kiểm tra vòng đời xác thực.
+Test across **unit**, **startup/smoke**, and **HTTP integration through the gateway**. Use public test vectors for algorithm checks and dedicated test credentials for authentication lifecycle tests.
 
-| # | Kiểm thử | Kết quả mong đợi |
+| # | Test | Expected result |
 | --- | --- | --- |
-| 1 | `MessageDigest.getInstance("SHA-256")` trên runtime đích. | Có engine phù hợp; tính đúng SHA-256("abc"). |
-| 2 | `Mac.getInstance("HmacSHA256")` và `init(testKey)`. | Có engine chấp nhận key và tính đúng RFC 4231 test vector. |
-| 3 | Liệt kê provider bằng `Security.getProviders()` và `getService(...)`. | Biết provider nào đăng ký digest/MAC; không đồng nhất “đăng ký” với “sử dụng được”. |
-| 4 | Ghi provider thật bằng `getProvider()` sau `mac.init`. | Provider đúng với chính sách/cấu hình đã chọn. |
-| 5 | Cấu hình một provider không tồn tại. | Hệ thống phát hiện lỗi cấu hình và **không âm thầm fallback** khi pinning là bắt buộc. |
-| 6 | Yêu cầu một thuật toán chưa được provider hỗ trợ. | `NoSuchAlgorithmException` được xử lý rõ; không tự dùng thuật toán yếu hơn. |
-| 7 | Khởi tạo `Mac` bằng key type không được provider chấp nhận. | Báo lỗi init phù hợp; không đánh dấu request là đã xác thực. |
-| 8 | Dùng cùng secret và signing bytes trên hai provider hợp lệ. | Tag HMAC-SHA256 **giống nhau về byte**. |
-| 9 | Đổi một byte body, giữ tag cũ. | Body digest và signing input đổi; xác minh thất bại. |
-| 10 | Đổi method, canonical URI, signed header hoặc timestamp/nonce. | HMAC thất bại nếu trường nằm trong hợp đồng ký. |
-| 11 | Gửi lại nguyên request với nonce đã sử dụng. | Replay store từ chối, dù provider vẫn tính đúng HMAC. |
-| 12 | Hai instance đồng thời nhận cùng nonce. | Chỉ một request vượt qua atomic nonce claim. |
-| 13 | Rotation từ k1 sang k2, sau đó revoke k1. | K2 hoạt động; k1 bị từ chối dù tag đúng theo key cũ. |
-| 14 | Chạy qua gateway có rewrite path/query hoặc thay body representation. | Hai phía thống nhất đúng byte ký; mismatch không được bỏ qua. |
-| 15 | Gateway nhận header principal tự khai từ Internet. | Header được loại/ghi đè từ kết quả xác thực và backend không cho phép bypass. |
-| 16 | Chữ ký client A hợp lệ nhưng request truy cập tài nguyên client B. | Xác thực có thể thành công; **authorization từ chối**. |
-| 17 | Thay JDK distribution, container image hoặc FIPS/HSM configuration. | Chạy lại discovery, known-answer tests, init với key type và integration tests. |
-| 18 | Provider xảy ra lỗi khi xác minh request. | Fail closed: không cho request đi tiếp khi không thể tính/xác minh MAC đáng tin cậy. |
+| 1 | `MessageDigest.getInstance("SHA-256")` on target runtime. | Engine available; computes `SHA-256("abc")` accurately. |
+| 2 | `Mac.getInstance("HmacSHA256")` and `init(testKey)`. | Engine accepts key and matches RFC 4231 test vector. |
+| 3 | Enumerate providers via `Security.getProviders()` and `getService(...)`. | Know which providers register digest/MAC; never equate "registered" with "usable." |
+| 4 | Inspect actual provider via `getProvider()` after `mac.init`. | Matches configured policy/provider. |
+| 5 | Configure a nonexistent provider. | System surfaces configuration error and **never silently falls back** when pinning is required. |
+| 6 | Request an algorithm unsupported by the provider. | `NoSuchAlgorithmException` handled cleanly; never drops to a weaker algorithm. |
+| 7 | Initialize `Mac` with a key type rejected by the provider. | Reports init error cleanly; never marks request authenticated. |
+| 8 | Same secret and signing bytes across two valid providers. | HMAC-SHA256 tags are **byte-identical**. |
+| 9 | Alter one body byte while keeping old tag. | Body digest and signing input change; verification fails. |
+| 10 | Alter method, canonical URI, signed header, or timestamp/nonce. | HMAC fails when field is covered by signing contract. |
+| 11 | Replay identical request with an already-used nonce. | Replay store rejects even though provider computes valid HMAC. |
+| 12 | Two instances simultaneously receive the same nonce. | At most one request passes atomic nonce claim. |
+| 13 | Rotate from k1 to k2, then revoke k1. | k2 succeeds; k1 is rejected even with valid tag under old key. |
+| 14 | Route through gateway rewriting path/query or body representation. | Both sides agree on signed bytes; mismatches are never ignored. |
+| 15 | Gateway receives spoofed principal header from the Internet. | Header stripped/overwritten from verified auth; backend blocks bypass. |
+| 16 | Client A's signature is valid yet targets client B's resource. | Authentication may pass; **authorization denies**. |
+| 17 | Update JDK distribution, container image, or FIPS/HSM config. | Re-run discovery, known-answer tests, key-type init, and integration tests. |
+| 18 | Provider fails during request verification. | Fail closed: reject requests when MAC cannot be reliably verified. |
 
-### Hướng dẫn chẩn đoán khi hai môi trường cho chữ ký khác nhau
+### Diagnostic Guide When Two Environments Yield Different Signatures
 
-Trước khi đổi provider, dùng một fixture không chứa secret production và so sánh lần lượt:
+Before switching providers, use a fixture containing no production secrets and compare step by step:
 
 ```text
-1. Signing contract version / thuật toán được chấp thuận
-2. Key bytes hoặc key handle tương ứng với credential test
-3. Method chuẩn hóa
-4. Raw path, canonical path và canonical query
-5. Danh sách + giá trị signed headers
-6. Raw body bytes và SHA-256 body digest
-7. UTF-8 bytes của string-to-sign, LF/CRLF, dấu phân cách
-8. HmacSHA256 tag bytes trước khi encode
-9. Base64URL/hex trên wire
-10. Provider và loại key đã khởi tạo trong runtime
+1. Signing contract version / approved algorithm
+2. Key bytes or key handle for the test credential
+3. Normalized HTTP method
+4. Raw path, canonical path, and canonical query
+5. Signed header list + values
+6. Raw body bytes and SHA-256 body digest
+7. UTF-8 bytes of string-to-sign, LF/CRLF, delimiters
+8. Raw HmacSHA256 tag bytes before encoding
+9. Base64URL/hex on the wire
+10. Active provider and key type initialized at runtime
 ```
 
-Nếu known-answer test SHA-256 và HmacSHA256 đều đúng nhưng chữ ký HTTP khác nhau, nguyên nhân thường nằm ở **đầu vào, khóa, hợp đồng ký hoặc quá trình chuyển đổi HTTP**, chứ không phải vì các provider được phép tạo ra HMAC-SHA256 khác nhau.
+If SHA-256 and HmacSHA256 known-answer tests pass yet HTTP signatures diverge, the root cause almost always lies in **inputs, keys, signing contract, or HTTP transformations**, not providers legally producing different HMAC-SHA256 results.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Provider hỗ trợ `MessageDigest/SHA-256` có đảm bảo `Mac/HmacSHA256` hoạt động không?
+**Question 1.** Does a provider supporting `MessageDigest/SHA-256` guarantee `Mac/HmacSHA256` works?
 
-*Đáp án:* Không. Hai service type khác nhau. Phải kiểm tra đăng ký và thử `Mac.getInstance("HmacSHA256")`, `init(key)`, `doFinal(...)` trên runtime đích.
+*Answer:* No. They are distinct service types. You must check registration and exercise `Mac.getInstance("HmacSHA256")`, `init(key)`, and `doFinal(...)` on the target runtime.
 
-**Câu 2.** Vì sao nên đọc `mac.getProvider()` sau `init(key)`?
+**Question 2.** Why inspect `mac.getProvider()` after `init(key)`?
 
-*Đáp án:* Một số JCE implementation trì hoãn lựa chọn provider cho tới khi biết key. Đọc quá sớm có thể không phản ánh cách chọn provider sau khi khởi tạo hoặc ảnh hưởng lựa chọn.
+*Answer:* Some JCE implementations delay provider selection until the key is known. Reading it early may misrepresent the post-init provider or influence selection.
 
-**Câu 3.** Vì sao `Security.getAlgorithms("Mac")` chưa đủ để xác nhận production sẵn sàng?
+**Question 3.** Why is `Security.getAlgorithms("Mac")` insufficient to prove production readiness?
 
-*Đáp án:* API trả danh sách thuật toán được quảng cáo. Nó không chứng minh provider nhận đúng loại key, khởi tạo thành công, tính đúng tag và đáp ứng policy vận hành.
+*Answer:* It returns advertised algorithm names. It does not prove the provider accepts your key type, initializes successfully, computes exact tags, or meets operational policy.
 
-**Câu 4.** Có thể fallback sang `HmacSHA1` khi runtime thiếu `HmacSHA256` không?
+**Question 4.** Can an application fall back to `HmacSHA1` when the runtime lacks `HmacSHA256`?
 
-*Đáp án:* Không được tự động làm như vậy. Đây là thay đổi thuật toán/hợp đồng ký và có thể làm giảm bảo đảm an toàn. Cần khắc phục cấu hình/provider hoặc thiết kế phiên bản giao thức mới có kiểm soát.
+*Answer:* Never automatically. That changes the algorithm/signing contract and can weaken security. Fix environment/provider configuration or design a controlled new protocol version.
 
-**Câu 5.** Nếu provider đúng và HMAC đúng nhưng request đã dùng nonce cũ vẫn được xử lý, lỗi thuộc đâu?
+**Question 5.** If the provider and HMAC are correct yet a request reusing an old nonce is processed, where is the bug?
 
-*Đáp án:* Thuộc **replay prevention**, không thuộc provider support. Cần timestamp và nonce được ký, freshness check, atomic nonce store cùng TTL phù hợp.
+*Answer:* In **replay prevention**, not provider support. You need signed timestamps and nonces, freshness checks, and an atomic nonce store with an adequate TTL.
 
-**Câu 6.** Khi một client gửi header `X-Algorithm: SHA1`, có nên để server dùng thuật toán do header này chỉ định không?
+**Question 6.** When a client sends `X-Algorithm: SHA1`, should the server use the header-specified algorithm?
 
-*Đáp án:* Không. Server phải kiểm thuật toán/phiên bản được chấp nhận theo credential và signing contract; dữ liệu client tự khai không có quyền thay chính sách mật mã.
+*Answer:* No. The server must enforce the accepted algorithm/version per credential and signing contract; untrusted client headers cannot override cryptographic policy.
 
-**Câu 7.** Cùng secret và cùng signing input nhưng hai provider trả HMAC-SHA256 khác nhau, điều đó có bình thường không?
+**Question 7.** With the same secret and signing input, two providers output different HMAC-SHA256 tags—is that normal?
 
-*Đáp án:* Không. Với thuật toán đúng, tag byte phải giống nhau. Kiểm test vector, key bytes, signing input/encoding, loại key và cấu hình provider trước khi kết luận nguyên nhân.
+*Answer:* No. Under a compliant algorithm implementation, tag bytes must be identical. Inspect test vectors, key bytes, signing input/encoding, key types, and provider configuration before drawing conclusions.
 
-**Câu 8.** Khi rotation sang key k2, gọi `Mac.reset()` có đủ để chuyển sang k2 không?
+**Question 8.** When rotating to key k2, is calling `Mac.reset()` enough to switch to k2?
 
-*Đáp án:* Không. `reset()` giữ key đã init; phải chọn đúng credential và gọi `init(k2)` hoặc tạo `Mac` mới cho phép xác minh đó.
+*Answer:* No. `reset()` keeps the initialized key; you must select the right credential and call `init(k2)` or instantiate a new `Mac` for that verification.
 
-**Câu 9.** Sử dụng một provider được giới thiệu là “FIPS” có tự làm cả hệ thống HMAC auth đạt yêu cầu tuân thủ không?
+**Question 9.** Does using a provider marketed as "FIPS" automatically make the whole HMAC auth system compliant?
 
-*Đáp án:* Không. Còn phải xác minh phạm vi module/phiên bản/chế độ hoạt động, quản lý khóa, thuật toán và cách sử dụng thực tế theo chính sách áp dụng.
+*Answer:* No. You must still verify the module version/scope/operating mode, key management, algorithms, and actual usage against the applicable policy.
 
 ---
 
-## Tham khảo để tra cứu khi triển khai
+## References for Implementation
 
-- [Oracle Java SE 17 – `Security`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Security.html): xem các phương thức khám phá providers và algorithms.
-- [Oracle Java SE 17 – `Provider`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Provider.html): mô hình service/algorithm registration.
-- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): khởi tạo và tính digest.
-- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): khởi tạo, `getProvider`, `update`, `doFinal` và `reset`.
-- [Oracle Standard Algorithm Names](https://docs.oracle.com/en/java/javase/17/docs/specs/security/standard-names.html): tên dịch vụ/thuật toán chuẩn.
-- [RFC 4231 – HMAC-SHA-224, HMAC-SHA-256, HMAC-SHA-384, HMAC-SHA-512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): test vector để xác nhận implementation tính đúng HMAC-SHA256.
+- [Oracle Java SE 17 – `Security`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Security.html): methods for discovering providers and algorithms.
+- [Oracle Java SE 17 – `Provider`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/Provider.html): service/algorithm registration model.
+- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): initialization and digest computation.
+- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): initialization, `getProvider`, `update`, `doFinal`, and `reset`.
+- [Oracle Standard Algorithm Names](https://docs.oracle.com/en/java/javase/17/docs/specs/security/standard-names.html): standard service and algorithm names.
+- [RFC 4231 – HMAC-SHA-224, HMAC-SHA-256, HMAC-SHA-384, HMAC-SHA-512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): test vectors verifying HMAC-SHA256 implementations.
 
-**Ghi nhớ:** `Provider support` là năng lực **thực tế của JVM** trong việc cung cấp và vận hành dịch vụ `MessageDigest/SHA-256` cùng `Mac/HmacSHA256` theo đúng key, chính sách và môi trường triển khai. Khám phá đăng ký là bước đầu; **phải thử khởi tạo và tính đúng test vector**, xác minh provider/key tại runtime và kiểm thử chữ ký qua canonical request, timestamp/nonce, key rotation, proxy/gateway cũng như authorization. Provider làm phép toán mật mã; **hợp đồng ký và các ranh giới tin cậy** quyết định toàn bộ hệ thống có xác thực HTTP request an toàn hay không.
+**Key takeaway:** `Provider support` is the **actual capability of the JVM** to supply and operate `MessageDigest/SHA-256` and `Mac/HmacSHA256` under the required keys, policies, and deployment environment. Checking registration is only the first step; **you must test initialization and known-answer test vectors**, verify runtime providers/keys, and test signatures across canonical requests, timestamps/nonces, key rotation, proxies/gateways, and authorization. The provider performs the cryptography; **the signing contract and trust boundaries** determine whether the overall system authenticates HTTP requests securely.

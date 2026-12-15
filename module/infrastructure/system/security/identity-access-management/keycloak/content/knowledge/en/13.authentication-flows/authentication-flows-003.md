@@ -1,368 +1,368 @@
-# REQUIRED, ALTERNATIVE, CONDITIONAL và DISABLED
+# REQUIRED, ALTERNATIVE, CONDITIONAL, and DISABLED
 
-Requirement là quy tắc Keycloak dùng để quyết định một execution hoặc subflow tham gia xác thực như thế nào. Bốn giá trị REQUIRED, ALTERNATIVE, CONDITIONAL và DISABLED không chỉ điều khiển việc có hiển thị một màn hình hay không; chúng quyết định những đường đi nào có thể dẫn đến đăng nhập thành công.
+A requirement is the rule Keycloak uses to decide how an execution or subflow participates in authentication. The four values—REQUIRED, ALTERNATIVE, CONDITIONAL, and DISABLED—control more than whether a screen is shown; they determine which paths can lead to a successful login.
 
-Điểm quan trọng nhất là requirement có ý nghĩa trong cấu trúc flow. Một OTP đặt REQUIRED bên trong một nhánh ALTERNATIVE chưa chắc là yêu cầu OTP cho mọi lần đăng nhập. Muốn đánh giá đúng, phải đọc cả cấp cha, các phần tử cùng cấp và những đường đi có thể bỏ qua nhánh đó.
+Most importantly, a requirement only has meaning within the flow structure. An OTP set to REQUIRED inside an ALTERNATIVE branch does not necessarily require OTP for every login. To evaluate it properly, you must read the parent level, sibling elements, and any paths that might bypass that branch.
 
-Bài học này tập trung vào ngữ nghĩa của bốn requirement ở cấp cấu hình Keycloak. Các ví dụ độc lập với ngôn ngữ và framework của ứng dụng sử dụng OIDC hoặc SAML.
+This lesson focuses on the semantics of the four requirements at the Keycloak configuration level. The examples are independent of the language and framework of the application using OIDC or SAML.
 
-## 1. Đọc flow như một cây có phạm vi
+## 1. Read the Flow as a Scoped Tree
 
-Một flow có thể chứa execution trực tiếp và subflow. Subflow lại có các phần tử con. Hãy luôn vẽ thụt dòng:
+A flow can contain direct executions and subflows. Subflows in turn contain child elements. Always draw indentation:
 
 ```text
-Flow đăng nhập
-├─ Nhánh nhận diện phiên có sẵn                  ALTERNATIVE
-└─ Nhánh xác thực tương tác                      ALTERNATIVE
+Login flow
+├─ Existing session recognition branch          ALTERNATIVE
+└─ Interactive authentication branch             ALTERNATIVE
    ├─ Username Password Form                    REQUIRED
    └─ OTP Form                                  REQUIRED
 ```
 
-Ở cấp ngoài, hai nhánh là hai cách thay thế nhau. Ở trong nhánh tương tác, mật khẩu và OTP là các bước bắt buộc của chính nhánh đó.
+At the outer level, the two branches are alternatives to each other. Inside the interactive branch, password and OTP are mandatory steps of that specific branch.
 
-Từ cây này có thể đặt hai câu hỏi khác nhau:
+From this tree, two different questions can be asked:
 
-- Nếu đã đi vào nhánh tương tác, OTP có bắt buộc không? Có, vì nó là REQUIRED trong nhánh đó.
-- Mọi đường đăng nhập thành công có đi qua OTP không? Chưa chắc, vì nhánh nhận diện phiên ở ngoài có thể thành công trước.
+- Once inside the interactive branch, is OTP mandatory? Yes, because it is REQUIRED within that branch.
+- Does every successful login path go through OTP? Not necessarily, because the outer session recognition branch can succeed first.
 
-Sai lầm thường đến từ việc trả lời câu hỏi thứ hai bằng cách chỉ nhìn một dòng OTP REQUIRED.
+Mistakes often come from answering the second question just by looking at a single line showing OTP REQUIRED.
 
-Mỗi lần đọc cấu hình, ghi rõ phần tử cha trực tiếp. Hai dòng cùng tên nhưng nằm ở các subflow khác nhau không có cùng phạm vi quyết định.
+Whenever reading a configuration, note the immediate parent element. Two lines with the same name sitting in different subflows do not share the same decision scope.
 
-## 2. Ý nghĩa của bốn requirement
+## 2. Meaning of the Four Requirements
 
-| Requirement | Ý nghĩa ở phạm vi đang xét |
+| Requirement | Meaning in the Evaluated Scope |
 |---|---|
-| REQUIRED | Các phần tử bắt buộc phải hoàn thành thành công; một bước bắt buộc thất bại làm luồng tương ứng không hoàn thành |
-| ALTERNATIVE | Một phương án có thể đủ để đáp ứng nhóm phương án thay thế; không yêu cầu mọi phương án cùng hoàn thành |
-| CONDITIONAL | Dùng cho subflow; điều kiện quyết định subflow hoạt động như REQUIRED hay DISABLED |
-| DISABLED | Bỏ qua phần tử trong việc thực thi và xác định thành công của flow |
+| REQUIRED | Mandatory elements must complete successfully; a mandatory step failing prevents the corresponding flow from completing |
+| ALTERNATIVE | One option can suffice to satisfy the group of alternatives; not all options need to complete |
+| CONDITIONAL | Used for subflows; conditions determine whether the subflow behaves as REQUIRED or DISABLED |
+| DISABLED | Excludes the element from execution and from determining flow success |
 
-Một quy tắc đặc biệt: nếu REQUIRED và ALTERNATIVE được đặt cùng cấp trong cùng flow, các phần tử ALTERNATIVE không được thực thi. Xem [Execution requirements của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+A special rule: if REQUIRED and ALTERNATIVE are placed at the same level in the same flow, the ALTERNATIVE elements are not executed. See [Keycloak execution requirements](https://www.keycloak.org/docs/latest/server_admin/).
 
-Các từ AND và OR có thể giúp ghi nhớ ý định, nhưng flow không phải biểu thức Boolean thuần túy. Execution có thể hiển thị challenge, chờ người dùng nhập, xử lý điều hướng hoặc kết thúc bằng lỗi. Không bỏ qua các hành vi đó khi thiết kế fallback.
+The words AND and OR can help remember intent, but a flow is not a pure Boolean expression. Executions can display challenges, wait for user input, handle redirects, or terminate with errors. Do not ignore those behaviors when designing fallbacks.
 
-## 3. REQUIRED: bắt buộc trong nhánh thực sự được chọn
+## 3. REQUIRED: Mandatory Within the Actually Selected Branch
 
-Ví dụ một nhóm không có nhánh thay thế:
+Example of a group with no alternative branches:
 
 ```text
-Xác thực tương tác                              REQUIRED
+Interactive authentication                      REQUIRED
 ├─ Username Password Form                       REQUIRED
 └─ OTP Form                                     REQUIRED
 ```
 
-Ý định là cả hai bước phải được đáp ứng trong subflow này. Nếu mật khẩu không hợp lệ, người dùng không được coi là đã hoàn thành chỉ vì có thể cung cấp OTP. Nếu OTP không hoàn thành, mật khẩu đúng chưa đủ để hoàn tất nhánh.
+The intent is that both steps must be satisfied in this subflow. If the password is invalid, the user is not considered done merely because they can provide an OTP. If OTP is not completed, a valid password alone is not enough to finish the branch.
 
-Tuy nhiên, chữ REQUIRED không tự tạo điều kiện tiên quyết cho execution. OTP cần xác định đúng người dùng và credential liên quan. Đặt OTP trước bước xác định người dùng không tạo ra một flow hợp lệ chỉ nhờ cùng đánh dấu REQUIRED.
+However, the word REQUIRED does not automatically create preconditions for an execution. OTP requires proper identification of the user and the associated credential. Placing OTP before the user identification step does not create a valid flow simply because both are marked REQUIRED.
 
-### REQUIRED và việc đăng ký credential
+### REQUIRED and Credential Enrollment
 
-Cũng cần phân biệt:
-
-```text
-Thực hiện yếu tố xác thực trong lần đăng nhập
-                         khác với
-Đăng ký yếu tố đó cho tài khoản
-```
-
-Nếu người dùng chưa có credential cần thiết, kết quả phụ thuộc authenticator và cấu hình required action liên quan. Khi triển khai OTP bắt buộc, phải kiểm thử đường đăng ký, đường khôi phục và tài khoản chưa có OTP; không chỉ kiểm thử tài khoản đã đăng ký.
-
-Một cấu hình tốt cần trả lời được: người thuộc nhóm bắt buộc MFA nhưng chưa đăng ký sẽ được hướng dẫn đăng ký như thế nào, và có đường nào phát hành kết quả đăng nhập trước khi yêu cầu đó được đáp ứng không?
-
-## 4. ALTERNATIVE: một phương án có thể đáp ứng, không phải lỗi nào cũng bỏ qua
-
-Một nhóm lựa chọn có thể là:
+It is also necessary to distinguish:
 
 ```text
-Bằng chứng xác thực thứ hai                      REQUIRED
-├─ Phương thức OTP                              ALTERNATIVE
-└─ Phương thức khóa bảo mật                      ALTERNATIVE
+Performing an authentication factor during login
+                         versus
+Enrolling that factor for the account
 ```
 
-Đây là cây ý tưởng về việc cho phép một trong hai phương thức. Các phương thức thực tế phải được authenticator, credential và phiên bản Keycloak hỗ trợ. Không tạo hai dòng rồi mặc định người dùng sẽ có đúng trải nghiệm lựa chọn mong muốn.
+If the user lacks the needed credential, the outcome depends on the authenticator and related required action configuration. When deploying mandatory OTP, test the enrollment path, recovery path, and accounts without OTP; do not test only accounts that are already enrolled.
 
-ALTERNATIVE không đồng nghĩa “không bắt buộc làm gì”. Nếu subflow chứa các phương án thay thế là REQUIRED, nó vẫn cần một phương án đủ thành công để hoàn thành. DISABLED toàn bộ phương án không biến nhóm đó thành một bằng chứng xác thực hợp lệ.
+A sound configuration must answer: how will a user subject to mandatory MFA who has not enrolled yet be guided to enroll, and is there any path that issues a login result before that requirement is met?
 
-### Thứ tự và challenge
+## 4. ALTERNATIVE: One Option Can Satisfy, Not Every Failure Is Skipped
 
-Nếu một phương án có thể dùng lại phiên đã xác thực thành công, các phương án phía sau có thể không cần chạy. Nếu phương án cần tương tác, Keycloak có thể trả một challenge và tiếp tục sau phản hồi của người dùng.
+A choice group could look like:
 
-Không coi danh sách ALTERNATIVE là chương trình “thử nhập sai mật khẩu, rồi tự động chuyển sang cách yếu hơn”. Một lỗi xác thực thực sự có thể kết thúc hoặc giữ người dùng trong bước đang xử lý; khả năng chuyển cách phụ thuộc các authenticator và giao diện hỗ trợ.
+```text
+Second authentication proof                      REQUIRED
+├─ OTP method                                    ALTERNATIVE
+└─ Security key method                           ALTERNATIVE
+```
 
-Khi chính sách cho phép nhiều cách, kiểm thử rõ:
+This is a conceptual tree for allowing one of two methods. Actual methods must be supported by authenticators, credentials, and the Keycloak version. Do not create two rows and assume users will automatically get the desired choice experience.
 
-| Trường hợp | Điều phải quan sát |
+ALTERNATIVE does not mean "nothing is mandatory." If the subflow containing alternatives is REQUIRED, it still needs one sufficient option to succeed for completion. Setting all options to DISABLED does not turn that group into valid authentication proof.
+
+### Order and Challenges
+
+If one option can reuse an already authenticated session successfully, subsequent options may not need to run. If an option requires interaction, Keycloak can return a challenge and resume upon user response.
+
+Do not treat an ALTERNATIVE list as a program that "tries a wrong password, then automatically switches to a weaker method." An actual authentication failure may terminate or keep the user in the active step; switching methods depends on the authenticators and UI support.
+
+When policy permits multiple methods, explicitly test:
+
+| Case | What Must Be Observed |
 |---|---|
-| Người dùng có một credential | Có thể dùng cách đã được cho phép và đã cấu hình |
-| Người dùng có nhiều credential | Thứ tự ưu tiên và đường chọn cách khác đúng thiết kế |
-| Phương thức chưa được cấu hình | Không tạo đường thành công rỗng |
-| Nhập sai bằng chứng | Không tự hạ xuống phương thức ngoài chính sách |
-| Hủy một challenge | Kết quả nhất quán, không coi việc hủy là thành công |
+| User has one credential | Can use the permitted and configured method |
+| User has multiple credentials | Priority order and switch-method path match design |
+| Method not configured | Does not create an empty success path |
+| Invalid proof entered | Does not silently downgrade to an out-of-policy method |
+| Challenge cancelled | Consistent outcome; cancellation is not treated as success |
 
-## 5. Không trộn REQUIRED và ALTERNATIVE cùng cấp
+## 5. Do Not Mix REQUIRED and ALTERNATIVE at the Same Level
 
-Cấu hình dễ gây hiểu nhầm:
+A misleading configuration:
 
 ```text
-Nhóm đăng nhập
+Login group
 ├─ Username Password Form                       REQUIRED
 └─ OTP Form                                     ALTERNATIVE
 ```
 
-Nhiều người đọc cây này thành “mật khẩu bắt buộc, OTP được dùng nếu có”. Nhưng quy tắc cùng cấp khiến ALTERNATIVE bị bỏ qua khi có REQUIRED. Đây không phải cách diễn đạt MFA tùy điều kiện.
+Many people read this tree as "password mandatory, OTP used if available." However, the same-level rule causes ALTERNATIVE to be ignored when REQUIRED is present. This is not how conditional MFA is expressed.
 
-Không sửa bằng cách đổi cả hai dòng thành ALTERNATIVE nếu ý định là mật khẩu cộng OTP. Khi đó đang thay ý định thành các phương án có thể đáp ứng thay nhau.
+Do not fix this by changing both lines to ALTERNATIVE if the intent is password plus OTP. Doing so changes the intent into mutually substitutable options.
 
-Một cách diễn đạt rõ hơn là tách trách nhiệm:
+A clearer expression separates responsibilities:
 
 ```text
-Nhóm đăng nhập
-├─ Xác thực chính                               REQUIRED
+Login group
+├─ Primary authentication                        REQUIRED
 │  └─ Username Password Form                    REQUIRED
-└─ Yếu tố bổ sung theo chính sách                CONDITIONAL
-   ├─ Điều kiện chính sách                       REQUIRED
+└─ Policy-based additional factor                CONDITIONAL
+   ├─ Policy condition                           REQUIRED
    └─ OTP Form                                  REQUIRED
 ```
 
-Điều kiện phải là condition execution phù hợp, đặt trong conditional subflow. Tên “Điều kiện chính sách” ở đây là nhãn mô tả, không phải tên một authenticator có thể chọn nguyên văn trong mọi bản Keycloak.
+The condition must be an appropriate condition execution placed in a conditional subflow. The name "Policy condition" here is a descriptive label, not the literal name of an authenticator selectable in every Keycloak release.
 
-Đây cũng là lý do phải giữ thụt dòng khi trao đổi cấu hình. Một ảnh chụp hoặc bản ghi chỉ liệt kê tên và requirement nhưng mất cấp cha có thể che hoàn toàn lỗi cấu trúc.
+This is also why indentation must be preserved when discussing configurations. A screenshot or record listing only names and requirements without parent levels can completely hide structural errors.
 
-## 6. CONDITIONAL: cổng bật hoặc tắt subflow
+## 6. CONDITIONAL: Gate Enabling or Disabling a Subflow
 
-Keycloak đánh giá các condition execution của conditional subflow. Khi tất cả condition đều đúng, subflow hoạt động như REQUIRED; nếu có điều kiện sai, nó hoạt động như DISABLED. Condition thành công không tự tạo ra một bằng chứng xác thực; một flow chỉ có các kiểm tra điều kiện chưa đủ để đăng nhập. Xem [mô hình xử lý flow trong tài liệu Keycloak](https://www.keycloak.org/docs/latest/server_development/index.html).
+Keycloak evaluates the condition executions of a conditional subflow. When all conditions are true, the subflow behaves as REQUIRED; if any condition is false, it behaves as DISABLED. A succeeding condition does not itself produce authentication proof; a flow containing only condition checks is not enough to log in. See [flow processing model in Keycloak documentation](https://www.keycloak.org/docs/latest/server_development/index.html).
 
-Bảng chân trị cho hai điều kiện:
+Truth table for two conditions:
 
-| Điều kiện A | Điều kiện B | Trạng thái hiệu lực của subflow |
+| Condition A | Condition B | Effective Subflow State |
 |---|---|---|
-| Đúng | Đúng | REQUIRED |
-| Đúng | Sai | DISABLED |
-| Sai | Đúng | DISABLED |
-| Sai | Sai | DISABLED |
+| True | True | REQUIRED |
+| True | False | DISABLED |
+| False | True | DISABLED |
+| False | False | DISABLED |
 
-Hai điều kiện cùng cấp trong một conditional subflow biểu đạt đồng thời đáp ứng, không phải “A hoặc B”. Nếu yêu cầu nghiệp vụ là OR, cần một thiết kế cấu trúc hoặc điều kiện được hỗ trợ thể hiện đúng OR; không ghép hai condition rồi đoán kết quả.
+Two sibling conditions in a conditional subflow express simultaneous satisfaction, not "A or B." If the business requirement is OR, a supported structure or condition expressing OR is needed; do not combine two conditions and guess the outcome.
 
-### Ví dụ yêu cầu OTP cho một nhóm đã xác định
+### Example Requiring OTP for a Defined Group
 
 ```text
-Xác thực chính                                 REQUIRED
+Primary authentication                         REQUIRED
 └─ Username Password Form                      REQUIRED
 
-OTP theo role                                  CONDITIONAL
+Role-based OTP                                 CONDITIONAL
 ├─ Condition - User Role                       REQUIRED
-│  cấu hình role: require-mfa
+│  role setting: require-mfa
 └─ OTP Form                                    REQUIRED
 ```
 
-`Condition - User Role` kiểm tra role được cấu hình. Với ví dụ này, ý định là người có role `require-mfa` phải đi qua OTP; người không có role bỏ qua subflow đó.
+`Condition - User Role` checks the configured role. In this example, the intent is that users with role `require-mfa` must pass through OTP; users without the role skip that subflow.
 
-Điều kiện role cần người dùng đã được xác định, nên thứ tự trong ví dụ có chủ đích. Chính sách gán role cũng là một phần của kiểm soát: nếu đáng lẽ phải có role mà tài khoản không được gán, conditional subflow có thể bị tắt đúng theo cấu hình nhưng sai với yêu cầu nghiệp vụ.
+The role condition requires the user to be identified, so the order in the example is intentional. Role assignment policy is also part of the control: if an account should have the role but was not assigned it, the conditional subflow may be disabled accurately per configuration yet wrongly relative to business requirements.
 
-### “Điều kiện sai” không đồng nghĩa “từ chối đăng nhập”
+### "False Condition" Does Not Mean "Deny Login"
 
-Trong conditional subflow nói trên, role không khớp làm bước OTP bị bỏ qua. Nó không tự từ chối người dùng. Nếu ý định là chỉ cho một nhóm được đăng nhập, cần thiết kế hành vi từ chối rõ ràng; không dùng một condition bật MFA như thể đó là cổng cấp quyền ứng dụng.
+In the conditional subflow above, a non-matching role causes the OTP step to be skipped. It does not automatically reject the user. If the intent is to allow only one group to log in, explicit deny behavior must be designed; do not use an MFA-enabling condition as if it were an application access gate.
 
-Đặc biệt, không thay thế kiểm tra quyền ở API bằng điều kiện trong login flow. Người đã xác thực vẫn cần được kiểm tra quyền trên tài nguyên họ yêu cầu.
+In particular, do not replace API authorization checks with conditions in the login flow. An authenticated user must still be checked for permissions on the resources they request.
 
-## 7. `Condition - User Configured` có thể làm MFA chỉ áp dụng cho người đã đăng ký
+## 7. `Condition - User Configured` Can Make MFA Apply Only to Enrolled Users
 
-Một mẫu dễ gây hiểu nhầm:
+An easily misunderstood pattern:
 
 ```text
-Nhóm OTP                                       CONDITIONAL
+OTP Group                                      CONDITIONAL
 ├─ Condition - User Configured                 REQUIRED
 └─ OTP Form                                    REQUIRED
 ```
 
-Trong mẫu đơn giản này, condition xét việc người dùng đã được cấu hình cho authenticator liên quan. Nếu người dùng chưa có OTP, condition có thể sai và cả subflow bị bỏ qua. Do đó mẫu này phù hợp với ý định “dùng OTP khi đã cấu hình”, không tự thể hiện “mọi người phải đăng ký rồi dùng OTP”. Cách hoạt động này được giải thích trong [ví dụ conditional 2FA của Keycloak](https://www.keycloak.org/docs/latest/server_development/index.html).
+In this simple pattern, the condition checks whether the user is configured for the related authenticators. If the user does not yet have OTP, the condition can be false and the whole subflow is skipped. Hence this pattern fits the intent "use OTP when configured," and does not automatically express "everyone must enroll and use OTP." This behavior is explained in [Keycloak conditional 2FA example](https://www.keycloak.org/docs/latest/server_development/index.html).
 
-Phân biệt ba chính sách:
+Distinguish three policies:
 
-| Chính sách | Câu hỏi quyết định |
+| Policy | Deciding Question |
 |---|---|
-| MFA tự nguyện | Người dùng đã đăng ký phương thức chưa? |
-| MFA bắt buộc theo nhóm | Người dùng có thuộc phạm vi phải dùng MFA không? |
-| MFA bắt buộc toàn bộ | Mọi đường thành công đã bảo đảm yếu tố cần thiết chưa? |
+| Voluntary MFA | Has the user enrolled the method? |
+| Group-mandatory MFA | Does the user fall within the scope requiring MFA? |
+| Globally mandatory MFA | Do all successful paths guarantee the required factor? |
 
-Không dùng tình trạng chưa đăng ký làm lý do bỏ qua một yêu cầu vốn bắt buộc. Đường enrollment và đường recovery phải được thiết kế cùng chính sách xác thực.
+Do not use un-enrolled status as an excuse to bypass a mandatory requirement. Enrollment paths and recovery paths must be designed alongside authentication policy.
 
-Khi subflow chứa nhiều phương thức, `Condition - User Configured` có thể xét nhiều authenticator theo cấu trúc requirement. Không mang kết luận từ mẫu một OTP sang cây phức tạp mà chưa kiểm tra cấu hình cụ thể.
+When a subflow contains multiple methods, `Condition - User Configured` can evaluate multiple authenticators depending on the requirement structure. Do not carry conclusions from a single-OTP pattern to a complex tree without checking the specific configuration.
 
-## 8. Đổi parent từ CONDITIONAL sang REQUIRED không giữ nguyên phép kiểm tra điều kiện
+## 8. Changing Parent from CONDITIONAL to REQUIRED Does Not Keep Condition Evaluation
 
-Một thao tác sửa nhanh thường là đổi requirement của subflow sang REQUIRED và giữ nguyên các condition bên trong. Điều đó thay đổi vai trò của container; không nên hiểu thành “vẫn kiểm tra điều kiện nhưng làm mạnh hơn”.
+A common quick fix is changing a subflow's requirement to REQUIRED while leaving conditions inside. That changes the container's role; it should not be interpreted as "still checks conditions but enforces them more strongly."
 
-Condition execution được dùng trong conditional subflow; nếu flow không mang requirement CONDITIONAL thì các condition không được đánh giá như cổng điều kiện đó. Tài liệu requirement của Keycloak nêu giới hạn này. Xem [quy tắc conditional subflow](https://www.keycloak.org/docs/latest/server_admin/).
+Condition executions are used inside conditional subflows; if a flow does not carry the CONDITIONAL requirement, conditions are not evaluated as that conditional gate. Keycloak requirement documentation notes this limitation. See [conditional subflow rules](https://www.keycloak.org/docs/latest/server_admin/).
 
-Ví dụ cần phân biệt:
+Example to distinguish:
 
 ```text
-Trước:
-  OTP theo role                                CONDITIONAL
+Before:
+  Role-based OTP                               CONDITIONAL
     Condition - User Role                      REQUIRED
     OTP Form                                   REQUIRED
 
-Sau khi đổi container:
-  OTP theo role                                REQUIRED
+After changing container:
+  Role-based OTP                               REQUIRED
     Condition - User Role                      REQUIRED
     OTP Form                                   REQUIRED
 ```
 
-Không kết luận bản sau vẫn chỉ áp dụng OTP cho đúng role dựa vào tên subflow. Tên chỉ là nhãn. Muốn bắt buộc OTP không điều kiện, hãy thiết kế nhóm thực thi không điều kiện rõ ràng; muốn phụ thuộc role, giữ đúng mô hình conditional và kiểm tra đầu vào role.
+Do not conclude the latter still applies OTP only to the right role based on the subflow name. Names are merely labels. To enforce unconditional OTP, design a clear unconditional execution group; to depend on a role, keep the conditional model and verify the role input.
 
-Tương tự, conditional subflow không có condition hợp lệ không phải cách tạo một nhánh mặc định luôn chạy. Hãy dùng requirement phù hợp với ý định.
+Similarly, a conditional subflow without valid conditions is not a way to create a default always-running branch. Use a requirement that matches intent.
 
-## 9. DISABLED: bỏ một bước, không xóa credential hay thu hồi phiên
+## 9. DISABLED: Removes a Step, Does Not Delete Credentials or Revoke Sessions
 
-DISABLED loại phần tử khỏi việc thực thi trong flow đó. Nó không đồng nghĩa:
+DISABLED excludes the element from execution in that flow. It does not mean:
 
-- Xóa OTP hoặc khóa bảo mật đã đăng ký của người dùng.
-- Vô hiệu hóa credential đó trong mọi flow khác.
-- Kết thúc các phiên SSO đang tồn tại.
-- Thu hồi token đã phát hành.
+- Deleting the user's registered OTP or security key.
+- Disabling that credential in all other flows.
+- Terminating existing SSO sessions.
+- Revoking issued tokens.
 
-Nếu tắt subflow cha, requirement của các phần tử con không làm chúng tự chạy bên ngoài nhánh. Một OTP REQUIRED nằm trong container DISABLED không còn là bước bắt buộc của lần thực thi đó.
+If a parent subflow is disabled, child requirements do not make them run independently outside the branch. An OTP REQUIRED inside a DISABLED container is no longer a mandatory step of that execution run.
 
-Cần đặc biệt thận trọng khi dùng DISABLED trong xử lý sự cố MFA. Nếu policy yêu cầu yếu tố bổ sung, việc tắt nó có thể mở một đường đăng nhập yếu hơn. Phương án khôi phục nên được mô tả rõ về đối tượng, thời hạn, cách kiểm toán và điều kiện hoàn nguyên trong quy trình vận hành của hệ thống.
+Exercise particular caution when using DISABLED during MFA incident handling. If policy requires an additional factor, disabling it may open a weaker login path. Recovery procedures should clearly specify target subjects, duration, auditing, and rollback conditions in the system's operational procedures.
 
-Trong bài học này, hãy kiểm thử các biến thể trên realm thử nghiệm và giữ một đường quản trị độc lập phù hợp. Không chuyển binding của flow thử nghiệm cho cả hệ thống khi chưa biết những đường thành công nó cho phép.
+In this lesson, test variants on a test realm and maintain an appropriate independent administrative path. Do not switch the test flow binding for the whole system without knowing which successful paths it permits.
 
-## 10. Ví dụ tổng hợp: nhận diện chính bằng một trong nhiều cách, rồi xét MFA
+## 10. Combined Example: Primary Identification via One of Multiple Ways, Then Check MFA
 
-Giả sử ý định chính sách là:
+Suppose policy intent is:
 
-1. Nhận diện người dùng bằng phiên SSO hợp lệ hoặc bằng mật khẩu.
-2. Sau khi đã nhận diện, người có role `require-mfa` phải đáp ứng OTP trong flow này.
-3. Người không có role đó được bỏ qua bước OTP.
+1. Identify the user via a valid SSO session or via password.
+2. After identification, users with role `require-mfa` must satisfy OTP in this flow.
+3. Users without that role may skip the OTP step.
 
-Một cây ý tưởng:
+A conceptual tree:
 
 ```text
-Flow chính
-├─ Xác thực chính                               REQUIRED
+Main flow
+├─ Primary authentication                        REQUIRED
 │  ├─ Cookie                                    ALTERNATIVE
-│  └─ Đăng nhập tương tác                        ALTERNATIVE
+│  └─ Interactive login                         ALTERNATIVE
 │     └─ Username Password Form                 REQUIRED
-└─ OTP theo role                                CONDITIONAL
+└─ Role-based OTP                                CONDITIONAL
    ├─ Condition - User Role                     REQUIRED
    │  role = require-mfa
    └─ OTP Form                                  REQUIRED
 ```
 
-Điểm cấu trúc là Cookie và nhánh mật khẩu cùng nằm trong container REQUIRED, còn việc xét MFA nằm phía sau ở cấp ngoài. Cookie thành công chỉ hoàn thành “Xác thực chính”; nó không tự bỏ qua subflow OTP ở cấp ngoài.
+The structural point is that Cookie and the password branch sit together inside a REQUIRED container, while the MFA check sits afterward at the outer level. Cookie succeeding only completes "Primary authentication"; it does not automatically skip the outer OTP subflow.
 
-Đây là mô hình minh họa, không phải cấu hình mặc định của Keycloak và không phải giải pháp step-up hoàn chỉnh. Nó chưa mô tả tuổi của bằng chứng MFA, ACR/LoA hoặc yêu cầu tái xác thực theo ứng dụng. Những yêu cầu đó cần chính sách bổ sung, không suy ra từ chữ REQUIRED.
+This is an illustrative model, not a default Keycloak configuration and not a complete step-up solution. It does not yet express MFA proof age, ACR/LoA, or per-application re-authentication requirements. Those requirements need additional policy, not inference from the word REQUIRED.
 
-### Dự đoán kết quả trước khi chạy
+### Predict Outcomes Before Running
 
-| Phiên SSO | Role `require-mfa` | Đường dự kiến |
+| SSO Session | Role `require-mfa` | Expected Path |
 |---|---|---|
-| Hợp lệ | Có | Cookie đáp ứng xác thực chính, sau đó xét và yêu cầu OTP |
-| Hợp lệ | Không | Cookie đáp ứng xác thực chính, bỏ subflow OTP |
-| Không có | Có | Mật khẩu, sau đó OTP hoặc đường đăng ký được chính sách cho phép |
-| Không có | Không | Mật khẩu, bỏ subflow OTP |
+| Valid | Yes | Cookie satisfies primary auth, then evaluates and requires OTP |
+| Valid | No | Cookie satisfies primary auth, skips OTP subflow |
+| None | Yes | Password, then OTP or policy-permitted enrollment path |
+| None | No | Password, skips OTP subflow |
 
-Nếu một tài khoản có role mà không bị yêu cầu OTP khi dùng Cookie, cần kiểm tra cây thực tế, flow đang được chọn và các điều kiện hiệu lực. Không vội đổi OTP thành REQUIRED lần nữa nếu nó đã có requirement đó nhưng nằm sai nhánh.
+If an account has the role yet is not prompted for OTP when using Cookie, check the actual tree, the selected flow, and effective conditions. Do not rush to set OTP to REQUIRED again if it already holds that requirement in the wrong branch.
 
-## 11. Mẫu đối lập: OTP REQUIRED vẫn có thể bị một nhánh ngoài bỏ qua
+## 11. Counter-Pattern: OTP REQUIRED Can Still Be Skipped by an Outer Branch
 
-Xét cây khác:
+Consider another tree:
 
 ```text
-Flow chính
+Main flow
 ├─ Cookie                                       ALTERNATIVE
-└─ Mật khẩu và OTP                              ALTERNATIVE
+└─ Password and OTP                             ALTERNATIVE
    ├─ Username Password Form                    REQUIRED
    └─ OTP Form                                  REQUIRED
 ```
 
-Trong cây này, Cookie hợp lệ có thể đáp ứng nhóm lựa chọn ngoài. Nhánh mật khẩu và OTP không cần được thực thi chỉ vì OTP bên trong là REQUIRED.
+In this tree, a valid Cookie can satisfy the outer choice group. The password and OTP branch does not need to execute merely because OTP inside is REQUIRED.
 
-Cả hai cây đều có dòng “OTP Form REQUIRED”, nhưng có chính sách khác nhau. Đây là ví dụ cho thấy kiểm tra cấu hình bằng cách tìm một từ khóa không đủ để đánh giá bảo đảm xác thực.
+Both trees contain the line "OTP Form REQUIRED," yet they represent different policies. This illustrates why checking configuration by searching for a keyword is insufficient to evaluate authentication assurance.
 
-Một cách rà soát hữu ích là liệt kê mọi đường thành công:
+A useful review technique is listing all successful paths:
 
 ```text
-Đường 1: Cookie
-Đường 2: Username/Password + OTP
+Path 1: Cookie
+Path 2: Username/Password + OTP
 ```
 
-Sau đó hỏi đường 1 có đáp ứng ý định bảo đảm của ứng dụng không. Nếu mục tiêu chỉ là dùng lại phiên SSO đã đáp ứng chính sách, cần đánh giá trạng thái và độ mới của phiên. Nếu mục tiêu là luôn yêu cầu một yếu tố mới, cấu trúc trên chưa diễn đạt yêu cầu đó.
+Then ask whether Path 1 satisfies the application's assurance intent. If the goal is only to reuse an SSO session that already meets policy, evaluate session state and freshness. If the goal is always to require a fresh factor, the structure above does not express that requirement.
 
-## 12. Quy trình thiết kế và kiểm thử requirement
+## 12. Procedure for Designing and Testing Requirements
 
-### Bước 1: Viết chính sách bằng câu đầy đủ
+### Step 1: Write Policy in Full Sentences
 
-Ví dụ: “Người thuộc nhóm quản trị phải đáp ứng một trong các phương thức MFA đã được cho phép trước khi hoàn tất đăng nhập trong phạm vi flow này”. Câu đó rõ hơn “bật OTP”.
+Example: "Users in the admin group must satisfy one of the permitted MFA methods before completing login within the scope of this flow." That sentence is clearer than "enable OTP."
 
-### Bước 2: Vẽ cây và chỉ rõ cấp cha
+### Step 2: Draw the Tree and Specify Parent Levels
 
-Ghi requirement của cả container lẫn các execution con. Đặt tên theo mục đích, nhưng luôn đánh giá requirement thật thay vì suy luận từ tên.
+Record the requirement of both containers and child executions. Name them after their purpose, but always evaluate real requirements rather than inferring from names.
 
-### Bước 3: Liệt kê mọi đường thành công
+### Step 3: List All Successful Paths
 
-Với mỗi nhánh ALTERNATIVE, ghi những bằng chứng có thể đủ để hoàn thành. Với mỗi conditional subflow, ghi tình huống nó chuyển thành DISABLED.
+For each ALTERNATIVE branch, note which proofs suffice for completion. For each conditional subflow, note scenarios where it becomes DISABLED.
 
-### Bước 4: Kiểm tra điều kiện có đủ dữ liệu
+### Step 4: Verify Conditions Have Sufficient Data
 
-Nếu condition cần user hoặc role, bảo đảm người dùng đã được xác định tại điểm đó. Nếu dùng client scope hoặc trạng thái phương thức trước đó, ghi rõ đầu vào và các giả định tương ứng.
+If a condition needs a user or role, ensure the user is already identified at that point. If using client scope or prior method state, document inputs and corresponding assumptions.
 
-### Bước 5: Xác nhận flow thực sự được chọn
+### Step 5: Confirm the Actually Selected Flow
 
-Một flow được lưu chưa chắc đang dùng cho yêu cầu hiện tại. Kiểm tra binding của realm, override của client hoặc chính sách chọn flow nếu có. Browser flow cũng không tự bao phủ mọi grant hay đường xác thực khác của hệ thống.
+A saved flow is not necessarily the one used for the current request. Check realm binding, client override, or flow selection policies if present. Browser flow also does not automatically cover every grant or other authentication path in the system.
 
-### Bước 6: Chạy ma trận dương và âm
+### Step 6: Run Positive and Negative Matrices
 
-| Ca thử | Mục đích |
+| Test Case | Purpose |
 |---|---|
-| Không có cookie SSO | Quan sát đầy đủ đường tương tác |
-| Có cookie SSO hợp lệ | Tìm những nhánh bị bỏ qua do tái sử dụng phiên |
-| Có và không có role điều kiện | Xác nhận ranh giới bật/tắt conditional subflow |
-| Có và chưa có credential | Kiểm tra enrollment, không chỉ challenge |
-| Nhập sai credential bắt buộc | Không hoàn thành qua đường ngoài chính sách |
-| Có nhiều phương thức thay thế | Kiểm tra lựa chọn và thứ tự thực tế |
-| Tắt một execution hoặc subflow | Quan sát phạm vi tác động thực sự |
-| Client có override khác | Không đánh giá nhầm một flow chưa được gọi |
+| No SSO cookie | Observe full interactive path |
+| Valid SSO cookie | Find branches skipped due to session reuse |
+| With and without condition role | Confirm toggle boundaries of conditional subflow |
+| With and without credential | Test enrollment, not just challenge |
+| Enter wrong mandatory credential | Does not complete via out-of-policy path |
+| Multiple alternative methods | Verify actual choice and ordering |
+| Disable an execution or subflow | Observe actual impact scope |
+| Client with different override | Avoid mistakenly evaluating an uncalled flow |
 
-Ghi kết quả bằng đường thực thi, yếu tố đã đáp ứng và trạng thái cuối. Việc “đã thấy màn hình OTP một lần” không chứng minh mọi đường thành công đều tuân thủ MFA.
+Record results by execution path, satisfied factors, and final state. Having "seen the OTP screen once" does not prove all successful paths comply with MFA.
 
-## 13. Những suy luận cần tránh
+## 13. Inferences to Avoid
 
-| Suy luận | Vấn đề |
+| Inference | Problem |
 |---|---|
-| REQUIRED nghĩa là mọi người đều phải làm bước đó | Có thể có nhánh cha bị bỏ qua |
-| ALTERNATIVE là bước tùy thích cạnh REQUIRED | Các alternative cùng cấp có thể không chạy |
-| CONDITIONAL sai nghĩa là login bị từ chối | Thường là tắt subflow đó |
-| Condition đúng nghĩa là user đã xác thực | Condition không tự tạo bằng chứng xác thực |
-| OTP REQUIRED chắc chắn buộc đăng ký OTP | Phải xem điều kiện bao ngoài và required action |
-| DISABLED xóa phương thức của người dùng | Chỉ tác động phần tử trong flow được cấu hình |
-| Hai condition là chọn một trong hai | Trong conditional subflow, các condition phải đồng thời đúng |
-| Đổi tên subflow làm thay đổi chính sách | Tên không thay requirement và cấu trúc |
+| REQUIRED means everyone must do that step | A parent branch might be skipped |
+| ALTERNATIVE is an optional extra step next to REQUIRED | Sibling alternatives may not run |
+| False CONDITIONAL means login is denied | Usually disables that subflow |
+| True Condition means user is authenticated | Conditions do not create authentication proof themselves |
+| OTP REQUIRED definitely forces OTP enrollment | Must inspect enclosing conditions and required actions |
+| DISABLED deletes user's method | Only affects the element in the configured flow |
+| Two conditions mean pick one of two | Inside a conditional subflow, conditions must be true simultaneously |
+| Renaming a subflow changes policy | Names do not change requirements or structure |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một quản trị viên muốn “mật khẩu bắt buộc, OTP nếu đã đăng ký” và tạo:
+An administrator wants "password mandatory, OTP if registered" and creates:
 
 ```text
-Đăng nhập
+Login
 ├─ Username Password Form                       REQUIRED
 └─ OTP Form                                     ALTERNATIVE
 ```
 
-Sau đó họ thấy OTP không xuất hiện và đổi thành:
+Then they see OTP does not appear and change it to:
 
 ```text
-Đăng nhập
+Login
 ├─ Cookie                                       ALTERNATIVE
-└─ Nhập thông tin                               ALTERNATIVE
+└─ Enter credentials                            ALTERNATIVE
    ├─ Username Password Form                    REQUIRED
    └─ OTP Form                                  REQUIRED
 ```
 
-Hãy giải thích hai cấu hình khác nhau ở đâu và cấu hình thứ hai có bắt buộc OTP cho người đã có cookie SSO hay không.
+Explain where the two configurations differ and whether the second configuration enforces OTP for someone who already has an SSO cookie.
 
-Một lời giải đúng là cấu hình đầu trộn REQUIRED với ALTERNATIVE cùng cấp nên OTP không được thực thi theo quy tắc đó. Cấu hình thứ hai nhóm mật khẩu và OTP thành một phương án, nhưng Cookie là phương án khác ở ngoài. Nếu Cookie thành công, nhánh có OTP có thể bị bỏ qua.
+A correct answer is that the first configuration mixes REQUIRED and ALTERNATIVE at the same level, so OTP is not executed per that rule. The second configuration groups password and OTP into one option, but Cookie is another option outside. If Cookie succeeds, the branch containing OTP can be skipped.
 
-Để đạt ý định “OTP nếu đã đăng ký”, cần diễn đạt điều kiện cấu hình credential trong conditional subflow tại đúng vị trí, đồng thời quyết định rõ điều kiện đó có áp dụng sau tái sử dụng SSO hay chỉ trong nhánh tương tác. Nếu đổi yêu cầu thành “MFA bắt buộc”, phải thay cả thiết kế enrollment và mọi đường thành công có thể tránh MFA, không chỉ đổi một ô requirement.
+To achieve the intent "OTP if registered," the credential configuration condition must be expressed in a conditional subflow at the proper position, while explicitly deciding whether that condition applies after SSO reuse or only in the interactive branch. If changing the requirement to "MFA mandatory," both enrollment design and all successful paths that could bypass MFA must be changed, not just a single requirement dropdown.

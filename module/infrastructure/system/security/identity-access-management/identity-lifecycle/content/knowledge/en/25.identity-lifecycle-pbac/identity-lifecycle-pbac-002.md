@@ -1,40 +1,40 @@
-# Policy là gì trong PBAC và vòng đời danh tính IAM?
+# What is a Policy in PBAC and the IAM Identity Lifecycle?
 
-**Policy** (*chính sách*) là một tập quy tắc có cấu trúc xác định **trong điều kiện nào một chủ thể được phép hoặc bị từ chối thực hiện hành động trên tài nguyên**. Trong **Policy-Based Access Control (PBAC)**, chính sách là cơ sở trung tâm cho quyết định phân quyền: hệ thống đánh giá yêu cầu truy cập theo chính sách được quản trị, thay vì rải rác các câu lệnh kiểm tra quyền không nhất quán trong từng ứng dụng.
+A **policy** is a structured set of rules specifying **under what conditions a subject is permitted or denied to perform an action on a resource**. In **Policy-Based Access Control (PBAC)**, policies are the central basis for authorization decisions: the system evaluates access requests against governed policies rather than scattering inconsistent permission checks across individual applications.
 
-Ví dụ, chính sách có thể quy định: “Nhân viên Finance còn quan hệ lao động hợp lệ, được gán quyền duyệt hóa đơn, không phải người tạo hóa đơn và đã xác thực với mức bảo đảm phù hợp thì mới được phê duyệt hóa đơn trong phạm vi được giao.” Điều này khác với việc chỉ hỏi “người dùng có đăng nhập hay không?” hoặc “có thuộc nhóm Finance không?”.
+For example, a policy may state: “A Finance employee who has a valid employment relationship, is assigned invoice-approval rights, is not the invoice creator, and has authenticated at the appropriate assurance level may approve invoices within their assigned scope.” This differs from merely asking “is the user logged in?” or “are they in the Finance group?”.
 
-Trong mô hình **Identity and Access Management (IAM)** theo **Joiner–Mover–Leaver (JML)**, policy cần bảo đảm quyền được cấp khi có căn cứ, được cập nhật khi thay đổi nhiệm vụ và bị thu hồi khi quan hệ kết thúc. PBAC kết hợp với **IdP, SSO, SCIM, RBAC/ABAC, service account, kiểm toán và đối soát** để ngăn quyền truy cập tồn dư.
+In an **Identity and Access Management (IAM)** model following **Joiner–Mover–Leaver (JML)**, policies must ensure access is granted when justified, updated when responsibilities change, and revoked when relationships end. PBAC works alongside **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reconciliation** to prevent residual access.
 
-## 1. Policy là gì và khác các khái niệm liên quan?
+## 1. What is a policy and how does it differ from related concepts?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Policy** | Tập quy tắc đưa ra quyết định truy cập | Chỉ manager của dự án được duyệt yêu cầu |
-| **Rule** | Một điều kiện/hành động quyết định trong policy | Nếu `subject.team == resource.team` thì xét cho phép đọc |
-| **Role** | Tập permission gắn với trách nhiệm trong RBAC | `invoice-approver` |
-| **Permission** | Quyền thực hiện một hành động | `invoice.approve` |
-| **Attribute** | Dữ liệu mô tả subject, resource hoặc môi trường | `department`, `classification`, `deviceCompliant` |
-| **Entitlement** | Quyền được gán hoặc có hiệu lực trong hệ thống đích | Nhóm SaaS, role ERP, ACL |
-| **Decision** | Kết quả đánh giá chính sách | Permit, Deny hoặc kết quả khác theo engine |
-| **Enforcement** | Việc hệ thống thực sự chặn/cho truy cập | API từ chối request không đủ điều kiện |
+| **Policy** | Set of rules producing access decisions | Only the project manager may approve requests |
+| **Rule** | A condition/decision statement inside a policy | If `subject.team == resource.team`, consider permitting read |
+| **Role** | Set of permissions bound to responsibilities in RBAC | `invoice-approver` |
+| **Permission** | Right to perform an action | `invoice.approve` |
+| **Attribute** | Data describing subject, resource, or environment | `department`, `classification`, `deviceCompliant` |
+| **Entitlement** | Permission assigned or effective in a target system | SaaS group, ERP role, ACL |
+| **Decision** | Output of policy evaluation | Permit, Deny, or other engine-specific outcomes |
+| **Enforcement** | The system actually blocking or allowing access | API rejecting an unqualified request |
 
-**PBAC là cách tổ chức và thực thi quyền bằng policy**, không nhất thiết là một mô hình toán học đối lập hoàn toàn với RBAC hoặc ABAC. Một policy PBAC có thể **sử dụng role của RBAC**, **thuộc tính của ABAC**, quan hệ tài nguyên hoặc điều kiện ngữ cảnh. Điểm quan trọng là **chính sách rõ ràng, quản lý tập trung hoặc có quản trị thống nhất, được kiểm tra và thực thi đúng chỗ**.
+**PBAC is a way of organizing and enforcing permissions via policies**, not necessarily a mathematical model wholly opposed to RBAC or ABAC. A PBAC policy can **use RBAC roles**, **ABAC attributes**, resource relationships, or contextual conditions. What matters is that **policies are explicit, centrally managed or uniformly governed, and evaluated and enforced in the right places**.
 
-Không có nghĩa mọi sản phẩm ghi nhãn “PBAC” đều dùng chung một tiêu chuẩn cú pháp. Cần xác minh mô hình quyết định, thuật toán kết hợp policy và khả năng tích hợp thực tế.
+Not every product labeled “PBAC” shares a single syntax standard. You must verify the decision model, policy combining algorithms, and real-world integration capabilities.
 
-## 2. Một policy trả lời những câu hỏi nào?
+## 2. What questions does a policy answer?
 
-Một yêu cầu truy cập cần ít nhất bốn thành phần:
+An access request needs at least four components:
 
-- **Subject:** ai đang yêu cầu, ví dụ nhân viên, đối tác hay workload.
-- **Action:** thao tác nào, ví dụ `read`, `edit`, `approve`, `delete`, `export`.
-- **Resource:** tài nguyên nào, ví dụ hóa đơn, ticket, tài liệu hoặc API.
-- **Context:** điều kiện nào đang áp dụng, như trạng thái JML, tenant, thời gian, mức bảo đảm MFA hoặc tình trạng thiết bị.
+- **Subject:** who is requesting, e.g., employee, partner, or workload.
+- **Action:** which operation, e.g., `read`, `edit`, `approve`, `delete`, `export`.
+- **Resource:** which target, e.g., invoice, ticket, document, or API.
+- **Context:** which conditions apply, such as JML status, tenant, time, MFA assurance level, or device compliance.
 
-Policy xác định **điều kiện cho phép hoặc từ chối** từ các dữ liệu này. Một chính sách tốt còn chỉ rõ **nguồn thuộc tính**, mức tin cậy, độ mới, thời điểm hiệu lực, owner và cách xử lý khi thiếu thông tin.
+The policy defines **allow or deny conditions** from this data. A well-designed policy also specifies **attribute sources**, trust levels, freshness, effective times, owners, and how to handle missing information.
 
-Ví dụ:
+Example:
 
 ```text
 PERMIT approve_invoice IF
@@ -47,96 +47,96 @@ PERMIT approve_invoice IF
 ELSE DENY
 ```
 
-Đây là **giả mã**, không phải cú pháp mặc định của mọi policy engine. Thứ tự mức bảo đảm phải được định nghĩa theo hợp đồng; không so sánh chuỗi ký tự `acr` tùy ý. Các trường về identity, role, hạn mức và resource owner phải đến từ **nguồn đáng tin**, không lấy từ dữ liệu tự khai của client.
+This is **pseudocode**, not the default syntax of every policy engine. Assurance ordering must be defined by contract; do not compare arbitrary `acr` strings. Identity, role, limit, and resource owner fields must come from **trusted sources**, not self-asserted client payloads.
 
-## 3. Các thành phần trong kiến trúc PBAC
+## 3. Components in a PBAC architecture
 
-| Thành phần | Vai trò | Ví dụ triển khai |
+| Component | Role | Deployment examples |
 | --- | --- | --- |
-| **PEP — Policy Enforcement Point** | Chặn request và áp dụng quyết định | Backend API, gateway, service endpoint |
-| **PDP — Policy Decision Point** | Đánh giá yêu cầu với policy và thuộc tính | Policy engine trong ứng dụng hoặc dịch vụ riêng |
-| **PIP — Policy Information Point** | Cung cấp thuộc tính cho quyết định | HRIS, role store, data catalog, risk/device service |
-| **PAP — Policy Administration Point** | Quản lý, phê duyệt, phiên bản và xuất bản policy | Quy trình policy-as-code hoặc giao diện quản trị |
+| **PEP — Policy Enforcement Point** | Intercept requests and apply decisions | Backend API, gateway, service endpoint |
+| **PDP — Policy Decision Point** | Evaluate requests against policies and attributes | In-app policy engine or standalone service |
+| **PIP — Policy Information Point** | Supply attributes for decisions | HRIS, role store, data catalog, risk/device service |
+| **PAP — Policy Administration Point** | Manage, approve, version, and publish policies | Policy-as-code pipeline or admin console |
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc workload gửi request] --> B[PEP xác minh credential]
-    B --> C[Thu subject, action, resource, context]
-    C --> D[PDP đánh giá policy]
+    A[User or workload sends request] --> B[PEP verifies credentials]
+    B --> C[Collect subject, action, resource, context]
+    C --> D[PDP evaluates policy]
     PIP[PIP: role, JML, resource, environment] --> D
-    PAP[PAP: policy đã phê duyệt] --> D
+    PAP[PAP: approved policies] --> D
     D --> E{Decision}
-    E -->|Permit| F[PEP kiểm soát và thực thi]
-    E -->|Deny| G[Từ chối truy cập]
-    E -->|NotApplicable/Indeterminate| H[Xử lý an toàn theo policy]
-    F --> I[Audit và giám sát]
+    E -->|Permit| F[PEP controls and executes]
+    E -->|Deny| G[Deny access]
+    E -->|NotApplicable/Indeterminate| H[Handle safely per policy]
+    F --> I[Audit and monitoring]
     G --> I
     H --> I
 ```
 
-Trong ứng dụng nhỏ, các thành phần có thể chạy cùng một tiến trình. Trong doanh nghiệp lớn, PDP hoặc PIP có thể là dịch vụ độc lập. **Tách logic trách nhiệm** quan trọng hơn việc có bao nhiêu máy chủ.
+In small applications, these components can run inside one process. In large enterprises, the PDP or PIP may be independent services. **Separating logical responsibilities** matters more than the number of servers.
 
-**PDP ra quyết định nhưng PEP mới thực thi.** Một policy được lưu trong công cụ trung tâm mà API không gọi hoặc không áp dụng kết quả thì không bảo vệ được tài nguyên.
+**The PDP makes decisions, but the PEP enforces them.** A policy stored in a central tool that APIs fail to call or fail to apply protects nothing.
 
-## 4. Policy khác Authentication và Federation
+## 4. Policy vs. Authentication and Federation
 
-**Authentication (AuthN)** xác định yêu cầu đến từ chủ thể được xác minh ở mức thích hợp; **Authorization (AuthZ)** xác định điều chủ thể được làm. **IdP** có thể phát hành ID token OIDC hoặc SAML assertion cho SSO; ứng dụng tiếp nhận cần kiểm tra trust và tạo phiên.
+**Authentication (AuthN)** determines that a request comes from a verified subject at an appropriate level; **Authorization (AuthZ)** determines what the subject may do. An **IdP** can issue OIDC ID tokens or SAML assertions for SSO; the receiving application must check trust and establish a session.
 
-Một phiên đăng nhập có MFA thành công **không tự trao quyền**. Chính sách PBAC vẫn phải kiểm tra:
+A login session with successful MFA **does not automatically grant permissions**. PBAC policies must still verify:
 
-1. Account/identity còn đủ điều kiện theo JML không?
-2. Subject có role/entitlement và phê duyệt hợp lệ không?
-3. Resource có thuộc tenant, dự án và phạm vi được giao không?
-4. Action có cần MFA mới hoặc điều kiện bảo mật khác không?
-5. Có ràng buộc SoD, thời gian hoặc ngoại lệ nào không?
+1. Is the account/identity still eligible according to JML?
+2. Does the subject hold valid roles/entitlements and approvals?
+3. Does the resource belong to the assigned tenant, project, and scope?
+4. Does the action require fresh MFA or other security conditions?
+5. Are there any SoD, time, or exception constraints?
 
-**ID token OIDC không phải access token dùng gọi API.** Resource server phải kiểm tra credential dành đúng audience/scope và tiếp tục thực thi policy theo tài nguyên. SCIM provisioning là cơ chế **tạo/cập nhật/disable account và nhóm**, không phải giao thức PBAC chung để kiểm tra từng request.
+**An OIDC ID token is not an access token for calling APIs.** Resource servers must validate credentials issued for the right audience/scope and continue enforcing resource-level policies. SCIM provisioning is a mechanism for **creating/updating/disabling accounts and groups**, not a general PBAC protocol for checking individual requests.
 
-## 5. Policy Permit và Deny: không chỉ có hai kết quả
+## 5. Permit and Deny policies: more than just two outcomes
 
-Nhiều policy engine hỗ trợ kết quả phức tạp hơn `true/false`. Ví dụ theo tư duy XACML, một quyết định có thể là:
+Many policy engines support outcomes richer than `true/false`. Following XACML concepts, for instance, a decision may be:
 
-| Kết quả | Ý nghĩa | Ứng xử an toàn |
+| Outcome | Meaning | Safe handling |
 | --- | --- | --- |
-| **Permit** | Chính sách cho phép theo điều kiện đã đánh giá | PEP vẫn phải thực thi ràng buộc liên quan |
-| **Deny** | Chính sách từ chối | PEP chặn request |
-| **NotApplicable** | Không có policy phù hợp yêu cầu | Thường từ chối nếu không có quy tắc bao phủ hợp lệ |
-| **Indeterminate** | Không thể xác định do lỗi/thiếu thông tin | Không tự động chuyển thành Permit |
+| **Permit** | Policy permits under evaluated conditions | PEP must still enforce associated constraints |
+| **Deny** | Policy forbids | PEP blocks the request |
+| **NotApplicable** | No policy matches the request | Typically deny unless valid covering rules exist |
+| **Indeterminate** | Cannot determine due to error/missing info | Never automatically convert to Permit |
 
-Các tên kết quả có thể khác theo sản phẩm. **Fail closed** nghĩa là không cho phép thao tác nhạy cảm khi không thể xác minh điều kiện cần thiết, trừ khi đã có quy trình fallback được thiết kế và phê duyệt trước.
+Outcome names vary by product. **Fail closed** means disallowing sensitive operations when required conditions cannot be verified, unless a pre-designed, pre-approved fallback process exists.
 
-Ví dụ PIP không trả trạng thái `lifecycle_status`. Không nên giả định người dùng vẫn active và cho truy cập. Cần đánh giá độ rủi ro, xử lý lỗi, cảnh báo và cơ chế vận hành phù hợp.
+For example, the PIP fails to return `lifecycle_status`. Do not assume the user is still active and allow access. Assess risk, handle errors, alert, and apply appropriate operational procedures.
 
-## 6. Policy combining: khi nhiều quy tắc xung đột
+## 6. Policy combining: when multiple rules conflict
 
-Một yêu cầu có thể khớp nhiều policy:
+A request may match multiple policies:
 
-- Policy A cho phép `finance-reader` đọc báo cáo.
-- Policy B cấm mọi truy cập của account đã Leaver.
-- Policy C chỉ cho phép xuất dữ liệu từ thiết bị compliant.
-- Policy D tạm thời hạn chế hệ thống khi có sự cố.
+- Policy A allows `finance-reader` to read reports.
+- Policy B forbids all access for Leaver accounts.
+- Policy C allows data export only from compliant devices.
+- Policy D temporarily restricts the system during an incident.
 
-Nếu chỉ lấy policy đầu tiên khớp, kết quả có thể sai. Cần định nghĩa **cách kết hợp quyết định** như deny-overrides, permit-overrides, first-applicable hoặc cơ chế tùy engine, rồi kiểm thử các trường hợp.
+Simply picking the first matching policy can produce wrong results. You must define **decision-combining rules** such as deny-overrides, permit-overrides, first-applicable, or engine-specific mechanisms, and test edge cases.
 
-| Tình huống | Chính sách cho phép | Chính sách từ chối | Kết quả mục tiêu |
+| Scenario | Allowing policy | Denying policy | Target outcome |
 | --- | --- | --- | --- |
-| Nhân viên active, có quyền đọc | Có | Không | Permit |
-| Leaver còn role cũ | Có do role tồn dư | Có do lifecycle | Deny |
-| Người dùng có role nhưng sai tenant | Có do role | Có do tenant | Deny |
-| Được duyệt JIT nhưng hết hạn | Có do approval cũ | Có do expiry | Deny |
-| PDP thiếu thuộc tính bắt buộc | Không xác định | Không xác định | Không được tự Permit |
+| Active employee with read rights | Yes | No | Permit |
+| Leaver still holding old role | Yes via residual role | Yes via lifecycle | Deny |
+| User has role but wrong tenant | Yes via role | Yes via tenant | Deny |
+| Approved JIT access that expired | Yes via old approval | Yes via expiry | Deny |
+| PDP missing required attribute | Undetermined | Undetermined | Must not auto-Permit |
 
-**Không có thuật toán combining “đúng tuyệt đối” cho mọi nghiệp vụ**; tổ chức phải chọn hợp đồng rõ ràng, đặc biệt ở chính sách phủ định rủi ro cao như Leaver, cross-tenant hoặc SoD.
+**There is no “universally right” combining algorithm for every business case**; the organization must pick a clear contract, especially for high-risk negative rules like Leaver, cross-tenant, or SoD.
 
-## 7. Policy với RBAC, ABAC và ReBAC
+## 7. Policies with RBAC, ABAC, and ReBAC
 
-PBAC có thể biểu diễn nhiều kiểu logic:
+PBAC can express multiple styles of logic:
 
-**Dựa trên vai trò — RBAC:** nếu user có `ticket-reader`, cho phép tác vụ đọc ticket theo điều kiện khác. Role giúp quản trị quyền theo công việc.
+**Role-based — RBAC:** if the user has `ticket-reader`, permit reading tickets subject to other conditions. Roles help govern permissions by job duty.
 
-**Dựa trên thuộc tính — ABAC:** chỉ cho phép nếu `subject.tenant == resource.tenant`, dữ liệu có mức phân loại phù hợp và môi trường đáp ứng chính sách.
+**Attribute-based — ABAC:** permit only if `subject.tenant == resource.tenant`, data has an eligible classification, and the environment satisfies policy.
 
-**Dựa trên quan hệ — ReBAC:** chỉ cho phép nếu user là thành viên của dự án sở hữu tài nguyên hoặc được owner chia sẻ theo cơ chế quan hệ được quản lý.
+**Relationship-based — ReBAC:** permit only if the user is a member of the project owning the resource or was shared with by the owner through a governed relationship mechanism.
 
 ```text
 PERMIT read_document IF
@@ -150,74 +150,74 @@ PERMIT read_document IF
 ELSE DENY
 ```
 
-Không nên tự coi role `document-auditor` đủ để bỏ qua **tenant isolation**, vì phần điều kiện sau vẫn phải đúng. Chính sách phải được kiểm tra với cả các yêu cầu đổi `resourceId` trên URL nhằm ngăn **Broken Object Level Authorization (BOLA/IDOR)**.
+Do not assume the `document-auditor` role alone bypasses **tenant isolation**, since the remaining conditions must still hold. Policies must also be tested against requests altering `resourceId` in URLs to prevent **Broken Object Level Authorization (BOLA/IDOR)**.
 
-## 8. Policy lifecycle: chính sách cũng có vòng đời
+## 8. Policy lifecycle: policies have a lifecycle too
 
-Không chỉ identity mới có lifecycle. Bản thân policy cần:
+Identities are not the only things with a lifecycle. Policies themselves need:
 
-1. **Draft:** mô tả mục tiêu, owner, phạm vi tài nguyên và yêu cầu nghiệp vụ.
-2. **Review:** đánh giá least privilege, ràng buộc SoD, tác động dữ liệu và ngoại lệ.
-3. **Approve:** người có thẩm quyền phê duyệt; tách người viết và người phê duyệt khi phù hợp.
-4. **Test:** chạy unit test, negative tests, mô phỏng tài nguyên, phân tích tác động.
-5. **Publish/Deploy:** triển khai policy version được kiểm soát.
-6. **Observe:** ghi nhận quyết định, lỗi, độ trễ và các trường hợp bất thường.
-7. **Revise:** điều chỉnh do đổi pháp lý, nghiệp vụ, vai trò hoặc dữ liệu.
-8. **Retire:** vô hiệu hóa policy cũ và xóa các ngoại lệ không còn dùng.
+1. **Draft:** describe goal, owner, resource scope, and business requirements.
+2. **Review:** evaluate least privilege, SoD constraints, data impact, and exceptions.
+3. **Approve:** authorized approval; separate author and approver where appropriate.
+4. **Test:** run unit tests, negative tests, resource simulations, and impact analysis.
+5. **Publish/Deploy:** roll out controlled policy versions.
+6. **Observe:** log decisions, errors, latency, and anomalies.
+7. **Revise:** adjust due to regulatory, business, role, or data changes.
+8. **Retire:** deactivate obsolete policies and remove unused exceptions.
 
-**Policy-as-code** là một cách hiện thực hóa: lưu policy có version, kiểm tra tự động, peer review và triển khai qua pipeline. Không bắt buộc mọi tổ chức phải sử dụng cùng một ngôn ngữ policy; việc chọn công cụ phụ thuộc hạ tầng và yêu cầu quản trị.
+**Policy-as-code** is one way to implement this: storing versioned policies with automated checks, peer review, and pipeline deployment. Not every organization has to use the same policy language; tool choice depends on infrastructure and governance needs.
 
-## 9. Source of truth và độ tin cậy thuộc tính
+## 9. Source of truth and attribute trustworthiness
 
-Một policy tốt có thể cho quyết định sai nếu đầu vào không đúng. Cần chỉ rõ **nguồn có thẩm quyền**:
+A sound policy can still produce wrong decisions if inputs are inaccurate. **Authoritative sources** must be designated:
 
-| Thuộc tính | Nguồn có thể có thẩm quyền | Rủi ro |
+| Attribute | Potential authoritative source | Risk |
 | --- | --- | --- |
-| `lifecycle_status` | HRIS/hệ thống quan hệ qua IAM | Leaver vẫn được coi active |
-| `department` / `manager` | HRIS hoặc tổ chức quản lý | Mover giữ quyền cũ |
-| `effective_roles` | IAM/IGA và entitlement tại đích | Role được tính nhưng chưa áp dụng |
-| `resource.owner` | Ứng dụng nghiệp vụ/data owner | BOLA hoặc chia sẻ sai |
-| `tenant_id` | Hệ thống tenant và identity correlation | Cross-tenant access |
-| `device_compliance` | MDM/attestation tin cậy | Client tự khai thiết bị compliant |
-| `session_assurance` | IdP/session service theo hợp đồng | MFA cũ bị coi còn mới |
-| `contract_expiry` | Contract/sponsor system | Partner còn quyền sau hợp đồng |
+| `lifecycle_status` | HRIS/relationship system via IAM | Leaver still treated as active |
+| `department` / `manager` | HRIS or organizational authority | Mover retains old permissions |
+| `effective_roles` | IAM/IGA and target entitlements | Role computed but not applied |
+| `resource.owner` | Business application/data owner | BOLA or improper sharing |
+| `tenant_id` | Tenant system and identity correlation | Cross-tenant access |
+| `device_compliance` | Trusted MDM/attestation | Client self-asserts device compliant |
+| `session_assurance` | IdP/session service per contract | Stale MFA treated as fresh |
+| `contract_expiry` | Contract/sponsor system | Partner keeps access post-contract |
 
-Thông tin phải được **ràng buộc đúng subject/resource**, đủ mới, có phiên bản hoặc TTL và không để client tự thay đổi. Nếu policy dựa trên dữ liệu không sẵn có, phải có chiến lược xử lý lỗi an toàn.
+Information must be **bound to the right subject/resource**, sufficiently fresh, versioned or TTL-bounded, and protected against client tampering. If a policy relies on unavailable data, a safe error-handling strategy must be in place.
 
-## 10. Áp dụng policy trong Joiner
+## 10. Applying policy in Joiner
 
-**Joiner** tạo quan hệ đủ điều kiện cấp account và quyền ban đầu:
+**Joiner** establishes a relationship eligible for initial accounts and permissions:
 
-- HR hoặc nguồn nhân sự xác nhận danh tính và ngày hiệu lực.
-- IAM tính **desired state** dựa trên vị trí, bộ phận và điều kiện đặc thù.
-- Policy xác định role nào có thể cấp tự động, role nào yêu cầu approval.
-- SCIM/connector provision account, group hoặc entitlement tại ứng dụng.
-- IdP/SSO/MFA thực thi xác thực khi quyền bắt đầu có hiệu lực.
-- PEP/PDP kiểm tra điều kiện runtime, kể cả ngày bắt đầu làm việc.
-- Reconciliation đọc lại quyền thực tế ở ứng dụng để phát hiện cấp thiếu/cấp thừa.
+- HR or the workforce source confirms identity and effective date.
+- IAM computes the **desired state** based on position, department, and specific conditions.
+- Policy determines which roles can be granted automatically and which require approval.
+- SCIM/connectors provision accounts, groups, or entitlements in applications.
+- IdP/SSO/MFA enforces authentication when permissions take effect.
+- PEP/PDP evaluates runtime conditions, including the start date.
+- Reconciliation reads back actual permissions in applications to detect under- or over-provisioning.
 
-Ví dụ Minh vào nhóm Support. Policy cho phép `support-reader` từ ngày đầu làm việc nhưng cấm `customer-export-admin` nếu chưa có phê duyệt. Việc account đã được tạo trước một tuần **không cho phép** bỏ qua thời điểm hiệu lực.
+For example, Minh joins the Support team. Policy allows `support-reader` starting on day one, while prohibiting `customer-export-admin` without approval. Having the account created a week early **does not permit** bypassing the effective start date.
 
-**Policy provisioning và policy runtime cần nhất quán**, nhưng không phải cùng một thao tác: IAM có thể cấp role mục tiêu, còn API vẫn phải kiểm soát truy cập dựa trên role hiện hành và các điều kiện tài nguyên.
+**Provisioning policy and runtime policy must be consistent**, though they are not the same operation: IAM may provision target roles while APIs must still govern access based on current roles and resource conditions.
 
-## 11. Áp dụng policy trong Mover
+## 11. Applying policy in Mover
 
-**Mover** là lúc quyền cần được tính lại theo nhiệm vụ mới, không chỉ cộng thêm role.
+**Mover** is when permissions must be recomputed for the new assignment rather than simply accumulating roles.
 
-| Trước Mover | Sau Mover theo policy | Điều phải thu hồi |
+| Before Mover | After Mover per policy | What must be revoked |
 | --- | --- | --- |
-| Finance và `invoice-approver` | Analytics và `report-reader` | Quyền approve hóa đơn |
-| Dự án A | Dự án B | ACL/role và scope của A |
-| Operator thường | Operator có JIT admin được phê duyệt | Không tạo quyền admin vĩnh viễn |
-| Truy cập dữ liệu nội bộ | Truy cập dữ liệu hạn chế mới | Điều kiện ABAC cũ không phù hợp |
+| Finance and `invoice-approver` | Analytics and `report-reader` | Invoice approval permissions |
+| Project A | Project B | Project A ACLs/roles and scope |
+| Regular operator | Operator with approved JIT admin | Avoid creating permanent admin rights |
+| Internal data access | New restricted data access | Outdated ABAC conditions |
 
-Khi Hà chuyển từ Finance sang Analytics, một policy mới có thể cho role `analytics-reader`. Nhưng nếu ERP vẫn có role cũ do gán trực tiếp, PEP ở ERP phải từ chối thao tác theo chính sách mới khi có khả năng thực thi. IAM đồng thời phải **deprovision role cũ ở ERP** và kiểm chứng bằng readback.
+When Hà moves from Finance to Analytics, a new policy may grant the `analytics-reader` role. However, if the ERP still holds the old role from direct assignment, the ERP's PEP must deny the operation under the new policy where enforceable. IAM must simultaneously **deprovision the old role in the ERP** and verify via readback.
 
-**Không chỉ sửa claim IdP hoặc nhóm AD rồi kết luận quyền đã thay đổi hoàn toàn.** Quyền có thể được lưu trực tiếp trong ứng dụng, ACL, cache hoặc token cũ.
+**Never update only IdP claims or AD groups and assume access has completely changed.** Permissions may be stored directly inside applications, ACLs, caches, or older tokens.
 
-## 12. Áp dụng policy trong Leaver
+## 12. Applying policy in Leaver
 
-Khi người dùng hoặc đối tác kết thúc quan hệ, policy phải tạo căn cứ mạnh để **ngăn mọi hành động không còn hợp lệ**:
+When a user or partner ends their relationship, policy must provide a strong basis to **block all no-longer-valid actions**:
 
 ```text
 DENY access IF
@@ -226,26 +226,26 @@ DENY access IF
     OR subject.account_disabled == true
 ```
 
-Giả mã trên đơn giản hóa logic; trong hệ thống thật phải phân biệt các trường hợp đặc biệt, nguồn có thẩm quyền và chính sách cho tài khoản kỹ thuật. **Không để policy Permit theo role cũ ghi đè lệnh Deny cho Leaver** do thuật toán combining sai.
+The pseudocode simplifies the logic; real systems must account for special cases, authoritative sources, and technical account policies. **Never let a Permit policy from a stale role override a Leaver Deny** due to an improper combining algorithm.
 
-Các bước cần đồng bộ:
+Steps to coordinate:
 
-1. Disable account tại IdP/directory và chặn đăng nhập mới.
-2. Deprovision user/group/role qua SCIM/connector hoặc API.
-3. Thu hồi phiên/refresh token và kiểm soát access token còn hạn theo khả năng nền tảng.
-4. Gỡ ACL và quyền trực tiếp ở ứng dụng; kiểm tra các đường đăng nhập độc lập.
-5. Readback account và thử negative authorization.
-6. Ghi audit, cảnh báo sai lệch và đóng workflow chỉ khi có bằng chứng phù hợp.
+1. Disable the account at the IdP/directory and block new logins.
+2. Deprovision users/groups/roles via SCIM/connectors or APIs.
+3. Revoke sessions/refresh tokens and manage unexpired access tokens according to platform capabilities.
+4. Remove direct ACLs and application permissions; inspect independent login paths.
+5. Read back account state and run negative authorization checks.
+6. Record audit logs, alert on discrepancies, and close the workflow only with proper evidence.
 
-**Disable IdP không tự thu hồi mọi phiên RP**, và SCIM không phải giao thức chấm dứt session. Vì vậy policy tại API cần đánh giá khả năng ngăn quyền tồn dư trong thời gian token/session cũ chưa hết hạn.
+**Disabling at the IdP does not automatically revoke every RP session**, and SCIM is not a session-termination protocol. API policies must therefore evaluate how to prevent residual access while old tokens/sessions remain unexpired.
 
-## 13. Policy cho partner và tài khoản dịch vụ
+## 13. Policies for partners and service accounts
 
 ### Partner identity
 
-Một người của doanh nghiệp đối tác có thể đăng nhập qua IdP đối tác nhưng **không mặc nhiên có quyền** ở hệ thống cung cấp. Policy cần kiểm tra **partner ID, sponsor, tenant, hợp đồng, project và thời hạn**. Khi hợp đồng kết thúc, phía cung cấp phải chủ động thu hồi quyền B2B dù IdP đối tác vẫn xác thực người dùng.
+Someone from a partner company may authenticate via the partner's IdP yet **has no default permissions** in the provider's systems. Policies should verify **partner ID, sponsor, tenant, contract, project, and expiration**. When the contract ends, the provider must proactively revoke B2B access even if the partner's IdP continues authenticating that user.
 
-Ví dụ:
+Example:
 
 ```text
 PERMIT read_partner_order IF
@@ -258,107 +258,107 @@ ELSE DENY
 
 ### Service/workload identity
 
-Workload có identity kỹ thuật, không nên dùng token cá nhân của kỹ sư để chạy lâu dài. Policy có thể giới hạn **service ID, môi trường staging/production, namespace, audience, API scope và owner**.
+Workloads have technical identities and should not run long-term using an engineer's personal tokens. Policies can restrict **service ID, staging/production environment, namespace, audience, API scope, and owner**.
 
-Khi kỹ sư quản trị workload nghỉ việc, chính sách phải thu hồi quyền cá nhân và chuyển owner workload. **Không xóa account dịch vụ đang chạy một cách mù quáng** nếu chưa kiểm tra phụ thuộc, credential và nghĩa vụ vận hành.
+When an engineer managing a workload leaves, policy must revoke personal permissions and transfer workload ownership. **Do not blindly delete a running service account** without checking dependencies, credentials, and operational commitments.
 
-## 14. Policy đặc quyền, SoD và JIT
+## 14. Privileged, SoD, and JIT policies
 
-**Separation of Duties (SoD)** là ràng buộc tránh để một người vừa tạo vừa duyệt một giao dịch nhạy cảm. Có thể xây dựng policy ở cấp role hoặc cấp giao dịch:
+**Separation of Duties (SoD)** is a constraint preventing one person from both creating and approving a sensitive transaction. Policies can be built at role level or transaction level:
 
-- **Static SoD:** không gán đồng thời các role xung đột.
-- **Dynamic SoD:** không kích hoạt đồng thời các role xung đột trong cùng ngữ cảnh theo chính sách.
-- **Transaction-level SoD:** không cho phép chủ thể phê duyệt đối tượng do chính họ tạo.
+- **Static SoD:** do not assign conflicting roles simultaneously.
+- **Dynamic SoD:** do not activate conflicting roles concurrently in the same context per policy.
+- **Transaction-level SoD:** prohibit a subject from approving an object they created themselves.
 
-**Just-in-Time (JIT) access** cho phép kích hoạt quyền đặc biệt trong khoảng thời gian hữu hạn. Policy phải kiểm tra eligibility, phê duyệt, scope, step-up MFA nếu cần, expiry và audit.
+**Just-in-Time (JIT) access** enables privileged rights for a finite window. Policies must verify eligibility, approval, scope, step-up MFA if needed, expiry, and audit.
 
-Ví dụ một kỹ sư được duyệt `production-operator` trong 30 phút để xử lý sự cố. Khi thời gian hết, role phải không còn hiệu lực ở API và phiên/tokens liên quan phải được xử lý theo thiết kế. **Chỉ tắt nút quản trị trên UI không đủ**.
+For example, an engineer is approved for `production-operator` for 30 minutes to handle an incident. Once expired, the role must no longer take effect at the API, and related sessions/tokens must be handled by design. **Merely disabling an admin button in the UI is insufficient.**
 
-## 15. Chính sách tối thiểu và ngăn privilege escalation
+## 15. Least privilege and preventing privilege escalation
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. **Least privilege:** cho phép đúng mức cần thiết.
-2. **Deny by default:** không có quy tắc cho phép hợp lệ thì từ chối.
-3. **Fail closed:** lỗi policy/thuộc tính không làm quyền tự tăng.
-4. **Separation of duties:** phân tách chức năng xung đột.
-5. **Complete mediation:** kiểm tra mọi hành động quan trọng tại backend/resource.
-6. **Tenant isolation:** policy phải giới hạn quyền theo đúng tenant/tài nguyên.
-7. **Time-bounded exception:** quyền ngoại lệ có owner, hạn và audit.
-8. **Policy versioning:** mọi thay đổi quan trọng đều có lịch sử và review.
+1. **Least privilege:** allow only what is strictly necessary.
+2. **Deny by default:** if no valid allow rule applies, deny.
+3. **Fail closed:** policy/attribute errors never elevate permissions.
+4. **Separation of duties:** segregate conflicting functions.
+5. **Complete mediation:** verify every significant action at the backend/resource.
+6. **Tenant isolation:** policies must restrict access to the proper tenant/resource.
+7. **Time-bounded exception:** exceptions require an owner, expiration, and audit.
+8. **Policy versioning:** significant changes carry history and review.
 
-Ví dụ một endpoint `GET /invoices/{id}` kiểm tra user có role `invoice-reader` rồi trả mọi hóa đơn theo ID. Đây là kiểm tra **chưa đủ** vì không ràng buộc quyền trên từng object. Policy phải xét tenant, owner hoặc phạm vi dữ liệu; nếu không, có thể xảy ra **BOLA/IDOR**.
+For instance, a `GET /invoices/{id}` endpoint checks that the user has the `invoice-reader` role and then returns any invoice by ID. This check is **insufficient** because it does not bind permissions per object. Policy must evaluate tenant, owner, or data scope; otherwise, **BOLA/IDOR** may occur.
 
-Không nên cấp quyền cao hơn chỉ vì một client gửi request với `role=admin` hoặc `deviceCompliant=true` trong JSON/header. Thuộc tính phải được kiểm chứng từ nguồn tin cậy.
+Never grant higher privileges simply because a client sends `role=admin` or `deviceCompliant=true` in JSON or headers. Attributes must be verified from trusted sources.
 
-## 16. Performance, cache và tính mới của quyết định
+## 16. Performance, caching, and decision freshness
 
-PBAC có thể cần truy vấn nhiều PIP và policy phức tạp. Khi triển khai cần cân bằng độ trễ và độ mới:
+PBAC may require querying multiple PIPs and complex policies. Deployments must balance latency and freshness:
 
-| Cơ chế | Lợi ích | Rủi ro |
+| Mechanism | Benefit | Risk |
 | --- | --- | --- |
-| Cache decision | Giảm số lần gọi PDP | Dùng kết quả Permit cũ sau Mover/Leaver |
-| Cache attribute | Giảm tải PIP | Không phản ánh role/trạng thái mới |
-| Precompute entitlement | Đơn giản hóa request runtime | Độ trễ đồng bộ và quyền dư |
-| Token claim | Truyền thông tin thuận tiện | JWT tự chứa có thể cũ đến khi hết hạn |
-| Event-driven invalidation | Cập nhật nhanh khi có JML event | Event có thể mất, trễ hoặc bị lặp |
+| Decision caching | Reduces PDP calls | Reusing stale Permits after Mover/Leaver |
+| Attribute caching | Reduces PIP load | Fails to reflect new roles/statuses |
+| Precomputed entitlements | Simplifies runtime requests | Synchronization lag and excess access |
+| Token claims | Convenient transport | Self-contained JWTs can be stale until expiry |
+| Event-driven invalidation | Fast updates on JML events | Events can be dropped, delayed, or duplicated |
 
-Cache phải có **TTL, version, phạm vi subject/action/resource** và cơ chế làm mới/thu hồi phù hợp. Đối với Leaver hoặc quyền đặc biệt, chính sách có thể yêu cầu kiểm tra trạng thái mới tại thời điểm truy cập thay vì tin hoàn toàn vào claim cũ.
+Caches must use **TTLs, versions, subject/action/resource scoping**, and appropriate refresh/revocation mechanisms. For Leaver or privileged access, policy may require checking current status at access time rather than trusting stale claims outright.
 
-Một quyết định Permit cho `read` không được tự dùng lại cho `delete`; quyết định tại tenant A cũng không được dùng cho tenant B. **Cache key** phải bao gồm đủ các thuộc tính ảnh hưởng tới quyết định.
+A Permit decision for `read` must never be reused for `delete`; a decision in tenant A must never be reused for tenant B. **Cache keys** must include all attributes affecting the decision.
 
-## 17. Policy testing và rollout an toàn
+## 17. Policy testing and safe rollout
 
-Trước khi phát hành policy mới, cần kiểm thử cả kết quả mong đợi và tình huống tấn công:
+Before releasing a new policy, test both expected outcomes and attack scenarios:
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Desired outcome |
 | --- | --- |
-| User active, có role và đúng tenant | Permit nếu các điều kiện khác đạt |
-| User active nhưng sai tenant | Deny |
-| User thiếu role | Deny |
-| Leaver còn role cũ | Deny |
-| Mover đã mất quyền Finance | Không thể approve invoice |
-| JIT role hết hạn | Deny thao tác đặc quyền |
-| Thiếu dữ liệu bắt buộc từ PIP | Không tự Permit |
-| Credential/token không hợp lệ | Deny trước khi đánh giá quyền |
-| Service account staging gọi production | Deny theo environment và scope |
-| Request truy cập object của người khác | Deny nếu không có căn cứ |
-| Hai policy xung đột | Áp dụng đúng combining algorithm |
+| Active user with role and right tenant | Permit if other conditions pass |
+| Active user but wrong tenant | Deny |
+| User missing role | Deny |
+| Leaver still holding old role | Deny |
+| Mover who lost Finance rights | Cannot approve invoices |
+| Expired JIT role | Deny privileged operation |
+| Missing mandatory PIP data | Must not auto-Permit |
+| Invalid credential/token | Deny before policy evaluation |
+| Staging service account calling production | Deny based on environment and scope |
+| Request targeting someone else's object | Deny if lacking authorization grounds |
+| Two conflicting policies | Apply exact combining algorithm |
 
-Có thể dùng **shadow evaluation** hoặc thử policy mới song song để so sánh quyết định trước khi kích hoạt, nhưng không được để kết quả thử tự tạo quyền cho production. Khi rollout nên có version, canary, giám sát tỷ lệ Deny/Permit bất thường và kế hoạch rollback có kiểm soát.
+**Shadow evaluation** or parallel evaluation can compare decisions before activation, but shadow outputs must never grant real production permissions. Rollouts should use versioning, canaries, monitoring of abnormal Deny/Permit rates, and controlled rollback plans.
 
-Rollback policy cũng phải giữ các ràng buộc an ninh cốt lõi: không phục hồi policy cho phép Leaver hoặc tenant chéo chỉ để giảm lỗi người dùng.
+Policy rollbacks must also preserve core security constraints: never roll back to a policy that lets Leavers or cross-tenant calls pass just to reduce user errors.
 
-## 18. Audit và governance của policy
+## 18. Policy auditing and governance
 
-Những sự kiện cần lưu gồm:
+Events to record include:
 
-- Ai tạo/sửa/phê duyệt policy và lý do thay đổi.
-- Phiên bản policy và phạm vi ứng dụng.
-- Điều kiện nguồn dữ liệu và mức độ cập nhật.
-- Subject/action/resource đã được đánh giá trong giới hạn riêng tư.
-- Decision, correlation ID, thời điểm, lỗi PDP/PIP.
-- Ngoại lệ, hạn hiệu lực và người chịu trách nhiệm.
-- Hành động provisioning/deprovisioning và kết quả đối soát.
+- Who created/modified/approved the policy and why.
+- Policy version and application scope.
+- Data source conditions and freshness levels.
+- Subject/action/resource evaluated within privacy boundaries.
+- Decision, correlation ID, timestamp, and PDP/PIP errors.
+- Exceptions, effective expiry, and accountable owner.
+- Provisioning/deprovisioning actions and reconciliation results.
 
-**Không ghi access token, refresh token, password, cookie, private key hoặc dữ liệu cá nhân không cần thiết vào log**. Audit log chỉ có giá trị khi được bảo vệ tính toàn vẹn, giới hạn truy cập và có chính sách lưu giữ phù hợp.
+**Do not log access tokens, refresh tokens, passwords, cookies, private keys, or unnecessary personal data.** Audit logs are only valuable when integrity-protected, access-restricted, and retained appropriately.
 
-Các chỉ số vận hành hữu ích gồm tỷ lệ API có PEP, số policy không có owner, số ngoại lệ quá hạn, độ trễ PDP, tỷ lệ Indeterminate, số vi phạm SoD, quyền tồn dư sau Mover và **Leaver time to deny** — thời gian từ sự kiện chấm dứt đến lúc tài nguyên thực sự từ chối truy cập.
+Useful operational metrics include the percentage of APIs with PEPs, unowned policies, overdue exceptions, PDP latency, Indeterminate rate, SoD violations, residual permissions after Mover, and **Leaver time to deny** — the time from a termination event until resources actually deny access.
 
-## 19. Tình huống tự kiểm tra
+## 19. Self-check scenarios
 
-**Tình huống A:** User đăng nhập bằng MFA mạnh nhưng không có role duyệt hóa đơn. Policy có nên cho duyệt không? **Không.** MFA không tự cấp entitlement.
+**Scenario A:** A user logs in with strong MFA but lacks an invoice-approval role. Should policy allow approval? **No.** MFA does not grant entitlements on its own.
 
-**Tình huống B:** Một policy cho phép Finance đọc báo cáo, policy khác từ chối mọi Leaver. Người đã nghỉ vẫn có role Finance. Kết quả phù hợp? **Deny.** Cần combining phù hợp để ràng buộc lifecycle thắng.
+**Scenario B:** One policy permits Finance to read reports; another denies all Leavers. A departing user still has the Finance role. Appropriate outcome? **Deny.** Proper combining is needed so lifecycle constraints win.
 
-**Tình huống C:** API không biết tenant của resource nhưng vẫn cho Permit nếu user có role đọc. Có an toàn không? **Không.** Thiếu điều kiện bắt buộc phải xử lý an toàn.
+**Scenario C:** An API does not know a resource's tenant yet still returns Permit if the user has a read role. Is this safe? **No.** Missing mandatory conditions must be handled safely.
 
-**Tình huống D:** Policy đã cập nhật tại trung tâm nhưng API không gọi PDP và tiếp tục dùng điều kiện cũ. PBAC đã thực thi chưa? **Chưa.** Cần PEP áp dụng policy thực tế.
+**Scenario D:** Policy was updated centrally, but the API does not call the PDP and continues using old conditions. Is PBAC enforced? **Not yet.** A PEP must apply the real policy.
 
-**Tình huống E:** Nhân viên đã Mover, role ERP cũ vẫn tồn tại dù IdP đã bỏ nhóm. Có thể kết luận quyền đã thu hồi không? **Không.** Cần đối soát và deprovision tại ERP.
+**Scenario E:** An employee completed a Mover transition; the old ERP role remains even though the IdP group was removed. Can we conclude access is revoked? **No.** Reconciliation and deprovisioning in the ERP are required.
 
-**Tình huống F:** Workload chỉ cần đọc báo cáo nhưng được cấp quyền production-admin. Hướng xử lý? **Giảm xuống quyền tối thiểu**, kiểm tra môi trường, owner, scope và vòng đời credential.
+**Scenario F:** A workload only needs to read reports yet holds `production-admin` rights. Remediation? **Reduce to least privilege**, inspect environment, owner, scope, and credential lifecycle.
 
-## Ghi nhớ
+## Key takeaways
 
-**Policy trong PBAC** là tập quy tắc xác định **ai được làm gì, trên tài nguyên nào, trong điều kiện nào**; policy chỉ có tác dụng khi được **đánh giá và thực thi** bởi hệ thống thực tế. Thiết kế an toàn cần **PAP/PDP/PIP/PEP, nguồn thuộc tính tin cậy, combining rõ ràng, least privilege, deny by default, kiểm thử, versioning và audit**. Trong **IAM Joiner–Mover–Leaver**, phối hợp **IdP/SSO, SCIM/connector, RBAC/ABAC và quản trị service identity** để policy phản ánh đúng quyền hợp lệ và giúp **thu hồi truy cập tồn dư** khi vai trò hoặc quan hệ thay đổi.
+**A policy in PBAC** is a set of rules defining **who may do what, on which resource, under what conditions**; a policy only works when **evaluated and enforced** by real systems. Safe design requires **PAP/PDP/PIP/PEP, trusted attribute sources, explicit combining, least privilege, deny by default, testing, versioning, and auditing**. In **IAM Joiner–Mover–Leaver**, coordinate **IdP/SSO, SCIM/connectors, RBAC/ABAC, and service identity governance** so policies reflect legitimate permissions and help **revoke residual access** when roles or relationships change.

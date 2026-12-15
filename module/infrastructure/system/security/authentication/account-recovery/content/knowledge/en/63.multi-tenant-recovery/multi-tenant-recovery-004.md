@@ -1,68 +1,68 @@
 # Tenant factor configuration
 
-## 1. Cấu hình yếu tố xác thực theo tenant để làm gì?
+## 1. What is tenant factor configuration for?
 
-Trong hệ thống nhiều tenant, các tổ chức có thể sử dụng những cách xác thực khác nhau. Một tenant yêu cầu passkey cho tài khoản quản trị, tenant khác sử dụng MFA qua ứng dụng, trong khi một tổ chức chỉ cho phép đăng nhập qua nhà cung cấp danh tính của mình.
+In a multi-tenant system, organizations may use different authentication methods. One tenant requires passkeys for admin accounts, another uses app-based MFA, while another allows sign-in only via its identity provider.
 
-Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, hệ thống cần biết chính xác tenant nào đang được truy cập, yếu tố nào thuộc phạm vi nào và ai có quyền khôi phục điều gì. Nếu áp dụng sai cấu hình, một luồng recovery dễ hơn ở tenant A có thể trở thành đường truy cập trái phép vào tenant B.
+When a user loses a password, MFA, passkey, or authentication device, the system must know precisely which tenant is being accessed, which scope each factor belongs to, and who has authority to recover what. If the wrong configuration is applied, an easier recovery flow in tenant A can become an unauthorized entry path into tenant B.
 
-**Tenant factor configuration** là tập chính sách quy định cách đăng ký, chấp nhận, khôi phục, thay thế và thu hồi yếu tố xác thực trong ngữ cảnh một tenant. Nó không chỉ là danh sách bật hoặc tắt các phương thức MFA trên giao diện.
+**Tenant factor configuration** is the set of policies governing how authentication factors are enrolled, accepted, recovered, replaced, and revoked within a tenant's context. It is not just a UI toggle list of enabled or disabled MFA methods.
 
-Thiết kế cần đạt hai mục tiêu đồng thời: cho phép tenant áp dụng yêu cầu phù hợp và giữ những ranh giới bảo mật mà tenant không được tự hạ hoặc vượt qua.
+The design must achieve two goals simultaneously: allow tenants to enforce appropriate requirements while preserving security boundaries that tenants cannot weaken or bypass.
 
-## 2. Phân biệt danh tính, membership và yếu tố xác thực
+## 2. Distinguishing identity, membership, and authentication factors
 
-Một người có thể dùng một danh tính nền tảng để tham gia nhiều tenant. Danh tính đó có thể có credential dùng chung, còn mỗi membership có role và chính sách truy cập riêng.
+A person may use one platform identity to participate in multiple tenants. That identity may have shared credentials, while each membership has its own roles and access policies.
 
-| Thành phần | Ý nghĩa | Ví dụ phạm vi |
+| Component | Meaning | Scope example |
 |---|---|---|
-| Danh tính nền tảng | Chủ thể được hệ thống xác thực | Một người có thể tham gia A và B |
-| Membership | Quan hệ tham gia và quyền trong tenant | Là nhân viên ở A, khách ở B |
-| Credential hoặc enrollment | Yếu tố đã được đăng ký cho một chủ thể | Credential toàn danh tính hoặc enrollment được giới hạn |
-| Chính sách tenant | Điều kiện để truy cập hoặc recovery trong tenant | B yêu cầu yếu tố mạnh hơn A |
-| Recovery case | Một yêu cầu khôi phục cụ thể | Khôi phục quyền truy cập membership ở B |
+| Platform identity | The subject authenticated by the system | One person may join A and B |
+| Membership | Participation relationship and permissions within a tenant | Employee in A, guest in B |
+| Credential or enrollment | Factor registered for a subject | Identity-wide credential or restricted enrollment |
+| Tenant policy | Conditions for access or recovery in the tenant | B requires stronger factors than A |
+| Recovery case | A specific recovery request | Recovering membership access in B |
 
-Khôi phục membership không nhất thiết là đặt lại credential dùng chung. Quản trị viên của A có thể được phép hỗ trợ người dùng lấy lại quyền truy cập A nhưng không có quyền đặt lại mật khẩu nền tảng hoặc yếu tố có thể dùng để truy cập B.
+Recovering membership does not necessarily mean resetting shared credentials. An administrator of A may be permitted to help a user regain access to A, yet have no permission to reset the platform password or a factor usable to access B.
 
-Ngược lại, một lần recovery danh tính nền tảng có thể tác động tới nhiều tenant. Luồng đó cần thẩm quyền và chính sách ở phạm vi danh tính, đồng thời từng tenant vẫn có thể yêu cầu điều kiện bổ sung trước khi chấp nhận truy cập trở lại.
+Conversely, recovering a platform identity can affect multiple tenants. That flow requires identity-scoped authority and policy, while individual tenants may still require additional conditions before accepting access again.
 
-Không dùng email làm khóa duy nhất để suy quan hệ giữa danh tính và tenant. Email có thể thay đổi, được tái cấp hoặc tồn tại trong nhiều ngữ cảnh. Với danh tính liên kết, cần hiểu định danh trong phạm vi nhà phát hành tương ứng, không chỉ so tên hiển thị hoặc email.
+Do not use email as the sole key to infer relationships between identities and tenants. Emails can change, be recycled, or exist across multiple contexts. For federated identities, identifiers must be understood within the corresponding issuer's scope, rather than matching only display names or emails.
 
-## 3. Cần mô hình hóa phạm vi của từng yếu tố
+## 3. Factor scope must be modeled explicitly
 
-Một bản ghi enrollment nên thể hiện rõ chủ thể, loại yếu tố, trạng thái và phạm vi có hiệu lực. Tùy kiến trúc, có thể có các nhóm sau:
+An enrollment record should clearly state the subject, factor type, status, and effective scope. Depending on architecture, the following groups may exist:
 
-1. **Yếu tố thuộc danh tính nền tảng:** được quản lý bởi dịch vụ danh tính và có thể được xem xét trong nhiều tenant.
-2. **Enrollment giới hạn theo tenant:** chỉ được chấp nhận cho một tenant hoặc mục đích đã định.
-3. **Yếu tố do nhà cung cấp danh tính bên ngoài quản lý:** ứng dụng dựa vào kết quả xác thực theo quan hệ tin cậy đã thiết lập.
-4. **Yếu tố quản trị đặc quyền:** chịu yêu cầu riêng cho thao tác điều hành hoặc recovery hành chính.
+1. **Platform-identity factors:** managed by the identity service and evaluated across multiple tenants.
+2. **Tenant-scoped enrollments:** accepted only for a designated tenant or purpose.
+3. **Factors managed by an external identity provider:** the application relies on authentication results under an established trust relationship.
+4. **Privileged administrative factors:** subject to separate requirements for operational actions or administrative recovery.
 
-Phạm vi không nên chỉ tồn tại trong tên như `tenantPasskey`. Một passkey được tạo dưới một relying party dùng chung không tự trở thành credential chỉ dành cho một tenant. Nếu sản phẩm muốn giới hạn theo tenant, cần biểu diễn và thực thi giới hạn tại phía máy chủ trong luồng xác thực và phân quyền tương ứng.
+Scope should not exist solely in a name like `tenantPasskey`. A passkey created under a shared relying party does not automatically become a single-tenant credential. If the product wants to restrict by tenant, that restriction must be represented and enforced server-side in the corresponding authentication and authorization flows.
 
-Tương tự, một TOTP secret hoặc recovery code được gắn nhãn tenant không được chấp nhận ở tenant khác chỉ vì cùng thuộc một tài khoản nền tảng. Bộ kiểm tra phải kiểm tra phạm vi enrollment và phạm vi challenge, không chỉ giá trị mã có đúng hay không.
+Similarly, a TOTP secret or recovery code labeled with a tenant must not be accepted in another tenant merely because both belong to the same platform account. The verifier must check the enrollment scope and challenge scope, not just whether the code value is correct.
 
-Thông tin cấu hình chính sách không nên chứa secret của người dùng. Chính sách cho biết phương thức nào được phép; kho credential quản lý dữ liệu bí mật và vòng đời của enrollment với quyền truy cập riêng.
+Policy configuration must not contain user secrets. Policy specifies which methods are permitted; credential storage manages secret data and enrollment lifecycle with separate access controls.
 
-## 4. Tách những câu hỏi cấu hình thường bị gộp chung
+## 4. Separating configuration questions often conflated
 
-Một tenant cho phép đăng ký phương thức X không có nghĩa X được phép dùng làm bằng chứng duy nhất để recovery. Những khả năng sau nên được mô hình hóa riêng:
+A tenant allowing enrollment of method X does not mean X is allowed as sole proof for recovery. The following capabilities should be modeled separately:
 
-| Khả năng | Câu hỏi cần trả lời |
+| Capability | Question to answer |
 |---|---|
-| Enrollment | Người dùng có được đăng ký phương thức này trong ngữ cảnh tenant không? |
-| Authentication acceptance | Phương thức này có đáp ứng yêu cầu truy cập hiện tại không? |
-| Recovery proof | Phương thức này có được dùng để chứng minh quyền khôi phục không? |
-| Replacement authority | Ai được phép vô hiệu hóa hoặc thay thế enrollment này? |
-| New factor confirmation | Yếu tố mới được xác nhận và kích hoạt thế nào? |
-| Notification | Kênh nào được dùng để thông báo thay đổi? |
+| Enrollment | Is the user allowed to register this method in the tenant context? |
+| Authentication acceptance | Does this method satisfy current access requirements? |
+| Recovery proof | May this method be used to prove recovery entitlement? |
+| Replacement authority | Who is permitted to disable or replace this enrollment? |
+| New factor confirmation | How is a new factor verified and activated? |
+| Notification | Which channel is used to notify about changes? |
 
-Một địa chỉ email nhận thông báo không tự là một yếu tố đủ mạnh để thay thế mọi MFA. Một liên kết reset mật khẩu là một công cụ thực thi có phạm vi, không phải bằng chứng độc lập chỉ vì nó được tạo thành công.
+A notification email address is not by itself strong enough to replace all MFA. A password reset link is a scoped execution capability, not independent proof merely because it was successfully generated.
 
-Nếu recovery sử dụng nhiều bước, cần đánh giá tính độc lập thực tế. Hai mã gửi tới hai địa chỉ đều chuyển tiếp về cùng một hộp thư không tự tạo thành hai nguồn xác minh độc lập. Cấu hình không nên chỉ đếm số bước mà bỏ qua quan hệ giữa các kênh.
+If recovery uses multiple steps, real independence must be evaluated. Two codes sent to two addresses that both forward to the same mailbox do not form two independent verification sources. Configuration should not just count steps while ignoring relationships between channels.
 
-## 5. Chính sách hiệu lực là sự kết hợp của các ràng buộc
+## 5. Effective policy is a combination of constraints
 
-Một mô hình tư duy có thể biểu diễn:
+A mental model can be expressed as:
 
 ```text
 EffectivePolicy =
@@ -72,37 +72,37 @@ EffectivePolicy =
     AND CurrentRiskRestrictions
 ```
 
-Đây là cách nói rằng mọi ràng buộc áp dụng đều phải được đáp ứng, không phải một phép giao đơn giản giữa các danh sách phương thức. Chính sách có thể chứa quorum, điều kiện thời gian, loại bằng chứng và phạm vi thẩm quyền; cần bộ đánh giá hiểu ý nghĩa của chúng.
+This states that all applicable constraints must be satisfied, rather than a simple intersection of method lists. Policies may include quorums, timing conditions, evidence types, and authority scopes; the evaluator must understand their semantics.
 
-Ví dụ, nền tảng không cho phép một kênh liên hệ chưa xác minh là căn cứ duy nhất để thay MFA. Tenant có thể yêu cầu thêm reviewer hoặc chỉ chấp nhận một tập phương thức phù hợp. Tenant không được bật một tùy chọn để bỏ ràng buộc tối thiểu đó.
+For example, the platform forbids an unverified contact channel from serving as the sole basis for replacing MFA. A tenant may require an additional reviewer or accept only a suitable subset of methods. A tenant cannot enable an option to drop that minimum constraint.
 
-Tài khoản đặc quyền có thể chịu yêu cầu cao hơn tài khoản thông thường trong cùng tenant. Một cấu hình chung “MFA optional” không nên tự áp dụng cho chức năng khôi phục tài khoản quản trị nếu chính sách đặc quyền yêu cầu khác.
+Privileged accounts may face higher requirements than regular accounts in the same tenant. A general "MFA optional" setting must not automatically apply to admin account recovery if privileged policy requires otherwise.
 
-Khi các ràng buộc không có phương án nào đáp ứng, hệ thống cần báo cấu hình không khả thi hoặc không có đường recovery phù hợp. Không âm thầm chuyển sang một fallback yếu hơn để bảo đảm mọi hồ sơ đều có thể hoàn tất.
+When constraints leave no satisfying option, the system must report an infeasible configuration or no eligible recovery path. Do not silently switch to a weaker fallback just to ensure every case can complete.
 
-## 6. Những trường chính sách cần cân nhắc
+## 6. Policy fields to consider
 
-Cấu hình có thể gồm các nhóm sau, tùy loại sản phẩm:
+Configuration may include the following groups, depending on product type:
 
-- Phương thức được phép đăng ký và được chấp nhận để truy cập.
-- Yêu cầu riêng theo loại tài khoản, role hoặc mức nhạy cảm của hành động.
-- Bằng chứng được chấp nhận khi mất một hoặc nhiều yếu tố.
-- Điều kiện xác thực mới trước khi thay yếu tố hoặc thông tin liên hệ.
-- Thẩm quyền của hỗ trợ, reviewer và quản trị tenant.
-- Cách xác nhận yếu tố mới trước khi kích hoạt.
-- Cách thu hồi yếu tố, phiên và token bị ảnh hưởng.
-- Thời hạn challenge, proof và recovery case.
-- Điều kiện giới hạn sau recovery và yêu cầu xác minh bổ sung.
-- Kênh thông báo, mẫu nội dung và địa chỉ điều hướng đã được cho phép.
-- Rate limit, giới hạn gửi mã và các ràng buộc chống lạm dụng.
+- Methods permitted for enrollment and accepted for access.
+- Specific requirements by account type, role, or action sensitivity.
+- Accepted proof when one or more factors are lost.
+- Re-authentication conditions before replacing factors or contact information.
+- Authority of support, reviewers, and tenant administrators.
+- How new factors are confirmed before activation.
+- How affected factors, sessions, and tokens are revoked.
+- Lifetimes for challenges, proofs, and recovery cases.
+- Post-recovery restriction conditions and additional verification requirements.
+- Notification channels, content templates, and authorized redirect addresses.
+- Rate limits, code-sending limits, and anti-abuse constraints.
 
-Các giá trị thời gian hoặc hạn mức cần nằm trong miền được nền tảng cho phép. Không chấp nhận giá trị âm, vô hạn ngoài ý định hoặc một hạn mức quá lớn khiến kiểm soát mất ý nghĩa.
+Time values and quotas must stay within platform-permitted bounds. Reject negative values, unintended infinities, or limits so large they render controls meaningless.
 
-Cấu hình cũng phải nói rõ phạm vi ảnh hưởng. “Reset factor” có thể là hủy một enrollment ở tenant, hủy credential dùng chung hoặc gửi yêu cầu tới nhà cung cấp danh tính. Ba hành động có quyền và tác động khác nhau.
+Configuration must also state the blast radius. "Reset factor" may mean revoking a tenant enrollment, revoking a shared credential, or sending a request to an identity provider. Those three actions carry different authorities and impacts.
 
-## 7. Ví dụ cấu hình chính sách
+## 7. Example policy configuration
 
-YAML sau chỉ minh họa cách tổ chức ý nghĩa chính sách, không phải schema của một framework cụ thể và không chứa secret enrollment:
+The following YAML only illustrates how to organize policy semantics; it is not a schema for a specific framework and contains no enrollment secrets:
 
 ```yaml
 policyReference: tenant-recovery-policy-A
@@ -136,23 +136,23 @@ notifications:
   includeRecoverySecretInAudit: false
 ```
 
-`authority: TENANT_ACCESS` giới hạn thẩm quyền của chính sách này. Việc cho phép sử dụng một loại proof không tự cấp quyền đặt lại credential toàn danh tính. Phương thức cụ thể vẫn phải có enrollment, chủ thể và trạng thái phù hợp khi đánh giá một hồ sơ.
+`authority: TENANT_ACCESS` limits the authority of this policy. Permitting a proof type does not automatically grant authority to reset identity-wide credentials. Specific methods must still have valid enrollments, subjects, and states when evaluating a case.
 
-`PASSKEY` trong danh sách là loại phương thức được cân nhắc, không phải lời khẳng định mọi passkey đều đáp ứng mọi yêu cầu. Bộ đánh giá cần kiểm tra ngữ cảnh credential, đặc tính có thể xác minh và chính sách của hành động.
+`PASSKEY` in the list represents a method class under consideration, not an assertion that every passkey meets every requirement. The evaluator must check credential context, verifiable properties, and action policy.
 
-Những boolean trong ví dụ không đủ thay một bộ chính sách hoàn chỉnh. Chẳng hạn yêu cầu reviewer độc lập còn cần định nghĩa ai đủ điều kiện, độc lập với ai và phê duyệt nội dung nào.
+The booleans in the example cannot replace a complete policy set. For instance, requiring an independent reviewer still needs definitions for who qualifies, who they must be independent from, and what content they approve.
 
-## 8. Xác định tenant từ ngữ cảnh đáng tin cậy
+## 8. Resolving the tenant from trusted context
 
-Một request có thể mang tenant trong URL, hostname, header, claim hoặc một trường biểu mẫu. Những dữ liệu này không mặc nhiên có cùng mức tin cậy.
+A request may carry a tenant in the URL, hostname, headers, claims, or a form field. These inputs do not inherently share the same trust level.
 
-Máy chủ cần giải quyết tenant theo cơ chế đã được thiết lập, rồi kiểm tra mọi tham chiếu liên quan khớp với ngữ cảnh đó. Một header `X-Tenant-Id` do trình duyệt tùy ý gửi không phải bằng chứng người gọi có quyền trong tenant được nêu.
+The server must resolve the tenant via an established mechanism, then verify that all related references match that context. An arbitrary `X-Tenant-Id` header sent by the browser is not proof that the caller has permissions in the named tenant.
 
-Với người chưa đăng nhập đang bắt đầu recovery, tenant route có thể giúp chọn luồng nhưng chưa chứng minh danh tính hay membership. Hệ thống vẫn cần xác minh người yêu cầu và tránh tiết lộ membership trước khi đủ quyền.
+For unauthenticated users initiating recovery, the tenant route can help select the flow but does not yet prove identity or membership. The system still needs to verify the requester and avoid disclosing memberships prior to sufficient authorization.
 
-Với tên miền tùy chỉnh, cần dùng ánh xạ tên miền đã được xác nhận và cấu hình hạ tầng phù hợp. Không lấy một host header chưa được kiểm soát để tạo liên kết recovery hoặc chọn tenant tùy ý.
+For custom domains, verified domain mappings and proper infrastructure configuration must be used. Do not take an uncontrolled host header to construct recovery links or arbitrarily select a tenant.
 
-Những trường cần được đối chiếu có thể gồm:
+Fields that may need cross-checking include:
 
 ```text
 resolvedTenantReference
@@ -164,13 +164,13 @@ policyTenantReference
 actorAuthorityScope
 ```
 
-Nếu các trường mâu thuẫn, request bị từ chối hoặc được đưa vào xử lý phù hợp. Không chọn ngẫu nhiên một trường làm đúng rồi tiếp tục.
+If fields conflict, the request is rejected or routed to appropriate handling. Do not pick one field at random as valid and proceed.
 
-## 9. Challenge và proof phải gắn với tenant, chủ thể và mục đích
+## 9. Challenges and proofs must bind to tenant, subject, and purpose
 
-Một challenge recovery cần ràng buộc với đúng tài khoản hoặc membership, tenant, loại hành động, enrollment nếu có, thời hạn và trạng thái sử dụng.
+A recovery challenge must be bound to the exact account or membership, tenant, action type, enrollment if any, expiration, and usage state.
 
-Một mô hình tham chiếu có thể gồm:
+A reference model may include:
 
 ```text
 challengeReference
@@ -187,69 +187,69 @@ expiresAt
 usedAt
 ```
 
-OTP đúng về giá trị nhưng thuộc tenant A không được dùng cho case ở B. Proof xác nhận thay TOTP không được dùng để đổi email nhận recovery nếu mục đích không cho phép. Một proof còn hạn cũng không áp dụng cho case đã đổi nội dung ngoài phạm vi xác nhận.
+An OTP valid in value but belonging to tenant A must not be usable for a case in B. A proof confirming a TOTP replacement must not be used to change the recovery notification email if the purpose does not permit it. An unexpired proof also does not apply to a case whose contents changed outside the confirmed scope.
 
-Định danh mờ hoặc token có chữ ký giúp kiểm soát tham chiếu, nhưng bộ kiểm tra vẫn phải xác minh tenant, audience, mục đích và trạng thái hiện tại. Việc token được tạo bởi cùng nền tảng không có nghĩa mọi tenant đều được chấp nhận nó.
+Opaque identifiers or signed tokens help control references, yet the verifier must still verify tenant, audience, purpose, and current state. A token generated by the same platform does not mean every tenant may accept it.
 
-Tiêu thụ proof dùng một lần và ghi thay đổi cần được phối hợp an toàn. Chỉ kiểm tra `usedAt == null` rồi cập nhật ở bước không nguyên tử có thể để hai request cùng thực hiện một thay đổi yếu tố.
+Consuming a one-time proof and writing the change must be coordinated safely. Only checking `usedAt == null` and updating non-atomically can allow two requests to execute a factor change concurrently.
 
-## 10. Thay đổi cấu hình phải có vòng đời
+## 10. Configuration changes must have a lifecycle
 
-Chính sách recovery là một phần của bề mặt đặc quyền. Người có thể hạ yêu cầu recovery có thể gián tiếp tạo đường vào tài khoản khác, nên quyền sửa cấu hình cần được quản lý như quyền nhạy cảm.
+Recovery policies are part of the privileged attack surface. Someone able to weaken recovery requirements can indirectly create a path into other accounts, so configuration-modification permissions must be governed as sensitive permissions.
 
-Một vòng đời có thể gồm bản nháp, kiểm tra ràng buộc, phê duyệt khi cần, xuất bản phiên bản bất biến và theo dõi hiệu lực. Không sửa tại chỗ một cấu hình đã được tham chiếu trong proof hoặc approval rồi coi nội dung cũ vẫn tồn tại.
+A lifecycle may include drafting, constraint validation, approval when required, immutable version publication, and effective-time tracking. Do not edit in place a configuration already referenced in proofs or approvals and act as though the old content still stands.
 
-Các kiểm tra trước xuất bản có thể bao gồm:
+Pre-publication checks may include:
 
-- Không vi phạm mức tối thiểu của nền tảng.
-- Không cấp quyền toàn danh tính cho quản trị viên chỉ có quyền tenant.
-- Không tạo vòng phụ thuộc khiến người mất yếu tố không có phương án được phép.
-- Phương thức được tham chiếu có khả năng triển khai và tích hợp phù hợp.
-- Thời hạn, hạn mức và kênh điều hướng nằm trong miền cho phép.
-- Có quy tắc rõ cho case và proof đang hoạt động.
+- Does not violate platform minimums.
+- Does not grant identity-wide authority to administrators holding only tenant authority.
+- Does not create circular dependencies leaving users who lost factors with no permitted option.
+- Referenced methods have viable implementations and integrations.
+- Lifetimes, quotas, and redirect channels stay within permitted bounds.
+- Clear rules exist for active cases and proofs.
 
-Người sửa chính sách không nhất thiết được tự phê duyệt thay đổi rủi ro cao của mình. Nếu cần tách nhiệm vụ, sự độc lập phải được kiểm tra theo danh tính và quyền thực tế, không chỉ theo hai tài khoản đăng nhập khác nhau.
+The policy editor should not necessarily be allowed to self-approve their own high-risk changes. If separation of duties is required, independence must be checked by real identity and permissions, not merely two different login accounts.
 
-Rollback về nội dung cấu hình cũ nên tạo một phiên bản xuất bản mới có audit, thay vì hạ revision hoặc sửa lịch sử. Nó cũng cần được đánh giá lại với những ràng buộc hiện hành của nền tảng.
+Rolling back to previous configuration content should create a new published audited version, rather than decrementing the revision or rewriting history. It must also be re-evaluated against current platform constraints.
 
-## 11. Xử lý recovery case đang chạy khi chính sách đổi
+## 11. Handling in-flight recovery cases when policy changes
 
-Pin một case vào revision giúp giải thích chính sách đã dùng khi phát hành challenge. Nhưng pin không cho phép tiếp tục dùng một cấu hình đã bị vô hiệu hóa vì sự cố.
+Pinning a case to a revision helps explain the policy used when issuing a challenge. However, pinning does not authorize continuing to use a configuration disabled due to an incident.
 
-Cần phân biệt những loại thay đổi:
+Different types of changes must be distinguished:
 
-| Thay đổi | Cách xử lý cần được định nghĩa |
+| Change | Handling that must be defined |
 |---|---|
-| Đổi nội dung hiển thị không ảnh hưởng bảo mật | Có thể không cần hủy proof nếu nội dung đã xác nhận không đổi |
-| Siết yêu cầu yếu tố hoặc reviewer | Case cũ cần được đánh giá lại theo quy tắc chuyển tiếp |
-| Vô hiệu hóa một phương thức vì nguy cơ bị lộ | Proof dựa trên phương thức đó có thể phải bị thu hồi |
-| Nới một chính sách theo quy trình hợp lệ | Không tự suy rằng mọi proof cũ được mở rộng phạm vi |
-| Đổi thẩm quyền hoặc phạm vi credential | Cần xem lại quyền và tác động của toàn bộ case liên quan |
+| Display wording change with no security impact | May not require revoking proof if confirmed content is unchanged |
+| Tightening factor or reviewer requirements | Old cases must be re-evaluated under transition rules |
+| Disabling a method due to compromise risk | Proofs relying on that method may need to be revoked |
+| Relaxing a policy via valid process | Do not assume old proofs automatically expand in scope |
+| Changing credential authority or scope | Must review permissions and impacts for all affected cases |
 
-Revision lớn hơn không tự có nghĩa chính sách mạnh hơn. Bộ đánh giá phải hiểu loại thay đổi và quy tắc hiệu lực, không chỉ so hai số.
+A higher revision number does not automatically mean a stronger policy. The evaluator must understand the change type and validity rules, not just compare two numbers.
 
-Một cách thiết kế là giữ snapshot chính sách cho khả năng giải thích, đồng thời có quyết định hiện hành về những revision hoặc phương thức còn được phép thực thi. Nếu case không đáp ứng ràng buộc mới bắt buộc, hệ thống yêu cầu bổ sung hoặc bắt đầu lại theo quy trình được phép.
+One design approach is keeping the policy snapshot for explainability alongside current decisions on which revisions or methods remain executable. If a case fails mandatory new constraints, the system requires supplemental steps or restarting under an authorized workflow.
 
-Không âm thầm đánh giá bằng cấu hình mới yếu hơn rồi dùng lại approval cũ cho phạm vi rộng hơn. Nội dung người dùng và reviewer đã xác nhận phải tiếp tục khớp với thay đổi sắp thực hiện.
+Do not silently evaluate against a weaker new configuration and then reuse an old approval for a broader scope. What the user and reviewer confirmed must continue to match the change about to be executed.
 
-## 12. Quy trình thực thi theo tenant
+## 12. Per-tenant execution workflow
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu recovery] --> B[Giải quyết tenant và ngữ cảnh tin cậy]
-    B --> C[Kiểm tra case, chủ thể và phạm vi enrollment]
-    C --> D[Nạp chính sách hiệu lực và trạng thái thu hồi]
-    D --> E[Đánh giá proof, rủi ro và thẩm quyền]
-    E --> F{Đủ điều kiện cho hành động?}
-    F -->|Không| G[Từ chối, bổ sung hoặc xét duyệt đúng phạm vi]
-    F -->|Có| H[Tiêu thụ proof và ghi thay đổi có kiểm soát]
-    H --> I[Áp dụng tác động phiên, yếu tố và thông báo]
-    I --> J[Ghi kết quả theo tenant và kế hoạch]
+    A[Receive recovery request] --> B[Resolve tenant and trusted context]
+    B --> C[Check case, subject, and enrollment scope]
+    C --> D[Load effective policy and revocation state]
+    D --> E[Evaluate proof, risk, and authority]
+    E --> F{Eligible for action?}
+    F -->|No| G[Reject, supplement, or review in right scope]
+    F -->|Yes| H[Consume proof and record controlled change]
+    H --> I[Apply session, factor, and notification effects]
+    I --> J[Record result by tenant and plan]
 ```
 
-Pseudocode dưới đây tập trung vào các ranh giới, không phải mã triển khai đầy đủ:
+The pseudocode below focuses on boundaries, not complete implementation code:
 
 ```java
 RecoveryResult replaceTenantFactor(RecoveryRequest request) {
@@ -274,7 +274,7 @@ RecoveryResult replaceTenantFactor(RecoveryRequest request) {
         policy.requireAcceptedProofAndApprovals(recoveryCase, proof);
         require(proof.isUnusedAndUnexpired(clock.now()));
 
-        // Phiên bản quyền và chính sách cần được ràng buộc tại điểm ghi.
+        // Permission and policy versions must be bound at the write point.
         executionGuard.requireCurrentAuthorization(context, policy, recoveryCase);
         proof.consume(clock.now());
         RecoveryResult result = factors.recordAuthorizedReplacement(recoveryCase);
@@ -284,49 +284,49 @@ RecoveryResult replaceTenantFactor(RecoveryRequest request) {
 }
 ```
 
-Nếu enrollment là credential toàn danh tính nhưng case chỉ có thẩm quyền tenant, `requireAllowedReplacement` phải từ chối thao tác vượt phạm vi hoặc chuyển sang luồng có thẩm quyền phù hợp. Không sửa credential trước rồi mới kiểm tra ảnh hưởng tới tenant khác.
+If the enrollment is an identity-wide credential yet the case holds only tenant authority, `requireAllowedReplacement` must reject the out-of-scope operation or route to an appropriately authorized flow. Do not modify the credential first and check impacts on other tenants afterward.
 
-Transaction cục bộ không tự bảo vệ mọi dịch vụ ngoài. Cần ranh giới kiểm tra phiên bản, fencing hoặc cơ chế tương đương để một lần thu hồi quyền hoặc chính sách không bị bỏ qua do cuộc đua. Nếu việc kích hoạt yếu tố mới ở hệ thống khác, phải có trạng thái và kết quả xác nhận phù hợp thay vì coi ghi outbox là đã hoàn tất toàn bộ.
+Local transactions do not automatically protect all external services. Version-checking boundaries, fencing, or equivalent mechanisms are needed so permission or policy revocations are not bypassed by races. If activating the new factor occurs in another system, appropriate state and confirmation results are required rather than treating outbox insertion as full completion.
 
-## 13. Cache, key và tích hợp không được lẫn tenant
+## 13. Caches, keys, and integrations must not mix tenants
 
-Một lỗi cấu hình phổ biến là cache chỉ theo `userId` hoặc loại phương thức, trong khi kết quả phụ thuộc tenant. Kết quả A chấp nhận TOTP có thể bị dùng lại cho B đang yêu cầu phương thức khác.
+A common configuration bug is caching solely by `userId` or method type while the result depends on the tenant. Tenant A's acceptance of TOTP could be reused for B, which requires a different method.
 
-Cache chính sách nên có khóa thể hiện tenant và phiên bản cần thiết. Cache một quyết định cho hành động cụ thể còn có thể cần chủ thể, loại hành động và trạng thái bảo mật tương ứng. Không có một khóa cache chung phù hợp cho mọi loại dữ liệu.
+Policy caches should use keys representing the tenant and required version. Caching a decision for a specific action may also need the subject, action type, and corresponding security state. No single cache key fits every data type.
 
-Client của nhà cung cấp, sender gửi mã, template thông báo, callback và dữ liệu cấu hình tích hợp cũng cần đúng tenant. Không để một cấu hình fallback lấy secret hoặc địa chỉ điều hướng của tenant đầu tiên được nạp.
+Provider clients, code senders, notification templates, callbacks, and integration configuration must also match the tenant. Never let a fallback configuration pick up the secret or redirect address of the first loaded tenant.
 
-Secret tích hợp cần được quản lý bằng tham chiếu và quyền truy cập phù hợp, không chép vào policy công khai hoặc audit. Việc rotate một secret tích hợp cũng khác với rotate credential của người dùng.
+Integration secrets must be managed via references and proper access controls, not copied into public policies or audit logs. Rotating an integration secret is also distinct from rotating a user credential.
 
-Khi nguồn chính sách tạm không khả dụng, cần quy tắc rõ về cấu hình đã xác nhận gần nhất, thời hạn sử dụng và thông tin thu hồi. Một cache cũ không được tiếp tục dùng nếu không đáp ứng yêu cầu hiện hành của thao tác. Nếu không chứng minh được điều kiện bắt buộc, giữ hoặc từ chối thao tác nhạy cảm thay vì dùng cấu hình mặc định yếu hơn.
+When the policy source is temporarily unavailable, clear rules are needed for the latest verified configuration, usage lifetime, and revocation data. Stale cache entries must not continue in use if they fail current operation requirements. If mandatory conditions cannot be proven, hold or reject sensitive operations instead of falling back to a weaker default configuration.
 
-## 14. Giới hạn gửi mã và chống lạm dụng theo nhiều phạm vi
+## 14. Code-sending limits and multi-scope anti-abuse
 
-Tenant có thể cấu hình hạn mức trong khoảng được nền tảng cho phép, nhưng không nên xóa các giới hạn chống lạm dụng chung. Một kẻ tấn công có thể luân phiên tenant để tránh giới hạn chỉ tính theo từng tenant.
+Tenants may configure limits within platform-permitted ranges, but should not remove global anti-abuse limits. An attacker could rotate across tenants to evade per-tenant-only limits.
 
-Các khóa giới hạn cần được cân nhắc theo nhiều chiều: tenant, chủ thể hoặc mục tiêu đã được giải quyết an toàn, kênh nhận, nguồn gửi request và chiến dịch lạm dụng. Không nhất thiết mọi chiều đều được công khai cho tenant.
+Limit keys must be considered across multiple dimensions: tenant, safely resolved subject or target, receiving channel, request origin, and abuse campaigns. Not every dimension needs to be exposed to the tenant.
 
-Việc một tenant biết người dùng bị chặn bởi tín hiệu liên quan đến tenant khác có thể làm lộ thông tin không cần thiết. Nền tảng có thể áp dụng kiểm soát toàn hệ thống nhưng trả thông báo phù hợp với phạm vi được phép.
+Letting a tenant know a user was blocked due to signals tied to another tenant can leak unnecessary information. The platform can enforce system-wide controls while returning messages suited to the permitted scope.
 
-Cần tránh hai cực: giới hạn quá hẹp khiến dễ vượt bằng cách đổi tenant, hoặc giới hạn dùng chung thiếu kiểm soát khiến một tenant làm cạn khả năng recovery của mọi tenant khác. Chính sách cần hỗ trợ bảo vệ tổng thể và cô lập tác động vận hành.
+Two extremes must be avoided: limits too narrow and easily bypassed by switching tenants, or uncontrolled shared limits allowing one tenant to exhaust recovery capacity for all other tenants. Policies must support overall protection and operational blast-radius isolation.
 
-Thông báo lỗi, thời gian phản hồi và số lần gửi không nên trở thành công cụ dò membership hoặc phương thức đã đăng ký của một người tại các tenant khác.
+Error messages, response timing, and send counts must not become tools for enumerating a person's memberships or enrolled methods in other tenants.
 
-## 15. Đăng nhập liên kết và thẩm quyền của tenant
+## 15. Federated sign-in and tenant authority
 
-Một tenant chỉ dùng nhà cung cấp danh tính doanh nghiệp có thể không cho phép nền tảng đặt lại yếu tố tại nhà cung cấp đó. Cấu hình recovery cần chỉ ra thẩm quyền nào quản lý yếu tố và nền tảng được phép làm gì.
+A tenant using only an enterprise identity provider may forbid the platform from resetting factors at that provider. Recovery configuration must indicate which authority manages the factor and what the platform is allowed to do.
 
-Nếu người dùng mất MFA ở nhà cung cấp bên ngoài, hướng xử lý có thể là quy trình recovery của nhà cung cấp hoặc tổ chức tương ứng. Nền tảng không nên tự mở một mật khẩu cục bộ làm fallback nếu điều đó phá chính sách đăng nhập đã cam kết cho tenant.
+If a user loses MFA at an external provider, the appropriate path may be that provider's or organization's recovery process. The platform should not open a local password as a fallback if doing so breaks the login policy committed for the tenant.
 
-Một tài khoản có thể có nhiều liên kết đăng nhập, nhưng việc thêm một liên kết mới cũng có thể mở đường truy cập. Cần xem xét quyền thêm liên kết, yêu cầu xác minh và tác động tới các tenant khác, không coi đó là thay đổi hồ sơ ít rủi ro.
+An account may have multiple login links, yet adding a new link can also open an access path. Link-addition authority, verification requirements, and impact on other tenants must be reviewed, rather than treating it as a low-risk profile edit.
 
-Kết quả xác thực liên kết chỉ được chấp nhận theo issuer, audience, quan hệ tin cậy và những điều kiện có thể xác minh. Một trường mô tả như “MFA passed” trong dữ liệu tùy ý không tự đủ để đáp ứng yêu cầu yếu tố của tenant.
+Federated authentication results may be accepted only per issuer, audience, trust relationship, and verifiable conditions. A descriptive field such as "MFA passed" in arbitrary data does not by itself satisfy a tenant's factor requirement.
 
-## 16. Audit thay đổi chính sách và recovery
+## 16. Auditing policy changes and recovery
 
-Audit cần cho biết tenant, actor, loại thẩm quyền, policy reference và revision, phạm vi credential, loại hành động, proof reference và kết quả. Không ghi secret TOTP, recovery code, cookie hoặc raw token.
+Audit logs must show the tenant, actor, authority type, policy reference and revision, credential scope, action type, proof reference, and outcome. Do not log TOTP secrets, recovery codes, cookies, or raw tokens.
 
-Các sự kiện nên phân biệt:
+Events should distinguish:
 
 ```text
 TENANT_FACTOR_POLICY_DRAFTED
@@ -338,35 +338,35 @@ TENANT_FACTOR_REPLACEMENT_CONFIRMED
 TENANT_RECOVERY_SCOPE_REJECTED
 ```
 
-Xuất bản cấu hình không đồng nghĩa tất cả case đang chạy đã được chuyển sang cấu hình mới. Audit cần thể hiện những hành động chuyển tiếp, vô hiệu hóa proof hoặc yêu cầu bổ sung khi có.
+Publishing a configuration does not mean all in-flight cases have moved to the new configuration. Audits must reflect transition actions, proof invalidations, or supplemental requirements when they occur.
 
-Quyền đọc audit cũng theo phạm vi tenant và nhiệm vụ. Quản trị viên A không được xem enrollment, case hoặc chi tiết từ B chỉ vì cùng liên quan một danh tính nền tảng. Nền tảng có thể có vai trò điều tra xuyên tenant với thẩm quyền và dấu vết riêng.
+Audit read access also follows tenant and duty scope. An administrator of A must not view enrollments, cases, or details from B merely because both relate to the same platform identity. The platform may have a cross-tenant investigative role with separate authority and audit trails.
 
-## 17. Tình huống tổng hợp
+## 17. Composite scenario
 
-Một người dùng tham gia tenant A và B bằng cùng danh tính nền tảng. A chấp nhận một số bằng chứng recovery trong phạm vi tenant; B yêu cầu phương thức và reviewer chặt hơn cho tài khoản đặc quyền.
+A user participates in tenants A and B using the same platform identity. A accepts certain tenant-scoped recovery proofs; B requires stricter methods and reviewers for privileged accounts.
 
-Người dùng mất điện thoại TOTP và yêu cầu hỗ trợ ở A. Nhân viên A được phép xử lý case lấy lại quyền truy cập A. Nếu yếu tố cần thay là enrollment chỉ thuộc A, hệ thống áp dụng chính sách A, xác minh đúng bằng chứng, xác nhận enrollment mới và xử lý phiên theo phạm vi tác động.
+The user loses their TOTP phone and requests support in A. A's staff may process the case to restore access to A. If the factor to replace is an enrollment belonging solely to A, the system applies A's policy, verifies the right proof, confirms the new enrollment, and handles sessions according to the impact scope.
 
-Nếu yếu tố đó thực chất là credential dùng chung của danh tính, nhân viên A không được tự đặt lại nó bằng thẩm quyền tenant. Luồng phải chuyển sang thẩm quyền danh tính phù hợp. Sau khi recovery danh tính hoàn tất, B vẫn đánh giá yêu cầu của mình trước khi cấp quyền truy cập đặc quyền.
+If that factor is actually a shared identity credential, A's staff must not reset it using tenant authority. The flow must transfer to the appropriate identity authority. After identity recovery completes, B still evaluates its own requirements before granting privileged access.
 
-Trong lúc case A đang chạy, nền tảng vô hiệu hóa một phương thức proof vì có sự cố. Case đã pin revision cũ không được tiếp tục dùng proof bị ảnh hưởng chỉ vì chưa hết hạn. Bộ thực thi kiểm tra quyết định hiện hành và yêu cầu phương án xác minh còn được phép.
+While case A is running, the platform disables a proof method due to an incident. A case pinned to the old revision must not continue using the affected proof merely because it has not expired. The executor checks current decisions and requires an option that remains permitted.
 
-Nếu người dùng đổi tenant trên giao diện rồi gửi proof của A tới case B, máy chủ phát hiện sự không khớp tenant, case và mục đích. Không có thao tác thay yếu tố nào được thực hiện, dù giá trị proof vẫn đúng đối với ngữ cảnh A.
+If the user switches tenants in the UI and submits A's proof to case B, the server detects the mismatch in tenant, case, and purpose. No factor-replacement operation executes, even though the proof value remains valid for A's context.
 
-## 18. Những lỗi cấu hình cần tránh
+## 18. Configuration mistakes to avoid
 
-| Lỗi | Rủi ro | Kiểm soát phù hợp |
+| Mistake | Risk | Appropriate control |
 |---|---|---|
-| Chỉ có một danh sách MFA bật/tắt | Nhầm enrollment, login, recovery và notification | Tách từng khả năng và thẩm quyền |
-| Tin tenant ID do client gửi | Vượt ranh giới tenant | Giải quyết ngữ cảnh đáng tin cậy và đối chiếu đối tượng |
-| Quản trị tenant reset credential dùng chung | Ảnh hưởng trái phép tới tenant khác | Kiểm tra phạm vi credential và quyền thực thi |
-| Đếm hai OTP là hai nguồn độc lập | Đánh giá quá cao bằng chứng | Xét kênh và quan hệ phụ thuộc thực tế |
-| Pin revision là bỏ qua thu hồi hiện hành | Proof cũ tiếp tục được dùng sau sự cố | Snapshot để giải thích, trạng thái hiện hành để quyết định thực thi |
-| Cache chỉ theo user | Chính sách của A bị dùng cho B | Khóa cache thể hiện đúng tenant và ngữ cảnh |
-| Cấu hình lỗi thì dùng fallback yếu | Tạo đường vượt chính sách | Chặn hoặc chuyển theo phương án được cho phép |
-| Tự bật mật khẩu cục bộ khi SSO lỗi | Vượt thẩm quyền nhà cung cấp danh tính | Giữ đúng mô hình tin cậy và luồng recovery được duyệt |
-| Tenant được bỏ mọi rate limit | Tạo đường gửi mã và dò tài khoản | Giới hạn tenant trong ràng buộc nền tảng |
-| Audit chứa secret hoặc dữ liệu tenant khác | Lộ dữ liệu qua hệ thống giám sát | Tham chiếu an toàn và quyền đọc đúng phạm vi |
+| Having only an on/off MFA list | Conflating enrollment, login, recovery, and notification | Separate each capability and authority |
+| Trusting client-sent tenant ID | Crossing tenant boundaries | Resolve trusted context and cross-check entities |
+| Tenant admin resetting shared credential | Unauthorized impact on other tenants | Check credential scope and execution authority |
+| Counting two OTPs as two independent sources | Overestimating evidence | Examine channels and real dependencies |
+| Treating pinned revision as ignoring current revocation | Stale proofs continue in use after an incident | Snapshot for explainability, current state for execution decisions |
+| Caching solely by user | A's policy gets used for B | Cache keys reflecting exact tenant and context |
+| Falling back to weak default on config error | Creating a policy bypass | Block or route per permitted alternatives |
+| Enabling local passwords when SSO fails | Bypassing identity provider authority | Maintain trust model and approved recovery flow |
+| Letting tenant disable all rate limits | Enabling code spamming and account enumeration | Bound tenant limits within platform constraints |
+| Audit containing secrets or other tenant data | Data leakage through monitoring systems | Safe references and properly scoped read access |
 
-Cấu hình yếu tố theo tenant cần mô tả cả phương thức, phạm vi và thẩm quyền, rồi được kiểm tra trong từng hành động recovery. Một hệ thống nhiều tenant an toàn cho phép các tổ chức có chính sách khác nhau mà không biến chính sách dễ hơn của một tenant thành quyền khôi phục cho những tenant còn lại.
+Tenant factor configuration must describe methods, scope, and authority, and be checked on every recovery action. A secure multi-tenant system lets organizations maintain distinct policies without turning one tenant's easier policy into recovery authority for the remaining tenants.

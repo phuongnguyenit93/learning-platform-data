@@ -1,43 +1,43 @@
-# Canonicalize trước validate: chuẩn hóa đúng ngữ cảnh để không kiểm tra một giá trị nhưng sử dụng giá trị khác
+# Canonicalize Before Validate: Context-Appropriate Normalization So You Do Not Check One Value and Use Another
 
-> **Chương:** Input và output relationship  
-> **Bài học:** Canonicalize trước validate  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Bài học liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; phòng vệ bằng validation theo grammar, parameterization, output encoding, kiểm thử và phân tách quyền.
+> **Chapter:** Input and output relationship  
+> **Lesson:** Canonicalize before validate  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — explores injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax. This lesson connects SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; defending through grammar-based validation, parameterization, output encoding, testing, and privilege separation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, readers can:
 
-1. Phân biệt **encoding**, **decoding**, **canonicalization**, **normalization**, **validation**, **authorization** và **output encoding** theo parser/interpreter.
-2. Giải thích nguyên tắc **chuẩn hóa về biểu diễn mà sink sẽ thực sự hiểu, rồi validate và sử dụng đúng biểu diễn đó**.
-3. Tránh hiểu nhầm “canonicalize trước validate” thành “giải mã vô hạn lần”, “NFKC mọi string” hoặc “mọi input đều phải decode HTML entities”.
-4. Xác định các điểm **parser differential** giữa CDN/WAF/proxy/router/framework/service/DB/browser dẫn đến validate trên một giá trị nhưng execute trên giá trị khác.
-5. Thiết kế xử lý URL percent encoding, Unicode NFC/NFKC, case folding, IDNA, filesystem paths, symlinks, JSON escape sequences và content encoding.
-6. Phân biệt bước **raw-byte/format/resource validation trước decode** với bước **semantic validation sau canonicalization**.
-7. Biết khi nào phải **reject** input mơ hồ thay vì cố normalize: encoded separators, invalid percent triplets, invalid UTF-8, multiple encodings, dot segments, NUL/control characters.
-8. Hiểu vì sao canonicalization không thay **SQL parameterization**, URL allowlist, path confinement, context-specific output encoding hoặc authentication/authorization.
-9. Viết các ví dụ Python, JavaScript/Node.js, Java và kiểm thử hồi quy cho double decoding, Unicode, proxy mismatch, file paths và validation/use consistency.
-10. Thiết kế logging, metrics, review checklist và chính sách error handling sao cho không tạo thêm đường injection.
+1. Distinguish **encoding**, **decoding**, **canonicalization**, **normalization**, **validation**, **authorization**, and **output encoding** by parser/interpreter.
+2. Explain the principle of **normalizing to the representation the sink will actually understand, then validating and using that exact representation**.
+3. Avoid misinterpreting "canonicalize before validate" as "decode indefinitely," "NFKC every string," or "all input must be HTML-entity decoded."
+4. Identify **parser differential** points across CDN/WAF/proxy/router/framework/service/DB/browser that lead to validating one value while executing another.
+5. Design handling for URL percent encoding, Unicode NFC/NFKC, case folding, IDNA, filesystem paths, symlinks, JSON escape sequences, and content encoding.
+6. Distinguish **raw-byte/format/resource validation before decoding** from **semantic validation after canonicalization**.
+7. Know when to **reject** ambiguous input rather than attempting to normalize: encoded separators, invalid percent triplets, invalid UTF-8, multiple encodings, dot segments, NUL/control characters.
+8. Understand why canonicalization does not replace **SQL parameterization**, URL allowlists, path confinement, context-specific output encoding, or authentication/authorization.
+9. Write Python, JavaScript/Node.js, and Java examples and regression tests for double decoding, Unicode, proxy mismatches, file paths, and validation/use consistency.
+10. Design logging, metrics, review checklists, and error-handling policies without introducing additional injection paths.
 
-## 1. Canonicalize là gì?
+## 1. What Is Canonicalization?
 
-**Canonicalization** là quá trình chọn một biểu diễn chuẩn, nhất quán cho các giá trị **tương đương theo một bộ quy tắc đã định nghĩa**. Ví dụ một hệ thống có thể chọn Unicode NFC cho username hoặc biến URL host về IDNA ASCII để so sánh với một allowlist.
+**Canonicalization** is the process of choosing a standard, consistent representation for values that are **equivalent under a defined set of rules**. For example, a system might choose Unicode NFC for usernames or convert a URL host to IDNA ASCII to compare against an allowlist.
 
-Điểm mấu chốt là cụm **“tương đương theo bộ quy tắc nào”**. Hai chuỗi chỉ là tương đương nếu **domain/protocol/consumer** xác định như vậy.
+The crucial phrase is **"equivalent under which rule set."** Two strings are equivalent only if the **domain/protocol/consumer** defines them as such.
 
-Ví dụ:
+Examples:
 
-- `é` có thể được biểu diễn bằng code point dựng sẵn hoặc bằng `e` và dấu kết hợp; Unicode NFC có thể đưa hai dạng về cùng biểu diễn.
-- URL path có thể chứa percent-encoded octets, nhưng ý nghĩa của `%2F` phụ thuộc quy tắc path segment, reverse proxy và router.
-- Filesystem case-insensitive và case-sensitive có thể đối xử khác nhau với `Report.txt` và `report.txt`.
-- DNS hostnames không giống HTTP paths, và Unicode domain names cần chính sách IDNA.
-- Một database identifier có thể được fold case bởi SQL dialect, nhưng **data values** không có semantics giống SQL identifiers.
+- `é` can be represented as a precomposed code point or as `e` plus a combining mark; Unicode NFC can map both forms to the same representation.
+- A URL path can contain percent-encoded octets, but the meaning of `%2F` depends on path segment rules, reverse proxies, and routers.
+- Case-insensitive and case-sensitive filesystems may treat `Report.txt` and `report.txt` differently.
+- DNS hostnames are not HTTP paths, and Unicode domain names require an IDNA policy.
+- A database identifier may be case-folded by the SQL dialect, whereas **data values** do not share the same semantics as SQL identifiers.
 
-**Canonicalization không phải “làm sạch” chung**. Nó là một phép biến đổi **có phạm vi**, để cùng một ý nghĩa có một biểu diễn dùng được cho validation, comparison hoặc caching.
+**Canonicalization is not generic "cleaning."** It is a **scoped transformation** so that the same meaning has a single representation usable for validation, comparison, or caching.
 
-## 2. Câu hỏi bảo mật cốt lõi
+## 2. The Core Security Question
 
-Giả sử ứng dụng kiểm tra một chuỗi trước khi thực hiện thao tác:
+Suppose an application checks a string before performing an operation:
 
 ```text
 Input ---------------> Validator
@@ -46,20 +46,20 @@ Input ---------------> Validator
      \---------------> Consumer/Sink
 ```
 
-Nếu validator nhìn thấy **biểu diễn A**, trong khi consumer sau đó **decode/normalize thành B**, thì quyết định validation có thể không còn đúng đối với nội dung thực sự được sử dụng.
+If the validator sees **representation A**, while the consumer later **decodes/normalizes it into B**, the validation decision may no longer hold for the content actually used.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Request path representation:  reports%2Fprivate
-Validation nhìn:            một path segment
-Router/consumer giải mã:    reports/private
-Consumer hiểu:              hai path segments
+Validator sees:               one path segment
+Router/consumer decodes:      reports/private
+Consumer interprets:          two path segments
 ```
 
-Đây là **validation/use mismatch**. Hệ thống có thể cấp quyền theo một namespace nhưng sử dụng theo namespace khác.
+This is a **validation/use mismatch**. The system may authorize under one namespace while using another.
 
-Chiến lược đúng:
+Right strategy:
 
 ```text
 Raw bytes/transport
@@ -68,7 +68,7 @@ Raw bytes/transport
 Bounded, strict protocol parsing
         |
         v
-Canonical representation theo contract của consumer
+Canonical representation per consumer's contract
         |
         v
 Validation of that representation
@@ -83,62 +83,62 @@ Use the same approved representation/object
 Context-specific output encoding at any next sink
 ```
 
-**Không được thay A bằng B sau khi đã quyết định allow dựa trên A** nếu transformation có thể thay đổi cấu trúc hay ý nghĩa security-relevant.
+**Never replace A with B after an allow decision based on A** if the transformation can change security-relevant structure or meaning.
 
-## 3. Điều “trước validate” cần hiểu chính xác
+## 3. What "Before Validate" Must Mean Precisely
 
-Câu khẩu quyết **“canonicalize trước validate”** nói tới **semantic validation của giá trị đã được diễn giải**. Nó **không có nghĩa** mọi check đều phải chờ đến sau decoding.
+The maxim **"canonicalize before validate"** refers to **semantic validation of the interpreted value**. It **does not mean** every check must wait until after decoding.
 
-Thứ tự hữu ích là:
+A useful ordering is:
 
-1. **Raw/transport checks:** giới hạn bytes, header/Content-Type, rate/concurrency, framing, compressed size và malformed wire encoding.
-2. **Protocol parsing đúng một contract:** xác định UTF-8, percent decoding, JSON/XML/form parsing theo layer được chỉ định; reject lỗi.
-3. **Canonicalization có chủ đích:** ví dụ Unicode NFC cho một identifier, IDNA cho hostname, filesystem resolution cho một đường dẫn đã được cho phép.
-4. **Semantic validation:** type, schema, allowlist, segment rules, length/range ở representation đã chọn.
-5. **Authorization:** principal có quyền tác động đúng resource đã resolve không?
-6. **Use:** chuyển **chính giá trị hoặc handle đã được duyệt** đến sink, không parse lại bằng grammar khác.
-7. **Output encoding:** khi đưa data vào HTML/JS/URL/CSV/header hoặc một parser khác, dùng protection của context mới.
+1. **Raw/transport checks:** byte limits, headers/Content-Type, rate/concurrency, framing, compressed size, and malformed wire encoding.
+2. **Protocol parsing under one contract:** verify UTF-8, percent decoding, JSON/XML/form parsing at the designated layer; reject errors.
+3. **Intentional canonicalization:** e.g., Unicode NFC for an identifier, IDNA for a hostname, filesystem resolution for a permitted path.
+4. **Semantic validation:** type, schema, allowlist, segment rules, length/range on the chosen representation.
+5. **Authorization:** is the principal permitted to act on the resolved resource?
+6. **Use:** pass **that exact approved value or handle** to the sink, without re-parsing via another grammar.
+7. **Output encoding:** when placing data into HTML/JS/URL/CSV/headers or another parser, apply protections for the new context.
 
-Một payload có thể cần cả **byte cap trước decoding** và **character count sau Unicode normalization**. Các giới hạn bảo vệ hai nguồn tài nguyên khác nhau.
+A payload may require both a **byte cap before decoding** and a **character count after Unicode normalization**. Those limits protect two different resources.
 
-**Validation sau canonicalization là điều kiện cần cho semantic equality; validation sớm là điều kiện cần cho an toàn tài nguyên và độ tin cậy của parser.**
+**Validation after canonicalization is necessary for semantic equality; early validation is necessary for resource safety and parser reliability.**
 
-## 4. So sánh các thuật ngữ thường bị trộn lẫn
+## 4. Comparing Frequently Confused Terms
 
-| Khái niệm | Input → output | Mục tiêu chính |
+| Concept | Input → output | Primary goal |
 |---|---|---|
-| **Encode** | String/data → representation trong grammar | Truyền/lưu đúng cú pháp |
-| **Decode** | Representation → giá trị | Khôi phục nghĩa theo protocol |
-| **Normalize** | Biểu diễn → biến thể chuẩn theo rule | Nhất quán comparison |
-| **Canonicalize** | Nhiều biểu diễn → biểu diễn được chọn | Validation/identity/key semantics |
-| **Validate** | Value → allow/reject | Xác nhận type, format, policy |
-| **Authorize** | Principal + resource/action → permit/deny | Kiểm soát quyền |
-| **Sanitize** | Input → representation đã bị loại/sửa theo policy | Tùy sink; có thể làm mất dữ liệu |
-| **Output encode** | Data → cú pháp an toàn ở output context | Giữ data không thành syntax |
-| **Parameterize** | Query syntax tách khỏi values | Không cho value đổi cấu trúc truy vấn |
+| **Encode** | String/data → representation in grammar | Transmit/store syntactically |
+| **Decode** | Representation → value | Recover meaning per protocol |
+| **Normalize** | Representation → canonical variant per rule | Consistent comparison |
+| **Canonicalize** | Multiple representations → chosen representation | Validation/identity/key semantics |
+| **Validate** | Value → allow/reject | Confirm type, format, policy |
+| **Authorize** | Principal + resource/action → permit/deny | Access control |
+| **Sanitize** | Input → stripped/modified representation per policy | Sink-dependent; may lose data |
+| **Output encode** | Data → safe syntax in output context | Keep data from becoming syntax |
+| **Parameterize** | Query syntax separated from values | Prevent values from altering query structure |
 
-Một phép `URL-decode` không đồng nghĩa `HTML-escape`. Một phép Unicode `NFC` không đồng nghĩa `SQL-quote`. Một path `resolve` không thay quyền truy cập đối tượng.
+`URL-decode` does not mean `HTML-escape`. Unicode `NFC` does not mean `SQL-quote`. Path `resolve` does not replace object access permissions.
 
-**Đặt tên hàm theo grammar và mục tiêu** như `decodeRouteSegmentOnce`, `normalizeUsernameNfc` hoặc `encodeHtmlAttribute` thay vì `sanitizeInput` quá chung.
+**Name functions by grammar and goal** such as `decodeRouteSegmentOnce`, `normalizeUsernameNfc`, or `encodeHtmlAttribute` instead of an overly generic `sanitizeInput`.
 
-## 5. Threat model của bài học
+## 5. Threat Model of This Lesson
 
-Các nguồn ít tin cậy:
+Low-trust sources:
 
-- HTTP request target/path/query/header/body.
-- Form-urlencoded hoặc multipart fields.
-- JSON/XML/YAML và file import.
-- URL/path/filename nằm trong database hoặc message queue.
+- HTTP request target/path/query/headers/body.
+- Form-urlencoded or multipart fields.
+- JSON/XML/YAML and file imports.
+- URLs/paths/filenames stored in databases or message queues.
 - Browser DOM, external APIs, partner webhooks.
-- Unicode text như username, display name, email domain.
-- Metadata dùng trong signed request, caches, routing hoặc authz.
-- Content do AI tool/model hoặc người dùng tạo.
+- Unicode text such as usernames, display names, email domains.
+- Metadata used in signed requests, caches, routing, or authz.
+- Content generated by AI tools/models or users.
 
-Các consumers nhạy cảm:
+Sensitive consumers:
 
 - Router/gateway/path matcher.
-- Filesystem và object storage.
-- SQL/NoSQL query builder.
+- Filesystem and object storage.
+- SQL/NoSQL query builders.
 - LDAP/XPath/template engines.
 - URL fetcher/redirect handler.
 - HTML parser/browser DOM.
@@ -146,50 +146,50 @@ Các consumers nhạy cảm:
 - Authorization/resource lookup.
 - Cache key/signature verifier.
 
-Các sai lệch cần tìm:
+Discrepancies to look for:
 
-1. Parser **giải mã thêm một lần** sau validation.
-2. Một layer **giữ slash literal** trong khi layer khác xem nó như separator.
-3. Unicode/case/normalization khác nhau giữa validator và datastore.
-4. Proxy và application xử lý dot segments khác nhau.
-5. WAF kiểm raw bytes nhưng app đã decode.
-6. Cache key dùng raw URL, backend dùng canonical URL.
-7. Authorization theo raw ID, lookup theo normalized ID.
-8. Path được kiểm tra rồi symlink bị thay trước khi mở (TOCTOU).
+1. A parser **decodes one more time** after validation.
+2. One layer **keeps a literal slash** while another treats it as a separator.
+3. Unicode/case/normalization differs between validator and datastore.
+4. Proxy and application handle dot segments differently.
+5. WAF inspects raw bytes while the app has already decoded.
+6. Cache key uses raw URL while backend uses canonical URL.
+7. Authorization checks raw ID while lookup uses normalized ID.
+8. Path is checked and then a symlink is swapped before open (TOCTOU).
 
-## 6. Dataflow với canonicalization boundary rõ ràng
+## 6. Dataflow with Explicit Canonicalization Boundaries
 
 ```mermaid
 flowchart TD
-  A[Request bytes] --> B{Giới hạn và cú pháp wire hợp lệ?}
-  B -- Không --> R[Reject sớm]
-  B -- Có --> C[Protocol parser đúng layer]
-  C --> D[Canonicalize theo loại dữ liệu]
-  D --> E{Semantic allowlist/schema hợp lệ?}
-  E -- Không --> R
-  E -- Có --> F[Authorize resolved resource]
-  F --> G{Có quyền?}
-  G -- Không --> R
-  G -- Có --> H[Consumer dùng chính approved value hoặc handle]
-  H --> I[Output encode theo sink tiếp theo]
+  A[Request bytes] --> B{Valid limits and wire syntax?}
+  B -- No --> R[Reject early]
+  B -- Yes --> C[Protocol parser at proper layer]
+  C --> D[Canonicalize per data type]
+  D --> E{Valid semantic allowlist/schema?}
+  E -- No --> R
+  E -- Yes --> F[Authorize resolved resource]
+  F --> G{Authorized?}
+  G -- No --> R
+  G -- Yes --> H[Consumer uses exact approved value or handle]
+  H --> I[Output encode for next sink]
 ```
 
-Đây là **sơ đồ khái niệm**, không bắt buộc mọi application phải có các hàm riêng y hệt. Ví dụ framework router có thể đã decode path trước khi handler chạy; khi đó không nên gọi `decodeURIComponent` thêm lần nữa trong handler.
+This is a **conceptual diagram**, not requiring every application to have identical standalone functions. For example, a framework router may already decode paths before the handler runs; in that case, do not call `decodeURIComponent` again inside the handler.
 
-Mục tiêu là xác định **ai sở hữu từng transformation**, có kiểm thử và không có một decoding/normalization “bí mật” ở phía sau quyết định cấp quyền.
+The goal is to establish **who owns each transformation**, have tests, and eliminate "secret" decoding/normalization behind authorization decisions.
 
-## 7. Raw bytes và Unicode code points không cùng kích thước
+## 7. Raw Bytes and Unicode Code Points Are Not the Same Size
 
-Chuỗi trên wire có thể dùng:
+Wire strings can use:
 
 - UTF-8 bytes.
-- Percent-encoded octets trong URL.
+- Percent-encoded octets in URLs.
 - JSON escape sequences `\uXXXX`.
-- Form-urlencoded `+` cho khoảng trắng theo rule tương ứng.
-- Multipart headers/filename parameters với charset-specific rules.
-- Compression trước hoặc sau transport framing.
+- Form-urlencoded `+` for spaces under corresponding rules.
+- Multipart headers/filename parameters with charset-specific rules.
+- Compression before or after transport framing.
 
-Do đó cần biết:
+Therefore you must track:
 
 ```text
 Bytes on wire
@@ -199,48 +199,48 @@ Bytes on wire
    -> business resource ID
 ```
 
-Một max length 64 **bytes** khác 64 **Unicode scalar values** và khác 64 **grapheme clusters**. Tên người dùng hiển thị có thể dùng ký tự kết hợp; một document ID nội bộ nên có grammar rõ và hạn chế hơn.
+A max length of 64 **bytes** differs from 64 **Unicode scalar values** and 64 **grapheme clusters**. A user display name may use combining characters; an internal document ID should have a clearer, tighter grammar.
 
-Không dùng một hàm `len`/`length` chung rồi suy rằng nó có cùng nghĩa ở Go/Python/JavaScript/SQL. **Đặt giới hạn tại đúng stage và đúng đơn vị**.
+Do not use a generic `len`/`length` function and assume it means the same thing across Go/Python/JavaScript/SQL. **Enforce limits at the right stage and in the right unit**.
 
-## 8. Không tự động decode dữ liệu hai lần
+## 8. Do Not Automatically Decode Data Twice
 
-Một chuỗi percent-encoding:
+A percent-encoded string:
 
 ```text
 %252F
 ```
 
-Được decode theo URL percent rules một lượt sẽ trở thành:
+Decoded under URL percent rules once becomes:
 
 ```text
 %2F
 ```
 
-Một lượt nữa có thể trở thành ký tự `/`. Điều này **đổi ý nghĩa delimiter** nếu chương trình tưởng mình chỉ nhận một segment.
+A second pass can turn it into `/`. This **changes delimiter meaning** if the program assumed it received only one segment.
 
-Nguy cơ:
+Risk:
 
 ```text
-Gateway kiểm tra raw /files/%252Fsecret
+Gateway checks raw /files/%252Fsecret
        |
        v
-Router decode -> /files/%2Fsecret
+Router decodes -> /files/%2Fsecret
        |
        v
-Handler decode thêm -> /files//secret
+Handler decodes again -> /files//secret
        |
        v
-Filesystem / router hiểu theo path segments khác
+Filesystem / router interprets under different path segments
 ```
 
-Hành vi thực tế phụ thuộc framework và server; ví dụ chỉ minh họa **bẫy double decoding**.
+Actual behavior depends on the framework and server; the example simply illustrates the **double-decoding trap**.
 
-**Không cố “decode tới khi không thay đổi”**. Với input có nhiều lớp encoding hợp lệ theo business protocol, định nghĩa rõ từng lớp; còn với identifier/path nhạy cảm, thường nên **reject encoded delimiters/percent ambiguity** thay vì mở rộng chúng thành syntax.
+**Do not try to "decode until unchanged."** For inputs with multiple valid encoding layers per a business protocol, explicitly define each layer; for sensitive identifiers/paths, usually **reject encoded delimiters/percent ambiguity** rather than expanding them into syntax.
 
-## 9. Percent-encoding là byte encoding của URL
+## 9. Percent-Encoding Is Byte Encoding of URLs
 
-Dạng:
+Form:
 
 ```text
 %2F -> byte 0x2F -> slash '/'
@@ -248,24 +248,24 @@ Dạng:
 %20 -> byte 0x20 -> space
 ```
 
-Nó khác với Unicode normalization hoặc HTML entities. Chuỗi `%C3%A9` mô tả hai UTF-8 bytes của ký tự `é` nếu được decode theo UTF-8.
+This differs from Unicode normalization or HTML entities. `%C3%A9` represents the two UTF-8 bytes of `é` when decoded as UTF-8.
 
-Những điểm cần xác định:
+Points to determine:
 
-- Input là **raw request target** hay **path parameter đã được framework decode**?
-- Percent escapes có phải hợp lệ hai chữ số hex không?
-- Charset khi diễn giải decoded bytes?
-- Slash/backslash được phép tồn tại trong một parameter không?
-- Dữ liệu nào bị split thành segments trước/sau decode?
-- Proxy có normalize dot segments hay rewrite URL không?
-- Có double-encode/double-decode giữa các layers?
-- Query form encoding có biến `+` thành space không?
+- Is the input a **raw request target** or a **path parameter already decoded by the framework**?
+- Are percent escapes valid two-hex-digit sequences?
+- What charset interprets decoded bytes?
+- Are slashes/backslashes allowed inside a single parameter?
+- Which data is split into segments before vs. after decoding?
+- Does the proxy normalize dot segments or rewrite URLs?
+- Is there double-encoding/double-decoding across layers?
+- Does query form encoding convert `+` to space?
 
-**Không decode percent-encoding một cách tùy tiện trên mọi string**, ví dụ JSON field `discountCode` chỉ vì nó có ký tự `%`.
+**Do not arbitrarily percent-decode every string**, such as a JSON field `discountCode`, just because it contains `%`.
 
-## 10. Decode một lượt chưa đủ nếu parser grammar thay đổi
+## 10. Decoding Once Is Insufficient If Parser Grammar Changes
 
-Một developer có thể nghĩ:
+A developer might think:
 
 ```text
 validate: /files/<single-segment>
@@ -273,20 +273,20 @@ decode_once: %2F becomes /
 use: /files/<two-segments>
 ```
 
-Vấn đề không chỉ “decode bao nhiêu lần” mà còn **có cho phép decoded delimiter thay đổi cấu trúc không**.
+The issue is not only "how many times to decode" but also **whether a decoded delimiter is allowed to alter structure**.
 
-Đối với path segment định danh resource, chính sách an toàn thường là:
+For path segments identifying resources, a safe policy is typically:
 
-1. Nêu grammar không cho `/`, `\`, NUL và control characters.
-2. Để framework decode theo contract đã biết.
-3. Validate **decoded segment** bằng allowlist hẹp, không cho slash.
-4. Nếu router/gateway đã gộp segments hoặc parse sai, reject trước resource lookup.
-5. Không lại decode hoặc split segment sau validation.
-6. Resource được chọn bằng ID, không arbitrary path.
+1. Specify a grammar disallowing `/`, `\`, NUL, and control characters.
+2. Let the framework decode under a known contract.
+3. Validate the **decoded segment** with a narrow allowlist, forbidding slashes.
+4. If the router/gateway already collapsed segments or misparsed, reject before resource lookup.
+5. Never decode or split the segment again after validation.
+6. Select resources by ID, not arbitrary paths.
 
-Một số hệ thống có legitimate IDs chứa percent/slash; nếu hỗ trợ, cần thiết kế **opaque ID encoding** có prefix/format và routing contract rõ thay vì dùng path resolution mặc định.
+Some systems have legitimate IDs containing percent/slash; if supported, design an **opaque ID encoding** with a clear prefix/format and routing contract rather than relying on default path resolution.
 
-## 11. Một ví dụ URL path thực tế
+## 11. A Practical URL Path Example
 
 API:
 
@@ -297,28 +297,28 @@ GET /api/documents/{document_id}
 Business contract:
 
 ```text
-document_id: "DOC-" + 1..32 chữ số/ASCII letters/hyphen
+document_id: "DOC-" + 1..32 digits/ASCII letters/hyphens
 No slash, backslash, percent, NUL, dot-segments
 ```
 
-Nếu nhận:
+If receiving:
 
 ```text
-DOC-42          -> hợp lệ
-DOC-0042        -> hợp lệ nếu grammar cho
-DOC-42/extra    -> sai: không còn một segment
-DOC-%2Fsecret   -> sai sau decode do có slash
-DOC-%252Fsecret -> cần reject ambiguity, không decode hai lượt
-../DOC-42       -> sai grammar, không phải document ID
+DOC-42          -> valid
+DOC-0042        -> valid if grammar allows
+DOC-42/extra    -> invalid: no longer one segment
+DOC-%2Fsecret   -> invalid after decode due to slash
+DOC-%252Fsecret -> reject ambiguity, do not decode twice
+../DOC-42       -> invalid grammar, not a document ID
 ```
 
-Không dùng `path.join(uploadRoot, document_id)` để quyết định tài liệu; database lookup cần **authenticated principal + ID + tenant scope**, rồi storage key do server quản lý.
+Do not use `path.join(uploadRoot, document_id)` to resolve the document; database lookup requires **authenticated principal + ID + tenant scope**, and then a server-managed storage key.
 
-**Một ID hẹp giảm nhu cầu “canonicalize” phức tạp**. Khi dữ liệu chỉ là ASCII identifier, việc chấp nhận Unicode escapes/path syntax thường không mang lợi ích nghiệp vụ.
+**A narrow ID reduces the need for complex "canonicalization."** When data is only an ASCII identifier, accepting Unicode escapes/path syntax rarely provides business value.
 
-## 12. Python: xử lý raw URL component với percent decoding nghiêm ngặt
+## 12. Python: Handling a Raw URL Component with Strict Percent Decoding
 
-Ví dụ này chỉ dành cho trường hợp ứng dụng **thực sự nhận raw percent-encoded component** — không chạy trên Flask/FastAPI path param đã được decode:
+This example applies only when the application **truly receives a raw percent-encoded component** — do not run it on already-decoded Flask/FastAPI path params:
 
 ```python
 import re
@@ -349,67 +349,67 @@ def decode_raw_doc_id_component(raw: str) -> str:
     return value
 ```
 
-Ý nghĩa:
+Significance:
 
 - `RAW_COMPONENT` rejects stray `%`/malformed percent escapes.
-- `unquote_to_bytes` trả **bytes**, sau đó UTF-8 decode strict tránh replacement ambiguities.
-- `DOC_ID` xác nhận decoded value đúng grammar.
-- Encoded slash/backslash/percent không được nhận làm ID vì không khớp `DOC_ID`.
-- Caller phải dùng **kết quả trả về** cho lookup, không quay lại raw string.
-- Nếu proxy/router đã decode component, hàm này không còn phù hợp; cần đặt logic ở boundary khác.
+- `unquote_to_bytes` returns **bytes**, followed by strict UTF-8 decoding to avoid replacement ambiguities.
+- `DOC_ID` confirms the decoded value matches the grammar.
+- Encoded slash/backslash/percent are rejected as IDs because they do not match `DOC_ID`.
+- Callers must use the **returned value** for lookup, never reverting to the raw string.
+- If a proxy/router already decoded the component, this function no longer fits; place logic at a different boundary.
 
-**Kiểm tra string chưa phải authorization.** Sau đó truy vấn tài liệu theo user/tenant đã xác thực.
+**Checking a string is not authorization.** Follow by querying the document under the authenticated user/tenant.
 
-## 13. Không dùng unquote mặc định ở sai tầng
+## 13. Do Not Use Default Unquote at the Wrong Layer
 
-Trong Python, một số tiện ích percent decoding có thể thay malformed UTF-8 bằng replacement characters theo default error policy. Ví dụ:
+In Python, some percent-decoding utilities may replace malformed UTF-8 with replacement characters under default error policies. For example:
 
 ```python
 from urllib.parse import unquote
 
-# Ví dụ minh họa API có error behavior cần hiểu:
+# Illustrative API whose error behavior must be understood:
 value = unquote(raw_component)
 ```
 
-Khi một consumer quyết định identity/path dựa trên output, việc **thay dữ liệu invalid bằng U+FFFD** có thể tạo collisions hoặc mismatch với phía khác reject invalid bytes.
+When a consumer determines identity/paths from output, **replacing invalid data with U+FFFD** can create collisions or mismatches with another party that rejects invalid bytes.
 
-Khuyến nghị:
+Recommendations:
 
-- Với identifiers, dùng strict decoding hoặc thư viện router có strict contract.
-- Reject malformed percent escapes trước decode nếu framework không làm.
-- Không áp `unquote` lên giá trị đã là decoded path/query.
-- Không gọi `unquote` lặp cho đến khi không còn `%`.
-- Ghi rõ query parameter theo `application/x-www-form-urlencoded` có ngữ nghĩa `+` khác raw path segment.
-- Không mix raw request target, normalized path và framework route parameter mà không biết representation.
+- For identifiers, use strict decoding or a router library with a strict contract.
+- Reject malformed percent escapes before decoding if the framework does not.
+- Do not apply `unquote` to values that are already decoded paths/queries.
+- Do not call `unquote` in a loop until no `%` remains.
+- Note that query parameters under `application/x-www-form-urlencoded` have different `+` semantics from raw path segments.
+- Do not mix raw request targets, normalized paths, and framework route parameters without knowing each representation.
 
-Với mục tiêu an toàn, **reject input mơ hồ** thường dễ chứng minh hơn cố suy ý định người gửi.
+For safety, **rejecting ambiguous input** is usually easier to prove sound than trying to guess the sender's intent.
 
-## 14. Query string và form-urlencoded: dấu + không luôn giống nhau
+## 14. Query Strings and Form-Urlencoded: `+` Is Not Always the Same
 
-Trong `application/x-www-form-urlencoded`, dấu `+` thường biểu diễn khoảng trắng. Trong URL path hoặc một URI component khác, dấu `+` có thể là ký tự literal.
+In `application/x-www-form-urlencoded`, `+` often represents a space. In URL paths or other URI components, `+` can be a literal character.
 
-Ví dụ:
+Example:
 
 ```text
-?search=C%2B%2B  -> "C++" theo form/query decoding
-?search=C++      -> có thể thành "C  " theo form decoding
+?search=C%2B%2B  -> "C++" under form/query decoding
+?search=C++      -> may become "C  " under form decoding
 ```
 
-Một số code sai:
+Flawed code:
 
 ```javascript
-// Không dùng decodeURIComponent để thay toàn bộ
-// form-urlencoded parser trong mọi trường hợp.
+// Do not use decodeURIComponent to replace a full
+// form-urlencoded parser in all cases.
 const value = decodeURIComponent(rawQueryValue);
 ```
 
-Với query đã được framework parse, **không decode thêm**. Nếu cần phân biệt literal `+` và khoảng trắng theo protocol, dùng parser chuẩn tương ứng (`URLSearchParams` cho URL query semantics trong JS).
+For queries already parsed by the framework, **do not decode further**. If distinguishing literal `+` from space per protocol is needed, use the appropriate standard parser (`URLSearchParams` for URL query semantics in JS).
 
-Phòng vệ không phải “cấm dấu cộng” trong mọi ô tìm kiếm; đó là **nhất quán encoder/decoder ở nguồn và đích**.
+The defense is not "banning plus signs" in every search box; it is **encoder/decoder consistency at source and destination**.
 
-## 15. JavaScript/Node: URLSearchParams và path segment
+## 15. JavaScript/Node: URLSearchParams and Path Segments
 
-Với input text cần **tạo URL**:
+For text input needing to **build a URL**:
 
 ```javascript
 const query = new URLSearchParams({
@@ -420,112 +420,112 @@ const query = new URLSearchParams({
 const url = "/api/search?" + query.toString();
 ```
 
-Đây là **output encoding cho URL query**, không phải validation URL destination.
+This is **output encoding for a URL query**, not URL destination validation.
 
-Với path segment đã có document ID hợp lệ:
+For a path segment with an already-valid document ID:
 
 ```javascript
 const documentId = "DOC-42";
 const path = "/api/documents/" + encodeURIComponent(documentId);
 ```
 
-Nhưng nếu `documentId` có `/` và ứng dụng **không cho phép slash theo ID grammar**, encode `/` thành `%2F` **không làm ID hợp lệ**. Phải validate business ID trước.
+However, if `documentId` contains `/` and the application **disallows slashes in the ID grammar**, encoding `/` to `%2F` **does not make the ID valid**. Validate the business ID first.
 
-Trong Express handler, `req.params.documentId` thường đã được router xử lý theo phiên bản/framework; không gọi `decodeURIComponent(req.params.documentId)` mặc định. Một số query APIs tự giải mã `%` và `+` theo rules của chúng. Hãy test framework/gateway thực thay vì đoán.
+In an Express handler, `req.params.documentId` has typically already been processed by the router per version/framework; do not call `decodeURIComponent(req.params.documentId)` by default. Some query APIs decode `%` and `+` according to their own rules. Test the actual framework/gateway rather than guessing.
 
-## 16. Proxy/router/application: mỗi bên có thể nhìn URL khác nhau
+## 16. Proxy/Router/Application: Each May See a Different URL
 
-Một đường request đi qua:
+A request path traverses:
 
 ```text
 Browser -> CDN/WAF -> Reverse proxy -> Router -> Controller
 ```
 
-Các layer có thể:
+Layers may:
 
-- Decode hoặc giữ encoded slash.
-- Chuẩn hóa dot segments.
-- Gộp repeated slashes.
-- Rewrite path prefix.
-- Xử lý backslash như slash hoặc giữ literal.
-- Chấp nhận/reject invalid percent encoding khác nhau.
-- Case-fold URL host nhưng không path.
-- Áp routing/authorization trên path ở các stage khác nhau.
+- Decode or preserve encoded slashes.
+- Normalize dot segments.
+- Collapse repeated slashes.
+- Rewrite path prefixes.
+- Treat backslashes as slashes or keep them literal.
+- Accept/reject invalid percent encodings differently.
+- Case-fold URL hosts but not paths.
+- Apply routing/authorization on paths at different stages.
 
-Ví dụ có thể xảy ra:
+Possible scenario:
 
 ```text
-WAF kiểm raw path = /public/%252e%252e/admin
-Proxy decode một lần
-Framework decode thêm lần
-Router hoặc app chuyển thành dot-segments
+WAF inspects raw path = /public/%252e%252e/admin
+Proxy decodes once
+Framework decodes another time
+Router or app converts to dot-segments
 ```
 
-Không cần một payload chạy thật để hiểu nguy cơ: **nếu hai tầng có khác biệt grammar, validation tại một tầng có thể không bảo vệ sink ở tầng khác**.
+You do not need an actual exploit payload to see the risk: **if two layers have grammar differences, validation at one layer may fail to protect a sink at another**.
 
-Bảo vệ:
+Defenses:
 
-1. Định nghĩa một **canonical routing contract** ở edge.
+1. Define a **canonical routing contract** at the edge.
 2. Reject ambiguous encodings/separators.
-3. Dùng cùng semantics cho cache/auth/router.
-4. Không để ứng dụng tự decode route parameter lần hai.
-5. Kiểm thử end-to-end với CDN/proxy/router versions cụ thể.
-6. Correlate raw-target và canonical-target trong logs an toàn, tránh log injection.
-7. Áp authorization sau khi resource được resolve, không dựa duy nhất vào prefix raw path.
+3. Use identical semantics for cache/auth/router.
+4. Do not let the application decode route parameters a second time.
+5. Test end-to-end with the specific CDN/proxy/router versions.
+6. Correlate raw-target and canonical-target safely in logs, avoiding log injection.
+7. Apply authorization after the resource is resolved, not solely based on raw path prefixes.
 
-## 17. Canonicalization không phải “decode càng nhiều càng tốt”
+## 17. Canonicalization Is Not "Decode as Much as Possible"
 
-Một lời khuyên cũ đôi khi được hiểu sai:
+Old advice is sometimes misunderstood:
 
-> “Decode tất cả encodings trước khi kiểm tra.”
+> "Decode all encodings before checking."
 
-Vấn đề: **“tất cả” không có định nghĩa chung**. Một string có thể chứa `%25`, `&amp;`, `\u003c`, Base64 text hoặc các từ trông như escape trong ngữ cảnh khác. Nếu cứ decode tuần tự, hệ thống có thể biến data hợp lệ thành syntax ở sink không liên quan.
+Problem: **"all" has no universal definition**. A string might contain `%25`, `&amp;`, `\u003c`, Base64 text, or words that look like escapes in another context. Decoding sequentially can turn valid data into syntax at an unrelated sink.
 
-Phương pháp:
+Method:
 
-- Chọn **grammar của input field** trước.
-- Xác định **layer được phép decode**.
-- Reject invalid/ambiguous representations ở layer đó.
-- Canonicalize theo domain equivalence được định nghĩa.
-- Validate canonical value.
-- Không đưa value qua decoder khác sau quyết định authz; nếu sink mới có parser khác, dùng **output encoder đúng context**.
-- Nếu một định dạng nhiều lớp là nghiệp vụ hợp lệ, mô tả từng bước trong protocol và giới hạn depth/bytes cho mỗi bước.
+- Choose the **input field's grammar** first.
+- Identify **which layer is permitted to decode**.
+- Reject invalid/ambiguous representations at that layer.
+- Canonicalize according to defined domain equivalence.
+- Validate the canonical value.
+- Do not pass the value through another decoder after the authz decision; if a new sink uses a different parser, apply a **context-appropriate output encoder**.
+- If a multi-layer format is legitimately required by business rules, document each step in the protocol and bound depth/bytes at each step.
 
-**More decoding ≠ more security.** An toàn đến từ **nhất quán giữa validator và consumer**.
+**More decoding ≠ more security.** Safety comes from **consistency between validator and consumer**.
 
-## 18. Unicode: cùng vẻ ngoài, khác code points
+## 18. Unicode: Same Appearance, Different Code Points
 
-Ví dụ chữ `é` có thể là:
+For example, the letter `é` can be:
 
 ```text
 U+00E9                LATIN SMALL LETTER E WITH ACUTE
 U+0065 + U+0301       e + COMBINING ACUTE ACCENT
 ```
 
-Hai chuỗi có thể trông tương tự nhưng byte representation khác nhau. Nếu signup tạo account theo một dạng còn login/uniqueness lookup theo dạng khác, có thể xuất hiện trùng username, policy confusion hoặc account collision.
+Two strings can look alike yet have different byte representations. If signup creates an account under one form while login/uniqueness lookup uses another, duplicate usernames, policy confusion, or account collisions can arise.
 
-Tuy nhiên không phải mọi cặp ký tự trông giống nhau đều **tương đương Unicode**. Ví dụ các chữ trong nhiều bảng chữ cái có hình dạng tương tự có thể là các ký tự khác nhau hợp lệ.
+However, not every pair of visually similar characters is **Unicode equivalent**. For instance, letters across different alphabets with similar shapes can be distinct valid characters.
 
-**Unicode normalization không phải bộ phát hiện tất cả homoglyphs/confusables.** Với security identifiers, phải kết hợp naming policy, confusable handling, risk review và business identity rules khi cần.
+**Unicode normalization is not a detector for all homoglyphs/confusables.** For security identifiers, combine naming policies, confusable handling, risk review, and business identity rules where needed.
 
-## 19. NFC, NFD, NFKC, NFKD: khác mục đích
+## 19. NFC, NFD, NFKC, NFKD: Different Purposes
 
-Unicode cung cấp các normalization forms:
+Unicode provides normalization forms:
 
-| Form | Ý nghĩa khái quát | Lưu ý |
+| Form | General meaning | Notes |
 |---|---|---|
-| **NFC** | Canonical composition | Phù hợp nhiều văn bản/identifier khi muốn representation chuẩn |
-| **NFD** | Canonical decomposition | Dùng khi hệ thống cần dạng phân rã có chủ đích |
-| **NFKC** | Compatibility decomposition rồi composition | Có thể **gộp các ký tự có ý nghĩa khác nhau** |
-| **NFKD** | Compatibility decomposition | Có thể thay đổi hình thái/ký tự biểu diễn đáng kể |
+| **NFC** | Canonical composition | Suitable for many texts/identifiers needing canonical representation |
+| **NFD** | Canonical decomposition | Used when systems intentionally need decomposed form |
+| **NFKC** | Compatibility decomposition then composition | Can **merge characters with distinct meanings** |
+| **NFKD** | Compatibility decomposition | Can significantly alter glyph/representation characters |
 
-NFKC có thể biến một số compatibility characters thành ASCII-like forms. Điều này hữu ích cho **một số domain-specific identifiers** nhưng có thể gây **collisions** hoặc mất thông tin khi áp vào tên hiển thị, tài liệu, mật khẩu hay nội dung đa ngôn ngữ.
+NFKC can turn certain compatibility characters into ASCII-like forms. This is useful for **some domain-specific identifiers** yet can cause **collisions** or information loss when applied to display names, documents, passwords, or multilingual content.
 
-**Không dùng `NFKC` như một sanitizer mặc định cho mọi input.** Chọn form dựa trên nhu cầu nghiệp vụ, ký tự được phép và cách storage/auth systems so sánh.
+**Do not use `NFKC` as a default sanitizer for all inputs.** Choose the form based on business needs, allowed characters, and how storage/auth systems compare values.
 
-## 20. Python: Unicode NFC trước validation identifier
+## 20. Python: Unicode NFC Before Identifier Validation
 
-Ví dụ một username nội bộ được phép dùng chữ, số, dấu gạch dưới và được lưu/collate nhất quán; **đây là minh họa**, không phải chính sách tên người dùng áp dụng mọi quốc gia:
+Example of an internal username allowing letters, digits, and underscores and stored/collated consistently; **this is illustrative**, not a universal username policy for every country:
 
 ```python
 import unicodedata
@@ -551,16 +551,16 @@ def canonical_username(raw: str) -> str:
     return canonical
 ```
 
-Chú ý:
+Notes:
 
-- `str.isalnum()` bao gồm nhiều Unicode letters/numbers, không phải ASCII-only allowlist.
-- Nó có thể cho phép những ký tự cần phân tích confusables theo identity threat model; mã này chỉ minh họa **NFC + validation + use same output**.
-- Dùng `canonical` từ hàm này cho **uniqueness lookup và lưu trữ**, không dùng raw cho bước sau.
-- Đảm bảo DB collation và uniqueness constraints có cùng identity semantics; có thể cần canonical identity key riêng.
-- Không tự `casefold()` nếu username có policy case-sensitive.
-- Passwords, signed bytes và text hiển thị có quy tắc khác; không tái dùng hàm tùy tiện.
+- `str.isalnum()` includes many Unicode letters/numbers, not an ASCII-only allowlist.
+- It may permit characters requiring confusable analysis under the identity threat model; this code merely illustrates **NFC + validation + using the same output**.
+- Use `canonical` from this function for **uniqueness lookup and storage**, not the raw input later.
+- Ensure DB collation and uniqueness constraints share the same identity semantics; a separate canonical identity key may be needed.
+- Do not automatically `casefold()` if usernames have a case-sensitive policy.
+- Passwords, signed bytes, and display text follow different rules; do not reuse this function arbitrarily.
 
-## 21. JavaScript: String.normalize và validation
+## 21. JavaScript: String.normalize and Validation
 
 ```javascript
 function normalizeLabelNfc(input) {
@@ -582,18 +582,18 @@ function normalizeLabelNfc(input) {
 }
 ```
 
-Regex dùng các Unicode escapes trực tiếp trong JavaScript regex literal để chặn U+0000–U+001F và U+007F. Đây là policy cho **nhãn hiển thị**; security identifiers có thể cần grammar hẹp hơn và phải kiểm thử riêng trên runtime được triển khai.
+The regex uses direct Unicode escapes in a JavaScript regex literal to block U+0000–U+001F and U+007F. This is a policy for **display labels**; security identifiers may require a narrower grammar and must be tested separately on the deployed runtime.
 
-Ngoài ra:
+Additionally:
 
-- JavaScript `string.length` là UTF-16 code units.
-- `[...string].length` gần hơn số code points, không phải grapheme clusters.
-- Không tự `normalize("NFKC")` để “chống XSS”; DOM output encoding vẫn bắt buộc.
-- Nếu dùng label làm path/URL/SQL identifier, phải dùng **policy riêng của sink**.
+- JavaScript `string.length` counts UTF-16 code units.
+- `[...string].length` is closer to code point count, not grapheme clusters.
+- Do not rely on `normalize("NFKC")` to "prevent XSS"; DOM output encoding remains mandatory.
+- If using the label as a path/URL/SQL identifier, apply the **sink's dedicated policy**.
 
-## 22. Java: Normalizer và Pattern cho identifier
+## 22. Java: Normalizer and Pattern for Identifiers
 
-Trong Java:
+In Java:
 
 ```java
 import java.text.Normalizer;
@@ -625,21 +625,21 @@ public final class UserKey {
 }
 ```
 
-Ví dụ này **cố ý chỉ nhận ASCII ID**, nên NFC không có tác dụng với ID hợp lệ cuối. Điều đó hoàn toàn hợp lý: canonicalization phải tuân business grammar, không phải được thêm vào để cho phép mọi Unicode input.
+This example **intentionally accepts only ASCII IDs**, so NFC has no effect on valid final IDs. That is completely reasonable: canonicalization must obey business grammar, not be added to permit arbitrary Unicode input.
 
-Nếu sản phẩm dùng Unicode usernames, cần thiết kế policy tương ứng thay vì chỉ đổi regex sang `.*`. Nếu áp `toLowerCase()`/`casefold`, cần định nghĩa locale và cơ chế DB key uniqueness rõ ràng.
+If the product uses Unicode usernames, design an appropriate policy rather than simply changing the regex to `.*`. If applying `toLowerCase()`/`casefold`, define the locale and DB key uniqueness mechanism explicitly.
 
-## 23. Case folding và uniqueness: tránh collision
+## 23. Case Folding and Uniqueness: Avoiding Collisions
 
-Các phép chuyển chữ thường không đồng nhất:
+Lowercasing operations are not uniform:
 
-- ASCII lowercasing đơn giản.
+- Simple ASCII lowercasing.
 - Unicode lowercasing.
-- Unicode casefolding cho caseless matching.
-- Locale-sensitive rules (ví dụ một số trường hợp chữ I).
+- Unicode casefolding for caseless matching.
+- Locale-sensitive rules (e.g., certain cases of the letter I).
 - Database collation/unique index behavior.
 
-Một flow không nhất quán:
+An inconsistent flow:
 
 ```text
 Signup uses raw username
@@ -651,63 +651,63 @@ DB allows "User" and "user" as separate accounts
 Login lowercases input
     |
     v
-Collision hoặc sai account
+Collision or wrong account
 ```
 
-Nếu identifier được thiết kế case-insensitive:
+If an identifier is designed to be case-insensitive:
 
-1. Chọn một **canonical identity key algorithm** và version rõ ràng.
-2. Áp nó trước uniqueness lookup/create.
-3. Dùng cùng key cho login/authz/caching.
-4. Đặt unique constraint/index theo key đó.
-5. Bảo toàn original display form riêng nếu nghiệp vụ cần.
-6. Có migration strategy cho records cũ có collisions.
-7. Không áp quy tắc đó lên passwords hoặc cryptographic tokens.
+1. Choose one **canonical identity key algorithm** and version explicitly.
+2. Apply it before uniqueness lookup/create.
+3. Use the same key for login/authz/caching.
+4. Place a unique constraint/index on that key.
+5. Preserve the original display form separately if needed by business rules.
+6. Have a migration strategy for legacy records with collisions.
+7. Do not apply that rule to passwords or cryptographic tokens.
 
-**Canonicalization có thể tạo collisions, nên cần kiểm soát uniqueness và chính sách giải quyết xung đột**, không chỉ gọi `lower()`.
+**Canonicalization can create collisions, so uniqueness controls and conflict-resolution policies are needed**, not just calling `lower()`.
 
-## 24. Không normalize mật khẩu tùy tiện
+## 24. Do Not Arbitrarily Normalize Passwords
 
-Password là một trường hợp nhạy cảm. Nếu signup hash raw UTF-8 bytes, nhưng login lại áp NFC/NFKC trước hash, người dùng có thể không đăng nhập được hoặc tạo khác biệt bảo mật.
+Passwords are a sensitive case. If signup hashes raw UTF-8 bytes, while login applies NFC/NFKC before hashing, users may fail to log in or security differences may emerge.
 
-Các hệ thống xác thực có thể chọn chính sách chuẩn hóa rõ theo protocol/standard mà họ hỗ trợ, nhưng không được:
+Authentication systems may choose an explicit normalization policy per the protocol/standard they support, yet must not:
 
-- Tự thêm `trim()` cho passwords.
-- Tự lower-case passwords.
-- Tự NFKC hóa passwords vì “phòng injection”.
-- Normalize sau khi hashing rồi mong hai phía giống nhau.
-- Áp nhiều quy tắc giữa mobile/web/backend không thống nhất.
-- Ghi password raw vào logs để debug mismatch.
+- Automatically add `trim()` to passwords.
+- Automatically lowercase passwords.
+- Automatically NFKC-normalize passwords to "prevent injection."
+- Normalize after hashing and expect both sides to match.
+- Apply inconsistent rules across mobile/web/backend.
+- Log raw passwords to debug mismatches.
 
-**Password processing cần contract chính xác và nhất quán**; SQL injection được ngăn bằng binding khi truy vấn account, không bằng việc thay đổi chuỗi password.
+**Password processing needs an exact, consistent contract**; SQL injection is prevented via binding when querying accounts, not by altering the password string.
 
-## 25. Email address: domain và local part có quy tắc khác nhau
+## 25. Email Addresses: Domain and Local Part Follow Different Rules
 
-Một địa chỉ email trông như:
+An email address looks like:
 
 ```text
 User.Name@ExAmPlE.COM
 ```
 
-Domain part thường có semantics không phân biệt chữ hoa/thường theo DNS, nhưng **local part** có quy tắc khác và provider-specific behavior. Không nên tùy tiện lower-case toàn bộ địa chỉ rồi coi là canonical identity toàn cầu.
+The domain part generally has case-insensitive semantics under DNS, whereas the **local part** has different rules and provider-specific behavior. Do not arbitrarily lowercase the entire address and treat it as a global canonical identity.
 
-Phòng vệ:
+Defenses:
 
-- Parse email theo thư viện/contract phù hợp.
-- Domain dùng IDNA/case policy đã xác định.
-- Local part giữ semantics theo quy trình xác minh email của sản phẩm.
-- Có verified ownership flow; format hợp lệ không chứng minh người dùng sở hữu inbox.
-- Đặt length/Unicode/control character checks theo phần tương ứng.
-- Nếu hệ thống dùng email làm login identifier, định nghĩa normalization/uniqueness cụ thể và migration.
-- Không dùng email đã normalize làm SQL query syntax; parameter binding vẫn cần.
+- Parse emails using an appropriate library/contract.
+- Handle the domain using a defined IDNA/case policy.
+- Preserve local part semantics according to the product's email verification workflow.
+- Implement a verified ownership flow; valid format does not prove the user owns the inbox.
+- Apply length/Unicode/control-character checks to the respective parts.
+- If the system uses email as a login identifier, define specific normalization/uniqueness and migration rules.
+- Do not use normalized emails as SQL query syntax; parameter binding is still required.
 
-**Canonicalize trước validate** không có nghĩa “đổi mọi email thành lower-case, trim và bỏ dots” — các shortcut provider-specific có thể gây account collision.
+**Canonicalize before validate** does not mean "lowercase every email, trim, and strip dots" — provider-specific shortcuts can cause account collisions.
 
-## 26. IDNA: hostname Unicode và DNS comparison
+## 26. IDNA: Unicode Hostnames and DNS Comparison
 
-Hostnames có thể dùng Unicode labels trong một số URL/domain contexts. So sánh với một hostname allowlist cần chuẩn hóa theo **quy tắc DNS/IDNA phù hợp**.
+Hostnames can use Unicode labels in some URL/domain contexts. Comparing against a hostname allowlist requires normalizing under **appropriate DNS/IDNA rules**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Unicode host label
@@ -725,26 +725,26 @@ Lowercase/canonical hostname comparison
 Allowed host policy
 ```
 
-Các điểm khó:
+Pitfalls:
 
-- IDNA2008 và UTS #46 mapping profiles khác nhau ở một số ký tự.
-- Trailing dot có thể có ý nghĩa FQDN; cần chính sách cụ thể.
-- Unicode dot-like separators có thể được xử lý theo IDNA mapping profiles.
-- Homograph/confusable hosts không biến mất chỉ nhờ punycode.
-- Port, scheme, credentials, IPv6 literals, IPv4 weird forms và redirect targets là policy **ngoài hostname**.
-- Một chuỗi hiển thị giống allowed domain không chứng minh cùng origin.
+- IDNA2008 and UTS #46 mapping profiles differ on some characters.
+- Trailing dots can carry FQDN significance; an explicit policy is needed.
+- Unicode dot-like separators may be processed per IDNA mapping profiles.
+- Homograph/confusable hosts do not disappear simply through punycode.
+- Port, scheme, credentials, IPv6 literals, non-standard IPv4 forms, and redirect targets are policies **beyond hostname**.
+- A string visually resembling an allowed domain does not prove the same origin.
 
-**Không so sánh raw Unicode host với ASCII allowlist bằng substring**, đặc biệt không dùng `host.endsWith("trusted.com")` đơn thuần (có thể match `eviltrusted.com`). Dùng exact hostname hoặc subdomain-boundary check nếu policy cho phép subdomains.
+**Do not compare a raw Unicode host against an ASCII allowlist via substring**, especially never plain `host.endsWith("trusted.com")` (which can match `eviltrusted.com`). Use exact hostname or subdomain-boundary checks if the policy allows subdomains.
 
-## 27. URL parsing: origin không phải một chuỗi tùy ý
+## 27. URL Parsing: An Origin Is Not an Arbitrary String
 
-Một ứng dụng thực hiện redirect hoặc remote fetch có thể nhận:
+An application performing redirects or remote fetches may receive:
 
 ```text
 https://service.example.test/path
 ```
 
-Cần parse bằng URL parser chuẩn, rồi đưa các thành phần đã canonicalize/typed vào policy:
+Parse with a standard URL parser, then feed canonicalized/typed components into policy:
 
 - Scheme.
 - Hostname (IDNA/ASCII, case).
@@ -754,24 +754,24 @@ Cần parse bằng URL parser chuẩn, rồi đưa các thành phần đã canon
 - Trailing dots.
 - Percent escapes.
 - IPv4/IPv6 literal forms.
-- Redirect targets và DNS resolution khi fetch thật.
+- Redirect targets and DNS resolution during actual fetches.
 
-Một sai lầm:
+A mistake:
 
 ```javascript
-// Không an toàn nếu host chỉ cần chứa chuỗi:
+// Unsafe if the host merely needs to contain the substring:
 if (urlText.includes("example.test")) {
   fetch(urlText);
 }
 ```
 
-Điều này không quyết định URL có thực sự tới allowed origin.
+This does not establish whether the URL actually points to an allowed origin.
 
-Dùng **URL object + exact origin/host/port policy**, nhưng với SSRF còn cần kiểm tra DNS/IP và redirects trước khi kết nối.
+Use a **URL object + exact origin/host/port policy**, and for SSRF also check DNS/IP and redirects before connecting.
 
-## 28. JavaScript URL object: parse trước khi so sánh origin
+## 28. JavaScript URL Object: Parse Before Comparing Origins
 
-Một policy chỉ cho URL thuộc đúng HTTPS origin:
+A policy allowing only URLs belonging to an exact HTTPS origin:
 
 ```javascript
 const ALLOWED_ORIGIN = "https://media.example.test";
@@ -795,24 +795,24 @@ function parseAllowedUrl(candidate) {
 }
 ```
 
-Điểm tốt:
+Strengths:
 
-- So sánh `url.origin` là so sánh **scheme + host + effective port** theo semantics của parser.
-- Không dùng substring hoặc raw string prefix.
-- Chặn embedded userinfo.
-- URL trả về là **đối tượng đã được kiểm tra**, dùng cho nơi cần URL thay vì raw input.
+- Comparing `url.origin` compares **scheme + host + effective port** per parser semantics.
+- Avoids substring or raw string prefix checks.
+- Blocks embedded userinfo.
+- The returned URL is a **verified object**, used where a URL is needed instead of raw input.
 
-Giới hạn:
+Limitations:
 
-- `URL` dùng WHATWG URL parser; request routing/reverse proxy có thể có semantics khác.
-- Với network fetch, **origin allowlist chưa ngăn được DNS rebinding, IP/private network access hoặc redirect chains**.
-- Nếu policy chỉ cho một path prefix, phải kiểm tra **canonical path segments** và encoded separators/dot segments; không chỉ `pathname.startsWith`.
-- Tránh biến `url.toString()` thành nguồn tin cậy cho mọi context; trong HTML attribute vẫn dùng attribute serializer.
-- Nếu domain cho phép subdomains, dùng boundary check với dấu `.` hoặc exact match, không suffix tùy tiện.
+- `URL` uses the WHATWG URL parser; request routing/reverse proxies may have different semantics.
+- For network fetches, **an origin allowlist does not prevent DNS rebinding, IP/private network access, or redirect chains**.
+- If policy allows only a path prefix, inspect **canonical path segments** and encoded separators/dot segments; not merely `pathname.startsWith`.
+- Avoid turning `url.toString()` into a trusted source for every context; inside HTML attributes, still use an attribute serializer.
+- If a domain allows subdomains, use a dot-boundary check or exact match, not arbitrary suffixes.
 
-## 29. Python urlsplit/urlparse: điều gì vẫn phải kiểm tra?
+## 29. Python `urlsplit`/`urlparse`: What Must Still Be Checked?
 
-Một ví dụ kiểm tra **URL redirect tới host có policy cố định** (không phải fetcher chống mọi SSRF):
+An example checking a **URL redirect to a host with a fixed policy** (not a general SSRF-preventing fetcher):
 
 ```python
 from urllib.parse import urlsplit
@@ -837,21 +837,21 @@ def parse_redirect_url(candidate: str):
     return parts
 ```
 
-**Đây là ví dụ tối thiểu**, và cần bổ sung:
+**This is a minimal example**, and needs additions:
 
-- Strict raw-input/control-character rejection; `urlsplit` ở một số Python versions có normalization/stripping một số controls.
-- URL must be absolute và host/authority đầy đủ.
-- Hostname IDNA profile/canonicalization phù hợp nếu hỗ trợ Unicode domains.
-- IPv4/IPv6 special forms nếu scope cho IP literals.
-- Chính sách path/redirect tương ứng với nghiệp vụ.
-- Nếu fetch thật: DNS/IP allowlist, private-address restrictions, resolver-to-connection consistency và check mọi redirect hop.
-- Không nhận candidate đã được URL-decoded/HTML-decoded nhiều lần tùy ý.
+- Strict raw-input/control-character rejection; `urlsplit` in some Python versions normalizes/strips certain controls.
+- URL must be absolute with a complete host/authority.
+- Appropriate hostname IDNA profile/canonicalization if supporting Unicode domains.
+- Special IPv4/IPv6 forms if scope permits IP literals.
+- Path/redirect policies corresponding to business needs.
+- If actually fetching: DNS/IP allowlist, private-address restrictions, resolver-to-connection consistency, and checks on every redirect hop.
+- Do not accept candidates that have been arbitrarily URL-decoded/HTML-decoded multiple times.
 
-**URL parser là nơi lấy cấu trúc, không tự là policy engine**. Chuỗi đã parse phải được kiểm tra theo capability mà URL sẽ được dùng.
+**A URL parser extracts structure; it is not itself a policy engine**. Parsed strings must be checked against the capability the URL will be used for.
 
-## 30. SSRF: DNS và redirect là các tầng canonicalization mới
+## 30. SSRF: DNS and Redirects Are New Canonicalization Layers
 
-Một host string đã được accept vẫn có thể trỏ tới IP không được phép hoặc đổi IP theo thời gian.
+An accepted host string can still resolve to a disallowed IP or change IP over time.
 
 ```text
 URL parse
@@ -872,22 +872,22 @@ Connect to approved destination
 Follow redirect? -> repeat checks for new URL/IP
 ```
 
-Cần xử lý:
+Must handle:
 
-- IPv4 private/loopback/link-local, IPv6 loopback/ULA/link-local và các address ranges nhạy cảm theo môi trường.
-- IPv4-mapped IPv6, IPv6 zone identifiers và textual aliases khi parser hỗ trợ.
-- DNS responses nhiều IPs và DNS rebinding.
-- URL redirects giữa origins hoặc chuyển từ HTTPS sang HTTP.
-- Request headers/credentials tự chuyển tiếp qua redirects.
-- Proxy environment variables và outbound network egress policy.
-- DNS/IP check dùng **chính địa chỉ sẽ kết nối**, tránh check-host-then-resolve-again.
-- Container/cloud metadata endpoints và network namespaces.
+- IPv4 private/loopback/link-local, IPv6 loopback/ULA/link-local, and sensitive address ranges per environment.
+- IPv4-mapped IPv6, IPv6 zone identifiers, and textual aliases where parsers support them.
+- DNS responses with multiple IPs and DNS rebinding.
+- URL redirects across origins or downgrading from HTTPS to HTTP.
+- Request headers/credentials automatically forwarded across redirects.
+- Proxy environment variables and outbound network egress policy.
+- DNS/IP checks using **the exact address being connected to**, avoiding check-host-then-resolve-again.
+- Container/cloud metadata endpoints and network namespaces.
 
-**Không giải quyết SSRF chỉ bằng `toLowerCase(host)` hay `url.origin`.** Canonicalization URL là một phần; **network destination authorization** là lớp tiếp theo.
+**Do not solve SSRF merely with `toLowerCase(host)` or `url.origin`.** URL canonicalization is one part; **network destination authorization** is the next layer.
 
-## 31. Dot segments trong URL path
+## 31. Dot Segments in URL Paths
 
-URL paths có các dạng:
+URL paths take forms like:
 
 ```text
 /public/./readme
@@ -895,15 +895,15 @@ URL paths có các dạng:
 /public/%2e%2e/admin
 ```
 
-Tùy URL parser/router/proxy, dot segments có thể bị normalize trước hoặc sau percent decoding, hoặc bị reject.
+Depending on the URL parser/router/proxy, dot segments may be normalized before or after percent decoding, or rejected.
 
-Với router có route protected:
+For a router with protected routes:
 
 ```text
 /admin/*
 ```
 
-không nên ủy quyền dựa vào raw prefix:
+do not authorize based on a raw prefix:
 
 ```javascript
 // Anti-pattern:
@@ -912,45 +912,45 @@ if (!req.originalUrl.startsWith("/admin")) {
 }
 ```
 
-vì `originalUrl` và route resolution có thể khác parser semantics; ngoài ra query suffix hay method/path rewriting có thể ảnh hưởng.
+because `originalUrl` and route resolution can have different parser semantics; additionally, query suffixes or method/path rewriting can affect it.
 
-Cách tốt hơn:
+Better approach:
 
-1. Để router sở hữu path parsing.
-2. Tạo middleware authorization dựa trên **route handler/resource/action thực sự đã match**, không raw URI prefix.
-3. Reject ambiguous encoded dots/slashes nếu product không cần.
-4. Giữ raw-target để audit theo policy, nhưng không coi raw-target là authority cho quyền.
-5. Test end-to-end qua proxy/router hiện dùng.
+1. Let the router own path parsing.
+2. Build authorization middleware based on the **actually matched route handler/resource/action**, not raw URI prefixes.
+3. Reject ambiguous encoded dots/slashes if the product does not need them.
+4. Keep raw-target for auditing per policy, but do not treat raw-target as permission authority.
+5. Test end-to-end through the actual proxy/router in use.
 
-## 32. Filesystem path canonicalization: vấn đề khác URL
+## 32. Filesystem Path Canonicalization: A Different Problem from URLs
 
-Một filesystem path:
+A filesystem path:
 
 ```text
 /var/app/templates/report.html
 ```
 
-không phải URL path:
+is not a URL path:
 
 ```text
 https://example.test/files/report.html
 ```
 
-Khác biệt:
+Differences:
 
-- Filesystem separators khác giữa POSIX và Windows.
-- Relative/absolute paths gắn với working directory và root.
-- Symlinks, mount points và junctions có thể thay object thực được mở.
-- Case sensitivity có thể khác theo filesystem/volume.
-- Windows drive letters/UNC paths có grammar riêng.
-- File names có thể chứa Unicode normalization variants.
-- Một URL path component được percent-decode thành `/` có thể thay số segments trước khi map ra filesystem.
+- Filesystem separators differ between POSIX and Windows.
+- Relative/absolute paths depend on working directory and root.
+- Symlinks, mount points, and junctions can change the actual object opened.
+- Case sensitivity can differ by filesystem/volume.
+- Windows drive letters/UNC paths have their own grammar.
+- Filenames can contain Unicode normalization variants.
+- A URL path component percent-decoded into `/` can alter segment counts before mapping to the filesystem.
 
-**Không đem URL decoder áp lên filesystem path** chỉ vì input có `%2F`. Ngược lại, `path.normalize` không phải URL canonicalization.
+**Do not apply a URL decoder to a filesystem path** just because input contains `%2F`. Conversely, `path.normalize` is not URL canonicalization.
 
-## 33. Path traversal: normalize rồi kiểm tra containment
+## 33. Path Traversal: Normalize Then Check Containment
 
-Một thiết kế **không tốt**:
+A **bad** design:
 
 ```python
 from pathlib import Path
@@ -963,23 +963,23 @@ def get_file_unsafe(user_path):
     return (ROOT / user_path).read_bytes()
 ```
 
-Chỉ tìm chuỗi `..` có thể bỏ sót platform-specific behavior, symlinks và nhiều cấu trúc path khác; có thể đồng thời reject filename hợp lệ chứa hai dấu chấm.
+Merely searching for the substring `..` can miss platform-specific behaviors, symlinks, and many path structures, while falsely rejecting valid filenames containing two dots.
 
-Giải pháp tốt hơn cho trường hợp ứng dụng **bắt buộc** nhận relative path:
+Better solution when an application **must** accept a relative path:
 
-1. Validate input path grammar/schema theo contract.
-2. Reject absolute paths và unsupported separators/prefixes.
-3. Resolve/canonicalize theo filesystem semantics.
-4. Check containment bằng API so sánh **path components**, không string prefix.
-5. Xác định policy về symlink, file types và race/TOCTOU.
-6. Authorize chính resource/object được chọn.
-7. Ưu tiên mở file bằng handle-relative APIs khi có attacker có thể sửa filesystem.
+1. Validate input path grammar/schema per contract.
+2. Reject absolute paths and unsupported separators/prefixes.
+3. Resolve/canonicalize according to filesystem semantics.
+4. Check containment via an API comparing **path components**, not string prefixes.
+5. Define policies for symlinks, file types, and races/TOCTOU.
+6. Authorize the exact selected resource/object.
+7. Prefer opening files with handle-relative APIs if an attacker can modify the filesystem.
 
-**Tốt nhất vẫn là nhận resource ID**, map ID sang storage key/path server-owned, thay vì nhận arbitrary path từ user.
+**Best practice remains accepting a resource ID**, mapping that ID to a server-owned storage key/path, rather than accepting arbitrary user paths.
 
-## 34. Python Path.resolve và containment: ví dụ có giới hạn
+## 34. Python `Path.resolve` and Containment: Example with Limitations
 
-Trong một hệ thống chỉ mở những file **đã tồn tại**, với template/storage root do server quản lý:
+In a system that only opens **existing** files, with a server-managed template/storage root:
 
 ```python
 from pathlib import Path
@@ -1014,50 +1014,50 @@ def locate_public_file(user_relative: str) -> Path:
     return target
 ```
 
-**Giới hạn an ninh quan trọng:**
+**Important security limitations:**
 
-- Code này giả định môi trường POSIX hoặc đã có platform path policy tương ứng.
-- `resolve(strict=True)` xử lý tồn tại/symlinks tại **thời điểm check**, nhưng **không chống TOCTOU** khi đối tượng bị sửa trước `open()`.
-- `relative_to` kiểm tra quan hệ **các path components**, không phải string prefix.
-- Nếu user có quyền ghi vào root/subdirs/symlinks, phải dùng atomic/handle-relative opening hoặc tách trusted directory để tránh race.
-- `target.is_file()` lại là một bước check riêng và có thể race.
-- Không có authorization theo user/tenant ở ví dụ; nó chỉ minh họa path containment.
-- Trên Windows cần xét drive, UNC, device paths, reserved names và separators.
-- Việc cho user truyền các segments phức tạp có thể không cần nếu product dùng resource ID.
+- This code assumes a POSIX environment or a matching platform path policy.
+- `resolve(strict=True)` handles existence/symlinks at **check time**, but **does not prevent TOCTOU** if the target is modified before `open()`.
+- `relative_to` checks the relationship of **path components**, not string prefixes.
+- If users can write to root/subdirs/symlinks, atomic/handle-relative opening or separating trusted directories is needed to prevent races.
+- `target.is_file()` is another separate check and can also race.
+- There is no user/tenant authorization in the example; it only illustrates path containment.
+- On Windows, consider drives, UNC, device paths, reserved names, and separators.
+- Passing complex segments from users may be unnecessary if the product uses resource IDs.
 
-**Không nói `Path.resolve()` làm việc mở file hoàn toàn an toàn trong thư mục có thể bị kẻ tấn công thay đổi.**
+**Do not claim `Path.resolve()` makes opening files completely safe inside a directory an attacker can modify.**
 
-## 35. Symlink và TOCTOU: dùng cùng resource đã kiểm tra
+## 35. Symlinks and TOCTOU: Use the Same Checked Resource
 
-Tình huống:
+Scenario:
 
 ```text
 t0:  /srv/docs/report -> /srv/docs/allowed.txt
-     validator resolve + containment PASS
+     validator resolves + containment PASSES
 
-t1:  attacker thay symlink (nếu có quyền)
+t1:  attacker swaps symlink (if permitted)
 
 t2:  application open("/srv/docs/report")
-     file thực có thể khác với cái đã check
+     actual file may differ from what was checked
 ```
 
-Đây là **time-of-check/time-of-use race**.
+This is a **time-of-check/time-of-use race**.
 
-Phòng vệ mạnh hơn phụ thuộc OS/filesystem:
+Stronger defenses depend on OS/filesystem:
 
-- Không cho user có quyền thay symlink/files trong template roots.
-- Dùng file descriptors/dirfd và handle-relative operations.
-- Trên Linux, cân nhắc `openat2` với resolution flags như `RESOLVE_BENEATH` hoặc `RESOLVE_IN_ROOT` kết hợp chính sách symlink khi phù hợp; phải kiểm tra kernel/API semantics.
-- Dùng `O_NOFOLLOW`/`openat` theo yêu cầu cụ thể; `O_NOFOLLOW` đơn lẻ không bảo đảm mọi intermediate symlinks đều bị xử lý đúng.
-- Làm việc với **open file handle đã được chấp thuận** thay vì validate một path rồi mở lại bằng string.
-- Tách upload namespace khỏi trusted templates/config.
-- Dùng least-privilege OS user/permissions và sandboxing.
+- Do not grant users permission to modify symlinks/files in template roots.
+- Use file descriptors/dirfd and handle-relative operations.
+- On Linux, consider `openat2` with resolution flags such as `RESOLVE_BENEATH` or `RESOLVE_IN_ROOT` combined with symlink policy where appropriate; verify kernel/API semantics.
+- Use `O_NOFOLLOW`/`openat` per specific requirements; `O_NOFOLLOW` alone does not guarantee all intermediate symlinks are handled properly.
+- Operate on the **already-approved open file handle** rather than validating a path and reopening by string.
+- Separate upload namespaces from trusted templates/config.
+- Use least-privilege OS users/permissions and sandboxing.
 
-**Canonicalization là điều kiện cần cho containment checks, nhưng file identity và race prevention là bước riêng.**
+**Canonicalization is necessary for containment checks, but file identity and race prevention are separate steps.**
 
-## 36. Windows paths: đừng áp quy tắc POSIX máy móc
+## 36. Windows Paths: Do Not Mechanically Apply POSIX Rules
 
-Những cấu trúc đặc thù Windows:
+Windows-specific structures:
 
 ```text
 C:\data\reports\file.txt
@@ -1067,25 +1067,25 @@ name.txt:alternate_stream
 \\?\C:\data\...
 ```
 
-Cần review:
+Requires review:
 
-- Drive-relative vs absolute.
+- Drive-relative vs. absolute.
 - UNC shares.
 - Backslash separators.
-- Reserved device names trong một số API/path contexts.
-- Trailing dots/spaces và normalization của Windows APIs/filesystems.
-- Alternate Data Streams khi sink hỗ trợ.
-- Case sensitivity theo directory/volume.
-- Junctions/reparse points và symlink behavior.
+- Reserved device names in certain API/path contexts.
+- Trailing dots/spaces and normalization by Windows APIs/filesystems.
+- Alternate Data Streams when supported by the sink.
+- Case sensitivity per directory/volume.
+- Junctions/reparse points and symlink behavior.
 - Filename normalization/Unicode.
 
-`pathlib.Path` dùng semantics của **OS đang chạy**. Nếu bạn validate path cho một Windows server nhưng test trên Linux, một raw string có `\` có thể được xử lý khác.
+`pathlib.Path` uses the semantics of **the running OS**. If you validate paths for a Windows server while testing on Linux, a raw string containing `\` may be handled differently.
 
-**Mã validate cross-platform cần tests trên platform thực** hoặc giới hạn format thành một portable resource ID không chứa separators.
+**Cross-platform validation code needs tests on the actual target platform** or should restrict the format to a portable resource ID without separators.
 
-## 37. Archive extraction: path normalization phải ở trong chính extractor
+## 37. Archive Extraction: Path Normalization Must Occur Inside the Extractor Itself
 
-ZIP/TAR entries có names như:
+ZIP/TAR entries have names like:
 
 ```text
 docs/report.txt
@@ -1094,41 +1094,41 @@ docs/report.txt
 nested/../../outside.txt
 ```
 
-Một extractor có thể xử lý Windows/POSIX separators khác nhau. Không nên:
+An extractor may handle Windows/POSIX separators differently. Avoid:
 
 ```text
-Validate tên ZIP entry dưới dạng raw text
+Validate ZIP entry name as raw text
      |
      v
-Extraction library tự normalize/resolve khác
+Extraction library normalizes/resolves differently
      |
      v
-Write file ngoài root
+Writes file outside root
 ```
 
-Phòng vệ:
+Defenses:
 
-- Reject absolute paths, dot segments và unsupported separators sau khi parse entry grammar.
-- Canonicalize destination và kiểm tra containment bằng filesystem semantics.
-- Không cho symlinks/hardlinks tự tùy ý trỏ ra ngoài.
-- Giới hạn số files, bytes giải nén và tổng size; chặn archive bombs.
-- Không overwrite cấu hình hoặc files có quyền.
-- Dùng extractor API hỗ trợ safe paths và kiểm thử hành vi của chính library.
-- Có OS-level sandbox/permissions, file-handle defenses khi cần.
+- Reject absolute paths, dot segments, and unsupported separators after parsing entry grammar.
+- Canonicalize destination and verify containment using filesystem semantics.
+- Disallow symlinks/hardlinks pointing outside arbitrarily.
+- Cap file count, extracted bytes, and total size; block archive bombs.
+- Do not overwrite configs or privileged files.
+- Use an extractor API that supports safe paths and test the library's own behavior.
+- Apply OS-level sandboxes/permissions and file-handle defenses where needed.
 
-**Path traversal và decompression resource exhaustion là hai risks độc lập; cần cùng kiểm soát.**
+**Path traversal and decompression resource exhaustion are two independent risks; both must be controlled.**
 
-## 38. File uploads: original filename chỉ nên là metadata
+## 38. File Uploads: Original Filenames Should Only Be Metadata
 
-Một file upload có thể mang:
+An uploaded file can carry:
 
 ```text
 originalFilename = "../../templates/admin.html"
 ```
 
-Ngay cả khi hệ thống normalize filename, **không dùng nó làm đường dẫn lưu trữ hoặc template lookup**.
+Even if the system normalizes the filename, **never use it as a storage path or template lookup**.
 
-Thiết kế:
+Design:
 
 ```text
 Upload bytes
@@ -1147,43 +1147,43 @@ Filename output encoded by context:
   HTML text / Content-Disposition / logs
 ```
 
-Cần bảo vệ:
+Protections needed:
 
-- Storage path không đến từ raw filename.
-- Display name có type/length/control-character policy.
-- Extension/MIME không quyết định quyền thực thi hoặc nội dung tin cậy.
-- Download dùng document ID và authorization.
-- `Content-Disposition` dùng header serializer chuyên dụng.
-- HTML filename display dùng HTML text encoding, không `innerHTML`.
+- Storage path never comes from the raw filename.
+- Display name has a type/length/control-character policy.
+- Extension/MIME does not determine execution rights or trusted content.
+- Downloads use document ID and authorization.
+- `Content-Disposition` uses a dedicated header serializer.
+- HTML filename display uses HTML text encoding, not `innerHTML`.
 
-**Canonicalize filename không làm nó thành template source, OS command hoặc file path đáng tin.**
+**Canonicalizing a filename does not make it a trusted template source, OS command, or file path.**
 
-## 39. Canonicalization và tên tài nguyên trong database
+## 39. Canonicalization and Resource Names in the Database
 
-Một request có identifier `username`, `email`, `tenantKey` hoặc `orderNumber`. Nếu application normalize trước lookup nhưng DB unique index so sánh khác, có thể sinh:
+A request carries an identifier `username`, `email`, `tenantKey`, or `orderNumber`. If the application normalizes before lookup while the DB unique index compares differently, it can cause:
 
 - Account/tenant collisions.
-- Duplicate resources có vẻ cùng tên.
-- Login/authorization trỏ nhầm object.
-- Cache key không nhất quán.
-- Quy tắc định danh khác nhau giữa services.
-- Security policy hoạt động khác giữa write và read paths.
+- Duplicate resources with seemingly identical names.
+- Login/authorization pointing to the wrong object.
+- Inconsistent cache keys.
+- Divergent identification rules across services.
+- Security policies behaving differently between write and read paths.
 
-Giải pháp:
+Solution:
 
-1. Định nghĩa **canonical identity key** ở domain level.
-2. Dùng nó đồng nhất cho create, lookup, update, auth, cache và audit.
-3. Đặt uniqueness constraint tương thích với key.
-4. Giữ display name gốc nếu sản phẩm cần, tách khỏi identity key.
-5. Version/migrate algorithm thay vì silently đổi trong production.
-6. Test collision và legacy records.
-7. Không dùng canonicalization để né **SQL parameter binding** hoặc **row-level authorization**.
+1. Define a **canonical identity key** at the domain level.
+2. Use it uniformly for create, lookup, update, auth, cache, and audit.
+3. Place a uniqueness constraint compatible with the key.
+4. Keep the original display name if required by the product, separate from the identity key.
+5. Version/migrate the algorithm rather than silently changing it in production.
+6. Test collisions and legacy records.
+7. Never use canonicalization to skip **SQL parameter binding** or **row-level authorization**.
 
-**Validate identity format, canonicalize theo policy, rồi authorize actual database resource** — không authorize raw text và dùng canonical text khác.
+**Validate identity format, canonicalize per policy, then authorize the actual database resource** — do not authorize raw text and use a different canonical text.
 
-## 40. SQL injection không chữa bằng normalize input
+## 40. SQL Injection Is Not Cured by Normalizing Input
 
-Một developer cố ngăn SQL injection bằng:
+A developer tries to prevent SQL injection by doing:
 
 ```text
 trim(input)
@@ -1192,9 +1192,9 @@ replace("'","")
 normalize_unicode(input)
 ```
 
-Đây không phải cơ chế tách data khỏi SQL syntax. Nó có thể làm mất nội dung hợp lệ, không chặn tất cả SQL grammar và gặp bypass ở các encodings/collations khác nhau.
+This is not a mechanism separating data from SQL syntax. It can destroy legitimate content, fails to block all SQL grammar, and is bypassed across different encodings/collations.
 
-Phòng vệ đúng:
+Right defense:
 
 ```python
 cursor.execute(
@@ -1203,15 +1203,15 @@ cursor.execute(
 )
 ```
 
-Giả định DB-API driver dùng placeholder `%s`; phải theo placeholder syntax của driver thực tế. Query data luôn đi qua **bind parameter**, không string concatenation.
+Assumes a DB-API driver using `%s` placeholders; follow the placeholder syntax of the actual driver. Query data always goes through **bind parameters**, never string concatenation.
 
-Nếu người dùng chọn **sort column**, phải dùng server-owned allowlist of identifier fragments; parameterizing values không có nghĩa SQL identifier cũng bind được.
+If the user chooses a **sort column**, use a server-owned allowlist of identifier fragments; parameterizing values does not mean SQL identifiers can also be bound.
 
-**Canonicalization phục vụ identity matching; parameterization phục vụ grammar isolation.** Hai việc độc lập.
+**Canonicalization serves identity matching; parameterization serves grammar isolation.** The two tasks are independent.
 
-## 41. NoSQL query objects: canonicalization không cho phép operator keys
+## 41. NoSQL Query Objects: Canonicalization Does Not Permit Operator Keys
 
-Ví dụ client gửi:
+Example client sends:
 
 ```json
 {
@@ -1221,57 +1221,57 @@ Ví dụ client gửi:
 }
 ```
 
-Rủi ro xảy ra nếu application cho phép raw nested structure trở thành NoSQL query:
+Risk arises if the application lets a raw nested structure become a NoSQL query:
 
 ```javascript
 // Anti-pattern:
 collection.find(req.body.filter);
 ```
 
-Một value được normalize Unicode không làm query object an toàn nếu keys hoặc operators vẫn do caller tự quyết.
+A Unicode-normalized value does not make a query object safe if keys or operators remain caller-controlled.
 
-Giải pháp:
+Solution:
 
-- Strict JSON schema cho typed DSL như `status` enum, `minPrice` number.
+- Strict JSON schema for a typed DSL such as `status` enum, `minPrice` number.
 - Reject unexpected nested keys/`$` operators.
-- Build database query structure **phía server**, không raw pass-through.
+- Build the database query structure **on the server**, no raw pass-through.
 - Authorize tenant/resource scope.
 - Limit query complexity/result size.
-- Ghi audit khi cần.
+- Audit log when appropriate.
 
-**Canonicalize before validate** không thay schema validation của **cấu trúc JSON**, nhất là khi object keys có semantics như lệnh truy vấn.
+**Canonicalize before validate** does not replace schema validation of **JSON structure**, especially when object keys carry query-command semantics.
 
-## 42. HTML entity decoding: chỉ có nghĩa trong HTML parser
+## 42. HTML Entity Decoding: Meaningful Only Inside an HTML Parser
 
-Ví dụ:
+Example:
 
 ```text
 &lt;div&gt;
 ```
 
-Trong HTML text context, browser có thể hiển thị `<div>`. Trong JSON string hoặc HTTP header, `&lt;` chỉ là các ký tự thông thường trừ khi một layer thực sự thực hiện HTML entity decoding.
+In an HTML text context, the browser may display `<div>`. In a JSON string or HTTP header, `&lt;` is simply ordinary characters unless a layer actually performs HTML entity decoding.
 
-Không nên có một hàm:
+Do not have a function:
 
 ```python
-# Anti-pattern nếu áp cho mọi API string:
+# Anti-pattern if applied to all API strings:
 cleaned = html.unescape(user_input)
 ```
 
-rồi validate và đưa vào SQL/file path/URL, vì ứng dụng vừa thêm một transformation **không thuộc protocol**.
+and then validate and pass it into SQL/file paths/URLs, because the application just introduced a transformation **not part of the protocol**.
 
-Với HTML:
+For HTML:
 
-- Nếu có source HTML/rich content hợp lệ, dùng HTML sanitizer theo allowlist và DOM parser phù hợp.
-- Với plain text, giữ nguyên data và **output encode** khi render.
-- Với JSON response, JSON serialize; không cần HTML entity decode toàn bộ strings.
-- Nếu client sẽ đặt text vào `innerHTML`, đó là sink sai cho plain text; dùng `textContent`.
+- If there is valid HTML/rich content source, use an allowlist-based HTML sanitizer and appropriate DOM parser.
+- For plain text, keep data intact and **output-encode** at render time.
+- For JSON responses, JSON-serialize; do not HTML-entity decode all strings.
+- If the client will put text into `innerHTML`, that is the wrong sink for plain text; use `textContent`.
 
-**Chỉ decode HTML entities khi đang xử lý một HTML representation theo contract**, không coi entity decoding là input validation.
+**Only decode HTML entities when processing an HTML representation per contract**; do not treat entity decoding as input validation.
 
-## 43. XSS: input canonicalization và output encoding là hai lớp
+## 43. XSS: Input Canonicalization and Output Encoding Are Two Layers
 
-Một chuỗi có thể được đưa qua:
+A string can flow through:
 
 ```text
 HTTP body JSON
@@ -1282,47 +1282,47 @@ HTTP body JSON
   -> browser HTML parser
 ```
 
-Nếu user text chứa ký tự `<`, việc JSON parser giải mã là hành vi bình thường của JSON grammar. Điều đó **không làm string nguy hiểm tại thời điểm lưu trữ**.
+If user text contains `<`, the JSON parser decoding it is normal JSON grammar behavior. That **does not make the string dangerous at storage time**.
 
-Rủi ro phát sinh nếu HTML renderer chèn text vào HTML source mà không encode đúng context.
+Risk arises if the HTML renderer inserts the text into HTML source without context-appropriate encoding.
 
-Ví dụ:
+Example:
 
 ```javascript
-labelElement.textContent = userText; // Text, không HTML
+labelElement.textContent = userText; // Text, not HTML
 
-// Tránh với plain untrusted text:
+// Avoid for plain untrusted text:
 labelElement.innerHTML = userText;
 ```
 
-**Không dùng một danh sách từ khóa XSS ở input để thay output encoding.** Những ký tự có thể an toàn trong một context nhưng thành syntax ở context khác.
+**Do not use an XSS keyword blacklist on input to replace output encoding.** Characters can be benign in one context yet become syntax in another.
 
-## 44. JSON \uXXXX là escape của JSON, không phải Unicode normalization
+## 44. JSON `\uXXXX` Is JSON Escaping, Not Unicode Normalization
 
-Ví dụ JSON source:
+Example JSON source:
 
 ```json
 {"title":"\u003csection\u003e"}
 ```
 
-Sau `JSON.parse`, giá trị `title` có ký tự `<`, `>` tương ứng. JSON parser thực hiện decoding theo grammar; đó không phải hành vi “XSS bypass” tự thân.
+After `JSON.parse`, the `title` value holds the corresponding `<`, `>` characters. The JSON parser performed grammar-level decoding; that is not an "XSS bypass" in itself.
 
-Nếu code:
+If code runs:
 
 ```javascript
 const parsed = JSON.parse(jsonText);
 const title = parsed.title;
 ```
 
-thì `title` cần semantic validation theo field rules. Nếu output vào HTML, cần HTML encoding hoặc `textContent`.
+then `title` requires semantic validation per field rules. If output to HTML, HTML encoding or `textContent` is required.
 
-**Đừng chạy thêm một lớp parser giả cho các chuỗi `\uXXXX` khi chúng chỉ là data đã decode**, và đừng parse strings tùy ý thành JavaScript source.
+**Do not run another pseudo-parser over `\uXXXX` strings when they are already decoded data**, and do not parse arbitrary strings as JavaScript source.
 
-Mọi việc “normalize trước validate” phải diễn ra **theo parser format thực**, không tìm chuỗi escape syntax trong mọi field rồi chuyển đổi như thể chúng là code.
+All "normalize before validate" must occur **per the actual format parser**, not by searching every field for escape syntax and transforming it as if it were code.
 
-## 45. Base64, compression và nested encodings
+## 45. Base64, Compression, and Nested Encodings
 
-Một API có thể có trường:
+An API may have a field:
 
 ```json
 {
@@ -1330,7 +1330,7 @@ Một API có thể có trường:
 }
 ```
 
-Nếu contract yêu cầu Base64, có thêm một boundary:
+If the contract requires Base64, there is an additional boundary:
 
 ```text
 JSON text bytes
@@ -1341,23 +1341,23 @@ JSON text bytes
   -> file parser / isolated storage
 ```
 
-Cần:
+Requirements:
 
-- Max body bytes và max Base64 text length **trước decode**.
+- Max body bytes and max Base64 text length **before decoding**.
 - Base64 syntax/variant/padding policy.
-- Max decoded bytes **sau decode**.
-- File content parser limits/sandbox nếu content không tin cậy.
-- Không cho raw bytes trở thành template/source/command.
-- Nếu còn compression, max decompressed bytes.
-- Output encoding riêng nếu dữ liệu được hiển thị.
+- Max decoded bytes **after decoding**.
+- File content parser limits/sandbox if content is untrusted.
+- Never allow raw bytes to become template/source/command.
+- If compressed too, max decompressed bytes.
+- Dedicated output encoding if data is displayed.
 
-**Hợp lệ về Base64 không chứng minh an toàn của decoded content**. Canonicalization và validation lặp theo từng **explicit format layer**, không theo heuristics đoán encoding.
+**Base64 validity does not prove safety of decoded content**. Canonicalization and validation repeat per **explicit format layer**, not via encoding-guessing heuristics.
 
-## 46. Canonicalization và hệ thống có chữ ký số/MAC
+## 46. Canonicalization and Systems with Digital Signatures/MACs
 
-Một lỗi nguy hiểm là thay đổi bytes **sau khi xác minh signature** nhưng **trước khi thực hiện action**, hoặc verify trên representation khác với representation business sử dụng.
+A dangerous bug is altering bytes **after verifying a signature** yet **before executing the action**, or verifying on a different representation than what business logic uses.
 
-Ví dụ:
+Example:
 
 ```text
 Client sends signed request bytes
@@ -1372,114 +1372,114 @@ Application unexpectedly normalizes body/URL
 Business action uses changed meaning
 ```
 
-Không có quy tắc chung “luôn normalize trước signature”. Phải làm đúng **chữ ký của protocol thực**:
+There is no universal rule "always normalize before signature." You must follow the **actual protocol's signing specification**:
 
-- Nếu protocol ký raw payload bytes, verify raw bytes nguyên vẹn.
-- Nếu protocol ký **canonical request** (ví dụ method/path/query/headers được chuẩn hóa theo thuật toán đặc thù), canonicalize **đúng thuật toán ký** trước verification.
-- Sau verification, không diễn giải lại request theo semantics khác với nội dung đã được ký/cấp quyền.
-- Giữ method, path, headers, body và encoding metadata đúng scope của signature.
-- Reject ambiguous representations mà verifier/consumer bất đồng.
-- Kiểm soát clocks/nonces/idempotency/replay theo protocol.
-- Không tự canonicalize tùy ý bằng `lowercase`, sort JSON keys hoặc strip whitespace khi protocol không quy định.
+- If the protocol signs raw payload bytes, verify raw bytes intact.
+- If the protocol signs a **canonical request** (e.g., method/path/query/headers normalized by a specific algorithm), canonicalize using **the exact signing algorithm** before verification.
+- After verification, do not reinterpret the request under different semantics from what was signed/authorized.
+- Keep method, path, headers, body, and encoding metadata within the signature's scope.
+- Reject ambiguous representations where verifier and consumer disagree.
+- Enforce clocks/nonces/idempotency/replay per protocol.
+- Do not arbitrarily canonicalize via `lowercase`, sorting JSON keys, or stripping whitespace when the protocol does not specify it.
 
-**Signature verification phải bảo vệ đúng message semantics được sử dụng**, không chỉ một chuỗi bytes được bỏ qua sau khi verify.
+**Signature verification must protect the exact message semantics used**, not a byte string discarded after verification.
 
-## 47. Cache keys và canonical request routing
+## 47. Cache Keys and Canonical Request Routing
 
-Một CDN/cache và backend có thể tạo key từ các dạng khác nhau:
+A CDN/cache and backend might generate keys from different forms:
 
 ```text
 Cache key = raw request URL
 Backend route = decoded / normalized URL
 ```
 
-Nếu cache phân biệt hai raw URLs nhưng backend coi chúng là cùng resource, có thể có duplicate cache entries hoặc cache bypass. Nếu cache gộp hai URLs nhưng backend phân quyền/diễn giải khác nhau, có thể xảy ra **cache poisoning / cross-user data exposure**, tùy cấu hình.
+If the cache distinguishes two raw URLs while the backend treats them as the same resource, duplicate cache entries or cache bypasses can occur. If the cache merges two URLs while the backend authorizes/interprets them differently, **cache poisoning / cross-user data exposure** can occur depending on configuration.
 
-Phòng vệ:
+Defenses:
 
-1. Xác định canonical request key chính sách.
-2. Đồng nhất normalized path/query giữa cache và origin.
-3. Tách cache keys theo authorization/tenant khi response private.
-4. Không cache response nhạy cảm dưới một key công khai.
-5. Reject ambiguous encodings và duplicate query parameter semantics khi cần.
-6. Test varied encodings/cases/port/path changes end-to-end.
-7. Có header Vary/key policy theo nguồn dữ liệu.
-8. Không tin normalized URL string là authorization cho user.
+1. Define a canonical request key policy.
+2. Align normalized path/query handling between cache and origin.
+3. Partition cache keys by authorization/tenant when responses are private.
+4. Never cache sensitive responses under a public key.
+5. Reject ambiguous encodings and duplicate query parameter semantics when needed.
+6. Test varied encodings/cases/ports/path changes end-to-end.
+7. Maintain `Vary` header/key policies based on data dependencies.
+8. Do not trust a normalized URL string as user authorization.
 
-**Cache canonicalization là security boundary khi cache chứa nội dung có quyền khác nhau.**
+**Cache canonicalization is a security boundary whenever the cache holds content with differing permissions.**
 
-## 48. Duplicate query parameters và parser mismatch
+## 48. Duplicate Query Parameters and Parser Mismatches
 
-Một URL có thể chứa:
+A URL may contain:
 
 ```text
 ?role=user&role=admin
 ```
 
-Framework A có thể lấy giá trị đầu, B giá trị cuối, C tạo array. Nếu gateway authorize theo A nhưng backend hành động theo B, đó là **HTTP parameter pollution / interpretation mismatch**.
+Framework A may take the first value, B the last value, C an array. If the gateway authorizes using A while the backend acts on B, that is **HTTP parameter pollution / interpretation mismatch**.
 
-Không giải quyết bằng Unicode normalization hoặc percent decoding nhiều lượt.
+Do not solve this with Unicode normalization or repeated percent decoding.
 
-Thay vào đó:
+Instead:
 
-- Định nghĩa field nào được phép lặp.
-- Reject duplicates cho **security-critical scalar parameters** (user/role/tenant/action).
-- Dùng parser/query API có semantics rõ.
-- Đảm bảo gateway/backend cùng contract.
-- Nếu có arrays, validate từng phần tử và tổng size.
-- Không xây cache key khác với backend parameter interpretation.
-- Test cả percent-encoded key names (ví dụ raw names khác nhau nhưng decode trùng).
+- Define which fields are allowed to repeat.
+- Reject duplicates for **security-critical scalar parameters** (user/role/tenant/action).
+- Use parsers/query APIs with explicit semantics.
+- Ensure gateway and backend share the same contract.
+- If arrays are allowed, validate each element and total size.
+- Do not build cache keys differently from backend parameter interpretation.
+- Test percent-encoded key names too (e.g., distinct raw names that decode to the same key).
 
-**Canonicalize tên tham số theo grammar query trước khi kiểm tra duplicate/allowlist**, nhưng reject malformed/ambiguous syntax sớm và không decode lại sau khi quyết định.
+**Canonicalize parameter names per query grammar before checking duplicates/allowlists**, while rejecting malformed/ambiguous syntax early and never re-decoding after decisions.
 
-## 49. HTTP headers: canonicalization và duplicate names
+## 49. HTTP Headers: Canonicalization and Duplicate Names
 
-HTTP header names phần lớn không phân biệt ASCII case, nhưng raw header parsing, duplicate field combination và proxy transformations có semantics riêng.
+HTTP header names are largely ASCII case-insensitive, yet raw header parsing, duplicate field folding, and proxy transformations have their own semantics.
 
-Ví dụ:
+Example:
 
 ```text
 X-Client-Role: viewer
 x-client-role: admin
 ```
 
-Nếu một hệ thống tin header client để xác định quyền, đây là sai về **trust boundary** ngay cả trước vấn đề canonicalization.
+If a system trusts a client header to determine permissions, that is a **trust boundary** error even before canonicalization.
 
-Phòng vệ:
+Defenses:
 
-- Quyền đến từ authentication/session/verified identity, không arbitrary forwarded headers.
-- Nếu tin `X-Forwarded-For` hoặc auth headers từ proxy, chỉ tin khi nhận từ **trusted proxy** và strip/overwrite header từ Internet.
-- Header names phải được parse theo HTTP library, không ad hoc case-sensitive map.
-- Duplicate/combined header semantics theo RFC và field-specific policy.
-- Reject control characters/CRLF trong values.
-- Khi xuất response headers, dùng structured header APIs, không raw concatenation.
-- Khi ký HTTP messages, canonicalization theo **signature profile** chính thức.
+- Permissions come from authentication/session/verified identity, not arbitrary forwarded headers.
+- If trusting `X-Forwarded-For` or auth headers from a proxy, trust them only from a **trusted proxy** and strip/overwrite headers from the Internet.
+- Header names must be parsed by an HTTP library, not an ad hoc case-sensitive map.
+- Duplicate/combined header semantics follow RFCs and field-specific policies.
+- Reject control characters/CRLF in values.
+- When emitting response headers, use structured header APIs, not raw concatenation.
+- When signing HTTP messages, canonicalize according to the official **signature profile**.
 
-**Header case normalization không biến một header do user tự đặt thành nguồn tin cậy.**
+**Header case normalization does not turn a user-supplied header into a trusted source.**
 
-## 50. Case-sensitive content và identifiers
+## 50. Case-Sensitive Content and Identifiers
 
-Không phải mọi field đều nên thay đổi case:
+Not every field should have its case changed:
 
-| Loại | Gợi ý policy |
+| Type | Suggested policy |
 |---|---|
-| Internal ASCII document ID | Exact grammar; có thể case-sensitive |
-| URL scheme/host | Case-insensitive theo URL/DNS rules |
-| URL path | Có thể case-sensitive; tùy backend/server |
-| Email domain | Domain case semantics theo DNS/IDNA |
-| Email local part | Không lower-case toàn cầu tùy ý |
-| Username | Tùy identity policy và DB uniqueness |
-| Password | Không tự lower-case hoặc trim |
-| Cryptographic token | Thông thường exact bytes/string |
-| Object storage key | Semantics theo provider và namespace |
-| SQL quoted identifier | Theo SQL dialect/case rules |
-| Display name/title | Bảo toàn nguyên bản khi cần |
+| Internal ASCII document ID | Exact grammar; can be case-sensitive |
+| URL scheme/host | Case-insensitive per URL/DNS rules |
+| URL path | Can be case-sensitive; depends on backend/server |
+| Email domain | Domain case semantics per DNS/IDNA |
+| Email local part | Do not globally lowercase arbitrarily |
+| Username | Depends on identity policy and DB uniqueness |
+| Password | Do not automatically lowercase or trim |
+| Cryptographic token | Usually exact bytes/string |
+| Object storage key | Semantics per provider and namespace |
+| SQL quoted identifier | Per SQL dialect/case rules |
+| Display name/title | Preserve verbatim when needed |
 
-**Một bước `toLowerCase()` chung có thể gây lỗi cấp quyền hoặc mất dữ liệu**. Chọn canonicalization theo field type và documented business contract.
+**A blanket `toLowerCase()` step can cause authorization bugs or data loss**. Choose canonicalization by field type and documented business contract.
 
-## 51. Không tự loại mọi khoảng trắng, dấu câu và dấu chấm
+## 51. Do Not Automatically Strip All Whitespace, Punctuation, and Dots
 
-Các thao tác:
+Operations like:
 
 ```text
 trim all strings
@@ -1490,32 +1490,32 @@ strip non-ASCII
 replace backslashes
 ```
 
-không phải một chính sách bảo mật chung.
+are not a general security policy.
 
-Ví dụ:
+Examples:
 
-- Khoảng trắng có thể là một phần hợp lệ của password hoặc display name.
-- Dấu chấm có ý nghĩa trong filename, email và domain.
-- Dấu slash là separator ở URL path nhưng có thể là data trong một text field.
-- Backslash là Windows path separator và JSON escape introducer ở những ngữ cảnh khác.
-- Non-ASCII letters là dữ liệu hợp lệ của tiếng Việt và nhiều ngôn ngữ.
-- Nhiều URL normalization rules có thể làm thay đổi route/resource semantics.
+- Whitespace can be a valid part of a password or display name.
+- Dots are meaningful in filenames, emails, and domains.
+- Slashes are separators in URL paths yet can be data in text fields.
+- Backslashes are Windows path separators and JSON escape introducers in other contexts.
+- Non-ASCII letters are valid data in Vietnamese and many other languages.
+- Many URL normalization rules can alter route/resource semantics.
 
-Nếu nghiệp vụ muốn trim/normalize một field, mô tả rõ **nó được phép biến đổi điều gì** và test cả dữ liệu thông thường/Unicode/edge cases.
+If the business needs to trim/normalize a field, explicitly document **what it is allowed to transform** and test normal data, Unicode, and edge cases.
 
-## 52. Canonicalize rồi dùng lại raw input: lỗi rất phổ biến
+## 52. Canonicalize Then Reuse Raw Input: A Very Common Bug
 
-Một anti-pattern:
+An anti-pattern:
 
 ```python
 canonical = canonical_username(raw)
 validate_user_key(canonical)
 
-# Sai: lookup bằng giá trị raw khác biểu diễn đã validate.
+# Wrong: lookup uses raw value different from the validated representation.
 account = repository.find_by_username(raw)
 ```
 
-Giải pháp:
+Solution:
 
 ```python
 canonical = canonical_username(raw)
@@ -1524,19 +1524,19 @@ validate_user_key(canonical)
 account = repository.find_by_username(canonical)
 ```
 
-Vẫn còn yêu cầu:
+Additional requirements:
 
-- Database lookup phải sử dụng cùng identity-key semantics.
-- Authorization áp trên **account resolved**, không chỉ user string.
-- Nếu canonicalization tạo collision, phải có uniqueness policy.
-- Nếu application store/display raw form riêng, không dùng nó cho identity lookup.
-- Không parse/normalize lại sau check ở downstream layer.
+- Database lookup must use the same identity-key semantics.
+- Authorization applies to the **resolved account**, not merely the user string.
+- If canonicalization creates collisions, there must be a uniqueness policy.
+- If the application stores/displays the raw form separately, do not use it for identity lookup.
+- Do not re-parse/re-normalize after the check in a downstream layer.
 
-**Validation chỉ có nghĩa khi consumer dùng cùng canonical representation hoặc cùng resolved object mà validation đã dựa vào**.
+**Validation is meaningful only when the consumer uses the same canonical representation or the same resolved object that validation relied on.**
 
-## 53. Normalize ở một service, dùng raw ở service khác
+## 53. Normalize in One Service, Use Raw in Another
 
-Trong hệ thống nhiều service:
+In a multi-service system:
 
 ```text
 Gateway validates canonical query
@@ -1551,31 +1551,31 @@ Worker decodes differently
 Database query uses new semantics
 ```
 
-Một sự kiện đã qua gateway không tự đáng tin với worker nếu:
+An event that passed through the gateway is not automatically trustworthy to the worker if:
 
-- Worker nhận được bản raw không phải canonical.
-- Gateway validate string nhưng worker dùng object nested khác.
-- Schema/normalization version khác.
-- External producers có thể gửi thẳng queue.
-- Data đã lưu từ thời điểm cũ được đọc bởi code mới.
-- Một service dùng NFKC còn service khác dùng NFC.
-- Worker re-decodes percent escapes, HTML entities hoặc Base64 ngoài protocol.
+- The worker receives the raw non-canonical version.
+- The gateway validates a string while the worker uses a different nested object.
+- Schema/normalization versions differ.
+- External producers can publish directly to the queue.
+- Old stored data is read by new code.
+- One service uses NFKC while another uses NFC.
+- The worker re-decodes percent escapes, HTML entities, or Base64 outside the protocol.
 
-Phòng vệ:
+Defenses:
 
-1. Event có typed schema/version và provenance.
-2. Producer gửi **canonical business fields** tách khỏi raw metadata cần audit.
-3. Consumer validate lại tại trust boundary và dùng đúng representation.
-4. Không lấy quyết định quyền từ untrusted event claims.
+1. Events have typed schemas/versions and provenance.
+2. Producers send **canonical business fields** separate from raw metadata kept for audit.
+3. Consumers revalidate at the trust boundary and use the exact representation.
+4. Do not make permission decisions from untrusted event claims.
 5. Sync/migrate normalization policies.
-6. Regression tests cho gateway→queue→worker→sink.
-7. Không mutate hay parse lại raw fields sau authorization.
+6. Write regression tests for gateway→queue→worker→sink.
+7. Do not mutate or re-parse raw fields after authorization.
 
-**Second-order injection có thể xảy ra khi dữ liệu lưu trữ được đưa vào interpreter mới với quy tắc khác thời điểm ingest.**
+**Second-order injection can happen when stored data enters a new interpreter with different rules than at ingest time.**
 
-## 54. Output encoding phải theo sink, kể cả khi input đã canonicalize
+## 54. Output Encoding Must Match the Sink, Even When Input Is Canonicalized
 
-Một username đã qua Unicode NFC, type validation và authorization có thể vẫn chứa ký tự có ý nghĩa với HTML hoặc JavaScript.
+A username that passed Unicode NFC, type validation, and authorization can still contain characters meaningful to HTML or JavaScript.
 
 ```text
 Input username
@@ -1596,64 +1596,64 @@ Username value
      +--> Audit log       -> structured logging
 ```
 
-**Không được nói:** “Input đã được normalize nên khi output không cần encode.” Hai cơ chế xử lý hai ranh giới khác nhau.
+**Never say:** "Input was already normalized so output doesn't need encoding." Those two mechanisms address two different boundaries.
 
-Ví dụ template:
+Template example:
 
 ```jinja2
-<p>Tên đăng nhập: {{ username }}</p>
+<p>Username: {{ username }}</p>
 ```
 
-với autoescape đúng ngữ cảnh HTML text giúp giữ username là text. Nếu output vào `href`, còn cần kiểm tra URL destination/route policy và attribute encoding. Nếu output vào `<script>`, phải tính tới HTML parser trước JavaScript/JSON parser.
+with HTML-text autoescaping keeps `username` as text. If outputting into `href`, you must also check URL destination/route policy and attribute encoding. If outputting into `<script>`, account for the HTML parser before the JavaScript/JSON parser.
 
-**Canonicalization thuộc về ý nghĩa và danh tính của input; output encoding thuộc về parser ở phía nhận.**
+**Canonicalization belongs to input meaning and identity; output encoding belongs to the receiving parser.**
 
-## 55. Canonicalization và template injection/SSTI
+## 55. Canonicalization and Template Injection/SSTI
 
-Một template engine biên dịch **template source** và render **context data**. Một chuỗi đã normalize Unicode vẫn không được phép trở thành template source tùy ý.
+A template engine compiles **template source** and renders **context data**. A Unicode-normalized string still must never become arbitrary template source.
 
-Sai hướng:
+Wrong direction:
 
 ```python
-# Anti-pattern nếu template_source do user/DB user-editable cung cấp.
+# Anti-pattern if template_source is provided by user/user-editable DB.
 template_source = "Hello " + user_text
 template = jinja_env.from_string(template_source)
 output = template.render()
 ```
 
-Cách tốt hơn:
+Better approach:
 
 ```python
-# source là hằng do application kiểm soát:
+# Source is an application-controlled constant:
 template = jinja_env.from_string("Hello {{ name }}")
 output = template.render(name=user_text)
 ```
 
-Ở đây `user_text` vẫn là data trong context. Với template HTML, environment autoescape cần được cấu hình theo output format.
+Here `user_text` remains data in context. For HTML templates, environment autoescaping must be configured according to output format.
 
-**NFC không ngăn SSTI**; **data/source separation** mới là phòng vệ gốc. Tương tự, URL decode trước validate không bảo vệ nếu dữ liệu được nối thành SQL/LDAP/XPath expression source.
+**NFC does not prevent SSTI**; **data/source separation** is the root defense. Likewise, URL-decoding before validation does not protect if data is concatenated into SQL/LDAP/XPath expression source.
 
-## 56. Command-line arguments: normalizing string không chặn option injection
+## 56. Command-Line Arguments: Normalizing Strings Does Not Block Option Injection
 
-Một application gọi CLI để xử lý file:
+An application invokes a CLI to process a file:
 
 ```text
 command /usr/bin/tool [flags] [operand]
 ```
 
-Nếu user có thể ảnh hưởng `operand` và operand bắt đầu bằng `-`, một CLI có thể hiểu nó là option. Unicode normalization hoặc `path.resolve` không tự khắc phục **argument injection**.
+If a user can influence `operand` and it starts with `-`, a CLI may treat it as an option. Unicode normalization or `path.resolve` does not automatically eliminate **argument injection**.
 
-Phòng vệ:
+Defenses:
 
-- Không dùng shell string concatenation cho untrusted values.
-- Dùng fixed executable + argument array.
-- Có operand-specific allowlist/resource ID.
-- Nếu CLI hỗ trợ, dùng `--` để kết thúc options; cần xác minh semantics của tool cụ thể.
-- Không cho arbitrary flags do user tạo.
-- Áp OS permissions, bounded outputs/timeouts.
-- Nếu chuyển path, xử lý filesystem confinement riêng.
+- Do not use shell string concatenation for untrusted values.
+- Use a fixed executable + argument array.
+- Enforce an operand-specific allowlist/resource ID.
+- If supported by the CLI, use `--` to end options; verify the specific tool's semantics.
+- Disallow arbitrary user-supplied flags.
+- Enforce OS permissions, bounded outputs/timeouts.
+- If passing paths, handle filesystem confinement separately.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import subprocess
@@ -1665,55 +1665,55 @@ subprocess.run(
 )
 ```
 
-`approved_file_path` phải được tạo/authorize bằng policy trước đó, không chỉ là raw path đã `normalize`. `/usr/bin/tool` là tên minh họa; không giả định mọi CLI hỗ trợ `--` hoặc option behavior giống nhau.
+`approved_file_path` must be generated/authorized by policy beforehand, not merely a `normalize`d raw path. `/usr/bin/tool` is an illustrative name; do not assume every CLI supports `--` or behaves identically regarding options.
 
-## 57. LDAP/XPath query values: dùng builder/binding thích hợp
+## 57. LDAP/XPath Query Values: Use Appropriate Builders/Bindings
 
-Một input tên nhóm có thể chứa dấu ngoặc, dấu sao, slash hoặc quote. Unicode canonicalization không làm chuỗi đó tự an toàn trong các query grammars.
+A group name input may contain parentheses, asterisks, slashes, or quotes. Unicode canonicalization does not automatically make that string safe in query grammars.
 
-- Với LDAP filters, dùng escaping theo RFC/LDAP filter value grammar hoặc API builder phù hợp.
-- Với XPath/XQuery, dùng variable binding hoặc query APIs hỗ trợ parameters/typed expressions.
-- Nếu identifier/name dùng để chọn query structure, dùng **allowlist** thay vì truyền raw field làm expression.
-- Check authorization sau khi query resolve resource.
-- Không tái dùng JSON/HTML escaping cho LDAP/XPath.
-- Không tự thiết kế “lọc các dấu đặc biệt” làm giải pháp toàn bộ.
+- For LDAP filters, escape according to RFC/LDAP filter value grammar or use an appropriate builder API.
+- For XPath/XQuery, use variable binding or query APIs supporting parameters/typed expressions.
+- If an identifier/name selects query structure, use an **allowlist** instead of passing a raw field as an expression.
+- Check authorization after the query resolves the resource.
+- Do not reuse JSON/HTML escaping for LDAP/XPath.
+- Do not design custom "filter special characters" as a complete solution.
 
-**Canonicalization quyết định chuỗi có cùng ý nghĩa theo field policy; query binding quyết định chuỗi có được diễn giải như cú pháp hay chỉ là dữ liệu.**
+**Canonicalization determines whether strings mean the same thing under field policy; query binding determines whether a string is interpreted as syntax or merely data.**
 
-## 58. CRLF và header injection: không unescape tùy ý
+## 58. CRLF and Header Injection: Do Not Unescape Arbitrarily
 
-Một field tên file dùng cho download header:
+A filename field used for a download header:
 
 ```text
 Content-Disposition: attachment; filename*=...
 ```
 
-Nếu code decode percent escapes hoặc `\r\n` tại tầng không phù hợp rồi nối raw string vào HTTP header, có thể gây header/response splitting hoặc log injection tùy server.
+If code decodes percent escapes or `\r\n` at the wrong layer and concatenates raw strings into an HTTP header, it can cause header/response splitting or log injection depending on the server.
 
-Cách tốt hơn:
+Better approach:
 
-- Original filename là metadata không có quyền định nghĩa headers.
-- Chặn control characters và đặt giới hạn length theo filename policy.
-- Dùng framework header serializer, hỗ trợ Unicode `filename*` đúng RFC/contract.
-- Không gọi URL/HTML decoder nhiều lượt trên filename.
-- Dùng resource ID để chọn file cần tải.
-- Áp MIME, `Content-Disposition` và CORS/cache policy phù hợp.
-- Log fields bằng structured serializer, không raw newline-bearing string.
+- Original filename is metadata without authority to define headers.
+- Reject control characters and enforce length limits per filename policy.
+- Use the framework's header serializer, supporting Unicode `filename*` per RFC/contract.
+- Do not invoke URL/HTML decoders multiple times on the filename.
+- Use resource IDs to select the file to download.
+- Apply appropriate MIME, `Content-Disposition`, and CORS/cache policies.
+- Log fields using a structured serializer, not raw newline-bearing strings.
 
-**Header encoding, URL percent encoding và Unicode normalization không thay cho nhau.**
+**Header encoding, URL percent encoding, and Unicode normalization are not interchangeable.**
 
-## 59. Canonical input key trong audit và observability
+## 59. Canonical Input Keys in Auditing and Observability
 
-Khi điều tra parser mismatch, đôi khi cần biết cả:
+When investigating parser mismatches, you sometimes need to know:
 
-- Representation mà edge thực nhận.
-- Representation sau router parsing.
-- Canonical identity key dùng cho DB lookup.
-- Quyết định validation/authorization.
-- Resource ID thực được resolve.
-- Code/config version cho normalization policy.
+- The representation the edge actually received.
+- The representation after router parsing.
+- The canonical identity key used for DB lookup.
+- The validation/authorization decision.
+- The actual resource ID resolved.
+- The code/config version for the normalization policy.
 
-Nhưng đừng log toàn bộ raw input mà không giới hạn. Một audit event có thể có:
+However, do not log unbounded raw input. An audit event might look like:
 
 ```json
 {
@@ -1727,63 +1727,63 @@ Nhưng đừng log toàn bộ raw input mà không giới hạn. Một audit eve
 }
 ```
 
-Với giá trị nhạy cảm, dùng token/hash/scoped ID theo policy. Đừng biến raw URL/filename thành metric label không giới hạn.
+For sensitive values, use tokens/hashes/scoped IDs per policy. Never turn raw URLs/filenames into unbounded metric labels.
 
-**Mục tiêu của logging là chứng minh các parser stages đã diễn giải nhất quán**, không tạo kho chứa input không tin cậy có thể gây log injection/PII exposure.
+**The goal of logging is to prove parser stages interpreted consistently**, not to create a warehouse of untrusted input that can cause log injection/PII exposure.
 
-## 60. Một số invariants có thể kiểm thử
+## 60. Testable Invariants
 
-Một thiết kế canonicalization tốt có thể đặt những tính chất:
+A sound canonicalization design can assert properties like:
 
-1. **Idempotence (nếu thuật toán định nghĩa):** `C(C(x)) = C(x)` cho canonical values hợp lệ.
-2. **Equivalence:** Nếu domain nói hai biểu diễn tương đương, canonical keys của chúng bằng nhau.
-3. **No unsafe widening:** Input không hợp lệ về grammar không được silently biến thành một resource khác có quyền cao.
-4. **Round-trip contract:** Encoder/decoder theo cùng protocol bảo toàn giá trị.
-5. **Validation/use consistency:** Consumer dùng canonical value/handle đã được validate.
-6. **Authorization consistency:** Hai dạng cùng canonical resource có cùng kết quả quyền.
-7. **Resource bound:** Canonicalization không tạo unbounded CPU/RAM/bytes.
-8. **Stable versioning:** Thuật toán thay đổi có migration cho identity/cache/signatures.
-9. **Error semantics:** Invalid wire encoding được reject, không thành replacement/collision ngoài policy.
-10. **No later reinterpretation:** Không có parser phụ tạo ý nghĩa mới sau authorization.
+1. **Idempotence (if defined by algorithm):** `C(C(x)) = C(x)` for valid canonical values.
+2. **Equivalence:** If the domain defines two representations as equivalent, their canonical keys are equal.
+3. **No unsafe widening:** Grammatically invalid input must never silently become another higher-privileged resource.
+4. **Round-trip contract:** Encoder/decoder under the same protocol preserve values.
+5. **Validation/use consistency:** Consumers use the validated canonical value/handle.
+6. **Authorization consistency:** Two forms of the same canonical resource yield the same permission result.
+7. **Resource bound:** Canonicalization does not cause unbounded CPU/RAM/bytes.
+8. **Stable versioning:** Algorithm changes include migrations for identities/caches/signatures.
+9. **Error semantics:** Invalid wire encodings are rejected, not turned into replacements/collisions outside policy.
+10. **No later reinterpretation:** No secondary parser introduces new meaning after authorization.
 
-**Không phải mọi phép decode đều idempotent**. Ví dụ percent decoding không đáp ứng `D(D(x))=D(x)` với nhiều chuỗi; đó chính là lý do không “decode đến khi ổn định”.
+**Not every decode operation is idempotent**. For instance, percent decoding does not satisfy `D(D(x))=D(x)` for many strings; that is precisely why you must not "decode until stable."
 
-## 61. Test case bảng tổng hợp theo ngữ cảnh
+## 61. Summary Test Matrix by Context
 
-| Input hoặc tình huống | Boundary | Kỳ vọng |
+| Input or scenario | Boundary | Expectation |
 |---|---|---|
-| `DOC-42` | Route ID | Accept theo grammar |
-| `DOC-42/extra` | Route/segment | Reject vì không còn một ID |
-| `DOC-%2Fsecret` | Percent + ID | Reject sau decode |
-| `DOC-%252Fsecret` | Double-decode trap | Không decode thêm rồi tạo slash |
+| `DOC-42` | Route ID | Accepted per grammar |
+| `DOC-42/extra` | Route/segment | Rejected because no longer a single ID |
+| `DOC-%2Fsecret` | Percent + ID | Rejected after decode |
+| `DOC-%252Fsecret` | Double-decode trap | Do not decode further to produce slash |
 | `%ZZ` | Raw percent grammar | Reject malformed escape |
-| Invalid UTF-8 bytes | Charset decode | Reject strict |
-| `C%2B%2B` trong query | Form decoding | Thành `C++` |
-| `C++` trong form query | Form decoding | Theo contract thành `C  ` |
-| Composed/decomposed `é` | Unicode NFC | Cùng canonical key nếu domain cho |
-| Compatibility character | Unicode NFKC | Không tự gộp ngoài policy |
-| Mixed-case hostname | URL/DNS | So sánh canonical hostname/origin |
-| Domain suffix lookalike | Host allowlist | Reject nếu không đúng boundary |
-| URL chứa userinfo | Redirect/fetch | Reject nếu policy không cho |
-| Redirect sang IP private | SSRF | Reject ở network destination |
-| `../` trong file path | FS containment | Reject ngoài root |
-| Symlink đổi sau check | TOCTOU | Handle-based protection/deny |
-| Windows UNC/ADS | Platform path policy | Không lọt vào POSIX-only validator |
-| Original filename có slash | Upload metadata | Không quyết định storage key |
-| JSON string chứa `\u003c` | JSON parser | Decode thành data, không thành HTML source |
-| HTML text chứa `&lt;` | HTML parser | Không dùng HTML unescape ngoài protocol |
-| Duplicate query keys | Gateway/backend | Reject hoặc thống nhất semantics |
-| Raw header có CRLF | HTTP header policy | Reject; không nối raw |
-| Signature over raw bytes | Crypto verifier | Verify đúng raw bytes/protocol, không normalize tùy ý |
-| Input chứa SQL metacharacters | DB query | Bind như value, không nối syntax |
-| Input là template syntax text | Template render | Bind như data, không compile |
-| Queue record đã normalize v1 | Worker v2 | Version/migration/validation nhất quán |
+| Invalid UTF-8 bytes | Charset decode | Strict reject |
+| `C%2B%2B` in query | Form decoding | Becomes `C++` |
+| `C++` in form query | Form decoding | Becomes `C  ` per contract |
+| Composed/decomposed `é` | Unicode NFC | Same canonical key if domain allows |
+| Compatibility character | Unicode NFKC | Do not silently merge outside policy |
+| Mixed-case hostname | URL/DNS | Compare canonical hostname/origin |
+| Domain suffix lookalike | Host allowlist | Reject if boundary does not match |
+| URL with userinfo | Redirect/fetch | Reject if disallowed by policy |
+| Redirect to private IP | SSRF | Reject at network destination |
+| `../` in file path | FS containment | Reject outside root |
+| Symlink swapped after check | TOCTOU | Handle-based protection/deny |
+| Windows UNC/ADS | Platform path policy | Does not slip past POSIX-only validator |
+| Original filename with slash | Upload metadata | Does not dictate storage key |
+| JSON string containing `\u003c` | JSON parser | Decoded as data, not HTML source |
+| HTML text containing `&lt;` | HTML parser | Do not HTML-unescape outside protocol |
+| Duplicate query keys | Gateway/backend | Reject or unify semantics |
+| Raw header with CRLF | HTTP header policy | Reject; do not concatenate raw |
+| Signature over raw bytes | Crypto verifier | Verify exact raw bytes/protocol, no arbitrary normalization |
+| Input containing SQL metacharacters | DB query | Bind as value, no syntax concatenation |
+| Input is template syntax text | Template render | Bind as data, do not compile |
+| Queue record normalized in v1 | Worker v2 | Consistent version/migration/validation |
 
-**Bảng test cần gắn với đúng parser/library/platform đang chạy**, không thể thay integration tests bằng việc chỉ đánh giá một chuỗi text.
+**Test matrices must bind to the exact running parser/library/platform**; evaluating a text string alone cannot replace integration tests.
 
-## 62. Python pytest: kiểm tra raw URL component
+## 62. Python pytest: Testing Raw URL Components
 
-Với `decode_raw_doc_id_component` từ phần 12:
+With `decode_raw_doc_id_component` from Section 12:
 
 ```python
 import pytest
@@ -1813,18 +1813,18 @@ def test_raw_component_rejects_ambiguous_ids(raw):
         decode_raw_doc_id_component(raw)
 ```
 
-Tất cả fixtures là **text nhỏ, vô hại** và không cần truy cập file/network.
+All fixtures are **small, harmless text** requiring no file/network access.
 
-Chú ý:
+Note:
 
-- Trường hợp `DOC-%34%32` được chấp nhận vì sau một lượt percent decoding thành `DOC-42`, đúng grammar.
-- Nếu business muốn **canonical wire representation** nghiêm hơn, có thể reject ngay cả encoded ASCII characters để giảm aliases; đó là một policy khác và phải test riêng.
-- Không được pass kết quả sau đó vào `urllib.parse.unquote` lần nữa.
-- Nếu handler nhận param đã decode, test logic tương ứng với handler, không gọi hàm raw decoder hai lần.
+- `DOC-%34%32` is accepted because after one pass of percent decoding it becomes `DOC-42`, matching the grammar.
+- If the business requires a stricter **canonical wire representation**, even encoded ASCII characters can be rejected to reduce aliases; that is a separate policy and must be tested separately.
+- Never pass the result into `urllib.parse.unquote` again afterward.
+- If the handler receives an already-decoded param, test logic matching the handler rather than calling the raw decoder twice.
 
-## 63. Property-based tests cho idempotence và collisions
+## 63. Property-Based Tests for Idempotence and Collisions
 
-Cho hàm `canonical_username`:
+Given `canonical_username`:
 
 ```python
 def test_nfc_normalization_equivalence():
@@ -1835,17 +1835,17 @@ def test_nfc_normalization_equivalence():
            canonical_username(decomposed)
 ```
 
-Tuy nhiên với hàm ở phần 20, `is_alnum` được áp **sau NFC**; hai biểu diễn trở thành `é` rồi hợp lệ. Test này đúng với phạm vi ví dụ.
+However, in the function from Section 20, `is_alnum` runs **after NFC**; both representations become `é` and are valid. This test matches the scope of the example.
 
-Nếu dùng property-based tools, chỉ sinh:
+If using property-based tools, generate only:
 
-- Unicode code points trong bảng ký tự được hỗ trợ.
-- Những chuỗi có combining marks hợp lệ.
-- Strings sát giới hạn length.
-- Variants NFC/NFD cho cùng giá trị.
-- Invalid control characters và separators.
-- Empty/very long strings có bound.
-- Trường hợp collision với DB collation.
+- Unicode code points within supported character tables.
+- Strings with valid combining marks.
+- Strings near length limits.
+- NFC/NFD variants for the same value.
+- Invalid control characters and separators.
+- Bounded empty/very long strings.
+- Collision cases against DB collation.
 
 Properties:
 
@@ -1862,11 +1862,11 @@ for every denied input:
   no unexpected filesystem or network target is used
 ```
 
-**Không áp property idempotence cho percent decoder**; `%252F` là counterexample. Test semantic canonicalization đã định nghĩa, không áp “tính chất đẹp” cho mọi phép transform.
+**Do not assert idempotence for percent decoders**; `%252F` is a counterexample. Test defined semantic canonicalization rather than forcing "nice properties" onto every transformation.
 
-## 64. JavaScript tests: URL origin policy
+## 64. JavaScript Tests: URL Origin Policy
 
-Ví dụ Node.js:
+Node.js example:
 
 ```javascript
 const test = require("node:test");
@@ -1898,34 +1898,34 @@ test("reject different hosts and protocols", () => {
 });
 ```
 
-Các tests này chỉ chứng minh **origin validation**, chưa chứng minh SSRF prevention nếu server sẽ fetch URL. Cần integration tests network policy/DNS/redirect trong sandbox, không truy cập IP nội bộ thật hay cloud metadata endpoint khi test trên shared host.
+These tests only prove **origin validation**, not SSRF prevention if the server fetches the URL. Sandbox integration tests for network policy/DNS/redirects are needed, without accessing real internal IPs or cloud metadata endpoints when testing on shared hosts.
 
-Nếu product cho subdomains/ports, hãy thiết kế và test allowlist chính thức thay vì nới `includes`.
+If the product allows subdomains/ports, design and test an explicit allowlist instead of relaxing to `includes`.
 
-## 65. Integration tests: proxy và router thực
+## 65. Integration Tests: Real Proxy and Router
 
-Một unit test trên `decodeURIComponent` không cho biết reverse proxy/WAF/router triển khai ra sao.
+A unit test on `decodeURIComponent` reveals nothing about how the reverse proxy/WAF/router behaves.
 
-Test end-to-end trong môi trường staging được phép:
+Test end-to-end in an authorized staging environment:
 
-1. Request URL với lowercase/uppercase percent hex.
-2. Encoded slash `%2F` và backslash `%5C` trong segment.
+1. Request URLs with lowercase/uppercase percent hex.
+2. Encoded slash `%2F` and backslash `%5C` inside segments.
 3. Double-encoded percent `%252F`.
-4. Dot segments raw/encoded.
-5. Repeated slashes và percent-encoded unreserved characters.
+4. Raw/encoded dot segments.
+5. Repeated slashes and percent-encoded unreserved characters.
 6. Malformed percent triplets.
 7. Invalid UTF-8 octets.
-8. Query parameter duplicates và `+`/`%2B`.
-9. Mixed-case/Unicode hostnames nếu policy hỗ trợ.
+8. Query parameter duplicates and `+`/`%2B`.
+9. Mixed-case/Unicode hostnames if supported by policy.
 10. Redirect location normalization.
-11. Cache key variants cho private resources.
-12. Authorization của resource sau router resolution.
+11. Cache key variants for private resources.
+12. Authorization of the resource after router resolution.
 
-**Assertions cần nhìn đúng resource ID, route handler, auth decision và sink path** — không chỉ status 200/403. Một test trả 404 không giải thích layer nào reject; nếu muốn chứng minh không có double decode, instrument router/handler một cách có kiểm soát.
+**Assertions must inspect the exact resource ID, route handler, auth decision, and sink path** — not just status 200/403. A test returning 404 does not explain which layer rejected; to prove no double-decoding occurs, instrument the router/handler in a controlled manner.
 
-## 66. Filesystem tests: dùng sandbox và dummy files
+## 66. Filesystem Tests: Use a Sandbox and Dummy Files
 
-Nếu bắt buộc hỗ trợ relative file paths, tạo một **temporary test root** với fixtures vô hại:
+If supporting relative file paths is unavoidable, create a **temporary test root** with harmless fixtures:
 
 ```text
 temp/
@@ -1936,71 +1936,71 @@ temp/
     marker.txt
 ```
 
-Kiểm tra:
+Verify:
 
-- `public/report.txt` hợp lệ (theo root policy).
-- `../private/marker.txt` bị reject.
-- Absolute path ngoài root bị reject.
-- Prefix giống tên root nhưng không cùng path component không lọt.
-- Symlink bên trong public trỏ tới private bị reject theo policy.
-- Broken symlink hoặc missing file trả error có kiểm soát.
-- Input control characters/too long bị reject.
-- Trên Windows, UNC/drive-relative/ADS/reparse points theo platform policy.
-- Trên POSIX, symlink race được bảo vệ bằng design/handle-based API nếu attacker có quyền chỉnh links.
+- `public/report.txt` is valid (per root policy).
+- `../private/marker.txt` is rejected.
+- Absolute paths outside root are rejected.
+- Prefix matching root name without sharing path components is not allowed through.
+- Symlinks inside `public` pointing to `private` are rejected per policy.
+- Broken symlinks or missing files return controlled errors.
+- Control characters/overlong inputs are rejected.
+- On Windows, UNC/drive-relative/ADS/reparse points behave per platform policy.
+- On POSIX, symlink races are mitigated by design/handle-based APIs if attackers can modify links.
 
-**Không dùng file secrets thật để test traversal**. Kiểm thử containment trên dummy marker đã đủ chứng minh không mở file ngoài namespace được cho phép.
+**Do not use real secret files to test traversal**. Testing containment on dummy markers suffices to prove files outside the permitted namespace are not opened.
 
-## 67. Kiểm thử chữ ký, cache và second-order use
+## 67. Testing Signatures, Caches, and Second-Order Use
 
-Một số security regressions không thể thấy trong một request handler đơn lẻ:
+Some security regressions cannot be observed inside a single request handler:
 
-| Workflow | Rủi ro | Test chính |
+| Workflow | Risk | Key test |
 |---|---|---|
-| Signed webhook | Verify raw nhưng xử lý normalized khác nghĩa | Verify/action use same semantics |
-| API gateway→backend | Decode/normalize khác nhau | Cùng route/action/resource ID |
-| CDN cache→origin | Raw vs canonical cache key mismatch | Không cross-user/tenant content |
-| HTTP→queue→worker | Worker decode thêm | Field schema/version và lookup consistency |
-| Upload→DB→download | Filename biến thành path/header syntax | Storage key server-owned, header encoding |
+| Signed webhook | Verified raw yet processed normalized with altered meaning | Verifier/action use identical semantics |
+| API gateway→backend | Different decoding/normalization | Same route/action/resource ID |
+| CDN cache→origin | Raw vs. canonical cache key mismatch | No cross-user/tenant content |
+| HTTP→queue→worker | Worker decodes again | Field schema/version and lookup consistency |
+| Upload→DB→download | Filename becomes path/header syntax | Server-owned storage key, header encoding |
 | Signup→login | NFC/case collision | Unique canonical identity key |
-| Redirect→HTTP client | Redirect sang private destination | Revalidate every hop/address |
-| SSR/HTML render | JSON/Unicode data thành HTML syntax | Output encoding đúng context |
+| Redirect→HTTP client | Redirects to private destination | Revalidate every hop/address |
+| SSR/HTML render | JSON/Unicode data becomes HTML syntax | Context-appropriate output encoding |
 | External URL import | DNS rebinding after validation | Address-to-connection consistency |
-| Batch archive import | Entry path/size policy thay sau extract | Confinement + aggregate quotas |
+| Batch archive import | Entry path/size policy shifts after extract | Confinement + aggregate quotas |
 
-**Regression suite nên chạy khi đổi framework/router/proxy/parser/database collation**, vì canonicalization semantics có thể thay đổi dù application validation code không đổi.
+**Regression suites should run whenever upgrading frameworks/routers/proxies/parsers/database collations**, since canonicalization semantics can shift even when application validation code does not change.
 
-## 68. Error handling: reject rõ, không “tự chữa” mơ hồ
+## 68. Error Handling: Reject Explicitly, Do Not "Auto-Fix" Ambiguously
 
-Khi gặp malformed encoding:
+When encountering malformed encodings:
 
 - Invalid UTF-8.
-- Percent triplet sai.
-- Absolute path trái policy.
-- Unsupported URL scheme.
+- Malformed percent triplets.
+- Absolute paths violating policy.
+- Unsupported URL schemes.
 - Duplicate security-critical query keys.
 - Invalid Unicode/identifier grammar.
-- Path ngoài authorized root.
-- Multiple encoded representations ngoài contract.
+- Paths outside the authorized root.
+- Multiple encoded representations outside the contract.
 
-Một error response hợp lý:
+A reasonable error response:
 
 ```json
 {
   "error": {
     "code": "INVALID_INPUT_REPRESENTATION",
-    "message": "Giá trị không đúng định dạng được hỗ trợ.",
+    "message": "Value is not in a supported format.",
     "requestId": "opaque-server-id"
   }
 }
 ```
 
-Không cần cho client biết absolute filesystem path, internal normalization algorithm version, stack trace hay secret URL. Internal logs có thể ghi event code/route stage để debugging theo quyền.
+Never disclose absolute filesystem paths, internal normalization algorithm versions, stack traces, or secret URLs to clients. Internal logs may record event codes/route stages for authorized debugging.
 
-**Đừng tự sửa input invalid thành giá trị “gần đúng”** khi nó dùng cho identity, authentication hoặc authorization. Những transformations như Unicode replacement, path cleaning hoặc stripping separators có thể làm hai resource IDs nhập làm một ngoài ý định.
+**Do not auto-correct invalid input into an "approximate" value** when used for identity, authentication, or authorization. Transformations such as Unicode replacement, path cleaning, or stripping separators can unintentionally merge two resource IDs into one.
 
-## 69. Logging an toàn raw và canonical representations
+## 69. Safely Logging Raw and Canonical Representations
 
-Đôi khi phục vụ debug, team muốn log:
+Sometimes for debugging, teams want to log:
 
 ```text
 raw_identifier
@@ -2010,64 +2010,64 @@ resolved_resource
 authorization_decision
 ```
 
-Điều này hữu ích, nhưng cần:
+This is useful, but requires:
 
-- Bounded lengths và control-character-safe serializers.
-- Redaction/pseudonymization theo PII/secret policy.
-- Không log raw passwords, tokens hoặc signed secret content.
-- Không đưa raw URL hoặc username thành high-cardinality metric label.
-- Không thực hiện expensive decode/normalize thêm lần nữa chỉ để logging.
-- Một identifier trusted có source/provenance rõ, không lấy từ arbitrary header.
-- Event timestamp, service/version và source stage nếu cần điều tra parser discrepancy.
-- Retention và quyền truy cập độc lập.
+- Bounded lengths and control-character-safe serializers.
+- Redaction/pseudonymization per PII/secret policy.
+- Never logging raw passwords, tokens, or signed secret content.
+- Never placing raw URLs or usernames into high-cardinality metric labels.
+- Never performing another expensive decode/normalize pass solely for logging.
+- Trusted identifiers with explicit source/provenance, not taken from arbitrary headers.
+- Event timestamps, service/version, and source stage when investigating parser discrepancies.
+- Independent retention and access controls.
 
-**Log không phải sink miễn nhiễm injection**. Raw newline/control characters có thể làm log forging hoặc khiến dashboard HTML render unsafe nếu không cấu trúc.
+**Logs are not an injection-immune sink**. Raw newline/control characters can cause log forging or unsafe HTML dashboard rendering if unstructured.
 
-## 70. Case study: endpoint tải tài liệu và encoded slash
+## 70. Case Study: Document Download Endpoint and Encoded Slash
 
-### 70.1. Bối cảnh
+### 70.1. Context
 
-Một dịch vụ có route:
+A service exposes the route:
 
 ```text
 GET /download/{documentId}
 ```
 
-Document IDs được thiết kế dạng `DOC-42`. Nhưng gateway kiểm tra raw request path; framework decode percent escapes rồi handler lại gọi `decodeURIComponent` thêm lần nữa.
+Document IDs follow the format `DOC-42`. However, the gateway inspects the raw request path; the framework decodes percent escapes, and then the handler calls `decodeURIComponent` a second time.
 
-Ứng dụng sau đó ghép documentId vào storage path:
+The application then concatenates `documentId` into a storage path:
 
 ```text
 "/srv/documents/" + documentId
 ```
 
-Như vậy có **ba lỗi độc lập**:
+Thus there are **three independent flaws**:
 
-1. Double decoding đổi cấu trúc ID.
-2. Raw path validation và consumer path interpretation lệch nhau.
-3. Storage path selection do client-controlled string thay vì server-owned object key.
+1. Double decoding alters the ID's structure.
+2. Raw path validation and consumer path interpretation diverge.
+3. Storage path selection relies on a client-controlled string instead of a server-owned object key.
 
-### 70.2. Diễn biến khái niệm
+### 70.2. Conceptual progression
 
 ```text
 Raw request:       /download/DOC-%252Fsecret
        |
        v
-Gateway:          raw path trông như một segment
+Gateway:           raw path looks like a single segment
        |
        v
-Framework decode: DOC-%2Fsecret
+Framework decode:  DOC-%2Fsecret
        |
        v
 Handler re-decode: DOC-/secret
        |
        v
-Storage join:      path bị thay cấu trúc
+Storage join:      path structure is altered
 ```
 
-Đây là **minh họa logic**, không khẳng định framework hay proxy cụ thể luôn xử lý đúng chuỗi ví dụ theo cách đó.
+This is a **logical illustration**, not an assertion that any specific framework or proxy always handles the example string in this exact manner.
 
-### 70.3. Thiết kế thay thế
+### 70.3. Alternative design
 
 ```text
 Trusted router parsing contract
@@ -2091,47 +2091,47 @@ Filename from DB remains display metadata
 Download header serializer
 ```
 
-Không thực hiện percent decode lần hai và không dùng user ID thành raw filesystem path.
+Do not perform a second percent decode and do not use user IDs as raw filesystem paths.
 
 ### 70.4. Regression tests
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| `DOC-42` | Tải đúng authorized document |
-| `DOC-%34%32` | Nhận hoặc reject theo canonical wire policy, không đổi resource ngoài ý |
+| `DOC-42` | Downloads the authorized document |
+| `DOC-%34%32` | Accept or reject per canonical wire policy, without unexpectedly changing resource |
 | `DOC-%2Fsecret` | Reject |
-| `DOC-%252Fsecret` | Reject, không re-decode |
-| `DOC-..` | Reject theo ID grammar |
+| `DOC-%252Fsecret` | Reject, do not re-decode |
+| `DOC-..` | Reject per ID grammar |
 | `DOC-%00` | Reject |
-| ID thuộc tenant khác | Reject theo authz |
-| Raw filename có slash/backslash | Không ảnh hưởng storage key |
-| Response filename có CRLF | Header serializer reject/encode đúng policy |
-| Symlink bên storage root | Không được dùng để vượt namespace |
-| Cache key variants | Không trộn tài liệu giữa tenants |
-| Proxy/router upgrade | Tất cả boundary tests vẫn PASS |
+| ID belonging to another tenant | Reject per authz |
+| Raw filename containing slash/backslash | Does not affect storage key |
+| Response filename containing CRLF | Header serializer rejects/encodes per policy |
+| Symlink inside storage root | Cannot be used to escape namespace |
+| Cache key variants | Does not mix documents across tenants |
+| Proxy/router upgrade | All boundary tests still PASS |
 
-### 70.5. Bài học
+### 70.5. Lesson
 
-**Một value được kiểm tra phải là value được dùng**. Tốt hơn nữa, khi resource có quyền, hãy dùng **server-resolved resource handle/object key** để giảm việc phải tin một chuỗi path đã qua nhiều lớp decoding.
+**The checked value must be the used value**. Better yet, when resources are access-controlled, use a **server-resolved resource handle/object key** to reduce reliance on path strings passed through multiple decoding layers.
 
-## 71. Case study: username Unicode và trùng identity
+## 71. Case Study: Unicode Usernames and Identity Collisions
 
-### 71.1. Bối cảnh
+### 71.1. Context
 
-Ứng dụng cho phép Unicode usernames. Signup lưu raw string, login normalize NFC, cache dùng lowercase, database uniqueness dùng collation khác.
+An application allows Unicode usernames. Signup stores the raw string, login normalizes to NFC, cache uses lowercase, and database uniqueness uses a different collation.
 
-Kết quả có thể là:
+Consequences can include:
 
-- Hai accounts có username nhìn như một.
-- Login truy cập sai account.
-- Password reset lookup khác signup.
-- Rate limit bypass do nhiều representations.
-- Audit logs không nhóm đúng identity.
-- User lookup và permission cache khác semantics.
+- Two accounts with visually identical usernames.
+- Login accesses the wrong account.
+- Password reset lookup differs from signup.
+- Rate-limit bypass via multiple representations.
+- Audit logs fail to group the same identity.
+- User lookup and permission cache have different semantics.
 
-### 71.2. Sửa thiết kế
+### 71.2. Design fix
 
-Chọn một **canonical account key** với thuật toán/version, áp thống nhất ở signup/login/reset/rate limit/cache. Tách:
+Choose one **canonical account key** with an explicit algorithm/version, applied uniformly across signup/login/reset/rate-limiting/caching. Separate:
 
 ```text
 displayName (original/presentation)
@@ -2139,161 +2139,161 @@ identityKey (canonical, unique, versioned)
 accountId   (server-owned immutable ID)
 ```
 
-Authorization và quan hệ dữ liệu dùng `accountId`, không dùng displayName. DB unique constraint bảo đảm identityKey không bị duplicate. Nếu đổi normalization algorithm, chạy collision scan/migration theo quy trình được duyệt.
+Authorization and data relationships use `accountId`, not `displayName`. A DB unique constraint guarantees `identityKey` cannot be duplicated. When changing the normalization algorithm, run a collision scan/migration through an approved process.
 
-### 71.3. Test
+### 71.3. Tests
 
 - NFC/NFD equivalents.
-- Case variants theo case policy.
-- Confusable-looking nhưng không tương đương Unicode.
+- Case variants per case policy.
+- Visually confusable yet non-Unicode-equivalent characters.
 - Invalid/control characters.
-- Length trước/sau normalization.
+- Length before/after normalization.
 - Signup/login/reset consistency.
 - DB unique index behavior.
 - Cache/rate-limit keys.
 - Migration conflicts.
 
-**Unicode normalization là một quyết định về identity**, không phải một bộ lọc input “lành tính” có thể bật cho mọi cột.
+**Unicode normalization is an identity decision**, not a "benign" input filter you can turn on for every column.
 
-## 72. Những hiểu nhầm phổ biến
+## 72. Common Misconceptions
 
-### “Canonicalize trước validate nghĩa là decode đến khi không còn ký tự encoded”
+### "Canonicalize before validate means decode until no encoded characters remain"
 
-Không. Double decoding có thể tạo syntax mới ngoài protocol. Phải định nghĩa chính xác từng decoding layer.
+No. Double decoding can introduce new syntax outside the protocol. Each decoding layer must be explicitly defined.
 
-### “Input đã được normalize thì không cần output encoding”
+### "Normalized input needs no output encoding"
 
-Không. Input canonicalization và output encoding thuộc các parser/sink khác nhau.
+No. Input canonicalization and output encoding belong to different parsers/sinks.
 
-### “NFC hoặc NFKC sẽ chặn XSS”
+### "NFC or NFKC blocks XSS"
 
-Không. Một chuỗi vẫn có thể chứa markup hoặc JavaScript syntax trong output context; dùng HTML escaping và safe DOM APIs.
+No. A string can still contain markup or JavaScript syntax in an output context; use HTML escaping and safe DOM APIs.
 
-### “Chỉ cần tìm `../` trên raw path để chặn traversal”
+### "Just checking for `../` on the raw path stops traversal"
 
-Không. Path semantics, encoded separators, symlinks, platform differences và TOCTOU phải được xét theo filesystem consumer.
+No. Path semantics, encoded separators, symlinks, platform differences, and TOCTOU must be evaluated for the filesystem consumer.
 
-### “`Path.resolve` chống mọi symlink race”
+### "`Path.resolve` prevents all symlink races"
 
-Không. Resolve/check có thể xảy ra trước thời điểm open; dùng file-handle/OS capabilities khi cần.
+No. Resolution/checking can occur before open time; use file-handle/OS capabilities when needed.
 
-### “URL.parse/URL object tự chặn SSRF”
+### "`URL.parse`/URL object automatically prevents SSRF"
 
-Không. URL parsing chưa xác minh DNS/IP, redirects, credentials, egress route hoặc network-level authorization.
+No. URL parsing does not verify DNS/IP, redirects, credentials, egress routes, or network-level authorization.
 
-### “Hostname chứa tên miền cho phép là đủ”
+### "Checking that hostname contains the allowed domain is enough"
 
-Không. Phải so sánh exact host/origin hoặc subdomain boundary có chủ đích; substring có thể match domain khác.
+No. You must compare exact host/origin or intentional subdomain boundaries; substring matching can match other domains.
 
-### “Nếu API dùng HTTPS thì redirect tới đâu cũng an toàn”
+### "If the API uses HTTPS, redirecting anywhere is safe"
 
-Không. Redirects có thể chuyển origin/address; cần policy check cho mọi hop và network connection.
+No. Redirects can switch origins/addresses; policy checks are needed for every hop and network connection.
 
-### “Một pass URL decode luôn an toàn”
+### "One pass of URL decoding is always safe"
 
-Không. Encoded delimiter có thể thay cấu trúc path trong cùng một pass; cần field grammar và router contract.
+No. Encoded delimiters can alter path structure within a single pass; field grammar and router contracts are required.
 
-### “Có `Content-Type: application/json` thì không thể có output injection”
+### "With `Content-Type: application/json`, output injection is impossible"
 
-Không. JSON content sau decode có thể được đưa vào HTML/SQL/template/command sink không an toàn.
+No. Decoded JSON content can be passed into unsafe HTML/SQL/template/command sinks.
 
-### “Input từ DB/queue luôn tin cậy”
+### "Input from DB/queue is always trustworthy"
 
-Không. Nguồn đó có thể chứa dữ liệu từ người dùng cũ, tạo second-order injection.
+No. That source can hold older user-supplied data, causing second-order injection.
 
-### “Password hoặc token cần trim/lowercase/NFKC để phòng injection”
+### "Passwords or tokens need trim/lowercase/NFKC to prevent injection"
 
-Không. Hãy bảo toàn contract của authentication/token; query binding mới chặn SQL injection.
+No. Preserve the authentication/token contract; query binding prevents SQL injection.
 
-### “Tất cả email nên lower-case và bỏ dấu chấm”
+### "All emails should be lowercased and have dots stripped"
 
-Không. Domain và local part có semantics khác nhau; provider-specific rules không dùng chung toàn cầu.
+No. Domain and local part have different semantics; provider-specific rules are not universal.
 
-### “Signature hợp lệ nghĩa là mọi biến đổi sau đó an toàn”
+### "A valid signature means any subsequent transformation is safe"
 
-Không. Phải bảo đảm verifier và consumer xử lý cùng message semantics.
+No. You must ensure verifier and consumer process identical message semantics.
 
-### “Gateway đã validate rồi backend khỏi cần kiểm tra”
+### "The gateway already validated, so the backend needs no checks"
 
-Không. Các entrypoints khác, parser versions và service contracts có thể khác; backend vẫn cần kiểm tra tại trust boundary.
+No. Other entrypoints, parser versions, and service contracts may differ; the backend must still check at its trust boundary.
 
-## 73. Quy trình review codebase
+## 73. Codebase Review Process
 
-1. **Liệt kê sources:** HTTP raw path/query/body, forms, JSON, URLs, filenames, user IDs, DB/queue/AI content.
-2. **Liệt kê consumers/sinks:** router, filesystem, URL client, DB, template, browser, CLI, logs, cache.
-3. **Xác định representation từng stage:** raw bytes, encoded text, decoded Unicode, canonical key, resolved resource.
-4. **Gán owner cho mỗi decoder:** CDN, proxy, router, controller, parser/serializer.
-5. **Tìm decoder lặp:** `decodeURIComponent`, `unquote`, HTML unescape, Base64 decode sau validation.
-6. **Kiểm tra malformed encoding:** percent triplets, invalid UTF-8, NUL, controls, separators.
-7. **Kiểm tra Unicode policy:** NFC/NFKC/casefold/IDNA theo field; collision/version/DB collation.
-8. **Kiểm tra URL policy:** scheme, exact host/origin, port, userinfo, path segments, DNS/IP, redirects.
-9. **Kiểm tra filesystem policy:** absolute, relative, POSIX/Windows, symlink, TOCTOU, containment và permissions.
-10. **Kiểm tra cache routing:** canonical cache key/tenant partition nhất quán với backend.
-11. **Kiểm tra signature semantics:** raw/canonical bytes theo protocol, không normalize thêm sau verification.
-12. **Kiểm tra authz:** trên canonical ID hay resource handle? Có dùng lại raw input không?
-13. **Kiểm tra query construction:** SQL bind, NoSQL DSL, LDAP/XPath variable binding, template data/source separation.
-14. **Kiểm tra output encoding:** HTML, JS, URL, CSS, headers, CSV, logs và JSON context.
-15. **Kiểm tra giới hạn tài nguyên:** raw/decompressed/decoded bytes, Unicode length, path length, regex, parser time.
-16. **Kiểm tra error semantics:** reject invalid input, không silent replace/collision.
-17. **Kiểm tra multi-service:** schema/protocol versions, queue records và second-order transformations.
-18. **Kiểm tra integration tests:** proxy/router/DB/filesystem thật trong staging có kiểm soát.
-19. **Kiểm tra observability:** log nguồn transformation/decision mà không lộ secrets.
-20. **Gắn security ownership:** ai chịu trách nhiệm thay đổi canonicalization policy và chạy migration khi thay đổi?
+1. **Enumerate sources:** HTTP raw path/query/body, forms, JSON, URLs, filenames, user IDs, DB/queue/AI content.
+2. **Enumerate consumers/sinks:** router, filesystem, URL client, DB, template, browser, CLI, logs, cache.
+3. **Identify representation at each stage:** raw bytes, encoded text, decoded Unicode, canonical key, resolved resource.
+4. **Assign an owner to each decoder:** CDN, proxy, router, controller, parser/serializer.
+5. **Find repeated decoders:** `decodeURIComponent`, `unquote`, HTML unescape, Base64 decode after validation.
+6. **Check malformed encodings:** percent triplets, invalid UTF-8, NUL, controls, separators.
+7. **Check Unicode policy:** NFC/NFKC/casefold/IDNA per field; collisions/versioning/DB collation.
+8. **Check URL policy:** scheme, exact host/origin, port, userinfo, path segments, DNS/IP, redirects.
+9. **Check filesystem policy:** absolute, relative, POSIX/Windows, symlinks, TOCTOU, containment, and permissions.
+10. **Check cache routing:** canonical cache keys/tenant partitioning consistent with backend.
+11. **Check signature semantics:** raw/canonical bytes per protocol, no further normalization after verification.
+12. **Check authz:** on canonical ID or resource handle? Is raw input ever reused?
+13. **Check query construction:** SQL bind, NoSQL DSL, LDAP/XPath variable binding, template data/source separation.
+14. **Check output encoding:** HTML, JS, URL, CSS, headers, CSV, logs, and JSON contexts.
+15. **Check resource limits:** raw/decompressed/decoded bytes, Unicode length, path length, regex, parser time.
+16. **Check error semantics:** reject invalid input, no silent replacement/collisions.
+17. **Check multi-service boundaries:** schema/protocol versions, queue records, and second-order transformations.
+18. **Check integration tests:** real proxy/router/DB/filesystem in controlled staging.
+19. **Check observability:** log transformation source/decisions without leaking secrets.
+20. **Assign security ownership:** who owns canonicalization policy changes and running migrations when rules change?
 
-**Đừng chỉ grep một hàm `normalize`**. Hãy vẽ **chuỗi parser và điểm quyết định quyền** để xác định chỗ giá trị đổi ngữ nghĩa.
+**Do not just grep for a `normalize` function**. Draw the **parser chain and authorization decision points** to pinpoint where values change meaning.
 
-## 74. Checklist triển khai Canonicalize trước validate
+## 74. Implementation Checklist: Canonicalize Before Validate
 
-- [ ] Đã xác định field nào cần canonicalization và vì sao.
-- [ ] Không áp normalization chung cho password/token/display text.
-- [ ] Có raw-byte caps và strict wire syntax checks trước decoding.
-- [ ] Mỗi percent/Base64/JSON/HTML decoding chỉ diễn ra ở stage protocol yêu cầu.
-- [ ] Không double-decode raw URL/path/query parameters.
-- [ ] Reject malformed percent encoding và invalid UTF-8 theo policy.
-- [ ] Encoded slash/backslash/dot segments không làm đổi resource scope ngoài ý.
-- [ ] URL path/query/form-urlencoded có parser/grammar riêng.
-- [ ] Gateway/proxy/router/backend thống nhất URL normalization contract.
-- [ ] Duplicate query keys và encoded key aliases có policy rõ.
-- [ ] Unicode NFC/NFKC được chọn theo domain identity semantics.
-- [ ] Case folding/locale handling và DB uniqueness đã được thống nhất.
-- [ ] Không coi Unicode normalization là confusable/homograph prevention đầy đủ.
-- [ ] Email domain và local part được xử lý khác nhau theo contract.
-- [ ] Hostnames được parse/IDNA-normalize theo profile và so sánh exact/boundary.
-- [ ] URL allowlists kiểm scheme, host, port, credentials và path khi cần.
-- [ ] SSRF controls kiểm IP/DNS/redirect destinations và kết nối thật.
-- [ ] Filesystem path containment dùng API path components, không string prefix.
-- [ ] Symlink/TOCTOU policy phù hợp quyền ghi của attacker và OS.
-- [ ] Upload filename chỉ là metadata; storage key do server quản lý.
-- [ ] Archive entry paths, sizes, symlinks và cumulative limits được kiểm tra.
-- [ ] Canonical identity key dùng nhất quán create/lookup/auth/cache.
-- [ ] Authorization được thực hiện trên resolved resource, không raw path text.
-- [ ] Validation và consumer dùng **cùng canonical value hoặc handle**.
-- [ ] Không re-parse/re-decode sau khi quyết định allow.
-- [ ] SQL/NoSQL/LDAP/XPath queries vẫn dùng binding/typed structures.
-- [ ] Template source do server quyết định; text được bind như data.
-- [ ] HTML/JavaScript/URL/CSV/header outputs có encoding riêng theo sink.
-- [ ] Raw/normalized logging có kiểm soát và không làm lộ sensitive data.
-- [ ] Signed requests được verify theo **exact protocol-defined representation**.
-- [ ] Cache key và origin routing không mismatch với policy/tenant.
-- [ ] Background workers và DB/queue consumers validate lại đúng boundary.
-- [ ] Có property tests cho equivalence/idempotence nơi applicable.
-- [ ] Có negative tests cho `%252F`, `%2F`, invalid percent, Unicode và duplicate keys.
-- [ ] Có integration tests qua proxy/router và OS filesystem thực.
-- [ ] Có migration/collision testing khi thay normalization version.
-- [ ] Các lỗi invalid/ambiguous encoding bị reject trước side effects.
-- [ ] Giới hạn tài nguyên của decoder/normalizer/validator được đo theo workload.
-- [ ] Các rules được tài liệu hóa cùng parser/library/runtime versions.
+- [ ] Identified which fields need canonicalization and why.
+- [ ] Do not apply generic normalization to passwords/tokens/display text.
+- [ ] Enforce raw-byte caps and strict wire syntax checks before decoding.
+- [ ] Each percent/Base64/JSON/HTML decoding happens only at the protocol-designated stage.
+- [ ] No double-decoding of raw URL/path/query parameters.
+- [ ] Reject malformed percent encodings and invalid UTF-8 per policy.
+- [ ] Encoded slash/backslash/dot segments cannot alter resource scope unexpectedly.
+- [ ] URL path/query/form-urlencoded have dedicated parsers/grammars.
+- [ ] Gateway/proxy/router/backend agree on a single URL normalization contract.
+- [ ] Duplicate query keys and encoded key aliases have explicit policies.
+- [ ] Unicode NFC/NFKC chosen per domain identity semantics.
+- [ ] Case folding/locale handling and DB uniqueness are aligned.
+- [ ] Do not treat Unicode normalization as complete confusable/homograph prevention.
+- [ ] Email domain and local part are handled differently per contract.
+- [ ] Hostnames are parsed/IDNA-normalized per profile and compared via exact/boundary match.
+- [ ] URL allowlists verify scheme, host, port, credentials, and path where required.
+- [ ] SSRF controls verify IP/DNS/redirect destinations and the actual connection.
+- [ ] Filesystem path containment uses path-component APIs, not string prefixes.
+- [ ] Symlink/TOCTOU policies fit attacker write privileges and the OS.
+- [ ] Upload filenames are metadata only; storage keys are server-managed.
+- [ ] Archive entry paths, sizes, symlinks, and cumulative limits are checked.
+- [ ] Canonical identity keys are used consistently for create/lookup/auth/cache.
+- [ ] Authorization operates on the resolved resource, not raw path text.
+- [ ] Validation and consumer use **the same canonical value or handle**.
+- [ ] No re-parsing/re-decoding after an allow decision.
+- [ ] SQL/NoSQL/LDAP/XPath queries still use binding/typed structures.
+- [ ] Template sources are server-controlled; text is bound as data.
+- [ ] HTML/JavaScript/URL/CSV/header outputs have dedicated per-sink encoding.
+- [ ] Raw/normalized logging is controlled and does not expose sensitive data.
+- [ ] Signed requests are verified against the **exact protocol-defined representation**.
+- [ ] Cache keys and origin routing do not mismatch policy/tenant.
+- [ ] Background workers and DB/queue consumers revalidate at their boundaries.
+- [ ] Property tests exist for equivalence/idempotence where applicable.
+- [ ] Negative tests cover `%252F`, `%2F`, invalid percent, Unicode, and duplicate keys.
+- [ ] Integration tests traverse actual proxy/router and OS filesystem.
+- [ ] Migration/collision testing exists when changing normalization versions.
+- [ ] Invalid/ambiguous encoding errors reject before side effects.
+- [ ] Decoder/normalizer/validator resource limits are measured against workloads.
+- [ ] Rules are documented alongside parser/library/runtime versions.
 
-## 75. Liên hệ với các nhóm injection khác
+## 75. Relationship to Other Injection Classes
 
-| Nhóm | Biểu diễn có thể đổi sau validation | Phòng vệ cuối cùng |
+| Class | Representation that can change after validation | Final defense |
 |---|---|---|
 | **Path traversal** | URL percent decode → filesystem path separators | Resource IDs, canonical containment, symlink/TOCTOU controls |
 | **SSRF/URL injection** | Unicode host/IDNA, redirects, DNS/IP | URL origin/IP policy, network egress restrictions |
-| **SQL injection** | Input string → query syntax | Parameterized queries, identifier allowlist |
+| **SQL injection** | Input string → query syntax | Parameterized queries, identifier allowlists |
 | **NoSQL injection** | Nested JSON object → query operators | Strict DTO/schema, server-built operators |
 | **OS command/argument injection** | Filename/options → shell/argv grammar | No shell concatenation, fixed argv/operand policy |
-| **LDAP/XPath injection** | Text → filter/expression language | Binding/escaping theo query grammar |
+| **LDAP/XPath injection** | Text → filter/expression language | Grammar-specific binding/escaping |
 | **SSTI/template injection** | Data → template source | Trusted template source, data binding |
 | **XSS/HTML injection** | JSON/HTML entities → DOM/HTML grammar | Contextual output encoding, safe DOM APIs |
 | **CRLF/header injection** | Encoded controls → header lines | Structured headers, reject controls |
@@ -2303,23 +2303,21 @@ Không. Các entrypoints khác, parser versions và service contracts có thể 
 | **Prompt injection** | Untrusted document/AI content → instructions | Trust separation, tool action authorization |
 | **BOLA/IDOR** | Raw ID → canonical resource identity | Authorize resolved resource/tenant |
 
-**Canonicalization không phải tường lửa chống mọi injection**. Nó là bước làm rõ **giá trị thực mà từng consumer sẽ diễn giải**, giúp semantic validation và authorization không bị đánh lừa bởi biểu diễn khác nhau. Khi một consumer tiếp tục diễn giải data theo grammar mới, vẫn cần tách syntax/data và encode đúng context.
+**Canonicalization is not a firewall against all injections**. It is the step that clarifies **the actual value each consumer will interpret**, preventing semantic validation and authorization from being misled by differing representations. When a consumer proceeds to interpret data under a new grammar, syntax/data separation and context-appropriate encoding remain necessary.
 
-## 76. Tổng kết
+## 76. Summary
 
-**Canonicalize trước validate** nghĩa là: **đừng kiểm tra một biểu diễn rồi để một parser khác diễn giải ra ý nghĩa khác ở bước sử dụng**. Hãy xác định parser nào sở hữu decoding, định nghĩa một canonical representation theo business domain, kiểm tra và sử dụng **cùng giá trị đã được phê duyệt**.
+**Canonicalize before validate** means: **do not check one representation and let another parser interpret a different meaning at the point of use**. Identify which parser owns decoding, define a canonical representation per business domain, validate and use **that exact approved value**.
 
-Sáu nguyên tắc ghi nhớ:
+Six takeaways:
 
-1. **Giới hạn/syntax check sớm, semantic validation đúng lúc.** Raw bytes, format và resource budget có thể phải kiểm trước decode; semantic equality/allowlist được kiểm trên canonical value.
-2. **Chuẩn hóa theo field và consumer.** URL, path, Unicode username, DNS hostname, email, password và signed payload không cùng một chính sách.
-3. **Không double decode hoặc normalize tùy tiện.** Một lượt decode có thể đổi separator; nhiều lượt có thể làm dữ liệu thành syntax không được dự đoán.
-4. **Dùng đúng representation tới tận sink.** Reuse canonical ID/typed URL/resolved resource handle; tránh validate copy A rồi dùng raw copy B.
-5. **Giữ authorization và query construction độc lập.** Canonicalization không thay quyền tài nguyên, SQL parameter binding, filesystem containment hoặc network access policy.
-6. **Output encoding vẫn bắt buộc.** Khi data đi tới HTML/JS/CSS/URL/header/CSV/log hoặc interpreter khác, áp cách giữ nó là data theo grammar mới.
+1. **Early limits/syntax checks, timely semantic validation.** Raw bytes, formats, and resource budgets may need checking before decoding; semantic equality/allowlists are checked on the canonical value.
+2. **Normalize by field and consumer.** URLs, paths, Unicode usernames, DNS hostnames, emails, passwords, and signed payloads do not share one policy.
+3. **Never double-decode or normalize arbitrarily.** One decode pass can alter delimiters; multiple passes can turn data into unanticipated syntax.
+4. **Carry the exact representation all the way to the sink.** Reuse canonical IDs/typed URLs/resolved resource handles; avoid validating copy A and using raw copy B.
+5. **Keep authorization and query construction independent.** Canonicalization does not replace resource permissions, SQL parameter binding, filesystem containment, or network access policies.
+6. **Output encoding remains mandatory.** When data flows to HTML/JS/CSS/URL/headers/CSV/logs or another interpreter, apply the controls keeping it as data under the new grammar.
 
-Một quy trình thực dụng là **bounded raw input → strict protocol parsing → field-specific canonicalization → schema/semantic validation → resource authorization → sử dụng cùng approved representation → output encoding theo sink → regression tests nhiều lớp**.
+A practical workflow is **bounded raw input → strict protocol parsing → field-specific canonicalization → schema/semantic validation → resource authorization → use the exact same approved representation → sink-specific output encoding → multi-layer regression tests**.
 
-Mục tiêu cuối cùng không phải biến mọi chuỗi thành một “chuỗi sạch” duy nhất, mà là tạo **sự nhất quán có thể chứng minh giữa dữ liệu được kiểm tra, quyền được cấp và hành động thực sự xảy ra**. Khi đó encoded syntax, Unicode alias hay khác biệt parser không còn dễ trở thành lỗ hổng injection do kiểm tra một thứ nhưng sử dụng thứ khác.
-
-
+The ultimate goal is not turning every string into a single "clean string," but establishing **provable consistency among the validated data, granted permissions, and actual operations executed**. Then encoded syntax, Unicode aliases, or parser differentials can no longer easily become injection vulnerabilities caused by checking one thing and using another.

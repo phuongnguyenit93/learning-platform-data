@@ -1,78 +1,78 @@
-# Chọn scope hay role claim
+# Choosing scope vs. role claim
 
-> **Chương:** Quyết định thiết kế  
+> **Chapter:** Design decisions  
 > **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS  
-> **Bối cảnh:** Nắm mô hình tin cậy và vòng đời token bảo mật; phân biệt JWT, opaque token, access token và refresh token trong xác thực, phân quyền và OAuth 2.0/OIDC; phát hành, kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+> **Context:** Understand trust models and secure token lifecycles; distinguish JWTs, opaque tokens, access tokens, and refresh tokens in authentication, authorization, and OAuth 2.0/OIDC; issue and verify claims, scopes, audiences, storage, revocation, and defenses against stolen or replayed tokens.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **OAuth scope** với **role claim** về ý nghĩa, nguồn cấp và phạm vi sử dụng.
-2. Chọn mô hình phù hợp cho API authorization, nghiệp vụ nội bộ và service-to-service.
-3. Nhận diện khi nào nên dùng scope, role, permission claim hoặc kết hợp nhiều loại.
-4. Thiết kế access token có audience, scope và role claim đúng ranh giới tin cậy.
-5. Ánh xạ claim thành authority trong Spring Security mà không nhầm role prefix với scope prefix.
-6. Đánh giá token size, độ trễ thu hồi, tenant context, khả năng mở rộng và rủi ro lộ thông tin.
-7. Xây dựng decision matrix và kiểm thử cho các quyết định authorization.
+1. Distinguish **OAuth scope** from **role claim** in terms of meaning, issuance source, and usage boundaries.
+2. Choose an appropriate model for API authorization, internal business logic, and service-to-service communication.
+3. Identify when to use scopes, roles, permission claims, or a combination of multiple types.
+4. Design access tokens with audience, scope, and role claims aligned to trust boundaries.
+5. Map claims to authorities in Spring Security without confusing role prefixes and scope prefixes.
+6. Evaluate token size, revocation latency, tenant context, scalability, and information exposure risks.
+7. Build decision matrices and tests for authorization decisions.
 
-## 1. Bài toán: scope hay role claim?
+## 1. The problem: scope or role claim?
 
-Khi một API nhận access token, nó cần quyết định chủ thể được phép thực hiện hành động nào. Hai cách thường gặp là:
+When an API receives an access token, it must decide which actions the subject is permitted to perform. Two common approaches are:
 
-- **Scope:** token mang các quyền được cấp cho một resource/API, ví dụ đọc đơn hàng hoặc tạo thanh toán.
-- **Role claim:** token mang vai trò của chủ thể trong một ứng dụng hoặc miền nghiệp vụ, ví dụ quản trị viên tenant, nhân viên hỗ trợ hoặc kế toán.
+- **Scope:** the token carries permissions granted for a resource/API, such as reading orders or creating payments.
+- **Role claim:** the token carries the subject's role within an application or business domain, such as tenant administrator, support agent, or accountant.
 
-Ví dụ một người dùng có role TENANT_ADMIN trong hệ thống quản lý tổ chức. Role đó có thể cho phép quản trị thành viên, xem cấu hình và đọc báo cáo. Nhưng khi gọi Orders API, API có thể chỉ cần biết token được cấp scope orders.read hoặc orders.write.
+For example, a user has the `TENANT_ADMIN` role in an organization management system. That role may allow managing members, viewing settings, and reading reports. However, when calling the Orders API, the API may only need to know whether the token was granted `orders.read` or `orders.write` scope.
 
-Hai cách này trả lời hai câu hỏi liên quan nhưng khác nhau:
+These two approaches answer related yet distinct questions:
 
-- Scope: **token được cấp quyền truy cập API/resource nào và thực hiện capability nào?**
-- Role: **chủ thể đang giữ vị trí hoặc nhóm quyền nào trong miền nghiệp vụ?**
+- Scope: **which API/resource is the token granted access to, and which capabilities can it perform?**
+- Role: **which position or permission group does the subject hold in the business domain?**
 
-Không có quy tắc rằng mọi hệ thống phải chỉ dùng một trong hai. Quyết định phụ thuộc vào ranh giới API, mô hình quyền nghiệp vụ, cách Authorization Server cấp token và nơi cần thực thi policy.
+There is no rule that a system must use only one of the two. The decision depends on API boundaries, the business permission model, how the Authorization Server issues tokens, and where policies need to be enforced.
 
 ~~~mermaid
 flowchart TD
-    T["Access token đã xác minh"] --> S["Scope<br/>orders.read"]
+    T["Verified access token"] --> S["Scope<br/>orders.read"]
     T --> R["Role claim<br/>TENANT_ADMIN"]
-    S --> A["API capability<br/>được cấp cho resource"]
-    R --> P["Business role<br/>được gán cho subject"]
+    S --> A["API capability<br/>granted for resource"]
+    R --> P["Business role<br/>assigned to subject"]
     A --> D["Authorization decision"]
     P --> D
-    D --> X["Kiểm tra tenant, ownership,<br/>trạng thái và policy"]
+    D --> X["Check tenant, ownership,<br/>state, and policy"]
     X --> O["Allow / Deny"]
 ~~~
 
-## 2. Scope là gì?
+## 2. What is a scope?
 
-Trong OAuth 2.0, **scope** là chuỗi biểu diễn phạm vi quyền mà client yêu cầu và Authorization Server có thể cấp. Scope thường được dùng để giới hạn quyền truy cập API hoặc resource. Ví dụ:
+In OAuth 2.0, a **scope** is a string representing the permission range a client requests and the Authorization Server can grant. Scopes are commonly used to restrict API or resource access. For example:
 
-- orders.read
-- orders.write
-- inventory.read
-- payments.create
-- profile.read
+- `orders.read`
+- `orders.write`
+- `inventory.read`
+- `payments.create`
+- `profile.read`
 
-Client có thể yêu cầu scope khi xin access token, nhưng Authorization Server quyết định cấp scope nào theo client registration, consent, subject, resource và policy. Scope được yêu cầu không đồng nghĩa scope chắc chắn được cấp.
+The client can request scopes when asking for an access token, but the Authorization Server decides which scopes to grant based on client registration, consent, subject, resource, and policy. A requested scope does not guarantee that the scope will be granted.
 
-### Scope gắn với resource
+### Scopes bound to resources
 
-Một scope cần có ý nghĩa rõ với resource server chịu trách nhiệm thực thi nó. Ví dụ:
+A scope must have a clear meaning to the resource server responsible for enforcing it. For example:
 
-| Resource server | Scope | Ý nghĩa |
+| Resource server | Scope | Meaning |
 |---|---|---|
-| Orders API | orders.read | Đọc dữ liệu đơn hàng theo policy |
-| Orders API | orders.cancel | Hủy đơn hàng theo policy |
-| Inventory API | inventory.read | Đọc tồn kho |
-| Payment API | payments.create | Tạo yêu cầu thanh toán |
-| Profile API | profile.read | Đọc hồ sơ được phép |
+| Orders API | orders.read | Read order data per policy |
+| Orders API | orders.cancel | Cancel orders per policy |
+| Inventory API | inventory.read | Read inventory levels |
+| Payment API | payments.create | Create a payment request |
+| Profile API | profile.read | Read permitted profile |
 
-Scope không tự động chứng minh quyền truy cập vào mọi bản ghi. Một token có orders.read vẫn có thể chỉ được đọc đơn hàng thuộc tenant hoặc subject cụ thể. API phải kiểm tra object-level authorization, tenant và trạng thái nghiệp vụ.
+A scope does not automatically prove access rights to every record. A token with `orders.read` may still only be permitted to read orders belonging to a specific tenant or subject. The API must check object-level authorization, tenant, and business state.
 
-### Scope trong token
+### Scopes in tokens
 
-Một access token JWT có thể chứa scope dưới dạng chuỗi phân tách bằng dấu cách:
+A JWT access token can contain scopes as a space-delimited string:
 
 ~~~json
 {
@@ -84,23 +84,23 @@ Một access token JWT có thể chứa scope dưới dạng chuỗi phân tách
 }
 ~~~
 
-Một số nhà cung cấp dùng claim scp dạng mảng hoặc cấu trúc riêng. Cách biểu diễn không phải lúc nào cũng giống nhau; resource server cần tuân theo contract của Authorization Server và profile token đang dùng.
+Some providers use an `scp` array claim or a custom structure. The representation is not always identical; the resource server must follow the Authorization Server's contract and the token profile in use.
 
-Scope thường được ánh xạ thành authority có prefix SCOPE_ trong Spring Security, ví dụ SCOPE_orders.read. Đây là quy ước mapping của framework, không phải nội dung bắt buộc của chuỗi scope trong OAuth.
+Scopes are typically mapped to authorities with the `SCOPE_` prefix in Spring Security, such as `SCOPE_orders.read`. This is a framework mapping convention, not mandatory content inside the OAuth scope string itself.
 
-## 3. Role claim là gì?
+## 3. What is a role claim?
 
-**Role** là vai trò được gán cho một principal trong miền nghiệp vụ hoặc ứng dụng. Ví dụ:
+A **role** is a role assigned to a principal within a business domain or application. For example:
 
-- TENANT_ADMIN
-- ORDER_MANAGER
-- FINANCE_APPROVER
-- SUPPORT_AGENT
-- AUDITOR
+- `TENANT_ADMIN`
+- `ORDER_MANAGER`
+- `FINANCE_APPROVER`
+- `SUPPORT_AGENT`
+- `AUDITOR`
 
-Role thường nhóm nhiều quyền có liên quan. Ví dụ ORDER_MANAGER có thể được phép xem đơn hàng, cập nhật trạng thái và xử lý yêu cầu hủy. Tuy nhiên, ý nghĩa role do tổ chức và ứng dụng định nghĩa; OAuth 2.0 không chuẩn hóa một claim role chung cho mọi Authorization Server.
+Roles typically group several related permissions. For instance, `ORDER_MANAGER` may be permitted to view orders, update statuses, and process cancellation requests. However, role semantics are defined by the organization and application; OAuth 2.0 does not standardize a universal role claim across all Authorization Servers.
 
-Một JWT có thể chứa role claim:
+A JWT can contain a role claim:
 
 ~~~json
 {
@@ -113,99 +113,99 @@ Một JWT có thể chứa role claim:
 }
 ~~~
 
-Trong ví dụ này, roles là claim theo contract riêng của hệ thống. Một nhà cung cấp khác có thể đặt role trong claim lồng như realm_access.roles hoặc resource_access.orders-api.roles. Resource server không nên giả định mọi token đều dùng cùng tên hoặc cấu trúc claim.
+In this example, `roles` is a claim defined by the system's own contract. Another provider might place roles in nested claims such as `realm_access.roles` or `resource_access.orders-api.roles`. The resource server must not assume every token uses the same claim name or structure.
 
-### Role thường gắn với chủ thể và miền nghiệp vụ
+### Roles are usually bound to subjects and business domains
 
-Role có thể được gán:
+A role can be assigned:
 
-- Toàn hệ thống: PLATFORM_AUDITOR.
-- Trong một tenant: TENANT_ADMIN của tenant A.
-- Trong một ứng dụng: ORDER_MANAGER.
-- Trong một phạm vi tài nguyên: PROJECT_MAINTAINER của project cụ thể.
+- System-wide: `PLATFORM_AUDITOR`.
+- Within a tenant: `TENANT_ADMIN` of tenant A.
+- Within an application: `ORDER_MANAGER`.
+- Within a resource scope: `PROJECT_MAINTAINER` of a specific project.
 
-Role không có phạm vi rõ ràng dễ tạo ra lỗi privilege escalation. Nếu một người là ADMIN ở tenant A, không được suy ra người đó là ADMIN ở tenant B.
+Roles without a clear scope easily cause privilege escalation bugs. If someone is `ADMIN` in tenant A, it must never be inferred that they are `ADMIN` in tenant B.
 
-### Role claim là snapshot tại thời điểm cấp token
+### Role claims are snapshots at token issuance time
 
-Nếu Authorization Server ghi role vào JWT, resource server thường thấy trạng thái role tại thời điểm token được phát hành. Khi role bị gỡ, JWT self-contained vẫn có thể mang role cũ cho tới khi hết hạn, trừ khi có cơ chế kiểm tra trạng thái hoặc thu hồi bổ sung.
+If the Authorization Server writes roles into a JWT, the resource server usually observes the role state at the time the token was issued. When a role is removed, a self-contained JWT may continue carrying the old role until expiration, unless there is an additional status check or revocation mechanism.
 
-Vì vậy, role claim phải được thiết kế cùng token lifetime, refresh policy, revocation và yêu cầu hiệu lực thay đổi quyền.
+Therefore, role claims must be designed alongside token lifetimes, refresh policies, revocation, and permission-change propagation requirements.
 
-## 4. Scope và role khác nhau ở đâu?
+## 4. How do scopes and roles differ?
 
-| Tiêu chí | Scope | Role claim |
+| Criterion | Scope | Role claim |
 |---|---|---|
-| Ý nghĩa | Capability/phạm vi quyền được cấp cho access token | Vai trò của subject trong ứng dụng/miền nghiệp vụ |
-| Nguồn cấp | Authorization Server dựa trên client, subject, resource và policy | Identity/authorization domain gán cho user hoặc workload |
-| Phạm vi | Thường gắn với API/resource và grant | Thường gắn với subject, tenant hoặc ứng dụng |
-| Vòng đời | Theo access token/grant và policy cấp quyền | Theo membership/role assignment, nhưng claim trong JWT là snapshot |
-| Ví dụ | orders.read, payments.create | ORDER_MANAGER, FINANCE_APPROVER |
-| Cách dùng | API kiểm tra capability được token cấp | API hoặc service diễn giải vai trò theo policy |
-| Tính di động | Có thể chuẩn hóa theo resource/API contract | Thường phụ thuộc mô hình role của tổ chức |
-| Rủi ro | Scope quá rộng hoặc không ràng buộc đúng audience | Role toàn cục, role stale hoặc lộ cấu trúc nội bộ |
-| Spring authority phổ biến | SCOPE_orders.read | ROLE_ORDER_MANAGER |
+| Meaning | Capabilities/permission range granted to an access token | Subject's role within an application/business domain |
+| Issuance source | Authorization Server based on client, subject, resource, and policy | Identity/authorization domain assigned to user or workload |
+| Scope/Reach | Typically bound to API/resource and grant | Typically bound to subject, tenant, or application |
+| Lifecycle | Follows access token/grant and authorization policy | Follows membership/role assignment, though claims in JWT are snapshots |
+| Examples | `orders.read`, `payments.create` | `ORDER_MANAGER`, `FINANCE_APPROVER` |
+| Usage | API checks capabilities granted to the token | API or service interprets the role per policy |
+| Portability | Can be standardized per resource/API contract | Often depends on the organization's role model |
+| Risks | Overly broad scopes or not bound to the right audience | Global roles, stale roles, or exposing internal structure |
+| Common Spring authority | `SCOPE_orders.read` | `ROLE_ORDER_MANAGER` |
 
-Không nên kết luận scope luôn chi tiết hơn role hoặc role luôn rộng hơn scope. Một hệ thống có thể định nghĩa scope rất rộng và role rất cụ thể. Điều quan trọng là semantics, owner và nơi thực thi phải được xác định rõ.
+Do not conclude that scopes are always finer-grained than roles or that roles are always broader than scopes. A system might define very broad scopes and very specific roles. What matters is that semantics, owners, and enforcement points are clearly defined.
 
-## 5. Khi nào nên chọn scope?
+## 5. When to choose scopes?
 
-Scope thường là lựa chọn phù hợp khi quyền cần thể hiện rõ trong hợp đồng giữa OAuth client và resource server.
+Scopes are usually the right choice when permissions need to be expressed clearly in the contract between the OAuth client and the resource server.
 
-Chọn scope khi:
+Choose scopes when:
 
-- API cần phân biệt quyền đọc, ghi, tạo, hủy hoặc phê duyệt.
-- Client chỉ nên nhận một tập capability cụ thể cho từng resource.
-- Cần downscope token theo từng lần gọi hoặc token exchange.
-- Có nhiều client với quyền khác nhau trên cùng API.
-- Muốn resource server kiểm tra quyền mà không cần hiểu toàn bộ sơ đồ chức danh của doanh nghiệp.
-- Cần kiểm soát quyền service-to-service theo audience/resource.
+- The API needs to distinguish read, write, create, cancel, or approve permissions.
+- Clients should only receive a specific set of capabilities per resource.
+- You need to downscope tokens per call or during token exchange.
+- Multiple clients have different permissions on the same API.
+- You want resource servers to check permissions without understanding the entire enterprise job-title hierarchy.
+- You need to control service-to-service permissions by audience/resource.
 
-Ví dụ client mobile chỉ cần orders.read; service đồng bộ nội bộ cần orders.read và orders.write; payment worker cần payments.create. Scope cho phép Authorization Server cấp đúng capability theo từng client và resource.
+For example, a mobile client only needs `orders.read`; an internal sync service needs `orders.read` and `orders.write`; a payment worker needs `payments.create`. Scopes let the Authorization Server grant the exact capabilities per client and resource.
 
-### Scope nên theo capability của API
+### Scopes should follow API capabilities
 
-Tên scope cần ổn định, có owner và được tài liệu hóa. Tránh tên mơ hồ như admin, full_access hoặc all nếu không có semantics rõ. Scope quá tổng quát làm mất lợi ích của least privilege.
+Scope names should be stable, have an owner, and be documented. Avoid vague names like `admin`, `full_access`, or `all` without clear semantics. Overly general scopes defeat the benefit of least privilege.
 
-Một số nguyên tắc:
+Some principles:
 
-- Tách quyền đọc và ghi khi rủi ro khác nhau.
-- Tách thao tác nhạy cảm như refund, approve hoặc delete.
-- Không dùng scope để mã hóa mọi điều kiện nghiệp vụ.
-- Giới hạn scope theo audience/resource.
-- Kiểm tra quyền trên đối tượng và tenant sau khi scope hợp lệ.
-- Có versioning/migration plan khi thay đổi semantics scope.
+- Separate read and write permissions when risks differ.
+- Separate sensitive operations like `refund`, `approve`, or `delete`.
+- Do not use scopes to encode every business condition.
+- Restrict scopes by audience/resource.
+- Check object-level and tenant permissions after scope validation.
+- Have a versioning/migration plan when changing scope semantics.
 
-## 6. Khi nào nên chọn role claim?
+## 6. When to choose role claims?
 
-Role claim phù hợp khi ứng dụng cần ra quyết định dựa trên vai trò ổn định của subject và nhiều method/feature cùng diễn giải vai trò đó.
+Role claims fit when the application needs to make decisions based on a subject's stable role and multiple methods/features interpret that same role.
 
-Chọn role claim khi:
+Choose role claims when:
 
-- Nghiệp vụ đã có mô hình role rõ ràng như auditor, approver, manager.
-- Nhiều thao tác trong cùng ứng dụng dùng chung một nhóm quyền.
-- Quyền được quản lý tập trung theo user/tenant membership.
-- Service cần phân biệt người dùng và loại trách nhiệm nghiệp vụ.
-- Role được cấp từ nguồn identity/authorization đáng tin cậy và có policy cập nhật rõ.
+- The business already has a clear role model such as auditor, approver, or manager.
+- Multiple operations within the same application share a permission group.
+- Permissions are centrally managed by user/tenant membership.
+- Services need to distinguish users and types of business responsibility.
+- Roles are issued from a trusted identity/authorization source with clear update policies.
 
-Ví dụ FINANCE_APPROVER có thể được phép phê duyệt một loại giao dịch, nhưng việc phê duyệt vẫn cần kiểm tra hạn mức, tenant, trạng thái giao dịch, separation of duties và người tạo giao dịch.
+For example, `FINANCE_APPROVER` may be allowed to approve a transaction type, yet approval must still check limits, tenant, transaction state, separation of duties, and transaction creator.
 
-### Không dùng role để thay thế mọi kiểm soát API
+### Do not use roles to replace all API controls
 
-Nếu chỉ kiểm tra TENANT_ADMIN, token có thể mang quyền quản trị quá rộng tới nhiều API. Một role có ý nghĩa trong ứng dụng quản lý tenant không nhất thiết có quyền gọi Payment API hoặc đọc dữ liệu nhạy cảm ở mọi resource.
+If you only check `TENANT_ADMIN`, a token could carry overly broad administrative privileges across many APIs. A role that is meaningful in a tenant management app does not necessarily confer rights to call the Payment API or read sensitive data across every resource.
 
-Có thể dùng role để xác định nhóm quyền, sau đó map role sang capability cụ thể ở service. Với API contract OAuth, scope vẫn giúp giới hạn quyền token tới resource server.
+Roles can be used to determine permission groups, then mapped to specific capabilities at the service. Under an OAuth API contract, scopes still help constrain token rights to a resource server.
 
-## 7. Mô hình kết hợp scope và role
+## 7. Combined scope and role model
 
-Nhiều hệ thống nên dùng cả hai nhưng với trách nhiệm riêng:
+Many systems should use both, with distinct responsibilities:
 
-- Scope giới hạn capability mà access token được cấp cho API.
-- Role cung cấp ngữ cảnh vai trò nghiệp vụ của subject.
-- Tenant/membership xác định phạm vi tổ chức.
-- Object-level policy xác định subject có thể thao tác trên tài nguyên cụ thể không.
+- Scopes restrict the capabilities granted to the access token for an API.
+- Roles provide the subject's business role context.
+- Tenant/membership determines organizational boundaries.
+- Object-level policies determine whether the subject can act on a specific resource.
 
-Ví dụ Alice có role ORDER_MANAGER trong tenant A. Access token cho Orders API có scope orders.read và orders.cancel. Khi Alice hủy order-a1 thuộc tenant A, API kiểm tra scope, role, tenant, ownership/workflow và trạng thái đơn hàng.
+For example, Alice has the `ORDER_MANAGER` role in tenant A. The access token for Orders API has scopes `orders.read` and `orders.cancel`. When Alice cancels `order-a1` belonging to tenant A, the API checks scope, role, tenant, ownership/workflow, and order status.
 
 ~~~mermaid
 flowchart TD
@@ -221,34 +221,34 @@ flowchart TD
     O --> D
 ~~~
 
-Không phải mọi API đều cần mọi lớp. Chỉ áp dụng những điều kiện có ý nghĩa cho nghiệp vụ, nhưng không bỏ qua object-level authorization chỉ vì scope và role đã hợp lệ.
+Not every API needs every layer. Apply only the conditions that make business sense, but never skip object-level authorization merely because scope and role are valid.
 
-## 8. Decision matrix: chọn theo nhu cầu
+## 8. Decision matrix: choosing by need
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Need | Suitable choice | Rationale |
 |---|---|---|
-| API chỉ cần quyền đọc/ghi cụ thể | Scope | Capability rõ theo resource |
-| Nhiều client gọi cùng API với quyền khác nhau | Scope | Authorization Server cấp quyền riêng theo client/grant |
-| Nghiệp vụ có nhóm vai trò như auditor/approver | Role claim hoặc role lookup | Phản ánh responsibility của subject |
-| Role chỉ có ý nghĩa trong một tenant | Role + tenant context | Ngăn role bị áp dụng xuyên tenant |
-| Service-to-service không đại diện user | Scope với workload/client identity | Giới hạn capability của workload |
-| Service gọi thay mặt user | Scope + subject/actor context, có thể thêm role | Giữ quyền API và ngữ cảnh người dùng |
-| Quyền thay đổi rất thường xuyên | Authorization lookup/introspection hoặc token ngắn hạn | Giảm thời gian role snapshot cũ còn hiệu lực |
-| API cần kiểm soát quyền trên từng object | Scope/role kết hợp object policy | Claim không thay thế ownership/relationship check |
-| Token cần tối giản | Scope tối thiểu hoặc policy lookup | Tránh nhúng toàn bộ role/permission graph |
-| Nhiều ứng dụng có role semantics khác nhau | Scope theo API; role mapping tại từng domain | Tránh phụ thuộc role nội bộ xuyên hệ thống |
+| API only needs specific read/write permissions | Scope | Clear capabilities per resource |
+| Multiple clients call the same API with different permissions | Scope | Authorization Server issues distinct permissions per client/grant |
+| Business has role groups like auditor/approver | Role claim or role lookup | Reflects subject's responsibility |
+| Role is meaningful only within one tenant | Role + tenant context | Prevents role from being applied cross-tenant |
+| Service-to-service not representing a user | Scope with workload/client identity | Constrains workload capabilities |
+| Service calling on behalf of a user | Scope + subject/actor context, optionally role | Preserves API permissions and user context |
+| Permissions change very frequently | Authorization lookup/introspection or short-lived token | Reduces time old role snapshots remain valid |
+| API needs per-object permission control | Scope/role combined with object policy | Claims do not replace ownership/relationship checks |
+| Token must stay minimal | Minimal scopes or policy lookup | Avoids embedding the full role/permission graph |
+| Multiple apps have different role semantics | Scopes per API; role mapping at each domain | Avoids coupling to internal roles across systems |
 
-### Quy tắc quyết định nhanh
+### Quick decision rules
 
-1. Nếu câu hỏi là “client được phép gọi capability nào của API này?”, bắt đầu với scope.
-2. Nếu câu hỏi là “subject có trách nhiệm nghiệp vụ nào trong domain?”, dùng role.
-3. Nếu cần cả hai, giữ semantics tách biệt và kiểm tra độc lập.
-4. Nếu quyền phụ thuộc bản ghi, tenant, amount hoặc trạng thái workflow, dùng authorization policy tại server.
-5. Nếu thay đổi quyền phải có hiệu lực gần như tức thời, cân nhắc introspection, online policy check hoặc token lifetime ngắn cùng revocation strategy.
+1. If the question is "which capabilities of this API is the client allowed to call?", start with scope.
+2. If the question is "what business responsibility does the subject have in this domain?", use role.
+3. If both are needed, keep their semantics separate and check them independently.
+4. If permissions depend on records, tenants, amounts, or workflow state, use server-side authorization policies.
+5. If permission changes must take effect nearly immediately, consider introspection, online policy checks, or short token lifetimes with a revocation strategy.
 
-## 9. Thiết kế claim và token payload
+## 9. Designing claims and token payloads
 
-Ví dụ token kết hợp scope, role và tenant:
+Example token combining scope, role, and tenant:
 
 ~~~json
 {
@@ -263,58 +263,58 @@ Ví dụ token kết hợp scope, role và tenant:
 }
 ~~~
 
-Cần hiểu từng trường:
+Each field must be understood:
 
-- iss: nguồn phát hành token.
-- sub: subject mà token đại diện.
-- aud: resource server được phép nhận token.
-- client_id: OAuth client liên quan theo token profile.
-- scope: capability được cấp cho access token.
-- roles: role claim theo contract riêng của hệ thống.
-- tenant_id: tenant context đã được issuer xác minh.
-- exp: thời điểm token hết hiệu lực.
+- `iss`: token issuer.
+- `sub`: subject the token represents.
+- `aud`: resource server permitted to accept the token.
+- `client_id`: associated OAuth client per token profile.
+- `scope`: capabilities granted to the access token.
+- `roles`: role claim per the system's custom contract.
+- `tenant_id`: tenant context verified by the issuer.
+- `exp`: token expiration timestamp.
 
-Không đưa toàn bộ role, group và permission graph vào JWT. Token có thể tăng kích thước, lộ cấu trúc tổ chức và tạo snapshot quyền khó thu hồi. JWT ký thường chỉ đảm bảo integrity, không mã hóa payload; người nắm token có thể đọc claims.
+Do not put the entire role, group, and permission graph into a JWT. Tokens can bloat, leak organizational structure, and create hard-to-revoke permission snapshots. Signed JWTs usually guarantee only integrity, not payload encryption; anyone holding the token can read claims.
 
-### Role claim trong access token hay ID token?
+### Role claims in access token or ID token?
 
-API authorization nên dựa trên access token được cấp cho API. Không lấy role từ ID token rồi dùng nó như credential gọi API. ID token phục vụ OIDC client; audience và mục đích khác access token.
+API authorization should rely on the access token issued for the API. Do not extract roles from an ID token and use it as a credential to call APIs. ID tokens serve OIDC clients; their audience and purpose differ from access tokens.
 
-Nếu client cần hiển thị UI theo role, có thể dùng thông tin identity phù hợp với OIDC client, nhưng quyết định bảo mật cuối cùng vẫn phải được API thực hiện bằng access token và policy server-side.
+If a client needs to render UI based on roles, it can use identity information appropriate for the OIDC client, but final security decisions must still be enforced by the API using the access token and server-side policies.
 
-### Không tin claim do client tự gửi
+### Never trust client-supplied claims
 
-Không nhận role, scope hoặc tenant từ header/body rồi đưa thẳng vào SecurityContext. Claims phải được phát hành bởi issuer tin cậy, token phải được xác minh và mapping phải theo schema đã đăng ký.
+Do not accept roles, scopes, or tenants from headers/bodies and load them straight into the SecurityContext. Claims must be issued by a trusted issuer, the token must be verified, and mappings must follow a registered schema.
 
-## 10. Token size, privacy và least privilege
+## 10. Token size, privacy, and least privilege
 
-Nhúng nhiều role và permission vào token có các trade-off:
+Embedding many roles and permissions into tokens brings trade-offs:
 
-- **Token size:** header HTTP lớn hơn, ảnh hưởng proxy, gateway, cookie và giới hạn request.
-- **Privacy:** role/group có thể tiết lộ chức vụ, dự án, tenant hoặc quan hệ nội bộ.
-- **Staleness:** JWT có thể giữ role cũ đến khi hết hạn.
-- **Revocation:** thay đổi role không tự động sửa JWT đã phát hành.
-- **Coupling:** resource server phụ thuộc cấu trúc role của Identity Provider.
-- **Policy drift:** nhiều service tự diễn giải role theo cách khác nhau.
+- **Token size:** larger HTTP headers, impacting proxies, gateways, cookies, and request limits.
+- **Privacy:** roles/groups can reveal job titles, projects, tenants, or internal relationships.
+- **Staleness:** JWTs can hold stale roles until expiration.
+- **Revocation:** role changes do not automatically modify already-issued JWTs.
+- **Coupling:** resource servers become coupled to the Identity Provider's role structure.
+- **Policy drift:** multiple services interpret roles inconsistently.
 
-Scope cũng có thể quá nhiều hoặc quá rộng. Không giải quyết vấn đề bằng cách nhét toàn bộ quyền vào access token.
+Scopes can also become too numerous or too broad. Do not solve the problem by stuffing all permissions into access tokens.
 
-Hãy ưu tiên:
+Prefer:
 
-- Token chỉ chứa claims cần cho resource server.
-- Audience hẹp theo API.
-- Scope tối thiểu cho thao tác.
-- Role claim chỉ khi consumer thật sự cần semantics role.
-- Role-to-permission mapping được quản lý ở domain có thẩm quyền.
-- Token lifetime phù hợp với độ nhạy của quyền.
-- Introspection/online authorization cho quyền cần cập nhật nhanh.
-- Pseudonymization và log redaction cho subject/role metadata.
+- Tokens containing only claims required by the resource server.
+- Narrow audiences per API.
+- Minimal scopes for operations.
+- Role claims only when consumers genuinely need role semantics.
+- Role-to-permission mappings managed in the authoritative domain.
+- Token lifetimes matched to permission sensitivity.
+- Introspection/online authorization for permissions requiring fast updates.
+- Pseudonymization and log redaction for subject/role metadata.
 
-## 11. Scope, role và tenant trong hệ thống multi-tenant
+## 11. Scopes, roles, and tenants in multi-tenant systems
 
-Một role như TENANT_ADMIN không có ý nghĩa an toàn nếu thiếu tenant context. Người dùng có thể là admin ở tenant A nhưng chỉ là member ở tenant B.
+A role like `TENANT_ADMIN` is not safely meaningful without tenant context. A user might be an admin in tenant A while only a member in tenant B.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -326,34 +326,34 @@ Ví dụ:
 }
 ~~~
 
-API cần xác minh role được gắn với tenant-a và membership còn hợp lệ theo policy. Không nhận header X-Tenant-Id=tenant-b để ghi đè tenant claim nếu không có quy trình chuyển tenant và kiểm tra membership.
+The API must verify that the role is bound to `tenant-a` and membership remains valid per policy. Do not accept an `X-Tenant-Id=tenant-b` header to override the tenant claim without a tenant-switching flow and membership verification.
 
-Nếu người dùng có nhiều tenant, có thể dùng token tenant-bound riêng cho từng tenant context hoặc online membership/policy check. Tránh phát một token chứa danh sách hàng trăm tenant và toàn bộ role của người dùng nếu API chỉ cần một tenant tại một thời điểm.
+If a user belongs to multiple tenants, you can use separate tenant-bound tokens per tenant context or online membership/policy checks. Avoid issuing a single token containing hundreds of tenants and all the user's roles if the API only needs one tenant at a time.
 
-## 12. Service-to-service và client credentials
+## 12. Service-to-service and client credentials
 
-Với client credentials grant, subject thường đại diện client/workload thay vì user. Trong trường hợp này, scope thường là cách tự nhiên để giới hạn capability của workload:
+With the client credentials grant, the subject usually represents a client/workload rather than a user. In this case, scope is usually the natural way to restrict workload capabilities:
 
-- orders.read
-- inventory.reserve
-- reporting.export
+- `orders.read`
+- `inventory.reserve`
+- `reporting.export`
 
-Có thể có role claim cho workload như BATCH_PROCESSOR hoặc BILLING_WORKER nếu role mang semantics riêng trong domain. Tuy nhiên, đừng thêm role chỉ để nhân đôi scope.
+A workload might have a role claim such as `BATCH_PROCESSOR` or `BILLING_WORKER` if the role carries distinct domain semantics. However, do not add roles merely to duplicate scopes.
 
-Nếu service gọi thay mặt user, token exchange có thể giữ subject và thể hiện actor. Khi đó:
-- Scope giới hạn quyền API đích.
-- Subject giữ danh tính người dùng được đại diện.
-- Actor cho biết service đang thực hiện hành động.
-- Tenant/resource policy giới hạn dữ liệu.
-- Role claim chỉ được dùng nếu policy downstream thực sự cần role đó.
+If a service calls on behalf of a user, token exchange can preserve the subject and express the actor. Then:
+- Scope restricts target API permissions.
+- Subject retains the identity of the user being represented.
+- Actor indicates the service performing the action.
+- Tenant/resource policy restricts data.
+- Role claims are used only if downstream policies genuinely require those roles.
 
-Không chuyển nguyên bearer token có audience của service A sang service B. Token exchange hoặc workload token riêng phải cấp audience và scope phù hợp.
+Do not forward a bearer token whose audience is service A directly to service B. Token exchange or a dedicated workload token must issue the appropriate audience and scope.
 
-## 13. Ánh xạ scope và role trong Spring Security
+## 13. Mapping scopes and roles in Spring Security
 
-Spring Security thường ánh xạ scope thành authority có prefix SCOPE_. Role có thể được ánh xạ thành ROLE_ nếu ứng dụng sử dụng convention đó.
+Spring Security typically maps scopes to authorities with the `SCOPE_` prefix. Roles can be mapped with `ROLE_` if the application uses that convention.
 
-Ví dụ kiểm tra scope:
+Example checking scope:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_orders.read')")
@@ -362,7 +362,7 @@ public Order getOrder(String id) {
 }
 ~~~
 
-Ví dụ kiểm tra role:
+Example checking role:
 
 ~~~java
 @PreAuthorize("hasRole('ORDER_MANAGER')")
@@ -371,11 +371,11 @@ public void cancelOrder(String id) {
 }
 ~~~
 
-hasRole('ORDER_MANAGER') thường kiểm tra authority ROLE_ORDER_MANAGER theo role prefix mặc định. hasAuthority so sánh chuỗi authority chính xác. Không viết hasRole('ROLE_ORDER_MANAGER') nếu framework tự thêm prefix ROLE_.
+`hasRole('ORDER_MANAGER')` typically checks the `ROLE_ORDER_MANAGER` authority under the default role prefix. `hasAuthority` compares the exact authority string. Do not write `hasRole('ROLE_ORDER_MANAGER')` if the framework automatically prepends `ROLE_`.
 
-### Ánh xạ claim scope và roles
+### Mapping `scope` and `roles` claims
 
-Ví dụ converter cho JWT có scope dạng chuỗi và roles dạng danh sách:
+Example converter for a JWT with a string `scope` and a list `roles`:
 
 ~~~java
 import java.util.ArrayList;
@@ -423,7 +423,7 @@ public final class TokenAuthoritiesConverter
 }
 ~~~
 
-Đăng ký converter với JWT authentication converter:
+Register the converter with the JWT authentication converter:
 
 ~~~java
 @Bean
@@ -439,9 +439,9 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 }
 ~~~
 
-Ví dụ này giả định role claim là danh sách chuỗi tên roles ở claim cấp cao. Nếu Identity Provider phát role trong claim lồng hoặc dùng scp thay scope, hãy viết converter theo đúng contract. Không tự động tin mọi role claim chỉ vì nó có mặt trong JWT; issuer, audience, chữ ký, thời gian và token profile vẫn phải được xác minh trước.
+This example assumes the role claim is a top-level string list named `roles`. If the Identity Provider emits roles in a nested claim or uses `scp` instead of `scope`, write the converter to match that contract. Do not blindly trust any role claim just because it is present in the JWT; issuer, audience, signature, timestamps, and token profile must still be verified first.
 
-### Kết hợp scope và role trong method policy
+### Combining scope and role in method policy
 
 ~~~java
 @PreAuthorize(
@@ -453,124 +453,124 @@ public void cancelOrder(String orderId) {
 }
 ~~~
 
-Đây chỉ là kiểm tra capability và role. Service vẫn phải kiểm tra tenant, ownership, trạng thái đơn hàng, hạn mức và separation of duties nếu nghiệp vụ yêu cầu.
+This checks only capability and role. The service must still check tenant, ownership, order state, limits, and separation of duties if required by business rules.
 
-## 14. Không biến role thành quyền toàn cục
+## 14. Do not turn roles into global permissions
 
-Các tên như ADMIN, SUPERUSER hoặc SUPPORT có thể bị diễn giải quá rộng khi nhiều API dùng chung token.
+Names like `ADMIN`, `SUPERUSER`, or `SUPPORT` can be interpreted too broadly when multiple APIs share tokens.
 
-Nên xác định:
+Define:
 
-- Role thuộc ứng dụng nào?
-- Role thuộc tenant nào?
-- Role cho phép action gì?
-- Role có thời hạn hoặc điều kiện nào?
-- API nào được phép hiểu role đó?
-- Role được cấp bởi issuer nào?
-- Có cần role claim trong access token hay service có thể truy vấn policy?
-- Thay đổi role có hiệu lực trong bao lâu?
+- Which application does the role belong to?
+- Which tenant does the role belong to?
+- Which actions does the role permit?
+- What time limits or conditions apply to the role?
+- Which APIs are permitted to interpret that role?
+- Which issuer issued the role?
+- Does the role claim need to be in the access token, or can the service query policy?
+- How quickly do role changes take effect?
 
-Có thể namespace role theo domain, ví dụ ORDERS_MANAGER hoặc BILLING_AUDITOR. Nếu role được định nghĩa ở nhiều ứng dụng, không mặc định cùng tên có cùng ý nghĩa.
+You can namespace roles by domain, such as `ORDERS_MANAGER` or `BILLING_AUDITOR`. If a role is defined across multiple applications, do not assume identical names share identical meanings.
 
-Với quyền đặc biệt như platform admin hoặc support access, cần policy riêng, phạm vi resource cụ thể, thời hạn, audit và cơ chế thu hồi.
+For privileged access such as platform admin or support access, require dedicated policies, specific resource scopes, time bounds, auditing, and revocation mechanisms.
 
-## 15. Kiểm thử scope và role claim
+## 15. Testing scope and role claims
 
-Một bộ test phải chứng minh cả trường hợp được phép và bị từ chối.
+A test suite must prove both allowed and denied cases.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Subject | Scope | Role | Resource | Kết quả mong đợi |
+| Subject | Scope | Role | Resource | Expected result |
 |---|---|---|---|---|
-| Alice, tenant A | orders.read | ORDER_MANAGER | order A | Cho phép đọc |
-| Alice, tenant A | orders.read | Không có | order A | Cho phép đọc nếu role không bắt buộc |
-| Alice, tenant A | orders.cancel | ORDER_MANAGER | order A | Cho phép nếu workflow hợp lệ |
-| Alice, tenant A | orders.cancel | Không có | order A | Từ chối nếu policy yêu cầu role |
-| Bob, tenant B | orders.read | ORDER_MANAGER của B | order A | Từ chối cross-tenant |
-| Alice | profile.read | ORDER_MANAGER | Orders API | Từ chối vì thiếu scope |
-| Service A | inventory.read | BATCH_PROCESSOR | Inventory API | Cho phép đọc theo policy |
-| Service A | inventory.read | BATCH_PROCESSOR | Payment API | Từ chối sai audience |
-| Alice | orders.cancel | ORDER_MANAGER cũ | order A | Từ chối sau revoke theo SLA |
-| Alice | orders.read | Role claim giả từ header | order A | Không dùng claim tự khai |
+| Alice, tenant A | orders.read | ORDER_MANAGER | order A | Allow read |
+| Alice, tenant A | orders.read | None | order A | Allow read if role not required |
+| Alice, tenant A | orders.cancel | ORDER_MANAGER | order A | Allow if workflow valid |
+| Alice, tenant A | orders.cancel | None | order A | Deny if policy requires role |
+| Bob, tenant B | orders.read | B's ORDER_MANAGER | order A | Deny cross-tenant |
+| Alice | profile.read | ORDER_MANAGER | Orders API | Deny due to missing scope |
+| Service A | inventory.read | BATCH_PROCESSOR | Inventory API | Allow read per policy |
+| Service A | inventory.read | BATCH_PROCESSOR | Payment API | Deny wrong audience |
+| Alice | orders.cancel | Old ORDER_MANAGER | order A | Deny after revocation per SLA |
+| Alice | orders.read | Forged role claim in header | order A | Ignore self-asserted claim |
 
-### Test các lỗi mapping
+### Testing mapping bugs
 
-- Scope claim là chuỗi nhưng converter mong mảng.
-- Token dùng scp trong khi converter chỉ đọc scope.
-- Role claim bị thiếu hoặc sai kiểu.
-- Role claim nằm trong nested object nhưng converter đọc cấp cao.
-- Authority prefix bị thêm hai lần.
-- Role ở tenant A bị dùng cho tenant B.
-- ID token có roles nhưng API chỉ nhận access token.
-- Token từ issuer khác có claim roles giống nhau.
-- JWT role snapshot còn cũ sau khi membership bị thu hồi.
-- Token exchange vô tình giữ scope hoặc role vượt quyền cần thiết.
+- Scope claim is a string while converter expects an array.
+- Token uses `scp` while converter only reads `scope`.
+- Role claim is missing or wrong type.
+- Role claim is inside a nested object while converter reads top-level.
+- Authority prefix is prepended twice.
+- Role in tenant A is used for tenant B.
+- ID token has roles while API accepts only access tokens.
+- Token from another issuer has the same `roles` claim name.
+- JWT role snapshot remains stale after membership revocation.
+- Token exchange accidentally retains scopes or roles beyond needed permissions.
 
-### Test integration
+### Integration tests
 
-Dùng JWT ký bằng test key hoặc Authorization Server test để kiểm tra:
-- Issuer và audience.
-- Chữ ký và thuật toán.
+Use JWTs signed with test keys or a test Authorization Server to verify:
+- Issuer and audience.
+- Signature and algorithm.
 - Scope mapping.
 - Role claim mapping.
-- Tenant context và membership.
-- Revocation/introspection nếu kiến trúc hỗ trợ.
-- HTTP 401 cho token không hợp lệ và 403 cho token hợp lệ nhưng thiếu quyền.
+- Tenant context and membership.
+- Revocation/introspection if supported by the architecture.
+- HTTP 401 for invalid tokens and 403 for valid tokens lacking permissions.
 
-Test chỉ tạo Authentication giả có thể kiểm tra method authorization nhưng không chứng minh JWT decoder hoặc claim mapping thật hoạt động.
+Tests that only construct a fake `Authentication` can check method authorization, but do not prove that the real JWT decoder or claim mapping works.
 
-## 16. Những anti-pattern cần tránh
+## 16. Anti-patterns to avoid
 
-| Anti-pattern | Vấn đề | Hướng xử lý |
+| Anti-pattern | Issue | Remediation |
 |---|---|---|
-| Chỉ dùng ADMIN cho mọi API | Quyền quá rộng, khó least privilege | Scope riêng theo resource và action |
-| Nhét toàn bộ permission vào JWT | Token lớn, stale, khó thu hồi | Chỉ đưa quyền cần thiết hoặc dùng policy lookup |
-| Dùng scope thay tenant/object policy | Có thể đọc dữ liệu tenant khác | Kiểm tra tenant và resource ownership |
-| Dùng role claim từ ID token tại API | Sai token purpose/audience | Dùng access token cho API |
-| Tin role từ header/body | Client có thể tự nâng quyền | Chỉ dùng claim từ token đã xác minh |
-| Dùng cùng role name ở mọi domain | Semantics không thống nhất | Namespace và document role |
-| Không xét token lifetime khi role thay đổi | Quyền cũ còn hiệu lực | TTL, revocation hoặc online policy |
-| Map mọi group thành role | Token bloat và quyền ngoài ý muốn | Allowlist group/role cần thiết |
-| Dùng role làm scope | Trộn responsibility và API capability | Giữ hai khái niệm riêng |
-| Cấp mọi scope theo role mà không policy | Client có thể nhận quyền rộng hơn nhu cầu | Scope theo client/resource/consent |
+| Using only `ADMIN` for every API | Overly broad permissions, breaks least privilege | Dedicated scopes per resource and action |
+| Stuffing all permissions into JWT | Token bloat, staleness, hard to revoke | Include only needed permissions or use policy lookup |
+| Using scopes instead of tenant/object policies | Risk of reading another tenant's data | Check tenant and resource ownership |
+| Using role claims from ID tokens at APIs | Wrong token purpose/audience | Use access tokens for APIs |
+| Trusting roles from headers/bodies | Clients can escalate their own privileges | Only use claims from verified tokens |
+| Using identical role names across all domains | Inconsistent semantics | Namespace and document roles |
+| Ignoring token lifetime when roles change | Stale permissions remain valid | TTL, revocation, or online policy |
+| Mapping every group to a role | Token bloat and unintended permissions | Allowlist required groups/roles |
+| Using roles as scopes | Mixes responsibility with API capability | Keep the two concepts separate |
+| Granting every scope based on role without policy | Clients can receive broader access than needed | Scope per client/resource/consent |
 
-## 17. Quy trình ra quyết định cho một API mới
+## 17. Decision workflow for a new API
 
-Khi thiết kế authorization cho API, có thể làm theo trình tự:
+When designing API authorization, follow this sequence:
 
-1. Xác định resource server và audience riêng.
-2. Liệt kê capability cần bảo vệ: read, create, update, delete, approve, refund.
-3. Xác định client nào được phép yêu cầu từng capability.
-4. Thiết kế scope tối thiểu và policy cấp scope.
-5. Xác định có role nghiệp vụ nào thật sự cần thiết ở API hay không.
-6. Xác định role thuộc tenant/app/domain nào và ai là nguồn phát hành.
-7. Quyết định role nằm trong access token hay được tra cứu online.
-8. Xác định tenant, actor, ownership và điều kiện workflow.
-9. Đặt token lifetime/revocation phù hợp với độ nhạy quyền.
-10. Viết negative tests cho sai audience, thiếu scope, role sai, tenant sai và quyền bị thu hồi.
+1. Identify the resource server and its dedicated audience.
+2. List capabilities to protect: read, create, update, delete, approve, refund.
+3. Identify which clients are permitted to request each capability.
+4. Design minimal scopes and scope-issuance policies.
+5. Determine whether any business roles are genuinely needed at the API.
+6. Identify which tenant/app/domain owns the role and who issues it.
+7. Decide whether roles reside in the access token or are looked up online.
+8. Define tenant, actor, ownership, and workflow conditions.
+9. Set token lifetimes/revocation suited to permission sensitivity.
+10. Write negative tests for wrong audience, missing scope, wrong role, wrong tenant, and revoked permissions.
 
-### Ví dụ quyết định: Orders API
+### Decision example: Orders API
 
-Yêu cầu:
-- Web client đọc đơn hàng của người dùng.
-- Order manager có thể hủy đơn trong tenant của mình.
-- Payment service không được gọi chức năng hủy đơn.
-- Platform support chỉ truy cập khi có quy trình break-glass.
+Requirements:
+- Web client reads the user's orders.
+- Order manager can cancel orders within their tenant.
+- Payment service must not call the order cancellation function.
+- Platform support accesses only via a break-glass workflow.
 
-Thiết kế có thể là:
-- Audience: orders-api.
-- Scope: orders.read, orders.cancel.
-- Role claim: ORDER_MANAGER chỉ khi cần xác định trách nhiệm nghiệp vụ.
-- Tenant: tenant context được xác minh.
-- Object policy: order thuộc tenant và workflow cho phép.
-- Support access: policy riêng, thời hạn ngắn, audit và approval.
+The design can be:
+- Audience: `orders-api`.
+- Scopes: `orders.read`, `orders.cancel`.
+- Role claim: `ORDER_MANAGER` only when business responsibility must be identified.
+- Tenant: verified tenant context.
+- Object policy: order belongs to the tenant and workflow permits.
+- Support access: separate policy, short duration, audit, and approval.
 
-Web client không cần nhận orders.cancel chỉ vì user là ORDER_MANAGER nếu client đó chỉ có chức năng đọc. Authorization Server cấp scope theo client/resource và policy, còn API kiểm tra role và object-level rule cho thao tác nhạy cảm.
+The web client does not need `orders.cancel` just because the user is `ORDER_MANAGER` if that client only has read functionality. The Authorization Server issues scopes per client/resource and policy, while the API checks roles and object-level rules for sensitive operations.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Scope** thể hiện capability được Authorization Server cấp cho access token và thường gắn với resource/API. **Role claim** thể hiện vai trò của subject trong một ứng dụng hoặc miền nghiệp vụ; cấu trúc và semantics role thường là contract riêng của hệ thống, không phải claim chuẩn hóa chung của OAuth 2.0.
+**Scopes** represent capabilities granted by the Authorization Server to an access token and are typically bound to resources/APIs. **Role claims** represent the subject's role in an application or business domain; role structure and semantics are usually system-specific contracts rather than a universal OAuth 2.0 standard claim.
 
-Hãy ưu tiên scope để giới hạn quyền client/API theo audience và dùng role khi nghiệp vụ thật sự cần biết trách nhiệm của subject. Có thể kết hợp cả hai: scope giới hạn capability, role cung cấp ngữ cảnh nghiệp vụ, còn tenant và object-level policy quyết định tài nguyên cụ thể có được truy cập hay không.
+Prefer scopes to restrict client/API permissions by audience, and use roles when business logic genuinely needs to know the subject's responsibility. Both can be combined: scopes restrict capabilities, roles provide business context, and tenant and object-level policies decide whether a specific resource can be accessed.
 
-Quyết định phải tính tới token lifetime, thay đổi quyền, revocation, token size, privacy, multi-tenant và cách ánh xạ authority ở resource server. **Chọn claim theo câu hỏi authorization mà nó trả lời, giữ semantics rõ ràng và kiểm tra quyền tại API; không để một role hoặc scope rộng trở thành quyền truy cập toàn hệ thống.**
+The decision must account for token lifetime, permission changes, revocation, token size, privacy, multi-tenancy, and authority mapping at the resource server. **Choose claims by the authorization question they answer, keep semantics clear, and enforce permissions at the API; never let a broad role or scope become system-wide access.**

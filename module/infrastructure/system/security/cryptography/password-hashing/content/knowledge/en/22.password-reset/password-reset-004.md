@@ -1,179 +1,179 @@
-# Thời hạn reset: thiết kế thời gian sống an toàn cho token đặt lại mật khẩu
+# Reset Expiration: Designing Safe Lifetimes for Password Reset Tokens
 
-**Thời hạn reset** là khoảng thời gian mà một **token hoặc mã xác nhận đặt lại mật khẩu** còn được phép dùng để hoàn tất quy trình khôi phục tài khoản. Khi thời hạn đã hết, máy chủ phải từ chối việc dùng token đó để thay đổi mật khẩu, kể cả khi người dùng vẫn giữ email chứa liên kết và trang web còn hiển thị nút xác nhận.
+**Reset expiration** is the window during which a **password reset token or verification code** remains eligible to complete account recovery. Once that lifetime has elapsed, the server must reject any attempt to use that token to change the password, even if the user still has the email containing the link and the browser page still shows a submit button.
 
-Ví dụ: hệ thống tạo một liên kết đặt lại mật khẩu lúc 10:00 UTC với thời gian sống (*time to live*, TTL) 20 phút. Nếu chính sách xác định thời điểm hết hạn là 10:20 UTC, việc gửi yêu cầu hoàn tất lúc 10:19:59 có thể hợp lệ, nhưng lúc **10:20:00 trở đi phải bị từ chối**. Những con số này chỉ minh họa cách tính; **không có một TTL phù hợp cho mọi sản phẩm**.
+For example, suppose a system issues a password reset link at 10:00 UTC with a 20-minute *time to live* (TTL). If policy sets expiration at 10:20 UTC, a completion request at 10:19:59 may succeed, while **10:20:00 and onward must be rejected**. These numbers only illustrate the calculation; **no single TTL fits every product**.
 
-Thời hạn reset ngắn giúp thu hẹp khoảng thời gian kẻ tấn công có thể sử dụng một liên kết bị lấy cắp. Nhưng **TTL không thay thế** token ngẫu nhiên đủ mạnh, dùng một lần, giới hạn số lần thử, xác minh quyền sở hữu kênh và quản lý phiên sau khôi phục.
+A short reset expiration narrows the window during which an attacker can exploit a stolen link. Yet **TTL does not replace** sufficiently random tokens, one-time use, attempt limits, channel ownership verification, or post-recovery session management.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu là lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hash với mã hóa thông thường, dùng salt và work factor với Argon2id, bcrypt, scrypt, PBKDF2, cũng như bảo vệ đăng nhập và nâng cấp hash. Bài thuộc chương **Đặt lại mật khẩu**, tập trung vào việc **quy định, kiểm tra và thực thi thời hạn reset** trong toàn bộ vòng đời của một yêu cầu khôi phục.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the goal is storing and verifying passwords safely against offline guessing, distinguishing password hashing from general encryption, applying salts and work factors with Argon2id, bcrypt, scrypt, and PBKDF2, protecting login flows, and upgrading hashes. This lesson belongs to the **Password Reset** chapter and focuses on **defining, verifying, and enforcing reset expiration** across the entire recovery lifecycle.
 
-## 1. Phân biệt thời hạn reset với thời hạn của các đối tượng khác
+## 1. Distinguishing Reset Expiration from Other Object Lifetimes
 
-Một tài khoản có thể đồng thời tồn tại nhiều loại dữ liệu có hạn dùng. Không được dùng một TTL chung mà không xét mục đích.
+An account may simultaneously have multiple expiring data types. Do not apply a single generic TTL without considering purpose.
 
-| Đối tượng | Được dùng để làm gì? | Quan hệ với thời hạn reset |
+| Object | What is it used for? | Relationship to reset expiration |
 |---|---|---|
-| **Reset token/link** | Chứng minh người dùng đang nắm một thử thách khôi phục hợp lệ để đặt mật khẩu mới | Có hạn dùng ngắn và phải vô hiệu sau khi được sử dụng |
-| **Mã OTP khôi phục** | Người dùng nhập mã được chuyển qua kênh được phép | Có hạn dùng, số lần thử tối đa và chống đoán trực tuyến nghiêm ngặt |
-| **Phiên đăng nhập** | Thực hiện các hành động khi đã xác thực | Có hạn dùng riêng; không tự kéo dài theo reset token |
-| **Phiên khôi phục tạm** | Cho phép tiếp tục đúng bước đã chứng minh trong quy trình reset | Phải có phạm vi hẹp và hạn dùng riêng; không được trở thành phiên đăng nhập đầy đủ |
-| **Password hash** | Dùng để verify mật khẩu | Không phải mã dùng một lần; không có TTL kiểu link reset |
-| **Email thông báo** | Báo sự kiện bảo mật hoặc hướng dẫn người dùng | Có thể còn nằm trong hộp thư rất lâu sau khi token đã hết hạn |
+| **Reset token/link** | Proves the user holds a valid recovery challenge to set a new password | Short lifetime and must become invalid immediately after consumption |
+| **Recovery OTP code** | User enters a code delivered over an allowed channel | Short lifetime, maximum attempt limits, and strict online guessing protection |
+| **Login session** | Performs authenticated actions | Separate lifetime; never automatically extended by a reset token |
+| **Temporary recovery session** | Allows continuing the verified step in a reset workflow | Must have narrow scope and its own TTL; never becomes a full login session |
+| **Password hash** | Verifies candidate passwords | Not a one-time code; has no reset-link-style TTL |
+| **Notification email** | Reports security events or user instructions | May remain in the inbox long after the token has expired |
 
-**Token reset không phải mật khẩu cũ, cũng không phải access token đăng nhập.** Nó chỉ nên trao quyền đặt một mật khẩu mới trong một luồng đã định. Hệ thống không được dùng token reset để bỏ qua MFA, truy cập dữ liệu tài khoản, đổi email hay cấp một phiên có quyền đầy đủ nếu không có quyết định bảo mật riêng.
+**A reset token is neither the old password nor a login access token.** It should only grant authority to set a new password in a defined flow. The system must not use a reset token to bypass MFA, read account data, change email, or mint a full-privilege session without an explicit security decision.
 
-## 2. Đối thủ có thể lợi dụng cửa sổ thời gian như thế nào?
+## 2. How Can an Adversary Exploit the Time Window?
 
-Giả sử hệ thống gửi một liên kết reset qua email. Đối thủ có thể lấy được liên kết từ hộp thư bị xâm nhập, lịch sử trình duyệt, log URL, proxy, công cụ phân tích, ảnh chụp màn hình hoặc việc người dùng chuyển tiếp email. Nếu liên kết **không bao giờ hết hạn**, đối thủ có cơ hội sử dụng nó rất lâu sau khi yêu cầu reset được tạo.
+Suppose the system emails a reset link. An adversary might capture that link from a compromised mailbox, browser history, URL logs, proxies, analytics tools, screenshots, or email forwarding. If links **never expire**, an adversary can exploit them long after the reset request was created.
 
-TTL thu hẹp cơ hội đó:
+TTL narrows that opportunity:
 
 ~~~text
-10:00  Tạo token reset và lưu expires_at = 10:20
-10:03  Email được gửi tới người dùng
-10:07  Liên kết vô tình bị lộ
-10:15  Đối thủ có thể thử sử dụng nếu chưa bị thu hồi
-10:20  Server từ chối mọi lần dùng mới: token hết hạn
-10:30  Liên kết vẫn nằm trong email, nhưng không còn quyền reset
+10:00  Generate reset token and store expires_at = 10:20
+10:03  Email delivered to user
+10:07  Link accidentally leaked
+10:15  Adversary could attempt to use it if not revoked
+10:20  Server rejects any new use: token expired
+10:30  Link still sits in inbox, but holds no reset authority
 ~~~
 
-Nhưng có những giới hạn:
+However, there are limits:
 
-- Nếu đối thủ dùng token bị lộ **trước** khi hết hạn, TTL không tự ngăn được sự cố.
-- Nếu email đích bị chiếm quyền, đối thủ có thể yêu cầu **token mới**, vì vậy cần đánh giá kênh khôi phục và những dấu hiệu xâm nhập.
-- Nếu hệ thống cho phép nhập **mã ngắn** không giới hạn số lần thử, ngay cả TTL ngắn cũng có thể không đủ.
-- Nếu một token có thể dùng nhiều lần trước khi hết hạn, đối thủ vẫn có thể reset lại tài khoản sau lần dùng đầu tiên của chủ sở hữu.
-- Nếu client được quyền tự chọn hoặc kéo dài `expires_at`, chính sách hết hạn có thể bị vô hiệu.
+- If an adversary uses a leaked token **before** it expires, TTL alone does not stop the incident.
+- If the destination email is compromised, an adversary can request a **new token**, so recovery channels and intrusion signals must be evaluated.
+- If the system allows unlimited guesses on a **short code**, even a short TTL may be insufficient.
+- If a token can be reused multiple times before expiration, an adversary can still reset the account after the owner's first use.
+- If the client can choose or extend `expires_at`, expiration policy can be bypassed.
 
-Do đó, thời hạn reset chỉ là **một lớp kiểm soát** trong mô hình khôi phục tài khoản.
+Therefore, reset expiration is only **one control layer** in an account recovery architecture.
 
-## 3. Chọn TTL bao nhiêu là hợp lý?
+## 3. What Is a Reasonable TTL?
 
-Không có giá trị “chuẩn tuyệt đối” áp dụng được cho mọi hệ thống. TTL phải được quyết định từ **mô hình đe dọa**, độ tin cậy của kênh gửi, trải nghiệm người dùng và yêu cầu phục hồi khi hết hạn.
+There is no "universal standard" value applicable to every system. TTL must be chosen from the **threat model**, delivery channel reliability, user experience, and recovery workflow on expiry.
 
-Một số yếu tố cần cân nhắc:
+Factors to weigh:
 
-1. **Độ nhạy của tài khoản:** hệ thống tài chính, quản trị viên hoặc tài khoản quyền cao có thể cần cửa sổ ngắn hơn và bước xác minh bổ sung.
-2. **Độ trễ email/SMS:** hệ thống gửi mail có thể bị xếp hàng, chặn thư hoặc gặp vùng mạng chậm; TTL quá ngắn làm nhiều người dùng hợp lệ phải xin link mới.
-3. **Mức entropy của thử thách:** token dài ngẫu nhiên khác hoàn toàn mã 6 chữ số dễ liệt kê; với mã ngắn phải tăng kiểm soát thử và hạn mức.
-4. **Khả năng dùng lại:** token có bị vô hiệu ngay sau khi hoàn tất thành công, khi đổi mật khẩu bằng đường khác hoặc khi bị thu hồi không?
-5. **Rủi ro lộ token:** link trong URL, email được chuyển tiếp hoặc máy tính dùng chung làm tăng nhu cầu hạn chế khoảng thời gian còn hiệu lực.
-6. **Khả năng phát lại yêu cầu:** người dùng có thể xin link mới nhanh chóng hay sẽ bị khóa do giới hạn chống spam?
-7. **Chính sách sản phẩm/pháp lý:** các ràng buộc về nhận dạng, hỗ trợ khách hàng và audit cần được xem xét cùng bảo mật.
+1. **Account sensitivity:** financial systems, administrators, or high-privilege accounts may require shorter windows and additional verification steps.
+2. **Email/SMS latency:** mail pipelines can queue, defer, or hit slow networks; an overly short TTL forces many legitimate users to request new links.
+3. **Challenge entropy:** long random tokens differ completely from enumerable 6-digit codes; short codes require tighter attempt controls and quotas.
+4. **Reusability:** is the token invalidated immediately upon successful completion, on password change via another path, or on revocation?
+5. **Token leakage risk:** URLs, forwarded emails, or shared computers increase the need to constrain active lifetimes.
+6. **Re-request friction:** can users quickly obtain a fresh link, or will anti-spam limits lock them out?
+7. **Product/regulatory policy:** identity assurance, customer support, and audit constraints must be considered alongside security.
 
-### Bảng ví dụ để thảo luận thiết kế
+### Example Table for Design Discussions
 
-| TTL minh họa | Lợi ích có thể có | Rủi ro/đánh đổi |
+| Illustrative TTL | Potential benefit | Risk / trade-off |
 |---|---|---|
-| 5 phút | Cửa sổ sử dụng token bị lộ tương đối ngắn | Có thể gây khó chịu khi email chậm, người dùng đang chuyển thiết bị hoặc dùng công cụ trợ năng |
-| 15–30 phút | Cân bằng thường dễ thử nghiệm cho link qua email | Vẫn cần chống sử dụng lại, bảo vệ link và quy trình gửi lại |
-| 1 giờ | Tăng thời gian hoàn tất cho người dùng ở mạng/kênh chậm | Token bị lộ tồn tại lâu hơn |
-| Vài ngày hoặc không hết hạn | Giảm nhu cầu xin lại link | **Thường không phù hợp** với liên kết đặt lại mật khẩu vì mở cửa sổ lạm dụng quá dài |
+| 5 minutes | Relatively short exposure window for leaked tokens | Frustrating when email lags, users switch devices, or assistive tools are used |
+| 15–30 minutes | Common testable balance for emailed links | Still requires single-use enforcement, link protection, and resend handling |
+| 1 hour | More time to complete on slow networks/channels | Exposed tokens stay valid longer |
+| Several days or never | Fewer resend requests | **Usually unsuitable** for password reset links due to an excessively wide abuse window |
 
-Các giá trị trên **không phải khuyến nghị chuẩn hóa hay chứng nhận an toàn**. Nhóm phải chọn một TTL cụ thể, ghi rõ lý do, đo tỷ lệ email đến chậm và tỷ lệ người dùng hoàn tất, rồi đánh giá lại theo nguy cơ thực tế. Có thể chọn chính sách TTL khác nhau cho từng loại luồng nhưng phải phiên bản hóa và kiểm thử chặt, tránh nhầm quyền của token.
+These values are **not standardized recommendations or safety guarantees**. Your team must select a specific TTL, document the rationale, measure delayed-mail and completion rates, and re-evaluate against real risks. Different flows may use different TTL policies, provided they are versioned and strictly tested to avoid token cross-use.
 
-**Không nên kéo dài token cũ vô thời hạn khi người dùng nói email đến muộn**. Giải pháp an toàn hơn là cho phép yêu cầu một token **mới** theo giới hạn phù hợp và vô hiệu token cũ nếu chính sách dùng một thử thách đang hoạt động.
+**Do not indefinitely extend an old token when a user says the email arrived late.** A safer solution is letting them request a **new** token under appropriate limits and revoking the old one under a single-active-challenge policy.
 
-## 4. Thời điểm bắt đầu, hết hạn và nguyên tắc kiểm tra
+## 4. Start Time, Expiration, and Verification Rules
 
-Một bản ghi reset cơ bản nên có:
+A basic reset record should include:
 
 ~~~text
-issued_at    = thời điểm server phát hành thử thách
+issued_at    = server timestamp when challenge was issued
 expires_at   = issued_at + configured_TTL
-consumed_at  = thời điểm dùng thành công (ban đầu NULL)
-revoked_at   = thời điểm chủ động hủy (ban đầu NULL)
+consumed_at  = timestamp of successful use (initially NULL)
+revoked_at   = timestamp of explicit cancellation (initially NULL)
 purpose      = "password-reset"
-account_id   = tài khoản được phép đặt lại mật khẩu
+account_id   = account authorized for password reset
 ~~~
 
-**Tất cả thời điểm có quyền quyết định phải do máy chủ tin cậy tính**, không nhận `issued_at`, TTL hoặc `expires_at` do client tự điền. Lưu timestamp có mốc thời gian rõ ràng, thường là UTC hoặc dạng instant độc lập múi giờ, để tránh lỗi đổi múi giờ và daylight saving.
+**All authoritative timestamps must be computed by a trusted server**, never accepting client-supplied `issued_at`, TTL, or `expires_at`. Store timestamps with explicit time references, typically UTC or timezone-independent instants, to avoid timezone and daylight-saving bugs.
 
-### Quy tắc hết hạn ở biên thời gian
+### Expiration Rule at the Boundary
 
-Một quy tắc dễ kiểm chứng là:
+A clear, verifiable rule is:
 
 \[
 \text{usable}=(now < expires\_at)\land(consumed\_at=\mathrm{NULL})\land(revoked\_at=\mathrm{NULL}).
 \]
 
-Ngoài ra phải kiểm tra đúng tài khoản, đúng mục đích, trạng thái tài khoản và các điều kiện bảo mật. **Tại thời điểm `now == expires_at`, token đã hết hạn**; không dùng so sánh `now <= expires_at` nếu chính sách quy định hết hạn ngay tại mốc đó.
+In addition, verify the exact account, purpose, account status, and security preconditions. **At `now == expires_at`, the token is expired**; never use `now <= expires_at` if policy defines expiry at that boundary.
 
-Ví dụ với thời hạn 20 phút:
+Example with a 20-minute lifetime:
 
 ~~~text
 issued_at  = 2026-11-29T10:00:00.000Z
 expires_at = 2026-11-29T10:20:00.000Z
 
-10:19:59.999Z -> có thể còn thời hạn
-10:20:00.000Z -> đã hết hạn
-10:20:00.001Z -> đã hết hạn
+10:19:59.999Z -> may still be within lifetime
+10:20:00.000Z -> expired
+10:20:00.001Z -> expired
 ~~~
 
-Đây là các mốc UTC mẫu để làm rõ phép so sánh, không phụ thuộc múi giờ hiển thị của người dùng.
+These are sample UTC instants to clarify comparison semantics, independent of the user's display timezone.
 
-### Đồng hồ nào có quyền quyết định?
+### Which Clock Has Authority?
 
-- **Không tin đồng hồ trình duyệt.** Đồng hồ client có thể sai hoặc cố tình thay đổi. Đồng hồ đếm ngược trên UI chỉ giúp người dùng, không quyết định quyền reset.
-- **Có một nguồn thời gian máy chủ đáng tin cậy** cho việc tạo và tiêu thụ token. Ứng dụng phân tán cần đồng bộ đồng hồ và quy định cách xử lý chênh lệch.
-- **Không thay thế kiểm tra bằng việc chờ TTL ở cache tự xóa.** TTL ở Redis hoặc job cleanup có thể giúp dọn dữ liệu, nhưng điều kiện `now < expires_at` vẫn phải được thực thi khi hoàn tất reset.
-- **Không tự động thêm “grace period” không giới hạn**. Nếu có khoảng dung sai, đó là thay đổi quyền thực tế, phải được mô tả và kiểm thử, không âm thầm cộng vào ở mỗi lần gọi.
-- **Cần thận trọng với timestamp trong transaction.** Một số database giữ hàm thời gian ở mốc bắt đầu transaction; nếu giao dịch chạy lâu qua mốc hết hạn, việc kiểm tra bằng timestamp cũ có thể chấp nhận sai. Hãy dùng nguồn thời gian phản ánh thời điểm kiểm tra tại bước chuyển trạng thái cuối và giữ transaction thật ngắn.
+- **Never trust the browser clock.** Client clocks can be wrong or deliberately altered. UI countdown timers only help users; they never decide reset authority.
+- **Use one authoritative server time source** for token creation and consumption. Distributed apps need synchronized clocks and defined skew handling.
+- **Do not replace expiration checks by waiting for cache TTL eviction.** Redis TTL or cleanup jobs tidy storage, but `now < expires_at` must still be enforced when completing the reset.
+- **Never add an undocumented "grace period".** Any tolerance window alters actual authorization and must be explicitly specified and tested, not silently added on every check.
+- **Be careful with timestamps inside transactions.** Some databases freeze transaction-start time; if a transaction lingers past expiry, checking an old snapshot timestamp may wrongly accept an expired token. Use a clock reflecting the actual check instant at the final state transition and keep transactions short.
 
-**Quan trọng:** Người dùng mở trang reset lúc 10:19 **không mặc nhiên được phép lưu mật khẩu mới lúc 10:21**. Hệ thống phải kiểm tra lại thời hạn ở **yêu cầu hoàn tất có tác dụng thay credential**.
+**Important:** a user opening the reset page at 10:19 **is not automatically allowed to save a new password at 10:21**. The system must re-check expiration at the **completion request that changes the credential**.
 
-## 5. Hết hạn, đã sử dụng và bị thu hồi là các trạng thái khác nhau
+## 5. Expired, Consumed, and Revoked Are Distinct States
 
-Một token có thể không còn dùng được vì **đã quá thời gian**, **đã dùng thành công** hoặc **bị hủy**. Không nên gộp cả ba thành một boolean mơ hồ khi cần audit, xử lý retry và phân tích lỗi.
+A token can become unusable because it **timed out**, was **successfully consumed**, or was **explicitly revoked**. Avoid collapsing all three into a vague boolean when you need auditing, retry handling, and failure diagnostics.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Tạo token và TTL
-    ISSUED --> CONSUMED: Reset thành công trước hạn
+    [*] --> ISSUED: Create token and TTL
+    ISSUED --> CONSUMED: Reset succeeds before expiry
     ISSUED --> EXPIRED: now >= expires_at
-    ISSUED --> REVOKED: Xin token mới/hủy/chính sách
+    ISSUED --> REVOKED: New token requested / cancelled / policy
     CONSUMED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
 ~~~
 
-Trạng thái `EXPIRED` có thể là **trạng thái được suy ra** từ timestamp thay vì cần một job lập tức ghi cột `status`. Điều quyết định bảo mật là mọi yêu cầu sử dụng token phải **kiểm tra hết hạn tại thời điểm xử lý**, không chờ cron job đánh dấu.
+`EXPIRED` can be a **derived state** from the timestamp rather than requiring a job to write a `status` column immediately. What enforces security is that every token-use request **checks expiration at processing time**, without waiting for a cron job to mark it.
 
-| Trạng thái | Có thể dùng token để đổi mật khẩu? | Cách xử lý |
+| State | Can token change the password? | Handling |
 |---|---|---|
-| ISSUED, chưa hết hạn, chưa dùng | Có, khi đáp ứng các điều kiện còn lại | Cho phép bước đặt mật khẩu mới |
-| EXPIRED | **Không** | Hướng dẫn yêu cầu liên kết mới theo chính sách |
-| CONSUMED | **Không** | Không chấp nhận replay; phản hồi không lộ thông tin nhạy cảm |
-| REVOKED/SUPERSEDED | **Không** | Token cũ không còn quyền, dù timestamp chưa hết hạn |
-| Sai purpose/account hoặc token không tồn tại | **Không** | Từ chối, giới hạn thử và audit an toàn |
+| ISSUED, unexpired, unused | Yes, when remaining preconditions pass | Allow the new-password step |
+| EXPIRED | **No** | Instruct requesting a new link per policy |
+| CONSUMED | **No** | Reject replay; respond without leaking sensitive details |
+| REVOKED/SUPERSEDED | **No** | Old token holds no authority even if timestamp is still in the future |
+| Wrong purpose/account or nonexistent token | **No** | Reject, limit attempts, and audit safely |
 
-Một token đã dùng thành công **không được sống đến hết TTL để đổi mật khẩu lần thứ hai**. Single-use là quy tắc độc lập với thời hạn.
+A successfully used token **must not stay alive until TTL expiry to allow a second password change**. Single-use is an independent rule from expiration.
 
-## 6. Token đủ mạnh quan trọng không kém TTL
+## 6. Sufficient Token Strength Matters as Much as TTL
 
-Đối với link reset ngẫu nhiên, nên sử dụng CSPRNG sinh một chuỗi byte có entropy cao. Ví dụ tạo **32 byte ngẫu nhiên (256 bit)** rồi mã hóa URL-safe; đây là một ví dụ khả thi, không có nghĩa mọi trường hợp bắt buộc đúng 32 byte.
+For random reset links, use a CSPRNG to generate a high-entropy byte sequence. For example, **32 random bytes (256 bits)** encoded in a URL-safe format; this is a viable example, not a claim that every scenario strictly requires 32 bytes.
 
 ~~~text
 rawToken    = secureRandomBytes(32)
 tokenInLink = base64urlEncode(rawToken)
 ~~~
 
-Đối thủ có thể thử đoán qua endpoint reset. Với token ngẫu nhiên đủ entropy, xác suất đoán trúng bằng cách chọn ngẫu nhiên là cực nhỏ. Nhưng với **mã 6 chữ số** có \(10^6\) giá trị, không thể chỉ dựa vào TTL để chống thử đoán: phải giới hạn số lần nhập, số request và có cơ chế khóa/thay mới thử thách phù hợp, không để đối thủ thử mã gần như vô hạn.
+Adversaries can attempt guesses against the reset endpoint. With a sufficiently high-entropy random token, random guessing succeeds with negligible probability. With a **6-digit code** having \(10^6\) values, however, TTL alone cannot stop guessing: you must cap entry attempts, rate-limit requests, and lock/rotate challenges appropriately so an attacker cannot try codes indefinitely.
 
-Sự khác nhau có thể hình dung:
+The contrast can be summarized as:
 
-| Loại thử thách | Không gian ứng viên | Yêu cầu bổ sung |
+| Challenge type | Candidate space | Additional requirements |
 |---|---|---|
-| Token CSPRNG 128 bit | \(2^{128}\) giá trị nếu phân bố đều | TTL, one-time use, bảo vệ kênh, giới hạn request/DoS |
-| Token CSPRNG 256 bit | \(2^{256}\) giá trị nếu phân bố đều | Các kiểm soát vòng đời vẫn bắt buộc |
-| OTP 6 chữ số | \(10^6\) giá trị | Rate limit nghiêm ngặt, số lần thử tối đa, hạn dùng, xử lý thay mã và giám sát |
+| 128-bit CSPRNG token | \(2^{128}\) values if uniform | TTL, single-use, channel protection, request/DoS limits |
+| 256-bit CSPRNG token | \(2^{256}\) values if uniform | All lifecycle controls remain mandatory |
+| 6-digit OTP | \(10^6\) values | Strict rate limits, max attempt cap, expiry, code rotation, and monitoring |
 
-Không thể lấy độ dài chuỗi mã hóa Base64 làm trực tiếp số bit entropy: entropy nằm ở **nguồn byte ngẫu nhiên** trước khi mã hóa. Không dùng timestamp, ID tài khoản, email, số tăng dần hoặc `Math.random()` làm token reset.
+Do not treat Base64-encoded string length as the bit count of entropy: entropy comes from the **random bytes** before encoding. Never use timestamps, account IDs, emails, incrementing numbers, or `Math.random()` as reset tokens.
 
-## 7. Lưu token thế nào để giảm hậu quả khi lộ database?
+## 7. How to Store Tokens to Limit Database Breach Impact
 
-Một thiết kế thường lưu **digest** hoặc **HMAC** của token thay vì lưu nguyên token trong cơ sở dữ liệu:
+Designs typically store a **digest** or **HMAC** of the token rather than the raw token in the database:
 
 ~~~text
 client receives:   rawToken
@@ -181,93 +181,93 @@ database stores:   tokenDigest = SHA256(rawToken)
 verification:      SHA256(submittedRawToken) -> lookup matching digest
 ~~~
 
-**SHA-256 có thể phù hợp với token ngẫu nhiên đủ entropy** theo thiết kế này, khác với việc dùng `SHA256(password)` cho mật khẩu do con người chọn: token ngẫu nhiên không có từ điển phổ biến để dò rẻ như mật khẩu yếu. Trong hệ thống cần thêm bí mật phía máy chủ, có thể dùng `HMAC(serverKey, rawToken)` và quản lý khóa, phiên bản khóa/rotation phù hợp. Không tái sử dụng một khóa HMAC sai mục đích hoặc hardcode trong source.
+**SHA-256 can be appropriate for high-entropy random tokens** under this design, unlike `SHA256(password)` for human-chosen passwords: random tokens have no common dictionary enabling cheap guessing. Where an additional server-side secret is desired, `HMAC(serverKey, rawToken)` can be used with proper key management and rotation/versioning. Never reuse an HMAC key across unrelated purposes or hardcode it in source code.
 
-Những giới hạn quan trọng:
+Important caveats:
 
-- Digest/HMAC trong database **không làm cho email chứa token trở nên an toàn** nếu link bị lộ từ phía người dùng.
-- Không ghi raw token vào log, analytics, crash report hoặc event bus; chỉ gửi token qua kênh dự kiến.
-- Kiểm tra độ dài và định dạng token trước khi tính digest/lookup; tránh xử lý dữ liệu đầu vào cực lớn.
-- Nếu dùng so sánh hai digest/tag ở mức thấp, ưu tiên primitive **timing-safe**; khi tra qua chỉ mục database, vẫn cần phản hồi trung tính và chống enumeration trên toàn API.
-- Token phải được **ràng buộc với purpose và account/luồng reset**. Không được chấp nhận một token xác minh email thay cho token đặt lại mật khẩu.
-- Bảo vệ bảng token và backup bằng phân quyền; digest token không thay thế kiểm soát truy cập dữ liệu.
+- Database digests/HMACs **do not protect emails containing tokens** if the link leaks on the user side.
+- Never write raw tokens into logs, analytics, crash reports, or event buses; send tokens only over the intended channel.
+- Validate token length and format before computing digests/lookups; avoid processing huge inputs.
+- When comparing two digests/tags at a low level, prefer **timing-safe** primitives; when looking up via a database index, still keep responses neutral and prevent enumeration across the API.
+- Tokens must be **bound to purpose and account/reset flow**. Never accept an email verification token in place of a password reset token.
+- Protect token tables and backups with access controls; token digests do not replace data access governance.
 
-### Salt của password hash và digest token là hai việc khác nhau
+### Password Hash Salts and Token Digests Are Separate Concerns
 
-| Dữ liệu | Cách lưu phù hợp | Vì sao |
+| Data | Appropriate storage | Why |
 |---|---|---|
-| Mật khẩu do người dùng chọn | Argon2id/bcrypt/scrypt/PBKDF2-HMAC với **salt CSPRNG riêng**, work factor phù hợp | Mật khẩu có thể yếu; cần chống dò đoán ngoại tuyến |
-| Token reset CSPRNG đủ entropy | Digest/HMAC của token, TTL và single-use | Bí mật ngẫu nhiên rất khó đoán; kiểm soát quyền sử dụng và thời hạn |
+| User-chosen password | Argon2id/bcrypt/scrypt/PBKDF2-HMAC with a **unique CSPRNG salt** and tuned work factor | Passwords can be weak; must resist offline cracking |
+| High-entropy CSPRNG reset token | Token digest/HMAC, TTL, and single-use | Random secret is practically unguessable; controls usage rights and lifetime |
 
-Không nên dùng password hash của người dùng làm token reset, cũng không dùng reset token để tính một “mật khẩu tạm” lưu lâu dài mà không có quy trình xác thực rõ ràng.
+Never use a user's password hash as a reset token, and never use a reset token to derive a long-lived "temporary password" without an explicit authentication flow.
 
-## 8. Tránh làm lộ token trong URL, log và lần mở trang
+## 8. Avoiding Token Leaks in URLs, Logs, and Page Loads
 
-Liên kết email thường mang token trong URL. Một số hệ thống bảo mật, trình duyệt hoặc dịch vụ email có thể **tự động mở link để quét an toàn**. Vì vậy:
+Email links commonly carry tokens in the URL. Security tools, browsers, or email services may **automatically fetch links to scan them**. Therefore:
 
-1. **GET mở link chỉ nên hiển thị trang xác nhận**, không tự đặt mật khẩu, không tiêu thụ token và không cấp phiên có quyền đầy đủ.
-2. Thao tác thật sự đổi credential nên là **POST có chủ ý** sau khi người dùng gửi mật khẩu mới và server xác minh token còn hiệu lực. Bảo vệ CSRF/cookie/cross-origin theo mô hình ứng dụng.
-3. Dùng HTTPS. Hạn chế lưu token trong access logs, reverse proxy, browser analytics và telemetry; chuẩn bị cơ chế **redaction** cho URL có token.
-4. Đặt chính sách **`Referrer-Policy: no-referrer`** cho trang reset và tránh nhúng script/tracking/resource bên thứ ba có thể tiếp cận URL hoặc token.
-5. Dùng **`Cache-Control: no-store`** và thiết kế giao diện không giữ token nhạy cảm lâu hơn cần. Tránh đưa token vào `localStorage` hoặc message queue không cần thiết.
-6. Cân nhắc thiết kế loại token khỏi URL hiển thị sau khi ứng dụng tiếp nhận đúng cách, nhưng không để thao tác điều hướng hoặc client-side handling làm mất kiểm tra cuối tại server.
+1. **GET opening the link must only display the confirmation page**, never set a password, consume the token, or issue a full-privilege session.
+2. The actual credential update must be an **intentional POST** after the user submits the new password and the server verifies the token is still valid. Protect CSRF/cookies/cross-origin requests per your application model.
+3. Enforce HTTPS. Prevent storing tokens in access logs, reverse proxies, browser analytics, and telemetry; configure **redaction** for URLs carrying tokens.
+4. Set **`Referrer-Policy: no-referrer`** on the reset page and avoid embedding third-party scripts/trackers/assets that could access the URL or token.
+5. Set **`Cache-Control: no-store`** and ensure the UI does not retain sensitive tokens longer than needed. Avoid writing tokens into `localStorage` or unnecessary message queues.
+6. Consider stripping the token from the visible URL once the app safely captures it, without letting client-side navigation bypass final server-side verification.
 
-Một link đã hết hạn vẫn có thể được mở bằng GET để hiển thị thông báo xin lại link; điều đó **không có nghĩa** token vẫn được phép dùng trong POST đặt mật khẩu mới.
+An expired link may still be opened via GET to show a prompt to request a new link; that **does not mean** the token can still be accepted in a password-change POST.
 
-## 9. Thiết kế luồng phát hành và hoàn tất reset
+## 9. Designing the Issuance and Completion Flow
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant API as Reset API
-    participant DB as Kho token và credential
-    participant Email as Dịch vụ email
+    participant DB as Token and credential store
+    participant Email as Email service
     participant KDF as Password KDF
 
-    U->>API: Yêu cầu reset cho email
-    API->>API: Rate limit, phản hồi trung tính
-    API->>DB: Tạo token digest, issued_at, expires_at
-    API->>Email: Xếp hàng link theo quota
-    API-->>U: Nếu đủ điều kiện sẽ nhận hướng dẫn
-    Email-->>U: Gửi link
-    U->>API: GET trang reset (không tiêu thụ token)
-    API-->>U: Trang nhập mật khẩu mới
-    U->>API: POST token + mật khẩu mới qua TLS
-    API->>DB: Tìm token, kiểm tra purpose/account
-    API->>API: Kiểm tra hạn dùng, chưa dùng, chưa thu hồi
-    API->>KDF: Tạo hash mật khẩu mới với salt mới
-    KDF-->>API: Hash và metadata
-    API->>DB: Transaction: kiểm tra lại hạn dùng, consume token, thay credential
-    DB-->>API: Commit thành công hoặc từ chối
-    alt Commit thành công
-        API->>API: Thu hồi phiên/token theo chính sách
-        API-->>U: Đặt lại mật khẩu thành công
-    else Token hết hạn/đã dùng/xung đột
-        API-->>U: Không thể hoàn tất; yêu cầu link mới
+    U->>API: Request reset for email
+    API->>API: Rate limit, neutral response
+    API->>DB: Create token digest, issued_at, expires_at
+    API->>Email: Queue link within quota
+    API-->>U: If eligible, instructions will arrive
+    Email-->>U: Deliver link
+    U->>API: GET reset page (token not consumed)
+    API-->>U: New-password entry page
+    U->>API: POST token + new password over TLS
+    API->>DB: Look up token, verify purpose/account
+    API->>API: Verify unexpired, unused, unrevoked
+    API->>KDF: Compute new password hash with fresh salt
+    KDF-->>API: Hash and metadata
+    API->>DB: Transaction: re-check expiry, consume token, replace credential
+    DB-->>API: Commit succeeded or rejected
+    alt Commit succeeded
+        API->>API: Revoke sessions/tokens per policy
+        API-->>U: Password reset succeeded
+    else Token expired/used/conflict
+        API-->>U: Unable to complete; request new link
     end
 ~~~
 
-**Điểm nhấn:** phải kiểm tra điều kiện thời hạn **lần nữa trong bước commit có tác dụng thay credential**. Kiểm tra ở GET hoặc trước khi chạy KDF không đủ: token có thể hết hạn trong lúc người dùng nhập mật khẩu hoặc server đang tính password hash.
+**Key emphasis:** expiration must be checked **again inside the commit step that updates the credential**. Checking on GET or before running the KDF is insufficient: the token can expire while the user types a password or while the server computes the password hash.
 
-### Một đường xử lý an toàn khi token hết hạn giữa chừng
+### Safe Handling When a Token Expires Mid-Flight
 
 ~~~text
-10:19:55  Server bắt đầu xác thực token reset còn hạn
-10:19:58  Server nhận mật khẩu mới và bắt đầu hash
-10:20:01  Hash xong; expires_at đã qua
-10:20:01  Bước commit kiểm tra hạn dùng -> từ chối
+10:19:55  Server begins validating unexpired reset token
+10:19:58  Server receives new password and begins hashing
+10:20:01  Hashing completes; expires_at has passed
+10:20:01  Commit step checks expiration -> rejects
 
-Kết quả:
-  Không đổi mật khẩu.
-  Không consume token như một reset thành công.
-  Hướng dẫn xin lại link theo chính sách.
+Result:
+  Password is not changed.
+  Token is not consumed as a successful reset.
+  User is instructed to request a new link per policy.
 ~~~
 
-KDF đã tiêu tốn tài nguyên cho request không thành công, nhưng đó là đánh đổi cần kiểm soát bằng **rate limit và hạn mức concurrent KDF**, không phải lý do để chấp nhận token hết hạn.
+The KDF spent resources on a failed request, which is a trade-off controlled via **rate limits and bounded KDF concurrency**, never a reason to accept an expired token.
 
-## 10. Ví dụ mô hình dữ liệu và giao dịch nguyên tử
+## 10. Example Data Model and Atomic Transaction
 
-Sơ đồ dữ liệu khái niệm:
+Conceptual data schema:
 
 ~~~text
 password_reset_challenge
@@ -277,8 +277,8 @@ password_reset_challenge
   purpose = "password-reset"
   issued_at
   expires_at
-  consumed_at      # NULL khi chưa dùng
-  revoked_at       # NULL khi chưa bị thu hồi
+  consumed_at      # NULL while unused
+  revoked_at       # NULL while not revoked
   challenge_version
 
 account_credential
@@ -295,7 +295,7 @@ security_outbox
   delivery_state
 ~~~
 
-Hệ thống phải xác định chính xác **một token có thể dùng tối đa một lần** và cách hủy token khi tài khoản đổi mật khẩu qua đường khác. Mã giả dưới đây dùng atomic transaction tại thời điểm cuối:
+The system must strictly enforce that **a token can succeed at most once** and define how tokens are cancelled when the account's password changes via another path. The pseudocode below uses an atomic transaction at the final step:
 
 ~~~text
 function completeReset(rawToken, newPassword, context):
@@ -310,11 +310,11 @@ function completeReset(rawToken, newPassword, context):
     if challenge is absent or challenge.purpose != "password-reset":
         return genericInvalidOrExpiredLink()
 
-    # Check sớm để tránh chạy KDF vô ích; chưa đủ để quyết định cuối.
+    # Early check to avoid wasted KDF work; insufficient for final decision.
     if challenge.revoked or challenge.consumed or serverNow() >= challenge.expiresAt:
         return genericInvalidOrExpiredLink()
 
-    # KDF bên ngoài transaction khóa DB dài, dùng salt CSPRNG mới.
+    # Run KDF outside long DB lock transaction, with a fresh CSPRNG salt.
     withBoundedKdfPermit():
         newEncodedHash = passwordHasher.hash(
             encodeByCurrentPasswordPolicy(newPassword),
@@ -322,8 +322,8 @@ function completeReset(rawToken, newPassword, context):
         )
 
     begin short transaction
-        # Kiểm tra lại thời hạn theo nguồn thời gian server tin cậy
-        # tại bước update, không dùng thời gian chụp lúc GET.
+        # Re-check expiry using trusted server clock at update time,
+        # never using a timestamp captured at GET.
         claimed = claimChallengeOnlyIf(
             id = challenge.id,
             purpose = "password-reset",
@@ -347,260 +347,260 @@ function completeReset(rawToken, newPassword, context):
     return resetSuccessfulResponse()
 ~~~
 
-**Mã giả**, không phải transaction có thể copy chạy nguyên xi. Trong triển khai thật, các câu lệnh claim token và đổi credential phải được ràng buộc **trong cùng transaction**; nếu update credential thất bại thì không được commit một token đã consumed mà mật khẩu chưa đổi. Cần kiểm tra trạng thái tài khoản, ràng buộc dữ liệu và xử lý lỗi cơ sở dữ liệu có kiểm soát.
+This is **pseudocode**, not a transaction to copy and run verbatim. In real implementations, claiming the token and updating the credential must be bound **in the same transaction**; if updating the credential fails, never commit a consumed token while leaving the password unchanged. Check account status, data constraints, and database errors carefully.
 
-### Lưu ý đặc biệt về nguồn thời gian trong transaction
+### Special Note on Time Sources Inside Transactions
 
-Một số DBMS cung cấp hàm thời gian “hiện tại” nhưng giá trị đó **cố định từ lúc bắt đầu transaction**. Nếu transaction bắt đầu trước thời điểm hết hạn và commit rất lâu sau đó, điều kiện có thể kiểm tra bằng một mốc quá cũ. Vì vậy cần:
+Some DBMSs provide a "current time" function whose value **remains fixed to transaction start**. If a transaction starts before expiration and commits much later, the predicate might evaluate against a stale timestamp. Therefore:
 
-- Giữ transaction cập nhật credential **ngắn**, không chạy KDF hoặc gọi email network bên trong lock dài.
-- Chọn hàm thời gian thể hiện **thời điểm kiểm tra thực tế** trên database hoặc nguồn server nhất quán đã được đánh giá.
-- Kiểm tra `expires_at > now` trong câu lệnh cập nhật/claim nguyên tử, không chỉ ở application code từ nhiều giây trước.
-- Thử race condition **đúng lúc hết hạn** bằng đồng hồ test có điều khiển và transaction cạnh tranh.
+- Keep credential-update transactions **short**; never run KDFs or network email calls inside long locks.
+- Choose a time function reflecting the **actual check instant** on the database or an evaluated consistent server clock.
+- Check `expires_at > now` inside the atomic claim/update statement, not only in application code seconds earlier.
+- Test race conditions **right at the expiration boundary** using a controllable test clock and competing transactions.
 
-Nếu token bị một request khác consume trước, câu lệnh claim phải ảnh hưởng **0 bản ghi** và yêu cầu sau không được thay mật khẩu lần nữa. Không kiểm tra bằng `SELECT` rồi `UPDATE` không có điều kiện cạnh tranh.
+If another request already consumed the token, the claim statement must affect **0 rows** and the later request must not change the password again. Never check via `SELECT` followed by an unguarded `UPDATE`.
 
-## 11. Gửi lại link: có gia hạn token cũ không?
+## 11. Resending Links: Should You Extend the Old Token?
 
-Trong nhiều thiết kế, khi người dùng yêu cầu lại:
+In many designs, when a user requests another link:
 
-1. Kiểm tra rate limit theo người nhận, nguồn và tổng dịch vụ; không tự gửi hàng nghìn email.
-2. Tạo **token ngẫu nhiên mới** với `issued_at` và `expires_at` mới.
-3. Vô hiệu token cũ nếu chính sách chỉ cho phép **một token đang hoạt động** cho mỗi tài khoản/mục đích.
-4. Gửi email mới qua hàng đợi có quota và khả năng chống gửi lặp.
-5. Trả phản hồi không tiết lộ email/tài khoản có tồn tại hay không.
+1. Check rate limits by recipient, source, and global service; never send thousands of emails automatically.
+2. Create a **fresh random token** with new `issued_at` and `expires_at`.
+3. Invalidate the old token if policy allows **only one active token** per account/purpose.
+4. Send the new email via a quota-controlled queue with deduplication.
+5. Return a response that does not disclose whether the email/account exists.
 
-**Không chỉ sửa `expires_at` của token cũ để kéo dài quyền vô hạn.** Khi phát lại, thường nên tạo một thử thách mới với entropy mới. Đây cũng là dịp để điều chỉnh phiên bản giao thức, hủy link đã gửi tới người khác và giới hạn lạm dụng.
+**Do not simply edit `expires_at` on the old token to extend authority indefinitely.** On re-issuance, normally issue a fresh challenge with fresh entropy. This also enables rotating protocol versions, invalidating previously sent links, and bounding abuse.
 
-### Hai chiến lược quản lý link cũ
+### Two Strategies for Managing Old Links
 
-| Chiến lược | Hành vi | Đánh đổi |
+| Strategy | Behavior | Trade-off |
 |---|---|---|
-| **Chỉ một token active** | Link mới phát hành thì token cũ bị thu hồi ngay | Đơn giản về bảo mật; email đến sai thứ tự có thể khiến người dùng bấm link cũ |
-| **Cho vài token chưa dùng cùng tồn tại** | Mỗi token có TTL riêng, tất cả đều one-time; reset thành công thu hồi toàn bộ token khác | Ít khó chịu khi email đến muộn; nhiều link hợp lệ cùng lúc tạo bề mặt lạm dụng lớn hơn |
+| **Single active token** | Issuing a new link immediately revokes the old token | Simpler security model; out-of-order emails may cause the user to click an invalidated link |
+| **Allow a few unused tokens concurrently** | Each token has its own TTL and is one-time use; successful reset revokes all others | Less friction when emails arrive late; multiple valid links expand the abuse surface |
 
-Tổ chức nên chọn một chiến lược rõ ràng, kiểm thử cùng các trường hợp **resend nhiều lần, email đến ngược thứ tự, mở nhiều tab, reset thành công trên tab thứ nhất**. Trong mọi trường hợp, một lần reset thành công phải vô hiệu các thử thách không còn phù hợp và phải có chính sách chống cấp token vô hạn.
+Organizations should pick one clear strategy and test **multiple resends, out-of-order emails, multiple open tabs, and completing reset in the first tab**. In all cases, a successful reset must invalidate remaining challenges, and limits must prevent unbounded token issuance.
 
-### Ví dụ thời gian khi resend
+### Timing Example on Resend
 
 ~~~text
 Token A: issued 10:00, expires 10:20
 Resend:  issued 10:18 -> Token B, expires 10:38
 
-Nếu chọn "một token active":
-  A bị revoke lúc 10:18, dù chưa tới 10:20.
-  B chỉ có thể dùng tới trước 10:38 và tối đa một lần.
+If using "single active token":
+  A is revoked at 10:18, even before 10:20.
+  B can only be used before 10:38 and at most once.
 ~~~
 
-Đây **không phải** gia hạn A tới 10:38. Nếu app vô tình cho cả A và B hoạt động nhưng UI chỉ hiển thị B, cần xem lại chính sách server, không dựa vào trạng thái phía trình duyệt.
+This is **not** extending A to 10:38. If the app accidentally leaves both A and B active while the UI displays only B, fix the server policy rather than relying on browser state.
 
-## 12. Tương tác giữa TTL và độ trễ email
+## 12. Interaction Between TTL and Email Delivery Latency
 
-Thời hạn thường bắt đầu từ lúc server **phát hành** token, không từ lúc người dùng **mở email**. Nếu hệ thống xếp hàng email quá lâu, một phần TTL sẽ bị tiêu hao trước khi người dùng có cơ hội bấm link.
+Expiration normally starts when the server **issues** the token, not when the user **opens the email**. If the mail queue backs up, part of the TTL burns before the user ever has a chance to click.
 
 ~~~text
 10:00  Issued; expires 10:20
-10:17  Email mới được giao
-10:19  Người dùng mở mail và vào trang reset
-10:21  Người dùng gửi mật khẩu mới -> hết hạn, phải xin link mới
+10:17  Email finally delivered
+10:19  User opens email and enters reset page
+10:21  User submits new password -> expired, must request a new link
 ~~~
 
-Đây là một lý do phải theo dõi độ trễ giao email và chọn TTL có tính thực tế. Nhưng **không nên dời `expires_at` theo thời điểm mở email**, vì server thường không có tín hiệu đáng tin cậy về lúc email được đọc, và thao tác mở có thể do email scanner thực hiện.
+This is one reason to monitor email delivery latency and choose a realistic TTL. However, **never shift `expires_at` to when the email is opened**, because servers rarely have a reliable open signal and email scanners trigger opens automatically.
 
-Biện pháp vận hành:
+Operational measures:
 
-- Đo p50/p95/p99 từ phát hành thử thách tới khi email được gửi/giao theo số liệu có thể quan sát.
-- Cảnh báo backlog email hoặc tỷ lệ link tới người dùng khi đã gần/hết hạn.
-- Có cơ chế xin lại link trong UI, có quota và giải thích phù hợp.
-- Không tái sử dụng link cũ hoặc bỏ kiểm tra TTL khi email chậm.
-- Tránh trả về **“đã gửi email”** như cam kết chắc chắn khi hệ thống chỉ mới ghi sự kiện vào outbox; ưu tiên thông báo trung tính.
+- Measure p50/p95/p99 from challenge issuance to email sent/delivered using observable metrics.
+- Alert on email backlogs or links arriving near/past expiration.
+- Provide a resend flow in the UI with quotas and clear guidance.
+- Never reuse old links or skip TTL checks when email lags.
+- Avoid returning **"email sent"** as a certainty when the event was only written to an outbox; prefer neutral wording.
 
-## 13. Hết hạn token và thay password hash là hai quyết định độc lập
+## 13. Token Expiration and Password Hash Replacement Are Independent Decisions
 
-Khi reset token còn hạn và được sử dụng hợp lệ, **mật khẩu mới phải được hash bằng chính sách hiện hành**, với salt ngẫu nhiên mới. Không dùng lại salt và digest của mật khẩu cũ.
+When a reset token is valid and properly used, the **new password must be hashed under current policy** with a fresh random salt. Never reuse the old password's salt or digest.
 
 ~~~text
-Trước reset:
+Before reset:
   password_hash = KDF(oldPassword, oldSalt, oldParams)
 
-Sau reset hợp lệ:
+After valid reset:
   newSalt = CSPRNG(...)
   password_hash = KDF(newPassword, newSalt, approvedCurrentParams)
 ~~~
 
-Phép KDF là **một chiều**, không dùng thuật toán mã hóa có thể giải mã mật khẩu. Token reset không cung cấp mật khẩu gốc và không cần biết mật khẩu cũ để tạo hash mới, vì quyền đặt lại được chứng minh qua quy trình khôi phục.
+The KDF is **one-way**; never use reversible encryption for passwords. A reset token does not reveal the original password and does not require knowing the old password to compute the new hash, since reset authority was established through recovery.
 
-| Thuật toán | Yêu cầu khi tạo hash sau reset | Lưu ý |
+| Algorithm | Requirement when hashing after reset | Notes |
 |---|---|---|
-| **Argon2id** | Salt mới, m/t/p được phê duyệt và benchmark | Tốn cả CPU/RAM; giới hạn KDF đồng thời |
-| **bcrypt** | Salt 128 bit mới theo thư viện, cost hiện hành | Một số triển khai giới hạn 72 byte đầu vào; xử lý Unicode rõ |
-| **scrypt** | Salt CSPRNG mới, N/r/p và độ dài đầu ra phù hợp | Theo dõi RAM đỉnh, CPU và tài nguyên cạnh tranh |
-| **PBKDF2-HMAC** | Salt mới, PRF/iterations/dkLen theo policy | Dùng API chuẩn, không thay bằng SHA-256 nhanh trực tiếp |
+| **Argon2id** | Fresh salt, approved and benchmarked m/t/p | Consumes both CPU and RAM; bound concurrent KDFs |
+| **bcrypt** | Fresh 128-bit library salt, current cost | Many implementations truncate at 72 input bytes; handle Unicode explicitly |
+| **scrypt** | Fresh CSPRNG salt, appropriate N/r/p and output length | Monitor peak RAM, CPU, and resource contention |
+| **PBKDF2-HMAC** | Fresh salt, policy PRF/iterations/dkLen | Use standard APIs; never replace with fast direct SHA-256 |
 
-**Không giảm work factor** khi nhiều request reset cùng đến. Giới hạn KDF task đang chạy và hàng đợi hữu hạn, rate limit theo token/tài khoản/nguồn và ngăn brute-force mã khôi phục. Không lưu mật khẩu mới plaintext trong queue để “hash sau” nếu quá tải.
+**Never lower the work factor** when many reset requests arrive simultaneously. Bound concurrent KDF tasks and queue depth, rate-limit by token/account/source, and prevent recovery-code brute-forcing. Never store new plaintext passwords in a queue to "hash later" under overload.
 
-Sau khi mật khẩu đổi thành công, tổ chức cần quyết định **thu hồi phiên, refresh token, remember-me, credential epoch và thông báo bảo mật**. Reset không nên tự động cấp phiên đăng nhập đã vượt qua MFA; nếu sản phẩm cho phép đăng nhập sau reset, đó phải là một thiết kế xác thực được đánh giá riêng.
+After the password changes successfully, the organization must decide on **revoking sessions, refresh tokens, remember-me tokens, credential epochs, and security alerts**. A reset must not automatically grant an authenticated session bypassing MFA; if a product allows login immediately after reset, that must be a separately evaluated authentication design.
 
-## 14. Chống lộ sự tồn tại tài khoản và quấy rối bằng reset
+## 14. Preventing Account Enumeration and Reset Harassment
 
-Endpoint yêu cầu reset thường có hai trường hợp:
+A reset request endpoint generally has two paths:
 
 ~~~text
-Email có tài khoản:  tạo thử thách và có thể gửi email
-Email không tồn tại: không tạo thử thách cho account đó
+Email has an account:    create challenge and potentially send email
+Email does not exist:    do not create a challenge for that account
 ~~~
 
-Nếu API trả `"Email không tồn tại"` cho trường hợp hai nhưng `"Đã gửi email"` cho trường hợp một, kẻ tấn công có thể **liệt kê tài khoản**. Thay vào đó có thể dùng phản hồi:
+If the API returns `"Email does not exist"` in the second case but `"Email sent"` in the first, attackers can **enumerate accounts**. Instead, return:
 
-> Nếu địa chỉ này có tài khoản đủ điều kiện, chúng tôi sẽ gửi hướng dẫn đặt lại mật khẩu.
+> If this address belongs to an eligible account, we will send password reset instructions.
 
-Thông điệp trung tính phải kết hợp với **kiểm soát timing, HTTP status, rate limit và email abuse**. Không cần gửi email cho mọi địa chỉ không có tài khoản chỉ để khiến phản hồi giống nhau; việc này dễ biến hệ thống thành công cụ spam và tốn ngân sách.
+Neutral messaging must be paired with **controls for timing, HTTP status, rate limits, and email abuse**. Do not send emails to nonexistent addresses merely to make both paths match; doing so turns your system into a spam relay and wastes budget.
 
-Các lớp giới hạn nên gồm:
+Rate-limiting layers should include:
 
-- Rate limit theo IP/nguồn, định danh nhận thư, tài khoản và tổng dịch vụ; không dựa duy nhất vào IP do NAT/botnet.
-- Cooldown gửi link và hạn mức resend, tránh quấy rối chủ hộp thư.
-- Giới hạn số thử token/OTP sai, chống đoán mã ngắn và DoS.
-- Theo dõi tỷ lệ request, email bounce, việc phát quá nhiều token và reset thất bại sát mốc TTL.
-- Phản hồi lỗi token **không cần nói chi tiết** “token đúng nhưng đã được dùng bởi tài khoản X”; nội bộ vẫn phân loại lỗi để audit.
+- Limits by IP/source, recipient identifier, account, and global service; do not rely solely on IP due to NAT/botnets.
+- Send cooldowns and resend quotas to prevent harassing inbox owners.
+- Limits on wrong token/OTP attempts to block guessing and DoS.
+- Monitoring request rates, bounces, excessive token issuance, and resets failing near the TTL boundary.
+- Token error responses **should not reveal details** like "valid token already used by account X"; classify errors internally for auditing.
 
-Một token hết hạn không được chấp nhận chỉ vì người dùng đã vượt CAPTCHA hoặc có email trong inbox. Ngược lại, user-friendly retry cũng không được cho phép xin vô số token mới trong thời gian ngắn.
+An expired token must never be accepted merely because the user solved a CAPTCHA or possesses the email. Conversely, user-friendly retries must not allow requesting unlimited new tokens in a short span.
 
-## 15. Khi nào cần vô hiệu token trước cả thời điểm hết hạn?
+## 15. When Must a Token Be Invalidated Before Expiration?
 
-Một token hợp lệ về mặt thời gian vẫn phải bị từ chối khi có thay đổi trạng thái bảo mật. Ví dụ:
+A token that is still valid by timestamp must still be rejected when security state changes. Examples:
 
-| Sự kiện | Xử lý phù hợp |
+| Event | Appropriate handling |
 |---|---|
-| Reset thành công bằng token đó | Consume token và từ chối mọi lần dùng lại |
-| Reset thành công bằng token khác | Revoke các thử thách còn lại của tài khoản theo policy |
-| Người dùng đổi mật khẩu trong phiên đã xác thực | Thường nên thu hồi các link reset còn mở, vì credential đã thay đổi |
-| Phát token mới theo chính sách một token active | Revoke token trước ngay khi phát hành/commit token mới |
-| Tài khoản bị vô hiệu hóa, xóa hoặc khóa khôi phục | Không dùng reset để vượt điều kiện trạng thái |
-| Phát hiện reset token có thể đã bị lộ | Thu hồi thử thách liên quan, yêu cầu luồng khôi phục mới |
-| Thay đổi email/kênh khôi phục | Đánh giá thu hồi thử thách gửi tới kênh cũ |
-| Lỗi hệ thống khi cấp hash mới hoặc commit | Không đánh dấu reset thành công; giao dịch phải rollback nhất quán |
+| Successful reset using this token | Consume token and reject all reuse |
+| Successful reset using another token | Revoke remaining challenges for the account per policy |
+| User changes password in an authenticated session | Normally revoke open reset links, as the credential changed |
+| New token issued under single-active-token policy | Revoke previous token when issuing/committing the new token |
+| Account disabled, deleted, or recovery-locked | Do not allow reset to bypass status restrictions |
+| Suspected reset token exposure | Revoke affected challenge and require a fresh recovery flow |
+| Recovery email/channel changed | Evaluate revoking challenges sent to the old channel |
+| System error while computing new hash or committing | Do not mark reset successful; roll back consistently |
 
-Quyết định **hủy tất cả token đang hoạt động sau sự kiện nhạy cảm** giúp tránh việc một link cũ được người khác dùng ngay sau khi chủ tài khoản vừa khôi phục. Nhưng quyền thu hồi cũng cần audit và chính sách tránh bị lợi dụng để khóa tài khoản liên tục.
+**Cancelling all active tokens after sensitive events** prevents an older link from being used right after the legitimate owner recovers access. Revocation itself also needs auditing and safeguards against abuse that could lock out legitimate users.
 
-## 16. Các lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Token không có `expires_at` | Link có thể còn tác dụng vô thời hạn | Ghi TTL và kiểm tra server-side khi hoàn tất |
-| Dùng đồng hồ client để quyết định hết hạn | Người dùng/đối thủ có thể sửa clock | Server/DB là nguồn kiểm tra có thẩm quyền |
-| Chỉ kiểm tra ở GET khi mở trang | Token có thể hết hạn trước POST đặt mật khẩu | Kiểm tra **lại** ngay tại cập nhật credential |
-| Dùng điều kiện `now <= expires_at` sai biên | Chấp nhận đúng mốc phải hết hạn | Định nghĩa rõ `now < expires_at` |
-| Chỉ đợi cron dọn bản ghi hết hạn | Token quá hạn có thể dùng trước khi cron chạy | Kiểm tra thời gian khi redeem, cleanup chỉ phục vụ lưu trữ |
-| Dùng timestamp cố định từ đầu transaction rất dài | Có thể chấp nhận token sau hạn | Transaction ngắn, nguồn thời gian ở final check |
-| Token chỉ có 6 chữ số nhưng không giới hạn thử | Có thể bị brute-force trực tuyến | Rate limit và số lượt thử tối đa, cân nhắc token entropy cao |
-| Token có TTL nhưng dùng được nhiều lần | Replay sau reset thành công | Claim/consume nguyên tử và revoke token liên quan |
-| Lưu plaintext reset token vào database/log | Lộ DB/log có thể cấp quyền reset | Lưu digest/HMAC, redaction URL, phân quyền |
-| Mở link bằng GET tự tiêu thụ token | Email scanner làm link mất tác dụng hoặc kích hoạt ngoài ý muốn | GET không có side effect; POST hoàn tất có chủ ý |
-| Resend chỉ kéo dài token cũ mãi | Quyền reset bị duy trì vô hạn | Tạo thử thách mới và chính sách revoke/token count |
-| Mật khẩu mới được hash bằng SHA-256 trực tiếp | Dễ bị dò đoán ngoại tuyến nếu database lộ | Password KDF có salt mới và work factor phù hợp |
-| Không thu hồi phiên/token cũ sau reset nguy cơ cao | Đối thủ có thể giữ quyền qua session/refresh token | Session revocation/epoch theo chính sách |
-| Đồng hồ UI đếm ngược 0 nhưng backend vẫn chấp nhận | Sai kỳ vọng và có thể sai chính sách bảo mật | Server enforce TTL, UI chỉ hiển thị tham khảo |
+| Token has no `expires_at` | Link remains usable indefinitely | Record TTL and enforce server-side at completion |
+| Using client clock to decide expiration | Users/adversaries can alter clock | Server/DB is the authoritative clock |
+| Checking only on GET page open | Token may expire before POST submits password | Check **again** right at credential update |
+| Wrong boundary condition `now <= expires_at` | Accepts token right at expiry deadline | Enforce `now < expires_at` |
+| Relying only on cron to purge expired rows | Expired tokens remain usable before cron runs | Check time at redemption; cleanup is only for storage |
+| Using a fixed transaction-start timestamp in long transactions | Could accept expired tokens | Short transactions, current time at final check |
+| 6-digit token with no attempt limits | Can be brute-forced online | Strict rate limits and attempt caps; consider high-entropy tokens |
+| Token has TTL yet can be reused | Replay after successful reset | Atomic claim/consume and revoke related tokens |
+| Storing plaintext reset tokens in DB/logs | DB/log leak grants reset access | Store digest/HMAC, redact URLs, restrict access |
+| GET page open automatically consumes token | Email scanners invalidate links or trigger unwanted state | GET has no side effects; intentional POST completes |
+| Resend merely extends old token indefinitely | Reset authority persists forever | Issue fresh challenge with revoke/count policy |
+| Hashing new password directly with SHA-256 | Easy offline cracking if DB leaks | Salted password KDF with appropriate work factor |
+| Not revoking old sessions/tokens after high-risk reset | Adversary keeps access via session/refresh token | Session revocation/epoch per policy |
+| UI countdown hits 0 while backend still accepts | Violates expectations and potentially security policy | Server enforces TTL; UI timer is informational only |
 
-## 17. Tình huống thực hành
+## 17. Practice Scenarios
 
-### Tình huống A — Trang reset được mở trước lúc hết hạn
+### Scenario A — Reset Page Opened Before Expiration
 
-Token được phát lúc 09:00, TTL 20 phút. Người dùng mở trang lúc 09:19 và gửi mật khẩu mới lúc 09:22.
+A token is issued at 09:00 with a 20-minute TTL. The user opens the page at 09:19 and submits the new password at 09:22.
 
-**Đánh giá:** Nếu không có một cơ chế chuyển đổi quyền có hạn và được thiết kế riêng, yêu cầu hoàn tất lúc 09:22 phải bị từ chối. Việc mở trang trước hạn không kéo dài TTL; kiểm tra lại ở bước commit. Giao diện hướng dẫn xin token mới theo hạn mức.
+**Assessment:** unless a separate, explicitly designed bounded authority handoff exists, the completion request at 09:22 must be rejected. Opening the page before expiry does not extend the TTL; re-check at commit time. The UI should guide requesting a new token within quotas.
 
-### Tình huống B — Email bị trễ 18 phút
+### Scenario B — Email Delayed 18 Minutes
 
-Link có TTL 20 phút nhưng email tới người dùng sau 18 phút. Tỷ lệ reset thất bại cao vì nhiều người dùng mở email quá muộn.
+A link has a 20-minute TTL, yet email arrives after 18 minutes. Failure rates climb because users open mail too late.
 
-**Đánh giá:** Không bỏ kiểm tra thời gian hay dùng ngày đọc email để tính TTL. Theo dõi độ trễ email, xử lý backlog, cân nhắc TTL thực tế hơn theo rủi ro và tạo đường xin link mới có quota. Khi phát link mới, xác định chính sách token cũ rõ ràng.
+**Assessment:** do not remove expiration checks or measure TTL from email open time. Monitor email latency, fix queue backlogs, evaluate a more realistic TTL against risk, and provide a quota-protected resend path. Clarify old-token policy when issuing new links.
 
-### Tình huống C — Hai tab gửi reset cùng token
+### Scenario C — Two Tabs Submit Reset with the Same Token
 
-Người dùng mở hai tab reset, mỗi tab đặt một mật khẩu khác nhau. Cả hai request cùng đọc trạng thái token `unused`.
+A user opens two reset tabs, entering different passwords in each. Both requests read token state as `unused`.
 
-**Đánh giá:** Chỉ một request được claim token và cập nhật credential. Thao tác transaction nguyên tử với điều kiện `consumed_at IS NULL`, `revoked_at IS NULL` và `expires_at > now` phải đảm bảo request còn lại thất bại. Không để cả hai commit rồi báo thành công.
+**Assessment:** only one request may claim the token and update the credential. An atomic transaction checking `consumed_at IS NULL`, `revoked_at IS NULL`, and `expires_at > now` must ensure the other fails. Never let both commit and report success.
 
-### Tình huống D — Mã OTP 6 chữ số với TTL 2 phút
+### Scenario D — 6-Digit OTP with 2-Minute TTL
 
-Đội phát triển cho rằng mã chỉ sống 2 phút nên không cần giới hạn số lần nhập.
+The team thinks a 2-minute lifetime means entry attempt limits are unnecessary.
 
-**Đánh giá:** Sai. OTP 6 chữ số có số ứng viên giới hạn; nếu endpoint nhận rất nhiều request/giây, đối thủ có thể thử lượng lớn trong cửa sổ ngắn. Cần rate limit và số lần thử tối đa theo thử thách/định danh/nguồn, đồng thời cân nhắc cơ chế tăng bảo vệ khi liên tục thất bại.
+**Assessment:** wrong. A 6-digit OTP has a small candidate space; if the endpoint allows high request rates per second, an adversary can try a huge fraction within two minutes. Enforce strict rate limits and max attempts per challenge/identifier/source, plus escalated protections on repeated failures.
 
-### Tình huống E — Resend email làm link cũ tiếp tục sống
+### Scenario E — Resending Email Keeps the Old Link Alive
 
-Mỗi lần người dùng bấm “gửi lại”, hệ thống cập nhật `expires_at` của cùng token thành `now+30 phút` mà không giới hạn resend.
+Every time the user clicks "resend," the system updates the same token's `expires_at` to `now + 30 minutes` with no resend cap.
 
-**Đánh giá:** Token bị duy trì không có điểm kết thúc nếu có thể xin gia hạn liên tục. Nên phát token mới từ CSPRNG, có TTL mới, hạn mức gửi và chính sách thu hồi. Nếu một token cũ còn hiệu lực theo mô hình nhiều token active, nó cũng phải giữ **hạn cuối gốc**, không được tự động kéo dài.
+**Assessment:** the token stays alive forever via repeated extensions. Issue a fresh CSPRNG token with a new TTL, send quotas, and a revocation policy. Even in multi-active-token designs, each older token must retain its **original hard deadline**, never automatically extended.
 
-### Tình huống F — Token đã hết hạn nhưng vẫn tạo password hash
+### Scenario F — Expired Token Still Computes Password Hash
 
-Endpoint nhận token đã quá hạn, vẫn chạy Argon2id trước khi kiểm tra database.
+The endpoint accepts an expired token and runs Argon2id before checking the database.
 
-**Đánh giá:** Đây là chi phí CPU/RAM vô ích và có thể bị dùng để gây DoS. Kiểm tra sơ bộ token/TTL trước KDF, dùng rate limit và pool hữu hạn. Nhưng dù kiểm tra sớm đúng, vẫn phải kiểm tra lại hạn dùng **tại transaction cuối** sau khi hash.
+**Assessment:** this wastes CPU/RAM and creates a DoS vector. Perform a preliminary token/TTL check before the KDF, enforce rate limits, and use a bounded pool. Even with a pre-check, still re-verify expiration **in the final transaction** after hashing.
 
-### Tình huống G — Reset thành công nhưng token khác còn dùng được
+### Scenario G — Reset Succeeds While Other Tokens Remain Usable
 
-Tài khoản có ba link reset chưa hết hạn. Người dùng hoàn tất reset với link A, link B và C vẫn hoạt động.
+An account has three unexpired reset links. The user finishes resetting with link A, while links B and C still work.
 
-**Đánh giá:** Một người giữ link B cũ có thể đặt lại mật khẩu lần nữa. Chính sách an toàn thường vô hiệu các thử thách reset còn lại của tài khoản khi một lần reset thành công. Đồng thời xem xét session/refresh token và thông báo bảo mật.
+**Assessment:** anyone holding old link B could reset the password again. Secure policy normally invalidates remaining reset challenges for the account once one reset succeeds, alongside handling sessions/refresh tokens and security alerts.
 
-### Tình huống H — Reset token và hash mật khẩu bị nhầm lẫn
+### Scenario H — Reset Token and Password Hash Confused
 
-Đội phát triển nghĩ token reset là “mật khẩu mới đã mã hóa”, nên ghi nó vào cột `password_hash` để tiết kiệm một lần KDF.
+The team assumes a reset token is an "encrypted new password" and writes it into `password_hash` to save one KDF call.
 
-**Đánh giá:** Thiết kế sai mục đích. Reset token chỉ chứng minh quyền **thực hiện một thao tác** trong thời gian ngắn. Mật khẩu người dùng mới nhập phải được dẫn xuất qua Argon2id/bcrypt/scrypt/PBKDF2 với **salt mới** và policy hiện hành, không lưu token làm credential lâu dài.
+**Assessment:** misdesigned purpose. A reset token only proves authorization to **perform a short-lived action**. The user's newly entered password must be derived with Argon2id/bcrypt/scrypt/PBKDF2 using a **fresh salt** and current policy—never store the token as a long-term credential.
 
-## 18. Bộ kiểm thử nghiệm thu thời hạn reset
+## 18. Acceptance Test Suite for Reset Expiration
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Token vừa phát hành, đúng purpose, account hợp lệ | Cho phép đặt mật khẩu mới trong thời hạn nếu các điều kiện khác đạt |
-| `now = expires_at - 1 ms` | Chưa hết hạn nếu chưa dùng/bị revoke |
-| `now = expires_at` | **Từ chối** |
-| `now = expires_at + 1 ms` | **Từ chối** |
-| Client tự chỉnh giờ đồng hồ | Không kéo dài được quyền sử dụng token |
-| Trang mở trước hạn, POST sau hạn | Từ chối tại bước hoàn tất, không đổi credential |
-| Transaction bắt đầu trước hạn và kéo dài qua hạn | Kiểm tra final time không chấp nhận token đã hết hạn |
-| Cleanup job chưa xóa token quá hạn | Token vẫn bị từ chối |
-| Token đã consumed nhưng TTL chưa hết | Từ chối lần dùng tiếp theo |
-| Hai request dùng cùng token đồng thời | Tối đa một commit đổi credential thành công |
-| Resend theo chính sách một token active | Token mới có TTL mới; token cũ bị revoke ngay |
-| Email đến sai thứ tự | Hành vi đúng chính sách, thông báo hữu ích và không chấp nhận link bị revoke |
-| Tạo token có entropy cao và mã hóa URL-safe | Token dùng được khi còn hạn, không lộ token qua log hoặc database plaintext |
-| Mã OTP ngắn nhập sai liên tục | Rate limit/số lần thử được áp dụng dù TTL ngắn |
-| Đổi mật khẩu qua đường khác | Token reset cũ bị thu hồi theo chính sách |
-| Token bị sửa, sai mục đích hoặc thuộc account khác | Từ chối, không làm lộ nội dung account |
-| GET link do email scanner | Không consume token/đổi credential/cấp phiên |
-| POST khi token hợp lệ, DB cập nhật thất bại | Transaction rollback, không consume token như reset thành công |
-| Token hết hạn trong lúc password KDF chạy | Không commit reset, không ghi hash thay thế |
-| Hash mới sau reset | Salt CSPRNG mới, work factor hiện hành, verify mật khẩu mới đúng |
-| Reset sau sự cố chiếm quyền | Chính sách revocation phiên/token hoạt động, có audit và thông báo |
-| Email không tồn tại và email có account | Client không dễ liệt kê tài khoản qua phản hồi, trạng thái HTTP hoặc timing |
-| Tải request reset tăng mạnh | Rate limit, quota email, queue/KDF pool giữ tài nguyên trong ngân sách |
-| Kiểm tra log/analytics/backup | Không có plaintext password, raw reset token hoặc pepper |
+| Newly issued token, matching purpose, valid account | Allows setting new password within lifetime if other checks pass |
+| `now = expires_at - 1 ms` | Not expired if unused/unrevoked |
+| `now = expires_at` | **Rejected** |
+| `now = expires_at + 1 ms` | **Rejected** |
+| Client alters local clock | Cannot extend token validity |
+| Page opened before expiry, POST after expiry | Rejected at completion step; credential unchanged |
+| Transaction starts before expiry and drags past expiry | Final time check rejects expired token |
+| Cleanup job has not yet purged expired tokens | Token is still rejected |
+| Consumed token whose TTL has not elapsed | Subsequent use rejected |
+| Two concurrent requests using the same token | At most one commit updates the credential |
+| Resend under single-active-token policy | New token gets new TTL; old token revoked immediately |
+| Emails arrive out of order | Policy-compliant behavior, helpful message, revoked link rejected |
+| High-entropy token with URL-safe encoding | Works while valid; never leaked in logs or plaintext DB |
+| Repeated wrong entries for short OTP | Rate limit / attempt cap enforced despite short TTL |
+| Password changed via another path | Old reset tokens revoked per policy |
+| Tampered token, wrong purpose, or wrong account | Rejected without leaking account details |
+| Email scanner issues GET on link | Does not consume token, change credential, or grant session |
+| POST with valid token, DB update fails | Transaction rolls back; token not consumed as successful |
+| Token expires while password KDF is running | Does not commit reset or overwrite hash |
+| New hash after reset | Fresh CSPRNG salt, current work factor, verifies new password |
+| Reset after account compromise | Session/token revocation policy triggers, with audit and notice |
+| Nonexistent email vs. account email | Client cannot easily enumerate accounts via response, HTTP status, or timing |
+| Spike in reset request traffic | Rate limits, email quotas, queue/KDF pools stay within budget |
+| Inspect logs/analytics/backups | No plaintext passwords, raw reset tokens, or peppers |
 
-Khi thử thời hạn, **không nên dùng test ngủ thật 20 phút** rồi kiểm tra một lần. Dùng **đồng hồ có thể điều khiển trong test** hoặc nguồn thời gian giả lập đáng tin để tạo các ca trước/đúng/sau mốc hết hạn, đồng thời kiểm thử race ở database. Trong integration test, bảo đảm logic thời gian của cả app và DB dùng cùng chính sách.
+When testing expiration, **do not write tests that actually sleep 20 minutes** for a single assertion. Use a **controllable test clock** or reliable mocked time source to test before, exactly at, and after expiry, along with database race tests. In integration tests, ensure app and DB time logic follow the same policy.
 
-## 19. Checklist thiết kế trước khi đưa vào production
+## 19. Production Readiness Design Checklist
 
-- [ ] Reset token có `issued_at`, `expires_at`, purpose/account binding và trạng thái consumed/revoked được kiểm soát.
-- [ ] TTL được chọn theo rủi ro và độ trễ kênh gửi, không lấy một con số minh họa làm chuẩn chung.
-- [ ] Thời hạn được kiểm tra bởi **server** ở POST hoàn tất và trong bước cập nhật credential nguyên tử, không chỉ ở GET/UI.
-- [ ] Điều kiện biên `now >= expires_at` được xem là hết hạn, có test trước/đúng/sau mốc.
-- [ ] Không dựa vào client clock, cron cleanup hoặc một timestamp transaction đã lỗi thời để quyết định quyền.
-- [ ] Token ngẫu nhiên đủ entropy từ CSPRNG; nếu dùng OTP ngắn, có hạn mức thử đoán chặt.
-- [ ] Token có thể sử dụng **tối đa một lần**, chống replay và xử lý request cạnh tranh bằng transaction.
-- [ ] Token lưu trong database ở dạng digest/HMAC thích hợp, raw token không được ghi vào log/analytics/backups.
-- [ ] GET link không tự consume token hoặc đổi mật khẩu; trang reset có HTTPS, bảo vệ referrer/cache/third-party script.
-- [ ] Resend có quota, phát token mới và chiến lược revoke token cũ hoặc đa token active được mô tả rõ.
-- [ ] Token hết hạn/bị dùng/bị thu hồi đều từ chối; phản hồi bên ngoài không lộ account hay trạng thái nhạy cảm.
-- [ ] Email delivery latency, tỷ lệ reset hết hạn, queue và lỗi gửi được giám sát để hỗ trợ trải nghiệm người dùng.
-- [ ] Mật khẩu mới được hash bằng Argon2id/bcrypt/scrypt/PBKDF2 được phê duyệt với **salt mới**, không có plaintext trong lưu trữ bền vững.
-- [ ] Có hạn mức CPU/RAM cho password KDF và rate limit, không giảm work factor vì quá tải.
-- [ ] Reset thành công thu hồi token khác/phiên/token đăng nhập theo chính sách, không tự bỏ qua MFA.
-- [ ] Có audit/outbox và cơ chế xử lý lỗi nhất quán, không báo thành công khi chưa commit.
-- [ ] Đã kiểm thử clock skew, email chậm, gửi lại, race, GET scanner, token replay, KMS/DB lỗi và account enumeration.
+- [ ] Reset tokens have `issued_at`, `expires_at`, purpose/account binding, and controlled consumed/revoked states.
+- [ ] TTL is chosen for risk and channel latency rather than copying an illustrative number blindly.
+- [ ] Expiration is verified by the **server** on completion POST and inside the atomic credential update, not just on GET/UI.
+- [ ] Boundary `now >= expires_at` is treated as expired, with tests before, at, and after the cutoff.
+- [ ] Decisions never depend on client clocks, cron cleanup, or stale transaction-start timestamps.
+- [ ] Tokens use high CSPRNG entropy; short OTPs enforce strict guessing limits.
+- [ ] Tokens are usable **at most once**, blocking replay and concurrent races via transactions.
+- [ ] Tokens are stored in the database as an appropriate digest/HMAC; raw tokens never enter logs, analytics, or backups.
+- [ ] GET link opens never consume tokens or change passwords; reset page enforces HTTPS and protects referrer/cache/third-party scripts.
+- [ ] Resends have quotas, issue new tokens, and follow an explicit old-token revocation or multi-active-token policy.
+- [ ] Expired, used, and revoked tokens are rejected; external responses leak neither accounts nor sensitive state.
+- [ ] Email delivery latency, expired-reset rates, queues, and delivery failures are monitored to support user experience.
+- [ ] New passwords are hashed with approved Argon2id/bcrypt/scrypt/PBKDF2 and a **fresh salt**, with no plaintext persisted.
+- [ ] CPU/RAM concurrency limits exist for password KDFs alongside rate limits, without lowering work factors under load.
+- [ ] Successful reset revokes other tokens/sessions/login tokens per policy without automatically bypassing MFA.
+- [ ] Auditing/outbox and consistent error handling exist, never reporting success before commit.
+- [ ] Clock skew, slow mail, resends, races, GET scanners, token replay, KMS/DB failures, and account enumeration have all been tested.
 
-**Kết luận:** **Thời hạn reset** là giới hạn quyền sử dụng của một thử thách khôi phục, không phải chỉ là đồng hồ đếm ngược trên trang web. Một link reset an toàn phải có TTL được tính từ nguồn thời gian máy chủ tin cậy, **hết hạn đúng mốc**, được kiểm tra lại ngay lúc commit và **không thể dùng lần thứ hai**. Việc gửi lại nên tạo thử thách mới theo hạn mức, và việc đặt mật khẩu mới vẫn phải dùng password KDF có **salt ngẫu nhiên riêng cùng work factor được phê duyệt**. Kết hợp token đủ entropy, giới hạn thử, bảo vệ URL/email, transaction nguyên tử và quản lý phiên sau khôi phục giúp quy trình đặt lại mật khẩu an toàn mà vẫn vận hành được cho người dùng hợp lệ.
+**Conclusion:** **Reset expiration** bounds the authorization lifetime of a recovery challenge, not merely a countdown timer on a web page. A secure reset link must derive its TTL from a trusted server clock, **expire strictly at the cutoff**, re-verify at commit time, and **never succeed a second time**. Resends should issue fresh challenges under quotas, and setting a new password still requires a password KDF with a **unique random salt and approved work factor**. Combining high-entropy tokens, attempt limits, URL/email protection, atomic transactions, and post-recovery session management keeps the password reset flow secure while remaining usable for legitimate users.

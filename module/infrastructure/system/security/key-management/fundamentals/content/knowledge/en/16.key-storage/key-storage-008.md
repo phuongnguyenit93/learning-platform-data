@@ -1,271 +1,271 @@
 # Virtual HSM
 
-> **Chương:** Key storage  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Key storage  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. Virtual HSM là gì?
+## 1. What Is a Virtual HSM?
 
-**Virtual HSM (HSM ảo)** là thuật ngữ dùng cho một **môi trường hoặc dịch vụ cung cấp khả năng quản lý và sử dụng khóa theo giao diện HSM nhưng được trừu tượng hóa thành một đơn vị logic**, chẳng hạn một partition, tenant, instance hoặc dịch vụ được tạo trên hạ tầng dùng chung. Chữ “virtual” mô tả **cách phân bổ, trình bày hoặc vận hành tài nguyên**; **không tự chứng minh vật liệu khóa đang được bảo vệ bằng phần cứng chuyên dụng**.
+**Virtual HSM** is a term referring to an **environment or service that provides HSM-style key management and usage interfaces abstracted into a logical unit**, such as a partition, tenant, instance, or service provisioned atop shared infrastructure. The word "virtual" describes **how resources are allocated, presented, or operated**; **it does not by itself prove key material is protected by dedicated hardware**.
 
-Hai hệ thống đều có thể được quảng bá là “virtual HSM” nhưng có ranh giới an ninh rất khác nhau:
+Two systems may both be marketed as a "virtual HSM" yet carry vastly different security boundaries:
 
-1. Một **partition HSM logic** nằm trên **HSM vật lý**: nhiều ứng dụng/tenant có vùng khóa riêng, nhưng những kiểm soát vật lý và mật mã có thể do phần cứng nền cung cấp.
-2. Một **software HSM** chạy trong VM/container: chương trình mô phỏng một số giao diện, ví dụ PKCS#11, và cất key material trong bộ nhớ/đĩa của hệ điều hành. Nó **không trở thành thiết bị chống can thiệp vật lý** chỉ vì tên chứa “HSM”.
+1. A **logical HSM partition** on a **physical HSM**: multiple apps/tenants get isolated key spaces, while physical and cryptographic controls are provided by the underlying hardware.
+2. A **software HSM** running inside a VM/container: software emulates interfaces such as PKCS#11 and stores key material in OS memory/disk. It **does not become a physically tamper-resistant appliance** simply by having "HSM" in its name.
 
-Ngoài ra còn có **managed HSM service** và các kiến trúc kết hợp HSM vật lý, phân vùng logic, dịch vụ mạng, phần mềm quản trị và KMS. Có nhà cung cấp dùng “virtual HSM” làm tên sản phẩm riêng. Vì vậy, khi đánh giá một giải pháp, phải hỏi: **mô hình triển khai thực tế là gì, key material nằm trong security boundary nào, ai có thể trích xuất và cơ chế nào thực thi điều đó?**
+There are also **managed HSM services** and hybrid architectures combining physical HSMs, logical partitioning, network services, management software, and KMS. Some vendors even use "virtual HSM" as a proprietary product name. Thus, when evaluating any solution, ask: **what is the real deployment model, within what security boundary does key material live, who can extract it, and what enforces that restriction?**
 
-### Ví dụ mở đầu
+### Opening Example
 
-Một nền tảng thanh toán có ba tenant cần giữ **private signing key** tách biệt. Thay vì cấp một thiết bị HSM vật lý cho mỗi tenant, đơn vị vận hành tạo ba **logical partitions** trên cụm HSM có hỗ trợ phân tách phù hợp. Mỗi tenant thấy key store và quyền riêng; ứng dụng ký thông qua API hoặc PKCS#11. Tuy nhiên, **một lỗi phân quyền giữa các partition, quyền quản trị hạ tầng quá rộng hoặc sự cố firmware** vẫn có thể ảnh hưởng toàn hệ thống. Logical isolation phải được **kiểm chứng theo mô hình đe dọa và bảo đảm của nhà cung cấp**, không chỉ tin vào số lượng partition.
+A payments platform has three tenants requiring separate **private signing keys**. Rather than dedicating one physical HSM appliance per tenant, operations creates three **logical partitions** on an HSM cluster supporting proper isolation. Each tenant sees its own key store and permissions; applications sign via an API or PKCS#11. However, **a misconfigured cross-partition permission, overly broad infrastructure admin access, or a firmware bug** can still affect the entire system. Logical isolation must be **verified against the threat model and vendor assurances**, not trusted merely by counting partitions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **virtual HSM, HSM partition, software HSM/emulator, remote HSM, managed HSM và KMS**.
-- Nhận diện **hardware security boundary**, nguy cơ từ hypervisor/OS, tenant isolation và quyền quản trị.
-- Thiết kế lưu trữ **DEK/KEK, private signing key, HMAC/PSK**, key generation, non-extractability và vòng đời khóa.
-- Hiểu giao diện **PKCS#11, JCA/JCE, KMIP, REST/KMS API**, cùng ví dụ **Java 17 sử dụng provider PKCS#11**.
-- Đánh giá **HA, backup, disaster recovery, latency, audit, access control, quorum approval** và sự cố.
-- Biết vì sao **cùng chức năng `Sign` hoặc `Unwrap` không có nghĩa cùng mức bảo đảm bảo mật**.
+- Distinguish **virtual HSM, HSM partition, software HSM/emulator, remote HSM, managed HSM, and KMS**.
+- Identify **hardware security boundaries**, hypervisor/OS risks, tenant isolation, and administrative privileges.
+- Design storage for **DEKs/KEKs, private signing keys, HMACs/PSKs**, key generation, non-extractability, and key lifecycles.
+- Understand **PKCS#11, JCA/JCE, KMIP, and REST/KMS APIs**, plus a **Java 17 example using a PKCS#11 provider**.
+- Evaluate **HA, backups, disaster recovery, latency, auditing, access control, quorum approvals**, and incidents.
+- Explain why **identical `Sign` or `Unwrap` functionality does not imply identical security assurance**.
 
-## 2. HSM vật lý và HSM ảo khác nhau như thế nào?
+## 2. How Do Physical HSMs and Virtual HSMs Differ?
 
-**HSM (Hardware Security Module)** là thiết bị/module mật mã được thiết kế để bảo vệ vật liệu khóa và thực hiện một số thao tác trong **ranh giới bảo mật xác định**. HSM có thể có kiểm soát phần cứng, cơ chế phát hiện can thiệp, phân vai vận hành và hạn chế trích xuất khóa, tùy loại thiết bị và cấu hình.
+An **HSM (Hardware Security Module)** is a cryptographic device/module designed to protect key material and execute selected operations inside a **defined security boundary**. HSMs can include hardware controls, tamper detection, operator role separation, and extraction restrictions, depending on device and configuration.
 
-**Virtualization** tạo ra một hoặc nhiều đơn vị sử dụng logic trên hạ tầng nền. Nó có thể áp dụng ở nhiều lớp:
+**Virtualization** creates one or more logical consumption units over underlying infrastructure. It can apply at different layers:
 
-| Mô hình | Điều đang được “ảo hóa” | Key material ở đâu? | Điều không thể suy ra chỉ từ tên |
+| Model | What Is Being "Virtualized"? | Where Does Key Material Reside? | What Cannot Be Inferred from the Name Alone |
 | --- | --- | --- | --- |
-| **HSM vật lý chuyên dụng** | Không nhất thiết có nhiều tenant | Trong thiết bị/HSM boundary theo cấu hình | Mọi khóa đều không xuất được hoặc tất cả API đều đã an toàn |
-| **Partition / virtual HSM trên HSM vật lý** | Slot, partition, domain, tenant hoặc crypto service logic | Có thể trong HSM vật lý dùng chung với ranh giới đã công bố | Cách ly vật lý độc lập cho từng tenant |
-| **Managed HSM service** | Lớp dịch vụ, vận hành, API và/hoặc partition | Phụ thuộc kiến trúc và bảo đảm dịch vụ cụ thể | Khách hàng sở hữu riêng một thiết bị phần cứng |
-| **Remote/network HSM** | API sử dụng từ máy khác | Trong HSM từ xa nếu đây thực sự là thiết bị HSM | Kênh mạng, client IAM và signer không bị lạm dụng |
-| **Software HSM / emulator** | Giao diện và đối tượng khóa được mô phỏng bằng phần mềm | RAM/đĩa của VM/container/host, có thể được mã hóa ở trạng thái nghỉ | Chống can thiệp vật lý hoặc non-extractability tương đương HSM |
-| **KMS dựa trên HSM** | Truy cập khóa qua API quản lý ở mức cao | Tùy key type và nhà cung cấp; có thể dùng HSM cho root/wrapping | Mọi phép mã hóa dữ liệu đều thực hiện trong HSM |
+| **Dedicated physical HSM** | Not necessarily multi-tenant | Inside the device/HSM boundary per config | That every key is non-exportable or every API is secure |
+| **Partition / virtual HSM on physical HSM** | Logical slots, partitions, domains, tenants, or crypto services | May reside inside a shared physical HSM with stated isolation | Independent physical isolation per tenant |
+| **Managed HSM service** | Service layer, operations, APIs, and/or partitions | Depends on architecture and specific service assurances | That the customer owns a dedicated physical device |
+| **Remote/network HSM** | API access from other hosts | Inside the remote HSM if genuinely backed by hardware | That the network channel, client IAM, and signers cannot be abused |
+| **Software HSM / emulator** | Interfaces and key objects emulated in software | RAM/disk of VM/container/host, possibly encrypted at rest | Physical tamper resistance or HSM-grade non-extractability |
+| **HSM-backed KMS** | High-level managed key access APIs | Depends on key type and provider; may use HSM for root/wrapping | That every data-encryption call executes inside the HSM |
 
-**Đừng đánh đồng “virtual HSM” với “SoftHSM”.** Các software token như SoftHSM hữu ích cho học tập, phát triển hoặc kiểm thử PKCS#11, nhưng **không tự cung cấp bảo đảm chống trích xuất khi host bị chiếm** như một hardware boundary được đánh giá.
+**Do not equate "virtual HSM" with "SoftHSM."** Software tokens like SoftHSM are useful for learning, development, or testing PKCS#11, yet **cannot provide extraction resistance when the host is compromised** comparable to an evaluated hardware boundary.
 
-### 2.1. Những câu hỏi xác minh đầu tiên
+### 2.1. First Verification Questions to Ask
 
-1. Nhà cung cấp gọi “virtual” cho **partition phần cứng**, **VM chạy phần mềm**, hay **API managed service**?
-2. Vật liệu private/secret key có từng xuất hiện ở **host application, hypervisor, disk snapshot hoặc backup không**?
-3. Thuộc tính `non-extractable` được **thực thi bởi module nào**, có ngoại lệ export wrapped/backup không?
-4. Một quản trị viên host, cloud control plane, KMS admin hoặc HSM security officer có thể làm gì?
-5. Sự cô lập tenant được hỗ trợ bằng **cơ chế kỹ thuật và chứng cứ nào**?
-6. Mức chứng nhận/assurance được công bố áp dụng cho **phần cứng, firmware, phần mềm, cấu hình, partition và operation nào**?
+1. Does the vendor use "virtual" for a **hardware partition**, a **VM running software**, or a **managed service API**?
+2. Does private/secret key material ever appear in the **application host, hypervisor, disk snapshots, or backups**?
+3. Which **module enforces** the `non-extractable` attribute, and are there wrapped/backup export exceptions?
+4. What actions can a host admin, cloud control-plane admin, KMS admin, or HSM security officer take?
+5. By which **technical mechanisms and evidence** is tenant isolation enforced?
+6. Which exact **hardware, firmware, software, configurations, partitions, and operations** are covered by published certifications/assurances?
 
-Nếu không trả lời được, nên đánh dấu những thuộc tính đó là **chưa xác minh**, không mặc định đánh giá sản phẩm là “an toàn như HSM vật lý”.
+If these questions cannot be answered, mark those properties as **unverified**—never assume the product equals "physical-HSM security."
 
-## 3. Virtual HSM giải quyết nhu cầu gì?
+## 3. What Need Does a Virtual HSM Address?
 
-Một hạ tầng HSM vật lý không nhất thiết phải gắn cố định với đúng một ứng dụng. Virtual HSM hoặc partition có thể giúp **phân bổ tài nguyên mật mã** cho nhiều team/tenant mà vẫn cung cấp API quản lý khóa quen thuộc.
+A physical HSM infrastructure need not be permanently locked to a single application. A virtual HSM or partition helps **allocate cryptographic resources** across multiple teams/tenants while presenting familiar key-management APIs.
 
-### Lợi ích tiềm năng
+### Potential Benefits
 
-- **Tách namespace/key store:** tenant A không thấy key handles của tenant B nếu policy/isolation đúng.
-- **Phân quyền theo dịch vụ:** team thanh toán chỉ được `Sign`, team lưu trữ chỉ được `Wrap/Unwrap` đối với khóa được cấp.
-- **Tái sử dụng hạ tầng:** một cụm HSM vật lý có thể phục vụ nhiều môi trường logic theo năng lực phần cứng.
-- **Tự động hóa provisioning:** tạo partition/token, cấp key references, policies, audit và rotation qua API khi được hỗ trợ.
-- **Mở rộng vận hành:** HA cluster, các vùng/khu vực được quản trị, backup và giám sát tập trung.
-- **Tích hợp dễ hơn:** ứng dụng có thể dùng JCA/JCE, PKCS#11 hoặc KMS client thay vì tự quản raw keys trong file cấu hình.
+- **Namespace/key-store separation:** tenant A cannot see tenant B's key handles when policies/isolation hold.
+- **Per-service authorization:** payments team gets `Sign` only; storage team gets `Wrap`/`Unwrap` only on assigned keys.
+- **Infrastructure reuse:** one physical HSM cluster can serve multiple logical environments up to hardware limits.
+- **Provisioning automation:** create partitions/tokens, issue key references, policies, audits, and rotation via APIs where supported.
+- **Operational scale:** HA clusters, managed regions/zones, centralized backups, and monitoring.
+- **Simpler integration:** apps use JCA/JCE, PKCS#11, or KMS clients rather than managing raw keys in config files.
 
-### Đổi lại là gì?
+### What Are the Trade-Offs?
 
-- **Shared infrastructure risk:** lỗi firmware, cấu hình hoặc quản trị chung có thể ảnh hưởng nhiều tenant.
-- **Phụ thuộc control plane:** identity, provisioner, broker, API gateway và HSM admin trở thành điểm kiểm soát quan trọng.
-- **Giới hạn cơ chế riêng theo partition:** một số thuộc tính/key type/operation không giống nhau giữa vendor.
-- **Hiệu năng và khả dụng:** crypto operation phải đi qua mạng/provider, có contention, rate limit hoặc quota.
-- **Chi phí kiểm chứng:** cần đánh giá vùng tin cậy, hoạt động khôi phục và chứng cứ compliance thay vì chỉ so sánh API.
+- **Shared infrastructure risk:** firmware bugs, misconfigurations, or shared-admin errors can affect multiple tenants.
+- **Control-plane dependency:** identity, provisioners, brokers, API gateways, and HSM admins become critical control points.
+- **Per-partition mechanism limits:** supported attributes, key types, and operations differ across vendors.
+- **Performance and availability:** crypto operations traverse networks/providers, facing contention, rate limits, or quotas.
+- **Verification cost:** requires evaluating trust boundaries, recovery workflows, and compliance evidence rather than merely comparing APIs.
 
-**Mục tiêu thiết kế không phải “ảo hóa càng nhiều càng tốt” mà là bảo vệ key material và thao tác đúng với mức rủi ro của dữ liệu.**
+**The design goal is not "virtualize as much as possible," but protecting key material and operations commensurate with data risk.**
 
-## 4. Kiến trúc tham khảo của một virtual HSM
+## 4. Reference Architecture of a Virtual HSM
 
 ~~~mermaid
 flowchart TD
-    ServiceA[Ứng dụng A / Tenant A] --> Identity[Identity + IAM / approval]
-    ServiceB[Ứng dụng B / Tenant B] --> Identity
+    ServiceA[Application A / Tenant A] --> Identity[Identity + IAM / approval]
+    ServiceB[Application B / Tenant B] --> Identity
     Identity --> Broker[HSM client / API gateway / PKCS#11 library]
     Broker --> Transport[mTLS / authenticated channel]
     Transport --> VHA[Virtual partition A]
     Transport --> VHB[Virtual partition B]
-    subgraph TrustBoundary["HSM physical/security boundary nếu kiến trúc hỗ trợ"]
+    subgraph TrustBoundary["HSM physical/security boundary if architecture supports"]
         VHA --> KeysA[Private/secret key objects A]
         VHB --> KeysB[Private/secret key objects B]
     end
-    Broker --> Audit[Audit và monitoring]
+    Broker --> Audit[Audit and monitoring]
     VHA --> Audit
     VHB --> Audit
     Control[Control plane / security officers] --> VHA
     Control --> VHB
 ~~~
 
-Sơ đồ là **một kiến trúc có partition logic được phần cứng bảo vệ**; không được áp sơ đồ này cho một VM chỉ chạy software token. Trong mô hình phần mềm, ranh giới chứa `KeysA/KeysB` có thể là **host/VM/container**, nơi hệ điều hành và hypervisor có thể quan sát vật liệu.
+This diagram depicts **an architecture with hardware-protected logical partitions**; never apply this diagram to a VM running only a software token. In software models, the boundary containing `KeysA`/`KeysB` is the **host/VM/container**, where the OS and hypervisor can observe material.
 
-### 4.1. Control plane và data plane
+### 4.1. Control Plane vs. Data Plane
 
-**Control plane** quản lý provisioning, tenant/partition, key policy, role, backup, audit config, phiên bản firmware, rotation và lifecycle state. Nó cần quyền quản trị mạnh nhưng **không nên mặc nhiên có quyền ký/giải mã dữ liệu nghiệp vụ**.
+**Control plane** manages provisioning, tenants/partitions, key policies, roles, backups, audit configs, firmware versions, rotation, and lifecycle states. It requires high administrative rights yet **should not automatically hold permission to sign or decrypt business data**.
 
-**Data plane** thực hiện `GenerateKey`, `Sign`, `Verify`, `Encrypt`, `Decrypt`, `Wrap`, `Unwrap` hoặc một tập operation được nhà cung cấp hỗ trợ. Việc client gọi được API **không có nghĩa thao tác ấy được thực hiện trong HSM**; cần kiểm tra provider selection và key object thực tế.
+**Data plane** executes `GenerateKey`, `Sign`, `Verify`, `Encrypt`, `Decrypt`, `Wrap`, `Unwrap`, or provider-supported operations. Successfully calling an API **does not prove execution occurred inside the HSM**; verify provider selection and actual key objects.
 
-### 4.2. Điểm kết thúc giao thức bảo mật
+### 4.2. Protocol Security Termination Points
 
-Khi application gọi remote HSM qua mạng, cần biết **TLS/mTLS kết thúc ở đâu**. Nếu TLS kết thúc tại gateway không nằm trong hardware boundary, gateway có thể thấy **request metadata và payload được gửi tới đó**, tùy giao thức. Đối với thao tác ký, nội dung được ký có thể qua gateway; với thao tác decrypt, plaintext có thể được trả về ứng dụng.
+When calling a remote HSM over the network, check **where TLS/mTLS terminates**. If TLS terminates at a gateway outside the hardware boundary, that gateway can observe **request metadata and submitted payloads**, depending on the protocol. For signing, signable content may pass through the gateway; for decryption, plaintext may return to the application.
 
-**Không nên tuyên bố “không bao giờ có plaintext ngoài HSM”** nếu kiến trúc thực sự trả plaintext ra client. Phải phân loại riêng **key material**, **input/output của phép mật mã** và **audit metadata**.
+**Never claim "plaintext never exists outside the HSM"** if the architecture returns plaintext to clients. Classify **key material**, **cryptographic inputs/outputs**, and **audit metadata** separately.
 
-## 5. Security boundary và bảo đảm bảo mật
+## 5. Security Boundaries and Assurances
 
-Đánh giá một virtual HSM nên bắt đầu từ **threat model**, không phải danh sách tính năng.
+Evaluating a virtual HSM should begin with a **threat model**, not a feature checklist.
 
-| Đối thủ/tình huống | Câu hỏi bảo mật | Biện pháp liên quan |
+| Adversary / Scenario | Security Question | Relevant Controls |
 | --- | --- | --- |
-| Host VM bị chiếm | Attacker có đọc raw key/keystore/snapshot không? | Hardware-backed boundary thực sự, hạn chế xuất, hardening |
-| HSM API credential bị chiếm | Attacker có thể gọi `Sign/Unwrap` trái phép không? | IAM, authorization theo nghiệp vụ, quota, audit |
-| Admin control plane lạm quyền | Có thể sửa policy, tạo partition, cấp access không? | Separation of duties, quorum, approval và log độc lập |
-| Tenant A tấn công tenant B | Key handles, session, quotas có bị chia sẻ sai không? | Partition isolation, access tests, vendor evidence |
-| Mạng bị nghe lén/MITM | Có thể đánh cắp credential hoặc thay request không? | Authenticated transport, mTLS, identity binding |
-| Key export/backup bị lộ | Có bản sao secret dưới dạng có thể giải mã không? | Wrapped backup, root protection, custody và restore tests |
-| Firmware/provider lỗi | Có thể tạo key yếu hoặc leak qua operation không? | Bản vá, kiểm soát phiên bản, assurance, incident playbook |
-| Sự cố vùng/cluster | Khóa còn khả dụng khi HSM node mất không? | Replication/HA theo cơ chế hỗ trợ, DR rehearsal |
-| Software HSM trên host bị lấy | Raw key có thể lấy từ RAM/disk không? | Giới hạn dùng software token cho dev/test hoặc threat model phù hợp |
+| Host VM compromised | Can attacker read raw keys/keystores/snapshots? | Genuine hardware-backed boundary, export restrictions, hardening |
+| HSM API credential stolen | Can attacker invoke unauthorized `Sign`/`Unwrap`? | IAM, business authorization, quotas, auditing |
+| Control-plane admin abuse | Can they alter policies, create partitions, grant access? | Separation of duties, quorum, approvals, independent logs |
+| Tenant A attacks tenant B | Are key handles, sessions, or quotas mis-shared? | Partition isolation, access tests, vendor evidence |
+| Network sniffing/MITM | Can credentials be stolen or requests altered? | Authenticated transport, mTLS, identity binding |
+| Key export/backup leaked | Are secret copies decryptable? | Wrapped backups, root protection, custody, restore tests |
+| Firmware/provider flaw | Can weak keys be created or leaked via operations? | Patching, version control, assurance, incident playbooks |
+| Zone/cluster outage | Do keys stay available when an HSM node fails? | Supported replication/HA, DR rehearsals |
+| Software HSM on host stolen | Can raw keys be pulled from RAM/disk? | Limit software tokens to dev/test or suitable threat models |
 
-### 5.1. Non-extractable là thuộc tính được thực thi
+### 5.1. Non-Extractability Is an Enforced Attribute
 
-Một key có thể có **chính sách không xuất được**. Trong PKCS#11, có các thuộc tính như:
+A key can carry a **non-extractable policy**. In PKCS#11, relevant attributes include:
 
-- `CKA_PRIVATE`: đối tượng riêng tư, thường cần login phù hợp để truy cập.
-- `CKA_SENSITIVE`: hạn chế việc đọc giá trị bí mật của khóa.
-- `CKA_EXTRACTABLE`: xác định khả năng trích xuất key material theo semantics và chính sách của token.
-- `CKA_NEVER_EXTRACTABLE`, `CKA_ALWAYS_SENSITIVE`: một số chỉ báo thuộc tính/lịch sử do token hỗ trợ.
-- `CKA_TOKEN`: đối tượng tồn tại trên token thay vì chỉ trong session.
+- `CKA_PRIVATE`: private object, generally requiring proper login to access.
+- `CKA_SENSITIVE`: restricts reading the key's secret value via APIs.
+- `CKA_EXTRACTABLE`: governs whether material can be extracted/wrapped per token semantics and policy.
+- `CKA_NEVER_EXTRACTABLE`, `CKA_ALWAYS_SENSITIVE`: historical/attribute flags tracked by the token.
+- `CKA_TOKEN`: object persists on the token rather than session-only.
 
-**Không được suy ra phần cứng chống can thiệp chỉ từ các thuộc tính PKCS#11**: một phần mềm mô phỏng token cũng có thể báo những flags đó, trong khi privileged host vẫn kiểm soát bộ nhớ/tệp chứa key. Bằng chứng mạnh cần ranh giới bảo vệ, implementation và cấu hình thật.
+**Never infer tamper-resistant hardware solely from PKCS#11 attributes**: a software-emulated token can report the same flags while a privileged host still controls the memory/files holding keys. Strong assurance requires the real boundary, implementation, and configuration.
 
-**Không xuất key để thử xem nó có xuất được không đối với khóa production nhạy cảm.** Thử negative path bằng key thử nghiệm và cơ chế API được phê duyệt; xem vendor attestation và thuộc tính.
+**Never attempt to export a sensitive production key just to test whether it is exportable.** Run negative tests with dedicated test keys and approved APIs; inspect vendor attestations and attributes.
 
-### 5.2. FIPS 140-2/140-3 và điều kiện đánh giá
+### 5.2. FIPS 140-2/140-3 and Evaluation Scope
 
-Các tiêu chuẩn **FIPS 140** liên quan yêu cầu/bảo đảm cho **cryptographic module** trong phạm vi được đánh giá. Không phải mọi phần của cloud service, gateway, VM hoặc workflow đều nằm trong ranh giới đánh giá.
+**FIPS 140** standards govern requirements/assurances for **cryptographic modules** within an evaluated perimeter. Not every part of a cloud service, gateway, VM, or workflow lies inside that perimeter.
 
-Một tuyên bố về compliance cần đối chiếu:
+Compliance claims must verify:
 
-1. **Module, phiên bản và cấu hình** nào thực sự nằm trong phạm vi.
-2. **Chế độ hoạt động**, firmware/software và cơ chế mật mã được phép.
-3. Key generation, key storage, key use và backup đi qua đường nào.
-4. Tenant partition có nằm trong **security boundary/assurance** được công bố không.
-5. Những yêu cầu của tổ chức ngoài FIPS (IAM, recovery, audit, data authorization) đã được giải quyết chưa.
+1. Exact **module, version, and configuration** inside scope.
+2. **Operating mode**, firmware/software, and permitted cryptographic mechanisms.
+3. Paths taken by key generation, storage, usage, and backups.
+4. Whether tenant partitions lie inside the published **security boundary/assurance**.
+5. Whether non-FIPS organizational controls (IAM, recovery, auditing, data authorization) are also satisfied.
 
-**HSM được đánh giá không làm toàn bộ ứng dụng tự động đạt chứng nhận.** Tương tự, software HSM dùng thư viện mã hóa có module được đánh giá không tự biến VM thành một hardware HSM.
+**An evaluated HSM does not automatically certify the whole application.** Likewise, a software HSM linking an evaluated crypto library does not turn a VM into a hardware HSM.
 
-## 6. Các loại phân tách tenant và giới hạn của virtualization
+## 6. Types of Tenant Separation and Limits of Virtualization
 
-“Tenant isolation” có thể chỉ một số loại bảo vệ khác nhau:
+"Tenant isolation" spans multiple distinct protections:
 
-| Kiểu cách ly | Thứ cần tách | Ví dụ rủi ro nếu sai |
+| Isolation Type | What Must Be Separated | Risk If Misconfigured |
 | --- | --- | --- |
-| **Namespace** | Tên key, alias, object handle | Tenant A liệt kê khóa tenant B |
-| **Authorization** | Vai trò, operation, key usage | Principal A gọi `Sign` trên key B |
-| **Crypto object boundary** | Session/token object, persistence | Key handle hoặc context dùng sai partition |
-| **Backup/recovery** | Bản sao material và restore credentials | Backup tenant A được restore vào domain B |
-| **Audit** | Log theo tenant, quyền đọc metadata | Lộ key ID, actor hoặc pattern giao dịch tenant B |
-| **Quota/performance** | Throughput, session count, resource usage | Tenant A gây từ chối dịch vụ cho B |
-| **Control plane** | Quyền quản trị partition, policy và provisioning | Admin một tenant sửa policy tenant khác |
+| **Namespace** | Key names, aliases, object handles | Tenant A enumerates Tenant B's keys |
+| **Authorization** | Roles, operations, key usages | Principal A calls `Sign` on Key B |
+| **Crypto object boundary** | Session/token objects, persistence | Key handles or contexts cross partitions |
+| **Backup/recovery** | Material copies and restore credentials | Tenant A backup restored into domain B |
+| **Auditing** | Per-tenant logs, metadata read permissions | Leaks Tenant B key IDs, actors, or transaction patterns |
+| **Quotas/performance** | Throughput, session counts, resource usage | Tenant A causes DoS against Tenant B |
+| **Control plane** | Partition admin, policy, provisioning privileges | One tenant's admin modifies another's policy |
 
-### 6.1. Logical isolation không tương đương hardware isolation
+### 6.1. Logical Isolation Is Not Hardware Isolation
 
-Nhiều partition có thể sử dụng chung **chip, firmware, mạng, control plane và root of trust**. Điều này không đồng nghĩa partition không an toàn; nó có nghĩa **cần hiểu phạm vi chia sẻ và failure domain**. Với hệ thống có rủi ro rất cao, có thể cần HSM vật lý riêng, vùng riêng hoặc mô hình custody khác.
+Multiple partitions may share **silicon, firmware, networks, control planes, and roots of trust**. That does not mean partitions are insecure; it means **understanding the shared scope and failure domain**. Very high-risk systems may require dedicated physical HSMs, separate regions, or distinct custody models.
 
-### 6.2. Side channels và noisy neighbor
+### 6.2. Side Channels and Noisy Neighbors
 
-Chia sẻ tài nguyên có thể tạo khác biệt về **latency, throughput, quota và khả năng quan sát**, tùy thiết kế HSM. Các biện pháp của nhà cung cấp có thể giảm rủi ro side-channel, nhưng **không giả định partition hoàn toàn chống mọi kênh phụ**.
+Resource sharing can introduce variations in **latency, throughput, quotas, and observability**, depending on HSM architecture. Vendor mitigations reduce side-channel risk, yet **never assume partitions are immune to all side channels**.
 
-Cần đo và giám sát:
+Measure and monitor:
 
-- Tải và lỗi theo partition/tenant.
-- Thời gian ký/unwrap, session count, rate limiting.
-- Khả năng tenant khác ảnh hưởng availability.
-- Quy tắc fairness, throttling, capacity reservation.
-- Kịch bản firmware update hoặc node failover ảnh hưởng tất cả partition.
+- Load and error rates per partition/tenant.
+- Sign/unwrap latencies, session counts, and rate limiting.
+- Cross-tenant availability interference.
+- Fairness, throttling, and capacity reservation rules.
+- Firmware updates or node failovers affecting all partitions together.
 
-## 7. Key storage: key object, slot, token và key version
+## 7. Key Storage: Key Objects, Slots, Tokens, and Key Versions
 
-Trong nhiều triển khai PKCS#11:
+In many PKCS#11 implementations:
 
-- **Slot** đại diện cho vị trí/điểm truy cập token được library công bố; không nhất thiết đúng một thiết bị vật lý.
-- **Token** là đối tượng logic chứa các cryptographic objects, metadata và cơ chế login.
-- **Session** là ngữ cảnh của client kết nối tới token.
-- **Key object/handle** là tham chiếu tới key material hoặc operation-capable object; handle có thể **không ổn định qua session/restart**, tùy provider.
-- **Key ID/label** giúp định danh trong token nhưng cần quy ước để tránh trùng lặp.
+- **Slot** represents a library-exposed interface/point where a token appears; not always a 1-to-1 physical appliance.
+- **Token** is the logical entity holding cryptographic objects, metadata, and login enforcement.
+- **Session** is a client's connection context to a token.
+- **Key object/handle** references key material or an operation-capable object; handles may **not remain stable across sessions/restarts**, depending on provider.
+- **Key ID/label** identifies objects inside a token, requiring conventions to prevent collisions.
 
-**Không xem session handle là key ID lâu dài.** Inventory nên lưu **logical key ID + version + provider/partition reference + object identifier được nhà cung cấp bảo đảm đủ ổn định**, đồng thời có quy trình tra cứu/đối chiếu.
+**Never treat a session handle as a durable key ID.** Inventory should track **logical key ID + version + provider/partition reference + a provider-guaranteed stable object identifier**, with reconciliation workflows.
 
-### 7.1. Token key khác session key
+### 7.1. Token Keys Differ from Session Keys
 
-Một số API cho phép sinh key **chỉ tồn tại trong session** hoặc sinh **persistent token key**. Chính sách lưu trữ, backup và key lifecycle khác nhau rất lớn:
+Some APIs generate **session-only keys** versus **persistent token keys**. Storage, backup, and lifecycle policies differ drastically:
 
-- **Ephemeral/session key:** không cần tồn tại sau khi session kết thúc; có thể được giao thức tạo rồi hủy.
-- **Persistent token key:** cần inventory, owner, activation, cryptoperiod, rotation và backup policy rõ.
-- **Imported key:** có thể từng xuất hiện ngoài token; provenance không giống key sinh bên trong.
-- **Derived key:** có nguồn từ KDF/keying material, cần key separation và policy riêng.
+- **Ephemeral/session keys:** need not outlive the session; created and discarded by protocols.
+- **Persistent token keys:** require inventory, owners, activation, cryptoperiods, rotation, and backup policies.
+- **Imported keys:** may have existed outside the token previously; provenance differs from internally generated keys.
+- **Derived keys:** produced from KDFs/keying material; require key separation and distinct policies.
 
-Không kết luận một `KeyGenerator.generateKey()` qua provider PKCS#11 luôn tạo **token key bền vững**; persistence và attributes có thể phụ thuộc cấu hình provider/token và key template.
+Never assume `KeyGenerator.generateKey()` through a PKCS#11 provider always yields a **persistent token key**; persistence and attributes depend on provider/token config and key templates.
 
-### 7.2. Quy tắc lưu raw key
+### 7.2. Rules for Storing Raw Keys
 
-Đối với **private signing key hoặc KEK dài hạn**, nếu chính sách đòi hỏi non-extractable, sinh trong security boundary được duyệt và cấm xuất theo khả năng HSM. Với **DEK phục vụ bulk encryption**, một số hệ thống dùng HSM/KMS để tạo **DEK dạng rõ tạm thời ở trusted workload** và wrapped DEK để lưu; trong trường hợp đó raw DEK **đã hiện diện ngoài HSM** theo kiến trúc, cần bảo vệ memory/trace/dump và hạn chế thời gian sống.
+For **private signing keys or long-lived KEKs**, when policy mandates non-extractability, generate inside the approved security boundary and block exports per HSM capabilities. For **DEKs handling bulk encryption**, some systems use the HSM/KMS to produce **temporary plaintext DEKs in trusted workloads** alongside wrapped DEKs for storage; in that case, raw DEKs **exist outside the HSM by design**, requiring memory/trace/dump protections and short lifetimes.
 
-**Non-extractable private key không đồng nghĩa plaintext của `Decrypt` sẽ ở lại HSM.** Nếu API trả plaintext cho workload, bảo vệ tài nguyên nghiệp vụ và đường truyền vẫn là điều kiện bắt buộc.
+**A non-exportable private key does not keep `Decrypt` plaintext inside the HSM.** If APIs return plaintext to workloads, protecting business assets and transport remains mandatory.
 
-## 8. Giao diện và API: PKCS#11, JCA/JCE, KMIP và KMS API
+## 8. Interfaces and APIs: PKCS#11, JCA/JCE, KMIP, and KMS APIs
 
-Virtual HSM có thể được ứng dụng truy cập qua các lớp khác nhau. Đây là sự khác biệt giữa **giao diện** và **bảo đảm về nơi thực thi**.
+Applications access virtual HSMs through different layers. Distinguish the **interface** from the **execution assurance**.
 
-| Giao diện | Đối tượng phục vụ | Điểm cần kiểm tra |
+| Interface | What It Targets | Checks Needed |
 | --- | --- | --- |
-| **PKCS#11** | Token, key objects, sessions, crypto mechanisms | Provider module, slot/token selection, permissions, persistence, mechanism support |
-| **JCA/JCE** | Abstraction `KeyStore`, `Signature`, `Cipher`, `KeyGenerator` trong Java | Đúng provider được chọn, không fallback ngoài HSM ngoài ý muốn |
-| **KMIP** | Giao thức quản lý key objects/operations ở một số hạ tầng | Profile/implementation thực tế, authentication và semantics |
-| **REST/gRPC KMS API** | Managed keys, IAM, audit, wrap/encrypt/sign theo vendor | Key types, state, grants, key version, API có trả raw DEK không |
-| **Vendor SDK/CLI** | Operation riêng như partition admin, backup, firmware | Privilege của CLI, audit, environment và version |
+| **PKCS#11** | Tokens, key objects, sessions, crypto mechanisms | Provider module, slot/token selection, permissions, persistence, mechanism support |
+| **JCA/JCE** | Java `KeyStore`, `Signature`, `Cipher`, `KeyGenerator` abstractions | Exact provider selected; no silent fallback outside HSM |
+| **KMIP** | Key object/operation management protocol in some infrastructures | Actual profile/implementation, authentication, and semantics |
+| **REST/gRPC KMS API** | Managed keys, IAM, audits, wrap/encrypt/sign per vendor | Key types, states, grants, key versions, whether API returns raw DEKs |
+| **Vendor SDK/CLI** | Specialized operations: partition admin, backup, firmware | CLI privileges, auditing, environments, versions |
 
-### 8.1. Tại sao chỉ gọi `Signature.getInstance(...)` chưa đủ?
+### 8.1. Why Calling `Signature.getInstance(...)` Alone Is Not Enough
 
-Trong Java, nếu không chỉ định provider, JCA có thể chọn một provider phần mềm theo thứ tự ưu tiên. Khi key nằm trong token, một số provider có thể yêu cầu giữ key object thuộc chính provider, trong khi một số thao tác có thể **được thực hiện ngoài HSM** hoặc thất bại do không tương thích.
+In Java, omitting the provider lets JCA pick a software provider by priority order. When a key lives in a token, some providers require keeping the key object inside that provider, whereas certain operations might **fall back outside the HSM** or fail incompatibly.
 
-Để **tránh tự tin sai**, khi thao tác bắt buộc trong HSM cần:
+To **avoid false confidence**, whenever HSM execution is mandatory:
 
-1. Chọn **provider PKCS#11/HSM cụ thể** theo cấu hình được duyệt.
-2. Lấy key object qua đúng `KeyStore`/API của provider.
-3. Kiểm tra cơ chế `Sign`/`Decrypt` mà token hỗ trợ.
-4. Theo dõi **operation ở HSM audit**, không chỉ tên `Signature` của Java.
-5. Không dùng `getEncoded()` để lấy private key làm “bằng chứng” đã kết nối token.
+1. Select the **specific PKCS#11/HSM provider** per approved config.
+2. Retrieve key objects via that provider's `KeyStore`/API.
+3. Verify `Sign`/`Decrypt` mechanisms supported by the token.
+4. Check **operations in HSM audits**, not merely Java's `Signature` class name.
+5. Never call `getEncoded()` to grab private keys as "proof" of token connection.
 
-### 8.2. Session, login và PIN
+### 8.2. Sessions, Logins, and PINs
 
-Với token yêu cầu login, có thể dùng **PIN hoặc cơ chế xác thực riêng** của nhà cung cấp. PIN là **credential nhạy cảm**, cần được nhập/nhận qua kênh phù hợp, không hard-code trong repository, environment dễ đọc hoặc log.
+Tokens requiring login use **PINs or vendor-specific authentication**. A PIN is a **sensitive credential**—supply it over secure channels, never hardcode it in repositories, readable env vars, or logs.
 
-HSM có thể có **Security Officer, Crypto Officer, Crypto User** hay vai trò riêng. **Vai trò quản trị token không nên đồng nhất với quyền dùng private key để ký**, và việc một credential đăng nhập được không tự cấp quyền truy cập mọi key object.
+HSMs may define **Security Officer, Crypto Officer, Crypto User**, or custom roles. **Token administration roles should not be equated with private-key signing rights**, and logging in with a credential should not automatically unlock every key object.
 
-## 9. Java 17: truy cập một virtual HSM qua PKCS#11
+## 9. Java 17: Accessing a Virtual HSM via PKCS#11
 
-Đoạn mã sau minh họa cách một ứng dụng Java 17 **cấu hình provider SunPKCS11**, mở `KeyStore` kiểu `PKCS11`, lấy **private key handle** từ token và yêu cầu token ký một thông điệp demo. Nó **không sinh khóa và không xuất private key**.
+The following code shows how a Java 17 app **configures the `SunPKCS11` provider**, opens a `PKCS11` `KeyStore`, obtains a **private key handle** from the token, and asks the token to sign a demo message. It **does not generate or export private keys**.
 
-**Điều kiện trước khi chạy:** phải có thư viện PKCS#11 của nhà cung cấp, token/partition được cấu hình và đăng nhập hợp lệ, một **RSA private key đã được provision với alias phù hợp**, cũng như mechanism RSA signing được HSM hỗ trợ. Mã này có thể hoạt động với một software token trong dev, nhưng **không chứng minh hardware isolation**. Một số token khác sử dụng key alias, PIN, cơ chế login và provider-specific configuration khác; điều chỉnh theo tài liệu sản phẩm.
+**Prerequisites:** a vendor PKCS#11 library, configured/authenticated token/partition, an **RSA private key pre-provisioned with the matching alias**, and HSM support for the RSA signing mechanism. This code can run against a software token in dev, which **does not prove hardware isolation**. Tokens differ in key aliases, PINs, logins, and provider-specific configs; adapt to product documentation.
 
-### 9.1. Ví dụ cấu hình provider
+### 9.1. Illustrative Provider Configuration
 
 ~~~text
-# pkcs11-demo.cfg — ví dụ minh họa, không phải file có sẵn trong dự án
+# pkcs11-demo.cfg — illustrative example, not a file present in the project
 name = ExampleVirtualToken
 library = /opt/vendor/libpkcs11.so
 slotListIndex = 0
 ~~~
 
-Đường dẫn và slot index là **placeholder**, không dùng lại nguyên xi. `slotListIndex=0` là **chỉ số slot do library liệt kê**, không đồng nghĩa partition 0 hay tenant đầu tiên ở mọi thiết bị. Trong production cần lựa chọn token ổn định, kiểm tra danh tính/token serial và tránh trỏ nhầm partition khi topology thay đổi.
+Library path and slot index are **placeholders**; do not copy verbatim. `slotListIndex=0` is the **library's enumerated slot index**, not necessarily partition 0 or the first tenant on every device. Production requires stable token selection, token serial/identity checks, and safeguards against pointing at the wrong partition on topology changes.
 
-### 9.2. Ví dụ mã Java 17
+### 9.2. Java 17 Example
 
 ~~~java
 import java.io.Console;
@@ -287,7 +287,7 @@ public final class VirtualHsmPkcs11Demo {
         String configPath = args[0];
         String keyAlias = args[1];
 
-        // Module jdk.crypto.cryptoki / provider SunPKCS11 phải khả dụng.
+        // Module jdk.crypto.cryptoki / SunPKCS11 provider must be available.
         Provider base = Security.getProvider("SunPKCS11");
         if (base == null) {
             throw new IllegalStateException("SunPKCS11 unavailable");
@@ -311,17 +311,17 @@ public final class VirtualHsmPkcs11Demo {
             KeyStore token = KeyStore.getInstance("PKCS11", tokenProvider);
             token.load(null, pin);
 
-            // Token-specific: nhiều provider dùng null sau login;
-            // một số yêu cầu cách lấy key/credential khác.
+            // Token-specific: many providers take null after login;
+            // some require different key/credential retrieval.
             Key object = token.getKey(keyAlias, null);
             if (!(object instanceof PrivateKey privateKey)) {
                 throw new IllegalStateException(
                         "Alias must refer to an authorized private key");
             }
 
-            // Chỉ định provider để không vô tình dùng software fallback.
-            // SHA256withRSA là demo tương thích; với hệ thống mới,
-            // xét RSA-PSS hoặc thuật toán khác theo policy/HSM support.
+            // Specify provider explicitly to avoid silent software fallback.
+            // SHA256withRSA is a compatibility demo; for new systems,
+            // consider RSA-PSS or other algorithms per policy/HSM support.
             Signature signer = Signature.getInstance(
                     "SHA256withRSA", tokenProvider);
             signer.initSign(privateKey);
@@ -331,11 +331,11 @@ public final class VirtualHsmPkcs11Demo {
             signer.update(message);
             byte[] signature = signer.sign();
 
-            // Signature là public output; chỉ ghi metadata tối thiểu.
+            // Signature is public output; print only minimal metadata.
             System.out.println("Signed via provider: "
                     + tokenProvider.getName());
             System.out.println("Signature bytes: " + signature.length);
-            // Không in PIN, raw private key, key.getEncoded() hoặc token.
+            // Never print PIN, raw private key, key.getEncoded(), or tokens.
         } finally {
             Arrays.fill(pin, '\0');
         }
@@ -343,106 +343,106 @@ public final class VirtualHsmPkcs11Demo {
 }
 ~~~
 
-### 9.3. Đọc đoạn mã một cách chính xác
+### 9.3. Reading the Code Accurately
 
-1. **`Security.getProvider("SunPKCS11")` và `configure(...)`:** yêu cầu module/provider tương ứng khả dụng trong JDK và thư viện token được cài đặt. Một số môi trường cần cấu hình module hoặc native library riêng.
-2. **`KeyStore.getInstance("PKCS11", tokenProvider)`:** đọc đối tượng khóa do provider/token cung cấp, **không có nghĩa toàn bộ alias đều là private key của tenant hiện tại**; authorization và token selection phải đúng.
-3. **`Signature.getInstance(..., tokenProvider)`:** yêu cầu provider đã chỉ định thực hiện operation, hạn chế nguy cơ chọn nhầm provider phần mềm. Cần kiểm tra provider thực tế và HSM audit.
-4. **`token.getKey(keyAlias, null)`:** là **cách truy xuất minh họa** có thể khác theo vendor; một số HSM yêu cầu mechanism/login/alias mapping khác.
-5. **`SHA256withRSA`:** lựa chọn để minh họa tính tương thích; không khuyến nghị mặc định cho mọi triển khai mới. Với RSA-PSS/Ed25519/ECDSA, chọn mechanism, hash và các tham số theo profile/thiết bị được duyệt.
-6. **`pin` là `char[]`:** có thể xóa bản sao trong ứng dụng sau khi dùng; các bản sao trong runtime/native provider và cơ chế nhập console không được bảo đảm xóa hoàn toàn. Không gọi `String` để giữ PIN lâu dài.
-7. **Không xuất khóa:** việc có thể gọi `Sign` **không chứng minh private key không thể bị trích xuất bằng mọi quyền khác**; phải kiểm tra key attributes, IAM, provider assurance và negative tests phù hợp.
+1. **`Security.getProvider("SunPKCS11")` and `configure(...)`:** requires the corresponding JDK module/provider and installed token library. Some environments require module flags or native library paths.
+2. **`KeyStore.getInstance("PKCS11", tokenProvider)`:** reads key objects exposed by the provider/token; **does not mean every alias belongs to the current tenant**—authorization and token selection must still hold.
+3. **`Signature.getInstance(..., tokenProvider)`:** binds the operation to the specified provider, avoiding accidental software provider selection. Still verify the active provider and HSM audits.
+4. **`token.getKey(keyAlias, null)`:** an **illustrative retrieval** that varies by vendor; some HSMs require different mechanisms, logins, or alias mappings.
+5. **`SHA256withRSA`:** chosen for compatibility demonstration, not recommended by default for all new deployments. For RSA-PSS/Ed25519/ECDSA, choose mechanisms, hashes, and parameters per approved profiles and hardware support.
+6. **`pin` as `char[]`:** enables clearing the application's copy after use; copies in runtime/native providers and console input buffers are not guaranteed fully wiped. Never hold PINs in `String` long-term.
+7. **No key export:** calling `Sign` **does not prove the private key cannot be extracted under other privileges**; verify key attributes, IAM, provider assurance, and negative tests.
 
-### 9.4. Một giới hạn quan trọng: mã chạy được ≠ sử dụng HSM thật
+### 9.4. Important Limitation: Runnable Code ≠ Using a Real HSM
 
-Nếu thay thư viện PKCS#11 bằng **software HSM/emulator**, chương trình vẫn có thể chạy. Mục đích của mẫu này là **tích hợp và thao tác đúng provider**, không phải chứng nhận phần cứng. Việc dùng production đòi hỏi **key ceremony, approved generation, non-extractability, quyền hạn, audit, HA và chứng cứ vùng bảo mật**.
+Swapping the PKCS#11 library for a **software HSM/emulator** lets the exact same program run. This sample teaches **provider integration and operations**, not hardware certification. Production use demands **key ceremonies, approved generation, non-extractability, access governance, auditing, HA, and boundary evidence**.
 
-**Không dùng đoạn code ký demo để phê duyệt giao dịch thật**: signing service phải kiểm tra user/tenant, nội dung đã chuẩn hóa, approval nghiệp vụ và replay protection **trước khi** gọi HSM `Sign`. HSM chỉ thực hiện phép ký được cho phép bởi IAM/key attributes; nó không hiểu mục đích tài chính của payload.
+**Never use demo signing code to authorize real transactions:** signing services must verify user/tenant identity, canonicalized content, business approvals, and replay protection **before** invoking HSM `Sign`. The HSM only performs signing permitted by IAM/key attributes; it does not understand the financial intent of a payload.
 
-## 10. Sinh và lưu private key: import khác generate
+## 10. Generating and Storing Private Keys: Import vs. Generate
 
-Hai lựa chọn kiến trúc có tác động rất khác nhau:
+Two architectural choices carry very different consequences:
 
-| Cách tạo key | Mô hình lưu trữ | Rủi ro chính |
+| Key Creation Approach | Storage Model | Primary Risks |
 | --- | --- | --- |
-| **Generate within hardware-backed HSM partition** | Vật liệu khóa được tạo trong security boundary theo assurance | Sai quyền, firmware, token partition và API misuse |
-| **Generate in application rồi import** | Raw private key đã tồn tại trong JVM/host | Bản sao RAM/log/backup trước khi import, thiếu bảo đảm nguồn sinh |
-| **Import từ HSM nguồn qua wrapped transfer** | Quá trình chuyển có thể bảo vệ khóa bằng cơ chế vendor | Trust ở HSM nguồn, wrapping protocol, bản sao và import policy |
-| **Generate trong software HSM trên VM** | Key lưu dưới cơ chế phần mềm của host/VM | Privileged host, filesystem/snapshot/memory extraction |
-| **Derive từ master key hoặc agreement** | Key con sinh từ KDF/key schedule đã duyệt | Key separation, source entropy, truy vết context và cryptoperiod |
+| **Generate within hardware-backed HSM partition** | Key material created inside security boundary per assurance | Misconfigured permissions, firmware, partition selection, API misuse |
+| **Generate in app then import** | Raw private key existed in JVM/host memory | Copies in RAM/logs/backups prior to import; weaker origin assurance |
+| **Import from source HSM via wrapped transfer** | Transfer protected by vendor mechanisms | Trust in source HSM, wrapping protocol, copies, import policy |
+| **Generate inside software HSM on VM** | Key stored under host/VM software controls | Privileged host, filesystem/snapshot/memory extraction |
+| **Derive from master key or agreement** | Child key derived via approved KDF/key schedule | Key separation, source entropy, context traceability, cryptoperiod |
 
-Nếu key generation policy yêu cầu **“private signing key được sinh bên trong HSM và không xuất được”**, không thể sinh key với `KeyPairGenerator` trong JVM, import sau đó và đổi metadata thành `HSM_GENERATED`. **Địa điểm tạo ban đầu là một phần provenance, không phải chỉ trạng thái lưu trữ hiện tại**.
+If key generation policy mandates **"private signing keys are generated inside the HSM and non-exportable,"** you cannot run `KeyPairGenerator` in the JVM, import afterward, and label metadata `HSM_GENERATED`. **Creation origin is part of provenance, not merely current storage state.**
 
-### 10.1. Những thuộc tính cần chốt trước khi tạo
+### 10.1. Attributes to Lock Down Before Generation
 
-- Key type/algorithm/curve/size, ví dụ AES-256, RSA-PSS profile, ECDSA P-256, Ed25519.
-- `SIGN`, `VERIFY`, `ENCRYPT`, `DECRYPT`, `WRAP`, `UNWRAP` và mục đích được phép.
-- Persistent token key hay session-only object.
-- Extractability và cơ chế backup/restore được phép.
+- Key type/algorithm/curve/size (e.g., AES-256, RSA-PSS profile, ECDSA P-256, Ed25519).
+- `SIGN`, `VERIFY`, `ENCRYPT`, `DECRYPT`, `WRAP`, `UNWRAP`, and permitted purpose.
+- Persistent token key vs. session-only object.
+- Extractability and permitted backup/restore mechanisms.
 - Owner, tenant, partition, environment, key ID/version, cryptoperiod.
-- Quyền admin/provisioner, key usage principal và approval/quorum khi cần.
-- Audit và evidence nguồn sinh từ provider.
+- Admin/provisioner roles, key-usage principals, and approval/quorum rules if needed.
+- Auditing and provider-issued generation provenance evidence.
 
-**Không phải mọi HSM ảo đều hỗ trợ mọi thuật toán hoặc thuộc tính.** Nếu token không hỗ trợ AES-GCM, Ed25519 hay RSA-PSS với tham số cần thiết, ứng dụng phải từ chối hoặc dùng kiến trúc/profile khác được duyệt; không fallback bí mật sang software provider.
+**Not every virtual HSM supports every algorithm or attribute.** If a token lacks AES-GCM, Ed25519, or RSA-PSS with required parameters, fail closed or switch to an approved architecture/profile—never fall back silently to a software provider.
 
-## 11. Virtual HSM trong vòng đời khóa
+## 11. Virtual HSMs in the Key Lifecycle
 
-**Key lifecycle** gồm các pha tạo, cấp phát, kích hoạt, sử dụng, xoay vòng, ngừng dùng, thu hồi và hủy. Một virtual HSM chỉ là một phần của cơ chế thực thi; trạng thái **ACTIVE** trong inventory và trạng thái **Enabled** của provider có thể khác nhau.
+**Key lifecycle** spans generation, provisioning, activation, usage, rotation, retirement, revocation, and destruction. A virtual HSM implements only part of this engine; an **`ACTIVE`** state in inventory and an **`Enabled`** state in the provider need not match directly.
 
 ~~~mermaid
 flowchart TD
-    Need[Key owner xác định purpose / risk] --> Gen[Generate hoặc Import theo policy]
-    Gen --> Register[Đăng ký key ID/version + provider reference]
+    Need[Key owner defines purpose / risk] --> Gen[Generate or Import per policy]
+    Gen --> Register[Register key ID/version + provider reference]
     Register --> Pre[PRE_ACTIVE: approval / IAM / activationAt]
-    Pre --> Active[ACTIVE: đúng usage / cryptoperiod]
-    Active --> Rotate[Rotation: tạo vật liệu mới]
-    Active --> Suspend[Suspend / Revoke nếu có sự cố]
-    Rotate --> Retire[Retired: không tạo bảo vệ mới]
-    Retire --> Dep[Kiểm tra ciphertext, backup, certificate]
+    Pre --> Active[ACTIVE: proper usage / cryptoperiod]
+    Active --> Rotate[Rotation: create new material]
+    Active --> Suspend[Suspend / Revoke upon incident]
+    Rotate --> Retire[Retired: no new protection]
+    Retire --> Dep[Check ciphertexts, backups, certificates]
     Suspend --> Incident[Incident response + impact assessment]
     Incident --> Dep
-    Dep --> Destroy[Destroy theo retention / crypto-erasure]
-    Active --> Audit[Operation audit / quota]
+    Dep --> Destroy[Destroy per retention / crypto-erasure]
+    Active --> Audit[Operation audit / quotas]
     Destroy --> Audit
 ~~~
 
-### 11.1. Trạng thái và cryptoperiod
+### 11.1. States and Cryptoperiods
 
-Trong inventory, thường cần:
+Inventory typically requires:
 
-- `createdAt`: thời điểm tạo hoặc thời điểm provider xác nhận.
-- `activationAt`: thời điểm sớm nhất được phép dùng theo policy.
-- `newUseUntil`: kết thúc việc **tạo bảo vệ mới**.
-- `oldUseUntil`: kết thúc khả năng xử lý dữ liệu cũ khi policy cho phép.
-- `suspendedAt/revokedAt`: sự cố hoặc rút quyền.
-- `destroyedAt`: bằng chứng hủy theo semantics provider.
+- `createdAt`: creation timestamp or provider confirmation time.
+- `activationAt`: earliest policy-approved usage time.
+- `newUseUntil`: end of window for **creating new protections**.
+- `oldUseUntil`: end of window for processing historical data when policy allows.
+- `suspendedAt`/`revokedAt`: incident or privilege withdrawal timestamps.
+- `destroyedAt`: destruction evidence per provider semantics.
 
-**Virtual HSM không tự áp đặt cùng một state machine cho mọi nền tảng.** Nhiều provider có trạng thái `Enabled/Disabled/PendingDeletion`, có thiết bị hỗ trợ key flags và token state riêng. Nếu một key bị Disabled ở HSM, có thể **mọi API** bị từ chối chứ không có chế độ “decrypt-only”. Ứng dụng phải thiết kế policy xử lý dữ liệu cũ theo những tính năng thực tế được hỗ trợ.
+**Virtual HSMs do not enforce one uniform state machine across platforms.** Many providers expose `Enabled`/`Disabled`/`PendingDeletion`, while appliances carry their own key flags and token states. Disabling a key in an HSM may block **all APIs** rather than offering a "decrypt-only" mode. Design legacy-data handling around actual supported provider features.
 
-### 11.2. Rotation và alias
+### 11.2. Rotation and Aliases
 
-Một logical key `invoice-signing` có thể có các version `v4`, `v5`. Khi xoay vòng:
+A logical key `invoice-signing` may span versions `v4` and `v5`. When rotating:
 
-1. Sinh `v5` bằng generator/provider được duyệt.
-2. Đăng ký key object reference và policy, đưa `v5` vào pre-active khi cần.
-3. Phân phối public key/chứng thư trước nếu verifier cần chuẩn bị.
-4. Kích hoạt `v5` và chuyển `primary for sign new`.
-5. Ngừng ký mới bằng `v4`; vẫn giữ **public key/chứng thư** để verify lịch sử theo chính sách.
-6. Đánh giá khả năng archive và tiêu chí hủy private key cũ.
+1. Generate `v5` with an approved generator/provider.
+2. Register the key object reference and policy; place `v5` in pre-active if needed.
+3. Distribute public keys/certificates ahead of cutover if verifiers require preparation.
+4. Activate `v5` and switch `primary for sign new`.
+5. Stop new signing under `v4`; keep **public keys/certificates** for historical verification per policy.
+6. Evaluate archiving and destruction criteria for the old private key.
 
-**Không xem việc đổi alias/label là đã sinh material mới.** Nếu khóa cũ bị lộ, cần vật liệu mới và incident response; đổi tên không làm đối thủ mất bản sao khóa.
+**Never treat renaming an alias/label as generating new key material.** If the old key leaked, generate fresh material and run incident response; renaming does not deprive adversaries of their copy.
 
-## 12. DEK, KEK và envelope encryption với virtual HSM
+## 12. DEK, KEK, and Envelope Encryption with Virtual HSMs
 
-Một ứng dụng thường cần mã hóa lượng dữ liệu lớn. Đưa toàn bộ plaintext vào HSM để mã hóa từng block không nhất thiết là lựa chọn phù hợp về **throughput, latency và cấu trúc API**.
+Applications often encrypt large data volumes. Sending all plaintext through an HSM block-by-block is often unsuitable for **throughput, latency, and API design**.
 
-Một mô hình phổ biến là **envelope encryption**:
+A common pattern is **envelope encryption**:
 
-1. Sinh **DEK (Data Encryption Key)** có entropy cao, trong nơi được chính sách chấp thuận.
-2. Dùng DEK với AEAD như **AES-GCM/ChaCha20-Poly1305** để mã hóa dữ liệu trong workload được ủy quyền.
-3. Dùng **KEK (Key Encryption Key)** trong KMS/HSM để **wrap/bảo vệ DEK**.
-4. Lưu `ciphertext`, authentication tag, nonce/AAD context, `wrapped DEK`, key reference/version.
-5. Khi đọc, kiểm tra tenant/resource authorization rồi mới unwrap đúng version và decrypt/verify AEAD.
+1. Generate a high-entropy **DEK (Data Encryption Key)** in a policy-approved boundary.
+2. Use the DEK with an AEAD like **AES-GCM/ChaCha20-Poly1305** to encrypt data inside an authorized workload.
+3. Use a **KEK (Key Encryption Key)** in KMS/HSM to **wrap/protect the DEK**.
+4. Persist `ciphertext`, authentication tag, nonce/AAD context, `wrapped DEK`, and key reference/version.
+5. On read, verify tenant/resource authorization before unwrapping the exact version and decrypting/verifying AEAD.
 
 ~~~mermaid
 sequenceDiagram
@@ -450,182 +450,182 @@ sequenceDiagram
     participant Policy as IAM / tenant authorization
     participant VHSM as Virtual HSM / KEK
     participant DB as Storage
-    App->>Policy: Xin encrypt record tenant A
-    Policy-->>App: Cho phép theo resource và purpose
-    App->>VHSM: Generate/Wrap DEK theo key-v2
-    VHSM-->>App: Wrapped DEK + DEK theo API/profile
-    App->>App: AEAD encrypt bằng DEK và nonce an toàn
-    App->>DB: Lưu ciphertext + tag + nonce + wrapped DEK + key version
-    DB-->>App: Record cũ và key version
-    App->>Policy: Kiểm tra quyền read record
-    Policy-->>App: Cho phép
-    App->>VHSM: Unwrap bằng KEK version đã lưu
-    VHSM-->>App: DEK nếu operation được phép
-    App->>App: Verify AEAD rồi giải mã
+    App->>Policy: Request encrypt for tenant A record
+    Policy-->>App: Approved for resource and purpose
+    App->>VHSM: Generate/Wrap DEK per key-v2
+    VHSM-->>App: Wrapped DEK + DEK per API/profile
+    App->>App: AEAD encrypt with DEK and safe nonce
+    App->>DB: Store ciphertext + tag + nonce + wrapped DEK + key version
+    DB-->>App: Old record and key version
+    App->>Policy: Check record read authorization
+    Policy-->>App: Approved
+    App->>VHSM: Unwrap using stored KEK version
+    VHSM-->>App: DEK if operation authorized
+    App->>App: Verify AEAD before decrypting
 ~~~
 
-Sơ đồ minh họa **một kiến trúc có bản DEK rõ tạm thời ở workload**. API thực tế khác nhau; có nền tảng chỉ thực hiện wrap/unwrap trên token, có nền tảng hỗ trợ `GenerateDataKey`, có nền tảng giữ DEK trong HSM và xử lý dữ liệu ở đó. **Không giả định mọi virtual HSM trả DEK dạng rõ**.
+The diagram depicts **an architecture where temporary plaintext DEKs appear in the workload**. Real APIs vary: some platforms support only token wrap/unwrap, some offer `GenerateDataKey`, and some keep DEKs inside the HSM and process data there. **Never assume every virtual HSM returns plaintext DEKs.**
 
-### 12.1. Sự khác biệt giữa rewrap và re-encrypt
+### 12.1. Difference Between Rewrap and Re-encrypt
 
-| Tình huống | Thao tác thường xem xét | Vì sao? |
+| Scenario | Operation to Consider | Why? |
 | --- | --- | --- |
-| Rotation KEK định kỳ, DEK không có dấu hiệu lộ | **Rewrap DEK** dưới KEK mới | Có thể không cần mã hóa lại toàn bộ data |
-| DEK bị lộ | **DEK mới + re-encrypt dữ liệu** | Rewrap không thay byte DEK đã lộ |
-| KEK và wrapped DEK cũ đã bị đối thủ lấy | Đánh giá **DEK mới và re-encrypt**, ngoài rewrap | Bản sao cũ vẫn cho attacker khả năng lấy DEK |
-| Key cũ bị xóa nhưng backup còn wrapped DEK | Khả năng restore thất bại | Phải kiểm tra dependency trước destruction |
+| Scheduled KEK rotation, no sign of DEK leak | **Rewrap DEK** under new KEK | Avoids re-encrypting all bulk data |
+| DEK exposed | **New DEK + re-encrypt data** | Rewrapping does not alter the exposed DEK bytes |
+| Both KEK and old wrapped DEKs stolen | Evaluate **new DEKs and re-encryption**, beyond rewrap | Adversary can still recover DEKs from old copies |
+| Old key deleted while backups still hold wrapped DEKs | Risk of restore failure | Check dependencies before destruction |
 
-### 12.2. Nonce uniqueness
+### 12.2. Nonce Uniqueness
 
-HSM sinh một AES key mạnh không bảo đảm AES-GCM an toàn nếu ứng dụng tái sử dụng **cùng cặp (key, nonce)**. Nonce thường không cần bí mật nhưng **không được trùng** trong phạm vi key cho AES-GCM và ChaCha20-Poly1305. Key owner/app team cần quản lý nonce strategy, usage limits, counter/namespace và rotation, đặc biệt khi có nhiều node hoặc rollback VM snapshot.
+An HSM-generated strong AES key does not keep AES-GCM safe if the application reuses the **same `(key, nonce)` pair**. Nonces need not be secret, yet **must never repeat** per key for AES-GCM and ChaCha20-Poly1305. Key owners and app teams must govern nonce strategies, usage limits, counters/namespaces, and rotation—especially across multiple nodes or VM snapshot rollbacks.
 
-### 12.3. Quyền dùng key khác quyền đọc dữ liệu
+### 12.3. Key Usage Permission Differs from Data Read Permission
 
-Dù ứng dụng có quyền `Unwrap` trong HSM, nó vẫn phải kiểm tra **tenant, owner, resource và purpose** trước khi trả plaintext. Một virtual HSM không hiểu tất cả quy tắc nghiệp vụ. Không để client gửi `keyId` tùy ý rồi dùng HSM như **decrypt oracle** đối với dữ liệu không thuộc quyền của người gọi.
+Even when an app holds `Unwrap` permission in an HSM, it must verify **tenant, owner, resource, and purpose** before returning plaintext. A virtual HSM cannot enforce all business rules. Never allow clients to send arbitrary `keyId` values and turn the HSM into a **decrypt oracle** for unauthorized data.
 
-## 13. Virtual HSM cho chữ ký số và PKI
+## 13. Virtual HSMs for Digital Signatures and PKI
 
-Một ứng dụng thường muốn giữ **private key ký số** trong HSM nhưng vẫn cung cấp **public key/chứng thư** cho các bên xác minh. Kiến trúc:
+Applications frequently keep **signing private keys** inside an HSM while serving **public keys/certificates** to verifiers. Architecture:
 
 ~~~mermaid
 flowchart LR
-    Business[Business authorization: ai được ký tài liệu?] --> Signer[Signing service]
+    Business[Business authorization: who may sign this document?] --> Signer[Signing service]
     Signer --> IAM[HSM operation IAM / policy]
-    IAM --> VHSM[Virtual HSM giữ private signing key]
+    IAM --> VHSM[Virtual HSM holding private signing key]
     VHSM --> Sig[Signature output]
     Public[Public key / certificate registry] --> Verify[Verifier]
     Sig --> Verify
-    Message[Tài liệu đúng byte] --> Verify
+    Message[Exact message bytes] --> Verify
     PKI[CA / trust chain / revocation] --> Verify
     Audit[Audit key version + request approval] --> Signer
     Audit --> VHSM
 ~~~
 
-**Non-extractable** private key giúp giảm khả năng sao chép material, nhưng attacker có quyền gọi HSM `Sign` vẫn có thể **tạo chữ ký giả**. Do đó, signer cần:
+**Non-exportable** private keys lower material-copy risks, yet attackers permitted to call HSM `Sign` can still **create forged signatures**. Thus, signers must:
 
-- Xác thực workload và caller.
-- Kiểm tra **quyền nghiệp vụ, đối tượng được ký và transaction approval**.
-- Chuẩn hóa thông điệp/hợp đồng byte trước khi ký để tránh “ký dữ liệu khác với nội dung hiển thị”.
-- Giới hạn key usage theo algorithm, tenant, service và cryptoperiod.
-- Chống replay/chống ký trùng theo risk model và ghi audit đủ để điều tra.
-- Phân phối public key/chứng thư qua **trust binding** rõ ràng.
+- Authenticate both workload and caller.
+- Verify **business authorization, signable object, and transaction approval**.
+- Canonicalize message/contract bytes prior to signing ("what you see is what you sign").
+- Restrict key usage by algorithm, tenant, service, and cryptoperiod.
+- Enforce anti-replay/duplicate-sign controls per risk model and log sufficient audit trails.
+- Distribute public keys/certificates via clear **trust bindings**.
 
-### 13.1. Public key verification có vòng đời riêng
+### 13.1. Public-Key Verification Has Its Own Lifecycle
 
-Sau rotation, private key `v4` có thể không còn được phép ký mới, nhưng public key hoặc chứng thư tương ứng vẫn cần cho **verify chữ ký lịch sử**. Việc xác minh toán học `Signature.verify() == true` **không tự chứng minh giao dịch được ủy quyền** hoặc được tạo trước khi key bị compromise.
+Post-rotation, private key `v4` may stop new signing, while its public key or certificate remains needed to **verify historical signatures**. Mathematical verification `Signature.verify() == true` **does not prove a transaction was authorized** or created prior to key compromise.
 
-Cần xét **certificate chain, key usage/EKU, trạng thái thu hồi CRL/OCSP, trusted timestamp** và quy tắc xác minh lịch sử. Một **key alias HSM hiện trỏ sang v5** không có nghĩa chữ ký cũ phải được kiểm tra bằng public key v5.
+Account for **certificate chains, key usage/EKU, CRL/OCSP revocation status, trusted timestamps**, and historical verification rules. An **HSM key alias now pointing to v5** does not mean historical signatures must validate under public key v5.
 
-### 13.2. Khi private signing key bị nghi lộ
+### 13.2. When a Private Signing Key Is Suspected Compromised
 
-1. Chặn `Sign` mới trên key/version bị ảnh hưởng và cô lập principal.
-2. Xác định có **raw key extraction** hay **API misuse** (hai trường hợp có tác động khác nhau).
-3. Cập nhật certificate/public-key trust hoặc revocation khi cần.
-4. Tạo key mới trong approved boundary, phân phối trust mới.
-5. Đánh giá chữ ký đã phát hành trong khoảng sự cố; không chỉ dựa vào phép `Verify`.
+1. Block new `Sign` calls on affected keys/versions and isolate principals.
+2. Determine **raw key extraction** vs. **API misuse** (different impact scopes).
+3. Update certificate/public-key trust or revocation as needed.
+4. Generate new keys inside an approved boundary and publish new trust.
+5. Audit signatures issued during the incident window; never rely solely on `Verify`.
 
-**Disable một key trong HSM không tự cập nhật JWKS hoặc CRL cho mọi verifier.**
+**Disabling a key in an HSM does not automatically update JWKS or CRLs for verifiers.**
 
-## 14. Key owner, custodian, IAM và quorum approval
+## 14. Key Owners, Custodians, IAM, and Quorum Approvals
 
-Virtual HSM thay đổi cách cấp tài nguyên, **không xóa trách nhiệm tổ chức**.
+Virtual HSMs change how resources are provisioned, **not organizational accountability**.
 
-| Vai trò | Trách nhiệm | Không nên mặc nhiên có |
+| Role | Responsibilities | Should Not Have by Default |
 | --- | --- | --- |
-| **Key owner** | Purpose, cryptoperiod, policy, rotation/revocation và rủi ro | Raw private key, `Sign/Decrypt` vô hạn |
-| **HSM custodian/operator** | Partition, firmware, backup, key generation theo approval | Quyền ký giao dịch hoặc đọc plaintext nghiệp vụ |
-| **Security administrator** | IAM baseline, separation of duties, sự cố và controls | Khả năng tự sửa mọi audit và cấp quyền cho chính mình |
-| **Application key user** | `Sign/Wrap/Unwrap` theo operation và resource hợp lệ | `DeleteKey`, `ExportKey`, thay partition policy |
-| **Data owner** | Phân loại dữ liệu, quyền đọc và retention | Được cấp trực tiếp private signing key |
-| **Auditor** | Xem metadata, chứng cứ và kiểm tra controls | Export secret hoặc thực hiện `Decrypt` |
+| **Key owner** | Purpose, cryptoperiod, policies, rotation/revocation, risk acceptance | Raw private keys, unbounded `Sign`/`Decrypt` |
+| **HSM custodian/operator** | Partitions, firmware, backups, key generation per approval | Rights to sign transactions or read business plaintext |
+| **Security administrator** | IAM baselines, separation of duties, incident response, controls | Ability to alter all audits and grant self-permissions |
+| **Application key user** | `Sign`/`Wrap`/`Unwrap` on authorized operations and resources | `DeleteKey`, `ExportKey`, altering partition policies |
+| **Data owner** | Data classification, read authorization, retention | Direct custody of private signing keys |
+| **Auditor** | Inspect metadata, evidence, and control tests | Export secrets or perform `Decrypt` |
 
-### 14.1. Separation of duties
+### 14.1. Separation of Duties
 
-Một người vừa có quyền **tạo partition**, **sửa IAM**, **tạo root key**, **xuất backup** và **xóa audit** có thể vô hiệu nhiều lớp kiểm soát. Cần tách các vai trò với **least privilege**.
+Someone able to **create partitions**, **edit IAM**, **generate root keys**, **export backups**, and **delete audit logs** can bypass multiple control layers. Separate roles under **least privilege**.
 
-Đối với thao tác nhạy cảm như **root KEK export/import, thay chính sách cho phép export, khôi phục backup chứa key, hủy vĩnh viễn**, có thể yêu cầu **quorum approval M-of-N** cùng Security/Key owner/Data governance theo risk tier. Nhưng **quorum workflow phải được enforce ở đường API thật**; hai nút “Approve” trên UI không ngăn admin có credential trực tiếp bỏ qua.
+Sensitive operations—such as **root KEK export/import, enabling export policies, restoring key backups, or permanent destruction**—may require **M-of-N quorum approval** spanning Security, Key Owner, and Data Governance by risk tier. However, **quorum workflows must be enforced on the real API path**; two UI "Approve" buttons do not block an admin holding direct API credentials.
 
-### 14.2. Break-glass khi có sự cố
+### 14.2. Break-Glass During Incidents
 
-Nếu một service đang ký giả, đường **containment khẩn cấp** có thể phải disable/revoke quyền `Sign` ngay theo runbook, không chờ quorum cho **hủy vĩnh viễn key**. Quyền khẩn cấp cần **phạm vi hẹp, TTL, audit, hậu kiểm và phân quyền rõ**. Không dùng lý do khẩn cấp để tự ý xuất private key hoặc xóa KEK khi backup còn phụ thuộc.
+If a service is actively forging signatures, **emergency containment** may require immediately disabling/revoking `Sign` per runbook without waiting on a quorum meant for **permanent key destruction**. Emergency access requires **narrow scope, TTL, auditing, post-incident review, and clear ownership**. Never use emergencies as an excuse to export private keys or delete KEKs while backups depend on them.
 
-### 14.3. Identity mapping
+### 14.3. Identity Mapping
 
-Một service account có thể truy cập partition qua client certificate hoặc token credential. Nếu service account bị chiếm, key vật lý có thể chưa bị trích xuất nhưng attacker có thể dùng API. Hãy kiểm tra **identity thực tế, mTLS binding, token PIN/IAM scope, key usage và transaction authorization**, đồng thời theo dõi anomaly trong audit.
+A service account may access a partition via client certificates or token credentials. If that service account is compromised, physical keys might stay unextracted while the attacker abuses APIs. Verify **actual identities, mTLS bindings, token PIN/IAM scopes, key usages, and transaction authorization**, while monitoring anomalies in audit logs.
 
-## 15. High availability, backup và disaster recovery
+## 15. High Availability, Backups, and Disaster Recovery
 
-HSM thường phục vụ thao tác quan trọng liên tục, nên việc “giữ key không xuất được” phải đi cùng **khả năng khôi phục và tính sẵn sàng**.
+HSMs typically support critical continuous workflows, so "keeping keys non-exportable" must coexist with **recoverability and availability**.
 
-### 15.1. HA và replication
+### 15.1. HA and Replication
 
-Một cụm HSM có thể có:
+An HSM cluster may involve:
 
-- Nhiều node phục vụ signing/wrapping.
-- Đồng bộ key objects hoặc cơ chế backup/restore theo vendor.
-- Kết nối riêng, load balancing, health check và failover.
-- State/role/token management và phiên bản firmware tương thích.
+- Multiple nodes serving signing/wrapping requests.
+- Key-object synchronization or backup/restore mechanisms per vendor.
+- Dedicated connectivity, load balancing, health checks, and failover.
+- State/role/token synchronization and compatible firmware versions.
 
-**Không giả định key objects sẽ tự xuất hiện trên node khác** vì cả hai node cùng một tên partition. Cần xác minh có **replication, import/restore được hỗ trợ và consistency policy** đúng như thiết kế.
+**Never assume key objects automatically appear on another node** simply because both share a partition name. Verify **replication, supported import/restore, and consistency policies** match design expectations.
 
-### 15.2. Backup key material
+### 15.2. Backing Up Key Material
 
-Backup là lĩnh vực đặc biệt nhạy cảm:
+Backups are exceptionally sensitive:
 
-- **Hardware-backed HSM:** có thể cung cấp backup bị wrap/bảo vệ bằng cơ chế vendor, domain key hoặc HSM-to-HSM secure migration. Dùng **đúng cơ chế chính thức** được đánh giá.
-- **Software HSM:** có thể có database/file chứa key material được mã hóa ở trạng thái nghỉ, nhưng host/snapshot và khóa bảo vệ file phải được đánh giá; sao chép VM image có thể sao chép dữ liệu nhạy cảm.
-- **Non-extractable key:** có thể không export raw material, song **backup/migration** có thể có semantics riêng. Không đồng nhất "không export raw" với "không thể phục hồi trong cụm".
-- **Root/recovery key:** có thể có **dual control, split knowledge hoặc threshold recovery** tùy yêu cầu; không coi 2-of-3 approval là tương đương 2-of-3 secret shares.
+- **Hardware-backed HSMs:** may provide vendor-wrapped/protected backups, domain keys, or HSM-to-HSM secure migration. Use **vetted official mechanisms**.
+- **Software HSMs:** may store at-rest encrypted databases/files, yet host/snapshots and file-unlocking keys must be evaluated; cloning a VM image clones sensitive data.
+- **Non-extractable keys:** disallow raw export, yet **backup/migration** can follow separate semantics. Never equate "no raw export" with "unrecoverable within the cluster."
+- **Root/recovery keys:** may involve **dual control, split knowledge, or threshold recovery** as required; never mistake 2-of-3 approvals for 2-of-3 cryptographic secret shares.
 
-### 15.3. Kiểm thử DR không làm lộ bí mật
+### 15.3. Testing DR Without Exposing Secrets
 
-Đừng chỉ kiểm tra backup file có tồn tại. Cần thực hiện **restore rehearsal** trong môi trường được phê duyệt, kiểm tra:
+Do not simply confirm backup files exist. Run **restore rehearsals** in approved environments verifying:
 
-1. Đúng key ID/version và owner/partition.
-2. Các key flags, object attributes và permissions sau restore.
-3. Có thể **unwrap DEK cũ** hoặc **verify chữ ký cũ** theo policy không.
-4. Không tạo key copy ngoài vùng được phép.
-5. Audit và key inventory có thể đối chiếu trạng thái phục hồi.
-6. Có thể đáp ứng RTO/RPO đã thống nhất không.
+1. Exact key IDs/versions and owners/partitions.
+2. Key flags, object attributes, and permissions post-restore.
+3. Ability to **unwrap old DEKs** or **verify old signatures** per policy.
+4. Zero unintended key copies outside authorized regions.
+5. Alignment between audits, key inventory, and restored state.
+6. Ability to meet agreed RTO/RPO targets.
 
-**Xóa KEK hoặc partition trước khi kiểm tra backup có thể khiến hàng loạt ciphertext không thể đọc.** Ngược lại, backup chứa root secret mà không có access controls là một đường trích xuất key nguy hiểm.
+**Deleting a KEK or partition before checking backups can render vast amounts of ciphertext unreadable.** Conversely, backups holding unprotected root secrets become dangerous key-exfiltration targets.
 
-## 16. Hiệu năng, độ trễ và vận hành cụm virtual HSM
+## 16. Performance, Latency, and Operating Virtual HSM Clusters
 
-Phần mềm, mạng và HSM có chi phí khác nhau:
+Software, networks, and HSMs carry distinct cost profiles:
 
-- **Local JCA AES-GCM** trên CPU có thể xử lý dữ liệu lớn với độ trễ thấp.
-- **Network HSM/KMS** cần round trip, cơ chế xác thực và có thể có rate limit/quota.
-- **RSA/ECDSA/Ed25519 signing** qua HSM phù hợp nhiều bài toán cần private key non-extractable, nhưng throughput phụ thuộc model/algorithm/partition.
-- **Bulk encryption** có thể ưu tiên envelope encryption: HSM chỉ wrap/unwrap DEK, ứng dụng mã hóa dữ liệu bằng AEAD trong trusted memory.
+- **Local JCA AES-GCM** on CPU processes bulk data at low latency.
+- **Network HSMs/KMS** incur round trips, authentication overhead, and potential rate limits/quotas.
+- **RSA/ECDSA/Ed25519 signing** in HSMs fits many non-extractable key needs, with throughput governed by model, algorithm, and partition.
+- **Bulk encryption** often favors envelope encryption: HSM wraps/unwraps DEKs while applications encrypt data via AEAD in trusted memory.
 
-### 16.1. Các metric vận hành
+### 16.1. Operational Metrics
 
-| Chỉ số | Cần quan tâm |
+| Metric | What to Watch |
 | --- | --- |
-| `signLatencyP95/P99` | Ký giao dịch có đáp ứng SLA không? |
-| `unwrapLatency` | Đọc dữ liệu phụ thuộc HSM có bị nghẽn không? |
-| `sessionsInUse` | Session pool đang bão hòa? |
-| `operationRate` | Có tiến tới quota/capacity limit? |
-| `authFailureRate` | PIN/credential sai hay có brute-force? |
-| `partitionIsolationAlerts` | Cross-tenant access hoặc quota abuse? |
-| `replicationLag` | Key version mới đã sẵn sàng ở mọi node? |
-| `keyStateMismatch` | Inventory ACTIVE nhưng HSM disabled? |
-| `backupRestoreResult` | Khả năng khôi phục thực tế? |
+| `signLatencyP95`/`P99` | Does transaction signing meet SLAs? |
+| `unwrapLatency` | Are HSM-dependent data reads bottlenecked? |
+| `sessionsInUse` | Is the session pool nearing saturation? |
+| `operationRate` | Approaching quota or capacity limits? |
+| `authFailureRate` | Misconfigured PINs/credentials or brute-force attempts? |
+| `partitionIsolationAlerts` | Cross-tenant access attempts or quota abuse? |
+| `replicationLag` | Have new key versions propagated to all nodes? |
+| `keyStateMismatch` | Inventory shows `ACTIVE` while HSM shows disabled? |
+| `backupRestoreResult` | Actual recoverability status? |
 
-Không đặt một **con số TPS hoặc latency cố định** cho “virtual HSM nói chung”; phải benchmark đúng **hardware/virtualization mode, region, algorithm, key size, concurrent sessions, provider và network topology**.
+Never quote one **fixed TPS or latency number** for "virtual HSMs in general"; benchmark your exact **hardware/virtualization mode, region, algorithms, key sizes, concurrent sessions, provider, and network topology**.
 
-### 16.2. Tránh fallback gây hạ cấp bảo mật
+### 16.2. Avoid Security-Downgrading Fallbacks
 
-Nếu HSM timeout, **không âm thầm chuyển sang ký bằng private key PEM trong JVM** để giữ throughput. Chính sách phải xác định fail-closed, retry/idempotency, timeout, circuit breaker và DR route được phê duyệt.
+If the HSM times out, **never silently fail over to signing with a PEM private key inside the JVM** just to maintain throughput. Policies must define fail-closed behavior, retries/idempotency, timeouts, circuit breakers, and approved DR routes.
 
-Với signing/payment operation có tác động lớn, fallback không được kiểm soát có thể phá hủy toàn bộ ý nghĩa của việc giữ key trong HSM.
+For high-impact signing/payment flows, uncontrolled fallbacks completely defeat holding keys inside an HSM.
 
-## 17. Key inventory và bằng chứng nguồn gốc của HSM ảo
+## 17. Key Inventory and Provenance Evidence for Virtual HSMs
 
-Một record key inventory tốt cần giúp tổ chức trả lời **key nằm trong partition nào, thuộc ai, version gì, sinh ở đâu, được dùng khi nào và ai được phép thao tác**.
+A sound key inventory answers **which partition holds the key, who owns it, its version, where it was generated, when it is usable, and who may invoke it**.
 
-### 17.1. Metadata mẫu
+### 17.1. Sample Metadata
 
 ~~~json
 {
@@ -652,174 +652,174 @@ Một record key inventory tốt cần giúp tổ chức trả lời **key nằm
 }
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng API chuẩn của một sản phẩm. Những giá trị như `HARDWARE_BACKED_PARTITION`, `NON_EXTRACTABLE` và `GENERATED_WITHIN_PROVIDER` **chỉ được ghi như khẳng định đã xác minh nếu có evidence từ provider/assurance thích hợp**.
+This is an **illustrative schema**, not a universal product API format. Values like `HARDWARE_BACKED_PARTITION`, `NON_EXTRACTABLE`, and `GENERATED_WITHIN_PROVIDER` **may be recorded as verified claims only when backed by appropriate provider/assurance evidence**.
 
-### 17.2. Quan hệ giữa logical key và provider object
+### 17.2. Relationship Between Logical Keys and Provider Objects
 
-Không dùng `alias=current` làm bằng chứng về key version. Alias có thể đổi trong rotation; còn ciphertext/chữ ký lịch sử cần key ID/version đúng. Provider object handle cũng có thể thay đổi qua session/restart. Inventory phải có **quy tắc ánh xạ được quản lý và có thể kiểm tra**.
+Never rely on `alias=current` as proof of key version. Aliases shift during rotation, whereas historical ciphertexts/signatures require exact key IDs/versions. Provider object handles can also shift across sessions/restarts. Inventory requires **governed, auditable mapping rules**.
 
-### 17.3. Audit không được chứa raw key
+### 17.3. Audits Must Not Contain Raw Keys
 
-Audit nên ghi `principal`, `tenant`, `operation`, `keyId/version`, `partition`, `policyRevision`, `result`, timestamp và correlation ID; **không ghi private key/DEK/KEK, PIN, PSK, plaintext hay bearer token**. Cần bảo vệ cả metadata vì nó có thể tiết lộ cấu trúc hệ thống, hành vi khách hàng hoặc quyền của một tenant.
+Audits should record `principal`, `tenant`, `operation`, `keyId`/`version`, `partition`, `policyRevision`, `result`, timestamp, and correlation ID—**never private keys/DEKs/KEKs, PINs, PSKs, plaintext, or bearer tokens**. Metadata itself also needs protection since it can reveal system topology, customer activity, or tenant privileges.
 
-## 18. Kiểm toán, compliance và kiểm chứng thực tế
+## 18. Auditing, Compliance, and Practical Verification
 
-Một bản giới thiệu sản phẩm ghi “HSM-backed” chưa đủ để đóng hồ sơ an toàn. Cần kết hợp **tài liệu/bằng chứng từ vendor**, cấu hình triển khai, kiểm tra API và audit thời gian chạy.
+A product sheet claiming "HSM-backed" does not close a security review. Combine **vendor documentation/evidence**, deployment configurations, API tests, and runtime audits.
 
-### 18.1. Những câu hỏi kiểm toán
+### 18.1. Audit Questions
 
-| Hạng mục | Câu hỏi/kiểm tra |
+| Area | Question / Check |
 | --- | --- |
-| **Security boundary** | Private key được tạo và lưu trong boundary cụ thể nào? |
-| **Certification** | Module/phiên bản/chế độ/key type có nằm trong phạm vi bảo đảm công bố? |
-| **Isolation** | Tenant khác có nhìn thấy key metadata/object hoặc gọi operation không? |
-| **IAM** | Chủ thể chỉ được phép thao tác theo key usage, purpose và environment? |
-| **Admin separation** | Ai có quyền tạo partition, backup, import/export, thay policy và xóa key? |
-| **Audit** | Operation và state transition có traceable, chống sửa và tách quyền? |
-| **Rotation** | Có sinh vật liệu mới, cập nhật key version và đọc được dữ liệu cũ? |
-| **Recovery** | Restore có kiểm thử và giữ nguyên quyền/attributes không? |
-| **Incident** | Có thể revoke nhanh, phát hiện stale token/cache và giám sát hành vi bất thường? |
-| **Fallback** | HSM lỗi có dẫn tới chuyển sang software key không được duyệt? |
+| **Security boundary** | Within which exact boundary are private keys generated and stored? |
+| **Certification** | Are the module, version, mode, and key types within the published assurance scope? |
+| **Isolation** | Can another tenant view key metadata/objects or invoke operations? |
+| **IAM** | Are principals restricted to permitted key usages, purposes, and environments? |
+| **Admin separation** | Who can create partitions, run backups, import/export, alter policies, and delete keys? |
+| **Auditing** | Are operations and state transitions traceable, tamper-resistant, and privilege-separated? |
+| **Rotation** | Does rotation create fresh material, update versions, and preserve legacy reads? |
+| **Recovery** | Are restores tested and do attributes/permissions remain intact? |
+| **Incidents** | Can you revoke quickly, catch stale tokens/caches, and detect anomalies? |
+| **Fallbacks** | Does an HSM outage fall back to an unapproved software key? |
 
-### 18.2. Negative tests
+### 18.2. Negative Tests
 
-Kiểm tra có thể thực hiện bằng **key thử nghiệm và tài khoản quyền tối thiểu**, không dùng raw key production:
+Run checks using **test keys and least-privilege accounts**, never raw production keys:
 
-- Tenant A không thể liệt kê/truy cập key của tenant B.
-- Key user không thể export private key hoặc đổi permissions.
-- Key operator không thể ký tài liệu nghiệp vụ nếu không được cấp `Sign`.
-- Chữ ký không được tạo khi key pre-active, revoked hoặc hết sign period.
-- Client không thể chọn sai partition chỉ bằng cách đổi key label.
-- Thao tác `Sign/Unwrap` thiếu quyền bị từ chối tại HSM/API, không chỉ tại UI.
-- HSM unavailable không làm phần mềm fallback tới private key file.
-- Key mới restore không tự động Active khi approval/inventory chưa hợp lệ.
-- Audit cho thấy **provider object/key version thật**, không chỉ alias yêu cầu.
+- Tenant A cannot list or access Tenant B's keys.
+- Key users cannot export private keys or alter permissions.
+- Key operators cannot sign business documents if lacking `Sign` rights.
+- Signing fails when keys are pre-active, revoked, or past signing periods.
+- Clients cannot target another partition simply by changing key labels.
+- Unauthorized `Sign`/`Unwrap` fails at the HSM/API, not just in the UI.
+- HSM unavailability never triggers software private-key file fallbacks.
+- Restored keys do not silently activate without valid approvals/inventory.
+- Audits log **actual provider object/key versions**, not merely requested aliases.
 
-**Một bài test đọc `getEncoded()==null` không tự chứng minh chống trích xuất ở cấp phần cứng.** Các thuộc tính và key assurance cần được đánh giá theo provider security boundary thực tế.
+**A test showing `getEncoded() == null` does not prove hardware extraction resistance.** Evaluate attributes and key assurances against the real provider security boundary.
 
-## 19. Tình huống thực tế: di chuyển signing key từ file PEM sang virtual HSM
+## 19. Practical Scenario: Migrating a Signing Key from a PEM File to a Virtual HSM
 
-Giả sử tổ chức đang ký hóa đơn bằng **private key trong file PEM** trên server. Mục tiêu là chuyển sang **virtual HSM có partition được hardware-backed** để giảm nguy cơ sao chép private key và phân vai vận hành.
+Suppose an organization signs invoices with a **PEM file private key** on a server. The goal is moving to a **hardware-backed virtual HSM partition** to curb private-key copying and separate operational duties.
 
-### Giai đoạn A — Thiết kế và phân loại
+### Phase A — Design and Classification
 
-**Key owner** xác định yêu cầu `SIGN`, thuật toán, cryptoperiod, certificate chain, issuer, verifier và thời hạn lưu hóa đơn. **Security** đánh giá threat model: host bị chiếm, dịch vụ ký bị lạm dụng, operator đặc quyền và việc khôi phục khi cụm HSM lỗi.
+The **key owner** defines `SIGN` requirements, algorithms, cryptoperiods, certificate chains, issuers, verifiers, and invoice retention periods. **Security** models threats: compromised hosts, abused signing services, privileged operators, and cluster outages.
 
-Phải xác minh dịch vụ virtual HSM thực sự có **hardware-backed boundary**, cơ chế non-extractability và khả năng hỗ trợ signature algorithm đã phê duyệt. Nếu chỉ là **software HSM trong VM**, không nên tuyên bố đã giải quyết rủi ro copy key từ host tương đương thiết bị phần cứng.
+Verify that the virtual HSM genuinely provides a **hardware-backed boundary**, non-extractability, and approved signature algorithms. If it is merely a **software HSM in a VM**, never claim host-level key copying risks are mitigated like hardware.
 
-### Giai đoạn B — Sinh khóa mới trong boundary
+### Phase B — Generate New Keys Inside the Boundary
 
-Phương án ưu tiên cho key mới có yêu cầu non-extractable là **generate trong partition HSM được duyệt**, lưu provider key reference và key version vào inventory. **Không nhập private PEM cũ** rồi đánh dấu “generated inside HSM”; nó đã từng có bản sao ngoài boundary. Nếu cần import để duy trì tính tương thích, ghi đúng provenance và thời hạn chuyển đổi.
+The preferred path for keys requiring non-extractability is **generating inside the approved HSM partition** and recording provider key references and versions in inventory. **Never import the old PEM private key** and label it "generated inside HSM"; copies previously existed outside the boundary. If import is necessary for compatibility, log accurate provenance and a sunset date.
 
-### Giai đoạn C — Thay ứng dụng ký
+### Phase C — Update Signing Application
 
-Signing service dùng JCA/PKCS#11 hoặc vendor SDK theo capability. Trước mỗi `Sign`, kiểm tra **quyền nghiệp vụ, tenant, nội dung chuẩn hóa và trạng thái key**. Audit ghi **actual key ID/version** và kết quả, không log private key.
+The signing service uses JCA/PKCS#11 or vendor SDKs per capabilities. Before every `Sign`, verify **business permissions, tenant, canonicalized content, and key state**. Audits log **actual key ID/version** and outcome, never private keys.
 
-### Giai đoạn D — Chuyển đổi trust
+### Phase D — Transition Trust
 
-Public key/chứng thư mới được phân phối qua kênh được tin. Nếu dùng JWT/JWKS, verifier cần biết `kid`/issuer/key version phù hợp và cache policy. Không bỏ public key cũ quá sớm khi còn chữ ký/token lịch sử hợp lệ cần xác minh. Khi ký số theo PKI, xét cả **CA chain, certificate validity, CRL/OCSP và trusted timestamps**.
+Distribute new public keys/certificates through trusted channels. With JWT/JWKS, verifiers track `kid`/issuer/key versions and cache policies. Never drop old public keys prematurely while valid historical signatures/tokens remain verifiable. For PKI signing, handle **CA chains, certificate validity, CRL/OCSP, and trusted timestamps**.
 
-### Giai đoạn E — Rotation, sự cố và phục hồi
+### Phase E — Rotation, Incidents, and Recovery
 
-Khi signing key cũ đã hết quyền ký mới, chuyển primary sang key trong virtual HSM. Kiểm tra cả **signing continuity, verifier acceptance, backup, HA failover và incident response**. Nếu private PEM cũ có nguy cơ bị lộ, phải đánh giá **revocation và chữ ký giả có thể đã được tạo**, không chỉ đổi key mới.
+Once the old signing key finishes its signing window, promote the virtual HSM key to primary. Test **signing continuity, verifier acceptance, backups, HA failover, and incident response**. If the old PEM risked exposure, evaluate **revocation and potentially forged historical signatures** rather than merely swapping keys.
 
-### Lỗi thường gặp khi di chuyển
+### Common Migration Mistakes
 
-**Lỗi 1 — Sai provider:** Java vẫn gọi `Signature` từ software provider vì không chỉ định provider/token, làm mất ý nghĩa kiến trúc. Cần kiểm tra HSM audit và provider selection.
+**Mistake 1 — Wrong provider:** Java silently runs `Signature` on a software provider because provider/token wasn't specified, defeating the architecture. Verify HSM audits and provider selection.
 
-**Lỗi 2 — Sai partition:** client dùng slot index mặc định sau một lần thay topology, ký bằng key tenant khác hoặc gặp lỗi. Cần identity/token selection ổn định và access controls.
+**Mistake 2 — Wrong partition:** client uses a default slot index after a topology shift, signing with another tenant's key or failing. Enforce stable identity/token selection and access controls.
 
-**Lỗi 3 — Quyền `Sign` quá rộng:** private key ở trong HSM nhưng service nhận bất kỳ payload nào và ký. Attacker chiếm API vẫn tạo chữ ký hợp lệ. Cần business authorization.
+**Mistake 3 — Overly broad `Sign`:** private key stays in the HSM, yet the service signs any payload submitted. Attackers compromising the API still mint valid signatures. Enforce business authorization.
 
-**Lỗi 4 — Thiếu DR:** cụm HSM primary lỗi, bản backup chưa từng restore; chữ ký gián đoạn. Cần capacity/recovery rehearsal và xem xét key replication theo vendor.
+**Mistake 4 — Missing DR:** primary HSM cluster fails and backups were never restore-tested; signing halts. Run capacity/recovery rehearsals and evaluate vendor key replication.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Proper Practice |
 | --- | --- | --- |
-| Gọi VM chạy SoftHSM là HSM vật lý | Đánh giá sai khả năng chống trích xuất | Xác minh hardware boundary và bảo đảm provider |
-| Coi partition logic là phần cứng riêng hoàn toàn | Bỏ qua shared failure domain | Mô tả rõ tenant isolation và hạ tầng dùng chung |
-| Dựa vào `CKA_EXTRACTABLE=false` trong emulator | Không phát hiện host có thể đọc keystore | Threat model host/hypervisor và key origin evidence |
-| Sinh private key trong JVM rồi import, ghi HSM-generated | Sai provenance, bản sao có thể vẫn ở host | Sinh trong HSM nếu policy yêu cầu và ghi đúng source |
-| HSM non-extractable nên bỏ IAM `Sign` | Attacker dùng API ký giả | Business authorization và operation audit |
-| Gọi JCA không chỉ định provider | Provider phần mềm có thể được chọn | Explicit provider và verify HSM operation |
-| Hard-code PIN trong source/config | Lộ credential HSM | Secure input/credential mechanism, role separation |
-| Dùng slot index tùy ý cho tenant | Trỏ sai token/partition | Stable token selection và negative tests |
-| Ghi key handle của session làm ID vĩnh viễn | Mất mapping sau reconnect | Logical key/version và stable provider reference |
-| Không phân biệt token vs session key | Key không tồn tại sau restart hoặc backup sai | Persistent object attributes và lifecycle |
-| HSM timeout thì fallback sang file PEM | Hạ cấp security boundary | Fail-closed/DR route đã duyệt |
-| Xóa KEK khi backup còn DEK được bọc | Mất khả năng giải mã | Inventory phụ thuộc, rewrap/restore trước destroy |
-| Rewrap DEK đã bị lộ rồi coi an toàn | DEK cũ vẫn bị đối thủ dùng | DEK mới và re-encrypt khi cần |
-| Không xét nonce policy khi mã hóa AES-GCM | Có thể dùng lại (key, nonce) | Nonce uniqueness và usage limits |
-| Một HSM partition có mọi tenant quyền admin chung | Cross-tenant misuse | SoD và IAM/tenant isolation |
-| Không audit trạng thái/provider/version | Không xác định nguồn sự cố | Provider logs + immutable inventory events |
-| Coi FIPS của HSM áp dụng cho mọi app/gateway | Sai phạm vi tuân thủ | Xác minh boundary, operation và mode thực tế |
-| Dùng backup VM/software token như bản backup HSM | Tạo thêm secret copy không được kiểm soát | Vendor backup/escrow và DR controls |
-| Không test restore/failover | Gián đoạn dịch vụ khi hỏng node | Rehearsal, RTO/RPO và quorum khi cần |
-| Loại bỏ public key cũ ngay sau rotation signer | Không verify được chữ ký lịch sử | Retention/trust policy với chứng cứ thời gian |
+| Calling a VM running SoftHSM a physical HSM | Overstates extraction resistance | Verify hardware boundary and provider assurances |
+| Treating a logical partition as dedicated hardware | Ignores shared failure domains | Document tenant isolation and shared infrastructure |
+| Relying on `CKA_EXTRACTABLE=false` in an emulator | Misses host-level keystore reading | Threat-model host/hypervisor and key origin evidence |
+| Generating keys in JVM, importing, marking HSM-generated | False provenance; host copies may linger | Generate in HSM when policy requires; log true origin |
+| Dropping `Sign` IAM because the key is non-exportable | Attackers abuse API to forge signatures | Enforce business authorization and operation audits |
+| Calling JCA without specifying the provider | Software provider may be selected | Specify explicit provider and verify HSM execution |
+| Hardcoding PINs in source/config | Leaks HSM credentials | Secure input/credential delivery, role separation |
+| Using arbitrary slot indexes per tenant | Targets wrong token/partition | Stable token selection and negative tests |
+| Storing session key handles as permanent IDs | Mappings break after reconnects | Logical keys/versions and stable provider references |
+| Confusing token vs. session keys | Keys vanish after restart or mis-backup | Persistent object attributes and lifecycles |
+| Falling back to PEM files on HSM timeouts | Downgrades security boundary | Fail closed or use approved DR routes |
+| Deleting KEK while backups still hold wrapped DEKs | Renders data undecryptable | Dependency inventory, rewrap/restore before destruction |
+| Rewrapping an exposed DEK and calling it safe | Adversary still holds old DEK | New DEK and data re-encryption as needed |
+| Ignoring nonce policies under AES-GCM | Risk of `(key, nonce)` reuse | Nonce uniqueness and usage bounds |
+| Sharing admin privileges across all tenants in one partition | Cross-tenant misuse | SoD and IAM/tenant isolation |
+| Failing to audit provider state/versions | Cannot trace incidents accurately | Provider logs + immutable inventory events |
+| Applying HSM's FIPS scope to all apps/gateways | Inaccurate compliance claims | Verify exact boundary, operations, and modes |
+| Using VM/software-token backups like HSM backups | Creates uncontrolled secret copies | Vendor backup/escrow and DR controls |
+| Skipping restore/failover tests | Service outages on node failures | Rehearsals, RTO/RPO, quorum where needed |
+| Removing old public keys right after signer rotation | Breaks historical signature verification | Retention/trust policies with timestamp evidence |
 
-## 21. Checklist triển khai virtual HSM
+## 21. Virtual HSM Deployment Checklist
 
-- [ ] Đã xác định **virtual HSM là hardware partition, managed service hay software emulator**?
-- [ ] Có bằng chứng rõ về **security boundary, key origin, exportability và phạm vi assurance/certification**?
-- [ ] Đã threat-model **host/hypervisor, control plane, HSM API principal, tenant isolation, backup và network**?
-- [ ] Private signing key/KEK cần non-extractable được **sinh trong vùng được duyệt**, không mặc định import là tương đương?
-- [ ] Các **algorithm, mechanisms, key types, key sizes/curves** và PKCS#11 token capabilities đã kiểm thử?
-- [ ] Có tách **Security Officer, HSM operator, key owner, key user, data owner và auditor**?
-- [ ] IAM/HSM policy áp dụng **least privilege** và ngăn `Sign/Unwrap/Export/Delete` trái phép ở nơi thực thi?
-- [ ] Việc thay root/trust/export/delete có **quorum approval/separation of duties** theo risk tier khi cần?
-- [ ] Đã bảo vệ **credential/PIN, mTLS channel, token selection và session lifecycle**?
-- [ ] Ứng dụng JCA/JCE chỉ định đúng provider và không fallback sang software key trái policy?
-- [ ] Key inventory lưu **logical key ID/version, partition/provider ref, owner, usage, source, state, cryptoperiod và audit evidence**?
-- [ ] Đã phân biệt persistent token key, session key, imported key và derived key?
-- [ ] DEK/KEK có kế hoạch **envelope encryption, wrapped DEK, key reference, tenant/AAD và nonce strategy**?
-- [ ] Với ký số, có **business authorization, public key/certificate distribution, rotation và verification lịch sử**?
-- [ ] Có **HA, replication, backup, restore test, RTO/RPO**, cùng chính sách xử lý mất cụm HSM?
-- [ ] Trong sự cố, có thể **chặn operation nhanh** và phân biệt API abuse với raw key compromise?
-- [ ] HSM audit và application audit cho biết **actual key version, principal, operation, tenant và kết quả**, không log raw secret?
-- [ ] Đã làm **negative tests cross-tenant, export-denied, permission-denied, revoked/pre-active và no-fallback**?
-- [ ] Đã benchmark **latency, throughput, sessions, noisy-neighbor contention** và quota với workload thật?
-- [ ] Thuộc tính tuân thủ được kiểm tra theo **module/mode/version** chứ không chỉ brochure?
-- [ ] Kế hoạch migrate/rotation có xét **backup và dữ liệu phụ thuộc**, không xóa key cũ quá sớm?
+- [ ] Determined whether the **virtual HSM is a hardware partition, managed service, or software emulator**?
+- [ ] Obtained clear evidence of **security boundary, key origin, exportability, and assurance/certification scope**?
+- [ ] Threat-modeled **host/hypervisor, control plane, HSM API principals, tenant isolation, backups, and networks**?
+- [ ] Non-extractable private signing keys/KEKs **generated inside approved boundaries**, without treating imports as equivalent?
+- [ ] Tested **algorithms, mechanisms, key types, key sizes/curves**, and PKCS#11 token capabilities?
+- [ ] Separated **Security Officer, HSM operator, key owner, key user, data owner, and auditor**?
+- [ ] IAM/HSM policies enforce **least privilege** and block unauthorized `Sign`/`Unwrap`/`Export`/`Delete` at execution points?
+- [ ] High-risk changes (root/trust/export/delete) enforce **quorum approval/separation of duties** by risk tier?
+- [ ] Protected **credentials/PINs, mTLS channels, token selection, and session lifecycles**?
+- [ ] JCA/JCE apps explicitly select the right provider and never fall back to unapproved software keys?
+- [ ] Key inventory records **logical key ID/version, partition/provider ref, owner, usage, origin, state, cryptoperiod, and audit evidence**?
+- [ ] Distinguished persistent token keys, session keys, imported keys, and derived keys?
+- [ ] DEK/KEK design includes **envelope encryption, wrapped DEKs, key references, tenant/AAD, and nonce strategies**?
+- [ ] Digital signing covers **business authorization, public key/certificate distribution, rotation, and historical verification**?
+- [ ] Established **HA, replication, backups, restore tests, RTO/RPO**, plus cluster-outage plans?
+- [ ] During incidents, can **block operations promptly** and distinguish API abuse from raw key compromise?
+- [ ] HSM and application audits log **actual key versions, principals, operations, tenants, and outcomes** without raw secrets?
+- [ ] Executed **negative tests for cross-tenant, export-denied, permission-denied, revoked/pre-active, and no-fallback**?
+- [ ] Benchmarked **latency, throughput, sessions, noisy-neighbor contention**, and quotas under realistic loads?
+- [ ] Verified compliance attributes against actual **modules/modes/versions**, not brochures?
+- [ ] Migration/rotation plans account for **backups and dependent data**, never deleting old keys prematurely?
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1. Virtual HSM có phải lúc nào cũng là HSM phần cứng không?**  
-Không. Thuật ngữ này có thể chỉ partition logic trên phần cứng, dịch vụ managed hoặc trình mô phỏng phần mềm. Phải xác minh ranh giới bảo vệ thực tế.
+**1. Is a virtual HSM always a hardware HSM?**  
+No. The term can refer to a logical hardware partition, a managed service, or a software emulator. Verify the actual protection boundary.
 
-**2. SoftHSM hỗ trợ PKCS#11 có đủ bảo đảm non-extractability trước host admin không?**  
-Không tự đủ. Nó có thể mô phỏng thuộc tính và API token, nhưng key material ở môi trường phần mềm/host vẫn thuộc mô hình rủi ro khác HSM chống can thiệp vật lý.
+**2. Does SoftHSM supporting PKCS#11 guarantee non-extractability against a host administrator?**  
+Not on its own. It emulates token attributes and APIs, yet key material in software/host environments carries a different risk profile from physically tamper-resistant hardware.
 
-**3. Tại sao private signing key không xuất được vẫn có thể bị lạm dụng?**  
-Vì attacker có credential và quyền `Sign` có thể yêu cầu HSM ký dữ liệu trái phép mà không cần biết byte private key.
+**3. Why can a non-exportable private signing key still be abused?**  
+An attacker holding valid credentials and `Sign` privileges can ask the HSM to sign unauthorized payloads without ever seeing the private key bytes.
 
-**4. Giao diện PKCS#11 có chứng minh thao tác thực hiện trong HSM vật lý không?**  
-Không. Cùng giao diện có thể do software token hoặc hardware-backed provider triển khai; cần bằng chứng key origin và operation/assurance đúng boundary.
+**4. Does the PKCS#11 interface prove operations run inside a physical HSM?**  
+No. Both software tokens and hardware-backed providers implement the same interface; verify key origin and boundary assurances.
 
-**5. Vì sao dùng `Signature.getInstance("SHA256withRSA")` không chỉ định provider có thể nguy hiểm?**  
-JCA có thể chọn provider khác theo thứ tự ưu tiên. Nếu yêu cầu HSM bắt buộc, phải chọn provider tương ứng và xác minh operation thực tế.
+**5. Why is calling `Signature.getInstance("SHA256withRSA")` without specifying a provider risky?**  
+JCA picks providers by priority order. When hardware execution is mandatory, specify the exact provider and verify actual execution.
 
-**6. Có nên lưu session key handle của PKCS#11 làm key ID vĩnh viễn?**  
-Không. Handle/session có thể không ổn định; inventory cần logical key ID/version và provider object reference phù hợp.
+**6. Should PKCS#11 session key handles be stored as permanent key IDs?**  
+No. Handles/sessions can change; inventory requires logical key IDs/versions and stable provider object references.
 
-**7. Khi thay KEK, chỉ cần đổi alias sang key mới là hoàn tất rotation không?**  
-Không. Cần sinh vật liệu mới, chuyển thao tác mới, rewrap DEK/backup và kiểm tra dependencies; alias chỉ là tham chiếu.
+**7. When rotating a KEK, is switching the alias to the new key enough to finish rotation?**  
+No. Generate fresh material, migrate new writes, rewrap DEKs/backups, and verify dependencies; aliases are merely pointers.
 
-**8. Khi DEK bị lộ, rewrap dưới KEK trong virtual HSM có đủ khắc phục không?**  
-Không. DEK cũ vẫn lộ; cần đánh giá DEK mới và re-encrypt dữ liệu, cũng như các bản ciphertext có thể đã bị thu thập.
+**8. When a DEK leaks, is rewrapping it under a virtual HSM KEK sufficient remediation?**  
+No. The old DEK remains exposed; evaluate generating a new DEK, re-encrypting data, and reviewing already-captured ciphertexts.
 
-**9. Vì sao phải test backup/restore dù HSM hỗ trợ HA?**  
-Vì node HA không đồng nghĩa đã có backup hợp lệ, đúng version/permissions hoặc có khả năng khôi phục sau sự cố lớn.
+**9. Why must backups and restores be tested even when an HSM supports HA?**  
+HA nodes do not guarantee valid backups, accurate versions/permissions, or recoverability after catastrophic logical or administrative failures.
 
-**10. FIPS của HSM có tự chứng minh toàn bộ gateway, ứng dụng và workflow tuân thủ không?**  
-Không. Phạm vi đánh giá chỉ áp dụng cho module/cấu hình/operation tương ứng; IAM, backup, audit và authorization của ứng dụng vẫn phải kiểm chứng.
+**10. Does an HSM's FIPS validation automatically cover all gateways, apps, and workflows?**  
+No. Validation applies only to the specified module, configuration, and operations; IAM, backups, auditing, and app authorization must still be verified.
 
-**11. Với một virtual HSM dùng chung, làm sao giảm rủi ro tenant A truy cập khóa B?**  
-Áp dụng partition/namespace isolation, IAM và operation-level access controls, xác thực token selection, negative tests, audit và bảo vệ quyền quản trị chung.
+**11. In a shared virtual HSM, how do you curb the risk of Tenant A accessing Key B?**  
+Enforce partition/namespace isolation, IAM and operation-level access controls, validated token selection, negative tests, auditing, and strict governance of shared admins.
 
-**12. Nếu HSM không sẵn sàng, có nên fallback sang private key lưu trong file để ký tiếp không?**  
-Không được tự động làm vậy nếu policy yêu cầu HSM. Cần chiến lược availability/DR được duyệt hoặc fail-closed theo mức rủi ro.
+**12. If an HSM becomes unavailable, should the app fall back to a file-stored private key to keep signing?**  
+Never do so automatically if policy mandates HSM custody. Follow an approved availability/DR strategy or fail closed per risk tier.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Virtual HSM là cách trừu tượng hóa và phân bổ dịch vụ/quyền quản lý khóa theo các đơn vị logic; “ảo” không tự nói lên key material được bảo vệ bằng phần cứng hay phần mềm.** Một virtual HSM có thể là **partition hardware-backed**, một dịch vụ **managed HSM** hoặc **software token/emulator** với mô hình rủi ro khác nhau. Thiết kế đúng phải chứng minh **security boundary, key origin, non-extractability, tenant isolation và quyền HSM/KMS tại nơi thực thi**, chứ không chỉ kiểm tra tên sản phẩm hay việc API PKCS#11 chạy được. Trong toàn bộ key lifecycle, cần kết hợp **Key owner, IAM/quorum, key inventory, cryptoperiod, activation, rotation, revocation, backup/DR và audit**; đồng thời phân biệt **DEK/KEK trong envelope encryption, private signing key/PKI, HMAC/PSK và khóa phiên**. Giá trị cốt lõi của Virtual HSM là **cung cấp một ranh giới bảo vệ phù hợp, có thể kiểm chứng và vận hành được** cho các khóa quan trọng — không phải thay một file chứa secret bằng một cái tên nghe an toàn hơn.
+**A virtual HSM abstracts and allocates key-management services/access into logical units; "virtual" alone does not specify hardware or software custody.** It may be a **hardware-backed partition**, a **managed HSM service**, or a **software token/emulator**, each with distinct risks. Sound design proves **security boundaries, key origins, non-extractability, tenant isolation, and execution-point HSM/KMS permissions**—not merely product labels or runnable PKCS#11 calls. Throughout the key lifecycle, integrate **key owners, IAM/quorums, key inventory, cryptoperiods, activation, rotation, revocation, backup/DR, and auditing**, while distinguishing **DEK/KEK envelope encryption, private signing keys/PKI, HMAC/PSKs, and session keys**. The real value of a virtual HSM is **delivering a verifiable, operable protection boundary suited to critical keys**—never replacing a secret file with a safer-sounding name.

@@ -1,141 +1,141 @@
-# Trust relationship
+# Trust Relationship
 
-## 1. Quan hệ tin cậy trong federation là gì?
+## 1. What Is a Trust Relationship in Federation?
 
-**Trust relationship** là quan hệ trong đó một bên chấp nhận một số thông tin hoặc bằng chứng do bên khác cung cấp, trong phạm vi và theo những điều kiện đã xác định. Trong federation, ứng dụng có thể dựa vào kết quả xác thực của Identity Provider — IdP để nhận biết người dùng mà không tự nhận mật khẩu của họ.
+A **trust relationship** is a relationship in which one party accepts certain information or evidence provided by another party, within a defined scope and under defined conditions. In federation, an application can rely on authentication results from an Identity Provider — IdP to recognize users without receiving their passwords itself.
 
-Ví dụ, ứng dụng của công ty A cho nhân viên đối tác B đăng nhập bằng IdP của B. A đang chấp nhận B xác thực một tập danh tính theo thỏa thuận. Điều đó không có nghĩa mọi người thuộc B được vào mọi tài nguyên của A, hay bất kỳ thuộc tính nào B gửi cũng trở thành quyền quản trị.
+For example, company A's application lets partner B's employees sign in using B's IdP. A is accepting B to authenticate a set of identities per agreement. That does not mean everyone belonging to B can enter all of A's resources, or that any attribute B sends becomes administrative permission.
 
-Một quan hệ tin cậy cần trả lời được:
+A trust relationship must answer:
 
-- Tin bên nào, với định danh cụ thể nào?
-- Tin bên đó làm hoặc xác nhận điều gì?
-- Chấp nhận loại bằng chứng nào và kiểm tra bằng cách nào?
-- Bằng chứng được dùng cho ứng dụng, tổ chức và tài nguyên nào?
-- Những giới hạn về thời gian, xác thực và vòng đời là gì?
-- Ai có quyền tạo, thay đổi và chấm dứt quan hệ?
+- Which party is trusted, under what specific identifier?
+- What is that party trusted to do or confirm?
+- What kind of evidence is accepted and how is it verified?
+- For which applications, organizations, and resources is the evidence used?
+- What are the limits regarding time, authentication, and lifecycle?
+- Who has authority to create, modify, and terminate the relationship?
 
-Tin cậy ở đây là một quyết định được thực thi bằng cấu hình, kiểm tra giao thức và quản trị vận hành. Nó không chỉ là tuyên bố hai tổ chức “tin nhau”.
+Trust here is a decision enforced through configuration, protocol checks, and operational governance. It is not merely a statement that two organizations "trust each other."
 
-## 2. Tin cậy có chiều và có phạm vi
+## 2. Trust Is Directional and Scoped
 
-Giả sử ứng dụng RP của A chấp nhận danh tính từ IdP của B:
+Suppose A's RP application accepts identities from B's IdP:
 
 ```text
-Ứng dụng RP của A
-    -- chấp nhận bằng chứng danh tính trong phạm vi đã cấu hình -->
-IdP của B
+A's RP Application
+    -- accepts identity evidence within configured scope -->
+B's IdP
 ```
 
-Mũi tên trên mô tả bên đặt niềm tin vào bên phát hành, không phải chiều truyền thông điệp. Bằng chứng thực tế thường đi từ IdP đến bên tiếp nhận qua luồng giao thức.
+The arrow above depicts the party placing trust in the issuing party, not the direction of message flow. Actual evidence typically travels from the IdP to the receiving party via the protocol flow.
 
-Quan hệ đó không tự có nghĩa IdP của B cũng chấp nhận danh tính của A. Nếu cần liên kết theo chiều ngược lại, hai bên phải thiết lập những điều kiện tương ứng.
+That relationship does not automatically mean B's IdP also accepts A's identities. If federation in the reverse direction is needed, both parties must establish corresponding conditions.
 
-Phạm vi tin cậy có thể khác nhau:
+The scope of trust can vary:
 
-| Phạm vi | Ví dụ | Giới hạn cần giữ |
+| Scope | Example | Boundary to Preserve |
 |---|---|---|
-| Xác thực | Chấp nhận B xác thực nhân viên của B | Không tự chứng minh họ có nhiệm vụ trong hệ thống của A |
-| Thuộc tính | Chấp nhận mã nhân viên hoặc đơn vị từ nguồn đã thỏa thuận | Không tin mọi trường do người dùng tự sửa |
-| Mức bảo đảm | Chấp nhận ngữ cảnh xác thực đáp ứng yêu cầu cụ thể | Không đồng nhất mọi lần đăng nhập hoặc mọi nhãn MFA |
-| Đối tượng nhận | Chấp nhận bằng chứng dành cho ứng dụng đối tác | Không dùng lại cho ứng dụng quản trị khác |
-| Tổ chức hoặc tenant | Cho phép danh tính thuộc tổ chức B đã được kết nối | Không cho mọi tenant dùng cùng nền tảng IdP |
-| Thời gian và vòng đời | Chấp nhận khi quan hệ còn hiệu lực và bằng chứng còn hợp lệ | Không kéo dài vô hạn khi hợp đồng hoặc tài khoản đã kết thúc |
+| Authentication | Accept B authenticating B's employees | Does not automatically prove they have duties in A's system |
+| Attributes | Accept employee IDs or departments from an agreed source | Do not trust user-editable fields |
+| Assurance level | Accept authentication context meeting specific requirements | Do not equate all sign-ins or all MFA labels |
+| Intended recipient | Accept evidence intended for the partner application | Do not reuse for another administrative application |
+| Organization or tenant | Allow identities belonging to connected organization B | Do not allow all tenants using the same IdP platform |
+| Time and lifecycle | Accept while the relationship is active and evidence is valid | Do not extend indefinitely once the contract or account ends |
 
-Một IdP có thể đáng tin để xác nhận tên người dùng nhưng không có thẩm quyền quyết định vai trò quản trị tại ứng dụng của bên nhận. Các thuộc tính cần được đánh giá theo nguồn và ý nghĩa, không chỉ theo việc chúng xuất hiện trong một thông điệp có chữ ký.
+An IdP may be trusted to confirm a username yet have no authority to decide administrative roles in the receiving party's application. Attributes must be evaluated by origin and semantics, not merely by appearing inside a signed message.
 
-## 3. Ba lớp tạo nên một quan hệ tin cậy
+## 3. Three Layers Forming a Trust Relationship
 
-### Lớp kỹ thuật
+### Technical Layer
 
-Lớp kỹ thuật định nghĩa cách nhận diện bên phát hành, phân phối khóa và kiểm tra bằng chứng. Nó bao gồm định danh issuer hoặc entity ID, endpoint, đăng ký ứng dụng, loại thông điệp, khóa tin cậy và các điều kiện giao thức.
+The technical layer defines how to identify the issuer, distribute keys, and verify evidence. It includes issuer identifiers or entity IDs, endpoints, application registrations, message types, trusted keys, and protocol conditions.
 
-Lớp này giúp ngăn những tình huống như thông điệp bị sửa, bằng chứng từ sai nguồn, token dành cho ứng dụng khác hoặc phản hồi không thuộc giao dịch hiện tại.
+This layer helps prevent scenarios such as tampered messages, evidence from the wrong source, tokens intended for another application, or responses outside the current transaction.
 
-### Lớp chính sách
+### Policy Layer
 
-Lớp chính sách xác định thông tin nào được chấp nhận và sẽ được sử dụng như thế nào. Ví dụ:
+The policy layer defines which information is accepted and how it will be used. For example:
 
-- Chỉ cho một tập người dùng hoặc tổ chức được đăng nhập.
-- Yêu cầu một mức xác thực phù hợp cho tài nguyên nhạy cảm.
-- Chỉ nhận những thuộc tính cần thiết.
-- Ánh xạ nhóm đối tác sang một vai trò nội bộ có phạm vi hẹp.
-- Từ chối nếu không xác định được tổ chức hoặc quyền sử dụng hợp lệ.
+- Allow only a specific set of users or organizations to sign in.
+- Require an appropriate authentication level for sensitive resources.
+- Accept only necessary attributes.
+- Map a partner group to a narrowly scoped internal role.
+- Deny if a valid organization or usage authorization cannot be determined.
 
-### Lớp quản trị và vận hành
+### Governance and Operational Layer
 
-Lớp này xác định owner, phê duyệt thay đổi, xoay khóa, giám sát, xử lý sự cố và kết thúc liên kết. Chữ ký có thể vẫn đúng trong khi thỏa thuận nghiệp vụ đã hết hiệu lực hoặc mapping quyền đã bị thay đổi sai.
+This layer defines owners, change approvals, key rotation, monitoring, incident response, and link termination. Signatures can still validate while a business agreement has expired or permission mappings have been altered improperly.
 
-Một thiết kế chỉ có khóa ký nhưng không có owner và cách thu hồi là một quan hệ khó kiểm soát. Ngược lại, thỏa thuận nghiệp vụ đầy đủ nhưng ứng dụng không kiểm tra audience vẫn có thể tiếp nhận bằng chứng sai đối tượng.
+A design with signing keys but no owner and no revocation method is hard to control. Conversely, a thorough business agreement where the application fails to verify the audience can still accept evidence intended for the wrong target.
 
-## 4. Điểm bắt đầu tin cậy: issuer, metadata và khóa
+## 4. Starting Point of Trust: Issuer, Metadata, and Keys
 
-### Không để bằng chứng tự quyết định ai đáng tin
+### Do Not Let Evidence Decide Whom to Trust
 
-Một token hoặc assertion có thể tự khai báo bên phát hành và thông tin khóa. Các trường đó là dữ liệu chưa đáng tin cho đến khi được đối chiếu và xác minh theo cấu hình phù hợp.
+A token or assertion can self-declare an issuer and key information. Those fields are untrusted data until matched and verified against an appropriate configuration.
 
-Ứng dụng cần bắt đầu từ một nguồn tin cậy đã được xác lập, chẳng hạn cấu hình issuer và nguồn metadata được quản lý. Không lấy một địa chỉ tải khóa bất kỳ từ thông điệp đầu vào, tải khóa tại đó rồi coi chữ ký kiểm tra thành công là đủ.
+The application must start from an established trust source, such as a configured issuer and a managed metadata source. Do not take an arbitrary key-fetch URL from an incoming message, download a key there, and treat a passing signature check as sufficient.
 
-Nếu làm như vậy, bên gửi có thể đưa cả thông điệp lẫn khóa của chính họ và khiến việc “kiểm tra chữ ký” mất ý nghĩa về nguồn tin cậy.
+Doing so lets a sender supply both the message and their own key, stripping "signature verification" of any meaning regarding trusted origin.
 
-### Metadata mô tả quan hệ, nhưng cũng cần được bảo vệ
+### Metadata Describes the Relationship, Yet Still Requires Protection
 
-Metadata có thể mô tả định danh bên phát hành, endpoint và khóa kiểm tra. Cơ chế lấy, xác minh và cập nhật metadata phải nằm trong thiết kế tin cậy.
+Metadata can describe issuer identifiers, endpoints, and verification keys. Mechanisms to fetch, verify, and update metadata must reside within the trust design.
 
-Trong OIDC, cấu hình provider và JWKS có thể hỗ trợ tìm thông tin giao thức và khóa công khai. Trong SAML, metadata có thể mô tả IdP, SP, các endpoint và khóa liên quan. Cách phân phối và xác minh cụ thể phụ thuộc profile và triển khai.
+In OIDC, provider configuration and JWKS can assist in locating protocol details and public keys. In SAML, metadata can describe the IdP, SP, endpoints, and related keys. Specific distribution and verification methods depend on the profile and deployment.
 
-Tên miền có HTTPS không tự đồng nghĩa mọi IdP tại tên miền đó được ứng dụng chấp nhận. HTTPS bảo vệ kết nối đến endpoint được xác minh theo cơ chế TLS; ứng dụng vẫn phải đối chiếu đúng issuer, tenant, metadata và chính sách của quan hệ.
+A domain with HTTPS does not automatically mean every IdP on that domain is accepted by the application. HTTPS protects the connection to an endpoint verified via TLS mechanisms; the application still must match the exact issuer, tenant, metadata, and relationship policies.
 
-Tương tự, chứng thư chứa khóa ký SAML cần được chấp nhận theo cơ chế tin cậy đã cấu hình. Không đánh đồng việc kiểm tra chứng thư TLS của một website với toàn bộ cách xác lập khóa ký cho thông điệp federation.
+Similarly, a certificate containing a SAML signing key must be accepted per the configured trust mechanism. Do not equate verifying a website's TLS certificate with the entire process of establishing signing keys for federation messages.
 
-### Không chia sẻ khóa riêng để thể hiện sự tin cậy
+### Do Not Share Private Keys to Express Trust
 
-Trong mô hình ký bất đối xứng, bên phát hành giữ khóa riêng và bên xác minh sử dụng khóa công khai tương ứng. Bên nhận không cần giữ khóa riêng ký danh tính của IdP.
+In an asymmetric signing model, the issuer holds the private key and the verifier uses the corresponding public key. The receiving party does not need to hold the IdP's identity-signing private key.
 
-Nếu ứng dụng có khóa riêng để ký yêu cầu hoặc có credential để xác thực client, chúng phục vụ trách nhiệm của ứng dụng đó. Không dùng chung credential giữa nhiều client chỉ để làm việc tích hợp thuận tiện hơn.
+If an application has a private key for signing requests or credentials for client authentication, they serve that application's responsibilities. Do not share credentials across multiple clients merely to make integration more convenient.
 
-OIDC có cả client công khai và client có khả năng bảo vệ bí mật. Quan hệ tin cậy không có nghĩa mọi client đều phải giữ một secret. Cơ chế client authentication và các bảo vệ như PKCE phải phù hợp với loại client và luồng được triển khai.
+OIDC includes both public clients and clients capable of protecting secrets. A trust relationship does not mean every client must hold a secret. Client authentication mechanisms and protections like PKCE must fit the client type and deployed flow.
 
-## 5. Kiểm tra bằng chứng theo đúng ngữ cảnh
+## 5. Verifying Evidence in the Right Context
 
-Có thể hình dung quá trình tiếp nhận bằng chứng như các cổng nối tiếp:
+Evidence acceptance can be pictured as sequential gates:
 
 ```mermaid
 flowchart TD
-    A[Nhận phản hồi hoặc bằng chứng] --> B[Chọn cấu hình tin cậy đã được cho phép]
-    B --> C[Kiểm tra đúng giao thức và loại bằng chứng]
-    C --> D[Kiểm tra chữ ký bằng khóa được chấp nhận]
-    D --> E[Đối chiếu issuer và đối tượng nhận]
-    E --> F[Kiểm tra thời gian, giao dịch và chống phát lại]
-    F --> G[Kiểm tra tổ chức, thuộc tính và yêu cầu xác thực]
-    G --> H[Ánh xạ danh tính nội bộ]
-    H --> I[Áp dụng phân quyền tại tài nguyên]
-    C -->|Không hợp lệ| R[Từ chối và ghi nhận phù hợp]
-    D -->|Không hợp lệ| R
-    E -->|Không hợp lệ| R
-    F -->|Không hợp lệ| R
-    G -->|Không hợp lệ| R
+    A[Receive response or evidence] --> B[Select permitted trust configuration]
+    B --> C[Verify right protocol and evidence type]
+    C --> D[Verify signature with accepted key]
+    D --> E[Match issuer and intended recipient]
+    E --> F[Verify time, transaction, and anti-replay]
+    F --> G[Verify organization, attributes, and authentication requirements]
+    G --> H[Map internal identity]
+    H --> I[Enforce authorization at resource]
+    C -->|Invalid| R[Reject and record appropriately]
+    D -->|Invalid| R
+    E -->|Invalid| R
+    F -->|Invalid| R
+    G -->|Invalid| R
 ```
 
-Đây là mô hình khái niệm, không phải thứ tự xử lý cố định cho mọi thư viện. Mỗi giao thức có chi tiết kiểm tra riêng. Điều cần giữ là không sử dụng thuộc tính để tạo phiên hoặc cấp quyền trước khi hoàn thành các kiểm tra bắt buộc.
+This is a conceptual model, not a fixed processing order for every library. Each protocol has specific validation details. What must be preserved is never using attributes to create a session or grant permissions before completing mandatory checks.
 
-| Điều kiện | Ý nghĩa | Ví dụ lỗi cần ngăn |
+| Condition | Meaning | Example Flaw to Prevent |
 |---|---|---|
-| Đúng loại bằng chứng | Bằng chứng được sử dụng đúng mục đích | Nhận ID token như access token cho một API |
-| Đúng nguồn | Thông điệp thuộc issuer và khóa được chấp nhận | Tin một issuer khác chỉ vì dùng cùng nền tảng |
-| Đúng đối tượng nhận | Bằng chứng dành cho ứng dụng hoặc tài nguyên này | Dùng token của ứng dụng A để vào ứng dụng B |
-| Đúng thời gian | Điều kiện hiệu lực được đáp ứng | Chấp nhận bằng chứng hết hạn |
-| Đúng giao dịch | Phản hồi gắn với luồng mà ứng dụng đang thực hiện | Tiếp nhận một kết quả đăng nhập ngoài ngữ cảnh |
-| Chống phát lại phù hợp | Bằng chứng không được sử dụng ngoài cách giao thức cho phép | Tái sử dụng assertion trong một phiên đăng nhập khác |
-| Đúng chính sách | Tổ chức, chủ thể và ngữ cảnh đáp ứng yêu cầu | Cho người ngoài phạm vi tenant vào dữ liệu nội bộ |
+| Right evidence type | Evidence is used for its intended purpose | Accepting an ID token as an access token for an API |
+| Right source | Message belongs to accepted issuer and key | Trusting another issuer merely for sharing the same platform |
+| Right recipient | Evidence is intended for this application or resource | Using application A's token to enter application B |
+| Right time | Validity conditions are met | Accepting expired evidence |
+| Right transaction | Response binds to the flow the application is executing | Accepting an out-of-context sign-in result |
+| Appropriate replay protection | Evidence cannot be reused outside protocol rules | Reusing an assertion in another sign-in session |
+| Right policy | Organization, subject, and context satisfy requirements | Letting someone outside a tenant scope into internal data |
 
-Trong OIDC, việc kiểm tra ID token bao gồm các yêu cầu của profile liên quan đến issuer, audience, chữ ký, thời gian và những ràng buộc khác. State, nonce, PKCE và client authentication bảo vệ những khía cạnh khác nhau của luồng; không coi một cơ chế là thay thế hoàn toàn cho các cơ chế còn lại.
+In OIDC, validating an ID token includes profile requirements regarding issuer, audience, signature, timestamps, and other constraints. State, nonce, PKCE, and client authentication protect different aspects of the flow; do not treat one mechanism as a complete replacement for the others.
 
-Trong SAML, SP cần kiểm tra thông điệp và assertion được sử dụng, nguồn phát hành, điều kiện, audience, thông tin nhận và liên kết yêu cầu phù hợp với luồng. Không áp dụng máy móc logic kiểm tra JWT cho một assertion XML.
+In SAML, the SP must verify the message and consumed assertion, issuing source, conditions, audience, receiving details, and flow-appropriate request binding. Do not apply JWT validation logic mechanically to an XML assertion.
 
-Nếu có hỗ trợ luồng do IdP khởi tạo, phải thiết kế theo profile và chính sách dành cho luồng đó. Không đơn giản bỏ mọi kiểm tra liên kết giao dịch chỉ để một thông điệp không khớp yêu cầu được chấp nhận.
+If IdP-initiated flows are supported, they must be designed according to profiles and policies dedicated to those flows. Do not simply drop all transaction-binding checks just to get an unsolicited message accepted.
 
-Việc triển khai nên dựa trên thư viện giao thức phù hợp. Pseudocode sau chỉ mô tả ranh giới trách nhiệm:
+Implementation should rely on an appropriate protocol library. The following pseudocode only illustrates responsibility boundaries:
 
 ```text
 function establishApplicationSession(response, loginTransaction):
@@ -155,15 +155,15 @@ function establishApplicationSession(response, loginTransaction):
     return createLocalSession(internalIdentity, trust.configurationVersion)
 ```
 
-Không được thay phần kiểm tra giao thức bằng một hàm chỉ giải mã payload. Phần phân quyền cho từng tài nguyên tiếp tục được thực hiện sau khi có phiên.
+Protocol validation must never be replaced by a function that only decodes the payload. Per-resource authorization continues to be enforced after the session is established.
 
-## 6. Tin danh tính không có nghĩa giao toàn quyền phân quyền
+## 6. Trusting Identity Does Not Mean Delegating Full Authorization
 
-Giả sử IdP của đối tác B phát hành một thuộc tính nhóm có giá trị `admin`. Ứng dụng của A không nên tự ánh xạ chuỗi này thành quản trị toàn bộ hệ thống.
+Suppose partner B's IdP issues a group attribute with the value `admin`. A's application should not automatically map this string to full system administration.
 
-Một mapping có kiểm soát cần xét ít nhất bên phát hành, tổ chức, định danh nhóm ổn định nếu có, ý nghĩa nghiệp vụ và phạm vi tài nguyên đích.
+A controlled mapping must consider at least the issuer, organization, stable group identifier if available, business semantics, and target resource scope.
 
-Ví dụ một chính sách minh họa:
+Illustrative policy example:
 
 ```yaml
 trustId: partner-b-portal
@@ -187,128 +187,128 @@ authorization:
       resourceScope: project-a
 ```
 
-Đây là cấu trúc học tập, không phải cấu hình đầy đủ hay schema của một sản phẩm. Nó không mô tả hết cách kiểm tra token, nguồn khóa, giao dịch đăng nhập hoặc xác minh tổ chức.
+This is a learning structure, not a complete configuration or a product schema. It does not fully describe token validation, key sources, sign-in transactions, or organization verification.
 
-Ý nghĩa của ví dụ là phạm vi tin cậy được giới hạn: một issuer đã duyệt, một ứng dụng nhận và một mapping đọc trong dự án A. Role `partner-pending` được hiểu là chưa có quyền đọc tài nguyên cho đến khi đáp ứng điều kiện của ứng dụng; không mặc định mọi danh tính liên kết đều có quyền sử dụng.
+The meaning of the example is that the trust scope is bounded: one approved issuer, one receiving application, and one read mapping in project A. The `partner-pending` role is understood as having no resource read permissions until application conditions are satisfied; do not default every federated identity to usage permissions.
 
-Danh tính nội bộ cũng không nên được ghép chỉ bằng email. Với OIDC, cặp issuer và subject giúp đặt định danh trong đúng nguồn phát hành. Với giao thức khác, cần một hợp đồng định danh có phạm vi, tính ổn định và cách xử lý thay đổi rõ ràng.
+Internal identities should also not be matched solely by email. With OIDC, the issuer and subject pair places the identifier within the exact issuing source. With other protocols, an identifier contract with clear scope, stability, and change handling is needed.
 
-Khi thay đổi nguồn danh tính, không tự coi cùng tên đăng nhập hoặc email là bằng chứng đủ để nối vào một tài khoản nội bộ đã có đặc quyền.
+When changing identity sources, do not treat a matching username or email as sufficient evidence to attach to an existing privileged internal account.
 
-## 7. Broker và vấn đề tin cậy gián tiếp
+## 7. Brokers and Indirect Trust
 
-Giả sử ứng dụng A tin broker B, còn B có thể tiếp nhận danh tính từ IdP C:
+Suppose application A trusts broker B, while B can accept identities from IdP C:
 
 ```text
-Ứng dụng A
-  -> tin bằng chứng do broker B phát hành
-       -> broker B có quan hệ riêng với IdP C
+Application A
+  -> trusts evidence issued by broker B
+       -> broker B has a separate relationship with IdP C
 ```
 
-A không tự động có một quan hệ tin cậy trực tiếp với C. A nhận bằng chứng từ B và cần hiểu B sẽ chấp nhận những nguồn nào, xử lý thuộc tính ra sao và bảo đảm điều kiện xác thực như thế nào.
+A does not automatically have a direct trust relationship with C. A receives evidence from B and needs to understand which sources B accepts, how B processes attributes, and how B ensures authentication conditions.
 
-Nếu B thêm một IdP mới mà không có giới hạn nguồn phù hợp, tập danh tính có thể tiếp cận A sẽ thay đổi dù cấu hình issuer tại A không đổi. Đây là một thay đổi ảnh hưởng đến ranh giới tin cậy, không chỉ là chi tiết vận hành của B.
+If B adds a new IdP without appropriate source restrictions, the set of identities able to reach A can change even though A's issuer configuration remains unchanged. This is a change affecting the trust boundary, not merely an operational detail of B.
 
-Hợp đồng giữa A và B có thể cần quy định:
+The contract between A and B may need to specify:
 
-- Tập nguồn danh tính phía trước được cho phép.
-- Cách phân biệt tổ chức và nguồn gốc thuộc tính.
-- Cách xử lý mức bảo đảm xác thực giữa các nguồn.
-- Tính ổn định của định danh mà B phát hành.
-- Nghĩa vụ thông báo thay đổi và xử lý sự cố tại nguồn.
+- Permitted upstream identity sources.
+- How to distinguish organizations and attribute provenance.
+- How authentication assurance levels across sources are handled.
+- Stability of identifiers issued by B.
+- Obligations to notify on changes and handle upstream incidents.
 
-Không được tự nâng mức bảo đảm của một lần đăng nhập chỉ vì nó đi qua nhiều lớp federation. Một broker phát hành token mới cũng không tự chứng minh người dùng vừa xác thực mới hoặc hoàn thành MFA theo yêu cầu của ứng dụng.
+One must not inflate the assurance level of a sign-in merely because it passes through multiple federation layers. A broker issuing a new token also does not automatically prove the user just performed fresh authentication or completed MFA per the application's requirements.
 
-## 8. Thiết lập và thay đổi một quan hệ tin cậy
+## 8. Establishing and Modifying a Trust Relationship
 
-Một quy trình onboarding có thể gồm:
+An onboarding workflow may include:
 
-1. **Xác nhận mục đích và owner:** xác định bên phát hành, bên nhận, tập danh tính và tài nguyên được mở.
-2. **Thỏa thuận hợp đồng danh tính:** thống nhất định danh, thuộc tính, mức xác thực, trách nhiệm vòng đời và phạm vi chia sẻ.
-3. **Xác minh cấu hình ban đầu:** lấy issuer, endpoint và metadata qua kênh được kiểm soát; đối chiếu với bên có thẩm quyền.
-4. **Đăng ký các bên:** xác định client hoặc entity ID, redirect URI hoặc endpoint nhận phù hợp.
-5. **Áp dụng mapping ít quyền nhất:** không thêm vai trò đặc quyền chỉ để kiểm tra kết nối.
-6. **Kiểm thử thành công và từ chối:** bao gồm trường hợp đúng cùng các bằng chứng sai nguồn, sai đích và sai điều kiện.
-7. **Phê duyệt và phát hành cấu hình:** lưu phiên bản, người thực hiện, người phê duyệt và bằng chứng kiểm thử.
-8. **Theo dõi sau triển khai:** giám sát lỗi, thay đổi khóa, lệch thuộc tính và việc tạo tài khoản hoặc quyền ngoài dự kiến.
+1. **Confirm purpose and owner:** identify the issuer, recipient, identity population, and resources being opened.
+2. **Agree on identity contract:** align on identifiers, attributes, authentication levels, lifecycle responsibilities, and sharing scope.
+3. **Verify initial configuration:** obtain issuer, endpoints, and metadata via controlled channels; cross-check with authorized parties.
+4. **Register parties:** specify client or entity IDs, redirect URIs, or appropriate receiving endpoints.
+5. **Apply least-privilege mapping:** do not add privileged roles merely to test connectivity.
+6. **Test both acceptance and rejection:** include valid cases alongside wrong-source, wrong-target, and invalid-condition evidence.
+7. **Approve and release configuration:** record version, implementer, approver, and test evidence.
+8. **Monitor post-deployment:** watch for errors, key changes, attribute drift, and unexpected account or permission creation.
 
-Thay đổi redirect URI, issuer, nguồn metadata hoặc mapping nhóm có thể làm thay đổi ranh giới tin cậy. Cần kiểm soát quyền quản trị, xác thực tăng cường phù hợp, lịch sử thay đổi và khả năng quay lại cấu hình trước khi có lỗi.
+Modifying redirect URIs, issuers, metadata sources, or group mappings can alter the trust boundary. Administrative access control, appropriate step-up authentication, change history, and rollback readiness before faults occur are necessary.
 
-Rollback cấu hình kỹ thuật không tự đảo ngược mọi tài khoản hoặc quyền đã tạo trong thời gian cấu hình sai. Cần đối soát các tác động đã phát sinh và xử lý chúng theo chính sách.
+Rolling back technical configuration does not automatically undo accounts or permissions created during misconfiguration. Impacts that occurred must be reconciled and handled per policy.
 
-### Xoay khóa và xử lý khóa bị lộ là hai tình huống khác nhau
+### Key Rotation and Compromised Keys Are Two Distinct Scenarios
 
-Xoay khóa theo kế hoạch có thể cần khoảng chuyển tiếp để các bên nhận được khóa mới và xử lý bằng chứng còn hợp lệ theo chính sách. Khoảng chuyển tiếp cần được quản lý, không giữ mọi khóa cũ vô thời hạn.
+Planned key rotation may require a transition window so parties receive the new key and process still-valid evidence per policy. The transition window must be managed; do not keep all old keys indefinitely.
 
-Khi khóa ký bị lộ, không tiếp tục tin khóa chỉ vì nó có trong cache hoặc trong kế hoạch chuyển tiếp cũ. Quy trình ứng phó cần quyết định loại bỏ khóa, giới hạn quan hệ, xử lý bằng chứng và phiên liên quan, đồng thời phối hợp các bên chịu tác động.
+When a signing key is compromised, do not continue trusting the key simply because it remains in cache or an old transition plan. Incident response must decide on key removal, relationship restrictions, handling of related evidence and sessions, and coordination with affected parties.
 
-Việc tự động cập nhật metadata giúp vận hành nhưng không thay thế quản trị nguồn tin cậy. Cần có cách phát hiện cập nhật lỗi, nguồn không truy cập được hoặc thay đổi không phù hợp, cùng chính sách sử dụng cache có giới hạn rõ.
+Automating metadata updates aids operations, but does not replace trust-source governance. There must be ways to detect failed updates, unreachable sources, or improper changes, along with a cache policy with clear bounds.
 
-## 9. Thu hồi tin cậy và xử lý vòng đời truy cập
+## 9. Revoking Trust and Handling the Access Lifecycle
 
-Khi hợp tác kết thúc hoặc xảy ra sự cố, vô hiệu hóa quan hệ tin cậy thường nhằm ngăn ứng dụng tiếp nhận bằng chứng mới theo quan hệ đó. Tuy nhiên, nó không tự bảo đảm mọi truy cập đã chấm dứt.
+When a partnership ends or an incident occurs, disabling a trust relationship typically aims to stop the application from accepting new evidence under that relationship. However, it does not guarantee all access has ceased.
 
-Cần xem xét riêng:
+Separate consideration is needed for:
 
-| Đối tượng | Việc có thể cần thực hiện |
+| Target | Actions That May Be Required |
 |---|---|
-| Luồng đăng nhập mới | Vô hiệu hóa cấu hình tin cậy hoặc điều kiện chấp nhận tương ứng |
-| Phiên ứng dụng đã có | Xác định và kết thúc theo cơ chế của ứng dụng |
-| Token hoặc credential đã phát hành | Thu hồi hoặc áp dụng kiểm soát hiệu lực theo khả năng của hệ thống |
-| Tài khoản cục bộ và quyền đã cấp | Deprovisioning, thu hồi quyền và đối soát |
-| Job đồng bộ hoặc JIT provisioning | Ngăn việc tự tạo lại tài khoản hoặc quyền |
-| Cache metadata, khóa và chính sách | Cập nhật theo quy trình thu hồi, tránh tiếp tục chấp nhận cấu hình cũ |
-| Lịch sử và bằng chứng | Giữ dữ liệu cần thiết để kiểm toán và điều tra |
+| New sign-in flows | Disable the corresponding trust configuration or acceptance conditions |
+| Existing application sessions | Identify and terminate per the application's mechanisms |
+| Issued tokens or credentials | Revoke or enforce validity controls per system capabilities |
+| Local accounts and granted permissions | Deprovisioning, permission revocation, and reconciliation |
+| Sync jobs or JIT provisioning | Prevent automatic recreation of accounts or permissions |
+| Metadata, key, and policy caches | Update per revocation procedures to avoid continuing to accept stale configs |
+| History and evidence | Retain data needed for audit and investigation |
 
-Một ứng dụng có thể tiếp tục cho phép phiên cục bộ sau khi issuer bị vô hiệu hóa nếu không có cơ chế liên kết và kết thúc phiên. Cần biết phiên nào được thiết lập từ quan hệ nào, để việc ứng phó có phạm vi chính xác.
+An application may continue permitting local sessions after an issuer is disabled if there is no mechanism linking and terminating sessions. It is necessary to know which session was established from which relationship so response actions have accurate scope.
 
-Ngược lại, việc vô hiệu hóa toàn bộ một IdP dùng chung có thể ảnh hưởng nhiều tổ chức hoặc ứng dụng. Nếu vấn đề chỉ thuộc một tenant, nhóm hoặc khóa, cần đánh giá cách giới hạn phù hợp với kiến trúc và mức rủi ro. Không mặc định một biện pháp có phạm vi rộng là cần thiết trong mọi sự cố.
+Conversely, disabling an entire shared IdP can impact multiple organizations or applications. If the issue belongs to a single tenant, group, or key, scoping appropriate to the architecture and risk level must be evaluated. Do not assume a broad-scope measure is required in every incident.
 
-Khi nguồn metadata tạm thời không truy cập được, hệ thống không được tự bỏ kiểm tra chữ ký hay mở rộng danh sách issuer. Cách dùng dữ liệu đã cache phải tuân theo chính sách hiệu lực và khả năng xác minh hiện có.
+When a metadata source is temporarily unreachable, the system must not disable signature verification or expand the issuer list on its own. Using cached data must follow explicit validity policies and existing verification capabilities.
 
-## 10. Kiểm chứng ranh giới tin cậy bằng các tình huống cụ thể
+## 10. Verifying the Trust Boundary with Concrete Scenarios
 
-Một lần đăng nhập thành công chỉ chứng minh đường đi thuận hoạt động. Cần kiểm tra cả những trường hợp hệ thống phải từ chối.
+A single successful sign-in only proves the happy path works. Cases where the system must reject also need verification.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Outcome Required |
 |---|---|
-| Bằng chứng đúng issuer, audience và giao dịch, đáp ứng chính sách | Tiếp tục ánh xạ và kiểm tra tài khoản, quyền nội bộ |
-| Chữ ký hợp lệ nhưng audience thuộc ứng dụng khác | Từ chối sử dụng cho ứng dụng hiện tại |
-| Bằng chứng từ issuer chưa được chấp thuận | Từ chối, không tự tải cấu hình để mở rộng tin cậy |
-| Token hoặc assertion hết hạn | Từ chối theo điều kiện thời gian của profile |
-| Phản hồi không đáp ứng liên kết giao dịch cần có | Từ chối theo luồng được hỗ trợ |
-| Tenant khác dùng cùng nền tảng IdP | Từ chối nếu ngoài tập tổ chức được cho phép |
-| Claim nhóm không có mapping được phê chuẩn | Không cấp quyền từ claim đó |
-| Danh tính trùng email nhưng khác nguồn | Không tự ghép tài khoản |
-| Quan hệ đã bị vô hiệu hóa | Không cho đăng nhập mới theo quan hệ đó |
-| Khóa mới trong đợt xoay khóa hợp lệ | Chấp nhận khi đã được cập nhật và kiểm tra theo cấu hình tin cậy |
+| Evidence with right issuer, audience, and transaction, meeting policy | Proceed to internal account mapping and permission checks |
+| Valid signature but audience belongs to another application | Reject use for the current application |
+| Evidence from an unapproved issuer | Reject; do not fetch config dynamically to expand trust |
+| Expired token or assertion | Reject per profile time conditions |
+| Response fails required transaction binding | Reject per supported flow |
+| Another tenant using the same IdP platform | Reject if outside the permitted organization set |
+| Group claim lacks an approved mapping | Do not grant permissions from that claim |
+| Identities share email but come from different sources | Do not merge accounts automatically |
+| Relationship has been disabled | Block new sign-ins under that relationship |
+| New key during a valid key rotation | Accept once updated and verified against trust configuration |
 
-Ngoài ra, cần kiểm tra các thay đổi vòng đời: tài khoản bị chặn tại nguồn, người dùng rời tổ chức, mapping role thay đổi và quan hệ kết thúc. Kết quả phải phản ánh đúng giới hạn của phiên và token, không chỉ trạng thái đăng nhập mới.
+Additionally, lifecycle changes must be tested: blocked upstream accounts, departed users, changed role mappings, and terminated relationships. Results must reflect actual session and token limits, not only new sign-in status.
 
-Audit nên ghi mã quan hệ, phiên bản cấu hình, kết quả kiểm tra và mã giao dịch đủ để điều tra. Không ghi token nguyên vẹn, credential hoặc toàn bộ thuộc tính nhạy cảm vào log chỉ để thuận tiện gỡ lỗi.
+Audits should record relationship ID, configuration version, check outcomes, and transaction IDs sufficient for investigation. Do not log intact tokens, credentials, or all sensitive attributes merely for debugging convenience.
 
-## 11. Ví dụ: đối tác được đọc dữ liệu của một dự án
+## 11. Example: Partner Permitted to Read One Project's Data
 
-Công ty A mở cổng dự án cho nhân viên đối tác B. Mục tiêu là cho những người B được phân công đọc dữ liệu dự án P, không mở quyền quản trị cổng.
+Company A opens a project portal for partner B's employees. The goal is to let assigned personnel from B read project P data, without opening portal administration rights.
 
-Thiết kế quan hệ gồm:
+Relationship design includes:
 
-- A chấp nhận một issuer cụ thể của B cho ứng dụng cổng dự án.
-- Chỉ tổ chức B và tập người dùng đủ điều kiện được tiếp nhận.
-- Định danh liên kết có phạm vi nguồn rõ; không tự ghép theo email.
-- Nhóm được thỏa thuận ánh xạ sang role đọc của dự án P.
-- Quyền quản trị cổng do A quản lý riêng và không nhận trực tiếp từ claim nhóm tùy ý.
-- Hai bên có đầu mối thay đổi khóa, thông báo sự cố và kết thúc hợp tác.
+- A accepts one specific issuer from B for the project portal application.
+- Only organization B and eligible users are accepted.
+- Federated identifiers carry clear source scope; no automatic email matching.
+- The agreed group maps to project P's read role.
+- Portal administration rights are managed separately by A and never derived directly from arbitrary group claims.
+- Both sides have contacts for key changes, incident notifications, and partnership termination.
 
-Khi B gửi một bằng chứng hợp lệ nhưng dành cho ứng dụng khác, A từ chối. Khi B gửi nhóm `global-admin` không có mapping được duyệt, A không tạo quyền quản trị.
+When B sends valid evidence intended for another application, A rejects it. When B sends a `global-admin` group without an approved mapping, A grants no administrative permissions.
 
-Khi hợp tác kết thúc, A vô hiệu hóa liên kết cho đăng nhập mới, xử lý phiên và token liên quan theo kiến trúc, thu hồi quyền dự án và đối soát tài khoản. Việc xóa một dòng cấu hình issuer chưa đủ để chứng minh mọi truy cập của B đã chấm dứt.
+When the partnership ends, A disables the federation link for new sign-ins, handles related sessions and tokens per architecture, revokes project permissions, and reconciles accounts. Deleting a single issuer configuration line is not enough to prove all access from B has ended.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao tin một IdP không đồng nghĩa tin mọi thuộc tính và mọi vai trò nó phát hành?
-2. Vì sao không thể dùng khóa do một thông điệp chưa đáng tin tự chỉ định để xác lập nguồn tin cậy?
-3. Chữ ký hợp lệ nhưng audience sai phải được xử lý như thế nào?
-4. Nếu một broker thêm IdP phía trước, điều đó có thể ảnh hưởng ranh giới tin cậy của ứng dụng phía sau ra sao?
-5. Vì sao vô hiệu hóa quan hệ federation chưa đủ để kết luận mọi phiên đã kết thúc?
-6. Cần lưu những bằng chứng gì khi thay đổi mapping nhóm đối tác sang role nội bộ?
+1. Why does trusting an IdP not mean trusting every attribute and every role it issues?
+2. Why cannot a key self-designated by an untrusted message be used to establish a trust source?
+3. How must a valid signature with the wrong audience be handled?
+4. If a broker adds an upstream IdP, how can that affect the trust boundary of downstream applications?
+5. Why is disabling a federation relationship insufficient to conclude all sessions have ended?
+6. What evidence should be preserved when changing a partner group mapping to an internal role?

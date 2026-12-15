@@ -1,577 +1,575 @@
-# Ưu tiên requirement trong vòng đời yêu cầu bảo mật
+# Prioritizing Requirements in the Security Requirements Lifecycle
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một danh sách yêu cầu bảo mật chỉ trở thành kế hoạch thực hiện khi nhóm biết yêu cầu nào cần làm trước, yêu cầu nào phải đạt trước khi mở một chức năng và yêu cầu nào có thể xử lý sau trong một khoảng thời gian được chấp thuận.
+A list of security requirements only becomes an execution plan when the team knows which requirements must be done first, which must be met before enabling a feature, and which can be handled later within an agreed timeframe.
 
-**Ưu tiên requirement** là quá trình lựa chọn thứ tự và mốc đáp ứng yêu cầu dựa trên rủi ro, phạm vi phát hành, nghĩa vụ áp dụng, phụ thuộc kỹ thuật và năng lực thực hiện. Kết quả phải có lý do, người chịu trách nhiệm và điều kiện xem xét lại.
+**Requirement prioritization** is the process of selecting the order and target milestones for fulfilling requirements based on risk, release scope, applicable obligations, technical dependencies, and delivery capacity. Results must include rationale, an accountable owner, and conditions for re-evaluation.
 
-Trong module Security Requirements, việc ưu tiên nối các mục tiêu an toàn và mô hình đe dọa với yêu cầu cụ thể về xác thực, phân quyền, dữ liệu, logging và phục hồi. Nó không chỉ là sắp xếp các công việc có nhãn “security”.
+In the Security Requirements module, prioritization connects security objectives and threat models with concrete requirements for authentication, authorization, data, logging, and recovery. It is not merely sorting tasks labeled "security."
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you can:
 
-- Phân biệt mức ưu tiên, mức nghiêm trọng của rủi ro, điều kiện chấp nhận phát hành và trạng thái triển khai.
-- Chọn yêu cầu cần xử lý trước theo kịch bản đe dọa và mức rủi ro còn lại.
-- Xử lý nghĩa vụ, phụ thuộc và bất định trước khi dùng điểm số để sắp thứ tự.
-- Lập kế hoạch có đủ triển khai, kiểm thử và bằng chứng cho yêu cầu được chọn.
-- Ghi lại quyết định hoãn, ngoại lệ và các sự kiện làm thay đổi ưu tiên.
+- Distinguish priority level, risk severity, release-gate criteria, and implementation status.
+- Select requirements to address first based on threat scenarios and residual risk.
+- Handle obligations, dependencies, and uncertainties before using scores for ordering.
+- Build a plan that includes implementation, testing, and evidence for selected requirements.
+- Record deferral decisions, exceptions, and events that trigger reprioritization.
 
-Mã yêu cầu, nhãn ưu tiên, ngân sách công sức và ngưỡng số trong bài là ví dụ nội bộ để học cách ra quyết định. Chúng không phải mức bắt buộc chung cho mọi tổ chức.
+Requirement IDs, priority labels, effort budgets, and numeric thresholds in this lesson are internal examples for learning decision-making. They are not universal mandatory levels for every organization.
 
-## 2. Ưu tiên yêu cầu trả lời những câu hỏi nào?
+## 2. What Questions Does Requirement Prioritization Answer?
 
-Một quyết định ưu tiên tốt trả lời được:
+A sound prioritization decision answers:
 
-1. Tài sản và luồng nghiệp vụ nào đang có rủi ro?
-2. Yêu cầu này giảm rủi ro nào và giảm ở đâu trong kiến trúc?
-3. Khi nào yêu cầu phải được đáp ứng để phạm vi dự kiến được phép hoạt động?
-4. Có phụ thuộc nào phải hoàn thành trước?
-5. Cần bao nhiêu công sức cho cả triển khai lẫn xác minh?
-6. Nếu chưa làm, ai chịu trách nhiệm cho quyết định và khi nào phải xem xét lại?
+1. Which assets and business flows are at risk?
+2. Which risk does this requirement reduce, and where in the architecture?
+3. When must the requirement be met for the planned scope to be allowed to operate?
+4. Are there dependencies that must be completed first?
+5. How much effort is needed for both implementation and verification?
+6. If not done yet, who owns the decision and when must it be reviewed again?
 
-Ví dụ, “thêm MFA cho tài khoản quản trị” chưa đủ để quyết định thứ tự. Cần biết giao diện quản trị đã mở ra bên ngoài hay chưa, có đường đăng nhập dự phòng nào, tài khoản có thể thực hiện thao tác gì và có kiểm soát hiện hữu nào đã được xác minh.
+For example, "add MFA for admin accounts" lacks enough context to decide ordering. You need to know whether the admin interface is exposed externally, whether fallback login paths exist, what actions those accounts can take, and which existing controls have been verified.
 
-Một chức năng chưa được mở có thể cho phép nhóm loại nó khỏi bản phát hành để giảm phạm vi rủi ro. Với một đường quản trị đang bị khai thác, hành động cần thiết có thể là cô lập hoặc khóa truy cập ngay, rồi mới hoàn thiện yêu cầu dài hạn.
+An unlaunched feature may allow the team to exclude it from the release to reduce risk scope. For an admin path actively being exploited, the required action may be immediate isolation or locking access before completing long-term requirements.
 
-### 2.1. Bốn thuộc tính cần tách riêng
+### 2.1. Four Attributes to Keep Separate
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Mức nghiêm trọng của rủi ro | Hậu quả và khả năng xảy ra trong một kịch bản xác định | Người dùng có thể xuất dữ liệu tenant khác qua API công khai. |
-| Mức ưu tiên | Thứ tự và thời điểm cần xử lý trong bối cảnh hiện tại | Đưa yêu cầu cách ly tenant vào nhóm cần làm ngay trước khi mở API. |
-| Điều kiện phát hành | Tiêu chí cần đạt để một phạm vi được phép triển khai hoặc kích hoạt | Không bật chức năng xuất dữ liệu khi kiểm tra quyền chưa được xác minh. |
-| Trạng thái thực hiện | Yêu cầu đang ở đâu trong quá trình làm việc | Đã viết đặc tả, đang triển khai, chờ kiểm thử hoặc đã xác minh đạt. |
+| Attribute | Meaning | Example |
+| --- | --- | --- |
+| Risk severity | Consequence and likelihood in a defined scenario | Users can export another tenant's data via a public API. |
+| Priority level | Order and timing to address within current context | Place tenant isolation requirement into immediate pre-API-launch group. |
+| Release gate | Criteria required before a scope may deploy or enable | Do not enable data export while permission checks remain unverified. |
+| Implementation status | Where the requirement sits in the workflow | Specified, in progress, awaiting test, or verified passing. |
 
-Một yêu cầu ưu tiên cao vẫn có thể chưa triển khai. Một yêu cầu đã triển khai vẫn có thể chưa đạt tiêu chí kiểm thử. Không nên dùng một cột “High/Medium/Low” để thay cho cả bốn thuộc tính.
+A high-priority requirement may still be unimplemented. An implemented requirement may still fail test criteria. Do not use a single "High/Medium/Low" column to stand in for all four attributes.
 
-Mức ưu tiên có thể thay đổi khi phạm vi hoặc rủi ro thay đổi. Điều đó không tự động làm yếu đi nghĩa vụ bảo vệ đã áp dụng.
+Priority can change when scope or risk changes. That does not automatically weaken applicable protection obligations.
 
-## 3. Đầu vào tối thiểu trước khi xếp ưu tiên
+## 3. Minimum Inputs Before Prioritizing
 
-### 3.1. Yêu cầu phải đủ rõ để so sánh
+### 3.1. Requirements Must Be Clear Enough to Compare
 
-Hai câu “cải thiện logging” và “bảo mật API” không phải hai đơn vị công việc có thể ước lượng hoặc so sánh đáng tin cậy.
+The two statements "improve logging" and "secure API" are not two units of work that can be reliably estimated or compared.
 
-Cần diễn đạt thành hành vi cụ thể:
+Phrase them as concrete behaviors:
 
-> Các API hồ sơ phải kiểm tra quyền theo chủ thể, hành động, tenant và tài nguyên đích. Yêu cầu truy cập chéo tenant bị từ chối không được trả dữ liệu hoặc gây thay đổi trạng thái.
+> Profile APIs must check permissions by subject, action, tenant, and target resource. Denied cross-tenant requests must return no data or cause state changes.
 
-Hoặc:
+Or:
 
-> Sự kiện audit cho thao tác xuất dữ liệu phải ghi chủ thể, tenant, phạm vi xuất, kết quả và mã tương quan; không ghi token truy cập hoặc toàn bộ nội dung hồ sơ.
+> Audit events for data export operations must record subject, tenant, export scope, outcome, and correlation ID; do not record access tokens or full profile contents.
 
-Nếu yêu cầu còn quá rộng, tách thành các phần có kết quả kiểm chứng được. Việc tách phải giữ đủ các thành phần cần thiết để đạt mục tiêu bảo vệ.
+If a requirement is still too broad, split it into independently verifiable parts. Splitting must retain all components required to meet the protection objective.
 
-### 3.2. Dữ liệu cần có cho từng yêu cầu
+### 3.2. Data Needed for Each Requirement
 
-| Nhóm thông tin | Nội dung cần ghi |
-|---|---|
-| Phạm vi | Dịch vụ, endpoint, tác vụ nền, loại dữ liệu và môi trường liên quan. |
-| Căn cứ | Mục tiêu an toàn, kịch bản đe dọa, kiểm soát nền hoặc nghĩa vụ đã xác định. |
-| Rủi ro | Tài sản bị ảnh hưởng, tác nhân, đường tấn công, điều kiện và hậu quả. |
-| Trạng thái hiện tại | Kiểm soát đang tồn tại, bằng chứng hiệu quả và khoảng thiếu hụt. |
-| Mốc cần đạt | Trước khi phát hành, trước khi mở thêm dữ liệu hoặc trước hạn đã được xác nhận. |
-| Phụ thuộc | Yêu cầu, thành phần nền tảng, quyết định kiến trúc và nhà cung cấp liên quan. |
-| Ước lượng | Công sức triển khai, tích hợp, kiểm thử, thu thập bằng chứng và thời gian chờ. |
-| Bất định | Điều chưa biết, mức tin cậy và hoạt động cần làm để xác minh. |
-| Trách nhiệm | Chủ yêu cầu, nhóm thực hiện và người quyết định phần rủi ro còn lại. |
+| Information Group | Content to Record |
+| --- | --- |
+| Scope | Related services, endpoints, background jobs, data types, and environments. |
+| Basis | Security goal, threat scenario, baseline control, or confirmed obligation. |
+| Risk | Affected assets, actor, attack path, preconditions, and consequences. |
+| Current state | Existing controls, effectiveness evidence, and gaps. |
+| Target milestone | Before release, before adding data, or before a confirmed deadline. |
+| Dependencies | Related requirements, platform components, architecture decisions, and suppliers. |
+| Estimates | Effort for implementation, integration, testing, evidence gathering, and wait times. |
+| Uncertainty | Unknowns, confidence level, and activities needed to verify. |
+| Accountability | Requirement owner, implementing team, and residual risk decision-maker. |
 
-Không cần chờ có mọi chi tiết mới bắt đầu. Tuy nhiên, cần hiển thị phần chưa biết, thay vì mặc định nó không ảnh hưởng tới ưu tiên.
+Do not wait for every detail before starting. However, surface unknowns visibly rather than assuming they do not affect priority.
 
-## 4. Xét điều kiện bắt buộc trước khi chấm điểm
+## 4. Check Mandatory Conditions Before Scoring
 
-Một bảng điểm có thể hỗ trợ so sánh, nhưng không nên cho phép lợi ích ở mục khác bù trừ một điều kiện phát hành chưa đạt.
+A scorecard can aid comparison, but must not let gains in other criteria offset an unmet release gate.
 
-Nên thực hiện theo hai lớp:
+Use a two-tier approach:
 
-1. **Xác định ràng buộc và điều kiện cần đạt:** yêu cầu nào bắt buộc cho đúng phạm vi, mốc thời gian và quyết định rủi ro hiện tại.
-2. **Sắp thứ tự phần việc có thể lựa chọn:** so sánh mức giảm rủi ro, phụ thuộc, công sức và cơ hội thực hiện trong tập còn lại.
+1. **Identify constraints and mandatory gates:** which requirements are compulsory for the target scope, timeline, and current risk decisions.
+2. **Order discretionary items:** compare risk reduction, dependencies, effort, and execution opportunities among the remaining set.
 
-### 4.1. Những điều kiện có thể khiến yêu cầu phải làm trước
+### 4.1. Conditions That Can Force Early Execution
 
-- Có dấu hiệu khai thác thực tế hoặc đường tấn công đã được xác nhận trên tài sản đang hoạt động.
-- Rủi ro vượt ngưỡng được tổ chức chấp nhận cho phạm vi sắp phát hành.
-- Yêu cầu là điều kiện cho một chức năng mới có dữ liệu hoặc đặc quyền nhạy cảm.
-- Có thời hạn áp dụng từ nguồn nghĩa vụ đã được người phụ trách xác nhận.
-- Một yêu cầu là tiền đề cần thiết để kiểm soát quan trọng khác có hiệu lực.
-- Trì hoãn quyết định sẽ khóa hệ thống vào thiết kế khó sửa, chẳng hạn mô hình dữ liệu thiếu ranh giới tenant.
+- Signs of active exploitation or a confirmed attack path on live assets.
+- Risk exceeds the organization's accepted threshold for the upcoming release scope.
+- The requirement is a prerequisite for a new feature holding sensitive data or privileges.
+- An applicability deadline exists from an obligation source confirmed by the responsible person.
+- One requirement is a prerequisite for another critical control to be effective.
+- Delaying a decision locks the system into a hard-to-change design, such as a data model lacking tenant boundaries.
 
-Không kết luận có nghĩa vụ chỉ từ một nhãn “compliance”. Hồ sơ phải chỉ rõ nguồn, phạm vi, thời điểm áp dụng và người xác nhận cách diễn giải.
+Do not conclude an obligation exists from a mere "compliance" label. Records must cite the source, scope, effective date, and who confirmed the interpretation.
 
-### 4.2. Nếu không đủ năng lực thực hiện
+### 4.2. If Capacity Is Insufficient
 
-Cần thay đổi kế hoạch một cách rõ ràng:
+Change the plan explicitly:
 
-- Giảm hoặc loại phạm vi chức năng chưa được bảo vệ.
-- Hoãn mốc phát hành hoặc bổ sung năng lực.
-- Triển khai biện pháp tạm thời được đánh giá hiệu quả và giới hạn.
-- Xin ngoại lệ có thời hạn nếu chính sách và nguồn nghĩa vụ cho phép.
+- Reduce or exclude unprotected feature scope.
+- Delay the release milestone or add capacity.
+- Deploy temporary measures evaluated for effectiveness and limitations.
+- Request a time-bound exception if policy and obligation sources allow.
 
-Không phải ràng buộc nào cũng có thể được miễn trừ nội bộ. Người chấp nhận rủi ro phải có thẩm quyền phù hợp; việc gắn nhãn ưu tiên thấp không tạo ra quyền bỏ qua một nghĩa vụ đang áp dụng.
+Not every constraint can be waived internally. The risk acceptor must hold proper authority; labeling something low priority creates no right to bypass an applicable obligation.
 
-## 5. Đánh giá rủi ro để biết yêu cầu nào tạo giá trị bảo vệ
+## 5. Assessing Risk to Know Which Requirements Deliver Protection Value
 
-### 5.1. Viết kịch bản thay vì chỉ gắn tên mối đe dọa
+### 5.1. Write Scenarios Instead of Just Naming Threats
 
-“Rò rỉ dữ liệu” quá rộng để so sánh. Một kịch bản tốt hơn:
+"Data leakage" is too broad to compare. A better scenario:
 
-> Người dùng hợp lệ của tenant A thay mã hồ sơ trong API đọc dữ liệu để truy cập hồ sơ của tenant B, do dịch vụ chỉ kiểm tra đăng nhập mà không kiểm tra quyền trên tài nguyên.
+> A valid user of tenant A changes the profile ID in the data-read API to access tenant B's profile, because the service checks login state without checking resource permissions.
 
-Từ đó xác định:
+From this, identify:
 
-- **Tài sản:** hồ sơ riêng của khách hàng.
-- **Tác nhân và khả năng tiếp cận:** người dùng có tài khoản và truy cập được API.
-- **Điểm yếu:** thiếu kiểm tra quyền tại nơi truy cập tài nguyên.
-- **Hậu quả:** lộ dữ liệu giữa các tenant.
-- **Yêu cầu cần ưu tiên:** kiểm tra quyền trên toàn bộ đường đọc, sửa, xóa và xuất thuộc phạm vi.
-- **Bằng chứng cần có:** kiểm thử chéo tenant cùng rà soát các đường truy cập và tác vụ nền.
+- **Asset:** private customer profiles.
+- **Actor and reachability:** user holding an account and able to reach the API.
+- **Weakness:** missing permission check at resource access.
+- **Consequence:** cross-tenant data exposure.
+- **Requirement to prioritize:** permission checks across all read, edit, delete, and export paths in scope.
+- **Required evidence:** cross-tenant tests plus review of access paths and background jobs.
 
-Yêu cầu “thêm cảnh báo đăng nhập thất bại” có thể hữu ích, nhưng không trực tiếp khắc phục kịch bản này vì tác nhân đã đăng nhập hợp lệ.
+A requirement to "add failed-login alerts" might be helpful, but does not directly address this scenario since the actor authenticated legitimately.
 
-### 5.2. Xét rủi ro còn lại dựa trên kiểm soát hiện hữu
+### 5.2. Consider Residual Risk Based on Existing Controls
 
-Khi so sánh, cần phân biệt:
+When comparing, distinguish:
 
-- Rủi ro khi không xét kiểm soát.
-- Rủi ro hiện tại sau các kiểm soát đang hoạt động và có bằng chứng phù hợp.
-- Rủi ro dự kiến sau khi yêu cầu được triển khai và xác minh.
+- Risk without considering controls.
+- Current risk given active controls backed by appropriate evidence.
+- Expected risk after the requirement is implemented and verified.
 
-Không coi một kế hoạch “sẽ bật MFA” là kiểm soát hiện hữu. Không coi việc có backup là bằng chứng rằng có thể khôi phục đúng mục tiêu.
+Do not treat a plan to "turn on MFA" as an existing control. Do not treat having backups as proof of meeting recovery targets.
 
-Một yêu cầu có thể được làm sau nếu kiểm soát hiện hữu đã làm giảm rủi ro tới mức được chấp nhận trong phạm vi và thời hạn xác định. Quyết định này phải dựa trên bằng chứng, không chỉ dựa trên tên công nghệ.
+A requirement may be deferred if existing controls already reduce risk to an acceptable level within a defined scope and timeframe. This decision must rest on evidence, not merely technology names.
 
-### 5.3. Các khía cạnh nên xem xét cùng nhau
+### 5.3. Dimensions to Consider Together
 
-| Khía cạnh | Câu hỏi thực tế |
-|---|---|
-| Tác động | Mất bí mật, toàn vẹn hoặc sẵn sàng sẽ ảnh hưởng tới ai và tới mức nào? |
-| Khả năng xảy ra | Tác nhân có tiếp cận được không, cần điều kiện gì và đường khai thác đã được chứng minh tới đâu? |
-| Mức phơi lộ | Luồng đang công khai, chỉ nội bộ có kiểm soát hay chưa được kích hoạt? |
-| Phạm vi ảnh hưởng | Một tài nguyên, một tenant hay nhiều dịch vụ và khách hàng? |
-| Thời gian có thể bị ảnh hưởng | Khoảng thời gian nào xuất hiện khi quyết định trì hoãn? |
-| Mức giảm rủi ro | Yêu cầu ngăn, phát hiện hoặc hỗ trợ phục hồi cho kịch bản nào? |
-| Mức tin cậy | Kết luận dựa trên kiểm thử, quan sát vận hành hay một giả định chưa kiểm tra? |
+| Dimension | Practical Question |
+| --- | --- |
+| Impact | Who and how severely will loss of confidentiality, integrity, or availability affect? |
+| Likelihood | Can the actor reach it, what preconditions apply, and how far is the exploit path proven? |
+| Exposure | Is the flow public, controlled internal-only, or not yet enabled? |
+| Blast radius | One resource, one tenant, or multiple services and customers? |
+| Exposure window | What duration arises if deferred? |
+| Risk reduction | Which scenario does the requirement prevent, detect, or help recover? |
+| Confidence | Is the conclusion based on tests, operational observation, or an unchecked assumption? |
 
-Không cần nhân các nhãn “Cao = 3” và “Trung bình = 2” rồi xem kết quả là xác suất hoặc thiệt hại chính xác. Các mức định tính giúp thống nhất cách so sánh; chúng vẫn cần được giải thích bằng kịch bản và bằng chứng.
+Do not multiply labels like "High = 3" and "Medium = 2" and treat the product as exact probability or loss. Qualitative levels align comparison; they still require scenarios and evidence to explain.
 
-### 5.4. Xử lý bất định có tác động lớn
+### 5.4. Handling High-Impact Uncertainty
 
-Giả sử chưa biết worker xuất dữ liệu có kiểm tra lại quyền hay không. Chưa có bằng chứng không đồng nghĩa với rủi ro thấp.
+Suppose it is unknown whether the export worker re-checks permissions. Lack of evidence does not mean low risk.
 
-Có thể ưu tiên một hoạt động khảo sát ngắn: rà soát đường đi của tác vụ và thử trường hợp quyền bị thu hồi trước khi worker thực thi. Kết quả giúp xác định phạm vi sửa và quyết định có được mở chức năng hay không.
+Prioritize a short spike/investigation: trace the job's path and test revoking permissions before the worker executes. Results clarify remediation scope and whether the feature may open.
 
-Hoạt động khảo sát hoàn thành chỉ có nghĩa là đã giảm phần chưa biết. Nếu phát hiện thiếu kiểm soát, yêu cầu bảo vệ vẫn chưa được đáp ứng.
+Completing the investigation only means unknowns were reduced. If missing controls are found, the protection requirement remains unmet.
 
-## 6. Phụ thuộc và kiến trúc ảnh hưởng tới thứ tự
+## 6. Dependencies and Architecture Affect Ordering
 
-Một yêu cầu giảm rủi ro lớn có thể phụ thuộc vào những công việc nền ít dễ nhìn thấy.
+A requirement yielding major risk reduction may depend on less-visible foundational work.
 
-Ví dụ:
+Example:
 
 ```text
-Định danh tenant từ ngữ cảnh đã xác minh
+Tenant ID from verified context
                   |
                   v
-Chính sách quyền cho chủ thể - hành động - tài nguyên
+Permission policy for subject - action - resource
                   |
            +------+------+
            |             |
            v             v
-     API trực tiếp   Worker tác vụ nền
+      Direct API   Background worker
            |             |
            +------+------+
                   |
                   v
-   Kiểm thử chéo tenant và thay đổi quyền
+   Cross-tenant and permission-change tests
 ```
 
-Nếu nhóm chỉ ưu tiên endpoint dễ sửa mà chưa thống nhất nguồn tenant đáng tin cậy, các thành phần có thể diễn giải khác nhau và để lại đường đi vòng.
+If the team prioritizes easy-to-fix endpoints before agreeing on a trusted tenant source, components may interpret it differently and leave bypass paths.
 
-Cần tách hai loại quyết định:
+Separate two types of decisions:
 
-- **Mức quan trọng của kết quả bảo vệ:** vì sao yêu cầu cần đạt.
-- **Thứ tự thực hiện:** phần nào phải làm trước để kết quả đó có thể đạt.
+- **Importance of protection outcome:** why the requirement must be met.
+- **Execution order:** what must be built first so that outcome is achievable.
 
-Một công việc nền được thực hiện sớm vì phụ thuộc không có nghĩa là bản thân nó có cùng mức rủi ro với mọi yêu cầu phía sau. Hồ sơ cần ghi quan hệ phụ thuộc thay vì nâng nhãn ưu tiên của toàn bộ backlog.
+Foundational work done early due to dependencies does not necessarily carry the same risk level as every downstream requirement. Records should track dependency links rather than inflating priority labels across the entire backlog.
 
-### 6.1. Tách việc thành phần có thể xác minh độc lập
+### 6.1. Splitting Work into Independently Verifiable Slices
 
-Có thể tách một yêu cầu rộng theo luồng hoặc tài sản, với điều kiện phần đưa vào sử dụng đã được bảo vệ đầy đủ.
+A broad requirement can be split by flow or asset, provided what goes live is fully protected.
 
-Ví dụ, trước tiên mở chức năng đọc hồ sơ với kiểm tra quyền đã được xác minh, còn chức năng xuất dữ liệu chưa mở. Đây là giảm phạm vi có kiểm soát.
+For example, launch profile reading first with verified permission checks, while keeping data export disabled. That is controlled scope reduction.
 
-Ngược lại, chỉ kiểm tra quyền ở giao diện nhưng vẫn mở API không được bảo vệ không tạo thành một phần hoàn thành độc lập. Người gọi có thể bỏ qua giao diện.
+Conversely, checking permissions only in the UI while leaving an unprotected API open does not form an independently complete slice. Callers can bypass the UI.
 
-### 6.2. Ưu tiên quyết định khó thay đổi
+### 6.2. Prioritizing Hard-to-Change Decisions
 
-Một số quyết định nên được giải quyết sớm ngay cả khi chức năng chưa hoàn thiện:
+Some decisions should be settled early even before features are complete:
 
-- Ranh giới tenant trong mô hình dữ liệu.
-- Nguồn danh tính và cách ánh xạ sang quyền nghiệp vụ.
-- Phạm vi tin cậy giữa các dịch vụ.
-- Vị trí thực thi chính sách.
-- Cơ chế bảo vệ khóa và bản sao lưu.
-- Cách ghi nhận sự kiện để điều tra được thao tác qua nhiều thành phần.
+- Tenant boundaries in the data model.
+- Identity sources and mapping to business permissions.
+- Trust boundaries across services.
+- Policy enforcement points.
+- Key and backup protection mechanisms.
+- Event logging structure to investigate operations spanning multiple components.
 
-Nếu để tới cuối, nhóm có thể phải sửa nhiều thành phần cùng lúc. Tuy nhiên, “ảnh hưởng kiến trúc” cũng cần được chứng minh bằng phụ thuộc và tác động cụ thể, không dùng làm lý do chung để mọi công việc đều khẩn cấp.
+Left until the end, the team may have to rework many components at once. Still, "architectural impact" must be proven with concrete dependencies and impacts, not used as a blanket excuse to mark everything urgent.
 
-## 7. Phương pháp xếp ưu tiên và giới hạn sử dụng
+## 7. Prioritization Methods and Limits of Use
 
-### 7.1. MoSCoW cho một mốc hoặc phạm vi cụ thể
+### 7.1. MoSCoW for a Specific Milestone or Scope
 
-MoSCoW có thể giúp trao đổi về cam kết của một bản phát hành:
+MoSCoW helps discuss commitments for a single release:
 
-| Nhóm | Cách hiểu trong ví dụ bảo mật |
-|---|---|
-| Must have | Không thể chấp thuận phạm vi phát hành đã định nếu thiếu yêu cầu này. |
-| Should have | Có giá trị lớn, nhưng có thể xử lý sau nếu rủi ro còn lại được quyết định rõ ràng. |
-| Could have | Có ích khi còn năng lực và không làm trễ phần cần đạt. |
-| Won't have this time | Chủ động không đưa vào mốc hiện tại; cần ghi phạm vi, lý do và thời điểm xem xét lại. |
+| Group | Interpretation in Security Examples |
+| --- | --- |
+| Must have | The planned release scope cannot be approved without this requirement. |
+| Should have | High value, but can be addressed later if residual risk is explicitly decided. |
+| Could have | Useful when capacity remains without delaying required items. |
+| Won't have this time | Deliberately excluded from current milestone; record scope, rationale, and review date. |
 
-Từ “Must” chỉ có ý nghĩa khi kèm phạm vi và mốc. “Mọi yêu cầu bảo mật đều là Must” không giúp lập kế hoạch; “chỉ những việc dễ làm mới là Must” lại bỏ qua rủi ro.
+"Must" only has meaning alongside scope and milestone. "Every security requirement is Must" fails to aid planning; "only easy items are Must" ignores risk.
 
-Một yêu cầu có thể không thuộc bản phát hành hiện tại vì chức năng liên quan đã được loại khỏi phạm vi. Điều đó không đồng nghĩa yêu cầu bị xóa vĩnh viễn hoặc được phép bỏ qua khi chức năng được mở lại.
+A requirement may sit outside the current release because its related feature was cut from scope. That does not mean the requirement is permanently deleted or can be skipped when the feature reopens.
 
-### 7.2. Ma trận quyết định có tiêu chí rõ ràng
+### 7.2. Decision Matrix with Clear Criteria
 
-Với các yêu cầu không bị ràng buộc phải đạt ngay, có thể so sánh các tiêu chí:
+For requirements not bound to immediate completion, compare criteria such as:
 
-- Mức giảm rủi ro đối với kịch bản đã nêu.
-- Mức nhạy cảm với thời gian hoặc thay đổi phạm vi.
-- Khả năng mở đường cho yêu cầu khác.
-- Chi phí và công sức để đạt kết quả được xác minh.
-- Độ chắc chắn của đánh giá.
+- Risk reduction for the stated scenario.
+- Sensitivity to timing or scope changes.
+- Ability to unblock other requirements.
+- Cost and effort to reach a verified outcome.
+- Certainty of the assessment.
 
-Nếu dùng trọng số hoặc điểm tổng, phải thống nhất trước ý nghĩa từng mức, ghi lý do chấm và kiểm tra xem đổi giả định có làm đảo thứ tự hay không.
+If using weights or total scores, agree upfront on level meanings, record scoring reasons, and check whether changing assumptions flips the order.
 
-Một điểm tổng cao không cho phép đưa một yêu cầu qua điều kiện phát hành mà nó chưa đáp ứng. Điểm số cũng không phải phép đo khách quan về “phần trăm an toàn” của hệ thống.
+A high total score cannot carry a requirement past an unmet release gate. Scores are also not an objective measure of a system's "percent security."
 
-### 7.3. Ưu tiên giá trị giảm rủi ro theo công sức
+### 7.3. Prioritizing Risk Reduction per Unit of Effort
 
-Tỷ lệ lợi ích so với công sức hữu ích khi chọn giữa các phương án cùng đáp ứng ràng buộc. Ví dụ, cấu hình sẵn có có thể xử lý một đường truy cập nguy hiểm nhanh hơn việc xây một cơ chế mới.
+Benefit-to-effort ratios help choose among options that equally meet constraints. For instance, an existing configuration might close a dangerous path faster than building a new mechanism.
 
-Tuy nhiên, cách so sánh này có thể thiên về việc nhỏ, dễ ghi điểm và bỏ đói thay đổi nền tảng. Không dùng tỷ lệ để cho một chuỗi cải tiến nhỏ vượt qua một kiểm soát bắt buộc có công sức lớn.
+However, this comparison can bias toward small, easy wins and starve foundational changes. Do not use ratios to let a string of minor improvements jump ahead of a high-effort mandatory control.
 
-Công sức phải gồm thiết kế, triển khai, tích hợp, kiểm thử âm tính, xử lý lỗi và bằng chứng. “Một dòng cấu hình” không đồng nghĩa với “không cần xác minh”.
+Effort must include design, implementation, integration, negative testing, error handling, and evidence. "One line of config" does not mean "no verification needed."
 
+## 8. Prioritization Process in a Planning Cycle
 
-## 8. Quy trình ưu tiên yêu cầu trong một vòng lập kế hoạch
+### Step 1: Lock Scope and Decision Milestone
 
-### Bước 1: Chốt phạm vi và mốc ra quyết định
+State clearly which release, user groups, and data types are being prioritized. Distinguish deploying code from enabling features: code deployed to an environment with a feature disabled still needs verified access-blocking mechanisms.
 
-Ghi rõ đang ưu tiên cho bản phát hành nào, nhóm người dùng nào và loại dữ liệu nào. Phân biệt triển khai mã với kích hoạt chức năng: mã đã lên môi trường nhưng chức năng chưa mở vẫn cần có cơ chế ngăn truy cập được xác minh.
+### Step 2: Standardize Requirements and Acceptance Criteria
 
-### Bước 2: Chuẩn hóa yêu cầu và tiêu chí chấp nhận
+Each requirement needs an ID, target behavior, scope, and verification method. If too broad or stating only a vague solution, clarify before estimating.
 
-Mỗi yêu cầu cần có định danh, hành vi cần đạt, phạm vi và cách xác minh. Nếu yêu cầu quá rộng hoặc chỉ nêu giải pháp mơ hồ, làm rõ trước khi ước lượng.
+For example, replace "add better logs" with "log events for permission changes, including actor, resource, outcome, and correlation ID; exclude auth secrets."
 
-Ví dụ, thay “thêm log tốt hơn” bằng “ghi sự kiện cho thao tác thay đổi quyền, gồm chủ thể, tài nguyên, kết quả và mã tương quan; không chứa bí mật xác thực”.
+### Step 3: Identify Risks and Mandatory Gates
 
-### Bước 3: Xác định rủi ro và điều kiện phải đạt
+Link each requirement to threat scenarios, baseline controls, or confirmed obligations. Mark which requirements gate the planned scope without letting total scores obscure those constraints.
 
-Liên kết từng yêu cầu với kịch bản đe dọa, kiểm soát nền hoặc nghĩa vụ đã xác nhận. Ghi yêu cầu nào là điều kiện cho phạm vi dự kiến, không để điểm tổng làm mờ ràng buộc này.
+### Step 4: Review Dependencies and Handling Options
 
-### Bước 4: Rà soát phụ thuộc và phương án xử lý
+Identify shared components, suppliers, data changes, and prerequisites. For high-effort requirements, consider scope reduction or an alternative design that meets the same protection goal.
 
-Nhận diện thành phần dùng chung, nhà cung cấp, thay đổi dữ liệu và việc cần làm trước. Với yêu cầu công sức lớn, xem xét giảm phạm vi hoặc một thiết kế khác có thể đạt cùng mục tiêu bảo vệ.
+### Step 5: Estimate Both Delivery and Verification
 
-### Bước 5: Ước lượng cả hoàn thành lẫn xác minh
+Clarify effort per team and wait times. One person-day does not equal one calendar day: waiting on environments, approvals, or another service's changes may add time.
 
-Làm rõ công sức của từng nhóm và thời gian chờ. Một ngày công không đồng nghĩa với một ngày lịch: có thể phải chờ môi trường, phê duyệt hoặc thay đổi ở dịch vụ khác.
+Record estimate confidence. If major uncertainty remains, run a time-boxed spike instead of committing to false precision.
 
-Ghi độ tin cậy của ước lượng. Nếu còn bất định lớn, thực hiện khảo sát có thời hạn thay vì cam kết một con số chính xác giả tạo.
+### Step 6: Order Work and Check Feasibility
 
-### Bước 6: Xếp thứ tự và kiểm tra khả thi
+Place urgent actions and mandatory gates into the plan first. Order remaining items per agreed criteria. Check total capacity and dependency paths to see if the planned milestone is realistic.
 
-Đưa hành động khẩn cấp và điều kiện cần đạt vào kế hoạch trước. Sắp các mục còn lại theo tiêu chí đã thống nhất. Kiểm tra tổng năng lực và đường phụ thuộc để biết mốc dự kiến có thực tế hay không.
+### Step 7: Record Decisions and Deferred Items
 
-### Bước 7: Ghi quyết định và phần chưa làm
+For each deferred item, record reason, residual risk, existing controls, review milestone, and decision-maker. If an exception is needed, use the proper exception process rather than leaving a comment in the backlog.
 
-Với mỗi mục được hoãn, ghi lý do, rủi ro còn lại, kiểm soát hiện hữu, mốc xem xét lại và người quyết định. Nếu cần ngoại lệ, dùng quy trình ngoại lệ phù hợp thay vì chỉ để một ghi chú trong backlog.
+### Step 8: Track via Verification Results
 
-### Bước 8: Theo dõi bằng kết quả kiểm chứng
+Once implemented, verify against acceptance criteria. If tests fail or new access paths appear, update the plan and release decision. Do not treat "merged" status as proof a requirement is met.
 
-Khi triển khai xong, xác minh theo tiêu chí chấp nhận. Nếu kiểm thử thất bại hoặc xuất hiện đường truy cập mới, cập nhật kế hoạch và quyết định phát hành. Không coi trạng thái “đã merge” là bằng chứng yêu cầu đã đạt.
+## 9. Example: 10-Person-Day Budget for a Release
 
-## 9. Ví dụ: ngân sách 10 ngày công cho một bản phát hành
+### 9.1. Context and Assumptions
 
-### 9.1. Bối cảnh và giả định
+A multi-tenant service is preparing to open to customers. Planned scope covers profile APIs, an admin tool, and a worker-based data export feature.
 
-Một dịch vụ nhiều tenant chuẩn bị mở cho khách hàng. Phạm vi dự kiến gồm API hồ sơ, công cụ quản trị và chức năng xuất dữ liệu chạy qua worker.
+Assumptions confirmed by the team in this illustrative scenario:
 
-Các giả định đã được nhóm xác nhận trong tình huống minh họa:
+- Basic authentication exists, but tenant permission checks do not yet cover all access paths.
+- Data export is a new feature, not yet exposed to users.
+- Backup infrastructure exists, but service recovery drill evidence is lacking.
+- Periodic access reviews are currently performed manually via a verified process; automation is an enhancement.
+- Internal release policy marks REQ-01 through REQ-05 as mandatory gates for their respective scopes.
+- The team has 10 available person-days in the cycle; do not assume person-days equal calendar days.
 
-- Xác thực cơ bản đã tồn tại, nhưng kiểm tra quyền theo tenant chưa bao phủ đủ các đường truy cập.
-- Chức năng xuất dữ liệu là chức năng mới, chưa được cung cấp cho người dùng.
-- Đã có hạ tầng sao lưu, nhưng chưa có bằng chứng diễn tập khôi phục của dịch vụ.
-- Rà soát quyền định kỳ đang được làm thủ công theo quy trình đã xác minh; tự động hóa là cải tiến.
-- Chính sách phát hành nội bộ xác định REQ-01 tới REQ-05 là điều kiện cần đạt cho các phạm vi tương ứng.
-- Nhóm có 10 ngày công khả dụng trong kỳ; không mặc định ngày công bằng thời gian lịch.
+### 9.2. Backlog and Initial Decisions
 
-### 9.2. Backlog và quyết định ban đầu
+| ID | Security Requirement | Main Basis | Illustrative Effort | Decision for Planned Scope |
+| --- | --- | --- | --- | --- |
+| REQ-01 | Profile APIs check permissions by subject, action, tenant, and resource | Prevent cross-tenant access | 3 person-days | Must pass before opening API. |
+| REQ-02 | Export worker and download path check current permission policy | Prevent unauthorized export or download | 3 person-days | Must pass before enabling export; depends on REQ-01's permission mechanism. |
+| REQ-03 | Do not log tokens or auth secrets across defined logging paths | Avoid credential leakage via logs | 1 person-day | Must pass before opening service. |
+| REQ-04 | Admin paths require MFA, including fallback paths in scope | Limit admin privilege takeover | 2 person-days | Must pass before allowing admin access. |
+| REQ-05 | Service recovers within agreed RPO, RTO with evidence | Limit data loss and outage | 2 person-days | Must pass before accepting customer data. |
+| REQ-06 | Detect and alert on failed login patterns per approved rules | Improve auth attack detection | 2 person-days | Schedule after meeting current gates; review if threat level shifts. |
+| REQ-07 | Partially automate periodic permission reviews | Reduce manual delay and errors | 3 person-days | Can defer while manual process meets needs with evidence. |
+| REQ-08 | Add audit event summary screen | Speed up investigation lookups | 2 person-days | Can defer while evidence remains queryable per current requirements. |
 
-| Mã | Yêu cầu bảo mật | Căn cứ chính | Công sức minh họa | Quyết định cho phạm vi dự kiến |
-|---|---|---|---|---|
-| REQ-01 | API hồ sơ kiểm tra quyền theo chủ thể, hành động, tenant và tài nguyên | Ngăn truy cập chéo tenant | 3 ngày công | Phải đạt trước khi mở API. |
-| REQ-02 | Worker và đường tải tệp xuất kiểm tra quyền theo chính sách hiện hành | Ngăn xuất hoặc tải dữ liệu trái phép | 3 ngày công | Phải đạt trước khi mở chức năng xuất; phụ thuộc cơ chế quyền của REQ-01. |
-| REQ-03 | Không ghi token hoặc bí mật xác thực trong các đường logging đã xác định | Tránh lộ thông tin xác thực qua log | 1 ngày công | Phải đạt trước khi mở dịch vụ. |
-| REQ-04 | Đường quản trị yêu cầu MFA, gồm đường dự phòng nằm trong phạm vi | Hạn chế chiếm dụng đặc quyền quản trị | 2 ngày công | Phải đạt trước khi cho phép truy cập quản trị. |
-| REQ-05 | Khôi phục được dịch vụ theo RPO, RTO đã thống nhất và có bằng chứng | Giới hạn mất dữ liệu và gián đoạn | 2 ngày công | Phải đạt trước khi nhận dữ liệu khách hàng. |
-| REQ-06 | Phát hiện và cảnh báo mẫu đăng nhập thất bại theo quy tắc được duyệt | Tăng khả năng phát hiện tấn công xác thực | 2 ngày công | Lập kế hoạch sau khi đáp ứng điều kiện hiện tại; xem lại nếu mức đe dọa đổi. |
-| REQ-07 | Tự động hóa một phần rà soát quyền định kỳ | Giảm chậm trễ và sai sót của thao tác thủ công | 3 ngày công | Có thể hoãn khi quy trình hiện hữu vẫn đáp ứng và có bằng chứng. |
-| REQ-08 | Bổ sung màn hình tổng hợp sự kiện audit | Hỗ trợ tra cứu và điều tra nhanh hơn | 2 ngày công | Có thể hoãn nếu vẫn truy xuất được bằng chứng theo yêu cầu hiện hành. |
+Each estimate includes implementation and its own testing. These items exclude overall release integration verification.
 
-Ước lượng từng mục đã bao gồm triển khai và kiểm thử riêng. Các mục này chưa bao gồm phần xác minh tích hợp chung của bản phát hành.
-
-Tổng REQ-01 tới REQ-05 là:
+The sum of REQ-01 through REQ-05 is:
 
 ```text
-3 + 3 + 1 + 2 + 2 = 11 ngày công
+3 + 3 + 1 + 2 + 2 = 11 person-days
 ```
 
-Nhóm không thể cam kết đủ phạm vi chỉ với 10 ngày công, ngay cả trước khi tính phần xác minh chung. Việc chọn bốn mục rẻ nhất không giải quyết vấn đề nếu API và chức năng còn thiếu kiểm soát vẫn được mở.
+The team cannot commit to the full scope with only 10 person-days, even before counting joint verification. Picking the four cheapest items fails to solve the problem if APIs and features lacking controls still open.
 
-### 9.3. Phương án giảm phạm vi có thể xem xét
+### 9.3. Scope Reduction Option to Consider
 
-Nhóm quyết định chưa phát hành chức năng xuất dữ liệu trong kỳ này:
+The team decides not to release the data export feature this cycle:
 
-- Giữ REQ-01, REQ-03, REQ-04 và REQ-05: tổng 8 ngày công.
-- Dành 2 ngày công còn lại cho xác minh tích hợp chung, kiểm tra việc loại chức năng xuất và xử lý vấn đề phát sinh trong phạm vi khả dụng.
-- Giữ REQ-02 trong backlog, gắn điều kiện phải đạt trước khi chức năng xuất được kích hoạt.
-- Lên mốc xem xét REQ-06 tới REQ-08 dựa trên rủi ro và năng lực kỳ sau.
+- Keep REQ-01, REQ-03, REQ-04, and REQ-05: 8 person-days total.
+- Reserve the remaining 2 person-days for joint integration verification, verifying export feature exclusion, and addressing issues within capacity.
+- Keep REQ-02 in the backlog, gated as mandatory before export is enabled.
+- Schedule review of REQ-06 through REQ-08 based on risk and next cycle's capacity.
 
-Việc loại chức năng xuất phải được thực thi ở phía máy chủ và các đường chạy liên quan. Cần xác minh không thể tạo tác vụ qua API trực tiếp, không có lịch chạy worker tạo tệp và không có đường tải tệp còn được mở trái với phạm vi đã chọn.
+Excluding export must be enforced server-side and across related runtime paths. Verify that jobs cannot be created via direct API calls, no worker schedule generates files, and no download path remains open contrary to chosen scope.
 
-Chỉ ẩn nút trên giao diện không đủ. Nếu không chứng minh được chức năng đã được loại khỏi phạm vi hoạt động, REQ-02 vẫn là điều kiện chưa đạt cho bản phát hành đó.
+Hiding the UI button alone is insufficient. Without proving the feature is excluded from active scope, REQ-02 remains an unmet gate for that release.
 
-REQ-02 chưa được “hoàn thành” và không bị xóa. Mốc áp dụng của nó được gắn với việc mở chức năng; mọi thay đổi phạm vi phải kích hoạt đánh giá lại trước khi cho người dùng truy cập.
+REQ-02 is neither "done" nor deleted. Its applicability milestone ties to enabling the feature; any scope change must trigger re-evaluation before granting user access.
 
-### 9.4. Phần việc thực hiện trước và sau
+### 9.4. Sequencing Earlier and Later Work
 
-Một thứ tự có thể là:
+A possible order:
 
-1. Làm REQ-01 sớm vì nó xác lập cơ chế quyền và ảnh hưởng nhiều đường truy cập.
-2. Thực hiện REQ-03 và REQ-04 song song nếu nhân lực, thành phần và môi trường cho phép.
-3. Chuẩn bị và diễn tập REQ-05; nếu kết quả không đạt, tính lại kế hoạch khắc phục.
-4. Xác minh tích hợp, kiểm tra giới hạn phạm vi và rà soát bằng chứng trước quyết định phát hành.
+1. Tackle REQ-01 early because it establishes the permission mechanism affecting many paths.
+2. Execute REQ-03 and REQ-04 in parallel if staffing, components, and environments permit.
+3. Prepare and run the REQ-05 drill; if it fails, replan remediation.
+4. Perform integration verification, verify scope boundaries, and review evidence before the release decision.
 
-Đây là thứ tự dựa trên các giả định đã nêu, không phải lịch mẫu dùng cho mọi dự án. Nếu đang có tài khoản quản trị bị khai thác, hành động ngăn chặn sẽ cần được ưu tiên ngay thay vì chờ thứ tự trên.
+This sequence rests on stated assumptions, not a universal template for every project. If an admin account is actively being exploited, containment actions take immediate precedence over the order above.
 
-Nếu diễn tập phục hồi thất bại và ước lượng sửa vượt ngân sách, nhóm phải cập nhật phạm vi hoặc mốc phát hành. Không được giữ cam kết cũ bằng cách đổi REQ-05 thành ưu tiên thấp hơn.
+If the recovery drill fails and fix estimates exceed budget, the team must update scope or release dates. Do not keep old commitments by downgrading REQ-05 to a lower priority.
 
-## 10. Biến yêu cầu được ưu tiên thành công việc có thể nghiệm thu
+## 10. Turning Prioritized Requirements into Acceptable Work
 
-Ưu tiên chỉ có giá trị nếu mục được chọn đi tới kết quả bảo vệ. Một hồ sơ cho REQ-01 có thể viết như sau:
+Prioritization only pays off if selected items reach protective outcomes. A record for REQ-01 could read:
 
 ```yaml
 requirement_id: REQ-01
-title: Cách ly quyền truy cập hồ sơ theo tenant
-release_scope: API hồ sơ khách hàng
+title: Tenant isolation for profile access permissions
+release_scope: Customer profile APIs
 risk_refs:
   - RISK-TENANT-01
 priority: P1
 blocks_release: true
-priority_reason: Ngăn người dùng đọc hoặc sửa hồ sơ tenant khác
-owner: Nhóm dịch vụ hồ sơ
+priority_reason: Prevent users from reading or modifying another tenant's profiles
+owner: Profile service team
 dependencies:
-  - Nguồn danh tính và tenant đã xác minh
+  - Verified identity and tenant source
 acceptance_criteria:
-  - Chỉ cho phép thao tác khi chủ thể có quyền với hành động và tài nguyên
-  - Từ chối khi không có đủ dữ kiện để quyết định quyền
-  - Không trả dữ liệu hoặc gây thay đổi trái phép khi bị từ chối
+  - Allow operations only when subject holds permission for action and resource
+  - Deny when insufficient facts exist to decide permission
+  - Return no data or cause unauthorized changes when denied
 verification:
-  - Kiểm thử người dùng đúng tenant và có quyền
-  - Kiểm thử chéo tenant
-  - Kiểm thử cùng tenant nhưng thiếu quyền hành động
-  - Rà soát toàn bộ đường truy cập API thuộc phạm vi
+  - Test user in right tenant with permission
+  - Cross-tenant test
+  - Same-tenant test lacking action permission
+  - Review all API access paths in scope
 estimate:
-  effort: 3 ngày công
-  includes: Triển khai và kiểm thử riêng của yêu cầu
-  confidence: Trung bình
+  effort: 3 person-days
+  includes: Implementation and requirement-specific tests
+  confidence: Medium
 review_trigger:
-  - Thêm endpoint hoặc thay đổi mô hình quyền
-  - Phát hiện đường truy cập chưa được bao phủ
+  - Adding endpoints or changing permission model
+  - Discovering an uncovered access path
 ```
 
-Trong ví dụ này, P1 là nhãn nội bộ của nhóm cho yêu cầu cần đạt trước mốc phát hành liên quan. Tổ chức có thể dùng hệ nhãn khác, nhưng phải định nghĩa rõ và không để cùng một nhãn mang nghĩa khác nhau giữa các nhóm.
+Here, P1 is the team's internal label for a requirement that must pass before the relevant release milestone. Organizations may use different label schemes, but must define them clearly so the same label never carries conflicting meanings across teams.
 
-### 10.1. Tiêu chí chấp nhận cần bao phủ tình huống bất lợi
+### 10.1. Acceptance Criteria Must Cover Adverse Cases
 
-Với các nhóm yêu cầu thường gặp:
+For common requirement domains:
 
-| Nhóm yêu cầu | Bằng chứng chấp nhận điển hình |
-|---|---|
-| Xác thực | Danh tính hợp lệ được xử lý đúng; token bị sửa, hết hạn hoặc không dành cho dịch vụ bị từ chối theo thiết kế. |
-| Phân quyền | Chủ thể được phép có thể thực hiện hành động; truy cập chéo tenant, thiếu quyền hoặc đi đường thay thế bị chặn. |
-| Bảo vệ dữ liệu | Các chặng truyền và bản lưu thuộc phạm vi có cấu hình đúng; thử truy cập trái phép không đọc được dữ liệu cần bảo vệ. |
-| Logging | Sự kiện cần thiết được tạo và truy xuất được; không chứa bí mật; quyền đọc, sửa và xóa log được kiểm soát. |
-| Phục hồi | Diễn tập khôi phục đạt trạng thái nghiệp vụ và mục tiêu đã thống nhất; bằng chứng thể hiện dữ liệu và thời gian thực tế. |
+| Requirement Domain | Typical Acceptance Evidence |
+| --- | --- |
+| Authentication | Valid identities handled properly; tampered, expired, or mis-targeted tokens denied per design. |
+| Authorization | Authorized subjects perform action; cross-tenant, under-privileged, or alternate-path access blocked. |
+| Data protection | In-scope transit hops and storage locations configured properly; unauthorized access attempts cannot read protected data. |
+| Logging | Required events emitted and queryable; free of secrets; log read, modify, and delete rights controlled. |
+| Recovery | Recovery drill achieves business state and agreed targets; evidence reflects real data and timings. |
 
-Các ví dụ trên phải được cụ thể hóa theo kiến trúc. Không lấy một ca kiểm thử thành công để kết luận tất cả đường truy cập đều đã được bảo vệ.
+These examples must be made concrete per architecture. Do not take one passing test case as proof all access paths are protected.
 
-### 10.2. Điều kiện hoàn thành của yêu cầu
+### 10.2. Requirement Completion Conditions
 
-Nhóm cần thống nhất ít nhất:
+Teams must agree on at least:
 
-- Đặc tả và tiêu chí chấp nhận đủ rõ.
-- Triển khai bao phủ phạm vi đã cam kết.
-- Kiểm thử và rà soát liên quan đạt.
-- Bằng chứng gắn với phiên bản và môi trường phù hợp.
-- Phần thiếu hoặc giới hạn còn lại có quyết định xử lý rõ ràng.
+- Specification and acceptance criteria are clear enough.
+- Implementation covers committed scope.
+- Relevant tests and reviews pass.
+- Evidence ties to the proper version and environment.
+- Remaining gaps or limits have explicit handling decisions.
 
-Nếu công việc chỉ hoàn thành khảo sát hoặc tạo cấu hình thử nghiệm, ghi đúng kết quả đó. Không đóng yêu cầu bảo vệ chỉ vì một công việc con đã xong.
+If work only finished an investigation or built a test config, record that exact outcome. Do not close a protection requirement simply because one sub-task finished.
 
-## 11. Ghi nhận trì hoãn và chấp nhận rủi ro
+## 11. Recording Deferrals and Risk Acceptance
 
-Ưu tiên không thể loại bỏ sự đánh đổi. Nó cần làm cho đánh đổi trở nên minh bạch và có người chịu trách nhiệm.
+Prioritization cannot eliminate trade-offs. It must make trade-offs transparent and accountable.
 
-### 11.1. Phân biệt ba cách xử lý
+### 11.1. Distinguishing Three Handling Approaches
 
-| Cách xử lý | Ý nghĩa | Điều kiện cần ghi |
-|---|---|---|
-| Lập kế hoạch ở mốc sau | Yêu cầu chưa cần đạt ở mốc hiện tại theo phạm vi và rủi ro đã đánh giá | Rủi ro hiện tại, kiểm soát hiện hữu, mốc và sự kiện xem xét lại. |
-| Loại chức năng khỏi phạm vi | Chưa cho phép luồng tạo rủi ro hoạt động | Bằng chứng giới hạn phạm vi và điều kiện phải đạt trước khi mở lại. |
-| Ngoại lệ có thời hạn | Vẫn hoạt động trong khi yêu cầu đang áp dụng chưa được đáp ứng đầy đủ | Căn cứ cho phép ngoại lệ, rủi ro còn lại, biện pháp tạm, thẩm quyền và hạn kết thúc. |
+| Approach | Meaning | Conditions to Record |
+| --- | --- | --- |
+| Schedule for later milestone | Requirement not yet needed at current milestone per assessed scope and risk | Current risk, existing controls, review milestone, and re-evaluation triggers. |
+| Exclude feature from scope | Risk-bearing flow is not yet permitted to operate | Scope-restriction evidence and conditions required before reopening. |
+| Time-bound exception | Operates while an applicable requirement is not yet fully met | Basis for exception, residual risk, compensating measures, authority, and expiration date. |
 
-Ba cách này không thay thế cho nhau. Đặc biệt, yêu cầu đang áp dụng nhưng bị thiếu không thể được đổi thành “không áp dụng” chỉ vì chưa có năng lực triển khai.
+These three are not interchangeable. In particular, an applicable but unmet requirement cannot be switched to "not applicable" merely due to lack of implementation capacity.
 
-### 11.2. Mẫu nhật ký quyết định
+### 11.2. Decision Log Template
 
 ```text
-Quyết định: DEC-PRIO-07
-Phạm vi: Bản phát hành đầu của dịch vụ hồ sơ
-Yêu cầu: REQ-02
-Xử lý: Chưa mở chức năng xuất dữ liệu
-Lý do: Năng lực hiện tại không đủ để đạt và xác minh toàn bộ phạm vi
-Rủi ro được tránh: Worker hoặc đường tải tệp bỏ qua kiểm tra quyền
-Điều kiện: API tạo tác vụ, worker và đường tải không được cung cấp
-Bằng chứng: Kết quả kiểm tra giới hạn phạm vi trên bản phát hành
-Chủ yêu cầu: Nhóm dịch vụ hồ sơ
-Người phê duyệt phạm vi: Vai trò có thẩm quyền theo quy trình nội bộ
-Xem xét lại: Tại lần lập kế hoạch kế tiếp và trước mọi lần mở chức năng
+Decision: DEC-PRIO-07
+Scope: Initial release of profile service
+Requirement: REQ-02
+Action: Keep data export feature disabled
+Reason: Current capacity insufficient to meet and verify full scope
+Avoided risk: Worker or file download path bypassing permission checks
+Condition: Job-creation API, worker, and download path not exposed
+Evidence: Scope-restriction check results on the release build
+Requirement owner: Profile service team
+Scope approver: Authorized role per internal process
+Review at: Next planning cycle and before any feature enablement
 ```
 
-Với một ngoại lệ, cần thêm ngày hết hạn cụ thể, phương án xử lý khi hết hạn, biện pháp giảm rủi ro tạm thời và người chấp nhận rủi ro. Không tự động gia hạn vì công việc chưa xong.
+An exception additionally needs a concrete expiration date, handling plan upon expiration, temporary risk-mitigation measures, and a risk acceptor. Never auto-renew simply because work isn't finished.
 
-Nếu không có thẩm quyền hoặc căn cứ cho phép ngoại lệ, nhóm phải chọn phương án khác như ngừng luồng bị ảnh hưởng, giảm phạm vi hoặc hoãn phát hành.
+If neither authority nor grounds exist to grant an exception, the team must choose another path such as halting affected flows, cutting scope, or delaying release.
 
-## 12. Vai trò và cách giải quyết bất đồng
+## 12. Roles and Resolving Disagreements
 
-Ưu tiên yêu cầu bảo mật là quyết định chung có trách nhiệm rõ ràng:
+Prioritizing security requirements is a shared decision with clear accountability:
 
-| Vai trò | Đóng góp chính |
-|---|---|
-| Chủ sản phẩm hoặc đại diện nghiệp vụ | Làm rõ giá trị, phạm vi, tác động kinh doanh và khả năng thay đổi mốc. |
-| Nhóm bảo mật | Phân tích kịch bản đe dọa, hiệu quả kiểm soát và rủi ro còn lại. |
-| Kiến trúc và phát triển | Xác định điểm thực thi, phụ thuộc, phương án thiết kế và công sức. |
-| Kiểm thử | Làm rõ khả năng kiểm chứng, phạm vi kiểm tra và bằng chứng cần có. |
-| Vận hành | Cung cấp hiện trạng, khả năng giám sát, phục hồi và các giới hạn thực tế. |
-| Người có thẩm quyền quyết định rủi ro | Chấp thuận hoặc từ chối phần rủi ro còn lại trong phạm vi được giao. |
+| Role | Primary Contribution |
+| --- | --- |
+| Product owner or business rep | Clarifies value, scope, business impact, and timeline flexibility. |
+| Security team | Analyzes threat scenarios, control effectiveness, and residual risk. |
+| Architecture and development | Identifies enforcement points, dependencies, design options, and effort. |
+| Testing | Clarifies verifiability, test coverage, and needed evidence. |
+| Operations | Supplies current state, monitoring, recovery capability, and practical limits. |
+| Risk decision authority | Approves or rejects residual risk within delegated bounds. |
 
-Nhóm bảo mật không nên tự quyết định mọi đánh đổi nghiệp vụ. Nhóm sản phẩm cũng không thể bỏ qua điều kiện bảo vệ chỉ bằng một thứ tự backlog mới.
+Security should not unilaterally dictate all business trade-offs. Product also cannot waive protection gates simply via a new backlog order.
 
-Khi bất đồng, cần quay lại cùng một hồ sơ:
+When disagreements arise, return to the same record:
 
-1. Hai bên có đang xét cùng phạm vi và cùng thời điểm không?
-2. Kịch bản rủi ro có bằng chứng gì, giả định nào chưa được xác minh?
-3. Kiểm soát hiện hữu thực sự bao phủ phần nào?
-4. Có phương án giảm phạm vi hoặc thay thiết kế đáp ứng mục tiêu không?
-5. Ai có thẩm quyền quyết định nếu vẫn còn rủi ro chưa được xử lý?
+1. Are both sides looking at the same scope and timeframe?
+2. What evidence backs the risk scenario, and which assumptions remain unverified?
+3. What do existing controls actually cover?
+4. Is there a scope-reduction or redesign option that satisfies the goal?
+5. Who holds decision authority if unmitigated risk remains?
 
-Nếu bất đồng do thiếu dữ kiện, ưu tiên thu thập đúng dữ kiện. Nếu bất đồng là về mức rủi ro được chấp nhận, chuyển tới đúng cấp có thẩm quyền thay vì điều chỉnh điểm số để che khuất khác biệt.
+If disagreement stems from missing facts, prioritize gathering those facts. If disagreement is about acceptable risk level, escalate to the proper authority rather than tweaking scores to mask differences.
 
-## 13. Khi nào phải đánh giá lại ưu tiên?
+## 13. When Must Priority Be Re-Evaluated?
 
-Danh sách ưu tiên cần được xem lại theo lịch lập kế hoạch và khi có sự kiện quan trọng:
+Priority lists should be reviewed on planning cadences and upon significant events:
 
-- Xuất hiện bằng chứng khai thác hoặc sự cố liên quan.
-- API nội bộ được mở ra bên ngoài.
-- Chức năng bắt đầu xử lý dữ liệu nhạy cảm hơn hoặc nhiều tenant hơn.
-- Tài khoản hay thành phần được cấp đặc quyền mới.
-- Kiểm soát dùng chung thay đổi hoặc không còn bảo đảm phạm vi đã cam kết.
-- Kiểm thử cho thấy cơ chế bảo vệ không có hiệu lực.
-- Phụ thuộc hoàn thành sớm, bị trễ hoặc thay đổi thiết kế.
-- Nguồn nghĩa vụ, thời hạn hoặc cách diễn giải được cập nhật bởi người phụ trách.
-- Ngoại lệ sắp hết hạn hoặc biện pháp tạm thời không còn hiệu quả.
+- Evidence of exploitation or a related incident emerges.
+- An internal API is exposed externally.
+- A feature begins processing more sensitive data or more tenants.
+- Accounts or components receive new privileges.
+- Shared controls change or no longer cover committed scope.
+- Testing shows a protection mechanism is ineffective.
+- Dependencies finish early, slip, or change design.
+- Obligation sources, deadlines, or interpretations are updated by the owner.
+- Exceptions near expiration or temporary measures lose effectiveness.
 
-Mỗi lần đổi ưu tiên nên lưu lý do và giả định mới. Không cần ghi nhật ký dài cho mọi thay đổi nhỏ, nhưng phải giải thích được vì sao một yêu cầu quan trọng bị chuyển mốc.
+Each priority change should log rationale and new assumptions. Long logs are not needed for minor tweaks, but shifting a major requirement's milestone must be explainable.
 
-Ví dụ, REQ-06 về cảnh báo đăng nhập thất bại có thể được đưa lên làm sớm nếu hệ thống bắt đầu chịu tấn công tự động và thiếu khả năng phát hiện phù hợp. Cần đánh giá lại toàn bộ kế hoạch liên quan, không chỉ thêm một nhãn “khẩn cấp” rồi giữ nguyên mọi cam kết cũ.
+For instance, REQ-06 on failed-login alerts may move up if the system starts facing automated attacks and lacks suitable detection. Re-evaluate the whole affected plan rather than slapping on an "urgent" tag while keeping all old commitments untouched.
 
-## 14. Theo dõi hiệu quả ưu tiên
+## 14. Tracking Prioritization Effectiveness
 
-Không đánh giá chất lượng ưu tiên chỉ bằng số lượng yêu cầu đã đóng. Mười yêu cầu nhỏ đã hoàn thành có thể không xử lý được một đường truy cập chéo tenant.
+Do not judge prioritization quality solely by count of closed requirements. Ten minor closed requirements may fail to address one cross-tenant access path.
 
-Các chỉ dấu hữu ích gồm:
+Useful indicators include:
 
-- Yêu cầu gắn với rủi ro cao còn chưa đạt và khoảng thời gian tồn đọng.
-- Điều kiện phát hành chưa có bằng chứng xác minh phù hợp.
-- Số lần phải sửa lại kế hoạch vì phụ thuộc bị bỏ sót.
-- Yêu cầu triển khai xong nhưng đang chờ xác minh.
-- Ngoại lệ sắp hết hạn, hết hạn hoặc phải gia hạn nhiều lần.
-- Yêu cầu bị hoãn nhiều kỳ mà không có đánh giá lại.
-- Đường truy cập hoặc thành phần mới chưa được gắn với yêu cầu bảo vệ.
+- Unmet high-risk requirements and how long they have been open.
+- Release gates lacking suitable verification evidence.
+- How often plans had to be reworked due to missed dependencies.
+- Implemented requirements waiting on verification.
+- Exceptions nearing expiration, expired, or repeatedly renewed.
+- Requirements deferred across multiple cycles without re-assessment.
+- New access paths or components not yet linked to protection requirements.
 
-Đọc các chỉ dấu cùng phạm vi, phiên bản và mức độ rủi ro. Không suy ra phần trăm an toàn từ tỷ lệ yêu cầu đã hoàn thành.
+Read indicators alongside scope, versions, and risk levels. Do not deduce a percentage of security from the fraction of completed requirements.
 
-Cũng cần xem lại cách ước lượng: nhóm có thường bỏ sót kiểm thử, tích hợp hoặc thời gian chờ hay không. Mục đích là làm quyết định sau thực tế hơn, không phải tạo động lực để viết yêu cầu nhỏ nhằm tăng số mục được đóng.
+Also review estimation accuracy: does the team routinely omit testing, integration, or wait times? The aim is making future decisions more realistic, not incentivizing tiny requirements just to boost closure counts.
 
-## 15. Lỗi thường gặp và cách điều chỉnh
+## 15. Common Mistakes and Corrections
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
-|---|---|---|
-| Mọi yêu cầu đều có ưu tiên cao nhất | Không phân biệt được thứ tự và điều kiện phải đạt | Chốt phạm vi, mốc, kịch bản và tiêu chí ưu tiên. |
-| Dùng điểm số làm quyết định duy nhất | Ràng buộc quan trọng có thể bị các tiêu chí khác bù trừ | Xét điều kiện bắt buộc trước khi sắp điểm phần có thể lựa chọn. |
-| Chỉ chọn việc dễ làm | Thay đổi nền tảng hoặc rủi ro lớn bị trì hoãn liên tục | Theo dõi phụ thuộc, tuổi thiếu hụt và mức giảm rủi ro thực tế. |
-| Chỉ dùng mức nghiêm trọng kỹ thuật | Bỏ qua mức phơi lộ, dữ liệu, kiểm soát hiện hữu và thời điểm | Viết kịch bản theo bối cảnh hệ thống. |
-| Ước lượng chỉ phần code | Kế hoạch không có đủ thời gian xác minh | Tính cả tích hợp, kiểm thử bất lợi và bằng chứng. |
-| Hoãn mà không có chủ sở hữu | Thiếu hụt trở thành tồn đọng vô thời hạn | Ghi quyết định, người chịu trách nhiệm và mốc đánh giá lại. |
-| Hạ ưu tiên để kịp ngày phát hành | Rủi ro không giảm nhưng bị che trong báo cáo | Đổi phạm vi, năng lực, mốc hoặc xử lý ngoại lệ đúng thẩm quyền. |
-| Đóng yêu cầu ngay khi merge | Chưa biết cơ chế có hiệu lực trên môi trường đích | Chỉ xác nhận đạt khi có bằng chứng phù hợp. |
-| Giữ nguyên ưu tiên sau thay đổi lớn | Quyết định dựa trên giả định đã hết đúng | Dùng sự kiện kích hoạt đánh giá lại. |
+| Mistake | Consequence | Correction |
+| --- | --- | --- |
+| Every requirement has top priority | Fails to distinguish order and mandatory gates | Lock scope, milestone, scenarios, and prioritization criteria. |
+| Using scores as the sole decision | Crucial constraints get offset by other criteria | Check mandatory conditions before scoring discretionary items. |
+| Picking only easy tasks | Foundational changes or major risks keep slipping | Track dependencies, gap age, and real risk reduction. |
+| Relying purely on technical severity | Ignores exposure, data, existing controls, and timing | Write contextual scenarios for the system. |
+| Estimating coding only | Plans lack time for verification | Include integration, adverse testing, and evidence. |
+| Deferring without an owner | Gaps become indefinite backlog | Record decisions, owners, and review milestones. |
+| Downgrading priority to hit release date | Unreduced risk gets hidden in reports | Change scope, capacity, milestone, or process proper exceptions. |
+| Closing requirements on merge | Unclear if mechanism works in target environment | Confirm pass only with proper evidence. |
+| Keeping priority static after major changes | Decisions rest on expired assumptions | Use trigger events for re-evaluation. |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Bạn có 6 ngày công cho một kỳ phát triển. Hệ thống đang hoạt động có API nhiều tenant, giao diện quản trị và sao lưu tự động.
+You have 6 person-days for a development cycle. The live system has multi-tenant APIs, an admin UI, and automated backups.
 
-Backlog gồm:
+The backlog contains:
 
-| Mục | Thông tin hiện có | Công sức tạm tính |
-|---|---|---|
-| A | Có báo cáo tái hiện được việc đọc hồ sơ tenant khác qua một endpoint | 3 ngày công |
-| B | Muốn thêm màn hình tổng hợp audit; hiện vẫn truy vấn được sự kiện cần thiết | 2 ngày công |
-| C | Chưa biết bản sao lưu có khôi phục đủ dữ liệu và cấu hình hay không | Khảo sát và diễn tập 1 ngày công, chưa biết công sức sửa |
-| D | Muốn tự động hóa rà soát quyền; quy trình thủ công hiện tại có bằng chứng đáp ứng | 3 ngày công |
-| E | Đường quản trị dự phòng mới được phát hiện chưa đi qua cơ chế MFA đã yêu cầu | 2 ngày công |
+| Item | Available Information | Rough Effort Estimate |
+| --- | --- | --- |
+| A | Reproducible report of reading another tenant's profile via an endpoint | 3 person-days |
+| B | Want an audit summary screen; required events are currently queryable | 2 person-days |
+| C | Unknown whether backups restore all data and configuration | 1 person-day spike and drill; fix effort unknown |
+| D | Want to automate access reviews; current manual process has passing evidence | 3 person-days |
+| E | Newly discovered fallback admin path bypasses required MFA mechanism | 2 person-days |
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết kịch bản rủi ro cho A, C và E; xác định phần nào là thông tin chắc chắn, phần nào là giả định.
-2. Nêu hành động ngăn chặn hoặc giới hạn truy cập cần xem xét trước khi chờ sửa hoàn chỉnh.
-3. Phân biệt ưu tiên khắc phục với thứ tự thực hiện và các phụ thuộc cần xác minh.
-4. Lập kế hoạch trong 6 ngày công, nêu rõ công sức nào đã gồm kiểm thử và phần dự phòng còn thiếu.
-5. Ghi quyết định cho các mục chưa được chọn, cùng mốc và điều kiện đánh giá lại.
-6. Giả sử diễn tập ở C thất bại: cập nhật kế hoạch và xác định người cần tham gia quyết định.
+1. Write risk scenarios for A, C, and E; identify what is certain vs. assumed.
+2. State containment or access-restriction actions to consider rather than waiting for full fixes.
+3. Distinguish remediation priority from execution order and dependencies needing verification.
+4. Plan within the 6 person-days, specifying which estimates include testing and where buffer is lacking.
+5. Record decisions for unselected items, with milestones and re-evaluation conditions.
+6. Suppose the drill in C fails: update the plan and identify who must join the decision.
 
-### Gợi ý tự đánh giá
+### Self-Assessment Hints
 
-- A có bằng chứng truy cập trái phép trên hệ thống đang hoạt động, nên cần xem xét hành động ngăn chặn và xử lý theo quy trình sự cố phù hợp, không chỉ đưa vào lịch phát triển thông thường.
-- E cần kiểm tra phạm vi, mức phơi lộ và khả năng tạm khóa đường dự phòng. Việc có đường quản trị chính dùng MFA không chứng minh đường dự phòng được bảo vệ.
-- C là bất định quan trọng về khả năng phục hồi. Một ngày khảo sát không được tính là đã đáp ứng yêu cầu phục hồi; kết quả có thể tạo thêm công việc bắt buộc.
-- B và D có thể được xem xét làm sau theo giả định hiện tại, nhưng cần lưu bằng chứng về cơ chế đang đáp ứng và sự kiện khiến phải đánh giá lại.
-- Tổng 3 + 1 + 2 bằng 6 chỉ cho thấy đủ công sức tạm tính cho A, khảo sát C và E. Nó chưa bảo đảm đủ thời gian tích hợp, khắc phục phát sinh hoặc đạt mọi yêu cầu.
-- Nếu năng lực không đủ cho mức rủi ro thực tế, cần giảm phạm vi hoạt động, bổ sung nguồn lực hoặc chuyển quyết định tới đúng người có thẩm quyền.
+- A has evidence of unauthorized access on a live system, requiring containment and handling under appropriate incident procedures rather than just routine scheduling.
+- E needs checks on scope, exposure, and whether the fallback path can be temporarily locked. Having MFA on the main admin path does not prove the fallback path is protected.
+- C is a key uncertainty regarding recoverability. A one-day spike does not count as meeting the recovery requirement; findings may generate mandatory work.
+- B and D may be considered for later under current assumptions, while retaining evidence of existing compliance and triggers for re-evaluation.
+- The sum 3 + 1 + 2 = 6 only covers rough effort for A, C's spike, and E. It does not guarantee time for integration, emergent fixes, or meeting every requirement.
+- If capacity cannot meet actual risk, reduce operational scope, add resources, or escalate decisions to the right authority.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao một yêu cầu có rủi ro nghiêm trọng cao chưa đủ thông tin để quyết định chính xác thứ tự triển khai?
-2. Mức ưu tiên khác trạng thái đáp ứng và điều kiện phát hành ở điểm nào?
-3. Khi nào nên dùng điểm số, khi nào phải xét ràng buộc trước?
-4. Vì sao kiểm soát dự kiến trong roadmap chưa thể dùng để giảm đánh giá rủi ro hiện tại?
-5. Cần điều kiện gì để loại một chức năng khỏi phạm vi thay cho việc hoàn thành yêu cầu ngay?
-6. Khi nào một hoạt động khảo sát nên được làm sớm, và vì sao nó không thay thế yêu cầu bảo vệ?
-7. Một yêu cầu phụ thuộc được làm trước có nhất thiết mang cùng mức rủi ro với yêu cầu phía sau không?
-8. Hồ sơ hoãn yêu cầu và hồ sơ ngoại lệ cần phân biệt như thế nào?
-9. Những thay đổi nào phải kích hoạt đánh giá lại ưu tiên?
-10. Bằng chứng nào cần có trước khi kết luận một yêu cầu được ưu tiên đã đạt?
-
+1. Why is high risk severity alone insufficient information to decide exact implementation order?
+2. How does priority level differ from fulfillment status and release gates?
+3. When should scoring be used, and when must constraints be checked first?
+4. Why cannot planned roadmap controls be used to lower current risk ratings?
+5. Under what conditions may a feature be excluded from scope instead of completing a requirement immediately?
+6. When should an investigation spike run early, and why does it not replace a protection requirement?
+7. Does a prerequisite requirement built early necessarily carry the same risk level as downstream requirements?
+8. How should a deferral record differ from an exception record?
+9. Which changes must trigger priority re-evaluation?
+10. What evidence is required before concluding a prioritized requirement is met?

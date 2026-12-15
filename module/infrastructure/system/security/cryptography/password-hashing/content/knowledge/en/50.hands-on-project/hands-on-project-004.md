@@ -1,91 +1,91 @@
-# Xây flow đăng ký
+# Building the Registration Flow
 
-Trong một ứng dụng có tài khoản, đăng ký là điểm đầu tiên người dùng giao mật khẩu cho hệ thống. Flow đăng ký cần tạo tài khoản hợp lệ, xác minh quyền kiểm soát địa chỉ email và lưu password verifier theo cách chống dò đoán ngoại tuyến. Nó cũng phải xử lý email đã tồn tại, mật khẩu không đạt chính sách, gửi email thất bại và request bị lạm dụng.
+In an account-based application, registration is the first point where a user hands a password to the system. The registration flow needs to create a valid account, verify control over the email address, and store a password verifier in a way that resists offline guessing. It must also handle already-registered emails, passwords failing policy, email delivery failures, and request abuse.
 
-Bài thực hành này xây dựng flow đăng ký theo hướng server-side password hashing. Ta dùng Argon2id cho verifier mới, lưu metadata nhận diện profile, dùng email verification token ngẫu nhiên một lần và thiết kế phản hồi công khai không tiết lộ tài khoản đã tồn tại hay chưa. Mã nguồn và cấu hình là mẫu để học; trước khi dùng production, cần benchmark trên hạ tầng thực tế, hoàn thiện adapter và kiểm thử theo kiến trúc ứng dụng.
+This hands-on exercise builds a registration flow using server-side password hashing. We use Argon2id for new verifiers, store metadata identifying the profile, use a single-use random email verification token, and design public responses that do not disclose whether an account already exists. The code and configurations are learning examples; before production use, benchmark on actual infrastructure, complete adapters, and test according to the application's architecture.
 
-## Mục tiêu và sản phẩm bàn giao
+## Objectives and Deliverables
 
-Sau khi hoàn thành, bạn sẽ có:
+Upon completion, you will have:
 
-- Endpoint nhận yêu cầu đăng ký và xác thực dữ liệu đầu vào.
-- Hàm tạo password verifier bằng Argon2id với salt ngẫu nhiên riêng.
-- Schema lưu tài khoản, verifier, trạng thái xác minh email và token xác minh.
-- Quy trình gửi email xác minh có thể retry mà không lưu token rõ trong database.
-- Endpoint xác minh email dùng token một lần và có thời hạn.
-- Rate limit và giới hạn tài nguyên trước khi chạy KDF.
-- Thông báo công khai nhất quán cho email mới và email đã được đăng ký.
-- Bộ test cho mật khẩu, hash, trùng email, concurrency, token, lỗi và log.
+- An endpoint accepting registration requests and validating input data.
+- A function generating Argon2id password verifiers with a unique random salt.
+- A schema storing accounts, verifiers, email verification status, and verification tokens.
+- An email verification delivery workflow supporting retries without storing plaintext tokens in the database.
+- An email verification endpoint using a single-use, time-limited token.
+- Rate limiting and resource caps prior to executing the KDF.
+- Consistent public messages for both new and already-registered emails.
+- A test suite covering passwords, hashes, duplicate emails, concurrency, tokens, errors, and logs.
 
-**Phạm vi thực hành:** xây flow đăng ký cho tài khoản dùng email và mật khẩu cục bộ. Đăng nhập, MFA và reset mật khẩu có thể được xây ở bài tiếp theo; tuy vậy, schema và trạng thái tài khoản cần hỗ trợ các luồng đó về sau.
+**Exercise scope:** build the registration flow for accounts using local email and password. Login, MFA, and password reset can be built in subsequent lessons; however, the schema and account status should support those flows later.
 
-## Bối cảnh và yêu cầu
+## Context and Requirements
 
-Giả sử bạn xây một ứng dụng quản lý công việc. Người dùng tạo tài khoản bằng email và mật khẩu. Sau khi đăng ký, họ nhận liên kết xác minh email. Tài khoản chỉ được kích hoạt khi token hợp lệ được sử dụng.
+Suppose you are building a task management application. Users create an account using an email and password. After registration, they receive an email verification link. The account is activated only when a valid token is consumed.
 
-Các yêu cầu chức năng:
+Functional requirements:
 
-1. Người dùng gửi email và mật khẩu mới.
-2. Server kiểm tra định dạng, chính sách mật khẩu và giới hạn request.
-3. Server tạo password verifier bằng profile KDF hiện hành.
-4. Server lưu tài khoản ở trạng thái pending_verification.
-5. Server phát hành email verification token ngẫu nhiên, có hạn và dùng một lần.
-6. Email được gửi qua worker/outbox; lỗi gửi có thể retry.
-7. Người dùng mở liên kết và xác nhận yêu cầu.
-8. Server kích hoạt tài khoản nếu token hợp lệ, chưa hết hạn và chưa được dùng.
-9. Yêu cầu đăng ký trùng email nhận cùng phản hồi công khai với yêu cầu đăng ký mới.
-10. Không lưu hoặc ghi log mật khẩu rõ, token rõ, password hash không cần thiết hay secret.
+1. The user submits an email and a new password.
+2. The server validates format, password policy, and request limits.
+3. The server generates a password verifier using the current KDF profile.
+4. The server saves the account in `pending_verification` status.
+5. The server issues a random, time-limited, single-use email verification token.
+6. The email is sent via a worker/outbox; delivery errors can be retried.
+7. The user opens the link and confirms the request.
+8. The server activates the account if the token is valid, unexpired, and unused.
+9. Duplicate email registration requests receive the same public response as new registration requests.
+10. Plaintext passwords, plaintext tokens, unnecessary password hashes, and secrets are never stored or logged.
 
-Các yêu cầu bảo mật:
+Security requirements:
 
-- Dùng HTTPS/TLS cho mọi request và liên kết xác minh.
-- Hash mật khẩu ở server bằng password KDF; không mã hóa mật khẩu để có thể giải mã lại.
-- Mỗi verifier có salt ngẫu nhiên riêng.
-- Không dùng SHA-256 đơn thuần làm password hash.
-- Chỉ cho phép thuật toán và profile đã phê duyệt.
-- Giới hạn kích thước request, tốc độ đăng ký và số phép KDF chạy đồng thời.
-- Dùng unique constraint ở database để xử lý đăng ký đồng thời.
-- Không tiết lộ email có tài khoản qua response.
-- Token xác minh có entropy cao, hết hạn, dùng một lần và lưu dạng digest.
-- Không cấp quyền sử dụng ứng dụng đầy đủ trước khi email được xác minh.
+- Use HTTPS/TLS for all requests and verification links.
+- Hash passwords on the server using a password KDF; do not encrypt passwords reversibly.
+- Every verifier has its own random salt.
+- Do not use plain SHA-256 as a password hash.
+- Allow only approved algorithms and profiles.
+- Limit request size, registration rate, and concurrent KDF operations.
+- Use a database unique constraint to handle concurrent registrations.
+- Do not disclose whether an email has an account via the response.
+- Verification tokens must have high entropy, expire, be single-use, and be stored as digests.
+- Do not grant full application permissions before email verification.
 
-## Phân biệt password hashing với mã hóa
+## Distinguishing Password Hashing from Encryption
 
-Mật khẩu người dùng là bí mật cần xác minh, không phải dữ liệu cần giải mã lại. Vì vậy, server dùng password hashing để tạo verifier một chiều. Khi người dùng đăng nhập, server chạy cùng quy trình KDF trên mật khẩu vừa nhập rồi kiểm tra kết quả với verifier đã lưu.
+A user password is a secret to be verified, not data to be decrypted later. Therefore, the server uses password hashing to create a one-way verifier. When a user logs in, the server runs the same KDF process on the submitted password and checks the result against the stored verifier.
 
-| Cơ chế | Có thể khôi phục đầu vào? | Dùng cho |
+| Mechanism | Can input be recovered? | Used for |
 |---|---|---|
-| Mã hóa đối xứng | Có, nếu có khóa giải mã | Dữ liệu cần đọc lại, ví dụ nội dung tài liệu |
-| Hash mật mã nhanh như SHA-256 | Không | Integrity, fingerprint, một số token ngẫu nhiên có entropy cao |
-| Password KDF như Argon2id | Không | Lưu và xác minh mật khẩu |
-| Salt | Không phải cơ chế mã hóa hay secret | Làm verifier riêng biệt cho từng mật khẩu |
-| Pepper | Secret bổ sung cho password hashing | Tăng lớp bảo vệ nếu được quản lý tách biệt khỏi database |
+| Symmetric encryption | Yes, with the decryption key | Data that must be read back, such as document contents |
+| Fast cryptographic hash like SHA-256 | No | Integrity, fingerprints, certain high-entropy random tokens |
+| Password KDF like Argon2id | No | Storing and verifying passwords |
+| Salt | Neither encryption nor secret | Making each password's verifier unique |
+| Pepper | Additional secret for password hashing | Adding a protection layer if managed separately from the database |
 
-Không lưu mật khẩu bằng mã hóa có thể giải mã được chỉ vì ứng dụng cần xác minh đăng nhập. Không lưu mật khẩu rõ sau khi đã tạo verifier. Nếu cần một bí mật để gọi dịch vụ khác, đó là service credential và cần được quản lý bằng secret manager, không dùng password hash thay thế.
+Never store passwords with reversible encryption just because the application needs to verify logins. Never retain plaintext passwords after creating the verifier. If a secret is needed to call another service, that is a service credential and must be managed via a secret manager rather than substituting a password hash.
 
-## Chọn thuật toán và profile KDF
+## Choosing the Algorithm and KDF Profile
 
-Trong bài thực hành, chọn Argon2id cho password verifier mới. Argon2id kết hợp chi phí thời gian và bộ nhớ, giúp tăng chi phí thử đoán ngoại tuyến. Tham số cần được chọn bằng benchmark trên CPU, RAM, container quota và mức đồng thời dự kiến của production.
+In this exercise, choose Argon2id for new password verifiers. Argon2id combines time and memory costs, raising the cost of offline guessing. Parameters must be selected via benchmarking against production CPU, RAM, container quotas, and expected concurrency.
 
-| Thuật toán | Đặc điểm | Khi cân nhắc |
+| Algorithm | Characteristics | When to consider |
 |---|---|---|
-| Argon2id | KDF memory-hard, có tham số memory, time và parallelism | Lựa chọn phù hợp cho hệ thống mới khi thư viện và môi trường hỗ trợ |
-| bcrypt | KDF lâu đời, cost tăng theo cấp số nhân; nhiều triển khai có giới hạn đầu vào 72 byte | Hệ thống legacy hoặc môi trường cần tương thích |
-| scrypt | KDF memory-hard với N, r, p | Môi trường cần lựa chọn thay thế có khả năng dùng bộ nhớ |
-| PBKDF2 | Lặp PRF nhiều vòng, được hỗ trợ rộng | Môi trường tương thích hoặc yêu cầu tiêu chuẩn cụ thể |
+| Argon2id | Memory-hard KDF with memory, time, and parallelism parameters | Suitable choice for new systems when library and environment support it |
+| bcrypt | Long-standing KDF with exponential cost growth; many implementations have a 72-byte input limit | Legacy systems or compatibility-constrained environments |
+| scrypt | Memory-hard KDF with N, r, p | Environments needing a memory-hard alternative |
+| PBKDF2 | Iterated PRF with broad support | Compatibility environments or specific standard mandates |
 
-Không so sánh trực tiếp cost=12 của bcrypt với time_cost=3 của Argon2id hoặc iterations=600000 của PBKDF2. Các tham số không cùng thang đo. Mỗi profile phải có benchmark và quyết định phê duyệt riêng.
+Do not directly compare bcrypt's `cost=12` with Argon2id's `time_cost=3` or PBKDF2's `iterations=600000`. The parameters are not on the same scale. Each profile must have its own benchmark and approval decision.
 
-### Profile mẫu cho môi trường thực hành
+### Sample Profile for the Lab Environment
 
-Ví dụ dùng thư viện argon2-cffi trong Python:
+Example using the `argon2-cffi` library in Python:
 
 ~~~python
 from argon2 import PasswordHasher, Type
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB, khoảng 64 MiB cho mỗi phép hash
+    memory_cost=65536,  # KiB, approximately 64 MiB per hash operation
     parallelism=4,
     hash_len=32,
     salt_len=16,
@@ -93,49 +93,49 @@ password_hasher = PasswordHasher(
 )
 ~~~
 
-Đây là profile khởi đầu cho lab, không phải con số bắt buộc cho mọi production. Benchmark với concurrency thực tế và giới hạn container trước khi phê duyệt. Nếu mỗi phép xác minh cần khoảng 64 MiB, 50 phép chạy đồng thời có thể cần xấp xỉ 3,2 GiB chỉ cho phần memory cost của KDF, chưa tính ứng dụng, runtime và các dịch vụ khác.
+This is a starting lab profile, not mandatory numbers for every production system. Benchmark with realistic concurrency and container limits before approval. If each verification requires about 64 MiB, 50 concurrent operations can require roughly 3.2 GiB solely for KDF memory cost, excluding the application, runtime, and other services.
 
-Thư viện tự sinh salt ngẫu nhiên khi gọi hash(). Không tạo một salt cố định cho mọi tài khoản, không tự ghép password với salt bằng quy tắc tùy tiện và không tự viết thuật toán KDF.
+The library automatically generates a random salt when calling `hash()`. Do not create a static salt across all accounts, do not concatenate passwords and salts with ad-hoc rules, and do not write a custom KDF algorithm.
 
-## Kiến trúc flow đăng ký
+## Registration Flow Architecture
 
-Các thành phần của bài thực hành:
+Components of the exercise:
 
-- **Web/API:** nhận request, validate và trả response.
-- **Rate limiter:** giới hạn request trước khi chạy KDF.
-- **Password policy:** kiểm tra độ dài, encoding và mật khẩu phổ biến/bị lộ.
-- **Password hasher:** tạo verifier Argon2id.
-- **Database:** lưu account và token digest.
-- **Outbox/worker:** gửi email xác minh sau khi transaction commit.
-- **Email provider:** gửi liên kết tới địa chỉ người dùng cung cấp.
+- **Web/API:** receives requests, validates input, and returns responses.
+- **Rate limiter:** throttles requests before running the KDF.
+- **Password policy:** validates length, encoding, and common/compromised passwords.
+- **Password hasher:** creates Argon2id verifiers.
+- **Database:** stores accounts and token digests.
+- **Outbox/worker:** sends verification emails after transaction commit.
+- **Email provider:** delivers links to the user-supplied address.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi email và mật khẩu] --> B[TLS, giới hạn body và rate limit]
-    B --> C[Validate identifier và password policy]
-    C --> D[Tạo Argon2id verifier với salt mới]
-    D --> E[Transaction: tạo pending account]
+    A[Client submits email and password] --> B[TLS, body size limit, and rate limit]
+    B --> C[Validate identifier and password policy]
+    C --> D[Create Argon2id verifier with fresh salt]
+    D --> E[Transaction: create pending account]
     E --> F{Unique constraint}
-    F -->|Email mới| G[Lưu token digest và outbox event]
-    F -->|Email đã có| H[Không thay đổi account cũ]
+    F -->|New email| G[Store token digest and outbox event]
+    F -->|Existing email| H[Leave existing account unchanged]
     G --> I[Commit transaction]
     H --> I
-    I --> J[Trả response công khai chung]
-    G --> K[Worker gửi email xác minh]
-    K --> L[Người dùng mở trang xác minh]
-    L --> M[POST token để xác nhận]
-    M --> N{Token hợp lệ, chưa hết hạn, chưa dùng?}
-    N -->|Có| O[Đánh dấu token đã dùng và kích hoạt account]
-    N -->|Không| P[Thông báo liên kết không còn hợp lệ]
+    I --> J[Return generic public response]
+    G --> K[Worker sends verification email]
+    K --> L[User opens verification page]
+    L --> M[POST token to confirm]
+    M --> N{Token valid, unexpired, unused?}
+    N -->|Yes| O[Mark token used and activate account]
+    N -->|No| P[Show invalid or expired link notice]
 ~~~
 
-Response chung giúp giảm rò rỉ sự tồn tại của tài khoản. Việc gửi email phải có giới hạn riêng để tránh kẻ tấn công dùng form đăng ký làm công cụ gửi thư hàng loạt.
+A generic response reduces account-existence leakage. Email delivery must have separate limits to prevent attackers from abusing the registration form as a mass-mailing tool.
 
-## Thiết kế dữ liệu
+## Data Design
 
-Schema sau minh họa theo SQL tương thích gần với PostgreSQL. Có thể điều chỉnh kiểu UUID, timestamp và binary theo database đang dùng.
+The following schema illustrates PostgreSQL-compatible SQL. Adjust UUID, timestamp, and binary types for your target database.
 
 ~~~sql
 CREATE TABLE accounts (
@@ -177,37 +177,37 @@ CREATE TABLE email_outbox (
 );
 ~~~
 
-Một số điểm cần chú ý:
+Key points to note:
 
-- password_verifier lưu PHC string Argon2id; không lưu password rõ.
-- password_scheme giúp ứng dụng biết chính xác verifier thuộc profile nào. Nếu PHC string đã đủ định danh thuật toán, field này vẫn hữu ích cho policy và thống kê.
-- email_normalized là khóa dùng để so sánh và bảo đảm uniqueness. Cần xác định quy tắc canonicalization nhất quán. Domain email không phân biệt hoa/thường; cách xử lý local-part cần theo chính sách sản phẩm và provider, không tùy tiện áp dụng quy tắc dấu chấm hoặc dấu cộng của một nhà cung cấp cho mọi địa chỉ.
-- email_original giữ địa chỉ người dùng nhập để hiển thị hoặc gửi thư theo policy.
-- Token chỉ lưu digest; token rõ chỉ tồn tại đủ lâu để worker gửi email.
-- payload_ciphertext là payload outbox được mã hóa bằng khóa quản lý riêng, có thể chứa token để worker gửi. Dùng authenticated encryption, giới hạn quyền giải mã và xóa payload sau khi gửi hoặc hết hạn. Không lưu token rõ trong outbox.
-- Unique index ở database là lớp bảo vệ cuối cùng khi hai request cùng đăng ký một email.
+- `password_verifier` stores the Argon2id PHC string; never store plaintext passwords.
+- `password_scheme` lets the application identify exactly which profile the verifier belongs to. Even if the PHC string identifies the algorithm, this field remains useful for policy and statistics.
+- `email_normalized` is the key used for comparisons and enforcing uniqueness. Establish consistent canonicalization rules. Email domains are case-insensitive; local-part handling must follow product and provider policies rather than arbitrarily applying one provider's dot or `+tag` rules to all addresses.
+- `email_original` preserves the address entered by the user for display or sending mail per policy.
+- Only the token digest is stored; the plaintext token exists only long enough for the worker to send the email.
+- `payload_ciphertext` is an outbox payload encrypted with a separately managed key, which may hold the token for the mail worker. Use authenticated encryption, restrict decryption permissions, and delete the payload after delivery or expiration. Never store plaintext tokens in the outbox.
+- The database unique index serves as the final safeguard when two requests register the same email concurrently.
 
-Không đưa email, password, verifier hoặc token vào tên metric hay log. Nếu cần tra cứu tài khoản trong log, dùng account ID hoặc mã giả danh theo policy và kiểm soát quyền truy cập.
+Do not include emails, passwords, verifiers, or tokens in metric names or logs. If account lookup in logs is required, use account IDs or pseudonymized identifiers per policy with controlled access.
 
-## Chính sách mật khẩu
+## Password Policy
 
-Một policy thực hành có thể yêu cầu:
+A practical policy may require:
 
-- Mật khẩu tối thiểu 15 ký tự cho tài khoản chỉ dùng một yếu tố, hoặc theo yêu cầu xác thực đã được phê duyệt.
-- Cho phép mật khẩu dài; đặt giới hạn trên đủ lớn để bảo vệ tài nguyên và tương thích với thư viện.
-- Chấp nhận khoảng trắng và Unicode hợp lệ.
-- Không tự trim, đổi chữ hoa/thường hoặc chuẩn hóa mật khẩu nếu không có policy nhất quán được áp dụng cả khi tạo và xác minh.
-- Không bắt buộc quy tắc thành phần tùy tiện như phải có chữ hoa, số và ký tự đặc biệt nếu không có yêu cầu phù hợp.
-- Từ chối mật khẩu phổ biến, dễ đoán hoặc xuất hiện trong danh sách mật khẩu bị lộ.
-- Hỗ trợ password manager, paste và autofill.
+- A minimum of 15 characters for single-factor accounts, or per approved authentication requirements.
+- Allowing long passwords; set an upper bound large enough to protect resources and stay compatible with the library.
+- Accepting spaces and valid Unicode.
+- Avoid automatically trimming, changing case, or normalizing passwords unless a consistent policy applies across both creation and verification.
+- Avoid mandating arbitrary composition rules like requiring uppercase, numbers, and special characters without an appropriate requirement.
+- Rejecting common, easily guessed, or breached passwords.
+- Supporting password managers, pasting, and autofill.
 
-Trong Python, len(password) đếm code point, còn len(password.encode("utf-8")) đếm byte. Hãy xác định rõ policy kiểm tra theo đơn vị nào. Giới hạn byte cũng cần được kiểm tra trước khi đưa chuỗi vào KDF để tránh request cực lớn làm tiêu tốn bộ nhớ.
+In Python, `len(password)` counts code points, whereas `len(password.encode("utf-8"))` counts bytes. Clearly define which unit the policy checks. Byte limits must also be validated before passing strings into the KDF so oversized requests do not exhaust memory.
 
-Không ghi lại mật khẩu đã nhập trong validation error hoặc telemetry. Nếu kiểm tra mật khẩu bị lộ qua dịch vụ bên ngoài, dùng cơ chế giảm tiết lộ dữ liệu như k-anonymity hoặc một nguồn kiểm tra được phê duyệt; không gửi mật khẩu rõ tới API bên thứ ba.
+Do not record submitted passwords in validation errors or telemetry. If checking compromised passwords via an external service, use privacy-preserving mechanisms like k-anonymity or an approved verification source; never send plaintext passwords to third-party APIs.
 
-## Bước 1: cài đặt và kiểm tra password hasher
+## Step 1: Install and Test the Password Hasher
 
-Tạo môi trường Python riêng cho project và cài dependency cần thiết:
+Create a dedicated Python environment for the project and install required dependencies:
 
 ~~~bash
 python -m venv .venv
@@ -215,7 +215,7 @@ python -m venv .venv
 python -m pip install argon2-cffi
 ~~~
 
-Tạo module passwords.py:
+Create the `passwords.py` module:
 
 ~~~python
 from argon2 import PasswordHasher, Type
@@ -274,18 +274,18 @@ def needs_rehash(verifier: str) -> bool:
     return password_hasher.check_needs_rehash(verifier)
 ~~~
 
-Lưu ý:
+Notes:
 
-- PasswordHasher.hash() sinh salt mới tự động.
-- verify() kiểm tra mật khẩu với verifier có sẵn.
-- VerifyMismatchError có nghĩa mật khẩu không khớp.
-- InvalidHashError hoặc lỗi KDF có nghĩa hệ thống không thể xác minh verifier; không được coi chúng là đăng nhập thành công.
-- needs_rehash() hữu ích khi profile được nâng cấp. Với flow đăng ký mới, mọi verifier phải được tạo theo profile hiện hành.
-- Trong ứng dụng thực, không dùng thông báo exception trực tiếp làm response cho client.
+- `PasswordHasher.hash()` generates a fresh salt automatically.
+- `verify()` checks a password against an existing verifier.
+- `VerifyMismatchError` indicates the password does not match.
+- `InvalidHashError` or KDF errors mean the system cannot verify the verifier; never treat them as successful logins.
+- `needs_rehash()` is useful when a profile is upgraded. For new registrations, all verifiers must be generated using the current profile.
+- In a real application, never return raw exception messages directly to the client.
 
-Policy độ dài 15 ký tự và giới hạn 1024 byte ở đây là cấu hình ví dụ cho lab. Cần thống nhất policy, test password manager, Unicode và giới hạn đầu vào trước khi phát hành.
+The 15-character minimum policy and 1024-byte limit here are example lab settings. Agree on policies, test password managers, Unicode, and input limits prior to release.
 
-### Test nhanh hasher
+### Quick Hasher Test
 
 ~~~python
 from passwords import hash_password, verify_password
@@ -300,13 +300,13 @@ assert not verify_password("wrong password", verifier)
 print("Hashing and verification checks passed.")
 ~~~
 
-Không in verifier production hoặc mật khẩu vào log. Trong lab, có thể in verifier giả lập để quan sát PHC string; không làm điều này với dữ liệu thật.
+Do not print production verifiers or passwords to logs. In the lab, you may print synthetic verifiers to inspect PHC strings; never do this with real data.
 
-## Bước 2: chuẩn hóa identifier
+## Step 2: Identifier Normalization
 
-Identifier cần một quy tắc canonicalization duy nhất được dùng khi đăng ký, đăng nhập, đổi email và khôi phục tài khoản.
+Identifiers require a single canonicalization rule used across registration, login, email change, and account recovery.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~python
 def normalize_email(email: str) -> str:
@@ -318,13 +318,13 @@ def normalize_email(email: str) -> str:
     return canonicalize_email_for_this_product(value)
 ~~~
 
-Đây là pseudocode vì cách canonicalize email phụ thuộc sản phẩm và thư viện. Không tự xóa dấu chấm hoặc phần +tag cho mọi domain; đó là hành vi riêng của một số nhà cung cấp. Nếu sản phẩm chọn so sánh email không phân biệt hoa/thường, phải ghi rõ policy và áp dụng nhất quán.
+This is pseudocode because email canonicalization depends on the product and library. Do not automatically strip dots or `+tag` portions for all domains; that behavior is specific to certain providers. If the product chooses case-insensitive email comparison, document the policy explicitly and apply it consistently.
 
-Không trim hoặc normalize password giống cách xử lý email. Mật khẩu là chuỗi bí mật; thay đổi ký tự đầu vào có thể khiến người dùng không thể đăng nhập bằng đúng chuỗi đã chọn.
+Do not trim or normalize passwords the same way emails are processed. A password is a secret string; altering input characters can prevent users from logging in with the exact string they chose.
 
-## Bước 3: tạo token xác minh email
+## Step 3: Generating Email Verification Tokens
 
-Token xác minh không phải mật khẩu do người dùng chọn. Nó phải được sinh ngẫu nhiên bằng CSPRNG, có entropy cao, giới hạn thời gian và chỉ sử dụng một lần.
+A verification token is not a user-chosen password. It must be generated randomly with a CSPRNG, have high entropy, be time-limited, and be single-use.
 
 ~~~python
 import hashlib
@@ -337,26 +337,26 @@ def create_verification_token() -> tuple[str, bytes]:
     return raw_token, token_digest
 ~~~
 
-SHA-256 phù hợp để lưu digest của token ngẫu nhiên có entropy cao. Điều này khác với việc dùng SHA-256 để lưu mật khẩu do người dùng chọn: mật khẩu có entropy thấp và cần password KDF chậm; token ngẫu nhiên 256-bit không có cùng rủi ro dò đoán từ điển.
+SHA-256 is appropriate for storing digests of high-entropy random tokens. This differs from using SHA-256 to store user-chosen passwords: passwords have low entropy and require a slow password KDF; 256-bit random tokens do not share the same dictionary-guessing risk.
 
-Database chỉ lưu token_digest. Token rõ được đưa vào email qua payload outbox đã mã hóa, với quyền truy cập giới hạn và thời hạn ngắn. Không log URL có token, không đưa token vào analytics và không gửi qua kênh hỗ trợ.
+The database stores only `token_digest`. The plaintext token is placed in the email via an encrypted outbox payload with restricted access and a short lifespan. Never log URLs containing tokens, never send tokens to analytics, and never send them via support channels.
 
-Một liên kết xác minh nên:
+A verification link should:
 
-- Dùng HTTPS.
-- Có thời hạn, ví dụ 30 phút hoặc theo policy.
-- Gắn với đúng account và mục đích xác minh email.
-- Dùng một lần.
-- Không cấp quyền đăng nhập chỉ vì GET link được mở.
-- Không tải tài nguyên bên thứ ba có thể nhận URL chứa token.
-- Dùng Referrer-Policy: no-referrer và cấu hình proxy/access log để loại bỏ hoặc che token.
-- Xác nhận hành động qua POST sau khi người dùng mở trang.
+- Use HTTPS.
+- Expire, such as after 30 minutes or per policy.
+- Be bound to the exact account and email verification purpose.
+- Be single-use.
+- Not grant login access merely because the GET link was opened.
+- Not load third-party resources that might receive the URL containing the token.
+- Use `Referrer-Policy: no-referrer` and configure proxy/access logs to strip or mask the token.
+- Confirm the action via POST after the user opens the page.
 
-Email scanner có thể tự động mở link. Vì vậy, GET chỉ hiển thị trang xác nhận; POST mới tiêu thụ token và kích hoạt tài khoản. Có thể dùng URL fragment để tránh gửi token trong HTTP request ban đầu, nhưng vẫn phải bảo vệ token trong browser history và xử lý bằng JavaScript an toàn.
+Email scanners may automatically open links. Therefore, GET only displays a confirmation page; POST consumes the token and activates the account. A URL fragment can be used to avoid sending the token in the initial HTTP request, though the token must still be protected in browser history and handled safely by JavaScript.
 
-## Bước 4: xử lý yêu cầu đăng ký
+## Step 4: Handling Registration Requests
 
-Flow service có thể biểu diễn bằng pseudocode sau:
+The service flow can be represented by the following pseudocode:
 
 ~~~text
 register(request):
@@ -404,23 +404,23 @@ register(request):
     return generic_registration_response
 ~~~
 
-Thứ tự quan trọng:
+Ordering matters:
 
-1. Giới hạn body và rate limit trước khi chạy KDF.
-2. Validate định dạng và policy trước khi cấp phát tài nguyên KDF.
-3. Tạo hash trước thao tác insert để nhánh email mới và email đã tồn tại có chi phí KDF gần tương đương.
-4. Dùng unique constraint ở database để xử lý race condition.
-5. Lưu account, token digest và outbox event trong cùng transaction.
-6. Nếu email đã tồn tại, không ghi đè mật khẩu hoặc trạng thái account cũ.
-7. Trả phản hồi chung bất kể insert thành công hay gặp unique conflict.
+1. Enforce body size limits and rate limits before running the KDF.
+2. Validate format and policy before allocating KDF resources.
+3. Generate the hash before the insert operation so both new-email and existing-email branches incur nearly equivalent KDF cost.
+4. Use a database unique constraint to handle race conditions.
+5. Save account, token digest, and outbox event within the same transaction.
+6. If the email already exists, do not overwrite the existing account's password or status.
+7. Return a generic response regardless of whether the insert succeeded or encountered a unique conflict.
 
-Việc hash trước insert có nghĩa request trùng email vẫn tiêu tốn một phép KDF. Rate limit, challenge theo rủi ro và giới hạn concurrency giúp ngăn kẻ tấn công lạm dụng chi phí đó. Không dùng truy vấn kiểm tra email tồn tại rồi trả lỗi sớm nếu mục tiêu là tránh timing-based enumeration.
+Hashing before insert means duplicate email requests still consume one KDF operation. Rate limiting, risk-based challenges, and concurrency limits prevent attackers from abusing that cost. Do not run an existence check query and return early if the goal is to avoid timing-based enumeration.
 
-Chỉ bắt lỗi unique constraint cụ thể của email_normalized. Không bắt mọi lỗi database rồi giả vờ request thành công; lỗi database, lỗi transaction hoặc lỗi mã hóa payload cần được xử lý và cảnh báo riêng.
+Catch only the specific unique constraint error on `email_normalized`. Never catch all database errors and pretend the request succeeded; database, transaction, or payload encryption errors must be handled and alerted separately.
 
-### Response công khai
+### Public Response
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -430,59 +430,59 @@ Content-Type: application/json
 ~~~json
 {
   "code": "REGISTRATION_REQUEST_ACCEPTED",
-  "message": "Nếu địa chỉ email có thể dùng để đăng ký, chúng tôi sẽ gửi hướng dẫn xác minh.",
+  "message": "If this email address can be used for registration, we will send verification instructions.",
   "request_id": "req-8f2a4c"
 }
 ~~~
 
-Cùng status, cấu trúc và message được dùng cho email mới và email đã tồn tại. Không trả EMAIL_ALREADY_EXISTS, account_id, trạng thái xác minh hoặc trạng thái account.
+The same status, structure, and message are used for both new and already-existing emails. Do not return `EMAIL_ALREADY_EXISTS`, `account_id`, verification status, or account status.
 
-Với lỗi định dạng email hoặc mật khẩu không đạt policy, có thể trả lỗi validation cụ thể vì đây là dữ liệu người dùng cần sửa. Nhưng không được để response validation tiết lộ việc identifier có tồn tại trong database.
+For malformed email formats or passwords failing policy, specific validation errors can be returned since the user needs to fix that input. However, validation responses must never reveal whether an identifier exists in the database.
 
-## Bước 5: gửi email bằng outbox
+## Step 5: Sending Email via Outbox
 
-Không gửi email trong khi transaction database chưa commit. Nếu gửi trước rồi transaction rollback, người dùng nhận link không có account. Nếu commit trước rồi gửi trực tiếp nhưng email provider timeout, account có thể tồn tại mà email chưa được gửi.
+Never send email while the database transaction has not yet committed. If sent beforehand and the transaction rolls back, the user receives a link with no account. If committed first and sent directly but the email provider times out, the account may exist without an email ever being sent.
 
-Outbox giải quyết bài toán này:
+An outbox solves this problem:
 
-1. Transaction tạo account đồng thời tạo outbox event.
-2. Worker đọc event chưa gửi.
-3. Worker giải mã payload bằng quyền được cấp trong secret manager/KMS.
-4. Worker gửi email qua provider.
-5. Worker đánh dấu event đã gửi và xóa payload chứa token rõ.
-6. Nếu provider lỗi tạm thời, worker retry theo backoff và giới hạn số lần.
-7. Nếu token hết hạn trước khi gửi thành công, tạo token mới qua quy trình resend được rate limit.
+1. The transaction creating the account simultaneously creates an outbox event.
+2. A worker reads undelivered events.
+3. The worker decrypts the payload using permissions granted in the secret manager/KMS.
+4. The worker sends the email through the provider.
+5. The worker marks the event as delivered and deletes the payload containing the plaintext token.
+6. If the provider fails transiently, the worker retries with backoff and an attempt cap.
+7. If the token expires before successful delivery, generate a new token via a rate-limited resend workflow.
 
-Outbox payload chứa token phải được mã hóa authenticated encryption và chỉ worker gửi email được phép giải mã. Không đưa token vào log retry hoặc dead-letter queue ở dạng rõ. Dead-letter queue cần cùng chính sách mã hóa, retention và quyền truy cập.
+Outbox payloads containing tokens must use authenticated encryption, with decryption restricted strictly to the mail-sending worker. Do not put tokens into retry logs or dead-letter queues in plaintext. Dead-letter queues require the same encryption, retention, and access-control policies.
 
-Nội dung email nên ngắn, nói rõ yêu cầu xác minh và domain chính thức:
+Email content should be concise, clearly stating the verification request and official domain:
 
 ~~~text
-Chủ đề: Xác minh địa chỉ email
+Subject: Verify your email address
 
-Bạn vừa yêu cầu tạo tài khoản.
-Mở liên kết dưới đây để xác minh địa chỉ email:
+You recently requested to create an account.
+Open the link below to verify your email address:
 
-[Liên kết xác minh]
+[Verification link]
 
-Liên kết có thời hạn và chỉ sử dụng một lần.
-Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email.
+This link is time-limited and single-use only.
+If you did not make this request, please ignore this email.
 ~~~
 
-Không gửi password hoặc password hash trong email. Không dùng link rút gọn của bên thứ ba cho token xác minh.
+Never send passwords or password hashes in email. Never use third-party URL shorteners for verification tokens.
 
-## Bước 6: xác minh email và kích hoạt account
+## Step 6: Verifying Email and Activating the Account
 
-Khi người dùng mở email link:
+When the user opens the email link:
 
-- GET hiển thị trang xác nhận và không đánh dấu token đã dùng.
-- Client gửi token qua POST body sau khi người dùng xác nhận.
-- Server tính SHA-256 digest của token nhận được.
-- Database tìm token chưa dùng, chưa hết hạn và thuộc đúng mục đích.
-- Transaction đánh dấu token đã dùng và account thành active.
-- Nếu không có bản ghi phù hợp, hiển thị lỗi chung về liên kết không còn hợp lệ.
+- GET displays a confirmation page without marking the token as used.
+- The client sends the token via a POST body after the user confirms.
+- The server computes the SHA-256 digest of the received token.
+- The database looks up an unused, unexpired token matching the proper purpose.
+- The transaction marks the token as used and sets the account to `active`.
+- If no matching record exists, display a generic invalid/expired link error.
 
-Pseudo-code:
+Pseudocode:
 
 ~~~text
 verify_email(raw_token):
@@ -515,205 +515,204 @@ verify_email(raw_token):
     return email_verified
 ~~~
 
-Đảm bảo việc claim token là atomic. Có thể dùng câu lệnh UPDATE với điều kiện used_at IS NULL và expires_at > NOW() rồi RETURNING account_id để chỉ một request thành công tiêu thụ token. Nếu hai request xác minh đến cùng lúc, request thứ hai phải thất bại sau khi request đầu tiên commit.
+Ensure token claiming is atomic. You can use an `UPDATE` statement with `used_at IS NULL` and `expires_at > NOW()` followed by `RETURNING account_id` so only one request successfully consumes the token. If two verification requests arrive simultaneously, the second request must fail after the first request commits.
 
-Không kích hoạt account nếu token đã dùng, hết hạn, không đúng mục đích hoặc account đã bị disable. Nếu trạng thái account không còn phù hợp, xử lý theo policy thay vì ghi đè trạng thái hiện tại.
+Do not activate an account if the token is already used, expired, for the wrong purpose, or if the account is disabled. If the account status is no longer eligible, handle per policy rather than overwriting the current status.
 
-### Resend verification
+### Resend Verification
 
-Endpoint resend cần:
+The resend endpoint needs to:
 
-- Dùng response chung, không tiết lộ account tồn tại.
-- Rate limit theo nguồn và theo account ở server.
-- Giới hạn số email trong một cửa sổ thời gian.
-- Vô hiệu hóa token cũ hoặc chỉ giữ một token đang hoạt động theo policy.
-- Tạo token mới có thời hạn.
-- Không thay đổi password verifier.
-- Không gửi email nếu account đã active, nhưng response công khai vẫn chung.
+- Use a generic response without disclosing whether the account exists.
+- Rate limit by source and by account on the server.
+- Cap the number of emails within a time window.
+- Invalidate old tokens or retain only one active token per policy.
+- Generate a new time-limited token.
+- Not modify the password verifier.
+- Not send email if the account is already active, while keeping the public response generic.
 
-Không cho phép một request tạo vô hạn email hoặc token. Các lần resend cần có audit event và metric tổng hợp.
+Never allow a single request to generate unlimited emails or tokens. Resend attempts require audit events and aggregated metrics.
 
-## Bước 7: bảo vệ endpoint đăng ký khỏi lạm dụng
+## Step 7: Protecting the Registration Endpoint from Abuse
 
-Argon2id tốn tài nguyên có chủ đích. Nếu endpoint đăng ký cho phép request không giới hạn, kẻ tấn công có thể làm cạn CPU hoặc RAM chỉ bằng cách yêu cầu tạo nhiều account.
+Argon2id is intentionally resource-intensive. If the registration endpoint allows unlimited requests, an attacker can exhaust CPU or RAM simply by requesting many account creations.
 
-Các lớp bảo vệ:
+Protection layers:
 
-| Lớp | Kiểm soát | Mục đích |
+| Layer | Control | Purpose |
 |---|---|---|
-| Gateway | TLS, giới hạn body, request rate, connection limit | Chặn request quá lớn hoặc burst trước khi vào ứng dụng |
-| Application | Validate schema, email và password size | Loại dữ liệu không hợp lệ trước KDF |
-| Rate limiter | Theo IP/network, identifier giả danh hóa và hành vi | Giảm tự động hóa và email abuse |
-| KDF worker | Giới hạn số phép hash đồng thời | Bảo vệ RAM và CPU |
-| Queue | Giới hạn độ sâu và thời gian chờ | Tránh backlog vô hạn |
-| Email provider | Quota, suppression, retry và bounce handling | Tránh spam và bảo vệ sender reputation |
-| Abuse detection | Challenge theo rủi ro, phát hiện burst | Giảm đăng ký tự động |
+| Gateway | TLS, body size limit, request rate, connection limit | Block oversized requests or bursts before reaching the application |
+| Application | Schema validation, email and password size | Filter invalid data prior to KDF |
+| Rate limiter | By IP/network, pseudonymized identifier, and behavior | Reduce automation and email abuse |
+| KDF worker | Cap concurrent hash operations | Protect RAM and CPU |
+| Queue | Bound depth and wait time | Avoid unbounded backlog |
+| Email provider | Quotas, suppression, retries, and bounce handling | Prevent spam and protect sender reputation |
+| Abuse detection | Risk-based challenges, burst detection | Reduce automated signups |
 
-Không chỉ giới hạn theo IP vì bot có thể phân tán qua nhiều nguồn. Cũng không khóa cứng email dựa trên một số lần thử cố định nếu kẻ tấn công có thể dùng hành vi đó để ngăn chủ tài khoản đăng ký. Kết hợp nhiều tín hiệu và có cơ chế hỗ trợ phù hợp.
+Do not limit solely by IP, because bots can distribute across many sources. Nor should you hard-lock an email based on a fixed number of attempts if an attacker could exploit that behavior to block the legitimate owner from registering. Combine multiple signals and provide appropriate recovery mechanisms.
 
-Giới hạn KDF đồng thời phải dựa trên benchmark. Nếu mỗi phép hash cần khoảng 64 MiB và ứng dụng dành 1 GiB cho KDF, không thể cho phép 100 phép hash cùng chạy. Cần chừa bộ nhớ cho runtime, database pool, cache và các request khác. Khi queue đầy, trả phản hồi tạm thời phù hợp và không tiếp tục tạo task vô hạn.
+KDF concurrency limits must be grounded in benchmarks. If each hash requires around 64 MiB and the application allocates 1 GiB for KDF, you cannot allow 100 concurrent hashes. Leave headroom for the runtime, database pool, cache, and other requests. When the queue is full, return an appropriate temporary response rather than spawning unbounded tasks.
 
-## Bước 8: bảo vệ dữ liệu và log
+## Step 8: Protecting Data and Logs
 
-Các dữ liệu nhạy cảm trong flow:
+Sensitive data in the flow:
 
-| Dữ liệu | Lưu ở đâu | Có được ghi log? |
+| Data | Where stored | Allowed in logs? |
 |---|---|---|
-| Password rõ | Chỉ trong bộ nhớ trong thời gian xử lý request | Không |
-| Password verifier | Database, có kiểm soát truy cập và mã hóa ổ đĩa/backup theo policy | Không ghi toàn bộ vào log |
-| Salt | Nằm trong verifier/metadata | Không cần log riêng |
-| Pepper nếu có | Secret manager/KMS/HSM, tách khỏi database | Không |
-| Verification token rõ | Bộ nhớ và payload email đã mã hóa, thời gian ngắn | Không |
-| Token digest | Database | Chỉ log ID/sự kiện, không cần log digest |
-| Email | Database và email provider | Hạn chế; ưu tiên pseudonymous reference |
-| Request ID | Response và log | Có, nếu không chứa dữ liệu cá nhân |
+| Plaintext password | In memory only during request processing | No |
+| Password verifier | Database, with access control and disk/backup encryption per policy | Do not log full value |
+| Salt | Embedded in verifier/metadata | No need to log separately |
+| Pepper (if any) | Secret manager/KMS/HSM, separate from database | No |
+| Plaintext verification token | Memory and encrypted email payload, short-lived | No |
+| Token digest | Database | Log only event/ID, do not log digest |
+| Email | Database and email provider | Restricted; prefer pseudonymous reference |
+| Request ID | Response and logs | Yes, provided it contains no personal data |
 
-Không log request body của endpoint đăng ký. Tắt capture body trong APM/tracing cho route này. Không đưa password vào exception, metric label, URL, crash report hoặc analytics.
+Never log the request body of the registration endpoint. Disable body capture in APM/tracing for this route. Never put passwords into exceptions, metric labels, URLs, crash reports, or analytics.
 
-Dùng audit event có mã ổn định như registration_requested, registration_created, email_verification_sent, email_verification_failed, email_verified và registration_rate_limited. Ghi account ID hoặc reference giả danh hóa theo policy; không ghi password, verifier hoặc token.
+Use audit events with stable codes such as `registration_requested`, `registration_created`, `email_verification_sent`, `email_verification_failed`, `email_verified`, and `registration_rate_limited`. Log account IDs or pseudonymized references per policy; never log passwords, verifiers, or tokens.
 
-## Bước 9: kiểm thử flow
+## Step 9: Testing the Flow
 
-Một project chỉ hoàn thành khi chứng minh được cả đường thành công, lỗi và hành vi đồng thời.
+A project is complete only when happy paths, error paths, and concurrent behaviors are all verified.
 
-### Ma trận kiểm thử chức năng
+### Functional Test Matrix
 
-| Ca kiểm thử | Dữ liệu/tình huống | Kỳ vọng |
+| Test case | Data/scenario | Expectation |
 |---|---|---|
-| Đăng ký hợp lệ | Email mới, mật khẩu đạt policy | Tạo pending account, verifier Argon2id và outbox event |
-| Hash có salt riêng | Tạo hai account với cùng mật khẩu | Verifier khác nhau do salt ngẫu nhiên |
-| Password sai policy | Quá ngắn hoặc vượt giới hạn byte | Lỗi validation, không tạo account |
-| Password Unicode | Có dấu tiếng Việt và ký tự ngoài ASCII | Hash và xác minh giữ nguyên chuỗi theo policy |
-| Email không hợp lệ | Định dạng sai | Lỗi validation phù hợp |
-| Email đã tồn tại | Gửi lại cùng identifier | Không ghi đè account, response công khai chung |
-| Hai request đồng thời | Cùng email gửi gần như cùng lúc | Chỉ một account được tạo nhờ unique constraint |
-| Outbox retry | Email provider tạm lỗi | Event retry có kiểm soát, token không lộ trong log |
-| Token hợp lệ | POST token trước hạn | Token dùng một lần, account chuyển active |
-| Token hết hạn | POST sau thời hạn | Không kích hoạt account |
-| Token đã dùng | POST lần thứ hai | Từ chối |
-| Hai request dùng cùng token | Xác minh đồng thời | Chỉ một request claim token thành công |
-| Token ngẫu nhiên sai | Token không tồn tại | Phản hồi liên kết không hợp lệ |
-| Rate limit | Burst đăng ký | Chặn trước KDF theo policy |
-| KDF quá tải | Worker/queue đạt giới hạn | Từ chối hoặc retry an toàn, không OOM |
-| DB lỗi | Transaction không commit | Không gửi email có link không hợp lệ |
-| Log audit | Gửi request có mật khẩu/token giả lập | Không thấy password, verifier hoặc token rõ |
+| Valid registration | New email, password meets policy | Creates pending account, Argon2id verifier, and outbox event |
+| Unique salt per hash | Create two accounts with the same password | Verifiers differ due to random salt |
+| Policy-violating password | Too short or exceeds byte limit | Validation error, no account created |
+| Unicode password | Contains Vietnamese diacritics and non-ASCII characters | Hashing and verification preserve exact string per policy |
+| Invalid email | Malformed format | Appropriate validation error |
+| Existing email | Resubmit same identifier | Existing account not overwritten, generic public response |
+| Two concurrent requests | Same email submitted nearly simultaneously | Only one account created via unique constraint |
+| Outbox retry | Transient email provider failure | Event retried safely, token not leaked in logs |
+| Valid token | POST token before expiration | Token used once, account transitions to active |
+| Expired token | POST after expiration | Account not activated |
+| Used token | Second POST | Rejected |
+| Two requests with same token | Concurrent verification | Only one request claims the token successfully |
+| Wrong random token | Non-existent token | Invalid link response |
+| Rate limit | Registration burst | Blocked before KDF per policy |
+| KDF overload | Worker/queue hits cap | Safe rejection or retry, no OOM |
+| DB failure | Transaction fails to commit | No email sent with an invalid link |
+| Log audit | Submit request with synthetic password/token | No plaintext password, verifier, or token appears |
 
-### Kiểm tra tính nhất quán phản hồi
+### Checking Response Consistency
 
-Gửi hai request hợp lệ về cấu trúc:
+Send two structurally valid requests:
 
-- Request A dùng email chưa có trong database.
-- Request B dùng email đã đăng ký.
+- Request A uses an email not in the database.
+- Request B uses an already-registered email.
 
-So sánh status code, schema response, message, header và redirect. Response công khai phải tương đương. Nếu có chênh lệch timing ổn định, điều tra xem nó đến từ lookup, KDF, transaction hay email enqueue. Không dùng một phép đo duy nhất để kết luận timing an toàn; cần đo nhiều lần trong môi trường kiểm thử có kiểm soát.
+Compare status codes, response schemas, messages, headers, and redirects. Public responses must be equivalent. If a consistent timing discrepancy exists, investigate whether it stems from lookup, KDF, transaction, or email enqueueing. Never rely on a single measurement to conclude timing safety; measure across multiple runs in a controlled test environment.
 
-### Kiểm tra verifier
+### Checking the Verifier
 
-- Verifier mới phải nhận diện là Argon2id.
-- Mỗi account có salt riêng.
-- Password đúng có thể xác minh.
-- Password sai không thể xác minh.
-- Password rõ không xuất hiện trong database.
-- Verifier không bị trả về response API.
-- Không có nhánh fallback tạo SHA-256 khi KDF lỗi.
-- Tham số verifier được parse và giới hạn theo allowlist.
+- New verifiers must be identified as Argon2id.
+- Each account has its own salt.
+- Correct passwords verify successfully.
+- Wrong passwords fail verification.
+- Plaintext passwords never appear in the database.
+- Verifiers are not returned in API responses.
+- No fallback branch generates SHA-256 when the KDF fails.
+- Verifier parameters are parsed and bounded against an allowlist.
 
-## Bước 10: tiêu chí nghiệm thu
+## Step 10: Acceptance Criteria
 
-Project được coi là hoàn thành khi:
+The project is considered complete when:
 
-1. Form/API đăng ký nhận và validate email, password theo policy.
-2. Mọi password mới được hash ở server bằng Argon2id profile được phê duyệt.
-3. Salt được sinh ngẫu nhiên riêng cho mỗi verifier.
-4. Database có unique constraint cho identifier đã canonicalize.
-5. Account mới ở trạng thái pending cho tới khi xác minh email.
-6. Token xác minh ngẫu nhiên, có thời hạn, dùng một lần và database chỉ lưu digest.
-7. Email được gửi qua outbox/worker có retry và bảo vệ payload.
-8. Response công khai không tiết lộ email đã tồn tại.
-9. Rate limit và giới hạn KDF concurrency hoạt động trước khi hệ thống quá tải.
-10. Không có password, verifier hoặc token rõ trong log/telemetry.
-11. Các test duplicate, concurrent insert, token expiry/replay và failure đều pass.
-12. Có README mô tả chạy local, biến cấu hình không nhạy cảm, migration schema và cách chạy test.
+1. The registration form/API accepts and validates email and password per policy.
+2. All new passwords are hashed server-side with an approved Argon2id profile.
+3. A unique random salt is generated per verifier.
+4. The database enforces a unique constraint on the canonicalized identifier.
+5. New accounts remain in `pending` status until email verification.
+6. Verification tokens are random, time-limited, single-use, and stored in the database only as digests.
+7. Emails are sent via an outbox/worker with retries and payload protection.
+8. Public responses do not disclose whether an email already exists.
+9. Rate limiting and KDF concurrency limits engage before system overload.
+10. No plaintext passwords, verifiers, or tokens appear in logs/telemetry.
+11. Tests for duplicates, concurrent inserts, token expiry/replay, and failures all pass.
+12. A README documents local execution, non-sensitive environment variables, schema migrations, and how to run tests.
 
-## Bài tập mở rộng
+## Extension Exercises
 
-Sau khi flow cơ bản hoạt động, thực hiện các phần mở rộng:
+Once the basic flow works, implement the following extensions:
 
-- Thêm check_needs_rehash() để xác định verifier cần nâng cấp khi profile thay đổi.
-- Thêm pepper lấy từ secret manager, chỉ lưu pepper_id trong metadata và xây quy trình rotation.
-- Thêm resend verification với rate limit và vô hiệu hóa token cũ.
-- Thêm password blocklist và kiểm tra mật khẩu bị lộ qua nguồn đã được phê duyệt.
-- Thêm dashboard số đăng ký, tỷ lệ xác minh email, KDF latency, queue depth và rate-limit events.
-- Thêm integration test cho hai request đăng ký cùng email chạy đồng thời.
-- Thêm challenge theo rủi ro cho burst đăng ký.
-- Thêm quy trình xóa account pending quá hạn theo retention policy.
+- Add `check_needs_rehash()` to identify verifiers requiring upgrades when profiles change.
+- Add a pepper retrieved from a secret manager, storing only `pepper_id` in metadata and designing a rotation procedure.
+- Add resend verification with rate limiting and old-token invalidation.
+- Add a password blocklist and compromised-password check via an approved source.
+- Add a dashboard tracking registration counts, email verification rates, KDF latency, queue depth, and rate-limit events.
+- Add an integration test for two concurrent registration requests with the same email.
+- Add risk-based challenges for registration bursts.
+- Add a workflow to purge expired pending accounts per retention policy.
 
-Khi bổ sung pepper, cần nhớ rằng pepper là secret và phải được quản lý tách khỏi database. Khi thay pepper, hash cũ không thể được chuyển đổi chỉ bằng cách thay giá trị secret; cần mật khẩu gốc ở lần xác minh thành công hoặc reset mật khẩu.
+When adding pepper, remember that pepper is a secret and must be managed separately from the database. When changing pepper, old hashes cannot be converted simply by swapping the secret value; the original password is needed upon successful verification or a password reset is required.
 
-## Lỗi thường gặp và cách khắc phục
+## Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng SHA-256 trực tiếp cho password | Dò đoán ngoại tuyến rất nhanh | Dùng Argon2id/bcrypt/scrypt/PBKDF2 theo profile được benchmark |
-| Dùng cùng salt cho mọi tài khoản | Các mật khẩu giống nhau tạo verifier giống nhau | Sinh salt ngẫu nhiên riêng cho mỗi hash |
-| Mã hóa password để giải mã khi login | Tạo khả năng khôi phục plaintext nếu khóa lộ | Dùng password KDF một chiều |
-| Hash ở frontend rồi gửi digest | Digest trở thành bí mật tương đương password và có thể replay | Gửi password qua TLS tới server; hash ở server |
-| Chặn paste hoặc password manager | Khuyến khích mật khẩu yếu và gây khó cho người dùng | Hỗ trợ paste/autofill |
-| Trả EMAIL_ALREADY_EXISTS | Account enumeration | Dùng response công khai chung |
-| Kiểm tra email tồn tại rồi mới chạy KDF và trả sớm | Có thể tạo timing signal | Thiết kế đường xử lý tương đương và rate limit |
-| Không có unique constraint | Hai request đồng thời tạo duplicate | Unique index và xử lý conflict |
-| Gửi email trước khi commit account | Email có thể chứa token không gắn với account | Dùng transaction và outbox |
-| Lưu token rõ trong database | Token database leak có thể cho phép xác minh account | Lưu digest token, mã hóa payload gửi mail |
-| GET link tự kích hoạt account | Email scanner có thể tiêu thụ token | GET hiển thị trang; POST mới xác nhận |
-| KDF concurrency không giới hạn | Cạn RAM/CPU | Semaphore, worker pool và queue có giới hạn |
-| Log request body | Lộ password và token | Tắt body capture cho endpoint nhạy cảm |
+| Using SHA-256 directly for passwords | Very fast offline guessing | Use Argon2id/bcrypt/scrypt/PBKDF2 per benchmarked profile |
+| Using the same salt for all accounts | Identical passwords produce identical verifiers | Generate a unique random salt per hash |
+| Encrypting passwords for decryption at login | Enables plaintext recovery if the key leaks | Use a one-way password KDF |
+| Hashing on the frontend and sending digest | Digest becomes a password-equivalent secret vulnerable to replay | Send password over TLS to server; hash on server |
+| Blocking paste or password managers | Encourages weak passwords and frustrates users | Support paste/autofill |
+| Returning `EMAIL_ALREADY_EXISTS` | Account enumeration | Use a generic public response |
+| Checking email existence before KDF and returning early | Can create a timing signal | Design equivalent processing paths and rate limit |
+| Missing unique constraint | Two concurrent requests create duplicates | Unique index and conflict handling |
+| Sending email before committing account | Email may contain a token tied to no account | Use transactions and outbox |
+| Storing plaintext tokens in database | Token database leak allows account verification | Store token digest, encrypt mail payload |
+| GET link auto-activates account | Email scanners can consume tokens | GET shows confirmation page; POST confirms |
+| Unbounded KDF concurrency | RAM/CPU exhaustion | Semaphores, worker pools, and bounded queues |
+| Logging request bodies | Leaks passwords and tokens | Disable body capture on sensitive endpoints |
 
-## Checklist bàn giao
+## Handover Checklist
 
-- [ ] Policy password được định nghĩa và có test cho Unicode/độ dài.
-- [ ] Argon2id profile đã benchmark trên môi trường gần production.
-- [ ] Hàm hash dùng salt ngẫu nhiên riêng và lưu PHC string.
-- [ ] Không lưu password rõ hoặc mã hóa có thể giải mã.
-- [ ] Email canonicalization nhất quán và được ghi nhận.
-- [ ] Unique constraint bảo vệ email đã chuẩn hóa.
-- [ ] Transaction tạo account, token digest và outbox event nguyên tử.
-- [ ] Token ngẫu nhiên, hết hạn, dùng một lần và chỉ lưu digest.
-- [ ] GET link không tiêu thụ token; POST xác nhận mới kích hoạt account.
-- [ ] Response không tiết lộ tài khoản đã tồn tại.
-- [ ] Rate limit chạy trước KDF và email provider có quota.
-- [ ] KDF concurrency và queue có giới hạn.
-- [ ] Log/APM/analytics không thu password, verifier hoặc token.
-- [ ] Có test duplicate, race condition, token replay/expiry và provider failure.
-- [ ] Tài khoản pending không được cấp quyền đầy đủ trước email verification.
-- [ ] README, schema migration và hướng dẫn chạy test đã được bàn giao.
+- [ ] Password policy is defined with tests for Unicode/length.
+- [ ] Argon2id profile has been benchmarked in a production-like environment.
+- [ ] Hash function uses a unique random salt and stores PHC strings.
+- [ ] No plaintext or reversibly encrypted passwords stored.
+- [ ] Email canonicalization is consistent and documented.
+- [ ] Unique constraint protects normalized emails.
+- [ ] Transaction atomically creates account, token digest, and outbox event.
+- [ ] Tokens are random, time-limited, single-use, and stored only as digests.
+- [ ] GET links do not consume tokens; POST confirmation activates the account.
+- [ ] Responses do not reveal whether an account exists.
+- [ ] Rate limiting runs before KDF and email provider has quotas.
+- [ ] KDF concurrency and queues are bounded.
+- [ ] Logs/APM/analytics do not capture passwords, verifiers, or tokens.
+- [ ] Tests exist for duplicates, race conditions, token replay/expiry, and provider failures.
+- [ ] Pending accounts are not granted full permissions prior to email verification.
+- [ ] README, schema migrations, and test instructions are handed over.
 
-## Tự kiểm tra
+## Self-Check
 
-**1. Vì sao flow đăng ký cần password KDF thay vì mã hóa mật khẩu?**
+**1. Why does a registration flow need a password KDF instead of password encryption?**
 
-Vì ứng dụng chỉ cần xác minh mật khẩu khi người dùng quay lại, không cần khôi phục mật khẩu gốc. Password KDF tạo verifier một chiều và làm chậm thử đoán ngoại tuyến nếu database bị lộ.
+Because the application only needs to verify the password when the user returns, not recover the original password. A password KDF produces a one-way verifier and slows offline guessing if the database leaks.
 
-**2. Vì sao mỗi account cần salt riêng?**
+**2. Why does each account need a unique salt?**
 
-Salt riêng khiến cùng một mật khẩu tạo ra verifier khác nhau, ngăn việc nhận diện trực tiếp tài khoản dùng chung mật khẩu và làm giảm hiệu quả bảng tra cứu có sẵn.
+A unique salt causes identical passwords to produce different verifiers, preventing direct identification of accounts sharing passwords and reducing the effectiveness of precomputed lookup tables.
 
-**3. Vì sao phải có unique constraint dù ứng dụng đã kiểm tra email trước khi insert?**
+**3. Why is a unique constraint required even if the application checks email existence before inserting?**
 
-Hai request có thể kiểm tra cùng lúc và đều thấy email chưa tồn tại. Unique constraint ở database là lớp bảo vệ cuối cùng để chỉ một account được tạo.
+Two requests can check simultaneously and both see that the email does not exist yet. A database unique constraint is the final safeguard ensuring only one account is created.
 
-**4. Vì sao response đăng ký không nên nói email đã tồn tại?**
+**4. Why should the registration response not state that the email already exists?**
 
-Thông báo đó cho phép người gửi request thu thập danh sách tài khoản. Response chung giảm khả năng account enumeration; email verification và resend cần có rate limit riêng.
+That message allows requesters to harvest an account list. A generic response reduces account enumeration risk; email verification and resend flows require separate rate limits.
 
-**5. Vì sao token xác minh có thể lưu bằng SHA-256 trong khi password không nên?**
+**5. Why can verification tokens be stored using SHA-256 whereas passwords should not?**
 
-Token được sinh ngẫu nhiên với entropy cao, không phải bí mật do con người chọn và có thể đoán bằng từ điển. Password có entropy thấp hơn nên cần KDF chậm như Argon2id.
+Tokens are randomly generated with high entropy, not human-chosen secrets vulnerable to dictionary guessing. Passwords have lower entropy and require a slow KDF like Argon2id.
 
-**6. Vì sao GET link xác minh không nên tự kích hoạt account?**
+**6. Why should a verification GET link not automatically activate an account?**
 
-Email scanner có thể tự mở link để kiểm tra an toàn. GET chỉ nên hiển thị trang xác nhận; POST sau hành động người dùng mới tiêu thụ token.
+Email scanners may automatically open links for safety checks. GET should only render a confirmation page; POST following user action consumes the token.
 
-**7. Nếu Argon2id gây quá tải ở giờ cao điểm, có nên hạ tham số ngay không?**
+**7. If Argon2id causes overload during peak hours, should parameters be lowered immediately?**
 
-Không nên thay đổi profile trong sự cố mà chưa đánh giá tác động bảo mật. Trước tiên kiểm soát rate, concurrency và queue, kiểm tra benchmark, sau đó thay đổi tham số qua quy trình phê duyệt và rollout có kiểm soát.
-
+Profiles should not be changed during an incident without assessing security impact. First control rates, concurrency, and queues, review benchmarks, and then modify parameters through an approval process and controlled rollout.

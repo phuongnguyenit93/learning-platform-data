@@ -1,76 +1,76 @@
 # UI masking
 
-Trong chương **Masking và redaction** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **UI masking** là cách **giảm độ chi tiết của dữ liệu nhạy cảm được hiển thị trong giao diện người dùng** theo **mục đích, vai trò, bản ghi, hành động và ngữ cảnh truy cập**. Thay vì luôn hiện số điện thoại, địa chỉ, số giấy tờ hoặc thông tin thanh toán đầy đủ, giao diện có thể chỉ hiển thị phần cần thiết: ví dụ ******4567, “Quận A”, “đã xác minh”, hoặc hoàn toàn không hiện trường đó.
+In the **Masking and redaction** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **UI masking** is the practice of **reducing the granularity of sensitive data displayed in the user interface** based on **purpose, role, record, action, and access context**. Instead of always displaying full phone numbers, addresses, document numbers, or payment information, the interface can show only what is necessary: for example, `******4567`, "District A", "verified", or omit the field entirely.
 
-Một hệ thống hỗ trợ giao hàng có thể yêu cầu nhân viên xác minh bốn số cuối điện thoại mà không cần đọc cả số; nhân viên giao vận được phân công một vận đơn đang hoạt động có thể cần số đầy đủ để liên hệ; đội phân tích chỉ cần số lượng đơn theo vùng. **UI masking không có một quy tắc chung phù hợp mọi tác vụ**: mức chi tiết phải tương ứng với nhu cầu thực tế và quyền đã được phê duyệt.
+A delivery support system might require an agent to verify the last four digits of a phone number without reading the entire number; a delivery operator assigned to an active shipment might need the full number to contact the recipient; and an analytics team only needs order counts by region. **UI masking has no single universal rule that fits every task**: the level of detail must correspond to the actual need and approved permissions.
 
-Điều quan trọng nhất là phân biệt hai mục tiêu:
+The most important thing is to distinguish two objectives:
 
-1. **Presentation masking (che hiển thị):** giảm việc người khác nhìn thấy thông tin khi quan sát màn hình, screen sharing hoặc ảnh chụp. Nó là một biện pháp hỗ trợ trải nghiệm và giảm phơi nhiễm.
-2. **Data access minimization (giảm dữ liệu thực sự tới client):** backend chỉ cung cấp trường và dạng thể hiện được phép. Đây mới là điểm cốt yếu để **ngăn người không có quyền nhận bản rõ** qua Network tab, JavaScript state, browser cache hoặc API.
+1. **Presentation masking (visual hiding):** reduces the likelihood of others seeing information when looking over a shoulder, screen sharing, or taking screenshots. It is an experience-support and exposure-reduction measure.
+2. **Data access minimization (reducing actual data sent to the client):** the backend provides only the permitted fields and representation. This is the critical control to **prevent unauthorized users from receiving plaintext** via the Network tab, JavaScript state, browser cache, or API.
 
-Nếu API đã trả số điện thoại thật cho trình duyệt và CSS chỉ đặt dấu sao lên màn hình, người dùng có thể vẫn tìm thấy số thật trong response, DOM, dữ liệu của component hoặc công cụ debug. **Che trên UI không biến dữ liệu đã gửi thành bí mật**.
+If the API already returns the real phone number to the browser and CSS merely places asterisks over the screen, a user can still find the real number in the response, DOM, component data, or debugging tools. **Hiding in the UI does not turn already-sent data into a secret**.
 
-Bài học kết hợp UI masking với **data classification, ABAC/field-level access, collection/processing/sharing minimization, retention, xóa dữ liệu và kiểm soát log, bản sao, dữ liệu test** trong suốt vòng đời. Những giá trị, nhãn và vai trò dưới đây là giả lập phục vụ học tập; tổ chức phải phê duyệt chính sách và kiểm tra nghĩa vụ thực tế.
+This lesson combines UI masking with **data classification, ABAC/field-level access, collection/processing/sharing minimization, retention, data deletion, and controls over logs, copies, and test data** throughout the lifecycle. The values, labels, and roles below are simulated for learning purposes; organizations must approve their own policies and verify actual obligations.
 
-> **Nguyên tắc:** **Không gửi dữ liệu bản rõ đến nơi không được quyền nhận; chỉ hiển thị mức chi tiết tối thiểu để hoàn thành tác vụ; thao tác xem bản rõ phải có quyền riêng, có phạm vi, thời hạn và bằng chứng phù hợp.** Blur, dấu sao, aria-hidden hay nút “ẩn/hiện” không thay thế authorization.
+> **Principle:** **Do not send plaintext data where it is not authorized to be received; display only the minimum level of detail needed to complete the task; viewing plaintext must have separate permission, scope, duration, and appropriate evidence.** Blur, asterisks, `aria-hidden`, or a "show/hide" toggle do not replace authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích UI masking và phân biệt nó với **redaction, omission, encryption, tokenization, pseudonymization và anonymization**.
-2. Phân biệt **che phần tử trên màn hình** với **che/giảm dữ liệu trước khi response rời server**.
-3. Xác định các trường nên mask, omit, aggregate hoặc reveal theo purpose, label, action và recipient.
-4. Thiết kế field-level policy và output profile khác nhau cho support, delivery, finance, analytics và security investigation.
-5. Chọn chiến lược masking theo kiểu dữ liệu: phone, email, địa chỉ, identifier, tài khoản, thanh toán, free text.
-6. Thiết kế thao tác **temporary reveal/unmask** an toàn, có quyền riêng, TTL, audit, revoke và trạng thái UI rõ ràng.
-7. Chặn leak qua DOM, DevTools, client state, clipboard, autocomplete, URL, browser cache, localStorage, sessionStorage, analytics và logs.
-8. Thiết kế React/TypeScript UI sử dụng **masked DTO** thay vì raw entity, cùng ví dụ backend Java/Spring Boot.
-9. Xử lý accessibility: screen reader, keyboard, focus, trạng thái, thông báo, locale, Unicode và mobile.
-10. Kiểm soát export, print, PDF, screenshot, search/filter, GraphQL và nội dung hiển thị gián tiếp.
-11. Gắn masking với data classification, lineage, retention, deletion và nghĩa vụ liên quan.
-12. Thiết kế bộ kiểm thử tự động và kiểm thử bảo mật trên **payload, UI, cache, log và bản sao downstream**.
+1. Explain UI masking and distinguish it from **redaction, omission, encryption, tokenization, pseudonymization, and anonymization**.
+2. Distinguish **hiding elements on screen** from **masking/minimizing data before the response leaves the server**.
+3. Identify fields to mask, omit, aggregate, or reveal by purpose, label, action, and recipient.
+4. Design different field-level policies and output profiles for support, delivery, finance, analytics, and security investigation.
+5. Choose masking strategies by data type: phone, email, address, identifier, account, payment, and free text.
+6. Design a secure **temporary reveal/unmask** action with separate permission, TTL, audit, revocation, and clear UI states.
+7. Prevent leaks via DOM, DevTools, client state, clipboard, autocomplete, URL, browser cache, localStorage, sessionStorage, analytics, and logs.
+8. Design a React/TypeScript UI using a **masked DTO** instead of a raw entity, alongside a Java/Spring Boot backend example.
+9. Handle accessibility: screen reader, keyboard, focus, status, announcements, locale, Unicode, and mobile.
+10. Control export, print, PDF, screenshot, search/filter, GraphQL, and indirectly displayed content.
+11. Connect masking with data classification, lineage, retention, deletion, and related obligations.
+12. Design automated and security test suites across **payload, UI, cache, logs, and downstream copies**.
 
-## 2. UI masking là gì và mục đích thực tế?
+## 2. What is UI masking and what is its practical purpose?
 
-UI masking là **giảm lượng thông tin có thể đọc được trong một giao diện**. Ví dụ:
+UI masking is **reducing the amount of readable information in an interface**. For example:
 
-| Dữ liệu nguồn giả lập | Giao diện hỗ trợ có thể hiển thị | Ghi chú |
+| Simulated source data | What a support UI might display | Notes |
 |---|---|---|
-| 0901234567 | ******4567 | Còn tiết lộ bốn số cuối |
-| an.nguyen@example.test | a***@example.test | Domain vẫn có thể nhận diện đơn vị |
-| Số 12, Đường Mẫu, Quận A | Quận A | Đủ cho thống kê vùng, không đủ để giao hàng |
-| Mã nhận diện dài | ID••••••2048 | Không mặc nhiên vô danh |
-| Số tài khoản ngân hàng | •••• 1234 | Chỉ khi policy cho thấy bốn số cuối |
-| “Tình trạng hồ sơ: đã xác minh” | Đã xác minh | Có thể dùng trạng thái thay giá trị gốc |
-| Payment credential | Không hiển thị | Nhiều trường cần **omit/deny**, không phải mask |
+| 0901234567 | ******4567 | Still discloses the last four digits |
+| an.nguyen@example.test | a***@example.test | Domain may still identify the organization |
+| No. 12, Sample Street, District A | District A | Sufficient for regional statistics, insufficient for delivery |
+| Long identifier | ID••••••2048 | Not automatically anonymous |
+| Bank account number | •••• 1234 | Only when policy permits showing the last four digits |
+| "Profile status: verified" | Verified | Status can be used instead of the original value |
+| Payment credential | Not displayed | Many fields require **omit/deny**, not masking |
 
-### 2.1. UI masking có thể giảm rủi ro nào?
+### 2.1. What risks can UI masking reduce?
 
-- Nhân viên không cần đọc hết giá trị trong tác vụ hằng ngày.
-- Người đứng gần hoặc người xem screen sharing ít thấy bản rõ.
-- Screenshot nghiệp vụ và tài liệu đào tạo có ít dữ liệu trực tiếp hơn.
-- Giao diện tránh vô tình đọc to thông tin nhạy cảm khi hỗ trợ qua điện thoại.
-- Một số thao tác xác minh chỉ cần dấu hiệu nhận biết thay vì giá trị đầy đủ.
-- Giảm việc lộ dữ liệu khi người dùng chia sẻ màn hình không chủ ý.
+- Staff do not need to read full values during routine tasks.
+- Bystanders or screen-sharing viewers see less plaintext.
+- Operational screenshots and training materials contain less direct data.
+- The interface avoids accidentally reading sensitive information aloud during phone support.
+- Some verification tasks only require a recognition signal instead of the full value.
+- Reduces data exposure when a user inadvertently shares their screen.
 
-### 2.2. UI masking không tự bảo vệ điều gì?
+### 2.2. What does UI masking NOT protect against on its own?
 
-- API đã gửi raw value vào Network response.
-- Dữ liệu bản rõ được lưu trong state/DOM và chỉ che bằng CSS.
-- Payload bị ghi vào logs/APM/analytics/session replay.
-- Raw value ở browser cache, IndexedDB hoặc localStorage.
-- Người dùng có quyền unmask chụp màn hình hoặc ghi lại thông tin.
-- File download, PDF, email, clipboard hoặc báo cáo chứa bản rõ.
-- Tài khoản bị chiếm quyền và đã được phép nhận raw data.
-- Search/filter/count làm suy ra thông tin không hiển thị.
+- The API already sent the raw value in the Network response.
+- Plaintext data is stored in state/DOM and only hidden via CSS.
+- The payload is written to logs/APM/analytics/session replay.
+- Raw values reside in browser cache, IndexedDB, or localStorage.
+- A user with unmask permission takes a screenshot or records the information.
+- Downloaded files, PDFs, emails, clipboard, or reports contain plaintext.
+- A compromised account that was already permitted to receive raw data.
+- Search/filter/count queries allowing inference of hidden information.
 
-**Một lớp che thị giác chỉ là một lớp hỗ trợ; quyền truy cập phải được thực thi trước khi bản rõ rời hệ thống tin cậy.**
+**A visual mask is only a supporting layer; access control must be enforced before plaintext leaves the trusted system.**
 
-## 3. Sơ đồ ranh giới: UI-only masking và server-side masking
+## 3. Boundary diagram: UI-only masking vs. server-side masking
 
-### 3.1. Anti-pattern: mask quá muộn
+### 3.1. Anti-pattern: masking too late
 
 ~~~mermaid
 flowchart TD
@@ -82,7 +82,7 @@ flowchart TD
     E --> G["UI looks masked, but exposure already occurred"]
 ~~~
 
-Ví dụ response đã chứa:
+For example, the response already contains:
 
 ~~~json
 {
@@ -91,16 +91,16 @@ Ví dụ response đã chứa:
 }
 ~~~
 
-Sau đó frontend:
+Then the frontend does:
 
 ~~~typescript
 const displayPhone = rawPhone.slice(0, -4).replace(/./g, "*")
   + rawPhone.slice(-4);
 ~~~
 
-Dù giao diện trông đúng, **rawPhone vẫn có mặt ở client**. Với người không có quyền xem bản rõ, đây là thiết kế sai.
+Even though the UI looks right, **`rawPhone` is still present on the client**. For users who are not authorized to view plaintext, this is a flawed design.
 
-### 3.2. Mô hình bảo vệ tốt hơn
+### 3.2. Better protection model
 
 ~~~mermaid
 flowchart TD
@@ -117,7 +117,7 @@ flowchart TD
     K --> L["Clear transient client state on hide/expiry"]
 ~~~
 
-Một request read cho support có thể chỉ trả:
+A read request for support might return only:
 
 ~~~json
 {
@@ -128,191 +128,191 @@ Một request read cho support có thể chỉ trả:
 }
 ~~~
 
-Frontend không nhận rawPhone, không có gì cần “giấu” trong JavaScript.
+The frontend does not receive `rawPhone`, so there is nothing to "hide" in JavaScript.
 
-### 3.3. Ranh giới được tin cậy
+### 3.3. Trusted boundary
 
-Backend có thể cần đọc phone bản rõ từ database để mask. Điều đó không tự là vi phạm nếu backend có quyền, dữ liệu được xử lý trong phạm vi được phép và không ghi raw vào log/cache không được quản lý. Mục tiêu là **giảm điểm có thể truy cập bản rõ**, không phải giả vờ dữ liệu gốc không tồn tại.
+The backend may need to read the plaintext phone from the database to mask it. That is not inherently a violation if the backend is authorized, the data is processed within the permitted scope, and raw values are not written to unmanaged logs or caches. The goal is to **reduce the number of points that can access plaintext**, not to pretend the source data does not exist.
 
-## 4. Phân biệt masking, redaction, omission, encryption, tokenization
+## 4. Distinguishing masking, redaction, omission, encryption, and tokenization
 
-| Khái niệm | Mục đích | Ví dụ | Điều không được suy ra |
+| Concept | Purpose | Example | What must NOT be inferred |
 |---|---|---|---|
-| **UI masking** | Giảm giá trị nhìn thấy ở giao diện | ******4567 | Không chứng minh raw chưa tới browser |
-| **Server-side masking** | Trả biểu diễn đã giảm dữ liệu | API trả maskedPhone | Không tự cấp quyền xem record |
-| **Redaction** | Loại/che nội dung nhạy cảm khỏi bản phát hành | Xóa đoạn nhạy cảm trong tài liệu | Hình chữ nhật đen trên PDF chưa chắc xóa text layer |
-| **Omission** | Không phát một field/record | Không có payment_secret trong JSON | Không xóa field khỏi source |
-| **Truncation** | Rút ngắn chuỗi | Chỉ hiện 4 ký tự cuối | Phần còn lại có thể vẫn nhận diện |
-| **Tokenization** | Thay giá trị bằng token có mapping/khả năng truy hồi | token_recipient_123 | Không mặc nhiên vô danh |
-| **Pseudonymization** | Giảm liên kết trực tiếp tới cá nhân | Mã hóa ID bằng khóa tham chiếu | Vẫn có thể tái liên kết |
-| **Anonymization** | Xử lý để không còn nhận diện theo tiêu chí/bối cảnh áp dụng | Dataset đã đánh giá tái nhận diện | Không tự đạt chỉ bằng hash/mask |
-| **Encryption** | Bảo vệ nội dung trước người không có khóa | TLS, encrypted DB field | Người/ứng dụng được giải mã vẫn thấy raw |
-| **Access denial** | Không cho đọc/thao tác | 403 hoặc response không chứa record | Không có nghĩa xóa dữ liệu gốc |
-| **Aggregation** | Trả thống kê thay bản ghi | Số đơn theo ngày/vùng | Nhóm nhỏ vẫn có thể tiết lộ |
+| **UI masking** | Reduce visible value in the interface | ******4567 | Does not prove raw never reached the browser |
+| **Server-side masking** | Return a data-reduced representation | API returns maskedPhone | Does not automatically grant record-viewing permission |
+| **Redaction** | Remove/obscure sensitive content from a released artifact | Removing sensitive paragraphs in a document | A black rectangle over a PDF does not guarantee the text layer is removed |
+| **Omission** | Do not emit a field/record | No `payment_secret` in JSON | Does not delete the field from the source |
+| **Truncation** | Shorten a string | Show only the last 4 characters | The remaining portion may still be identifying |
+| **Tokenization** | Replace a value with a token that has a mapping/lookup capability | token_recipient_123 | Not automatically anonymous |
+| **Pseudonymization** | Reduce direct linkage to an individual | Encrypting ID with a reference key | Can still be re-linked |
+| **Anonymization** | Process so individuals are no longer identifiable under applicable criteria/context | Dataset evaluated for re-identification risk | Not automatically achieved by hashing or masking alone |
+| **Encryption** | Protect content from those without the key | TLS, encrypted DB field | Users or applications authorized to decrypt still see raw data |
+| **Access denial** | Disallow reading or action | 403 or response excluding the record | Does not mean the source data is deleted |
+| **Aggregation** | Return statistics instead of records | Order count by day/region | Small groups can still reveal individuals |
 
-### 4.1. UI masking khác redaction không thể đảo ngược
+### 4.1. UI masking differs from irreversible redaction
 
-Một overlay CSS màu đen trên chữ là **biện pháp hiển thị**, có thể bị vô hiệu hóa. Một file PDF dùng hình chữ nhật che text nhưng còn text trong layer/copy-paste không phải bản redaction an toàn. Nếu tài liệu được phát hành, cần công cụ redaction thật, kiểm tra output, metadata, version history và attachments.
+A black CSS overlay over text is a **presentation measure** that can be bypassed. A PDF file using a rectangle to cover text while the text remains in the layer/copy-paste is not safe redaction. If a document is released, a true redaction tool must be used, and the output, metadata, version history, and attachments must be inspected.
 
-### 4.2. Mask không bảo đảm ẩn danh
+### 4.2. Masking does not guarantee anonymity
 
-Ngay cả ******4567, mã đơn hoặc địa chỉ mức quận có thể được liên kết với dữ liệu khác. Đừng tự hạ classification chỉ vì UI hiển thị ít ký tự.
+Even `******4567`, an order code, or a district-level address can be linked with other data. Do not automatically downgrade classification just because the UI displays fewer characters.
 
-### 4.3. Omit có thể tốt hơn mask
+### 4.3. Omission can be better than masking
 
-Nếu analyst hoàn toàn không cần số điện thoại, trả maskedPhone vẫn tạo thêm một tín hiệu cá nhân. **Không có field** thường phù hợp minimization hơn khi nhiệm vụ không yêu cầu bất kỳ phần nào của giá trị.
+If an analyst does not need a phone number at all, returning `maskedPhone` still introduces an extra personal signal. **Omitting the field** is usually more aligned with minimization when the task does not require any part of the value.
 
-## 5. Chọn mức hiển thị theo công việc và nhãn
+## 5. Choosing display levels by task and label
 
-UI masking nên dựa trên **nhiệm vụ**, không chỉ dựa vào loại field hoặc chức danh.
+UI masking should be based on **task**, not solely on field type or job title.
 
-Một bảng quyết định minh họa:
+An illustrative decision table:
 
-| Trường | Support đang xử lý ticket | Giao vận được phân công | Finance đối soát | Operations analyst |
+| Field | Support handling a ticket | Assigned delivery | Finance reconciliation | Operations analyst |
 |---|---|---|---|---|
-| Order reference | Hiện đúng ticket | Hiện đúng đơn | Hiện trong scope | Mã tổng hợp nếu cần |
-| Recipient name | Mask hoặc hiện khi cần | Hiện nếu cần giao | Thường bỏ | Bỏ |
-| Recipient phone | Mặc định ẩn phần lớn | Hiện khi cần liên lạc | Bỏ | Bỏ |
-| Shipping address | Chỉ thông tin cần để hỗ trợ | Hiện đúng vận đơn active | Bỏ | Chỉ vùng đã tổng hợp |
-| Payment credential | Omit/deny | Omit/deny | Không cung cấp raw qua UI thường | Omit/deny |
-| Order total | Theo nhiệm vụ cụ thể | Thường bỏ | Hiện trong scope | Tổng hợp |
-| Free-text customer note | Omit/review | Chỉ ghi chú cần giao đã kiểm tra | Omit | Omit |
+| Order reference | Show for the specific ticket | Show for the specific order | Show within scope | Aggregated code if needed |
+| Recipient name | Mask or show when needed | Show if needed for delivery | Usually omit | Omit |
+| Recipient phone | Mostly hidden by default | Show when needed to contact | Omit | Omit |
+| Shipping address | Only info needed for support | Show for active assigned shipment | Omit | Aggregated region only |
+| Payment credential | Omit/deny | Omit/deny | Do not provide raw via normal UI | Omit/deny |
+| Order total | Per specific task | Usually omit | Show within scope | Aggregated |
+| Free-text customer note | Omit/review | Only checked delivery notes | Omit | Omit |
 
-### 5.1. Classification là tín hiệu, không phải quyền
+### 5.1. Classification is a signal, not a permission
 
-Một field Confidential có thể được hỗ trợ xem masked, giao vận xem raw đúng nhiệm vụ, còn analyst không được xem. **Label mô tả mức bảo vệ; ABAC/RBAC/ReBAC và purpose quyết định hành động.**
+A `Confidential` field may be viewed masked by support, viewed raw by delivery for a specific task, and hidden from analysts. **Labels describe the protection level; ABAC/RBAC/ReBAC and purpose determine the action.**
 
-### 5.2. C/I/A và UI
+### 5.2. C/I/A and UI
 
-- **C (Confidentiality):** cần giảm chi tiết hiển thị hoặc chặn raw access.
-- **I (Integrity):** người được xem masked không tự được sửa bản rõ; form edit cần quyền riêng.
-- **A (Availability):** hệ thống có thể cần hiển thị trạng thái đủ chính xác để vận hành, không phải luôn che mọi dữ liệu gây gián đoạn nghiệp vụ.
+- **C (Confidentiality):** requires reducing display granularity or blocking raw access.
+- **I (Integrity):** someone permitted to view masked data must not automatically be able to edit the plaintext; edit forms require separate permission.
+- **A (Availability):** the system may need to display status accurately enough for operations, rather than blindly hiding all data and disrupting business workflows.
 
-### 5.3. Obligation tags và nguồn dữ liệu
+### 5.3. Obligation tags and data sources
 
-Các tag như personal_contact, financial_reference, credential, regulated_candidate cần được kiểm tra theo chính sách và nghĩa vụ thực. UI masking không thay đánh giá căn cứ/mục đích xử lý, thông báo hoặc nghĩa vụ chia sẻ/xóa.
+Tags such as `personal_contact`, `financial_reference`, `credential`, and `regulated_candidate` must be checked against actual policies and obligations. UI masking does not replace assessing legal basis/processing purpose, notices, or sharing/deletion obligations.
 
-## 6. Mô hình mức hiển thị (representation policy)
+## 6. Representation policy model
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 DENY_RECORD
-    Không được biết bản ghi tồn tại.
+    Not permitted to know the record exists.
 
 OMIT_FIELD
-    Được xem record nhưng không nhận field này.
+    Permitted to view the record, but does not receive this field.
 
 MASKED
-    Chỉ nhận biểu diễn đã giảm dữ liệu.
+    Receives only the data-reduced representation.
 
 DERIVED
-    Chỉ nhận giá trị tính toán đủ cho mục đích.
+    Receives only a computed value sufficient for the purpose.
 
 RAW
-    Nhận giá trị bản rõ, có thể cần JIT approval.
+    Receives the plaintext value, potentially requiring JIT approval.
 
 REDACTED_DOCUMENT
-    Nhận bản tài liệu đã xóa nội dung đúng cách.
+    Receives a document with content properly removed.
 ~~~
 
-### 6.1. Mỗi action cần quyền riêng
+### 6.1. Each action requires separate permission
 
-| Action | Ví dụ | Quy tắc |
+| Action | Example | Rule |
 |---|---|---|
-| VIEW_MASKED | Xem bốn số cuối phone | Không tự cho phép raw |
-| REVEAL_RAW | Bấm hiện số đầy đủ | Quyền/purpose/case/TTL riêng |
-| COPY_MASKED | Copy giá trị đã che | Không lấy raw từ state |
-| COPY_RAW | Copy bản rõ khi cần | Quyền riêng hoặc bị cấm theo policy |
-| EXPORT | Tải CSV/Excel | Quyền bulk, người nhận và retention riêng |
-| PRINT | In trang/tài liệu | Không dùng quyền VIEW để ngầm cho raw |
-| SEARCH/FILTER | Tìm theo số điện thoại | Xem nguy cơ suy ngược, không tự cho phép |
-| UPDATE | Sửa contact | Xác minh và audit nghiệp vụ riêng |
-| SCREEN_SHARE | Trình chiếu giao diện | Không được coi là hình thức chia sẻ không cần review |
+| VIEW_MASKED | View last four digits of phone | Does not automatically grant raw |
+| REVEAL_RAW | Click to reveal full number | Separate permission/purpose/case/TTL |
+| COPY_MASKED | Copy the masked value | Must not pull raw from state |
+| COPY_RAW | Copy plaintext when needed | Separate permission or prohibited by policy |
+| EXPORT | Download CSV/Excel | Separate bulk, recipient, and retention permissions |
+| PRINT | Print page/document | Do not use VIEW permission to implicitly grant raw |
+| SEARCH/FILTER | Search by phone number | Consider reverse-inference risk; not granted automatically |
+| UPDATE | Edit contact | Separate verification and business audit |
+| SCREEN_SHARE | Share interface on screen | Must not be treated as a form of sharing that needs no review |
 
-### 6.2. Sai record scope thì không trả masked
+### 6.2. Wrong record scope must not return masked data
 
-Một agent tenant A không được nhận masked phone của đơn tenant B. Thông tin “đơn tồn tại, bốn số cuối là 4567” vẫn là thông tin. **Record authorization phải diễn ra trước field masking.**
+A tenant A agent must not receive a masked phone number for a tenant B order. Knowing "the order exists and its last four digits are 4567" is still information. **Record authorization must occur before field masking.**
 
-### 6.3. Cùng field, nhiều representations
+### 6.3. Same field, multiple representations
 
-Không cần lưu nhiều bản raw và masked tùy role. Có thể giữ nguồn trong kho được bảo vệ và tạo projection tại server cho từng use case; với performance cần xem cache, purpose và policy version.
+It is not necessary to store separate raw and masked copies for each role. The source can be kept in a protected store with projections generated on the server per use case; for performance, consider cache, purpose, and policy version.
 
-## 7. Phone masking: quy tắc và rủi ro
+## 7. Phone masking: rules and risks
 
-Phone là ví dụ dễ học nhưng không đơn giản nếu có đầu số quốc gia, extension, Unicode, khoảng trắng hoặc chuỗi ngắn.
+Phone numbers seem simple to learn with, but are non-trivial when country codes, extensions, Unicode, spaces, or short strings are involved.
 
-### 7.1. Ví dụ biểu diễn
+### 7.1. Representation examples
 
 ~~~text
-Input (giả lập): +84 90 123 4567
-Output A:        ********4567
-Output B:        +84 *** *** 4567
-Output C:        Số liên hệ đã được xác minh
-Output D:        [Không hiển thị]
+Input (simulated): +84 90 123 4567
+Output A:          ********4567
+Output B:          +84 *** *** 4567
+Output C:          Contact number verified
+Output D:          [Not displayed]
 ~~~
 
-Các chiến lược có mục đích khác nhau: A/B cho xác nhận phần cuối, C khi chỉ cần trạng thái, D khi người dùng không có nhiệm vụ liên quan.
+Different strategies serve different purposes: A/B for trailing-digit confirmation, C when only status is needed, and D when the user has no related task.
 
-### 7.2. Quyết định độ dài hiển thị
+### 7.2. Deciding display length
 
-Không có quy tắc phổ quát “bốn số cuối luôn an toàn”. Nếu một nhóm chỉ có vài người và người xem biết bốn số cuối, dữ liệu vẫn có thể liên kết với cá nhân. Cần đánh giá mục đích, rủi ro và người nhận.
+There is no universal rule that "the last four digits are always safe." If a group has only a few people and the viewer knows the last four digits, the data can still be linked to an individual. Purpose, risk, and recipient must be evaluated.
 
-### 7.3. Chuẩn hóa trước khi che
+### 7.3. Normalize before masking
 
-Nếu policy yêu cầu che dựa trên chữ số, phải xác định canonical phone representation, dấu +, khoảng trắng, dấu ngoặc, extension và Unicode digits. Không dùng một phép cắt chuỗi mù quáng cho mọi quốc gia.
+If policy requires digit-based masking, define the canonical phone representation, `+` sign, spaces, parentheses, extensions, and Unicode digits. Do not use a blind string slice across all countries.
 
-### 7.4. Masking output không nên trở thành source of truth
+### 7.4. Masking output must not become the source of truth
 
-Đừng lưu ******4567 đè lên rawPhone trong database gốc. Giữ raw trong vùng được bảo vệ theo purpose/retention; masked value là **representation**, không phải bản thay thế để đối soát hoặc giao vận khi cần full contact.
+Do not overwrite `rawPhone` with `******4567` in the primary database. Keep raw in a protected zone according to purpose/retention; the masked value is a **representation**, not a replacement for reconciliation or delivery when full contact is needed.
 
 ### 7.5. Short/invalid phone
 
-Nếu giá trị chỉ có ba ký tự hoặc không parse được, **không fallback về raw** để “giúp debug”. Có thể trả trạng thái unavailable/invalid và workflow kiểm tra riêng theo quyền.
+If a value has only three characters or cannot be parsed, **do not fall back to raw** to "help debugging." Return an unavailable/invalid status and use a separate authorized inspection workflow.
 
-## 8. Email, địa chỉ và identifier masking
+## 8. Email, address, and identifier masking
 
 ### 8.1. Email
 
-Ví dụ an.nguyen@example.test có thể hiển thị a***@example.test, a***@e***.test hoặc “đã đăng ký email” tùy use case. Domain có thể tiết lộ tổ chức; local part ngắn có thể bị lộ hết nếu giữ đầu/cuối; IDN/Unicode và cộng alias cần quy tắc rõ.
+For example, `an.nguyen@example.test` may be shown as `a***@example.test`, `a***@e***.test`, or "email registered" depending on the use case. The domain can reveal the organization; a short local part may be fully exposed if both first and last characters are kept; IDN/Unicode and plus aliases require clear rules.
 
-### 8.2. Địa chỉ
+### 8.2. Address
 
-Địa chỉ là dữ liệu có cấu trúc nhưng thường được nhập dạng free text. Nếu người xem chỉ cần khu vực, nên **chọn các field khu vực đã được duyệt** ở server, không cắt vài ký tự của chuỗi địa chỉ.
+Addresses are structured data often entered as free text. If the viewer only needs the region, **select approved regional fields** on the server rather than slicing a few characters from the address string.
 
-Ví dụ:
+Example:
 
 ~~~text
 Full address:
-  Số 12, Đường Mẫu, Quận A, Thành phố B
+  No. 12, Sample Street, District A, City B
 
 Support view:
-  Quận A, Thành phố B
+  District A, City B
 
 Analytics view:
-  Vùng đã gộp theo chính sách
+  Region aggregated per policy
 
 Unassigned user:
-  Không có quyền xem record
+  Not authorized to view record
 ~~~
 
-### 8.3. Identifier và reference
+### 8.3. Identifiers and references
 
-Một mã khách dạng ngắn có thể là định danh trực tiếp trong doanh nghiệp. Che thành ****2048 không tự làm vô danh. Nếu UI chỉ cần khả năng điều hướng, cân nhắc opaque reference có quyền server-side; reference có thể vẫn liên kết với cá nhân.
+A short customer code can be a direct identifier within an enterprise. Masking it to `****2048` does not make it anonymous. If the UI only needs navigation capability, consider an opaque reference with server-side authorization; references can still link to an individual.
 
-### 8.4. Thông tin tài chính
+### 8.4. Financial information
 
-Một số tài khoản có thể hiển thị đuôi bốn số khi cần xác minh. **Payment credential, mã CVV/CVC, khóa riêng, mật khẩu, access token** thường không nên được trả tới UI chỉ để masking. Đánh giá luật/ngành liên quan theo hoạt động thực tế; “che phần lớn” không phải giấy phép lưu hoặc phát các secret bị cấm.
+An account number may show the last four digits when verification is needed. **Payment credentials, CVV/CVC codes, private keys, passwords, and access tokens** should generally not be returned to the UI just to be masked. Evaluate applicable laws/industry standards for actual operations; "mostly masking" is not a license to store or emit prohibited secrets.
 
 ### 8.5. Free text
 
-Một đoạn ghi chú có thể chứa địa chỉ, số điện thoại, tên người và bí mật. Che bằng regex ở browser có false negatives/positives; khi cần phát bản redacted, dùng pipeline đáng tin và review độ bao phủ. Với dữ liệu quá rủi ro hoặc không phân loại được, **omit/review** thường an toàn hơn đoán.
+A note field can contain addresses, phone numbers, names, and secrets. Masking via regex in the browser has false negatives/positives; when a redacted version must be released, use a reliable pipeline and review coverage. For overly risky or unclassifiable data, **omit/review** is usually safer than guessing.
 
-## 9. Thiết kế nút Reveal/Unmask có kiểm soát
+## 9. Designing a controlled Reveal/Unmask button
 
-Một nhu cầu hợp lệ: operator được giao đơn đang hoạt động phải gọi khách. Giao diện có thể hiển thị masked trước, cho phép **reveal** sau khi backend xác minh quyền cụ thể.
+A legitimate need: an operator assigned to an active order must call the customer. The interface can display the masked value first and allow **reveal** after the backend verifies specific permissions.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart TD
@@ -331,136 +331,136 @@ flowchart TD
     H --> L
 ~~~
 
-### 9.1. Quyền hiển thị ban đầu khác quyền reveal
+### 9.1. Initial view permission differs from reveal permission
 
-Một endpoint cho VIEW_MASKED không tự cho REVEAL_RAW. Khi reveal, cần kiểm tra:
+An endpoint for `VIEW_MASKED` does not automatically grant `REVEAL_RAW`. When revealing, verify:
 
-- Actor, session, tenant, role và trạng thái.
-- Bản ghi đúng assignment/case active.
-- Field-level label và purpose cụ thể.
-- Có quyền raw cho hành động này không?
-- Có approval/JIT hoặc giới hạn thời gian bắt buộc không?
-- Có thiết bị/kênh hoặc rủi ro ngữ cảnh cần xem không?
-- Người nhận thực là client nào; có provider/iframe/integration không?
-- Audit nào cần và TTL hiển thị ra sao?
+- Actor, session, tenant, role, and status.
+- Record matches active assignment/case.
+- Field-level label and specific purpose.
+- Is raw permission granted for this action?
+- Is approval/JIT or a mandatory time limit required?
+- Are there device/channel or contextual risks to consider?
+- Who is the actual client recipient; are there providers/iframes/integrations?
+- What audit is required and what is the display TTL?
 
-### 9.2. Không dựa vào “mật khẩu UI” do client xác nhận
+### 9.2. Do not rely on client-asserted "UI passwords"
 
-Một checkbox “Tôi được phép xem” hoặc một state localStorage isSupervisor=true không tạo authorization. Server phải xác minh danh tính và thẩm quyền từ nguồn đáng tin.
+A checkbox saying "I am authorized to view" or a `localStorage` state `isSupervisor=true` does not create authorization. The server must verify identity and authority from a trusted source.
 
-### 9.3. Request riêng cho raw
+### 9.3. Separate request for raw data
 
-Có thể thiết kế API riêng như POST /orders/{ref}/contact:reveal (tên minh họa) với hành động REVEAL_RAW, không trả raw trong response danh sách. Dùng phương thức và controls phù hợp để hạn chế cache và lộ request trong link/history.
+A dedicated API can be designed, such as `POST /orders/{ref}/contact:reveal` (illustrative name) with action `REVEAL_RAW`, without returning raw in list responses. Use appropriate methods and controls to limit caching and prevent request exposure in links/history.
 
-### 9.4. Bản rõ trên client vẫn có thể bị sao chép
+### 9.4. Plaintext on the client can still be copied
 
-Sau khi reveal, raw value đã vào browser của người có quyền. Dù UI tự hide sau 30 giây, dữ liệu có thể còn trong memory, screenshot, extension, clipboard hoặc DevTools đã mở. **TTL UI không bảo đảm thu hồi tuyệt đối bản rõ đã được cấp**. Vì vậy, việc cấp raw phải có căn cứ và cần hạn chế nơi nhận.
+Once revealed, the raw value has entered an authorized user's browser. Even if the UI auto-hides after 30 seconds, the data may remain in memory, screenshots, extensions, clipboard, or open DevTools. **A UI TTL does not guarantee absolute revocation of already-granted plaintext**. Therefore, granting raw access must be justified and recipients must be restricted.
 
-## 10. UI states cho masked, revealed, denied và lỗi
+## 10. UI states for masked, revealed, denied, and error
 
-Một thành phần UI nên có trạng thái rõ ràng:
+A UI component should have clear states:
 
 ~~~text
 HIDDEN / OMITTED
-  Không có quyền hoặc không cần field.
+  No permission or field not needed.
 
 MASKED
-  Có quyền xem biểu diễn đã giảm dữ liệu.
+  Permitted to view data-reduced representation.
 
 REVEAL_AVAILABLE
-  Có thể yêu cầu xem bản rõ theo policy, chưa cấp raw.
+  Permitted to request plaintext per policy, raw not yet granted.
 
 REVEAL_PENDING
-  Đang xác minh quyền / JIT / loading.
+  Verifying permission / JIT / loading.
 
 REVEALED
-  Đã nhận raw hợp lệ trong phạm vi, đang hiển thị.
+  Valid scoped raw value received, currently displayed.
 
 REVEAL_EXPIRED
-  Hết hạn hoặc quyền bị thu hồi, trả về masked.
+  Expired or permission revoked, reverted to masked.
 
 REVEAL_DENIED
-  Quyền không đủ hoặc policy không cho phép.
+  Insufficient permission or policy disallows.
 
 REVEAL_ERROR
-  Có lỗi kỹ thuật; không fallback raw.
+  Technical error; do not fall back to raw.
 ~~~
 
-### 10.1. Loading không làm lộ thông tin
+### 10.1. Loading must not leak information
 
-Không render raw value trước rồi đè skeleton/mask sau. Chỉ render dữ liệu đã được cấp; khi đang loading, giữ masked text.
+Do not render the raw value first and overlay a skeleton/mask afterward. Render only granted data; while loading, keep the masked text.
 
-### 10.2. Bị từ chối không nên tiết lộ thông tin thêm
+### 10.2. Denial must not disclose extra information
 
-Thông báo như “Bạn không có quyền xem số 0901234567” tự làm lộ raw. Nên dùng “Bạn không có quyền xem thông tin này” hoặc code phù hợp, không đưa giá trị nhạy cảm vào lỗi.
+A message like "You do not have permission to view number 0901234567" leaks the raw value itself. Use "You are not authorized to view this information" or an appropriate error code, without including sensitive values in errors.
 
-### 10.3. Không tự lưu raw sau khi đổi màn hình
+### 10.3. Do not retain raw state after switching screens
 
-Khi chuyển record, tenant, role, tab hoặc logout, component cần clear raw state và không reuse kết quả cũ. Cần kiểm tra unmount/remount và back/forward navigation.
+When switching records, tenants, roles, tabs, or logging out, the component must clear raw state and not reuse stale results. Check unmount/remount and back/forward navigation.
 
-### 10.4. Không ghi trạng thái revealed vào URL
+### 10.4. Do not place revealed state in the URL
 
-URL query, fragment và navigation history có thể được log, lưu ở analytics và dùng trong screenshot. Không đưa raw phone/email/token hoặc reveal grant vào URL.
+URL query strings, fragments, and navigation history can be logged, stored in analytics, and captured in screenshots. Do not put raw phone/email/tokens or reveal grants in URLs.
 
-## 11. Accessibility: masking phải dùng được với screen reader và bàn phím
+## 11. Accessibility: masking must work with screen readers and keyboards
 
-Một UI có thể che đúng nhưng không dùng được với người sử dụng assistive technology nếu:
+A UI may mask correctly yet be unusable for assistive technology users if:
 
-- Nút reveal không có accessible name.
-- Màu sắc là tín hiệu duy nhất cho masked/revealed.
-- Dấu sao bị screen reader đọc gây khó hiểu.
-- Nút tự hide làm mất focus đột ngột.
-- Tooltip chỉ xuất hiện khi hover, không dùng bằng keyboard.
-- Text dài bị cắt nhưng không có thông báo trạng thái.
+- The reveal button lacks an accessible name.
+- Color is the sole indicator for masked/revealed.
+- Asterisks are read aloud by screen readers in a confusing way.
+- An auto-hide button causes sudden focus loss.
+- Tooltips appear only on hover and are keyboard-inaccessible.
+- Long text is truncated without a status announcement.
 
-### 11.1. Nhãn và trạng thái dễ hiểu
+### 11.1. Clear labels and states
 
-Ví dụ nhãn:
+Example labels:
 
 ~~~text
-Số điện thoại: đã ẩn một phần, kết thúc bằng 4567.
-Nút: Yêu cầu hiển thị số điện thoại đầy đủ.
-Khi bật: Đang hiển thị số điện thoại đầy đủ.
-Khi hết hạn: Đã ẩn lại số điện thoại.
+Phone number: partially hidden, ending in 4567.
+Button: Request to show full phone number.
+When active: Showing full phone number.
+When expired: Phone number hidden again.
 ~~~
 
-Không nhất thiết đọc to toàn bộ raw phone qua screen reader. Nếu người dùng có quyền và cần sử dụng bằng assistive technology, phải cân đối tính truy cập với nguy cơ **người khác nghe được**; có thể cung cấp chế độ có kiểm soát theo thiết kế trải nghiệm.
+It is not always necessary to read the entire raw phone aloud via screen reader. If an authorized user needs to use assistive technology, balance accessibility with the risk of **others overhearing**; controlled modes can be provided via UX design.
 
-### 11.2. Không dùng aria-hidden làm hàng rào bảo mật
+### 11.2. Do not use `aria-hidden` as a security barrier
 
-Ẩn node khỏi accessibility tree không xóa text khỏi DOM. Screen reader có thể không đọc nhưng DevTools/JS vẫn thấy. **ARIA điều khiển khả năng tiếp cận, không phải quyền truy cập dữ liệu**.
+Hiding a node from the accessibility tree does not remove text from the DOM. Screen readers might not read it, but DevTools/JS still see it. **ARIA controls accessibility, not data access permissions.**
 
 ### 11.3. Keyboard interactions
 
-- Nút reveal phải thao tác được bằng bàn phím.
-- Focus không nhảy bất ngờ sau reveal/hide.
-- Có trạng thái disabled/loading rõ.
-- Có thể hide lại bằng nút riêng.
-- Trạng thái bị thu hồi/expired được thông báo theo mức phù hợp.
+- The reveal button must be keyboard-operable.
+- Focus must not jump unexpectedly after reveal/hide.
+- Disabled/loading states must be clear.
+- Hiding again must be possible via a dedicated button.
+- Revoked/expired states should be announced at an appropriate level.
 
-### 11.4. Copy dành cho người dùng assistive technology
+### 11.4. Copy for assistive technology users
 
-Nếu UI có nút Copy masked, nội dung clipboard phải đúng giá trị masked; accessible label nên nói rõ “Sao chép số đã che”, không gây hiểu lầm rằng đã copy bản rõ.
+If the UI has a "Copy masked" button, the clipboard content must match the masked value; the accessible label should clearly say "Copy masked number" rather than misleading the user into thinking plaintext was copied.
 
-## 12. HTML/CSS blur, font, overlay và các cách che sai ranh giới
+## 12. HTML/CSS blur, fonts, overlays, and wrong-boundary hiding techniques
 
-Các kỹ thuật sau có thể hữu ích về **hiệu ứng trình bày** nhưng không phải cơ chế chặn truy cập:
+The following techniques may be useful for **presentation effects**, but are not access-control mechanisms:
 
-| Kỹ thuật | Vì sao không bảo vệ raw data |
+| Technique | Why it does not protect raw data |
 |---|---|
-| CSS filter: blur() | Text vẫn có thể nằm trong DOM/state/response |
-| Dấu chấm che bằng pseudo-element | Raw text có thể ở phần tử bên dưới |
-| text-security / password font | Không loại nội dung khỏi network/state |
-| display:none / visibility:hidden | Chỉ ẩn render, dữ liệu vẫn có thể tồn tại |
-| aria-hidden=true | Chỉ ảnh hưởng accessibility tree |
-| React conditional rendering với raw state | Raw value đã ở JS memory |
-| Input type=password | Che UI, value vẫn có thể bị script/extension hoặc thao tác nhập liên quan truy cập |
-| Thay màu chữ trùng nền | Giá trị vẫn chọn/copy hoặc trong DOM |
-| Truncate bằng CSS ellipsis | String nguyên có thể ở DOM và title attribute |
-| Tooltip chứa raw | Hover/focus hoặc DOM inspection có thể lộ |
-| Client regex redaction | Raw đã được gửi, regex có thể bỏ sót |
+| `CSS filter: blur()` | Text may still sit in DOM/state/response |
+| Dot overlays via pseudo-elements | Raw text may sit in the underlying element |
+| `text-security` / password font | Does not remove content from network/state |
+| `display:none` / `visibility:hidden` | Only hides rendering; data may still exist |
+| `aria-hidden=true` | Only affects the accessibility tree |
+| React conditional rendering with raw state | Raw value is already in JS memory |
+| `input type=password` | Masks UI, value may still be accessed by scripts/extensions or related input actions |
+| Matching text color to background | Value can still be selected/copied or read in DOM |
+| Truncating with CSS ellipsis | Full string may be in DOM and `title` attribute |
+| Tooltip containing raw | Hover/focus or DOM inspection can expose it |
+| Client regex redaction | Raw was already sent; regex may miss cases |
 
-### 12.1. Ví dụ sai
+### 12.1. Bad example
 
 ~~~jsx
 function PhoneCell({ phone }) {
@@ -472,9 +472,9 @@ function PhoneCell({ phone }) {
 }
 ~~~
 
-Nếu phone đến từ API, người không có quyền bản rõ vẫn có thể thấy nội dung qua DevTools. CSS chỉ giảm khả năng nhìn từ xa.
+If `phone` comes from the API, users without plaintext permission can still inspect the content via DevTools. CSS only reduces shoulder-surfing visibility.
 
-### 12.2. Sửa theo data contract
+### 12.2. Fix via data contract
 
 ~~~jsx
 function PhoneCell({ maskedPhone }) {
@@ -482,15 +482,15 @@ function PhoneCell({ maskedPhone }) {
 }
 ~~~
 
-Dù tốt hơn ở client, **server còn phải xác minh record/field permission và chỉ trả maskedPhone**, không song song trả rawPhone trong hidden property.
+Although better on the client, **the server must still verify record/field permissions and return only `maskedPhone`**, without simultaneously returning `rawPhone` in a hidden property.
 
-### 12.3. Placeholder không phải dữ liệu giả hợp lệ
+### 12.3. Placeholders are not valid fake input data
 
-Một giao diện có thể hiển thị “••••” để nói dữ liệu được ẩn. Không nên gửi các dấu sao này vào thao tác UPDATE, vì có thể overwrite giá trị gốc. Cần tách **display representation** khỏi **edit command**, và tránh đưa masked text trở lại backend như giá trị raw.
+An interface may display `"••••"` to indicate data is hidden. Do not submit these asterisks in an `UPDATE` operation, as it can overwrite the original value. Separate **display representation** from **edit command**, and avoid sending masked text back to the backend as a raw value.
 
-## 13. Kiến trúc API: masked DTO, field policy và audit
+## 13. API architecture: masked DTO, field policy, and audit
 
-Một kiến trúc có thể gồm:
+An architecture can include:
 
 ~~~mermaid
 flowchart LR
@@ -506,9 +506,9 @@ flowchart LR
     D --> J
 ~~~
 
-### 13.1. Trả type phản ánh representation
+### 13.1. Return a type reflecting the representation
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -521,23 +521,23 @@ Ví dụ:
 }
 ~~~
 
-Không cho response ở chế độ MASKED chứa một trường phụ raw, token reversible, fullValue hoặc debugValue. revealAvailable là tín hiệu UI được server xác định, **không phải lời hứa quyền reveal sẽ luôn còn hiệu lực**.
+Do not allow a response in `MASKED` mode to contain extra fields like `raw`, `reversibleToken`, `fullValue`, or `debugValue`. `revealAvailable` is a server-determined UI hint, **not a promise that reveal permission will remain valid forever**.
 
-### 13.2. Không serialize domain entity trực tiếp
+### 13.2. Do not serialize domain entities directly
 
-Domain entity thường chứa nhiều trường cho nghiệp vụ khác. Trả entity qua JSON có thể làm rò trường mới khi schema thay đổi. Dùng DTO allowlist theo use case và field policy để kiểm tra.
+Domain entities often contain many fields for other business functions. Returning entities as JSON can leak new fields when schemas evolve. Use a use-case DTO allowlist and field policy to enforce checks.
 
-### 13.3. Cache phải theo view profile
+### 13.3. Caching must follow the view profile
 
-Một response raw của operator không nên phục vụ support masked chỉ vì cùng orderRef. Cache response phải gắn với tenant, scope, purpose, field profile, policy version và TTL phù hợp; hoặc tách không cache raw.
+An operator's raw response must not be served to support's masked view just because both share the same `orderRef`. Response caching must be scoped by tenant, scope, purpose, field profile, policy version, and appropriate TTL; or avoid caching raw responses altogether.
 
-### 13.4. Error handling cũng thuộc data contract
+### 13.4. Error handling is also part of the data contract
 
-Không trả stack trace, raw SQL bind values hoặc full customer entity khi serializer/policy lỗi. Một lỗi masking nên trả trạng thái an toàn, không dùng raw value làm fallback.
+Do not return stack traces, raw SQL bind values, or full customer entities when a serializer/policy fails. A masking error should return a safe status without falling back to the raw value.
 
-## 14. Nhãn, mục đích, role và mối quan hệ bản ghi
+## 14. Labels, purpose, role, and record relationships
 
-Một công thức khái niệm:
+A conceptual formula:
 
 ~~~text
 Allowed display representation =
@@ -561,25 +561,25 @@ If full value is needed and separately authorized:
     RAW with controls
 ~~~
 
-### 14.1. Label không tự nói bốn số cuối cần hiển thị
+### 14.1. Labels do not dictate showing the last four digits by themselves
 
-CONFIDENTIAL cho biết mức bảo vệ; policy theo use case quyết định MASK_LAST_4, OMIT hay RAW. Một nhãn Internal có thể vẫn không được phát cho tenant khác.
+`CONFIDENTIAL` indicates the protection level; use-case policy decides `MASK_LAST_4`, `OMIT`, or `RAW`. An `Internal` label still must not be released to another tenant.
 
-### 14.2. Role không tự xác định bản ghi
+### 14.2. Role alone does not determine the record
 
-Role SUPPORT có thể đọc dữ liệu đúng ticket được giao, không phải mọi đơn trên hệ thống. Role ADMIN cũng không tự được phép xem bản rõ vì có quyền vận hành cluster.
+A `SUPPORT` role can read data for assigned tickets, not every order in the system. An `ADMIN` role is likewise not automatically permitted to view plaintext merely because of cluster-administration privileges.
 
-### 14.3. Purpose cần từ workflow đáng tin
+### 14.3. Purpose must come from a trusted workflow
 
-Client thêm purpose=SECURITY_INVESTIGATION vào query string không tạo quyền. Backend phải xác định mục đích từ nhiệm vụ/case/assignment và kiểm tra thẩm quyền.
+A client appending `purpose=SECURITY_INVESTIGATION` to a query string does not grant permission. The backend must derive purpose from the task/case/assignment and verify authority.
 
-### 14.4. Thời hạn và thu hồi
+### 14.4. Expiration and revocation
 
-Ticket đóng, giao vận kết thúc, account bị vô hiệu hóa hoặc label tăng mức có thể thay đổi quyền; response và reveal endpoint phải revalidate, không dựa vào state cached từ trước.
+Ticket closure, delivery completion, account deactivation, or label escalation can change permissions; responses and reveal endpoints must revalidate rather than relying on previously cached state.
 
-## 15. Policy-as-code minh họa cho UI masking
+## 15. Illustrative policy-as-code for UI masking
 
-Mẫu YAML sau thể hiện chính sách **đã định nghĩa nhưng chưa được phê duyệt**; đây không phải schema bắt buộc của Spring Security hoặc bất kỳ công cụ nào.
+The following YAML sample illustrates a **defined but unapproved** policy; it is not a required schema of Spring Security or any specific tool.
 
 ~~~yaml
 policy_id: UI-MASKING-EXAMPLE
@@ -684,17 +684,17 @@ review_triggers:
   - new_vendor_or_ai_provider
 ~~~
 
-### 15.1. Policy không tự mask dữ liệu
+### 15.1. A policy file does not mask data on its own
 
-Một file YAML không bảo vệ nếu API vẫn trả full JSON. PEP phải gọi policy, truy vấn đúng scope, transform trên server, kiểm tra output keys và ngăn bypass qua export/GraphQL/BI.
+A YAML file protects nothing if the API still returns full JSON. The PEP must invoke the policy, query within the proper scope, transform on the server, verify output keys, and prevent bypasses via export/GraphQL/BI.
 
-### 15.2. Không sử dụng label downgrade để tránh masking
+### 15.2. Do not downgrade labels to avoid masking
 
-Nếu một field Confidential thực sự cần dùng bản rõ cho nhiệm vụ, giải quyết bằng **controlled raw access** chứ không đổi nhãn toàn bộ source xuống Internal.
+If a `Confidential` field genuinely needs plaintext for a task, address it with **controlled raw access** rather than downgrading the entire source label to `Internal`.
 
-## 16. React/TypeScript: mô hình dữ liệu chỉ chứa masked value
+## 16. React/TypeScript: data models containing only masked values
 
-Một frontend an toàn hơn về kiến trúc sử dụng discriminated union type theo representation.
+An architecturally safer frontend uses a discriminated union type by representation.
 
 ~~~typescript
 type MaskedContact = {
@@ -717,22 +717,22 @@ type SupportOrderDto = {
 
 function ContactDisplay(props: { contact: ContactView }) {
   if (props.contact.representation === "OMITTED") {
-    return <span>Không hiển thị thông tin liên hệ</span>;
+    return <span>Contact information not displayed</span>;
   }
 
   return (
-    <span aria-label="Số liên hệ đã ẩn một phần">
+    <span aria-label="Partially hidden contact number">
       {props.contact.display}
     </span>
   );
 }
 ~~~
 
-Đây là ví dụ TSX trong code fence. React cần pipeline compile tương thích. Điểm quan trọng là **type ở client không có rawPhone trong masked DTO**, nhưng vẫn phải kiểm tra payload thực từ server, không tin type system sẽ loại field dư trong JSON runtime.
+This is a TSX example inside a code fence. React requires a compatible compilation pipeline. The key point is that **the client type lacks `rawPhone` in the masked DTO**, though the actual server payload must still be verified—do not rely on the type system to strip extra fields from runtime JSON.
 
-### 16.1. Chặn lỗi khi API thêm raw property
+### 16.1. Catching bugs when an API adds a raw property
 
-TypeScript structural typing không xóa property thừa trong object nhận từ JSON. Nếu response là:
+TypeScript structural typing does not strip extra properties from objects parsed from JSON. If the response is:
 
 ~~~json
 {
@@ -744,25 +744,25 @@ TypeScript structural typing không xóa property thừa trong object nhận t�
 }
 ~~~
 
-thì rawPhone vẫn đã tới client dù TS interface không khai báo. Cần **server response allowlist**, runtime contract checks/test và giám sát schema drift.
+then `rawPhone` has still reached the client even if the TS interface does not declare it. **Server response allowlists**, runtime contract checks/tests, and schema drift monitoring are required.
 
-### 16.2. Phân biệt display với edit
+### 16.2. Distinguish display from edit
 
-Không dùng masked string làm initial value rồi gửi nguyên lại qua PUT/PATCH:
+Do not use a masked string as an initial value and send it back verbatim via PUT/PATCH:
 
 ~~~text
 GET response: "******4567"
-User chỉnh một trường khác.
-PUT body: recipient_phone = "******4567"  <-- có nguy cơ ghi hỏng
+User edits another field.
+PUT body: recipient_phone = "******4567"  <-- risk of data corruption
 ~~~
 
-Form nên có field update command riêng: **không gửi recipient_phone nếu không đổi**; khi đổi, cần quyền UPDATE và validation/correction thích hợp.
+Forms should have a dedicated field update command: **do not send `recipient_phone` if unchanged**; when changed, require `UPDATE` permission and appropriate validation/correction.
 
-### 16.3. Không dùng regex ở frontend làm chính sách chính
+### 16.3. Do not use frontend regex as the primary policy
 
-Nếu frontend thấy raw và tự slice/mask, việc hạn chế hiển thị không bảo vệ khỏi DevTools. Frontend helper chỉ nên dùng để format **giá trị đã được phép đến client**, không thay field-level authorization.
+If the frontend sees raw and slices/masks it itself, display restriction does not protect against DevTools. Frontend helpers should only format **values already authorized to reach the client**, not replace field-level authorization.
 
-## 17. Pseudocode của server: chọn representation an toàn
+## 17. Server pseudocode: selecting a safe representation
 
 ~~~text
 function readSupportOrder(actor, requestedOrderRef):
@@ -812,21 +812,21 @@ function readSupportOrder(actor, requestedOrderRef):
     return masked
 ~~~
 
-### 17.1. “Has no raw field” cần kiểm tra theo schema, không chỉ regex
+### 17.1. "Has no raw field" must be verified by schema, not regex alone
 
-Một chuỗi ngẫu nhiên có thể trông như số điện thoại. Cơ chế chính cần dựa vào **field allowlist và path-level transformations**, cộng kiểm tra DLP/content như lớp bổ sung. Không phụ thuộc hoàn toàn vào một hàm scan text.
+A random string might look like a phone number. The primary mechanism must rely on **field allowlists and path-level transformations**, plus DLP/content checks as a supplemental layer. Do not depend solely on a text-scanning function.
 
-### 17.2. Không query toàn bộ hàng khi chỉ cần ít trường
+### 17.2. Do not query the entire row when only a few fields are needed
 
-Projection ở repository giúp giảm raw data trong memory, trace và serializer. Nếu muốn display MASK_LAST_4, một số nền tảng cho phép transform trong DB/view được bảo vệ, nhưng cần kiểm tra ngữ nghĩa và quyền tại source.
+Repository projection reduces raw data in memory, traces, and serializers. If `MASK_LAST_4` display is needed, some platforms allow transformation inside a protected DB/view, though semantics and permissions at the source must be verified.
 
-### 17.3. Policy phải xét nguồn bản ghi
+### 17.3. Policy must evaluate record ownership/source
 
-Bộ chọn recordScope cần truy từ nguồn assignment có thẩm quyền. Không lấy nguyên tenantId/orderOwner do client truyền rồi coi là đúng.
+The `recordScope` selector must query an authoritative assignment source. Do not take `tenantId`/`orderOwner` passed by the client and assume it is valid.
 
-## 18. Java/Spring Boot: masked DTO cho nhân viên hỗ trợ
+## 18. Java/Spring Boot: masked DTO for support agents
 
-Các kiểu và service dưới đây minh họa cách tách **record authorization** với **masking/output contract**. Chúng chưa cấu thành ứng dụng chạy độc lập; cần cấu hình Spring Security, repository, validation và test đầy đủ.
+The types and service below illustrate separating **record authorization** from **masking/output contract**. They do not constitute a standalone runnable application; full Spring Security, repository, validation, and tests are required.
 
 ### 18.1. Response DTO
 
@@ -838,9 +838,9 @@ public record SupportOrderView(
 ) {}
 ~~~
 
-Không có paymentSecret hoặc rawPhone. Việc đặt tên maskedRecipientPhone giúp tránh hiểu nhầm đây là số đầy đủ.
+There is no `paymentSecret` or `rawPhone`. Naming it `maskedRecipientPhone` helps avoid mistaking it for the full number.
 
-### 18.2. Contract của record authorization và repository
+### 18.2. Record authorization and repository contracts
 
 ~~~java
 public record VerifiedActor(
@@ -876,9 +876,9 @@ public interface PhoneMaskingPolicy {
 }
 ~~~
 
-Repository phải kiểm tra **tenant, ticket/order relationship và trạng thái assignment** trong scope tin cậy; việc gọi hàm mayViewMaskedContact trước khi query không thay điều kiện WHERE an toàn nếu assignment thay đổi đồng thời.
+The repository must verify **tenant, ticket/order relationship, and assignment state** within a trusted scope; calling `mayViewMaskedContact` before the query does not replace safe `WHERE` predicates if the assignment changes concurrently.
 
-### 18.3. Service và cách từ chối khi masking lỗi
+### 18.3. Service and denying when masking fails
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -936,24 +936,24 @@ public final class SupportMaskedContactService {
 }
 ~~~
 
-**Không log row, phone hoặc nguyên exception kèm raw value**. PhoneMaskingPolicy phải được triển khai theo định dạng, type và mục đích đã phê duyệt, có test cho null/short/Unicode; đoạn code này chỉ thể hiện nơi áp kiểm soát.
+**Do not log `row`, `phone`, or raw exceptions containing raw values**. `PhoneMaskingPolicy` must be implemented according to the approved format, type, and purpose, with tests for null/short/Unicode values; this snippet only shows where the control is applied.
 
-### 18.4. Những vấn đề cần bổ sung cho production
+### 18.4. Requirements to add for production
 
-- Xác thực actor từ security context thay vì request body.
-- Tenant isolation/record relationship ở query/transaction.
-- Field label, purpose và người nhận từ nguồn policy tin cậy.
-- Tách VIEW_MASKED và REVEAL_RAW.
-- Trạng thái ticket thay đổi, concurrency/TOCTOU.
-- DTO serializer strict và exception mapping không rò dữ liệu.
-- Rate limiting, pagination, multi-record/bulk API riêng.
-- Caching theo profile/policy hoặc không cache raw.
-- Logging/APM ở cả success, failure, retry.
-- Data retention, xóa và downstream lineage.
+- Authenticate the actor from the security context instead of the request body.
+- Tenant isolation/record relationship in queries/transactions.
+- Field labels, purpose, and recipients from trusted policy sources.
+- Separate `VIEW_MASKED` and `REVEAL_RAW`.
+- Ticket state changes, concurrency/TOCTOU.
+- Strict DTO serializer and non-leaking exception mapping.
+- Rate limiting, pagination, and separate multi-record/bulk APIs.
+- Caching by profile/policy or avoiding raw caching.
+- Logging/APM across success, failure, and retry.
+- Data retention, deletion, and downstream lineage.
 
-## 19. SQL: chỉ truy vấn trường cần để tạo masked view
+## 19. SQL: querying only fields needed to build a masked view
 
-Nếu service xử lý contact đúng scope, không nhất thiết truy vấn toàn bộ bảng.
+If a service handles contacts within scope, it does not need to query the entire table.
 
 ~~~sql
 SELECT
@@ -973,25 +973,25 @@ WHERE o.tenant_id = :verified_tenant_id
   );
 ~~~
 
-Bộ lọc tenant và assignment phải được gắn từ verified identity/workflow, không tin client tự chọn. Nếu database có chức năng mask trong view/function phù hợp, có thể giảm raw value phải di chuyển đến ứng dụng, nhưng cần xem quyền của function, collations, Unicode, query plan và consistency.
+Tenant and assignment filters must be bound from verified identity/workflow, never trusting client-selected values. If the database provides masking in an appropriate view/function, it can reduce raw values moving to the application, though function permissions, collations, Unicode, query plans, and consistency must be checked.
 
-### 19.1. LIMIT không thay bảo mật
+### 19.1. `LIMIT` does not replace security
 
-SELECT ... LIMIT 1 trên toàn tenant vẫn có thể trả record không được phép. Phải có WHERE đúng scope và projection.
+`SELECT ... LIMIT 1` across all tenants can still return an unauthorized record. Proper `WHERE` scoping and projection are required.
 
-### 19.2. Data masking trong database không tự cấp quyền
+### 19.2. Database data masking does not grant permission by itself
 
-Một DB view chỉ trả masked phone nhưng chứa mọi tenant vẫn không phù hợp. Cần row authorization và action policy ngay ở boundary.
+A DB view returning only masked phones but spanning all tenants is still inappropriate. Row authorization and action policy are required at the boundary.
 
-### 19.3. Tránh SQL logs chứa bind values
+### 19.3. Avoid SQL logs containing bind values
 
-Không ghi raw phone, token hoặc toàn bộ row trong debug/tracing. Thống kê rows/latency và query template thường đủ cho observability thông thường.
+Do not record raw phones, tokens, or entire rows in debug/tracing. Row/latency counts and query templates are usually sufficient for routine observability.
 
-## 20. Reveal API: server phải cấp raw theo action mới
+## 20. Reveal API: the server must issue raw data under a new action
 
-Một thao tác reveal không nên chỉ chuyển biến CSS isMasked=false nếu raw value vốn đã có trong client.
+A reveal action must not merely toggle a CSS variable `isMasked=false` when the raw value is already on the client.
 
-### 20.1. Mẫu request minh họa
+### 20.1. Illustrative request format
 
 ~~~http
 POST /api/orders/ORD-DEMO-2048/contact:reveal HTTP/1.1
@@ -1003,9 +1003,9 @@ Content-Type: application/json
 }
 ~~~
 
-Trong thực tế, ticketRef và reasonCode từ client cần được xác minh với active workflow; không coi reasonCode tự khai là căn cứ cấp quyền.
+In practice, client-provided `ticketRef` and `reasonCode` must be verified against the active workflow; do not treat a self-asserted `reasonCode` as authorization grounds.
 
-### 20.2. Response có scope và TTL
+### 20.2. Scoped response with TTL
 
 ~~~json
 {
@@ -1016,58 +1016,58 @@ Trong thực tế, ticketRef và reasonCode từ client cần được xác minh
 }
 ~~~
 
-Hệ thống phải áp authentication, CSRF controls phù hợp cơ chế session, record/field authorization, approval/JIT khi yêu cầu, rate/abuse detection và audit metadata.
+The system must enforce authentication, session-appropriate CSRF controls, record/field authorization, approval/JIT when required, rate/abuse detection, and audit metadata.
 
-### 20.3. TTL là một phần điều khiển UI, không là cryptographic revocation
+### 20.3. TTL is a UI control, not cryptographic revocation
 
-Client có thể ẩn giá trị vào expiresAt, nhưng không thể bảo đảm mọi bản sao raw đã bị xóa khỏi trí nhớ người xem, screenshot, DevTools hoặc extension. Đó là lý do **cấp quyền raw phải rất hẹp**.
+The client can hide the value at `expiresAt`, but cannot guarantee all raw copies are erased from the viewer's memory, screenshots, DevTools, or extensions. That is why **granting raw access must be very narrow**.
 
 ### 20.4. HTTP caching
 
-Với raw reveal, nên đánh giá Cache-Control: no-store và các biện pháp tương ứng theo stack; nhưng **no-store không tự vô hiệu hóa mọi proxy hoặc phần mềm giám sát**. Cần kiểm tra thực tế cache, service worker, CDN, error reporter và lịch sử điều hướng.
+For raw reveals, evaluate `Cache-Control: no-store` and stack-appropriate controls; however, **`no-store` does not automatically disable every proxy or monitoring tool**. Test actual caches, service workers, CDNs, error reporters, and navigation history.
 
-## 21. Browser storage, DOM, DevTools và service worker
+## 21. Browser storage, DOM, DevTools, and service workers
 
-Một UI có thể che hiển thị nhưng để lại raw ở nhiều nơi:
+A UI can hide the display while leaving raw values in many places:
 
-| Nơi | Cơ chế rủi ro | Biện pháp |
+| Location | Risk mechanism | Control |
 |---|---|---|
-| **HTTP response** | Raw tới mọi client gọi endpoint | Server-side DTO/masking |
-| **React state/context** | Raw tồn tại sau khi UI che lại | Chỉ nhận raw khi reveal được duyệt, clear sớm |
-| **DOM/hidden input** | Text tồn tại dù display:none | Không render raw trước khi được phép |
-| **data-* attributes** | Raw trong HTML attributes | Chỉ dùng safe reference |
-| **Tooltip/title/aria-label** | Raw lộ khi hover/assistive tech | Không chứa raw ngoài quyền |
-| **localStorage** | Persist qua tab/reload, script đọc được | Không lưu raw contact |
-| **sessionStorage** | Persist trong phiên/tab theo đặc tính | Không mặc định lưu raw |
-| **IndexedDB** | Offline cache có thể chứa raw lâu | Offline policy và encrypted design nếu được phép |
-| **Service worker/cache API** | Cache response hoặc assets | Bypass/no-store rules và testing |
-| **Browser history/URL** | URL bị log và chia sẻ | Không đặt raw trong URL |
-| **Error boundary/reporting** | Tự serialize component state | Sanitize telemetry ở nguồn |
-| **React DevTools** | Có thể thấy props/state | Không giữ raw cho người chỉ được masked |
-| **Browser extension** | Có thể đọc trang theo quyền cấp | Không coi client là boundary bảo mật tuyệt đối |
+| **HTTP response** | Raw reaches any client calling the endpoint | Server-side DTO/masking |
+| **React state/context** | Raw persists after UI hides it | Fetch raw only on approved reveal, clear early |
+| **DOM/hidden input** | Text exists despite `display:none` | Do not render raw before authorization |
+| **`data-*` attributes** | Raw in HTML attributes | Use only safe references |
+| **Tooltip/`title`/`aria-label`** | Raw exposed on hover/assistive tech | Must not contain unauthorized raw |
+| **`localStorage`** | Persists across tabs/reloads, readable by scripts | Do not store raw contacts |
+| **`sessionStorage`** | Persists within session/tab per spec | Do not store raw by default |
+| **IndexedDB** | Offline cache can retain raw long-term | Offline policy and encrypted design if permitted |
+| **Service worker/cache API** | Caches responses or assets | Bypass/`no-store` rules and testing |
+| **Browser history/URL** | URLs are logged and shared | Do not place raw in URLs |
+| **Error boundary/reporting** | Auto-serializes component state | Sanitize telemetry at source |
+| **React DevTools** | Can inspect props/state | Do not hold raw for masked-only users |
+| **Browser extension** | Can read page per granted permissions | Do not treat client as an absolute security boundary |
 
-### 21.1. DOM masking khác data minimization
+### 21.1. DOM masking differs from data minimization
 
-Đổi innerText sang ******4567 sau render không xóa raw khỏi runtime. Nếu raw không cần cho tính năng, **không gửi raw**.
+Changing `innerText` to `******4567` after rendering does not remove raw from runtime. If raw is not needed for the feature, **do not send raw**.
 
-### 21.2. Không đặt giá trị trong custom HTML attribute
+### 21.2. Do not place values in custom HTML attributes
 
 ~~~jsx
-// Sai: raw vẫn nằm trong HTML/DOM, dù text đã che.
+// Wrong: raw remains in HTML/DOM even though text is masked.
 <span data-raw-phone={phone}>******4567</span>
 ~~~
 
-Thay bằng metadata được phép, ví dụ recordRef được cấp theo scope. Ngay cả recordRef có thể liên kết tới người nên không đưa tùy tiện vào mọi tracker.
+Replace with permitted metadata, such as a scoped `recordRef`. Even `recordRef` can link to a person, so do not pass it arbitrarily to every tracker.
 
-### 21.3. Client-side state không thể coi là xóa an toàn tuyệt đối
+### 21.3. Client-side state cannot be considered secure deletion
 
-Khi hide, clear state giúp giảm thời gian tồn tại trong app, nhưng JavaScript runtime/heap snapshot vẫn có thể giữ copy. Đừng quảng bá một nút “ẩn” thành giải pháp chống đọc dữ liệu đã được cấp.
+Clearing state on hide reduces app residency time, but JavaScript runtime/heap snapshots may retain copies. Do not market a "hide" button as a guarantee against reading already-granted data.
 
-## 22. Clipboard, context menu, copy/paste và autofill
+## 22. Clipboard, context menu, copy/paste, and autofill
 
-UI thường có nút Copy hoặc cho chọn text. Nếu label hiển thị masked nhưng hành động Copy lấy raw từ data store, người dùng có thể rò dữ liệu ngoài dự kiến.
+UIs often provide a Copy button or allow text selection. If the label shows masked text while Copy grabs raw from the data store, users can leak data unexpectedly.
 
-### 22.1. Hai kiểu copy phải tách
+### 22.1. Two copy modes must be separated
 
 ~~~text
 Copy displayed value:
@@ -1078,70 +1078,70 @@ Copy full value:
   may be disabled entirely.
 ~~~
 
-Nút có nhãn “Copy” mơ hồ có thể dẫn đến kỳ vọng sai. Dùng “Sao chép phần đã che” và “Sao chép số đầy đủ” nếu có quyền/nhu cầu.
+An ambiguous "Copy" label causes wrong expectations. Use "Copy masked portion" and "Copy full number" when authorized/needed.
 
-### 22.2. Clipboard là bản sao ngoài vùng UI
+### 22.2. Clipboard is a copy outside the UI boundary
 
-Sau khi copy raw, clipboard có thể được app khác đọc hoặc lưu trong clipboard history của thiết bị. Không thể bảo đảm xóa mọi bản sao clipboard bằng một timeout JavaScript; cân nhắc không cấp copy raw nếu không cần.
+Once raw is copied, other apps or device clipboard history can read it. Clearing every clipboard copy via a JavaScript timeout cannot be guaranteed; consider disabling raw copy if unnecessary.
 
-### 22.3. Autofill và password manager
+### 22.3. Autofill and password managers
 
-Trường có giá trị nhạy cảm nên được thiết kế để không tự điền/nhớ trái mục đích, nhưng thuộc tính autocomplete không là cơ chế chặn việc người dùng hoặc extension đọc dữ liệu. Khi nhập lại số liên hệ, sử dụng edit workflow riêng với quyền và validation.
+Fields with sensitive values should be designed not to autofill/remember against purpose, though `autocomplete` attributes do not block users or extensions from reading data. When re-entering a contact number, use a separate edit workflow with authorization and validation.
 
-### 22.4. Paste masked value về backend
+### 22.4. Pasting masked values back to the backend
 
-Một bug thường gặp: người dùng mở form từ response masked, sửa status, submit lại toàn object chứa ******4567. Backend ghi dấu sao đè lên phone thật. Cần **PATCH theo field được chỉnh sửa**, không dùng masked string như nguồn dữ liệu hợp lệ.
+A common bug: a user opens a form from a masked response, edits status, and submits the whole object containing `******4567`. The backend overwrites the real phone with asterisks. Use **field-level PATCH for modified fields only**, never treating a masked string as valid source data.
 
-## 23. Responsive web, mobile app và desktop UI
+## 23. Responsive web, mobile apps, and desktop UI
 
-Masking policy phải nhất quán ở các loại client nhưng **biện pháp hiển thị cụ thể có thể khác**.
+Masking policy must be consistent across client types, though **specific display controls may differ**.
 
-### 23.1. Mobile app
+### 23.1. Mobile apps
 
-Trên thiết bị di động, các bề mặt dễ bỏ sót gồm:
+On mobile devices, easily overlooked surfaces include:
 
-- Notification preview trên màn hình khóa.
-- Recent-app snapshot/app switcher.
-- Widget, wearable notification hoặc push payload.
-- Accessibility service và screen reader.
-- Debug/crash reporting SDK và performance monitoring.
-- Offline/local database, secure storage và cache.
-- Screen recording, screen casting và screenshot.
-- Deep links, share sheet, clipboard và download folder.
+- Lock-screen notification previews.
+- Recent-app snapshots/app switcher.
+- Widgets, wearable notifications, or push payloads.
+- Accessibility services and screen readers.
+- Debug/crash reporting SDKs and performance monitoring.
+- Offline/local databases, secure storage, and caches.
+- Screen recording, screen casting, and screenshots.
+- Deep links, share sheets, clipboard, and download folders.
 
-Nếu push notification chỉ cần báo “Có cập nhật trạng thái đơn”, không nên đưa full phone/address/secret vào push payload để rồi che ở notification renderer. **Payload đã được gửi qua dịch vụ push** nên phải được tối thiểu hóa từ backend.
+If a push notification only needs to say "Order status updated," do not include full phone/address/secrets in the push payload just to mask it in the notification renderer. **Payloads sent through push services** must be minimized on the backend.
 
-### 23.2. Snapshot trong app switcher
+### 23.2. App switcher snapshots
 
-Một số hệ điều hành hỗ trợ cờ hoặc API che preview nội dung ứng dụng ở các trạng thái nhất định. Cần xem tài liệu từng nền tảng và test bản thực. Chặn preview có thể giảm quan sát ngoài ý muốn, nhưng **không thay quyền truy cập hoặc ngăn mọi cách chụp màn hình**.
+Some operating systems provide flags or APIs to obscure app previews in certain states. Consult platform documentation and test real builds. Blocking previews reduces casual observation, but **does not replace access control or prevent all screenshot methods**.
 
 ### 23.3. Responsive layout
 
-Khi màn hình nhỏ, CSS có thể ẩn cột phone nhưng API vẫn fetch. Nếu mobile view không cần phone, dùng **output profile tối thiểu** ngay ở request/response, không coi display:none là data minimization.
+On small screens, CSS may hide a phone column while the API still fetches it. If mobile view does not need phone, use a **minimal output profile** in the request/response rather than treating `display:none` as data minimization.
 
-### 23.4. Desktop app và native integrations
+### 23.4. Desktop apps and native integrations
 
-Clipboard manager, notification center, file dialog, debug console và crash dumps có thể giữ bản sao. Quyền raw của một desktop app cần phạm vi, kênh, logging và endpoint riêng như các client khác.
+Clipboard managers, notification centers, file dialogs, debug consoles, and crash dumps can retain copies. A desktop app's raw access needs scoping, channel controls, logging, and separate endpoints like any other client.
 
-## 24. SSR, hydration, HTML source và prefetch
+## 24. SSR, hydration, HTML source, and prefetch
 
-Trong ứng dụng server-side rendering (SSR), dữ liệu có thể xuất hiện trong:
+In server-side rendering (SSR) applications, data can appear in:
 
-- HTML được render ban đầu.
-- Script bootstrap hoặc serialized initial state.
-- Data fetching payload để hydration.
+- Initially rendered HTML.
+- Bootstrap scripts or serialized initial state.
+- Data-fetching payloads for hydration.
 - Streaming HTML chunks.
-- Prefetch cache, router data và preview metadata.
-- Edge cache hoặc CDN.
-- Error/diagnostic page.
+- Prefetch caches, router data, and preview metadata.
+- Edge caches or CDNs.
+- Error/diagnostic pages.
 
-### 24.1. HTML ban đầu đã chứa raw là rò
+### 24.1. Raw in initial HTML is a leak
 
-Một UI có thể thay số thật bằng ****** sau hydration, nhưng raw đã nằm trong HTML đầu tiên và có thể được “View Source” hoặc edge cache giữ lại. Server render **masked representation từ đầu**, không render raw rồi thay ở client.
+A UI might replace the real number with `******` after hydration, yet raw already sat in the initial HTML and can be captured by "View Source" or edge caches. The server must render the **masked representation from the start**, not render raw and replace it on the client.
 
-### 24.2. Dữ liệu trong script hydration
+### 24.2. Data in hydration scripts
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~html
 <script>
@@ -1151,27 +1151,27 @@ Ví dụ cần tránh:
 </script>
 ~~~
 
-Dù component chỉ hiển thị ******4567, rawPhone vẫn nằm trong source. Chỉ serialize DTO phù hợp với quyền người nhận, hoặc bỏ hoàn toàn field không cần.
+Even if the component renders `******4567`, `rawPhone` is in the source. Serialize only the DTO matching recipient permissions, or omit unnecessary fields completely.
 
-### 24.3. Prefetch và router cache
+### 24.3. Prefetch and router cache
 
-Một trang danh sách có thể prefetch trang chi tiết chứa raw trước khi user bấm reveal. Nếu raw chỉ được phép trong workflow có điều kiện, prefetch đó vượt scope. Không tự prefetch raw endpoints hoặc cache quyền theo phiên khác.
+A list page might prefetch a detail page containing raw data before the user clicks reveal. If raw is permitted only in a conditional workflow, prefetching exceeds scope. Do not auto-prefetch raw endpoints or share permission-scoped caches across sessions.
 
-### 24.4. Caching tại CDN
+### 24.4. Caching at CDNs
 
-Một response đã mask cho support không nên bị phục vụ nhầm cho operator và ngược lại. Với dữ liệu cá nhân nhạy cảm, cần kiểm tra headers, cache key/Vary, authentication boundary và không public-cache responses theo user. No-store có thể thích hợp nhưng phải test hiệu quả thực trong topology.
+A response masked for support must not be mistakenly served to an operator and vice versa. For sensitive personal data, verify headers, cache keys/`Vary`, authentication boundaries, and avoid public-caching user-scoped responses. `no-store` may be appropriate, but its real effect must be tested across the topology.
 
-### 24.5. Bot/link preview
+### 24.5. Bot/link previews
 
-Một URL nội bộ được dán vào chat có thể tạo preview title, snippet hoặc OG image. Preview có thể do bot/third-party service fetch với quyền khác. Không đưa phone/address/raw note vào metadata render, dù text chính đã mask.
+An internal URL pasted into chat can generate a preview title, snippet, or OG image. Previews may be fetched by bots/third-party services with different permissions. Do not include phones/addresses/raw notes in rendered metadata, even when main body text is masked.
 
-## 25. Search, filter, sort và autocomplete có thể làm lộ giá trị ẩn
+## 25. Search, filter, sort, and autocomplete can expose hidden values
 
-Một field bị mask trong UI nhưng được dùng trong SEARCH/FILTER có thể tiết lộ thông tin.
+A field masked in the UI but allowed in `SEARCH`/`FILTER` can reveal information.
 
-### 25.1. Suy ngược qua filter
+### 25.1. Reverse inference via filters
 
-Nếu không được đọc risk_score nhưng được thử:
+If not permitted to read `risk_score`, trying:
 
 ~~~text
 GET /customers?risk_score_gt=50
@@ -1180,159 +1180,159 @@ GET /customers?risk_score_gt=80
 GET /customers?risk_score_gt=90
 ~~~
 
-Người gọi có thể suy một record thuộc khoảng nào từ COUNT hoặc danh sách ID. Masking trên cell risk_score không giải quyết kênh suy luận này.
+allows a caller to infer which range a record falls into from `COUNT` or the ID list. Masking the `risk_score` cell does not close this inference channel.
 
 ### 25.2. Autocomplete
 
-Một ô tìm kiếm số điện thoại có thể trả gợi ý “0901...4567” hoặc full contact mặc dù bảng kết quả chỉ hiện masked. Suggestion endpoint cần cùng authorization, purpose, field allowlist và giới hạn query.
+A phone search box might return suggestions like `"0901...4567"` or full contacts even though the result table shows masked values. Suggestion endpoints require the same authorization, purpose, field allowlist, and query limits.
 
-### 25.3. Sort và order
+### 25.3. Sort and ordering
 
-Sắp xếp theo giá trị chưa được phép đọc có thể tiết lộ thứ tự hoặc phân nhóm. Nếu một field bị ẩn, quyền SORT/FILTER/AGGREGATE không được cấp ngầm qua quyền VIEW record.
+Sorting by an unauthorized value can reveal relative ordering or grouping. If a field is hidden, `SORT`/`FILTER`/`AGGREGATE` permissions must not be implicitly granted via `VIEW` record permission.
 
-### 25.4. Search result snippets và highlights
+### 25.4. Search result snippets and highlights
 
-Search engine có thể đưa đoạn trích free text vào highlight. Cần áp ACL/label ở index/query/output, không chỉ che một cột trong bảng HTML.
+Search engines can include free-text excerpts in highlights. Enforce ACLs/labels at index/query/output time, not merely by masking one column in an HTML table.
 
-### 25.5. Copy/export search results
+### 25.5. Copying/exporting search results
 
-Một nút “Export all search results” phải tái áp scope và output profile ở server, không sử dụng dữ liệu raw nội bộ của search job. Bulk export là action riêng.
+An "Export all search results" button must reapply scope and output profiles on the server rather than using internal raw search job data. Bulk export is a separate action.
 
-## 26. Tables, pagination, virtualization và cell renderers
+## 26. Tables, pagination, virtualization, and cell renderers
 
-Các bảng dữ liệu lớn thường dùng virtualization và grid libraries; các thành phần này có thể giữ toàn bộ records trong client state rồi render một tập cột.
+Large data tables often use virtualization and grid libraries; these components may hold entire records in client state while rendering only a subset of columns.
 
-### 26.1. Virtualization không phải minimization
+### 26.1. Virtualization is not minimization
 
-Một grid chỉ render 30 dòng nhưng JS data source chứa 10.000 records raw vẫn là dữ liệu đã được chuyển đến client. Server pagination/filter/projection theo quyền mới giảm tập dữ liệu nhận.
+A grid rendering 30 rows while its JS data source holds 10,000 raw records has still transferred that data to the client. Server-side pagination/filtering/projection per permission actually reduces received datasets.
 
-### 26.2. Hidden columns và column chooser
+### 26.2. Hidden columns and column choosers
 
-Một bảng có “Hide column” hoặc “Columns settings” thường vẫn giữ raw data của cột ẩn. Nếu một field không được phép, **không đưa field vào dataset của client**; cấm hiển thị bằng UI không đủ.
+Tables with "Hide column" or "Columns settings" usually still hold raw data for hidden columns. If a field is unauthorized, **do not include the field in the client dataset**; hiding display in the UI is insufficient.
 
-### 26.3. Sorting và CSV từ grid
+### 26.3. Sorting and CSV from grids
 
-Nhiều thư viện có tính năng export tự động lấy **internal row model** chứ không lấy rendered text. Một ô hiển thị ******4567 nhưng CSV chứa 0901234567 là đường rò phổ biến. Export phải gọi server-side endpoint thực thi quyền và schema riêng.
+Many libraries have auto-export features reading the **internal row model** rather than rendered text. A cell showing `******4567` while CSV exports `0901234567` is a common leak path. Exports must call a server-side endpoint enforcing separate permissions and schemas.
 
-### 26.4. Empty-state và counts
+### 26.4. Empty states and counts
 
-“Có 1 khách trùng số điện thoại” có thể tiết lộ tồn tại của record không thuộc quyền. Record-level authorization phải áp cả count, empty-state, pagination total và tooltip.
+"1 customer matched this phone number" can disclose the existence of an unauthorized record. Record-level authorization must apply to counts, empty states, pagination totals, and tooltips.
 
 ### 26.5. Component reuse
 
-Một PhoneCell tái sử dụng ở support, delivery và BI không nên tự chọn quyền dựa trên tên trang. Nó chỉ render representation đã được API phê duyệt; policy thuộc nguồn quyết định đáng tin.
+A `PhoneCell` reused across support, delivery, and BI should not choose permissions based on page names. It only renders the representation approved by the API; policy belongs to the trusted decision source.
 
-## 27. In ấn, PDF, CSV, XLSX, báo cáo và screenshot
+## 27. Printing, PDF, CSV, XLSX, reports, and screenshots
 
-UI masking thường bị bỏ qua khi người dùng xuất hoặc in dữ liệu.
+UI masking is frequently bypassed when users export or print data.
 
-### 27.1. Print CSS không đủ
+### 27.1. Print CSS is insufficient
 
-Nếu trang đã giữ raw trong DOM rồi CSS @media print che nội dung, raw vẫn có thể nằm trong HTML, các export khác hoặc PDF generator. Để phát bản in chính thức, server nên tạo **bản đã giảm dữ liệu theo quyền**.
+If a page holds raw data in the DOM and `@media print` CSS hides it, raw may still sit in HTML, other exports, or PDF generators. For official printouts, the server should generate an **authorized data-reduced version**.
 
-### 27.2. PDF cần redaction thật khi phát hành
+### 27.2. PDFs require true redaction upon release
 
-Một PDF có hình chữ nhật đen trên text vẫn có thể chứa text layer, annotation, metadata, attachments hoặc các bản trước trong version history. Phải kiểm tra output sau redaction qua text extraction và visual review bằng công cụ phù hợp. **UI overlay không làm sạch file**.
+A PDF with a black rectangle over text may still contain the text layer, annotations, metadata, attachments, or earlier versions in version history. Verify output after redaction via text extraction and visual inspection using appropriate tools. **UI overlays do not sanitize files.**
 
-### 27.3. CSV và Excel
+### 27.3. CSV and Excel
 
-Một nút export có thể tạo:
+An export button might produce:
 
 ~~~csv
 order_ref,status,masked_phone
 ORD-DEMO-2048,IN_DELIVERY,******4567
 ~~~
 
-Nếu người nhận chỉ được xem masked, export cũng không được chứa cột raw_phone ẩn hoặc worksheet nội bộ. Cần kiểm tra file bytes, hidden sheets, formulas, metadata và export libraries.
+If the recipient is only allowed masked views, the export must also exclude hidden `raw_phone` columns or internal worksheets. Inspect file bytes, hidden sheets, formulas, metadata, and export libraries.
 
-### 27.4. Quyền VIEW và EXPORT không đồng nghĩa
+### 27.4. `VIEW` and `EXPORT` permissions are not equivalent
 
-Ngay cả khi một delivery operator được quyền xem raw phone trong app để gọi khách, chưa chắc họ được phép tải toàn bộ phone list. Export tạo bản sao có retention và người nhận khác; ABAC cần quyết định action riêng.
+Even if a delivery operator may view raw phone in the app to call a customer, they are not necessarily allowed to download the entire phone list. Exports create copies with different retention and recipients; ABAC must evaluate the separate action.
 
-### 27.5. Screenshot và screen recording
+### 27.5. Screenshots and screen recording
 
-Khi raw đã được reveal cho người có quyền, app không thể bảo đảm tuyệt đối ngăn chụp/ghi lại. Một số môi trường quản lý thiết bị có controls bổ sung, nhưng chúng không thay authorization và minimization. Tránh lời hứa “không thể chụp màn hình” nếu chưa kiểm chứng trên mọi nền tảng.
+Once raw is revealed to an authorized user, the app cannot absolutely prevent capturing or recording it. Managed device environments may offer additional controls, but they do not replace authorization and minimization. Avoid promising "screenshots are impossible" unless verified across all platforms.
 
-## 28. Screen sharing, call center, kiosk và không gian dùng chung
+## 28. Screen sharing, call centers, kiosks, and shared spaces
 
-UI masking đặc biệt hữu ích khi nhiều người có thể nhìn màn hình: hỗ trợ trực tiếp, call center, quầy giao dịch, trình chiếu nội bộ hoặc thiết bị dùng chung.
+UI masking is especially helpful when multiple people can view a screen: in-person support, call centers, service counters, internal presentations, or shared devices.
 
 ### 28.1. Shoulder surfing
 
-Một người đứng gần có thể đọc dữ liệu nhạy cảm trên màn hình. Mask mặc định và reveal có thời hạn có thể giảm thời gian phơi nhiễm, nhưng cũng cần các biện pháp vật lý/phòng làm việc phù hợp.
+A bystander can read sensitive data off a screen. Default masking and time-limited reveals reduce exposure time, though physical/workspace measures are also needed.
 
 ### 28.2. Screen-share mode
 
-Một số ứng dụng cung cấp “chế độ chia sẻ màn hình”: mặc định ẩn fields nhạy cảm hoặc ngăn reveal trong phiên share. Tuy nhiên, ứng dụng không phải lúc nào phát hiện mọi loại screen sharing; không xem phát hiện trạng thái share là boundary an toàn.
+Some applications offer a "screen-share mode": hiding sensitive fields by default or disabling reveals during sharing. However, apps cannot always detect every type of screen sharing; do not treat share-state detection as a security boundary.
 
-### 28.3. Kiosk/shared terminal
+### 28.3. Kiosks/shared terminals
 
-Cần xem inactivity timeout, logout, auto-hide, xóa state, browser cache, clipboard, local downloads, session lock và quyền quản trị. UI masking không giải quyết session của người dùng trước còn hiệu lực khi người sau sử dụng máy.
+Consider inactivity timeouts, logout, auto-hide, state clearing, browser cache, clipboard, local downloads, session locks, and administrative privileges. UI masking does not fix a previous user's active session left open for the next user.
 
-### 28.4. Call center và đọc to giá trị
+### 28.4. Call centers and reading values aloud
 
-Agent đôi khi cần đọc một phần identifier để xác minh. Nên quy định **phần được phép đọc qua lời nói** và phương thức xác minh an toàn hơn khi có thể. Không phải vì UI cho reveal raw thì agent được đọc to mọi trường cho bất kỳ ai gọi.
+Agents sometimes need to read part of an identifier for verification. Define **which portions may be spoken aloud** and use safer verification methods when possible. Just because the UI allows raw reveal does not mean an agent may read every field aloud to any caller.
 
-## 29. Thiết kế masking phải bảo toàn ngữ nghĩa và chất lượng dữ liệu
+## 29. Masking design must preserve semantics and data quality
 
-Che giá trị không đúng cách có thể khiến người dùng đưa ra quyết định sai.
+Improperly masking values can cause users to make wrong decisions.
 
-### 29.1. Phần cuối trùng nhau
+### 29.1. Colliding suffixes
 
-Hai người có cùng bốn số cuối có thể cùng hiện ******4567. Không dùng masked phone làm khóa duy nhất cho thao tác merge, chọn người nhận hoặc xác minh danh tính.
+Two people with the same last four digits will both appear as `******4567`. Never use a masked phone as a unique key for merging, selecting recipients, or identity verification.
 
-### 29.2. Nhầm masked với giá trị thật
+### 29.2. Confusing masked with real values
 
-Form hiển thị a***@example.test nhưng không ghi “đã che” có thể khiến người dùng nghĩ email bị lỗi và sửa sai. Cần nhãn, trạng thái và hướng dẫn phù hợp.
+A form showing `a***@example.test` without a "masked" label can mislead users into thinking the email is corrupted and overwriting it. Provide clear labels, states, and guidance.
 
-### 29.3. Không tự mask số liệu nghiệp vụ quan trọng
+### 29.3. Do not mask critical operational figures
 
-Một cảnh báo tài chính cần hiển thị số tiền chính xác cho người được phép; che thành ****** có thể làm hỏng thao tác đối soát. Quyền/chi tiết phải gắn với task. Có thể tách view tài chính được phân quyền cao thay vì mask vô điều kiện.
+A financial alert must display exact amounts to authorized users; masking them as `******` can break reconciliation. Detail/access must align with the task. Separate high-privilege financial views instead of unconditional masking.
 
-### 29.4. Unicode và ký tự đa byte
+### 29.4. Unicode and multi-byte characters
 
-Email/name có thể chứa ký tự kết hợp hoặc emoji; việc cắt JavaScript string theo code unit có thể làm hỏng grapheme. Nếu cần mask theo ký tự hiển thị, dùng Unicode-aware segmentation phù hợp thư viện/stack. Test tiếng Việt có dấu, tên ghép, ký tự RTL và các dạng normalization.
+Emails/names may contain combining characters or emojis; slicing JavaScript strings by code unit can corrupt graphemes. If masking by visible characters, use Unicode-aware segmentation appropriate for the library/stack. Test accented Vietnamese text, compound names, RTL characters, and normalization forms.
 
-### 29.5. Locale và dấu phân cách
+### 29.5. Locale and separators
 
-Số tài khoản, địa chỉ và phone có thể được format khác nhau theo quốc gia. Một mask chuẩn phải xác định canonical source và display locale, không lấy dấu cách hoặc dấu gạch làm bằng chứng cấu trúc cố định.
+Account numbers, addresses, and phones may be formatted differently by country. Proper masking must define the canonical source and display locale rather than assuming spaces or hyphens indicate fixed structure.
 
-### 29.6. Không dùng masked text để đối soát nguồn
+### 29.6. Do not use masked text to reconcile sources
 
-Để xác minh độ chính xác hoặc xử lý correction, người có thẩm quyền có thể cần bản gốc trong workflow tin cậy. Không dùng “******4567” làm giá trị chuẩn để so với nguồn.
+To verify accuracy or process corrections, authorized personnel may need the original in a trusted workflow. Do not use `"******4567"` as a canonical comparison value against the source.
 
-## 30. Security/privacy review cho nút Reveal
+## 30. Security/privacy review for a Reveal button
 
-Trước khi thêm nút hiển thị raw value, một privacy review nên trả lời:
+Before adding a button to display raw values, a privacy review should answer:
 
-1. Vì sao người dùng phải thấy bản rõ thay vì chỉ masked/status?
-2. Actor và record scope có thể xác minh ở server không?
-3. Có cần ticket, case, JIT approval hoặc bước xác minh bổ sung không?
-4. Field có nghĩa vụ xử lý/hiển thị đặc biệt không?
-5. Có thể dùng tác vụ thay thế không cần tiết lộ raw, như **click-to-call** qua dịch vụ được kiểm soát, trong phạm vi được phép?
-6. Ai là recipient của dữ liệu raw, có SDK/analytics/extension nào nhận bản sao không?
-7. Raw được phép hiển thị bao lâu và trong trạng thái UI nào?
-8. Có được COPY/PRINT/EXPORT raw không?
-9. Nếu quyền bị thu hồi trong lúc reveal, UI/backend hành xử ra sao?
-10. Audit cần ghi gì mà không nhân bản bí mật?
-11. Rủi ro lộ trong screenshot, screen share, history và clipboard đã được cân nhắc chưa?
-12. Có cơ chế kiểm thử ở mobile, web, SSR, offline và error paths không?
+1. Why must the user see plaintext instead of masked/status?
+2. Can actor and record scope be verified on the server?
+3. Is a ticket, case, JIT approval, or additional verification step required?
+4. Does the field carry special processing/display obligations?
+5. Can an alternative action avoid disclosing raw, such as **click-to-call** through a controlled service within permitted scope?
+6. Who is the recipient of the raw data, and do any SDKs/analytics/extensions receive copies?
+7. How long may raw be displayed, and in which UI states?
+8. Are `COPY`/`PRINT`/`EXPORT` of raw allowed?
+9. If permission is revoked during reveal, how do UI and backend behave?
+10. What should auditing record without duplicating secrets?
+11. Have risks of exposure in screenshots, screen shares, history, and clipboard been considered?
+12. Are there tests across mobile, web, SSR, offline, and error paths?
 
-### 30.1. Click-to-call là một phương án cần đánh giá
+### 30.1. Click-to-call is an option to evaluate
 
-Nếu nhiệm vụ chỉ là gọi khách, ứng dụng có thể điều khiển một dịch vụ gọi trong vùng tin cậy thay vì gửi phone bản rõ vào UI. Nhưng dịch vụ gọi vẫn xử lý dữ liệu cá nhân, cần quyền, purpose, logging, provider review và retention; không tự coi đó là “không xử lý dữ liệu”.
+If the task is only to call a customer, the application can trigger a calling service inside a trusted zone instead of sending the plaintext phone to the UI. However, the calling service still processes personal data and requires authorization, purpose, logging, provider review, and retention; do not treat it as "not processing data."
 
-### 30.2. Một bước “confirm” không tạo quyền
+### 30.2. A "confirm" step does not create permission
 
-Hiện modal “Bạn chắc chắn muốn xem?” có thể giảm thao tác nhầm, nhưng nếu backend không kiểm tra quyền thì đó chỉ là UX friction. Phải có quyết định server-side.
+Showing an "Are you sure you want to view?" modal may reduce accidental clicks, but without backend permission checks it is merely UX friction. A server-side decision is required.
 
-### 30.3. Break-glass khác Reveal thông thường
+### 30.3. Break-glass differs from standard Reveal
 
-Truy cập khẩn trong điều tra không nên được cấp bằng một nút show password chung. Cần scope, case ID, thẩm quyền, hạn sử dụng, enhanced audit và hậu kiểm; không hạ classification toàn nguồn.
+Emergency investigation access should not be granted via a generic show-password button. It requires scope, case ID, authority, expiration, enhanced audit, and post-review; do not downgrade classification across the entire source.
 
-## 31. React: mô hình reveal tạm thời và xử lý thất bại
+## 31. React: temporary reveal model and failure handling
 
-Mẫu TSX sau sử dụng server-returned masked value; chỉ gọi endpoint raw sau khi người dùng bấm Reveal. Đây là **mẫu UI minh họa**, cần điều chỉnh security controls, error mapping, HTTP headers và business policies trước production.
+The following TSX sample uses the server-returned masked value and only calls the raw endpoint when the user clicks Reveal. This is an **illustrative UI pattern**; adjust security controls, error mapping, HTTP headers, and business policies before production.
 
 ~~~tsx
 import { useEffect, useRef, useState } from "react";
@@ -1437,68 +1437,68 @@ export function SensitivePhoneDisplay(props: Props) {
     : raw;
 
   return (
-    <section aria-label="Số liên hệ">
+    <section aria-label="Contact number">
       <span aria-label={raw === null
-        ? "Số điện thoại đã che một phần"
-        : "Số điện thoại đầy đủ đang hiển thị"}>
+        ? "Partially masked phone number"
+        : "Full phone number currently displayed"}>
         {visibleValue}
       </span>
 
       {raw === null && props.contact.revealAvailable && (
         <button type="button" onClick={reveal} disabled={loading}>
-          {loading ? "Đang xác minh…" : "Hiển thị số đầy đủ"}
+          {loading ? "Verifying…" : "Show full number"}
         </button>
       )}
 
       {raw !== null && (
         <button type="button" onClick={hide}>
-          Ẩn số điện thoại
+          Hide phone number
         </button>
       )}
 
       {expiresAt !== null && (
-        <small>Thông tin đầy đủ chỉ hiển thị tạm thời.</small>
+        <small>Full details are displayed temporarily.</small>
       )}
 
       {errorCode !== null && (
-        <p role="status">Không thể hiển thị lúc này.</p>
+        <p role="status">Unable to display right now.</p>
       )}
     </section>
   );
 }
 ~~~
 
-### 31.1. Giới hạn của ví dụ
+### 31.1. Limitations of the example
 
-- Phải bổ sung CSRF protection phù hợp session và request authentication thực.
-- Props orderRef/ticketRef cần được kiểm tra trên server; reasonCode không cấp quyền.
-- Cần tránh response raw bị APM/logging/caching capture.
-- Client code không thể bảo đảm xóa byte raw khỏi heap.
-- Nếu component unmount khi request đang pending, cần AbortController hoặc cơ chế hủy/ignore stale response.
-- Nếu user đổi tenant, role, tab, session hoặc page, phải hủy/hide và backend revalidate.
-- Đoạn code không áp **visibilitychange**, nên với sản phẩm nhạy cảm cần thêm chính sách hide khi background.
-- Thời hạn 30.000 ms là ví dụ UX, không phải ngưỡng bắt buộc của tổ chức.
-- Server vẫn phải bảo đảm expiry, quyền và scope; không dựa vào Date.now của client để cấp hoặc thu hồi quyền.
+- Session-appropriate CSRF protection and real request authentication must be added.
+- Props `orderRef`/`ticketRef` must be checked on the server; `reasonCode` does not grant permission.
+- Prevent raw responses from being captured by APM/logging/caching.
+- Client code cannot guarantee clearing raw bytes from the heap.
+- If the component unmounts while a request is pending, use `AbortController` or a mechanism to cancel/ignore stale responses.
+- If the user switches tenant, role, tab, session, or page, cancel/hide and revalidate on the backend.
+- This snippet does not handle `visibilitychange`, so sensitive products should add a policy to hide when backgrounded.
+- The 30,000 ms duration is a UX example, not a mandatory organizational threshold.
+- The server must still enforce expiry, permissions, and scope; do not rely on client `Date.now` to grant or revoke permissions.
 
-### 31.2. Cần cải tiến chống race
+### 31.2. Race-condition protections needed
 
-Giả sử user bấm Reveal đơn A rồi chuyển sang đơn B trước khi response đến. Nếu response A được gán vào state B, UI có thể lộ phone sai record. Giải pháp: hủy request, dùng request token/generation và xác minh orderRef hiện hành trước setRaw. Đây là bug UI có hệ quả privacy, cần test.
+Suppose a user clicks Reveal on Order A and switches to Order B before the response arrives. If Response A is written into Order B's state, the UI could expose the wrong record's phone. Solution: abort requests, use a request token/generation, and verify the current `orderRef` before `setRaw`. This is a UI bug with privacy consequences and must be tested.
 
-### 31.3. Tránh raw trong error object
+### 31.3. Avoid raw in error objects
 
-Không log response.json(), request URL có secret, hoặc raw value vào console.error. Một telemetry SDK có thể tự thu error context; test cấu hình và error boundaries.
+Do not log `response.json()`, request URLs with secrets, or raw values to `console.error`. Telemetry SDKs may automatically capture error context; test configurations and error boundaries.
 
-### 31.4. Xử lý accessibility khi hết hạn
+### 31.4. Handling accessibility on expiration
 
-Tự hide không nên làm focus đột ngột hoặc đọc to raw. Cần thông báo trạng thái vừa đủ và cho người dùng biết vì sao số bị ẩn lại, nhưng không vô tình nói số đầy đủ qua aria-live.
+Auto-hiding should not abruptly move focus or read raw aloud. Announce the status appropriately so users know why the number was hidden again, without accidentally speaking the full number via `aria-live`.
 
-## 32. API contract tests và giới hạn của TypeScript type
+## 32. API contract tests and limits of TypeScript types
 
-TypeScript cho static contract ở client; nó không tự biến JSON mạng thành dữ liệu không có trường bị cấm.
+TypeScript provides a static contract on the client; it does not magically strip prohibited fields from network JSON.
 
-### 32.1. Kiểm tra response shape thực
+### 32.1. Checking actual response shape
 
-Với endpoint masked, kỳ vọng:
+For a masked endpoint, expect:
 
 ~~~json
 {
@@ -1508,75 +1508,75 @@ Với endpoint masked, kỳ vọng:
 }
 ~~~
 
-Không chỉ assert maskedPhone exists, mà còn assert những đường sau **không có**: recipientPhone, rawPhone, paymentSecret, shippingAddress, hidden nested fields, debug fields và raw data trong headers.
+Do not assert only that `maskedPhone` exists; also assert that these paths are **absent**: `recipientPhone`, `rawPhone`, `paymentSecret`, `shippingAddress`, hidden nested fields, debug fields, and raw data in headers.
 
-### 32.2. Không để debug serializer leak
+### 32.2. Prevent debug serializer leaks
 
-Một backend có thể thêm fields: _internal, data, debugPayload, rawEntity vào response khi lỗi. Những path này phải nằm ngoài schema allowlist. API test nên xem cả 4xx/5xx và trace.
+A backend might add `_internal`, `data`, `debugPayload`, or `rawEntity` fields on errors. These paths must stay outside the schema allowlist. API tests should cover 4xx/5xx responses and traces.
 
-### 32.3. Kiểm tra GraphQL theo field resolver
+### 32.3. Checking GraphQL per field resolver
 
-Một API GraphQL chỉ mask recipientPhone ở order query chính có thể để lộ qua customer, nested delivery, exports hoặc fragments. Cần field authorization và response tests mọi đường phổ biến.
+A GraphQL API that masks `recipientPhone` on the main order query might expose it through `customer`, nested `delivery`, `exports`, or fragments. Field authorization and response tests are needed across all common paths.
 
-### 32.4. Không dùng CSS test làm security test duy nhất
+### 32.4. Do not use CSS tests as the sole security test
 
-Snapshot test chỉ thấy text ******4567 trong UI là chưa đủ. Phải kiểm tra **network payload và mọi sink**. Nếu response chứa raw nhưng component che đúng, security test phải thất bại.
+Snapshot tests confirming `******4567` appears in the UI are insufficient. Inspect **network payloads and every sink**. If the response contains raw even when the component hides it properly, the security test must fail.
 
-## 33. Test matrix: từ field đến luồng xử lý
+## 33. Test matrix: from field to workflow
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Support đúng ticket xem đơn | Masked phone, chỉ field được duyệt |
-| Support sai ticket hoặc tenant | Deny record, không lộ số cuối |
-| Operator đúng vận đơn active | Raw đúng trường khi policy cần |
-| Operator hết assignment | Reveal bị từ chối hoặc hết hiệu lực |
-| Analyst mở bảng BI | Không có phone, kể cả masked nếu không cần |
-| User role thấp bấm nút Reveal qua API | Server từ chối |
-| Client sửa revealAvailable=true | Không tạo quyền raw |
-| Client sửa reasonCode thành SECURITY_AUDIT | Không tạo quyền |
-| Masking function lỗi/phone ngắn | Không fallback raw |
-| Server thêm rawPhone vào JSON | Schema/test phát hiện |
-| UI dùng CSS blur trên raw phone | Test network/state phát hiện raw |
-| React state chứa raw trước khi reveal | Thất bại mục tiêu masked-only |
-| Response SSR có raw trong HTML | Test source/hydration fail |
-| Service worker cache raw reveal | Test cache handling và expiry |
-| User đổi record khi request đang chạy | Không hiển thị raw của record cũ |
-| User logout khi đang reveal | Raw hidden, API quyền bị thu hồi |
-| Client background/mở app switcher | Theo platform policy không show trái mục đích |
-| Button Copy masked | Clipboard chứa masked, không raw |
-| Button Copy raw không có quyền | Bị chặn |
-| Export CSV/XLSX từ masked table | Không chứa raw ở column/hidden sheet |
-| Print/PDF có overlay che | Kiểm tra text layer, metadata và bản xuất |
-| Filter theo phone đầy đủ không có quyền | Không suy giá trị trái policy |
-| Autocomplete có raw values | Test phát hiện và chặn |
-| Log/API error chứa raw phone | Sentinel test fail |
-| APM/session replay ghi DOM raw | Phát hiện và disable/biến đổi phù hợp |
-| Guest mở specific-recipient link | Không đọc được nếu không thuộc scope |
-| Cached raw response phục vụ support | Không được |
-| Thay field label Internal→Confidential | Output profiles và cache được review |
-| User đổi role/tenant lúc reveal | Quyền được revalidate |
-| Dữ liệu bị xóa ở nguồn | Không còn ở cache/index/export ngoài phạm vi hợp lệ |
-| Restore backup cũ | Reapply label, retention và deletion state |
-| Screen reader đọc field masked | Phản ánh trạng thái mà không lộ raw trước reveal |
-| Mobile notification có phone raw | Phát hiện payload vượt purpose |
-| Client gửi masked placeholder về update | Không overwrite raw field |
-| User không thể xem raw nhưng UI có title attribute | Test DOM phát hiện |
+| Support with matching ticket views order | Masked phone, only approved fields |
+| Support with wrong ticket or tenant | Deny record, do not expose trailing digits |
+| Operator with active assigned shipment | Raw only for fields required by policy |
+| Operator after assignment ends | Reveal denied or expired |
+| Analyst opens BI table | No phone, not even masked if unnecessary |
+| Low-privilege user invokes Reveal via API | Server denies |
+| Client tampers `revealAvailable=true` | Does not grant raw permission |
+| Client tampers `reasonCode` to `SECURITY_AUDIT` | Does not grant permission |
+| Masking function fails / short phone | Does not fall back to raw |
+| Server adds `rawPhone` to JSON | Schema/test detects |
+| UI applies CSS blur on raw phone | Network/state test detects raw |
+| React state holds raw before reveal | Fails masked-only objective |
+| SSR response has raw in HTML | Source/hydration test fails |
+| Service worker caches raw reveal | Cache handling and expiry test detects |
+| User switches record while request in flight | Does not display old record's raw |
+| User logs out during reveal | Raw hidden, API permission revoked |
+| Client backgrounded / opens app switcher | Hidden per platform policy |
+| "Copy masked" button | Clipboard holds masked, not raw |
+| "Copy raw" button without permission | Blocked |
+| Export CSV/XLSX from masked table | No raw in columns or hidden sheets |
+| Print/PDF with covering overlay | Inspect text layer, metadata, and export |
+| Filter by full phone without permission | Cannot infer unauthorized values |
+| Autocomplete returns raw values | Test detects and blocks |
+| Logs/API errors contain raw phone | Sentinel test fails |
+| APM/session replay records raw DOM | Detected and disabled/transformed appropriately |
+| Guest opens recipient-specific link | Unreadable if out of scope |
+| Cached raw response served to support | Disallowed |
+| Field label changes Internal → Confidential | Output profiles and caches reviewed |
+| User switches role/tenant during reveal | Permission revalidated |
+| Source data deleted | Absent from caches/indexes/exports outside valid scope |
+| Old backup restored | Labels, retention, and deletion state reapplied |
+| Screen reader reads masked field | Reflects status without exposing raw before reveal |
+| Mobile notification includes raw phone | Payload exceeding purpose detected |
+| Client sends masked placeholder on update | Does not overwrite raw field |
+| User lacks raw access but UI has `title` attribute | DOM test detects |
 
-### 33.1. Cần cả test dương và test âm
+### 33.1. Both positive and negative tests are required
 
-Chỉ DENY mọi request có thể làm hệ thống không dùng được. Cần chứng minh người có nhiệm vụ nhận **đúng mức dữ liệu cần thiết**, trong khi người khác không thấy. Đối với UI masking, test về usability và accessibility cũng quan trọng như bảo mật.
+Simply returning `DENY` for every request makes the system unusable. Prove that authorized task owners receive the **exact level of data needed**, while others see nothing. For UI masking, usability and accessibility tests are as critical as security tests.
 
-### 33.2. Synthetic sentinel
+### 33.2. Synthetic sentinels
 
-Tạo record giả với số điện thoại 0900004567, mã secret giả FAKE_ONLY_MASKING_SENTINEL_K2X4, địa chỉ giả và tenant A/B. Tìm các giá trị trong HTTP response, HTML source, log, cache, CSV, PDF, notification và telemetry. Không dùng thông tin thật làm sentinel.
+Create fake records with phone `0900004567`, fake secret `FAKE_ONLY_MASKING_SENTINEL_K2X4`, fake addresses, and tenants A/B. Search for these values in HTTP responses, HTML source, logs, caches, CSVs, PDFs, notifications, and telemetry. Never use real data as sentinels.
 
-### 33.3. Test query/copy network không phải OCR
+### 33.3. Test by inspecting network/copies, not OCR
 
-Để kiểm tra raw leak, nên inspect API payload, DOM text/attributes, file bytes, browser storage và log structured data thay vì chỉ chụp hình kiểm tra bằng mắt. Visual review có ích cho UI, nhưng **không đủ chứng minh data minimization**.
+To verify raw leaks, inspect API payloads, DOM text/attributes, file bytes, browser storage, and structured logs rather than merely eyeballing screenshots. Visual review helps UI quality, but **does not prove data minimization**.
 
-## 34. Kiểm thử UI states và khả năng truy cập
+## 34. Testing UI states and accessibility
 
-Một state machine test nên gồm:
+A state-machine test should cover:
 
 ~~~text
 MASKED
@@ -1601,51 +1601,51 @@ MASKED
 MASKED, Reveal disabled or absent
 ~~~
 
-### 34.1. Focus và keyboard
+### 34.1. Focus and keyboard
 
-Test Tab, Enter, Space, Escape nếu thiết kế dùng Escape để hide; test focus sau nút biến mất, screen reader accessible name, keyboard-only workflow và reduced-motion preference nếu có animation.
+Test `Tab`, `Enter`, `Space`, and `Escape` if design uses `Escape` to hide; test focus after a button disappears, screen-reader accessible names, keyboard-only workflows, and `reduced-motion` preferences if animations exist.
 
-### 34.2. Text truncation và locale
+### 34.2. Text truncation and locale
 
-Test số điện thoại có đầu số quốc gia, tên tiếng Việt có dấu, email IDN, giá trị null, chuỗi ngắn, ký tự combining, RTL và tên nhiều từ. Không để thuật toán mask cắt sai Unicode hoặc vô tình trả nguyên local part.
+Test phones with country codes, accented Vietnamese names, IDN emails, null values, short strings, combining characters, RTL text, and multi-word names. Ensure masking algorithms do not corrupt Unicode or accidentally emit full local parts.
 
-### 34.3. Reveal/loading state không nhấp nháy raw
+### 34.3. Reveal/loading states must not flicker raw
 
-Khi request đang pending, UI phải giữ masked. Khi API timeout, không reveal giá trị cũ. Khi chuyển page/record, không giữ raw từ một component instance trong shared state.
+While a request is pending, the UI must remain masked. On API timeout, do not reveal an old value. When switching pages/records, do not retain raw from another component instance in shared state.
 
-### 34.4. Visual regression và security regression khác nhau
+### 34.4. Visual regression vs. security regression
 
-Snapshot test có thể xác nhận layout/label ổn, nhưng phải kèm API/schema/policy tests mới xác nhận không truyền dữ liệu ngoài quyền.
+Snapshot tests verify stable layout/labels, but API/schema/policy tests must accompany them to confirm unauthorized data is never transmitted.
 
-## 35. DLP, telemetry, session replay và lỗi ngoài UI
+## 35. DLP, telemetry, session replay, and leaks outside the UI
 
-Một đội có thể triển khai server-side masking đúng nhưng vẫn phát dữ liệu raw qua công cụ quan sát.
+A team can implement server-side masking properly yet leak raw data through observability tools.
 
-### 35.1. Instrumentation tự động
+### 35.1. Automatic instrumentation
 
-APM SDK, logger, browser error tracker và session replay có thể tự thu:
+APM SDKs, loggers, browser error trackers, and session replay can automatically capture:
 
 - Network request/response bodies.
 - Console logs.
-- DOM/text/value input.
-- URL, navigation context và query parameters.
-- Screen snapshots hoặc replay events.
-- Global application state khi exception.
-- Exception breadcrumbs và debug tags.
+- DOM/text/input values.
+- URLs, navigation context, and query parameters.
+- Screen snapshots or replay events.
+- Global application state on exceptions.
+- Exception breadcrumbs and debug tags.
 
-### 35.2. Mask mặc định ở replay tool chưa chắc đủ
+### 35.2. Default masking in replay tools may not be enough
 
-Cần kiểm chứng SDK trên **phiên bản và cấu hình thực**. Một selector chọn input nhạy cảm có thể bỏ sót contenteditable, custom component, tooltip, canvas hoặc DOM được tạo động. Chính sách tốt hơn là **không đưa raw tới client không cần**, đồng thời cấu hình telemetry giảm dữ liệu theo purpose.
+Verify the SDK on the **actual version and configuration**. A selector targeting sensitive inputs can miss `contenteditable`, custom components, tooltips, `<canvas>`, or dynamically generated DOM. A better policy is **not sending unnecessary raw to the client**, while configuring telemetry to minimize data by purpose.
 
-### 35.3. Không ghi dữ liệu vào lỗi validation
+### 35.3. Do not record data in validation errors
 
-Thay vì:
+Instead of:
 
 ~~~text
 ERROR: Cannot parse recipientPhone=0901234567
 ~~~
 
-Ghi:
+Record:
 
 ~~~json
 {
@@ -1657,52 +1657,52 @@ Ghi:
 }
 ~~~
 
-Không ghi nguyên giá trị raw vào log/alert. Ngay cả field reference, actor/record ID vẫn cần quyền và retention.
+Do not log raw values in logs/alerts. Even field references and actor/record IDs require appropriate access controls and retention.
 
-### 35.4. DLP chỉ là lớp bổ sung
+### 35.4. DLP is only a supplemental layer
 
-Regex hoặc classifier quét payload có thể có false negatives, nhất là ảnh, file nén, obfuscation, Unicode và dữ liệu tùy biến. Không dùng “DLP không cảnh báo” làm bằng chứng server đã giới hạn field đúng.
+Regex or classifiers scanning payloads can have false negatives, especially with images, compressed files, obfuscation, Unicode, and custom formats. Do not treat "no DLP alert" as proof that the server restricted fields properly.
 
-## 36. Masking và data lifecycle: retention, xóa, lineage
+## 36. Masking and data lifecycle: retention, deletion, lineage
 
-Masking hạn chế **hiển thị**, còn retention/deletion quản lý **sự tồn tại và xử lý dữ liệu**. Chúng không thay nhau.
+Masking limits **visibility**, whereas retention/deletion govern **data existence and processing**. They do not replace each other.
 
-### 36.1. Bảng các tài sản có thể chứa raw và masked
+### 36.1. Table of assets that may contain raw and masked data
 
-| Tài sản | Raw/masked có thể tồn tại | Điều cần quản trị |
+| Asset | Where raw/masked may exist | Governance required |
 |---|---|---|
-| Production DB | Raw theo purpose | Quyền, classification, retention và correction |
+| Production DB | Raw per purpose | Access control, classification, retention, and correction |
 | Masked API response | Masked/omitted | Scope, serializer, cache |
-| Reveal response | Raw được cấp tạm | JIT authorization, no-store, audit, TTL |
-| Browser memory | Raw sau reveal | Hide, lifecycle, limitations |
-| Download/export | Bản sao raw hoặc masked | Action/recipient/retention |
-| Log/APM | Raw nếu instrumentation sai | Safe telemetry, cleanup |
-| Search index | Có thể chứa raw field | Index allowlist, ACL và xóa |
-| BI data mart | Raw/aggregate tùy design | Output label, small-group review |
-| Email/chat | Preview/attachment có thể chứa raw | Người nhận, quyền, bản sao |
-| Dev/test | Synthetic hoặc bản raw ngoại lệ | Transform, access, TTL |
-| Backup/archive | Snapshot nguồn và dữ liệu lịch sử | Rotation, restore revalidation |
-| Đối tác/AI provider | Có thể là bản sao/biểu diễn | Purpose, contract, deletion/retention |
+| Reveal response | Temporarily granted raw | JIT authorization, `no-store`, audit, TTL |
+| Browser memory | Raw after reveal | Hide, lifecycle, limitations |
+| Download/export | Raw or masked copies | Action/recipient/retention |
+| Logs/APM | Raw if instrumentation misconfigured | Safe telemetry, cleanup |
+| Search index | May contain raw fields | Index allowlist, ACL, and deletion |
+| BI data mart | Raw/aggregate depending on design | Output label, small-group review |
+| Email/chat | Previews/attachments may hold raw | Recipients, permissions, copies |
+| Dev/test | Synthetic or exceptional raw copies | Transformation, access, TTL |
+| Backup/archive | Source snapshots and historical data | Rotation, restore revalidation |
+| Partners/AI providers | Possible copies/representations | Purpose, contract, deletion/retention |
 
-### 36.2. UI đã mask không làm source tự xóa
+### 36.2. Masked UI does not automatically delete the source
 
-Một yêu cầu deletion hợp lệ hoặc retention expiry phải áp vào dữ liệu thật và những bản sao có thể quản lý, không chỉ đổi giao diện từ raw sang ******.
+A valid deletion request or retention expiry must apply to the real data and manageable copies, not merely switch the UI from raw to `******`.
 
-### 36.3. Restore và replay
+### 36.3. Restore and replay
 
-Sau restore, phải tái áp classification, quyền và deletion state trước khi mở dataset; một backup cũ có thể chứa raw từng được xóa khỏi source. Replay event cũ cũng cần kiểm tra purpose/retention hiện hành.
+After restoring, reapply classification, permissions, and deletion states before opening the dataset; an old backup may contain raw data previously deleted from the source. Replaying old events must also check current purpose/retention.
 
-### 36.4. Masked copies vẫn có lifecycle
+### 36.4. Masked copies still have a lifecycle
 
-Masked phone có thể còn phần nhận diện; dữ liệu dẫn xuất không mặc nhiên Public. Các bản CSV hoặc screenshots được tạo từ masked UI cũng có thể mang nhãn/retention riêng tùy rủi ro và người nhận.
+A masked phone can retain identifying fragments; derived data is not automatically `Public`. CSVs or screenshots created from a masked UI may also carry separate labels/retention depending on risk and recipients.
 
-### 36.5. Legal hold khác quyền hiển thị
+### 36.5. Legal hold differs from display permission
 
-Một bản ghi cần giữ theo nghĩa vụ có thể được bảo quản trong kho hạn chế nhưng không được hiển thị raw cho mọi nhân viên. Hold không phải điều kiện để bỏ qua ABAC hoặc miễn review.
+A record required to be held under an obligation can be preserved in a restricted store without being displayed raw to all staff. A hold is not grounds to bypass ABAC or skip review.
 
-## 37. Label inheritance và review khi output thay đổi
+## 37. Label inheritance and review when output changes
 
-Một luồng data:
+A data flow:
 
 ~~~mermaid
 flowchart LR
@@ -1719,74 +1719,74 @@ flowchart LR
     I --> D
 ~~~
 
-### 37.1. Không hạ label nguồn vì UI che số
+### 37.1. Do not downgrade source labels because the UI masks numbers
 
-Asset raw vẫn chứa phone bản rõ; UI masked là một dạng trình bày. Label nguồn không được thay đổi bằng className hoặc setting giao diện.
+The raw asset still contains plaintext phones; the masked UI is a presentation form. Source labels must not be changed via `className` or UI settings.
 
-### 37.2. Output có thể được đánh giá riêng
+### 37.2. Outputs can be evaluated separately
 
-Một report tổng hợp không chứa direct identifiers có thể được đánh giá mức nhãn khác, nhưng phải xem khả năng suy ngược qua nhóm nhỏ, thời gian, khu vực và dữ liệu phụ.
+An aggregated report without direct identifiers may be assigned a different label level, but re-identification risk via small groups, time, region, and auxiliary data must be assessed.
 
-### 37.3. Khi field label thay đổi
+### 37.3. When field labels change
 
-Nếu trường trước đây Internal được nâng Confidential, các API masked/raw, cache, report, search, export và group sharing có thể cần cập nhật. **Policy ở UI không thể tự sửa mọi bản sao cũ**.
+If a field previously `Internal` is upgraded to `Confidential`, masked/raw APIs, caches, reports, search, exports, and group sharing may require updates. **UI policy cannot automatically fix old copies.**
 
-### 37.4. New fields phải mặc định không xuất
+### 37.4. New fields must default to omitted
 
-Khi entity thêm emergency_contact hoặc identity_document, response DTO/profile cần có allowlist; không tự trả những field mới chỉ vì chúng được serialize mặc định.
+When an entity adds `emergency_contact` or `identity_document`, response DTOs/profiles must use an allowlist; do not automatically return new fields merely because a serializer includes them by default.
 
-## 38. Monitoring và chỉ số hiệu quả UI masking
+## 38. Monitoring and effectiveness metrics for UI masking
 
-| Chỉ số | Điều muốn biết |
+| Metric | What we want to know |
 |---|---|
-| % masked endpoints chỉ trả approved fields | Server-side minimization coverage |
-| Số raw values bị phát qua masked API | Leak defects |
-| Số raw reveal theo role/purpose | Tần suất truy cập bản rõ |
-| Số reveal bị denied vì sai assignment | Quyền theo record hoạt động |
-| Số reveal không có purpose/case được duyệt | Lỗi policy |
-| Tỷ lệ mask failures không fallback raw | Fail-safe correctness |
-| % sensitive fields có output profile | Field governance coverage |
-| Số schema changes chưa review masking | Nguy cơ field drift |
-| Số telemetry/session replay incidents | Bản sao ngoài UI |
-| Số lỗi export chứa raw ngoài quyền | Operation-level enforcement |
-| Số stale raw cache/role-change incidents | Revocation quality |
-| Tỷ lệ các test DOM/network/storage đạt | Technical verification |
-| Mức độ thành công của tác vụ hợp lệ | UI vẫn đủ dữ liệu sử dụng |
-| Tỷ lệ thao tác reveal trong khi screen sharing/kiosk | Cơ hội cải thiện UX/workflow |
-| Số data copies và TTL không có owner | Lifecycle coverage |
+| % of masked endpoints returning only approved fields | Server-side minimization coverage |
+| Number of raw values leaked via masked APIs | Leak defects |
+| Number of raw reveals by role/purpose | Plaintext access frequency |
+| Number of reveals denied due to wrong assignment | Record-level enforcement activity |
+| Number of reveals without approved purpose/case | Policy gaps |
+| Rate of mask failures not falling back to raw | Fail-safe correctness |
+| % of sensitive fields with an output profile | Field governance coverage |
+| Number of schema changes pending masking review | Field drift risk |
+| Number of telemetry/session replay incidents | Out-of-UI copies |
+| Number of export defects containing unauthorized raw | Operation-level enforcement |
+| Number of stale raw cache/role-change incidents | Revocation quality |
+| Pass rate of DOM/network/storage tests | Technical verification |
+| Valid task completion rate | UI retains enough usable data |
+| Rate of reveal actions during screen sharing/kiosk | UX/workflow improvement opportunities |
+| Number of data copies and TTLs lacking owners | Lifecycle coverage |
 
-### 38.1. Không khuyến khích reveal chỉ để tăng KPI
+### 38.1. Do not discourage reveals solely to improve KPIs
 
-Một số hệ thống đo “số lần reveal càng thấp càng tốt”. Chỉ số này có thể hữu ích nhưng không đủ; giảm reveal bằng cách làm hỏng nghiệp vụ hoặc cho raw hiển thị mặc định là sai. Nên đo **data minimization và task success** đồng thời.
+Some systems measure "fewer reveals is better." This metric can be useful but insufficient; reducing reveals by breaking business operations or showing raw by default is wrong. Measure **data minimization and task success** together.
 
-### 38.2. Theo dõi mà không thu thêm raw
+### 38.2. Track without collecting more raw data
 
-Chỉ cần đếm decision/action/field profile và error categories theo scope an toàn; không cần ghi raw phone, screenshot hoặc toàn JSON để biết masking đang hoạt động.
+Counting decisions/actions/field profiles and error categories within a safe scope is enough; do not log raw phones, screenshots, or full JSON just to prove masking works.
 
-## 39. Sự cố: UI hiển thị masked nhưng API trả raw
+## 39. Incident: UI looks masked but API returns raw
 
-Giả sử một bản phát hành thay DTO bằng entity. Support vẫn thấy ******4567 vì component che bằng CSS, nhưng DevTools/API response nhận cả phone và shipping_address, thậm chí một số trường nhạy cảm mới.
+Suppose a release replaces a DTO with an entity. Support still sees `******4567` because the component blurs via CSS, yet DevTools/API responses receive both phone and `shipping_address`, plus newly added sensitive fields.
 
-Quy trình xử lý:
+Response procedure:
 
-1. **Contain:** tắt endpoint/feature, chặn export hoặc triển khai projection fix an toàn.
-2. **Xác minh phạm vi:** API version, roles, tenants, field names, thời điểm và number of requests.
-3. **Tìm các bản sao:** browser/CDN cache, logs/APM, analytics/session replay, exports, email/ticket, screenshots nếu có.
-4. **Đánh giá data classification/C/I/A và nghĩa vụ:** loại nội dung, người nhận, khả năng liên kết, quy mô.
-5. **Phối hợp đầu mối có thẩm quyền:** Data owner, Security, Privacy/Legal và custodian.
-6. **Khắc phục:** DTO allowlist, row/field authorization, purge có căn cứ, thay cache keys, vô hiệu hóa raw telemetry.
-7. **Nếu có secrets thực bị lộ:** xem xét revoke/rotate theo incident response.
-8. **Kiểm thử hồi quy:** API response thực, error paths, grid export, GraphQL, APM và cache.
-9. **Đánh giá bản sao đã phát:** thu hồi/hạn chế/xóa khi có thể, không khẳng định chúng tự biến mất.
-10. **Đóng sự cố có bằng chứng:** ghi điều đã xác minh, hạn chế còn lại và kế hoạch cải tiến.
+1. **Contain:** disable the endpoint/feature, block exports, or deploy a safe projection fix.
+2. **Verify scope:** API versions, roles, tenants, field names, timeframe, and request counts.
+3. **Locate copies:** browser/CDN caches, logs/APM, analytics/session replay, exports, emails/tickets, and screenshots if any.
+4. **Assess classification/C/I/A and obligations:** content types, recipients, linkability, and scale.
+5. **Coordinate authorized leads:** Data owner, Security, Privacy/Legal, and custodians.
+6. **Remediate:** DTO allowlists, row/field authorization, justified purges, cache-key rotation, and disabling raw telemetry.
+7. **If real secrets were exposed:** evaluate revocation/rotation per incident response.
+8. **Regression test:** real API responses, error paths, grid exports, GraphQL, APM, and caches.
+9. **Address distributed copies:** revoke/restrict/delete where possible, without claiming they disappear automatically.
+10. **Close incident with evidence:** document what was verified, remaining limitations, and improvement plans.
 
-**Chỉ thay CSS sang dấu sao không xử lý leak trong API**. Phải sửa data flow tại nguồn phát hành.
+**Merely changing CSS to asterisks does not resolve an API leak.** Fix the data flow at the issuing source.
 
-## 40. Case study xuyên suốt: giao diện hỗ trợ giao hàng
+## 40. End-to-end case study: delivery support interface
 
-### 40.1. Bối cảnh
+### 40.1. Context
 
-Một doanh nghiệp có hệ thống đơn hàng, support portal, delivery app và operations BI. Nguồn chứa:
+An enterprise runs an order system, support portal, delivery app, and operations BI. The source contains:
 
 ~~~text
 order_ref         INTERNAL
@@ -1798,240 +1798,239 @@ payment_secret    RESTRICTED
 customer_note     UNKNOWN_PENDING_REVIEW
 ~~~
 
-Nhãn là minh họa theo rubric được giả định.
+Labels are illustrative under an assumed rubric.
 
-### 40.2. Thiết kế ban đầu
+### 40.2. Initial design
 
-Backend GET /orders/{ref} trả full entity. React grid nhận mọi trường rồi ẩn phone bằng CSS blur, các field khác bằng conditional rendering. Nút CSV export tải raw entity, APM tự log JSON response.
+Backend `GET /orders/{ref}` returns the full entity. The React grid receives all fields and hides phone via CSS blur, and other fields via conditional rendering. The CSV export button downloads the raw entity, and APM auto-logs JSON responses.
 
-Vấn đề:
+Issues:
 
-- Support nhận bản rõ ngoài nhu cầu.
-- Bản ghi tenant khác có thể bị xem nếu query thiếu predicate.
-- UI masking chỉ diễn ra sau khi dữ liệu đã vào browser.
-- Export/telemetry tạo bản sao không cần.
-- Schema thêm field có thể bị rò tự động.
-- Không rõ retention của client cache và file export.
+- Support receives plaintext beyond need.
+- Other tenants' records can be viewed if queries lack predicates.
+- UI masking occurs only after data reaches the browser.
+- Exports/telemetry create unnecessary copies.
+- Schema additions can leak automatically.
+- Retention of client caches and export files is unclear.
 
-### 40.3. Thiết kế theo purpose
+### 40.3. Purpose-based design
 
-| Nhóm | Backend output | Quyền bổ sung | Kênh |
+| Group | Backend output | Additional permissions | Channel |
 |---|---|---|---|
-| Support có ticket | ref, status, phone masked | Reveal khi thật sự cần và được duyệt | Managed support portal |
-| Operator được phân công | ref, status, contact/address cần giao | Không bulk export | Assigned delivery app |
-| Finance | Trường giao dịch được duyệt | Unmask contact thường không cần | Finance portal |
-| Analyst | Tổng hợp ngày/vùng | Không raw drill-down | Approved BI |
-| Người không có quyền | Không trả record | Không reveal | Deny |
+| Support with ticket | ref, status, masked phone | Reveal when genuinely needed and approved | Managed support portal |
+| Assigned operator | ref, status, delivery contact/address | No bulk export | Assigned delivery app |
+| Finance | Approved transaction fields | Contact unmask usually unnecessary | Finance portal |
+| Analyst | Daily/regional aggregates | No raw drill-down | Approved BI |
+| Unauthorized user | Do not return record | No reveal | Deny |
 
 ### 40.4. API contract
 
-Support endpoint trả contactDisplay, không trả rawPhone. Reveal endpoint là action riêng, revalidate ticket và actor; audit chỉ metadata. Query hạn tenant/assignment, serializer allowlist. Analytics không nhận phone dù masked nếu không cần.
+The support endpoint returns `contactDisplay`, never `rawPhone`. The reveal endpoint is a separate action that revalidates the ticket and actor; audit stores metadata only. Queries constrain tenant/assignment, and serializers enforce allowlists. Analytics receives no phone number—even masked—when unnecessary.
 
-### 40.5. Các bước kiểm chứng
+### 40.5. Verification steps
 
-- Network response của support không có rawPhone/secret.
-- DOM và hydration payload không chứa raw trước reveal.
-- Clipboard của nút Copy masked chỉ chứa giá trị masked.
-- CSV/print/PDF không chứa hidden raw columns hoặc text layer.
-- APM không thu raw, kể cả error/retry.
-- Operator sau hết assignment không reveal lại.
-- Data ở backup/warehouse/AI provider có mục đích, nhãn và lifecycle riêng.
-- Cross-tenant request bị deny toàn record.
-- UI accessibility vẫn cho agent hoàn thành tác vụ hợp lệ.
+- Support network responses exclude `rawPhone`/`payment_secret`.
+- DOM and hydration payloads contain no raw prior to reveal.
+- Clipboard from "Copy masked" contains only the masked value.
+- CSV/print/PDF contain no hidden raw columns or text layers.
+- APM captures no raw data, including on errors/retries.
+- Operators after assignment ends cannot re-reveal.
+- Data in backups/warehouses/AI providers has separate purpose, labels, and lifecycles.
+- Cross-tenant requests deny the entire record.
+- UI accessibility still allows agents to complete legitimate tasks.
 
-### 40.6. Kết quả mong muốn
+### 40.6. Expected outcome
 
-Nhóm support giải quyết ticket với ít thông tin hơn, operator vẫn có đúng liên hệ cần giao, và việc raw được cấp trở thành **hành động có quyền và audit** thay vì một hiệu ứng CSS. Đây là cách UI masking đóng góp vào privacy-by-design mà không đánh đổi tính đúng nghiệp vụ.
+Support resolves tickets with less exposure, operators still get the exact contact needed for delivery, and granting raw access becomes an **authorized and audited action** rather than a CSS effect. This is how UI masking contributes to privacy-by-design without sacrificing business correctness.
 
-## 41. Anti-pattern và cách khắc phục
+## 41. Anti-patterns and fixes
 
-| Anti-pattern | Rủi ro | Cách đúng hơn |
+| Anti-pattern | Risk | Better approach |
 |---|---|---|
-| API trả raw rồi CSS blur | Raw đã tới client | Server-side masked DTO |
-| Đặt raw trong hidden span | DOM vẫn chứa | Không render/không gửi raw trước quyền |
-| Dùng aria-hidden để bảo vệ dữ liệu | ARIA không là access control | Field policy tại server |
-| Tooltip/title chứa raw | Hover/DOM leak | Dùng masked text |
-| String raw trong React props | DevTools/state có raw | Mask ở backend trước response |
-| Mask bằng regex client | Raw đã đến client, regex bỏ sót | Trusted transform/allowlist |
-| Coi ******4567 là vô danh | Linkability | Đánh giá output và recipient |
-| Mask payment_secret rồi gửi | Secret vẫn bị xử lý ở nơi không cần | Deny/omit |
-| Masked phone dùng làm ID duy nhất | Nhiều bản ghi trùng suffix | Opaque record key + authorization |
-| Dùng masked string để UPDATE | Ghi đè dữ liệu gốc | Patch riêng field thật sự đổi |
-| Nút reveal chỉ set show=true | Không có permission gate | Server-side reveal endpoint |
-| Chỉ hiển thị modal confirm | UX thay vì authorization | Verify actor/purpose/record |
-| Reveal raw dùng GET cacheable | Raw có thể bị cache | Endpoint/headers/scope phù hợp |
-| Lưu raw trong localStorage | Persist không kiểm soát | Tránh lưu raw ở client |
-| Raw trong SSR initial state | View Source/edge leak | Render masked từ server |
-| Virtualized grid với full rows | Client vẫn nhận mọi dữ liệu | Server filter/projection |
-| Ẩn column nhưng export raw | CSV/Excel leak | Export profile theo quyền |
-| Print CSS overlay | PDF có text gốc | Redaction/export tại server |
-| Screen reader đọc raw qua aria-label | Truyền thông tin trái purpose | Accessible masked state |
-| Auto-hide được xem là xóa tuyệt đối | Clipboard/heap/screenshot còn | Thu hẹp quyền raw từ đầu |
-| Log raw vào APM | Phát sinh bản sao ở provider | Safe telemetry từ nguồn |
-| Masking failure fallback raw | Fail-open nghiêm trọng | Deny/hold |
-| Role SUPPORT được xem mọi tenant | BOLA/IDOR | Record/tenant authorization |
-| Thêm field vào entity tự được serialize | Schema drift leak | Output allowlist và contract tests |
-| Search/filter field bị ẩn | Inference | Field operation permissions |
-| RAG/AI chỉ che câu trả lời | Raw đã vào model context | ACL và minimization trước model |
-| Đổi label nguồn vì UI đã mask | Down-classification sai | Giữ label nguồn, review output |
-| Thu hồi quyền xem coi là xóa | Bản sao vẫn còn | Lineage + deletion workflow |
-| Restore backup không rà soát | Raw/quyền cũ quay lại | Reapply policy/deletion state |
+| API returns raw then CSS blurs | Raw already reached client | Server-side masked DTO |
+| Putting raw in hidden `span` | DOM still contains it | Do not render/send raw before authorization |
+| Using `aria-hidden` to protect data | ARIA is not access control | Server-side field policy |
+| Tooltip/`title` contains raw | Hover/DOM leak | Use masked text |
+| Raw string in React props | DevTools/state has raw | Mask on backend before response |
+| Masking via client regex | Raw reached client; regex misses | Trusted transform/allowlist |
+| Treating `******4567` as anonymous | Linkability remains | Evaluate output and recipient |
+| Masking `payment_secret` and sending | Secret still handled where unneeded | Deny/omit |
+| Using masked phone as unique ID | Multiple records share suffixes | Opaque record key + authorization |
+| Submitting masked string in `UPDATE` | Overwrites source data | Patch only modified fields |
+| Reveal button only sets `show=true` | No permission gate | Server-side reveal endpoint |
+| Showing only a confirm modal | UX instead of authorization | Verify actor/purpose/record |
+| Raw reveal using cacheable `GET` | Raw can be cached | Appropriate endpoint/headers/scope |
+| Storing raw in `localStorage` | Uncontrolled persistence | Avoid storing raw on client |
+| Raw in SSR initial state | View Source/edge leak | Render masked from server |
+| Virtualized grid with full rows | Client receives all data | Server filter/projection |
+| Hiding column yet exporting raw | CSV/Excel leak | Permission-based export profile |
+| Print CSS overlay | PDF retains original text | Server-side redaction/export |
+| Screen reader speaks raw via `aria-label` | Transmits data against purpose | Accessible masked state |
+| Treating auto-hide as absolute deletion | Clipboard/heap/screenshots remain | Narrow raw permissions upfront |
+| Logging raw to APM | Creates copies at provider | Safe telemetry from source |
+| Masking failure falls back to raw | Severe fail-open | Deny/hold |
+| `SUPPORT` role views all tenants | BOLA/IDOR | Record/tenant authorization |
+| Adding entity field auto-serializes | Schema drift leak | Output allowlist and contract tests |
+| Searching/filtering hidden field | Inference | Field operation permissions |
+| RAG/AI masks only the answer | Raw entered model context | ACL and minimization before model |
+| Changing source label after UI mask | Wrong down-classification | Keep source label, review output |
+| Treating view revocation as deletion | Copies remain | Lineage + deletion workflow |
+| Restoring backup without review | Old raw/permissions return | Reapply policy/deletion state |
 
-## 42. Bài tập tình huống
+## 42. Scenario exercises
 
-### Tình huống A — CSS blur trên hồ sơ khách
+### Scenario A — CSS blur on customer profile
 
-Support portal lấy raw phone từ API rồi đặt filter: blur(6px). Người ngoài nhìn màn hình khó đọc.
+The support portal fetches raw phone from the API and applies `filter: blur(6px)`. Onlookers have trouble reading the screen.
 
-**Câu hỏi:** Hệ thống đã bảo vệ người chỉ được phép xem masked chưa?
+**Question:** Has the system protected users permitted only to see masked views?
 
-**Gợi ý:** Chưa; browser đã nhận raw. Sửa API response/DTO và field authorization; dùng CSS blur chỉ như UX bổ sung cho người đã có quyền.
+**Hint:** No; the browser already received raw. Fix the API response/DTO and field authorization; use CSS blur only as supplemental UX for authorized users.
 
-### Tình huống B — Nút Copy lấy giá trị khác màn hình
+### Scenario B — Copy button grabs a different value than displayed
 
-Giao diện hiện ******4567 nhưng nút Copy lưu 0901234567 vào clipboard.
+The UI shows `******4567`, but the Copy button puts `0901234567` into the clipboard.
 
-**Câu hỏi:** Vấn đề ở đâu?
+**Question:** Where is the issue?
 
-**Gợi ý:** Copy là một action ngoài VIEW_MASKED; người dùng tưởng đã copy bản che. Cần copy đúng displayed representation hoặc cấp quyền COPY_RAW riêng theo purpose.
+**Hint:** Copy is an action beyond `VIEW_MASKED`; users assume they copied the masked version. Copy the displayed representation or gate `COPY_RAW` under separate permission and purpose.
 
-### Tình huống C — Operator vừa hết ca
+### Scenario C — Operator just ended their shift
 
-Nhân viên giao vận đã bấm Reveal, sau đó assignment bị thu hồi. Browser còn giữ raw trong state và người dùng vẫn bấm “Copy full number”.
+A delivery operator clicked Reveal, and later the assignment was revoked. The browser still holds raw in state and the user can still click "Copy full number."
 
-**Câu hỏi:** Cần những kiểm soát nào?
+**Question:** What controls are needed?
 
-**Gợi ý:** Raw action cần revalidate trên server, hide/clear state theo lifecycle, hạn cache, revoke; nhận thức rằng thông tin đã thấy không thể thu hồi tuyệt đối.
+**Hint:** Raw actions must revalidate on the server, hide/clear state per lifecycle, limit caching, and revoke; recognize that already-seen info cannot be absolutely recalled.
 
-### Tình huống D — Form ghi dấu sao vào DB
+### Scenario D — Form writes asterisks into the DB
 
-Một trang quản lý tài khoản trả phone masked cho nhân viên; người đó sửa địa chỉ, bấm Save và backend overwrite phone bằng ******4567.
+An account management page returns a masked phone to a staff member; they edit the address, click Save, and the backend overwrites the phone with `******4567`.
 
-**Câu hỏi:** Tại sao xảy ra?
+**Question:** Why did this happen?
 
-**Gợi ý:** Trộn display DTO với edit command. Chỉ gửi field được chỉnh sửa, dùng PATCH/command riêng, xác minh WRITE authorization.
+**Hint:** Mixing the display DTO with the edit command. Send only modified fields, use a dedicated PATCH/command, and verify `WRITE` authorization.
 
-### Tình huống E — SSR hiển thị che sau hydration
+### Scenario E — SSR masks only after hydration
 
-HTML source chứa số thật trong biến __INITIAL_STATE__, sau hydration mới thành maskedPhone.
+HTML source contains the real number in `__INITIAL_STATE__`, and after hydration it becomes `maskedPhone`.
 
-**Câu hỏi:** Vì sao vẫn lộ?
+**Question:** Why is it still a leak?
 
-**Gợi ý:** Raw đã nằm trong source/script và có thể bị CDN/cache/DevTools thấy. Server phải render masked response và hydration payload tối thiểu ngay từ đầu.
+**Hint:** Raw was already in the source/script and visible to CDNs/caches/DevTools. The server must render masked responses and minimal hydration payloads from the start.
 
-### Tình huống F — PDF có hình chữ nhật đen
+### Scenario F — PDF with black rectangles
 
-Một tài liệu chứa số giấy tờ được dán hình chữ nhật đen khi export, nhưng có thể copy text bên dưới.
+A document containing ID numbers has black rectangles pasted over them on export, yet the text underneath can be copied.
 
-**Câu hỏi:** Đây có phải redaction thật?
+**Question:** Is this true redaction?
 
-**Gợi ý:** Không. Phải xóa nội dung khỏi document representation, metadata và text layer, sau đó kiểm tra file phát hành.
+**Hint:** No. Remove content from the document representation, metadata, and text layer, then inspect the released file.
 
-### Tình huống G — Analyst muốn giữ phone masked
+### Scenario G — Analyst wants to keep masked phones
 
-Báo cáo thống kê chỉ cần tổng số đơn theo ngày/vùng. API BI vẫn trả ******4567 mỗi dòng vì nghĩ như vậy đã an toàn.
+A statistics report needs only order counts by day/region. The BI API still returns `******4567` per row thinking it is safe.
 
-**Câu hỏi:** Có tối thiểu chưa?
+**Question:** Is this minimized?
 
-**Gợi ý:** Chưa cần trường phone, nên omit ngay ở nguồn. Mask vẫn có thể liên kết dữ liệu cá nhân; cân nhắc aggregate và inference review.
+**Hint:** No; the phone field is unnecessary and should be omitted at the source. Masks can still link personal data; consider aggregation and inference review.
 
-### Tình huống H — Search theo phone đầy đủ
+### Scenario H — Search by full phone
 
-UI che phone nhưng bộ lọc “Phone equals” cho phép nhập giá trị và xem order có tồn tại hay không.
+The UI masks phone, but a "Phone equals" filter allows entering a value and checking whether an order exists.
 
-**Câu hỏi:** Có bypass không?
+**Question:** Is there a bypass?
 
-**Gợi ý:** Có thể suy thông tin qua FILTER/COUNT. Quyền search/filter, tenant scope, rate và purpose phải được đánh giá riêng.
+**Hint:** Information can be inferred via `FILTER`/`COUNT`. Search/filter permissions, tenant scope, rate, and purpose must be evaluated separately.
 
-### Tình huống I — Session replay auto-capture
+### Scenario I — Session replay auto-capture
 
-API masking đúng, nhưng một nhóm operator hợp lệ reveal số đầy đủ. SDK session replay ghi lại nội dung màn hình và gửi tới provider.
+API masking works properly, but a group of valid operators reveals full numbers. A session replay SDK records screen contents and sends them to a provider.
 
-**Câu hỏi:** Rủi ro còn ở đâu?
+**Question:** Where does the risk remain?
 
-**Gợi ý:** Provider là recipient mới của dữ liệu raw. Cần review session replay controls, không capture raw, giới hạn purpose/retention và kiểm chứng trên UI động.
+**Hint:** The provider is a new recipient of raw data. Review session replay controls, disable raw capture, constrain purpose/retention, and verify on dynamic UIs.
 
-### Tình huống J — Masking algorithm sai Unicode
+### Scenario J — Masking algorithm breaks Unicode
 
-Một tên tiếng Việt có dấu kết hợp bị cắt giữa ký tự, làm UI hiển thị ký tự lỗi và khó phân biệt hồ sơ.
+A Vietnamese name with combining diacritics is sliced mid-character, causing the UI to render broken glyphs and making profiles hard to distinguish.
 
-**Câu hỏi:** Nên test gì?
+**Question:** What should be tested?
 
-**Gợi ý:** Unicode grapheme/normalization, locale, độ dài, data quality, accessibility và sự tương thích với use case; tránh slice thô cho mọi ngôn ngữ.
+**Hint:** Unicode graphemes/normalization, locale, length, data quality, accessibility, and use-case compatibility; avoid naive slicing across languages.
 
-### Tình huống K — Mở phone cho mọi nhân viên hỗ trợ
+### Scenario K — Exposing phone to all support staff
 
-Product cho rằng toàn bộ support team có clearance Confidential nên thêm nút Reveal cho tất cả đơn hàng.
+Product assumes the entire support team has `Confidential` clearance and adds a Reveal button to all orders.
 
-**Câu hỏi:** Điều kiện nào thiếu?
+**Question:** What conditions are missing?
 
-**Gợi ý:** Ticket/record assignment, tenant, purpose, raw action, thời hạn, approval và audit; clearance chỉ là một thuộc tính.
+**Hint:** Ticket/record assignment, tenant, purpose, raw action, duration, approval, and audit; clearance is only one attribute.
 
-### Tình huống L — Xóa dữ liệu ở UI
+### Scenario L — Deleting data in the UI
 
-Một yêu cầu xóa được xử lý bằng cách chuyển giao diện sang “Thông tin đã bị ẩn”. Raw vẫn ở database, warehouse, index và logs.
+A deletion request is handled by switching the UI to "Information hidden." Raw remains in the database, warehouse, indexes, and logs.
 
-**Câu hỏi:** Đã hoàn tất deletion chưa?
+**Question:** Is deletion complete?
 
-**Gợi ý:** Chưa. UI masking không thay retention/deletion end-to-end; cần inventory/lineage, xử lý bản sao và ngoại lệ có căn cứ.
+**Hint:** No. UI masking does not replace end-to-end retention/deletion; inventory/lineage, copy handling, and justified exceptions are required.
 
-## 43. Checklist triển khai UI masking
+## 43. UI masking implementation checklist
 
-### 43.1. Xác định yêu cầu và quyền
+### 43.1. Requirements and permissions
 
-- [ ] Có asset/field inventory, owner, label, C/I/A và obligation tags.
-- [ ] Biết purpose, actor, tenant, record relationship và recipient.
-- [ ] Phân biệt DENY_RECORD, OMIT, MASK, DERIVE và RAW.
-- [ ] Chỉ dùng masked khi người nhận thật sự cần phần thông tin còn hiển thị.
-- [ ] Không coi masked value là dữ liệu vô danh mặc định.
-- [ ] Không dùng UI che để thay server authorization.
-- [ ] VIEW_MASKED, REVEAL_RAW, COPY_RAW, EXPORT và UPDATE có policy riêng.
-- [ ] Raw reveal có scope, TTL, case/approval và audit khi yêu cầu.
-- [ ] Người không thuộc scope không nhận cả giá trị masked của bản ghi.
+- [ ] Asset/field inventory, owner, label, C/I/A, and obligation tags exist.
+- [ ] Purpose, actor, tenant, record relationship, and recipient are known.
+- [ ] Distinguish `DENY_RECORD`, `OMIT`, `MASK`, `DERIVE`, and `RAW`.
+- [ ] Use masked only when the recipient genuinely needs the visible fragment.
+- [ ] Do not assume masked values are anonymous by default.
+- [ ] Do not use UI hiding to replace server authorization.
+- [ ] `VIEW_MASKED`, `REVEAL_RAW`, `COPY_RAW`, `EXPORT`, and `UPDATE` have separate policies.
+- [ ] Raw reveal has scope, TTL, case/approval, and audit when required.
+- [ ] Users outside scope do not even receive masked values of the record.
 
-### 43.2. Backend và data contract
+### 43.2. Backend and data contracts
 
-- [ ] API masked chỉ trả approved fields dưới strict DTO.
-- [ ] Query có tenant/assignment/record predicate đáng tin.
-- [ ] Label/role/purpose không lấy nguyên giá trị do client tự khai.
-- [ ] Masking fail-safe, không fallback raw nếu transform lỗi.
-- [ ] Không serialize entity raw hoặc debug fields.
-- [ ] Raw endpoint là action riêng với revalidation.
-- [ ] Caching/CDN/proxy/service worker được kiểm tra theo profile/quyền.
-- [ ] Có tests cho hidden fields, GraphQL, nested objects và error paths.
-- [ ] Không dùng LIMIT hoặc CSS thay authorization.
-- [ ] Có review khi schema, label, purpose hoặc SDK thay đổi.
+- [ ] Masked APIs return only approved fields under strict DTOs.
+- [ ] Queries use trusted tenant/assignment/record predicates.
+- [ ] Labels/roles/purposes are not accepted verbatim from client assertions.
+- [ ] Masking fails safe, never falling back to raw on transform error.
+- [ ] Do not serialize raw entities or debug fields.
+- [ ] Raw endpoints are separate actions with revalidation.
+- [ ] Caching/CDN/proxy/service workers are checked per profile/permission.
+- [ ] Tests cover hidden fields, GraphQL, nested objects, and error paths.
+- [ ] Do not use `LIMIT` or CSS in place of authorization.
+- [ ] Reviews trigger when schemas, labels, purposes, or SDKs change.
 
-### 43.3. UI/UX và accessibility
+### 43.3. UI/UX and accessibility
 
-- [ ] Masked representation được render trực tiếp, không che raw qua CSS.
-- [ ] Không để raw trong DOM, props, hidden inputs, data attributes hoặc initial state trước reveal.
-- [ ] Nút Reveal có state, loading, denied, expiry, hide và UX rõ.
-- [ ] Khi chuyển record/tab/logout, không hiển thị raw cũ.
-- [ ] Có kiểm soát stale async responses và race conditions.
-- [ ] Nút Copy masked không tự copy raw.
-- [ ] Không lưu raw ở localStorage/sessionStorage/IndexedDB ngoài policy.
-- [ ] Raw không xuất trong URL, autocomplete, tooltip, title hoặc aria-label ngoài quyền.
-- [ ] Screen reader/keyboard/locale/Unicode được kiểm thử.
-- [ ] Print/export/PDF được xử lý theo data contract, không chỉ print CSS.
-- [ ] Mobile notifications, app preview và screen-share được review.
-- [ ] Khi permission thay đổi, UI/backend revalidate thích hợp.
+- [ ] Masked representation renders directly, not raw hidden via CSS.
+- [ ] No raw values in DOM, props, hidden inputs, data attributes, or initial state before reveal.
+- [ ] Reveal button has clear state, loading, denied, expiry, hide, and UX.
+- [ ] On switching record/tab/logout, old raw is not shown.
+- [ ] Stale async responses and race conditions are handled.
+- [ ] "Copy masked" button does not copy raw.
+- [ ] No raw stored in `localStorage`/`sessionStorage`/`IndexedDB` outside policy.
+- [ ] Raw never appears in URL, autocomplete, tooltip, `title`, or `aria-label` outside permission.
+- [ ] Screen reader/keyboard/locale/Unicode are tested.
+- [ ] Print/export/PDF are handled via data contracts, not merely print CSS.
+- [ ] Mobile notifications, app previews, and screen-sharing are reviewed.
+- [ ] When permissions change, UI/backend revalidate appropriately.
 
-### 43.4. Monitoring và vòng đời
+### 43.4. Monitoring and lifecycle
 
-- [ ] Logs, APM, session replay và analytics không thu raw không cần.
-- [ ] Telemetry ghi metadata, không raw payload hoặc secret.
-- [ ] Search/filter/sort/count không tiết lộ field bị ẩn ngoài quyền.
-- [ ] CSV/XLSX/PDF không chứa hidden raw data hoặc text layer chưa redacted.
-- [ ] Test bằng synthetic sentinel trên API, DOM, cache, log và exports.
-- [ ] Có kiểm thử positive/negative, UX, accessibility và e2e.
-- [ ] Raw copy ở đối tác, AI provider, email, chat, test được quản trị.
-- [ ] Masking không thay retention/xóa và legal hold review.
-- [ ] Restore/replay tái áp label, quyền và deletion state.
-- [ ] Có incident workflow khi API trả raw dù UI trông masked.
-- [ ] Có evidence và owner xác minh biện pháp đã được thực thi.
+- [ ] Logs, APM, session replay, and analytics do not capture unnecessary raw.
+- [ ] Telemetry records metadata, not raw payloads or secrets.
+- [ ] Search/filter/sort/count do not disclose hidden fields outside permission.
+- [ ] CSV/XLSX/PDF contain no hidden raw data or unredacted text layers.
+- [ ] Tested with synthetic sentinels across API, DOM, cache, logs, and exports.
+- [ ] Positive/negative, UX, accessibility, and e2e tests exist.
+- [ ] Raw copies at partners, AI providers, email, chat, and test environments are governed.
+- [ ] Masking does not replace retention/deletion and legal hold reviews.
+- [ ] Restore/replay reapplies labels, permissions, and deletion state.
+- [ ] Incident workflow exists when an API returns raw while the UI looks masked.
+- [ ] Evidence and owners verify controls are enforced.
 
 ---
 
-**Điểm cần ghi nhớ:** **UI masking** giúp người dùng chỉ nhìn thấy **mức thông tin cần thiết**, nhưng **mặt nạ thị giác không phải ranh giới bảo mật**. Nếu bản rõ đã vào HTTP response, DOM, React state, SSR payload, analytics, clipboard hoặc cache, CSS blur và dấu sao không thu hồi nó. Hãy **xác thực record/action/purpose/label tại server, trả masked DTO hoặc omit field trước khi dữ liệu rời nguồn**, dùng thao tác reveal bản rõ có quyền riêng và thời hạn, đồng thời kiểm thử mọi đường hiển thị, copy, export, in, search và logging. Mọi dữ liệu gốc hoặc bản sao đã tạo vẫn cần được quản lý bằng **classification, minimization, retention, deletion, kiểm soát chia sẻ và lineage**.
-
+**Key takeaway:** **UI masking** helps users see only the **level of information needed**, but **a visual mask is not a security boundary**. Once plaintext enters an HTTP response, DOM, React state, SSR payload, analytics, clipboard, or cache, CSS blur and asterisks cannot recall it. **Verify record/action/purpose/label on the server, return a masked DTO or omit fields before data leaves the source**, gate plaintext reveals with separate permissions and time limits, and test every display, copy, export, print, search, and logging path. Any source data or created copies must still be governed through **classification, minimization, retention, deletion, sharing controls, and lineage**.

@@ -1,177 +1,177 @@
-# Access audit cho key storage — Kiểm toán truy cập nơi lưu trữ khóa mật mã
+# Access Auditing for Key Storage — Auditing Cryptographic Key Repository Access
 
-## 1. Access audit cho key storage là gì?
+## 1. What Is Access Auditing for Key Storage?
 
-**Access audit cho key storage** là quá trình **ghi nhận, bảo vệ, đối chiếu và phân tích bằng chứng về mọi hoạt động truy cập, sử dụng hoặc thay đổi có ý nghĩa bảo mật đối với khóa mật mã và môi trường lưu trữ khóa**. Mục tiêu không chỉ là trả lời “ai đã mở kho khóa?” mà còn:
+**Access auditing for key storage** is the process of **recording, protecting, reconciling, and analyzing evidence of every security-relevant access, use, or modification involving cryptographic keys and their storage environments**. Its goal is not only answering "who opened the key store?" but also:
 
-- **Ai** (principal, workload, admin, service account) thực hiện yêu cầu?
-- **Truy cập tài sản nào** (key ID, key version, KMS/HSM partition, keystore, bản sao lưu)?
-- **Thực hiện hành động gì** (đọc metadata, sử dụng khóa, sửa policy, tạo grant, backup, rotate, destroy)?
-- **Tại sao** hành động hợp lệ (purpose, approval, ticket, phiên ứng cứu, data scope)?
-- **Khi nào và từ đâu** (thời điểm có nguồn đáng tin, môi trường, phiên, nguồn gọi)?
-- **Quyết định và kết quả** thế nào (allow/deny, success/failure, provider result)?
-- **Bằng chứng có toàn vẹn, đầy đủ và tra cứu lại được không?**
+- **Who** (principal, workload, admin, service account) made the request?
+- **Which asset was accessed** (key ID, key version, KMS/HSM partition, keystore, backup)?
+- **What action occurred** (reading metadata, invoking a key, editing policy, creating grants, backup, rotation, destruction)?
+- **Why** was it valid (purpose, approval, ticket, emergency session, data scope)?
+- **When and from where** (trusted clock timestamp, environment, session, caller origin)?
+- **What decision and outcome** resulted (allow/deny, success/failure, provider outcome)?
+- **Is the evidence intact, complete, and searchable?**
 
-Ví dụ: dịch vụ Billing dùng KEK `billing-kek-v3` trong KMS để giải bọc DEK, rồi DEK mã hóa hóa đơn bằng AES-GCM. Log `Unwrap` ở KMS cho biết service account nào đã yêu cầu giải bọc, nhưng **không nhất thiết ghi lại mọi lượt đọc hóa đơn sau đó** nếu ứng dụng giữ DEK plaintext trong RAM/cache. Muốn kiểm toán đầy đủ quyền truy cập dữ liệu cần **kết hợp log của KMS với log ứng dụng và kiểm soát cache**.
+For example, Billing Service uses KEK `billing-kek-v3` in KMS to unwrap DEKs, which then encrypt invoices via AES-GCM. KMS `Unwrap` logs identify which service account requested unwrapping, yet **do not necessarily capture every subsequent invoice read** if the app keeps plaintext DEKs in RAM/caches. Comprehensive data-access auditing requires **correlating KMS logs with application logs and cache controls**.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, access audit là mối nối giữa **key storage**, **vòng đời khóa** (tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy), mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, **envelope encryption**, IAM và ứng cứu sự cố.
+Within the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, access auditing connects **key storage**, the **key lifecycle** (generation, provisioning, storage, usage, rotation, revocation, and destruction), symmetric/asymmetric cryptography, digital signatures, KMS/HSM, **envelope encryption**, IAM, and incident response.
 
-> **Điểm cốt lõi:** **Audit chứng minh các sự kiện được quan sát và ghi lại; audit không tự ngăn thao tác trái phép.** Cần cả **authorization enforcement**, **nhật ký đáng tin**, **phát hiện bất thường** và **hành động ứng cứu**.
+> **Core takeaway:** **Auditing proves what events were observed and recorded; auditing does not prevent unauthorized actions by itself.** You need **authorization enforcement**, **trustworthy logs**, **anomaly detection**, and **incident response actions** together.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **audit quyền truy cập**, **audit sử dụng khóa**, **audit thay đổi quản trị** và **audit truy cập dữ liệu**.
-2. Xác định những sự kiện cần ghi ở KMS, HSM/PKCS#11, Java keystore, ứng dụng và control plane.
-3. Thiết kế event schema có **identity, action, resource, context, decision, outcome và correlation ID**.
-4. Giải thích giới hạn của audit khi **DEK đã được giải bọc**, key bị cache hoặc vật liệu khóa bị xuất ra ngoài.
-5. Bảo vệ log khỏi sửa/xóa và không vô tình ghi **private key, DEK, KEK, PIN hoặc plaintext nhạy cảm**.
-6. Thiết kế cảnh báo, đối soát, quy trình kiểm thử và phản ứng khi xuất hiện hoạt động bất thường.
+1. Distinguish **access-permission audits**, **key-usage audits**, **administrative-change audits**, and **data-access audits**.
+2. Identify which events must be logged across KMS, HSM/PKCS#11, Java keystores, applications, and control planes.
+3. Design event schemas containing **identity, action, resource, context, decision, outcome, and correlation IDs**.
+4. Explain audit blind spots once a **DEK is unwrapped**, keys are cached, or key material is exported externally.
+5. Protect logs against tampering/deletion while avoiding accidentally logging **private keys, DEKs, KEKs, PINs, or sensitive plaintext**.
+6. Design alerts, reconciliations, verification tests, and responses when anomalous activity surfaces.
 
-## 2. Access audit khác access control thế nào?
+## 2. How Does Access Auditing Differ from Access Control?
 
-**Access control** quyết định một yêu cầu **được phép hay bị từ chối**. **Access audit** tạo và giữ bằng chứng về **yêu cầu, quyết định và những gì thực sự xảy ra**.
+**Access control** decides whether a request is **allowed or denied**. **Access auditing** creates and preserves evidence of **the request, the decision, and what actually occurred**.
 
-| Thành phần | Câu hỏi chính | Ví dụ |
+| Component | Core Question | Example |
 | --- | --- | --- |
-| **Authentication** | Principal là ai? | Workload identity đã xác thực với cloud IAM |
-| **Authorization** | Principal có được dùng key/operation đó? | Cho `Sign` nhưng không cho `Decrypt` |
-| **Business authorization** | Nội dung/dữ liệu có được xử lý theo mục đích? | Hóa đơn đã chốt mới được ký |
-| **Access audit** | Ai yêu cầu, hệ thống quyết định gì, provider làm gì? | Event có key ID, operation, result |
-| **Monitoring/detection** | Có mẫu sử dụng khác thường? | Đột biến `Unwrap` lúc không có batch job |
-| **Incident response** | Có cần cô lập, rotate hay điều tra? | Thu hồi grant và kiểm tra dữ liệu phụ thuộc |
+| **Authentication** | Who is the principal? | Workload identity authenticated with cloud IAM |
+| **Authorization** | May the principal use that key/operation? | Allow `Sign` but deny `Decrypt` |
+| **Business authorization** | Should this content/data be processed for this purpose? | Only finalized invoices may be signed |
+| **Access auditing** | Who asked, what was decided, what did the provider do? | Event recording key ID, operation, outcome |
+| **Monitoring/detection** | Is there an anomalous usage pattern? | Spike in `Unwrap` outside batch windows |
+| **Incident response** | Must we isolate, rotate, or investigate? | Revoke grants and inspect dependent data |
 
-Một KMS có thể trả về **`AccessDenied`**. Đây là một **quyết định bảo mật** đáng ghi nhận, không phải bằng chứng rằng đối thủ đã đọc được dữ liệu.
+A KMS may return **`AccessDenied`**. That is a **security decision** worth logging, not evidence an adversary read data.
 
-Ngược lại, API trả **thành công** chưa chứng minh việc dùng khóa đúng nghiệp vụ: service có thể được quyền `Sign` nhưng lại ký artifact chưa được phê duyệt. Vì vậy cần cả **log provider và log quyết định nghiệp vụ**.
+Conversely, an API returning **success** does not prove business validity: a service permitted `Sign` might sign an unapproved artifact. Both **provider logs and business-decision logs** are needed.
 
-### Sự kiện yêu cầu và sự kiện hoàn tất
+### Request Events vs. Completion Events
 
-Không nên chỉ lưu một boolean `success=true`. Với operation có thể kéo dài hoặc retry, nên phân biệt:
+Never record only a boolean `success=true`. For long-running or retried operations, distinguish:
 
-- **Request received:** đã nhận yêu cầu với ID nào.
-- **Authorization decision:** allow/deny, policy revision, lý do ở mức an toàn.
-- **Provider execution:** API đã được gọi hay chưa, operation nào, kết quả ra sao.
-- **Business outcome:** hóa đơn đã phát hành, dữ liệu đã trả cho khách hàng, hay job đã rollback.
-- **Final reconciliation:** đối soát những sự kiện thiếu/không khớp khi hệ phân tán có lỗi.
+- **Request received:** request arrived with which ID.
+- **Authorization decision:** allow/deny, policy revision, safe reason code.
+- **Provider execution:** whether the API actually ran, which operation, and provider result.
+- **Business outcome:** invoice issued, data returned to customer, or job rolled back.
+- **Final reconciliation:** catching missing/mismatched events across distributed failures.
 
-Log “đã duyệt” **không chứng minh KMS đã thực hiện**; log “KMS đã thực hiện” **không chứng minh kết quả đã được sử dụng đúng cách**.
+An "approved" log **does not prove KMS executed**; a "KMS executed" log **does not prove the output was used properly**.
 
-## 3. Những nơi lưu khóa cần audit
+## 3. Which Key Storage Locations Require Auditing?
 
-**Key storage** không chỉ là một HSM. Nó có thể gồm KMS, keystore, secret manager, backup và những nơi bản sao khóa tồn tại.
+**Key storage** spans more than an HSM. It includes KMS, keystores, secret managers, backups, and everywhere key copies exist.
 
-| Nơi lưu hoặc đường sử dụng | Dấu vết có thể thu thập | Giới hạn |
+| Storage or Usage Path | Observable Audit Trail | Limitations |
 | --- | --- | --- |
-| **Managed KMS** | API key usage, key policy, grants, key state, rotation tùy provider | Không thấy hoạt động offline với DEK plaintext đã trả |
-| **HSM / PKCS#11** | Login, session, object management, Sign/Decrypt/Wrap tùy firmware/logging | Không phải mọi token đều log mọi call hoặc giữ business context |
-| **Java KeyStore/PKCS#12 file** | File-open, process identity, decrypt keystore, app events | OS log đọc file không nói private key đã dùng ra sao trong JVM |
-| **Secret manager** | Read/rotate/version/access policy của secret | Nếu trả raw secret, các lần dùng sau bên ngoài vault khó quan sát |
-| **Database chứa wrapped DEK** | Read/write ciphertext, wrapped DEK, key version | Không đồng nghĩa DEK được giải bọc hoặc plaintext bị đọc |
-| **Backup/DR** | Tạo, tải, sao chép, restore, xóa và quyền backup | Snapshot có thể chứa secret mà log ứng dụng không nhìn thấy |
-| **Ứng dụng** | Business request, data scope, decision, key version | Phải bảo vệ khỏi caller tự giả event hoặc tắt log |
-| **CI/CD/configuration** | Thay IAM, policy, KMS alias, deploy key mapping | Không thay thế provider log xác nhận thao tác thật |
-| **Bộ nhớ/cache** | Cache hit/miss ở mức chỉ số hoặc event có kiểm soát | Không nên dump DEK/secret để “audit” |
+| **Managed KMS** | API key usage, key policies, grants, states, rotation per provider | Blind to offline operations using already-returned plaintext DEKs |
+| **HSM / PKCS#11** | Logins, sessions, object management, `Sign`/`Decrypt`/`Wrap` per firmware/config | Not every token logs every call or captures business context |
+| **Java KeyStore/PKCS#12 files** | File opens, process identities, keystore decryption, app events | OS file-open logs do not show how private keys were used inside the JVM |
+| **Secret manager** | Reads/rotations/versions/access policies of secrets | Once raw secrets return, downstream usage outside the vault is hard to observe |
+| **Database holding wrapped DEKs** | Reads/writes of ciphertexts, wrapped DEKs, key versions | Does not indicate whether DEKs were unwrapped or plaintext read |
+| **Backups/DR** | Creation, downloads, copies, restores, deletions, backup permissions | Snapshots may hold secrets invisible to application logs |
+| **Application** | Business requests, data scope, decisions, key versions | Must be protected from callers forging events or disabling logs |
+| **CI/CD/configuration** | IAM edits, policies, KMS aliases, key-mapping deployments | Does not replace provider logs confirming real operations |
+| **Memory/caches** | Controlled cache hit/miss metrics or events | Never dump DEKs/secrets to "audit" memory |
 
-### Tránh nhầm vị trí khóa với nguồn log
+### Avoid Confusing Key Location with Log Source
 
-Một KMS có thể dùng HSM ở backend, nhưng khách hàng thường nhận **service API audit**, không tự nhiên nhận tất cả log nội bộ HSM. Một HSM tự vận hành có thể yêu cầu cấu hình **native audit facility**; không suy ra mặc định có một schema chung cho mọi thiết bị.
+A KMS may run on HSMs behind the scenes, yet customers receive **service API audits**, not automatically all low-level internal HSM logs. Self-managed HSMs may require configuring a **native audit facility**; never assume one universal log schema across appliances.
 
-**Phải kiểm tra năng lực, cấu hình bật log, phạm vi sự kiện, độ trễ và khả năng thất lạc log của từng nền tảng.**
+**Verify each platform's logging capabilities, activation settings, event coverage, latency, and drop risks.**
 
-## 4. Ba lớp audit quan trọng nhất
+## 4. Three Essential Audit Layers
 
 ~~~mermaid
 flowchart TD
-    R[Yêu cầu từ người dùng / workload] --> A[Ứng dụng: xác thực và business policy]
+    R[User / workload request] --> A[Application: authentication and business policy]
     A -->|Deny| AD[Application deny audit]
     A -->|Allow| C[Control plane: IAM, purpose, key state]
     C -->|Deny| CD[Policy deny audit]
     C -->|Allow| P[KMS/HSM: key operation]
-    P --> PL[Provider log: operation và result]
-    P --> D[Ứng dụng xử lý ciphertext / signature / plaintext]
+    P --> PL[Provider log: operation and result]
+    P --> D[Application processes ciphertext / signature / plaintext]
     D --> DL[Business outcome + data access audit]
     AD --> SIEM[Collector / SIEM]
     CD --> SIEM
     PL --> SIEM
     DL --> SIEM
-    SIEM --> X[Đối chiếu key ID + request ID + time + actor]
-    X --> DET[Phát hiện bất thường / ứng cứu]
+    SIEM --> X[Correlate key ID + request ID + time + actor]
+    X --> DET[Anomaly detection / response]
 ~~~
 
-### 4.1. Application audit
+### 4.1. Application Audits
 
-Ứng dụng biết **loại tài liệu, tenant, người dùng cuối, trạng thái phê duyệt và kết quả nghiệp vụ**. KMS thường không hiểu hóa đơn nào đã chốt hay token có được phát cho đúng audience.
+The application knows **document type, tenant, end user, approval state, and business outcome**. KMS generally does not know whether an invoice was finalized or a token was minted for the right audience.
 
-### 4.2. Control-plane audit
+### 4.2. Control-Plane Audits
 
-Quản lý các quyết định và thay đổi **policy, grants, key state, key alias, owner/custodian, cryptoperiod, rotation approval**. Đặc biệt quan trọng khi một admin có quyền **tự cấp thêm quyền**.
+Captures decisions and changes to **policies, grants, key states, key aliases, owners/custodians, cryptoperiods, and rotation approvals**—vital when an admin can **self-grant privileges**.
 
-### 4.3. Data-plane / provider audit
+### 4.3. Data-Plane / Provider Audits
 
-Ghi hoạt động **`Sign`, `Decrypt`, `Unwrap`, `GenerateMac`, `DeriveKey`, `GenerateDataKey`**... theo API thực tế. Một số dịch vụ có cơ chế giới hạn logging, khác biệt loại event hoặc sự kiện không có đầy đủ key material version.
+Records **`Sign`, `Decrypt`, `Unwrap`, `GenerateMac`, `DeriveKey`, `GenerateDataKey`**... per real APIs. Providers differ in logging limits, event granularity, and whether exact key-material versions appear.
 
-**Các lớp này bổ trợ nhau.** Không thể chỉ chọn một trong ba rồi tuyên bố mọi hành động truy cập khóa đã được ghi nhận.
+**These layers complement each other.** Selecting only one never proves all key access was captured.
 
-## 5. Phân loại sự kiện theo rủi ro
+## 5. Classifying Events by Risk
 
-Mỗi loại sự kiện cần **mức ưu tiên, retention và tuyến cảnh báo** tương ứng.
+Each event class needs matching **priority, retention, and alert routing**.
 
-| Nhóm | Sự kiện ví dụ | Vì sao quan trọng |
+| Category | Example Events | Why Important |
 | --- | --- | --- |
-| **Discovery/metadata** | `DescribeKey`, list keys, đọc key inventory | Có thể tiết lộ cấu trúc hệ thống dù không lộ key |
-| **Authentication** | Login HSM, thất bại PIN, role switch, session establishment | Phát hiện dùng danh tính bất thường |
-| **Cryptographic use** | Encrypt, Decrypt, Sign, VerifyMac, GenerateMac, Derive | Theo dõi quyền dùng khóa thực |
-| **Key material exposure** | Export nếu được hỗ trợ, backup/restore, data key plaintext được trả | Nguy cơ bí mật rời boundary |
-| **Key lifecycle** | Generate, import, activate, disable, rotate, schedule deletion, destroy | Thay đổi khả năng bảo vệ/khôi phục |
-| **Authorization change** | Tạo grant, sửa key policy/IAM, thay role, trust relationship | Có thể mở đường sử dụng khóa ngoài ý định |
-| **Routing/version** | Đổi alias, current key version, JWKS/certificate mapping | Ảnh hưởng output mới và khả năng verify |
-| **Incident/break-glass** | Cấp quyền phục hồi, emergency disable, resume | Cần lý do, giới hạn thời gian và hậu kiểm |
-| **Audit infrastructure** | Thay cấu hình log, xóa log, dừng collector, thay retention | Có thể che giấu các hành vi trên |
+| **Discovery/metadata** | `DescribeKey`, list keys, read key inventory | Reveals system topology even without key exposure |
+| **Authentication** | HSM logins, PIN failures, role switches, session opens | Detects anomalous identity usage |
+| **Cryptographic use** | `Encrypt`, `Decrypt`, `Sign`, `VerifyMac`, `GenerateMac`, `Derive` | Tracks active usage of key capabilities |
+| **Key material exposure** | Exports where supported, backups/restores, plaintext data keys returned | Risk of secrets leaving boundaries |
+| **Key lifecycle** | Generate, import, activate, disable, rotate, schedule deletion, destroy | Changes protection or recoverability |
+| **Authorization changes** | Grant creation, key/IAM policy edits, role changes, trust updates | Can open unintended key usage paths |
+| **Routing/versioning** | Alias swaps, current key versions, JWKS/certificate mappings | Affects new outputs and verification |
+| **Incident/break-glass** | Recovery grants, emergency disables, resumes | Needs justification, TTLs, and post-review |
+| **Audit infrastructure** | Log config edits, log deletions, stopped collectors, retention edits | Can conceal all activity above |
 
-### Không mặc định API `Verify` hoặc `GetPublicKey` là vô hại
+### Do Not Assume `Verify` or `GetPublicKey` Is Always Harmless
 
-Public key có thể công khai, nhưng việc đọc metadata/certificate vẫn có thể tiết lộ **định danh hệ thống hoặc mạng lưới phụ thuộc**. Việc phân loại cảnh báo nên dựa trên risk tier; không phải mọi lần đọc public key đều cần báo động mức cao.
+Public keys are public, yet metadata/certificate queries still reveal **system identities or dependency graphs**. Tier alerts by risk—not every public-key read warrants high-severity paging.
 
-### Phải hiểu “sự kiện xuất khóa”
+### Understand What "Key Export Events" Really Mean
 
-Một KMS non-exportable có thể **không có API export raw KEK/private key**, nhưng `Decrypt` một wrapped DEK có thể trả về **DEK plaintext** cho ứng dụng. Audit phải hiểu **tác động thực tế** của API, không chỉ dựa vào tên `Export`.
+A non-exportable KMS may **offer no API exporting raw KEKs/private keys**, yet `Decrypt` on a wrapped DEK returns a **plaintext DEK** to the application. Audits must account for an API's **actual material effect**, not just whether its name is `Export`.
 
-## 6. Audit cho key storage phải ghi những trường gì?
+## 6. Which Fields Must Key-Storage Audits Record?
 
-Một record hữu ích thường gồm **thông tin định danh, ngữ cảnh chính sách, hành động, kết quả và liên kết truy vết**.
+A useful record includes **identity, policy context, action, outcome, and correlation links**.
 
-| Trường | Nội dung | Mục đích |
+| Field | Content | Purpose |
 | --- | --- | --- |
-| `eventId` | ID sự kiện duy nhất | Dedup và kiểm soát ingest |
-| `requestId` / `correlationId` | Kết nối nhiều lớp | Ghép app ↔ policy ↔ provider |
-| `eventTimeUtc` | Thời điểm có nguồn và timezone rõ | Timeline và phát hiện chậm trễ |
-| `observedAtUtc` | Lúc collector nhận event | Đo độ trễ và phát hiện missing logs |
-| `source` | Application, KMS, HSM, IAM, backup | Nguồn bằng chứng |
-| `actor` | Workload/service identity hoặc người quản trị | Trách nhiệm hành động |
-| `onBehalfOf` | Người dùng cuối/ủy quyền nếu xác minh được | Truy ngược business request |
-| `keyId` / `keyVersion` | Resource và vật liệu/phân phiên cụ thể | Không nhầm alias |
-| `purpose` | Mục đích được phê duyệt | Phát hiện cross-purpose |
-| `action` | API/operation và loại sự kiện | Hiểu tác động |
-| `decision` | Allow/deny hoặc not-applicable | Tách authorization khỏi execution |
-| `outcome` | Success/failure/timeout/unknown | Không suy diễn từ request |
-| `policyRevision` | Phiên bản policy đã xét | Điều tra thay đổi quyền |
-| `environment` / `tenantScope` | Phạm vi đã xác thực | Ngăn lẫn prod/test/tenant |
-| `approvalRef` | Quyết định hoặc ticket liên quan | Dual control và exception |
-| `providerEventRef` | ID sự kiện KMS/HSM tương ứng | Đối chiếu thật |
-| `reasonCode` | Nguyên nhân từ chối/hành động | Triage và phân loại |
-| `logSchemaVersion` | Phiên bản định dạng | Đọc được sự kiện lịch sử |
+| `eventId` | Unique event ID | Deduplication and ingest tracking |
+| `requestId` / `correlationId` | Cross-layer linker | Joins app ↔ policy ↔ provider |
+| `eventTimeUtc` | Source timestamp with explicit timezone | Timelines and lag detection |
+| `observedAtUtc` | Collector receipt time | Measures delay and missing logs |
+| `source` | Application, KMS, HSM, IAM, backup | Evidence origin |
+| `actor` | Workload/service identity or administrator | Accountability |
+| `onBehalfOf` | End user/delegator when verified | Traces back to business request |
+| `keyId` / `keyVersion` | Specific resource and material/version | Avoids alias ambiguity |
+| `purpose` | Approved usage purpose | Detects cross-purpose misuse |
+| `action` | API/operation and event class | Clarifies impact |
+| `decision` | Allow/deny or not-applicable | Separates authorization from execution |
+| `outcome` | Success/failure/timeout/unknown | Avoids inferring from requests |
+| `policyRevision` | Evaluated policy version | Investigates permission shifts |
+| `environment` / `tenantScope` | Verified scope | Prevents prod/test/tenant mix-ups |
+| `approvalRef` | Related approval or ticket | Dual control and exceptions |
+| `providerEventRef` | Matching KMS/HSM event ID | Ground-truth reconciliation |
+| `reasonCode` | Denial or action code | Triage and categorization |
+| `logSchemaVersion` | Schema version | Parsing historical events |
 
-**Không phải sự kiện nào cũng có tất cả trường.** Ví dụ HSM chỉ biết token role và key handle; ứng dụng mới biết tenant thực. Khi thiếu, đánh dấu `UNKNOWN` hoặc `NOT_APPLICABLE` theo schema; **không bịa** một principal hoặc business approval để “đủ cột”.
+**Not every event carries every field.** For instance, an HSM sees only token roles and key handles, while the app knows the real tenant. Mark missing fields `UNKNOWN` or `NOT_APPLICABLE` per schema—**never fabricate** principals or approvals just to populate columns.
 
-### Đừng chỉ log alias
+### Never Log Aliases Alone
 
-Alias có thể đổi từ key v1 sang v2 sau khi request được khởi tạo. Để điều tra, nên ghi **key resource ID và version thực sự được provider sử dụng** nếu API có cung cấp; lưu alias/request routing như **metadata bổ sung**, không thay thế định danh vật liệu.
+Aliases can flip from key v1 to v2 after a request starts. For investigations, log the **actual key resource ID and version used by the provider** where APIs expose it; retain aliases/routing as **supplemental metadata**, never replacing material identifiers.
 
-## 7. Ví dụ audit event — sử dụng KEK hợp lệ
+## 7. Example Audit Event — Authorized KEK Usage
 
-Dữ liệu YAML sau là **schema minh họa nội bộ**, không phải đầu ra chuẩn của một KMS cụ thể:
+The following YAML is an **illustrative internal schema**, not a standard output from a specific KMS:
 
 ~~~yaml
 schemaVersion: "1"
@@ -207,52 +207,52 @@ audit:
   classification: "RESTRICTED"
 ~~~
 
-Dù event ghi `outcome=SUCCESS`, nó **không có nghĩa** người dùng đã đọc thành công đúng một hóa đơn. KMS chỉ biết operation ở phạm vi của nó. Cần đối chiếu với **application data-access event** để biết việc giải mã và trả dữ liệu có xảy ra.
+Even with `outcome=SUCCESS`, this **does not prove** the user successfully read the right invoice. KMS sees only its own scope. Correlate with **application data-access events** to verify decryption and delivery occurred.
 
-### Những điều tuyệt đối không ghi
+### What Must Never Be Logged
 
-**Không đưa** vào log:
+**Exclude** from logs:
 
-- Raw **DEK, KEK, HMAC secret, private key, ECDH shared secret** hoặc seed RNG.
-- **PIN HSM, password, access token, session cookie, recovery code, reset token**.
-- Plaintext hóa đơn, dữ liệu cá nhân/nhạy cảm không cần cho mục đích kiểm toán.
-- Bản sao bộ nhớ, stack trace hoặc HTTP body chứa secret.
-- Toàn bộ **ciphertext/wrapped key** nếu không có nhu cầu và quyền bảo vệ phù hợp.
-- **Encryption context/AAD** chứa PII hoặc bí mật nếu hệ thống log trường này.
+- Raw **DEKs, KEKs, HMAC secrets, private keys, ECDH shared secrets**, or RNG seeds.
+- **HSM PINs, passwords, access tokens, session cookies, recovery codes, reset tokens**.
+- Plaintext invoices or personal/sensitive data unneeded for auditing.
+- Memory dumps, stack traces, or HTTP bodies holding secrets.
+- Full **ciphertexts/wrapped keys** unless specifically required and protected.
+- **Encryption context/AAD** carrying PII or secrets if systems log those fields.
 
-**Ngay cả hash của dữ liệu nhạy cảm cũng phải đánh giá**: nếu miền giá trị nhỏ hoặc dễ đoán, hash có thể cho phép dò đoán. Dùng event ID/reference, pseudonymization hoặc digest được thiết kế đúng threat model.
+**Even hashes of sensitive values require caution**: over small or predictable domains, hashes enable guessing. Use event IDs/references, pseudonymization, or threat-modeled digests.
 
-## 8. Những ai có thể truy cập kho khóa?
+## 8. Who Can Access the Key Store?
 
-Phải audit **cả nhân dạng trực tiếp và quyền gián tiếp**.
+Audit **both direct identities and indirect privileges**.
 
-### 8.1. Workload identity
+### 8.1. Workload Identities
 
-Microservice có quyền `Decrypt`, `Sign` hoặc `Unwrap`. Khi một workload bị chiếm, log của KMS có thể vẫn ghi **principal hợp lệ**. Vì vậy cần ghép **deploy revision, request lineage, region, batch ID và business context** để phát hiện lạm dụng.
+Microservices hold `Decrypt`, `Sign`, or `Unwrap`. If compromised, KMS logs still record a **valid principal**. Correlate **deploy revisions, request lineage, regions, batch IDs, and business context** to spot abuse.
 
-### 8.2. Key custodian và HSM admin
+### 8.2. Key Custodians and HSM Admins
 
-Họ có thể tạo key, đổi policy, backup, rotate hoặc disable. Họ **không mặc nhiên nên có quyền sử dụng `Sign/Decrypt`**. Cần giám sát những thao tác quyền cao và đặc biệt là **tự nâng quyền**.
+They create keys, edit policies, run backups, rotate, or disable. They **should not hold `Sign`/`Decrypt` by default**. Monitor high-privilege actions and especially **self-escalation**.
 
-### 8.3. Key owner và approver
+### 8.3. Key Owners and Approvers
 
-Owner phê duyệt purpose, cryptoperiod, recovery hoặc destroy. Một event “đã phê duyệt” cần liên kết tới **request bất biến, key ID/version, operation, thời hạn và identity được xác thực**.
+Owners approve purposes, cryptoperiods, recovery, and destruction. "Approved" events must bind to **immutable requests, key IDs/versions, operations, expirations, and authenticated identities**.
 
-### 8.4. Cloud/root administrator
+### 8.4. Cloud / Root Administrators
 
-Một admin không có quyền `Decrypt` trực tiếp nhưng có thể **sửa IAM/key policy, tạo grant, đổi role trust, disable log hoặc cấp quyền cho mình** vẫn là đối tượng đặc biệt phải theo dõi.
+Admins lacking direct `Decrypt` rights who can **edit IAM/key policies, create grants, alter role trust, disable logs, or grant themselves access** require close monitoring.
 
-### 8.5. Backup/DR operator
+### 8.5. Backup / DR Operators
 
-Người được phép tạo/khôi phục bản backup có thể tiếp cận vùng chứa key material theo cơ chế provider. `Restore` cần được phân loại như thao tác nhạy cảm, không chỉ là hoạt động lưu trữ thông thường.
+Operators able to create/restore backups touch boundaries holding key material per provider mechanics. Classify `Restore` as a high-sensitivity operation, not routine storage work.
 
-### 8.6. Người có thể tắt audit
+### 8.6. Anyone Able to Disable Auditing
 
-**Người quản trị collector, log storage hoặc SIEM** có thể tác động đến bằng chứng. Cần separation of duties để người dùng key không thể **tự xóa dấu vết** mà không bị phát hiện.
+**Collector, log-storage, and SIEM admins** can tamper with evidence. Enforce separation of duties so key users cannot **erase their own tracks** undetected.
 
-## 9. Auditing HSM và PKCS#11
+## 9. Auditing HSMs and PKCS#11
 
-Khi sử dụng **HSM**, một ứng dụng Java có thể gọi PKCS#11 qua provider hoặc native client. Cần phân biệt **API call của ứng dụng**, **event của token** và **quyết định IAM/role bên ngoài HSM**.
+With an **HSM**, a Java app calls PKCS#11 via a provider or native client. Distinguish **app API calls**, **token events**, and **external IAM/role decisions**.
 
 ~~~mermaid
 sequenceDiagram
@@ -263,48 +263,48 @@ sequenceDiagram
     participant AL as Application audit
     App->>P11: Signature.initSign(private key handle)
     P11->>HSM: Authenticate/session + Sign mechanism
-    HSM-->>P11: Signature hoặc lỗi
+    HSM-->>P11: Signature or error
     P11-->>App: Result/exception
-    HSM-->>CL: HSM event nếu được cấu hình/hỗ trợ
+    HSM-->>CL: HSM event if configured/supported
     App->>AL: Business approval, key ref, request outcome
-    CL->>AL: Đối soát timestamp/key handle/correlation nếu có
+    CL->>AL: Correlate timestamp/key handle/correlation if available
 ~~~
 
-### Những sự kiện cần tìm hiểu ở từng HSM
+### Events to Verify on Each HSM
 
-- Token initialization, partition management, Security Officer login.
-- User login/logout, session open/close và các lỗi xác thực.
-- Tạo/import/wrap/unwrap key, thay attributes và object deletion.
-- Key usage `C_Sign`, `C_Decrypt`, `C_DeriveKey`... **nếu sản phẩm ghi nhận**.
-- Thay firmware, policy, role, backup/restore và quorum.
-- Tamper alarm, self-test, entropy/DRBG warning và hardware fault.
-- Cấu hình audit logging và trạng thái log buffer/export.
+- Token initialization, partition management, Security Officer logins.
+- User logins/logouts, session opens/closes, authentication failures.
+- Key generation/import/wrap/unwrap, attribute edits, object deletions.
+- Key usage `C_Sign`, `C_Decrypt`, `C_DeriveKey`, etc., **when logged by the product**.
+- Firmware, policy, role, backup/restore, and quorum changes.
+- Tamper alarms, self-tests, entropy/DRBG warnings, hardware faults.
+- Audit logging config and log buffer/export health.
 
-**Không mặc định mỗi lời gọi `C_Sign` đều sinh một event độc lập trong log HSM**. Một số thiết bị hạn chế chi tiết hoặc mức log; cần kiểm tra tài liệu, cấu hình, thử nghiệm và mức bảo đảm của sản phẩm.
+**Never assume every `C_Sign` call emits a standalone HSM audit event.** Devices vary in verbosity and logging levels; check documentation, configuration, testing, and assurance specs.
 
-### Key handle chưa đủ để đối chiếu
+### Key Handles Alone Are Insufficient for Correlation
 
-Trong PKCS#11, object/session handle có thể chỉ có ý nghĩa trong phạm vi session hoặc token. Nên có mapping đáng tin từ **`CKA_ID`, key label, certificate fingerprint hoặc provider key identifier** sang **key inventory ID/version**. Label không nhất thiết duy nhất; thay label cũng không đồng nghĩa thay key material.
+In PKCS#11, object/session handles may only have session or token scope. Maintain reliable mappings from **`CKA_ID`, key labels, certificate fingerprints, or provider key IDs** to **key inventory IDs/versions**. Labels may not be unique, and renaming labels does not alter key material.
 
-### Cẩn trọng khi log lỗi HSM
+### Be Careful Logging HSM Errors
 
-Một exception có thể chứa thông tin driver, đường dẫn native library, token label hoặc dữ liệu ứng dụng. Hãy **sanitize** trước khi đưa vào log tập trung; ghi loại lỗi, mã sự kiện, correlation ID và tham chiếu nhà cung cấp đủ để điều tra.
+Exceptions can leak driver internals, native library paths, token labels, or application inputs. **Sanitize** errors before shipping to central logs; record error class, event code, correlation ID, and vendor reference sufficient for investigation.
 
-## 10. Auditing managed KMS và API quyền cao
+## 10. Auditing Managed KMS and High-Privilege APIs
 
-Một managed KMS thường cung cấp audit thông qua hệ thống log nền tảng cloud. **Tên API, khả năng log, các trường và độ trễ cụ thể tùy nhà cung cấp**.
+Managed KMS platforms typically emit audits via cloud platform logging. **Exact API names, logging depth, fields, and latency depend on the provider.**
 
-### Kiểm soát hai nhóm hoạt động
+### Monitor Two Operational Groups
 
-**Data-plane cryptographic use**, ví dụ:
+**Data-plane cryptographic use**, e.g.:
 
 ~~~text
 GenerateDataKey / Encrypt / Decrypt
 Sign / Verify / GenerateMac / VerifyMac
-Wrap / Unwrap / ReEncrypt / Derive (nếu provider hỗ trợ)
+Wrap / Unwrap / ReEncrypt / Derive (if supported by provider)
 ~~~
 
-**Control-plane administration**, ví dụ:
+**Control-plane administration**, e.g.:
 
 ~~~text
 CreateKey / ImportKey / EnableKey / DisableKey
@@ -313,150 +313,150 @@ ScheduleDeletion / CancelDeletion / DeleteKey
 ChangeAlias / ChangeRole / ChangeAuditConfiguration
 ~~~
 
-Danh sách này **mang tính khái niệm**; không phải mọi tên operation tồn tại nguyên văn trên mọi API.
+This list is **conceptual**; exact operation names vary across APIs.
 
-### Audit key use không đủ để biết input
+### Auditing Key Use Does Not Reveal Inputs
 
-Hệ thống KMS có thể log `Decrypt` và danh tính người gọi, nhưng không nhất thiết log plaintext/ciphertext — điều đó **thường là đặc tính bảo vệ dữ liệu, không phải lỗi**.
+KMS logs `Decrypt` and caller identity without necessarily logging plaintext or ciphertext—that is **a privacy/data-protection feature, not a bug**.
 
-Để truy nguyên business operation, ứng dụng nên ghi **request ID, loại dữ liệu, version và phạm vi truy cập** mà không ghi bí mật. Không đưa PII vào trường encryption context hoặc request metadata có khả năng đi vào provider audit.
+To trace business actions, applications should log **request IDs, data types, versions, and access scopes** without logging secrets. Keep PII out of encryption contexts or request metadata that flows into provider audits.
 
-### Admin action phải được đối chiếu
+### Admin Actions Must Be Correlated
 
-Một lệnh `CreateGrant` có thể làm thay đổi quyền sử dụng key nhiều giờ hoặc nhiều tháng sau. Audit không nên chỉ theo dõi các lượt `Decrypt` mà bỏ qua **ai đã trao quyền `Decrypt`**.
+A `CreateGrant` command can alter key permissions hours or months later. Audits must monitor not only `Decrypt` calls but **who granted `Decrypt` in the first place**.
 
-## 11. Java keystore, file permission và điểm mù của host audit
+## 11. Java Keystores, File Permissions, and Host Audit Blind Spots
 
-Khi khóa được lưu trong **JKS/PKCS#12, PEM hoặc file nhạy cảm**, audit có những giới hạn khác HSM/KMS.
+When keys reside in **JKS/PKCS#12, PEM, or sensitive files**, auditing faces different limits from HSM/KMS.
 
-### OS file-open log không chứng minh key đã được dùng
+### OS File-Open Logs Do Not Prove Key Usage
 
-Một event OS cho thấy tiến trình mở file `/secure/keystore.p12` có thể chỉ phản ánh load keystore khi khởi động. Sau đó ứng dụng có thể giữ private key trong memory và thực hiện hàng nghìn phép ký mà **không mở lại file**. Muốn audit sử dụng khóa phải có **instrumentation ở điểm gọi `Signature`/`Cipher` hoặc gateway**.
+An OS event showing a process opened `/secure/keystore.p12` may reflect only startup loading. The app may then hold the private key in memory and generate thousands of signatures **without reopening the file**. Auditing usage requires **instrumentation at `Signature`/`Cipher` call sites or gateways**.
 
-### Cần audit cả quyền truy cập file và thay đổi file
+### Audit Both File Access and File Modifications
 
-- ACL, owner, mode, group, mount và đặc quyền của process.
-- Thao tác đọc, copy, restore, thay/ghi đè file.
-- Cập nhật keystore password, credential source và key alias.
-- Backup/snapshot, debugger, heap dump, crash dump và khả năng đọc RAM.
-- Secret được đưa vào process qua environment, CI/CD hoặc container volume.
+- ACLs, owners, modes, groups, mounts, and process privileges.
+- File reads, copies, restores, replacements, and overwrites.
+- Keystore password updates, credential sources, and alias edits.
+- Backups/snapshots, debuggers, heap dumps, crash dumps, and RAM read paths.
+- Secrets injected via env vars, CI/CD, or container volumes.
 
-Không phải mọi hệ điều hành hay agent đều ghi lại đủ các event trên. Tổ chức cần lựa chọn kiểm soát **phù hợp rủi ro**, tránh kết luận “đã bật audit OS thì không còn đường lộ private key”.
+Not every OS or agent captures all of these events. Choose controls **matching risk**—never claim "OS auditing is on so private keys cannot leak."
 
-## 12. Envelope encryption: vì sao log KMS có điểm mù?
+## 12. Envelope Encryption: Why KMS Logs Have Blind Spots
 
-**Envelope encryption** sử dụng **DEK** để mã hóa/giải mã dữ liệu, còn **KEK** trong KMS/HSM để bọc hoặc giải bọc DEK.
+**Envelope encryption** uses **DEKs** to encrypt/decrypt data and a **KEK** in KMS/HSM to wrap/unwrap DEKs.
 
 ~~~mermaid
 flowchart LR
-    DB[(Ciphertext + wrapped DEK)] --> App[Ứng dụng]
-    App --> Gate{DEK có trong cache?}
-    Gate -->|Không| KMS[KMS/HSM Unwrap DEK]
-    KMS --> Cache[DEK plaintext tạm trong memory]
-    Gate -->|Có| Cache
+    DB[(Ciphertext + wrapped DEK)] --> App[Application]
+    App --> Gate{DEK in cache?}
+    Gate -->|No| KMS[KMS/HSM Unwrap DEK]
+    KMS --> Cache[Temporary plaintext DEK in memory]
+    Gate -->|Yes| Cache
     Cache --> AES[AES-GCM Decrypt + verify tag]
-    AES --> Result[Dữ liệu được truy cập sau business authorization]
+    AES --> Result[Data accessed after business authorization]
     KMS --> KL[KMS audit event]
     Result --> AL[Application data-access audit]
-    Cache --> MET[Cache/security telemetry không chứa DEK]
-    KL --> Join[Đối chiếu theo key version và request]
+    Cache --> MET[Cache/security telemetry without DEK]
+    KL --> Join[Correlate by key version and request]
     AL --> Join
     MET --> Join
 ~~~
 
-### Hai sự thật khác nhau
+### Two Distinct Facts
 
-1. **KMS thấy thao tác `Unwrap`**: nghĩa là một yêu cầu giải bọc đến KMS và có kết quả theo log.
-2. **Ứng dụng thấy thao tác `Decrypt` dữ liệu**: có thể xảy ra nhiều lần sau một lần unwrap, nếu DEK được giữ trong cache.
+1. **KMS observes `Unwrap`**: one unwrap request reached KMS with a logged outcome.
+2. **Application observes data `Decrypt`**: may run many times after one unwrap if DEKs are cached.
 
-Vì vậy không thể suy ra:
+Never assume:
 
 ~~~text
-1 KMS Unwrap success == 1 record đã đọc
-0 KMS Unwrap hôm nay == 0 dữ liệu đã giải mã hôm nay
-Disable KEK == mọi ứng dụng lập tức dừng dùng DEK cached
+1 KMS Unwrap success == 1 record read
+0 KMS Unwraps today == 0 records decrypted today
+Disable KEK == all apps instantly stop using cached DEKs
 ~~~
 
-Các phép tương đương này **sai trong thiết kế có cache/raw DEK ngoài KMS**.
+All three assumptions are **false when plaintext DEKs are cached or held outside KMS**.
 
-### Thiết kế audit theo nhiều lớp
+### Multi-Layer Audit Design
 
-- Log **lần unwrap** với KEK ID/version và workload identity.
-- Log **business data access** với record/scope reference có bảo vệ quyền, principal và quyết định.
-- Quan sát **cache policy** như TTL, hit/miss tổng hợp và sự kiện invalidation; không in DEK.
-- Có chiến lược **ngừng sử dụng DEK cached** khi suspend, compromise hoặc thu hồi principal.
-- Liên kết **ciphertext ↔ wrapped DEK ↔ KEK version** để hỗ trợ điều tra và rotation.
-- Kiểm tra hành vi khi service restart, failover hoặc chạy đồng thời ở nhiều vùng.
+- Log **unwrap calls** with KEK ID/version and workload identity.
+- Log **business data accesses** with access-controlled record/scope references, principals, and decisions.
+- Observe **cache policies** (TTLs, aggregate hit/miss counts, invalidations) without printing DEKs.
+- Maintain mechanisms to **invalidate cached DEKs** on suspension, compromise, or principal revocation.
+- Link **ciphertext ↔ wrapped DEK ↔ KEK version** for investigations and rotation.
+- Verify behavior across restarts, failovers, and multi-region deployments.
 
-### Tại sao không đơn giản tắt DEK cache?
+### Why Not Simply Disable DEK Caching?
 
-Không cache có thể giảm một số điểm mù nhưng tăng độ trễ/chi phí, đồng thời không loại bỏ khả năng raw DEK xuất hiện trong RAM trong lúc giải mã. Quyết định cache phải dựa trên threat model và kiểm soát thực tế, **không coi cache là mặc nhiên sai hoặc mặc nhiên vô hại**.
+Skipping caches narrows blind spots yet increases latency and cost, without eliminating plaintext DEKs in RAM during decryption. Base caching choices on threat models and real controls—**neither inherently wrong nor inherently harmless**.
 
-## 13. Audit quyền quản trị: grants, policy và dual control
+## 13. Auditing Administrative Privileges: Grants, Policies, and Dual Control
 
-Các thao tác trên **control plane** có thể gây hại hơn hàng nghìn lượt dùng hợp lệ. Ví dụ một admin sửa key policy để tự cấp quyền `Decrypt`, dùng quyền đó rồi khôi phục policy như cũ.
+**Control-plane** actions can cause far more damage than thousands of valid data operations—for example, an admin editing a key policy to grant themselves `Decrypt`, using it, and reverting the policy.
 
 ~~~mermaid
 flowchart TD
-    R[Yêu cầu đổi quyền / restore / destroy] --> Q[Request cố định: key ID, action, scope, revision]
+    R[Request: permission change / restore / destroy] --> Q[Immutable request: key ID, action, scope, revision]
     Q --> O[Key owner approval]
-    Q --> S[Security approval độc lập khi cần]
-    O --> C{Đủ quyền và còn hiệu lực?}
+    Q --> S[Independent security approval when required]
+    O --> C{Sufficient authority and still valid?}
     S --> C
-    C -->|Không| D[Từ chối và log]
-    C -->|Có| E[Executor kiểm tra state và revision mới nhất]
-    E -->|Không đạt| D
-    E -->|Đạt| K[Thực thi tại IAM/KMS/HSM]
+    C -->|No| D[Deny and log]
+    C -->|Yes| E[Executor checks latest state and revision]
+    E -->|Failed| D
+    E -->|Passed| K[Execute at IAM/KMS/HSM]
     K --> P[Provider audit event]
-    P --> A[Đối soát request/approval/provider result]
+    P --> A[Reconcile request/approval/provider outcome]
     D --> A
 ~~~
 
-### Một audit trail phê duyệt đáng tin phải có
+### A Trustworthy Approval Audit Trail Needs
 
-- Request ID, **payload bất biến** hoặc digest được bảo vệ.
-- Key ID/version, action, principal, scope và kỳ hạn.
-- Người đề xuất, approver, executor; xác thực đủ mạnh và quyền thực tại thời điểm duyệt.
-- Chính sách cần **hai người độc lập** hay một quyền ứng cứu đặc biệt?
-- Time, decision, expiry, policy revision và trạng thái request.
-- Provider event tương ứng và kết quả kiểm thử hậu thay đổi.
+- Request ID and **immutable payload** or protected digest.
+- Key ID/version, action, principal, scope, and expiration.
+- Requester, approvers, and executor—strongly authenticated with valid authority at approval time.
+- Policy rules: **two independent people** or bounded emergency access?
+- Timestamp, decision, expiry, policy revision, and request state.
+- Matching provider event and post-change test results.
 
-### Chống self-approval và self-escalation
+### Preventing Self-Approval and Self-Escalation
 
-Dual control sẽ thất bại nếu cùng một người có thể:
+Dual control fails if one person can:
 
-- Sửa bảng approvals, role, identity provider hoặc workflow code.
-- Dùng hai account cùng thuộc quyền kiểm soát cá nhân.
-- Tự thay key policy rồi cấp `Sign/Decrypt/Unwrap`.
-- Xóa log provider hoặc thay retention sau khi thực thi.
+- Edit approval tables, roles, identity providers, or workflow code.
+- Use two accounts under their personal control.
+- Edit key policies to grant themselves `Sign`/`Decrypt`/`Unwrap`.
+- Delete provider logs or change retention post-execution.
 
-**Audit phải theo dõi cả đường gián tiếp dẫn tới quyền**, không chỉ event `Decrypt`.
+**Audits must track indirect escalation paths**, not just `Decrypt` events.
 
-## 14. Bảo vệ log: toàn vẹn, chống sửa và khả năng truy vấn
+## 14. Protecting Logs: Integrity, Tamper Resistance, and Queryability
 
-Nhật ký chứa bằng chứng nhạy cảm. Nếu kẻ tấn công có thể xóa/sửa log sau khi dùng khóa, việc ghi log ban đầu không đem lại khả năng điều tra đáng tin.
+Logs hold sensitive forensic evidence. If attackers can erase or edit logs after abusing keys, initial logging yields no trustworthy investigation trail.
 
-### 14.1. Tách nơi ghi và nơi lưu
+### 14.1. Separate Writers from Storage
 
-Một kiến trúc thường gồm:
+Typical architecture:
 
 ~~~mermaid
 flowchart TD
-    K[KMS/HSM audit] --> C[Collector bảo vệ đường truyền]
+    K[KMS/HSM audit] --> C[Transport-protected collector]
     A[Application audit] --> C
-    IAM[IAM và control-plane audit] --> C
-    C --> S[Security log storage có retention và quyền riêng]
-    S --> I[Integrity controls / append-only / WORM khi phù hợp]
+    IAM[IAM and control-plane audit] --> C
+    C --> S[Security log storage with dedicated retention & permissions]
+    S --> I[Integrity controls / append-only / WORM where appropriate]
     S --> Q[SIEM search, detection, correlation]
     Q --> IR[Incident response]
-    C --> H[Health + lag + missing events monitoring]
+    C --> H[Health + lag + missing-events monitoring]
 ~~~
 
-Có thể dùng **append-only storage**, **WORM/immutable retention**, đối soát sequence number, ký bản ghi hoặc hash chain để tăng khả năng phát hiện sửa đổi; lựa chọn tùy hệ thống và mức bảo đảm.
+**Append-only storage**, **WORM/immutable retention**, sequence-number reconciliation, record signing, or hash chains can improve tamper detection depending on system and assurance goals.
 
-### 14.2. Hash chain có những giới hạn gì?
+### 14.2. What Are the Limits of Hash Chains?
 
-Ví dụ:
+Example:
 
 ~~~text
 h0 = trustedInitialDigest
@@ -465,40 +465,40 @@ h2 = H(h1 || canonical(event2))
 ...
 ~~~
 
-Một hash chain có thể giúp phát hiện thay đổi dữ liệu **nếu có anchor tin cậy được lưu ngoài vùng attacker có thể sửa**. Nhưng nếu attacker có thể tính lại toàn bộ chain rồi thay luôn anchor, chain không còn giá trị chứng minh. Nó cũng **không tự đảm bảo event đã được ghi từ đầu**.
+A hash chain detects post-write tampering **if a trusted anchor is stored outside the attacker's modification reach**. If an attacker can recompute the entire chain and overwrite the anchor too, the chain proves nothing. It also **never guarantees events were logged in the first place**.
 
-### 14.3. Đồng bộ thời gian
+### 14.3. Time Synchronization
 
-Cần ghi **UTC và độ lệch/độ tin cậy của nguồn thời gian** khi cần. Hệ phân tán có thể có độ trễ ingest hoặc clock skew; không nên mặc định sắp xếp các log từ ba hệ thống chỉ theo timestamp là suy ra được thứ tự tuyệt đối của mọi thao tác.
+Record **UTC timestamps and clock-source accuracy/drift** as needed. Distributed systems experience ingest lag and clock skew; never assume sorting logs from three systems by timestamp alone establishes absolute causal order.
 
-Dùng **request ID, event ID, provider sequence và causal links** nếu có; phân biệt **event time** với **ingestion time**.
+Use **request IDs, event IDs, provider sequences, and causal links** where available; distinguish **event time** from **ingestion time**.
 
-### 14.4. Retention khác nhau theo mục đích
+### 14.4. Retention Varies by Purpose
 
-Thời hạn giữ log phụ thuộc phân loại tài sản, yêu cầu pháp lý/tuân thủ, nhu cầu điều tra và chính sách dữ liệu cá nhân. Không mặc định “giữ mãi mãi”. Thiết kế cần có:
+Log retention depends on asset classification, regulatory/compliance mandates, investigation needs, and privacy policies—never assume "keep forever." Designs require:
 
-- Phân loại độ nhạy và **quyền chỉ đọc** cho auditor/SOC.
-- Retention, legal hold, cơ chế xóa khi hết hạn.
-- Khả năng truy vấn bản ghi cũ dù schema đã version hóa.
-- Backup/DR của log và kiểm thử phục hồi.
-- Cách phát hiện **collector ngừng nhận event** hoặc bị thay policy.
+- Sensitivity classification and **read-only access** for auditors/SOC.
+- Retention, legal holds, and expiry deletion workflows.
+- Ability to query historical records across schema versions.
+- Log backups/DR and restore testing.
+- Alerts detecting **stopped collectors** or policy tampering.
 
-## 15. Log an toàn: audit không được biến thành kho bí mật
+## 15. Logging Safely: Audits Must Never Become Secret Vaults
 
-Đây là một trong những rủi ro nghiêm trọng nhất của **access audit cho key storage**: log lại **chính key material đang cố bảo vệ**.
+One of the gravest risks in **access auditing for key storage** is logging **the very key material you are protecting**.
 
-### Không làm điều này
+### Never Do This
 
 ~~~java
-// PHẢN VÍ DỤ - KHÔNG DÙNG:
+// ANTI-PATTERN - DO NOT USE:
 logger.info("New DEK: " + java.util.Arrays.toString(dekBytes));
 logger.info("HSM PIN = " + new String(pinChars));
 logger.info("Decrypted invoice = " + plaintext);
 ~~~
 
-Các dòng trên có thể đẩy key, PIN hoặc dữ liệu đã giải mã đến **SIEM, observability vendor, log archive, backup và nhiều người được quyền xem log**.
+These lines ship keys, PINs, or decrypted data to **SIEMs, observability vendors, log archives, backups, and broad log readers**.
 
-### Thay bằng metadata tối thiểu
+### Use Minimal Metadata Instead
 
 ~~~text
 operation: DECRYPT_RECORD
@@ -512,17 +512,17 @@ outcome: SUCCESS
 recordCount: 1
 ~~~
 
-Không nên log bản ghi plaintext hoặc raw key, cũng không tự động log **toàn bộ request body**. Tránh đặt PII vào key labels, key IDs, event names hoặc custom encryption context; các trường metadata đó có thể bị sao chép sang log ở nhiều lớp.
+Never log plaintext records or raw keys, and never auto-log **entire request bodies**. Keep PII out of key labels, key IDs, event names, and custom encryption contexts, as those metadata fields propagate across multi-layer logs.
 
-### Data minimization và privacy
+### Data Minimization and Privacy
 
-Đôi khi cần điều tra truy cập theo user/tenant, nhưng không có nghĩa tất cả log phải ghi **tên, email, số định danh khách hàng**. Có thể dùng **ID tham chiếu, pseudonymization và phân quyền truy vấn** theo chính sách; bảo đảm vẫn truy ngược được khi có thẩm quyền.
+Investigations sometimes require tracing access by user/tenant, yet logs need not expose **names, emails, or national IDs**. Use **reference IDs, pseudonymization, and query access controls** per policy, ensuring authorized investigators can still resolve identities.
 
-Không nhầm pseudonymization với **ẩn danh tuyệt đối**: correlation ID hoặc tenant reference vẫn có thể là dữ liệu nhạy cảm khi liên kết với nguồn khác.
+Never mistake pseudonymization for **absolute anonymity**: correlation IDs or tenant references can remain sensitive when joined with external datasets.
 
-## 16. Java 11+: ví dụ tạo audit event không chứa key material
+## 16. Java 11+: Example Generating Audit Events Without Key Material
 
-Đoạn mã dưới đây minh họa một **policy gate** và event audit cho thao tác sử dụng key. Nó **không tạo hoặc sử dụng key thực**, không gọi KMS/HSM và không thay IAM. Mục tiêu là minh họa **deny được ghi nhận**, **success phải được phân biệt với allow**, và **chỉ ghi metadata được cho phép**.
+This code demonstrates a **policy gate** and audit events for key operations. It **does not create or use real keys**, call KMS/HSM, or replace IAM. Its goal is illustrating **logged denials**, **distinguishing success from allow**, and **logging only permitted metadata**.
 
 ~~~java
 import java.time.Clock;
@@ -589,8 +589,8 @@ public final class KeyStorageAccessAuditDemo {
             this.policyRevision = policyRevision;
         }
 
-        // Mã hóa event dạng các trường có phân cách cố định,
-        // chỉ dùng các ID giả định đáng tin trong ví dụ này.
+        // Encodes event as fixed-delimiter fields using only
+        // trusted synthetic IDs in this example.
         String safeSummary() {
             return "time=" + eventTime
                     + " req=" + requestId
@@ -609,8 +609,8 @@ public final class KeyStorageAccessAuditDemo {
 
     static final class ConsoleAuditSink implements AuditSink {
         public void append(AuditEvent event) {
-            // Chỉ demo. Production dùng structured logger/collector
-            // chống sửa/xóa, có redaction và health monitoring.
+            // Demo only. Production uses tamper-resistant structured
+            // loggers/collectors with redaction and health monitoring.
             System.out.println(event.safeSummary());
         }
     }
@@ -624,7 +624,7 @@ public final class KeyStorageAccessAuditDemo {
                 || !key.approvedPrincipal.equals(actor)) {
             return Decision.DENY;
         }
-        // Ví dụ chỉ cho phép UNWRAP theo purpose đã duyệt.
+        // Demo permits UNWRAP only for the approved purpose.
         return operation == Operation.UNWRAP
                 && "DEK_KEY_WRAPPING".equals(key.purpose)
                 ? Decision.ALLOW
@@ -643,8 +643,8 @@ public final class KeyStorageAccessAuditDemo {
 
         Decision decision = decide(key, actor, operation);
 
-        // Demo chỉ audit QUYẾT ĐỊNH, không gọi HSM/KMS.
-        // Vì không thực thi, outcome luôn NOT_EXECUTED.
+        // Demo audits only the DECISION without calling HSM/KMS.
+        // Because nothing executed, outcome is always NOT_EXECUTED.
         AuditEvent event = new AuditEvent(
                 clock.instant(), requestId, actor, key.id,
                 operation, decision, Outcome.NOT_EXECUTED,
@@ -655,9 +655,9 @@ public final class KeyStorageAccessAuditDemo {
             throw new SecurityException("Key operation denied");
         }
 
-        // Nếu đây là production, chỉ sau bước này mới gọi provider.
-        // Phải ghi thêm event kết quả EXECUTION thành công/thất bại
-        // với providerEventRef và correlationId.
+        // In production, invoke the provider only after this point.
+        // Emit an additional EXECUTION result event with
+        // providerEventRef and correlationId.
     }
 
     public static void main(String[] args) {
@@ -695,7 +695,7 @@ public final class KeyStorageAccessAuditDemo {
 }
 ~~~
 
-**Kết quả minh họa:**
+**Illustrative output:**
 
 ~~~text
 time=2030-06-01T12:00:00Z req=req-001 actor=billing-reader-prod key=billing-kek-v3 op=UNWRAP decision=ALLOW outcome=NOT_EXECUTED policyRev=24
@@ -705,125 +705,125 @@ time=2030-06-01T12:00:00Z req=req-003 actor=billing-reader-prod key=billing-kek-
 Suspended request denied
 ~~~
 
-### Những điểm ví dụ thể hiện
+### What the Example Demonstrates
 
-1. **Allow và execution success khác nhau**: `ALLOW` trong demo chỉ nói policy gate cho phép; **chưa có phép unwrap thật**.
-2. **Deny cũng có giá trị audit**: hành vi gọi sai principal hoặc key suspended cần được ghi nhận.
-3. **Không log secret**: không có DEK, KEK, plaintext, PIN hoặc access token trong event.
-4. **Policy revision** giúp truy xét vì sao một yêu cầu bị chặn ở phiên bản policy nhất định.
-5. **Yêu cầu về nguồn thời gian**: code dùng `Clock` để kiểm thử, nhưng runtime thật cần đồng bộ và theo dõi clock skew.
+1. **Allow differs from execution success**: `ALLOW` in the demo means only that the policy gate approved; **no real unwrap occurred**.
+2. **Denials carry high audit value**: calls by wrong principals or against suspended keys must be recorded.
+3. **Zero secret logging**: no DEKs, KEKs, plaintext, PINs, or access tokens appear in events.
+4. **Policy revision** helps investigate why a request failed under a specific policy version.
+5. **Time-source considerations**: code uses `Clock` for deterministic testing, while production needs synchronized clocks and skew monitoring.
 
-### Giới hạn cần giải quyết trong production
+### Production Limitations to Address
 
-- **Không tin actor, key ID, request ID do caller tự nhập**. Phải lấy từ identity provider/control plane đáng tin, kiểm tra định dạng và encode/redact giá trị khi log.
-- `safeSummary()` chỉ thích hợp cho **các ID kiểm soát trong demo**; dữ liệu không đáng tin có thể gây **log injection** qua xuống dòng/ký tự điều khiển. Dùng structured logger với schema và encoding/redaction chuẩn.
-- **AuditSink là console**: không có integrity, durable delivery, retry, backpressure hay giám sát lỗi; không dùng làm hệ thống audit production.
-- Không có key usage thực, tenant/data scope, business approval, cryptoperiod hoặc điều kiện provider.
-- Không có **execution-result event** sau KMS/HSM, không có provider request ID và audit correlation.
-- Nếu audit cần được coi là **điều kiện bắt buộc trước thao tác nhạy cảm**, phải định nghĩa hành vi khi sink thất bại (*fail closed* hoặc cơ chế journal/durable queue theo rủi ro). Không được mặc định `stdout` đã ghi là event đã lưu an toàn.
-- Không giải quyết TOCTOU, event ordering, transaction, retry, duplicate events hay key material cached ngoài KMS.
+- **Never trust caller-supplied actor, key ID, or request ID**. Pull them from trusted identity providers/control planes, validate formats, and encode/redact before logging.
+- `safeSummary()` suits only **controlled demo IDs**; untrusted inputs cause **log injection** via newlines/control chars. Use structured loggers with proper schemas and encoding/redaction.
+- **`AuditSink` writes to console**: lacks integrity, durable delivery, retries, backpressure, and failure alerts; never use as a production audit system.
+- Omits real key usage, tenant/data scopes, business approvals, cryptoperiods, and provider conditions.
+- Lacks a post-KMS/HSM **execution-result event**, provider request ID, and audit correlation.
+- If auditing is **mandatory before sensitive operations**, define sink-failure behavior (*fail closed* or durable journal/queue per risk). Never assume `stdout` guarantees saved evidence.
+- Does not handle TOCTOU, event ordering, transactions, retries, duplicates, or externally cached key material.
 
-**Bài học:** code audit phải **không phát tán bí mật** và phải cho biết **giới hạn của bằng chứng mà nó tạo ra**.
+**Lesson:** audit code must **never spread secrets** and must be explicit about **the limits of the evidence it produces**.
 
-## 17. Access audit và trạng thái vòng đời khóa
+## 17. Access Auditing and Key Lifecycle States
 
-Một yêu cầu dùng key hợp lệ hôm qua có thể **không còn hợp lệ hôm nay**, vì key state, cryptoperiod, IAM hoặc policy thay đổi.
+A key request valid yesterday can be **invalid today** as key states, cryptoperiods, IAM, or policies shift.
 
-| State / sự kiện | Audit cần xác minh | Nguy cơ |
+| State / Event | What Audits Must Verify | Risk |
 | --- | --- | --- |
-| **Pre-activation** | Key chưa được dùng production, các lần từ chối đã được ghi | Sử dụng trước phê duyệt |
-| **Active** | Đúng principal/operation/purpose và thời hạn | Key bị dùng ngoài mục đích |
-| **Suspended** | Operation mới phải bị chặn theo policy; audit deny và các ngoại lệ | Cache, session hoặc API bypass |
-| **Deactivated** | Không còn new-use; legacy decrypt/verify nếu được phép | Writer cũ vẫn dùng v1 |
-| **Compromised** | Điều tra mọi key use, credential, wrapped DEK và trust | Chỉ disable mà bỏ qua dữ liệu cũ |
-| **Rotation** | New output dùng key v2; dữ liệu v1 được xử lý theo kế hoạch | Alias đổi nhưng key material không đổi |
-| **Destroyed** | Provider xác nhận tiêu hủy và dữ liệu không còn phụ thuộc | Mất khả năng decrypt/restore |
+| **Pre-activation** | Key unused in production; denials recorded | Premature use before approval |
+| **Active** | Exact principal/operation/purpose and validity window | Off-purpose key usage |
+| **Suspended** | New operations blocked per policy; denials and exceptions audited | Cache, session, or API bypass |
+| **Deactivated** | No new use; legacy decrypt/verify only if allowed | Old writers still using v1 |
+| **Compromised** | Investigate all key uses, credentials, wrapped DEKs, trust | Disabling alone while ignoring historical data |
+| **Rotation** | New outputs use key v2; v1 data handled per plan | Alias swapped without changing key material |
+| **Destroyed** | Provider confirms destruction and zero dependent data remains | Loss of decrypt/restore capability |
 
-### Đừng lẫn `Disabled` với `Destroyed`
+### Never Confuse `Disabled` with `Destroyed`
 
-**Disable** ở KMS có thể chặn operation nhưng vật liệu vẫn tồn tại. **Pending deletion** khác sự kiện **destruction completed**. Audit phải ghi **trạng thái provider thực sự** và các bước chuyển, không suy diễn chỉ từ tên nút trong giao diện.
+**Disabling** in KMS blocks operations while material persists. **Pending deletion** differs from **destruction completed**. Audits must capture **actual provider states** and transitions, never inferring from UI button labels.
 
-### Audit sau rotation
+### Auditing After Rotation
 
-Cần biết:
+Verify:
 
-- Alias đã trỏ sang key nào tại thời điểm request.
-- Key ID/material version nào **thực sự tạo ciphertext/chữ ký mới**.
-- Những wrapped DEK nào còn phụ thuộc KEK cũ.
-- Bản backup nào chưa migrate.
-- Những API legacy `Decrypt/Unwrap/Verify` còn được phép.
-- Ai đã phê duyệt và xác nhận điều kiện hủy v1.
+- Which key an alias pointed to at request time.
+- Which key ID/material version **actually generated new ciphertexts/signatures**.
+- Which wrapped DEKs still depend on old KEKs.
+- Which backups remain unmigrated.
+- Which legacy `Decrypt`/`Unwrap`/`Verify` APIs stay enabled.
+- Who approved and verified readiness to destroy v1.
 
-## 18. Phát hiện bất thường: từ log sang hành động
+## 18. Anomaly Detection: From Logs to Action
 
-Audit có giá trị cao khi **giúp phát hiện thay đổi rủi ro và phản ứng kịp thời**.
+Auditing yields high value when **it surfaces shifting risk and triggers timely action**.
 
-### 18.1. Những tín hiệu cần theo dõi
+### 18.1. Signals to Watch
 
-| Phát hiện | Giả thuyết rủi ro | Điều cần kiểm tra |
+| Detection | Risk Hypothesis | What to Inspect |
 | --- | --- | --- |
-| `Sign` tăng bất thường ngoài lịch phát hành | Signing oracle hoặc bị lạm dụng | Principal, artifact/digest approval, pipeline |
-| `Unwrap` hàng loạt ở tenant lạ | Lộ grant hoặc khai thác dữ liệu | Scope/tenant, data-access logs, cache |
-| `Decrypt` từ môi trường staging trên key production | Sai boundary hoặc credential bị lấy | Identity, IAM, network, config |
-| `CreateGrant` rồi `Decrypt` ngay sau đó | Tự nâng quyền hoặc workflow sai | Admin change, approval, provider events |
-| Nhiều `AccessDenied` trên một key | Quét quyền hoặc cấu hình lỗi | Principal, API sequence, nguyên nhân |
-| Dùng key đã `SUSPENDED` mà provider vẫn success | Bypass, consistency hoặc cached secret | Key state, cache, session, vùng |
-| `ScheduleDeletion` trên KEK còn dữ liệu phụ thuộc | Nguy cơ mất dữ liệu | Wrapped DEK mapping và backup |
-| Tắt audit hoặc thay log retention gần thao tác key use | Cố che dấu | Quyền log admin và timeline |
-| Key không còn provider calls nhưng app vẫn decrypt | DEK cached hoặc thao tác ngoài KMS | Application telemetry và data access audit |
+| Unusual spike in `Sign` outside release schedules | Signing oracle or abuse | Principal, artifact/digest approvals, pipeline |
+| Bulk `Unwrap` in an unfamiliar tenant | Exposed grant or data exfiltration | Scope/tenant, data-access logs, caches |
+| `Decrypt` from staging against production keys | Broken boundary or stolen credential | Identity, IAM, network, configs |
+| `CreateGrant` immediately followed by `Decrypt` | Self-escalation or flawed workflow | Admin edits, approvals, provider events |
+| Burst of `AccessDenied` on one key | Permission probing or misconfiguration | Principal, API sequence, root cause |
+| Success on a `SUSPENDED` key | Bypass, consistency lag, or cached secret | Key state, caches, sessions, regions |
+| `ScheduleDeletion` on KEK with dependent data | Data-loss risk | Wrapped DEK mappings and backups |
+| Auditing disabled or retention edited near key use | Cover-up attempt | Log-admin privileges and timeline |
+| Zero provider calls while app still decrypts | Cached DEK or out-of-band execution | App telemetry and data-access audits |
 
-### 18.2. Ngưỡng không nên tùy tiện
+### 18.2. Avoid Arbitrary Thresholds
 
-Ví dụ một batch job hợp lệ có thể gọi `Unwrap` hàng nghìn lần; ngược lại, **một** lần `Sign` trên CA root key không được phê duyệt đã là sự kiện nghiêm trọng.
+A legitimate batch job might invoke `Unwrap` thousands of times, whereas **one** unapproved `Sign` on a root CA key is a critical incident.
 
-Thiết kế alert nên dựa vào:
+Tune alerts around:
 
-- **Purpose/risk tier của key**.
-- Principal và **hành vi chuẩn** của workload.
-- Thời điểm, region, tenant và environment.
-- Số lượt gọi, tỷ lệ deny/success và changes trước/sau.
-- Sự kiện có **approval tương ứng** hay không.
-- Tác động thực tế lên dữ liệu/chữ ký.
+- **Key purpose/risk tier**.
+- Principal and **normal workload baselines**.
+- Time of day, region, tenant, and environment.
+- Call volume, deny/success ratios, and preceding/following changes.
+- Presence of **matching approvals**.
+- Actual downstream impact on data/signatures.
 
-### 18.3. Không chỉ nhìn một event
+### 18.3. Never Look at Events in Isolation
 
-Một chuỗi **policy changed → grant created → decrypt burst → log disabled** có thể nguy hiểm hơn bốn event độc lập. Correlation engine cần nối các sự kiện với **actor, key ID, policy revision và khoảng thời gian hợp lý**, đồng thời chấp nhận độ trễ ingest.
+A sequence **`policy changed → grant created → decrypt burst → logging disabled`** is far more alarming than four isolated events. Correlation engines must link events by **actor, key ID, policy revision, and reasonable time windows**, accounting for ingest lag.
 
-## 19. Incident response dựa trên audit truy cập kho khóa
+## 19. Incident Response Driven by Key Storage Audits
 
-Khi một cảnh báo liên quan key storage xuất hiện, trước hết cần xác định **điều gì thực sự bị tiếp cận**.
+When a key-storage alert fires, first determine **what was genuinely accessed**.
 
-### Runbook khái niệm
+### Conceptual Runbook
 
-1. **Xác nhận event:** nguồn, key ID/version, principal, API, timestamp và event ID, không chỉ tin một dashboard tóm tắt.
-2. **Đối chiếu identity:** principal có thực sự được phép, credential có khả năng bị chiếm hoặc tự nâng quyền không?
-3. **Kiểm tra thay đổi gần kề:** IAM/key policy, grants, alias, key state, deployment, backup và log settings.
-4. **Cô lập có kiểm soát:** thu hồi credential/grant, suspend key hoặc chặn operation theo mức rủi ro; cân nhắc tác động availability của KEK.
-5. **Bảo toàn bằng chứng:** provider logs, application audit, key inventory, approval, data access logs, request correlation và trạng thái collector.
-6. **Phân loại tác động:** raw private key/KEK/DEK lộ, hay chỉ API bị lạm dụng? Có cached DEK, signed output, JWT hoặc wrapped DEK bị lấy?
-7. **Phạm vi dữ liệu lịch sử:** liệt kê ciphertext, DEK, chữ ký, tag HMAC và phiên ECDH/TLS chịu ảnh hưởng.
-8. **Khắc phục:** rotate key/credential, rewrap hoặc re-encrypt đúng trường hợp, thu hồi chứng thư/JWKS/trust khi cần.
-9. **Kiểm tra lại:** negative tests, tính nhất quán vùng, key state, IAM, audit ingestion và khôi phục nghiệp vụ.
-10. **Hậu kiểm:** báo cáo evidence, nguyên nhân, thời điểm tác động, kiểm soát bổ sung và owner.
+1. **Validate the event:** source, key ID/version, principal, API, timestamp, and event ID—never trust only a summary dashboard.
+2. **Reconcile identity:** was the principal authorized, or was a credential compromised or self-escalated?
+3. **Check nearby changes:** IAM/key policies, grants, aliases, key states, deployments, backups, and log settings.
+4. **Controlled containment:** revoke credentials/grants, suspend keys, or block operations per risk tier; weigh KEK availability impacts.
+5. **Preserve evidence:** provider logs, application audits, key inventory, approvals, data-access logs, request correlations, and collector health.
+6. **Classify impact:** raw private key/KEK/DEK leaked, or API abuse only? Were cached DEKs, signed outputs, JWTs, or wrapped DEKs affected?
+7. **Historical data scope:** list impacted ciphertexts, DEKs, signatures, HMAC tags, and ECDH/TLS sessions.
+8. **Remediate:** rotate keys/credentials, rewrap or re-encrypt appropriately, revoke certs/JWKS/trust as needed.
+9. **Re-verify:** negative tests, cross-region consistency, key states, IAM, audit ingestion, and business recovery.
+10. **Postmortem:** evidence report, root cause, impact window, added controls, and owners.
 
-### Phân biệt các loại lộ
+### Distinguishing Compromise Types
 
-| Tình huống | Audit có thể chỉ ra | Hướng điều tra |
+| Scenario | What Audits May Show | Investigation Path |
 | --- | --- | --- |
-| IAM credential bị lấy | API calls từ identity hợp lệ nhưng ngữ cảnh bất thường | Các grants và output đã trả, không chỉ raw key |
-| Signing key non-exportable bị lạm dụng | `Sign` bất thường | Chữ ký trên nội dung nào, phát tới đâu, trust còn hiệu lực |
-| KEK có quyền unwrap quá rộng | `Unwrap` cho nhiều scope | DEK nào có thể được giải bọc và dữ liệu tương ứng |
-| Raw DEK bị lộ từ app/cache | Có thể **không có KMS event mới** | Heap/crash dump, app logs, data access, host compromise |
-| Backup chứa key bị sao chép | Sự kiện storage/backup access | Vật liệu có thể khôi phục và quyền của người lấy |
-| HSM admin bị chiếm | Policy/role/backup/destruction changes | Self-escalation, audit integrity, token state |
+| Stolen IAM credential | API calls from valid identity in odd context | Inspect grants and returned outputs, not just raw keys |
+| Abused non-exportable signing key | Anomalous `Sign` volume | Which content was signed, where distributed, whether trust remains valid |
+| Overly broad KEK unwrap grant | `Unwrap` across excessive scopes | Which DEKs could be unwrapped and matching data |
+| Raw DEK leaked from app/cache | Potentially **zero new KMS events** | Heap/crash dumps, app logs, data access, host compromise |
+| Key-bearing backup copied | Storage/backup access events | Recoverable material and accessor privileges |
+| Compromised HSM admin | Policy/role/backup/destruction edits | Self-escalation, audit integrity, token states |
 
-**Rotation không xóa được dữ liệu đã bị sao chép** và **disable private signing key không làm các chữ ký đã phát biến mất**. Audit giúp xác định phạm vi nhưng không đảo ngược việc lộ bí mật.
+**Rotation cannot delete already-copied data**, and **disabling a private signing key does not erase issued signatures**. Audits clarify scope without undoing prior exposure.
 
-## 20. Kiểm thử khả năng audit trong production
+## 20. Testing Auditing Capabilities in Production
 
-Không nên chỉ thấy cấu hình “logging enabled” rồi kết luận hệ thống đạt yêu cầu.
+Never see "logging enabled" in a config and stop checking.
 
-### 20.1. Kiểm thử theo chuỗi end-to-end
+### 20.1. End-to-End Trace Verification
 
 ~~~mermaid
 sequenceDiagram
@@ -831,156 +831,156 @@ sequenceDiagram
     participant App as Application
     participant KMS as KMS/HSM
     participant L as Log collector/SIEM
-    T->>App: Yêu cầu test có request ID
-    App->>KMS: Operation với test key
-    KMS-->>App: Success hoặc AccessDenied
+    T->>App: Test request with request ID
+    App->>KMS: Operation using test key
+    KMS-->>App: Success or AccessDenied
     App-->>L: Business + decision event
-    KMS-->>L: Provider event nếu hỗ trợ
+    KMS-->>L: Provider event if supported
     L->>L: Correlate event IDs/key ID/actor
-    L-->>T: Kết quả kiểm tra coverage, latency và field completeness
+    L-->>T: Verify coverage, latency, and field completeness
 ~~~
 
-### 20.2. Bộ test tối thiểu
+### 20.2. Minimum Test Suite
 
-1. **Allowed use:** Operation hợp lệ có đủ application + provider events với ID khớp.
-2. **Denied use:** Principal sai, key suspended hoặc operation sai tạo event từ chối; không có success provider ngoài dự kiến.
-3. **Admin change:** Tạo/revoke grant, sửa policy, đổi alias và disable tạo audit có chủ thể.
-4. **Approval bypass:** Direct provider API ngoài workflow bị chặn; nếu thất bại, phát alert phù hợp.
-5. **Secrets redaction:** Test với dữ liệu mô phỏng chứng minh log không có secret, PIN, token, plaintext hoặc HTTP body nhạy cảm.
-6. **Cache path:** Một lần unwrap nhưng nhiều lần decrypt trong ứng dụng có **business data access events** và cache telemetry phù hợp.
-7. **Collector outage:** Mất kết nối/queue đầy tạo cảnh báo; chính sách xử lý khi audit bắt buộc bị lỗi được thực thi.
-8. **Replay/dedup:** Gửi lại event không gây đếm sai hoặc tạo chuỗi sự kiện giả.
-9. **Clock skew:** Event đến chậm vẫn đối chiếu được bằng request ID và thời gian ingest.
-10. **Tamper simulation:** Người dùng app/KMS không thể xóa/sửa log đã lưu ngoài quyền; thay cấu hình audit tạo cảnh báo.
-11. **Backup/restore:** Sự kiện truy cập backup/DR và key restores được ghi và điều tra được.
-12. **Lifecycle:** Sau rotation có thể truy ngược v1/v2 theo **key material/version thật**, không chỉ alias.
-13. **Multi-region:** Mỗi vùng/partition/cụm HSM đều có log coverage theo chính sách.
-14. **Incident tabletop:** Tái dựng timeline nghi lộ key chỉ từ những nguồn log và inventory sẵn có.
+1. **Allowed use:** valid operations emit matching app + provider events with correlated IDs.
+2. **Denied use:** wrong principal, suspended key, or wrong operation emits denials with no unexpected provider success.
+3. **Admin changes:** creating/revoking grants, policy edits, alias flips, and disables emit attributed audits.
+4. **Approval bypass:** direct provider API calls bypassing workflows are blocked or fire high-priority alerts.
+5. **Secret redaction:** synthetic-data tests confirm logs contain zero secrets, PINs, tokens, plaintext, or sensitive HTTP bodies.
+6. **Cache paths:** one unwrap followed by many in-app decrypts emits **business data-access events** and cache telemetry.
+7. **Collector outage:** dropped connections/full queues alert; mandatory-audit fail-closed policies trigger when configured.
+8. **Replay/dedup:** re-sending events does not double-count or fabricate event sequences.
+9. **Clock skew:** delayed events still correlate via request IDs and ingestion timestamps.
+10. **Tamper simulation:** app/KMS users cannot edit/delete stored logs; audit-config edits trigger alerts.
+11. **Backup/restore:** backup/DR accesses and key restores log cleanly and stay traceable.
+12. **Lifecycle:** post-rotation, v1 and v2 trace accurately to **actual key material/versions**, not just aliases.
+13. **Multi-region:** every region/partition/HSM cluster meets policy log coverage.
+14. **Incident tabletop:** reconstruct a simulated key-leak timeline using only existing logs and inventory.
 
-### 20.3. Đo chất lượng audit
+### 20.3. Measuring Audit Quality
 
-| Chỉ số | Điều cần biết |
+| Metric | What It Measures |
 | --- | --- |
-| **Event coverage** | Tỷ lệ loại operation quan trọng đã có nguồn event |
-| **Ingestion latency** | Chênh lệch event time và arrival time |
-| **Field completeness** | Bao nhiêu event có key ID, principal, result, correlation |
-| **Deduplication accuracy** | Có đếm lặp do retry/collector không |
-| **Provider–application correlation** | Bao nhiêu operation nối được hai lớp |
-| **Tamper resistance** | Ai có thể sửa/xóa, hệ thống có phát hiện không |
-| **Detection effectiveness** | Cảnh báo có bắt được các kịch bản test rủi ro |
-| **Evidence retrieval** | Có truy vấn được event lịch sử theo retention |
-| **Secret leakage count** | Có secret/PII trái chính sách xuất hiện trong log không |
-| **Missing-event alarm** | Collector ngừng hoạt động có báo động kịp thời không |
+| **Event coverage** | Share of critical operations emitting events |
+| **Ingestion latency** | Gap between event time and arrival time |
+| **Field completeness** | Share of events carrying key ID, principal, result, correlation |
+| **Deduplication accuracy** | Freedom from retry/collector double-counting |
+| **Provider–app correlation** | Share of operations linked across both layers |
+| **Tamper resistance** | Who can edit/delete, and whether tampering is detected |
+| **Detection effectiveness** | Whether alerts catch simulated risk scenarios |
+| **Evidence retrieval** | Ability to query historical events across retention |
+| **Secret leakage count** | Policy-violating secrets/PII detected in logs |
+| **Missing-event alarms** | Whether stalled collectors trigger timely alerts |
 
-**Không có con số chuẩn chung** cho mọi hệ thống. Target coverage, độ trễ, retention và cảnh báo cần gắn với key risk tier và các yêu cầu đã được phê duyệt.
+**No single numerical benchmark fits every system.** Target coverage, latency, retention, and alerts must align with key risk tiers and approved requirements.
 
-## 21. Case study: phát hiện lạm dụng KEK của Billing
+## 21. Case Study: Detecting Abuse of Billing's KEK
 
-### Bối cảnh
+### Context
 
-Dịch vụ Billing dùng một KEK trong KMS để giải bọc DEK của hóa đơn. Một nhân viên triển khai sai IAM khiến service account của môi trường test có quyền gọi `Unwrap` trên KEK production.
+Billing Service uses a KMS KEK to unwrap invoice DEKs. An IAM misconfiguration grants a test-environment service account `Unwrap` permission on the production KEK.
 
-### Những sự kiện cần nối
+### Events to Correlate
 
-| Thời điểm minh họa | Nguồn | Event | Ý nghĩa |
+| Illustrative Time | Source | Event | Significance |
 | --- | --- | --- | --- |
-| 10:00 | IAM/control plane | `GrantCreated` cho test identity | Quyền được mở rộng |
-| 10:02 | KMS | `Unwrap` success bằng test identity | Tài nguyên đã thực hiện operation |
-| 10:03 | Ứng dụng | Không có business request production tương ứng | Dấu hiệu dùng ngoài workflow |
-| 10:04 | SOC rule | Cross-environment key access alert | Cần điều tra ngay |
-| 10:07 | IAM | Grant revoked | Đã cô lập đường grant cụ thể |
-| 10:10 | Incident log | Bắt đầu đánh giá wrapped DEK và output | Chưa được kết luận không lộ dữ liệu |
+| 10:00 | IAM/control plane | `GrantCreated` for test identity | Permissions expanded |
+| 10:02 | KMS | `Unwrap` success by test identity | Resource actually executed operation |
+| 10:03 | Application | No matching prod business request | Sign of out-of-workflow execution |
+| 10:04 | SOC rule | Cross-environment key access alert | Requires immediate investigation |
+| 10:07 | IAM | Grant revoked | Specific grant path isolated |
+| 10:10 | Incident log | Begin assessing wrapped DEKs and outputs | Cannot yet rule out data exposure |
 
-Mốc thời gian mang tính giả định, không biểu diễn SLA bắt buộc.
+Timings are illustrative only, not mandatory SLA targets.
 
-### Phân tích đúng
+### Accurate Analysis
 
-- `Unwrap` success là một tín hiệu đáng quan tâm: DEK plaintext có thể đã được trả ra, **tùy operation**.
-- Không có log đọc dữ liệu từ ứng dụng **không bảo đảm dữ liệu không bị giải mã**, vì đối thủ có thể dùng DEK ngoài hệ thống nếu có ciphertext.
-- Nếu **DEK đã lộ**, chỉ rotate KEK hoặc rewrap DEK là chưa đủ; cần đánh giá thay DEK/re-encrypt dữ liệu và tác động lịch sử.
-- Disable KEK toàn phần có thể khiến ứng dụng hợp lệ không đọc được dữ liệu; trong một số trường hợp, thu hồi grant cụ thể là biện pháp cô lập chính xác hơn, phụ thuộc mức độ nghiêm trọng.
-- Phải kiểm tra các service còn **DEK plaintext trong cache** và mọi key khác test identity có thể dùng.
+- `Unwrap` success is significant: plaintext DEKs may have been returned **depending on operation semantics**.
+- Absence of app read logs **does not prove data stayed unread**, as an adversary holding ciphertexts can decrypt externally with the DEK.
+- If **DEKs leaked**, rotating the KEK or rewrapping DEKs alone is insufficient; evaluate replacing DEKs/re-encrypting and historical impact.
+- Disabling the KEK globally can break legitimate reads; revoking the specific offending grant may be a more surgical containment depending on severity.
+- Audit services holding **cached plaintext DEKs** and any other keys accessible to the test identity.
 
-### Bài học audit
+### Audit Lesson
 
-**Không thể điều tra dựa trên log KMS đơn lẻ.** Timeline cần **IAM change + KMS use + application context + key inventory + bản đồ ciphertext/wrapped DEK**.
+**Never investigate using KMS logs alone.** Timelines require **IAM changes + KMS usage + application context + key inventory + ciphertext/wrapped-DEK maps**.
 
-## 22. Case study: khóa ký HSM bị dùng ngoài lịch phát hành
+## 22. Case Study: HSM Signing Key Used Outside Release Windows
 
-Một pipeline ký artifact dùng private key non-exportable trong HSM. Ngoài lịch release, hệ thống phát hiện nhiều lượt `Sign` thành công.
+An artifact-signing pipeline uses a non-exportable private key in an HSM. Outside any scheduled release window, monitoring spots multiple successful `Sign` calls.
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-1. Principal nào gọi `Sign`? Session/role HSM nào được sử dụng?
-2. Digest/artifact ID đã ký có nằm trong danh sách release được phê duyệt?
-3. Có hai approval độc lập cho exact manifest khi chính sách yêu cầu không?
-4. Key version, certificate và thời điểm ký là gì?
-5. Có artifact nào đã được công bố hoặc thiết bị nào còn tin chữ ký?
-6. Quyền `Sign` đến từ grant cũ, policy change hay credential bị lấy?
-7. Phải suspend key, thu hồi credential, phát public verification key mới hoặc cập nhật trust như thế nào?
+1. Which principal invoked `Sign`? Which HSM session/role ran?
+2. Was the signed digest/artifact ID on an approved release manifest?
+3. Did two independent approvals bind the exact manifest where policy requires?
+4. What were the key version, certificate, and timestamp?
+5. Were any artifacts published or are devices trusting that signature?
+6. Did `Sign` access stem from an old grant, policy edit, or stolen credential?
+7. How must we suspend the key, revoke credentials, issue a new public verification key, or update trust?
 
-### Điểm giới hạn
+### Limitation
 
-HSM **không tự hiểu digest đại diện artifact hợp lệ hay độc hại**. Nếu audit chỉ ghi “HSM đã Sign”, điều đó **không đủ** để kết luận release hợp lệ. Cần log business approval, manifest/digest reference, kiểm soát artifact provenance và log phát hành.
+The HSM **cannot tell whether a digest represents a legitimate or malicious artifact**. Audits showing only "HSM signed" **never prove** a release was authorized. Log business approvals, manifest/digest references, artifact provenance controls, and release logs.
 
-Khi private key đã lộ, việc thay cặp khóa và xử lý **certificate/JWKS/trust** là bài toán riêng; chữ ký cũ cần phân tích theo thời gian, chứng cứ và chính sách.
+Once a private key is compromised, replacing key pairs and updating **certificates/JWKS/trust** is a separate task; historical signatures must be analyzed against timestamps, evidence, and policies.
 
-## 23. Những lỗi thường gặp khi audit key storage
+## 23. Common Mistakes When Auditing Key Storage
 
-| Sai lầm | Tác động | Cách khắc phục |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Chỉ ghi `success=true` | Không biết actor, key và operation | Schema rõ identity/action/resource/outcome |
-| Coi allow là crypto success | Lẫn approval với thực thi | Ghi decision và provider result riêng |
-| Chỉ log KMS, bỏ qua app | Không thấy business context và DEK cache | Đối soát KMS + app + data access |
-| Chỉ log app, bỏ provider | Không phát hiện bypass trực tiếp | Cưỡng chế và ghi log tại IAM/KMS/HSM |
-| Ghi raw DEK/KEK/private key “để dễ debug” | Log trở thành kho bí mật | Redaction, safe schema, tests |
-| Ghi PIN/token hoặc HTTP body vào log | Rủi ro lộ credential và PII | Allowlist fields, không log payload nhạy cảm |
-| Dùng alias làm key identifier duy nhất | Không phân biệt vật liệu v1/v2 | Resource ID và material version |
-| Không log deny | Không phát hiện quét quyền | Ghi từ chối theo policy, chống log flood |
-| Log không có policy revision | Không tái dựng được quyết định | Versioned policy + event |
-| Không audit `CreateGrant`/policy changes | Admin tự mở quyền không bị thấy | Control-plane audit và alerts |
-| Tin một log collector luôn nhận đủ | Mất sự kiện khi outage | Health/lag/coverage monitoring |
-| Cho cùng admin sử dụng key và xóa log | Khó điều tra lạm dụng | SoD, immutable retention, independent audit |
-| Chỉ dùng hash chain trong vùng attacker sửa được | Có thể sửa lại cả chain | External anchors và integrity controls |
-| Không quản lý clock skew | Timeline sai | Event/ingestion time, request IDs |
-| Không thử trực tiếp HSM/provider | Không biết key use log có thực | Test cơ chế audit theo product |
-| Coi 0 API KMS calls là 0 data access | DEK cached hoạt động ngoài KMS | Business data audit và cache observability |
-| Coi `Disabled` là key đã bị hủy | Sai trạng thái và xử lý dữ liệu | Kiểm tra lifecycle/provider |
-| Không đối chiếu backup/DR | Bỏ sót key material bên ngoài vault chính | Audit backup/export/restore |
-| Log chứa tenant/customer PII quá rộng | Xâm phạm dữ liệu cá nhân | Data minimization, access control và retention |
-| Không cảnh báo log config bị tắt | Attacker che dấu hoạt động | Audit-the-auditor, tamper alerts |
-| Mặc định log API success chứng minh business hợp lệ | Signing/decrypt oracle | Business approval và audit |
-| Hủy log quá sớm hoặc giữ vô hạn | Thiếu chứng cứ hoặc tăng rủi ro dữ liệu | Retention/hold theo chính sách |
+| Logging only `success=true` | Lacks actor, key, and operation | Explicit schema: identity/action/resource/outcome |
+| Treating `allow` as crypto success | Conflates approval with execution | Log decision and provider outcome separately |
+| Logging KMS only, skipping app | Misses business context and DEK caches | Correlate KMS + app + data access |
+| Logging app only, skipping provider | Misses direct API bypasses | Enforce and log at IAM/KMS/HSM |
+| Logging raw DEKs/KEKs/private keys "to debug" | Turns logs into secret vaults | Redaction, safe schemas, tests |
+| Logging PINs/tokens or HTTP bodies | Leaks credentials and PII | Field allowlists; exclude sensitive payloads |
+| Using alias as sole key identifier | Cannot distinguish v1 vs. v2 material | Log resource ID and material version |
+| Skipping deny logs | Blind to permission probing | Log policy denials with flood controls |
+| Omitting policy revisions in logs | Cannot reconstruct decision logic | Versioned policies + events |
+| Skipping `CreateGrant`/policy-change audits | Admin self-escalation goes unseen | Control-plane audits and alerts |
+| Trusting one collector always delivers everything | Silent event loss during outages | Health/lag/coverage monitoring |
+| Letting same admin use keys and delete logs | Conceals abuse | SoD, immutable retention, independent audits |
+| Relying on hash chains inside attacker reach | Chain can be recomputed and replaced | External anchors and integrity controls |
+| Ignoring clock skew | Broken event timelines | Event/ingestion timestamps, request IDs |
+| Skipping live HSM/provider log tests | Unsure whether usage actually logs | Test audit mechanisms per product |
+| Equating 0 KMS calls with 0 data access | Cached DEKs decrypt outside KMS | Business data audits and cache telemetry |
+| Treating `Disabled` as destroyed | Misstates lifecycle and data state | Verify provider lifecycle states |
+| Skipping backup/DR reconciliation | Blind to key copies outside primary vault | Audit backups/exports/restores |
+| Logging broad tenant/customer PII | Privacy violations | Data minimization, access controls, retention |
+| Missing alerts when logging is turned off | Attackers blind defenders | Audit-the-auditor and tamper alerts |
+| Assuming API success proves business validity | Signing/decrypt oracles | Business approvals and auditing |
+| Purging logs too early or keeping forever | Missing evidence or excess data risk | Policy-driven retention and legal holds |
 
-## 24. Checklist triển khai Access audit cho key storage
+## 24. Checklist for Implementing Key Storage Access Auditing
 
-1. **Inventory:** Đã có key ID, version, purpose, owner, custodian, environment, tenant, nơi lưu và hệ phụ thuộc?
-2. **Bản đồ điểm truy cập:** Những đường vào gồm KMS API, HSM/PKCS#11, file keystore, secret manager, backup/DR, admin console và cache?
-3. **Event coverage:** Có ghi các thao tác đọc metadata, key use, policy/grant changes, key state, rotation, restore và destroy?
-4. **Identity:** Principal được xác thực có thể quy trách nhiệm? Có theo dõi service account/shared admin credential?
-5. **Business context:** Có loại dữ liệu, business approval, purpose/data scope, nhưng không lộ plaintext hoặc PII không cần thiết?
-6. **Resource:** Event ghi **đúng key ID/version** thực dùng, không chỉ alias hoặc token slot?
-7. **Decision/outcome:** Có phân biệt request, allow/deny, provider execution, success/failure và business result?
-8. **Correlation:** Có request ID/event ID nối application, IAM và KMS/HSM; chấp nhận event đến chậm?
-9. **KMS/HSM capability:** Đã xác minh event nào được vendor hỗ trợ và logging có thực sự bật?
-10. **Java keystore:** Nếu khóa nằm trong file hoặc JVM, có audit sử dụng ở điểm call chứ không chỉ file open?
-11. **DEK cache:** Có business data-access audit và cache policy để tránh điểm mù của KMS?
-12. **Least privilege:** Workload chỉ dùng đúng key/operation; custodian không mặc nhiên có `Decrypt/Sign`?
-13. **Indirect access:** Có theo dõi admin tự sửa IAM, grant, role trust, workflow và audit policy?
-14. **Dual control:** Restore/export/destroy hoặc signing action rủi ro cao có approval độc lập, log được và gắn đúng request?
-15. **Secret safety:** Có kiểm thử redaction, ngăn log raw keys, HSM PIN, session token, plaintext, sensitive context/AAD?
-16. **Integrity:** Log storage có quyền riêng, retention bảo vệ, khả năng phát hiện xóa/sửa và bằng chứng audit admin?
-17. **Time:** Có UTC, source time, ingestion time, clock drift/lag và ID giúp xây timeline?
-18. **Retention:** Có chính sách giữ log và legal hold phù hợp, quyền truy vấn độc lập, cách xóa sau hết hạn?
-19. **Detection:** Có alert theo purpose/risk tier cho Sign/Unwrap bất thường, cross-environment access, grant escalation?
-20. **Incident response:** Có runbook khi IAM credential, KEK/DEK, signing key, HMAC key hoặc recovery secret bị lộ?
-21. **Rotation:** Có đối chiếu output mới dùng version mới, legacy access và wrapped DEK còn phụ thuộc key cũ?
-22. **Destroy:** Có event xác minh theo provider, dependency check và backup/DR trước khi kết luận vật liệu đã bị hủy?
-23. **Negative tests:** Sai principal, tenant, purpose, operation, suspended key và API bypass có bị chặn và được ghi nhận?
-24. **Collector fault:** Có giám sát ingestion, missing events, disk/queue/backpressure và chính sách fail-closed khi bắt buộc?
-25. **DR drill:** Khi restore vault/log, có tìm được key metadata, approval và provider history cần cho điều tra?
-26. **Đánh giá thường kỳ:** Owner/custodian/security/auditor có đối soát logs, policies, inventory và quyền truy cập bất thường?
+1. **Inventory:** key IDs, versions, purposes, owners, custodians, environments, tenants, locations, and dependencies mapped?
+2. **Access-point map:** covered KMS APIs, HSM/PKCS#11, file keystores, secret managers, backup/DR, admin consoles, and caches?
+3. **Event coverage:** logging metadata reads, key use, policy/grant edits, key states, rotations, restores, and destruction?
+4. **Identity:** authenticated principals attributable? Service accounts and shared admin credentials tracked?
+5. **Business context:** data class, business approvals, purposes/scopes logged without leaking plaintext or unnecessary PII?
+6. **Resources:** events record **exact key IDs/versions** used, not merely aliases or token slots?
+7. **Decisions/outcomes:** distinguishes requests, allow/deny, provider execution, success/failure, and business outcomes?
+8. **Correlation:** request IDs/event IDs link app, IAM, and KMS/HSM while tolerating delayed arrivals?
+9. **KMS/HSM capability:** verified which events the vendor supports and confirmed logging is enabled?
+10. **Java keystores:** for file/JVM-resident keys, usage audited at call sites rather than only at file open?
+11. **DEK caches:** business data-access audits and cache policies eliminate KMS blind spots?
+12. **Least privilege:** workloads restricted to needed keys/operations; custodians barred from default `Decrypt`/`Sign`?
+13. **Indirect access:** monitoring admins editing IAM, grants, role trust, workflows, and audit policies?
+14. **Dual control:** restores, exports, destruction, and high-risk signing require independent logged approvals linked to requests?
+15. **Secret safety:** tested redaction blocking raw keys, HSM PINs, session tokens, plaintext, and sensitive context/AAD?
+16. **Integrity:** log stores enforce separate permissions, protected retention, tamper detection, and admin audit evidence?
+17. **Time:** UTC, source time, ingestion time, skew/lag tracking, and IDs support accurate timelines?
+18. **Retention:** retention and legal holds defined with independent query rights and expiry deletion?
+19. **Detection:** risk-tiered alerts catch anomalous `Sign`/`Unwrap`, cross-env access, and grant escalation?
+20. **Incident response:** runbooks handle exposed IAM credentials, KEKs/DEKs, signing keys, HMAC keys, and recovery secrets?
+21. **Rotation:** reconciled new outputs using new versions, legacy access, and wrapped DEKs still referencing old keys?
+22. **Destruction:** verified provider confirmation, dependency checks, and backup/DR before concluding destruction?
+23. **Negative tests:** wrong principal, tenant, purpose, operation, suspended key, and API bypasses rejected and logged?
+24. **Collector faults:** ingestion, missing events, disk/queue/backpressure monitored with fail-closed rules where mandatory?
+25. **DR drills:** restoring vault/logs preserves key metadata, approvals, and provider history for investigations?
+26. **Periodic reviews:** owners/custodians/security/auditors regularly reconcile logs, policies, inventory, and anomalous access?
 
-### Ghi nhớ
+### Key Takeaways
 
-**Access audit cho key storage** là hệ thống bằng chứng cho biết **ai đã yêu cầu hoặc thực hiện thao tác nào trên key nào, dưới quyền và chính sách nào, với kết quả gì**. Cần phân biệt **quyết định cho phép** với **phép toán đã thực thi**, và nối **application audit, control-plane audit, KMS/HSM provider logs**. Với **envelope encryption**, log `Unwrap` của KEK **không chứng minh mọi lần dùng DEK cached**; vì vậy phải bổ sung kiểm toán truy cập dữ liệu ở ứng dụng. Log cần **đầy đủ nhưng tối thiểu về dữ liệu**, không chứa raw key, HSM PIN, token hoặc plaintext, và được bảo vệ khỏi sửa/xóa với retention rõ ràng. Audit chỉ thật sự có giá trị khi đi cùng **IAM least privilege, kiểm soát key owner/custodian, dual control, giám sát bất thường, ứng cứu compromise, rotation và kiểm tra dữ liệu lịch sử**. Mục tiêu cuối cùng không phải “có nhiều log”, mà là **có thể tái dựng và chứng minh một cách đáng tin điều gì đã xảy ra với khóa mật mã — và phát hiện kịp thời khi điều đó không nên xảy ra**.
+**Access auditing for key storage** is the evidence system showing **who requested or executed which operation on which key, under which permissions and policies, with what outcome**. Distinguish **authorization decisions** from **executed operations**, and link **application audits, control-plane audits, and KMS/HSM provider logs**. In **envelope encryption**, KEK `Unwrap` logs **do not capture every use of cached DEKs**—supplement with application data-access audits. Logs must be **complete yet data-minimized**, free of raw keys, HSM PINs, tokens, or plaintext, and protected from editing/deletion under clear retention. Auditing achieves real value only alongside **IAM least privilege, key owner/custodian governance, dual control, anomaly monitoring, compromise response, rotation, and historical data checks**. The ultimate goal is not "more logs," but **reliably reconstructing and proving what happened to cryptographic keys—and catching unauthorized activity early**.

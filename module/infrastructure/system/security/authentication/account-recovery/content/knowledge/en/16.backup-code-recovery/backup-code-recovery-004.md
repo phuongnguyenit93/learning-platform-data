@@ -1,81 +1,81 @@
-# Backup code storage — Lưu trữ mã dự phòng khôi phục tài khoản
+# Backup code storage — Storing backup codes for account recovery
 
-## 1. Hai phía lưu trữ, hai loại dữ liệu khác nhau
+## 1. Two storage sides, two different types of data
 
-**Backup code** là bí mật được cấp trước để người dùng sử dụng khi không còn phương tiện xác thực thông thường, chẳng hạn mất điện thoại chứa authenticator hoặc không dùng được passkey. Một mã thường chỉ được chấp nhận một lần, theo chính sách khôi phục của tài khoản.
+A **backup code** is a pre-issued secret that a user employs when their regular authentication method is no longer available, such as losing a phone with an authenticator app or being unable to use a passkey. Each code is typically accepted only once, per the account's recovery policy.
 
-“Lưu mã dự phòng” có hai nghĩa cần phân biệt:
+"Storing backup codes" has two meanings that must be distinguished:
 
-- **Phía người dùng:** giữ bản mã rõ có thể đọc hoặc nhập khi cần khôi phục.
-- **Phía máy chủ:** giữ giá trị kiểm chứng để xác nhận mã và trạng thái để ngăn dùng lại, không cần phục hồi mã rõ.
+- **User side:** keeping a plaintext copy of the codes that can be read or entered when recovery is needed.
+- **Server side:** keeping verification values to validate submitted codes and state to prevent reuse, without needing to recover plaintext codes.
 
-Nếu máy chủ lưu mã rõ để hỗ trợ “xem lại bất kỳ lúc nào”, một lần lộ dữ liệu có thể cung cấp ngay đường vượt qua MFA. Nếu người dùng chỉ lưu mã trong chính điện thoại sắp mất, họ có thể không còn cách đọc mã lúc cần nhất. Thiết kế phải giải quyết cả hai vấn đề.
+If the server stores plaintext codes to support "view again anytime," a single data breach can immediately provide an MFA bypass. If the user stores codes only on the very phone they are about to lose, they may have no way to read the codes when they need them most. The design must address both problems.
 
-Bài học tập trung vào nơi lưu, dạng dữ liệu lưu và tính nhất quán của trạng thái mã. Những quyết định này ảnh hưởng trực tiếp đến việc khôi phục an toàn khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+This lesson focuses on where data is stored, what form it takes, and state consistency for codes. These decisions directly affect secure recovery when a password, MFA, passkey, or authentication device is lost.
 
-Một mã dự phòng hợp lệ là bằng chứng theo chính sách; nó không tự cho phép mọi hành động trên tài khoản. Ví dụ, quyền thay authenticator và quyền đổi địa chỉ khôi phục có thể cần các điều kiện khác nhau.
+A valid backup code is proof under policy; it does not automatically authorize every action on an account. For instance, permission to replace an authenticator and permission to change a recovery address may require different conditions.
 
-## 2. Hiểu đúng bí mật đang được cất giữ
+## 2. Understanding the secrets being stored
 
-Mã dự phòng đã lưu khác với OTP gửi qua SMS và TOTP trong ứng dụng:
+Saved backup codes differ from SMS-delivered OTPs and app-based TOTP:
 
-| Loại bí mật | Cách sử dụng | Hệ quả về lưu trữ |
-|---|---|---|
-| Mã dự phòng cấp trước | Người dùng giữ lâu hơn để dùng khi mất yếu tố khác | Cần cất độc lập, bảo vệ như bí mật khôi phục và quản lý dùng một lần |
-| OTP gửi khi có yêu cầu | Máy chủ phát hành cho một thử thách ngắn hạn | Cần hạn xác minh, giới hạn thử và trạng thái tiêu thụ |
-| Seed TOTP | Ứng dụng và máy chủ dùng để tính nhiều mã theo thời gian | Bộ xác minh thông thường cần truy cập seed; không giống lưu hash từng mã dự phòng |
-| Giá trị kiểm chứng mã dự phòng | Máy chủ dùng để kiểm tra mã người dùng nhập | Có thể lưu dưới dạng một chiều, không cần chức năng giải mã |
+| Secret type | How it is used | Storage implications |
+| --- | --- | --- |
+| Pre-issued backup code | User keeps it longer-term for use when another factor is lost | Must be stored independently, protected as a recovery secret, and managed as single-use |
+| On-demand OTP | Server issues it for a short-lived challenge | Needs verification window, attempt limits, and consumption state |
+| TOTP seed | App and server use it to compute multiple codes over time | Regular verifier needs access to the seed; unlike hashing individual backup codes |
+| Backup code verifier | Server uses it to validate user-entered codes | Can be stored in one-way form without requiring decryption |
 
-NIST SP 800-63B-4 mô tả *saved recovery codes* có ít nhất 64 bit ngẫu nhiên, được người dùng giữ an toàn để dùng sau này và được máy chủ lưu dưới dạng hash bằng hàm một chiều phù hợp. Chuẩn cũng yêu cầu vô hiệu mã đã dùng và cấp mã thay thế sau khi sử dụng. Cần đánh giá các điều kiện của chuẩn trong đúng phạm vi áp dụng. [NIST SP 800-63B-4, Saved Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#saved-recovery-codes).
+NIST SP 800-63B-4 describes *saved recovery codes* as having at least 64 bits of randomness, kept securely by the user for later use, and stored by the server in hashed form using an appropriate one-way function. The standard also requires invalidating used codes and issuing a replacement code after use. The standard's conditions must be evaluated within their proper scope of application. [NIST SP 800-63B-4, Saved Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#saved-recovery-codes).
 
-Bài này dùng một mô hình sản phẩm minh họa: mỗi bộ gồm nhiều mã độc lập, mỗi mã chứa 128 bit ngẫu nhiên. Số lượng mã và chính sách cấp bù là lựa chọn của sản phẩm; không suy ra rằng mọi chuẩn đều yêu cầu cùng số mã hoặc cùng cách thay toàn bộ bộ mã.
+This lesson uses an illustrative product model: each set contains multiple independent codes, each containing 128 bits of randomness. The code count and replenishment policy are product choices; do not infer that every standard mandates the same code count or full-set replacement behavior.
 
-Người giữ bản mã rõ có thể sử dụng nó trước chủ tài khoản. Mã dự phòng không tự chứng minh thiết bị đang nhập là thiết bị gốc và không tự chống được trang giả mạo thu thập mã.
+Anyone holding the plaintext copy can use it before the account owner does. Backup codes do not prove the submitting device is the original device and do not inherently stop phishing sites from harvesting codes.
 
-## 3. Bắt đầu từ mô hình đe dọa lưu trữ
+## 3. Starting from a storage threat model
 
-| Sự cố | Dữ liệu hoặc quyền bị ảnh hưởng | Điều thiết kế cần ngăn |
-|---|---|---|
-| Lộ bảng mã dự phòng | Giá trị kiểm chứng và trạng thái | Không để kẻ lấy dữ liệu đọc ngay mã rõ hoặc đoán ngoại tuyến dễ dàng |
-| Lộ log hoặc dữ liệu giám sát | Request, response hoặc nội dung hiển thị | Không biến công cụ quan sát thành kho mã rõ |
-| Mất điện thoại | Ứng dụng xác thực và tệp lưu mã trên cùng máy | Người dùng vẫn có bản độc lập phù hợp |
-| Lộ tài khoản lưu trữ đám mây | Ảnh chụp, ghi chú hoặc tệp mã | Hạn chế lộ đồng thời mọi đường khôi phục |
-| Hai request dùng cùng mã | Trạng thái `ACTIVE` bị đọc đồng thời | Chỉ một request được tiêu thụ và nhận quyền đi tiếp |
-| Khôi phục bản sao cơ sở dữ liệu cũ | Trạng thái trước khi dùng hoặc thu hồi mã | Không làm mã đã mất hiệu lực hoạt động trở lại |
-| Nhân viên hỗ trợ bị lừa | Quyền cấp lại hoặc xuất dữ liệu | Không cho xuất mã cũ hay thay bộ mã chỉ dựa vào lời yêu cầu |
+| Incident | Data or privilege affected | What the design must prevent |
+| --- | --- | --- |
+| Backup code table leaked | Verifier values and state | Prevent data readers from immediately reading plaintext or guessing offline easily |
+| Logs or monitoring data leaked | Requests, responses, or displayed content | Never turn observability tools into a plaintext code store |
+| Phone lost | Authenticator app and code file on the same device | User still has an appropriate independent copy |
+| Cloud storage account compromised | Screenshots, notes, or code files | Limit simultaneous exposure of all recovery paths |
+| Two requests use the same code | `ACTIVE` state read concurrently | At most one request consumes the code and receives permission to proceed |
+| Old database backup restored | State prior to code usage or revocation | Never allow invalidated codes to become usable again |
+| Support staff deceived | Reissuance or data export privileges | Never allow exporting old codes or replacing sets based solely on verbal request |
 
-Mã hóa ổ đĩa hoặc mã hóa bản sao cơ sở dữ liệu giúp bảo vệ dữ liệu khi thiết bị lưu trữ bị lấy cắp. Nó không thay thế lưu giá trị kiểm chứng một chiều: một ứng dụng có quyền đọc bảng sau khi giải mã ổ đĩa vẫn đọc được các cột rõ nếu hệ thống đã lưu như vậy.
+Disk encryption or database backup encryption protects data if physical storage media is stolen. It does not replace storing one-way verifiers: an application authorized to read tables after disk decryption can still read plaintext columns if the system stored them that way.
 
-Kiểm soát quyền đọc bảng cũng không đủ nếu mã rõ xuất hiện ở bảng audit, hàng đợi sự kiện hoặc bản xuất dữ liệu dùng cho hỗ trợ. Phải theo dõi toàn bộ đường đi của bí mật từ lúc sinh tới lúc người dùng lưu lại.
+Restricting table read permissions is also insufficient if plaintext codes appear in audit tables, event queues, or support data exports. The secret's entire path from generation to user storage must be tracked.
 
-## 4. Độ ngẫu nhiên và định dạng trước khi băm
+## 4. Randomness and formatting before hashing
 
-Trong mô hình minh họa, máy chủ lấy 16 byte từ bộ sinh số ngẫu nhiên mật mã cho mỗi mã. Mười sáu byte tương ứng 128 bit; có thể biểu diễn thành 32 ký tự hex rồi chia nhóm để dễ đọc.
+In the illustrative model, the server draws 16 bytes from a cryptographic random number generator for each code. Sixteen bytes correspond to 128 bits; they can be represented as 32 hex characters split into groups for readability.
 
-Ví dụ định dạng, không phải mã dùng thật:
+Formatting example, not a real code for use:
 
 ```text
 B7.03.F5A1-7C20-9D44-6E81-2A0B-8F39-C6D2-105E
-│  │  └───────────────── phần bí mật 128 bit ─────────────────┘
-│  └── chỉ mục mã trong bộ, không tính vào entropy bí mật
-└───── nhãn tra cứu bộ, không phải bằng chứng xác thực
+│  │  └───────────────── 128-bit secret portion ─────────────────┘
+│  └── code index within set, not counted toward secret entropy
+└───── set lookup label, not authentication proof
 ```
 
-Các nhãn `B7` và `03` giúp máy chủ chọn bản ghi kiểm chứng sau khi đã xác định tài khoản. Chúng có thể công khai và không được tính như phần ngẫu nhiên bảo vệ mã. Độ dài chuỗi nhìn thấy không đồng nghĩa độ mạnh nếu nhiều ký tự chỉ là nhãn hoặc dấu phân cách.
+The labels `B7` and `03` help the server select the verification record once the account is identified. They can be non-secret and must not be counted as randomness protecting the code. Visible string length does not equal strength if many characters are merely labels or separators.
 
-Không sinh mã từ thời gian, số điện thoại, ID tài khoản hoặc chuỗi tăng dần. Base64, hex và các kiểu chia nhóm chỉ là mã hóa biểu diễn, không tạo thêm độ ngẫu nhiên.
+Never generate codes from timestamps, phone numbers, account IDs, or sequential counters. Base64, hex, and grouping styles are representation encodings and add no randomness.
 
-Cần định nghĩa một dạng chuẩn trước khi lưu hoặc kiểm tra. Với ví dụ dùng hex, có thể cho phép chữ thường được chuyển thành chữ hoa và bỏ đúng các dấu gạch phân nhóm đã quy định. Sau đó yêu cầu chính xác 32 ký tự ASCII thuộc `0-9A-F` cho phần bí mật.
+A canonical form must be defined before storing or verifying. For the hex example, lowercase letters may be converted to uppercase and explicitly defined group hyphens removed. Then require exactly 32 ASCII characters in `0-9A-F` for the secret portion.
 
-Không áp dụng cùng quy tắc cho mọi định dạng. Một mã Base64URL phân biệt chữ hoa và chữ thường không được chuyển hết thành chữ hoa. Không bỏ mọi ký tự lạ theo kiểu “cố sửa” đầu vào, vì có thể làm những chuỗi khác nhau biến thành cùng mã ngoài dự kiến.
+Do not apply the same rule to every format. A case-sensitive Base64URL code must not be converted entirely to uppercase. Do not strip arbitrary unexpected characters as an "auto-fix" for input, as that can collapse distinct inputs into the same code unexpectedly.
 
-Nếu có `m` mã độc lập cùng được chấp nhận cho một tài khoản và mỗi mã có `b` bit ngẫu nhiên, xác suất một lượt đoán trúng bất kỳ mã nào xấp xỉ `m / 2^b` khi `m` nhỏ so với không gian mã. Rate limit vẫn cần thiết để ngăn lạm dụng, còn một hash dài không thể bù cho phần bí mật vốn quá ngắn.
+If `m` independent codes are simultaneously accepted for an account and each has `b` bits of randomness, the probability of a single guess hitting any code is approximately `m / 2^b` when `m` is small relative to the code space. Rate limits remain necessary to stop abuse, and a long hash cannot compensate for a secret portion that is too short.
 
-## 5. Máy chủ nên lưu gì?
+## 5. What should the server store?
 
-### Lưu giá trị kiểm chứng một chiều cho từng mã
+### Store one-way verifiers per code
 
-Một lựa chọn bảo thủ là dùng hàm dẫn xuất khóa dành cho bí mật cần kiểm chứng, với salt riêng và tham số đã được máy chủ phê duyệt:
+A conservative option is using a key derivation function intended for verifiable secrets, with a per-code salt and server-approved parameters:
 
 ```text
 canonicalSecret = normalizeAccordingToFormat(userSecret)
@@ -83,29 +83,29 @@ salt            = randomBytes(16)
 verifier        = KDF(canonicalSecret, salt, approvedParameters)
 ```
 
-Ví dụ KDF có thể là PBKDF2-HMAC-SHA256 hoặc một phương án phù hợp với yêu cầu của hệ thống. Khi chọn thuật toán và tham số, cần xét chính sách mật mã, tài nguyên xác minh và khả năng chống lạm dụng; không nhận tên thuật toán hoặc số vòng lặp trực tiếp từ request của người dùng.
+An example KDF could be PBKDF2-HMAC-SHA256 or an alternative suited to system requirements. When selecting algorithms and parameters, consider cryptographic policy, verification resources, and abuse resistance; never accept algorithm names or iteration counts directly from a user request.
 
-Salt được lưu cùng giá trị kiểm chứng. Salt không phải bí mật; nó giúp tách các phép kiểm chứng và hạn chế lợi ích của việc tính trước. Với mã có entropy thấp, chỉ thêm salt rồi dùng hash nhanh không làm không gian đoán trở nên lớn. OWASP giải thích vai trò khác nhau của salt và pepper trong lưu trữ bí mật. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#salting).
+The salt is stored alongside the verifier. Salt is not secret; it separates verifications and limits the benefit of precomputation. For low-entropy codes, adding a salt and using a fast hash does not make the guessing space large. OWASP explains the distinct roles of salts and peppers in secret storage. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#salting).
 
-Với mã ngẫu nhiên đủ mạnh, entropy đóng vai trò quan trọng trong chống đoán ngoại tuyến. KDF không tạo thêm entropy nhưng cung cấp một chính sách lưu trữ nhất quán, đặc biệt khi hệ thống phải hỗ trợ hoặc di chuyển các định dạng cũ. Khi áp dụng một chuẩn cụ thể, thuật toán và tham số phải đáp ứng chuẩn đó; tên hàm trong ví dụ không tự chứng minh việc tuân thủ.
+With sufficiently strong random codes, entropy plays the key role in resisting offline guessing. A KDF does not add entropy, but provides a consistent storage policy, especially when the system must support or migrate legacy formats. When adhering to a specific standard, the algorithm and parameters must meet that standard; a function name in an example does not by itself prove compliance.
 
-### Phân biệt các lớp bảo vệ
+### Distinguishing protection layers
 
-| Cơ chế | Bảo vệ chính | Giới hạn |
-|---|---|---|
-| Lưu mã rõ | Thuận tiện để đọc lại | Người đọc dữ liệu có ngay bí mật sử dụng được |
-| Mã hóa đảo ngược mã | Bảo vệ trước người không có khóa giải mã | Ứng dụng hoặc người có khóa vẫn lấy lại mã; không cần thiết nếu chỉ xác minh |
-| KDF với salt riêng | Lưu bộ kiểm chứng một chiều, tăng chi phí đoán | Không ngăn sử dụng mã rõ đã bị đánh cắp từ phía người dùng |
-| Pepper hoặc HMAC với khóa tách biệt | Thêm rào cản khi chỉ cơ sở dữ liệu bị lộ | Phụ thuộc bảo vệ và vòng đời khóa; không thay giới hạn thử trực tuyến |
-| Mã hóa ổ đĩa và bản sao lưu | Bảo vệ phương tiện lưu trữ | Không thay cấu trúc cột và kiểm soát truy cập trong ứng dụng |
+| Mechanism | Primary protection | Limitations |
+| --- | --- | --- |
+| Plaintext storage | Convenient for reading back | Anyone reading the data immediately obtains usable secrets |
+| Reversible code encryption | Protects against those without the decryption key | Applications or key holders can still retrieve codes; unnecessary when only verifying |
+| KDF with per-code salt | Stores one-way verifiers and raises guessing cost | Does not stop use of plaintext stolen from the user side |
+| Pepper or HMAC with separate key | Adds a barrier if only the database is leaked | Depends on key protection and lifecycle; does not replace online attempt limits |
+| Disk and backup encryption | Protects storage media | Does not replace column design and application access controls |
 
-Pepper là tùy chọn bổ sung cần được thiết kế đầy đủ. Không lưu pepper ngay cạnh hash rồi coi là một lớp bí mật độc lập. Nếu dùng khóa tách biệt, phải lưu phiên bản khóa, có kế hoạch thay khóa và xác định hệ thống phản ứng ra sao khi khóa không còn khả dụng.
+A pepper is an optional additional layer that must be thoroughly designed. Never store a pepper right next to the hash and treat it as an independent secret layer. If using a separate key, store the key version, have a key rotation plan, and define how the system responds if the key becomes unavailable.
 
-Mã đã cấp mà không còn bản rõ thường không thể được tái băm với một chính sách mới nếu người dùng chưa nhập lại. Vì vậy, cập nhật thuật toán có thể cần hỗ trợ phiên bản kiểm chứng cũ trong giai đoạn giới hạn hoặc yêu cầu cấp bộ mã mới. Không tuyên bố đã “nâng cấp hash toàn bộ” chỉ bằng việc đổi nhãn thuật toán trong dữ liệu.
+Issued codes whose plaintext is no longer held generally cannot be re-hashed under a new policy unless the user re-enters them. Thus, algorithm upgrades may require supporting old verifier versions for a limited window or requiring issuance of a new batch. Never claim to have "upgraded all hashes" merely by changing an algorithm label in the data.
 
-## 6. Mô hình dữ liệu: giá trị kiểm chứng đi cùng trạng thái
+## 6. Data model: verifiers paired with state
 
-Một cấu trúc gồm bộ mã và từng mã giúp quản lý thay thế, sử dụng và thu hồi:
+A structure comprising code sets and individual codes supports replacement, consumption, and revocation management:
 
 ```text
 BackupCodeSet
@@ -122,90 +122,90 @@ BackupCode
   version
 ```
 
-Các điều kiện cần kiểm tra không dừng ở việc hash khớp:
+Conditions to check do not stop at matching a hash:
 
 ```text
-đúng tenant và tài khoản
-bộ mã thuộc thế hệ còn được phép dùng
-bộ mã đang ACTIVE
-mã đang ACTIVE và chưa tiêu thụ
-chính sách thời hạn, nếu có, còn đáp ứng
-ngân sách thử và điều kiện khôi phục vẫn đạt
+matching tenant and account
+code set belongs to an allowed generation
+code set is ACTIVE
+code is ACTIVE and unconsumed
+expiration policy, if any, is still satisfied
+attempt budget and recovery conditions still pass
 ```
 
-Mỗi mã cần salt riêng. Không lưu một chuỗi chứa cả bộ mã rõ rồi mã hóa chung chỉ để giao diện có thể hiển thị lại.
+Each code needs its own salt. Never store a single string containing the entire plaintext set encrypted together just so the UI can display it again.
 
-Nên có ràng buộc duy nhất cho nhãn tra cứu trong phạm vi cần thiết và cho chỉ mục mã trong một bộ. Khi sản phẩm chỉ cho phép một bộ hoạt động, cần ràng buộc hoặc giao dịch bảo đảm điều đó, không chỉ kiểm tra bằng giao diện.
+Unique constraints should exist for the lookup label within the required scope and for the code index within a set. When a product allows only one active set, enforce that with constraints or transactions rather than UI-only checks.
 
-Một mã có thể đi qua vòng đời:
+A code can pass through this lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Sinh và lưu bộ kiểm chứng
-    PENDING --> ACTIVE: Kích hoạt bộ mã
-    PENDING --> REVOKED: Hủy hoặc thay bộ chờ
-    ACTIVE --> USED: Xác minh và tiêu thụ nguyên tử
-    ACTIVE --> REVOKED: Thay bộ hoặc phát hiện lộ mã
-    ACTIVE --> EXPIRED: Nếu chính sách có hạn
+    [*] --> PENDING: Generate and store verifiers
+    PENDING --> ACTIVE: Activate code set
+    PENDING --> REVOKED: Cancel or replace pending set
+    ACTIVE --> USED: Verify and consume atomically
+    ACTIVE --> REVOKED: Set replaced or leak detected
+    ACTIVE --> EXPIRED: If policy has expiration
 ```
 
-Trong mô hình này, `USED`, `REVOKED` và `EXPIRED` không trở lại `ACTIVE`. Trạng thái thu hồi của bộ mã cũng phải vô hiệu mọi mã bên trong, kể cả một hàng con còn ghi `ACTIVE` do chưa được cập nhật riêng.
+In this model, `USED`, `REVOKED`, and `EXPIRED` never transition back to `ACTIVE`. A set's revoked status must also invalidate every code inside it, even if a child row still shows `ACTIVE` because it was not updated individually.
 
-Thông tin như số mã còn lại hoặc ngày cấp gần nhất có thể cung cấp trong trang bảo mật sau khi kiểm tra quyền. API công khai không nên trả các chi tiết đó để người lạ dò tài khoản hoặc tình trạng khôi phục.
+Information such as remaining code count or most recent issuance date may be provided on the security page after authorization checks. Public APIs must not return those details for strangers to probe accounts or recovery readiness.
 
-## 7. Chỉ hiển thị mã rõ ở thời điểm cấp
+## 7. Display plaintext only at issuance time
 
-Cấp hoặc thay bộ mã là thao tác nhạy cảm. Người dùng cần xác thực lại hoặc có quyền khôi phục phù hợp; không chỉ dựa vào việc có một session đang mở. OWASP coi thay yếu tố xác thực là thao tác rủi ro cao và khuyến cáo kiểm tra lại quyền thay đổi. [OWASP MFA Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+Issuing or replacing a code set is a sensitive operation. Users need re-authentication or an appropriate recovery privilege, not merely an open session. OWASP treats changing authentication factors as high-risk and recommends re-verifying authorization for changes. [OWASP MFA Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Một luồng cấp mã có thể thực hiện như sau:
+An issuance flow may work as follows:
 
-1. Máy chủ kiểm tra quyền cấp mã cho đúng tài khoản và mục đích.
-2. Sinh các mã ngẫu nhiên trong bộ nhớ, chuẩn hóa và tạo bộ kiểm chứng riêng.
-3. Lưu bộ mã chờ và các bộ kiểm chứng, không lưu danh sách mã rõ.
-4. Trả mã rõ một lần qua HTTPS cho phiên đã được phép, kèm lựa chọn in hoặc tải xuống chủ động.
-5. Kích hoạt bộ mới theo quy trình của sản phẩm và thu hồi bộ trước một cách nhất quán.
-6. Gửi thông báo đã thay bộ mã, không đưa các mã vào thông báo.
+1. The server verifies code-issuance authorization for the right account and purpose.
+2. Generate random codes in memory, normalize them, and create individual verifiers.
+3. Store the pending set and verifiers without storing the plaintext code list.
+4. Return plaintext codes once over HTTPS to the authorized session, with explicit print or download options.
+5. Activate the new set per product workflow and consistently revoke the prior set.
+6. Send a notification that the code set was replaced, without including the codes in the message.
 
-Cần phân biệt người dùng đã bấm “tôi đã lưu” với việc hệ thống chứng minh họ có bản sao an toàn. Một checkbox chỉ ghi nhận xác nhận của người dùng; nó không bảo đảm bản in không bị mất hoặc tệp tải xuống đã được mã hóa.
+Distinguish between a user clicking "I have saved these" and the system proving they hold a safe copy. A checkbox only records user confirmation; it does not guarantee a printout won't be lost or a downloaded file is encrypted.
 
-Nếu giữ bộ cũ hoạt động trong khi bộ mới đang chờ, phải giới hạn số bộ chờ và thời hạn của chúng. Khi bộ mới được kích hoạt, mã cũ không được tiếp tục dùng chỉ vì bản ghi cũ vẫn còn trong cơ sở dữ liệu. Nếu bộ cũ đã bị nghi lộ, quyết định thu hồi có thể phải diễn ra sớm hơn, đồng thời giữ luồng khôi phục phù hợp cho chủ tài khoản.
+If keeping the old set active while a new set is pending, limit the number of pending sets and their expiration window. Once the new set is activated, old codes must never remain usable merely because old records still exist in the database. If the old set is suspected compromised, revocation may need to happen earlier while preserving an appropriate recovery flow for the account owner.
 
-### Nếu phản hồi chứa mã bị mất thì sao?
+### What if the response containing codes is lost?
 
-Máy chủ chỉ còn bộ kiểm chứng một chiều nên không thể hiển thị lại chính những mã cũ từ hash. Có thể cho người dùng yêu cầu bộ mới sau khi kiểm tra quyền, thu hồi bộ chờ trước và cập nhật thế hệ tương ứng.
+Because the server retains only one-way verifiers, it cannot redisplay those old codes from hashes. Users can be allowed to request a new set after authorization checks, revoking the prior pending set and updating the generation accordingly.
 
-Không giải quyết retry bằng cách vô tình lưu toàn bộ response chứa mã vào kho idempotency lâu dài. Idempotency có thể trả trạng thái đã tạo bộ và hướng dẫn cấp lại theo chính sách; nó không bắt buộc hệ thống giữ mã rõ để phát lại.
+Do not solve retries by accidentally saving the entire response containing codes into a long-lived idempotency store. Idempotency can return the created status and instructions to reissue per policy; it does not obligate the system to retain plaintext codes for replay.
 
-Nếu sản phẩm chủ động thiết kế cơ chế phát lại response bí mật trong thời gian ngắn, đó là một kho bí mật riêng với mã hóa, kiểm soát truy cập, hạn và xóa dữ liệu cần được đánh giá rõ. Không mặc nhiên coi cache response là dữ liệu không nhạy cảm. Mô hình đơn giản của bài không dùng kho phát lại mã rõ đó.
+If a product intentionally designs a short-lived secret response replay mechanism, that is a separate secret store requiring encryption, access controls, expiration, and deletion that must be explicitly evaluated. Never treat response caches as non-sensitive data. The simple model in this lesson does not use such a plaintext replay store.
 
-Trang hiển thị mã cần hạn chế cache, analytics, công cụ ghi lại phiên và tài nguyên bên thứ ba. Cơ chế in hoặc tải xuống phải xuất phát từ hành động người dùng; thông báo bảo mật chỉ nêu sự kiện, không chứa các mã.
+The display screen must restrict caching, analytics, session replay tools, and third-party resources. Print or download mechanisms must come from explicit user actions; security notifications state only the event, without containing codes.
 
-## 8. Người dùng nên cất bản mã rõ ở đâu?
+## 8. Where should users keep their plaintext copy?
 
-Không có nơi cất giữ nào phù hợp tuyệt đối cho mọi người. Hai tiêu chí chính là **khó bị người khác lấy được** và **vẫn truy cập được khi yếu tố chính bị mất**.
+No storage location suits everyone universally. The two primary criteria are **hard for others to obtain** and **still accessible if the primary factor is lost**.
 
-| Nơi lưu | Lợi ích | Điều cần cân nhắc |
-|---|---|---|
-| Bản in hoặc ghi chép trong nơi cất an toàn | Độc lập với điện thoại và tài khoản đám mây | Nguy cơ bị đọc, thất lạc, cháy hoặc hỏng; quản lý bản sao và bản cũ |
-| Trình quản lý mật khẩu có mã hóa | Dễ tổ chức và bảo vệ truy cập | Phải còn cách mở kho khi mất thiết bị hoặc MFA đang cần khôi phục |
-| Tệp mã hóa với cơ chế mở khóa độc lập | Có thể tạo bản sao chủ động | Cần quản lý khóa, bản sao, thiết bị đọc và khả năng phục hồi |
-| Ảnh chụp màn hình đồng bộ tự động | Dễ tạo và tìm lại | Có thể lộ qua thư viện ảnh, tài khoản đám mây, thiết bị chia sẻ hoặc bản sao lâu dài |
-| Email hoặc ghi chú không được bảo vệ phù hợp | Thuận tiện | Dễ lộ đồng thời với kênh khôi phục hoặc dữ liệu đồng bộ khác |
-| Chỉ lưu trên điện thoại chứa authenticator | Ít thao tác | Mất máy có thể làm mất cả yếu tố chính và bản dự phòng |
+| Storage location | Benefits | Considerations |
+| --- | --- | --- |
+| Printout or written note in safe storage | Independent of phone and cloud accounts | Risk of reading, misplacement, fire, or damage; managing copies and old versions |
+| Encrypted password manager | Easy to organize and access-controlled | Must still have a way to unlock the vault if the device or MFA needing recovery is lost |
+| Encrypted file with independent unlock | Can create deliberate backups | Requires managing keys, copies, reading devices, and recoverability |
+| Auto-synced screenshots | Easy to create and find | Can leak via photo galleries, cloud accounts, shared devices, or long-lived copies |
+| Unprotected email or notes | Convenient | Easily compromised alongside recovery channels or other synced data |
+| Saved only on the phone with the authenticator | Minimal effort | Losing the device can lose both the primary factor and the backup copy |
 
-Một hướng dẫn có ích là kiểm tra bằng tình huống: “Nếu mất điện thoại ngay bây giờ, tôi có còn đọc được mã này mà không cần chính authenticator trên điện thoại đó không?”
+A helpful test is asking: "If I lose my phone right now, can I still read these codes without needing the authenticator on that phone?"
 
-Nếu lưu mã trong trình quản lý mật khẩu, cần hiểu mô hình rủi ro. Lưu mật khẩu và mã dự phòng cùng một kho có thể thuận tiện, nhưng người chiếm quyền mở kho có thể lấy cả hai. Kho cũng không nên có một vòng phụ thuộc khiến việc mở nó bắt buộc dùng yếu tố vừa mất mà không có phương án khác.
+If storing codes in a password manager, understand the risk model. Keeping passwords and backup codes in the same vault is convenient, yet anyone who compromises vault access gets both. The vault must also avoid a dependency loop where unlocking it requires the very factor that was lost without an alternative path.
 
-Có thể giữ hơn một bản sao để chống mất dữ liệu, nhưng mỗi bản bổ sung cũng mở thêm nơi có thể bị lộ. Chỉ tạo số bản cần thiết, biết chúng ở đâu và thay hoặc hủy những bản chứa bộ mã đã bị thu hồi.
+More than one copy may be kept against data loss, but each extra copy opens another potential leak location. Create only as many copies as needed, track where they are, and replace or destroy copies containing revoked code sets.
 
-Không đưa mã vào repository, issue, tài liệu dùng chung hoặc tin nhắn hỗ trợ. Nhân viên hỗ trợ không cần biết mã để giải thích cách dùng. Người dùng chỉ nhập mã vào trang hoặc ứng dụng chính thức trong luồng khôi phục mà họ đã bắt đầu.
+Never put codes into repositories, issues, shared documents, or support messages. Support staff do not need to know codes to explain how to use them. Users should enter codes only on the official site or app within a recovery flow they initiated.
 
-Sau khi dùng một mã, người dùng có thể đánh dấu nó đã dùng trên bản cất giữ để tránh nhập nhầm. Tuy nhiên, máy chủ vẫn phải thực thi dùng một lần; việc đánh dấu trên giấy không phải cơ chế bảo mật của hệ thống.
+After using a code, users can mark it as used on their saved copy to avoid re-entering it by mistake. However, the server must still enforce single-use; crossing off paper is not a system security control.
 
-## 9. Minh họa lưu bộ kiểm chứng bằng Java
+## 9. Java illustration for storing verifiers
 
-Đoạn mã sau dành cho Java 17 trở lên. Nó minh họa sinh phần bí mật 128 bit, tạo salt và dẫn xuất giá trị kiểm chứng. Tham số số vòng lặp phải lấy từ cấu hình máy chủ đã được đánh giá, không lấy từ request.
+The following snippet targets Java 17 or later. It illustrates generating a 128-bit secret portion, creating a salt, and deriving a verifier. Iteration counts must come from reviewed server configuration, never from the request.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -255,125 +255,125 @@ public final class BackupCodeStorageExample {
 }
 ```
 
-Đầu ra 256 bit của KDF không làm phần bí mật 128 bit trở thành bí mật 256 bit. Giá trị `approvedIterations > 0` trong ví dụ chỉ là kiểm tra dữ liệu cơ bản; hệ thống thật phải kiểm tra tham số với danh sách phiên bản chính sách và mức chi phí cho phép. Một vòng lặp duy nhất không phải cấu hình bảo vệ hợp lý.
+A 256-bit KDF output does not turn a 128-bit secret portion into a 256-bit secret. Checking `approvedIterations > 0` in the example is only basic input validation; real systems must check parameters against policy versions and permitted cost levels. A single iteration is not a reasonable protective configuration.
 
-Chuẩn hóa và giới hạn độ dài đầu vào phải xảy ra trước phép dẫn xuất tốn tài nguyên. `sameVerifier` không kiểm tra mã đã dùng, bộ đã thu hồi hoặc quyền của người gọi. Đoạn mã cũng không tạo giao dịch tiêu thụ mã.
+Normalization and input length limits must happen before expensive derivation. `sameVerifier` does not check whether the code is already used, the set is revoked, or the caller is authorized. Nor does the snippet create a code consumption transaction.
 
-`PBEKeySpec.clearPassword()` xóa bản sao mật khẩu trong đối tượng đó; nó không bảo đảm mọi bản sao mã đã biến mất khỏi bộ nhớ JVM. Chuỗi `String`, request buffer và response vẫn có thể giữ dữ liệu. Cần giảm thời gian giữ bản rõ, tránh log và xóa các mảng ký tự tạm khi không còn cần, trong giới hạn của nền tảng quản lý bộ nhớ.
+`PBEKeySpec.clearPassword()` clears the copy inside that object; it does not guarantee every copy of the code has vanished from JVM memory. `String` objects, request buffers, and responses may still retain data. Minimize plaintext lifetime, avoid logging, and clear temporary char arrays when no longer needed, within the limits of the memory-managed runtime.
 
-## 10. Trạng thái dùng một lần phải được lưu nguyên tử
+## 10. Single-use state must be persisted atomically
 
-Lưu hash tốt nhưng cập nhật trạng thái sai vẫn cho phép cùng mã mở nhiều luồng khôi phục. Một lỗi phổ biến là đọc `ACTIVE`, kiểm tra mã, cấp token rồi mới đánh dấu `USED`.
+Storing hashes well while updating state improperly still lets the same code open multiple recovery flows. A common bug is reading `ACTIVE`, verifying the code, issuing a token, and only then marking `USED`.
 
-Một cách xử lý có thể là:
+One possible approach is:
 
 ```text
 redeemBackupCode(flowCredential, submittedCode):
-    kiểm tra ràng buộc luồng, định dạng và hạn mức nguồn yêu cầu
-    xác định account và tenant từ ngữ cảnh máy chủ
-    phân tích nhãn bộ, chỉ mục và phần bí mật theo formatVersion
-    lấy đúng bản ghi kiểm chứng trong phạm vi tài khoản
-    áp dụng chính sách chống đoán và giới hạn tài nguyên KDF
-    tính candidateVerifier bằng salt và tham số đã lưu, được cho phép
+    check flow binding, format, and request-source rate limits
+    determine account and tenant from server context
+    parse set label, index, and secret portion per formatVersion
+    fetch exact verifier record within account scope
+    apply anti-guessing policy and KDF resource limits
+    compute candidateVerifier using stored, approved salt and parameters
 
-    bắt đầu giao dịch
-    khóa trạng thái tài khoản, bộ mã và mã theo thứ tự thống nhất
-    xác nhận lại phiên bản cùng dữ liệu đã dùng để kiểm chứng
-    kiểm tra bộ đang ACTIVE, đúng thế hệ, mã chưa dùng hoặc thu hồi
-    kiểm tra lại quyền luồng và chính sách khôi phục
+    begin transaction
+    lock account, code set, and code state in consistent order
+    reconfirm version and data used for verification
+    verify set is ACTIVE, right generation, code unused and unrevoked
+    recheck flow authorization and recovery policy
 
-    nếu kiểm chứng không khớp:
-        tăng và lưu bộ đếm thất bại trước khi trả lỗi
-        không cấp quyền đi tiếp
+    if verifier does not match:
+        increment and persist failure counter before returning error
+        do not grant continuation privilege
 
-    chuyển mã ACTIVE → USED
-    ghi usedAt và recoveryAttemptId
-    tạo quyền khôi phục đúng phạm vi trong cùng giao dịch
-    lưu sự kiện thông báo không chứa mã
+    transition code ACTIVE → USED
+    record usedAt and recoveryAttemptId
+    create properly scoped recovery grant in the same transaction
+    persist notification event without codes
     commit
-    trả quyền đã được commit
+    return committed grant
 ```
 
-Khi KDF chạy ngoài giao dịch để tránh giữ khóa lâu, phải kiểm tra lại bản ghi, thuật toán, salt, giá trị kiểm chứng, thế hệ và trạng thái chưa thay đổi trước cập nhật. Nếu bộ mã bị thu hồi trong lúc tính KDF, kết quả vừa tính không được vượt qua quyết định thu hồi.
+When the KDF runs outside the transaction to avoid holding locks for long, recheck that the record, algorithm, salt, verifier, generation, and state did not change before updating. If the code set was revoked while the KDF ran, the computed result must not override the revocation decision.
 
-Có thể dùng cập nhật có điều kiện hoặc cơ chế khóa phù hợp để chỉ một request thắng. Quyền đi tiếp không được phát hành nếu thao tác đổi trạng thái không thành công. Các node không nên xác minh trạng thái tiêu thụ từ replica bị trễ rồi độc lập cấp quyền.
+Conditional updates or appropriate locking can ensure only one request wins. Continuation privileges must never be issued if the state-change operation fails. Nodes should not verify consumption state from a lagged replica and independently grant access.
 
-Nếu commit thành công nhưng phản hồi bị mất, request lặp không được tiêu thụ lại mã hoặc cấp thêm quyền. Hệ thống có thể trả kết quả đã lưu cho cùng yêu cầu và cùng ràng buộc luồng theo cơ chế idempotency được thiết kế rõ.
+If commit succeeds but the response is lost, a retried request must not re-consume a code or issue an extra privilege. The system may return the saved result for the same request and flow binding under an explicitly designed idempotency mechanism.
 
-Ngân sách thử theo tài khoản phải tồn tại ngoài một lần mở form, để việc bắt đầu lại luồng không đặt lại khả năng đoán mã. Hạn mức nguồn và số tác vụ KDF đồng thời cũng cần được kiểm soát để endpoint không trở thành công cụ làm cạn tài nguyên.
+Per-account attempt budgets must persist beyond a single form open, so restarting a flow does not reset code-guessing capacity. Source limits and concurrent KDF task counts must also be controlled so the endpoint cannot become a resource-exhaustion vector.
 
-## 11. Bản sao lưu cơ sở dữ liệu không được làm mã sống lại
+## 11. Database backups must not resurrect codes
 
-Đây là rủi ro lưu trữ dễ bị bỏ sót. Xét dòng thời gian:
+This is an easily overlooked storage risk. Consider the timeline:
 
 ```text
-08:00  Snapshot ghi mã C còn ACTIVE trong bộ thế hệ 7.
-09:00  Người dùng dùng C; hệ thống ghi USED.
-10:00  Người dùng thay bộ mã, thế hệ 7 bị thu hồi.
-11:00  Sự cố dữ liệu; khôi phục snapshot lúc 08:00.
+08:00  Snapshot records code C as still ACTIVE in generation 7.
+09:00  User redeems C; system records USED.
+10:00  User replaces code set; generation 7 is revoked.
+11:00  Data incident; snapshot from 08:00 is restored.
 ```
 
-Nếu hệ thống tin hoàn toàn snapshot vừa khôi phục, C lại có vẻ đang `ACTIVE`. Việc snapshot chỉ chứa hash không ngăn người đang giữ mã rõ C sử dụng lại.
+If the system fully trusts the restored snapshot, C appears `ACTIVE` again. The fact that the snapshot holds only hashes does not stop someone holding plaintext C from reusing it.
 
-Dữ liệu cần được đối chiếu sau phục hồi gồm trạng thái mã đã dùng, sự kiện thu hồi, thế hệ bộ đang được phép và các quyền khôi phục đã cấp. Chỉ thêm một cột `generation` không đủ nếu chính cột đó cũng bị đưa về giá trị cũ cùng snapshot.
+Data requiring reconciliation after restore includes used code states, revocation events, allowed set generations, and issued recovery grants. Simply adding a `generation` column is insufficient if that column itself rolls back to its old value with the snapshot.
 
-Hai hướng thiết kế có thể cân nhắc:
+Two design directions can be considered:
 
-- Khôi phục và đối chiếu với nguồn trạng thái sử dụng hoặc thu hồi có tính thẩm quyền, được bảo vệ khỏi cùng lần rollback và có cơ chế bảo đảm tính đầy đủ.
-- Nếu không chứng minh được trạng thái hiện tại, tạm vô hiệu khả năng dùng các bộ mã từ dữ liệu phục hồi, rồi cấp lại qua phương thức xác thực hoặc khôi phục khác phù hợp.
+- Restore and reconcile against an authoritative source of consumption or revocation state that is isolated from the same rollback and has completeness guarantees.
+- If current state cannot be proven, temporarily disable usage of code sets from restored data, then reissue through another appropriate authentication or recovery method.
 
-Một audit log thông thường chỉ giúp nếu nó có đủ sự kiện, tính toàn vẹn và khả năng xác định những phần bị thiếu. Không coi một log rời rạc hoặc sự kiện chưa được ghi nhất quán là nguồn thu hồi hoàn chỉnh.
+An ordinary audit log only helps if it has complete events, integrity, and the ability to detect missing segments. Do not treat a fragmented log or unreliably recorded events as a complete revocation source.
 
-Quy trình phục hồi nên chặn endpoint liên quan cho đến khi đối chiếu trạng thái bảo mật hoàn tất. Không mở dịch vụ trước rồi hy vọng job nền sẽ sớm thu hồi lại những mã đã dùng.
+Recovery procedures should block related endpoints until security state reconciliation completes. Never reopen the service first and hope a background job will soon re-revoke already-used codes.
 
-Các bản sao dữ liệu vẫn cần mã hóa, kiểm soát người đọc, quản lý khóa, thời hạn lưu và kiểm tra quy trình phục hồi. Khi xóa verifier đã dùng theo chính sách lưu trữ, có thể vẫn cần dấu vết không chứa bí mật để ngăn chấp nhận lại trạng thái cũ. Thời hạn giữ dấu vết phải được thiết kế cùng vòng đời snapshot.
+Data backups still require encryption, reader access controls, key management, retention limits, and restore testing. When deleting used verifiers under retention policies, non-secret tombstones may still be needed to prevent re-accepting old state. Tombstone retention must be designed alongside the snapshot lifecycle.
 
-## 12. Thay bộ mã, mất mã và nghi ngờ bị lộ
+## 12. Replacing sets, losing codes, and suspected exposure
 
-Nếu người dùng làm mất bản mã rõ nhưng máy chủ chỉ giữ giá trị một chiều, hỗ trợ không thể đọc lại mã cũ. Người dùng cần xác thực bằng phương tiện còn dùng được hoặc hoàn tất chính sách khôi phục khác để cấp bộ mới.
+If a user loses their plaintext copy while the server keeps only one-way values, support cannot read back old codes. The user must authenticate with an available method or complete another recovery policy to issue a new set.
 
-Nếu nghi người khác đã nhìn thấy bộ mã, chỉ đánh dấu một mã vừa dùng là không đủ. Có thể cần thu hồi toàn bộ bộ bị lộ, cấp bộ mới sau khi kiểm tra quyền và đánh giá các lần khôi phục hoặc session phát sinh từ bộ đó.
+If someone else is suspected of seeing the code set, marking just one code as used is insufficient. It may be necessary to revoke the entire exposed set, issue a new set after authorization checks, and review recoveries or sessions originating from that set.
 
-Việc thay bộ phải xử lý đồng thời với redeem. Nếu giao dịch thu hồi bộ đã thắng, một request đang dùng mã của bộ cũ không được tiếp tục cấp quyền mới. Nếu một mã đã được tiêu thụ trước quyết định thu hồi, quyền khôi phục sinh ra từ nó cũng cần được đánh giá hoặc thu hồi theo chính sách sự cố.
+Set replacement must handle concurrency with redemption. If the set-revocation transaction wins, a request using a code from the old set must not proceed to grant new privileges. If a code was consumed before the revocation decision, the recovery privilege generated from it must also be reviewed or revoked per incident policy.
 
-Cấp bộ mới không tự xóa bản in, ảnh chụp hoặc tệp tải xuống cũ trên thiết bị người dùng. Những bản đó cần được nhận diện là không còn hiệu lực và xử lý phù hợp. Máy chủ vẫn là nơi quyết định bộ nào được chấp nhận.
+Issuing a new set does not automatically delete old printouts, screenshots, or downloaded files on user devices. Those copies must be recognized as invalid and handled appropriately. The server remains the authority on which set is accepted.
 
-Sau một lần khôi phục có rủi ro, cần xem xét session, refresh token, thiết bị ghi nhớ và các yếu tố xác thực liên quan. Lưu mã dự phòng an toàn không thay thế khả năng kiểm soát những quyền đã được cấp từ trước.
+After a risky recovery, review active sessions, refresh tokens, remembered devices, and related authentication factors. Securely storing backup codes does not replace controlling previously issued privileges.
 
-## 13. Những đường rò rỉ phải được loại bỏ
+## 13. Leak channels that must be eliminated
 
-| Đường rò rỉ | Cách xử lý trong thiết kế |
-|---|---|
-| Log request hoặc response | Che trường mã; tránh ghi cả payload chứa bí mật |
-| Analytics và công cụ ghi lại phiên | Loại trừ trang hiển thị cùng trường nhập mã |
-| Cache phía trình duyệt hoặc service worker | Không lưu phản hồi nhạy cảm; kiểm tra chính sách cache thực tế |
-| Thông báo email hoặc push | Chỉ nêu sự kiện, không gửi danh sách mã |
-| Đối tượng lỗi, trace hoặc debug dump | Không gắn mã rõ làm metadata; kiểm soát dữ liệu chẩn đoán |
-| Tệp xuất hoặc tài liệu hỗ trợ | Chỉ xuất metadata được phép, không có chức năng xuất mã cũ |
-| Idempotency store | Không giữ response mã rõ ngoài mô hình bí mật đã được phê duyệt |
-| Môi trường thử nghiệm và dữ liệu sao chép | Dùng mã thử tổng hợp, không sao chép bí mật vận hành để tiện kiểm tra |
+| Leak channel | Design handling |
+| --- | --- |
+| Request or response logs | Mask code fields; avoid logging entire payloads containing secrets |
+| Analytics and session replay tools | Exclude display pages and code input fields |
+| Browser caches or service workers | Never cache sensitive responses; verify actual cache behavior |
+| Email or push notifications | State only the event; never send the code list |
+| Error objects, traces, or debug dumps | Never attach plaintext codes as metadata; control diagnostic data |
+| Exports or support tools | Export only permitted metadata; provide no feature to export old codes |
+| Idempotency store | Do not retain plaintext code responses outside an approved secret model |
+| Test environments and cloned data | Use synthetic test codes; never copy production secrets for testing convenience |
 
-Các giá trị kiểm chứng cũng không cần xuất hiện trong log. Hạn chế người có quyền truy cập, vì verifier có thể cho phép thử đoán ngoại tuyến và metadata có thể tiết lộ hành vi tài khoản.
+Verifier values also have no need to appear in logs. Restrict who can access them, as verifiers can enable offline guessing attempts and metadata can reveal account behavior.
 
-Theo dõi các sự kiện như cấp bộ mới, thu hồi, sử dụng thành công, thất bại xác minh và đối chiếu sau phục hồi dữ liệu. Dùng định danh nội bộ cùng mã lý do, không dùng mã rõ hoặc hash của mã làm nhãn metric có số lượng giá trị không giới hạn.
+Monitor events such as new set issuance, revocation, successful use, verification failures, and post-restore reconciliation. Use internal identifiers and reason codes, never plaintext codes or code hashes as unbounded-cardinality metric labels.
 
-## 14. Các tình huống cần kiểm chứng
+## 14. Verification scenarios
 
-| Tình huống | Kết quả mong đợi |
-|---|---|
-| Người đọc bảng dữ liệu mã dự phòng | Không nhìn thấy mã rõ hoặc có API giải mã để xem lại |
-| Hai mã được cấp độc lập | Có bí mật ngẫu nhiên riêng và salt riêng |
-| Người dùng yêu cầu xem lại sau khi đã đóng trang cấp mã | Chỉ thấy metadata; cấp lại theo quyền phù hợp nếu cần |
-| Phản hồi cấp mã bị mất | Không phát lại mã từ hash; không âm thầm lưu response rõ để retry |
-| Người dùng nhập đúng mã đã dùng | Từ chối |
-| Hai request đồng thời nhập cùng mã còn hoạt động | Tối đa một tác động tiêu thụ và cấp quyền mới |
-| Bộ mã bị thu hồi trong lúc KDF đang chạy | Kiểm tra trạng thái cuối từ chối cấp quyền qua bộ đó |
-| Mã của tenant hoặc tài khoản khác | Không được kiểm tra thành công ngoài phạm vi ràng buộc |
-| Người dùng mất điện thoại chứa authenticator | Bản cất giữ độc lập vẫn có thể truy cập theo phương án đã chọn |
-| Bộ cũ còn trong snapshot sau khi bị thay | Không được hoạt động trở lại chỉ vì snapshot được phục hồi |
-| Chỉ mục mã đúng nhưng phần bí mật sai | Không cấp quyền; lưu thất bại theo chính sách |
-| Đầu vào sai định dạng hoặc quá dài | Bị giới hạn trước khi thực hiện KDF tốn tài nguyên |
-| Client tự yêu cầu thuật toán yếu hoặc số vòng lặp thấp | Không thay đổi chính sách lưu trữ hoặc xác minh máy chủ |
-| Người dùng không còn mã và yếu tố khác | Đi qua phương án khôi phục được phép, hỗ trợ không xuất lại mã cũ |
+| Scenario | Expected outcome |
+| --- | --- |
+| Someone reading the backup code table | Sees no plaintext codes and has no decryption API to view them again |
+| Two independently issued codes | Have distinct random secrets and distinct salts |
+| User requests to view again after closing the issuance page | Sees only metadata; reissues with appropriate authorization if needed |
+| Code issuance response is lost | Never replays codes from hashes; never silently stores plaintext responses for retry |
+| User enters a valid already-used code | Rejected |
+| Two concurrent requests submit the same active code | At most one consumption effect and one newly granted privilege |
+| Code set is revoked while KDF is running | Final state check rejects granting privilege from that set |
+| Code from another tenant or account | Never succeeds outside its bound scope |
+| User loses phone containing authenticator | Independent stored copy remains accessible via the chosen method |
+| Old set exists in snapshot after replacement | Does not become active again merely because snapshot was restored |
+| Valid code index but wrong secret portion | No privilege granted; failure recorded per policy |
+| Malformed or overly long input | Bounded before executing expensive KDF |
+| Client requests weak algorithm or low iteration count | Does not alter server storage or verification policy |
+| User has neither codes nor other factors | Goes through permitted recovery options; support does not export old codes |
 
-Thiết kế lưu trữ mã dự phòng cần giữ rõ ba sự thật: bản mã rõ thuộc nơi cất giữ có chủ đích của người dùng, máy chủ chỉ cần bộ kiểm chứng phù hợp và trạng thái dùng một lần phải được bảo toàn qua retry, thay bộ lẫn phục hồi dữ liệu. Khi một trong ba phần này bị bỏ sót, đường khôi phục có thể trở thành đường chiếm đoạt tài khoản.
+Backup code storage design must keep three facts clear: plaintext copies belong in intentional user-side storage, the server only needs appropriate verifiers, and single-use state must be preserved across retries, set replacements, and data restores. When any of these three parts is missed, the recovery path can become an account takeover path.

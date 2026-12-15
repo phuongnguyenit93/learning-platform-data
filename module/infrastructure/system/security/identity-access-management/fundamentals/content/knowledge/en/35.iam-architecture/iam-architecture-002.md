@@ -1,297 +1,297 @@
 # Decentralized IAM
 
-## 1. Decentralized IAM là gì?
+## 1. What is decentralized IAM?
 
-**Decentralized IAM** là cách tổ chức quản lý danh tính và quyền truy cập trong đó nhiều miền hoặc đơn vị có trách nhiệm và quyền tự chủ đối với những phần IAM được xác định rõ. Mỗi miền có thể quản lý nguồn danh tính, chính sách truy cập, vòng đời tài khoản hoặc điểm thực thi của mình, trong khi vẫn cần những quy tắc chung và hợp đồng tin cậy khi kết nối với miền khác.
+**Decentralized IAM** is a way of organizing identity and access management in which multiple domains or units hold responsibility and autonomy over well-defined parts of IAM. Each domain can manage its own identity sources, access policies, account lifecycles, or enforcement points, while still requiring shared rules and trust contracts when connecting with other domains.
 
-Một miền có thể là một đơn vị kinh doanh, tổ chức đối tác, hệ thống sản phẩm, tenant hoặc vùng vận hành có ranh giới quản trị phù hợp. Không nên mặc định mỗi microservice phải trở thành một miền IAM độc lập.
+A domain can be a business unit, partner organization, product system, tenant, or operational region with an appropriate governance boundary. One should not assume every microservice must become an independent IAM domain.
 
-Ví dụ, miền nhân sự quản lý trạng thái nhân viên, miền học tập quản lý quyền trên khóa học, còn miền tài chính quản lý quyền trên chứng từ. Miền học tập có thể tin bằng chứng xác thực từ nguồn nhân viên nhưng vẫn tự quyết định người đó được xem hay chấm điểm khóa học nào.
+For example, the HR domain manages employee status, the learning domain manages course permissions, and the finance domain manages document permissions. The learning domain can trust authentication evidence from the employee source while still deciding for itself which courses that person may view or grade.
 
-Điểm quan trọng là **phân định quyền quyết định và trách nhiệm**, không chỉ đặt nhiều máy chủ hoặc nhiều bản sao database ở nhiều nơi.
+The key point is **delineating decision authority and responsibility**, not merely placing multiple servers or multiple database replicas in different locations.
 
-Trong bài này, decentralized IAM được dùng theo nghĩa kiến trúc và quản trị IAM phân quyền theo miền. Nó không mặc nhiên có nghĩa phải dùng blockchain, decentralized identifier hoặc ví danh tính của người dùng.
+In this article, decentralized IAM is used in the sense of domain-decentralized IAM architecture and governance. It does not inherently mean using blockchains, decentralized identifiers, or user identity wallets.
 
-## 2. Những khái niệm dễ bị nhầm lẫn
+## 2. Concepts that are easily confused
 
-| Khái niệm | Trọng tâm | Quan hệ với decentralized IAM |
+| Concept | Focus | Relationship to decentralized IAM |
 |---|---|---|
-| IAM tập trung | Một đầu mối quản trị chủ yếu kiểm soát danh tính hoặc chính sách | Là một lựa chọn về quyền quản lý; vẫn có thể triển khai nhiều instance |
-| Triển khai phân tán | Thành phần phần mềm và dữ liệu nằm trên nhiều node hoặc vùng | Không tự tạo quyền tự chủ cho các miền |
-| IAM phân quyền theo miền | Nhiều miền chịu trách nhiệm cho những phần IAM cụ thể | Là phạm vi chính của bài học |
-| Federation | Chấp nhận bằng chứng danh tính qua một quan hệ tin cậy đã thiết lập | Là một cách kết nối miền; không tự phân phối toàn bộ quyền quản trị |
-| Mô hình lai | Kết hợp quản trị chung với quyết định hoặc thực thi tại miền | Thường hữu ích khi cần vừa thống nhất vừa tự chủ |
-| Danh tính do chủ thể kiểm soát và các công nghệ liên quan | Cách tạo, giữ hoặc trình bày bằng chứng danh tính theo một mô hình riêng | Có thể tham gia kiến trúc nhưng không đồng nghĩa decentralized IAM |
+| Centralized IAM | One primary governance hub controls identities or policies | A choice about management authority; can still deploy multiple instances |
+| Distributed deployment | Software components and data span multiple nodes or regions | Does not automatically create domain autonomy |
+| Domain-decentralized IAM | Multiple domains own responsibility for specific IAM parts | Primary scope of this lesson |
+| Federation | Accepting identity evidence across an established trust relationship | A way to connect domains; does not automatically distribute all governance |
+| Hybrid model | Combining shared governance with domain-level decisions or enforcement | Often useful when both consistency and autonomy are needed |
+| Subject-controlled identity and related technologies | A specific model for creating, holding, or presenting identity evidence | May participate in the architecture but is not synonymous with decentralized IAM |
 
-SSO cũng không quyết định toàn bộ kiến trúc. Một tổ chức có thể có SSO tập trung nhưng authorization tại từng miền. Ngược lại, nhiều IdP không có hợp đồng tin cậy hoặc quản trị chung có thể chỉ tạo ra nhiều kho tài khoản rời rạc.
+SSO does not dictate the entire architecture either. An organization can have centralized SSO with per-domain authorization. Conversely, multiple IdPs without trust contracts or shared governance may simply create fragmented account silos.
 
-Không thể kết luận một kiến trúc an toàn hoặc sẵn sàng cao chỉ từ nhãn “decentralized”. Cần xem những quyền nào được phân chia, nguồn nào được tin và điểm phụ thuộc nào vẫn dùng chung.
+One cannot conclude an architecture is secure or highly available solely from the label "decentralized." It is necessary to examine which authorities are split, which sources are trusted, and which dependencies remain shared.
 
-## 3. Chọn rõ phần nào được phân quyền
+## 3. Clearly choosing which parts are decentralized
 
-IAM gồm nhiều chức năng có thể được phân chia theo các cách khác nhau:
+IAM comprises multiple functions that can be partitioned in different ways:
 
-| Chức năng | Một cách phân chia có thể dùng | Câu hỏi cần trả lời |
+| Function | One possible partitioning | Question to answer |
 |---|---|---|
-| Nguồn danh tính | Mỗi tổ chức duy trì chủ thể thuộc trách nhiệm của mình | Ai xác nhận trạng thái và định danh nào có thẩm quyền? |
-| Authentication và MFA | Nguồn xác thực của từng miền thực hiện theo yêu cầu chung | Miền nhận có chấp nhận mức bảo đảm đó cho thao tác này không? |
-| Authorization | Miền tài nguyên quyết định quyền trên tài nguyên của mình | Ai được sửa policy và ai phê duyệt đặc quyền? |
-| Provisioning và vòng đời | Nguồn chủ thể phát sự kiện, miền đích thực thi trạng thái cục bộ | Thu hồi được truyền, xác nhận và đối soát thế nào? |
-| Workload identity | Mỗi môi trường quản lý danh tính workload theo phạm vi | Dịch vụ đích tin workload nào và cho phép hành động gì? |
-| Audit | Miền ghi bằng chứng tại điểm quyết định và thực thi | Làm sao điều tra xuyên miền mà vẫn giới hạn dữ liệu? |
-| Quản trị nền tảng | Có thể giữ chuẩn, kiểm kê và quy trình chung | Chuẩn nào bắt buộc và ngoại lệ thuộc thẩm quyền của ai? |
+| Identity source | Each organization maintains subjects under its responsibility | Who confirms status and which identifier is authoritative? |
+| Authentication and MFA | Each domain's authentication source executes per shared requirements | Does the receiving domain accept that assurance level for this operation? |
+| Authorization | The resource domain decides permissions on its own resources | Who may edit policies and who approves privileges? |
+| Provisioning and lifecycle | The subject source emits events; target domains enforce local state | How is revocation propagated, confirmed, and reconciled? |
+| Workload identity | Each environment manages workload identities within scope | Which workloads does the target service trust and which actions are allowed? |
+| Audit | Domains record evidence at decision and enforcement points | How to investigate across domains while still minimizing data? |
+| Platform governance | May retain shared standards, inventories, and processes | Which standards are mandatory and who has authority over exceptions? |
 
-Một mô hình minh họa là nguồn nhân viên và yêu cầu bảo vệ chung được quản trị tập trung, còn quyền đối với từng tài nguyên được giao cho chủ sở hữu miền nghiệp vụ.
+An illustrative model is governing the employee source and common protection requirements centrally, while delegating resource-level permissions to business domain owners.
 
-Điều đó giúp nhóm hiểu nghiệp vụ quản lý quyền chi tiết, đồng thời tránh mỗi miền tự đặt một chuẩn xác thực hoàn toàn khác nhau. Mức phân quyền phù hợp phụ thuộc cấu trúc tổ chức, mức rủi ro, năng lực vận hành và các ràng buộc thực tế.
+This enables teams who understand the business to manage fine-grained permissions, while avoiding each domain inventing a completely different authentication standard. The right degree of decentralization depends on organizational structure, risk level, operational capacity, and practical constraints.
 
-## 4. Kiến trúc logic và ranh giới trách nhiệm
+## 4. Logical architecture and responsibility boundaries
 
-Sơ đồ dưới đây minh họa việc quản trị chung nhưng giữ quyết định quyền ở từng miền tài nguyên:
+The diagram below illustrates shared governance while keeping authorization decisions in each resource domain:
 
 ```mermaid
 flowchart TD
-    G[Quản trị và yêu cầu bảo vệ chung] --> W[Nguồn danh tính nhân viên]
-    G --> P[Nguồn danh tính đối tác]
-    G --> L[Miền học tập]
-    G --> F[Miền tài chính]
-    W -->|Bằng chứng danh tính theo hợp đồng| L
-    P -->|Bằng chứng danh tính được chấp nhận| L
-    W -->|Bằng chứng danh tính theo hợp đồng| F
-    L --> LP[Quyết định và thực thi quyền khóa học]
-    F --> FP[Quyết định và thực thi quyền chứng từ]
+    G[Shared governance and protection requirements] --> W[Employee identity source]
+    G --> P[Partner identity source]
+    G --> L[Learning domain]
+    G --> F[Finance domain]
+    W -->|Identity evidence per contract| L
+    P -->|Accepted identity evidence| L
+    W -->|Identity evidence per contract| F
+    L --> LP[Course permission decisions and enforcement]
+    F --> FP[Document permission decisions and enforcement]
 ```
 
-Các mũi tên biểu diễn quan hệ trách nhiệm hoặc tin cậy logic, không phải tất cả lời gọi mạng trong mỗi request. Việc miền học tập chấp nhận một nguồn đối tác không có nghĩa miền tài chính cũng tự động chấp nhận nguồn đó.
+The arrows represent logical responsibility or trust relationships, not necessarily all network calls on every request. The fact that the learning domain accepts a partner source does not mean the finance domain automatically accepts that source as well.
 
-Trong một miền có thể có:
+Within a domain, there may be:
 
-- Điểm tiếp nhận và kiểm chứng bằng chứng danh tính.
-- Nơi lưu thuộc tính hoặc entitlement do miền sở hữu.
-- Thành phần đánh giá policy.
-- Điểm thực thi gần API, dịch vụ hoặc tài nguyên.
-- Kênh cập nhật trạng thái, thu hồi và audit.
+- An intake and verification point for identity evidence.
+- Storage for domain-owned attributes or entitlements.
+- A policy evaluation component.
+- Enforcement points near APIs, services, or resources.
+- Channels for state updates, revocation, and audit.
 
-Các thành phần này có thể nằm trong một ứng dụng hoặc được triển khai thành dịch vụ riêng. Không cần tách mọi chức năng thành một hệ thống độc lập chỉ vì kiến trúc có nhiều miền.
+These components can live inside one application or be deployed as separate services. There is no need to split every function into an independent system just because the architecture has multiple domains.
 
-## 5. Hợp đồng tin cậy giữa các miền
+## 5. Trust contracts between domains
 
-Tin cậy phải trả lời những câu hỏi cụ thể, không chỉ có một cấu hình “trust=true”.
+Trust must answer concrete questions, not merely have a `"trust=true"` setting.
 
-| Nội dung hợp đồng | Điều cần xác định |
+| Contract element | What must be specified |
 |---|---|
-| Nguồn phát hành | Issuer hoặc nguồn nào được chấp nhận, do ai quản lý |
-| Bên nhận | Token, thông điệp hoặc dữ liệu dành cho client, dịch vụ và tài nguyên nào |
-| Định danh | Cách phân biệt chủ thể trong ngữ cảnh nguồn, tenant và miền |
-| Bằng chứng | Loại thông điệp, cách kiểm chứng tính toàn vẹn, thời hạn và ngữ cảnh |
-| Thuộc tính | Claim nào có nguồn đáng tin, ý nghĩa và độ mới ra sao |
-| Mức xác thực | Yêu cầu xác thực nào đủ cho từng loại hành động |
-| Quyền được ủy quyền | Nguồn ngoài được xác nhận điều gì, miền nhận tự quyết định điều gì |
-| Vòng đời | Cách thông báo trạng thái, thu hồi, xử lý lỗi và đối soát |
-| Thay đổi và sự cố | Cách xoay khóa, ngừng tin cậy, cập nhật metadata và phối hợp điều tra |
+| Issuing source | Which issuer or source is accepted, and who manages it |
+| Audience / recipient | Which clients, services, and resources the token, message, or data is intended for |
+| Identifier | How subjects are distinguished in source, tenant, and domain context |
+| Evidence | Message type, how integrity, lifetime, and context are verified |
+| Attributes | Which claims have a trusted source, their meaning, and freshness |
+| Authentication level | Which authentication requirements suffice for each action type |
+| Delegated authority | What the external source may assert versus what the receiving domain decides itself |
+| Lifecycle | How status changes, revocation, error handling, and reconciliation are communicated |
+| Changes and incidents | How keys are rotated, trust is revoked, metadata is updated, and investigations are coordinated |
 
-Một bên có quyền xác nhận “đây là nhân viên của tổ chức A” không mặc nhiên có quyền cấp role quản trị ở tổ chức B.
+A party authorized to confirm "this is an employee of organization A" does not inherently have authority to grant administrative roles in organization B.
 
-Định danh cũng phải có ngữ cảnh. Hai nguồn có thể cùng dùng giá trị subject `123` cho hai chủ thể khác nhau. Miền nhận cần khóa liên kết phù hợp, thường bao gồm nguồn phát hành cùng định danh và ranh giới tenant liên quan.
+Identifiers must also have context. Two sources may both use the subject value `123` for two different subjects. The receiving domain needs an appropriate linking key, typically combining the issuer with the identifier and relevant tenant boundary.
 
-Email trùng nhau không tự là bằng chứng đủ để nối hai tài khoản. Việc liên kết tài khoản cần quy trình xác minh và xử lý xung đột riêng, nhất là khi email có thể thay đổi hoặc được tái sử dụng.
+Matching emails alone is not sufficient evidence to link two accounts. Account linking requires its own verification and conflict-handling process, especially when emails can change or be reused.
 
-### Tin cậy không mặc nhiên bắc cầu
+### Trust is not implicitly transitive
 
-Nếu miền A chấp nhận danh tính từ B và B chấp nhận C, A không tự động phải chấp nhận mọi chủ thể hoặc mọi claim từ C. Nếu dùng broker hoặc một chuỗi liên kết, hợp đồng phải xác định nguồn gốc, thuộc tính và phạm vi mà broker được phép chuyển tiếp hoặc xác nhận.
+If domain A accepts identities from B and B accepts C, A does not automatically have to accept all subjects or all claims from C. If a broker or federation chain is used, the contract must specify the origin, attributes, and scope that the broker is permitted to forward or assert.
 
-Không để một miền ít được bảo vệ trở thành đường vòng lấy quyền của miền nhạy cảm chỉ vì chúng cùng kết nối tới một broker.
+Do not let a weakly protected domain become a bypass path to obtain permissions in a sensitive domain simply because both connect to the same broker.
 
-## 6. Luồng truy cập xuyên miền
+## 6. Cross-domain access flow
 
-Giả sử một giảng viên đối tác truy cập API chấm điểm của miền học tập:
+Suppose a partner instructor accesses the grading API of the learning domain:
 
-1. Ứng dụng sử dụng luồng xác thực hoặc cấp token đã được cấu hình cho tích hợp.
-2. Nguồn danh tính thực hiện xác thực theo hợp đồng của nó và tạo bằng chứng phù hợp.
-3. Miền nhận kiểm chứng nguồn phát hành, bên nhận, thời hạn và các điều kiện của loại bằng chứng đó.
-4. Miền nhận liên kết chủ thể bằng định danh có ngữ cảnh, không chỉ theo tên hoặc email hiển thị.
-5. Thuộc tính từ nguồn ngoài được ánh xạ theo hợp đồng giới hạn.
-6. Miền học tập lấy entitlement và quan hệ tài nguyên thuộc trách nhiệm của mình.
-7. Điểm quyết định đánh giá hành động cụ thể trên khóa học cụ thể.
-8. Điểm thực thi cho phép hoặc từ chối và ghi bằng chứng cần thiết.
+1. The application uses the authentication or token issuance flow configured for the integration.
+2. The identity source authenticates per its contract and generates appropriate evidence.
+3. The receiving domain verifies the issuer, audience, lifetime, and conditions of that evidence type.
+4. The receiving domain maps the subject using a contextual identifier, not solely by display name or email.
+5. Attributes from the external source are mapped under a bounded contract.
+6. The learning domain retrieves entitlements and resource relationships under its responsibility.
+7. The decision point evaluates the specific action on the specific course.
+8. The enforcement point permits or denies and records required evidence.
 
-Một bằng chứng xác thực hợp lệ không bỏ qua các bước authorization. Việc người dùng thuộc nhóm giảng viên đối tác cũng không mặc định cho phép chấm mọi khóa học.
+Valid authentication evidence does not bypass authorization steps. Belonging to the partner instructor group also does not grant default permission to grade every course.
 
-Nếu token ban đầu không dành cho API học tập, không chuyển tiếp và chấp nhận nó chỉ vì cùng có chữ ký hợp lệ. Cần dùng luồng cấp hoặc trao đổi bằng chứng đã được hỗ trợ và phê duyệt để có credential đúng mục đích, bên nhận và phạm vi.
+If the original token is not intended for the learning API, do not forward and accept it simply because it carries a valid signature. Use a supported and approved issuance or evidence-exchange flow to obtain a credential with the right purpose, audience, and scope.
 
-Các bước trên là luồng logic minh họa. Không phải mọi request đều cần gọi trực tiếp IdP; cách kiểm chứng tại chỗ hoặc qua dịch vụ trạng thái phụ thuộc loại credential và yêu cầu của hệ thống.
+The steps above are an illustrative logical flow. Not every request needs to call the IdP directly; local verification or status-service checks depend on the credential type and system requirements.
 
-## 7. Authorization tại miền tài nguyên
+## 7. Authorization in the resource domain
 
-Một lợi ích của phân quyền là chủ sở hữu miền có thể quản lý chính sách sát với nghiệp vụ. Nhưng miền phải chịu trách nhiệm cả những quyết định bị từ chối và các trường hợp thiếu dữ liệu.
+One benefit of decentralization is that domain owners can manage policies close to the business logic. However, the domain must take responsibility for both deny decisions and missing-data cases.
 
-Ví dụ logic cho hành động chấm điểm:
+Illustrative logic for a grading action:
 
 ```text
-Cho phép grade_course khi đồng thời:
-    bằng chứng danh tính hợp lệ cho API học tập
-    nguồn danh tính được chấp nhận cho nhóm giảng viên đối tác
-    chủ thể đang được phép hoạt động theo ngữ cảnh cần kiểm tra
-    miền học tập đã gán chủ thể cho đúng khóa học
-    hành động nằm trong phạm vi credential được cấp
-    các điều kiện bổ sung của policy được đáp ứng
+Permit grade_course when simultaneously:
+    identity evidence is valid for the learning API
+    identity source is accepted for the partner instructor group
+    subject is permitted to operate in the checked context
+    learning domain has assigned the subject to the specific course
+    action is within the granted credential scope
+    additional policy conditions are satisfied
 
-Nếu thiếu bằng chứng bắt buộc hoặc không có quan hệ phù hợp:
-    không cấp quyền cho hành động này
+If required evidence is missing or no valid relationship exists:
+    do not grant permission for this action
 ```
 
-Đây là logic minh họa, không phải cú pháp của một policy engine cụ thể.
+This is illustrative logic, not the syntax of a specific policy engine.
 
-Các role hoặc group bên ngoài cần ánh xạ có phạm vi. Nhận một claim `admin` từ IdP đối tác không phải lý do để tạo quyền quản trị nền tảng trong miền nhận. Nếu cho phép ủy quyền quản trị, phải chỉ rõ bên nào được quản trị tài nguyên nào và trong giới hạn nào.
+External roles or groups must be mapped with scope. Receiving an `admin` claim from a partner IdP is no reason to create platform administrator privileges in the receiving domain. If administrative delegation is allowed, it must specify which party may administer which resources and within what limits.
 
-Với API, kiểm tra quyền cần gắn với đối tượng tài nguyên và hành động, không chỉ với việc người gọi đã đăng nhập. Một gateway có thể thực hiện một phần kiểm tra nhưng không tự biết toàn bộ quan hệ nghiệp vụ bên trong dịch vụ.
+For APIs, permission checks must bind to the resource object and action, not merely whether the caller is signed in. A gateway may perform partial checks but does not inherently know all business relationships inside the service.
 
-Quyền sửa policy, gán role và phê duyệt đặc quyền cũng là quyền nhạy cảm. Phân quyền cho miền không có nghĩa mọi người vận hành miền đều được tự mở rộng quyền không giới hạn.
+Permissions to edit policies, assign roles, and approve privileges are also sensitive permissions. Decentralizing to a domain does not mean every domain operator gets unlimited self-escalation.
 
-## 8. Vòng đời danh tính và thu hồi quyền
+## 8. Identity lifecycle and permission revocation
 
-Federation không tự giải quyết provisioning hoặc deprovisioning. Một ứng dụng có thể tạo tài khoản cục bộ khi đăng nhập lần đầu, rồi giữ phiên và entitlement lâu hơn trạng thái ở nguồn danh tính.
+Federation does not automatically solve provisioning or deprovisioning. An application might create a local account on first sign-in and then retain sessions and entitlements longer than the state at the identity source.
 
-Cần xác định nguồn nào có thẩm quyền đối với từng trạng thái:
+It is necessary to determine which source is authoritative for each state:
 
-- Nguồn nhân viên quản lý quan hệ làm việc và trạng thái thuộc phạm vi của nó.
-- Miền học tập quản lý việc phân công khóa học.
-- Miền tài chính quản lý phê duyệt chứng từ.
-- Nền tảng workload quản lý vòng đời dịch vụ và credential liên quan.
+- The employee source manages employment relationships and statuses within its scope.
+- The learning domain manages course assignments.
+- The finance domain manages document approvals.
+- The workload platform manages service lifecycles and related credentials.
 
-Thay đổi ở một nguồn phải được truyền và áp dụng đúng những nơi chịu tác động. Có thể kết hợp thông báo sự kiện, đồng bộ theo lịch và đối soát trạng thái tùy yêu cầu.
+Changes at one source must be propagated and applied to the affected places. Depending on requirements, this can combine event notifications, scheduled synchronization, and state reconciliation.
 
-### 8.1. Xử lý hệ thống phân tán
+### 8.1. Handling distributed systems
 
-Sự kiện có thể bị gửi lặp, đến muộn hoặc sai thứ tự. Bộ nhận cần xử lý idempotent và có quy tắc xác định phiên bản hoặc thứ tự hợp lệ trong phạm vi nguồn và đối tượng.
+Events can be delivered repeatedly, late, or out of order. Receivers must process idempotently and have rules to determine valid versions or ordering within the source and object scope.
 
-Không so sánh tùy tiện một số phiên bản từ nguồn A với số phiên bản của nguồn B như thể chúng cùng một chuỗi. Chủ sở hữu từng loại trạng thái và cách hợp nhất phải rõ ràng.
+Do not arbitrarily compare a version number from source A with a version number from source B as if they belonged to the same sequence. Owners of each state type and merge rules must be clear.
 
-Một sự kiện cũ “tài khoản hoạt động” đến sau sự kiện vô hiệu hóa không được tự khôi phục tài khoản chỉ vì nó tới sau trên hàng đợi.
+An older "account active" event arriving after a disable event must not automatically restore the account simply because it arrived later on the queue.
 
-### 8.2. Khoảng trễ thu hồi
+### 8.2. Revocation lag
 
-Thu hồi ở nguồn không nhất thiết có hiệu lực tức thời ở mọi điểm thực thi. Độ trễ có thể liên quan tới phiên ứng dụng, token đã phát hành, cache policy, replication và lịch đồng bộ.
+Revocation at the source does not necessarily take effect immediately at every enforcement point. Latency can involve application sessions, issued tokens, policy caches, replication, and sync schedules.
 
-Kiến trúc cần một mục tiêu rõ ràng về thời gian từ quyết định thu hồi tới khi từng lớp ngừng chấp nhận quyền liên quan, kèm phương pháp đo và xử lý trường hợp chưa hoàn tất.
+The architecture needs a clear target for the time from revocation decision until each layer stops accepting the associated permissions, along with measurement methods and handling for incomplete cases.
 
-Theo dõi số sự kiện chưa xử lý, tuổi sự kiện, đích lỗi và kết quả đối soát. Việc hàng đợi đã nhận event chỉ là một mốc, không chứng minh dịch vụ đích đã thực thi mất quyền.
+Monitor pending event counts, event age, failed targets, and reconciliation results. The queue accepting an event is just one milestone; it does not prove the target service has enforced loss of access.
 
-## 9. Token, phiên và cấu hình tin cậy
+## 9. Tokens, sessions, and trust configuration
 
-### 9.1. Kiểm chứng credential theo đúng hợp đồng
+### 9.1. Verifying credentials per contract
 
-Với credential có thể kiểm chứng bằng chữ ký, điểm nhận phải dùng cấu hình tin cậy đã được quản lý, kiểm tra nguồn, bên nhận, thời hạn và các ràng buộc của loại credential tương ứng. Chữ ký hợp lệ từ một nguồn bất kỳ không đủ.
+For signature-verifiable credentials, the receiving point must use managed trust configuration and check issuer, audience, lifetime, and constraints for that credential type. A valid signature from an arbitrary source is not enough.
 
-Không để dữ liệu chưa được kiểm chứng trong token tự quyết định một nguồn khóa hoặc một issuer mới được tin. Cấu hình thuật toán, khóa và metadata cần được kiểm soát theo giao thức và triển khai sử dụng.
+Do not let unverified data inside a token self-select a new trusted key source or issuer. Algorithm, key, and metadata configuration must be controlled according to the protocol and deployment in use.
 
-Với opaque token hoặc credential cần tra cứu trạng thái, dịch vụ kiểm tra cũng là một phụ thuộc phải được bảo vệ và giám sát. Token tự chứa và token tra cứu có các đặc tính vận hành khác nhau; không lựa chọn chỉ theo số lời gọi mạng.
+For opaque tokens or credentials requiring state lookups, the verification service is also a dependency that must be protected and monitored. Self-contained tokens and lookup tokens have different operational characteristics; do not choose based solely on the number of network calls.
 
-### 9.2. Cache và xoay khóa
+### 9.2. Caching and key rotation
 
-Cache khóa công khai hoặc cấu hình có thể giảm phụ thuộc trên đường request, nhưng cần có giới hạn độ cũ, cách cập nhật và quy trình khi gặp khóa chưa biết.
+Caching public keys or configurations can reduce dependencies on the request path, but requires staleness limits, refresh procedures, and handling for unknown keys.
 
-Xoay khóa cần phối hợp thời điểm phát hành, phân phối khóa xác minh và các credential còn hiệu lực theo thiết kế. Một bản cache cũ có thể gây từ chối hàng loạt hoặc giữ cấu hình tin cậy đã bị thu hồi lâu hơn mong muốn.
+Key rotation must coordinate issuance timing, verification key distribution, and still-valid credentials per design. A stale cache can cause mass rejections or retain revoked trust configuration longer than intended.
 
-Không biến lỗi cập nhật khóa hoặc policy thành điều kiện bỏ kiểm chứng. Phương án suy giảm phải được thiết kế trước với phạm vi và thời hạn rõ ràng.
+Do not turn key or policy update failures into conditions for skipping verification. Degraded modes must be designed in advance with clear scope and duration.
 
-### 9.3. Phiên không tự kết thúc đồng loạt
+### 9.3. Sessions do not terminate simultaneously on their own
 
-Người dùng có thể có phiên ở IdP và nhiều phiên ứng dụng riêng. Kết thúc một phiên không tự chứng minh mọi phiên và token ở các miền khác đã mất hiệu lực.
+A user can have a session at the IdP and multiple separate application sessions. Ending one session does not automatically prove all sessions and tokens in other domains have become invalid.
 
-Hợp đồng tích hợp cần mô tả hành vi logout, thu hồi, timeout và giới hạn còn tồn tại. Với sự kiện bảo mật nghiêm trọng, có thể cần cơ chế phối hợp riêng thay vì chỉ thực hiện logout tại một ứng dụng.
+Integration contracts must describe logout, revocation, timeout, and remaining limits. For severe security events, dedicated coordination mechanisms may be needed rather than simply performing logout in a single application.
 
-## 10. Độ sẵn sàng và hành vi khi phụ thuộc lỗi
+## 10. Availability and behavior when dependencies fail
 
-Phân quyền có thể giảm phụ thuộc quản trị vào một đầu mối, nhưng cũng tạo nhiều nguồn trạng thái và kênh đồng bộ cần vận hành. Một broker chung, kho khóa chung hoặc nguồn nhân viên chung vẫn có thể là phụ thuộc quan trọng của nhiều miền.
+Decentralization can reduce governance dependence on one hub, but also creates more state sources and synchronization channels to operate. A shared broker, shared key store, or shared employee source can still be a critical dependency for multiple domains.
 
-Cần phân biệt đường phục vụ request với đường quản trị và cập nhật cấu hình. Nếu điểm thực thi có cấu hình tin cậy, credential và policy còn hợp lệ tại chỗ, một số chức năng có thể tiếp tục theo thiết kế ngay cả khi đường quản trị tạm thời gián đoạn. Những chức năng đòi trạng thái mới nhất có thể không tiếp tục được.
+Distinguish the request-serving path from the administrative and configuration-update path. If an enforcement point has valid local trust configuration, credentials, and policies, some functions can continue by design even if the administrative path is temporarily disrupted. Functions requiring the latest state might not be able to continue.
 
-| Tình trạng | Hành vi cần xác định trước |
+| Condition | Behavior to define in advance |
 |---|---|
-| IdP nguồn không sẵn sàng | Login mới, refresh và phiên hiện có bị ảnh hưởng thế nào? |
-| Dịch vụ quyết định quyền không phản hồi | Hành động nào phải từ chối, cache nào được dùng nếu có? |
-| Sự kiện thu hồi bị trễ | Cách giới hạn quyền còn hiệu lực và thông báo tác động |
-| Cấu hình khóa chưa cập nhật | Cách xử lý credential chưa thể kiểm chứng |
-| Kho audit bị nghẽn | Hành vi theo yêu cầu ghi bằng chứng của từng hoạt động |
-| Một miền bị cô lập mạng | Phạm vi nào còn vận hành được mà không vượt hợp đồng? |
+| Source IdP unavailable | How are new logins, refreshes, and existing sessions affected? |
+| Authorization decision service unresponsive | Which actions must deny, and which cache may be used if any? |
+| Revocation events delayed | How remaining valid access is bounded and impacts are communicated |
+| Key configuration not updated | How unverifiable credentials are handled |
+| Audit store congested | Behavior per evidence-logging requirements of each operation |
+| A domain is network-isolated | Which scope can still operate without exceeding the contract? |
 
-Không dùng một quy tắc “dịch vụ IAM lỗi thì cho qua” cho toàn hệ thống. Một phương án dùng cache, nếu được chấp nhận, phải giữ đúng chủ thể, tài nguyên, hành động, phiên bản, thời hạn và các điều kiện liên quan. Cache của quyết định cũ không phải quyền truy cập vĩnh viễn.
+Do not apply a system-wide "if IAM service fails, allow through" rule. A caching fallback, if accepted, must preserve exact subject, resource, action, version, expiration, and relevant conditions. Caching an old decision is not perpetual access permission.
 
-Các thao tác quản trị nhạy cảm có thể cần điều kiện mới hơn và mức bảo đảm cao hơn so với đọc dữ liệu ít nhạy cảm. Kiến trúc phải ghi rõ sự khác biệt thay vì áp một hành vi suy giảm cho mọi request.
+Sensitive administrative operations may require fresher conditions and higher assurance than low-sensitivity reads. The architecture must document these differences instead of applying one degraded behavior to every request.
 
-## 11. Workload identity và bảo vệ dữ liệu xuyên miền
+## 11. Workload identity and cross-domain data protection
 
-Workload cũng cần định danh và quyền theo miền, chẳng hạn dịch vụ học tập gọi dịch vụ lưu trữ hoặc một tác vụ báo cáo gọi API tài chính.
+Workloads also need domain-scoped identifiers and permissions, such as a learning service calling a storage service or a reporting job calling a finance API.
 
-Nên xác định riêng danh tính workload, người sở hữu vận hành, môi trường, tài nguyên được gọi và vòng đời credential. Không chia sẻ một secret quản trị toàn tổ chức cho mọi dịch vụ chỉ để tránh cấu hình nhiều quan hệ tin cậy.
+Workload identity, operational owner, environment, target resources, and credential lifecycle should be explicitly defined. Do not share one organization-wide admin secret across all services just to avoid configuring multiple trust relationships.
 
-Xác thực kênh hoặc chứng minh workload đang giữ credential hợp lệ chưa quyết định mọi hành động nghiệp vụ. Dịch vụ đích vẫn cần kiểm tra quyền đối với tài nguyên và mục đích sử dụng. Nếu workload hành động thay người dùng, cần giữ đúng ý nghĩa của danh tính dịch vụ và sự ủy quyền liên quan.
+Authenticating a channel or proving a workload holds a valid credential does not yet decide every business action. The target service must still check permissions for the resource and intended purpose. If the workload acts on behalf of a user, preserve the distinction between service identity and the associated delegation.
 
-Phân quyền theo miền cũng giúp giới hạn dữ liệu danh tính được chia sẻ. Miền học tập có thể chỉ cần định danh theo hợp đồng và entitlement liên quan; không cần sao chép toàn bộ hồ sơ nhân sự hoặc toàn bộ nhóm của chủ thể.
+Domain decentralization also helps limit shared identity data. The learning domain may only need contracted identifiers and relevant entitlements; it does not need to copy the entire HR profile or all of the subject's groups.
 
-Các bản sao thuộc tính tạo thêm trách nhiệm về độ mới, sửa sai, retention và quyền riêng tư. Sơ đồ kết nối danh tính nên cho biết cả dữ liệu nào đi qua ranh giới, không chỉ mũi tên token được gửi đi đâu.
+Copies of attributes create additional responsibility for freshness, correction, retention, and privacy. Identity connectivity diagrams should show what data crosses boundaries, not just arrows indicating where tokens are sent.
 
-## 12. Quản trị chung và khả năng điều tra
+## 12. Shared governance and investigability
 
-Một kiến trúc phân quyền vẫn cần những chuẩn tối thiểu và người chịu trách nhiệm rõ ràng. Những phần có thể được thống nhất gồm yêu cầu bảo vệ credential, định nghĩa claim, mức xác thực, nguyên tắc ánh xạ role, quản lý tenant, quy trình thay đổi trust và phối hợp sự cố.
+A decentralized architecture still needs minimum standards and clear owners. Areas that can be standardized include credential protection requirements, claim definitions, authentication levels, role mapping principles, tenant management, trust change workflows, and incident coordination.
 
-Chuẩn chung không nhất thiết bắt mọi miền dùng cùng một sản phẩm. Điều cần đạt là hành vi và bằng chứng có thể kiểm chứng ở ranh giới kết nối.
+Shared standards do not necessarily require every domain to use the same product. What matters is verifiable behavior and evidence at connection boundaries.
 
-Một phân chia trách nhiệm minh họa:
+An illustrative division of responsibilities:
 
-| Chủ thể quản trị | Trách nhiệm chính |
+| Governance party | Primary responsibilities |
 |---|---|
-| Nhóm nền tảng IAM | Giao thức tích hợp được hỗ trợ, công cụ, mẫu cấu hình và kiểm kê trust |
-| Chủ sở hữu nguồn danh tính | Tính đúng của trạng thái, định danh, thuộc tính và sự kiện thuộc nguồn |
-| Chủ sở hữu miền tài nguyên | Policy nghiệp vụ, entitlement, thực thi và kiểm tra quyền |
-| Nhóm an ninh và quản trị | Yêu cầu chung, phê duyệt ngoại lệ và phối hợp xử lý sự cố |
-| Người vận hành tích hợp | Theo dõi đồng bộ, xoay khóa, cảnh báo và đối soát |
+| IAM platform team | Supported integration protocols, tooling, configuration templates, and trust inventory |
+| Identity source owner | Accuracy of statuses, identifiers, attributes, and events belonging to the source |
+| Resource domain owner | Business policies, entitlements, enforcement, and permission checks |
+| Security and governance team | Common requirements, exception approvals, and incident coordination |
+| Integration operators | Sync monitoring, key rotation, alerting, and reconciliation |
 
-Để điều tra xuyên miền, cần liên kết được kết quả xác thực, quyết định quyền, phiên bản policy và thao tác thực tế trong phạm vi được phép. Một mã tương quan có kiểm soát có thể hỗ trợ, nhưng không nên log token, secret hoặc toàn bộ hồ sơ chỉ để nối dữ liệu.
+To investigate across domains, it must be possible to correlate authentication results, authorization decisions, policy versions, and actual operations within permitted scope. A controlled correlation ID can help, but tokens, secrets, or full profiles should not be logged just to join data.
 
-Theo dõi riêng lỗi xác thực, từ chối authorization, lỗi kỹ thuật, độ trễ quyết định, độ cũ policy và độ trễ thu hồi. Một tỷ lệ từ chối tăng có thể do mapping sai hoặc nguồn dữ liệu lỗi, không tự chứng minh một miền đang bị tấn công.
+Monitor authentication errors, authorization denials, technical errors, decision latency, policy staleness, and revocation latency separately. A spike in denial rates may be due to a bad mapping or faulty data source, and does not by itself prove a domain is under attack.
 
-## 13. Ví dụ thiết kế ba miền
+## 13. Three-domain design example
 
-Một nền tảng có miền nhân viên, miền học tập và miền tài chính. Ngoài ra, miền học tập cần tiếp nhận giảng viên từ một tổ chức đối tác.
+A platform has an employee domain, a learning domain, and a finance domain. In addition, the learning domain needs to onboard instructors from a partner organization.
 
-Một thiết kế minh họa có thể chọn:
+An illustrative design could choose:
 
-1. Nguồn nhân viên xác nhận danh tính và trạng thái thuộc trách nhiệm của tổ chức.
-2. Nguồn đối tác chỉ được tin cho nhóm chủ thể và thuộc tính đã thỏa thuận với miền học tập.
-3. Miền học tập giữ phân công giảng viên theo từng khóa học và quyết định quyền chấm điểm.
-4. Miền tài chính giữ quyền chứng từ, không tự chấp nhận nguồn đối tác chỉ vì miền học tập đã chấp nhận.
-5. Các workload dùng credential riêng đúng API đích, với quyền trong phạm vi chức năng.
-6. Trạng thái vô hiệu hóa và thay đổi quyền được truyền, đối soát và theo dõi thời gian thực thi.
+1. The employee source asserts identities and statuses under the organization's responsibility.
+2. The partner source is trusted only for the subject group and attributes agreed with the learning domain.
+3. The learning domain holds per-course instructor assignments and decides grading permissions.
+4. The finance domain holds document permissions and does not automatically accept the partner source merely because the learning domain accepted it.
+5. Workloads use dedicated credentials tailored to their target APIs, with permissions scoped to their function.
+6. Disable statuses and permission changes are propagated, reconciled, and tracked for enforcement time.
 
-Nếu đối tác thêm một người vào nhóm `instructor`, miền học tập có thể dùng thông tin đó theo mapping đã duyệt. Người đó vẫn cần quan hệ phân công cục bộ để chấm khóa học cụ thể.
+If the partner adds someone to the `instructor` group, the learning domain can use that information per the approved mapping. That person still needs a local assignment relationship to grade a specific course.
 
-Nếu nhóm đối tác đổi tên thành `admin`, hệ thống không tự ánh xạ sang quản trị nền tảng. Hợp đồng mapping dựa trên nguồn, ngữ nghĩa và phạm vi đã định nghĩa, không chỉ chuỗi ký tự role.
+If the partner group is renamed to `admin`, the system does not automatically map it to platform administration. Mapping contracts rely on defined source, semantics, and scope, not just role string literals.
 
-Nếu một giảng viên bị vô hiệu hóa ở nguồn nhưng phiên ứng dụng còn tồn tại, quy trình thu hồi phải xử lý phần phiên và quyền còn hiệu lực theo thiết kế. Trạng thái offboarding chưa hoàn tất không được che dưới thông báo “federation đã kết nối thành công”.
+If an instructor is disabled at the source while an application session still exists, the revocation workflow must handle remaining active sessions and permissions per design. Incomplete offboarding status must not be hidden under a "federation connected successfully" message.
 
-## 14. Cách triển khai và các tình huống kiểm chứng
+## 14. Rollout approach and verification scenarios
 
-Khi đưa một miền mới vào kiến trúc, có thể bắt đầu từ phạm vi tài nguyên nhỏ, hợp đồng claim tối thiểu và quyền không nhạy cảm, sau đó mở rộng khi đã kiểm chứng được trust, mapping, vòng đời và vận hành.
+When bringing a new domain into the architecture, you can start with a small resource scope, a minimal claim contract, and low-sensitivity permissions, then expand once trust, mapping, lifecycle, and operations are verified.
 
-Cần kiểm tra cả quyền được phép lẫn ranh giới phải từ chối. So sánh quyết định cũ và mới có thể hỗ trợ migration, nhưng việc chạy quan sát song song không được tự cấp thêm quyền cho request thực tế.
+Both allowed permissions and denied boundaries must be tested. Comparing old and new decisions can support migration, but running parallel observation must never grant extra permissions to live requests.
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| Hai issuer phát cùng giá trị subject | Không nối nhầm hai chủ thể |
-| Email giống nhau ở hai nguồn | Không tự liên kết tài khoản khi chưa đủ bằng chứng |
-| Token hợp lệ nhưng sai API đích | Điểm nhận không chấp nhận chỉ dựa trên chữ ký |
-| Claim role đặc quyền từ đối tác | Không vượt mapping và thẩm quyền đã cấp |
-| Nguồn đối tác được miền A tin nhưng không được miền B tin | Trust không tự mở rộng bắc cầu |
-| Người dùng có role nhưng không có quan hệ với tài nguyên | Authorization cấp đối tượng vẫn được thực thi |
-| Event vô hiệu hóa đến trước event hoạt động cũ | Không khôi phục sai trạng thái do thứ tự nhận |
-| Một đích đồng bộ hoặc thu hồi đang lỗi | Có trạng thái còn dở, đối soát và người xử lý |
-| Xoay khóa trong khi credential cũ còn hiệu lực | Hành vi kiểm chứng và cập nhật theo đúng thiết kế |
-| IdP hoặc dịch vụ quyết định quyền bị gián đoạn | Không bỏ qua điều kiện bảo vệ ngoài phương án đã được duyệt |
-| Cache policy hoặc claim đã cũ | Giới hạn độ cũ và mục tiêu thu hồi được giữ đúng |
-| Logout ở một ứng dụng | Không tuyên bố mọi phiên xuyên miền đã kết thúc khi chưa xác minh |
-| Workload gọi API khác môi trường hoặc khác tenant | Ranh giới bên nhận và quyền vẫn được thực thi |
-| Điều tra một hành động xuyên miền | Có thể tìm bằng chứng phù hợp mà không lộ credential |
+| Two issuers emit the same subject value | Two subjects are not erroneously linked |
+| Same email in two sources | Accounts are not auto-linked without sufficient evidence |
+| Valid token for the wrong target API | Receiving point does not accept solely based on signature |
+| Privileged role claim from partner | Does not exceed approved mapping and authority |
+| Partner source trusted by domain A but not domain B | Trust does not expand transitively |
+| User has role but no relationship to resource | Object-level authorization is still enforced |
+| Disable event arrives before older active event | State is not wrongly restored due to arrival order |
+| A sync or revocation target is failing | Incomplete state, reconciliation, and owner handling exist |
+| Key rotation while old credentials remain valid | Verification and refresh behave per design |
+| IdP or authorization decision service disrupted | Protection conditions are not bypassed outside approved fallback |
+| Stale policy or claim cache | Staleness limits and revocation targets are upheld |
+| Logout in one application | Does not claim all cross-domain sessions ended without verification |
+| Workload calls API in another environment or tenant | Audience and permission boundaries are still enforced |
+| Investigating a cross-domain action | Relevant evidence can be found without exposing credentials |
 
-Decentralized IAM có giá trị khi quyền tự chủ của từng miền đi cùng hợp đồng tin cậy và trách nhiệm có thể kiểm chứng. Nguồn danh tính xác nhận những điều thuộc thẩm quyền của mình, miền tài nguyên giữ quyết định quyền của nó, còn quản trị và vận hành chung bảo đảm các ranh giới vẫn được duy trì khi trạng thái, khóa và tổ chức thay đổi.
+Decentralized IAM is valuable when domain autonomy is paired with verifiable trust contracts and responsibilities. Identity sources assert what falls under their authority, resource domains retain their authorization decisions, and shared governance and operations ensure boundaries hold as states, keys, and organizations change.

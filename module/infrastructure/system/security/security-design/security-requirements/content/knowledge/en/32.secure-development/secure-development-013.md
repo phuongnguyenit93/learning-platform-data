@@ -1,273 +1,273 @@
-# Defect severity và SLA — Đặc tả mức độ lỗi và cam kết xử lý bảo mật
+# Defect severity and SLA
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-Một lỗi bảo mật chỉ có thể được quản lý nhất quán khi tổ chức biết nó nghiêm trọng đến đâu, ai chịu trách nhiệm, phải đạt mốc nào trước thời điểm nào và bằng chứng nào được dùng để kết luận đã hoàn tất.
+A security defect can only be managed consistently when an organization knows how severe it is, who owns it, which milestones must be met by when, and what evidence closes the obligation.
 
-Các câu như “lỗi Critical xử lý ngay” hoặc “lỗi High sửa trong hai tuần” còn thiếu nhiều quyết định: thời gian bắt đầu từ đâu, dùng giờ lịch hay giờ làm việc, “sửa” là merge code hay đã triển khai, đổi owner có đặt lại hạn không, và giảm severity có xóa việc đã quá hạn không?
+Statements like "Critical bugs are fixed immediately" or "High bugs are fixed in two weeks" omit vital decisions: when does the clock start, does it use calendar hours or business hours, does "fixed" mean merged code or deployed, does changing owners reset deadlines, and does downgrading severity erase past-due violations?
 
-Trong chương **Secure development**, thuộc module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển mục tiêu kiểm soát rủi ro thành yêu cầu có thể đo và kiểm chứng. Phân loại lỗi, phản hồi, giảm thiểu, sửa, xác minh, audit và phục hồi phải liên kết với nhau trong vòng đời phát triển.
+In the **Secure development** chapter of module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, this lesson turns risk-control objectives into measurable, verifiable requirements. Defect classification, response, mitigation, remediation, verification, auditing, and recovery must connect across the development lifecycle.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Tách severity, priority, rủi ro, độ chắc chắn và trạng thái xử lý.
-- Định nghĩa các mốc SLA, nguồn thời gian, lịch tính và điều kiện hoàn tất.
-- Quản lý đổi severity, duplicate, chuyển đội, ngoại lệ và tạm dừng có kiểm soát.
-- Nghiệm thu việc sửa trong đúng artifact, cấu hình và phạm vi triển khai.
-- Thiết kế audit, metric, cảnh báo và kiểm thử logic deadline.
+- Separate severity, priority, risk, confidence, and remediation status.
+- Define SLA milestones, time sources, calendars, and completion criteria.
+- Manage severity changes, duplicates, team transfers, exceptions, and controlled pauses.
+- Accept fixes across the right artifacts, configurations, and deployment scope.
+- Design audits, metrics, alerts, and deadline-logic tests.
 
-Các mức, ngân sách thời gian và ngưỡng trong bài là chính sách minh họa, không phải cam kết mặc định hay yêu cầu chung cho mọi tổ chức. Khi dùng cho một sản phẩm, phải được chủ rủi ro và các đội liên quan chốt theo phạm vi cụ thể.
+Tiers, time budgets, and thresholds in this lesson are illustrative policies, not default commitments or universal mandates. When adopting for a product, risk owners and involved teams must lock them to concrete scope.
 
-## 2. Phân biệt severity, priority, risk và SLA
+## 2. Distinguishing severity, priority, risk, and SLA
 
-| Khái niệm | Câu hỏi chính | Điều không nên suy ra |
+| Concept | Primary question | What must not be inferred |
 | --- | --- | --- |
-| Severity | Nếu lỗi bị khai thác trong bối cảnh đã xác định, tác động và điều kiện nghiêm trọng thế nào? | Mọi lỗi cùng severity đều phải làm theo cùng thứ tự công việc |
-| Priority | Hiện tại việc nào cần được xử lý trước, với mức khẩn cấp nào? | Một việc ít được ưu tiên hơn tự động có severity thấp hơn |
-| Risk | Khả năng/hậu quả trong môi trường và thời gian cụ thể, có xét kiểm soát và phơi lộ | Một điểm severity của công cụ là toàn bộ quyết định rủi ro |
-| Confidence | Bằng chứng đủ chắc chắn tới đâu? | Chưa xác minh xong nghĩa là không có tác động |
-| Status | Công việc đang ở bước nào: mới nhận, triage, giảm thiểu, sửa, xác minh, chấp nhận rủi ro... | Đổi trạng thái bằng tay chứng minh milestone kỹ thuật đã đạt |
-| SLA xử lý lỗi | Cam kết về mốc, thời hạn, phạm vi, điều kiện đạt và trách nhiệm | Một ngày hết hạn duy nhất mô tả đủ mọi pha xử lý |
+| Severity | If exploited in the defined context, how grave are the impact and preconditions? | That every bug of equal severity must be worked in identical queue order |
+| Priority | Right now, which item needs attention first and with what urgency? | That a lower-priority task automatically has lower severity |
+| Risk | Likelihood/consequence in a concrete environment and timeframe, factoring controls and exposure | That a single tool severity score equals the entire risk decision |
+| Confidence | How certain is the available evidence? | That unverified items have zero impact |
+| Status | Which step is work at: intake, triage, mitigating, fixing, verifying, accepted risk, etc.? | That manually changing a status proves technical milestones passed |
+| Defect SLA | Commitments on milestones, deadlines, scope, pass criteria, and ownership | That one due date describes every handling phase |
 
-Ở đây, SLA được dùng như cam kết xử lý đã được tổ chức xác định, có thể áp dụng nội bộ hoặc là một phần của thỏa thuận cụ thể. Một mục tiêu nội bộ và một cam kết đối ngoại có thể khác phạm vi và thẩm quyền; hệ thống cần ghi rõ đang áp dụng loại chính sách nào, không tự suy ra nghĩa vụ từ nhãn ticket.
+Here, SLA means a handling commitment defined by the organization, whether applied internally or as part of a specific agreement. Internal targets and external commitments can differ in scope and authority; systems must record which policy applies rather than inferring obligations from ticket labels.
 
-Ví dụ, lỗi có severity Medium nhưng đang bị lạm dụng trong một luồng phơi lộ có thể cần priority cao và kích hoạt xử lý incident. Ngược lại, lỗi High ở một phạm vi chưa triển khai vẫn cần quản lý deadline và điều kiện release; việc chưa có lưu lượng không tự làm tác động tiềm năng trở thành Low.
+For instance, a Medium severity bug actively abused in an exposed path may demand high priority and incident handling. Conversely, a High bug in an unshipped scope still needs deadline management and release-gating; zero live traffic does not downgrade potential impact to Low.
 
-Khi có dấu hiệu tấn công/sự cố đang diễn ra, quy trình containment và incident response chạy theo điều kiện riêng. SLA sửa vĩnh viễn 72 giờ trong ví dụ không cho phép chờ đủ 72 giờ mới ngăn tác hại đang xảy ra.
+When signs of active attack/incident exist, containment and incident response follow dedicated triggers. An illustrative 72-hour permanent-fix SLA never permits waiting 72 hours before stopping ongoing harm.
 
-## 3. Xây dựng rubric severity có căn cứ
+## 3. Building a grounded severity rubric
 
-### 3.1. Các chiều cần đánh giá
+### 3.1. Dimensions to evaluate
 
-Một đánh giá nên có ít nhất:
+An assessment should cover at least:
 
-- Tác động tới tính bí mật, toàn vẹn, sẵn sàng và bất biến nghiệp vụ.
-- Phạm vi tài nguyên, tenant, người dùng, môi trường và dữ liệu bị ảnh hưởng.
-- Điều kiện tiếp cận: mạng, xác thực, quyền hiện có, thao tác người dùng hoặc cấu hình cần thiết.
-- Khả năng đạt tới đường lỗi, độ phức tạp và giả định khai thác có bằng chứng.
-- Kiểm soát đang thực sự có hiệu lực và giới hạn của chúng.
-- Bằng chứng, phần chưa rõ, độ chắc chắn và owner xác minh.
+- Impact on confidentiality, integrity, availability, and business invariants.
+- Scope of affected resources, tenants, users, environments, and data.
+- Access preconditions: networking, authentication, starting privileges, user interaction, or required configs.
+- Reachability of the defective path, complexity, and evidenced exploitation assumptions.
+- Currently effective controls and their limits.
+- Evidence, open uncertainties, confidence, and verification owner.
 
-Không chỉ chọn tác động cao nhất có thể tưởng tượng mà không giải thích đường đi và giả định. Cũng không giảm severity chỉ vì chưa có PoC hoàn chỉnh trong khi đã có bằng chứng đáng tin về một đường truy cập trái quyền.
+Do not pick the worst imaginable impact without explaining the path and assumptions. Nor downgrade severity solely for lacking a complete PoC when credible evidence shows an unauthorized access path.
 
-Điểm số hoặc nhãn từ công cụ là một đầu vào. Nếu áp dụng một phương pháp chấm điểm, phải ghi phương pháp/phiên bản, các yếu tố đã chọn và cách ánh xạ sang severity của tổ chức. Không tự coi mọi scanner, mọi loại lỗi và mọi môi trường dùng cùng thang đo.
+Tool scores or labels are one input. If applying a scoring method, record the method/version, selected factors, and mapping to organizational severity. Never assume all scanners, bug classes, and environments share one scale.
 
-### 3.2. Rubric minh họa
+### 3.2. Illustrative rubric
 
-| Mức | Mô tả định hướng trong policy ví dụ | Bằng chứng cần làm rõ |
+| Tier | Guiding description in example policy | Evidence to clarify |
 | --- | --- | --- |
-| Critical | Có đường khai thác đáng tin với tác động rất lớn tới quyền quản trị, dữ liệu/phạm vi rộng hoặc bất biến cốt lõi | Điều kiện truy cập, quyền thực tế đạt được, phạm vi, kiểm soát và mức phơi lộ |
-| High | Có tác động đáng kể tới dữ liệu/quyền/chức năng quan trọng trong điều kiện đã xác định | Giới hạn tenant/object, quyền đầu vào, dữ liệu/tác dụng và điều kiện cần |
-| Medium | Tác động hoặc khả năng khai thác bị giới hạn nhưng vẫn vi phạm yêu cầu bảo mật có ý nghĩa | Giới hạn được chứng minh, residual risk và cách kiểm soát có hiệu lực |
-| Low | Tác động trực tiếp thấp trong bối cảnh đã đánh giá, thường cần xử lý tăng cường phòng vệ hoặc sai lệch hạn chế | Vì sao tác động thấp, giả định nào cần giữ và trigger đánh giá lại |
-| Chưa xác định | Thiếu dữ liệu để chốt severity | Severity tạm thời theo nguyên tắc được duyệt, owner và hạn triage; không mặc định Low |
+| Critical | Credible exploit path with very high impact on admin privileges, broad data/scope, or core invariants | Access conditions, effective privileges gained, scope, controls, and exposure |
+| High | Significant impact on critical data/privileges/functions under defined conditions | Tenant/object bounds, entry privileges, data/effects, and prerequisites |
+| Medium | Bounded impact or exploitability yet still meaningfully violates security requirements | Proven constraints, residual risk, and effective controls |
+| Low | Low direct impact in assessed context, typically needing defense-in-depth or limited deviation | Why impact is low, assumptions to preserve, and re-evaluation triggers |
+| Undetermined | Insufficient data to finalize severity | Provisional severity per approved principle, owner, and triage deadline; never default Low |
 
-Đây là rubric để bắt đầu đặc tả, không phải bảng ánh xạ cứng từ tên lỗi. “Lỗi phân quyền” có thể có phạm vi rất khác nhau; “thiếu header” không tự xác định severity nếu chưa xét tác dụng và bối cảnh.
+This rubric is a specification starting point, not a rigid lookup table from bug names. "Authorization flaw" spans vastly different scopes; "missing header" has no fixed severity absent effect and context analysis.
 
-### 3.3. Severity tạm thời và quyền thay đổi
+### 3.3. Provisional severity and edit authority
 
-Khi chưa đủ thông tin, cần severity tạm thời cùng phần giả định. Policy phải nêu cách chọn mức bảo thủ phù hợp và thời hạn triage; không giữ trạng thái “chưa xác định” vô hạn để không có deadline.
+When data is incomplete, assign provisional severity alongside stated assumptions. Policy must define choosing an appropriately conservative tier and a triage deadline; never leave items "undetermined" indefinitely with zero deadline.
 
-Một finding được hạ severity phải có căn cứ và quyền phê duyệt tương ứng. Không giảm mức chỉ vì sắp quá hạn, chưa có nhân sự hoặc nhà cung cấp chưa có bản vá. Các lý do đó ảnh hưởng kế hoạch xử lý/ngoại lệ, không tự làm tác động kỹ thuật nhỏ đi.
+Downgrading a finding requires rationale and matching approval authority. Never lower tiers merely because deadlines approach, staffing is tight, or vendors lack patches. Those affect remediation/exception plans, not technical impact.
 
-Cần giữ lịch sử severity cũ/mới, actor, thời điểm, căn cứ và tác động tới deadline. Khi sai phân loại ban đầu được sửa, không ghi đè lịch sử như thể mức cũ chưa từng tồn tại.
+Preserve old/new severity history, actor, timestamp, rationale, and deadline impact. When correcting initial misclassifications, never overwrite history as though the old tier never existed.
 
-## 4. Mô hình đe dọa đối với quy trình xử lý lỗi
+## 4. Threat model for the defect handling workflow
 
-### 4.1. Tài sản và giả định
+### 4.1. Assets and assumptions
 
-Tài sản là độ tin cậy của quyết định rủi ro, khả năng xử lý đúng hạn, bằng chứng khắc phục và dữ liệu nhạy cảm trong hồ sơ lỗi. Sai quy trình có thể làm lỗi nghiêm trọng tồn tại lâu hoặc tạo báo cáo tuân thủ không phản ánh thực tế.
+Assets include trustworthiness of risk decisions, on-time remediation capability, fix evidence, and sensitive details inside defect records. Flawed workflows can leave severe defects alive long-term or yield compliance reports diverging from reality.
 
-Giả định có thể có sai sót nhập liệu, chậm luân chuyển, công cụ đồng bộ trễ hoặc người có quyền hạn chế tìm cách làm dashboard đẹp hơn. Không cần một kẻ tấn công chiếm hệ thống để xảy ra việc reset deadline, đóng lỗi thiếu bằng chứng hoặc làm mất owner.
+Assume data-entry mistakes, routing delays, lagging sync tools, or limited-privilege actors trying to make dashboards look cleaner. No attacker needs to compromise the system for deadlines to reset, defects to close unverified, or owners to disappear.
 
-| Risk ID | Kịch bản | Hậu quả | Hướng yêu cầu |
+| Risk ID | Scenario | Consequence | Requirement direction |
 | --- | --- | --- | --- |
-| SLR-01 | Chờ xác minh/PoC rồi mới tạo mốc bắt đầu | Che thời gian lỗi đã được biết | Anchor có nguồn tin cậy, ghi cả intake và sự kiện phát hiện liên quan |
-| SLR-02 | Severity chưa rõ bị mặc định Low hoặc pending vô hạn | Trì hoãn xử lý lỗi có thể nghiêm trọng | Mức tạm thời, hạn triage và escalation |
-| SLR-03 | Chuyển đội, rescan, merge duplicate hoặc import ticket đặt lại đồng hồ | Gia hạn mà không có quyết định rủi ro | Giữ anchor/lịch sử/phạm vi và quy tắc gộp |
-| SLR-04 | Hạ severity khi sắp quá hạn | Làm mất vi phạm hoặc giảm áp lực khắc phục trái căn cứ | Phê duyệt, audit và deadline không tự nới |
-| SLR-05 | Dùng giờ làm việc khi policy yêu cầu giờ lịch | Tính hạn sai, nhất là cuối tuần hoặc đổi múi giờ | Lịch/đơn vị/timezone có phiên bản và kiểm thử biên |
-| SLR-06 | Đổi status fixed khi mới merge code | Lỗi vẫn tồn tại trong artifact/deployment | Milestone có bằng chứng và phạm vi closure |
-| SLR-07 | Có mitigation hoặc accepted risk rồi coi đã sửa vĩnh viễn | Che residual risk và nghĩa vụ còn lại | Tách containment, fix, verification và exception |
-| SLR-08 | Pause không thời hạn hoặc cộng trùng khoảng pause | Deadline bị kéo dài không kiểm soát | Quyền pause, khoảng thời gian, clock áp dụng và hợp khoảng không trùng |
-| SLR-09 | Reopen/regression tạo ticket mới không liên kết | Mất lịch sử và tuổi rủi ro | Quy tắc mở lại và exposure mới có bằng chứng |
-| SLR-10 | Cảnh báo trễ, không có owner hoặc đồng bộ lỗi | Quá hạn không ai xử lý | Routing, thời hạn cảnh báo, retry và escalation |
-| SLR-11 | Restore làm mất policy revision hoặc lịch sử breach | Đánh giá sai nghĩa vụ và báo cáo | Bảo toàn sự kiện, version policy và tính lại có kiểm soát |
-| SLR-12 | Log/ticket lộ credential, PoC hoặc dữ liệu khách hàng | Mở rộng rủi ro từ chính hệ thống quản lý lỗi | Phân quyền và tối thiểu hóa bằng chứng |
+| SLR-01 | Waiting for verification/PoC before setting start anchor | Hides how long the defect was known | Anchors from trusted sources, recording intake and discovery events |
+| SLR-02 | Unclear severity defaults to Low or stays pending forever | Delays handling potentially severe bugs | Provisional tiers, triage deadlines, and escalations |
+| SLR-03 | Team transfer, rescan, duplicate merge, or ticket import resets clock | Extends deadlines without a risk decision | Preserve anchors/history/scope and merge rules |
+| SLR-04 | Downgrading severity near deadline | Erases breaches or weakens remediation urgency without basis | Approvals, audits, and deadlines do not auto-relax |
+| SLR-05 | Using business hours when policy mandates calendar hours | Wrong due dates, especially over weekends or timezone shifts | Versioned calendars/units/timezones and boundary tests |
+| SLR-06 | Marking fixed upon code merge | Defect persists in artifacts/deployments | Evidenced milestones and closure scope |
+| SLR-07 | Treating mitigations or accepted risk as permanently fixed | Masks residual risk and remaining obligations | Separate containment, fix, verification, and exceptions |
+| SLR-08 | Unbounded pauses or double-counting overlapping pauses | Uncontrolled deadline extension | Pause authority, intervals, applicable clocks, and interval union |
+| SLR-09 | Reopen/regression creates unlinked new ticket | Loses history and risk age | Reopen rules and evidenced new episodes |
+| SLR-10 | Delayed alerts, missing owner, or broken sync | Overdue items sit unhandled | Routing, alert deadlines, retries, and escalations |
+| SLR-11 | Restore loses policy revisions or breach history | Misjudges obligations and reporting | Preserve events, policy versions, and controlled recalculation |
+| SLR-12 | Logs/tickets expose credentials, PoCs, or customer data | Expands exposure from defect tracker itself | Access controls and evidence minimization |
 
-### 4.2. Các bất biến
+### 4.2. Invariants
 
-1. Mọi deadline áp dụng phải có anchor, policy revision, phạm vi và milestone đạt có thể giải thích.
-2. Chuyển trạng thái, đổi owner hoặc tái tạo finding không tự làm thời gian đã trôi qua biến mất.
-3. Không chốt severity hoặc closure chỉ để giảm số lỗi/quá hạn mà thiếu căn cứ.
-4. Mitigation, chấp nhận rủi ro và fixed được phân biệt trong cả workflow lẫn metric.
-5. Quyết định thay đổi hạn có quyền và audit; lịch sử vi phạm không bị xóa âm thầm.
+1. Every active deadline has an explainable anchor, policy revision, scope, and passing milestone criteria.
+2. State transitions, owner edits, or finding recreations never erase elapsed time.
+3. Severity or closure is never settled solely to shrink overdue counts without basis.
+4. Mitigations, risk acceptance, and fixed remain distinct in both workflows and metrics.
+5. Deadline edits require authority and audits; breach history is never silently deleted.
 
-## 5. Định nghĩa các mốc SLA
+## 5. Defining SLA milestones
 
-### 5.1. Tách các milestone
+### 5.1. Separating milestones
 
-| Mốc | Điều kiện đạt minh họa | Chưa đủ để coi là đạt |
+| Milestone | Illustrative pass condition | Insufficient to count as passed |
 | --- | --- | --- |
-| Acknowledged | Hệ thống/đội chịu trách nhiệm xác nhận tiếp nhận và có owner/định tuyến đúng theo hợp đồng | Email tự động không có nơi chịu trách nhiệm nếu policy yêu cầu owner thực |
-| Triaged | Xác định phạm vi ban đầu, severity/căn cứ, phần chưa rõ, owner và kế hoạch bước tiếp theo | Chỉ đổi nhãn sang In Progress |
-| Contained/mitigated | Biện pháp giảm tác hại đã áp dụng và kiểm chứng trong phạm vi đã cam kết | Có kế hoạch hoặc cấu hình chưa được deploy |
-| Fix available | Có bản sửa có thể đưa vào kiểm chứng | Commit/PR chưa chứng minh artifact hoặc hành vi đã đúng |
-| Fix verified | Bản sửa đáp ứng tiêu chí bảo mật/nghiệp vụ qua kiểm tra được yêu cầu trên đúng đối tượng | Test chạy với bản khác hoặc chỉ có lời xác nhận của người sửa |
-| Deployed/remediated | Phạm vi triển khai/nhánh hỗ trợ đã xử lý theo hợp đồng, có bằng chứng | Artifact mới đã build nhưng production còn bản cũ |
-| Closed | Lý do closure và các milestone/phạm vi tương ứng đủ bằng chứng, được người có quyền xác nhận | Đánh dấu Done mà không nêu fixed, not affected, duplicate hay accepted risk |
+| Acknowledged | System/responsible team confirms receipt with owner/routing per contract | Automated email lacking accountability if policy requires real owner |
+| Triaged | Initial scope, severity/rationale, uncertainties, owner, and next-step plan established | Merely changing label to In Progress |
+| Contained/mitigated | Harm-reduction control applied and verified within committed scope | Unapplied plans or undeployed configs |
+| Fix available | Fix exists ready for verification | Commit/PR without proving artifacts or behaviors work |
+| Fix verified | Fix passes required security/business checks on exact target | Tests on wrong build or fixer's verbal confirmation alone |
+| Deployed/remediated | Committed deployments/supported branches handled per contract with evidence | New artifact built while production runs old build |
+| Closed | Closure reason and matching milestones/scopes sufficiently evidenced and authorized | Marking Done without stating fixed, not affected, duplicate, or accepted risk |
 
-Không phải mọi defect đều có cùng milestone containment, nhưng policy phải nói khi nào áp dụng và điều kiện nào cho phép ghi không áp dụng. Không dùng `N/A` để né một nghĩa vụ vốn đang cần thực hiện.
+Not every defect shares identical containment milestones, yet policy must state when they apply and when non-applicable is allowed. Never use `N/A` to dodge an active obligation.
 
-### 5.2. Anchor và nguồn thời gian
+### 5.2. Anchors and time sources
 
-Ghi riêng thời điểm nhận báo cáo, thời điểm phát hiện đáng tin, thời điểm tạo ticket, triage và các milestone. Trong ví dụ, `T0` là thời điểm sớm nhất có bằng chứng tin cậy rằng ứng viên lỗi trong phạm vi đã được hệ thống tiếp nhận/quan sát; không đợi đến khi khai thác được hoàn chỉnh hoặc được gán đúng đội mới bắt đầu.
+Separately record receipt time, trusted discovery time, ticket creation time, triage, and milestones. In the example, `T0` is the earliest time with trusted evidence that an in-scope defect candidate was received/observed by the system; do not wait for full exploit completion or team assignment to start.
 
-Với nguồn bên ngoài, timestamp họ tự khai không mặc nhiên là thời gian nhận của tổ chức. Với scanner nội bộ, có thể dùng sự kiện quan sát được xác thực nếu hợp đồng quy định. Tạo ticket trễ phải giữ được mốc tin cậy trước đó khi có bằng chứng.
+For external reports, submitter-claimed timestamps are not automatically organizational receipt times. For internal scanners, verified observation events may apply per contract. Late ticket creation must preserve earlier evidenced anchors.
 
-Báo cáo chưa đủ dữ liệu cần được ghi phần thiếu, owner yêu cầu bổ sung và trạng thái tạm thời. Trong thời gian triage, không mặc định đặt đồng hồ về thời điểm bổ sung cuối cùng. Spam hoặc bản ghi không thuộc quy trình cần được phân loại bằng lý do riêng, không trộn với defect đang chờ xác minh.
+Incomplete reports record missing items, requester owner, and provisional state. During triage, do not automatically shift clocks to the last supplemental message. Spam or out-of-process submissions receive distinct classification rather than mixing with pending defects.
 
-Dùng thời gian lịch chuẩn để lưu thời điểm liên hệ thống và hiển thị theo timezone có offset. Đo độ trễ nội bộ nên dùng nguồn thời lượng phù hợp; không cho người xử lý sửa timestamp hoàn tất bằng một field tự nhập để backdate việc đạt SLA.
+Store cross-system timestamps in standard calendar time and display with timezone offsets. Internal latency measurement uses reliable clocks; never let handlers edit completion timestamps via free-form inputs to backdate SLA compliance.
 
-### 5.3. Giờ lịch và giờ làm việc
+### 5.3. Calendar hours vs. business hours
 
-Ví dụ trong bài dùng giờ lịch: 1 ngày = 24 giờ, không tự bỏ cuối tuần hoặc ngày nghỉ. Deadline lưu dưới dạng thời điểm tuyệt đối; timezone giao diện không thay đổi thời điểm đó.
+Examples in this lesson use calendar hours: 1 day = 24 hours, without skipping weekends or holidays. Deadlines store as absolute instants; UI timezones never shift that instant.
 
-Nếu một tổ chức dùng lịch làm việc, phải chốt timezone, giờ mở/đóng, ngày nghỉ, phiên bản lịch, quy tắc ngoài giờ và cách xử lý thay đổi lịch. “Ba ngày làm việc” không thể được thực hiện bằng phép cộng 72 giờ mà vẫn tuyên bố đúng hợp đồng.
+If an organization uses business calendars, lock timezone, open/close hours, holidays, calendar versions, after-hours rules, and calendar-update handling. "Three business days" cannot simply add 72 hours while claiming contract compliance.
 
-Không làm tròn timestamp để che biên. Ví dụ quy tắc nghiệm thu có thể là: hoàn tất có bằng chứng tại `completed_at <= due_at` thì đúng hạn; nếu chưa hoàn tất và `now > due_at` thì quá hạn. Điều kiện bằng đúng deadline phải nhất quán trong code, API, dashboard và báo cáo.
+Never round timestamps to fudge boundaries. An acceptance rule might be: evidenced completion at `completed_at <= due_at` is on time; incomplete with `now > due_at` is overdue. Equality semantics at exact deadlines must align across code, APIs, dashboards, and reports.
 
-## 6. Chính sách thời hạn minh họa
+## 6. Illustrative deadline policy
 
-Tất cả các ngân sách trong bảng tính từ `T0` cho cùng phạm vi, theo giờ lịch. Chúng không cộng nối tiếp nhau; triage mất một giờ không tự cộng thêm một giờ vào deadline fix.
+All budgets in the table run from `T0` for the same scope, in calendar time. They are not additive in sequence; spending one hour triaging does not add one hour to the fix deadline.
 
-| Severity | Acknowledge | Triage | Containment/mitigation khi áp dụng | Remediation đã kiểm chứng trong phạm vi cam kết |
+| Severity | Acknowledge | Triage | Containment/mitigation when applicable | Verified remediation within committed scope |
 | --- | --- | --- | --- | --- |
-| Critical | 15 phút | 1 giờ | 4 giờ | 72 giờ |
-| High | 4 giờ | 24 giờ | 3 ngày | 14 ngày |
-| Medium | 24 giờ | 5 ngày | 10 ngày | 30 ngày |
-| Low | 5 ngày | 10 ngày | Theo kế hoạch được phê duyệt nếu cần | 90 ngày |
+| Critical | 15 minutes | 1 hour | 4 hours | 72 hours |
+| High | 4 hours | 24 hours | 3 days | 14 days |
+| Medium | 24 hours | 5 days | 10 days | 30 days |
+| Low | 5 days | 10 days | Per approved plan if needed | 90 days |
 
-Đối với lỗi có tác hại đang diễn ra, quy trình incident có thể yêu cầu hành động sớm hơn các mốc trên. Priority hoặc incident clock bổ sung không được dùng để làm chậm clock khắc phục đã có.
+For defects with active harm, incident workflows may demand faster action than these targets. Priority or extra incident clocks must never slow down existing remediation clocks.
 
-Policy phải nêu “remediation đã kiểm chứng” bao gồm những môi trường/nhánh hỗ trợ nào, ai xác minh và bằng chứng gì. Một nhóm có thể dùng deadline khác nhau cho artifact đã sửa và deployment đã xử lý; nếu vậy phải đặt tên và lưu hai milestone riêng.
+Policy must state which environments/supported branches "verified remediation" covers, who verifies, and with what evidence. A team may separate deadlines for fixed artifacts vs. handled deployments; if so, name and track two distinct milestones.
 
-Ví dụ `T0 = 2026-11-27T08:00:00Z`, lỗi Critical có deadline remediation là `2026-11-30T08:00:00Z`. Hiển thị tại UTC+07:00 là 15:00 cùng các ngày tương ứng; đó vẫn là cùng hai thời điểm tuyệt đối, không phải thêm bảy giờ vào ngân sách.
+For example, `T0 = 2026-11-27T08:00:00Z` gives a Critical defect a remediation deadline of `2026-11-30T08:00:00Z`. Displayed in UTC+07:00 that is 15:00 on those same dates—the exact same two absolute instants, not seven bonus hours.
 
-## 7. Bộ yêu cầu kiểm chứng được
+## 7. Verifiable requirement set
 
-Các yêu cầu dưới đây sử dụng policy minh họa ở mục 6. Mỗi sản phẩm phải xác nhận owner, phạm vi, phiên bản lịch và bằng chứng trước khi áp dụng.
+Requirements below use the illustrative policy in section 6. Each product must confirm owners, scope, calendar versions, and evidence prior to adoption.
 
-| ID | Yêu cầu | Owner | Bằng chứng đạt |
+| ID | Requirement | Owner | Passing evidence |
 | --- | --- | --- | --- |
-| DSLA-01 | Mỗi loại defect phải có phạm vi, owner, các milestone áp dụng, ngân sách và điều kiện đạt/closure được phê duyệt. | Chủ sản phẩm/bảo mật | Hồ sơ đủ trường; thiếu policy/owner bị phát hiện và định tuyến, không thành không có deadline |
-| DSLA-02 | Severity phải dựa trên rubric có phiên bản, ghi tác động, điều kiện, phạm vi, kiểm soát, căn cứ và confidence. | Triage/bảo mật | Hai case cùng rubric có lý do phân loại giải thích được; không chỉ sao nhãn scanner |
-| DSLA-03 | Severity chưa chốt phải có mức tạm thời, owner và hạn triage; không mặc định Low hoặc pending vô hạn. | Triage | Case thiếu PoC nhưng có tín hiệu đáng tin được xử lý theo mức tạm thời và clock tương ứng |
-| DSLA-04 | Priority và quy trình incident phải tách khỏi severity/SLA; tác hại đang diễn ra có trigger containment riêng. | Ứng phó/chủ sản phẩm | Case active abuse được đưa vào luồng ứng phó mà không đợi deadline fix dài hơn |
-| DSLA-05 | T0 phải có nguồn/thời điểm tin cậy, giữ liên kết intake/quan sát/ticket; không tự dời khi triage, import hay bổ sung thông tin. | Nền tảng quản lý lỗi | Tạo ticket muộn hoặc đồng bộ trễ không làm mất anchor có bằng chứng; sửa anchor có quyền và audit |
-| DSLA-06 | Policy phải nêu đơn vị giờ lịch/làm việc, timezone, lịch có phiên bản, precision và quy tắc biên. | Nền tảng/owner policy | Test timezone, cuối tuần/lịch và completed_at đúng/ngay ngoài deadline theo hợp đồng |
-| DSLA-07 | Milestone chỉ đạt bằng chứng được quy định cho đúng đối tượng/phạm vi; status do người dùng đổi không tự tạo proof hoàn tất. | QA/chủ sản phẩm | Đổi Done, merge PR hoặc nhập ngày hoàn tất không làm clock đạt nếu thiếu artifact/test/deployment proof |
-| DSLA-08 | Nâng severity không reset T0; với clock còn mở trong ví dụ, deadline mới là min(hạn đang có, T0 + ngân sách mức mới). Hạ mức không tự nới hạn/xóa lịch sử. | Triage/chủ rủi ro | Test nâng/hạ mức, hạn mới đã qua và quyền sửa; giữ revision cũ/mới cùng lý do |
-| DSLA-09 | Chuyển đội, duplicate, merge/split và rescan phải giữ anchor, lịch sử và nghĩa vụ theo từng phạm vi bị ảnh hưởng. | Chủ sản phẩm/nền tảng | Duplicate có T0 sớm hơn không bị gộp mất; đổi assignee không đặt lại due |
-| DSLA-10 | Mitigation đã xác minh chỉ hoàn tất clock tương ứng; không tự dừng deadline fix/remediation hoặc đổi thành fixed. | Ứng dụng/bảo mật | Tắt tính năng đã kiểm chứng có thể đạt containment, nhưng clock sửa vĩnh viễn còn mở theo policy |
-| DSLA-11 | Exception/accepted risk phải có thẩm quyền, phạm vi, căn cứ, residual risk, biện pháp bù, thời hạn và trigger xem lại; không được báo như fixed đúng hạn. | Chủ rủi ro | Exception sai phạm vi/hết hạn không tự có hiệu lực; metric phân biệt chấp nhận rủi ro với đã khắc phục |
-| DSLA-12 | Pause chỉ theo điều kiện được duyệt, ghi clock áp dụng, bắt đầu/kết thúc, actor và lý do; hợp các khoảng trùng, không cộng hai lần hoặc xóa breach quá khứ. | Owner policy/nền tảng | Pending vendor không tự pause; khoảng overlap và pause mở vô hạn bị xử lý đúng hợp đồng |
-| DSLA-13 | Closure fixed phải liên kết bản sửa, kiểm thử bảo mật/nghiệp vụ và artifact/deployment/nhánh hỗ trợ theo phạm vi. | QA/release | Source đã sửa nhưng production còn bản lỗi không được báo hoàn tất toàn bộ |
-| DSLA-14 | Reopen phải phân biệt chưa sửa thật với regression/exposure mới đã có bằng chứng; giữ liên kết và lịch sử thay vì tạo ticket mới để xóa tuổi lỗi. | Chủ sản phẩm/QA | Mở lại sau closure sai giữ nghĩa vụ cũ; regression có episode mới theo policy và vẫn truy vết được lịch sử |
-| DSLA-15 | Có cảnh báo trước hạn và escalation khi quá hạn; ví dụ kiểm tra clock mỗi 5 phút, phát cảnh báo quá hạn trong 10 phút từ khi đủ điều kiện phát hiện theo nguồn thời gian. | Vận hành/nền tảng | Tiêm deadline qua hạn, mất owner hoặc delivery lỗi; cảnh báo/routing/escalation có bằng chứng đúng hạn |
-| DSLA-16 | Audit và metric phải giữ policy/clock/severity revision, bằng chứng milestone, exception/pause và lịch sử breach; không lộ secret/PoC/dữ liệu dư thừa. | Nền tảng/bảo mật | Tái dựng được quyết định; sửa severity hoặc đóng ticket không làm mất sự kiện đã quá hạn |
-| DSLA-17 | API/workflow phải kiểm soát ai được đổi severity, anchor, milestone, pause, exception và closure; lỗi tracker/policy service không tự dừng đồng hồ. | IAM/nền tảng | Tài khoản quyền thấp và lỗi đồng bộ không tạo được closure/extension trái quyền hoặc trạng thái không có nghĩa vụ |
-| DSLA-18 | Restore/import và thay policy phải bảo toàn sự kiện cùng revision, tính lại có kiểm soát và kiểm thử biên; không tự lấy ngày import làm T0 mới. | Nền tảng/vận hành | Restore cho deadline/lịch sử phù hợp; rebaseline hợp lệ được ghi riêng, không ghi đè nghĩa vụ cũ |
+| DSLA-01 | Every defect class has approved scope, owner, applicable milestones, budgets, and closure criteria. | Product/security owner | Complete fields; missing policy/owner caught and routed rather than left deadline-less |
+| DSLA-02 | Severity relies on a versioned rubric recording impact, conditions, scope, controls, rationale, and confidence. | Triage/security | Two cases under same rubric yield explainable classifications rather than blind scanner labels |
+| DSLA-03 | Unfinalized severities carry provisional tiers, owners, and triage limits; never default Low or infinite pending. | Triage | Cases lacking PoCs yet with credible signals get provisional tiers and active clocks |
+| DSLA-04 | Priority and incident workflows stay separate from severity/SLA; active harm has dedicated containment triggers. | Response/product owner | Active-abuse cases enter response flows without waiting out longer fix deadlines |
+| DSLA-05 | T0 uses trusted sources/timestamps linking intake/observations/tickets; never shifts on triage, import, or updates. | Defect platform | Delayed ticket creation or sync preserves evidenced anchors; anchor edits require authority and audit |
+| DSLA-06 | Policy specifies calendar/business units, timezones, versioned calendars, precision, and boundary rules. | Platform/policy owner | Timezone, weekend/calendar, and completed_at boundary tests obey contract |
+| DSLA-07 | Milestones pass only with prescribed evidence for exact target/scope; manual status edits grant no completion proof. | QA/product owner | Clicking Done, merging PRs, or typing dates fails clocks without artifact/test/deploy proof |
+| DSLA-08 | Upgrading severity never resets T0; for open example clocks, new due = min(existing due, T0 + new budget). Downgrades never auto-relax or delete history. | Triage/risk owner | Upgrade/downgrade, already-past new due, and permission tests; preserves old/new revisions and reasons |
+| DSLA-09 | Transfers, duplicates, merges/splits, and rescans preserve anchors, history, and obligations per impacted scope. | Product/platform | Earlier-T0 duplicates are not lost on merge; reassigning never resets due |
+| DSLA-10 | Verified mitigations satisfy only their matching clock; never halt permanent fix/remediation clocks or mark fixed. | App/security | Verified feature toggles pass containment while permanent-fix clocks remain open per policy |
+| DSLA-11 | Exceptions/accepted risks require authority, scope, rationale, residual risk, compensating controls, expiration, and review triggers; never reported as fixed on time. | Risk owner | Wrong-scope/expired exceptions fail; metrics separate accepted risks from remediated |
+| DSLA-12 | Pauses require approved conditions, recording clock, start/end, actor, and reason; merge overlaps rather than double-counting or erasing past breaches. | Policy owner/platform | Pending vendor does not auto-pause; overlaps and open-ended pauses handled per contract |
+| DSLA-13 | Fixed closures link fixes, security/business tests, and artifacts/deployments/branches per scope. | QA/release | Fixed source with vulnerable production does not report globally complete |
+| DSLA-14 | Reopens distinguish incomplete fixes from evidenced new regressions/exposures; preserve links and history instead of creating unlinked tickets to erase age. | Product/QA | Reopening bad closures preserves old obligations; regressions start new episodes per policy linked to history |
+| DSLA-15 | Pre-due warnings and overdue escalations exist; e.g., check clocks every 5 min, alert overdue within 10 min of reliable detection. | Operations/platform | Overdue injections, missing owners, or failed deliveries prove timely routing/escalation |
+| DSLA-16 | Audits and metrics retain policy/clock/severity revisions, milestone proofs, exceptions/pauses, and breach history without leaking secrets/PoCs/excess data. | Platform/security | Decisions reconstructible; editing severity or closing tickets preserves breach events |
+| DSLA-17 | APIs/workflows restrict who edits severity, anchors, milestones, pauses, exceptions, and closures; tracker/policy outages never auto-pause clocks. | IAM/platform | Low-privilege edits and sync failures produce zero unauthorized closures/extensions or obligation-free states |
+| DSLA-18 | Restores/imports and policy changes preserve events with revisions, recalculate controllably, and test boundaries; never use import date as new T0. | Platform/ops | Restores yield accurate deadlines/histories; valid rebaselines record separately without overwriting old duties |
 
-### 7.1. Mẫu đặc tả chi tiết cho deadline remediation
+### 7.1. Detailed specification template for remediation deadlines
 
 ```text
-ID: DSLA-08 / clock remediation
-Mục tiêu: thay severity không làm reset tuổi rủi ro trong cùng phạm vi
-Anchor: T0 từ sự kiện đáng tin theo DSLA-05
-Đơn vị: thời gian lịch, lưu deadline như một Instant
-Ngân sách: theo severity và policy revision được áp dụng
-Khi nâng severity và clock còn mở:
+ID: DSLA-08 / remediation clock
+Objective: severity edits never reset risk age within the same scope
+Anchor: T0 from trusted event per DSLA-05
+Unit: calendar time, deadline stored as an Instant
+Budget: per active severity and policy revision
+When upgrading severity with open clock:
   candidate_due = T0 + budget(new_severity)
   effective_due = min(existing_due, candidate_due)
-Nếu effective_due đã qua và milestone chưa đạt:
-  - Ghi trạng thái overdue, định tuyến/escalate theo policy
-  - Không cấp lại một ngân sách mới từ thời điểm đổi severity
-Khi hạ severity:
-  - Cần căn cứ/quyền theo policy
-  - Không tự nới existing_due hoặc xóa breach history
-Owner: triage, chủ rủi ro và nền tảng quản lý lỗi
-Bằng chứng: T0, severity revisions, ngân sách, due trước/sau và milestone proof
+If effective_due is already past and milestone unmet:
+  - Record overdue status, route/escalate per policy
+  - Never grant a fresh budget from severity-edit time
+When downgrading severity:
+  - Requires policy-compliant rationale/authority
+  - Never auto-relax existing_due or erase breach history
+Owner: triage, risk owners, and defect platform
+Evidence: T0, severity revisions, budgets, before/after dues, and milestone proofs
 ```
 
-Policy phải nêu cách xử lý milestone đã hoàn tất khi sửa phân loại ban đầu. Không âm thầm viết lại timestamp hoặc kết quả lịch sử; nếu cần điều chỉnh cách đo do sai dữ liệu, lưu quyết định sửa có căn cứ và các góc nhìn trước/sau.
+Policy must state how completed milestones are handled when fixing initial misclassifications. Never silently rewrite historical timestamps or outcomes; if measurement adjustments are needed due to bad data, record justified corrections preserving before/after views.
 
-## 8. Clock, chuyển trạng thái và ngoại lệ
+## 8. Clocks, state transitions, and exceptions
 
-### 8.1. Một ticket có thể có nhiều clock
+### 8.1. One ticket can hold multiple clocks
 
 ```text
-Intake / quan sát đáng tin → T0
+Intake / trusted observation → T0
            |
            +→ acknowledge clock
            +→ triage clock
-           +→ containment clock nếu áp dụng
-           +→ remediation/verification/deployment clocks theo phạm vi
+           +→ containment clock if applicable
+           +→ remediation/verification/deployment clocks per scope
 ```
 
-Clock không nhất thiết chạy nối tiếp. Hoàn tất triage không đặt T0 mới cho remediation nếu policy nói mọi ngân sách tính từ T0. Một milestone có thể đạt trong khi clock khác quá hạn.
+Clocks need not run sequentially. Completing triage does not set a new T0 for remediation if policy anchors all budgets at T0. One milestone may pass while another clock runs overdue.
 
-Workflow có thể gồm New, Triaging, Assigned, Mitigating, Fixing, Verifying, Deployed và Closed. Accepted Risk, Not Affected và Duplicate là những disposition khác cần có căn cứ, không phải các cách viết khác của Fixed.
+Workflows may include New, Triaging, Assigned, Mitigating, Fixing, Verifying, Deployed, and Closed. Accepted Risk, Not Affected, and Duplicate are distinct grounded dispositions, not synonyms for Fixed.
 
-### 8.2. Pause: mặc định không tự dừng
+### 8.2. Pauses: no automatic halting by default
 
-Policy ví dụ mặc định không có pause tự động. Thiếu nhân sự, chờ vendor, chờ cửa sổ triển khai hoặc tracker mất kết nối không tự dừng thời gian. Nếu được phép pause đặc biệt, phải nêu clock nào, thẩm quyền nào, điều kiện bắt đầu/kết thúc, thời lượng tối đa và cách theo dõi rủi ro trong lúc chờ.
+The example policy defaults to zero automatic pauses. Understaffing, waiting on vendors, waiting on deploy windows, or tracker disconnects do not stop time. When special pauses are permitted, specify which clock, authority, start/end conditions, max duration, and risk monitoring while waiting.
 
-Đối với clock có pause hợp lệ, có thể mô tả thời gian thực thi nghĩa vụ:
+For clocks permitting valid pauses, active obligation time can be expressed as:
 
 ```text
 active_elapsed(t)
   = elapsed(T0, t)
     - duration(union(valid_pause_intervals) intersect [T0, t])
 
-due = thời điểm sớm nhất active_elapsed(t) đạt ngân sách của clock
+due = earliest time active_elapsed(t) reaches the clock's budget
 ```
 
-Chỉ các khoảng đã hợp lệ theo policy mới được đưa vào phép tính. Khoảng pause kết thúc mở cần có giới hạn và điều kiện tự đánh giá lại; không coi một cờ Paused là giấy phép trì hoãn vô hạn.
+Only policy-validated intervals enter the calculation. Open-ended pause intervals need caps and automatic re-evaluation conditions; never treat a `Paused` flag as an indefinite delay license.
 
-Ví dụ clock có ngân sách 4 giờ từ 08:00 cùng ngày, theo giờ lịch. Hai khoảng pause được phép là 09:00–10:00 và 09:30–10:30. Hợp của chúng dài 1 giờ 30 phút, nên deadline là 13:30; không cộng trùng thành 14:00.
+For example, a 4-hour calendar clock starts at 08:00 the same day. Two approved pauses are 09:00–10:00 and 09:30–10:30. Their union lasts 1 hour 30 minutes, so the deadline is 13:30—never double-counted as 14:00.
 
-Phê duyệt sau khi đã quá hạn không xóa sự kiện breach đã xảy ra. Nếu có điều chỉnh lịch/anchor vì dữ liệu đo ban đầu sai, đó là một correction có căn cứ và audit, khác với việc phê duyệt rủi ro sau deadline.
+Post-overdue approvals never erase occurred breach events. Correcting calendars/anchors due to wrong initial measurement data is an audited data correction, distinct from post-deadline risk acceptance.
 
-### 8.3. Mitigation và accepted risk
+### 8.3. Mitigations and accepted risks
 
-Mitigation phải có tiêu chí kiểm chứng: đã deploy ở phạm vi nào, chặn đường tác động nào, còn residual risk gì, theo dõi ra sao và điều gì làm nó mất hiệu lực. Có một WAF rule trên giấy hoặc tắt feature ở test chưa chứng minh production đã được giảm thiểu.
+Mitigations require verification criteria: deployed scope, blocked attack paths, remaining residual risks, monitoring, and invalidation triggers. A WAF rule on paper or a disabled flag in staging does not prove production is mitigated.
 
-Accepted risk cần phạm vi và thời hạn cùng chủ rủi ro có thẩm quyền. Nếu deadline được điều chỉnh bằng quy trình được phép, lưu cả deadline gốc và deadline/điều kiện mới; báo cáo phải phân biệt approved exception với remediation đúng hạn.
+Accepted risks need scope, expiration, and an authorized risk owner. If deadlines adjust via an approved workflow, retain both original and new deadlines/conditions; reports must distinguish approved exceptions from on-time remediation.
 
-Không dùng cùng một phép đếm để gọi “đã sửa đúng hạn” cho cả fixed, false positive, duplicate và accepted risk. Mỗi disposition trả lời một câu hỏi khác nhau và có bằng chứng khác nhau.
+Never lump fixed, false positives, duplicates, and accepted risks into one "resolved on time" count. Each disposition answers a different question with different evidence.
 
-### 8.4. Duplicate, split và reopen
+### 8.4. Duplicates, splits, and reopens
 
-Khi gộp duplicate, giữ các quan sát ban đầu và chọn anchor phù hợp cho mỗi phạm vi theo policy. Ticket được tạo sau không được làm mất mốc sớm hơn đã có bằng chứng. Khi split thành nhiều đội/đối tượng, lưu liên kết và clock tương ứng; không tự cấp thời gian mới cho toàn bộ scope cũ.
+When merging duplicates, retain initial observations and select the right anchor per scope per policy. Newer tickets must never erase earlier evidenced timestamps. When splitting across teams/targets, preserve links and matching clocks without granting fresh budgets to existing scope.
 
-Nếu lỗi được đóng nhầm hoặc fix chưa có hiệu lực thật, reopen giữ nghĩa vụ/lịch sử cũ. Nếu đã xác minh khắc phục xong rồi một thay đổi khác gây regression mới, có thể tạo episode/exposure mới với anchor có bằng chứng, nhưng phải liên kết lỗi cũ và giữ lịch sử. Chỉ đổi số ticket không đủ để khẳng định đây là một lỗi mới.
+If a defect closed mistakenly or fixes failed, reopens keep old obligations/history. If verified remediation completed and a separate change later caused a regression, a new episode/exposure may open with an evidenced anchor while linking the prior defect and history. Changing a ticket number alone does not make it a new defect.
 
-Với phạm vi mới được phát hiện sau, cần ghi thời điểm/căn cứ riêng và kiểm tra có bằng chứng sớm hơn hay không. Không gộp mù mọi sản phẩm vào cùng ngày bắt đầu trước khi chúng tồn tại, cũng không dùng phát hiện muộn để xóa nghĩa vụ đã biết của phạm vi cũ.
+For newly discovered scope later, record distinct timestamps/rationales and check for earlier evidence. Never retroactively lump products onto start dates predating their existence, nor use late discovery to wipe known obligations on older scopes.
 
-## 9. Triển khai tính deadline và audit
+## 9. Implementing deadline calculation and auditing
 
-### 9.1. Dữ liệu nên được quản lý như sự kiện có nguồn
+### 9.1. Data should be managed as sourced events
 
-Tối thiểu cần defect ID, scope/episode, T0 cùng evidence/source, severity/priority/confidence revisions, owner history, policy/calendar revision, từng clock/budget/due, pause/exception decisions, milestone proof và trạng thái triển khai.
+Minimum records need defect ID, scope/episode, T0 with evidence/source, severity/priority/confidence revisions, owner history, policy/calendar revisions, per-clock budgets/dues, pause/exception decisions, milestone proofs, and deployment statuses.
 
-Sự kiện quan trọng cần actor hoặc danh tính tiến trình, occurred_at có căn cứ, received_at, lý do và version trước/sau. Không tin một timestamp do client tự nhập để ghi milestone đúng hạn. Nếu bằng chứng hệ thống đáng tin đến trễ, quy trình correction phải xác minh timestamp thực, giữ lịch sử tiếp nhận và đánh dấu kết quả đo đã được điều chỉnh.
+Critical events require actor or process identity, grounded `occurred_at`, `received_at`, rationale, and before/after versions. Never trust client-typed timestamps to mark milestones on time. When trusted system proof arrives late, correction flows verify true timestamps, keep receipt history, and flag adjusted measurements.
 
-Một event cảnh báo đã được gửi và kết luận thực sự vi phạm SLA là hai dữ kiện có thể cần phân biệt khi sửa lỗi đo. Lưu dấu vết correction thay vì xóa log gốc; đồng thời không tiếp tục báo một vi phạm sai đã được chứng minh chỉ vì trước đó có cảnh báo.
+An alert-sent event and a confirmed SLA breach may need separation when correcting measurement errors. Retain correction trails instead of deleting original logs, while stopping false breach reporting once proven erroneous.
 
-### 9.2. Ví dụ Java cho clock giờ lịch không pause
+### 9.2. Java example for unpaused calendar clocks
 
-Đoạn mã JDK 17 minh họa deadline tuyệt đối, điều kiện biên và việc siết hạn khi nâng severity. Các thời điểm đầu vào phải do lớp nghiệp vụ xác minh; đoạn mã không tự xác thực bằng chứng hoặc quyền sửa dữ liệu.
+This JDK 17 snippet illustrates absolute deadlines, boundary checks, and tightening on severity upgrades. Input timestamps must be verified by business layers; the code does not authenticate evidence or edit permissions.
 
 ```java
 import java.time.Duration;
@@ -314,211 +314,211 @@ public final class DefectSlaClock {
 }
 ```
 
-`Duration.ofHours(72)` là 72 giờ lịch; không đại diện cho ba ngày làm việc. Khi `verifiedCompletedAt` bằng due, kết quả là MET_ON_TIME. Khi chưa hoàn tất và now bằng due, ví dụ vẫn trả OPEN tại đúng thời điểm biên; ngay sau due mới OVERDUE theo quy tắc đã công bố.
+`Duration.ofHours(72)` means 72 calendar hours, not three business days. When `verifiedCompletedAt` equals due, result is MET_ON_TIME. When incomplete and `now` equals due, the example stays OPEN at the exact boundary; immediately past due becomes OVERDUE per published rules.
 
-Code không hỗ trợ pause, lịch làm việc, nhiều scope/episode, quyền điều chỉnh hoặc lưu lịch sử breach. Không áp trực tiếp nó cho policy khác rồi coi kết quả là đúng. `tightenedDue` cũng không cấp quyền đổi severity hoặc áp dụng lại cho mọi milestone đã hoàn tất.
+The code omits pauses, business calendars, multi-scope/episodes, adjustment permissions, or breach-history persistence. Never drop it directly onto a different policy assuming it fits. `tightenedDue` also confers no authority to edit severities or reapply to completed milestones.
 
-Bằng chứng thời gian không hợp lệ hoặc phép tính vượt miền hỗ trợ phải được phân loại lỗi dữ liệu/cấu hình để xử lý, không catch rồi trả MET_ON_TIME. Khi completion muộn làm state chuyển từ OVERDUE sang MET_LATE, lịch sử quá hạn vẫn cần được lưu ở lớp sự kiện; việc đã hoàn tất không làm vi phạm trước đó biến mất.
+Invalid time proofs or out-of-domain calculations must surface as data/config errors rather than catching and returning MET_ON_TIME. When late completion shifts state from OVERDUE to MET_LATE, event logs must retain the overdue history; finishing later never erases prior breaches.
 
-## 10. Ví dụ xuyên suốt và các ranh giới
+## 10. End-to-end examples and boundary cases
 
-### 10.1. Nâng severity không cấp lại 72 giờ
+### 10.1. Upgrading severity does not grant 72 fresh hours
 
-Giả sử cùng một phạm vi có `T0 = 2026-11-27T08:00:00Z`, ban đầu là High. Deadline remediation theo policy là `2026-12-11T08:00:00Z`.
+Suppose a scope has `T0 = 2026-11-27T08:00:00Z`, initially High. Policy remediation deadline is `2026-12-11T08:00:00Z`.
 
-Đến `2026-11-29T20:00:00Z`, bằng chứng xác nhận mức Critical cho lỗi thuộc phạm vi đã biết từ T0. Với quy tắc siết clock đang mở:
+At `2026-11-29T20:00:00Z`, evidence confirms Critical for the defect already known since T0. Under the tightening rule for open clocks:
 
 ```text
-candidate_due = T0 + 72 giờ = 2026-11-30T08:00:00Z
+candidate_due = T0 + 72 hours = 2026-11-30T08:00:00Z
 effective_due = min(2026-12-11T08:00:00Z, candidate_due)
               = 2026-11-30T08:00:00Z
-thời gian còn lại tại lúc nâng mức = 12 giờ
+remaining time at upgrade = 12 hours
 ```
 
-Không đặt due thành 72 giờ kể từ lúc đổi nhãn. Nếu candidate_due đã ở quá khứ, kết quả là overdue cần escalation, không phải một lý do để chọn anchor mới. Nếu xuất hiện tín hiệu sự cố mới, có thể mở thêm incident/containment clock theo policy nhưng không làm lùi nghĩa vụ remediation đang có.
+Never set due to 72 hours from relabeling time. If `candidate_due` is already past, the outcome is overdue requiring escalation—not a reason to pick a new anchor. If fresh incident signals arise, open incident/containment clocks per policy without pushing back existing remediation duties.
 
-### 10.2. Mitigation đúng hạn nhưng remediation trễ
+### 10.2. On-time mitigation yet late remediation
 
-Trong một fixture độc lập, lỗi Critical có cùng T0. Biện pháp containment được xác minh ở `2026-11-27T11:00:00Z`, tức sau 3 giờ, đạt ngân sách 4 giờ.
+In a separate fixture, a Critical bug shares T0. Containment is verified at `2026-11-27T11:00:00Z`—3 hours elapsed, meeting the 4-hour budget.
 
-Bản sửa được merge sau 48 giờ, nhưng phạm vi deployment chỉ được xác minh hoàn tất ở `2026-11-30T16:00:00Z`, tức sau 80 giờ. Nếu milestone remediation của hợp đồng bao gồm deployment và có hạn 72 giờ, kết quả là remediation muộn 8 giờ, dù containment đã đạt và PR merge trước deadline.
+The fix merges at 48 hours, yet deployment across committed scope is verified complete only at `2026-11-30T16:00:00Z`—80 hours elapsed. If the contract's remediation milestone includes deployment with a 72-hour cap, remediation is 8 hours late even though containment passed and PR merged ahead of deadline.
 
-Cần lưu cả hai kết quả. Không báo mọi SLA của ticket đều đạt chỉ vì đã giảm thiểu; cũng không bỏ công nhận containment đúng hạn chỉ vì bản sửa vĩnh viễn tới muộn.
+Store both outcomes. Never report every ticket SLA passed just because mitigation succeeded, nor withhold credit for on-time containment because permanent fixes shipped late.
 
-### 10.3. Biên thời gian và scope
+### 10.3. Time and scope boundaries
 
-| Fixture | Kết quả theo clock 72 giờ từ T0 |
+| Fixture | Outcome under 72-hour clock from T0 |
 | --- | --- |
-| Completion có bằng chứng đúng `2026-11-30T08:00:00Z` | MET_ON_TIME |
-| Completion tại deadline cộng 1 nanosecond, now không trước completion | MET_LATE; không cắt phần lẻ để làm tròn về đúng hạn |
-| Chưa completion, now sau deadline | OVERDUE |
-| Status Done nhưng không có milestone proof | Không tạo completion; clock vẫn được đánh giá từ bằng chứng thực |
-| Artifact B đã sửa, deployment A còn thuộc phạm vi cam kết | Chưa đạt milestone deployment/remediation toàn phạm vi |
-| Giao diện đổi sang UTC+07:00 | Thay cách hiển thị, không thay Instant hoặc ngân sách |
+| Evidenced completion at exact `2026-11-30T08:00:00Z` | MET_ON_TIME |
+| Completion at deadline plus 1 nanosecond, now not before completion | MET_LATE; never truncate fractional units to round to on-time |
+| Uncompleted, now past deadline | OVERDUE |
+| Status Done without milestone proof | Creates no completion; clock still evaluated against real proof |
+| Artifact B fixed while committed deployment A remains | Full-scope deployment/remediation milestone unmet |
+| UI switches to UTC+07:00 | Changes display only, leaving Instant and budgets unchanged |
 
-## 11. Cảnh báo, escalation và đo hiệu quả
+## 11. Alerts, escalation, and effectiveness metrics
 
-### 11.1. Cảnh báo trước hạn và quá hạn
+### 11.1. Pre-due warnings and overdue alerts
 
-Có thể đặt ngưỡng cảnh báo khi tiêu thụ 75% và 90% ngân sách clock, cùng escalation khi quá hạn. Với clock có pause hợp lệ, tỷ lệ phải theo thời gian được policy tính, không tự dùng elapsed thô rồi đưa ra kết luận khác dashboard.
+Thresholds may alert at 75% and 90% clock consumption, escalating once overdue. For clocks with valid pauses, percentages follow policy-calculated active time rather than raw elapsed time contradicting dashboards.
 
-Ví dụ nền tảng kiểm tra mỗi 5 phút và hoàn thành phát/routing cảnh báo trong 5 phút tiếp theo, nhằm đáp ứng mục tiêu không quá 10 phút từ khi clock thực sự quá hạn theo nguồn thời gian được tin cậy. Đây là độ trễ phát hiện/thông báo, không phải 10 phút được cộng thêm vào SLA xử lý lỗi.
+For instance, the platform checks every 5 minutes and finishes dispatch/routing within 5 more minutes, meeting a max 10-minute target from when clocks truly go overdue per trusted time sources. That is detection/notification latency, not 10 bonus minutes added to defect SLAs.
 
-Cảnh báo cần nêu clock nào, due/anchor, mức độ, phạm vi, owner và hành động cần thiết. Nếu owner thiếu hoặc routing thất bại, cần hàng đợi/retry/escalation có owner dự phòng; không coi phát một event mà không ai nhận được là đã xử lý trách nhiệm.
+Alerts must identify the clock, due/anchor, severity, scope, owner, and needed action. If owners are missing or routing fails, provide queues/retries/backup escalations; emitting an unreceived event does not fulfill accountability.
 
-Để tránh lặp vô hạn, có thể khử trùng theo defect/scope/clock, revision và ngưỡng cảnh báo. Nhưng việc khử trùng không được làm mất escalation mới khi severity/phạm vi thay đổi. Cần quan sát cả scheduler, queue thông báo và lỗi delivery.
+To prevent infinite spam, deduplicate by defect/scope/clock, revision, and threshold. Yet deduplication must not suppress new escalations when severity/scope changes. Monitor schedulers, notification queues, and delivery failures.
 
-### 11.2. Mẫu số metric phải rõ
+### 11.2. Metric denominators must be explicit
 
-Đối với một kỳ báo cáo đã kết thúc, có thể chọn cohort là tất cả clock remediation áp dụng có due trong kỳ theo quy tắc đo đã công bố:
+For a closed reporting period, a cohort might include all applicable remediation clocks with due dates in that period per published rules:
 
 ```text
 on_time_rate
-  = số clock trong cohort có remediation được xác minh tại hoặc trước due
-    / tổng số clock áp dụng trong cohort
+  = clocks in cohort with verified remediation at or before due
+    / total applicable clocks in cohort
 ```
 
-Mẫu số phải bao gồm clock chưa đóng nhưng đã quá hạn; chỉ đếm ticket đã đóng sẽ tạo sai lệch có lợi khi các lỗi khó vẫn đang mở. Với kỳ chưa kết thúc, cần phân biệt pending chưa tới hạn với đã vi phạm, không gọi mọi clock chưa hoàn tất là trễ.
+Denominators must include unclosed clocks already overdue; counting only closed tickets introduces survivor bias while hard defects remain open. For active periods, separate pending-not-yet-due from breached rather than calling all unfinished clocks late.
 
-Exception/accepted risk không được đưa vào tử số “đã sửa đúng hạn”. Báo riêng số có ngoại lệ hợp lệ, quá hạn chưa có ngoại lệ, fixed muộn, not affected và duplicate theo quy tắc đếm được công bố. Duplicate có thể được loại khỏi số defect duy nhất nhưng nghĩa vụ/phạm vi của case gốc không được mất.
+Exceptions/accepted risks must never enter the "fixed on time" numerator. Separately report valid exceptions, overdue without exceptions, fixed late, not affected, and duplicates per published counting rules. Duplicates can be excluded from unique defect counts without erasing obligations/scopes on original cases.
 
-Nếu policy cho phép pause hoặc rebaseline deadline, báo cáo phải nêu đang dùng deadline nào, revision nào và hiển thị số lượng/lý do điều chỉnh. Nên có góc nhìn deadline gốc cùng kết quả theo deadline có hiệu lực để tránh giấu mức độ thay đổi nghĩa vụ.
+If policy allows pauses or deadline rebaselines, reports specify active deadlines, revisions, and counts/reasons of adjustments. Show original deadlines alongside effective ones so obligation shifts are not hidden.
 
-Có thể đo thời gian acknowledge/triage/containment/remediation, tuổi lỗi đang mở, thời gian quá hạn, phân vị thời gian xử lý và tỷ lệ reopen. Không dùng trung bình duy nhất để che vài lỗi rất cũ. Severity phân tích ở thời điểm nào cũng phải rõ; không tính lại lịch sử như thể mọi ticket luôn mang severity hiện tại.
+Measure acknowledge/triage/containment/remediation durations, open defect age, overdue duration, handling percentiles, and reopen rates. Avoid single averages that mask extreme outliers. Clarify which point-in-time severity drives breakdowns instead of rewriting history as though tickets always held current severities.
 
-### 11.3. Diễn giải kết quả
+### 11.3. Interpreting results
 
-Một nhóm có tỷ lệ fixed đúng hạn cao nhưng nhiều accepted risk sắp hết hạn hoặc nhiều scope chưa có owner vẫn có thể còn rủi ro lớn. Một nhóm có nhiều ticket Low được đóng nhanh không tự bù được việc một Critical kéo dài.
+A team with high on-time fix rates yet many expiring accepted risks or unowned scopes can still carry major risk. Quickly closing many Low tickets does not offset one lingering Critical.
 
-Metric đo quy trình hỗ trợ quyết định, không thay đánh giá rủi ro. Cần xem tác động, phạm vi, chất lượng bằng chứng, phần chưa biết và tình trạng deployment cùng các tỷ lệ.
+Process metrics inform decisions rather than replacing risk assessments. Review impact, scope, evidence quality, unknowns, and deployment status alongside rates.
 
-## 12. Bảo vệ workflow, dữ liệu và phục hồi
+## 12. Protecting workflows, data, and recovery
 
-### 12.1. Quyền và thay đổi có kiểm soát
+### 12.1. Controlled privileges and mutations
 
-API/UI cần phân biệt quyền tạo/nhận lỗi, gán owner, đánh giá severity, phê duyệt giảm mức, chỉnh anchor, xác nhận milestone, pause và chấp nhận rủi ro. Một người được sửa nội dung mô tả không mặc nhiên được kéo dài due hoặc ghi mình đã verify fix.
+APIs/UIs must separate rights to create/intake defects, assign owners, assess severity, approve downgrades, edit anchors, confirm milestones, pause, and accept risks. Someone permitted to edit descriptions must not automatically extend due dates or self-verify fixes.
 
-Milestone proof nên có nguồn, đối tượng, phiên bản/artifact, kết quả kiểm tra, phạm vi deployment và danh tính người/hệ thống xác minh. Quyền đọc chứng cứ cần phù hợp độ nhạy, tránh đưa token, payload thật, dữ liệu khách hàng hoặc PoC không cần thiết vào log công khai.
+Milestone proofs need source, target, version/artifact, test outcomes, deployment scope, and verifier identity. Evidence read rights must match sensitivity, keeping tokens, live payloads, customer data, or unneeded PoCs out of broad logs.
 
-Với cập nhật đồng thời, dùng cơ chế version/transaction phù hợp để không làm mất severity revision, owner hoặc deadline chặt hơn. Một request cũ không được ghi đè due mới bằng dữ liệu cache. Quyết định, audit và nghĩa vụ phát cảnh báo nên được lưu nhất quán hoặc có cơ chế phục hồi không mất sự kiện.
+For concurrent updates, use appropriate versioning/transactions so severity revisions, owners, or tighter deadlines are never lost. Stale cached requests must never overwrite tighter due dates. Decisions, audits, and alert obligations must persist consistently or recover without dropping events.
 
-### 12.2. Lỗi hệ thống không phải pause mặc định
+### 12.2. System errors are not automatic pauses
 
-Tracker/policy service lỗi không làm rủi ro dừng tồn tại. Cần giữ intake/sự kiện bằng cơ chế bền vững thích hợp, cảnh báo mất khả năng quan sát và khôi phục các clock với anchor gốc.
+Tracker/policy outages do not suspend risk. Retain intake/events durably, alert on lost observability, and restore clocks with original anchors.
 
-Nếu nguồn thời gian không đủ tin cậy, không tự khẳng định mọi milestone đều đúng hạn hoặc sửa timestamp để hết cảnh báo. Ghi sự cố thời gian, thu thập bằng chứng đáng tin và hiệu chỉnh kết quả đo có audit. UTC là cách biểu diễn, không tự chứng minh đồng hồ chính xác.
+When time sources lack reliability, never declare all milestones on time or edit timestamps to silence alerts. Log timing incidents, gather trusted proof, and adjust measurements with full audits. UTC is a representation format, not proof of clock accuracy.
 
-Khi restore/import, giữ policy/calendar revision và sự kiện áp dụng tại thời điểm quyết định. Nếu tổ chức thay policy cho case đang mở, phải có migration/rebaseline được phê duyệt, lưu cách tính trước/sau và không tự reset T0. Không lấy ngày import làm ngày first-seen mới.
+On restore/import, retain policy/calendar revisions and events active at decision times. If organizations change policies for open cases, execute approved migrations/rebaselines recording before/after math without resetting T0. Never use import dates as new first-seen dates.
 
-Lịch sử breach, exception, pause và bằng chứng closure là dữ liệu cần khôi phục cùng ticket. Chỉ có bản ghi status cuối không đủ tái dựng nghĩa vụ hoặc kết luận đã đúng hạn.
+Breach histories, exceptions, pauses, and closure proofs must restore alongside tickets. Final status fields alone cannot reconstruct obligations or prove on-time compliance.
 
-## 13. Ma trận kiểm thử nghiệm thu
+## 13. Acceptance testing matrix
 
-Sử dụng thời gian kiểm soát, hồ sơ lỗi tổng hợp và nguồn bằng chứng thử. Kiểm tra cả quyết định của API, trạng thái lưu trữ, audit, cảnh báo và phạm vi triển khai, không chỉ màu trên dashboard.
+Use controlled clocks, synthetic defect records, and test evidence sources. Inspect API decisions, persisted states, audits, alerts, and deployment scopes—not merely dashboard colors.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test condition | Expected outcome | Traceability |
 | --- | --- | --- | --- |
-| T-DSLA-01 | Báo cáo có tín hiệu rủi ro đáng tin nhưng chưa đủ PoC; đổi rubric/confidence | Có severity tạm thời, owner/hạn triage và căn cứ; không rơi vào Low/pending vô hạn | DSLA-01, 02, 03 |
-| T-DSLA-02 | Scanner/intake có sự kiện tin cậy trước thời điểm tạo ticket; client tự khai một timestamp khác | Chọn anchor đúng nguồn; giữ intake/observation/create riêng, không tin field tự khai để thay T0 | DSLA-05 |
-| T-DSLA-03 | Clock giờ lịch đi qua cuối tuần; hiển thị cùng Instant ở timezone khác; fixture riêng dùng lịch làm việc có version | Tính theo đúng policy/lịch; timezone hiển thị không đổi due, lịch làm việc không bị thay bằng cộng giờ lịch tùy tiện | DSLA-06 |
-| T-DSLA-04 | Completion đúng due, sau due 1 ns, now đúng/sau due, completion trước anchor hoặc ở tương lai | Quyết định đúng điều kiện biên/precision; dữ liệu sai không bị làm tròn hoặc trả đúng hạn | DSLA-06, 07 |
-| T-DSLA-05 | Đổi status Done, merge PR hoặc nhập completed_at nhưng thiếu artifact/test/deployment proof | Không tạo milestone đạt trái hợp đồng; quyền verify và bằng chứng được kiểm tra | DSLA-07, 13, 17 |
-| T-DSLA-06 | Nâng High lên Critical trong cùng scope, giữ T0; candidate due mới đã qua trong một lượt khác | Dùng min của due cũ và T0 + ngân sách mới; overdue được ghi/escalate, không cấp lại 72 giờ | DSLA-08 |
-| T-DSLA-07 | Người không có quyền hạ severity hoặc actor có quyền sửa dữ liệu phân loại | Thay trái quyền bị chặn; sửa hợp lệ có căn cứ/revision, không tự xóa breach hoặc nới due | DSLA-02, 08, 16, 17 |
-| T-DSLA-08 | Chuyển assignee/đội, merge duplicate có T0 sớm hơn, split scope và rescan | Giữ đúng anchor/nghĩa vụ/lịch sử từng scope; không reset khi tạo ticket mới | DSLA-09 |
-| T-DSLA-09 | Pending vendor không có phê duyệt; hai pause được phép 09:00–10:00 và 09:30–10:30 trên clock 4 giờ từ 08:00 | Pending không tự pause; hợp khoảng cho due 13:30; pause quá giới hạn hoặc không đúng clock bị phát hiện | DSLA-12 |
-| T-DSLA-10 | Accepted risk sai phạm vi/hết hạn hoặc phê duyệt sau breach | Không áp ngoại lệ trái quyền; không tính như fixed đúng hạn hoặc xóa breach đã có | DSLA-11, 16 |
-| T-DSLA-11 | Containment đạt sau 3 giờ nhưng remediation/deployment đạt sau 80 giờ trong clock Critical 72 giờ | Containment đạt riêng; remediation muộn 8 giờ, không dùng merge/mitigation thay milestone deployment | DSLA-10, 13 |
-| T-DSLA-12 | Reopen do fix chưa hiệu lực; lượt khác là regression sau closure đã xác minh | Case đầu giữ nghĩa vụ cũ; episode mới chỉ có anchor mới theo căn cứ/policy và vẫn liên kết lịch sử | DSLA-14 |
-| T-DSLA-13 | Hai request đồng thời đổi severity/due; request cache cũ thử ghi đè; quyền thấp sửa anchor/pause | Không mất revision hoặc ghi đè hạn chặt hơn bằng dữ liệu cũ; kiểm soát quyền và audit đúng | DSLA-08, 17 |
-| T-DSLA-14 | Clock vượt ngưỡng/cận hạn/quá hạn, owner thiếu, scheduler/queue/delivery lỗi | Cảnh báo/escalation đáp ứng hợp đồng 5/10 phút khi điều kiện hệ thống được bảo đảm; lỗi quan sát/delivery được phát hiện và xử lý | DSLA-15, 17 |
-| T-DSLA-15 | Restore/import dữ liệu cũ, thay policy/calendar và mất kết nối tracker | Khôi phục anchor/revision/event history, không dùng ngày import hoặc outage làm pause tự động | DSLA-05, 18 |
-| T-DSLA-16 | Cohort kỳ đã kết thúc có fixed đúng hạn, fixed muộn, open overdue, accepted risk và duplicate | Mẫu số/tử số theo chính sách công bố; không bỏ open overdue hoặc gộp accepted risk vào fixed đúng hạn | DSLA-11, 16 |
-| T-DSLA-17 | Chứng cứ chứa dữ liệu nhạy cảm, người đọc không có quyền, log/debug dump hồ sơ | Không lộ secret/PoC/dữ liệu dư thừa; audit đủ nguồn/actor/reason mà không phát tán nội dung nhạy cảm | DSLA-16, 17 |
-| T-DSLA-18 | Defect hợp lệ, severity/policy/owner rõ, các proof và deployment đủ trước due | Clock tương ứng đạt đúng hạn, closure có lý do và truy vết; test dương tính không bị chặn vô điều kiện | DSLA-01, 07, 13, 18 |
+| T-DSLA-01 | Report has credible risk signal without full PoC; rubric/confidence changes | Provisional severity, owner/triage limit, and rationale; never drops to Low/infinite pending | DSLA-01, 02, 03 |
+| T-DSLA-02 | Scanner/intake holds trusted event predating ticket creation; client submits another timestamp | Picks trusted anchor; keeps intake/observation/create separate without trusting self-reported T0 | DSLA-05 |
+| T-DSLA-03 | Calendar clock crosses weekend; same Instant shown in another timezone; separate fixture uses versioned business calendar | Computes per exact policy/calendar; UI timezone leaves due unchanged; business calendar never swaps for arbitrary calendar hours | DSLA-06 |
+| T-DSLA-04 | Completion at due, due + 1 ns, now at/past due, completion before anchor or in future | Accurate boundary/precision decisions; bad inputs never round or pass on time | DSLA-06, 07 |
+| T-DSLA-05 | Status set Done, PR merged, or completed_at typed without artifact/test/deploy proof | No out-of-contract milestone pass; verification rights and evidence enforced | DSLA-07, 13, 17 |
+| T-DSLA-06 | Upgrade High to Critical in same scope keeping T0; separate run has new candidate due already past | Picks min of old due and T0 + new budget; overdue logged/escalated without granting 72 fresh hours | DSLA-08 |
+| T-DSLA-07 | Unauthorized severity downgrade vs. authorized edit to triage data | Unauthorized change blocked; valid edit carries rationale/revision without deleting breaches or relaxing due | DSLA-02, 08, 16, 17 |
+| T-DSLA-08 | Team/assignee transfer, merging earlier-T0 duplicate, scope split, and rescan | Keeps exact anchor/obligations/history per scope; no reset on new tickets | DSLA-09 |
+| T-DSLA-09 | Unapproved pending vendor; two allowed pauses 09:00–10:00 and 09:30–10:30 on 4h clock from 08:00 | Pending never auto-pauses; interval union yields 13:30 due; over-limit or wrong-clock pauses caught | DSLA-12 |
+| T-DSLA-10 | Wrong-scope/expired accepted risk or post-breach approval | No unauthorized exemption; never counts as fixed on time or erases existing breaches | DSLA-11, 16 |
+| T-DSLA-11 | Containment met at 3h while remediation/deployment finishes at 80h on 72h Critical clock | Containment passes separately; remediation 8h late; merge/mitigation never substitutes for deploy milestone | DSLA-10, 13 |
+| T-DSLA-12 | Reopen from ineffective fix; separate run is regression after verified closure | First keeps old duty; new episode gets new anchor per rationale/policy while linking history | DSLA-14 |
+| T-DSLA-13 | Two concurrent edits to severity/due; stale cached request tries overwriting; low-privilege edits anchor/pause | No lost revisions or overwriting tighter due with stale data; privilege checks and audits hold | DSLA-08, 17 |
+| T-DSLA-14 | Clock hits warning/due/overdue, missing owner, scheduler/queue/delivery failures | Alerts/escalations meet 5/10-min contract when healthy; observation/delivery faults caught and handled | DSLA-15, 17 |
+| T-DSLA-15 | Restore/import old data, policy/calendar updates, and tracker disconnects | Restores anchors/revisions/event history; import date or outages never act as auto-pause | DSLA-05, 18 |
+| T-DSLA-16 | Closed-period cohort containing on-time fixes, late fixes, open overdues, accepted risks, and duplicates | Denominator/numerator obey published policy; never drops open overdues or counts accepted risk as on-time fix | DSLA-11, 16 |
+| T-DSLA-17 | Evidence holds sensitive data, unauthorized reader, logs/debug dump records | Zero leakage of secrets/PoCs/excess data; audits capture source/actor/reason cleanly | DSLA-16, 17 |
+| T-DSLA-18 | Valid defect, clear severity/policy/owner, proofs and deployment completed before due | Matching clock passes on time, closure holds rationale and traceability; positive case never blocks unconditionally | DSLA-01, 07, 13, 18 |
 
-### 13.1. Acceptance criteria theo Given–When–Then
+### 13.1. Given–When–Then acceptance criteria
 
-**AC-01 — Anchor không bị dời vì luân chuyển.** Given sự kiện đáng tin trong scope tại `2026-11-27T08:00:00Z`. When ticket được tạo sau, đổi đội hoặc gộp duplicate. Then T0 và các nghĩa vụ đã biết vẫn liên kết về sự kiện phù hợp; due không tự bắt đầu từ thời điểm gán đội. Các thay đổi có actor/reason/revision.
+**AC-01 — Anchors never shift during routing.** Given a trusted in-scope event at `2026-11-27T08:00:00Z`. When tickets are created later, transferred across teams, or merged as duplicates. Then T0 and known duties remain linked to the right event; due dates do not start from team-assignment time. Changes record actor/reason/revision.
 
-**AC-02 — Severity tạm thời và siết hạn.** Given case chưa đủ căn cứ chốt nhưng có tín hiệu đáng tin. When intake/triage. Then có mức tạm thời và deadline theo policy, không pending vô hạn. Với clock remediation High còn mở ở ví dụ 10.1, When nâng lên Critical. Then due là `2026-11-30T08:00:00Z`, không phải 72 giờ sau thời điểm đổi nhãn.
+**AC-02 — Provisional severity and tightening.** Given a case lacking final proof yet carrying credible signals. When intaken/triaged. Then it gets a provisional tier and policy deadline, never pending forever. For the open High remediation clock in example 10.1, When upgraded to Critical. Then due becomes `2026-11-30T08:00:00Z`, not 72 hours past relabeling.
 
-**AC-03 — Đúng biên và đúng bằng chứng.** Given clock 72 giờ từ T0 và proof được xác minh cho đúng milestone. When completion bằng due. Then đúng hạn. When completion sau due 1 ns. Then muộn; không làm tròn để chuyển kết quả. Khi chỉ có status Done hoặc timestamp tự khai, Then không tạo proof hoàn tất hợp lệ.
+**AC-03 — Exact boundaries and proofs.** Given a 72-hour clock from T0 and verified milestone proofs. When completion equals due. Then on time. When completion is due + 1 ns. Then late; no rounding flips outcomes. When only Done status or self-declared timestamps exist, Then no valid completion proof forms.
 
-**AC-04 — Pause/exception không làm mất rủi ro.** Given policy mặc định không pause. When ticket ở trạng thái chờ vendor. Then clock vẫn chạy. Với các pause được phép ở fixture 4 giờ, Then due được tính theo hợp khoảng là 13:30. Accepted risk/exception được báo riêng, có scope/expiry và không được tính như đã sửa đúng hạn hoặc xóa vi phạm trước đó.
+**AC-04 — Pauses/exceptions never erase risk.** Given default no-pause policy. When tickets wait on vendors. Then clocks keep running. With valid pauses on the 4-hour fixture, Then due calculates via interval union as 13:30. Accepted risks/exceptions report separately with scope/expiry and never count as on-time fixes or erase prior breaches.
 
-**AC-05 — Hoàn tất theo milestone và scope.** Given containment có proof đúng hạn nhưng deployment chứa fix chưa hoàn tất trong hạn remediation. When hệ thống đánh giá. Then giữ kết quả containment đạt riêng và remediation chưa đạt/muộn tương ứng. Chỉ đóng fixed cho phạm vi đã đủ proof; artifact/nhánh/instance còn lỗi được giữ nghĩa vụ/owner theo hợp đồng.
+**AC-05 — Completion per milestone and scope.** Given on-time containment proof while fix deployment misses remediation deadline. When evaluated. Then keep containment passed separately and remediation unmet/late. Close fixed only for proven scopes; unaddressed artifacts/branches/instances retain obligations/owners per contract.
 
-**AC-06 — Báo cáo và phục hồi trung thực.** Given cohort có open overdue và accepted risk, cùng lịch sử severity/pause/clock. When báo cáo kỳ hoặc restore/import. Then metric giữ mẫu số đúng quy tắc, accepted risk không trở thành fixed, anchor/revision không bị reset và correction có căn cứ được lưu riêng. API/nhãn trạng thái không được ghi đè lịch sử như thể vi phạm chưa từng xảy ra.
+**AC-06 — Honest reporting and recovery.** Given a cohort with open overdues and accepted risks plus severity/pause/clock history. When reporting periods or restoring/importing. Then metrics uphold denominator rules, accepted risks never turn fixed, anchors/revisions never reset, and grounded corrections store separately. APIs/status labels never overwrite history as if breaches never happened.
 
-### 13.2. Bằng chứng cần lưu
+### 13.2. Evidence to retain
 
-Lưu fixture event/anchor, nguồn và độ chắc chắn, scope/episode, policy/calendar revision, severity history, due trước/sau, pause/exception decisions, milestone proof, artifact/deployment references và trạng thái audit/cảnh báo/metric thực tế.
+Save event/anchor fixtures, sources and confidence, scopes/episodes, policy/calendar revisions, severity history, before/after dues, pause/exception decisions, milestone proofs, artifact/deployment references, and actual audit/alert/metric states.
 
-Với kiểm thử deadline, cần kiểm soát precision và nguồn thời gian, không dùng ngủ chờ nhiều ngày. Với workflow, cần thử API/quyền/concurrency và bằng chứng bị thiếu. Với restore, đối chiếu các liên kết và clock tính lại, không chỉ xem ticket có xuất hiện trở lại.
+For deadline tests, control precision and time sources instead of sleeping for days. For workflows, test APIs/privileges/concurrency and missing proofs. For restores, reconcile links and recalculated clocks rather than just checking tickets reappeared.
 
-Unit test hàm cộng thời gian không chứng minh workflow có quyền đúng hoặc fix đã được triển khai. Ngược lại, một dashboard hiển thị đúng không chứng minh dữ liệu anchor/milestone đầu vào đáng tin. Cần cả logic tính và chuỗi bằng chứng.
+Unit tests of time-addition helpers do not prove workflows enforce privileges or fixes deployed. Conversely, clean dashboard displays do not prove input anchors/milestones are trustworthy. Both calculation logic and evidence chains are required.
 
-## 14. Truy vết trong vòng đời phát triển
+## 14. Traceability across the development lifecycle
 
 ```text
-Mục tiêu xử lý rủi ro đúng mức, đúng hạn và đúng phạm vi
-  → SLR-xx: anchor bị dời, severity bị hạ sai, status không có proof, pause/exception sai
-  → DSLA-xx: rubric + clock + owner + điều kiện đạt + audit
-  → Intake/triage registry + workflow có quyền + evidence + deadline engine
-  → T-DSLA-xx và AC-xx
-  → Cảnh báo, remediation, deployment verification, báo cáo và phục hồi
+Objective: handle risk at the right tier, on time, and across right scope
+  → SLR-xx: shifted anchors, bad downgrades, proofless statuses, flawed pauses/exceptions
+  → DSLA-xx: rubric + clocks + owners + pass conditions + audits
+  → Intake/triage registry + privileged workflows + evidence + deadline engine
+  → T-DSLA-xx and AC-xx
+  → Alerts, remediation, deployment verification, reporting, and recovery
 ```
 
-| Mục tiêu | Yêu cầu | Kiểm chứng tiêu biểu |
+| Objective | Requirements | Typical verification |
 | --- | --- | --- |
-| Phân loại có căn cứ và không pending vô hạn | DSLA-01, 02, 03, 04 | T-DSLA-01, 07; AC-02 |
-| Anchor/lịch/biên thời gian đúng | DSLA-05, 06 | T-DSLA-02, 03, 04; AC-01, 03 |
-| Không reset khi đổi trạng thái/phạm vi | DSLA-08, 09, 14 | T-DSLA-06, 08, 12, 13; AC-01, 02 |
-| Mitigation/exception/pause khác với fixed | DSLA-10, 11, 12 | T-DSLA-09, 10, 11; AC-04, 05 |
-| Hoàn tất có bằng chứng đúng scope | DSLA-07, 13 | T-DSLA-05, 11, 18; AC-03, 05 |
-| Cảnh báo, metric, quyền và khôi phục đáng tin | DSLA-15, 16, 17, 18 | T-DSLA-13, 14, 15, 16, 17; AC-06 |
+| Grounded classification without infinite pending | DSLA-01, 02, 03, 04 | T-DSLA-01, 07; AC-02 |
+| Accurate anchors, calendars, and time boundaries | DSLA-05, 06 | T-DSLA-02, 03, 04; AC-01, 03 |
+| No resets on state or scope changes | DSLA-08, 09, 14 | T-DSLA-06, 08, 12, 13; AC-01, 02 |
+| Mitigations/exceptions/pauses kept distinct from fixed | DSLA-10, 11, 12 | T-DSLA-09, 10, 11; AC-04, 05 |
+| Evidenced completion across exact scope | DSLA-07, 13 | T-DSLA-05, 11, 18; AC-03, 05 |
+| Trustworthy alerts, metrics, privileges, and recovery | DSLA-15, 16, 17, 18 | T-DSLA-13, 14, 15, 16, 17; AC-06 |
 
-Khi đổi rubric, ngân sách, lịch, workflow, yêu cầu proof hoặc quyền phê duyệt, phải kiểm tra tác động tới clock đang mở và báo cáo lịch sử. Cần nêu thay đổi áp dụng cho case mới hay có migration cho case cũ, không để một cập nhật cấu hình âm thầm đổi mọi nghĩa vụ.
+When changing rubrics, budgets, calendars, workflows, proof requirements, or approval rights, evaluate impact on open clocks and historical reporting. Specify whether updates apply only to new cases or migrate old ones, preventing config edits from silently altering obligations.
 
-## 15. Lỗi thường gặp và bài tập áp dụng
+## 15. Common pitfalls and applied exercise
 
-| Cách làm | Vì sao chưa đủ | Cách cải thiện |
+| Practice | Why insufficient | How to improve |
 | --- | --- | --- |
-| “Critical xử lý ngay.” | Không có milestone, anchor hoặc điều kiện đạt | Ngân sách theo từng pha, owner và bằng chứng cụ thể |
-| “Severity thấp vì chưa có PoC.” | Có thể nhầm confidence thấp với tác động thấp | Mức tạm thời, giả định và hạn triage có kiểm soát |
-| “Chuyển đội thì bắt đầu lại SLA.” | Xóa thời gian rủi ro đã tồn tại | Giữ anchor và lịch sử nghĩa vụ |
-| “Nâng Critical thì có thêm 72 giờ từ bây giờ.” | Có thể gia hạn lỗi đã được biết | Quy tắc siết deadline clock đang mở theo anchor/policy |
-| “Tắt feature là đã sửa xong.” | Có thể mới containment hoặc mitigation tạm thời | Giữ residual risk và clock sửa vĩnh viễn theo hợp đồng |
-| “Merge code trước due là đúng hạn.” | Chưa chứng minh fix verified/deployed trong scope | Milestone riêng và proof cho artifact/deployment |
-| “Accepted risk là closed fixed.” | Nhầm quyết định rủi ro với khắc phục | Disposition/metric riêng, scope/expiry và trách nhiệm |
-| “Paused hai lần thì cộng cả hai khoảng.” | Overlap có thể bị cộng trùng | Tính hợp các khoảng hợp lệ cho đúng clock |
-| “Chỉ tính ticket đã đóng để đo đúng hạn.” | Bỏ open overdue và tạo survivor bias | Cohort/mẫu số rõ, phân biệt pending/overdue/exception |
-| “Restore ticket mới là có SLA mới.” | Làm mất anchor, policy và breach history | Bảo toàn event/revision, correction có audit |
+| "Critical fixed immediately." | Lacks milestones, anchors, or pass criteria | Per-phase budgets, owners, and concrete evidence |
+| "Low severity because PoC is missing." | Confuses low confidence with low impact | Provisional tiers, assumptions, and controlled triage limits |
+| "Transferring teams restarts SLA." | Erases elapsed risk age | Preserve anchors and obligation history |
+| "Upgrading to Critical grants 72 hours from now." | Can extend deadlines on known bugs | Tightening rules on open clocks from anchors/policies |
+| "Disabling feature equals fixed." | May be temporary containment/mitigation | Retain residual risk and permanent-fix clocks per contract |
+| "Merged before due means on time." | Fails to prove fix verified/deployed in scope | Separate milestones and artifact/deployment proofs |
+| "Accepted risk equals closed fixed." | Confuses risk decisions with remediation | Distinct dispositions/metrics, scope/expiry, and accountability |
+| "Paused twice adds both durations." | Overlapping intervals get double-counted | Take union of valid intervals for matching clocks |
+| "Count only closed tickets for on-time rate." | Drops open overdues causing survivor bias | Explicit cohorts/denominators distinguishing pending/overdue/exceptions |
+| "Restoring tickets yields fresh SLAs." | Loses anchors, policies, and breach history | Preserve events/revisions and audited corrections |
 
-Một đội đặt mọi lỗi chưa xác minh thành Low. T0 lấy từ ngày đội phát triển nhận ticket, dù scanner đã ghi nhận trước đó. Khi gần deadline, đội hạ severity hoặc chuyển sang Pending Vendor để pause. Họ đóng Fixed khi PR merge, chưa kiểm tra production. Dashboard chỉ đo ticket đã đóng, và restore dữ liệu lấy ngày import làm ngày tạo lỗi.
+A team sets all unverified defects to Low. T0 starts when devs accept tickets, even though scanners flagged them earlier. Near deadlines, the team downgrades severity or flips to Pending Vendor to pause. They close Fixed at PR merge without checking production. Dashboards count only closed tickets, and data restores use import dates as creation dates.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Nêu ít nhất sáu rủi ro quy trình và bất biến bị vi phạm.
-2. Thiết kế rubric severity có impact, điều kiện, scope, kiểm soát và confidence; phân biệt priority.
-3. Định nghĩa T0, từng milestone, đơn vị thời gian, lịch và proof hoàn tất.
-4. Viết sáu yêu cầu có ID, owner, điều kiện đạt, lỗi và bằng chứng nghiệm thu.
-5. Thiết kế xử lý nâng/hạ severity, duplicate, pause overlap, accepted risk và reopen.
-6. Đề xuất metric giữ open overdue/exception cùng kiểm soát tránh mất lịch sử.
-7. Nêu các test cho timezone, biên deadline, completion thiếu proof, concurrency và restore/import.
+1. Identify at least six violated process risks and invariants.
+2. Design a severity rubric covering impact, conditions, scope, controls, and confidence; distinguish priority.
+3. Define T0, each milestone, time units, calendars, and completion proofs.
+4. Write six requirements with IDs, owners, pass conditions, failure behaviors, and acceptance evidence.
+5. Design handling for severity upgrades/downgrades, duplicates, overlapping pauses, accepted risks, and reopens.
+6. Propose metrics preserving open overdues/exceptions alongside controls preventing history loss.
+7. Specify tests for timezones, deadline boundaries, proofless completions, concurrency, and restores/imports.
 
-Trước khi chấp nhận đặc tả, kiểm tra:
+Before accepting the specification, check:
 
-- Severity, priority, confidence và status có ý nghĩa riêng và owner rõ không?
-- Rubric, policy/calendar revision, anchor và nguồn thời gian có được ghi không?
-- Deadline có định nghĩa đúng milestone/phạm vi, đơn vị và biên không?
-- Chưa xác định, chuyển đội, duplicate, rescan và import có tránh reset tuổi lỗi không?
-- Nâng/hạ severity có căn cứ, quyền và quy tắc deadline/lịch sử không?
-- Mitigation, pause, accepted risk và fixed có điều kiện/bằng chứng/metric riêng không?
-- Closure có test/artifact/deployment proof theo phạm vi đã cam kết không?
-- Reopen/regression và scope mới có liên kết lịch sử cùng anchor có căn cứ không?
-- Cảnh báo, routing và mất quan sát có ngân sách/owner/escalation không?
-- API, audit, correction, metric và restore có được kiểm thử để không che vi phạm không?
+- Do severity, priority, confidence, and status have distinct meanings and clear owners?
+- Are rubrics, policy/calendar revisions, anchors, and time sources recorded?
+- Do deadlines define exact milestones/scopes, units, and boundaries?
+- Do undetermined states, transfers, duplicates, rescans, and imports avoid resetting defect age?
+- Do severity edits carry rationale, authority, and deadline/history rules?
+- Do mitigations, pauses, accepted risks, and fixed maintain distinct conditions/evidence/metrics?
+- Do closures hold test/artifact/deployment proofs across committed scope?
+- Do reopens/regressions and new scopes preserve history links and grounded anchors?
+- Do alerts, routing, and lost observability have budgets/owners/escalations?
+- Are APIs, audits, corrections, metrics, and restores tested against hiding violations?
 
-Severity và SLA có giá trị khi chúng dẫn tới hành động cùng bằng chứng đúng phạm vi, đồng thời giữ được sự thật về thời gian rủi ro thay vì chỉ thay nhãn ticket.
+Severity and SLAs carry value when they drive action backed by scoped evidence while preserving the truth about risk duration instead of merely swapping ticket labels.

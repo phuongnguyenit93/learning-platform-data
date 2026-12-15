@@ -1,113 +1,113 @@
 # Mac
 
-Trong Java Cryptography Architecture (JCA), **Mac** là lớp API dùng để tạo và xác minh mã xác thực thông điệp (Message Authentication Code). MAC là một giá trị được tính từ thông điệp và khóa bí mật dùng chung. Bên nhận có cùng khóa có thể tính lại giá trị đó để kiểm tra thông điệp có bị thay đổi hay không và có được tạo bởi một bên biết khóa hay không.
+In the Java Cryptography Architecture (JCA), **Mac** is the API class used to create and verify Message Authentication Codes. A MAC is a value computed from a message and a shared secret key. A recipient holding the same key can recompute that value to verify whether the message was modified and whether it was created by a party knowing the key.
 
-Với hệ sinh thái Java, lớp **javax.crypto.Mac** cung cấp giao diện thống nhất cho nhiều thuật toán MAC. Ứng dụng có thể yêu cầu thuật toán như **HmacSHA256**, còn provider được chọn sẽ cung cấp phần triển khai mật mã thực tế. Điều này kết nối trực tiếp API JCA với quản lý khóa: khóa MAC phải được sinh an toàn, lưu trữ có kiểm soát, cấp cho đúng thành phần, xoay vòng và thu hồi khi cần.
+In the Java ecosystem, the **javax.crypto.Mac** class provides a unified interface for multiple MAC algorithms. An application can request an algorithm such as **HmacSHA256**, while the selected provider supplies the actual cryptographic implementation. This connects the JCA API directly to key management: MAC keys must be securely generated, stored under access control, provisioned to authorized components, rotated, and revoked when needed.
 
-## 1. MAC giải quyết vấn đề gì?
+## 1. What Problem Does a MAC Solve?
 
-Khi gửi dữ liệu qua mạng hoặc lưu dữ liệu ở nơi không hoàn toàn tin cậy, ứng dụng cần biết dữ liệu có còn nguyên vẹn và có đến từ một bên được cấp khóa hay không. MAC cung cấp cơ chế xác thực dựa trên bí mật dùng chung.
+When sending data over a network or storing data in a less-than-fully-trusted location, an application needs to know whether the data remains intact and originates from a party authorized with the key. A MAC provides an authentication mechanism based on a shared secret.
 
-Giả sử dịch vụ A và dịch vụ B cùng sở hữu khóa bí mật K. A tính:
+Suppose service A and service B share a secret key K. A computes:
 
 \[
 T = MAC(K, M)
 \]
 
-Trong đó M là thông điệp và T là thẻ xác thực (authentication tag). A gửi M cùng T cho B. B dùng K để tính lại thẻ từ M nhận được, rồi so sánh với T. Nếu hai giá trị khớp, B có bằng chứng mật mã rằng thông điệp không bị thay đổi kể từ khi được tạo bởi một bên có K.
+Where M is the message and T is the authentication tag. A sends M along with T to B. B uses K to recompute the tag from the received M and compares it to T. If the values match, B has cryptographic evidence that the message has not changed since it was created by a party possessing K.
 
-MAC cung cấp hai thuộc tính chính:
+A MAC provides two primary properties:
 
-- **Toàn vẹn (integrity):** phát hiện thông điệp bị sửa đổi.
-- **Xác thực nguồn ở mức sở hữu khóa (message authentication):** xác nhận thông điệp được tạo bởi một bên có khóa bí mật tương ứng.
+- **Integrity:** detects message modification.
+- **Key-possession source authentication (message authentication):** confirms the message was produced by a party holding the corresponding secret key.
 
-MAC không mã hóa nội dung. Người quan sát vẫn có thể đọc thông điệp nếu ứng dụng không dùng thêm cơ chế mã hóa. MAC cũng không tự ngăn việc phát lại một thông điệp hợp lệ. Nếu giao thức cần chống replay, phải bổ sung nonce, số thứ tự, timestamp hoặc trạng thái chống phát lại và đưa dữ liệu đó vào phần được xác thực.
+A MAC does not encrypt content. An observer can still read the message unless the application also applies encryption. Nor does a MAC inherently prevent replay of a valid message. If the protocol requires replay protection, include a nonce, sequence number, timestamp, or anti-replay state and include those fields in the authenticated input.
 
-## 2. MAC, hash, chữ ký số và AEAD khác nhau thế nào?
+## 2. How Do MAC, Hash, Digital Signatures, and AEAD Differ?
 
-Các cơ chế này đều có thể liên quan đến tính toàn vẹn, nhưng mô hình tin cậy khác nhau.
+These mechanisms can all relate to integrity, but their trust models differ.
 
-| Cơ chế | Có dùng khóa bí mật? | Ai có thể tạo giá trị xác thực? | Đặc điểm |
+| Mechanism | Uses Secret Key? | Who Can Create the Verification Value? | Characteristics |
 |---|---|---|---|
-| Hàm băm mật mã (hash) | Không | Bất kỳ ai có dữ liệu | Tạo dấu vân tay dữ liệu; tự nó không xác thực người gửi |
-| MAC, ví dụ HMAC | Có, khóa đối xứng dùng chung | Bất kỳ bên nào có khóa | Xác thực thông điệp giữa các bên cùng tin cậy một khóa |
-| Chữ ký số | Có cặp khóa riêng/công khai | Bên giữ khóa riêng | Bên nhận dùng khóa công khai xác minh; phù hợp khi cần xác minh độc lập |
-| AEAD, ví dụ AES-GCM | Có khóa bí mật | Bên có khóa | Mã hóa và xác thực dữ liệu trong cùng một cơ chế |
+| Cryptographic hash function | No | Anyone with the data | Creates a data fingerprint; does not itself authenticate the sender |
+| MAC, e.g., HMAC | Yes, shared symmetric key | Any party holding the key | Authenticates messages among parties trusting a shared key |
+| Digital signature | Yes, private/public key pair | Party holding the private key | Recipient verifies using public key; suitable when independent verification is required |
+| AEAD, e.g., AES-GCM | Yes, secret key | Party holding the key | Encrypts and authenticates data in one mechanism |
 
-Với MAC, cả bên gửi và bên nhận đều có thể tạo thẻ hợp lệ vì cùng giữ bí mật. Do đó, MAC không cung cấp tính chống chối bỏ như chữ ký số: bên nhận không thể chứng minh với bên thứ ba rằng chỉ bên gửi mới có thể tạo thông điệp.
+With a MAC, both sender and receiver can create valid tags because both hold the secret. Therefore, a MAC does not provide non-repudiation like digital signatures: the receiver cannot prove to a third party that only the sender could have produced the message.
 
-Không nên nhầm HMAC với SHA-256 thông thường. SHA-256 chỉ băm dữ liệu, còn HMAC-SHA-256 kết hợp SHA-256 với khóa bí mật theo cấu trúc HMAC. Kẻ tấn công có thể tự tính SHA-256 của dữ liệu đã sửa, nhưng không thể tạo HMAC hợp lệ nếu không biết khóa.
+Do not confuse HMAC with plain SHA-256. SHA-256 merely hashes data, whereas HMAC-SHA-256 combines SHA-256 with a secret key using the HMAC construction. An attacker can recompute SHA-256 over altered data, but cannot forge a valid HMAC without knowing the key.
 
-Khi cần mã hóa dữ liệu đồng thời xác thực dữ liệu và một số metadata, nên ưu tiên một chế độ AEAD đã được thiết kế cho mục đích đó, chẳng hạn AES-GCM. Không tự ghép MAC và mã hóa theo thứ tự tùy ý; thiết kế sai có thể làm mất các bảo đảm an toàn.
+When you need to encrypt data while simultaneously authenticating the data and metadata, prefer an AEAD mode designed for that purpose, such as AES-GCM. Do not compose MAC and encryption in an arbitrary order; flawed composition can break security guarantees.
 
-## 3. HMAC và các thuật toán MAC trong JCA
+## 3. HMAC and MAC Algorithms in JCA
 
-**HMAC (Hash-based Message Authentication Code)** là cơ chế MAC dựa trên hàm băm mật mã. HMAC kết hợp khóa bí mật với hàm băm theo cấu trúc được thiết kế để tránh những vấn đề phát sinh khi chỉ nối khóa vào dữ liệu rồi băm.
+**HMAC (Hash-based Message Authentication Code)** is a MAC mechanism built on a cryptographic hash function. HMAC combines a secret key with a hash function using a construction designed to avoid vulnerabilities that arise from simply concatenating a key and data before hashing.
 
-Một số tên thuật toán thường gặp trong Java:
+Common algorithm names in Java:
 
-| Tên thuật toán | Mô tả | Độ dài thẻ thường gặp |
+| Algorithm Name | Description | Typical Tag Length |
 |---|---|---:|
-| **HmacSHA256** | HMAC dùng SHA-256 | 32 byte |
-| **HmacSHA384** | HMAC dùng SHA-384 | 48 byte |
-| **HmacSHA512** | HMAC dùng SHA-512 | 64 byte |
-| **HmacSHA3-256** | HMAC dùng SHA3-256, nếu provider hỗ trợ | 32 byte |
+| **HmacSHA256** | HMAC using SHA-256 | 32 bytes |
+| **HmacSHA384** | HMAC using SHA-384 | 48 bytes |
+| **HmacSHA512** | HMAC using SHA-512 | 64 bytes |
+| **HmacSHA3-256** | HMAC using SHA3-256, if supported by provider | 32 bytes |
 
-Tên thuật toán và mức hỗ trợ cụ thể phụ thuộc JDK, provider và môi trường triển khai. **HmacSHA256** là lựa chọn phổ biến cho nhiều hệ thống mới. Khi chọn thuật toán, cần kiểm tra yêu cầu tương thích, chính sách mật mã của tổ chức và danh sách thuật toán được provider triển khai.
+Exact algorithm names and support depend on the JDK, provider, and deployment environment. **HmacSHA256** is a common choice for many new systems. When selecting an algorithm, verify interoperability requirements, organizational cryptographic policy, and algorithms implemented by the provider.
 
-Độ dài thẻ là độ dài đầu ra của thuật toán. Nó không đồng nghĩa với độ dài khóa. Ví dụ, HmacSHA256 tạo thẻ 32 byte; ứng dụng có thể sinh một khóa HMAC 256 bit. Không nên tùy tiện cắt ngắn thẻ. Nếu giao thức yêu cầu thẻ rút gọn, độ dài phải được quy định rõ, được đánh giá theo mức an toàn cần thiết và được áp dụng thống nhất ở cả hai phía.
+Tag length is the algorithm's output length, not the key length. For example, HmacSHA256 produces a 32-byte tag; an application might generate a 256-bit HMAC key. Do not truncate tags arbitrarily. If a protocol requires truncated tags, the length must be explicitly defined, evaluated for required security strength, and enforced consistently on both sides.
 
-JCA cũng có thể cung cấp các thuật toán MAC khác, chẳng hạn AES-CMAC hoặc Poly1305, tùy provider. Ứng dụng nên yêu cầu đúng thuật toán theo giao thức và xác minh provider triển khai thuật toán đó.
+JCA may also provide other MAC algorithms, such as AES-CMAC or Poly1305, depending on the provider. Applications should request the exact algorithm specified by the protocol and confirm the provider implements it.
 
-## 4. Vị trí của Mac trong kiến trúc JCA
+## 4. Role of Mac in the JCA Architecture
 
-JCA cung cấp các lớp API cấp cao gọi là **engine class**. Các lớp này định nghĩa cách ứng dụng yêu cầu một dịch vụ mật mã mà không cần phụ thuộc trực tiếp vào mã triển khai của từng nhà cung cấp.
+JCA provides high-level API classes called **engine classes**. These classes define how an application requests a cryptographic service without depending directly on vendor-specific implementation code.
 
-Với MAC, các thành phần chính là:
+For MAC, the main components are:
 
-- **javax.crypto.Mac:** API ứng dụng dùng để khởi tạo, cập nhật dữ liệu và lấy thẻ xác thực.
-- **javax.crypto.MacSpi:** lớp trừu tượng thuộc Service Provider Interface (SPI), được provider kế thừa để thực hiện phép tính MAC.
-- **java.security.Provider:** đăng ký tên thuật toán và lớp triển khai dịch vụ.
-- **SecretKey:** đối tượng đại diện cho khóa bí mật được dùng để khởi tạo Mac.
+- **javax.crypto.Mac:** application API used to initialize, feed data, and obtain authentication tags.
+- **javax.crypto.MacSpi:** abstract Service Provider Interface (SPI) class extended by providers to perform MAC computations.
+- **java.security.Provider:** registers algorithm names and service implementation classes.
+- **SecretKey:** object representing the secret key used to initialize Mac.
 
-Luồng xử lý thường diễn ra như sau:
+Processing typically follows these steps:
 
-1. Ứng dụng gọi **Mac.getInstance("HmacSHA256")**.
-2. JCA tìm provider đã đăng ký có cung cấp dịch vụ MAC cho thuật toán đó.
-3. Ứng dụng gọi **init(key)** để nạp khóa vào đối tượng Mac.
-4. Ứng dụng truyền thông điệp qua **update(...)** hoặc trực tiếp vào **doFinal(...)**.
-5. Provider thực hiện phép tính và trả về thẻ xác thực.
+1. The application calls **Mac.getInstance("HmacSHA256")**.
+2. JCA locates a registered provider offering a MAC service for that algorithm.
+3. The application calls **init(key)** to load the key into the Mac object.
+4. The application feeds the message via **update(...)** or directly into **doFinal(...)**.
+5. The provider executes the calculation and returns the authentication tag.
 
-Có thể yêu cầu provider cụ thể bằng overload nhận tên provider hoặc đối tượng Provider. Việc chỉ định provider hữu ích khi triển khai có yêu cầu tương thích, chứng nhận hoặc khi khóa nằm trong thiết bị bảo mật. Nếu không có yêu cầu đó, để JCA chọn provider theo cấu hình hệ thống thường giúp ứng dụng linh hoạt hơn.
+A specific provider can be requested using overloads accepting a provider name or Provider object. Specifying a provider is useful when deployment has compatibility or certification requirements or when keys reside in a security device. Otherwise, letting JCA choose a provider from system configuration generally keeps applications more flexible.
 
-Provider có thể là triển khai phần mềm thuần Java hoặc kết nối tới HSM/token thông qua PKCS#11. Khi dùng HSM, đối tượng SecretKey có thể đại diện cho khóa nằm trong thiết bị; khóa không nhất thiết phải xuất ra bộ nhớ ứng dụng. Ứng dụng vẫn gọi API Mac, còn provider chuyển thao tác tới vùng bảo vệ.
+Providers may be pure Java software implementations or connect to an HSM/token via PKCS#11. When using an HSM, the SecretKey object can represent a key residing inside the device; the key does not necessarily need to be exported into application memory. The application still calls the Mac API, while the provider forwards operations into the protected boundary.
 
-## 5. Các thao tác cơ bản của lớp Mac
+## 5. Basic Operations of the Mac Class
 
-Các phương thức quan trọng của **javax.crypto.Mac** gồm:
+Key methods of **javax.crypto.Mac** include:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| **getInstance(algorithm)** | Tạo đối tượng Mac cho thuật toán được yêu cầu |
-| **init(key)** | Khởi tạo phép tính với khóa bí mật |
-| **init(key, params)** | Khởi tạo với khóa và tham số thuật toán nếu cần |
-| **update(data)** | Nạp toàn bộ hoặc một phần thông điệp |
-| **doFinal()** | Hoàn tất phép tính và trả về thẻ MAC |
-| **doFinal(data)** | Nạp dữ liệu rồi hoàn tất phép tính |
-| **reset()** | Đưa đối tượng về trạng thái đã khởi tạo |
-| **getMacLength()** | Trả về độ dài thẻ tính bằng byte |
-| **getAlgorithm()** | Trả về tên thuật toán |
-| **getProvider()** | Trả về provider đang cung cấp triển khai |
+| **getInstance(algorithm)** | Creates a Mac instance for the requested algorithm |
+| **init(key)** | Initializes computation with a secret key |
+| **init(key, params)** | Initializes with a key and algorithm parameters if required |
+| **update(data)** | Feeds all or part of a message |
+| **doFinal()** | Finalizes computation and returns the MAC tag |
+| **doFinal(data)** | Feeds data and finalizes computation |
+| **reset()** | Resets the object to its initialized state |
+| **getMacLength()** | Returns the tag length in bytes |
+| **getAlgorithm()** | Returns the algorithm name |
+| **getProvider()** | Returns the provider supplying the implementation |
 
-Trình tự sử dụng cơ bản là tạo đối tượng, khởi tạo bằng khóa, nạp dữ liệu và gọi **doFinal**. Sau khi hoàn tất, đối tượng Mac được đưa về trạng thái đã khởi tạo để có thể thực hiện phép tính tiếp theo với khóa đó. Khi đổi khóa, phải gọi **init** lại.
+The basic sequence is to create the object, initialize with a key, feed data, and call **doFinal**. Upon completion, the Mac object returns to its initialized state so it can perform another calculation with that key. When changing keys, call **init** again.
 
-Một đối tượng Mac không nên được chia sẻ đồng thời giữa nhiều luồng. Trạng thái bên trong thay đổi theo từng lần gọi update và doFinal. Hãy tạo một đối tượng riêng cho mỗi phép tính hoặc mỗi luồng xử lý độc lập.
+A Mac object must not be shared concurrently across multiple threads. Internal state mutates with every update and doFinal call. Create a separate instance per calculation or per independent processing thread.
 
-## 6. Sinh khóa HMAC an toàn
+## 6. Generating HMAC Keys Safely
 
-Khóa MAC phải được tạo bằng bộ sinh khóa mật mã của JCA hoặc hệ thống quản lý khóa được tin cậy. Không dùng mật khẩu người dùng trực tiếp làm khóa HMAC, không tự tạo khóa bằng cách ghép chuỗi, timestamp hoặc số ngẫu nhiên thông thường.
+MAC keys must be generated using JCA's cryptographic key generator or a trusted key management system. Never use user passwords directly as HMAC keys, and never construct keys by concatenating strings, timestamps, or general-purpose random numbers.
 
-Ví dụ sinh khóa HmacSHA256 bằng **KeyGenerator**:
+Example generating an HmacSHA256 key with **KeyGenerator**:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -126,15 +126,15 @@ public final class HmacKeys {
 }
 ~~~
 
-Ví dụ yêu cầu bộ sinh khóa tạo khóa 256 bit. Khả năng hỗ trợ kích thước khóa cụ thể phụ thuộc provider. Trong môi trường sản xuất, nên xác minh chính sách khóa và khả năng của provider đang triển khai.
+The example requests the generator to produce a 256-bit key. Support for specific key sizes depends on the provider. In production environments, verify key policy and deployed provider capabilities.
 
-Sau khi sinh, khóa cần được lưu bằng cơ chế phù hợp. Tùy kiến trúc, có thể dùng KeyStore với **SecretKeyEntry**, KMS hoặc HSM. Hạn chế quyền truy cập theo dịch vụ và mục đích sử dụng. Không ghi khóa vào log, không commit khóa vào mã nguồn và không truyền khóa qua kênh không bảo vệ.
+Once generated, keys must be stored using an appropriate mechanism. Depending on architecture, use KeyStore with **SecretKeyEntry**, KMS, or HSM. Restrict access by service and intended purpose. Never log keys, commit keys to source code, or transmit keys over unprotected channels.
 
-Với khóa được tạo trong HSM hoặc KMS, hãy ưu tiên thao tác MAC trực tiếp trên đối tượng khóa do provider cung cấp. Không gọi **getEncoded()** để xuất khóa nếu hệ thống được thiết kế để giữ khóa không thể xuất.
+For keys generated inside an HSM or KMS, prefer executing MAC operations directly on the key object supplied by the provider. Never call **getEncoded()** to export keys if the system is designed to keep keys non-exportable.
 
-## 7. Tạo và xác minh HMAC bằng Java
+## 7. Creating and Verifying HMAC in Java
 
-Ví dụ sau minh họa việc tạo thẻ HMAC-SHA-256 và xác minh thẻ nhận được. Khóa được truyền vào từ thành phần quản lý khóa; ví dụ không nhúng vật liệu khóa vào mã nguồn.
+The following example illustrates generating an HMAC-SHA-256 tag and verifying a received tag. The key is passed in from a key management component; the example does not embed key material in source code.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -180,21 +180,21 @@ public final class HmacService {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **Mac.getInstance(ALGORITHM)** yêu cầu JCA cung cấp triển khai HmacSHA256.
-- **mac.init(key)** gắn khóa bí mật với phép tính.
-- **mac.doFinal(message)** tính thẻ từ toàn bộ mảng byte của thông điệp.
-- Khi xác minh, ứng dụng tự tính thẻ mong đợi rồi so sánh với thẻ nhận được.
-- **MessageDigest.isEqual** thực hiện phép so sánh phù hợp cho dữ liệu digest/tag, tránh cách so sánh thông thường có thể dừng ngay tại byte khác biệt đầu tiên.
+- **Mac.getInstance(ALGORITHM)** asks JCA for an HmacSHA256 implementation.
+- **mac.init(key)** binds the secret key to the computation.
+- **mac.doFinal(message)** computes the tag across the entire message byte array.
+- During verification, the application computes the expected tag itself and compares it against the received tag.
+- **MessageDigest.isEqual** performs a comparison appropriate for digest/tag data, avoiding naive comparisons that exit immediately at the first differing byte.
 
-Ứng dụng cần quy định độ dài thẻ hợp lệ theo giao thức. Với HmacSHA256 đầy đủ, thẻ có 32 byte. Nếu giao thức sử dụng thẻ rút gọn, hãy thay điều kiện độ dài bằng độ dài cố định đã được chuẩn hóa và đánh giá an toàn. Không chấp nhận độ dài tùy ý từ phía gửi.
+Applications should specify valid tag length per the protocol. For full HmacSHA256, the tag is 32 bytes. If the protocol uses truncated tags, replace the length check with the standardized, security-reviewed fixed length. Never accept an arbitrary length dictated by the sender.
 
-Không nên chuyển thẻ MAC sang chuỗi để so sánh bằng **String.equals**. Hãy giữ dữ liệu ở dạng byte và dùng phép so sánh thích hợp. Nếu thẻ được truyền dưới dạng Base64 hoặc hexadecimal, giải mã và kiểm tra định dạng trước khi xác minh.
+Do not convert MAC tags to strings to compare with **String.equals**. Keep data in byte form and use an appropriate comparison. If tags are transmitted in Base64 or hexadecimal, decode and validate the format before verifying.
 
-## 8. Xử lý thông điệp lớn theo từng phần
+## 8. Processing Large Messages Incrementally
 
-Không bắt buộc phải nạp toàn bộ thông điệp vào bộ nhớ. Mac hỗ trợ cập nhật từng phần bằng nhiều lần gọi **update**. Cách này hữu ích khi xác thực tệp lớn, luồng mạng hoặc dữ liệu được đọc theo từng khối.
+It is not necessary to load an entire message into memory. Mac supports incremental updates through multiple **update** calls. This is useful when authenticating large files, network streams, or chunked data.
 
 ~~~java
 import java.io.IOException;
@@ -227,68 +227,68 @@ public final class HmacStream {
 }
 ~~~
 
-Đoạn mã giả định luồng đầu vào do bên gọi quản lý và được đóng ở nơi sở hữu luồng. Mỗi lần gọi update chỉ đưa phần byte thực tế vừa đọc vào phép tính. Không đưa toàn bộ buffer nếu số byte đọc được nhỏ hơn kích thước buffer, vì các byte còn lại có thể là dữ liệu cũ từ lần đọc trước.
+This snippet assumes the input stream is managed and closed by the caller. Each update call passes only the actual number of bytes read into the calculation. Never pass the entire buffer when fewer bytes than the buffer size are read, as trailing bytes could contain stale data from an earlier read.
 
-Khi xác minh tệp, bên nhận cần tính MAC trên đúng chuỗi byte mà bên gửi đã xác thực. Nếu dữ liệu được giải nén, chuyển mã hoặc chuẩn hóa trước khi tính ở một phía nhưng không làm tương tự ở phía còn lại, thẻ sẽ không khớp.
+When verifying files, the recipient must compute the MAC over the exact byte sequence authenticated by the sender. If data is decompressed, transcoded, or normalized on one side prior to computation without doing the same on the other side, the tags will not match.
 
-## 9. Xác thực đúng dữ liệu và ngăn replay
+## 9. Authenticating the Right Data and Preventing Replay
 
-MAC chỉ xác thực những byte thực sự được đưa vào phép tính. Nếu ứng dụng chỉ MAC phần nội dung mà bỏ qua thông tin định tuyến, định danh người dùng, phương thức HTTP hoặc phiên bản giao thức, kẻ tấn công có thể chuyển một thông điệp hợp lệ sang ngữ cảnh khác.
+A MAC only authenticates the bytes actually fed into the calculation. If an application only MACs the body while omitting routing information, user identity, HTTP method, or protocol version, an attacker can transplant a valid message into another context.
 
-Vì vậy, cần xác định rõ cấu trúc dữ liệu được xác thực. Với một yêu cầu API, dữ liệu MAC có thể bao gồm:
+Therefore, define the exact structure of authenticated data. For an API request, MAC input might include:
 
-- Phiên bản giao thức và định danh dịch vụ.
-- Key ID hoặc phiên bản khóa được dùng để xác minh.
-- Phương thức HTTP và đường dẫn đã chuẩn hóa.
-- Timestamp hoặc nonce.
-- Content-Type và các trường quan trọng khác.
-- Hash của phần thân hoặc toàn bộ phần thân theo quy tắc giao thức.
+- Protocol version and service identifier.
+- Key ID or key version used for verification.
+- Normalized HTTP method and path.
+- Timestamp or nonce.
+- Content-Type and other critical headers/fields.
+- Body hash or full body per protocol rules.
 
-Các trường phải được mã hóa theo một định dạng không nhập nhằng. Không chỉ nối các chuỗi tùy ý: ví dụ cặp trường ("ab", "c") và ("a", "bc") có thể tạo cùng chuỗi byte nếu không có dấu phân cách hoặc độ dài trường. Có thể dùng định dạng chuẩn hóa đã được định nghĩa, mã hóa độ dài trước từng trường hoặc cấu trúc nhị phân có schema rõ ràng.
+Fields must be encoded in an unambiguous format. Do not merely concatenate arbitrary strings: for instance, field pairs ("ab", "c") and ("a", "bc") produce identical byte strings without delimiters or length fields. Use a defined canonical format, length-prefixed encoding before each field, or a schema-backed binary structure.
 
-MAC không tự ngăn replay. Một thông điệp cũ vẫn có thẻ hợp lệ nếu nội dung và khóa không đổi. Để chống replay, giao thức phải xác thực nonce, timestamp hoặc số thứ tự cùng thông điệp, đồng thời phía nhận phải kiểm tra tính mới và lưu trạng thái cần thiết để từ chối giá trị đã dùng. Timestamp chỉ có tác dụng khi đồng hồ và cửa sổ chấp nhận được quản lý phù hợp.
+A MAC does not inherently prevent replay. An old message still carries a valid tag if its content and key remain unchanged. To prevent replay, the protocol must authenticate a nonce, timestamp, or sequence number alongside the message, while the receiver checks freshness and maintains necessary state to reject previously used values. Timestamps only work effectively when clocks and acceptance windows are properly managed.
 
-## 10. Quản lý vòng đời khóa MAC
+## 10. Managing the MAC Key Lifecycle
 
-Độ an toàn của HMAC phụ thuộc trực tiếp vào độ an toàn của khóa. Vì vậy, triển khai MAC phải tuân thủ chính sách quản lý khóa của hệ thống.
+HMAC security depends directly on key security. Accordingly, MAC deployments must adhere to the system's key management policy.
 
-- **Tạo khóa:** dùng KeyGenerator, KMS hoặc HSM với nguồn ngẫu nhiên mật mã phù hợp. Không dùng mật khẩu hoặc dữ liệu dễ đoán làm khóa.
-- **Lưu trữ:** lưu khóa dưới dạng SecretKeyEntry hoặc trong KMS/HSM. Bảo vệ bản sao lưu và giới hạn quyền đọc, sử dụng.
-- **Cấp phát:** chỉ cấp quyền cho dịch vụ thực sự cần tạo hoặc xác minh MAC. Alias hay key ID chỉ là định danh, không phải cơ chế phân quyền.
-- **Sử dụng:** dùng đúng khóa và thuật toán đã quy định. Không tái sử dụng một khóa cho HMAC và mã hóa đối xứng với mục đích khác.
-- **Xoay vòng:** tạo khóa mới, gắn key ID hoặc phiên bản vào giao thức, chuyển bên tạo sang khóa mới và duy trì khả năng xác minh dữ liệu cũ trong thời gian chuyển tiếp nếu chính sách yêu cầu.
-- **Thu hồi:** khi khóa bị lộ hoặc không còn được phép sử dụng, chặn quyền truy cập và chuyển sang khóa mới. Đánh giá các thông điệp đã được xác thực bằng khóa bị lộ.
-- **Hủy:** loại bỏ khóa khỏi kho đang hoạt động và xử lý các bản sao, bản sao lưu, cache hoặc thiết bị theo chính sách hủy khóa.
+- **Key creation:** use KeyGenerator, KMS, or HSM with an appropriate cryptographic random source. Never use passwords or predictable data as keys.
+- **Storage:** store keys as SecretKeyEntry or inside KMS/HSM. Protect backups and restrict read and usage permissions.
+- **Provisioning:** grant permissions only to services that genuinely need to create or verify MACs. An alias or key ID is an identifier, not an authorization control.
+- **Usage:** use the designated key and algorithm. Never reuse an HMAC key for symmetric encryption or other unrelated purposes.
+- **Rotation:** generate a new key, include key ID or version in the protocol, switch producers to the new key, and preserve verification of legacy data during the transition window if policy requires.
+- **Revocation:** when a key is compromised or no longer authorized, block access and transition to a new key. Assess messages previously authenticated with the compromised key.
+- **Destruction:** remove keys from active stores and handle copies, backups, caches, or devices according to key destruction policy.
 
-Trong giai đoạn xoay vòng, hệ thống có thể cần xác minh bằng khóa hiện tại và một số khóa cũ còn hiệu lực. Mỗi thông điệp nên mang định danh khóa để phía nhận chọn đúng khóa theo chính sách; định danh này phải nằm trong phần dữ liệu được MAC xác thực để kẻ tấn công không thể đổi key ID mà vẫn giữ thẻ hợp lệ. Giới hạn số khóa cũ được chấp nhận và thời gian chuyển tiếp; không thử vô hạn mọi khóa có sẵn vì làm tăng rủi ro và chi phí xử lý.
+During rotation, the system may need to verify using both the current key and a bounded set of still-valid older keys. Each message should carry a key identifier so the receiver selects the right key per policy; this identifier must be included in the MAC-authenticated input so an attacker cannot swap the key ID while preserving a valid tag. Limit the number of accepted older keys and transition window; never try every available key unboundedly, as that increases risk and processing cost.
 
-Nếu dùng một khóa gốc để dẫn xuất nhiều khóa, hãy sử dụng KDF phù hợp và nhãn dẫn xuất riêng cho từng mục đích, thuật toán và dịch vụ. Không dùng cùng một giá trị khóa thô cho cả MAC và mã hóa chỉ vì cả hai API đều nhận SecretKey.
+When deriving multiple keys from a root key, use a suitable KDF with distinct derivation labels for each purpose, algorithm, and service. Never pass the same raw key value to both MAC and encryption merely because both APIs accept a SecretKey.
 
-## 11. Lỗi thường gặp và cách phòng tránh
+## 11. Common Mistakes and Mitigations
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Impact | Mitigation |
 |---|---|---|
-| Dùng SHA-256 thay cho HMAC-SHA-256 | Không có xác thực bằng bí mật; kẻ tấn công có thể tự tính lại hash | Dùng thuật toán MAC có khóa như HmacSHA256 |
-| Dùng mật khẩu hoặc chuỗi cố định làm khóa | Khóa dễ đoán, có thể bị khôi phục từ mã nguồn hoặc cấu hình | Sinh khóa bằng KeyGenerator hoặc KMS/HSM |
-| So sánh thẻ bằng phép so sánh thông thường | Có thể tạo kênh rò rỉ thời gian theo vị trí byte khác biệt | Dùng MessageDigest.isEqual và kiểm tra định dạng thẻ |
-| Không xác thực metadata quan trọng | Thông điệp hợp lệ có thể bị chuyển sang ngữ cảnh khác | Đưa các trường định danh và ngữ cảnh vào dữ liệu MAC |
-| Cho rằng MAC tự chống replay | Kẻ tấn công có thể gửi lại thông điệp và thẻ cũ | Xác thực nonce/timestamp/số thứ tự và kiểm tra trạng thái |
-| Chia sẻ một đối tượng Mac giữa nhiều luồng | Trạng thái update/doFinal có thể bị xen kẽ | Tạo Mac riêng cho mỗi phép tính hoặc luồng |
-| Dùng lại khóa MAC cho nhiều mục đích | Tăng tác động khi lộ khóa và phá vỡ ranh giới giữa các giao thức | Dùng khóa riêng hoặc dẫn xuất khóa theo mục đích |
-| Xóa khóa cũ ngay khi tạo khóa mới | Không thể xác minh dữ liệu hợp lệ được tạo trước khi xoay vòng | Lập kế hoạch chuyển tiếp và thời hạn xác minh khóa cũ |
-| Tự chọn thuật toán mà không kiểm tra provider | Ứng dụng có thể lỗi khi triển khai ở môi trường khác | Kiểm tra thuật toán và provider trên môi trường đích |
+| Using SHA-256 instead of HMAC-SHA-256 | No secret-based authentication; attackers can recompute hashes | Use a keyed MAC algorithm such as HmacSHA256 |
+| Using passwords or fixed strings as keys | Predictable keys, recoverable from source code or configuration | Generate keys using KeyGenerator or KMS/HSM |
+| Comparing tags with standard equality | Can create timing side channels revealing differing byte positions | Use MessageDigest.isEqual and validate tag format |
+| Failing to authenticate critical metadata | Valid messages can be shifted to a different context | Include identifying and contextual fields in MAC input |
+| Assuming MAC inherently prevents replay | Attackers can resend old messages and tags | Authenticate nonce/timestamp/sequence number and track state |
+| Sharing a Mac instance across threads | update/doFinal state can interleave | Create a dedicated Mac instance per calculation or thread |
+| Reusing a MAC key across multiple purposes | Increases compromise blast radius and breaks protocol boundaries | Use dedicated keys or derive purpose-specific keys |
+| Deleting old keys immediately upon creating new ones | Cannot verify valid data produced prior to rotation | Plan transition windows and verification retention for old keys |
+| Selecting an algorithm without checking providers | Application may fail when deployed to another environment | Verify algorithms and providers in target environments |
 
-## 12. Nguyên tắc triển khai an toàn
+## 12. Secure Implementation Principles
 
-- Ưu tiên HMAC với thuật toán hash hiện đại được chính sách hệ thống chấp thuận, chẳng hạn HmacSHA256.
-- Dùng khóa ngẫu nhiên có độ mạnh phù hợp và lưu trong KeyStore, KMS hoặc HSM.
-- Xác thực chính xác toàn bộ dữ liệu có ý nghĩa bảo mật, gồm cả metadata, phiên bản và định danh ngữ cảnh.
-- Dùng MessageDigest.isEqual để so sánh thẻ; kiểm tra độ dài và định dạng theo giao thức.
-- Bổ sung nonce, timestamp hoặc số thứ tự nếu cần chống replay.
-- Không dùng MAC thay cho mã hóa khi dữ liệu cần giữ bí mật.
-- Không tự thiết kế cách kết hợp mã hóa và MAC; ưu tiên AEAD khi cần vừa mã hóa vừa xác thực.
-- Không chia sẻ một đối tượng Mac có trạng thái giữa các luồng.
-- Thiết kế key ID, quy trình xoay vòng, thời gian chấp nhận khóa cũ và quy trình xử lý khi khóa bị lộ.
-- Ghi log sự kiện sử dụng khóa ở mức cần thiết, nhưng không ghi khóa bí mật, thẻ nhạy cảm hoặc dữ liệu xác thực có thể bị phát lại.
+- Prefer HMAC with a modern policy-approved hash algorithm, such as HmacSHA256.
+- Use random keys of appropriate strength and store them in KeyStore, KMS, or HSM.
+- Authenticate all security-relevant data accurately, including metadata, version, and context identifiers.
+- Use MessageDigest.isEqual to compare tags; validate length and format per protocol.
+- Add nonces, timestamps, or sequence numbers if replay protection is required.
+- Never use MAC in place of encryption when confidentiality is needed.
+- Never invent custom encryption-and-MAC combinations; prefer AEAD when both confidentiality and authentication are required.
+- Never share a stateful Mac object across threads.
+- Design key IDs, rotation workflows, old-key acceptance windows, and compromise response procedures.
+- Log key usage events as needed, without logging secret keys, sensitive tags, or replayable authentication material.
 
-Trong kiến trúc Java, Mac là điểm nối giữa API JCA và vật liệu khóa do provider quản lý. Khi ứng dụng giữ đúng ranh giới này, nó có thể thay đổi provider hoặc chuyển khóa sang HSM/KMS mà không phải viết lại toàn bộ logic xác thực thông điệp. Điều kiện quan trọng là thuật toán, định dạng thông điệp, cách xác minh và chính sách vòng đời khóa phải được các thành phần tham gia thống nhất.
+In the Java architecture, Mac serves as the junction between JCA APIs and provider-managed key material. When applications respect this boundary, they can swap providers or migrate keys to an HSM/KMS without rewriting message authentication logic. Crucially, algorithms, message formats, verification rules, and key lifecycle policies must be consistently agreed upon across all participating components.

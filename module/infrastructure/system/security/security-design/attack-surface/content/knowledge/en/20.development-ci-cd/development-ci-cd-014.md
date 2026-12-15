@@ -1,311 +1,311 @@
 # Developer workstation
 
-Developer workstation là máy tính và môi trường làm việc mà kỹ sư sử dụng để viết mã, review thay đổi, chạy build/test, truy cập source control, package registry, cloud console, CI/CD và các hệ thống nội bộ. Workstation có thể là laptop do tổ chức quản lý, desktop tại văn phòng, máy ảo phát triển, môi trường remote development hoặc thiết bị cá nhân được cho phép theo chính sách.
+A developer workstation is the computer and working environment engineers use to write code, review changes, run builds/tests, and access source control, package registries, cloud consoles, CI/CD, and internal systems. Workstations may be organization-managed laptops, office desktops, development virtual machines, remote development environments, or policy-permitted personal devices.
 
-Trong Development và CI/CD attack surface, developer workstation là tài sản có quyền truy cập đáng kể vào chuỗi cung ứng phần mềm. Máy thường lưu source code, token, SSH key, certificate, session đăng nhập, package cache, dữ liệu thử nghiệm và cấu hình kết nối. Nếu workstation bị malware, infostealer, extension độc hại hoặc người khác chiếm quyền, attacker có thể lấy credential, sửa source trước commit, thay build output, truy cập repository hoặc dùng phiên đăng nhập để vào cloud và CI. Vì vậy, workstation cần được quản lý như một điểm truy cập đặc quyền vào hệ thống phát triển.
+Within the Development and CI/CD attack surface, the developer workstation is an asset holding substantial access to the software supply chain. Machines commonly store source code, tokens, SSH keys, certificates, login sessions, package caches, test data, and connection configurations. If a workstation is compromised by malware, infostealers, malicious extensions, or unauthorized users, attackers can steal credentials, alter source before commits, tamper with build outputs, access repositories, or use active sessions to enter cloud and CI environments. Therefore, workstations must be governed as privileged entry points into development systems.
 
-Bảo vệ workstation không chỉ là cài antivirus. Cần kiểm kê thiết bị và phần mềm, áp dụng baseline hệ điều hành, kiểm soát quyền admin, bảo vệ danh tính và secret, giới hạn network path, quản lý IDE/extension và package tool, cô lập môi trường build, bảo vệ dữ liệu local, giám sát hoạt động và có quy trình thu hồi quyền khi thiết bị mất hoặc nhân sự rời tổ chức.
+Securing workstations is not merely installing antivirus. It requires inventorying devices and software, enforcing OS baselines, controlling admin rights, protecting identities and secrets, restricting network paths, managing IDEs/extensions and package tools, isolating build environments, protecting local data, monitoring activity, and revoking access when devices are lost or personnel leave.
 
-## 1. Vị trí của workstation trong chuỗi cung ứng phần mềm
+## 1. Role of the workstation in the software supply chain
 
-Workstation thường tham gia nhiều bước trước khi mã chạy trong production:
+Workstations participate in numerous steps before code runs in production:
 
-1. Developer xác thực với hệ thống identity và mở repository.
-2. IDE hoặc editor đọc source, cấu hình dự án và extension.
-3. Package manager tải dependency từ registry hoặc mirror.
-4. Developer chạy script, test, container hoặc local service.
-5. Thay đổi được commit, ký và push lên source control.
-6. Pull request được review và CI chạy build/test.
-7. Artifact được phát hành và triển khai qua pipeline.
+1. Developers authenticate with identity systems and open repositories.
+2. IDEs or editors read source code, project configurations, and extensions.
+3. Package managers download dependencies from registries or mirrors.
+4. Developers run scripts, tests, containers, or local services.
+5. Changes are committed, signed, and pushed to source control.
+6. Pull requests are reviewed and CI executes builds/tests.
+7. Artifacts are released and deployed through pipelines.
 
-Workstation có thể nắm giữ quyền đọc source private, tạo branch, phê duyệt thay đổi, truy cập secret development hoặc đăng nhập cloud. Một số kỹ sư còn có quyền production để xử lý sự cố. Nếu máy bị chiếm quyền, attacker có thể sử dụng những quyền hợp lệ này mà không cần khai thác trực tiếp CI server.
+Workstations can hold permissions to read private source, create branches, approve changes, access development secrets, or log into clouds. Some engineers also hold production privileges for incident response. If a machine is compromised, attackers can exercise these legitimate privileges without directly exploiting CI servers.
 
-Cần mô hình hóa cả luồng dữ liệu và luồng điều khiển. Source code, package, secret và dữ liệu test đi vào máy; commit, artifact, API request và thay đổi cấu hình đi ra. Danh tính của người dùng liên kết workstation với các hệ thống phía sau, vì vậy trust boundary không kết thúc ở thiết bị.
+Model both data flows and control flows. Source code, packages, secrets, and test data enter the machine; commits, artifacts, API requests, and configuration edits leave it. User identities link workstations to downstream systems, so trust boundaries do not end at the device.
 
-## 2. Threat model và đường tấn công
+## 2. Threat model and attack paths
 
-Các kịch bản cần đánh giá:
+Scenarios to assess:
 
-- Infostealer lấy cookie, refresh token, SSH key hoặc credential lưu trên máy.
-- Extension IDE độc hại đọc source, token hoặc nội dung file đang mở.
-- Package độc hại chạy install script trong terminal hoặc IDE task.
-- Malware sửa source hoặc build output trước khi commit.
-- Attacker dùng session cloud còn hiệu lực để truy cập tài nguyên ngoài quyền làm việc thường ngày.
-- Máy bị mất hoặc bị đánh cắp khi ổ đĩa chưa mã hóa.
-- Developer vô tình commit file .env, private key hoặc dữ liệu khách hàng.
-- Local service bind ra mọi network interface và để lộ dữ liệu hoặc debugger.
-- Docker socket hoặc quyền quản trị VM cho phép container vượt ranh giới dự kiến.
-- Remote access hoặc SSH agent forwarding làm lộ credential.
-- Thiết bị không được vá trở thành điểm vào để di chuyển ngang trong mạng.
-- Backup hoặc đồng bộ cá nhân sao chép source và secret ra vùng lưu trữ không được duyệt.
+- Infostealers extracting cookies, refresh tokens, SSH keys, or stored credentials.
+- Malicious IDE extensions reading source, tokens, or open files.
+- Malicious packages running install scripts inside terminals or IDE tasks.
+- Malware modifying source code or build outputs prior to commit.
+- Attackers reusing active cloud sessions to access out-of-scope resources.
+- Lost or stolen laptops with unencrypted disks.
+- Developers accidentally committing `.env` files, private keys, or customer data.
+- Local services binding to all network interfaces and exposing data or debuggers.
+- Docker sockets or VM admin rights allowing containers to escape expected boundaries.
+- Remote access or SSH agent forwarding exposing credentials.
+- Unpatched devices serving as entry points for lateral network movement.
+- Personal backups or cloud sync copying source and secrets to unapproved storage.
 
-Với mỗi kịch bản, ghi asset, entry point, principal, quyền, dữ liệu, trust boundary, tác động và tín hiệu phát hiện. Đánh giá cả tình huống workstation bị compromise nhưng tài khoản vẫn hợp lệ, vì attacker có thể hành động dưới danh tính của developer.
+For each scenario, document assets, entry points, principals, permissions, data, trust boundaries, impacts, and detection signals. Assess situations where a workstation is compromised while the account remains valid, since attackers can act under the developer's identity.
 
-## 3. Inventory thiết bị và phần mềm
+## 3. Device and software inventory
 
-Không thể áp dụng baseline hoặc đánh giá rủi ro nếu tổ chức không biết workstation nào đang được sử dụng và thiết bị đó có quyền gì.
+Organizations cannot enforce baselines or assess risk without knowing which workstations are active and what access they hold.
 
-Inventory nên ghi:
+Inventories should record:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| Device ID | Định danh quản lý, serial hoặc asset tag |
-| Owner | Người dùng và nhóm chịu trách nhiệm |
-| Device type | Laptop, desktop, VM hoặc remote development host |
-| OS/version | Hệ điều hành, edition và build |
-| Management | MDM/UEM, endpoint management hoặc trạng thái unmanaged |
-| Security posture | Disk encryption, Secure Boot, EDR, firewall và patch status |
-| Identity | Tài khoản tổ chức và phương thức đăng nhập |
-| Privileges | Local admin, sudo, privileged group |
-| Development tools | IDE, SDK, compiler, package manager, container runtime |
-| Access | Repository, registry, cloud, CI/CD và môi trường được phép |
-| Data | Source, cache, test data và classification |
-| Network | VPN, proxy, Wi-Fi và remote access |
-| Lifecycle | Ngày cấp, lần review, bảo hành và ngày thu hồi |
+| Device ID | Management identifier, serial, or asset tag |
+| Owner | User and accountable team |
+| Device type | Laptop, desktop, VM, or remote development host |
+| OS/version | Operating system, edition, and build |
+| Management | MDM/UEM, endpoint management, or unmanaged status |
+| Security posture | Disk encryption, Secure Boot, EDR, firewall, and patch status |
+| Identity | Organizational account and authentication methods |
+| Privileges | Local admin, sudo, privileged groups |
+| Development tools | IDEs, SDKs, compilers, package managers, container runtimes |
+| Access | Permitted repositories, registries, cloud, CI/CD, and environments |
+| Data | Source, caches, test data, and classification |
+| Network | VPN, proxies, Wi-Fi, and remote access |
+| Lifecycle | Issue date, review date, warranty, and return/wipe date |
 
-Inventory phần mềm cần chú ý IDE, extension, browser, shell, Git client, package manager, SDK, container runtime, VPN, remote access tool và phần mềm đồng bộ file. Phần mềm portable hoặc cài riêng trong user profile cũng có thể tạo endpoint mới mà công cụ quản lý tập trung không nhìn thấy.
+Software inventories must track IDEs, extensions, browsers, shells, Git clients, package managers, SDKs, container runtimes, VPNs, remote access tools, and file sync software. Portable software or tools installed inside user profiles can create new endpoints invisible to centralized management tools.
 
-## 4. Phân loại workstation và mức độ tin cậy
+## 4. Workstation classification and trust levels
 
-Không phải workstation nào cũng cần cùng một quyền hoặc cùng baseline. Có thể phân loại theo dữ liệu và quyền truy cập:
+Not all workstations need identical permissions or baselines. Classify by data and access scope:
 
-- **Standard development:** truy cập repository và môi trường development.
-- **Privileged development:** có quyền quản trị repository, registry hoặc cloud account.
-- **Production operations:** dùng để vận hành hoặc xử lý sự cố production.
-- **Build/release workstation:** tạo hoặc ký artifact phát hành.
-- **Remote development host:** môi trường làm việc chạy trên VM hoặc cloud workspace.
-- **BYOD/contractor device:** thiết bị cá nhân hoặc thiết bị bên thứ ba theo chính sách riêng.
+- **Standard development:** accesses repositories and development environments.
+- **Privileged development:** holds administrative access to repositories, registries, or cloud accounts.
+- **Production operations:** used to operate or troubleshoot production.
+- **Build/release workstation:** builds or signs release artifacts.
+- **Remote development host:** workspace running on VMs or cloud workspaces.
+- **BYOD/contractor device:** personal or third-party devices governed by dedicated policies.
 
-Tài khoản và thiết bị có quyền cao cần kiểm soát chặt hơn, có thể dùng workstation riêng hoặc privileged access workstation cho thao tác nhạy cảm. Không nên duyệt production admin session trên một máy dùng cho thử nghiệm package, duyệt web tự do và chạy mã không tin cậy nếu có lựa chọn tách biệt.
+High-privilege accounts and devices require stricter controls, potentially separate workstations or privileged access workstations for sensitive operations. Avoid running production admin sessions on machines used for testing untrusted packages, casual web browsing, and executing unverified code whenever separation is feasible.
 
-Ghi rõ thiết bị nào được phép truy cập production, ký release hoặc quản trị identity. Chính sách truy cập có điều kiện nên dựa trên posture thiết bị và danh tính, không chỉ dựa vào việc người dùng đã đăng nhập.
+Explicitly define which devices may access production, sign releases, or administer identities. Conditional access policies should check device posture alongside identity, not merely successful sign-in.
 
-## 5. Baseline hệ điều hành và quản lý bản vá
+## 5. OS baselines and patch management
 
-Hệ điều hành và driver là nền tảng bảo vệ mọi công cụ phát triển. Thiết bị không được vá có thể bị khai thác qua trình duyệt, dịch vụ hệ thống, thư viện, kernel hoặc driver.
+The operating system and drivers underpin all developer tooling. Unpatched devices can be exploited via browsers, system services, libraries, kernels, or drivers.
 
-Baseline nên quy định:
+Baselines should mandate:
 
-- Dùng OS còn được nhà cung cấp hỗ trợ.
-- Bật cập nhật bảo mật tự động hoặc lịch triển khai có SLA rõ ràng.
-- Ưu tiên vá lỗ hổng đang bị khai thác và lỗ hổng có mức độ ảnh hưởng cao.
-- Gỡ phần mềm, service và feature không cần thiết.
-- Tắt giao thức cũ hoặc không an toàn theo khả năng tương thích.
-- Giới hạn cài đặt ứng dụng vào nguồn được phê duyệt.
-- Dùng cấu hình firewall và endpoint protection chuẩn.
-- Bảo vệ browser, PDF reader, archive utility và công cụ truy cập từ xa.
-- Theo dõi phiên bản firmware, BIOS/UEFI và driver.
-- Kiểm tra compliance sau khi cập nhật hoặc thay đổi baseline.
+- Using vendor-supported OS versions.
+- Enabling automatic security updates or clear rollout SLAs.
+- Prioritizing actively exploited and high-severity vulnerabilities.
+- Removing unnecessary software, services, and features.
+- Disabling legacy or insecure protocols where compatible.
+- Restricting app installation to approved sources.
+- Standardizing firewall and endpoint protection configurations.
+- Protecting browsers, PDF readers, archive utilities, and remote access tools.
+- Monitoring firmware, BIOS/UEFI, and driver versions.
+- Verifying compliance after updates or baseline changes.
 
-Không nên ép cập nhật major OS ngay trên mọi thiết bị nếu chưa kiểm tra tương thích công cụ phát triển. Có thể dùng ring triển khai, nhưng cần deadline và biện pháp bù trừ cho thiết bị chưa vá.
+Avoid forcing major OS upgrades across all devices simultaneously without checking developer tool compatibility. Rollout rings can be used, paired with deadlines and compensating controls for unpatched machines.
 
-## 6. Tài khoản người dùng và quyền quản trị local
+## 6. User accounts and local administrator privileges
 
-Developer cần quyền cài đặt và debug một số công cụ, nhưng dùng tài khoản local administrator thường trực làm tăng tác động của malware hoặc script độc hại.
+Developers need to install and debug certain tools, yet permanent local administrator accounts amplify malware or malicious script impact.
 
-Nguyên tắc:
+Principles:
 
-- Dùng tài khoản làm việc chuẩn cho hoạt động hằng ngày.
-- Tách tài khoản admin hoặc cơ chế elevation cho thao tác cần đặc quyền.
-- Cấp quyền admin tạm thời hoặc just-in-time khi phù hợp.
-- Yêu cầu xác thực lại cho thao tác cài driver, thay security setting hoặc truy cập credential store.
-- Rà soát local Administrators, sudoers và privileged groups.
-- Không chia sẻ mật khẩu admin local giữa các máy.
-- Dùng giải pháp quản lý mật khẩu admin riêng theo thiết bị nếu cần.
-- Hạn chế service chạy dưới tài khoản có quyền cao.
-- Thu hồi quyền khi thay đổi vai trò hoặc thiết bị.
-- Audit elevation và thao tác quản trị.
+- Use standard non-admin work accounts for daily tasks.
+- Separate admin accounts or elevation mechanisms for privileged operations.
+- Grant temporary or just-in-time admin rights where appropriate.
+- Require re-authentication for installing drivers, changing security settings, or accessing credential stores.
+- Review local Administrators, `sudoers`, and privileged groups.
+- Never share local admin passwords across machines.
+- Use dedicated per-device local admin password management where needed.
+- Limit services running under high-privilege accounts.
+- Revoke privileges upon role or device changes.
+- Audit elevation and administrative actions.
 
-Quyền tạo container hoặc truy cập Docker daemon cũng có thể tương đương quyền rất cao trên host. Không coi việc người dùng không nằm trong local Administrators là đủ nếu họ có quyền điều khiển runtime hoặc VM đặc quyền.
+Rights to create containers or access the Docker daemon can also equate to very high host privileges. Do not assume omitting a user from local Administrators suffices if they control privileged runtimes or VMs.
 
-## 7. Identity, SSO và xác thực đa yếu tố
+## 7. Identity, SSO, and multi-factor authentication
 
-Workstation là nơi developer sử dụng nhiều danh tính: tài khoản hệ điều hành, SSO, source control, registry, cloud, CI và dịch vụ đối tác. Cần quản lý nhất quán và tránh lưu credential dài hạn.
+Workstations are where developers use multiple identities: OS accounts, SSO, source control, registries, cloud, CI, and partner services. Manage them consistently and avoid storing long-lived credentials.
 
-Các biện pháp:
+Controls:
 
-- Dùng identity tổ chức riêng cho công việc.
-- Bật MFA, ưu tiên phishing-resistant authentication như passkey hoặc security key cho quyền cao.
-- Dùng SSO và conditional access khi có thể.
-- Giới hạn session lifetime và refresh token theo risk.
-- Yêu cầu device compliance cho truy cập repository, cloud và CI nhạy cảm.
-- Tách tài khoản cá nhân khỏi tài khoản công việc trong browser và công cụ phát triển.
-- Thu hồi session và refresh token khi thiết bị mất hoặc nghi compromise.
-- Không chia sẻ account hoặc dùng API key cá nhân làm credential automation.
-- Review quyền group và project định kỳ.
-- Dùng tài khoản break-glass có kiểm soát riêng.
+- Use dedicated organizational identities for work.
+- Enable MFA, preferring phishing-resistant authentication like passkeys or security keys for high privileges.
+- Use SSO and conditional access whenever possible.
+- Bound session lifetimes and refresh tokens by risk.
+- Require device compliance for accessing sensitive repositories, clouds, and CI.
+- Separate personal and work accounts across browsers and developer tools.
+- Revoke sessions and refresh tokens when devices are lost or suspected compromised.
+- Never share accounts or use personal API keys as automation credentials.
+- Review group and project permissions periodically.
+- Maintain separately controlled break-glass accounts.
 
-MFA giảm nguy cơ chiếm tài khoản nhưng không ngăn infostealer lấy session cookie hoặc token đang hoạt động. Cần bảo vệ browser profile, endpoint và session; với thao tác đặc quyền, dùng re-authentication và approval phù hợp.
+MFA reduces account takeover risk, yet does not stop infostealers from extracting active session cookies or tokens. Protect browser profiles, endpoints, and sessions; for privileged actions, require re-authentication and approvals.
 
-## 8. Secure Boot, TPM và mã hóa ổ đĩa
+## 8. Secure Boot, TPM, and disk encryption
 
-Workstation có thể lưu source code, credential, local database và dữ liệu khách hàng. Nếu thiết bị bị mất, ổ đĩa không mã hóa có thể làm lộ dữ liệu ngay cả khi tài khoản đã khóa.
+Workstations can store source code, credentials, local databases, and customer data. If a device is lost, unencrypted disks can leak data even when the account is locked.
 
-Cần:
+Requirements:
 
-- Bật Secure Boot để xác minh thành phần khởi động theo nền tảng hỗ trợ.
-- Dùng TPM hoặc cơ chế bảo vệ phần cứng tương đương.
-- Bật full-disk encryption như BitLocker, FileVault hoặc LUKS.
-- Lưu recovery key trong hệ thống quản lý được bảo vệ, không cùng túi hoặc file trên máy.
-- Giới hạn quyền truy cập recovery key.
-- Kiểm tra encryption status và escrow key trong quản lý thiết bị.
-- Cấu hình screen lock và yêu cầu xác thực khi resume.
-- Xóa dữ liệu an toàn khi thu hồi hoặc tái cấp thiết bị.
-- Kiểm thử recovery procedure mà không làm mất dữ liệu người dùng.
+- Enable Secure Boot to verify boot components as supported by the platform.
+- Use TPM or equivalent hardware protection.
+- Enable full-disk encryption such as BitLocker, FileVault, or LUKS.
+- Escrow recovery keys in a protected management system, never in the same laptop bag or on the disk itself.
+- Restrict access to recovery keys.
+- Verify encryption status and key escrow in device management.
+- Configure screen locks and require authentication on resume.
+- Securely wipe data when returning or reprovisioning devices.
+- Test recovery procedures without losing user data.
 
-Mã hóa ổ đĩa bảo vệ dữ liệu khi thiết bị tắt hoặc khóa theo thiết kế, nhưng không ngăn malware đọc dữ liệu khi user đã đăng nhập. Kết hợp encryption với endpoint protection, access control và session management.
+Disk encryption protects data when devices are powered off or locked as designed, yet does not prevent malware from reading data while the user is signed in. Pair encryption with endpoint protection, access controls, and session management.
 
-## 9. Endpoint protection và application control
+## 9. Endpoint protection and application control
 
-EDR/endpoint protection giúp phát hiện hành vi malware, credential theft, persistence, process injection và hoạt động bất thường. Cấu hình cần được quản lý tập trung và không để developer tùy tiện tắt.
+EDR/endpoint protection detects malware behavior, credential theft, persistence, process injection, and anomalous activity. Configurations must be centrally managed and tamper-protected from arbitrary disabling by developers.
 
-Cần:
+Requirements:
 
-- Cài agent EDR được tổ chức phê duyệt và xác minh thiết bị đang gửi telemetry.
-- Bật real-time protection và tamper protection nếu nền tảng hỗ trợ.
-- Theo dõi malware, suspicious process, persistence và credential access.
-- Áp dụng application control hoặc allowlisting cho nhóm thiết bị đặc quyền khi phù hợp.
-- Hạn chế macro, unsigned script và binary từ vị trí không tin cậy.
-- Bảo vệ agent khỏi bị gỡ hoặc tắt bởi tài khoản thường.
-- Quản lý exception có owner, lý do và thời hạn.
-- Kiểm tra EDR có bao phủ WSL, VM và container host theo khả năng sản phẩm.
-- Đồng bộ alert với quy trình incident response.
-- Không loại trừ toàn bộ thư mục source hoặc build vì có thể chứa mã độc.
+- Install organization-approved EDR agents and verify telemetry heartbeats.
+- Enable real-time protection and tamper protection where supported.
+- Monitor malware, suspicious processes, persistence, and credential access.
+- Apply application control or allowlisting on privileged device groups where appropriate.
+- Restrict macros, unsigned scripts, and binaries from untrusted locations.
+- Protect agents from removal or disabling by standard accounts.
+- Govern exceptions with owners, justifications, and expiration dates.
+- Verify EDR coverage across WSL, VMs, and container hosts per product capabilities.
+- Integrate alerts with incident response workflows.
+- Never exclude entire source or build directories, as they can harbor malware.
 
-Một số công cụ phát triển tạo nhiều file, process và binary nên có thể cần exception hẹp. Exception phải dựa trên đường dẫn, signer hoặc hành vi được hiểu rõ; tránh tắt bảo vệ trên toàn bộ workspace.
+Some developer tools generate high volumes of files, processes, and binaries, warranting narrow exceptions. Exceptions must target well-understood paths, signers, or behaviors; avoid disabling protection workspace-wide.
 
-## 10. Host firewall và network exposure
+## 10. Host firewalls and network exposure
 
-Workstation thường kết nối mạng văn phòng, VPN, Wi-Fi gia đình, cloud và dịch vụ Internet. Local development server, debugger, database hoặc container port có thể vô tình lắng nghe trên mọi interface.
+Workstations connect to office networks, VPNs, home Wi-Fi, clouds, and Internet services. Local development servers, debuggers, databases, or container ports can accidentally listen on all interfaces.
 
-Cần:
+Requirements:
 
-- Bật host firewall với inbound mặc định chặn nếu phù hợp.
-- Chỉ cho phép service cần thiết và giới hạn source network.
-- Bind local-only service vào loopback khi không cần truy cập từ máy khác.
-- Kiểm tra port listener sau khi cài SDK, container hoặc debug tool.
-- Tắt file sharing và remote desktop khi không sử dụng.
-- Giới hạn discovery và inbound connection trên mạng public.
-- Tách Wi-Fi công việc và mạng không tin cậy nếu chính sách yêu cầu.
-- Dùng VPN hoặc zero-trust access theo cấu hình tổ chức.
-- Hạn chế egress tới endpoint nhạy cảm theo nhóm thiết bị.
-- Không tắt firewall để xử lý lỗi kết nối kéo dài.
+- Enable host firewalls with default-deny inbound rules where appropriate.
+- Permit only needed services and restrict source networks.
+- Bind local-only services to loopback when remote machine access is unnecessary.
+- Inspect listening ports after installing SDKs, containers, or debug tools.
+- Disable file sharing and remote desktop when unused.
+- Restrict discovery and inbound connections on public networks.
+- Separate work Wi-Fi from untrusted networks if policy mandates.
+- Use VPN or zero-trust access per organizational config.
+- Restrict egress to sensitive endpoints by device group.
+- Never disable firewalls to bypass persistent connection issues.
 
-Ví dụ, một dev server chỉ dùng trên máy cá nhân nên bind vào địa chỉ 127.0.0.1 thay vì 0.0.0.0. Bind mọi interface có thể khiến dịch vụ truy cập được từ LAN hoặc VPN, tùy firewall và route.
+For example, a local dev server should bind to `127.0.0.1` instead of `0.0.0.0`. Binding all interfaces can expose services to LANs or VPNs depending on firewalls and routing.
 
-## 11. VPN, proxy và remote access
+## 11. VPNs, proxies, and remote access
 
-Remote access mở thêm đường vào mạng và tài nguyên nội bộ. VPN client, SSH, RDP, remote desktop, browser-based workspace và bastion cần được kiểm kê như các thành phần của attack surface.
+Remote access opens additional pathways to internal networks and resources. VPN clients, SSH, RDP, remote desktops, browser-based workspaces, and bastions must be inventoried as attack surface components.
 
-Nguyên tắc:
+Principles:
 
-- Dùng client và gateway được quản lý.
-- Xác thực mạnh và gắn session với device posture.
-- Giới hạn route và subnet theo nhu cầu.
-- Không cho workstation truy cập toàn bộ production network mặc định.
-- Dùng bastion hoặc access proxy cho hệ thống quản trị.
-- Tắt remote access service khi không cần.
-- Bảo vệ SSH key và host key verification.
-- Không bật SSH agent forwarding rộng vì remote host có thể sử dụng agent trong thời gian phiên.
-- Không lưu mật khẩu remote access trong script hoặc file config không bảo vệ.
-- Audit session đặc quyền và thời điểm truy cập.
+- Use managed clients and gateways.
+- Enforce strong authentication and bind sessions to device posture.
+- Restrict routes and subnets per need.
+- Never allow workstations to reach the entire production network by default.
+- Use bastions or access proxies for administrative systems.
+- Disable remote access services when unneeded.
+- Protect SSH keys and enforce host key verification.
+- Never enable broad SSH agent forwarding, as remote hosts can exercise the agent during the session.
+- Never store remote access passwords in scripts or unprotected config files.
+- Audit privileged sessions and access timestamps.
 
-Nếu dùng remote development, cần xác định source code, extension, terminal process và credential thực sự chạy ở local hay remote host. Remote workspace vẫn cần baseline, patch, identity và network policy riêng.
+If using remote development, determine whether source code, extensions, terminal processes, and credentials actually execute locally or on remote hosts. Remote workspaces still need their own baselines, patches, identities, and network policies.
 
-## 12. Source control và credential của repository
+## 12. Source control and repository credentials
 
-Workstation là nơi tạo commit và tương tác với source control. Credential bị lộ hoặc cấu hình Git sai có thể làm attacker push code, đọc repository private hoặc giả mạo tác giả.
+Workstations create commits and interact with source control. Exposed credentials or misconfigured Git settings can let attackers push code, read private repositories, or spoof authors.
 
-Cần:
+Requirements:
 
-- Dùng SSH key hoặc credential helper được quản lý, ưu tiên token ngắn hạn khi hỗ trợ.
-- Bảo vệ private key bằng passphrase và OS credential store.
-- Không dùng cùng key cho nhiều người hoặc nhiều thiết bị.
-- Bật MFA và branch protection ở source control.
-- Xác minh host key hoặc TLS certificate của server.
-- Review remote URL trước khi push.
-- Ký commit/tag nếu tổ chức yêu cầu và quản lý signing key an toàn.
-- Không lưu token trong remote URL, shell history hoặc plaintext config.
-- Tách credential read-only và write khi phù hợp.
-- Thu hồi key/token khi thiết bị mất hoặc nhân sự rời tổ chức.
+- Use managed SSH keys or credential helpers, preferring short-lived tokens where supported.
+- Protect private keys with passphrases and OS credential stores.
+- Never share keys across multiple people or devices.
+- Enable MFA and branch protections in source control.
+- Verify server host keys or TLS certificates.
+- Review remote URLs prior to pushing.
+- Sign commits/tags if required by policy and manage signing keys securely.
+- Never store tokens in remote URLs, shell history, or plaintext configs.
+- Separate read-only and write credentials where appropriate.
+- Revoke keys/tokens when devices are lost or personnel leave.
 
-Ví dụ cấu hình Git remote nên dùng hostname chính thức đã được xác minh. Không chấp nhận cảnh báo host key bằng cách tắt kiểm tra toàn cục; cần xác minh fingerprint từ kênh tin cậy.
+Example Git remote configurations should use verified official hostnames. Never suppress host key warnings globally; verify fingerprints via trusted channels.
 
-## 13. IDE, editor và extension
+## 13. IDEs, editors, and extensions
 
-IDE và editor thường có quyền đọc toàn bộ workspace, gọi shell, truy cập network, chạy task và tương tác với Git. Extension có thể chạy code với quyền của user hoặc IDE process.
+IDEs and editors typically hold permissions to read entire workspaces, invoke shells, access networks, run tasks, and interact with Git. Extensions can execute code with the user's or IDE process's privileges.
 
-Cần:
+Requirements:
 
-- Chỉ cài extension từ marketplace hoặc nguồn được phê duyệt.
-- Xác minh publisher, package name, quyền và lịch sử cập nhật.
-- Giới hạn extension theo allowlist cho nhóm dự án nhạy cảm.
-- Gỡ extension không sử dụng và kiểm tra dependency của extension.
-- Review auto-update policy và cách pin version nếu cần.
-- Hạn chế extension có quyền truy cập token, terminal hoặc workspace nếu không cần.
-- Không mở workspace không tin cậy với trust mode cho phép chạy task tự động.
-- Review .vscode/tasks.json, launch config, devcontainer và editor settings trước khi chạy.
-- Tắt hoặc giới hạn telemetry theo chính sách dữ liệu.
-- Không đưa credential vào workspace setting hoặc launch argument.
+- Install extensions only from approved marketplaces or sources.
+- Verify publishers, package names, permissions, and update histories.
+- Restrict extensions by allowlist for sensitive project groups.
+- Uninstall unused extensions and inspect extension dependencies.
+- Review auto-update policies and version pinning where needed.
+- Restrict extensions accessing tokens, terminals, or workspaces if unnecessary.
+- Never open untrusted workspaces in trust modes permitting automatic task execution.
+- Review `.vscode/tasks.json`, launch configs, devcontainers, and editor settings prior to running.
+- Disable or limit telemetry per data policies.
+- Never store credentials in workspace settings or launch arguments.
 
-Workspace trust có thể giúp ngăn task hoặc extension tự động chạy khi mở repository lạ. Tuy nhiên, nó không thay thế review source và extension. File cấu hình dự án có thể chứa command được thực thi khi developer bấm Run hoặc mở task.
+Workspace trust can prevent tasks or extensions from running automatically when opening unfamiliar repositories. However, it does not replace reviewing source and extensions. Project config files can still contain commands executed when a developer clicks Run or opens a task.
 
-## 14. Browser profile và phiên đăng nhập
+## 14. Browser profiles and login sessions
 
-Browser trên workstation thường giữ session của source control, cloud console, ticketing, documentation, package registry và hệ thống quản trị. Cookie hoặc refresh token bị đánh cắp có thể cho phép attacker sử dụng phiên đã đăng nhập.
+Workstation browsers frequently hold active sessions for source control, cloud consoles, ticketing, documentation, package registries, and admin systems. Stolen cookies or refresh tokens let attackers hijack logged-in sessions.
 
-Cần:
+Requirements:
 
-- Tách browser profile công việc và cá nhân.
-- Hạn chế extension browser và quyền đọc site data.
-- Dùng password manager được phê duyệt.
-- Không lưu credential công việc trong profile cá nhân.
-- Bật screen lock và bảo vệ profile theo OS.
-- Xóa session trên thiết bị dùng chung.
-- Dùng phishing-resistant MFA cho hệ thống đặc quyền.
-- Tránh mở link hoặc file không tin cậy trong browser profile có quyền cao.
-- Kiểm tra quyền extension và policy sync.
-- Thu hồi session khi phát hiện thiết bị compromise.
+- Separate work and personal browser profiles.
+- Restrict browser extensions and site-data permissions.
+- Use an approved password manager.
+- Never store work credentials in personal profiles.
+- Enable screen locks and protect profiles per OS.
+- Clear sessions on shared devices.
+- Use phishing-resistant MFA for privileged systems.
+- Avoid opening untrusted links or files in high-privilege browser profiles.
+- Inspect extension permissions and sync policies.
+- Revoke sessions upon detecting device compromise.
 
-Không nên cho browser extension không cần thiết đọc dữ liệu trên mọi site. Extension có quyền đọc và thay đổi nội dung trang có thể truy cập dữ liệu sau khi user đăng nhập, kể cả khi không biết mật khẩu.
+Do not let unnecessary browser extensions read data across all websites. Extensions holding read/modify page permissions can access data after users authenticate, even without knowing passwords.
 
-## 15. Package manager, SDK và dependency trên máy
+## 15. Package managers, SDKs, and local dependencies
 
-Developer thường cài package và toolchain trực tiếp trên workstation. Dependency có thể chạy install script hoặc tải binary, vì vậy cấu hình registry và package source cần được chuẩn hóa.
+Developers frequently install packages and toolchains directly on workstations. Dependencies can execute install scripts or fetch binaries, so registry configurations and package sources must be standardized.
 
-Cần:
+Requirements:
 
-- Dùng registry chính thức hoặc mirror được phê duyệt.
-- Bảo vệ namespace và mapping package nội bộ.
-- Commit lockfile và dùng chế độ locked khi phù hợp.
-- Kiểm tra package name, maintainer và origin trước khi thêm dependency quan trọng.
-- Cập nhật package manager, SDK và compiler.
-- Hạn chế global package hoặc tool không có owner.
-- Chạy install script trong môi trường có quyền tối thiểu.
-- Không cấp production secret trong lúc cài dependency.
-- Kiểm tra checksum, signature hoặc provenance theo khả năng ecosystem.
-- Xóa cache hoặc quarantine package khi phát hiện compromise.
+- Use official registries or approved mirrors.
+- Protect internal package namespaces and mappings.
+- Commit lockfiles and use locked modes where appropriate.
+- Inspect package names, maintainers, and origins before adding critical dependencies.
+- Keep package managers, SDKs, and compilers updated.
+- Restrict global packages or unowned tools.
+- Run install scripts in least-privilege environments.
+- Never provision production secrets during dependency installation.
+- Verify checksums, signatures, or provenance per ecosystem capabilities.
+- Purge caches or quarantine packages when compromise is discovered.
 
-Cấu hình trên workstation nên tương thích với CI để tránh việc local build lấy package từ nguồn khác. Tuy vậy, không sao chép token publish production vào cấu hình global chỉ để tiện phát triển.
+Workstation configurations should match CI to prevent local builds from pulling packages from different sources. Even so, never copy production publish tokens into global configs merely for local convenience.
 
-## 16. Secret management và dữ liệu credential local
+## 16. Secret management and local credential data
 
-Workstation có thể chứa API token, cloud credential, SSH key, certificate, signing key, database password và file .env. Secret local thường bị sao chép qua backup, sync, screenshot, terminal history hoặc log.
+Workstations can hold API tokens, cloud credentials, SSH keys, certificates, signing keys, database passwords, and `.env` files. Local secrets often leak via backups, sync, screenshots, terminal history, or logs.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên SSO, workload identity và credential ngắn hạn.
-- Lưu secret trong OS credential store hoặc secret manager.
-- Không đặt secret trong source, workspace setting hoặc file được commit.
-- Dùng .gitignore và secret scanning như lớp hỗ trợ, không phải biện pháp duy nhất.
-- Tách secret development khỏi staging và production.
-- Không tải production secret xuống máy nếu không có nhu cầu được duyệt.
-- Hạn chế quyền file và thư mục chứa credential.
-- Tránh ghi secret vào command line, shell history, debug log hoặc crash dump.
-- Xoay vòng credential sau khi nghi ngờ lộ.
-- Xóa secret cache khi kết thúc dự án hoặc thu hồi thiết bị.
+- Prefer SSO, workload identities, and short-lived credentials.
+- Store secrets in OS credential stores or secret managers.
+- Never place secrets in source, workspace settings, or committed files.
+- Use `.gitignore` and secret scanning as supporting layers, never as the sole defense.
+- Separate development secrets from staging and production.
+- Never download production secrets to machines without approved need.
+- Restrict file and directory permissions holding credentials.
+- Avoid recording secrets in command lines, shell history, debug logs, or crash dumps.
+- Rotate credentials after suspected exposure.
+- Purge secret caches when projects end or devices are returned.
 
-Ví dụ .gitignore có thể loại trừ file cấu hình local:
+An example `.gitignore` can exclude local configuration files:
 
 ~~~gitignore
 .env
@@ -317,305 +317,305 @@ secrets/
 .local/
 ~~~
 
-Đây chỉ là ví dụ; cần điều chỉnh để không loại trừ certificate hoặc fixture hợp lệ của dự án. .gitignore không ngăn file đã được track tiếp tục được commit và không thay thế secret scanning hoặc kiểm soát quyền.
+This is an example only; adjust so valid project certificates or fixtures are not excluded. `.gitignore` does not stop already-tracked files from continuing to be committed and does not replace secret scanning or access controls.
 
-## 17. Shell, terminal và script execution
+## 17. Shells, terminals, and script execution
 
-Shell là công cụ mạnh để chạy build, deploy, quản trị cloud và thay đổi file. Script tải từ Internet hoặc lệnh copy từ issue/chat có thể thực thi với quyền của developer.
+Shells are powerful tools for running builds, deploys, cloud administration, and file modifications. Scripts downloaded from the Internet or commands pasted from issues/chat execute with developer privileges.
 
-Cần:
+Requirements:
 
-- Dùng shell và toolchain được quản lý.
-- Review script trước khi chạy, nhất là lệnh có quyền admin.
-- Xác minh nguồn và checksum của script/binary tải xuống.
-- Tránh chạy lệnh từ clipboard hoặc web page mà không hiểu tác động.
-- Không pipe nội dung tải từ Internet trực tiếp vào shell trong môi trường đặc quyền.
-- Dùng execution policy và script signing theo nền tảng khi phù hợp.
-- Bật logging/audit phù hợp mà không ghi secret.
-- Hạn chế quyền của terminal process.
-- Tách profile shell công việc và cá nhân nếu cần.
-- Xác minh working directory và target trước lệnh xóa, reset hoặc overwrite.
+- Use managed shells and toolchains.
+- Review scripts before running, especially commands with admin rights.
+- Verify sources and checksums of downloaded scripts/binaries.
+- Avoid running commands from clipboards or web pages without understanding impact.
+- Never pipe Internet-fetched content directly into shells in privileged environments.
+- Enforce platform execution policies and script signing where appropriate.
+- Enable appropriate logging/auditing without logging secrets.
+- Limit terminal process privileges.
+- Separate work and personal shell profiles if needed.
+- Verify working directory and target prior to delete, reset, or overwrite commands.
 
-Lệnh có thể ảnh hưởng nhiều repository hoặc cloud resource dù được chạy từ workstation. Với thao tác phá hủy, cần xem lại target, environment và phạm vi trước khi thực thi; dùng plan/dry-run khi công cụ hỗ trợ.
+Commands run from a workstation can impact numerous repositories or cloud resources. For destructive operations, verify target, environment, and scope before executing; use plan/dry-run where tools support it.
 
-## 18. Container, VM, WSL và local development environment
+## 18. Containers, VMs, WSL, and local development environments
 
-Container, VM và WSL giúp tái tạo môi trường nhưng cũng tạo thêm ranh giới và dịch vụ. Cần xác định host nào điều khiển guest, nơi lưu image/volume và credential nào được mount.
+Containers, VMs, and WSL help reproduce environments while introducing additional boundaries and services. Identify which host controls which guest, where images/volumes reside, and which credentials are mounted.
 
-Cần:
+Requirements:
 
-- Cập nhật container runtime, VM software và WSL.
-- Không mount Docker socket vào container không tin cậy.
-- Hạn chế privileged container, host network và host path.
-- Không mount toàn bộ home directory hoặc SSH directory nếu không cần.
-- Dùng image từ registry được phê duyệt và pin digest.
-- Không đưa secret vào image layer hoặc build argument dễ lưu lại.
-- Giới hạn port publish và bind local-only khi phù hợp.
-- Tách volume dữ liệu nhạy cảm khỏi workspace chia sẻ.
-- Cấu hình network giữa host và guest theo nhu cầu.
-- Kiểm tra VM snapshot, shared clipboard, shared folder và guest integration.
+- Keep container runtimes, VM software, and WSL updated.
+- Never mount the Docker socket into untrusted containers.
+- Restrict privileged containers, host networking, and host paths.
+- Avoid mounting entire home directories or SSH directories unnecessarily.
+- Use images from approved registries and pin digests.
+- Never place secrets in image layers or retained build arguments.
+- Restrict published ports and bind local-only where appropriate.
+- Separate sensitive data volumes from shared workspaces.
+- Configure host-guest networking per need.
+- Inspect VM snapshots, shared clipboards, shared folders, and guest integrations.
 
-Docker daemon hoặc container runtime có thể có quyền cao trên host. Người có quyền điều khiển daemon thường có khả năng truy cập filesystem hoặc process của host tùy cấu hình. Cần coi quyền runtime là một quyền đặc biệt, không chỉ là quyền chạy ứng dụng.
+Docker daemons or container runtimes can wield high host privileges. Users controlling the daemon can typically access host filesystems or processes depending on configuration. Treat runtime privileges as privileged rights, not merely application execution.
 
-## 19. Local service, database và debugger
+## 19. Local services, databases, and debuggers
 
-Developer có thể chạy web server, database, message broker, cache, debugger hoặc admin UI trên workstation. Những dịch vụ này có thể chứa dữ liệu test và không được thiết kế để public exposure.
+Developers may run web servers, databases, message brokers, caches, debuggers, or admin UIs on workstations. These services may hold test data and are not designed for public exposure.
 
-Cần:
+Requirements:
 
-- Inventory port và process đang listen.
-- Bind service vào loopback nếu chỉ cần truy cập local.
-- Bật authentication cho database, broker và admin UI.
-- Không dùng default password hoặc anonymous access.
-- Giới hạn firewall source và port.
-- Tắt debugger remote hoặc chỉ bind vào interface được bảo vệ.
-- Không expose development server qua tunnel công khai nếu chưa có approval.
-- Dùng dữ liệu test giả hoặc đã được làm sạch.
-- Cập nhật local service và image.
-- Xóa dữ liệu, volume và credential khi kết thúc dự án.
+- Inventory listening ports and processes.
+- Bind services to loopback if only local access is required.
+- Enable authentication on databases, brokers, and admin UIs.
+- Never use default passwords or anonymous access.
+- Restrict firewall sources and ports.
+- Disable remote debuggers or bind only to protected interfaces.
+- Never expose local development servers via public tunnels without approval.
+- Use synthetic or sanitized test data.
+- Keep local services and images updated.
+- Delete data, volumes, and credentials when projects finish.
 
-Localhost không phải ranh giới tuyệt đối nếu browser, plugin, process khác hoặc malware trên cùng máy có thể gửi request. Service nhạy cảm vẫn cần authentication và CSRF protection nếu có HTTP interface.
+`localhost` is not an absolute boundary if browsers, plugins, other processes, or malware on the same machine can send requests. Sensitive services still require authentication and CSRF protections if exposing HTTP interfaces.
 
-## 20. Dữ liệu development và test
+## 20. Development and test data
 
-Workstation có thể chứa bản sao database, file khách hàng, production log hoặc dữ liệu dùng để tái hiện sự cố. Dữ liệu thật trên máy developer làm tăng số điểm có thể truy cập và khó kiểm soát retention.
+Workstations may hold database copies, customer files, production logs, or incident reproduction data. Real data on developer machines multiplies access points and complicates retention.
 
-Cần:
+Requirements:
 
-- Ưu tiên synthetic hoặc masked data.
-- Chỉ cấp production data khi có mục đích và approval cụ thể.
-- Giảm field và record theo nhu cầu debug.
-- Mã hóa file và database local.
-- Không đồng bộ dữ liệu nhạy cảm sang personal cloud hoặc removable media.
-- Giới hạn quyền truy cập thư mục và backup.
-- Xác định retention và xóa dữ liệu sau khi hoàn thành công việc.
-- Không đưa dữ liệu thật vào test fixture, screenshot hoặc bug report.
-- Redact PII, token và payment data trước khi chia sẻ.
-- Ghi nhận nguồn, owner và classification của dataset.
+- Prefer synthetic or masked data.
+- Grant production data only with specific purpose and approval.
+- Minimize fields and records to debugging needs.
+- Encrypt local files and databases.
+- Never sync sensitive data to personal clouds or removable media.
+- Restrict directory and backup access permissions.
+- Define retention and delete data once work finishes.
+- Never put real data into test fixtures, screenshots, or bug reports.
+- Redact PII, tokens, and payment data before sharing.
+- Record dataset source, owner, and classification.
 
-Masking cần bảo toàn đặc tính cần kiểm thử nhưng không thể khôi phục danh tính thực tế. Với dữ liệu có cấu trúc liên kết nhiều bảng, cần dùng phương pháp nhất quán để tránh tái nhận diện qua join hoặc quasi-identifier.
+Masking must preserve properties needed for testing while preventing reconstruction of real identities. For multi-table relational data, apply consistent methods to avoid re-identification via joins or quasi-identifiers.
 
-## 21. File sync, backup và removable media
+## 21. File sync, backups, and removable media
 
-File sync và backup giúp phục hồi source, nhưng có thể sao chép credential và dữ liệu ra nhiều nơi. Removable media có thể bị mất hoặc dùng để đưa malware vào workstation.
+File sync and backups aid source recovery, yet can replicate credentials and data broadly. Removable media can be lost or introduce malware onto workstations.
 
-Cần:
+Requirements:
 
-- Dùng backup/sync được tổ chức phê duyệt.
-- Mã hóa dữ liệu backup và giới hạn người có quyền restore.
-- Không đồng bộ thư mục secret, credential store hoặc dữ liệu nhạy cảm ngoài policy.
-- Kiểm soát USB storage và thiết bị ngoại vi theo risk.
-- Quét removable media trước khi sử dụng.
-- Không dùng USB không rõ nguồn gốc.
-- Có quy trình báo mất thiết bị và xóa từ xa nếu hỗ trợ.
-- Kiểm tra retention và deletion của backup.
-- Bảo vệ recovery key độc lập.
-- Xác minh restore không đưa malware hoặc file cấu hình cũ trở lại.
+- Use organization-approved backups/sync.
+- Encrypt backup data and restrict restore permissions.
+- Never sync secret directories, credential stores, or sensitive data out-of-policy.
+- Control USB storage and peripherals per risk.
+- Scan removable media before use.
+- Never use unknown-origin USB drives.
+- Maintain lost-device reporting and remote wipe procedures where supported.
+- Check backup retention and deletion.
+- Protect recovery keys independently.
+- Verify restores do not reintroduce malware or stale configs.
 
-Không coi cloud sync cá nhân là backup được quản lý. Khi thiết bị bị compromise, attacker có thể truy cập thư mục đã đồng bộ hoặc dùng token sync để tải thêm dữ liệu.
+Never treat personal cloud sync as managed backup. Upon device compromise, attackers can access synced folders or abuse sync tokens to exfiltrate further data.
 
-## 22. Build, signing và artifact trên workstation
+## 22. Building, signing, and artifacts on workstations
 
-Một số quy trình cho phép developer build artifact hoặc ký package trực tiếp trên workstation. Đây là điểm rủi ro vì máy có thể không có cùng kiểm soát như CI runner.
+Some workflows permit developers to build artifacts or sign packages directly on workstations. This introduces risk because machines lack the controls of CI runners.
 
-Cần:
+Requirements:
 
-- Ưu tiên build release trong CI runner được quản lý.
-- Không lưu production signing key trên workstation thông thường.
-- Dùng remote signing service hoặc HSM/KMS khi phù hợp.
-- Nếu ký local là bắt buộc, bảo vệ key bằng hardware-backed storage và approval.
-- Gắn artifact với source commit, toolchain và build evidence.
-- Kiểm tra artifact digest trước khi publish.
-- Không dùng binary build local thay cho artifact đã qua pipeline nếu policy không cho phép.
-- Tách quyền phát triển khỏi quyền release.
-- Audit signing và publish operation.
-- Xác minh nguồn artifact trong quá trình promotion.
+- Prefer release builds inside managed CI runners.
+- Never store production signing keys on regular workstations.
+- Use remote signing services or HSM/KMS where appropriate.
+- If local signing is mandatory, protect keys with hardware-backed storage and approvals.
+- Bind artifacts to source commits, toolchains, and build evidence.
+- Verify artifact digests before publishing.
+- Prohibit substituting locally built binaries for pipeline artifacts unless policy explicitly allows.
+- Separate development privileges from release privileges.
+- Audit signing and publish operations.
+- Verify artifact origin during promotion.
 
-Build trên workstation có thể hữu ích cho development, nhưng release artifact cần nguồn gốc có thể truy xuất và kiểm chứng. Một máy developer bị compromise không nên có khả năng âm thầm phát hành artifact được tin cậy.
+Workstation builds are useful for development, yet release artifacts demand traceable, verifiable origins. A compromised developer machine must not be able to silently release trusted artifacts.
 
-## 23. Physical security và môi trường làm việc
+## 23. Physical security and work environments
 
-Workstation có thể bị truy cập trực tiếp khi để không khóa, làm việc tại nơi công cộng hoặc dùng chung thiết bị. Physical access có thể giúp attacker lấy dữ liệu, cắm thiết bị hoặc khởi động từ môi trường khác nếu boot protection yếu.
+Workstations face physical access risks when left unlocked, used in public spaces, or shared. Physical access can let attackers extract data, plug in devices, or boot alternate environments if boot protection is weak.
 
-Cần:
+Requirements:
 
-- Khóa màn hình tự động khi không sử dụng.
-- Không để thiết bị không giám sát ở nơi công cộng.
-- Bảo vệ laptop khi di chuyển và lưu trữ.
-- Không để recovery key hoặc mật khẩu cùng thiết bị.
-- Dùng privacy screen ở môi trường có dữ liệu nhạy cảm nếu phù hợp.
-- Không cắm thiết bị USB không rõ nguồn.
-- Bảo vệ BIOS/UEFI setting và boot order.
-- Báo mất thiết bị ngay để revoke session và remote wipe nếu có thể.
-- Tuân thủ quy định về làm việc từ xa và khu vực hạn chế.
-- Không dùng tài khoản admin chung khi hỗ trợ kỹ thuật.
+- Enforce automatic screen locking on idle.
+- Never leave devices unattended in public places.
+- Protect laptops during transit and storage.
+- Never keep recovery keys or passwords alongside devices.
+- Use privacy screens in environments involving sensitive data where appropriate.
+- Never plug in USB devices from unknown sources.
+- Protect BIOS/UEFI settings and boot order.
+- Report lost devices immediately to revoke sessions and initiate remote wipe if possible.
+- Follow policies for remote work and restricted areas.
+- Never use shared admin accounts during technical support.
 
-Remote wipe có giới hạn nếu máy đang offline hoặc ổ đĩa chưa được quản lý. Mã hóa ổ đĩa và khả năng thu hồi identity là lớp bảo vệ quan trọng ngay cả khi xóa từ xa chưa thực hiện được.
+Remote wipe has limitations if machines are offline or unmanaged. Disk encryption and rapid identity revocation remain vital defenses even before remote wipe executes.
 
-## 24. Monitoring và audit workstation
+## 24. Workstation monitoring and auditing
 
-Telemetry từ workstation giúp phát hiện credential theft, process bất thường, cài phần mềm trái phép và truy cập hệ thống ngoài hành vi thường lệ.
+Workstation telemetry detects credential theft, anomalous processes, unauthorized software, and out-of-pattern system access.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- EDR bị tắt, mất heartbeat hoặc tamper event.
-- Local admin group thay đổi.
-- Cài extension, driver hoặc remote access tool mới.
-- Process truy cập credential store, browser profile hoặc SSH key bất thường.
-- Token hoặc credential dùng từ thiết bị/địa chỉ không quen thuộc.
-- Push code hoặc publish package ngoài lịch và workflow.
-- Kết nối tới endpoint registry, cloud hoặc domain không được duyệt.
-- Local service mới mở port hoặc bind vào mọi interface.
-- Disk encryption, Secure Boot hoặc firewall bị tắt.
-- Thiết bị lâu không patch hoặc không còn compliance.
-- Dữ liệu lớn được copy sang USB hoặc cloud sync ngoài policy.
+- EDR disabled, lost heartbeats, or tamper events.
+- Local admin group modifications.
+- New extensions, drivers, or remote access tools installed.
+- Unusual processes accessing credential stores, browser profiles, or SSH keys.
+- Tokens or credentials used from unfamiliar devices/addresses.
+- Code pushes or package publishes outside schedules and workflows.
+- Connections to unapproved registry, cloud, or domain endpoints.
+- New local services opening ports or binding all interfaces.
+- Disk encryption, Secure Boot, or firewalls disabled.
+- Devices long unpatched or falling out of compliance.
+- Large data transfers to USB or out-of-policy cloud sync.
 
-Audit nên ghi device ID, user, process, action, destination, timestamp và kết quả. Không thu thập nội dung cá nhân vượt quá mục đích bảo mật và chính sách quyền riêng tư. Phân biệt telemetry bảo mật với giám sát hiệu suất và giới hạn quyền truy cập dữ liệu telemetry.
+Audits should record device ID, user, process, action, destination, timestamp, and outcome. Avoid collecting personal content beyond security needs and privacy policies. Separate security telemetry from performance monitoring and restrict telemetry access.
 
-## 25. Onboarding, thay đổi vai trò và offboarding
+## 25. Onboarding, role changes, and offboarding
 
-Workstation security là vòng đời liên tục. Quyền và phần mềm cần thay đổi khi nhân sự tham gia, đổi nhóm, chuyển dự án hoặc rời tổ chức.
+Workstation security is an ongoing lifecycle. Permissions and software must adjust when staff join, switch teams, change projects, or leave.
 
 **Onboarding:**
 
-- Cấp thiết bị từ nguồn được quản lý và enroll vào MDM/UEM.
-- Áp dụng baseline OS, encryption, EDR và firewall.
-- Cấp identity và quyền theo vai trò.
-- Cài IDE, SDK và extension được phê duyệt.
-- Cấu hình registry, source control và secret manager.
-- Hướng dẫn xử lý dữ liệu, credential và báo cáo sự cố.
-- Xác minh compliance trước khi truy cập hệ thống nhạy cảm.
+- Issue devices from managed sources and enroll in MDM/UEM.
+- Apply OS, encryption, EDR, and firewall baselines.
+- Provision role-based identities and permissions.
+- Install approved IDEs, SDKs, and extensions.
+- Configure registries, source control, and secret managers.
+- Train on data handling, credentials, and incident reporting.
+- Verify compliance prior to sensitive system access.
 
-**Role change:**
+**Role changes:**
 
-- Review repository, cloud, registry và production access.
-- Thu hồi quyền không còn cần.
-- Xóa credential, clone hoặc dataset không còn thuộc phạm vi.
-- Cập nhật group, device policy và privileged access.
+- Review repository, cloud, registry, and production access.
+- Revoke unneeded privileges.
+- Purge out-of-scope credentials, clones, or datasets.
+- Update groups, device policies, and privileged access.
 
 **Offboarding:**
 
-- Thu hồi SSO session, refresh token, SSH key, API token và certificate.
-- Disable account và xóa quyền repository/cloud/CI.
-- Thu hồi quyền remote access và VPN.
-- Thu hồi hoặc xóa dữ liệu theo policy.
-- Thu hồi thiết bị, kiểm tra asset và thực hiện wipe/reimage.
-- Bảo toàn dữ liệu công việc cần bàn giao theo quy trình.
-- Xác nhận credential không còn trong backup, cache hoặc automation.
+- Revoke SSO sessions, refresh tokens, SSH keys, API tokens, and certificates.
+- Disable accounts and strip repository/cloud/CI permissions.
+- Revoke remote access and VPN permissions.
+- Retrieve or delete data per policy.
+- Recover hardware, inspect assets, and wipe/reimage.
+- Preserve required handover work data per procedure.
+- Verify credentials do not linger in backups, caches, or automation.
 
-Không chỉ disable tài khoản chính rồi kết luận offboarding hoàn tất. Token, SSH key, cloud credential và session có thể còn hiệu lực ở hệ thống khác.
+Never merely disable the primary account and assume offboarding is complete. Tokens, SSH keys, cloud credentials, and sessions may still remain valid elsewhere.
 
-## 26. Kiểm thử baseline workstation
+## 26. Testing workstation baselines
 
-Kiểm thử nên xác minh cấu hình thực tế và đường truy cập, không chỉ kiểm tra policy đã được khai báo.
+Testing should verify live configurations and access paths, not merely declared policies.
 
-Các nhóm kiểm tra:
+Verification categories:
 
-1. **Inventory:** thiết bị và phần mềm xuất hiện trong hệ thống quản lý.
-2. **Patch:** OS, browser, IDE, SDK và driver còn được hỗ trợ.
-3. **Privilege:** tài khoản hằng ngày không có local admin không cần thiết.
-4. **Disk protection:** encryption, Secure Boot và recovery key escrow hoạt động.
-5. **Endpoint protection:** EDR hoạt động và gửi telemetry.
-6. **Firewall:** inbound rule và local listener đúng baseline.
-7. **Identity:** MFA, SSO, device compliance và session revocation được áp dụng.
-8. **Source control:** credential an toàn, host verification và branch protection.
-9. **IDE:** extension allowlist, workspace trust và task execution được kiểm soát.
-10. **Secrets:** secret scan, credential store và file permission được kiểm tra.
-11. **Containers/VM:** daemon, mount, network và privileged mode bị giới hạn.
-12. **Local services:** database, debugger và dev server không public ngoài ý muốn.
-13. **Data handling:** dữ liệu test đã được mask và local retention rõ ràng.
-14. **Remote access:** VPN, SSH, RDP và proxy theo policy.
-15. **Incident readiness:** có thể khóa session, revoke credential và isolate device.
-16. **Recovery:** có thể restore dữ liệu công việc mà không khôi phục secret hoặc malware.
+1. **Inventory:** devices and software appear in management systems.
+2. **Patching:** OS, browsers, IDEs, SDKs, and drivers are supported and patched.
+3. **Privileges:** daily accounts lack unnecessary local admin rights.
+4. **Disk protection:** encryption, Secure Boot, and recovery key escrow operate properly.
+5. **Endpoint protection:** EDR runs and reports telemetry.
+6. **Firewalls:** inbound rules and local listeners match baselines.
+7. **Identity:** MFA, SSO, device compliance, and session revocation are enforced.
+8. **Source control:** secure credentials, host verification, and branch protections.
+9. **IDEs:** extension allowlists, workspace trust, and task execution are controlled.
+10. **Secrets:** secret scans, credential stores, and file permissions are verified.
+11. **Containers/VMs:** daemons, mounts, networks, and privileged modes are restricted.
+12. **Local services:** local databases, debuggers, and dev servers are not accidentally public.
+13. **Data handling:** test data is masked and local retention is clear.
+14. **Remote access:** VPN, SSH, RDP, and proxies follow policy.
+15. **Incident readiness:** ability to lock sessions, revoke credentials, and isolate devices.
+16. **Recovery:** ability to restore work data without restoring secrets or malware.
 
-Kết quả cần ghi device class, baseline version, thời điểm, control pass/fail và exception. Với workstation đặc quyền, kiểm tra định kỳ và continuous compliance nên chặt hơn.
+Document device class, baseline version, timestamp, pass/fail controls, and exceptions. For privileged workstations, enforce tighter periodic checks and continuous compliance.
 
-## 27. Incident response khi workstation bị compromise hoặc thất lạc
+## 27. Incident response for compromised or lost workstations
 
-Khi nghi workstation bị malware, mất thiết bị hoặc credential bị lộ, cần xử lý cả endpoint lẫn danh tính có thể truy cập từ đó.
+When workstation malware, device loss, or credential exposure is suspected, address both the endpoint and all identities accessible from it.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định device ID, user, thời điểm, network và dấu hiệu ban đầu.
-2. Cô lập thiết bị khỏi mạng theo playbook nhưng bảo toàn bằng chứng cần thiết.
-3. Thu hồi session, refresh token, SSH key, API token và certificate có nguy cơ.
-4. Kiểm tra source control, registry, cloud, CI và remote access audit.
-5. Xác định repository, package, artifact, dữ liệu test và secret có thể đã bị truy cập.
-6. Kiểm tra commit, branch, release và build có dấu hiệu thay đổi trái phép.
-7. Rotate credential bị lộ và kiểm tra token reuse.
-8. Bảo toàn disk image, EDR telemetry và log theo quy trình điều tra.
-9. Reimage hoặc thay thiết bị từ baseline đáng tin cậy khi cần.
-10. Khôi phục source và dữ liệu từ nguồn đã xác minh; không phục hồi secret cũ một cách tự động.
-11. Cấp lại quyền theo least privilege sau khi posture đạt yêu cầu.
-12. Cập nhật detection, baseline và đào tạo theo nguyên nhân sự cố.
+1. Identify device ID, user, timestamp, network, and initial indicators.
+2. Isolate the device from the network per playbook while preserving needed evidence.
+3. Revoke at-risk sessions, refresh tokens, SSH keys, API tokens, and certificates.
+4. Inspect source control, registry, cloud, CI, and remote access audits.
+5. Determine which repositories, packages, artifacts, test data, and secrets may have been accessed.
+6. Inspect commits, branches, releases, and builds for unauthorized edits.
+7. Rotate exposed credentials and check for token reuse.
+8. Preserve disk images, EDR telemetry, and logs per forensic procedures.
+9. Reimage or replace devices from trusted baselines when needed.
+10. Restore source and data from verified origins; never automatically restore old secrets.
+11. Re-grant least-privilege permissions after posture checks pass.
+12. Update detections, baselines, and training based on root cause.
 
-Không chỉ chạy antivirus rồi cho máy trở lại truy cập production. Nếu attacker đã lấy token hoặc SSH key, credential có thể tiếp tục bị sử dụng từ một thiết bị khác. Cần revoke và kiểm tra hoạt động sau thời điểm compromise.
+Never merely run antivirus and immediately restore production access. If attackers extracted tokens or SSH keys, credentials can continue working from other devices. Revoke credentials and audit activity occurring after the compromise point.
 
-## 28. Chỉ số quản lý workstation security
+## 28. Workstation security management metrics
 
-Có thể theo dõi:
+Track:
 
-- **Tỷ lệ workstation có inventory và owner:** đo độ bao phủ tài sản.
-- **Tỷ lệ thiết bị compliant với baseline:** gồm OS, encryption, EDR và firewall.
-- **Tỷ lệ thiết bị có full-disk encryption và Secure Boot:** bảo vệ dữ liệu khi mất máy.
-- **Số workstation có local admin thường trực:** theo dõi đặc quyền.
-- **Tỷ lệ thiết bị được vá trong SLA:** đo mức độ cập nhật.
-- **Tỷ lệ EDR heartbeat khỏe mạnh:** đo coverage phát hiện.
-- **Tỷ lệ workstation đặc quyền dùng phishing-resistant MFA:** giảm account takeover.
-- **Số extension hoặc ứng dụng ngoài allowlist:** theo dõi software exposure.
-- **Số secret được phát hiện trong workspace hoặc commit:** đo hygiene và rò rỉ.
-- **Số local service mở port ngoài baseline:** theo dõi network exposure.
-- **Thời gian revoke credential sau mất máy/incident:** đo phản ứng.
-- **Tỷ lệ offboarding hoàn tất credential/device checklist:** giảm quyền tồn dư.
+- **Percentage of workstations inventoried and owned:** measures asset coverage.
+- **Percentage of devices compliant with baseline:** covers OS, encryption, EDR, and firewalls.
+- **Percentage of devices with full-disk encryption and Secure Boot:** protects data on device loss.
+- **Count of workstations with standing local admin:** tracks standing privileges.
+- **Percentage of devices patched within SLA:** measures currency.
+- **Percentage of healthy EDR heartbeats:** measures detection coverage.
+- **Percentage of privileged workstations using phishing-resistant MFA:** reduces account takeover.
+- **Count of non-allowlisted extensions or apps:** tracks software exposure.
+- **Count of secrets detected in workspaces or commits:** measures hygiene and leakage.
+- **Count of local services listening outside baseline:** tracks network exposure.
+- **Time to revoke credentials after device loss/incident:** measures responsiveness.
+- **Percentage of offboardings completing credential/device checklists:** reduces lingering privileges.
 
-Không dùng một điểm compliance tổng hợp để che giấu control quan trọng bị lỗi. Một thiết bị có EDR nhưng không mã hóa ổ đĩa hoặc có quyền admin quá rộng vẫn có thể là rủi ro cao.
+Never let a composite compliance score hide a critical control failure. A device running EDR yet lacking disk encryption or holding broad admin rights remains high risk.
 
-## 29. Sai lầm thường gặp
+## 29. Common mistakes
 
-- **Coi workstation là thiết bị cá nhân thông thường:** bỏ qua quyền truy cập source, cloud và CI.
-- **Dùng local admin hằng ngày:** tăng tác động của malware và script.
-- **Chỉ bật MFA:** bỏ qua token theft và session hijacking.
-- **Không mã hóa ổ đĩa:** dữ liệu có thể bị đọc khi thiết bị mất.
-- **Cài extension tùy ý:** mở rộng quyền đọc source và session.
-- **Dùng chung SSH key hoặc API token:** khó truy vết và thu hồi.
-- **Để production secret trên máy:** tăng phạm vi khi workstation bị compromise.
-- **Mở dev server trên mọi interface:** tạo dịch vụ có thể truy cập từ mạng khác.
-- **Mount Docker socket hoặc host path rộng:** mở đường kiểm soát host.
-- **Tin .gitignore là đủ:** file đã track hoặc secret trong lịch sử vẫn tồn tại.
-- **Cài package không kiểm tra nguồn:** có thể chạy script độc hại.
-- **Dùng cloud sync cá nhân:** sao chép source và dữ liệu ra ngoài kiểm soát.
-- **Không audit extension và software change:** bỏ sót thay đổi tạo entry point mới.
-- **Chỉ disable account khi offboarding:** credential và session khác vẫn còn hiệu lực.
-- **Cho máy trở lại sau khi quét malware:** không đánh giá token và key đã bị lấy.
-- **Dùng workstation thông thường để ký release:** làm yếu trust của artifact.
+- **Treating workstations as ordinary personal PCs:** ignores their access to source, cloud, and CI.
+- **Using local admin daily:** amplifies malware and malicious script impact.
+- **Enabling MFA alone:** ignores token theft and session hijacking.
+- **Skipping disk encryption:** data is readable upon device loss.
+- **Installing arbitrary extensions:** expands access to source and sessions.
+- **Sharing SSH keys or API tokens:** impedes tracing and revocation.
+- **Storing production secrets on machines:** enlarges compromise impact.
+- **Binding dev servers to all interfaces:** exposes services to other networks.
+- **Mounting Docker sockets or broad host paths:** opens host control paths.
+- **Treating `.gitignore` as sufficient:** already-tracked files and history secrets persist.
+- **Installing packages without verifying origin:** can run malicious scripts.
+- **Using personal cloud sync:** copies source and data out of governance.
+- **Failing to audit extension and software changes:** misses newly introduced entry points.
+- **Only disabling accounts at offboarding:** other credentials and sessions remain active.
+- **Returning machines to service after malware scans:** ignores stolen tokens and keys.
+- **Using ordinary workstations to sign releases:** weakens artifact trust.
 
-## 30. Checklist thực hành
+## 30. Practical checklist
 
-Khi thiết kế hoặc rà soát Developer workstation, hãy kiểm tra:
+When designing or reviewing developer workstations, check:
 
-- [ ] Mọi workstation, VM và remote development host có owner và inventory không?
-- [ ] OS, firmware, browser, IDE và SDK còn được hỗ trợ và vá theo SLA không?
-- [ ] Baseline hệ điều hành, firewall và application control được quản lý tập trung không?
-- [ ] Tài khoản hằng ngày không có local admin hoặc sudo rộng không cần thiết không?
-- [ ] MFA/SSO, device posture và session revocation được áp dụng không?
-- [ ] Secure Boot, TPM và full-disk encryption được bật và kiểm tra không?
-- [ ] Recovery key được lưu độc lập và có quy trình khôi phục không?
-- [ ] EDR hoạt động, có tamper protection và telemetry không?
-- [ ] VPN, proxy, SSH, RDP và remote access chỉ mở theo nhu cầu không?
-- [ ] Host firewall chặn inbound không cần thiết và local service bind đúng interface không?
-- [ ] Source control credential, SSH key và signing key được bảo vệ riêng không?
-- [ ] IDE/editor extension có nguồn, publisher và allowlist rõ ràng không?
-- [ ] Workspace task, devcontainer và script của repository được review trước khi chạy không?
-- [ ] Package manager dùng registry chuẩn, lockfile và kiểm tra package origin không?
-- [ ] Secret được lấy từ secret manager, có scope/expiry và không nằm trong source/log không?
-- [ ] Shell script và binary tải về được xác minh trước khi thực thi không?
-- [ ] Container/VM/WSL không có privileged mount, socket hoặc network vượt nhu cầu không?
-- [ ] Database, debugger và dev server local có authentication và giới hạn exposure không?
-- [ ] Dữ liệu development/test được synthetic hoặc masked và có retention không?
-- [ ] Backup/sync/removable media được mã hóa và theo policy không?
-- [ ] Build release và signing được thực hiện trong môi trường được kiểm soát không?
-- [ ] Có audit cho privilege elevation, extension/software change và truy cập nhạy cảm không?
-- [ ] Có quy trình onboarding, role change, offboarding và device disposal không?
-- [ ] Có playbook cô lập thiết bị, revoke session/key và kiểm tra hoạt động sau compromise không?
+- [ ] Do all workstations, VMs, and remote development hosts have owners and inventory records?
+- [ ] Are OSes, firmware, browsers, IDEs, and SDKs supported and patched within SLA?
+- [ ] Are OS, firewall, and application control baselines centrally managed?
+- [ ] Do daily accounts lack unnecessary local admin or broad `sudo`?
+- [ ] Are MFA/SSO, device posture, and session revocation enforced?
+- [ ] Are Secure Boot, TPM, and full-disk encryption enabled and verified?
+- [ ] Are recovery keys stored independently with tested recovery workflows?
+- [ ] Is EDR active with tamper protection and telemetry?
+- [ ] Are VPN, proxies, SSH, RDP, and remote access open strictly per need?
+- [ ] Do host firewalls block unneeded inbound traffic and local services bind proper interfaces?
+- [ ] Are source control credentials, SSH keys, and signing keys protected individually?
+- [ ] Do IDE/editor extensions have clear origins, publishers, and allowlists?
+- [ ] Are workspace tasks, devcontainers, and repository scripts reviewed before execution?
+- [ ] Do package managers use standard registries, lockfiles, and package origin checks?
+- [ ] Are secrets fetched from secret managers with scopes/expiries and absent from source/logs?
+- [ ] Are downloaded shell scripts and binaries verified prior to execution?
+- [ ] Do containers/VMs/WSL avoid unnecessary privileged mounts, sockets, or networking?
+- [ ] Do local databases, debuggers, and dev servers enforce authentication and exposure limits?
+- [ ] Is development/test data synthetic or masked with defined retention?
+- [ ] Are backups/sync/removable media encrypted and governed by policy?
+- [ ] Are release builds and signing performed in controlled environments?
+- [ ] Do audits log privilege elevation, extension/software changes, and sensitive accesses?
+- [ ] Do onboarding, role change, offboarding, and device disposal workflows exist?
+- [ ] Do playbooks cover device isolation, session/key revocation, and post-compromise investigation?
 
-Developer workstation là điểm nối giữa con người, source code, dependency, credential và hệ thống phát hành. Khi thiết bị được kiểm kê, baseline được áp dụng, quyền admin được giới hạn, danh tính và secret được bảo vệ, extension và công cụ được kiểm soát, network exposure được thu hẹp, dữ liệu local được quản lý và credential có thể thu hồi nhanh, tổ chức sẽ giảm nguy cơ workstation bị chiếm dụng để xâm nhập repository, CI/CD, cloud hoặc chuỗi cung ứng phần mềm.
+The developer workstation connects humans, source code, dependencies, credentials, and release systems. When devices are inventoried, baselines enforced, admin rights restricted, identities and secrets protected, extensions and tools controlled, network exposure narrowed, local data managed, and credentials rapidly revocable, organizations reduce the risk of workstations being leveraged to breach repositories, CI/CD, clouds, or the software supply chain.

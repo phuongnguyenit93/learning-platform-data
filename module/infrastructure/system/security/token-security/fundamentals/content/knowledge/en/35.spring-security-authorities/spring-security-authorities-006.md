@@ -1,16 +1,16 @@
-# Principal và subject trong Spring Security
+# Principal and Subject in Spring Security
 
-## 1. Vấn đề: ai đang gọi API và API đang tin điều gì?
+## 1. The Problem: Who Is Calling the API and What Does the API Trust?
 
-Trong hệ thống xác thực và phân quyền bằng OAuth 2.0/OpenID Connect (OIDC), **Authorization Server (AS)** phát hành access token; **Resource Server (RS)** xác minh access token rồi quyết định có cho phép yêu cầu hay không. Với ứng dụng Java sử dụng **Spring Security**, thông tin xác thực thành công thường được biểu diễn bằng đối tượng `Authentication`, chứa **principal**, **authorities** và những thuộc tính khác của quá trình xác thực.
+In authentication and authorization systems using OAuth 2.0/OpenID Connect (OIDC), the **Authorization Server (AS)** issues access tokens; the **Resource Server (RS)** verifies access tokens and decides whether to allow requests. In Java applications using **Spring Security**, successful authentication details are typically represented by an `Authentication` object containing the **principal**, **authorities**, and other attributes from the authentication process.
 
-Hai khái niệm dễ bị dùng lẫn nhau:
+Two concepts are frequently conflated:
 
-- **Principal** là biểu diễn *chủ thể đã xác thực trong ngữ cảnh Spring Security*. Đó có thể là đối tượng `Jwt`, `OAuth2AuthenticatedPrincipal`, `UserDetails` hoặc `OidcUser` tùy loại đăng nhập và cấu hình.
-- **Subject** thường là giá trị claim `sub` trong JWT hoặc thuộc tính tương ứng từ AS. Nó cho biết *chủ thể mà token nói đến* theo quy tắc định danh của issuer. `sub` không phải toàn bộ đối tượng principal.
-- **GrantedAuthority** là quyền/nhãn quyền mà Spring Security dùng khi kiểm tra `hasAuthority`, `hasRole` và method security. Subject không tự động là quyền.
+- **Principal** is the representation of *the authenticated entity within the Spring Security context*. This may be a `Jwt`, `OAuth2AuthenticatedPrincipal`, `UserDetails`, or `OidcUser` depending on the login type and configuration.
+- **Subject** is usually the value of the `sub` claim in a JWT or the corresponding attribute from the AS. It identifies *the subject the token refers to* according to the issuer's identifier rules. `sub` is not the entire principal object.
+- **GrantedAuthority** is a permission/permission label that Spring Security uses when evaluating `hasAuthority`, `hasRole`, and method security. A subject is not automatically a permission.
 
-Ví dụ access token được AS tin cậy phát hành:
+Example access token issued by a trusted AS:
 
 ```json
 {
@@ -23,64 +23,64 @@ Ví dụ access token được AS tin cậy phát hành:
 }
 ```
 
-Ở Orders API, sau khi xác thực JWT thành công:
+At the Orders API, after successful JWT verification:
 
-- `sub=usr-7c9f` giúp xác định **subject bên trong issuer đã được xác minh**.
-- `client_id=shopping-web` xác định **OAuth client** được cấp token, không nhất thiết là user.
-- `scope=orders:read orders:create` có thể được ánh xạ sang `SCOPE_orders:read` và `SCOPE_orders:create`.
-- `aud` và `iss` quyết định token có đúng bên phát hành và dành cho API này không.
-- Quyền đọc **đơn hàng cụ thể** còn phải kiểm tra trong hệ thống nghiệp vụ, chẳng hạn đơn hàng thuộc user hoặc tổ chức nào.
+- `sub=usr-7c9f` helps identify **the subject within the verified issuer**.
+- `client_id=shopping-web` identifies the **OAuth client** issued the token, not necessarily the user.
+- `scope=orders:read orders:create` can be mapped to `SCOPE_orders:read` and `SCOPE_orders:create`.
+- `aud` and `iss` determine whether the token comes from the right issuer and is intended for this API.
+- Permission to read a **specific order** must still be checked in the business system, such as which user or organization owns the order.
 
-**Mục tiêu của bài:** dùng đúng `principal` và `sub` trong Spring Security, tránh nhầm định danh user với client/role, xây khóa định danh an toàn giữa nhiều issuer/tenant và kết nối token validation với authorization ở mức bản ghi.
+**Lesson goal:** use `principal` and `sub` accurately in Spring Security, avoid confusing user identity with client/role, construct safe identity keys across multiple issuers/tenants, and connect token validation with record-level authorization.
 
-## 2. Mô hình `Authentication` của Spring Security
+## 2. Spring Security's `Authentication` Model
 
-Một đối tượng `Authentication` đại diện kết quả hoặc yêu cầu xác thực trong ngữ cảnh bảo mật hiện tại. Các phương thức thường gặp:
+An `Authentication` object represents an authentication result or request within the current security context. Common methods:
 
-| API | Ý nghĩa | Điều không được suy luận |
+| API | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| `getPrincipal()` | Đối tượng biểu diễn danh tính/chủ thể theo cơ chế xác thực | Không mặc định là `String`, email, hoặc claim `sub` |
-| `getName()` | Tên thuận tiện do loại `Authentication` quyết định | Không mặc định là định danh nghiệp vụ bất biến và duy nhất toàn hệ thống |
-| `getAuthorities()` | Tập `GrantedAuthority` được cung cấp sau xác thực | Không phải mọi authority đều do AS cấp trực tiếp; mapping có thể do ứng dụng cấu hình |
-| `getCredentials()` | Credential của quá trình xác thực, tùy implementation | Không dùng làm API truy xuất bearer token để ghi log hoặc lưu lâu |
-| `getDetails()` | Chi tiết request/ngữ cảnh, tùy implementation | Không phải một nguồn định danh đáng tin tự động |
-| `isAuthenticated()` | Cờ biểu thị trạng thái của implementation | Không thay thế xác minh token, kiểm tra phiên và phân quyền |
+| `getPrincipal()` | Object representing the identity/subject per the authentication mechanism | Do not assume it is `String`, email, or the `sub` claim |
+| `getName()` | Convenient name determined by the `Authentication` implementation | Do not assume it is an immutable, globally unique business identifier |
+| `getAuthorities()` | Set of `GrantedAuthority` instances supplied after authentication | Not every authority is issued directly by the AS; mappings can be app-configured |
+| `getCredentials()` | Credential from the authentication process, depending on implementation | Never use as an API to extract bearer tokens for logging or long-term storage |
+| `getDetails()` | Request/context details, depending on implementation | Not automatically a trusted identity source |
+| `isAuthenticated()` | Flag indicating the implementation's state | Does not replace token verification, session checks, or authorization |
 
-Trong mô hình servlet, Spring Security thường đặt `Authentication` vào `SecurityContext` cho request đã đi qua security filter chain:
+In the servlet model, Spring Security typically places `Authentication` into `SecurityContext` for requests that pass through the security filter chain:
 
 ```mermaid
 flowchart TD
-    A[HTTP request mang access token] --> B[Security filter chain]
-    B --> C[JWT decoder hoặc opaque introspector]
-    C --> D{Token hợp lệ?}
-    D -->|Không| E[401 / từ chối]
-    D -->|Có| F[Authentication đã xác thực]
+    A[HTTP request carrying access token] --> B[Security filter chain]
+    B --> C[JWT decoder or opaque introspector]
+    C --> D{Token valid?}
+    D -->|No| E[401 / rejected]
+    D -->|Yes| F[Authenticated Authentication]
     F --> G[principal + authorities + token attributes]
     G --> H[SecurityContext]
-    H --> I[Authorization tại URL/method và nghiệp vụ]
-    I --> J[Cho phép hoặc 403]
+    H --> I[URL/method and business authorization]
+    I --> J[Allow or 403]
 ```
 
-**Không tạo principal đáng tin bằng cách chỉ parse payload JWT.** Claims có thể đọc được trước khi xác minh chữ ký, nhưng chỉ nên trở thành dữ liệu đáng tin khi đã kiểm tra nguồn phát hành, chữ ký/introspection, thời gian, audience và profile token thích hợp.
+**Never create a trusted principal merely by parsing a JWT payload.** Claims can be read before signature verification, yet should become trusted data only after verifying the issuer, signature/introspection, timestamps, audience, and appropriate token profile.
 
-### `SecurityContextHolder` và vòng đời request
+### `SecurityContextHolder` and Request Lifecycle
 
-Trong ứng dụng Servlet thông thường:
+In a typical Servlet application:
 
 ```java
 Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 ```
 
-Cách này có thể hữu ích tại code hạ tầng, nhưng controller/service thường nên **nhận `Authentication` hoặc principal đã xác minh qua dependency/method argument** để tránh phụ thuộc ngầm vào thread-local. `SecurityContextHolder` mặc định sử dụng một chiến lược gắn với thread trong servlet; với xử lý bất đồng bộ, hàng đợi, scheduled job hoặc reactive pipeline phải sử dụng cơ chế truyền context phù hợp, **không tự giả định context có mặt ở mọi thread**.
+This can be useful in infrastructure code, yet controllers/services should generally **receive `Authentication` or the verified principal via dependency/method arguments** to avoid implicit thread-local coupling. `SecurityContextHolder` defaults to a thread-bound strategy in servlets; for async processing, queues, scheduled jobs, or reactive pipelines, use appropriate context propagation rather than **assuming the context exists on every thread**.
 
-Đặc biệt, `AnonymousAuthenticationToken` có thể có `isAuthenticated() = true` theo implementation. Không viết logic “có authentication và isAuthenticated là user thật” mà bỏ qua loại anonymous hoặc security policy của framework. Các endpoint yêu cầu đăng nhập cần được chặn bởi quy tắc `authenticated()`/method security đúng cấu hình và xác thực chủ thể theo loại token mong đợi.
+Specifically, `AnonymousAuthenticationToken` can have `isAuthenticated() = true` depending on the implementation. Never write logic assuming "having authentication and isAuthenticated means a real user" while bypassing anonymous types or framework security policy. Endpoints requiring login must be protected by properly configured `authenticated()`/method security rules and verify subjects per the expected token type.
 
-## 3. Claim `sub` là gì, và tại sao phải gắn với issuer?
+## 3. What Is the `sub` Claim, and Why Must It Be Tied to the Issuer?
 
-Theo JWT (RFC 7519), claim **subject – `sub`** là một chuỗi dùng để định danh chủ thể mà claims của JWT nói đến. Tính duy nhất có thể là **trong phạm vi issuer** hoặc trên phạm vi toàn cục tùy nhà phát hành; ứng dụng không nên mặc định hai AS không liên quan sẽ cấp `sub` khác nhau.
+According to JWT (RFC 7519), the **subject – `sub`** claim is a string identifying the principal that is the subject of the JWT claims. Uniqueness may be **scoped to the issuer** or global depending on the issuer; applications must never assume two unrelated ASes issue distinct `sub` values.
 
-Hai token sau có cùng `sub` nhưng **không nhất thiết cùng một người**:
+The following two tokens share the same `sub` yet are **not necessarily the same person**:
 
 ```json
 {
@@ -96,53 +96,53 @@ Hai token sau có cùng `sub` nhưng **không nhất thiết cùng một ngườ
 }
 ```
 
-Vì vậy với nhiều issuer, nên dùng khóa định danh ngoại bộ như:
+Therefore, with multiple issuers, use an external identity key such as:
 
 ```text
 ExternalSubjectKey = (verified_issuer, subject)
 ```
 
-Nếu cùng issuer phục vụ nhiều không gian tenant có quy tắc subject khác nhau, có thể cần thêm **tenant đã được AS xác thực** hoặc dùng mapping do hệ thống định nghĩa:
+If a single issuer serves multiple tenant namespaces with separate subject spaces, you may also need the **AS-verified tenant** or a system-defined mapping:
 
 ```text
 ExternalSubjectKey = (verified_issuer, verified_tenant, subject)
 ```
 
-Không thêm tenant từ `?tenant=...` mà client tự gửi rồi mặc định tin cậy. Tập issuer/tenant hợp lệ và quan hệ phát hành token phải được kiểm tra qua policy của RS.
+Never add a tenant from a client-supplied `?tenant=...` and trust it by default. Allowed issuers/tenants and token-issuance relationships must be enforced by RS policy.
 
-### `sub` không nên được thay bằng email hay tên hiển thị
+### `sub` Should Not Be Replaced by Email or Display Name
 
-| Dữ liệu | Mục đích điển hình | Có nên làm khóa owner/user? |
+| Data | Typical Purpose | Should It Serve as Owner/User Key? |
 | --- | --- | --- |
-| `sub` cùng issuer đã xác minh | Định danh chủ thể ổn định theo AS | **Có**, khi hợp đồng định danh của AS và ánh xạ nội bộ được kiểm soát |
-| `email` | Liên hệ/hiển thị | **Không**: có thể đổi, tái cấp, chưa được xác thực; email_verified còn tùy nguồn |
-| `preferred_username` | Tên đăng nhập hoặc hiển thị | **Không**: có thể đổi và không duy nhất trên mọi issuer |
-| `name` | Tên hiển thị | Không |
-| `client_id` | Định danh OAuth client | Không thay user ID; có thể dùng trong chính sách dành cho client |
-| `jti` | ID của **token**, không phải user | Không |
-| `sid` trong OIDC | Định danh phiên cho một số tính năng OIDC | Không thay `sub` |
-| `scope`/`roles` | Quyền được biểu diễn bằng claims | Không; không phải định danh chủ thể |
+| `sub` paired with verified issuer | Stable subject identifier per AS | **Yes**, when the AS identity contract and internal mapping are controlled |
+| `email` | Contact/display | **No**: can change, be reassigned, or be unverified; `email_verified` also depends on source |
+| `preferred_username` | Username or display name | **No**: can change and is not unique across issuers |
+| `name` | Display name | No |
+| `client_id` | OAuth client identifier | Never replaces user ID; usable in client-specific policies |
+| `jti` | ID of the **token**, not the user | No |
+| `sid` in OIDC | Session identifier for certain OIDC features | Does not replace `sub` |
+| `scope`/`roles` | Permissions expressed via claims | No; not a subject identifier |
 
-Cũng không nên ép `sub` thành số nguyên hoặc UUID khi issuer chỉ cam kết đó là một **chuỗi**. Ví dụ `sub="00123"` và `sub="123"` có thể là hai định danh khác nhau.
+Likewise, never coerce `sub` into an integer or UUID when the issuer only guarantees it is a **string**. For example, `sub="00123"` and `sub="123"` can be two distinct identifiers.
 
-## 4. Principal thay đổi theo kiểu xác thực
+## 4. The Principal Changes Depending on the Authentication Type
 
-Spring Security có các đối tượng principal khác nhau theo pipeline thực sự được dùng.
+Spring Security uses different principal objects depending on which pipeline actually ran.
 
-| Kiểu ứng dụng / cơ chế | `Authentication` thường gặp | `getPrincipal()` thường chứa | Lấy subject ở đâu? |
+| App Type / Mechanism | Common `Authentication` | `getPrincipal()` Usually Holds | Where to Get Subject? |
 | --- | --- | --- | --- |
-| OAuth2 Resource Server, JWT access token | `JwtAuthenticationToken` | `Jwt` đã xác minh | `Jwt.getSubject()` / claim `sub` |
-| OAuth2 Resource Server, opaque access token | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` từ introspection | Thuộc tính `sub` nếu AS cung cấp và hợp đồng yêu cầu |
-| Web app `oauth2Login()` với OIDC | `OAuth2AuthenticationToken` | `OidcUser` hoặc implementation của nó | `OidcUser.getSubject()` từ **ID Token được xác minh** |
-| Web app `oauth2Login()` OAuth2 không OIDC | `OAuth2AuthenticationToken` | `OAuth2User` | Thuộc tính tên user do provider cấu hình; không mặc định có OIDC `sub` |
-| Username/password + session | Thường `UsernamePasswordAuthenticationToken` | `UserDetails` hoặc principal khác | ID nội bộ trong user model, không nhất thiết là JWT `sub` |
-| Đường dẫn anonymous hoặc request chưa xác thực | Có thể có anonymous principal/không có authentication | Không đại diện một user đã được xác thực | Không được tự gán user ID tin cậy |
+| OAuth2 Resource Server, JWT access token | `JwtAuthenticationToken` | Verified `Jwt` | `Jwt.getSubject()` / `sub` claim |
+| OAuth2 Resource Server, opaque access token | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` from introspection | `sub` attribute if provided by AS and required by contract |
+| Web app `oauth2Login()` with OIDC | `OAuth2AuthenticationToken` | `OidcUser` or its implementation | `OidcUser.getSubject()` from **verified ID Token** |
+| Web app `oauth2Login()` non-OIDC OAuth2 | `OAuth2AuthenticationToken` | `OAuth2User` | User-name attribute configured per provider; no OIDC `sub` by default |
+| Username/password + session | Typically `UsernamePasswordAuthenticationToken` | `UserDetails` or custom principal | Internal ID in user model, not necessarily a JWT `sub` |
+| Anonymous route or unauthenticated request | Possible anonymous principal / no authentication | Does not represent an authenticated user | Never assign a trusted user ID |
 
-Kết luận: khi viết mã nhận `Object principal = authentication.getPrincipal()`, phải biết **SecurityFilterChain nào đã xác thực request**. Không cast bừa `(UserDetails) principal` trong API dùng JWT, cũng không áp dụng `@AuthenticationPrincipal Jwt` vào controller dùng OAuth2 Login/session nếu pipeline khác.
+Conclusion: when writing code taking `Object principal = authentication.getPrincipal()`, you must know **which `SecurityFilterChain` authenticated the request**. Never blindly cast `(UserDetails) principal` in a JWT API, nor inject `@AuthenticationPrincipal Jwt` into a controller using OAuth2 Login/session if a different pipeline handles it.
 
 ### 4.1. JWT Resource Server
 
-Với `oauth2ResourceServer().jwt()`, mặc định principal của một `JwtAuthenticationToken` là `Jwt`. Tên từ `authentication.getName()` thường lấy `sub`, trừ khi ứng dụng cấu hình khác. `getAuthorities()` mặc định thường trích xuất từ `scope` hoặc `scp` và tạo các authority có tiền tố `SCOPE_`.
+With `oauth2ResourceServer().jwt()`, the default principal of a `JwtAuthenticationToken` is `Jwt`. The name from `authentication.getName()` typically comes from `sub`, unless configured otherwise. `getAuthorities()` typically extracts from `scope` or `scp` by default and generates `SCOPE_`-prefixed authorities.
 
 ```java
 @GetMapping("/api/me")
@@ -158,14 +158,14 @@ public Map<String, String> me(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Ví dụ chỉ dùng cho endpoint JWT-only với issuer đã được validator xác nhận. Không nên trả issuer/subject công khai nếu sản phẩm không cần hiển thị; dùng `/me` ở đây để minh họa API truy cập principal.
+This example is solely for a JWT-only endpoint whose issuer is validated by the decoder. Avoid exposing issuer/subject publicly if the product does not need to display them; `/me` is used here to demonstrate the principal-access API.
 
 ### 4.2. Opaque Resource Server
 
-Trong opaque token flow, RS gọi introspection tới AS **đã cấu hình và xác thực**, rồi Spring Security có thể tạo `BearerTokenAuthentication`. Principal có thể chứa các attribute do AS trả, nhưng RFC 7662 không bắt buộc mọi introspection response đều có `iss` hoặc `sub`.
+In the opaque token flow, the RS calls introspection at a **configured and authenticated** AS, and Spring Security can build a `BearerTokenAuthentication`. The principal may contain attributes returned by the AS, though RFC 7662 does not mandate that every introspection response includes `iss` or `sub`.
 
 ```java
-// Chỉ là đoạn xử lý trong service/controller đã được bảo vệ bằng opaque token:
+// Snippet inside a service/controller protected by opaque tokens:
 if (!(authentication instanceof BearerTokenAuthentication bearer)) {
     throw new AccessDeniedException("Opaque bearer authentication required");
 }
@@ -176,17 +176,17 @@ if (subject == null || subject.isBlank()) {
     throw new AccessDeniedException("Opaque token has no subject");
 }
 
-// Issuer tin cậy lấy từ cấu hình introspector/tenant đã chọn đúng,
-// không suy từ chuỗi opaque token hoặc query param do client cung cấp.
+// Trusted issuer comes from the selected introspector/tenant configuration,
+// not inferred from the opaque token string or a client-supplied query param.
 String trustedIssuer = configuredIssuerForThisIntrospector;
 SubjectKey key = new SubjectKey(trustedIssuer, subject);
 ```
 
-Đây là ví dụ lõi, không phải một file Java độc lập. Nếu hệ thống dùng **client credentials** mà token có subject là định danh dịch vụ, hãy dùng **service-principal policy** riêng thay vì yêu cầu subject bắt buộc là một tài khoản người dùng.
+This is a core snippet, not a standalone Java file. If the system uses **client credentials** where a token's subject is a service identifier, apply a dedicated **service-principal policy** rather than requiring the subject to be a human user account.
 
-### 4.3. OIDC login ở web application
+### 4.3. OIDC Login in a Web Application
 
-`oauth2Login()` là cơ chế đăng nhập người dùng vào ứng dụng, **khác** với API `oauth2ResourceServer()` xác minh access token. Với OIDC:
+`oauth2Login()` is a mechanism for logging users into an application, **distinct** from `oauth2ResourceServer()`, which verifies access tokens. With OIDC:
 
 ```java
 @GetMapping("/account")
@@ -198,46 +198,46 @@ public String account(@AuthenticationPrincipal OidcUser user) {
     String subject = user.getSubject();
     String issuer = user.getIdToken().getIssuer().toString();
 
-    // Dùng cặp (issuer, subject) ánh xạ tới user nội bộ.
+    // Use the (issuer, subject) pair to map to an internal user.
     return "account";
 }
 ```
 
-`OidcUser` nhận ID Token để xác thực kết quả đăng nhập tại RP. **Không dùng ID Token để gọi API như một access token.** Nếu web backend/BFF gọi RS, backend phải dùng **access token** với audience/scope thích hợp.
+`OidcUser` receives an ID Token to verify login at the RP. **Never use an ID Token to call an API as an access token.** When a web backend/BFF calls an RS, the backend must use an **access token** with the appropriate audience and scopes.
 
-## 5. Luồng dữ liệu từ token tới owner trong database
+## 5. Data Flow from Token to Owner in the Database
 
-Ví dụ Orders API phục vụ user của hai tenant. Một request hợp lệ có thể đi qua:
+Consider an Orders API serving users across two tenants. A valid request can flow as follows:
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as OAuth Client
     participant R as Spring Resource Server
-    participant A as AS/JWKS hoặc introspection
+    participant A as AS/JWKS or introspection
     participant D as Database
     C->>R: GET /api/orders/900, Bearer token
-    R->>A: Xác minh qua nguồn đã tin khi cần
-    A-->>R: Key/claims hoặc introspection response
-    R->>R: Kiểm tra signature, iss, aud, exp, type, scope
-    R->>R: Tạo Authentication với principal + authorities
-    R->>D: Tìm owner theo (verified issuer, subject)
-    D-->>R: Subject nội bộ và quyền đối với order 900
-    R-->>C: 200 nếu có quyền; 403/404 nếu không
+    R->>A: Verify via trusted source when needed
+    A-->>R: Keys/claims or introspection response
+    R->>R: Validate signature, iss, aud, exp, type, scope
+    R->>R: Build Authentication with principal + authorities
+    R->>D: Look up owner by (verified issuer, subject)
+    D-->>R: Internal subject and permissions for order 900
+    R-->>C: 200 if authorized; 403/404 otherwise
 ```
 
-Điều cần phân tách:
+Things to keep separate:
 
-1. **Authentication:** token còn hợp lệ và được đúng AS phát hành cho RS này hay không?
-2. **Identity resolution:** subject ở AS có ánh xạ đến user/service account nội bộ nào?
-3. **Authorization:** principal này có quyền với **đơn hàng 900** không? Kiểm tra scope/role chưa đủ nếu yêu cầu cần quyền sở hữu bản ghi.
-4. **Session/revocation:** user nội bộ bị vô hiệu hóa, grant bị thu hồi hay token hết hạn có tác động thế nào đến request kế tiếp?
+1. **Authentication:** Is the token still valid and issued by the right AS for this RS?
+2. **Identity resolution:** Which internal user or service account does the AS subject map to?
+3. **Authorization:** Is this principal allowed to access **order 900**? Checking scopes/roles is insufficient when record ownership is required.
+4. **Session/revocation:** How do disabling the internal user, revoking a grant, or expiring a token affect the next request?
 
-Một token có `sub=user-7`, `scope=orders:read` mà user không sở hữu đơn hàng 900 phải **bị từ chối** dù token hợp lệ. Đây là biện pháp quan trọng chống **IDOR/BOLA (Broken Object Level Authorization)**.
+A token with `sub=user-7`, `scope=orders:read` where the user does not own order 900 must be **rejected** despite being a valid token. This is an essential defense against **IDOR/BOLA (Broken Object Level Authorization)**.
 
-## 6. Spring Security: cấu hình JWT và ánh xạ principal
+## 6. Spring Security: Configuring JWT and Principal Mapping
 
-Ví dụ Spring Security 6+ cho **Orders Resource Server**. Giá trị URL là dữ liệu minh họa. Để tránh ghi nhầm issuer/audience trong deployment, hãy đưa chúng vào cấu hình đã kiểm soát; không lấy từ request.
+Example for Spring Security 6+ for **Orders Resource Server**. URL values are illustrative data. To avoid misconfiguring issuer/audience in deployment, place them in controlled configuration rather than reading from requests.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -269,8 +269,8 @@ public class OrdersApiSecurity {
 
     @Bean
     JwtDecoder jwtDecoder() {
-        // jwks_uri đã được lấy từ metadata/cấu hình issuer tin cậy,
-        // KHÔNG lấy từ header jku hoặc iss chưa xác minh trong JWT.
+        // jwks_uri is taken from trusted issuer metadata/configuration,
+        // NOT from an unverified jku header or iss in the JWT.
         NimbusJwtDecoder decoder = NimbusJwtDecoder
             .withJwkSetUri(JWKS_URI)
             .build();
@@ -293,7 +293,7 @@ public class OrdersApiSecurity {
     JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setPrincipalClaimName("sub");
-        // Scope/scp -> SCOPE_... theo converter mặc định của Spring Security.
+        // Scope/scp -> SCOPE_... via Spring Security's default converter.
         return converter;
     }
 
@@ -315,30 +315,30 @@ public class OrdersApiSecurity {
 }
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Đã thêm issuer và audience validation; trong production cần kiểm tra cả **JWT access-token profile**, loại token (ví dụ `typ=at+jwt` khi dùng RFC 9068), thuật toán chữ ký allowlist, quản lý khóa và các quy tắc AS đã cam kết.
-- Cấu hình `NimbusJwtDecoder` cần giới hạn thuật toán và nguồn JWKS theo policy của tổ chức; ví dụ tập trung vào subject và authorities, không thay thế hardening đầy đủ.
-- Điều kiện `hasAuthority` ở URL chỉ là một lớp. `GET /api/orders/900` vẫn cần kiểm tra owner/tenant ở service. `anyRequest().authenticated()` không đủ cho endpoint nhạy cảm khác; phải thêm rule khi phát triển API.
-- API chỉ dùng bearer header có mô hình CSRF khác với endpoint dùng cookie auth. Không vô hiệu CSRF toàn cục nếu cùng ứng dụng còn phiên/cookie.
-- Cấu hình `setPrincipalClaimName("sub")` tác động **`Authentication.getName()`**, còn `getPrincipal()` với JWT vẫn là đối tượng `Jwt`. Nó không thay thế bước ánh xạ user nội bộ.
+- Issuer and audience validation are included; in production, also enforce **JWT access-token profile**, token type (e.g., `typ=at+jwt` when using RFC 9068), signature algorithm allowlist, key management, and AS-agreed rules.
+- `NimbusJwtDecoder` configuration must restrict algorithms and JWKS sources per organizational policy; this example focuses on subject and authorities and does not replace full hardening.
+- URL-level `hasAuthority` is only one layer. `GET /api/orders/900` still needs owner/tenant checks in the service. `anyRequest().authenticated()` is insufficient for other sensitive endpoints; add explicit rules as the API grows.
+- Header-only bearer APIs have a different CSRF model from cookie-auth endpoints. Never disable CSRF globally if the same application also uses sessions/cookies.
+- `setPrincipalClaimName("sub")` affects **`Authentication.getName()`**, while `getPrincipal()` for JWTs remains the `Jwt` object. It does not replace internal user mapping.
 
-### 6.1. Khi nào nên đổi tên principal?
+### 6.1. When Should the Principal Name Be Changed?
 
-`JwtAuthenticationConverter` có thể nhận một principal claim name khác:
+`JwtAuthenticationConverter` can take a different principal claim name:
 
 ```java
 JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
 converter.setPrincipalClaimName("preferred_username");
 ```
 
-Lúc này `authentication.getName()` có thể trả tên hiển thị hoặc username từ claim đó, **không còn là `sub`**. Việc thay đổi này hữu ích cho trình bày hoặc tích hợp kỹ thuật đặc thù nhưng **không nên dùng `getName()` làm khóa sở hữu dữ liệu**. Cần lấy `Jwt.getSubject()` từ principal đã được xác minh, cùng issuer, để quyết định identity mapping.
+Now `authentication.getName()` may return the display name or username from that claim, **no longer `sub`**. Changing this is useful for display or specialized integrations, yet **`getName()` should not be used as the data-ownership key**. Retrieve `Jwt.getSubject()` from the verified principal, paired with the issuer, to perform identity mapping.
 
-Nếu claim tên được chọn thiếu trong token, cần định nghĩa hành vi rõ ràng theo contract; không tự lấy email/username từ request để thay thế.
+If the chosen name claim is missing from a token, define explicit behavior per contract; never fall back to pulling an email/username from the request.
 
-## 7. Java: chuẩn hóa khóa identity và ánh xạ tới user nội bộ
+## 7. Java: Normalizing the Identity Key and Mapping to an Internal User
 
-Đây là một mẫu sử dụng `(iss, sub)` làm **khóa định danh ngoài**; ứng dụng dùng khóa đó để tra một ID nội bộ không phụ thuộc giá trị token.
+Below is a pattern using `(iss, sub)` as an **external identity key**; the application uses that key to look up an internal ID independent of token values.
 
 ```java
 import java.net.URI;
@@ -347,8 +347,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
-// Đặt record này và SubjectKeyResolver trong cùng package;
-// ở ví dụ một file, chỉ SubjectKeyResolver là public.
+// Place this record and SubjectKeyResolver in the same package;
+// in a single-file example, only SubjectKeyResolver is public.
 record SubjectKey(String issuer, String subject) {
     public SubjectKey {
         if (issuer == null || issuer.isBlank() ||
@@ -379,32 +379,32 @@ public final class SubjectKeyResolver {
 }
 ```
 
-**Điểm mấu chốt:** class resolver chỉ được gọi khi request đi qua **SecurityFilterChain với `JwtDecoder` thực thi đầy đủ validator**. Resolver không có chức năng tự xác minh chữ ký/issuer/audience; tên `fromVerifiedJwt` mô tả tiền điều kiện, không phải bằng chứng độc lập.
+**Crucial point:** the resolver class should only be called when requests pass through a **`SecurityFilterChain` with a `JwtDecoder` enforcing full validators**. The resolver itself does not verify signatures/issuer/audience; the name `fromVerifiedJwt` states a precondition, not independent proof.
 
-Một bảng ánh xạ nội bộ có thể là:
+An internal mapping table might look like:
 
 | internal_user_id | external_issuer | external_subject | status |
 | --- | --- | --- | --- |
 | `u-812` | `https://id.example.com/realms/customers` | `usr-7c9f` | ACTIVE |
 | `u-913` | `https://id.partner.example/tenant-a` | `usr-7c9f` | ACTIVE |
 
-Hàng thứ nhất và hàng thứ hai có `sub` giống nhau nhưng là **hai danh tính ngoài khác nhau**. Database nên đặt unique constraint trên bộ trường biểu diễn **trust domain + subject** theo chính sách, không chỉ trên `external_subject`.
+Rows one and two have the same `sub` yet represent **two distinct external identities**. The database should place a unique constraint on the columns representing **trust domain + subject** per policy, not on `external_subject` alone.
 
-### 7.1. Ánh xạ danh tính không đồng nghĩa tự động tạo quyền
+### 7.1. Identity Mapping Does Not Automatically Grant Permissions
 
-Sau khi tìm user nội bộ, API cần:
+After resolving the internal user, the API needs to:
 
-- Xác minh user còn hoạt động, không bị khóa, có thuộc tenant đang được truy cập hay không.
-- Kiểm tra tổ chức/quyền của user và quyền trên resource cụ thể (ví dụ user sở hữu đơn hàng).
-- Không lấy `internal_user_id` trực tiếp từ request rồi gán vào principal nếu không có xác minh ánh xạ.
-- Nếu hệ thống hỗ trợ account linking giữa nhiều issuer, yêu cầu một quy trình liên kết đã xác thực hai phía; **không nối hai tài khoản chỉ vì email bằng nhau**.
-- Với những thao tác nhạy cảm, xác định chính sách refresh quyền và tính hiệu lực khi user bị vô hiệu hóa. JWT cũ có thể vẫn còn hạn nếu RS chỉ xác minh offline.
+- Verify the user is active, not locked, and belongs to the tenant being accessed.
+- Check the user's organization/roles and permissions on the specific resource (e.g., whether the user owns the order).
+- Never accept `internal_user_id` directly from the request and assign it to the principal without verified mapping.
+- If the system supports account linking across multiple issuers, require a mutually authenticated linking flow; **never merge two accounts merely because their emails match**.
+- For sensitive operations, define a permission-refresh policy and handle disabled users properly. Old JWTs may remain unexpired if the RS verifies only offline.
 
-## 8. Subject không phải authorities, scope không phải chủ sở hữu dữ liệu
+## 8. Subject Is Not Authorities, Scope Is Not Data Ownership
 
-Spring Security dùng **`GrantedAuthority`** để biểu diễn các quyền thuận tiện cho kiểm tra cấp URL/method. Với JWT Resource Server, `JwtGrantedAuthoritiesConverter` mặc định thường đọc claim `scope`/`scp`, thêm tiền tố `SCOPE_`.
+Spring Security uses **`GrantedAuthority`** to represent permissions convenient for URL/method checks. In a JWT Resource Server, the default `JwtGrantedAuthoritiesConverter` typically reads `scope`/`scp` and adds the `SCOPE_` prefix.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -415,36 +415,36 @@ Ví dụ:
 }
 ```
 
-Có thể được ánh xạ sang:
+This can map to:
 
 ```text
 principal  = Jwt (sub = "usr-7c9f")
-name       = "usr-7c9f" (nếu converter dùng sub)
+name       = "usr-7c9f" (if converter uses sub)
 authorities:
   SCOPE_orders:read
   SCOPE_orders:create
 ```
 
-| Câu hỏi | Cơ chế trả lời |
+| Question | Mechanism Answering It |
 | --- | --- |
-| Token do ai cấp, dành cho API nào? | Kiểm tra chữ ký/introspection, `iss`, `aud` |
-| Chủ thể nào được token nói tới? | `sub` gắn issuer/tenant đã tin |
-| Token cấp những phạm vi nào? | `scope`/`scp` và policy của AS/RS |
-| Spring có cho gọi phương thức này không? | `hasAuthority(...)`, `@PreAuthorize(...)` hoặc policy |
-| Có được đọc **đơn hàng cụ thể** không? | Kiểm tra owner/tenant/quyền trên bản ghi |
-| Subject có phải người dùng hay một ứng dụng? | Grant type, hồ sơ token, client identity và hợp đồng AS |
+| Who issued the token, and for which API? | Signature/introspection verification, `iss`, `aud` |
+| Which subject does the token refer to? | `sub` bound to trusted issuer/tenant |
+| Which scopes did the token grant? | `scope`/`scp` and AS/RS policy |
+| Does Spring allow calling this method? | `hasAuthority(...)`, `@PreAuthorize(...)`, or policy |
+| May the caller read a **specific order**? | Check owner/tenant/record-level permissions |
+| Is the subject a human user or an app? | Grant type, token profile, client identity, and AS contract |
 
-### `hasAuthority` và `hasRole` không thay thế nhau
+### `hasAuthority` and `hasRole` Are Not Interchangeable
 
-- `hasAuthority("SCOPE_orders:read")` kiểm tra authority đúng chuỗi.
-- `hasRole("ADMIN")` theo convention mặc định kiểm tra `ROLE_ADMIN` (tiền tố có thể cấu hình).
-- Claim `roles=["ADMIN"]` **không tự động** trở thành `ROLE_ADMIN` trong mọi cấu hình JWT Resource Server.
-- Không coi một claim `roles` xuất hiện trong token là đáng tin nếu chưa xác minh token và thống nhất issuer được phép phát hành role đó.
-- Không map mọi `scope` thành role có quyền cao hơn chỉ vì tên giống nhau. Role là mô hình của ứng dụng/tổ chức; scope là phần quyền trong OAuth token.
+- `hasAuthority("SCOPE_orders:read")` checks the exact authority string.
+- `hasRole("ADMIN")` checks `ROLE_ADMIN` under default conventions (prefix is configurable).
+- Claim `roles=["ADMIN"]` **does not automatically** become `ROLE_ADMIN` in every JWT Resource Server setup.
+- Never treat a `roles` claim appearing in a token as trustworthy without verifying the token and confirming the issuer is authorized to issue that role.
+- Never map every `scope` to a higher-privilege role simply because the names look similar. Roles belong to the application/organization model; scopes belong to OAuth token delegation.
 
-### Nếu cần mapping role tùy chỉnh
+### If Custom Role Mapping Is Needed
 
-Có thể dùng `JwtGrantedAuthoritiesConverter` với claim name và prefix được kiểm soát:
+Use `JwtGrantedAuthoritiesConverter` with a controlled claim name and prefix:
 
 ```java
 JwtGrantedAuthoritiesConverter scopes = new JwtGrantedAuthoritiesConverter();
@@ -455,22 +455,22 @@ JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
 converter.setJwtGrantedAuthoritiesConverter(scopes);
 ```
 
-Chỉ nên dùng claim `roles` hoặc metadata của AS để tạo `ROLE_` khi có **hợp đồng phát hành, kiểm tra issuer/audience và mapping role rõ ràng**. Với nhiều issuer, cùng một tên role có thể mang ý nghĩa khác nhau; không gom role của tất cả issuer thành quyền toàn cục nếu không có chủ đích.
+Use `roles` claims or AS metadata to create `ROLE_` authorities only with an **explicit issuance contract, issuer/audience validation, and clear role mapping**. Across multiple issuers, the same role name can carry different meanings; never merge roles from all issuers into global privileges unintentionally.
 
-## 9. Phân quyền ở mức bản ghi: nối principal với owner thực tế
+## 9. Record-Level Authorization: Connecting the Principal to the Real Owner
 
-Ví dụ endpoint đọc chi tiết đơn hàng. Một thiết kế không an toàn là chỉ kiểm tra `SCOPE_orders:read` rồi trả đơn hàng theo ID do client chọn:
+Consider an endpoint retrieving order details. An unsafe design checks only `SCOPE_orders:read` and returns any order ID chosen by the client:
 
 ```java
-// KHÔNG ĐỦ AN TOÀN: thiếu kiểm tra ownership/tenant.
+// INSUFFICIENTLY SECURE: missing ownership/tenant check.
 @GetMapping("/api/orders/{id}")
 @PreAuthorize("hasAuthority('SCOPE_orders:read')")
 public OrderDto getOrder(@PathVariable long id) {
-    return orderRepository.findDtoById(id); // Bỏ qua owner.
+    return orderRepository.findDtoById(id); // Ignores owner.
 }
 ```
 
-Mẫu tốt hơn: kết hợp scope với kiểm tra ownership/tenant tại service:
+A better pattern combines scope with ownership/tenant verification in the service:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -484,25 +484,25 @@ public OrderDto getOrder(
 
     SubjectKey key = SubjectKeyResolver.fromVerifiedJwt(authentication);
 
-    // Repository phải thực hiện policy theo issuer + subject/tenant.
-    // Method bên dưới do dự án định nghĩa, chỉ để minh họa.
+    // Repository must enforce policy by issuer + subject/tenant.
+    // The method below is project-defined, shown for illustration only.
     return orderService.loadVisibleOrder(id, key);
 }
 ```
 
-Bên trong `loadVisibleOrder`, cần query có điều kiện owner/tenant, kiểm tra user đang hoạt động và chính sách tổ chức; không chỉ lấy đơn hàng rồi so text `sub` một cách tùy tiện. Nếu người dùng có quyền quản trị xem đơn của người khác, nhánh đó phải được mô tả bằng **chính sách explicit**, tránh "ADMIN" ngầm vượt tenant.
+Inside `loadVisibleOrder`, query with owner/tenant filters, check that the user is active, and apply organization policy; never fetch the order blindly and compare `sub` text arbitrarily. If an administrative role is permitted to view others' orders, express that branch via an **explicit policy**, avoiding implicit cross-tenant "ADMIN" access.
 
-**Lưu ý về thứ tự:** xác thực token trước, kiểm tra scope, sau đó kiểm tra quyền nghiệp vụ. Không để dữ liệu trong URL/header tự chọn principal hoặc issuer mới.
+**Note on ordering:** authenticate the token first, check scopes second, then enforce business permissions. Never let data in URLs/headers choose a new principal or issuer.
 
-## 10. Subject trong client credentials và delegation
+## 10. Subject in Client Credentials and Delegation
 
-Không phải access token nào cũng biểu diễn một **con người**.
+Not every access token represents a **human**.
 
 ### 10.1. Client Credentials Flow
 
-Trong `client_credentials`, ứng dụng/dịch vụ tự đại diện cho chính nó. Token có thể mang `client_id` và một `sub` biểu diễn client hoặc service account theo profile của AS; không thể coi nó là ID user đã đăng nhập.
+In `client_credentials`, an application/service represents itself. The token may carry `client_id` and a `sub` representing the client or service account per the AS profile; it cannot be treated as a logged-in human user ID.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -514,147 +514,147 @@ Ví dụ minh họa:
 }
 ```
 
-Payment API phải có chính sách dành cho **machine identity**: ứng dụng nào được phép chạy batch, có quyền trên tài khoản tổ chức nào, mức giới hạn giao dịch bao nhiêu. Không truy tìm bản ghi "user profile" chỉ dựa vào `sub` của machine token.
+The Payment API must enforce a **machine identity** policy: which applications may run batch jobs, which organization accounts they may act on, and what transaction limits apply. Never search for a "user profile" record solely from a machine token's `sub`.
 
-### 10.2. Delegated / on-behalf-of và token exchange
+### 10.2. Delegated / On-Behalf-Of and Token Exchange
 
-Trong luồng có người dùng ủy quyền cho client gọi API, `sub` thường mô tả user, còn `client_id` xác định OAuth client; một số profile còn có claim actor như `act` để biểu diễn chuỗi ủy quyền. Ý nghĩa chính xác phải theo profile và hợp đồng AS.
+In flows where a user delegates access to a client calling an API, `sub` usually describes the user while `client_id` identifies the OAuth client; some profiles also include an actor claim like `act` to represent a delegation chain. Exact semantics follow the profile and AS contract.
 
-Không đánh đồng:
+Do not conflate:
 
-- **User subject**: ai là chủ thể tài nguyên hoặc người dùng được xác thực.
-- **OAuth client**: ứng dụng đang giữ và sử dụng quyền được cấp.
-- **Actor/delegating service**: bên thực tế đang thực hiện thao tác thay người dùng khi profile có cung cấp.
-- **Resource owner trong DB**: người/tổ chức có quyền sở hữu bản ghi; phải được xác định qua policy nghiệp vụ.
+- **User subject**: who the resource owner or authenticated user is.
+- **OAuth client**: the application holding and exercising granted permissions.
+- **Actor/delegating service**: the party actually executing the call on behalf of the user when provided by the profile.
+- **Resource owner in DB**: the person/organization owning the record, determined by business policy.
 
-Cùng một `sub` không chứng minh cùng quyền trên mọi client, resource, tenant hay thời điểm.
+The same `sub` does not prove identical permissions across every client, resource, tenant, or moment in time.
 
-## 11. Multi-issuer, multi-tenant và nguy cơ identity confusion
+## 11. Multi-Issuer, Multi-Tenant, and Identity Confusion Risks
 
-Nếu RS chấp nhận token từ nhiều issuer, cần có ánh xạ **issuer → decoder/introspection endpoint → audience/tenant policy**. Không tin `iss` trong payload chưa xác minh để tự động tải JWKS từ URL bất kỳ. Với opaque token, không tự đoán introspection endpoint từ chuỗi token.
+If an RS accepts tokens from multiple issuers, maintain an explicit mapping **issuer → decoder/introspection endpoint → audience/tenant policy**. Never trust `iss` from an unverified payload to fetch JWKS from an arbitrary URL. For opaque tokens, never guess the introspection endpoint from the token string.
 
-Ví dụ policy:
+Example policy:
 
 ```text
 issuer Customers:
-  trusted jwks_uri: cấu hình riêng
+  trusted jwks_uri: dedicated configuration
   allowed audience: orders-api
   subject type: human customer
   allowed tenant namespace: customer tenants
 
 issuer Services:
-  trusted jwks_uri: cấu hình riêng
-  allowed audience: orders-api, billing-api theo service policy
+  trusted jwks_uri: dedicated configuration
+  allowed audience: orders-api, billing-api per service policy
   subject type: machine/client credential
-  allowed roles: tập quyền máy đã cấu hình
+  allowed roles: configured machine permission set
 ```
 
-Nếu một chuỗi `"user-7"` xuất hiện ở cả hai issuer, RS không được gộp chúng thành cùng user. Nếu issuer chung cho nhiều tenant, phải xác thực quan hệ tenant–subject và token–tenant, không tin client chọn tenant qua path hoặc header nếu không được đối chiếu.
+If `"user-7"` appears in both issuers, the RS must not merge them into the same user. If one issuer serves multiple tenants, verify the tenant–subject relationship and token–tenant binding rather than trusting a client-selected tenant in a path or header without verification.
 
-Các rủi ro liên quan:
+Related risks:
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 | --- | --- |
-| Dùng riêng `sub` làm khóa user toàn hệ thống | Subject collision giữa issuer/tenant |
-| Dùng `email` để tự link account | Chiếm tài khoản khi email thay đổi, tái cấp hoặc chưa verified |
-| Tin `tenant_id` từ request mà không đối chiếu token/DB | Truy cập chéo tenant |
-| Map mọi `ROLE_ADMIN` từ issuer bất kỳ thành admin toàn hệ thống | Leo thang đặc quyền giữa trust domain |
-| Tự chọn JWKS theo `iss` chưa được cho phép | Chấp nhận token tự ký từ issuer giả hoặc dẫn tới SSRF |
-| Bỏ qua `aud` vì `sub` đã đúng | Token được cấp cho API khác vẫn truy cập RS |
-| Không xử lý disabled user ở DB | Người dùng bị khóa vẫn có thể dùng access JWT còn hạn theo chính sách hiện tại |
+| Using `sub` alone as a global user ID | Subject collision across issuers/tenants |
+| Using `email` to auto-link accounts | Account takeover when emails change, are reassigned, or unverified |
+| Trusting `tenant_id` from the request without checking token/DB | Cross-tenant access |
+| Mapping every `ROLE_ADMIN` from any issuer to system-wide admin | Privilege escalation across trust domains |
+| Selecting JWKS dynamically from an unallowed `iss` | Accepting self-signed tokens from fake issuers or SSRF |
+| Skipping `aud` because `sub` matched | Tokens issued for another API access the RS |
+| Failing to check disabled users in DB | Locked users can keep using unexpired access JWTs under current policy |
 
-**Ghi nhớ:** identity resolution và authorization đều phải dùng ngữ cảnh **issuer + audience + subject + tenant + client + scope**, nhưng mỗi thành phần có vai trò riêng; không nhất thiết đưa tất cả thành một khóa DB duy nhất.
+**Remember:** both identity resolution and authorization must rely on the **issuer + audience + subject + tenant + client + scope** context, though each element serves a distinct role; they do not all have to form a single database key.
 
-## 12. OAuth2 Login, phiên web và Resource Server: đừng trộn principal
+## 12. OAuth2 Login, Web Sessions, and Resource Server: Don't Mix Principals
 
-Một ứng dụng Spring Boot có thể đồng thời dùng:
+A Spring Boot application may simultaneously use:
 
-- `oauth2Login()` để người dùng đăng nhập trên web bằng OIDC;
-- cookie phiên ứng dụng do server quản lý;
-- `oauth2ResourceServer()` để một số endpoint API nhận bearer access token.
+- `oauth2Login()` for users logging in on the web via OIDC;
+- server-managed application session cookies;
+- `oauth2ResourceServer()` so certain API endpoints accept bearer access tokens.
 
-Lúc này **principal phụ thuộc security filter chain và kiểu request**:
+In this setup, **the principal depends on the security filter chain and request type**:
 
 ```text
-Trình duyệt /admin:
+Browser /admin:
   Cookie session → OAuth2AuthenticationToken / OidcUser
-  ID Token (đã xác minh) phản ánh lần đăng nhập của RP
+  ID Token (verified) reflects the RP login session
 
 API /api/**:
   Authorization: Bearer access-token
   → JwtAuthenticationToken / Jwt
-    hoặc BearerTokenAuthentication / OAuth2AuthenticatedPrincipal
+    or BearerTokenAuthentication / OAuth2AuthenticatedPrincipal
 
-Service nội bộ:
-  Client credentials → Authentication mang subject dịch vụ
+Internal service:
+  Client credentials → Authentication carrying service subject
 ```
 
-**Không dùng ID Token của phiên login như access token cho API.** ID Token dành cho OIDC client; RS cần access token đúng issuer/audience và token type/profile. Nếu BFF gọi downstream API, BFF phải quản lý access token tương ứng và thực hiện phân quyền server-side.
+**Never use a login session's ID Token as an access token for APIs.** ID Tokens are for OIDC clients; an RS requires an access token with the right issuer/audience and token type/profile. If a BFF calls downstream APIs, the BFF must manage the corresponding access tokens and enforce server-side authorization.
 
-Với API hỗ trợ cả bearer và cookie, phải thiết kế rõ cơ chế **chọn Authentication và thứ tự security chains**. Không lấy `sub` từ ID Token để lách kiểm tra access token hoặc cấp quyền API mà AS chưa cho phép. Các endpoint dùng cookie xác thực còn có bề mặt **CSRF**, khác với bearer header chỉ gửi khi client chủ động tạo.
+For APIs supporting both bearer and cookie auth, clearly design **how `Authentication` is chosen and how security chains are ordered**. Never extract `sub` from an ID Token to bypass access token checks or grant API permissions not authorized by the AS. Cookie-authenticated endpoints also introduce a **CSRF** surface, unlike bearer headers that clients attach explicitly.
 
-## 13. Cập nhật quyền, thu hồi token và thời điểm áp dụng policy
+## 13. Permission Updates, Token Revocation, and Policy Enforcement Timing
 
-Subject thường ổn định lâu hơn một lần đăng nhập; nhưng **authorities có thể thay đổi theo thời gian**:
+A subject normally remains stable longer than a single login; however, **authorities can change over time**:
 
-- Người dùng bị khóa hoặc rời tổ chức.
-- Role hoặc quyền sở hữu đơn hàng thay đổi.
-- Scope của access token hết hạn và được cấp lại theo grant mới.
-- Refresh token bị rotate hoặc thu hồi.
-- Access token bị đánh cắp, hoặc thiết bị không còn tin cậy.
+- A user is locked or leaves the organization.
+- Roles or order ownership change.
+- An access token's scopes expire and are reissued under a new grant.
+- A refresh token is rotated or revoked.
+- An access token is stolen, or a device is no longer trusted.
 
-Nếu JWT được RS xác minh **offline**, claim `scope`/role trong JWT có thể tiếp tục được chấp nhận đến `exp` trừ khi có kiểm tra thêm như denylist, phiên bản quyền, lookup trạng thái user hoặc introspection theo kiến trúc. Kiểm tra DB cho hành động nhạy cảm giúp phản ánh quyền trên bản ghi hiện tại, nhưng có chi phí truy vấn cần thiết kế.
+If JWTs are verified **offline** by the RS, `scope`/role claims inside a JWT can continue to be accepted until `exp` unless extra checks—such as a denylist, permission version, user-status lookup, or introspection—exist per architecture. Checking the DB for sensitive actions reflects current record permissions, though query cost must be designed for.
 
-**Không ghi lại một principal được tạo từ token cũ và dùng vô hạn cho request mới.** Mỗi request phải đi qua cơ chế xác thực phù hợp; với session web cần quản trị TTL, session fixation protection và logout/revocation.
+**Never cache a principal built from an old token and reuse it indefinitely for new requests.** Each request must go through the proper authentication flow; web sessions require managing TTLs, session fixation protection, and logout/revocation.
 
-Đối với **refresh token**, việc đổi token là trách nhiệm token endpoint của AS, không phải Resource Server. Không chấp nhận refresh token để đọc dữ liệu API.
+For **refresh tokens**, exchanging tokens is the responsibility of the AS token endpoint, not the Resource Server. Never accept refresh tokens to read API data.
 
-## 14. Ghi log và xử lý lỗi mà không lộ định danh/token
+## 14. Logging and Error Handling Without Leaking Identities/Tokens
 
-Dữ liệu xác thực và danh tính là thông tin nhạy cảm. Logging nên ghi:
+Authentication and identity data are sensitive. Logs should record:
 
-- Request/correlation ID, API, kết quả 401/403 và nhóm nguyên nhân.
-- `issuer` chỉ sau khi đã xác minh; đối với chuỗi chưa kiểm chứng, đánh dấu untrusted và sanitize.
-- ID người dùng **nội bộ hoặc fingerprint có kiểm soát** khi thực sự cần điều tra; cân nhắc quyền riêng tư và thời hạn lưu.
-- Sự kiện như `invalid_audience`, `invalid_issuer`, `missing_subject`, `user_disabled`, `insufficient_scope`, `forbidden_object`.
+- Request/correlation ID, API, 401/403 outcome, and reason category.
+- `issuer` only after verification; mark unverified strings as untrusted and sanitize them.
+- **Internal user ID or controlled fingerprint** when genuinely needed for investigation; consider privacy and retention limits.
+- Events such as `invalid_audience`, `invalid_issuer`, `missing_subject`, `user_disabled`, `insufficient_scope`, `forbidden_object`.
 
-Không log raw access token, refresh token, ID Token, Authorization header, cookie phiên hoặc private key. Tránh xuất toàn bộ `Authentication`/`Jwt` trong `toString()` vào log vì có thể chứa nhiều claims hoặc thông tin người dùng hơn mức cần thiết.
+Never log raw access tokens, refresh tokens, ID Tokens, `Authorization` headers, session cookies, or private keys. Avoid dumping full `Authentication`/`Jwt` `toString()` output into logs, which can expose more claims or personal data than necessary.
 
-Phân biệt:
+Distinguish outcomes:
 
-| Tình huống | Kết quả thường dùng |
+| Scenario | Typical Outcome |
 | --- | --- |
-| Token không có, hết hạn, sai issuer/audience/chữ ký | **401 Unauthorized** với `WWW-Authenticate` phù hợp |
-| Token hợp lệ nhưng thiếu scope/role được yêu cầu | **403 Forbidden** |
-| User không được phép truy cập bản ghi cụ thể | **403** hoặc **404** theo chính sách không tiết lộ tài nguyên |
-| Opaque token không có `sub` nhưng endpoint yêu cầu human user | Từ chối theo policy, không tự tạo user từ thông tin request |
-| Token machine gửi tới endpoint chỉ hỗ trợ human user | Từ chối, dù token có chữ ký hợp lệ |
+| Missing, expired, wrong issuer/audience/signature token | **401 Unauthorized** with appropriate `WWW-Authenticate` |
+| Valid token lacking required scope/role | **403 Forbidden** |
+| User not permitted to access specific record | **403** or **404** per resource-concealment policy |
+| Opaque token missing `sub` on an endpoint requiring a human user | Reject per policy; never invent a user from request data |
+| Machine token sent to a human-only endpoint | Reject, even if the token has a valid signature |
 
-## 15. Kiểm thử principal, subject và authorities
+## 15. Testing Principal, Subject, and Authorities
 
-Một bộ test tốt không chỉ chứng minh “có token thì vào được”, mà phải xác minh **chủ thể được ràng buộc đúng với issuer và quyền nghiệp vụ**.
+A solid test suite proves more than "supplying a token gets through"; it verifies **the subject is bound properly to the issuer and business permissions**.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| JWT hợp lệ từ issuer A, `sub=user-1`, aud đúng, scope đủ | Principal là `Jwt`, subject từ claim đã xác minh; cấp quyền theo rule |
-| JWT có chữ ký đúng nhưng `aud` dành cho API khác | RS từ chối 401, không tạo phiên được phép vào API |
-| JWT có `sub=user-1` nhưng issuer B khác | Không ánh xạ thành user của issuer A |
-| JWT không có `sub` trong endpoint yêu cầu human subject | Từ chối theo policy |
-| JWT có `preferred_username` giống user khác | Không thay khóa định danh `(iss, sub)` |
-| JWT có `scope=orders:read` nhưng không có `orders:write` | Endpoint ghi bị từ chối 403 |
-| JWT có scope đọc nhưng không sở hữu đơn hàng được chỉ định | 403/404, không trả dữ liệu |
-| JWT có `roles=ADMIN` từ issuer không được cấp admin | Không tự chuyển thành quyền `ROLE_ADMIN` |
-| OAuth2 Login với OIDC | Principal dạng `OidcUser`; không cast sang `Jwt` |
-| Opaque introspection `active=true`, `sub` hợp lệ | Principal dạng `OAuth2AuthenticatedPrincipal` nếu cấu hình mặc định phù hợp |
-| Opaque introspection không có `iss` | Identity được gắn issuer từ trust configuration, không lấy từ request |
-| Client credentials với `sub` đại diện service | Không tự tìm customer user profile; dùng service policy |
-| `Authentication.getName()` đổi sang username | Quyền sở hữu vẫn tra từ verified `sub`, không từ name |
-| User nội bộ bị disabled sau khi JWT được cấp | Endpoint nhạy cảm kiểm tra trạng thái theo chính sách hiện hành |
-| Access token hết hạn hoặc bị thu hồi theo cơ chế hệ thống | RS từ chối theo validation/revocation policy |
+| Valid JWT from issuer A, `sub=user-1`, right aud, sufficient scope | Principal is `Jwt`, subject from verified claim; permissions granted per rules |
+| Validly signed JWT yet `aud` targets another API | RS rejects with 401; no session permitted into the API |
+| JWT with `sub=user-1` from a different issuer B | Does not map to issuer A's user |
+| JWT missing `sub` on endpoint requiring human subject | Rejected per policy |
+| JWT with `preferred_username` matching another user | Does not replace the `(iss, sub)` identity key |
+| JWT with `scope=orders:read` lacking `orders:write` | Write endpoint rejected with 403 |
+| JWT with read scope yet not owning the specified order | 403/404; returns no data |
+| JWT with `roles=ADMIN` from an issuer not granted admin | Does not automatically convert into `ROLE_ADMIN` |
+| OAuth2 Login with OIDC | Principal is `OidcUser`; not cast to `Jwt` |
+| Opaque introspection `active=true`, valid `sub` | Principal is `OAuth2AuthenticatedPrincipal` under standard configuration |
+| Opaque introspection without `iss` | Identity receives issuer from trust configuration, not from request |
+| Client credentials with service `sub` | Does not look up customer user profile; applies service policy |
+| `Authentication.getName()` changed to username | Ownership still queried via verified `sub`, not name |
+| Internal user disabled after JWT issuance | Sensitive endpoint checks status per active policy |
+| Access token expired or revoked per system mechanism | RS rejects per validation/revocation policy |
 
-### Test Spring Security: hiểu đúng phạm vi của `jwt()`
+### Spring Security Testing: Understanding the Scope of `jwt()`
 
-Thư viện `spring-security-test` có request post-processor `jwt()` để tạo **Authentication giả** trong test MockMvc. Ví dụ:
+`spring-security-test` provides the `jwt()` request post-processor to inject a **mock Authentication** into MockMvc tests. Example:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -671,52 +671,51 @@ mockMvc.perform(get("/api/orders/900")
     .andExpect(status().isOk());
 ```
 
-Đoạn trên là minh họa test policy, **giả định đơn hàng 900 thuộc subject và các dependency test đã được cấu hình**; cần thêm imports như `SimpleGrantedAuthority`, khởi tạo MockMvc và dữ liệu DB giả. `jwt()` trong MockMvc **không chứng minh JWT ngoài đời có chữ ký hợp lệ hoặc decoder đã kiểm tra issuer/audience**, vì nó chủ động cung cấp authentication cho test.
+This illustrates policy testing and **assumes order 900 belongs to the subject and test dependencies are configured**; add imports such as `SimpleGrantedAuthority`, MockMvc setup, and mock DB fixtures. `jwt()` in MockMvc **does not prove real-world JWTs have valid signatures or that the decoder checks issuer/audience**, because it directly supplies authentication for the test.
 
-Do đó phải có thêm integration test đi qua **JwtDecoder/opaque introspector thật hoặc mô phỏng đáng tin** để xác minh chữ ký, issuer, audience, thời hạn và token type. Với business authorization, luôn kiểm tra cả trạng thái dữ liệu **không đổi** khi request bị từ chối.
+Therefore, add integration tests routed through a **real or faithfully simulated `JwtDecoder`/opaque introspector** to verify signatures, issuer, audience, expiration, and token type. For business authorization, always assert that data state remains **unchanged** when a request is rejected.
 
-## 16. Những lỗi thiết kế hay gặp
+## 16. Common Design Mistakes
 
-1. **Ép `(UserDetails) authentication.getPrincipal()` trong JWT API.** Principal ở pipeline đó thường là `Jwt`.
-2. **Đồng nhất `getName()` với `sub` trong mọi cơ chế.** Tên có thể được cấu hình lấy `preferred_username` hoặc implementation khác.
-3. **Dùng `sub` làm user ID toàn cục, không kèm issuer.** Có thể đụng độ subject giữa AS/tenant.
-4. **Dùng email để gộp tài khoản khác issuer.** Email có thể không duy nhất/bền vững và cần xác minh trước khi liên kết.
-5. **Coi `sub` là quyền.** Danh tính không trả lời được phép đọc tài nguyên nào.
-6. **Chỉ dùng `hasAuthority` mà bỏ kiểm tra bản ghi.** Dẫn tới IDOR/BOLA.
-7. **Tin role có trong JWT bất kỳ.** Phải giới hạn issuer, audience, claim mapping và role namespace.
-8. **Tin claims của JWT mới decode nhưng chưa verify.** Payload không phải nguồn tin cậy trước validation.
-9. **Chỉ kiểm tra signature mà bỏ issuer/audience.** Có thể nhận token đúng chữ ký nhưng cấp cho resource/issuer sai.
-10. **Giả định `sub` luôn là user.** Client credentials có thể đại diện machine/client.
-11. **Dùng ID Token thay access token.** Sai mục đích và thường sai audience của RS.
-12. **Dùng JWT roles cũ mãi mãi** dù user đã bị vô hiệu hóa hoặc quyền sở hữu tài nguyên thay đổi.
-13. **Tin `AnonymousAuthenticationToken.isAuthenticated()` làm bằng chứng user đã login.** Phải dùng authorization policy/loại auth đúng.
-14. **Cho nhiều issuer truy cập chung principal store mà không phân tách trust domain.** Tăng nguy cơ account confusion.
-15. **Ghi toàn bộ `Authentication`/JWT ra log.** Có thể làm lộ token/claims và dữ liệu cá nhân.
+1. **Casting `(UserDetails) authentication.getPrincipal()` in a JWT API.** The principal in that pipeline is normally `Jwt`.
+2. **Equating `getName()` with `sub` across all mechanisms.** The name can be configured to read `preferred_username` or another implementation.
+3. **Using `sub` as a global user ID without the issuer.** Subjects can collide across ASes/tenants.
+4. **Using email to merge accounts across issuers.** Emails may not be unique/durable and require verification before linking.
+5. **Treating `sub` as a permission.** Identity does not answer which resources may be read.
+6. **Using only `hasAuthority` while skipping record-level checks.** Leads to IDOR/BOLA.
+7. **Trusting roles in any JWT.** Restrict issuer, audience, claim mapping, and role namespaces.
+8. **Trusting claims from a decoded yet unverified JWT.** Payloads are untrusted prior to validation.
+9. **Validating only signature while skipping issuer/audience.** Accepts validly signed tokens issued for the wrong resource/issuer.
+10. **Assuming `sub` is always a human user.** Client credentials can represent machines/clients.
+11. **Using ID Tokens in place of access tokens.** Wrong purpose and usually wrong RS audience.
+12. **Honoring stale JWT roles forever** even after a user is disabled or resource ownership changes.
+13. **Trusting `AnonymousAuthenticationToken.isAuthenticated()` as proof of user login.** Enforce proper authorization policies/auth types.
+14. **Letting multiple issuers share a principal store without separating trust domains.** Increases account confusion risk.
+15. **Writing full `Authentication`/JWTs to logs.** Can leak tokens/claims and personal data.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Trong `JwtAuthenticationToken`, khác biệt giữa `authentication.getPrincipal()`, `authentication.getName()` và `jwt.getSubject()` là gì? Điều gì xảy ra khi cấu hình principal claim name sang `preferred_username`?
+**Question 1.** In `JwtAuthenticationToken`, what is the difference between `authentication.getPrincipal()`, `authentication.getName()`, and `jwt.getSubject()`? What happens when the principal claim name is configured to `preferred_username`?
 
-**Câu 2.** Hai issuer khác nhau cùng phát hành `sub=12345`. Vì sao hệ thống không được mặc định đó là cùng một user? Khi nào cần thêm tenant vào khóa danh tính?
+**Question 2.** Two different issuers both issue `sub=12345`. Why must the system not assume they are the same user? When should a tenant also be included in the identity key?
 
-**Câu 3.** Một JWT được xác minh có `scope=orders:read` nhưng user không sở hữu order 900. Vì sao `hasAuthority("SCOPE_orders:read")` không đủ để trả dữ liệu?
+**Question 3.** A verified JWT has `scope=orders:read`, yet the user does not own order 900. Why is `hasAuthority("SCOPE_orders:read")` insufficient to return the data?
 
-**Câu 4.** Ở endpoint dùng opaque token, AS introspection trả `active=true` và `sub` nhưng không có `iss`. RS phải lấy trust domain/issuer từ đâu?
+**Question 4.** On an endpoint using opaque tokens, AS introspection returns `active=true` and `sub` without `iss`. Where must the RS obtain the trust domain/issuer from?
 
-**Câu 5.** Client Credentials Flow mang `sub=billing-batch-job`. Vì sao không nên tự tạo human user profile từ subject này? Chính sách nào dành cho service identity?
+**Question 5.** Client Credentials Flow carries `sub=billing-batch-job`. Why shouldn't you automatically create a human user profile from this subject? What policy applies to service identities?
 
-**Câu 6.** Test MockMvc dùng `jwt()` trả 200. Bài test có chứng minh JWT bất kỳ với audience sai sẽ bị `JwtDecoder` từ chối không? Cần thêm loại test nào?
+**Question 6.** A MockMvc test using `jwt()` returns 200. Does that test prove an arbitrary JWT with the wrong audience will be rejected by `JwtDecoder`? What additional test type is needed?
 
-**Câu 7.** Tại sao đổi JWT signing key hay đổi `getName()` không tự giải quyết quyền truy cập khi user bị disable hoặc khi dữ liệu đổi owner?
+**Question 7.** Why doesn't rotating JWT signing keys or changing `getName()` automatically resolve access control when a user is disabled or data changes owner?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Principal** là đối tượng danh tính theo cơ chế xác thực Spring Security; **subject `sub`** là một định danh do AS phát hành trong token. **Authorities** là biểu diễn quyền để Spring kiểm tra.
-- Trong JWT Resource Server, principal thường là `Jwt`; trong opaque Resource Server, là `OAuth2AuthenticatedPrincipal`; trong OIDC Login, là `OidcUser`. Không cast một kiểu cho mọi luồng.
-- `authentication.getName()` là giá trị thuận tiện và có thể thay đổi theo converter; khóa phân quyền nghiệp vụ nên dựa vào **verified issuer + subject**, cộng tenant đã xác thực khi cần.
-- Cần kiểm tra **chữ ký/introspection, issuer, audience, thời hạn, loại token, scope/role và quyền trên bản ghi**. Một claim `sub` hợp lệ không tự cấp quyền.
-- Đối với client credentials, subject có thể là một **machine identity**, không phải người dùng. Không dùng ID Token thay access token tại Resource Server.
-- Test policy bằng MockMvc `jwt()` phải được bổ sung test thực qua decoder/introspection. Bảo vệ dữ liệu, tránh token theft/replay và kiểm tra quyền thay đổi là trách nhiệm xuyên suốt hệ thống.
+- **Principal** is the identity object per Spring Security's authentication mechanism; **subject `sub`** is an identifier issued by the AS inside the token. **Authorities** represent permissions evaluated by Spring.
+- In a JWT Resource Server, the principal is typically `Jwt`; in an opaque Resource Server, `OAuth2AuthenticatedPrincipal`; in OIDC Login, `OidcUser`. Never cast a single type across all flows.
+- `authentication.getName()` is a convenience value and can vary by converter; business authorization keys should rely on **verified issuer + subject**, plus verified tenant when required.
+- Verify **signature/introspection, issuer, audience, lifetime, token type, scope/role, and record-level permissions**. A valid `sub` claim alone grants no permissions.
+- For client credentials, the subject may be a **machine identity**, not a user. Never use ID Tokens in place of access tokens at Resource Servers.
+- Policy tests using MockMvc `jwt()` must be complemented by real tests through the decoder/introspector. Protecting data, preventing token theft/replay, and tracking permission changes are system-wide responsibilities.
 
-**Chuẩn và tài liệu tham khảo:** JWT (RFC 7519); JSON Web Token Best Current Practices (RFC 8725); OAuth 2.0 (RFC 6749); OAuth 2.0 Bearer Token Usage (RFC 6750); OAuth 2.0 Token Introspection (RFC 7662); JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); OAuth 2.0 Security Best Current Practice (RFC 9700); OpenID Connect Core 1.0; Spring Security Reference — Servlet Authentication Architecture, OAuth 2.0 Resource Server (JWT/Opaque Token), OAuth2 Login, Method Security và Testing OAuth 2.0.
-
+**Standards and references:** JWT (RFC 7519); JSON Web Token Best Current Practices (RFC 8725); OAuth 2.0 (RFC 6749); OAuth 2.0 Bearer Token Usage (RFC 6750); OAuth 2.0 Token Introspection (RFC 7662); JWT Profile for OAuth 2.0 Access Tokens (RFC 9068); OAuth 2.0 Security Best Current Practice (RFC 9700); OpenID Connect Core 1.0; Spring Security Reference — Servlet Authentication Architecture, OAuth 2.0 Resource Server (JWT/Opaque Token), OAuth2 Login, Method Security, and Testing OAuth 2.0.

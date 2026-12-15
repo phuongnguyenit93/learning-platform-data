@@ -1,425 +1,425 @@
 # CISO
 
-Trong chương **Vai trò và trách nhiệm**, **CISO (Chief Information Security Officer)** là người lãnh đạo chức năng bảo mật thông tin ở cấp tổ chức, chịu trách nhiệm định hướng chiến lược, quản trị chương trình bảo mật và báo cáo một cách có cơ sở về rủi ro, tình trạng kiểm soát và năng lực ứng phó. CISO giúp lãnh đạo hiểu: **tài sản nào cần bảo vệ, rủi ro nào đáng ưu tiên, tổ chức đang làm gì để kiểm soát và bằng chứng nào cho thấy các biện pháp thực sự có hiệu quả**.
+In the **Roles and Responsibilities** chapter, the **CISO (Chief Information Security Officer)** is the executive leading the information security function at the organizational level, responsible for setting strategic direction, governing the security program, and reporting on risks, control status, and response capabilities with a substantiated basis. The CISO helps leadership understand: **which assets need protection, which risks deserve priority, what the organization is doing to control them, and what evidence demonstrates that those measures are actually effective**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, CISO có vai trò then chốt khi xây dựng cách đánh giá có bằng chứng rằng hệ thống đạt mục tiêu bảo mật: thống nhất mục tiêu và mức rủi ro, điều phối thiết kế security controls, yêu cầu kiểm thử và audit, chỉ đạo khắc phục phát hiện, đồng thời duy trì **security assurance liên tục** trong phát triển và vận hành. CISO không phải cá nhân tự thực hiện mọi biện pháp kỹ thuật và cũng không có quyền tự động chấp nhận mọi loại rủi ro thay cho chủ sở hữu nghiệp vụ.
+In the **SECURITY_SECURITY_ASSURANCE** module, the CISO plays a pivotal role in establishing an evidence-based approach to evaluate whether systems meet security objectives: aligning on objectives and risk levels, coordinating the design of security controls, requiring testing and audits, directing the remediation of findings, and maintaining **continuous security assurance** across development and operations. The CISO is not an individual who personally executes every technical measure, nor does the CISO have the authority to automatically accept every type of risk on behalf of business owners.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vai trò, phạm vi quyền hạn và trách nhiệm giải trình của CISO trong mô hình quản trị bảo mật.
-2. Phân biệt trách nhiệm của CISO với CEO/ban lãnh đạo, CIO, CTO, trưởng nhóm kỹ thuật, chủ sở hữu rủi ro, bộ phận tuân thủ và kiểm toán nội bộ.
-3. Giải thích cách CISO chuyển mục tiêu kinh doanh và phân tích rủi ro thành chiến lược, chính sách, security controls và tiêu chí assurance.
-4. Thiết kế cơ chế ra quyết định, báo cáo và phân công trách nhiệm cho đánh giá rủi ro, kiểm thử, audit, ngoại lệ và remediation.
-5. Xây dựng tập bằng chứng để CISO có thể báo cáo **mức độ bảo đảm hợp lý trong phạm vi được kiểm chứng**, thay vì chỉ báo cáo số lượng chính sách hoặc công cụ đã triển khai.
-6. Phân tích tình huống thực tế khi mục tiêu bảo mật, chi phí, tiến độ sản phẩm và hoạt động vận hành xung đột.
+1. Describe the role, scope of authority, and accountability of the CISO within a security governance model.
+2. Distinguish the CISO's responsibilities from those of the CEO/executive leadership, CIO, CTO, engineering leads, risk owners, compliance, and internal audit.
+3. Explain how the CISO translates business objectives and risk analysis into strategy, policies, security controls, and assurance criteria.
+4. Design decision-making, reporting, and responsibility assignment mechanisms for risk assessment, testing, audits, exceptions, and remediation.
+5. Build an evidence set so the CISO can report **a reasonable level of assurance within a verified scope**, rather than merely reporting the number of policies or tools deployed.
+6. Analyze real-world scenarios where security objectives, cost, product timelines, and operational activities conflict.
 
-## 2. CISO là ai?
+## 2. Who Is the CISO?
 
-**CISO** thường là chức danh lãnh đạo về an toàn thông tin/an ninh mạng (information security/cybersecurity). Tùy quy mô và cấu trúc, vị trí này có thể báo cáo cho CEO, CIO, COO, CRO hoặc trực tiếp trao đổi định kỳ với ban điều hành, hội đồng quản trị hay ủy ban rủi ro. Tên gọi và tuyến báo cáo cụ thể có thể khác nhau, nhưng vai trò phải có **đủ thẩm quyền, nguồn lực và kênh báo cáo để cảnh báo rủi ro nghiêm trọng**.
+The **CISO** is typically the leadership title for information security/cybersecurity. Depending on organizational size and structure, this position may report to the CEO, CIO, COO, or CRO, or communicate regularly directly with executive management, the board of directors, or a risk committee. Specific titles and reporting lines may vary, but the role must have **sufficient authority, resources, and reporting channels to escalate critical risks**.
 
-### 2.1. Ba loại trách nhiệm cần phân biệt
+### 2.1. Three Types of Responsibilities to Distinguish
 
-- **Lãnh đạo chương trình (program leadership):** đề xuất chiến lược, tiêu chuẩn, ngân sách, năng lực nhân sự, mức ưu tiên và cơ chế đánh giá.
-- **Điều phối kiểm soát (control governance):** xác định yêu cầu và tiêu chí, phân công control owner, theo dõi kết quả vận hành, ngoại lệ và hành động khắc phục.
-- **Tư vấn và báo cáo rủi ro (risk advice & reporting):** cung cấp phân tích cho người có thẩm quyền ra quyết định, nêu rõ lựa chọn, rủi ro còn lại và mức tin cậy của bằng chứng.
+- **Program leadership:** proposing strategy, standards, budget, staffing capabilities, prioritization levels, and evaluation mechanisms.
+- **Control governance:** defining requirements and criteria, assigning control owners, and monitoring operational results, exceptions, and corrective actions.
+- **Risk advice & reporting:** providing analysis to authorized decision-makers, clearly outlining options, residual risk, and the confidence level of evidence.
 
-Trách nhiệm **chịu rủi ro kinh doanh cuối cùng** thuộc về cấp có thẩm quyền được tổ chức quy định, thường là chủ sở hữu hoạt động/tài sản hoặc lãnh đạo được ủy quyền; trách nhiệm giám sát tổng thể thuộc ban lãnh đạo/hội đồng quản trị theo cơ cấu áp dụng. CISO có thể được giao quyền phê duyệt một số ngoại lệ hoặc rủi ro trong giới hạn rõ ràng, **không mặc nhiên là người sở hữu và phê duyệt mọi rủi ro**.
+Responsibility for **ultimately bearing business risk** belongs to the authorized level designated by the organization, typically the business/asset owner or delegated executive; overall oversight responsibility belongs to executive leadership/the board of directors according to the applicable governance structure. The CISO may be granted authority to approve certain exceptions or risks within clearly defined limits, **not by default as the owner and approver of all risks**.
 
-Một chức danh CISO hiệu quả không thể chỉ dựa trên sự hiện diện của một tên vị trí trong sơ đồ tổ chức. Cần xác định rõ **mandate** (nhiệm vụ được giao), phạm vi hệ thống, quyền tiếp cận thông tin, quyền yêu cầu cải tiến, cơ chế leo thang và người có thẩm quyền quyết định khi tồn tại bất đồng.
+An effective CISO role cannot rely solely on the presence of a title on an organizational chart. It is necessary to clearly define the **mandate**, system scope, information access rights, authority to require improvements, escalation mechanisms, and who holds decision-making authority when disagreements arise.
 
-### 2.2. CISO không phải “người duy nhất chịu trách nhiệm bảo mật”
+### 2.2. The CISO Is Not the “Sole Person Responsible for Security”
 
-Một sản phẩm có thể sử dụng IAM, WAF, SAST, SIEM và công cụ theo dõi cloud, nhưng tất cả đều cần những người vận hành, cấu hình và sửa lỗi cụ thể:
+A product may use IAM, WAF, SAST, SIEM, and cloud monitoring tools, yet all of them require specific people to operate, configure, and fix issues:
 
-- Product owner xác định giá trị và mức ảnh hưởng đối với nghiệp vụ.
-- Engineering owner chịu trách nhiệm sửa code/kiến trúc và triển khai đúng.
-- Platform/operations owner chịu trách nhiệm cấu hình, giám sát, quyền truy cập và khôi phục.
-- CISO và nhóm security đặt chuẩn, tư vấn, đánh giá và báo cáo tình trạng bảo mật.
-- Risk owner quyết định cách xử lý hoặc chấp nhận rủi ro trong giới hạn được giao.
-- Internal audit đánh giá độc lập về hiệu quả quản trị và kiểm soát theo nhiệm vụ kiểm toán của mình.
+- The product owner determines business value and impact.
+- The engineering owner is responsible for fixing code/architecture and implementing correctly.
+- The platform/operations owner is responsible for configuration, monitoring, access rights, and recovery.
+- The CISO and security team set standards, advise, assess, and report security posture.
+- The risk owner decides how to treat or accept risk within delegated limits.
+- Internal audit provides an independent evaluation of governance and control effectiveness in accordance with its audit mandate.
 
-Vì vậy, một kết luận kiểu **“CISO đã ký xác nhận nên ứng dụng an toàn”** không đủ giá trị assurance nếu thiếu tiêu chí, phạm vi, thời điểm và bằng chứng kỹ thuật/hoạt động phù hợp.
+Therefore, a conclusion such as **“the CISO signed off so the application is secure”** does not carry sufficient assurance value without appropriate criteria, scope, timeframe, and technical/operational evidence.
 
-## 3. Vị trí CISO trong quản trị tổ chức
+## 3. The CISO's Position in Organizational Governance
 
-### 3.1. Quan hệ với các vai trò lân cận
+### 3.1. Relationships with Adjacent Roles
 
-| Vai trò | Trọng tâm | Quan hệ với CISO |
+| Role | Focus | Relationship with CISO |
 |---|---|---|
-| **Hội đồng quản trị/ban điều hành** | Định hướng, giám sát, mức chấp nhận rủi ro và cấp nguồn lực trong thẩm quyền | Nhận báo cáo rủi ro, quyết định ưu tiên và xử lý tình huống vượt thẩm quyền |
-| **CEO/COO** | Kết quả kinh doanh và vận hành toàn tổ chức | Bảo đảm bảo mật gắn với chiến lược, năng lực thực thi và liên tục kinh doanh |
-| **CIO** | Dịch vụ CNTT và quản trị công nghệ thông tin | Phối hợp xây tiêu chuẩn, IAM, tài sản, hạ tầng, nhà cung cấp và vận hành |
-| **CTO/VP Engineering** | Kiến trúc và phát triển sản phẩm/nền tảng | Phối hợp secure design, SDLC, CI/CD, xử lý lỗ hổng và phát hành |
-| **CRO/ERM hoặc risk owner** | Khung quản trị rủi ro doanh nghiệp, quyết định xử lý rủi ro trong phạm vi | Chuẩn hóa đánh giá rủi ro, theo dõi rủi ro còn lại và quyết định chấp nhận |
-| **Legal/Compliance/DPO khi có** | Nghĩa vụ pháp lý, hợp đồng, quyền riêng tư và tuân thủ | Xác định yêu cầu áp dụng, phối hợp xử lý dữ liệu và báo cáo sự cố |
-| **Security engineering/SOC/GRC** | Thiết kế, theo dõi, đánh giá và hỗ trợ xử lý security controls | Nhận mục tiêu/chỉ đạo, cung cấp evidence và finding |
-| **Internal audit** | Đưa ra đánh giá độc lập theo kế hoạch kiểm toán | Có thể sử dụng evidence phù hợp; bảo vệ tính độc lập khi đưa ra kết luận |
+| **Board of directors / executive leadership** | Strategic direction, oversight, risk appetite, and resource allocation within authority | Receives risk reports, decides priorities, and handles situations exceeding delegated authority |
+| **CEO / COO** | Business outcomes and organization-wide operations | Ensures security aligns with strategy, execution capability, and business continuity |
+| **CIO** | IT services and information technology governance | Coordinates on standards, IAM, assets, infrastructure, vendors, and operations |
+| **CTO / VP Engineering** | Product/platform architecture and development | Coordinates on secure design, SDLC, CI/CD, vulnerability remediation, and releases |
+| **CRO / ERM or risk owner** | Enterprise risk management framework, risk treatment decisions within scope | Standardizes risk assessment, tracks residual risk, and decides risk acceptance |
+| **Legal / Compliance / DPO (where applicable)** | Legal obligations, contracts, privacy, and compliance | Identifies applicable requirements, coordinates data handling and incident reporting |
+| **Security engineering / SOC / GRC** | Designing, monitoring, assessing, and supporting security controls | Receives objectives/direction, provides evidence and findings |
+| **Internal audit** | Delivering independent assessments per the audit plan | May use appropriate evidence; protects independence when issuing conclusions |
 
-**CIO** chủ yếu quản trị hoạt động CNTT và **CTO** thường chú trọng công nghệ sản phẩm; CISO tập trung vào các mục tiêu bảo mật và rủi ro xuyên suốt. Ranh giới có thể giao nhau; tổ chức phải tránh “khoảng trống trách nhiệm” khi một sự cố liên quan đồng thời cloud, code, dữ liệu, nhà cung cấp và tài khoản người dùng.
+The **CIO** primarily governs IT operations and the **CTO** typically focuses on product technology; the CISO focuses on cross-cutting security objectives and risks. Boundaries may overlap; the organization must avoid “responsibility gaps” when an incident simultaneously involves cloud, code, data, vendors, and user accounts.
 
-**DPO (Data Protection Officer)**, nếu được chỉ định hoặc luật áp dụng yêu cầu, có chức năng về bảo vệ dữ liệu cá nhân và các điều kiện độc lập/trách nhiệm riêng theo khung pháp lý liên quan. Không mặc định CISO kiêm DPO hoặc một vai trò thay thế hoàn toàn vai trò kia.
+The **DPO (Data Protection Officer)**, if appointed or required by applicable law, has responsibilities for personal data protection and specific independence/accountability conditions under the relevant legal framework. One should not assume the CISO also serves as the DPO or that one role completely replaces the other.
 
-### 3.2. Cách tiếp cận “ba tuyến” trong quản trị
+### 3.2. The “Three Lines” Approach in Governance
 
-Mô hình ba tuyến (Three Lines Model) có thể giúp phân biệt thực thi, giám sát và bảo đảm độc lập:
+The Three Lines Model can help distinguish execution, oversight, and independent assurance:
 
-1. **Tuyến thứ nhất – vận hành/nghiệp vụ:** quản lý rủi ro trong công việc hằng ngày và vận hành control; ví dụ team backend chịu trách nhiệm sửa lỗ hổng authorization.
-2. **Tuyến thứ hai – hỗ trợ và giám sát rủi ro/tuân thủ:** ban hành phương pháp, hỗ trợ tiêu chuẩn, kiểm tra và thách thức kết quả; một phần chức năng CISO/GRC có thể đảm nhiệm tùy cấu trúc.
-3. **Tuyến thứ ba – kiểm toán nội bộ độc lập:** đưa ra đánh giá độc lập về quản trị rủi ro và kiểm soát cho cấp quản trị thích hợp.
+1. **First line – operations/business:** manages risks in day-to-day work and operates controls; for example, the backend team is responsible for fixing authorization vulnerabilities.
+2. **Second line – risk/compliance support and oversight:** issues methodologies, supports standards, checks, and challenges results; part of the CISO/GRC function may fulfill this depending on structure.
+3. **Third line – independent internal audit:** provides independent assurance on risk management and controls to the appropriate governing body.
 
-Đây là **mô hình phân định chức năng**, không phải sơ đồ cố định rằng mọi nhóm kỹ thuật luôn ở tuyến thứ nhất hoặc CISO luôn nằm hoàn toàn ở tuyến thứ hai. CISO có thể trực tiếp quản lý một số team vận hành security (ví dụ SOC). Khi đó, cần phân biệt **người tạo bằng chứng**, **người đánh giá bằng chứng** và **người đưa kết luận độc lập**, tránh tự kiểm toán công việc của chính mình.
+This is a **functional delineation model**, not a rigid diagram stating that every engineering team is always in the first line or that the CISO always sits entirely in the second line. The CISO may directly manage certain security operations teams (e.g., SOC). In such cases, it is necessary to distinguish **evidence producers**, **evidence reviewers**, and **independent conclusion providers**, avoiding self-auditing one's own work.
 
 ~~~mermaid
 flowchart TB
-    B["Ban lãnh đạo / Hội đồng quản trị<br/>Định hướng, giám sát, mức rủi ro chấp nhận"]
-    C["CISO<br/>Chiến lược, tiêu chí, điều phối assurance, báo cáo"]
-    O["Chủ sở hữu nghiệp vụ / rủi ro<br/>Quyết định xử lý trong thẩm quyền"]
-    E["Engineering / Platform / Operations<br/>Thiết kế và vận hành security controls"]
-    G["GRC / Security assurance<br/>Đánh giá tiêu chí, bằng chứng, finding"]
-    A["Internal audit<br/>Đánh giá độc lập"]
+    B["Executive Leadership / Board of Directors<br/>Direction, oversight, risk appetite"]
+    C["CISO<br/>Strategy, criteria, assurance coordination, reporting"]
+    O["Business / Risk Owner<br/>Treatment decisions within authority"]
+    E["Engineering / Platform / Operations<br/>Design and operate security controls"]
+    G["GRC / Security Assurance<br/>Evaluate criteria, evidence, findings"]
+    A["Internal Audit<br/>Independent assessment"]
     B --> C
     B --> O
     C --> E
     C --> G
     O --> E
-    E -->|"Control evidence và test result"| G
-    G -->|"Phát hiện và mức tin cậy"| C
-    C -->|"Báo cáo rủi ro, khuyến nghị"| B
-    A -.->|"Ý kiến độc lập"| B
-    E -.->|"Hồ sơ và đối chiếu"| A
-    G -.->|"Phương pháp và hồ sơ"| A
+    E -->|"Control evidence and test results"| G
+    G -->|"Findings and confidence level"| C
+    C -->|"Risk reporting, recommendations"| B
+    A -.->|"Independent opinion"| B
+    E -.->|"Records and reconciliation"| A
+    G -.->|"Methodology and records"| A
 ~~~
 
-Trong thực tế, tuyến báo cáo phải được phê duyệt bằng văn bản. CISO cần kênh **escalation** đủ nhanh khi phát hiện một rủi ro đáng kể không được owner xử lý hoặc khi điều kiện phát hành không còn đáp ứng.
+In practice, reporting lines must be approved in writing. The CISO needs a sufficiently fast **escalation** channel when a significant risk goes unaddressed by its owner or when release conditions are no longer met.
 
-## 4. Quyền hạn cần có để thực hiện trách nhiệm
+## 4. Authority Needed to Fulfill Responsibilities
 
-Một CISO được kỳ vọng chịu trách nhiệm về mức độ minh bạch của rủi ro phải có điều kiện thực hiện công việc:
+A CISO expected to be accountable for risk transparency must have the enabling conditions to perform the job:
 
-- **Quyền xây dựng và đề xuất chính sách:** mục tiêu bảo mật, tiêu chuẩn control tối thiểu, yêu cầu evidence và quy trình ngoại lệ.
-- **Quyền yêu cầu thông tin:** truy cập báo cáo sự cố, danh mục tài sản, trạng thái control, kết quả kiểm thử và các thay đổi quan trọng trong phạm vi được phép.
-- **Quyền đánh giá/thách thức:** yêu cầu giải trình các claim “đạt” nhưng thiếu bằng chứng; đề xuất retest hoặc đánh giá độc lập.
-- **Quyền điều phối xử lý:** ưu tiên finding, phân công và theo dõi owner cùng các bộ phận kỹ thuật/nghiệp vụ.
-- **Quyền khuyến nghị ngăn phát hành hoặc dừng hoạt động rủi ro cao:** thẩm quyền ra quyết định cuối cùng phải được quy định rõ theo chính sách và cơ chế ủy quyền.
-- **Quyền báo cáo/escalate:** chuyển rủi ro trọng yếu hoặc xung đột lợi ích tới đúng cấp, không bị chặn bởi nhóm đang chịu áp lực tiến độ.
-- **Nguồn lực thực thi:** ngân sách, đội ngũ, công cụ, thời gian đánh giá và quyền hỗ trợ từ các control owner.
+- **Authority to establish and propose policy:** security objectives, minimum control baselines, evidence requirements, and exception processes.
+- **Authority to request information:** access to incident reports, asset inventories, control status, test results, and significant changes within authorized scope.
+- **Authority to assess/challenge:** require justification for “passing” claims that lack evidence; propose retesting or independent reviews.
+- **Authority to coordinate remediation:** prioritize findings, assign and track owners alongside engineering/business units.
+- **Authority to recommend blocking releases or halting high-risk activities:** final decision-making authority must be clearly defined by policy and delegation mechanisms.
+- **Authority to report/escalate:** escalate material risks or conflicts of interest to the appropriate level without being blocked by teams under schedule pressure.
+- **Execution resources:** budget, staff, tools, review time, and cooperation support from control owners.
 
-Không phải tổ chức nào cũng cho CISO quyền **veto** mọi bản phát hành. Điều quan trọng là làm rõ ai quyết định, ai chịu rủi ro, điều kiện ngoại lệ nào được phép, ai ghi nhận và ai có quyền leo thang.
+Not every organization grants the CISO **veto** power over every release. What matters is clarifying who decides, who bears the risk, what exception conditions are permitted, who records them, and who has the authority to escalate.
 
-## 5. Các nhóm trách nhiệm chính của CISO
+## 5. Core Responsibility Areas of the CISO
 
-### 5.1. Định hướng chiến lược bảo mật
+### 5.1. Security Strategy Direction
 
-CISO chuyển mục tiêu kinh doanh thành ưu tiên bảo vệ thực tế. Ví dụ với nền tảng học trực tuyến, tài sản có thể gồm tài khoản học viên, kết quả học tập, dữ liệu thanh toán do bên thứ ba xử lý, mã nguồn, hạ tầng production và tài khoản quản trị.
+The CISO translates business objectives into practical protection priorities. For example, for an online learning platform, assets may include learner accounts, learning records, third-party-processed payment data, source code, production infrastructure, and administrative accounts.
 
-Các bước thường gặp:
+Common steps:
 
-1. Xác định **tài sản, dịch vụ, quy trình và dữ liệu trọng yếu**.
-2. Thống nhất **mục tiêu bảo mật**: bảo mật thông tin, toàn vẹn, sẵn sàng, tính truy vết và phục hồi phù hợp.
-3. Phân tích các **mối đe dọa**: chiếm tài khoản, lộ API, lạm dụng quyền, chuỗi cung ứng phần mềm, ransomware, sai cấu hình.
-4. Xác định rủi ro, độ ưu tiên và **risk appetite/tolerance** theo quyết định của cấp có thẩm quyền.
-5. Thiết kế **lộ trình cải tiến** có owner, ngân sách, mốc đánh giá và tiêu chí chứng minh hiệu quả.
+1. Identify **critical assets, services, processes, and data**.
+2. Align on **security objectives**: appropriate confidentiality, integrity, availability, traceability, and recoverability.
+3. Analyze **threats**: account takeover, API exposure, privilege abuse, software supply chain, ransomware, misconfiguration.
+4. Determine risks, priorities, and **risk appetite/tolerance** as decided by authorized leadership.
+5. Design an **improvement roadmap** with owners, budget, evaluation milestones, and criteria to demonstrate effectiveness.
 
-Chiến lược không chỉ là danh sách công cụ muốn mua; nó cần giải thích vì sao một khoản đầu tư thay đổi rủi ro của tài sản quan trọng và bằng chứng nào sẽ xác nhận thay đổi đó.
+A strategy is not merely a shopping list of tools to buy; it must explain why an investment changes the risk to critical assets and what evidence will confirm that change.
 
-### 5.2. Thiết lập chính sách và control baseline
+### 5.2. Establishing Policies and Control Baselines
 
-CISO thường điều phối hoặc phê duyệt theo thẩm quyền các chính sách, tiêu chuẩn và yêu cầu bảo mật áp dụng xuyên hệ thống, ví dụ:
+The CISO typically coordinates or approves within delegated authority the policies, standards, and security requirements applied across systems, for example:
 
-- Identity & access management, MFA, đặc quyền, quản lý tài khoản dịch vụ.
-- Quản lý tài sản, cấu hình cloud, phân đoạn mạng, endpoint.
-- Secure SDLC, threat modeling, kiểm tra dependency và quản lý secret.
-- Logging, giám sát, phát hiện và ứng phó sự cố.
-- Backup, phục hồi và duy trì hoạt động kinh doanh.
-- Đánh giá bên thứ ba và bảo vệ dữ liệu.
-- Quản lý lỗ hổng, đánh giá rủi ro, ngoại lệ và remediation.
+- Identity & access management, MFA, privileged access, service account management.
+- Asset management, cloud configuration, network segmentation, endpoints.
+- Secure SDLC, threat modeling, dependency checks, and secret management.
+- Logging, monitoring, detection, and incident response.
+- Backup, recovery, and business continuity.
+- Third-party assessment and data protection.
+- Vulnerability management, risk assessment, exceptions, and remediation.
 
-Từng control phải được gắn với **mục tiêu**, **chủ sở hữu**, **phạm vi**, **ngưỡng đạt**, **phương pháp đánh giá**, **chu kỳ/trigger đánh giá**, **nguồn bằng chứng**. Nếu chính sách chỉ ghi “phải đảm bảo an toàn”, kỹ sư không biết thực thi ra sao và assessor không thể kết luận một cách đáng tin.
+Each control must be tied to an **objective**, **owner**, **scope**, **passing threshold**, **assessment method**, **assessment cadence/trigger**, and **evidence source**. If a policy only states “must ensure security,” engineers do not know how to implement it and assessors cannot reach a credible conclusion.
 
-### 5.3. Quản trị rủi ro và ưu tiên đầu tư
+### 5.3. Risk Governance and Investment Prioritization
 
-CISO xây dựng tiêu chí đánh giá rủi ro phù hợp với bộ khung quản trị rủi ro của tổ chức và đảm bảo risk register có thể hỗ trợ quyết định.
+The CISO establishes risk assessment criteria aligned with the organization's risk management framework and ensures the risk register supports decision-making.
 
-Ví dụ bản ghi rủi ro:
+Example risk record:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Risk ID | RISK-IAM-07 |
-| Tài sản | Cổng quản trị production |
-| Kịch bản | Token của nhân sự bị lộ, tài khoản sở hữu quyền admin quá rộng |
-| Tác động | Sửa/lộ dữ liệu học viên, gián đoạn dịch vụ |
-| Control hiện có | SSO/MFA cho người dùng, RBAC, audit log |
-| Khoảng trống | Service token không có hạn ngắn; thiếu giám sát thao tác đặc quyền |
-| Hướng xử lý | Giới hạn scope, rotation, cảnh báo, review quyền |
-| Risk owner | Lãnh đạo phụ trách nền tảng trong phạm vi được ủy quyền |
-| Người phối hợp | IAM/Platform owner, Security engineering, CISO |
-| Bằng chứng hoàn thành | Policy và cấu hình mới, test từ chối truy cập ngoài quyền, log, retest |
-| Trạng thái | Đang xử lý; chưa coi là chấp nhận rủi ro |
+| Asset | Production administration portal |
+| Scenario | Staff token leaked; account holds overly broad admin permissions |
+| Impact | Modification/exposure of learner data, service disruption |
+| Existing controls | SSO/MFA for users, RBAC, audit logs |
+| Gaps | Service tokens lack short expiration; lack of monitoring for privileged actions |
+| Treatment plan | Restrict scope, rotation, alerting, access review |
+| Risk owner | Platform leadership within delegated authority |
+| Collaborators | IAM/Platform owner, Security engineering, CISO |
+| Completion evidence | New policy and configuration, unauthorized access denial tests, logs, retest |
+| Status | In remediation; not yet treated as risk accepted |
 
-Lãnh đạo cần hiểu **rủi ro trước control**, **hiệu quả control**, **rủi ro còn lại** và **giới hạn bằng chứng**. Không nên biến risk register thành bảng chỉ có màu xanh/đỏ nhưng không mô tả kịch bản hoặc người chịu trách nhiệm.
+Leadership needs to understand **inherent risk before controls**, **control effectiveness**, **residual risk**, and **evidence limitations**. A risk register should not be reduced to a red/green spreadsheet lacking scenario descriptions or accountable owners.
 
-### 5.4. Quản trị chương trình security assurance
+### 5.4. Governing the Security Assurance Program
 
-Trong phạm vi bài học, đây là trách nhiệm cốt lõi. CISO giúp thiết lập cách tổ chức **chứng minh**, thay vì chỉ **tuyên bố**, rằng mục tiêu bảo mật đang được đáp ứng:
+Within the scope of this lesson, this is a core responsibility. The CISO helps establish how the organization **proves**, rather than merely **claims**, that security objectives are being met:
 
-1. Xác định **claim** cần chứng minh, phạm vi, đối tượng sử dụng kết luận và kỳ đánh giá.
-2. Thống nhất **yêu cầu và tiêu chí kiểm soát** theo rủi ro và nghĩa vụ áp dụng.
-3. Chỉ định **control owner**, người tạo bằng chứng, người thực hiện kiểm thử và người đánh giá.
-4. Định nghĩa **test plan**, phương pháp chọn mẫu, độ phủ và điều kiện đạt.
-5. Bảo đảm **evidence** đủ nguồn gốc, mới, toàn vẹn, đúng phạm vi và có thể kiểm tra lại.
-6. Xem xét **finding, ngoại lệ, rủi ro còn lại** và yêu cầu khắc phục có retest.
-7. Báo cáo **kết luận có điều kiện** cho lãnh đạo, đồng thời duy trì theo dõi khi hệ thống thay đổi.
+1. Define the **claim** to substantiate, scope, intended audience of the conclusion, and assessment period.
+2. Agree on **control requirements and criteria** based on risks and applicable obligations.
+3. Assign **control owners**, evidence producers, testers, and assessors.
+4. Define the **test plan**, sampling approach, coverage, and passing conditions.
+5. Ensure **evidence** has sufficient provenance, currency, integrity, accurate scope, and verifiability.
+6. Review **findings, exceptions, and residual risk**, and require remediation with retesting.
+7. Report **qualified conclusions** to leadership while maintaining ongoing monitoring as systems change.
 
-Một báo cáo assurance hữu ích không chỉ trả lời “đã có SAST và pentest chưa?”, mà trả lời “mục tiêu bảo mật quan trọng nào đã được chứng minh ở phạm vi nào, bằng chứng đáng tin đến đâu, điều gì chưa được chứng minh và ai đang xử lý?”.
+A useful assurance report does not merely answer “have SAST and pentests been done?”, but answers “which critical security objectives have been proven within which scope, how trustworthy is the evidence, what has not been proven, and who is addressing it?”.
 
-### 5.5. Quản lý sự cố và khả năng khôi phục
+### 5.5. Incident Management and Recoverability
 
-CISO có thể sở hữu hoặc điều phối khung quản lý sự cố: phân cấp, vai trò trực, nghĩa vụ thông báo, điều kiện escalation, giao tiếp khủng hoảng, năng lực điều tra và diễn tập. **Incident commander** trong sự cố cụ thể có thể là người khác, tùy mô hình trực và loại sự cố.
+The CISO may own or coordinate the incident management framework: severity classification, on-call roles, notification obligations, escalation conditions, crisis communications, investigation capabilities, and exercises. The **Incident Commander** in a specific incident may be someone else, depending on the on-call model and incident type.
 
-CISO cần xác nhận có cơ chế để:
+The CISO must confirm mechanisms exist to:
 
-- Nhận và đánh giá cảnh báo từ SOC, engineering, người dùng và nhà cung cấp.
-- Quyết định escalation dựa trên tác động, phạm vi và dấu hiệu ảnh hưởng dữ liệu.
-- Phối hợp cô lập, thu hồi secret/token, bảo toàn bằng chứng và hạn chế lan rộng.
-- Phối hợp pháp lý, quyền riêng tư, truyền thông, chăm sóc khách hàng theo nghĩa vụ áp dụng.
-- Xác nhận điều kiện khôi phục và giám sát nguy cơ tái xâm nhập.
-- Chỉ đạo hậu kiểm, root cause analysis và retest control bị thất bại.
+- Receive and evaluate alerts from SOC, engineering, users, and vendors.
+- Decide escalation based on impact, scope, and indicators of data compromise.
+- Coordinate containment, secret/token revocation, evidence preservation, and limiting lateral spread.
+- Coordinate legal, privacy, communications, and customer support per applicable obligations.
+- Verify recovery conditions and monitor for re-compromise risk.
+- Direct post-incident reviews, root cause analysis, and retesting of failed controls.
 
-Trong khủng hoảng, phân định quyền giữa người chỉ huy kỹ thuật, lãnh đạo nghiệp vụ, pháp lý và CISO phải được chuẩn bị **trước** sự cố để tránh trì hoãn quyết định.
+During a crisis, authority boundaries among the technical commander, business leadership, legal, and the CISO must be established **before** an incident occurs to avoid decision delays.
 
-### 5.6. Tuân thủ, audit và bên thứ ba
+### 5.6. Compliance, Audits, and Third Parties
 
-CISO phối hợp xác định yêu cầu bảo mật có liên quan đến luật, hợp đồng, chính sách và các framework đã chọn áp dụng; các bộ phận Legal/Compliance hỗ trợ xác định nghĩa vụ chính thức. CISO cần bảo đảm:
+The CISO coordinates the identification of security requirements tied to laws, contracts, policies, and chosen frameworks; Legal/Compliance teams assist in determining formal obligations. The CISO must ensure:
 
-- Yêu cầu được ánh xạ tới **control** và **evidence owner**.
-- Các phát hiện audit có owner, hạn xử lý, kế hoạch và kết quả retest.
-- Các báo cáo cho khách hàng hoặc auditor không vượt quá phạm vi bằng chứng.
-- Nhà cung cấp trọng yếu được phân loại, đánh giá và theo dõi rủi ro theo quan hệ thực tế.
-- Chính sách và bằng chứng được cập nhật khi môi trường pháp lý, hợp đồng hoặc công nghệ thay đổi.
+- Requirements are mapped to **controls** and **evidence owners**.
+- Audit findings have owners, due dates, remediation plans, and retest results.
+- Reports to customers or auditors do not overstate the scope of evidence.
+- Critical vendors are classified, assessed, and monitored for risk based on actual relationship dependency.
+- Policies and evidence are updated when legal, contractual, or technological environments change.
 
-**Compliance** đặt câu hỏi “có đáp ứng các yêu cầu áp dụng không?”, còn **assurance** đặt câu hỏi “bằng chứng có tạo cơ sở tin cậy rằng mục tiêu bảo mật được đạt trong phạm vi xét không?”. CISO phải quản trị cả hai chiều này, không đồng nhất một chứng nhận/báo cáo audit với việc hệ thống an toàn tuyệt đối.
+**Compliance** asks “are applicable requirements met?”, whereas **assurance** asks “does the evidence provide a reliable basis that security objectives are achieved within the examined scope?”. The CISO must govern both dimensions without equating a certificate or audit report to absolute system security.
 
-## 6. CISO xác lập accountability như thế nào?
+## 6. How Does the CISO Establish Accountability?
 
-Có nhiệm vụ được giao nhưng không có người chịu trách nhiệm cụ thể thì control dễ trở thành “việc của nhóm bảo mật”. CISO nên thiết lập trách nhiệm theo từng hoạt động.
+When tasks are assigned without a specific accountable person, controls easily become “the security team's job.” The CISO should establish accountability per activity.
 
-### 6.1. RACI: ai làm, ai chịu trách nhiệm, ai được tham vấn?
+### 6.1. RACI: Who Does, Who Is Accountable, Who Is Consulted?
 
-**RACI** là cách xác định:
+**RACI** defines:
 
-- **R – Responsible:** người trực tiếp thực hiện công việc.
-- **A – Accountable:** người chịu trách nhiệm cuối cùng cho kết quả/quyết định của hoạt động theo cơ cấu ủy quyền.
-- **C – Consulted:** người được tham vấn trước hoặc trong khi thực hiện.
-- **I – Informed:** người cần được thông báo về kết quả.
+- **R – Responsible:** the person who directly performs the work.
+- **A – Accountable:** the person ultimately accountable for the outcome/decision of the activity under the delegation structure.
+- **C – Consulted:** those consulted before or during execution.
+- **I – Informed:** those who need to be informed of the results.
 
-Bảng minh họa cho một tổ chức có product, platform, CISO, risk owner và internal audit:
+Illustrative table for an organization with product, platform, CISO, risk owner, and internal audit:
 
-| Hoạt động | CISO/Security | Product hoặc Platform owner | Risk owner/Lãnh đạo được giao | Internal audit |
+| Activity | CISO / Security | Product or Platform Owner | Risk Owner / Delegated Executive | Internal Audit |
 |---|---|---|---|---|
-| Đề xuất tiêu chuẩn bảo mật | R | C | A | I |
-| Triển khai MFA cho admin production | C | A/R | I | I |
-| Đánh giá control và lập báo cáo assurance | A/R | C, cung cấp evidence | I | I |
-| Quyết định chấp nhận rủi ro vượt control baseline | C, khuyến nghị/escalate | R, đề xuất phương án | A | I |
-| Khắc phục lỗ hổng dịch vụ | C | A/R | I, nếu ảnh hưởng lớn | I |
-| Audit độc lập theo kế hoạch | C, cung cấp hồ sơ | C, cung cấp hồ sơ | I | A/R |
+| Propose security standards | R | C | A | I |
+| Implement MFA for production admins | C | A/R | I | I |
+| Assess controls and produce assurance report | A/R | C, provides evidence | I | I |
+| Decide acceptance of risk exceeding control baseline | C, recommends/escalates | R, proposes options | A | I |
+| Remediate service vulnerabilities | C | A/R | I, if major impact | I |
+| Planned independent audit | C, provides records | C, provides records | I | A/R |
 
-Đây chỉ là **mẫu để thảo luận**, không phải cơ cấu RACI bắt buộc. Trong tổ chức cụ thể, người phê duyệt chính sách có thể là CEO/ủy ban bảo mật, bộ phận GRC có thể đảm nhiệm assessment, còn internal audit báo cáo cho audit committee. Cần xác định **A rõ ràng cho từng công việc**, không để một quyết định quan trọng chỉ có nhiều người “tham gia” nhưng không ai chịu trách nhiệm.
+This is only a **model for discussion**, not a mandatory RACI structure. In a specific organization, policy approval might sit with the CEO/security committee, GRC might perform assessments, and internal audit reports to the audit committee. **A clear A must be assigned for each task**, avoiding critical decisions where many people are “involved” yet no one is accountable.
 
-### 6.2. Đặc biệt quan trọng: risk owner và control owner
+### 6.2. Especially Critical: Risk Owner and Control Owner
 
-**Risk owner** chịu trách nhiệm lựa chọn và theo dõi phương án xử lý một rủi ro thuộc hoạt động mình sở hữu. **Control owner** chịu trách nhiệm thiết kế, triển khai hoặc duy trì control cụ thể. Hai vai trò có thể thuộc cùng một người nhưng không nhất thiết.
+The **Risk owner** is accountable for selecting and monitoring the treatment plan for a risk within an operation they own. The **Control owner** is accountable for designing, implementing, or maintaining a specific control. Both roles may belong to the same person, though not necessarily.
 
-Ví dụ rủi ro mất dữ liệu của hệ thống học tập:
+Example risk of data loss in a learning system:
 
-- Risk owner: lãnh đạo dịch vụ học tập chịu tác động kinh doanh.
-- Control owner: platform team vận hành backup và restore.
-- Security/CISO: định nghĩa tiêu chí, yêu cầu kiểm chứng và báo cáo mức rủi ro.
-- Internal audit: có thể đánh giá độc lập chương trình theo kế hoạch.
+- Risk owner: learning service executive bearing the business impact.
+- Control owner: platform team operating backup and restore.
+- Security/CISO: defines criteria, requires verification, and reports risk levels.
+- Internal audit: may independently evaluate the program per the audit plan.
 
-Nếu restore test không đạt, CISO phải **escalate và theo dõi xử lý**, nhưng không thể đơn phương tạo ra kết quả restore đạt chỉ bằng cách ký chấp nhận hồ sơ.
+If a restore test fails, the CISO must **escalate and track remediation**, but cannot unilaterally turn a failed restore into a pass merely by signing off on paperwork.
 
-## 7. CISO tổ chức chuỗi Claim–Argument–Evidence (CAE)
+## 7. The CISO Organizes the Claim–Argument–Evidence (CAE) Chain
 
-Một nhiệm vụ trực tiếp của CISO trong security assurance là tạo sự liên kết từ **mục tiêu kinh doanh và rủi ro** tới **claim về kiểm soát bảo mật** và **bằng chứng**.
+A direct duty of the CISO in security assurance is establishing traceability from **business objectives and risks** to **security control claims** and **evidence**.
 
 ~~~mermaid
 flowchart TD
-  A["Mục tiêu bảo mật và tài sản trọng yếu"] --> B["Risk assessment và tiêu chí chấp nhận"]
-  B --> C["Security requirement và control baseline"]
-  C --> D["Control owner triển khai/vận hành"]
-  D --> E["Test, telemetry, evidence"]
-  E --> F["Assessor đánh giá claim"]
-  F --> G{"Đạt và bằng chứng đủ?"}
-  G -->|"Có"| H["CISO tổng hợp assurance và residual risk"]
-  G -->|"Không"| I["Finding, owner và remediation"]
+  A["Security objectives and critical assets"] --> B["Risk assessment and acceptance criteria"]
+  B --> C["Security requirements and control baseline"]
+  C --> D["Control owner implements/operates"]
+  D --> E["Tests, telemetry, evidence"]
+  E --> F["Assessor evaluates claim"]
+  F --> G{"Passed and sufficient evidence?"}
+  G -->|"Yes"| H["CISO synthesizes assurance and residual risk"]
+  G -->|"No"| I["Finding, owner, and remediation"]
   I --> D
-  H --> J["Ban lãnh đạo quyết định ưu tiên/xử lý"]
-  J --> K["Theo dõi thay đổi và tái đánh giá"]
+  H --> J["Executive leadership decides priorities/treatment"]
+  J --> K["Monitor changes and reassess"]
   K --> B
 ~~~
 
-### 7.1. Viết claim phù hợp
+### 7.1. Writing Well-Formed Claims
 
-Ví dụ, từ mục tiêu “tránh truy cập trái phép vào dữ liệu học viên”, CISO có thể yêu cầu claim cụ thể:
+For example, from the objective “prevent unauthorized access to learner data,” the CISO can require a specific claim:
 
-> Trong kỳ đánh giá, các tài khoản người dùng có quyền quản trị production thuộc phạm vi xác định được cấp quyền qua quy trình phê duyệt, yêu cầu xác thực đa yếu tố và được rà soát quyền theo chính sách.
+> During the assessment period, user accounts with production administrative privileges within the defined scope are provisioned through an approval workflow, enforce multi-factor authentication, and undergo access reviews per policy.
 
-Claim này cần thêm **phạm vi** (tài khoản tương tác, emergency, workload có/không bao gồm), **tiêu chí**, **thời gian**, **lý do các control đủ thích hợp** và **danh sách bằng chứng**. Nếu thiếu các yếu tố này, người đánh giá không biết đang phải chứng minh điều gì.
+This claim also requires **scope** (interactive, emergency, and whether workload accounts are included), **criteria**, **timeframe**, **rationale for why controls are adequate**, and an **evidence list**. Without these elements, evaluators do not know what they are supposed to substantiate.
 
-### 7.2. Hồ sơ assurance mà CISO có thể yêu cầu
+### 7.2. Assurance Record a CISO May Require
 
-Ví dụ minh họa cấu trúc hồ sơ, không phải schema bắt buộc của một chuẩn:
+Illustrative record structure, not a mandatory schema from a standard:
 
 ~~~yaml
 assurance_record_id: SA-ADMIN-01
-claim: "Truy cập quản trị production được kiểm soát và có thể truy vết"
+claim: "Production administrative access is controlled and traceable"
 scope:
   assets: ["production-admin-console", "identity-provider"]
-  accounts: "Tài khoản con người có quyền admin production"
-period: "Quý đánh giá nội bộ đã xác định"
+  accounts: "Human accounts with production admin privileges"
+period: "Defined internal assessment quarter"
 criteria:
-  - "Các quyền admin có chủ sở hữu và hồ sơ phê duyệt"
-  - "MFA được enforce trên các đường đăng nhập thuộc phạm vi"
-  - "Quyền không còn cần thiết được thu hồi theo chính sách"
+  - "Admin privileges have an owner and approval record"
+  - "MFA is enforced on login paths within scope"
+  - "No-longer-needed privileges are revoked per policy"
 controls:
   - id: IAM-01
     owner: "IAM team"
   - id: IAM-02
     owner: "Platform operations"
 evidence:
-  - "Bản xuất danh sách tài khoản, role và MFA policy kèm thời gian"
-  - "Ticket cấp quyền và thu hồi quyền theo mẫu xác định"
-  - "Kết quả thử truy cập thiếu MFA, audit log liên quan"
+  - "Timestamped export of account list, roles, and MFA policy"
+  - "Privilege grant and revocation tickets per defined template"
+  - "Results of login attempts lacking MFA and related audit logs"
 assessment:
   assessor: "Security assurance reviewer"
-  status: "Chưa kết luận trước khi kiểm tra"
-  limitations: "Service accounts và break-glass được đánh giá riêng"
-risk_owner: "Chủ sở hữu dịch vụ trong phạm vi phê duyệt"
+  status: "Inconclusive prior to verification"
+  limitations: "Service accounts and break-glass evaluated separately"
+risk_owner: "Service owner within approval scope"
 reported_by: "CISO"
 ~~~
 
-CISO cần đặt câu hỏi: **Bằng chứng có được lấy từ nguồn chính thức không? Có chứng minh control hoạt động suốt kỳ không? Một ảnh chụp có đủ không? Có kiểm tra các đường bypass và tài khoản ngoại lệ không? Có ai độc lập với người vận hành control thực hiện đánh giá không?**
+The CISO should ask: **Was the evidence obtained from an authoritative source? Does it demonstrate the control operated throughout the period? Is a single snapshot sufficient? Were bypass paths and exception accounts tested? Did someone independent of the control operator perform the evaluation?**
 
-### 7.3. Ba lớp kiểm tra trước khi báo cáo “đạt”
+### 7.3. Three Layers of Verification Before Reporting “Pass”
 
-| Lớp đánh giá | Câu hỏi | Ví dụ |
+| Assessment Layer | Question | Example |
 |---|---|---|
-| **Thiết kế (design)** | Control có xử lý đúng rủi ro và điều kiện thất bại? | Tiêu chuẩn IAM yêu cầu phê duyệt, MFA, thu hồi và phát hiện thao tác đặc quyền |
-| **Triển khai (implementation)** | Chính sách có hiện diện và áp dụng đúng với production không? | Cấu hình IdP, IAM roles, kết quả kiểm thử truy cập |
-| **Hiệu quả vận hành (operating effectiveness)** | Control có vận hành ổn định theo tiêu chí trong kỳ không? | Mẫu phê duyệt/thu hồi, log, review quyền, evidence xử lý ngoại lệ |
+| **Design** | Does the control address the right risk and failure conditions? | IAM standard requires approval, MFA, revocation, and privileged action detection |
+| **Implementation** | Is the policy present and properly applied in production? | IdP configuration, IAM roles, access test results |
+| **Operating effectiveness** | Did the control operate consistently per criteria during the period? | Approval/revocation samples, logs, access reviews, exception handling evidence |
 
-Không thể suy diễn hiệu quả vận hành của cả quý từ một ảnh chụp cấu hình. Tùy rủi ro và loại control, cần log, lịch sử thay đổi, mẫu giao dịch, diễn tập hoặc kiểm thử theo kỳ.
+One cannot infer operating effectiveness for an entire quarter from a single configuration snapshot. Depending on the risk and control type, logs, change history, transaction samples, exercises, or periodic testing are required.
 
-## 8. Quy trình CISO quản trị chương trình assurance liên tục
+## 8. How the CISO Governs a Continuous Assurance Program
 
-Một chương trình thực tế không thể dựa vào báo cáo làm một lần mỗi năm. CISO cần xây nhịp phối hợp giữa **phát triển – vận hành – đánh giá – xử lý**.
+A practical program cannot rely on a report produced once a year. The CISO must build a coordination cadence linking **development – operations – assessment – remediation**.
 
-| Nhịp/kích hoạt | Hoạt động CISO tổ chức | Bằng chứng/đầu ra |
+| Cadence / Trigger | CISO-Organized Activity | Evidence / Output |
 |---|---|---|
-| Đầu kỳ chiến lược | Rà soát tài sản, mục tiêu, risk appetite được phê duyệt và nguồn lực | Security strategy, risk register, baseline, owner |
-| Khi thiết kế hệ thống | Yêu cầu threat model, tiêu chí bảo mật, thiết kế control phù hợp | Architecture review, threat model, action items |
-| Mỗi thay đổi có rủi ro đáng kể | Kiểm tra kết quả bảo mật của change/deploy và quyền chấp thuận | Pull request, pipeline result, change record, approval |
-| Hằng ngày/tuần theo rủi ro | Theo dõi lỗ hổng, cảnh báo, thất bại control, finding trọng yếu | Dashboard có provenance, ticket, incident log |
-| Định kỳ theo control | Đánh giá quyền, phục hồi, hoạt động log/alert, compliance evidence | Access review, restore test, control assessment |
-| Khi có sự cố/ngoại lệ | Đánh giá tác động, escalation, phương án xử lý và retest | Incident record, risk decision, remediation evidence |
-| Trước các cuộc họp quản trị | Tổng hợp tình trạng và xu hướng rủi ro, yêu cầu quyết định | Executive security report, exceptions, decisions |
-| Khi thay đổi lớn | Tái xác định scope, yêu cầu và mức tin cậy của assurance | Updated risk/control/evidence mapping |
+| Start of strategic period | Review assets, objectives, approved risk appetite, and resources | Security strategy, risk register, baseline, owners |
+| During system design | Require threat models, security criteria, and appropriate control design | Architecture review, threat model, action items |
+| Each significant-risk change | Verify security results of change/deploy and approval authority | Pull request, pipeline result, change record, approval |
+| Daily/weekly per risk | Monitor vulnerabilities, alerts, control failures, critical findings | Provenance-backed dashboard, tickets, incident logs |
+| Periodic per control | Assess access, recovery, log/alert operation, compliance evidence | Access review, restore test, control assessment |
+| Upon incident/exception | Assess impact, escalation, treatment plan, and retest | Incident record, risk decision, remediation evidence |
+| Before governance meetings | Synthesize posture and risk trends, request decisions | Executive security report, exceptions, decisions |
+| Upon major change | Redefine scope, requirements, and assurance confidence level | Updated risk/control/evidence mapping |
 
-“Liên tục” nghĩa là **bằng chứng và quyết định được làm mới theo tốc độ thay đổi/rủi ro**; không bắt buộc mọi control đều phải được kiểm thử mỗi phút. Ví dụ, policy-as-code có thể chạy mỗi deploy, còn diễn tập khôi phục và review quyền chạy theo chu kỳ phù hợp với độ trọng yếu.
+“Continuous” means **evidence and decisions are refreshed at the pace of change and risk**; not every control must be tested every minute. For example, policy-as-code can run on every deploy, while recovery drills and access reviews run at intervals aligned with materiality.
 
-### 8.1. CISO quyết định ưu tiên kiểm thử ra sao?
+### 8.1. How Does the CISO Prioritize Testing?
 
-Xác định mức ưu tiên bằng cách xem xét:
+Determine priority by evaluating:
 
-- **Tác động kinh doanh và dữ liệu:** hệ thống chứa thông tin nhạy cảm hay hỗ trợ dịch vụ cốt lõi?
-- **Khả năng khai thác và mức phơi bày:** endpoint Internet-facing, quyền admin, phụ thuộc bên thứ ba?
-- **Lịch sử control:** có sai lệch lặp lại, evidence không đủ, pipeline dễ bypass?
-- **Thay đổi mới:** release lớn, migration, thay IdP, nhà cung cấp hoặc chính sách?
-- **Nghĩa vụ và thời hạn:** audit, cam kết khách hàng, thời hạn xử lý sự cố?
-- **Sự bất định:** thiếu inventory, thiếu log hoặc không thể xác định control owner?
+- **Business and data impact:** does the system hold sensitive data or support core services?
+- **Exploitability and exposure:** Internet-facing endpoints, admin privileges, third-party dependencies?
+- **Control history:** recurring drift, insufficient evidence, easily bypassed pipelines?
+- **Recent changes:** major releases, migrations, IdP, vendor, or policy changes?
+- **Obligations and deadlines:** audits, customer commitments, incident remediation deadlines?
+- **Uncertainty:** missing inventory, missing logs, or inability to identify a control owner?
 
-Một điểm yếu có tác động lớn nhưng ít dữ liệu đo lường có thể cần ưu tiên đánh giá trước một control có dashboard đẹp nhưng rủi ro thấp.
+A high-impact weakness with sparse measurement data may warrant evaluation ahead of a low-risk control with a polished dashboard.
 
-### 8.2. Cơ chế xử lý finding có thể kiểm chứng
+### 8.2. Verifiable Finding Handling Mechanism
 
-CISO phải bảo đảm một finding có đường đi khép kín:
+The CISO must ensure a finding follows a closed-loop path:
 
-1. **Ghi phát hiện:** tiêu chí kỳ vọng, điều kiện quan sát, bằng chứng, hệ thống bị ảnh hưởng.
-2. **Đánh giá tác động:** kết nối với kịch bản rủi ro và độ ưu tiên.
-3. **Giao owner:** ai sửa nguyên nhân, ai quyết định chi phí/ưu tiên, ai theo dõi?
-4. **Lập phương án:** sửa kỹ thuật, đổi quy trình hoặc control bù trừ có thời hạn.
-5. **Theo dõi hạn và ngoại lệ:** ghi quyết định, thẩm quyền, residual risk và ngày tái đánh giá.
-6. **Retest độc lập phù hợp:** xác nhận control thực sự hoạt động trong phạm vi từng fail.
-7. **Cập nhật báo cáo:** điều chỉnh kết luận claim và risk register, đóng finding khi đủ điều kiện.
+1. **Log finding:** expected criteria, observed condition, evidence, affected systems.
+2. **Assess impact:** link to risk scenarios and priority level.
+3. **Assign owner:** who fixes the root cause, who decides cost/priority, who tracks?
+4. **Formulate plan:** technical fix, process change, or time-bound compensating control.
+5. **Track deadlines and exceptions:** record decision, authority, residual risk, and reassessment date.
+6. **Appropriate independent retest:** confirm the control actually operates in the previously failing scope.
+7. **Update reporting:** adjust claim conclusions and risk register, closing the finding once conditions are met.
 
-**Lưu ý:** “đã giao ticket” và “đã triển khai thay đổi” không đồng nghĩa “finding đã được khắc phục có hiệu quả”. Cần evidence của trạng thái **sau sửa** và kết quả retest.
+**Note:** “ticket assigned” and “change deployed” do not mean “finding effectively remediated.” Evidence of the **post-fix** state and retest results are required.
 
-## 9. Báo cáo nào giúp lãnh đạo ra quyết định?
+## 9. What Reporting Helps Leadership Make Decisions?
 
-CISO cần chuyển dữ liệu kỹ thuật thành **rủi ro, tác động, trạng thái kiểm soát, độ tin cậy và yêu cầu quyết định**. Báo cáo nhiều biểu đồ nhưng không chỉ ra việc phải làm sẽ khó giúp lãnh đạo ưu tiên.
+The CISO must translate technical data into **risks, impact, control status, confidence, and required decisions**. A report full of charts that fails to indicate needed actions makes it hard for leadership to prioritize.
 
-### 9.1. Cấu trúc executive security report
+### 9.1. Executive Security Report Structure
 
-Một báo cáo tóm tắt có thể gồm:
+An executive summary report can include:
 
-1. **Phạm vi và kỳ báo cáo:** tổ chức/hệ thống/dữ liệu được xem xét; phần nào chưa được đánh giá.
-2. **Rủi ro trọng yếu:** tình huống có thể xảy ra, tác động đến sản phẩm/khách hàng, thay đổi so với kỳ trước.
-3. **Assurance theo mục tiêu:** control đạt, không đạt, chưa đủ bằng chứng, giới hạn của phép thử.
-4. **Sự cố và xu hướng:** sự cố đáng kể, thời gian xử lý, nguyên nhân lặp lại và rủi ro tồn đọng.
-5. **Finding và ngoại lệ:** số tồn đọng theo mức ảnh hưởng, owner, hạn, retest và quyết định cần cấp trên.
-6. **Hiệu quả đầu tư:** chương trình nào đang giảm rủi ro hoặc cải thiện độ phủ control.
-7. **Yêu cầu quyết định:** ngân sách, nhân lực, chấp nhận rủi ro trong thẩm quyền, thay đổi chính sách hay trì hoãn release.
-8. **Bằng chứng liên kết:** reference tới kết quả kiểm thử, risk register, change history, audit report để người nhận có thể truy vết.
+1. **Scope and reporting period:** organization/systems/data reviewed; what remains unassessed.
+2. **Material risks:** plausible scenarios, impact on products/customers, changes since the prior period.
+3. **Assurance by objective:** controls passing, failing, lacking sufficient evidence, and test limitations.
+4. **Incidents and trends:** significant incidents, response times, recurring causes, and backlog risk.
+5. **Findings and exceptions:** backlog by impact severity, owners, due dates, retests, and decisions needed from leadership.
+6. **Investment effectiveness:** which initiatives are reducing risk or improving control coverage.
+7. **Decisions requested:** budget, staffing, risk acceptance within authority, policy changes, or release delays.
+8. **Linked evidence:** references to test results, risk register, change history, and audit reports so recipients can trace claims.
 
-### 9.2. Phân biệt metric với kết luận
+### 9.2. Distinguishing Metrics from Conclusions
 
-| Chỉ số | Cách dùng hữu ích | Ngộ nhận cần tránh |
+| Metric | Useful Application | Misconception to Avoid |
 |---|---|---|
-| Tỷ lệ tài sản trọng yếu có control owner | Độ phủ trách nhiệm | Có tên owner không chứng minh control hiệu quả |
-| Tỷ lệ control có evidence hợp lệ trong kỳ | Mức sẵn sàng cho assurance | Evidence cũ, sai phạm vi vẫn có thể làm chỉ số tăng |
-| Tỷ lệ thay đổi production qua security gate | Độ bao phủ kiểm tra trước deploy | Gate có thể bỏ sót kịch bản hoặc bị bypass |
-| Finding nghiêm trọng quá hạn | Năng lực giảm thiểu rủi ro | Đóng ticket khi chưa retest sẽ làm đẹp số liệu giả |
-| Tỷ lệ restore test đạt RPO/RTO | Mức tin cậy phục hồi | Cần kiểm tra đúng loại dữ liệu và tính toàn vẹn |
-| Thời gian phát hiện/phản ứng sự cố | Hiệu quả quy trình phát hiện/ứng phó | Chỉ đo sự cố đã được nhận diện; thiếu telemetry tạo thiên lệch |
-| Ngoại lệ control quá hạn | Rủi ro được tạm chấp nhận đang tích lũy | Ít ngoại lệ có thể do thiếu cơ chế khai báo |
+| % of critical assets with a control owner | Accountability coverage | Having a named owner does not prove the control is effective |
+| % of controls with valid in-period evidence | Assurance readiness | Stale or mis-scoped evidence can still inflate the metric |
+| % of production changes passing a security gate | Pre-deploy check coverage | Gates can miss scenarios or be bypassed |
+| Overdue critical findings | Risk reduction capability | Closing tickets without retesting creates artificially clean numbers |
+| % of restore tests meeting RPO/RTO | Recovery confidence | Must test the right data types and integrity |
+| Incident detection/response time | Detection/response process effectiveness | Measures only detected incidents; missing telemetry creates bias |
+| Overdue control exceptions | Accumulating temporarily accepted risk | Few exceptions may reflect a lack of formal reporting |
 
-Ví dụ, **“98% control đạt”** không có nghĩa còn 2% rủi ro: một control trọng yếu thất bại có thể tạo hậu quả lớn hơn nhiều control ít quan trọng đang đạt. CISO phải báo cáo **trọng số rủi ro, mức ảnh hưởng và giới hạn dữ liệu**, tránh một điểm tổng hợp thiếu ngữ cảnh.
+For example, **“98% of controls passing”** does not mean 2% remaining risk: one failing critical control can cause greater harm than many passing low-importance controls. The CISO must report **risk weighting, impact severity, and data limitations**, avoiding an aggregate score devoid of context.
 
-## 10. Tình huống thực tế: CISO và quyết định ra mắt tính năng
+## 10. Real-World Scenario: The CISO and a Feature Launch Decision
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một nền tảng học trực tuyến chuẩn bị ra mắt tính năng cho phép giảng viên tải lên và xuất kết quả học tập của học viên. Backend gồm nhiều service Java, lưu file trên object storage và có API quản trị. Nhóm sản phẩm muốn phát hành trong tuần để phục vụ hợp đồng mới.
+An online learning platform is preparing to launch a feature allowing instructors to upload and export learner academic results. The backend consists of multiple Java services, stores files in object storage, and exposes an administrative API. The product team wants to release this week to fulfill a new contract.
 
-Kết quả đánh giá cho thấy:
+Assessment results show:
 
-- Endpoint xuất dữ liệu mới có bài kiểm thử chức năng nhưng **chưa có test authorization cho truy cập chéo lớp học**.
-- Chính sách object storage đã được review, song chưa có bằng chứng kiểm tra **trạng thái cấu hình production sau triển khai**.
-- Dịch vụ logging nhận log API, nhưng chưa xác nhận đủ thông tin để phát hiện **xuất dữ liệu số lượng bất thường**.
-- Product owner đề nghị “phát hành trước, bổ sung kiểm thử tuần sau”.
+- The new export endpoint has functional tests but **lacks authorization tests for cross-class access**.
+- The object storage policy was reviewed, but there is no verification evidence of the **post-deployment production configuration state**.
+- The logging service receives API logs, but it has not been confirmed whether sufficient fields exist to detect **anomalous bulk data exports**.
+- The product owner proposes “releasing first and adding tests next week.”
 
-CISO không nên chỉ trả lời “đồng ý/không đồng ý” dựa trên cảm tính. Cần xây dựng phương án có bằng chứng và cơ chế quyết định minh bạch.
+The CISO should not simply answer “approve/reject” based on intuition. An evidence-based plan and a transparent decision mechanism are required.
 
-### 10.2. Phân tích theo mục tiêu – rủi ro – control
+### 10.2. Objective – Risk – Control Analysis
 
-| Mục tiêu bảo mật | Rủi ro nếu phát hành | Control và phép kiểm thử đề xuất | Bằng chứng cần có |
+| Security Objective | Risk if Released | Proposed Control and Test | Required Evidence |
 |---|---|---|---|
-| Giảng viên chỉ truy cập học viên thuộc phạm vi được phép | Truy cập chéo lớp học/tenant, lộ dữ liệu | Server-side authorization; test deny trên identity khác lớp/tenant | Test report, policy, kết quả chạy trong build dùng để phát hành |
-| File xuất không truy cập công khai ngoài chủ thể được cấp quyền | Lộ object hoặc URL chia sẻ quá rộng | Private bucket, least privilege, kiểm tra URL/token expiry, kiểm tra production configuration | IAM/bucket policy export, kết quả kiểm tra truy cập từ ngoài scope |
-| Hành vi xuất dữ liệu được truy vết | Không thể điều tra hoặc phát hiện lạm dụng | Audit log sự kiện xuất, metadata an toàn, alert theo hành vi rủi ro | Log mẫu, test alert, ticket routing |
-| Lỗi mới có thể được kiểm soát | Không cô lập được chức năng xuất file | Feature flag, canary, rollback/disable có điều kiện | Kế hoạch phát hành, thử tắt chức năng, người chịu trách nhiệm |
+| Instructors access only learners within authorized scope | Cross-class/cross-tenant access, data exposure | Server-side authorization; deny tests using identities from other classes/tenants | Test report, policy, run results from the release build |
+| Exported files are not publicly accessible outside authorized principals | Exposed objects or overly broad share URLs | Private bucket, least privilege, URL/token expiry checks, production configuration check | IAM/bucket policy export, out-of-scope access check results |
+| Data export actions are traceable | Inability to investigate or detect abuse | Export event audit log, safe metadata, risk-behavior alerts | Sample logs, alert test, ticket routing |
+| New defects can be contained | Inability to isolate file export functionality | Feature flag, canary, conditional rollback/disable | Release plan, feature-disable test, accountable owner |
 
-### 10.3. Quyết định và trách nhiệm
+### 10.3. Decision and Accountability
 
-**Hướng xử lý CISO đề xuất:** ưu tiên sửa/test authorization trước khi mở tính năng cho người dùng thực; kiểm tra cấu hình storage production; xác nhận tối thiểu logging cần thiết; nếu còn khoảng trống, giảm phạm vi phát hành hoặc giữ tính năng sau feature flag đến khi có bằng chứng.
+**CISO-recommended course of action:** prioritize fixing/testing authorization before exposing the feature to live users; verify production storage configuration; confirm minimum required logging; if gaps remain, narrow release scope or keep the feature behind a feature flag until evidence is obtained.
 
-**Ai quyết định?** Theo cơ chế đã được phê duyệt, product/risk owner và cấp lãnh đạo phù hợp quyết định chấp nhận rủi ro còn lại hoặc trì hoãn phát hành. CISO mô tả rủi ro, khuyến nghị, điều kiện và ghi nhận ý kiến chuyên môn; security gate có thể có quyền chặn theo chính sách nội bộ. Không nên dùng việc “CISO đã cảnh báo” để tự miễn trách nhiệm cho bộ phận tiếp tục phát hành.
+**Who decides?** Under the approved governance mechanism, the product/risk owner and appropriate executive decide whether to accept residual risk or delay the release. The CISO describes the risk, recommendation, conditions, and records professional judgment; a security gate may hold blocking authority per internal policy. “The CISO warned us” must not be used to absolve the releasing unit of responsibility.
 
-**Khi nào có thể coi một finding đã đóng?** Khi team kỹ thuật sửa và assessor kiểm tra lại điều kiện từng thất bại, lưu evidence gắn với phiên bản release và cập nhật hồ sơ rủi ro. Nếu chỉ có lời hứa “sẽ test sau”, trạng thái thích hợp vẫn là **chưa đủ bằng chứng** hoặc **không đạt** theo tiêu chí xác định.
+**When can a finding be considered closed?** When the engineering team fixes it and the assessor retests the previously failing condition, stores evidence linked to the release version, and updates the risk record. If there is only a promise to “test later,” the appropriate status remains **insufficient evidence** or **fail** under the defined criteria.
 
-### 10.4. Ví dụ quyết định được ghi bằng văn bản
+### 10.4. Example Written Decision Record
 
 ~~~text
 Decision ID: REL-2026-EXAMPLE
@@ -439,133 +439,132 @@ Reassessment trigger: New deployment, scope expansion, test failure
 Evidence links: Test report, change ticket, config snapshot
 ~~~
 
-Tên và thời điểm trong ví dụ chỉ minh họa một hồ sơ quản trị. Hồ sơ thực tế cần người phê duyệt, ngày hiệu lực, thời hạn ngoại lệ và dấu vết công cụ quản lý của tổ chức.
+Names and dates in this example merely illustrate a governance record. An actual record requires approvers, effective dates, exception expiration, and audit trails in the organization's management tooling.
 
-## 11. Khi xảy ra sự cố: CISO lãnh đạo ở cấp độ nào?
+## 11. During an Incident: At What Level Does the CISO Lead?
 
-Giả sử SOC phát hiện truy cập bất thường vào file xuất dữ liệu. Có ba lớp quyết định đồng thời:
+Suppose the SOC detects anomalous access to exported data files. Three simultaneous layers of decision-making occur:
 
-- **Kỹ thuật tức thời:** incident commander điều phối cô lập endpoint, thu hồi token, bảo vệ log và kiểm tra dữ liệu bị ảnh hưởng; các owner triển khai hành động.
-- **Rủi ro và nghĩa vụ:** CISO phối hợp risk owner, Legal/Privacy xác định tác động, mức độ nghiêm trọng, yêu cầu thông báo và giới hạn bằng chứng.
-- **Quản trị và truyền thông:** lãnh đạo được ủy quyền quyết định ưu tiên kinh doanh, phân bổ nguồn lực, phương án phục hồi và thông tin bên ngoài theo quy trình.
+- **Immediate technical:** the incident commander coordinates endpoint isolation, token revocation, log preservation, and checking affected data; owners execute actions.
+- **Risk and obligations:** the CISO coordinates with the risk owner and Legal/Privacy to determine impact, severity, notification requirements, and evidence boundaries.
+- **Governance and communications:** delegated executives decide business priorities, resource allocation, recovery options, and external communications per procedure.
 
-CISO cần tránh hai cực đoan: **điều khiển trực tiếp mọi lệnh kỹ thuật** khiến ứng phó bị tắc, hoặc **chỉ nhận báo cáo tổng hợp cuối ngày** nên không thể escalate khi rủi ro diễn biến nghiêm trọng. Quy trình phải nói rõ ngưỡng nào cần sự tham gia của CISO và ai thay thế khi vắng mặt.
+The CISO must avoid two extremes: **micromanaging every technical command**—creating response bottlenecks—or **only receiving an end-of-day summary**—preventing escalation when risk turns severe. Procedures must specify which thresholds require CISO involvement and who serves as backup during absence.
 
-### 11.1. Điều kiện mở lại dịch vụ sau sự cố
+### 11.1. Conditions for Reopening a Service After an Incident
 
-Một checklist quyết định có thể yêu cầu:
+A decision checklist may require:
 
-1. Đường xâm nhập đã được cô lập hoặc giảm thiểu đến mức chấp nhận.
-2. Credential/token bị ảnh hưởng được xử lý, quyền bất thường được rà soát.
-3. Bản build, cấu hình và dữ liệu phục hồi đã được xác minh tính toàn vẹn ở mức phù hợp.
-4. Kết quả test lại control từng thất bại đã được lưu.
-5. Giám sát bổ sung có khả năng phát hiện hành vi tái diễn.
-6. Rủi ro còn lại được trình cấp có thẩm quyền, cùng giới hạn thông tin hiện có.
-7. Có owner theo dõi hậu sự cố, remediation và bài học cải tiến.
+1. The intrusion path has been isolated or mitigated to an acceptable level.
+2. Affected credentials/tokens have been handled and anomalous permissions reviewed.
+3. Recovered builds, configurations, and data have had integrity verified at an appropriate level.
+4. Retest results for previously failed controls have been stored.
+5. Additional monitoring is capable of detecting recurring activity.
+6. Residual risk is presented to authorized leadership along with current information limitations.
+7. An owner is assigned to track post-incident actions, remediation, and improvement lessons.
 
-Không nên dùng sự trở lại của chỉ số uptime làm bằng chứng duy nhất rằng trạng thái bảo mật đã được khôi phục.
+The return of uptime metrics alone should not be used as sole evidence that the security posture has been restored.
 
-## 12. Những sai lầm trong thực hiện vai trò CISO
+## 12. Common Pitfalls in Performing the CISO Role
 
-### “CISO là người duy nhất sở hữu mọi rủi ro bảo mật”
+### “The CISO is the sole owner of all security risks”
 
-Không chính xác. Rủi ro gắn với tài sản và hoạt động kinh doanh cần chủ sở hữu và thẩm quyền xử lý tương ứng. CISO giúp đánh giá, đề xuất, giám sát và escalate; quyền chấp nhận rủi ro phải được phân cấp rõ.
+Incorrect. Risks tied to business assets and operations require corresponding owners and treatment authority. The CISO helps assess, advise, monitor, and escalate; risk acceptance authority must be clearly delegated.
 
-### “Đội bảo mật làm hết, kỹ sư chỉ phát triển tính năng”
+### “The security team handles everything; engineers just build features”
 
-Nếu engineering/platform không sở hữu control trong code, cloud và vận hành, các finding sẽ không được sửa triệt để. CISO phải thiết lập accountability cho tuyến triển khai.
+If engineering/platform teams do not own controls in code, cloud, and operations, findings will not be thoroughly fixed. The CISO must establish accountability across delivery lines.
 
-### “Đạt audit hoặc chứng nhận nghĩa là không cần đánh giá thêm”
+### “Passing an audit or certification means no further assessment is needed”
 
-Audit và chứng nhận có phạm vi, tiêu chí, thời kỳ và giới hạn. Mối đe dọa, cấu hình, quyền truy cập và môi trường kinh doanh vẫn thay đổi, nên assurance phải được làm mới.
+Audits and certifications have specific scope, criteria, periods, and limitations. Threats, configurations, access rights, and business environments continue to change, so assurance must be refreshed.
 
-### “Càng nhiều lỗ hổng được báo cáo là chương trình càng kém”
+### “More reported vulnerabilities means a worse program”
 
-Số finding còn phụ thuộc độ phủ và chất lượng phát hiện. Cần xem **mức rủi ro, thời gian khắc phục, tỷ lệ tái diễn và bằng chứng retest**.
+Finding counts also depend on coverage and detection quality. One must examine **risk severity, remediation time, recurrence rate, and retest evidence**.
 
-### “CISO luôn có quyền dừng mọi release”
+### “The CISO always has authority to halt every release”
 
-Không mặc nhiên. Thẩm quyền security gate, quyền veto, escalation và người quyết định ngoại lệ phụ thuộc quy chế cụ thể. Điều cốt lõi là ghi rõ quyền hạn và trách nhiệm ra quyết định.
+Not by default. Security gate authority, veto rights, escalation, and exception approvers depend on specific organizational charters. The core requirement is documenting authority and decision-making accountability.
 
-### “CISO có thể tự ký xác nhận mọi control do nhóm mình vận hành”
+### “The CISO can self-certify all controls operated by their own team”
 
-Tự đánh giá có thể hữu ích cho giám sát vận hành, nhưng kết luận độc lập đòi hỏi cơ chế review hoặc audit đủ độc lập với người thực hiện; đồng thời phải công khai mức độ độc lập và giới hạn bằng chứng.
+Self-assessment can be useful for operational monitoring, but independent conclusions require review or audit mechanisms sufficiently independent of execution; independence levels and evidence limitations must also be disclosed.
 
-### “Không có sự cố nghĩa là bảo mật tốt”
+### “Zero incidents means good security”
 
-Có thể tổ chức chưa phát hiện được sự cố. CISO cần đánh giá sức khỏe hệ thống logging, khả năng phát hiện, coverage và các phép thử kiểm soát.
+The organization may simply be failing to detect incidents. The CISO must evaluate logging health, detection capability, coverage, and control testing.
 
-## 13. Xây chương trình CISO từ điểm xuất phát chưa trưởng thành
+## 13. Building a CISO Program from an Immature Starting Point
 
-Với một tổ chức mới có các biện pháp bảo mật rời rạc, CISO có thể thiết kế lộ trình **30–60–90 ngày minh họa**. Lộ trình thực tế cần điều chỉnh theo quy mô, tình trạng sự cố, tài sản trọng yếu, năng lực pháp lý và nguồn lực.
+For an organization starting with fragmented security measures, the CISO can design an **illustrative 30–60–90-day roadmap**. An actual roadmap must adapt to scale, incident posture, critical assets, legal capabilities, and resources.
 
-| Giai đoạn | Trọng tâm | Đầu ra có thể kiểm chứng |
+| Phase | Focus | Verifiable Output |
 |---|---|---|
-| **30 ngày đầu** | Hiểu nghiệp vụ, tài sản, người sở hữu, sự cố hiện hữu, chính sách và nghĩa vụ trọng yếu | Inventory sơ bộ, threat/risk register ban đầu, danh sách gap nghiêm trọng, tuyến báo cáo |
-| **Ngày 31–60** | Thống nhất baseline và owner; kiểm chứng các control quan trọng như đặc quyền, backup, logging, deploy | Control map, RACI, test plan, evidence nguồn, kế hoạch remediation ưu tiên |
-| **Ngày 61–90** | Triển khai nhịp assurance, báo cáo điều hành, retest gap và diễn tập một kịch bản quan trọng | Dashboard có scope, claim/evidence records, danh sách finding/ngoại lệ, quyết định và kết quả kiểm chứng |
+| **First 30 days** | Understand business, assets, owners, active incidents, policies, and key obligations | Preliminary inventory, initial threat/risk register, critical gap list, reporting lines |
+| **Days 31–60** | Align on baseline and owners; verify critical controls such as privileges, backup, logging, deploy | Control map, RACI, test plan, evidence sources, prioritized remediation plan |
+| **Days 61–90** | Operationalize assurance cadence, executive reporting, gap retesting, and a critical scenario exercise | Scoped dashboard, claim/evidence records, finding/exception list, decisions and verification results |
 
-Trình tự là ví dụ định hướng; nếu có sự cố đang diễn ra hoặc rủi ro khẩn cấp, cần xử lý ngay trong phạm vi thẩm quyền, không đợi đến mốc ngày dự kiến.
+This sequence serves as directional guidance; if an active incident or urgent risk exists, it must be addressed immediately within authority rather than waiting for a planned milestone.
 
-### 13.1. Những câu hỏi CISO nên đặt trong cuộc họp với hệ thống owner
+### 13.1. Questions the CISO Should Ask in Meetings with System Owners
 
-- Dịch vụ này phục vụ mục tiêu kinh doanh nào? Dữ liệu và hành động nhạy cảm nhất là gì?
-- Ai là owner của rủi ro, ai có quyền thay đổi production và ai phê duyệt?
-- Lỗi an ninh mạng hoặc sai sót vận hành nào có thể gây tổn thất lớn nhất?
-- Control nào đang giảm rủi ro? Có đường bypass hay ngoại lệ đặc biệt không?
-- Bằng chứng mới nhất chứng minh control **đang hoạt động**, lấy từ đâu?
-- Nếu control thất bại lúc nửa đêm, ai được báo, ai được phép xử lý, mất bao lâu?
-- Lần kiểm thử phục hồi, kiểm tra phân quyền hoặc diễn tập sự cố gần nhất ra sao?
-- Finding quan trọng nhất đang quá hạn là gì? Vì sao chưa được khắc phục?
-- Khi thêm tính năng/nhà cung cấp/loại dữ liệu mới, ai cập nhật scope assurance?
+- Which business objective does this service support? What are the most sensitive data and actions?
+- Who is the risk owner, who has production change privileges, and who approves changes?
+- Which cybersecurity failure or operational mistake could cause the largest loss?
+- Which controls are reducing risk? Are there bypass paths or special exceptions?
+- Where does the latest evidence proving the control **is operating** come from?
+- If the control fails at midnight, who is alerted, who is authorized to act, and how long does it take?
+- How did the latest recovery test, authorization check, or incident exercise go?
+- What is the most critical overdue finding? Why has it not been remediated?
+- When adding a new feature, vendor, or data type, who updates the assurance scope?
 
-Một hệ thống owner có thể trả lời một số câu bằng “chưa biết”. Đó là tín hiệu cần **đo/kiểm tra bổ sung**, không nên biến thành kết luận “đạt” hay “không có rủi ro” dựa trên suy đoán.
+A system owner may answer some questions with “unknown.” That is a signal for **additional measurement/inspection**, not a reason to turn speculation into a “pass” or “no risk” conclusion.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercises
 
-### Bài tập 1 – Chỉ định trách nhiệm
+### Exercise 1 – Assigning Accountability
 
-Một ứng dụng Java có endpoint quản trị bị cấu hình sai. Chỉ có CISO biết về sự cố; team backend nói network do platform quản, platform nói endpoint do backend quản, product owner muốn ra mắt đúng hạn.
+A Java application has a misconfigured administrative endpoint. Only the CISO knows about the issue; the backend team says network is managed by platform, platform says the endpoint is managed by backend, and the product owner wants to launch on schedule.
 
-Hãy phân định cho từng việc: **(a) xác định tác động nghiệp vụ; (b) sửa cấu hình và authorization; (c) đánh giá rủi ro; (d) quyết định hoãn/phát hành có điều kiện; (e) kiểm thử lại; (f) báo cáo cho ban điều hành**.
+Assign responsibility for each task: **(a) determining business impact; (b) fixing configuration and authorization; (c) assessing risk; (d) deciding to delay or conditionally release; (e) retesting; (f) reporting to executive leadership**.
 
-**Gợi ý:** Product/risk owner xử lý tác động và quyết định trong thẩm quyền; backend/platform là control owner tương ứng; security assurance thực hiện hoặc điều phối đánh giá độc lập phù hợp; CISO đưa khuyến nghị và báo cáo rủi ro; người có quyền release phải được chỉ định rõ. Nếu hai team đều từ chối trách nhiệm, việc đầu tiên là gắn owner cho control thay vì chỉ trao đổi thêm qua email.
+**Hint:** The product/risk owner handles impact and decisions within authority; backend/platform are the respective control owners; security assurance performs or coordinates appropriate independent evaluation; the CISO provides recommendations and risk reporting; release authority must be clearly designated. If both teams disclaim responsibility, the first step is assigning a control owner rather than exchanging more emails.
 
-### Bài tập 2 – Đánh giá tính đáng tin của báo cáo
+### Exercise 2 – Evaluating Report Credibility
 
-CISO được trình dashboard:
+The CISO is presented with a dashboard:
 
-- 100% policy đã được phê duyệt.
-- 95% hệ thống được bật vulnerability scanner.
-- 0 sự cố nghiêm trọng được ghi nhận trong tháng.
-- 20 finding đã đóng.
+- 100% of policies approved.
+- 95% of systems have vulnerability scanning enabled.
+- 0 critical incidents recorded this month.
+- 20 findings closed.
 
-Hãy nêu **ít nhất sáu câu hỏi** trước khi kết luận mức assurance.
+List **at least six questions** to ask before concluding the assurance level.
 
-**Gợi ý câu hỏi:** Policy có được triển khai không? 5% không scan là hệ thống gì? Scanner có xác thực đầy đủ và chạy đúng thời kỳ không? Khả năng thu thập log/alert có hoạt động không? Có thử phát hiện sự cố không? Các finding có kết quả retest hay chỉ đóng ticket? Phạm vi còn thiếu là gì? Có các rủi ro trọng yếu khác không được đo? Có đánh giá độc lập nào đối chiếu được dashboard không?
+**Question hints:** Are policies implemented? What systems make up the unscanned 5%? Are scanners properly authenticated and running at the right cadence? Are log/alert collection pipelines working? Has incident detection been tested? Do closed findings have retest results or were tickets merely closed? What scope is missing? Are other material risks unmeasured? Is there an independent assessment to cross-check the dashboard?
 
-### Bài tập 3 – Viết mini assurance brief cho CISO
+### Exercise 3 – Writing a Mini Assurance Brief for the CISO
 
-Giả sử công ty yêu cầu: “Chỉ nhân sự phù hợp mới được quyền xuất dữ liệu học viên”.
+Suppose the company requires: “Only authorized personnel may export learner data.”
 
-Hãy tạo mini brief một trang có các mục:
+Create a one-page mini brief containing these sections:
 
-1. **Claim:** một câu có phạm vi và kỳ kiểm tra.
-2. **Risk scenario:** một đường tấn công hoặc lỗi vận hành cụ thể.
-3. **Control owner và risk owner:** ghi vai trò, không chỉ tên đội chung chung.
-4. **Control:** xác thực, phân quyền theo đối tượng, log, review quyền.
-5. **Evidence:** các nguồn chính thức và phép test authorization/negative test.
-6. **Kết quả đánh giá:** đạt, không đạt hay chưa đủ bằng chứng; căn cứ.
-7. **Finding và action:** owner, hạn và phép retest.
-8. **Decision needed:** có phải trình cấp quản trị hay không, dựa trên điều kiện nào.
+1. **Claim:** one sentence specifying scope and inspection period.
+2. **Risk scenario:** one concrete attack path or operational error.
+3. **Control owner and risk owner:** state roles, not just generic team names.
+4. **Controls:** authentication, object-level authorization, logging, access reviews.
+5. **Evidence:** authoritative sources and authorization/negative tests.
+6. **Assessment result:** pass, fail, or insufficient evidence; rationale.
+7. **Finding and action:** owner, due date, and retest procedure.
+8. **Decision needed:** whether executive escalation is required, based on what conditions.
 
-Một brief tốt sẽ giúp CISO báo cáo **rủi ro còn lại và quyết định cần đưa ra**, đồng thời giúp kỹ sư biết rõ tiêu chí và bằng chứng cần bổ sung.
+A good brief helps the CISO report **residual risk and decisions required**, while helping engineers clearly understand the criteria and evidence that must be supplemented.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **CISO là người lãnh đạo chức năng bảo mật và điều phối assurance ở cấp tổ chức**, chuyển rủi ro thành chiến lược, tiêu chí, control, evidence và quyết định.
-- CISO cần **quyền hạn, nguồn lực, kênh escalation và trách nhiệm rõ ràng**; quyền chấp nhận rủi ro, chặn release hoặc phê duyệt ngoại lệ tùy cơ chế ủy quyền.
-- **Risk owner** chịu trách nhiệm xử lý/chấp nhận rủi ro trong thẩm quyền; **control owner** chịu trách nhiệm vận hành control; **assessor/auditor** đánh giá bằng chứng với mức độc lập thích hợp.
-- Kết luận bảo mật phải dựa trên **claim → argument → evidence**, phạm vi, kỳ đánh giá, phép thử, finding, giới hạn và rủi ro còn lại.
-- CISO tốt không chỉ đo công cụ, chứng nhận hay số ticket; họ tổ chức **đánh giá và cải tiến liên tục**, gắn việc khắc phục và retest với hoạt động phát triển, vận hành.
-
+- **The CISO leads the security function and coordinates assurance at the organizational level**, translating risks into strategy, criteria, controls, evidence, and decisions.
+- The CISO needs **clear authority, resources, escalation channels, and accountability**; authority to accept risk, block releases, or approve exceptions depends on delegation mechanisms.
+- The **risk owner** is accountable for treating/accepting risk within authority; the **control owner** is accountable for operating the control; the **assessor/auditor** evaluates evidence with appropriate independence.
+- Security conclusions must rely on **claim → argument → evidence**, scope, assessment period, tests, findings, limitations, and residual risk.
+- Effective CISOs do not merely count tools, certifications, or tickets; they organize **continuous evaluation and improvement**, tying remediation and retesting into development and operations.

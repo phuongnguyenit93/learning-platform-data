@@ -1,105 +1,105 @@
-# Policy testing: kiểm thử chính sách phân quyền từ quy tắc đến API
+# Policy testing: testing authorization policies from rules to APIs
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-**Policy testing** là quá trình kiểm tra xem chính sách phân quyền có trả về quyết định đúng với các tổ hợp **chủ thể (subject), hành động (action), tài nguyên (resource), ngữ cảnh (context)** hay không; đồng thời xác nhận hệ thống **thực thi** đúng quyết định đó tại mọi đường truy cập. Đây là nội dung thiết yếu của chương **Policy management** trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**.
+**Policy testing** is the process of verifying whether authorization policies return accurate decisions for combinations of **subject, action, resource, and context**, while also confirming the system **enforces** those decisions along every access path. This is an essential topic in the **Policy management** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển yêu cầu quyền truy cập thành quy tắc và bảng trường hợp thử có thể kiểm chứng.
-- Viết kiểm thử cho RBAC, ABAC, quyền từng đối tượng và giới hạn tenant; bao phủ trường hợp **cho phép** lẫn **từ chối**.
-- Phân biệt kiểm thử bộ máy quyết định chính sách (**PDP**) với kiểm thử điểm thực thi (**PEP**), dữ liệu thuộc tính (**PIP**) và quá trình quản lý/phát hành policy (**PAP**).
-- Xây dựng kiểm thử đơn vị, tích hợp, xuyên suốt, hồi quy và các bất biến bảo mật; đưa chúng vào CI/CD và quy trình thay đổi policy.
-- Phát hiện lỗ hổng như BOLA/IDOR, truy cập chéo tenant, bypass endpoint, chính sách cho phép quá rộng, dữ liệu quyền cũ và lỗi xử lý khi thiếu thuộc tính.
+- Translate access requirements into rules and verifiable test case tables.
+- Write tests for RBAC, ABAC, per-object permissions, and tenant boundaries, covering both **allow** and **deny** cases.
+- Distinguish testing the Policy Decision Point (**PDP**) from testing Policy Enforcement Points (**PEP**), attribute data (**PIP**), and policy management/publishing (**PAP**).
+- Build unit, integration, end-to-end, regression, and security invariant tests, integrating them into CI/CD and policy change workflows.
+- Detect vulnerabilities such as BOLA/IDOR, cross-tenant access, endpoint bypasses, overly permissive policies, stale entitlement data, and missing-attribute handling bugs.
 
-**Điều kiện tiên quyết:** API phải xác thực token/phiên đúng cách trước khi xây dựng principal đáng tin. Policy testing dùng principal đã xác minh để kiểm tra quyết định **authorization**; một token hợp lệ hoặc người dùng đăng nhập thành công không mặc nhiên được quyền đối với mọi tài nguyên.
+**Prerequisite:** APIs must properly authenticate tokens/sessions before constructing a trusted principal. Policy testing uses verified principals to validate **authorization** decisions; a valid token or logged-in user does not implicitly grant access to any resource.
 
-## 2. Ta đang kiểm thử điều gì?
+## 2. What are we testing?
 
-Về mặt logic, một chính sách nhận bộ dữ liệu:
+Logically, a policy takes a tuple of inputs:
 
 ~~~text
 decision = evaluate(subject, action, resource, context, policyVersion)
 ~~~
 
-Một triển khai có thể dùng hai kết quả **PERMIT**/**DENY**, hoặc biểu diễn chi tiết hơn như **Permit / Deny / NotApplicable / Indeterminate**. Với mô hình nhiều kết quả, tầng thực thi phải có quy tắc kết hợp rõ ràng và **không tự chuyển NotApplicable hay Indeterminate thành Permit**. Lỗi không truy xuất được thuộc tính, cấu hình sai hoặc policy engine gặp sự cố phải dẫn tới xử lý an toàn theo thiết kế, thông thường là từ chối tại PEP.
+An implementation may use two outcomes—**PERMIT**/**DENY**—or richer outcomes like **Permit / Deny / NotApplicable / Indeterminate**. In multi-outcome models, the enforcement layer must define explicit combining rules and **never automatically turn NotApplicable or Indeterminate into Permit**. Failures to fetch attributes, misconfigurations, or policy engine errors must result in safe handling as designed—typically denying at the PEP.
 
-Các thành phần có trách nhiệm khác nhau:
+Components hold distinct responsibilities:
 
-| Thành phần | Trách nhiệm | Câu hỏi kiểm thử |
+| Component | Responsibility | Testing question |
 | --- | --- | --- |
-| **PAP** (Policy Administration Point) | Soạn, duyệt, phiên bản hóa, phân phối policy | Chính sách mới có được kiểm tra, phê duyệt và phát hành đúng phiên bản không? |
-| **PDP** (Policy Decision Point) | Quyết định quyền theo policy và dữ liệu đã nhận | Với đầu vào xác định, kết quả **PERMIT/DENY** có đúng đặc tả không? |
-| **PIP** (Policy Information Point) | Cung cấp thuộc tính về membership, vai trò, chủ sở hữu, trạng thái… | Thuộc tính có lấy đúng nguồn tin cậy, tenant và thời điểm cần thiết không? |
-| **PEP** (Policy Enforcement Point) | Chặn hoặc cho thực hiện thao tác thực tế | Có endpoint, truy vấn, tác vụ nền hoặc export nào bỏ qua quyết định không? |
+| **PAP** (Policy Administration Point) | Author, approve, version, distribute policies | Are new policies validated, approved, and released on the right version? |
+| **PDP** (Policy Decision Point) | Decide permissions from policy and received inputs | For defined inputs, do **PERMIT/DENY** results match the specification? |
+| **PIP** (Policy Information Point) | Provide attributes on memberships, roles, owners, states… | Are attributes pulled from trusted sources, right tenants, and fresh enough? |
+| **PEP** (Policy Enforcement Point) | Block or allow execution of actual operations | Do any endpoints, queries, background jobs, or exports bypass decisions? |
 
 ~~~mermaid
 flowchart LR
-    C[Client gửi yêu cầu] --> A[Authn: xác minh token]
+    C[Client sends request] --> A[Authn: verify token]
     A --> E[PEP: endpoint / service]
-    E --> P[PDP: đánh giá policy]
+    E --> P[PDP: evaluate policy]
     I[PIP: membership, resource, context] --> P
-    M[PAP: policy có phiên bản] --> P
+    M[PAP: versioned policy] --> P
     P -->|PERMIT| E
-    P -->|DENY / lỗi| X[Chặn yêu cầu]
-    E -->|Chỉ khi PERMIT| D[(Dữ liệu / hành động)]
+    P -->|DENY / error| X[Block request]
+    E -->|Only when PERMIT| D[(Data / action)]
 ~~~
 
-**Hai dạng lỗi cần tìm:** policy quyết định sai dù đầu vào đúng; hoặc policy quyết định đúng nhưng có đường thực thi thực tế không gọi/không tuân theo policy. Chỉ kiểm thử hàm `evaluate` không bắt được nhóm lỗi thứ hai.
+**Two failure modes to catch:** the policy makes the wrong decision even given right inputs; or the policy decides correctly yet an actual execution path fails to call or obey it. Testing only `evaluate` misses the second class entirely.
 
-## 3. Viết đặc tả kiểm thử trước khi viết test
+## 3. Writing a test specification before writing tests
 
-Xét ứng dụng quản lý tài liệu nhiều tenant. Một request bao gồm:
+Consider a multi-tenant document management application. Each request includes:
 
-- **Subject:** định danh người dùng từ phiên đã xác thực; tài khoản có bị đình chỉ không; membership và role hiện hành trong tenant.
-- **Action:** `documents:read`, `documents:update` hoặc `documents:delete` do server ánh xạ từ thao tác API.
-- **Resource:** tài liệu do server tải, gồm `id`, `tenantId`, `ownerId`, `status` và `classification`.
-- **Context:** mức xác thực và việc MFA có đủ gần thời điểm thao tác nhạy cảm không.
+- **Subject:** user identifier from an authenticated session; whether the account is suspended; current membership and role in the tenant.
+- **Action:** `documents:read`, `documents:update`, or `documents:delete` mapped server-side from API operations.
+- **Resource:** document loaded by the server, including `id`, `tenantId`, `ownerId`, `status`, and `classification`.
+- **Context:** authentication level and whether MFA occurred recently enough for sensitive operations.
 
-Đặt **quy ước nghiệp vụ minh họa** như sau; đây là đặc tả của ví dụ, không phải quy tắc mặc định của mọi ứng dụng:
+Establish **illustrative business rules** as follows; this is the example specification, not a default rule set for every application:
 
-1. Chỉ thành viên **đang hoạt động**, tài khoản **không bị đình chỉ** mới có thể được cấp quyền. Tenant trên membership phải trùng tenant thật của tài nguyên. Tài liệu đã lưu trữ (`archived`) bị từ chối mọi hành động trong ví dụ.
-2. Access token phải có **scope chính xác** cho hành động. Membership/role hiện hành lấy từ server; không tin role hoặc tenant do request body cung cấp.
-3. Tài liệu `restricted` chỉ được truy cập bởi thành viên có clearance `restricted`; quy tắc này áp dụng kể cả tenant admin.
-4. **Read:** role `viewer`, `editor` hoặc `tenant_admin` có thể đọc khi các ràng buộc chung đều thỏa.
-5. **Update:** `editor` chỉ được sửa tài liệu mình sở hữu; `tenant_admin` được sửa mọi tài liệu trong tenant của mình, nếu điều kiện chung thỏa.
-6. **Delete:** chỉ `tenant_admin` với MFA gần đây mới được xóa; vẫn phải qua scope, tenant, trạng thái và clearance.
-7. Mọi hành động/role không nhận diện, thuộc tính thiếu hoặc không có quy tắc cho phép đều bị từ chối (**default deny**).
+1. Only **active** members whose accounts are **not suspended** may be granted access. Membership tenant must match the resource's real tenant. Archived (`archived`) documents deny all actions in this example.
+2. Access tokens must carry the **exact scope** for the action. Current membership/role comes from the server; never trust roles or tenants supplied in the request body.
+3. `restricted` documents may only be accessed by members holding `restricted` clearance; this rule applies even to tenant admins.
+4. **Read:** `viewer`, `editor`, or `tenant_admin` roles may read when shared constraints hold.
+5. **Update:** `editor` may edit only documents they own; `tenant_admin` may edit all documents within their tenant if shared constraints hold.
+6. **Delete:** only `tenant_admin` with recent MFA may delete; must still pass scope, tenant, status, and clearance checks.
+7. Unrecognized actions/roles, missing attributes, or unmatched rules are denied (**default deny**).
 
-Trong hệ thống thực tế, hãy chốt cùng product owner/security các chi tiết như quyền admin đọc tài liệu hạn chế, ý nghĩa của `ownerId`, thời gian “MFA gần đây”, vòng đời tài liệu và cách xử lý dữ liệu không tồn tại. Nếu không chốt đặc tả, việc “test pass” chỉ chứng minh mã phù hợp với giả định của người viết test.
+In real systems, finalize details with product owners and security—such as admin rights on restricted documents, `ownerId` semantics, "recent MFA" duration, document lifecycle, and nonexistent resource handling. Without a finalized spec, "passing tests" only proves the code matches the test author's assumptions.
 
-### 3.1. Decision table: từ yêu cầu sang bằng chứng
+### 3.1. Decision table: from requirements to evidence
 
-Giả định mặc định: user `u1` đang hoạt động, là `editor` của `tenant_A`; tài liệu `doc_A` thuộc `tenant_A`, do `u1` sở hữu, `active` và `internal`; token có đủ scope; MFA gần đây = `false`.
+Baseline assumptions: user `u1` is active, an `editor` in `tenant_A`; document `doc_A` belongs to `tenant_A`, owned by `u1`, `active` and `internal`; token has full scopes; recent MFA = `false`.
 
-| # | Biến thể so với mặc định | Action | Kỳ vọng | Quy tắc được kiểm tra |
+| # | Variation from baseline | Action | Expected | Rule under test |
 | --- | --- | --- | --- | --- |
-| 1 | Giữ mặc định | Read | **PERMIT** | Editor có quyền đọc |
-| 2 | Tài liệu thuộc `tenant_B` | Read | **DENY** | Cách ly tenant |
-| 3 | Membership đã bị vô hiệu | Read | **DENY** | Trạng thái membership |
-| 4 | Chủ thể bị đình chỉ | Read | **DENY** | Trạng thái account |
-| 5 | Thiếu scope `documents:read` | Read | **DENY** | Scope theo action |
-| 6 | Tài liệu `archived` | Read | **DENY** | Trạng thái tài nguyên |
-| 7 | `restricted`, clearance `internal` | Read | **DENY** | ABAC phân loại dữ liệu |
-| 8 | `restricted`, clearance `restricted` | Read | **PERMIT** | Trường hợp cho phép có điều kiện |
-| 9 | Tài liệu do `u2` sở hữu | Update | **DENY** | Quyền trên object |
-| 10 | Giữ mặc định, đủ update scope | Update | **PERMIT** | Editor sửa tài liệu mình sở hữu |
-| 11 | Role `viewer`, đủ update scope | Update | **DENY** | RBAC ưu tiên hơn scope |
-| 12 | Role `tenant_admin`, tài liệu của `u2` | Update | **PERMIT** | Quy tắc admin theo tenant |
-| 13 | Role `tenant_admin`, đủ delete scope, MFA cũ | Delete | **DENY** | Step-up cho thao tác nhạy cảm |
-| 14 | Role `tenant_admin`, đủ delete scope, MFA mới | Delete | **PERMIT** | Trường hợp delete hợp lệ |
-| 15 | Role không xác định hoặc action không hỗ trợ | Bất kỳ | **DENY** | Default deny |
-| 16 | Thiếu `tenantId`, thiếu membership hoặc PIP lỗi | Read | **DENY / lỗi được xử lý an toàn** | Input không hợp lệ, fail closed |
+| 1 | Keep baseline | Read | **PERMIT** | Editor has read permission |
+| 2 | Document belongs to `tenant_B` | Read | **DENY** | Tenant isolation |
+| 3 | Membership disabled | Read | **DENY** | Membership status |
+| 4 | Subject suspended | Read | **DENY** | Account status |
+| 5 | Missing `documents:read` scope | Read | **DENY** | Action-level scope |
+| 6 | Document `archived` | Read | **DENY** | Resource status |
+| 7 | `restricted`, clearance `internal` | Read | **DENY** | ABAC data classification |
+| 8 | `restricted`, clearance `restricted` | Read | **PERMIT** | Conditional allow case |
+| 9 | Document owned by `u2` | Update | **DENY** | Object-level permission |
+| 10 | Keep baseline, valid update scope | Update | **PERMIT** | Editor updates own document |
+| 11 | Role `viewer`, valid update scope | Update | **DENY** | RBAC takes priority over scope |
+| 12 | Role `tenant_admin`, `u2`'s document | Update | **PERMIT** | Tenant admin rule |
+| 13 | Role `tenant_admin`, delete scope, stale MFA | Delete | **DENY** | Step-up for sensitive operation |
+| 14 | Role `tenant_admin`, delete scope, fresh MFA | Delete | **PERMIT** | Valid delete case |
+| 15 | Unknown role or unsupported action | Any | **DENY** | Default deny |
+| 16 | Missing `tenantId`, missing membership, or PIP failure | Read | **DENY / safely handled error** | Invalid input, fail closed |
 
-**Đọc hai chiều:** mỗi yêu cầu nghiệp vụ cần ít nhất một trường hợp cho phép và các trường hợp từ chối đặc trưng; ngược lại, mỗi dòng bảng phải gắn với một yêu cầu cụ thể để reviewer biết vì sao kỳ vọng đó đúng.
+**Bidirectional traceability:** every business requirement needs at least one allow case and characteristic deny cases; conversely, each table row must link to a specific requirement so reviewers know why the expectation is valid.
 
-### 3.2. Chọn dữ liệu bằng lớp tương đương và biên
+### 3.2. Selecting test data via equivalence classes and boundaries
 
-Không cần liệt kê mọi người dùng × mọi tài liệu, nhưng cần đại diện cho từng lớp có hành vi khác nhau: `viewer/editor/admin`, member active/inactive, tenant same/different, owner/non-owner, document active/archived, clearance đủ/thiếu, scope đủ/thiếu. Ở các điều kiện theo thời gian, kiểm thử **ngay trước, đúng tại và ngay sau** ngưỡng hiệu lực theo quy tắc so sánh đã chọn, bằng đồng hồ giả lập. Với giá trị rỗng, sai kiểu, trùng lặp, không tồn tại hoặc viết hoa khác chuẩn, xác nhận parser và policy không vô tình mở quyền.
+You do not need every user × every document, but you do need representatives of each distinct behavioral class: `viewer/editor/admin`, active/inactive members, same/different tenants, owner/non-owner, active/archived documents, sufficient/insufficient clearance, and sufficient/missing scopes. For time-based conditions, test **just before, right at, and just after** validity thresholds according to comparison semantics using a mocked clock. For null values, wrong types, duplicates, nonexistent records, or non-standard casing, verify parsers and policies do not inadvertently grant access.
 
-## 4. Ví dụ hiện thực policy có thể kiểm thử đơn vị
+## 4. Example unit-testable policy implementation
 
-Mã TypeScript dưới đây minh họa **hàm quyết định thuần** nhận dữ liệu đã chuẩn hóa. Nó chưa thực hiện xác thực token hay truy vấn dữ liệu; PEP/PIP sẽ đảm nhiệm các bước đó. Các kiểu TypeScript giúp lập trình viên phát hiện sai khi biên dịch, nhưng tại ranh giới mạng phải có **kiểm tra dữ liệu runtime**.
+The TypeScript code below illustrates a **pure decision function** receiving normalized data. It does not perform token verification or database queries; PEP/PIP layers handle those. TypeScript types help developers catch mistakes at compile time, yet at network boundaries **runtime data validation** is mandatory.
 
 ~~~ts
 type Action = "documents:read" | "documents:update" | "documents:delete";
@@ -136,7 +136,7 @@ function evaluatePolicy(p: PolicyInput): Decision {
   const deny = (reason: string): Decision => ({ effect: "DENY", reason });
   const allow = (): Decision => ({ effect: "PERMIT", reason: "RULE_MATCH" });
 
-  // Đầu vào đã được kiểm tra schema ở PEP; vẫn phòng thủ khi thiếu dữ liệu.
+  // Input is schema-validated at the PEP; still defend against missing fields.
   if (!p || !p.subject || !p.membership || !p.document || !p.context) {
     return deny("MISSING_ATTRIBUTES");
   }
@@ -185,11 +185,11 @@ function evaluatePolicy(p: PolicyInput): Decision {
 }
 ~~~
 
-**Ranh giới áp dụng:** trong ứng dụng thật, `subject.id` phải được ánh xạ đúng từ issuer và subject của token đã xác thực; membership được tải theo cặp định danh chủ thể và tenant, từ nguồn đáng tin; `document.tenantId` phải đến từ bản ghi trong cơ sở dữ liệu. Cần kiểm tra runtime rằng `scopes` thực sự là một tập chuỗi hợp lệ, `role` có trong danh mục và các trường boolean không phải chuỗi. Hàm ví dụ chưa thay thế tầng xác thực, kiểm tra đầu vào hoặc cơ chế audit.
+**Scope of applicability:** in real applications, `subject.id` must map accurately from the verified token's issuer and subject; memberships are loaded by the `(subject, tenant)` pair from a trusted source; `document.tenantId` comes from the database record. Validate at runtime that `scopes` is a valid set of strings, `role` belongs to the allowed enum, and boolean fields are not strings. This example function does not replace authentication, input validation, or auditing.
 
-### 4.1. Kiểm thử bảng dữ liệu (table-driven)
+### 4.1. Table-driven testing
 
-Sử dụng fixture mới cho **mỗi test** để tránh rò rỉ state giữa các trường hợp. Mẫu Vitest/Jest sau mang tính minh họa; `validFixture` tạo input đúng đặc tả trên, đã có ba scope, `editor` sở hữu tài liệu nội bộ đang hoạt động trong `tenant_A`.
+Instantiate a fresh fixture for **every test** to avoid state leakage between cases. The Vitest/Jest snippet below is illustrative; `validFixture` builds an input matching the specification above with all three scopes, an `editor` owning an active internal document in `tenant_A`.
 
 ~~~ts
 const cases = [
@@ -222,164 +222,164 @@ const cases = [
 ] as const;
 
 it.each(cases)("$name", ({ edit, want }) => {
-  const input: PolicyInput = validFixture(); // fixture mới, không dùng chung
+  const input: PolicyInput = validFixture(); // fresh fixture, never shared
   edit(input);
   expect(evaluatePolicy(input).effect).toBe(want);
 });
 ~~~
 
-Trong test, assert thêm **reason code** khi cần chứng minh lý do từ chối đã đúng: nếu cross-tenant bị từ chối chỉ vì thiếu scope, test chưa thật sự chứng minh ranh giới tenant. Tránh chỉ assert `DENY` cho một input đang sai nhiều điều kiện; hãy bắt đầu từ fixture hợp lệ và thay đổi **một yếu tố chủ đích**.
+In tests, also assert the **reason code** when proving the denial occurred for the right reason: if cross-tenant access is denied merely due to a missing scope, the test has not truly proven the tenant boundary. Avoid asserting `DENY` on inputs violating multiple conditions simultaneously; start from a valid fixture and mutate **one intentional factor**.
 
-## 5. Kiểm thử ở các lớp của hệ thống
+## 5. Testing across system layers
 
-### 5.1. Unit test: chính sách quyết định đúng
+### 5.1. Unit tests: does the policy decide accurately?
 
-Chạy `evaluatePolicy` trong bộ kiểm thử nhanh, không cần HTTP/database. Tập trung vào:
+Run `evaluatePolicy` in a fast test suite without HTTP or databases. Focus on:
 
-- Kết quả cho từng rule cho phép, rule từ chối và rule mặc định.
-- Mối quan hệ giữa role, scope, ownership, classification, trạng thái member và tenant.
-- Quy tắc ưu tiên: điều kiện cấm toàn cục phải được kiểm tra trước các nhánh cho phép; không để một nhánh admin “đi tắt”.
-- Giá trị thiếu, giá trị sai kiểu, enum lạ, lỗi lấy thuộc tính (qua lớp chuẩn hóa), thời gian biên và kết quả nhiều rule kết hợp.
-- Kiểm tra rằng một lần đánh giá không tự gây tác dụng phụ, không dùng thời gian thật/ngẫu nhiên nếu chính sách cần tính lặp lại.
+- Outcomes for every allow rule, deny rule, and default rule.
+- Interactions between roles, scopes, ownership, classification, member status, and tenants.
+- Precedence rules: global prohibition checks must execute before allow branches; never let an admin branch "shortcut".
+- Missing values, mistyped values, unknown enums, attribute-fetch errors (via normalized layers), boundary timestamps, and combined multi-rule results.
+- Verifying a single evaluation causes no side effects and avoids real wall clocks or randomness when determinism is required.
 
-Nếu dùng engine như OPA/Rego, Cedar hay một DSL khác, chạy bộ fixture trên **chính engine và phiên bản policy được triển khai**, vì một bản sao logic bằng mã ứng dụng có thể không phản ánh cách engine xử lý `undefined`, bộ sưu tập, thứ tự rule hoặc kết hợp kết quả.
+When using engines like OPA/Rego, Cedar, or another DSL, run fixture suites against the **actual deployed engine and policy version**, because a mirrored implementation in application code may differ in handling `undefined`, collections, rule ordering, or result combining.
 
-### 5.2. Integration test: PEP thật có chặn được không?
+### 5.2. Integration tests: does the real PEP block requests?
 
-Dựng API thử nghiệm với dữ liệu cách ly giữa `tenant_A` và `tenant_B`. Gửi yêu cầu qua **đúng middleware, router, service, repository, policy adapter và cơ chế xác thực** dự định dùng trong production. Ví dụ một số kiểm tra:
+Stand up a test API with isolated data across `tenant_A` and `tenant_B`. Send requests through the **exact middleware, routers, services, repositories, policy adapters, and authentication mechanisms** intended for production. Example checks:
 
 ~~~text
-GET    /documents/doc_A        -> 200 khi có quyền đọc
-GET    /documents/doc_B        -> 403 hoặc 404 theo chính sách che tồn tại
-PATCH  /documents/doc_A        -> 403 nếu editor không sở hữu
-DELETE /documents/doc_A        -> 403 nếu admin chưa step-up MFA
-GET    /documents             -> kết quả chỉ gồm tài liệu được phép xem
-POST   /documents/export       -> file xuất không chứa dữ liệu ngoài phạm vi
+GET    /documents/doc_A        -> 200 when authorized to read
+GET    /documents/doc_B        -> 403 or 404 per existence-hiding policy
+PATCH  /documents/doc_A        -> 403 if editor is not owner
+DELETE /documents/doc_A        -> 403 if admin lacks step-up MFA
+GET    /documents             -> results contain only readable documents
+POST   /documents/export       -> exported file contains no out-of-scope data
 ~~~
 
-Mã trạng thái phụ thuộc hợp đồng API; thường token thiếu/hết hạn/sai audience dẫn đến `401`, còn **token hợp lệ nhưng thiếu quyền** dẫn đến `403`. Có thể trả `404` để không tiết lộ sự tồn tại tài liệu; hãy kiểm tra nhất quán, kể cả thời gian phản hồi hoặc metadata vô tình tiết lộ thông tin nhạy cảm.
+Status codes depend on API contracts; missing/expired/wrong-audience tokens usually yield `401`, whereas **valid tokens lacking permissions** yield `403`. Returning `404` can hide document existence; check consistency, including response timing or metadata that might leak sensitive details.
 
-Kiểm tra cả **tác dụng phụ**, không chỉ HTTP status: response của thao tác bị từ chối phải không sửa database, không tạo job, không phát event, không gửi thông báo và không tạo file xuất. Với thao tác được phép, xác minh bản ghi chính xác đã thay đổi. Test danh sách có paging, sort, filter, search, aggregate/count và export; dữ liệu cấm không được lộ qua tổng số bản ghi hoặc gợi ý tìm kiếm nếu các thông tin đó nằm trong phạm vi bảo vệ.
+Also verify **side effects**, not just HTTP status: responses for denied requests must not modify databases, enqueue jobs, emit events, send notifications, or generate export files. For permitted actions, verify the exact target record changed. Test lists with pagination, sorting, filtering, search, aggregates/counts, and exports; restricted data must never leak via total counts or autocomplete suggestions when those fall within protected scope.
 
-### 5.3. End-to-end, batch và các đường đi khác
+### 5.3. End-to-end, batch, and secondary paths
 
-Rà soát mọi đường chạm tài nguyên, không chỉ endpoint “chính”: REST/GraphQL, WebSocket, download URL, file đính kèm, batch update, import/export, thao tác nền, retry job và API nội bộ. Với mỗi đường, phải có **điểm thực thi quyền** hoặc bằng chứng tài nguyên được lọc trong một tầng dữ liệu có kiểm soát. Kiểm tra mối quan hệ delegate/service account và “confused deputy”: một service có quyền rộng không được thay mặt người dùng thực hiện hành động vượt quá quyền người dùng khi use case yêu cầu đại diện.
+Audit every path touching resources, not only "primary" endpoints: REST/GraphQL, WebSockets, download URLs, attachments, batch updates, imports/exports, background jobs, retry workers, and internal APIs. Each path must have an **enforcement point** or proof that resources are filtered in a controlled data layer. Test delegation/service-account relationships and "confused deputy" risks: a broadly privileged service must never perform actions on a user's behalf exceeding that user's permissions when acting as a delegate.
 
-Khi dữ liệu thay đổi giữa lúc kiểm tra và lúc cập nhật, kiểm thử tình huống race/TOCTOU: quyền hoặc trạng thái object có thể bị thu hồi trước thao tác ghi. Dùng transaction, điều kiện ghi hoặc chiến lược đồng bộ phù hợp để duy trì bất biến đã đặc tả.
+When data changes between check time and update time, test race/TOCTOU scenarios: permissions or object status can be revoked prior to writes. Use transactions, write preconditions, or suitable synchronization strategies to maintain specified invariants.
 
-## 6. Kiểm thử bất biến bảo mật và kiểm thử sinh dữ liệu
+## 6. Security invariant testing and generative testing
 
-Một **bất biến** là khẳng định phải đúng với nhiều tổ hợp input, thay vì chỉ một ví dụ:
+An **invariant** is an assertion that must hold across many input combinations rather than a single example:
 
-- **Tenant isolation:** với subject chỉ có membership trong `tenant_A`, mọi tài nguyên `tenant_B` phải bị từ chối, dù role là `tenant_admin` và token có scope rộng.
-- **Scope restriction:** bỏ scope cần thiết, khi các thuộc tính khác giữ nguyên, không được biến `DENY` thành `PERMIT`.
-- **Suspension:** người dùng bị đình chỉ hoặc membership không hoạt động không bao giờ được `PERMIT`.
-- **Clearance:** tài liệu `restricted` không được cho phép khi clearance không đủ, kể cả khi subject sở hữu object.
-- **No matching rule:** role/action không được nhận diện phải bị từ chối.
-- **Consistent enforcement:** cùng subject/action/resource/context và phiên bản policy, các entry point tương đương phải thống nhất quyết định.
+- **Tenant isolation:** for a subject holding memberships only in `tenant_A`, every `tenant_B` resource must be denied—even if the role is `tenant_admin` and the token carries broad scopes.
+- **Scope restriction:** removing a required scope while keeping other attributes fixed must never flip `DENY` into `PERMIT`.
+- **Suspension:** suspended users or inactive memberships must never receive `PERMIT`.
+- **Clearance:** `restricted` documents must never be allowed when clearance is insufficient, even if the subject owns the object.
+- **No matching rule:** unrecognized roles/actions must be denied.
+- **Consistent enforcement:** given identical subject/action/resource/context and policy version, equivalent entrypoints must reach consistent decisions.
 
-Có thể áp dụng **property-based testing** sinh nhiều tổ hợp role, tenant, action và trạng thái để kiểm tra bất biến, kết hợp fuzz input sai schema. Cần dùng dữ liệu có kiểm soát, seed tái lập được và giới hạn trường hợp sinh để lỗi có thể được tái hiện. Sinh ngẫu nhiên không thay thế bảng tình huống đã được duyệt.
+Apply **property-based testing** to generate diverse combinations of roles, tenants, actions, and states against invariants, alongside fuzzing malformed schema inputs. Use controlled data, reproducible seeds, and bounded generation so failures are reproducible. Random generation complements—never replaces—an approved decision table.
 
-**Mutation testing** kiểm tra sức mạnh của bộ test bằng cách cố ý đảo một toán tử trong bản sao mã policy (ví dụ `===` thành `!==` ở kiểm tra tenant; hoặc bỏ kiểm tra `recentMfa`). Nếu bộ test vẫn xanh, có thể thiếu trường hợp giúp phát hiện việc cấp quyền sai. Không đưa bản policy đã bị đột biến lên môi trường thực tế.
+**Mutation testing** measures test-suite strength by deliberately flipping an operator in a copy of policy code (e.g., `===` to `!==` in a tenant check, or removing a `recentMfa` check). If the test suite stays green, you are missing cases capable of catching false grants. Never deploy mutated policies to live environments.
 
-## 7. Kiểm thử tình huống lỗi, thay đổi quyền và cache
+## 7. Testing failure modes, permission changes, and caching
 
-| Sự kiện | Điều cần xác nhận |
+| Event | What to verify |
 | --- | --- |
-| PIP/database timeout hoặc trả lỗi | PEP từ chối hoặc xử lý lỗi an toàn; không tự cho phép vì thiếu thuộc tính. |
-| PDP mất kết nối hoặc nhận policy chưa sẵn sàng | Không cho phép theo mặc định; quyết định fallback phải được đặc tả, giới hạn và kiểm thử. |
-| User bị gỡ role hoặc membership | Quyền mới phản ánh trong thời gian cam kết; access token còn sống không kéo dài đặc quyền ngoài thiết kế. |
-| Policy thay đổi từ v4 sang v5 | Quyết định mới đúng đặc tả, rollback dùng đúng phiên bản và cache được làm mới. |
-| Cache key không chứa tenant/action/resource/version | Test không tái sử dụng nhầm `PERMIT` giữa các ngữ cảnh khác nhau. |
-| Event thu hồi đến chậm hoặc sai thứ tự | Hệ thống không phục hồi quyền cũ ngoài cửa sổ nhất quán đã chấp nhận. |
-| Token hợp lệ nhưng sai audience, expired hoặc giả mạo | Middleware xác thực từ chối trước khi vào policy; test phân quyền không che lấp lỗi xác thực. |
-| Đầu vào có giá trị `null`, enum lạ, role không hỗ trợ | Từ chối an toàn, không lỗi 500 làm rò rỉ nội dung hoặc tự bật quyền. |
+| PIP/database timeout or error | PEP denies or fails safely; never grants access because attributes are missing. |
+| PDP disconnected or policy unavailable | Never allows by default; fallback behavior is specified, bounded, and tested. |
+| User stripped of role or membership | Updated rights take effect within committed SLA; live access tokens do not extend privileges past design limits. |
+| Policy shifts from v4 to v5 | New decisions match specification; rollbacks restore the exact version and refresh caches. |
+| Cache key lacks tenant/action/resource/version | Tests confirm no cross-context reuse of `PERMIT`. |
+| Revocation event arrives late or out of order | System does not reinstate old rights outside accepted consistency windows. |
+| Valid token with wrong audience, expired, or forged | Auth middleware rejects before policy evaluation; authz tests do not mask authn bugs. |
+| Input has `null`, unknown enum, unsupported role | Fails safely without 500 errors leaking internals or accidentally granting access. |
 
-**Đặc biệt với cache:** kiểm thử theo trục chủ thể × tenant × action × object × policy version × các thuộc tính thay đổi. Cache kết quả `PERMIT` phải có khóa phù hợp và cơ chế hết hạn/vô hiệu hóa; sau khi thu hồi membership hoặc sửa policy, test phải chứng minh không còn cấp quyền từ kết quả cũ quá SLA đã đặt. Không mặc định rằng JWT chứa role là dữ liệu luôn mới.
+**Especially for caching:** test along subject × tenant × action × object × policy version × mutable attributes. Cached `PERMIT` entries require proper keys and expiration/invalidation; after revoking membership or updating policies, tests must prove stale results stop granting access within the defined SLA. Never assume roles embedded inside JWTs stay fresh.
 
-Nếu policy phụ thuộc giờ làm việc hoặc thời điểm xác thực, tiêm **clock** vào lớp policy và test khoảng biên chính xác. Nếu policy phụ thuộc địa chỉ mạng, thiết bị hoặc vị trí, phải xác định thuộc tính nào đáng tin, ai cung cấp và cách xử lý khi thuộc tính đó không khả dụng; không tin header do client tự khai mà chưa có cơ chế xác minh.
+If policies depend on business hours or authentication timestamps, inject a **clock** into the policy layer and test exact boundary intervals. If policies depend on network address, device, or location, specify which attributes are trustworthy, who provides them, and how unavailability is handled; never trust unverified client-supplied headers.
 
-## 8. Quản lý test khi policy tiến hóa
+## 8. Managing tests as policies evolve
 
-Chính sách phân quyền thay đổi theo sản phẩm, khách hàng và quy định nội bộ. Với mỗi thay đổi, tạo một **gói bằng chứng** liên kết:
+Authorization policies evolve alongside products, customers, and compliance rules. For each change, assemble a linked **evidence package**:
 
-1. **Yêu cầu/đặc tả:** ai được làm gì, trên loại tài nguyên nào và với ngoại lệ nào; định nghĩa deny-by-default và cách kết hợp rule.
-2. **Policy version + schema:** định danh phiên bản, danh sách attribute bắt buộc, nguồn cung cấp và hợp đồng hiệu lực.
-3. **Decision table:** test cho trường hợp cho phép, từ chối, biên, thiếu thuộc tính, nhiều tenant và đường truy cập khác nhau.
-4. **Kết quả hồi quy:** chạy test cũ và mới trên phiên bản policy dự kiến, giải thích từng thay đổi từ `DENY → PERMIT` hay `PERMIT → DENY`.
-5. **Chứng cứ triển khai:** kiểm tra API tích hợp, phát hành dần/rollback, monitoring quyết định và audit phục vụ điều tra.
+1. **Requirements/specification:** who may do what, on which resource types, with what exceptions; default-deny and rule-combining definitions.
+2. **Policy version + schema:** version identifier, required attribute list, authoritative sources, and effective-time contract.
+3. **Decision table:** tests for allows, denies, boundary cases, missing attributes, multiple tenants, and varied access paths.
+4. **Regression results:** run existing and new tests against the candidate policy, explaining every `DENY → PERMIT` and `PERMIT → DENY` flip.
+5. **Deployment evidence:** integration API tests, staged rollout/rollback checks, decision monitoring, and investigation audits.
 
-Lưu các fixture ở cùng nơi quản lý policy hoặc gắn với phiên bản policy trong repository; quy trình review thay đổi policy cũng phải review test. Đừng cập nhật expected output hàng loạt chỉ để bộ test xanh: mỗi thay đổi cho phép mới cần cơ sở nghiệp vụ và phê duyệt phù hợp.
+Keep test fixtures alongside policy management or bound to policy versions in the repository; policy review processes must review tests too. Never bulk-update expected outputs just to turn tests green: every newly granted allow requires business rationale and approval.
 
-### 8.1. Phân tích khác biệt quyết định giữa phiên bản
+### 8.1. Analyzing decision diffs across versions
 
-Ví dụ chạy cùng bộ yêu cầu lịch sử đã khử dữ liệu nhạy cảm trên policy v4 và v5:
+Example of running the same sanitized historical request set across policy v4 and v5:
 
-| Input | v4 | v5 | Cách xem xét |
+| Input | v4 | v5 | Review treatment |
 | --- | --- | --- | --- |
-| Viewer đọc tài liệu `internal` cùng tenant | PERMIT | PERMIT | Không đổi |
-| Editor sửa tài liệu của người khác | DENY | DENY | Không đổi |
-| Admin đọc `restricted` khi không có clearance | DENY | PERMIT | **Mở rộng quyền**: cần lý do và phê duyệt |
-| Member đã bị đình chỉ đọc tài liệu | DENY | DENY | Bất biến bảo mật vẫn giữ |
+| Viewer reads `internal` document in same tenant | PERMIT | PERMIT | Unchanged |
+| Editor updates someone else's document | DENY | DENY | Unchanged |
+| Admin reads `restricted` without clearance | DENY | PERMIT | **Privilege expansion**: requires rationale and approval |
+| Suspended member reads document | DENY | DENY | Security invariant preserved |
 
-**Diff test**/golden test giúp phát hiện thay đổi ngoài ý muốn. Tuy nhiên expected result cũ có thể sai hoặc yêu cầu đã đổi; cần người chịu trách nhiệm chính sách đánh giá, không coi snapshot là chân lý tuyệt đối.
+**Diff tests**/golden tests uncover unintended shifts. Still, old expected results could have been buggy or requirements may have changed; policy owners must evaluate them rather than treating snapshots as infallible truth.
 
-Trong một đợt rollout, có thể **shadow evaluate** policy mới để so sánh quyết định mà chưa thực thi quyền mới. Tất cả request vẫn phải do policy đang có hiệu lực quyết định; ghi lại thống kê khác biệt có chọn lọc, tránh log dữ liệu nhạy cảm. Trước khi bật policy mới, kiểm tra sự tương thích của PEP/PIP với schema, quy tắc cache và khả năng rollback.
+During rollouts, you can **shadow evaluate** a new policy to compare decisions without enforcing new grants. All live requests must still follow the active policy; record selective diff statistics without logging sensitive data. Before enabling the new policy, verify PEP/PIP schema compatibility, caching behavior, and rollback readiness.
 
-### 8.2. Đưa test vào pipeline
+### 8.2. Integrating tests into pipelines
 
 ~~~mermaid
 flowchart LR
-    PR[Thay đổi policy + test] --> S[Schema, lint, validate]
+    PR[Policy change + tests] --> S[Schema, lint, validate]
     S --> U[Unit / decision table]
     U --> I[Integration / enforcement]
-    I --> D[Diff / review thay đổi quyền]
-    D --> G{Được phê duyệt?}
-    G -->|Có| R[Staging / canary / audit]
-    G -->|Không| B[Chặn phát hành]
+    I --> D[Diff / permission-change review]
+    D --> G{Approved?}
+    G -->|Yes| R[Staging / canary / audit]
+    G -->|No| B[Block release]
 ~~~
 
-- **Pull request:** tự động chạy test nhanh, kiểm tra schema, các bất biến cốt lõi và diff quyết định. Quyền mới phải có reviewer phù hợp.
-- **Staging:** chạy thử với tenant và object giả lập cách ly; kiểm tra endpoint, migration thuộc tính và cache.
-- **Release:** theo dõi lỗi đánh giá, tỷ lệ `DENY`/`PERMIT` bất thường, độ trễ PDP và quyết định không khớp. Tăng hoặc giảm tỷ lệ rollout theo cơ chế được duyệt; rollback phải có bài test xác minh.
-- **Sau phát hành:** lưu audit gồm subject định danh an toàn, action, resource/tenant phù hợp, policy version, decision/reason code và request ID. Tránh lưu token nguyên bản hoặc dữ liệu nhạy cảm vào log.
+- **Pull request:** automatically run fast tests, schema checks, core invariants, and decision diffs. New grants require appropriate reviewers.
+- **Staging:** run against isolated simulated tenants and objects; test endpoints, attribute migrations, and caches.
+- **Release:** monitor evaluation errors, anomalous `DENY`/`PERMIT` rates, PDP latency, and mismatched decisions. Ramp or halt rollout per approved procedures; rollbacks must have verification tests.
+- **Post-release:** store audits with safe subject identifiers, action, relevant resource/tenant, policy version, decision/reason code, and request ID. Avoid logging raw tokens or sensitive data.
 
-Chỉ số “rule coverage” hoặc “100% branch coverage” không đủ chứng minh hệ thống an toàn. Giá trị lớn hơn nằm ở **bao phủ yêu cầu, trường hợp bị từ chối, đường thực thi thật, thay đổi quyền và các bất biến đa tenant**.
+Metrics like "rule coverage" or "100% branch coverage" alone do not prove security. Greater assurance comes from **covering requirements, denial paths, real execution paths, permission diffs, and multi-tenant invariants**.
 
-## 9. Bài thực hành: viết bộ kiểm thử cho policy
+## 9. Practical exercise: writing a policy test suite
 
-**Đề bài:** triển khai đặc tả ở mục 3 cho một API quản lý tài liệu. Tạo tối thiểu hai tenant, ba người dùng có role khác nhau, tài liệu thuộc sở hữu khác nhau, một tài liệu `restricted` và một tài liệu `archived`. Dùng các thuộc tính do server cấp thay cho role/tenant do client gửi.
+**Assignment:** implement the specification in section 3 for a document management API. Create at least two tenants, three users with distinct roles, documents with different owners, one `restricted` document, and one `archived` document. Use server-supplied attributes instead of client-sent roles/tenants.
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Hoàn thiện decision table với ít nhất 12 test, trong đó có trường hợp **PERMIT** cho từng loại hành động được hỗ trợ, trường hợp **DENY** cho từng ràng buộc và ít nhất hai test cross-tenant.
-2. Viết unit test cho policy theo fixture độc lập; kiểm tra cả effect và reason code của những tình huống từ chối quan trọng.
-3. Viết integration test qua HTTP cho đọc/sửa/xóa; xác minh response, database và audit; thêm test cho list, search hoặc export để chống lộ dữ liệu qua đường phụ.
-4. Thay đổi role của một thành viên sau khi cấp token, rồi kiểm tra hành vi khi cache và token còn hiệu lực; đối chiếu với cam kết độ trễ thu hồi đã chọn.
-5. Thử cố ý bỏ kiểm tra tenant ở một nhánh của policy trong môi trường test; xác nhận ít nhất một test thất bại, sau đó khôi phục policy đúng.
-6. Đổi một quy tắc để mở quyền, tạo diff quyết định và giải thích tại sao thay đổi này hợp lệ hoặc phải bị từ chối khi review.
+1. Complete a decision table with at least 12 tests, including **PERMIT** cases for every supported action, **DENY** cases for every constraint, and at least two cross-tenant tests.
+2. Write unit tests for the policy using independent fixtures; assert both effect and reason codes for critical denials.
+3. Write HTTP integration tests for read/update/delete; verify responses, database state, and audits; add tests for list, search, or export to prevent secondary-path leaks.
+4. Change a member's role after issuing a token, then test behavior while caches and tokens remain valid; compare against chosen revocation latency commitments.
+5. Temporarily remove the tenant check in one branch of the policy inside a test environment; confirm at least one test fails, then restore the correct policy.
+6. Modify one rule to broaden permissions, generate a decision diff, and explain why the change is valid or must be rejected during review.
 
-**Tiêu chí đạt:** tất cả trường hợp cho phép đúng đặc tả; mọi trường hợp cấm đều bị từ chối; không có tác dụng phụ với yêu cầu bị chặn; không thấy dữ liệu tenant khác trong list/search/export; kiểm thử phát hiện được khi bỏ rào chắn tenant hoặc phạm vi object; policy và test đều gắn với phiên bản đã duyệt.
+**Passing criteria:** all allowed cases match spec; all prohibited cases are denied; zero side effects on blocked requests; no cross-tenant data visible in list/search/export; tests catch removing tenant guards or object scopes; policies and tests tie to an approved version.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Một unit test cho thấy PDP trả DENY khi đọc tài liệu tenant khác. Đã đủ chứng minh chống BOLA chưa?** Chưa. Phải kiểm thử PEP qua endpoint và các đường khác (list, export, tác vụ nền) để phát hiện luồng bỏ qua hoặc thực thi sai quyết định.
+**1. A unit test shows the PDP returns DENY when reading another tenant's document. Is that sufficient proof against BOLA?** No. You must test PEPs across endpoints and secondary paths (lists, exports, background jobs) to catch paths that bypass or mis-enforce decisions.
 
-**2. Nếu thay đổi role làm nhiều golden test thất bại, có nên sửa toàn bộ expected output theo kết quả mới?** Không. Phải so sánh với yêu cầu nghiệp vụ và phê duyệt từng thay đổi có thể mở rộng quyền, nhất là chuyển từ DENY sang PERMIT.
+**2. If a role change breaks many golden tests, should all expected outputs simply be updated to the new results?** No. Compare against business requirements and explicitly approve every permission-expanding shift, especially flips from DENY to PERMIT.
 
-**3. Vì sao test cross-tenant nên bắt đầu từ một fixture vốn được phép đọc?** Khi mọi điều kiện khác đều hợp lệ, việc chỉ thay tenant của tài nguyên rồi nhận DENY chứng minh rõ hơn ràng buộc tenant; một fixture đồng thời thiếu scope có thể bị từ chối vì lý do không liên quan.
+**3. Why should a cross-tenant test start from a fixture that is otherwise permitted to read?** When every other condition is valid, changing only the resource's tenant and observing DENY clearly isolates the tenant boundary; a fixture that also lacks scope might be denied for an unrelated reason.
 
-**4. Token có role admin nhưng đã bị thu hồi quyền thì test gì?** Test hiệu lực quyền theo nguồn hiện tại, cache/token hết hạn và thời gian thu hồi cam kết; xác minh hành động nhạy cảm không dựa vào role cũ quá thời hạn chấp nhận.
+**4. When a token carries an admin role that was just revoked, what should be tested?** Test effective permissions against live authoritative sources, cache/token expiration behavior, and committed revocation windows; verify sensitive actions do not rely on stale roles past acceptable bounds.
 
-**5. Khi PIP không trả được membership, kết quả an toàn là gì?** Không cấp quyền. API có thể trả mã lỗi thích hợp theo hợp đồng, nhưng không được biến việc thiếu dữ liệu hay lỗi PDP/PIP thành quyết định cho phép.
+**5. When the PIP fails to return membership, what is the safe outcome?** Deny access. The API may return an appropriate error code per contract, yet must never turn missing data or PDP/PIP failures into an allow decision.
 
-## 10. Những nguyên tắc cần nhớ
+## 10. Core principles to remember
 
-Một bộ **policy test** tốt phải trả lời được ba câu: **quy tắc có đúng không**, **hệ thống có áp quy tắc ở mọi đường thực thi không**, và **khi quyền, tài nguyên hoặc phiên bản policy thay đổi, hệ thống còn giữ các bất biến bảo mật không**. Hãy bắt đầu từ đặc tả rõ ràng, dùng bảng quyết định với cả PERMIT lẫn DENY, kiểm thử RBAC/ABAC và quyền trên từng object/tenant, cố định đầu vào để tái lập, và kiểm tra tích hợp thật trước khi phát hành. Quy tắc chung là **mặc định từ chối, kiểm tra ở server và không cho phép dữ liệu đầu vào chưa được xác minh quyết định quyền truy cập**.
+A strong **policy test** suite must answer three questions: **are the rules right**, **does the system enforce them on every execution path**, and **when entitlements, resources, or policy versions change, do security invariants hold**? Start from an explicit specification, use decision tables covering both PERMIT and DENY, test RBAC/ABAC alongside per-object and per-tenant rights, pin inputs for reproducibility, and run real integration checks prior to release. The overarching rule is **default deny, enforce on the server, and never let unverified inputs decide access**.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — nguyên tắc kiểm tra quyền phía server, least privilege, deny by default và test phân quyền.
-- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — kiểm tra quyền trên từng đối tượng.
-- [NIST SP 800-162: Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/final) — mô hình quyết định quyền dựa trên thuộc tính.
-- [Open Policy Agent — Policy Testing](https://www.openpolicyagent.org/docs/policy-testing) — ví dụ về kiểm thử chính sách với OPA/Rego.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — principles for server-side enforcement, least privilege, deny by default, and authorization testing.
+- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — object-level authorization checks.
+- [NIST SP 800-162: Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/final) — attribute-based access decision model.
+- [Open Policy Agent — Policy Testing](https://www.openpolicyagent.org/docs/policy-testing) — examples of policy testing with OPA/Rego.

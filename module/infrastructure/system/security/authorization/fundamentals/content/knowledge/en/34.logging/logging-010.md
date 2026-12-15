@@ -1,76 +1,76 @@
-# Centralized authorization log: nhật ký phân quyền tập trung
+# Centralized authorization log: centralizing authorization logs
 
-## 1. Nhật ký phân quyền tập trung ghi lại điều gì?
+## 1. What do centralized authorization logs record?
 
-Trong một hệ thống có nhiều API, dịch vụ và tenant, câu hỏi **“Ai đã được phép hoặc bị từ chối thực hiện hành động nào, trên tài nguyên nào, theo chính sách nào, vào lúc nào?”** không thể được trả lời đáng tin cậy chỉ bằng access log HTTP. Một yêu cầu có thể trả về `200` nhưng đã bỏ qua kiểm tra quyền; ngược lại, một yêu cầu trả về `500` có thể đã **được cấp quyền** rồi mới thất bại vì lỗi nghiệp vụ.
+In a system spanning multiple APIs, services, and tenants, the question **"Who was permitted or denied which action, on which resource, under which policy, and at what time?"** cannot be reliably answered using HTTP access logs alone. A request may return `200` while skipping permission checks; conversely, a request returning `500` may have **passed authorization** and then failed due to a business error.
 
-**Centralized authorization log** là cơ chế thu thập, chuẩn hóa và lưu trữ tập trung các **quyết định phân quyền** do hệ thống đưa ra. Mỗi sự kiện cần phản ánh tối thiểu bốn thành phần của quyết định:
+A **centralized authorization log** is a mechanism for collecting, normalizing, and centrally storing **authorization decisions** made across the system. Every event should capture at least the four components of a decision:
 
-- **Subject (chủ thể):** người dùng, tài khoản dịch vụ, tác nhân được ủy quyền hoặc tiến trình đang yêu cầu quyền.
-- **Action (hành động):** `document:read`, `invoice:approve`, `member:invite`, `report:export`…
-- **Resource (tài nguyên):** đối tượng hoặc tập đối tượng cụ thể, gắn với phạm vi tenant/organization nếu có.
-- **Context (ngữ cảnh):** điều kiện liên quan đến quyết định, chẳng hạn tenant hiện hành, thời điểm, cấp độ xác thực, trạng thái đối tượng hoặc chính sách áp dụng.
+- **Subject:** the user, service account, delegated actor, or process requesting access.
+- **Action:** `document:read`, `invoice:approve`, `member:invite`, `report:export`, etc.
+- **Resource:** the target object or collection, bound to its tenant/organization scope where applicable.
+- **Context:** conditions relevant to the decision, such as active tenant, timestamp, authentication level, object state, or applied policy.
 
-Một hệ thống phân quyền có thể kết hợp **RBAC** (vai trò), **ABAC** (thuộc tính), kiểm tra **quyền trên đối tượng** và ranh giới **tenant**. Nhật ký tập trung phải cho phép điều tra các quyết định này ngay cả khi chúng phát sinh ở nhiều service khác nhau. Nó phục vụ kiểm toán, phân tích sự cố, phát hiện lạm dụng và kiểm chứng chính sách; bản thân nó **không thay thế bước kiểm tra quyền trên server**.
+An authorization system may combine **RBAC** (roles), **ABAC** (attributes), **object-level permissions**, and **tenant** boundaries. Centralized logs must allow investigating these decisions even when emitted by multiple distinct services. They support auditing, incident analysis, abuse detection, and policy verification; logging itself **never replaces server-side authorization checks**.
 
-### Phân biệt những loại log liên quan
+### Distinguishing related log types
 
-| Loại bản ghi | Ví dụ | Trả lời câu hỏi |
+| Record type | Example | Question answered |
 |---|---|---|
-| Authentication log | Token hết hạn, đăng nhập bằng MFA thành công | Chủ thể được xác thực ra sao? |
-| Authorization decision log | `DENY` khi user đọc tài liệu thuộc tenant khác | Quyết định cấp quyền là gì, dựa trên căn cứ nào? |
-| HTTP/access log | `GET /documents/42` trả `403` trong 18 ms | Request nào đã đi qua endpoint và phản hồi thế nào? |
-| Business audit log | Hóa đơn chuyển từ `PENDING` sang `APPROVED` | Thao tác nghiệp vụ nào thực sự được thực hiện? |
+| Authentication log | Expired token, successful MFA login | How was the subject authenticated? |
+| Authorization decision log | `DENY` when user reads another tenant's document | What was the access decision, and on what basis? |
+| HTTP/access log | `GET /documents/42` returned `403` in 18 ms | Which request hit the endpoint and how did it respond? |
+| Business audit log | Invoice transitioned from `PENDING` to `APPROVED` | Which business operation actually occurred? |
 
-Các log trên **bổ trợ** nhau. Chẳng hạn, `ALLOW` chỉ khẳng định yêu cầu vượt qua kiểm tra quyền tại thời điểm đánh giá; nó không chứng minh thao tác đã thực hiện thành công. Phải liên kết thêm business audit log nếu cần xác nhận dữ liệu đã thay đổi.
+These logs **complement** one another. For instance, `ALLOW` only confirms the request passed authorization at evaluation time; it does not prove the operation succeeded. Correlate with business audit logs when confirming data changes.
 
-## 2. Ghi log ở đâu trong luồng xử lý?
+## 2. Where in the processing flow should you log?
 
-Một thiết kế thường dùng ba vai trò:
+A typical design separates three roles:
 
-- **Policy Enforcement Point (PEP):** điểm chặn thực thi quyền, ví dụ middleware, service method hoặc lớp truy cập dữ liệu; chỉ cho phép thao tác tiếp tục khi nhận được `ALLOW` hợp lệ.
-- **Policy Decision Point (PDP):** thành phần đánh giá chính sách, có thể là thư viện tại chỗ hoặc dịch vụ riêng.
-- **Authorization event collector:** nhận sự kiện quyết định qua kênh bền vững, chuẩn hóa và đưa về kho log trung tâm.
+- **Policy Enforcement Point (PEP):** the gate enforcing permissions, such as middleware, a service method, or a data-access layer; allows execution to proceed only upon a valid `ALLOW`.
+- **Policy Decision Point (PDP):** the component evaluating policy, whether an in-process library or a dedicated service.
+- **Authorization event collector:** receives decision events over a durable channel, normalizes them, and writes them to the central log store.
 
 ```mermaid
 flowchart TD
     A[Client / service caller] --> B[API / service: PEP]
     B --> C[PDP: evaluate subject + action + resource + context]
     C --> D{Decision?}
-    D -->|ALLOW| E[Tiếp tục thao tác nghiệp vụ]
-    D -->|DENY / ERROR| F[Chặn thao tác]
-    C --> G[Tạo authorization decision event]
+    D -->|ALLOW| E[Proceed with business operation]
+    D -->|DENY / ERROR| F[Block operation]
+    C --> G[Emit authorization decision event]
     G --> H[Outbox / durable queue]
     H --> I[Collector: validate + normalize + deduplicate]
     I --> J[(Central log store)]
     J --> K[Audit / incident investigation / alerts]
 ```
 
-**Nguyên tắc quan trọng:** các phép kiểm tra quyền diễn ra ở server và tại mọi đường vào nhạy cảm (API, background job, consumer, export, truy vấn dữ liệu). Không phụ thuộc vào việc frontend đã ẩn nút hay gateway đã kiểm tra trước đó. Khi PEP xử lý một quyết định, nó tạo sự kiện có cùng mã tương quan với request; đường truyền log nên được thiết kế để sự cố thu thập log không vô tình biến `DENY` thành `ALLOW`.
+**Key principle:** permission checks happen on the server at every sensitive entry point (APIs, background jobs, consumers, exports, data queries). Never rely on frontend-hidden buttons or prior gateway checks alone. When a PEP handles a decision, it creates an event sharing correlation IDs with the request; log delivery must be designed so collection failures never accidentally flip `DENY` into `ALLOW`.
 
-Việc ghi một event ở gateway có thể cần thiết, nhưng **không đủ** nếu quyền phụ thuộc `document.ownerId`, tenant của bản ghi hoặc trạng thái nghiệp vụ mà chỉ service/repository mới biết. Mỗi nơi đưa ra **quyết định thực sự** phải có cách ghi nhận quyết định đó. Với một request gọi nhiều policy check, có thể có nhiều authorization events cùng `trace_id` và `request_id`.
+Logging at the gateway can be useful, yet **is insufficient** when permissions depend on `document.ownerId`, record tenant, or business state known only to the service/repository. Every point making an **actual authorization decision** must emit its own record. When a request triggers multiple policy checks, multiple authorization events can share `trace_id` and `request_id`.
 
-## 3. Chuẩn hóa schema sự kiện
+## 3. Standardizing the event schema
 
-Nếu mỗi nhóm tự ghi log như `permission=false`, `forbidden` hoặc `notAllowed`, rất khó tìm kiếm thống nhất. Nên xác định **schema có phiên bản**, phân loại rõ các trường bắt buộc và các trường mở rộng.
+If each team logs ad-hoc strings like `permission=false`, `forbidden`, or `notAllowed`, unified search breaks down. Define a **versioned schema** clearly separating required and optional extension fields.
 
-| Trường | Ý nghĩa / lưu ý |
+| Field | Meaning / notes |
 |---|---|
-| `event_id`, `schema_version` | Định danh duy nhất để khử trùng lặp; phiên bản hợp đồng dữ liệu. |
-| `occurred_at`, `received_at` | Thời điểm quyết định và thời điểm hệ thống log tiếp nhận; dùng UTC với timezone rõ ràng. |
-| `trace_id`, `request_id` | Nối các quyết định giữa API, service và kho dữ liệu. |
-| `subject.id`, `subject.type` | ID ổn định của user/service; không ghi token hay thông tin đăng nhập. |
-| `subject.roles` | Snapshot vai trò tại thời điểm đánh giá nếu cần; phải cân nhắc kích thước và dữ liệu nhạy cảm. |
-| `tenant_id` | Tenant đang được yêu cầu; phân biệt với tenant sở hữu tài nguyên khi cần. |
-| `action` | Tên quyền chuẩn hóa, nên theo dạng `resource:operation`. |
-| `resource.type`, `resource.id`, `resource.tenant_id` | Loại và ID của tài nguyên, ranh giới tenant; hạn chế ghi tên/chi tiết nhạy cảm. |
-| `decision` | `ALLOW`, `DENY`, hoặc `ERROR` nếu không thể đánh giá chính sách. |
-| `reason_code` | Mã lý do có kiểm soát, chẳng hạn `TENANT_MISMATCH`, `ROLE_MISSING`, `POLICY_UNAVAILABLE`. |
-| `policy.id`, `policy.version` | Chính sách/rule và phiên bản đã quyết định; giúp kiểm tra thay đổi theo thời gian. |
-| `enforcement_point`, `service`, `environment` | Vị trí kiểm tra, service và môi trường phát sinh. |
-| `context_summary` | Chỉ các thuộc tính **thật sự liên quan** và đã được lọc, ví dụ `mfa_level`, `ownership_match`; tránh dump context nguyên gốc. |
+| `event_id`, `schema_version` | Unique ID for deduplication; data contract version. |
+| `occurred_at`, `received_at` | Decision timestamp and log ingestion timestamp; use UTC with explicit timezone. |
+| `trace_id`, `request_id` | Links decisions across APIs, services, and data stores. |
+| `subject.id`, `subject.type` | Stable user/service ID; never log tokens or credentials. |
+| `subject.roles` | Role snapshot at evaluation time if needed; consider size and sensitivity. |
+| `tenant_id` | Requested/active tenant; distinguish from owning resource tenant where needed. |
+| `action` | Normalized permission name, preferably `resource:operation`. |
+| `resource.type`, `resource.id`, `resource.tenant_id` | Target resource type, ID, and tenant boundary; avoid sensitive names/details. |
+| `decision` | `ALLOW`, `DENY`, or `ERROR` if policy evaluation failed. |
+| `reason_code` | Controlled reason code, such as `TENANT_MISMATCH`, `ROLE_MISSING`, `POLICY_UNAVAILABLE`. |
+| `policy.id`, `policy.version` | Deciding policy/rule and version; tracks changes over time. |
+| `enforcement_point`, `service`, `environment` | Checkpoint location, service, and originating environment. |
+| `context_summary` | Only **genuinely relevant**, filtered attributes such as `mfa_level` or `ownership_match`; avoid dumping raw contexts. |
 
-Ví dụ một lần truy cập bị từ chối vì vượt ranh giới tenant:
+Example access denial due to crossing tenant boundaries:
 
 ```json
 {
@@ -97,19 +97,19 @@ Ví dụ một lần truy cập bị từ chối vì vượt ranh giới tenant:
 }
 ```
 
-Trong ví dụ này, danh tính người dùng đã biết, nhưng user thuộc `tenant-A` đang xin đọc tài liệu của `tenant-B`. Từ chối phải được thực thi **trước truy vấn trả nội dung** hoặc ngay tại tầng truy vấn có ràng buộc tenant. Một log `DENY` đẹp vẫn vô ích nếu service đã rò rỉ dữ liệu trước khi ghi log.
+In this example, the user's identity is known, yet a `tenant-A` user requested a `tenant-B` document. Denial must execute **before any query returning content**, or directly within a tenant-constrained query layer. Even a pristine `DENY` log is useless if the service already leaked data prior to logging.
 
-### Chú ý về kết quả và mã HTTP
+### Notes on outcomes and HTTP status codes
 
-`DENY` là kết quả **đánh giá quyền**, không đồng nghĩa máy chủ buộc phải trả `403`. Khi chưa được xác thực, API thường trả `401` và ghi một authentication event tương ứng. Khi tài nguyên tồn tại nhưng không muốn tiết lộ sự tồn tại của nó, API có thể trả `404`; authorization event vẫn có thể là `DENY` với mã lý do nội bộ. Nếu PDP lỗi hoặc hết hạn, ghi `ERROR` và áp dụng chính sách **fail closed** cho hành động được bảo vệ; không ghi nhầm `ALLOW` hoặc tự chuyển `ERROR` thành `DENY` mà mất thông tin điều tra.
+`DENY` is an **authorization evaluation result** and does not force the server to return `403`. When unauthenticated, APIs typically return `401` and log an authentication event. When a resource exists yet its existence must remain hidden, APIs can return `404` while the authorization event still records `DENY` with an internal reason code. On PDP failures or timeouts, log `ERROR` and enforce **fail-closed** handling for protected actions; never mislog `ALLOW` or collapse `ERROR` into `DENY` losing investigative detail.
 
-Không ghi nguyên văn policy expression, câu SQL, JWT, API key, cookie, email, địa chỉ IP hoặc trường dữ liệu cá nhân nếu không có nhu cầu kiểm toán rõ ràng. Có thể dùng ID nội bộ/pseudonym và đặt thời gian lưu trữ riêng cho trường nhạy cảm.
+Never log raw policy expressions, SQL statements, JWTs, API keys, cookies, emails, IP addresses, or personal data fields without explicit audit justification. Use internal IDs/pseudonyms and set dedicated retention periods for sensitive fields.
 
-## 4. Ví dụ tích hợp tại điểm thực thi
+## 4. Integration example at the enforcement point
 
-Giả sử hệ thống quản lý tài liệu cho phép xem tài liệu khi user thuộc đúng tenant và có vai trò phù hợp hoặc sở hữu tài liệu. Mọi endpoint đọc tài liệu phải gọi cùng một cơ chế kiểm tra, kể cả endpoint tải xuống và background task.
+Suppose a document management system lets users view documents when they belong to the right tenant and hold the right role or own the document. Every document-reading endpoint must invoke the same authorization check, including downloads and background tasks.
 
-Đoạn TypeScript sau minh họa **cách gắn sự kiện với quyết định**, lược bỏ phần adapter HTTP và triển khai queue thực tế:
+The TypeScript snippet below illustrates **binding events to decisions**, omitting HTTP adapters and concrete queue code:
 
 ```ts
 type Decision = "ALLOW" | "DENY" | "ERROR";
@@ -132,8 +132,8 @@ type ReadDocumentInput = {
 };
 
 async function readDocument(input: ReadDocumentInput) {
-  // Trong ứng dụng thực, hàm này chỉ nhận tenant/tài nguyên đã tra cứu
-  // qua đường dữ liệu đáng tin cậy, không tin tenant từ client.
+  // In real apps, this receives tenant/resource looked up via
+  // trusted data paths, never trusting client-supplied tenants.
   let result: AuthorizationResult;
   try {
     result = await evaluateDocumentReadPolicy(input);
@@ -146,8 +146,8 @@ async function readDocument(input: ReadDocumentInput) {
     };
   }
 
-  // enqueueAuthorizationEvent phải dùng cơ chế có bảo đảm độ bền phù hợp
-  // (ví dụ outbox/queue), được giám sát và có retry, không ghi token/raw PII.
+  // enqueueAuthorizationEvent must use a mechanism with suitable durability
+  // (e.g., outbox/queue), monitored with retries, logging no tokens/raw PII.
   await enqueueAuthorizationEvent({
     event_id: crypto.randomUUID(),
     schema_version: "1.0",
@@ -170,10 +170,10 @@ async function readDocument(input: ReadDocumentInput) {
   });
 
   if (result.decision !== "ALLOW") {
-    throw new ForbiddenError("Không có quyền truy cập tài liệu");
+    throw new ForbiddenError("Not authorized to access document");
   }
 
-  // Ở đây repository vẫn phải bảo đảm ràng buộc tenant/đối tượng.
+  // Repository must still enforce tenant/object bindings here.
   return documentRepository.findAuthorizedById(
     input.documentId,
     input.subjectTenantId
@@ -181,54 +181,54 @@ async function readDocument(input: ReadDocumentInput) {
 }
 ```
 
-Hàm trên mang tính **minh họa**: `evaluateDocumentReadPolicy`, `enqueueAuthorizationEvent`, `ForbiddenError` và repository phải được cài đặt theo hệ thống cụ thể. Đối với thao tác nhạy cảm, cần quy định rõ điều gì xảy ra khi không thể lưu sự kiện vào kênh bền vững: một số yêu cầu kiểm toán buộc phải **dừng thao tác**, trong khi hệ thống khác cho phép tiếp tục với outbox cục bộ và cảnh báo. Dù chọn chính sách nào, **lỗi logging không được phép làm thay đổi quyết định `DENY`/`ERROR` thành cấp quyền**.
+This function is **illustrative**: `evaluateDocumentReadPolicy`, `enqueueAuthorizationEvent`, `ForbiddenError`, and the repository must be implemented for your system. For sensitive operations, specify what happens if events cannot be persisted durably: some compliance requirements demand **halting the operation**, while others allow proceeding with a local outbox and alerts. Regardless of policy, **logging failures must never convert `DENY`/`ERROR` into an allow decision**.
 
-Một điểm dễ bỏ sót là thao tác đọc metadata để kiểm tra `ownerId` hoặc `tenantId`. Tra cứu này phải sử dụng nguồn tin cậy và không tự tiết lộ nội dung tài nguyên. Với thao tác chỉnh sửa dữ liệu, có thể cần ràng buộc tenant/owner trong chính câu lệnh cập nhật để tránh **TOCTOU** (tài nguyên hoặc quyền thay đổi giữa thời điểm kiểm tra và thời điểm dùng).
+An easily missed detail is reading metadata to check `ownerId` or `tenantId`. Those lookups must use trusted sources without disclosing resource content. For mutations, enforce tenant/owner predicates inside the update statement itself to prevent **TOCTOU** (the resource or permission changing between check and use).
 
-## 5. Tập trung log từ nhiều service: độ tin cậy và tính toàn vẹn
+## 5. Centralizing logs across services: reliability and integrity
 
-Tập trung không đơn thuần là gửi chuỗi log đến một dashboard. Collector cần nhận **event có cấu trúc**, validate schema, chuẩn hóa UTC, bổ sung `received_at`, khử trùng lặp và áp dụng chính sách bảo vệ.
+Centralization is more than shipping text lines to a dashboard. Collectors must ingest **structured events**, validate schemas, normalize UTC timestamps, add `received_at`, deduplicate, and enforce security controls.
 
-Một luồng triển khai thực tế có thể gồm:
+A practical pipeline typically includes:
 
-1. **Tại PEP/PDP:** phát sinh event ngay khi có kết quả đánh giá. Cấp `event_id` trước khi gửi và giữ nguyên ID khi retry.
-2. **Tại kênh vận chuyển:** dùng outbox hoặc durable queue tùy SLA để giảm nguy cơ mất log khi service/collector gặp sự cố. Với outbox, ghi nhận event vào transaction phù hợp rồi chuyển đi sau.
-3. **Tại collector:** kiểm tra `schema_version`, từ chối hoặc cách ly bản ghi lỗi, đảm bảo xử lý lặp an toàn (at-least-once + dedup theo `event_id`). Không tự đoán trường quyền bị thiếu.
-4. **Tại kho lưu trữ:** phân quyền đọc theo nhiệm vụ kiểm toán, mã hóa khi truyền/lưu, đặt chính sách retention và bảo vệ khỏi sửa/xóa trái phép.
-5. **Tại giám sát:** theo dõi tỷ lệ giao log, độ trễ `received_at - occurred_at`, lượng event lỗi schema, queue backlog, dead-letter queue và tình trạng mất nguồn event.
+1. **At the PEP/PDP:** emit the event immediately upon evaluation. Assign `event_id` before sending and keep the same ID across retries.
+2. **In transport:** use outboxes or durable queues matching SLAs to reduce log loss during service/collector outages. For outboxes, persist events within the matching transaction and forward asynchronously.
+3. **At the collector:** validate `schema_version`, reject or quarantine malformed records, and handle redeliveries safely (at-least-once + deduplication by `event_id`). Never guess missing permission fields.
+4. **In storage:** enforce audit-role read permissions, encrypt in transit and at rest, set retention policies, and protect against unauthorized edits/deletions.
+5. **In monitoring:** track delivery rates, `received_at - occurred_at` lag, schema error counts, queue backlogs, dead-letter queues, and silent event sources.
 
-Với yêu cầu kiểm toán nghiêm ngặt, kho append-only, WORM/immutable storage hoặc cơ chế chống sửa đổi và dấu vết truy cập giúp tăng khả năng chứng minh tính toàn vẹn. Cần quản lý khóa và quyền xóa theo chính sách tổ chức; **centralized** tự nó không bảo đảm log bất biến.
+For strict auditing requirements, append-only stores, WORM/immutable storage, or tamper-evident controls plus access logs strengthen integrity proof. Manage keys and deletion rights per organizational policy; **centralization alone does not make logs immutable**.
 
-Một số quyết định vận hành quan trọng:
+Key operational considerations:
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 |---|---|
-| Queue hoặc collector ngừng hoạt động | Buffer/outbox bền vững, retry có backoff, giám sát backlog, cảnh báo khi vượt ngưỡng. |
-| Retry tạo sự kiện trùng | Giữ nguyên `event_id`, xử lý idempotent tại collector. |
-| Service dùng đồng hồ lệch | Lưu cả `occurred_at` và `received_at`; dùng UTC và đồng bộ thời gian. |
-| Burst lớn do tấn công quét quyền | Điều tiết tải, phân vùng lưu trữ, ưu tiên bảo toàn `DENY` và `ERROR` quan trọng. |
-| Thay đổi policy làm khó điều tra | Lưu policy ID/version và duy trì lịch sử phiên bản policy đủ thời gian kiểm toán. |
-| Tenant này nhìn thấy log tenant khác | Áp dụng authorization cho chính hệ thống truy vấn log và kiểm tra tenant tại server. |
+| Queue or collector outage | Durable buffers/outboxes, backoff retries, backlog monitoring, threshold alerts. |
+| Retries producing duplicate events | Preserve `event_id`; deduplicate idempotently at the collector. |
+| Skewed service clocks | Store both `occurred_at` and `received_at`; use UTC and time sync. |
+| Traffic bursts from permission-probing attacks | Rate-limit/shed load, partition storage, prioritize preserving critical `DENY` and `ERROR` events. |
+| Policy updates complicating investigations | Store policy ID/version and retain policy version history across the audit window. |
+| One tenant seeing another tenant's logs | Enforce authorization in the log query system itself and verify tenant server-side. |
 
-Đối với các quyết định bảo mật bắt buộc phải kiểm toán, **không lấy mẫu ngẫu nhiên `DENY`/`ERROR`** chỉ để tiết kiệm dung lượng. Có thể tổng hợp số liệu quan sát, nhưng phải duy trì dấu vết quyết định gốc theo yêu cầu bảo mật và pháp lý áp dụng. Việc giữ toàn bộ `ALLOW` hay áp dụng sampling cũng cần được quyết định theo mục tiêu kiểm toán cụ thể, tránh suy đoán rằng mọi event đều có thể bỏ bớt.
+For mandatory security audits, **never randomly sample away `DENY`/`ERROR`** merely to save storage. Operational observability metrics may aggregate, yet original decision trails must be preserved per applicable security and legal mandates. Deciding whether to retain all `ALLOW` events or sample them must align with explicit audit objectives rather than assuming any event can be dropped.
 
-## 6. An toàn dữ liệu ngay trong hệ thống log
+## 6. Securing data inside the log system itself
 
-Authorization log thường nhạy cảm: nó có thể tiết lộ ai đang sở hữu tài liệu nào, cấu trúc tenant, quyền của tài khoản đặc quyền và quy tắc truy cập. Bởi vậy, kho log tập trung cũng là **tài nguyên cần phân quyền**.
+Authorization logs are sensitive: they reveal who owns which documents, tenant layouts, privileged accounts, and access rules. Therefore, the centralized log store is itself a **resource requiring authorization**.
 
-- **Thu thập tối thiểu:** dùng mã lý do có kiểm soát và snapshot thuộc tính cần thiết, không lưu toàn bộ request body, token, password, cookie hay chính sách chứa secret.
-- **Quyền truy cập:** auditor xem dữ liệu cần thiết; đội vận hành xem thống kê đã giảm chi tiết; truy vấn xuyên tenant yêu cầu quyền và dấu vết riêng. Kiểm tra cả API search/export log.
-- **Bảo vệ toàn vẹn:** hạn chế quyền sửa/xóa của ứng dụng nguồn; log truy cập và thay đổi cấu hình hệ thống log.
-- **Vòng đời dữ liệu:** retention theo độ nhạy và yêu cầu tổ chức; có quy trình xử lý dữ liệu cá nhân, archive, xóa hợp lệ và khôi phục bản sao.
-- **Tránh log injection:** truyền event qua schema/serializer và escape đúng cách khi hiển thị; không ghép chuỗi từ input người dùng để tạo dòng log.
+- **Minimal collection:** use controlled reason codes and essential attribute snapshots; never store full request bodies, tokens, passwords, cookies, or policies containing secrets.
+- **Access control:** auditors view necessary evidence; operations teams view reduced-detail statistics; cross-tenant queries require dedicated permissions and trails. Protect log search/export APIs too.
+- **Integrity protection:** restrict edit/delete permissions from source apps; audit log access and log-system configuration changes.
+- **Data lifecycle:** retention aligned with sensitivity and organizational rules; define processes for personal data handling, archival, authorized deletion, and backup recovery.
+- **Prevent log injection:** send events via schemas/serializers and escape outputs properly when rendering; never concatenate user inputs into log lines.
 
-**Ví dụ:** thay vì ghi `reason = "Alice không thể đọc bảng lương tháng 11 của Bob"`, dùng `reason_code = "OWNER_MISMATCH"`, `subject.id`, `resource.id` và `policy.version`. Người điều tra có quyền có thể tra cứu hệ thống dữ liệu gốc qua quy trình được kiểm soát, trong khi dashboard chung không lộ nội dung tài liệu.
+**Example:** instead of logging `reason = "Alice cannot read Bob's November payroll"`, log `reason_code = "OWNER_MISMATCH"`, `subject.id`, `resource.id`, and `policy.version`. Authorized investigators can look up underlying records through controlled workflows while shared dashboards leak no document contents.
 
-## 7. Từ log đến điều tra và cảnh báo
+## 7. From logs to investigation and alerting
 
-Để truy vết một sự kiện bảo mật, bắt đầu từ `trace_id` hoặc `request_id`, tìm tất cả authorization events theo dòng thời gian, kiểm tra `decision`, `reason_code`, `policy.version` và tenant của resource. Sau đó đối chiếu access log và business audit log để trả lời: **quyết định có được thực thi không, và dữ liệu có bị truy cập/thay đổi không?**
+To trace a security event, start with `trace_id` or `request_id`, retrieve all authorization events chronologically, inspect `decision`, `reason_code`, `policy.version`, and resource tenant. Then cross-check access logs and business audit logs to answer: **was the decision enforced, and was data accessed or modified?**
 
-Ví dụ truy vấn phân tích dạng SQL (tên bảng/cột chỉ mang tính minh họa):
+Example analytical SQL query (table/column names illustrative):
 
 ```sql
 SELECT
@@ -245,38 +245,38 @@ GROUP BY subject_id, tenant_id
 HAVING COUNT(*) >= :alert_threshold;
 ```
 
-Kết quả giúp phát hiện một subject liên tục thử chạm tới tài nguyên tenant khác. Điều này có thể là cấu hình client sai hoặc hành vi dò quét: cần kiểm tra ngữ cảnh trước khi kết luận. Không hiển thị chi tiết tenant đích cho người không có quyền.
+This highlights subjects repeatedly probing another tenant's resources. That could reflect a misconfigured client or scanning behavior—verify context before concluding. Never show target tenant details to unauthorized viewers.
 
-Các tín hiệu đáng theo dõi gồm tăng đột biến `DENY`, `ERROR` khi PDP không sẵn sàng, dùng quyền đặc biệt/break-glass, thay đổi policy kéo theo biến động tỷ lệ `ALLOW`, nhiều lần truy cập chéo tenant, và **điểm thực thi không còn phát event**. Sự vắng mặt của log có thể là sự cố thu thập chứ không chứng minh rằng không có request.
+Signals worth monitoring include spikes in `DENY`, `ERROR` when the PDP is unavailable, break-glass/privileged usage, `ALLOW` rate shifts after policy deployments, repeated cross-tenant attempts, and **enforcement points going silent**. Missing logs can indicate a broken collector rather than zero requests.
 
-## 8. Kiểm thử end-to-end và các lỗi thường gặp
+## 8. End-to-end testing and common pitfalls
 
-Kiểm thử cả **quyết định thực tế**, **phản hồi** và **event được lưu tập trung**. Nếu chỉ assert mã HTTP mà không kiểm tra log, có thể bỏ sót các lỗ hổng quan sát; nếu chỉ assert log, có thể bỏ sót lỗ hổng thực thi.
+Test **actual enforcement decisions**, **responses**, and **centrally stored events** together. Asserting only HTTP status codes misses observability blind spots; asserting only logs misses enforcement bypasses.
 
-| Tình huống | Kết quả phải kiểm tra |
+| Scenario | What must be verified |
 |---|---|
-| User có vai trò phù hợp, đúng tenant, đúng object | PEP cho phép; event `ALLOW` có đủ subject/action/resource/policy version. |
-| User không có vai trò hoặc thuộc tính bắt buộc | Không lộ dữ liệu; event `DENY` với reason code đúng. |
-| User truy cập object của tenant khác qua ID đoán được | Server chặn ở đường truy cập dữ liệu; log phản ánh tenant đích và `TENANT_MISMATCH` nếu chính sách sử dụng mã này. |
-| Authentication thất bại trước khi có subject hợp lệ | Ghi authentication event; không gán bừa một user vào authorization decision. |
-| PDP timeout hoặc policy load lỗi | Thao tác được bảo vệ bị chặn theo fail-closed; event `ERROR`, có tín hiệu cảnh báo. |
-| Quyền user thay đổi giữa hai request | Mỗi quyết định phản ánh policy/thuộc tính ở thời điểm đánh giá; không dùng cache stale vượt SLA. |
-| Một request kiểm tra nhiều tài nguyên hoặc nhiều service | Có thể lần ra toàn bộ quyết định nhờ `trace_id`/`request_id`; không bỏ qua object-level check. |
-| Queue gửi lại cùng event sau reconnect | Kho log chỉ xử lý một event logic theo `event_id`, không nhân đôi số liệu cảnh báo. |
-| Collector ngừng hoặc schema không hợp lệ | Có buffer/retry hoặc xử lý lỗi đã định nghĩa, metric và cảnh báo; không âm thầm mất log. |
-| Người dùng thường tìm hoặc export log tenant khác | Truy vấn/export bị chặn và chính hoạt động kiểm tra quyền này cũng được ghi nhận. |
+| User has right role, tenant, and object | PEP permits; `ALLOW` event includes subject/action/resource/policy version. |
+| User lacks required role or attribute | No data leaked; `DENY` event with accurate reason code. |
+| User accesses another tenant's object via guessable ID | Server blocks on the data path; logs reflect target tenant and `TENANT_MISMATCH` if policy uses that code. |
+| Authentication fails before identifying a valid subject | Logs authentication event; never attaches an arbitrary user to an authorization decision. |
+| PDP timeout or policy load failure | Protected action blocked fail-closed; `ERROR` event emitted with alert signal. |
+| User permissions change between two requests | Each decision reflects policy/attributes at evaluation time; no stale cache past SLA. |
+| Single request checks multiple resources or services | All decisions traceable via `trace_id`/`request_id`; object-level checks never skipped. |
+| Queue redelivers same event after reconnect | Log store processes one logical event per `event_id` without inflating alert metrics. |
+| Collector outage or invalid schema | Buffering/retries or defined error handling, metrics, and alerts active; no silent log loss. |
+| Regular user searches or exports another tenant's logs | Query/export blocked and this permission check itself is logged. |
 
-**Các lỗi thiết kế cần tránh:** chỉ ghi `403` ở API gateway; ghi `ALLOW` theo mã `200` sau xử lý; tin `tenantId` do client gửi; gộp mọi lỗi PDP vào `DENY` và mất lý do; để request log chứa JWT hoặc PII; log có thể sửa tùy ý bởi service nguồn; không lưu policy version; không cảnh báo khi ngừng thu thập; coi logging thành cơ chế kiểm soát truy cập.
+**Design mistakes to avoid:** logging only `403` at the API gateway; logging `ALLOW` based on post-processing HTTP `200`; trusting client-sent `tenantId`; collapsing all PDP errors into `DENY` and losing reasons; letting request logs capture JWTs or PII; letting source services arbitrarily modify logs; omitting policy versions; failing to alert when collection stops; treating logging as an access-control mechanism.
 
-## 9. Checklist triển khai
+## 9. Implementation checklist
 
-Trước khi đưa centralized authorization log vào vận hành, hãy xác minh:
+Before operating a centralized authorization log in production, verify:
 
-1. Mọi luồng nhạy cảm đều kiểm tra quyền tại server, tại nơi đủ ngữ cảnh object/tenant.
-2. Decision event có schema chung, ID duy nhất, thời gian UTC, correlation ID, policy version và mã lý do ổn định.
-3. `ALLOW`, `DENY`, `ERROR` được phân biệt với HTTP status và kết quả nghiệp vụ.
-4. Pipeline có cơ chế giao nhận, retry, khử trùng lặp, cảnh báo mất log và quy định rõ hành vi khi logging lỗi.
-5. Log được bảo vệ theo quyền, tenant, độ nhạy, tính toàn vẹn và thời hạn lưu trữ.
-6. Kiểm thử xác nhận cả việc thực thi quyền lẫn event đọc lại được từ kho trung tâm.
+1. All sensitive flows enforce server-side authorization where full object/tenant context is available.
+2. Decision events share a common schema, unique IDs, UTC timestamps, correlation IDs, policy versions, and stable reason codes.
+3. `ALLOW`, `DENY`, and `ERROR` are kept distinct from HTTP status codes and business outcomes.
+4. The pipeline implements reliable delivery, retries, deduplication, drop alerts, and clear logging-failure behavior.
+5. Logs are protected by permissions, tenant isolation, sensitivity controls, integrity safeguards, and retention policies.
+6. Tests verify both real enforcement and queryability of events from the central store.
 
-Một hệ thống phân quyền mạnh vừa **ngăn truy cập trái phép tại thời điểm thực thi** vừa **có thể giải thích và kiểm chứng quyết định sau đó**. Centralized authorization log cung cấp bằng chứng cho phần thứ hai, đặc biệt quan trọng khi quyền phụ thuộc vai trò, thuộc tính, đối tượng, tenant và nhiều service phối hợp.
+A robust authorization system both **blocks unauthorized access at execution time** and **explains and proves decisions afterward**. Centralized authorization logs supply evidence for the latter—essential when access depends on roles, attributes, objects, tenants, and multiple collaborating services.

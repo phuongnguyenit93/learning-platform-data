@@ -1,131 +1,131 @@
-# Quy tắc case folding trong khôi phục tài khoản
+# Case Folding Rules in Account Recovery
 
-Trong chương **Identifier Handling** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, **Case folding rules** là các quy tắc quyết định hai định danh chỉ khác chữ hoa và chữ thường có được xem là cùng một định danh khi khôi phục tài khoản hay không.
+In the **Identifier Handling** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, **case folding rules** are the rules that decide whether two identifiers differing only in uppercase and lowercase are treated as the same identifier during account recovery.
 
-Một người có thể đăng ký bằng tên “Minh.An” rồi nhập “minh.an” khi quên mật khẩu hoặc mất thiết bị xác thực. Sản phẩm phải biết đó là cùng tài khoản, một tài khoản khác hay đầu vào không được hỗ trợ. Quyết định này phải thống nhất với mô hình định danh đã thiết lập, không phụ thuộc ngôn ngữ của máy chủ hoặc cách một thành phần cơ sở dữ liệu tình cờ so sánh chuỗi.
+Someone may register with the name “Minh.An” and then enter “minh.an” when they forget their password or lose their authentication device. The product must know whether that refers to the same account, a different account, or unsupported input. This decision must align with the established identity model, independent of server locale or how a database component happens to compare strings.
 
-Tra cứu đúng chỉ giúp xác định tài khoản đích. Quyền đặt lại mật khẩu, thay MFA, khôi phục passkey hay kiểm soát phiên đăng nhập vẫn cần bằng chứng và điều kiện riêng. Một quy tắc so sánh sai có thể đưa cả quy trình xác minh an toàn tới nhầm tài khoản.
+An accurate lookup only identifies the target account. Permission to reset a password, change MFA, recover a passkey, or control login sessions still requires separate proof and conditions. A flawed comparison rule can route an otherwise secure verification process to the wrong account.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chuyển chữ hoa/thường, case folding và chuẩn hóa Unicode.
-- Xác định định danh nào được so sánh không phân biệt hoa/thường và định danh nào phải giữ nguyên.
-- Thiết kế khóa tra cứu nhất quán giữa đăng ký, đăng nhập và khôi phục.
-- Nhận diện rủi ro do locale, collation, xung đột dữ liệu và thay đổi phiên bản quy tắc.
-- Bảo đảm các cách viết hoa/thường không vượt qua giới hạn chống lạm dụng.
-- Giữ quyền khôi phục gắn với tài khoản nội bộ ổn định sau bước tra cứu.
+- Distinguish lowercasing, case folding, and Unicode normalization.
+- Determine which identifiers are compared case-insensitively and which must remain case-sensitive.
+- Design lookup keys consistent across registration, login, and recovery.
+- Identify risks caused by locale, collation, data collisions, and rule version changes.
+- Ensure casing variants cannot bypass anti-abuse rate limits.
+- Keep recovery privileges bound to a stable internal account after the lookup step.
 
-## 2. Case folding giải quyết điều gì?
+## 2. What Does Case Folding Solve?
 
-**Case folding** tạo dạng dùng cho việc so sánh chuỗi không phân biệt chữ hoa/thường theo một tập quy tắc xác định. Dạng đó được dùng làm khóa so sánh, không nhất thiết phù hợp để hiển thị cho người dùng.
+**Case folding** produces a form used for case-insensitive string comparison according to a deterministic rule set. That form serves as a comparison key and is not necessarily suitable for display to users.
 
-Với một chính sách chỉ hỗ trợ chữ cái ASCII và không phân biệt hoa/thường:
+With a policy supporting only ASCII letters and case-insensitive matching:
 
 ~~~text
-Tên hiển thị khi đăng nhập: Minh.An
+Display name at login: Minh.An
 
-Khóa tra cứu:
+Lookup key:
 Minh.An  -> minh.an
 MINH.AN  -> minh.an
 minh.an  -> minh.an
 ~~~
 
-Ba đầu vào cùng ánh xạ tới một khóa. Điều đó chỉ hợp lệ nếu chính sách sản phẩm đã xác định chúng thuộc cùng không gian định danh và việc cấp phát tên cũng tuân theo quy tắc này.
+All three inputs map to one key. That is valid only if product policy defines them as belonging to the same identifier space and name provisioning follows the same rule.
 
-Nếu sản phẩm cho phép hai tài khoản riêng “Minh.An” và “minh.an”, hệ thống khôi phục không được tự gộp chúng. Khi đó, chính sách hiện tại là phân biệt hoa/thường hoặc dữ liệu cần được giải quyết trước khi chuyển sang cách so sánh khác.
+If the product allows two separate accounts “Minh.An” and “minh.an”, the recovery system must not silently merge them. In that case, the active policy is case-sensitive, or data must be reconciled before switching to another comparison rule.
 
-### Những thao tác dễ bị nhầm lẫn
+### Operations Commonly Confused
 
-| Thao tác | Mục đích | Điểm cần phân biệt |
+| Operation | Purpose | Key Distinction |
 | --- | --- | --- |
-| Chuyển sang chữ thường | Tạo dạng chữ thường theo quy tắc của hàm chuyển đổi | Không tự tương đương với đầy đủ quy tắc Unicode case folding |
-| Case folding | Tạo dạng phục vụ so sánh không phân biệt hoa/thường | Có thể thay đổi số ký tự; cần chính sách rõ |
-| Chuẩn hóa Unicode | Xử lý các dạng biểu diễn Unicode theo dạng chuẩn đã chọn | Không tự quyết định mọi quan hệ hoa/thường |
-| Bỏ dấu hoặc bỏ ký tự phân cách | Tạo một quan hệ tương đương khác | Không phải hệ quả mặc định của case folding |
-| So khớp ký tự trông giống nhau | Nhận diện tương đồng về hình thức | Không được tự dùng để quyết định cùng chủ tài khoản |
+| Lowercasing | Produces lowercase form per conversion function rules | Not automatically equivalent to full Unicode case folding |
+| Case folding | Produces form for case-insensitive comparison | May change character count; requires explicit policy |
+| Unicode normalization | Handles Unicode representations per chosen canonical/compatibility form | Does not automatically decide all casing relationships |
+| Stripping accents or separators | Creates a different equivalence relation | Not a default consequence of case folding |
+| Matching lookalike characters | Detects visual similarity | Must never automatically decide common account ownership |
 
-Ví dụ, việc “An” và “an” cùng khóa không cho phép suy ra “an.nguyen” và “annguyen” cũng cùng khóa. Xóa dấu chấm là một quy tắc khác, có thể gây gộp nhầm tài khoản.
+For example, “An” and “an” sharing a key does not imply “an.nguyen” and “annguyen” also share a key. Stripping dots is a separate rule that can erroneously merge accounts.
 
-Tương tự, hai ký tự trông gần giống nhau nhưng thuộc hai hệ chữ khác nhau không mặc nhiên là một định danh. Case folding không phải thuật toán nhận diện người dùng theo hình dáng của tên.
+Similarly, two characters that look nearly identical yet belong to different scripts are not automatically the same identifier. Case folding is not an algorithm for identifying users by how a name looks.
 
-## 3. Chọn chính sách theo loại định danh và phạm vi
+## 3. Choose Policy by Identifier Type and Scope
 
-Không nên đưa mọi chuỗi đầu vào qua một hàm “chuẩn hóa chung”. Trước hết phải xác định đang xử lý loại định danh nào và trong phạm vi nào.
+Do not pass every input string through a single “universal normalizer”. First determine which identifier type is being processed and within which scope.
 
-| Dữ liệu | Cách xử lý về mặt chính sách |
+| Data | Policy-Level Handling |
 | --- | --- |
-| Username không phân biệt hoa/thường | Dùng đúng quy tắc tạo khóa đã được đăng ký và đăng nhập áp dụng |
-| Username phân biệt hoa/thường | Giữ sự phân biệt; không tự chuyển thành chữ thường trong khôi phục |
-| Email | Dùng chính sách email riêng; không áp dụng máy móc quy tắc username cho toàn địa chỉ |
-| Định danh từ nhà cung cấp danh tính | Tuân theo hợp đồng của loại định danh và nhà cung cấp |
-| Định danh tài khoản nội bộ dạng opaque | Giữ cách so sánh được hệ thống quy định; không tự diễn giải hoặc sửa chuỗi |
-| Mật khẩu, token, OTP dạng chữ, mã dự phòng | Không áp dụng quy tắc case folding của username |
+| Case-insensitive username | Use the exact key-generation rule applied during registration and login |
+| Case-sensitive username | Preserve case distinction; do not automatically lowercase during recovery |
+| Email | Use a dedicated email policy; do not mechanically apply username rules to the entire address |
+| Identity provider identifier | Follow the contract of the identifier type and provider |
+| Opaque internal account identifier | Preserve system-defined comparison; do not parse or alter the string |
+| Passwords, tokens, alphanumeric OTPs, backup codes | Do not apply username case folding rules |
 
-Một email có nhiều thành phần với ý nghĩa khác nhau. Việc một thành phần được so sánh không phân biệt hoa/thường không chứng minh toàn bộ địa chỉ có thể được biến đổi tùy ý. Các phép bỏ dấu chấm hoặc bỏ phần hậu tố của địa chỉ cũng không được tự suy rộng từ hành vi của một dịch vụ email cụ thể.
+An email has multiple components with different semantics. Just because one part is compared case-insensitively does not prove the whole address can be transformed arbitrarily. Stripping dots or address suffixes must also not be generalized from one mail service's behavior.
 
-Nếu sản phẩm đã chọn một quan hệ tương đương cho email đăng nhập, quan hệ đó cần được quản lý xuyên suốt vòng đời địa chỉ. Luồng khôi phục không được tự tạo một quan hệ rộng hơn.
+If a product adopts an equivalence relation for login emails, that relation must be managed throughout the address lifecycle. The recovery flow must never invent a broader relation on its own.
 
-### Phạm vi tổ chức vẫn là một phần của khóa
+### Organization Scope Remains Part of the Key
 
-Một khóa tra cứu có thể được hiểu như sau:
+A lookup key can be understood as:
 
 ~~~text
-đích_tra_cứu =
-    phạm_vi_đã_xác_định
-    + loại_định_danh
-    + khóa_so_sánh_theo_chính_sách
+lookup_target =
+    determined_scope
+    + identifier_type
+    + policy_comparison_key
 ~~~
 
-Hai tổ chức có thể cùng có username “minh.an”. Dù khóa sau folding giống nhau, chúng không tự trở thành cùng tài khoản.
+Two organizations may both have the username “minh.an”. Even though the folded key is identical, they do not automatically become the same account.
 
-Máy chủ phải xác định phạm vi theo hành trình sản phẩm hỗ trợ và kiểm tra ngữ cảnh nhận được. Một giá trị tenant do client gửi không tự tạo quyền thao tác trên tài khoản trong tenant đó.
+The server must determine scope per supported product journeys and verify the received context. A client-sent tenant value does not by itself confer authority to act on accounts in that tenant.
 
-## 4. Hợp đồng tạo khóa tra cứu phải rõ đến mức nào?
+## 4. How Explicit Must the Lookup Key Contract Be?
 
-Một quy tắc dùng cho khôi phục nên trả lời được các câu hỏi sau:
+A rule used for recovery should answer the following questions:
 
-1. Loại định danh và phạm vi nào áp dụng quy tắc này?
-2. Sản phẩm có phân biệt hoa/thường không?
-3. Tập ký tự đầu vào nào được hỗ trợ?
-4. Có xử lý khoảng trắng đầu/cuối không, hay từ chối?
-5. Có chuẩn hóa Unicode không; nếu có, theo dạng và thứ tự nào?
-6. Dùng ASCII folding, Unicode case folding mặc định hay một quy tắc khác?
-7. Giới hạn độ dài đầu vào và khóa đầu ra là bao nhiêu?
-8. Phiên bản quy tắc được xác định ở đâu?
-9. Cơ sở dữ liệu phải so sánh khóa bằng quan hệ nào?
-10. Khi hai tài khoản trở thành cùng khóa, hệ thống xử lý ra sao?
+1. Which identifier type and scope does this rule apply to?
+2. Is the product case-sensitive or case-insensitive?
+3. Which input character set is supported?
+4. Are leading/trailing spaces stripped or rejected?
+5. Is Unicode normalization performed; if so, in what form and order?
+6. Is ASCII folding, default Unicode case folding, or another rule used?
+7. What are the length limits for input and output keys?
+8. Where is the rule version specified?
+9. Under what relation must the database compare keys?
+10. When two accounts map to the same key, how does the system handle it?
 
-Chính sách phải do máy chủ xác định theo không gian định danh. Không chấp nhận việc client chọn “so sánh không phân biệt hoa/thường” hoặc gửi một số phiên bản cũ để thay đổi tài khoản được tra cứu.
+Policy must be server-determined per identifier namespace. Never let the client choose “case-insensitive comparison” or send an old version number to alter which account is looked up.
 
-Có thể lưu cả giá trị dùng để hiển thị và khóa tra cứu:
+Both display value and lookup key may be stored:
 
 ~~~text
-account_id: tài khoản nội bộ ổn định
+account_id: stable internal account
 username_display: Minh.An
 username_lookup_key: minh.an
 identifier_policy: username-ascii-ci-v1
 ~~~
 
-Đây là mô hình minh họa. Khóa tra cứu phục vụ phân giải định danh, còn account_id mới là liên kết ổn định với giao dịch khôi phục.
+This is an illustrative model. The lookup key serves identifier resolution, while `account_id` is the stable link for the recovery transaction.
 
-Giá trị hiển thị vẫn là dữ liệu đầu vào không đáng tin khi được đưa vào HTML, log hoặc thông báo. Giữ cách viết người dùng chọn không loại bỏ yêu cầu mã hóa đầu ra và kiểm soát dữ liệu.
+The display value remains untrusted input when placed into HTML, logs, or notifications. Preserving user-chosen casing does not remove the need for output encoding and data controls.
 
-## 5. Ví dụ đầy đủ với chính sách ASCII
+## 5. Complete Example with an ASCII Policy
 
-Giả sử một sản phẩm mới chọn chính sách minh họa sau:
+Suppose a new product chooses the following illustrative policy:
 
-- Username dài từ 3 đến 64 ký tự.
-- Chỉ cho phép chữ cái ASCII, chữ số, dấu chấm, gạch dưới và gạch nối.
-- Không phân biệt chữ hoa và chữ thường.
-- Không bỏ khoảng trắng; khoảng trắng là đầu vào không hợp lệ.
-- Không bỏ dấu chấm, không bỏ dấu và không tìm gần đúng.
-- Khóa tra cứu giữ nguyên ký tự hợp lệ, chỉ đổi A–Z thành a–z.
+- Usernames are 3 to 64 characters long.
+- Only ASCII letters, digits, dots, underscores, and hyphens are allowed.
+- Case-insensitive.
+- Do not strip whitespace; whitespace is invalid input.
+- Do not strip dots, do not strip accents, and do not use fuzzy matching.
+- The lookup key preserves allowed characters, converting only A–Z to a–z.
 
-Giới hạn và tập ký tự này là lựa chọn của ví dụ, không phải yêu cầu chung cho mọi hệ thống. Không được áp chính sách mới này trực tiếp lên dữ liệu cũ có Unicode hoặc có quy tắc khác.
+These limits and character sets are example choices, not universal requirements for all systems. Never apply this new policy directly onto legacy data containing Unicode or governed by other rules.
 
-Một hàm Java minh họa:
+An illustrative Java function:
 
 ~~~java
 public final class UsernameLookupKey {
@@ -166,125 +166,125 @@ public final class UsernameLookupKey {
 }
 ~~~
 
-Hàm này có phạm vi cố ý hẹp: mọi ký tự ngoài tập ASCII đã chọn đều bị từ chối. Vì chỉ chấp nhận các ký tự đó, độ dài chuỗi và số ký tự được chấp nhận không gặp vấn đề cặp surrogate của Unicode.
+This function has a deliberately narrow scope: every character outside the chosen ASCII set is rejected. Because only those characters are accepted, string length and accepted character count avoid Unicode surrogate-pair issues.
 
-Việc chuyển A–Z được thực hiện trực tiếp nên không phụ thuộc locale mặc định của tiến trình. Kết quả cũng không phụ thuộc ngôn ngữ mà người dùng chọn trên giao diện.
+Converting A–Z is performed directly so it does not depend on the process's default locale. The result also does not depend on the UI language selected by the user.
 
-| Đầu vào | Kết quả theo chính sách ví dụ |
+| Input | Result Under Example Policy |
 | --- | --- |
 | Minh.An | minh.an |
 | MINH.AN | minh.an |
 | minh.an | minh.an |
-| minh-an | minh-an, khác minh.an |
-| minh_an | minh_an, khác minh.an |
-| minh.an kèm một khoảng trắng cuối | Từ chối theo định dạng |
-| Tên chứa chữ có dấu | Từ chối theo tập ký tự của ví dụ |
-| Chuỗi chỉ có hai ký tự | Từ chối theo giới hạn độ dài |
+| minh-an | minh-an, distinct from minh.an |
+| minh_an | minh_an, distinct from minh.an |
+| minh.an with a trailing space | Rejected by format |
+| Name containing accented letters | Rejected by example character set |
+| Two-character string | Rejected by length limit |
 
-Hàm chỉ tạo khóa; nó không truy vấn tài khoản và không xác minh người yêu cầu. Một lỗi định dạng công khai có thể được mô tả theo quy tắc áp dụng cho mọi đầu vào, nhưng không được thêm thông tin như “username có thật nhưng viết sai hoa/thường”.
+The function only builds a key; it does not query accounts or verify the requester. A public format error may describe the rule applied to all inputs, but must never add hints like “username exists but casing is wrong”.
 
-Hàm tương đương phải được dùng khi cấp phát tên, đăng nhập, đổi username, tạo bí danh và khôi phục. Nếu đăng ký giữ hai tên riêng mà khôi phục gộp chúng, chỉ sửa hàm trong endpoint khôi phục sẽ tạo thêm rủi ro.
+An equivalent function must be used during provisioning, login, username changes, alias creation, and recovery. If registration keeps two names distinct while recovery merges them, fixing only the recovery endpoint creates further risk.
 
-### Vì sao không chỉ gọi chuyển sang chữ thường?
+### Why Not Just Call Lowercase?
 
-Trong Java, việc chuyển chữ thường với locale mặc định có thể phụ thuộc môi trường chạy. Chỉ đổi cấu hình máy chủ cũng có thể khiến cùng đầu vào nhận kết quả khác.
+In Java, lowercasing with the default locale can depend on the runtime environment. Merely changing server configuration could cause identical input to produce different results.
 
-Chọn locale rõ ràng, chẳng hạn Locale.ROOT cho một thao tác phù hợp, giúp loại bỏ sự phụ thuộc vào locale mặc định. Tuy nhiên, chuyển sang chữ thường với locale rõ ràng vẫn không tự trở thành đầy đủ Unicode case folding.
+Specifying an explicit locale, such as `Locale.ROOT` for an appropriate operation, removes dependence on the default locale. However, lowercasing with an explicit locale still does not automatically equal full Unicode case folding.
 
-Không thay hợp đồng sản phẩm bằng một hàm có tên nghe gần giống. Với chính sách ASCII ở trên, hàm chuyển đổi trực tiếp đủ rõ. Với định danh Unicode, cần một thiết kế khác được xác định và kiểm tra riêng.
+Do not substitute a product contract with a function that sounds similar. For the ASCII policy above, direct conversion is clear enough. For Unicode identifiers, a separate design defined and tested independently is required.
 
-## 6. Khi sản phẩm hỗ trợ định danh Unicode
+## 6. When the Product Supports Unicode Identifiers
 
-Unicode có nhiều trường hợp quan hệ chữ hoa/thường phức tạp hơn A–Z. Không nên mở rộng hàm ASCII bằng vài phép thay thế thủ công rồi gọi đó là hỗ trợ Unicode đầy đủ.
+Unicode involves many casing relationships more complex than A–Z. Never extend an ASCII function with a few manual replacements and call it full Unicode support.
 
-### 6.1. Folding có thể thay đổi số ký tự
+### 6.1. Folding Can Change Character Count
 
-Với Unicode full case folding mặc định, chữ “ß” có thể được ánh xạ thành “ss”. Vì vậy, hai tên như “Straße” và “STRASSE” có thể nhận cùng dạng so sánh theo chính sách đó.
+Under Unicode default full case folding, “ß” can map to “ss”. Thus, names like “Straße” and “STRASSE” may receive the same comparison form under that policy.
 
-Các dạng sigma “Σ”, “σ” và “ς” cũng minh họa việc quan hệ dùng cho so sánh không luôn giống phép chuyển từng ký tự sang chữ thường.
+Sigma variants “Σ”, “σ”, and “ς” also demonstrate that comparison equivalence does not always match character-by-character lowercasing.
 
-Hệ quả thiết kế:
+Design consequences:
 
-- Không giả định một ký tự đầu vào luôn tạo đúng một ký tự đầu ra.
-- Không cắt khóa đầu ra để ép vừa cột dữ liệu.
-- Kiểm tra giới hạn trên khóa sau biến đổi bên cạnh giới hạn đầu vào.
-- Phát hiện xung đột trước khi coi tên mới là duy nhất.
-- Không dùng khóa đã folding để thay thế tên hiển thị.
+- Do not assume one input character always produces one output character.
+- Do not truncate output keys to fit a database column.
+- Validate length limits on the post-transformation key in addition to input limits.
+- Detect collisions before treating a new name as unique.
+- Never use a folded key to replace the display name.
 
-Nếu hai tài khoản đang tồn tại có tên trở thành cùng khóa, quyền khôi phục không được quyết định theo bản ghi được truy vấn ra trước.
+If two existing accounts have names that fold to the same key, recovery privileges must not be decided by whichever record happens to be queried first.
 
-### 6.2. Locale và quy tắc mặc định là hai quyết định khác nhau
+### 6.2. Locale and Default Rules Are Two Separate Decisions
 
-Các chữ I, i, İ và ı là nhóm ví dụ cho thấy chuyển hoa/thường có thể liên quan tới quy tắc ngôn ngữ.
+The letters I, i, İ, and ı are classic examples showing how case conversion can depend on linguistic rules.
 
-Một hệ thống định danh toàn sản phẩm thường cần quy tắc ổn định theo chính sách, không phụ thuộc locale của máy chủ, trình duyệt hoặc ngôn ngữ thông báo. Nếu sản phẩm chọn biến thể riêng theo ngôn ngữ, biến thể đó phải thuộc hợp đồng định danh và được áp dụng nhất quán.
+A product-wide identity system usually needs stable policy-driven rules independent of server locale, browser locale, or notification language. If a product chooses language-specific variants, those variants must be part of the identity contract and applied consistently.
 
-Không thử lần lượt nhiều locale cho đến khi tìm thấy tài khoản. Cách làm đó mở rộng quan hệ tương đương theo kết quả dữ liệu và có thể chọn nhầm danh tính.
+Never try multiple locales sequentially until an account is found. Doing so expands the equivalence relation based on data matches and can select the wrong identity.
 
-### 6.3. Chuẩn hóa Unicode phải được quyết định riêng
+### 6.3. Unicode Normalization Must Be Decided Separately
 
-Một chữ có dấu có thể được biểu diễn bằng một mã dựng sẵn hoặc bằng chuỗi mã gồm chữ và dấu kết hợp. Case folding và chuẩn hóa Unicode giải quyết những vấn đề khác nhau.
+An accented letter can be represented by a precomposed code point or a base letter plus combining marks. Case folding and Unicode normalization solve different problems.
 
-Một đặc tả Unicode cần chỉ rõ chuỗi bước, chẳng hạn:
-
-~~~text
-Giới hạn kích thước đầu vào
-    -> kiểm tra đầu vào theo chính sách
-    -> chuẩn hóa theo dạng đã chọn
-    -> full case folding theo quy tắc đã chọn
-    -> chuẩn hóa sau folding nếu đặc tả yêu cầu
-    -> kiểm tra khóa kết quả
-    -> tra cứu chính xác trong đúng phạm vi
-~~~
-
-Đây là khuôn mô tả để làm rõ hợp đồng, không phải một thuật toán dùng được cho mọi sản phẩm.
-
-NFC và NFKC không thể được thay thế cho nhau chỉ vì cùng mang tên chuẩn hóa. Một dạng có thể duy trì những phân biệt mà dạng khác xử lý theo quan hệ tương thích. Việc chọn dạng ảnh hưởng trực tiếp tới khả năng hai tên trở thành một khóa.
-
-Không bỏ dấu hoặc loại bỏ mọi ký tự “không nhìn thấy” một cách chung chung. Chính sách có thể từ chối một số đầu vào, nhưng tự xóa ký tự rồi tìm một tài khoản khác là một quyết định về danh tính cần được đánh giá riêng.
-
-### 6.4. Quy tắc phải có khả năng tái lập
-
-Nếu dùng thư viện hoặc dữ liệu Unicode, cần biết phiên bản và cấu hình tạo ra khóa. Các thành phần triển khai bằng ngôn ngữ khác nhau phải tạo cùng kết quả cho cùng tập dữ liệu được hỗ trợ.
-
-Không mặc định trình duyệt, Java và cơ sở dữ liệu sẽ hiểu “không phân biệt hoa/thường” giống nhau.
-
-Một số tính chất cần xác minh khi lựa chọn triển khai gồm:
-
-- Cùng đầu vào, phạm vi và chính sách luôn cho cùng khóa.
-- Khóa đã chuẩn hóa không tiếp tục thay đổi khi chạy lại cùng phép biến đổi.
-- Những cặp tên được tuyên bố tương đương thực sự cùng khóa.
-- Những phân biệt cần giữ không bị biến mất.
-- Phiên bản mới không được đưa vào sản xuất trước khi kiểm tra xung đột dữ liệu.
-
-Các tính chất này giúp kiểm tra tính nhất quán. Chúng không thay thế việc lựa chọn đúng quan hệ tương đương cho sản phẩm.
-
-## 7. Cơ sở dữ liệu và các thành phần phải cùng một hợp đồng
-
-Một cách triển khai rõ ràng là tạo khóa trong thành phần có thẩm quyền rồi so sánh khóa bằng quan hệ chính xác đã chọn. Collation của cơ sở dữ liệu phải tương thích với cách đó.
-
-Collation là quy tắc so sánh và sắp xếp chuỗi. Một collation không phân biệt hoa/thường có thể có thêm hành vi về dấu hoặc dạng ký tự. Không nên chỉ nhìn nhãn “case insensitive” rồi coi nó giống hệt thuật toán trong ứng dụng.
-
-Ví dụ, nếu ứng dụng muốn giữ “cafe” và “café” khác nhau nhưng cơ sở dữ liệu lại coi chúng bằng nhau, ràng buộc duy nhất hoặc truy vấn có thể không còn phản ánh chính sách đã công bố.
-
-Cần xác định rõ:
-
-- Cột nào lưu giá trị hiển thị, cột nào lưu khóa so sánh.
-- Ràng buộc duy nhất bao gồm phạm vi tổ chức và loại định danh nào.
-- Các bí danh đang có hiệu lực được tính vào tính duy nhất ra sao.
-- So sánh khóa có thực hiện thêm biến đổi ngoài dự kiến không.
-- Cache, chỉ mục tìm kiếm và dịch vụ phụ có đang dùng cùng phiên bản quy tắc không.
-
-Một bất biến quan trọng là:
+A Unicode specification must explicitly define the step sequence, for example:
 
 ~~~text
-Trong cùng phạm vi và loại định danh,
-một khóa đang có hiệu lực không được phân giải tới hai tài khoản khác nhau.
+Limit input size
+    -> validate input per policy
+    -> normalize per chosen form
+    -> full case folding per chosen rules
+    -> post-folding normalization if required by spec
+    -> validate resulting key
+    -> exact lookup within proper scope
 ~~~
 
-Có thể có nhiều cách viết hoặc bí danh của cùng một tài khoản, nhưng không được để một khóa hiện hành chọn giữa nhiều chủ tài khoản.
+This is an explanatory template to clarify the contract, not a one-size-fits-all algorithm.
 
-### Tra cứu phải trả kết quả có cấu trúc nội bộ
+NFC and NFKC cannot be swapped interchangeably just because both are called normalization. One form preserves distinctions that the other collapses via compatibility equivalence. Choosing a form directly affects whether two names collapse to one key.
+
+Do not strip accents or remove all “invisible” characters indiscriminately. A policy may reject certain inputs, yet silently stripping characters and finding another account is an identity decision requiring separate evaluation.
+
+### 6.4. Rules Must Be Reproducible
+
+When using Unicode libraries or data tables, track the version and configuration generating the keys. Components implemented in different languages must produce identical outputs for the supported data set.
+
+Never assume the browser, Java, and database interpret “case-insensitive” the same way.
+
+Properties to verify when choosing an implementation include:
+
+- Identical input, scope, and policy always yield the same key.
+- A normalized key remains unchanged when passed through the same transformation again.
+- Pairs of names declared equivalent truly produce the same key.
+- Distinctions meant to be preserved do not disappear.
+- New versions are never deployed to production before checking data collisions.
+
+These properties verify consistency. They do not replace choosing the right equivalence relation for the product.
+
+## 7. Database and Components Must Share One Contract
+
+A clean implementation computes the key in an authoritative component and compares keys using the exact chosen relation. Database collation must be compatible with that approach.
+
+Collation governs string comparison and sorting rules. A case-insensitive collation may include additional accent-insensitivity or character-folding behavior. Never see a “case insensitive” label and assume it matches the application's algorithm.
+
+For example, if the application intends to keep “cafe” and “café” distinct while the database treats them as equal, unique constraints or queries may no longer reflect the published policy.
+
+Explicitly specify:
+
+- Which column stores the display value and which stores the comparison key.
+- Which organization scope and identifier types the unique constraint covers.
+- How active aliases factor into uniqueness.
+- Whether key comparisons perform any unexpected extra transformations.
+- Whether caches, search indexes, and secondary services use the same rule version.
+
+A critical invariant is:
+
+~~~text
+Within the same scope and identifier type,
+an active key must never resolve to two different accounts.
+~~~
+
+One account may have multiple spellings or aliases, but an active key must never select among multiple account owners.
+
+### Lookup Must Return Internally Structured Outcomes
 
 ~~~text
 resolveRecoveryTarget(rawIdentifier, serverContext):
@@ -308,80 +308,80 @@ resolveRecoveryTarget(rawIdentifier, serverContext):
     return INTERNAL_TARGET(account.id, scope, policy.version)
 ~~~
 
-Các trạng thái trên phục vụ xử lý nội bộ. Người chưa xác minh không mặc nhiên được biết tài khoản có tồn tại, có bí danh hay đang bị giới hạn.
+These states serve internal handling. Unverified callers must not automatically learn whether an account exists, has aliases, or is restricted.
 
-Truy vấn phải được tham số hóa. Không ghép trực tiếp khóa hoặc username thô vào câu lệnh truy vấn.
+Queries must be parameterized. Never concatenate keys or raw usernames directly into query statements.
 
-Nếu cache có thể trả ánh xạ cũ sau khi đổi tên hoặc đổi chính sách, cần kiểm tra lại dữ liệu có thẩm quyền trước những quyết định cấp quyền nhạy cảm. Cache không được biến một kết quả tra cứu lỗi thời thành quyền khôi phục.
+If a cache can return stale mappings after a rename or policy change, re-check authoritative data before sensitive authorization decisions. A cache must never turn an outdated lookup into a recovery privilege.
 
-## 8. Xử lý xung đột và chuyển đổi chính sách
+## 8. Handling Collisions and Policy Migrations
 
-Thay đổi case folding là thay đổi quan hệ giữa tên và tài khoản. Đây không chỉ là tối ưu cách lưu chuỗi.
+Changing case folding changes the relationship between names and accounts. It is not merely a string-storage optimization.
 
-Giả sử hệ thống cũ phân biệt hoa/thường:
-
-~~~text
-Tài khoản A: Lan
-Tài khoản B: lan
-~~~
-
-Nếu quy tắc mới đưa cả hai về “lan”, hệ thống đang có xung đột. Không thể giải quyết bằng cách lấy tài khoản mới nhất, tài khoản hoạt động gần nhất hoặc bản ghi đầu tiên.
-
-Một quá trình chuyển đổi cần có các bước về mặt thiết kế:
-
-1. Xác định đầy đủ quy tắc cũ và quy tắc mới.
-2. Tính trước khóa mới cho các định danh thuộc phạm vi cần chuyển.
-3. Tìm các nhóm xung đột giữa những tài khoản khác nhau.
-4. Giải quyết từng nhóm theo quy trình có thẩm quyền, bao gồm ảnh hưởng đến bí danh và tên hiển thị.
-5. Ngăn tạo thêm xung đột trong thời gian chuyển đổi.
-6. Chuyển đồng bộ các đường cấp phát tên, đăng nhập, khôi phục và dữ liệu liên quan.
-7. Kiểm tra lại tính duy nhất, cache và giao dịch đang tồn tại trước khi coi chuyển đổi hoàn tất.
-
-Một trường phiên bản không tự giải quyết vấn đề. Nếu hai phiên bản cùng có hiệu lực và cùng chuỗi nhập có thể trỏ tới hai tài khoản, hệ thống vẫn cần cách phân giải rõ ràng hoặc phải dừng ở trạng thái chưa xác định được đích.
-
-Không thêm tùy tiện một lượt “thử khóa cũ, nếu không có thì thử khóa mới”. Đọc theo hai quy tắc chỉ phù hợp khi đã có thiết kế ngăn mơ hồ, ngăn đổi chủ và kiểm soát việc cấp phát tên trong giai đoạn chuyển đổi.
-
-### Đổi tên và tái sử dụng định danh
-
-Sau khi người dùng đổi username, bí danh cũ có thể được giữ, thu hồi hoặc chỉ lưu cho kiểm toán. Trạng thái nào được phép khởi tạo khôi phục phải được xác định rõ.
-
-Nếu tên cũ được cấp lại cho người khác, giao dịch đã phát hành cho chủ cũ không được chuyển sang chủ mới. Lưu account_id ổn định từ thời điểm xác định đích giúp tránh việc diễn giải lại username ở bước hoàn tất.
-
-Đổi cách viết hoa/thường để hiển thị cũng cần giữ tính nhất quán: nếu “Minh.An” và “minh.an” cùng khóa, thay cách hiển thị không được vô tình tạo một chủ tài khoản mới.
-
-## 9. Sau tra cứu: cố định tài khoản và giới hạn quyền
-
-Case folding chỉ được áp dụng cho định danh theo chính sách. Nó không phải bước “làm sạch” chung cho dữ liệu khôi phục.
-
-Một giao dịch có thể liên kết về mặt khái niệm với:
+Suppose a legacy system was case-sensitive:
 
 ~~~text
-account_id: tài khoản đã được phân giải
-tenant_id: phạm vi đã xác định
-purpose: hành động khôi phục cụ thể
-transaction_id: giao dịch hiện tại
-identifier_policy_version: thông tin phục vụ nhất quán và kiểm toán
-expires_at: thời hạn theo chính sách
-state: trạng thái giao dịch
+Account A: Lan
+Account B: lan
 ~~~
 
-Thông tin được lưu ở máy chủ hoặc được bảo vệ theo mô hình token đã chọn. Không tin account_id do client tự thay đổi chỉ vì client cũng gửi đúng một username.
+If the new rule folds both to “lan”, the system has a collision. It cannot be resolved by picking the newest account, the most recently active account, or the first record.
 
-Khi tiếp tục giao dịch, máy chủ xác minh bằng chứng cho đúng tài khoản và hành động. Không lấy username trong biểu mẫu hoặc token rồi chạy một lượt tra cứu mới để quyết định lại chủ thể.
+Design steps required for a migration include:
 
-### Không folding bí mật xác thực
+1. Fully specify both the old and new rules.
+2. Precompute new keys for identifiers within the migration scope.
+3. Identify collision groups across different accounts.
+4. Resolve each group through an authoritative process, including impacts on aliases and display names.
+5. Prevent new collisions from being created during the migration window.
+6. Synchronize name provisioning, login, recovery, and related data simultaneously.
+7. Re-verify uniqueness, caches, and in-flight transactions before considering migration complete.
 
-Nếu một token có chuỗi “Ab9X” và hệ thống token phân biệt hoa/thường, đổi nó thành “ab9x” làm thay đổi giá trị. Tương tự, mật khẩu hoặc mã dự phòng không được tự chuyển chữ thường theo chính sách username.
+A version field alone does not solve the issue. If two versions are both active and the same input string can point to two accounts, the system still requires clear disambiguation or must halt in an unresolved-target state.
 
-Một định dạng mã có thể được thiết kế riêng để chấp nhận nhiều cách nhập. Khi đó, quy tắc thuộc chính định dạng mã và phải được định nghĩa ngay từ lúc phát hành, không được mượn từ hàm tạo khóa username.
+Do not arbitrarily add a “try old key, if missing try new key” fallback. Dual-rule reads are appropriate only with a design that prevents ambiguity, prevents ownership switches, and controls provisioning during migration.
 
-Không áp quy tắc chuỗi username lên credential ID hoặc dữ liệu khóa của passkey. Dữ liệu xác thực cần giữ đúng kiểu dữ liệu và cách mã hóa mà giao thức quy định.
+### Renames and Identifier Reuse
 
-Sau khi tìm đúng tài khoản, các yêu cầu còn lại về mật khẩu, MFA, token dùng một lần, xác minh danh tính và session vẫn phải được thực thi. Kết quả tra cứu không được tự tạo phiên đăng nhập hoặc thu hồi phiên của chủ tài khoản.
+After a user changes their username, the old alias may be retained, revoked, or kept solely for auditing. Which states are permitted to initiate recovery must be explicitly defined.
 
-## 10. Chống dò tài khoản và chống lạm dụng
+If an old name is reassigned to someone else, transactions issued for the former owner must not transfer to the new owner. Storing a stable `account_id` from target resolution avoids re-interpreting the username at completion.
 
-Những cách viết hoa/thường tương đương phải được xem xét cùng nhau trong kiểm soát lạm dụng. Nếu mỗi biến thể được tính như một đích riêng, đối thủ có thể thay đổi cách viết để vượt giới hạn.
+Changing display casing must also remain consistent: if “Minh.An” and “minh.an” share a key, updating display casing must not accidentally create a new account owner.
+
+## 9. Post-Lookup: Pinning the Account and Scoping Privileges
+
+Case folding applies only to identifiers per policy. It is not a generic “sanitization” step for recovery data.
+
+A transaction may conceptually bind to:
+
+~~~text
+account_id: resolved account
+tenant_id: determined scope
+purpose: specific recovery action
+transaction_id: current transaction
+identifier_policy_version: info for consistency and auditing
+expires_at: lifetime per policy
+state: transaction state
+~~~
+
+Information is stored server-side or protected per the chosen token model. Never trust a client-modified `account_id` merely because the client also sent a valid username.
+
+When continuing a transaction, the server verifies proof for that exact account and action. Do not extract a username from a form or token and run a new lookup to re-determine the principal.
+
+### Do Not Case-Fold Authentication Secrets
+
+If a token contains “Ab9X” and the token system is case-sensitive, changing it to “ab9x” alters its value. Likewise, passwords or backup codes must never be lowercased per username policy.
+
+A code format may be deliberately designed to accept multiple input variants. In that case, the rule belongs to the code format itself and must be defined at issuance, never borrowed from username key generation.
+
+Do not apply username string rules to passkey credential IDs or key material. Authentication data must preserve the exact data types and encodings specified by the protocol.
+
+After locating the right account, remaining requirements for password, MFA, single-use tokens, identity verification, and sessions must still be enforced. Lookup outcomes must never automatically create a login session or revoke the account owner's sessions.
+
+## 10. Anti-Enumeration and Anti-Abuse
+
+Equivalent casing variants must be grouped together in abuse controls. If each variant is counted as a separate target, an adversary can vary casing to bypass limits.
 
 ~~~text
 minh.an
@@ -389,92 +389,92 @@ Minh.An
 MINH.AN
 mInH.aN
 
-Nếu cùng một khóa đăng nhập:
-cần cùng được tính vào giới hạn phù hợp cho đích đó.
+If sharing the same login key:
+must all count toward the appropriate limit for that target.
 ~~~
 
-Tuy nhiên, giới hạn theo khóa định danh không đủ. Hệ thống còn cần các chiều phù hợp như nguồn gửi, đích nhận thông báo, giao dịch và hành vi bất thường, vì một đối thủ có thể dùng nhiều định danh hoặc nhiều nguồn.
+However, rate limiting by identifier key alone is insufficient. The system also needs appropriate dimensions such as request source, notification destination, transaction, and anomalous behavior, since an adversary can use many identifiers or many sources.
 
-Các bộ đếm cũng không được làm lộ sự tồn tại của tài khoản:
+Counters must also avoid leaking account existence:
 
-- Tránh chỉ tạo phản hồi giới hạn đặc biệt cho username có thật.
-- Áp dụng chính sách công khai nhất quán với các đầu vào tương đương.
-- Không trả “đã sửa đúng chữ hoa/thường của tài khoản” trước xác minh.
-- Không tiết lộ tên hiển thị, kênh khôi phục hoặc trạng thái MFA qua kết quả tra cứu.
-- Kiểm soát các API gửi lại, kiểm tra trạng thái và bước hỗ trợ, không chỉ biểu mẫu đầu tiên.
+- Avoid producing a special rate-limit response only for real usernames.
+- Apply consistent public policies to equivalent inputs.
+- Never return “corrected casing for your account” prior to verification.
+- Never disclose display name, recovery channels, or MFA status via lookup results.
+- Protect resend APIs, status checks, and support steps—not only the initial form.
 
-Một phản hồi chung có thể là:
+A generic response may be:
 
-> Nếu thông tin phù hợp với tài khoản và đường khôi phục được hỗ trợ, hướng dẫn sẽ được gửi.
+> If the information matches an account and a supported recovery path is available, instructions will be sent.
 
-Câu chữ giống nhau chưa đủ nếu thời gian, mã HTTP, chuyển trang hoặc API phụ vẫn khác theo kết quả. Cần xem xét toàn bộ hành vi có thể quan sát.
+Identical wording is not enough if timing, HTTP status codes, redirects, or secondary APIs still vary by outcome. All observable behavior must be reviewed.
 
-### Định danh trong log và bộ đếm
+### Identifiers in Logs and Counters
 
-Có thể cần ghi loại định danh, phiên bản quy tắc, kết quả nội bộ và mã sự kiện. Không nhất thiết phải ghi toàn bộ username, email hoặc khóa tra cứu ở mọi tầng.
+Logs may need identifier type, rule version, internal outcome, and event codes. It is unnecessary to log full usernames, emails, or lookup keys at every layer.
 
-Nếu dùng một khóa dẫn xuất để giảm việc lưu định danh thô trong bộ đếm, cần xác định rõ mục đích, phạm vi và cách bảo vệ. Băm thông thường một username dễ đoán không tự làm dữ liệu trở thành vô danh.
+If using a derived key to reduce raw identifier storage in counters, clearly define its purpose, scope, and protection. Plainly hashing a predictable username does not make the data anonymous.
 
-Cũng không nên ghi cả token hay liên kết khôi phục để “dễ kiểm tra”. Những dữ liệu đó có quyền riêng và có thể tạo đường tiếp quản tài khoản nếu bị lộ.
+Do not log full tokens or recovery links for “easier debugging”. That data carries direct privilege and can enable account takeover if exposed.
 
-Yêu cầu chưa xác minh không nên tự khóa tài khoản hoặc thu hồi mọi session. Một người biết các biến thể username không được có khả năng gây mất quyền truy cập chỉ bằng việc gửi yêu cầu khôi phục liên tục.
+Unverified requests should not automatically lock accounts or revoke all sessions. Someone knowing username variants must not be able to cause denial of access merely by sending repeated recovery requests.
 
-## 11. Các tình huống thiết kế
+## 11. Design Scenarios
 
-### Tình huống A: Người dùng nhập khác cách viết hoa
+### Scenario A: User Enters Different Casing
 
-Minh đăng ký “Minh.An”. Chính sách username của sản phẩm là ASCII không phân biệt hoa/thường.
+Minh registers “Minh.An”. The product's username policy is case-insensitive ASCII.
 
-Khi Minh nhập “MINH.AN”, hệ thống tạo cùng khóa “minh.an”, tìm tài khoản trong đúng phạm vi rồi xử lý bằng chứng khôi phục. Phần công khai không xác nhận tên hiển thị chuẩn trước khi Minh đủ điều kiện biết.
+When Minh enters “MINH.AN”, the system derives the same key “minh.an”, locates the account in the proper scope, and processes recovery proof. The public response does not confirm canonical display casing before Minh is authorized to know.
 
-**Điểm quyết định:** sự tương đương đã có từ chính sách cấp phát định danh, không phải một ngoại lệ được thêm riêng để biểu mẫu khôi phục dễ tìm thấy người dùng.
+**Decision point:** equivalence originates from identifier provisioning policy, not an exception bolted onto the recovery form to make users easier to find.
 
-### Tình huống B: Hai tài khoản cũ khác nhau theo chữ hoa/thường
+### Scenario B: Two Legacy Accounts Differing by Case
 
-Một hệ thống cũ có “Lan” và “lan” thuộc hai tài khoản. Đội phát triển muốn đổi toàn bộ đường khôi phục sang chữ thường.
+A legacy system has “Lan” and “lan” belonging to two accounts. The engineering team wants to switch the entire recovery path to lowercase.
 
-Tính khóa mới cho thấy cả hai cùng thành “lan”. Hệ thống phải giải quyết xung đột theo kế hoạch chuyển đổi; không được tự chọn tài khoản theo kết quả truy vấn.
+Computing the new key shows both collapse to “lan”. The system must resolve collisions via a migration plan; it must never pick an account based on query order.
 
-**Điểm quyết định:** khi chưa xác định được đích duy nhất, dừng cấp quyền cho yêu cầu mơ hồ và hướng người dùng tới đường hỗ trợ phù hợp mà không công khai chi tiết của tài khoản khác.
+**Decision point:** when a unique target cannot be determined, halt privilege issuance for ambiguous requests and route the user to an appropriate support path without exposing the other account's details.
 
-### Tình huống C: Máy chủ có locale khác nhau
+### Scenario C: Servers with Different Locales
 
-Một dịch vụ dùng locale mặc định để tạo khóa, còn dịch vụ khác dùng quy tắc cố định. Cùng một định danh có thể được hiểu khác nhau giữa đăng ký và khôi phục.
+One service uses the default locale to build keys while another uses a fixed rule. The same identifier may be interpreted differently between registration and recovery.
 
-Cách xử lý là đưa chúng về cùng hợp đồng và xử lý dữ liệu chịu ảnh hưởng. Không thử thêm mọi biến thể locale cho đến khi truy vấn có kết quả.
+The fix is bringing them under a single contract and migrating affected data. Never try every locale variant until a query succeeds.
 
-**Điểm quyết định:** môi trường chạy không được tự thay đổi quan hệ giữa tên và chủ tài khoản.
+**Decision point:** runtime environment must never alter the relationship between a name and an account owner.
 
-### Tình huống D: Username đổi khi giao dịch đang chờ
+### Scenario D: Username Changes While Transaction Is Pending
 
-An bắt đầu khôi phục, sau đó username cũ được đổi hoặc được cấp lại theo chính sách sản phẩm.
+An initiates recovery, and afterwards the old username is changed or reassigned per product policy.
 
-Giao dịch vẫn giữ account_id của An. Tại bước tiếp tục, máy chủ kiểm tra thời hạn, trạng thái, mục đích và điều kiện hiện tại, không chuyển sang tài khoản mới đang dùng tên cũ.
+The transaction retains An's `account_id`. On continuation, the server checks expiration, state, purpose, and current eligibility—never switching to the new account using the old name.
 
-**Điểm quyết định:** khóa so sánh giúp tìm đích ban đầu; nó không thay thế định danh tài khoản ổn định trong suốt giao dịch.
+**Decision point:** the comparison key locates the initial target; it does not replace the stable account identifier across the transaction.
 
-## 12. Ma trận kiểm tra khi đặc tả
+## 12. Specification Verification Matrix
 
-Những tình huống dưới đây giúp kiểm tra thiết kế trước khi triển khai. Kết quả cần được điều chỉnh theo chính sách định danh thật của sản phẩm.
+The following scenarios help validate the design prior to implementation. Outcomes must be adapted to the product's actual identifier policy.
 
-| Tình huống | Kết quả cần xác định |
+| Scenario | Outcome to Specify |
 | --- | --- |
-| Cùng username ASCII với nhiều cách viết hoa | Cùng khóa nếu chính sách không phân biệt hoa/thường |
-| Hai username chỉ khác dấu chấm | Không gộp nếu chính sách chỉ folding chữ hoa/thường |
-| Đầu vào có khoảng trắng cuối | Từ chối hoặc xử lý đúng hợp đồng; không tự đoán |
-| Cùng đầu vào trên các máy chủ có locale khác nhau | Cùng khóa theo chính sách đã chọn |
-| Đầu vào Unicode trong chính sách ASCII | Từ chối định dạng, không tự bỏ dấu |
-| Các cặp Unicode mà quy tắc full folding coi tương đương | Cùng khóa; phát hiện xung đột cấp phát |
-| Chuỗi có dạng dựng sẵn và dạng dấu kết hợp | Đúng kết quả theo chính sách chuẩn hóa đã công bố |
-| Khóa sau biến đổi dài hơn dự kiến | Xử lý theo giới hạn; không cắt ngắn để tra cứu |
-| Cùng khóa trong hai tenant | Tra cứu trong đúng tenant, giữ hai chủ thể riêng |
-| Ứng dụng và collation có quan hệ so sánh khác nhau | Phát hiện và sửa sự không nhất quán trước khi cấp quyền |
-| Hai tài khoản cùng khóa hiện hành | Không chọn bản ghi đầu; xử lý mơ hồ nội bộ |
-| Thay đổi quy tắc trong khi còn giao dịch khôi phục | Không đổi chủ tài khoản của giao dịch |
-| Biến thể hoa/thường của cùng đích được gửi liên tục | Được tính vào kiểm soát lạm dụng phù hợp |
-| Token chỉ khác hoa/thường | So sánh theo hợp đồng token, không theo username |
-| Username không tồn tại hoặc không đủ điều kiện | Không làm lộ khác biệt ngoài phạm vi công khai cho phép |
+| Same ASCII username with varied casing | Same key if policy is case-insensitive |
+| Two usernames differing only by a dot | Not merged if policy folds only case |
+| Input with trailing space | Rejected or handled strictly per contract; never guessed |
+| Same input on servers with different locales | Same key per chosen policy |
+| Unicode input under ASCII policy | Rejected on format; never strip accents automatically |
+| Unicode pairs deemed equivalent under full folding rules | Same key; provisioning collisions detected |
+| Strings with precomposed and combining forms | Expected result per published normalization policy |
+| Post-transformation key longer than expected | Handled per limits; never truncated for lookup |
+| Same key in two tenants | Looked up within exact tenant, keeping two principals separate |
+| Application and collation have differing comparison relations | Detect and fix inconsistency before granting privileges |
+| Two accounts share an active key | Do not pick first record; handle ambiguity internally |
+| Rule change while a recovery transaction is active | Does not change the transaction's account owner |
+| Repeated casing variants targeting the same destination | Counted under appropriate anti-abuse controls |
+| Token differing only by case | Compared per token contract, not username rules |
+| Non-existent or ineligible username | Reveals no differences beyond allowed public scope |
 
-Trước khi chấp nhận thiết kế, cần chỉ ra được nguồn chính sách, khóa tra cứu, phạm vi tính duy nhất và tài khoản mà mỗi giao dịch sẽ giữ cố định. Nếu một thành phần tự thêm quan hệ tương đương, hoặc một kết quả có thể chọn giữa hai tài khoản, luồng khôi phục chưa có căn cứ đáng tin cậy để cấp quyền.
+Before approving a design, identify the policy source, lookup key, uniqueness scope, and the account each transaction pins. If any component invents its own equivalence relation, or a result can choose between two accounts, the recovery flow lacks a trustworthy basis to grant privileges.
 
-Case folding an toàn bắt đầu từ một hợp đồng định danh nhất quán. Hợp đồng đó giúp hệ thống tìm đúng tài khoản; còn bằng chứng xác thực, token dùng một lần và kiểm soát session quyết định người yêu cầu được phép làm gì tiếp theo.
+Safe case folding begins with a consistent identifier contract. That contract helps the system find the right account, while authentication proof, single-use tokens, and session controls determine what the requester is allowed to do next.

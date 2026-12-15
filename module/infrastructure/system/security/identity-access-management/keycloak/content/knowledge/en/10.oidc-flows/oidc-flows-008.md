@@ -1,442 +1,442 @@
-# Direct Access Grants và các rủi ro khi ứng dụng nhận mật khẩu
+# Direct Access Grants and the Risks When Applications Collect Passwords
 
-Direct Access Grants trong Keycloak cho phép một client sử dụng credential người dùng trực tiếp để yêu cầu token theo luồng tương ứng. Cách làm này có thể xuất hiện trong tích hợp cũ, nhưng mở rộng nơi tiếp xúc với mật khẩu từ nhà cung cấp danh tính sang chính ứng dụng và hạ tầng của ứng dụng.
+Direct Access Grants in Keycloak allow a client to use user credentials directly to request tokens under the corresponding flow. This pattern may appear in legacy integrations, but it expands password exposure from the identity provider to the application itself and its infrastructure.
 
-Với thiết kế mới, nên chọn một luồng phù hợp để người dùng xác thực tại Keycloak hoặc nhà cung cấp danh tính được liên kết, thay vì để mọi ứng dụng tự thu thập mật khẩu. Nếu còn phụ thuộc cũ, cần hiểu rủi ro, giới hạn phạm vi và có kế hoạch thay thế cụ thể.
+For new designs, choose an appropriate flow where users authenticate at Keycloak or a linked identity provider rather than having every application collect passwords itself. If legacy dependencies remain, understand the risks, limit scope, and have a concrete migration plan.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích luồng Direct Access Grants và phân biệt với Authorization Code hoặc client credentials.
-- Xác định những thành phần có thể tiếp xúc với mật khẩu khi ứng dụng thu thập credential.
-- Hiểu giới hạn của luồng đối với xác thực tương tác, MFA, required actions và đăng nhập qua IdP ngoài.
-- Đánh giá đúng tác dụng của client authentication, TLS và refresh token.
-- Chọn phương án thay thế theo loại ứng dụng.
-- Thiết kế kiểm soát tạm thời và chuyển đổi tích hợp cũ mà không làm sai danh tính hoặc quyền.
+- Explain the Direct Access Grants flow and distinguish it from Authorization Code or client credentials.
+- Identify components that may be exposed to passwords when an application collects credentials.
+- Understand the flow's limitations for interactive authentication, MFA, required actions, and external IdP login.
+- Properly evaluate the effect of client authentication, TLS, and refresh tokens.
+- Select replacement approaches by application type.
+- Design interim controls and migrate legacy integrations without corrupting identity or permissions.
 
-Nội dung áp dụng cho Keycloak như nền tảng quản lý danh tính chung, không phụ thuộc ngôn ngữ hay framework ứng dụng. Tên mục và khả năng tùy biến cần được kiểm tra theo phiên bản triển khai.
+The content applies to Keycloak as a general identity management platform, independent of application language or framework. Setting names and customization options must be verified on the deployed version.
 
-## 2. Luồng này hoạt động như thế nào?
+## 2. How Does This Flow Work?
 
-Một client nhận username và password rồi gửi tới token endpoint. Trong cách tích hợp OAuth thường gặp, yêu cầu sử dụng `grant_type=password`.
+A client receives a username and password and sends them to the token endpoint. In common OAuth integrations, the request uses `grant_type=password`.
 
 ```text
-Người dùng
-  -> nhập credential vào ứng dụng
-  -> ứng dụng gửi credential tới token endpoint của Keycloak
-  -> Keycloak kiểm tra theo Direct Grant flow được áp dụng
-  -> phát token nếu các điều kiện đều được đáp ứng
-  -> ứng dụng sử dụng token theo hợp đồng API
+User
+  -> enters credentials into application
+  -> application sends credentials to Keycloak token endpoint
+  -> Keycloak verifies per applied Direct Grant flow
+  -> issues tokens if all conditions are satisfied
+  -> application uses tokens per API contract
 ```
 
-Yêu cầu minh họa:
+Illustrative request:
 
 ```http
 POST /realms/company/protocol/openid-connect/token
 Content-Type: application/x-www-form-urlencoded
-Authorization: <xac-thuc-client-neu-duoc-yeu-cau>
+Authorization: <client-auth-if-required>
 
-grant_type=password&client_id=legacy-app&username=<username-da-ma-hoa-form>&password=<password-da-ma-hoa-form>
+grant_type=password&client_id=legacy-app&username=<form-encoded-username>&password=<form-encoded-password>
 ```
 
-Đây là thông điệp giải thích giao thức, không phải hướng dẫn đặt mật khẩu thật vào mã nguồn hoặc log. Confidential client phải xác thực theo cơ chế đã đăng ký; public client có mô hình khác và không được bảo vệ bằng một secret nhúng giả định.
+This message explains the protocol; it is not guidance to put real passwords into source code or logs. Confidential clients must authenticate per their registered mechanism; public clients follow a different model and are not protected by a supposedly hidden embedded secret.
 
-Phản hồi có thể có access token và những token khác theo scope cùng chính sách. Việc nhận token thành công không tự cấp mọi quyền và không thay thế kiểm tra audience, role hoặc tài nguyên tại API.
+The response may contain an access token and other tokens per scope and policy. Receiving a token successfully does not automatically grant all permissions and does not replace audience, role, or resource checks at the API.
 
-## 3. Khác biệt căn bản với Authorization Code
+## 3. Fundamental Differences from Authorization Code
 
-### Authorization Code với PKCE theo thiết kế phù hợp
+### Properly designed Authorization Code with PKCE
 
 ```text
-Ứng dụng -> trình duyệt tới Keycloak
-Người dùng xác thực tại Keycloak hoặc IdP liên kết
-Keycloak -> callback trả code
-Client -> đổi code và xác minh kết quả
+Application -> browser to Keycloak
+User authenticates at Keycloak or linked IdP
+Keycloak -> callback returns code
+Client -> exchanges code and verifies result
 ```
 
-Ứng dụng xử lý kết quả giao thức mà không cần nhận password của người dùng.
+The application processes the protocol result without needing to receive the user's password.
 
 ### Direct Access Grants
 
 ```text
-Người dùng -> ứng dụng nhận password
-Ứng dụng -> gửi password tới Keycloak
+User -> application receives password
+Application -> sends password to Keycloak
 ```
 
-Ứng dụng trở thành một nơi có thể quan sát, xử lý sai hoặc làm lộ credential. Việc chuyển password qua HTTPS chỉ bảo vệ đường truyền, không làm ứng dụng mất khả năng đọc password mà nó đang nhận.
+The application becomes a place where credentials can be observed, mishandled, or leaked. Passing the password over HTTPS only protects transit; it does not stop the application from reading the password it just received.
 
-| Tiêu chí | Authorization Code phù hợp | Direct Access Grants |
+| Criterion | Proper Authorization Code | Direct Access Grants |
 |---|---|---|
-| Ứng dụng nhận mật khẩu người dùng | Không cần | Có trong mô hình này |
-| Xác thực tương tác tập trung | Có qua giao diện và luồng của IdP | Không phải luồng chuyển hướng trình duyệt tương đương |
-| Thay đổi trải nghiệm xác thực | Có thể tập trung nhiều hơn ở IdP | Client có thể phải đổi để xử lý thêm credential hoặc điều kiện |
-| Callback và liên kết trình duyệt | Có cơ chế giao dịch tương ứng | Không có cùng cấu trúc callback |
-| Phạm vi cần bảo vệ credential người dùng | Tập trung ở hệ thống xác thực và kênh phù hợp | Mở rộng tới ứng dụng cùng hạ tầng của nó |
+| Application receives user password | Not needed | Yes in this model |
+| Centralized interactive authentication | Yes via IdP UI and flows | Not an equivalent browser redirect flow |
+| Changing authentication experience | Can be centralized more at the IdP | Client may need changes to handle extra credentials or conditions |
+| Callback and browser binding | Has corresponding transaction mechanisms | Lacks the same callback structure |
+| Scope where user credentials must be protected | Focused on auth system and proper channels | Expands to the application and its infrastructure |
 
-Không dùng việc “ít bước HTTP hơn” làm tiêu chí quyết định nếu phải đổi lấy việc phát tán mật khẩu tới nhiều ứng dụng.
+Do not use "fewer HTTP steps" as the decision criterion if the trade-off is spreading passwords across many applications.
 
-## 4. Mật khẩu đi qua những nơi nào?
+## 4. Where Does the Password Travel?
 
-Khi ứng dụng có biểu mẫu mật khẩu, dữ liệu có thể đi qua:
+When an application hosts a password form, data can pass through:
 
 ```text
-Trình duyệt hoặc client người dùng
-  -> mã giao diện và dependency
-  -> reverse proxy, WAF hoặc gateway
-  -> backend ứng dụng
-  -> APM, tracing hoặc log nếu cấu hình sai
-  -> thư viện HTTP
+Browser or user client
+  -> UI code and dependencies
+  -> reverse proxy, WAF, or gateway
+  -> application backend
+  -> APM, tracing, or logs if misconfigured
+  -> HTTP libraries
   -> token endpoint
 ```
 
-Không phải mọi thành phần chắc chắn lưu mật khẩu, nhưng mỗi nơi tiếp xúc thêm đều cần được cấu hình và kiểm soát.
+Not every component necessarily stores the password, yet every extra touchpoint must be configured and controlled.
 
-### Những cách lộ thường gặp
+### Common ways leaks happen
 
-- Ghi toàn bộ request body để chẩn đoán lỗi.
-- Lưu credential trong cấu hình, biến môi trường dùng chung hoặc script.
-- Gửi mật khẩu qua query string, khiến nó xuất hiện trong URL và log.
-- Công cụ theo dõi lỗi thu thập biểu mẫu hoặc biến cục bộ.
-- Dependency giao diện hoặc backend bị xâm phạm.
-- Ứng dụng chuyển tiếp password tới nhầm endpoint do cấu hình nguồn không tin cậy.
-- Cơ chế retry hoặc hàng đợi lưu request chứa credential.
+- Logging full request bodies to diagnose errors.
+- Storing credentials in configuration, shared environment variables, or scripts.
+- Sending passwords via query string, putting them into URLs and logs.
+- Error tracking tools capturing form inputs or local variables.
+- Compromised frontend or backend dependencies.
+- Application forwarding passwords to the wrong endpoint due to untrusted source config.
+- Retry mechanisms or queues persisting requests that contain credentials.
 
-Không lưu password để tự đăng nhập lại sau này. Nếu một hệ thống cần hoạt động lâu dài, cần một mô hình phiên, refresh hoặc danh tính dịch vụ được thiết kế đúng, không phải kho mật khẩu nhân viên.
+Do not store passwords to auto-relogin later. If a system needs long-running operation, it needs a properly designed session, refresh, or service-identity model—not an employee password vault.
 
-## 5. TLS và client secret giải quyết phần nào?
+## 5. What Do TLS and a Client Secret Actually Solve?
 
 ### TLS
 
-TLS bảo vệ đường truyền theo các điểm kết nối được tin cậy. Cần kiểm tra certificate và hostname; không tắt xác minh TLS để kết nối token endpoint.
+TLS protects transit between trusted connection endpoints. Verify certificates and hostnames; do not disable TLS verification to connect to the token endpoint.
 
-Tuy nhiên, sau khi TLS kết thúc tại một thành phần, dữ liệu vẫn có thể được thành phần đó đọc. TLS không ngăn chính ứng dụng hoặc log của ứng dụng làm lộ password.
+However, once TLS terminates at a component, data can still be read by that component. TLS does not prevent the application itself or its logs from leaking the password.
 
 ### Client authentication
 
-Client authentication cho phép client chứng minh danh tính của nó tại endpoint theo cơ chế đã cấu hình. Điều này khác với chứng minh danh tính người dùng.
+Client authentication lets the client prove its identity at the endpoint per configured mechanism. This is distinct from proving user identity.
 
-Một confidential client bị xâm phạm có thể có cả credential client và password người dùng đi qua. Client secret không làm password mà ứng dụng thu thập trở nên vô hình.
+A compromised confidential client may expose both client credentials and passing user passwords. A client secret does not make passwords collected by the app invisible.
 
-Một public client không thể giữ an toàn một secret dùng chung được phân phối trong mã. Không nhúng secret rồi cho rằng Direct Access Grants đã trở thành một luồng phù hợp cho mọi ứng dụng di động hoặc trình duyệt.
+A public client cannot safely keep a shared secret distributed in code. Do not embed a secret and assume Direct Access Grants has become appropriate for every mobile or browser app.
 
-### Hạn chế của biện pháp che dữ liệu
+### Limits of data masking
 
-Masking log và bảo vệ bộ nhớ là những kiểm soát cần thiết khi còn xử lý credential, nhưng không thay đổi việc ứng dụng phải nhận password. Mục tiêu dài hạn nên là loại bỏ nhu cầu đó khỏi những tích hợp có phương án phù hợp.
+Log masking and memory protection are necessary controls while still handling credentials, but they do not change the fact that the application receives passwords. The long-term goal should be removing that need from integrations that have suitable alternatives.
 
-## 6. Tập trung danh tính nhưng phân tán biểu mẫu mật khẩu
+## 6. Centralizing Identity Yet Distributing Password Forms
 
-Một lợi ích của Keycloak là ứng dụng có thể chuyển việc xác thực người dùng về một nơi được quản lý tập trung. Direct Access Grants làm giảm lợi ích này ở giao diện tiếp nhận credential.
+One benefit of Keycloak is that applications can offload user authentication to a centrally managed place. Direct Access Grants erodes that benefit at the credential-entry surface.
 
-Nếu nhiều ứng dụng đều yêu cầu người dùng nhập cùng mật khẩu tổ chức:
+If many applications ask users to enter the same organizational password:
 
-- Người dùng khó phân biệt màn hình hợp lệ với màn hình giả.
-- Tổ chức phải bảo vệ nhiều nơi thu thập mật khẩu.
-- Một ứng dụng kém an toàn có thể ảnh hưởng credential dùng ở ứng dụng khác.
-- Việc thay đổi phương thức xác thực có thể kéo theo nhiều thay đổi client.
+- Users struggle to tell legitimate screens from spoofed ones.
+- The organization must protect many password-collection points.
+- One insecure application can compromise credentials used across other apps.
+- Changing authentication methods can require modifying many clients.
 
-Một trang thu mật khẩu có thể dùng logo và tên miền nội bộ nhưng vẫn là một điểm có rủi ro độc lập. Không xem giao diện giống trang đăng nhập Keycloak là bằng chứng an toàn.
+A password-collection page can use internal logos and domains and still be an independent risk surface. Do not treat a UI styled like Keycloak's login page as proof of security.
 
-## 7. MFA: không nói quá đơn giản rằng hỗ trợ hoặc không hỗ trợ
+## 7. MFA: Do Not Oversimplify as Simply Supported or Unsupported
 
-Direct Grant flow có thể được cấu hình để kiểm tra những credential bổ sung được triển khai hỗ trợ. Một số cấu hình có thể nhận OTP theo cơ chế tương ứng.
+The Direct Grant flow can be configured to check additional credentials supported by the deployment. Some configurations can accept an OTP via the corresponding mechanism.
 
-Vì vậy, câu “Direct Access Grants tuyệt đối không thể có bất kỳ MFA nào” là quá rộng. Nhưng việc nhận thêm một mã OTP không có nghĩa luồng hỗ trợ đầy đủ mọi phương thức xác thực tương tác.
+Therefore, saying "Direct Access Grants can never have any MFA" is too broad. Yet accepting an extra OTP code does not mean the flow supports every interactive authentication method.
 
-Các phương thức và trải nghiệm như passkey, WebAuthn, chuyển hướng tới IdP, đăng ký credential hoặc những bước tương tác tùy biến cần được đánh giá theo khả năng thực tế. Không giả định một request password có thể thay thế toàn bộ Browser flow.
+Methods and experiences such as passkeys, WebAuthn, external IdP redirects, credential enrollment, or custom interactive steps must be evaluated against actual capabilities. Do not assume one password request can replace the entire Browser flow.
 
-### Browser flow và Direct Grant flow cần được kiểm tra riêng
+### Browser flow and Direct Grant flow must be audited separately
 
-Nếu Browser flow yêu cầu MFA nhưng Direct Grant flow được cấu hình yếu hơn, một client được bật Direct Access Grants có thể mở đường xác thực không đáp ứng cùng chính sách mong muốn.
+If the Browser flow requires MFA while the Direct Grant flow is configured more weakly, a client with Direct Access Grants enabled can open an authentication path that fails to meet the intended policy.
 
-Khi đánh giá, hãy xác định:
-
-```text
-Nhóm người dùng nào cần mức xác thực nào?
-Mỗi đường đang bật thực hiện điều kiện đó ra sao?
-Có đường nào chỉ yêu cầu mật khẩu trong khi chính sách cần mạnh hơn không?
-```
-
-Không tắt hoặc bỏ bước MFA chỉ để một tích hợp cũ nhận token được. Hãy chọn luồng đáp ứng được chính sách hoặc xử lý chuyển đổi tích hợp đó.
-
-## 8. Required actions và tài khoản chưa hoàn tất
-
-Người dùng có thể cần xác minh email, đổi mật khẩu tạm, cập nhật hồ sơ hoặc đăng ký phương thức xác thực.
-
-Direct Access Grants không cung cấp trải nghiệm trình duyệt tương đương để dẫn người dùng qua mọi required action. Một tài khoản chưa hoàn tất có thể bị từ chối, thay vì nhận token và tiếp tục quy trình ngay trong lời gọi password.
-
-### Cách xử lý đúng
-
-- Cho người dùng hoàn tất bước bắt buộc qua luồng được hỗ trợ.
-- Dùng Authorization Code hoặc một cơ chế phù hợp để Keycloak thực hiện trải nghiệm tương tác.
-- Giữ nguyên ý nghĩa của trạng thái xác minh và các điều kiện tiếp nhận.
-
-### Cách xử lý tạo rủi ro
-
-- Đặt `emailVerified=true` hàng loạt để tránh lỗi.
-- Bỏ required actions trên mọi người dùng của client cũ.
-- Đổi mật khẩu tạm thành vĩnh viễn nhưng không kiểm tra quy trình bàn giao.
-- Gỡ MFA hoặc validation chỉ vì token endpoint trả lỗi.
-
-Một lỗi giao thức có thể là biểu hiện của chính sách đang hoạt động đúng. Không xem mọi lỗi là lý do để giảm bảo vệ tài khoản.
-
-## 9. Broker và user federation không có cùng hành vi
-
-Một người đăng nhập qua nhà cung cấp danh tính bên ngoài có thể không có password cục bộ tại Keycloak. Direct Access Grants không tự chuyển request chứa password thành một chuỗi chuyển hướng tương tác tới IdP đó.
-
-Nếu tổ chức chuyển dần sang SSO đối tác, passkey hoặc những phương thức không dùng password cục bộ, tích hợp password grant có thể trở thành rào cản.
-
-User federation với thư mục có khả năng kiểm tra password lại là một mô hình khác. Một nguồn được cấu hình phù hợp có thể tham gia kiểm tra credential theo khả năng provider.
-
-Không suy rằng:
+When assessing, determine:
 
 ```text
-Đăng nhập trình duyệt được -> password grant chắc chắn được
+Which user groups require which authentication level?
+How does each enabled path enforce that condition?
+Is any path requiring only a password when policy requires stronger auth?
 ```
 
-hoặc:
+Do not disable or skip MFA just so a legacy integration can receive tokens. Choose a flow that meets policy or plan the migration of that integration.
+
+## 8. Required Actions and Incomplete Accounts
+
+Users may need to verify email, change a temporary password, update profile fields, or enroll an authentication method.
+
+Direct Access Grants does not provide an equivalent browser experience to walk users through every required action. An incomplete account may simply be rejected rather than receiving tokens and continuing seamlessly inside a password call.
+
+### Proper handling
+
+- Let users complete required steps via a supported flow.
+- Use Authorization Code or a suitable mechanism so Keycloak drives the interactive experience.
+- Preserve the meaning of verification status and onboarding conditions.
+
+### Risk-creating workarounds
+
+- Bulk-setting `emailVerified=true` to avoid errors.
+- Clearing required actions across all users of a legacy client.
+- Making temporary passwords permanent without checking handoff procedures.
+- Removing MFA or validation just because the token endpoint returned errors.
+
+A protocol error may be evidence that a policy is working as intended. Do not treat every error as a reason to lower account protections.
+
+## 9. Brokering and User Federation Do Not Behave the Same
+
+Someone logging in through an external identity provider may have no local password in Keycloak. Direct Access Grants does not turn a password-carrying request into an interactive redirect chain to that IdP.
+
+If the organization shifts toward partner SSO, passkeys, or non-local-password methods, password grant integrations can become a blocker.
+
+User federation with a directory capable of verifying passwords is a different model. A properly configured source may participate in credential verification per provider capabilities.
+
+Do not assume:
 
 ```text
-Có user trong Keycloak -> luôn có password để ứng dụng nhận
+Browser login works -> password grant definitely works
 ```
 
-Cần xác định nguồn quản lý credential và phương thức xác thực thực tế của từng nhóm người dùng.
-
-## 10. Token và phiên không giống cookie SSO trình duyệt
-
-Direct Access Grants có thể tạo token và ngữ cảnh phiên tương ứng theo cơ chế Keycloak. Không nên kết luận luồng này hoàn toàn không có phiên chỉ vì không mở trình duyệt.
-
-Tuy nhiên, token nhận được không tự tạo cookie SSO Keycloak trong một trình duyệt khác hoặc tự tạo phiên ứng dụng web đã được bảo vệ đầy đủ.
-
-Cần phân biệt:
+or:
 
 ```text
-Phiên hoặc trạng thái liên quan đến token tại Keycloak
-Phiên do ứng dụng tự quản lý
-Cookie SSO trên trình duyệt
-Access token mà API đang chấp nhận
+User exists in Keycloak -> always has a password the app can collect
 ```
 
-Một ứng dụng chuyển token sang cookie hoặc local storage còn phải giải quyết CSRF, XSS, vòng đời phiên và nơi lưu token theo kiến trúc. Password grant không làm những vấn đề đó biến mất.
+Identify the actual credential management source and authentication method for each user group.
 
-### Refresh token không xóa rủi ro ban đầu
+## 10. Tokens and Sessions Are Not Browser SSO Cookies
 
-Nếu được cấp refresh token, ứng dụng có thể làm mới theo chính sách mà không nhận lại password ở mỗi lần. Nhưng password đã đi qua ứng dụng trong lần đầu và có thể đã bị lộ hoặc lưu sai.
+Direct Access Grants can create tokens and corresponding session context per Keycloak mechanics. You should not conclude the flow is completely sessionless just because no browser opened.
 
-Refresh token cũng là credential nhạy cảm cần bảo vệ. Không coi việc có refresh là lý do tiếp tục thu thập và lưu password người dùng lâu dài.
+However, receiving tokens does not automatically create a Keycloak SSO cookie in another browser or automatically build a properly protected web application session.
 
-## 11. Tự động hóa bằng tài khoản nhân viên là một dấu hiệu cần xem lại
+Distinguish:
 
-Một script đồng bộ thường được viết nhanh bằng cách gửi username/password của một nhân viên tới token endpoint. Cách đó gắn công việc máy với vòng đời và quyền của người đó.
+```text
+Session or token-related state at Keycloak
+Application-managed session
+SSO cookie in the browser
+Access tokens accepted by APIs
+```
 
-Các vấn đề có thể gồm:
+An application moving tokens into cookies or local storage still has to solve CSRF, XSS, session lifecycle, and token storage per architecture. Password grant does not make those problems disappear.
 
-- Script dừng khi mật khẩu đổi hoặc tài khoản ngừng sử dụng.
-- Phải tạo ngoại lệ MFA cho tài khoản để script chạy.
-- Quyền script tăng theo những role người đó nhận sau này.
-- Khó phân biệt thao tác của người dùng với tác vụ tự động.
-- Password nằm trong nơi mà nhiều người vận hành có thể đọc.
+### Refresh tokens do not erase the initial exposure
 
-Nếu công việc thực sự hoạt động bằng danh tính dịch vụ, xem xét client credentials và service account có quyền tối thiểu. Credential dịch vụ vẫn cần được bảo vệ và luân chuyển, nhưng có chủ sở hữu cùng vòng đời độc lập với một nhân viên.
+If a refresh token is issued, the app can refresh per policy without collecting the password every time. Yet the password still passed through the app on the first call and may have been leaked or misstored.
 
-Nếu công việc cần hành động thay mặt người dùng, phải thiết kế cơ chế ủy quyền được hỗ trợ. Không thay mọi nhu cầu ủy quyền bằng một password dùng chung.
+Refresh tokens are also sensitive credentials needing protection. Do not treat having refresh as a reason to keep collecting and storing user passwords long-term.
 
-## 12. Chọn phương án thay thế theo ngữ cảnh
+## 11. Automating with Employee Accounts Is a Red Flag
 
-| Ngữ cảnh | Hướng xem xét |
+A sync script is often quickly written by sending an employee's username/password to the token endpoint. That ties machine work to that person's lifecycle and permissions.
+
+Problems may include:
+
+- The script breaks when the password changes or the account is deactivated.
+- MFA exceptions must be carved out for the account so the script can run.
+- Script privileges grow with whatever roles that person later receives.
+- Hard to distinguish human actions from automated tasks.
+- The password sits where multiple operators can read it.
+
+If the work truly operates under a service identity, consider client credentials and a least-privilege service account. Service credentials still need protection and rotation, but have an owner and lifecycle independent of a single employee.
+
+If the work must act on a user's behalf, design a supported delegation mechanism. Do not replace all delegation needs with a shared password.
+
+## 12. Choosing Alternatives by Context
+
+| Context | Direction to consider |
 |---|---|
-| Web có backend | Authorization Code, xác thực client phù hợp và PKCE theo chính sách |
-| SPA thuần trình duyệt | Authorization Code với PKCE, public client và quản lý token phù hợp |
-| Native application | Authorization Code với PKCE và callback theo nền tảng |
-| CLI có thể sử dụng trình duyệt | Code flow phù hợp cho native hoặc phương án thư viện hỗ trợ |
-| Thiết bị/CLI hạn chế tương tác | Device Authorization Grant nếu phù hợp và triển khai hỗ trợ |
-| Tác vụ nền bằng danh tính máy | Client credentials, service account và quyền hẹp |
-| Hành động thay mặt người dùng | Cơ chế ủy quyền hoặc trao đổi token được thiết kế rõ ràng theo khả năng hệ thống |
+| Web app with backend | Authorization Code, suitable client auth, and PKCE per policy |
+| Browser-only SPA | Authorization Code with PKCE, public client, and proper token management |
+| Native application | Authorization Code with PKCE and platform callbacks |
+| CLI able to use browser | Code flow suited to native apps or library-supported approach |
+| Interaction-constrained device/CLI | Device Authorization Grant if appropriate and supported by deployment |
+| Background task under machine identity | Client credentials, service account, and narrow permissions |
+| Acting on behalf of a user | Explicitly designed delegation or token exchange per system capabilities |
 
-Không có một luồng thay thế duy nhất cho mọi client. Điều quyết định là chủ thể, nơi giữ credential, trải nghiệm xác thực và phạm vi API cần gọi.
+There is no single replacement flow for every client. What decides is the subject, where credentials live, the authentication experience, and the API scope to be called.
 
-### Giữ tập trung trải nghiệm xác thực
+### Keep the authentication experience centralized
 
-Nếu muốn giao diện đồng nhất thương hiệu, hãy đánh giá khả năng tùy chỉnh trải nghiệm tại nơi xác thực thay vì phân phối biểu mẫu nhận mật khẩu tới nhiều ứng dụng.
+If you want consistent branding, evaluate customizing the experience at the authentication point rather than distributing password-collection forms to many applications.
 
-Nếu muốn đăng nhập ít bước, tận dụng phiên SSO theo chính sách. Không đánh đổi ràng buộc giao thức và mức xác thực chỉ để tránh một lần điều hướng.
+If you want fewer login steps, leverage SSO sessions per policy. Do not trade away protocol bindings and authentication assurance just to avoid one redirect.
 
-## 13. Nếu còn tích hợp cũ, kiểm soát theo phạm vi cụ thể
+## 13. If Legacy Integrations Remain, Control Them Within Specific Bounds
 
-Một hệ thống có thể cần thời gian chuyển đổi. Trong giai đoạn đó, quyền dùng Direct Access Grants phải có chủ sở hữu và giới hạn rõ ràng.
+A system may need a transition period. During that window, permission to use Direct Access Grants must have clear ownership and limits.
 
-Những việc cần xác định:
+Define:
 
-1. Client nào đang dùng và ứng dụng nào sở hữu.
-2. Nhóm tài khoản nào được phép tham gia theo chính sách có thể thực thi.
-3. Phương thức xác thực thực tế của Direct Grant flow.
-4. Scope, role và audience tối thiểu của token.
-5. Nơi credential đi qua và dữ liệu nào bị log.
-6. Cách giới hạn tốc độ và phát hiện lạm dụng.
-7. Thời hạn, kế hoạch chuyển đổi và điều kiện tắt.
+1. Which client uses it and which application owns it.
+2. Which account groups are permitted under enforceable policy.
+3. The actual authentication methods of the Direct Grant flow.
+4. Minimum token scopes, roles, and audiences.
+5. Where credentials travel and what data gets logged.
+6. How rate limiting and abuse detection work.
+7. Deadline, migration plan, and shutoff criteria.
 
-Không coi việc client nằm trong mạng nội bộ là đủ. Mạng nội bộ vẫn có dependency, máy trạm, pipeline và thành phần có thể bị xâm phạm.
+Do not assume being on an internal network is enough. Internal networks still have dependencies, workstations, pipelines, and components that can be compromised.
 
-### Chỉ bật trên client cần thiết
+### Enable only on clients that need it
 
-Direct Access Grants là khả năng của client tương ứng. Không bật toàn bộ client trong realm chỉ vì một tích hợp cũ cần nó.
+Direct Access Grants is a per-client capability. Do not enable it on every client in the realm just because one legacy integration needs it.
 
-Nếu dùng template hoặc provisioning, kiểm tra template không mặc định mở capability này cho ứng dụng mới. Giá trị thực tế của client phải được đối chiếu, không suy từ tên hoặc lịch sử tạo.
+If using templates or provisioning, check that templates do not enable this capability by default for new apps. Actual client values must be verified, not inferred from names or creation history.
 
-## 14. Giảm nguy cơ thu thập và thử password
+## 14. Reducing Password Collection and Brute-Force Risks
 
-Khi vẫn có đường nhận credential trực tiếp, cần kiểm tra:
+While a direct credential-collection path still exists, check:
 
-- HTTPS và xác minh certificate ở mọi chặng cần thiết.
-- Không đưa credential vào URL.
-- Tắt hoặc che dữ liệu credential trong log, tracing, APM và báo lỗi.
-- Không lưu password trong cache, hàng đợi hoặc bộ nhớ lâu hơn cần thiết theo nền tảng.
-- Giới hạn và phát hiện thử đăng nhập theo cơ chế phù hợp.
-- Cấu hình proxy không làm sai nguồn hoặc làm mọi người bị gộp vào một nguồn một cách ngoài dự kiến.
-- Thông báo lỗi không tiết lộ quá mức trạng thái tài khoản.
+- HTTPS and certificate verification on all required hops.
+- Never put credentials in URLs.
+- Disable or mask credential data in logs, tracing, APM, and error reports.
+- Do not retain passwords in caches, queues, or memory longer than platform-necessary.
+- Limit and detect login attempts via appropriate mechanisms.
+- Configure proxies so source info is not lost or all callers collapsed unexpectedly into one source.
+- Error messages do not over-disclose account status.
 
-### Rate limit không thay thế chính sách luồng
+### Rate limiting does not replace flow policy
 
-Giới hạn tốc độ giảm một số lạm dụng, không làm việc phân phối password tới nhiều ứng dụng trở nên vô hại.
+Rate limits reduce certain abuse; they do not make distributing passwords across multiple apps harmless.
 
-Cũng cần xem rủi ro khóa tài khoản do kẻ khác thử sai. Cơ chế chống brute force phải cân bằng bảo vệ với khả dụng và có quy trình xử lý, không bị tắt hàng loạt để script tránh lỗi.
+Also watch for account lockout risks caused by others guessing passwords. Brute-force protections must balance security with availability and have operational handling, not be disabled wholesale so scripts avoid errors.
 
-Không ghi request chứa password để điều tra lỗi giới hạn; thu thập mã tương quan và kết quả đã được giảm dữ liệu.
+Do not log requests containing passwords to investigate rate-limit errors; collect correlation IDs and minimized outcomes.
 
-## 15. Kiểm tra quyền và phạm vi token
+## 15. Checking Token Permissions and Scope
 
-Nhận password đúng chỉ giải quyết một phần xác thực. API vẫn cần token đúng ngữ cảnh.
+Receiving a valid password only solves part of authentication. APIs still need properly scoped tokens.
 
 ```text
-Issuer tin cậy
-AND token hợp lệ và còn điều kiện sử dụng
-AND audience đúng API
-AND có role/scope/permission cần thiết
-AND chủ thể được phép với tenant và tài nguyên
+Trusted issuer
+AND valid token still meeting usage conditions
+AND audience matching the API
+AND required roles/scopes/permissions
+AND subject authorized for tenant and resource
 ```
 
-Direct Access Grants không tự cho phép quản trị và không nên được dùng để cấp quyền ngoài quy trình. Scope được yêu cầu cũng không tự gán role.
+Direct Access Grants does not automatically grant admin capabilities and must not be used to elevate privileges out of band. Requested scopes also do not automatically assign roles.
 
-Nếu một tích hợp báo token thiếu role, kiểm tra nguồn quyền, Full Scope Allowed, role scope mappings và mapper. Không sửa bằng cách mở thêm grant hoặc cấp role quản trị rộng.
+If an integration reports a token missing roles, check permission sources, Full Scope Allowed, role scope mappings, and mappers. Do not fix it by enabling more grants or granting broad admin roles.
 
-Nếu người dùng vừa bị thu hồi quyền, token cũ có thể còn claim trước đó tùy cách API xác minh và thời hạn. Điều này cần được xử lý theo kiến trúc thu hồi, không riêng gì password grant.
+If a user's permissions were just revoked, old tokens may still hold prior claims depending on how the API verifies and token lifetimes. This must be handled via revocation architecture, not password grant alone.
 
-## 16. Lộ trình chuyển đổi một tích hợp cũ
+## 16. Migration Roadmap for a Legacy Integration
 
-### Bước 1: kiểm kê sử dụng thực tế
+### Step 1: Inventory actual usage
 
-Xác định client, ứng dụng, loại chủ thể, luồng token, scope và API đích. Dùng dữ liệu vận hành không chứa password hoặc token đầy đủ.
+Identify clients, applications, subject types, token flows, scopes, and target APIs. Use operational data without raw passwords or tokens.
 
-Tìm cả script, công cụ hỗ trợ, batch và bộ kiểm thử có thể đang dùng password grant ngoài giao diện chính.
+Look for scripts, support tools, batch jobs, and test suites that may use password grant outside the main UI.
 
-### Bước 2: chọn luồng theo từng nhu cầu
+### Step 2: Select flows by need
 
-Tách đăng nhập người dùng khỏi tác vụ nền. Một ứng dụng có thể cần nhiều client để giữ ranh giới credential và quyền rõ ràng.
+Separate user login from background tasks. One application may need multiple clients to keep credential and permission boundaries clear.
 
-### Bước 3: chuẩn bị callback và chính sách
+### Step 3: Prepare callbacks and policies
 
-Với code flow, cấu hình redirect URI chính xác, PKCE, liên kết giao dịch và xác thực client phù hợp. Với device flow, triển khai xác nhận cùng polling. Với service account, cấp quyền máy riêng.
+For code flow, configure exact redirect URIs, PKCE, transaction binding, and appropriate client auth. For device flow, implement confirmation and polling. For service accounts, assign dedicated machine permissions.
 
-Không chỉ đổi `grant_type` trong một request rồi coi là hoàn tất chuyển đổi.
+Do not merely change `grant_type` in one request and consider migration complete.
 
-### Bước 4: xác minh danh tính và quyền không bị nối sai
+### Step 4: Verify identity and permissions are not mislinked
 
-Kiểm tra cách ứng dụng liên kết tài khoản qua issuer và subject theo cấu hình thực tế, gồm các khả năng subject hoặc mapper khác nhau giữa client.
+Check how the app links accounts via issuer and subject per actual configuration, including possible differing subject formats or mappers across clients.
 
-Không tạo tài khoản mới và nối dữ liệu cũ chỉ vì email trùng nhau. Không chuyển quyền của người dùng sang service account mà không đánh giá lại phạm vi nghiệp vụ.
+Do not create duplicate accounts or merge old data solely because emails match. Do not transfer a user's permissions to a service account without re-evaluating business scope.
 
-### Bước 5: kiểm tra nhóm người dùng đại diện
+### Step 5: Test representative user groups
 
-Thử người có MFA, required actions, đăng nhập broker, nguồn federation và nhiều tenant. Đảm bảo luồng mới đáp ứng chính sách thay vì chỉ chạy cho một tài khoản password đơn giản.
+Test users with MFA, required actions, brokered login, federated sources, and multiple tenants. Ensure the new flow satisfies policy rather than working only for a simple password account.
 
-### Bước 6: tắt đường cũ và kiểm tra bị chặn
+### Step 6: Disable the old path and verify it is blocked
 
-Sau khi ứng dụng không còn phụ thuộc, tắt Direct Access Grants trên đúng client hoặc ngừng client cũ theo kế hoạch. Gửi một yêu cầu password grant thử nghiệm để xác nhận không còn được phát token ngoài hợp đồng.
+Once the application has no remaining dependency, disable Direct Access Grants on that client or retire the old client per plan. Send a test password grant request to confirm tokens are no longer issued outside contract.
 
-### Bước 7: xử lý dữ liệu và credential còn lại
+### Step 7: Clean up remaining data and credentials
 
-Xóa password đã lưu không hợp lệ khỏi cấu hình, kho bí mật không còn cần, script và quy trình vận hành theo chính sách. Nếu có bằng chứng credential từng bị lộ, xử lý luân chuyển hoặc khôi phục tương ứng.
+Remove improperly stored passwords from configs, unneeded secret stores, scripts, and operational procedures per policy. If there is evidence credentials were exposed, rotate or remediate accordingly.
 
-## 17. Tắt grant không đồng nghĩa mọi token cũ đã mất hiệu lực
+## 17. Disabling the Grant Does Not Invalidate All Existing Tokens
 
-Công tắc Direct Access Grants giới hạn một đường cấp token. Những token, refresh token hoặc phiên được tạo trước đó cần được đánh giá riêng.
+The Direct Access Grants switch restricts one token-issuance path. Previously created tokens, refresh tokens, or sessions must be evaluated separately.
 
-Cần xác nhận:
+Confirm:
 
-- Access token cũ còn được API chấp nhận đến khi nào.
-- Refresh có hành vi gì sau thay đổi theo cấu hình và trạng thái phiên.
-- Có offline access được cấp hay không.
-- Phiên ứng dụng có còn cho truy cập không.
-- Credential client cũ cần được thu hồi hay luân chuyển thế nào.
+- Until when old access tokens will still be accepted by APIs.
+- How refresh behaves after the change per configuration and session state.
+- Whether offline access was granted.
+- Whether application sessions still allow access.
+- How old client credentials need to be revoked or rotated.
 
-Không mặc định tắt grant sẽ ngay lập tức kết thúc mọi dạng truy cập. Nếu có yêu cầu thu hồi nhanh, phối hợp phiên, token và nơi thực thi quyền theo kế hoạch.
+Do not assume disabling the grant immediately ends all existing access. If rapid revocation is required, coordinate sessions, tokens, and enforcement points per plan.
 
-Ngược lại, không cần xóa toàn bộ người dùng chỉ để ngừng một capability trên một client. Tác động nên đúng phạm vi tích hợp và credential liên quan.
+Conversely, you do not need to delete all users just to turn off a capability on one client. Impact should stay scoped to the relevant integration and credentials.
 
-## 18. Ma trận kiểm tra
+## 18. Verification Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Client không được bật Direct Access Grants | Không nhận token theo password grant |
-| Confidential client sai credential | Không xác thực được danh tính client |
-| Người dùng sai password | Bị từ chối và được ghi nhận an toàn |
-| Người dùng bị vô hiệu hóa | Không được xác thực mới qua đường này |
-| Người có MFA bắt buộc | Mọi đường đang cho phép phải đáp ứng chính sách tương ứng |
-| Người có required actions | Không bỏ điều kiện chỉ để cấp token |
-| Người chỉ đăng nhập broker | Không giả định có password cục bộ |
-| Nguồn federation | Kiểm tra khả năng xác thực và chính sách provider thực tế |
-| Token đúng nhưng thiếu role/audience | API vẫn từ chối theo hợp đồng |
-| Cố thử password hàng loạt | Giới hạn và phát hiện hoạt động đúng, không log password |
-| Luồng thay thế | Người dùng hợp lệ hoàn tất chính sách, kể cả MFA và bước tiếp nhận |
-| Sau khi tắt grant | Không phát hành mới qua đường cũ; kiểm tra truy cập đã tồn tại riêng |
+| Client without Direct Access Grants enabled | Does not receive tokens via password grant |
+| Confidential client with wrong credential | Fails to authenticate client identity |
+| User with wrong password | Rejected and logged safely |
+| Disabled user | Cannot authenticate anew via this path |
+| User requiring MFA | All permitted paths satisfy corresponding policy |
+| User with required actions | Conditions are not bypassed just to issue tokens |
+| Broker-only user | Do not assume a local password exists |
+| Federated source | Verify actual authentication support and provider policy |
+| Valid token missing role/audience | API still rejects per contract |
+| Bulk password guessing attempt | Rate limiting and detection work properly without logging passwords |
+| Replacement flow | Valid users complete policy, including MFA and onboarding steps |
+| After disabling grant | No new issuance via old path; check existing access separately |
 
-Dùng tài khoản và dữ liệu thử nghiệm. Không đưa password thật của người dùng sản xuất vào công cụ kiểm tra hoặc script chia sẻ.
+Use test accounts and test data. Do not put real production user passwords into test tools or shared scripts.
 
-Kiểm tra cả hệ thống quan sát để xác nhận request body, Authorization header và token không bị lưu ngoài ý muốn.
+Check observability systems too to confirm request bodies, Authorization headers, and tokens are not inadvertently stored.
 
-## 19. Quan sát và xử lý sự cố
+## 19. Observability and Incident Handling
 
-Dữ liệu vận hành hữu ích gồm client, giai đoạn lỗi, mã tương quan, thời điểm, nguồn theo chính sách và kết quả xác thực. Không cần mật khẩu để biết một client đang dùng grant không được cho phép hoặc đang gặp nhiều lỗi.
+Useful operational data includes client, failure stage, correlation ID, timestamp, policy-permitted source info, and authentication outcome. You do not need the password to know a client is using a disallowed grant or hitting repeated errors.
 
-Các dấu hiệu cần xem xét:
+Signals to watch for:
 
-- Password grant xuất hiện trên client không có nhu cầu đã biết.
-- Lỗi đăng nhập tăng đột biến từ một nguồn hoặc phân bố bất thường.
-- Script tiếp tục dùng tài khoản nhân viên đã đổi trạng thái.
-- Nhiều lỗi required actions sau một thay đổi chính sách.
-- Token được cấp với scope hoặc audience ngoài hợp đồng.
-- Log hoặc báo lỗi vô tình chứa credential.
+- Password grant appearing on clients with no known need.
+- Login failures spiking from a source or showing anomalous patterns.
+- Scripts continuing to use employee accounts whose status changed.
+- Frequent required-action errors after a policy change.
+- Tokens issued with out-of-contract scopes or audiences.
+- Logs or error reports accidentally containing credentials.
 
-Nếu phát hiện lộ password, chỉ tắt grant có thể chưa đủ vì password có thể còn dùng ở đường đăng nhập khác. Cần xử lý credential người dùng, phiên và phạm vi truy cập theo bằng chứng thực tế.
+If password exposure is discovered, disabling the grant alone may not suffice because the password may still work on other login paths. Handle user credentials, sessions, and access scope based on actual evidence.
 
-Nếu credential client bị lộ, đánh giá riêng các khả năng mà client đó đang bật. Không coi luân chuyển password người dùng là đã giải quyết credential client và ngược lại.
+If a client credential is leaked, assess all capabilities enabled on that client separately. Do not treat rotating user passwords as resolving a client credential leak or vice versa.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| Chỉ dùng HTTPS là ứng dụng không thể làm lộ password | Giảm nơi tiếp nhận credential và bảo vệ mọi thành phần còn liên quan |
-| Có client secret thì người dùng được bảo vệ hoàn toàn | Phân biệt danh tính client và credential người dùng |
-| Direct grants không thể có bất kỳ OTP nào | Đánh giá cấu hình thật, đồng thời không suy thành hỗ trợ mọi MFA |
-| Browser flow có MFA nên mọi grant đều có cùng mức xác thực | Kiểm tra từng đường đang bật |
-| Bỏ required actions để API đăng nhập chạy | Chọn luồng hoàn tất được chính sách |
-| Tài khoản broker luôn có password Keycloak | Xác định nguồn quản lý credential thực tế |
-| Script dùng tài khoản nhân viên là danh tính máy | Chọn service account hoặc ủy quyền phù hợp |
-| Refresh token làm lần thu password đầu an toàn | Xử lý cả password đã đi qua và credential làm mới |
-| Mở password grant cho mọi client để thử nghiệm | Chỉ bật trong phạm vi có chủ sở hữu và kế hoạch chuyển đổi |
-| Tắt grant là thu hồi hết token | Kiểm tra token, phiên và credential đã tồn tại riêng |
+| Using HTTPS means the app cannot leak passwords | Reduce credential-entry surfaces and protect all remaining components |
+| Having a client secret fully protects users | Separate client identity from user credentials |
+| Direct grants can never support any OTP | Evaluate real configuration while not assuming support for all MFA |
+| Browser flow has MFA so every grant has the same assurance | Check every enabled path individually |
+| Skipping required actions so API login works | Choose a flow that completes policy |
+| Broker accounts always have a Keycloak password | Identify the actual credential management source |
+| A script using an employee account is a machine identity | Choose a service account or proper delegation |
+| Refresh tokens make initial password collection safe | Address both passing passwords and refresh credentials |
+| Enabling password grant on all clients for testing | Enable only within an owned scope and migration plan |
+| Disabling the grant revokes all tokens | Check existing tokens, sessions, and credentials separately |
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Khi ứng dụng nhận password, ranh giới tin cậy thay đổi thế nào so với code flow?
-2. Những thành phần nào có thể vô tình lưu credential dù kết nối dùng HTTPS?
-3. Client authentication giải quyết vấn đề gì khác với xác thực người dùng?
-4. Vì sao không nên khẳng định Direct Access Grants tuyệt đối không có OTP, nhưng cũng không nên xem nó tương đương Browser flow?
-5. Tài khoản có required actions cần được xử lý thế nào thay vì bỏ điều kiện?
-6. Broker và federation có khác biệt gì khi ứng dụng cố dùng username/password trực tiếp?
-7. Khi nào công việc nền nên có service account riêng?
-8. Chuyển từ password grant sang code flow cần thay những phần nào ngoài tham số request?
-9. Sau khi tắt Direct Access Grants, những dạng truy cập nào vẫn cần kiểm tra?
-10. Nếu password đã bị ghi vào log, vì sao chỉ tắt capability chưa đủ xử lý sự cố?
+1. When an application collects passwords, how does the trust boundary change compared to code flow?
+2. Which components can accidentally store credentials even when the connection uses HTTPS?
+3. What problem does client authentication solve differently from user authentication?
+4. Why should you neither claim Direct Access Grants never has OTP nor treat it as equivalent to the Browser flow?
+5. How should accounts with required actions be handled instead of dropping conditions?
+6. How do brokering and federation differ when an application tries to send username/password directly?
+7. When should a background task have its own service account?
+8. Migrating from password grant to code flow requires changing what besides request parameters?
+9. After disabling Direct Access Grants, which forms of access still need checking?
+10. If a password was written to logs, why is turning off the capability alone insufficient to resolve the incident?
 
-Direct Access Grants làm ứng dụng trở thành nơi tiếp nhận mật khẩu và kéo thêm trách nhiệm bảo vệ credential vào từng tích hợp. Với nhu cầu mới, chọn luồng để người dùng xác thực ở nơi được quản lý tập trung hoặc chọn danh tính máy đúng mục đích. Với phụ thuộc cũ, giới hạn client và quyền, giữ nguyên chính sách xác thực và chuyển đổi có kiểm tra đến một mô hình không cần ứng dụng nhận password người dùng.
+Direct Access Grants turns the application into a password-collection point and pulls credential-protection responsibility into every integration. For new needs, choose a flow where users authenticate at a centrally managed place or choose a dedicated machine identity. For legacy dependencies, restrict clients and permissions, preserve authentication policies, and run a verified migration to a model where applications do not collect user passwords.

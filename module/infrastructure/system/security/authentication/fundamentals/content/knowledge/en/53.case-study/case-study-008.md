@@ -1,675 +1,675 @@
-# Case account takeover
+# Account Takeover Case Study
 
-**Account takeover (ATO)** là tình huống một người không được phép giành quyền kiểm soát tài khoản của người khác và sử dụng tài khoản đó như chủ tài khoản hợp lệ. Một vụ ATO có thể bắt đầu từ password bị tái sử dụng, phishing, MFA fatigue, thiết bị bị mất, session/token bị đánh cắp, recovery process bị lạm dụng hoặc identity provider bị liên kết trái phép. Vì vậy, điều tra ATO không thể chỉ hỏi “password có đúng không?”; cần dựng lại toàn bộ vòng đời xác thực, phiên, credential, recovery và hành động được thực hiện sau khi đăng nhập.
+**Account takeover (ATO)** occurs when an unauthorized party gains control over someone else's account and uses it as the legitimate owner. An ATO can start from a reused password, phishing, MFA fatigue, a lost device, stolen sessions/tokens, abused recovery processes, or an unauthorized identity provider link. Consequently, investigating an ATO cannot stop at asking "was the password right?"; investigators must reconstruct the entire lifecycle of authentication, sessions, credentials, recovery, and post-login actions.
 
-Case study này mô phỏng một sự cố tại StudyHub, một nền tảng học trực tuyến có web app, mobile app, passkey, password, MFA, OAuth/OIDC, refresh token rotation và account recovery. Một giảng viên báo rằng có người thay đổi thông tin liên hệ, tải tài liệu lớp học và thêm một phương thức đăng nhập mà họ không nhận ra. Nhóm bảo mật phải xác định cách tài khoản bị chiếm, giới hạn tác động, khôi phục quyền kiểm soát và loại bỏ nguyên nhân gốc.
+This case study simulates an incident at StudyHub, an online learning platform featuring a web app, mobile app, passkeys, passwords, MFA, OAuth/OIDC, refresh token rotation, and account recovery. An instructor reports that someone changed their contact information, downloaded class materials, and added an unrecognized login method. The security team must determine how the account was compromised, contain the impact, restore control, and eliminate the root causes.
 
-Đây là tình huống giả định phục vụ học tập. Các mốc thời gian, số liệu, tên dịch vụ và account reference đều là dữ liệu minh họa, không mô tả một sự cố có thật. Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, giúp người học hiểu credential, password, MFA, passkey, certificate, token, session, identity linking và account recovery; đồng thời mô hình hóa trust boundary, chống phishing/replay và thiết kế authentication flow an toàn. Trong chương **Case study**, bài này tập trung vào một vụ account takeover từ tín hiệu ban đầu đến điều tra, containment, recovery và phòng ngừa tái diễn.
+This is a fictional learning scenario. Timestamps, figures, service names, and account references are illustrative data and do not describe a real incident. The lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, helping learners understand credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery; as well as modeling trust boundaries, defending against phishing/replay, and designing secure authentication flows. Within the **Case study** chapter, this article follows an account takeover from initial signals through investigation, containment, recovery, and recurrence prevention.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi phân tích case, người học có thể:
+After analyzing the case, learners will be able to:
 
-1. Dựng timeline từ authentication event, session event, token event, recovery event và audit record.
-2. Phân biệt dấu hiệu, bằng chứng xác nhận và giả thuyết chưa được kiểm chứng.
-3. Xác định trust boundary bị vượt qua và credential/session nào có thể đã bị lộ.
-4. Phân tích cách password, MFA, passkey, OAuth/OIDC, refresh token và recovery tương tác trong một vụ ATO.
-5. Xác định hành động của attacker sau khi chiếm session và mức tác động đến dữ liệu/quyền.
-6. Chọn containment theo phạm vi: session, token family, credential, identity link, account và device.
-7. Khôi phục tài khoản với assurance phù hợp mà không dựa vào kênh liên hệ có thể đã bị chiếm.
-8. Thiết kế notification, support workflow và communication an toàn cho chủ tài khoản.
-9. Đề xuất remediation kỹ thuật, vận hành và UX có thể đo lường.
-10. Xây dựng bộ test chứng minh đường tấn công bị chặn và credential cũ không thể được dùng lại.
+1. Build a timeline from authentication events, session events, token events, recovery events, and audit records.
+2. Distinguish indicators, confirmed evidence, and unverified hypotheses.
+3. Identify breached trust boundaries and potentially exposed credentials/sessions.
+4. Analyze how passwords, MFA, passkeys, OAuth/OIDC, refresh tokens, and recovery interact in an ATO.
+5. Determine attacker actions after session compromise and data/permission impact.
+6. Select scoped containment: sessions, token families, credentials, identity links, accounts, and devices.
+7. Recover accounts at appropriate assurance without relying on potentially compromised contact channels.
+8. Design secure notifications, support workflows, and communications for account owners.
+9. Propose measurable technical, operational, and UX remediations.
+10. Build a test suite proving the attack path is blocked and old credentials can no longer be used.
 
-## 2. Bối cảnh hệ thống StudyHub
+## 2. StudyHub System Context
 
-StudyHub cung cấp khóa học, lớp trực tuyến, bài tập và kho tài liệu cho học viên/giảng viên. Một tài khoản có thể đăng nhập từ web và mobile, liên kết với một external identity provider và đăng ký nhiều authenticator.
+StudyHub delivers courses, online classes, assignments, and document repositories for learners and instructors. An account can log in from web and mobile, link to an external identity provider, and enroll multiple authenticators.
 
-### 2.1. Thành phần liên quan
+### 2.1. Involved Components
 
-| Thành phần | Vai trò | Dữ liệu hoặc quyết định quan trọng |
+| Component | Role | Critical Data or Decisions |
 | --- | --- | --- |
-| Web App | UI đăng nhập và quản lý tài khoản | Session cookie, CSRF transaction, redirect state. |
-| Mobile App | Đăng nhập và truy cập nội dung trên điện thoại | Access token, refresh token, OS secure storage. |
-| Identity Service | Điều phối authentication | Password verification, MFA policy, account state. |
-| Credential Store | Lưu verifier và credential metadata | Password hash, passkey public key, factor reference. |
-| MFA Service | TOTP và push challenge | Challenge state, factor status, attempt limits. |
-| Authorization Server | OAuth/OIDC và token lifecycle | Authorization code, access/refresh token, grant. |
-| Session Store | Quản lý web sessions và revoke | Session reference, expiry, revoked state. |
-| Recovery Service | Khôi phục tài khoản | Recovery transaction, proof, cooldown. |
-| Identity Link Service | Liên kết external identity | Issuer, subject reference, linking state. |
-| Risk Engine | Đánh giá tín hiệu bất thường | Risk decision, step-up/deny signal. |
-| Audit Pipeline | Thu thập authentication/security event | Actor, subject, outcome, correlation và timestamp. |
-| Course API | Cấp quyền truy cập tài liệu/lớp học | Authorization theo role, tenant và resource. |
-| Notification Service | Gửi cảnh báo bảo mật | Email/push đã xác minh, delivery status. |
+| Web App | Login and account management UI | Session cookies, CSRF transactions, redirect states. |
+| Mobile App | Mobile login and content access | Access tokens, refresh tokens, OS secure storage. |
+| Identity Service | Orchestrates authentication | Password verification, MFA policy, account state. |
+| Credential Store | Stores verifiers and credential metadata | Password hashes, passkey public keys, factor references. |
+| MFA Service | TOTP and push challenges | Challenge state, factor status, attempt limits. |
+| Authorization Server | OAuth/OIDC and token lifecycle | Authorization codes, access/refresh tokens, grants. |
+| Session Store | Manages web sessions and revocation | Session references, expiry, revoked state. |
+| Recovery Service | Account recovery | Recovery transactions, proofs, cooldowns. |
+| Identity Link Service | External identity linking | Issuer, subject reference, linking state. |
+| Risk Engine | Evaluates anomalous signals | Risk decisions, step-up/deny signals. |
+| Audit Pipeline | Collects authentication/security events | Actor, subject, outcome, correlation, and timestamp. |
+| Course API | Authorizes access to materials/classes | Authorization by role, tenant, and resource. |
+| Notification Service | Sends security alerts | Verified email/push, delivery status. |
 
-### 2.2. Authentication flow bình thường
+### 2.2. Normal Authentication Flows
 
-Người dùng có thể:
-- Đăng nhập bằng password rồi hoàn tất MFA nếu policy yêu cầu.
-- Đăng nhập bằng passkey đã đăng ký.
-- Dùng OIDC SSO qua issuer đã cấu hình.
-- Nhận web session cookie hoặc mobile access/refresh token.
-- Thêm hoặc gỡ authenticator sau re-authentication/step-up.
-- Khôi phục tài khoản qua recovery factor đã đăng ký và quy trình kiểm soát.
+Users can:
+- Log in with a password and complete MFA if required by policy.
+- Log in using an enrolled passkey.
+- Use OIDC SSO via a configured issuer.
+- Receive web session cookies or mobile access/refresh tokens.
+- Add or remove authenticators after re-authentication/step-up.
+- Recover accounts via enrolled recovery factors and controlled workflows.
 
-Web app sử dụng session cookie có Secure, HttpOnly và SameSite theo flow. Mobile app lưu refresh token trong secure storage của hệ điều hành. Refresh token rotation được bật; reuse detection có thể revoke token family. Passkey server-side chỉ lưu credential ID, public key và metadata. Password được lưu dưới dạng password verifier bằng password hashing chuyên dụng.
+The web app uses session cookies with `Secure`, `HttpOnly`, and `SameSite` per flow. The mobile app stores refresh tokens in OS secure storage. Refresh token rotation is enabled; reuse detection can revoke token families. Passkeys store only credential IDs, public keys, and metadata server-side. Passwords are stored as password verifiers using purpose-built password hashing.
 
-### 2.3. Tài sản cần bảo vệ
+### 2.3. Assets to Protect
 
-- Quyền truy cập tài khoản và nội dung cá nhân.
-- Quyền giảng viên quản lý lớp, điểm và tài liệu.
-- Thông tin liên hệ và recovery factor.
-- Password verifier, TOTP seed, passkey public key và credential metadata.
-- Session cookie, access token, refresh token và token family.
-- Identity link tới external IdP.
-- Audit event và bằng chứng điều tra.
-- Quyền quản trị tenant và thay đổi authentication policy.
+- Account access and personal content.
+- Instructor privileges for managing classes, grades, and materials.
+- Contact details and recovery factors.
+- Password verifiers, TOTP seeds, passkey public keys, and credential metadata.
+- Session cookies, access tokens, refresh tokens, and token families.
+- Identity links to external IdPs.
+- Audit events and investigative evidence.
+- Tenant administration rights and authentication policy modifications.
 
-## 3. Sự cố được báo cáo
+## 3. Reported Incident
 
-Lúc 09:12 giờ địa phương, một giảng viên liên hệ support: họ không thể đăng nhập bằng password quen thuộc, nhận email báo thay đổi recovery email và thấy một thiết bị mới trong danh sách tài khoản. Họ nói không thực hiện những thay đổi đó. Trước đó khoảng một giờ, họ nhận nhiều push notification yêu cầu phê duyệt đăng nhập nhưng đã từ chối.
+At 09:12 local time, an instructor contacts support: they cannot log in with their familiar password, received an email reporting a recovery email change, and noticed an unfamiliar device in their account list. They state they did not make those changes. Roughly an hour earlier, they received multiple push notifications requesting login approval and rejected them.
 
-Support xác minh người báo cáo qua quy trình hiện có, mở incident mức độ cao và chuyển Security Operations. Tài khoản được xác định có quyền truy cập nhiều lớp học và tài liệu nội bộ. Nhóm phản ứng phải trả lời:
+Support verifies the reporter via existing procedures, opens a high-severity incident, and escalates to Security Operations. The account is confirmed to have access to multiple classes and internal materials. The response team must answer:
 
-- Có phải tài khoản đã bị chiếm thật hay chỉ là nhầm lẫn do đổi thiết bị?
-- Attacker đã vượt qua password, MFA, recovery hay session boundary?
-- Có authenticator hoặc external identity mới được liên kết không?
-- Session/token nào còn hoạt động?
-- Dữ liệu nào đã được xem, tải hoặc thay đổi?
-- Có tài khoản khác bị ảnh hưởng bởi cùng chiến dịch không?
+- Was the account genuinely compromised, or was it confusion from switching devices?
+- Did the attacker bypass password, MFA, recovery, or session boundaries?
+- Were new authenticators or external identities linked?
+- Which sessions/tokens remain active?
+- Which data was viewed, downloaded, or modified?
+- Are other accounts affected by the same campaign?
 
-### 3.1. Thông tin ban đầu
+### 3.1. Initial Details
 
-| Thuộc tính | Giá trị giả định |
+| Attribute | Fictional Value |
 | --- | --- |
-| Account reference | acct_73A19 |
+| Account reference | `acct_73A19` |
 | Role | Instructor |
-| Tenant | studyhub-partner-04 |
+| Tenant | `studyhub-partner-04` |
 | Report time | 09:12 ICT |
 | First suspicious signal | 08:03 ICT |
-| Known devices | Laptop cá nhân và điện thoại đã đăng ký |
-| Known authenticators | Password, TOTP, một passkey |
-| New factor reported | Push-capable mobile installation chưa nhận diện |
-| Sensitive changes | Recovery email đổi; external identity link mới |
-| Business impact | Có thể truy cập tài liệu và dữ liệu lớp học |
+| Known devices | Personal laptop and enrolled phone |
+| Known authenticators | Password, TOTP, one passkey |
+| New factor reported | Unrecognized push-capable mobile installation |
+| Sensitive changes | Recovery email changed; new external identity link |
+| Business impact | Potential access to class materials and data |
 
-Các giá trị trên chỉ giúp người học theo dõi case. Không sử dụng chúng như định dạng ID production.
+The values above are only to help learners follow the case. Never use them as production ID formats.
 
-## 4. Dữ kiện điều tra và timeline
+## 4. Investigation Evidence and Timeline
 
-Nhóm điều tra thu thập authentication events, token/session records, account audit, notification delivery và Course API audit. Các nguồn được lưu read-only trong incident evidence store; raw password, OTP, cookie và token không được sao chép vào ticket.
+Investigators collect authentication events, token/session records, account audits, notification deliveries, and Course API audits. Sources are preserved read-only in an incident evidence store; raw passwords, OTPs, cookies, and tokens are never copied into tickets.
 
-### 4.1. Timeline đã chuẩn hóa
+### 4.1. Normalized Timeline
 
-| Thời gian ICT | Event | Kết quả ghi nhận | Mức độ chắc chắn |
+| Time ICT | Event | Recorded Outcome | Confidence Level |
 | --- | --- | --- | --- |
-| 07:48 | Login failures trên nhiều account | Một nhóm source thử nhiều cặp account/password; có account bị thử nhiều lần | Đã xác nhận |
-| 07:56 | Login failure của acct_73A19 | Password verification thất bại nhiều lần | Đã xác nhận |
-| 08:01 | Password login của acct_73A19 | Password verification success từ browser context chưa thấy trước đó | Đã xác nhận |
-| 08:02 | Push MFA challenge issued | Nhiều challenge trong thời gian ngắn | Đã xác nhận |
-| 08:03 | Push challenge denied/timeout | Có nhiều lần deny/timeout, không phải success | Đã xác nhận |
-| 08:05 | MFA challenge success | Một challenge được chấp nhận; nguồn client mới | Đã xác nhận |
-| 08:06 | Session created | Web session mới được tạo | Đã xác nhận |
-| 08:09 | Recovery email changed | Địa chỉ recovery thay đổi qua account settings | Đã xác nhận |
-| 08:11 | External identity linked | Một issuer/subject reference mới được liên kết | Đã xác nhận |
-| 08:14 | Passkey enrollment started | Enrollment transaction được tạo | Đã xác nhận |
-| 08:15 | Passkey enrollment completed | Credential mới active | Đã xác nhận |
-| 08:19 | Refresh token rotated | Mobile client nhận token mới trong một token family | Đã xác nhận |
-| 08:26 | Course API access | Tài liệu của ba lớp được đọc/tải | Đã xác nhận |
-| 08:41 | Notification delivered | Cảnh báo recovery email và authenticator mới được gửi | Đã xác nhận |
-| 09:12 | User report | Chủ tài khoản báo không thực hiện thay đổi | Đã xác nhận |
-| 09:18 | Incident declared | Security Operations bắt đầu containment | Đã xác nhận |
+| 07:48 | Login failures across multiple accounts | A group of sources tries many account/password pairs; some accounts targeted repeatedly | Confirmed |
+| 07:56 | Login failure on `acct_73A19` | Password verification failed multiple times | Confirmed |
+| 08:01 | Password login on `acct_73A19` | Password verification succeeded from a previously unseen browser context | Confirmed |
+| 08:02 | Push MFA challenges issued | Multiple challenges in a short period | Confirmed |
+| 08:03 | Push challenges denied/timed out | Multiple denies/timeouts, no success | Confirmed |
+| 08:05 | MFA challenge succeeded | One challenge accepted; new client source | Confirmed |
+| 08:06 | Session created | New web session established | Confirmed |
+| 08:09 | Recovery email changed | Recovery address updated via account settings | Confirmed |
+| 08:11 | External identity linked | A new issuer/subject reference linked | Confirmed |
+| 08:14 | Passkey enrollment started | Enrollment transaction created | Confirmed |
+| 08:15 | Passkey enrollment completed | New credential active | Confirmed |
+| 08:19 | Refresh token rotated | Mobile client received new token within a token family | Confirmed |
+| 08:26 | Course API access | Materials from three classes read/downloaded | Confirmed |
+| 08:41 | Notifications delivered | Alerts for recovery email and new authenticator sent | Confirmed |
+| 09:12 | User report | Account owner reports unauthorized changes | Confirmed |
+| 09:18 | Incident declared | Security Operations begins containment | Confirmed |
 
-### 4.2. Dữ kiện không được diễn giải quá mức
+### 4.2. Evidence Not to Over-Interpret
 
-- Một IP hoặc geolocation mới không chứng minh attacker; người dùng có thể dùng VPN, mạng di động hoặc đi du lịch.
-- Một browser fingerprint khác không phải bằng chứng danh tính.
-- Push challenge success chứng minh challenge đã được chấp nhận theo protocol, không chứng minh chủ tài khoản là người chấp nhận.
-- Password verification success không chứng minh toàn bộ authentication flow hợp lệ nếu MFA hoặc risk policy có lỗi.
-- Passkey enrollment thành công chứng minh server đã nhận proof hợp lệ cho transaction đó; nó không chứng minh người khởi tạo là chủ tài khoản hợp pháp nếu session trước đó đã bị chiếm.
-- Email notification đã được gửi không chứng minh người dùng đã đọc hoặc kiểm soát mailbox nhận thông báo.
-- API read event cho thấy dữ liệu được truy cập; không tự động chứng minh dữ liệu đã bị phát tán ra ngoài.
+- A new IP or geolocation does not prove an attacker; users may use VPNs, mobile networks, or travel.
+- A different browser fingerprint is not proof of identity.
+- Push challenge success proves a challenge was accepted per protocol, not that the legitimate owner accepted it.
+- Password verification success does not prove the overall authentication flow was valid if MFA or risk policies have flaws.
+- Successful passkey enrollment proves the server received valid proof for that transaction; it does not prove the initiator was the legitimate owner if the preceding session was compromised.
+- Email notification sent does not prove the user read it or controls the receiving mailbox.
+- API read events show data was accessed; they do not automatically prove data was exfiltrated externally.
 
-## 5. Dựng lại attack path
+## 5. Reconstructing the Attack Path
 
-Từ các dữ kiện hiện có, nhóm điều tra xây dựng giả thuyết chính: attacker có được password của nạn nhân, sau đó gây áp lực bằng nhiều push challenge. Một challenge được chấp nhận, có thể do người dùng nhầm lẫn hoặc do thiết bị/session notification bị lạm dụng. Khi có session, attacker thay recovery email, liên kết external identity và thêm passkey của họ để duy trì quyền truy cập. Sau đó attacker sử dụng session/token hợp lệ để đọc tài liệu.
+From available evidence, investigators build the primary hypothesis: the attacker obtained the victim's password, then applied pressure via multiple push challenges. One challenge was accepted, potentially due to user confusion or abused notification device/session state. Once holding a session, the attacker changed the recovery email, linked an external identity, and enrolled their own passkey to maintain persistence. Afterward, the attacker used valid sessions/tokens to access materials.
 
-Giả thuyết này phù hợp timeline nhưng vẫn cần kiểm tra thêm nguồn password exposure, thiết bị đã chấp nhận push, context của MFA transaction và nguồn identity link.
+This hypothesis fits the timeline but still requires verifying the password exposure source, which device accepted the push, MFA transaction context, and the identity link origin.
 
 ~~~mermaid
 flowchart TD
-    A[Password bị lộ hoặc tái sử dụng] --> B[Password login thành công]
-    B --> C[Nhiều push challenge]
-    C --> D[Một challenge được chấp nhận]
-    D --> E[Session hợp lệ được tạo]
-    E --> F[Recovery email bị thay đổi]
-    F --> G[External identity được liên kết]
-    G --> H[Passkey mới được enroll]
-    H --> I[Refresh token/session tiếp tục hoạt động]
-    I --> J[Course API truy cập tài liệu]
-    J --> K[Chủ tài khoản phát hiện và báo cáo]
+    A[Leaked or reused password] --> B[Password login succeeds]
+    B --> C[Multiple push challenges]
+    C --> D[One challenge accepted]
+    D --> E[Valid session created]
+    E --> F[Recovery email changed]
+    F --> G[External identity linked]
+    G --> H[New passkey enrolled]
+    H --> I[Refresh token/session stays active]
+    I --> J[Course API accesses materials]
+    J --> K[Account owner detects and reports]
 ~~~
 
-### 5.1. Giai đoạn 1 — Credential exposure
+### 5.1. Stage 1 — Credential Exposure
 
-Các login failure trước đó có thể liên quan credential stuffing hoặc một chiến dịch thử password. Một lần password verification success sau chuỗi failure là tín hiệu đáng điều tra, đặc biệt khi context client mới.
+Earlier login failures may relate to credential stuffing or a password-guessing campaign. A successful password verification following a burst of failures is an investigative signal, especially from a new client context.
 
-Những khả năng cần kiểm tra:
-- Password bị tái sử dụng từ một dịch vụ khác đã bị lộ.
-- Người dùng nhập password vào trang phishing.
-- Malware hoặc extension độc hại thu thập credential.
-- Password được chia sẻ hoặc lưu trên thiết bị không an toàn.
-- Attacker đoán được password yếu.
+Possibilities to check:
+- Password reused from another breached service.
+- User entered password into a phishing site.
+- Malware or malicious browser extension harvested credentials.
+- Password shared or stored on an insecure device.
+- Attacker guessed a weak password.
 
-Không kết luận nguồn lộ chỉ dựa trên login event. Cần xem telemetry chiến dịch, threat intelligence phù hợp, user report và các dấu hiệu endpoint/mailbox nếu có.
+Do not conclude the leak source solely from login events. Review campaign telemetry, appropriate threat intelligence, user reports, and endpoint/mailbox indicators if available.
 
-### 5.2. Giai đoạn 2 — MFA approval
+### 5.2. Stage 2 — MFA Approval
 
-Push MFA có nhiều challenge liên tiếp. Người dùng có thể bị mệt mỏi và chấp nhận một yêu cầu để thông báo dừng lại. Đây là dạng MFA fatigue. Cũng cần kiểm tra khả năng notification bị chuyển tiếp, thiết bị nhận push bị chiếm hoặc challenge binding không đủ chặt.
+Push MFA saw consecutive challenges. The user may have grown fatigued and approved a prompt to make notifications stop—classic MFA fatigue. Also investigate whether notifications were relayed, the push-receiving device was compromised, or challenge binding was weak.
 
-Một push approval an toàn phải:
-- Gắn với đúng login transaction và challenge.
-- Có expiry, nonce và replay protection.
-- Hiển thị context đủ để người dùng nhận biết yêu cầu bất thường.
-- Dùng number matching hoặc transaction detail khi phù hợp.
-- Có rate limit/cooldown và giới hạn số challenge.
-- Ghi nhận deny, timeout và approve thành event riêng.
+A secure push approval must:
+- Bind to the exact login transaction and challenge.
+- Enforce expiry, nonce, and replay protection.
+- Display enough context for users to recognize anomalous requests.
+- Use number matching or transaction details where appropriate.
+- Enforce rate limits/cooldowns and challenge caps.
+- Record `deny`, `timeout`, and `approve` as distinct events.
 
-Không nên suy ra “MFA đã được dùng nên ATO không thể xảy ra”. MFA là một lớp kiểm soát; enrollment, recovery, push UX và session lifecycle cũng phải an toàn.
+Never assume "MFA was used, so ATO is impossible." MFA is one control layer; enrollment, recovery, push UX, and session lifecycle must also be secure.
 
-### 5.3. Giai đoạn 3 — Session takeover và persistence
+### 5.3. Stage 3 — Session Takeover and Persistence
 
-Sau khi MFA hoàn tất, session mới được tạo. Attacker sử dụng quyền trong session để thay recovery email, link external identity và enroll passkey. Các thay đổi này biến một lần đăng nhập trái phép thành khả năng duy trì truy cập lâu dài.
+Once MFA completed, a new session was issued. The attacker used session privileges to change the recovery email, link an external identity, and enroll a passkey. These modifications turned a single unauthorized login into durable access.
 
-Các câu hỏi quan trọng:
-- Những hành động này có yêu cầu step-up gần thời điểm thực hiện không?
-- Step-up có dùng factor độc lập đã đăng ký trước incident không?
-- Proof có gắn với từng transaction hay có thể tái sử dụng?
-- Có cảnh báo qua kênh liên hệ đã xác minh trước đó không?
-- Có cooldown cho recovery contact hoặc factor mới không?
-- Session có được rotate sau thay đổi credential không?
-- Token family cũ có bị revoke khi recovery email, factor hoặc identity link thay đổi không?
+Critical questions:
+- Did these actions require fresh step-up close to execution?
+- Did step-up require an independent factor enrolled prior to the incident?
+- Was the proof transaction-bound or reusable?
+- Were alerts sent to previously verified contact channels?
+- Was there a cooldown for new recovery contacts or factors?
+- Were sessions rotated after credential changes?
+- Were old token families revoked when recovery email, factors, or identity links changed?
 
-### 5.4. Giai đoạn 4 — Token và dữ liệu
+### 5.4. Stage 4 — Tokens and Data
 
-Refresh token rotation ghi nhận một lần rotate sau các thay đổi tài khoản. Điều tra cần xác định:
-- Token family thuộc client nào.
-- Refresh request diễn ra trước hay sau factor changes.
-- Có token reuse hoặc session concurrency bất thường không.
-- Refresh token có được lưu trong secure storage của mobile app không.
-- API access được authorize theo role/resource hiện hành hay chỉ dựa vào session.
-- Các hành động read/download nào đã xảy ra và dữ liệu nào bị thay đổi.
+Refresh token rotation recorded a rotation following the account changes. Investigation must determine:
+- Which client the token family belonged to.
+- Whether the refresh request occurred before or after factor changes.
+- Whether token reuse or anomalous session concurrency occurred.
+- Whether the mobile app stored refresh tokens in secure OS storage.
+- Whether API access authorized against current roles/resources or relied solely on session presence.
+- Which read/download actions occurred and whether any data was modified.
 
-Không log raw token để điều tra. Dùng token family reference, grant reference, session reference và event correlation.
+Never log raw tokens during investigations. Use token family references, grant references, session references, and event correlation.
 
-## 6. Trust boundary bị vượt qua
+## 6. Breached Trust Boundaries
 
-Sự cố có thể bao gồm nhiều trust boundary liên tiếp:
+The incident may span several consecutive trust boundaries:
 
-| Trust boundary | Kỳ vọng | Dấu hiệu trong case | Câu hỏi điều tra |
+| Trust Boundary | Expectation | Signal in Case | Investigative Question |
 | --- | --- | --- | --- |
-| User ↔ Login UI | Người dùng gửi credential tới origin tin cậy | Password login từ context mới | Có phishing hoặc endpoint giả không? |
-| Client ↔ Identity Service | TLS và transaction state bảo vệ request | Login/MFA được xử lý | Client context và challenge có được ràng buộc không? |
-| MFA device ↔ MFA Service | Chỉ chủ factor chấp nhận đúng challenge | Nhiều deny rồi một approve | Number matching/context có đủ không? |
-| Session ↔ Account settings | Thay đổi nhạy cảm cần re-auth/step-up | Recovery email và identity link đổi | Step-up freshness và transaction binding ra sao? |
-| Identity Link ↔ External IdP | Issuer/subject phải được xác minh và liên kết có chủ đích | Identity mới được link | Có xác nhận qua identity đang đăng nhập không? |
-| Authenticator ↔ Credential Store | Chỉ credential được xác minh mới active | Passkey mới được enroll | Challenge/origin/account binding và step-up có hợp lệ không? |
-| Token ↔ Resource API | Token hợp lệ và authorization đúng resource | Tài liệu được đọc/tải | Token/session có bị revoke và policy được áp dụng không? |
-| Audit ↔ Incident response | Event đủ tin cậy và có thể truy vết | Timeline được dựng | Có event loss, clock skew hoặc thiếu actor/subject không? |
+| User ↔ Login UI | User submits credentials to trusted origin | Password login from new context | Was there phishing or a spoofed endpoint? |
+| Client ↔ Identity Service | TLS and transaction state protect requests | Login/MFA processed | Were client context and challenges bound? |
+| MFA device ↔ MFA Service | Only factor owner approves exact challenge | Multiple denies then one approve | Were number matching/context sufficient? |
+| Session ↔ Account settings | Sensitive changes require re-auth/step-up | Recovery email and identity link changed | How were step-up freshness and transaction binding enforced? |
+| Identity Link ↔ External IdP | Issuer/subject verified and deliberately linked | New identity linked | Was confirmation obtained via active logged-in identity? |
+| Authenticator ↔ Credential Store | Only verified credentials become active | New passkey enrolled | Were challenge/origin/account binding and step-up valid? |
+| Token ↔ Resource API | Valid tokens and resource-level authorization | Materials read/downloaded | Were tokens/sessions revoked and policy enforced? |
+| Audit ↔ Incident response | Reliable, traceable events | Timeline reconstructed | Any event loss, clock skew, or missing actor/subject? |
 
-Điểm mấu chốt: credential đúng ở một bước không tự động cấp quyền thay đổi toàn bộ các yếu tố khôi phục và authenticator của tài khoản. Mỗi hành động có tác động lâu dài phải có authorization riêng và bằng chứng xác thực phù hợp.
+Key takeaway: a valid credential at one step does not automatically authorize altering all recovery methods and authenticators on an account. Every durable change requires separate authorization and matching authentication proof.
 
-## 7. Phân biệt bằng chứng, giả thuyết và khoảng trống
+## 7. Separating Evidence, Hypotheses, and Gaps
 
-Trong incident, nhóm không nên biến giả thuyết thành kết luận. Dùng evidence ledger:
+During an incident, the team must not turn hypotheses into conclusions. Maintain an evidence ledger:
 
-| Nhận định | Loại | Bằng chứng cần có | Trạng thái |
+| Statement | Type | Required Evidence | Status |
 | --- | --- | --- | --- |
-| Password của tài khoản đã được sử dụng thành công | Fact | Password verification event | Confirmed |
-| Attacker có password từ credential stuffing | Hypothesis | Campaign correlation, nguồn lộ, user/device evidence | Chưa kết luận |
-| Người dùng đã bấm approve push | Hypothesis | MFA device audit, interaction evidence nếu có và user interview | Chưa kết luận |
-| Session mới đã được tạo | Fact | Session created event và session reference | Confirmed |
-| Recovery email đã đổi | Fact | Account audit record | Confirmed |
-| External identity đã link | Fact | Identity link event, issuer/subject reference | Confirmed |
-| Passkey mới đã active | Fact | Credential store/audit state | Confirmed |
-| Tài liệu ba lớp đã được truy cập | Fact | Course API audit | Confirmed |
-| Dữ liệu đã bị tải ra ngoài | Hypothesis | Egress/download evidence và recipient context | Chưa kết luận |
-| Có nhiều tài khoản bị ảnh hưởng | Hypothesis | Campaign correlation và account event search | Đang điều tra |
+| Account password was used successfully | Fact | Password verification event | Confirmed |
+| Attacker obtained password from credential stuffing | Hypothesis | Campaign correlation, breach source, user/device evidence | Inconclusive |
+| User tapped approve on push prompt | Hypothesis | MFA device audit, interaction evidence if any, user interview | Inconclusive |
+| New session was created | Fact | Session created event and session reference | Confirmed |
+| Recovery email changed | Fact | Account audit record | Confirmed |
+| External identity linked | Fact | Identity link event, issuer/subject reference | Confirmed |
+| New passkey became active | Fact | Credential store/audit state | Confirmed |
+| Three classes' materials were accessed | Fact | Course API audit | Confirmed |
+| Data was exfiltrated externally | Hypothesis | Egress/download evidence and recipient context | Inconclusive |
+| Multiple accounts affected | Hypothesis | Campaign correlation and account event search | Investigating |
 
-Nếu không có dữ liệu chứng minh một hành động, ghi rõ “unknown”. Không suy diễn từ một signal đơn lẻ. Giữ nguyên log nguồn, hash evidence export và ghi người truy cập để bảo toàn chain of custody.
+If data proving an action is absent, mark it "unknown." Never extrapolate from a single signal. Preserve source logs, hash evidence exports, and log accessors to protect chain of custody.
 
-## 8. Containment — giới hạn tác động
+## 8. Containment — Limiting the Impact
 
-Khi xác suất ATO cao và có thay đổi credential trái phép, containment cần nhanh nhưng đúng phạm vi. Trước tiên bảo toàn evidence cần thiết, sau đó chặn khả năng tiếp tục truy cập.
+When ATO probability is high and unauthorized credential changes occurred, containment must be fast yet accurately scoped. First preserve required evidence, then cut off ongoing access.
 
-### 8.1. Các bước containment
+### 8.1. Containment Steps
 
-1. Xác minh người báo cáo qua quy trình hỗ trợ độc lập, không dựa vào recovery email vừa bị thay.
-2. Đánh dấu account ở trạng thái incident/restricted để ngăn thay đổi bảo mật mới trong lúc xử lý.
-3. Revoke session mới và các session có dấu hiệu liên quan.
-4. Revoke refresh token family/grant liên quan; kiểm tra token propagation tới mọi region.
-5. Vô hiệu passkey vừa enroll và external identity link mới sau khi xác nhận không hợp lệ.
-6. Đưa recovery email mới vào trạng thái untrusted; khôi phục contact bằng quy trình xác minh độc lập.
-7. Thu hồi push factor/device installation đáng ngờ nếu xác định được.
-8. Yêu cầu password reset sau khi xác minh chủ tài khoản và đánh giá các thiết bị có thể bị compromise.
-9. Chặn hoặc step-up các hành động nhạy cảm trong thời gian recovery.
-10. Bảo toàn event, API audit, notification delivery và identity-link evidence.
+1. Verify the reporter via an independent support workflow—never via the newly altered recovery email.
+2. Mark the account in an incident/restricted state to block further security changes during handling.
+3. Revoke the new session and any suspiciously linked sessions.
+4. Revoke relevant refresh token families/grants; verify propagation across all regions.
+5. Disable the newly enrolled passkey and new external identity link once confirmed invalid.
+6. Flag the new recovery email as untrusted; restore contact via an independent verification process.
+7. Revoke suspicious push factors/device installations if identified.
+8. Require a password reset after verifying the account owner and evaluating potentially compromised devices.
+9. Block or step up sensitive actions during recovery.
+10. Preserve events, API audits, notification deliveries, and identity-link evidence.
 
-Không xóa toàn bộ credential hợp lệ một cách mù quáng. Nếu nạn nhân vẫn kiểm soát một passkey hoặc security key đáng tin, có thể giữ nó làm factor cho recovery sau khi xác minh. Nếu không chắc factor nào an toàn, revoke phạm vi rộng hơn và chuyển qua proofing/recovery có kiểm soát.
+Do not blindly wipe all legitimate credentials. If the victim still controls a trusted passkey or hardware security key, it can be retained for recovery after verification. If unsure which factors are safe, revoke more broadly and route through controlled proofing/recovery.
 
-### 8.2. Phạm vi revoke
+### 8.2. Revocation Scope
 
-| Đối tượng | Hành động | Kiểm tra sau revoke |
+| Target | Action | Post-Revocation Check |
 | --- | --- | --- |
-| Web session | Revoke session reference và invalidate server-side | Replay cookie cũ bị từ chối ở mọi region. |
-| Refresh token | Revoke token family/grant | Refresh token cũ và token descendant bị từ chối. |
-| Access token | Chờ expiry ngắn hoặc revoke/introspect theo thiết kế | API nhạy cảm không chấp nhận token bị thu hồi sau SLA. |
-| Passkey mới | Mark revoked/disabled | Assertion mới từ credential bị từ chối. |
-| External identity link | Disable link và yêu cầu xác minh lại | Login qua identity link đó không còn vào account. |
-| Push factor/device key | Revoke factor binding | Challenge gửi tới thiết bị đó không thể hoàn tất. |
-| Recovery contact | Đóng băng thay đổi và xác minh lại | Kênh mới không được dùng để reset account trước xác minh. |
-| Password | Reset sau identity verification | Password cũ không còn xác thực được. |
+| Web session | Revoke session reference and invalidate server-side | Old cookie replays rejected in all regions. |
+| Refresh token | Revoke token family/grant | Old refresh tokens and descendant tokens rejected. |
+| Access token | Wait out short expiry or revoke/introspect per design | Sensitive APIs reject revoked tokens within SLA. |
+| New passkey | Mark revoked/disabled | New assertions from credential rejected. |
+| External identity link | Disable link and require re-verification | Logins via that link no longer enter the account. |
+| Push factor/device key | Revoke factor binding | Challenges sent to that device cannot complete. |
+| Recovery contact | Freeze modifications and re-verify | New channel cannot reset account before verification. |
+| Password | Reset after identity verification | Old password no longer authenticates. |
 
-### 8.3. Vì sao không chỉ đổi password?
+### 8.3. Why Changing the Password Alone Fails
 
-Đổi password không tự động revoke:
-- Web session đã tồn tại.
-- Refresh token đã cấp.
-- Passkey attacker đã enroll.
-- External identity link trái phép.
-- Push factor hoặc recovery contact mới.
-- Token cache hoặc session replica ở region khác.
+Changing the password does not automatically revoke:
+- Existing web sessions.
+- Already-issued refresh tokens.
+- Attacker-enrolled passkeys.
+- Unauthorized external identity links.
+- New push factors or recovery contacts.
+- Token caches or session replicas in other regions.
 
-Một quy trình recovery phải rà soát mọi đường đăng nhập và persistence path, không chỉ credential ban đầu.
+A recovery workflow must inspect every login and persistence path, not just the initial credential.
 
-## 9. Khôi phục tài khoản và xác minh chủ sở hữu
+## 9. Account Recovery and Ownership Verification
 
-Recovery là bước rủi ro cao. Attacker có thể đã thay email/phone hoặc thêm authenticator của họ; vì vậy không dùng kênh mới làm proof duy nhất.
+Recovery is high risk. Attackers may have altered email/phone or added their own authenticators; therefore, never use newly modified channels as sole proof.
 
-### 9.1. Recovery flow đề xuất
+### 9.1. Proposed Recovery Flow
 
-1. Đưa account vào recovery/restricted state.
-2. Xác định các factor đã tồn tại trước thời điểm nghi ngờ compromise.
-3. Xác minh người dùng bằng factor độc lập còn tin cậy hoặc quy trình identity proofing phù hợp.
-4. Nếu dùng support-assisted recovery, áp dụng separation of duties, callback tới contact đã xác minh trước đó và audit đầy đủ.
-5. Thu hồi session, token family, factor và identity link trái phép.
-6. Khôi phục recovery contact từ dữ liệu đã xác minh, có thông báo và cooldown theo policy.
-7. Yêu cầu tạo password mới nếu password có thể bị lộ.
-8. Yêu cầu đăng ký lại MFA/passkey trên thiết bị do người dùng kiểm soát.
-9. Cung cấp recovery codes mới và vô hiệu bộ cũ.
-10. Giới hạn hành động nhạy cảm trong thời gian cooling-off nếu risk policy cần.
-11. Thông báo các thay đổi qua kênh đã xác minh độc lập.
-12. Đóng recovery chỉ khi account state, credential inventory và session inventory đã được kiểm tra.
+1. Place the account in recovery/restricted state.
+2. Identify factors that existed prior to the suspected compromise timestamp.
+3. Verify the user via a remaining trusted independent factor or an appropriate identity proofing workflow.
+4. If using support-assisted recovery, enforce separation of duties, callback to previously verified contacts, and full auditing.
+5. Revoke unauthorized sessions, token families, factors, and identity links.
+6. Restore recovery contacts from verified records, with notifications and policy cooldowns.
+7. Require a new password if the password may have been exposed.
+8. Require re-enrolling MFA/passkeys on user-controlled devices.
+9. Issue new recovery codes and invalidate old ones.
+10. Restrict sensitive actions during a cooling-off period if required by risk policy.
+11. Notify of changes via independently verified channels.
+12. Close recovery only after verifying account state, credential inventory, and session inventory.
 
-### 9.2. Assurance và recovery
+### 9.2. Assurance and Recovery
 
-Recovery không được tự động có assurance thấp hơn login thông thường. Nếu hệ thống không còn factor đáng tin, có thể cần identity proofing, xác minh tổ chức hoặc quy trình thủ công được kiểm soát. Người hỗ trợ không nên có quyền tự ý bỏ qua mọi bước.
+Recovery must not default to lower assurance than normal login. If no trusted factor remains, identity proofing, organizational verification, or controlled manual procedures may be required. Support agents must not possess authority to arbitrarily bypass all steps.
 
-### 9.3. Tránh lockout và recovery loop
+### 9.3. Avoiding Lockouts and Recovery Loops
 
-- Giải thích bước tiếp theo và thời gian xử lý.
-- Không yêu cầu người dùng lặp lại một proof đã thất bại vô hạn.
-- Cho phép cung cấp evidence bổ sung qua kênh được phê duyệt.
-- Không tiết lộ account tồn tại qua response quá chi tiết.
-- Có escalation khi người dùng mất mọi factor.
-- Ghi rõ factor nào đã bị revoke và factor nào còn active.
-- Sau recovery, xác nhận người dùng có thể đăng nhập bằng phương thức mới và biết cách bảo vệ recovery code.
+- Explain next steps and expected timelines.
+- Never trap users infinitely retrying a failed proof.
+- Allow submitting supplementary evidence through an approved channel.
+- Never disclose account existence through overly detailed responses.
+- Provide escalation when users lose all factors.
+- Explicitly list which factors were revoked and which remain active.
+- Post-recovery, confirm the user can log in with the new method and knows how to protect recovery codes.
 
-## 10. Điều tra tác động và phạm vi
+## 10. Impact and Scope Investigation
 
-Sau containment, nhóm đánh giá những gì attacker đã làm.
+After containment, the team evaluates what the attacker did.
 
-### 10.1. Account activity
+### 10.1. Account Activity
 
-Kiểm tra:
-- Profile và recovery contact changes.
-- Passkey/MFA enrollment/removal.
-- Identity link/unlink.
-- Password reset và session creation.
-- Course enrollment, grade, payment hoặc role changes.
-- File view/download/export.
-- Admin actions và API token creation.
-- Notification delivery và mailbox changes.
+Inspect:
+- Profile and recovery contact changes.
+- Passkey/MFA enrollments/removals.
+- Identity links/unlinks.
+- Password resets and session creations.
+- Course enrollments, grades, payments, or role changes.
+- File views/downloads/exports.
+- Admin actions and API token creations.
+- Notification deliveries and mailbox changes.
 
-### 10.2. Data impact
+### 10.2. Data Impact
 
-Phân loại:
-- Dữ liệu chỉ được xem.
-- Dữ liệu được tải xuống hoặc export.
-- Dữ liệu bị thay đổi/xóa.
-- Dữ liệu được chia sẻ với người khác.
-- Dữ liệu thuộc tenant/lớp học khác.
-- Dữ liệu cá nhân hoặc nội dung có nghĩa vụ thông báo.
+Classify:
+- Data viewed only.
+- Data downloaded or exported.
+- Data modified/deleted.
+- Data shared with others.
+- Data belonging to other tenants/classes.
+- Personal data or content carrying breach notification obligations.
 
-Không khẳng định dữ liệu bị exfiltrate chỉ vì có download event. Kết hợp API logs, storage access logs, network egress và bằng chứng downstream. Nếu không đủ telemetry, ghi rõ giới hạn kết luận.
+Do not declare data exfiltrated solely because of a download event. Correlate API logs, storage access logs, network egress, and downstream evidence. Where telemetry is insufficient, clearly note the limits of conclusions.
 
-### 10.3. Scope expansion
+### 10.3. Scope Expansion
 
-Tìm kiếm:
-- Login failure/success pattern cùng campaign trên nhiều account.
-- Nhiều push challenge hoặc factor enrollment bất thường.
-- Cùng external issuer/subject hoặc client ID xuất hiện bất thường.
-- Recovery email changes từ cùng flow/client.
-- Refresh token reuse và session context bất thường.
-- Credential stuffing signals ở các tenant khác.
-- Support ticket hoặc notification report liên quan.
+Search for:
+- Login failure/success patterns from the same campaign across multiple accounts.
+- Unusual bursts of push challenges or factor enrollments.
+- Unusual appearances of the same external issuer/subject or client ID.
+- Recovery email changes from the same flow/client.
+- Refresh token reuse and anomalous session contexts.
+- Credential stuffing signals in other tenants.
+- Related support tickets or notification reports.
 
-Chỉ mở rộng containment khi evidence/risk justify. Tránh khóa hàng loạt account chỉ vì một IP hoặc user-agent trùng nhau.
+Expand containment only when justified by evidence/risk. Avoid mass-locking accounts merely because they share an IP or user-agent.
 
-## 11. Root cause và contributing factors
+## 11. Root Cause and Contributing Factors
 
-Giả thuyết root cause ban đầu gồm ba lớp:
+Initial root cause hypotheses span three layers:
 
-**Credential compromise:** password có thể đã bị tái sử dụng hoặc bị lộ qua phishing. Các login failure và success sau đó phù hợp với khả năng credential stuffing nhưng chưa chứng minh nguồn.
+**Credential compromise:** the password may have been reused or captured via phishing. Subsequent login failures and success fit credential stuffing, though the exact source remains unconfirmed.
 
-**MFA approval weakness:** push UX cho phép nhiều challenge và không hiển thị đủ transaction context hoặc number matching. Người dùng có thể bị fatigue và chấp nhận nhầm.
+**MFA approval weakness:** push UX allowed multiple challenges without displaying sufficient transaction context or number matching. The user may have suffered fatigue and mistakenly approved.
 
-**Post-authentication persistence:** các thay đổi recovery email, identity link và passkey enrollment có thể được thực hiện từ một session mới mà không yêu cầu step-up đủ mới hoặc thông báo/cooldown có hiệu quả.
+**Post-authentication persistence:** recovery email changes, identity linking, and passkey enrollment could be performed from a new session without sufficiently fresh step-up or effective notifications/cooldowns.
 
-### 11.1. Control gap cần xác minh
+### 11.1. Control Gaps to Verify
 
-| Control | Kỳ vọng | Gap giả định cần điều tra |
+| Control | Expectation | Hypothesized Gap to Investigate |
 | --- | --- | --- |
-| Password defense | Password hashing, breached-password screening, rate limit | Password reuse và campaign detection chưa đủ. |
-| MFA push | Transaction context, number matching, challenge rate limit | Nhiều challenge không tạo đủ friction/alert. |
-| Step-up | Factor độc lập, freshness và transaction binding | Session mới có thể thay đổi recovery settings quá dễ. |
-| Identity linking | Re-authentication, issuer validation, explicit confirmation | External identity link mới không có confirmation độc lập. |
-| Passkey enrollment | Challenge/origin/account binding và recent step-up | Enrollment dựa trên session đã bị chiếm. |
-| Recovery contact change | Step-up, cooldown, old-channel notification | Kênh mới có thể được dùng quá sớm. |
-| Session lifecycle | Rotation, idle/absolute timeout, revoke | Session/token cũ có thể tồn tại sau thay đổi bảo mật. |
-| Token lifecycle | Rotation, reuse detection, revoke propagation | Chưa đối soát đầy đủ token family và descendants. |
-| Monitoring | Event correlation và risk detection | Tín hiệu được ghi nhưng không alert kịp thời. |
-| Support recovery | Independent proof, dual control, audit | Cần xác minh không có support override yếu. |
+| Password defense | Password hashing, breached-password screening, rate limits | Insufficient password-reuse and campaign detection. |
+| MFA push | Transaction context, number matching, challenge rate limits | Multiple challenges lacked sufficient friction/alerting. |
+| Step-up | Independent factor, freshness, transaction binding | New session could alter recovery settings too easily. |
+| Identity linking | Re-authentication, issuer validation, explicit confirmation | New external identity link lacked independent confirmation. |
+| Passkey enrollment | Challenge/origin/account binding and recent step-up | Enrollment relied on an already-compromised session. |
+| Recovery contact change | Step-up, cooldown, old-channel notification | New channel became usable too quickly. |
+| Session lifecycle | Rotation, idle/absolute timeout, revocation | Old sessions/tokens survived security changes. |
+| Token lifecycle | Rotation, reuse detection, revocation propagation | Incomplete reconciliation of token families and descendants. |
+| Monitoring | Event correlation and risk detection | Signals logged without timely alerting. |
+| Support recovery | Independent proof, dual control, audit | Verify absence of weak support overrides. |
 
-Đây là các gap giả định để nhóm kiểm chứng, không phải kết luận mặc định. Root cause cuối cùng chỉ được chốt sau khi đối chiếu policy, implementation, event và interview.
+These are hypothesized gaps for verification, not default conclusions. Final root causes are finalized only after checking policies, implementations, events, and interviews.
 
-## 12. Remediation kỹ thuật
+## 12. Technical Remediation
 
-### 12.1. Password và login abuse
+### 12.1. Passwords and Login Abuse
 
-- Dùng password hashing chuyên dụng với salt riêng và cost được benchmark.
-- Kiểm tra password đã xuất hiện trong danh sách bị lộ theo privacy-safe design.
-- Rate limit theo account, client và nguồn; không chỉ dựa vào IP.
-- Phát hiện credential stuffing/password spraying qua correlation.
-- Hỗ trợ password manager và passkey; không chặn paste.
-- Thông báo password reset qua kênh đã xác minh.
+- Use purpose-built password hashing with unique salts and benchmarked cost.
+- Check passwords against breached-password lists via privacy-safe designs.
+- Rate limit by account, client, and source; never rely solely on IP.
+- Detect credential stuffing/password spraying via correlation.
+- Support password managers and passkeys; never block paste.
+- Notify on password resets via verified channels.
 
-### 12.2. MFA chống fatigue
+### 12.2. Fatigue-Resistant MFA
 
-- Giới hạn challenge theo account/device/time window.
-- Dùng number matching hoặc transaction details khi phù hợp.
-- Có cooldown sau nhiều deny/timeout.
-- Phân biệt issued, delivered, denied, timeout và approved event.
-- Không cho approval áp dụng sang transaction khác.
-- Thông báo khi có nhiều challenge không mong muốn.
-- Cung cấp passkey/security key làm factor chống phishing khi khả thi.
+- Limit challenges per account/device/time window.
+- Use number matching or transaction details where appropriate.
+- Enforce cooldowns after multiple denies/timeouts.
+- Distinguish `issued`, `delivered`, `denied`, `timeout`, and `approved` events.
+- Prevent approvals from applying to a different transaction.
+- Alert on unsolicited challenge bursts.
+- Offer phishing-resistant passkeys/security keys where feasible.
 
-### 12.3. Bảo vệ hành động sau login
+### 12.3. Protecting Post-Login Actions
 
-Các hành động sau cần step-up phù hợp:
-- Thay password hoặc recovery contact.
-- Thêm/gỡ passkey, TOTP, push factor hoặc security key.
-- Liên kết/gỡ external identity.
-- Tạo API key hoặc token grant.
-- Thay đổi role, payout/payment hoặc quyền lớp học.
-- Tắt MFA hoặc thay authentication policy.
+The following actions require appropriate step-up:
+- Changing password or recovery contacts.
+- Adding/removing passkeys, TOTP, push factors, or security keys.
+- Linking/unlinking external identities.
+- Creating API keys or token grants.
+- Modifying roles, payouts/payments, or class permissions.
+- Disabling MFA or changing authentication policy.
 
-Step-up phải gắn với action, subject, transaction, challenge, client/origin và thời hạn. Không cho một lần xác thực cũ được tái sử dụng vô thời hạn.
+Step-up must bind to action, subject, transaction, challenge, client/origin, and expiry. Never let stale authentication be reused indefinitely.
 
-### 12.4. Session và token
+### 12.4. Sessions and Tokens
 
-- Rotate session ID sau login và privilege change.
-- Revoke session khi password, MFA hoặc recovery factor thay đổi theo policy.
-- Refresh token rotation có token family và reuse detection.
-- Single-flight refresh ở mobile để tránh race.
-- Xử lý timeout mơ hồ theo contract, không blind-retry token cũ.
-- Có revocation propagation SLA và test đa region.
-- Không log raw cookie, access token hoặc refresh token.
-- Với API nhạy cảm, xác minh audience, scope, issuer, expiry và current authorization.
+- Rotate session IDs after login and privilege changes.
+- Revoke sessions when password, MFA, or recovery factors change per policy.
+- Refresh token rotation with token families and reuse detection.
+- Single-flight refresh on mobile to prevent races.
+- Handle ambiguous timeouts per contract—never blind-retry old tokens.
+- Maintain a revocation propagation SLA and multi-region tests.
+- Never log raw cookies, access tokens, or refresh tokens.
+- For sensitive APIs, verify audience, scope, issuer, expiry, and current authorization.
 
-### 12.5. Identity linking
+### 12.5. Identity Linking
 
-- Chỉ link identity từ session đã step-up.
-- Xác minh issuer và subject theo OIDC.
-- Không tự động link chỉ vì email trùng.
-- Yêu cầu user confirmation về account/provider sẽ liên kết.
-- Có re-authentication với account hiện tại và proof từ provider mới.
-- Thông báo qua kênh đã xác minh trước đó.
-- Ghi audit actor, subject, issuer reference và outcome.
-- Có unlink/revoke flow và kiểm thử account collision.
+- Link identities only from stepped-up sessions.
+- Verify issuer and subject per OIDC.
+- Never auto-link solely on matching email.
+- Require user confirmation of the account/provider being linked.
+- Require re-authentication on the current account and proof from the new provider.
+- Notify via previously verified channels.
+- Audit actor, subject, issuer reference, and outcome.
+- Provide unlink/revoke flows and test account collisions.
 
-## 13. Remediation UX và vận hành
+## 13. UX and Operational Remediation
 
-### 13.1. Người dùng cần nhìn thấy điều gì?
+### 13.1. What Users Need to See
 
-Trang Security nên hiển thị:
-- Session/device đang hoạt động và lần sử dụng gần nhất.
-- Authenticator/passkey đã đăng ký.
-- External identity provider đang liên kết.
-- Recovery contact và trạng thái xác minh.
-- Hành động gần đây có ý nghĩa bảo mật.
-- Nút revoke/logout theo phạm vi dễ hiểu.
-- Hướng dẫn khi nhận push challenge không do mình khởi tạo.
+The Security page should display:
+- Active sessions/devices and last used timestamps.
+- Enrolled authenticators/passkeys.
+- Linked external identity providers.
+- Recovery contacts and verification status.
+- Recent security-relevant actions.
+- Clear scoped revoke/logout buttons.
+- Guidance when receiving uninitiated push challenges.
 
-Thông báo cần cụ thể nhưng không tiết lộ bí mật. Ví dụ: “Một passkey mới đã được thêm vào tài khoản của bạn. Nếu bạn không thực hiện, hãy mở trang Security từ ứng dụng hoặc website chính thức để thu hồi và liên hệ hỗ trợ.” Không nhúng token hoặc session ID vào link notification.
+Notifications should be specific without exposing secrets. Example: "A new passkey was added to your account. If you did not do this, open the Security page from the official app or website to revoke it and contact support." Never embed tokens or session IDs in notification links.
 
-### 13.2. Support workflow
+### 13.2. Support Workflows
 
-- Support không yêu cầu password, OTP, recovery code hoặc private key.
-- Xác minh người dùng qua quy trình độc lập.
-- Không dùng recovery email vừa đổi làm kênh xác minh duy nhất.
-- Yêu cầu dual approval cho các override có tác động lớn.
-- Mọi hành động support phải có actor, subject, reason, approval và ticket reference.
-- Không cho support đọc raw credential.
-- Có escalation cho account đặc quyền và tenant admin.
+- Support never asks for passwords, OTPs, recovery codes, or private keys.
+- Verify users through independent procedures.
+- Never use a recently changed recovery email as the sole verification channel.
+- Require dual approval for high-impact overrides.
+- Every support action records actor, subject, reason, approval, and ticket reference.
+- Never allow support to view raw credentials.
+- Escalation paths exist for privileged accounts and tenant admins.
 
 ### 13.3. Monitoring
 
-Detection rule có thể kết hợp:
-- Login failure burst rồi success từ context mới.
-- Nhiều push challenge deny/timeout rồi một approve.
-- Recovery contact change ngay sau login mới.
-- Identity link hoặc passkey enrollment sau MFA fatigue signal.
-- Token refresh hoặc session creation sau các thay đổi trên.
-- API download/read bất thường ngay sau enrollment.
-- Account có nhiều thay đổi security trong một cửa sổ ngắn.
+Detection rules can correlate:
+- Login failure burst followed by success from a new context.
+- Multiple push challenge denies/timeouts followed by an approval.
+- Recovery contact change immediately after a new login.
+- Identity link or passkey enrollment following MFA fatigue signals.
+- Token refresh or session creation after the above changes.
+- Unusual API downloads/reads immediately following enrollment.
+- Multiple security changes on an account within a short window.
 
-Mỗi alert cần confidence, severity, owner và runbook. Không tự động kết luận ATO chỉ từ một IP hoặc geolocation khác.
+Every alert needs confidence, severity, an owner, and a runbook. Never declare ATO solely from a different IP or geolocation.
 
-## 14. Kế hoạch kiểm thử sau remediation
+## 14. Post-Remediation Test Plan
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| ATO-01 | Password bị thử nhiều lần trên một account | Rate limit và event failure được ghi nhận. |
-| ATO-02 | Password spraying trên nhiều account | Detection correlation phát hiện pattern đa account. |
-| ATO-03 | Login mới rồi nhiều push challenge | Cooldown/rate limit và cảnh báo được kích hoạt. |
-| ATO-04 | Push approve không đúng transaction | MFA service từ chối. |
-| ATO-05 | Password đúng nhưng MFA chưa hoàn tất | Không tạo authenticated session. |
-| ATO-06 | Session cũ thêm passkey không có step-up | Enrollment bị từ chối. |
-| ATO-07 | Step-up proof dùng lại cho transaction khác | Bị từ chối do transaction binding/one-time challenge. |
-| ATO-08 | Recovery email đổi từ session rủi ro cao | Yêu cầu step-up/cooldown và thông báo old channel. |
-| ATO-09 | Identity link dựa trên email trùng | Không tự động link; yêu cầu proof hai phía. |
-| ATO-10 | Passkey response có origin/RP ID sai | Server từ chối và không lưu credential. |
-| ATO-11 | Server commit enrollment nhưng response bị mất | Client kiểm tra transaction state; không tạo credential trùng. |
-| ATO-12 | Refresh token cũ được reuse | Token family bị revoke theo policy và alert phát ra. |
-| ATO-13 | Password thay đổi | Session/token liên quan bị revoke theo policy. |
-| ATO-14 | Recovery factor bị thay | Session review và notification được kích hoạt. |
-| ATO-15 | Logout/revoke ở region A | Region B từ chối trong revocation SLA. |
-| ATO-16 | Raw token xuất hiện trong log | Security test thất bại; redaction phải chặn tại nguồn. |
-| ATO-17 | Support agent tự reset MFA | Bị chặn nếu thiếu approval/dual control. |
-| ATO-18 | Recovery dùng email vừa bị thay | Không đủ proof để khôi phục account. |
-| ATO-19 | Account recovery hoàn tất | Credential inventory, session inventory và notification được đối soát. |
-| ATO-20 | API truy cập sau revoke | Token/session cũ bị từ chối theo SLA. |
-| ATO-21 | Account có role giảng viên | Authorization kiểm tra resource/tenant, không chỉ login success. |
-| ATO-22 | Alert do IP thay đổi đơn lẻ | Chỉ tăng risk signal; không tự động kết luận ATO. |
-| ATO-23 | Nhiều thay đổi security liên tiếp | Correlation alert và step-up được kích hoạt. |
-| ATO-24 | Audit pipeline gián đoạn | Critical event được buffer hoặc action nhạy cảm bị chặn theo policy. |
+| ATO-01 | Repeated password attempts on one account | Rate limits and failure events recorded. |
+| ATO-02 | Password spraying across multiple accounts | Correlation detection spots multi-account pattern. |
+| ATO-03 | New login followed by multiple push challenges | Cooldown/rate limit and alert triggered. |
+| ATO-04 | Push approval for mismatched transaction | MFA service rejects. |
+| ATO-05 | Correct password with incomplete MFA | No authenticated session created. |
+| ATO-06 | Old session adds passkey without step-up | Enrollment rejected. |
+| ATO-07 | Step-up proof reused for another transaction | Rejected by transaction binding/one-time challenge. |
+| ATO-08 | Recovery email changed from high-risk session | Requires step-up/cooldown and notifies old channel. |
+| ATO-09 | Identity link based on matching email | No auto-link; two-sided proof required. |
+| ATO-10 | Passkey response with wrong origin/RP ID | Server rejects and stores no credential. |
+| ATO-11 | Server commits enrollment but response lost | Client checks transaction state; no duplicate credential. |
+| ATO-12 | Old refresh token reused | Token family revoked per policy and alert emitted. |
+| ATO-13 | Password changed | Relevant sessions/tokens revoked per policy. |
+| ATO-14 | Recovery factor modified | Session review and notification triggered. |
+| ATO-15 | Logout/revoke in region A | Region B rejects within revocation SLA. |
+| ATO-16 | Raw token appears in logs | Security test fails; redaction blocks at source. |
+| ATO-17 | Support agent resets MFA unilaterally | Blocked without approval/dual control. |
+| ATO-18 | Recovery using newly changed email | Insufficient proof to recover account. |
+| ATO-19 | Account recovery completes | Credential inventory, session inventory, and notifications reconciled. |
+| ATO-20 | API access post-revocation | Old tokens/sessions rejected within SLA. |
+| ATO-21 | Instructor role account | Authorization checks resource/tenant, not just login success. |
+| ATO-22 | Alert from single IP change | Raises risk signal only; does not auto-conclude ATO. |
+| ATO-23 | Consecutive security changes | Correlation alert and step-up triggered. |
+| ATO-24 | Audit pipeline disrupted | Critical events buffered or sensitive actions blocked per policy. |
 
-### 14.1. Kiểm thử bằng chứng sau containment
+### 14.1. Post-Containment Verification Testing
 
-Một incident test chỉ pass khi chứng minh được:
-- Session reference bị revoke không còn được chấp nhận.
-- Refresh token family và descendants bị revoke.
-- Passkey/identity link trái phép không còn đăng nhập được.
-- Recovery contact chưa xác minh không thể reset account.
-- Các region/resource server tuân thủ revocation SLA.
-- Audit timeline đầy đủ, không có raw secret.
-- Người dùng hợp pháp khôi phục được quyền truy cập bằng factor đáng tin.
-- Các hành động Course API sau thời điểm revoke bị từ chối.
+An incident test passes only when it proves:
+- Revoked session references are no longer accepted.
+- Refresh token families and descendants are revoked.
+- Unauthorized passkeys/identity links can no longer log in.
+- Unverified recovery contacts cannot reset the account.
+- Regions/resource servers meet revocation SLAs.
+- Audit timeline is complete with zero raw secrets.
+- Legitimate user regains access using trusted factors.
+- Course API requests after the revocation timestamp are rejected.
 
-## 15. Incident response runbook
+## 15. Incident Response Runbook
 
-### 15.1. Detect và declare
+### 15.1. Detect and Declare
 
-- Xác nhận report qua kênh hỗ trợ đã xác minh.
-- Mở incident ID và phân công incident commander.
-- Bảo toàn authentication, token, session, recovery và API audit.
-- Xác định account, tenant, role và dữ liệu nhạy cảm.
-- Tách facts khỏi hypotheses.
+- Confirm report through verified support channels.
+- Open incident ID and assign an incident commander.
+- Preserve authentication, token, session, recovery, and API audits.
+- Identify account, tenant, role, and sensitive data.
+- Separate facts from hypotheses.
 
 ### 15.2. Contain
 
-- Restrict account và ngăn security settings thay đổi thêm.
-- Revoke session/token/factor/link nghi ngờ.
-- Chặn API access nhạy cảm theo policy.
-- Xác minh propagation trên mọi region.
-- Không xóa evidence hoặc raw event nguồn.
+- Restrict the account and halt further security setting changes.
+- Revoke suspected sessions/tokens/factors/links.
+- Block sensitive API access per policy.
+- Verify propagation across all regions.
+- Never delete source evidence or raw events.
 
-### 15.3. Eradicate và recover
+### 15.3. Eradicate and Recover
 
-- Xác định nguồn credential exposure nếu có thể.
-- Reset password sau proofing.
-- Re-enroll factor trên thiết bị đáng tin.
-- Khôi phục recovery contact.
-- Kiểm tra identity links và device inventory.
-- Thông báo người dùng và tenant owner khi cần.
-- Kiểm tra quyền/resource và các thay đổi nghiệp vụ.
+- Identify credential exposure source if possible.
+- Reset password after proofing.
+- Re-enroll factors on trusted devices.
+- Restore recovery contacts.
+- Audit identity links and device inventory.
+- Notify user and tenant owner as needed.
+- Audit permissions/resources and business changes.
 
-### 15.4. Post-incident
+### 15.4. Post-Incident
 
-- Lập timeline và root cause đã được chứng minh.
-- Xác định data impact và nghĩa vụ thông báo.
-- Review detection gap và response time.
-- Tạo remediation owner/deadline.
-- Kiểm thử regression và tabletop.
-- Cập nhật runbook, support script và user guidance.
-- Theo dõi action item đến khi có bằng chứng hoàn thành.
+- Compile timeline and proven root causes.
+- Assess data impact and notification obligations.
+- Review detection gaps and response times.
+- Assign remediation owners/deadlines.
+- Run regression tests and tabletop exercises.
+- Update runbooks, support scripts, and user guidance.
+- Track action items to verified completion evidence.
 
-## 16. Bài tập nhóm: quyết định trong 30 phút đầu
+## 16. Group Exercise: Decisions in the First 30 Minutes
 
-Chia nhóm thành Incident Commander, Identity Engineer, Security Analyst, Support Lead và Product Owner. Mỗi nhóm nhận cùng dữ kiện nhưng chịu trách nhiệm quyết định khác nhau.
+Divide into Incident Commander, Identity Engineer, Security Analyst, Support Lead, and Product Owner. Each role receives the same facts but owns different decisions.
 
-### Tình huống A — MFA fatigue
+### Situation A — MFA Fatigue
 
-Nạn nhân nói đã nhận 12 push notification và bấm Approve một lần vì tưởng là đăng nhập của mình.
+The victim says they received 12 push notifications and tapped Approve once thinking it was their own login.
 
-- Bạn cần thu thập bằng chứng gì?
-- Có nên revoke tất cả session ngay không?
-- Có nên khóa push factor hay giữ nó để hỗ trợ recovery?
-- Làm sao phân biệt approve của người dùng với notification bị điều khiển?
+- What evidence must you collect?
+- Should all sessions be revoked immediately?
+- Should the push factor be locked or kept to aid recovery?
+- How do you distinguish user approval from a hijacked notification?
 
-### Tình huống B — Recovery email đã đổi
+### Situation B — Recovery Email Changed
 
-Email mới được thêm trước khi người dùng báo cáo 40 phút. Notification đã gửi tới email cũ nhưng chưa biết người dùng có đọc.
+The new email was added 40 minutes before the user reported. Notifications were sent to the old email, though it is unknown whether the user read them.
 
-- Email cũ có còn được tin cậy không?
-- Có thể dùng email cũ làm một phần proof không?
-- Có cần cooling-off period?
-- Ai phê duyệt khôi phục contact?
+- Is the old email still trustworthy?
+- Can the old email serve as partial proof?
+- Is a cooling-off period needed?
+- Who approves restoring the contact?
 
-### Tình huống C — Passkey mới được enroll
+### Situation C — New Passkey Enrolled
 
-Passkey mới active nhưng provider có thể đồng bộ credential. Server không biết chính xác bản sao đang nằm trên thiết bị nào.
+The new passkey is active, but the provider may sync credentials. The server does not know exactly which devices hold copies.
 
-- Bạn có thể revoke gì ở phía dịch vụ?
-- Bạn không thể khẳng định điều gì về bản sao trong provider?
-- Người dùng cần được hướng dẫn ra sao?
-- Có cần revoke toàn bộ passkey hay chỉ credential reference mới?
+- What can you revoke server-side?
+- What can you not assert about copies inside the provider?
+- How should the user be guided?
+- Should all passkeys be revoked or only the new credential reference?
 
-### Tình huống D — API download
+### Situation D — API Download
 
-Course API ghi nhận tài liệu của ba lớp được tải. Storage egress log không đầy đủ.
+Course API logs show materials from three classes were downloaded. Storage egress logs are incomplete.
 
-- Có thể kết luận exfiltration không?
-- Cần bảo toàn evidence nào?
-- Có cần thông báo tenant ngay hay chờ xác minh thêm?
-- Làm sao ghi nhận giới hạn của kết luận?
+- Can you conclude exfiltration occurred?
+- What evidence must be preserved?
+- Should the tenant be notified immediately or wait for further verification?
+- How do you document the limits of your conclusions?
 
-### Tình huống E — Refresh token timeout
+### Situation E — Refresh Token Timeout
 
-Trong lúc containment, token endpoint timeout sau một request refresh có thể đã commit rotation.
+During containment, the token endpoint timed out after a refresh request that may have committed rotation.
 
-- Có nên retry token cũ?
-- Làm sao xác định token family state?
-- Khi không thể biết kết quả, hành động an toàn nào phù hợp?
-- Làm sao tránh mobile app tạo retry storm?
+- Should the old token be retried?
+- How do you determine token family state?
+- When the outcome is indeterminate, what is the safe action?
+- How do you prevent mobile apps from triggering a retry storm?
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Account takeover khác một lần login thất bại như thế nào?
-2. Vì sao password verification success không đủ chứng minh user hợp pháp?
-3. MFA fatigue có thể dẫn đến ATO ra sao?
-4. Những event nào giúp dựng timeline của case?
-5. Dữ kiện nào đã được xác nhận và dữ kiện nào vẫn là giả thuyết?
-6. Vì sao recovery email change và passkey enrollment là hành động nhạy cảm?
-7. Step-up cần gắn với transaction/account bằng cách nào?
-8. Vì sao chỉ đổi password không đủ containment?
-9. Revoke session, refresh token, passkey và identity link khác nhau ra sao?
-10. Vì sao recovery không nên dùng contact vừa bị thay làm proof duy nhất?
-11. Khi nào có thể kết luận dữ liệu đã bị exfiltrate?
-12. Làm thế nào xác định phạm vi tenant/account bị ảnh hưởng?
-13. Tại sao IP/geolocation không phải bằng chứng danh tính?
-14. Làm sao kiểm tra revocation propagation đa region?
-15. Những event nào không được ghi raw credential?
-16. Làm sao bảo đảm support-assisted recovery không trở thành bypass?
-17. Một detection rule tốt cần severity, confidence, owner và runbook ra sao?
-18. Làm thế nào chứng minh remediation đã chặn lại đúng attack path?
+1. How does account takeover differ from a single failed login?
+2. Why is password verification success insufficient to prove a legitimate user?
+3. How can MFA fatigue lead to ATO?
+4. Which events help reconstruct the case timeline?
+5. Which facts are confirmed and which remain hypotheses?
+6. Why are recovery email changes and passkey enrollments sensitive actions?
+7. How must step-up bind to transactions/accounts?
+8. Why is changing the password alone insufficient containment?
+9. How do revoking sessions, refresh tokens, passkeys, and identity links differ?
+10. Why should recovery not use a newly changed contact as the sole proof?
+11. When can data exfiltration be concluded?
+12. How do you determine the scope of affected tenants/accounts?
+13. Why are IP/geolocation not proof of identity?
+14. How do you verify multi-region revocation propagation?
+15. Which events must never record raw credentials?
+16. How do you ensure support-assisted recovery does not become a bypass?
+17. What severity, confidence, owner, and runbook does a good detection rule need?
+18. How do you prove remediation actually blocked the attack path?
 
-## 18. Tiêu chí đánh giá case study
+## 18. Case Study Evaluation Rubric
 
-| Tiêu chí | Trọng số gợi ý | Bằng chứng đạt |
+| Criterion | Suggested Weight | Passing Evidence |
 | --- | ---: | --- |
-| Timeline và evidence quality | 15% | Timeline có nguồn, timestamp, correlation; facts tách hypotheses. |
-| Attack path và trust boundary | 15% | Giải thích được credential, MFA, session, identity link và persistence. |
-| Containment | 15% | Revoke đúng phạm vi, không bỏ sót token/factor/link. |
-| Recovery | 15% | Proof độc lập, assurance phù hợp, tránh recovery takeover. |
-| Root cause | 10% | Root cause dựa bằng chứng; contributing factors có owner. |
-| Remediation | 10% | Controls cụ thể cho password, MFA, session, token và enrollment. |
-| Monitoring/detection | 10% | Event taxonomy, correlation, severity và runbook. |
-| Verification | 10% | Test chứng minh attack path bị chặn và revoke propagation đúng. |
+| Timeline and evidence quality | 15% | Timeline with sources, timestamps, correlation; facts separated from hypotheses. |
+| Attack path and trust boundaries | 15% | Explains credential, MFA, session, identity link, and persistence. |
+| Containment | 15% | Properly scoped revocation; misses no tokens/factors/links. |
+| Recovery | 15% | Independent proof, matching assurance, avoids recovery takeover. |
+| Root cause | 10% | Evidence-backed root causes; contributing factors assigned owners. |
+| Remediation | 10% | Concrete controls for passwords, MFA, sessions, tokens, and enrollment. |
+| Monitoring/detection | 10% | Event taxonomy, correlation, severity, and runbooks. |
+| Verification | 10% | Tests prove attack path blocked and revocation propagates properly. |
 
-Điểm số chỉ là gợi ý. Một phương án containment có thể không đạt nếu bỏ qua một đường persistence quan trọng, dù các phần khác có điểm cao.
+Weights are illustrative. A containment plan may fail if it overlooks a critical persistence path, even if other sections score highly.
 
-## 19. Các bài học chính
+## 19. Key Takeaways
 
-- ATO là sự cố của toàn bộ authentication lifecycle, không chỉ password.
-- MFA có thể bị lạm dụng qua fatigue, enrollment takeover hoặc recovery weakness.
-- Session hợp lệ vẫn có thể thuộc về attacker nếu authentication trước đó bị chiếm.
-- Recovery email, identity link và passkey mới có thể tạo persistence sau lần login đầu.
-- Step-up cần đủ mới, đúng factor, gắn với transaction và không thể replay.
-- Revoke phải bao phủ session, token family, factor, identity link và device binding theo phạm vi.
-- Recovery phải dựa trên factor/kênh độc lập còn tin cậy.
-- Event cần đủ để điều tra nhưng không được chứa raw credential.
-- IP, geolocation và fingerprint là risk signals, không phải bằng chứng danh tính.
-- Remediation phải có test chứng minh mọi đường truy cập cũ đã bị đóng.
-- UX thông báo, danh sách thiết bị và support workflow là một phần của security control.
-- Root cause phải được chứng minh; không biến giả thuyết hợp lý thành kết luận.
+- ATO is an incident spanning the entire authentication lifecycle, not just passwords.
+- MFA can be abused via fatigue, enrollment takeover, or recovery weaknesses.
+- A valid session can still belong to an attacker if prior authentication was compromised.
+- New recovery emails, identity links, and passkeys can establish persistence after initial login.
+- Step-up must be fresh, use the right factor, bind to the transaction, and prevent replay.
+- Revocation must cover sessions, token families, factors, identity links, and device bindings within scope.
+- Recovery must rely on remaining trusted independent factors/channels.
+- Events must suffice for investigation without containing raw credentials.
+- IP, geolocation, and fingerprints are risk signals, not identity proofs.
+- Remediation requires tests proving all old access paths are closed.
+- Notification UX, device lists, and support workflows are part of security controls.
+- Root causes must be proven; never turn plausible hypotheses into conclusions.
 
-## 20. Tài liệu tham khảo và hướng đọc tiếp
+## 20. References and Further Reading
 
-- **NIST SP 800-63B — Digital Identity Guidelines:** authenticator, authentication assurance, lifecycle và recovery.
-- **OWASP Authentication Cheat Sheet:** password, MFA, re-authentication và account controls.
-- **OWASP Multifactor Authentication Cheat Sheet:** MFA enrollment, recovery và factor management.
-- **OWASP Forgot Password Cheat Sheet:** recovery proof, reset token và account takeover prevention.
-- **OWASP Session Management Cheat Sheet:** session rotation, expiry và invalidation.
-- **OWASP OAuth 2.0 Cheat Sheet:** token handling, redirect validation và refresh token protection.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ OAuth flow.
-- **OpenID Connect Core:** issuer, subject, nonce và identity validation.
-- **WebAuthn specification:** passkey registration và assertion verification.
-- **MITRE ATT&CK — Valid Accounts:** mô hình hóa hành vi lạm dụng tài khoản hợp lệ trong điều tra.
-- **NIST SP 800-61 — Incident Response:** chuẩn bị, phát hiện, containment, recovery và lessons learned.
+- **NIST SP 800-63B — Digital Identity Guidelines:** authenticators, authentication assurance, lifecycle, and recovery.
+- **OWASP Authentication Cheat Sheet:** passwords, MFA, re-authentication, and account controls.
+- **OWASP Multifactor Authentication Cheat Sheet:** MFA enrollment, recovery, and factor management.
+- **OWASP Forgot Password Cheat Sheet:** recovery proof, reset tokens, and account takeover prevention.
+- **OWASP Session Management Cheat Sheet:** session rotation, expiry, and invalidation.
+- **OWASP OAuth 2.0 Cheat Sheet:** token handling, redirect validation, and refresh token protection.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** securing OAuth flows.
+- **OpenID Connect Core:** issuer, subject, nonce, and identity validation.
+- **WebAuthn specification:** passkey registration and assertion verification.
+- **MITRE ATT&CK — Valid Accounts:** modeling abuse of valid accounts in investigations.
+- **NIST SP 800-61 — Incident Response:** preparation, detection, containment, recovery, and lessons learned.
 
-Khi áp dụng vào hệ thống thật, cần đối chiếu tiêu chuẩn hiện hành, kiến trúc và policy của tổ chức. Case này là mẫu thực hành; kết luận incident thực tế phải dựa vào evidence đã bảo toàn và được kiểm chứng.
+When applying to real systems, cross-check current standards, architecture, and organizational policies. This case is a practice model; conclusions in real incidents must rest on preserved and verified evidence.
 
-**Kết luận:** Một vụ account takeover thường xảy ra khi nhiều lớp kiểm soát liên tiếp bị vượt qua: credential bị lộ, MFA bị lạm dụng, session được thiết lập và các yếu tố duy trì quyền truy cập bị thay đổi. Điều tra tốt dựng timeline từ event có cấu trúc, tách facts khỏi hypotheses và xác định đúng trust boundary. Containment phải revoke toàn bộ session/token/factor/link liên quan; recovery cần proof độc lập; remediation phải được xác minh bằng test để chứng minh attacker không thể tiếp tục truy cập qua đường persistence cũ.
+**Conclusion:** An account takeover typically occurs when successive control layers are bypassed: credentials leak, MFA is abused, a session is established, and persistence factors are altered. Sound investigations reconstruct timelines from structured events, separate facts from hypotheses, and pinpoint trust boundaries. Containment must revoke all relevant sessions/tokens/factors/links; recovery requires independent proof; remediation must be verified with tests proving the attacker can no longer access the account via old persistence paths.

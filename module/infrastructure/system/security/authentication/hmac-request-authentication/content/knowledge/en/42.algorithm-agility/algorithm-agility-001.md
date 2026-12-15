@@ -1,55 +1,55 @@
-# Version algorithm — Thiết kế phiên bản thuật toán trong HMAC request authentication
+# Version algorithm — Designing algorithm versioning in HMAC request authentication
 
-## 1. Vì sao giao thức HMAC cần version algorithm?
+## 1. Why does an HMAC protocol need version algorithm?
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client và server chia sẻ một secret để ký và xác minh HTTP request. Chữ ký thường bao phủ một **canonical request** gồm phương thức, URI, các header đã quy định và body hoặc body digest. HMAC giúp xác thực bên nắm secret và phát hiện thay đổi trên những thành phần thực sự được ký; timestamp/nonce giúp chống replay, còn bước phân quyền quyết định principal đã xác thực được làm gì.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, the client and server share a secret to sign and verify HTTP requests. The signature typically covers a **canonical request** consisting of the method, URI, specified headers, and the body or body digest. HMAC authenticates the party holding the secret and detects tampering on the components that are actually signed; timestamp/nonce prevents replay, while the authorization step determines what the authenticated principal is allowed to do.
 
-Một giao thức triển khai lâu dài có thể phải thay đổi thuật toán HMAC, cách mã hóa chữ ký, hàm băm body hoặc quy tắc tạo canonical request. Nếu các lựa chọn này bị ngầm định trong code, server rất khó hỗ trợ client cũ và mới song song, và việc thay đổi dễ gây lỗi xác thực hàng loạt.
+A long-lived protocol may have to change the HMAC algorithm, signature encoding, body hash function, or canonical request construction rules. If these choices are implicit in code, it becomes difficult for the server to support old and new clients in parallel, and making changes easily causes widespread authentication failures.
 
-**Version algorithm** nghĩa là đặt tên rõ ràng cho một **hồ sơ ký (signature profile)**. Mỗi version ánh xạ đến một bộ quy tắc cố định, được server quản lý và kiểm thử. Client công bố version mà mình dùng; server chỉ xác minh bằng profile được phép cho client đó.
+**Version algorithm** means explicitly naming a **signature profile**. Each version maps to a fixed set of rules managed and tested by the server. The client declares the version it uses; the server only verifies using a profile permitted for that client.
 
-Ví dụ: `v1` chọn `HmacSHA256`, `v2` chọn `HmacSHA512`. Đây là **ví dụ về khả năng thay đổi**, không có nghĩa HMAC-SHA256 mặc nhiên yếu hoặc mọi hệ thống nên nâng lên SHA-512. Quyết định đổi thuật toán phải dựa trên yêu cầu bảo mật, khả năng tương tác và chi phí vận hành thực tế.
+For example: `v1` selects `HmacSHA256`, `v2` selects `HmacSHA512`. This is an **example of changeability**, not a claim that HMAC-SHA256 is inherently weak or that every system should upgrade to SHA-512. The decision to change algorithms must be based on security requirements, interoperability, and real operational cost.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Mô tả một hợp đồng version cụ thể, đủ để hai phía tạo cùng chữ ký.
-- Phân biệt **algorithm version**, **canonicalization version**, **key ID/key rotation** và **protocol/API version**.
-- Thiết kế bộ xác minh có allowlist, chặn unknown version, algorithm confusion và downgrade.
-- Viết test xác minh chữ ký đúng từng version, chữ ký sai version, chính sách ngừng hỗ trợ version cũ và chống replay.
-- Lập kế hoạch migration có giai đoạn, đo lường, rollback và đồng bộ proxy/gateway.
+- Describe a concrete version contract sufficient for both sides to produce the same signature.
+- Distinguish **algorithm version**, **canonicalization version**, **key ID/key rotation**, and **protocol/API version**.
+- Design a verifier with an allowlist that blocks unknown versions, algorithm confusion, and downgrade.
+- Write tests verifying valid signatures per version, wrong-version signatures, legacy version deprecation policies, and replay protection.
+- Plan a phased migration with metrics, rollback, and proxy/gateway synchronization.
 
-## 2. Những thứ phải version hóa và những thứ không nên trộn lẫn
+## 2. What must be versioned and what must not be conflated
 
-Một tên version chỉ hữu ích khi có một hợp đồng bất biến, rõ byte và rõ thuật toán. Ví dụ một profile cần chỉ ra:
+A version name is only useful when backed by an immutable contract with clear byte-level and algorithm rules. For example, a profile needs to specify:
 
-| Thành phần | Cần ghi trong hợp đồng |
+| Component | Must be recorded in the contract |
 | --- | --- |
-| Version trên wire | Tên chính xác như `v1`, `v2`, phân biệt chữ hoa/thường hay không |
-| HMAC | `HmacSHA256` hay `HmacSHA512`, khóa nào được phép sử dụng |
-| Canonical request | Thứ tự field, ký tự phân cách, ký hiệu xuống dòng, cách mã hóa |
-| Method và URI | Chuẩn hóa method, path, query, percent-encoding, xử lý qua proxy |
-| Header được ký | Tên field, giá trị, duplicate, whitespace và thứ tự canonical |
-| Body | Ký raw body bytes, digest body hay một dạng canonical JSON |
-| Body digest | Thuật toán digest và cách biểu diễn hex/Base64 |
-| Chữ ký trên wire | Base64url/hex, padding, độ dài, quy tắc parse |
-| Timestamp và nonce | Định dạng, đơn vị thời gian, giới hạn clock skew, replay policy |
-| Key lookup | Quan hệ giữa client/tenant, `keyId`, version và key material |
-| Loại lỗi | Quy tắc từ chối input sai version, malformed hoặc không đủ quyền |
+| Wire version | Exact name such as `v1`, `v2`, and whether it is case-sensitive |
+| HMAC | `HmacSHA256` or `HmacSHA512`, and which keys are allowed to use it |
+| Canonical request | Field order, delimiter characters, line-ending notation, encoding |
+| Method and URI | Normalization of method, path, query, percent-encoding, proxy handling |
+| Signed headers | Field names, values, duplicates, whitespace, and canonical ordering |
+| Body | Signing raw body bytes, body digest, or a canonical JSON form |
+| Body digest | Digest algorithm and hex/Base64 representation |
+| Wire signature | Base64url/hex, padding, length, parsing rules |
+| Timestamp and nonce | Format, time unit, clock skew limits, replay policy |
+| Key lookup | Relationship between client/tenant, `keyId`, version, and key material |
+| Error categories | Rejection rules for wrong-version, malformed, or unauthorized input |
 
-**Không đồng nhất các khái niệm:**
+**Do not conflate the concepts:**
 
-- **Algorithm version:** profile xác định cách tạo và xác minh chữ ký. Một thay đổi về canonicalization cũng có thể yêu cầu version mới, dù HMAC algorithm vẫn giữ nguyên.
-- **Key ID:** mã tham chiếu đến một secret cụ thể. Có thể rotate secret trong cùng `v2` bằng `keyId` khác mà không tạo `v3`.
-- **API version:** phiên bản endpoint, payload hoặc contract nghiệp vụ (ví dụ `/v2/payments`). API version và signature profile có thể thay đổi độc lập.
-- **Credential lifecycle:** cấp, thu hồi, hết hạn, rotate khóa và chính sách client được dùng profile nào. Đây là cấu hình phía server, không được quyết định chỉ bằng chuỗi do client gửi.
+- **Algorithm version:** the profile that defines how signatures are created and verified. A change in canonicalization can also require a new version, even if the HMAC algorithm remains unchanged.
+- **Key ID:** an identifier referencing a specific secret. A secret can be rotated within the same `v2` using a different `keyId` without creating `v3`.
+- **API version:** the version of the endpoint, payload, or business contract (for example `/v2/payments`). The API version and signature profile can evolve independently.
+- **Credential lifecycle:** issuance, revocation, expiration, key rotation, and the policy of which profiles a client may use. This is server-side configuration and must not be decided solely by a string sent by the client.
 
-Ví dụ trong giai đoạn chuyển đổi, một client có thể có `key-2026-a` cho `v1` và `key-2026-b` cho `v2`. Server có thể chấp nhận cả hai trong cửa sổ migration; sau hạn chót chỉ chấp nhận `v2` cho client đó. Việc khóa cũ còn trong key store **không** có nghĩa profile cũ vẫn được phép dùng.
+For example, during a transition period, a client may have `key-2026-a` for `v1` and `key-2026-b` for `v2`. The server may accept both during the migration window; after the cutoff deadline, only `v2` is accepted for that client. The continued presence of the old key in the key store does **not** mean the old profile is still allowed.
 
-## 3. Hợp đồng minh họa v1/v2
+## 3. Illustrative v1/v2 contract
 
-Để ví dụ có kết quả kiểm thử xác định, giả sử client gửi năm header sau:
+For deterministic test results in the example, assume the client sends the following five headers:
 
 ```http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -62,21 +62,21 @@ X-Signature: <base64url-no-padding>
 {"amount":100,"currency":"VND"}
 ```
 
-Giá trị timestamp chỉ minh họa; integration test phải dùng thời gian thực theo hợp đồng, trong cửa sổ chấp nhận. `X-Signature` là placeholder, **không phải chữ ký có thể gửi trực tiếp**.
+The timestamp value is illustrative only; integration tests must use real time according to the contract, within the acceptance window. `X-Signature` is a placeholder, **not a signature that can be sent directly**.
 
-Hợp đồng mẫu của bài:
+Sample contract for this lesson:
 
-| Quy tắc | Profile `v1` | Profile `v2` |
+| Rule | Profile `v1` | Profile `v2` |
 | --- | --- | --- |
-| Header version | `X-HMAC-Version: v1` | `X-HMAC-Version: v2` |
+| Version header | `X-HMAC-Version: v1` | `X-HMAC-Version: v2` |
 | MAC algorithm | HMAC-SHA-256 (`HmacSHA256`) | HMAC-SHA-512 (`HmacSHA512`) |
-| Body digest | SHA-256 trên body bytes thực nhận | SHA-256 trên body bytes thực nhận |
-| Canonical schema | `HMAC-REQUEST` + 7 trường, mỗi phần trên một dòng | Cùng schema, nhưng dòng version là `v2` |
-| Chữ ký | Base64url không padding của 32 byte MAC | Base64url không padding của 64 byte MAC |
-| Key | Secret được đăng ký cho `(client, keyId, v1)` | Secret được đăng ký cho `(client, keyId, v2)` |
-| Chính sách chấp nhận | Chỉ khi client vẫn được phép `v1` | Chỉ khi client được phép `v2` |
+| Body digest | SHA-256 over the actual received body bytes | SHA-256 over the actual received body bytes |
+| Canonical schema | `HMAC-REQUEST` + 7 fields, each part on its own line | Same schema, except the version line is `v2` |
+| Signature | Base64url without padding of 32 MAC bytes | Base64url without padding of 64 MAC bytes |
+| Key | Secret registered for `(client, keyId, v1)` | Secret registered for `(client, keyId, v2)` |
+| Acceptance policy | Only when the client is still permitted `v1` | Only when the client is permitted `v2` |
 
-Cụ thể, canonical request là byte UTF-8 của chuỗi sau, **dùng LF (`\n`) giữa các dòng và không thêm LF cuối**:
+Specifically, the canonical request is the UTF-8 bytes of the following string, **using LF (`\n`) between lines and without adding a trailing LF**:
 
 ```text
 HMAC-REQUEST
@@ -89,66 +89,66 @@ c9f23d78ab4e4a0f
 <lowercase-hex-SHA256-of-body-bytes>
 ```
 
-Chuỗi `HMAC-REQUEST` đóng vai trò **domain separator**: giúp tránh nhầm một chữ ký dùng cho request authentication với chữ ký của giao thức khác đang vô tình tái sử dụng cùng secret. Trong thực tế, giải pháp ưu tiên vẫn là **khóa riêng cho từng mục đích và từng profile**.
+The string `HMAC-REQUEST` acts as a **domain separator**: it helps prevent confusing a signature used for request authentication with a signature from another protocol that accidentally reuses the same secret. In practice, the preferred solution remains **separate keys per purpose and per profile**.
 
-**Điều kiện bắt buộc:** trước khi tính chữ ký, hai phía phải thống nhất byte của method, URI có query, timestamp, nonce và body digest. Ví dụ không ký `Content-Type`; nếu API cần bảo vệ header này, phải đưa vào schema ký và cập nhật version tương ứng. Không tự coi mọi header đều được HMAC bảo vệ.
+**Mandatory prerequisite:** before computing the signature, both sides must agree on the bytes of the method, URI with query, timestamp, nonce, and body digest. The example does not sign `Content-Type`; if the API needs to protect this header, it must be included in the signing schema and the corresponding version updated. Never assume all headers are protected by HMAC.
 
-### Vì sao phải ký cả version?
+### Why must the version itself be signed?
 
-Giả sử client ký theo `v2` nhưng kẻ tấn công thay `X-HMAC-Version` thành `v1`, giữ nguyên chữ ký. Nếu version là một trường của canonical request, server xác minh `v1` trên chuỗi chứa `v1` và không thể thu được chữ ký `v2`. Bộ xác minh cũng sử dụng đúng key/profile được đăng ký và kiểm tra độ dài chữ ký.
+Suppose a client signs under `v2`, but an attacker changes `X-HMAC-Version` to `v1` while keeping the signature intact. If the version is a field of the canonical request, the server verifies `v1` over a string containing `v1` and cannot reproduce the `v2` signature. The verifier also uses the registered key/profile and checks the signature length.
 
-Ngược lại, nếu version chỉ quyết định một nhánh code bên ngoài dữ liệu ký, việc triển khai rất dễ vô tình cho phép diễn giải cùng credential theo nhiều cách. **Ký version là ràng buộc mật mã; chính sách chặn version cũ là ràng buộc vận hành. Phải có cả hai.**
+Conversely, if the version only selects a code branch outside the signed data, the implementation can easily end up allowing the same credential to be interpreted in multiple ways. **Signing the version is a cryptographic binding; blocking old versions by policy is an operational constraint. Both are required.**
 
-## 4. Quy trình xác minh an toàn
+## 4. Secure verification flow
 
 ```mermaid
 flowchart TD
-    A["Nhận HTTP request"] --> B["Parse header, kiểm tra duplicate / định dạng"]
-    B -->|Malformed| X["Từ chối"]
-    B --> C{"Version có trong allowlist?"}
-    C -->|Không| X
-    C -->|Có| D["Xác định client, keyId và profile được phép"]
-    D -->|Không khớp policy| X
-    D --> E["Kiểm tra timestamp hợp lệ"]
-    E -->|Không hợp lệ| X
-    E --> F["Tạo canonical request với version và keyId"]
-    F --> G["Tính HMAC bằng key của đúng profile"]
-    G --> H{"So sánh chữ ký"}
-    H -->|Sai| X
-    H -->|Đúng| I{"Reserve nonce nguyên tử"}
-    I -->|Đã dùng| X
-    I -->|Thành công| J["Tạo authenticated principal"]
-    J --> K["Kiểm tra quyền"]
-    K --> L["Thực thi nghiệp vụ"]
+    A["Receive HTTP request"] --> B["Parse headers, check duplicates / format"]
+    B -->|Malformed| X["Reject"]
+    B --> C{"Is version in allowlist?"}
+    C -->|No| X
+    C -->|Yes| D["Resolve client, keyId, and allowed profile"]
+    D -->|Policy mismatch| X
+    D --> E["Validate timestamp"]
+    E -->|Invalid| X
+    E --> F["Build canonical request with version and keyId"]
+    F --> G["Compute HMAC with the key for the right profile"]
+    G --> H{"Compare signature"}
+    H -->|Mismatch| X
+    H -->|Match| I{"Atomically reserve nonce"}
+    I -->|Already used| X
+    I -->|Success| J["Create authenticated principal"]
+    J --> K["Check authorization"]
+    K --> L["Execute business logic"]
 ```
 
-Các bước cần giữ rõ ranh giới:
+Steps with clear boundaries to maintain:
 
-1. **Đọc credential không mơ hồ.** Phát hiện header thiếu, trùng, tên khác hoa/thường, giá trị có dấu phẩy do proxy gộp, chuỗi vượt giới hạn hoặc định dạng sai. Nếu không có policy rõ ràng về duplicate, nên từ chối.
-2. **Parse version theo allowlist đóng.** Chỉ những giá trị literal đã công bố như `v1`/`v2` được chấp nhận. Không lấy chuỗi header làm tên thuật toán JCA tự do và không cho client tự yêu cầu `none` hoặc một thuật toán yếu khác.
-3. **Áp chính sách trên danh tính credential.** Tra cứu `keyId` trong phạm vi client/tenant; xác minh rằng khóa này gắn với đúng profile và profile còn được cho phép. Nếu chỉ có `keyId` mà chưa xác định được principal, cần key registry ánh xạ an toàn đến chủ thể của credential.
-4. **Đảm bảo timestamp hợp lệ.** Parse đơn vị epoch và giới hạn độ lệch đồng hồ; input quá lớn hoặc ngoài cửa sổ phải bị từ chối có kiểm soát.
-5. **Dựng canonical bytes.** Bao gồm domain separator, version, key ID và mọi thành phần được hợp đồng ký bảo vệ; body bytes phải được đọc nhất quán với downstream handler.
-6. **Xác minh chữ ký.** Chọn đúng thuật toán và secret, giải mã signature đúng định dạng/độ dài, so sánh bằng primitive phù hợp như `MessageDigest.isEqual`.
-7. **Chống replay.** Sau khi HMAC hợp lệ, reserve nonce một cách nguyên tử trong replay store, trước khi xử lý nghiệp vụ. Dùng khóa nonce theo chủ thể đã xác thực và phạm vi hợp đồng quy định, tránh vô tình cho tái sử dụng cùng nonce chỉ vì chuyển version/key ID.
-8. **Phân quyền.** Chỉ sau khi xác thực thành công mới gán principal và áp quy tắc authorization cho hành động/đối tượng cụ thể.
+1. **Read credentials unambiguously.** Detect missing headers, duplicate headers, case differences in values, comma-merged values from proxies, oversized strings, or malformed formats. If there is no explicit policy for duplicates, reject.
+2. **Parse the version against a closed allowlist.** Only published literal values such as `v1`/`v2` are accepted. Never pass a header string as an arbitrary JCA algorithm name, and never allow the client to request `none` or a weak algorithm.
+3. **Enforce policy on credential identity.** Look up `keyId` scoped to the client/tenant; verify that this key is bound to the exact profile and that the profile is still permitted. If only `keyId` is present without an identified principal yet, a key registry must safely map it to the credential's subject.
+4. **Ensure timestamp validity.** Parse epoch units and enforce clock skew limits; oversized or out-of-window inputs must be rejected in a controlled manner.
+5. **Construct canonical bytes.** Include the domain separator, version, key ID, and all components protected by the signing contract; body bytes must be read consistently with the downstream handler.
+6. **Verify the signature.** Select the right algorithm and secret, decode the signature with strict format/length checks, and compare using an appropriate primitive such as `MessageDigest.isEqual`.
+7. **Prevent replay.** After the HMAC is valid, atomically reserve the nonce in the replay store before executing business logic. Key the nonce by the authenticated subject and contract-defined scope, avoiding accidental reuse of the same nonce just by switching version/key ID.
+8. **Authorize.** Only after authentication succeeds, assign the principal and apply authorization rules for the specific action/resource.
 
-Tùy kiến trúc, một số bước giới hạn tài nguyên hoặc kiểm tra thời gian có thể xảy ra sớm hơn để bảo vệ hệ thống. Tuy vậy, **không được hoàn tất hành động nghiệp vụ hoặc đánh dấu request đã xác thực trước khi chữ ký và anti-replay đều thành công**.
+Depending on the architecture, some resource-limiting or time checks may happen earlier to protect the system. However, **never complete a business action or mark the request as authenticated before both signature verification and anti-replay succeed**.
 
-### Không cho phép fallback ngầm
+### Disallow implicit fallback
 
-Một mẫu thiết kế sai là:
+An insecure pattern is:
 
 ```text
 if verifyAsV2(request) fails:
     try verifyAsV1(request)
 ```
 
-Nhánh này khiến client có thể được chấp nhận dưới profile khác với profile đã khai báo, làm mờ lý do lỗi và nới rộng bề mặt downgrade. Quy tắc đúng là: **mỗi request chọn đúng một profile đã được phép; thất bại ở profile đó thì từ chối**. Hỗ trợ cả hai version là hai nhánh xác minh tường minh theo `X-HMAC-Version`, không phải danh sách thuật toán được thử lần lượt.
+This branch allows a client to be accepted under a profile different from the declared one, obscures failure reasons, and widens the downgrade surface. The correct rule is: **each request selects exactly one allowed profile; if verification under that profile fails, reject**. Supporting both versions means two explicit verification paths selected by `X-HMAC-Version`, not a list of algorithms tried sequentially.
 
-## 5. Ví dụ Java 17: profile registry và chữ ký có ràng buộc version
+## 5. Java 17 example: profile registry and version-bound signatures
 
-Ví dụ dưới đây triển khai phần cốt lõi của **algorithm dispatch và cryptographic verification** với Java 17. Các khóa trong test chỉ là fixture giả; hệ thống thật cần secret ngẫu nhiên đủ mạnh từ hệ thống quản lý khóa. Hàm nhận method, request-target, timestamp, nonce và body bytes **đã được xác định theo hợp đồng canonicalization**. Lớp HTTP parser, timeout, replay store và Spring Security filter được kiểm thử riêng.
+The example below implements the core of **algorithm dispatch and cryptographic verification** in Java 17. The keys in the test are dummy fixtures only; a real system needs sufficiently strong random secrets from a key management system. The function accepts method, request-target, timestamp, nonce, and body bytes **already determined per the canonicalization contract**. The HTTP parser, timeouts, replay store, and Spring Security filter are tested separately.
 
 ```java
 import javax.crypto.Mac;
@@ -184,11 +184,11 @@ public final class VersionedHmac {
                     return p;
                 }
             }
-            return null; // Không mặc định dùng V1 khi thiếu/sai version.
+            return null; // Do not default to V1 on missing/invalid version.
         }
     }
 
-    // Production registry phải thêm scope client/tenant và vòng đời của key.
+    // Production registry must include client/tenant scope and key lifecycle.
     public record KeyRef(String keyId, Profile profile) {}
 
     private static byte[] utf8(String s) {
@@ -284,7 +284,7 @@ public final class VersionedHmac {
         if (supplied.length != profile.signatureBytes
                 || !Base64.getUrlEncoder().withoutPadding()
                         .encodeToString(supplied).equals(wireSignature)) {
-            return false; // Từ chối padding/biểu diễn Base64url không chuẩn.
+            return false; // Reject padding or non-canonical Base64url representations.
         }
 
         byte[] expected = mac(profile, secret, keyId, method,
@@ -294,19 +294,19 @@ public final class VersionedHmac {
 }
 ```
 
-Đặc điểm quan trọng của ví dụ:
+Key characteristics of the example:
 
-- `Profile.fromWire()` là **allowlist tĩnh**. Không thực thi `Mac.getInstance(request.getHeader("X-Algorithm"))`.
-- `KeyRef(keyId, profile)` ràng buộc key với profile. Trong production cần thêm client/tenant và trạng thái `ACTIVE`/`VERIFY_ONLY`/`REVOKED`.
-- `allowedProfiles` phải do **server policy** trả về cho chủ thể tương ứng, không lấy từ tham số client tự chọn.
-- Chữ ký được kiểm tra Base64url không padding và có độ dài cố định theo profile. Không chấp nhận MAC rút gọn tùy tiện nếu contract không quy định.
-- `canonical()` ký cả version và key ID; attacker thay một trong hai mà không có secret hợp lệ sẽ không thể dùng lại chữ ký cũ.
+- `Profile.fromWire()` is a **static allowlist**. It never executes `Mac.getInstance(request.getHeader("X-Algorithm"))`.
+- `KeyRef(keyId, profile)` binds the key to a profile. In production, client/tenant and states `ACTIVE`/`VERIFY_ONLY`/`REVOKED` are also needed.
+- `allowedProfiles` must be returned by **server policy** for the corresponding subject, not taken from client-chosen parameters.
+- The signature is checked for unpadded Base64url and fixed length per profile. Never accept arbitrarily truncated MACs unless specified by the contract.
+- `canonical()` signs both version and key ID; an attacker changing either without a valid secret cannot reuse an old signature.
 
-**Giới hạn của snippet:** hàm `verify()` ở đây chỉ kiểm tra phần chữ ký mật mã và allowlist đã truyền vào. Nó chưa validate grammar header, độ dài input, canonical URI, freshness timestamp, nonce/replay, key expiry hay authorization. Đừng trực tiếp dùng nó làm trọn bộ HTTP authentication filter. Production nên dùng parser nghiêm ngặt, giới hạn kích thước trước khi decode và tham chiếu secret qua hệ thống quản lý credential an toàn.
+**Snippet limitations:** `verify()` here only checks the cryptographic signature and the passed-in allowlist. It does not validate header grammar, input lengths, canonical URI, timestamp freshness, nonce/replay, key expiry, or authorization. Do not use it directly as a full HTTP authentication filter. Production should use a strict parser, enforce size limits before decoding, and reference secrets through a secure credential management system.
 
-## 6. JUnit 5: kiểm thử profile hợp lệ, tamper và policy downgrade
+## 6. JUnit 5: testing valid profiles, tampering, and policy downgrade
 
-Đây là các test minh họa chạy với lớp `VersionedHmac` ở mục trước. Timestamp cố định chỉ dành cho **unit test mật mã**, không dùng để vượt qua kiểm tra time-window ở HTTP integration test. Các chuỗi key là dữ liệu test giả, không được triển khai thực tế.
+These are illustrative tests running against the `VersionedHmac` class in the previous section. Fixed timestamps are only for **cryptographic unit tests**, not for bypassing time-window checks in HTTP integration tests. The key strings are dummy test data and must not be deployed in production.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -408,116 +408,116 @@ class VersionedHmacTest {
 }
 ```
 
-Cần bổ sung integration test để kiểm tra các nhánh không nằm trong snippet: duplicate `X-HMAC-Version`, thiếu version, key ID không thuộc client, timestamp hết hạn, nonce đã dùng, signature đổi do proxy, và request đã xác thực nhưng **không được phân quyền** cho tài nguyên. Đảm bảo HTTP client gửi đúng byte mà signer đã dùng, đặc biệt với body JSON có thay đổi whitespace hoặc encoding.
+Integration tests must be added to cover branches outside this snippet: duplicate `X-HMAC-Version`, missing version, key ID not belonging to the client, expired timestamp, reused nonce, signature invalidated by a proxy, and requests that are authenticated but **not authorized** for the resource. Ensure the HTTP client sends the exact bytes used by the signer, especially with JSON bodies that may change whitespace or encoding.
 
-## 7. Algorithm confusion và downgrade: hai nhóm lỗi khác nhau
+## 7. Algorithm confusion and downgrade: two distinct failure classes
 
 ### 7.1. Algorithm confusion
 
-**Algorithm confusion** xuất hiện khi cùng dữ liệu xác thực có thể được diễn giải dưới hai thuật toán, quy tắc khóa hoặc profile khác nhau.
+**Algorithm confusion** occurs when the same authentication data can be interpreted under two different algorithms, key rules, or profiles.
 
-Các biểu hiện:
+Manifestations:
 
-- Client truyền `X-Algorithm: HmacSHA1` và server dùng thẳng tên này trong JCA mà không kiểm tra allowlist.
-- Server lấy secret của `keyId` nhưng không kiểm tra secret đó được cấp cho profile nào.
-- Cùng một version trỏ đến canonical schema khác nhau ở các instance hoặc giữa gateway và application.
-- Chữ ký Base64/hex được decode lỏng lẻo, dẫn tới nhiều biểu diễn của cùng signature và khác biệt giữa các tầng.
-- Một node dùng body bytes trước giải nén, node khác dùng bytes sau giải nén.
+- The client passes `X-Algorithm: HmacSHA1` and the server passes this name straight into JCA without checking an allowlist.
+- The server fetches the secret for `keyId` without verifying which profile that secret was issued for.
+- The same version points to different canonical schemas across instances or between the gateway and the application.
+- Base64/hex signatures are decoded loosely, leading to multiple representations of the same signature and discrepancies between layers.
+- One node uses body bytes before decompression while another uses bytes after decompression.
 
-**Phòng tránh:** map version đến profile bất biến, key binding theo profile, canonical request có version/domain separator, parsing chặt và contract test qua mọi thành phần.
+**Prevention:** map versions to immutable profiles, bind keys to profiles, include the version/domain separator in the canonical request, use strict parsing, and run contract tests across all components.
 
 ### 7.2. Downgrade
 
-**Downgrade** là việc kết nối hay request bị đưa về một profile cũ hơn chính sách bảo mật dự kiến, đặc biệt khi server vẫn hỗ trợ legacy.
+**Downgrade** is when a connection or request is forced back to an older profile than the intended security policy, especially while the server still supports legacy profiles.
 
-Ký version ngăn attacker đổi `v2` thành `v1` trên **một request đã ký** mà vẫn dùng lại chữ ký. Tuy nhiên, **ký version không tự cấm một client có secret v1 gửi một request mới được ký v1**. Vì vậy, bảo vệ downgrade còn cần:
+Signing the version prevents an attacker from changing `v2` to `v1` on **an already-signed request** while reusing the signature. However, **signing the version does not itself prevent a client holding a v1 secret from sending a newly signed v1 request**. Therefore, downgrade protection also requires:
 
-- Chính sách `allowedProfiles` theo chủ thể/key/tenant và mốc thời gian.
-- Không fallback về v1 khi xác minh v2 thất bại.
-- Quy trình ngừng v1 thật sự sau migration: chặn trước khi tạo principal.
-- Thu hồi secret/profile cũ theo chính sách credential; không để key cũ âm thầm vẫn có quyền xác thực.
-- Metric về số request theo version và các lý do từ chối, để biết client nào còn dùng legacy.
+- An `allowedProfiles` policy per subject/key/tenant and effective timestamp.
+- No fallback to v1 when v2 verification fails.
+- Genuine v1 retirement after migration: reject before creating a principal.
+- Revocation of old secrets/profiles per credential policy; do not leave old keys silently able to authenticate.
+- Metrics on request counts per version and rejection reasons to identify clients still using legacy profiles.
 
-Một phần tử `minVersion` chỉ có ý nghĩa khi version có thứ tự công bố rõ ràng. Với tên profile không có quan hệ tuyến tính (ví dụ `hmac-sha256-raw-v1` và `hmac-sha256-json-v1`), dùng **tập profile được phép** rõ ràng thường an toàn hơn phép so sánh chuỗi.
+A `minVersion` field only makes sense when versions have a clearly published total order. For profile names without a linear ordering (such as `hmac-sha256-raw-v1` and `hmac-sha256-json-v1`), an explicit **set of allowed profiles** is usually safer than string comparison.
 
-## 8. Version algorithm và key rotation vận hành cùng nhau
+## 8. How version algorithm and key rotation work together
 
-Key rotation thay đổi secret; algorithm migration có thể thay đổi MAC, canonicalization và cách trao đổi dữ liệu. Có thể thực hiện độc lập nhưng khi phối hợp cần quản lý rõ trạng thái.
+Key rotation changes secrets; algorithm migration may change the MAC, canonicalization, and data exchange format. They can be executed independently, but when coordinated they require explicit state management.
 
-| Trạng thái key/profile | Client ký mới | Server xác minh | Ý nghĩa |
+| Key/profile state | Client issues new signatures | Server verifies | Meaning |
 | --- | --- | --- | --- |
-| `ACTIVE` | Có thể | Có thể | Profile/key đang sử dụng |
-| `VERIFY_ONLY` | Không phát hành chữ ký mới | Có thể trong cửa sổ chuyển đổi | Cho phép request cũ hợp lệ hoàn thành |
-| `DISABLED`/`REVOKED` | Không | Không | Khóa hoặc profile đã ngừng chấp nhận |
+| `ACTIVE` | Yes | Yes | Profile/key currently in active use |
+| `VERIFY_ONLY` | Do not issue new signatures | Yes, during transition window | Allows valid in-flight legacy requests to complete |
+| `DISABLED`/`REVOKED` | No | No | Key or profile is no longer accepted |
 
-Trong **request authentication**, client là bên ký, nên “verify only” thực chất là chính sách phía server **chỉ tạm chấp nhận** các credential cũ còn nằm trong cửa sổ; server không kiểm soát được việc client có tiếp tục tạo chữ ký mới hay không. Sau hạn cutoff phải từ chối.
+In **request authentication**, the client is the signer, so "verify only" is actually a server-side policy that **temporarily accepts** legacy credentials still within the window; the server cannot control whether the client continues generating new signatures. After the cutoff deadline, requests must be rejected.
 
-Mỗi profile nên có secret độc lập, có key ID có thể tra được và metadata như owner/tenant, thuật toán, ngày kích hoạt/hết hạn, trạng thái, khả năng thu hồi. Khi bản ghi key được rotate, server có thể xác minh một thời gian cả key ID cũ và mới **trong cùng profile**, tùy policy. Nhưng không được suy đoán profile bằng cách “thử tất cả secret và thuật toán cho đến khi khớp”.
+Each profile should have an independent secret, a lookup-able key ID, and metadata such as owner/tenant, algorithm, activation/expiration dates, status, and revocability. When a key record is rotated, the server can verify both old and new key IDs **within the same profile** for a period, depending on policy. Never guess a profile by "trying all secrets and algorithms until one matches".
 
-### Nonce dùng chung qua nhiều profile
+### Nonce sharing across multiple profiles
 
-Giả sử cùng một partner có thể ký request với cả v1 và v2. Nếu replay store chỉ khóa theo `(profile, nonce)`, partner đó có thể tái sử dụng cùng nonce dưới profile còn lại. Để đảm bảo nonce biểu diễn một request mới theo logic của hệ thống, cân nhắc khóa replay theo **(principal/tenant, nonce)** trong cùng phạm vi thời gian và API đã định nghĩa; không mặc định thêm version hoặc key ID vào replay key. Nếu hệ thống yêu cầu các namespace riêng, cần phân tích rõ khả năng lặp giao dịch giữa các profile.
+Suppose the same partner can sign requests with both v1 and v2. If the replay store only keys on `(profile, nonce)`, that partner could reuse the same nonce under the other profile. To ensure a nonce represents a fresh request according to system logic, consider keying replay by **(principal/tenant, nonce)** within the defined time and API scope; do not add version or key ID to the replay key by default. If the system requires separate namespaces, explicitly analyze the possibility of transaction duplication across profiles.
 
-Anti-replay không thể ngăn client có credential hợp lệ **chủ ý gửi một request mới với nonce khác** để lặp tác vụ. Với thanh toán hoặc các nghiệp vụ thay đổi trạng thái, vẫn cần **idempotency key**, quyền truy cập và kiểm tra nghiệp vụ độc lập.
+Anti-replay cannot stop a client with valid credentials from **intentionally sending a new request with a different nonce** to repeat an operation. For payments or state-changing operations, an **idempotency key**, authorization checks, and independent business validation are still required.
 
-## 9. Quy trình migration có kiểm soát
+## 9. Controlled migration process
 
-**Giai đoạn 1 — Chuẩn bị.** Chốt profile v2, test vectors, rule canonicalization, cách truyền signature, key registry, lỗi và khả năng tương thích proxy/gateway. Đảm bảo tất cả instance trong cluster nhận biết v2 trước khi client bắt đầu gửi.
+**Phase 1 — Preparation.** Finalize the v2 profile, test vectors, canonicalization rules, signature transport, key registry, error handling, and proxy/gateway compatibility. Ensure every instance in the cluster recognizes v2 before clients start sending it.
 
-**Giai đoạn 2 — Dual verification.** Server tạm chấp nhận v1 và v2 **theo policy của từng client**, nhưng mỗi request chỉ xác minh theo một version. Cấp key/credential v2, cho client dùng v2 trong môi trường test rồi production theo từng nhóm.
+**Phase 2 — Dual verification.** The server temporarily accepts v1 and v2 **per client policy**, but each request is verified under only one version. Provision v2 keys/credentials and let clients adopt v2 in test environments and then in production by cohort.
 
-**Giai đoạn 3 — Di chuyển client.** Theo dõi tỉ lệ xác thực thành công, signature mismatch, clock skew, replay rejection, unknown version và số client còn gửi v1. Thực hiện canary theo client/tenant, tránh đổi đồng loạt trong giờ cao điểm.
+**Phase 3 — Client migration.** Monitor authentication success rate, signature mismatches, clock skew, replay rejections, unknown versions, and the number of clients still sending v1. Perform canary rollouts per client/tenant and avoid switching everyone simultaneously during peak hours.
 
-**Giai đoạn 4 — Cắt phiên bản cũ.** Cập nhật chính sách từng client sang v2-only, sau đó khóa v1 và thu hồi key cũ khi phù hợp. Phân biệt “đã không còn thấy request v1” với “server thật sự từ chối v1”.
+**Phase 4 — Cut off the old version.** Update each client's policy to v2-only, then disable v1 and revoke old keys as appropriate. Distinguish "no longer seeing v1 requests" from "the server genuinely rejects v1".
 
-**Giai đoạn 5 — Thu dọn.** Loại bỏ logic và test compatibility dành riêng cho legacy khi đã đủ điều kiện. Duy trì **negative test** bảo đảm v1 vẫn bị từ chối sau cutoff, không bị hồi sinh bởi thay đổi cấu hình.
+**Phase 5 — Cleanup.** Remove legacy-only compatibility logic and tests once conditions are met. Keep **negative tests** ensuring v1 remains rejected after cutoff and cannot be resurrected by a configuration change.
 
-**Rollback:** Nếu phải khôi phục khả năng chấp nhận v1 sau sự cố, đó là **quyết định thay đổi chính sách bảo mật có kiểm soát**, có phạm vi client, hạn chót và giám sát rõ. Không tự bật lại fallback trong code khi thấy nhiều signature mismatch.
+**Rollback:** If v1 acceptance must be restored after an incident, it must be a **controlled security policy change decision** with explicit client scope, expiration deadline, and monitoring. Never re-enable fallback in code simply upon seeing increased signature mismatches.
 
 ```mermaid
 flowchart LR
-    A["Chốt v2 và test vectors"] --> B["Deploy verifier hỗ trợ v2"]
-    B --> C["Cho phép v1+v2 theo client policy"]
-    C --> D["Client chuyển ký v2"]
-    D --> E["Đo lỗi và xác nhận tương thích"]
-    E --> F["Đặt client v2-only"]
-    F --> G["Thu hồi legacy keys / profiles"]
+    A["Finalize v2 and test vectors"] --> B["Deploy verifier supporting v2"]
+    B --> C["Allow v1+v2 per client policy"]
+    C --> D["Clients switch to signing v2"]
+    D --> E["Measure errors and verify compatibility"]
+    E --> F["Set client to v2-only"]
+    F --> G["Revoke legacy keys / profiles"]
 ```
 
-## 10. Ma trận kiểm thử cần có trước khi phát hành
+## 10. Pre-release testing matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected behavior |
 | --- | --- |
-| Request v1 ký đúng, client còn được phép v1 | Bước HMAC thành công |
-| Request v2 ký đúng, client được phép v2 | Bước HMAC thành công |
-| Giữ chữ ký v2 nhưng sửa header thành v1 | Từ chối |
-| Giữ chữ ký v1 nhưng sửa header thành v2 | Từ chối |
-| v1 ký đúng nhưng client đã v2-only | Từ chối theo policy |
-| Header version thiếu/trùng/không biết | Từ chối, không fallback |
-| Version có chữ hoa khác hợp đồng (`V2`) | Từ chối nếu hợp đồng phân biệt hoa/thường |
-| Chữ ký sai định dạng hoặc độ dài | Từ chối, không gọi business handler |
-| Key ID đúng cú pháp nhưng không thuộc version/client | Từ chối |
-| Key cũ đã revoked dù chữ ký đúng | Từ chối |
-| Sửa method, URI/query, signed header hoặc body sau khi ký | HMAC mismatch theo contract |
-| Timestamp hết hạn hoặc quá xa tương lai | Từ chối do time window, không lấy làm chứng cứ HMAC mismatch |
-| Nonce dùng lại qua key ID/profile khác của cùng principal | Replay bị chặn nếu nonce namespace của contract dùng chung |
-| Request chữ ký hợp lệ nhưng thiếu quyền nghiệp vụ | Xác thực có thể thành công, phân quyền từ chối |
-| Proxy rewrite URI/header có liên quan đến canonicalization | Kết quả thống nhất theo test vector đã chốt |
-| Mix client cũ/mới với server cluster đang rolling deploy | Không có node xác minh profile sai hoặc tự fallback |
-| Request malformed rất lớn, nhiều header | Từ chối có kiểm soát, tránh 5xx/DoS |
+| Properly signed v1 request, client still allowed v1 | HMAC step succeeds |
+| Properly signed v2 request, client allowed v2 | HMAC step succeeds |
+| Keep v2 signature but change header to v1 | Reject |
+| Keep v1 signature but change header to v2 | Reject |
+| Properly signed v1 but client is already v2-only | Reject per policy |
+| Version header missing/duplicate/unknown | Reject, no fallback |
+| Version casing differs from contract (`V2`) | Reject if contract is case-sensitive |
+| Signature has invalid format or length | Reject, do not invoke business handler |
+| Syntactically valid Key ID not belonging to version/client | Reject |
+| Revoked legacy key even with valid signature | Reject |
+| Method, URI/query, signed header, or body modified after signing | HMAC mismatch per contract |
+| Timestamp expired or too far in the future | Reject due to time window; do not treat as HMAC mismatch evidence |
+| Nonce reused across another key ID/profile of the same principal | Replay blocked if contract nonce namespace is shared |
+| Request with valid signature lacking business permission | Authentication may succeed; authorization denies |
+| Proxy rewrites URI/headers relevant to canonicalization | Consistent result matching finalized test vector |
+| Mix of old/new clients during cluster rolling deploy | No node verifies with wrong profile or falls back automatically |
+| Very large malformed request, many headers | Controlled rejection, avoiding 5xx/DoS |
 
-Khi test qua Spring MVC `OncePerRequestFilter` hay WebFlux `WebFilter`, cần kiểm tra rằng logic từ chối nằm ở filter chain phù hợp, **không tạo authenticated principal** và không gọi handler gây side effect. Tốt nhất có một bộ **test vectors độc lập** chứa: version, method, canonical URI, bytes của body, timestamp, nonce, key ID, digest, canonical string và expected signature. Cùng vector phải cho kết quả nhất quán ở client SDK, gateway (nếu có verify) và backend.
+When testing through Spring MVC `OncePerRequestFilter` or WebFlux `WebFilter`, verify that rejection logic sits in the proper filter chain, **creates no authenticated principal**, and does not invoke handlers causing side effects. Ideally, maintain an **independent test vector suite** containing: version, method, canonical URI, body bytes, timestamp, nonce, key ID, digest, canonical string, and expected signature. The same vectors must yield consistent results across client SDKs, gateway (if verifying), and backend.
 
-Đối với timestamp/nonce, tránh dùng lại nonce đã được positive test gửi trước đó trong negative test, vì bị từ chối replay có thể che giấu lỗi kiểm tra algorithm version. Mỗi request gửi qua replay store nên có nonce riêng, và cần quan sát mã lý do từ chối tại test hook nội bộ.
+For timestamps/nonces, avoid reusing a nonce previously sent by a positive test in a negative test, because replay rejection can mask an algorithm version check bug. Every request sent through the replay store should have a distinct nonce, and internal test hooks should observe the rejection reason code.
 
-## 11. Câu hỏi tình huống và bài tập
+## 11. Scenario questions and exercises
 
-**Tình huống 1 — Đổi thuật toán nhưng không đổi canonicalization.** Server đã có profile v1 ký HmacSHA256 và muốn thêm HmacSHA512. Hãy thiết kế `v2` rõ thuật toán, signature encoding, tag length, key policy, test vectors; giải thích vì sao vẫn phải ký version trong canonical request.
+**Scenario 1 — Changing algorithm without changing canonicalization.** The server already has profile v1 signing with HmacSHA256 and wants to add HmacSHA512. Design `v2` specifying the algorithm, signature encoding, tag length, key policy, and test vectors; explain why the version must still be signed in the canonical request.
 
-**Tình huống 2 — Đổi canonicalization nhưng giữ HmacSHA256.** Hệ thống bổ sung query string và header `Content-Type` vào phần ký. Dù primitive HMAC không đổi, client và server đang ký **hai loại thông điệp khác nhau**. Hãy đặt một profile mới, chỉ rõ canonical schema, tương thích proxy và test thay URI/header sau khi ký.
+**Scenario 2 — Changing canonicalization while keeping HmacSHA256.** The system adds the query string and `Content-Type` header to the signed portion. Even though the HMAC primitive does not change, the client and server are signing **two different kinds of messages**. Define a new profile specifying the canonical schema, proxy compatibility, and tests modifying the URI/headers after signing.
 
-**Tình huống 3 — Client legacy sau cutoff.** Một partner vẫn gửi v1 và chữ ký hợp lệ sau khi được cấu hình v2-only. Server phải làm gì? Phân tích vì sao không thể dùng “chữ ký v1 đúng” để vượt policy và tại sao rollback phải được phê duyệt như thay đổi bảo mật.
+**Scenario 3 — Legacy client after cutoff.** A partner still sends v1 with a valid signature after being configured as v2-only. What must the server do? Analyze why a "valid v1 signature" cannot override policy and why a rollback must be approved like a security change.
 
-**Bài tập thực hành:** Mở rộng `VersionedHmacTest` để thay `keyId` nhưng giữ chữ ký, để thử ký v1 bằng secret của v2, và để kiểm thử profile `v3` chưa được khai báo. Sau đó bổ sung HTTP integration test qua gateway kiểm tra duplicate `X-HMAC-Version`, phiên bản không hợp lệ, clock skew và nonce dùng lại. Xác minh mọi request bị từ chối không tạo side effect; đồng thời phân biệt lỗi **xác thực** với lỗi **phân quyền** sau khi request hợp lệ.
+**Hands-on exercise:** Extend `VersionedHmacTest` to change `keyId` while keeping the signature, attempt signing v1 with the v2 secret, and test an undeclared `v3` profile. Then add HTTP integration tests through a gateway checking duplicate `X-HMAC-Version`, invalid versions, clock skew, and reused nonces. Verify that all rejected requests cause no side effects, and distinguish **authentication** failures from **authorization** failures after a valid request.
 
-Một cơ chế algorithm agility hoàn chỉnh cho HMAC không dừng ở việc đổi `HmacSHA256` thành `HmacSHA512`. Nó đòi hỏi **profile bất biến, version được ràng buộc vào chữ ký, key registry có scope, allowlist theo client, anti-replay nhất quán và lộ trình loại bỏ legacy có thể kiểm chứng**. Những điều này cho phép thay đổi thuật toán và canonical request theo thời gian mà vẫn duy trì ý nghĩa xác thực cho từng HTTP request.
+A complete algorithm agility mechanism for HMAC goes beyond changing `HmacSHA256` to `HmacSHA512`. It requires **immutable profiles, version bound into the signature, scoped key registry, per-client allowlists, consistent anti-replay, and a verifiable legacy retirement path**. These allow changing algorithms and canonical requests over time while preserving authentication guarantees for every HTTP request.

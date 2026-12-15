@@ -1,27 +1,27 @@
-# Resource server nhận access token
+# Resource Server Receiving Access Tokens
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi của **access token** từ client đến **resource server** trong OAuth 2.0 và chỉ ra ranh giới tin cậy giữa client, authorization server và API.
-- Giải thích resource server phải xác thực token như thế nào khi token là **JWT** hoặc **opaque token**.
-- Phân biệt kiểm tra token hợp lệ với quyết định cấp quyền dựa trên `scope`, `audience` và quyền truy cập tài nguyên cụ thể.
-- Thiết kế phản hồi `401`/`403`, cấu hình kiểm tra token cho API Java và nhận diện những rủi ro như token bị đánh cắp, dùng sai API hoặc phát lại.
+- Describe the path of an **access token** from a client to a **resource server** in OAuth 2.0 and identify the trust boundaries among the client, the authorization server, and the API.
+- Explain how a resource server must validate a token when the token is a **JWT** or an **opaque token**.
+- Distinguish between validating a token and making an authorization decision based on `scope`, `audience`, and resource-specific access permissions.
+- Design `401`/`403` responses, configure token validation for a Java API, and recognize risks such as token theft, misuse across APIs, or replay.
 
-## 2. Resource server đứng ở đâu trong hệ thống?
+## 2. Where Does the Resource Server Sit in the System?
 
-Trong OAuth 2.0, **resource server** là dịch vụ nắm giữ tài nguyên được bảo vệ (ví dụ: API đơn hàng, hồ sơ người dùng, dữ liệu thanh toán). Resource server **nhận access token** do client gửi cùng yêu cầu truy cập tài nguyên. Nó quyết định có chấp nhận yêu cầu hay không dựa trên token và chính sách của tài nguyên.
+In OAuth 2.0, a **resource server** is the service that holds protected resources (for example: an orders API, user profiles, or payment data). The resource server **receives the access token** sent by a client along with a resource access request. It decides whether to accept the request based on the token and the resource's policy.
 
-Ba vai trò cần tách rõ:
+Three roles must be clearly separated:
 
-| Thành phần | Trách nhiệm chính | Không nên nhầm với |
+| Component | Primary responsibility | Should not be confused with |
 | --- | --- | --- |
-| **Authorization server (AS)** | Xác thực và cấp quyền theo luồng OAuth 2.0, phát hành token, công bố khóa hoặc cung cấp introspection. | Resource server phục vụ dữ liệu nghiệp vụ. |
-| **Client** | Nhận và sử dụng access token theo luồng được cho phép, gửi token đến đúng API. | Một chủ thể tự chứng thực quyền của mình chỉ bằng cách khai báo thông tin. |
-| **Resource server (RS)** | Kiểm tra token, ánh xạ thông tin bảo mật và thực thi quyền truy cập tài nguyên. | Nơi tự phát hành access token hoặc xử lý refresh token cho client. |
+| **Authorization server (AS)** | Authenticates and grants authorization according to an OAuth 2.0 flow, issues tokens, publishes keys, or provides introspection. | A resource server serving business data. |
+| **Client** | Obtains and uses access tokens according to an allowed flow, and sends tokens to the intended API. | A principal that self-asserts its permissions merely by declaring information. |
+| **Resource server (RS)** | Validates tokens, maps security information, and enforces resource access permissions. | A component that issues access tokens itself or handles refresh tokens for clients. |
 
-Ví dụ: ứng dụng bán hàng muốn lấy đơn hàng `123` tại `orders-api`. Sau khi client được cấp access token, luồng sử dụng sẽ là:
+For example: a sales application wants to retrieve order `123` from `orders-api`. After the client has been issued an access token, the usage flow is:
 
 ```mermaid
 sequenceDiagram
@@ -29,26 +29,26 @@ sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant RS as Resource Server (orders-api)
-    C->>AS: Thực hiện OAuth 2.0 grant phù hợp
-    AS-->>C: Access token cho orders-api
+    C->>AS: Execute appropriate OAuth 2.0 grant
+    AS-->>C: Access token for orders-api
     C->>RS: GET /api/orders/123 + Bearer access token
-    alt Token JWT
-        RS->>RS: Xác minh chữ ký và claims bằng thông tin issuer tin cậy
-    else Token opaque
-        RS->>AS: Introspection token qua kênh xác thực, TLS
-        AS-->>RS: active và metadata token
+    alt JWT token
+        RS->>RS: Verify signature and claims using trusted issuer configuration
+    else Opaque token
+        RS->>AS: Introspect token over an authenticated TLS channel
+        AS-->>RS: active status and token metadata
     end
-    RS->>RS: Kiểm tra scope, audience, quyền trên đơn hàng 123
-    alt Token hợp lệ và có quyền
-        RS-->>C: 200 OK + dữ liệu đơn hàng
-    else Token thiếu/sai/hết hạn
+    RS->>RS: Check scope, audience, and permissions on order 123
+    alt Token is valid and authorized
+        RS-->>C: 200 OK + order data
+    else Token is missing/invalid/expired
         RS-->>C: 401 Unauthorized
-    else Token hợp lệ nhưng thiếu quyền
+    else Token is valid but lacks permissions
         RS-->>C: 403 Forbidden
     end
 ```
 
-Yêu cầu HTTP điển hình:
+A typical HTTP request:
 
 ```http
 GET /api/orders/123 HTTP/1.1
@@ -57,43 +57,43 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ```
 
-`Authorization: Bearer ...` có nghĩa: **ai nắm giữ token thì có thể thử sử dụng nó**, trừ khi có thêm cơ chế ràng buộc người gửi. Resource server không thể mặc định rằng người gửi token chính là chủ thể ban đầu được cấp token. Vì vậy, toàn bộ đường truyền phải dùng HTTPS, token phải có thời hạn và được bảo vệ khỏi rò rỉ.
+`Authorization: Bearer ...` means: **whoever holds the token can attempt to use it**, unless an additional sender-constraining mechanism is in place. The resource server cannot assume by default that the party presenting the token is the original subject to whom the token was issued. Therefore, all transport legs must use HTTPS, and tokens must have an expiration time and be protected against leakage.
 
-> **Ranh giới tin cậy:** Client là nguồn dữ liệu đầu vào không đáng tin cậy. Resource server chỉ tin vào kết quả kiểm tra token bằng thông tin đã cấu hình từ authorization server đáng tin cậy; nó không tin nội dung client tự khai, token chỉ được giải mã, hoặc URL chứa địa chỉ khóa tùy ý do token cung cấp.
+> **Trust boundary:** The client is an untrusted input source. The resource server only trusts the result of validating the token against information configured from a trusted authorization server; it does not trust self-asserted content from the client, a token that has merely been decoded, or an arbitrary key-location URL supplied by the token.
 
-## 3. Resource server kiểm tra những gì khi nhận token?
+## 3. What Does the Resource Server Check When Receiving a Token?
 
-Một API cần có một quy trình kiểm tra có thứ tự. Không được coi sự xuất hiện của header `Authorization` là bằng chứng đã xác thực.
+An API needs an ordered validation pipeline. The presence of an `Authorization` header must never be treated as proof of authentication.
 
-1. **Trích xuất token đúng cách:** chấp nhận cơ chế xác thực được API hỗ trợ (thường là `Bearer` trong header `Authorization`); từ chối token thiếu, trống, sai cấu trúc hoặc có nhiều giá trị gây nhập nhằng. Tránh truyền token trong query string.
-2. **Kiểm tra tính xác thực và trạng thái:** với JWT, xác minh chữ ký bằng khóa/thuật toán được cho phép; với opaque token, hỏi authorization server qua introspection và chỉ chấp nhận kết quả `active: true`. Với JWT đã được cấp, việc có chữ ký hợp lệ không tự chứng minh rằng token chưa bị thu hồi.
-3. **Kiểm tra các ràng buộc của token:** issuer (`iss`), đối tượng nhận (`aud`), thời hạn (`exp`), thời điểm bắt đầu có hiệu lực (`nbf` nếu có), loại token/profile phù hợp và các ràng buộc riêng của hệ thống.
-4. **Diễn giải chủ thể và quyền:** xác định `sub` đại diện cho ai, client nào được cấp token và token có các scope/authority được API hiểu hay không.
-5. **Thực thi phân quyền nghiệp vụ:** đối chiếu phương thức, endpoint, tài nguyên cụ thể, chủ sở hữu, tenant, trạng thái đơn hàng và quy tắc chính sách. Đây là bước riêng sau khi token đã được xác thực.
-6. **Phản hồi an toàn:** nếu không xác thực được thì từ chối truy cập; nếu đã xác thực nhưng thiếu quyền thì từ chối theo chính sách. Không đưa token hoặc nội dung nhạy cảm vào thông báo lỗi hay log.
+1. **Extract the token properly:** accept the authentication scheme supported by the API (typically `Bearer` in the `Authorization` header); reject missing, empty, malformed, or multiple ambiguous token values. Avoid passing tokens in the query string.
+2. **Verify authenticity and state:** for JWTs, verify the signature using an allowed key and algorithm; for opaque tokens, query the authorization server via introspection and accept only an `active: true` result. For an already-issued JWT, having a valid signature does not by itself prove the token has not been revoked.
+3. **Validate token constraints:** issuer (`iss`), intended recipient (`aud`), expiration time (`exp`), not-before time (`nbf`, if present), appropriate token type/profile, and system-specific constraints.
+4. **Interpret subject and permissions:** determine whom `sub` represents, which client was issued the token, and whether the token carries scopes/authorities understood by the API.
+5. **Enforce business authorization:** evaluate the HTTP method, endpoint, specific resource, owner, tenant, order status, and policy rules. This is a separate step after the token has been authenticated.
+6. **Respond safely:** if authentication fails, deny access; if authenticated but lacking permissions, deny according to policy. Do not include the token or sensitive contents in error responses or logs.
 
-Có thể hình dung hai câu hỏi độc lập:
+You can think of this as two independent questions:
 
-- **Authentication:** “Access token này có thực sự hợp lệ cho API này và nó đại diện cho ai?”
-- **Authorization:** “Chủ thể đã được xác thực có được phép thực hiện hành động này trên tài nguyên này không?”
+- **Authentication:** "Is this access token genuinely valid for this API, and whom does it represent?"
+- **Authorization:** "Is the authenticated principal allowed to perform this action on this resource?"
 
-Một token hợp lệ nhưng chỉ có `orders:read` không cho phép tạo đơn hàng. Một token có `orders:read` cũng không tự cho phép xem đơn hàng của người khác.
+A valid token that only has `orders:read` does not allow creating an order. A token with `orders:read` also does not automatically allow viewing someone else's order.
 
-## 4. JWT và opaque token: hai cách xác minh
+## 4. JWT and Opaque Tokens: Two Ways of Verification
 
-**JWT** và **opaque** mô tả **định dạng/khả năng diễn giải token**; còn **access token** và **refresh token** mô tả **mục đích sử dụng**. Access token có thể ở dạng JWT hoặc opaque. Resource server chủ yếu xử lý **access token**.
+**JWT** and **opaque** describe the **format and interpretability of a token**, whereas **access token** and **refresh token** describe its **intended purpose**. An access token can be either a JWT or opaque. A resource server primarily handles **access tokens**.
 
-| Tiêu chí | JWT access token | Opaque access token |
+| Criterion | JWT access token | Opaque access token |
 | --- | --- | --- |
-| Hình dạng | Có cấu trúc claims; JWT thường là chuỗi ba phần `header.payload.signature` khi dùng JWS. | Chuỗi tham chiếu không mang ý nghĩa mà resource server có thể tự đọc. |
-| Kiểm tra thường gặp | Xác minh chữ ký và claims tại API bằng khóa issuer đáng tin cậy. | Gửi token đến introspection endpoint của AS để lấy trạng thái và metadata. |
-| Phụ thuộc mạng khi xử lý | Có thể xác minh cục bộ khi khóa và metadata đã được lấy/cached. | Thường cần kết nối AS hoặc một cache introspection có kiểm soát. |
-| Thu hồi tức thời | Khó bảo đảm nếu chỉ xác minh cục bộ; thường kết hợp TTL ngắn và cơ chế thu hồi bổ sung. | AS có thể trả `active: false`; cache có thể tạo độ trễ nhận biết thu hồi. |
-| Rủi ro đặc trưng | Bỏ qua chữ ký/claims, dùng sai `aud`, thuật toán yếu, tin dữ liệu chỉ được decode. | Đánh giá sai trạng thái introspection, cache quá lâu, lộ thông tin xác thực của RS. |
+| Shape | Structured claims; when using JWS, a JWT is typically a three-part `header.payload.signature` string. | A reference string carrying no meaning that the resource server can read on its own. |
+| Typical verification | Verify signature and claims locally at the API using trusted issuer keys. | Send the token to the AS introspection endpoint to obtain its status and metadata. |
+| Network dependency during processing | Can verify locally once keys and metadata have been fetched and cached. | Usually requires connecting to the AS or using a controlled introspection cache. |
+| Immediate revocation | Hard to guarantee with local verification alone; typically combined with short TTLs and additional revocation mechanisms. | The AS can return `active: false`; caching may introduce a delay before revocation is observed. |
+| Characteristic risks | Skipping signature/claims checks, wrong `aud`, weak algorithms, trusting decoded-only data. | Misinterpreting introspection status, caching too long, leaking RS authentication credentials. |
 
-### 4.1. Nếu access token là JWT
+### 4.1. If the Access Token Is a JWT
 
-Một **payload minh họa** (không phải token hoàn chỉnh và không có giá trị xác thực) có thể trông như sau:
+An **illustrative payload** (not a complete token and carrying no authentication value) might look like this:
 
 ```json
 {
@@ -106,23 +106,23 @@ Một **payload minh họa** (không phải token hoàn chỉnh và không có g
 }
 ```
 
-Resource server phải:
+The resource server must:
 
-- Xác minh chữ ký JWS bằng khóa thuộc **issuer đã cấu hình tin cậy**; chọn thuật toán từ danh sách cho phép, không tự chấp nhận thuật toán được header token đề nghị (ví dụ `alg: none`).
-- Kiểm tra `iss` khớp chính xác issuer đã cấu hình và `aud` chứa định danh của API đang phục vụ, ví dụ `orders-api`. Chữ ký hợp lệ nhưng token dành cho API khác vẫn phải bị từ chối.
-- Kiểm tra `exp` chưa hết hạn, `nbf` không nằm trong tương lai vượt ngưỡng cho phép; chỉ sử dụng độ lệch đồng hồ nhỏ, có kiểm soát. Có thể áp dụng chính sách với `iat` và thời gian sống tối đa.
-- Nếu hệ thống dùng một **access-token JWT profile** cụ thể, xác minh các điều kiện bổ sung của profile (chẳng hạn kiểu token `at+jwt` khi profile quy định). Không suy luận token nào có ba phần đều là access token hợp lệ.
-- Ánh xạ `scope` sang quyền của API và **tiếp tục** kiểm tra quyền trên tài nguyên.
+- Verify the JWS signature using a key belonging to a **configured trusted issuer**; select algorithms from an allowlist and do not blindly accept the algorithm proposed in the token header (for example, `alg: none`).
+- Verify that `iss` matches the configured issuer exactly and that `aud` contains the identifier of the API being served, such as `orders-api`. A token with a valid signature that is intended for another API must still be rejected.
+- Verify that `exp` has not expired and `nbf` is not in the future beyond an allowed threshold; apply only a small, controlled clock skew. Policy checks on `iat` and maximum lifetime may also be enforced.
+- If the system uses a specific **access-token JWT profile**, verify the profile's additional requirements (such as the `at+jwt` token type when specified by the profile). Do not assume that any three-part token is a valid access token.
+- Map `scope` to API authorities and **continue** checking permissions on the resource.
 
-**Decode không phải verify.** Bất kỳ ai cũng có thể giải mã phần payload của JWT dạng JWS và sửa nó khi chưa ký hợp lệ. Chữ ký xác minh tính toàn vẹn và bên phát hành được tin cậy; JWT ký thông thường **không mã hóa nội dung**, nên không đặt bí mật, mật khẩu hoặc thông tin cá nhân không cần thiết trong claims.
+**Decoding is not verifying.** Anyone can decode the payload of a JWS-formatted JWT and alter it without a valid signature. A signature verifies integrity and a trusted issuer; a standard signed JWT **does not encrypt its contents**, so do not place secrets, passwords, or unnecessary personal data in claims.
 
-`kid` trong header có thể giúp chọn khóa tương ứng từ JWKS đã biết. Resource server chỉ lấy khóa từ nguồn tin cậy được cấu hình; không truy cập tùy ý `jku`, `x5u` hoặc địa chỉ do token chưa được xác minh chỉ định. Cần hỗ trợ quay vòng khóa, cache JWKS hợp lý và xử lý an toàn khi khóa không còn hợp lệ.
+The `kid` in the header can help select the matching key from a known JWKS. The resource server must only fetch keys from configured trusted sources; it must not follow arbitrary `jku`, `x5u`, or key URLs specified by an unverified token. Key rotation, reasonable JWKS caching, and safe handling when keys become invalid must be supported.
 
-### 4.2. Nếu access token là opaque
+### 4.2. If the Access Token Is Opaque
 
-Resource server không tự “giải mã” opaque token. Nó gọi **introspection endpoint** (RFC 7662), thường qua HTTPS với danh tính riêng được authorization server cho phép.
+The resource server does not "decode" an opaque token itself. It calls the **introspection endpoint** (RFC 7662), typically over HTTPS using its own identity authorized by the authorization server.
 
-Ví dụ response **minh họa** khi token còn hiệu lực:
+An **illustrative** response when the token is still active:
 
 ```json
 {
@@ -135,68 +135,68 @@ Ví dụ response **minh họa** khi token còn hiệu lực:
 }
 ```
 
-Resource server phải coi `active: false`, phản hồi không hợp lệ, hoặc không thể xác minh trạng thái như **không đủ căn cứ để cấp quyền**. Khi `active: true`, RS vẫn phải kiểm tra audience, scope và quyền nghiệp vụ dựa vào metadata tin cậy. Trường metadata nào bắt buộc phải có phụ thuộc vào hợp đồng giữa AS và RS; không suy diễn rằng introspection luôn trả mọi claim.
+The resource server must treat `active: false`, invalid responses, or an inability to verify status as **insufficient basis to grant access**. When `active: true`, the RS must still check the audience, scope, and business permissions using trusted metadata. Which metadata fields are required depends on the contract between the AS and RS; do not assume introspection always returns every claim.
 
-Ưu điểm là authorization server có thể quyết định trực tiếp token nào đang còn hiệu lực. Đổi lại, API cần chính sách **timeout, cache và hành vi khi introspection gián đoạn**. Nếu cache kết quả `active: true`, thời gian cache phải ngắn, không vượt thời hạn token và phù hợp yêu cầu thu hồi. Không được mở quyền truy cập chỉ vì AS tạm thời không phản hồi.
+The advantage is that the authorization server directly decides which tokens remain active. In return, the API needs policies for **timeouts, caching, and behavior when introspection is disrupted**. If `active: true` results are cached, the cache duration must be short, must not exceed the token's lifetime, and must align with revocation requirements. Access must never be granted simply because the AS is temporarily unresponsive.
 
-**Lưu ý:** “JWT = luôn kiểm tra cục bộ” và “opaque = luôn tra mạng ở mọi request” là cách nói đơn giản hóa. Một hệ thống có thể introspect cả JWT hoặc cache trạng thái opaque; điều quan trọng là phương án xác minh phải đáp ứng yêu cầu thu hồi và mức độ rủi ro.
+**Note:** "JWT = always verify locally" and "opaque = always make a network call on every request" are simplifications. A system can introspect JWTs as well or cache opaque status; what matters is that the verification strategy meets revocation requirements and risk tolerance.
 
-## 5. Hiểu đúng các claims trước khi phân quyền
+## 5. Understanding Claims Properly Before Authorization
 
-| Claim/metadata | Câu hỏi cần trả lời | Cách sử dụng an toàn |
+| Claim/metadata | Question to answer | Safe usage |
 | --- | --- | --- |
-| `iss` (issuer) | Ai phát hành token? | Chỉ chấp nhận issuer nằm trong cấu hình tin cậy; môi trường/tenant khác có thể có issuer khác. |
-| `aud` (audience) | Token dành cho dịch vụ nào? | Bắt buộc giới hạn token vào API này; ngăn token dùng nhầm sang API khác. |
-| `sub` (subject) | Token đại diện cho chủ thể nào? | Có thể là người dùng hoặc ứng dụng tùy grant; không giả định luôn là tài khoản người dùng. |
-| `scope` / `scp` | Client được cấp phạm vi truy cập nào? | Ánh xạ rõ ràng sang thao tác API; sự có mặt của scope không thay thế kiểm tra chủ sở hữu tài nguyên. |
-| `exp`, `nbf`, `iat` | Token có còn trong khoảng thời gian hợp lệ? | Kiểm tra thời gian với đồng hồ tin cậy, xử lý sai lệch giới hạn. |
-| `client_id` / claim client phù hợp | Client nào nhận token? | Dùng khi chính sách yêu cầu phân biệt ứng dụng gọi API; không thay thế `aud` hoặc scope. |
-| `jti` | Token có định danh duy nhất không? | Có thể hỗ trợ truy vết/denylist/chống replay khi thiết kế thêm trạng thái; bản thân `jti` không ngăn replay. |
-| `cnf` | Token có ràng buộc với khóa/chứng thư của bên gửi? | Với DPoP hoặc mTLS, RS phải kiểm chứng bằng chứng sở hữu khóa tương ứng theo profile áp dụng. |
+| `iss` (issuer) | Who issued the token? | Only accept issuers present in trusted configuration; different environments/tenants may have different issuers. |
+| `aud` (audience) | Which service is the token intended for? | Strictly bind the token to this API; prevent a token from being misused against another API. |
+| `sub` (subject) | Which principal does the token represent? | Can be a user or an application depending on the grant; do not assume it is always a user account. |
+| `scope` / `scp` | Which access scopes were granted to the client? | Map explicitly to API operations; having a scope does not replace resource ownership checks. |
+| `exp`, `nbf`, `iat` | Is the token within its valid time window? | Check time against a trusted clock with bounded skew handling. |
+| `client_id` / appropriate client claim | Which client received the token? | Use when policy requires distinguishing the calling application; does not replace `aud` or scope. |
+| `jti` | Does the token have a unique identifier? | Can support tracing, denylisting, or replay protection when additional state is designed; `jti` alone does not prevent replay. |
+| `cnf` | Is the token bound to a sender's key or certificate? | With DPoP or mTLS, the RS must verify proof of possession of the corresponding key according to the applicable profile. |
 
-Ví dụ sau giúp tách **scope** và **quyền trên dữ liệu**:
+The following example separates **scope** from **data-level permissions**:
 
-- Token có `scope = orders:read`, `aud = orders-api`, `sub = user-42`.
-- Client gọi `GET /api/orders/123`. API xác minh token trước.
-- API tải đơn hàng `123` và kiểm tra `ownerId == user-42` hoặc một chính sách ủy quyền phù hợp.
-- Nếu đơn hàng thuộc `user-99` và không có quyền quản trị hợp lệ, API không trả dữ liệu dù token có scope đúng.
+- A token has `scope = orders:read`, `aud = orders-api`, `sub = user-42`.
+- The client calls `GET /api/orders/123`. The API verifies the token first.
+- The API loads order `123` and checks `ownerId == user-42` or an appropriate authorization policy.
+- If the order belongs to `user-99` and there is no valid administrative permission, the API does not return the data even though the token has the right scope.
 
-Trong hệ thống nhiều tenant, hãy kiểm tra cả tenant của token/chủ thể với tenant sở hữu tài nguyên; không tin `tenantId` do client đưa trên đường dẫn hoặc body nếu không có chính sách xác nhận.
+In a multi-tenant system, also verify that the token/subject's tenant matches the tenant that owns the resource; do not trust a `tenantId` supplied by the client in the path or body without a verification policy.
 
-## 6. Phản hồi HTTP khi access token không đủ điều kiện
+## 6. HTTP Responses When an Access Token Fails Requirements
 
-Resource server thường tuân theo cơ chế Bearer Token Usage (RFC 6750):
+A resource server typically follows Bearer Token Usage (RFC 6750):
 
-| Tình huống | Phản hồi điển hình | Giải thích |
+| Situation | Typical response | Explanation |
 | --- | --- | --- |
-| Không có token ở endpoint được bảo vệ | `401 Unauthorized` kèm `WWW-Authenticate: Bearer` | Client cần cung cấp thông tin xác thực. |
-| Token sai/hết hạn/chữ ký không hợp lệ/issuer hoặc audience sai | `401 Unauthorized`; có thể kèm `error="invalid_token"` | Chưa có căn cứ xác thực hợp lệ cho request. |
-| Token hợp lệ nhưng không có `orders:write` để ghi đơn hàng | `403 Forbidden`; có thể kèm `error="insufficient_scope"` | Đã xác thực nhưng không đủ quyền. |
-| Scope hợp lệ nhưng không được đọc đơn hàng của chủ thể khác | Thường `403`; có thể dùng `404` theo chính sách chống dò tài nguyên | Từ chối dựa trên quyền với đối tượng cụ thể. |
+| No token on a protected endpoint | `401 Unauthorized` with `WWW-Authenticate: Bearer` | The client needs to provide authentication credentials. |
+| Malformed/expired token/invalid signature/wrong issuer or audience | `401 Unauthorized`; may include `error="invalid_token"` | No valid authentication basis exists for the request. |
+| Valid token without `orders:write` for creating an order | `403 Forbidden`; may include `error="insufficient_scope"` | Authenticated, but lacks sufficient permissions. |
+| Valid scope, but not permitted to read another principal's order | Usually `403`; `404` may be used under an anti-enumeration policy | Denied based on permissions for the specific object. |
 
-Ví dụ phản hồi thiếu token:
+Example response when the token is missing:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders-api"
 ```
 
-Ví dụ token có quyền đọc nhưng không có quyền ghi:
+Example when the token has read permission but lacks write permission:
 
 ```http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="orders-api", error="insufficient_scope", scope="orders:write"
 ```
 
-Không trả lại toàn bộ token, claims nhạy cảm, stack trace hoặc chi tiết nội bộ của khóa và hệ thống introspection trong response. Với lỗi hạ tầng như AS không khả dụng, có thể cần báo lỗi dịch vụ (ví dụ `503`) nhưng **tuyệt đối không** cho request đi qua khi chưa xác minh được token.
+Do not return the full token, sensitive claims, stack traces, or internal details of keys and the introspection system in the response. For infrastructure errors such as an unavailable AS, returning a service error (for example `503`) may be appropriate, but **never** let the request pass through when the token has not been verified.
 
-## 7. Minh họa cấu hình Spring Security cho Java API
+## 7. Illustrative Spring Security Configuration for a Java API
 
-Ví dụ sau mô tả `orders-api` với hai quyền `orders:read` và `orders:write`. Các URL, định danh và secret chỉ là ví dụ; triển khai thực tế phải thay bằng cấu hình của tổ chức.
+The following example describes `orders-api` with two scopes, `orders:read` and `orders:write`. The URLs, identifiers, and secrets are illustrative only; production implementations must replace them with your organization's configuration.
 
-### 7.1. Chế độ JWT
+### 7.1. JWT Mode
 
-Với Spring Boot 3 / Spring Security 6, thêm dependency `spring-boot-starter-oauth2-resource-server`. Thiết lập issuer và audience cho API:
+With Spring Boot 3 / Spring Security 6, add the `spring-boot-starter-oauth2-resource-server` dependency. Configure the issuer and audience for the API:
 
 ```yaml
 spring:
@@ -208,9 +208,9 @@ spring:
           audiences: orders-api
 ```
 
-Tùy phiên bản Spring Boot, thuộc tính `audiences` có thể được tự động dùng để xác thực audience. Nếu phiên bản không hỗ trợ hoặc có yêu cầu đặc thù, cần tự đăng ký `JwtDecoder`/`OAuth2TokenValidator` để **bắt buộc** kiểm tra `aud`; không dựa vào issuer validation như một cách thay thế.
+Depending on the Spring Boot version, the `audiences` property may be used automatically for audience validation. If the version does not support it or has specific requirements, register a `JwtDecoder`/`OAuth2TokenValidator` explicitly to **enforce** `aud` validation; do not rely on issuer validation as a substitute.
 
-Cấu hình endpoint:
+Endpoint configuration:
 
 ```java
 @Configuration
@@ -234,9 +234,9 @@ class ApiSecurityConfig {
 }
 ```
 
-Đoạn Java lược bỏ `import` để tập trung vào chính sách. Với cấu hình mặc định, Spring Security ánh xạ các scope phù hợp thành authority có tiền tố `SCOPE_`. Quy tắc `hasAuthority("SCOPE_orders:read")` chỉ kiểm tra quyền cấp cho thao tác; controller/service vẫn phải kiểm tra `ownerId` hoặc chính sách chi tiết của đơn hàng.
+The Java snippet omits `import` statements to focus on the policy. With the default configuration, Spring Security maps matching scopes to authorities prefixed with `SCOPE_`. The rule `hasAuthority("SCOPE_orders:read")` only checks the permission granted for the operation; the controller/service must still check `ownerId` or detailed order policies.
 
-Nếu cần audience validator tường minh, có thể cấu hình decoder tương tự sau (kèm các import tương ứng từ Spring Security):
+If an explicit audience validator is needed, you can configure a decoder similar to the following (with the corresponding Spring Security imports):
 
 ```java
 @Bean
@@ -263,11 +263,11 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-URI JWKS ở trên là giả định minh họa; nó phải trỏ tới **nguồn khóa đáng tin cậy** thực tế của authorization server. Trong ví dụ này validator mặc định kiểm tra issuer và các ràng buộc thời gian, còn validator bổ sung yêu cầu `aud` chứa `orders-api`.
+The JWKS URI above is a placeholder for illustration; it must point to the actual **trusted key source** of the authorization server. In this example, the default validator checks the issuer and time constraints, while the additional validator requires `aud` to contain `orders-api`.
 
-### 7.2. Chế độ opaque token
+### 7.2. Opaque Token Mode
 
-Khi AS phát hành opaque access token, API có thể chuyển sang introspection:
+When the AS issues opaque access tokens, the API can switch to introspection:
 
 ```yaml
 spring:
@@ -280,7 +280,7 @@ spring:
           client-secret: ${RS_INTROSPECTION_SECRET}
 ```
 
-Trong `SecurityFilterChain`, thay cấu hình xác minh JWT bằng:
+In `SecurityFilterChain`, replace the JWT verification configuration with:
 
 ```java
 .oauth2ResourceServer(oauth2 ->
@@ -288,57 +288,57 @@ Trong `SecurityFilterChain`, thay cấu hình xác minh JWT bằng:
 )
 ```
 
-Secret introspection chỉ nằm phía backend, được cấp qua secret manager hoặc biến môi trường an toàn, không đẩy ra browser hay lưu trong repository. Đảm bảo response introspection chứa dữ liệu cần thiết cho chính sách (`aud`, `scope`, `sub`...) và thực thi kiểm tra các điều kiện mà provider/framework chưa tự kiểm tra. Hai ví dụ JWT và opaque là **hai phương án cấu hình thay thế** cho cùng API; cần chọn/thiết kế bộ xác minh nhất quán với định dạng AS cấp.
+The introspection secret stays strictly on the backend, provisioned via a secret manager or secure environment variables, never exposed to the browser or committed to a repository. Ensure the introspection response contains the data needed by the policy (`aud`, `scope`, `sub`, etc.) and enforce any checks that the provider or framework does not automatically perform. The JWT and opaque examples are **two alternative configuration options** for the same API; select and design the verifier consistently with the format issued by the AS.
 
-> **Lưu ý triển khai:** API thuần Bearer header và API sử dụng cookie có mô hình CSRF khác nhau. Không sao chép cấu hình tắt CSRF, CORS hoặc session một cách máy móc; các quyết định này phải dựa trên cách client gửi thông tin xác thực.
+> **Implementation note:** Pure Bearer-header APIs and cookie-based APIs have different CSRF threat models. Do not mechanically copy configurations that disable CSRF, CORS, or sessions; these decisions must be based on how clients send credentials.
 
-## 8. Token bị đánh cắp hoặc phát lại thì sao?
+## 8. What If a Token Is Stolen or Replayed?
 
-Resource server phải giả định access token dạng Bearer có thể bị lộ. Chỉ kiểm tra chữ ký và `exp` vẫn chưa đủ khi kẻ tấn công đang cầm token còn hạn.
+A resource server must assume that a Bearer access token can be leaked. Checking only the signature and `exp` is not enough when an attacker holds an unexpired token.
 
-| Rủi ro | Ví dụ | Biện pháp phù hợp |
+| Risk | Example | Appropriate mitigation |
 | --- | --- | --- |
-| **Lộ Bearer token** | Token bị ghi vào URL, log, analytics hoặc JavaScript bị XSS đọc được. | HTTPS mọi chặng; dùng header `Authorization`; không log token; giảm thời hạn sống; bảo vệ lưu trữ và browser; xác định cơ chế cookie/BFF phù hợp. |
-| **Replay** | Kẻ tấn công gửi lại cùng token nhiều lần trước lúc hết hạn. | TTL ngắn, phát hiện bất thường, token ràng buộc bên gửi (mTLS/DPoP khi hệ thống hỗ trợ), chính sách chống phát lại cho yêu cầu có rủi ro cao. |
-| **Dùng sai audience** | Token cấp cho `profile-api` bị chuyển tới `orders-api`. | Kiểm tra `aud` chính xác ở resource server; không chuyển tiếp token sang API downstream khác audience. |
-| **Token thay thế/giả mạo** | Dùng ID token thay access token hoặc dùng JWT sửa payload. | Chỉ chấp nhận đúng loại/profile access token, issuer và audience; xác minh chữ ký; từ chối thuật toán không được phép. |
-| **Thu hồi không được áp dụng** | User đăng xuất nhưng JWT còn hạn vẫn được dùng. | Access token ngắn hạn; introspection, denylist hoặc cơ chế thu hồi/binding phù hợp; hiểu rõ khoảng trễ của cache. |
-| **Quyền rộng quá mức** | Token có scope tổng quát được dùng để xem mọi đơn hàng. | Least privilege, scope theo thao tác, kiểm tra đối tượng và tenant, tách quyền dịch vụ/người dùng. |
-| **Lộ secret introspection** | Secret của RS nằm trong mã nguồn hoặc frontend. | Giữ secret phía server, cấp phát qua secret manager, quay vòng và giới hạn quyền truy cập introspection endpoint. |
+| **Bearer token exposure** | Token recorded in URLs, logs, analytics, or read by JavaScript via XSS. | HTTPS on every hop; use the `Authorization` header; never log tokens; shorten lifetimes; protect storage and browsers; choose an appropriate cookie/BFF architecture. |
+| **Replay** | An attacker replays the same token repeatedly before it expires. | Short TTLs, anomaly detection, sender-constrained tokens (mTLS/DPoP when supported), anti-replay policies for high-risk requests. |
+| **Wrong audience usage** | A token issued for `profile-api` is sent to `orders-api`. | Strictly validate `aud` at the resource server; do not forward tokens to downstream APIs with a different audience. |
+| **Token substitution/forgery** | Using an ID token instead of an access token, or a JWT with a modified payload. | Accept only the proper access token type/profile, issuer, and audience; verify signatures; reject disallowed algorithms. |
+| **Unenforced revocation** | A user logs out, but an unexpired JWT can still be used. | Short-lived access tokens; introspection, denylists, or suitable revocation/binding mechanisms; understand cache lag. |
+| **Overly broad permissions** | A token with an overly broad scope is used to view all orders. | Least privilege, operation-level scopes, object and tenant checks, separation of service and user permissions. |
+| **Introspection secret leakage** | The RS secret is embedded in source code or frontend code. | Keep secrets server-side, provision via a secret manager, rotate regularly, and restrict access to the introspection endpoint. |
 
-**DPoP** (RFC 9449) và **mTLS certificate-bound token** (RFC 8705) có thể ràng buộc access token với khóa/chứng thư mà bên gửi phải chứng minh sở hữu. Đây là biện pháp mạnh hơn Bearer thuần nhưng đòi hỏi AS, client và RS cùng hỗ trợ. Không chỉ đọc claim `cnf` rồi mặc định rằng token đã chống phát lại; RS còn phải thực sự kiểm tra proof hoặc chứng thư và các điều kiện chống replay tương ứng.
+**DPoP** (RFC 9449) and **mTLS certificate-bound tokens** (RFC 8705) can bind an access token to a key or certificate whose possession the sender must prove. This is stronger than plain Bearer tokens, but requires joint support across the AS, client, and RS. Do not merely read the `cnf` claim and assume the token is already replay-protected; the RS must actually verify the proof or certificate and the corresponding anti-replay conditions.
 
-**Refresh token** dùng để client yêu cầu AS cấp token mới; nó không phải thông tin xác thực để gọi `/api/orders`. **ID token** (OIDC) cung cấp thông tin xác thực cho client/relying party; nó cũng không thay thế access token cho API. Khi resource server gọi API downstream, token chuyển tiếp phải thực sự được cấp cho downstream audience và quyền phù hợp, hoặc dịch vụ phải nhận token mới/token exchange theo thiết kế, thay vì gửi nguyên token bất kỳ.
+A **refresh token** is used by the client to request new tokens from the AS; it is not a credential for calling `/api/orders`. An **ID token** (OIDC) provides authentication information to the client/relying party; it does not replace an access token for an API either. When a resource server calls a downstream API, the forwarded token must actually be issued for that downstream audience and appropriate permissions, or the service must obtain a new token / perform token exchange by design rather than forwarding an arbitrary token.
 
-## 9. Kiểm thử luồng nhận access token
+## 9. Testing the Access Token Reception Flow
 
-Một bộ kiểm thử integration tối thiểu cho `orders-api` nên có các tình huống sau:
+A minimal integration test suite for `orders-api` should cover the following scenarios:
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Thiếu header `Authorization` | Từ chối với `401`. |
-| Header Bearer trống, token sai định dạng | Từ chối với `401`. |
-| JWT hết hạn hoặc chưa đến `nbf` | Từ chối với `401`. |
-| JWT bị sửa payload/chữ ký hoặc dùng `alg` không cho phép | Từ chối với `401`. |
-| Token ký hợp lệ nhưng `iss` không tin cậy | Từ chối với `401`. |
-| Token ký hợp lệ nhưng `aud = profile-api` | Từ chối với `401`. |
-| Token hợp lệ, `aud` đúng, thiếu `orders:write` khi gọi thao tác ghi | Từ chối với `403`. |
-| Token `orders:read` đúng, nhưng `sub` không được xem đơn hàng mục tiêu | Từ chối theo chính sách đối tượng (`403` hoặc `404`). |
-| Token hợp lệ, scope đúng, đúng chủ sở hữu | Trả kết quả nghiệp vụ hợp lệ. |
-| Opaque token có `active: false` | Từ chối, không cấp quyền. |
-| Introspection timeout hoặc AS không khả dụng | Không cấp quyền khi chưa kiểm chứng được trạng thái. |
-| Token ràng buộc DPoP/mTLS nhưng thiếu hoặc sai bằng chứng gửi | Từ chối theo profile ràng buộc. |
+| Missing `Authorization` header | Reject with `401`. |
+| Empty Bearer header, malformed token | Reject with `401`. |
+| Expired JWT or `nbf` not yet reached | Reject with `401`. |
+| JWT with altered payload/signature or disallowed `alg` | Reject with `401`. |
+| Validly signed token with untrusted `iss` | Reject with `401`. |
+| Validly signed token with `aud = profile-api` | Reject with `401`. |
+| Valid token, correct `aud`, missing `orders:write` on write operation | Reject with `403`. |
+| Valid `orders:read` token, but `sub` is not allowed to view target order | Reject according to object policy (`403` or `404`). |
+| Valid token, correct scope, matching owner | Return valid business result. |
+| Opaque token with `active: false` | Reject, do not grant access. |
+| Introspection timeout or AS unavailable | Do not grant access while status cannot be verified. |
+| DPoP/mTLS-bound token missing or having invalid sender proof | Reject according to the binding profile. |
 
-Thực hiện cả kiểm thử **âm tính** (token sai, quyền thiếu) và kiểm thử **dương tính** (token hợp lệ). Dùng token thử nghiệm của môi trường riêng, không đưa access token thật vào mã nguồn, test snapshot hay báo cáo lỗi.
+Run both **negative tests** (invalid tokens, missing permissions) and **positive tests** (valid tokens). Use test tokens from an isolated environment; never put real access tokens into source code, test snapshots, or bug reports.
 
-## 10. Tổng kết và bài tập tình huống
+## 10. Summary and Scenario Exercise
 
-Khi resource server nhận `Authorization: Bearer <ACCESS_TOKEN>`, nó cần lần lượt **xác minh token**, **kiểm tra token dành cho chính API**, rồi **phân quyền thao tác và tài nguyên**. JWT thường được xác minh bằng chữ ký và claims; opaque token thường được xác minh qua introspection. Cả hai đều có thể bị sử dụng trái phép nếu token bị lộ, audience bị bỏ qua hoặc quyền nghiệp vụ được kiểm tra quá rộng.
+When a resource server receives `Authorization: Bearer <ACCESS_TOKEN>`, it must sequentially **verify the token**, **verify that the token is intended for this API**, and then **authorize the operation and resource**. JWTs are typically verified via signatures and claims; opaque tokens are typically verified via introspection. Both can still be misused if a token leaks, audience validation is skipped, or business permissions are checked too broadly.
 
-**Tự kiểm tra:** Có ba access token đều còn hạn, được ký bởi một authorization server tin cậy:
+**Self-check:** Suppose there are three unexpired access tokens, all signed by a trusted authorization server:
 
-1. Token A có `aud = profile-api` và `scope = orders:read`.
-2. Token B có `aud = orders-api` và `scope = orders:read`, nhưng `sub = user-99` không có quyền với đơn hàng của `user-42`.
-3. Token C có `aud = orders-api`, `scope = orders:read` và `sub = user-42`, là chủ sở hữu đơn hàng.
+1. Token A has `aud = profile-api` and `scope = orders:read`.
+2. Token B has `aud = orders-api` and `scope = orders:read`, but `sub = user-99` does not have access to `user-42`'s order.
+3. Token C has `aud = orders-api`, `scope = orders:read`, and `sub = user-42`, who is the order owner.
 
-Với request `GET /api/orders/123` (đơn hàng thuộc `user-42`), resource server phải từ chối **A** vì sai audience, từ chối **B** vì không có quyền trên đối tượng, và chỉ cho phép **C** nếu toàn bộ bước kiểm tra khác đều đạt. Như vậy, “token hợp lệ” chỉ là điều kiện cần; **đúng audience và đúng quyền trên tài nguyên** mới hoàn chỉnh quyết định truy cập.
+For the request `GET /api/orders/123` (where the order belongs to `user-42`), the resource server must reject **A** due to the wrong audience, reject **B** due to lacking object-level permission, and allow only **C** if all other checks pass. Thus, a "valid token" is only a necessary condition; **the right audience and the right resource-level permissions** complete the access decision.

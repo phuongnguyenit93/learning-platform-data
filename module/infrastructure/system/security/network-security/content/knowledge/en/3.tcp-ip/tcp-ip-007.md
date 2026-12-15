@@ -1,55 +1,55 @@
-# TCP handshake: Thiết lập kết nối TCP và những điều cần biết về bảo mật
+# TCP Handshake: Connection Establishment and Security Essentials
 
-Khi trình duyệt mở một trang web chạy trên HTTPS qua TCP, thông thường máy khách không gửi ngay yêu cầu HTTP. Trước tiên, hai đầu cuối phải thiết lập một **kết nối TCP** để thống nhất trạng thái ban đầu và các số thứ tự dùng cho việc truyền dữ liệu đáng tin cậy. Quy trình đó được gọi là **TCP three-way handshake** hay **bắt tay TCP ba bước**: **SYN → SYN-ACK → ACK**.
+When a browser opens a website running HTTPS over TCP, the client normally does not send the HTTP request immediately. First, the two endpoints must establish a **TCP connection** to agree on initial state and sequence numbers used for reliable data delivery. That procedure is called the **TCP three-way handshake**: **SYN → SYN-ACK → ACK**.
 
-Trong chương **TCP IP** thuộc module **SECURITY_NETWORK_SECURITY**, hiểu TCP handshake giúp phân tích lưu lượng, xác định lỗi firewall và định tuyến, nhận diện kết nối đáng ngờ, thiết kế phân đoạn mạng, triển khai IDS/IPS và bảo vệ dịch vụ khỏi các kiểu tấn công như **SYN flood**. Handshake chỉ tạo trạng thái kết nối ở tầng vận chuyển; nó **không tự mã hóa dữ liệu, xác thực danh tính ứng dụng hoặc cấp quyền truy cập**.
+In the **TCP IP** chapter of module **SECURITY_NETWORK_SECURITY**, understanding the TCP handshake helps analyze traffic, diagnose firewall and routing issues, identify suspicious connections, design network segmentation, deploy IDS/IPS, and protect services from attacks such as **SYN floods**. The handshake only creates connection state at the transport layer; it **does not encrypt data, authenticate application identities, or grant access permissions**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao TCP cần bắt tay ba bước và phân biệt TCP với UDP.
-2. Đọc đúng cờ **SYN**, **ACK**, các trường **Sequence Number** và **Acknowledgment Number**.
-3. Mô tả trạng thái **LISTEN**, **SYN-SENT**, **SYN-RECEIVED**, **ESTABLISHED** ở hai phía.
-4. Phân tích một bản bắt gói TCP bằng Wireshark hoặc tcpdump, xác định điểm kết nối bị gián đoạn.
-5. Giải thích liên hệ giữa handshake với **stateful firewall**, NAT, thiết bị cân bằng tải và IDS/IPS.
-6. Nhận diện rủi ro **SYN flood**, giả mạo địa chỉ IP, chiếm kết nối và nguyên tắc phòng vệ nhiều lớp.
-7. Phân biệt **TCP handshake**, **TLS handshake** và quy trình thiết lập kết nối bằng QUIC.
+1. Explain why TCP needs a three-way handshake and distinguish TCP from UDP.
+2. Correctly read the **SYN** and **ACK** flags, as well as **Sequence Number** and **Acknowledgment Number** fields.
+3. Describe the **LISTEN**, **SYN-SENT**, **SYN-RECEIVED**, and **ESTABLISHED** states on both sides.
+4. Analyze a TCP packet capture using Wireshark or tcpdump and pinpoint where a connection stalls or breaks.
+5. Explain how the handshake relates to **stateful firewalls**, NAT, load balancers, and IDS/IPS.
+6. Identify risks of **SYN floods**, IP spoofing, connection hijacking, and layered defense principles.
+7. Distinguish the **TCP handshake**, the **TLS handshake**, and QUIC connection establishment.
 
-## 1. TCP handshake là gì và vì sao cần nó?
+## 1. What Is the TCP Handshake and Why Is It Needed?
 
-**TCP (Transmission Control Protocol)** là giao thức tầng vận chuyển hướng kết nối. Nó cung cấp luồng byte hai chiều có thứ tự, cơ chế xác nhận, truyền lại khi mất dữ liệu và điều khiển luồng/tắc nghẽn. TCP không bảo đảm kết nối luôn tồn tại hay dữ liệu đến trong một thời hạn cố định; khi đường truyền có sự cố, ứng dụng vẫn phải xử lý timeout và lỗi.
+**TCP (Transmission Control Protocol)** is a connection-oriented transport-layer protocol. It provides a bidirectional ordered byte stream, acknowledgments, retransmission upon data loss, and flow/congestion control. TCP does not guarantee that a connection will always remain up or that data arrives within a fixed deadline; when network issues occur, applications still must handle timeouts and errors.
 
-Trước khi trao đổi luồng byte bình thường, hai bên cần thiết lập trạng thái đủ để:
+Before exchanging normal byte streams, both parties must establish enough state to:
 
-- Xác nhận đã nhận các thông điệp thiết lập cần thiết của phía kia.
-- Trao đổi **Initial Sequence Number (ISN)**, tức số thứ tự khởi đầu cho hai chiều truyền độc lập.
-- Thương lượng một số tùy chọn TCP được công bố trong gói SYN như MSS, Window Scale, SACK Permitted và Timestamp (nếu được hỗ trợ).
-- Tạo trạng thái kết nối để theo dõi byte đã gửi/đã nhận, cửa sổ nhận và việc truyền lại.
+- Confirm receipt of each other's required setup messages.
+- Exchange **Initial Sequence Numbers (ISNs)**—the starting sequence numbers for the two independent transmission directions.
+- Negotiate TCP options advertised in SYN packets such as MSS, Window Scale, SACK Permitted, and Timestamps (if supported).
+- Create connection state to track bytes sent/received, receive windows, and retransmissions.
 
-Một kết nối TCP thường được nhận diện bởi bộ bốn **IP nguồn, cổng nguồn, IP đích, cổng đích** trong phạm vi giao thức TCP. Khi phân tích nhiều loại lưu lượng, người ta thường gọi thêm trường giao thức (TCP/UDP) là **5-tuple**.
+A TCP connection is normally identified by the 4-tuple **source IP, source port, destination IP, destination port** within the TCP protocol. When analyzing multiple traffic types, adding the protocol field (TCP/UDP) is commonly called a **5-tuple**.
 
-Ví dụ:
+Example:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 |---|---|
 | Client | 10.20.10.15 |
-| Cổng nguồn tạm thời do hệ điều hành chọn | TCP 51542 |
+| Ephemeral source port chosen by OS | TCP 51542 |
 | Server | 10.20.20.25 |
-| Cổng dịch vụ đích | TCP 443 |
-| Kết nối | 10.20.10.15:51542 → 10.20.20.25:443 |
+| Destination service port | TCP 443 |
+| Connection | 10.20.10.15:51542 → 10.20.20.25:443 |
 
-Địa chỉ và cổng nguồn trên chỉ là ví dụ. Server thường **lắng nghe** ở cổng đã cấu hình; client thường dùng **ephemeral port**, tức cổng tạm thời được hệ điều hành cấp cho phiên kết nối.
+The address and source port above are examples only. Servers typically **listen** on a configured port; clients typically use an **ephemeral port** assigned by the OS for the session.
 
-### Vì sao ba bước thay vì hai?
+### Why Three Steps Instead of Two?
 
-Mỗi bên có **không gian số thứ tự độc lập**. Client phải báo số khởi đầu của mình; server phải vừa xác nhận SYN của client vừa báo số khởi đầu của server; cuối cùng client phải xác nhận đã nhận SYN của server. Bước ACK thứ ba là tín hiệu để server hoàn tất thiết lập theo quy trình thông thường. Các bước cũng giúp hai bên xử lý tốt hơn các gói bị trễ, trùng lặp hoặc mất trên mạng.
+Each side maintains an **independent sequence number space**. The client must announce its starting number; the server must both acknowledge the client's SYN and announce its own starting number; finally, the client must confirm it received the server's SYN. The third ACK signals the server to complete setup under the normal flow. These steps also help both sides handle delayed, duplicate, or lost packets on the network more robustly.
 
-Handshake không phải bằng chứng định danh bằng mật mã. Một bên quan sát được lưu lượng, hoặc kiểm soát đường đi, có thể gây ra những tình huống mà ba gói TCP vẫn xuất hiện nhưng phía ứng dụng chưa được bảo vệ đúng.
+The handshake is not cryptographic proof of identity. An actor able to observe traffic or control the path can create situations where all three TCP packets appear while the application side is not yet properly protected.
 
-## 2. Ba bước bắt tay TCP
+## 2. The Three Steps of the TCP Handshake
 
-Giả sử client chọn ISN là **1000**, server chọn ISN là **7000** và không gửi dữ liệu trong SYN.
+Suppose the client picks ISN **1000**, the server picks ISN **7000**, and no data is sent in the SYN.
 
 ~~~mermaid
 sequenceDiagram
@@ -59,42 +59,42 @@ sequenceDiagram
     C->>S: 1. SYN, Seq=1000
     Note over S: LISTEN → SYN-RECEIVED
     S-->>C: 2. SYN + ACK, Seq=7000, Ack=1001
-    Note over C: ESTABLISHED sau khi gửi ACK
+    Note over C: ESTABLISHED after sending ACK
     C->>S: 3. ACK, Seq=1001, Ack=7001
-    Note over S: ESTABLISHED sau khi nhận ACK hợp lệ
-    C->>S: Dữ liệu ứng dụng khi sẵn sàng
-    S-->>C: ACK / dữ liệu phản hồi
+    Note over S: ESTABLISHED after receiving valid ACK
+    C->>S: Application data when ready
+    S-->>C: ACK / response data
 ~~~
 
-| Bước | Hướng | Cờ TCP | Sequence | Acknowledgment | Ý nghĩa |
+| Step | Direction | TCP Flags | Sequence | Acknowledgment | Meaning |
 |---|---|---|---:|---:|---|
-| 1 | Client → Server | SYN | 1000 | Không có ACK hợp lệ | Client yêu cầu thiết lập và công bố ISN của mình |
-| 2 | Server → Client | SYN, ACK | 7000 | 1001 | Server xác nhận SYN của client và công bố ISN của server |
-| 3 | Client → Server | ACK | 1001 | 7001 | Client xác nhận SYN của server; hoàn tất bắt tay bình thường |
+| 1 | Client → Server | SYN | 1000 | No valid ACK | Client requests setup and announces its ISN |
+| 2 | Server → Client | SYN, ACK | 7000 | 1001 | Server acknowledges client's SYN and announces server's ISN |
+| 3 | Client → Server | ACK | 1001 | 7001 | Client acknowledges server's SYN; completes normal handshake |
 
-**Quy tắc cần nhớ:** với ACK hợp lệ, trường **Acknowledgment Number** biểu diễn **số thứ tự của byte tiếp theo phía nhận đang chờ**. Vì **SYN tiêu thụ một vị trí trong không gian số thứ tự**, ACK dành cho SYN có giá trị **ISN + 1**, dù gói SYN thông thường không mang payload ứng dụng.
+**Rule to remember:** with a valid ACK, the **Acknowledgment Number** field represents **the sequence number of the next byte the receiver expects**. Because **SYN consumes one position in the sequence number space**, the ACK for a SYN equals **ISN + 1**, even though a typical SYN packet carries no application payload.
 
-### Bước 1 — SYN
+### Step 1 — SYN
 
-Client gọi thao tác mở kết nối (chẳng hạn một lời gọi connect từ ứng dụng). Hệ điều hành gửi phân đoạn TCP có cờ **SYN = 1**, công bố ISN và các TCP option mong muốn. Client chuyển sang trạng thái **SYN-SENT**.
+The client invokes a connection open operation (e.g., an application's `connect` call). The OS sends a TCP segment with flag **SYN = 1**, announcing its ISN and desired TCP options. The client enters the **SYN-SENT** state.
 
-Ở thời điểm này, chưa thể khẳng định server đang lắng nghe hay sẽ chấp nhận kết nối. Một gói SYN chỉ cho biết một phía đã **thử bắt đầu** phiên TCP.
+At this point, there is no guarantee the server is listening or will accept the connection. A SYN packet only shows one side **attempted to initiate** a TCP session.
 
-### Bước 2 — SYN-ACK
+### Step 2 — SYN-ACK
 
-Nếu SYN đến đúng dịch vụ đang lắng nghe và được ngăn xếp TCP xử lý, server thông thường gửi phân đoạn có **SYN = 1, ACK = 1**. Server công bố ISN của mình và dùng Ack = client ISN + 1. Phía server bước vào **SYN-RECEIVED** trong mô hình bắt tay thông thường.
+If the SYN reaches a listening service and is processed by the TCP stack, the server typically replies with a segment having **SYN = 1, ACK = 1**. The server announces its own ISN and sets Ack = client ISN + 1. The server side enters **SYN-RECEIVED** in the standard handshake model.
 
-Nếu không có tiến trình lắng nghe ở cổng và gói được xử lý bình thường, phía đích có thể trả **RST** để từ chối kết nối. Nếu firewall lặng lẽ loại bỏ SYN, client có thể không nhận được bất kỳ phản hồi nào.
+If no process is listening on the port and the packet is handled normally, the destination host may return **RST** to reject the connection. If a firewall silently drops the SYN, the client may receive no response at all.
 
-### Bước 3 — ACK
+### Step 3 — ACK
 
-Client nhận và kiểm tra SYN-ACK, rồi gửi ACK với Ack = server ISN + 1. Client có thể xem kết nối đã thiết lập khi hoàn tất xử lý SYN-ACK và gửi ACK; server chuyển sang **ESTABLISHED** khi nhận ACK hợp lệ. Sau đó hai phía có thể trao đổi byte của ứng dụng qua TCP.
+The client receives and validates the SYN-ACK, then sends an ACK with Ack = server ISN + 1. The client can consider the connection established upon processing SYN-ACK and sending ACK; the server transitions to **ESTABLISHED** upon receiving the valid ACK. Afterward, both sides can exchange application byte streams over TCP.
 
-Một gói ACK chỉ có cờ ACK, không mang dữ liệu, **không tiêu thụ số thứ tự**. Vì vậy ở ví dụ, Sequence của client vẫn là 1001 ở bước 3. Gói bước 3 đôi khi có thể mang dữ liệu, nhưng không cần dữ liệu để hoàn tất bắt tay.
+A pure ACK packet carrying no data **does not consume a sequence number**. Thus in the example, the client's Sequence remains 1001 in step 3. The step 3 packet can sometimes carry data, though data is not required to finish the handshake.
 
-### Hình dung bằng công thức
+### Formula View
 
-Gọi **x** là ISN của client, **y** là ISN của server:
+Let **x** be the client's ISN and **y** be the server's ISN:
 
 ~~~text
 Client → Server: SYN      Seq = x
@@ -102,26 +102,26 @@ Server → Client: SYN,ACK  Seq = y      Ack = x + 1
 Client → Server: ACK      Seq = x + 1  Ack = y + 1
 ~~~
 
-Các số thứ tự là giá trị 32 bit và được diễn giải theo phép tính modulo 2³² khi cần. Quy tắc trên áp dụng cho bắt tay TCP thông thường, **không tính dữ liệu trong SYN**; một số phần mở rộng như TCP Fast Open có thể cho phép dữ liệu trong gói SYN và khi đó việc tính ACK phải xét cả byte payload.
+Sequence numbers are 32-bit values interpreted modulo 2³² as needed. These rules apply to the standard TCP handshake **without data in SYN**; extensions such as TCP Fast Open may allow payload in the SYN packet, in which case ACK calculation must account for payload bytes as well.
 
-## 3. Đọc cờ và trường trong TCP header
+## 3. Reading Flags and Fields in the TCP Header
 
-TCP header chứa các trường quan trọng sau:
+The TCP header contains these key fields:
 
-| Trường / cờ | Ý nghĩa trong handshake | Lưu ý khi phân tích |
+| Field / Flag | Meaning in Handshake | Analysis Notes |
 |---|---|---|
-| Source Port / Destination Port | Cổng nguồn của client và cổng dịch vụ của server | Cổng 443 thường dùng HTTPS/TCP, nhưng chỉ nhìn số cổng chưa chứng minh ứng dụng đang chạy TLS |
-| Sequence Number | Số thứ tự cho chiều đang gửi; SYN công bố số khởi đầu | Không nhầm Sequence với số thứ tự **gói tin**; TCP đánh số **byte** |
-| Acknowledgment Number | Số byte tiếp theo phía kia cần gửi, khi cờ ACK được đặt | Phải xét cờ ACK; giá trị trường ACK ở SYN đầu tiên không có ý nghĩa xác nhận |
-| SYN | Yêu cầu đồng bộ số thứ tự khi bắt đầu kết nối | Một SYN được truyền lại có thể có cùng ISN |
-| ACK | Cho biết trường Acknowledgment Number hợp lệ | Các phân đoạn dữ liệu TCP thông thường cũng thường có ACK |
-| RST | Đặt lại/từ chối kết nối hoặc báo không có trạng thái phù hợp | Cần xác định ai phát RST và quy tắc firewall/thiết bị trung gian |
-| FIN | Bên gửi đã truyền xong luồng byte theo chiều đó | **FIN thuộc đóng kết nối**, không thuộc ba bước mở kết nối |
-| Window | Cửa sổ nhận được quảng bá cho điều khiển luồng | Khác với cửa sổ tắc nghẽn mà phía gửi tự điều chỉnh |
-| Options | Tùy chọn hỗ trợ hiệu năng/chức năng TCP | Nhiều tùy chọn phải được thương lượng ngay trong SYN |
-| Checksum | Kiểm tra lỗi của segment TCP và phần pseudo-header IP | Checksum không cung cấp xác thực chống sửa đổi cố ý |
+| Source Port / Destination Port | Client source port and server service port | Port 443 commonly carries HTTPS/TCP, yet port number alone does not prove TLS is running |
+| Sequence Number | Sequence number for the sending direction; SYN announces initial number | Do not confuse Sequence with **packet** count; TCP numbers **bytes** |
+| Acknowledgment Number | Next byte the peer needs to send, when the ACK flag is set | Must check the ACK flag; the ACK field value in the initial SYN has no acknowledgment meaning |
+| SYN | Requests sequence number synchronization when starting a connection | A retransmitted SYN may carry the same ISN |
+| ACK | Indicates the Acknowledgment Number field is valid | Normal TCP data segments also typically carry ACK |
+| RST | Resets/rejects a connection or signals no matching state | Must determine who emitted RST and check firewall/middlebox rules |
+| FIN | Sender has finished transmitting its byte stream in that direction | **FIN belongs to connection teardown**, not connection establishment |
+| Window | Advertised receive window for flow control | Distinct from the congestion window managed internally by the sender |
+| Options | Options supporting TCP performance/features | Many options must be negotiated in SYN |
+| Checksum | Error check over the TCP segment and IP pseudo-header | Checksum provides no authentication against intentional tampering |
 
-Wireshark và tcpdump thường ký hiệu:
+Wireshark and tcpdump commonly display:
 
 ~~~text
 [S]   = SYN
@@ -133,59 +133,59 @@ Wireshark và tcpdump thường ký hiệu:
 [P.]  = PSH + ACK
 ~~~
 
-Dấu chấm trong ký hiệu tcpdump biểu diễn cờ **ACK**; nó không có nghĩa kết thúc kết nối. Cờ **PSH** thường xuất hiện khi truyền dữ liệu, nhưng không quyết định riêng một ranh giới thông điệp của ứng dụng.
+The dot in tcpdump notation denotes the **ACK** flag; it does not mean closing the connection. The **PSH** flag often appears during data transfer, yet does not by itself define application message boundaries.
 
-### TCP options trong SYN
+### TCP Options in SYN
 
-| Option | Vai trò | Điểm cần tránh nhầm |
+| Option | Role | Pitfalls to Avoid |
 |---|---|---|
-| **MSS (Maximum Segment Size)** | Công bố kích thước TCP payload tối đa mà bên gửi option muốn nhận trong một segment | MSS không phải MTU; MSS chủ yếu áp dụng cho hướng dữ liệu được gửi **đến** bên công bố |
-| **Window Scale** | Cho phép biểu diễn cửa sổ nhận lớn hơn trường Window 16 bit ban đầu | Hệ số phải được thương lượng lúc thiết lập, không tùy tiện bổ sung ở giữa phiên |
-| **SACK Permitted** | Báo khả năng dùng Selective Acknowledgment để mô tả các vùng byte đã nhận | SACK giúp phục hồi khi mất gói; không xác thực dữ liệu |
-| **Timestamp** | Hỗ trợ đo RTT và cơ chế bảo vệ chống gói cũ trong một số triển khai | Không phải đồng hồ hệ thống có thể dùng để xác thực danh tính |
-| **ECN-related signaling** | Có thể hỗ trợ báo tắc nghẽn theo cơ chế ECN khi hai đầu và đường mạng phù hợp | Không phải cơ chế chống tấn công hoặc mã hóa |
+| **MSS (Maximum Segment Size)** | Announces the max TCP payload size the option sender wants to receive in one segment | MSS is not MTU; MSS primarily applies to data sent **to** the announcer |
+| **Window Scale** | Allows representing receive windows larger than the original 16-bit Window field | Scale factor must be negotiated during setup, not added arbitrarily mid-session |
+| **SACK Permitted** | Signals ability to use Selective Acknowledgment to describe received byte ranges | SACK aids loss recovery; it does not authenticate data |
+| **Timestamp** | Aids RTT measurement and protection against wrapped/old segments in some implementations | Not a system clock usable for identity verification |
+| **ECN-related signaling** | Can support congestion signaling per ECN when both endpoints and path support it | Not an anti-attack or encryption mechanism |
 
-MSS, cửa sổ nhận và RTT ảnh hưởng hiệu năng, còn TLS/mTLS, xác thực ứng dụng và chính sách mạng xử lý các mục tiêu bảo mật khác. Không thể suy ra một phiên “an toàn” chỉ từ việc có đủ TCP options.
+MSS, receive windows, and RTT affect performance, while TLS/mTLS, application authentication, and network policy address separate security goals. You cannot infer a session is "secure" merely because all TCP options are present.
 
-## 4. Các trạng thái TCP và điều gì xảy ra khi mất gói?
+## 4. TCP States and What Happens on Packet Loss?
 
-Một mô hình mở kết nối phổ biến:
+A common connection-opening model:
 
 ~~~mermaid
 flowchart TD
-    CL["Client: CLOSED"] -->|"Gửi SYN"| CS["SYN-SENT"]
-    SL["Server: LISTEN"] -->|"Nhận SYN, gửi SYN-ACK"| SR["SYN-RECEIVED"]
-    CS -->|"Nhận SYN-ACK, gửi ACK"| CE["Client: ESTABLISHED"]
-    SR -->|"Nhận ACK hợp lệ"| SE["Server: ESTABLISHED"]
-    CS -.->|"Timeout / lỗi / RST"| CF["Lỗi kết nối"]
-    SR -.->|"Không nhận ACK, vượt thời gian xử lý"| SF["Bỏ trạng thái đang chờ"]
+    CL["Client: CLOSED"] -->|"Send SYN"| CS["SYN-SENT"]
+    SL["Server: LISTEN"] -->|"Receive SYN, send SYN-ACK"| SR["SYN-RECEIVED"]
+    CS -->|"Receive SYN-ACK, send ACK"| CE["Client: ESTABLISHED"]
+    SR -->|"Receive valid ACK"| SE["Server: ESTABLISHED"]
+    CS -.->|"Timeout / error / RST"| CF["Connection failure"]
+    SR -.->|"No ACK received, timeout exceeded"| SF["Drop pending state"]
 ~~~
 
-Có các nhánh đặc biệt như simultaneous open (hai phía cùng gửi SYN), nhưng không phải đường đi phổ biến của client kết nối đến server lắng nghe.
+Special branches exist such as simultaneous open (both sides send SYN), though that is not the typical path of a client connecting to a listening server.
 
-### Trường hợp A: SYN đầu tiên bị mất
+### Case A: Initial SYN Is Lost
 
-Client không nhận phản hồi nên có thể **truyền lại SYN** theo chiến lược timeout của hệ điều hành. Nếu vẫn không có phản hồi, connect có thể thất bại do quá thời gian. Không có SYN-ACK không đủ để khẳng định server đã tắt: có thể lỗi DNS dẫn đến chọn sai IP, đường đi một chiều, NAT, ACL, firewall hoặc vấn đề ở server.
+The client receives no reply and may **retransmit the SYN** per the OS timeout strategy. If no reply ever arrives, connect may fail with a timeout. Lack of SYN-ACK does not prove the server is down: DNS could have returned a wrong IP, or there may be a one-way path, NAT, ACL, firewall, or server issue.
 
-### Trường hợp B: SYN-ACK bị mất
+### Case B: SYN-ACK Is Lost
 
-Server có thể ở trạng thái **SYN-RECEIVED**, chờ ACK và truyền lại SYN-ACK theo cơ chế của hệ điều hành. Client chưa nhận phản hồi nên cũng có thể truyền lại SYN. Trong packet capture, nhiều SYN hoặc SYN-ACK lặp lại **không tự động chứng minh có tấn công**.
+The server may remain in **SYN-RECEIVED**, waiting for ACK and retransmitting SYN-ACK per OS mechanics. The client has received no reply and may also retransmit SYN. In a packet capture, repeated SYN or SYN-ACK packets **do not automatically prove an attack**.
 
-### Trường hợp C: ACK thứ ba bị mất
+### Case C: Third ACK Is Lost
 
-Client có thể đã coi kết nối là thiết lập trong khi server còn đợi ACK; server có thể truyền lại SYN-ACK. Một ACK hợp lệ hoặc dữ liệu tiếp theo của client có thể giúp server hoàn tất trạng thái, tùy triển khai và tình huống. Vì vậy phải quan sát **cả hai đầu** khi điều tra trạng thái kết nối không nhất quán.
+The client may consider the connection established while the server is still waiting for ACK; the server may retransmit SYN-ACK. A valid ACK or subsequent client data packet may allow the server to finish state transition, depending on implementation and scenario. Thus, **observe both ends** when investigating inconsistent connection state.
 
-### Trường hợp D: RST hoặc ICMP
+### Case D: RST or ICMP
 
-Nếu server nhận SYN ở cổng không có dịch vụ lắng nghe, thường có phản hồi TCP **RST**. Một thiết bị lọc cũng có thể từ chối chủ động bằng RST hoặc ICMP thích hợp, hoặc **drop** gói khiến client đợi timeout. Cần xác định nguồn phát, thời gian và chính sách trước khi quy kết nguyên nhân.
+If a server receives SYN on a port with no listening service, a TCP **RST** reply is common. A filtering device can also actively reject via RST or an appropriate ICMP message, or silently **drop** the packet causing the client to time out. Identify the source, timing, and policy before attributing root cause.
 
-### Handshake thành công chưa có nghĩa ứng dụng hoạt động
+### Handshake Success Does Not Mean the Application Works
 
-Khi TCP đã ESTABLISHED, ứng dụng vẫn có thể thất bại vì TLS không bắt tay được, chứng chỉ sai, proxy không kết nối được backend, thiếu quyền, server trả HTTP 5xx hoặc database không sẵn sàng. Kiểm tra TCP chỉ xác nhận một phần của đường truyền.
+Once TCP is ESTABLISHED, the application can still fail due to TLS handshake failure, bad certificate, proxy unable to reach backend, missing permissions, HTTP 5xx from the server, or database unavailability. Checking TCP verifies only one part of the path.
 
-## 5. Phân tích một bản bắt gói đơn giản
+## 5. Analyzing a Simple Packet Capture
 
-Giả sử Wireshark/tcpdump ghi nhận ba phân đoạn sau. Các địa chỉ riêng và giá trị Sequence chỉ dùng để minh họa; phần mềm bắt gói có thể hiển thị số thứ tự **tương đối** thay vì số tuyệt đối:
+Suppose Wireshark/tcpdump records these three segments. Private addresses and Sequence values are illustrative only; capture tools may display **relative** rather than absolute sequence numbers:
 
 ~~~text
 09:00:00.000000 IP 10.20.10.15.51542 > 10.20.20.25.443: Flags [S],  seq 1000, win 64240, length 0
@@ -193,49 +193,49 @@ Giả sử Wireshark/tcpdump ghi nhận ba phân đoạn sau. Các địa chỉ 
 09:00:00.013000 IP 10.20.10.15.51542 > 10.20.20.25.443: Flags [.],  seq 1001, ack 7001, win 502, length 0
 ~~~
 
-**Các bước đọc đúng:**
+**Proper reading steps:**
 
-1. **Ghép cùng kết nối** bằng IP/cổng nguồn và đích, xét cả chiều đi và về.
-2. Tìm **SYN không có ACK** để xác định ai chủ động mở kết nối.
-3. Kiểm tra có **SYN-ACK đúng chiều về**, ACK có bằng ISN client + 1 không.
-4. Kiểm tra có **ACK thứ ba** xác nhận ISN server + 1 không.
-5. Xem gói dữ liệu/TLS tiếp theo để biết ứng dụng có bắt đầu trao đổi hay không.
-6. Đối chiếu log firewall, load balancer, proxy, hệ điều hành và thời gian thực của các điểm quan sát.
+1. **Match the same connection** by source/destination IP and port, examining both outbound and inbound directions.
+2. Find the **SYN without ACK** to determine who initiated the connection.
+3. Check for a **SYN-ACK in the return direction** and whether ACK equals client ISN + 1.
+4. Check for the **third ACK** acknowledging server ISN + 1.
+5. Inspect subsequent data/TLS packets to see if the application began exchanging data.
+6. Correlate firewall, load balancer, proxy, and OS logs along with synchronized timestamps across observation points.
 
-Độ chênh thời gian giữa SYN và SYN-ACK là chỉ báo hữu ích về đường đi và thời gian xử lý phản hồi; **không** thể mặc định nó bằng RTT mạng thuần túy vì còn thời gian xử lý, vị trí capture và yếu tố triển khai.
+The time delta between SYN and SYN-ACK is a useful indicator of path and response processing time; **do not** assume it equals pure network RTT, because processing time, capture location, and implementation factors also contribute.
 
-### Ví dụ bắt gói có kiểm soát trên Linux
+### Controlled Packet Capture Example on Linux
 
-Chỉ thực hiện trên máy hoặc mạng mà bạn có quyền quản trị, đúng phạm vi cần kiểm tra:
+Run only on hosts or networks you are authorized to administer, strictly within testing scope:
 
 ~~~bash
-# Xem tên giao diện và địa chỉ hiện tại
+# View current interface names and addresses
 ip -br address
 
-# Kiểm tra TCP socket theo trạng thái
+# Check TCP sockets by state
 ss -nt state syn-sent
 ss -nt state syn-recv
 ss -nt state established
 
-# Quan sát tối đa 30 phân đoạn của dịch vụ TCP 443 tới một host được phép
+# Observe up to 30 segments for TCP 443 to an authorized host
 sudo tcpdump -i eth0 -nn -c 30 'host 10.20.20.25 and tcp port 443'
 
-# Nếu chỉ cần tìm các gói có cờ SYN: bao gồm SYN và SYN-ACK
+# If filtering only for SYN flags: includes both SYN and SYN-ACK
 sudo tcpdump -i eth0 -nn -c 30 'host 10.20.20.25 and tcp[tcpflags] & tcp-syn != 0'
 ~~~
 
-**eth0** chỉ là tên giao diện giả định; trong môi trường thật, hãy thay bằng tên phù hợp. Lệnh lọc chỉ SYN sẽ **không** hiện ACK thứ ba nếu ACK không mang cờ SYN. Vì vậy, muốn xác minh đủ ba bước thì dùng bộ lọc TCP/host/cổng chung và kiểm tra từng gói.
+**eth0** is only a hypothetical interface name; in real environments, substitute the appropriate name. Filtering strictly for SYN **will not** show the third ACK if that ACK lacks the SYN flag. Therefore, to verify all three steps, use a general TCP/host/port filter and inspect each packet.
 
-Ví dụ trên Windows PowerShell:
+Windows PowerShell example:
 
 ~~~powershell
-# Kiểm tra khả năng kết nối TCP từ máy hiện tại tới đích được phép
+# Test TCP connectivity from the current host to an authorized target
 Test-NetConnection -ComputerName 10.20.20.25 -Port 443
 ~~~
 
-Lệnh trên có thể cho biết việc kết nối TCP thành công hay không nhưng **không thay thế packet capture** và không chứng minh chứng chỉ TLS, phân quyền ứng dụng hoặc dữ liệu HTTP hoạt động đúng.
+That command reports whether TCP connection succeeds, yet **does not replace packet capture** and does not prove TLS certificates, application authorization, or HTTP payloads work properly.
 
-Trong Wireshark, có thể dùng các display filter:
+In Wireshark, you can use display filters:
 
 ~~~text
 tcp.flags.syn == 1
@@ -244,224 +244,224 @@ ip.addr == 10.20.20.25 && tcp.port == 443
 tcp.analysis.retransmission
 ~~~
 
-Display filter hiển thị các gói đã bắt; nếu bộ lọc bắt gói ban đầu bỏ sót ACK hoặc chỉ thu một chiều, không thể dựa vào kết quả hiển thị để kết luận phía kia không gửi. Với các giao thức có dùng IPv6, cần điều chỉnh bộ lọc IP cho phù hợp. Bản bắt gói có thể chứa IP nội bộ, metadata hoặc dữ liệu nhạy cảm; kiểm soát phạm vi, người truy cập và thời gian lưu trữ.
+Display filters only show already captured packets; if the initial capture filter dropped ACKs or captured only one direction, you cannot conclude the peer did not send them. For protocols using IPv6, adjust IP filters accordingly. Packet captures may contain internal IPs, metadata, or sensitive data; control scope, access, and retention.
 
-## 6. TCP handshake đi qua firewall, NAT và load balancer
+## 6. TCP Handshake Across Firewalls, NAT, and Load Balancers
 
-### 6.1. Stateful firewall theo dõi luồng
+### 6.1. Stateful Firewalls Track Flows
 
-**Stateful firewall** thường dùng thông tin kết nối để cho phép phản hồi đi ngược chiều qua những chính sách đã được thiết kế. Một gói SYN có thể làm phát sinh trạng thái theo dõi; các gói SYN-ACK/ACK và dữ liệu tiếp theo cần khớp chính sách và trạng thái hợp lệ. Việc tạo trạng thái trước khi handshake hoàn tất **không** có nghĩa client đã được xác thực bằng ứng dụng.
+A **stateful firewall** typically uses connection state to permit return traffic matching designed policies. A SYN packet can create a tracking entry; subsequent SYN-ACK/ACK and data packets must match policy and valid state. Creating tracking state before the handshake completes **does not** mean the client is authenticated by the application.
 
-Ví dụ cho phép client từ vùng ứng dụng truy cập TCP 443 của một dịch vụ nội bộ: firewall có thể cho phép SYN theo luật nguồn–đích và cho lưu lượng chiều về thuộc kết nối hợp lệ. Không nhất thiết tạo một luật rộng cho phép mọi gói từ server về toàn bộ mạng client.
+For example, when allowing clients in an application zone to reach TCP 443 on an internal service: the firewall can permit SYN per source–destination rules and allow return traffic belonging to that tracked connection. There is no need to open a broad rule permitting all traffic from the server back to the entire client network.
 
-### 6.2. NAT thay đổi địa chỉ và/hoặc cổng
+### 6.2. NAT Rewrites Addresses and/or Ports
 
-Ở NAT/PAT, địa chỉ và cổng quan sát **trước** và **sau** thiết bị dịch địa chỉ có thể khác nhau. Khi ghép log handshake qua nhiều điểm, cần thêm bản ghi dịch NAT, timestamp và connection tracking. Không nên so sánh hai 5-tuple ở hai phía NAT rồi kết luận chúng thuộc hai kết nối khác nhau.
+With NAT/PAT, addresses and ports observed **before** and **after** the translation device can differ. When stitching handshake logs across multiple points, you need NAT translation logs, timestamps, and connection tracking info. Never compare two 5-tuples on opposite sides of NAT and conclude they belong to different connections.
 
-### 6.3. Load balancer có thể kết thúc kết nối
+### 6.3. Load Balancers Can Terminate Connections
 
-Load balancer ở chế độ TCP proxy có thể thiết lập **hai kết nối TCP riêng**: một từ client đến load balancer, một từ load balancer đến backend. Vì vậy, bắt tay phía client thành công nhưng backend vẫn lỗi là tình huống có thể xảy ra. Trong chế độ chuyển tiếp gói (pass-through) hoặc các thiết kế khác, đường gói và chủ thể bắt tay có thể khác; cần kiểm tra kiến trúc cụ thể.
+A load balancer in TCP proxy mode may establish **two separate TCP connections**: one from client to load balancer, and one from load balancer to backend. Thus, a successful client-side handshake while the backend still fails is entirely possible. In pass-through or other modes, packet paths and handshake endpoints differ; inspect the exact architecture.
 
-### 6.4. Đường đi bất đối xứng
+### 6.4. Asymmetric Routing
 
-Nếu SYN qua firewall A nhưng SYN-ACK trở về theo đường không có trạng thái tương ứng, thiết bị kiểm soát có thể loại gói. Hiện tượng này thường được khảo sát bằng cách đối chiếu định tuyến hai chiều, NAT, connection tracking và log ở từng điểm. Một số triển khai hỗ trợ đồng bộ trạng thái hoặc thiết kế đường đi phù hợp; không nên “sửa nhanh” bằng cách mở toàn bộ lưu lượng liên vùng.
+If SYN traverses Firewall A while SYN-ACK returns along a path lacking matching state, the security device may drop the packet. Investigate this by comparing bidirectional routing, NAT, connection tracking, and logs at each point. Some deployments support state synchronization or symmetric path design; never "quick-fix" it by opening all inter-zone traffic.
 
-### 6.5. Phân đoạn và nguyên tắc quyền tối thiểu
+### 6.5. Segmentation and Least Privilege
 
-Các vùng Internet, DMZ, ứng dụng, database và quản trị nên có **ma trận kết nối được phép**. Chẳng hạn, gateway công khai được nhận HTTPS từ Internet, nhưng cổng SSH của mạng quản trị không cần xuất hiện trên đường công khai. Một handshake thành công đến database từ nguồn không thuộc luồng nghiệp vụ là dấu hiệu cần kiểm tra chính sách, dù nó chưa đủ chứng minh có đăng nhập database trái phép.
+Internet, DMZ, application, database, and management zones should have an **allowed connection matrix**. For example, a public gateway may accept HTTPS from the Internet, while management SSH ports need not be exposed on public paths. A successful handshake to a database from a non-business source is a signal to audit policy, even though it does not by itself prove unauthorized database login.
 
-## 7. Rủi ro bảo mật gắn với handshake
+## 7. Security Risks Tied to the Handshake
 
-### 7.1. SYN flood: làm cạn tài nguyên xử lý kết nối
+### 7.1. SYN Flood: Exhausting Connection Handling Resources
 
-Một cuộc **SYN flood** cố tạo rất nhiều yêu cầu mở kết nối. Nếu server hoặc thiết bị trung gian duy trì lượng lớn trạng thái **SYN-RECEIVED** hoặc phải xử lý lưu lượng quá tải, tài nguyên dành cho các kết nối hợp lệ có thể bị ảnh hưởng. Tấn công có thể dùng địa chỉ nguồn giả mạo, nguồn thực phân tán hoặc nhiều chiến thuật khác nhau; không phải SYN flood nào cũng chỉ thể hiện bằng bảng kết nối nửa mở lớn.
+A **SYN flood** attempts to generate massive numbers of connection-open requests. If a server or middlebox maintains large amounts of **SYN-RECEIVED** state or must process excessive traffic, resources for legitimate connections can suffer. Attacks can use spoofed source addresses, distributed real sources, or varied tactics; not every SYN flood manifests only as a huge half-open table.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Nhiều nguồn / lưu lượng bất thường
-    participant F as Thiết bị biên
+    participant A as Many sources / anomalous traffic
+    participant F as Edge device
     participant S as Server
-    A->>F: Rất nhiều TCP SYN
-    F->>S: SYN qua chính sách
-    S-->>F: SYN-ACK / cấp tài nguyên
-    Note over S: Có thể phát sinh áp lực trạng thái và xử lý
-    Note over F,S: Lọc, hạn chế tốc độ, SYN cookies / SYN proxy tùy kiến trúc
+    A->>F: Massive TCP SYNs
+    F->>S: SYNs permitted by policy
+    S-->>F: SYN-ACK / allocate resources
+    Note over S: State and processing pressure may arise
+    Note over F,S: Filtering, rate limits, SYN cookies / SYN proxy per architecture
 ~~~
 
-Những lớp phòng vệ nên cân nhắc:
+Defense layers to consider:
 
-- **Giảm bề mặt công khai:** chỉ mở cổng dịch vụ thật sự cần thiết; giới hạn mạng quản trị và các cổng nội bộ.
-- **SYN cookies** khi được hệ điều hành hỗ trợ và phù hợp: giảm nhu cầu giữ trạng thái cho một số yêu cầu đang chờ; tính năng và sự đánh đổi tùy hệ điều hành, phiên bản và tùy chọn TCP.
-- **SYN proxy / TCP proxy** hoặc thiết bị chống DDoS: xác minh/điều tiết kết nối trước khi chuyển đến backend, theo đặc tính sản phẩm.
-- **Giới hạn tốc độ và tài nguyên có kiểm soát:** điều chỉnh backlog, timeout và năng lực phục vụ dựa trên đo đạc, tránh chặn nhầm người dùng hợp lệ.
-- **Lọc giả mạo nguồn và phối hợp nhà mạng:** anti-spoofing ở nơi có thể thực hiện; dùng dịch vụ bảo vệ upstream nếu lưu lượng đã bão hòa đường truyền.
-- **Quan sát và ứng phó:** theo dõi tốc độ SYN, tỷ lệ hoàn tất handshake, retransmission, số kết nối chờ, độ trễ dịch vụ và tỷ lệ từ chối.
+- **Reduce public surface:** expose only strictly required service ports; restrict management networks and internal ports.
+- **SYN cookies** when OS-supported and appropriate: reduces the need to store state for pending requests; behavior and trade-offs depend on OS, version, and TCP options.
+- **SYN proxy / TCP proxy** or DDoS mitigation appliances: verify/throttle connections before forwarding to backends per product capabilities.
+- **Controlled rate and resource limits:** tune backlog, timeouts, and serving capacity from measurements without blocking legitimate users.
+- **Source spoofing filtering and upstream coordination:** enforce anti-spoofing where feasible; use upstream scrubbing if traffic already saturates the link.
+- **Monitoring and response:** track SYN rate, handshake completion ratio, retransmissions, pending connections, service latency, and drop rates.
 
-Không nên coi việc “tăng backlog” là giải pháp đầy đủ: nếu băng thông đầu vào bị bão hòa, tài nguyên ứng dụng hoặc tầng biên bị nghẽn thì phải xử lý ở điểm khác trên đường đi.
+Do not treat "increasing backlog" as a complete solution: if inbound bandwidth is saturated or edge/application resources are bottlenecked, mitigation must occur elsewhere on the path.
 
-### 7.2. Giả mạo IP và dự đoán số thứ tự
+### 7.2. IP Spoofing and Sequence Number Prediction
 
-Gói SYN có thể mang **địa chỉ IP nguồn bị giả mạo** khi hạ tầng cho phép. Nhưng với kết nối TCP thông thường, để hoàn tất ba bước từ ngoài đường đi, phía giả mạo còn cần ACK hợp lệ cho ISN của server, vốn thường không nhìn thấy trong phản hồi gửi đến IP bị mạo danh.
+A SYN packet can carry a **spoofed source IP** if infrastructure permits it. However, in a normal TCP connection, to complete the three-way handshake off-path, the spoofer also needs a valid ACK for the server's ISN, which is normally unseen when replies go to the impersonated IP.
 
-Việc **chọn ISN khó dự đoán** và sử dụng cơ chế bảo vệ TCP thích hợp giúp giảm rủi ro tấn công giả mạo hoặc chèn gói ngoài đường đi. Tuy vậy, một tác nhân quan sát hoặc kiểm soát đường truyền vẫn tạo ra rủi ro khác. **TCP handshake không chứng minh người gửi thực sự là chủ tài khoản hay có quyền sử dụng ứng dụng.**
+Choosing **unpredictable ISNs** and deploying appropriate TCP protections reduce off-path spoofing or injection risks. Still, an actor who can observe or control the path poses different threats. **The TCP handshake does not prove the sender owns an account or is authorized to use an application.**
 
-### 7.3. RST giả mạo, chiếm phiên và chèn dữ liệu
+### 7.3. Spoofed RST, Session Hijacking, and Data Injection
 
-Khi kẻ tấn công có đủ thông tin và vị trí phù hợp, việc gửi các gói RST hoặc phân đoạn giả có thể làm gián đoạn hoặc thao túng phiên TCP. Kiểm tra số thứ tự và trạng thái làm những hành vi đó khó hơn trong nhiều trường hợp nhưng không thay cho mã hóa và xác thực nội dung.
+With sufficient knowledge and network position, sending forged RST packets or segments can disrupt or manipulate a TCP session. Sequence number and state checks make these attacks harder in many cases, yet do not replace content encryption and authentication.
 
-Đối với dữ liệu nhạy cảm, cần triển khai **TLS** thích hợp, xác minh chứng chỉ máy chủ, quản lý khóa và xác thực/ủy quyền ở tầng ứng dụng. Một IDS/IPS hoặc firewall có thể hỗ trợ phát hiện một số mẫu bất thường, nhưng không nên coi đó là nguồn bảo đảm duy nhất.
+For sensitive data, deploy proper **TLS**, verify server certificates, manage keys, and enforce application-layer authentication/authorization. An IDS/IPS or firewall can help detect certain anomalies, though it should not be the sole assurance mechanism.
 
-### 7.4. Lạm dụng trạng thái tại firewall và thiết bị trung gian
+### 7.4. State Exhaustion on Firewalls and Middleboxes
 
-Không chỉ server, firewall/NAT/load balancer cũng có thể phải giữ trạng thái theo dõi kết nối. Khi lượng handshake bất thường tăng cao, bảng trạng thái hoặc CPU của thiết bị này có thể chịu áp lực. Cần theo dõi số session, trạng thái chờ, drop reason, khả năng khôi phục và chính sách khi thiết bị cạn tài nguyên.
+Not only servers—firewalls, NAT gateways, and load balancers also maintain connection tracking state. When abnormal handshake volume spikes, their state tables or CPU may be stressed. Monitor session counts, pending states, drop reasons, recovery behavior, and resource-exhaustion policies.
 
-## 8. Tách TCP handshake khỏi TLS, HTTP và QUIC
+## 8. Separating TCP Handshake from TLS, HTTP, and QUIC
 
-Trong hệ thống web, chữ “handshake” có thể chỉ những việc khác nhau:
+In web systems, the word "handshake" can refer to different things:
 
-| Giai đoạn/cơ chế | Tác dụng chính | Có thay thế TCP handshake không? |
+| Stage / Mechanism | Main Purpose | Does It Replace the TCP Handshake? |
 |---|---|---|
-| **DNS lookup** | Tìm địa chỉ của dịch vụ theo tên | Không. DNS thường diễn ra trước việc kết nối tới đích, nhưng có thể dùng cache hoặc cách phân giải khác |
-| **TCP three-way handshake** | Tạo kết nối TCP, đồng bộ số thứ tự và tùy chọn | Đây là bắt tay của TCP |
-| **TLS handshake** | Thỏa thuận tham số mật mã, xác thực máy chủ và thiết lập khóa, có thể xác thực client theo cấu hình | Không. Với TLS chạy trên TCP, việc thiết lập TCP thường diễn ra trước |
-| **HTTP request/response** | Trao đổi thông điệp nghiệp vụ sau khi tầng truyền và bảo mật cần thiết sẵn sàng | Không. HTTP định nghĩa ngữ nghĩa yêu cầu/phản hồi |
-| **QUIC / HTTP/3** | QUIC chạy trên **UDP**, tích hợp bảo mật TLS 1.3 và cơ chế truyền tải riêng | Không dùng TCP three-way handshake cho kết nối QUIC |
+| **DNS lookup** | Find service IP addresses by name | No. DNS typically occurs before connecting, though caches or alternate resolution may be used |
+| **TCP three-way handshake** | Create TCP connection, synchronize sequence numbers and options | This is the TCP handshake itself |
+| **TLS handshake** | Negotiate cryptographic parameters, authenticate server, establish keys, optionally authenticate client | No. For TLS over TCP, TCP setup normally occurs first |
+| **HTTP request/response** | Exchange business messages once required transport and security layers are ready | No. HTTP defines request/response semantics |
+| **QUIC / HTTP/3** | QUIC runs over **UDP**, integrating TLS 1.3 security and its own transport mechanisms | Does not use the TCP three-way handshake for QUIC connections |
 
-Ví dụ với HTTPS dùng HTTP/1.1 hoặc HTTP/2 qua TCP:
+Example with HTTPS using HTTP/1.1 or HTTP/2 over TCP:
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant W as Web server
     B->>W: TCP SYN
     W-->>B: TCP SYN-ACK
     B->>W: TCP ACK
     B->>W: TLS ClientHello
-    W-->>B: Các thông điệp TLS của server
-    B->>W: Các bước TLS còn lại theo phiên bản/cấu hình
-    Note over B,W: Kênh TLS được thiết lập
-    B->>W: HTTP request qua TLS
-    W-->>B: HTTP response qua TLS
+    W-->>B: Server TLS messages
+    B->>W: Remaining TLS steps per version/config
+    Note over B,W: TLS channel established
+    B->>W: HTTP request over TLS
+    W-->>B: HTTP response over TLS
 ~~~
 
-Trình tự TLS chi tiết tùy phiên bản, khả năng tiếp tục phiên và tính năng được dùng; sơ đồ chỉ nêu ranh giới giao thức. Nếu TCP handshake thành công nhưng kiểm tra chứng chỉ TLS thất bại thì trình duyệt vẫn không nên chấp nhận kết nối HTTPS.
+Detailed TLS ordering depends on version, session resumption, and enabled features; the diagram only illustrates protocol boundaries. If the TCP handshake succeeds yet TLS certificate validation fails, the browser should still reject the HTTPS connection.
 
-**HTTP/3 sử dụng QUIC trên UDP** (thường cổng UDP 443); khi điều tra một dịch vụ web hiện đại, không thấy TCP SYN ở cổng 443 **không tự động** đồng nghĩa không có lưu lượng HTTPS. Phải xét cả TCP và UDP theo công nghệ triển khai.
+**HTTP/3 uses QUIC over UDP** (commonly UDP port 443); when investigating a modern web service, seeing no TCP SYN on port 443 **does not automatically** mean there is no HTTPS traffic. Account for both TCP and UDP according to the deployed technology.
 
-## 9. Chẩn đoán sự cố từ các mẫu gói phổ biến
+## 9. Diagnosing Incidents from Common Packet Patterns
 
-| Mẫu quan sát | Khả năng cần kiểm tra | Bước xác minh tiếp |
+| Observed Pattern | Possibilities to Check | Next Verification Step |
 |---|---|---|
-| Nhiều SYN từ client, không thấy phản hồi | Lỗi đường đi, ACL/firewall drop, IP/port sai, server không tới được hoặc mất phản hồi | Bắt gói phía server/biên, kiểm tra route, NAT, log deny |
-| SYN → RST nhanh | Không có dịch vụ lắng nghe, thiết bị từ chối hoặc chính sách reject | Xác định chính xác nguồn phát RST, kiểm tra socket dịch vụ |
-| Có SYN và SYN-ACK, không thấy ACK cuối | Đường về/chiều đi mất gói, firewall bất đối xứng, capture chưa đủ hai chiều | So sánh capture hai đầu và trạng thái firewall |
-| SYN-ACK được truyền lại nhiều lần | Server chưa nhận ACK hợp lệ, lỗi mất gói hoặc trạng thái không nhất quán | Đối chiếu sequence, thời gian, NAT và thiết bị trung gian |
-| Đủ SYN/SYN-ACK/ACK nhưng ứng dụng không trả dữ liệu | Lỗi TLS, xác thực ứng dụng, proxy/backend, server quá tải hoặc timeout tầng cao | Kiểm tra TLS alert, HTTP, access/error log và backend |
-| Nhiều SYN tăng đột biến, rất ít kết nối được hoàn tất | SYN flood, lỗi kết nối quy mô lớn, khách hàng retry hàng loạt | So sánh baseline, nhiều nguồn/đích, tỷ lệ handshake và tài nguyên |
-| Bắt được handshake hoàn tất ở client nhưng server báo thiếu kết nối | Capture qua load balancer/proxy, mất trạng thái backend, khác thời điểm hoặc đường đi | Xác định có một hay nhiều TCP session; so sánh đúng 5-tuple ở từng chặng |
-| TCP 443 không có SYN nhưng vẫn có HTTPS | Kết nối TCP được giữ lại và tái sử dụng hoặc ứng dụng dùng HTTP/3 trên UDP | Xem đầy đủ khoảng thời gian, TCP hiện có và UDP/QUIC |
+| Multiple SYNs from client, no reply | Routing failure, ACL/firewall drop, wrong IP/port, unreachable server or lost replies | Capture on server/edge side, check routes, NAT, deny logs |
+| SYN → fast RST | No listening service, rejecting device, or reject policy | Pinpoint exact RST sender, check service sockets |
+| SYN and SYN-ACK seen, missing final ACK | Return/outbound packet loss, asymmetric firewall, one-sided capture | Compare captures on both ends and firewall state |
+| SYN-ACK retransmitted repeatedly | Server hasn't received valid ACK, packet loss, or state inconsistency | Compare sequence numbers, timestamps, NAT, and middleboxes |
+| Full SYN/SYN-ACK/ACK yet no app data returned | TLS failure, app auth failure, proxy/backend error, overloaded server, or upper-layer timeout | Check TLS alerts, HTTP, access/error logs, and backend |
+| Sharp spike in SYNs, very few completed handshakes | SYN flood, widespread connection outage, mass client retries | Compare baseline, source/dest diversity, handshake ratio, resources |
+| Complete handshake captured at client yet server lacks connection | Captured across load balancer/proxy, lost backend state, wrong time or path | Determine whether one or multiple TCP sessions exist; compare exact 5-tuples per hop |
+| TCP 443 shows no SYN yet HTTPS traffic exists | Persistent/reused TCP connection or HTTP/3 running over UDP | Inspect full time window, existing TCP sockets, and UDP/QUIC |
 
-Một mẫu gói chỉ là **dấu hiệu**, không phải kết luận cuối cùng. Ví dụ, SYN lặp lại có thể do mạng mất gói, retry của client hoặc lưu lượng tấn công. Cần đối chiếu **tài sản đích, mục đích nghiệp vụ, thay đổi gần đây, baseline, số lượng nguồn, thời gian và log tại điểm kiểm soát**.
+A packet pattern is only a **signal**, not a final verdict. For instance, repeated SYNs can come from packet loss, client retries, or attack traffic. Cross-check **target asset, business purpose, recent changes, baseline, source count, timing, and logs at control points**.
 
-### Quy trình điều tra ngắn
+### Short Investigation Workflow
 
-1. **Xác định kết nối:** hostname/IP, cổng, nguồn thực, NAT, giao thức TCP hay UDP.
-2. **Kiểm tra dịch vụ lắng nghe:** đúng địa chỉ và cổng hay chưa, ứng dụng có chạy không.
-3. **Quan sát đường hai chiều:** có SYN, SYN-ACK, ACK? Có RST, retransmission hoặc ICMP không?
-4. **Đối chiếu firewall/NAT/load balancer:** rule cho phép/deny, trạng thái session, bảng dịch, hướng định tuyến, tình trạng tài nguyên.
-5. **Tách lỗi tầng vận chuyển và tầng cao:** nếu TCP đã ESTABLISHED, chuyển sang TLS/HTTP/application logs.
-6. **Xác nhận biện pháp sửa:** thử cả kết nối được phép và kết nối phải bị chặn; giám sát tránh mở quyền quá rộng.
+1. **Identify the connection:** hostname/IP, port, true source, NAT, TCP or UDP.
+2. **Check listening service:** bound to right IP and port, process running.
+3. **Observe bidirectional path:** are SYN, SYN-ACK, ACK present? Any RST, retransmissions, or ICMP?
+4. **Cross-check firewall/NAT/load balancer:** allow/deny rules, session state, translation tables, routing direction, resource health.
+5. **Separate transport vs. higher layers:** if TCP is ESTABLISHED, move to TLS/HTTP/application logs.
+6. **Verify remediation:** test both permitted connections and connections that must be blocked; monitor to avoid overly broad rules.
 
-## 10. Tình huống thực tế: API kết nối database qua firewall
+## 10. Real-World Scenario: API Connecting to Database Through a Firewall
 
-Giả sử hệ thống có ba vùng mạng:
+Suppose a system has three network zones:
 
-- **Frontend:** 10.20.10.0/24, phục vụ yêu cầu người dùng.
-- **Backend:** 10.20.20.0/24, chứa API được phép truy cập database.
-- **Database:** 10.20.30.0/24, có PostgreSQL nghe tại TCP 5432.
+- **Frontend:** 10.20.10.0/24, serving user requests.
+- **Backend:** 10.20.20.0/24, hosting APIs permitted to reach the database.
+- **Database:** 10.20.30.0/24, running PostgreSQL on TCP 5432.
 
-Theo nguyên tắc quyền tối thiểu, chỉ nhóm backend cần thiết được phép tạo kết nối mới đến database. Frontend không có lý do truy cập trực tiếp vào cổng database.
+Under least privilege, only required backend workloads may initiate new connections to the database. Frontend has no reason to connect directly to the database port.
 
-| Nguồn → đích | SYN | Kết quả chính sách mong muốn |
+| Source → Destination | SYN | Intended Policy Outcome |
 |---|---|---|
-| API 10.20.20.15 → DB 10.20.30.25:5432 | Đi qua điểm kiểm soát | Được phép nếu đúng workload và luật đã duyệt |
-| Frontend 10.20.10.16 → DB 10.20.30.25:5432 | Đi qua điểm kiểm soát | Bị từ chối hoặc drop theo cấu hình |
-| Internet → DB 10.20.30.25:5432 | Không có đường công khai hợp lệ | Không thể truy cập trực tiếp |
-| Quản trị viên → DB qua kênh quản trị được phép | Qua nguồn/đích và xác thực riêng | Chỉ được cấp quyền đúng nhu cầu và có log |
+| API 10.20.20.15 → DB 10.20.30.25:5432 | Crosses control point | Allowed if matching approved workload and rule |
+| Frontend 10.20.10.16 → DB 10.20.30.25:5432 | Crosses control point | Rejected or dropped per config |
+| Internet → DB 10.20.30.25:5432 | No valid public path | Directly unreachable |
+| Admin → DB via approved admin channel | Via dedicated source/dest and auth | Granted strictly on need with logging |
 
-**Bẫy thường gặp:** Nhìn thấy SYN-ACK trong capture ở API không đủ để kết luận API đã được xác thực vào PostgreSQL. SYN-ACK chỉ chứng minh dịch vụ TCP đã phản hồi yêu cầu mở kết nối. Cần kiểm tra cả xác thực database, TLS khi dùng, quyền của tài khoản và các quy tắc ứng dụng.
+**Common trap:** Seeing a SYN-ACK in an API-side capture does not prove the API authenticated into PostgreSQL. SYN-ACK only proves the TCP service replied to the connection-open request. You must also check database authentication, TLS if used, account privileges, and application rules.
 
-Khi database đột ngột không kết nối được, một hướng điều tra hợp lý:
+When the database suddenly becomes unreachable, a logical diagnostic tree is:
 
 ~~~text
-API gửi SYN?
+Did the API send SYN?
    |
-   +-- Không --> Kiểm tra ứng dụng, DNS, socket, routing ở API.
+   +-- No  --> Check app, DNS, sockets, routing on the API host.
    |
-   +-- Có --> SYN có tới database / firewall không?
+   +-- Yes --> Did SYN reach the database / firewall?
                  |
-                 +-- Không --> Kiểm tra routing, ACL, NAT, phân đoạn.
+                 +-- No  --> Check routing, ACLs, NAT, segmentation.
                  |
-                 +-- Có --> Database có trả SYN-ACK hay RST không?
+                 +-- Yes --> Did the database return SYN-ACK or RST?
                                |
-                               +-- Không --> Kiểm tra cổng lắng nghe,
-                               |            firewall phía DB, tài nguyên.
+                               +-- No  --> Check listening port,
+                               |           DB-side firewall, resources.
                                |
-                               +-- Có SYN-ACK --> ACK cuối có đến DB không?
+                               +-- SYN-ACK --> Did final ACK reach DB?
                                                 |
-                                                +-- Không --> Kiểm tra đường về,
-                                                |            firewall state, NAT.
+                                                +-- No  --> Check return path,
+                                                |           firewall state, NAT.
                                                 |
-                                                +-- Có --> Chuyển sang TLS/DB
-                                                             auth và log ứng dụng.
+                                                +-- Yes --> Move to TLS/DB
+                                                            auth and app logs.
 ~~~
 
-Khi có nhiều đường truyền, mỗi dấu hiệu cần xác nhận ở điểm quan sát liên quan. Không suy ra gói thực sự đến server chỉ vì đã thấy gói tại client.
+When multiple paths exist, verify each signal at the relevant observation point. Never assume a packet reached the server merely because it was observed leaving the client.
 
-## 11. Các hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “SYN-ACK nghĩa là hai phía đã hoàn tất bắt tay.” | Phía server thông thường vẫn đợi ACK hợp lệ ở bước ba. |
-| “ACK bằng số gói vừa nhận cộng một.” | ACK là số **byte tiếp theo chờ nhận**, không phải số thứ tự gói; SYN/FIN tiêu thụ một vị trí. |
-| “Kết nối TCP được mở thì dữ liệu được mã hóa.” | TCP không cung cấp mã hóa; cần TLS hoặc cơ chế thích hợp khác. |
-| “TCP handshake xác thực người dùng.” | Handshake tạo trạng thái truyền tải, không thay việc kiểm tra danh tính và phân quyền ứng dụng. |
-| “Không thấy gói SYN chứng tỏ trang web không hoạt động.” | Có thể đang dùng kết nối giữ lại, capture thiếu, hoặc HTTP/3 chạy qua QUIC/UDP. |
-| “Mỗi SYN bị lặp lại là tấn công.” | Retransmission có thể do mất gói hoặc lỗi mạng; phải xem tần suất, mẫu nguồn và trạng thái. |
-| “TCP port 443 luôn là HTTPS hợp lệ.” | Cổng chỉ là thông tin định tuyến tới dịch vụ, không chứng minh TLS hay chứng chỉ đúng. |
-| “Firewall chỉ cần mở cổng đi là đủ.” | Stateful inspection, đường về, NAT, định tuyến bất đối xứng và chính sách liên vùng đều có thể ảnh hưởng. |
-| “SYN cookies giải quyết mọi kiểu DDoS.” | Chúng giảm một số áp lực giữ trạng thái nhưng không chữa nghẽn băng thông, quá tải ứng dụng hay tấn công khác. |
+| "SYN-ACK means both sides finished the handshake." | The server side normally still awaits the valid third ACK. |
+| "ACK equals the packet number just received plus one." | ACK is the **next byte expected**, not packet count; SYN/FIN consume one sequence position. |
+| "Once TCP is open, data is encrypted." | TCP provides no encryption; TLS or another appropriate mechanism is needed. |
+| "TCP handshake authenticates the user." | The handshake establishes transport state and does not replace application identity checks and authorization. |
+| "Seeing no SYN proves the website is down." | Could be a reused persistent connection, incomplete capture, or HTTP/3 running over QUIC/UDP. |
+| "Every repeated SYN is an attack." | Retransmission can stem from packet loss or network faults; examine rate, source pattern, and state. |
+| "TCP port 443 is always valid HTTPS." | Port only routes to a service; it does not prove TLS or a valid certificate. |
+| "Firewalls only need to open outbound ports." | Stateful inspection, return paths, NAT, asymmetric routing, and inter-zone policies all matter. |
+| "SYN cookies stop every kind of DDoS." | They reduce some state-holding pressure, yet do not fix bandwidth saturation, app overload, or other attacks. |
 
-## 12. Câu hỏi ôn tập và bài tập
+## 12. Review Questions and Exercises
 
-**Câu 1.** Client có ISN = 42000 và server có ISN = 81000. Nếu không có payload trong SYN, ba bước có Sequence/Acknowledgment là bao nhiêu?
+**Question 1.** Client has ISN = 42000 and server has ISN = 81000. Without payload in SYN, what are the Sequence/Acknowledgment numbers across the three steps?
 
-**Đáp án:** Client SYN Seq = 42000; Server SYN-ACK Seq = 81000, Ack = 42001; Client ACK Seq = 42001, Ack = 81001.
+**Answer:** Client SYN Seq = 42000; Server SYN-ACK Seq = 81000, Ack = 42001; Client ACK Seq = 42001, Ack = 81001.
 
-**Câu 2.** Một capture ở client thấy SYN, SYN-ACK, ACK, sau đó TLS alert. TCP handshake đã thất bại chưa?
+**Question 2.** A client capture shows SYN, SYN-ACK, ACK, followed by a TLS alert. Did the TCP handshake fail?
 
-**Đáp án:** Bắt tay TCP thông thường đã hoàn tất theo capture ở client. Lỗi quan sát được ở giai đoạn TLS hoặc ngữ cảnh cao hơn, cần kiểm tra alert, chứng chỉ, giao thức và log server.
+**Answer:** The normal TCP handshake completed according to the client capture. The observed failure occurred at the TLS stage or higher context; inspect the alert, certificate, protocol, and server logs.
 
-**Câu 3.** Vì sao thiết bị lọc trạng thái có thể chặn SYN-ACK dù client đã gửi SYN?
+**Question 3.** Why might a stateful filtering device block SYN-ACK even though the client sent SYN?
 
-**Gợi ý:** SYN có thể đi theo đường khác, bảng trạng thái chưa được tạo hoặc đã hết hạn, chính sách không khớp, NAT sai, thiết bị quá tải hoặc tuyến phản hồi bất đối xứng.
+**Hint:** SYN may have taken another path, state entry was never created or expired, policy mismatch, NAT error, device overload, or asymmetric return routing.
 
-**Câu 4.** Một máy chủ nhận nhiều SYN nhưng rất ít ACK thứ ba. Có thể khẳng định đang bị tấn công không?
+**Question 4.** A server receives many SYNs but very few third ACKs. Can we conclude it is under attack?
 
-**Đáp án:** Chưa. Cần xem lưu lượng nền, nguồn IP, mức tăng đột biến, độ trễ, mất gói, định tuyến và tài nguyên server/firewall. SYN flood là một khả năng, nhưng sự cố mạng hoặc retry quy mô lớn cũng có thể tạo tín hiệu tương tự.
+**Answer:** Not yet. Check baseline traffic, source IPs, spike magnitude, latency, packet loss, routing, and server/firewall resources. SYN flood is one possibility, though network outages or mass retries can produce similar signals.
 
-**Bài thực hành có kiểm soát:** Trên một máy client và server thử nghiệm mà bạn quản trị, cho server lắng nghe ở một cổng TCP, dùng công cụ kết nối thông thường từ client và bắt gói cả hai phía. Hãy:
+**Controlled Lab Exercise:** On a test client and server you administer, have the server listen on a TCP port, connect normally from the client, and capture packets on both sides. Perform the following:
 
-1. Xác định SYN, SYN-ACK, ACK và đối chiếu Sequence/Acknowledgment.
-2. Ghi lại cổng nguồn tạm thời, cổng đích, MSS và Window Scale nếu có.
-3. Xác minh client kết nối đúng cổng có dịch vụ hoạt động, rồi quan sát phản hồi khi dùng một cổng **không có dịch vụ lắng nghe** trong môi trường kiểm thử.
-4. So sánh quan sát từ hai phía và nhật ký firewall; phân biệt rõ RST, timeout và kết nối đã thiết lập.
-5. Nếu ứng dụng dùng TLS, chỉ ra điểm TCP handshake kết thúc và TLS bắt đầu.
+1. Identify SYN, SYN-ACK, ACK and verify Sequence/Acknowledgment values.
+2. Record the ephemeral source port, destination port, MSS, and Window Scale if present.
+3. Verify the client connects to a port with a running service, then observe the response when targeting a port **with no listening service** in the test environment.
+4. Compare observations from both sides and firewall logs; clearly distinguish RST, timeout, and an established connection.
+5. If the application uses TLS, pinpoint where the TCP handshake ends and TLS begins.
 
-Không thực hiện thử nghiệm flood hoặc gây quá tải trên hệ thống production; mục tiêu của bài là hiểu giao thức và phân tích chính xác lưu lượng được phép quan sát.
+Do not run flood or overload tests against production systems; the exercise objective is understanding the protocol and accurately analyzing authorized traffic captures.
 
-## Ghi nhớ
+## Key Takeaways
 
-**TCP three-way handshake = SYN → SYN-ACK → ACK.** Client và server trao đổi hai ISN riêng và xác nhận số thứ tự của nhau; SYN tiêu thụ một số thứ tự, nên phản hồi ACK cho SYN thông thường bằng **ISN + 1**. Server chỉ hoàn tất bắt tay theo luồng thường khi nhận ACK hợp lệ cuối cùng.
+**TCP three-way handshake = SYN → SYN-ACK → ACK.** Client and server exchange two independent ISNs and acknowledge each other's sequence numbers; SYN consumes one sequence number, so the ACK for a normal SYN equals **ISN + 1**. The server completes the normal handshake only upon receiving the final valid ACK.
 
-Khi kiểm tra an toàn mạng, hãy đối chiếu handshake với **luồng được phép, ranh giới tin cậy, stateful firewall, NAT, IDS/IPS và khả năng quan sát hai chiều**. Handshake cho biết kết nối TCP được thiết lập ra sao; còn danh tính, mã hóa, quyền ứng dụng và tính sẵn sàng đòi hỏi các lớp phòng vệ bổ sung.
+When auditing network security, cross-check the handshake against **permitted flows, trust boundaries, stateful firewalls, NAT, IDS/IPS, and bidirectional visibility**. The handshake tells you how a TCP connection is established; identity, encryption, application authorization, and availability require additional defense layers.

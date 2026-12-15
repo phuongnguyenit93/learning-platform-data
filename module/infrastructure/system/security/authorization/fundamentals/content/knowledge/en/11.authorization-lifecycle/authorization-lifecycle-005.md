@@ -1,132 +1,132 @@
-# Theo dõi quyết định — Truy vết Authorization từ đánh giá đến thực thi
+# Decision Tracking — Tracing Authorization from Evaluation to Enforcement
 
-> **Chương:** Authorization lifecycle  
+> **Chapter:** Authorization lifecycle  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Ghi nhận, liên kết, kiểm tra và giám sát **quyết định cấp quyền** trong toàn bộ vòng đời một yêu cầu: từ xác thực chủ thể, thu thập thuộc tính, đánh giá chính sách đến thực thi tại server và kiểm toán.
+> **Focus:** Recording, correlating, verifying, and monitoring **authorization decisions** across the entire request lifecycle: from subject authentication, attribute collection, and policy evaluation to server-side enforcement and auditing.
 
-Giả sử một nhân viên cố gắng xuất báo cáo tài chính của tenant `t1`. API trả `403 Forbidden`. Đội hỗ trợ cần trả lời: người đó thực sự là ai, yêu cầu action gì, trên tài nguyên nào, chính sách phiên bản nào đã đánh giá, thuộc tính membership nào được dùng, lý do từ chối là gì, và đã có dữ liệu nào được trả ra hoặc xuất đi trước lúc từ chối hay chưa?
+Suppose an employee tries to export a financial report of tenant `t1`. The API returns `403 Forbidden`. The support team needs to answer: who was that person really, what action was requested, on which resource, which policy version evaluated it, which membership attributes were used, what was the denial reason, and was any data returned or exported before the denial?
 
-Ở một yêu cầu khác, PDP trả `ALLOW` nhưng bản ghi bị khóa ngay trước khi DB cập nhật. Nếu chỉ ghi log “ALLOW”, hệ thống có thể kết luận nhầm rằng cập nhật đã thành công. **Theo dõi quyết định (decision tracking)** giải quyết khoảng cách giữa **quyết định chính sách** và **kết quả thực thi thực tế**.
+In another request, the PDP returns `ALLOW`, yet the record gets locked right before the DB updates. If only "ALLOW" is logged, the system might falsely conclude the update succeeded. **Decision tracking** bridges the gap between **policy decision** and **actual execution outcome**.
 
-Đây không chỉ là ghi log `403`. Một hệ thống authorization tin cậy cần đủ dữ liệu để xác minh quyền đã được thực thi đúng **subject – action – resource – context**, bao gồm vai trò RBAC, thuộc tính ABAC, quyền trên đối tượng và ranh giới tenant. Đồng thời, chính dữ liệu kiểm toán đó cũng phải được bảo vệ khỏi truy cập trái phép và rò rỉ thông tin nhạy cảm.
+This is not just logging `403`. A trustworthy authorization system needs sufficient data to prove permissions were enforced accurately by **subject – action – resource – context**, including RBAC roles, ABAC attributes, object-level permissions, and tenant boundaries. At the same time, that audit data itself must be protected from unauthorized access and leakage of sensitive information.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả những mốc theo dõi quan trọng từ **PEP – PDP – PIP – PAP** đến data layer.
-- Phân biệt **decision**, **enforcement result**, **HTTP response** và **business outcome**.
-- Thiết kế audit event có `requestId`, `evaluationId`, action, resource, tenant, policy version, reason code và kết quả thực thi.
-- Kết hợp **structured logs, metrics và distributed traces** mà không biến log thành nguồn lộ dữ liệu.
-- Xử lý cache, nhiều lần đánh giá, job bất đồng bộ, policy thay đổi và tình huống bị thu hồi quyền.
-- Viết kiểm thử kiểm chứng **sự thật của quyết định** và **sự thật của thao tác đã xảy ra**.
+- Describe key tracking milestones from **PEP – PDP – PIP – PAP** to the data layer.
+- Distinguish **decision**, **enforcement result**, **HTTP response**, and **business outcome**.
+- Design audit events containing `requestId`, `evaluationId`, action, resource, tenant, policy version, reason code, and execution outcome.
+- Combine **structured logs, metrics, and distributed traces** without turning logs into a data leakage source.
+- Handle caching, multiple evaluations, asynchronous jobs, policy changes, and permission revocation scenarios.
+- Write tests that verify both the **truth of the decision** and the **truth of the operation that occurred**.
 
-## 1. Vì sao cần theo dõi quyết định phân quyền?
+## 1. Why Must Authorization Decisions Be Tracked?
 
-**Authorization lifecycle** không kết thúc ở lệnh gọi `can(user, action, resource)`. Một yêu cầu có thể đi qua các thành phần:
+The **authorization lifecycle** does not end at the `can(user, action, resource)` call. A request may flow through these components:
 
-1. Gateway/API nhận request.
-2. Middleware xác thực danh tính người gọi.
-3. PEP xác định action và resource được yêu cầu.
-4. PIP lấy membership, tài nguyên, quan hệ và ngữ cảnh đáng tin cậy.
-5. PDP đánh giá policy theo những dữ kiện đó.
-6. PEP thực thi `ALLOW`/`DENY` và nghĩa vụ bắt buộc.
-7. Database, object storage hoặc hệ thống nghiệp vụ thực hiện hành động.
-8. API phát response; hệ thống ghi audit và đo lường.
+1. Gateway/API receives the request.
+2. Middleware authenticates the caller's identity.
+3. PEP identifies the requested action and resource.
+4. PIP retrieves trustworthy membership, resource, relationship, and context data.
+5. PDP evaluates policies against those facts.
+6. PEP enforces `ALLOW`/`DENY` and mandatory obligations.
+7. Database, object storage, or business system performs the action.
+8. API emits the response; the system records audit logs and telemetry.
 
-Nếu một bước bị bỏ qua, kết quả cuối có thể không khớp chính sách. Theo dõi quyết định giúp trả lời hai nhóm câu hỏi:
+If any step is skipped, the final outcome may not match the policy. Decision tracking helps answer two categories of questions:
 
-**Câu hỏi bảo mật:** Người dùng hoặc dịch vụ đã yêu cầu hành động gì, trên tài nguyên nào, ai cấp quyền và theo chính sách nào? Có trường hợp chéo tenant, leo thang quyền hoặc truy cập đối tượng không thuộc sở hữu không?
+**Security questions:** Which user or service requested what action, on which resource, who granted the permission, and under which policy? Were there cross-tenant attempts, privilege escalation, or access to unowned objects?
 
-**Câu hỏi vận hành:** PDP/PIP có lỗi, chậm hay dùng dữ liệu cũ không? Một thay đổi policy có làm tỷ lệ DENY tăng bất thường không? Cache quyết định có kéo dài quyền sau khi thu hồi không? API có thực sự chặn thao tác khi PDP từ chối không?
+**Operational questions:** Is the PDP/PIP failing, slow, or serving stale data? Did a policy change cause an abnormal spike in DENY rates? Are decision caches extending permissions after revocation? Does the API actually block operations when the PDP denies?
 
-### Ví dụ cần phân biệt
+### Examples That Must Be Distinguished
 
-| Decision từ PDP | Enforcement tại PEP/data layer | Kết quả thực tế | Kết luận |
+| PDP Decision | Enforcement at PEP/Data Layer | Actual Outcome | Conclusion |
 |---|---|---|---|
-| `ALLOW` | Đã thực thi đúng | Cập nhật 1 bản ghi | Cấp quyền và thực hiện thành công |
-| `DENY` | Bị chặn | Không có thay đổi | Từ chối và thực thi đúng |
-| `ALLOW` | DB phát hiện bản ghi vừa bị khóa | Cập nhật 0 bản ghi | Quyết định từng hợp lệ, **không thực hiện** |
-| `DENY` | Endpoint bỏ qua kết quả | Vẫn trả nội dung tài liệu | **Lỗ hổng nghiêm trọng**: enforcement bypass |
-| Không đánh giá được | PEP chặn | Không có thay đổi | Fail-closed đúng thiết kế |
-| `ALLOW` kèm nghĩa vụ che trường | PEP bỏ qua masking | Trả trường nhạy cảm nguyên gốc | **Vi phạm phạm vi cho phép**, dù effect là ALLOW |
+| `ALLOW` | Enforced properly | 1 record updated | Authorized and executed successfully |
+| `DENY` | Blocked | No changes | Denied and enforced properly |
+| `ALLOW` | DB detects record was just locked | 0 records updated | Decision was valid, **not executed** |
+| `DENY` | Endpoint ignores result | Still returns document contents | **Critical vulnerability**: enforcement bypass |
+| Unable to evaluate | PEP blocks | No changes | Fail-closed as designed |
+| `ALLOW` with field-masking obligation | PEP skips masking | Returns raw sensitive fields | **Scope violation**, even though effect is ALLOW |
 
-**Điểm quan trọng:** Log một quyết định `ALLOW` không chứng minh người dùng đã đọc, sửa hay xóa thành công; log `DENY` cũng không tự chứng minh hệ thống đã ngăn được mọi tác động phụ.
+**Key point:** Logging an `ALLOW` decision does not prove the user successfully read, edited, or deleted data; logging `DENY` also does not by itself prove the system prevented every side effect.
 
-## 2. Theo dõi vòng đời từ request đến outcome
+## 2. Tracking the Lifecycle from Request to Outcome
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi request] --> B[Gateway tạo requestId và traceId]
-    B --> C[Authentication nhận diện subject]
-    C --> D[PEP xác định action resource tenant]
-    D --> E[PIP cung cấp attributes đáng tin]
-    F[PAP quản lý policy version] --> G[PDP đánh giá policy]
+    A[Client sends request] --> B[Gateway creates requestId and traceId]
+    B --> C[Authentication identifies subject]
+    C --> D[PEP determines action resource tenant]
+    D --> E[PIP supplies trusted attributes]
+    F[PAP manages policy version] --> G[PDP evaluates policy]
     E --> G
     G --> H[Decision + evaluationId + reason]
-    H --> I{Decision cuối cùng}
-    I -- DENY hoặc lỗi --> J[PEP chặn và ghi outcome]
-    I -- ALLOW --> K[PEP thực thi obligations và hành động]
-    K --> L{Thao tác thành công?}
-    L -- Có --> M[Outcome APPLIED hoặc DATA_RELEASED]
-    L -- Không --> N[Outcome CONFLICT hoặc FAILED]
-    J --> O[Audit events và telemetry]
+    H --> I{Final decision}
+    I -- DENY or error --> J[PEP blocks and records outcome]
+    I -- ALLOW --> K[PEP enforces obligations and action]
+    K --> L{Operation succeeded?}
+    L -- Yes --> M[Outcome APPLIED or DATA_RELEASED]
+    L -- No --> N[Outcome CONFLICT or FAILED]
+    J --> O[Audit events and telemetry]
     M --> O
     N --> O
 ~~~
 
-Bốn thành phần authorization đảm nhận những trách nhiệm khác nhau:
+The four authorization components hold distinct responsibilities:
 
-| Thành phần | Vai trò | Dữ liệu hữu ích để truy vết |
+| Component | Role | Useful Data to Trace |
 |---|---|---|
-| **PEP** | Policy Enforcement Point — quyết định có cho request tiếp tục | Endpoint, action, resource, hiệu ứng được nhận, enforcement outcome |
-| **PDP** | Policy Decision Point — áp dụng chính sách | Evaluation ID, effect, reason code, policy version, độ trễ đánh giá |
-| **PIP** | Policy Information Point — cung cấp dữ kiện | Nguồn thuộc tính, phiên bản/thời điểm đọc, lỗi dữ liệu nếu có |
-| **PAP** | Policy Administration Point — quản lý chính sách | Policy ID/version, lịch sử thay đổi, phê duyệt và thời điểm triển khai |
+| **PEP** | Policy Enforcement Point — decides whether the request may proceed | Endpoint, action, resource, observed effect, enforcement outcome |
+| **PDP** | Policy Decision Point — applies policies | Evaluation ID, effect, reason code, policy version, evaluation latency |
+| **PIP** | Policy Information Point — supplies facts | Attribute source, version/fetch timestamp, data errors if any |
+| **PAP** | Policy Administration Point — manages policies | Policy ID/version, change history, approvals, and deployment timestamps |
 
-Đây là **các trách nhiệm logic**, không nhất thiết tương ứng với bốn microservice. Một ứng dụng nhỏ có thể thực thi tất cả trong backend; việc tách luồng sự kiện vẫn có ích để không trộn “ai được phép” với “hành động đã xảy ra”.
+These are **logical responsibilities**, not necessarily corresponding to four microservices. A small application can execute them all inside one backend; separating the event stream still helps avoid mixing "who was allowed" with "what action occurred".
 
-### Đừng nhầm các mốc trong lifecycle
+### Do Not Confuse Lifecycle Milestones
 
-- **Request received:** một hành động được yêu cầu, chưa xác nhận đã được phép.
-- **Identity authenticated:** người gọi được xác thực, chưa xác định quyền trên resource.
-- **Policy evaluated:** PDP có kết quả cho bộ thuộc tính cụ thể.
-- **Decision enforced:** PEP đã chặn hoặc cho tiếp theo quyết định cuối cùng.
-- **Business action completed:** dữ liệu hoặc workflow đã thực sự thay đổi/trả ra.
-- **Audit committed:** bằng chứng kiểm toán đã được lưu hoặc truyền theo mức bảo đảm thiết kế.
+- **Request received:** an action was requested, not yet confirmed as permitted.
+- **Identity authenticated:** the caller is authenticated, permissions on the resource not yet determined.
+- **Policy evaluated:** PDP produced a result for a specific attribute set.
+- **Decision enforced:** PEP blocked or allowed onward execution per final decision.
+- **Business action completed:** data or workflow actually mutated or returned output.
+- **Audit committed:** audit evidence was persisted or delivered per design guarantees.
 
-Một số luồng có thể không đi qua đủ các mốc, ví dụ chưa xác thực sẽ bị chặn trước PDP. Điều này vẫn cần được biểu diễn rõ, không tạo ra bản ghi giả rằng PDP đã trả `DENY`.
+Some flows do not pass through every milestone; for example, unauthenticated requests are blocked before the PDP. This must still be represented accurately without fabricating a record claiming the PDP returned `DENY`.
 
-## 3. Đơn vị theo dõi: request, evaluation và operation
+## 3. Units of Tracking: Request, Evaluation, and Operation
 
-Một HTTP request có thể phát sinh nhiều lần đánh giá:
+A single HTTP request can trigger multiple evaluations:
 
 ~~~text
-Request req-1001: export 3 tài liệu
+Request req-1001: export 3 documents
   evaluation eval-1: document.export doc-42 -> ALLOW
   evaluation eval-2: document.export doc-43 -> DENY
   evaluation eval-3: document.export doc-44 -> ALLOW
   operation op-701: export request -> BLOCKED_ALL
 ~~~
 
-Vì vậy cần phân biệt:
+Therefore, distinguish:
 
-| Định danh | Dùng để liên kết | Ghi chú |
+| Identifier | Used to Correlate | Note |
 |---|---|---|
-| `requestId` | Một yêu cầu API tại ranh giới hệ thống | Tạo hoặc kiểm chứng ở gateway/server, không tin chuỗi tùy ý từ client |
-| `traceId` | Các span qua nhiều service | Hữu ích khi yêu cầu qua gateway, PDP, DB, worker |
-| `evaluationId` | **Một lần** PDP đánh giá authorization | Một request có thể có nhiều evaluation |
-| `operationId` | Một thao tác nghiệp vụ hoặc công việc thực thi | Có thể tồn tại qua nhiều request hoặc lần retry |
-| `jobId` | Công việc bất đồng bộ | Liên kết thời điểm đặt job với thời điểm thực thi |
-| `policyVersion` | Phiên bản chính sách đã được dùng | Cần đủ cụ thể để truy ngược bản quy tắc |
+| `requestId` | One API request at the system boundary | Created or verified at gateway/server; never trust arbitrary client strings |
+| `traceId` | Spans across multiple services | Useful when requests cross gateway, PDP, DB, and workers |
+| `evaluationId` | **One single** PDP authorization evaluation | One request may contain multiple evaluations |
+| `operationId` | One business operation or execution task | May span multiple requests or retries |
+| `jobId` | Asynchronous job | Links enqueue time with execution time |
+| `policyVersion` | Policy version that was used | Must be specific enough to trace back to the rule set |
 
-Nếu chỉ dùng `requestId` cho mọi sự kiện, khó phân biệt quyết định trên từng tài liệu của batch. Nếu chỉ dùng `evaluationId`, khó ghép quyết định với kết quả cập nhật hoặc response.
+Using only `requestId` for every event makes it hard to distinguish per-document decisions in a batch. Using only `evaluationId` makes it hard to tie decisions to update outcomes or responses.
 
-**Yêu cầu quan trọng về nguồn ID:** `requestId`/`traceId` từ header bên ngoài có thể do client tự khai. Gateway nên tạo hoặc chuẩn hóa định danh, giới hạn độ dài/định dạng và sử dụng quy tắc tin cậy khi nhận trace context. Không cho phép ID từ client gây giả mạo, chen ký tự điều khiển vào log hoặc chi phối quyền.
+**Important requirement on ID sources:** `requestId`/`traceId` from external headers can be spoofed by clients. The gateway should generate or normalize identifiers, constrain length/format, and apply trust rules when accepting trace context. Never allow client-supplied IDs to spoof logs, inject control characters, or influence permissions.
 
-## 4. Event schema tối thiểu cho quyết định
+## 4. Minimum Event Schema for Decisions
 
-Một bản ghi có cấu trúc nên giúp trả lời: *ai yêu cầu gì, với đối tượng nào, trong tenant nào, chính sách nào, quyết định ra sao, vì sao và bước thực thi tiếp theo thế nào?*
+A structured record should help answer: *who requested what, on which object, in which tenant, under which policy, with what decision, why, and what execution step followed?*
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -155,32 +155,32 @@ Ví dụ JSON:
 }
 ~~~
 
-Các trường trên là **ví dụ hợp đồng**, không phải bắt buộc cho mọi hệ thống. Với sản phẩm lưu dữ liệu nhạy cảm, có thể cần pseudonym hóa `actor.id` hoặc `resource.id` trong hệ quan sát, dùng định danh nội bộ hoặc mã hóa phù hợp.
+These fields are **contract examples**, not mandatory for every system. For products storing sensitive data, you may need to pseudonymize `actor.id` or `resource.id` in observability pipelines, using internal identifiers or appropriate encryption.
 
-### Mục đích của các trường
+### Purpose of the Fields
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Note |
 |---|---|---|
-| `eventType` | Phân biệt decision với enforcement/audit thay đổi quyền | Không gộp mọi sự kiện thành “security log” |
-| `schemaVersion` | Phiên bản cấu trúc log | Hỗ trợ pipeline đọc nhiều bản event |
-| `occurredAt` | Thời điểm đánh giá theo đồng hồ server | Không dùng thời điểm tự khai từ client |
-| `actor` | Chủ thể được xác thực (user/service) | Không lưu token hoặc bí mật |
-| `tenantId` | Phạm vi tổ chức được kiểm tra | Bảo đảm đối chiếu resource thực |
-| `action` | Tên hành động nghiệp vụ cụ thể | Không dùng HTTP method thay action |
-| `resource.type/id` | Đối tượng đang được xét | Không tự coi ID là bằng chứng quyền |
-| `effect` | `ALLOW`, `DENY` hoặc trạng thái đánh giá | Phải xác định đây là quyết định cuối cùng hay kết quả trung gian |
-| `reasonCode` | Lý do có thể dùng cho phân tích máy | Giới hạn chi tiết hiển thị cho client |
-| `policyId/version` | Policy được đánh giá | Hữu ích khi so sánh trước/sau triển khai |
-| `attributeState` | Đã đủ thuộc tính, thiếu hoặc lỗi | Giúp phát hiện lỗi PIP |
-| `evaluationDurationMs` | Độ trễ đánh giá | Theo dõi tình trạng quá tải PDP/PIP |
+| `eventType` | Separates decision from enforcement/permission-change audits | Do not lump everything into a generic "security log" |
+| `schemaVersion` | Log structure version | Supports pipelines reading multiple event versions |
+| `occurredAt` | Evaluation time per server clock | Never use client-declared timestamps |
+| `actor` | Authenticated subject (user/service) | Never store tokens or secrets |
+| `tenantId` | Organization scope checked | Ensure alignment with real resource |
+| `action` | Specific business action name | Do not substitute HTTP method for action |
+| `resource.type/id` | Target object being evaluated | Never treat an ID by itself as proof of permission |
+| `effect` | `ALLOW`, `DENY`, or evaluation state | Must clarify whether final decision or intermediate result |
+| `reasonCode` | Machine-analyzable reason | Limit details exposed to clients |
+| `policyId/version` | Evaluated policy | Useful when comparing pre/post deployment |
+| `attributeState` | Complete, missing, or error attributes | Helps detect PIP failures |
+| `evaluationDurationMs` | Evaluation latency | Monitors PDP/PIP overload |
 
-Một reason code nên **ổn định và có ý nghĩa**, ví dụ `TENANT_MISMATCH`, `OWNER_NOT_MATCHED`, `ROLE_NOT_GRANTED`, `RESOURCE_LOCKED`, `POLICY_UNAVAILABLE`. Không dùng toàn bộ thông điệp lỗi database hoặc nội dung dữ liệu làm reason code.
+A reason code should be **stable and meaningful**, such as `TENANT_MISMATCH`, `OWNER_NOT_MATCHED`, `ROLE_NOT_GRANTED`, `RESOURCE_LOCKED`, or `POLICY_UNAVAILABLE`. Never put full database error messages or data contents into reason codes.
 
-## 5. Tách quyết định PDP khỏi kết quả PEP và HTTP
+## 5. Separating PDP Decisions from PEP Outcomes and HTTP Responses
 
-Một sự kiện **authorization.decision** chỉ nói về kết quả policy. Để chứng minh hệ thống đã thực thi, cần liên kết với **authorization.enforcement** hoặc sự kiện nghiệp vụ tương ứng.
+An **authorization.decision** event only reports the policy outcome. To prove the system enforced it, link it with **authorization.enforcement** or the corresponding business event.
 
-Ví dụ khi tài liệu bị khóa sau khi PDP cấp quyền:
+Example when a document is locked after the PDP permitted access:
 
 ~~~json
 {
@@ -202,47 +202,47 @@ Ví dụ khi tài liệu bị khóa sau khi PDP cấp quyền:
 }
 ~~~
 
-Một số kết quả enforcement hữu ích:
+Useful enforcement outcomes:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `BLOCKED` | PEP từ chối thao tác theo policy hoặc lỗi đánh giá |
-| `APPLIED` | Thay đổi được thực hiện thành công theo hợp đồng |
-| `DATA_RELEASED` | Dữ liệu được trả/tải ra theo phạm vi cho phép |
-| `CONFLICT` | Điều kiện đã thay đổi, ví dụ không còn được cập nhật |
-| `FAILED` | Thao tác thất bại do lỗi hạ tầng/nghiệp vụ, không mặc định là vấn đề quyền |
-| `CANCELLED` | Job hoặc operation bị hủy |
-| `UNKNOWN` | Chưa xác nhận được outcome; cần xử lý/đối soát |
+| `BLOCKED` | PEP denied the operation per policy or evaluation failure |
+| `APPLIED` | Mutation succeeded per contract |
+| `DATA_RELEASED` | Data was returned/downloaded within permitted scope |
+| `CONFLICT` | Conditions changed, e.g., no longer updatable |
+| `FAILED` | Operation failed due to infrastructure/business error, not necessarily a permission issue |
+| `CANCELLED` | Job or operation was canceled |
+| `UNKNOWN` | Outcome not yet confirmed; requires handling/reconciliation |
 
-**HTTP status không thay thế enforcement result**. Ví dụ `200` có thể là response thành công của một API trả kết quả batch mà một số mục bị từ chối; `204` có thể có nghĩa không có body; `404` đôi khi được dùng để che sự tồn tại của đối tượng ngoài phạm vi.
+**HTTP status does not replace enforcement result.** For example, `200` might be a batch API response where some items were denied; `204` may simply mean no body; `404` is sometimes used to conceal the existence of out-of-scope objects.
 
-Bản ghi audit phải mô tả **đúng sự kiện đã diễn ra**. Nếu PEP bỏ qua `DENY` mà vẫn ghi dữ liệu, cần nhận diện bất thường đó thay vì kết luận rằng vì đã có log `DENY` nên truy cập đã được chặn.
+Audit records must describe **what actually occurred**. If a PEP ignores `DENY` and writes data anyway, detect that anomaly rather than assuming access was blocked just because a `DENY` log exists.
 
-## 6. Theo dõi đúng subject, action, resource và tenant
+## 6. Tracking Exact Subject, Action, Resource, and Tenant
 
-Một quyết định `ALLOW` cho user `u17` đọc `doc-42` không thể áp dụng cho:
+An `ALLOW` decision for user `u17` to read `doc-42` cannot be applied to:
 
-- User `u18` trên chính tài liệu đó.
-- Action `document.delete` trên `doc-42`.
-- Tài liệu `doc-43` cùng loại nhưng khác owner.
-- Tài liệu cùng ID trong tenant khác.
-- Cùng tài liệu sau khi quyền/membership hoặc trạng thái khóa thay đổi.
+- User `u18` on the same document.
+- Action `document.delete` on `doc-42`.
+- Document `doc-43` of the same type with a different owner.
+- A document with the same ID in another tenant.
+- The same document after permissions/membership or lock state change.
 
-Khi audit một quyết định, cần giữ **đủ chiều**:
+When auditing a decision, capture **all dimensions**:
 
 ~~~text
 (actor, action, resourceType, resourceId, tenantId,
  relevantContext, policyVersion) -> decision
 ~~~
 
-Không dùng log dạng `user=u17, role=editor, allowed=true` để suy rằng u17 có quyền trên mọi tài liệu. Nó thiếu action, resource, tenant và context.
+Never use logs like `user=u17, role=editor, allowed=true` to infer that u17 has permission on all documents. It lacks action, resource, tenant, and context.
 
-### Ví dụ đa tenant
+### Multi-Tenant Example
 
 ~~~text
 u17:
-  editor tại t1
-  viewer tại t2
+  editor in t1
+  viewer in t2
 
 doc-42:
   tenant=t1, owner=u17, locked=false
@@ -251,20 +251,20 @@ doc-43:
   tenant=t2, owner=u20, locked=false
 ~~~
 
-| Lần đánh giá | Decision | Trace nên phản ánh |
+| Evaluation | Decision | What the Trace Should Reflect |
 |---|---|---|
-| `u17` cập nhật `doc-42` tại t1 | `ALLOW` nếu policy cho editor sửa tài liệu mình | Role `editor@t1` và owner đúng |
-| `u17` cập nhật `doc-43` tại t2 | `DENY` | Role `viewer@t2` không có update |
-| `u17` cố cập nhật `doc-43` qua route t1 | `DENY` | Resource tenant không khớp requested tenant |
-| `u17` cập nhật `doc-42` sau khi bị khóa | `DENY` | Trạng thái resource hiện hành đã thay đổi |
+| `u17` updates `doc-42` in t1 | `ALLOW` if policy allows editors to edit own docs | Role `editor@t1` and matching owner |
+| `u17` updates `doc-43` in t2 | `DENY` | Role `viewer@t2` lacks update |
+| `u17` attempts to update `doc-43` via t1 route | `DENY` | Resource tenant does not match requested tenant |
+| `u17` updates `doc-42` after it is locked | `DENY` | Current resource state changed |
 
-Audit cho trường hợp ngoài tenant phải tránh tiết lộ cho người gọi rằng tài liệu ở tenant khác tồn tại. Kênh log nội bộ vẫn có thể lưu mã lý do đủ cho điều tra, với quyền truy cập phù hợp.
+Audits for cross-tenant attempts must avoid disclosing to the caller that a document in another tenant exists. Internal log channels may still store reason codes sufficient for investigation, with appropriate access controls.
 
-## 7. Theo dõi provenance và độ mới của thuộc tính PIP
+## 7. Tracking Provenance and Freshness of PIP Attributes
 
-PDP thường cần dữ kiện từ **PIP (Policy Information Point)**: role, membership, owner, trạng thái khóa, quan hệ chia sẻ và môi trường. Khi phân tích một kết quả bất ngờ, cần biết những thuộc tính ấy đến từ nguồn nào và có thể đã lỗi thời hay không.
+The PDP often relies on facts from the **PIP (Policy Information Point)**: role, membership, owner, lock state, sharing relationships, and environment. When investigating an unexpected outcome, you need to know where those attributes came from and whether they might be stale.
 
-Ví dụ metadata ở mức an toàn:
+Example safe metadata:
 
 ~~~json
 {
@@ -279,52 +279,52 @@ Ví dụ metadata ở mức an toàn:
 }
 ~~~
 
-Không nhất thiết log toàn bộ giá trị thuộc tính. Với log debug, có thể ghi nhóm điều kiện và reason code thay vì giá trị nhạy cảm như mức lương, trạng thái sức khỏe hoặc nội dung hợp đồng.
+You do not necessarily need to log full attribute values. For debug logs, record condition groups and reason codes rather than sensitive values like salary, health status, or contract contents.
 
-**Những điểm cần truy vết:**
+**Points to trace:**
 
-- **Nguồn thẩm quyền:** membership từ đâu, owner do DB nào quản lý?
-- **Scope:** role thuộc tenant nào; ACL trỏ đúng resource nào?
-- **Version/timestamp:** có phải dữ liệu cũ trong cache/replica không?
-- **Schema:** giá trị `active`, `locked`, `role` có hợp lệ không?
-- **Thiếu dữ liệu:** PDP có xử lý `NOT_APPLICABLE`/`INDETERMINATE` thành DENY an toàn không?
+- **Authoritative source:** where did membership come from, and which DB owns the document?
+- **Scope:** which tenant does the role belong to; which resource does the ACL point to?
+- **Version/timestamp:** was it stale data from a cache or replica?
+- **Schema:** are `active`, `locked`, `role` values valid?
+- **Missing data:** did the PDP safely convert `NOT_APPLICABLE`/`INDETERMINATE` into DENY?
 
-Nếu hai nguồn cho thông tin mâu thuẫn, hệ thống cần xác định nguồn có thẩm quyền hoặc trả lỗi an toàn, **không chọn thuộc tính chỉ vì nó cấp quyền**.
+If two sources return conflicting information, the system must determine the authoritative source or fail safely, **never picking an attribute merely because it grants access**.
 
-## 8. Theo dõi policy lifecycle: phiên bản, rollout và thay đổi quyền
+## 8. Tracking Policy Lifecycle: Versions, Rollouts, and Permission Changes
 
-Một quyết định không thể giải thích đầy đủ nếu không biết **policy nào** đã chạy. PAP cần quản lý thay đổi chính sách; việc theo dõi quyết định nên có cách liên kết với lịch sử đó.
+A decision cannot be fully explained without knowing **which policy** ran. The PAP must manage policy changes; decision tracking should link back to that history.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00  Policy documents.v6 đang có hiệu lực.
-09:15  Quản trị viên phê duyệt documents.v7.
-09:20  Tenant t1 nhận policy v7.
+09:00  Policy documents.v6 is in effect.
+09:15  Administrator approves documents.v7.
+09:20  Tenant t1 receives policy v7.
 09:22  Request req-1010 -> evaluated with v7 -> DENY.
-09:25  Một node cũ còn v6 -> request req-1011 -> ALLOW.
+09:25  An old node still on v6 -> request req-1011 -> ALLOW.
 ~~~
 
-Nếu hai request giống nhau nhưng policy version khác nhau, nguyên nhân chênh lệch có thể là **rollout chưa đồng bộ**, không nhất thiết lỗi role của người dùng.
+If two identical requests yield different policy versions, the discrepancy may be **unsynchronized rollout**, not necessarily a bug in the user's role.
 
-Nên theo dõi:
+Track:
 
-- Policy ID, version/hash và thời điểm triển khai.
-- Nhóm tenant/service/node áp dụng policy version nào.
-- Ai phê duyệt thay đổi (trong kênh quản trị được bảo vệ).
-- Những action hoặc điều kiện nào đã được mở rộng/thu hẹp.
-- Tỷ lệ ALLOW/DENY hoặc lỗi trước và sau rollout.
-- Cơ chế rollback và kết quả hồi quy.
+- Policy ID, version/hash, and deployment timestamp.
+- Which tenant/service/node group applies which policy version.
+- Who approved the change (within a protected governance channel).
+- Which actions or conditions were widened/narrowed.
+- ALLOW/DENY or error rates before and after rollout.
+- Rollback mechanism and regression results.
 
-Đối với action mới, **không có policy cấp quyền phải dẫn đến DENY**, tránh dùng quy tắc “action không biết thì ALLOW” trong lúc hai phiên bản đang chạy song song.
+For new actions, **having no granting policy must lead to DENY**, avoiding a rule like "unknown action defaults to ALLOW" while two versions run in parallel.
 
-### Vì sao không chỉ ghi tên policy?
+### Why Not Log Only the Policy Name?
 
-Tên `documents.write` có thể giữ nguyên qua nhiều lần thay đổi. Vì vậy phiên bản hoặc dấu nhận diện nội dung đã được duyệt giúp tái dựng điều kiện đã dùng. Nếu hệ thống dùng policy service động, cần xác định policy snapshot/version thực sự được PDP áp dụng tại thời điểm đánh giá.
+A name like `documents.write` can remain unchanged across many revisions. Version or approved content digest lets you reconstruct the exact conditions used. If the system uses a dynamic policy service, record the exact policy snapshot/version actually applied by the PDP at evaluation time.
 
-## 9. Thiết kế audit event và phát sinh tại PEP bằng TypeScript
+## 9. Designing Audit Events and Emitting Them at PEP in TypeScript
 
-Ví dụ TypeScript dưới đây thể hiện hai sự kiện riêng: **decision** và **enforcement**. Các repository/PDP/audit sink chỉ là interface minh họa; production phải xử lý độ bền, retry và tính nhất quán theo yêu cầu nghiệp vụ.
+The TypeScript example below demonstrates two separate events: **decision** and **enforcement**. Repositories/PDP/audit sinks are illustrative interfaces; production systems must address durability, retries, and consistency per business requirements.
 
 ~~~ts
 type Effect = "ALLOW" | "DENY";
@@ -412,16 +412,16 @@ function makeEnforcementEvent(
 }
 ~~~
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-1. `identity.actorId` và `tenantId` phải được ràng buộc với danh tính/tenant đã được server kiểm chứng, không lấy thẳng từ header tùy ý.
-2. `action` phải tương ứng với thao tác nghiệp vụ đang được bảo vệ.
-3. `evaluationId` liên kết **một quyết định** với cách PEP đã sử dụng nó.
-4. `reasonCode` có cấu trúc, tránh sao chép thông báo exception chứa bí mật.
-5. `occurredAt` do server tạo; timestamp không thay thế thứ tự sự kiện khi có retry hoặc clock skew.
-6. Event ghi **kết quả thực**; không đặt `APPLIED` trước khi DB xác nhận thành công.
+1. `identity.actorId` and `tenantId` must be bound to server-verified identity/tenant, never taken directly from arbitrary headers.
+2. `action` must correspond to the business operation being protected.
+3. `evaluationId` links **one decision** to how the PEP used it.
+4. `reasonCode` is structured, avoiding copying exception messages containing secrets.
+5. `occurredAt` is server-generated; timestamps do not replace event ordering when retries or clock skew occur.
+6. Events record **actual outcomes**; never emit `APPLIED` before the DB confirms success.
 
-### Tích hợp vào endpoint có ghi dữ liệu
+### Integrating into a Data-Mutating Endpoint
 
 ~~~ts
 async function updateDocumentTitle(
@@ -457,7 +457,7 @@ async function updateDocumentTitle(
     resource
   });
 
-  // Chính sách ghi audit được thực thi bởi lớp phù hợp.
+  // Audit logging policy is enforced by the appropriate layer.
   await audit.write(makeDecisionEvent(identity, decision));
 
   if (decision.effect !== "ALLOW") {
@@ -469,7 +469,7 @@ async function updateDocumentTitle(
 
   const title = validateTitle(request.body.title);
 
-  // Repository bảo vệ lại owner/tenant/role/trạng thái khi ghi.
+  // Repository re-enforces owner/tenant/role/state at write time.
   const result = await documents.updateTitleWithGuard({
     actorId: actor.id,
     tenantId,
@@ -489,30 +489,30 @@ async function updateDocumentTitle(
 }
 ~~~
 
-**Lưu ý về độ bền:** Đây là mã minh họa luồng logic, chưa định nghĩa cách xử lý khi audit sink lỗi, transaction thất bại hoặc process sập giữa lúc cập nhật và ghi event. Production phải quyết định **audit nào bắt buộc**, cách buffer/outbox/retry, transaction boundary và phản hồi thất bại; không được báo `APPLIED` nếu cập nhật chưa thành công. Việc `await audit.write` cũng không tự bảo đảm có audit bền vững.
+**Note on durability:** This code illustrates logical flow and does not yet define handling when the audit sink fails, a transaction fails, or the process crashes between updating and emitting events. Production must decide **which audits are mandatory**, buffering/outbox/retry strategies, transaction boundaries, and failure responses; never report `APPLIED` if the update failed. Even `await audit.write` does not guarantee durable auditing by itself.
 
-Không dùng log ghi bất đồng bộ kiểu *fire-and-forget* cho các sự kiện được yêu cầu phải lưu bền vững trước khi thực hiện thao tác nhạy cảm.
+Never use *fire-and-forget* asynchronous logging for events required to be persisted durably before executing sensitive actions.
 
-## 10. Gắn kết quyết định với thao tác DB và chống TOCTOU
+## 10. Binding Decisions to DB Operations and Preventing TOCTOU
 
-Tình huống **time-of-check to time-of-use (TOCTOU)**:
+**Time-of-check to time-of-use (TOCTOU)** scenario:
 
 ~~~text
-10:00:00.001  PDP: u17 có quyền sửa doc-42 -> ALLOW
-10:00:00.050  Quy trình duyệt khóa doc-42
-10:00:00.100  API cố ghi doc-42
+10:00:00.001  PDP: u17 has permission to edit doc-42 -> ALLOW
+10:00:00.050  Approval workflow locks doc-42
+10:00:00.100  API attempts to write doc-42
 10:00:00.101  DB: affectedRows = 0
 ~~~
 
-Nếu audit chỉ ghi `ALLOW`, người điều tra không biết rằng DB đã **chặn thao tác**. Dữ liệu theo dõi nên chứa outcome `CONFLICT` hoặc `BLOCKED_AT_WRITE` theo hợp đồng.
+If audit only logged `ALLOW`, investigators would not know the DB **blocked the operation**. Tracking data should record `CONFLICT` or `BLOCKED_AT_WRITE` per contract.
 
-Một lệnh PostgreSQL có điều kiện bảo vệ cập nhật:
+A conditional PostgreSQL statement protecting the update:
 
 ~~~sql
--- $1: title đã validate
--- $2: documentId từ route đã parse
--- $3: tenantId đã xác minh
--- $4: actorId từ phiên xác thực
+-- $1: validated title
+-- $2: parsed documentId from route
+-- $3: verified tenantId
+-- $4: actorId from authenticated session
 UPDATE documents AS d
 SET title = $1
 WHERE d.id = $2
@@ -532,38 +532,38 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Đây chỉ là một ví dụ chính sách. Nếu quyền `admin` được phép sửa tài liệu không sở hữu, cần điều chỉnh điều kiện `ownerId` để phù hợp chính sách; không được giữ câu SQL mâu thuẫn với PDP. Với nghiệp vụ yêu cầu thu hồi quyền có hiệu lực tức thì trong giao dịch đồng thời, thiết kế thêm transaction isolation, locking hoặc đồng bộ phù hợp.
+This is only one policy example. If `admin` is allowed to edit unowned documents, adjust the `ownerId` condition to match policy; never leave SQL contradicting the PDP. For workflows requiring immediate permission revocation during concurrent transactions, design additional transaction isolation, locking, or synchronization accordingly.
 
-**Đối soát:** với thao tác ghi, event `APPLIED` phải khớp kết quả DB/transaction. Với thao tác đọc, `DATA_RELEASED` chỉ nên ghi sau khi PEP đã tạo và phát response theo cơ chế xác nhận hợp lý; hệ thống cần làm rõ “đã gửi” khác “client đã nhận/đọc”.
+**Reconciliation:** for writes, the `APPLIED` event must match the DB/transaction outcome. For reads, `DATA_RELEASED` should be recorded only after the PEP has constructed and emitted the response per reasonable confirmation mechanics; distinguish "sent" from "client received/read".
 
-## 11. Audit bền vững, transaction và lỗi của hệ thống log
+## 11. Durable Auditing, Transactions, and Logging System Failures
 
-Không phải mọi sự kiện đều cần độ bền giống nhau:
+Not every event requires the same durability guarantee:
 
-- **Operational logs:** phục vụ debug, có thể sampling và retention ngắn.
-- **Security audit:** phục vụ truy vết truy cập nhạy cảm, thay quyền, export, phê duyệt; có thể cần độ bền cao, tính toàn vẹn và retention theo quy định.
-- **Business event:** chứng minh trạng thái nghiệp vụ đã thay đổi; có thể được ghi cùng giao dịch dữ liệu hoặc theo event sourcing/outbox.
-- **Metrics:** đo lường tổng quan, không thay bằng chứng từng request.
+- **Operational logs:** for debugging, may use sampling and short retention.
+- **Security audit:** for tracing sensitive access, permission changes, exports, and approvals; may require high durability, integrity, and regulatory retention.
+- **Business events:** prove business state changes; can be persisted with data transactions or via event sourcing/outbox.
+- **Metrics:** aggregate telemetry, never replacing per-request evidence.
 
-### Khi audit sink không sẵn sàng
+### When the Audit Sink Is Unavailable
 
-Nếu tổ chức quy định rằng **không có audit thì không được thực hiện thao tác nhạy cảm**, PEP cần chặn thao tác hoặc dùng cơ chế ghi bền vững cục bộ trước khi tiếp tục. Nếu audit mang tính vận hành, có thể buffer, retry hoặc gửi lại sau; nhưng phải xác định rõ rủi ro và trạng thái mất sự kiện.
+If an organization mandates **"no audit, no sensitive operation"**, the PEP must block the operation or use durable local persistence before proceeding. If an audit is purely operational, buffering, retrying, or deferred sending may work; however, document the risk and event-loss behavior clearly.
 
-Mọi giải pháp đều cần phân biệt:
+Every design must distinguish:
 
-1. **Decision đã đánh giá**.
-2. **Audit về decision đã lưu bền vững chưa**.
-3. **Thao tác nghiệp vụ đã commit chưa**.
-4. **Audit về outcome đã lưu hoặc đối soát được chưa**.
+1. **Decision evaluated.**
+2. **Decision audit durably stored.**
+3. **Business operation committed.**
+4. **Outcome audit stored or reconcilable.**
 
-### Transactional outbox cho thao tác có thay đổi dữ liệu
+### Transactional Outbox for Data-Mutating Operations
 
-Nếu DB nghiệp vụ và bảng outbox nằm trong **cùng cơ sở dữ liệu/giao dịch**, có thể ghi trạng thái mới và một outbox event chung transaction; worker chuyển outbox sang hệ audit/queue bằng retry.
+If the business DB and outbox table live in the **same database/transaction**, you can persist the new state and an outbox event in one transaction; a worker relays the outbox to the audit/queue system with retries.
 
 ~~~sql
 BEGIN;
 
--- Thao tác cập nhật có điều kiện nghiệp vụ/phân quyền.
+-- Conditional update with business/authorization guards.
 UPDATE documents
 SET title = $1
 WHERE id = $2
@@ -571,49 +571,49 @@ WHERE id = $2
   AND locked = FALSE
 RETURNING id;
 
--- Chỉ ghi sự kiện APPLIED nếu câu UPDATE thực sự cập nhật 1 hàng
--- và policy/membership được bảo vệ bằng cơ chế phù hợp.
+-- Record APPLIED event only if UPDATE actually modified 1 row
+-- and policy/membership is protected by an appropriate mechanism.
 -- INSERT INTO audit_outbox (...) VALUES (...);
 
 COMMIT;
 ~~~
 
-Đây là **mẫu logic**, không phải câu SQL hoàn chỉnh đã kiểm soát mọi quyền: phần comment nhắc rằng phải kiểm tra kết quả cập nhật và bảo vệ membership/owner/policy ngay trong giao dịch hoặc cơ chế phù hợp. Outbox làm giảm khoảng trống giữa DB commit và event được gửi, nhưng cần xử lý **at-least-once delivery, duplicate event, idempotency và thứ tự sự kiện**.
+This is a **logical pattern**, not complete SQL enforcing all permissions: the comment reminds you to verify update count and protect membership/owner/policy inside the transaction or an appropriate mechanism. An outbox narrows the gap between DB commit and event delivery, but requires handling **at-least-once delivery, duplicate events, idempotency, and event ordering**.
 
-Đừng xem “có event trong queue” là bằng chứng client đã nhận response. Hệ thống cần dùng tên outcome chính xác.
+Never treat "event in queue" as proof that the client received the response. Use accurate outcome names.
 
-## 12. Theo dõi yêu cầu bất đồng bộ, batch và các lần retry
+## 12. Tracking Asynchronous Requests, Batches, and Retries
 
-Một hành động như `report.export` có thể trải qua nhiều giờ hoặc nhiều worker:
+An action such as `report.export` may span hours or multiple workers:
 
 ~~~text
 Request req-2000:
-  actor u17 xin export report-8
-  evaluation eval-request -> ALLOW tạo export job
-  job job-77 được đặt lịch
+  actor u17 requests export of report-8
+  evaluation eval-request -> ALLOW creating export job
+  job job-77 is scheduled
 
-Sau đó:
-  membership của u17 bị thu hồi
+Later:
+  u17's membership is revoked
 
 Worker:
-  evaluation eval-execute -> DENY theo policy hiện hành
+  evaluation eval-execute -> DENY per current policy
   job job-77 -> BLOCKED
 ~~~
 
-**Quyền đặt job** và **quyền thực thi job** là hai kiểm tra có thể khác nhau. Theo dõi cần lưu actor gốc, tenant, scope dữ liệu, policy áp dụng, thời điểm đánh giá và cơ chế tái kiểm tra. Không lấy `ALLOW` tại lúc xếp hàng làm quyền vĩnh viễn.
+**Permission to enqueue a job** and **permission to execute a job** are two potentially distinct checks. Tracking must record original actor, tenant, data scope, applied policy, evaluation timestamp, and re-verification mechanism. Never treat enqueue-time `ALLOW` as permanent permission.
 
-### Batch trên nhiều đối tượng
+### Multi-Object Batches
 
-Nếu user export ba tài liệu, cần xác định chính sách:
+If a user exports three documents, define the policy:
 
-- **All-or-nothing:** từ chối toàn bộ nếu có một đối tượng không được phép.
-- **Filtered result:** chỉ xuất đối tượng được phép, không lộ metadata của những đối tượng bị chặn.
+- **All-or-nothing:** deny the entire batch if any object is unauthorized.
+- **Filtered result:** export only authorized objects, without leaking metadata of blocked ones.
 
-Trong cả hai trường hợp, audit nên phản ánh **quyết định trên từng resource** hoặc một bằng chứng tương đương đủ để giải thích cách tập kết quả được hình thành; không chỉ ghi “export=ALLOW” mà bỏ qua danh sách đối tượng.
+In both cases, auditing should reflect **per-resource decisions** or equivalent evidence sufficient to explain how the result set was formed; never log only "export=ALLOW" while omitting the object list.
 
-### Retry và idempotency
+### Retries and Idempotency
 
-Khi client/worker retry, một operation có thể có nhiều evaluation:
+When a client/worker retries, a single operation can produce multiple evaluations:
 
 ~~~text
 operation op-77
@@ -621,20 +621,20 @@ operation op-77
   attempt 2 -> eval-2 -> ALLOW -> APPLIED
 ~~~
 
-Nếu không liên kết attempt với operation, người quan sát dễ tưởng có hai lần thực hiện thành công. Nên có `attemptId` hoặc số lần thử, `operationId` ổn định, `evaluationId` khác nhau cho từng lần policy đánh giá, và cơ chế idempotency để tránh thực thi lại tác động không mong muốn.
+Without tying attempts to the operation, observers may mistakenly think two successful executions occurred. Include `attemptId` or attempt number, a stable `operationId`, distinct `evaluationId` per policy evaluation, and idempotency controls to prevent unintended duplicate side effects.
 
-**Không ghi bừa một event APPLIED cho mọi retry.** Sự kiện thực thi phải dựa trên kết quả đã xác minh.
+**Never blindly emit an APPLIED event for every retry.** Execution events must reflect verified results.
 
-## 13. Structured logs, metrics và traces bổ sung cho nhau
+## 13. Structured Logs, Metrics, and Traces Complement Each Other
 
-| Dạng quan sát | Trả lời tốt câu hỏi | Giới hạn |
+| Observability Type | Questions It Answers Well | Limitations |
 |---|---|---|
-| **Structured audit event** | Ai đã yêu cầu, quyết định gì, outcome nào, policy version nào? | Có chi phí lưu trữ và yêu cầu kiểm soát dữ liệu |
-| **Metrics** | Tỷ lệ DENY/ALLOW, lỗi PDP/PIP, độ trễ, xu hướng theo tenant/action | Không chứng minh chi tiết từng request |
-| **Distributed traces** | Request mất thời gian ở gateway, PIP, PDP hay DB? | Có thể sampling, không bảo đảm lưu đủ mọi yêu cầu |
-| **Business records** | Bản ghi đã thay đổi trạng thái ra sao? | Không luôn giải thích vì sao PDP cấp quyền |
+| **Structured audit event** | Who requested, what decision, what outcome, which policy version? | Storage cost and data access controls required |
+| **Metrics** | DENY/ALLOW rates, PDP/PIP errors, latency, trends by tenant/action | Does not prove per-request details |
+| **Distributed traces** | Where did time go across gateway, PIP, PDP, or DB? | Often sampled, not guaranteed to capture every request |
+| **Business records** | How did the record's state change? | Does not always explain why the PDP permitted it |
 
-Một số metric phù hợp:
+Appropriate metrics:
 
 ~~~text
 authorization_decisions_total{effect,action,service}
@@ -644,9 +644,9 @@ authorization_enforcement_mismatch_total{action,service}
 authorization_policy_version_info{service,version}
 ~~~
 
-**Giữ nhãn metric có số lượng giá trị thấp.** Không đặt `userId`, `resourceId`, `requestId` hay chuỗi lỗi tùy ý thành label của hệ metric, vì sẽ tăng cardinality và có nguy cơ lộ dữ liệu. Nếu cần phân tích theo tenant, cân nhắc giới hạn/phân nhóm theo chính sách riêng.
+**Keep metric label cardinality low.** Never put `userId`, `resourceId`, `requestId`, or arbitrary error strings into metric labels, as this explodes cardinality and risks leaking data. If tenant-level analysis is needed, consider bounds/grouping per policy.
 
-Trace có thể có span:
+Trace spans might look like:
 
 ~~~text
 http.request
@@ -658,95 +658,95 @@ http.request
   audit.emit
 ~~~
 
-Không thêm access token, nội dung tài liệu, thông tin bí mật hoặc toàn bộ claims nhạy cảm vào span attributes. Trace thường bị sampling và không nên được dùng như nguồn audit duy nhất nếu hệ thống yêu cầu bằng chứng đầy đủ.
+Never put access tokens, document contents, secrets, or full sensitive claims into span attributes. Traces are typically sampled and must not serve as the sole audit source when complete evidence is required.
 
-## 14. Cảnh báo và phát hiện dấu hiệu phân quyền bất thường
+## 14. Alerting and Detecting Abnormal Authorization Signals
 
-Theo dõi quyết định cho phép phát hiện nhiều nhóm rủi ro:
+Decision tracking enables detecting several risk categories:
 
-| Tín hiệu | Nguy cơ gợi ý | Bước phân tích |
+| Signal | Suggested Risk | Investigation Step |
 |---|---|---|
-| Tỷ lệ `DENY` tăng mạnh sau rollout | Policy mới sai hoặc người dùng thử vượt quyền | So sánh `policyVersion`, action, endpoint và bối cảnh |
-| Nhiều `TENANT_MISMATCH` liên tục | Thử truy cập chéo tenant / lỗi client | Kiểm tra actor và resource, rate limit khi cần |
-| Nhiều ID bị từ chối trong thời gian ngắn | Dò ID/BOLA/IDOR | Kiểm tra mẫu thay ID, API list/search |
-| `ALLOW` ở action mới trước khi policy được cấp | Role/wildcard hoặc PEP bỏ qua chính sách | Kiểm tra quyền thực tế và registry |
-| `DENY` nhưng vẫn có thay đổi dữ liệu | Enforcement bypass | Xử lý như sự cố ưu tiên cao |
-| `ALLOW` nhưng nghĩa vụ masking bị bỏ qua | Lộ dữ liệu theo trường | Kiểm tra response projection và PEP |
-| PIP timeout tăng | Quyết định fail-closed gây gián đoạn | Khắc phục nguồn thuộc tính, tuyệt đối không fail-open |
-| Cache tiếp tục ALLOW sau thu hồi | Quyền cũ còn hiệu lực ngoài thiết kế | Kiểm tra TTL/invalidation và nguồn membership |
+| Sharp rise in `DENY` rate after rollout | Faulty new policy or users probing beyond privileges | Compare `policyVersion`, action, endpoint, and context |
+| Repeated `TENANT_MISMATCH` | Cross-tenant probing / client bug | Inspect actor and resource, rate limit if needed |
+| Many IDs denied in short window | ID enumeration / BOLA / IDOR | Inspect ID-swapping patterns, list/search APIs |
+| `ALLOW` on new action before policy granted | Wildcard/role or PEP bypassing policy | Inspect effective permissions and registry |
+| `DENY` yet data still mutated | Enforcement bypass | Treat as high-priority incident |
+| `ALLOW` yet masking obligation skipped | Field-level data leak | Inspect response projection and PEP |
+| PIP timeouts rising | Fail-closed decisions causing outage | Fix attribute source, never fail-open |
+| Cache keeps returning ALLOW after revocation | Stale permissions exceeding design | Inspect TTL/invalidation and membership source |
 
-Ngưỡng cảnh báo phải được thiết lập theo **baseline của từng hệ thống**, không lấy một con số chung làm đúng cho mọi môi trường. Tỷ lệ `DENY` cao có thể là bình thường khi endpoint bị quét bởi bot hoặc người dùng chưa xác thực; cần phân loại và đối chiếu action, service, thời điểm và bối cảnh.
+Alert thresholds must be calibrated against **each system's baseline**, never applying one magic number across all environments. A high `DENY` rate might be normal when an endpoint is scanned by bots or unauthenticated callers; classify and correlate by action, service, time, and context.
 
-Theo dõi là **công cụ phát hiện**, không thay thế phòng ngừa. Để tránh leo thang quyền, PEP vẫn phải chặn ngay tại server, có deny by default và kiểm soát đúng resource/tenant.
+Monitoring is a **detection tool**, not a substitute for prevention. To prevent privilege escalation, PEPs must still block server-side, enforce deny by default, and protect exact resources/tenants.
 
-## 15. Giữ audit an toàn: dữ liệu nhạy cảm, retention và tính toàn vẹn
+## 15. Keeping Audits Safe: Sensitive Data, Retention, and Integrity
 
-Audit log có thể chứa dấu vết về người dùng, tenant, tài liệu nhạy cảm và chính sách bảo mật. Nếu log bị đọc trái phép, chính chức năng theo dõi sẽ tạo kênh rò rỉ.
+Audit logs can contain traces of users, tenants, sensitive documents, and security policies. If logs are read without authorization, tracking itself becomes a leakage channel.
 
-### Giảm dữ liệu thu thập
+### Data Minimization
 
-Chỉ lưu những gì phục vụ điều tra và mục đích đã xác định:
+Store only what serves investigation and defined purposes:
 
-- **Nên lưu có kiểm soát:** actor ID hoặc mã giả danh, action, resource ID/scope, decision, reasonCode, policyVersion, request/evaluation ID và outcome.
-- **Tránh lưu:** access/refresh token, cookie, mật khẩu, toàn bộ request body, nội dung tài liệu, dữ liệu cá nhân không cần thiết, SQL parameter chứa giá trị nhạy cảm.
-- **Nếu cần lưu thuộc tính làm căn cứ:** cân nhắc chỉ ghi tên điều kiện hoặc version/hash được thiết kế, thay vì mọi giá trị thuộc tính.
-- **Tách mức nhạy cảm:** log vận hành có thể chỉ chứa mã sự kiện và correlation ID, audit chi tiết nằm ở kho được kiểm soát chặt.
+- **Store under control:** actor ID or pseudonym, action, resource ID/scope, decision, reasonCode, policyVersion, request/evaluation ID, and outcome.
+- **Avoid storing:** access/refresh tokens, cookies, passwords, full request bodies, document contents, unnecessary personal data, SQL parameters with sensitive values.
+- **If attribute basis is needed:** consider recording only condition names or designed versions/hashes rather than all attribute values.
+- **Separate sensitivity tiers:** operational logs may hold only event codes and correlation IDs, while detailed audits reside in a tightly controlled store.
 
-### Kiểm soát truy cập và thời gian lưu
+### Access Control and Retention
 
-Quyền **đọc audit** cần có chính sách riêng; một admin của tenant A không mặc nhiên được xem audit của tenant B. Cân nhắc role người điều tra, phân tách nhiệm vụ, truy cập có phê duyệt, retention/archival/xóa theo chính sách và yêu cầu pháp lý áp dụng.
+Permission to **read audits** needs its own policy; an admin of tenant A must not automatically view audits of tenant B. Consider investigator roles, separation of duties, approved access, and retention/archival/deletion per applicable policy and legal requirements.
 
-### Chống sửa/xóa trái phép
+### Preventing Unauthorized Modification/Deletion
 
-Có thể sử dụng:
+Options include:
 
-- Kho lưu trữ chỉ ghi thêm hoặc bảo vệ khỏi cập nhật/xóa trái phép.
-- Kiểm soát quyền ghi và đọc tách biệt.
-- Chữ ký, hash chain hoặc cơ chế kiểm tra toàn vẹn có quản lý khóa phù hợp.
-- Đối soát giữa outbox, dữ liệu nghiệp vụ và audit store.
-- Đồng bộ thời gian, event ID duy nhất và cơ chế chống duplicate.
+- Append-only storage or protection against unauthorized updates/deletions.
+- Separate read and write permissions.
+- Signatures, hash chains, or integrity verification with proper key management.
+- Reconciliation across outbox, business data, and audit store.
+- Time synchronization, unique event IDs, and deduplication.
 
-**Không khẳng định log “không thể bị sửa” chỉ vì có hash.** Tính bảo đảm phụ thuộc vào cách quản lý khóa, bảo vệ log store và quy trình đối soát.
+**Never claim logs are "tamper-proof" solely because they use hashes.** Assurance depends on key management, log store protection, and reconciliation processes.
 
-## 16. Những sai lầm phổ biến khi theo dõi quyết định
+## 16. Common Mistakes in Decision Tracking
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ ghi HTTP `403` | Không biết PDP, policy và resource nào liên quan | Ghi audit có cấu trúc với action, resource, reason, policy version |
-| Chỉ ghi `ALLOW`/`DENY` | Không biết thao tác thật đã xảy ra hay chưa | Có enforcement outcome riêng |
-| Chỉ ghi user và role | Không đủ chứng minh quyền cấp đối tượng/tenant | Ghi action, resource và tenant scope |
-| Chỉ ghi bản policy hiện tại | Không tái dựng được quyết định lịch sử | Ghi policy version thực tế đã chạy |
-| Dùng ID từ client làm correlation ID không kiểm soát | Log spoofing, dữ liệu bẩn hoặc trùng | Tạo/validate ID ở ranh giới tin cậy |
-| Ghi toàn bộ context | Lộ thông tin nhạy cảm | Dùng schema giới hạn, redaction/pseudonym hóa |
-| Tin rằng trace sampling là audit đầy đủ | Mất bằng chứng những request không được lấy mẫu | Audit bền vững riêng theo yêu cầu |
-| Ghi `APPLIED` trước khi commit | Audit tuyên bố thành công sai | Gắn outcome với trạng thái thực tế |
-| Không theo dõi job và retry | Nhầm số lần thực thi, không thấy thu hồi quyền | Dùng operation/job/attempt ID và đánh giá lại |
-| Cho tiếp khi audit/PDP lỗi | Mở quyền ngoài chủ đích | Quy định fail-closed cho authorization; audit fail policy theo rủi ro |
-| Lưu log mãi mãi, ai cũng xem được | Tăng rủi ro dữ liệu và chi phí | Quyền đọc, retention và kiểm soát toàn vẹn |
-| Dùng metric label là resource ID | Cardinality lớn và lộ định danh | Label ít giá trị; tra chi tiết ở audit có kiểm soát |
+| Logging only HTTP `403` | Unknown which PDP, policy, and resource were involved | Structured audit with action, resource, reason, policy version |
+| Logging only `ALLOW`/`DENY` | Unknown whether the real operation occurred | Separate enforcement outcome |
+| Logging only user and role | Insufficient to prove object/tenant permissions | Record action, resource, and tenant scope |
+| Logging only current policy name | Cannot reconstruct historical decisions | Record actual policy version evaluated |
+| Using unchecked client ID as correlation ID | Log spoofing, dirty data, or collisions | Generate/validate IDs at trusted boundary |
+| Logging entire context | Sensitive data exposure | Restricted schema, redaction/pseudonymization |
+| Treating sampled traces as complete audits | Missing evidence for unsampled requests | Dedicated durable auditing as required |
+| Logging `APPLIED` before commit | Audit falsely claims success | Bind outcome to actual commit state |
+| Not tracking jobs and retries | Miscounted executions, missed revocations | Use operation/job/attempt IDs and re-evaluate |
+| Allowing execution when audit/PDP fails | Unintended privilege opening | Define fail-closed for authorization; risk-based audit failure policy |
+| Keeping logs forever readable by anyone | Increased data risk and cost | Read access control, retention, integrity controls |
+| Using resource ID as metric label | High cardinality and ID leakage | Low-cardinality labels; look up details in controlled audit |
 
-## 17. Kiểm thử theo dõi quyết định từ đầu đến cuối
+## 17. End-to-End Testing of Decision Tracking
 
-Một bài kiểm thử tốt không chỉ kiểm tra `decide()` trả đúng, mà còn kiểm tra **sự kiện theo dõi và kết quả thực tế**.
+A good test checks not only that `decide()` returns the right value, but also **tracking events and actual outcomes**.
 
-| Tình huống | Decision | Outcome cần quan sát |
+| Scenario | Decision | Outcome to Observe |
 |---|---|---|
-| Editor t1 sửa tài liệu mình sở hữu, chưa khóa | `ALLOW` | `APPLIED`, đúng tài liệu và 1 hàng cập nhật |
-| Editor t1 sửa tài liệu đồng nghiệp | `DENY` | `BLOCKED`, DB không đổi |
-| Admin t1 truy cập tài liệu t2 | `DENY` | Không có dữ liệu tenant t2 bị trả |
-| Viewer gọi action delete | `DENY` | Không có delete event đã commit |
-| Resource bị khóa sau evaluation | `ALLOW` ban đầu | `CONFLICT` hoặc outcome phù hợp, không ghi trái phép |
-| PIP thiếu membership | Không có `ALLOW` | `BLOCKED` hoặc lỗi an toàn, có dấu vết lỗi thuộc tính |
-| PDP timeout | Không có `ALLOW` | PEP không thực hiện action |
-| `ALLOW` kèm `MASK_FIELDS` | `ALLOW` có nghĩa vụ | Response đã che; nếu masking lỗi thì không trả thô |
-| Batch 3 tài liệu, một đối tượng trái quyền | Theo policy batch | Audit phân biệt quyết định từng đối tượng và outcome tổng |
-| Role bị thu hồi trước job chạy | `DENY` khi tái đánh giá | Job không xuất dữ liệu trái phép |
-| Lặp lại request với idempotency key | Có thể nhiều evaluation | Không có hai lần tác động trái hợp đồng |
-| Triển khai policy v7 sau v6 | Tùy policy thực tế | Audit ghi đúng version cho từng evaluation |
-| Access token chứa dữ liệu nhạy cảm | Tùy quyết định | Không log token/claims không cần thiết |
-| Actor cố gửi requestId giả/mã điều khiển | Tùy quyết định | Log sạch, correlation ID được quản lý |
+| Editor t1 edits owned unlocked document | `ALLOW` | `APPLIED`, right document and 1 row updated |
+| Editor t1 edits colleague's document | `DENY` | `BLOCKED`, DB unchanged |
+| Admin t1 accesses t2 document | `DENY` | No tenant t2 data returned |
+| Viewer invokes delete action | `DENY` | No committed delete event |
+| Resource locked after evaluation | Initial `ALLOW` | `CONFLICT` or appropriate outcome, no unauthorized write |
+| PIP missing membership | No `ALLOW` | `BLOCKED` or safe failure, attribute error trace present |
+| PDP timeout | No `ALLOW` | PEP does not execute action |
+| `ALLOW` with `MASK_FIELDS` | `ALLOW` with obligation | Response masked; if masking fails, do not return raw |
+| Batch of 3 docs, one unauthorized | Per batch policy | Audit distinguishes per-object decisions and aggregate outcome |
+| Role revoked before job executes | `DENY` on re-evaluation | Job does not export unauthorized data |
+| Repeated request with idempotency key | Possibly multiple evaluations | No duplicate side effects violating contract |
+| Policy v7 deployed after v6 | Per active policy | Audit records exact version per evaluation |
+| Access token contains sensitive claims | Per decision | Do not log unnecessary tokens/claims |
+| Actor sends forged requestId/control chars | Per decision | Clean logs, server-managed correlation ID |
 
-### Ví dụ unit test cho cấu trúc event
+### Unit Test Example for Event Structure
 
 ~~~ts
 const identity: AuthzIdentity = {
@@ -777,11 +777,11 @@ expect(event.policyVersion).toBe("v7");
 expect(event.evaluationId).toBe("eval-42");
 ~~~
 
-Unit test này chỉ kiểm tra **schema và liên kết dữ liệu**. Cần thêm integration test với endpoint thực để chứng minh DB/response tuân theo `DENY` hoặc `ALLOW`, audit được lưu theo yêu cầu và không có đường đọc/ghi nào bỏ qua PEP.
+This unit test checks only **schema and data linkage**. Integration tests against real endpoints are also needed to prove DB/responses obey `DENY` or `ALLOW`, audits persist per requirements, and no read/write paths bypass the PEP.
 
-### Kiểm thử đối soát outcome
+### Testing Outcome Reconciliation
 
-Một ý tưởng kiểm thử quan trọng: cố tình thay đổi `locked=false -> true` giữa lúc PDP đánh giá và lúc DB ghi. Kết quả đúng là:
+An important test idea: intentionally flip `locked=false -> true` between PDP evaluation and DB write. The expected result is:
 
 ~~~text
 authorization.decision:
@@ -794,29 +794,29 @@ authorization.enforcement:
   affectedRows = 0
 
 database:
-  document giữ nguyên
+  document remains unchanged
 ~~~
 
-Nếu code ghi `APPLIED` dù `affectedRows=0`, hệ thống theo dõi đang đưa ra bằng chứng sai.
+If the code logs `APPLIED` despite `affectedRows=0`, the tracking system is producing false evidence.
 
-## 18. Bài tập tình huống: điều tra một sự cố truy cập
+## 18. Practice Scenario: Investigating an Access Incident
 
-Dữ liệu minh họa:
+Illustrative data:
 
 ~~~text
 Tenant t1:
-  u17 là editor
-  doc-42 thuộc u17, chưa khóa
-  doc-43 thuộc u18, chưa khóa
+  u17 is editor
+  doc-42 belongs to u17, unlocked
+  doc-43 belongs to u18, unlocked
 
 Tenant t2:
-  doc-44 thuộc u20
+  doc-44 belongs to u20
 
 Policy documents.v7:
-  editor được sửa tài liệu mình sở hữu trong tenant, chưa khóa
+  editor may edit owned documents in the tenant while unlocked
 ~~~
 
-Có những event sau:
+Events observed:
 
 ~~~text
 10:00:00  req-A, eval-1: u17 update doc-42 t1 -> ALLOW (v7)
@@ -826,54 +826,54 @@ Có những event sau:
 10:01:00  req-B, eval-2: enforcement -> BLOCKED
 
 10:02:00  req-C, eval-3: u17 update doc-42 t1 -> ALLOW (v7)
-10:02:01  resource doc-42 chuyển sang locked=true
+10:02:01  resource doc-42 changes to locked=true
 10:02:02  req-C, eval-3: enforcement -> CONFLICT, affectedRows=0
 
 10:03:00  req-D, eval-4: u17 update doc-44 t2 -> DENY (TENANT_MISMATCH)
 10:03:00  req-D, eval-4: enforcement -> BLOCKED
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Request nào thực sự thay đổi tài liệu?
-2. Có thể kết luận req-C đã cập nhật thành công vì PDP trả ALLOW không?
-3. Nếu req-B ghi `DENY` nhưng DB vẫn có `affectedRows=1`, đó là loại vấn đề gì?
-4. Vì sao phải lưu `evaluationId` riêng với `requestId`?
-5. Nếu policy documents.v8 được triển khai lúc 10:02, vì sao version ở req-C có ích?
-6. Trong log req-D, nên trả cho client toàn bộ thông tin về doc-44 của t2 không?
-7. Nếu membership service lỗi và PDP không đánh giá được, PEP nên làm gì?
-8. Nếu export job có request tạo job hôm qua, event nào có thể cần ghi ở thời điểm worker thực thi hôm nay?
-9. Vì sao không lưu access token và toàn bộ body document vào audit?
-10. Nếu metric báo tăng DENY sau rollout, cần dựa thêm vào dữ liệu gì trước khi kết luận bị tấn công?
+1. Which request actually modified a document?
+2. Can we conclude req-C succeeded because the PDP returned ALLOW?
+3. If req-B logged `DENY` yet the DB still had `affectedRows=1`, what kind of problem is that?
+4. Why store `evaluationId` separately from `requestId`?
+5. If policy documents.v8 deployed at 10:02, why is the version in req-C useful?
+6. For req-D, should the client receive full information about doc-44 in t2?
+7. If the membership service fails and the PDP cannot evaluate, what should the PEP do?
+8. If an export job was requested yesterday, what events may need to be logged when the worker executes today?
+9. Why not store access tokens and full document bodies in audits?
+10. If metrics report a rise in DENY after rollout, what additional data is needed before concluding an attack is underway?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. **req-A** cập nhật thành công (enforcement `APPLIED`, affectedRows=1).
-2. **Không.** req-C có decision `ALLOW` nhưng bị chặn tại DB vì trạng thái thay đổi; outcome `CONFLICT`.
-3. **Enforcement bypass**, một lỗ hổng authorization nghiêm trọng cần điều tra.
-4. Một request có thể có **nhiều lần PDP đánh giá** trên nhiều đối tượng; `evaluationId` nối đúng quyết định với outcome.
-5. Phiên bản policy thực chạy là bằng chứng giúp giải thích vì sao kết quả phát sinh, kể cả khi policy hiện tại đã thay đổi.
-6. **Không.** Response cần theo chính sách không tiết lộ tài nguyên; log nội bộ cũng phải được bảo vệ.
-7. Không cấp quyền khi thiếu dữ kiện bắt buộc; trả lỗi an toàn và ghi nhận trạng thái PIP/PDP nếu cần.
-8. Ghi actor, tenant, action, resource/tập dữ liệu, kết quả **tái đánh giá** và outcome của lần chạy.
-9. Vì audit là một kho dữ liệu có người truy cập; log bí mật hoặc payload nhạy cảm tạo nguy cơ rò rỉ mới.
-10. So sánh policy version, action, service, tenant/scope có kiểm soát, lỗi PIP/PDP, baseline và các thay đổi deployment; DENY tăng không tự chứng minh một cuộc tấn công.
+1. **req-A** succeeded (enforcement `APPLIED`, affectedRows=1).
+2. **No.** req-C received `ALLOW` but was blocked at the DB because state changed; outcome `CONFLICT`.
+3. **Enforcement bypass**, a critical authorization vulnerability requiring investigation.
+4. A single request may trigger **multiple PDP evaluations** across multiple objects; `evaluationId` links the exact decision to its outcome.
+5. The policy version that actually ran is evidence explaining why a result occurred, even after the active policy changes.
+6. **No.** Responses must follow non-disclosure policies; internal logs must also be protected.
+7. Do not grant access when required facts are missing; fail safely and log PIP/PDP status as needed.
+8. Record actor, tenant, action, resource/dataset, **re-evaluation** outcome, and execution outcome.
+9. Because audits are a data store accessed by people/systems; logging secrets or sensitive payloads creates a new leakage risk.
+10. Compare policy version, action, service, controlled tenant/scope, PIP/PDP errors, baseline, and deployment changes; rising DENY alone does not prove an attack.
 
-## 19. Checklist triển khai theo dõi quyết định
+## 19. Decision Tracking Implementation Checklist
 
-- [ ] Mỗi điểm thực thi có cách liên kết request, evaluation và operation rõ ràng.
-- [ ] Event ghi đúng **subject, action, resource, tenant** và policy version thực tế.
-- [ ] Phân biệt **decision effect** với **enforcement result** và **business outcome**.
-- [ ] Có reason code ổn định; không trả chi tiết nội bộ nhạy cảm cho client.
-- [ ] Có cách truy vết provenance, độ mới và lỗi thuộc tính PIP khi cần.
-- [ ] Audit đủ để giải thích RBAC, ABAC, quyền cấp đối tượng và tenant scope.
-- [ ] PEP bảo đảm DENY và lỗi PDP/PIP không dẫn đến thao tác trái phép.
-- [ ] Với thao tác ghi, có guard/transaction và outcome phản ánh đúng affected rows/commit.
-- [ ] Với batch, retry và job bất đồng bộ, có correlation và cơ chế không ghi trùng outcome.
-- [ ] Logs, metrics và traces có chức năng riêng; không coi sampled trace là audit đầy đủ.
-- [ ] Dữ liệu audit được giảm thiểu, che/mã hóa khi cần, phân quyền, lưu/xóa theo chính sách.
-- [ ] Có cơ chế phát hiện hoặc đối soát decision–enforcement mismatch, đặc biệt `DENY` nhưng vẫn thay đổi dữ liệu.
-- [ ] Đã kiểm thử thành công, từ chối, sai tenant, lỗi policy, thay đổi trạng thái, cache và đường bypass.
-- [ ] Có cách so sánh quyết định trước/sau policy rollout và điều tra quyền còn hiệu lực sau thu hồi.
+- [ ] Every enforcement point cleanly correlates request, evaluation, and operation.
+- [ ] Events accurately record **subject, action, resource, tenant**, and actual policy version.
+- [ ] Distinguishes **decision effect** from **enforcement result** and **business outcome**.
+- [ ] Uses stable reason codes; never exposes sensitive internal details to clients.
+- [ ] Can trace provenance, freshness, and PIP attribute errors when needed.
+- [ ] Audits suffice to explain RBAC, ABAC, object-level permissions, and tenant scope.
+- [ ] PEP guarantees DENY and PDP/PIP failures do not lead to unauthorized actions.
+- [ ] Writes include guards/transactions and outcomes accurately reflect affected rows/commits.
+- [ ] Batches, retries, and async jobs have correlation and prevent duplicate outcome records.
+- [ ] Logs, metrics, and traces serve distinct purposes; sampled traces are never treated as complete audits.
+- [ ] Audit data is minimized, redacted/encrypted where needed, access-controlled, and retained/deleted per policy.
+- [ ] Mechanisms exist to detect or reconcile decision–enforcement mismatches, especially `DENY` with data mutation.
+- [ ] Tested success, denial, cross-tenant, policy failure, state changes, caching, and bypass paths.
+- [ ] Able to compare pre/post rollout decisions and investigate permissions remaining active after revocation.
 
-**Điểm ghi nhớ:** **Theo dõi quyết định là theo dõi cả “vì sao được phép/từ chối” lẫn “thực tế đã xảy ra điều gì”.** Một hệ thống authorization đáng tin cậy nối được subject, action, resource, tenant, thuộc tính, policy version, decision và enforcement outcome xuyên suốt vòng đời yêu cầu, đồng thời bảo vệ chính dữ liệu kiểm toán đó.
+**Key takeaway:** **Decision tracking means tracking both "why it was allowed/denied" and "what actually happened".** A trustworthy authorization system links subject, action, resource, tenant, attributes, policy version, decision, and enforcement outcome across the entire request lifecycle, while safeguarding that audit data itself.

@@ -1,22 +1,22 @@
-# Tenant hoặc organization claim
+# Tenant or Organization Claim
 
-Trong ứng dụng SaaS phục vụ nhiều công ty, một người dùng có thể thuộc **nhiều tổ chức** và cùng một API có thể lưu dữ liệu của **hàng nghìn tenant**. Khi đó, biết “ai đang gọi?” là chưa đủ: API còn phải biết request được phép hoạt động **trong phạm vi tổ chức nào**, và tài nguyên được yêu cầu **thực sự thuộc về tổ chức nào**. Các claim như `tenant_id`, `org_id`, `organization` hoặc `tid` có thể giúp truyền ngữ cảnh này trong token, nhưng **tên claim và ý nghĩa của nó phải được xác định bằng hợp đồng giữa bên phát hành token và bên nhận**.
+In a multi-company SaaS application, one user can belong to **multiple organizations**, and the same API can store data for **thousands of tenants**. In such cases, knowing "who is calling?" is not enough: the API must also know **within which organization's scope** the request is allowed to operate, and **which organization actually owns** the requested resource. Claims such as `tenant_id`, `org_id`, `organization`, or `tid` can help convey this context inside a token, yet **the claim name and its meaning must be defined by a contract between the token issuer and the recipient**.
 
-Đây là chủ đề thuộc chương **Claims** của module bảo mật token: từ mô hình tin cậy OAuth 2.0/OIDC đến JWT/opaque token, kiểm tra issuer–audience–scope, lưu trữ, thu hồi và phòng chống truy cập trái phép. Điểm cần ghi nhớ ngay từ đầu:
+This topic belongs to the **Claims** chapter of the token security module: from the OAuth 2.0/OIDC trust model to JWT/opaque tokens, issuer–audience–scope validation, storage, revocation, and preventing unauthorized access. Keep one rule in mind from the very start:
 
-> **Claim về tenant/organization chỉ đáng tin sau khi token được xác minh, và không tự động cấp quyền truy cập mọi dữ liệu của tenant đó.**
+> **A tenant/organization claim is only trustworthy after the token has been verified, and does not automatically grant access to all data in that tenant.**
 
-## 1. Tenant và organization nghĩa là gì?
+## 1. What Do Tenant and Organization Mean?
 
-Các sản phẩm có thể dùng cùng một từ cho những khái niệm khác nhau:
+Products may use the same words for different concepts:
 
-- **Tenant:** ranh giới cô lập dữ liệu và cấu hình của một khách hàng trong hệ thống nhiều khách hàng. Ví dụ `tenant-acme` chỉ tập dữ liệu, khóa cấu hình và quyền của Công ty Acme.
-- **Organization (org):** một thực thể nghiệp vụ mà user có thể tham gia, được mời, sở hữu hoặc quản lý. Một organization có thể tương ứng một tenant, nhiều organization có thể chung tenant, hoặc một organization có thể có các đơn vị con tùy thiết kế.
-- **Identity provider (IdP) directory/realm:** miền quản lý danh tính tại nhà cung cấp xác thực. Nó **không nhất thiết** trùng với tenant nghiệp vụ của ứng dụng.
-- **Workspace/project/team:** đơn vị con của tổ chức; có thể sở hữu quyền và tài nguyên riêng nhưng không mặc nhiên là tenant.
-- **Membership:** quan hệ giữa principal (user hoặc service) và một organization/tenant, thường có trạng thái, vai trò và thời hạn.
+- **Tenant:** the data and configuration isolation boundary of a customer in a multi-customer system. For example, `tenant-acme` denotes the dataset, configuration keys, and permissions of Acme Corporation.
+- **Organization (org):** a business entity that a user can join, be invited to, own, or manage. One organization may correspond to one tenant, multiple organizations may share a tenant, or one organization may have sub-units depending on design.
+- **Identity provider (IdP) directory/realm:** an identity management domain at the authentication provider. It does **not necessarily** align one-to-one with an application's business tenant.
+- **Workspace/project/team:** a sub-unit of an organization; it may hold its own permissions and resources, yet is not inherently a tenant.
+- **Membership:** the relationship between a principal (user or service) and an organization/tenant, usually carrying status, roles, and expiration.
 
-Ví dụ:
+Example:
 
 ~~~text
 SaaS InvoiceHub
@@ -31,46 +31,46 @@ SaaS InvoiceHub
     users: user-42 (viewer), user-99 (admin)
 ~~~
 
-Cùng `user-42` có thể là **admin tại Acme** nhưng chỉ là **viewer tại Globex**. Nếu hệ thống chỉ kiểm tra `sub=user-42` và `role=admin` mà không gắn vai trò với tenant, user có thể được cấp sai quyền.
+The same `user-42` can be an **admin at Acme** while only a **viewer at Globex**. If the system only checks `sub=user-42` and `role=admin` without scoping the role to a tenant, the user can be granted wrong privileges.
 
-### 1.1. Chọn mô hình tenant trước khi chọn tên claim
+### 1.1. Choose the Tenant Model Before Choosing a Claim Name
 
-| Mô hình | Diễn giải | Hệ quả với token |
-| --- | --- | --- |
-| Một organization tương ứng một tenant | Org là ranh giới dữ liệu | Một `org_id` có thể là tenant context nếu hợp đồng định nghĩa rõ |
-| Nhiều organization trong một tenant | Org chỉ là đơn vị quản lý bên trong | `tenant_id` và `org_id` có thể cần phân biệt |
-| Một user thuộc nhiều tenant | Membership phụ thuộc tenant | Không gắn `role` toàn cục rồi áp vào mọi tenant |
-| Mỗi tenant có IdP riêng | Có nhiều issuer hoặc kết nối federation | Cần map issuer/external identity sang tenant nội bộ đã được tin cậy |
-| B2B với tổ chức cha/con | Có phân cấp và cấp quyền xuyên đơn vị | Cần policy cho cấp cha/con; không suy ra quyền từ tiền tố ID |
+| Model | Interpretation | Consequence for Tokens |
+|---|---|---|
+| One organization maps to one tenant | Org is the data boundary | An `org_id` can serve as tenant context if the contract defines it clearly |
+| Multiple organizations inside one tenant | Org is merely an internal management unit | `tenant_id` and `org_id` may need to be separated |
+| One user belongs to multiple tenants | Membership depends on tenant | Never attach a global `role` and apply it across all tenants |
+| Each tenant has its own IdP | Multiple issuers or federation connections exist | Must map issuer/external identity to a trusted internal tenant |
+| B2B with parent/child organizations | Hierarchy and cross-unit delegation exist | Require explicit parent/child policies; never infer rights from ID prefixes |
 
-**Không có claim tên `tenant_id` hay `org_id` được bắt buộc bởi JWT hoặc OIDC Core cho mọi sản phẩm.** Chúng thường là **custom claims**. Một số nhà cung cấp dùng `tid`, `org_id` hoặc tên khác với định nghĩa riêng; chẳng hạn một `tid` của nhà cung cấp có thể chỉ **directory phát hành token**, khác tenant lưu dữ liệu trong SaaS của bạn.
+**There is no claim named `tenant_id` or `org_id` mandated by JWT or OIDC Core for every product.** They are usually **custom claims**. Some providers use `tid`, `org_id`, or another name with their own definition; for instance, a provider's `tid` might identify the **token-issuing directory**, distinct from the data-storage tenant in your SaaS.
 
-## 2. Tenant claim giải quyết câu hỏi nào?
+## 2. Which Question Does a Tenant Claim Answer?
 
-Một access token có thể chứa những thông tin khác nhau nhưng bổ sung cho nhau:
+An access token can carry different yet complementary pieces of information:
 
-| Claim | Câu hỏi trả lời | Có đủ để cho phép request không? |
-| --- | --- | --- |
-| `iss` | Ai phát hành token? | Không; phải là issuer tin cậy |
-| `aud` | Token dành cho API/resource nào? | Không; cần scope, tenant và resource policy |
-| `sub` | Principal nào được biểu diễn? | Không; principal có thể thuộc nhiều tenant |
-| `client_id` hoặc claim client theo profile | Ứng dụng nào nhận/đề nghị token? | Không; client identity không tự cấp quyền tenant |
-| `tenant_id` / `org_id` | Token được cấp trong ngữ cảnh tenant/org nào? | Không; vẫn phải kiểm tra membership và quyền trên tài nguyên |
-| `scope` / `scp` theo profile | Client được cấp loại thao tác nào? | Không; `invoices.read` không có nghĩa đọc tất cả invoice |
-| `roles` / permissions | Có những vai trò/quyền gì theo định nghĩa issuer? | Chỉ có ích khi biết **vai trò thuộc tenant nào** |
-| `exp`, `nbf`, `iat` | Token hợp lệ từ/khi nào? | Không; chỉ là một phần vòng đời credential |
+| Claim | Question Answered | Sufficient to Allow a Request? |
+|---|---|---|
+| `iss` | Who issued the token? | No; must be a trusted issuer |
+| `aud` | Which API/resource is the token intended for? | No; scope, tenant, and resource policy are also needed |
+| `sub` | Which principal is represented? | No; a principal can belong to multiple tenants |
+| `client_id` or profile client claim | Which application received/requested the token? | No; client identity does not grant tenant privileges |
+| `tenant_id` / `org_id` | In which tenant/org context was the token issued? | No; membership and resource permissions must still be checked |
+| `scope` / `scp` per profile | Which operation types was the client granted? | No; `invoices.read` does not mean reading all invoices |
+| `roles` / permissions | Which roles/permissions exist per issuer definition? | Useful only when knowing **which tenant the role belongs to** |
+| `exp`, `nbf`, `iat` | From/until when is the token valid? | No; only part of the credential lifecycle |
 
-Ở mô hình SaaS, ba kiểm tra riêng thường cùng cần thiết:
+In a SaaS model, three separate checks are typically needed together:
 
-1. **Xác thực credential:** token thật, đúng issuer, đúng API, còn hạn, có mục đích phù hợp.
-2. **Xác định ngữ cảnh tenant:** tenant nào được token/chính sách tin cậy cấp cho principal ở request này?
-3. **Phân quyền tài nguyên:** hành động, membership, role/permission và **tenant sở hữu tài nguyên** có khớp không?
+1. **Authenticate the credential:** genuine token, right issuer, right API, unexpired, matching purpose.
+2. **Determine tenant context:** which tenant did the verified token/trusted policy grant to the principal for this request?
+3. **Authorize the resource:** do action, membership, role/permission, and **the resource's owning tenant** match?
 
-Nếu bỏ bước 3, một token hợp lệ với `tenant_id=acme` có thể bị lạm dụng qua URL `/tenants/globex/invoices/123`. Nếu bỏ bước 1, attacker tự sửa JSON thành `tenant_id=globex` rồi được hệ thống tin tưởng.
+Skipping step 3 allows a valid token with `tenant_id=acme` to be abused via `/tenants/globex/invoices/123`. Skipping step 1 allows an attacker to edit JSON to `tenant_id=globex` and be trusted by the system.
 
-## 3. Minh họa claim trong JWT access token
+## 3. Illustrating the Claim in a JWT Access Token
 
-Giả sử authorization server cấp access token JWT cho API hóa đơn sau khi user chọn tổ chức Acme:
+Suppose the authorization server issues a JWT access token for the invoices API after the user selects the Acme organization:
 
 ~~~json
 {
@@ -87,29 +87,29 @@ Giả sử authorization server cấp access token JWT cho API hóa đơn sau kh
 }
 ~~~
 
-Đây **chỉ là payload JSON minh họa**, chưa phải JWT có chữ ký. Trong một profile JWT access token cụ thể, có thể có yêu cầu về header `typ` như `at+jwt`, các trường bắt buộc và cách thể hiện client; client và API phải tuân đúng profile đã chọn.
+This is **only an illustrative JSON payload**, not a signed JWT. Under a specific JWT access token profile, there may be requirements on the `typ` header like `at+jwt`, mandatory fields, and client representation; both client and API must adhere to the chosen profile.
 
-Diễn giải **theo hợp đồng giả định**:
+Interpretation **under this hypothetical contract**:
 
-- `sub=user-42`: principal đăng nhập qua issuer `https://auth.example.com`.
-- `tenant_id=tenant-acme`: **tenant đang được token đại diện** cho request này.
-- `roles=["invoice-editor"]`: chỉ có ý nghĩa **trong tenant-acme**, không phải vai trò toàn cục.
-- `scope`: client được cấp các thao tác hóa đơn; việc cho sửa hóa đơn nào vẫn phải kiểm tra tenant, quyền sở hữu, trạng thái tài nguyên và các quy tắc khác.
-- `aud`: access token này **không dành** cho `https://api.example.com/payroll` nếu API đó không nằm trong audience được cấp.
+- `sub=user-42`: principal logged in via issuer `https://auth.example.com`.
+- `tenant_id=tenant-acme`: **the tenant represented by the token** for this request.
+- `roles=["invoice-editor"]`: meaningful **only within `tenant-acme`**, not a global role.
+- `scope`: the client was granted invoice operations; which specific invoices may be edited still requires checking tenant, ownership, resource state, and other rules.
+- `aud`: this access token is **not intended** for `https://api.example.com/payroll` unless that API is within the granted audience.
 
-Tên claim `tenant_id`, `roles` và biểu diễn scope trong ví dụ là **lựa chọn của một hệ thống minh họa**. Không sao chép chúng vào API thật khi chưa thống nhất tên, kiểu dữ liệu và ngữ nghĩa với authorization server.
+The `tenant_id`, `roles`, and scope representations in this example are **choices of an illustrative system**. Never copy them into a real API without agreeing on names, data types, and semantics with the authorization server.
 
-### 3.1. ID token và access token có thể chứa organization khác nhau
+### 3.1. ID Tokens and Access Tokens Can Carry Different Organizations
 
-**ID token OIDC** trả thông tin về sự kiện **xác thực user cho OIDC client**. Nó có `aud` hướng tới `client_id`; custom claim `org_id` trong ID token có thể phục vụ hiển thị UI hoặc thiết lập phiên nếu OP và RP đã ký kết ý nghĩa. **ID token không phải vé Bearer để gọi resource API**.
+An **OIDC ID token** returns information about the **user authentication event to the OIDC client**. Its `aud` targets `client_id`; a custom `org_id` claim in an ID token can serve UI display or session setup if the OP and RP have agreed on its meaning. **An ID token is not a Bearer pass to call resource APIs**.
 
-**Access token OAuth 2.0** dành cho **resource server**; API dựa trên token đã xác minh cùng policy để quyết định có truy cập tài nguyên tenant nào được hay không. **Refresh token** dùng với authorization server để xin token mới, không dùng trực tiếp cho API. **Opaque access token** có thể không chứa claims để client đọc được: API phải lấy metadata tin cậy qua introspection hoặc lookup.
+An **OAuth 2.0 access token** is intended for the **resource server**; the API relies on the verified token and policy to decide which tenant's resources can be accessed. A **refresh token** is used with the authorization server to request new tokens, never directly against an API. An **opaque access token** may not contain client-readable claims at all: the API must obtain trusted metadata via introspection or lookup.
 
-Không đồng nhất một organization dùng để hiển thị trong ID token với tenant đã được access token cấp quyền tại API. Chúng có thể trùng **nếu hợp đồng nói vậy**, nhưng không nên tự suy đoán.
+Never equate an organization used for display in an ID token with the tenant authorized by an access token at an API. They may match **if the contract states so**, yet you should never guess.
 
-## 4. Bốn cách biểu diễn tenant context và lựa chọn phù hợp
+## 4. Four Ways to Represent Tenant Context and Choosing the Right One
 
-### 4.1. Một tenant đang hoạt động trong mỗi token
+### 4.1. One Active Tenant per Token
 
 ~~~json
 {
@@ -120,11 +120,11 @@ Không đồng nhất một organization dùng để hiển thị trong ID token
 }
 ~~~
 
-Đây là cách đơn giản cho ứng dụng có chức năng **chuyển tổ chức**. Mỗi access token có một ngữ cảnh tenant rõ ràng; khi user chuyển Acme sang Globex, client cần **nhận token tương ứng** qua quy trình được AS chấp thuận.
+This is straightforward for applications with an **organization switcher**. Each access token has one clear tenant context; when the user switches from Acme to Globex, the client must **obtain a corresponding token** through an AS-approved flow.
 
-Ưu điểm: API dễ áp dụng kiểm tra `resource.tenant_id == token.tenant_id`, role được gắn với tenant rõ ràng, token nhỏ. Nhược điểm: phải quản lý chuyển ngữ cảnh, token cũ và sự đồng bộ giữa tab/request.
+Pros: easy for the API to enforce `resource.tenant_id == token.tenant_id`, roles are clearly scoped to the tenant, and tokens stay small. Cons: requires managing context switches, stale tokens, and synchronization across tabs/requests.
 
-### 4.2. Danh sách tenants/memberships trong token
+### 4.2. List of Tenants/Memberships in the Token
 
 ~~~json
 {
@@ -136,120 +136,120 @@ Không đồng nhất một organization dùng để hiển thị trong ID token
 }
 ~~~
 
-Ưu điểm: giảm số lần đổi token trong những hệ thống được thiết kế cho đa ngữ cảnh. Rủi ro: token lớn, memberships/roles dễ cũ, phân quyền phải chọn **đúng phần tử tenant** theo request; càng nhiều tenant càng dễ vượt giới hạn header hoặc lộ thông tin tổ chức mà user tham gia.
+Pros: reduces token exchanges in systems designed for multi-context usage. Risks: large tokens, memberships/roles quickly go stale, authorization must select **the exact tenant entry** for the request; more tenants increase header size limit errors and expose which organizations the user belongs to.
 
-Danh sách này **không đồng nghĩa một request được truy cập đồng thời mọi tài nguyên**. API vẫn phải xác định tenant đích, tìm đúng entry và kiểm tra scope/quyền cho tenant đó. Không nên nhận `roles=admin` của Acme để sửa dữ liệu Globex.
+This list **does not mean one request can access all resources simultaneously**. The API must still identify the target tenant, locate the matching entry, and verify scope/permissions for that tenant. Never accept Acme's `roles=admin` to modify Globex data.
 
-### 4.3. Token ngắn + trạng thái membership phía server
+### 4.3. Short Token + Server-Side Membership State
 
-JWT chỉ mang `iss`, `sub`, `aud`, scope và tenant context tối thiểu; API hoặc authorization service tra membership/roles hiện hành trong database/cache tin cậy. Hoặc hệ thống phát **opaque access token** và API introspect để có `tenant_id`/quyền.
+The JWT carries only `iss`, `sub`, `aud`, scope, and minimal tenant context; the API or authorization service looks up current membership/roles in a trusted database/cache. Alternatively, the system issues an **opaque access token** and the API introspects to obtain `tenant_id`/permissions.
 
-Ưu điểm: giảm kích thước, quyền thay đổi có thể cập nhật gần thời gian thực. Đổi lại: cần mô hình cache, độ sẵn sàng, phân vùng tenant, giới hạn độ trễ và chính sách **fail closed** cho kiểm tra quyền khi store lỗi.
+Pros: smaller token size, and permission changes can take effect near real-time. Trade-offs: requires caching strategy, high availability, tenant partitioning, latency budgets, and a **fail-closed** policy for permission checks when the store fails.
 
-### 4.4. Per-tenant issuer / federation
+### 4.4. Per-Tenant Issuer / Federation
 
-Một số tổ chức có IdP và `iss` riêng. Khi đó, token còn cần được ràng buộc với **issuer nào được phép đại diện tenant nào**. Không thể chấp nhận một token từ issuer mới chỉ vì `tenant_id` trong payload mang đúng tên doanh nghiệp.
+Some organizations have their own IdP and `iss`. In that case, tokens must also be bound to **which issuer is allowed to represent which tenant**. Never accept a token from a new issuer merely because `tenant_id` in the payload carries a matching company name.
 
-Ví dụ một bảng cấu hình **được quản trị tin cậy**:
+Example of a **trusted governed** configuration table:
 
-| Issuer được cấu hình | External directory ID | Tenant SaaS nội bộ |
-| --- | --- | --- |
+| Configured Issuer | External Directory ID | Internal SaaS Tenant |
+|---|---|---|
 | `https://login.acme.example` | `acme-directory` | `tenant-acme` |
 | `https://login.globex.example` | `globex-directory` | `tenant-globex` |
 
-Hệ thống có thể lựa chọn dùng external claims rồi map sang `tenant_id` nội bộ tại AS. Phần **mapping IdP ↔ tenant**, quy trình thêm/sửa trust, khóa ký, domain ownership và quyền admin phải được quản lý độc lập; không lấy một domain email làm bằng chứng đủ để được nhận vào tenant.
+The system can map external claims to an internal `tenant_id` at the AS. **IdP ↔ tenant mapping**, trust add/edit workflows, signing keys, domain ownership, and admin rights must be governed independently; never treat an email domain alone as sufficient proof to join a tenant.
 
-## 5. Luồng chọn tổ chức và cấp access token theo ngữ cảnh
+## 5. Flow for Selecting an Organization and Issuing a Context-Scoped Access Token
 
-Giả sử `user-42` là member của Acme và Globex. User chọn **Acme** trong giao diện:
+Suppose `user-42` is a member of Acme and Globex. The user selects **Acme** in the UI:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as Client / BFF
     participant AS as Authorization Server
     participant M as Membership store
     participant API as Invoice API
-    U->>C: Đăng nhập và chọn tenant-acme
-    C->>AS: Yêu cầu token trong ngữ cảnh tenant-acme
-    AS->>AS: Xác thực client/authorization grant theo luồng
-    AS->>M: User/client có được hoạt động ở tenant-acme?
-    M-->>AS: Membership, trạng thái, role trong tenant
-    AS-->>C: Access token đúng audience, tenant và scope
+    U->>C: Log in and select tenant-acme
+    C->>AS: Request token in tenant-acme context
+    AS->>AS: Authenticate client/authorization grant per flow
+    AS->>M: Are user/client allowed to operate in tenant-acme?
+    M-->>AS: Membership, status, and role in tenant
+    AS-->>C: Access token with right audience, tenant, and scope
     C->>API: GET /tenants/tenant-acme/invoices/123 + Bearer token
     API->>API: Verify token, scope, tenant match, resource ownership
-    API-->>C: 200 hoặc từ chối
+    API-->>C: 200 or deny
 ~~~
 
-Sơ đồ chỉ trình bày **logic chọn tenant và cấp token**, không quy định một tham số OAuth tiêu chuẩn tên `tenant_id`. Một nhà cung cấp có thể hỗ trợ organization parameter, token exchange, audience/resource parameter hoặc extension khác; **tên tham số, dữ liệu và cách cấp token phải theo tài liệu provider và chính sách hệ thống**.
+The diagram illustrates **the logic of tenant selection and token issuance**, not a mandate for a standard OAuth parameter named `tenant_id`. A provider might support an organization parameter, token exchange, audience/resource parameter, or another extension; **parameter names, data, and issuance mechanics must follow provider documentation and system policy**.
 
-### 5.1. Tại bước phát hành token cần kiểm tra gì?
+### 5.1. What Must Be Checked at Token Issuance?
 
-Authorization server hoặc thành phần có thẩm quyền phát hành token cần kiểm tra:
+The authorization server or authoritative token-issuing component must verify:
 
-1. **Principal/subject đã được xác thực hoặc grant hợp lệ**: user đăng nhập qua OP, hoặc service đã client-authenticate trong grant app-only.
-2. **Tenant đã được đăng ký**: tenant ID tồn tại, đang hoạt động, không bị xóa/tạm khóa.
-3. **Quan hệ user–tenant hoặc client–tenant**: membership còn hiệu lực, invite đã được chấp thuận nếu cần, hoặc service đã được tenant admin cấp quyền.
-4. **Quyền được cấp**: scope/grant, role được giới hạn trong tenant đang chọn; không nâng quyền theo yêu cầu client tự khai.
-5. **Audience và token type**: access token chỉ dành đúng API và loại tài nguyên.
-6. **Vòng đời**: `iat`, `nbf`, `exp`, cơ chế refresh/revocation và hạn của membership tương ứng.
+1. **Authenticated principal/subject or valid grant**: user logged in via OP, or service authenticated in an app-only grant.
+2. **Registered tenant**: tenant ID exists, is active, and is not deleted/suspended.
+3. **User–tenant or client–tenant relationship**: active membership, accepted invitation if required, or service authorized by a tenant admin.
+4. **Granted permissions**: scope/grant and roles are bounded to the selected tenant; never escalate permissions from self-declared client input.
+5. **Audience and token type**: access token is scoped strictly to the right API and resource type.
+6. **Lifecycle**: `iat`, `nbf`, `exp`, refresh/revocation mechanisms, and matching membership expiration.
 
-Một request chứa `tenant_id=tenant-acme` từ UI **chỉ thể hiện ý định chọn tenant**. AS phải xác minh ý định đó với nguồn thẩm quyền thay vì chép nguyên giá trị vào access token và ký.
+A request containing `tenant_id=tenant-acme` from the UI **only expresses intent to select a tenant**. The AS must verify that intent against an authoritative source instead of blindly copying and signing the value into the access token.
 
-### 5.2. Tại API cần kiểm tra gì?
+### 5.2. What Must Be Checked at the API?
 
-API phải tự bảo vệ resource boundary:
+The API must protect its own resource boundary:
 
 ~~~mermaid
 flowchart TD
-    R["Nhận Bearer access token + resource path"] --> V{"Token đúng issuer/audience,\nchữ ký hoặc introspection, còn hạn?"}
-    V -->|Không| E401["Từ chối 401"]
-    V -->|Có| C{"Scope và principal phù hợp?"}
-    C -->|Không| E403["Từ chối quyền"]
-    C -->|Có| T{"Tenant trong token\nkhớp tenant đích?"}
-    T -->|Không| E403
-    T -->|Có| O{"Tài nguyên thuộc tenant?\nMembership/quyền hiện tại hợp lệ?"}
-    O -->|Không| E403
-    O -->|Có| OK["Thực thi hành động"]
+    R["Receive Bearer access token + resource path"] --> V{"Token valid issuer/audience,\nsignature or introspection, unexpired?"}
+    V -->|No| E401["Reject 401"]
+    V -->|Yes| C{"Valid scope and principal?"}
+    C -->|No| E403["Deny access"]
+    C -->|Yes| T{"Tenant in token\nmatches target tenant?"}
+    T -->|No| E403
+    T -->|Yes| O{"Resource belongs to tenant?\nCurrent membership/permissions valid?"}
+    O -->|No| E403
+    O -->|Yes| OK["Execute action"]
 ~~~
 
-Trường hợp API che giấu việc tồn tại của tài nguyên, `404 Not Found` có thể được chọn cho một số lỗi quyền theo chính sách thay vì `403`. Điều quan trọng là **không trả dữ liệu sai tenant**; mã lỗi cụ thể phải phù hợp thiết kế API.
+When an API hides resource existence, `404 Not Found` may be chosen by policy for certain permission errors instead of `403`. What matters is **never returning wrong-tenant data**; exact error codes must match API design.
 
-## 6. Tenant claim phải được xác minh như thế nào?
+## 6. How Must a Tenant Claim Be Verified?
 
-### 6.1. Bước 1: xác minh token, không chỉ giải mã payload
+### 6.1. Step 1: Verify the Token, Not Just Decode the Payload
 
-Với JWT access token, resource server cần xác minh:
+For a JWT access token, the resource server must verify:
 
-- **Chữ ký và thuật toán cho phép** bằng khóa của issuer tin cậy; không tải JWKS tùy ý từ `jku`/`kid` chưa tin cậy trong token.
-- **`iss`** thuộc tập issuer được cấu hình và được phép phục vụ API/tenant tương ứng.
-- **`aud`** dành cho chính resource server; từ chối ID token có audience là OIDC client.
-- **`exp`**, `nbf` nếu có, yêu cầu thời gian khác; giới hạn clock skew hợp lý.
-- **Loại token và profile**: ví dụ JWT access token theo RFC 9068; không chấp nhận token dùng sai mục đích.
-- **Scope/permissions và principal type**: token app-only và token đại diện user có thể có chính sách khác nhau.
+- **Signature and allowed algorithms** using trusted issuer keys; never fetch JWKS from untrusted `jku`/`kid` in the token.
+- **`iss`** belongs to the configured issuers authorized to serve that API/tenant.
+- **`aud`** targets this exact resource server; reject ID tokens whose audience is an OIDC client.
+- **`exp`**, `nbf` if present, and other time rules; bound clock skew reasonably.
+- **Token type and profile**: e.g., JWT access token per RFC 9068; reject tokens used for the wrong purpose.
+- **Scope/permissions and principal type**: app-only tokens and user-delegated tokens may follow different policies.
 
-Với **opaque token**, API dùng introspection/lookup qua kênh tin cậy để xác định trạng thái `active`, issuer, audience, scope, principal và tenant metadata; cần thiết kế cache/revocation để không chấp nhận dữ liệu quyền quá cũ.
+For **opaque tokens**, the API uses introspection/lookup over a trusted channel to determine `active` status, issuer, audience, scope, principal, and tenant metadata; design caching/revocation so overly stale permission data is not accepted.
 
-**Khi token chưa được xác minh, mọi claim — kể cả `tenant_id` — là input không tin cậy.**
+**Before a token is verified, every claim — including `tenant_id` — is untrusted input.**
 
-### 6.2. Bước 2: chuẩn hóa tenant identity
+### 6.2. Step 2: Normalize Tenant Identity
 
-Một số issuer dùng `tenant_id`, số khác dùng `org_id`, `tid` hoặc URI tùy biến. API nên **chuẩn hóa** về một kiểu định danh nội bộ:
+Some issuers use `tenant_id`, while others use `org_id`, `tid`, or custom URIs. The API should **normalize** to one internal identifier format:
 
 ~~~text
 Trusted external issuer + external tenant identity
-    -> cấu hình mapping đã được kiểm soát
+    -> controlled mapping configuration
     -> internalTenantId = tenant-acme
 ~~~
 
-Tránh so sánh `tenant_name`, email domain hay `display_name` để phân quyền: những trường này có thể thay đổi, trùng nhau hoặc bị người dùng sửa. Định danh tenant nên là **ID ổn định, duy nhất trong phạm vi được xác định**; nếu ID chỉ duy nhất trong issuer, cần kết hợp issuer khi map.
+Avoid comparing `tenant_name`, email domain, or `display_name` for authorization: these fields can change, collide, or be edited by users. A tenant identifier should be a **stable ID unique within its defined scope**; if the ID is only unique per issuer, combine it with the issuer when mapping.
 
-Khi dùng custom claim, hãy quy định **namespace, kiểu, độ dài và phiên bản schema**. Ví dụ một nhà cung cấp có thể dùng tên claim URI để tránh va chạm; ứng dụng khác có thể dùng `tenant_id` nội bộ. Không nên mặc định hai claim trùng tên từ hai issuer mang cùng ý nghĩa.
+When using custom claims, specify **namespace, type, length, and schema version**. For example, one provider may use a URI claim name to avoid collisions, while another application uses internal `tenant_id`. Never assume two identically named claims from two issuers carry the same meaning.
 
-### 6.3. Bước 3: so quyền với tài nguyên thực tế
+### 6.3. Step 3: Compare Permissions Against the Actual Resource
 
-**Không chỉ so tenant trong URL với token.** Ví dụ request:
+**Do not only compare the tenant in the URL with the token.** Example request:
 
 ~~~http
 GET /tenants/tenant-acme/invoices/inv-123 HTTP/1.1
@@ -257,23 +257,23 @@ Host: api.example.com
 Authorization: Bearer <verified-access-token>
 ~~~
 
-API cần truy vấn có điều kiện tenant hoặc kiểm tra bản ghi:
+The API must query with a tenant filter or check the record:
 
 ~~~sql
--- Tham số :tenant_id và :invoice_id lấy từ ngữ cảnh đã xác minh
+-- Parameters :tenant_id and :invoice_id come from verified context
 SELECT invoice_id, tenant_id, status, total_amount
 FROM invoices
 WHERE tenant_id = :tenant_id
   AND invoice_id = :invoice_id;
 ~~~
 
-Nếu `inv-123` thuộc `tenant-globex`, query phải **không trả dữ liệu**, dù URL client tự điền `tenant-acme`. Việc dùng `WHERE invoice_id = :invoice_id` rồi tin `tenant_id` trong URL là một lỗi dễ dẫn đến **Broken Object Level Authorization (BOLA/IDOR)**.
+If `inv-123` belongs to `tenant-globex`, the query must **return no data**, even if the client put `tenant-acme` in the URL. Running `WHERE invoice_id = :invoice_id` and trusting `tenant_id` from the URL is a classic bug leading to **Broken Object Level Authorization (BOLA/IDOR)**.
 
-Nếu cơ sở dữ liệu hỗ trợ **row-level security (RLS)**, có thể dùng thêm như lớp bảo vệ, nhưng phải thiết lập tenant context của kết nối/transaction bằng dữ liệu server đã xác minh, tránh để session database bị tái sử dụng sai tenant trong connection pool.
+If the database supports **row-level security (RLS)**, it can be added as an extra layer of defense, provided the connection/transaction tenant context is set from verified server data and database sessions cannot leak across tenants in a connection pool.
 
-## 7. Ví dụ Java: kiểm tra tenant trong request
+## 7. Java Example: Checking Tenant in a Request
 
-Ví dụ dưới đây minh họa **logic phân quyền sau khi middleware đã xác minh access token**. `VerifiedAccessToken` không được tạo từ JSON payload chưa kiểm tra, cookie hoặc header `X-Tenant-Id` do client tự gửi.
+The example below illustrates **authorization logic after middleware has verified the access token**. `VerifiedAccessToken` must never be built from an unverified JSON payload, cookie, or client-supplied `X-Tenant-Id` header.
 
 ~~~java
 import java.time.Instant;
@@ -312,13 +312,13 @@ final class InvoicePolicy {
         MembershipStore membershipStore,
         Instant now
     ) {
-        // Chỉ nhận token từ middleware đã validate chữ ký/introspection,
-        // issuer, audience, token type và thời hạn.
+        // Only accept tokens from middleware that validated signature/introspection,
+        // issuer, audience, token type, and expiration.
         if (token == null || !token.expiresAt().isAfter(now)) {
             return AuthorizationDecision.UNAUTHORIZED;
         }
 
-        // Fail closed khi tenant context thiếu hoặc sai.
+        // Fail closed when tenant context is missing or mismatched.
         if (token.tenantId() == null ||
             !token.tenantId().equals(tenantFromPath)) {
             return AuthorizationDecision.FORBIDDEN;
@@ -328,19 +328,19 @@ final class InvoicePolicy {
             return AuthorizationDecision.FORBIDDEN;
         }
 
-        // Không cho đọc record của tenant khác, kể cả đoán được ID.
+        // Never read records from another tenant, even if ID is guessed.
         if (invoice == null || !invoice.tenantId().equals(token.tenantId())) {
             return AuthorizationDecision.NOT_FOUND;
         }
 
-        // Membership có thể thay đổi sau khi token được phát.
+        // Membership may change after the token was issued.
         if (!membershipStore.isActiveMember(
             token.subject(), token.tenantId())) {
             return AuthorizationDecision.FORBIDDEN;
         }
 
-        // Role có nghĩa trong tenant đang xét; quyền đọc
-        // toàn tenant khác quyền đọc hóa đơn do mình sở hữu.
+        // Role is meaningful within the active tenant; permission to read
+        // across the whole tenant differs from reading one's own invoices.
         boolean readAll = token.tenantRoles().contains("invoice-reader-all");
         boolean ownInvoice = invoice.ownerUserId().equals(token.subject());
         return (readAll || ownInvoice)
@@ -350,243 +350,243 @@ final class InvoicePolicy {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Đây là **mô hình policy đơn giản cho user-delegated access token**. Với app-only token (`client_credentials`), `sub` có thể là service principal; cần policy service-specific, không ép nó thành user.
-- Quyền `invoice-reader-all` phải do **issuer/nguồn quyền đáng tin** cấp trong phạm vi tenant; string trong ví dụ không phải role chuẩn OAuth.
-- Ứng dụng thực cần xác minh token trước khi tạo `VerifiedAccessToken`, xử lý null/data validation, tenant-scoped query, trạng thái invoice, tenant suspension, quyền delegated admin và transaction boundary.
-- Đối với dữ liệu rất nhạy cảm, membership/role đã bị thu hồi cần có **cơ chế kiểm tra hiện hành** hoặc access token rất ngắn kết hợp revocation theo policy.
+- This is a **simplified policy model for a user-delegated access token**. For app-only tokens (`client_credentials`), `sub` may be a service principal; apply service-specific policy rather than forcing it into a user model.
+- The `invoice-reader-all` privilege must be issued by a **trusted issuer/authority source** within the tenant scope; the string in this example is not a standard OAuth role.
+- Production applications must verify the token before creating `VerifiedAccessToken`, handle nulls/data validation, tenant-scoped queries, invoice state, tenant suspension, delegated admin rights, and transaction boundaries.
+- For highly sensitive data, revoked memberships/roles need a **live lookup mechanism** or very short-lived access tokens paired with policy-driven revocation.
 
-**Sai lầm cần tránh:** lấy tenant do client tự gửi làm quyền mặc định:
+**Mistake to avoid:** treating a client-supplied tenant as default authority:
 
 ~~~java
-// SAI: tenantId trong body/header không phải bằng chứng phân quyền.
+// WRONG: tenantId in body/header is not authorization evidence.
 String tenantId = request.getHeader("X-Tenant-Id");
-return invoiceRepository.findById(invoiceId); // Không giới hạn tenant!
+return invoiceRepository.findById(invoiceId); // Missing tenant filter!
 ~~~
 
-Client vẫn có thể gửi tenant để **chọn ngữ cảnh hoặc route**, nhưng API phải đối chiếu với credential đã xác minh và nguồn membership tin cậy.
+Clients can still send a tenant to **select context or route**, yet the API must cross-check against verified credentials and trusted membership sources.
 
-## 8. Chuyển tenant an toàn khi một user thuộc nhiều organization
+## 8. Safely Switching Tenants When a User Belongs to Multiple Organizations
 
-Giả sử `user-42` đang xem Acme rồi chọn Globex:
+Suppose `user-42` is viewing Acme and selects Globex:
 
-1. **Giao diện đổi lựa chọn**, ví dụ từ `tenant-acme` sang `tenant-globex`; thao tác này chưa chứng minh user được vào Globex.
-2. **Client yêu cầu token/ngữ cảnh mới** theo luồng được AS hỗ trợ; AS kiểm tra user có membership và quyền ở Globex.
-3. **Client nhận token phù hợp Globex**, lưu và gửi tới API đúng audience; hạn chế nhầm token do nhiều tab/request song song.
-4. **API xác minh Globex trong token**, scope/quyền của Globex và tenant sở hữu dữ liệu.
-5. **Giao diện xóa cache đúng phạm vi tenant** để tránh hiển thị nhầm dữ liệu Acme ở tab Globex.
+1. **UI updates selection**, e.g., from `tenant-acme` to `tenant-globex`; this action does not prove the user is allowed into Globex.
+2. **Client requests a new token/context** via an AS-supported flow; the AS verifies the user has membership and permissions in Globex.
+3. **Client receives a Globex-appropriate token**, stores it, and sends it to APIs with the right audience; avoid mixing tokens across parallel tabs/requests.
+4. **API verifies Globex in the token**, Globex scopes/permissions, and the data's owning tenant.
+5. **UI clears tenant-scoped caches** to prevent displaying Acme data on a Globex view.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước khi chuyển:
+Before switch:
   token-A: sub=user-42, tenant_id=tenant-acme, roles=[admin]
 
-Sau khi chuyển:
+After switch:
   token-B: sub=user-42, tenant_id=tenant-globex, roles=[viewer]
 
-Không hợp lệ:
-  dùng token-A để gọi /tenants/tenant-globex/...
-  và yêu cầu backend giữ role admin của Acme.
+Invalid:
+  using token-A to call /tenants/tenant-globex/...
+  and expecting the backend to retain Acme's admin role.
 ~~~
 
-### 8.1. Hai tab trình duyệt và request đang bay
+### 8.1. Two Browser Tabs and In-Flight Requests
 
-Một tab có thể giữ Acme, tab khác chọn Globex. Nếu ứng dụng dùng một biến global `currentTenant` nhưng token/cookie/session không gắn với tenant được xác minh, dễ tạo **race condition** hoặc áp sai dữ liệu. Cách xử lý phụ thuộc kiến trúc:
+One tab might stay on Acme while another selects Globex. If the app uses a global `currentTenant` variable without binding tokens/cookies/sessions to verified tenants, **race conditions** or cross-data contamination easily occur. Solutions depend on architecture:
 
-- Với **token một tenant**, mỗi request cần mang đúng token cho tenant của nó; client không lấy lựa chọn giao diện làm chứng cứ.
-- Với **BFF/session**, server giữ tenant context gắn với session hoặc request được kiểm chứng, tránh một tab đổi tenant làm tab khác vô tình có quyền khác.
-- Với **cache dữ liệu**, key nên gồm tenant ID đã xác minh, principal và thông tin phạm vi; xóa hoặc cách ly cache khi chuyển tenant.
+- With **single-tenant tokens**, every request must carry the exact token for its tenant; the client never treats UI selection as proof.
+- With **BFF/sessions**, the server ties tenant context to verified sessions or requests so switching in one tab does not silently alter another tab's privileges.
+- With **data caches**, cache keys should include the verified tenant ID, principal, and scope metadata; clear or isolate caches on tenant switch.
 
-### 8.2. Tenant selection khác tenant authorization
+### 8.2. Tenant Selection Differs from Tenant Authorization
 
-Một endpoint `POST /active-organization` có thể đổi lựa chọn giao diện, nhưng **chỉ được cập nhật session có quyền** sau khi kiểm tra membership. Nếu backend phát JWT mới, AS không được ký nguyên `org_id` từ request mà thiếu tra cứu quyền.
+A `POST /active-organization` endpoint may change UI selection, yet it **must only update an authorized session** after checking membership. If the backend mints a new JWT, the AS must never sign a raw `org_id` from the request without looking up permissions.
 
-Nếu user vừa bị loại khỏi Globex, một token cũ có thể còn tồn tại đến `exp`. Các thao tác rủi ro cao nên có kiểm tra membership/revocation hiện hành; không xem token đã ký là bằng chứng membership **không thể thay đổi**.
+If a user was just removed from Globex, an old token may still persist until `exp`. High-risk operations should enforce live membership/revocation checks; never treat a signed token as **immutable** proof of membership.
 
-## 9. App-only token và delegated user token
+## 9. App-Only Tokens and Delegated User Tokens
 
-OAuth 2.0 có thể cấp token trong bối cảnh **người dùng** hoặc **ứng dụng/dịch vụ**. Tenant claim cần được diễn giải theo principal type.
+OAuth 2.0 can issue tokens in a **user** context or an **application/service** context. Tenant claims must be interpreted according to principal type.
 
-| Bối cảnh | Principal và quyền | Kiểm tra tenant cần có |
-| --- | --- | --- |
-| **User-delegated** qua authorization code | User `sub`, client, scope, role/membership | User có active membership; API đối chiếu quyền user với resource của tenant |
-| **Client Credentials** | Service client `client_id`/service principal, scope app-only | Service được admin cấp quyền tới tenant nào; không mặc định có quyền mọi tenant |
-| **Token exchange / on-behalf-of** theo profile | Quyền ủy quyền có ngữ cảnh actor và user tùy thiết kế | Không mở rộng tenant/scope so với grant được chấp thuận; ràng buộc delegation |
-| **Admin toàn hệ thống** | Principal đặc quyền với policy riêng | Không biến một `roles=["admin"]` của tenant thành platform admin |
+| Context | Principal and Privileges | Required Tenant Checks |
+|---|---|---|
+| **User-delegated** via authorization code | User `sub`, client, scope, role/membership | User has active membership; API validates user permissions on tenant resources |
+| **Client Credentials** | Service client `client_id`/service principal, app-only scopes | Which tenants an admin authorized the service to access; never assume access to all tenants |
+| **Token exchange / on-behalf-of** per profile | Delegated permissions with actor and user context per design | Do not expand tenant/scope beyond the approved grant; enforce delegation constraints |
+| **Platform-wide admin** | Privileged principal with dedicated policy | Never turn a tenant's `roles=["admin"]` into a platform admin |
 
-Ví dụ ứng dụng backup `backup-service` được Acme cho đọc hóa đơn. Token có thể được cấp `tenant_id=tenant-acme`, `scope=invoices.export` và principal ứng dụng. API **không đòi có user `sub=user-42`**, nhưng vẫn phải xác minh client, grant, tenant và tài nguyên. Token của `backup-service` không được tự dùng để export Globex.
+For example, a `backup-service` application is authorized by Acme to read invoices. Its token may be issued with `tenant_id=tenant-acme`, `scope=invoices.export`, and an app principal. The API **does not require a user `sub=user-42`**, yet must still verify client, grant, tenant, and resource. `backup-service`'s token must never be accepted to export Globex.
 
-**Không tự suy ra token đại diện user chỉ vì claim `sub` tồn tại.** Trong một số profile/grant, `sub` có thể là client/service principal. API phải dựa vào token type, grant/profile và hợp đồng issuer, không dùng heuristic từ chuỗi `sub`.
+**Never infer a token represents a human user simply because a `sub` claim exists.** In some profiles/grants, `sub` can be a client/service principal. The API must rely on token type, grant/profile, and issuer contract rather than heuristics on the `sub` string.
 
-## 10. Những lỗ hổng liên quan tenant claim
+## 10. Vulnerabilities Related to Tenant Claims
 
-### 10.1. Sửa tenant trong JWT chưa xác minh
+### 10.1. Editing Tenant in an Unverified JWT
 
-Attacker decode JWT, sửa `tenant_id` từ `tenant-acme` thành `tenant-globex`, rồi encode lại. Nếu API chỉ decode payload, request có thể vượt ranh giới tenant.
+An attacker decodes a JWT, changes `tenant_id` from `tenant-acme` to `tenant-globex`, and re-encodes it. If the API only decodes payloads, requests can cross tenant boundaries.
 
-**Phòng tránh:** kiểm tra chữ ký, thuật toán, issuer, audience, thời hạn, token type trước khi tin bất kỳ claim nào. JWT ký **không mã hóa** dữ liệu; đọc được không đồng nghĩa sửa được hợp lệ.
+**Prevention:** verify signature, algorithms, issuer, audience, expiration, and token type before trusting any claim. Signed JWTs **do not encrypt** data; readability does not mean valid editability.
 
-### 10.2. Đặt niềm tin vào `X-Tenant-Id` hoặc URL
+### 10.2. Trusting `X-Tenant-Id` or URLs
 
-Client gửi `X-Tenant-Id: tenant-globex` cùng token có `tenant_id=tenant-acme`. API lấy header làm bộ lọc database mà không so với token.
+A client sends `X-Tenant-Id: tenant-globex` alongside a token carrying `tenant_id=tenant-acme`. The API uses the header as a database filter without comparing against the token.
 
-**Phòng tránh:** mọi tenant context do client gửi chỉ là **đích muốn truy cập**; quyền phải lấy từ token đã xác minh và nguồn membership. Query phải tenant-scoped.
+**Prevention:** any client-supplied tenant context is only the **intended access target**; authority must come from the verified token and membership source. Queries must be tenant-scoped.
 
-### 10.3. Global role bị dùng xuyên tenant
+### 10.3. Global Roles Applied Across Tenants
 
-User là `admin` tại Acme, `viewer` tại Globex. Token chứa `roles=["admin"]` nhưng không chỉ rõ role của tenant nào; API Globex tin role này và cho xóa hóa đơn.
+A user is `admin` in Acme and `viewer` in Globex. A token carries `roles=["admin"]` without specifying which tenant the role belongs to; the Globex API trusts the role and allows deleting invoices.
 
-**Phòng tránh:** roles/permissions phải gắn tenant scope hoặc nằm trong token dành cho đúng một tenant. Phân biệt platform role với tenant role.
+**Prevention:** roles/permissions must be tenant-scoped or reside inside a single-tenant token. Distinguish platform roles from tenant roles.
 
-### 10.4. Tin tenant của IdP như tenant dữ liệu SaaS
+### 10.4. Trusting an IdP Tenant as a SaaS Data Tenant
 
-Một issuer có `tid=directory-x`. API dùng giá trị này làm `tenant_id` nội bộ mà không kiểm tra mapping, dù một directory có nhiều workspace hoặc một SaaS tenant cho phép nhiều IdP.
+An issuer provides `tid=directory-x`. The API uses this value directly as an internal `tenant_id` without checking a mapping, even when one directory spans multiple workspaces or one SaaS tenant allows multiple IdPs.
 
-**Phòng tránh:** khai báo rõ mapping issuer/external org ↔ tenant nghiệp vụ. Tenant nội bộ phải được phân giải từ nguồn tin cậy do hệ thống quản trị.
+**Prevention:** explicitly declare mappings between issuer/external org and business tenant. Internal tenants must resolve from a system-governed trusted source.
 
-### 10.5. Đoán được ID tài nguyên xuyên tenant (BOLA)
+### 10.5. Guessing Resource IDs Across Tenants (BOLA)
 
-Token của Acme hợp lệ. User gọi `GET /invoices/inv-globex-123`; API chỉ kiểm tra `scope=invoices.read` rồi truy vấn bằng `invoice_id`.
+An Acme token is valid. A user calls `GET /invoices/inv-globex-123`; the API checks only `scope=invoices.read` and queries by `invoice_id`.
 
-**Phòng tránh:** kiểm tra ownership/tenant ngay tại truy vấn và policy. Dùng identifier UUID khó đoán **không thay thế** kiểm tra quyền.
+**Prevention:** enforce ownership/tenant checks directly in queries and policies. Using hard-to-guess UUID identifiers **does not replace** permission checks.
 
-### 10.6. Cache và search index bỏ tenant key
+### 10.6. Caches and Search Indexes Missing Tenant Keys
 
-Cache key chỉ là `invoice:123`, hoặc search query không có tenant filter. Hai khách hàng có ID tài nguyên trùng hoặc cache chia sẻ kết quả có thể nhận dữ liệu của nhau.
+A cache key is simply `invoice:123`, or a search query lacks a tenant filter. Two customers with colliding resource IDs or shared cache entries can receive each other's data.
 
-**Phòng tránh:** phân vùng cache/search, dùng key gồm tenant context đã xác minh, test cả cache hit, batch endpoint, export, report và background jobs.
+**Prevention:** partition caches/indexes, include verified tenant context in keys, and test cache hits, batch endpoints, exports, reports, and background jobs.
 
-### 10.7. Tenant membership thay đổi nhưng token vẫn còn hiệu lực
+### 10.7. Tenant Membership Changes While Token Remains Valid
 
-User bị xóa khỏi Acme lúc 10:00 nhưng JWT có `exp=11:00`. Nếu API chỉ kiểm tra chữ ký và claims cũ, user có thể vẫn đọc dữ liệu.
+A user is removed from Acme at 10:00 while their JWT has `exp=11:00`. If the API checks only signatures and stale claims, the user can continue reading data.
 
-**Phòng tránh:** hạn token ngắn, kiểm tra membership hiện hành cho thao tác nhạy cảm, token version/revocation hoặc opaque introspection theo chính sách. Logout hoặc thu hồi refresh token **không mặc nhiên vô hiệu hóa mọi access token JWT offline**.
+**Prevention:** keep token lifetimes short, check current membership for sensitive actions, or use token versions/revocation or opaque introspection per policy. Logging out or revoking a refresh token **does not automatically invalidate offline JWT access tokens**.
 
-### 10.8. Đưa mọi membership vào token rồi lộ thông tin
+### 10.8. Stuffing All Memberships into Tokens and Leaking Info
 
-Token chứa danh sách tất cả tổ chức mà user tham gia, bao gồm tên khách hàng nhạy cảm. JWT ký thường đọc được; token lớn còn gây lỗi giới hạn `Authorization` header.
+A token carries a list of every organization a user belongs to, including sensitive customer names. Signed JWTs are typically readable; large tokens also cause `Authorization` header size errors.
 
-**Phòng tránh:** chỉ phát context/claims tối thiểu, cân nhắc một tenant/token hoặc lookup phía server. Không nhét dữ liệu riêng tư vào JWT với giả định chữ ký giúp mã hóa.
+**Prevention:** issue minimal context/claims, consider one tenant per token or server-side lookups. Never pack private data into a JWT assuming signatures provide encryption.
 
-## 11. Vòng đời tenant claim, revocation và vận hành
+## 11. Tenant Claim Lifecycle, Revocation, and Operations
 
-Tenant context có thể trở nên không còn chính xác khi:
+Tenant context can become inaccurate when:
 
-- User bị xóa khỏi organization, bị đình chỉ hoặc giảm từ `admin` xuống `viewer`.
-- Organization bị vô hiệu hóa, chuyển chủ sở hữu, sáp nhập hoặc tách thành tenant khác.
-- Ứng dụng/service mất quyền `client_credentials` của một khách hàng.
-- Policy thay đổi, scope bị thu hẹp hoặc đối tượng bị chuyển sang tenant khác.
-- IdP hoặc khóa ký bị thay đổi, mapping external org ↔ internal tenant được cập nhật.
+- A user is removed from an organization, suspended, or downgraded from `admin` to `viewer`.
+- An organization is disabled, changes ownership, merges, or splits into another tenant.
+- An application/service loses its `client_credentials` authorization for a customer.
+- Policies change, scopes narrow, or an object is transferred to another tenant.
+- An IdP or signing key changes, or external org ↔ internal tenant mappings are updated.
 
-Nên thiết kế hai loại kiểm tra:
+Design two layers of checks:
 
-1. **Kiểm tra tại phát hành:** AS xác nhận membership, scope, audience và tenant khi phát token, giới hạn claims và thời hạn.
-2. **Kiểm tra tại sử dụng:** API xác minh token và quyền truy cập **tại thời điểm request** theo yêu cầu rủi ro, bao gồm tenant của resource và dữ liệu quyền hiện hành khi cần.
+1. **Checks at issuance:** AS verifies membership, scope, audience, and tenant when minting tokens, bounding claims and lifetimes.
+2. **Checks at usage:** API verifies token and access rights **at request time** per risk requirements, including the resource's tenant and live permission data when needed.
 
-Với token tự chứa JWT được xác minh offline, quyền đã nhúng có thể cũ đến `exp` trừ khi triển khai kiểm soát bổ sung. Với opaque token, introspection/lookup thường thuận lợi hơn cho thu hồi gần thời gian thực, nhưng **cache introspection** cũng có thể làm chậm hiệu lực thay đổi quyền. Không nên kết luận một mô hình luôn thu hồi tức thì nếu thực tế có cache.
+With offline-verified self-contained JWTs, embedded permissions can remain stale until `exp` unless supplemental controls are implemented. With opaque tokens, introspection/lookup generally favors near-real-time revocation, yet **introspection caching** can also delay permission changes. Never claim instant revocation if caching exists in practice.
 
-### 11.1. Refresh token và chuyển tenant
+### 11.1. Refresh Tokens and Switching Tenants
 
-Refresh token có thể đại diện grant rộng hơn hoặc chỉ một tenant, tùy AS. **Không tự suy ra** refresh token gắn với Acme có thể cấp access token Globex; điều này phải được kiểm soát theo grant, consent và membership. Khi đổi tenant, user có thể cần authorization flow mới, chọn organization qua extension provider, hoặc cơ chế trao đổi token chính thức.
+A refresh token may represent a broader grant or a single tenant, depending on the AS. **Do not assume** a refresh token tied to Acme can mint a Globex access token; this must be governed by grant, consent, and membership. When switching tenants, the user may need a new authorization flow, provider-specific organization selection, or a formal token exchange mechanism.
 
-Khi cấp access token mới, AS phải kiểm tra trạng thái quyền phù hợp; **việc refresh không tạo quyền tenant mới** chỉ nhờ client gửi `tenant_id` mong muốn.
+When minting a new access token, the AS must verify current permission state; **refreshing does not create new tenant privileges** merely because the client requested a desired `tenant_id`.
 
-### 11.2. Ghi log và quan sát lỗi
+### 11.2. Logging and Error Observability
 
-Trong audit log, có thể ghi **internal tenant ID đã xác minh**, issuer, principal/service ID đã chuẩn hóa, route, action, kết quả policy, correlation ID và thời điểm. Tránh ghi toàn bộ JWT, refresh token, client secret hoặc danh sách tổ chức nhạy cảm không cần thiết.
+In audit logs, record the **verified internal tenant ID**, issuer, normalized principal/service ID, route, action, policy decision, correlation ID, and timestamp. Avoid logging full JWTs, refresh tokens, client secrets, or unnecessary sensitive organization lists.
 
-Phân biệt các lỗi:
+Distinguish errors cleanly:
 
-| Tình huống | Hướng xử lý HTTP thường gặp |
-| --- | --- |
-| Token thiếu, sai chữ ký, hết hạn, sai `iss`/`aud` | `401 Unauthorized` theo cơ chế Bearer tương ứng |
-| Token hợp lệ nhưng thiếu scope hoặc membership | `403 Forbidden`; `insufficient_scope` khi lỗi scope theo RFC 6750 |
-| Tài nguyên thuộc tenant khác hoặc không tồn tại | `404 Not Found` khi muốn tránh lộ resource, hoặc `403` theo policy |
-| Tenant bị vô hiệu hóa | Từ chối theo policy ứng dụng; ghi audit để phân tích |
-| Không có thông tin tenant đáng tin nhưng endpoint yêu cầu | Fail closed: không tự chọn tenant mặc định với quyền rộng |
+| Scenario | Typical HTTP Handling |
+|---|---|
+| Missing token, invalid signature, expired, wrong `iss`/`aud` | `401 Unauthorized` per Bearer specification |
+| Valid token lacking required scope or membership | `403 Forbidden`; `insufficient_scope` for scope errors per RFC 6750 |
+| Resource belongs to another tenant or does not exist | `404 Not Found` to avoid disclosing existence, or `403` per policy |
+| Tenant is disabled | Deny per application policy; log audit event for investigation |
+| No trusted tenant info when endpoint requires it | Fail closed: never default to a broad-privilege tenant |
 
-## 12. Kiểm thử chống truy cập chéo tenant
+## 12. Testing Against Cross-Tenant Access
 
-Một bộ test phải bao gồm **đường thành công** và nhiều đường thất bại:
+A test suite must cover **happy paths** and numerous failure paths:
 
-| Tình huống | Kỳ vọng |
-| --- | --- |
-| User Acme có `invoices.read` truy cập invoice Acme được cấp quyền | Thành công |
-| User Acme dùng token Acme gọi URL Globex | Bị từ chối |
-| URL Acme nhưng `invoice_id` thực tế thuộc Globex | Không trả record Globex |
-| Token sai issuer nhưng ghi `tenant_id=tenant-acme` | Bị từ chối trước khi kiểm tra resource |
-| Token có chữ ký hợp lệ nhưng sai audience API | Bị từ chối |
-| ID token OIDC có `org_id` được gửi thay access token | Bị từ chối |
-| User admin Acme, viewer Globex cố sửa invoice Globex | Bị từ chối |
-| Header `X-Tenant-Id` khác tenant trong token | Bị từ chối hoặc yêu cầu chọn context đúng |
-| Client giả mạo `tenant_id` khi xin token | AS từ chối nếu không có membership/grant |
-| User bị xóa khỏi tenant sau khi phát token | Bị từ chối theo yêu cầu thu hồi/membership của policy |
-| Cache hit từ request tenant khác | Không lộ dữ liệu |
-| User chuyển tenant khi có nhiều tab | Không áp role/token/cache của tenant cũ vào tenant mới |
-| Service app-only được cấp Acme thử truy cập Globex | Bị từ chối |
-| Tenant ID trùng ở hai issuer khác nhau | Mapping theo issuer đúng, không nhầm tenant |
-| Token có danh sách memberships nhưng request chỉ một tenant | Chọn đúng membership, không gộp toàn bộ roles |
-| Quyền cần kiểm tra nhưng membership store lỗi | Không tự cho phép truy cập |
+| Scenario | Expected Outcome |
+|---|---|
+| Acme user with `invoices.read` accesses an authorized Acme invoice | Succeeds |
+| Acme user uses an Acme token against a Globex URL | Denied |
+| Acme URL, yet `invoice_id` actually belongs to Globex | Does not return the Globex record |
+| Token from wrong issuer claiming `tenant_id=tenant-acme` | Rejected before checking resources |
+| Token with valid signature but wrong API audience | Rejected |
+| OIDC ID token containing `org_id` sent instead of an access token | Rejected |
+| User who is Acme admin and Globex viewer attempts to edit a Globex invoice | Denied |
+| `X-Tenant-Id` header differs from tenant in token | Denied or requires selecting valid context |
+| Client spoofs `tenant_id` when requesting a token | AS rejects if no membership/grant exists |
+| User removed from tenant after token issuance | Denied per policy revocation/membership requirements |
+| Cache hit from another tenant's request | Zero data leakage |
+| User switches tenants across multiple browser tabs | Old tenant's roles/tokens/caches never leak into new tenant |
+| App-only service authorized for Acme attempts to access Globex | Denied |
+| Same tenant ID across two different issuers | Mapped per exact issuer, no tenant confusion |
+| Token carries list of memberships while request targets one tenant | Picks matching membership only, never merges all roles |
+| Permission check required while membership store fails | Never auto-allows access |
 
-Ngoài API đọc một bản ghi, hãy kiểm tra **batch endpoints, exports, search, reports, background tasks, WebSocket/subscriptions, file downloads, audit logs và storage URLs**. Các đường không đi qua controller chính rất dễ thiếu bộ lọc tenant.
+Beyond single-record read APIs, test **batch endpoints, exports, search, reports, background tasks, WebSockets/subscriptions, file downloads, audit logs, and storage URLs**. Paths bypassing the main controller frequently miss tenant filters.
 
-## 13. Tình huống phân tích
+## 13. Analysis Scenarios
 
-### Tình huống A: người dùng thuộc hai công ty
+### Scenario A: User Belonging to Two Companies
 
-`user-42` là `admin` ở Acme và `viewer` ở Globex. Sau khi chuyển giao diện sang Globex, client vẫn dùng access token cũ với `tenant_id=tenant-acme`.
+`user-42` is `admin` at Acme and `viewer` at Globex. After switching the UI to Globex, the client still sends the old access token with `tenant_id=tenant-acme`.
 
-**Phân tích:** UI không thay đổi quyền của token. API Globex phải từ chối; client cần token/ngữ cảnh mới được AS xác thực, và quyền áp dụng chỉ là `viewer` ở Globex.
+**Analysis:** UI changes do not alter token permissions. The Globex API must reject; the client needs a fresh AS-verified token/context, and effective privileges are only `viewer` in Globex.
 
-### Tình huống B: IdP trả `tid` của directory
+### Scenario B: IdP Returns Directory `tid`
 
-User đăng nhập qua IdP của đối tác. ID token có `tid=directory-123`; ứng dụng tự sử dụng `directory-123` làm tenant dữ liệu và tạo tài khoản quản trị.
+A user logs in through a partner's IdP. The ID token has `tid=directory-123`; the application uses `directory-123` directly as a data tenant and creates an admin account.
 
-**Phân tích:** lỗi trộn **IdP directory** và **tenant SaaS**. `tid` của nhà cung cấp phải được diễn giải theo tài liệu của issuer và mapping nội bộ; tạo quyền admin cần quy trình provisioning/approval riêng.
+**Analysis:** conflates **IdP directory** with **SaaS tenant**. A provider's `tid` must be interpreted via the issuer's documentation and internal mapping; granting admin privileges requires separate provisioning/approval controls.
 
-### Tình huống C: service backup dùng client credentials
+### Scenario C: Backup Service Using Client Credentials
 
-`backup-service` xin access token `client_credentials`, được cấp `scope=invoices.export` và `tenant_id=tenant-acme`. Service sửa URL sang Globex.
+`backup-service` requests a `client_credentials` access token and is granted `scope=invoices.export` and `tenant_id=tenant-acme`. The service changes the URL to Globex.
 
-**Phân tích:** API phải xác minh đúng tenant context, client/principal, scope và resource. Token app-only không tạo quyền xuyên tenant và không có nghĩa user bất kỳ đã đồng ý.
+**Analysis:** the API must verify tenant context, client/principal, scope, and resource. App-only tokens do not grant cross-tenant rights and do not imply any human user consented.
 
-### Tình huống D: JWT có tên tổ chức nhưng dữ liệu đã chuyển
+### Scenario D: JWT Has Organization Name, Yet Data Was Transferred
 
-Một invoice trước đây thuộc Acme, sau đó được chuyển theo quy trình nghiệp vụ sang Globex. Token JWT cũ vẫn mang `tenant_id=tenant-acme`.
+An invoice previously belonged to Acme and was later moved via a business workflow to Globex. An old JWT still carries `tenant_id=tenant-acme`.
 
-**Phân tích:** quyền truy cập phải dựa trên **owner tenant hiện tại** trong dữ liệu đã được quản trị, không dựa vào metadata cũ trong URL hoặc cached object. Việc chuyển tenant là thao tác nhạy cảm cần policy riêng, audit và kiểm soát nhất quán.
+**Analysis:** access decisions must rely on the **current owning tenant** in governed data, not stale metadata in URLs or cached objects. Tenant transfers are sensitive operations requiring explicit policy, auditing, and consistent controls.
 
-### Tình huống E: tối ưu token bằng cách bỏ tenant claim
+### Scenario E: Optimizing Token Size by Removing Tenant Claims
 
-Nhóm phát triển bỏ `tenant_id` để JWT ngắn hơn nhưng API mặc định mọi request thuộc `tenant-default`, còn endpoint quản trị tự tin vào header `X-Tenant-Id`.
+The team removes `tenant_id` to shorten JWTs, while the API defaults every request to `tenant-default` and admin endpoints trust the `X-Tenant-Id` header.
 
-**Phân tích:** đây là lỗi **mất ngữ cảnh phân quyền**. Có thể dùng opaque token hoặc tra membership ngoài token để giảm kích thước, nhưng API phải lấy tenant context từ nguồn đã xác minh, không từ dữ liệu client tự khai.
+**Analysis:** this is a **loss of authorization context** flaw. You can use opaque tokens or look up memberships outside the token to reduce size, yet the API must obtain tenant context from a verified source, never from self-declared client data.
 
-## 14. Checklist thiết kế tenant/organization claim
+## 14. Tenant/Organization Claim Design Checklist
 
-1. **Định nghĩa nghiệp vụ:** tenant, organization, workspace, IdP directory và membership có quan hệ thế nào?
-2. **Chuẩn hóa claim:** tên, kiểu dữ liệu, namespace, issuer, phiên bản và ngữ nghĩa của `tenant_id`/`org_id`; không mặc định là claim OIDC tiêu chuẩn.
-3. **Xác định principal:** user-delegated, client credentials hay delegation; role/scope chỉ đúng trong phạm vi nào?
-4. **Cấu hình tin cậy issuer:** xác minh chữ ký/introspection, `iss`, `aud`, loại token và hạn; quản lý per-tenant IdP mapping.
-5. **Xác minh khi phát token:** membership hoặc app grant hợp lệ; tenant còn hoạt động; quyền theo tenant không bị nâng từ input của client.
-6. **Giới hạn mỗi access token:** audience, scope, lifetime và tenant context phù hợp; tránh nhúng mọi membership nếu không thật sự cần.
-7. **Kiểm tra tại API:** token tenant khớp tenant đích; resource owner thực tế, tenant role, membership, tenant status và business policy đều đạt.
-8. **Cô lập dữ liệu:** tenant-scoped query/RLS, cache key, search index, batch, export, background jobs và storage.
-9. **Quản lý chuyển tenant:** lấy token/context đúng; không mang role, cache hoặc token tenant cũ sang request tenant mới.
-10. **Xử lý thu hồi:** user bị xóa khỏi org, đổi role, service mất grant, tenant bị khóa; kiểm tra nguy cơ token JWT còn hạn.
-11. **Bảo vệ credential:** HTTPS, không log token, phòng XSS/CSRF theo cách lưu token, giới hạn replay và tránh token quá lớn.
-12. **Kiểm thử đường âm:** tenant khác, object ID khác, role chéo tenant, issuer/audience sai, header giả, missing claim, cache leak và concurrency.
+1. **Define business semantics:** how do tenant, organization, workspace, IdP directory, and membership relate?
+2. **Standardize the claim:** name, data type, namespace, issuer, version, and semantics of `tenant_id`/`org_id`; do not assume it is a standard OIDC claim.
+3. **Identify principal type:** user-delegated, client credentials, or delegation; within what scope do roles/scopes apply?
+4. **Configure issuer trust:** verify signature/introspection, `iss`, `aud`, token type, and lifetime; manage per-tenant IdP mappings.
+5. **Verify at issuance:** valid membership or app grant; active tenant; tenant privileges never escalated from client input.
+6. **Bound each access token:** appropriate audience, scope, lifetime, and tenant context; avoid embedding every membership unless genuinely needed.
+7. **Verify at the API:** token tenant matches target tenant; actual resource owner, tenant role, membership, tenant status, and business policy all pass.
+8. **Isolate data:** tenant-scoped queries/RLS, cache keys, search indexes, batches, exports, background jobs, and storage.
+9. **Manage tenant switching:** obtain the right token/context; never carry old tenant roles, caches, or tokens into a new tenant request.
+10. **Handle revocation:** user removed from org, role changed, service grant revoked, tenant locked; evaluate unexpired JWT risks.
+11. **Protect credentials:** HTTPS, no token logging, XSS/CSRF protections matching storage mechanism, replay limits, and avoiding oversized tokens.
+12. **Test negative paths:** different tenant, different object ID, cross-tenant roles, wrong issuer/audience, forged headers, missing claims, cache leaks, and concurrency.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): các claim chuẩn `iss`, `sub`, `aud`, `exp`, và khả năng dùng private claims.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT, profile và validation dành cho resource server.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection cho opaque access token và metadata có thẩm quyền.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền bearer token, lỗi `invalid_token`, `insufficient_scope`.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, subject, issuer, audience, xác thực user và UserInfo.
-- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): lỗi phân quyền theo object ID trong API.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): yêu cầu bảo vệ token và thực hành bảo mật OAuth 2.0.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): standard claims `iss`, `sub`, `aud`, `exp`, and private claim usage.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access tokens, profiles, and resource server validation.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection for opaque access tokens and authoritative metadata.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): presenting bearer tokens, `invalid_token`, and `insufficient_scope` errors.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, subject, issuer, audience, user authentication, and UserInfo.
+- [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): object-ID authorization flaws in APIs.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): token protection requirements and OAuth 2.0 security practices.
 
-**Ghi nhớ:** `tenant_id` hoặc `org_id` trong token là **ngữ cảnh tenant/organization do issuer được tin cậy định nghĩa**, không phải chứng chỉ cho mọi quyền trong tổ chức. Resource server phải xác minh token, phân biệt danh tính user và client, đối chiếu **tenant trong token – tenant của request – tenant sở hữu tài nguyên**, rồi kiểm tra scope, role/membership và chính sách nghiệp vụ. Chính chuỗi kiểm tra này mới tạo ra ranh giới bảo mật cho ứng dụng đa tenant.
+**Key takeaway:** `tenant_id` or `org_id` in a token is **tenant/organization context defined by a trusted issuer**, not a blank check for all privileges in the organization. A resource server must verify the token, distinguish user and client identities, reconcile **tenant in token – tenant in request – resource owning tenant**, and then check scope, role/membership, and business policy. This verification chain is what creates a real security boundary for multi-tenant applications.

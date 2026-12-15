@@ -1,224 +1,224 @@
 # Command recording
 
-## 1. Command recording trong Network PAM
+## 1. Command recording in Network PAM
 
-Command recording là việc ghi nhận các lệnh hoặc thao tác quản trị đi qua một điểm quan sát. Trong Network PAM, mục tiêu là giúp tổ chức đối soát ai đã yêu cầu thao tác gì, trên thiết bị nào, trong phiên và phạm vi quyền nào.
+Command recording is the capture of administrative commands or operations passing through an observation point. In Network PAM, the goal is to help the organization reconcile who requested what operation, on which device, in which session, and within which privilege scope.
 
-Một bản ghi tốt cần hỗ trợ điều tra và kiểm toán mà không tự trở thành nguồn lộ credential. Nó cũng phải thể hiện đúng giới hạn: thấy người dùng gửi lệnh không đồng nghĩa thiết bị đã thực thi thành công, cấu hình đã được lưu hoặc lưu lượng đã thay đổi đúng ý định.
+A good recording must support investigation and audit without itself becoming a source of credential exposure. It must also accurately reflect its limits: seeing a user send a command does not mean the device executed it successfully, configuration was saved, or traffic changed as intended.
 
-Ví dụ, một kỹ sư được cấp phiên vào Edge-A để kiểm tra uplink. Hệ thống có thể thu:
+For example, an engineer is granted a session to Edge-A to inspect an uplink. The system may collect:
 
-- Danh tính cá nhân ở cổng PAM.
-- Định danh phiên truy cập.
-- Lệnh quan sát được.
-- Quyết định authorization.
-- Phản hồi từ thiết bị.
-- Bằng chứng trạng thái sau tác vụ.
-- Thời điểm kết thúc và tình trạng bản ghi.
+- Individual identity at the PAM portal.
+- Access session identifier.
+- Observed commands.
+- Authorization decisions.
+- Device responses.
+- Post-task state evidence.
+- Closure timestamp and recording health status.
 
-Những dữ liệu này có thể đến từ nhiều nguồn. Không nên gọi tất cả là “ghi lại đầy đủ lệnh” nếu mới có video terminal hoặc log đăng nhập.
+This data can come from multiple sources. Do not call all of it "complete command recording" if only terminal video or login logs exist.
 
-Sau bài học, bạn có thể thiết kế phạm vi recording, liên kết danh tính, bảo vệ pipeline thu thập và kiểm chứng độ đầy đủ của bằng chứng trong phạm vi đã công bố.
+After this lesson, you will be able to design recording scope, link identities, protect collection pipelines, and verify evidence completeness within stated scope.
 
-## 2. Phân biệt recording, accounting và authorization
+## 2. Distinguishing recording, accounting, and authorization
 
-| Khái niệm | Câu hỏi chính | Giới hạn |
+| Concept | Primary question | Limitation |
 |---|---|---|
-| Authentication log | Ai đã xác thực vào đâu? | Chưa cho biết thao tác tiếp theo |
-| Authorization record | Thao tác có được phép không? | Chưa chứng minh nó đã được thực hiện |
-| Command accounting | Thiết bị hoặc hệ thống báo hoạt động nào? | Phụ thuộc dữ liệu nguồn gửi và cấu hình |
-| Session recording | Luồng tương tác nào được điểm ghi nhìn thấy? | Không tự bao phủ mọi kênh và đường đi vòng |
-| Configuration audit | Trạng thái hoặc phần cấu hình nào đã đổi? | Cần liên kết thêm để quy trách nhiệm |
-| Operational verification | Hệ thống đang hoạt động ra sao? | Không tự thay lịch sử thao tác |
+| Authentication log | Who authenticated to where? | Does not show subsequent actions |
+| Authorization record | Was the operation permitted? | Does not prove it was executed |
+| Command accounting | Which activity did the device or system report? | Depends on source-sent data and configuration |
+| Session recording | Which interactive stream did the capture point observe? | Does not automatically cover all channels and bypass paths |
+| Configuration audit | Which state or config parts changed? | Needs extra linkage for accountability |
+| Operational verification | How is the system behaving? | Does not replace operational history |
 
-TACACS+ tách authentication, authorization và accounting; một triển khai có thể chưa dùng đầy đủ cả ba. Vì vậy, có xác thực tập trung chưa đủ để kết luận đã có accounting từng lệnh. [RFC 8907: TACACS+](https://www.rfc-editor.org/rfc/rfc8907.html).
+TACACS+ separates authentication, authorization, and accounting; a deployment may not use all three in full. Therefore, centralized authentication does not suffice to conclude per-command accounting is present. [RFC 8907: TACACS+](https://www.rfc-editor.org/rfc/rfc8907.html).
 
-Trong thiết kế PAM, nên dùng các nguồn bổ sung cho nhau:
+In PAM design, complementary sources should be used together:
 
 ~~~text
-Yêu cầu và phê duyệt
-    -> Phiên của người dùng
-    -> Quyết định quyền
-    -> Lệnh hoặc operation được quan sát
-    -> Phản hồi và kết quả
-    -> Trạng thái cấu hình liên quan
-    -> Kết thúc phiên và chất lượng bằng chứng
+Request and approval
+    -> User session
+    -> Privilege decision
+    -> Observed command or operation
+    -> Response and outcome
+    -> Related configuration state
+    -> Session termination and evidence quality
 ~~~
 
-Chuỗi này mô tả các câu hỏi cần trả lời. Không có nghĩa mọi giao thức tự cung cấp đủ tất cả dữ liệu.
+This chain describes the questions to answer. It does not mean every protocol automatically provides all of this data.
 
-## 3. Ghi ở đâu quyết định nhìn thấy gì
+## 3. Where you record determines what you see
 
-### 3.1. Tại PAM hoặc bastion
+### 3.1. At PAM or the bastion
 
-Một gateway có thể quan sát phiên mà nó thực sự xử lý. Nếu chỉ chuyển tiếp một kênh mã hóa mà không thấy nội dung, nó không tự có câu lệnh rõ để ghi.
+A gateway can observe sessions it actually terminates or processes. If it only forwards an encrypted channel without inspecting content, it does not naturally have plaintext commands to record.
 
-Cần xác định:
+Determine:
 
-- Gateway kết thúc giao thức ở đâu?
-- Có nhìn thấy input, output hay chỉ metadata kết nối?
-- Có biết danh tính backend trên thiết bị không?
-- Có nhìn thấy mọi channel của connection không?
-- Người dùng có thể mở một kênh không đi qua recorder không?
+- Where does the gateway terminate the protocol?
+- Can it see input, output, or only connection metadata?
+- Does it know the backend identity on the device?
+- Does it see every channel of the connection?
+- Can the user open a channel that bypasses the recorder?
 
-### 3.2. Tại thiết bị
+### 3.2. At the device
 
-Thiết bị có thể ghi các hoạt động theo facility, severity và cấu hình riêng.
+Devices can log activity by facility, severity, and dedicated configuration.
 
-Ví dụ, tài liệu Junos phân biệt mức ghi interactive-commands: info bao phủ lệnh CLI ở chế độ vận hành và cấu hình, trong khi notice tập trung hơn vào rollback và commit. Không dùng tên file log để suy ra phạm vi thu thập. [Juniper: Check the Commands That Users Are Entering](https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/concept/users-commands-entered-checking.html).
+For example, Junos documentation distinguishes `interactive-commands` logging levels: `info` covers CLI commands in operational and configuration modes, whereas `notice` focuses more on rollback and commit. Do not infer collection scope from log file names. [Juniper: Check the Commands That Users Are Entering](https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/concept/users-commands-entered-checking.html).
 
-Đây là ví dụ của một nền tảng, không phải cú pháp hay hành vi chung cho mọi thiết bị.
+This is an example of one platform, not universal syntax or behavior for every device.
 
-### 3.3. Tại AAA
+### 3.3. At AAA
 
-Accounting do thiết bị gửi có thể bổ sung định danh người dùng, tác vụ và thông tin phiên. Cần kiểm tra khi nào sự kiện được tạo và những trường nào thực sự có.
+Accounting sent by the device can add user identifiers, tasks, and session metadata. Verify when events are generated and which fields are actually populated.
 
-Không mặc định một định danh giao thức AAA trùng một-một với phiên con người ở PAM. Bản ánh xạ phải được hiểu và kiểm chứng.
+Do not assume an AAA protocol identifier maps one-to-one with a human session in PAM. The mapping must be understood and verified.
 
-### 3.4. Tại controller hoặc automation
+### 3.4. At controllers or automation
 
-Một controller có thể gửi thay đổi tới nhiều thiết bị bằng một danh tính máy. Khi đó cần nối:
+A controller can push changes to many devices under one machine identity. In that case, correlate:
 
-- Người hoặc hệ thống yêu cầu.
-- Revision cấu hình hoặc mã.
-- Job thực thi.
-- Danh tính automation.
-- Thiết bị đích.
-- Request và kết quả tại từng thiết bị.
+- Requesting user or system.
+- Configuration or code revision.
+- Execution job.
+- Automation identity.
+- Target devices.
+- Requests and per-device results.
 
-Chỉ ghi tài khoản máy trên thiết bị chưa đủ để biết ai đã phê duyệt hoặc thay nguồn cấu hình.
+Recording only the machine account on the device is not enough to know who approved or altered the configuration source.
 
-## 4. Xác định phạm vi kênh trước khi công bố coverage
+## 4. Define channel scope before claiming coverage
 
-Một tổ chức cần một ma trận các đường quản trị:
+An organization needs a matrix of management paths:
 
-| Kênh | Nguồn recording cần xem xét |
+| Channel | Recording sources to consider |
 |---|---|
-| SSH tương tác | Recorder nhìn thấy phiên và log thiết bị |
-| SSH chạy một lệnh không tương tác | Metadata request, lệnh thực thi và nguồn kết quả |
-| Shell bên trong hệ điều hành thiết bị | Cơ chế shell audit riêng nếu có |
-| Console vật lý hoặc console server | Mapping cổng, người dùng và thao tác tại thiết bị |
-| Giao diện web | Request hoặc action log, danh tính và kết quả |
-| NETCONF hoặc RESTCONF | Operation, đích dữ liệu và kết quả được hỗ trợ |
-| Controller hoặc API tự động | Job, phiên bản thay đổi và bằng chứng từng đích |
-| Kênh khẩn cấp | Cơ chế bằng chứng riêng và đối soát sau sự kiện |
+| Interactive SSH | Recorder observing session and device logs |
+| Non-interactive single-command SSH | Request metadata, executed command, and outcome source |
+| Shell inside device OS | Dedicated shell audit mechanism if available |
+| Physical console or console server | Port mapping, user, and device-side activity |
+| Web interface | Request or action logs, identity, and outcome |
+| NETCONF or RESTCONF | Supported operations, data targets, and outcomes |
+| Controller or automated API | Job, change revision, and per-target evidence |
+| Emergency channel | Dedicated evidence mechanism and post-incident reconciliation |
 
-SSH có các request shell, exec và subsystem. Do đó, một recorder chỉ được thử với terminal tương tác chưa chứng minh đã bao phủ mọi cách sử dụng SSH. [RFC 4254: SSH Connection Protocol](https://www.rfc-editor.org/rfc/rfc4254.html).
+SSH defines `shell`, `exec`, and `subsystem` requests. Thus, a recorder tested only with interactive terminals has not proved coverage of all SSH usage modes. [RFC 4254: SSH Connection Protocol](https://www.rfc-editor.org/rfc/rfc4254.html).
 
-Một số nền tảng cũng có cấu hình riêng cho logging shell. Ví dụ, Junos có statement dành cho lệnh shell với giới hạn hỗ trợ theo phiên bản; không suy rằng bật log CLI tự đồng nghĩa ghi được mọi lệnh trong shell. [Juniper: Shell Logging](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/shell-edit-system-syslog.html).
+Some platforms also have separate settings for shell logging. For example, Junos provides a statement for shell commands with version-specific support limits; do not assume enabling CLI logging automatically records every shell command. [Juniper: Shell Logging](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/shell-edit-system-syslog.html).
 
-### Coverage phải gắn với đối tượng cụ thể
+### Coverage must attach to concrete targets
 
-Một kết luận có thể kiểm chứng:
+A verifiable conclusion:
 
-> Các phiên CLI tương tác qua gateway G tới nhóm thiết bị lab được ghi input và output theo cấu hình R; API quản trị được thu bằng nguồn riêng; console khẩn cấp có quy trình đối soát riêng.
+> Interactive CLI sessions via gateway G to the lab device group have input and output recorded per config R; management APIs are collected via a separate source; emergency console has a separate reconciliation procedure.
 
-Một kết luận quá rộng:
+An overly broad conclusion:
 
-> Mọi thao tác quản trị đều đã được ghi đầy đủ.
+> All administrative actions are completely recorded.
 
-Nếu một đường chưa được bao phủ, hãy ghi nhận khoảng trống và chủ sở hữu xử lý. Không loại nó khỏi inventory chỉ vì chưa có cơ chế thu thập.
+If a path is uncovered, document the gap and an accountable owner. Do not drop it from the inventory merely because no collection mechanism exists yet.
 
-## 5. Phân biệt phím gõ, lệnh được gửi và tác động
+## 5. Distinguishing keystrokes, sent commands, and impact
 
-Một terminal là một luồng tương tác, không phải danh sách statement có cấu trúc hoàn hảo.
+A terminal is an interactive byte stream, not a clean list of structured statements.
 
-Người dùng có thể:
+Users can:
 
-- Gõ rồi xóa trước khi gửi.
-- Dùng lịch sử hoặc auto-complete.
-- Dán nhiều dòng.
-- Chuyển chế độ cấu hình.
-- Nhập tham số qua prompt.
-- Dùng lệnh rút gọn.
-- Nhận output phân trang.
-- Gọi script hoặc cơ chế thực thi khác.
+- Type and backspace before sending.
+- Use history or auto-complete.
+- Paste multiple lines.
+- Switch configuration modes.
+- Enter parameters at prompts.
+- Use abbreviated commands.
+- Receive paginated output.
+- Invoke scripts or other execution mechanisms.
 
-Nếu parser của recorder ghép sai luồng input, câu lệnh được trích xuất có thể khác thao tác mà thiết bị nhận.
+If the recorder's parser reconstructs the input stream incorrectly, the extracted command may differ from the operation the device actually received.
 
-### Các mức quan sát nên tách rõ
+### Observation levels should be separated cleanly
 
 ~~~text
 INPUT_OBSERVED
-    Dữ liệu tương tác đã được điểm ghi nhìn thấy.
+    Interactive data seen by the recording point.
 
 COMMAND_EXTRACTED
-    Bộ phân tích tạo biểu diễn lệnh từ dữ liệu quan sát.
+    Parser produced a command representation from observed data.
 
 AUTHORIZATION_OBSERVED
-    Có nguồn bằng chứng về quyết định quyền.
+    Evidence source exists for privilege decision.
 
 DEVICE_RESPONSE_OBSERVED
-    Có phản hồi từ thiết bị.
+    Response received from the device.
 
 EFFECT_VERIFIED
-    Trạng thái liên quan đã được kiểm chứng bằng nguồn phù hợp.
+    Relevant state verified via an appropriate source.
 ~~~
 
-Đây là các nhãn thiết kế minh họa, không phải trạng thái chuẩn của một sản phẩm.
+These are illustrative design labels, not standard states of a product.
 
-Không tự chuyển DEVICE_RESPONSE_OBSERVED thành EFFECT_VERIFIED chỉ vì không thấy dòng lỗi. Một phản hồi có thể chưa nói đầy đủ về trạng thái lưu cấu hình hoặc hoạt động mạng.
+Do not automatically promote `DEVICE_RESPONSE_OBSERVED` to `EFFECT_VERIFIED` merely because no error line was seen. A response may not fully state saved configuration or network behavior.
 
-### Ngữ cảnh phải đi cùng lệnh
+### Context must accompany commands
 
-Cùng một lệnh ngắn có thể mang ý nghĩa khác khi người dùng đang chọn một interface hoặc một nhánh cấu hình khác.
+The same short command can mean different things when the user has selected a different interface or configuration branch.
 
-Nếu chỉ lưu chuỗi cuối cùng mà bỏ mất ngữ cảnh, người điều tra có thể hiểu sai tài nguyên bị tác động.
+Storing only the final string while dropping context can cause investigators to misidentify the affected resource.
 
-Cần ghi hoặc đối soát:
+Record or reconcile:
 
-- Chế độ thao tác.
-- Tài nguyên đang chọn nếu có thể xác định.
-- Role hiệu lực.
-- Các bước chuyển ngữ cảnh.
-- Nguồn suy ra và mức chắc chắn.
+- Operational mode.
+- Currently selected resource if determinable.
+- Effective role.
+- Context-switching steps.
+- Inference source and confidence level.
 
-Khi không xác định được, dùng giá trị unknown hoặc trạng thái chưa đủ bằng chứng, không bịa một ngữ cảnh để hoàn thiện báo cáo.
+When indeterminable, use `unknown` or insufficient-evidence states rather than fabricating context to make a report look complete.
 
-## 6. Liên kết danh tính từ người dùng tới thiết bị
+## 6. Linking identities from user to device
 
-Một bản ghi có chuỗi username chưa chắc chứng minh được cá nhân.
+A log containing a username string does not necessarily prove the individual.
 
-Cần phân biệt:
+Distinguish:
 
-1. Danh tính xác thực tại cổng PAM.
-2. Danh tính thiết bị nhận khi đăng nhập.
-3. Role hoặc ngữ cảnh quyền khi thực thi.
-4. Danh tính máy nếu đi qua automation.
-5. Người yêu cầu và người phê duyệt thay đổi.
+1. Identity authenticated at the PAM portal.
+2. Identity received by the device upon login.
+3. Role or privilege context during execution.
+4. Machine identity if traversing automation.
+5. Change requester and approver.
 
-### Tài khoản dùng chung
+### Shared accounts
 
-Nếu nhiều người dùng cùng backend account, log thiết bị có thể chỉ thấy một tên.
+If multiple people share a backend account, device logs may show only one name.
 
-PAM có thể bổ sung mapping phiên, nhưng cần kiểm chứng:
+PAM can add session mapping, but verify:
 
-- Credential có được dùng trực tiếp ngoài PAM không?
-- Có nhiều phiên đồng thời dưới cùng tài khoản không?
-- Định danh phiên ở hai phía được nối thế nào?
-- Gateway có giữ độc quyền hoặc ngữ cảnh đủ để phân biệt không?
-- Có thể sửa metadata để giả mapping không?
-- Console và đường khẩn cấp có dùng cùng credential không?
+- Can the credential be used directly outside PAM?
+- Are concurrent sessions allowed under the same account?
+- How are session identifiers joined on both sides?
+- Does the gateway preserve exclusivity or enough context to distinguish users?
+- Can metadata be altered to spoof mapping?
+- Do console and emergency paths share the same credential?
 
-Không gọi backend account chia sẻ là danh tính cá nhân chỉ vì giao diện PAM có tên người.
+Do not call a shared backend account an individual identity merely because the PAM UI displays a person's name.
 
-### Không tin dữ liệu do người dùng tự khai
+### Do not trust user-supplied metadata
 
-Tên client, nhãn phiên hoặc mã yêu cầu người dùng nhập có ích để tìm kiếm nhưng không tự là bằng chứng danh tính hay phê duyệt.
+Client names, session labels, or ticket IDs typed by users are useful for searching, yet do not prove identity or approval.
 
-Mã tác vụ phải đối chiếu được hồ sơ hợp lệ. Một người không nên có khả năng tự ghi “approved” vào metadata rồi biến nó thành quyết định quyền.
+Task IDs must reconcile against authoritative records. A user must not be able to type "approved" into metadata and turn it into an authorization decision.
 
-### Định danh bền vững và thời gian
+### Stable identifiers and timestamps
 
-Địa chỉ IP có thể được dùng chung qua proxy hoặc NAT. Một PID hay session number có thể chỉ có ý nghĩa trong phạm vi một thiết bị và khoảng thời gian.
+IP addresses may be shared behind proxies or NAT. A PID or session number may only be meaningful on one device over a limited interval.
 
-Nên có mã phiên logic, định danh tài nguyên, thông tin nguồn và mốc thời gian đủ để đối soát. Không chỉ dựa vào việc hai sự kiện xảy ra gần nhau để quy một lệnh cho một người.
+Include logical session IDs, resource identifiers, source details, and timestamps sufficient for reconciliation. Do not rely solely on temporal proximity to attribute a command to a person.
 
-## 7. Mô hình sự kiện có cấu trúc
+## 7. Structured event model
 
-Một bản ghi có cấu trúc giúp tách sự kiện khỏi văn bản hiển thị.
+A structured record separates events from display text.
 
-Ví dụ sau dùng dữ liệu giả và tên thao tác mô tả, không phải log thật hoặc cú pháp lệnh của một hãng:
+The following example uses synthetic data and descriptive operation names, not real logs or vendor command syntax:
 
 ~~~json
 {
@@ -246,8 +246,8 @@ Ví dụ sau dùng dữ liệu giả và tên thao tác mô tả, không phải 
     "effect_verified": false
   },
   "timestamps": {
-    "source_time": "<timestamp có múi giờ nếu có>",
-    "collector_received_time": "<timestamp có múi giờ>"
+    "source_time": "<timestamp with timezone if available>",
+    "collector_received_time": "<timestamp with timezone>"
   },
   "redaction": {
     "policy_revision": "REDACT-EX-006",
@@ -256,426 +256,426 @@ Ví dụ sau dùng dữ liệu giả và tên thao tác mô tả, không phải 
 }
 ~~~
 
-### Ý nghĩa của những trường quan trọng
+### Meaning of key fields
 
-- event_id giúp xử lý trùng và tham chiếu bằng chứng.
-- source_stream_id cùng sequence hỗ trợ phát hiện bất thường trong một luồng.
-- logical_session_id nối dữ liệu từ cổng tới các nguồn khác.
-- text_kind cho biết đây là chuỗi gốc hay chuỗi được chuẩn hóa.
-- parser_revision cho phép hiểu cách trích xuất lệnh.
-- evidence tách điều được nhìn thấy khỏi điều chưa xác minh.
-- redaction mô tả cách dữ liệu nhạy cảm đã được xử lý.
+- `event_id` supports deduplication and evidence referencing.
+- `source_stream_id` with `sequence` helps detect gaps or anomalies within a stream.
+- `logical_session_id` joins gateway data with other sources.
+- `text_kind` indicates whether this is the raw string or a normalized form.
+- `parser_revision` lets reviewers understand how commands were extracted.
+- `evidence` separates what was observed from what remains unverified.
+- `redaction` describes how sensitive data was handled.
 
-Một sequence do collector tự gán chỉ đếm sự kiện đã nhận. Nó không phát hiện được những sự kiện nguồn chưa từng gửi nếu không có thêm cơ chế đối chiếu.
+A sequence assigned by the collector itself only counts received events. It cannot detect source events that were never sent without an additional reconciliation mechanism.
 
-Không mặc định một schema đầy đủ là bằng chứng nguồn dữ liệu đầy đủ.
+Do not assume a rich schema proves complete data sourcing.
 
-## 8. Pipeline thu thập và các điểm có thể mất dữ liệu
+## 8. Collection pipeline and potential data-loss points
 
 ~~~mermaid
 flowchart LR
-    A[Thiết bị hoặc recorder] --> B[Hàng đợi hoặc buffer]
-    B --> C[Kênh vận chuyển được bảo vệ]
+    A[Device or recorder] --> B[Queue or buffer]
+    B --> C[Protected transport channel]
     C --> D[Collector]
-    D --> E[Parser và chuẩn hóa]
-    E --> F[Lưu trữ bằng chứng]
-    F --> G[Tìm kiếm và xem lại]
-    H[Kiểm tra sức khỏe và chất lượng] --> B
+    D --> E[Parser and normalization]
+    E --> F[Evidence storage]
+    F --> G[Search and review]
+    H[Health and quality checks] --> B
     H --> D
     H --> F
 ~~~
 
-Mỗi bước có lỗi riêng:
+Each stage has failure modes:
 
-| Điểm | Ví dụ rủi ro |
+| Point | Risk example |
 |---|---|
-| Nguồn | Facility hoặc severity chưa thu tác vụ cần thiết |
-| Buffer | Đầy hàng đợi hoặc mất khi khởi động lại |
-| Transport | Gián đoạn, gửi trùng, nguồn giả hoặc dữ liệu bị sửa |
-| Collector | Chấp nhận request nhưng chưa lưu bền vững |
-| Parser | Sai encoding, mất ngữ cảnh hoặc loại nhầm dữ liệu |
-| Lưu trữ | Sai quyền truy cập, mất dữ liệu hoặc thay đổi ngoài thẩm quyền |
-| Index | Tìm kiếm không thấy dù bản gốc còn tồn tại |
-| Viewer | Hiển thị sai thứ tự hoặc xử lý nội dung không an toàn |
+| Source | Facility or severity not capturing needed operations |
+| Buffer | Queue full or lost on reboot |
+| Transport | Outage, duplicate delivery, spoofed source, or tampered data |
+| Collector | Accepts request without durable persistence |
+| Parser | Wrong encoding, lost context, or misdropped data |
+| Storage | Improper access rights, data loss, or unauthorized modification |
+| Index | Search misses records even though raw files exist |
+| Viewer | Out-of-order rendering or unsafe content handling |
 
-Kết nối TCP còn sống không chứng minh mọi sự kiện đã được lưu bền vững. Một HTTP response thành công cũng cần được hiểu: nó xác nhận nhận vào bộ nhớ, ghi hàng đợi hay hoàn tất lưu trữ?
+An open TCP connection does not prove every event was durably stored. A successful HTTP response must also be understood: does it confirm memory receipt, queuing, or durable storage completion?
 
-### Trạng thái chất lượng cần được giữ
+### Quality state must be preserved
 
-Một phiên có thể được đánh dấu:
+A session may be tagged:
 
-- Recording đang hoạt động.
-- Recording có khoảng trống.
-- Nguồn ghi bị gián đoạn.
-- Parser chưa hiểu một phần nội dung.
-- Đã nhận bản kết thúc nhưng chưa đối soát đủ.
-- Đã kiểm chứng trong phạm vi thu thập.
+- Recording active.
+- Recording has gaps.
+- Recording source interrupted.
+- Parser failed to understand part of content.
+- Termination record received but not fully reconciled.
+- Verified within collection scope.
 
-Không im lặng bỏ phần lỗi rồi xuất một timeline trông hoàn chỉnh.
+Do not silently drop failed segments and present a timeline that looks complete.
 
-## 9. Bảo vệ truyền dẫn và nguồn sự kiện
+## 9. Protecting transport and event sources
 
-Syslog có định dạng gồm các trường header và dữ liệu có cấu trúc, nhưng định dạng thông điệp không tự xác thực nguồn phát. [RFC 5424: The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424.html).
+Syslog defines header fields and structured data, yet the message format itself does not authenticate the sender. [RFC 5424: The Syslog Protocol](https://www.rfc-editor.org/rfc/rfc5424.html).
 
-Cần bảo vệ:
+Protect:
 
-- Nguồn nào được phép gửi.
-- Collector nào được nguồn tin cậy.
-- Danh tính và trust của hai đầu theo cơ chế sử dụng.
-- Đường truyền và khả năng phát hiện lỗi.
-- Credential thiết bị dùng để gửi.
-- Chính sách làm mới certificate hoặc key.
+- Which sources may send.
+- Which collectors sources trust.
+- Identities and trust on both ends per mechanism used.
+- Transport path and fault detection.
+- Device credentials used for sending.
+- Certificate or key renewal policies.
 
-RFC 5425 định nghĩa syslog qua TLS. Khi sử dụng, phải kiểm tra cấu hình xác thực và trust thực tế, không chỉ xác nhận cổng TLS đang mở. [RFC 5425: TLS Transport Mapping for Syslog](https://www.rfc-editor.org/rfc/rfc5425.html).
+RFC 5425 defines syslog over TLS. When used, verify actual authentication and trust configuration rather than merely checking that the TLS port is open. [RFC 5425: TLS Transport Mapping for Syslog](https://www.rfc-editor.org/rfc/rfc5425.html).
 
-Với dữ liệu AAA, cũng cần biết đường thiết bị–AAA có được bảo vệ không. RFC 9887 bổ sung TACACS+ qua TLS 1.3; việc dùng phụ thuộc khả năng và cấu hình của cả hai phía. [RFC 9887: TACACS+ over TLS 1.3](https://www.rfc-editor.org/rfc/rfc9887.html).
+For AAA data, also determine whether the device-to-AAA path is protected. RFC 9887 adds TACACS+ over TLS 1.3; usage depends on capabilities and configuration on both sides. [RFC 9887: TACACS+ over TLS 1.3](https://www.rfc-editor.org/rfc/rfc9887.html).
 
-Các cơ chế truyền dẫn không tự chứng minh lệnh đã được thực thi. Chúng bảo vệ một chặng trao đổi; vẫn cần tin cậy nguồn tạo sự kiện và kiểm chứng kết quả khi mục tiêu yêu cầu.
+Transport mechanisms do not prove commands executed. They protect one exchange leg; you still must trust the event-generating source and verify outcomes when required.
 
-## 10. Che bí mật trước khi bản ghi trở thành kho credential
+## 10. Redacting secrets before recordings become a credential store
 
-Command recording có thể thu cả thông tin nhạy cảm trong input lẫn output:
+Command recording can capture sensitive data in both inputs and outputs:
 
-- Mật khẩu nhập qua tham số.
-- Shared secret AAA.
-- Token trong URL hoặc header.
-- Private key hoặc dữ liệu certificate liên quan.
-- Nội dung cấu hình.
-- Thông tin topology và địa chỉ nội bộ.
-- Dữ liệu từ các lệnh xuất trạng thái hoặc chẩn đoán.
+- Passwords entered via arguments.
+- AAA shared secrets.
+- Tokens in URLs or headers.
+- Private keys or related certificate data.
+- Configuration content.
+- Topology and internal addressing information.
+- Output from state-export or diagnostic commands.
 
-RFC 8907 ghi nhận sự khác biệt về độ chi tiết accounting và nguy cơ một số triển khai đưa mật khẩu hoặc khóa vào log. Vì vậy, không giả định nguồn đã tự che mọi bí mật. [RFC 8907: Accounting Security](https://www.rfc-editor.org/rfc/rfc8907.html#section-10.4).
+RFC 8907 notes variations in accounting granularity and the risk of implementations logging passwords or keys. Therefore, do not assume sources automatically redact all secrets. [RFC 8907: Accounting Security](https://www.rfc-editor.org/rfc/rfc8907.html#section-10.4).
 
-### Không echo chưa chắc không ghi
+### No echo does not guarantee no capture
 
-Một prompt không hiển thị mật khẩu trên màn hình không tự chứng minh recorder không thu input. Ngược lại, recorder chỉ thu output có thể không thấy dữ liệu input ở prompt đó.
+A prompt hiding a password on screen does not prove the recorder did not capture input. Conversely, a recorder capturing only output may miss input typed at that prompt.
 
-Cần kiểm tra cơ chế thật của nguồn ghi. Không dùng ảnh chụp màn hình thiếu mật khẩu làm bằng chứng toàn bộ pipeline không giữ mật khẩu.
+Verify the recording source's actual mechanism. Do not use a screenshot lacking a password as proof the whole pipeline holds no passwords.
 
-### Thiết kế redaction
+### Designing redaction
 
-Một chính sách cần chỉ rõ:
+A policy must specify:
 
-1. Loại dữ liệu phải loại bỏ hoặc che.
-2. Điểm redaction: nguồn, gateway, collector hay viewer.
-3. Ai quản lý mẫu và phiên bản.
-4. Cách xử lý cú pháp hoặc output chưa hiểu.
-5. Bản gốc có được lưu không, nếu có thì ở đâu và ai đọc được.
-6. Các chỉ mục, bản sao và file xuất có cùng được xử lý không.
-7. Bằng chứng cho thấy redaction đã chạy.
+1. Which data types must be stripped or masked.
+2. Redaction points: source, gateway, collector, or viewer.
+3. Who manages patterns and versions.
+4. How unrecognized syntax or output is handled.
+5. Whether raw originals are stored, and if so where and who can read them.
+6. Whether indexes, replicas, and exports undergo the same handling.
+7. Evidence proving redaction ran.
 
-Che tại viewer không xóa bí mật khỏi bản gốc, index hoặc dữ liệu đã xuất.
+Masking at the viewer does not remove secrets from raw storage, indexes, or exported files.
 
-### Giữ khả năng điều tra mà không giữ giá trị bí mật
+### Preserving investigative value without storing secret values
 
-Có thể ghi:
+You can record:
 
 ~~~text
-operation = thay credential AAA
-target = thiết bị lab đã xác định
-actor = danh tính đã xác minh
-credential_reference = tham chiếu quản trị
-secret_value = không lưu
-result = theo nguồn bằng chứng thực tế
-redaction_policy = phiên bản đã áp dụng
+operation = rotate AAA credential
+target = identified lab device
+actor = verified identity
+credential_reference = management reference
+secret_value = not stored
+result = per actual evidence source
+redaction_policy = applied version
 ~~~
 
-Không lưu hash của một bí mật yếu rồi coi như đã loại bỏ rủi ro. Giá trị có không gian đoán nhỏ có thể bị dò bằng cách so sánh hash.
+Do not store hashes of weak secrets and assume risk is eliminated. Values with small guessing spaces can be cracked by comparing hashes.
 
-Nếu cần giữ một bản gốc nhạy cảm theo nhu cầu đã được quyết định, nó phải có phạm vi truy cập và vòng đời riêng, không nằm mặc định trong hệ thống tìm kiếm cho mọi người.
+If a sensitive raw copy must be retained for an approved purpose, give it separate access scope and lifecycle rather than placing it by default in a search system open to everyone.
 
-### Thử redaction bằng dữ liệu giả
+### Testing redaction with synthetic data
 
-Trong lab, dùng chuỗi kiểm thử giả được nhận diện rõ để xem nó có xuất hiện ở:
+In the lab, use clearly identifiable synthetic test strings to check whether they appear in:
 
-- Recording nguồn.
-- Hàng đợi.
-- Log collector.
-- Index.
-- Viewer.
-- File xuất.
-- Backup.
+- Source recordings.
+- Queues.
+- Log collectors.
+- Indexes.
+- Viewers.
+- Exported files.
+- Backups.
 
-Không dùng mật khẩu production thật làm mẫu thử.
+Do not use real production passwords as test samples.
 
-## 11. Toàn vẹn bản ghi không đồng nghĩa đầy đủ hoặc đúng sự thật
+## 11. Record integrity does not equal completeness or truthfulness
 
-Một kiểm tra hash cho biết dữ liệu có khớp với giá trị đối chiếu hay không. Nó không tự chứng minh dữ liệu là thật nếu người sửa được cả bản ghi lẫn giá trị đối chiếu.
+A hash check tells you whether data matches a reference value. It does not prove data is genuine if someone can edit both the record and the reference value.
 
-Chữ ký hoặc chuỗi hash có thể hỗ trợ phát hiện sửa đổi trong phạm vi thiết kế. Cần bảo vệ khóa ký, điểm neo đối chiếu và metadata liên quan.
+Signatures or hash chains can help detect tampering within design scope. Protect signing keys, verification anchors, and related metadata.
 
-### Ba câu hỏi tách biệt
+### Three separate questions
 
-| Thuộc tính | Câu hỏi |
+| Property | Question |
 |---|---|
-| Toàn vẹn | Dữ liệu đã lưu có bị đổi ngoài cơ chế cho phép không? |
-| Đầy đủ | Những sự kiện cần thu có bị thiếu không? |
-| Đúng nguồn và ngữ nghĩa | Sự kiện có đến từ nguồn tin cậy và mô tả đúng điều nó khẳng định không? |
+| Integrity | Was stored data altered outside authorized mechanisms? |
+| Completeness | Are any required events missing? |
+| Provenance and semantics | Did events originate from a trusted source and accurately describe what they claim? |
 
-Một file được ký hợp lệ vẫn có thể thiếu một phần phiên trước lúc bắt đầu ghi. Một nguồn bị chiếm quyền cũng có thể tạo dữ liệu sai rồi ký bằng khóa mà nó điều khiển.
+A validly signed file can still miss part of a session before recording started. A compromised source can also emit false events and sign them with a key it controls.
 
-### Các biện pháp bổ sung
+### Complementary measures
 
-- Phân tách người quản trị thiết bị với người quản trị kho bằng chứng.
-- Giới hạn quyền sửa, xóa và đổi thời gian lưu giữ.
-- Ghi audit cho việc đọc, xuất và thay cấu hình recording.
-- Đối chiếu số phiên mở với số bản ghi bắt đầu và kết thúc.
-- Theo dõi khoảng trống theo stream nếu nguồn hỗ trợ.
-- Kiểm tra buffer, queue và lỗi parser.
-- Bảo vệ metadata và khóa xác minh.
-- Kiểm tra khả năng khôi phục dữ liệu trong phạm vi được phép.
+- Separate device administrators from evidence store administrators.
+- Restrict modification, deletion, and retention changes.
+- Audit reads, exports, and recording configuration changes.
+- Reconcile opened session counts against started and ended recording counts.
+- Track per-stream sequence gaps when sources support it.
+- Monitor buffers, queues, and parser errors.
+- Protect metadata and verification keys.
+- Test data recoverability within authorized scope.
 
-Một kho “append-only” vẫn cần đánh giá ai thay được cấu hình hoặc khóa bảo vệ. Tên tính năng không thay bằng chứng quyền quản trị.
+An "append-only" store still requires reviewing who can alter configuration or protection keys. Feature names do not replace admin privilege evidence.
 
-## 12. Thời gian, thứ tự và sự kiện trùng
+## 12. Time, ordering, and duplicate events
 
-Nguồn thiết bị, AAA, PAM và collector có thể có đồng hồ khác nhau hoặc độ trễ vận chuyển.
+Device sources, AAA, PAM, and collectors may have different clocks or transport delays.
 
-Nên giữ những mốc cần thiết, ví dụ:
+Keep necessary timestamps, for example:
 
-- Thời gian do nguồn cung cấp.
-- Thời gian collector nhận.
-- Thời gian lưu bền vững nếu hệ thống có.
-- Mã stream và sequence trong phạm vi phù hợp.
-- Thông tin chất lượng đồng hồ nếu thực sự có nguồn xác minh.
+- Timestamp provided by the source.
+- Timestamp received by the collector.
+- Durable storage timestamp if available.
+- Stream ID and sequence within appropriate scope.
+- Clock quality metadata if a real verification source exists.
 
-Không sắp xếp toàn bộ sự kiện theo một timestamp rồi coi đó là thứ tự nhân quả chắc chắn.
+Do not sort all events by a single timestamp and treat that as certain causal order.
 
-### Ví dụ
+### Example
 
-Một sự kiện từ thiết bị tới chậm hơn log kết thúc ở PAM. Điều đó chưa chứng minh lệnh được thực hiện sau khi phiên đã đóng; có thể nguồn hoặc đường vận chuyển chậm.
+An event from a device arrives later than the PAM session close log. That does not prove the command ran after the session closed; the source or transport path may simply have lagged.
 
-Ngược lại, cũng không được tự giải thích mọi lệnh sau hạn là “do log chậm”. Cần đối chiếu phiên, thời gian nguồn, thứ tự request và khả năng thiết bị còn session.
+Conversely, do not dismiss every post-window command as "just log lag." Reconcile session, source time, request ordering, and whether the device still held an active session.
 
-### Xử lý trùng và replay
+### Handling duplicates and replays
 
-Đường vận chuyển có retry có thể gửi một sự kiện nhiều lần. Hệ thống cần giữ định danh đủ để phân biệt:
+Transport retries can deliver an event multiple times. The system must keep identifiers sufficient to distinguish:
 
-- Một sự kiện được gửi lại.
-- Người dùng thực sự thực hiện cùng lệnh lần nữa.
-- Hai nguồn khác nhau báo cùng một tác vụ.
-- Dữ liệu bị phát lại ngoài ý định.
+- One event resent.
+- A user genuinely running the same command again.
+- Two different sources reporting the same task.
+- Unintended data replay.
 
-Không xóa mọi dòng có cùng command text trong một khoảng thời gian. Hai lần thao tác giống nhau có thể là hai hành động thật.
+Do not drop every row sharing the same command text within a time window. Two identical commands may be two real actions.
 
-Việc loại trùng cần có quy tắc rõ và giữ khả năng đối chiếu bản gốc.
+Deduplication needs clear rules and must preserve reconciliation back to raw records.
 
-## 13. Ghi command không tự xác nhận thay đổi cấu hình
+## 13. Command recording does not verify configuration changes
 
-Một điều tra cần xem từng giai đoạn:
+An investigation must trace each stage:
 
 ~~~text
-Đã nhập hoặc gửi
-    -> Được cho phép nếu có nguồn authorization
-    -> Thiết bị chấp nhận
-    -> Thay đổi có hiệu lực
-    -> Trạng thái lưu phù hợp mô hình nền tảng
-    -> Chức năng mạng được kiểm chứng
+Typed or sent
+    -> Permitted if authorization source exists
+    -> Device accepted
+    -> Change took effect
+    -> Persistence state matches platform model
+    -> Network behavior verified
 ~~~
 
-Trong một nền tảng dùng candidate và commit, lệnh sửa candidate không đồng nghĩa cấu hình chạy đã đổi. Trong kiến trúc controller, cấu hình trực tiếp có thể bị reconcile lại.
+On a platform using candidate and commit, a command editing candidate does not mean running config changed. In a controller architecture, direct edits may be reconciled away.
 
-Cần hiểu mô hình cụ thể của tài nguyên đang quản lý.
+Understand the specific model of the managed resource.
 
-### Đối chiếu recording với diff
+### Reconciling recordings with diffs
 
-Ví dụ, yêu cầu chỉ cho phép sửa mô tả của một interface thử nghiệm. Recording cho thấy một phiên thao tác cấu hình, nhưng diff còn có thay đổi AAA.
+For example, a request allows editing only a test interface description. Recording shows a configuration session, yet the diff also shows an AAA change.
 
-Kết luận đúng là cần điều tra phần thay đổi ngoài yêu cầu. Không kết luận mọi dòng trong diff đều thuộc cùng người chỉ vì xảy ra trong cửa sổ đó; có thể còn phiên khác hoặc automation.
+The right conclusion is to investigate the out-of-scope change. Do not assume every line in the diff belongs to the same person simply because it occurred in that window; other sessions or automation may have run.
 
-Cần nối:
+Link:
 
-- Revision cấu hình trước và sau.
-- Thời gian áp dụng.
-- Phiên hoặc job có liên quan.
-- Thao tác đồng thời.
-- Nguồn quản lý cấu hình.
-- Phê duyệt và phạm vi tác vụ.
+- Before and after configuration revisions.
+- Application timestamps.
+- Related sessions or jobs.
+- Concurrent operations.
+- Configuration management sources.
+- Approvals and task scope.
 
-### Trạng thái chưa biết phải được thể hiện
+### Unknown state must be surfaced
 
-Nếu phiên mất kết nối sau khi gửi thao tác nhưng trước phản hồi, có thể chưa biết thiết bị đã áp dụng tới đâu.
+If a session disconnects after sending an operation but before a response arrives, how far the device applied it may be unknown.
 
-Không tự đánh dấu FAILED theo nghĩa “không có tác động” rồi chạy lại toàn bộ. Cần đọc trạng thái và đánh giá khả năng thực hiện trùng trước bước tiếp theo.
+Do not mark it `FAILED` meaning "no effect" and rerun everything. Read state and assess duplication risk before taking the next step.
 
-Recording giúp đặt câu hỏi và tìm bằng chứng, không thay thế mọi kiểm chứng tại thiết bị.
+Recording helps ask questions and locate evidence; it does not replace device-side verification.
 
-## 14. Recording khi collector hoặc nguồn ghi gặp lỗi
+## 14. Recording when collectors or sources fail
 
-Độ sẵn sàng và yêu cầu bằng chứng cần được quyết định trước sự cố.
+Availability and evidence requirements must be decided before an incident.
 
-Một chính sách nên xác định:
+A policy should specify:
 
-- Phiên mới có được mở khi nguồn ghi bắt buộc không hoạt động không?
-- Phiên đang mở tiếp tục trong điều kiện nào?
-- Buffer lưu ở đâu, giới hạn bao nhiêu và có được bảo vệ không?
-- Khi buffer đầy thì làm gì?
-- Ai nhận cảnh báo?
-- Có đường khẩn cấp riêng không?
-- Sau khi phục hồi, dữ liệu được đối soát thế nào?
+- Can new sessions open when mandatory recording is down?
+- Under what conditions do active sessions continue?
+- Where is buffering stored, what is its limit, and is it protected?
+- What happens when the buffer fills?
+- Who receives alerts?
+- Is there a separate emergency path?
+- After recovery, how is data reconciled?
 
-Không để một lỗi ghi log âm thầm biến thành trạng thái “mọi thứ vẫn được recording đầy đủ”.
+Do not let a silent logging failure report as "everything is still fully recorded."
 
-### Buffer và xác nhận bền vững
+### Buffers and durable confirmation
 
-Một buffer có thể giúp chịu gián đoạn, nhưng cần biết nó có sống qua restart hay không và bí mật trong đó được bảo vệ thế nào.
+A buffer can absorb outages, yet you must know whether it survives reboots and how secrets inside it are protected.
 
-Cần phân biệt:
+Distinguish:
 
-- Nguồn đã tạo sự kiện.
-- Sự kiện vào buffer.
-- Collector đã nhận.
-- Dữ liệu đã được lưu bền vững.
-- Index đã sẵn sàng để tìm kiếm.
+- Source generated event.
+- Event entered buffer.
+- Collector received event.
+- Data durably persisted.
+- Index ready for search.
 
-Dashboard có thể cần hiển thị riêng các mốc này thay vì một đèn xanh duy nhất.
+Dashboards may need to show these milestones separately rather than a single green indicator.
 
-### Truy cập khẩn cấp
+### Emergency access
 
-Nếu có ngoại lệ để xử lý sự cố mạng khi hạ tầng recording lỗi, phải có thẩm quyền, scope, thời hạn và phương án bằng chứng thay thế.
+If an exception permits handling a network outage while recording infrastructure is down, require authority, scope, duration, and alternative evidence plans.
 
-Ví dụ có thể cần một log cục bộ được bảo vệ cùng đối soát cấu hình sau sự kiện. Không mô tả bằng chứng thay thế là tương đương ghi toàn bộ phiên nếu nó chỉ ghi một phần.
+For example, protected local logs plus post-incident configuration reconciliation may be needed. Do not describe alternative evidence as equivalent to full session recording if it only captures partial data.
 
-Sau khi hệ thống phục hồi, cần kiểm tra khoảng trống và hoàn tất hồ sơ ngoại lệ.
+Once systems recover, inspect gaps and close the exception record.
 
-## 15. Kiểm soát người xem và xuất recording
+## 15. Controlling viewers and recording exports
 
-Recording là dữ liệu nhạy cảm. Nó có thể bộc lộ topology, nội dung cấu hình, hoạt động quản trị và credential còn sót.
+Recordings are sensitive data. They can expose topology, configuration contents, administrative operations, and leftover credentials.
 
-Quyền xem recording cũng cần least privilege:
+Viewing permissions also require least privilege:
 
-- Ai được xem phiên của nhóm nào?
-- Có cần lý do hoặc mã điều tra không?
-- Có phân biệt xem metadata với xem nội dung không?
-- Ai được xuất bản gốc?
-- Ai quản lý redaction và thời gian lưu?
-- Có audit việc đọc và xuất không?
-- Khi người dùng đổi đội hoặc nghỉ việc, quyền xem được xử lý ra sao?
+- Who may view which team's sessions?
+- Is a reason or investigation ticket required?
+- Are metadata viewing and content viewing separated?
+- Who may export raw originals?
+- Who manages redaction and retention periods?
+- Are reads and exports audited?
+- When someone switches teams or leaves, how are viewing rights handled?
 
-Không để một tài khoản vận hành có thể tùy ý xem mọi recording chỉ vì nó quản lý dashboard.
+Do not let an operations account view arbitrary recordings merely because it administers the dashboard.
 
-### Viewer phải xử lý nội dung như dữ liệu không tin cậy
+### Viewers must treat content as untrusted data
 
-Thiết bị hoặc phiên có thể tạo control character, chuỗi escape, dòng giả hoặc nội dung đánh lừa người xem.
+Devices or sessions can emit control characters, escape sequences, spoofed lines, or content misleading viewers.
 
-Viewer và indexer cần xử lý encoding, tách trường và hiển thị an toàn. Không đưa nội dung recording trực tiếp vào một terminal có đặc quyền để “replay” bằng cách thực thi lại.
+Viewers and indexers must handle encoding, field separation, and safe rendering. Do not pipe recording contents directly into a privileged terminal to "replay" by re-executing them.
 
-Bản xem an toàn có thể khác luồng gốc ở cách render; cần ghi rõ biến đổi để người điều tra không hiểu nhầm.
+Safe rendering may differ from the raw stream; document transformations so investigators do not misread them.
 
-### File xuất và bản sao
+### Exports and copies
 
-Một file xuất có thể thoát khỏi chính sách quyền của hệ thống gốc.
+An export file can leave the original system's access policies behind.
 
-Cần có:
+Require:
 
-- Lý do và người xuất.
-- Phạm vi phiên.
-- Mức redaction.
-- Định danh hoặc hash công khai phù hợp để đối chiếu.
-- Nơi giao nhận được phép.
-- Vòng đời và trách nhiệm bảo vệ.
+- Reason and exporter.
+- Session scope.
+- Redaction level.
+- Identifier or public hash suitable for reconciliation.
+- Permitted delivery locations.
+- Lifecycle and protection responsibilities.
 
-Không đưa bản recording chứa bí mật lên một nơi chia sẻ rộng chỉ để thuận tiện cộng tác.
+Do not upload recordings containing secrets to broadly shared locations merely for collaboration convenience.
 
-## 16. Kiểm thử command recording bằng dữ liệu biết trước
+## 16. Testing command recording with known inputs
 
-Kiểm thử nên có tập thao tác giả hoặc ít tác động trong môi trường được phép. Mục tiêu là so sánh điều đã xảy ra với điều hệ thống tuyên bố ghi được.
+Testing should use synthetic or low-impact operations in an authorized environment. The goal is comparing what happened with what the system claims to have recorded.
 
-### Một bộ kiểm thử minh họa
+### Illustrative test suite
 
-1. Mở phiên bằng danh tính thử nghiệm.
-2. Thực hiện một lệnh quan sát đã chọn.
-3. Gõ rồi xóa một phần trước khi gửi.
-4. Dùng một dạng tương tác mà parser tuyên bố hỗ trợ.
-5. Chuyển ngữ cảnh và thực hiện một thao tác khác.
-6. Dùng một lệnh bị policy từ chối.
-7. Thử một câu lệnh không hợp lệ để quan sát lỗi.
-8. Gửi một chuỗi giả cần redaction theo chính sách.
-9. Đóng phiên bình thường.
-10. Đối chiếu bản ghi từ các nguồn liên quan.
+1. Open a session with a test identity.
+2. Run a chosen observation command.
+3. Type and partially delete before submitting.
+4. Use an interactive feature the parser claims to support.
+5. Switch context and run another operation.
+6. Run a command denied by policy.
+7. Run an invalid command to observe error handling.
+8. Send a synthetic string requiring redaction per policy.
+9. Close the session normally.
+10. Reconcile records across related sources.
 
-Không đưa credential thật vào bước redaction. Không thử thao tác phá cấu hình chỉ để tạo log.
+Do not enter real credentials during redaction tests. Do not run config-breaking operations just to generate logs.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Điều cần chứng minh |
+| Test case | What to prove |
 |---|---|
-| Phiên SSH tương tác | Đúng người, thiết bị, phiên và input/output trong phạm vi đã nêu |
-| SSH không tương tác | Đường này được ghi hoặc bị hạn chế theo thiết kế |
-| Vào shell nếu được phép | Có nguồn ghi phù hợp, không suy từ log CLI |
-| Console khẩn cấp | Có cơ chế bằng chứng đã công bố |
-| Web hoặc API | Không bị bỏ sót khỏi hợp đồng coverage |
-| Lệnh bị từ chối | Phân biệt quyết định quyền với lệnh đã thực hiện |
-| Lệnh sai cú pháp | Không báo tác động thành công khi chỉ thấy input |
-| Gõ rồi sửa | Chuỗi trích xuất không quy sai lệnh chưa gửi |
-| Dán nhiều dòng | Thứ tự và ranh giới được xử lý theo khả năng |
-| Hai phiên đồng thời | Không gộp nhầm người hoặc stream |
-| Credential giả trong input/output | Được xử lý tại các điểm đã định |
-| Collector mất kết nối | Có buffer, cảnh báo và trạng thái chất lượng đúng |
-| Gửi lại sự kiện | Không nhân đôi tác vụ hoặc xóa nhầm thao tác thật |
-| Đồng hồ nguồn lệch | Có cách nhận diện và giới hạn kết luận |
-| Parser không hiểu | Không âm thầm bỏ dữ liệu |
-| Người được ghi thử sửa log | Bị chặn theo ranh giới quyền |
-| File xuất | Có redaction và audit phù hợp |
-| Phiên kết thúc | Có mốc kết thúc và đối soát trạng thái bản ghi |
+| Interactive SSH session | Right person, device, session, and input/output within stated scope |
+| Non-interactive SSH | Path recorded or restricted per design |
+| Entering shell if allowed | Appropriate recording source exists, not inferred from CLI logs |
+| Emergency console | Stated evidence mechanism operates |
+| Web or API | Not omitted from coverage contract |
+| Denied command | Distinguishes privilege decision from executed command |
+| Syntax error command | Does not report successful impact merely from seeing input |
+| Typed then edited | Extracted string does not misattribute unsent commands |
+| Multiline paste | Order and boundaries handled per capability |
+| Two concurrent sessions | Users or streams not mixed |
+| Synthetic credential in input/output | Handled at defined points |
+| Collector disconnected | Buffering, alerts, and accurate quality states |
+| Event redelivery | Does not duplicate tasks or drop real repeat actions |
+| Source clock skew | Detection and conclusion limits in place |
+| Parser unrecognized | Does not silently drop data |
+| Monitored user tries editing logs | Blocked per privilege boundary |
+| Export file | Appropriate redaction and audit |
+| Session close | Closure timestamp and recording state reconciled |
 
-Một lần mở được video không chứng minh cả ma trận đạt.
+Opening one video successfully does not prove the whole matrix passes.
 
-### Coverage cần mẫu số
+### Coverage requires a denominator
 
-Chỉ số “có 500 recording” không nói có đủ không.
+"We have 500 recordings" does not tell you whether coverage is sufficient.
 
-Có thể cần đối chiếu:
+Reconcile:
 
-- Tổng số phiên thuộc phạm vi bắt buộc.
-- Số phiên có bản bắt đầu và kết thúc.
-- Số phiên có khoảng trống.
-- Số nguồn chưa gửi.
-- Số stream parser chưa hiểu.
-- Số đường quản trị chưa được bao phủ.
-- Số ngoại lệ quá hạn.
+- Total sessions within mandatory scope.
+- Sessions with both start and end records.
+- Sessions with gaps.
+- Sources not sending.
+- Streams the parser failed to parse.
+- Uncovered management paths.
+- Overdue exceptions.
 
-Các số này phải có nguồn và quy tắc tính. Đừng gộp phiên không có dữ liệu vào nhóm “không có thao tác” nếu chưa xác minh.
+Counts require clear sources and calculation rules. Do not classify data-less sessions as "no activity" without verification.
 
-## 17. Runbook triển khai recording
+## 17. Recording deployment runbook
 
-### Bước 1: xác định mục tiêu bằng chứng
+### Step 1: define evidence objectives
 
-Chọn điều cần chứng minh: thao tác quản trị, thay đổi cấu hình, sử dụng credential hay điều tra truy cập ngoài tác vụ.
+Choose what must be proved: administrative actions, configuration changes, credential usage, or out-of-task access investigation.
 
-Không mặc định phải lưu mọi byte để đạt mọi mục tiêu.
+Do not assume storing every byte is required to meet every objective.
 
-### Bước 2: lập ma trận thiết bị và kênh
+### Step 2: build device and channel matrix
 
-Gắn từng nhóm thiết bị, phiên bản và đường quản trị với nguồn ghi được hỗ trợ. Ghi rõ phần chưa bao phủ.
+Map each device group, version, and management path to supported recording sources. Record uncovered portions explicitly.
 
-### Bước 3: thiết kế mapping danh tính
+### Step 3: design identity mapping
 
-Xác định người nguồn, tài khoản backend, phiên PAM, sự kiện AAA và định danh thiết bị. Kiểm thử trường hợp tài khoản dùng chung và phiên đồng thời.
+Define originating user, backend account, PAM session, AAA events, and device identifier. Test shared accounts and concurrent sessions.
 
-### Bước 4: cấu hình thu thập và bảo vệ
+### Step 4: configure collection and protection
 
-Thiết lập nguồn, mức thu thập, transport, collector, redaction, lưu trữ và quyền quản trị. Không đưa cấu hình của một hãng sang hãng khác mà không ánh xạ.
+Set up sources, collection levels, transport, collectors, redaction, storage, and admin permissions. Do not port one vendor's configuration to another without mapping.
 
-### Bước 5: kiểm thử trước khi mở rộng
+### Step 5: test before expanding
 
-Dùng tập thao tác biết trước, lỗi giả lập được phép và ca kiểm tra bí mật giả. Đối chiếu các nguồn, không chỉ giao diện tìm kiếm.
+Use known operation sets, authorized simulated failures, and synthetic secret checks. Cross-check underlying sources, not only the search UI.
 
-### Bước 6: triển khai theo nhóm
+### Step 6: roll out in cohorts
 
-Theo dõi sức khỏe thiết bị, độ trễ, buffer, dung lượng và khả năng ghi. Logging quá nhiều có thể ảnh hưởng vận hành; cần điều chỉnh theo bằng chứng mà không âm thầm giảm coverage đã cam kết.
+Monitor device health, latency, buffers, capacity, and recording ability. Excessive logging can impact operations; tune based on evidence without silently eroding committed coverage.
 
-### Bước 7: đối soát định kỳ
+### Step 7: periodic reconciliation
 
-Rà soát nguồn mới, đường mới, phiên bản parser, quyền người xem và ngoại lệ. Một upgrade hoặc thay controller có thể tạo loại sự kiện mới.
+Review new sources, new paths, parser versions, viewer rights, and exceptions. Upgrades or controller changes can introduce new event types.
 
-### Bước 8: kết thúc quyền tác vụ
+### Step 8: close task privileges
 
-Người triển khai recording có thể dùng đặc quyền cao. Sau change, cần kết thúc quyền tạm và bảo vệ lại cấu hình thu thập.
+Personnel deploying recording may hold high privileges. After the change, terminate temporary rights and re-secure collection configs.
 
-## 18. Hồ sơ quản trị recording minh họa
+## 18. Illustrative recording governance record
 
-Mẫu dưới đây là hồ sơ thiết kế, không phải cấu hình nhập vào sản phẩm:
+The template below is a design record, not configuration to import into a product:
 
 ~~~yaml
 network_command_recording:
@@ -700,13 +700,13 @@ network_command_recording:
     source_configuration_revision: SOURCE-EX-004
     parser_revision: PARSER-EX-004
     transport_policy_reference: TRANSPORT-EX-071
-    collector_acknowledgement_semantics: "<mốc được xác nhận thực tế>"
+    collector_acknowledgement_semantics: "<actually verified milestone>"
     recording_health_policy_reference: HEALTH-EX-071
 
   data_protection:
     redaction_policy_reference: REDACT-EX-006
     raw_secret_storage: forbidden
-    raw_stream_retention_reference: "<nếu có>"
+    raw_stream_retention_reference: "<if applicable>"
     viewer_access_policy_reference: VIEW-EX-071
     export_policy_reference: EXPORT-EX-071
 
@@ -721,159 +721,159 @@ network_command_recording:
     gap_reconciliation_required: true
 ~~~
 
-Một trường trong YAML không tự tạo kiểm soát. Mọi cam kết phải gắn với cấu hình, quyền và ca kiểm thử thực tế.
+A YAML field does not create a control. Every commitment must tie to actual configuration, permissions, and tests.
 
-Ví dụ, raw_secret_storage: forbidden không có giá trị nếu collector vẫn ghi body đầy đủ vào debug log trước khi redaction.
+For example, `raw_secret_storage: forbidden` has no value if the collector still writes full bodies into debug logs prior to redaction.
 
-## 19. Tình huống thực tế: có recording nhưng chưa biết ai đổi AAA
+## 19. Real-world scenario: recording exists, yet who changed AAA is unknown
 
-### Bối cảnh
+### Context
 
-Một thay đổi AAA ngoài kế hoạch được phát hiện trên Edge-A. PAM có video phiên của hai kỹ sư. Thiết bị dùng backend account chia sẻ. Một controller cũng có quyền sửa AAA qua API.
+An unplanned AAA change is discovered on Edge-A. PAM has session videos for two engineers. The device uses a shared backend account. A controller also holds API rights to edit AAA.
 
-Dashboard tìm thấy chuỗi liên quan tới AAA trong output của một phiên và gắn cảnh báo cho kỹ sư đang xem cấu hình.
+The dashboard finds an AAA-related string in one session's output and alerts against the engineer who was only viewing configuration.
 
-### Những điều cần kiểm tra
+### Questions to check
 
-- Chuỗi đó là input hay output?
-- Người dùng đang đọc cấu hình hay gửi thay đổi?
-- Parser có phân biệt đúng hai hướng dữ liệu không?
-- Tài khoản backend có đang được dùng trực tiếp ở nơi khác không?
-- API của controller có bản ghi riêng không?
-- Có diff và thời điểm áp dụng cấu hình không?
-- Các đồng hồ và độ trễ log có đối soát được không?
+- Was that string input or output?
+- Was the user reading configuration or sending a change?
+- Does the parser distinguish data direction?
+- Was the backend account used directly elsewhere?
+- Does the controller API have separate logs?
+- Are diffs and config-apply timestamps available?
+- Can clocks and log lag be reconciled?
 
-Không quy trách nhiệm chỉ vì một chuỗi xuất hiện trong video của một người.
+Do not assign blame merely because a string appeared inside someone's video.
 
-### Cách điều tra
+### Investigation approach
 
-Đội giữ nguyên bằng chứng theo quy trình, kiểm tra metadata và ngữ cảnh từng nguồn. Họ nối job controller, revision mong muốn, sự kiện tại thiết bị và phiên người dùng.
+The team preserves evidence per procedure, inspects metadata, and checks context across sources. They correlate controller jobs, desired revisions, device events, and user sessions.
 
-Nếu dữ liệu chưa đủ để xác định nguồn thay đổi, báo rõ kết luận chưa chắc chắn. Không lấp khoảng trống bằng giả định rằng mọi thay đổi đều tới từ terminal.
+If data is insufficient to pinpoint the change source, explicitly report an inconclusive finding. Do not fill gaps by assuming every change came from a terminal.
 
-### Cải thiện sau sự kiện
+### Post-incident improvements
 
-- Tách input, output và lệnh trích xuất.
-- Bổ sung audit API cùng mapping automation.
-- Rà soát tài khoản chia sẻ và đường trực tiếp.
-- Liên kết command recording với diff.
-- Ghi trạng thái coverage và khoảng trống.
-- Kiểm thử parser bằng tình huống xem cấu hình có chuỗi nhạy cảm.
-- Bảo vệ cấu hình AAA và recording khỏi cùng một người tự ý sửa.
+- Separate input, output, and extracted commands.
+- Add API audit and automation mapping.
+- Review shared accounts and direct paths.
+- Link command recording with configuration diffs.
+- Record coverage state and known gaps.
+- Test parsers using config-viewing scenarios containing sensitive strings.
+- Protect AAA and recording configs so the same person cannot arbitrarily alter both.
 
-Kết quả cần đạt là chuỗi bằng chứng có thể giải thích, không chỉ tăng số lượng bản ghi.
+The goal is an explainable evidence chain, not merely more recordings.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-### Gọi video terminal là danh sách lệnh chính xác
+### Calling terminal video an exact command list
 
-Video hoặc byte stream cần được hiểu theo ngữ cảnh. Parser trích xuất có thể sai và phải có giới hạn được ghi nhận.
+Videos or byte streams require contextual interpretation. Extraction parsers can err and must have documented limits.
 
-### Ghi authorization rồi báo đã thực thi
+### Recording authorization and reporting execution
 
-Cho phép là một quyết định quyền, không phải kết quả thao tác.
+Permit is a privilege decision, not an operation outcome.
 
-### Bật một facility rồi mặc định mọi kênh được bao phủ
+### Enabling one facility and assuming all channels are covered
 
-CLI, shell, API, controller và console có thể cần nguồn khác nhau.
+CLI, shell, API, controller, and console may require distinct sources.
 
-### Dùng username chia sẻ làm căn cứ quy trách nhiệm
+### Using a shared username as the basis for accountability
 
-Cần mapping đáng tin cậy hoặc danh tính backend phân biệt phù hợp.
+Require reliable mapping or distinct backend identities where appropriate.
 
-### Không bảo vệ đường accounting
+### Failing to protect accounting paths
 
-Nguồn và đường truyền phải được xác thực, bảo vệ theo kiến trúc thực tế.
+Sources and transport must be authenticated and protected per real architecture.
 
-### Che ở màn hình rồi quên bản gốc
+### Masking on screen and forgetting raw originals
 
-Bí mật có thể còn trong index, queue, log collector và file xuất.
+Secrets may remain in indexes, queues, log collectors, and exports.
 
-### Coi ký log là chứng minh đầy đủ
+### Treating log signing as proof of completeness
 
-Chữ ký không phát hiện mọi sự kiện chưa từng được tạo hoặc gửi.
+Signatures do not detect events that were never generated or sent.
 
-### Gộp sự kiện cùng command text
+### Merging events with identical command text
 
-Có thể xóa nhầm hai lần thao tác thật hoặc nhầm replay thành tác vụ mới.
+Can wrongly drop two genuine actions or confuse replays with new tasks.
 
-### Đóng phiên rồi báo recording hoàn chỉnh
+### Closing the session and reporting recording complete
 
-Cần đối soát nguồn, phần kết thúc, queue và khoảng trống.
+Reconcile sources, close records, queues, and gaps.
 
-### Replay bằng cách đưa recording vào shell
+### Replaying by piping recordings into a shell
 
-Nội dung phải được xem như dữ liệu không tin cậy, không thực thi lại.
+Contents must be treated as untrusted data, never re-executed.
 
-### Bỏ qua đường automation
+### Overlooking automation paths
 
-Thiết bị có thể được thay bởi job hoặc controller mà không có người gõ lệnh tương tác.
+Devices can be modified by jobs or controllers without anyone typing interactive commands.
 
-### Đặt thời gian lưu quá rộng mà không quản lý dữ liệu
+### Setting overly broad retention without data governance
 
-Recording có thể chứa thông tin nhạy cảm; cần phạm vi, quyền và vòng đời phù hợp mục tiêu.
+Recordings can hold sensitive information; scope, permissions, and lifecycle must fit the goal.
 
-## 21. Bài thực hành
+## 21. Hands-on lab
 
-Thiết kế command recording cho môi trường lab gồm Edge-A, một gateway PAM và một controller.
+Design command recording for a lab environment consisting of Edge-A, a PAM gateway, and a controller.
 
-Yêu cầu:
+Requirements:
 
-- Có danh tính cá nhân cho truy cập tương tác.
-- Có danh tính máy riêng cho controller.
-- Bao phủ các kênh được công bố và ghi nhận phần chưa bao phủ.
-- Phân biệt input, output, quyết định quyền và kết quả.
-- Không lưu credential thật trong báo cáo.
-- Phát hiện được lỗi nguồn hoặc collector.
-- Có kiểm thử quyền xem và quyền sửa bằng chứng.
+- Individual identities for interactive access.
+- Separate machine identity for the controller.
+- Cover declared channels and document uncovered parts.
+- Distinguish input, output, privilege decisions, and outcomes.
+- Store no real credentials in reports.
+- Detect source or collector failures.
+- Test viewing permissions and evidence-modification restrictions.
 
-Sản phẩm cần tạo:
+Deliverables:
 
-1. Ma trận thiết bị, phiên bản, kênh và nguồn ghi.
-2. Sơ đồ mapping danh tính cùng phiên.
-3. Schema sự kiện có trạng thái unknown phù hợp.
-4. Chính sách redaction với dữ liệu kiểm thử giả.
-5. Thiết kế transport, buffer và xác nhận lưu trữ.
-6. Phương án bảo vệ toàn vẹn và phát hiện khoảng trống.
-7. Bộ ca kiểm thử có thao tác bị từ chối, cú pháp lỗi và phiên đồng thời.
-8. Chuỗi đối soát recording với thay đổi cấu hình.
-9. Chính sách người xem, xuất và thời gian lưu.
-10. Runbook lỗi recording cùng ngoại lệ khẩn cấp.
+1. Matrix of devices, versions, channels, and recording sources.
+2. Identity and session mapping diagram.
+3. Event schema with appropriate `unknown` states.
+4. Redaction policy with synthetic test data.
+5. Transport, buffering, and storage confirmation design.
+6. Integrity protection and gap detection plan.
+7. Test suite including denied actions, syntax errors, and concurrent sessions.
+8. Chain reconciling recordings with configuration changes.
+9. Viewer, export, and retention policies.
+10. Recording failure runbook and emergency exception rules.
 
-Chỉ thực hành trên môi trường và danh tính được phép. Không cần thay AAA production, ngắt collector thật hoặc tạo credential nhạy cảm để hoàn thành bài.
+Practice only on authorized environments and identities. Do not alter production AAA, disconnect real collectors, or create sensitive credentials to complete the exercise.
 
-Phương án đạt cần nêu rõ mỗi kết luận dựa trên nguồn nào và những giới hạn chưa được xác minh.
+A strong plan clearly states which source each conclusion relies on and which limits remain unverified.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Command recording có tự ngăn thao tác trái phép không?**
+**Does command recording by itself block unauthorized operations?**
 
-Không. Recording phục vụ quan sát và bằng chứng; authorization và những điểm thực thi quyền phải được thiết kế riêng.
+No. Recording serves observation and evidence; authorization and enforcement points must be designed separately.
 
-**Một chuỗi lệnh xuất hiện trong video chứng minh điều gì?**
+**What does a command string appearing in a video prove?**
 
-Trước hết chỉ chứng minh chuỗi đó xuất hiện trong dữ liệu được ghi. Cần biết nó là input, output, nội dung chưa gửi hay lệnh được thực thi.
+First and foremost, only that the string appeared in recorded data. You must determine whether it was input, output, unsent text, or an executed command.
 
-**Vì sao phải kiểm tra SSH exec khi đã thử terminal tương tác?**
+**Why test SSH exec after testing interactive terminals?**
 
-Vì đó là một đường sử dụng khác và có thể chịu khả năng recording khác.
+Because it is a different execution path and may undergo different recording coverage.
 
-**Một bản ghi được ký hợp lệ có luôn đầy đủ không?**
+**Is a validly signed recording always complete?**
 
-Không. Nó có thể được tạo sau khi thiếu một phần luồng, hoặc nguồn có thể đã không báo một số sự kiện.
+No. It could have been generated after missing part of the stream, or the source may have failed to emit some events.
 
-**Che bí mật tại viewer có đủ không?**
+**Is masking secrets in the viewer enough?**
 
-Không nếu các bản gốc, hàng đợi, index hoặc bản xuất vẫn giữ giá trị bí mật ngoài chính sách.
+No, if raw files, queues, indexes, or exports retain secret values outside policy.
 
-**Vì sao cần cả thời gian nguồn và thời gian nhận?**
+**Why record both source time and receive time?**
 
-Để đánh giá độ trễ và hỗ trợ đối soát khi đồng hồ hoặc đường truyền không đồng nhất.
+To evaluate latency and aid reconciliation when clocks or transport paths are inconsistent.
 
-**Có thể quy người thay cấu hình chỉ bằng thời gian đăng nhập gần nhất không?**
+**Can you attribute a configuration change using only the nearest login time?**
 
-Không đủ. Cần mapping phiên, kênh, thao tác và trạng thái thay đổi, nhất là khi có nhiều người và automation.
+Insufficient. You need session, channel, operation, and change-state mapping, especially with multiple operators and automation.
 
-**Điều gì quan trọng hơn số lượng recording?**
+**What matters more than recording volume?**
 
-Khả năng giải thích phạm vi được bao phủ, độ đầy đủ, chất lượng dữ liệu và nguồn bằng chứng cho từng kết luận.
+Being able to explain covered scope, completeness, data quality, and the evidence source supporting each conclusion.

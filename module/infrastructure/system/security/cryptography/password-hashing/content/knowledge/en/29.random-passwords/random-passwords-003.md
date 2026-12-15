@@ -1,196 +1,196 @@
-# Entropy source: chọn nguồn ngẫu nhiên an toàn để sinh mật khẩu
+# Entropy source: choosing a secure randomness source for password generation
 
-Khi ứng dụng hoặc password manager tạo mật khẩu mới cho người dùng, câu hỏi quan trọng không chỉ là “chuỗi này dài bao nhiêu?” mà còn là **“các lựa chọn ký tự hoặc từ được tạo ra từ nguồn nào, và đối thủ có dự đoán được chúng không?”** Một mật khẩu dài 24 ký tự vẫn có thể yếu nếu được xây từ một seed cố định, đồng hồ hệ thống hay bộ sinh số ngẫu nhiên phục vụ mô phỏng.
+When an application or password manager generates a new password for a user, the key question is not just "how long is this string?" but also **"from what source were the character or word choices produced, and can an adversary predict them?"** A 24-character password can still be weak if built from a fixed seed, the system clock, or a random number generator meant for simulation.
 
-Trong bảo mật, **entropy source** là nguồn dữ liệu khó dự đoán được hệ thống thu thập, xử lý và dùng để khởi tạo hoặc làm mới trạng thái của **bộ sinh số ngẫu nhiên mật mã** (*cryptographically secure pseudorandom number generator* — CSPRNG). Ứng dụng thông thường không cần tự thu thập nhiễu phần cứng: nó nên gọi **API tạo byte ngẫu nhiên an toàn của hệ điều hành hoặc nền tảng**, vốn quản lý nguồn entropy và trạng thái nội bộ.
+In security, an **entropy source** is a source of unpredictable data that a system collects, processes, and uses to initialize or refresh the state of a **cryptographically secure pseudorandom number generator** (CSPRNG). Ordinary applications do not need to gather hardware noise directly: they should call the **operating system's or platform's secure random byte API**, which manages the entropy source and internal state.
 
-Bài học này thuộc chương **Mật khẩu ngẫu nhiên**, trong phạm vi bảo vệ mật khẩu khi đăng ký, lưu và xác minh. Chúng ta sẽ phân biệt entropy với độ dài chuỗi, chọn API an toàn, tránh lệch phân phối, xây mật khẩu và passphrase ngẫu nhiên, đánh giá đặc thù máy ảo/container, kiểm thử đúng cách và kết nối với **Argon2id, bcrypt, scrypt, PBKDF2** khi lưu password verifier.
+This lesson belongs to the **Random passwords** chapter, within the scope of protecting passwords during registration, storage, and verification. We will distinguish entropy from string length, select safe APIs, avoid distribution skew, build random passwords and passphrases, evaluate VM/container specifics, test properly, and connect with **Argon2id, bcrypt, scrypt, and PBKDF2** when storing password verifiers.
 
-## 1. Mô hình đe dọa: đối thủ biết gì về bộ sinh?
+## 1. Threat model: what does the adversary know about the generator?
 
-Một mật khẩu được sinh tự động cần chống lại người có thể biết **thuật toán tạo mật khẩu**, bảng ký tự và thời điểm người dùng đăng ký, nhưng **không được biết trạng thái bí mật của CSPRNG**.
+An automatically generated password must hold up against someone who may know the **password generation algorithm**, the character set, and the time the user registered, but **must not know the secret internal state of the CSPRNG**.
 
-Hãy xét bốn tình huống:
+Consider four scenarios:
 
-| Cách sinh | Ví dụ | Rủi ro |
+| Generation method | Example | Risk |
 | --- | --- | --- |
-| Lấy timestamp làm seed | `seed = current_time` rồi gọi PRNG thường | Có thể thử các seed quanh thời điểm đăng ký |
-| Dùng generator dành cho mô phỏng | `random.choice(alphabet)` trong Python | Thuật toán không được thiết kế để chống dự đoán |
-| Dùng nguồn ngẫu nhiên mật mã của OS | Python `secrets`, OS CSPRNG | Phù hợp để sinh bí mật nếu hệ điều hành và runtime hoạt động an toàn |
-| Dùng CSPRNG nhưng để lộ kết quả | Ghi mật khẩu sinh ra vào log hoặc URL | Mật khẩu có thể bị đánh cắp dù được sinh rất tốt |
+| Using timestamp as seed | `seed = current_time` then calling a standard PRNG | Seeds around registration time can be brute-forced |
+| Using a simulation generator | `random.choice(alphabet)` in Python | Algorithm is not designed to resist prediction |
+| Using OS cryptographic randomness | Python `secrets`, OS CSPRNG | Suitable for generating secrets if the OS and runtime operate securely |
+| Using CSPRNG but leaking output | Writing generated passwords to logs or URLs | Password can be stolen even though generated properly |
 
-**Nguyên tắc Kerckhoffs:** không dựa vào việc giấu thuật toán hoặc bảng ký tự. Ngay cả khi đối thủ biết thuật toán, những byte ngẫu nhiên bí mật dùng làm nguồn tạo mật khẩu vẫn phải khiến việc dự đoán mật khẩu không khả thi.
+**Kerckhoffs's principle:** never rely on hiding the algorithm or character set. Even when an adversary knows the algorithm, the secret random bytes powering password generation must make predicting the password infeasible.
 
-Điều này là **mô hình an toàn**, không phải bảo đảm chống mọi tấn công: mã độc, trình duyệt bị kiểm soát, clipboard bị đọc hoặc một password manager bị xâm nhập có thể làm lộ kết quả mà không cần dự đoán bộ sinh.
+This is a **security model**, not a guarantee against all attacks: malware, a compromised browser, clipboard snooping, or a compromised password manager can expose the result without predicting the generator.
 
-## 2. Phân biệt entropy source, seed, CSPRNG và mật khẩu đầu ra
+## 2. Distinguishing entropy source, seed, CSPRNG, and output password
 
-Các từ sau thường bị dùng lẫn nhau:
+The following terms are often used interchangeably:
 
-| Thuật ngữ | Định nghĩa thực dụng | Điều cần ghi nhớ |
+| Term | Practical definition | Key point to remember |
 | --- | --- | --- |
-| **Nguồn entropy** | Những hiện tượng có thành phần khó dự đoán, được OS/hệ thống chuyên dụng thu thập | Không phải mỗi sự kiện đều đem lại số bit entropy bằng kích thước dữ liệu |
-| **Entropy estimate** | Ước lượng lượng bất định trong dữ liệu nguồn theo mô hình và phép kiểm tra | Không thể suy đơn giản từ “bao nhiêu byte đã thu thập” |
-| **Seed material** | Dữ liệu dùng để khởi tạo trạng thái bộ sinh mật mã | Phải đủ bất định và được xử lý an toàn |
-| **CSPRNG/DRBG** | Bộ sinh mở rộng trạng thái bí mật thành nhiều byte khó dự đoán | Đầu ra có thể là pseudorandom, nhưng vẫn thích hợp cho bí mật khi đúng thiết kế |
-| **Reseed** | Làm mới trạng thái bộ sinh bằng entropy được hệ thống quản lý | Giúp duy trì an toàn dài hạn theo thiết kế |
-| **Mật khẩu đầu ra** | Chuỗi được sinh từ byte ngẫu nhiên bằng ánh xạ có kiểm soát | Chất lượng còn phụ thuộc phân phối, độ dài và cách lưu/truyền |
+| **Entropy source** | Phenomena with an unpredictable component collected by the OS/dedicated system | Not every event yields as many bits of entropy as its raw byte size |
+| **Entropy estimate** | Estimate of uncertainty in source data based on models and tests | Cannot be inferred simply from "how many bytes were collected" |
+| **Seed material** | Data used to initialize a cryptographic generator's state | Must have sufficient uncertainty and be handled securely |
+| **CSPRNG/DRBG** | Generator expanding secret state into many unpredictable bytes | Output may be pseudorandom, yet still suitable for secrets when properly designed |
+| **Reseed** | Refreshing generator state with system-managed entropy | Helps maintain long-term security by design |
+| **Output password** | String produced from random bytes via controlled mapping | Quality also depends on distribution, length, and storage/transit |
 
 ```mermaid
 flowchart TD
-    A[Nguồn nhiễu và cơ chế ngẫu nhiên của nền tảng] --> B[Thu thập, đánh giá và trộn entropy]
-    B --> C[OS CSPRNG / DRBG có trạng thái bí mật]
-    C --> D[API byte ngẫu nhiên an toàn]
-    D --> E[Lấy mẫu ký tự hoặc từ không thiên lệch]
-    E --> F[Mật khẩu/passphrase ngẫu nhiên]
-    F --> G[Đặt mật khẩu trong password manager hoặc luồng đăng ký]
-    G --> H[Password hashing với salt riêng, ví dụ Argon2id]
-    H --> I[(Lưu verifier, không lưu mật khẩu bản rõ)]
+    A[Platform noise sources & randomness mechanisms] --> B[Collect, evaluate, and mix entropy]
+    B --> C[OS CSPRNG / DRBG with secret state]
+    C --> D[Secure random byte API]
+    D --> E[Unbiased character or word sampling]
+    E --> F[Random password / passphrase]
+    F --> G[Set password in password manager or registration flow]
+    G --> H[Password hashing with unique salt, e.g. Argon2id]
+    H --> I[(Store verifier, never store plaintext password)]
 ```
 
-**CSPRNG không “sáng tạo” entropy vô hạn từ một seed yếu.** Nếu toàn bộ trạng thái ban đầu có thể đoán được, việc tạo ra hàng triệu ký tự trông hỗn loạn không làm bí mật trở nên an toàn. Ở chiều ngược lại, không cần thu một byte entropy phần cứng cho mỗi byte đầu ra: bộ sinh mật mã có thể mở rộng một trạng thái được khởi tạo an toàn thành lượng đầu ra lớn theo giới hạn thiết kế.
+**A CSPRNG does not "create" infinite entropy from a weak seed.** If the entire initial state is guessable, generating millions of chaotic-looking characters does not make the secret secure. Conversely, you do not need one byte of hardware entropy per output byte: a cryptographic generator can safely expand a securely initialized state into large amounts of output within design limits.
 
-### Ngẫu nhiên thống kê khác với khó dự đoán về mật mã
+### Statistical randomness vs. cryptographic unpredictability
 
-Một chuỗi có tần suất ký tự gần đều hoặc vượt qua nhiều bài kiểm thử thống kê **không chứng minh** nó được tạo bởi CSPRNG. Một PRNG có seed công khai cũng có thể cho biểu đồ rất “đẹp” nhưng vẫn có thể tái tạo toàn bộ chuỗi.
+A string with near-uniform character frequencies or passing multiple statistical test suites **does not prove** it came from a CSPRNG. A PRNG with a public seed can also produce a very "pretty" histogram while allowing the entire sequence to be reproduced.
 
-Vì vậy, chọn **API và kiến trúc đáng tin** quan trọng hơn việc tạo một histogram rồi kết luận bộ sinh an toàn.
+Therefore, choosing **trusted APIs and architectures** matters far more than plotting a histogram and declaring a generator secure.
 
-## 3. Hệ điều hành thường lấy entropy từ đâu?
+## 3. Where do operating systems typically get entropy?
 
-Những hệ điều hành hiện đại có thể sử dụng nhiều loại tín hiệu được nền tảng đánh giá và kết hợp, ví dụ:
+Modern operating systems can draw on several platform-evaluated and mixed signals, for example:
 
-- Nhiễu và dao động thời gian có thành phần khó dự đoán, được lấy mẫu qua các cơ chế được thiết kế cho mục đích này.
-- Sự kiện thiết bị, bộ đếm, ngắt và thay đổi thời gian ở những môi trường cho phép; **không mặc định** mọi sự kiện đều chứa entropy đáng kể.
-- Nguồn ngẫu nhiên phần cứng hoặc CPU khi hệ điều hành chọn tin cậy và kiểm tra.
-- Entropy được duy trì, trộn và làm mới qua các giai đoạn hoạt động của hệ thống.
+- Timing noise and jitter with an unpredictable component, sampled via mechanisms designed for that purpose.
+- Device events, counters, interrupts, and timing variations where supported; **never assume** every event contains substantial entropy.
+- Hardware or CPU randomness sources when the OS chooses to trust and validate them.
+- Entropy maintained, mixed, and refreshed across stages of system operation.
 
-Chi tiết khác nhau giữa Linux, Windows, macOS, hệ nhúng và các phiên bản hệ điều hành. Một ứng dụng web **không nên tự gom thời gian gõ phím hoặc jitter mạng rồi coi đó là entropy mạnh**; làm vậy vừa dễ đánh giá sai, vừa có thể thu thập dữ liệu người dùng không cần thiết.
+Details vary across Linux, Windows, macOS, embedded systems, and OS versions. A web application **should not collect keystroke timings or network jitter itself and treat that as strong entropy**; doing so risks misestimation and unnecessary user data collection.
 
-### Mọi nguồn “trông ngẫu nhiên” đều dùng được chứ?
+### Can any "random-looking" source be used?
 
-Không. Các ví dụ nên tránh làm nguồn mật mã độc lập:
+No. Examples to avoid as standalone cryptographic sources:
 
-| Nguồn | Vì sao không đủ |
+| Source | Why it is insufficient |
 | --- | --- |
-| Đồng hồ hiện tại | Thời điểm có thể quan sát hoặc suy đoán trong một khoảng hẹp |
-| PID/process ID | Có thể có không gian nhỏ, quan sát được hoặc tái diễn |
-| UUID dựa trên thông tin thời gian | Không bảo đảm mật khẩu khó dự đoán chỉ từ cách định dạng |
-| Địa chỉ IP, MAC hoặc hostname | Chủ yếu là dữ liệu định danh, thường đoán được |
-| `Math.random()` | Không được thiết kế để sinh bí mật |
-| Python `random.Random` | Dành cho mô phỏng và ứng dụng thống kê, không phải bảo mật |
-| “Trộn vài thứ dễ đoán rồi hash SHA-256” | Hash không thể tạo ra entropy bí mật đã thiếu trong dữ liệu đầu vào |
-| Đọc trực tiếp số từ một thiết bị phần cứng không rõ trạng thái | Có thể có lỗi nguồn, bias hoặc phụ thuộc driver/hệ điều hành |
+| Current clock | Timestamp can be observed or narrowed down to a small range |
+| PID/process ID | May have a small space, be observable, or repeat |
+| Time-based UUIDs | Formatting alone does not guarantee password unpredictability |
+| IP address, MAC, or hostname | Primarily identifying metadata, often guessable |
+| `Math.random()` | Not designed for generating secrets |
+| Python `random.Random` | Built for simulation and statistical workloads, not security |
+| "Mixing a few guessable values and hashing with SHA-256" | Hashing cannot manufacture secret entropy missing from the input |
+| Reading numbers directly from an unvetted hardware device | May suffer source failure, bias, or driver/OS quirks |
 
-**Hash một seed yếu không làm seed thành mạnh.** Nếu đối thủ chỉ phải thử một triệu timestamp khả dĩ, họ có thể hash một triệu timestamp ấy; đầu ra dài 256 bit không có nghĩa có 256 bit bất định thực tế.
+**Hashing a weak seed does not make the seed strong.** If an adversary only has to test one million plausible timestamps, they can hash those one million timestamps; a 256-bit output does not imply 256 bits of actual uncertainty.
 
-## 4. API nên dùng: để nền tảng quản lý entropy
+## 4. Recommended APIs: let the platform manage entropy
 
-Trong phần lớn sản phẩm, quy tắc triển khai là **dùng API mật mã của hệ điều hành hoặc runtime**, không tự xây entropy collector/PRNG.
+For most products, the deployment rule is to **use the OS or runtime's cryptographic API**, rather than building your own entropy collector or PRNG.
 
-| Môi trường | API thường dùng | Không nên thay bằng |
+| Environment | Recommended API | Do not substitute with |
 | --- | --- | --- |
-| Python | `secrets.choice`, `secrets.randbelow`, `secrets.token_bytes` | `random.choice`, `random.randint` có seed thông thường |
-| JavaScript trong trình duyệt | Web Crypto `crypto.getRandomValues` | `Math.random` |
-| JavaScript trên Node.js | `node:crypto.randomBytes`, `randomInt` hoặc API Web Crypto phù hợp | Một PRNG tự viết với `Date.now()` |
-| Java | `java.security.SecureRandom` với provider phù hợp | `java.util.Random` |
-| .NET | `RandomNumberGenerator` | `System.Random` dùng một mình |
-| Go | `crypto/rand` | `math/rand` cho mục đích sinh mật khẩu |
-| Rust | Một CSPRNG đã được kiểm chứng, lấy entropy từ nguồn OS qua thư viện phù hợp | Seed hằng hoặc PRNG mô phỏng dùng cho production |
+| Python | `secrets.choice`, `secrets.randbelow`, `secrets.token_bytes` | `random.choice`, `random.randint` with ordinary seeding |
+| Browser JavaScript | Web Crypto `crypto.getRandomValues` | `Math.random` |
+| Node.js JavaScript | `node:crypto.randomBytes`, `randomInt`, or appropriate Web Crypto API | A custom PRNG using `Date.now()` |
+| Java | `java.security.SecureRandom` with appropriate provider | `java.util.Random` |
+| .NET | `RandomNumberGenerator` | `System.Random` used alone |
+| Go | `crypto/rand` | `math/rand` for password generation |
+| Rust | A vetted CSPRNG drawing OS entropy via a suitable crate | Constant seeds or simulation PRNGs in production |
 
-Các API trên cần được dùng **đúng phiên bản, đúng môi trường và không bị thay thế bởi mock/test hook khi triển khai**. Đối với hệ nhúng, thiết bị mới khởi động hoặc ứng dụng có yêu cầu tuân thủ đặc biệt, cần kiểm tra tài liệu nền tảng và cơ chế tự kiểm tra nguồn ngẫu nhiên.
+These APIs must be used **at the right version, in the right environment, and never replaced by mock/test hooks in deployment**. For embedded systems, newly booted devices, or applications with special compliance needs, review platform documentation and randomness source self-test mechanisms.
 
-### Linux `getrandom`, Windows và môi trường di động
+### Linux `getrandom`, Windows, and mobile environments
 
-Trên các nền tảng hiện đại, runtime thường tự gọi API hệ điều hành phù hợp và xử lý việc khởi tạo trạng thái ngẫu nhiên. Không cần tự đọc một file nguồn entropy, chọn thủ công phần cứng ngẫu nhiên hay thêm seed bằng timestamp. Nếu API ngẫu nhiên an toàn **chưa sẵn sàng hoặc báo lỗi**, không được âm thầm chuyển sang một nguồn không an toàn để tiếp tục tạo mật khẩu.
+On modern platforms, runtimes usually invoke the appropriate OS API and handle random state initialization automatically. You do not need to manually read an entropy device file, manually pick hardware randomness, or mix in timestamps as extra seeds. If the secure random API is **not ready or returns an error**, never silently fall back to an insecure source to keep generating passwords.
 
-Trong ứng dụng quản lý mật khẩu, cách **fail closed** khi CSPRNG không hoạt động thường an toàn hơn việc tạo một mật khẩu có thể dự đoán. Đội vận hành cần phát hiện sự cố hạ tầng; giao diện có thể thông báo “Hiện chưa thể tạo mật khẩu an toàn, vui lòng thử lại”, không tiết lộ dữ liệu nội bộ.
+In password management applications, **failing closed** when the CSPRNG malfunctions is generally safer than producing predictable passwords. Operations teams should detect infrastructure incidents; the UI can display "Unable to generate a secure password right now, please try again," without exposing internal details.
 
-## 5. Công thức entropy cho mật khẩu sinh đều
+## 5. Entropy formula for uniformly generated passwords
 
-Giả sử mỗi ký tự được chọn **độc lập, đồng xác suất** từ một bảng ký tự có `A` phần tử, và mật khẩu có độ dài `L`. Khi đó số chuỗi có thể sinh là:
+Suppose each character is chosen **independently and with equal probability** from an alphabet of `A` elements, and the password has length `L`. Then the number of possible generated strings is:
 
 \[
 N=A^L.
 \]
 
-Entropy lý tưởng theo số bit cho phép đoán đều là:
+Ideal entropy in bits under uniform guessing is:
 
 \[
 H=\log_2(N)=L\log_2(A).
 \]
 
-Ví dụ:
+Examples:
 
-| Cấu hình sinh độc lập và đồng đều | Số lựa chọn | Entropy lý tưởng xấp xỉ |
+| Independent, uniform generation config | Number of choices | Approximate ideal entropy |
 | --- | ---: | ---: |
-| 12 chữ số, bảng 10 ký tự | `10^12` | **39,9 bit** |
-| 16 ký tự, bảng 62 ký tự chữ và số | `62^16` | **95,3 bit** |
-| 20 ký tự, bảng 64 ký tự | `64^20` | **120 bit** |
-| 24 ký tự, bảng 64 ký tự | `64^24` | **144 bit** |
-| 6 từ chọn đều từ danh sách 7.776 từ | `7776^6` | **77,5 bit** |
+| 12 digits, 10-character set | `10^12` | **39.9 bits** |
+| 16 characters, 62 alphanumeric characters | `62^16` | **95.3 bits** |
+| 20 characters, 64-character set | `64^20` | **120 bits** |
+| 24 characters, 64-character set | `64^24` | **144 bits** |
+| 6 words chosen uniformly from 7,776 words | `7776^6` | **77.5 bits** |
 
-Các số này chỉ hợp lệ khi **cách chọn thực sự đều và độc lập**, danh sách không chứa giá trị trùng gây đổi phân phối và không có nguồn seed yếu. Đây **không phải ước lượng entropy cho mật khẩu tự nghĩ ra** của con người.
+These numbers are valid only when **selection is genuinely uniform and independent**, the list has no duplicates skewing the distribution, and there is no weak seed source. This is **not an entropy estimate for human-invented passwords**.
 
-### Mật khẩu rất dài nhưng seed dự đoán được
+### Very long passwords with a predictable seed
 
-Một bộ sinh tạo 30 ký tự từ bảng 64 ký tự có không gian chuỗi lý tưởng `64^30`, tức 180 bit. Nhưng nếu nó dùng một seed chỉ có 20 bit bất định và mọi đầu ra là hàm xác định của seed đó, **số khả năng đầu ra do seed tạo không vượt quá `2^20`** theo mô hình ấy. Đối thủ có thể thử seed thay vì thử mọi chuỗi 30 ký tự.
+A generator producing 30 characters from a 64-character alphabet has an ideal string space of `64^30`, or 180 bits. However, if it relies on a seed with only 20 bits of uncertainty and all outputs are a deterministic function of that seed, **the number of possible outputs produced by the seed cannot exceed `2^20`** under that model. An adversary can brute-force the seed rather than searching all 30-character strings.
 
-Đây là khác biệt giữa **độ dài/không gian biểu diễn đầu ra** và **entropy của nguồn tạo ra đầu ra**.
+This is the difference between **output length/representation space** and the **entropy of the source producing the output**.
 
-## 6. Shannon entropy, min-entropy và khả năng đoán
+## 6. Shannon entropy, min-entropy, and guessability
 
-Khi phân phối không đều, công thức `L × log2(A)` không còn phản ánh đầy đủ mức khó đoán.
+When a distribution is non-uniform, `L × log2(A)` no longer fully reflects unpredictability.
 
-**Shannon entropy** mô tả mức bất định trung bình của biến ngẫu nhiên `X`:
+**Shannon entropy** describes the average uncertainty of a random variable `X`:
 
 \[
 H(X)=-\sum_x p(x)\log_2 p(x).
 \]
 
-**Min-entropy** tập trung vào khả năng của giá trị dễ xảy ra nhất:
+**Min-entropy** focuses on the probability of the most likely outcome:
 
 \[
 H_{\infty}(X)=-\log_2\left(\max_x p(x)\right).
 \]
 
-Ví dụ, bộ sinh chọn `A` với xác suất 50%, còn 9 chữ cái khác chia nhau 50%. Bảng chữ cái có 10 ký tự nhưng **ký tự `A` quá dễ đoán**. Min-entropy của một lần chọn là `-\log_2(0,5)=1` bit, thay vì `\log_2(10)≈3,32` bit theo giả định đồng đều.
+For instance, a generator selects `A` with 50% probability, while 9 other letters split the remaining 50%. The alphabet has 10 characters, yet **the character `A` is overly predictable**. The min-entropy of a single draw is `-\log_2(0.5)=1` bit, rather than `\log_2(10)≈3.32` bits under the uniform assumption.
 
-Không nên suy rằng 20 ký tự độc lập từ bảng 10 luôn có 66,4 bit entropy. Nếu cơ chế chọn thiên lệch, độ khó đoán giảm.
+Do not assume 20 independent characters from a 10-character set always yield 66.4 bits of entropy. If the selection mechanism is skewed, unpredictability drops.
 
-### Bất định của mật khẩu do người dùng nghĩ ra
+### Uncertainty of human-chosen passwords
 
-Mật khẩu do con người chọn thường không tuân theo phân phối đều. Các mẫu ngôn ngữ, tên riêng, ngày tháng, mật khẩu tái sử dụng và các biến đổi như thêm `2026!` khiến nhiều ứng viên có xác suất cao hơn số chuỗi lý thuyết.
+Passwords chosen by humans rarely follow a uniform distribution. Language patterns, proper names, dates, reused passwords, and mutations like appending `2026!` make many candidates vastly more probable than the theoretical string count suggests.
 
-Đối với mật khẩu **do con người chọn**, chỉ biết chiều dài và bảng ký tự không đủ để tính entropy thực tế. Một password manager dùng CSPRNG để **sinh mật khẩu ngẫu nhiên và riêng biệt cho từng dịch vụ** thường loại bỏ được nhiều cấu trúc dễ đoán ấy.
+For **human-chosen** passwords, knowing length and character set alone is insufficient to compute real entropy. Using a password manager with a CSPRNG to **generate random, unique passwords for each service** typically eliminates much of that predictable structure.
 
-## 7. Tránh modulo bias khi ánh xạ byte sang ký tự
+## 7. Avoiding modulo bias when mapping bytes to characters
 
-Ngay cả khi đầu vào là byte đều từ CSPRNG, **ánh xạ sai** có thể làm ký tự đầu ra không còn đồng xác suất.
+Even when inputs are uniform bytes from a CSPRNG, **improper mapping** can make output characters unequal in probability.
 
-Ví dụ, một byte có 256 khả năng (`0..255`). Nếu chọn ký tự từ bảng 10 phần tử bằng:
+For example, a byte has 256 possibilities (`0..255`). Selecting a character from a 10-element alphabet via:
 
 ```text
 index = random_byte % 10
 ```
 
-thì 256 không chia hết cho 10. Sáu giá trị index đầu nhận **26** byte đầu vào mỗi giá trị, bốn giá trị sau nhận **25** byte đầu vào mỗi giá trị. Sai lệch nhỏ ở ví dụ này nhưng là **lỗi phân phối có hệ thống**.
+means 256 is not divisible by 10. The first six index values receive **26** input byte values each, while the last four receive **25** input byte values each. The skew is small in this example, yet it is a **systematic distribution bug**.
 
 ### Rejection sampling
 
-Cách tổng quát là chỉ dùng những giá trị byte trong một miền có kích thước **chia hết cho số ký tự**:
+The general approach is to use only byte values within a domain whose size is **divisible by the number of characters**:
 
 \[
 B=\left\lfloor \frac{256}{A}\right\rfloor \times A.
 \]
 
-Nếu `A=10`, có `B=250`. Chấp nhận byte trong `0..249` và từ chối `250..255`; sau đó `byte % 10` cho phân phối đều. Nếu `A=64`, 256 chia hết cho 64, nên có thể dùng mọi byte mà không gây modulo bias.
+If `A=10`, then `B=250`. Accept bytes in `0..249` and reject `250..255`; afterward, `byte % 10` yields a uniform distribution. If `A=64`, 256 is divisible by 64, so every byte can be used without modulo bias.
 
-**Không tự triển khai rejection sampling nếu thư viện đã có `secrets.randbelow(A)` hoặc `crypto.randomInt(A)`.** Các API chuyên dụng thường giúp tránh lỗi ánh xạ và trường hợp giới hạn đầu vào. Khi buộc phải triển khai, cần kiểm tra cẩn thận bảng ký tự, các byte bị loại, giới hạn tài nguyên và tính nhất quán.
+**Do not implement rejection sampling manually if the library already offers `secrets.randbelow(A)` or `crypto.randomInt(A)`.** Dedicated APIs help avoid mapping errors and input edge cases. When manual implementation is unavoidable, carefully verify the alphabet, rejected bytes, resource bounds, and consistency.
 
-## 8. Python: sinh mật khẩu từ CSPRNG bằng `secrets`
+## 8. Python: generating passwords from a CSPRNG using `secrets`
 
-Python `secrets` cung cấp lựa chọn phù hợp cho token và mật khẩu. Ví dụ sau sinh mật khẩu từ bảng **64 ký tự**, mỗi ký tự được chọn bằng `secrets.choice`:
+Python's `secrets` provides appropriate primitives for tokens and passwords. The following example generates a password from a **64-character** set, with each character chosen via `secrets.choice`:
 
 ```python
 import math
@@ -224,28 +224,28 @@ password = generate_password(20)
 assert len(password) == 20
 assert all(char in ALPHABET for char in password)
 
-# Không print, log, ghi analytics hoặc gửi password ra ngoài.
+# Do not print, log, send to analytics, or transmit password externally.
 ```
 
-Với giả định `secrets.choice` chọn đều và độc lập từ bảng 64 ký tự, chuỗi 20 ký tự có **120 bit entropy lý tưởng**. Trong sản phẩm thật, cần xác nhận bảng ký tự **được dịch vụ đích chấp nhận**; một số hệ thống có giới hạn ký tự hoặc độ dài không phù hợp.
+Assuming `secrets.choice` draws uniformly and independently from the 64-character alphabet, a 20-character string has **120 bits of ideal entropy**. In real products, confirm that the alphabet is **accepted by the target service**; some systems have unsuitable character or length limits.
 
-**Không dùng `random.seed()` để “tạo độ ngẫu nhiên ổn định” cho mật khẩu.** Đầu ra mật khẩu không nên tái tạo từ seed dễ biết. Đối với unit test, có thể kiểm tra độ dài, bảng ký tự và logic một cách riêng biệt mà không thay `secrets` bằng PRNG không an toàn trong build production.
+**Never use `random.seed()` to create "stable randomness" for passwords.** Password outputs must not be reproducible from a known seed. For unit tests, verify length, alphabet, and logic separately without substituting an insecure PRNG for `secrets` in production builds.
 
-### Chọn ký tự theo nhóm mà không làm thiên lệch
+### Selecting characters by class without introducing bias
 
-Một số dịch vụ bắt buộc có chữ hoa, chữ thường và số. Có thể:
+Some services require uppercase, lowercase, and digits. You can:
 
-1. Tạo toàn chuỗi bằng CSPRNG trên bảng ký tự được chấp nhận.
-2. Kiểm tra điều kiện thành phần ký tự.
-3. **Nếu chưa thỏa, bỏ chuỗi đó và tạo lại** với số lượt thử hữu hạn và cách báo lỗi rõ ràng.
+1. Generate the entire string with a CSPRNG over the allowed character set.
+2. Check character composition requirements.
+3. **If unmet, discard the string and regenerate** with a bounded retry count and clear error handling.
 
-Đây là **rejection sampling trên không gian mật khẩu**: nếu mỗi chuỗi ban đầu được chọn đều, phân phối trên những chuỗi được chấp nhận cũng đồng đều. Tuy nhiên số chuỗi hợp lệ có thể **ít hơn `A^L`**, nên entropy chính xác của tập hợp đã lọc phải dựa trên **số chuỗi thỏa điều kiện**, không giữ nguyên công thức ban đầu một cách máy móc.
+This is **rejection sampling over the password space**: if each initial string is chosen uniformly, the distribution over accepted strings is also uniform. However, the number of valid strings may be **less than `A^L`**, so exact entropy of the filtered set must be based on the **count of qualifying strings** rather than mechanically keeping the original formula.
 
-Không “đảm bảo có số” bằng cách chèn một ký tự cố định vào vị trí cuối, hoặc dùng vị trí đầu tiên cố định cho chữ hoa. Những cách đó làm giảm số vị trí có thể xảy ra và tạo mẫu dễ đoán.
+Do not "guarantee a digit" by inserting a fixed character at the last position, or reserving the first position for uppercase. Such shortcuts reduce possible placements and introduce predictable patterns.
 
-## 9. Python: generator có ràng buộc chính sách nhưng vẫn ngẫu nhiên
+## 9. Python: policy-constrained generator that stays random
 
-Ví dụ chỉ minh họa cách lọc chuỗi; không khuyến khích bắt buộc các nhóm ký tự nếu điều đó làm giảm khả năng sử dụng password manager hoặc dẫn đến quy tắc có thể dự đoán.
+This example solely illustrates string filtering; forcing character classes is discouraged if it hurts password manager usability or leads to predictable rules.
 
 ```python
 import secrets
@@ -276,7 +276,7 @@ def generate_with_policy(length: int = 20) -> str:
         if meets_policy(candidate):
             return candidate
 
-    # Không chuyển sang bộ sinh kém an toàn khi lọc thất bại.
+    # Never switch to an insecure generator when filtering fails.
     raise RuntimeError("Cannot satisfy password policy")
 
 
@@ -285,13 +285,13 @@ assert meets_policy(result)
 assert len(result) == 20
 ```
 
-Đoạn code **không cố định vị trí ký tự đặc biệt hoặc chữ số**. Mọi chuỗi thoả điều kiện từ bảng ký tự cơ sở đều có cùng xác suất trong những ứng viên được chấp nhận. Nhưng nếu sản phẩm có quy tắc phức tạp, lượng chuỗi hợp lệ và xác suất thành công phải được phân tích riêng; không chọn ngưỡng thử lại tùy ý rồi tạo vòng lặp không giới hạn.
+This code **does not fix the positions of symbols or digits**. Every compliant string over the base alphabet has equal probability among accepted candidates. However, if a product has complex rules, valid string counts and success probabilities must be analyzed separately; never pick an arbitrary retry threshold or create an unbounded loop.
 
-**Ưu tiên chính sách cho phép mật khẩu dài, dán từ password manager và kiểm tra blocklist mật khẩu bị lộ**, hơn là yêu cầu thành phần ký tự quá rườm rà. Một mật khẩu ngẫu nhiên được sinh đúng cách vẫn phải là **duy nhất cho từng dịch vụ**.
+**Prefer policies that allow long passwords, password manager pasting, and breached-password blocklist checks**, over cumbersome character-composition rules. A properly generated random password must still be **unique per service**.
 
-## 10. JavaScript: Web Crypto thay vì `Math.random()`
+## 10. JavaScript: Web Crypto instead of `Math.random()`
 
-Trong trình duyệt có Web Crypto, có thể dùng `crypto.getRandomValues` để lấy byte ngẫu nhiên. Ví dụ sau dùng rejection sampling để tránh modulo bias khi bảng ký tự không chia đều 256:
+In browsers supporting Web Crypto, `crypto.getRandomValues` can draw random bytes. The example below uses rejection sampling to avoid modulo bias when the alphabet size does not evenly divide 256:
 
 ```javascript
 const alphabet =
@@ -331,34 +331,34 @@ const password = generateRandomPassword(20);
 if (password.length !== 20) {
   throw new Error("Generation failed");
 }
-// Không gửi password tới analytics, console hoặc telemetry.
+// Never send password to analytics, console, or telemetry.
 ```
 
-Ở bảng 64 ký tự trên, `maxExclusive=256` nên byte không bị từ chối; code vẫn phù hợp cho những bảng ASCII có kích thước khác trong giới hạn. Với bảng Unicode gồm emoji hoặc ký tự nhiều code unit, `alphabet[index]` không còn là cách chọn ký tự Unicode độc lập phù hợp; hãy lưu **mảng các phần tử cho phép** và chọn index bằng API an toàn.
+For the 64-character alphabet above, `maxExclusive=256`, so no bytes are rejected; the code remains suitable for other ASCII alphabets within bounds. For Unicode sets containing emoji or multi-code-unit characters, `alphabet[index]` is no longer suitable for independent Unicode character indexing; store an **array of allowed elements** and pick indices via a secure API.
 
-**Về quyền tin cậy:** mật khẩu sinh tại client giúp tránh việc server cần tự tạo và truyền mật khẩu đó, nhưng JavaScript trên trang vẫn có thể bị mã độc, tiện ích trình duyệt hoặc script bên thứ ba quan sát. Bảo vệ nguồn script, CSP, dependency, analytics và quyền truy cập dữ liệu. **Backend vẫn chịu trách nhiệm kiểm tra chính sách và hash mật khẩu khi nhận đăng ký qua TLS**, không tin client tự tuyên bố “mật khẩu đã đủ mạnh”.
+**Regarding trust boundaries:** client-side password generation avoids having the server create and transmit that password, yet JavaScript on the page can still be observed by malware, browser extensions, or third-party scripts. Protect script origins, CSP, dependencies, analytics, and data access. **The backend remains responsible for validating policy and hashing the password when receiving registration over TLS**, never trusting a client's claim that "the password is strong enough."
 
-Nếu môi trường không có API mật mã an toàn, hãy báo lỗi; **không tự fallback sang `Math.random()`**.
+If the environment lacks a secure cryptographic API, raise an error; **never silently fall back to `Math.random()`**.
 
-## 11. Passphrase ngẫu nhiên: chọn từ trong wordlist
+## 11. Random passphrases: selecting words from a wordlist
 
-Một passphrase có thể dễ nhập và dễ ghi nhớ hơn chuỗi ký tự ngẫu nhiên, nếu **các từ được chọn độc lập và đồng đều từ một danh sách phù hợp**. Điều quan trọng không phải “6 từ nghe có vẻ ngẫu nhiên”, mà là **danh sách có bao nhiêu mục và mỗi mục được chọn thế nào**.
+A passphrase can be easier to type and remember than a random character string, provided **words are chosen independently and uniformly from a suitable list**. What matters is not "6 words that sound random," but **how many entries the list has and how each entry is selected**.
 
-Giả sử có một wordlist **7.776 từ phân biệt**, mỗi từ được chọn đều bằng CSPRNG. Mỗi từ cung cấp:
-
-\[
-\log_2(7776)\approx 12{,}92\ \text{bit}.
-\]
-
-Sáu từ độc lập tương ứng:
+Suppose there is a wordlist of **7,776 distinct words**, each chosen uniformly via CSPRNG. Each word provides:
 
 \[
-6\log_2(7776)\approx 77{,}55\ \text{bit}.
+\log_2(7776)\approx 12.92\ \text{bits}.
 \]
 
-Đây là số **lý tưởng theo quy trình sinh**, không áp dụng cho sáu từ do người dùng tự nghĩ ra theo câu có nghĩa, lời bài hát, tên phim hay cụm phổ biến. Một danh sách có từ trùng, phân phối chọn thiên lệch hoặc bộ sinh seed yếu sẽ làm giảm entropy thực.
+Six independent words correspond to:
 
-### Python: chọn từ không thiên lệch bằng `secrets.randbelow`
+\[
+6\log_2(7776)\approx 77.55\ \text{bits}.
+\]
+
+This is the **ideal generation-process figure**, inapplicable to six words invented by a user from a meaningful sentence, song lyrics, movie titles, or common phrases. A list with duplicate words, biased selection, or a weak seed reduces real entropy.
+
+### Python: unbiased word selection via `secrets.randbelow`
 
 ```python
 import secrets
@@ -369,8 +369,8 @@ def generate_passphrase(
     words: Sequence[str],
     word_count: int = 6,
 ) -> str:
-    # Ví dụ yêu cầu đúng một danh sách 7.776 từ phân biệt
-    # đã được tải và kiểm tra từ nguồn được phê duyệt.
+    # Example requires an exact 7,776-distinct-word list
+    # loaded and verified from an approved source.
     if len(words) != 7776 or len(set(words)) != 7776:
         raise ValueError("Expected 7,776 distinct words")
     if not 4 <= word_count <= 12:
@@ -385,84 +385,84 @@ def generate_passphrase(
     return " ".join(chosen)
 
 
-# Nạp wordlist tin cậy ở tầng ứng dụng; không dùng
-# danh sách chỉ vài từ mẫu để tạo passphrase production.
+# Load a trusted wordlist at the application layer; do not use
+# a few sample words to generate production passphrases.
 ```
 
-Trong phạm vi bài học, **không cung cấp một wordlist thật**; hàm chỉ minh họa cách chọn độc lập từ danh sách đã được xác thực. Khi dùng trong sản phẩm, cần kiểm tra tính phân biệt, nguồn, encoding Unicode và độ dài của từng từ. Đừng tự lấy “6 từ đầu tiên đọc thấy trong văn bản” làm wordlist ngẫu nhiên.
+Within this lesson, **no real wordlist is provided**; the function merely demonstrates independent selection from a validated list. In production, check uniqueness, provenance, Unicode encoding, and word length. Never grab "the first 6 words seen in an article" as a random wordlist.
 
-**Dấu cách hoặc dấu nối** là định dạng hiển thị. Nếu passphrase có Unicode, chính sách ứng dụng phải xác định rõ cách chuyển thành byte (ví dụ UTF-8 nguyên bản hoặc NFC rồi UTF-8) và áp dụng nhất quán khi đăng ký/xác minh. Không tự loại dấu, trim hoặc thay khoảng trắng sau khi đã lưu verifier.
+**Spaces or hyphens** are display formatting. If a passphrase contains Unicode, application policy must explicitly specify byte conversion (e.g., raw UTF-8 or NFC then UTF-8) and apply it consistently across registration and verification. Never strip accents, trim, or alter spaces after the verifier is stored.
 
-## 12. Dùng xúc xắc vật lý và thiết bị phần cứng có cần thiết không?
+## 12. Are physical dice and hardware devices necessary?
 
-Trong mô hình không tin cậy máy tính sinh mật khẩu, người dùng có thể sử dụng **xúc xắc vật lý thật sự ngẫu nhiên** và bảng từ có quy tắc chọn rõ ràng. Ví dụ một wordlist 7.776 mục có thể được ánh xạ tới kết quả của năm xúc xắc sáu mặt:
+In a threat model where the password-generating computer is not trusted, a user can use **genuinely random physical dice** and a word table with clear selection rules. For instance, a 7,776-entry wordlist maps to five rolls of a six-sided die:
 
 \[
 6^5=7776.
 \]
 
-Điều kiện là xúc xắc được tung **độc lập, đủ công bằng**, bảng từ không trùng và không bỏ qua/đổi kết quả theo ý thích. Xúc xắc có bias, lối chọn từ “nghe hay hơn” hoặc bản ghi kết quả bị người khác nhìn thấy đều ảnh hưởng bảo mật thực tế.
+The conditions are that the dice are rolled **independently and fairly**, the word table has no duplicates, and outcomes are not skipped or swapped at whim. Biased dice, picking words that "sound better," or someone observing the written rolls all compromise practical security.
 
-**Không bắt buộc người dùng phải tự tung xúc xắc** để có mật khẩu tốt. Một password manager đáng tin cậy dùng OS CSPRNG là giải pháp phổ biến và thuận tiện. Phương pháp vật lý là một lựa chọn đặc biệt khi đánh giá mô hình đe dọa phù hợp, không phải bằng chứng CSPRNG mặc định của hệ điều hành “không ngẫu nhiên”.
+**Users are not required to roll dice** to get a good password. A trustworthy password manager using the OS CSPRNG is the common, convenient solution. Physical methods are a specialized option under matching threat models—not proof that default OS CSPRNGs are "unrandom."
 
-## 13. Máy ảo, container, snapshot và thời điểm khởi động
+## 13. Virtual machines, containers, snapshots, and boot time
 
-Ứng dụng thường được chạy trong cloud, container hoặc VM được tạo nhanh. Đây là nơi phải hiểu **trạng thái bí mật của bộ sinh** không thể bị sao chép tùy tiện.
+Applications often run in the cloud, containers, or rapidly provisioned VMs. Here you must understand that **secret generator state** cannot be arbitrarily cloned.
 
-### Những rủi ro cần xét
+### Risks to evaluate
 
-- **Khởi động sớm:** thiết bị nhúng hoặc hệ điều hành cũ có thể chưa khởi tạo nguồn ngẫu nhiên đầy đủ. Dùng API OS có cơ chế chờ/báo lỗi phù hợp, không tự fallback sang timestamp.
-- **Clone/snapshot VM:** nếu sao chép toàn bộ trạng thái CSPRNG hoặc bộ sinh tự viết mà không có cơ chế reseed phù hợp, nhiều bản sao có thể tạo đầu ra trùng/dự đoán. Cần tuân thủ hướng dẫn hypervisor/OS và kiểm thử quy trình snapshot/restore.
-- **Container:** container thường dùng kernel của host, nhưng trạng thái runtime, cấu hình và việc dùng seed cố định trong ứng dụng vẫn có thể gây lỗi. Container hóa **không tự thêm entropy mới**, cũng không mặc định làm OS CSPRNG mất an toàn.
-- **Fork và multi-process:** tự xây PRNG trong bộ nhớ rồi fork có thể khiến tiến trình con cùng trạng thái. Sử dụng API OS/runtime có cơ chế phù hợp thay vì lưu seed/stream tự quản lý không được reseed.
-- **Kết nối thiết bị RNG/hardware:** phần cứng có thể lỗi hoặc bị cấu hình sai; hệ điều hành có thể trộn nhiều nguồn và áp dụng health checks tùy nền tảng.
-- **Môi trường thử nghiệm:** CI có thể dùng seed cố định cho test; không để cách khởi tạo này đi vào image hoặc cấu hình production.
+- **Early boot:** embedded devices or older operating systems may not yet have fully initialized their randomness source. Use OS APIs with proper blocking/error signaling, rather than falling back to timestamps.
+- **VM cloning/snapshots:** copying full CSPRNG state or a custom generator without proper reseeding can cause multiple clones to produce identical or predictable outputs. Follow hypervisor/OS guidance and test snapshot/restore workflows.
+- **Containers:** containers typically share the host kernel, yet runtime state, configuration, and fixed application seeds can still cause bugs. Containerization **neither adds fresh entropy automatically** nor renders the OS CSPRNG insecure by default.
+- **Fork and multi-process:** building an in-memory PRNG and forking can leave child processes with identical state. Use OS/runtime APIs with proper support instead of storing unmanaged un-reseeded seed/stream state.
+- **Hardware RNG attachment:** hardware can fail or be misconfigured; operating systems may mix multiple sources and run health checks depending on the platform.
+- **Test environments:** CI may use fixed seeds for tests; never let such initialization enter production images or configurations.
 
-Không thể kết luận “máy ảo luôn sinh mật khẩu trùng nhau” hoặc “container luôn có entropy tốt”. Đánh giá phải dựa trên **OS, runtime, phiên bản, cách clone và nguồn ngẫu nhiên cụ thể**.
+You cannot make blanket claims that "VMs always generate duplicate passwords" or "containers always have good entropy." Assessment must depend on the **specific OS, runtime, version, cloning method, and randomness source**.
 
-### Có nên tự thêm seed vào CSPRNG sau mỗi request?
+### Should you manually reseed the CSPRNG on every request?
 
-Thông thường **không**. Runtime hiện đại đã quản lý việc khởi tạo và làm mới trạng thái qua OS. Việc tự chèn timestamp hoặc dữ liệu người dùng vào generator tùy tiện có thể không cải thiện an toàn và gây sai lệch về cơ chế. Nếu cần đánh giá tuân thủ DRBG, reseed hoặc HSM chuyên dụng, làm theo tài liệu nền tảng và quy trình kiểm định của tổ chức.
+Usually **no**. Modern runtimes already manage initialization and state refreshes via the OS. Arbitrarily injecting timestamps or user data into a generator may add no security and can break mechanics. When compliance requires evaluating DRBGs, reseeding, or dedicated HSMs, follow platform documentation and organizational audit procedures.
 
-## 14. Kiểm thử nguồn ngẫu nhiên: kiểm điều gì và không chứng minh điều gì?
+## 14. Testing randomness sources: what can be tested and what cannot be proven?
 
-Kiểm thử bộ sinh mật khẩu có hai cấp:
+Testing a password generator has two levels:
 
-| Cấp kiểm tra | Điều có thể kiểm chứng | Điều không thể chứng minh chỉ bằng test này |
+| Verification level | What can be verified | What cannot be proven by this test alone |
 | --- | --- | --- |
-| **Unit test logic** | Đúng độ dài, bảng ký tự, chính sách, xử lý lỗi, rejection sampling | Nguồn entropy của OS đủ mạnh hay không |
-| **Integration test API** | Dùng `secrets` hoặc Web Crypto đúng cách, không dùng fallback yếu | Không có mã độc hoặc lỗi của toàn bộ nền tảng |
-| **Test phân phối** | Phát hiện bias lớn hay lỗi ánh xạ ký tự | Khả năng chống dự đoán của CSPRNG |
-| **Test môi trường** | Khởi động sau clone, API báo lỗi đúng, không sử dụng seed cố định | Bảo đảm tuyệt đối không trùng chuỗi trên toàn thế giới |
-| **Review luồng dữ liệu** | Không log, không gửi analytics, không lưu plaintext trái phép | Không thể có rò rỉ qua mọi lớp khác trong tương lai |
+| **Logic unit tests** | Correct length, alphabet, policy, error handling, rejection sampling | Whether the OS entropy source is strong enough |
+| **API integration tests** | Uses `secrets` or Web Crypto properly, no weak fallback | Absence of malware or platform-wide flaws |
+| **Distribution tests** | Catches gross bias or character mapping bugs | Unpredictability of the CSPRNG |
+| **Environment tests** | Post-clone startup, proper API errors, no fixed seeds | Absolute global uniqueness across all strings |
+| **Data-flow review** | No logs, no analytics, no unauthorized plaintext storage | Impossibility of future leaks across all other layers |
 
-**Lặp lại kết quả là lỗi đáng chú ý nhưng không tự động chứng minh bộ sinh yếu.** Với mẫu từ một không gian hữu hạn, xác suất trùng không bằng 0. Ngược lại, việc không nhìn thấy một chuỗi trùng trong một triệu mẫu **không chứng minh bộ sinh khó dự đoán**.
+**Repeated outputs are a noteworthy anomaly, but do not automatically prove a weak generator.** When sampling from a finite space, collision probability is non-zero. Conversely, seeing zero duplicates across one million samples **does not prove the generator is unpredictable**.
 
-### Không đo “entropy production” bằng cách đếm ký tự khác nhau
+### Do not measure "entropy production" by counting distinct characters
 
-Một chuỗi ngẫu nhiên có thể có ký tự lặp. Nếu chương trình cố tránh mọi ký tự trùng để “trông ngẫu nhiên hơn”, nó đang thay đổi phân phối và giảm không gian khả năng. Mật khẩu có hai chữ giống nhau liên tiếp **không tự động yếu** khi hai lần chọn đều độc lập và an toàn.
+A random string can contain repeated characters. If a program tries to forbid adjacent duplicates so outputs "look more random," it alters the distribution and shrinks the possible space. A password with two identical consecutive letters **is not automatically weak** when both draws are independent and secure.
 
-Một bài test tần suất ký tự có thể phát hiện lỗi modulo bias hoặc việc chọn nhầm bảng ký tự, nhưng không thể thay thế review API CSPRNG và threat model. Đặc biệt, không lưu các mật khẩu sản phẩm đã sinh trong kho metrics chỉ để kiểm tra ngẫu nhiên.
+A character frequency test can catch modulo bias or picking the wrong alphabet, but cannot replace reviewing CSPRNG APIs and the threat model. In particular, never store production-generated passwords in metrics stores just to test randomness.
 
-## 15. Mối quan hệ với salt, pepper và password hashing
+## 15. Relationship with salt, pepper, and password hashing
 
-Nguồn entropy xuất hiện ở nhiều nơi trong hệ thống xác thực, nhưng **các bí mật có vai trò khác nhau**:
+Entropy sources appear in several places in an authentication system, but **different secrets have different roles**:
 
-| Dữ liệu | Cách tạo/nguồn | Bí mật không? | Nơi sử dụng |
+| Data | Generation/source | Secret? | Where it is used |
 | --- | --- | --- | --- |
-| **Mật khẩu ngẫu nhiên** | CSPRNG + chọn ký tự/từ đồng đều | **Có** | Người dùng hoặc password manager; đưa vào KDF khi đăng ký |
-| **Salt mật khẩu** | CSPRNG, thường tối thiểu 16 byte ngẫu nhiên theo chính sách | **Không cần giữ bí mật** | Lưu cạnh verifier, giúp chống tái sử dụng hash/tiền tính |
-| **Pepper** (nếu dùng) | Khóa bí mật được sinh/quản lý phù hợp trong secret manager/HSM | **Có, tách khỏi CSDL hash** | Bảo vệ bổ sung có quản lý vòng đời và khả năng rotation |
-| **Reset token** | CSPRNG, entropy cao, ngắn hạn | **Có** | Chứng minh quyền sử dụng luồng reset một lần |
-| **Password verifier** | Argon2id/bcrypt/scrypt/PBKDF2 trên mật khẩu + salt, tham số cost | Dữ liệu xác thực nhạy cảm | Lưu trong CSDL, dùng `verify` khi đăng nhập |
+| **Random password** | CSPRNG + uniform character/word choice | **Yes** | User or password manager; fed into KDF on registration |
+| **Password salt** | CSPRNG, typically at least 16 random bytes per policy | **Need not stay secret** | Stored beside verifier; prevents hash reuse/precomputation |
+| **Pepper** (if used) | Secret key generated/managed properly in secret manager/HSM | **Yes, separate from hash DB** | Additional protection with managed lifecycle and rotation capability |
+| **Reset token** | CSPRNG, high entropy, short-lived | **Yes** | Proves authorization for a one-time reset flow |
+| **Password verifier** | Argon2id/bcrypt/scrypt/PBKDF2 over password + salt, cost params | Sensitive auth data | Stored in DB; used by `verify` on login |
 
-**Salt ngẫu nhiên không làm mật khẩu yếu trở thành mật khẩu mạnh.** Nếu người dùng chọn `password123`, salt làm các bản ghi hash khác nhau, nhưng đối thủ có dump CSDL vẫn có thể thử ứng viên phổ biến. Nên kiểm tra blocklist mật khẩu đã bị lộ và khuyến khích dùng mật khẩu riêng sinh từ CSPRNG.
+**A random salt does not turn a weak password into a strong one.** If a user picks `password123`, salts make hash records differ, yet an adversary with a DB dump can still test common candidates. Screen against breached-password blocklists and encourage unique CSPRNG-generated passwords.
 
-**Pepper không phải salt.** Pepper được giữ bí mật ở nơi khác; nếu mất secret manager, không được bỏ pepper để xác minh “tạm”. Cơ chế quản lý pepper có quy trình phân quyền, backup, rotation và ứng phó sự cố riêng.
+**A pepper is not a salt.** Peppers are kept secret elsewhere; if the secret manager is unavailable, never omit the pepper for "temporary" verification. Pepper management requires dedicated authorization, backup, rotation, and incident response procedures.
 
-## 16. Python: kết hợp mật khẩu sinh ngẫu nhiên với Argon2id
+## 16. Python: combining CSPRNG-generated passwords with Argon2id
 
-Đoạn mã sau minh họa: sinh mật khẩu bằng CSPRNG, hash với **Argon2id** và xác minh bằng API của thư viện. Nó dùng lại `generate_password` ở mục 8, yêu cầu cài đặt thư viện `argon2-cffi` và **không xây tự tạo salt**.
+The snippet below illustrates generating a password via CSPRNG, hashing with **Argon2id**, and verifying via the library API. It reuses `generate_password` from section 8, requires `argon2-cffi`, and **does not manually construct salts**.
 
 ```python
 from argon2 import PasswordHasher, Type
@@ -471,12 +471,12 @@ from argon2.exceptions import VerifyMismatchError
 
 hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB = 64 MiB, chỉ minh họa
+    memory_cost=65536,  # KiB = 64 MiB, illustrative only
     time_cost=3,
     parallelism=1,
 )
 
-# Dùng lại generate_password() ở mục 8.
+# Reuses generate_password() from section 8.
 new_password = generate_password(20)
 stored_hash = hasher.hash(new_password)
 
@@ -490,166 +490,166 @@ except VerifyMismatchError:
 else:
     raise AssertionError("Wrong password unexpectedly verified")
 
-# Ứng dụng chỉ lưu stored_hash trong CSDL; không ghi new_password
-# vào log, queue, email hoặc dữ liệu phân tích sản phẩm.
+# Application stores only stored_hash in the DB; never write new_password
+# to logs, queues, emails, or product analytics.
 ```
 
-Argon2id tự sinh salt khi gọi `hash` và lưu thuật toán/tham số/salt trong chuỗi verifier tự mô tả. Các giá trị chi phí trên là **ví dụ để đo thử**, không phải cấu hình tối ưu hoặc yêu cầu chung. Trong production phải benchmark thời gian verify p50/p95/p99, nhu cầu RAM và tải đồng thời, bảo vệ luồng login bằng rate limiting/MFA.
+Argon2id generates a salt automatically on `hash` and stores the algorithm/parameters/salt inside the self-describing verifier string. The cost parameters above are **benchmarking examples**, not optimal defaults or universal requirements. In production, benchmark p50/p95/p99 verify latency, RAM usage, and concurrency, and protect the login flow with rate limiting/MFA.
 
-**Không gửi mật khẩu được sinh qua email bản rõ theo mặc định.** Khi cần thiết lập mật khẩu cho người dùng mới, ưu tiên để họ đặt mật khẩu qua luồng kích hoạt an toàn hoặc password manager, với token ngẫu nhiên giới hạn thời hạn và chỉ dùng một lần. Khi password manager tạo mật khẩu ở client, ứng dụng backend nhận mật khẩu qua TLS và chỉ lưu verifier.
+**Do not send generated passwords in plaintext email by default.** When a new user needs a password, prefer letting them set one through a secure activation flow or password manager using a time-limited, single-use random token. When a password manager generates a password client-side, the backend receives it over TLS and stores only the verifier.
 
-## 17. Cách phân phối, lưu và sử dụng mật khẩu ngẫu nhiên an toàn
+## 17. Safely distributing, storing, and using random passwords
 
-Entropy tốt là điều kiện cần, không phải điều kiện đủ. Một mật khẩu 120 bit được sinh đúng cách nhưng bị copy vào log hoặc lưu trong ghi chú công khai sẽ bị lộ như một mật khẩu yếu.
+Good entropy is a necessary condition, not a sufficient one. A properly generated 120-bit password copied into logs or stored in a public note is just as exposed as a weak password.
 
-### Thực hành cho password manager
+### Practices for password managers
 
-- Tạo **mật khẩu duy nhất cho từng dịch vụ** bằng CSPRNG.
-- Chọn độ dài và ký tự phù hợp với hệ thống đích; ưu tiên sinh đủ dài thay vì dựa vào quy tắc thành phần ký tự mơ hồ.
-- Không lặp lại mật khẩu đã dùng, kể cả mật khẩu được sinh ngẫu nhiên.
-- Bảo vệ vault bằng phương thức xác thực mạnh, MFA khi phù hợp và cơ chế khôi phục an toàn.
-- Tránh đưa mật khẩu vào clipboard quá lâu, screenshot, log đồng bộ, chat công khai hoặc email.
-- Khi cần chia sẻ quyền truy cập, dùng cơ chế chia sẻ của password manager hoặc cấp danh tính riêng, không gửi mật khẩu qua kênh không kiểm soát.
+- Create a **unique password per service** via CSPRNG.
+- Select length and characters compatible with the target system; prefer adequate length over vague character-composition rules.
+- Never reuse previously used passwords, even randomly generated ones.
+- Protect the vault with strong authentication, MFA where appropriate, and secure recovery mechanisms.
+- Avoid leaving passwords in the clipboard too long, screenshots, synced logs, public chats, or emails.
+- When sharing access is required, use the password manager's sharing feature or provision separate identities instead of sending passwords over uncontrolled channels.
 
-### Thực hành cho ứng dụng nhận mật khẩu
+### Practices for applications accepting passwords
 
-- **Cho phép dán mật khẩu** và tích hợp trình quản lý mật khẩu; đừng làm người dùng phải gõ lại chuỗi dài.
-- Dùng TLS, hạn chế script/analytics nhạy cảm trong biểu mẫu mật khẩu, bảo vệ nội dung request khỏi access log.
-- Tôn trọng Unicode/UTF-8 với một chính sách ổn định; không tự `trim`, `lowercase` hoặc cắt thầm mật khẩu.
-- Kiểm tra mật khẩu quá phổ biến/đã bị lộ ở bước đặt mật khẩu theo chính sách.
-- Lưu verifier bằng Argon2id/scrypt/bcrypt/PBKDF2 với salt riêng, cost phù hợp và khả năng rehash.
-- Không xem mật khẩu ngẫu nhiên là lý do bỏ MFA, giới hạn thử đăng nhập hoặc bảo vệ reset token.
+- **Allow password pasting** and integrate smoothly with password managers; do not force users to retype long strings.
+- Use TLS, restrict sensitive scripts/analytics on password forms, and shield request payloads from access logs.
+- Respect Unicode/UTF-8 with a stable policy; never silently `trim`, `lowercase`, or truncate passwords.
+- Check overly common/breached passwords at password-setting time per policy.
+- Store verifiers with Argon2id/scrypt/bcrypt/PBKDF2 with unique salts, appropriate cost, and rehash capability.
+- Never treat a random password as an excuse to skip MFA, login rate limits, or reset-token protections.
 
-Nếu mật khẩu sinh ra bị lộ trong một vụ xâm phạm, **rehash cùng mật khẩu với cost mới không làm bí mật đó hết bị lộ**. Cần thay bằng một mật khẩu mới được sinh độc lập, thu hồi phiên khi cần và áp dụng quy trình ứng phó phù hợp.
+If a generated password is exposed in a breach, **rehashing the same password with a higher cost does not un-leak that secret**. It must be replaced with an independently generated new password, sessions revoked as needed, and appropriate incident response applied.
 
-## 18. Những lỗi triển khai entropy source thường gặp
+## 18. Common entropy-source implementation mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `random.choice` hoặc `Math.random()` để sinh mật khẩu | Đầu ra không được thiết kế chống dự đoán mật mã | Dùng `secrets`, Web Crypto hoặc OS CSPRNG |
-| Seed PRNG bằng timestamp, PID hoặc user ID | Đối thủ có thể thử không gian seed nhỏ | Để OS/runtime quản lý nguồn entropy |
-| Dùng seed cố định để tái tạo mật khẩu trong production | Nhiều lần sinh có thể tái tạo cùng chuỗi | Giữ deterministic seed chỉ cho test mô phỏng tách biệt |
-| Hash timestamp yếu bằng SHA-256 rồi coi là 256 bit entropy | Không tăng bất định của nguồn gốc | Dùng CSPRNG từ OS; không suy entropy theo độ dài hash |
-| Chọn `byte % alphabet_size` khi 256 không chia hết | Modulo bias | Dùng `secrets.randbelow`, `randomInt` hoặc rejection sampling |
-| Dùng bảng ký tự chứa phần tử trùng | Xác suất đầu ra không đều | Đảm bảo bảng ký tự hoặc danh sách từ là duy nhất |
-| Chèn chữ số vào vị trí cuối cố định | Giảm không gian khả năng và lộ cấu trúc | Chọn cả chuỗi ngẫu nhiên rồi lọc theo policy nếu cần |
-| Đo entropy bằng chiều dài mật khẩu do người dùng tự nghĩ | Đánh giá quá cao khả năng chống đoán | Phân biệt entropy lý tưởng của generator và mật khẩu người chọn |
-| Xem chuỗi nhiều ký tự lặp là “không ngẫu nhiên” | Thay đổi đầu ra và tạo bias không cần thiết | Đánh giá generator và phân phối, cho phép lặp |
-| Sau lỗi CSPRNG tự chuyển sang PRNG thường | Tạo mật khẩu có thể dự đoán đúng lúc hệ thống lỗi | Fail closed và giám sát sự cố |
-| Tự chia seed giữa các VM/replica | Có thể tạo cùng chuỗi sau clone/fork | Dùng API nền tảng và quy trình reseed an toàn |
-| Đọc trực tiếp raw hardware RNG không đánh giá | Phụ thuộc vào nguồn và driver có thể lỗi | Để nền tảng trộn/kiểm tra hoặc dùng thiết bị đã đánh giá |
-| Dùng hash nhanh để lưu mật khẩu sinh được | Nếu DB bị lộ và mật khẩu yếu hoặc lộ, khó quản lý rủi ro | Luôn dùng password hashing có salt/work factor |
-| Lưu mật khẩu đầu ra trong log để thống kê | Tạo kho rò rỉ bí mật | Chỉ ghi metric tổng hợp về generator, không ghi giá trị |
-| Khẳng định “100% an toàn” vì entropy lý tưởng cao | Bỏ qua malware, phishing, reuse, reset và lưu trữ | Bảo vệ toàn bộ vòng đời mật khẩu |
+| Using `random.choice` or `Math.random()` to generate passwords | Output is not designed to resist cryptographic prediction | Use `secrets`, Web Crypto, or OS CSPRNG |
+| Seeding a PRNG with timestamp, PID, or user ID | Adversaries can search the small seed space | Let the OS/runtime manage the entropy source |
+| Using a fixed seed to reproduce passwords in production | Multiple runs can regenerate the same strings | Restrict deterministic seeds strictly to isolated simulation tests |
+| Hashing a weak timestamp with SHA-256 and calling it 256 bits of entropy | Does not add uncertainty to the original source | Use OS CSPRNG; never infer entropy from hash digest length |
+| Choosing `byte % alphabet_size` when 256 is not divisible | Modulo bias | Use `secrets.randbelow`, `randomInt`, or rejection sampling |
+| Using an alphabet with duplicate elements | Non-uniform output probabilities | Ensure character sets or wordlists are unique |
+| Inserting a digit at a fixed final position | Shrinks possible space and leaks structure | Sample the entire string randomly then filter by policy if needed |
+| Measuring entropy by the length of a human-chosen password | Overestimates guessing resistance | Distinguish generator ideal entropy from human-chosen passwords |
+| Treating strings with repeated characters as "not random" | Alters output and introduces unnecessary bias | Evaluate generator and distribution; allow repeats |
+| Falling back to a regular PRNG after a CSPRNG error | Produces predictable passwords right when the system fails | Fail closed and monitor the incident |
+| Sharing seeds across VMs/replicas | May produce identical strings after clone/fork | Use platform APIs and safe reseed procedures |
+| Reading raw hardware RNG directly without evaluation | Vulnerable to failing sources or drivers | Let the platform mix/check sources or use vetted hardware |
+| Using a fast hash to store generated passwords | Hard to manage risk if DB leaks and a password is weak or leaked | Always use salted password hashing with a work factor |
+| Storing generated passwords in logs for statistics | Creates a secret-leakage store | Log only aggregate generator metrics, never values |
+| Claiming "100% secure" due to high ideal entropy | Ignores malware, phishing, reuse, reset, and storage | Protect the entire password lifecycle |
 
-## 19. Ma trận kiểm thử
+## 19. Test matrix
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Expected result |
 | --- | --- |
-| Generator Python có độ dài hợp lệ | Trả đúng số ký tự thuộc bảng cho phép |
-| Độ dài âm, quá ngắn, quá lớn hoặc không phải số nguyên | Từ chối có kiểm soát, không cấp phát vô hạn |
-| Dùng bảng 64 ký tự | `L=20` tương ứng `120 bit` lý tưởng nếu chọn đều |
-| Bảng ký tự bị trùng | Parser/generator tổng quát không coi đây là phân phối đều |
-| Bảng có kích thước không chia hết 256 | Rejection sampling tránh modulo bias |
-| Chính sách bắt buộc có nhóm ký tự | Không cố định vị trí; rejection sampling trên chuỗi hợp lệ |
-| Nguồn ngẫu nhiên an toàn không sẵn sàng | Không fallback sang `random`/`Math.random()` |
-| VM snapshot/restore theo quy trình được phép | Không có cấu hình seed cố định hoặc trạng thái generator tự viết bị clone |
-| Nhiều process/replica sinh mật khẩu | Mỗi lần gọi dùng API entropy được nền tảng hỗ trợ |
-| Password manager tạo nhiều tài khoản | Không chủ ý tái dùng cùng mật khẩu |
-| Generator passphrase dùng wordlist | Đếm đúng số từ phân biệt, chọn bằng CSPRNG |
-| Mật khẩu Unicode được nhập lại | Cùng chính sách chuẩn hóa/UTF-8 khi hash và verify |
-| Lưu tài khoản bằng Argon2id | Salt mới và verifier đúng định dạng, không lưu plaintext |
-| Đăng nhập đúng/sai | Thư viện verify đúng; kết quả sai không bypass MFA |
-| Mật khẩu xuất hiện trong danh sách bị lộ | Bị từ chối theo chính sách đăng ký/đổi/reset |
-| Log, telemetry và crash report | Không chứa password, token, salt/pepper hoặc verifier đầy đủ |
-| Môi trường kiểm thử có seed cố định | Không có code path đó trong production |
-| Load đăng ký và xác minh | Work factor và KDF concurrency nằm trong ngân sách đã benchmark |
+| Python generator with valid length | Returns exact number of characters from allowed alphabet |
+| Negative, too short, too long, or non-integer length | Controlled rejection, no unbounded allocation |
+| Using 64-character alphabet | `L=20` corresponds to `120 bits` ideal when chosen uniformly |
+| Duplicate characters in alphabet | Generic parser/generator refuses to treat this as uniform |
+| Alphabet size not dividing 256 | Rejection sampling avoids modulo bias |
+| Policy requiring character classes | No fixed positions; rejection sampling over valid strings |
+| Secure random source unavailable | No fallback to `random`/`Math.random()` |
+| VM snapshot/restore under approved procedure | No fixed seed config or cloned custom generator state |
+| Multiple processes/replicas generating passwords | Each call uses platform-supported entropy API |
+| Password manager creating multiple accounts | Never intentionally reuses the same password |
+| Passphrase generator using wordlist | Counts distinct words properly, selected via CSPRNG |
+| Re-entering Unicode password | Same normalization/UTF-8 policy across hashing and verification |
+| Account storage with Argon2id | Fresh salt and properly formatted verifier, no plaintext stored |
+| Valid/invalid login | Library verifies accurately; wrong result cannot bypass MFA |
+| Password appears in breached list | Rejected per registration/change/reset policy |
+| Logs, telemetry, and crash reports | Contain no passwords, tokens, salts/peppers, or full verifiers |
+| Test environment with fixed seed | No such code path exists in production |
+| Registration and verification load | Work factor and KDF concurrency stay within benchmarked budget |
 
-**Lưu ý kiểm thử:** không thể “chứng minh CSPRNG an toàn” chỉ bằng 10.000 mẫu, biểu đồ tần suất hoặc kiểm tra không trùng. Test logic của ứng dụng phải đi cùng tin cậy vào nguồn ngẫu nhiên của OS/runtime, review cấu hình và bảo vệ luồng dữ liệu.
+**Testing note:** you cannot "prove a CSPRNG is secure" from 10,000 samples, frequency charts, or uniqueness checks. Application logic tests must accompany trust in the OS/runtime randomness source, configuration review, and data-flow protection.
 
-## 20. Tình huống tự đánh giá
+## 20. Self-assessment scenarios
 
-### Tình huống A — Mật khẩu dài từ timestamp
+### Scenario A — Long password from timestamp
 
-Một dịch vụ tính `SHA256(timestamp + user_id)` rồi lấy 24 ký tự đầu làm mật khẩu. Nhóm phát triển nói: “24 ký tự, hàng trăm bit entropy”.
+A service computes `SHA256(timestamp + user_id)` and takes the first 24 characters as the password. The dev team says: "24 characters, hundreds of bits of entropy."
 
-**Câu hỏi:** Kết luận có đúng không?
+**Question:** Is this conclusion valid?
 
-**Gợi ý trả lời:** Không. SHA-256 không tạo entropy mới từ seed dễ đoán. Đối thủ có thể thử timestamp/user ID trong khoảng hợp lý. Mật khẩu phải được sinh từ OS CSPRNG và ánh xạ không thiên lệch.
+**Suggested answer:** No. SHA-256 adds no new entropy to a predictable seed. An adversary can try timestamps/user IDs within a plausible range. Passwords must be generated from the OS CSPRNG and mapped without bias.
 
-### Tình huống B — Dùng `Math.random()` trong trình duyệt
+### Scenario B — Using `Math.random()` in the browser
 
-Frontend có nút “Tạo mật khẩu mạnh”, dùng `Math.random` chọn chữ hoa, chữ thường và số.
+A frontend has a "Generate strong password" button using `Math.random` to pick uppercase, lowercase, and digits.
 
-**Câu hỏi:** Vì sao cần sửa dù bảng ký tự lớn?
+**Question:** Why must this be fixed even with a large alphabet?
 
-**Gợi ý trả lời:** `Math.random` không được thiết kế để tạo bí mật khó dự đoán. Dùng `crypto.getRandomValues` và ánh xạ không thiên lệch; bảo vệ JavaScript/analytics vì mật khẩu vẫn có thể bị lộ sau khi sinh.
+**Suggested answer:** `Math.random` is not designed to generate unpredictable secrets. Use `crypto.getRandomValues` with unbiased mapping; protect JavaScript/analytics as well because passwords can still leak after generation.
 
-### Tình huống C — Lặp ký tự bị coi là lỗi
+### Scenario C — Repeated characters treated as a bug
 
-Generator từ `secrets.choice` tạo một chuỗi có hai ký tự giống nhau liên tiếp. Bộ kiểm tra quyết định sửa bằng cách lấy lại ký tự khác.
+A generator using `secrets.choice` produces a string with two identical consecutive characters. A tester decides to fix it by re-drawing a different character.
 
-**Câu hỏi:** Có cần làm vậy để tăng entropy không?
+**Question:** Should this be done to increase entropy?
 
-**Gợi ý trả lời:** Không. Nếu mỗi lựa chọn đều độc lập, ký tự lặp là bình thường. Tự ép không lặp đổi phân phối và làm giảm hoặc thay đổi không gian đầu ra; cần đánh giá mô hình chọn, không đánh giá cảm giác “trông ngẫu nhiên”.
+**Suggested answer:** No. If each selection is independent, repeated characters are normal. Forcing no repeats alters the distribution and shrinks or skews the output space; evaluate the selection model, not whether something "looks random."
 
-### Tình huống D — Modulo bias
+### Scenario D — Modulo bias
 
-Ứng dụng chọn ngẫu nhiên một byte và lấy `byte % 10` để chọn chữ số.
+An application picks a random byte and takes `byte % 10` to choose a digit.
 
-**Câu hỏi:** Có đều không?
+**Question:** Is it uniform?
 
-**Gợi ý trả lời:** Không, vì 256 không chia hết cho 10. Sáu chữ số có nhiều byte đầu vào hơn bốn chữ số còn lại. Dùng `secrets.randbelow(10)` hoặc rejection sampling.
+**Suggested answer:** No, because 256 is not divisible by 10. Six digits have more input bytes mapped to them than the other four. Use `secrets.randbelow(10)` or rejection sampling.
 
-### Tình huống E — Clone máy ảo với seed tự viết
+### Scenario E — Cloning a VM with a custom seed
 
-Một dịch vụ tự tạo PRNG từ seed lưu trong RAM. Hệ thống snapshot VM rồi nhân bản thành 20 instance, không reseed. Các instance tạo cùng chuỗi mật khẩu.
+A service implements a PRNG from an in-RAM seed. The system snapshots the VM and clones 20 instances without reseeding. Instances generate identical password sequences.
 
-**Câu hỏi:** Lỗi nằm ở mật khẩu hay nguồn?
+**Question:** Is the bug in the passwords or the source?
 
-**Gợi ý trả lời:** Nguồn/thiết kế bộ sinh đã sao chép cùng trạng thái. Không tự duy trì PRNG có seed cố định trong ứng dụng; dùng OS CSPRNG phù hợp và đánh giá vòng đời snapshot/restore.
+**Suggested answer:** The generator source/design copied shared state. Never maintain an application-level PRNG with a static seed; use an appropriate OS CSPRNG and evaluate snapshot/restore lifecycles.
 
-### Tình huống F — Passphrase 6 từ tự nghĩ
+### Scenario F — Human-invented 6-word passphrase
 
-Người dùng chọn 6 từ từ một câu quen thuộc, rồi tính entropy bằng công thức `6 × log2(7776)`.
+A user picks 6 words from a familiar phrase and calculates entropy using `6 × log2(7776)`.
 
-**Câu hỏi:** Có được dùng công thức đó không?
+**Question:** Can that formula be used?
 
-**Gợi ý trả lời:** Không. Công thức chỉ đúng với **6 lựa chọn độc lập, đồng đều** từ wordlist 7.776 từ. Một câu có nghĩa hoặc lời bài hát có phân phối khác, dễ đoán hơn.
+**Suggested answer:** No. The formula holds only for **6 independent, uniform selections** from a 7,776-word list. A meaningful sentence or song lyric has a very different, much more guessable distribution.
 
-### Tình huống G — Password manager bị lộ clipboard
+### Scenario G — Password manager clipboard leak
 
-Password manager dùng CSPRNG sinh 20 ký tự từ bảng 64 ký tự, nhưng ứng dụng ghi mật khẩu đã copy vào analytics.
+A password manager uses a CSPRNG to generate 20 characters from a 64-character set, but the app logs the copied password into analytics.
 
-**Câu hỏi:** Bộ sinh có bị lỗi không?
+**Question:** Is the generator broken?
 
-**Gợi ý trả lời:** Không nhất thiết; lỗi là **vòng đời bảo vệ bí mật sau khi sinh**. Phải loại mật khẩu khỏi analytics/log, bảo vệ client và thay mật khẩu đã bị lộ.
+**Suggested answer:** Not necessarily; the flaw is in the **post-generation secret protection lifecycle**. Remove passwords from analytics/logs, protect the client, and rotate exposed passwords.
 
-### Tình huống H — Dùng SHA-256 lưu mật khẩu vì đã sinh mạnh
+### Scenario H — Storing SHA-256 because generation is strong
 
-Một hệ thống tạo mật khẩu ngẫu nhiên 120 bit rồi quyết định lưu `SHA256(password)` thay Argon2id để tối ưu tốc độ.
+A system generates 120-bit random passwords and decides to store `SHA256(password)` instead of Argon2id for speed.
 
-**Câu hỏi:** Vì sao vẫn nên dùng password hashing chuẩn?
+**Question:** Why should standard password hashing still be used?
 
-**Gợi ý trả lời:** Kiến trúc cần xử lý cả mật khẩu do người dùng tự đặt, bản ghi cũ, mật khẩu có thể tái sử dụng/lộ, chính sách thay đổi và rủi ro dump CSDL. Dùng Argon2id/scrypt/bcrypt/PBKDF2 có salt và cost để bảo vệ nhất quán; không phụ thuộc vào giả định mọi mật khẩu luôn có 120 bit entropy.
+**Suggested answer:** The architecture must handle user-chosen passwords, legacy records, potentially reused/leaked passwords, policy changes, and DB dump risks. Use Argon2id/scrypt/bcrypt/PBKDF2 with salt and cost for consistent defense; never rely on assuming every password always has 120 bits of entropy.
 
-## 21. Checklist cho code review và triển khai
+## 21. Code review and deployment checklist
 
-1. **Nguồn ngẫu nhiên:** gọi OS/runtime CSPRNG; không dùng PRNG thống kê hoặc seed timestamp.
-2. **Bảo vệ khi nguồn lỗi:** thất bại an toàn, không tự chuyển sang nguồn yếu.
-3. **Entropy giả định rõ:** chỉ dùng `L log2(A)` khi chọn đều, độc lập và bảng ký tự không trùng.
-4. **Tránh modulo bias:** dùng `secrets.choice/randbelow`, `crypto.randomInt` hoặc rejection sampling đúng.
-5. **Độ dài và bảng ký tự:** hỗ trợ hệ thống đích, kiểm tra giới hạn, không ép mẫu vị trí cố định.
-6. **Chính sách hợp lý:** ưu tiên mật khẩu dài, độc lập cho từng dịch vụ, password manager và blocklist mật khẩu bị lộ.
-7. **Passphrase:** nguồn wordlist được xác thực, phần tử phân biệt, chọn từng từ bằng CSPRNG.
-8. **VM/container:** kiểm tra snapshot/clone/fork, boot-time và seed test không lọt vào production.
-9. **Không tin test thống kê là đủ:** kiểm thử logic, review API, cấu hình và luồng dữ liệu.
-10. **Không log mật khẩu:** không đưa đầu ra vào analytics, telemetry, URL, crash dump hoặc queue lưu bền.
-11. **Lưu verifier đúng cách:** Argon2id hoặc password KDF phù hợp, salt ngẫu nhiên riêng và work factor đã benchmark.
-12. **Tách vai trò các bí mật:** salt công khai, pepper lưu ở secret manager, reset token có vòng đời riêng.
-13. **Xử lý Unicode nhất quán:** phiên bản chính sách UTF-8/normalization, không cắt hoặc sửa bí mật tùy ý.
-14. **Kiểm soát online abuse:** rate limiting, giới hạn KDF concurrency, MFA, bảo vệ phiên và khôi phục.
-15. **Bảo vệ sau sinh:** password manager, TLS, kiểm soát clipboard/chia sẻ, không tái dùng và có quy trình thay bí mật bị lộ.
-16. **Đánh giá định kỳ:** xem xét nền tảng entropy, thư viện, mật khẩu bị lộ, tham số hash và trải nghiệm người dùng.
+1. **Randomness source:** call OS/runtime CSPRNG; never use statistical PRNGs or timestamp seeds.
+2. **Source-failure protection:** fail safely; never switch to a weak source automatically.
+3. **Explicit entropy assumptions:** apply `L log2(A)` only under uniform, independent draws from a duplicate-free alphabet.
+4. **Avoid modulo bias:** use `secrets.choice/randbelow`, `crypto.randomInt`, or proper rejection sampling.
+5. **Length and character set:** support target systems, validate bounds, never force fixed-position patterns.
+6. **Reasonable policy:** prioritize long, service-unique passwords, password managers, and breached-password blocklists.
+7. **Passphrases:** validated wordlist source, distinct entries, each word chosen via CSPRNG.
+8. **VM/containers:** verify snapshot/clone/fork behavior, boot-time readiness, and ensure test seeds never reach production.
+9. **Do not treat statistical tests as sufficient:** test logic, review APIs, configurations, and data flows.
+10. **Never log passwords:** keep outputs out of analytics, telemetry, URLs, crash dumps, or persistent queues.
+11. **Store verifiers properly:** Argon2id or appropriate password KDF, unique random salt, and benchmarked work factor.
+12. **Separate secret roles:** public salts, peppers in secret managers, reset tokens with dedicated lifecycles.
+13. **Consistent Unicode handling:** versioned UTF-8/normalization policy; never arbitrarily truncate or alter secrets.
+14. **Online abuse controls:** rate limiting, KDF concurrency bounds, MFA, session protection, and recovery controls.
+15. **Post-generation protection:** password managers, TLS, clipboard/sharing controls, no reuse, and rotation procedures for exposed secrets.
+16. **Periodic review:** review platform entropy, libraries, breached passwords, hash parameters, and user experience.
 
-**Nguồn entropy là nền móng của mật khẩu ngẫu nhiên, nhưng không thể đánh giá nó bằng vẻ ngoài hỗn loạn của một chuỗi.** Dùng CSPRNG được nền tảng quản lý, chọn ký tự hoặc từ không thiên lệch, phân biệt entropy lý tưởng với mật khẩu do con người nghĩ ra và bảo vệ kết quả sau khi sinh. Khi mật khẩu được dùng để đăng ký tài khoản, **vẫn cần hash bằng Argon2id hoặc thuật toán password hashing chuyên dụng có salt riêng và work factor phù hợp**, đồng thời bảo vệ luồng đăng nhập, reset và phiên. Chính sự kết hợp này mới tạo thành quy trình quản lý mật khẩu an toàn từ lúc sinh ra đến lúc được xác minh.
+**The entropy source is the foundation of a random password, yet it cannot be judged by how chaotic a string looks.** Use a platform-managed CSPRNG, sample characters or words without bias, distinguish ideal entropy from human-chosen passwords, and protect outputs after generation. When passwords are used to register accounts, **still hash them with Argon2id or a dedicated password hashing algorithm with a unique salt and appropriate work factor**, while protecting login, reset, and session flows. Together, these layers form a secure password management lifecycle from generation through verification.

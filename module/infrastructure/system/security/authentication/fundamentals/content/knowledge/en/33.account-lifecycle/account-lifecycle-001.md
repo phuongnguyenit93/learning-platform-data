@@ -1,288 +1,288 @@
 # Joiner flow
 
-## 1. Joiner flow là gì?
+## 1. What is a joiner flow?
 
-**Joiner flow** là quy trình tạo danh tính số, tài khoản và quyền truy cập ban đầu cho một người hoặc một thực thể mới tham gia tổ chức/dịch vụ. Trong môi trường doanh nghiệp, joiner thường là nhân viên mới, nhà thầu, thực tập sinh hoặc đối tác được cấp quyền. Trong một nền tảng số, joiner có thể là khách hàng mới hoàn tất đăng ký. Quy trình phải xác định đúng chủ thể, tạo account ổn định, cấp credential an toàn và chỉ bật các quyền cần thiết khi điều kiện đã được phê duyệt.
+**Joiner flow** is the process of creating a digital identity, account, and initial access permissions for a person or entity newly joining an organization or service. In an enterprise environment, a joiner is typically a new employee, contractor, intern, or authorized partner. In a digital platform, a joiner may be a new customer completing registration. The process must identify the right subject, create a stable account, issue credentials securely, and enable only the necessary permissions once conditions have been approved.
 
-Joiner là giai đoạn đầu của **account lifecycle**. Nó thường nối tiếp các quy trình mover (thay đổi vai trò/đơn vị/quyền) và leaver (ngừng quan hệ, thu hồi quyền). Một tài khoản được tạo đúng nhưng không có nguồn dữ liệu đáng tin, không có owner hoặc được cấp quyền quá rộng vẫn là một rủi ro bảo mật.
+Joiner is the first stage of the **account lifecycle**. It typically connects to mover workflows (role/unit/permission changes) and leaver workflows (termination of relationship, permission revocation). A properly created account without a trustworthy data source, without an owner, or with overly broad permissions remains a security risk.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, joiner flow kết nối identity proofing, login identifier, credential, MFA/passkey, SSO, session, authorization và account recovery. Mục tiêu là bảo đảm tài khoản được gắn với đúng principal, credential được thiết lập qua kênh tin cậy và quyền ban đầu phản ánh đúng quan hệ công việc hoặc mục đích sử dụng.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, the joiner flow connects identity proofing, login identifiers, credentials, MFA/passkeys, SSO, sessions, authorization, and account recovery. The goal is to ensure the account is bound to the right principal, credentials are established over a trusted channel, and initial permissions accurately reflect the work relationship or intended use.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả các bước từ yêu cầu tham gia đến tài khoản hoạt động.
-- Xác định nguồn dữ liệu có thẩm quyền và cách đối chiếu chủ thể.
-- Phân biệt identity record, account, login identifier, credential và entitlement.
-- Thiết kế phê duyệt, role assignment và least privilege.
-- Chọn provisioning tự động, SCIM, just-in-time hoặc thủ công theo bối cảnh.
-- Bootstrap password, passkey và MFA an toàn cho người mới.
-- Xử lý start date, duplicate identity, retry và provisioning failure.
-- Ghi audit, bảo vệ dữ liệu và chuẩn bị các sự kiện mover/leaver.
+- Describe the steps from join request to an active account.
+- Identify authoritative data sources and how subjects are correlated.
+- Distinguish between identity record, account, login identifier, credential, and entitlement.
+- Design approvals, role assignments, and least privilege.
+- Choose automated provisioning, SCIM, just-in-time, or manual provisioning based on context.
+- Bootstrap passwords, passkeys, and MFA securely for newcomers.
+- Handle start dates, duplicate identities, retries, and provisioning failures.
+- Record audits, protect data, and prepare for mover/leaver events.
 
-## 2. Joiner nằm ở đâu trong account lifecycle?
+## 2. Where does joiner sit in the account lifecycle?
 
-Account lifecycle quản lý một principal từ lúc được tạo, hoạt động, thay đổi cho tới khi bị vô hiệu hóa hoặc xóa theo policy.
+The account lifecycle manages a principal from creation, active use, and modification through to disabling or deletion according to policy.
 
-| Giai đoạn | Sự kiện điển hình | Kết quả cần có |
+| Stage | Typical event | Expected outcome |
 | --- | --- | --- |
-| **Joiner** | Nhân sự/thành viên mới được chấp thuận | Identity record, account, credential và quyền ban đầu |
-| **Mover** | Đổi phòng ban, vai trò, dự án hoặc hợp đồng | Điều chỉnh entitlement, nhóm và phạm vi truy cập |
-| **Leaver** | Nghỉ việc, kết thúc hợp đồng hoặc rời dịch vụ | Disable account, thu hồi session/token và quyền |
-| **Rehire / Rejoin** | Người đã rời quay lại | Khôi phục hoặc tạo quan hệ mới theo policy, kiểm tra identity correlation |
-| **Suspension** | Tạm nghỉ, điều tra hoặc rủi ro bảo mật | Tạm khóa hoặc giới hạn truy cập, bảo toàn audit |
-| **Recovery** | Mất credential hoặc cần lấy lại quyền kiểm soát | Xác minh chủ tài khoản và cấp lại credential an toàn |
+| **Joiner** | New employee/member is approved | Identity record, account, credentials, and initial permissions |
+| **Mover** | Change in department, role, project, or contract | Adjust entitlements, groups, and access scope |
+| **Leaver** | Resignation, contract end, or leaving the service | Disable account, revoke sessions/tokens and permissions |
+| **Rehire / Rejoin** | Former member returns | Restore or create a new relationship per policy, check identity correlation |
+| **Suspension** | Leave of absence, investigation, or security risk | Temporarily lock or restrict access, preserve audit |
+| **Recovery** | Lost credential or need to regain control | Verify account owner and re-issue credentials securely |
 
-Joiner không nên được xem là một thao tác INSERT vào bảng user. Nó là workflow nhiều bước có trạng thái, phụ thuộc dữ liệu nguồn, phê duyệt, provisioning, credential enrollment và thời điểm bắt đầu quan hệ.
+Joiner should not be treated as a single `INSERT` operation into a user table. It is a stateful multi-step workflow depending on source data, approvals, provisioning, credential enrollment, and the start time of the relationship.
 
-### 2.1. Human identity và non-human identity
+### 2.1. Human identity and non-human identity
 
-Joiner flow thường được mô tả cho con người, nhưng tổ chức cũng tạo service account, workload identity, bot hoặc thiết bị. Những thực thể này không có cùng cách proofing hay credential bootstrap với nhân viên.
+Joiner flows are typically described for humans, but organizations also create service accounts, workload identities, bots, or devices. These entities do not share the same proofing or credential bootstrap mechanisms as employees.
 
-- **Human identity:** gắn với một người; có thể dùng HR, sponsor, manager, identity proofing và MFA.
-- **Contractor/partner identity:** có sponsor, tổ chức bên ngoài, hợp đồng và thời hạn; quyền cần giới hạn theo dự án.
-- **Workload identity:** gắn với service hoặc workload; dùng certificate, workload federation hoặc secret được quản lý.
-- **Device identity:** gắn với thiết bị được quản lý; cần enrollment và kiểm tra posture.
+- **Human identity:** bound to a person; can use HR, sponsor, manager, identity proofing, and MFA.
+- **Contractor/partner identity:** has a sponsor, external organization, contract, and expiration; permissions should be scoped by project.
+- **Workload identity:** bound to a service or workload; uses certificates, workload federation, or managed secrets.
+- **Device identity:** bound to a managed device; requires enrollment and posture checks.
 
-Không tạo service account bằng cách mượn email của một nhân viên rồi coi đó là danh tính máy. Mỗi loại principal cần owner, vòng đời, credential và policy riêng.
+Do not create a service account by borrowing an employee's email and treating it as a machine identity. Each principal type requires its own owner, lifecycle, credential, and policy.
 
-## 3. Nguồn dữ liệu và sự kiện khởi tạo
+## 3. Data sources and triggering events
 
-Joiner flow cần một sự kiện khởi tạo đáng tin cậy. Trong doanh nghiệp, nguồn thường là HR Information System (HRIS), hệ thống quản lý nhà thầu, hệ thống quản lý đối tác hoặc workflow tuyển dụng đã được phê duyệt. Với khách hàng, nguồn có thể là registration flow và bằng chứng xác minh theo mức rủi ro của dịch vụ.
+A joiner flow requires a trustworthy triggering event. In an enterprise, the source is typically an HR Information System (HRIS), contractor management system, partner management system, or an approved recruiting workflow. For customers, the source may be a registration flow and verification evidence matching the service's risk level.
 
-Một bản ghi khởi tạo có thể chứa:
+A triggering record may contain:
 
-- Mã hồ sơ hoặc mã quan hệ do nguồn cấp.
-- Loại quan hệ: employee, contractor, intern, partner hoặc customer.
-- Họ tên và thuộc tính cần thiết.
-- Đơn vị, manager/sponsor và vị trí công việc.
-- Ngày bắt đầu, ngày kết thúc dự kiến và trạng thái quan hệ.
-- Nhóm công việc hoặc job code dùng để xác định quyền ban đầu.
-- Môi trường, tenant hoặc tổ chức liên quan.
-- Mã yêu cầu và dấu vết phê duyệt.
+- Record ID or relationship ID issued by the source.
+- Relationship type: employee, contractor, intern, partner, or customer.
+- Full name and required attributes.
+- Organizational unit, manager/sponsor, and job position.
+- Start date, expected end date, and relationship status.
+- Job family or job code used to determine initial permissions.
+- Associated environment, tenant, or organization.
+- Request ID and approval trail.
 
-Không phải mọi trường đều cần sao chép sang identity store. Hãy chọn các thuộc tính phục vụ định danh, authorization, liên hệ và vận hành; giữ nguồn authoritative cho những dữ liệu thay đổi thường xuyên nếu kiến trúc cho phép.
+Not every field needs to be copied into the identity store. Select attributes needed for identification, authorization, contact, and operations; keep the authoritative source for frequently changing data where the architecture allows.
 
-### 3.1. Nguồn có thẩm quyền theo từng thuộc tính
+### 3.1. Authoritative source per attribute
 
-Một nguồn có thể có thẩm quyền với quan hệ công việc nhưng không phải mọi thông tin về con người.
+A source may be authoritative for the employment relationship but not for every detail about the person.
 
-| Thuộc tính/quyết định | Nguồn có thể có thẩm quyền | Giới hạn |
+| Attribute / decision | Potential authoritative source | Limitations |
 | --- | --- | --- |
-| Quan hệ nhân viên, ngày bắt đầu, trạng thái làm việc | HRIS hoặc hệ thống nhân sự được chỉ định | Không tự chứng minh người đang kích hoạt tài khoản là nhân viên đó |
-| Quan hệ nhà thầu và thời hạn | Hệ thống hợp đồng/vendor hoặc sponsor workflow | Cần kiểm tra sponsor và phạm vi hợp đồng |
-| Vai trò công việc, đơn vị | HR/job architecture hoặc hệ thống quản lý tổ chức | Role công việc không tự động tương đương quyền kỹ thuật |
-| Tài khoản đối tác | Partner registry và owner nội bộ | Cần tenant, hợp đồng và quyền được phê duyệt |
-| Danh tính pháp lý | Nguồn proofing phù hợp với luật/mục đích | Không phải mọi joiner đều cần thu thập giấy tờ pháp lý |
-| Email công việc | Hệ thống directory/mail đã cấp | Có mailbox không tự chứng minh toàn bộ quyền hoặc danh tính |
+| Employee relationship, start date, employment status | HRIS or designated HR system | Does not by itself prove the person activating the account is that employee |
+| Contractor relationship and duration | Contract/vendor system or sponsor workflow | Requires verifying the sponsor and contract scope |
+| Job role, organizational unit | HR/job architecture or org management system | A job role does not automatically equate to technical permissions |
+| Partner account | Partner registry and internal owner | Requires tenant, contract, and approved permissions |
+| Legal identity | Proofing source compliant with law/purpose | Not every joiner requires collecting legal identity documents |
+| Work email | Provisioned directory/mail system | Having a mailbox does not prove all permissions or identity |
 
-Không suy ra người dùng đã được proofing chỉ vì HRIS có một record. HRIS xác nhận quan hệ theo hệ thống nhân sự; quy trình activation vẫn cần ràng buộc người thực hiện với invitation hoặc account đúng người.
+Do not infer that a user has been identity-proofed simply because the HRIS contains a record. The HRIS confirms the relationship according to the HR system; the activation process still needs to bind the person performing it to the right invitation or account.
 
-### 3.2. Xác định thời điểm hiệu lực
+### 3.2. Determining effective time
 
-Một tài khoản có thể được chuẩn bị trước ngày bắt đầu nhưng chưa nên truy cập hệ thống nội bộ trước thời điểm được phép. Tách các trạng thái như pending, scheduled, active và suspended.
+An account may be prepared before the start date, but it should not access internal systems prior to the authorized time. Separate states such as pending, scheduled, active, and suspended.
 
-Nếu ngày bắt đầu bị lùi, hủy hoặc thay đổi, workflow cần cập nhật provisioning và credential activation. Không để invitation cũ tự động mở quyền khi quan hệ đã bị hủy.
+If the start date is postponed, canceled, or changed, the workflow must update provisioning and credential activation. Do not let an old invitation automatically open access after the relationship has been canceled.
 
-## 4. Identity correlation và chống tạo trùng tài khoản
+## 4. Identity correlation and preventing duplicate accounts
 
-Trước khi tạo principal mới, hệ thống cần xác định người đó đã có identity record hay chưa. Duplicate account có thể dẫn tới quyền phân tán, dữ liệu trùng, audit khó truy vết hoặc một người có nhiều tài khoản với mức bảo vệ khác nhau.
+Before creating a new principal, the system needs to determine whether the person already has an identity record. Duplicate accounts can lead to fragmented permissions, duplicate data, hard-to-trace audits, or a single person holding multiple accounts with different protection levels.
 
-Dùng một định danh nguồn ổn định trong namespace rõ ràng, ví dụ HR person ID trong tenant/organization. Internal subject ID do identity platform cấp sẽ là khóa tham chiếu ổn định trong các hệ thống sau đó.
+Use a stable source identifier within an explicit namespace, such as an HR person ID within a tenant/organization. The internal subject ID issued by the identity platform will serve as the stable reference key across downstream systems.
 
-Nguyên tắc:
+Principles:
 
-- Dùng source system + source identifier để tương quan record, không chỉ dùng tên hoặc email.
-- Giữ internal subject ID ổn định khi email, username hoặc đơn vị thay đổi.
-- Kiểm tra trạng thái tài khoản cũ, rehire và lịch sử quan hệ.
-- Không tự động gộp account chỉ vì cùng email hoặc số điện thoại.
-- Khi có collision hoặc dữ liệu mâu thuẫn, đưa vào review có kiểm soát.
-- Ghi lại quyết định match/merge và người phê duyệt.
+- Use `source system + source identifier` to correlate records, not just name or email.
+- Keep the internal subject ID stable when email, username, or unit changes.
+- Check old account status, rehire status, and relationship history.
+- Do not automatically merge accounts solely because they share an email or phone number.
+- When collisions or conflicting data occur, route to a controlled review.
+- Record the match/merge decision and the approver.
 
-### 4.1. Ví dụ về duplicate identity
+### 4.1. Example of duplicate identity
 
-Một nhân viên từng làm việc tại công ty với email a@example.test, rời công ty và quay lại sau hai năm. Hệ thống HR tạo một employment record mới nhưng person ID vẫn ổn định. Joiner flow cần xác định đây là cùng một identity principal theo policy, cập nhật quan hệ việc làm và xem xét quyền/credential cũ.
+An employee previously worked at the company with email `a@example.test`, left the company, and returned two years later. The HR system creates a new employment record, while the person ID remains stable. The joiner flow must identify this as the same identity principal per policy, update the employment relationship, and review old permissions/credentials.
 
-Nếu email đã được cấp lại cho người khác, email không thể dùng để gộp tài khoản. Nếu person ID bị thay đổi bởi hệ thống nguồn, cần quy trình mapping đã được xác minh thay vì fuzzy match theo tên và ngày sinh.
+If the email has already been reassigned to someone else, email cannot be used to merge accounts. If the person ID was changed by the source system, a verified mapping process is required instead of fuzzy matching by name and date of birth.
 
-### 4.2. Không để client tự chọn principal
+### 4.2. Do not let the client choose the principal
 
-Trong invitation hoặc activation link, token nên tham chiếu một enrollment transaction phía server có thời hạn và ràng buộc với principal dự kiến. Không tin subject ID, employee ID hoặc tenant ID do browser gửi trong form rồi tạo tài khoản theo các giá trị đó.
+In an invitation or activation link, the token should reference a server-side enrollment transaction with an expiration and bound to the intended principal. Do not trust a subject ID, employee ID, or tenant ID sent by the browser in a form and create an account from those values.
 
-## 5. Phê duyệt và xác định quyền ban đầu
+## 5. Approvals and determining initial permissions
 
-Account có thể được tạo tự động, nhưng entitlement phải xuất phát từ policy đã phê duyệt. Một job title như “Finance Analyst” không nên tự động cấp mọi quyền trong hệ thống tài chính nếu chưa có role mapping và kiểm tra phạm vi.
+An account can be created automatically, but entitlements must come from an approved policy. A job title such as "Finance Analyst" should not automatically grant all permissions in financial systems without role mapping and scope checks.
 
-Quy trình cần xác định:
+The process must define:
 
-1. Ai yêu cầu tạo account?
-2. Ai xác nhận quan hệ và sponsor?
-3. Ai phê duyệt quyền đặc biệt?
-4. Role nào được gán theo job code hoặc nhóm công việc?
-5. Quyền nào cần approval riêng?
-6. Khi nào quyền có hiệu lực?
-7. Ai là owner chịu trách nhiệm review?
+1. Who requests account creation?
+2. Who confirms the relationship and sponsor?
+3. Who approves privileged permissions?
+4. Which roles are assigned based on job code or job family?
+5. Which permissions require separate approval?
+6. When do permissions take effect?
+7. Who is the owner responsible for review?
 
-### 5.1. Role bundle và least privilege
+### 5.1. Role bundles and least privilege
 
-Có thể dùng role bundle theo chức năng để cấp tập quyền đã được review. Ví dụ:
+Function-based role bundles can be used to grant a reviewed set of permissions. For example:
 
-- Employee baseline: directory, email và các ứng dụng cơ bản.
-- Support agent: hệ thống ticket và dữ liệu khách hàng trong phạm vi được giao.
-- Finance analyst: báo cáo tài chính cần thiết cho đơn vị.
-- Contractor project access: workspace và repository của dự án trong thời hạn hợp đồng.
+- Employee baseline: directory, email, and basic applications.
+- Support agent: ticketing system and customer data within assigned scope.
+- Finance analyst: financial reports required for the unit.
+- Contractor project access: project workspace and repository for the contract duration.
 
-Role bundle cần được version hóa và review. Không gán role quản trị hoặc quyền truy cập dữ liệu nhạy cảm chỉ dựa trên job title.
+Role bundles must be versioned and reviewed. Do not assign administrative roles or sensitive data access solely based on job title.
 
-### 5.2. RBAC kết hợp ABAC
+### 5.2. Combining RBAC with ABAC
 
-RBAC giúp quản lý quyền theo vai trò; ABAC bổ sung điều kiện theo thuộc tính như tenant, department, location, contract status, device posture hoặc time window.
+RBAC helps manage permissions by role; ABAC adds conditions based on attributes such as tenant, department, location, contract status, device posture, or time window.
 
-Ví dụ, một nhân viên hỗ trợ chỉ được truy cập hồ sơ thuộc nhóm khách hàng được giao, trong giờ làm việc và khi quan hệ nhân sự còn active. Việc có role support không đủ để bỏ qua các điều kiện object-level hoặc purpose.
+For example, a support employee may only access records belonging to their assigned customer group, during working hours, and while the employment relationship remains active. Holding a support role is not sufficient to bypass object-level or purpose checks.
 
 ### 5.3. Separation of duties
 
-Với quyền đặc biệt, người yêu cầu, người phê duyệt và người thực thi có thể cần được tách biệt. Ví dụ cấp quyền production administrator hoặc truy cập dữ liệu payroll có thể cần approval của owner và security. Không để người mới tự phê duyệt quyền của chính mình qua form onboarding.
+For privileged permissions, the requester, approver, and executor may need to be separated. For example, granting production administrator permissions or access to payroll data may require approval from both the owner and security. Do not allow a newcomer to self-approve their own permissions via an onboarding form.
 
-## 6. Provisioning: tạo tài khoản ở các hệ thống đích
+## 6. Provisioning: creating accounts in target systems
 
-Sau khi principal và quyền được phê duyệt, identity platform có thể provision account tới directory, email, SaaS, VPN, source control, HR tools hoặc ứng dụng nội bộ.
+Once the principal and permissions are approved, the identity platform can provision accounts to directories, email, SaaS, VPN, source control, HR tools, or internal applications.
 
-Các mô hình phổ biến:
+Common models:
 
-| Mô hình | Cách hoạt động | Ưu điểm/giới hạn |
+| Model | How it works | Pros / limitations |
 | --- | --- | --- |
-| **Central provisioning** | Identity platform tạo và quản lý account ở hệ thống đích | Kiểm soát tập trung; cần tích hợp API/connector |
-| **SCIM provisioning** | Dùng giao thức SCIM để tạo/cập nhật/disable user và group | Chuẩn hóa trao đổi identity; vẫn cần mapping và lifecycle logic |
-| **Just-in-time (JIT)** | Ứng dụng tạo account khi user đăng nhập liên kết lần đầu | Giảm bước tạo trước; dễ phát sinh quyền sai nếu mapping lỏng |
-| **Manual provisioning** | Admin tạo account theo ticket/quy trình | Phù hợp hệ thống cũ; dễ chậm và sai sót nếu thiếu audit |
-| **Hybrid** | Tạo identity trung tâm trước, một số app JIT hoặc thủ công | Linh hoạt; cần một nguồn trạng thái và owner rõ |
+| **Central provisioning** | Identity platform creates and manages accounts in target systems | Centralized control; requires API/connector integration |
+| **SCIM provisioning** | Uses the SCIM protocol to create/update/disable users and groups | Standardized identity exchange; still requires mapping and lifecycle logic |
+| **Just-in-time (JIT)** | Application creates the account when the user first signs in via federation | Reduces pre-creation steps; prone to wrong permissions if mapping is loose |
+| **Manual provisioning** | Admin creates the account via ticket/workflow | Fits legacy systems; slow and error-prone without audit |
+| **Hybrid** | Creates central identity first, with some apps via JIT or manual | Flexible; requires a single source of truth for state and clear owners |
 
-Provisioning không phải authentication. SCIM tạo hoặc cập nhật user resource; SSO xác minh người dùng và phát hành kết quả đăng nhập. Một tài khoản được provision không có nghĩa người dùng đã đăng nhập hoặc credential đã được thiết lập.
+Provisioning is not authentication. SCIM creates or updates user resources; SSO verifies the user and issues login results. A provisioned account does not mean the user has signed in or set up credentials.
 
-### 6.1. SCIM và lifecycle
+### 6.1. SCIM and lifecycle
 
-SCIM (System for Cross-domain Identity Management) thường được dùng để đồng bộ user và group giữa identity platform và ứng dụng đích. Các thao tác có thể gồm create, update, deactivate và group membership management.
+SCIM (System for Cross-domain Identity Management) is commonly used to synchronize users and groups between an identity platform and target applications. Operations may include create, update, deactivate, and group membership management.
 
-Khi triển khai:
-- Dùng externalId ổn định theo nguồn và mapping rõ với internal subject.
-- Bảo vệ SCIM endpoint bằng credential riêng, TLS và quyền tối thiểu.
-- Validate schema, tenant và uniqueness.
-- Xử lý PATCH/PUT và semantics active theo đúng implementation.
-- Không coi email là khóa duy nhất nếu hệ thống có thể thay đổi email.
-- Ghi audit cho create, update, group change và deactivate.
-- Có reconciliation job để phát hiện account drift.
+When implementing:
+- Use a stable `externalId` per source and clear mapping to the internal subject.
+- Protect SCIM endpoints with dedicated credentials, TLS, and least privilege.
+- Validate schema, tenant, and uniqueness.
+- Handle `PATCH`/`PUT` and `active` semantics according to the implementation.
+- Do not treat email as the unique key if the system allows email changes.
+- Record audits for create, update, group change, and deactivate.
+- Run a reconciliation job to detect account drift.
 
-SCIM token hoặc bearer credential có thể cấp quyền provisioning rất rộng. Bảo vệ chúng như credential đặc quyền, rotate và revoke khi connector bị compromise.
+A SCIM token or bearer credential can grant very broad provisioning permissions. Protect them like privileged credentials, rotate them, and revoke them if a connector is compromised.
 
 ### 6.2. Just-in-time provisioning
 
-Với JIT, account được tạo khi user lần đầu đăng nhập qua IdP. RP có thể lấy claims để tạo local profile. Cần kiểm tra issuer, audience, signature, subject, tenant và mapping trước khi tạo.
+With JIT, an account is created when a user first signs in via an IdP. The RP can read claims to create a local profile. Issuer, audience, signature, subject, tenant, and mapping must be verified before creation.
 
-Không tự động cấp role nhạy cảm dựa trên claim do IdP không được tin cậy hoặc giá trị group không được quản lý. JIT nên dùng allowlist issuer/client, attribute mapping đã phê duyệt và default role tối thiểu. Nếu cần approval, account có thể ở trạng thái pending cho tới khi owner xác nhận.
+Do not automatically grant sensitive roles based on claims from an untrusted IdP or unmanaged group values. JIT should use an issuer/client allowlist, approved attribute mappings, and minimal default roles. If approval is needed, the account can remain in a pending state until the owner confirms.
 
-## 7. Credential bootstrap cho người mới
+## 7. Credential bootstrap for newcomers
 
-Sau khi identity record được tạo, người dùng cần một cách an toàn để thiết lập credential đầu tiên. Đây là bước nhạy cảm vì kẻ tấn công có thể chiếm invitation hoặc activation channel.
+After the identity record is created, the user needs a secure way to set up their first credential. This is a sensitive step because an attacker could intercept the invitation or activation channel.
 
-Một số nguyên tắc:
+Key principles:
 
-- Không gửi password mặc định hoặc password dùng chung qua email/chat.
-- Không dùng ngày sinh, employee ID hoặc thông tin dễ đoán làm password ban đầu.
-- Dùng invitation/activation token ngẫu nhiên, entropy đủ cao, thời hạn ngắn và chỉ dùng một lần.
-- Ràng buộc token với enrollment transaction, principal và mục đích.
-- Không đưa token vào analytics, referrer hoặc log.
-- Khi token bị dùng, hết hạn hoặc bị revoke, không cho tái sử dụng.
-- Thông báo khi credential đầu tiên được đăng ký.
-- Nếu người dùng không thể hoàn tất, dùng recovery workflow có xác minh riêng.
+- Do not send default passwords or shared passwords over email/chat.
+- Do not use date of birth, employee ID, or guessable information as an initial password.
+- Use a random invitation/activation token with sufficient entropy, short lifetime, and single use.
+- Bind the token to the enrollment transaction, principal, and purpose.
+- Do not expose the token in analytics, referrers, or logs.
+- Once the token is used, expired, or revoked, disallow reuse.
+- Send a notification when the first credential is registered.
+- If the user cannot complete it, use a recovery workflow with separate verification.
 
 ~~~mermaid
 sequenceDiagram
-    participant HR as Nguồn nhân sự
+    participant HR as HR Source
     participant ID as Identity Platform
-    participant U as Người mới
+    participant U as Newcomer
     participant OP as Identity Provider
-    HR->>ID: Joiner event đã phê duyệt
-    ID->>ID: Tạo principal và enrollment transaction
-    ID-->>U: Invitation qua kênh đã xác minh
-    U->>ID: Mở invitation
-    ID->>ID: Kiểm tra token, thời hạn và binding
-    ID->>OP: Bắt đầu credential enrollment
-    OP->>U: Hướng dẫn đăng ký passkey/MFA
-    U->>OP: Hoàn tất enrollment
+    HR->>ID: Approved joiner event
+    ID->>ID: Create principal and enrollment transaction
+    ID-->>U: Invitation via verified channel
+    U->>ID: Open invitation
+    ID->>ID: Check token, expiry, and binding
+    ID->>OP: Start credential enrollment
+    OP->>U: Guide passkey/MFA registration
+    U->>OP: Complete enrollment
     OP->>ID: Credential enrollment result
-    ID->>ID: Kích hoạt theo start date và policy
+    ID->>ID: Activate per start date and policy
 ~~~
 
-### 7.1. Invitation token
+### 7.1. Invitation tokens
 
-Invitation token là một credential tạm thời, không phải identifier công khai. Nên:
-- Sinh bằng CSPRNG.
-- Lưu hash/HMAC của token ở server nếu phù hợp.
-- Chỉ hiển thị/gửi một lần qua kênh đã xác minh.
-- Ràng buộc với principal và transaction.
-- Có expiry ngắn theo thời gian onboarding.
-- Tiêu thụ atomically khi activation thành công.
-- Cho phép revoke khi invitation bị gửi nhầm hoặc nghi bị lộ.
+An invitation token is a temporary credential, not a public identifier. It should:
+- Be generated using a CSPRNG.
+- Store a hash/HMAC of the token on the server where appropriate.
+- Be displayed/sent only once over a verified channel.
+- Be bound to the principal and transaction.
+- Have a short expiry aligned with onboarding time.
+- Be consumed atomically upon successful activation.
+- Allow revocation when an invitation is sent to the wrong recipient or suspected leaked.
 
-Không cho phép một invitation token thay đổi principal ID hoặc email recipient tùy ý sau khi tạo. Nếu cần chuyển người nhận, hủy transaction cũ và tạo transaction mới sau khi kiểm tra.
+Do not allow an invitation token to arbitrarily change the principal ID or email recipient after creation. If the recipient needs to change, cancel the old transaction and create a new one after verification.
 
-### 7.2. Passkey và MFA enrollment
+### 7.2. Passkey and MFA enrollment
 
-Nếu tổ chức dùng passkey, enrollment cần được gắn với đúng relying party/origin và account đang được bootstrap. Người dùng phải xác nhận hành động trên authenticator; server xác minh challenge, origin, RP ID hash, chữ ký và user verification theo policy.
+If the organization uses passkeys, enrollment must be bound to the correct relying party/origin and the account being bootstrapped. The user must confirm the action on the authenticator; the server verifies challenge, origin, RP ID hash, signature, and user verification per policy.
 
-Nếu bắt buộc MFA, không coi việc chỉ đăng ký một phương thức là đã hoàn thành MFA. Cần kiểm tra trạng thái enrollment và policy, đồng thời cung cấp phương án dự phòng an toàn. Recovery code nếu có phải hiển thị một lần, lưu theo dạng bảo vệ và giải thích cách cất giữ.
+If MFA is mandatory, do not treat registering a single method as completing MFA. Verify enrollment status and policy compliance, and provide a secure fallback option. Recovery codes, if used, must be displayed once, stored in protected form, and explained for safe keeping.
 
-### 7.3. Không để email là yếu tố duy nhất cho mọi trường hợp
+### 7.3. Do not rely on email as the sole factor in all cases
 
-Email invitation có thể phù hợp cho một số onboarding ít rủi ro, nhưng với quyền đặc quyền hoặc dữ liệu nhạy cảm, cần kiểm tra người nhận qua một nguồn độc lập hoặc sponsor workflow. Nếu email mới được tạo cùng lúc trong onboarding, việc gửi activation link tới chính mailbox đó không phải bằng chứng độc lập về danh tính.
+Email invitations may fit some low-risk onboarding, but for privileged access or sensitive data, the recipient must be verified via an independent source or sponsor workflow. If a new email mailbox is created simultaneously during onboarding, sending the activation link to that very mailbox is not independent proof of identity.
 
-## 8. SSO và account activation
+## 8. SSO and account activation
 
-Tổ chức có thể dùng SSO để người mới đăng nhập qua IdP trung tâm. Joiner flow cần bảo đảm:
+An organization may use SSO so newcomers sign in through a central IdP. The joiner flow must ensure:
 
-- Account ở IdP đã được tạo và active đúng thời điểm.
-- Client/RP đã đăng ký và chỉ nhận issuer được tin cậy.
-- Identifier liên kết bằng issuer + subject, không chỉ email.
-- Claims cần thiết được mapping rõ và tối thiểu.
-- Role/entitlement ở RP được cấp theo policy đã phê duyệt.
-- Account pending không được JIT thành active chỉ vì user đã có token hợp lệ.
-- Khi quan hệ bị hủy hoặc thay đổi, RP nhận lifecycle event hoặc có reconciliation.
+- The account at the IdP is created and activated at the right time.
+- The client/RP is registered and only accepts trusted issuers.
+- Identifiers link via `issuer + subject`, not email alone.
+- Required claims are explicitly and minimally mapped.
+- Roles/entitlements at the RP are granted per approved policy.
+- A pending account is not JIT-activated merely because the user holds a valid token.
+- When the relationship is canceled or changed, the RP receives lifecycle events or runs reconciliation.
 
-Đăng nhập thành công chứng minh một credential/session được chấp nhận theo IdP; nó không tự chứng minh user có quyền vào mọi ứng dụng. RP vẫn cần authorization theo tenant, resource, role và trạng thái quan hệ.
+A successful sign-in proves a credential/session was accepted by the IdP; it does not prove the user is authorized for every application. The RP still needs authorization by tenant, resource, role, and relationship status.
 
-## 9. Quyền theo thời điểm và loại quan hệ
+## 9. Time-based permissions and relationship types
 
-Joiner flow cần quản lý ngày bắt đầu và thời hạn quan hệ. Ví dụ, contractor có thể được cấp account trước ngày dự án bắt đầu nhưng chỉ được kích hoạt khi hợp đồng có hiệu lực.
+The joiner flow needs to manage start dates and relationship durations. For example, a contractor may have an account provisioned before the project start date but activated only when the contract takes effect.
 
-Một số trạng thái:
+Example states:
 
-| Trạng thái | Ý nghĩa | Quyền |
+| Status | Meaning | Permissions |
 | --- | --- | --- |
-| **Requested** | Có yêu cầu tạo tài khoản | Chưa có quyền |
-| **Pending approval** | Chờ manager/owner phê duyệt | Chưa có hoặc chỉ quyền onboarding hạn chế |
-| **Provisioning** | Đang tạo account ở hệ thống đích | Chưa cấp quyền nhạy cảm cho tới khi bước bắt buộc hoàn tất |
-| **Scheduled** | Đã chuẩn bị nhưng chưa tới ngày hiệu lực | Chưa được truy cập tài nguyên nội bộ |
-| **Active** | Quan hệ và điều kiện kích hoạt hợp lệ | Quyền theo role/policy |
-| **Suspended** | Tạm dừng do rủi ro hoặc thay đổi quan hệ | Quyền bị hạn chế hoặc thu hồi |
-| **Failed / Rejected** | Quy trình lỗi hoặc bị từ chối | Không được kích hoạt; cleanup theo policy |
+| **Requested** | Request to create an account exists | No permissions yet |
+| **Pending approval** | Waiting for manager/owner approval | None or limited onboarding permissions only |
+| **Provisioning** | Creating accounts in target systems | Do not grant sensitive permissions until required steps complete |
+| **Scheduled** | Prepared, but effective date not yet reached | No access to internal resources yet |
+| **Active** | Relationship and activation conditions are valid | Permissions per role/policy |
+| **Suspended** | Paused due to risk or relationship change | Permissions restricted or revoked |
+| **Failed / Rejected** | Process failed or rejected | Not activated; clean up per policy |
 
-Không nên dùng một cờ active duy nhất cho cả HR relationship, identity principal, account tại từng app và credential. Các hệ thống có thể có trạng thái riêng; cần một state model và quy tắc đồng bộ rõ ràng.
+Do not use a single `active` flag for all of the HR relationship, identity principal, per-app accounts, and credentials. Systems may have distinct states; a clear state model and synchronization rules are required.
 
-## 10. Provisioning failure, retry và idempotency
+## 10. Provisioning failure, retry, and idempotency
 
-Joiner flow có thể tạo account ở nhiều hệ thống. Một connector lỗi sau khi đã tạo email nhưng chưa tạo VPN có thể để lại trạng thái không nhất quán.
+The joiner flow may create accounts across multiple systems. A connector failing after creating email but before creating VPN can leave an inconsistent state.
 
-Thiết kế cần:
-- Mỗi joiner request có correlation ID và idempotency key.
-- Mỗi bước có trạng thái và kết quả riêng.
-- Retry không tạo account trùng.
-- Dùng externalId/source ID để tra cứu account đã tạo.
-- Retry có backoff và giới hạn; lỗi vĩnh viễn cần chuyển manual review.
-- Có reconciliation để so sánh trạng thái identity platform với hệ thống đích.
-- Có compensation/rollback khi workflow bị hủy.
-- Không xóa account đã hoạt động chỉ vì một retry lặp lại hoặc event đến sai thứ tự.
+The design needs:
+- Each joiner request has a correlation ID and idempotency key.
+- Each step tracks its own status and outcome.
+- Retries do not create duplicate accounts.
+- Use `externalId`/source ID to look up already-created accounts.
+- Retries use backoff and limits; permanent errors route to manual review.
+- Run reconciliation to compare identity platform state with target systems.
+- Support compensation/rollback when a workflow is canceled.
+- Do not delete an active account simply because of a duplicate retry or out-of-order event.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 function processJoiner(event):
@@ -311,167 +311,167 @@ function processJoiner(event):
         keepPendingAndRaiseOperationalTask(request)
 ~~~
 
-Đây là pseudocode khái niệm. Thực tế cần xử lý event ordering, transaction boundary, concurrent event, API quota, partial failure và quyền của connector.
+This is conceptual pseudocode. In practice, it must handle event ordering, transaction boundaries, concurrent events, API quotas, partial failures, and connector permissions.
 
 ### 10.1. Event ordering
 
-Một event joiner có thể tới sau event hủy tuyển dụng do queue chậm hoặc hệ thống nguồn gửi lại. Không xử lý chỉ theo thứ tự nhận. So sánh version/updatedAt hoặc sequence từ nguồn đáng tin, và kiểm tra trạng thái quan hệ hiện tại trước khi active.
+A joiner event may arrive after a hire-cancellation event due to queue delays or source retries. Do not process strictly by arrival order. Compare `version`/`updatedAt` or sequence from a trusted source, and check current relationship state before activating.
 
-Nếu event cũ nói active nhưng event mới hơn nói cancelled, event cũ không được hồi sinh tài khoản. Cần xử lý clock và version theo hợp đồng nguồn; không tự so timestamp client nếu nguồn không đáng tin.
+If an older event says `active` while a newer event says `cancelled`, the older event must not resurrect the account. Clocks and versions must be handled according to the source contract; do not rely on client timestamps if the source is untrusted.
 
-### 10.2. Compensation và cleanup
+### 10.2. Compensation and cleanup
 
-Nếu một phần provisioning đã thành công rồi workflow bị hủy, có thể cần:
-- Disable account đã tạo.
-- Xóa group membership vừa cấp.
-- Thu hồi credential hoặc invitation.
-- Hủy token/session nếu account đã từng active.
-- Giữ audit và record tối thiểu để điều tra.
-- Tạo ticket nếu cleanup tự động thất bại.
+If part of provisioning succeeded and the workflow is then canceled, it may be necessary to:
+- Disable created accounts.
+- Remove newly granted group memberships.
+- Revoke credentials or invitations.
+- Invalidate tokens/sessions if the account ever became active.
+- Retain audit and minimal records for investigation.
+- Create a ticket if automated cleanup fails.
 
-Không xóa lịch sử hoặc audit để “rollback sạch”. Compensation phải bảo toàn khả năng truy vết.
+Do not delete history or audits for a "clean rollback." Compensation must preserve traceability.
 
-## 11. Privacy và bảo vệ dữ liệu onboarding
+## 11. Privacy and onboarding data protection
 
-Joiner flow thường xử lý dữ liệu nhân sự hoặc thông tin cá nhân. Cần giới hạn dữ liệu sao chép giữa HR, identity platform và ứng dụng đích.
+Joiner flows often handle HR or personal data. Data copied between HR, the identity platform, and target applications should be minimized.
 
-- Chỉ đồng bộ thuộc tính cần cho authentication, authorization và vận hành.
-- Không gửi toàn bộ hồ sơ HR tới mọi ứng dụng.
-- Tách contact attribute khỏi identifier và authorization attribute.
-- Mã hóa dữ liệu nhạy cảm khi truyền/lưu.
-- Hạn chế người có quyền xem invitation, giấy tờ hoặc dữ liệu cá nhân.
-- Không log password, activation token, MFA secret, recovery code hoặc session cookie.
-- Đặt retention cho enrollment request, bằng chứng và audit.
-- Xóa hoặc giảm dữ liệu tại hệ thống đích khi account bị hủy theo policy.
-- Có thông báo quyền riêng tư và kênh yêu cầu sửa dữ liệu.
+- Synchronize only attributes needed for authentication, authorization, and operations.
+- Do not send the entire HR profile to every application.
+- Separate contact attributes from identifiers and authorization attributes.
+- Encrypt sensitive data in transit and at rest.
+- Restrict who can view invitations, identity documents, or personal data.
+- Do not log passwords, activation tokens, MFA secrets, recovery codes, or session cookies.
+- Set retention for enrollment requests, evidence, and audits.
+- Delete or minimize data in target systems when an account is canceled per policy.
+- Provide privacy notices and channels to request data correction.
 
-Không dùng ngày sinh, địa chỉ nhà hoặc thông tin gia đình làm thuộc tính authorization nếu không có mục đích rõ ràng. Một role thường nên dựa trên quan hệ công việc và approval đã được xác minh, không dựa trên thuộc tính cá nhân không liên quan.
+Do not use date of birth, home address, or family information as authorization attributes without an explicit purpose. A role should normally be based on work relationships and verified approvals, not unrelated personal attributes.
 
-## 12. Security controls và threat model
+## 12. Security controls and threat model
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How it occurs | Controls |
 | --- | --- | --- |
-| **Fake joiner event** | Attacker giả mạo yêu cầu tạo account | Xác thực nguồn, chữ ký/API credential, approval và audit |
-| **Invitation theft** | Link activation bị lộ hoặc chuyển tiếp | Token entropy cao, TTL, one-time, binding và notification |
-| **Wrong-person activation** | Người khác dùng invitation của nhân viên | Sponsor/identity correlation, kênh độc lập và proofing theo rủi ro |
-| **Duplicate principal** | Nhiều account cho cùng một người | Source ID, internal subject và collision review |
-| **Overprovisioning** | Job title tự động cấp quyền quá rộng | Role bundle, least privilege, approval và access review |
-| **JIT privilege escalation** | Claims không tin cậy cấp role admin | Issuer/claim allowlist, mapping và backend authorization |
-| **SCIM credential theft** | Token provisioning bị lộ | Secret manager, scope tối thiểu, rotation và revoke |
-| **Start-date bypass** | Account active trước ngày hiệu lực | State machine và server-side activation gate |
-| **Event replay/out of order** | Event cũ tạo lại account hoặc quyền | Idempotency, source version và state validation |
-| **Partial provisioning** | Một số app có account, app khác thất bại | Workflow state, reconciliation và compensation |
-| **Insider abuse** | Người duyệt tự cấp quyền cho mình hoặc người quen | Separation of duties, audit và dual approval |
-| **Recovery takeover** | Kênh onboarding yếu trở thành recovery yếu | Re-proofing, MFA, notification và recovery policy |
-| **Data overcollection** | Đồng bộ quá nhiều dữ liệu HR | Data minimization, field mapping và retention |
-| **Stale account** | Hợp đồng bị hủy nhưng account vẫn active | Leaver event, expiry và reconciliation |
+| **Fake joiner event** | Attacker spoofs an account creation request | Source authentication, signatures/API credentials, approval, and audit |
+| **Invitation theft** | Activation link is leaked or forwarded | High-entropy token, TTL, one-time use, binding, and notification |
+| **Wrong-person activation** | Someone else uses the employee's invitation | Sponsor/identity correlation, independent channel, and risk-based proofing |
+| **Duplicate principal** | Multiple accounts for the same person | Source ID, internal subject, and collision review |
+| **Overprovisioning** | Job title automatically grants overly broad permissions | Role bundles, least privilege, approval, and access review |
+| **JIT privilege escalation** | Untrusted claims grant admin roles | Issuer/claim allowlist, mapping, and backend authorization |
+| **SCIM credential theft** | Provisioning token is leaked | Secret manager, least-privilege scope, rotation, and revocation |
+| **Start-date bypass** | Account becomes active before effective date | State machine and server-side activation gate |
+| **Event replay/out of order** | Old event recreates account or permissions | Idempotency, source version, and state validation |
+| **Partial provisioning** | Some apps have accounts, others fail | Workflow state, reconciliation, and compensation |
+| **Insider abuse** | Approver grants permissions to self or acquaintance | Separation of duties, audit, and dual approval |
+| **Recovery takeover** | Weak onboarding channel becomes a weak recovery path | Re-proofing, MFA, notification, and recovery policy |
+| **Data overcollection** | Over-synchronizing HR data | Data minimization, field mapping, and retention |
+| **Stale account** | Contract canceled but account stays active | Leaver event, expiry, and reconciliation |
 
-## 13. Ví dụ: joiner flow cho nhân viên mới
+## 13. Example: joiner flow for a new employee
 
-Một công ty tuyển một nhân viên mới vào nhóm hỗ trợ khách hàng. Ngày bắt đầu là 1 tháng 12. Người quản lý đã phê duyệt role Support Agent nhưng nhân viên chỉ được truy cập dữ liệu khách hàng sau khi hoàn tất onboarding và MFA.
+A company hires a new employee into the customer support team. The start date is December 1. The manager approved the Support Agent role, but the employee may only access customer data after completing onboarding and MFA.
 
-Flow có thể:
+The flow can work as follows:
 
-1. HRIS gửi joiner event đã xác nhận với person ID, job code, manager và start date.
-2. Identity platform kiểm tra nguồn, event version và trạng thái tuyển dụng.
-3. Hệ thống tìm principal hiện có theo HR namespace; nếu không có thì tạo subject ID mới.
-4. Manager xác nhận nhóm và role bundle; quyền nhạy cảm cần approval riêng.
-5. Identity platform provision directory, email và các ứng dụng cơ bản qua SCIM/connector.
-6. Account ở trạng thái scheduled tới ngày bắt đầu; chưa truy cập dữ liệu khách hàng.
-7. Gửi invitation token tới kênh onboarding đã được xác minh.
-8. Nhân viên kích hoạt, đăng ký passkey và phương thức MFA dự phòng theo policy.
-9. IdP tạo session sau khi xác thực; ứng dụng chỉ nhận issuer/subject đã đăng ký.
-10. Backend kiểm tra role, training/approval nếu có, trạng thái quan hệ và purpose trước khi mở dữ liệu khách hàng.
-11. Audit ghi lại ai phê duyệt, account nào được tạo, credential enrollment event và thời điểm kích hoạt.
-12. Khi role hoặc employment status thay đổi, mover/leaver workflow cập nhật quyền và session.
+1. HRIS sends a verified joiner event with person ID, job code, manager, and start date.
+2. The identity platform verifies source, event version, and hiring status.
+3. The system looks up an existing principal under the HR namespace; if none exists, it creates a new subject ID.
+4. The manager confirms groups and role bundles; sensitive permissions require separate approval.
+5. The identity platform provisions directory, email, and basic apps via SCIM/connectors.
+6. The account remains in `scheduled` state until the start date; no customer data access yet.
+7. An invitation token is sent to a verified onboarding channel.
+8. The employee activates, registers a passkey, and sets up a backup MFA method per policy.
+9. The IdP creates a session after authentication; applications only accept registered issuer/subject pairs.
+10. The backend checks role, training/approval if applicable, relationship status, and purpose before opening customer data.
+11. Audit records who approved, which accounts were created, credential enrollment events, and activation time.
+12. When role or employment status changes, mover/leaver workflows update permissions and sessions.
 
 ~~~mermaid
 flowchart TD
-    A[HRIS: Joiner đã phê duyệt] --> B[Validate nguồn, event và start date]
-    B --> C[Correlate identity / kiểm tra duplicate]
-    C --> D[Tạo hoặc cập nhật principal]
-    D --> E[Manager/owner phê duyệt entitlement]
-    E --> F[Provision directory và ứng dụng]
-    F --> G{Các bước bắt buộc thành công?}
-    G -- Không --> H[Pending, retry hoặc manual review]
-    G -- Có --> I[Scheduled tới ngày hiệu lực]
-    I --> J[Invitation và credential enrollment]
-    J --> K[Passkey/MFA theo policy]
-    K --> L[Activate account và session]
-    L --> M[Authorization theo role, resource và purpose]
-    M --> N[Audit và lifecycle monitoring]
+    A[HRIS: Approved joiner] --> B[Validate source, event, and start date]
+    B --> C[Correlate identity / check duplicates]
+    C --> D[Create or update principal]
+    D --> E[Manager/owner approves entitlements]
+    E --> F[Provision directory and applications]
+    F --> G{Required steps succeeded?}
+    G -- No --> H[Pending, retry, or manual review]
+    G -- Yes --> I[Scheduled until effective date]
+    I --> J[Invitation and credential enrollment]
+    J --> K[Passkey/MFA per policy]
+    K --> L[Activate account and session]
+    L --> M[Authorization by role, resource, and purpose]
+    M --> N[Audit and lifecycle monitoring]
 ~~~
 
-Trong ví dụ này, account tồn tại trước ngày làm việc nhưng quyền truy cập dữ liệu nhạy cảm chỉ được cấp khi điều kiện về ngày hiệu lực, credential và approval đều đạt. Việc đăng nhập thành công không tự bỏ qua kiểm tra quyền nghiệp vụ.
+In this example, the account exists before the start date, but access to sensitive data is granted only when effective date, credentials, and approvals all pass. A successful login does not bypass business authorization checks.
 
-## 14. Chỉ số vận hành và access review
+## 14. Operational metrics and access review
 
-Theo dõi joiner flow giúp phát hiện account bị bỏ quên, provisioning chậm và cấp quyền sai.
+Tracking the joiner flow helps detect orphaned accounts, slow provisioning, and misassigned permissions.
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Category | Metric | Meaning |
 | --- | --- | --- |
-| **Timeliness** | Thời gian từ approval đến account ready | Onboarding có đúng hạn không? |
-| **Provisioning** | Tỷ lệ thành công theo target app | Connector hoặc mapping nào hay lỗi? |
-| **Credential** | Tỷ lệ activation và MFA/passkey enrollment | Người mới có thiết lập bảo vệ tài khoản không? |
-| **Quality** | Duplicate/collision và attribute mismatch | Identity correlation có chính xác không? |
-| **Access** | Số entitlement mặc định, quyền đặc biệt và exception | Có cấp quá rộng không? |
-| **Lifecycle** | Account active trước start date hoặc còn tồn tại sau cancellation | State transition có đúng không? |
-| **Security** | Invitation replay, activation failure, SCIM token abuse | Có dấu hiệu lạm dụng không? |
-| **Operations** | Retry, manual ticket, partial provisioning và reconciliation drift | Quy trình có ổn định không? |
+| **Timeliness** | Time from approval to account ready | Is onboarding on time? |
+| **Provisioning** | Success rate per target app | Which connectors or mappings fail frequently? |
+| **Credential** | Activation and MFA/passkey enrollment rate | Are newcomers setting up account protection? |
+| **Quality** | Duplicates/collisions and attribute mismatches | Is identity correlation accurate? |
+| **Access** | Default entitlements, privileged rights, and exceptions | Are permissions overly broad? |
+| **Lifecycle** | Accounts active before start date or persisting after cancellation | Are state transitions correct? |
+| **Security** | Invitation replays, activation failures, SCIM token abuse | Are there signs of abuse? |
+| **Operations** | Retries, manual tickets, partial provisioning, and reconciliation drift | Is the process stable? |
 
-Định kỳ xác nhận manager/owner vẫn chịu trách nhiệm với account và quyền đã cấp. Access review không thay thế sự kiện mover/leaver tự động; nó là lớp kiểm soát bổ sung để phát hiện dữ liệu nguồn sai hoặc integration bỏ sót.
+Periodically confirm that managers/owners remain accountable for provisioned accounts and permissions. Access reviews do not replace automated mover/leaver events; they are a complementary control to catch bad source data or missed integrations.
 
-## 15. Checklist review Joiner flow
+## 15. Joiner flow review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Sự kiện joiner đến từ nguồn tin cậy? | Source authentication, schema và approval được xác minh |
-| Có source ID ổn định? | Namespace rõ và mapping tới internal subject |
-| Duplicate/rejoin được xử lý? | Không match chỉ bằng email/tên; collision có review |
-| Thuộc tính được tối thiểu hóa? | Chỉ đồng bộ field cần thiết |
-| Có start date và trạng thái? | Pending/scheduled/active được phân biệt |
-| Role mapping có được phê duyệt? | Job code không tự cấp quyền rộng |
-| Có least privilege? | Baseline role và quyền đặc biệt tách biệt |
-| Provisioning có idempotent? | Retry không tạo account/group trùng |
-| SCIM connector được bảo vệ? | TLS, secret riêng, scope tối thiểu và rotation |
-| JIT có kiểm soát? | Issuer, subject, audience, tenant và claim mapping |
-| Invitation có an toàn? | Token ngẫu nhiên, TTL, one-time và binding |
-| Credential enrollment có tin cậy? | Passkey/MFA enrollment gắn với đúng principal |
-| Account chỉ active đúng thời điểm? | Server-side activation gate |
-| Partial failure có xử lý? | Retry, reconciliation và compensation |
-| Event cũ có thể hồi sinh account? | Version/order và current state được kiểm tra |
-| Có separation of duties? | Người yêu cầu không tự duyệt quyền đặc biệt |
-| Có audit và privacy controls? | Không log secret; retention và access control rõ |
-| Có test negative cases? | Fake event, duplicate, expired invite, replay và SCIM failure |
+| Does the joiner event come from a trusted source? | Source authentication, schema, and approval are verified |
+| Is there a stable source ID? | Explicit namespace and mapping to internal subject |
+| Are duplicates/rejoins handled? | No matching by email/name alone; collisions go to review |
+| Are attributes minimized? | Only necessary fields are synchronized |
+| Are start date and statuses tracked? | Pending/scheduled/active are distinguished |
+| Is role mapping approved? | Job code does not automatically grant broad permissions |
+| Is least privilege enforced? | Baseline roles and privileged permissions are separated |
+| Is provisioning idempotent? | Retries do not create duplicate accounts/groups |
+| Are SCIM connectors protected? | TLS, dedicated secrets, minimal scope, and rotation |
+| Is JIT controlled? | Issuer, subject, audience, tenant, and claim mapping verified |
+| Are invitations secure? | Random token, TTL, one-time use, and binding |
+| Is credential enrollment trustworthy? | Passkey/MFA enrollment bound to the right principal |
+| Does the account activate only at the right time? | Server-side activation gate |
+| Are partial failures handled? | Retries, reconciliation, and compensation |
+| Can old events resurrect accounts? | Version/order and current state checked |
+| Is separation of duties enforced? | Requesters cannot self-approve privileged permissions |
+| Are audit and privacy controls present? | No secrets logged; clear retention and access control |
+| Are negative cases tested? | Fake events, duplicates, expired invites, replays, and SCIM failures |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** HRIS có record của nhân viên mới. Có thể tự động cấp quyền administrator theo job title không?
+**Scenario 1:** HRIS has a record for a new employee. Can administrator permissions be granted automatically based on job title?
 
-**Trả lời:** Không. HRIS xác nhận quan hệ và thuộc tính công việc; quyền đặc biệt cần role mapping, least privilege và approval riêng.
+**Answer:** No. HRIS confirms the relationship and job attributes; privileged permissions require role mapping, least privilege, and separate approval.
 
-**Tình huống 2:** Invitation link bị mở hai lần. Có nên tạo hai account không?
+**Scenario 2:** An invitation link is opened twice. Should two accounts be created?
 
-**Trả lời:** Không. Enrollment transaction phải dùng một lần và provisioning phải idempotent; lần lặp chỉ nhận trạng thái phù hợp hoặc được từ chối an toàn.
+**Answer:** No. The enrollment transaction must be single-use and provisioning must be idempotent; the repeat attempt only receives the appropriate status or is safely rejected.
 
-**Tình huống 3:** Email của người mới đã được xác minh. Có thể coi đó là bằng chứng duy nhất cho mọi loại tài khoản đặc quyền không?
+**Scenario 3:** A newcomer's email has been verified. Can that serve as the sole evidence for all privileged account types?
 
-**Trả lời:** Không. Quyền truy cập cao cần kiểm tra nguồn quan hệ và có thể cần proofing/kênh độc lập cùng step-up phù hợp.
+**Answer:** No. High-privilege access requires checking the relationship source and may require proofing/independent channels and appropriate step-up.
 
-**Tình huống 4:** Một event joiner cũ đến sau event hủy tuyển dụng mới hơn. Hệ thống có nên active account theo event vừa nhận không?
+**Scenario 4:** An old joiner event arrives after a newer hire-cancellation event. Should the system activate the account based on the newly received event?
 
-**Trả lời:** Không. Cần kiểm tra version/trạng thái hiện tại của nguồn; event cũ không được hồi sinh account đã bị hủy.
+**Answer:** No. Check the source version and current state; old events must not resurrect a canceled account.
 
-**Tình huống 5:** SCIM đã tạo user ở ứng dụng A nhưng lỗi ở ứng dụng B. Có nên đánh dấu toàn bộ onboarding hoàn tất không?
+**Scenario 5:** SCIM created the user in application A but failed in application B. Should the entire onboarding be marked complete?
 
-**Trả lời:** Không. Ghi trạng thái từng bước, retry hoặc chuyển manual review; chỉ active quyền cần thiết khi các điều kiện bắt buộc đạt.
+**Answer:** No. Record per-step status, retry, or escalate to manual review; activate only the required permissions when mandatory conditions are met.
 
-**Tình huống 6:** Một người nghỉ việc rồi quay lại. Có nên tạo principal mới chỉ vì email đã thay đổi không?
+**Scenario 6:** Someone leaves the company and later returns. Should a new principal be created simply because their email changed?
 
-**Trả lời:** Không mặc nhiên. Dùng identity correlation từ nguồn có thẩm quyền và policy rehire; internal subject ID ổn định nếu tổ chức xác định đó vẫn là cùng principal.
+**Answer:** Not by default. Use identity correlation from an authoritative source and rehire policy; the internal subject ID remains stable if the organization determines it is still the same principal.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**Joiner flow là quy trình tạo và kích hoạt danh tính số cùng quyền truy cập ban đầu cho một chủ thể mới.** Quy trình đáng tin bắt đầu từ sự kiện nguồn đã được xác thực, đối chiếu identity ổn định, phê duyệt entitlement, provisioning có kiểm soát và credential bootstrap an toàn. Account chỉ nên active khi quan hệ, ngày hiệu lực, credential và các điều kiện bắt buộc đều đạt.
+**The joiner flow is the process of creating and activating a digital identity along with initial access permissions for a new subject.** A trustworthy process begins with an authenticated source event, stable identity correlation, entitlement approval, controlled provisioning, and secure credential bootstrap. An account should become active only when the relationship, effective date, credentials, and mandatory conditions are all satisfied.
 
-Tách identity record, account, identifier, credential và entitlement; dùng least privilege; bảo vệ invitation, SCIM và JIT; xử lý retry/idempotency, event ordering và partial failure; ghi audit và tối thiểu hóa dữ liệu. Joiner là điểm bắt đầu của account lifecycle, vì vậy mọi quyết định ban đầu cần hỗ trợ thay đổi vai trò, thu hồi quyền và kết thúc quan hệ một cách có thể truy vết.
+Separate identity records, accounts, identifiers, credentials, and entitlements; apply least privilege; protect invitations, SCIM, and JIT; handle retries/idempotency, event ordering, and partial failures; record audits and minimize data. Joiner is the starting point of the account lifecycle, so every initial decision must support role changes, permission revocation, and relationship termination in a traceable way.

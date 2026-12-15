@@ -1,268 +1,268 @@
-# Xử lý vì nhiệm vụ công
+# Processing for a Public Task
 
-> **Chương:** Cơ sở xử lý  
-> **Phạm vi học:** Hiểu và áp dụng đúng căn cứ xử lý dữ liệu cá nhân để thực hiện nhiệm vụ vì lợi ích công hoặc thực thi thẩm quyền công được giao; phân biệt với đồng ý, nghĩa vụ pháp lý và các căn cứ khác; bảo vệ quyền riêng tư từ xác định mục đích, thu thập tối thiểu, thông báo minh bạch, chia sẻ, lưu giữ, xóa và đánh giá tác động.
+> **Chapter:** Lawful Basis for Processing  
+> **Learning scope:** Understanding and properly applying the basis for processing personal data to perform a task in the public interest or in the exercise of official authority; distinguishing it from consent, legal obligation, and other bases; protecting privacy across purpose specification, minimum collection, transparent notice, sharing, retention, deletion, and impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **“xử lý vì nhiệm vụ công”** là gì và những yếu tố cần xác định trước khi dùng căn cứ này.
-2. Phân biệt **nhiệm vụ công**, **nghĩa vụ pháp lý**, **thực hiện hợp đồng**, **đồng ý**, **lợi ích thiết yếu/sống còn** và **lợi ích chính đáng** theo ngữ cảnh pháp luật áp dụng.
-3. Đánh giá một hoạt động xử lý dựa trên **nhiệm vụ cụ thể, cơ sở pháp luật, tính cần thiết, mức tương xứng, nhóm chủ thể và phạm vi dữ liệu**.
-4. Tách xử lý cần thiết để cung cấp dịch vụ công khỏi xử lý phụ như tiếp thị, phân tích hành vi quá mức hoặc chia sẻ cho đối tác không cần thiết.
-5. Thiết kế bản đồ dữ liệu và kiểm soát kỹ thuật cho API Java theo mục đích và thẩm quyền, thay vì chỉ ghi một nhãn `PUBLIC_TASK`.
-6. Mô tả cách bảo đảm minh bạch, tiếp nhận yêu cầu quyền của chủ thể, quản lý lưu giữ/xóa, chia sẻ và đánh giá tác động quyền riêng tư.
+1. Explain what **"processing for a public task"** means and which elements must be established before using this basis.
+2. Distinguish **public task**, **legal obligation**, **contract performance**, **consent**, **vital interests**, and **legitimate interests** according to the applicable legal context.
+3. Evaluate a processing activity based on **specific task, legal basis, necessity, proportionality, subject groups, and data scope**.
+4. Separate processing necessary to deliver a public service from secondary processing such as marketing, excessive behavioral analytics, or unnecessary partner sharing.
+5. Design data maps and technical controls for Java APIs by purpose and authority, rather than merely setting a `PUBLIC_TASK` label.
+6. Describe how to ensure transparency, handle data subject rights requests, manage retention/deletion, sharing, and privacy impact assessments.
 
-## 1. Hiểu đúng: nhiệm vụ công không đồng nghĩa với “mọi việc tốt cho xã hội”
+## 1. Right Understanding: Public Task Does Not Mean "Anything Good for Society"
 
-Một cơ quan có trách nhiệm xử lý hồ sơ cấp phép, quản lý đăng ký hoặc cung cấp một dịch vụ công theo thẩm quyền được giao. Để thực hiện nhiệm vụ đó, họ có thể cần xử lý một số dữ liệu cá nhân: thông tin người nộp, hồ sơ liên quan, trạng thái xử lý và thông tin liên hệ.
+An agency is tasked with processing licensing applications, managing registrations, or delivering a public service under vested authority. To perform that task, it may need to process certain personal data: applicant details, supporting files, processing status, and contact info.
 
-Trong các khuôn khổ pháp luật có quy định căn cứ xử lý tương ứng, **“xử lý vì nhiệm vụ công”** (public task/public interest or exercise of official authority) cho phép một hoạt động xử lý **khi cần thiết để thực hiện nhiệm vụ vì lợi ích công hoặc trong quá trình thực thi quyền lực công được giao, với cơ sở được pháp luật áp dụng xác lập**.
+In legal frameworks providing a corresponding lawful basis, **"processing for a public task"** (public interest or exercise of official authority) permits a processing activity **when necessary for performing a task carried out in the public interest or in the exercise of official authority vested in the controller, with a basis established by applicable law**.
 
-Điểm quan trọng không phải là hệ thống thuộc cơ quan công hay một dự án được mô tả là “phục vụ cộng đồng”. Cần trả lời đồng thời:
+The key point is not whether the system belongs to a public body or a project is described as "serving the community." One must answer concurrently:
 
-- **Nhiệm vụ nào?** Nhiệm vụ phải đủ cụ thể để xác định vì sao cần dữ liệu.
-- **Thẩm quyền từ đâu?** Có văn bản hoặc khuôn khổ pháp luật làm cơ sở cho nhiệm vụ và hoạt động xử lý liên quan không?
-- **Dữ liệu nào thực sự cần?** Mỗi trường và từng thao tác có gắn với bước thực hiện nhiệm vụ không?
-- **Giới hạn ở đâu?** Ai được xử lý, cho mục đích gì, chia sẻ với ai, lưu bao lâu, người dân có quyền gì?
-- **Tác động lên cá nhân?** Có phương án ít xâm lấn hơn nhưng vẫn hoàn thành nhiệm vụ không?
+- **Which task?** The task must be specific enough to establish why data is needed.
+- **Where does authority come from?** Is there a legal instrument or framework establishing the task and related processing?
+- **Which data is genuinely needed?** Is each field and operation tied to a step executing that task?
+- **Where are the boundaries?** Who may process, for what purpose, shared with whom, retained how long, what rights do citizens hold?
+- **Impact on individuals?** Is there a less intrusive option that still completes the task?
 
-**Ví dụ:** Cơ quan tiếp nhận hồ sơ đăng ký kinh doanh cần tên người đại diện và thông tin liên hệ phù hợp để xác minh và phản hồi hồ sơ. Điều đó không tự động cho phép họ dùng dữ liệu hồ sơ để gửi quảng cáo thương mại, lập hồ sơ sở thích ngoài nhiệm vụ hoặc chia sẻ toàn bộ dữ liệu với nhà cung cấp phân tích để huấn luyện mô hình riêng.
+**Example:** An agency receiving business registration filings needs the representative's name and suitable contact info to verify and respond to the application. That does not automatically permit using application data to send commercial ads, build unrelated preference profiles, or share full datasets with an analytics vendor to train proprietary models.
 
-### 1.1. Lưu ý phạm vi pháp luật
+### 1.1. Legal Scope Note
 
-“Public task” là thuật ngữ nổi bật trong **GDPR của Liên minh châu Âu**, chẳng hạn cơ sở tại Điều 6(1)(e), được đọc cùng yêu cầu liên quan về nền tảng pháp luật tại Điều 6(3). **Đó là một ví dụ để học phương pháp đánh giá, không phải tuyên bố rằng GDPR tự động áp dụng cho mọi hoạt động tại Việt Nam.**
+"Public task" is a prominent term in the **European Union's GDPR**, such as the basis in Article 6(1)(e), read alongside related legal-basis requirements in Article 6(3). **That is an example for learning assessment methodology, not a claim that GDPR automatically applies to all activities in Vietnam.**
 
-Các quốc gia và ngành có thể thiết kế điều kiện xử lý dữ liệu không dựa trên đồng ý hoặc xử lý bởi cơ quan công **theo những cấu trúc pháp lý khác nhau**. Trong dự án thực tế, cần xác định luật có hiệu lực tại địa điểm, thời điểm, vai trò tổ chức, loại dữ liệu và hoạt động xử lý; tham vấn Legal/Privacy khi xác nhận căn cứ và nghĩa vụ. Bài học **không thay thế ý kiến pháp lý** và không tự khẳng định một cơ quan, doanh nghiệp hoặc ứng dụng cụ thể được phép dùng căn cứ này.
+Countries and sectors design conditions for non-consent processing or public-body processing **under different legal structures**. In real projects, determine the law effective at the location, time, organizational role, data type, and processing activity; consult Legal/Privacy when confirming bases and obligations. This lesson **does not replace legal advice** and does not assert that any specific agency, business, or application is permitted to use this basis.
 
-## 2. Phân biệt cơ sở xử lý với mục đích và sự hợp lệ của cả hoạt động
+## 2. Distinguishing Lawful Basis from Purpose and Overall Activity Validity
 
-Ba câu hỏi khác nhau thường bị gộp làm một:
+Three distinct questions are often collapsed into one:
 
-| Câu hỏi | Ý nghĩa | Ví dụ trong cấp phép |
+| Question | Meaning | Licensing Example |
 | --- | --- | --- |
-| **Mục đích là gì?** | Vì sao cần thực hiện xử lý? | Nhận và xét hồ sơ đề nghị cấp phép |
-| **Căn cứ xử lý là gì?** | Điều kiện/cơ sở pháp lý nào cho phép thao tác cần thiết theo quy định áp dụng? | Nhiệm vụ tiếp nhận và giải quyết hồ sơ được giao |
-| **Xử lý cụ thể có phù hợp không?** | Trường và hành động này có thực sự cần, tương xứng, minh bạch và được bảo vệ? | Chỉ dùng dữ liệu để kiểm tra điều kiện, không theo dõi vị trí ngoài thời gian nộp hồ sơ |
+| **What is the purpose?** | Why must the processing take place? | Receiving and reviewing permit applications |
+| **What is the lawful basis?** | Which legal condition/basis permits the needed operation under applicable rules? | Vested task to receive and adjudicate applications |
+| **Is the concrete processing appropriate?** | Are this field and action truly necessary, proportionate, transparent, and safeguarded? | Using data only to verify eligibility, not tracking location outside submission time |
 
-Có một căn cứ phù hợp **không tự làm cho mọi thao tác dữ liệu đều đúng**. Nhiệm vụ tiếp nhận hồ sơ không tự tạo quyền giữ mọi tệp đính kèm mãi mãi; quyền xử lý thông tin liên hệ không tự tạo quyền chia sẻ với nhà quảng cáo.
+Having a suitable basis **does not automatically make every data operation right**. A task to receive applications does not create a right to keep all attachments forever; permission to process contact info does not create a right to share with advertisers.
 
-Tương tự, một tổ chức có nghĩa vụ giải quyết hồ sơ công khai không thể chỉ ghi `lawfulBasis=PUBLIC_TASK` vào metadata rồi bỏ qua nghĩa vụ minh bạch, an toàn, giới hạn mục đích, thời hạn và quyền của chủ thể.
+Similarly, an organization obligated to handle public filings cannot merely set `lawfulBasis=PUBLIC_TASK` in metadata and skip transparency, security, purpose limitation, retention, and data subject rights duties.
 
-### 2.1. Căn cứ không phải là giấy phép sở hữu dữ liệu
+### 2.1. A Basis Is Not a License to Own Data
 
-Dữ liệu về cá nhân vẫn liên quan đến **chủ thể dữ liệu**. Căn cứ xử lý quy định điều kiện cho tổ chức thực hiện một số hoạt động nhất định; không biến dữ liệu của người dân thành tài sản mà bên xử lý có thể sử dụng không giới hạn.
+Data about individuals remains tied to the **data subject**. A lawful basis sets conditions for an organization to execute specific activities; it does not turn citizens' data into property the processor can exploit without limit.
 
-Khi cơ quan có thẩm quyền hợp lệ, việc xử lý phục vụ nhiệm vụ công có thể **không phụ thuộc vào lựa chọn đồng ý như một hợp đồng tùy chọn**. Tuy vậy, tổ chức vẫn phải xác định các yêu cầu thông báo, bảo vệ và quyền của chủ thể theo pháp luật áp dụng. Không được nói “vì nhiệm vụ công nên người dùng không còn quyền riêng tư”.
+When a competent authority acts validly, processing for a public task may **not depend on opt-in consent like an optional contract**. Nevertheless, the organization must establish notice, protection, and data subject rights requirements under applicable law. Never say "because it's a public task, users no longer have privacy rights."
 
-## 3. Điều kiện tư duy khi cân nhắc căn cứ nhiệm vụ công
+## 3. Six Analytical Layers When Considering the Public Task Basis
 
-Trong các khuôn khổ có căn cứ này, một đánh giá đầy đủ nên có ít nhất sáu lớp.
+In frameworks featuring this basis, a thorough assessment should cover at least six layers.
 
-### 3.1. Nhiệm vụ hoặc thẩm quyền được xác lập
+### 3.1. Established Task or Authority
 
-Trước hết cần xác định **điều khoản, văn bản, quy định hoặc cơ sở pháp luật áp dụng** xác lập nhiệm vụ hoặc quyền hạn liên quan. Không nhất thiết mọi chi tiết kỹ thuật đều phải được viết thành tên cột database trong văn bản luật; tuy nhiên, hoạt động xử lý phải nằm trong phạm vi nhiệm vụ được xác lập và đáp ứng yêu cầu pháp lý tương ứng.
+First, identify the **applicable clause, legal text, regulation, or legal ground** establishing the relevant task or authority. Not every technical detail must appear as a database column name in statute; however, the processing activity must fall within the established task's scope and satisfy corresponding legal requirements.
 
-**Không đủ:** “Công ty làm dự án có ích cho giao thông nên mọi dữ liệu thu được là vì nhiệm vụ công”.
+**Insufficient:** "Our company is building a project helpful to traffic, so all collected data is for a public task."
 
-**Cần kiểm tra:** Tổ chức có được giao nhiệm vụ hoặc thẩm quyền cụ thể không? Thao tác xử lý này có thực sự cần để hoàn thành nhiệm vụ đó không? Vai trò pháp lý của tổ chức và bên thuê ngoài là gì?
+**Must check:** Has the organization been vested with a specific task or authority? Is this processing operation genuinely necessary to complete that task? What are the legal roles of the organization and any outsourced contractors?
 
-### 3.2. Tính cần thiết, không chỉ tính tiện lợi
+### 3.2. Necessity, Not Mere Convenience
 
-Một mục đích có cơ sở nhiệm vụ công nhưng trường dữ liệu vẫn phải được đánh giá về mức cần thiết. Có thể đạt kết quả bằng dữ liệu ít chi tiết hoặc phương án ít xâm lấn hơn không?
+A purpose may have a public task basis yet each data field must still be evaluated for necessity. Can the outcome be achieved with less granular data or less intrusive methods?
 
-Ví dụ muốn xác minh người nộp thuộc một nhóm địa bàn, đôi khi chỉ cần **mã khu vực** thay vì tọa độ GPS liên tục. Muốn thống kê số hồ sơ đã xử lý, thường có thể tính **số lượng tổng hợp** thay vì xuất danh sách tên, email và số giấy tờ.
+For instance, to verify an applicant belongs to an administrative zone, sometimes only a **region code** suffices rather than continuous GPS coordinates. To compile counts of processed filings, **aggregate counts** usually suffice rather than exporting lists of names, emails, and ID numbers.
 
-“Dữ liệu có thể hữu ích trong tương lai” chưa đủ để coi là cần cho một nhiệm vụ cụ thể.
+"Data might be useful in the future" is insufficient to treat it as necessary for a specific task.
 
-### 3.3. Mức tương xứng giữa nhu cầu và tác động
+### 3.3. Proportionality Between Need and Impact
 
-Ngay cả khi một trường có ích, việc xử lý có thể không tương xứng nếu:
+Even when a field is useful, processing may be disproportionate if it:
 
-- Thu thông tin quá nhạy cảm so với kết quả cần đạt.
-- Theo dõi liên tục khi chỉ cần xác minh một lần.
-- Chia sẻ dữ liệu với nhóm rộng hơn người trực tiếp thực hiện nhiệm vụ.
-- Giữ dữ liệu nhiều năm ngoài thời hạn phục vụ nhiệm vụ hoặc nghĩa vụ khác được xác minh.
-- Tạo hồ sơ đánh giá hay quyết định tự động có thể ảnh hưởng nghiêm trọng đến quyền lợi mà thiếu rà soát tác động.
+- Collects overly sensitive information relative to the needed outcome.
+- Tracks continuously when one-time verification suffices.
+- Shares data with a broader group than personnel directly executing the task.
+- Retains data for years beyond serving the task or another verified obligation.
+- Builds scoring profiles or automated decisions significantly affecting rights without impact review.
 
-Tính tương xứng cần xem xét **bối cảnh con người và mối quan hệ quyền lực**, đặc biệt khi cá nhân không thể thực tế từ chối dịch vụ công thiết yếu.
+Proportionality must account for **human context and power imbalance**, especially when individuals cannot realistically opt out of essential public services.
 
-### 3.4. Mục đích cụ thể và có giới hạn
+### 3.4. Specific and Bounded Purpose
 
-Cần diễn đạt mục đích theo hành động có thể kiểm chứng: `verify_license_application`, `notify_application_outcome`, `calculate_public_service_statistics`. Không gộp mọi hoạt động thành `government_operations` hoặc `public_interest`.
+Articulate purposes as verifiable actions: `verify_license_application`, `notify_application_outcome`, `calculate_public_service_statistics`. Do not lump every operation into `government_operations` or `public_interest`.
 
-Một nhiệm vụ lớn có thể cần nhiều hoạt động xử lý khác nhau; mỗi hoạt động phải được rà soát dữ liệu đầu vào, bên nhận, quyền truy cập và thời hạn riêng.
+One major task may require multiple distinct processing activities; each activity must undergo separate review of input data, recipients, access controls, and retention.
 
-### 3.5. Minh bạch và khả năng giải trình
+### 3.5. Transparency and Accountability
 
-Người dân cần có kênh thông tin phù hợp về hoạt động xử lý theo yêu cầu áp dụng, bao gồm mục đích, tổ chức phụ trách, cơ sở xử lý, loại dữ liệu, bên nhận, hạn lưu hoặc tiêu chí xác định, các quyền và cách liên hệ.
+Citizens need appropriate channels of information about processing under applicable rules, covering purpose, accountable organization, lawful basis, data categories, recipients, retention periods or determination criteria, rights, and contact methods.
 
-Tổ chức phải duy trì được **bằng chứng về nhiệm vụ, cơ sở xử lý, quyết định giảm dữ liệu, phân quyền, lưu giữ và thực thi quyền**. Minh bạch không có nghĩa phải công bố mã nguồn hoặc các thông tin bảo mật nội bộ; nó đòi hỏi giải thích được những điều quan trọng với người có dữ liệu bị xử lý.
+The organization must maintain **evidence of the task, lawful basis, data-minimization decisions, access controls, retention, and rights execution**. Transparency does not mean publishing source code or internal security secrets; it requires explaining what matters to the people whose data is processed.
 
-### 3.6. Xem xét các yêu cầu tăng cường khi có dữ liệu đặc biệt
+### 3.6. Heightened Requirements When Special Data Is Involved
 
-Nếu hoạt động gồm thông tin sức khỏe, đặc điểm sinh trắc học, dữ liệu trẻ em hoặc những nhóm dữ liệu được xem là nhạy cảm trong pháp luật áp dụng, **căn cứ xử lý thông thường có thể chưa đủ**; phải đánh giá thêm điều kiện riêng, biện pháp bảo vệ, hạn chế tiếp cận, khả năng DPIA/PIA và quyền liên quan.
+If the activity involves health info, biometrics, children's data, or categories treated as sensitive under applicable law, **an ordinary processing basis may be insufficient**; additional conditions, safeguards, access restrictions, DPIA/PIA needs, and related rights must be evaluated.
 
-Trong GDPR, chẳng hạn, hoạt động xử lý **nhóm dữ liệu đặc biệt** còn phải xem xét một điều kiện thích hợp theo Điều 9, độc lập với việc có cơ sở Điều 6. Không được suy ra rằng chọn “public task” ở một biểu mẫu sẽ cho phép xử lý mọi dữ liệu sức khỏe hay sinh trắc.
+Under GDPR, for instance, processing **special categories of data** also requires meeting an appropriate condition under Article 9, independent of having an Article 6 basis. Do not infer that picking "public task" on a form allows processing arbitrary health or biometric data.
 
-## 4. Phân biệt nhiệm vụ công với các căn cứ xử lý khác
+## 4. Distinguishing Public Task from Other Processing Bases
 
-Các tên căn cứ dưới đây phản ánh những khái niệm thường gặp trong khuôn khổ như GDPR; **không phải bảng ánh xạ luật bắt buộc cho mọi quốc gia**.
+The basis names below reflect concepts common in frameworks like GDPR; **do not treat this as a mandatory legal mapping table for every country**.
 
-| Căn cứ | Trọng tâm xác định | Ví dụ minh họa | Sai lầm thường gặp |
+| Basis | Core Identification Focus | Illustrative Example | Common Mistake |
 | --- | --- | --- | --- |
-| **Nhiệm vụ công / thực thi thẩm quyền công** | Có nhiệm vụ/thẩm quyền được pháp luật xác lập và xử lý là cần thiết | Cơ quan có thẩm quyền nhận và xét hồ sơ theo nhiệm vụ được giao | Coi mọi hoạt động của cơ quan công đều thuộc căn cứ này |
-| **Nghĩa vụ pháp lý** | Có nghĩa vụ cụ thể yêu cầu bên xử lý thực hiện | Lưu loại chứng từ bắt buộc trong phạm vi và hạn được xác định | Dùng nghĩa vụ lưu chứng từ để giữ mọi loại dữ liệu |
-| **Thực hiện hợp đồng** | Xử lý cần thiết để thực hiện hợp đồng với cá nhân theo điều kiện áp dụng | Dùng địa chỉ đã chọn để giao hàng của hợp đồng mua bán | Gọi mọi tính năng kinh doanh là “cần cho hợp đồng” |
-| **Đồng ý** | Chủ thể thể hiện lựa chọn hợp lệ cho mục đích rõ ràng khi căn cứ này áp dụng | Đăng ký bản tin tùy chọn, với điều kiện đồng ý phù hợp | Đồng ý gộp, ép buộc hoặc không có cách rút lại |
-| **Lợi ích sống còn (vital interests)** | Bảo vệ lợi ích sống còn trong điều kiện pháp lý tương ứng | Một tình huống cấp cứu thực sự liên quan an toàn tính mạng | Dùng cho nhu cầu tiện lợi hoặc rủi ro thông thường |
-| **Lợi ích chính đáng (legitimate interests)** | Cân nhắc lợi ích, tính cần thiết và quyền của chủ thể theo khung áp dụng | Một số hoạt động bảo vệ dịch vụ ngoài nhiệm vụ công, nếu đáp ứng điều kiện | Xem lợi ích kinh doanh là đủ, không cân bằng tác động |
+| **Public task / official authority** | Legally established task/authority exists and processing is necessary | Competent authority receives and reviews filings under assigned duty | Treating every activity of a public agency as falling under this basis |
+| **Legal obligation** | Specific obligation mandates the processor/controller to act | Retaining mandatory record types within defined scope and period | Using record retention duty to keep all data types |
+| **Contract performance** | Processing necessary to perform a contract with the individual under applicable conditions | Using selected address to deliver an order under a sales contract | Calling every business feature "needed for the contract" |
+| **Consent** | Subject expresses valid choice for a clear purpose where this basis applies | Subscribing to an optional newsletter with proper consent conditions | Bundled, coerced, or non-withdrawable consent |
+| **Vital interests** | Protecting life-or-death interests under corresponding legal conditions | Genuine emergency involving life safety | Using for convenience or ordinary risks |
+| **Legitimate interests** | Weighing interest, necessity, and subject rights under applicable framework | Certain service protection activities outside public tasks, if conditions met | Treating business interest as sufficient without balancing impact |
 
-**Lưu ý riêng với GDPR:** Cơ quan công quyền không được dùng căn cứ lợi ích chính đáng tại Điều 6(1)(f) **cho hoạt động xử lý trong khi thực hiện nhiệm vụ của mình** theo giới hạn tại điều khoản này; điều đó không có nghĩa mọi hoạt động của mọi tổ chức công đều được giải quyết theo cùng một cách, hoặc mọi công ty tư nhân đều không thể có nhiệm vụ công theo cơ sở pháp luật liên quan.
+**Special note on GDPR:** Public authorities cannot rely on the legitimate interests basis in Article 6(1)(f) **for processing carried out in the performance of their tasks** per the limitation in that article; that does not mean every activity of every public body is handled identically, or that a private company can never hold a public task under a relevant legal ground.
 
-### 4.1. Khi nào nhiệm vụ công khác nghĩa vụ pháp lý?
+### 4.1. When Does Public Task Differ from Legal Obligation?
 
-Hai căn cứ có thể cùng liên quan luật, nhưng trọng tâm khác:
+Both bases can relate to law, yet their focus differs:
 
-- **Nghĩa vụ pháp lý:** bên xử lý buộc phải thực hiện một yêu cầu nhất định, ví dụ giữ một loại hồ sơ.
-- **Nhiệm vụ công:** bên xử lý thực hiện nhiệm vụ vì lợi ích công hoặc quyền lực công được giao, và xử lý cần để thực hiện nhiệm vụ đó.
+- **Legal obligation:** the processor/controller is legally compelled to fulfill a specific requirement, e.g., keeping a specific record type.
+- **Public task:** the processor/controller performs a task in the public interest or exercises vested official authority, and processing is necessary to carry out that task.
 
-Ví dụ một cơ quan giải quyết hồ sơ: dữ liệu cần để **xét hồ sơ** có thể được đánh giá theo căn cứ nhiệm vụ công trong khuôn khổ phù hợp; một tập chứng từ phải lưu theo **nghĩa vụ cụ thể** có thể cần căn cứ và chính sách lưu giữ độc lập. Không nên ép mọi mục đích của cùng một bảng vào một nhãn.
+Example: an agency adjudicating filings: data needed to **review the filing** may be evaluated under the public task basis in a suitable framework; a set of records kept under a **specific statutory retention duty** may require an independent basis and retention policy. Do not force every purpose of the same table under one label.
 
-### 4.2. Vì sao không mặc định dùng consent cho hoạt động bắt buộc?
+### 4.2. Why Not Default to Consent for Mandatory Activities?
 
-Khi người dân cần sử dụng một thủ tục để thực hiện quyền hoặc nghĩa vụ, họ có thể không có khả năng từ chối thực sự. Nếu hệ thống ép tích chọn “Tôi đồng ý xử lý dữ liệu để giải quyết hồ sơ” trong khi không chọn thì không được nộp, cần đặt câu hỏi liệu sự đồng ý có thực sự tự nguyện và phù hợp hay không.
+When citizens must use a procedure to fulfill a right or obligation, they may have no genuine ability to refuse. If a system forces checking "I consent to processing data to resolve the application" where unchecking blocks submission, one must question whether consent is genuinely freely given and appropriate.
 
-Nếu hoạt động được phép dựa vào nhiệm vụ công theo pháp luật áp dụng, tổ chức nên **giải thích đúng căn cứ** thay vì dùng hộp kiểm đồng ý giả tạo. Ngược lại, một tiện ích **không cần thiết** cho nhiệm vụ chính, ví dụ nhận bản tin sự kiện quảng bá, cần được đánh giá theo mục đích và căn cứ riêng. Không thể biến tiện ích thành bắt buộc bằng cách gộp nó vào thủ tục.
+If an activity is permitted on a public task basis under applicable law, the organization should **explain the true basis accurately** rather than using a contrived consent checkbox. Conversely, a utility **not needed** for the core task—such as receiving promotional event newsletters—must be evaluated under its own purpose and basis. Never make an optional feature mandatory by bundling it into the procedure.
 
-## 5. Những trường hợp dễ hiểu sai
+## 5. Easily Misunderstood Scenarios
 
-| Tình huống | Nhận định ban đầu | Việc cần xác minh |
+| Scenario | Initial Observation | What Must Be Verified |
 | --- | --- | --- |
-| Cơ quan địa phương tiếp nhận hồ sơ cấp phép | Có thể liên quan nhiệm vụ công | Phạm vi thẩm quyền, loại dữ liệu, điều kiện và quy định áp dụng |
-| Trường công lập điểm danh học sinh | Có thể thuộc nhiệm vụ được giao trong khuôn khổ phù hợp | Cơ sở pháp luật, tính cần của từng trường, đặc biệt dữ liệu trẻ em |
-| Bệnh viện công tiếp nhận hồ sơ khám chữa bệnh | Có nhiệm vụ cung cấp dịch vụ, nhưng dữ liệu sức khỏe có điều kiện riêng | Căn cứ và nghĩa vụ theo luật y tế/bảo vệ dữ liệu, mức cần thiết, quyền |
-| Doanh nghiệp cung cấp phần mềm theo hợp đồng cho cơ quan công | Không tự động trở thành bên có thẩm quyền dùng căn cứ nhiệm vụ công | Vai trò controller/processor hoặc tương đương, chỉ dẫn, hợp đồng, nghĩa vụ |
-| Doanh nghiệp làm ứng dụng “vì môi trường” | Tính hữu ích xã hội không tự tạo thẩm quyền | Có cơ sở pháp luật giao nhiệm vụ? Có căn cứ khác cho từng hoạt động? |
-| Cơ quan công tạo hồ sơ quảng cáo từ người nộp hồ sơ | Không tự động được bao phủ bởi nhiệm vụ tiếp nhận hồ sơ | Mục đích khác, cơ sở xử lý, minh bạch, tính cần và chia sẻ |
-| Thu GPS liên tục để chứng minh người dân đã đến quầy | Có nguy cơ vượt mức cần thiết | Có thể chỉ ghi trạng thái xác nhận tại thời điểm thực hiện thủ tục? |
-| Công bố danh sách cá nhân lên cổng thông tin | Cần phân biệt tra cứu nội bộ với công khai cho mọi người | Nghĩa vụ công bố, phạm vi trường, thời hạn, tác động và ngoại lệ |
+| Local authority receives permit filings | Potentially related to a public task | Scope of authority, data types, conditions, and applicable rules |
+| Public school takes student attendance | Potentially part of an assigned task in a suitable framework | Legal basis, necessity per field, especially children's data |
+| Public hospital handles medical records | Has a service delivery task, yet health data carries separate conditions | Basis and duties under health/data protection laws, necessity, rights |
+| Private vendor provides software to an agency under contract | Does not automatically gain authority to use the public task basis | Controller/processor or equivalent roles, instructions, contracts, obligations |
+| Business builds an "eco-friendly" app | Social usefulness does not create legal authority | Is there a legal basis assigning a task? Are other bases needed per activity? |
+| Public agency builds ad profiles from applicants | Not automatically covered by application intake task | Different purpose, basis, transparency, necessity, and sharing |
+| Collecting continuous GPS to prove citizens visited a counter | Risks exceeding necessity | Can a timestamped check-in status at the procedure suffice? |
+| Publishing individual lists on a public portal | Must distinguish internal lookup from public broadcast | Publication duty, field scope, duration, impact, and exceptions |
 
-Điểm chung: **tên tổ chức hoặc lời mô tả dự án không thay thế được việc xác minh hoạt động xử lý cụ thể**.
+Common thread: **an organization's name or project description cannot substitute for verifying each concrete processing activity**.
 
-## 6. Ví dụ xuyên suốt: cổng tiếp nhận hồ sơ cấp phép
+## 6. End-to-End Example: Electronic Permit Filing Portal
 
-Giả sử một cơ quan có thẩm quyền theo khung pháp lý áp dụng vận hành **cổng điện tử tiếp nhận và giải quyết hồ sơ cấp phép**. Đây là tình huống giả định để học thiết kế, không khẳng định thủ tục hay biểu mẫu thật tại quốc gia cụ thể.
+Suppose a competent authority under an applicable legal framework operates an **electronic portal for receiving and resolving permit applications**. This is a hypothetical scenario to learn design, not an assertion of real procedures or forms in any specific country.
 
-Các chức năng:
+Features:
 
-1. Người nộp điền thông tin và tải lên tài liệu cần cho hồ sơ.
-2. Hệ thống xác minh điều kiện và định tuyến tới cán bộ được phân công.
-3. Người nộp tra cứu trạng thái, nhận kết quả và có thể yêu cầu sửa thông tin.
-4. Cơ quan lưu chứng từ theo thời hạn và nghĩa vụ phù hợp.
-5. Nhóm quản trị muốn báo cáo thống kê thời gian xử lý hồ sơ theo tháng.
+1. Applicants enter information and upload documents needed for the filing.
+2. The system verifies conditions and routes to assigned officers.
+3. Applicants check status, receive outcomes, and can request data corrections.
+4. The agency retains records per appropriate periods and obligations.
+5. Management wants monthly statistical reports on application processing times.
 
-### 6.1. Phân tích trường dữ liệu
+### 6.1. Data Field Analysis
 
-| Trường | Mục đích đang xét | Cần thiết? | Cách giảm rủi ro |
+| Field | Purpose Under Review | Necessary? | Risk Reduction |
 | --- | --- | --- | --- |
-| `applicationId` | Đối chiếu và tra cứu hồ sơ | Cần trong luồng quản lý hồ sơ | Không coi mã là vô danh, kiểm soát tra cứu |
-| `applicantName` | Xác định người nộp theo yêu cầu thủ tục | Tùy quy định về hồ sơ | Chỉ hiển thị cho người/bộ phận có nhiệm vụ |
-| `contactAddress` | Liên hệ hoặc xác minh thông tin bắt buộc | Phải kiểm tra trường nào thực sự cần | Không thu địa chỉ chi tiết nếu chỉ cần khu vực |
-| `contactEmail` | Gửi thông báo kết quả nếu là kênh áp dụng | Có thể cần theo cách cung cấp dịch vụ | Không tự động ghi danh tiếp thị |
-| `identityDocument` | Xác minh điều kiện nếu quy định yêu cầu | Cần căn cứ/thủ tục cụ thể, có thể nhạy cảm | Giới hạn trường, phân quyền, không log bản chụp |
-| `gpsHistory` | Không liên quan đến xét hồ sơ trong tình huống này | Không được giải thích là cần chỉ vì “hữu ích” | Không thu thập |
-| `officerNotes` | Ghi nhận đánh giá phục vụ nhiệm vụ | Có thể cần với giới hạn rõ | Bảo vệ quyền truy cập, hạn chế nhận xét ngoài phạm vi |
-| `monthlyApplicationCount` | Thống kê dịch vụ công | Có thể dùng số liệu tổng hợp | Không xuất danh sách định danh nếu chỉ cần số đếm |
-| `marketingProfile` | Gửi quảng cáo/thương mại | Không phải mục đích xét hồ sơ | Không đưa vào luồng này |
+| `applicationId` | Match and look up filing | Needed in application management flow | Do not treat ID as anonymous; control lookups |
+| `applicantName` | Identify applicant per procedural requirement | Depends on procedural rules | Display only to assigned personnel/units |
+| `contactAddress` | Contact or verify mandatory info | Must check which fields are truly needed | Do not collect street address if region suffices |
+| `contactEmail` | Send outcome notices if applicable channel | Potentially needed by service delivery mode | Never auto-enroll in marketing |
+| `identityDocument` | Verify eligibility if required by rules | Requires specific basis/procedure; potentially sensitive | Restrict fields, access controls, never log scanned copies |
+| `gpsHistory` | Unrelated to reviewing applications in this scenario | Cannot be justified merely as "useful" | Do not collect |
+| `officerNotes` | Record review notes serving the task | Potentially needed with clear boundaries | Protect access, restrict out-of-scope remarks |
+| `monthlyApplicationCount` | Public service statistics | Can use aggregate figures | Do not export identifiable lists when counts suffice |
+| `marketingProfile` | Commercial advertising | Not part of application review purpose | Exclude from this flow |
 
-**Kết luận của bảng không phải quyết định pháp lý chung:** tính bắt buộc của các trường phụ thuộc thủ tục và luật được xác minh. Bảng dạy cách đặt câu hỏi, không thiết lập một biểu mẫu hành chính chính thức.
+**Table conclusions are not general legal verdicts:** whether fields are mandatory depends on verified procedures and laws. The table teaches which questions to ask, not an official administrative form.
 
-### 6.2. Bản đồ luồng dữ liệu
+### 6.2. Data Flow Map
 
 ```mermaid
 flowchart TD
-    AP[Người nộp hồ sơ] --> FORM[Cổng tiếp nhận / HTTPS]
-    FORM --> API[API xử lý hồ sơ]
-    API --> RULE[Kiểm tra quyền và trường cần]
-    RULE --> DB[(Kho hồ sơ vận hành)]
-    RULE --> WORKFLOW[Quy trình cán bộ xử lý]
-    WORKFLOW --> RESPONSE[Thông báo trạng thái / kết quả]
+    AP[Applicant] --> FORM[Intake portal / HTTPS]
+    FORM --> API[Application processing API]
+    API --> RULE[Check permissions and required fields]
+    RULE --> DB[(Operational filing store)]
+    RULE --> WORKFLOW[Case officer workflow]
+    WORKFLOW --> RESPONSE[Status / outcome notification]
     RESPONSE --> AP
-    DB --> ARCHIVE[(Kho lưu chứng từ hạn chế truy cập)]
-    DB --> METRIC[Job thống kê giảm định danh]
-    METRIC --> REPORT[Báo cáo số liệu tổng hợp]
-    API -.-> LOG[Log bảo mật được tối thiểu hóa]
-    DB -.-> BACKUP[(Backup có vòng đời)]
-    WORKFLOW -.-> EXT[Đối tác xử lý được phê duyệt nếu có]
+    DB --> ARCHIVE[(Access-restricted record archive)]
+    DB --> METRIC[De-identifying statistics job]
+    METRIC --> REPORT[Aggregate metrics report]
+    API -.-> LOG[Minimized security logs]
+    DB -.-> BACKUP[(Lifecycle-managed backups)]
+    WORKFLOW -.-> EXT[Approved processing partner if any]
 ```
 
-Mỗi nhánh cần được kiểm tra độc lập:
+Each branch must be examined independently:
 
-- `FORM → API`: dữ liệu bắt buộc đã được thông báo và có căn cứ?
-- `API → WORKFLOW`: cán bộ có được phân công xử lý hồ sơ này không?
-- `DB → ARCHIVE`: loại chứng từ nào phải lưu, theo thời hạn gì?
-- `DB → METRIC`: chỉ cần số liệu tổng hợp hay còn có định danh không cần?
-- `API → LOG/BACKUP`: dữ liệu cá nhân có bị sao chép quá rộng không?
-- `WORKFLOW → EXT`: đối tác nhận trường nào, theo vai trò và điều kiện xử lý nào?
+- `FORM → API`: are required fields disclosed and grounded in a basis?
+- `API → WORKFLOW`: is the officer assigned to handle this specific filing?
+- `DB → ARCHIVE`: which record types must be retained, and for what duration?
+- `DB → METRIC`: are only aggregates needed, or do unnecessary identifiers remain?
+- `API → LOG/BACKUP`: is personal data copied too broadly?
+- `WORKFLOW → EXT`: which fields does the partner receive, under what role and processing conditions?
 
-Một activity có căn cứ nhiệm vụ công **không tự động cấp phép mọi nhánh**; phải phân tích mục đích và điều kiện xử lý của từng nhánh.
+An activity having a public task basis **does not automatically authorize every branch**; purpose and processing conditions of each branch must be analyzed.
 
-## 7. Ma trận: mục đích, căn cứ, trường, owner và lưu giữ
+## 7. Matrix: Purpose, Basis, Fields, Owner, and Retention
 
-Mapping giúp biến lập luận pháp lý thành hành động kỹ thuật có thể kiểm tra.
+Mapping turns legal reasoning into testable engineering actions.
 
-| Hoạt động | Mục đích cụ thể | Căn cứ phải kiểm tra | Trường tối thiểu | Người chịu trách nhiệm | Cuối vòng đời |
+| Activity | Specific Purpose | Basis to Verify | Minimum Fields | Accountable Owner | End of Lifecycle |
 | --- | --- | --- | --- | --- | --- |
-| Nhận hồ sơ | Tiếp nhận đúng thủ tục đã được giao | Nhiệm vụ/thẩm quyền theo quy định áp dụng | Mã hồ sơ, thông tin biểu mẫu cần thiết | Owner thủ tục và đầu mối pháp lý | Theo lịch lưu/đánh giá từng nhóm trường |
-| Xác minh điều kiện | Kiểm tra điều kiện cấp phép | Thẩm quyền và điều kiện tiếp cận hồ sơ | Chỉ chứng cứ cần để xác minh | Bộ phận xét duyệt | Giới hạn sử dụng sau khi hoàn tất |
-| Thông báo kết quả | Gửi kết quả đến đúng người | Liên kết nhiệm vụ và kênh cung cấp dịch vụ | Mã hồ sơ, kênh liên hệ cần thiết | Owner dịch vụ | Xóa dữ liệu giao tiếp không còn cần |
-| Thống kê tháng | Đo số hồ sơ và thời gian giải quyết | Đánh giá mục đích thống kê độc lập khi cần | Số lượng/tổng hợp theo tháng | Owner báo cáo | Không giữ bản định danh nếu không cần |
-| Lưu chứng từ | Đáp ứng nghĩa vụ lưu hồ sơ hoặc bảo toàn chứng cứ | Nghĩa vụ lưu giữ/hold phù hợp | Tập trường chứng từ thật sự cần | Owner hồ sơ + Legal | Xử lý khi hết nghĩa vụ và không còn hold |
-| Gửi bản tin quảng cáo | Giới thiệu dịch vụ khác | Cần căn cứ/mục đích riêng; không mặc nhiên là nhiệm vụ công | Chỉ trường được cho phép nếu có | Owner mục đích riêng | Theo chính sách và quyền tương ứng |
+| Receive filing | Intake per assigned procedure | Task/authority under applicable rules | Filing ID, required form info | Procedure owner and legal contact | Per retention schedule / review per field group |
+| Verify eligibility | Check permit conditions | Authority and file access conditions | Only evidence needed to verify | Adjudication unit | Restrict use after completion |
+| Notify outcome | Deliver result to right person | Tied to task and service channel | Filing ID, needed contact channel | Service owner | Delete communication data no longer needed |
+| Monthly statistics | Measure filing volume and turnaround | Assess independent statistical purpose if needed | Monthly counts/aggregates | Reporting owner | Do not keep identifiable records if unneeded |
+| Retain records | Meet archiving or evidence preservation obligations | Appropriate retention/hold obligation | Truly needed record fields | Record owner + Legal | Handle upon obligation expiry and no active hold |
+| Send promo newsletter | Promote other services | Needs separate basis/purpose; not default public task | Permitted fields only if approved | Separate purpose owner | Per corresponding policy and rights |
 
-Trường `applicantName` dùng để xác minh điều kiện có thể còn trong kho chứng từ theo nghĩa vụ cụ thể, nhưng điều đó không có nghĩa phải giữ toàn bộ bản chụp ID hoặc log truy cập cùng thời hạn.
+The `applicantName` field used for eligibility verification may remain in the record archive under a specific obligation, yet that does not require retaining full ID scans or access logs for the same duration.
 
-## 8. Quy trình xác định căn cứ theo từng hoạt động xử lý
+## 8. Process for Determining Lawful Basis per Processing Activity
 
 ```mermaid
 flowchart TD
-    START[Đề xuất hoạt động xử lý dữ liệu] --> PURPOSE[Mô tả mục đích và người bị ảnh hưởng]
-    PURPOSE --> LAW{Có nhiệm vụ/thẩm quyền công được pháp luật áp dụng xác lập?}
-    LAW -->|Không hoặc chưa xác minh| REVIEW[Xem căn cứ khác / tham vấn Legal]
-    LAW -->|Có| NEC{Từng thao tác và trường có cần thiết cho nhiệm vụ?}
-    NEC -->|Không| REDUCE[Loại bỏ / giảm dữ liệu / thiết kế lại]
-    NEC -->|Có| PROPORTION{Phạm vi và tác động có tương xứng?}
-    PROPORTION -->|Không / cần thêm thông tin| REDUCE
-    PROPORTION -->|Có| SPECIAL{Có điều kiện riêng cho dữ liệu nhạy cảm hoặc nhóm chủ thể?}
-    SPECIAL -->|Có| EXTRA[Đánh giá điều kiện bổ sung và biện pháp bảo vệ]
-    SPECIAL -->|Không| DOCUMENT[Kiểm tra minh bạch, quyền, chia sẻ, lưu giữ]
+    START[Proposed data processing activity] --> PURPOSE[Describe purpose and affected persons]
+    PURPOSE --> LAW{Is there a public task/authority established by applicable law?}
+    LAW -->|No or unverified| REVIEW[Examine other bases / consult Legal]
+    LAW -->|Yes| NEC{Are each operation and field necessary for the task?}
+    NEC -->|No| REDUCE[Remove / minimize data / redesign]
+    NEC -->|Yes| PROPORTION{Are scope and impact proportionate?}
+    PROPORTION -->|No / need more info| REDUCE
+    PROPORTION -->|Yes| SPECIAL{Special conditions for sensitive data or subject groups?}
+    SPECIAL -->|Yes| EXTRA[Assess extra conditions and safeguards]
+    SPECIAL -->|No| DOCUMENT[Check transparency, rights, sharing, retention]
     EXTRA --> DOCUMENT
-    DOCUMENT --> APPROVE{Thẩm quyền phê duyệt đã xác nhận?}
-    APPROVE -->|Không| REVIEW
-    APPROVE -->|Có| IMPLEMENT[Triển khai kiểm soát và kiểm thử]
-    IMPLEMENT --> MONITOR[Theo dõi, rà soát khi thay đổi]
+    DOCUMENT --> APPROVE{Did approval authority confirm?}
+    APPROVE -->|No| REVIEW
+    APPROVE -->|Yes| IMPLEMENT[Implement controls and tests]
+    IMPLEMENT --> MONITOR[Monitor and review upon changes]
 ```
 
-Đây là **lưu đồ tư duy**, không phải một công cụ đưa ra kết luận pháp lý tự động. Trong thực tế, có thể cần đánh giá song song nhiều điều kiện trước khi lựa chọn căn cứ; nhánh quay lại thiết kế hoặc tham vấn có thể lặp lại.
+This is a **reasoning flowchart**, not an automated legal determination tool. In practice, multiple conditions may need parallel assessment before selecting a basis; loops back to redesign or consultation may repeat.
 
-### 8.1. Sáu câu hỏi trước khi phê duyệt
+### 8.1. Six Questions Before Approval
 
-1. Điều gì xác lập nhiệm vụ/thẩm quyền và ai được giao nhiệm vụ?
-2. Hoạt động cụ thể nào hỗ trợ nhiệm vụ, và có nhiệm vụ phụ độc lập không?
-3. Mỗi trường có thật sự cần, có phương án giảm chi tiết hoặc chỉ xử lý một lần không?
-4. Người có dữ liệu bị xử lý có được thông báo và hỗ trợ quyền theo quy định không?
-5. Dữ liệu đi đến những hệ thống/bên nhận nào, tồn tại bao lâu và xử lý cuối kỳ ra sao?
-6. Ai ký xác nhận đánh giá, ai triển khai kiểm soát và ai chịu trách nhiệm rủi ro còn lại?
+1. What establishes the task/authority and who is assigned that task?
+2. Which specific activities support the task, and are there independent secondary tasks?
+3. Is each field genuinely needed, and can granularity be reduced or processed once?
+4. Are affected individuals informed and supported in their rights per regulations?
+5. Which systems/recipients receive the data, how long does it persist, and what happens at end of life?
+6. Who signs off on the assessment, who implements controls, and who owns residual risk?
 
-**Nếu câu 1 hoặc 3 chưa rõ, không nên gắn nhãn `PUBLIC_TASK` rồi đưa tính năng vào sản xuất.**
+**If question 1 or 3 is unclear, do not label `PUBLIC_TASK` and push the feature to production.**
 
-## 9. Ví dụ triển khai trong ứng dụng Java/Spring Boot
+## 9. Implementation Example in a Java / Spring Boot Application
 
-Mã dưới đây minh họa cách **ghi nhận mục đích và căn cứ đã được duyệt** rồi giới hạn dữ liệu theo quyền. Nó không tự quyết định hợp pháp hay không. Giả định ứng dụng dùng Java 17, Spring Boot, Jakarta Validation và có lớp xác thực, repository, dịch vụ quyền riêng tư được triển khai riêng.
+The code below illustrates how to **record an approved purpose and basis** and then restrict data by permissions. It does not determine lawfulness itself. Assume Java 17, Spring Boot, Jakarta Validation, with separate authentication, repository, and privacy services implemented.
 
-### 9.1. Không trộn mục đích với căn cứ trong một chuỗi
+### 9.1. Do Not Mix Purpose and Basis in One String
 
 ```java
 public enum ProcessingPurpose {
@@ -281,9 +281,9 @@ public enum ProcessingBasis {
 }
 ```
 
-`ProcessingPurpose` trả lời “đang thực hiện việc gì”; `ProcessingBasis` chỉ biểu diễn **kết luận được ghi nhận theo đánh giá có thẩm quyền**. Enum không thay thế điều khoản pháp luật và không có khả năng suy ra một cơ sở xử lý từ tên tổ chức.
+`ProcessingPurpose` answers "what is being done"; `ProcessingBasis` merely represents the **recorded conclusion from an authorized assessment**. Enums do not replace legal provisions and cannot infer a processing basis from an organization's name.
 
-### 9.2. Catalog metadata ghi nhận quyết định
+### 9.2. Metadata Catalog Recording Decisions
 
 ```java
 import java.time.Instant;
@@ -302,11 +302,11 @@ public record ProcessingRule(
 ) {}
 ```
 
-Một rule cho `VERIFY_APPLICATION` có thể có các field đã được đánh giá cần thiết. Các thuộc tính `legalAuthorityReference`, `retentionPolicyId`, `noticeVersion` là **tham chiếu** tới quyết định thật, không phải các chuỗi tùy tiện để điền qua bước kiểm tra.
+A rule for `VERIFY_APPLICATION` can list fields evaluated as necessary. Attributes like `legalAuthorityReference`, `retentionPolicyId`, and `noticeVersion` are **references** to real decisions—never arbitrary placeholder strings typed to bypass checks.
 
-Cần quản trị catalog: quyền sửa, lịch sử phiên bản, ngày hết hiệu lực, người duyệt, tình trạng hiện hành và mối liên hệ với dữ liệu được lưu/tiếp nhận.
+Catalog governance is required: edit permissions, version history, expiry dates, approvers, current status, and links to stored/ingested data.
 
-### 9.3. DTO yêu cầu có allowlist
+### 9.3. Request DTO with Allowlist
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -319,11 +319,11 @@ public record PermitApplicationRequest(
 ) {}
 ```
 
-Các trường chỉ là ví dụ. Trong hệ thống thật, phải xác minh mỗi trường có bắt buộc theo thủ tục đã được xác lập không; chỉ tham chiếu đến tài liệu thực sự cần và không mặc định lấy toàn bộ dữ liệu định danh.
+Fields are illustrative only. In a real system, verify whether each field is mandatory under the established procedure; reference only truly needed documents and avoid pulling full identity records by default.
 
-Khi cần hợp đồng JSON chặt, phải cấu hình xử lý thuộc tính không khai báo theo thiết kế (ví dụ Jackson `FAIL_ON_UNKNOWN_PROPERTIES`) và kiểm thử. DTO không tự làm cho việc thu thập hợp pháp: vẫn cần quyết định về mục đích, dữ liệu tối thiểu, quyền truy cập và hạn lưu.
+When strict JSON contracts are needed, configure unknown property handling by design (e.g., Jackson `FAIL_ON_UNKNOWN_PROPERTIES`) and test it. A DTO does not make collection lawful: decisions on purpose, minimal data, access controls, and retention remain required.
 
-### 9.4. Đọc hồ sơ: kiểm tra quyền theo người, nhiệm vụ và hồ sơ
+### 9.4. Reading Files: Check Authorization by User, Task, and Record
 
 ```java
 import java.util.UUID;
@@ -338,7 +338,7 @@ public class ApplicationReadService {
     private final ApplicationRepository applications;
     private final TaskAuthorization taskAuthorization;
 
-    // Constructor lược bớt.
+    // Constructor omitted.
     public ApplicationSummary getAssignedSummary(
         UUID applicationId,
         StaffPrincipal actor
@@ -355,16 +355,16 @@ public class ApplicationReadService {
 }
 ```
 
-`ApplicationRepository`, `TaskAuthorization`, `StaffPrincipal`, `ApplicationNotFoundException` là các thành phần ứng dụng giả định. Ví dụ nhấn mạnh:
+`ApplicationRepository`, `TaskAuthorization`, `StaffPrincipal`, and `ApplicationNotFoundException` are hypothetical application components. The example highlights:
 
-- **Có role `OFFICER` chưa đủ:** phải xác minh cán bộ được phân công nhiệm vụ hoặc có thẩm quyền đối với hồ sơ cụ thể.
-- **Có public-task basis chưa đủ:** DTO vẫn chỉ trả những trường cần cho thao tác `getAssignedSummary`.
-- **Có quyền xem không đồng nghĩa được xuất toàn bộ:** các thao tác export, in giấy, chia sẻ và thống kê cần cơ chế riêng.
-- **Không log nội dung hồ sơ:** event log có thể ghi loại thao tác, mã tương quan đã kiểm soát, kết quả và người thực hiện phù hợp, không ghi nguyên tài liệu.
+- **Holding the `OFFICER` role is insufficient:** verify the officer is assigned the task or holds authority over that specific filing.
+- **Having a public-task basis is insufficient:** the DTO still returns only fields needed for `getAssignedSummary`.
+- **Viewing permission does not mean bulk export permission:** exports, printing, sharing, and statistics need separate mechanisms.
+- **Do not log file contents:** event logs may record operation type, controlled correlation ID, outcome, and appropriate actor—not raw documents.
 
-### 9.5. Chặn truy cập khi quy tắc chưa được duyệt
+### 9.5. Blocking Access When Rules Are Unapproved
 
-Một lớp chính sách có thể áp dụng nguyên tắc **fail closed**: hoạt động mới chưa có rule được duyệt thì chưa được bật:
+A policy layer can enforce **fail-closed** behavior: a new activity without an approved rule cannot run:
 
 ```java
 public final class ProcessingGuard {
@@ -387,14 +387,14 @@ public final class ProcessingGuard {
 }
 ```
 
-Ví dụ là **một lớp kiểm tra trạng thái quản trị**, không phải máy kiểm định pháp lý. Quy tắc có thể sai, hết hiệu lực hoặc thiếu điều kiện; cần đánh giá chuyên môn và kiểm thử thực tế. Ngoài ra phải bảo đảm guard được gọi ở đúng luồng xử lý và không có pipeline khác đi vòng.
+This example is a **governance state check**, not a legal verification engine. Rules can be wrong, expired, or miss conditions; expert review and practical testing remain required. Ensure the guard is invoked on the true processing path with no bypassing pipelines.
 
-### 9.6. Tối thiểu hóa dữ liệu cho thống kê
+### 9.6. Minimizing Data for Statistics
 
-Nếu mục đích chỉ là số hồ sơ hoàn tất mỗi tháng và theo mã thủ tục, nên xây truy vấn tổng hợp thay vì xuất từng người:
+If the purpose is solely monthly completed filings per procedure code, build an aggregate query instead of exporting individual records:
 
 ```sql
--- PostgreSQL, minh họa trên bảng giả định permit_application.
+-- PostgreSQL, illustrated on hypothetical permit_application table.
 SELECT
     procedure_code,
     DATE_TRUNC('month', completed_at) AS completed_month,
@@ -405,165 +405,165 @@ WHERE status = 'COMPLETED'
 GROUP BY procedure_code, DATE_TRUNC('month', completed_at);
 ```
 
-Báo cáo không chứa tên/email người nộp. Nếu nhóm thống kê quá nhỏ hoặc dữ liệu ngoài có thể đối chiếu, số liệu tổng hợp vẫn có thể tạo nguy cơ suy ra một người; cần đánh giá ngưỡng công bố, độ hạt và người nhận.
+The report contains no applicant names/emails. If statistical buckets are too small or external data allows cross-referencing, aggregate counts can still risk singling out an individual; evaluate publication thresholds, granularity, and recipients.
 
-## 10. Minh bạch khi cá nhân không cần “đồng ý” cho nhiệm vụ bắt buộc
+## 10. Transparency When Individuals Need Not "Consent" to Mandatory Tasks
 
-Một trải nghiệm người dùng sai có thể là:
+A flawed UX might read:
 
-> “Để xử lý hồ sơ theo quy định, bạn bắt buộc đồng ý cho chúng tôi sử dụng dữ liệu cho mọi mục đích hiện tại và tương lai, bao gồm quảng cáo.”
+> "To process your filing under regulations, you must agree to let us use your data for all current and future purposes, including advertising."
 
-Thông báo như vậy đánh tráo **nhiệm vụ công** với **đồng ý toàn phần**, không giúp người dân hiểu dữ liệu nào là bắt buộc, mục đích nào là tùy chọn.
+Such notice conflates **public task** with **blanket consent**, failing to help citizens understand which data is mandatory and which purposes are optional.
 
-Cách trình bày theo hướng minh bạch hơn:
+A more transparent framing:
 
-> “Thông tin cần thiết trong hồ sơ được xử lý để tiếp nhận, xác minh và giải quyết thủ tục theo nhiệm vụ, thẩm quyền và quy định áp dụng. Chúng tôi giới hạn quyền truy cập cho những người thực hiện nhiệm vụ, chỉ chia sẻ khi có mục đích và điều kiện phù hợp, và lưu giữ theo chính sách đã công bố. Bạn có thể xem hướng dẫn thực hiện các quyền liên quan qua kênh hỗ trợ quyền riêng tư.”
+> "Information required in the application is processed to receive, verify, and resolve the procedure in accordance with assigned tasks, authority, and applicable regulations. We restrict access to personnel performing the task, share only where a valid purpose and conditions exist, and retain per published schedules. You may view guidance on exercising related rights via the privacy support channel."
 
-Đây là **đoạn minh họa**, chưa đầy đủ cho một thông báo chính thức. Khi dùng thực tế phải nêu đủ nội dung theo luật áp dụng, bao gồm đầu mối chịu trách nhiệm, căn cứ/thẩm quyền, dữ liệu cụ thể, bên nhận, hạn lưu và quyền khi cần.
+This is an **illustrative excerpt**, not yet complete for an official notice. In real usage, include all disclosures mandated by applicable law, including accountable contact, basis/authority, specific data, recipients, retention limits, and rights as needed.
 
-### 10.1. Tách mục đích tùy chọn
+### 10.1. Separating Optional Purposes
 
-Nếu cổng dịch vụ công cho phép đăng ký một bản tin cộng đồng không cần thiết cho thủ tục, hãy tách:
+If a public service portal allows subscribing to a community newsletter unnecessary for the procedure, separate:
 
-- Màn hình thông báo xử lý dữ liệu **để giải quyết hồ sơ**.
-- Quy trình đăng ký **bản tin** với mục đích, điều kiện xử lý và lựa chọn phù hợp.
-- Cơ chế quản lý và rút lựa chọn bản tin khi áp dụng.
-- Hạn lưu và bên nhận độc lập với dữ liệu hồ sơ hành chính.
+- The notice screen for processing data **to resolve the filing**.
+- The registration flow for the **newsletter** with its own purpose, processing conditions, and appropriate choice.
+- Mechanisms to manage and withdraw newsletter preferences where applicable.
+- Retention limits and recipients independent of administrative filing data.
 
-Không có lý do để từ chối xử lý hồ sơ chỉ vì người dùng không chọn bản tin tùy chọn.
+There is no justification to refuse processing an application simply because the user declined an optional newsletter.
 
-## 11. Quyền của chủ thể dữ liệu khi xử lý vì nhiệm vụ công
+## 11. Data Subject Rights When Processing for a Public Task
 
-Căn cứ nhiệm vụ công **không tự động loại bỏ quyền của chủ thể**. Tuy nhiên, quyền cụ thể, điều kiện thực hiện và ngoại lệ khác nhau giữa các khuôn khổ pháp luật.
+The public task basis **does not automatically eliminate data subject rights**. However, specific rights, exercise conditions, and exceptions vary across legal frameworks.
 
-| Quyền/vấn đề | Câu hỏi vận hành |
+| Right / Issue | Operational Question |
 | --- | --- |
-| **Được thông tin và minh bạch** | Người dân có được giải thích mục đích, thẩm quyền, bên nhận và lưu giữ theo yêu cầu áp dụng? |
-| **Truy cập dữ liệu** | Có quy trình tiếp nhận, xác minh phù hợp và cung cấp thông tin thuộc phạm vi quyền? |
-| **Sửa thông tin không chính xác** | Thông tin mới có được cập nhật ở hồ sơ, bản sao và người/bên xử lý liên quan? |
-| **Xóa dữ liệu** | Phần nào đã hết mục đích; phần nào phải tiếp tục lưu vì nghĩa vụ hoặc ngoại lệ hợp lệ? |
-| **Phản đối hoặc hạn chế xử lý** | Quy định áp dụng có cho phép quyền này trong trường hợp cụ thể không; căn cứ tiếp tục xử lý là gì? |
-| **Các quyền liên quan đến quyết định tự động** | Hoạt động có tạo quyết định ảnh hưởng đáng kể; có nghĩa vụ giải thích/đánh giá bổ sung? |
-| **Rút đồng ý** | Có mục đích độc lập thật sự dựa vào đồng ý không? Nếu có, rút đồng ý ảnh hưởng luồng nào? |
+| **Informed and transparent** | Are citizens told the purpose, authority, recipients, and retention per applicable rules? |
+| **Data access** | Is there an intake, proper verification, and delivery process within scope of the right? |
+| **Rectifying inaccurate info** | Is updated info propagated to files, copies, and relevant processors? |
+| **Data erasure** | Which part has ended its purpose; which must remain due to valid obligations or exceptions? |
+| **Objection or restriction** | Do applicable rules grant this right in this scenario; what grounds justify continued processing? |
+| **Rights around automated decisions** | Does the activity produce decisions with significant effect; are explanation/extra review duties triggered? |
+| **Withdrawing consent** | Are there independent purposes genuinely relying on consent? If so, which flows are affected? |
 
-Trong GDPR, chẳng hạn, quyền **phản đối** theo Điều 21 có thể liên quan đến xử lý dựa trên căn cứ nhiệm vụ công trong các điều kiện quy định; quyền này **không phải nút ngừng mọi xử lý bắt buộc trong mọi tình huống**. Quyền **di chuyển dữ liệu** theo Điều 20 có điều kiện về căn cứ và cách xử lý; không mặc nhiên áp dụng cho mọi hoạt động theo nhiệm vụ công. Trong hệ thống khác, phải xem quy định tương ứng chứ không sao chép nguyên danh sách GDPR.
+Under GDPR, for instance, the right to **object** under Article 21 can apply to processing based on public task under prescribed conditions; this right is **not an automatic stop button for every mandatory processing operation in all cases**. The right to **data portability** under Article 20 carries basis and processing conditions and does not apply by default to all public-task operations. In other systems, inspect corresponding rules rather than copying GDPR's list verbatim.
 
-### 11.1. Ví dụ xử lý yêu cầu xóa hồ sơ
+### 11.1. Example Handling a Filing Deletion Request
 
-Một người dùng yêu cầu xóa toàn bộ dữ liệu sau khi hồ sơ cấp phép kết thúc.
+A user requests deletion of all data after a permit application concludes.
 
-Quy trình nên:
+The workflow should:
 
-1. **Xác minh danh tính ở mức phù hợp**, không yêu cầu thêm giấy tờ không cần thiết.
-2. **Tra cứu data inventory**: bản ghi ở DB, archive, log, queue, backup, bên nhận nào?
-3. **Chia theo mục đích**: hồ sơ xét duyệt, thông báo kết quả, tài khoản đăng nhập, thống kê, chứng từ lưu giữ, các mục đích tùy chọn.
-4. **Đánh giá nghĩa vụ và ngoại lệ**: phần nào cần lưu, phần nào có thể xóa hoặc ẩn danh hóa phù hợp; nhờ Legal/Privacy xác nhận điều kiện áp dụng.
-5. **Thực hiện và đối soát**: xóa hoặc giới hạn xử lý tại từng kho, đồng bộ với đối tác khi cần.
-6. **Phản hồi đúng trạng thái**: dữ liệu đã xóa, phần đang xử lý, phần còn giữ theo căn cứ hợp lệ và cách rà soát tiếp.
-7. **Rà soát khi nghĩa vụ hết hiệu lực**: không để dữ liệu nằm vĩnh viễn trong archive vì một nhãn “public task”.
+1. **Verify identity proportionately**, without demanding unnecessary extra documents.
+2. **Consult the data inventory**: where do records sit across DBs, archives, logs, queues, backups, and recipients?
+3. **Separate by purpose**: review file, outcome notification, login account, statistics, statutory records, optional purposes.
+4. **Assess obligations and exceptions**: which parts must be retained, which can be deleted or appropriately anonymized; have Legal/Privacy confirm applicable conditions.
+5. **Execute and reconcile**: delete or restrict processing per store, syncing with partners where needed.
+6. **Respond with accurate status**: deleted data, processing in progress, data retained under valid basis, and appeal/review paths.
+7. **Review upon obligation expiry**: do not leave data sitting permanently in archives under a "public task" label.
 
-**Cảnh báo:** Không trả “xóa thành công” ngay khi mới đẩy một job vào queue. Ngược lại, cũng không từ chối mọi yêu cầu chỉ bằng câu “đây là dữ liệu của cơ quan nhà nước”. Phải đánh giá theo loại dữ liệu, mục đích và quyền thực tế.
+**Warning:** Never reply "deleted successfully" merely upon pushing a job onto a queue. Conversely, never reject every request simply saying "this is government agency data." Evaluate by data category, purpose, and actual rights.
 
-## 12. Thời hạn lưu giữ, archive và legal hold
+## 12. Retention Limits, Archiving, and Legal Hold
 
-Một nhiệm vụ công có thể đòi hỏi hồ sơ có khả năng kiểm tra/đối chiếu. Nhưng **cần lưu hồ sơ** không đồng nghĩa **giữ mọi dữ liệu lâu bằng nhau**.
+A public task may require auditable/verifiable records. Yet **needing to keep records** does not mean **keeping all data equally long**.
 
-Ví dụ:
+Example:
 
-| Tập dữ liệu | Nhu cầu đã xác định | Hướng quản trị |
+| Dataset | Identified Need | Governance Approach |
 | --- | --- | --- |
-| Bản hồ sơ và quyết định chính thức | Giải quyết thủ tục, đáp ứng nghĩa vụ lưu giữ phù hợp | Lưu theo lịch đã được xác minh, bảo toàn tính toàn vẹn |
-| Email thông báo trạng thái | Gửi kết quả | Đánh giá thời hạn riêng, tránh giữ nội dung không cần |
-| Log lỗi kỹ thuật | Điều tra sự cố và vận hành | Giảm PII, đặt hạn lưu log, quyền truy cập riêng |
-| Session/cookie xác thực | Quản lý phiên bảo mật | Thời hạn ngắn theo nhu cầu, hủy khi hết hiệu lực |
-| Báo cáo số hồ sơ theo tháng | Thống kê nhiệm vụ | Ưu tiên số liệu tổng hợp, tránh định danh |
-| Tệp nháp chưa nộp | Hỗ trợ thao tác của người dùng | Xem thời hạn riêng và cách dọn dẹp |
-| Dữ liệu nằm trong legal hold | Bảo toàn chứng cứ vụ việc cụ thể | Phạm vi, phê duyệt, rà soát và giải phóng hold |
+| Official filing and decision record | Resolve procedure, fulfill appropriate archiving duties | Retain per verified schedule, preserve integrity |
+| Status notification emails | Deliver outcomes | Assess dedicated duration; avoid retaining unnecessary contents |
+| Technical error logs | Incident investigation and operations | Minimize PII, set log retention limits, separate access |
+| Auth sessions / cookies | Security session management | Short lifespan per need; invalidate upon expiry |
+| Monthly filing count reports | Task statistics | Prefer aggregate metrics; avoid identification |
+| Unsubmitted drafts | Support user input | Apply separate retention and cleanup rules |
+| Data under legal hold | Preserve evidence for a specific matter | Scope, approval, review, and hold release |
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- **Retention theo nghĩa vụ:** thời hạn cho loại chứng từ theo quy định cụ thể.
-- **Legal hold:** tạm dừng xóa/sửa tập chứng cứ thuộc vụ việc có quyết định bảo toàn hợp lệ; không phải lý do giữ tất cả hồ sơ mãi.
-- **Backup:** phương tiện phục hồi hệ thống; có vòng đời và hạn chế truy cập riêng, không phải kho hồ sơ dành cho tra cứu.
+- **Obligation-based retention:** duration for record types under specific regulations.
+- **Legal hold:** suspending deletion/modification of evidence belonging to a matter with a valid preservation order; not an excuse to keep all files forever.
+- **Backup:** system recovery mechanism; carries its own lifecycle and access restrictions, not an archive for operational lookup.
 
-Sau khi một hold được giải phóng, cần kiểm tra các nghĩa vụ độc lập còn hiệu lực trước khi xóa; giải phóng hold **không tự động đồng nghĩa xóa ngay** hoặc được dùng lại dữ liệu cho mục đích bất kỳ.
+Once a hold is released, check any remaining independent obligations before deleting; releasing a hold **does not automatically mean immediate deletion** or permission to reuse data arbitrarily.
 
-## 13. Chia sẻ dữ liệu giữa cơ quan và nhà cung cấp
+## 13. Data Sharing Among Agencies and Vendors
 
-Nhiệm vụ công thường cần phối hợp nhiều đơn vị. Nhưng **đối tượng nhận** phải được đánh giá, không suy ra rằng hai cơ quan hoặc nhà cung cấp được trao đổi dữ liệu không giới hạn chỉ vì đều làm việc trong khu vực công.
+Public tasks often require multi-entity coordination. Yet **recipients** must be assessed—never assume two agencies or a vendor can exchange data without limits merely because both work in the public sector.
 
-### 13.1. Các câu hỏi với chia sẻ liên cơ quan
+### 13.1. Questions for Inter-Agency Sharing
 
-1. Cơ sở nào cho phép hoặc yêu cầu chia sẻ tập dữ liệu giữa những đơn vị cụ thể?
-2. Bên nhận cần những trường nào và sẽ thực hiện bước nào trong nhiệm vụ?
-3. Bên nhận có thẩm quyền hoặc vai trò pháp lý nào, và có được phép dùng tiếp cho mục đích độc lập không?
-4. Truyền dữ liệu theo API truy vấn từng hồ sơ có phù hợp hơn xuất toàn bộ danh sách không?
-5. Có biện pháp phân quyền, ghi vết, kiểm tra dữ liệu không chính xác và kiểm soát lưu giữ/xóa không?
-6. Các quyền và thông báo với người dân được xử lý ra sao khi có nhiều đơn vị?
+1. Which basis permits or requires sharing the dataset between those specific entities?
+2. Which fields does the recipient need, and which step of the task will they execute?
+3. What is the recipient's authority or legal role, and may they reuse data for independent purposes?
+4. Is per-record API lookup more appropriate than exporting an entire list?
+5. Are access controls, logging, inaccurate-data checks, and retention/deletion controls in place?
+6. How are citizen rights and notices handled across multiple entities?
 
-Một API chỉ cần trả `applicationId`, `eligibilityStatus` và `validUntil` có thể ít xâm lấn hơn việc cung cấp bản chụp hồ sơ gốc, nếu đáp ứng được đúng mục đích và yêu cầu có căn cứ.
+An API returning only `applicationId`, `eligibilityStatus`, and `validUntil` may be far less intrusive than supplying scans of source files, provided it meets the exact purpose and grounded requirements.
 
-### 13.2. Khi nhà cung cấp vận hành hệ thống
+### 13.2. When Vendors Operate the System
 
-Nhà cung cấp cloud, SMS hoặc dịch vụ phần mềm có thể được giao xử lý dữ liệu theo thỏa thuận và chỉ dẫn phù hợp. Việc họ **cung cấp hạ tầng cho nhiệm vụ công không tự động tạo ra thẩm quyền độc lập để dùng dữ liệu người dân**.
+Cloud, SMS, or software vendors may process data under appropriate agreements and instructions. Their **providing infrastructure for a public task does not create independent authority to use citizens' data**.
 
-Cần xác định vai trò thực tế của các bên (chẳng hạn controller/processor hoặc mô hình tương ứng theo luật), hợp đồng, phạm vi xử lý, quản lý nhà thầu phụ, địa điểm lưu, bảo mật, phản hồi yêu cầu quyền, sự cố, trả lại/xóa dữ liệu khi kết thúc và kiểm tra hiệu quả. Không gửi toàn bộ hồ sơ sang hệ thống quan sát của nhà cung cấp nếu chỉ cần thống kê số request.
+Determine actual roles of the parties (e.g., controller/processor or equivalent legal model), contracts, processing scope, subprocessor controls, storage locations, security, rights response, incidents, data return/deletion upon termination, and effectiveness checks. Do not send full profiles to a vendor's observability stack if only request counts are needed.
 
-## 14. Rủi ro quyền riêng tư đặc thù khi xử lý dữ liệu cho nhiệm vụ công
+## 14. Specific Privacy Risks When Processing Data for a Public Task
 
-Hệ thống có thể an toàn trước hacker nhưng vẫn tạo rủi ro quyền riêng tư nếu thiết kế quá rộng.
+A system can be secure against hackers yet still pose severe privacy risks if designed overly broadly.
 
-### 14.1. Thu thập quá mức do thói quen biểu mẫu
+### 14.1. Over-Collection from Form Habits
 
-Hệ thống yêu cầu số điện thoại, địa chỉ nhà và ảnh định danh trong mọi thủ tục dù một số thủ tục không cần. Cần mapping **từng trường–từng thủ tục**, tránh tái sử dụng một biểu mẫu “đầy đủ cho mọi trường hợp” chỉ để tiện code.
+Systems request phone number, home address, and ID photos across every procedure even when some procedures do not need them. Map **field-by-field per procedure**, avoiding reusing one "one-size-fits-all" form purely for coding convenience.
 
-### 14.2. Theo dõi và liên kết dữ liệu nhiều nguồn
+### 14.2. Multi-Source Tracking and Data Linking
 
-Một hệ thống ghép lịch sử truy cập cổng, hồ sơ hành chính, vị trí và hoạt động mạng xã hội để đánh giá người dân có thể tạo nguy cơ theo dõi, suy luận và ảnh hưởng cơ hội. Việc này cần mục đích, thẩm quyền, tính cần và đánh giá tác động riêng; không được suy ra từ thẩm quyền xử lý một hồ sơ đơn lẻ.
+A system joining portal access history, administrative files, location, and social media activity to score citizens creates risks of surveillance, inference, and life-opportunity impact. This requires separate purpose, authority, necessity, and impact assessment; it cannot be inferred from authority to process a single filing.
 
-### 14.3. Thiên lệch, sai dữ liệu và quyết định bất lợi
+### 14.3. Bias, Data Errors, and Adverse Decisions
 
-Nếu mô hình gắn điểm rủi ro cho hồ sơ tự động đề xuất từ chối một quyền lợi, cần xem xét dữ liệu đầu vào, độ chính xác, khả năng phân biệt đối xử, quyền giải thích hoặc rà soát quyết định, các yêu cầu pháp lý và con người chịu trách nhiệm. Chỉ nói “thuật toán phục vụ nhiệm vụ công” không đủ.
+If a model assigns a risk score to filings to automatically recommend denying a benefit, examine input data, accuracy, discrimination risk, rights to explanation or decision review, legal requirements, and human accountability. Simply saying "the algorithm serves a public task" is insufficient.
 
-### 14.4. Mất quyền kiểm soát khi không có lựa chọn thực tế
+### 14.4. Loss of Control Without Meaningful Choice
 
-Người dân phải nộp dữ liệu để thực hiện một thủ tục bắt buộc có thể không có cách từ chối như trong một ứng dụng giải trí. Chính vì vậy cần tăng cường **minh bạch, giảm dữ liệu, giới hạn truy cập, giới hạn mục đích và cơ chế khiếu nại/yêu cầu quyền phù hợp** thay vì sử dụng hộp kiểm consent hình thức.
+Citizens required to submit data for a mandatory procedure cannot opt out as in a consumer entertainment app. That makes strengthening **transparency, data minimization, access limits, purpose limits, and appropriate appeal/rights mechanisms** essential instead of formalistic consent checkboxes.
 
-### 14.5. Dữ liệu trẻ em và nhóm dễ bị tổn thương
+### 14.5. Children's Data and Vulnerable Groups
 
-Các hoạt động trong giáo dục, trợ giúp xã hội hoặc y tế có thể liên quan nhóm người dễ bị tổn thương và thông tin nhạy cảm. Cần đánh giá kỹ khả năng tổn hại nếu công khai nhầm danh sách, dùng sai mục đích hoặc đưa ra quyết định dựa trên hồ sơ không chính xác. Sử dụng dữ liệu tổng hợp và thu hẹp quyền truy cập có thể có giá trị lớn hơn việc chỉ tăng cường mã hóa.
+Activities in education, social assistance, or healthcare may involve vulnerable groups and sensitive information. Carefully assess harm if lists are accidentally published, misused, or decisions rely on inaccurate records. Using aggregated data and narrowing access may matter more than merely adding encryption.
 
-## 15. Khi nào nên thực hiện PIA/DPIA?
+## 15. When Should a PIA/DPIA Be Conducted?
 
-**Privacy Impact Assessment (PIA)** và **Data Protection Impact Assessment (DPIA)** là những phương pháp đánh giá rủi ro và tác động đối với cá nhân. Nghĩa vụ cụ thể về ngưỡng kích hoạt, biểu mẫu, thời hạn và các thủ tục khác phụ thuộc pháp luật áp dụng; không phải mọi nhiệm vụ công đều có cùng loại hoặc mức nghĩa vụ đánh giá.
+**Privacy Impact Assessment (PIA)** and **Data Protection Impact Assessment (DPIA)** are methods to assess risks and impacts on individuals. Specific obligations regarding triggers, templates, timelines, and procedures depend on applicable law; not every public task carries the same type or level of assessment duty.
 
-Những thay đổi thường cần xem xét kỹ gồm:
+Changes typically warranting close review include:
 
-- Mở rộng thu thập hoặc liên kết dữ liệu giữa nhiều cơ quan.
-- Xử lý dữ liệu sức khỏe, sinh trắc, vị trí chính xác hoặc dữ liệu nhạy cảm quy mô lớn.
-- Dùng phân tích hành vi, chấm điểm hoặc quyết định tự động ảnh hưởng đáng kể đến người dân.
-- Chia sẻ hồ sơ với đối tác/nhà cung cấp mới hoặc dịch chuyển nơi xử lý dữ liệu.
-- Mở rộng thời hạn lưu hoặc đưa dữ liệu đã có sang mục đích mới.
-- Xử lý thông tin của trẻ em hoặc nhóm dễ bị tổn thương với nguy cơ cao.
+- Expanding collection or linking data across multiple agencies.
+- Processing health, biometrics, precise location, or sensitive data at scale.
+- Using behavioral analytics, scoring, or automated decisions significantly affecting citizens.
+- Sharing files with new partners/vendors or shifting processing locations.
+- Extending retention periods or putting existing data to a new purpose.
+- Processing children's or vulnerable groups' data at high risk.
 
-### 15.1. Hồ sơ đánh giá mẫu
+### 15.1. Sample Assessment Record
 
-| Thành phần | Nội dung cần ghi |
+| Component | Contents to Record |
 | --- | --- |
-| Nhiệm vụ và cơ sở pháp luật | Mô tả nhiệm vụ/thẩm quyền cụ thể, tài liệu tham chiếu được Legal xác minh |
-| Mục đích và dữ liệu | Hoạt động nào, người nào bị ảnh hưởng, trường nào, cách thu và sử dụng |
-| Tính cần thiết | Vì sao mỗi loại dữ liệu cần; có giải pháp giảm trường/độ chính xác không |
-| Bản đồ xử lý | Nguồn, API, DB, archive, log, backup, bên nhận và nhà cung cấp |
-| Rủi ro đối với người dân | Rò rỉ, giám sát, suy luận, sai lệch, phân biệt đối xử, khó thực hiện quyền |
-| Biện pháp | Phân quyền, hạn chế mục đích, mã hóa, retention, logging, quyền, kiểm thử |
-| Minh bạch | Thông báo, phương thức liên hệ, cơ chế tiếp nhận/sửa/xóa/phản đối khi áp dụng |
-| Rủi ro còn lại | Ai phê duyệt, điều kiện triển khai, kế hoạch và thời điểm rà soát |
+| Task and legal basis | Description of specific task/authority, reference docs verified by Legal |
+| Purpose and data | Which activities, who is affected, which fields, how collected and used |
+| Necessity | Why each data type is needed; whether field/granularity reduction options exist |
+| Processing map | Sources, APIs, DBs, archives, logs, backups, recipients, and vendors |
+| Risks to citizens | Leaks, surveillance, inference, bias, discrimination, difficulty exercising rights |
+| Safeguards | Access controls, purpose limits, encryption, retention, logging, rights, testing |
+| Transparency | Notices, contact methods, intake mechanisms for access/rectification/erasure/objection as applicable |
+| Residual risk | Approver, deployment conditions, review plan and schedule |
 
-**Điểm thực hành:** DPIA không chỉ là tài liệu để ký duyệt sau khi sản phẩm hoàn tất. Nên đánh giá sớm để có thể thay đổi thiết kế: bỏ thu GPS, tách quyền xem tài liệu, giảm dữ liệu báo cáo, tách mục đích quảng cáo khỏi hệ thống công vụ trước khi dữ liệu được phát tán.
+**Practical point:** A DPIA is not merely paperwork signed after a product ships. Assess early enough to change design: drop GPS collection, segregate document view permissions, reduce reporting fields, and decouple advertising purposes from public-service systems before data proliferates.
 
-## 16. Xây hồ sơ quản trị và bằng chứng kiểm chứng
+## 16. Building Governance Records and Verifiable Evidence
 
-Một data catalog hoặc register of processing activities có thể ghi:
+A data catalog or register of processing activities might record:
 
 ```yaml
 processing_activity_id: permit-application-verification
@@ -587,122 +587,122 @@ privacy_risk_review: pending
 approval_status: DRAFT
 ```
 
-Đây là **metadata ví dụ chưa phê duyệt**, cố ý dùng `legal-review-required`, `pending` và `DRAFT` để không giả vờ xác nhận nghĩa vụ pháp lý. Một hệ thống sản xuất phải liên kết quyết định thật, người duyệt, phiên bản, hạn lưu, hệ thống phụ và kết quả kiểm chứng.
+This is **unapproved sample metadata**, intentionally using `legal-review-required`, `pending`, and `DRAFT` so as not to pretend legal duties are verified. A production system must link real decisions, approvers, versions, retention limits, secondary systems, and verification outputs.
 
-Các bằng chứng nên xem xét: API schema, kiểm thử quyền theo hồ sơ, danh sách trường xuất, kết quả kiểm thử không log dữ liệu, chính sách retention, đối soát bên nhận và thử hành trình yêu cầu quyền. Bản thân audit log có thể chứa định danh cá nhân và phải được quản trị theo mục đích, quyền, hạn lưu riêng.
+Evidence to review includes: API schemas, per-record authorization tests, export field lists, no-data-logging test results, retention policies, recipient reconciliations, and rights-journey tests. Audit logs themselves can contain personal identifiers and must be governed by their own purpose, access controls, and retention.
 
-### 16.1. Kiểm thử tình huống tiêu biểu
+### 16.1. Typical Test Scenarios
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Desired Outcome |
 | --- | --- |
-| Người ngoài nhiệm vụ gọi API đọc hồ sơ | Không nhận được dữ liệu; lỗi không tiết lộ danh tính người nộp |
-| Cán bộ được phân công xem hồ sơ của mình | Chỉ nhận những trường cần cho bước nghiệp vụ |
-| API thống kê theo tháng | Trả tổng hợp, không xuất tên/email/ID từng người khi không cần |
-| Người dân không chọn bản tin tùy chọn | Thủ tục vẫn xử lý nếu đáp ứng điều kiện; không có luồng tiếp thị |
-| Tổ chức đổi mục đích sang phân tích hành vi | Luồng mới bị giữ để rà soát trước khi chạy |
-| Hồ sơ hết thời hạn và không có ngoại lệ | Quy trình xóa/giảm dữ liệu được thực thi, có bằng chứng |
-| Hồ sơ cần giữ do nghĩa vụ hoặc hold hợp lệ | Chỉ phạm vi cần thiết được bảo toàn; quyền truy cập bị giới hạn |
-| Người dân sửa thông tin không chính xác | Các kho/đơn vị liên quan được đồng bộ phù hợp và có phản hồi |
-| Restore backup cũ | Kiểm tra áp lại trạng thái xóa và chính sách trước khi đưa hệ thống hoạt động |
-| Nhà cung cấp mới nhận dữ liệu | Có đánh giá phạm vi, vai trò, hợp đồng và kiểm soát đầu ra |
+| Personnel outside task call API to read filing | Receives no data; error does not leak applicant identity |
+| Assigned officer views own filing | Receives only fields needed for the business step |
+| Monthly statistics API | Returns aggregates; does not export individual names/emails/IDs when unneeded |
+| Citizen declines optional newsletter | Procedure still processes if conditions met; no marketing flow triggered |
+| Organization shifts purpose to behavioral analytics | New flow held for review prior to running |
+| Filing expires with no exceptions | Deletion/data-reduction workflow runs with evidence |
+| Filing retained due to obligation or valid hold | Only necessary scope preserved; access restricted |
+| Citizen corrects inaccurate info | Linked stores/units synced appropriately with response |
+| Restoring old backup | Deletion state and policy checks re-applied before bringing system online |
+| New vendor receives data | Scope, roles, contract, and output controls assessed |
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao chưa đúng? | Cách xử lý |
+| Mistake | Why Incorrect? | How to Fix |
 | --- | --- | --- |
-| “Đơn vị là cơ quan công, nên dùng dữ liệu gì cũng được” | Vai trò tổ chức không thay thế thẩm quyền và tính cần của từng hoạt động | Chỉ rõ nhiệm vụ, cơ sở luật, trường và mục đích |
-| “Một dự án hữu ích là public task” | Lợi ích xã hội không tự tạo ra thẩm quyền pháp lý | Xác minh nhiệm vụ được giao hoặc xét căn cứ khác |
-| “Gắn `PUBLIC_TASK` vào enum là tuân thủ” | Nhãn metadata không chứng minh điều kiện pháp lý | Liên kết hồ sơ phê duyệt và kiểm thử dữ liệu thực tế |
-| “Người dân bắt buộc ký consent cho mọi hoạt động” | Có thể thiếu tự nguyện và trộn mục đích | Xác định đúng căn cứ hoạt động bắt buộc; tách mục đích tùy chọn |
-| “Nhiệm vụ công miễn nghĩa vụ thông báo” | Bỏ qua quyền và tính minh bạch theo khung áp dụng | Thiết kế notice và kênh quyền phù hợp |
-| “Public task cho phép xử lý mọi dữ liệu sức khỏe” | Dữ liệu đặc biệt có thể cần điều kiện riêng | Đánh giá điều kiện bổ sung, rủi ro và DPIA |
-| “Cơ quan khác cùng khối nhà nước nên được nhận tất cả” | Chia sẻ vẫn cần mục đích và điều kiện | Chỉ chuyển dữ liệu tối thiểu với kiểm soát |
-| “Nộp hồ sơ rồi dữ liệu phải giữ mãi” | Không phân biệt mục đích đã kết thúc và nghĩa vụ còn hiệu lực | Retention schedule, archive có hạn và disposition |
-| “Chỉ người tấn công mới tạo privacy risk” | Xử lý quá mức, theo dõi và suy luận vẫn có thể gây hại | Privacy by Design, dữ liệu tối thiểu, PIA/DPIA |
-| “Khiếu nại/yêu cầu xóa của người dân đều vô hiệu” | Quyền có phạm vi và ngoại lệ, không mất đi toàn bộ | Tiếp nhận, đánh giá từng nhóm dữ liệu và phản hồi |
-| “Hợp đồng với nhà cung cấp chuyển luôn quyền dùng dữ liệu” | Nhà cung cấp không tự có nhiệm vụ và thẩm quyền tương ứng | Xác định vai trò, chỉ dẫn, hợp đồng và kiểm soát |
-| “Thống kê đòi hỏi lưu bản ghi định danh suốt nhiều năm” | Nhiều mục tiêu thống kê dùng dữ liệu tổng hợp | Tổng hợp gần nguồn, xem rủi ro tái nhận diện |
+| "Unit is a public agency, so any data can be used" | Organizational role does not replace authority and necessity per activity | Specify task, legal basis, fields, and purpose |
+| "A useful project is a public task" | Social benefit does not create legal authority | Verify assigned task or assess another basis |
+| "Setting `PUBLIC_TASK` in an enum means compliance" | Metadata labels do not prove legal conditions | Link approval records and test actual data flows |
+| "Citizens must sign consent for every activity" | May lack voluntariness and bundle purposes | Identify true basis for mandatory tasks; separate optional purposes |
+| "Public task exempts from notice duties" | Ignores rights and transparency under applicable framework | Design suitable notices and rights channels |
+| "Public task permits processing all health data" | Special data may require separate conditions | Assess extra conditions, risks, and DPIA |
+| "Another agency in the same public sector gets everything" | Sharing still requires purpose and conditions | Transfer only minimal data with controls |
+| "Once submitted, filing data stays forever" | Fails to distinguish ended purpose from active obligations | Retention schedule, bounded archives, and disposition |
+| "Only attackers create privacy risk" | Over-collection, tracking, and inference still cause harm | Privacy by Design, minimal data, PIA/DPIA |
+| "Citizen complaints/erasure requests are all invalid" | Rights have scope and exceptions, not total elimination | Intake, assess per data group, and respond |
+| "Vendor contract transfers data usage authority" | Vendor lacks inherent corresponding task and authority | Define roles, instructions, contracts, and controls |
+| "Statistics require storing identifiable records for years" | Many statistical goals use aggregate data | Aggregate near source; check re-identification risk |
 
-## 18. Bài tập tình huống
+## 18. Case Study Exercises
 
-### Bài tập 1 — Form bắt buộc có thực sự cần consent?
+### Exercise 1 — Does a Mandatory Form Really Need Consent?
 
-**Bối cảnh:** Một cổng điện tử giải quyết thủ tục đã được giao theo quy định. Trước khi nộp hồ sơ, người dân phải tích ô “Tôi đồng ý cho xử lý mọi dữ liệu cá nhân, bao gồm tiếp thị, phân tích và chia sẻ với các bên liên kết”. Không tích ô thì nút nộp bị vô hiệu hóa.
+**Context:** An e-portal handles a statutorily assigned procedure. Before submitting an application, citizens must check: "I consent to processing all personal data, including marketing, analytics, and sharing with affiliates." Leaving it unchecked disables the submit button.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra các mục đích bị trộn.
-2. Giải thích vì sao không nên coi một checkbox bắt buộc là cơ sở hợp lệ cho mọi hoạt động.
-3. Đề xuất cách phân tách phần xử lý phục vụ thủ tục và phần hoạt động tùy chọn.
+1. Point out the bundled purposes.
+2. Explain why a mandatory checkbox should not be treated as a valid basis for all activities.
+3. Propose how to separate procedure-serving processing from optional activities.
 
-**Gợi ý:** Cần xác minh nhiệm vụ và căn cứ theo pháp luật áp dụng cho hoạt động giải quyết thủ tục; cung cấp thông báo minh bạch thay vì ép đồng ý hình thức. Tiếp thị và phân tích ngoài nhiệm vụ phải được đánh giá mục đích/căn cứ riêng; nếu là tính năng tùy chọn, không được biến nó thành điều kiện bất hợp lý của thủ tục.
+**Guidance:** Must verify task and basis under applicable law for resolving the procedure; provide transparent notice instead of forcing formalistic consent. Marketing and out-of-task analytics must be evaluated for separate purposes/bases; if optional features, never make them an unreasonable condition of the procedure.
 
-### Bài tập 2 — Khảo sát cộng đồng bằng doanh nghiệp tư nhân
+### Exercise 2 — Community Survey by a Private Business
 
-**Bối cảnh:** Một startup tự phát triển ứng dụng hỏi thông tin sức khỏe và vị trí chính xác của người dân để “giúp cộng đồng hiểu tình hình”. Startup muốn đánh dấu mọi trường là `PUBLIC_TASK`.
+**Context:** A startup independently builds an app asking citizens for health info and exact GPS to "help the community understand conditions." The startup wants to tag every field `PUBLIC_TASK`.
 
-**Yêu cầu:** Liệt kê dữ kiện cần xác minh trước khi quyết định căn cứ, đề xuất phương án giảm dữ liệu.
+**Tasks:** List facts to verify before deciding on a basis, and propose data-minimization options.
 
-**Gợi ý:** Kiểm tra có nhiệm vụ/thẩm quyền được pháp luật xác lập cho tổ chức hoặc hoạt động đó hay không. Nếu không, phải xem các căn cứ khác theo khung áp dụng, cùng điều kiện xử lý dữ liệu nhạy cảm. Cân nhắc khảo sát ẩn danh thực sự, chỉ thu nhóm tuổi và khu vực rộng, không thu tọa độ chính xác, công bố dữ liệu tổng hợp với ngưỡng phù hợp.
+**Guidance:** Check whether any law establishes a task/authority for the organization or that activity. If not, examine other bases under the applicable framework alongside sensitive data conditions. Consider a genuinely anonymous survey, collecting only age brackets and broad regions without exact coordinates, and publishing aggregates with appropriate thresholds.
 
-### Bài tập 3 — API trả quá nhiều dữ liệu
+### Exercise 3 — API Returning Too Much Data
 
-**Bối cảnh:** Cán bộ cần biết hồ sơ của một người đã được chấp thuận chưa. API trả tên, email, địa chỉ chi tiết, mã giấy tờ, tệp đính kèm và lịch sử hành vi trên cổng.
+**Context:** An officer needs to know whether a person's application was approved. The API returns name, email, detailed address, ID number, attachments, and portal behavioral history.
 
-**Yêu cầu:** Thiết kế response tối thiểu và các lớp kiểm tra quyền.
+**Tasks:** Design a minimal response and authorization layers.
 
-**Gợi ý:** Nếu nghiệp vụ chỉ cần trạng thái, trả `applicationId`, `status` và thông tin cần thiết khác ở mức tối thiểu; xác minh cán bộ được phân công và mục đích thao tác. API riêng phải được duyệt nếu cần đọc hồ sơ gốc, hạn chế export và ghi log nội dung.
+**Guidance:** If the workflow only needs status, return `applicationId`, `status`, and minimal required fields; verify the officer is assigned and the operation purpose. A separate API must be approved if reading source documents is needed, restricting exports and content logging.
 
-### Bài tập 4 — Chia sẻ liên cơ quan
+### Exercise 4 — Inter-Agency Sharing
 
-**Bối cảnh:** Một cơ quan muốn chuyển toàn bộ dữ liệu nộp hồ sơ cho một cơ quan khác để “phòng khi sau này cần đối chiếu”, không xác định trường và bước xử lý cụ thể.
+**Context:** One agency wants to transfer all application data to another agency "in case reconciliation is needed later," without specifying concrete fields or processing steps.
 
-**Yêu cầu:** Xác định các câu hỏi về thẩm quyền, mục đích, tính cần, điều kiện chia sẻ, vòng đời và quyền của chủ thể. Đề xuất giải pháp kỹ thuật.
+**Tasks:** Identify questions on authority, purpose, necessity, sharing conditions, lifecycle, and subject rights. Propose a technical solution.
 
-**Gợi ý:** Phân tích có cơ sở cho việc trao đổi này không; nếu bên nhận chỉ cần xác thực trạng thái, có thể cung cấp API theo từng yêu cầu thay vì xuất toàn bộ dataset, với phân quyền, purpose identifier, audit log tối thiểu và hạn lưu.
+**Guidance:** Analyze whether a basis exists for this exchange; if the recipient only needs status verification, provide a per-request API instead of exporting the whole dataset, with access controls, purpose identifiers, minimal audit logs, and retention limits.
 
-### Bài tập 5 — Yêu cầu xóa sau khi kết thúc thủ tục
+### Exercise 5 — Deletion Request After Procedure Concludes
 
-**Bối cảnh:** Người dân muốn xóa thông tin liên hệ và bản nháp. Hồ sơ đã có quyết định nhưng một số chứng từ phải lưu theo nghĩa vụ cụ thể đã được xác minh.
+**Context:** A citizen wants contact info and drafts deleted. The application already has a decision, yet certain records must be kept under a verified specific obligation.
 
-**Yêu cầu:** Lập bảng phân loại phần có thể xóa, phần cần lưu, phần chờ kiểm tra và cách phản hồi.
+**Tasks:** Build a table classifying deletable parts, parts to retain, parts pending check, and how to respond.
 
-**Gợi ý:** Đánh giá riêng bản nháp, thông tin tài khoản, email thông báo, hồ sơ chính thức, log/backup và đối tác. Chỉ giữ những trường trong nghĩa vụ hoặc ngoại lệ hợp lệ; không trả “đã xóa hết” trước khi kiểm tra hệ thống phụ. Rà soát khi thời hạn lưu kết thúc.
+**Guidance:** Assess drafts, account info, notification emails, official files, logs/backups, and partners separately. Keep only fields within valid obligations or exceptions; never reply "all deleted" before checking secondary systems. Review when retention periods end.
 
-### Bài tập 6 — Khi cơ quan áp dụng chấm điểm tự động
+### Exercise 6 — When an Agency Applies Automated Scoring
 
-**Bối cảnh:** Để hỗ trợ xét hồ sơ, một mô hình sử dụng mã vùng, lịch sử tìm kiếm và dữ liệu từ dịch vụ ngoài để dự đoán “khả năng không đáng tin cậy” của người nộp, gây chậm xét duyệt cho một số nhóm.
+**Context:** To assist filing review, a model uses area code, search history, and external service data to predict applicant "untrustworthiness," delaying review for certain groups.
 
-**Yêu cầu:** Mô tả các rủi ro không chỉ là bảo mật, những căn cứ và giới hạn cần kiểm tra, và biện pháp bảo vệ.
+**Tasks:** Describe non-security risks, bases and limits to check, and safeguards.
 
-**Gợi ý:** Xem nhiệm vụ/thẩm quyền, tính cần và mức tương xứng của từng biến, nguy cơ phân biệt đối xử, dữ liệu sai hoặc suy luận thiếu căn cứ, yêu cầu giải thích và rà soát quyết định theo luật áp dụng. Cân nhắc bỏ biến không cần, đánh giá công bằng, PIA/DPIA, kiểm soát con người, kiểm tra nhà cung cấp và cơ chế xử lý yêu cầu/kiến nghị.
+**Guidance:** Examine task/authority, necessity and proportionality of each variable, discrimination risk, erroneous data or unfounded inferences, explanation and decision-review duties under applicable law. Consider dropping unneeded variables, fairness checks, PIA/DPIA, human oversight, vendor audits, and appeal/request handling.
 
-## 19. Checklist trước khi xác nhận một hoạt động xử lý vì nhiệm vụ công
+## 19. Checklist Before Confirming a Processing Activity Under Public Task
 
-- [ ] Đã xác định đúng quốc gia, ngành, pháp luật và vai trò tổ chức áp dụng.
-- [ ] Có tài liệu hoặc tham chiếu hợp lệ xác lập **nhiệm vụ/thẩm quyền công** cụ thể.
-- [ ] Đã mô tả hoạt động xử lý và mục đích ở mức có thể kiểm chứng.
-- [ ] Từng trường dữ liệu và hành động có lập luận **cần thiết**, xem xét phương án ít xâm lấn.
-- [ ] Phạm vi dữ liệu, độ chính xác, thời gian và số người truy cập có mức tương xứng với nhiệm vụ.
-- [ ] Đã tách mục đích bắt buộc và mục đích tùy chọn, không ép đồng ý cho mọi hoạt động.
-- [ ] Đã đánh giá điều kiện riêng nếu có dữ liệu nhạy cảm, trẻ em hoặc quyết định tự động rủi ro cao.
-- [ ] Chủ thể có thông báo minh bạch và kênh thực hiện các quyền theo quy định áp dụng.
-- [ ] API/JPA/DTO/log/queue/analytics chỉ xử lý dữ liệu theo mục đích và quyền được duyệt.
-- [ ] Có kiểm tra quyền **theo hồ sơ/đối tượng**, không chỉ theo vai trò chung.
-- [ ] Các cơ quan/nhà cung cấp nhận dữ liệu có mục đích, vai trò, phạm vi và hợp đồng/cơ sở chia sẻ phù hợp.
-- [ ] Đã kiểm kê cache, log, backup, archive và các bản sao dữ liệu tại bên nhận.
-- [ ] Lịch lưu giữ có mốc, hạn và disposition phù hợp; legal hold/ngoại lệ được quản lý phạm vi và phê duyệt.
-- [ ] Đã thiết kế quy trình tiếp nhận, kiểm tra và xử lý yêu cầu truy cập/sửa/xóa/phản đối khi áp dụng.
-- [ ] Có PIA/DPIA hoặc đánh giá tương ứng khi luật, mức rủi ro hoặc thay đổi thiết kế yêu cầu.
-- [ ] Có accountable owner, đầu mối pháp lý, technical custodian và bằng chứng phê duyệt/rà soát.
-- [ ] Không sử dụng enum `PUBLIC_TASK` hoặc nhãn “vì cộng đồng” như bằng chứng pháp lý tự thân.
+- [ ] Identified applicable country, sector, law, and organizational role.
+- [ ] Have valid documentation or reference establishing the specific **public task/authority**.
+- [ ] Described processing activity and purpose at a verifiable level.
+- [ ] Every data field and action has a **necessity** rationale considering less intrusive options.
+- [ ] Data scope, granularity, duration, and viewer count are proportionate to the task.
+- [ ] Separated mandatory and optional purposes; did not force consent across all activities.
+- [ ] Assessed dedicated conditions if sensitive data, children, or high-risk automated decisions exist.
+- [ ] Individuals have transparent notices and channels to exercise rights under applicable rules.
+- [ ] APIs/JPA/DTOs/logs/queues/analytics process data only per approved purpose and permissions.
+- [ ] Enforced **per-record/object authorization**, not just generic role checks.
+- [ ] Receiving agencies/vendors have suitable purpose, role, scope, and sharing contracts/bases.
+- [ ] Inventoried caches, logs, backups, archives, and data copies at recipients.
+- [ ] Retention schedules have milestones, limits, and disposition; legal holds/exceptions have scoped management and approvals.
+- [ ] Designed workflows to intake, verify, and handle access/rectification/erasure/objection requests where applicable.
+- [ ] Conducted PIA/DPIA or equivalent assessment when mandated by law, risk level, or design changes.
+- [ ] Assigned accountable owner, legal contact, technical custodian, and approval/review evidence.
+- [ ] Never used `PUBLIC_TASK` enum or "for the community" label as standalone legal proof.
 
-## 20. Tổng kết
+## 20. Summary
 
-1. **Nhiệm vụ công là một căn cứ xử lý có điều kiện trong những khuôn khổ pháp luật tương ứng**, không phải quyền thu thập và dùng mọi dữ liệu khi tổ chức có tên “cơ quan công” hoặc hoạt động có vẻ hữu ích.
-2. **Thẩm quyền, tính cần thiết, mức tương xứng và mục đích cụ thể** là những câu hỏi phải được giải quyết cho từng hoạt động, từng nhóm dữ liệu.
-3. **Không mặc định consent cho hoạt động bắt buộc**, nhưng cũng không dùng căn cứ nhiệm vụ công để bao trùm hoạt động tùy chọn như tiếp thị hoặc chia sẻ ngoài phạm vi.
-4. **Quyền riêng tư tồn tại suốt vòng đời:** thông báo, truy cập theo nhiệm vụ, chia sẻ có giới hạn, lưu giữ, xóa, xử lý quyền chủ thể và quản trị chứng từ.
-5. **Code không tự đưa ra kết luận pháp lý.** Data catalog, DTO, authorization, log, retention job và PIA/DPIA giúp thi hành và chứng minh những quyết định đã được người có thẩm quyền đánh giá.
+1. **Public task is a conditional lawful basis in corresponding legal frameworks**, not a license to collect and use arbitrary data merely because an organization is called a "public agency" or an activity looks beneficial.
+2. **Authority, necessity, proportionality, and specific purpose** are questions that must be resolved for each activity and dataset.
+3. **Do not default to consent for mandatory tasks**, yet never use the public task basis to sweep in optional activities like marketing or out-of-scope sharing.
+4. **Privacy spans the entire lifecycle:** notices, task-based access, bounded sharing, retention, deletion, subject rights handling, and record governance.
+5. **Code does not reach legal conclusions on its own.** Data catalogs, DTOs, authorization, logs, retention jobs, and PIA/DPIA enforce and prove decisions already evaluated by competent authority.
 
-> **Câu hỏi tự kiểm tra:** “Nhiệm vụ nào được pháp luật áp dụng giao cho chúng ta, và vì sao chính xác *trường dữ liệu này*, *hành động xử lý này*, *người nhận này* và *thời hạn này* là cần thiết, tương xứng để hoàn thành nhiệm vụ ấy?” Nếu chưa trả lời được, không nên chỉ ghi nhãn `PUBLIC_TASK` rồi tiếp tục thu thập hoặc chia sẻ.
+> **Self-check question:** "Which task is vested in us by applicable law, and why are *this exact data field*, *this exact processing action*, *this exact recipient*, and *this exact retention period* necessary and proportionate to complete that task?" If you cannot answer yet, do not merely tag `PUBLIC_TASK` and keep collecting or sharing.

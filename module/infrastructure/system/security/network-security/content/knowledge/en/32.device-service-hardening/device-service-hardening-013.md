@@ -1,110 +1,110 @@
-# Hardening SNMP và giao thức quản trị
+# Hardening SNMP and Management Protocols
 
-## 1. Vai trò của giao thức quản trị trong an toàn mạng
+## 1. Role of Management Protocols in Network Security
 
-Thiết bị mạng thường có ít nhất hai nhóm luồng: **lưu lượng dữ liệu (data plane)** để chuyển tiếp gói và **lưu lượng quản trị (management plane)** để cấu hình, đọc trạng thái, cập nhật, giám sát hoặc điều khiển thiết bị. Một router có ACL bảo vệ người dùng rất tốt vẫn có thể bị chiếm quyền nếu dịch vụ Telnet, giao diện web hoặc SNMP được mở từ một vùng mạng không đáng tin cậy.
+Network devices typically handle at least two groups of flows: **data plane traffic** to forward packets, and **management plane traffic** to configure, read status, update, monitor, or control the device. A router with strong user-facing ACLs can still be compromised if Telnet, a web UI, or SNMP is exposed to an untrusted network zone.
 
-**Hardening SNMP và giao thức quản trị** là việc giảm bề mặt tấn công của management plane: lựa chọn giao thức có bảo vệ phù hợp, tắt dịch vụ không cần, giới hạn nguồn truy cập, phân quyền tối thiểu, quản lý bí mật, ghi nhật ký và kiểm chứng sau thay đổi. Nội dung áp dụng cho router, switch, firewall, VPN gateway, wireless controller/AP, IDS/IPS appliance, thiết bị DNS/load balancer và cả thiết bị mạng ảo hay hệ thống quản lý trên đám mây.
+**Hardening SNMP and management protocols** means reducing the attack surface of the management plane: selecting protocols with appropriate protections, disabling unneeded services, restricting access sources, enforcing least privilege, managing secrets, logging, and verifying post-change behavior. This applies to routers, switches, firewalls, VPN gateways, wireless controllers/APs, IDS/IPS appliances, DNS/load balancer devices, as well as virtual network appliances and cloud management systems.
 
-Trong module **SECURITY_NETWORK_SECURITY**, hardening management plane hỗ trợ các lớp phòng vệ mạng như phân đoạn, firewall, VPN, kiểm soát kết nối, DNS, giám sát xâm nhập và kiến trúc mạng an toàn. **SNMP** thiên về giám sát/truy vấn hoặc một số tác vụ cấu hình nếu được cấp quyền; **SSH, NETCONF, RESTCONF, HTTPS và API** thường dùng để quản trị tương tác và tự động hóa. Chính sách an toàn phải dựa trên **tài sản, chức năng và khả năng thực tế của từng firmware**, không áp dụng một dòng lệnh cho mọi hãng.
+Within the **SECURITY_NETWORK_SECURITY** module, management-plane hardening supports network defense layers such as segmentation, firewalls, VPNs, connection access control, DNS, intrusion monitoring, and secure network architecture. **SNMP** focuses on monitoring/polling or selected configuration tasks if authorized; **SSH, NETCONF, RESTCONF, HTTPS, and APIs** are commonly used for interactive administration and automation. Security policies must be grounded in **each asset, function, and actual firmware capability**, rather than applying a single command across all vendors.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt SNMPv1, SNMPv2c và SNMPv3; giải thích các chế độ bảo mật của SNMPv3.
-- Xây dựng chính sách SNMP theo nguyên tắc **chỉ đọc, xác thực, mã hóa và giới hạn phạm vi**.
-- Bảo vệ SSH, giao diện web, NETCONF, RESTCONF và dịch vụ AAA của thiết bị mạng.
-- Phân đoạn mạng quản trị, giảm tiếp xúc từ các mạng người dùng/Internet và kiểm soát đường cứu hộ.
-- Thiết kế kế hoạch chuyển đổi từ giao thức yếu, kiểm chứng luồng hợp lệ và luồng bị chặn, có rollback.
-- Giám sát sai lệch cấu hình, mất telemetry, lỗi xác thực và dấu hiệu truy cập quản trị trái phép.
+- Distinguish SNMPv1, SNMPv2c, and SNMPv3; explain SNMPv3 security levels.
+- Build an SNMP policy following **read-only, authenticated, encrypted, and scope-restricted** principles.
+- Protect SSH, web interfaces, NETCONF, RESTCONF, and AAA services on network devices.
+- Segment management networks, minimize exposure from user networks/Internet, and control rescue paths.
+- Design a migration plan away from weak protocols, verifying both allowed and blocked flows with rollback.
+- Monitor configuration drift, lost telemetry, authentication failures, and signs of unauthorized management access.
 
-> **Nguyên tắc chủ đạo:** Một giao thức có hỗ trợ mã hóa vẫn cần được **giới hạn nguồn truy cập, phân quyền, bảo vệ thông tin xác thực, giám sát và cập nhật**. Không có một cài đặt riêng lẻ nào thay thế được toàn bộ các kiểm soát trên.
+> **Core principle:** Even a protocol supporting encryption still requires **source access restrictions, authorization, credential protection, monitoring, and patching**. No single setting replaces all of these controls.
 
-## 2. Nhận diện bề mặt tấn công management plane
+## 2. Identifying the Management Plane Attack Surface
 
-### 2.1. Các giao thức thường gặp
+### 2.1. Common Protocols
 
-| Giao thức/dịch vụ | Mục đích | Rủi ro cần quản lý | Hướng hardening |
+| Protocol/Service | Purpose | Risks to Manage | Hardening Direction |
 | --- | --- | --- | --- |
-| **SNMPv1/v2c** | Giám sát qua community string | Community truyền trong bản tin không mã hóa, dễ bị lộ khi lưu lượng bị quan sát; phân quyền dựa trên community | Ưu tiên ngừng sử dụng và chuyển sang SNMPv3 có bảo vệ |
-| **SNMPv3** | Giám sát qua user/security level, có thể gửi thông báo | Tùy chọn `noAuthNoPriv` hoặc `authNoPriv` chưa đáp ứng yêu cầu bí mật; cấu hình user/view yếu | Ưu tiên `authPriv`, chỉ đọc, giới hạn collector và thuật toán được hỗ trợ an toàn |
-| **Telnet / rlogin / rsh** | Điều khiển terminal cũ | Không bảo vệ đầy đủ mật khẩu/phiên và thiếu cơ chế bảo mật hiện đại | Tắt khi đã có đường thay thế an toàn |
-| **SSHv2** | CLI, truyền file và kênh quản trị an toàn | Cấu hình cipher/KEX yếu, quản lý khóa kém, truy cập từ mọi nơi | Dùng thuật toán được hãng hỗ trợ an toàn, khóa host được kiểm chứng, AAA/RBAC và giới hạn nguồn |
-| **HTTP / HTTPS UI** | Giao diện web quản trị | HTTP rõ, TLS cũ, tài khoản mặc định, session yếu, ứng dụng có lỗ hổng | Tắt HTTP; bảo vệ HTTPS, phiên, MFA/SSO khi được hỗ trợ, giới hạn nguồn |
-| **NETCONF qua SSH** | Quản lý cấu hình dạng YANG/XML, thường dùng TCP/830 | Tài khoản API quyền rộng, thay đổi cấu hình tự động thiếu kiểm soát | SSH tin cậy, phân quyền thao tác, audit, xác nhận thay đổi và rollback |
-| **RESTCONF qua HTTPS** | Quản lý dữ liệu YANG qua HTTP/TLS | Token bị lộ, API quá quyền, endpoint công khai | TLS, token/cert theo danh tính, RBAC, giới hạn nguồn và audit |
-| **Vendor API / controller** | Quản lý mạng tập trung, tự động hóa | Service account dùng chung, token không có hạn, controller quá quyền | Mỗi tác nhân một danh tính, scope tối thiểu, quản lý secrets và log |
-| **Console / OOB / BMC** | Quản trị cứu hộ ngoài đường dữ liệu | Tài khoản dự phòng yếu, đường OOB bị kết nối vào mạng không tin cậy | Vùng quản trị riêng, MFA/jump host, ghi log và kiểm soát truy cập vật lý |
+| **SNMPv1/v2c** | Monitoring via community strings | Community sent in unencrypted packets, easily exposed if traffic is observed; permissions tied to community | Prefer phasing out and migrating to protected SNMPv3 |
+| **SNMPv3** | Monitoring via user/security level, plus notifications | `noAuthNoPriv` or `authNoPriv` fails confidentiality needs; weak user/view setups | Prefer `authPriv`, read-only, restrict collectors, and use securely supported algorithms |
+| **Telnet / rlogin / rsh** | Legacy terminal control | Inadequate protection for passwords/sessions and lacks modern security controls | Disable once a secure alternative exists |
+| **SSHv2** | CLI, file transfer, and secure admin channel | Weak cipher/KEX configs, poor key management, unrestricted access | Use vendor-supported secure algorithms, verified host keys, AAA/RBAC, and source restrictions |
+| **HTTP / HTTPS UI** | Web management interface | Plaintext HTTP, legacy TLS, default accounts, weak sessions, UI vulnerabilities | Disable HTTP; secure HTTPS, sessions, MFA/SSO where supported, restrict sources |
+| **NETCONF over SSH** | YANG/XML configuration management, typically TCP/830 | Broad API accounts, uncontrolled automated config changes | Trusted SSH, operation-level authz, auditing, change confirmation, and rollback |
+| **RESTCONF over HTTPS** | YANG data management over HTTP/TLS | Leaked tokens, over-privileged APIs, public endpoints | TLS, identity-bound tokens/certs, RBAC, source restrictions, and auditing |
+| **Vendor API / controller** | Centralized network management, automation | Shared service accounts, non-expiring tokens, over-privileged controllers | Per-actor identity, least scope, secret management, and logging |
+| **Console / OOB / BMC** | Out-of-band rescue management | Weak backup accounts, OOB connected to untrusted networks | Dedicated management zone, MFA/jump host, logging, and physical access controls |
 
-Port thường gặp: **UDP/161** cho SNMP request/response, **UDP/162** cho SNMP trap/inform, **TCP/22** cho SSH, **TCP/830** cho NETCONF over SSH và **TCP/443** cho HTTPS/RESTCONF. Đây là **port thông dụng**, không phải bằng chứng rằng dịch vụ đang chạy hoặc an toàn; cần kiểm tra cấu hình thực tế của thiết bị, đặc biệt khi hãng cho phép thay đổi port hoặc có proxy/controller trung gian.
+Common ports: **UDP/161** for SNMP request/response, **UDP/162** for SNMP traps/informs, **TCP/22** for SSH, **TCP/830** for NETCONF over SSH, and **TCP/443** for HTTPS/RESTCONF. These are **standard ports**, not proof that a service is running or secure; check actual device configs, especially when vendors allow port changes or use intermediary proxies/controllers.
 
-### 2.2. Mô hình nguồn truy cập hợp lệ
+### 2.2. Valid Access Source Model
 
 ~~~mermaid
 flowchart LR
-    A["Quản trị viên"] -->|"MFA/SSO"| B["Bastion / Jump host"]
-    B -->|"SSH/HTTPS đã kiểm soát"| C["VRF/VLAN quản trị"]
+    A["Administrator"] -->|"MFA/SSO"| B["Bastion / Jump host"]
+    B -->|"Controlled SSH/HTTPS"| C["Management VRF/VLAN"]
     D["Monitoring collector"] -->|"SNMPv3 authPriv"| C
     C --> E["Router / Switch / Firewall / AP"]
     E -->|"SNMPv3 trap/inform"| F["Trap collector"]
-    E -->|"Syslog bảo vệ"| G["SIEM / Log server"]
-    H["Mạng người dùng / Internet"] -.->|"Deny"| C
+    E -->|"Protected syslog"| G["SIEM / Log server"]
+    H["User network / Internet"] -.->|"Deny"| C
 ~~~
 
-Sơ đồ diễn tả **quan hệ chính sách**, không phải đường đi vật lý bắt buộc. Jump host, collector, SIEM và thiết bị có thể ở các mạng khác nhau; mọi đường truyền phải được rà soát theo thực tế. Với hệ thống hỗ trợ out-of-band, đường cứu hộ nên độc lập với data plane nhưng vẫn cần xác thực, phân quyền và audit.
+The diagram depicts **policy relationships**, not mandatory physical paths. Jump hosts, collectors, SIEM, and devices may sit in different networks; every path must be verified in reality. Where out-of-band management is supported, rescue paths should be independent of the data plane yet still enforce authentication, authorization, and auditing.
 
-## 3. SNMP: cơ chế và khác biệt giữa các phiên bản
+## 3. SNMP: Mechanisms and Differences Between Versions
 
-SNMP dùng để truy vấn và nhận các thông số thiết bị thông qua **Management Information Base (MIB)** và **Object Identifier (OID)**. Thành phần **manager/collector** thực hiện GET/GETNEXT/GETBULK để đọc dữ liệu; **agent** trên thiết bị phản hồi. SNMP cũng có **SET** nhằm thay đổi giá trị nếu agent hỗ trợ và danh tính được cấp quyền, nên SNMP là bề mặt có thể phát sinh thay đổi chứ không đơn thuần là telemetry.
+SNMP queries and receives device metrics via a **Management Information Base (MIB)** and **Object Identifiers (OIDs)**. The **manager/collector** issues GET/GETNEXT/GETBULK to read data; the **agent** on the device responds. SNMP also supports **SET** to alter values if the agent supports it and the identity is authorized, making SNMP a potential change surface rather than purely telemetry.
 
-### 3.1. Chọn phiên bản và chế độ bảo mật
+### 3.1. Choosing Version and Security Mode
 
-| Phiên bản/chế độ | Xác thực | Bảo mật nội dung truyền | Khuyến nghị |
+| Version/Mode | Authentication | Payload Confidentiality | Recommendation |
 | --- | --- | --- | --- |
-| SNMPv1 | Community string | Không mã hóa | Loại bỏ khi có thể; chỉ duy trì tạm thời với biện pháp bù trừ được phê duyệt |
-| SNMPv2c | Community string | Không mã hóa | Không phù hợp cho môi trường cần bảo mật metadata và bí mật truy cập |
-| SNMPv3 `noAuthNoPriv` | Không xác thực người dùng bằng mật mã | Không mã hóa | Tránh dùng trong môi trường sản xuất |
-| SNMPv3 `authNoPriv` | Xác thực và kiểm tra toàn vẹn | Không mã hóa nội dung PDU | Chỉ xem xét ngoại lệ có giải trình; không đạt mục tiêu bảo mật nội dung |
-| SNMPv3 `authPriv` | Xác thực + kiểm tra toàn vẹn | Mã hóa nội dung PDU | Lựa chọn ưu tiên khi thiết bị và collector hỗ trợ thuật toán đủ mạnh |
+| SNMPv1 | Community string | Unencrypted | Phase out where possible; retain temporarily only with approved compensating controls |
+| SNMPv2c | Community string | Unencrypted | Unsuitable where metadata and access secrets need protection |
+| SNMPv3 `noAuthNoPriv` | No cryptographic user auth | Unencrypted | Avoid in production environments |
+| SNMPv3 `authNoPriv` | Auth and integrity check | PDU content unencrypted | Consider only under justified exceptions; fails payload confidentiality |
+| SNMPv3 `authPriv` | Auth + integrity check | PDU content encrypted | Preferred choice when devices and collectors support strong algorithms |
 
-SNMPv3 thường triển khai **User-based Security Model (USM)** và phân quyền bằng **View-based Access Control Model (VACM)**. USM xác thực và bảo vệ bản tin; VACM kiểm soát user/group được đọc hoặc thay đổi phần nào của cây OID. Một số triển khai còn có các security model và transport model khác; không nên giả định mọi thiết bị đều hỗ trợ cùng mức chức năng.
+SNMPv3 commonly implements the **User-based Security Model (USM)** and authorization via the **View-based Access Control Model (VACM)**. USM authenticates and protects messages; VACM controls which subtrees of the OID tree a user/group can read or modify. Some deployments support additional security and transport models; never assume every device supports the exact same feature set.
 
-Trong USM, các thuật toán cụ thể phụ thuộc firmware và collector. Ưu tiên thuật toán xác thực hiện đại như **HMAC-SHA-2** và thuật toán mã hóa được nhà sản xuất hỗ trợ an toàn như **AES**, nhưng phải xác minh profile, độ dài khóa, hỗ trợ của cả hai phía và khuyến nghị hãng. Tránh lựa chọn thuật toán đã lỗi thời chỉ vì cấu hình mẫu cũ dùng nó. Không tự suy rằng mọi lệnh gọi `SHA` hoặc `AES` trên các nền tảng có cùng cơ chế và độ mạnh mật mã.
+Within USM, exact algorithms depend on firmware and collector support. Prefer modern authentication algorithms like **HMAC-SHA-2** and securely vendor-supported encryption like **AES**, verifying profiles, key lengths, mutual support, and vendor guidance. Avoid legacy algorithms merely because old sample configs used them. Do not assume every `SHA` or `AES` keyword across platforms shares identical cryptographic strength or mechanics.
 
-**SNMP engine ID** là một phần quan trọng trong cơ chế USM; việc thay engine ID, khôi phục cấu hình hoặc thay thiết bị có thể ảnh hưởng user/key localization và đồng bộ thông tin cần thiết để xử lý thông điệp. Hệ thống SNMPv3 cũng dựa vào thông tin như engine boots/time cho khả năng chống phát lại theo cơ chế giao thức. Sau thay đổi hoặc thay node, cần kiểm chứng polling/trap thực tế chứ không chỉ thấy cấu hình user xuất hiện.
+The **SNMP engine ID** is central to USM; changing the engine ID, restoring configs, or swapping hardware can affect user/key localization and message-processing state. SNMPv3 also relies on values like engine boots/time for protocol replay protection. After changes or node swaps, verify live polling/traps rather than merely checking that the user entry appears in config.
 
-### 3.2. Những loại thông tin SNMP có thể tiết lộ
+### 3.2. Information SNMP Can Expose
 
-- Hostname, tên và phiên bản hệ điều hành, model, serial number, uptime.
-- Danh sách interface, địa chỉ IP, tốc độ, trạng thái, VLAN và đôi khi thông tin định tuyến.
-- CPU, RAM, nhiệt độ, nguồn, lỗi giao diện và các thông số vận hành.
-- Thông tin cấu trúc, module, quản trị và đặc thù nhà sản xuất.
+- Hostname, OS name and version, model, serial number, uptime.
+- Interface lists, IP addresses, link speeds, statuses, VLANs, and sometimes routing data.
+- CPU, RAM, temperature, power, interface errors, and operational metrics.
+- Chassis structure, modules, management details, and vendor specifics.
 
-Ngay cả các thông số **chỉ đọc** cũng có giá trị đối với kẻ tấn công vì phơi lộ cấu trúc và trạng thái mạng. Do đó phải hạn chế OID, collector, đường mạng và quyền truy cập tới dữ liệu giám sát; tránh công khai SNMP ra Internet hoặc mạng người dùng.
+Even **read-only** metrics carry value for attackers by revealing network structure and state. Restrict OIDs, collectors, network paths, and access to monitoring data; never expose SNMP to the Internet or user networks.
 
-## 4. Hardening SNMP theo nhiều lớp
+## 4. Layered SNMP Hardening
 
-### 4.1. Bước 1: kiểm kê và thiết kế chính sách
+### 4.1. Step 1: Inventory and Policy Design
 
-Trước khi thay đổi, liệt kê thiết bị/phiên bản firmware, agent đang bật, SNMP version, community, user/group/view, source ACL, destination trap, collector phụ thuộc, tần suất polling, OID đang sử dụng và các hệ thống tự động hóa có gọi SNMP SET hay không.
+Before changing anything, list devices/firmware versions, active agents, SNMP versions, communities, users/groups/views, source ACLs, trap destinations, dependent collectors, polling intervals, used OIDs, and any automation issuing SNMP SET.
 
-**Đừng xóa community string hoặc tắt SNMPv2c ngay khi chưa xác định phụ thuộc vận hành:** có thể làm mất cảnh báo từ hệ thống giám sát. Trước tiên thiết kế quyền thay thế tương đương hoặc hẹp hơn trên SNMPv3, kiểm chứng cùng collector, rồi loại bỏ đường cũ trong thay đổi được phê duyệt.
+**Do not delete community strings or disable SNMPv2c before mapping operational dependencies:** doing so can blind monitoring alerts. First design equivalent or narrower permissions on SNMPv3, validate with collectors, then retire legacy paths under an approved change.
 
-Chính sách cơ sở nên xác định:
+A baseline policy should define:
 
-1. **Đối tượng được đọc:** phần MIB/OID phục vụ giám sát, không rộng hơn mức cần thiết.
-2. **Người dùng SNMPv3 riêng cho collector**, không dùng chung danh tính với quản trị viên.
-3. **Security level authPriv**, thuật toán và độ dài bí mật được nhà sản xuất và collector hỗ trợ.
-4. **Read-only VACM view**, không cấp write/SET nếu tác vụ không thực sự yêu cầu.
-5. **Source IP/VRF/VLAN cụ thể**, chỉ tới các agent được quản lý, không mở toàn bộ mạng quản trị.
-6. **Quy tắc rotation, thu hồi và kiểm tra bí mật** khi thay collector, đổi người quản lý hoặc nghi ngờ lộ.
-7. **Trap/inform destination được phê duyệt**, cùng cơ chế xác thực, chống mất sự kiện và quy trình test.
+1. **Readable scope:** MIB/OID subset required for monitoring, no broader than necessary.
+2. **Dedicated SNMPv3 user for collectors**, separate from administrator identities.
+3. **Security level `authPriv`**, with algorithms and secret lengths supported by both vendor and collector.
+4. **Read-only VACM view**, granting no write/SET permissions unless genuinely required.
+5. **Specific source IPs/VRFs/VLANs**, targeting only managed agents rather than opening the entire management network.
+6. **Secret rotation, revocation, and audit rules** when swapping collectors, changing personnel, or suspecting exposure.
+7. **Approved trap/inform destinations**, along with authentication, loss-prevention, and testing procedures.
 
-Ví dụ mô tả **ý định chính sách** bằng YAML, không phải cú pháp cấu hình trực tiếp của một hãng:
+Example **policy intent** expressed in YAML (not direct vendor config syntax):
 
 ~~~yaml
 management_policy:
   purpose: read_only_monitoring
-  agent: "192.0.2.10"             # Địa chỉ minh họa
+  agent: "192.0.2.10"             # Illustrative address
   management_vrf: "MGMT"
   collectors:
     - "192.0.2.20"
@@ -112,8 +112,8 @@ management_policy:
   snmp:
     allowed_version: "v3"
     security_level: "authPriv"
-    authentication: "SHA-2 (nếu hai phía hỗ trợ)"
-    privacy: "AES (profile theo vendor)"
+    authentication: "SHA-2 (if supported by both sides)"
+    privacy: "AES (vendor-specific profile)"
     user: "monitoring_ro"
     access: "read-only"
     allowed_mib_view: "monitoring-required-only"
@@ -127,180 +127,180 @@ management_policy:
     review_change_ticket: true
 ~~~
 
-Các địa chỉ trong dải `192.0.2.0/24` là **địa chỉ tài liệu**, cần thay bằng dải quản trị thật khi triển khai. Tên profile SHA-2/AES chỉ thể hiện nguyên tắc: cú pháp, thuật toán và chuẩn mã hóa phải được xác minh theo firmware và khả năng của collector.
+Addresses in `192.0.2.0/24` are **documentation addresses**; replace them with real management ranges during deployment. SHA-2/AES profile labels express policy intent only: syntax, algorithms, and encryption standards must be verified against device firmware and collector capabilities.
 
-### 4.2. Bước 2: giới hạn truy cập agent
+### 4.2. Step 2: Restrict Agent Access
 
-**Bật SNMP trên interface quản trị khi thiết bị hỗ trợ**, dùng VRF/management plane riêng, chính sách firewall/ACL và control-plane protection. Chỉ cho phép đúng IP collector gọi agent; xét riêng cả IPv4 và IPv6 để tránh bỏ sót một giao diện quản trị khác. Tường lửa mạng không thay thế ACL của thiết bị vì lưu lượng nội bộ hoặc thay đổi route có thể đi qua đường khác.
+**Bind SNMP to the management interface where supported**, using a dedicated management VRF/plane, firewall/ACL rules, and control-plane protection. Permit only exact collector IPs to query the agent; check IPv4 and IPv6 separately so no secondary management interface stays open. Network firewalls do not replace device ACLs because internal flows or routing shifts may bypass transit filters.
 
-Ma trận ví dụ:
+Example matrix:
 
-| Nguồn | Đích | Dịch vụ | Kết quả mong đợi |
+| Source | Destination | Service | Expected Result |
 | --- | --- | --- | --- |
-| Collector A/B | IP quản trị của router/switch | UDP/161, SNMPv3 authPriv | **Allow** cho danh tính có quyền chỉ đọc |
-| Thiết bị mạng | Trap collector | UDP/162, SNMPv3 notification được bảo vệ | **Allow** tới đích đã đăng ký |
-| Jump host được phép | IP quản trị thiết bị | TCP/22, TCP/443 khi dùng | **Allow** theo danh tính quản trị |
-| Hệ thống automation được cấp phép | Thiết bị có NETCONF/RESTCONF | TCP/830 hoặc HTTPS theo thiết kế | **Allow** với scope tối thiểu |
-| Mạng người dùng/guest/Internet | IP quản trị hoặc agent SNMP | UDP/161, TCP/22/443/830 | **Deny** |
-| Collector không được đăng ký | IP quản trị thiết bị | UDP/161 | **Deny** và ghi nhận khi phù hợp |
+| Collector A/B | Router/switch management IP | UDP/161, SNMPv3 authPriv | **Allow** for read-only identity |
+| Network device | Trap collector | UDP/162, protected SNMPv3 notification | **Allow** to registered target |
+| Permitted jump host | Device management IP | TCP/22, TCP/443 when used | **Allow** per admin identity |
+| Authorized automation | NETCONF/RESTCONF device | TCP/830 or HTTPS per design | **Allow** with least scope |
+| User/guest/Internet nets | Management IP or SNMP agent | UDP/161, TCP/22/443/830 | **Deny** |
+| Unregistered collector | Device management IP | UDP/161 | **Deny** and log as appropriate |
 
-Luồng trap thường đi **từ agent tới collector** (UDP/162), khác chiều polling SNMP request/response (collector tới agent UDP/161). Với **inform**, agent mong nhận xác nhận theo cơ chế giao thức; kiểm tra chiều phản hồi, NAT, firewall state và thời gian timeout thực tế. Đôi khi collector là một hệ thống tập trung dùng IP ảo hoặc HA; phải ghi cả danh tính và các IP có thể dùng sau failover.
+Trap traffic typically flows **from agent to collector** (UDP/162), opposite to SNMP request/response polling (collector to agent UDP/161). For **informs**, the agent expects acknowledgments per protocol; verify return paths, NAT, firewall state, and actual timeouts. Sometimes collectors sit behind a virtual IP or HA pair; document both identities and potential failover IPs.
 
-Giới hạn tốc độ hoặc control-plane policing có thể giúp giảm ảnh hưởng của yêu cầu dồn dập, nhưng phải **điều chỉnh theo khả năng phần cứng và lưu lượng giám sát hợp lệ** để tránh mất polling/trap. Không áp một ngưỡng cố định lên tất cả thiết bị.
+Rate limiting or control-plane policing mitigates query bursts, but must be **tuned to hardware limits and valid monitoring traffic** to avoid dropping polls/traps. Never apply one fixed threshold across all devices.
 
-### 4.3. Bước 3: hạn chế OID và quyền
+### 4.3. Step 3: Restrict OIDs and Permissions
 
-SNMPv3 hỗ trợ mô hình user/group/view. Cần xây một **read view** đủ cho những OID mà collector sử dụng và một **write view rỗng hoặc không được cấp** nếu chỉ giám sát. Hạn chế vùng dữ liệu nhạy cảm mà collector không cần: một collector đọc nhiệt độ interface không nhất thiết cần truy cập toàn bộ cấu hình hoặc cây OID mở rộng của nhà sản xuất.
+SNMPv3 supports user/group/view models. Build a **read view** covering only OIDs used by collectors and an **empty or unassigned write view** when monitoring only. Restrict sensitive subtrees collectors do not need: a collector polling interface temperatures does not need full running configurations or broad vendor-extension OID trees.
 
-**SNMP GET/GETNEXT/GETBULK** đọc dữ liệu, còn **SET** có thể thay đổi cấu hình hoặc trạng thái tùy MIB/agent. Hãy kiểm tra cả quyền **truy vấn** lẫn việc **thử SET không được phép** trong môi trường kiểm thử được ủy quyền. Một lệnh SET thử trên thiết bị thật có thể gây thay đổi không mong muốn; tránh kiểm thử bằng cách đặt một OID ảnh hưởng hoạt động.
+**SNMP GET/GETNEXT/GETBULK** read data, whereas **SET** can modify configuration or state depending on the MIB/agent. Test both **query permissions** and **unauthorized SET attempts** inside an authorized test environment. A test SET on a live device can trigger unintended changes; never test by writing to an operationally impactful OID.
 
-VACM hoặc vendor ACL có thể áp dụng khác nhau theo SNMPv3 context, security level và MIB subtree. Với hệ thống nhiều tenant/VRF/context, cần kiểm tra user không nhìn thấy dữ liệu ngoài phạm vi của mình.
+VACM or vendor ACLs may apply differently by SNMPv3 context, security level, and MIB subtree. In multi-tenant/VRF/context setups, verify users cannot read data outside their scope.
 
-### 4.4. Bước 4: bảo vệ và xoay vòng bí mật
+### 4.4. Step 4: Protect and Rotate Secrets
 
-SNMPv3 auth/priv credentials là **bí mật vận hành**. Lưu trong secret manager hoặc kho đã kiểm soát, phân quyền service account theo từng collector, tránh xuất hiện trong file cấu hình dùng chung, commit Git, log CI hoặc tham số dòng lệnh dễ lộ qua history/process list. Không chia sẻ một user và cùng bí mật cho toàn bộ môi trường nếu có thể phân tách theo site, vùng hoặc nhóm thiết bị.
+SNMPv3 auth/priv credentials are **operational secrets**. Store them in a secret manager or controlled vault, scope service accounts per collector, and keep them out of shared config files, Git commits, CI logs, or CLI arguments exposed via shell history/process lists. Avoid sharing one user and secret fleet-wide if you can segment by site, zone, or device group.
 
-Vòng đời bí mật gồm: cấp phát an toàn → đưa vào agent/collector → kiểm chứng → định kỳ hoặc theo sự kiện thay đổi → thu hồi bí mật cũ. Rotation SNMPv3 có thể cần tạo **user mới song song** để không gián đoạn giám sát, sau đó đổi collector và loại bỏ user cũ khi đã có bằng chứng hoạt động. Quy trình phải tính tới engine ID, key localization và giới hạn cấu hình của thiết bị.
+Secret lifecycle: secure provisioning → deploy to agent/collector → verify → scheduled or event-driven rotation → revoke old secret. Rotating SNMPv3 may require creating a **parallel new user** to avoid monitoring gaps, switching the collector, then removing the old user once verified. Procedures must account for engine IDs, key localization, and device config limits.
 
-Không đưa community string v2c hoặc auth/priv passphrase thật vào ví dụ hướng dẫn, lệnh chụp màn hình hay báo cáo sự cố.
+Never include real v2c community strings or auth/priv passphrases in guides, terminal screenshots, or incident reports.
 
-### 4.5. Bước 5: hardening trap, inform và collector
+### 4.5. Step 5: Hardening Traps, Informs, and Collectors
 
-Mất trap có thể khiến SOC không nhận cảnh báo interface down, reload hoặc lỗi xác thực. Đảm bảo:
+Dropped traps can blind the SOC to interface-down, reload, or auth-failure alerts. Ensure:
 
-- Trap/inform gửi tới **đúng collector và vùng mạng**; không gửi tới host thử nghiệm còn tồn tại sau nghiệm thu.
-- Dùng thông báo **SNMPv3 được xác thực và bảo vệ** khi thiết bị và collector hỗ trợ; với hệ thống legacy cần đánh giá rủi ro và đường truyền bù trừ.
-- Giám sát tình trạng **truyền nhận, hàng đợi, lỗi phân giải tên, đồng bộ thời gian và bộ đếm thông báo**, không chỉ nhìn dashboard “xanh”.
-- Phân quyền truy cập collector, giữ nhật ký, cập nhật collector và bản MIB parser; không cho mọi người dùng đọc inventory/serial hay dữ liệu topology.
-- Phân biệt **trap** không có cơ chế xác nhận giao thức với **inform** có xác nhận; inform giúp phát hiện lỗi chuyển giao theo cơ chế protocol nhưng vẫn cần giám sát và không bảo đảm tuyệt đối mọi sự kiện đều đến nơi.
+- Traps/informs go to **registered collectors and zones**; remove lingering test targets after acceptance.
+- Use **authenticated, protected SNMPv3 notifications** when both device and collector support them; assess risks and compensating paths for legacy systems.
+- Monitor **delivery health, queues, DNS failures, time sync, and notification counters**, rather than trusting a “green” dashboard alone.
+- Restrict collector access, retain logs, patch collectors and MIB parsers; avoid letting every user read inventory/serials or topology.
+- Distinguish unacknowledged **traps** from acknowledged **informs**; informs detect delivery failures at the protocol layer yet still require monitoring and do not guarantee every event arrives.
 
-Đối với phát hiện và phản ứng sự cố, collector/SIEM cần nhận log lỗi SNMPv3 authentication, nguồn gửi không được phép, thay đổi cấu hình SNMP và lưu lượng polling bất thường.
+For detection and response, collectors/SIEM should ingest SNMPv3 authentication errors, unauthorized source attempts, SNMP config edits, and anomalous polling spikes.
 
-## 5. Hardening SSH và giao diện terminal
+## 5. Hardening SSH and Terminal Interfaces
 
-**SSH v2** là lựa chọn phổ biến cho CLI quản trị. Bật SSH chỉ ở giao diện quản trị, chặn Telnet, rlogin, rsh và các giao thức terminal rõ. Với thiết bị có SSHv1 hoặc SSHv2 cấu hình thuật toán cũ, cập nhật software/firmware hoặc chính sách thuật toán theo khuyến nghị nhà sản xuất.
+**SSHv2** is standard for CLI administration. Enable SSH only on management interfaces and block Telnet, rlogin, rsh, and plaintext terminal protocols. On devices running SSHv1 or SSHv2 with legacy algorithms, upgrade software/firmware or tighten cipher policies per vendor guidance.
 
-### 5.1. Kiểm soát kết nối và thuật toán
+### 5.1. Connection and Algorithm Controls
 
-- Giới hạn nguồn tới **bastion/jump host, quản trị viên hoặc automation** đã được phê duyệt. Không expose SSH của router/firewall lên Internet công khai.
-- Dùng **SSHv2**, ưu tiên key exchange, host key, cipher và MAC hiện đại theo khả năng firmware và chính sách tổ chức; vô hiệu thuật toán lỗi thời khi đã xác minh tương thích.
-- **Kiểm chứng SSH host key** trước khi kết nối lần đầu hoặc sau thay đổi thiết bị. Khi fingerprint đổi ngoài kế hoạch, cần điều tra trước khi chấp nhận.
-- Bật session timeout, giới hạn số lần xác thực, cơ chế bảo vệ login brute-force và audit lệnh/phiên nếu nền tảng hỗ trợ.
-- Dùng **key-based authentication hoặc AAA tập trung** phù hợp thiết bị; mật khẩu cục bộ và tài khoản cứu hộ cần được kiểm soát riêng, không dùng chung.
-- Giới hạn SCP/SFTP, port forwarding, agent forwarding hoặc tính năng tunnel theo nhu cầu và khả năng cấu hình; không giả định mọi firmware hỗ trợ đầy đủ các tùy chọn OpenSSH.
+- Restrict sources to approved **bastions/jump hosts, admins, or automation**. Never expose router/firewall SSH to the public Internet.
+- Use **SSHv2**, preferring modern key exchange, host keys, ciphers, and MACs supported by firmware and policy; disable obsolete algorithms once compatibility is verified.
+- **Verify SSH host keys** on initial connection or after hardware replacements. Investigate unexpected fingerprint changes before accepting.
+- Enable session timeouts, auth-attempt limits, login brute-force protections, and command/session auditing where supported.
+- Use **key-based authentication or centralized AAA** suited to the device; govern local and rescue passwords separately without sharing.
+- Restrict SCP/SFTP, port forwarding, agent forwarding, or tunneling per operational need and config support; never assume every firmware implements full OpenSSH options.
 
-**Lưu ý:** các dòng cấu hình SSH phổ biến của Linux/OpenSSH thường **không thể áp nguyên xi** cho switch/router/NGFW. Hãy dùng cú pháp dành riêng cho model, release và cơ chế quản lý của thiết bị sau khi đọc tài liệu hãng.
+**Note:** typical Linux/OpenSSH settings often **cannot be copied verbatim** to switches/routers/NGFWs. Use syntax tailored to the device's model, release, and management framework after checking vendor docs.
 
-### 5.2. Xác thực tập trung và quyền quản trị
+### 5.2. Centralized Authentication and Admin Privileges
 
-Mô hình thường dùng:
+Common architecture:
 
 ~~~mermaid
 flowchart TD
-    Admin["Quản trị viên"] -->|"MFA và thiết bị tin cậy"| Jump["Bastion"]
-    Jump -->|"SSH/HTTPS theo ACL"| Dev["Thiết bị mạng"]
-    Dev -->|"TACACS+ / RADIUS theo thiết kế"| AAA["AAA Server"]
+    Admin["Administrator"] -->|"MFA and trusted device"| Jump["Bastion"]
+    Jump -->|"SSH/HTTPS per ACL"| Dev["Network Device"]
+    Dev -->|"TACACS+ / RADIUS per design"| AAA["AAA Server"]
     Dev -->|"Audit logs"| SIEM["SIEM"]
-    Dev -.->|"Fallback khẩn cấp có kiểm soát"| Local["Tài khoản local break-glass"]
+    Dev -.->|"Controlled emergency fallback"| Local["Local break-glass account"]
 ~~~
 
-**AAA** gồm Authentication (xác thực), Authorization (cấp quyền) và Accounting (ghi nhận hoạt động). Nơi được hỗ trợ, **TACACS+** thường cung cấp mô hình phân quyền lệnh quản trị chi tiết; **RADIUS** thường dùng cho xác thực truy cập mạng, VPN và một số chức năng quản trị. Việc hỗ trợ cụ thể phụ thuộc hãng/firmware. Không mặc định đường truyền TACACS+/RADIUS truyền thống có cùng mức bảo mật toàn bộ như TLS; tách mạng quản trị và cân nhắc phương án bảo vệ vận chuyển phù hợp (ví dụ RADIUS/TLS khi được cả hai phía hỗ trợ).
+**AAA** covers Authentication, Authorization, and Accounting. Where supported, **TACACS+** typically provides granular admin command authorization; **RADIUS** is common for network access, VPNs, and selected admin functions. Exact support depends on vendor/firmware. Never assume traditional TACACS+/RADIUS traffic provides full TLS-grade protection; isolate on the management network and use transport security (such as RADIUS/TLS when mutually supported).
 
-Phân vai theo trách nhiệm: **monitoring readonly**, **network operator**, **security auditor**, **change administrator**, **emergency administrator**. Tài khoản automation cần quyền thao tác cụ thể, sử dụng secret manager và có thể thu hồi riêng. Tài khoản local break-glass phải được kiểm kê, kiểm soát, giám sát và thử nghiệm định kỳ theo quy trình khẩn cấp; tránh tạo điểm phụ thuộc duy nhất vào AAA khi chính hệ thống AAA đang gặp sự cố.
+Separate roles by responsibility: **monitoring readonly**, **network operator**, **security auditor**, **change administrator**, and **emergency administrator**. Automation accounts need exact action rights, secret-manager backing, and independent revocation. Local break-glass accounts must be inventoried, access-controlled, monitored, and periodically tested per emergency procedures; avoid creating a single dependency on AAA when AAA itself fails.
 
-MFA có thể áp dụng ở **IdP, VPN/ZTNA, bastion hoặc cổng quản trị** tùy nền tảng. Nếu CLI của thiết bị không hỗ trợ MFA trực tiếp, cần làm rõ biện pháp bảo vệ ở từng chặng thay vì khẳng định có MFA end-to-end khi thực tế chỉ kiểm soát bước vào jump host.
+MFA may be enforced at the **IdP, VPN/ZTNA, bastion, or management gateway** depending on platform. If device CLI lacks native MFA, clarify controls at every hop rather than claiming end-to-end MFA when only jump-host entry is gated.
 
-## 6. Hardening web UI, NETCONF, RESTCONF và automation API
+## 6. Hardening Web UIs, NETCONF, RESTCONF, and Automation APIs
 
-### 6.1. HTTPS và giao diện web
+### 6.1. HTTPS and Web Interfaces
 
-Nếu giao diện web không cần thiết cho vận hành, **vô hiệu hóa**. Khi cần dùng, tắt HTTP rõ, chỉ bật HTTPS với TLS và cipher suite được chính sách và firmware hỗ trợ an toàn (thông thường ưu tiên TLS 1.2/1.3 khi nền tảng hỗ trợ), sử dụng chứng thư hợp lệ, hostname chính xác và quy trình gia hạn. Tránh ngoại lệ trình duyệt như bỏ qua cảnh báo chứng thư.
+If the web UI is operationally unnecessary, **disable it**. When needed, disable plaintext HTTP and enable HTTPS only with TLS versions and cipher suites securely supported by policy and firmware (commonly TLS 1.2/1.3 where supported), valid certificates, exact hostnames, and renewal workflows. Avoid browser workarounds like bypassing certificate warnings.
 
-Đồng thời kiểm soát:
+Also enforce:
 
-- Tài khoản mặc định và quyền rộng; triển khai RBAC/SSO/MFA khi có.
-- Thời gian hết hạn phiên, đăng xuất, giới hạn login và bảo vệ khỏi lạm dụng API.
-- Chức năng upload image/config, backup và debug chỉ dành cho vai trò phù hợp.
-- Cập nhật bản vá lỗi web UI; kiểm tra advisory đối với endpoint quản trị.
-- Session/cookie security, chống CSRF và kiểm tra server-side authorization theo khả năng thiết bị; người dùng có thể bấm nút trong UI không đồng nghĩa họ được phép gọi trực tiếp API.
+- Eliminating default accounts and broad privileges; enabling RBAC/SSO/MFA where available.
+- Session expiration, logout, login throttling, and API abuse protections.
+- Restricting image/config uploads, backups, and debug features to appropriate roles.
+- Patching web UI vulnerabilities; tracking advisories targeting management endpoints.
+- Session/cookie flags, anti-CSRF, and server-side authorization per device capability; seeing or hiding UI buttons does not prove backend API enforcement.
 
-Không mở web admin qua NAT public/port-forwarding tới Internet để “tiện hỗ trợ”. Dùng đường truy cập quản trị được phê duyệt, VPN/ZTNA/bastion với quyền tối thiểu.
+Never expose web admin via public NAT/port-forwarding to the Internet for “support convenience”. Use approved management paths (VPN/ZTNA/bastion) with least privilege.
 
-### 6.2. NETCONF, RESTCONF và API
+### 6.2. NETCONF, RESTCONF, and APIs
 
-NETCONF thường chạy qua **SSH** (cổng chuẩn TCP/830); RESTCONF thường chạy qua **HTTPS**. Chỉ bật khi có automation/controller thực sự sử dụng. Cả hai có khả năng đọc và **thay đổi cấu hình**, nên quyền của service account phải giới hạn theo model dữ liệu, thao tác và phạm vi thiết bị nếu hỗ trợ.
+NETCONF commonly runs over **SSH** (standard TCP/830); RESTCONF commonly runs over **HTTPS**. Enable them only when automation/controllers actively use them. Both can read and **modify configurations**, so service-account privileges must be scoped by data model, operation, and target device scope where supported.
 
-Biện pháp quản trị bổ sung:
+Additional management controls:
 
-1. Tách danh tính **read-only discovery** và **configuration change**.
-2. Dùng chứng thư hoặc token/SSH key được quản lý có thời hạn và quy trình rotation; không hard-code vào pipeline.
-3. Bật log API request và kết quả theo cách không làm lộ token, bí mật hoặc payload nhạy cảm.
-4. Hạn chế account/controller theo IP, VRF, device group; đánh giá độ tin cậy của orchestrator vì một token controller bị lộ có thể ảnh hưởng nhiều thiết bị.
-5. Trước thay đổi cấu hình, thực hiện validation, lưu snapshot, review/phê duyệt và xây rollback. Với NETCONF, kiểm tra khả năng lock datastore, validate và commit/confirmed-commit nếu thiết bị hỗ trợ.
-6. Giới hạn tốc độ và khả năng đồng thời để không quá tải control plane; không để vòng tự động hóa cấu hình lặp vô hạn.
-7. Sau thay đổi, kiểm tra trạng thái **operational/running configuration** thật, không chỉ tin phản hồi API “accepted”.
+1. Separate **read-only discovery** identities from **configuration change** identities.
+2. Use managed certificates or short-lived tokens/SSH keys with rotation; never hardcode into pipelines.
+3. Log API requests and outcomes without exposing tokens, secrets, or sensitive payloads.
+4. Restrict accounts/controllers by IP, VRF, and device group; assess orchestrator trust since a compromised controller token can impact many devices.
+5. Before config changes, run validation, capture snapshots, require review/approval, and plan rollbacks. With NETCONF, use datastore locking, validation, and commit/confirmed-commit where supported.
+6. Enforce rate and concurrency limits to avoid overwhelming the control plane; prevent infinite config-automation loops.
+7. Post-change, read back actual **operational/running configuration**, rather than trusting an “accepted” API response alone.
 
-**Một API trả HTTP 200 không bảo đảm thay đổi đã có hiệu lực trên dataplane**: có thể yêu cầu chưa được commit, đợi đồng bộ cluster hoặc cần reload. Các bước readback phải phù hợp ngữ nghĩa giao thức và hãng.
+**An API returning HTTP 200 does not guarantee changes took effect on the dataplane**: a commit, cluster sync, or reload may still be pending. Readback steps must match protocol and vendor semantics.
 
-## 7. Kiến trúc mạng quản trị và nguồn tin cậy
+## 7. Management Network Architecture and Trust Sources
 
-Management plane nên được đặt trong **VRF/VLAN/VPC subnet quản trị** riêng, sử dụng các bộ lọc truy cập đến địa chỉ quản trị của thiết bị. Mức tách biệt phụ thuộc kiến trúc; VRF/VLAN đơn lẻ chỉ giúp phân tách logic, không tự đảm bảo an toàn nếu vẫn có route, shared service hoặc ACL cho phép quá rộng.
+The management plane should reside in a dedicated **management VRF/VLAN/VPC subnet** using access filters to device management IPs. Isolation depth depends on architecture; a VRF/VLAN alone provides logical separation and does not guarantee security if routes, shared services, or ACLs remain overly permissive.
 
-Thiết kế vùng quản trị cần:
+Management-zone design requirements:
 
-| Thành phần | Kiểm soát đề xuất | Cần kiểm chứng |
+| Component | Recommended Control | What to Verify |
 | --- | --- | --- |
-| Management interfaces | Chỉ bind dịch vụ cần thiết trên interface/VRF được phép | Interface khác, IPv6 và public IP không expose dịch vụ |
-| ACL/firewall | Chỉ cho allowlist nguồn, đích, port, danh tính khi nền tảng hỗ trợ | Test dương và test âm ở mỗi tuyến |
-| Bastion/jump host | MFA, phân quyền, hardening OS, cập nhật, ghi phiên nếu phù hợp | Thiết bị chỉ nhận kết nối từ nguồn đã ủy quyền |
-| AAA/IdP | Có HA hoặc phương án cứu hộ; log login và phân quyền | Mất AAA không vô hiệu hóa toàn bộ phương án recovery |
-| Secret manager | Khóa, SNMP user, chứng thư, token được phân quyền và xoay vòng | Không có secrets trong Git, log, file snapshot phổ thông |
-| NTP | Đồng bộ thời gian đáng tin cậy; xác thực khi được hỗ trợ | Thời gian log, token và chứng thư có thể đối chiếu |
-| Syslog/SIEM | Gửi sự kiện qua đường tin cậy, bảo vệ dữ liệu | Có log login, thay đổi cấu hình, thất bại xác thực |
-| Out-of-band | Cô lập khỏi mạng người dùng; vật lý/logic được bảo vệ | Có thể truy cập cứu hộ khi data plane gặp lỗi |
+| Management interfaces | Bind only needed services to permitted interfaces/VRFs | Other interfaces, IPv6, and public IPs expose no services |
+| ACLs/firewalls | Allowlist only valid sources, destinations, ports, identities where supported | Positive and negative tests per path |
+| Bastion/jump host | MFA, authorization, OS hardening, patching, session recording if suitable | Devices accept connections only from authorized sources |
+| AAA/IdP | HA or rescue plans; log logins and authorization | AAA outage does not disable all recovery paths |
+| Secret manager | Scoped, rotated keys, SNMP users, certificates, and tokens | No secrets in Git, logs, or routine snapshots |
+| NTP | Reliable time sync; authenticated where supported | Log, token, and certificate timestamps correlate |
+| Syslog/SIEM | Ship events over trusted, protected paths | Logs capture logins, config edits, auth failures |
+| Out-of-band | Isolated from user networks; physically/logically protected | Rescue access works when data plane fails |
 
-**Control-plane policing** giúp bảo vệ CPU/control plane trước các burst và lưu lượng không hợp lệ; áp dụng cùng ACL. Cần phân biệt luồng quản trị được phép với các giao thức điều khiển thiết yếu như routing, BFD hoặc HA heartbeat để không gây gián đoạn mạng khi cấu hình chính sách.
+**Control-plane policing** protects CPU/control planes from bursts and invalid traffic; apply alongside ACLs. Distinguish permitted management flows from essential control protocols like routing, BFD, or HA heartbeats so policies do not disrupt the network.
 
-Không lấy việc “truy cập từ LAN” làm chứng cứ tin cậy: kẻ tấn công có thể đã chiếm một máy trong LAN hoặc một tài khoản VPN. Nên xác minh **người dùng + thiết bị + tuyến quản trị + quyền thao tác** ở những lớp có thể kiểm soát.
+Never treat “coming from the LAN” as proof of trust: an attacker may compromise a LAN host or VPN account. Verify **user + device + management path + action privilege** across controllable layers.
 
-## 8. Quy trình chuyển đổi từ giao thức yếu sang cấu hình an toàn
+## 8. Process for Migrating from Weak Protocols to Secure Configurations
 
-### 8.1. Các cổng kiểm soát triển khai
+### 8.1. Deployment Control Gates
 
-| Giai đoạn | Công việc | Điều kiện chuyển tiếp |
+| Gate | Activities | Exit Criteria |
 | --- | --- | --- |
-| **G0: Inventory** | Kiểm kê agent, phiên bản, SNMP user/community, SSH/UI, collector, trap, automation, AAA | Biết luồng đang dùng, chủ sở hữu và phiên bản của mỗi thành phần |
-| **G1: Chuẩn bị** | Xác minh firmware hỗ trợ, cặp thuật toán, nguồn quản trị, bí mật mới, cấu hình dự phòng | Có cấu hình, người thực hiện/phê duyệt, cửa sổ thay đổi và rollback |
-| **G2: Song song** | Bật SNMPv3 authPriv read-only, giới hạn source, cấu hình collector mới; kiểm tra SSH/HTTPS | Polling và trap/inform hoạt động, lỗi thấp, log đầy đủ |
-| **G3: Khóa đường cũ** | Chuyển hết collector phụ thuộc rồi tắt v1/v2c, Telnet/HTTP nếu không cần | Không mất giám sát, đường yếu bị chặn từ ngoài phạm vi |
-| **G4: Xác minh** | Kiểm thử dương/âm, quyền đọc/ghi, AAA/failover, dashboard, cảnh báo | Đạt tiêu chí bảo mật và chức năng đã định |
-| **G5: Duy trì** | Ghi baseline, audit, monitor drift, rotation secrets, kiểm soát ngoại lệ | Có owner, lịch review và bằng chứng kiểm tra |
+| **G0: Inventory** | Catalog agents, versions, SNMP users/communities, SSH/UIs, collectors, traps, automation, AAA | Active flows, owners, and versions known per component |
+| **G1: Preparation** | Verify firmware support, algorithm pairs, management sources, new secrets, backup configs | Configs, implementers/approvers, change window, and rollback ready |
+| **G2: Parallel run** | Enable read-only SNMPv3 authPriv, restrict sources, configure new collectors; verify SSH/HTTPS | Polling and traps/informs work, low errors, complete logs |
+| **G3: Cutover/lockdown** | Migrate all dependent collectors then disable v1/v2c, Telnet/HTTP if unneeded | Zero monitoring loss; weak paths blocked externally |
+| **G4: Verification** | Positive/negative tests, read/write rights, AAA/failover, dashboards, alerts | Defined security and functional criteria pass |
+| **G5: Sustain** | Record baseline, audit, monitor drift, rotate secrets, govern exceptions | Owners, review schedules, and test evidence established |
 
-Nếu thiết bị không hỗ trợ SNMPv3 authPriv/cipher an toàn, **không nên giả vờ rằng mạng nội bộ làm SNMPv2c tương đương SNMPv3**. Có thể áp dụng biện pháp bù trừ như mạng quản trị bị cô lập, allowlist hẹp, transport tunnel được thiết kế/phê duyệt, giảm OID/phạm vi, tăng giám sát và lập kế hoạch nâng cấp/thay thiết bị. Ghi nhận rủi ro còn lại và người chấp thuận.
+If a device lacks secure SNMPv3 authPriv/cipher support, **never pretend an internal network makes SNMPv2c equivalent to SNMPv3**. Apply compensating controls such as isolated management networks, tight allowlists, approved transport tunnels, narrowed OID scopes, heightened monitoring, and upgrade/replacement roadmaps. Document residual risk and sign-off.
 
-### 8.2. Kiểm thử có kiểm soát
+### 8.2. Controlled Testing
 
-Không chỉ kiểm tra SNMPv3 trả dữ liệu. Phải xác nhận **chỉ những nguồn/danh tính hợp lệ mới được đọc**, và quyền có thể thực hiện đúng tác vụ. Các kiểm thử âm giúp phát hiện firewall rule hoặc user view quá rộng.
+Do not check only that SNMPv3 returns data. Verify **only authorized sources/identities can read**, and permissions match intended tasks. Negative tests catch overly broad firewall rules or user views.
 
-| Kiểm thử | Kỳ vọng | Nguồn chứng cứ |
+| Test | Expected | Evidence Source |
 | --- | --- | --- |
-| Collector được phép dùng v3 authPriv lấy OID thuộc read view | Thành công | Collector log, SNMP response, device log |
-| Collector hợp lệ lấy OID ngoài view được cấp | Bị từ chối theo cơ chế agent/VACM | Kết quả query, agent policy |
-| Nguồn khác mạng quản trị gọi UDP/161 | Bị chặn | ACL/firewall counters, flow log |
-| SNMPv1/v2c sau khi cutover | Không còn được chấp nhận | Device config + kiểm thử được ủy quyền |
-| User chỉ đọc thử thao tác SET an toàn trong lab | Không có quyền thay đổi | VACM policy/test lab và audit |
-| Quản trị SSH từ jump host đúng quyền | Thành công, ghi log và phiên | AAA, session log, syslog |
-| SSH/HTTPS từ mạng người dùng | Bị chặn | ACL/firewall log |
-| Login sai quyền hoặc token đã thu hồi | Bị từ chối và sinh cảnh báo theo chính sách | AAA/API log |
-| Trap/inform được tạo qua sự kiện thử không phá hoạt động | Đến đúng collector và được phân loại | Collector/SIEM event |
-| Mất AAA/collector hoặc failover theo kịch bản được duyệt | Có lộ trình cứu hộ và cảnh báo giám sát | Biên bản bài test vận hành |
+| Permitted collector polls read-view OIDs via v3 authPriv | Succeeds | Collector logs, SNMP response, device logs |
+| Valid collector queries out-of-view OID | Denied per agent/VACM | Query output, agent policy |
+| Source outside management net calls UDP/161 | Blocked | ACL/firewall counters, flow logs |
+| SNMPv1/v2c post-cutover | No longer accepted | Device config + authorized test |
+| Read-only user attempts safe SET in lab | No write permission | VACM policy/lab test and audit |
+| SSH admin from jump host with valid role | Succeeds, logged and session-tracked | AAA, session logs, syslog |
+| SSH/HTTPS from user network | Blocked | ACL/firewall logs |
+| Unauthorized login or revoked token | Denied and alerted per policy | AAA/API logs |
+| Non-disruptive test trap/inform triggered | Arrives at right collector and categorized | Collector/SIEM event |
+| AAA/collector outage or failover per approved scenario | Rescue path works and alerts fire | Operational drill record |
 
-**Cách kiểm chứng kỹ thuật** nên dựa vào NMS/collector có kết nối được ủy quyền, chức năng SNMP test của hãng, log của agent và công cụ đọc cấu hình. Nếu dùng `snmpget`/`snmpwalk`, tránh truyền passphrase thực qua tham số lệnh dễ lộ; ưu tiên tích hợp secret manager có cơ chế che bí mật. Hạn chế SNMP walk toàn bộ OID tree trên thiết bị chịu tải: có thể làm tăng CPU, lưu lượng quản trị và độ trễ.
+**Technical verification** should rely on authorized NMS/collector connections, vendor SNMP test utilities, agent logs, and config readouts. If using `snmpget`/`snmpwalk`, avoid exposing real passphrases in command-line arguments; integrate secret managers with secret masking. Avoid full OID-tree walks on loaded production gear, as they can spike CPU, management traffic, and latency.
 
-Ví dụ dạng **lệnh kiểm tra quan sát** (không phụ thuộc một nhà sản xuất):
+Illustrative **read-only observational checks** (vendor-neutral):
 
 ~~~text
-# Tên lệnh chính xác cần tra theo NOS/firmware.
+# Check exact command syntax per NOS/firmware.
 show snmp status
 show snmp users
 show snmp groups
@@ -310,122 +310,122 @@ show ssh status
 show logging
 show aaa status
 
-# Đối chiếu bằng collector có xác thực, không nhập secret lên CLI:
-SNMPv3 GET sysUpTime.0 từ collector A -> agent
-SNMPv3 GET theo read view -> agent
+# Verify via authenticated collector without typing secrets on CLI:
+SNMPv3 GET sysUpTime.0 from collector A -> agent
+SNMPv3 GET within read view -> agent
 SNMPv3 unauthorized OID request -> expected deny
-Kiểm tra trap/inform thử trong NMS/SIEM
+Verify test trap/inform arrival in NMS/SIEM
 ~~~
 
-Đây là **pseudo-playbook**: các lệnh có thể không tồn tại trên thiết bị cụ thể. Bản kiểm thử sản xuất phải dựa trên cú pháp và tác động đã được xác minh; phép thử thay đổi dữ liệu nên thực hiện trong lab hoặc môi trường được kiểm soát.
+This is a **pseudo-playbook**: commands may not exist verbatim on a specific device. Production testing must rely on verified syntax and impact; data-modifying tests belong in labs or controlled environments.
 
-### 8.3. Rollback mà vẫn giữ trạng thái bảo vệ
+### 8.3. Rollback While Preserving Protections
 
-Trước thay đổi cần snapshot cấu hình, danh sách phiên đang hoạt động, secret/credential cũ đã lưu trong kho an toàn theo quy trình, trạng thái AAA và phương án OOB. **Rollback** nên ưu tiên đưa về **trạng thái chức năng an toàn đã biết**; không mặc nhiên mở lại Telnet hoặc SNMPv2c ra toàn mạng. Nếu giám sát bị đứt, có thể tạm dừng cutover, chỉnh collector, phục hồi route/ACL được phê duyệt hoặc dùng kênh OOB để cứu hộ.
+Before changes, snapshot configs, active sessions, old vault-stored credentials per process, AAA status, and OOB readiness. **Rollback** should aim for a **known-safe functional state**; never blindly reopen Telnet or SNMPv2c network-wide. If monitoring breaks, pause cutover, adjust collector settings, restore approved routes/ACLs, or use OOB for recovery.
 
-Điều kiện dừng ví dụ:
+Example abort triggers:
 
-- Collector chính và dự phòng không lấy được dữ liệu thiết yếu sau thay đổi.
-- Trap/inform ngừng đến collector và không có nguồn cảnh báo thay thế.
-- SSH/AAA hoặc OOB không truy cập được theo phương án cứu hộ.
-- CPU/control plane hoặc packet loss vượt ngưỡng an toàn đã thống nhất.
-- Xuất hiện truy cập quản trị trái phép hoặc thông tin xác thực bị lộ.
+- Both primary and backup collectors fail to fetch essential metrics post-change.
+- Traps/informs stop reaching collectors with no alternate alerting path.
+- SSH/AAA or OOB becomes unreachable per rescue procedures.
+- Control-plane CPU or packet loss exceeds agreed safety thresholds.
+- Unauthorized management access or credential exposure occurs.
 
-Ngưỡng và khoảng quan sát phải được đặt theo thiết bị, tải và mục tiêu vận hành, không dùng một con số chung cho mọi hạ tầng.
+Thresholds and observation windows must fit the specific device, load, and operational goals rather than using one universal number.
 
-## 9. Tình huống thực hành: chuyển SNMPv2c sang SNMPv3
+## 9. Practical Scenario: Migrating SNMPv2c to SNMPv3
 
-**Bối cảnh.** Một doanh nghiệp có 40 switch access được giám sát bằng SNMPv2c từ hai NMS collector. SNMP agent đang lắng nghe trên cả management VLAN và interface định tuyến phía người dùng. Nhóm an ninh phát hiện một số đường vào UDP/161 từ vùng user.
+**Context.** An enterprise has 40 access switches monitored via SNMPv2c from two NMS collectors. The SNMP agent listens on both the management VLAN and user-facing routed interfaces. Security discovers UDP/161 reachability from user zones.
 
-**Mục tiêu.** Chuyển sang SNMPv3 authPriv chỉ đọc, chỉ cho collector hợp lệ truy vấn qua management VRF, vẫn duy trì cảnh báo interface down và kiểm soát truy cập CLI.
+**Objective.** Migrate to read-only SNMPv3 authPriv, allow queries only from valid collectors over the management VRF, preserve interface-down alerts, and lock down CLI access.
 
-**Bước 1 — Kiểm kê.** Thu model/firmware và khả năng hỗ trợ SNMPv3 của 40 switch, cộng community đang sử dụng, OID NMS cần, trap/inform, các site phụ thuộc và phiên bản collector. Kiểm tra liệu có hệ thống cũ nào đang dùng community đó.
+**Step 1 — Inventory.** Collect models/firmware and SNMPv3 support across the 40 switches, active communities, required NMS OIDs, traps/informs, dependent sites, and collector versions. Check whether any legacy tools still rely on that community.
 
-**Bước 2 — Chuẩn bị lab.** Dùng thiết bị/model phù hợp để thử thuật toán hỗ trợ và read view tối thiểu. Xác định authentication/priv profile, user read-only và bản kế hoạch rotation không làm lộ secret.
+**Step 2 — Lab prep.** Use matching hardware/models to test supported algorithms and minimal read views. Define auth/priv profiles, read-only user, and secret rotation without exposing credentials.
 
-**Bước 3 — Pilot ít thiết bị.** Bật SNMPv3 authPriv trên một nhóm switch thử nghiệm, giới hạn nguồn vào collector A/B, kiểm tra CPU và OID. Đọc dữ liệu trên NMS, kiểm tra trap/inform tới đích và thử truy cập từ nguồn không được cho phép.
+**Step 3 — Small pilot.** Enable SNMPv3 authPriv on a pilot switch group, restrict sources to collectors A/B, and check CPU and OIDs. Verify NMS graphs, trap/inform delivery, and denials from unauthorized sources.
 
-**Bước 4 — Chuyển từng nhóm.** Đưa collector dùng v3, so biểu đồ và cảnh báo trong một cửa sổ giám sát; khi v3 ổn định, loại bỏ v2c/community trên nhóm đó. Ghi lại trạng thái thực tế và ticket cho từng switch.
+**Step 4 — Batch migration.** Switch collectors to v3, compare graphs and alerts during an observation window; once v3 stabilizes, remove v2c/communities on that batch. Record actual status and tickets per switch.
 
-**Bước 5 — Bảo vệ SSH/UI.** Chỉ mở SSH/HTTPS nếu cần, từ jump host; tắt Telnet/HTTP; kiểm tra AAA, tài khoản cứu hộ và log login. Đừng tự cắt đường quản trị duy nhất khi chưa có OOB hoặc khả năng hồi phục tương đương.
+**Step 5 — Secure SSH/UI.** Enable SSH/HTTPS only if needed from the jump host; disable Telnet/HTTP; verify AAA, rescue accounts, and login logs. Never sever the sole management path before confirming OOB or equivalent recovery.
 
-**Bước 6 — Nghiệm thu.** Đối chiếu trên toàn bộ 40 thiết bị: mức độ bao phủ, sự kiện từ cả collector, cảnh báo interface, không còn v2c/Telnet, SNMPv3 read view đúng và ACL chặn vùng người dùng. Xử lý ngoại lệ cho thiết bị legacy bằng rủi ro được ghi nhận.
+**Step 6 — Acceptance.** Verify across all 40 devices: coverage, events from both collectors, interface alerts, zero remaining v2c/Telnet, accurate SNMPv3 read views, and ACLs blocking user zones. Track exceptions on legacy devices with documented risk acceptance.
 
-Một ví dụ nhật ký nghiệm thu:
+Example acceptance log:
 
 ~~~text
 Change ID: CHG-SNMP-EXAMPLE
-Thiết bị: SW-ACCESS-17
-Firmware/NOS: đã xác minh trước thay đổi
-Source được phép: collector-a, collector-b trong MGMT VRF
+Device: SW-ACCESS-17
+Firmware/NOS: verified pre-change
+Permitted sources: collector-a, collector-b in MGMT VRF
 SNMP: v3 authPriv, read-only view; v2c disabled
-SSH: chỉ từ jump host; Telnet disabled
-Positive test: collector đọc interface counters thành công
-Negative test: user VLAN -> UDP/161 bị từ chối
-Trap/inform test: sự kiện thử hiển thị trên collector
-Audit: SSH login, lỗi SNMP authentication có log
-Rollback: cấu hình quản trị đã kiểm chứng, có OOB
-Kết luận: PASS hoặc NEEDS_FOLLOW_UP, kèm evidence ID
+SSH: jump host only; Telnet disabled
+Positive test: collector reads interface counters cleanly
+Negative test: user VLAN -> UDP/161 denied
+Trap/inform test: test event visible on collector
+Audit: SSH logins and SNMP auth failures logged
+Rollback: management config verified, OOB available
+Outcome: PASS or NEEDS_FOLLOW_UP, with evidence ID
 ~~~
 
-Nếu một NMS vẫn cần SNMPv2c cho vài OID đặc thù, cần làm rõ OID và khả năng hỗ trợ SNMPv3 trước khi xét ngoại lệ. Không mặc nhiên giữ nguyên community string trên toàn bộ 40 switch vì một thiết bị chưa chuyển được.
+If an NMS still needs SNMPv2c for a few specialized OIDs, clarify exact OIDs and SNMPv3 support before considering an exception. Never leave community strings enabled across all 40 switches just because one device cannot migrate yet.
 
-## 10. Giám sát liên tục và quản lý sai lệch
+## 10. Continuous Monitoring and Drift Management
 
-Hardening chỉ bền vững khi được đưa vào **baseline và kiểm soát thay đổi**. Nên có bản cấu hình chuẩn theo loại thiết bị, vai trò và firmware; đối chiếu định kỳ với trạng thái đang chạy và nguồn inventory đã xác minh.
+Hardening endures only when embedded in **baselines and change control**. Maintain baseline configs by device type, role, and firmware; compare periodically against running state and verified inventory.
 
-| Dấu hiệu theo dõi | Ý nghĩa | Phản ứng gợi ý |
+| Monitored Signal | Meaning | Suggested Response |
 | --- | --- | --- |
-| SNMPv2c/community tái xuất hiện | Config drift hoặc cấu hình bị khôi phục sai | Kiểm tra change ticket, owner, phiên bản và nguyên nhân |
-| Authentication failures trên SNMPv3/SSH/API tăng | Sai secret, hệ thống mới chưa đăng ký hoặc truy cập trái phép | Đối chiếu nguồn, thời gian, kiểm tra credential và SOC |
-| Collector bị mất polling nhiều thiết bị | Sự cố mạng quản trị, AAA/cipher mismatch hoặc collector lỗi | Kiểm tra khả năng kết nối, thay đổi gần nhất và OOB |
-| Trap/inform không xuất hiện | Đường UDP/162, user profile, engine context hoặc collector gặp lỗi | Kiểm tra thông báo thử, log và chính sách chiều trả lời |
-| Web/SSH admin mới được bật | Tăng bề mặt tấn công quản trị | Xác minh nhu cầu, ACL, TLS/host key, role và thời hạn ngoại lệ |
-| Service account gọi NETCONF/RESTCONF ngoài lịch | Automation thay đổi hành vi hoặc lộ token | Kiểm tra pipeline, token usage, audit và scope |
-| Các thiết bị có firmware quá cũ | Không hỗ trợ cipher/giao thức mới hoặc có advisory | Đánh giá nâng cấp, biện pháp bù trừ, chủ sở hữu và lộ trình |
+| SNMPv2c/community reappears | Config drift or flawed config restore | Check change ticket, owner, version, and root cause |
+| Spike in SNMPv3/SSH/API auth failures | Wrong secret, unregistered tool, or unauthorized probing | Check source, timing, credentials, and notify SOC |
+| Collector loses polling on many devices | Management network issue, AAA/cipher mismatch, or collector fault | Check connectivity, recent changes, and OOB |
+| Traps/informs stop arriving | UDP/162 path, user profile, engine context, or collector error | Test notifications, inspect logs, and check return policy |
+| New web/SSH admin enabled | Expanded management attack surface | Verify business need, ACLs, TLS/host keys, roles, and exception expiry |
+| Service account calls NETCONF/RESTCONF off-schedule | Changed automation behavior or leaked token | Inspect pipelines, token usage, audits, and scope |
+| Devices with obsolete firmware | Missing modern ciphers/protocols or active advisories | Assess upgrades, compensating controls, owners, and roadmaps |
 
-Các chỉ số quản trị có thể gồm: **tỷ lệ thiết bị dùng SNMPv3 authPriv**, **tỷ lệ vô hiệu v1/v2c**, **tỷ lệ giao thức quản trị chỉ mở trong mgmt VRF**, **độ phủ xác thực đa yếu tố ở đường quản trị**, **tỷ lệ tài khoản được phân quyền đúng**, **số ngoại lệ quá hạn**, và **thời gian phát hiện config drift**.
+Governance metrics can include: **percentage of devices on SNMPv3 authPriv**, **percentage with v1/v2c disabled**, **percentage with management protocols restricted to mgmt VRF**, **MFA coverage across management paths**, **percentage of properly scoped accounts**, **overdue exceptions**, and **time to detect config drift**.
 
-Mẫu số của mỗi chỉ số phải đến từ **inventory đã xác minh**, bao gồm thiết bị ngắt kết nối, node HA, thiết bị ảo và thiết bị legacy chưa hỗ trợ. Nếu chỉ tính các thiết bị NMS đang polling thành công, dashboard có thể trông đạt 100% dù vẫn còn thiết bị bỏ quên.
+Denominators for every metric must come from **verified inventory**, including offline devices, HA nodes, virtual appliances, and unsupported legacy hardware. Counting only devices currently answering NMS polling can make dashboards look 100% compliant while leaving forgotten devices exposed.
 
-## 11. Sai lầm phổ biến và cách tránh
+## 11. Common Mistakes and How to Avoid Them
 
-1. **Cho phép SNMPv3 nhưng để `noAuthNoPriv`:** giao thức “v3” không tự chứng minh đủ an toàn. Xác nhận security level và thuật toán thực tế trên cả agent lẫn collector.
-2. **Dùng `authNoPriv` cho dữ liệu quản trị nhạy cảm:** thông điệp được xác thực nhưng nội dung không được mã hóa. Ưu tiên `authPriv` theo chính sách.
-3. **Chỉ tắt v2c trên một interface:** IPv6, loopback, VLAN khác hoặc NAT có thể vẫn expose agent. Kiểm tra mọi giao diện và đường đi.
-4. **SNMPv3 user có write view rộng:** người giám sát bị cấp khả năng thay đổi cấu hình. Áp dụng VACM và quyền chỉ đọc rõ ràng.
-5. **Tắt Telnet/v2c trước khi chuẩn bị đường thay thế:** có thể làm mất giám sát hoặc khóa quản trị. Cutover có pilot, OOB, test và rollback.
-6. **Dùng chung secret hoặc bỏ secret trong script/Git:** một điểm lộ ảnh hưởng toàn mạng. Quản lý bí mật theo vòng đời, phân tách vai trò và xoay vòng có kiểm soát.
-7. **Tin rằng VPN hoặc VLAN quản trị đủ an toàn:** thiết bị/tài khoản trong VLAN hoặc VPN vẫn có thể bị chiếm quyền. Thêm danh tính, quyền tối thiểu và audit.
-8. **Lẫn lộn telemetry với cấu hình:** SNMP view, NETCONF và API có thể có tác vụ ghi. Giới hạn thao tác và xác minh kết quả thực.
-9. **Chỉ kiểm thử kết nối thành công:** cần kiểm thử đường phải bị chặn, user sai quyền, phương án failover và log.
-10. **Bỏ qua firmware và phiên bản collector:** một phía không hỗ trợ thuật toán có thể gây gián đoạn hoặc ép dùng cấu hình yếu. Lập ma trận tương thích và kế hoạch nâng cấp.
+1. **Enabling SNMPv3 with `noAuthNoPriv`:** “v3” alone does not guarantee security. Verify actual security levels and algorithms on both agents and collectors.
+2. **Using `authNoPriv` for sensitive management data:** messages are authenticated but payloads stay unencrypted. Prefer `authPriv` per policy.
+3. **Disabling v2c on only one interface:** IPv6, loopbacks, other VLANs, or NAT may still expose the agent. Check every interface and path.
+4. **Granting SNMPv3 users broad write views:** monitors gain config-editing powers. Enforce VACM and explicit read-only permissions.
+5. **Disabling Telnet/v2c before alternatives are ready:** risks losing monitoring or management lockout. Cut over with pilots, OOB, tests, and rollbacks.
+6. **Sharing secrets or leaving them in scripts/Git:** a single leak compromises the network. Manage secrets across lifecycles with role separation and controlled rotation.
+7. **Trusting a VPN or management VLAN alone:** compromised LAN hosts or VPN sessions remain threats. Add identity, least privilege, and auditing.
+8. **Confusing telemetry with configuration:** SNMP views, NETCONF, and APIs may support writes. Restrict actions and verify real outcomes.
+9. **Testing only positive connectivity:** also test blocked paths, wrong-privilege users, failovers, and logging.
+10. **Ignoring firmware and collector versions:** algorithm mismatches cause outages or force weak downgrades. Build compatibility matrices and upgrade plans.
 
-## 12. Checklist triển khai và tự kiểm tra
+## 12. Deployment Checklist and Self-Check
 
-| Câu hỏi kiểm chứng | Có / Chưa / Không áp dụng |
+| Verification Question | Yes / No / N/A |
 | --- | --- |
-| Đã kiểm kê toàn bộ thiết bị, agent SNMP, collector, controller và đường quản trị? | |
-| Đã xác minh khả năng SNMPv3 authPriv, thuật toán và phiên bản firmware của từng nhóm? | |
-| Đã vô hiệu hoặc ghi ngoại lệ có thời hạn cho SNMPv1/v2c, Telnet và HTTP? | |
-| Đã đặt user/group/view chỉ đọc; quyền SET không được cấp khi không cần? | |
-| Đã giới hạn SNMP/SSH/HTTPS/API tới đúng IP, VRF/VLAN, danh tính và vai trò? | |
-| Đã bảo vệ SNMP credentials, SSH keys, API tokens và chứng thư, có kế hoạch rotation? | |
-| Đã có AAA/MFA theo đường quản trị, OOB cứu hộ và audit? | |
-| Đã bảo vệ collector/trap, syslog, NTP và xác minh notification hoạt động? | |
-| Đã kiểm thử dương, kiểm thử âm, tình huống mất AAA/NMS và rollback? | |
-| Đã lưu chứng cứ, owner, change ticket, baseline và lịch kiểm tra drift? | |
+| Inventoried all devices, SNMP agents, collectors, controllers, and management paths? | |
+| Verified SNMPv3 authPriv support, algorithms, and firmware versions per group? | |
+| Disabled or placed time-bound exceptions on SNMPv1/v2c, Telnet, and HTTP? | |
+| Configured read-only users/groups/views with SET disabled unless needed? | |
+| Restricted SNMP/SSH/HTTPS/API to exact IPs, VRFs/VLANs, identities, and roles? | |
+| Protected SNMP credentials, SSH keys, API tokens, and certs with rotation plans? | |
+| Configured AAA/MFA on management paths, OOB rescue, and auditing? | |
+| Secured trap collectors, syslog, NTP, and verified notifications arrive? | |
+| Executed positive tests, negative tests, AAA/NMS outage tests, and rollbacks? | |
+| Recorded evidence, owners, change tickets, baselines, and drift check schedules? | |
 
-### Câu hỏi luyện tập
+## Practice Questions
 
-1. Vì sao SNMPv3 dùng `authNoPriv` vẫn chưa đáp ứng đầy đủ yêu cầu bảo vệ thông tin quản trị trên đường truyền?
-2. Một thiết bị chỉ cho SNMPv3 GET từ collector nhưng vẫn cấp write view. Điều gì cần thay đổi và vì sao?
-3. Trong môi trường có hai NMS collector, cần xác minh gì trước khi vô hiệu SNMPv2c?
-4. Vì sao một router bị giới hạn SSH vào management VLAN vẫn cần ACL nguồn, AAA và log?
-5. Điểm khác nhau giữa SNMP trap và inform là gì, và ảnh hưởng tới kiểm chứng cảnh báo ra sao?
-6. Khi một thiết bị legacy không hỗ trợ SNMPv3 authPriv phù hợp, nên tổ chức biện pháp bù trừ và quản lý ngoại lệ thế nào?
-7. Vì sao HTTP 200 từ RESTCONF/API không đủ chứng minh cấu hình đã áp dụng chính xác?
+1. Why does SNMPv3 `authNoPriv` still fall short for protecting management traffic in transit?
+2. A device permits SNMPv3 GET from a collector yet still assigns a write view. What should change and why?
+3. In an environment with two NMS collectors, what must be verified before disabling SNMPv2c?
+4. Why does a router restricting SSH to the management VLAN still need source ACLs, AAA, and logging?
+5. What is the difference between an SNMP trap and an inform, and how does that affect alert verification?
+6. When a legacy device cannot support proper SNMPv3 authPriv, how should compensating controls and exceptions be managed?
+7. Why is an HTTP 200 response from RESTCONF/API insufficient proof that a configuration took effect accurately?
 
-**Gợi ý trả lời:** (1) `authNoPriv` có xác thực/toàn vẹn nhưng không mã hóa PDU. (2) Gỡ quyền ghi/SET và kiểm tra view trên các context; chỉ giám sát cần read-only. (3) OID, user/profile, trap/inform, dashboard, luồng từ cả collector, điều kiện rollback. (4) VLAN có thể bị truy cập qua route hoặc host bị chiếm; quyền và audit bảo vệ thêm các lớp. (5) Inform có cơ chế xác nhận, trap không có; vẫn cần kiểm tra việc đến nơi và độ đầy đủ sự kiện. (6) Cô lập mạng quản trị, giới hạn nguồn, theo dõi, chấp thuận rủi ro và lộ trình thay thế/nâng cấp. (7) Còn có thể cần commit, đồng bộ cluster hoặc readback trạng thái thực.
+**Answer hints:** (1) `authNoPriv` provides auth/integrity without encrypting PDUs. (2) Remove write/SET rights and check views across contexts; monitoring requires read-only only. (3) OIDs, users/profiles, traps/informs, dashboards, flows from both collectors, and rollback criteria. (4) VLANs can still be reached via routing or compromised hosts; authorization and audit add defense layers. (5) Informs have acknowledgments while traps do not; still verify delivery and event completeness. (6) Isolate management net, restrict sources, monitor, formally accept risk, and track upgrade/replacement roadmaps. (7) A commit, cluster sync, or live-state readback may still be required.
 
-**Ghi nhớ:** Hardening SNMP và giao thức quản trị là tổ hợp **giao thức an toàn + quyền tối thiểu + phân đoạn mạng quản trị + bảo vệ bí mật + nhật ký + kiểm chứng liên tục**. Với SNMP, ưu tiên **SNMPv3 authPriv và read-only VACM**; với các giao diện thay đổi cấu hình, kiểm soát chặt **danh tính, thao tác, đường truy cập và vòng đời thay đổi**. Luôn kiểm chứng khả năng giám sát và phục hồi trước khi đóng một đường quản trị cũ.
+**Key takeaway:** Hardening SNMP and management protocols combines **secure protocols + least privilege + management network segmentation + secret protection + logging + continuous verification**. For SNMP, prioritize **SNMPv3 authPriv and read-only VACM**; for config-modifying interfaces, strictly govern **identities, operations, access paths, and change lifecycles**. Always verify monitoring and recovery paths before closing legacy management channels.

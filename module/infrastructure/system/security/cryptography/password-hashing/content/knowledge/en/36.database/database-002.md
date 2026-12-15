@@ -1,134 +1,134 @@
-# Column type và độ dài: thiết kế cột database để lưu password verifier an toàn
+# Column Type and Length: Designing Database Columns to Store Password Verifiers Safely
 
-Khi thiết kế bảng tài khoản, một lựa chọn tưởng như nhỏ — `password_hash VARCHAR(60)` hay `password_hash TEXT` — có thể quyết định việc hệ thống **có xác minh được mật khẩu sau khi nâng cấp thuật toán hay không**. Một cột được tạo từ thời bcrypt có thể chỉ đủ chỗ cho chuỗi hash dài 60 ký tự, nhưng sau khi chuyển sang Argon2id, bản ghi mới thường dài hơn. Nếu driver, ORM, migration hoặc database cắt chuỗi, người dùng có thể không đăng nhập được; nếu ứng dụng lặng lẽ thử lại bằng thuật toán yếu, lỗi dữ liệu có thể trở thành lỗi bảo mật.
+When designing an account table, a seemingly minor choice—`password_hash VARCHAR(60)` or `password_hash TEXT`—can determine whether the system **can verify passwords after an algorithm upgrade**. A column created in the bcrypt era might only have room for a 60-character hash string, whereas after migrating to Argon2id, new records are typically longer. If the driver, ORM, migration, or database truncates the string, users may be unable to log in; if the application silently retries with a weak algorithm, a data bug can become a security vulnerability.
 
-Trong hệ thống password hashing, thứ lưu ở CSDL nên là **password verifier**: kết quả của thuật toán chuyên dụng như **Argon2id, bcrypt, scrypt hoặc PBKDF2**, cùng salt, chi phí tính toán và metadata cần thiết. Đây **không phải mật khẩu bản rõ**, cũng không phải ciphertext có thể giải mã để lấy lại mật khẩu. Các lớp **rate limiting, MFA, bảo vệ luồng reset và kiểm soát phiên** vẫn cần thiết dù thiết kế cột đã đúng.
+In a password hashing system, what belongs in the database is a **password verifier**: the output of a dedicated algorithm such as **Argon2id, bcrypt, scrypt, or PBKDF2**, along with its salt, computational cost, and required metadata. This is **not a plaintext password**, nor is it ciphertext that can be decrypted to recover the password. Layers of **rate limiting, MFA, reset flow protection, and session control** remain necessary even after the column design is right.
 
-Bài **“Column type và độ dài”** thuộc chương **Database** tập trung vào cách chọn kiểu dữ liệu, giới hạn kích thước, collation, encoding, ràng buộc, index và migration schema để lưu verifier lâu dài. Mục tiêu là vừa **không làm hỏng hash**, vừa **không cho dữ liệu sai hoặc tham số độc hại tiêu tốn CPU/RAM vô hạn**, đồng thời giữ khả năng nâng cấp work factor và thuật toán.
+The article **"Column Type and Length"** in the **Database** chapter focuses on choosing data types, size limits, collations, encodings, constraints, indexes, and schema migrations to store verifiers reliably over the long term. The goal is both **not corrupting hashes** and **preventing malformed data or malicious parameters from consuming unbounded CPU/RAM**, while preserving the ability to upgrade work factors and algorithms.
 
-## 1. Chính xác thì cột phải lưu gì?
+## 1. What Exactly Must the Column Store?
 
-Trước khi chọn `VARCHAR` hay `TEXT`, cần xác định **hợp đồng dữ liệu** giữa thư viện hash và tầng database.
+Before picking `VARCHAR` or `TEXT`, define the **data contract** between the hashing library and the database layer.
 
-| Dữ liệu | Có nên lưu trong cột verifier? | Vì sao |
+| Data | Should It Be Stored in the Verifier Column? | Why |
 | --- | --- | --- |
-| Mật khẩu người dùng bản rõ | **Không** | Có thể bị đọc trực tiếp khi lộ CSDL/backup |
-| SHA-256 trực tiếp của mật khẩu | **Không cho thiết kế mới** | Quá nhanh cho dò đoán ngoại tuyến, không phải password KDF thích hợp |
-| Chỉ digest Argon2id không có salt/cost | **Không nên** | Khó hoặc không thể verify/nâng cấp nếu metadata bị thiếu |
-| Encoded verifier Argon2id kiểu PHC | **Có, thường ưu tiên** | Tự mô tả thuật toán, salt, chi phí và digest |
-| Encoded verifier bcrypt | **Có nếu hỗ trợ bcrypt** | Format thường chứa variant, cost, salt và kết quả |
-| Record scrypt/PBKDF2 có version, salt, cost và digest | **Có** | Cần định dạng rõ vì API thấp cấp không tự cung cấp format chung |
-| Pepper hoặc khóa HMAC bí mật | **Không lưu cạnh verifier** | Pepper phải tách khỏi CSDL, được quản lý trong secret manager/HSM |
-| Mã MFA, reset token, refresh token | **Không nhét vào cột verifier** | Những bí mật này có mục đích và vòng đời độc lập |
+| Plaintext user password | **No** | Can be read directly if the DB/backup is exposed |
+| Direct SHA-256 of password | **No for new designs** | Too fast for offline guessing, not an appropriate password KDF |
+| Argon2id digest only without salt/cost | **Not recommended** | Difficult or impossible to verify/upgrade if metadata is missing |
+| PHC-style encoded Argon2id verifier | **Yes, usually preferred** | Self-describes algorithm, salt, cost, and digest |
+| Encoded bcrypt verifier | **Yes if supporting bcrypt** | Format typically contains variant, cost, salt, and result |
+| Versioned scrypt/PBKDF2 record with salt, cost, and digest | **Yes** | Needs an explicit format since low-level APIs do not provide a universal string format |
+| Pepper or secret HMAC key | **Do not store next to verifier** | Pepper must be separated from the DB and managed in a secret manager/HSM |
+| MFA codes, reset tokens, refresh tokens | **Do not cram into verifier column** | These secrets have independent purposes and lifecycles |
 
-Một **encoded verifier** là chuỗi có thể đọc bởi thư viện hoặc wrapper được phê duyệt; ứng dụng đưa chuỗi đó vào hàm `verify(stored, candidate)`. **Không so mật khẩu ứng viên với nội dung cột bằng SQL**, không tạo lại một hash với salt mới rồi dùng `=` để so.
+An **encoded verifier** is a string readable by an approved library or wrapper; the application passes that string into `verify(stored, candidate)`. **Do not compare candidate passwords against the column via SQL**, and do not recompute a hash with a new salt and compare with `=`.
 
-### Một cột tự mô tả hay nhiều cột metadata?
+### One Self-Describing Column or Multiple Metadata Columns?
 
-Có hai hướng hợp lệ:
+There are two valid approaches:
 
-- **Một cột encoded verifier**: nhận toàn bộ chuỗi PHC hoặc format được chuẩn hóa của thư viện; đây thường là cách dễ dùng với API cấp cao và thuận lợi khi rehash.
-- **Nhiều cột có version rõ ràng**: lưu `algorithm`, `salt`, `cost`, `digest`, `encoding_version` riêng, nếu hệ thống dùng primitive cấp thấp hoặc có ràng buộc tích hợp. Phải bảo đảm cập nhật nguyên tử và không trộn metadata của hai lần hash.
+- **One encoded verifier column**: stores the entire PHC string or library-standardized format; usually easiest with high-level APIs and convenient during rehash.
+- **Multiple explicitly versioned columns**: store `algorithm`, `salt`, `cost`, `digest`, `encoding_version` separately if the system uses low-level primitives or integration constraints. Atomic updates must be guaranteed so metadata from two different hashes are never mixed.
 
-Với hệ thống mới dùng Argon2id, **ưu tiên một encoded verifier tự mô tả**, kết hợp trường `credential_version` để quản lý cập nhật cạnh tranh. Với dữ liệu legacy hỗn hợp, có thể cần thêm `scheme` hoặc bản ghi version riêng để định tuyến hàm xác minh.
+For new systems using Argon2id, **prefer a single self-describing encoded verifier**, paired with a `credential_version` field to manage concurrent updates. With mixed legacy data, an additional `scheme` or dedicated version field may be needed to route the verification function.
 
-## 2. Độ dài từng loại password verifier
+## 2. Lengths of Different Password Verifier Types
 
-Không có một độ dài cố định cho mọi thuật toán.
+There is no single fixed length across all algorithms.
 
-| Thuật toán/format | Kích thước thường gặp | Vì sao có thể thay đổi? |
+| Algorithm/Format | Common Size | Why Can It Vary? |
 | --- | --- | --- |
-| **bcrypt encoded hash** | Thường **60 ký tự ASCII** cho nhiều variant chuẩn | Format/version thư viện; wrapper hoặc metadata bổ sung có thể khác |
-| **Argon2id PHC string** | Ví dụ **97 ký tự ASCII** với salt 16 byte, digest 32 byte, `m=65536,t=3,p=1` | Độ dài salt/digest, số chữ số cost/version, cách encode |
-| **scrypt** | **Không có một chiều dài encoded chung** cho mọi thư viện | Có implementation trả raw bytes, có wrapper format riêng/PHC-like |
-| **PBKDF2** | **Không có một chiều dài encoded chung** | PRF, iterations, salt length, dkLen, base64/hex và format framework |
-| **Dữ liệu legacy/wrapper** | Có thể lớn hơn đáng kể | Scheme prefix, key ID, pepper version, JSON/envelope hoặc metadata khác |
+| **bcrypt encoded hash** | Typically **60 ASCII characters** for many standard variants | Library format/version; wrappers or extra metadata may differ |
+| **Argon2id PHC string** | E.g., **97 ASCII characters** with 16-byte salt, 32-byte digest, `m=65536,t=3,p=1` | Salt/digest length, digit count of cost/version, encoding style |
+| **scrypt** | **No single universal encoded length** across libraries | Some implementations return raw bytes, others use custom/PHC-like wrappers |
+| **PBKDF2** | **No single universal encoded length** | PRF, iterations, salt length, dkLen, base64/hex, and framework format |
+| **Legacy/wrapper data** | Can be significantly larger | Scheme prefix, key ID, pepper version, JSON/envelope, or other metadata |
 
-Ví dụ một Argon2id PHC string có cấu trúc:
+Example structure of an Argon2id PHC string:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<digest-base64>
 ```
 
-Đây chỉ là **mẫu định dạng**; chuỗi giữa dấu ngoặc nhọn là placeholder, không phải bản ghi hash hợp lệ.
+This is only a **format template**; strings inside angle brackets are placeholders, not valid hash records.
 
-Nếu salt dài **16 byte** được biểu diễn bằng Base64 **không padding**, nó có **22 ký tự**. Digest dài **32 byte** có **43 ký tự**. Với phần prefix và chữ số cost ở trên, tổng chiều dài minh họa là **97 ký tự**. Nhưng thay salt, digest hoặc tăng số chữ số tham số sẽ thay đổi tổng dài.
+If a **16-byte** salt is represented in **unpadded** Base64, it takes **22 characters**. A **32-byte** digest takes **43 characters**. With the prefix and cost digits above, the illustrative total length is **97 characters**. However, changing salt/digest lengths or increasing parameter digit counts alters the total length.
 
-**Bcrypt 60 ký tự không phải lý do chọn `VARCHAR(60)` cho cả hệ thống password hashing.** Nó làm schema phụ thuộc cứng vào một format hiện tại và gây rủi ro trong migration.
+**A 60-character bcrypt string is not a reason to choose `VARCHAR(60)` for the entire password hashing system.** Doing so hard-couples the schema to one current format and creates risk during migration.
 
-### Vì sao cần lưu cả cost, salt và algorithm?
+### Why Store Cost, Salt, and Algorithm Together?
 
-Trong lúc đăng ký, ví dụ:
+During registration, for example:
 
 \[
 V=\operatorname{Argon2id}(P,\mathrm{salt},m,t,p).
 \]
 
-Khi đăng nhập, thư viện phải tính theo **salt và tham số đã tạo `V`**, không dùng m/t/p mặc định mới. Nếu CSDL chỉ giữ digest mà mất salt/cost, việc thay đổi tham số trong tương lai có thể làm những account cũ không verify được.
+At login, the library must compute using the **salt and parameters that produced `V`**, not new default `m/t/p` values. If the database keeps only the digest and loses salt/cost, future parameter changes can make older accounts unverifiable.
 
-Salt **không cần được giấu**; cần ngẫu nhiên, độc lập cho từng verifier và lưu nhất quán. Pepper (nếu có) là bí mật khác, không lưu trong cùng row như một giá trị có thể đọc được bởi người truy cập database.
+Salt **does not need to be hidden**; it must be random, independent per verifier, and stored consistently. Pepper (if used) is a separate secret, not stored in the same row as a value readable by database users.
 
-## 3. Độ dài ký tự khác độ dài byte
+## 3. Character Length Differs from Byte Length
 
-Khái niệm “độ dài” có thể là:
+The notion of "length" can refer to:
 
-- **Số ký tự** theo định nghĩa của database hoặc ngôn ngữ.
-- **Số byte** được lưu trong encoding thực tế.
-- **Dung lượng tối đa của kiểu cột**, có thể tính theo byte, code unit hoặc ký tự tùy hệ quản trị.
-- **Kích thước bản ghi toàn hàng**, gồm metadata và overhead lưu trữ.
+- **Character count** as defined by the database or language.
+- **Byte count** stored in the actual encoding.
+- **Maximum capacity of a column type**, which may be measured in bytes, code units, or characters depending on the DBMS.
+- **Total row size**, including metadata and storage overhead.
 
-| Ví dụ | Độ dài ký tự | Độ dài byte UTF-8 |
+| Example | Character Length | UTF-8 Byte Length |
 | --- | ---: | ---: |
 | `argon2id` | 8 | 8 |
-| `$2b$12$...` với toàn ASCII | Bằng số ký tự | Bằng số ký tự |
-| `mật khẩu` | 8 ký tự Unicode theo cách đếm codepoint | Nhiều hơn 8 byte |
-| Emoji hoặc ký tự ngoài ASCII | Tùy chuỗi/grapheme | Có thể 4 byte cho một Unicode codepoint UTF-8 |
+| `$2b$12$...` with all ASCII | Equal to character count | Equal to character count |
+| `mật khẩu` | 8 Unicode characters by codepoint count | More than 8 bytes |
+| Emoji or non-ASCII characters | Depends on string/grapheme | Can be 4 bytes per UTF-8 Unicode codepoint |
 
-Encoded hash PHC và bcrypt dùng **bảng ký tự ASCII**, nên trong format thông thường **một ký tự tương ứng một byte**. Mật khẩu **đầu vào** có thể chứa Unicode và dùng nhiều byte; **không dùng cùng giới hạn byte cho password input và verifier output**.
+PHC and bcrypt encoded hashes use the **ASCII character set**, so in standard formats **one character equals one byte**. Password **inputs**, however, can contain Unicode and span many bytes; **do not apply the same byte limit to password input and verifier output**.
 
-### Bảng so sánh cách DB hiểu kiểu cột
+### Comparison of How Databases Interpret Column Types
 
-| Database | Kiểu phổ biến | Điểm cần nhớ |
+| Database | Common Types | Key Points to Remember |
 | --- | --- | --- |
-| **PostgreSQL** | `VARCHAR(n)`, `TEXT`, `BYTEA` | `VARCHAR(n)` giới hạn số ký tự; `TEXT` không có n cố định; `octet_length()` đo byte |
-| **MySQL/MariaDB** | `VARCHAR(n)`, `TEXT`, `VARBINARY(n)` | `VARCHAR(n)` biểu diễn số ký tự theo charset, giới hạn byte/row vẫn tồn tại; `VARBINARY(n)` tính bằng byte |
-| **SQLite** | `TEXT`, `BLOB`, khai báo `VARCHAR(n)` | Trong bảng thường, `VARCHAR(n)` **không tự cưỡng chế** giới hạn n; cần `CHECK` hoặc validation |
-| **SQL Server** | `VARCHAR(n)`, `NVARCHAR(n)`, `VARBINARY(n)` | Đơn vị giới hạn khác nhau tùy kiểu/encoding; `NVARCHAR(n)` liên quan UTF-16 code units |
+| **PostgreSQL** | `VARCHAR(n)`, `TEXT`, `BYTEA` | `VARCHAR(n)` limits character count; `TEXT` has no fixed `n`; `octet_length()` measures bytes |
+| **MySQL/MariaDB** | `VARCHAR(n)`, `TEXT`, `VARBINARY(n)` | `VARCHAR(n)` counts characters per charset while row byte limits still exist; `VARBINARY(n)` counts bytes |
+| **SQLite** | `TEXT`, `BLOB`, declared `VARCHAR(n)` | In regular tables, `VARCHAR(n)` **does not enforce** the `n` limit; requires `CHECK` or validation |
+| **SQL Server** | `VARCHAR(n)`, `NVARCHAR(n)`, `VARBINARY(n)` | Limit units vary by type/encoding; `NVARCHAR(n)` relates to UTF-16 code units |
 
-**Thiết kế schema phải dựa trên quy tắc của DB thật**, không suy rằng `VARCHAR(255)` có cùng giới hạn byte và cùng collation trên mọi hệ.
+**Schema design must be based on the rules of the actual database**, rather than assuming `VARCHAR(255)` has the same byte limit and collation everywhere.
 
-## 4. Chọn TEXT, VARCHAR hay VARBINARY?
+## 4. Choosing TEXT, VARCHAR, or VARBINARY?
 
-Không có một kiểu duy nhất tối ưu mọi môi trường. Nên hỏi: verifier được lưu dưới dạng **chuỗi ASCII có format** hay **byte nhị phân thô**?
+No single type is optimal for every environment. Ask: is the verifier stored as a **formatted ASCII string** or **raw binary bytes**?
 
-| Lựa chọn | Phù hợp khi | Ưu điểm | Lưu ý |
+| Option | Suitable When | Advantages | Notes |
 | --- | --- | --- | --- |
-| **TEXT + CHECK byte length** | PostgreSQL, lưu encoded PHC/bcrypt/PBKDF2 | Linh hoạt nâng thuật toán; không bị khóa vào 60/255 ký tự | Phải có validation/size cap và kiểm soát dữ liệu |
-| **VARCHAR(512/1024) đã kiểm tra** | Hệ thống dùng format đã xác định và hạn chế kích thước | Schema thể hiện giới hạn; dễ tích hợp ORM | `n` có thể là ký tự; cần kiểm tra collation và migration |
-| **VARBINARY(512/1024)** | Muốn lưu **byte ASCII đã encode** hoặc record nhị phân với so sánh byte-exact | Không chịu ảnh hưởng collation; giới hạn theo byte | Driver/ORM phải encode/decode nhất quán, tránh dữ liệu nhị phân không hợp lệ |
-| **BINARY(n) cố định** | Record nhị phân thực sự có độ dài tuyệt đối cố định | Cột có độ dài cố định | Có thể padding, không hợp với PHC độ dài thay đổi; **thường không phù hợp** |
-| **Chỉ lưu raw digest trong cột cố định** | Hệ thống đã thiết kế metadata tách riêng, có test format | Có thể tiết kiệm một ít dung lượng | Không được làm mất salt/cost/version; tăng độ phức tạp |
+| **TEXT + CHECK byte length** | PostgreSQL, storing encoded PHC/bcrypt/PBKDF2 | Flexible for algorithm upgrades; not locked to 60/255 chars | Needs validation/size cap and data controls |
+| **Checked VARCHAR(512/1024)** | System uses defined, size-bounded formats | Schema communicates limit; easy ORM integration | `n` may be characters; must check collation and migrations |
+| **VARBINARY(512/1024)** | Wanting to store **ASCII-encoded bytes** or binary records with byte-exact comparison | Unaffected by collation; byte-measured limit | Driver/ORM must encode/decode consistently, avoiding invalid binary data |
+| **Fixed BINARY(n)** | Truly fixed-length binary records | Fixed-width column | Can pad, incompatible with variable-length PHC; **usually unsuitable** |
+| **Raw digest only in fixed column** | System designed with separate metadata and format tests | Saves minor storage | Must not lose salt/cost/version; increases complexity |
 
-**Khuyến nghị mang tính thiết kế:** dùng **encoded verifier nguyên vẹn** từ thư viện; trên PostgreSQL có thể dùng `TEXT` với `CHECK octet_length`, trên MySQL có thể chọn `VARBINARY` để giữ phép so sánh byte-exact hoặc `VARCHAR` với collation đã đánh giá. Kích thước ví dụ **512 hoặc 1024 byte** là **giới hạn vận hành để cân nhắc**, không phải chuẩn bắt buộc hay bảo đảm đủ cho mọi định dạng trong tương lai.
+**Design recommendation:** store the **intact encoded verifier** from the library; on PostgreSQL, `TEXT` with `CHECK octet_length` can be used, and on MySQL, `VARBINARY` for byte-exact comparisons or `VARCHAR` with an evaluated collation. Example sizes like **512 or 1024 bytes** are **operational limits to consider**, not mandatory standards or guarantees for all future formats.
 
-### Vì sao không cứ chọn TEXT không giới hạn?
+### Why Not Just Choose Unbounded TEXT?
 
-`TEXT` giúp tránh cắt hash hợp lệ, nhưng không có nghĩa ứng dụng được phép nhận một record dài hàng chục megabyte và truyền thẳng vào thư viện KDF. Một verifier bất thường có thể làm parser tiêu tốn tài nguyên hoặc chứa tham số được sửa thành cost rất lớn.
+`TEXT` prevents truncating valid hashes, but it does not mean the application should accept a multi-megabyte record and pass it straight into a KDF library. An abnormal verifier can cause the parser to consume excessive resources or carry parameters tampered to huge costs.
 
-Do đó, **độ dài cột**, **giới hạn kích thước dữ liệu của ứng dụng** và **allowlist cost/format trước KDF** là ba lớp khác nhau:
+Therefore, **column length**, **application data size limits**, and **pre-KDF cost/format allowlists** are three distinct layers:
 
-1. Cột lưu đúng mọi format đã phê duyệt.
-2. Tầng ghi/đọc loại dữ liệu không đúng loại, không đúng encoding và vượt giới hạn.
-3. Tầng verify chỉ cho chạy thuật toán, phiên bản, salt/digest length và work factor nằm trong chính sách.
+1. The column stores every approved format accurately.
+2. The read/write layer rejects wrong types, invalid encodings, and oversized records.
+3. The verify layer only executes algorithms, versions, salt/digest lengths, and work factors within policy.
 
-Đừng chọn một cột không giới hạn rồi coi đó là thay thế kiểm tra bảo mật.
+Do not pick an unbounded column and treat it as a substitute for security checks.
 
-## 5. Ví dụ PostgreSQL: TEXT với ràng buộc byte length
+## 5. PostgreSQL Example: TEXT with Byte-Length Constraint
 
-Ví dụ một bảng credential riêng cho các account có **mật khẩu local**. Những tài khoản SSO/passwordless có thể **không có row** trong bảng này; không cần tạo một hash rỗng để lấp cột.
+Example of a dedicated credential table for accounts with **local passwords**. SSO/passwordless accounts can **have no row** in this table; there is no need to synthesize an empty hash to fill the column.
 
 ```sql
--- PostgreSQL: schema minh họa, giả định accounts(id) dùng UUID.
+-- PostgreSQL: illustrative schema, assuming accounts(id) uses UUID.
 CREATE TABLE local_password_credentials (
     account_id UUID PRIMARY KEY REFERENCES accounts(id),
     password_verifier TEXT NOT NULL,
@@ -142,38 +142,38 @@ CREATE TABLE local_password_credentials (
 );
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `TEXT` cho phép phát triển định dạng mà không phụ thuộc vào `VARCHAR(60)`.
-- `octet_length()` đặt **giới hạn byte thực tế**, không chỉ số ký tự.
-- `NOT NULL` và giới hạn tối thiểu tránh record trống trong bảng chỉ chứa password credential.
-- `credential_version` phục vụ CAS khi đổi/reset mật khẩu hoặc rehash sau login.
-- `account_id` là khóa tra cứu; **không tạo index trên chính password verifier chỉ để phục vụ login**.
+- `TEXT` allows formats to evolve without relying on `VARCHAR(60)`.
+- `octet_length()` enforces an **actual byte limit**, not just character count.
+- `NOT NULL` and the lower bound prevent blank records in a password-credential-only table.
+- `credential_version` supports CAS during password change/reset or post-login rehash.
+- `account_id` is the lookup key; **do not index the password verifier itself just for login**.
 
-Khi cần đổi cost hoặc thuật toán, ứng dụng tạo encoded verifier mới từ **mật khẩu đã được xác minh đúng hoặc mật khẩu mới trong quy trình reset**, rồi cập nhật cột cùng version trong một transaction phù hợp.
+When changing cost or algorithm, the application generates a new encoded verifier from a **verified password or a new password during reset**, then updates the column and version together inside an appropriate transaction.
 
-### TEXT có làm DB lưu mọi hash ngoài hàng không?
+### Does TEXT Force the DB to Store Every Hash Out-of-Line?
 
-Không nên kết luận chỉ từ tên kiểu `TEXT`. PostgreSQL có cơ chế lưu trữ và nén/TOAST theo kích thước row và thuộc tính cột; với verifier ngắn, việc dùng `TEXT` không đồng nghĩa mọi giá trị phải được lưu tách ra khỏi hàng. **Đo hiệu quả schema trên workload thật**, không chọn `CHAR(60)` để tối ưu trên một giả định không được kiểm chứng.
+Do not jump to conclusions from the type name `TEXT` alone. PostgreSQL uses storage, compression, and TOAST mechanisms based on row size and column attributes; for short verifiers, using `TEXT` does not mean every value is pushed out-of-line. **Measure schema performance on real workloads**, rather than picking `CHAR(60)` to optimize on an unverified assumption.
 
-### Có cần index password_verifier?
+### Should `password_verifier` Be Indexed?
 
-Thông thường **không**. Đăng nhập tìm account theo một **định danh ổn định đã được chuẩn hóa** (ví dụ username/email key trong bảng account), lấy verifier rồi chạy KDF ở tầng ứng dụng. Index trên toàn chuỗi hash làm tăng footprint và không giúp kiểm tra password đúng/sai.
+Usually **no**. Login looks up the account by a **stable normalized identifier** (e.g., username/email key in the account table), fetches the verifier, and runs the KDF at the application tier. An index over the entire hash string increases footprint and does not help check password correctness.
 
-Nếu cần tìm các verifier legacy để báo cáo, hãy dùng metadata như `scheme`/`policy_version` hoặc quét tổng hợp theo quy trình được phép; không thu thập hash vào một hệ thống phân tích chỉ để thống kê.
+If legacy verifiers need to be counted for reporting, use metadata like `scheme`/`policy_version` or run authorized aggregate scans; do not pull raw hashes into an analytics system just for statistics.
 
-## 6. Ví dụ MySQL: VARCHAR và VARBINARY có đánh đổi khác nhau
+## 6. MySQL Example: Trade-Offs Between VARCHAR and VARBINARY
 
-MySQL thường có collation **không phân biệt chữ hoa/thường hoặc dấu** cho chuỗi text. Trong khi đó, các ký tự ở digest Base64/PHC/bcrypt **phân biệt chính xác byte và chữ hoa/thường**.
+MySQL often defaults to **case-insensitive or accent-insensitive** collations for text strings. Meanwhile, characters in Base64/PHC/bcrypt digests are **strictly byte- and case-sensitive**.
 
-Nếu verifier dùng trong một điều kiện SQL bằng phép so chuỗi (ví dụ thao tác CAS) và cột có collation không phân biệt chữ hoa/thường, hai chuỗi **khác byte** có thể được xem là bằng nhau. Điều này có thể khiến ràng buộc so sánh verifier hoạt động không như mong muốn.
+If a verifier is used in a SQL string comparison condition (such as a CAS operation) and the column has a case-insensitive collation, two **byte-different** strings can be treated as equal. This can cause verifier comparison constraints to behave unexpectedly.
 
-### Lựa chọn A: VARBINARY cho encoded verifier
+### Option A: VARBINARY for Encoded Verifiers
 
 ```sql
--- MySQL/InnoDB: ví dụ account_id BIGINT phù hợp schema hiện có.
--- Ứng dụng chuyển encoded verifier ASCII thành bytes trước khi ghi
--- và decode ASCII chính xác khi đọc để đưa vào password KDF API.
+-- MySQL/InnoDB: BIGINT account_id example matching existing schemas.
+-- Application converts ASCII encoded verifier to bytes before writing
+-- and decodes strict ASCII on read before passing to the password KDF API.
 CREATE TABLE local_password_credentials (
     account_id BIGINT UNSIGNED NOT NULL,
     password_verifier VARBINARY(1024) NOT NULL,
@@ -184,19 +184,19 @@ CREATE TABLE local_password_credentials (
 ) ENGINE=InnoDB;
 ```
 
-Ưu điểm của `VARBINARY`:
+Advantages of `VARBINARY`:
 
-- Giữ **byte-exact**; không áp dụng collation text.
-- Giới hạn `1024` được hiểu là **byte**.
-- Phù hợp với PHC/bcrypt/PBKDF2 record sau khi ứng dụng encode ASCII có kiểm tra.
+- Preserves **byte-exactness**; text collations do not apply.
+- The `1024` limit is explicitly in **bytes**.
+- Works cleanly for PHC/bcrypt/PBKDF2 records after validated ASCII encoding by the app.
 
-Nhược điểm: ORM/driver có thể trả về `bytes` thay vì `str`. Phải **decode ASCII nghiêm ngặt**; không tự dùng `decode(errors="ignore")` hoặc sửa chuỗi hash theo Unicode normalization. Cũng phải kiểm tra hệ thống có bật SQL strict mode và xử lý vượt giới hạn bằng lỗi chứ không cắt dữ liệu im lặng.
+Drawbacks: ORMs/drivers may return `bytes` instead of `str`. You must **strictly decode ASCII**; never use `decode(errors="ignore")` or alter the hash string via Unicode normalization. Also verify that SQL strict mode is enabled and overflows raise errors instead of silently truncating data.
 
-### Lựa chọn B: VARCHAR với charset/collation được xét kỹ
+### Option B: VARCHAR with Carefully Evaluated Charset/Collation
 
 ```sql
--- MySQL: phương án text nếu ứng dụng/driver muốn lưu ASCII string.
--- Chọn charset/collation sau khi kiểm tra khả năng tương thích.
+-- MySQL: text option if app/driver wants to store ASCII strings.
+-- Choose charset/collation after checking compatibility.
 CREATE TABLE local_password_credentials_text (
     account_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
     password_verifier VARCHAR(1024)
@@ -205,18 +205,18 @@ CREATE TABLE local_password_credentials_text (
 ) ENGINE=InnoDB;
 ```
 
-`ascii_bin` giúp phân biệt các chữ cái theo collation nhị phân của bộ ký tự ASCII, nhưng **không được đồng nhất mọi quy tắc so sánh chuỗi với so sánh byte hoàn toàn**, nhất là các vấn đề padding/trailing-space tùy collation/phiên bản. Nếu hệ thống cần CAS dựa vào chính chuỗi verifier, có thể dùng **`VARBINARY` hoặc `credential_version`** để tránh phụ thuộc vào collation text.
+`ascii_bin` distinguishes letter cases under binary collation of the ASCII charset, but **not every string comparison rule can be equated with pure byte comparison**, particularly padding/trailing-space behavior depending on collation/version. If the system needs CAS based on the verifier string itself, **`VARBINARY` or `credential_version`** can avoid relying on text collations.
 
-**Không thay đổi collation toàn database chỉ để sửa một cột verifier** nếu việc đó ảnh hưởng email, username, tìm kiếm hoặc unique index của các trường khác. Chọn type/collation cho **cột này** theo đặc tính exactness và test trên phiên bản MySQL/MariaDB thật.
+**Do not change the entire database's collation just to fix one verifier column** if doing so affects emails, usernames, searches, or unique indexes on other fields. Choose the type/collation for **this specific column** based on exactness and test on the actual MySQL/MariaDB version.
 
-## 7. SQLite và hệ thống kiểu dữ liệu linh hoạt
+## 7. SQLite and Flexible Type Systems
 
-Ở SQLite, khai báo `VARCHAR(60)` trong bảng thông thường **không có nghĩa giá trị dài hơn 60 ký tự sẽ tự bị từ chối**. SQLite dùng type affinity, và chiều dài khai báo của `VARCHAR(n)` không cưỡng chế giống nhiều hệ khác.
+In SQLite, declaring `VARCHAR(60)` in a standard table **does not mean values longer than 60 characters are automatically rejected**. SQLite uses type affinity, and declared lengths on `VARCHAR(n)` are not enforced like in many other systems.
 
-Một lựa chọn là dùng `TEXT` kèm kiểm tra loại dữ liệu và byte length:
+One option is using `TEXT` paired with type and byte-length checks:
 
 ```sql
--- SQLite: schema demo; cần chọn cách diễn đạt theo version thực.
+-- SQLite: demo schema; adapt syntax to actual version.
 CREATE TABLE local_password_credentials (
     account_id INTEGER PRIMARY KEY,
     password_verifier TEXT NOT NULL,
@@ -227,39 +227,39 @@ CREATE TABLE local_password_credentials (
 );
 ```
 
-Vì encoded verifier được kỳ vọng là **ASCII**, byte length và ký tự phải tương ứng. Dù vậy, ứng dụng vẫn nên kiểm tra `encode("ascii")`; ràng buộc byte length không xác nhận chuỗi là PHC/bcrypt hợp lệ.
+Because encoded verifiers are expected to be **ASCII**, byte length and character count should match. Even so, the application should check `encode("ascii")`; a byte-length constraint alone does not confirm a string is valid PHC/bcrypt.
 
-Nếu dùng SQLite **STRICT tables** trên phiên bản hỗ trợ, có thể có thêm kiểm soát kiểu dữ liệu, nhưng vẫn cần giới hạn chiều dài và validation riêng. Không tự giả định mọi tùy chọn SQLite đều giống PostgreSQL/MySQL.
+If using SQLite **STRICT tables** on supported versions, stricter type enforcement is gained, though length limits and separate validation are still needed. Never assume SQLite behavior matches PostgreSQL/MySQL across options.
 
-## 8. Collation và case sensitivity: nguy cơ khó nhìn thấy
+## 8. Collation and Case Sensitivity: A Subtle Hazard
 
-Password verifier là **dữ liệu encoded chính xác**, không phải chuỗi văn bản để so khớp ngôn ngữ tự nhiên.
+A password verifier is **exact encoded data**, not natural-language text for fuzzy matching.
 
-Giả sử hai digest Base64 chỉ khác chữ hoa/thường:
+Suppose two Base64 digests differ only in letter case:
 
 ```text
 ...$aBcD12xy
 ...$AbCd12xy
 ```
 
-Chúng **khác byte** và có thể đại diện cho những kết quả mật mã khác nhau. Một collation case-insensitive có thể đánh giá chúng bằng nhau trong một phép so sánh SQL, tùy DB/cấu hình.
+They are **byte-different** and represent distinct cryptographic outputs. A case-insensitive collation can evaluate them as equal in a SQL comparison, depending on the DB and configuration.
 
-### Tác động vận hành
+### Operational Impact
 
-1. **Không dùng `WHERE password_verifier = :candidate` để xác minh mật khẩu**; luôn đọc verifier rồi gọi password KDF verify.
-2. **Khi CAS bằng verifier cũ**, cột/biểu thức phải có so sánh chính xác hoặc ưu tiên CAS theo `credential_version` đã được tăng nhất quán.
-3. **Không tự lower-case hash**, normalize, trim hay “chuẩn hóa” encoded verifier.
-4. **Không dùng chỉ mục/tìm kiếm full-text** trên password verifier.
-5. **Không chọn collation cho hash dựa trên collation email**; hai loại dữ liệu có mục đích khác nhau.
+1. **Never use `WHERE password_verifier = :candidate` to verify a password**; always read the verifier and invoke the password KDF verify function.
+2. **When performing CAS using an old verifier**, the column/expression must use exact comparison, or prefer CAS on a consistently incremented `credential_version`.
+3. **Never lowercase, normalize, trim, or "canonicalize" an encoded verifier**.
+4. **Never build full-text search indexes** over password verifiers.
+5. **Never pick a hash collation based on email collation**; the two data types serve completely different purposes.
 
-PostgreSQL `TEXT` với so sánh thông thường có cơ chế khác MySQL và có thể bị ảnh hưởng bởi lựa chọn collation đặc biệt. **Không khẳng định mọi text comparison của mọi DB đều byte-exact**. Nếu có CAS hoặc bộ lọc dựa trên giá trị hash, hãy kiểm chứng kết quả dưới collation thực tế của schema.
+PostgreSQL `TEXT` under standard comparisons behaves differently from MySQL and can be influenced by specific collation choices. **Never assert that all text comparisons across all DBs are byte-exact.** If CAS or filters depend on hash values, verify behavior under the schema's real collation.
 
-### Vì sao ưu tiên CAS theo version?
+### Why Prefer Version-Based CAS?
 
-Khi rehash diễn ra đồng thời với đổi/reset mật khẩu, `credential_version` giúp phát hiện bản ghi đã thay đổi mà không cần dựa vào việc so toàn bộ verifier:
+When a rehash runs concurrently with a password change/reset, `credential_version` detects that the record changed without relying on comparing the entire verifier string:
 
 ```sql
--- Pseudocode: tất cả đường ghi credential đều phải tăng version.
+-- Pseudocode: all credential write paths must increment the version.
 UPDATE local_password_credentials
 SET password_verifier = :new_encoded_verifier,
     credential_version = credential_version + 1
@@ -267,40 +267,40 @@ WHERE account_id = :account_id
   AND credential_version = :version_observed_during_verify;
 ```
 
-Nếu cập nhật **0 hàng**, không ghi đè cưỡng bức: mật khẩu có thể đã được đổi trên thiết bị khác. Sau khi verify một mật khẩu cũ, **không cấp session dựa vào bản ghi đã stale** nếu tài khoản đã reset trong lúc đó.
+If **0 rows** are updated, do not force an overwrite: the password may have been changed on another device. After verifying an old password, **do not issue a session based on a stale record** if the account was reset in the meantime.
 
-## 9. Bản ghi tự mô tả và metadata bổ sung
+## 9. Self-Describing Records and Additional Metadata
 
-Encoded verifier Argon2id thường chứa thuật toán, phiên bản, salt, cost và digest. Tuy nhiên, có thể cần metadata ngoài chuỗi để điều phối migration:
+An Argon2id encoded verifier typically includes algorithm, version, salt, cost, and digest. Still, out-of-band metadata may be helpful to coordinate migrations:
 
-| Trường | Khi hữu ích | Điều phải tránh |
+| Field | When Useful | What to Avoid |
 | --- | --- | --- |
-| `password_verifier` | Luôn cần với local password | Không sửa nội dung bằng thủ thuật string/SQL |
-| `credential_version` | Rehash-on-login, đổi/reset cạnh tranh | Không bỏ tăng version ở bất kỳ đường ghi nào |
-| `scheme` | Database chứa legacy PBKDF2/bcrypt/Argon2id khác format | Không để nhãn scheme và thực tế verifier mâu thuẫn |
-| `policy_version` | Theo dõi chuẩn hóa Unicode, cost và rollout | Không coi nhãn là bằng chứng bảo mật nếu chưa kiểm tra hash |
-| `pepper_key_id` | Rotation có kiểm soát khi có pepper | **Không lưu pepper secret** vào DB |
-| `updated_at` | Theo dõi biến động và audit | Không dùng timestamp thay thế CAS version nếu cần nguyên tử |
-| `needs_reset` / trạng thái riêng | Đánh dấu tài khoản phải recovery an toàn | Không mở đường bypass xác thực |
+| `password_verifier` | Always needed for local passwords | Never alter content with string/SQL tricks |
+| `credential_version` | Rehash-on-login, concurrent change/reset | Never omit version increment on any write path |
+| `scheme` | Database holds mixed legacy PBKDF2/bcrypt/Argon2id formats | Never let scheme label contradict actual verifier |
+| `policy_version` | Tracking Unicode normalization, cost, and rollouts | Never treat the label as security proof without verifying the hash |
+| `pepper_key_id` | Controlled rotation when pepper is used | **Never store pepper secret** in DB |
+| `updated_at` | Tracking changes and auditing | Never use timestamp instead of CAS version when atomicity is needed |
+| `needs_reset` / dedicated state | Flagging accounts requiring safe recovery | Never open an authentication bypass path |
 
-Không nên tạo thêm cột chỉ để chứa **salt lặp lại** hoặc cost đã nằm trong PHC, trừ khi hệ thống có nhu cầu và đảm bảo **một nguồn sự thật**. Dữ liệu metadata trùng nhau dễ bị lệch sau migration hoặc sửa tay.
+Avoid adding extra columns merely to **duplicate salt** or cost already inside PHC, unless the system truly needs them and enforces a **single source of truth**. Duplicated metadata easily drifts after migrations or manual edits.
 
-### Một bảng hay nhiều bảng?
+### One Table or Multiple Tables?
 
-Với ứng dụng có SSO/passwordless và mật khẩu local, tách **bảng credential local** khỏi bảng account có thể làm rõ chính sách `NOT NULL`. Nếu dùng một bảng `users` duy nhất, `password_verifier NULL` có thể có ý nghĩa “tài khoản không có local password”, khác hoàn toàn chuỗi rỗng hoặc hash hỏng. Quy tắc đăng nhập phải phân biệt rõ:
+For applications supporting both SSO/passwordless and local passwords, separating a **local credentials table** from the accounts table clarifies `NOT NULL` policies. If using a single `users` table, `password_verifier NULL` can mean "account has no local password," which is completely different from an empty string or a corrupted hash. Login logic must distinguish clearly:
 
-- `NULL`: không có credential local, theo thiết kế account.
-- Chuỗi rỗng: thường là **dữ liệu lỗi** và không được coi như một hash hợp lệ.
-- Chuỗi encoded đúng format: có thể thử xác minh theo allowlist.
-- Format không nhận diện: xử lý `AUTH_UNAVAILABLE` hoặc recovery, không mặc định là password sai.
+- `NULL`: no local credential, by account design.
+- Empty string: usually **corrupted data** and must not be treated as a valid hash.
+- Well-formed encoded string: eligible for verification against an allowlist.
+- Unrecognized format: handle as `AUTH_UNAVAILABLE` or recovery, not by defaulting to wrong password.
 
-**Không chuyển các tài khoản SSO thành mật khẩu rỗng** để thỏa mãn schema.
+**Do not convert SSO accounts to empty passwords** just to satisfy a schema.
 
-## 10. Tính chiều dài dựa trên thư viện thật, không dựa vào phỏng đoán
+## 10. Measure Length from the Real Library, Not Guesswork
 
-Một bộ kiểm thử cần tạo **verifier mẫu với đúng phiên bản thư viện và tham số sản xuất dự kiến**, sau đó đo số **byte ASCII** thực tế.
+A test suite should generate **sample verifiers using the exact library version and planned production parameters**, then measure actual **ASCII byte** counts.
 
-Ví dụ Python dùng `argon2-cffi`:
+Python example using `argon2-cffi`:
 
 ```python
 from argon2 import PasswordHasher, Type
@@ -308,14 +308,14 @@ from argon2 import PasswordHasher, Type
 
 hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB: chỉ là profile minh họa
+    memory_cost=65536,  # KiB: illustrative profile only
     time_cost=3,
     parallelism=1,
     salt_len=16,
     hash_len=32,
 )
 
-password = "Passphrase kiểm thử, không dùng trên tài khoản thật"
+password = "Test passphrase, never used on real accounts"
 encoded_verifier = hasher.hash(password)
 
 encoded_bytes = encoded_verifier.encode("ascii", errors="strict")
@@ -324,37 +324,37 @@ assert encoded_verifier.startswith("$argon2id$")
 assert hasher.verify(encoded_verifier, password)
 assert len(encoded_bytes) <= 1024
 
-# Với PHC v=19, m=65536,t=3,p=1, salt=16, digest=32
-# đầu ra thường có 97 byte ASCII; hãy đo thực tế mỗi build.
+# With PHC v=19, m=65536,t=3,p=1, salt=16, digest=32
+# output is typically 97 ASCII bytes; measure on every build.
 print({
     "format": "argon2id",
     "verifier_length_bytes": len(encoded_bytes),
     "maximum_column_bytes": 1024,
 })
 
-# Chỉ in LENGTH của verifier tổng hợp, không in password/hash
-# của người dùng thật vào log hay metrics.
+# Print only aggregate verifier LENGTH, never print real user
+# passwords/hashes into logs or metrics.
 ```
 
-**Chiều dài 97 là của profile trên**, không phải một hằng số bảo mật bất biến. Nếu library thay salt length, digest length, format hoặc version, **test phải phát hiện sự khác biệt** và nhóm phát triển xem xét lại schema trước khi ghi production.
+**Length 97 belongs to the profile above**, not an immutable security constant. If the library changes salt length, digest length, format, or version, **tests must catch the difference** so developers review the schema before writing to production.
 
-### Công thức Base64 không padding
+### Unpadded Base64 Formula
 
-Với một chuỗi nhị phân `n` byte, số ký tự Base64 **không padding** là:
+For an `n`-byte binary sequence, the number of **unpadded** Base64 characters is:
 
 \[
 \left\lceil \frac{4n}{3}\right\rceil.
 \]
 
-Do đó salt 16 byte cần 22 ký tự và digest 32 byte cần 43 ký tự. Cộng thêm prefix, dấu phân tách, số chữ số tham số và những metadata khác để có độ dài encoded verifier.
+Thus a 16-byte salt needs 22 characters and a 32-byte digest needs 43 characters. Add the prefix, delimiters, parameter digits, and other metadata to obtain the encoded verifier length.
 
-**Không dùng công thức này áp đặt cho bcrypt hoặc mọi format scrypt/PBKDF2.** Bcrypt có alphabet/format riêng; PBKDF2 có thể dùng hex, Base64 có padding hoặc format của framework. Hãy dùng **output thật của thư viện được phê duyệt** làm nguồn để test length.
+**Do not force this formula onto bcrypt or all scrypt/PBKDF2 formats.** Bcrypt uses its own alphabet/format; PBKDF2 may use hex, padded Base64, or framework-specific formats. Use **actual output from the approved library** as the basis for length tests.
 
-## 11. Python: validate encoding, độ dài và profile trước verify
+## 11. Python: Validate Encoding, Length, and Profile Before Verify
 
-DB constraint chỉ là **một hàng rào**. Khi đọc credential, ứng dụng cần biết record có đúng loại và thuộc profile được phép sử dụng hay không trước khi chạy KDF tốn RAM/CPU.
+DB constraints are only **one guardrail**. When reading credentials, the application must confirm the record has the right type and an approved profile before executing a RAM/CPU-intensive KDF.
 
-Ví dụ dưới đây **chỉ hỗ trợ** Argon2id PHC v=19 với salt 16 byte, digest 32 byte, có ba bộ tham số đã được đánh giá. Nó không phải parser PHC tổng quát và **không được dùng để từ chối tùy tiện verifier hợp lệ thuộc format khác của hệ thống thật**.
+The example below **only supports** Argon2id PHC v=19 with 16-byte salt, 32-byte digest, and three evaluated parameter sets. It is not a general-purpose PHC parser and **must not be used to arbitrarily reject valid verifiers from other formats in a real system**.
 
 ```python
 import re
@@ -371,12 +371,12 @@ from argon2.exceptions import (
 
 MAX_VERIFIER_BYTES = 1024
 ALLOWED_ARGON2_PROFILES = {
-    (32768, 2, 1),     # Ví dụ legacy
-    (65536, 3, 1),     # Ví dụ baseline
-    (131072, 3, 1),    # Ví dụ canary đã được hỗ trợ đọc
+    (32768, 2, 1),     # Legacy example
+    (65536, 3, 1),     # Baseline example
+    (131072, 3, 1),    # Canary example already supported for reading
 }
 
-# Chỉ một tập con định dạng PHC do ứng dụng này ghi.
+# Only a subset of PHC layouts written by this application.
 ARGON2_PATTERN = re.compile(
     r"\$argon2id\$v=19\$m=([1-9][0-9]{0,7}),"
     r"t=([1-9][0-9]{0,2}),p=([1-9][0-9]{0,2})"
@@ -433,8 +433,8 @@ hasher = PasswordHasher(
 
 
 def verify_password(candidate: str, raw: str | bytes) -> CheckStatus:
-    # Tầng HTTP và admission control phải giới hạn input bytes,
-    # rate limit và số phép KDF đồng thời trước hàm này.
+    # HTTP and admission control layers must enforce input byte bounds,
+    # rate limits, and concurrent KDF slots before this function.
     if not isinstance(candidate, str):
         return CheckStatus.UNAVAILABLE
 
@@ -453,127 +453,127 @@ def verify_password(candidate: str, raw: str | bytes) -> CheckStatus:
     return CheckStatus.MATCH if matched else CheckStatus.MISMATCH
 
 
-# Bản ghi thử nghiệm tổng hợp.
+# Synthetic test record.
 test_password = "Mật khẩu kiểm thử có dấu"
 record = hasher.hash(test_password)
 
 assert verify_password(test_password, record) is CheckStatus.MATCH
-assert verify_password("password sai", record) is CheckStatus.MISMATCH
+assert verify_password("wrong password", record) is CheckStatus.MISMATCH
 assert verify_password(test_password, record.encode("ascii")) is CheckStatus.MATCH
 
-# Sửa tham số cost => phải bị từ chối trước khi chạy KDF.
+# Tampered cost parameter => must be rejected before running KDF.
 tampered = record.replace("m=65536", "m=99999999")
 assert verify_password(test_password, tampered) is CheckStatus.UNAVAILABLE
 ```
 
-### Giới hạn của parser minh họa
+### Limitations of the Illustrative Parser
 
-Nó chỉ chấp nhận **một định dạng từ một nhóm salt/digest/profile cụ thể**. Các PHC string khác có thể vẫn hợp lệ theo thuật toán nhưng không thuộc chính sách của hệ thống này. Với production:
+It accepts **only one format from a specific group of salt/digest/profile values**. Other PHC strings may be algorithmically valid yet outside this system's policy. For production:
 
-- Dùng thư viện/parser đã được đánh giá, hỗ trợ các record **đang tồn tại** trong CSDL.
-- Validate tất cả thuật toán, variant, version, cost và giới hạn tổng tài nguyên; không chỉ dựa vào regex.
-- Phân biệt `MISMATCH` với `UNAVAILABLE`, không tính lỗi record hoặc RAM thành mật khẩu sai.
-- Kiểm thử giới hạn byte trước khi parse, đồng thời xác nhận salt/digest encoding canonical nếu yêu cầu.
-- Có **KDF concurrency cap**: profile có trong allowlist không tự đồng nghĩa server còn RAM để chạy nó.
+- Use an evaluated library/parser that supports **existing** records in the database.
+- Validate all algorithms, variants, versions, costs, and total resource bounds; do not rely solely on regex.
+- Distinguish `MISMATCH` from `UNAVAILABLE`; do not count record or RAM errors as a wrong password.
+- Test byte limits before parsing, and confirm canonical salt/digest encoding if required.
+- Enforce a **KDF concurrency cap**: being in the allowlist does not automatically mean the server has free RAM to run it.
 
-**Không log `raw`, `record` hoặc `candidate` để debug parser.** Có thể log một request ID, mã lỗi an toàn, policy version và cost bucket tổng hợp trong phạm vi quyền truy cập phù hợp.
+**Never log `raw`, `record`, or `candidate` to debug the parser.** You may log a request ID, safe error code, policy version, and aggregate cost bucket within proper access boundaries.
 
-## 12. Truncation: dữ liệu bị cắt có thể khóa người dùng
+## 12. Truncation: Cut-Off Data Can Lock Out Users
 
-Một nguy cơ trực tiếp là column/schema quá ngắn hoặc middleware tự cắt:
+A direct hazard is a column/schema that is too short or middleware that truncates silently:
 
 ```text
-Thư viện tạo:    $argon2id$v=19$m=65536,t=3,p=1$...$...
-ORM chỉ nhận:    60 ký tự đầu
-Database lưu:    chuỗi chưa có đủ salt/digest hoặc metadata
-Khi đăng nhập:   parser báo invalid/missing data
+Library generates: $argon2id$v=19$m=65536,t=3,p=1$...$...
+ORM accepts only:  first 60 characters
+Database stores:   string missing full salt/digest or metadata
+At login:          parser reports invalid/missing data
 ```
 
-Nếu verifier bị cắt sau khi tạo:
+Once a verifier is truncated after creation:
 
-- **Không thể “bù” phần còn thiếu** từ những ký tự còn lại, trừ khi có bản copy nguyên vẹn được bảo vệ.
-- Thử lại với hash bị cắt không phải verify đúng.
-- Nếu dữ liệu cũ đã bị hỏng, có thể phải **khôi phục từ bản sao hợp lệ** hoặc cho người dùng **đặt lại mật khẩu** qua quy trình xác thực.
-- Không được bỏ lỗi và chấp nhận mật khẩu hoặc thay bằng SHA-256 nhanh.
+- **The missing part cannot be "reconstructed"** from the remaining characters unless an intact protected backup copy exists.
+- Retrying against a truncated hash is not valid verification.
+- If legacy data is already corrupted, you may have to **restore from a valid copy** or have users **reset their passwords** through a verified flow.
+- Never ignore the error, accept the password anyway, or replace it with fast SHA-256.
 
-### Truncation có thể xảy ra ở những tầng nào?
+### Where Can Truncation Occur?
 
-| Tầng | Ví dụ lỗi | Cách phát hiện |
+| Layer | Example Failure | How to Detect |
 | --- | --- | --- |
-| **Schema** | `VARCHAR(60)` trong lúc writer tạo PHC dài hơn | Migration/test trước rollout |
-| **ORM model** | Khai báo max length khác database | Kiểm tra model, validation và migration |
-| **Driver/parameter binding** | Chuyển đổi charset/bytes sai hoặc giới hạn buffer | Round-trip test với verifier thật |
-| **SQL mode** | Cắt hoặc cảnh báo thay vì raise lỗi ở một cấu hình | Bật chế độ nghiêm ngặt phù hợp; test khi vượt giới hạn |
-| **Import/ETL/CSV** | Chuỗi có ký tự `$` hoặc dấu phân tách bị sửa | Round-trip fixtures, checksums của fixture tổng hợp |
-| **API serialization** | Cắt field khi chuyển qua service khác | Test JSON/binary encoding nhất quán |
-| **Manual migration** | `LEFT(password_hash, 60)` để “giữ tương thích” | Cấm sửa dữ liệu mật mã theo chuỗi tùy tiện |
+| **Schema** | `VARCHAR(60)` while writer produces longer PHC | Pre-rollout migrations/tests |
+| **ORM model** | Max length declaration differs from database | Audit models, validations, and migrations |
+| **Driver/parameter binding** | Wrong charset/bytes conversion or buffer cap | Round-trip tests with real verifiers |
+| **SQL mode** | Truncates or warns instead of raising an error in some configs | Enable appropriate strict mode; test oversized writes |
+| **Import/ETL/CSV** | Strings with `$` or delimiters get altered | Round-trip fixtures, checksums of synthetic fixtures |
+| **API serialization** | Field sliced when passed across services | Test consistent JSON/binary encoding |
+| **Manual migration** | `LEFT(password_hash, 60)` to "maintain compatibility" | Forbid arbitrary string slicing of cryptographic data |
 
-**Không cho phép “lưu thành công nhưng bị cắt”.** Đối với verifier, kết quả nên là **nguyên vẹn hoặc lỗi rõ ràng**; đừng dùng `truncate=True` hay tương đương.
+**Never allow "save succeeded but truncated."** For verifiers, the outcome must be **intact or explicit error**; never use `truncate=True` or equivalents.
 
-## 13. Đổi schema mà không làm gián đoạn xác thực
+## 13. Changing the Schema Without Disrupting Authentication
 
-Giả sử hệ thống đang có:
+Suppose a system currently has:
 
 ```sql
--- PostgreSQL, trạng thái cũ của ví dụ
+-- PostgreSQL, legacy state in example
 -- users.password_verifier VARCHAR(60)
 ```
 
-Muốn chuyển sang Argon2id, không nên bắt đầu bằng việc bật writer Argon2id rồi mới mở rộng cột.
+To move to Argon2id, do not start by enabling the Argon2id writer and expanding the column later.
 
-### Chiến lược expand → deploy → write → verify → contract
+### Expand → Deploy → Write → Verify → Contract Strategy
 
-1. **Inventory:** đo số lượng, min/max và phân bố độ dài verifier theo scheme; xác nhận có record không hợp lệ/truncated hay không.
-2. **Expand schema:** mở rộng cột thành `TEXT` hoặc `VARCHAR` đủ lớn, thêm giới hạn byte với phương án tương thích legacy.
-3. **Triển khai read/verify support:** các instance hiện hành và phiên bản có thể rollback phải đọc được bcrypt legacy và Argon2id mới.
-4. **Đo round-trip:** ghi và đọc lại fixture tổng hợp với salt/cost/digest dự kiến; so **byte-exact**.
-5. **Bật writer mới theo canary:** đăng ký/reset/rehash tạo Argon2id; quan sát write errors, verify errors và latency.
-6. **Rehash-on-login:** khi password cũ verify đúng, tạo hash mới từ password ấy, CAS update và tăng credential version.
-7. **Đánh giá rollback:** không quay về binary chỉ đọc `VARCHAR(60)`/bcrypt nếu đã có record PHC mới.
-8. **Contract cẩn thận:** chỉ xóa cột/format legacy sau khi có kế hoạch cho tài khoản chưa nâng cấp và backup cũ.
+1. **Inventory:** measure count, min/max, and length distribution of verifiers per scheme; check for invalid/truncated records.
+2. **Expand schema:** widen column to `TEXT` or sufficiently large `VARCHAR`, adding byte bounds compatible with legacy records.
+3. **Deploy read/verify support:** active instances and rollback builds must read both legacy bcrypt and new Argon2id.
+4. **Measure round-trip:** write and read back synthetic fixtures with planned salt/cost/digest; verify **byte-exact** match.
+5. **Enable new writer via canary:** registration/reset/rehash writes Argon2id; watch write errors, verify errors, and latency.
+6. **Rehash-on-login:** when an old password verifies, hash it under the new profile, CAS update, and increment credential version.
+7. **Evaluate rollback:** do not roll back to a binary that only reads `VARCHAR(60)`/bcrypt once new PHC records exist.
+8. **Contract carefully:** remove legacy columns/formats only after planning for un-upgraded accounts and old backups.
 
-### Ví dụ mở rộng cột trong PostgreSQL
+### Example Column Expansion in PostgreSQL
 
 ```sql
--- Ví dụ thay đổi kiểu cột sau khi đã đánh giá lock,
--- độ lớn bảng, downtime và cơ chế migration của tổ chức.
+-- Example column type change after evaluating locks,
+-- table size, downtime, and the organization's migration process.
 ALTER TABLE users
   ALTER COLUMN password_verifier TYPE TEXT;
 
--- Có thể triển khai CHECK constraint theo pha nếu bảng lớn.
+-- CHECK constraint can be rolled out in phases if the table is large.
 ALTER TABLE users
   ADD CONSTRAINT users_password_verifier_length CHECK (
     password_verifier IS NULL
     OR octet_length(password_verifier) BETWEEN 1 AND 1024
   ) NOT VALID;
 
--- Chỉ validate sau khi đã kiểm tra dữ liệu cũ.
+-- Validate only after inspecting existing data.
 ALTER TABLE users
   VALIDATE CONSTRAINT users_password_verifier_length;
 ```
 
-Vì `users` có thể chứa tài khoản SSO, ví dụ cho phép `NULL`; với bảng local credentials riêng có thể dùng `NOT NULL`. **Không chạy migration DDL trực tiếp trên bảng production lớn khi chưa ước lượng khóa, tải và phương án rollback.** Dù đổi `VARCHAR` sang `TEXT` trong PostgreSQL thường có thể tránh viết lại toàn bộ dữ liệu trong một số trường hợp, vẫn có lock và tác động vận hành phải được kiểm chứng.
+Because `users` may include SSO accounts, the example allows `NULL`; a separate local credentials table can use `NOT NULL`. **Never run DDL migrations directly on large production tables without estimating locks, load, and rollback plans.** Even though altering `VARCHAR` to `TEXT` in PostgreSQL can often avoid rewriting the whole table in certain cases, locks and operational impact must still be verified.
 
-### MySQL khi thay từ VARCHAR sang VARBINARY
+### MySQL When Switching from VARCHAR to VARBINARY
 
-Chuyển text sang binary cần kiểm tra **byte thực tế**:
+Switching text to binary requires checking **actual bytes**:
 
-- Encoded verifier hiện tại có hoàn toàn ASCII không?
-- Driver sẽ tiếp tục truyền và nhận `bytes` đúng như contract mới không?
-- Cấu hình charset/collation có từng sửa dữ liệu không?
-- Bảng lớn có cần online schema change hoặc thời gian bảo trì không?
-- Nếu có instance cũ cùng chạy, chúng có đọc được loại cột mới không?
+- Are all existing encoded verifiers strictly ASCII?
+- Will drivers consistently send and receive `bytes` under the new contract?
+- Did previous charset/collation settings ever alter data?
+- Does a large table require online schema change or a maintenance window?
+- If older instances are running concurrently, can they read the new column type?
 
-**Không cho rằng `ALTER TABLE ... VARBINARY` tự động sửa mọi lỗi collation hoặc dữ liệu đã bị cắt trong quá khứ.** Cần thử nghiệm bằng fixture và đọc lại toàn bộ byte.
+**Do not assume `ALTER TABLE ... VARBINARY` automatically fixes past collation bugs or already-truncated data.** Test with fixtures and read back full bytes.
 
-## 14. Đo dữ liệu hiện trạng trước khi migration schema
+## 14. Measuring Existing Data Before Schema Migration
 
-Điều tra độ dài verifier có thể dùng query **tổng hợp** mà không xuất từng hash.
+Investigating verifier lengths can use **aggregate** queries without exporting individual hashes.
 
 PostgreSQL:
 
 ```sql
--- Chỉ báo cáo thống kê, không SELECT verifier đầy đủ.
+-- Aggregate statistics only, do not SELECT full verifiers.
 SELECT
     COUNT(*) AS total_local_credentials,
     MIN(octet_length(password_verifier)) AS min_bytes,
@@ -603,282 +603,282 @@ SELECT
 FROM local_password_credentials;
 ```
 
-Những query này không đưa password verifier từng account ra màn hình, nhưng **thống kê cũng cần phân quyền và giới hạn công bố khi nhóm rất nhỏ**. Nếu cần tìm record lỗi cụ thể để khắc phục, dùng công cụ điều tra có kiểm soát, không dump toàn bộ hash vào ticket hoặc spreadsheet.
+These queries do not print per-account password verifiers to the screen, yet **statistics still need access control and suppression when cohorts are very small**. If specific malformed records must be located for remediation, use controlled investigative tooling—do not dump all hashes into tickets or spreadsheets.
 
-### Đếm theo scheme có đáng tin không?
+### Are Scheme Counts Reliable?
 
-Nếu bảng có `scheme` được server quản lý, có thể nhóm thống kê theo thuật toán để lập kế hoạch capacity/migration. Tuy nhiên, scheme bị ghi sai có thể không phản ánh format thực. Cần kiểm tra tính nhất quán bằng quy trình an toàn, không dùng việc “không có dòng lỗi” để suy tự động rằng mọi bản ghi có thể verify.
+If the table has a server-managed `scheme`, statistics can be grouped by algorithm for capacity/migration planning. However, a misrecorded scheme may fail to reflect the real format. Verify consistency through safe procedures rather than assuming "zero error rows" means every record can be verified.
 
-## 15. Kết nối với rehash-on-login và CAS
+## 15. Connecting to Rehash-on-Login and CAS
 
-Khi tăng work factor hoặc đổi bcrypt/PBKDF2 sang Argon2id, cột phải đủ chỗ **trước khi** rehash tạo record mới.
+When raising work factors or moving from bcrypt/PBKDF2 to Argon2id, the column must have enough space **before** rehashing writes new records.
 
 ```mermaid
 flowchart TD
-    A[Đăng nhập nhận candidate password] --> B[Lookup account theo ID/email canonical]
-    B --> C[Đọc encoded verifier + credential_version]
-    C --> D[Validate format, bytes và KDF cost allowlist]
-    D --> E{Record hợp lệ và đủ capacity?}
-    E -->|Không| F[AUTH_UNAVAILABLE / recovery theo policy]
-    E -->|Có| G[Password KDF verify theo salt/cost đã lưu]
-    G --> H{Password khớp?}
-    H -->|Không| I[AUTH_FAILED chung]
-    H -->|Có| J{Được phê duyệt rehash?}
-    J -->|Không| K[Tiếp tục MFA, session policy]
-    J -->|Có| L[Tạo encoded hash mới, salt mới]
-    L --> M[Kiểm tra byte length rồi CAS update]
-    M --> N{CAS thành công?}
-    N -->|Có| K
-    N -->|Không| O[Stale credential; kiểm tra lại trước cấp phiên]
+    A[Login receives candidate password] --> B[Lookup account by canonical ID/email]
+    B --> C[Read encoded verifier + credential_version]
+    C --> D[Validate format, bytes, and KDF cost allowlist]
+    D --> E{Record valid and enough capacity?}
+    E -->|No| F[AUTH_UNAVAILABLE / recovery per policy]
+    E -->|Yes| G[Password KDF verify using stored salt/cost]
+    G --> H{Password matches?}
+    H -->|No| I[Generic AUTH_FAILED]
+    H -->|Yes| J{Approved for rehash?}
+    J -->|No| K[Continue MFA, session policy]
+    J -->|Yes| L[Create new encoded hash, fresh salt]
+    L --> M[Check byte length then CAS update]
+    M --> N{CAS succeeded?}
+    N -->|Yes| K
+    N -->|No| O[Stale credential; recheck before issuing session]
 ```
 
-**Không hash lại chuỗi hash cũ rồi coi đó là hash của mật khẩu gốc.** Rehash chuẩn cần mật khẩu ứng viên đã được verify đúng; nếu account không hoạt động và phải bỏ legacy, dùng luồng đặt lại mật khẩu được xác minh.
+**Never rehash an old hash string and treat it as a hash of the original password.** Proper rehashing requires the verified candidate password; if an account is inactive and legacy formats must be retired, use a verified password reset flow.
 
-**Không dùng `check_needs_rehash()` làm điều kiện duy nhất** để ghi hash theo cost hiện tại: khi rollback tham số, “khác cấu hình” không đồng nghĩa verifier cũ yếu hơn. Policy nâng cấp phải độc lập để tránh tự downgrade.
+**Do not use `check_needs_rehash()` as the sole condition** to overwrite hashes with the current cost: during a parameter rollback, "different configuration" does not mean the older verifier is weaker. Upgrade policies must be explicit to avoid self-downgrades.
 
-### Một UPDATE an toàn cần kiểm tra gì?
+### What Must a Safe UPDATE Check?
 
-- Password đã được verify đúng với phiên bản credential được đọc.
-- Hash mới được thư viện tạo và đã kiểm tra định dạng/độ dài.
-- Dữ liệu DB được ghi **nguyên tử** cùng `credential_version`.
-- Nếu CAS thất bại, không ghi đè credential mới từ reset/đổi mật khẩu.
-- Khi cấp session, không dựa vào một credential version đã bị thay đổi trong lúc xác thực; vẫn hoàn thành MFA.
+- The password verified cleanly against the read credential version.
+- The new hash was generated by the library and passed format/length checks.
+- DB data is written **atomically** along with `credential_version`.
+- If CAS fails, do not overwrite a newer credential from a reset/password change.
+- When issuing a session, do not rely on a credential version modified mid-authentication; always complete MFA.
 
-## 16. Schema constraints không thay thế kiểm tra bảo mật
+## 16. Schema Constraints Do Not Replace Security Validation
 
-Ví dụ `CHECK octet_length(password_verifier) <= 1024` chỉ ngăn record quá dài. Nó **không** xác minh:
+For example, `CHECK octet_length(password_verifier) <= 1024` only stops oversized records. It **does not** verify:
 
-- Chuỗi thuộc Argon2id v=19 hoặc bcrypt variant nằm trong allowlist.
-- Salt được tạo bằng CSPRNG và không trùng có chủ đích.
-- Work factor nằm trong chính sách tài nguyên đã đo.
-- Password đã được xác minh đúng trước khi rehash.
-- Pepper có key version đúng và còn trong secret manager.
-- Chuỗi không bị lỗi logic dù vẫn có độ dài hợp lệ.
-- Thư viện KDF có đủ RAM/CPU khi chạy dưới tải.
+- That the string is Argon2id v=19 or an allowlisted bcrypt variant.
+- That the salt came from a CSPRNG and was not deliberately reused.
+- That the work factor fits measured resource policies.
+- That the password was properly verified prior to rehash.
+- That the pepper has a valid key version and still exists in the secret manager.
+- That the string is logically sound even when its length is valid.
+- That the KDF library has enough RAM/CPU under load.
 
-Không nên cố đưa **toàn bộ parser PHC và chính sách Argon2id** vào SQL CHECK bằng một regex phức tạp nếu điều đó khó duy trì hoặc gây khác biệt giữa database và thư viện. Có thể dùng **DB constraint cho loại/độ dài cơ bản**, còn parser thư viện và allowlist ở tầng dịch vụ cho chính sách bảo mật chi tiết.
+Avoid stuffing **an entire PHC parser and Argon2id policy** into a complex SQL CHECK regex if it is hard to maintain or causes divergence between database and library. Use **DB constraints for basic type/length**, and enforce detailed security policy with the library parser and allowlist at the service layer.
 
-### Dữ liệu hợp lệ về độ dài nhưng không thể verify
+### Valid Length but Unverifiable Data
 
-Một record có thể dài đúng 97 byte nhưng có chữ số cost bị đổi hoặc digest bị sửa. Độ dài chính xác không chứng minh tính hợp lệ. Khi gặp lỗi:
+A record can be exactly 97 bytes yet have tampered cost digits or corrupted digest bytes. Exact length does not prove validity. On errors:
 
-- **Mismatch:** mật khẩu ứng viên không khớp verifier hợp lệ.
-- **Malformed/unsupported:** record không thể xác minh an toàn; cần điều tra/recovery, không giả làm mismatch.
-- **Out of resources:** không đủ bộ nhớ/CPU/pepper; không được coi là mật khẩu sai hoặc cho đăng nhập.
+- **Mismatch:** candidate password does not match a valid verifier.
+- **Malformed/unsupported:** record cannot be safely verified; needs investigation/recovery, do not fake a mismatch.
+- **Out of resources:** insufficient memory/CPU/pepper; never treat as wrong password or allow login.
 
-Không tăng bộ đếm sai mật khẩu chỉ vì DB lưu một record hỏng.
+Do not increment failed-password counters simply because the DB holds a corrupted record.
 
-## 17. Unicode và byte limit của mật khẩu khác hash output
+## 17. Unicode and Byte Limits Differ Between Passwords and Hash Outputs
 
-Một lỗi phổ biến là đồng nhất:
+A common mistake is equating:
 
 ```text
 max password bytes       = 1024
 max encoded verifier     = 1024
 ```
 
-Dù hai giá trị tình cờ giống nhau, **chúng là hai chính sách độc lập**. Giới hạn input password nhằm tránh chuỗi quá dài gây tiêu tốn tài nguyên, còn giới hạn verifier nhằm bảo vệ schema, parser và công suất KDF.
+Even if both numbers happen to match, **they are two independent policies**. Limiting password input prevents overly long strings from exhausting resources, whereas limiting verifier length protects the schema, parser, and KDF capacity.
 
-### Mật khẩu Unicode
+### Unicode Passwords
 
-Khi người dùng nhập một passphrase có dấu tiếng Việt, byte UTF-8 có thể dài hơn số ký tự. Nếu ứng dụng chọn chuẩn hóa NFC trước khi tạo hash, phải áp dụng nhất quán khi verify theo **input policy version**; đừng tự chuyển NFC/NFKC hoặc trim sau khi đã có hàng triệu record.
+When a user enters a passphrase with Vietnamese diacritics, UTF-8 bytes can outnumber character counts. If the application chooses NFC normalization before hashing, it must apply the exact same normalization during verification according to the **input policy version**; never switch to NFC/NFKC or trim silently after millions of records already exist.
 
-### Bcrypt legacy 72 byte
+### Legacy 72-Byte Bcrypt Limit
 
-Nhiều implementation bcrypt có giới hạn lịch sử **72 byte** cho password input. Phiên bản khác nhau có thể cắt hoặc từ chối input quá dài. Đây là **giới hạn mật khẩu đưa vào bcrypt**, **không phải** chiều dài của encoded bcrypt verifier (thường 60 ký tự ASCII). Không được trộn hai con số.
+Many bcrypt implementations have a historical **72-byte** limit on password input. Different versions may truncate or reject overly long inputs. This is a **limit on the password fed into bcrypt**, **not** the length of the encoded bcrypt verifier (commonly 60 ASCII characters). Never conflate the two numbers.
 
-Trong migration sang Argon2id, phải kiểm thử cả dữ liệu legacy có Unicode và mật khẩu vượt 72 byte theo hành vi cũ, không tự cắt mật khẩu mới hoặc silently normalize để làm vừa một giới hạn cũ.
+During migration to Argon2id, test legacy data containing Unicode and passwords exceeding 72 bytes under legacy behavior, without silently truncating or normalizing new passwords to fit an old limit.
 
-## 18. Security posture của database và backup
+## 18. Security Posture of the Database and Backups
 
-Dù chỉ lưu hash, CSDL password verifier vẫn là **dữ liệu nhạy cảm**. Nếu đối thủ lấy được dump, họ có thể thử đoán ngoại tuyến dựa trên salt/metadata/cost đã lưu.
+Even though it only stores hashes, a password verifier database remains **sensitive data**. If an adversary obtains a dump, they can guess offline using the stored salt/metadata/cost.
 
-Các lớp bảo vệ cần đi kèm:
+Required accompanying layers:
 
-| Lớp | Mục tiêu |
+| Layer | Objective |
 | --- | --- |
-| **Least privilege** | Chỉ service xác thực và nhân sự được ủy quyền có quyền đọc verifier |
-| **Tách role** | Service thông thường không cần đọc password verifier nếu không làm xác thực |
-| **TLS giữa dịch vụ và DB** | Bảo vệ dữ liệu truyền qua mạng |
-| **Encryption at rest / backup** | Giảm một số rủi ro với ổ lưu và bản backup |
-| **Retention và snapshot inventory** | Biết còn bản hash legacy nào trong backup |
-| **Kiểm toán truy cập** | Phát hiện đọc hàng loạt credential trái phép |
-| **Không export full hash vào analytics** | Hạn chế tạo các bản sao mật mã ngoài DB |
-| **Secret manager/HSM cho pepper** | Tách khóa bí mật khỏi kho verifier |
+| **Least privilege** | Only the auth service and authorized personnel can read verifiers |
+| **Role separation** | Ordinary services do not need to read password verifiers if they do not authenticate |
+| **TLS between services and DB** | Protects data in transit over the network |
+| **Encryption at rest / backups** | Reduces certain risks with storage media and backup copies |
+| **Retention and snapshot inventory** | Tracks where legacy hashes still remain in backups |
+| **Access auditing** | Detects unauthorized bulk reading of credentials |
+| **No full-hash exports to analytics** | Avoids creating cryptographic copies outside the DB |
+| **Secret manager/HSM for pepper** | Isolates secret keys from the verifier store |
 
-**Mã hóa CSDL khi lưu không thay thế password hashing.** Trong một số dạng xâm nhập, đối thủ có quyền truy cập dữ liệu ở tầng ứng dụng đã giải mã và vẫn lấy được verifier. Vì vậy phải có KDF chuyên dụng, salt riêng và work factor phù hợp.
+**Database encryption at rest does not replace password hashing.** In several compromise scenarios, adversaries access decrypted data at the application layer and still steal verifiers. Thus a dedicated KDF, per-hash salts, and proper work factors remain essential.
 
-Không lưu pepper, reset token bản rõ hay session token vào cột password verifier chỉ vì “có sẵn chỗ”. Mỗi loại secret có vòng đời và cơ chế thu hồi khác nhau.
+Never store pepper, plaintext reset tokens, or session tokens in the password verifier column just because "there is room." Each secret type has its own lifecycle and revocation mechanism.
 
-## 19. Quan sát chất lượng schema mà không lộ hash
+## 19. Observing Schema Quality Without Exposing Hashes
 
-Một dashboard migration có thể theo dõi:
+A migration dashboard can track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `password_verifier_length_bytes_max` | Độ dài lớn nhất được lưu trong tập được phép theo dõi |
-| `password_verifier_length_distribution` | Nhận biết tăng độ dài khi triển khai Argon2id/format mới |
-| `credential_scheme_count` | Số account theo thuật toán/cost policy |
-| `credential_write_rejected_total` | Số lần schema/validator từ chối verifier |
-| `password_verify_invalid_format_total` | Phát hiện parser/encoding/migration lỗi |
-| `password_verify_resource_error_total` | Phát hiện KDF thiếu CPU/RAM hoặc lỗi runtime |
-| `password_rehash_cas_conflict_total` | Phát hiện cập nhật cạnh tranh với reset/đổi password |
-| `login_p95_p99` | Theo dõi ảnh hưởng chi phí KDF đến người dùng |
-| `database_error_by_column` | Phân biệt lỗi schema với mismatch thực |
+| `password_verifier_length_bytes_max` | Maximum length stored within monitored permitted sets |
+| `password_verifier_length_distribution` | Detects length increases when deploying Argon2id/new formats |
+| `credential_scheme_count` | Account counts by algorithm/cost policy |
+| `credential_write_rejected_total` | Count of verifiers rejected by schema/validator |
+| `password_verify_invalid_format_total` | Catches parser/encoding/migration errors |
+| `password_verify_resource_error_total` | Catches KDF CPU/RAM shortages or runtime errors |
+| `password_rehash_cas_conflict_total` | Catches concurrent updates racing with password reset/change |
+| `login_p95_p99` | Tracks KDF cost impact on users |
+| `database_error_by_column` | Distinguishes schema errors from real mismatches |
 
-**Không log giá trị encoded verifier đầy đủ** để debug `VARCHAR too short`. Log tên field, policy version, số byte dự kiến và mã lỗi an toàn. Không dùng password thật để tạo fixture kiểm thử.
+**Never log the full encoded verifier value** to debug `VARCHAR too short`. Log the field name, policy version, expected byte count, and safe error code. Never use real passwords to build test fixtures.
 
-Khi thống kê số record lỗi, phải báo cáo theo phạm vi/tập mẫu rõ ràng. Một lỗi write bị reject **không có nghĩa** tài khoản đã được tạo thành công; transaction đăng ký/đổi mật khẩu cần rollback và thông báo phù hợp.
+When counting error records, report clearly by scope/sample. A rejected write **does not mean** the account was created successfully; registration/password-change transactions must roll back and report appropriately.
 
-## 20. Ma trận kiểm thử column type và độ dài
+## 20. Column Type and Length Test Matrix
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Bcrypt encoded hash 60 ký tự | Lưu/đọc nguyên vẹn nếu hệ thống hỗ trợ bcrypt |
-| Argon2id PHC profile hiện hành | Lưu/đọc byte-exact với salt/digest đầy đủ |
-| Argon2id có cost nhiều chữ số hơn | Cột đủ chỗ hoặc từ chối rõ trước write |
-| Salt/hash length thay đổi có chủ đích | Schema test phát hiện độ dài mới và xác nhận giới hạn |
-| PBKDF2/scrypt wrapper hợp lệ | Không giả định mọi record chỉ dài 60/97 ký tự |
-| Record 1.024 byte nếu policy cho phép | Lưu và đọc nguyên vẹn |
-| Record 1.025 byte | Bị từ chối rõ, **không cắt** còn 1.024 byte |
-| Raw bytes không phải ASCII với parser PHC | Từ chối, không decode bỏ lỗi |
-| MySQL collation không phân biệt chữ hoa | Không sử dụng nó cho so sánh byte-exact verifier |
-| MySQL VARBINARY round-trip | Byte trả về trùng byte đầu vào; ORM không tự chuyển Unicode |
-| SQLite `VARCHAR(60)` | Test chứng minh n khai báo không phải validation thực |
-| PostgreSQL `TEXT` với CHECK | Giới hạn bằng `octet_length()` đúng theo chính sách |
-| Bản ghi PHC malformed nhưng độ dài đúng | Parser/verify phân loại unavailable, không fail-open |
-| PHC khai báo memory cost cực lớn | Từ chối trước KDF, không gây OOM |
-| Salt bị sửa hoặc digest bị cắt | Không đăng nhập thành công, có kênh recovery hợp lệ |
-| Rehash legacy sang Argon2id | Cột chứa hash mới, CAS tăng version |
-| Rehash đồng thời reset password | Không ghi đè mật khẩu mới |
-| Rollback sau khi viết Argon2id mới | Phiên bản/tuyến rollback vẫn verify được record mới |
-| SSO/passwordless không có local credential | Không tạo chuỗi hash rỗng giả |
-| Kiểm tra log và backup | Không rò plaintext/pepper/token/full verifier qua telemetry |
-| KDF chịu tải đồng thời | RAM/CPU và hàng đợi nằm trong ngân sách đã benchmark |
+| 60-character bcrypt encoded hash | Stored/read intact if system supports bcrypt |
+| Current Argon2id PHC profile | Stored/read byte-exact with full salt/digest |
+| Argon2id with more digits in cost | Column has room or rejects cleanly before write |
+| Intentional salt/hash length change | Schema test detects new length and verifies limits |
+| Valid PBKDF2/scrypt wrapper | Do not assume all records are only 60/97 chars |
+| 1,024-byte record if policy permits | Stored and read intact |
+| 1,025-byte record | Explicitly rejected, **not truncated** to 1,024 bytes |
+| Non-ASCII raw bytes in PHC parser | Rejected, not decoded ignoring errors |
+| MySQL case-insensitive collation | Not used for byte-exact verifier comparison |
+| MySQL VARBINARY round-trip | Returned bytes match input bytes; ORM does not auto-convert Unicode |
+| SQLite `VARCHAR(60)` | Test proves declared `n` is not real validation |
+| PostgreSQL `TEXT` with CHECK | Enforces `octet_length()` per policy |
+| Malformed PHC record of valid length | Parser/verify classifies as unavailable, does not fail-open |
+| PHC declaring huge memory cost | Rejected before KDF, does not cause OOM |
+| Tampered salt or truncated digest | Login fails, valid recovery path available |
+| Legacy rehash to Argon2id | Column holds new hash, CAS increments version |
+| Rehash concurrent with password reset | Does not overwrite new password |
+| Rollback after writing new Argon2id | Rollback version/path still verifies new records |
+| SSO/passwordless with no local credential | Does not create dummy empty hash string |
+| Log and backup audit | No plaintext/pepper/token/full verifier leaked via telemetry |
+| KDF under concurrent load | RAM/CPU and queues stay within benchmarked budget |
 
-### Test round-trip phải so sánh byte
+### Round-Trip Tests Must Compare Bytes
 
-Khi tạo một verifier **tổng hợp**, nên:
+When generating a **synthetic** verifier:
 
-1. Encode thành ASCII bytes nếu schema dùng `VARBINARY`, hoặc giữ `str` ASCII nếu dùng `TEXT/VARCHAR`.
-2. Ghi qua **đúng driver/ORM path** của production vào môi trường thử nghiệm.
-3. Đọc lại bằng đúng application stack.
-4. So sánh **byte-exact** với verifier ban đầu.
-5. Gọi `verify` với mật khẩu fixture đúng và sai.
-6. Lặp lại sau migration schema, nâng dependency và rollback.
+1. Encode to ASCII bytes if schema uses `VARBINARY`, or keep ASCII `str` if using `TEXT/VARCHAR`.
+2. Write through the **exact production driver/ORM path** in a test environment.
+3. Read back via the exact application stack.
+4. Compare **byte-exact** with the original verifier.
+5. Call `verify` with both matching and mismatching fixture passwords.
+6. Repeat after schema migrations, dependency upgrades, and rollbacks.
 
-**Không lấy thành công của một `INSERT` làm bằng chứng dữ liệu không bị cắt**. Cần đọc lại và xác minh.
+**Do not treat a successful `INSERT` as proof that data was not truncated.** Always read back and verify.
 
-## 21. Sai lầm phổ biến khi thiết kế cột verifier
+## 21. Common Mistakes When Designing Verifier Columns
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `VARCHAR(60)` vì bcrypt luôn dài 60 | Không đủ khi chuyển sang Argon2id hoặc wrapper | Thiết kế theo các format đang và sẽ hỗ trợ |
-| Lưu chỉ raw digest, bỏ salt/cost | Không thể verify hoặc migrate dễ dàng | Lưu encoded verifier tự mô tả |
-| Chọn `CHAR(255)` cho PHC | Có padding và giả định length cố định | Dùng type độ dài biến thiên hoặc byte storage |
-| Chọn `TEXT` rồi không kiểm soát length | Record sai/lớn tiêu tốn tài nguyên | Byte cap ở DB và app, cost allowlist |
-| Nhầm `VARCHAR(n)` là n byte trên mọi DB | Lỗi schema và encoding | Hiểu quy tắc DB, đo `octet_length` |
-| Dùng cột case-insensitive để CAS hash | Có thể xem hai verifier khác byte là bằng nhau | CAS version, binary type/collation được kiểm thử |
-| Tự `lowercase`/`trim` encoded hash | Đổi dữ liệu mật mã, verify thất bại | Lưu byte nguyên vẹn |
-| Cắt verifier trước khi insert | Người dùng không đăng nhập được | Reject lỗi rõ ràng, không truncate |
-| Coi SQLite `VARCHAR(60)` có enforcement | Test khác production, dữ liệu sai không bị chặn | CHECK/validation riêng |
-| Ghi verifier mới trước khi mở rộng schema | Write failure hoặc data corruption | Expand schema và verify support trước |
-| Rollback về binary không đọc PHC mới | Người đã nâng cấp mất khả năng đăng nhập | Verify-before-write rollout |
-| So sánh password với cột bằng SQL | Sai bản chất password KDF, thiếu salt/metadata | Lookup account rồi dùng thư viện verify |
-| Tạo index trên toàn verifier để “tăng tốc login” | Tăng overhead, không giúp verify | Index theo account ID/email canonical |
-| Thêm pepper vào cột verifier | Pepper bị lộ cùng DB | Secret manager/HSM và key version |
-| Nhầm 72 byte input bcrypt với 60 ký tự output | Giới hạn sai và migration lỗi | Phân biệt input byte policy với encoded hash length |
-| Coi hash malformed là password sai | Che lỗi, khóa nhầm account | Phân loại lỗi record và recovery an toàn |
-| In full hash ra log khi lỗi | Tăng phạm vi dữ liệu bị lộ offline | Chỉ log metadata an toàn |
-| Dùng `credential_version` nhưng quên tăng khi reset | CAS không phát hiện thay đổi | Mọi đường ghi phải tăng version nguyên tử |
+| Using `VARCHAR(60)` because bcrypt is always 60 | Insufficient when switching to Argon2id or wrappers | Design for current and future supported formats |
+| Storing raw digest only, dropping salt/cost | Cannot verify or migrate cleanly | Store self-describing encoded verifier |
+| Choosing `CHAR(255)` for PHC | Adds padding and fixed-length assumptions | Use variable-length type or byte storage |
+| Choosing `TEXT` with no length control | Bad/huge records exhaust resources | Byte cap in DB and app, cost allowlist |
+| Assuming `VARCHAR(n)` means `n` bytes in all DBs | Schema and encoding errors | Know DB rules, measure `octet_length` |
+| Using case-insensitive column for hash CAS | Can treat byte-different verifiers as equal | Version CAS, tested binary type/collation |
+| Lowercasing/trimming encoded hashes | Alters cryptographic data, breaks verify | Store bytes intact |
+| Truncating verifiers before insert | Users cannot log in | Reject with clear error, never truncate |
+| Treating SQLite `VARCHAR(60)` as enforced | Tests differ from production, bad data slips in | Dedicated CHECK/validation |
+| Writing new verifiers before expanding schema | Write failures or data corruption | Expand schema and deploy verify support first |
+| Rolling back to binary that cannot read new PHC | Upgraded users locked out | Verify-before-write rollout |
+| Comparing password against column in SQL | Violates password KDF model, misses salt/metadata | Lookup account then verify via library |
+| Indexing full verifier to "speed up login" | Adds overhead, does not help verify | Index by account ID/canonical identifier |
+| Adding pepper into verifier column | Pepper exposed alongside DB | Secret manager/HSM and key version |
+| Confusing 72-byte bcrypt input with 60-char output | Wrong limits and broken migrations | Separate input byte policy from encoded hash length |
+| Treating malformed hash as wrong password | Masks corruption, falsely locks accounts | Classify record errors and provide safe recovery |
+| Printing full hash to logs on error | Expands offline crackable exposure | Log safe metadata only |
+| Using `credential_version` but forgetting to increment on reset | CAS fails to detect changes | All write paths must atomically increment version |
 
-## 22. Bài tập tình huống
+## 22. Scenario Exercises
 
-### Tình huống A — Cột bcrypt 60 ký tự
+### Scenario A — 60-Character Bcrypt Column
 
-Ứng dụng trước đây dùng bcrypt và có cột `password_hash VARCHAR(60)`. Sau khi bật Argon2id, nhiều tài khoản mới không đăng nhập được.
+An application previously used bcrypt with a `password_hash VARCHAR(60)` column. After enabling Argon2id, many new accounts cannot log in.
 
-**Câu hỏi:** Nên kiểm tra và sửa theo trình tự nào?
+**Question:** In what order should you investigate and fix this?
 
-**Gợi ý trả lời:** Xác định chuỗi PHC được tạo và số byte thực tế, kiểm tra ORM/driver/SQL mode và cột có cắt dữ liệu không. Mở rộng schema, xác nhận round-trip byte-exact rồi mới bật writer Argon2id; record đã hỏng cần phục hồi bản nguyên vẹn hoặc reset hợp lệ.
+**Suggested Answer:** Inspect the generated PHC string and actual byte count; check whether the ORM/driver/SQL mode or column truncated data. Expand the schema, verify a byte-exact round-trip, and only then enable the Argon2id writer; corrupted records need restoration from intact copies or valid resets.
 
-### Tình huống B — Cột TEXT có nghĩa “không cần giới hạn”?
+### Scenario B — Does a TEXT Column Mean "No Limits Needed"?
 
-Một nhóm chuyển verifier sang `TEXT` và cho mọi record đi thẳng vào thư viện Argon2id mà không kiểm tra cost.
+A team migrates verifiers to `TEXT` and passes every record directly to the Argon2id library without checking cost.
 
-**Câu hỏi:** Vẫn còn rủi ro nào?
+**Question:** What risks remain?
 
-**Gợi ý trả lời:** Record có thể có memory cost rất lớn hoặc malformed, gây DoS trước khi xác minh. Cần max byte length, parser/allowlist thuật toán/chi phí và giới hạn concurrency trước KDF.
+**Suggested Answer:** A record could carry a massive memory cost or be malformed, causing DoS before verification. Enforce max byte length, an algorithm/cost parser/allowlist, and concurrency caps before KDF execution.
 
-### Tình huống C — MySQL và collation
+### Scenario C — MySQL and Collations
 
-Hệ thống MySQL có cột hash dùng collation case-insensitive. Khi CAS so sánh verifier cũ, hai chuỗi khác nhau chỉ bởi chữ hoa/thường có thể được xử lý như bằng nhau.
+A MySQL system uses a case-insensitive collation on its hash column. During CAS comparing old verifiers, two strings differing only by case may be treated as equal.
 
-**Câu hỏi:** Vì sao nguy hiểm?
+**Question:** Why is this dangerous?
 
-**Gợi ý trả lời:** Encoded digest phân biệt byte; collation text có thể làm CAS sai. Dùng `credential_version` được tăng ở mọi đường ghi hoặc `VARBINARY`/phép so sánh byte-exact đã được kiểm chứng.
+**Suggested Answer:** Encoded digests are byte-sensitive; text collations can break CAS. Use `credential_version` incremented on every write path, or `VARBINARY`/verified byte-exact comparisons.
 
-### Tình huống D — 1024 ký tự có phải 1024 byte?
+### Scenario D — Is 1024 Characters Equal to 1024 Bytes?
 
-Một cột `VARCHAR(1024)` và một `VARBINARY(1024)` được nhóm phát triển xem là giống hệt nhau.
+A `VARCHAR(1024)` column and a `VARBINARY(1024)` column are treated as identical by a development team.
 
-**Câu hỏi:** Điểm khác biệt?
+**Question:** What are the differences?
 
-**Gợi ý trả lời:** `VARCHAR` có khái niệm ký tự và charset/collation, `VARBINARY` tính bằng byte và so sánh binary. Với PHC ASCII chiều dài thường trùng, nhưng DB/driver/khả năng CAS khác. Phải kiểm chứng loại cột thực tế.
+**Suggested Answer:** `VARCHAR` has character semantics and charset/collation rules, while `VARBINARY` is byte-counted and binary-compared. For ASCII PHC strings the lengths match, yet DB/driver behavior and CAS semantics differ. Verify against the real column type.
 
-### Tình huống E — SQLite không báo lỗi khi ghi dài
+### Scenario E — SQLite Does Not Error on Long Writes
 
-Một môi trường test dùng SQLite `VARCHAR(60)` vẫn ghi được PHC Argon2id gần 100 ký tự. Trên MySQL production, record bị từ chối.
+A test environment using SQLite `VARCHAR(60)` successfully writes a nearly 100-character Argon2id PHC string. In MySQL production, the record is rejected.
 
-**Câu hỏi:** Vì sao khác nhau?
+**Question:** Why did they behave differently?
 
-**Gợi ý trả lời:** SQLite thường không cưỡng chế `n` của `VARCHAR(n)`. Schema/test cần có CHECK/validation độc lập và chạy integration test trên DB cùng loại với production.
+**Suggested Answer:** SQLite generally does not enforce `n` on `VARCHAR(n)`. Schemas/tests need explicit CHECK/validation and integration tests on the same database engine as production.
 
-### Tình huống F — Thêm salt ở cột riêng rồi mất metadata
+### Scenario F — Separate Salt Column Loses Metadata
 
-Một migration chỉ giữ raw Argon2id digest và xóa trường m/t/p với lý do “đã có salt riêng”.
+A migration keeps only the raw Argon2id digest and drops `m/t/p` fields claiming "we already have the individual salt."
 
-**Câu hỏi:** Tác động?
+**Question:** What is the impact?
 
-**Gợi ý trả lời:** Verify cần đúng salt, cost và thuật toán/phiên bản đã dùng. Nếu mất metadata, có thể không xác minh được; ưu tiên encoded verifier tự mô tả hoặc schema metadata có tính nguyên tử.
+**Suggested Answer:** Verification needs the exact salt, cost, and algorithm/version used at creation. Losing metadata makes verification impossible; prefer a self-describing encoded verifier or atomic metadata schema.
 
-### Tình huống G — CAS rehash và reset
+### Scenario G — CAS Rehash vs. Reset
 
-Request A vừa verify bcrypt và đang tính Argon2id. Request B đặt mật khẩu mới, nhưng A ghi hash sau đó vào cột đã mở rộng mà không kiểm tra version.
+Request A just verified bcrypt and is computing Argon2id. Request B sets a new password, yet A later writes its hash into the widened column without checking version.
 
-**Câu hỏi:** Schema mới đã đủ an toàn chưa?
+**Question:** Is the new schema safe enough yet?
 
-**Gợi ý trả lời:** Chưa. Cần CAS trên `credential_version` và kiểm tra bản ghi không đổi; không để A khôi phục mật khẩu cũ hoặc cấp phiên theo credential stale.
+**Suggested Answer:** No. CAS on `credential_version` and verifying the record did not change are required; never let A restore the old password or issue a session from stale credentials.
 
-### Tình huống H — Log để điều tra VARCHAR quá ngắn
+### Scenario H — Logging to Debug Short VARCHAR
 
-Khi database báo lỗi `Data too long`, lập trình viên ghi toàn bộ encoded verifier và mật khẩu người dùng vào log để debug.
+When the database throws `Data too long`, a developer logs the full encoded verifier and user password to debug.
 
-**Câu hỏi:** Nên thay thế bằng gì?
+**Question:** What should replace this?
 
-**Gợi ý trả lời:** Log mã lỗi, số byte của verifier, tên cột, scheme/policy version và request ID an toàn; dùng hash **tổng hợp** ở staging để tái hiện. Không log plaintext password, pepper hoặc verifier production đầy đủ.
+**Suggested Answer:** Log the error code, verifier byte length, column name, scheme/policy version, and a safe request ID; use **synthetic** hashes in staging to reproduce. Never log plaintext passwords, pepper, or full production verifiers.
 
-## 23. Checklist chốt schema password verifier
+## 23. Final Password Verifier Schema Checklist
 
-1. **Xác định đúng dữ liệu:** cột lưu encoded password verifier, không lưu mật khẩu bản rõ hoặc encryption key.
-2. **Chọn thuật toán có thể nâng cấp:** Argon2id/scrypt/bcrypt/PBKDF2 theo policy, salt riêng và work factor đã benchmark.
-3. **Ưu tiên format tự mô tả:** algorithm/version/cost/salt/digest, tránh raw digest không có metadata.
-4. **Đo chiều dài đầu ra thật:** dùng thư viện/phiên bản/format được phê duyệt với fixture tổng hợp.
-5. **Thiết kế headroom:** TEXT/CHECK hoặc VARCHAR/VARBINARY đủ cho các format hiện có và dự kiến; 512/1024 chỉ là ví dụ.
-6. **Phân biệt byte và ký tự:** PostgreSQL `octet_length`, MySQL `OCTET_LENGTH`, SQLite `length(CAST(... AS BLOB))`.
-7. **Kiểm tra collation/encoding:** bảo toàn ASCII verifier byte-exact, không lower/trim/normalize.
-8. **Không chọn CHAR cố định:** tránh padding/giới hạn do format dài biến thiên.
-9. **Ràng buộc ở DB:** NULL/empty semantics rõ, giới hạn byte phù hợp và credential_version có giá trị hợp lệ.
-10. **Validate ở service:** allowlist algorithm/version/cost/salt/hash length trước khi chạy KDF; giới hạn input.
-11. **Kiểm thử trên DB thật:** driver/ORM round-trip, strict SQL mode, case sensitivity và oversized write.
-12. **Không index full verifier:** index theo account ID/định danh canonical, không verify password bằng SQL equality.
-13. **Tách pepper/token:** pepper ở secret manager/HSM, reset/session token theo bảng và vòng đời riêng.
-14. **Expand-before-write:** mở rộng schema và triển khai reader tương thích trước khi bật format mới.
-15. **Rehash đúng thời điểm:** chỉ sau verify đúng hoặc reset có xác thực, tạo salt mới và CAS update.
-16. **Rollback tương thích:** code có thể rollback vẫn đọc được verifier đã ghi trong canary.
-17. **Xử lý malformed rõ ràng:** invalid hash/resource failure không phải password mismatch; không fail-open.
-18. **Bảo vệ CSDL/backup:** least privilege, truyền/mã hóa phù hợp, audit và kiểm kê legacy backups.
-19. **Metric không lộ bí mật:** length distribution, scheme count, write rejection và KDF errors tổng hợp.
-20. **Review định kỳ:** sau nâng library, thay salt/hash length, đổi work factor, chuyển DB hoặc bổ sung thuật toán.
+1. **Identify exact data:** the column stores an encoded password verifier, never plaintext passwords or encryption keys.
+2. **Choose upgradeable algorithms:** Argon2id/scrypt/bcrypt/PBKDF2 per policy, with per-hash salts and benchmarked work factors.
+3. **Prefer self-describing formats:** algorithm/version/cost/salt/digest, avoiding raw digests without metadata.
+4. **Measure real output lengths:** use the approved library/version/format with synthetic fixtures.
+5. **Design headroom:** `TEXT`/CHECK or `VARCHAR`/`VARBINARY` large enough for current and planned formats; 512/1024 are only examples.
+6. **Distinguish bytes and characters:** PostgreSQL `octet_length`, MySQL `OCTET_LENGTH`, SQLite `length(CAST(... AS BLOB))`.
+7. **Check collation/encoding:** preserve ASCII verifiers byte-exact without lower/trim/normalize.
+8. **Avoid fixed CHAR:** avoid padding and length limits on variable-length formats.
+9. **Database constraints:** clear NULL/empty semantics, appropriate byte bounds, and valid `credential_version`.
+10. **Service validation:** allowlist algorithm/version/cost/salt/hash length before running KDF; cap inputs.
+11. **Test on real DBs:** driver/ORM round-trip, strict SQL mode, case sensitivity, and oversized writes.
+12. **Do not index full verifiers:** index by account ID/canonical identifier, never verify passwords via SQL equality.
+13. **Separate pepper/tokens:** pepper in secret manager/HSM, reset/session tokens in dedicated tables and lifecycles.
+14. **Expand-before-write:** widen schema and deploy compatible readers before enabling new formats.
+15. **Rehash at the right time:** only after valid verification or authenticated reset, with fresh salt and CAS update.
+16. **Compatible rollbacks:** rollback code must still read verifiers written during canary.
+17. **Handle malformed cleanly:** invalid hashes/resource failures are not password mismatches; never fail-open.
+18. **Protect DB/backups:** least privilege, appropriate transit/storage encryption, auditing, and legacy backup inventory.
+19. **Secret-free metrics:** aggregate length distribution, scheme counts, write rejections, and KDF errors.
+20. **Periodic review:** after library upgrades, salt/hash length changes, work factor adjustments, DB migrations, or adding algorithms.
 
-**Một cột password verifier tốt phải bảo toàn chính xác dữ liệu mật mã và đủ linh hoạt để tồn tại qua nhiều thế hệ thuật toán.** Đừng khóa thiết kế vào `VARCHAR(60)` chỉ vì đang dùng bcrypt; hãy chọn kiểu lưu phù hợp với encoded verifier, đo **byte length** và kiểm chứng **round-trip byte-exact** trên database thật. Đồng thời, giới hạn độ dài/cost trước KDF, bảo vệ collation và CAS, triển khai schema theo hướng **expand-before-write** và chỉ rehash sau xác minh hợp lệ. Các chi tiết database này không thay thế Argon2id, salt và rate limiting; chúng giúp những biện pháp đó **tiếp tục hoạt động chính xác khi dữ liệu, thư viện và hạ tầng thay đổi**.
+**A well-designed password verifier column preserves cryptographic data accurately and remains flexible enough to survive multiple generations of algorithms.** Never lock a design into `VARCHAR(60)` merely because bcrypt is currently in use; choose a storage type suited to encoded verifiers, measure **byte length**, and verify **byte-exact round-trips** on the real database. At the same time, bound length/cost prior to KDF execution, protect collations and CAS, roll out schema changes via **expand-before-write**, and rehash only after valid verification. These database details do not replace Argon2id, salts, and rate limiting; they ensure those defenses **continue working properly as data, libraries, and infrastructure evolve**.

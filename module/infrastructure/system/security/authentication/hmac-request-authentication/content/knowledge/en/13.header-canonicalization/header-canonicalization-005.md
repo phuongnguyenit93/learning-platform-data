@@ -1,8 +1,8 @@
-# Header lặp trong HTTP: canonicalization an toàn khi ký request bằng HMAC
+# Duplicate Headers in HTTP: Safe Canonicalization When Signing Requests with HMAC
 
-## 1. Vấn đề: cùng một header nhưng nhiều giá trị
+## 1. The Problem: One Header, Multiple Values
 
-**Header lặp (duplicate HTTP field lines)** là trường hợp cùng một tên HTTP header xuất hiện hơn một lần trong request. Ví dụ:
+**Duplicate headers (duplicate HTTP field lines)** occur when the same HTTP header name appears more than once in a request. For example:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -13,17 +13,17 @@ X-Key-Id: merchant-A
 X-Key-Id: merchant-B
 ```
 
-Tên HTTP field **không phân biệt chữ hoa/thường**; vì vậy `Content-Type` và `content-type` là **cùng một tên**, dù được viết khác case. Nhiều HTTP stack có thể diễn giải header lặp theo các cách khác nhau: lấy dòng đầu, lấy dòng cuối, trả danh sách, nối bằng dấu phẩy hoặc từ chối. Hệ thống xác thực HMAC không được giả định mọi thành phần đều đọc chúng giống nhau.
+HTTP field names are **case-insensitive**; therefore `Content-Type` and `content-type` are **the same name**, even though written in different case. Different HTTP stacks may interpret duplicate headers differently: pick the first line, pick the last line, return a list, join with commas, or reject. An HMAC authentication system must never assume every component reads them the same way.
 
-Bài **Header lặp** thuộc chương **Header canonicalization**, trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module hướng dẫn thiết kế xác thực HTTP request bằng **HMAC với shared secret** và **canonical request** gồm method, URI, header hoặc body theo hợp đồng; xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**.
+The **Duplicate headers** lesson belongs to the **Header canonicalization** chapter, in the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module teaches designing HTTP request authentication using **HMAC with a shared secret** and a **canonical request** comprising method, URI, headers, or body per contract; verifying signatures, preventing replay with timestamp/nonce, key rotation, proxy/gateway testing, and distinguishing **authentication** from **authorization**.
 
-Khi **verifier HMAC** lấy `X-Key-Id: merchant-A` để tra secret còn **handler** hoặc middleware sau đó lại nhận `merchant-B`, MAC có thể khớp với dữ liệu verifier sử dụng nhưng **không xác thực đúng context nghiệp vụ thực thi**. Tương tự, nếu verifier tin `Content-Type: application/json` còn framework parse body như `text/plain` hoặc `application/x-www-form-urlencoded`, chữ ký không còn bảo vệ đúng cách diễn giải body.
+When the **HMAC verifier** picks `X-Key-Id: merchant-A` to look up the secret while a downstream **handler** or middleware receives `merchant-B`, the MAC may match the data used by the verifier yet **fail to authenticate the actual executed business context**. Similarly, if the verifier trusts `Content-Type: application/json` while the framework parses the body as `text/plain` or `application/x-www-form-urlencoded`, the signature no longer protects body interpretation.
 
-**Nguyên tắc:** Phải bảo đảm **một giá trị canonical đã được xác minh** là **chính giá trị mà các tầng xử lý phía sau sử dụng**. Với các header bảo mật được định nghĩa là đơn trị, cách bảo vệ dễ kiểm toán là **từ chối mọi trường hợp trùng tên trước khi canonicalize**.
+**Principle:** Ensure **the single verified canonical value** is the **exact value used by downstream processing layers**. For security headers defined as single-valued, the most auditable protection is to **reject all duplicate-name cases before canonicalizing**.
 
-## 2. Phân biệt field line và một value chứa danh sách
+## 2. Distinguishing Multiple Field Lines from One Value Containing a List
 
-Hai cách biểu diễn sau **không tự động tương đương**:
+The following two representations are **not automatically equivalent**:
 
 ```http
 Example-List: alpha
@@ -34,32 +34,32 @@ Example-List: beta
 Example-List: alpha,beta
 ```
 
-Cách thứ nhất có **hai field lines**, còn cách thứ hai chỉ có **một field line** với dấu phẩy bên trong value. Chỉ có thể gộp nhiều dòng nếu **định nghĩa field đó** cho phép cú pháp danh sách và quy định cách kết hợp.
+The first has **two field lines**, whereas the second has only **one field line** with a comma inside the value. Multiple lines may only be merged if **that field's definition** permits list syntax and specifies how to combine them.
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-- **Case-insensitive field names:** `X-Key-Id`, `x-key-id`, `X-KEY-ID` đều chỉ cùng field name. Kiểm tra duplicate phải dùng tên đã chuẩn hóa.
-- **Không phải mọi field là list-valued:** các field đơn trị không được ghép tự động bằng dấu phẩy.
-- **Field có cú pháp danh sách** có thể được kết hợp theo quy tắc HTTP của field đó, nhưng phải giữ đúng **thứ tự và ngữ nghĩa**. Không dùng `split(",")` bừa bãi vì dấu phẩy có thể xuất hiện bên trong quoted-string hoặc giá trị có grammar đặc biệt.
-- **`Set-Cookie` ở response** là ví dụ nổi bật về ngoại lệ: không gộp thành một danh sách phân tách bằng dấu phẩy.
-- **`Cookie` khi chuyển đổi HTTP/2 và HTTP/1.1** có cách xử lý riêng (HTTP/2 có thể tách thành nhiều field lines, khi gộp thường dùng `"; "`, không phải dấu phẩy). Nếu ký Cookie, phải có contract riêng; bài này **không ký Cookie**.
-- **Thứ tự header lines trên wire** không phải cơ sở tốt để canonicalize những field đơn trị. Hợp đồng ký nên công bố thứ tự cố định theo tên; riêng list-valued field cần quy tắc riêng.
+- **Case-insensitive field names:** `X-Key-Id`, `x-key-id`, `X-KEY-ID` all refer to the same field name. Duplicate detection must use normalized names.
+- **Not every field is list-valued:** single-valued fields must not be automatically comma-joined.
+- **List-syntax fields** may be combined per that field's HTTP rules, preserving **order and semantics**. Never recklessly use `split(",")` because commas can appear inside quoted-strings or values with special grammars.
+- **`Set-Cookie` in responses** is a prominent exception: do not merge into a single comma-separated list.
+- **`Cookie` during HTTP/2 and HTTP/1.1 translation** has dedicated handling (HTTP/2 may split into multiple field lines, typically joined using `"; "`, not a comma). If signing Cookie, a dedicated contract is required; this lesson **does not sign Cookie**.
+- **Wire order of header lines** is not a sound basis for canonicalizing single-valued fields. The signing contract should publish a fixed order by name; list-valued fields need separate rules.
 
-| Tình huống | Được tự nối bằng dấu phẩy? | Chính sách trong profile minh họa |
+| Situation | Automatically comma-joined? | Policy in illustrative profile |
 | --- | --- | --- |
-| Hai `X-Key-Id` | **Không**. | Từ chối, kể cả hai giá trị giống hệt nhau. |
-| Hai `X-Timestamp` | **Không**. | Từ chối; không chọn timestamp đầu/cuối. |
-| Hai `X-Nonce` | **Không**. | Từ chối; replay layer phải dùng đúng nonce đã ký. |
-| Hai `X-Signature-Version` | **Không**. | Từ chối; không thử nhiều thuật toán/profile. |
-| Hai `X-Signature` | **Không**. | Từ chối; không thử nhiều chữ ký cho đến khi một chữ ký khớp. |
-| Hai `Content-Type` | Theo profile này: **không**. | Từ chối; không để parser sử dụng kiểu body khác verifier. |
-| Hai `Accept` | HTTP có ngữ nghĩa danh sách. | Chỉ canonicalize nếu hợp đồng thực sự định nghĩa quy tắc gộp; bài này không ký Accept. |
-| Hai `Cookie` | Không có quy tắc “nối dấu phẩy” chung. | Không ký trong mẫu; tuân quy tắc cookie-specific nếu cần. |
-| Nhiều `Set-Cookie` ở response | Không nối thành một danh sách dấu phẩy. | Không thuộc phạm vi ký request. |
+| Two `X-Key-Id` | **No**. | Reject, even if both values are identical. |
+| Two `X-Timestamp` | **No**. | Reject; do not choose first/last timestamp. |
+| Two `X-Nonce` | **No**. | Reject; replay layer must use the exact signed nonce. |
+| Two `X-Signature-Version` | **No**. | Reject; do not try multiple algorithms/profiles. |
+| Two `X-Signature` | **No**. | Reject; do not try multiple signatures until one matches. |
+| Two `Content-Type` | Under this profile: **no**. | Reject; prevent parser from using a different body type than verifier. |
+| Two `Accept` | HTTP has list semantics. | Canonicalize only if contract explicitly defines merge rule; this lesson does not sign Accept. |
+| Two `Cookie` | No generic "comma-join" rule. | Not signed in sample; follow cookie-specific rules if needed. |
+| Multiple `Set-Cookie` in response | Do not join into a single comma list. | Outside request-signing scope. |
 
-## 3. Lỗi parser differential và security impact
+## 3. Parser Differential Bugs and Security Impact
 
-Một lỗi thiết kế thường thấy:
+A common design flaw:
 
 ```text
 HTTP ingress
@@ -68,68 +68,68 @@ HTTP ingress
     |
     +-- App middleware: lastValue("X-Key-Id")  -> merchant-B
     |
-    +-- Business handler: dùng identity B hoặc body parser khác
+    +-- Business handler: uses identity B or different body parser
 ```
 
-Đây là **parser differential**: hai thành phần quan sát cùng HTTP request nhưng có **hai cách diễn giải khác nhau**. Chữ ký chỉ chứng minh client biết secret tương ứng với dữ liệu được canonicalize, **không tự chứng minh** business handler đọc cùng dữ liệu. Header lặp có thể dẫn đến:
+This is a **parser differential**: two components observe the same HTTP request yet produce **two different interpretations**. A signature only proves the client knows the secret corresponding to the canonicalized data; it **does not prove** the business handler reads the same data. Duplicate headers can lead to:
 
-1. **Identity confusion:** verifier chọn key/tenant A, business layer dùng tenant B.
-2. **Signature-version confusion:** verifier dùng profile v2, một adapter khác lấy version v1 hoặc fallback ngầm.
-3. **Replay bypass:** MAC bao phủ nonce A nhưng nonce store kiểm tra hoặc ghi nonce B.
-4. **Body interpretation mismatch:** HMAC ký SHA-256(body bytes), nhưng request parser và handler dùng content type hoặc framing khác nhau.
-5. **HTTP request smuggling/desynchronization:** ở tầng thấp hơn, các trường framing không rõ ràng như `Content-Length` và `Transfer-Encoding` có thể khiến proxy và backend xác định ranh giới request khác nhau. **HMAC không sửa được lỗi HTTP parsing**.
+1. **Identity confusion:** verifier picks key/tenant A, business layer uses tenant B.
+2. **Signature-version confusion:** verifier uses v2 profile, another adapter reads v1 or silently falls back.
+3. **Replay bypass:** MAC covers nonce A while the nonce store checks or records nonce B.
+4. **Body interpretation mismatch:** HMAC signs SHA-256(body bytes), yet request parser and handler use different content types or framing.
+5. **HTTP request smuggling/desynchronization:** at a lower layer, ambiguous framing fields like `Content-Length` and `Transfer-Encoding` can cause proxy and backend to determine different request boundaries. **HMAC cannot fix HTTP parsing bugs**.
 
 ```mermaid
 flowchart TD
-    A["HTTP request với 2 X-Key-Id"] --> B["Gateway gộp hoặc giữ 2 field lines"]
-    B --> C["Verifier dùng giá trị thứ nhất"]
-    B --> D["Handler dùng giá trị thứ hai"]
-    C --> E["MAC có thể khớp với context A"]
-    D --> F["Nghiệp vụ chạy theo context B"]
-    E --> G["Sai lệch danh tính / quyền truy cập"]
+    A["HTTP request with 2 X-Key-Id"] --> B["Gateway merges or keeps 2 field lines"]
+    B --> C["Verifier uses first value"]
+    B --> D["Handler uses second value"]
+    C --> E["MAC may match context A"]
+    D --> F["Business logic runs under context B"]
+    E --> G["Identity / access-control mismatch"]
     F --> G
-    G --> H["Kiểm tra duplicate sớm và chỉ dùng snapshot đã xác minh"]
+    G --> H["Check duplicates early and use only verified snapshot"]
 ```
 
-Nếu framework đã biến hai dòng thành một chuỗi, ví dụ `merchant-A, merchant-B`, **thông tin số dòng ban đầu có thể mất**. Do đó kiểm tra duplicate phải được thực hiện ở **HTTP adapter hoặc gateway còn nhìn được field lines**, hoặc ingress phải chuyển một snapshot đã được kiểm tra qua kênh tin cậy. Không thể khôi phục chắc chắn số field lines chỉ từ `Map<String,String>`.
+If the framework has already converted two lines into one string, such as `merchant-A, merchant-B`, **original line-count information may be lost**. Therefore, duplicate detection must occur at the **HTTP adapter or gateway that can still observe field lines**, or ingress must forward a checked snapshot over a trusted channel. You cannot reliably recover field line counts solely from `Map<String,String>`.
 
-## 4. Hai chiến lược canonicalization
+## 4. Two Canonicalization Strategies
 
-### Chiến lược A: từ chối header lặp với signed fields
+### Strategy A: Reject Duplicate Headers for Signed Fields
 
-Đây là chiến lược được dùng trong bài và phù hợp cho các trường bảo mật:
+This is the strategy used in this lesson and is appropriate for security fields:
 
-1. Công bố **tập signed header bắt buộc** theo signature version.
-2. Đếm số field lines theo **tên đã lowercase**; mỗi signed field phải có **chính xác một dòng**, nếu thiếu hoặc trùng thì từ chối.
-3. Kiểm tra giá trị không chứa CR/LF, control, encoding ngoài hợp đồng hoặc định dạng nhập nhằng; quy định cụ thể khoảng trắng đầu/cuối.
-4. Canonical hóa **tên thành chữ thường** và **giá trị đã được kiểm tra**, đặt các dòng vào **thứ tự cố định** do hợp đồng ký quy định.
-5. Từ chối value có dấu phẩy hoặc cú pháp list nếu signed field được quy định đơn trị, kể cả khi nó chỉ xuất hiện ở **một dòng**.
-6. Đảm bảo handler sử dụng chính các giá trị đã được kiểm tra; không gọi lại parser khác với chính sách khác.
+1. Publish the **required signed header set** per signature version.
+2. Count field lines by **lowercased name**; each signed field must have **exactly one line**, rejecting if missing or duplicated.
+3. Validate values contain no CR/LF, controls, out-of-contract encodings, or ambiguous formats; specify leading/trailing whitespace rules explicitly.
+4. Canonicalize **names to lowercase** and **validated values**, placing lines into the **fixed order** specified by the signing contract.
+5. Reject values containing commas or list syntax if the signed field is defined as single-valued, even when appearing on **one line**.
+6. Ensure handlers use the exact validated values; do not re-invoke another parser with a different policy.
 
-**Hai dòng cùng value vẫn bị từ chối.** Ví dụ hai dòng `X-Nonce: same` không được gộp thành một: việc chấp nhận các biểu diễn khác nhau không giúp nghiệp vụ mà tạo thêm bề mặt lệch parser.
+**Two lines with identical values are still rejected.** For example, two `X-Nonce: same` lines are not collapsed into one: accepting variant representations helps no business logic while increasing parser-differential surface.
 
-### Chiến lược B: hợp nhất có kiểm soát cho một list-valued field
+### Strategy B: Controlled Merging for a List-Valued Field
 
-Nếu API thật sự cần ký field có ngữ nghĩa danh sách:
+If an API genuinely needs to sign a field with list semantics:
 
-- Phải xác nhận field **cho phép lặp** theo cú pháp HTTP.
-- Quy định rõ **separator, thứ tự giá trị, quoting/escaping, khoảng trắng, giá trị rỗng và trường hợp duplicate**.
-- Client, gateway, verifier, business handler phải sử dụng **cùng cách hiểu field**; không chỉ thống nhất cách sinh chuỗi MAC.
-- Dùng **signature version riêng hoặc nâng version** nếu thay đổi quy tắc canonicalization.
+- Confirm the field **is allowed to repeat** per HTTP syntax.
+- Explicitly define **separator, value ordering, quoting/escaping, whitespace, empty values, and duplicate handling**.
+- Client, gateway, verifier, and business handler must share **the same field interpretation**, not merely agree on MAC string generation.
+- Use a **separate signature version or bump the version** if canonicalization rules change.
 
-Giả sử hệ thống định nghĩa riêng `Example-List` là danh sách token, và công bố rằng hai field lines `alpha`, `beta` tương đương một value `alpha,beta`. Khi đó mới có thể ký:
+Suppose a system explicitly defines `Example-List` as a token list and publishes that two field lines `alpha`, `beta` equal one value `alpha,beta`. Only then can it sign:
 
 ```text
 example-list:alpha,beta
 ```
 
-Nhưng đây **chỉ là một ví dụ có định nghĩa riêng**; không áp dụng phép gộp đó cho `X-Key-Id`, `Content-Type`, `X-Nonce` hoặc mọi header khác.
+However, this is **only a specifically defined example**; do not apply that merge to `X-Key-Id`, `Content-Type`, `X-Nonce`, or arbitrary headers.
 
-## 5. Quy tắc tên, value, whitespace và thứ tự dòng
+## 5. Rules for Names, Values, Whitespace, and Line Order
 
-### 5.1. Tên header không phân biệt case
+### 5.1. Case-Insensitive Header Names
 
-Trong canonical HMAC:
+In canonical HMAC:
 
 ```text
 Content-Type     -> content-type
@@ -137,25 +137,25 @@ X-Key-Id         -> x-key-id
 X-Signature-Version -> x-signature-version
 ```
 
-Java có thể dùng `toLowerCase(Locale.ROOT)` sau khi **kiểm tra tên field là ASCII token**. Hợp đồng demo sẽ dùng tập tên gồm chữ cái ASCII, chữ số và dấu gạch ngang, cố ý hạn chế hơn grammar token tổng quát của HTTP để giữ ví dụ đơn giản. Đừng sử dụng `String.toLowerCase()` theo locale mặc định trên dữ liệu tên field chưa kiểm tra.
+Java can use `toLowerCase(Locale.ROOT)` after **verifying the field name is an ASCII token**. The demo contract uses a name set of ASCII letters, digits, and hyphens, deliberately narrower than general HTTP token grammar to keep the example simple. Never use default-locale `String.toLowerCase()` on unvalidated field name input.
 
-### 5.2. Xử lý OWS mà không làm thay đổi ngữ nghĩa
+### 5.2. Handling OWS Without Changing Semantics
 
-Hợp đồng minh họa quy định chỉ loại bỏ **SP (0x20)** hoặc **HTAB (0x09)** ở **đầu/cuối** giá trị signed field. Sau khi bỏ OWS, những giá trị được ký trong bài chỉ cho phép **visible ASCII và SP nội bộ**, từ chối HTAB nội bộ, CR/LF, control hoặc non-ASCII.
+The illustrative contract specifies stripping only **SP (0x20)** or **HTAB (0x09)** at the **start/end** of signed field values. After stripping OWS, signed values in this lesson allow only **visible ASCII and internal SP**, rejecting internal HTAB, CR/LF, controls, or non-ASCII.
 
 ```text
 Content-Type:   application/json
   -> canonical value: application/json
 
 Content-Type: application/json,text/plain
-  -> reject: không đúng Content-Type đơn trị của profile
+  -> reject: not the single-valued Content-Type of the profile
 ```
 
-Việc trim OWS là **quy tắc của profile này**, không phải nghĩa vụ phải làm cho mọi header. Không sử dụng `trim()` hoặc `strip()` tùy tiện khi chúng có thể xử lý những loại khoảng trắng khác với hợp đồng. Không tự lowercase **giá trị** header: phần value có thể phân biệt case.
+Trimming OWS is a **rule of this profile**, not an obligation for every header. Do not arbitrarily use `trim()` or `strip()` when they handle whitespace kinds differently from the contract. Do not auto-lowercase header **values**: values may be case-sensitive.
 
-### 5.3. Thiếu, rỗng, lặp và một dòng có dấu phẩy
+### 5.3. Missing, Empty, Duplicate, and Single Line with Comma
 
-Phân biệt bốn dạng:
+Distinguish four forms:
 
 ```http
 X-Key-Id: merchant-2026-11
@@ -174,11 +174,11 @@ X-Key-Id: merchant-2026-11
 X-Key-Id: merchant-2026-11,merchant-other
 ```
 
-Với hợp đồng yêu cầu **một key ID theo regex**, ba ví dụ cuối **đều bị từ chối**. Ví dụ thứ tư không phải hai dòng lặp, nhưng value chứa dấu phẩy khiến nó không hợp lệ. Một field bị thiếu hoàn toàn cũng bị từ chối, không ngầm dùng default key ID.
+Under a contract requiring **one key ID matching a regex**, the last three examples **are all rejected**. The fourth example is not two repeated lines, yet the comma in the value makes it invalid. A completely missing field is also rejected, never falling back to a default key ID.
 
-### 5.4. Thứ tự canonical là cố định
+### 5.4. Canonical Order Is Fixed
 
-Ngay cả khi client gửi `X-Nonce` trước `Content-Type`, canonical vẫn có thể theo thứ tự đã công bố:
+Even if the client sends `X-Nonce` before `Content-Type`, canonical output follows the published order:
 
 ```text
 content-type:application/json
@@ -188,11 +188,11 @@ x-timestamp:2026-11-28T02:05:00Z
 x-nonce:jSRtkPAw4mJeE0zB0LhlWw
 ```
 
-Ở đây ta **không sort alphabet** mà dùng **thứ tự schema cố định**. Sort alphabet có thể tạo thứ tự khác; không đúng hay sai tuyệt đối, nhưng không được thay đổi tùy tiện giữa client và server.
+Here we **do not sort alphabetically**, using a **fixed schema order** instead. Alphabetical sorting produces a different order; neither is inherently right or wrong, but it must never vary arbitrarily between client and server.
 
-## 6. Hợp đồng ký minh họa: HMAC-HEADER-V1
+## 6. Illustrative Signing Contract: HMAC-HEADER-V1
 
-Giả sử service nhận lệnh tạo thanh toán qua `POST /v1/payments` với body JSON:
+Suppose a service receives payment creation requests via `POST /v1/payments` with a JSON body:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -207,22 +207,22 @@ X-Signature: <64 lowercase hex characters>
 {"account":"A123","amount":100000}
 ```
 
-**Đây là hợp đồng tự định nghĩa để thực hành**, không phải một tiêu chuẩn signature được mọi HTTP server hỗ trợ sẵn. Quy tắc gồm:
+**This is a self-defined contract for practice**, not a signature standard natively supported by all HTTP servers. Rules include:
 
-| Thành phần | Chính sách |
+| Component | Policy |
 | --- | --- |
-| Method/target | `POST` và `/v1/payments` đúng raw target đã cấu hình. |
-| Audience | `https://api.example.test` lấy từ route/ingress đáng tin cậy, không chỉ từ `Host`/ `X-Forwarded-Host` do client khai báo. |
-| Signed field lines | `Content-Type`, `X-Key-Id`, `X-Signature-Version`, `X-Timestamp`, `X-Nonce`: **mỗi tên đúng một dòng**. |
-| Signature carrier | `X-Signature`: **đúng một dòng**, nhưng giá trị chữ ký **không** được đưa vào message ký. |
-| Field name/value | Lowercase tên ASCII; trim SP/HTAB rìa value, từ chối control/HTAB nội bộ/non-ASCII trong signed fields. |
-| Content-Type | Chính xác `application/json`; không hỗ trợ `Content-Encoding` trong profile này. |
-| Key/profile | Key ID duy nhất, key active, allowed audience và signature version `hmac-header-v1`. |
-| Timestamp/nonce | Được ký, timestamp UTC chính xác tới giây trong ±5 phút; nonce đủ ngẫu nhiên, chưa sử dụng. |
-| Body | SHA-256 của body bytes **thực được handler xử lý**, không tự parse rồi serialize JSON trước khi hash. |
-| MAC/encoding | `HmacSHA256` đầy đủ **32 byte**, encode thành **64 ký tự lowercase hex**, không cắt ngắn. |
+| Method/target | `POST` and `/v1/payments` matching configured raw target. |
+| Audience | `https://api.example.test` taken from trusted route/ingress, not solely from client-declared `Host`/`X-Forwarded-Host`. |
+| Signed field lines | `Content-Type`, `X-Key-Id`, `X-Signature-Version`, `X-Timestamp`, `X-Nonce`: **exactly one line per name**. |
+| Signature carrier | `X-Signature`: **exactly one line**, though the signature value itself is **not** included in the signed message. |
+| Field name/value | Lowercase ASCII name; trim edge SP/HTAB on values, reject controls/internal HTAB/non-ASCII in signed fields. |
+| Content-Type | Exact `application/json`; `Content-Encoding` unsupported in this profile. |
+| Key/profile | Unique key ID, active key, allowed audience, and signature version `hmac-header-v1`. |
+| Timestamp/nonce | Signed, UTC timestamp to the second within ±5 minutes; sufficiently random unused nonce. |
+| Body | SHA-256 of body bytes **actually processed by handler**, without parsing and re-serializing JSON before hashing. |
+| MAC/encoding | `HmacSHA256` full **32 bytes**, encoded as **64 lowercase hex characters**, untruncated. |
 
-Canonical request theo **thứ tự dòng cố định**, nối bằng **LF (0A)**, encode UTF-8 và **không có LF cuối**:
+Canonical request in **fixed line order**, joined by **LF (0A)**, UTF-8 encoded, and **no trailing LF**:
 
 ```text
 HMAC-HEADER-V1
@@ -237,7 +237,7 @@ x-nonce:jSRtkPAw4mJeE0zB0LhlWw
 <64 lowercase hex characters of SHA-256(bodyBytes)>
 ```
 
-Dòng cuối là **placeholder** cho digest thực, không ký các dấu `<` và `>`. HMAC tính:
+The last line is a **placeholder** for the actual digest; do not sign `<` and `>`. HMAC computes:
 
 ```text
 canonicalBytes = UTF8(canonicalRequest)
@@ -245,13 +245,13 @@ macBytes       = HMAC-SHA256(sharedSecret, canonicalBytes)
 signatureHex   = lowercaseHex(macBytes)
 ```
 
-**Quan trọng:** `X-Signature` là đầu ra nên không nằm trong canonical message, nhưng vẫn phải có **đúng một field line**. Signature version và key ID được ký; điều đó **không thay thế** việc server kiểm tra allowlist phiên bản, trạng thái khóa, service/tenant scope hay replay.
+**Important:** `X-Signature` is an output so it does not appear in the canonical message, yet must still have **exactly one field line**. Signature version and key ID are signed; that **does not replace** server checks on version allowlists, key status, service/tenant scope, or replay.
 
-## 7. Ví dụ Java 17+: từ chối header lặp trước khi tính HMAC
+## 7. Java 17+ Example: Rejecting Duplicate Headers Before Computing HMAC
 
-Ví dụ dùng `List<FieldLine>` để lưu **từng field line riêng biệt**: nếu sử dụng `Map<String,String>` ngay từ đầu, duplicate có thể đã biến mất. Logic gồm kiểm tra tên case-insensitive, từ chối missing/duplicate signed fields, canonicalize OWS và giá trị, xác minh HMAC-SHA256, rồi kiểm tra nonce.
+The example uses `List<FieldLine>` to retain **each individual field line**: if `Map<String,String>` were used from the start, duplicates might already have vanished. Logic includes case-insensitive name validation, rejecting missing/duplicate signed fields, canonicalizing OWS and values, verifying HMAC-SHA256, and checking the nonce.
 
-**Tiền điều kiện:** HTTP adapter phải cung cấp field lines trước khi gộp/truncate, raw target, body snapshot và trusted audience. Tầng HTTP phải tự phát hiện malformed request framing, header-name/value trái quy tắc, `Host`/`:authority` không khớp, `Content-Length`/`Transfer-Encoding` mâu thuẫn hoặc request smuggling. Nếu HTTP library đã làm mất duplicate, hãy đặt duplicate check ở gateway/ingress và chỉ chuyển một snapshot **được bảo vệ** cho verifier.
+**Precondition:** The HTTP adapter must supply field lines before merging/truncating, raw target, body snapshot, and trusted audience. The HTTP layer must independently catch malformed request framing, rule-violating header names/values, mismatched `Host`/`:authority`, conflicting `Content-Length`/`Transfer-Encoding`, or request smuggling. If the HTTP library already drops duplicates, place duplicate checks at the gateway/ingress and pass only a **protected** snapshot to the verifier.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -284,7 +284,7 @@ public final class DuplicateSignedHeaderVerifier {
 
     public record FieldLine(String name, String value) {}
 
-    // Phải là raw field lines, chưa bị merge hoặc drop duplicate.
+    // Must be raw field lines, not merged or with duplicates dropped.
     public record Request(
             String method, String rawTarget, String trustedAudience,
             List<FieldLine> rawLines, byte[] body) {}
@@ -298,7 +298,7 @@ public final class DuplicateSignedHeaderVerifier {
     }
 
     public interface NonceStore {
-        // Insert-if-absent nguyên tử trên kho chia sẻ giữa các instance.
+        // Atomic insert-if-absent in a store shared across instances.
         boolean claim(String keyId, String nonce, Duration ttl);
     }
 
@@ -312,7 +312,7 @@ public final class DuplicateSignedHeaderVerifier {
                     || (c >= 'a' && c <= 'z')
                     || (c >= '0' && c <= '9') || c == '-';
             if (!allowed) {
-                // Demo cố tình hạn chế hơn token grammar của HTTP.
+                // Demo intentionally narrower than HTTP token grammar.
                 throw new IllegalArgumentException("Invalid field name");
             }
         }
@@ -334,7 +334,7 @@ public final class DuplicateSignedHeaderVerifier {
         String normalized = value.substring(first, last);
         for (int i = 0; i < normalized.length(); i++) {
             char c = normalized.charAt(i);
-            // Chỉ visible ASCII và SP nội bộ trong signed values.
+            // Only visible ASCII and internal SP in signed values.
             if (c < 0x20 || c > 0x7E) {
                 throw new IllegalArgumentException("Unsafe field value");
             }
@@ -358,7 +358,7 @@ public final class DuplicateSignedHeaderVerifier {
                     || line.value().indexOf('\n') >= 0) {
                 throw new IllegalArgumentException("Malformed field line");
             }
-            // Profile không cho phép nén body ở tầng application.
+            // Profile forbids application-layer body compression.
             if ("content-encoding".equals(name)) {
                 throw new IllegalArgumentException("Unsupported encoding");
             }
@@ -458,13 +458,13 @@ public final class DuplicateSignedHeaderVerifier {
         byte[] supplied = HEX.parseHex(suppliedHex);
         if (!MessageDigest.isEqual(expected, supplied)) return false;
 
-        // Chỉ claim nonce sau MAC hợp lệ; authorization là bước riêng.
+        // Only claim nonce after valid MAC; authorization is a separate step.
         return nonces.claim(keyId, nonce, NONCE_TTL);
     }
 }
 ```
 
-### Thử nghiệm trực tiếp trường hợp hai field trùng tên
+### Directly Testing the Two Same-Name Fields Case
 
 ```java
 import java.util.List;
@@ -486,27 +486,27 @@ try {
 }
 ```
 
-Hai field `Content-Type` có **cùng giá trị** vẫn bị từ chối bởi `putIfAbsent` sau khi lowercase tên. Kiểm tra diễn ra **trước khi tra khóa hoặc tính HMAC**. Đoạn code còn từ chối `X-Key-Id: merchant-A, merchant-B` bởi grammar của key ID trong `verify`, dù nó chỉ là một field line.
+Two `Content-Type` fields with the **same value** are still rejected by `putIfAbsent` after name lowercasing. The check runs **before key lookup or HMAC computation**. The snippet also rejects `X-Key-Id: merchant-A, merchant-B` via the key ID grammar in `verify`, even when it is only a single field line.
 
-Code mẫu chủ đích không cho phép `Content-Encoding`; nó cũng **không phải HTTP parser hoàn chỉnh**, không xử lý mọi HTTP token/field grammar hoặc list-valued field. Trong production, tầng ingress nên chặn những header có thể ảnh hưởng cách server diễn giải request nhưng không nằm trong signed contract, hoặc ràng buộc chúng theo chính sách. Lớp xử lý nghiệp vụ phải sử dụng **cùng snapshot** header/body mà verifier đã kiểm tra.
+The sample code deliberately forbids `Content-Encoding`; it is also **not a complete HTTP parser**, handling neither all HTTP token/field grammars nor list-valued fields. In production, ingress should block headers that can alter how the server interprets the request while outside the signed contract, or bind them by policy. The business processing layer must use the **same snapshot** of headers/body inspected by the verifier.
 
-## 8. HTTP/1.1, HTTP/2 và proxy/gateway có thể làm mất duplicate
+## 8. HTTP/1.1, HTTP/2, and Proxies/Gateways Can Lose Duplicates
 
-Chuyển đổi giữa các HTTP version và hop đôi khi thay đổi cách biểu diễn field lines:
+Translating across HTTP versions and hops sometimes changes field line representations:
 
-| Tình huống | Rủi ro | Yêu cầu phòng vệ |
+| Situation | Risk | Defense requirement |
 | --- | --- | --- |
-| HTTP/1.1 gửi `X-Nonce` hai lần với case khác nhau. | Verifier và replay layer lấy khác nonce. | Đếm theo tên case-insensitive ở ingress, từ chối. |
-| Gateway gộp hai `X-Key-Id` thành `A,B`. | Backend không còn thấy hai dòng ban đầu. | Chặn duplicate trước khi merge và kiểm tra value grammar. |
-| HTTP/2 dùng `:authority` thay vì `Host`. | Audience bị xác định từ field không đáng tin hoặc không khớp route. | Adapter xác định trusted audience và kiểm tra authority nhất quán. |
-| HTTP/2 tách nhiều field `Cookie`. | Gộp dấu phẩy làm thay đổi cookie semantics. | Không gộp bừa; dùng quy tắc riêng cho Cookie khi cần. |
-| Proxy thêm `X-Forwarded-Host`. | Client có thể tự giả mạo header nếu gateway không strip. | Chỉ tin forwarding metadata từ gateway đã được xác thực. |
-| Reverse proxy reorder header lines. | MAC sai nếu canonical phụ thuộc thứ tự xuất hiện. | Thứ tự signed fields cố định theo hợp đồng. |
-| Proxy trim/merge OWS khác client. | Canonical mismatch hoặc thay đổi value nghiệp vụ. | Quy định OWS rõ và kiểm thử qua mọi hop. |
-| Framework chỉ trả về `getHeader(name)`. | Không biết header xuất hiện mấy lần. | Dùng API multi-value hoặc kiểm tra từ tầng HTTP sớm hơn. |
-| Framing có `Content-Length` lặp/mâu thuẫn, `Transfer-Encoding` bất thường. | Parser hai phía không nhất quán, nguy cơ request desync. | Validate/reject framing mơ hồ ở HTTP parser trước HMAC. |
+| HTTP/1.1 sends `X-Nonce` twice with different casing. | Verifier and replay layer read different nonces. | Count by case-insensitive name at ingress, reject. |
+| Gateway merges two `X-Key-Id` into `A,B`. | Backend no longer sees the two original lines. | Block duplicates before merging and validate value grammar. |
+| HTTP/2 uses `:authority` instead of `Host`. | Audience determined from untrusted field or mismatches route. | Adapter establishes trusted audience and enforces consistent authority. |
+| HTTP/2 splits multiple `Cookie` fields. | Comma-joining alters cookie semantics. | Do not merge blindly; use Cookie-specific rules when needed. |
+| Proxy adds `X-Forwarded-Host`. | Client can spoof header if gateway does not strip. | Only trust forwarding metadata from an authenticated gateway. |
+| Reverse proxy reorders header lines. | MAC fails if canonical form depends on arrival order. | Signed fields order fixed by contract. |
+| Proxy trims/merges OWS differently from client. | Canonical mismatch or altered business value. | Specify OWS explicitly and test across every hop. |
+| Framework only returns `getHeader(name)`. | Unknown how many times header appeared. | Use multi-value API or check at an earlier HTTP layer. |
+| Framing has duplicate/conflicting `Content-Length`, anomalous `Transfer-Encoding`. | Inconsistent parsers on two sides, request desync risk. | Validate/reject ambiguous framing at HTTP parser before HMAC. |
 
-Khi HMAC được verify ở gateway, backend phải chỉ nhận caller identity và request context từ **gateway tin cậy** qua kênh bảo vệ, đồng thời chặn truy cập trực tiếp hoặc metadata giả mạo. Không dùng `X-Verified-Client` hay `X-Original-URI` do client Internet tự đặt để bỏ qua xác thực.
+When HMAC is verified at the gateway, the backend must accept caller identity and request context only from a **trusted gateway** over a protected channel, blocking direct access and spoofed metadata. Never use client-supplied `X-Verified-Client` or `X-Original-URI` from the Internet to skip authentication.
 
 ```mermaid
 sequenceDiagram
@@ -516,84 +516,84 @@ sequenceDiagram
     participant H as Handler
 
     C->>G: HTTP request + signed headers + signature
-    G->>G: Validate framing, duplicate, authority, body snapshot
-    alt Header nhập nhằng
+    G->>G: Validate framing, duplicates, authority, body snapshot
+    alt Ambiguous headers
         G-->>C: Reject
-    else Snapshot đơn trị
+    else Single-valued snapshot
         G->>V: Method, target, signed fields, trusted route, body
         V->>V: Verify HMAC, timestamp, nonce, key policy
-        alt HMAC/replay không hợp lệ
+        alt Invalid HMAC/replay
             V-->>C: Reject
-        else Thành công
-            V->>H: Cùng snapshot + verified caller
+        else Success
+            V->>H: Same snapshot + verified caller
             H->>H: Authorization + business logic
             H-->>C: HTTP response
         end
     end
 ```
 
-## 9. Header lặp có liên quan gì tới replay, key rotation và authorization?
+## 9. How Do Duplicate Headers Relate to Replay, Key Rotation, and Authorization?
 
-Đối với xác thực HMAC request, một số signed field còn chịu các kiểm tra độc lập:
+For HMAC request authentication, certain signed fields undergo independent checks as well:
 
-1. **`X-Key-Id`:** server dùng một key ID để tra secret, kiểm tra key còn active, tenant, service/audience và scope. Trong key rotation có thể có key cũ và mới cùng tồn tại một thời gian, nhưng **mỗi request chỉ chọn một key ID**.
-2. **`X-Signature-Version`:** dùng đúng một canonicalizer và MAC algorithm thuộc allowlist của credential. Nếu MAC sai, **không fallback** sang version/algorithm cũ hoặc thử lần lượt nhiều key.
-3. **`X-Timestamp`:** được ký và kiểm tra độ mới theo đồng hồ server. Một timestamp khác chưa được ký không thể được dùng để kéo dài thời hạn hợp lệ.
-4. **`X-Nonce`:** được ký và được claim bằng thao tác **insert-if-absent nguyên tử** trên kho dùng chung; nếu MAC đúng nhưng nonce đã dùng thì vẫn phải từ chối.
-5. **`X-Signature`:** chỉ là carrier của MAC; kiểm tra đúng định dạng/độ dài rồi so sánh byte bằng `MessageDigest.isEqual`. Không thử nhiều giá trị signature trên cùng request.
+1. **`X-Key-Id`:** the server uses one key ID to look up the secret, verify the key is active, tenant, service/audience, and scope. During key rotation, old and new keys may coexist temporarily, yet **each request selects only one key ID**.
+2. **`X-Signature-Version`:** uses the exact one canonicalizer and MAC algorithm from the credential's allowlist. If MAC fails, **do not fall back** to an old version/algorithm or try multiple keys sequentially.
+3. **`X-Timestamp`:** signed and checked for freshness against the server clock. Another unsigned timestamp cannot be used to extend the validity window.
+4. **`X-Nonce`:** signed and claimed using an **atomic insert-if-absent** operation on a shared store; if the MAC is valid but the nonce is already used, it must still be rejected.
+5. **`X-Signature`:** merely the MAC carrier; verify format/length then compare bytes via `MessageDigest.isEqual`. Never try multiple signature values on the same request.
 
-Một chữ ký đúng vẫn chỉ xác thực **credential và integrity của các bytes đã ký**; handler phải kiểm tra **authorization** trước khi tạo thanh toán hoặc đọc tài nguyên. HMAC cũng không mã hóa request hoặc thay thế **HTTPS/TLS server authentication**.
+A valid signature still only authenticates the **credential and integrity of signed bytes**; the handler must check **authorization** before creating a payment or reading a resource. HMAC also does not encrypt requests or replace **HTTPS/TLS server authentication**.
 
-## 10. Ma trận kiểm thử header lặp
+## 10. Duplicate Headers Test Matrix
 
-Nên có **golden fixtures** ghi từng HTTP field line và thứ tự, canonical name/value, body bytes, key ID, signature version, expected MAC và verdict. Ngoài unit tests, phải gửi các request malformed qua đúng proxy/gateway mà production sử dụng.
+Maintain **golden fixtures** recording each HTTP field line and order, canonical names/values, body bytes, key ID, signature version, expected MAC, and verdict. Beyond unit tests, send malformed requests through the exact proxy/gateway used in production.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected outcome |
 | --- | --- |
-| Một `Content-Type`, đủ các signed headers, HMAC đúng, nonce mới. | Cho phép đi tiếp tới authorization. |
-| Hai `Content-Type`, cùng value nhưng khác case. | Từ chối duplicate. |
-| Hai `Content-Type`, một JSON và một form. | Từ chối; không chọn parser đầu/cuối. |
-| Hai `X-Key-Id` khác nhau. | Từ chối trước khi tra key/verify. |
-| Một `X-Key-Id: A,B`. | Từ chối do value grammar, dù không phải nhiều lines. |
-| Hai `X-Signature-Version`, một legacy. | Từ chối; không downgrade. |
-| Hai timestamp, một hết hạn và một còn hạn. | Từ chối, không chọn timestamp thuận tiện. |
-| Hai nonce, một đã dùng. | Từ chối; replay store không sử dụng nonce khác với HMAC. |
-| Hai `X-Signature`. | Từ chối; không thử lần lượt hai MAC. |
-| Header ký thiếu hoặc rỗng. | Từ chối theo schema. |
-| Một signed header viết khác case. | Chấp nhận nếu đúng cú pháp; canonical name lowercase. |
-| Value có OWS đầu/cuối. | Trim SP/HTAB theo hợp đồng; vẫn kiểm tra value hợp lệ. |
-| Value có CR/LF, HTAB nội bộ hoặc obs-text. | Từ chối. |
-| `Content-Type: application/json,text/plain`. | Từ chối do value không thuộc contract. |
-| Field `Accept` dạng danh sách được gửi nhiều dòng. | Nếu cần ký trong profile khác, có list-specific contract; mẫu hiện tại không ký. |
-| Cookie split qua HTTP/2. | Không tự nối bằng dấu phẩy; xử lý theo quy tắc Cookie. |
-| Gateway gộp hai field `X-Nonce` trước backend. | Kiểm thử phát hiện; chuyển duplicate check về ingress. |
-| `Content-Length` lặp/mâu thuẫn với `Transfer-Encoding`. | Reject HTTP framing trước HMAC. |
-| MAC đúng nhưng key revoked, nonce cũ hoặc timestamp quá hạn. | Từ chối theo credential/replay policy. |
-| MAC đúng nhưng caller thiếu quyền tạo thanh toán. | Authorization từ chối. |
+| One `Content-Type`, all signed headers present, valid HMAC, fresh nonce. | Allow proceeding to authorization. |
+| Two `Content-Type`, same value but different casing. | Reject duplicate. |
+| Two `Content-Type`, one JSON and one form. | Reject; do not pick first/last parser. |
+| Two different `X-Key-Id` headers. | Reject before key lookup/verification. |
+| One `X-Key-Id: A,B`. | Reject via value grammar, despite not being multiple lines. |
+| Two `X-Signature-Version`, one legacy. | Reject; do not downgrade. |
+| Two timestamps, one expired and one valid. | Reject, do not pick the convenient timestamp. |
+| Two nonces, one already used. | Reject; replay store must not use a different nonce than HMAC. |
+| Two `X-Signature` headers. | Reject; do not try two MACs sequentially. |
+| Missing or empty signed header. | Reject per schema. |
+| One signed header in different case. | Accept if syntactically valid; canonical name lowercase. |
+| Value has leading/trailing OWS. | Trim SP/HTAB per contract; still validate valid value. |
+| Value has CR/LF, internal HTAB, or obs-text. | Reject. |
+| `Content-Type: application/json,text/plain`. | Reject because value violates contract. |
+| List-shaped `Accept` field sent across multiple lines. | If signed in another profile, use list-specific contract; current sample does not sign it. |
+| Cookie split across HTTP/2. | Do not auto-join with commas; follow Cookie rules. |
+| Gateway merges two `X-Nonce` fields before backend. | Testing catches it; move duplicate check to ingress. |
+| Duplicate `Content-Length` / conflicting with `Transfer-Encoding`. | Reject HTTP framing before HMAC. |
+| Valid MAC but revoked key, old nonce, or expired timestamp. | Reject per credential/replay policy. |
+| Valid MAC but caller lacks permission to create payment. | Authorization rejects. |
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. Thêm hai `X-Nonce` giống nhau nhưng khác chữ hoa/thường trong tên. Xác nhận `readSignedFields` từ chối trước khi tính HMAC.
-2. Thử một field line `X-Key-Id: merchant-2026-11, another`. Giải thích sự khác nhau giữa **duplicate field line** và **value không hợp lệ**.
-3. Hoán đổi thứ tự các signed header hợp lệ nhưng không đổi giá trị. Với thứ tự canonical cố định, MAC có thay đổi không?
-4. Thử `Content-Type:   application/json ` và `Content-Type: application/ json`; xác định kết quả sau trim OWS và kiểm tra schema.
-5. Gửi request qua một gateway có chế độ merge header, quan sát field lines ở ingress và backend. Chỉ ra bước **bắt buộc phải reject duplicate**.
-6. Phát lại nguyên request đã được ký; chứng minh header không lặp và MAC đúng **vẫn chưa đủ** nếu thiếu nonce store.
-7. Gửi request với key có quyền truy cập tenant A nhưng body yêu cầu thanh toán cho tenant B; xác nhận authorization vẫn được thực thi.
+1. Add two identical `X-Nonce` headers differing in name capitalization. Verify `readSignedFields` rejects before computing HMAC.
+2. Test a single field line `X-Key-Id: merchant-2026-11, another`. Explain the difference between a **duplicate field line** and an **invalid value**.
+3. Swap the order of valid signed headers without changing values. With a fixed canonical order, does the MAC change?
+4. Test `Content-Type:   application/json ` and `Content-Type: application/ json`; determine the outcomes after OWS trimming and schema checking.
+5. Send a request through a gateway configured to merge headers, observing field lines at ingress and backend. Pinpoint the step **where duplicates must be rejected**.
+6. Replay the exact signed request; demonstrate that non-duplicate headers and a valid MAC are **still insufficient** without a nonce store.
+7. Send a request with a key authorized for tenant A where the body requests paying for tenant B; verify authorization is still enforced.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Liệt kê signed fields và phân biệt **đơn trị** với **list-valued** theo đúng định nghĩa HTTP và signature version.
-- [ ] Kiểm tra số field lines theo tên **case-insensitive** tại ranh giới chưa bị merge; reject duplicate đơn trị ngay cả khi cùng value.
-- [ ] Không dùng `getHeader`, `firstValue` hoặc `Map<String,String>` như bằng chứng header chỉ xuất hiện một lần.
-- [ ] Kiểm tra value grammar, gồm trường hợp **một dòng chứa dấu phẩy**, missing/empty, CR/LF và control.
-- [ ] Canonical hóa field names lowercase, OWS và thứ tự dòng theo hợp đồng; không tự gộp các field đơn trị.
-- [ ] Nếu ký field dạng danh sách, công bố **quy tắc kết hợp riêng**, thứ tự và quoting; kiểm thử với HTTP/1.1 và HTTP/2.
-- [ ] Tầng HTTP xử lý authority, `Content-Length`/`Transfer-Encoding`, body snapshot và malformed framing **trước khi HMAC verify**.
-- [ ] Gateway không làm mất duplicate trước bước kiểm tra; backend chỉ tin identity/context từ gateway được bảo vệ.
-- [ ] HMAC ràng buộc method, URI, trusted audience, signed headers, body digest, version và key ID đúng schema.
-- [ ] Kiểm tra timestamp/nonce, key scope, key rotation/revocation và không fallback khi chữ ký sai.
-- [ ] HMAC hợp lệ vẫn phải qua authorization; HTTPS/TLS xác minh server và bảo vệ đường truyền.
-- [ ] Có golden fixtures/negative tests cho header lặp, case, whitespace, comma value, gateway merge, parser differential và replay.
+- [ ] Enumerate signed fields and distinguish **single-valued** from **list-valued** per HTTP definitions and signature version.
+- [ ] Check field line counts by **case-insensitive** name at an unmerged boundary; reject single-valued duplicates even with identical values.
+- [ ] Do not use `getHeader`, `firstValue`, or `Map<String,String>` as proof a header appeared only once.
+- [ ] Validate value grammar, including **single line containing commas**, missing/empty, CR/LF, and controls.
+- [ ] Canonicalize lowercase field names, OWS, and line order per contract; do not auto-merge single-valued fields.
+- [ ] If signing list-shaped fields, publish a **dedicated combination rule**, order, and quoting; test with HTTP/1.1 and HTTP/2.
+- [ ] HTTP layer handles authority, `Content-Length`/`Transfer-Encoding`, body snapshot, and malformed framing **before HMAC verification**.
+- [ ] Gateway does not erase duplicates before the check; backend trusts identity/context only from a protected gateway.
+- [ ] HMAC binds method, URI, trusted audience, signed headers, body digest, version, and schema-valid key ID.
+- [ ] Check timestamp/nonce, key scope, key rotation/revocation, and do not fall back on signature failure.
+- [ ] Valid HMAC must still pass authorization; HTTPS/TLS authenticates the server and protects transport.
+- [ ] Maintain golden fixtures/negative tests for duplicate headers, casing, whitespace, comma values, gateway merging, parser differentials, and replay.
 
-**Điểm cần nhớ:** Header lặp nguy hiểm khi **HMAC verifier và tầng xử lý nghiệp vụ đọc cùng request thành hai giá trị khác nhau**. Với các signed header mang danh tính, version, thời gian, nonce hoặc cách parse body, chính sách dễ kiểm chứng là **một field line duy nhất, từ chối duplicate trước canonicalization**. Chỉ áp dụng hợp nhất field lines khi field thật sự có cú pháp danh sách và một hợp đồng ký riêng, thống nhất từ client qua proxy đến handler.
+**Key takeaway:** Duplicate headers are dangerous when the **HMAC verifier and business processing layer interpret the same request as two different values**. For signed headers carrying identity, version, time, nonce, or body-parsing instructions, the easily auditable policy is **one single field line, rejecting duplicates before canonicalization**. Only merge field lines when the field genuinely has list syntax and a dedicated signing contract consistent from client through proxy to handler.

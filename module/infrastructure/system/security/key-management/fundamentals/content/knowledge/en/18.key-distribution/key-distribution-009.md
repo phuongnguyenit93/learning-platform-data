@@ -1,150 +1,150 @@
-# Key distribution giữa tenant: phân phối quyền sử dụng khóa và dữ liệu mã hóa an toàn
+# Cross-Tenant Key Distribution: Securely Distributing Key Usage Permissions and Encrypted Data
 
-> **Chương:** Key distribution  
+> **Chapter:** Key distribution  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-Trong nền tảng SaaS nhiều khách hàng, mỗi **tenant** thường là một tổ chức hoặc miền quản trị có dữ liệu, người dùng và chính sách bảo mật riêng. Một tenant A có thể cần chia sẻ báo cáo với tenant B, hợp tác với đối tác C, hoặc chuyển quyền truy cập dữ liệu sang một tổ chức mới sau khi sáp nhập. Khi dữ liệu đã được mã hóa, câu hỏi trở nên khó hơn việc gửi file: **khóa nào được phép sử dụng, ai kiểm soát khóa, bên nhận xác thực ra sao, làm thế nào tránh mở dữ liệu của tenant khác và điều gì xảy ra khi thu hồi quyền?**
+In a multi-tenant SaaS platform, each **tenant** is typically an organization or administrative domain with its own data, users, and security policies. Tenant A may need to share a report with tenant B, collaborate with partner C, or transfer data access to a new organization after a merger. Once data is encrypted, the challenge becomes harder than sending a file: **which key is permitted to be used, who controls the key, how does the recipient authenticate, how do we prevent opening another tenant's data, and what happens when permissions are revoked?**
 
-**Key distribution giữa tenant** là quá trình cho phép một tenant hoặc workload thuộc một miền tin cậy **nhận quyền sử dụng khóa, nhận một khóa được bảo vệ, hoặc truy cập dữ liệu có mã hóa** từ một tenant khác theo chính sách đã phê duyệt. Không phải lúc nào nó cũng đồng nghĩa **chuyển raw key bytes**. Trên thực tế, những mô hình an toàn thường ưu tiên **key references, KMS/HSM operations, encrypted data keys (wrapped DEK), recipient public keys** và **grant có phạm vi** thay vì trao trực tiếp plaintext DEK/KEK/private key.
+**Cross-tenant key distribution** is the process of allowing a tenant or workload in one trust domain to **receive key-usage permissions, receive a protected key, or access encrypted data** from another tenant under an approved policy. It does not always mean **transferring raw key bytes**. In practice, secure models usually prefer **key references, KMS/HSM operations, encrypted data keys (wrapped DEKs), recipient public keys**, and **scoped grants** rather than directly handing over plaintext DEKs/KEKs/private keys.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học kết nối phân phối khóa giữa các tenant với mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập, kiểm toán và toàn bộ vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this lesson connects cross-tenant key distribution to symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, auditing, and the entire lifecycle **generation → provisioning → storage → usage → rotation → revocation → destruction**.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **tenant identity**, **user/workload identity**, **key ownership**, **data ownership** và **quyền giải mã dữ liệu cụ thể**.
-- Lựa chọn giữa **không chuyển khóa**, **KMS grant có giới hạn**, **wrapped DEK riêng cho mỗi tenant nhận**, và **public-key wrapping/KEM**.
-- Thiết kế giao thức chia sẻ có **xác thực danh tính bên nhận, xác thực public key, phê duyệt của chủ dữ liệu và ràng buộc mục đích**.
-- Dùng **encryption context/AAD**, IAM và resource authorization để giảm rủi ro **cross-tenant decryption oracle**.
-- Phân biệt **onboarding, rotation, key version, rewrap, reencrypt, offboarding và revocation**.
-- Hiểu giới hạn mật mã: **rút grant không thu hồi bản sao plaintext/DEK đã trao**, và hủy một bản wrap không tự xóa dữ liệu bên nhận đã sao chép.
-- Đọc ví dụ Java 17 minh họa **AES-GCM DEK + RSA-OAEP wrapped DEK theo recipient**, cùng những giới hạn khiến demo không thay thế KMS/HSM production.
-- Xây checklist, runbook, test cases và bằng chứng kiểm toán cho quy trình phân phối khóa nhiều tenant.
+- Distinguish **tenant identity**, **user/workload identity**, **key ownership**, **data ownership**, and **permission to decrypt specific data**.
+- Choose among **not transferring keys**, **scoped KMS grants**, **per-recipient-tenant wrapped DEKs**, and **public-key wrapping/KEM**.
+- Design sharing protocols with **recipient identity verification, public key authentication, data owner approval, and purpose binding**.
+- Use **encryption context/AAD**, IAM, and resource authorization to mitigate **cross-tenant decryption oracle** risks.
+- Distinguish **onboarding, rotation, key versions, rewrap, re-encrypt, offboarding, and revocation**.
+- Understand cryptographic limits: **revoking a grant does not revoke already-delivered plaintext/DEK copies**, and deleting a wrap slot does not erase data the recipient already copied.
+- Read a Java 17 example demonstrating **AES-GCM DEK + per-recipient RSA-OAEP wrapped DEK**, along with the limitations preventing the demo from replacing production KMS/HSM.
+- Build checklists, runbooks, test cases, and audit evidence for multi-tenant key distribution workflows.
 
-## 1. “Giữa tenant” nghĩa là những ranh giới nào?
+## 1. What Boundaries Does "Cross-Tenant" Mean?
 
-**Tenant** là miền logic hoặc tổ chức mà nền tảng phải giữ độc lập về dữ liệu và quyền. Hai tenant có thể cùng chạy trên một cluster nhưng vẫn là **hai security principals và hai phạm vi quản trị**. Việc chúng dùng chung vật lý **không tạo quyền đọc lẫn nhau**.
+A **tenant** is a logical or organizational domain whose data and permissions the platform must keep independent. Two tenants may run on the same cluster yet remain **two separate security principals and administrative scopes**. Sharing physical infrastructure **does not grant mutual read permissions**.
 
-Cần phân biệt năm danh tính:
+Distinguish five identities:
 
-| Đối tượng | Vai trò | Không được nhầm với |
+| Entity | Role | Must not be confused with |
 |---|---|---|
-| **Tenant A (data owner)** | Chủ thể quyết định chia sẻ một object/tập dữ liệu | Tài khoản KMS admin của toàn nền tảng |
-| **Tenant B (recipient)** | Tổ chức được phép nhận dữ liệu hoặc khả năng giải mã | Bất kỳ user nào tự khai `tenantId=B` |
-| **User/actor** | Cá nhân yêu cầu hoặc phê duyệt chia sẻ | Toàn bộ tenant tự động đồng ý |
-| **Workload identity** | Service thực hiện rewrap, KMS Decrypt, transport hoặc consume | Danh tính người dùng cuối |
-| **Key custodian/KMS principal** | Chủ thể quản lý hoặc thực thi phép toán khóa | Người có quyền trên object nghiệp vụ |
+| **Tenant A (data owner)** | Principal deciding to share an object/dataset | Platform-wide KMS admin account |
+| **Tenant B (recipient)** | Organization permitted to receive data or decryption capability | Any user self-asserting `tenantId=B` |
+| **User/actor** | Individual requesting or approving sharing | Automatic consent of the entire tenant |
+| **Workload identity** | Service performing rewrap, KMS Decrypt, transport, or consumption | End-user identity |
+| **Key custodian/KMS principal** | Principal managing or executing key operations | Someone holding business object permissions |
 
-Ví dụ: một **report-sharing service** chạy bằng service account nội bộ có thể có quyền gọi KMS để phân phối DEK. Nhưng điều đó **không chứng minh** user của tenant A đã phê duyệt chia sẻ báo cáo cho B. Ngược lại, một user A có quyền đọc báo cáo không mặc định được quyền tạo key grant cho B.
+For example: a **report-sharing service** running under an internal service account may hold KMS permissions to distribute DEKs. That **does not prove** a user in tenant A approved sharing the report with B. Conversely, a user in A permitted to read a report is not automatically authorized to create a key grant for B.
 
-### 1.1. Ba biên quyền khác nhau
+### 1.1. Three Distinct Permission Boundaries
 
-Một lần chia sẻ an toàn thường cần đồng thời:
+A secure share usually requires all three simultaneously:
 
-1. **Business/data authorization:** object nào được chủ sở hữu chia sẻ cho tenant B, scope và thời hạn nào.
-2. **Cryptographic/key authorization:** principal hoặc recipient key nào được unwrap/decrypt DEK tương ứng.
-3. **Transport/trust authorization:** bên nhận, endpoint, public key và ngữ cảnh phiên có được xác thực không.
+1. **Business/data authorization:** which object the owner shared with tenant B, under what scope and duration.
+2. **Cryptographic/key authorization:** which principal or recipient key may unwrap/decrypt the corresponding DEK.
+3. **Transport/trust authorization:** whether the recipient, endpoint, public key, and session context are authenticated.
 
-Chỉ một điều đúng là chưa đủ. **KMS cho phép Unwrap không có nghĩa B có quyền xem mọi record**; một bản ghi chia sẻ trong database cũng không có nghĩa B có khả năng giải mã nếu chưa có wrapped DEK phù hợp.
+Satisfying only one is insufficient. **KMS allowing Unwrap does not mean B may view every record**; a share record in the database likewise does not enable B to decrypt without an appropriate wrapped DEK.
 
-### 1.2. Cross-tenant không nhất thiết cross-account
+### 1.2. Cross-Tenant Is Not Necessarily Cross-Account
 
-Nhiều tenant có thể chia sẻ một **cloud account/KMS service**, nhưng có **namespace, policy và key references** riêng. Ngược lại, hai tenant có thể ở **hai cloud accounts, regions, clusters hoặc tổ chức vận hành khác nhau**. Thiết kế cần ghi rõ cả **logical isolation** lẫn **infrastructure isolation**.
+Multiple tenants may share one **cloud account/KMS service** while maintaining separate **namespaces, policies, and key references**. Conversely, two tenants may reside in **separate cloud accounts, regions, clusters, or operational organizations**. Designs must specify both **logical isolation** and **infrastructure isolation**.
 
-## 2. Phân phối cái gì: quyền, key handle, wrapped DEK hay raw key?
+## 2. What Is Distributed: Permissions, Key Handles, Wrapped DEKs, or Raw Keys?
 
-Thuật ngữ *key distribution* dễ dẫn tới giả định “phải gửi khóa”. Thực ra có nhiều mức chia sẻ:
+The term *key distribution* easily leads to assuming "we must send a key". In fact, there are multiple sharing levels:
 
-| Đối tượng phân phối | Bên nhận có được raw secret? | Ví dụ |
+| Distributed item | Does recipient get raw secrets? | Example |
 |---|---|---|
-| **Quyền truy cập object** | Không nhất thiết | Tenant A cấp B quyền đọc tài liệu; service thực hiện Decrypt và trả dữ liệu được phép |
-| **Quyền KMS/HSM operation** | Không nhận raw KEK/private key | Scoped grant cho service được gọi Unwrap/Decrypt trên key đã định |
-| **Key ID/handle** | Không, nếu chỉ là reference | B biết keyRef và gọi API đúng quyền |
-| **Wrapped DEK** | Không phải plaintext khi nhận; có thể unwrap nếu được cấp khả năng | DEK được mã hóa riêng cho recipient B |
-| **Public key/certificate** | Không bí mật | A dùng public key tin cậy của B để wrap DEK |
-| **Raw DEK** | Có | Một số ứng dụng phải nhận plaintext DEK trong memory để AES Decrypt |
-| **Raw KEK/private key** | Có và thường tác động rất rộng | Thường **không nên xuất/chuyển giữa tenants** |
+| **Object access permission** | Not necessarily | Tenant A grants B read access to a doc; service Decrypts and returns authorized data |
+| **KMS/HSM operation permission** | Receives no raw KEK/private key | Scoped grant allowing a service to call Unwrap/Decrypt on a specific key |
+| **Key ID/handle** | No, if reference only | B knows `keyRef` and calls APIs with valid permissions |
+| **Wrapped DEK** | Not plaintext on receipt; can unwrap if granted capability | DEK encrypted specifically for recipient B |
+| **Public key/certificate** | Non-secret | A uses B's trusted public key to wrap the DEK |
+| **Raw DEK** | Yes | Some apps must hold plaintext DEKs in memory for AES Decrypt |
+| **Raw KEK/private key** | Yes, and usually very high impact | Normally **should not be exported/transferred across tenants** |
 
-**Mục tiêu ưu tiên:** trao **khả năng tối thiểu** để B mở đúng dữ liệu đã chia sẻ, không trao một KEK gốc có thể mở toàn bộ DEKs của tenant A.
+**Primary goal:** grant the **least capability** for B to open only the shared data, never handing over a root KEK capable of unlocking all of tenant A's DEKs.
 
-### 2.1. Key ownership không phải data ownership
+### 2.1. Key Ownership Is Not Data Ownership
 
-Một nhà cung cấp SaaS có thể là **KMS key administrator**, còn tenant là **data owner**. Một key có thể phục vụ nhiều objects/tenants tùy thiết kế. Không dựa vào việc tenant A là người tạo key resource để suy ra họ được đọc mọi ciphertext đang dùng key ấy; quyền đọc vẫn cần kiểm soát ở application/resource layer.
+A SaaS provider may be the **KMS key administrator**, while the tenant is the **data owner**. One key may serve multiple objects/tenants depending on design. Never assume that because tenant A created a key resource they may read every ciphertext encrypted with it; read access must still be enforced at the application/resource layer.
 
-### 2.2. Không chuyển raw root key để “thuận tiện”
+### 2.2. Do Not Transfer Raw Root Keys for "Convenience"
 
-Nếu KEK-A bảo vệ hàng triệu DEK của tenant A, gửi raw KEK-A cho B sẽ cho B tiềm năng mở **tất cả wrapped DEKs mà B có được**, không chỉ một báo cáo. Một key leak của B có thể làm ảnh hưởng hàng loạt dữ liệu A. Phân phối **wrapped DEK theo từng object/nhóm object được phép** hoặc một khả năng KMS giới hạn sẽ giảm phạm vi ảnh hưởng.
+If KEK-A protects millions of tenant A's DEKs, sending raw KEK-A to B potentially lets B unlock **all wrapped DEKs B obtains**, not just one report. A leak at B could impact tenant A's data en masse. Distributing **per-object/permitted-group wrapped DEKs** or a scoped KMS capability narrows the blast radius.
 
-## 3. Mục tiêu bảo mật và threat model
+## 3. Security Goals and Threat Model
 
-Thiết kế phải nêu rõ các thuộc tính cần bảo vệ:
+Designs must clearly specify properties to protect:
 
-- **Confidentiality:** tenant B không đọc dữ liệu không được chia sẻ; tenant C không đọc dữ liệu cấp cho B.
-- **Integrity:** ciphertext, wrapped DEK, key references, object ID và policy không bị thay thế âm thầm.
-- **Authenticity:** A biết public key thuộc B; B biết package/ủy quyền đến từ bên đáng tin.
-- **Least privilege:** workload phân phối chỉ mở đúng key/DEK và object cần thiết.
-- **Freshness / replay controls:** grant và message không bị tái sử dụng ngoài thời hạn/mục đích.
-- **Isolation & availability:** lỗi/compromise của một tenant không gây rủi ro vô hạn cho tenant khác.
-- **Auditability:** xác định được ai chia sẻ gì, cho ai, dưới key version nào và khi nào thu hồi.
-- **Lifecycle control:** rotation/revocation/offboarding không làm mất dữ liệu của bên còn quyền.
+- **Confidentiality:** tenant B cannot read unshared data; tenant C cannot read data granted to B.
+- **Integrity:** ciphertexts, wrapped DEKs, key references, object IDs, and policies cannot be silently substituted.
+- **Authenticity:** A knows the public key belongs to B; B knows the package/authorization comes from a trusted source.
+- **Least privilege:** distribution workloads open only the strictly required keys/DEKs and objects.
+- **Freshness / replay controls:** grants and messages cannot be reused beyond their expiration/purpose.
+- **Isolation & availability:** failures/compromises of one tenant do not cause unbounded risk to other tenants.
+- **Auditability:** identify who shared what, with whom, under which key version, and when it was revoked.
+- **Lifecycle control:** rotation/revocation/offboarding do not break data for parties still holding valid rights.
 
-| Mối đe dọa | Ví dụ | Kiểm soát trọng tâm |
+| Threat | Example | Core control |
 |---|---|---|
-| **Tenant impersonation** | Client tự đặt `tenantId=B` | Tenant từ authenticated identity/server-owned mapping |
-| **Confused deputy** | Service có KMS Decrypt rộng mở DEK A theo lệnh của C | Kiểm tra object sharing policy trước KMS và hạn key operation |
-| **Public-key substitution** | Attacker đổi recipient public key B thành key của mình | Authenticated key registry/PKI, fingerprint và key version |
-| **Metadata tampering** | Đổi `recipientTenant` hoặc `keyRef` trong package | Canonical AAD/OAEP label, allowlist, integrity signature nếu cần |
-| **Cross-tenant KEK leakage** | A gửi raw KEK-A cho B | Non-exportable KEK, per-recipient wrapped DEK hoặc KMS grant |
-| **Replay of share grant** | Token cấp cho B được dùng lại sau revoke | Grant ID, expiry, status, idempotency/replay checks |
-| **Overbroad IAM** | Role của B có `Decrypt` mọi key prod | Resource-specific policy, scope theo recipient và purpose |
-| **Key version mismatch** | B dùng private key mới để unwrap DEK bọc cho public key cũ | Recipient key ID/version bất biến và retention có kiểm soát |
-| **Compromised recipient** | B bị chiếm host, attacker lấy DEK đã unwrap | Giảm phạm vi, expiry, rekey khi cần; thừa nhận giới hạn thu hồi |
-| **Backup/replication leak** | Package cũ còn ở DR hoặc logs | Encryption/retention/secure erase theo khả năng |
-| **Unauthorized resharing** | B gửi plaintext hoặc DEK cho C | Policy, contractual controls, trusted execution khi phù hợp; mật mã cơ bản không cấm copy plaintext |
+| **Tenant impersonation** | Client sets `tenantId=B` directly | Tenant derived from authenticated identity/server-owned mapping |
+| **Confused deputy** | Service with broad KMS Decrypt opens A's DEK at C's command | Check object sharing policy before KMS and restrict key operations |
+| **Public-key substitution** | Attacker swaps recipient B's public key for their own | Authenticated key registry/PKI, fingerprints, and key versions |
+| **Metadata tampering** | Altering `recipientTenant` or `keyRef` in package | Canonical AAD/OAEP label, allowlists, integrity signatures if needed |
+| **Cross-tenant KEK leakage** | A sends raw KEK-A to B | Non-exportable KEK, per-recipient wrapped DEK, or KMS grant |
+| **Replay of share grant** | Token issued to B reused after revocation | Grant ID, expiry, status, idempotency/replay checks |
+| **Overbroad IAM** | B's role has `Decrypt` on all prod keys | Resource-specific policies scoped by recipient and purpose |
+| **Key version mismatch** | B uses new private key to unwrap DEK wrapped for old public key | Immutable recipient key IDs/versions and controlled retention |
+| **Compromised recipient** | B's host is compromised; attacker steals unwrapped DEK | Shrink scope, expiry, rekey when needed; acknowledge revocation limits |
+| **Backup/replication leak** | Old packages remain in DR or logs | Encryption/retention/secure erase where possible |
+| **Unauthorized resharing** | B sends plaintext or DEK to C | Policy, contractual controls, trusted execution if appropriate; basic crypto cannot stop copying plaintext |
 
-### 3.1. Khái niệm “tenant isolation” phải đo bằng quyền thực tế
+### 3.1. "Tenant Isolation" Must Be Measured by Effective Permissions
 
-Tách prefix secret hoặc dùng tên key `tenant-A-key` **không tự bảo đảm** isolation nếu một role có quyền `kms:Decrypt` hoặc `ReadSecret` trên tất cả keys. Đánh giá phải kiểm tra **effective IAM/resource grants**, data authorization và cả các đường truy cập trực tiếp ngoài service API.
+Separating secret prefixes or naming keys `tenant-A-key` **does not guarantee** isolation if a role holds `kms:Decrypt` or `ReadSecret` on all keys. Assessments must inspect **effective IAM/resource grants**, data authorization, and direct access paths bypassing service APIs.
 
-### 3.2. Khi B được đọc dữ liệu, không thể giả định xóa được trí nhớ của B
+### 3.2. Once B Can Read Data, You Cannot Assume B's Memory Can Be Wiped
 
-Ngay cả với KMS/HSM rất tốt, sau khi tenant B nhận **plaintext hoặc raw DEK**, họ có thể lưu lại một bản sao. Thu hồi grant chỉ chặn **lần truy cập mới qua ranh giới kiểm soát**, không thể xóa dữ liệu B đã sao chép. Điều này phải được nói rõ trước khi thiết kế SLA về revoke, hợp đồng chia sẻ hoặc “cryptographic erasure”.
+Even with strong KMS/HSMs, once tenant B receives **plaintext or a raw DEK**, they can save a copy. Revoking a grant blocks **new accesses across the control boundary**, but cannot erase data B already copied. State this clearly before designing revocation SLAs, sharing contracts, or "cryptographic erasure".
 
-## 4. Các mô hình kiến trúc phân phối khóa giữa tenant
+## 4. Architectural Models for Cross-Tenant Key Distribution
 
-Không có một mô hình tối ưu cho mọi SaaS. Bốn cách phổ biến khác nhau về nơi plaintext xuất hiện, quyền và chi phí:
+No single model is optimal for every SaaS. Four common approaches differ in where plaintext appears, permissions, and cost:
 
-| Mô hình | Cách hoạt động | Ưu điểm | Hạn chế |
+| Model | How it works | Pros | Cons |
 |---|---|---|---|
-| **A. Server-mediated access** | B gọi service, service kiểm tra policy rồi decrypt/stream dữ liệu | Không phải chuyển key material cho B; revocation trực tuyến dễ hơn | Service trở thành nơi xử lý plaintext, cần trust/IAM/audit mạnh |
-| **B. Scoped KMS/HSM grant** | B hoặc workload của B được quyền gọi phép toán key trên resource cụ thể | Key non-exportable; audit tập trung | Provider-specific; grant có thể rộng ở mức key, chưa biết object policy |
-| **C. Per-recipient wrapped DEK** | Một DEK được wrap riêng cho mỗi tenant nhận | Granularity theo object/recipient, hỗ trợ offline transfer | Sau unwrap B có thể sao chép DEK/plaintext; metadata/version phức tạp |
-| **D. Reencrypt/copy per tenant** | Tạo bản dữ liệu và DEK riêng cho B | Tách lifecycle/key budget tốt hơn | CPU, storage, migration và consistency tốn kém |
+| **A. Server-mediated access** | B calls service; service checks policy then decrypts/streams data | No key material transferred to B; online revocation easier | Service handles plaintext, needing strong trust/IAM/auditing |
+| **B. Scoped KMS/HSM grant** | B or B's workload gets permission to invoke key operations on specific resources | Non-exportable keys; centralized auditing | Provider-specific; grants can be broad at key level without object awareness |
+| **C. Per-recipient wrapped DEK** | One DEK wrapped separately for each recipient tenant | Object/recipient granularity, supports offline transfers | Post-unwrap B can copy DEK/plaintext; metadata/versioning complex |
+| **D. Re-encrypt/copy per tenant** | Creates dedicated data copy and DEK for B | Better lifecycle/key-budget isolation | High CPU, storage, migration, and consistency costs |
 
-Một hệ thống có thể kết hợp: **B dùng service-mediated access khi online**, nhưng export một **package với wrapped DEK** cho workflow offline đã được phê duyệt.
+A system can combine them: **B uses server-mediated access online**, while exporting an approved **package with wrapped DEK** for offline workflows.
 
-### 4.1. Sơ đồ lựa chọn tổng quan
+### 4.1. High-Level Selection Flow
 
 ```mermaid
 flowchart TD
-    NEED["Tenant A muốn chia sẻ object với B"] --> POLICY["Xác minh owner, object scope, B identity và purpose"]
-    POLICY --> CHOICE{"B cần trực tiếp giữ khả năng decrypt?"}
-    CHOICE -->|"Không"| PROXY["Service-mediated Decrypt có kiểm tra ACL"]
-    CHOICE -->|"Có"| TRUST{"Có recipient public key / KMS trust hợp lệ?"}
-    TRUST -->|"Có"| WRAP["Tạo wrapped DEK riêng cho B"]
-    TRUST -->|"Không"| STOP["STOP: xác thực identity/key hoặc dùng đường tin cậy khác"]
-    POLICY --> GRANT{"Hợp đồng cloud KMS hỗ trợ scoped grants?"}
-    GRANT -->|"Có và đúng threat model"| KMS["Có thể cấp KMS operation grant hẹp"]
-    GRANT -->|"Không"| CHOICE
+    NEED["Tenant A wants to share object with B"] --> POLICY["Verify owner, object scope, B identity, and purpose"]
+    POLICY --> CHOICE{"Does B need to hold decryption capability directly?"}
+    CHOICE -->|"No"| PROXY["Service-mediated Decrypt with ACL checks"]
+    CHOICE -->|"Yes"| TRUST{"Valid recipient public key / KMS trust?"}
+    TRUST -->|"Yes"| WRAP["Create dedicated wrapped DEK for B"]
+    TRUST -->|"No"| STOP["STOP: verify identity/key or use another trusted path"]
+    POLICY --> GRANT{"Cloud KMS contract supports scoped grants?"}
+    GRANT -->|"Yes and fits threat model"| KMS["Can grant narrow KMS operation permission"]
+    GRANT -->|"No"| CHOICE
     PROXY --> AUDIT["Audit + lifecycle/expiry"]
     WRAP --> AUDIT
     KMS --> AUDIT
 ```
 
-**Chọn một hướng chưa phải authorization**. Với bất kỳ phương án nào, cần sự phê duyệt của chủ dữ liệu, mapping tenant đáng tin và policy chống chia sẻ quá phạm vi.
+**Choosing an approach is not authorization.** Regardless of model, require data owner approval, trusted tenant mapping, and anti-oversharing policies.
 
-## 5. Mô hình A: không trao khóa, chỉ trao quyền đọc qua service
+## 5. Model A: No Keys Shared, Only Service-Mediated Read Permissions
 
-Nếu B chỉ cần xem một báo cáo trong cổng SaaS, có thể **không cần phân phối DEK/KEK tới B**:
+If B only needs to view a report inside the SaaS portal, you may **never need to distribute DEKs/KEKs to B**:
 
 ```text
 Tenant B user --> authenticated application API
@@ -154,70 +154,70 @@ Tenant B user --> authenticated application API
              --> return authorized fields over TLS to B
 ```
 
-Ưu điểm:
+Advantages:
 
-- A có thể **rút grant application** và chặn các lần tải tiếp theo.
-- B không nhận raw DEK/KEK, giảm nguy cơ key material bị copy.
-- Nền tảng thống nhất authentication, rate limits, object access và audit.
+- A can **revoke the application grant** and block subsequent downloads.
+- B receives no raw DEK/KEK, reducing key material copying risks.
+- Platform unifies authentication, rate limits, object access, and auditing.
 
-Giới hạn:
+Limitations:
 
-- Nếu B đã tải plaintext về, revoke không xóa bản sao ấy.
-- Service phải có quyền Unwrap/Decrypt, nên khi bị chiếm có thể trở thành **decryption oracle**.
-- Plaintext xuất hiện trong service và kênh truyền tới B; phải giới hạn log, memory, export và cache.
+- If B already downloaded plaintext, revoking does not delete that copy.
+- The service must hold Unwrap/Decrypt rights, so if compromised it can become a **decryption oracle**.
+- Plaintext appears inside the service and transport to B; restrict logging, memory, exports, and caching.
 
-### 5.1. Kiểm tra quyền trước khi chạm KMS
+### 5.1. Check Permissions Before Touching KMS
 
-Trình tự đúng:
+Right sequence:
 
-1. Authenticate user/workload của B.
-2. Kiểm tra B có grant hợp lệ cho **object R của A**.
-3. Chặn nếu grant expired/revoked hoặc vượt scope.
-4. Chỉ sau đó dùng KMS key reference của record để unwrap.
-5. AEAD decrypt và trả đúng dữ liệu B được phép thấy.
+1. Authenticate B's user/workload.
+2. Verify B holds a valid grant for **A's object R**.
+3. Block if the grant is expired/revoked or out of scope.
+4. Only then use the record's KMS key reference to unwrap.
+5. AEAD decrypt and return strictly the data B is authorized to view.
 
-Một câu lệnh `KMS Decrypt success` không thay thế bước (2). KMS thường không biết mọi điều kiện nghiệp vụ như “B chỉ được xem báo cáo tháng 10, không được xem toàn bộ bảng lương”.
+A `KMS Decrypt success` statement does not replace step (2). KMS generally does not know business rules like "B may view only October's report, not the entire payroll".
 
-## 6. Mô hình B: scoped KMS/HSM grant giữa tenant
+## 6. Model B: Scoped Cross-Tenant KMS/HSM Grants
 
-Trong một số mô hình cross-account/cross-project, tenant A hoặc platform có thể cho principal của tenant B **sử dụng một KMS key** theo một tập phép toán xác định, mà không xuất raw key material.
+In some cross-account/cross-project setups, tenant A or the platform can allow tenant B's principal to **use a KMS key** for a defined set of operations without exporting raw key material.
 
-Các khía cạnh phải xác định:
+Aspects to define:
 
-- **Grantor** có thẩm quyền cấp quyền và được chủ dữ liệu ủy quyền?
-- **Grantee principal** là workload identity nào, ở account/project/region nào?
-- **Key resource** có phải chỉ bảo vệ dữ liệu đã chia sẻ không?
-- **Allowed operations** có thể giới hạn Encrypt/Decrypt/GenerateDataKey/Unwrap/Sign theo tính năng không?
-- **Encryption context/grant constraints** có hỗ trợ ràng buộc object/tenant/purpose trong provider không?
-- Quyền hiệu lực có còn từ các IAM paths khác không?
-- Có audit riêng cho grant create/use/revoke và khi nào revoke thực sự có hiệu lực?
+- Does the **Grantor** hold authority to issue grants and authorization from the data owner?
+- Which workload identity is the **Grantee principal**, in which account/project/region?
+- Does the **Key resource** protect only the shared data?
+- Can **Allowed operations** be restricted to Encrypt/Decrypt/GenerateDataKey/Unwrap/Sign per feature?
+- Do **Encryption context/grant constraints** support binding object/tenant/purpose in the provider?
+- Do effective permissions also arrive via other IAM paths?
+- Is there dedicated auditing for grant create/use/revoke, and when does revocation actually take effect?
 
-### 6.1. Vấn đề shared KEK
+### 6.1. The Shared KEK Problem
 
-Nếu KEK-A bảo vệ DEK của **mọi record tenant A**, cấp `Decrypt` trên KEK-A cho B có thể cho B khả năng unwrap **nhiều DEK hơn dự kiến** nếu B tìm được ciphertext/wrapped DEK tương ứng. Vì vậy không nên coi một grant KMS ở cấp key là tương đương **grant đọc một object**.
+If KEK-A protects DEKs for **all tenant A records**, granting B `Decrypt` on KEK-A can allow B to unwrap **more DEKs than intended** if B obtains the corresponding ciphertexts/wrapped DEKs. Therefore, never treat a key-level KMS grant as equivalent to an **object-level read grant**.
 
-Các lựa chọn giảm phạm vi:
+Scope-narrowing options:
 
-- KEK riêng cho **nhóm dữ liệu được chia sẻ** hoặc collaboration domain.
-- Application broker kiểm tra object grant trước khi gọi KMS.
-- KMS constraints dựa trên encryption context, **nếu cơ chế thực sự cưỡng chế** và context không bị client tự ý khai.
-- Per-recipient wrapped DEK thay vì cấp quyền trực tiếp trên KEK lớn.
+- Dedicated KEK for the **shared dataset** or collaboration domain.
+- Application broker enforcing object grants before calling KMS.
+- KMS constraints on encryption context, **if genuinely enforced by the mechanism** and context cannot be forged by clients.
+- Per-recipient wrapped DEKs instead of direct permissions on a broad KEK.
 
-### 6.2. Cảnh giác với tên API/policy theo nhà cung cấp
+### 6.2. Beware Provider-Specific API/Policy Names
 
-AWS KMS, Azure Key Vault/Managed HSM, Google Cloud KMS và HSM riêng có **semantics** khác nhau về key grants, ciphertext blobs, cross-account access, exportability, automatic rotation và authentication context. Không lấy một ví dụ như `kms:Decrypt` hoặc `keyVersion=v3` để khẳng định mọi provider hỗ trợ chính xác cú pháp đó. Thiết kế cần căn cứ **hợp đồng API của hệ thống đang dùng** và integration tests.
+AWS KMS, Azure Key Vault/Managed HSM, Google Cloud KMS, and standalone HSMs have different **semantics** for key grants, ciphertext blobs, cross-account access, exportability, automatic rotation, and authentication context. Never take an example like `kms:Decrypt` or `keyVersion=v3` and assume every provider supports that exact syntax. Base designs on the **API contract of your actual system** and integration tests.
 
-## 7. Mô hình C: một DEK, nhiều bản wrapped DEK theo recipient
+## 7. Model C: One DEK, Multiple Per-Recipient Wrapped DEKs
 
-**Envelope encryption** dùng **DEK (Data Encryption Key)** để mã hóa dữ liệu và **KEK (Key Encryption Key)** hoặc public key để bảo vệ DEK. Khi A muốn chia sẻ cùng một ciphertext cho B và C, có thể tạo **hai bản wrap riêng của cùng DEK**:
+**Envelope encryption** uses a **DEK (Data Encryption Key)** to encrypt data and a **KEK (Key Encryption Key)** or public key to protect the DEK. When A shares the same ciphertext with B and C, it can create **two separate wrapped copies of the same DEK**:
 
 ```mermaid
 flowchart TD
-    P["Plaintext document R của tenant A"] --> AES["AES-GCM Encrypt một lần bằng DEK-R"]
-    DEK["DEK-R từ CSPRNG/KMS"] --> AES
+    P["Tenant A plaintext document R"] --> AES["AES-GCM Encrypt once using DEK-R"]
+    DEK["DEK-R from CSPRNG/KMS"] --> AES
     AES --> DATA["Ciphertext-R + nonce + tag + data AAD"]
-    DEK --> W_B["Wrap DEK-R cho public key/KMS của B"]
-    DEK --> W_C["Wrap DEK-R cho public key/KMS của C"]
+    DEK --> W_B["Wrap DEK-R for B's public key/KMS"]
+    DEK --> W_C["Wrap DEK-R for C's public key/KMS"]
     W_B --> EB["Envelope slot: recipient B + B-key-v2 + wrappedDEK-B"]
     W_C --> EC["Envelope slot: recipient C + C-key-v1 + wrappedDEK-C"]
     DATA --> STORE["Encrypted object + authorized recipient slots"]
@@ -225,43 +225,43 @@ flowchart TD
     EC --> STORE
 ```
 
-Điểm mạnh: B và C không cần biết **KEK gốc của tenant A**, chỉ cần khả năng giải mã wrapped DEK của **riêng mình**. Object ciphertext được tái sử dụng, không nhất thiết nhân đôi dữ liệu.
+Strength: B and C do not need **tenant A's root KEK**, needing only the capability to decrypt **their own** wrapped DEK. Object ciphertext is reused without necessarily duplicating data.
 
-### 7.1. Các điều kiện bắt buộc
+### 7.1. Mandatory Conditions
 
-1. **DEK-R được sinh với entropy đủ và đúng thuật toán**, ví dụ AES-256 theo policy.
-2. Data ciphertext phải dùng AEAD với **nonce đúng quy tắc**, tag và AAD ràng buộc object.
-3. **Public key của B/C được xác thực** trước khi wrap; không nhận key do một request giả mạo gửi tới.
-4. Mỗi recipient slot phải có **recipient identity, immutable recipient key ID/version, scheme, wrapped DEK** và context.
-5. Service phân phối phải kiểm tra grant của A cho đúng object/recipient trước khi tạo slot.
-6. Tenant B được quyền **đọc slot của B**, không được tùy ý lấy slot của C và gọi KMS/Decrypt thay C.
-7. Khi B đã unwrap DEK-R và đọc plaintext, **không thể thu hồi khả năng sao chép cũ bằng cách chỉ xóa slot B**.
+1. **DEK-R is generated with sufficient entropy and exact algorithm**, e.g., AES-256 per policy.
+2. Data ciphertext must use AEAD with **valid nonces**, tags, and object-binding AAD.
+3. **B/C public keys are authenticated** before wrapping; never accept keys from an unverified request.
+4. Each recipient slot must hold **recipient identity, immutable recipient key ID/version, scheme, wrapped DEK**, and context.
+5. Distribution service checks A's grant for the exact object/recipient before creating slots.
+6. Tenant B is allowed to **read B's slot**, never arbitrarily grabbing C's slot and calling KMS/Decrypt on C's behalf.
+7. Once B unwraps DEK-R and reads plaintext, **deleting B's slot cannot revoke old copies**.
 
-### 7.2. Một ciphertext, nhiều recipient: lợi và hại
+### 7.2. One Ciphertext, Multiple Recipients: Pros and Cons
 
-| Thuộc tính | Tác động |
+| Property | Impact |
 |---|---|
-| Dung lượng | Không nhân đôi ciphertext lớn; chỉ thêm các wrapped DEK slots |
-| Quyền truy cập | Có thể chọn recipient dựa trên slot và grant; vẫn phải kiểm tra business ACL |
-| Rotation public key B | Thường cần **rewrap DEK-R cho public key mới của B** |
-| Thu hồi B | Có thể ngừng cung cấp slot/decrypt service trong tương lai; **B có thể đã copy DEK/plaintext** |
-| DEK compromise | Có thể ảnh hưởng tất cả recipients cùng dùng DEK-R |
-| Audit | Cần ghi từng lần add/remove slot và từng recipient key version |
-| Storage migration | Phải cập nhật slots atomically hoặc version hóa container |
+| Storage size | Avoids duplicating large ciphertexts; adds only wrapped DEK slots |
+| Access control | Can select recipients via slots and grants; must still verify business ACLs |
+| Rotating B's public key | Normally requires **rewrapping DEK-R for B's new public key** |
+| Revoking B | Can stop serving slots/decrypt services in the future; **B may have copied DEK/plaintext** |
+| DEK compromise | Can affect all recipients sharing DEK-R |
+| Auditing | Must log each slot add/remove and each recipient key version |
+| Storage migration | Must update slots atomically or version the container |
 
-### 7.3. Tách data AAD và recipient wrapping context
+### 7.3. Separating Data AAD and Recipient Wrapping Context
 
-Nếu AAD của **data ciphertext** chứa danh sách `[A,B,C]`, việc thêm D có thể khiến tag data cũ không hợp lệ nếu không mã hóa lại. Một format dễ rewrap hơn là:
+If the **data ciphertext** AAD embeds the list `[A,B,C]`, adding D invalidates the old data tag unless re-encrypted. A more rewrap-friendly format is:
 
 - **Data AAD:** domain, object ID, owner tenant, data format version, immutable content revision.
 - **Recipient wrap context:** owner tenant, object ID, recipient tenant, recipient key ID/version, purpose, wrap format.
-- **Share-grant metadata:** grant ID, thời hạn và trạng thái thuộc authorization service; có thể được ký/xác thực theo chính sách.
+- **Share-grant metadata:** grant ID, expiry, and status belonging to the authorization service; can be signed/authenticated per policy.
 
-Điều này **không tự cho B quyền**: metadata wrap chỉ giúp chống tráo context, còn grant phải được kiểm tra trước khi trả slot hoặc plaintext. **Nếu yêu cầu chính sách phải buộc phiên bản ACL vào data ciphertext**, cần cân nhắc reencrypt/tag update và trade-off khi grant thay đổi.
+This **does not grant B access on its own**: wrap metadata prevents context swapping, while grants must be verified before returning slots or plaintext. **If policy requires binding ACL versions into data ciphertext**, weigh re-encryption/tag updates and trade-offs when grants change.
 
-## 8. Mô hình D: reencrypt dữ liệu riêng cho từng tenant
+## 8. Model D: Re-Encrypting Dedicated Data per Tenant
 
-Với dữ liệu cực kỳ nhạy cảm, đôi khi A tạo một **bản ciphertext riêng cho B**, dùng DEK-B và một metadata domain riêng:
+For ultra-sensitive data, A sometimes produces a **dedicated ciphertext copy for B**, using DEK-B and a dedicated metadata domain:
 
 ```text
 Document R (owner A)
@@ -269,40 +269,40 @@ Document R (owner A)
   B's copy: DEK-B-R, ciphertext-B-R, KEK-B/public-key-B wrap
 ```
 
-Ưu điểm:
+Advantages:
 
-- DEK của bản B không dùng để giải mã bản A; giúp tách **key budgets, nonce strategy, rotation và blast radius**.
-- B có thể áp dụng retention/lifecycle riêng theo thỏa thuận.
-- Nếu B làm lộ DEK-B, **không tự suy ra** raw DEK-A bị lộ.
+- Copy B's DEK cannot decrypt copy A; isolates **key budgets, nonce strategies, rotation, and blast radius**.
+- B can apply an independent retention/lifecycle per agreement.
+- If B leaks DEK-B, **raw DEK-A is not compromised**.
 
-Hạn chế:
+Limitations:
 
-- Cần decrypt/reencrypt dữ liệu, có thể tốn CPU, storage và băng thông.
-- Plaintext đi qua một nơi tin cậy để chuyển đổi; nơi này phải có quyền và bảo vệ memory/log.
-- Nếu A cập nhật bản gốc, phải quyết định **snapshot vs live sync**; không ngầm ghi đè thay đổi của B.
-- Revocation vẫn không thu hồi bản copy B đã có.
+- Requires decrypting/re-encrypting data, costing CPU, storage, and bandwidth.
+- Plaintext passes through a trusted transformer; that boundary must enforce permissions and protect memory/logs.
+- If A updates the original, decide **snapshot vs. live sync**; never silently overwrite B's changes.
+- Revocation still cannot pull back copies B already holds.
 
-Chọn mô hình này khi cần **isolation mạnh hơn giữa bản dữ liệu của từng recipient** hoặc có chính sách độc lập về data lifetime. Không đánh đồng nó với việc tạo nhiều bản wrapped DEK cho **cùng một DEK**.
+Choose this model when needing **stronger isolation between recipient data copies** or independent data-lifetime policies. Never equate it with creating multiple wrapped DEK slots for **the same DEK**.
 
-## 9. Định danh và xác thực recipient public key
+## 9. Identifying and Authenticating the Recipient Public Key
 
-Khi A dùng public key B để wrap DEK, **tính bí mật phụ thuộc vào việc khóa công khai thật sự thuộc B**. Nếu attacker thay key B bằng public key của họ, A sẽ mã hóa DEK cho attacker dù thuật toán RSA-OAEP hoặc KEM hoạt động hoàn hảo.
+When A uses B's public key to wrap a DEK, **confidentiality depends on that public key genuinely belonging to B**. If an attacker swaps B's key for theirs, A encrypts the DEK for the attacker even though RSA-OAEP or KEM executes flawlessly.
 
-### 9.1. Nguồn public key đáng tin
+### 9.1. Trusted Public Key Sources
 
-Tùy mô hình:
+Depending on model:
 
-- **PKI/certificate chain:** kiểm tra chữ ký CA, trust anchor, key usage/EKU, thời hạn và trạng thái revoke khi áp dụng.
-- **Tenant key registry:** một mapping `tenantB → recipientKeyId/version → public key fingerprint` được quản trị bằng identity và approval.
-- **Out-of-band fingerprint verification:** đối chiếu fingerprint qua kênh đã được xác thực, tránh tin cùng một kênh không đáng tin.
-- **Pinning:** pin public key/fingerprint trong một trust relationship đã thiết lập, có quy trình rotate pin.
-- **Federated trust:** tổ chức dùng một trust framework có issuer, audience, rotation và key lifecycle rõ.
+- **PKI/certificate chains:** verify CA signatures, trust anchors, key usage/EKU, validity window, and revocation status where applicable.
+- **Tenant key registry:** a mapping `tenantB → recipientKeyId/version → public key fingerprint` governed by identities and approvals.
+- **Out-of-band fingerprint verification:** compare fingerprints via an authenticated channel, avoiding trusting the same untrusted channel.
+- **Pinning:** pin public keys/fingerprints in an established trust relationship, with a pin-rotation workflow.
+- **Federated trust:** organizations use a trust framework with clear issuers, audiences, rotation, and key lifecycles.
 
-**Public key không bí mật, nhưng tính xác thực của nó cực kỳ quan trọng.** Một chữ ký self-signed hoặc public key lấy từ request body không tự chứng minh danh tính B.
+**Public keys are not secret, yet their authenticity is paramount.** Self-signed certificates or public keys taken from request bodies do not prove B's identity.
 
-### 9.2. Recipient identity và key version là hai field độc lập
+### 9.2. Recipient Identity and Key Version Are Two Independent Fields
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -314,43 +314,43 @@ Ví dụ:
 }
 ```
 
-Sau rotate, B có thể tạo `data-receiver-v4`, nhưng wrapped DEK cũ dưới v3 **không tự mở được bằng private key v4**. Cần giữ v3 cho legacy unwrap theo policy hoặc rewrap slots sang v4 trước khi hủy v3.
+After rotation, B may create `data-receiver-v4`, yet old wrapped DEKs under v3 **cannot automatically open with private key v4**. Retain v3 for legacy unwraps per policy or rewrap slots to v4 before destroying v3.
 
-### 9.3. Tránh TOCTOU trong key lookup
+### 9.3. Avoiding TOCTOU in Key Lookups
 
-Một lỗi **time-of-check to time-of-use**:
+A **time-of-check to time-of-use** bug:
 
-1. Kiểm tra B public key v3 hợp lệ.
-2. Lookup lại `tenant-B/current` sau khi alias đổi sang v4.
-3. Wrap bằng v4 nhưng ghi metadata v3.
+1. Verify B's public key v3 is valid.
+2. Re-lookup `tenant-B/current` after an alias flipped to v4.
+3. Wrap with v4 while recording metadata v3.
 
-Hệ thống nên **resolve và pin immutable key ID/fingerprint** cho toàn bộ một share operation; metadata phải mô tả **key thực sự được dùng**.
+Systems should **resolve and pin the immutable key ID/fingerprint** for the entire share operation; metadata must describe the **exact key actually used**.
 
-### 9.4. Quyền key usage
+### 9.4. Key Usage Permissions
 
-Không dùng **Ed25519 signing public key** như một RSA-OAEP encryption key; không đánh đồng **X25519 key agreement** với **RSA encryption** hoặc **ML-KEM encapsulation**. Recipient key algorithm/scheme phải được allowlist và hợp đồng protocol quy định rõ.
+Never use an **Ed25519 signing public key** as an RSA-OAEP encryption key; never conflate **X25519 key agreement** with **RSA encryption** or **ML-KEM encapsulation**. Recipient key algorithms/schemes must be allowlisted and specified clearly by protocol contracts.
 
-## 10. RSA-OAEP, HPKE/KEM và bảo mật của đường wrap
+## 10. RSA-OAEP, HPKE/KEM, and Wrapping Path Security
 
-Một cách minh họa là **RSA-OAEP** dùng public key B để mã hóa **DEK có kích thước nhỏ phù hợp**. B dùng private key tương ứng để giải mã DEK.
+An illustrative approach is **RSA-OAEP** using B's public key to encrypt an **appropriately small DEK**. B uses its matching private key to decrypt the DEK.
 
-Những ràng buộc quan trọng:
+Key constraints:
 
-- Chọn RSA modulus/key size và **OAEP digest/MGF1 digest** theo policy; không ngầm dựa vào default của provider.
-- RSA-OAEP chỉ phù hợp encrypt **secret ngắn**; dữ liệu lớn nên dùng AES-GCM qua DEK.
-- Cần ràng buộc **tenant/object/recipient/key version** trong authenticated context/protocol. RSA-OAEP hỗ trợ label `PSource.PSpecified` trên một số API; các bên phải dùng đúng bytes khi decrypt.
-- Không coi **public-key encryption tự chứng minh sender**: attacker cũng có thể encrypt cho public key B.
-- Không xử lý lỗi padding khác biệt quá chi tiết cho caller bên ngoài; giới hạn rate và ngăn decryption oracle.
+- Choose RSA modulus/key size and **OAEP digest/MGF1 digest** per policy; never rely implicitly on provider defaults.
+- RSA-OAEP suits encrypting **short secrets** only; large data should use AES-GCM via a DEK.
+- Bind **tenant/object/recipient/key version** in authenticated context/protocols. RSA-OAEP supports `PSource.PSpecified` labels on some APIs; both sides must supply identical bytes on decrypt.
+- Never assume **public-key encryption proves the sender**: attackers can also encrypt to B's public key.
+- Never return overly detailed padding error diagnostics to external callers; rate-limit and block decryption oracles.
 
-### 10.1. KEM/HPKE khác RSA-OAEP trực tiếp
+### 10.1. KEM/HPKE Differs From Direct RSA-OAEP
 
-Với **HPKE (Hybrid Public Key Encryption)** hoặc scheme KEM chuẩn, sender encapsulate một bí mật từ **recipient public key**, dùng **KDF/key schedule** để tạo key AEAD/wrapping thích hợp theo protocol. Các thuật toán và parameter sets phải được chỉ định cụ thể (ví dụ X25519 DHKEM, ML-KEM parameter sets khi hệ thống hỗ trợ). Không giả vờ một public key bất kỳ có thể dùng hoán đổi giữa RSA, X25519 và ML-KEM.
+With **HPKE (Hybrid Public Key Encryption)** or standard KEM schemes, the sender encapsulates a secret from the **recipient public key**, using a **KDF/key schedule** to derive AEAD/wrapping keys per protocol. Algorithms and parameter sets must be specified explicitly (e.g., X25519 DHKEM, ML-KEM parameter sets where supported). Never pretend arbitrary public keys can be interchanged across RSA, X25519, and ML-KEM.
 
-**Base KEM không cung cấp sender authentication**. Nếu B cần chứng minh package đến từ A, sử dụng **authenticated mode, chữ ký số hoặc protocol có sender identity** được thiết kế phù hợp, cộng với trust registry. Không tự tạo giao thức KEM bằng cách nối bừa các bytes.
+**Base KEM does not provide sender authentication.** If B must prove the package came from A, use an **authenticated mode, digital signature, or sender-authenticated protocol**, plus a trust registry. Never build custom KEM protocols by concatenating arbitrary bytes.
 
-### 10.2. Ký share manifest nếu cần sender authenticity
+### 10.2. Signing a Share Manifest When Sender Authenticity Is Needed
 
-Một gói chia sẻ offline có thể chứa:
+An offline share package may include:
 
 ```text
 SignedShareManifest
@@ -366,15 +366,15 @@ SignedShareManifest
   signature: Sign_A(canonicalManifestBytes)
 ```
 
-B phải **xác minh chữ ký bằng một public key của A đã được tin** và kiểm tra grant/expiry/audience. Nếu B chỉ tin public key do chính gói gửi kèm mà không có trust chain, chữ ký không chứng minh danh tính A. Manifest ký cũng **không bắt recipient xóa plaintext sau khi đọc**.
+B must **verify the signature using a pre-trusted public key of A** and check grant/expiry/audience. If B trusts a public key embedded in the package itself without a trust chain, the signature does not prove A's identity. A signed manifest also **does not force recipients to delete plaintext after reading**.
 
-### 10.3. Replay và idempotency
+### 10.3. Replay and Idempotency
 
-Một share-grant token có thể bị gửi lại. Cần **grant ID, object revision, audience/recipient, expiry, purpose** và replay rules ở server. Việc wrap cùng một DEK nhiều lần bằng RSA-OAEP có thể tạo wrapped bytes khác do randomness; vì vậy **idempotency dựa trên grant/operation ID và trạng thái**, không phải so sánh chuỗi wrapped DEK bằng nhau.
+A share-grant token can be replayed. Enforce **grant ID, object revision, audience/recipient, expiry, purpose**, and server-side replay rules. Wrapping the same DEK multiple times with RSA-OAEP produces different wrapped bytes due to randomness; therefore, **idempotency must rely on grant/operation IDs and state**, not byte-comparing wrapped DEKs.
 
-## 11. Định dạng gói encrypted-share có thể version hóa
+## 11. Versionable Encrypted-Share Package Format
 
-Một package chuyển từ A tới B nên có **data cipher metadata**, **recipient-specific wrap slot** và **authorization reference** được ràng buộc:
+A package sent from A to B should bind **data cipher metadata**, **recipient-specific wrap slots**, and **authorization references**:
 
 ```json
 {
@@ -404,36 +404,36 @@ Một package chuyển từ A tới B nên có **data cipher metadata**, **recip
 }
 ```
 
-Các giá trị trong dấu nhọn chỉ là placeholders. Một gói production cần **canonical serialization, kích thước fields tối đa, algorithm allowlist, authenticated metadata và sender trust**. Không nhận raw `recipientKeyId` hoặc `shareGrantId` từ client như bằng chứng đã được owner phê duyệt.
+Angle-bracket values are placeholders only. Production packages need **canonical serialization, maximum field lengths, algorithm allowlists, authenticated metadata, and sender trust**. Never accept raw `recipientKeyId` or `shareGrantId` from clients as proof of owner approval.
 
-### 11.1. Điều gì được mã hóa, điều gì chỉ được xác thực?
+### 11.1. What Is Encrypted, and What Is Only Authenticated?
 
-| Trường | Có cần bí mật? | Có cần integrity/authentication? |
+| Field | Needs confidentiality? | Needs integrity/authentication? |
 |---|---|---|
-| Data plaintext | Có | Có |
-| Data ciphertext | Không nhất thiết | **Có**, qua AEAD tag |
-| Wrapped DEK | Không phải raw secret | **Có** ràng buộc scheme/context; phải chống tráo |
-| Nonce | Không cần bí mật | Phải chính xác, được xử lý trong AEAD |
-| Owner/recipient IDs | Thường là metadata | **Có** trong AAD/manifest/policy |
-| Recipient public key | Không bí mật | **Có**, phải gắn với identity đáng tin |
-| Recipient private key / raw DEK | **Có** | Bảo vệ bí mật và quyền sử dụng nghiêm ngặt |
-| Grant ID/expiry | Thường không bí mật | **Có**: phải đến từ authorization service đáng tin |
+| Data plaintext | Yes | Yes |
+| Data ciphertext | Not necessarily | **Yes**, via AEAD tag |
+| Wrapped DEK | Not a raw secret | **Yes** scheme/context binding; prevent swapping |
+| Nonce | Not secret | Must be accurate, processed in AEAD |
+| Owner/recipient IDs | Usually metadata | **Yes** in AAD/manifest/policy |
+| Recipient public key | Not secret | **Yes**, must bind to trusted identity |
+| Recipient private key / raw DEK | **Yes** | Strictly protect confidentiality and usage rights |
+| Grant ID/expiry | Usually not secret | **Yes**: must come from trusted authorization service |
 
-### 11.2. Format version khác key version
+### 11.2. Format Version Differs From Key Version
 
-Nên phân biệt:
+Distinguish:
 
-- `formatVersion`: cách serialize package.
-- `dataCipherFormat`: kiểu nonce/tag/AAD.
-- `recipientKeyId`: phiên bản public/private key của B.
-- `wrappingSchemeVersion`: bộ thuật toán/parameter set wrap.
-- `shareGrantRevision`: vòng đời của **quyền chia sẻ**, không phải material version.
+- `formatVersion`: how the package is serialized.
+- `dataCipherFormat`: nonce/tag/AAD layout.
+- `recipientKeyId`: version of B's public/private key.
+- `wrappingSchemeVersion`: wrapping algorithm/parameter suite.
+- `shareGrantRevision`: lifecycle of **sharing permissions**, not key material versions.
 
-Một trường chung `version: 3` dễ gây lỗi khi chỉ một thành phần đổi.
+A single shared `version: 3` field easily causes bugs when only one layer changes.
 
-## 12. Encryption context và AAD khi phân phối cross-tenant
+## 12. Encryption Context and AAD in Cross-Tenant Distribution
 
-**AAD (Additional Authenticated Data)** giúp ràng buộc metadata không bí mật với ciphertext. Trong kiến trúc multi-recipient cần tách **data AAD** khỏi **wrap AAD**:
+**AAD (Additional Authenticated Data)** binds non-secret metadata to ciphertext. In multi-recipient architectures, separate **data AAD** from **wrap AAD**:
 
 ```text
 Data AAD:
@@ -450,48 +450,48 @@ Wrapped DEK context for B:
   recipientKeyId = B-data-v3
 ```
 
-Lý do: muốn thêm recipient C hoặc rotate public key B, ta có thể **rewrap cùng DEK**, không phải thay data ciphertext chỉ vì danh sách recipients đổi. Nếu data AAD chứa **danh sách recipients đang thay đổi**, mỗi cập nhật ACL sẽ khiến data tag cũ không hợp lệ trừ khi mã hóa/tag lại.
+Reason: to add recipient C or rotate B's public key, we can **rewrap the same DEK**, without altering data ciphertext merely because the recipient list changed. If data AAD held a **mutable recipient list**, every ACL update would break the old data tag unless re-encrypted/retagged.
 
-### 12.1. Cách encode canonical
+### 12.1. Canonical Encoding
 
-Không nối `owner + recipient + object` thiếu phân tách vì `"ab"+"c"` và `"a"+"bc"` có thể giống nhau. Dùng serialization canonical hoặc **length-prefix** (ví dụ mỗi field gồm độ dài + bytes UTF-8) và version hóa. Khi đổi Unicode normalization/serialization, phải giữ decoder cũ đủ lâu để đọc gói lịch sử.
+Do not concatenate `owner + recipient + object` without delimiters because `"ab"+"c"` and `"a"+"bc"` match identically. Use canonical serialization or **length prefixes** (e.g., each field encoded as length + UTF-8 bytes) with versioning. When changing Unicode normalization/serialization, retain old decoders long enough to read historical packages.
 
-### 12.2. AAD không thay thế ACL
+### 12.2. AAD Does Not Replace ACLs
 
-Nếu attacker có quyền tạo một ciphertext mới với AAD `tenant=B`, tag vẫn có thể hợp lệ. Vì vậy:
+If an attacker can create a new ciphertext with AAD `tenant=B`, the tag will still validate. Therefore:
 
 1. Authenticate caller.
 2. Authorize object/share grant.
-3. Resolve key reference từ registry đáng tin.
-4. Chỉ sau đó gọi KMS/HSM và AEAD.
+3. Resolve key reference from trusted registry.
+4. Only then invoke KMS/HSM and AEAD.
 
-Một metadata field do client tự khai không trở thành policy chỉ vì nó được gọi là `encryptionContext`.
+A caller-supplied metadata field does not become policy simply because it is named `encryptionContext`.
 
-### 12.3. Key-wrap scheme không hỗ trợ AAD thì sao?
+### 12.3. What If a Key-Wrap Scheme Does Not Support AAD?
 
-Không phải mọi wrap primitive có AAD giống AES-GCM. Có thể:
+Not all wrapping primitives offer AAD like AES-GCM. You can:
 
-- Dùng một **authenticated envelope format/manifest** ràng buộc key ID/recipient/object.
-- Nếu scheme có **label/context** theo chuẩn (ví dụ RSA-OAEP label), sử dụng đúng hợp đồng của scheme.
-- Dùng **HPKE authenticated info/AAD** theo API và suite.
-- Giữ server-side policy mapping và không chấp nhận bản wrap không rõ nguồn.
+- Use an **authenticated envelope format/manifest** binding key ID/recipient/object.
+- If the scheme supports a standard **label/context** (e.g., RSA-OAEP labels), follow the exact scheme contract.
+- Use **HPKE authenticated info/AAD** per API and suite.
+- Maintain server-side policy mapping and reject wraps of unknown origin.
 
-Không tự “thêm AAD” bằng một bước hash không được kiểm tra hoặc tự sửa encrypted blob opaque của provider.
+Never "tack on AAD" via an unchecked hash step or by tampering with opaque provider encrypted blobs.
 
-## 13. Chia sẻ qua API và network: TLS không đủ để chứng minh quyền
+## 13. Sharing Over APIs and Networks: TLS Alone Cannot Prove Authorization
 
-Khi package/wrapped DEK đi qua network:
+When packages/wrapped DEKs cross the network:
 
-- **TLS** bảo vệ đường truyền và xác thực endpoint theo trust được cấu hình.
-- **mTLS** có thể xác thực hai phía ở tầng kết nối; **tenant mapping** vẫn phải được xác minh.
-- **OIDC/JWT/workload identity** có thể đưa claims về issuer/audience/subject/tenant, nhưng không được tin claims không xác minh chữ ký và nguồn issuer.
-- **Resource authorization** kiểm tra share grant và object ngay tại API, không chỉ thông tin “đã đăng nhập”.
-- **KMS/HSM IAM** giới hạn phép Unwrap/Decrypt và key scope sau khi API cho phép.
-- **Audit** kết hợp caller identity, grant ID, key version và kết quả.
+- **TLS** protects transport and authenticates endpoints per configured trust.
+- **mTLS** authenticates both ends at connection level; **tenant mapping** must still be verified.
+- **OIDC/JWT/workload identity** can carry issuer/audience/subject/tenant claims, yet claims must never be trusted without verifying signatures and issuers.
+- **Resource authorization** checks the share grant and object right at the API, not merely "logged in".
+- **KMS/HSM IAM** constrains Unwrap/Decrypt and key scopes after the API allows.
+- **Auditing** combines caller identity, grant ID, key version, and outcome.
 
-### 13.1. Tránh “decrypt by arbitrary key ID”
+### 13.1. Avoid "Decrypt by Arbitrary Key ID"
 
-API phản ví dụ:
+Anti-example API:
 
 ```text
 POST /tenant-share/decrypt
@@ -503,9 +503,9 @@ POST /tenant-share/decrypt
 }
 ```
 
-Nếu backend có IAM quyền giải mã nhiều keys, caller có thể lợi dụng nó như **cross-tenant decryption oracle**. API nên nhận **objectId hoặc grantId đã được kiểm chứng**, tải metadata từ nguồn server kiểm soát và chỉ giải mã đúng object được phép.
+If the backend has IAM permission to decrypt multiple keys, callers can exploit it as a **cross-tenant decryption oracle**. APIs should accept **verified `objectId` or `grantId`**, load metadata from server-controlled sources, and decrypt only authorized objects.
 
-### 13.2. Mẫu API hợp lý hơn
+### 13.2. Better API Pattern
 
 ```text
 POST /shares/{shareGrantId}/accept
@@ -521,52 +521,52 @@ GET /shares/{shareGrantId}/content
   -> return only authorized ciphertext slot or plaintext
 ```
 
-Một grant đã được **accept** không đồng nghĩa vĩnh viễn có quyền tải dữ liệu; cần kiểm tra expiry/revocation và scope mỗi lần truy cập quan trọng.
+An **accepted** grant does not mean permanent download permission; re-verify expiry/revocation and scope on every sensitive access.
 
-## 14. Vòng đời của share grant: phê duyệt trước, wrap sau
+## 14. Share Grant Lifecycle: Approve First, Wrap Later
 
-Trong hệ thống chia sẻ nhiều tenant, việc phát sinh wrapped DEK hoặc KMS grant phải gắn với một **business sharing grant** được phê duyệt.
+In multi-tenant sharing systems, generating a wrapped DEK or KMS grant must tie to an approved **business sharing grant**.
 
-Một state machine minh họa:
+Illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Requested: Owner A đề nghị chia sẻ object
-    Requested --> Approved: Kiểm tra owner/recipient/purpose
-    Requested --> Rejected: Không đạt policy
-    Approved --> Prepared: Xác minh public key/KMS recipient
-    Prepared --> Active: Wrap DEK / tạo scoped grant và verify
-    Active --> Expired: TTL hết hạn
-    Active --> Revoked: Owner/incident revoke
+    [*] --> Requested: Owner A proposes sharing object
+    Requested --> Approved: Verify owner/recipient/purpose
+    Requested --> Rejected: Fails policy
+    Approved --> Prepared: Verify recipient public key/KMS
+    Prepared --> Active: Wrap DEK / create scoped grant and verify
+    Active --> Expired: TTL elapsed
+    Active --> Revoked: Owner/incident revokes
     Active --> Suspended: Anomaly/compromise
-    Suspended --> Revoked: Không được khôi phục
-    Suspended --> Active: Approved reactivation nếu còn an toàn
+    Suspended --> Revoked: Not recoverable
+    Suspended --> Active: Approved reactivation if still safe
     Active --> Migrating: Recipient key rotation / rewrap
     Migrating --> Active: Verified and committed
     Revoked --> [*]
     Expired --> [*]
 ```
 
-**State machine chỉ diễn tả logic nghiệp vụ**; provider KMS có thể có trạng thái grant khác và độ trễ thu hồi. Phải đối soát hai lớp quyền.
+**State machines express business logic only**; KMS providers may have different grant states and revocation lag. Reconcile both permission layers.
 
-### 14.1. Một grant cần tối thiểu những gì?
+### 14.1. Minimum Fields for a Grant
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `grantId` và revision | Identity/idempotency và chống ghi đè |
-| `ownerTenant` | Tenant có thẩm quyền chia sẻ |
-| `recipientTenant` | Tenant nhận đã xác thực |
-| `objectId/objectRevision` | Tập dữ liệu được chia sẻ, tránh cấp quá rộng |
-| `allowedPurpose/actions` | Chỉ view/download/processing theo chính sách |
-| `recipientKeyId/version` | Public key/KMS key recipient đã tin |
-| `notBefore/expiresAt` | Cửa sổ hiệu lực, giới hạn replay |
-| `approver/approvalDigest` | Ai phê duyệt đúng nội dung |
+| `grantId` and revision | Identity/idempotency and overwrite protection |
+| `ownerTenant` | Tenant authorized to share |
+| `recipientTenant` | Authenticated receiving tenant |
+| `objectId/objectRevision` | Exact dataset shared, avoiding oversharing |
+| `allowedPurpose/actions` | View/download/processing strictly per policy |
+| `recipientKeyId/version` | Trusted recipient public key/KMS key |
+| `notBefore/expiresAt` | Validity window, limiting replay |
+| `approver/approvalDigest` | Who approved the exact scope |
 | `status` | Requested, Active, Suspended, Revoked, Expired |
-| `policyVersion` | Chính sách đã áp dụng tại thời điểm chuyển |
+| `policyVersion` | Policy applied at transfer time |
 
-Không nên đưa **raw DEK** hoặc private recipient key vào grant record. Grant metadata cũng có thể chứa thông tin tổ chức nhạy cảm, cần IAM/audit phù hợp.
+Never store **raw DEKs** or recipient private keys in grant records. Grant metadata may also contain sensitive organizational info requiring proper IAM/auditing.
 
-### 14.2. Chuỗi giao dịch phân phối
+### 14.2. Distribution Transaction Sequence
 
 ```mermaid
 sequenceDiagram
@@ -590,158 +590,158 @@ sequenceDiagram
     Note over B: B uses its authorized private key/KMS and validates tags
 ```
 
-### 14.3. Xử lý trạng thái nửa chừng
+### 14.3. Handling Partial States
 
-Giả sử KMS đã tạo wrapped DEK cho B nhưng database ghi grant ACTIVE thất bại. B **không nên được cấp package** chỉ vì tồn tại wrapped bytes tại một object storage path chưa bảo vệ. Cần cơ chế:
+Suppose KMS generated a wrapped DEK for B yet committing the ACTIVE grant to the database failed. B **must not receive the package** merely because wrapped bytes sit at an unprotected object storage path. Require:
 
-- **Prepare → Verify → Commit** có expected grant revision.
-- Artifact pending không public, có TTL và cleanup.
-- **Idempotency key** để retry không tạo grant trùng hoặc cấp quyền cho sai tenant.
-- Nếu KMS grant đã cấp nhưng commit thất bại, phải **revoke/compensate** theo provider.
-- Audit các trạng thái **PENDING/FAILED/INDETERMINATE**, không gộp vào SUCCESS.
+- **Prepare → Verify → Commit** with expected grant revision.
+- Non-public pending artifacts with TTL and cleanup.
+- **Idempotency keys** so retries neither create duplicate grants nor expose keys to the wrong tenant.
+- If a KMS grant was issued yet commit failed, **revoke/compensate** per provider.
+- Audit **PENDING/FAILED/INDETERMINATE** states rather than lumping them into SUCCESS.
 
-### 14.4. Thay đổi scope cần approval mới
+### 14.4. Scope Changes Require Fresh Approval
 
-Một grant “B được đọc document R trong 7 ngày” không tự cho B quyền “đọc mọi document của A trong 90 ngày”. Khi sửa owner, recipient, object set, key scope, purpose hoặc thời hạn, phải đối chiếu với approval version; không cho operator tự kéo dài thời hạn qua sửa database.
+A grant saying "B may read document R for 7 days" never grants B permission to "read all of A's documents for 90 days". When modifying owner, recipient, object set, key scope, purpose, or duration, tie to a new approval version; never let operators extend deadlines via raw database edits.
 
-## 15. Rotation recipient key và version của wrapped DEK
+## 15. Recipient Key Rotation and Wrapped DEK Versions
 
-Tenant B có thể rotate private recipient key từ `B-key-v3` sang `B-key-v4`. Những packages đã wrapped dưới public key v3 thường vẫn yêu cầu **private key v3** nếu chưa rewrap.
+Tenant B may rotate its private recipient key from `B-key-v3` to `B-key-v4`. Packages already wrapped under public key `v3` still require **private key `v3`** unless rewrapped.
 
-### 15.1. Kế hoạch rotation
+### 15.1. Rotation Plan
 
-1. B sinh recipient key v4 bằng nguồn/thiết bị đã phê duyệt, thiết lập đúng key usage và non-exportability khi cần.
-2. B công bố public key v4 qua **registry/PKI tin cậy**, có timestamp và proof-of-possession/verification phù hợp.
-3. A/Share service xác thực v4, pin fingerprint và kiểm tra trust/algorithm.
-4. **New shares** gửi cho B dưới v4.
-5. Với các shares cũ dưới v3, quyết định **giữ v3 legacy decrypt** hay rewrap DEKs sang v4 theo retention/compromise policy.
-6. Rewrap với authorization, transaction/CAS và verification; cập nhật từng slot keyRef thực tế.
-7. Chỉ retire/destroy v3 khi inventory/DR/backup không còn phụ thuộc hoặc retention kết thúc.
+1. B generates recipient key `v4` in an approved source/device, setting proper key usage and non-exportability as needed.
+2. B publishes public key `v4` via a **trusted registry/PKI**, with timestamp and appropriate proof-of-possession/verification.
+3. A/Share service verifies `v4`, pins fingerprint, and checks trust/algorithm.
+4. **New shares** go to B under `v4`.
+5. For older shares under `v3`, decide whether to **retain `v3` for legacy decrypt** or rewrap DEKs to `v4` per retention/compromise policy.
+6. Rewrap with authorization, transactions/CAS, and verification; update each slot's actual `keyRef`.
+7. Retire/destroy `v3` only when inventory/DR/backups have no remaining dependencies or retention ends.
 
-### 15.2. Không đổi metadata suông
+### 15.2. Never Just Rename Metadata
 
-Sai:
+Wrong:
 
 ```text
 recipientKeyId: B-key-v3
 wrappedDEK: RSA-OAEP_encrypt(public-v3, DEK)
 
 UPDATE recipientKeyId = B-key-v4
--- wrappedDEK vẫn là ciphertext cho v3: private-v4 không mở được.
+-- wrappedDEK is still ciphertext for v3: private-v4 cannot open it.
 ```
 
-Đúng là **tạo wrapped DEK mới thực sự cho v4**, sau đó commit `wrappedDEK/keyId/wrapScheme/context` atomically.
+Right: **generate an actual new wrapped DEK for `v4`**, then commit `wrappedDEK/keyId/wrapScheme/context` atomically.
 
-### 15.3. Multiple recipients và DEK version
+### 15.3. Multiple Recipients and DEK Versions
 
-Khi cùng DEK-R được cấp cho B và C:
+When the same `DEK-R` is issued to B and C:
 
-- B rotate private key v3→v4 có thể rewrap **chỉ slot B**.
-- Slot C có thể giữ key C-v1 nếu chưa đến hạn rotation.
-- Data ciphertext vẫn giữ nguyên nếu DEK-R và data AAD ổn định.
-- Nhưng **DEK-R bị lộ** sẽ ảnh hưởng **tất cả** recipient slots, không chỉ B.
+- B rotating private key `v3→v4` can rewrap **only B's slot**.
+- C's slot can keep key `C-v1` until its rotation deadline.
+- Data ciphertext stays unchanged if `DEK-R` and data AAD remain stable.
+- Yet **exposure of `DEK-R`** compromises **all** recipient slots, not only B.
 
-Với key sharing qua KMS grants, quá trình có thể là đổi recipient principal/IAM hoặc key references; khác với public-key wrapping. Đừng áp thuật ngữ “rotate public key” lên một symmetric KMS key không có public key.
+For KMS-grant sharing, rotation may involve updating recipient principals/IAM or key references rather than public-key wrapping. Never apply the term "rotate public key" to a symmetric KMS key that has no public key.
 
-## 16. Revocation và offboarding: rút quyền gì, không thu hồi được gì?
+## 16. Revocation and Offboarding: What Can Be Revoked, and What Cannot?
 
-Đây là phần quan trọng nhất để tránh kỳ vọng sai.
+This is the most critical section for avoiding false expectations.
 
-### 16.1. Ba cấp độ thu hồi
+### 16.1. Three Levels of Revocation
 
-| Biện pháp | Ngăn được gì? | Không bảo đảm gì? |
+| Measure | What does it block? | What does it NOT guarantee? |
 |---|---|---|
-| **Revoke application share grant** | Các lần fetch qua API có kiểm tra grant | B đã tải plaintext hoặc package trước đó |
-| **Revoke KMS operation grant** | Các lời gọi KMS mới qua principal/grant đó theo semantics provider | Raw DEK/plaintext đã rời KMS; các IAM paths khác |
-| **Xóa recipient wrapped-DEK slot** | B không nhận slot mới từ kho do A kiểm soát | B có bản sao slot + private key hoặc DEK đã cache |
-| **Reencrypt object bằng DEK mới** | Giới hạn khả năng mở **phiên bản ciphertext mới** bởi DEK cũ | B đã có plaintext/ciphertext cũ và có thể giữ chúng |
-| **Xóa key material được A quản lý** | Có thể tạo crypto erasure cho dữ liệu còn phụ thuộc, nếu không có copies | Không xóa các bản plaintext/raw keys đã bị export |
+| **Revoke application share grant** | Future fetches via grant-enforcing APIs | Previously downloaded plaintexts or packages at B |
+| **Revoke KMS operation grant** | New KMS calls via that principal/grant per provider semantics | Raw DEKs/plaintexts that already left KMS; other IAM paths |
+| **Delete recipient wrapped-DEK slot** | B cannot retrieve new slots from A-controlled storage | Copies of the slot + private key or cached DEKs B already holds |
+| **Re-encrypt object with new DEK** | Blocks old DEK from opening **new ciphertext versions** | Old plaintexts/ciphertexts B already saved |
+| **Destroy A-managed key material** | Can achieve crypto-erasure for dependent data if no copies remain | Does not delete already-exported plaintexts/raw keys |
 
-### 16.2. Revocation hữu hiệu trong online-access model
+### 16.2. Revocation Is Effective in the Online-Access Model
 
-Với mô hình **server-mediated**, B không sở hữu DEK; A revoke grant và API không trả dữ liệu tiếp. Đây thường là mô hình có **khả năng kiểm soát truy cập tương lai tốt hơn**, dù không thể thu hồi file B đã tải.
+With the **server-mediated** model, B never possesses the DEK; A revokes the grant and the API stops serving data. This generally offers **stronger future access control**, even though it cannot erase files B already downloaded.
 
-Với package **offline** chứa wrapped DEK cho private key B, B có thể giữ package và private key, nên revoke ở server **không chặn B giải mã bản copy đã sở hữu**.
+With **offline** packages containing wrapped DEKs for B's private key, B can hold both package and private key, so server-side revocation **does not stop B from decrypting copies already in hand**.
 
-### 16.3. Offboarding tenant B
+### 16.3. Offboarding Tenant B
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. Dừng cấp share grants mới cho B.
-2. Revoke API tokens, workload IAM roles và KMS grants của B.
-3. Ẩn/gỡ các B-recipient slots khỏi online store.
-4. Xác định những object đang chia sẻ với B và cần **rekey/reencrypt** để bảo vệ các phiên bản tương lai.
-5. Xử lý tenant-scoped caches, snapshots, backups trong **phạm vi A/platform kiểm soát**.
-6. Ghi thông báo và obligations về lưu/xóa dữ liệu của B theo hợp đồng/pháp luật áp dụng.
-7. Audit kiểm tra B không còn gọi API/Unwrap mới; **không khẳng định tất cả bản copy ở B đã bị xóa**.
+1. Halt issuing new share grants to B.
+2. Revoke B's API tokens, workload IAM roles, and KMS grants.
+3. Hide/remove B-recipient slots from online stores.
+4. Identify objects shared with B that need **rekeying/re-encrypting** to protect future versions.
+5. Scrub tenant-scoped caches, snapshots, and backups within **A/platform-controlled scope**.
+6. Send notices and enforce B's data retention/deletion obligations per contract/law.
+7. Audit that B can no longer make API/Unwrap calls; **do not claim all copies at B were erased**.
 
-### 16.4. Crypto-erasure có điều kiện
+### 16.4. Conditional Crypto-Erasure
 
-Nếu **tất cả** các bản sao DEK, wrapped DEK/key material có khả năng mở dữ liệu đã bị hủy theo cơ chế được kiểm soát, ciphertext còn lại có thể trở nên không thể đọc về mặt thực tiễn. Nhưng khi B đã nhận raw DEK hoặc plaintext, hoặc còn backup/escrow chưa hủy, kết luận “đã crypto-shred hoàn toàn” **không có căn cứ**.
+If **all** copies of the DEK, wrapped DEKs, and key material capable of opening data are destroyed via controlled mechanisms, remaining ciphertexts become practically unreadable. However, if B received a raw DEK or plaintext, or unpurged backups/escrow exist, claiming "fully crypto-shredded" **is unfounded**.
 
-## 17. Key compromise và phản ứng khi một tenant bị chiếm
+## 17. Key Compromise and Response When a Tenant Is Compromised
 
-### 17.1. Tenant B bị lộ private key
+### 17.1. Tenant B's Private Key Is Exposed
 
-Nếu private key B-v3 bị lộ, attacker có thể mở những wrapped DEK mà họ đã có hoặc lấy được dành cho B-v3. Quy trình:
+If private key `B-v3` leaks, attackers can open wrapped DEKs destined for `B-v3` that they hold or capture. Workflow:
 
-1. Cô lập workload/credential bị chiếm, thu hồi grant/API access.
-2. Xác định **share packages/objects** dùng recipientKeyId B-v3.
-3. Đánh giá attacker có được wrapped DEK và data ciphertext tương ứng không.
-4. Sinh key pair B-v4 trong ranh giới an toàn, xác thực/công bố qua registry.
-5. **Rewrap** cho B-v4 để phục vụ future access, nhưng không coi rewrap xóa rủi ro v3 đã lộ.
-6. Nếu DEK hoặc plaintext có thể đã lộ, đánh giá **reencrypt bằng DEK mới**, dữ liệu lịch sử và nghĩa vụ thông báo.
-7. Giữ bằng chứng, audit và kiểm tra các trust bindings khác có bị thay thế không.
+1. Isolate compromised workloads/credentials; revoke grants/API access.
+2. Identify **share packages/objects** using `recipientKeyId` `B-v3`.
+3. Assess whether attackers obtained wrapped DEKs and corresponding data ciphertexts.
+4. Generate key pair `B-v4` in a secure boundary; verify/publish via registry.
+5. **Rewrap** for `B-v4` for future access, without assuming rewrap removes `v3` exposure risk.
+6. If DEKs or plaintexts may have leaked, evaluate **re-encrypting with a new DEK**, historical data, and breach notification duties.
+7. Preserve evidence, audit, and check whether other trust bindings were tampered with.
 
-### 17.2. Tenant A bị chiếm service chia sẻ
+### 17.2. Tenant A's Sharing Service Is Compromised
 
-Khi một service có quyền unwrap các DEKs của A bị chiếm:
+When a service permitted to unwrap A's DEKs is compromised:
 
-- Attacker có thể gọi KMS như **decryption oracle** nếu application authorization yếu.
-- Hạn chế principal/IAM, chặn requests, điều tra key use logs, actor và object scope.
-- Không chỉ rotate credential của service rồi kết luận không có leak: **DEKs/plaintext có thể đã bị sao chép**.
-- Kiểm tra integrity của key registry và public-key mappings: attacker có thể thay recipient B thành public key của mình.
+- Attackers can call KMS as a **decryption oracle** if application authorization is weak.
+- Restrict principals/IAM, block requests, and inspect key-use logs, actors, and object scopes.
+- Never just rotate service credentials and assume no leak: **DEKs/plaintexts may have been copied**.
+- Check integrity of key registries and public-key mappings: attackers might swap B's key for their own.
 
-### 17.3. Shared KEK bị compromise
+### 17.3. Shared KEK Compromise
 
-Nếu một KEK dùng chung cho nhiều tenants bị lộ, phạm vi có thể rất lớn. **Rewrap** DEKs sang KEK mới là một bước khôi phục control plane; nếu attacker đã mở DEKs hoặc có ciphertext+wrapped DEKs cũ, cần xét **thay DEK/reencrypt data**, truy vết bản sao và ảnh hưởng liên tenant.
+If a KEK shared across tenants is exposed, the blast radius can be huge. **Rewrapping** DEKs to a new KEK is a control-plane recovery step; if attackers already unwrapped DEKs or hold old ciphertexts+wrapped DEKs, consider **replacing DEKs/re-encrypting data**, tracing copies, and assessing cross-tenant impact.
 
-### 17.4. Chữ ký số giúp gì và không giúp gì?
+### 17.4. What Do Digital Signatures Help—and Not Help—With?
 
-Một **signed manifest** có thể cho B xác thực nguồn package nếu public signing key A được tin, và giúp phát hiện metadata bị sửa. Nhưng:
+A **signed manifest** lets B verify package origin if A's public signing key is trusted, and detects metadata tampering. Yet it:
 
-- Không ngăn attacker **sao chép plaintext** sau khi B đã decrypt.
-- Không tự quyết định **user A đã có quyền chia sẻ**; cần business approval ràng buộc.
-- Không thay TLS/authentication hoặc object authorization.
-- Chữ ký hợp lệ bằng một key chưa được gắn danh tính A đáng tin không chứng minh issuer.
+- Does not stop attackers from **copying plaintext** after B decrypts.
+- Does not establish **user A had permission to share**; requires bound business approval.
+- Does not replace TLS/authentication or object authorization.
+- A valid signature under a key not bound to A's trusted identity proves nothing about the issuer.
 
-## 18. Rotation, rewrap và reencrypt trong môi trường multi-tenant
+## 18. Rotation, Rewrap, and Re-Encrypt in Multi-Tenant Environments
 
-Ba phép thay đổi thường bị nhầm:
+Three transitions often confused:
 
-| Thao tác | Vật liệu DEK | Wrapped DEK/recipient slot | Data ciphertext |
+| Operation | DEK material | Wrapped DEK/recipient slot | Data ciphertext |
 |---|---|---|---|
-| **Rotate recipient private/public key** | Có thể giữ nguyên | Rewrap slot B cho key B-v4 | Có thể giữ |
-| **Rotate KEK của A/B** | Có thể giữ nguyên | Rewrap theo KEK mới | Có thể giữ |
-| **Revoke grant ứng dụng** | Không đổi | Có thể gỡ slot mới khỏi store | Không đổi những bản copy cũ |
-| **Reencrypt per-recipient** | **DEK mới** | Tạo slot/KEK mới | **Ciphertext mới** |
-| **Reencrypt toàn object** | **DEK mới** | Recreate slots cho recipients vẫn được phép | **Ciphertext mới** |
+| **Rotate recipient private/public key** | Can stay unchanged | Rewrap B's slot for `B-v4` | Can stay unchanged |
+| **Rotate A/B's KEK** | Can stay unchanged | Rewrap under new KEK | Can stay unchanged |
+| **Revoke app grant** | Unchanged | Can remove new slot from store | Old copies unchanged |
+| **Re-encrypt per recipient** | **New DEK** | Create new slot/KEK | **New ciphertext** |
+| **Re-encrypt entire object** | **New DEK** | Recreate slots for still-authorized recipients | **New ciphertext** |
 
-### 18.1. Không “rename key version”
+### 18.1. Never "Rename Key Version"
 
-Chuyển alias `currentRecipientKey` từ v3 sang v4 không biến wrapped DEK cũ thành bản mã dành cho v4. Cần thực hiện đúng cryptographic operation và cập nhật metadata atomically.
+Switching alias `currentRecipientKey` from `v3` to `v4` does not turn old wrapped DEKs into ciphertexts for `v4`. Perform the actual cryptographic operation and update metadata atomically.
 
-### 18.2. Data AAD và kế hoạch rotation
+### 18.2. Data AAD and Rotation Planning
 
-Để rewrap recipient slots mà không đổi ciphertext dữ liệu, data AAD không nên phụ thuộc **recipient key version hoặc danh sách chia sẻ thay đổi liên tục**. Các metadata mutable như expiry/grant revision có thể được ràng buộc bằng **authenticated manifest hoặc wrapping context riêng** và được kiểm tra tại thời điểm truy cập.
+To rewrap recipient slots without altering data ciphertext, data AAD must not depend on **recipient key versions or changing recipient lists**. Mutable metadata like expiry/grant revisions can be bound via **authenticated manifests or dedicated wrap context** and verified at access time.
 
-### 18.3. DEK reuse và nonce budget
+### 18.3. DEK Reuse and Nonce Budgets
 
-Nếu một DEK được dùng để AES-GCM mã hóa nhiều revisions, phải quản lý **nonce duy nhất cho mỗi encryption dưới cùng key** và key budget tính trên **tất cả writers/regions**. Việc thêm một recipient slot không phải Encrypt data mới; nhưng việc reencrypt bản cập nhật bằng cùng DEK cần nonce hợp lệ. Nếu xảy ra nonce reuse, **rotate KEK/recipient public key không tự khắc phục** nguy cơ của data ciphertext.
+If one DEK AES-GCM encrypts multiple revisions, enforce **unique nonces per encryption under the same key** and track key budgets across **all writers/regions**. Adding a recipient slot is not a new data encryption; however, re-encrypting an update under the same DEK needs a valid nonce. If nonce reuse occurs, **rotating KEKs or recipient public keys does not fix** the risk to data ciphertexts.
 
-### 18.4. Migration nhiều worker
+### 18.4. Multi-Worker Migrations
 
-Một worker đọc grant revision 12, rewrap cho B-v4; worker khác đã revoke grant ở revision 13. Worker đầu **không được ghi ACTIVE slot v4 đè lên grant đã revoked**. Cần **CAS/transaction** trên grant + recipient key version + object revision, hoặc protocol đảm bảo không có race.
+Worker 1 reads grant revision 12 and rewraps for `B-v4`; Worker 2 revokes the grant at revision 13. Worker 1 **must not overwrite a revoked grant with an ACTIVE `v4` slot**. Enforce **CAS/transactions** over grant + recipient key version + object revision, or a race-free protocol.
 
 ```text
 Read: grant G revision=12, ACTIVE, recipientKey=B-v3
@@ -754,71 +754,71 @@ If conflict:
   if KEY_CHANGED -> validate and retry under new approved plan
 ```
 
-Không coi job chạy thành công là migration hoàn tất khi **không có readback và trạng thái hiệu lực đúng**.
+Never consider a job successful as a finished migration without **readback verification and accurate effective state**.
 
-## 19. Cross-account, multi-region, BYOK và data residency
+## 19. Cross-Account, Multi-Region, BYOK, and Data Residency
 
-Một nền tảng có thể phục vụ tenant A ở khu vực địa lý này và B ở khu vực khác. Khi đó phân phối key còn liên quan tới **nguồn gốc key material, thẩm quyền KMS, khả năng dùng xuyên region và giới hạn di chuyển dữ liệu**.
+A platform may serve tenant A in one geographic region and B in another. Cross-tenant distribution then also involves **key material provenance, KMS authority, cross-region capability, and data-movement limits**.
 
-### 19.1. Cross-account không đồng nghĩa chia sẻ raw material
+### 19.1. Cross-Account Does Not Mean Sharing Raw Material
 
-Hai cloud accounts có thể thiết lập trust/IAM và key resource policies để cho phép principal hợp lệ gọi một số phép toán KMS trên key do A quản lý, **nếu provider hỗ trợ**. Đây không phải tự động export key bytes.
+Two cloud accounts can establish trust/IAM and key resource policies permitting authorized principals to call specific KMS operations on keys managed by A, **if supported by the provider**. This does not automatically export key bytes.
 
-Những câu hỏi thiết kế:
+Design questions:
 
-- B được cấp quyền qua **resource policy/grant, cross-account IAM**, hay qua broker service?
-- Key được bảo vệ bằng **provider-managed material** hay BYOK/imported material?
-- Có hỗ trợ dùng **data key encrypted blob** giữa accounts/regions không?
-- Khi key A bị disable/destroy hoặc account A bị khóa, B có còn decrypt được dữ liệu đã lưu?
-- Tenant A có quyền **thu hồi hiệu lực các lời gọi mới** nhưng không thể thu hồi cache/plaintext đã export ra ngoài như thế nào?
+- Is B granted permissions via **resource policy/grants, cross-account IAM**, or a broker service?
+- Is the key backed by **provider-managed material** or BYOK/imported material?
+- Does the provider support using **data key encrypted blobs** across accounts/regions?
+- If key A is disabled/destroyed or account A is locked, can B still decrypt stored data?
+- How does tenant A have **authority to revoke new calls** yet cannot erase externally exported caches/plaintexts?
 
-### 19.2. Multi-region và key replication
+### 19.2. Multi-Region and Key Replication
 
-Không giả định copy `keyId=foo` sang region B tạo **cùng key material**. Một số KMS cung cấp mô hình multi-region key hoặc replica được hỗ trợ; một số không. Nếu cần B dùng key ở region khác:
+Never assume copying `keyId=foo` to Region B creates **the same key material**. Some KMS platforms offer multi-region keys or supported replicas; others do not. If B needs keys in another region:
 
-1. Chọn mô hình được provider công bố: replica key, recipient-specific wrapping hoặc reencrypt.
-2. Đảm bảo luật/data residency cho phép **ciphertext, wrapped DEK và secret material** lưu/chuyển như kế hoạch.
-3. Giữ mapping **region/account/key version** chính xác, không tự suy ra version từ alias.
-4. Test DR khi region A không khả dụng, kể cả provider/IAM và business grant.
-5. Không tạo bản sao raw KEK ngoài HSM chỉ vì cần thuận tiện liên vùng.
+1. Select a provider-documented model: replica keys, recipient-specific wrapping, or re-encryption.
+2. Confirm laws/data residency allow **ciphertexts, wrapped DEKs, and secret material** to reside/move as planned.
+3. Track **region/account/key version** mappings accurately; never infer versions from aliases.
+4. Test DR when Region A is unavailable, including provider/IAM and business grants.
+5. Never copy raw KEKs outside HSMs merely for cross-region convenience.
 
-### 19.3. BYOK/HYOK và quyền kiểm soát tenant
+### 19.3. BYOK/HYOK and Tenant Control
 
-**BYOK (Bring Your Own Key)** có thể cho tenant nhập/cung cấp key material theo khả năng provider; **HYOK (Hold Your Own Key)** thường nhấn mạnh quyền giữ key bên ngoài nền tảng. Cách diễn giải cụ thể khác nhau theo sản phẩm và hợp đồng; không thể suy ra một mức bảo đảm chỉ từ tên mô hình.
+**BYOK (Bring Your Own Key)** lets tenants import/supply key material per provider capabilities; **HYOK (Hold Your Own Key)** typically emphasizes keeping keys outside the platform. Exact interpretations vary by product and contract; never deduce assurance levels from the model name alone.
 
-Các câu hỏi bắt buộc:
+Mandatory questions:
 
-- Ai có **raw material/backup** và có thể revoke/delete?
-- Ai có quyền gọi **Unwrap/Decrypt/Sign** và có thể lạm dụng dù key non-exportable?
-- Nếu B cần dữ liệu A chia sẻ, key của A hay B phải dùng trong ranh giới nào?
-- A rút key thì ciphertext A/B đã export có thể vẫn tồn tại ra sao?
-- Quy trình rotation/restore/DR có phụ thuộc một HSM bên ngoài do tenant vận hành không?
+- Who holds **raw material/backups** and can revoke/delete?
+- Who can call **Unwrap/Decrypt/Sign** and potentially abuse keys despite non-exportability?
+- When B needs A's shared data, whose key (A's or B's) applies within which boundary?
+- If A withdraws keys, how might exported ciphertexts of A/B persist?
+- Do rotation/restore/DR workflows depend on an external tenant-operated HSM?
 
-### 19.4. Key transport khác data residency
+### 19.4. Key Transport Differs From Data Residency
 
-Một wrapped DEK dù không phải plaintext vẫn là **encrypted key material** và có thể chịu policy/hợp đồng về di chuyển dữ liệu. Không mặc định “đã mã hóa nên có thể chuyển mọi nơi”. Cần phân loại **plaintext, ciphertext, wrapped key, key metadata và trust evidence** theo quy định áp dụng.
+Even though a wrapped DEK is not plaintext, it remains **encrypted key material** subject to data-movement policies/contracts. Never assume "it's encrypted so it can move anywhere". Classify **plaintext, ciphertext, wrapped keys, key metadata, and trust evidence** per applicable rules.
 
-## 20. Inventory, audit và trách nhiệm vận hành
+## 20. Inventory, Auditing, and Operational Responsibilities
 
-Phân phối giữa tenant tạo ra **mối liên kết dài hạn** giữa object, owner, recipients, key versions và grants. Không có inventory, khó biết phải xử lý ai khi key rotate hoặc tenant offboard.
+Cross-tenant distribution creates **long-lived links** among objects, owners, recipients, key versions, and grants. Without an inventory, knowing whom to update during key rotation or tenant offboarding is hard.
 
-### 20.1. Metadata inventory cho một share
+### 20.1. Inventory Metadata for a Share
 
-| Nhóm | Thông tin nên quản lý |
+| Category | Information to manage |
 |---|---|
-| **Đối tượng** | Object ID, owner tenant, immutable object revision, retention |
+| **Object** | Object ID, owner tenant, immutable object revision, retention |
 | **Business grant** | Grant ID, recipient tenant, allowed purpose, start/end, status |
-| **Data crypto** | DEK ID/generation, AEAD format, nonce/key budget nếu DEK tái sử dụng |
+| **Data crypto** | DEK ID/generation, AEAD format, nonce/key budget if DEK reused |
 | **Recipient wrap** | Recipient key ID/version, wrap suite, wrapped DEK digest/reference |
-| **Key provenance** | Public key trust source, material generated/importedAt khi có |
+| **Key provenance** | Public key trust source, material generated/importedAt if available |
 | **Permissions** | KMS principal, grant/resource policy version, effective scope |
 | **Migration** | Current/old slots, rewrap status, idempotency/operation IDs |
-| **Audit** | Request identity, approval, producer/consumer events, correlation ID |
-| **Dependencies** | Backups, offline packages, DR, delayed messages, third-party copies được biết |
+| **Audit** | Request identity, approvals, producer/consumer events, correlation ID |
+| **Dependencies** | Backups, offline packages, DR, delayed messages, known third-party copies |
 
-Không tạo một “inventory” bằng cách lưu tất cả **plaintext DEKs/KEKs/private keys** vào bảng tổng hợp; đó sẽ là nguồn lộ bí mật diện rộng.
+Never build an "inventory" by storing all **plaintext DEKs/KEKs/private keys** in a summary table; that creates a massive secret-exposure target.
 
-### 20.2. Audit event minh họa
+### 20.2. Illustrative Audit Event
 
 ```json
 {
@@ -840,49 +840,49 @@ Không tạo một “inventory” bằng cách lưu tất cả **plaintext DEKs
 }
 ```
 
-Đây là event minh họa; không khẳng định một provider thực dùng các tên trường này. **Không log raw DEK, KEK, private key, plaintext object, bearer tokens hoặc unredacted wrapped-key context nhạy cảm**. Tenant/record IDs trong audit có thể vẫn là metadata cần hạn chế quyền.
+This is an illustrative event; do not claim any real provider uses these exact field names. **Never log raw DEKs, KEKs, private keys, plaintext objects, bearer tokens, or unredacted sensitive wrapped-key context.** Tenant/record IDs in audits may still require access controls.
 
-### 20.3. Những dấu hiệu cần giám sát
+### 20.3. Signals Requiring Monitoring
 
-| Tín hiệu | Cần điều tra |
+| Signal | What to investigate |
 |---|---|
-| Wrapped DEK được tạo cho tenant chưa có grant | Bypass business authorization |
-| Recipient public key/fingerprint đổi ngoài change window | Key substitution, registry compromise |
-| KMS Unwrap/Decrypt tăng đột biến theo service | Decryption oracle hoặc job lỗi |
-| Cross-tenant AccessDenied tăng | IAM drift, tenant mismatch, probing |
-| Gói có recipient key ID retired | Stale cache, sai rollout |
-| Grant revoked nhưng API vẫn phục vụ slot | Cache/replica stale, race hoặc thiếu enforcement |
-| Cùng grant có nhiều versions ACTIVE không giải thích được | Rotation race, duplication |
-| B được cấp quyền trên key bảo vệ mọi objects của A | Overbroad KMS grant |
-| Rewrap jobs thất bại sau key rotation | Key version mismatch, wrong context, lost updates |
-| Tenant offboard nhưng KMS grant còn | IAM orphan và compliance gap |
+| Wrapped DEK generated for tenant lacking a grant | Bypassed business authorization |
+| Recipient public key/fingerprint changed outside change window | Key substitution, registry compromise |
+| Sudden spike in KMS Unwrap/Decrypt by service | Decryption oracle or runaway job |
+| Spike in cross-tenant AccessDenied | IAM drift, tenant mismatch, probing |
+| Package carries a retired recipient key ID | Stale cache, broken rollout |
+| Grant revoked while API still serves slots | Stale cache/replica, race, or missing enforcement |
+| Multiple unexplained ACTIVE versions for same grant | Rotation race, duplication |
+| B granted access to key protecting all of A's objects | Overbroad KMS grant |
+| Rewrap jobs failing after key rotation | Key version mismatch, wrong context, lost updates |
+| Tenant offboarded yet KMS grant remains | IAM orphan and compliance gap |
 
-### 20.4. RACI tối giản
+### 20.4. Minimal RACI
 
-| Hoạt động | Tenant A owner | Tenant B recipient | Platform operator | Security approver |
+| Activity | Tenant A owner | Tenant B recipient | Platform operator | Security approver |
 |---|---|---|---|---|
-| Phê duyệt object được chia sẻ | **A** | C | R triển khai | C theo rủi ro |
-| Công bố recipient public key | C kiểm chứng | **A/R** theo khóa B | R duy trì registry | C |
-| Tạo B-specific wrap/grant | A về business scope | I | **R** theo plan | C/approve khi nhạy cảm |
-| Xác minh decrypt ở B | I | **R** | C | I |
-| Rotation key B | I/đồng bộ | **A/R** | R hỗ trợ migrate | C |
-| Offboarding/revoke | **A** | I | **R** hiệu lực và audit | C |
-| Điều tra compromise liên tenant | C/R | C/R | R containment | **A** theo incident policy |
+| Approve object to share | **A** | C | R executes | C per risk |
+| Publish recipient public key | C verifies | **A/R** for B's key | R maintains registry | C |
+| Create B-specific wrap/grant | A for business scope | I | **R** per plan | C/approve if sensitive |
+| Verify decryption at B | I | **R** | C | I |
+| Rotate B's key | I/sync | **A/R** | R assists migration | C |
+| Offboarding/revoke | **A** | I | **R** enforcement and audit | C |
+| Cross-tenant compromise investigation | C/R | C/R | R containment | **A** per incident policy |
 
-RACI mang tính tham khảo. **Thẩm quyền thực tế phụ thuộc hợp đồng và mô hình quản trị**; không mặc định platform có thể tự cấp quyền chia sẻ dữ liệu thay tenant owner.
+RACI is a reference guide. **Actual authority depends on contracts and governance models**; never assume the platform can unilaterally grant data-sharing rights on a tenant owner's behalf.
 
-## 21. Java 17: minh họa AES-GCM + RSA-OAEP wrapped DEK theo tenant
+## 21. Java 17: Demonstrating AES-GCM + Per-Tenant RSA-OAEP Wrapped DEK
 
-Ví dụ tự chứa dưới đây mô phỏng:
+The self-contained example below simulates:
 
-1. Tenant A có document D và một **DEK ngẫu nhiên**.
-2. Dữ liệu được mã hóa bằng **AES-256-GCM** với data AAD ràng buộc owner/object/revision.
-3. DEK được wrap bằng **RSA-OAEP (SHA-256, MGF1-SHA-256)** riêng cho owner A và tenant B có grant.
-4. Khi B đọc, chương trình kiểm tra **grant/recipient slot**, dùng đúng private key B-v1 và xác minh GCM tag.
-5. Khi B rotate sang B-v2, một service được ủy quyền **rewrap slot B**, không sửa data ciphertext.
-6. Khi grant bị revoke, **các lần đọc qua service bị từ chối**, dù B có thể đã lưu plaintext trước đó.
+1. Tenant A holds document D and a **random DEK**.
+2. Data is encrypted using **AES-256-GCM** with data AAD binding owner/object/revision.
+3. The DEK is wrapped using **RSA-OAEP (SHA-256, MGF1-SHA-256)** separately for owner A and granted tenant B.
+4. When B reads, the program checks the **grant/recipient slot**, uses private key `B-v1`, and verifies the GCM tag.
+5. When B rotates to `B-v2`, an authorized service **rewraps B's slot** without modifying data ciphertext.
+6. When the grant is revoked, **service-mediated reads are denied**, even though B might have previously saved plaintext.
 
-**Giới hạn rất quan trọng:** ví dụ lưu RSA private keys trong bộ nhớ của tiến trình minh họa, không kết nối KMS/HSM, không xác thực user từ IdP, không có persistent ACL/audit hoặc transaction. Trong production, **private keys/KEKs có thể phải nằm trong HSM/KMS**, public keys phải được xác thực từ registry và business approval phải được cưỡng chế bởi service độc lập. Mã này **không phải một giao thức chia sẻ dữ liệu production**.
+**Critical limitations:** the example holds RSA private keys inside the demo process memory, does not connect to KMS/HSM, does not authenticate users via IdP, and lacks persistent ACLs/audits or transactions. In production, **private keys/KEKs may need to reside inside HSM/KMS**, public keys must be verified from registries, and business approvals enforced by independent services. This code **is not a production data-sharing protocol**.
 
 ```java
 import javax.crypto.AEADBadTagException;
@@ -930,8 +930,8 @@ public final class CrossTenantKeyDistributionDemo {
             byte[] ciphertextWithTag,
             Map<String, RecipientSlot> slots) {}
 
-    // Giả lập trust registry. Production phải xác thực public key,
-    // fingerprint, key purpose, version và nguồn xuất bản.
+    // Simulates trust registry. Production must verify public key,
+    // fingerprint, key purpose, version, and publishing provenance.
     static final class TrustedKeyRegistry {
         private final Map<String, TrustedRecipientKey> keys =
                 new HashMap<>();
@@ -958,8 +958,8 @@ public final class CrossTenantKeyDistributionDemo {
         }
     }
 
-    // Giả lập ACL từ database tin cậy. Không nhận tenantId/grant
-    // do client tự khai thành bằng chứng được phê duyệt.
+    // Simulates ACL from trusted database. Never accept client-asserted
+    // tenantId/grant as proof of approval.
     static final class ShareGrants {
         private final Set<String> active = new HashSet<>();
 
@@ -984,7 +984,7 @@ public final class CrossTenantKeyDistributionDemo {
         }
     }
 
-    // Canonical length-prefix giúp các tổ hợp field không nhập nhằng.
+    // Canonical length-prefix makes field combinations unambiguous.
     static byte[] context(String... fields) {
         byte[][] bytes = new byte[fields.length][];
         int size = 0;
@@ -1024,7 +1024,7 @@ public final class CrossTenantKeyDistributionDemo {
     }
 
     static byte[] nonce() {
-        byte[] n = new byte[12]; // AES-GCM nonce 96 bit.
+        byte[] n = new byte[12]; // 96-bit AES-GCM nonce.
         RNG.nextBytes(n);
         return n;
     }
@@ -1047,7 +1047,7 @@ public final class CrossTenantKeyDistributionDemo {
             PrivateKey recipientPrivateKey,
             TrustedKeyRegistry trust,
             ShareGrants grants) throws Exception {
-        // Quyền trên object phải được kiểm tra TRƯỚC giải mã.
+        // Object permissions must be checked BEFORE decryption.
         grants.require(p.ownerTenant(), p.objectId(), tenant);
         RecipientSlot slot = p.slots().get(tenant);
         if (slot == null || !slot.recipientTenant().equals(tenant)) {
@@ -1082,7 +1082,7 @@ public final class CrossTenantKeyDistributionDemo {
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256, RNG);
         SecretKey dek = generator.generateKey();
-        byte[] rawDek = dek.getEncoded(); // Chỉ để demo.
+        byte[] rawDek = dek.getEncoded(); // Demo only.
         try {
             byte[] dataNonce = nonce();
             EncryptedPackage metadata = new EncryptedPackage(
@@ -1145,8 +1145,8 @@ public final class CrossTenantKeyDistributionDemo {
                 old.ownerTenant(), old.objectId(),
                 newRecipientKey.tenant());
 
-        // Fake migration: owner mở DEK qua slot của chính mình.
-        // Production ưu tiên KMS/HSM rewrap không xuất raw DEK.
+        // Fake migration: owner opens DEK via its own slot.
+        // Production prefers KMS/HSM rewrap without exposing raw DEKs.
         byte[] rawDek = unwrapFor(
                 old, old.ownerTenant(),
                 ownerPrivateKey, trust, grants);
@@ -1156,7 +1156,7 @@ public final class CrossTenantKeyDistributionDemo {
             Map<String, RecipientSlot> next =
                     new HashMap<>(old.slots());
             next.put(newRecipientKey.tenant(), updated);
-            // Data ciphertext/nonce vẫn giữ nguyên.
+            // Data ciphertext/nonce remain unchanged.
             return new EncryptedPackage(
                     old.ownerTenant(), old.objectId(),
                     old.objectRevision(), old.dataNonce(),
@@ -1217,7 +1217,7 @@ public final class CrossTenantKeyDistributionDemo {
                 + Arrays.equals(plaintext, bReadV2));
         Arrays.fill(bReadV2, (byte) 0);
 
-        // Chứng minh data AEAD từ chối ciphertext bị thay đổi.
+        // Demonstrate data AEAD rejects modified ciphertext.
         byte[] corrupted = moved.ciphertextWithTag().clone();
         corrupted[0] ^= 0x01;
         EncryptedPackage tampered = new EncryptedPackage(
@@ -1232,7 +1232,7 @@ public final class CrossTenantKeyDistributionDemo {
             System.out.println("AEAD tampering rejected");
         }
 
-        // Thu hồi chặn truy cập mới qua service.
+        // Revocation blocks new service-mediated accesses.
         grants.revoke("tenant-A", "doc-17", "tenant-B");
         try {
             read(moved, "tenant-B", bV2.getPrivate(), trust, grants);
@@ -1252,7 +1252,7 @@ public final class CrossTenantKeyDistributionDemo {
 }
 ```
 
-### 21.1. Kết quả kỳ vọng
+### 21.1. Expected Output
 
 ```text
 B-v1 reads: true
@@ -1264,417 +1264,417 @@ Revoked grant denied
 Owner still reads: true
 ```
 
-Chương trình thể hiện bốn điểm:
+The program demonstrates four points:
 
-- Cùng data ciphertext có thể có **nhiều recipient wraps** khác nhau.
-- Rotation public key B-v1→B-v2 có thể **rewrap slot B** mà không đổi data ciphertext.
-- AEAD tag từ chối ciphertext bị sửa.
-- Khi grant revoked, **service đã kiểm tra grant** sẽ chặn lời gọi mới; bản plaintext B có thể đã lưu trước đó **không bị thu hồi bằng phép toán này**.
+- The same data ciphertext can have **multiple distinct recipient wraps**.
+- Rotating public key `B-v1→B-v2` can **rewrap B's slot** without changing data ciphertext.
+- The AEAD tag rejects modified ciphertext.
+- Once a grant is revoked, **grant-enforcing services** block new calls; plaintext B may have saved earlier **is not revoked by this operation**.
 
-### 21.2. Những giới hạn phải ghi nhớ
+### 21.2. Limitations to Remember
 
-1. **Cả private key owner và private key B đều tồn tại trong cùng JVM demo**, không phải kiến trúc cross-tenant đúng nghĩa. Production cần tách trust boundaries, IAM, KMS/HSM và quyền truy cập.
-2. `TrustedKeyRegistry.register()` chỉ đưa public keys vào map, **không xác minh PKI/certificate/proof-of-possession**, cũng không xử lý key revocation hoặc authentic fingerprint.
-3. `ShareGrants.approve()` là thao tác giả lập, **không xác minh requester có phải owner** và không hỗ trợ TTL/approval signatures/revisions.
-4. `authenticatedTenant` là giả định từ identity layer; sản phẩm thật không được tin tham số do client tự khai.
-5. Không có durable persistence, server authorization cho từng user, audit, quotas, transport security, nonce budget toàn cụm, canonical record serialization hay replay protection.
-6. Mã dùng RSA-OAEP **có OAEP label** làm context ràng buộc recipient/object/version trong demo. Đầu nhận phải dùng **chính xác label bytes** đó; không tự đổi scheme hoặc digest defaults.
-7. Java records chứa `byte[]` **có thể mutable**, cần defensive copies và validation kích thước/format. Thực tế `SecretKey.getEncoded()` và `SecretKeySpec` cũng có thể tạo bản sao raw DEK trong memory; việc xóa một buffer không bảo đảm xóa mọi bản copy.
-8. Rewrap trong demo phải mở DEK bằng owner private key; production nên ưu tiên **server-side KMS/HSM rewrap** hoặc ít nhất xử lý raw DEK trong một migration worker có kiểm soát nếu protocol yêu cầu.
-9. Revocation chỉ nằm trong **in-memory grants**; package offline đã lưu với wrapped DEK + private key tương ứng vẫn có thể được mở ngoài service.
-10. Khi commit rewrap production, cần **atomic update/CAS** của slot và grant revision; code không xử lý race với revoke hoặc data revision thay đổi.
+1. **Both owner's private key and B's private key live in the same demo JVM**, not a true cross-tenant architecture. Production must separate trust boundaries, IAM, KMS/HSM, and access permissions.
+2. `TrustedKeyRegistry.register()` simply puts public keys into a map; it **does not verify PKI/certificates/proof-of-possession**, nor handle key revocation or authentic fingerprints.
+3. `ShareGrants.approve()` is a mock action; it **does not verify whether the requester is the owner** and lacks TTLs/approval signatures/revisions.
+4. `authenticatedTenant` is assumed from the identity layer; real products must never trust client-supplied parameters.
+5. No durable persistence, per-user server authorization, auditing, quotas, transport security, cluster-wide nonce budgets, canonical record serialization, or replay protection.
+6. Code uses RSA-OAEP **with an OAEP label** as context binding recipient/object/version in the demo. The receiving end must supply **those exact label bytes**; never silently switch schemes or digest defaults.
+7. Java records containing `byte[]` **are mutable**, needing defensive copies and size/format validation. In practice `SecretKey.getEncoded()` and `SecretKeySpec` also copy raw DEKs in memory; zeroing one buffer does not guarantee wiping all copies.
+8. Demo rewrap decrypts the DEK using the owner's private key; production should prefer **server-side KMS/HSM rewrap** or at minimum handle raw DEKs inside a controlled migration worker if required by protocol.
+9. Revocation exists only in **in-memory grants**; offline packages saved with wrapped DEK + matching private key can still be opened outside the service.
+10. When committing production rewrap, require **atomic updates/CAS** of slots and grant revisions; this code does not handle races with revocation or changing data revisions.
 
-**Không dùng ví dụ này như một thư viện chia sẻ khóa production.** Mục tiêu là làm rõ luồng AEAD, RSA-OAEP, recipient key identity và giới hạn không thể thu hồi dữ liệu đã lộ.
+**Do not use this example as a production key-sharing library.** Its goal is to clarify AEAD, RSA-OAEP, recipient key identity, and the impossibility of revoking already-exposed data.
 
-## 22. Ma trận kiểm thử cross-tenant key distribution
+## 22. Cross-Tenant Key Distribution Test Matrix
 
-Kiểm thử thành công là cần nhưng **negative tests** mới phát hiện nhiều lỗi isolation. Bài kiểm thử cần chạy với **identities, keys và IAM thực của môi trường test**, không chỉ unit test một hàm mã hóa.
+Positive tests are necessary, yet **negative tests** catch most isolation bugs. Tests must run with **real test-environment identities, keys, and IAM**, not solely unit tests on an encryption function.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Tenant A đã approve B đọc object R | B được nhận đúng slot hoặc service-mediated access |
-| Tenant C không có grant nhưng gửi `recipientTenant=B` | **Từ chối trước Unwrap/Decrypt** |
-| B tự thay `objectId` trong package | Context/AAD/manifest/ACL từ chối |
-| B dùng private key B-v2 để unwrap slot dành cho B-v1 | Thất bại đúng chuẩn crypto |
-| Attacker thay trusted B public key bằng key của mình | Registry/trust workflow từ chối hoặc phát hiện thay fingerprint |
-| B rotate key v1→v2 và rewrap slot | Cùng data ciphertext vẫn mở được theo scheme |
-| B bị revoke grant trên online API | Không tải/unwrap thêm qua service |
-| B đã lưu package và raw DEK trước revoke | **Không được khẳng định bị thu hồi mật mã** |
-| KMS role B có quyền quá rộng ngoài sharing API | Negative IAM test phát hiện bypass |
-| A share R nhưng service xuất wrapped DEK cho toàn bộ document set | Từ chối sai object scope |
-| Wrapped DEK slot có `recipientKeyId` bị sửa | OAEP label/context/manifest hoặc resolver từ chối |
-| Data ciphertext/nonce/tag bị sửa | AEAD authentication error; không trả plaintext |
-| Grant expiry khi download đang retry | Server thực hiện policy check theo thời điểm và trạng thái được định nghĩa |
-| Owner A revoke song song worker rewrap | CAS/transaction tránh tái kích hoạt slot |
-| Two-person approval bị một actor tự tạo hai tài khoản | Identity/SoD validation từ chối |
-| Rewrap job crash sau KMS success, trước DB commit | Pending artifact không tự được publish, retry idempotent |
-| Cross-region DR không có recipient private key hoặc KEK | Fail an toàn, báo dependency thiếu |
-| Key bị compromise nhưng operator đổi alias để rollback | Từ chối theo incident policy |
-| Backup phục hồi grant đã REVOKED thành ACTIVE | Reconciliation phát hiện và không cấp quyền |
-| Một tenant lạm dụng nhiều requests Unwrap | Audit, throttling/rate limits/abuse detection |
+| Tenant A approved B to read object R | B receives right slot or service-mediated access |
+| Unapproved tenant C sends `recipientTenant=B` | **Denied before Unwrap/Decrypt** |
+| B alters `objectId` in package | Rejected by context/AAD/manifest/ACL |
+| B uses private key `B-v2` to unwrap slot made for `B-v1` | Fails cryptographically as expected |
+| Attacker replaces trusted B public key with theirs | Registry/trust workflow rejects or detects fingerprint change |
+| B rotates key `v1→v2` and rewraps slot | Same data ciphertext still opens per scheme |
+| B's grant revoked on online API | Cannot download/unwrap further via service |
+| B saved package and raw DEK before revocation | **Must not claim cryptographic revocation** |
+| B's KMS role has overly broad permissions outside sharing API | Negative IAM test catches bypass |
+| A shares R yet service exports wrapped DEK for entire document set | Rejects wrong object scope |
+| Wrapped DEK slot has modified `recipientKeyId` | Rejected by OAEP label/context/manifest or resolver |
+| Data ciphertext/nonce/tag modified | AEAD authentication error; no plaintext returned |
+| Grant expires while download retries | Server checks policy against current time and defined state |
+| Owner A revokes concurrently with rewrap worker | CAS/transaction prevents re-activating slot |
+| Two-person approval spoofed by one actor creating two accounts | Identity/SoD validation rejects |
+| Rewrap job crashes after KMS success, before DB commit | Pending artifact not auto-published; retry idempotent |
+| Cross-region DR lacks recipient private key or KEK | Fails safely, alerts missing dependency |
+| Key compromised yet operator flips alias to roll back | Rejected per incident policy |
+| Backup restores REVOKED grant back to ACTIVE | Reconciliation detects and withholds access |
+| One tenant floods Unwrap requests | Auditing, throttling/rate limits/abuse detection |
 
-### 22.1. Interoperability fixtures
+### 22.1. Interoperability Fixtures
 
-Giữ các encrypted **test packages** từ nhiều suite/format/key versions để test sau upgrade SDK/HSM. Tránh lưu production private keys hoặc plaintext nhạy cảm trong repository. Với private key thuộc HSM, fixtures cần sử dụng **đúng key objects của môi trường test** hoặc một test harness được tách biệt.
+Keep encrypted **test packages** across suites/formats/key versions to test after SDK/HSM upgrades. Avoid storing production private keys or sensitive plaintexts in repositories. For HSM-resident private keys, fixtures should use **dedicated test-environment key objects** or an isolated test harness.
 
-### 22.2. Không chỉ test “B decrypt được”
+### 22.2. Do Not Test Only "B Can Decrypt"
 
-Một bản thiết kế có thể mã hóa rất đúng nhưng cho tất cả tenant cùng có quyền đọc KEK. Do đó cần **effective-permission tests**, không chỉ xác nhận tag AES-GCM hợp lệ:
+A design might encrypt properly yet give every tenant read permissions on the KEK. Therefore run **effective-permission tests**, not merely checking valid AES-GCM tags:
 
-- Tenant C **không** truy cập được grant/slot của B.
-- B **không** gọi KMS Unwrap cho toàn bộ KEK-A nếu chỉ được cấp object R.
-- Admin service thiếu approval **không** tạo share G hợp lệ.
-- Job rotation không thể tự xuất private key/KEK.
-- Người quản trị audit không cần quyền đọc DEK/plaintext để xác minh bằng chứng.
+- Tenant C **cannot** access B's grants/slots.
+- B **cannot** call KMS Unwrap across all of KEK-A if granted only object R.
+- Admin services lacking approvals **cannot** create valid share G.
+- Rotation jobs cannot export private keys/KEKs.
+- Audit administrators need no DEK/plaintext read rights to verify evidence.
 
-## 23. Case study A: SaaS chia sẻ báo cáo giữa hai công ty
+## 23. Case Study A: SaaS Report Sharing Between Two Companies
 
-Nền tảng quản lý chuỗi cung ứng có tenant **Manufacturer A** và tenant **Distributor B**. A muốn B đọc một báo cáo `shipping-report-77` trong 14 ngày, còn các chứng từ lương/giá vốn khác của A phải giữ riêng.
+A supply-chain platform has tenant **Manufacturer A** and tenant **Distributor B**. A wants B to read report `shipping-report-77` for 14 days, while A's other payroll/cost records remain private.
 
-### 23.1. Thiết kế ban đầu nguy hiểm
+### 23.1. Dangerous Initial Design
 
-Đội phát triển định làm:
+The dev team considers:
 
 ```text
-Tạo một KEK-A bảo vệ tất cả tài liệu tenant A.
-Cấp KMS Decrypt trên KEK-A cho service-account của B.
-Gửi B danh sách object IDs được xem qua API.
+Create one KEK-A protecting all tenant A documents.
+Grant KMS Decrypt on KEK-A to B's service account.
+Send B the list of permitted object IDs via API.
 ```
 
-Nếu B có được wrapped DEKs của những object ngoài danh sách do log, backup hoặc API lỗi, quyền Decrypt rộng trên KEK-A có thể cho phép mở chúng. Danh sách object ở ứng dụng **không tự cưỡng chế KMS grant** khi B có đường gọi KMS trực tiếp.
+If B obtains wrapped DEKs for unlisted objects due to logs, backups, or API bugs, broad Decrypt access on KEK-A allows opening them. An application-layer object list **cannot enforce KMS grants** if B can call KMS directly.
 
-### 23.2. Thiết kế cải thiện
+### 23.2. Improved Design
 
-Chọn **server-mediated** cho tính năng xem online hoặc **per-recipient wrapped DEK** nếu B cần package offline:
+Pick **server-mediated** for online viewing or **per-recipient wrapped DEK** if B needs offline packages:
 
-1. User A có quyền `ShareReport` tạo request grant cho đúng report R.
-2. Nền tảng xác thực B và lấy **public recipient key B-v3** đã được phê duyệt.
-3. Service kiểm tra data owner, purpose, expiry và issuer trước khi Unwrap DEK-R.
-4. Tạo **recipient slot B-v3** hoặc phục vụ dữ liệu online theo ACL; không export KEK-A.
-5. Lưu grant ID, object revision, B key version và audit.
-6. Khi hết 14 ngày, chặn API tải mới; nếu đã cho B package offline, thông báo đúng giới hạn thu hồi.
+1. User A with `ShareReport` permission creates a grant request for exact report R.
+2. Platform authenticates B and retrieves approved **public recipient key `B-v3`**.
+3. Service verifies data owner, purpose, expiry, and issuer before Unwrapping `DEK-R`.
+4. Creates **recipient slot `B-v3`** or serves data online per ACL; never exports `KEK-A`.
+5. Records grant ID, object revision, B key version, and audits.
+6. After 14 days, blocks new API downloads; if B received offline packages, discloses exact revocation limits.
 
-### 23.3. Sự cố khi B rotate khóa
+### 23.3. Incident When B Rotates Keys
 
-Ngày thứ 7, B chuyển public recipient key v3→v4. Một consumer còn cache v3, dẫn tới wrapped DEK mới ghi `keyId=v4` nhưng thực tế encrypt dưới v3. B không unwrap được.
+On day 7, B rotates public recipient key `v3→v4`. One consumer holds a stale `v3` cache, producing a new wrapped DEK labeled `keyId=v4` yet encrypted under `v3`. B cannot unwrap it.
 
-Cách khắc phục: **pin đúng public key reference** trong mỗi operation; dùng key ID/fingerprint **thực tế đã dùng**; rewrap slot khi cần với transaction và readback. Không đổi metadata sang v3/v4 tùy ý để che lỗi.
+Fix: **pin the exact public key reference** inside each operation; record the **actual key ID/fingerprint used**; rewrap slots transactionally with readback. Never fudge metadata `v3/v4` to mask errors.
 
-### 23.4. Lý do audit cần hai chiều
+### 23.4. Why Audits Need Both Sides
 
-Nền tảng cần biết **A đã cho phép chia sẻ** và **B đã nhận/truy cập**; nhưng một download event chỉ chứng minh package được tải, không chắc B đã decrypt/đọc. Nếu cần receipt hoặc non-repudiation phù hợp, phải xây một protocol xác nhận riêng; không suy diễn từ KMS Decrypt event.
+The platform must know **A authorized sharing** and **B received/accessed**; yet a download event only proves the package was downloaded, not necessarily decrypted/read by B. If formal receipts or non-repudiation are required, build a dedicated confirmation protocol rather than inferring from KMS Decrypt events.
 
-## 24. Case study B: tenant B rời nền tảng khi đã có dữ liệu offline
+## 24. Case Study B: Tenant B Leaves the Platform After Receiving Offline Data
 
-Tenant B đã nhận hàng nghìn documents từ A qua encrypted packages, mỗi package có một wrapped DEK cho private key B. Khi hợp đồng kết thúc, A yêu cầu “thu hồi mọi khả năng đọc dữ liệu ngay”.
+Tenant B received thousands of documents from A via encrypted packages, each carrying a wrapped DEK for B's private key. When the contract ends, A demands "revoke all ability to read the data immediately".
 
-### 24.1. Những điều nền tảng thực sự có thể làm
+### 24.1. What the Platform Can Actually Do
 
-- Revoke share grants và KMS/IAM access để B không tải packages mới.
-- Ngừng phát hành wrapped DEKs cho public key B.
-- Xóa B slots trong **kho online được nền tảng kiểm soát** theo retention.
-- Rotate keys/re-encrypt **các versions mới của dữ liệu A**, không cấp B quyền nữa.
-- Hạn chế caches, snapshots và DR trong phạm vi có quyền quản lý.
-- Audit các requests sau thời điểm offboarding.
+- Revoke share grants and KMS/IAM access so B cannot download new packages.
+- Stop issuing wrapped DEKs for B's public key.
+- Delete B slots in **platform-controlled online storage** per retention.
+- Rotate keys/re-encrypt **new versions of A's data**, granting B no access.
+- Restrict caches, snapshots, and DR within managed control.
+- Audit requests after offboarding.
 
-### 24.2. Những điều không thể khẳng định
+### 24.2. What Cannot Be Claimed
 
-- Không chứng minh được mọi package B đã tải đều biến mất.
-- Không thể dùng API revoke để xóa plaintext B đã copy.
-- Nếu B còn private key và wrapped DEKs đã lưu, B có thể tiếp tục mở **các ciphertext cũ** phù hợp.
-- Việc xóa public key B trong registry không phá private key B.
+- Cannot prove every package B already downloaded disappeared.
+- Cannot use an API revocation to delete plaintexts B copied.
+- If B retains its private key and saved wrapped DEKs, B can continue opening matching **old ciphertexts**.
+- Deleting B's public key in the registry does not destroy B's private key.
 
-### 24.3. Thiết kế theo yêu cầu thu hồi
+### 24.3. Designing to Revocation Requirements
 
-Nếu hợp đồng đòi **có thể chặn việc truy cập mới sau thời hạn**, nên ưu tiên **online service-mediated access** với ACL kiểm tra mỗi lần, thay vì phát package offline chứa khả năng Decrypt dài hạn.
+If contracts require **blocking new access after a deadline**, prefer **online service-mediated access** with per-request ACL enforcement rather than handing out offline packages containing long-lived Decrypt capability.
 
-Nếu cần offline access, phải **trình bày trước các giới hạn** và kết hợp thỏa thuận lưu/xóa dữ liệu, watermarking/audit hoặc trusted hardware khi thực sự phù hợp; không mô tả một biện pháp quản trị như bảo đảm crypto tuyệt đối.
+If offline access is needed, **disclose limitations upfront** and combine data retention/deletion agreements, watermarking/auditing, or trusted hardware where genuinely suitable; never describe an administrative control as an absolute cryptographic guarantee.
 
-### 24.4. Key separation giúp giảm blast radius
+### 24.4. Key Separation Reduces Blast Radius
 
-Nếu A dùng **DEK riêng cho mỗi object/recipient copy**, B compromise có thể chỉ ảnh hưởng bản copy B; với cùng DEK chia cho nhiều recipients, leak DEK-R ảnh hưởng mọi bản ciphertext dùng DEK-R. Đổi lại, reencrypt per recipient tốn storage/compute. Chọn theo mức nhạy cảm và nhu cầu revocation/isolation.
+If A uses **dedicated DEKs per object/recipient copy**, a compromise at B affects only B's copy; with one DEK shared across recipients, leaking `DEK-R` compromises every ciphertext under `DEK-R`. Conversely, per-recipient re-encryption costs storage/compute. Choose based on sensitivity and revocation/isolation requirements.
 
-## 25. Runbook phân phối khóa giữa tenant
+## 25. Cross-Tenant Key Distribution Runbook
 
-Quy trình dưới đây là mô hình tham khảo cho **owner A → recipient B**, phải điều chỉnh theo provider và threat model.
+The workflow below is a reference model for **owner A → recipient B**, to be adapted to providers and threat models.
 
-### Phase A — Tiếp nhận và phê duyệt
+### Phase A — Intake and Approval
 
-1. Authenticate actor A, xác nhận actor có quyền chia sẻ **object R**.
-2. Xác định **recipient tenant B** bằng trusted identity, không lấy tự do từ client.
-3. Xác nhận purpose, access scope, thời hạn, legal/data residency constraints.
-4. Tạo grant ID/version, approval evidence và policy snapshot.
-5. Chọn pattern: broker access, scoped KMS operation, per-recipient wrap hoặc reencrypt.
-6. Xác định điều kiện dừng và phương án xử lý partial failure.
+1. Authenticate actor A; confirm actor holds authority to share **object R**.
+2. Identify **recipient tenant B** via trusted identity, never raw client inputs.
+3. Confirm purpose, access scope, expiration, and legal/data residency constraints.
+4. Create grant ID/version, approval evidence, and policy snapshot.
+5. Choose pattern: broker access, scoped KMS operation, per-recipient wrap, or re-encrypt.
+6. Define halt conditions and partial-failure handling.
 
-### Phase B — Trust và key readiness
+### Phase B — Trust and Key Readiness
 
-7. Xác minh **recipient public key/KMS key** bằng registry/PKI đáng tin, đúng algorithm/key usage.
-8. Pin immutable recipient key ID/version và fingerprint; kiểm tra key đang hợp lệ cho new shares.
-9. Kiểm tra **source DEK/KEK** và object encryption metadata theo registry của A.
-10. Kiểm tra effective IAM, data authorization, KMS grants/encryption context và audit readiness.
-11. Nếu dùng KEM/HPKE, kiểm tra protocol/suite và sender authentication requirements.
+7. Verify **recipient public key/KMS key** via trusted registry/PKI with matching algorithm/key usage.
+8. Pin immutable recipient key ID/version and fingerprint; verify key is valid for new shares.
+9. Verify **source DEK/KEK** and object encryption metadata against A's registry.
+10. Verify effective IAM, data authorization, KMS grants/encryption context, and audit readiness.
+11. If using KEM/HPKE, verify protocol/suite and sender authentication requirements.
 
-### Phase C — Thực thi có kiểm soát
+### Phase C — Controlled Execution
 
-12. Chỉ Unwrap/Decrypt DEK-R **sau khi** object/grant authorization PASS.
-13. Tạo recipient-specific wrapped DEK hoặc scoped KMS grant đúng policy.
-14. Bảo đảm data AEAD/nonce/tag và wrap context được version hóa đúng.
-15. Lưu grant/recipient slot bằng transaction/CAS, tránh race với revoke/rotation.
-16. Không đưa raw KEK/private key vào package, log hoặc audit.
-17. Public package chỉ sau khi metadata, recipient identity và grant state đã VERIFIED/ACTIVE.
+12. Unwrap/Decrypt `DEK-R` **only after** object/grant authorization PASSES.
+13. Create recipient-specific wrapped DEK or scoped KMS grant per policy.
+14. Ensure data AEAD/nonce/tag and wrap context are properly versioned.
+15. Persist grant/recipient slot via transaction/CAS, avoiding races with revoke/rotation.
+16. Keep raw KEKs/private keys out of packages, logs, and audits.
+17. Publish package only after metadata, recipient identity, and grant state are VERIFIED/ACTIVE.
 
-### Phase D — Readback và bàn giao
+### Phase D — Readback and Handoff
 
-18. Kiểm tra recipient key ID/algorithm, grant status, object revision và ciphertext metadata.
-19. Test Decrypt bằng **test data** hoặc end-to-end controlled read với principal B đúng quyền.
-20. Test **tenant C không thể đọc**, grant hết hạn bị từ chối, keyRef sai không được fallback.
-21. Ghi audit/correlation ID, thông báo recipient qua kênh đã xác thực.
-22. Cập nhật key inventory, owner/recipient dependencies và rotation obligations.
+18. Verify recipient key ID/algorithm, grant status, object revision, and ciphertext metadata.
+19. Test Decrypt using **test data** or controlled end-to-end read with authorized principal B.
+20. Test **tenant C cannot read**, expired grants are rejected, and bad `keyRef` triggers no fallback.
+21. Record audit/correlation IDs; notify recipient over an authenticated channel.
+22. Update key inventory, owner/recipient dependencies, and rotation obligations.
 
-### Phase E — Rotation/thu hồi
+### Phase E — Rotation/Revocation
 
-23. Khi recipient key rotate, xác thực public key mới và thực hiện rewrap theo scope.
-24. Khi grant expired/revoked, dừng cấp slot/Decrypt mới và rút các IAM paths liên quan.
-25. Nếu một key bị compromise, đánh giá DEK/data đã có khả năng bị lộ để quyết định reencrypt.
-26. Khi offboarding, kiểm tra snapshots, pending artifacts, queues và DR trong phạm vi kiểm soát.
-27. Báo cáo rõ **những bản copy offline không thể thu hồi bằng crypto**, không đánh dấu success sai.
+23. When recipient keys rotate, verify new public key and rewrap per scope.
+24. When grants expire/revoke, stop issuing new slots/Decrypts and pull related IAM paths.
+25. If a key is compromised, assess potentially exposed DEKs/data to decide on re-encryption.
+26. On offboarding, inspect snapshots, pending artifacts, queues, and DR within controlled scope.
+27. Explicitly report **offline copies that cannot be cryptographically revoked**, never falsely marking complete success.
 
-### 25.1. Điều kiện hoàn thành
+### 25.1. Completion Criteria
 
-Một share operation chỉ đạt **COMPLETED** khi:
+A share operation reaches **COMPLETED** only when:
 
-- Grant có owner/recipient/object/purpose/expiry được phê duyệt và còn hiệu lực.
-- Recipient key từ **trust source đúng**, đã pin version.
-- Package/wrapped DEK hoặc KMS grant khớp chính xác scope.
-- Truy cập của B thành công khi hợp lệ và C bị từ chối.
-- Không có raw KEK/private key bị phát tán.
-- Audit có request/approval/key IDs và trạng thái cuối; không log secret.
-- Không còn pending artifacts/grants có quyền mở rộng ngoài ý định.
+- Grant has approved, unexpired owner/recipient/object/purpose.
+- Recipient key comes from the **right trust source** with pinned version.
+- Package/wrapped DEK or KMS grant matches exact scope.
+- Valid access by B succeeds and C is denied.
+- No raw KEK/private key was leaked.
+- Audits contain request/approval/key IDs and final status, without secrets.
+- No pending artifacts/grants remain with unintended broader rights.
 
-### 25.2. Điều kiện dừng
+### 25.2. Stop Conditions
 
-**STOP / BLOCK** nếu public key của B không xác thực được, owner A chưa duyệt, object ownership không rõ, key usage sai, KMS IAM quá rộng, context/metadata mâu thuẫn, key bị compromise, grant expired hoặc không thể đảm bảo atomic transition. Không tự mở quyền wildcard chỉ để vượt AccessDenied.
+**STOP / BLOCK** if B's public key cannot be verified, owner A has not approved, object ownership is unclear, key usage is wrong, KMS IAM is overly broad, context/metadata conflict, key is compromised, grant expired, or atomic transition cannot be assured. Never open wildcard permissions just to get past `AccessDenied`.
 
-## 26. Anti-pattern: phân phối khóa giữa tenant sai cách
+## 26. Anti-Patterns: Improper Cross-Tenant Key Distribution
 
-| Anti-pattern | Nguy cơ | Cách làm đúng |
+| Anti-pattern | Risk | Right approach |
 |---|---|---|
-| Gửi raw KEK-A cho B để B đọc một report | B có thể mở nhiều wrapped DEKs khác của A | Scoped operation hoặc per-object wrapped DEK |
-| Đặt chung AES key cho tất cả tenants | Một leak ảnh hưởng diện rộng | Key separation theo tenant/domain hoặc kiểm soát blast radius rõ |
-| Tin `tenantId` trong request body | Tenant impersonation | Xác thực identity và server-side tenant mapping |
-| Cấp KMS Decrypt trên shared KEK nhưng chỉ bảo vệ object bằng frontend | B có thể bypass API và unwrap khác | Object authorization ở backend và quyền KMS hẹp |
-| Lấy recipient public key từ input của caller | Attacker thay key, nhận DEK | Authenticated registry/PKI và pin fingerprint |
-| Chỉ dùng HTTPS rồi kết luận B được quyền đọc | TLS không tự biết data ACL | Grant/owner approval và IAM/object policy |
-| Mã hóa DEK bằng public key B nhưng không kiểm tra mục đích key | Sai scheme/trust hoặc key type | Key usage/suite allowlist và registry |
-| Dùng Ed25519 key như KEM recipient key | Sai mục đích thuật toán | Dùng key đúng RSA-OAEP/HPKE/KEM scheme |
-| Không ràng buộc object/recipient vào context | Dễ nhầm slot/metadata giữa documents | Canonical AAD/wrap label/manifest và ACL |
-| Dùng một trường `version` cho grant, recipient key và cipher format | Rotation/migration nhầm | Tách từng version và immutable refs |
-| Chỉ sửa `recipientKeyId` khi rotate | Wrapped DEK vẫn được tạo dưới key cũ | Rewrap thật và cập nhật atomically |
-| Cho B quyền đọc slot của C vì cùng object | Cross-tenant metadata/ability leak | Recipient-specific authorization và policy |
-| Ký manifest bằng private key tự khai rồi coi là A | Public key không có identity trust | Verify bằng trusted A signing key |
-| Coi KEM Encaps tự xác thực sender | Ai có recipient public key cũng có thể encapsulate | Authenticated protocol/signature/identity |
-| Tự viết KEM bằng hash và chuỗi byte ghép tùy ý | Khó chứng minh bảo mật, dễ lỗi encoding | Dùng chuẩn/thư viện đã được đánh giá |
-| Ghi raw DEK vào audit để đối chiếu giữa tenants | Lộ dữ liệu và khóa | Log metadata/key references, request IDs |
-| Grant revoked nhưng public package vẫn có thể được tải qua URL cũ | Cache/CDN/object ACL bypass | Authorization trên mọi đường truy cập, TTL và revoke |
-| Xóa slot B rồi tuyên bố B không còn khả năng đọc | B có thể đã copy DEK/plaintext | Mô tả đúng giới hạn, rekey future data, contractual controls |
-| Rotation private key B rồi hủy B-v1 ngay | Packages cũ không unwrap được | Legacy retention/rewrap + verify trước destroy |
-| Rewrap slot nhưng data AAD phụ thuộc recipients list | AEAD tag cũ không hợp lệ | Tách data AAD ổn định khỏi wrap-specific context |
-| Grant expiry lưu trong JSON nhưng không server-check | B vẫn tải sau expiry | Enforcement ở API/authorization service |
-| Revoke song song rewrap không có CAS | Slot cũ tái được ACTIVE | Transaction/expected grant revision |
-| Chia sẻ xuyên region bằng cách copy tên key ID | Material không nhất thiết giống | Provider-supported replication hoặc rewrap/re-encrypt |
-| BYOK được hiểu là tenant luôn toàn quyền | Có thể provider/admin vẫn có access hoặc khả năng phục hồi | Kiểm tra custody, grants, backups và API thực |
-| Không kiểm kê offline packages khi offboarding | Không nắm tồn đọng/vòng đời | Inventory, retention và giới hạn custody |
-| Chỉ test B decrypt được | Tenant C có thể cũng mở được | Negative tests IAM, ACL, tampering, unauthorized key refs |
-| Khi lỗi AccessDenied cấp wildcard rights | Phá tenant isolation | Sửa chính xác principal/action/key/tenant |
-| Xem key material non-exportable là đủ | Sign/Decrypt oracle vẫn có thể bị lạm dụng | Authorization & audit trước phép toán |
+| Sending raw KEK-A to B so B can read one report | B can open many other wrapped DEKs of A | Scoped operations or per-object wrapped DEKs |
+| Using one shared AES key across all tenants | One leak impacts everywhere | Per-tenant/per-domain key separation or explicit blast-radius controls |
+| Trusting `tenantId` in request body | Tenant impersonation | Authenticate identity and server-side tenant mapping |
+| Granting KMS Decrypt on shared KEK while guarding objects only in frontend | B can bypass API and unwrap others | Backend object authorization and narrow KMS permissions |
+| Taking recipient public key from caller input | Attacker swaps key, receives DEK | Authenticated registry/PKI and pinned fingerprints |
+| Using HTTPS alone and assuming B may read | TLS knows nothing about data ACLs | Grant/owner approval and IAM/object policies |
+| Encrypting DEK with B's public key without checking key usage | Wrong scheme/trust or key type | Key usage/suite allowlists and registry |
+| Using Ed25519 key as a KEM recipient key | Algorithm purpose mismatch | Use keys matching RSA-OAEP/HPKE/KEM schemes |
+| Not binding object/recipient in context | Easy to swap slots/metadata across docs | Canonical AAD/wrap labels/manifests and ACLs |
+| Sharing one `version` field for grant, recipient key, and cipher format | Rotation/migration confusion | Separate versions and immutable refs |
+| Updating only `recipientKeyId` on rotation | Wrapped DEK remains encrypted under old key | Perform real rewrap and update atomically |
+| Letting B read C's slot on the same object | Cross-tenant metadata/capability leak | Recipient-specific authorization and policy |
+| Signing manifest with self-asserted private key claiming to be A | Public key lacks identity trust | Verify with trusted signing key of A |
+| Assuming KEM Encaps authenticates sender | Anyone knowing recipient public key can encapsulate | Authenticated protocol/signature/identity |
+| Writing custom KEM from hashes and arbitrary byte concatenation | Hard to prove security, encoding bugs | Use vetted standards/libraries |
+| Logging raw DEKs in audits to reconcile across tenants | Leaks data and keys | Log metadata/key references and request IDs |
+| Grant revoked while public package stays downloadable via old URL | Cache/CDN/object ACL bypass | Authorization on every access path, TTLs, and revocation |
+| Deleting B's slot and claiming B can no longer read | B may have copied DEK/plaintext | State exact limits, rekey future data, contractual controls |
+| Rotating B's private key and deleting `B-v1` immediately | Old packages cannot unwrap | Legacy retention/rewrap + verify before destroy |
+| Rewrapping slots when data AAD depends on recipient list | Old AEAD tags break | Separate stable data AAD from wrap-specific context |
+| Storing grant expiry in JSON without server-side checks | B continues downloading past expiry | Enforce at API/authorization service |
+| Revoking concurrently with rewrap without CAS | Old slot gets re-activated | Transactions/expected grant revisions |
+| Sharing cross-region by copying key ID names | Material is not guaranteed identical | Provider-supported replication or rewrap/re-encrypt |
+| Assuming BYOK means tenant always has total control | Provider/admin may still retain access or recovery | Verify custody, grants, backups, and real APIs |
+| Not inventorying offline packages on offboarding | Unclear lingering exposure/lifecycle | Inventory, retention, and custody bounds |
+| Testing only that B can decrypt | Tenant C might decrypt too | Negative tests for IAM, ACLs, tampering, unauthorized key refs |
+| Granting wildcard rights to fix AccessDenied | Breaks tenant isolation | Fix exact principal/action/key/tenant |
+| Assuming non-exportable key material is enough | Sign/Decrypt oracles can still be abused | Authorization & auditing before operations |
 
-## 27. Checklist triển khai phân phối khóa nhiều tenant
+## 27. Multi-Tenant Key Distribution Implementation Checklist
 
-**A. Danh tính và quyền dữ liệu**
+**A. Identity and Data Permissions**
 
-- [ ] Tenant A/B được xác thực từ **nguồn danh tính tin cậy**, không từ chuỗi tự khai.
-- [ ] Actor A có quyền **chia sẻ object cụ thể**, khác quyền chỉ đọc.
-- [ ] Grant có owner, recipient, object/revision, purpose, TTL và version rõ.
-- [ ] Đã kiểm tra data residency, hợp đồng, yêu cầu retention và rủi ro chia sẻ offline.
-- [ ] Có cơ chế revoke/offboarding, đồng thời mô tả chính xác giới hạn **không thu hồi bản copy đã trao**.
-- [ ] Mọi đường fetch/download đều kiểm tra grant/authorization, kể cả cache/CDN/object storage.
+- [ ] Tenant A/B authenticated from **trusted identity sources**, never self-asserted strings.
+- [ ] Actor A holds permission to **share specific objects**, distinct from read-only permission.
+- [ ] Grants specify owner, recipient, object/revision, purpose, TTL, and version.
+- [ ] Checked data residency, contracts, retention rules, and offline sharing risks.
+- [ ] Revocation/offboarding workflow exists, accurately documenting **inability to revoke already-delivered copies**.
+- [ ] Every fetch/download path checks grants/authorization, including caches/CDNs/object storage.
 
-**B. Key isolation và mô hình phân phối**
+**B. Key Isolation and Distribution Model**
 
-- [ ] Đã chọn server-mediated, scoped KMS grant, per-recipient wrap hoặc per-recipient reencrypt đúng threat model.
-- [ ] Không phân phối raw KEK/root private key nếu chỉ cần quyền đọc một object.
-- [ ] Key references, public key fingerprints và recipient versions lấy từ registry đã xác thực.
-- [ ] KMS grant/IAM giới hạn **principal, operation, key resource, context** theo provider.
-- [ ] Không cho một service role có quyền decrypt mọi tenant mà thiếu independent authorization.
-- [ ] Có phân biệt **DEK generation/version** với **recipient wrapping key version** và **grant revision**.
+- [ ] Selected server-mediated, scoped KMS grant, per-recipient wrap, or per-recipient re-encrypt matching threat model.
+- [ ] Never distribute raw KEKs/root private keys when only object read permission is needed.
+- [ ] Key references, public key fingerprints, and recipient versions come from an authenticated registry.
+- [ ] KMS grants/IAM restrict **principal, operation, key resource, and context** per provider.
+- [ ] No service role can decrypt across all tenants lacking independent authorization.
+- [ ] Distinguished **DEK generation/version** from **recipient wrapping key version** and **grant revision**.
 
-**C. Mật mã và format**
+**C. Cryptography and Format**
 
-- [ ] DEK được sinh bằng CSPRNG/KMS; không dùng seed từ thời gian, PID hoặc `Random`.
-- [ ] Data dùng AEAD phù hợp, quản lý nonce duy nhất theo scheme và tag đầy đủ.
-- [ ] RSA-OAEP/HPKE/KEM dùng đúng suite/key purpose; không tự trộn primitive.
-- [ ] Data AAD ràng buộc owner/object/revision; wrap context ràng buộc recipient/keyId.
-- [ ] Encoding context là **canonical/versioned**, không nối chuỗi nhập nhằng.
-- [ ] Gói có schema version, data cipher info, recipient slot và grant reference riêng.
-- [ ] Nếu cần sender authenticity, có **chữ ký hoặc authenticated protocol** với trusted sender public key.
-- [ ] Không log raw DEK, KEK, private key hoặc plaintext.
+- [ ] DEKs generated via CSPRNG/KMS; never seeded from time, PID, or `Random`.
+- [ ] Data uses proper AEAD, enforcing unique nonces per scheme and full tags.
+- [ ] RSA-OAEP/HPKE/KEM use exact suites/key purposes; never mix primitives arbitrarily.
+- [ ] Data AAD binds owner/object/revision; wrap context binds recipient/keyId.
+- [ ] Context encoding is **canonical/versioned**, without ambiguous concatenation.
+- [ ] Packages have separate schema version, data cipher info, recipient slot, and grant reference.
+- [ ] Where sender authenticity is required, includes **signature or authenticated protocol** with trusted sender public key.
+- [ ] Never log raw DEKs, KEKs, private keys, or plaintexts.
 
-**D. Vận hành và lifecycle**
+**D. Operations and Lifecycle**
 
-- [ ] Recipient key rotation có kế hoạch rewrap hoặc giữ legacy private key theo retention.
-- [ ] Rewrap slot và grant/key refs được cập nhật atomically/CAS.
-- [ ] Các trạng thái PENDING/ACTIVE/REVOKED/EXPIRED được cưỡng chế, không chỉ hiển thị.
-- [ ] KMS grant revoke và application grant revoke được đối soát effective access.
-- [ ] Có key inventory và dependency graph cả live/backup/offline/DR.
-- [ ] Cross-region/BYOK/HYOK đã được kiểm tra provider semantics và custody.
-- [ ] Khi key bị compromise có kế hoạch đánh giá DEK/plaintext đã bị lộ và reencrypt khi cần.
-- [ ] Destroy private/key material chỉ sau khi xác minh dependencies và phê duyệt.
+- [ ] Recipient key rotation has rewrap plans or legacy private key retention per retention policy.
+- [ ] Slot rewraps and grant/key refs update atomically/CAS.
+- [ ] PENDING/ACTIVE/REVOKED/EXPIRED states are enforced, not merely displayed.
+- [ ] KMS grant revocation and application grant revocation are reconciled for effective access.
+- [ ] Maintained key inventory and dependency graphs across live/backup/offline/DR.
+- [ ] Cross-region/BYOK/HYOK verified for provider semantics and custody.
+- [ ] When keys are compromised, plans exist to evaluate exposed DEKs/plaintexts and re-encrypt as needed.
+- [ ] Private/key material destroyed only after verifying dependencies and approvals.
 
-**E. Kiểm thử và kiểm toán**
+**E. Testing and Auditing**
 
-- [ ] B có grant mở được đúng object; C không grant bị từ chối trước KMS.
-- [ ] Tamper owner/recipient/keyId/nonce/ciphertext/tag bị phát hiện.
-- [ ] Wrong recipient private key không unwrap được.
-- [ ] Rewrap B-v1→B-v2 thành công, data ciphertext giữ nguyên khi thiết kế cho phép.
-- [ ] Revoke trong lúc rewrap không tạo lại ACTIVE grant.
-- [ ] Audit ghi actor, owner, recipient, grant, key version, action, result, không ghi secret.
-- [ ] DR/restore test có encrypted fixtures từ nhiều key versions và policies.
-- [ ] Có alarm về grant orphan, key ID mismatch, IAM drift và unusual KMS decrypt traffic.
+- [ ] Authorized B opens the right object; unauthorized C is denied before KMS.
+- [ ] Tampering with owner/recipient/keyId/nonce/ciphertext/tag is detected.
+- [ ] Wrong recipient private key cannot unwrap.
+- [ ] Rewrap `B-v1→B-v2` succeeds with data ciphertext unchanged when permitted by design.
+- [ ] Concurrent revocation during rewrap does not recreate ACTIVE grants.
+- [ ] Audits log actor, owner, recipient, grant, key version, action, result without secrets.
+- [ ] DR/restore tests include encrypted fixtures across multiple key versions and policies.
+- [ ] Alerts configured for orphaned grants, key ID mismatches, IAM drift, and unusual KMS decrypt traffic.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. “Key distribution giữa tenant” có bắt buộc gửi raw key từ A sang B không?**  
-Không. Có thể dùng **server-mediated access, scoped KMS operations, wrapped DEK cho recipient hoặc reencrypt riêng** mà không trao raw KEK/private key.
+**1. Does "cross-tenant key distribution" require sending raw keys from A to B?**  
+No. You can use **server-mediated access, scoped KMS operations, per-recipient wrapped DEKs, or dedicated re-encryption** without handing over raw KEKs/private keys.
 
-**2. Tenant B được cấp quyền đọc một báo cáo. Có nên cấp B quyền Decrypt trên KEK-A bảo vệ toàn bộ A không?**  
-Không mặc định. Grant cấp key rộng có thể cho B mở những DEK không thuộc báo cáo nếu B có ciphertext phù hợp. Nên kiểm soát **object scope** và chọn wrapping/grant có phạm vi.
+**2. Tenant B is granted permission to read one report. Should B receive Decrypt permission on KEK-A protecting all of A?**  
+Not by default. Broad key-level grants can let B open DEKs outside the report if B obtains matching ciphertexts. Enforce **object scope** and pick scoped wrapping/grants.
 
-**3. Public key của B không bí mật thì tại sao phải xác thực?**  
-Vì attacker có thể tráo public key của mình rồi khiến A wrap DEK cho attacker. **Tính xác thực public key** quyết định bên thực sự nhận khả năng decrypt.
+**3. B's public key is not secret, so why must it be authenticated?**  
+Because an attacker can swap in their own public key and trick A into wrapping the DEK for the attacker. **Public key authenticity** dictates who actually receives decryption capability.
 
-**4. DEK, KEK và recipient public key khác nhau thế nào?**  
-DEK mã hóa dữ liệu; KEK bảo vệ DEK theo một mô hình đối xứng; recipient public key có thể được dùng để wrap/encapsulate bí mật cho recipient có private key tương ứng.
+**4. How do DEKs, KEKs, and recipient public keys differ?**  
+DEKs encrypt data; KEKs protect DEKs in a symmetric model; recipient public keys can wrap/encapsulate secrets for recipients holding the corresponding private key.
 
-**5. Cùng một data ciphertext có thể được chia sẻ với B và C không?**  
-Có. Có thể tạo **hai recipient-specific wrapped DEK slots của cùng DEK**. Mỗi slot dùng key/context riêng, nhưng nếu raw DEK chung bị lộ thì ciphertext dùng DEK đó đều bị ảnh hưởng.
+**5. Can the same data ciphertext be shared with B and C?**  
+Yes. Create **two recipient-specific wrapped DEK slots for the same DEK**. Each slot uses separate keys/context, yet if the shared raw DEK leaks, all ciphertexts under that DEK are impacted.
 
-**6. Rewrap slot B sau khi B đổi public key có buộc reencrypt data ciphertext không?**  
-Không nhất thiết. Nếu raw DEK và data AAD không đổi, có thể tạo wrapped DEK mới dưới B-v4, giữ data ciphertext/nonce/tag cũ.
+**6. Does rewrapping B's slot after B changes public keys force re-encrypting the data ciphertext?**  
+Not necessarily. If the raw DEK and data AAD stay unchanged, a new wrapped DEK can be created under `B-v4` while keeping the old data ciphertext/nonce/tag.
 
-**7. Tại sao data AAD không nên chứa danh sách recipients dễ thay đổi nếu muốn hỗ trợ rewrap?**  
-Vì thêm/xóa recipient làm AAD khác, authentication tag data cũ không còn hợp lệ. Có thể tách **data AAD ổn định** khỏi wrap/grant metadata.
+**7. Why should data AAD avoid a mutable recipient list if rewrapping is desired?**  
+Because adding/removing recipients alters AAD, invalidating old data authentication tags. Separate **stable data AAD** from wrap/grant metadata.
 
-**8. Ký share manifest có giúp ngăn B sao chép plaintext không?**  
-Không. Chữ ký giúp xác thực nguồn/tính toàn vẹn nếu public signing key A đáng tin, nhưng **không kiểm soát được hành vi lưu bản sao plaintext** sau Decrypt.
+**8. Does signing a share manifest prevent B from copying plaintext?**  
+No. Signatures authenticate provenance/integrity if A's public signing key is trusted, **but cannot stop saving plaintext copies** post-decryption.
 
-**9. KEM Encaps có tự chứng minh sender là tenant A không?**  
-Không. Base KEM cho phép bất kỳ ai biết public key recipient encapsulate. Cần sender authentication bổ sung theo protocol.
+**9. Does KEM Encaps prove the sender is tenant A?**  
+No. Base KEM allows anyone knowing the recipient's public key to encapsulate. Additional sender authentication per protocol is needed.
 
-**10. Hết hạn grant trong database có làm wrapped DEK offline ngừng giải mã được không?**  
-Không, nếu B còn package và private key phù hợp; grant TTL chỉ có hiệu lực nơi có **server-side enforcement**.
+**10. Does expiring a grant in the database stop an offline wrapped DEK from decrypting?**  
+No, if B holds the package and matching private key; grant TTLs only take effect where **server-side enforcement** exists.
 
-**11. Revoke KMS grant có xóa được DEK mà B đã lưu không?**  
-Không. Thu hồi ngăn các lời gọi mới qua grant đó theo semantics provider, không thu hồi bytes đã export/copy.
+**11. Does revoking a KMS grant delete DEKs B already saved?**  
+No. Revocation blocks future calls via that grant per provider semantics, never pulling back exported/copied bytes.
 
-**12. Khi B-v1 private key lộ, tạo B-v2 và rewrap có giải quyết hoàn toàn dữ liệu cũ không?**  
-Không. Attacker có thể có wrapped DEK/ciphertext cũ dành cho v1. Phải đánh giá **khả năng DEK/data bị lộ**, reencrypt khi cần và xử lý trust/incident.
+**12. When B-v1's private key leaks, do generating B-v2 and rewrapping completely secure historical data?**  
+No. Attackers may hold old wrapped DEKs/ciphertexts destined for `v1`. Assess **potential DEK/data exposure**, re-encrypt when needed, and handle trust/incidents.
 
-**13. Nếu B không có quyền trên object R nhưng server role được gọi KMS Decrypt, có thể gây lỗi gì?**  
-**Confused deputy/decryption oracle**: service mở ciphertext ngoài quyền B. Phải kiểm tra object authorization trước KMS.
+**13. If B lacks permission on object R yet a server role can call KMS Decrypt, what bug can arise?**  
+**Confused deputy/decryption oracle**: the service opens ciphertexts beyond B's permissions. Verify object authorization before KMS.
 
-**14. Vì sao tenantId từ request chưa đủ để chọn recipient?**  
-Client có thể tự khai tenant khác. Cần danh tính đã xác thực và mapping server-side; tenantId chỉ là field không tự mang thẩm quyền.
+**14. Why is `tenantId` from a request insufficient to select the recipient?**  
+Clients can spoof another tenant. Use authenticated identities and server-side mappings; `tenantId` alone carries no authority.
 
-**15. Cross-account KMS grant có phải tính năng cú pháp giống nhau giữa mọi cloud provider không?**  
-Không. IAM, key resource policy, ciphertext format và cross-region semantics khác nhau; phải kiểm tra API/documentation/provider test cho môi trường cụ thể.
+**15. Are cross-account KMS grants identical in syntax across all cloud providers?**  
+No. IAM, key resource policies, ciphertext formats, and cross-region semantics differ; check exact APIs/documentation/provider tests for your environment.
 
-**16. Một private key non-exportable có ngăn hoàn toàn lạm dụng Decrypt không?**  
-Không. Principal có quyền dùng HSM/KMS API vẫn có thể tạo **decryption oracle** nếu quyền/authorization quá rộng.
+**16. Does a non-exportable private key completely block Decrypt abuse?**  
+No. A principal permitted to call HSM/KMS APIs can still create a **decryption oracle** if permissions/authorization are too broad.
 
-**17. Sửa `recipientKeyId` từ v3 thành v4 có chuyển được wrapped DEK sang v4 không?**  
-Không. Cần **cryptographic rewrap** dưới public key/KEK mới và cập nhật slot atomically.
+**17. Does changing `recipientKeyId` from `v3` to `v4` migrate the wrapped DEK to `v4`?**  
+No. Perform an actual **cryptographic rewrap** under the new public key/KEK and update the slot atomically.
 
-**18. Nếu grant bị revoke đồng thời worker đang rewrap, làm sao tránh cấp lại?**  
-Dùng **expected grant revision/CAS/transaction**, kiểm tra grant vẫn ACTIVE tại commit; xung đột thì bỏ kết quả pending hoặc điều phối lại.
+**18. If a grant is revoked while a worker is rewrapping, how do we prevent re-granting?**  
+Use **expected grant revision/CAS/transactions**, verifying the grant remains ACTIVE at commit; on conflict, discard pending results or reconcile.
 
-**19. Bản copy offline làm thay đổi lời hứa revocation như thế nào?**  
-Server có thể ngừng cấp package mới nhưng **không xóa plaintext/raw DEK/package** mà recipient đã tải và lưu.
+**19. How do offline copies alter revocation promises?**  
+The server can stop issuing new packages, yet **cannot delete plaintexts/raw DEKs/packages** already downloaded and stored by the recipient.
 
-**20. Có thể áp dụng key riêng cho mỗi tenant để giảm blast radius không?**  
-Có; đó là một lựa chọn tốt khi cần isolation mạnh, nhưng tăng keys, quota, chi phí và complexity. Cần threat model và quyền/KMS capacity phù hợp.
+**20. Can dedicated keys per tenant be used to reduce blast radius?**  
+Yes; it is a strong choice when strict isolation is needed, though it increases key counts, quotas, cost, and complexity. Match to threat model and IAM/KMS capacity.
 
-**21. Khi B và C chia sẻ cùng DEK-R, B bị lộ DEK-R có ảnh hưởng C không?**  
-Có thể. Bị lộ raw DEK-R làm nguy hiểm **mọi ciphertext mã hóa dưới DEK-R**, không chỉ slot B.
+**21. When B and C share `DEK-R`, does B leaking `DEK-R` affect C?**  
+Potentially yes. Exposure of raw `DEK-R` endangers **all ciphertexts encrypted under `DEK-R`**, not only B's slot.
 
-**22. Tại sao không chỉ dựa vào key name hay alias để xác định phiên bản dùng wrap?**  
-Alias có thể thay đổi. Phải lưu **immutable key reference/version** thực sự được dùng và bảo vệ mapping trust.
+**22. Why not rely solely on key names or aliases to identify the wrapping version?**  
+Aliases can shift. Persist the **immutable key reference/version** actually used and protect mapping trust.
 
-**23. Khi restore ở region khác, copy key ID có đủ để mở ciphertext không?**  
-Không. Phải có **khả năng sử dụng đúng material** theo cơ chế provider, đúng quyền/context, hoặc thực hiện rewrap/reencrypt đã chuẩn bị.
+**23. When restoring in another region, is copying the key ID enough to open ciphertexts?**  
+No. You need **access to use the matching key material** per provider mechanism, right permissions/context, or pre-prepared rewrap/re-encryption.
 
-**24. Data residency áp dụng thế nào khi chỉ gửi wrapped DEK?**  
-Wrapped DEK vẫn là encrypted key material có thể chịu ràng buộc về vị trí/custody; cần đánh giá hợp đồng/quy định, không mặc định ciphertext được phép chuyển mọi nơi.
+**24. How does data residency apply when sending only wrapped DEKs?**  
+Wrapped DEKs remain encrypted key material potentially subject to residency/custody rules; assess contracts/regulations rather than assuming ciphertext can move everywhere.
 
-**25. Khi raw KEK của A bị lộ, chỉ rewrap DEK sang KEK mới đã đủ chưa?**  
-Không chắc. Attacker có thể đã mở DEK từ bản wrap cũ. Cần đánh giá dữ liệu bị ảnh hưởng và có thể **thay DEK/reencrypt**.
+**25. When A's raw KEK leaks, is rewrapping DEKs under a new KEK enough?**  
+Not guaranteed. Attackers may already have unwrapped DEKs from old wraps. Assess affected data and consider **replacing DEKs/re-encrypting**.
 
-**26. Vì sao cần phân biệt grant revision với recipient key version?**  
-Grant revision đại diện quyền chia sẻ, recipient key version đại diện vật liệu khóa. Một cái thay không đồng nghĩa cái kia thay; gộp dễ gây race và chọn sai key.
+**26. Why distinguish grant revision from recipient key version?**  
+Grant revision tracks sharing permissions; recipient key version tracks key material. Changing one does not change the other; conflating them causes races and wrong-key errors.
 
-**27. Có nên log raw DEK để chứng minh đã phát cho B?**  
-Không. Log key material biến audit thành nguồn rò rỉ. Dùng grant ID, owner/recipient, key ID/version, operation ID, result và bằng chứng kiểm chứng.
+**27. Should raw DEKs be logged to prove delivery to B?**  
+No. Logging key material turns audits into leak vectors. Use grant IDs, owner/recipient, key IDs/versions, operation IDs, outcomes, and verifiable evidence.
 
-**28. Làm sao biết một share đã phân phối thành công?**  
-Grant/policy đã được phê duyệt, recipient key đúng, slot hoặc KMS grant được tạo và readback, B được phép truy cập, C bị từ chối, audit đầy đủ; không chỉ HTTP 200 từ một bước.
+**28. How do you know a share distributed successfully?**  
+Grant/policy approved, recipient key verified, slot or KMS grant created and read back, B succeeds, C is denied, and complete audits exist; not merely one step returning HTTP 200.
 
-**29. Nếu B đã tải file và sau đó A revoke, B có chắc không đọc được nữa không?**  
-Không. Với offline package B có thể đã có key/DEK và ciphertext. Hệ thống chỉ có thể kiểm soát **đường truy cập vẫn thuộc quyền mình**, không thể thu hồi các bản plaintext B đã lưu.
+**29. If B downloaded a file and A later revokes, is it guaranteed B can no longer read it?**  
+No. With offline packages, B may hold both key/DEK and ciphertext. Systems can control only **access paths still under their authority**, never revoking plaintexts B already saved.
 
-**30. Nguyên tắc quan trọng nhất của cross-tenant key distribution là gì?**  
-**Không trao một quyền mật mã rộng hơn object và mục đích đã phê duyệt**, luôn xác thực recipient key, giữ isolation giữa tenants và không nhầm **thu hồi quyền truy cập mới** với việc thu hồi dữ liệu đã rời ranh giới tin cậy.
+**30. What is the single most important principle of cross-tenant key distribution?**  
+**Never grant cryptographic capabilities broader than the approved object and purpose**, always verify recipient keys, maintain tenant isolation, and never confuse **revoking new access** with erasing data that already crossed the trust boundary.
 
-## 29. Bảng thuật ngữ
+## 29. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Tenant** | Miền khách hàng/tổ chức có dữ liệu, quyền và chính sách riêng |
-| **Owner/recipient tenant** | Bên sở hữu dữ liệu / bên được nhận quyền truy cập |
-| **Data owner** | Chủ thể có thẩm quyền quyết định chia sẻ object |
-| **Workload identity** | Danh tính của service/process được nền tảng xác thực |
-| **Share grant** | Quyền chia sẻ có object/recipient/purpose/expiry/state |
-| **DEK** | Data Encryption Key mã hóa dữ liệu |
-| **KEK** | Key Encryption Key bảo vệ DEK |
-| **Wrapped DEK** | DEK được mã hóa/bảo vệ bởi KEK hoặc recipient public key |
-| **Recipient slot** | Bản wrapped DEK và metadata cho một recipient |
-| **KMS/HSM** | Dịch vụ/thiết bị bảo vệ và thực hiện phép toán khóa |
-| **Key handle/reference** | Định danh key; không phải raw secret material |
-| **Non-exportable** | Không cho xuất raw key theo giới hạn API/thiết kế; vẫn có thể bị lạm dụng operations |
-| **Public-key trust** | Bằng chứng khóa công khai thật sự thuộc identity được nhận diện |
-| **RSA-OAEP** | Cơ chế mã hóa bất đối xứng phù hợp đóng gói bí mật ngắn dưới RSA |
-| **KEM/HPKE** | Cơ chế đóng gói/thiết lập bí mật và mô hình mã hóa hybrid theo protocol |
-| **AEAD/AES-GCM** | Mã hóa xác thực; nonce, tag và AAD cần đúng scheme |
-| **AAD/encryption context** | Metadata được xác thực gắn ciphertext/DEK với context |
-| **Domain separation** | Phân biệt ngữ cảnh sử dụng khóa và dữ liệu mật mã |
-| **Rewrap** | Tạo bản wrap mới của cùng DEK dưới key recipient/KEK mới |
-| **Reencrypt** | Mã hóa lại dữ liệu, thường với DEK/nonce/tag mới |
-| **Key rotation** | Thay version/active key theo cryptoperiod và policy |
-| **Revocation** | Thu hồi quyền sử dụng trong đường kiểm soát tương ứng |
-| **Offboarding** | Chấm dứt quan hệ, grants, roles và quyền mới của một tenant |
-| **Confused deputy** | Service quyền mạnh bị lợi dụng làm việc ngoài quyền caller |
-| **Decryption oracle** | Dịch vụ bị lợi dụng để mở ciphertext trái phép |
-| **CAS** | Compare-and-swap, ghi có điều kiện tránh đè version/race |
-| **Data residency** | Yêu cầu giới hạn vị trí/cách lưu hoặc xử lý dữ liệu/khóa |
-| **BYOK/HYOK** | Mô hình tenant đưa hoặc giữ quyền kiểm soát key theo sản phẩm |
-| **Crypto-erasure** | Làm dữ liệu không còn giải mã được bằng hủy key material, với các giả định đầy đủ về copies |
-| **Audit trail** | Bằng chứng ai làm gì, với object/key/grant nào, khi nào và kết quả |
+| **Tenant** | Customer/organizational domain with separate data, permissions, and policies |
+| **Owner/recipient tenant** | Party owning data / party granted access |
+| **Data owner** | Principal with authority to decide object sharing |
+| **Workload identity** | Platform-authenticated identity of a service/process |
+| **Share grant** | Sharing permission with object/recipient/purpose/expiry/state |
+| **DEK** | Data Encryption Key encrypting data |
+| **KEK** | Key Encryption Key protecting DEKs |
+| **Wrapped DEK** | DEK encrypted/protected by a KEK or recipient public key |
+| **Recipient slot** | Wrapped DEK and metadata for a specific recipient |
+| **KMS/HSM** | Service/device protecting keys and executing key operations |
+| **Key handle/reference** | Key identifier; not raw secret material |
+| **Non-exportable** | Raw key export disallowed by API/design; operations can still be abused |
+| **Public-key trust** | Proof a public key genuinely belongs to the identified entity |
+| **RSA-OAEP** | Asymmetric encryption mechanism suited to wrapping short secrets under RSA |
+| **KEM/HPKE** | Secret encapsulation/establishment mechanism and hybrid encryption model per protocol |
+| **AEAD/AES-GCM** | Authenticated encryption; nonces, tags, and AAD must match scheme |
+| **AAD/encryption context** | Authenticated metadata binding ciphertext/DEK to context |
+| **Domain separation** | Isolating usage contexts of keys and cryptographic data |
+| **Rewrap** | Producing a new wrap of the same DEK under a new recipient key/KEK |
+| **Re-encrypt** | Re-encrypting data, typically with a fresh DEK/nonce/tag |
+| **Key rotation** | Switching active key versions per cryptoperiod and policy |
+| **Revocation** | Revoking usage permissions within corresponding control paths |
+| **Offboarding** | Terminating a tenant's relationship, grants, roles, and new access |
+| **Confused deputy** | Privileged service tricked into acting outside the caller's permissions |
+| **Decryption oracle** | Service abused to decrypt ciphertexts without authorization |
+| **CAS** | Compare-and-swap, conditional writes preventing version overwrites/races |
+| **Data residency** | Rules restricting where/how data/keys are stored or processed |
+| **BYOK/HYOK** | Models where tenants supply or retain key control per product |
+| **Crypto-erasure** | Rendering data undecryptable by destroying key material, subject to copy assumptions |
+| **Audit trail** | Evidence of who did what, on which object/key/grant, when, and with what outcome |
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Key distribution giữa tenant không nên được hiểu là gửi raw KEK/private key giữa các tổ chức.** Nhu cầu thực chất là cho **đúng tenant B** khả năng đọc **đúng object R của tenant A**, trong **đúng thời hạn và mục đích**, với quyền tối thiểu. Điều này có thể được thực hiện qua service-mediated access, scoped KMS operations, wrapped DEK riêng cho recipient hoặc reencrypt dữ liệu với key riêng.
+**Cross-tenant key distribution must not be interpreted as sending raw KEKs/private keys between organizations.** The real goal is giving **the right tenant B** the ability to read **the right object R of tenant A**, within **the right timeframe and purpose**, with least privilege. This can be achieved via server-mediated access, scoped KMS operations, recipient-specific wrapped DEKs, or re-encrypting data with dedicated keys.
 
-Một giao thức an toàn bắt đầu bằng **authenticated tenant identities và owner approval**, tiếp theo là **trusted recipient public key/KMS key version**, lựa chọn wrap/encryption scheme đúng, **canonical metadata/AAD**, quyền hạn IAM/KMS và audit. Với envelope encryption, dữ liệu có thể mã hóa bằng DEK rồi tạo các **recipient-specific wrapped DEK slots** để chia sẻ mà không xuất KEK gốc. Khi rotate recipient key, phải **rewrap thật và commit atomically**, không chỉ sửa tên key ID.
+A secure protocol begins with **authenticated tenant identities and owner approval**, followed by **trusted recipient public keys/KMS key versions**, choosing the right wrapping/encryption scheme, **canonical metadata/AAD**, IAM/KMS permissions, and auditing. With envelope encryption, data can be encrypted with a DEK and shared via **recipient-specific wrapped DEK slots** without exporting the root KEK. When rotating recipient keys, perform an **actual rewrap and commit atomically**, never just renaming the key ID.
 
-**Rút grant chặn quyền truy cập mới ở nơi còn kiểm soát; nó không thu hồi raw DEK, plaintext hoặc encrypted packages mà bên nhận đã sao chép.** Khi key bị compromise, đánh giá phạm vi DEKs/ciphertexts có thể đã lộ và cân nhắc reencrypt. Khi offboarding, đối soát grants, IAM, key versions, caches, backups và các nghĩa vụ về dữ liệu, đồng thời trình bày trung thực những giới hạn của crypto.
+**Revoking a grant blocks new access where controls remain; it does not revoke raw DEKs, plaintexts, or encrypted packages the recipient already copied.** On key compromise, assess the scope of potentially exposed DEKs/ciphertexts and consider re-encryption. On offboarding, reconcile grants, IAM, key versions, caches, backups, and data obligations, while honestly documenting cryptographic limits.
 
-Trong vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, hệ thống multi-tenant chỉ bảo vệ được ranh giới chia sẻ khi kết hợp **quyền nghiệp vụ trên object, key usage policy, KMS/HSM non-exportability, xác thực public keys, AEAD integrity, versioning, kiểm toán và khả năng phục hồi**. Mục tiêu cuối cùng là **phân phối quyền tối thiểu, không mở rộng bí mật gốc, và chứng minh được tenant nào có quyền trên dữ liệu nào**.
+Throughout the lifecycle **generation → provisioning → storage → usage → rotation → revocation → destruction**, multi-tenant systems protect sharing boundaries only by combining **object-level business authorization, key usage policies, KMS/HSM non-exportability, public key verification, AEAD integrity, versioning, auditing, and recoverability**. The ultimate goal is **distributing minimum permissions, never spreading root secrets, and proving which tenant holds access to which data**.

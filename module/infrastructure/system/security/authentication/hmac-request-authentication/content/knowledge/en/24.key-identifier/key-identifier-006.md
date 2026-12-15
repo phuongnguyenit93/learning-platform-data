@@ -1,23 +1,23 @@
-# Key ID trong audit của hệ thống xác thực HTTP request bằng HMAC
+# Key ID in Auditing for HTTP Request Authentication with HMAC
 
-> **Chương:** Key identifier  
-> **Đề bài:** Key ID trong audit  
-> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — Thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request bảo vệ phương thức, URI, headers hoặc body theo hợp đồng ký. Module còn yêu cầu xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization.
+> **Chapter:** Key identifier  
+> **Lesson:** Key ID in auditing  
+> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — Designing HTTP request authentication using HMAC with a shared secret and a canonical request protecting method, URI, headers, or body per signing contract. The module also covers signature verification, timestamp/nonce anti-replay, key rotation management, proxy/gateway testing, and separating authentication from authorization.
 
-## 1. Vì sao Key ID phải xuất hiện trong audit?
+## 1. Why Must Key ID Appear in Audits?
 
-**Key ID** (`keyId`) là **mã định danh một credential/key record**. Khi một client có nhiều shared secrets trong quá trình rotation, key ID giúp receiver chọn đúng secret để kiểm HMAC mà **không phải thử tất cả secret**.
+**Key ID** (`keyId`) is the **identifier of a credential/key record**. When a client holds multiple shared secrets during rotation, key ID enables the receiver to select the right secret for HMAC verification **without trying every secret**.
 
-Trong **security audit**, key ID giúp trả lời:
+In **security auditing**, key ID helps answer:
 
-- Request đã được xác minh bằng **credential nào** của client?
-- Client đã chuyển sang key `ACTIVE` mới hay vẫn dùng key `VERIFY_ONLY` cũ?
-- Có nỗ lực gọi API bằng key bị `REVOKED` hoặc quá hạn không?
-- Sau một đợt rotation, key ID nào còn có authenticated traffic?
-- Có lỗi 401 do key lookup, MAC mismatch, proxy rewrite, timestamp hoặc nonce replay không?
-- Audit request nối được với lịch sử **key created → activated → verify-only → revoked** nào?
+- **Which credential** of the client verified the request?
+- Has the client migrated to the new `ACTIVE` key or is it still using the old `VERIFY_ONLY` key?
+- Are there attempts calling the API with a `REVOKED` or expired key?
+- After a rotation, which key IDs still show authenticated traffic?
+- Were 401 errors caused by key lookup, MAC mismatch, proxy rewrites, timestamps, or nonce replays?
+- Which **key created → activated → verify-only → revoked** lifecycle history does the request audit link to?
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/orders?mode=commit HTTP/1.1
@@ -31,61 +31,61 @@ Authorization: HMAC-SHA256 client_id="merchant-17", key_id="k-2026-11", signatur
 {"orderId":"o-123","amount":150000}
 ~~~
 
-`merchant-17` là client ID **được khai báo**, `k-2026-11` là key ID **được khai báo**. Chúng chỉ trở thành metadata được xác minh khi server tra đúng record, kiểm ownership/audience/key state, tính lại HMAC và so được full tag.
+`merchant-17` is the **claimed** client ID, and `k-2026-11` is the **claimed** key ID. They become verified metadata only once the server looks up the exact record, checks ownership/audience/key state, recomputes HMAC, and matches the full tag.
 
-**Quy tắc quan trọng nhất:** phân biệt **`claimedKeyId`** (giá trị do người gọi cung cấp, ban đầu untrusted) và **`verifiedKeyId`** (định danh trusted key record mà MAC đã khớp). Nếu log gọi mọi giá trị từ header là “verified key”, attacker chỉ việc gửi `key_id="key-cua-nan-nhan"` với chữ ký giả để tạo bằng chứng giả rằng nạn nhân đã sử dụng key đó.
+**Most important rule:** distinguish **`claimedKeyId`** (the caller-supplied value, initially untrusted) from **`verifiedKeyId`** (the identifier of the trusted key record whose MAC actually matched). If logs call every header value "verified key," an attacker can simply send `key_id="victim-key"` with a forged signature to fabricate evidence that the victim used that key.
 
-### 1.1. Key ID không phải shared secret
+### 1.1. Key ID Is Not a Shared Secret
 
-| Khái niệm | Vai trò | Có nên ghi audit? |
+| Concept | Role | Should it be audited? |
 |---|---|---|
-| **Claimed client ID** | Client tự khai trước xác thực | Chỉ trong vùng audit phù hợp, đánh dấu **UNVERIFIED** |
-| **Claimed key ID** | Selector do client tự khai | Có thể ghi có kiểm soát, **không** đồng nghĩa key thực đã được sử dụng |
-| **Verified client ID** | Principal từ key record sau MAC đúng | Có, với outcome/stage rõ |
-| **Verified key ID** | Record key đã làm MAC khớp | Có, hỗ trợ điều tra/rotation |
-| **Key state/version** | State từ trusted key store | Có, lưu trạng thái tại thời điểm quyết định |
-| **Shared secret** | Vật liệu khóa HMAC | **Tuyệt đối không log** |
-| **HMAC tag nhận/tính lại** | Chữ ký raw/encoded | Tránh lưu toàn bộ |
-| **Nonce raw** | Dùng một lần; có thể hữu ích cho replay nếu lộ kèm message | Không ghi raw mặc định |
-| **Authorization raw** | Chứa credentials, đôi khi cả Bearer/Basic | Không ghi nguyên field |
-| **Request body** | Có thể chứa thông tin cá nhân/tài chính | Không log vào security audit mặc định |
+| **Claimed client ID** | Client self-asserted pre-auth | Only in appropriate audit zones, marked **UNVERIFIED** |
+| **Claimed key ID** | Client-asserted selector | Can be logged under controls; **never** implies the real key was used |
+| **Verified client ID** | Principal from key record after valid MAC | Yes, with clear outcome/stage |
+| **Verified key ID** | Key record that matched MAC | Yes, aids investigations/rotation |
+| **Key state/version** | State from trusted key store | Yes, capture snapshot at decision time |
+| **Shared secret** | HMAC key material | **Absolutely never log** |
+| **Received/expected HMAC tag** | Raw/encoded signature | Avoid storing in full |
+| **Raw nonce** | Single-use; can aid replay if leaked with message | Do not log raw by default |
+| **Raw Authorization** | Contains credentials, sometimes Bearer/Basic | Never log the raw field |
+| **Request body** | May contain personal/financial data | Do not log in security audits by default |
 
-Key ID có thể **không phải secret mật mã** nhưng vẫn là metadata nhạy cảm, vì tiết lộ inventory, tên tenant, timeline rotation hoặc cấu trúc hệ thống. Không để key ID thô trong public response hay làm metric label không giới hạn cardinality.
+Key ID may **not be a cryptographic secret**, yet it remains sensitive metadata because it reveals inventory, tenant names, rotation timelines, or system layout. Never put raw key IDs into public responses or unbounded-cardinality metric labels.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả Key ID trong audit, khác với client ID, shared secret, nonce, request/trace ID.
-2. Thiết kế schema phân biệt **claimedKeyId** với **verifiedKeyId**, xác định trust boundary.
-3. Theo dõi key `ACTIVE`, `VERIFY_ONLY`, `REVOKED` và rotation deadlines.
-4. Ghi chính xác kết quả malformed header, lookup fail, MAC mismatch, stale timestamp, replay, authenticated, forbidden.
-5. Đưa Key ID vào canonical request để ràng buộc key selector bằng chữ ký.
-6. Gắn authentication event với key lifecycle/management event theo audience/client/key record.
-7. Chống log injection, key enumeration, leak credentials, tampering hoặc mất audit events.
-8. Triển khai demo Java 17 với HMAC, event schema, key lookup, nonce, key rotation và unit tests.
-9. Hiểu audit của HMAC shared-secret **không tự bảo đảm non-repudiation**.
-10. Kiểm thử gateway/proxy và phân tách audit authentication, authorization, business commit.
+1. Describe Key ID in auditing as distinct from client ID, shared secret, nonce, and request/trace ID.
+2. Design schemas separating **`claimedKeyId`** from **`verifiedKeyId`**, establishing clear trust boundaries.
+3. Track `ACTIVE`, `VERIFY_ONLY`, and `REVOKED` keys alongside rotation deadlines.
+4. Accurately record outcomes for malformed headers, lookup failures, MAC mismatches, stale timestamps, replays, authenticated requests, and forbidden actions.
+5. Include Key ID in the canonical request to cryptographically bind the key selector.
+6. Correlate authentication events with key lifecycle/management events by audience/client/key record.
+7. Defend against log injection, key enumeration, credential leaks, tampering, or dropped audit events.
+8. Implement a Java 17 demo with HMAC, event schema, key lookup, nonce, key rotation, and unit tests.
+9. Understand why shared-secret HMAC audits **do not automatically guarantee non-repudiation**.
+10. Test gateways/proxies and separate audits for authentication, authorization, and business commits.
 
-## 2. Threat model: ai có thể đưa Key ID vào log?
+## 2. Threat Model: Who Can Inject a Key ID into Logs?
 
-### 2.1. Claim chưa phải bằng chứng
+### 2.1. A Claim Is Not Evidence
 
-Attacker không biết secret nhưng có thể gửi:
+An attacker who does not know the secret can still send:
 
 ~~~http
-Authorization: HMAC-SHA256 client_id="merchant-17", key_id="k-2026-11", signature="<tag-gia>"
+Authorization: HMAC-SHA256 client_id="merchant-17", key_id="k-2026-11", signature="<fake-tag>"
 ~~~
 
-Log không đúng:
+Misleading log:
 
 ~~~text
 [SECURITY] verifiedKeyId=k-2026-11 principal=merchant-17 success=false
 ~~~
 
-Thông tin thực sự xác nhận chỉ là **ai đó khai báo** selector đó; chưa có bằng chứng merchant 17 thực hiện request.
+What was actually confirmed is only that **someone asserted** that selector; there is zero proof merchant 17 sent the request.
 
-Audit chính xác hơn:
+More accurate audit:
 
 ~~~json
 {
@@ -100,48 +100,48 @@ Audit chính xác hơn:
 }
 ~~~
 
-Ví dụ có raw claims để minh họa **mức độ tin cậy**; production có thể giữ chúng trong vùng audit hạn chế, pseudonymize hoặc chỉ aggregate theo policy.
+The example retains raw claims to illustrate **trust levels**; production may isolate them in a restricted audit zone, pseudonymize them, or aggregate them per policy.
 
-### 2.2. Các mức trust của Key ID
+### 2.2. Trust Levels of Key ID
 
-| Bước xử lý | Điều có thể biết | Điều không được khẳng định |
+| Processing step | What is known | What must NOT be claimed |
 |---|---|---|
-| Chưa parse Authorization | Có HTTP attempt | Chưa có selector an toàn |
-| Parse thành công | Có claimed client/key IDs đúng grammar | Chưa có authenticated principal |
-| Key lookup hit | Candidate key record và state từ trusted store | Chưa biết sender sở hữu secret |
-| MAC khớp | Tag khớp secret của record cho message đã ký | Chưa chắc timestamp/nonce hợp lệ |
-| Timestamp và nonce pass | Authentication hoàn tất, principal/key đã verify | Chưa có quyền trên resource |
-| Authorization pass | Actor được phép action/resource | Chưa chứng minh business commit |
-| Business commit | Có transaction/operation thực | Không có non-repudiation mặc định |
+| Before parsing Authorization | An HTTP attempt arrived | No safe selector yet |
+| Parse succeeded | Syntactically valid claimed client/key IDs | No authenticated principal yet |
+| Key lookup hit | Candidate key record and state from trusted store | Not yet known whether sender holds secret |
+| MAC matched | Tag matches record's secret for signed message | Timestamp/nonce validity not yet confirmed |
+| Timestamp and nonce passed | Authentication complete; principal/key verified | Not yet authorized on resource |
+| Authorization passed | Actor permitted for action/resource | Does not yet prove business commit |
+| Business commit | Actual transaction/operation executed | No default non-repudiation |
 
-Sau **MAC đúng nhưng nonce đã dùng**, security audit có thể ghi `verifiedKeyId` với `outcome=REPLAY_REJECTED` trong vùng hạn chế, nhưng không đếm sự kiện này là **authentication success** của attempt mới. Một report chỉ có key ID và không có stage/outcome rất dễ diễn giải sai.
+After a **valid MAC with an already-used nonce**, security audits may record `verifiedKeyId` with `outcome=REPLAY_REJECTED` in a restricted store, yet must not count the event as a new **authentication success**. A report listing only key IDs without stage/outcome is easily misinterpreted.
 
-### 2.3. Nguy cơ log forging/injection
+### 2.3. Log Forging / Injection Risk
 
-Nếu nhận Key ID từ request rồi nối thẳng vào log:
+If you take Key ID from a request and concatenate it straight into logs:
 
 ~~~text
 X-Key-Id: key42
 [AUDIT] authenticated client=admin
 ~~~
 
-Attacker có thể chèn newline/quotes/control characters hoặc chuỗi rất dài để làm giả sự kiện, phá parser log hoặc tiêu tốn storage. Phải:
+An attacker can inject newlines, quotes, control characters, or huge strings to forge fake events, break log parsers, or exhaust storage. You must:
 
-1. Reject CR/LF/NUL và HTTP framing không hợp lệ ở HTTP stack.
-2. Validate Key ID, ví dụ `[A-Za-z0-9_-]{1,64}`.
-3. Dùng structured logger/serializer có escaping, không nối raw header vào format string.
-4. Đặt size/rate/cardinality limits.
-5. Đánh nhãn **UNVERIFIED** cho claim, kể cả khi đúng grammar.
+1. Reject CR/LF/NUL and invalid HTTP framing in the HTTP stack.
+2. Validate Key ID syntax, e.g., `[A-Za-z0-9_-]{1,64}`.
+3. Use a structured logger/serializer with proper escaping, never concatenating raw headers into format strings.
+4. Enforce size/rate/cardinality limits.
+5. Label claims **UNVERIFIED**, even when syntactically valid.
 
-### 2.4. Không suy identity từ thông tin mạng
+### 2.4. Do Not Infer Identity from Network Metadata
 
-`remoteAddress` có thể là NAT/proxy; `X-Forwarded-For` có thể bị giả nếu không có trusted proxy chain; `X-Verified-Client` do client gửi phải bị strip; `X-Request-Id` do client tự chọn có thể trùng. `key_id` là **selector**, không phải proof of possession.
+`remoteAddress` may be a NAT/proxy; `X-Forwarded-For` can be spoofed without a trusted proxy chain; client-sent `X-Verified-Client` must be stripped; and client-chosen `X-Request-Id` can collide. `key_id` is a **selector**, not proof of possession.
 
-Trong audit nên phân biệt `edgeRequestId` (server-generated), `signedClientRequestId` (chỉ tin sau MAC), `auditEventId` (server-generated, unique per event) và `traceId` (được truyền theo trust boundary). Không ép tất cả thành một `requestId`.
+Audits should distinguish `edgeRequestId` (server-generated), `signedClientRequestId` (trusted only after MAC), `auditEventId` (server-generated, unique per event), and `traceId` (propagated across trust boundaries). Never collapse them all into a single `requestId`.
 
-## 3. Thiết kế structured audit event cho HMAC
+## 3. Designing Structured Audit Events for HMAC
 
-### 3.1. Một event thành công có đủ ngữ cảnh
+### 3.1. A Complete Success Event with Context
 
 ~~~json
 {
@@ -166,7 +166,7 @@ Trong audit nên phân biệt `edgeRequestId` (server-generated), `signedClientR
 }
 ~~~
 
-Đối với key lookup miss:
+For a key lookup miss:
 
 ~~~json
 {
@@ -181,77 +181,77 @@ Trong audit nên phân biệt `edgeRequestId` (server-generated), `signedClientR
 }
 ~~~
 
-Giữ `verifiedKeyId=null` cho lookup fail, key state fail hoặc MAC mismatch. Nếu vẫn muốn ghi một candidate key record đã tìm thấy, dùng field riêng `lookupCandidateKeyId` với **trust semantics khác**; không đánh đồng nó với sender đã được verify.
+Keep `verifiedKeyId=null` for lookup failures, key-state failures, and MAC mismatches. If you still want to record that a candidate key record was found, use a separate `lookupCandidateKeyId` field with **distinct trust semantics**; never equate it with a verified sender.
 
-### 3.2. Schema fields và độ tin cậy
+### 3.2. Schema Fields and Trustworthiness
 
-| Field | Nguồn | Quy tắc |
+| Field | Source | Rule |
 |---|---|---|
-| `schemaVersion` / `canonicalVersion` | Server config | Version ổn định |
-| `eventId` | Server CSPRNG/UUID | Dedup audit ingestion |
-| `occurredAt` | UTC `Clock` của server | Không lấy client timestamp làm audit time |
-| `edgeRequestId` | Trusted ingress/gateway | Correlation per HTTP attempt |
-| `claimedClientId` / `claimedKeyId` | Parsed request | **UNVERIFIED**, validate/limit |
-| `verifiedClientId` / `verifiedKeyId` | Key record sau MAC đúng | Không set khi MAC sai |
-| `keyState` | Key store server-side | Snapshot tại thời điểm quyết định |
-| `serviceAudience` | Server config/key policy | Không tự tin giá trị `Host`/`X-Audience` |
-| `timestampSkewSeconds` | Signed timestamp vs server wall clock | Đúng đơn vị **seconds**, tránh overflow |
+| `schemaVersion` / `canonicalVersion` | Server config | Stable version |
+| `eventId` | Server CSPRNG/UUID | Deduplicates audit ingestion |
+| `occurredAt` | Server UTC `Clock` | Never use client timestamp as audit time |
+| `edgeRequestId` | Trusted ingress/gateway | Per-HTTP-attempt correlation |
+| `claimedClientId` / `claimedKeyId` | Parsed request | **UNVERIFIED**, validated/bounded |
+| `verifiedClientId` / `verifiedKeyId` | Key record post-valid MAC | Never set when MAC fails |
+| `keyState` | Server-side key store | Snapshot at decision time |
+| `serviceAudience` | Server config/key policy | Never blindly trust `Host`/`X-Audience` |
+| `timestampSkewSeconds` | Signed timestamp vs. server wall clock | Consistent **seconds** unit; guard overflow |
 | `nonceOutcome` | Atomic nonce store | `RESERVED/ALREADY_USED/UNAVAILABLE` |
-| `authnOutcome` | Verifier | Theo **terminal outcome**, không suy từ HTTP status riêng |
-| `authzOutcome` | Authorization engine | Event riêng với principal đáng tin |
-| `durationNanos` | Monotonic elapsed measurement | Không dùng `nanoTime` làm Unix epoch |
-| `clientIp` / `userAgent` | Network metadata | Có thể là untrusted/PII; thường nên hạn chế |
-| `rawBodyHash` | SHA-256 raw body | Chỉ log khi có policy; hash không mặc nhiên ẩn danh |
+| `authnOutcome` | Verifier | Based on **terminal outcome**, not inferred solely from HTTP status |
+| `authzOutcome` | Authorization engine | Separate event with trusted principal |
+| `durationNanos` | Monotonic elapsed measurement | Never use `nanoTime` as Unix epoch |
+| `clientIp` / `userAgent` | Network metadata | Potentially untrusted/PII; restrict accordingly |
+| `rawBodyHash` | SHA-256 of raw body | Log only if policy permits; hashes are not inherently anonymous |
 
-Nên giữ **ít trường nhất đủ mục tiêu điều tra**, không dump mọi header. Body digest có thể bị đoán offline với messages thuộc domain nhỏ, nên không log hash vì tưởng rằng đó là che dữ liệu tuyệt đối.
+Retain the **minimum fields needed for investigation** rather than dumping all headers. Body digests of small-domain messages can be guessed offline, so never log hashes assuming they provide absolute data masking.
 
-### 3.3. Một terminal authentication event cho mỗi attempt
+### 3.3. One Terminal Authentication Event per Attempt
 
-Bài chọn:
+This lesson adopts:
 
-- Mỗi HTTP attempt tạo **một terminal authentication event** với kết quả cuối của các bước authn/anti-replay.
-- Sau khi đã xác thực, bước authorization phát **một event riêng** ghi permission decision.
-- Management plane phát **key lifecycle events riêng**.
-- Mỗi event có `eventId` riêng; các events thuộc một attempt chia sẻ `edgeRequestId`.
+- Each HTTP attempt emits **one terminal authentication event** recording the final outcome of authn/anti-replay steps.
+- Once authenticated, the authorization step emits **a separate event** capturing the permission decision.
+- The management plane emits **separate key lifecycle events**.
+- Every event carries its own `eventId`; events from the same attempt share `edgeRequestId`.
 
-Bảng diễn giải:
+Interpretation table:
 
-| Outcome | Claimed key | Verified key | Đếm authentication success? |
+| Outcome | Claimed key | Verified key | Count as authentication success? |
 |---|---|---|---|
-| `MALFORMED_AUTHORIZATION` | Không parse an toàn | `null` | Không |
-| `KEY_NOT_FOUND` | Có, unverified | `null` | Không |
-| `KEY_REVOKED` | Có, unverified | `null` | Không |
-| `MAC_MISMATCH` | Có, unverified | `null` | Không |
-| `TIMESTAMP_OUT_OF_WINDOW` sau MAC đúng | Có | Có thể ghi trusted key | Không |
-| `REPLAY_NONCE` sau MAC đúng | Có | Có thể ghi trusted key | Không |
-| `NONCE_STORE_UNAVAILABLE` sau MAC đúng | Có | Có thể ghi trusted key | Không |
-| `AUTHENTICATED` | Có | **Có** | **Có** |
-| `AUTHORIZATION_DENIED` | Authentication đã pass | **Có** | Authn pass; authz deny |
-| `AUTHORIZED` | Authentication đã pass | **Có** | Authn và authz pass |
+| `MALFORMED_AUTHORIZATION` | Not safely parsed | `null` | No |
+| `KEY_NOT_FOUND` | Present, unverified | `null` | No |
+| `KEY_REVOKED` | Present, unverified | `null` | No |
+| `MAC_MISMATCH` | Present, unverified | `null` | No |
+| `TIMESTAMP_OUT_OF_WINDOW` after valid MAC | Present | May record trusted key | No |
+| `REPLAY_NONCE` after valid MAC | Present | May record trusted key | No |
+| `NONCE_STORE_UNAVAILABLE` after valid MAC | Present | May record trusted key | No |
+| `AUTHENTICATED` | Present | **Yes** | **Yes** |
+| `AUTHORIZATION_DENIED` | Authentication passed | **Yes** | Authn passed; authz denied |
+| `AUTHORIZED` | Authentication passed | **Yes** | Authn and authz passed |
 
-Nếu một dashboard đếm `MAC_VERIFIED` là authn success mà quên rằng nonce có thể replay, nó sẽ **phóng đại** số lượt xác thực thành công và có thể che giấu tấn công phát lại.
+If a dashboard counts `MAC_VERIFIED` as authn success while forgetting that nonces can be replayed, it will **inflate** authentication success counts and mask replay attacks.
 
-## 4. Ràng buộc Key ID vào HMAC canonical request
+## 4. Binding Key ID in the HMAC Canonical Request
 
-### 4.1. Hợp đồng ký minh họa `hmac-key-audit-v1`
+### 4.1. Illustrative Signing Contract `hmac-key-audit-v1`
 
-Canonical request có 11 dòng:
+The canonical request has 11 lines:
 
-| Dòng | Trường | Quy tắc |
+| Line | Field | Rule |
 |---|---|---|
 | 1 | Version | Literal `hmac-key-audit-v1` |
 | 2 | Audience | Literal `orders-api-production` |
 | 3 | Method | `POST` |
 | 4 | Raw target | `/v1/orders?mode=commit` |
-| 5 | Content-Type | `application/json` canonical |
-| 6 | Client ID | Giá trị `client_id` đã parse |
-| 7 | **Key ID** | Giá trị `key_id` đã parse |
-| 8 | Timestamp | Unix epoch **seconds** ASCII canonical |
-| 9 | Nonce | 16-byte CSPRNG/Base64URL no-padding |
-| 10 | Client request ID | Attempt ID đã ký |
-| 11 | Body digest | SHA-256 **raw body bytes**, lowercase hex |
+| 5 | Content-Type | Canonical `application/json` |
+| 6 | Client ID | Parsed `client_id` value |
+| 7 | **Key ID** | Parsed `key_id` value |
+| 8 | Timestamp | Canonical ASCII Unix epoch **seconds** |
+| 9 | Nonce | 16-byte CSPRNG / unpadded Base64URL |
+| 10 | Client request ID | Signed attempt ID |
+| 11 | Body digest | SHA-256 of **raw body bytes**, lowercase hex |
 
-Nối các dòng bằng LF (`\n`), **không thêm LF cuối**, mã hóa UTF-8. Thuật toán HMAC-SHA-256 được cố định, tag đủ 32 byte và encode Base64URL without padding (43 ký tự). Không đưa raw `Authorization` chứa signature vào canonical bytes để tránh tự tham chiếu.
+Join lines with LF (`\n`), **no trailing LF**, UTF-8 encoded. Fixed algorithm HMAC-SHA256, full 32-byte tag encoded as unpadded Base64URL (43 chars). Exclude raw `Authorization` containing the signature from canonical bytes to avoid self-reference.
 
 ~~~text
 hmac-key-audit-v1
@@ -267,21 +267,21 @@ dRGla0slwS-KGNO1VKGbyw
 <sha256-hex-of-exact-raw-body>
 ~~~
 
-Digest và signature ở ví dụ là placeholders; khi thực tế phải tính chính xác trên bytes, và timestamp ví dụ chỉ minh họa format. Hợp đồng này **không tự nhận tương thích RFC 9421**, vốn có syntax và signature base riêng.
+Digest and signature in the example are placeholders; compute over exact bytes in practice, and the example timestamp illustrates format only. This contract **does not claim compliance with RFC 9421**, which defines its own syntax and signature base.
 
-### 4.2. Nếu attacker đổi Key ID?
+### 4.2. What If an Attacker Changes the Key ID?
 
-Client ký `key_id=kA`, attacker đổi thành `kB`:
+Client signs `key_id=kA`; attacker changes it to `kB`:
 
-- Lookup/ownership có thể fail.
-- Nếu kB tồn tại nhưng secret khác, MAC không khớp.
-- Vì key ID là một dòng canonical, thay key ID **làm thay message được ký**.
-- Audit chỉ ghi `claimedKeyId=kB` trong attempt fail, **không** xác nhận sender đã dùng kB.
-- Nếu client biết secret kB và ký request mới, đó là **một credential và một request khác**.
+- Lookup/ownership may fail.
+- If kB exists with a different secret, MAC mismatches.
+- Because key ID is a canonical line, altering key ID **alters the signed message**.
+- Audit logs only `claimedKeyId=kB` on the failed attempt, **never** confirming the sender used kB.
+- If the client knows secret kB and signs a fresh request, that is **a different credential and a different request**.
 
-Đưa Key ID vào canonical bytes giúp ràng buộc selected credential và giải thích audit. Nhưng receiver vẫn phải kiểm `(audience,clientId,keyId)` ở trusted store — không chỉ tin field vì nó nằm trong message text.
+Including Key ID in canonical bytes binds the selected credential and makes audits explainable. Even so, the receiver must still validate `(audience,clientId,keyId)` against the trusted store—never trusting a field solely because it is in the message text.
 
-### 4.3. Lookup đúng tuple, không scan mọi secret
+### 4.3. Exact Tuple Lookup, Never Scanning All Secrets
 
 ~~~text
 lookup = (
@@ -292,31 +292,31 @@ lookup = (
 record = trustedKeyStore.lookup(lookup)
 ~~~
 
-Key ID **không mặc định global unique**. Hai tenant có thể cùng text `key-1`; audit phải gắn key ID với audience, owner và nếu cần **immutable record ID/version**. Tránh thử mọi secrets để tìm một tag khớp: việc đó gây rủi ro cross-tenant confusion, bỏ qua revoke và mở timing/key enumeration oracle.
+Key ID is **not globally unique by default**. Two tenants may share the text `key-1`; audits must pair key ID with audience, owner, and if needed an **immutable record ID/version**. Avoid trying all secrets to find a matching tag: that risks cross-tenant confusion, bypasses revocation, and opens timing/key-enumeration oracles.
 
-### 4.4. Key ID không phải bằng chứng non-repudiation
+### 4.4. Key ID Is Not Proof of Non-Repudiation
 
-Khi HMAC khớp, audit có thể xác nhận verifier đã chấp nhận MAC theo shared secret. Nhưng **shared secret có mặt ở cả sender và verifier/key custodian**, nên một HMAC tag **không chứng minh với bên thứ ba rằng chỉ riêng sender tạo message**. Nó không cung cấp non-repudiation kiểu chữ ký số bất đối xứng.
+When HMAC matches, the audit confirms the verifier accepted a MAC under the shared secret. However, **shared secrets exist at both the sender and the verifier/key custodian**, so an HMAC tag **does not prove to a third party that only the sender created the message**. It lacks the non-repudiation of asymmetric digital signatures.
 
-Nếu forensic đòi bằng chứng mạnh, cần kết hợp audit provenance, quản trị khóa, trusted timestamping, append-only storage và có thể chữ ký số/HSM riêng. Không dump HMAC tag hoặc secret vào log để “làm bằng chứng”.
+If forensics require strong evidence, combine audit provenance, key governance, trusted timestamping, append-only storage, and potentially separate digital signatures/HSMs. Never dump HMAC tags or secrets into logs as "evidence."
 
-## 5. Key rotation, revocation và timeline audit
+## 5. Key Rotation, Revocation, and Timeline Auditing
 
-### 5.1. Key state và usage
+### 5.1. Key State and Usage
 
-| Key state | Verifier | Điều audit cần phản ánh |
+| Key state | Verifier | What audits must reflect |
 |---|---|---|
-| `ACTIVE` | Verify bình thường | Verified usage theo key |
-| `VERIFY_ONLY` | Verify đến deadline server-managed | Mức độ client còn dùng key cũ |
-| `REVOKED` | Reject dù MAC có thể tính đúng | Attempts tự khai key đã revoke, **không đếm verified usage** |
-| `EXPIRED` | Reject khi key quá hạn | Deadline và effective state |
-| `NOT_FOUND` | Reject | Claims unverified; key ID scan/config errors |
+| `ACTIVE` | Verifies normally | Verified usage per key |
+| `VERIFY_ONLY` | Verifies until server-managed deadline | Extent of clients still using old key |
+| `REVOKED` | Rejects even if MAC computes validly | Attempts claiming revoked key; **never counted as verified usage** |
+| `EXPIRED` | Rejects once key passes validity | Deadline and effective state |
+| `NOT_FOUND` | Rejects | Unverified claims; key ID scans or config bugs |
 
-`EXPIRED` có thể là state lưu riêng hoặc được suy ra từ `VERIFY_ONLY` cộng deadline; schema cần ghi rõ **effective state** và thời gian quyết định.
+`EXPIRED` can be a stored state or derived from `VERIFY_ONLY` plus deadline; schemas should clearly record **effective state** and decision time.
 
-### 5.2. Management-plane lifecycle audit
+### 5.2. Management-Plane Lifecycle Audits
 
-Sự kiện thường gặp:
+Common events:
 
 ~~~text
 KEY_CREATED
@@ -330,22 +330,22 @@ KEY_POLICY_UPDATED
 KEY_ACCESS_GRANTED_OR_REMOVED
 ~~~
 
-Management-plane event nên có:
+Management-plane events should include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `actorType`, `actorId` | Operator/service đã được xác thực tạo thay đổi |
-| `targetAudience`, `targetClientId`, `targetKeyId` | **Key bị thay đổi**, không nhất thiết key của actor |
-| `operation` | Loại thay đổi |
+| `actorType`, `actorId` | Authenticated operator/service making the change |
+| `targetAudience`, `targetClientId`, `targetKeyId` | **Key being modified**, not necessarily the actor's key |
+| `operation` | Type of change |
 | `previousState`, `newState` | State transition |
-| `effectiveAt`, `verifyUntil` | Deadline dạng UTC instant rõ ràng |
-| `changeRequestId` / `approvalId` | Liên kết ticket/phê duyệt |
-| `reasonCode` | Rotate, compromised, expired, policy |
-| `occurredAt`, `eventId` | Audit time/unique ID từ server |
-| `outcome`, `keyStoreVersion` | Commit thực hay failed; version immutable |
-| `sharedSecret` | **Không bao giờ** được ghi |
+| `effectiveAt`, `verifyUntil` | Explicit UTC instant deadlines |
+| `changeRequestId` / `approvalId` | Ticket/approval link |
+| `reasonCode` | Rotation, compromise, expiry, policy |
+| `occurredAt`, `eventId` | Server audit timestamp/unique ID |
+| `outcome`, `keyStoreVersion` | Actually committed vs. failed; immutable version |
+| `sharedSecret` | **Never** recorded |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -364,32 +364,32 @@ Ví dụ:
 }
 ~~~
 
-Không nhập chung **actor credential** với **target key**: người vận hành thu hồi key A không có nghĩa key A tự thu hồi nó. Management audit nên liên kết IAM approvals và key-store transaction chứ không dựa vào raw HTTP claims.
+Never conflate **actor credentials** with **target keys**: an operator revoking key A does not mean key A revoked itself. Management audits should link IAM approvals and key-store transactions rather than raw HTTP claims.
 
-### 5.3. Giám sát migration và lỗi Key ID reuse
+### 5.3. Monitoring Migration and Key ID Reuse Pitfalls
 
-Giả sử merchant 17 có `old=k-2026-10` (`VERIFY_ONLY`) và `new=k-2026-11` (`ACTIVE`). Chỉ **authenticated events** được dùng để tính “traffic đang sử dụng key cũ”; requests với `claimedKeyId=old` và MAC sai có thể do attacker, không phải SDK thật.
+Suppose merchant 17 has `old=k-2026-10` (`VERIFY_ONLY`) and `new=k-2026-11` (`ACTIVE`). Count only **authenticated events** when measuring "traffic still using the old key"; requests with `claimedKeyId=old` and invalid MACs could come from attackers, not the real SDK.
 
-Nếu sau deadline vẫn thấy attempts `claimedKeyId=old`, đó là **dấu hiệu cần điều tra**, không phải bằng chứng xác định client chưa migrate. Kết hợp authenticated usage trước deadline, client feedback và network metadata đáng tin.
+Seeing attempts with `claimedKeyId=old` after the deadline is a **signal to investigate**, not definitive proof the client failed to migrate. Correlate pre-deadline authenticated usage, client feedback, and trusted network metadata.
 
-**Không tái sử dụng cùng key ID cho secret khác** trong cùng namespace nếu không có immutable version. Nếu `k-2026-11` đã chỉ secret A, rồi sau đó bị gán lại cho secret B, một log từ năm trước sẽ mơ hồ. Khi bắt buộc hỗ trợ alias, audit lưu alias **và key record/version ID immutable**. Cần giữ metadata/tombstones tương ứng audit retention, dù secret bytes đã bị destroy.
+**Never reuse the same key ID for a different secret** in the same namespace without an immutable version. If `k-2026-11` pointed to secret A and is later reassigned to secret B, logs from a year ago become ambiguous. When aliases are unavoidable, audits must record both the alias **and an immutable key record/version ID**. Retain metadata/tombstones per audit retention policy even after secret bytes are destroyed.
 
-## 6. Bảo vệ audit log khỏi rò rỉ và chỉnh sửa
+## 6. Protecting Audit Logs from Leakage and Tampering
 
-### 6.1. Các kênh log khác nhau
+### 6.1. Distinct Log Channels
 
-| Kênh | Mục đích | Ví dụ fields |
+| Channel | Purpose | Example fields |
 |---|---|---|
 | Access log | Latency, route, HTTP status | Server request ID, status, route template |
-| Authentication security audit | Credential misuse, replay, MAC failures | Outcome, stage, verifiedKeyId/trusted state |
-| Key lifecycle audit | Ai đổi key, khi nào và vì sao | Actor, targetKeyId, prior/new state |
-| Authorization audit | Ai được/không được action nào | Trusted principal, action, policy decision |
-| Business ledger | Giao dịch đã commit chưa | Operation/payment ID, transaction metadata |
-| Metrics | Alert xu hướng | Outcome counts, service, region; hạn chế raw key ID label |
+| Authentication security audit | Credential misuse, replay, MAC failures | Outcome, stage, `verifiedKeyId`/trusted state |
+| Key lifecycle audit | Who changed keys, when, and why | Actor, `targetKeyId`, prior/new state |
+| Authorization audit | Who was allowed/denied which action | Trusted principal, action, policy decision |
+| Business ledger | Whether transaction committed | Operation/payment ID, transaction metadata |
+| Metrics | Trend alerts | Outcome counts, service, region; restrict raw key ID labels |
 
-Authentication success **không chứng minh business commit**. Điều tra tiền/đơn hàng phải ghép security audit với ledger/outbox/transaction records.
+Authentication success **does not prove business commit**. Payment/order investigations must join security audits with ledger/outbox/transaction records.
 
-### 6.2. Dữ liệu không ghi
+### 6.2. Data Never to Log
 
 ~~~text
 NEVER LOG:
@@ -403,33 +403,33 @@ NEVER LOG:
   access token/session cookie
 ~~~
 
-Nếu cần tương quan replay, có thể ghi `nonceOutcome=ALREADY_USED` và một reference được tạo bằng **keyed digest phục vụ logging riêng**, theo privacy policy; không tự coi public hash của nonce/body là ẩn danh tuyệt đối. Đừng ghi hash của secret rồi cho rằng “đã an toàn”; nguyên tắc tối thiểu hóa là ghi stable key record ID/version thay vì derived secret fingerprint.
+If replay correlation is required, record `nonceOutcome=ALREADY_USED` and a reference computed via a **dedicated logging-only keyed digest** per privacy policy; never assume public hashes of nonces or bodies are strictly anonymous. Never log a hash of the secret thinking it is "safe"; minimization prefers logging stable key record IDs/versions rather than derived secret fingerprints.
 
-### 6.3. Giữ integrity, availability và privacy
+### 6.3. Preserving Integrity, Availability, and Privacy
 
-Một security audit có giá trị phải đảm bảo:
+A valuable security audit must ensure:
 
-- **Append-only/WORM** hoặc immutability khi yêu cầu kiểm chứng lịch sử.
-- Quyền ghi tách khỏi quyền xóa/sửa; audit sink/transport được xác thực và mã hóa.
-- Unique `eventId`; dedup khi exporter retry, không đếm duplicate hai lần.
-- Quan sát queue lag, delivery errors, backlog, dead-letter; tránh silent event loss.
-- UTC wall-clock đồng bộ, có thể có sequence/monotonic offset để điều tra thứ tự.
-- Retention, access controls, encryption at rest và chính sách legal hold rõ.
-- Hash-chain/batch signatures **nếu** cần integrity proof cao và quản trị signing key độc lập.
-- Hạn chế raw claimedKeyId trong metrics/SIEM shared để tránh key enumeration và cardinality explosion.
+- **Append-only/WORM** or immutability where historical proof is required.
+- Write permissions separated from delete/modify permissions; authenticated and encrypted audit sinks/transports.
+- Unique `eventId`; deduplicate on exporter retries without double-counting.
+- Monitoring for queue lag, delivery errors, backlogs, and dead-letter queues; prevent silent event loss.
+- Synchronized UTC wall clocks, optionally with sequence/monotonic offsets for ordering investigations.
+- Clear retention, access controls, encryption at rest, and legal hold policies.
+- Hash-chains or batch signatures **when** high integrity proof is needed, using independently managed signing keys.
+- Restrict raw `claimedKeyId` in shared metrics/SIEMs to prevent key enumeration and cardinality explosions.
 
-**Chính sách sink failure phải do hệ thống quyết định:** nếu bắt buộc audit durable trước giao dịch thì sink down phải dừng xử lý an toàn; nếu async, cần durable queue/outbox/alert và xử lý gap. Không coi `System.out.println` là security audit production.
+**Sink-failure policy must be an explicit system decision:** if durable auditing before transactions is mandatory, sink failure must halt processing safely (fail closed); if asynchronous, use durable queues/outboxes/alerts and handle gaps. Never treat `System.out.println` as production security auditing.
 
-### 6.4. Timestamp trong audit khác timestamp được ký
+### 6.4. Audit Timestamps Differ from Signed Timestamps
 
-- `occurredAt`: server UTC wall clock (e.g. `Clock.systemUTC().instant()`).
-- `signedTimestamp`: claim client, Unix epoch seconds, nằm trong HMAC canonical bytes.
-- `durationNanos`: dùng `System.nanoTime()` đo thời lượng; origin không phải epoch.
-- `keyEffectiveAt`: deadline từ key store server-managed, **không lấy time của client làm nguồn**.
+- `occurredAt`: server UTC wall clock (e.g., `Clock.systemUTC().instant()`).
+- `signedTimestamp`: client claim, Unix epoch seconds, covered in HMAC canonical bytes.
+- `durationNanos`: use `System.nanoTime()` for elapsed duration; its origin is not epoch.
+- `keyEffectiveAt`: deadlines from the server-managed key store, **never sourced from client time**.
 
-Có thể tính skew theo seconds sau khi parse timestamp, nhưng phải tránh overflow (`Math.subtractExact` hoặc kiểm phạm vi phù hợp). Clock các verifier nodes nên đồng bộ và event-time/ingestion-time nên được phân biệt trong hệ thống phân tán.
+You can compute skew in seconds after parsing the timestamp while guarding overflow (`Math.subtractExact` or explicit bounds). Verifier node clocks should be synchronized, and event-time vs. ingestion-time should be distinguished in distributed systems.
 
-## 7. Gateway, proxy và nối Key ID vào audit end-to-end
+## 7. Gateways, Proxies, and End-to-End Key ID Auditing
 
 ~~~mermaid
 sequenceDiagram
@@ -442,75 +442,74 @@ sequenceDiagram
     participant A as Authorization
     C->>C: keyId, canonical request, HMAC
     C->>G: Authorization + timestamp + nonce + signed request
-    G->>G: Sinh edgeRequestId, reject duplicate fields
+    G->>G: Generate edgeRequestId, reject duplicate fields
     G->>V: Preserved signed content + trusted edgeRequestId
     V->>K: Lookup audience/client/keyId
     K-->>V: Key record, state, secret
-    V->>V: Verify MAC; trustedKeyId chỉ sau MAC match
+    V->>V: Verify MAC; trustedKeyId only after MAC match
     V->>V: Verify timestamp seconds
     V->>N: Atomic reserve nonce per client
-    N-->>V: Reserved hoặc replay
+    N-->>V: Reserved or replay
     V->>L: Terminal authentication event
-    V->>A: Principal nếu anti-replay pass
-    A->>L: Authorization event riêng
+    V->>A: Principal if anti-replay passes
+    A->>L: Separate authorization event
 ~~~
 
-### 7.1. Những biến đổi gateway cần test
+### 7.1. Gateway Transformations to Test
 
-| Thay đổi | Rủi ro | Biện pháp |
+| Transformation | Risk | Mitigation |
 |---|---|---|
-| Gateway sửa `key_id` hoặc `X-Key-Id` | Lookup sai, MAC fail | Không rewrite signed selector |
-| Proxy chuyển giá trị key ID sang lowercase | Case-sensitive key bị đổi | Chỉ field names case-insensitive, values theo contract |
-| Gateway nhận `X-Verified-Key-Id` từ client | Attacker tạo “verified” metadata giả | Strip untrusted headers, kênh nội bộ đáng tin |
-| Gộp duplicate Authorization/Key-ID fields | Backend/WAF chọn khác nhau | Reject duplicate tại ingress |
-| Rewrite raw URI/query/body | HMAC mismatch, forensic khó so | Chốt canonicalization và verify boundary |
-| CDN cache trước verifier | Bỏ qua authn/authz | Cache policy đúng, không bypass |
-| Gateway clock sai | Timeline audit sai, freshness false reject | UTC/NTP và monitoring clock skew |
-| Verifier A/B có key caches khác nhau | Một node đã revoke, node kia còn verify | Key-store consistency/version/cutover |
-| Nonce stores local hoặc eventual-only | Replay được accept tại nhiều nodes | Shared atomic store/fail closed |
-| Debug middleware log raw Authorization | Lộ tag/metadata | Redaction từ framework/edge |
-| Proxy thay signed request ID để trace | MAC fail và correlation mismatch | Tạo **edgeRequestId riêng** không rewrite signed ID |
+| Gateway alters `key_id` or `X-Key-Id` | Wrong lookup, MAC failure | Never rewrite signed selectors |
+| Proxy lowercases key ID value | Case-sensitive key altered | Only field names are case-insensitive; values follow contract |
+| Gateway accepts `X-Verified-Key-Id` from client | Attacker injects fake "verified" metadata | Strip untrusted headers; use trusted internal channel |
+| Merges duplicate Authorization/Key-ID fields | Backend/WAF pick different values | Reject duplicates at ingress |
+| Rewrites raw URI/query/body | HMAC mismatch; hard forensic matching | Lock down canonicalization and verification boundary |
+| CDN caches ahead of verifier | Bypasses authn/authz | Enforce proper cache policy; never bypass |
+| Skewed gateway clock | Corrupted audit timelines, false freshness rejects | UTC/NTP and clock skew monitoring |
+| Verifier A/B hold divergent key caches | One node revoked, another still verifies | Key-store consistency/versioning/cutover |
+| Local or eventual-only nonce stores | Replays accepted across nodes | Shared atomic store / fail closed |
+| Debug middleware logs raw Authorization | Leaks tags/metadata | Redact at framework/edge |
+| Proxy replaces signed request ID for tracing | MAC fails and correlation mismatches | Generate **separate `edgeRequestId`** without rewriting signed ID |
 
-### 7.2. Dùng nhiều loại request ID đúng mục đích
+### 7.2. Using Distinct Request IDs for Their Intended Roles
 
-Một request đi từ client qua CDN, WAF, API gateway đến verifier và business handler. Nên tách:
+A request travels from client through CDN, WAF, and API gateway to verifier and business handler. Separate:
 
-- `edgeRequestId`: gateway **đáng tin tự sinh**, duy nhất per HTTP attempt.
-- `signedClientRequestId`: do client gửi và được ký; chỉ trusted sau HMAC.
-- `auditEventId`: riêng cho từng event, giúp dedup audit pipeline.
-- `traceId`: trace context theo trust rules; có thể nhận từ client nhưng phải validate.
-- `idempotencyKey`: nếu có, ổn định qua retry một logical operation, không thay nonce.
+- `edgeRequestId`: **generated by trusted gateway**, unique per HTTP attempt.
+- `signedClientRequestId`: sent by client and signed; trusted only post-HMAC.
+- `auditEventId`: unique per audit event, supporting pipeline deduplication.
+- `traceId`: trace context per trust rules; if accepted from client, must be validated.
+- `idempotencyKey`: when present, stable across retries of one logical operation; never replaces nonce.
 
-Ví dụ retry qua key rotation:
+Example retry across key rotation:
 
 ~~~text
 Attempt 1: keyId=old, nonce=N1, timestamp=T1, requestId=R1, MAC=S1
 Attempt 2: keyId=new, nonce=N2, timestamp=T2, requestId=R2, MAC=S2
-           idempotencyKey=I giữ nguyên (nếu cùng operation)
+           idempotencyKey=I stays unchanged (if same operation)
 ~~~
 
-Đây có thể là **hai lượt authentication thành công nhưng chỉ một giao dịch**. Không kết luận “duplicate payment” chỉ từ hai `verifiedKeyId` khác nhau. Nonce scope minh họa là `(audience, authenticatedClientId, nonce)`, **không chứa key ID**, để tránh reset replay protection trong rotation.
+These may be **two successful authentications yet only one business transaction**. Never infer "duplicate payment" solely from two different `verifiedKeyId` values. The illustrative nonce scope is `(audience, authenticatedClientId, nonce)`, **excluding key ID**, so rotation does not reset replay protection.
 
+## 8. Java 17: Verifying HMAC and Emitting Properly Trusted Audits
 
-## 8. Java 17: kiểm HMAC và xuất audit có mức trust đúng
+The following Java 17 example uses **standard JCA** and in-memory structures within a single JVM, requiring no Spring, Gradle, or external libraries. Rather than building production HTTP middleware, it focuses on **deciding when a key ID may be recorded as verified**.
 
-Ví dụ Java 17 sau dùng **JCA chuẩn** và bộ nhớ trong một JVM, không cần Spring/Gradle hoặc thư viện bên ngoài. Trọng tâm không phải làm HTTP middleware production mà là minh họa **quyết định khi nào một key ID có thể được gọi là verified**.
+Features:
 
-Ví dụ gồm:
+- Custom `Authorization`: `HMAC-SHA256 client_id="...", key_id="...", signature="..."`, parsing **exactly one** header.
+- Request containing method, raw target, Content-Type, **epoch seconds** timestamp, 16-byte Base64URL nonce, signed client request ID, and raw body.
+- Canonical HMAC `hmac-key-audit-v1` with 11 lines, body SHA-256, 32-byte secret, and 32-byte tag.
+- `MessageDigest.isEqual` after strict unpadded Base64URL decode (43 chars).
+- Key lookup `(audience, claimedClientId, claimedKeyId)` handling `ACTIVE`, `VERIFY_ONLY`, and `REVOKED`.
+- Audit sink recording **one terminal authentication event per attempt**, with separate fields for claimed and verified IDs.
+- Timestamp ±300 seconds, nonce scoped per **authenticated client**, atomic reservation via `ConcurrentHashMap.compute`.
+- Independent authorization event using only the authenticated principal.
+- Tests for forged MACs, non-existent keys, revoked keys, stale requests, nonce replays, key rotation, two clients sharing a nonce, and concurrent requests.
 
-- Custom `Authorization`: `HMAC-SHA256 client_id="...", key_id="...", signature="..."`, parse đúng **một** header.
-- Request có method, raw target, Content-Type, timestamp **epoch seconds**, nonce 16-byte Base64URL, signed client request ID và raw body.
-- Canonical HMAC `hmac-key-audit-v1` gồm 11 dòng, body SHA-256, secret 32 byte và tag 32 byte.
-- `MessageDigest.isEqual` sau strict Base64URL no-padding decode (43 ký tự).
-- Key lookup `(audience, claimedClientId, claimedKeyId)`, xử lý `ACTIVE`, `VERIFY_ONLY` và `REVOKED`.
-- Audit sink lưu **một terminal authentication event/attempt**, claim và verified ID là fields **khác nhau**.
-- Timestamp ±300 giây, nonce scope per **authenticated client**, atomic reservation bằng `ConcurrentHashMap.compute`.
-- Authorization event độc lập, chỉ sử dụng authenticated principal.
-- Tests MAC giả, key không tồn tại, key bị revoke, request quá cũ, nonce replay, rotate key, hai clients cùng nonce và concurrent requests.
+**Note:** `InMemoryAuditSink` is a non-durable demo; `LocalNonceStore` is atomic only within one JVM with no background cleanup. Production needs a controlled persistent audit sink and a shared atomic nonce store.
 
-**Lưu ý:** `InMemoryAuditSink` là demo không durable; `LocalNonceStore` chỉ atomic trong một JVM và không có cleanup nền. Production cần persistent audit sink có controls và shared atomic nonce store.
-
-### 8.1. Mã nguồn `KeyIdAuditHmacDemo.java`
+### 8.1. Source Code `KeyIdAuditHmacDemo.java`
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -555,7 +554,7 @@ public final class KeyIdAuditHmacDemo {
 
     private KeyIdAuditHmacDemo() {}
 
-    // HTTP adapter phải kiểm duplicate headers và raw bytes trước đây.
+    // HTTP adapter must validate duplicate headers and raw bytes beforehand.
     public record Request(
             String method, String rawTarget, String contentType,
             String timestamp, String nonce, String clientRequestId,
@@ -583,7 +582,7 @@ public final class KeyIdAuditHmacDemo {
         ACTIVE, VERIFY_ONLY, REVOKED
     }
 
-    // Trusted key record. Secret không nằm trong audit event.
+    // Trusted key record. Secret is excluded from audit events.
     public record KeyRecord(
             KeyRef ref, KeyState state,
             long verifyUntilEpochSeconds, byte[] secret) {
@@ -623,8 +622,8 @@ public final class KeyIdAuditHmacDemo {
         AUTHENTICATED
     }
 
-    // Không có secret, signature, Authorization raw hay body.
-    // Nếu used in production, sink phải áp privacy/retention policy.
+    // No secret, signature, raw Authorization, or body.
+    // In production, sink must enforce privacy/retention policies.
     public record AuditEvent(
             String eventId, Instant occurredAt,
             String edgeRequestId, String eventType,
@@ -638,7 +637,7 @@ public final class KeyIdAuditHmacDemo {
         void append(AuditEvent event);
     }
 
-    // DEMO: thread-safe nhưng KHÔNG durable, KHÔNG WORM.
+    // DEMO: thread-safe, yet NOT durable and NOT WORM.
     public static final class InMemoryAuditSink
             implements AuditSink {
         private final ConcurrentLinkedQueue<AuditEvent> entries =
@@ -676,13 +675,13 @@ public final class KeyIdAuditHmacDemo {
             Outcome outcome, Principal principal,
             String edgeRequestId) {}
 
-    // Mutable context cục bộ MỘT attempt, không chia sẻ threads.
+    // Mutable context local to ONE attempt; never shared across threads.
     private static final class AuditContext {
         final String edgeRequestId;
         final Instant occurredAt;
         Credential claim;          // UNVERIFIED
-        KeyRecord lookedUpRecord;  // Record tồn tại, MAC CHƯA chứng minh.
-        KeyRecord macVerifiedKey;  // Chỉ set sau MAC đúng.
+        KeyRecord lookedUpRecord;  // Record exists; MAC NOT YET proven.
+        KeyRecord macVerifiedKey;  // Set ONLY after valid MAC.
         Long timestampSkewSeconds;
 
         AuditContext(String edgeRequestId, Instant occurredAt) {
@@ -806,7 +805,7 @@ public final class KeyIdAuditHmacDemo {
         String client = identifier(clientId);
         String key = identifier(keyId);
         String timestamp = request.timestamp();
-        parseEpochSeconds(timestamp); // Không tự đổi đơn vị.
+        parseEpochSeconds(timestamp); // Never convert units implicitly.
         String nonce = randomField(request.nonce());
         String requestId = randomField(request.clientRequestId());
 
@@ -866,7 +865,7 @@ public final class KeyIdAuditHmacDemo {
                     && now <= record.verifyUntilEpochSeconds());
     }
 
-    // Chỉ một terminal authentication event cho một attempt.
+    // Exactly one terminal authentication event per attempt.
     private static AuthResult finish(
             AuditContext ctx, Outcome outcome,
             AuditSink sink, SecureRandom rng) {
@@ -900,8 +899,8 @@ public final class KeyIdAuditHmacDemo {
                 outcome, principal, ctx.edgeRequestId);
     }
 
-    // Audit sink của demo không fail. Production phải quyết định rõ
-    // fail-closed hoặc durable outbox khi audit bắt buộc.
+    // Demo audit sink does not fail. Production must explicitly choose
+    // fail-closed or durable outbox when auditing is mandatory.
     public static AuthResult authenticate(
             Request request, List<String> authorizationValues,
             Map<KeyRef, KeyRecord> keyStore,
@@ -969,7 +968,7 @@ public final class KeyIdAuditHmacDemo {
                     auditSink, rng);
         }
 
-        // CHỈ từ dòng này mới được ghi verifiedKeyId!
+        // ONLY from this line onward may verifiedKeyId be set!
         ctx.macVerifiedKey = record;
         try {
             long signed = parseEpochSeconds(request.timestamp());
@@ -987,7 +986,7 @@ public final class KeyIdAuditHmacDemo {
                     auditSink, rng);
         }
 
-        // Nonce scope không chứa keyId: replay policy xuyên rotation.
+        // Nonce scope excludes keyId: replay policy spans rotation.
         NonceScope nonceKey = new NonceScope(
                 record.ref().audience(),
                 record.ref().clientId(),
@@ -1006,7 +1005,7 @@ public final class KeyIdAuditHmacDemo {
         return finish(ctx, Outcome.AUTHENTICATED, auditSink, rng);
     }
 
-    // Authorization là event riêng, KHÔNG dùng claimed key ID.
+    // Authorization is a separate event; NEVER uses claimed key ID.
     public static boolean authorizeOrder(
             AuthResult authn, String ownerFromTrustedDatabase,
             Clock clock, AuditSink sink, SecureRandom rng) {
@@ -1137,7 +1136,7 @@ public final class KeyIdAuditHmacDemo {
                 "/v1/orders?mode=commit", body);
         String oldHeader = sign(initial, oldKey);
 
-        // Success: verified key chỉ được log sau MAC + nonce pass.
+        // Success: verified key may only be logged after MAC + nonce pass.
         AuthResult first = authenticate(initial,
                 List.of(oldHeader), keys, clock, nonces, audit, rng);
         require(first.outcome() == Outcome.AUTHENTICATED,
@@ -1146,7 +1145,7 @@ public final class KeyIdAuditHmacDemo {
                 && "k-old".equals(first.principal().verifiedKeyId()),
                 "Authenticated identity includes trusted key ID");
 
-        // HMAC đúng nhưng nonce reused: không có auth success mới.
+        // Valid HMAC, reused nonce: no new auth success.
         AuthResult replay = authenticate(initial,
                 List.of(oldHeader), keys, clock, nonces, audit, rng);
         require(replay.outcome() == Outcome.REPLAY_NONCE,
@@ -1154,21 +1153,21 @@ public final class KeyIdAuditHmacDemo {
         require(replay.principal() == null,
                 "Replay must not create a principal");
 
-        // Key mới của cùng client không reset nonce namespace.
+        // New key for same client does not reset nonce namespace.
         AuthResult rotatedReplay = authenticate(initial,
                 List.of(sign(initial, newKey)), keys, clock,
                 nonces, audit, rng);
         require(rotatedReplay.outcome() == Outcome.REPLAY_NONCE,
                 "Cross-key replay rejected");
 
-        // Khác authenticated client: cùng nonce vẫn là namespace khác.
+        // Different authenticated client: same nonce gets separate namespace.
         AuthResult other = authenticate(initial,
                 List.of(sign(initial, otherKey)), keys, clock,
                 nonces, audit, rng);
         require(other.outcome() == Outcome.AUTHENTICATED,
                 "Other client has separate nonce namespace");
 
-        // Candidate key tồn tại, MAC sai -> verifiedKeyId = null.
+        // Candidate key exists, wrong MAC -> verifiedKeyId = null.
         Request wrongMacRequest = request(
                 now, newId(rng), newId(rng),
                 "/v1/orders?mode=commit", body);
@@ -1191,7 +1190,7 @@ public final class KeyIdAuditHmacDemo {
                 .outcome() == Outcome.AUTHENTICATED,
                 "Bad MAC must not poison nonce");
 
-        // Unknown key ID: chỉ là claim, không có verified key.
+        // Unknown key ID: claim only, no verified key.
         String unknownHeader = good.replace(
                 "key_id=\"k-new\"", "key_id=\"k-missing\"");
         AuthResult missingKey = authenticate(wrongMacRequest,
@@ -1199,7 +1198,7 @@ public final class KeyIdAuditHmacDemo {
         require(missingKey.outcome() == Outcome.KEY_NOT_FOUND,
                 "Unknown key rejected");
 
-        // Key đã revoked: dù biết secret để tính đúng MAC cũng fail.
+        // Revoked key: fails even if sender knows secret to compute valid MAC.
         KeyRecord revoked = new KeyRecord(
                 new KeyRef(AUDIENCE, "merchant-17", "k-revoked"),
                 KeyState.REVOKED, 0L, newSecret);
@@ -1213,8 +1212,8 @@ public final class KeyIdAuditHmacDemo {
         require(revokedResult.outcome() == Outcome.KEY_REVOKED,
                 "Revoked key cannot authenticate");
 
-        // MAC đúng, timestamp cũ: có MAC-verified key nhưng
-        // không có authenticated principal.
+        // Valid MAC, stale timestamp: MAC-verified key present,
+        // yet no authenticated principal.
         Request stale = request(
                 now - 301L, newId(rng), newId(rng),
                 "/v1/orders?mode=commit", body);
@@ -1226,14 +1225,14 @@ public final class KeyIdAuditHmacDemo {
         require(staleResult.principal() == null,
                 "Stale request must not create principal");
 
-        // Malformed Authorization: không gắn trusted key ID.
+        // Malformed Authorization: no trusted key ID attached.
         AuthResult malformed = authenticate(initial,
                 List.of(oldHeader, oldHeader), keys, clock,
                 nonces, audit, rng);
         require(malformed.outcome() == Outcome.MALFORMED_AUTHORIZATION,
                 "Duplicate Authorization rejected");
 
-        // MAC đúng không tự cấp quyền trên resource tenant khác.
+        // Valid MAC does not grant permission on another tenant's resource.
         require(!authorizeOrder(
                 first, "merchant-42", clock, audit, rng),
                 "Authorization denied for another tenant");
@@ -1241,8 +1240,8 @@ public final class KeyIdAuditHmacDemo {
                 first, "merchant-17", clock, audit, rng),
                 "Authorization allowed for owned resource");
 
-        // Concurrent request cùng key/nonce: một AUTHENTICATED,
-        // các attempt còn lại log REPLAY_NONCE riêng.
+        // Concurrent requests sharing key/nonce: one AUTHENTICATED,
+        // remaining attempts log REPLAY_NONCE individually.
         Request racing = request(
                 now, newId(rng), newId(rng),
                 "/v1/orders?mode=commit", body);
@@ -1251,7 +1250,7 @@ public final class KeyIdAuditHmacDemo {
                 keys, clock, audit, rng);
 
         // Assert audit semantics: invalid MAC/unknown/revoked
-        // KHÔNG được gắn verifiedKeyId.
+        // MUST NOT carry verifiedKeyId.
         List<AuditEvent> events = audit.snapshot();
         boolean seenBadMac = false;
         boolean seenReplayWithVerifiedKey = false;
@@ -1290,7 +1289,7 @@ public final class KeyIdAuditHmacDemo {
                 && seenAuthnSuccess && seenAuthzDenied,
                 "Audit must contain representative outcomes");
 
-        // Demo audit records KHÔNG có secret/HMAC/body.
+        // Demo audit records contain NO secret/HMAC/body.
         String auditText = events.toString();
         require(!auditText.contains(
                 HexFormat.of().formatHex(newSecret)),
@@ -1306,113 +1305,112 @@ public final class KeyIdAuditHmacDemo {
 }
 ~~~
 
-### 8.2. Cách chạy
+### 8.2. How to Run
 
-Lưu đoạn mã vào `KeyIdAuditHmacDemo.java` rồi dùng JDK 17+:
+Save the snippet as `KeyIdAuditHmacDemo.java` and run with JDK 17+:
 
 ~~~bash
 javac KeyIdAuditHmacDemo.java
 java KeyIdAuditHmacDemo
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 PASS HMAC Key ID audit/rotation/replay tests
 ~~~
 
-### 8.3. Test nào trực tiếp chứng minh audit trust boundary?
+### 8.3. Which Tests Directly Prove the Audit Trust Boundary?
 
-| Test | Hành vi | Audit kỳ vọng |
+| Test | Behavior | Expected audit |
 |---|---|---|
-| Key cũ `VERIFY_ONLY` còn hạn, MAC đúng | Authenticated | `verifiedKeyId=k-old`, `outcome=AUTHENTICATED` |
-| Exact request replay | MAC vẫn đúng, nonce đã dùng | `verifiedKeyId=k-old`, `outcome=REPLAY_NONCE`, **không có principal mới** |
-| Key mới cùng client tái sử dụng nonce | MAC mới đúng nhưng replay | `verifiedKeyId=k-new` + replay outcome |
-| Client khác có cùng nonce | Scope khác | `verifiedClientId=merchant-42`, authenticated riêng |
-| Key có thật nhưng tag sai | MAC mismatch | `claimedKeyId=k-new`, **`verifiedKeyId=null`** |
-| Key không tồn tại | Lookup fail | `claimedKeyId=k-missing`, **`verifiedKeyId=null`** |
-| Key bị revoke | Key state fail | `outcome=KEY_REVOKED`, **`verifiedKeyId=null`** |
-| Timestamp cũ, MAC đúng | Freshness fail | MAC-verified key có thể lưu, **nhưng không authentication success** |
-| Duplicate Authorization | Parse fail | Không gắn trusted key |
-| Authenticated nhưng resource khác tenant | Authorization deny | Event `AUTHORIZATION_DENIED` riêng, không đổi authn outcome |
-| Tám request đồng thời cùng nonce | Atomic reserve một lần | **Một** `AUTHENTICATED`, các attempt còn lại `REPLAY_NONCE` |
+| Unexpired `VERIFY_ONLY` old key, valid MAC | Authenticated | `verifiedKeyId=k-old`, `outcome=AUTHENTICATED` |
+| Exact request replay | MAC still valid, nonce already used | `verifiedKeyId=k-old`, `outcome=REPLAY_NONCE`, **no new principal** |
+| New key for same client reuses nonce | New MAC valid yet replayed | `verifiedKeyId=k-new` + replay outcome |
+| Different client with same nonce | Different scope | `verifiedClientId=merchant-42`, authenticated separately |
+| Real key, wrong tag | MAC mismatch | `claimedKeyId=k-new`, **`verifiedKeyId=null`** |
+| Non-existent key | Lookup fails | `claimedKeyId=k-missing`, **`verifiedKeyId=null`** |
+| Revoked key | Key state fails | `outcome=KEY_REVOKED`, **`verifiedKeyId=null`** |
+| Stale timestamp, valid MAC | Freshness fails | MAC-verified key may be saved, **not authentication success** |
+| Duplicate Authorization | Parse fails | No trusted key attached |
+| Authenticated yet resource belongs to another tenant | Authorization denies | Separate `AUTHORIZATION_DENIED` event; authn outcome unchanged |
+| Eight concurrent requests with same nonce | Atomic reserve once | **One** `AUTHENTICATED`, all remaining attempts `REPLAY_NONCE` |
 
-### 8.4. Điều ví dụ không triển khai
+### 8.4. What the Example Does Not Implement
 
-- `InMemoryAuditSink` **không durable**, không mã hóa, không WORM, không hỗ trợ recovery khi process crash hoặc exporter mất kết nối. Trong thực tế phải chọn rõ **fail-closed hay durable outbox**.
-- `LocalNonceStore` chỉ atomic trong **một JVM**, không có eviction nền, không kháng failover/multi-region; phải dùng shared atomic store có TTL thật.
-- Demo key records ở RAM, chưa dùng KMS, key version/tombstones, audit management-plane chính thức.
-- `parseAuthorization` chỉ nhận subset cú pháp custom HMAC v1; không thay HTTP parser và checks duplicate headers, request smuggling, framing, content coding ở gateway.
-- `AuditEvent` là record có vài fields cho mục đích học tập; production cần schema governance, access control, retention, redaction, alerting và provenance.
-- `authenticate` đo thời gian theo injected `Clock` cố định; không chứng minh production clocks đồng bộ hoặc không có timing oracle toàn pipeline.
-- `authorizeOrder` chỉ kiểm resource owner string từ phía trusted database; authorization thật cần action/resource/tenant roles và policy engine.
-- Test ký và verify bằng cùng canonical helper có thể cùng sai; cần **golden fixtures cross-language** và STEP 6 QA chuyên môn.
-- Việc assert “không thấy secret trong string events” là **sanity check**, không chứng minh toàn bộ hệ thống log production không bao giờ leak credentials.
-- Giới hạn route/body của demo để tập trung Key ID trong audit; API thật cần full canonicalization contract và kiểm thử qua HTTP/1.1, HTTP/2, gateway.
+- `InMemoryAuditSink` is **not durable**, not encrypted, not WORM, and does not recover across process crashes or exporter disconnects. In practice, explicitly choose **fail-closed or a durable outbox**.
+- `LocalNonceStore` is atomic only within **one JVM**, without background eviction, failover resistance, or multi-region consistency; use a shared atomic store with real TTL.
+- Demo key records live in RAM without KMS, key versions/tombstones, or formal management-plane audits.
+- `parseAuthorization` parses only a custom HMAC v1 syntax subset; it does not replace an HTTP parser checking duplicate headers, request smuggling, framing, and content encodings at the gateway.
+- `AuditEvent` is a compact educational record; production needs schema governance, access control, retention, redaction, alerting, and provenance.
+- `authenticate` reads time from a fixed injected `Clock`; this does not prove production clocks are synchronized or the pipeline lacks timing oracles.
+- `authorizeOrder` checks only a resource owner string from a trusted database; real authorization requires action/resource/tenant roles and a policy engine.
+- Signing and verifying with the same canonical helper in tests could mask shared bugs; add **cross-language golden fixtures** and specialized STEP 6 QA.
+- Asserting "no secret appears in stringified events" is a **sanity check**, not proof that production logging never leaks credentials.
+- Demo route/body restrictions keep focus on Key ID auditing; real APIs need a complete canonicalization contract and testing through HTTP/1.1, HTTP/2, and gateways.
 
+## 9. Key ID Audit Test Matrix
 
-## 9. Ma trận kiểm thử audit theo Key ID
+A system can check HMACs accurately and **still write broken audits**. Tests must independently assert both **authentication outcomes** and **audit event contents**.
 
-Một hệ thống có thể kiểm HMAC đúng nhưng **vẫn viết audit sai**. Do đó bộ test cần đối chiếu **kết quả xác thực** và **nội dung audit event** bằng expected độc lập.
+### 9.1. Key Lookup, MAC, and Identity Trustworthiness
 
-### 9.1. Key lookup, MAC và độ tin cậy của identity
-
-| Case | Mô tả | Auth outcome | `claimedKeyId` | `verifiedKeyId` |
+| Case | Description | Auth outcome | `claimedKeyId` | `verifiedKeyId` |
 |---|---|---|---|---|
-| A1 | Key ACTIVE, MAC đúng, nonce mới | `AUTHENTICATED` | `k-new` | **`k-new`** |
-| A2 | Key VERIFY_ONLY chưa deadline, MAC đúng | `AUTHENTICATED` | `k-old` | **`k-old`** |
-| A3 | Key VERIFY_ONLY đã quá deadline | `KEY_EXPIRED` | `k-old` | **null** |
-| A4 | Key REVOKED, attacker/sender biết secret cũ | `KEY_REVOKED` | `k-revoked` | **null** |
-| A5 | Key ID không tồn tại | `KEY_NOT_FOUND` | `unknown` | **null** |
-| A6 | Key ID thuộc client B, claim client A | Lookup reject | `key-of-b` | **null** |
-| A7 | Candidate key tồn tại, tag sai byte đầu | `MAC_MISMATCH` | `k-new` | **null** |
-| A8 | Candidate key tồn tại, tag sai byte cuối | `MAC_MISMATCH` | `k-new` | **null** |
-| A9 | MAC đúng nhưng timestamp `now-301` | `TIMESTAMP_OUT_OF_WINDOW` | `k-new` | **Có thể là k-new**, nhưng authenticated=false |
-| A10 | MAC đúng nhưng nonce đã dùng | `REPLAY_NONCE` | `k-new` | **Có thể là k-new**, nhưng authenticated=false |
-| A11 | MAC đúng nhưng nonce store down | `NONCE_STORE_UNAVAILABLE` | `k-new` | **Có thể là k-new**, nhưng authenticated=false |
-| A12 | Authn thành công, resource tenant khác | `AUTHENTICATED` rồi `AUTHORIZATION_DENIED` | `k-new` | **k-new** trên authn/authz, không cấp quyền |
+| A1 | Key ACTIVE, valid MAC, fresh nonce | `AUTHENTICATED` | `k-new` | **`k-new`** |
+| A2 | Key VERIFY_ONLY before deadline, valid MAC | `AUTHENTICATED` | `k-old` | **`k-old`** |
+| A3 | Key VERIFY_ONLY past deadline | `KEY_EXPIRED` | `k-old` | **null** |
+| A4 | Key REVOKED, attacker/sender knows old secret | `KEY_REVOKED` | `k-revoked` | **null** |
+| A5 | Key ID does not exist | `KEY_NOT_FOUND` | `unknown` | **null** |
+| A6 | Key ID belongs to client B, claims client A | Lookup rejects | `key-of-b` | **null** |
+| A7 | Candidate key exists, tag wrong on first byte | `MAC_MISMATCH` | `k-new` | **null** |
+| A8 | Candidate key exists, tag wrong on last byte | `MAC_MISMATCH` | `k-new` | **null** |
+| A9 | Valid MAC, timestamp `now-301` | `TIMESTAMP_OUT_OF_WINDOW` | `k-new` | **May be `k-new`**, yet authenticated=false |
+| A10 | Valid MAC, reused nonce | `REPLAY_NONCE` | `k-new` | **May be `k-new`**, yet authenticated=false |
+| A11 | Valid MAC, nonce store down | `NONCE_STORE_UNAVAILABLE` | `k-new` | **May be `k-new`**, yet authenticated=false |
+| A12 | Authn succeeds, different resource tenant | `AUTHENTICATED` then `AUTHORIZATION_DENIED` | `k-new` | **`k-new`** on authn/authz; no access granted |
 
-Tại A9–A11, event có thể ghi **MAC-verified key record** nhưng **không có authenticated principal cho request được xử lý tiếp**. Nếu schema dùng `verifiedKeyId` cho cả MAC-verified failures, field `outcome` và `macVerified` là bắt buộc để tránh hiểu nhầm. Một thiết kế khác có thể dùng tên `macVerifiedKeyId` rõ hơn và chỉ dùng `authenticatedKeyId` khi toàn bộ authn/anti-replay pass.
+In A9–A11, the event can record the **MAC-verified key record** while **emitting no authenticated principal to downstream processing**. If a schema uses `verifiedKeyId` on MAC-verified failures too, `outcome` and `macVerified` fields are mandatory to prevent misreading. An alternative design uses `macVerifiedKeyId` explicitly and sets `authenticatedKeyId` only when all authn/anti-replay checks pass.
 
-### 9.2. Parser/header negative tests
+### 9.2. Parser/Header Negative Tests
 
-| Request input | Kết quả | Audit |
+| Request input | Result | Audit |
 |---|---|---|
-| Không có `Authorization` | Reject | `MALFORMED_AUTHORIZATION`, không có verified ID |
-| Hai Authorization fields | Reject | Không tự chọn first/last |
-| Duplicate `key_id` trong auth-params | Reject | Không log một value như đã verify |
-| Scheme `Bearer` hoặc `HMAC-SHA1` | Reject theo custom v1 | Không fallback secret/algorithm |
-| Client/key ID chứa newline, NUL hoặc whitespace | Reject | Không đưa raw malformed text vào log |
-| Key ID dài hàng nghìn ký tự | Reject trước lookup | Không tạo high-cardinality key labels |
-| Key ID viết khác chữ hoa/thường | Lookup theo **đúng case-sensitive value** | Không tự lower-case ID |
-| Hai `X-Timestamp` hoặc `X-Nonce` headers | Reject ở HTTP adapter | Không log MAC verified nếu chưa xác minh |
-| `X-Request-Id` do client tự gắn “admin” | Reject format hoặc giữ untrusted claim | `edgeRequestId` phải do server tạo |
-| Signature sai Base64URL hoặc cắt ngắn | Reject | Không log raw tag |
-| Signed URI/body bị đổi qua gateway | MAC fail | Ghi canonical version và stage, không log body |
+| Missing `Authorization` | Reject | `MALFORMED_AUTHORIZATION`, no verified ID |
+| Two Authorization fields | Reject | Never auto-select first/last |
+| Duplicate `key_id` in auth-params | Reject | Never log one value as verified |
+| Scheme `Bearer` or `HMAC-SHA1` | Reject per custom v1 | No secret/algorithm fallback |
+| Client/key ID contains newline, NUL, or whitespace | Reject | Never write raw malformed text to logs |
+| Multi-thousand-character Key ID | Reject pre-lookup | Prevent high-cardinality key labels |
+| Differently cased Key ID | Look up by **exact case-sensitive value** | Never auto-lowercase ID |
+| Two `X-Timestamp` or `X-Nonce` headers | Reject in HTTP adapter | Never log MAC verified if unverified |
+| Client-set `X-Request-Id` "admin" | Reject format or keep untrusted claim | `edgeRequestId` must be server-generated |
+| Invalid Base64URL or truncated signature | Reject | Never log raw tag |
+| Signed URI/body altered via gateway | MAC fails | Record canonical version and stage; omit body |
 
-### 9.3. Integrity/retention tests dành riêng cho audit sink
+### 9.3. Integrity/Retention Tests Specific to the Audit Sink
 
-1. Gửi cùng event tới audit pipeline hai lần vì exporter retry: `eventId` giúp **không double count**.
-2. Cho audit queue đầy: xác nhận policy **fail closed** hoặc durable buffering đúng thiết kế, không im lặng bỏ record.
-3. Ngắt mạng tới SIEM: local service không được báo đã **durably audited** nếu dữ liệu chỉ nằm trong RAM.
-4. Thay đổi log file cũ: cơ chế append-only/WORM hoặc integrity verification phải phát hiện.
-5. Thử truy cập audit bằng service account không có quyền: phải bị từ chối và chính hành vi này có thể được audit.
-6. Gửi key ID chứa ký tự log control: không tạo được event giả hoặc phá cấu trúc JSON.
-7. Thử search một claimed key ID chưa được verify: dashboard không nhầm nó với legitimate key usage.
-8. Retention hết hạn: secret material có thể đã destroy, nhưng audit/metadata key record vẫn có giải nghĩa hợp lệ.
-9. Key alias trỏ version khác theo thời gian: audit phải xác định được immutable record version.
-10. Chuyển từ key cũ sang key mới trong multi-region: security events không được khẳng định “verified” nếu node đã nhận credential bằng state hết hiệu lực.
-11. Log injection qua `X-Request-Id`, User-Agent, traceparent: field được validate/escaped và mức tin cậy được giữ.
-12. Kiểm tra quyền xem `verifiedKeyId`: không để nhân viên chỉ được xem access log đồng thời xem key inventory toàn tenant.
+1. Send the same event to the audit pipeline twice due to exporter retries: `eventId` prevents **double counting**.
+2. Fill up the audit queue: verify configured **fail-closed** or durable buffering policy, never silently dropping records.
+3. Disconnect network to SIEM: local service must not report **durably audited** when data sits only in RAM.
+4. Modify an old log file: append-only/WORM or integrity checks must detect tampering.
+5. Attempt audit access from an unprivileged service account: must be denied, and the attempt itself can be audited.
+6. Send a Key ID containing log control characters: must not forge events or break JSON structure.
+7. Search for an unverified claimed Key ID: dashboards must not confuse it with legitimate key usage.
+8. Retention expires: secret material may be destroyed, yet audit/metadata key records remain validly interpretable.
+9. Key alias points to different versions over time: audits must resolve the immutable record version.
+10. Switch from old key to new key across regions: security events must not claim "verified" if a node admitted credentials under an invalidated state.
+11. Log injection via `X-Request-Id`, User-Agent, `traceparent`: fields are validated/escaped and trust levels preserved.
+12. Verify read permissions on `verifiedKeyId`: operators allowed only access logs must not view tenant-wide key inventories.
 
-## 10. Phân tích audit theo Key ID: phát hiện rotation và sự cố
+## 10. Analyzing Audits by Key ID: Detecting Rotation Progress and Incidents
 
-### 10.1. Chỉ đếm authenticated usage, không đếm claimed attempts
+### 10.1. Count Only Authenticated Usage, Never Claimed Attempts
 
-Để biết một key cũ đang được sử dụng thật, logic truy vấn phải gần với:
+To see whether an old key is genuinely still used, query logic should resemble:
 
 ~~~sql
--- Pseudocode: tên bảng/fields chỉ minh họa, không gắn DB cụ thể.
+-- Pseudocode: table/field names illustrative only, not bound to a specific DB.
 SELECT
     service_audience,
     verified_client_id,
@@ -1427,168 +1425,163 @@ WHERE event_type = 'HMAC_AUTHENTICATION'
 GROUP BY service_audience, verified_client_id, verified_key_id;
 ~~~
 
-**Không dùng:**
+**Do not use:**
 
 ~~~sql
--- Sai nghĩa: attacker tự đặt claimed_key_id của key bất kỳ.
+-- Misleading: attackers freely set claimed_key_id to any key.
 SELECT claimed_key_id, COUNT(*)
 FROM security_audit
 GROUP BY claimed_key_id;
 ~~~
 
-Truy vấn sai có thể vẫn hữu ích để **đếm attempts khai Key ID**, nhưng không được gắn nhãn “verified key usage”.
+The latter query can help **count attempts claiming a Key ID**, yet must never be labeled "verified key usage."
 
-### 10.2. Các tín hiệu cảnh báo có ý nghĩa
+### 10.2. Meaningful Alerting Signals
 
-| Tín hiệu | Cần điều tra | Cẩn trọng với kết luận |
+| Signal | What to investigate | Caution in interpretation |
 |---|---|---|
-| Verified usage key cũ tăng sát verify-only deadline | Client chưa migrate? SDK bị rollback? | Cần xác nhận theo client và deployment |
-| Claimed attempts với key đã REVOKED tăng | Attacker có thể đang thử selector, hoặc SDK còn cũ | Chưa chứng minh attacker sở hữu secret |
-| MAC mismatches tăng với claimed key hợp lệ | Sai secret, canonicalization/gateway, attack traffic | Không log expected HMAC để debug |
-| KEY_NOT_FOUND bursts | Scan key ID, client dùng sai environment, đồng bộ KMS | Không tiết lộ key existence qua public 401 |
-| REPLAY_NONCE tăng ngay sau SDK retry | SDK gửi lại same nonce/signature | Phân biệt retries thật và attack |
-| Timestamp skew tăng ở một region | Clock drift, NTP issue, long queue delay | Không tự mở rộng replay window bừa bãi |
-| Verified ID khác audience trong cùng trace | Misrouting, tenant confusion | Kiểm trusted audience key binding |
-| Authenticated → AUTHORIZATION_DENIED tăng | Client bị thiếu quyền hoặc đang enumerate resources | Authn không đồng nghĩa authz |
-| Audit queue lag/dropped events | Hệ thống mất khả năng điều tra | Ưu tiên kiểm integrity/availability pipeline |
-| Management KEY_REVOKED không khớp data-plane policy | Cache stale, thiếu invalidate, race cutover | Cần liên kết key store version/time |
+| Verified old-key usage rises near verify-only deadline | Un-migrated client? Rolled-back SDK? | Confirm per client and deployment |
+| Claimed attempts with `REVOKED` key spike | Attacker probing selectors or stale SDK | Does not yet prove attacker holds secret |
+| MAC mismatches spike for valid claimed key | Wrong secret, canonical/gateway drift, attack traffic | Never log expected HMAC to debug |
+| `KEY_NOT_FOUND` bursts | Key ID scanning, wrong environment, KMS sync lag | Never leak key existence via public 401s |
+| `REPLAY_NONCE` spikes right after SDK retries | SDK resending same nonce/signature | Distinguish legitimate retries from attacks |
+| Timestamp skew climbs in one region | Clock drift, NTP fault, long queue delays | Never blindly widen replay windows |
+| Verified ID across unexpected audience in same trace | Misrouting, tenant confusion | Check trusted audience key binding |
+| Authenticated → `AUTHORIZATION_DENIED` spikes | Missing client permissions or resource enumeration | Authn does not imply authz |
+| Audit queue lag / dropped events | Loss of investigative visibility | Prioritize pipeline integrity/availability |
+| Management `KEY_REVOKED` mismatches data-plane policy | Stale cache, missed invalidation, cutover race | Correlate key-store version/timestamps |
 
-### 10.3. Hướng điều tra một request lỗi
+### 10.3. Investigating a Failed Request
 
-Ví dụ support nói “merchant-17 vừa rotate từ k-old sang k-new, request 401”. Trình tự:
+Suppose support reports "merchant-17 just rotated from k-old to k-new and gets 401s." Sequence:
 
-1. Lấy **server-generated edgeRequestId** và khoảng thời gian UTC; không dựa hoàn toàn client request ID.
-2. Kiểm `eventType`, `outcome`, `stage`: malformed, lookup, MAC, freshness, replay hay authorization.
-3. Nếu `KEY_NOT_FOUND`, xem **claimed key selector đã validate** trong vùng log được phép, audience/tenant mapping và environment; không thử toàn bộ secrets.
-4. Nếu `MAC_MISMATCH`, kiểm canonical request contract, algorithm version, method/raw target/body digest trong **test fixture không nhạy cảm** và config gateway; không log expected HMAC.
-5. Nếu `KEY_REVOKED/KEY_EXPIRED`, đối chiếu management-plane events, effective deadline và cached key-store version tại node.
-6. Nếu `TIMESTAMP_OUT_OF_WINDOW`, so signed timestamp seconds với **server UTC clock**, kiểm SDK milliseconds/seconds và NTP.
-7. Nếu `REPLAY_NONCE`, kiểm SDK retry, gateway auto-retry và atomic store; không bảo client gửi lại same signature.
-8. Nếu `AUTHENTICATED` nhưng response là 403, đọc **authorization event** theo principal/action/resource, không đi sửa shared secret.
-9. Nếu request có side effect, kiểm business ledger và idempotency operation ID trước khi cho retry.
-10. Ghi incident/ticket ID và quyết định điều tra ở management audit, không thay đổi log cũ.
+1. Obtain the **server-generated `edgeRequestId`** and UTC time window; never rely solely on client request IDs.
+2. Check `eventType`, `outcome`, and `stage`: malformed, lookup, MAC, freshness, replay, or authorization.
+3. If `KEY_NOT_FOUND`, inspect the **validated claimed key selector** in authorized logs, audience/tenant mapping, and environment; never try all secrets.
+4. If `MAC_MISMATCH`, inspect the canonical request contract, algorithm version, method/raw target/body digest using a **non-sensitive test fixture** and gateway config; never log expected HMACs.
+5. If `KEY_REVOKED`/`KEY_EXPIRED`, cross-check management-plane events, effective deadlines, and cached key-store version on the handling node.
+6. If `TIMESTAMP_OUT_OF_WINDOW`, compare signed timestamp seconds against the **server UTC clock**; check SDK milliseconds vs. seconds and NTP.
+7. If `REPLAY_NONCE`, inspect SDK retries, gateway auto-retries, and atomic store behavior; never tell clients to resend the same signature.
+8. If `AUTHENTICATED` yet returning 403, read the **authorization event** by principal/action/resource instead of altering shared secrets.
+9. If the request has side effects, check the business ledger and idempotency operation ID before permitting retries.
+10. Record the incident/ticket ID and investigation outcome in management audits without mutating historical logs.
 
-### 10.4. Không tạo key/secret enumeration oracle trong quá trình debug
+### 10.4. Do Not Create a Key/Secret Enumeration Oracle While Debugging
 
-Một API không nên trả:
+An API should never return:
 
 ~~~text
 401: key merchant-17/k-2026-11 exists but signature wrong
 401: key merchant-17/k-2026-12 does not exist
 ~~~
 
-Những thông báo này làm lộ key inventory. External response có thể dùng mã lỗi authentication chung phù hợp policy; detailed reason ở **restricted audit**. Cùng với đó, latency path key lookup miss vs hit có thể tạo **timing oracle**; cân nhắc threat model, response uniformity và rate limits, nhưng không nhầm “cố làm mọi branch cùng thời gian” với khả năng triển khai constant-time end-to-end.
+These messages expose key inventory. External responses can return a policy-defined generic authentication error; detailed reasons belong in **restricted audits**. Furthermore, latency differences between lookup miss and hit can create a **timing oracle**; weigh threat model, response uniformity, and rate limits, without confusing "trying to equalize branch durations" with achieving true end-to-end constant-time execution.
 
-## 11. Các lỗi thiết kế audit Key ID thường gặp
+## 11. Common Key ID Audit Design Mistakes
 
-1. **Ghi `keyId` raw từ request thành `verifiedKeyId` trước MAC:** cho phép attacker giả danh usage trong audit.
-2. **Không phân biệt lookup candidate và MAC-verified key:** lookup hit không chứng minh sender có secret.
-3. **Đếm MAC-verified replay như authentication success:** sai số liệu, che giấu replay.
-4. **Đếm `claimedKeyId` là traffic của một key:** request giả làm sai rotation dashboard.
-5. **Không ghi audience/client owner:** cùng text key ID của các tenant bị gộp.
-6. **Tái sử dụng Key ID cho secret mới không có record version:** audit quá khứ không giải thích được.
-7. **Dùng key ID làm secret hoặc log secret để đối chiếu:** lộ credential material.
-8. **Log cả Authorization/HMAC tag:** tăng nguy cơ lộ dữ liệu và replay.
-9. **Chỉ dùng HTTP status 401/403 mà không có stage/outcome:** khó điều tra và phân biệt authn/authz.
-10. **Không ký key ID trong canonical request:** selector có thể bị thay độc lập với message.
-11. **Duyệt mọi secret khi key lookup fail:** cross-tenant confusion, timing oracle, DoS.
-12. **Bỏ key state/revocation:** MAC đúng toán học nhưng credential không còn được phép verify.
-13. **Dùng client-provided `X-Verified-Key-Id` làm principal:** bypass trust boundary.
-14. **Giữ secret fingerprint trong analytics không cần thiết:** tạo rủi ro metadata/sensitive hashes.
-15. **Nối raw Key ID vào log text:** log forging, injection và parser ambiguity.
-16. **Ghi client IP/traceparent như trusted identity:** proxy/NAT/spoofing làm sai bức tranh.
-17. **Không bảo vệ log khỏi sửa/xóa:** kẻ tấn công có thể xóa dấu vết key abuse.
-18. **Không kiểm audit sink failure:** trả thành công khi mandatory audit bị mất.
-19. **Không có event ID/dedup:** exporter retry làm double count.
-20. **Không đồng bộ UTC clock giữa nodes:** rotation timeline và timestamp skew sai.
-21. **Metric label theo mọi claimed Key ID:** cardinality explosion do attacker.
-22. **Không tách management actor khỏi target key:** sự kiện revoke diễn giải sai.
-23. **Tin rằng HMAC có non-repudiation tuyệt đối:** shared secret có nhiều bên biết.
-24. **Tin rằng authenticated nghĩa là authorized:** Key ID đúng không cấp quyền trên resource tenant khác.
+1. **Writing raw request `keyId` into `verifiedKeyId` before MAC:** allows attackers to fabricate usage in audits.
+2. **Failing to separate lookup candidate from MAC-verified key:** a lookup hit does not prove the sender holds the secret.
+3. **Counting MAC-verified replays as authentication successes:** inflates metrics and hides replay attacks.
+4. **Counting `claimedKeyId` as key traffic:** forged requests distort rotation dashboards.
+5. **Omitting audience/client owner:** identical key ID text across tenants gets merged.
+6. **Reusing Key IDs for new secrets without record versions:** historical audits become uninterpretable.
+7. **Using key ID as a secret or logging secrets to compare:** exposes credential material.
+8. **Logging full Authorization headers or HMAC tags:** increases data leak and replay risks.
+9. **Logging only HTTP 401/403 without stage/outcome:** hinders triage and conflates authn with authz.
+10. **Omitting key ID from the canonical request:** selector can be swapped independently of the message.
+11. **Iterating all secrets when key lookup misses:** cross-tenant confusion, timing oracle, DoS.
+12. **Ignoring key state/revocation:** mathematically valid MACs still come from disallowed credentials.
+13. **Accepting client-supplied `X-Verified-Key-Id` as principal:** bypasses trust boundary.
+14. **Retaining unnecessary secret fingerprints in analytics:** introduces sensitive-hash metadata risks.
+15. **Concatenating raw Key ID into text logs:** log forging, injection, and parser ambiguity.
+16. **Recording client IP/`traceparent` as trusted identity:** proxies/NATs/spoofing distort attribution.
+17. **Failing to protect logs from modification/deletion:** attackers can erase tracks of key abuse.
+18. **Ignoring audit sink failures:** returning success when mandatory audits are lost.
+19. **Missing event ID/deduplication:** exporter retries double-count events.
+20. **Unsynchronized UTC clocks across nodes:** distorts rotation timelines and timestamp skew.
+21. **Labeling metrics with arbitrary claimed Key IDs:** attacker-driven cardinality explosion.
+22. **Conflating management actor with target key:** misinterprets revocation events.
+23. **Assuming HMAC gives absolute non-repudiation:** shared secrets are known to multiple parties.
+24. **Assuming authenticated means authorized:** a valid Key ID does not grant access to another tenant's resources.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Trust boundary.** Một request có `key_id=kA`, key store tìm được kA nhưng HMAC sai. Trong audit có được ghi `verifiedKeyId=kA` không? Hãy thiết kế `claimedKeyId` và `verifiedKeyId` phù hợp.
+**Exercise 1 — Trust boundary.** A request carries `key_id=kA`; the key store finds kA, yet the HMAC is invalid. May the audit log `verifiedKeyId=kA`? Design appropriate `claimedKeyId` and `verifiedKeyId` fields.
 
-**Bài 2 — Replay.** Request đầu MAC đúng, nonce N được reserve. Attacker phát lại y nguyên. `verifiedKeyId` có thể ghi không? `AUTHENTICATED` có được ghi cho lần phát lại không? Vì sao phải có `stage` và `outcome`?
+**Exercise 2 — Replay.** The first request has a valid MAC and reserves nonce N. An attacker replays it identically. May `verifiedKeyId` be logged? May `AUTHENTICATED` be logged for the replay? Why are both `stage` and `outcome` required?
 
-**Bài 3 — Rotation dashboard.** Trong một giờ, có 3.000 `claimedKeyId=old` attempts nhưng chỉ 20 `AUTHENTICATED` events với `verifiedKeyId=old`. Báo cáo nào phản ánh legitimate usage của key cũ?
+**Exercise 3 — Rotation dashboard.** In one hour, there are 3,000 `claimedKeyId=old` attempts yet only 20 `AUTHENTICATED` events with `verifiedKeyId=old`. Which report reflects legitimate usage of the old key?
 
-**Bài 4 — Revocation.** Key k-old bị revoke lúc 10:00 UTC. Một client ký request `X-Timestamp`=09:59 nhưng server nhận lúc 10:01. Có được accept vì client ký thời điểm trước revoke không? Vì sao server time/key state quyết định?
+**Exercise 4 — Revocation.** Key k-old is revoked at 10:00 UTC. A client signs a request with `X-Timestamp`=09:59, arriving at 10:01. Should it be accepted because the client signed before revocation? Why do server time and key state govern?
 
-**Bài 5 — Log injection.** Một key ID chứa newline và text `AUTHENTICATED admin`. Hãy chỉ ra các lớp phòng vệ: HTTP parsing, grammar, structured logging và output escaping.
+**Exercise 5 — Log injection.** A key ID contains a newline and the text `AUTHENTICATED admin`. Identify the defense layers: HTTP parsing, grammar, structured logging, and output escaping.
 
-**Bài 6 — Alias reuse.** Key ID `key-1` từng trỏ secret A, sau đó trỏ secret B. Đề xuất immutable key record/version ID và retention metadata để forensic hiểu các events từ hai thời điểm khác nhau.
+**Exercise 6 — Alias reuse.** Key ID `key-1` previously pointed to secret A and later to secret B. Propose immutable key record/version IDs and metadata retention so forensics can distinguish events from the two eras.
 
-**Bài 7 — Authn vs authz.** Client merchant A có MAC đúng, nonce mới, Key ID được verify nhưng yêu cầu sửa order của merchant B. Hãy viết hai audit events với kết quả khác nhau.
+**Exercise 7 — Authn vs. authz.** Client merchant A has a valid MAC, fresh nonce, and verified Key ID, yet requests updating merchant B's order. Write two audit events showing the distinct outcomes.
 
-**Bài 8 — False key attribution.** Attacker gửi 1 triệu requests khai `key_id=k-victim` và MAC giả. Dashboard đếm `claimedKeyId` rồi nhắc victim rằng key bị sử dụng 1 triệu lần. Sai ở đâu? Làm thế nào báo sự kiện đúng nghĩa?
+**Exercise 8 — False key attribution.** An attacker sends 1 million requests claiming `key_id=k-victim` with fake MACs. A dashboard counts `claimedKeyId` and warns the victim their key was used 1 million times. What went wrong? How should such events be reported accurately?
 
-**Bài 9 — Gateway.** Một proxy rewrite `X-Key-Id`/Authorization `key_id` nhưng không ký lại. MAC sẽ ra sao? Cần ghi gì trong security audit và không được ghi gì?
+**Exercise 9 — Gateway.** A proxy rewrites `X-Key-Id`/Authorization `key_id` without re-signing. What happens to the MAC? What should and should not be recorded in the security audit?
 
-**Bài 10 — Shared secret và non-repudiation.** Vì sao audit event chứa Key ID và HMAC match chưa đủ để chứng minh trước bên thứ ba rằng chỉ một tổ chức đã tạo message?
+**Exercise 10 — Shared secrets and non-repudiation.** Why is an audit event containing Key ID and a matching HMAC insufficient to prove to an outside third party that only one organization created the message?
 
-**Bài 11 — Failover.** Hai backend nodes có key state snapshots khác nhau: A đã `REVOKED`, B còn `VERIFY_ONLY`. Những sai lệch audit nào có thể xuất hiện? Đề xuất key-store consistency/TTL/cutover policy.
+**Exercise 11 — Failover.** Two backend nodes hold differing key-state snapshots: A sees `REVOKED`, B still sees `VERIFY_ONLY`. What audit discrepancies can emerge? Propose key-store consistency/TTL/cutover policies.
 
-**Bài 12 — Audit loss.** Audit pipeline mất kết nối tới SIEM. Khi nào cần fail closed, khi nào có thể queued durable event? Chứng minh rằng event thật sự được persist hoặc đã có cơ chế retry/alert.
+**Exercise 12 — Audit loss.** The audit pipeline loses connectivity to the SIEM. When must you fail closed, and when can durable event queuing suffice? Prove events are genuinely persisted or trigger retry/alerting mechanisms.
 
-**Bài 13 — Java 17.** Mở rộng `AuditEvent` để có `trustedKeyRecordId` immutable và `keyPolicyVersion`. Bảo đảm trường này không được tin trước MAC success và không chứa secret.
+**Exercise 13 — Java 17.** Extend `AuditEvent` to include an immutable `trustedKeyRecordId` and `keyPolicyVersion`. Ensure those fields are never populated before MAC success and contain no secrets.
 
-**Bài 14 — Property test.** Sinh các candidate client/key IDs có ký tự ASCII bất thường; assert không có event `AUTHENTICATED` nếu header sai hoặc MAC không khớp. Dùng test fixtures không chứa secret production.
+**Exercise 14 — Property test.** Generate candidate client/key IDs containing unusual ASCII characters; assert no `AUTHENTICATED` event is emitted if headers are invalid or MACs mismatch. Use test fixtures free of production secrets.
 
-**Bài 15 — HMAC vs business ledger.** Hai requests retry đều authenticated bằng hai keys khác nhau nhưng cùng idempotency key và chỉ có một payment commit. Security audit nên có mấy sự kiện authn? Business ledger có mấy giao dịch?
+**Exercise 15 — HMAC vs. business ledger.** Two retried requests both authenticate using two different keys with the same idempotency key and commit only one payment. How many authn events should appear in the security audit? How many transactions in the business ledger?
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-| Nhóm | Kiểm tra |
+| Group | Check |
 |---|---|
-| **Key ID semantics** | Key ID là selector, không phải secret hay proof of possession |
-| **Claim vs verified** | `claimedKeyId` và `verifiedKeyId` là hai fields có trust semantics rõ |
-| **Client/audience** | Key lookup và audit gắn `(audience, clientId, keyId)`, không chỉ key ID text |
-| **Immutable identity** | Có key record ID/version hoặc chính sách không reuse Key ID |
-| **Signed binding** | Key ID, client ID, method, raw URI/query, headers, timestamp, nonce, body hash nằm trong canonical bytes |
-| **Signature** | HMAC-SHA-256 full 32 byte, strict Base64URL no-pad, `MessageDigest.isEqual` |
-| **Key state** | `ACTIVE`/`VERIFY_ONLY` deadline/`REVOKED` được quyết định theo trusted store/server clock |
-| **Timestamp** | Unix epoch seconds canonical, skew window và overflow handling |
-| **Replay** | Nonce CSPRNG, atomic per-authenticated-client namespace, TTL phủ full time window |
+| **Key ID semantics** | Key ID is a selector, not a secret or proof of possession |
+| **Claim vs. verified** | `claimedKeyId` and `verifiedKeyId` are distinct fields with explicit trust semantics |
+| **Client/audience** | Key lookup and audits bind `(audience, clientId, keyId)`, not bare key ID text |
+| **Immutable identity** | Maintain key record ID/version or a strict no-Key-ID-reuse policy |
+| **Signed binding** | Key ID, client ID, method, raw URI/query, headers, timestamp, nonce, and body hash are in canonical bytes |
+| **Signature** | Full 32-byte HMAC-SHA-256, strict unpadded Base64URL, `MessageDigest.isEqual` |
+| **Key state** | `ACTIVE`/`VERIFY_ONLY` deadlines/`REVOKED` enforced via trusted store/server clock |
+| **Timestamp** | Canonical Unix epoch seconds, skew window, and overflow handling |
+| **Replay** | CSPRNG nonce, atomic per-authenticated-client namespace, TTL covering full time window |
 | **Event schema** | Version, server time, event ID, service audience, trusted correlation IDs, outcome, stage |
-| **Audit accuracy** | Không coi MAC mismatch/lookup hit/replay là authenticated success |
-| **Authz separation** | Event khác cho action/resource policy, không cấp quyền bằng Key ID alone |
-| **Lifecycle audit** | Actor/target tách biệt, previous/new states, approval/reason, immutable key version |
-| **Sensitive data** | Không log shared secret, raw Authorization, raw full signature, raw body/nonce mặc định |
-| **Structured logging** | Escaping đúng, reject log injection và duplicate/malformed signed headers |
+| **Audit accuracy** | Never count MAC mismatches, lookup hits, or replays as authenticated successes |
+| **Authz separation** | Separate event for action/resource policy; never grant rights by Key ID alone |
+| **Lifecycle audit** | Separate actor/target, previous/new states, approval/reason, immutable key version |
+| **Sensitive data** | Never log shared secrets, raw Authorization, raw full signatures, or raw bodies/nonces by default |
+| **Structured logging** | Proper escaping; reject log injection and duplicate/malformed signed headers |
 | **Audit durability** | Append-only/integrity, access control, encryption, event delivery/retry/dedup/alerts |
-| **Retention/privacy** | Metadata mức tối thiểu, key ID sensitive theo policy, hạn chế cardinality |
-| **Gateway** | Không rewrite signed selectors, không tin `X-Verified-Key-Id` từ Internet |
-| **Operations** | Theo dõi legitimate key usage, revoked attempts, old-key migration, SIEM lag |
+| **Retention/privacy** | Minimal metadata, treat key ID as sensitive per policy, bound cardinality |
+| **Gateway** | Never rewrite signed selectors; never trust `X-Verified-Key-Id` from the Internet |
+| **Operations** | Monitor legitimate key usage, revoked attempts, old-key migration, SIEM lag |
 | **Testing** | HMAC known-answer, invalid claims, tampering, replay, concurrency, rotation, proxy, log sink failure |
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Key ID trong audit** không đơn giản là “ghi lại giá trị `key_id` của HTTP request”. Trong HMAC authentication, cần nhận diện **hai nguồn dữ liệu khác nhau**: `claimedKeyId` do client khai trước khi xác thực và `verifiedKeyId` lấy từ trusted key record **chỉ sau khi MAC đã khớp**. Ngay cả với MAC đúng, audit vẫn phải phân biệt **request được xác thực hoàn tất** với **request bị từ chối vì timestamp, nonce replay hoặc authorization**.
+**Key ID in auditing** is not simply "logging the `key_id` value from an HTTP request." In HMAC authentication, you must separate **two distinct data sources**: `claimedKeyId` asserted by the client before authentication and `verifiedKeyId` taken from the trusted key record **only after the MAC matches**. Even when a MAC is valid, audits must still distinguish **fully authenticated requests** from **requests rejected due to timestamps, nonce replays, or authorization**.
 
-Một thiết kế có trách nhiệm sẽ ràng buộc Key ID trong canonical request, lookup secret theo đúng audience/client/key, kiểm key rotation/revocation bằng server time, reserve nonce atomically, và ghi events có **stage, outcome, trusted correlation ID, key state/version**. Log cần được bảo vệ khỏi injection, tiết lộ secret/tag, thay đổi/xóa, event loss và truy cập trái quyền. Bảng kê Key ID hỗ trợ điều tra và migration, nhưng **không biến HMAC shared-secret thành chữ ký non-repudiation** hay cấp quyền truy cập tài nguyên cho principal.
+A responsible design binds Key ID inside the canonical request, looks up secrets by exact audience/client/key, checks key rotation/revocation against server time, reserves nonces atomically, and emits events with **stage, outcome, trusted correlation IDs, and key state/version**. Logs must be protected from injection, secret/tag leakage, tampering/deletion, event loss, and unauthorized access. Key ID tracking supports investigations and migrations, yet **never turns shared-secret HMAC into a non-repudiation signature** or grants principals access to resources.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): cơ sở thuật toán HMAC và shared secret.
-- [RFC 4231 — HMAC-SHA-256 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer tests, bao gồm Test Case 1.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): HMAC algorithm foundations and shared secrets.
+- [RFC 4231 — HMAC-SHA-256 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer tests, including Test Case 1.
 - [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): Authorization, methods, HTTP fields, authentication semantics.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): framing, request parsing, duplicate fields và intermediaries.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers và HTTP/2-to-HTTP/1.1 mapping.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): một chuẩn ký HTTP riêng; `hmac-key-audit-v1` chỉ là hợp đồng minh họa.
-- [RFC 4648 — Base-N Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64URL, padding và canonical encoding.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): quản lý log bảo mật, phân tích/retention/audit controls.
-- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): nguyên tắc quản lý vòng đời khóa.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log injection, sự kiện cần ghi và bảo vệ dữ liệu.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): framing, request parsing, duplicate fields, and intermediaries.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers and HTTP/2-to-HTTP/1.1 mapping.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): a separate HTTP signing standard; `hmac-key-audit-v1` is an illustrative contract only.
+- [RFC 4648 — Base-N Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64URL, padding, and canonical encoding.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): security log management, analysis/retention/audit controls.
+- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key lifecycle management principles.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log injection, events to record, and data protection.
 - [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): JCA HMAC-SHA-256.
 - [Java SE 17 — MessageDigest](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256, `isEqual`.
-- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): sinh IDs/nonce.
-- [Java SE 17 — Clock](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): UTC/fixed clocks cho audit tests.
-- [Java SE 17 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `compute` atomic trong một JVM, không thay distributed nonce store.
-- [Redis — SET](https://redis.io/docs/latest/commands/set/): tham khảo `NX`/`EX`/`PX` cho atomic nonce reservation theo datastore contract.
-
-
-
-
-
+- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): generating IDs/nonces.
+- [Java SE 17 — Clock](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): UTC/fixed clocks for audit tests.
+- [Java SE 17 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic `compute` within one JVM, not a replacement for a distributed nonce store.
+- [Redis — SET](https://redis.io/docs/latest/commands/set/): reference on `NX`/`EX`/`PX` for atomic nonce reservation per datastore contract.

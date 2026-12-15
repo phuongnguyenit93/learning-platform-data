@@ -1,50 +1,50 @@
-# Identifier privacy protection — Bảo vệ quyền riêng tư của định danh
+# Identifier Privacy Protection — Identifier Privacy Protection
 
-## 1. Định danh trong luồng khôi phục tiết lộ điều gì?
+## 1. What Do Identifiers in a Recovery Flow Reveal?
 
-Trong khôi phục tài khoản, **định danh** là dữ liệu giúp hệ thống tìm đúng tài khoản: email, số điện thoại, tên đăng nhập hoặc mã khách hàng. Định danh thường không phải bí mật xác thực. Biết email của một người không chứng minh được quyền sở hữu tài khoản của người đó.
+In account recovery, an **identifier** is data that helps the system locate the right account: email, phone number, username, or customer ID. Identifiers are usually not authentication secrets. Knowing someone's email does not prove ownership of their account.
 
-Tuy nhiên, mối liên hệ giữa định danh và một dịch vụ lại có thể rất nhạy cảm. Một màn hình “Quên mật khẩu” trả lời rằng email đã đăng ký có thể xác nhận người đó sử dụng dịch vụ. Nếu màn hình tiếp theo hiển thị số điện thoại dự phòng hoặc loại MFA, kẻ quan sát còn thu được dữ liệu phục vụ lừa đảo và chiếm đoạt tài khoản.
+However, the association between an identifier and a service can be highly sensitive. A “Forgot password” screen answering that an email is registered confirms the person uses the service. If the next screen displays a backup phone number or MFA type, an observer also harvests data for phishing and account takeover.
 
-Ví dụ, người lạ nhập `mai.nguyen@example.test` và nhận được:
+For example, a stranger enters `mai.nguyen@example.test` and receives:
 
-> Chúng tôi đã gửi mã tới số điện thoại kết thúc bằng 4821. Tài khoản đang bật ứng dụng xác thực.
+> We have sent a code to the phone number ending in 4821. The account has an authenticator app enabled.
 
-Câu trả lời này tiết lộ đồng thời sự tồn tại của tài khoản, một phần thông tin liên hệ và phương thức xác thực. Việc che vài ký tự không làm cho các thông tin ấy trở nên vô hại.
+This reply simultaneously reveals account existence, partial contact details, and authentication methods. Masking a few characters does not render that information harmless.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bảo vệ định danh phải xuyên suốt quá trình tìm tài khoản, gửi token dùng một lần, xác minh quyền kiểm soát kênh, thay thế yếu tố xác thực và quản lý phiên sau khôi phục. Mục tiêu là hỗ trợ người mất mật khẩu, MFA, passkey hoặc thiết bị xác thực mà không biến luồng khôi phục thành công cụ thu thập dữ liệu cá nhân.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, identifier protection must span locating accounts, sending single-use tokens, verifying channel control, replacing authentication factors, and managing post-recovery sessions. The goal is helping users who lost their password, MFA, passkey, or authentication device without turning the recovery flow into a personal-data harvesting tool.
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Phân biệt tìm thấy tài khoản, kiểm soát kênh liên hệ và có đủ quyền thực hiện khôi phục.
-- Nhận diện rò rỉ định danh qua giao diện, API, thời gian phản hồi, nhật ký và dịch vụ gửi thông báo.
-- Chọn dữ liệu cần che, mã hóa, thay bằng mã tham chiếu hoặc loại khỏi quá trình xử lý.
-- Thiết kế phản hồi công khai và ranh giới truy cập phù hợp với mức xác minh đã đạt được.
+- Distinguish finding an account, controlling a contact channel, and holding sufficient authority to perform recovery.
+- Identify identifier leakage across UI, APIs, response timing, logs, and notification services.
+- Choose which data to mask, encrypt, replace with reference IDs, or omit from processing.
+- Design public responses and access boundaries aligned with the verification level achieved.
 
-## 2. Ba ranh giới cần giữ riêng
+## 2. Three Boundaries to Keep Separate
 
-Một yêu cầu khôi phục đi qua ba câu hỏi khác nhau:
+A recovery request passes through three distinct questions:
 
-1. **Định danh có ánh xạ tới tài khoản nào không?** Đây là thao tác tra cứu nội bộ.
-2. **Người đang thao tác có kiểm soát một kênh hoặc yếu tố đã liên kết không?** Đây là một phần bằng chứng xác minh.
-3. **Bằng chứng hiện tại có đủ cho hành động cụ thể không?** Đây là quyết định cấp quyền dựa trên chính sách và rủi ro.
+1. **Does the identifier map to an account?** This is an internal lookup operation.
+2. **Does the caller control a linked channel or factor?** This is one piece of verification proof.
+3. **Is the current proof sufficient for the specific action?** This is an authorization decision based on policy and risk.
 
-Không được dùng kết quả câu hỏi thứ nhất làm câu trả lời cho hai câu còn lại. Mã tài khoản, email đúng định dạng, bốn số cuối điện thoại hoặc ảnh chụp màn hình hồ sơ đều không tự tạo quyền đổi mật khẩu hay gỡ MFA.
+Never use the answer to the first question as the answer to the remaining two. An account ID, well-formed email, last four phone digits, or profile screenshot never automatically creates permission to change passwords or remove MFA.
 
-| Giai đoạn | Dữ liệu có thể cung cấp | Dữ liệu cần bảo vệ |
+| Stage | Data That May Be Provided | Data That Must Be Protected |
 |---|---|---|
-| Chưa có bằng chứng xác minh | Hướng dẫn chung và xác nhận đã tiếp nhận yêu cầu | Tài khoản có tồn tại không, tên thật, ảnh đại diện, kênh dự phòng, loại và số lượng yếu tố xác thực |
-| Đã chứng minh quyền kiểm soát một kênh | Chỉ dữ liệu cần cho bước được chính sách cho phép | Danh sách toàn bộ định danh và quyền thay yếu tố mạnh hơn khi chưa đủ bằng chứng |
-| Đạt yêu cầu cho hành động khôi phục | Thông tin tối thiểu để xác nhận và hoàn tất hành động đó | Dữ liệu không liên quan, token, recovery code và bí mật của yếu tố xác thực |
-| Hỗ trợ hoặc điều tra nội bộ | Dữ liệu phù hợp vai trò và mục đích xử lý | Tra cứu hàng loạt, xuất dữ liệu tùy ý, truy cập không có dấu vết |
+| No verification proof yet | Generic instructions and confirmation that the request was received | Account existence, real name, avatar, backup channels, types and counts of authentication factors |
+| Proven control of one channel | Only data needed for the policy-permitted step | Full list of identifiers and permission to swap stronger factors without sufficient proof |
+| Meets requirements for recovery action | Minimal info to confirm and complete that action | Unrelated data, tokens, recovery codes, and factor secrets |
+| Support or internal investigation | Data appropriate to role and processing purpose | Bulk lookup, arbitrary data export, unaudited access |
 
-Mức hiển thị phải do máy chủ quyết định. Một biến `verified=true` trong trình duyệt hoặc một màn hình bị ẩn bằng CSS không tạo thành ranh giới truy cập.
+Visibility levels must be enforced server-side. A `verified=true` flag in the browser or a screen hidden with CSS does not form an access boundary.
 
-## 3. Chống dò tài khoản ở toàn bộ bề mặt công khai
+## 3. Anti-Enumeration Across the Entire Public Surface
 
-### 3.1. Dùng một kết quả tiếp nhận chung
+### 3.1. Use a Generic Ingestion Outcome
 
-Với yêu cầu hợp lệ về cấu trúc, endpoint bắt đầu khôi phục có thể trả cùng mã trạng thái và cùng nội dung cho các trường hợp: không tìm thấy tài khoản, tài khoản chưa có kênh phù hợp, tài khoản bị hạn chế và yêu cầu được chấp nhận để xử lý.
+For structurally valid requests, the recovery-initiation endpoint can return the same status code and same body across all cases: account not found, account lacking an eligible channel, restricted account, and request accepted for processing.
 
 ```http
 POST /recovery/requests
@@ -58,91 +58,91 @@ HTTP/1.1 202 Accepted
 Cache-Control: no-store
 Content-Type: application/json
 
-{"message":"Nếu thông tin phù hợp, bạn sẽ nhận được hướng dẫn khôi phục qua kênh đã liên kết."}
+{"message":"If the information matches, you will receive recovery instructions via the linked channel."}
 ```
 
-Thông báo này xác nhận việc tiếp nhận, không khẳng định thư đã được gửi hoặc tài khoản tồn tại. Không bổ sung các trường như `accountFound`, `mfaEnabled`, `destination`, `deliveryStatus` hoặc `availableFactors` vào phản hồi chưa xác minh.
+This message acknowledges receipt; it does not assert that a message was sent or that an account exists. Do not add fields such as `accountFound`, `mfaEnabled`, `destination`, `deliveryStatus`, or `availableFactors` to unverified responses.
 
-Lỗi định dạng có thể được giải thích, chẳng hạn email thiếu phần tên miền hoặc dữ liệu vượt giới hạn độ dài. Quyết định đó phải chỉ phụ thuộc đầu vào công khai, không phụ thuộc việc có bản ghi tương ứng trong cơ sở dữ liệu.
+Format errors may be explained, such as an email missing a domain or data exceeding length limits. That decision must depend solely on public input, never on whether a matching record exists in the database.
 
-Không gửi thư hoặc SMS tới mọi định danh được nhập chỉ để tạo cùng một tác dụng phụ. Cách đó có thể tạo spam và làm người nhận hiểu nhầm rằng họ có tài khoản. Hệ thống chỉ gửi hướng dẫn khi tìm thấy quan hệ tài khoản và kênh đủ điều kiện theo chính sách.
+Never send emails or SMS to every entered identifier just to create identical side effects. Doing so generates spam and misleads recipients into thinking they have an account. The system sends instructions only when an account association and eligible channel are found per policy.
 
-### 3.2. Đồng nhất cả hành vi quan sát được
+### 3.2. Align All Observable Behavior
 
-Đổi câu chữ là chưa đủ. Kẻ dò tài khoản có thể so sánh:
+Changing wording alone is insufficient. An account enumerator can compare:
 
-- Mã HTTP, cấu trúc JSON, độ dài phản hồi và chuỗi chuyển hướng.
-- Việc xuất hiện cookie, CAPTCHA, nút gửi lại hoặc màn hình chọn phương thức.
-- Trạng thái ở endpoint kiểm tra tiến trình, gửi lại mã và xác nhận token.
-- Thời gian trả lời khi có tài khoản so với khi không có tài khoản.
-- Phản hồi giới hạn tốc độ chỉ xuất hiện khi định danh khớp bản ghi.
+- HTTP status codes, JSON structure, response size, and redirect chains.
+- Appearance of cookies, CAPTCHAs, resend buttons, or method-selection screens.
+- States on status-polling, code-resend, and token-confirmation endpoints.
+- Response latency when an account exists versus when none exists.
+- Rate-limit responses triggered only when an identifier matches a record.
 
-Có thể tách gửi thông báo sang hàng đợi để phản hồi công khai không chờ nhà cung cấp email hoặc SMS. Tuy nhiên, tra cứu và ghi hàng đợi vẫn có thể gây khác biệt thời gian. Cần thiết kế đường xử lý, chỉ mục và giới hạn tài nguyên phù hợp, rồi đo phân bố độ trễ trong điều kiện tải tương đương.
+Notification delivery can be offloaded to a queue so the public response does not wait on email or SMS providers. However, lookup and queue enqueuing can still introduce latency differences. Design processing paths, indexes, and resource limits properly, then measure latency distributions under comparable load.
 
-Không coi một lệnh ngủ cố định hay độ trễ ngẫu nhiên là bảo đảm chống dò: nhiều lần đo vẫn có thể bộc lộ khác biệt, còn thời gian chờ dài làm tăng áp lực tài nguyên. Mục tiêu là giảm khả năng phân biệt trong điều kiện vận hành thực tế, kết hợp giới hạn tốc độ và phát hiện lạm dụng.
+Do not rely on a fixed sleep or random delay as an anti-enumeration guarantee: repeated measurements can still expose differences, while long waits increase resource pressure. The goal is minimizing distinguishability under real operational conditions, paired with rate limiting and abuse detection.
 
-Nếu API trả mã tham chiếu yêu cầu, mã đó phải khó đoán và không mã hóa sự tồn tại của tài khoản. Endpoint đọc trạng thái theo mã tham chiếu cũng phải giữ ranh giới bảo mật tương ứng; không dùng nó để công khai `UNKNOWN_ACCOUNT` hoặc `EMAIL_SENT`.
+If an API returns a request reference ID, that ID must be unpredictable and must not encode account existence. Status endpoints queried by reference ID must uphold corresponding security boundaries; never use them to expose `UNKNOWN_ACCOUNT` or `EMAIL_SENT`.
 
-## 4. Chuẩn hóa định danh mà không nối nhầm người
+## 4. Normalize Identifiers Without Merging the Wrong People
 
-Chuẩn hóa giúp một đầu vào được xử lý nhất quán, nhưng quy tắc sai có thể nối hai người vào cùng tài khoản. Luồng khôi phục phải dùng cùng chính sách định danh với đăng ký, đăng nhập và thay đổi thông tin liên hệ.
+Normalization ensures consistent input handling, yet a flawed rule can tie two people to the same account. Recovery flows must apply the same identifier policy as registration, login, and contact updates.
 
-| Loại định danh | Nguyên tắc | Lỗi cần tránh |
+| Identifier Type | Principle | Pitfall to Avoid |
 |---|---|---|
-| Email | Áp dụng chính sách hệ thống đã xác định; xử lý tên miền nhất quán và giữ quy tắc phần trước `@` đã cam kết | Tự bỏ dấu chấm, bỏ phần `+tag` hoặc chuyển mọi phần của mọi địa chỉ thành chữ thường khi hệ thống chưa có chính sách tương ứng |
-| Số điện thoại | Phân tích cùng ngữ cảnh quốc gia rõ ràng và lưu dạng chuẩn đã chọn, thường là dạng quốc tế | Đoán quốc gia từ IP rồi âm thầm tra một số khác; gộp số nội địa thuộc các quốc gia khác nhau |
-| Tên đăng nhập | Dùng cùng quy tắc phân biệt hoa thường, khoảng trắng và Unicode trên các luồng | Chỉ chuẩn hóa ở recovery khiến đầu vào ánh xạ khác với đăng nhập |
-| Mã tài khoản nội bộ | Dùng như tham chiếu, kiểm tra quyền độc lập | Xem mã khó đoán hoặc UUID là bằng chứng được phép xem hồ sơ |
+| Email | Apply the defined system policy; handle domains consistently and preserve the committed local-part rule | Automatically stripping dots, `+tag`, or lowercasing all parts of every address without a corresponding system policy |
+| Phone number | Parse with explicit country context and store in the chosen canonical form, typically international format | Guessing country from IP and silently looking up another number; colliding national numbers from different countries |
+| Username | Use identical casing, whitespace, and Unicode rules across flows | Normalizing only in recovery, causing inputs to map differently than login |
+| Internal account ID | Use as a reference; enforce authorization independently | Treating an unpredictable ID or UUID as permission to view profiles |
 
-Các ký tự nhìn giống nhau không đồng nghĩa là cùng một định danh. Không tự đổi các chữ cái Unicode gần giống để tìm “tài khoản có vẻ đúng”. Nếu không thể xác định đầu vào theo quy tắc đã có, yêu cầu người dùng sửa thông tin mà không gợi ý bản ghi gần khớp.
+Lookalike characters do not imply the same identifier. Never automatically swap lookalike Unicode letters to find an “account that looks right”. If input cannot be resolved under established rules, ask the user to correct the info without suggesting near-matching records.
 
-Điện thoại có thể được cấp lại, email công ty có thể đổi chủ và địa chỉ liên hệ có thể đã hết hiệu lực. Thuộc tính `verified_at` ghi nhận một lần xác minh trước đây, không chứng minh người nhập hiện tại là chủ tài khoản. Kết quả tra cứu vẫn phải đi qua chính sách khôi phục phù hợp với rủi ro, nhất là khi thay MFA hoặc passkey.
+Phone numbers can be reassigned, corporate emails can change owners, and contact addresses can become stale. The `verified_at` attribute records a past verification, not proof that the current requester owns the account. Lookup outcomes must still pass risk-appropriate recovery policy, especially when replacing MFA or passkeys.
 
-## 5. Che định danh theo ngữ cảnh và mức xác minh
+## 5. Mask Identifiers Based on Context and Verification Level
 
-### 5.1. Masking chỉ giảm lượng dữ liệu hiển thị
+### 5.1. Masking Only Reduces Displayed Data
 
-Các chuỗi như `m***@example.test` hoặc `***4821` có thể giúp người dùng nhận ra kênh của mình sau một bước xác minh phù hợp. Chúng vẫn là dữ liệu có thể liên kết với cá nhân, đặc biệt khi kết hợp tên, tổ chức hoặc thông tin đã bị lộ từ nguồn khác.
+Strings such as `m***@example.test` or `***4821` can help users recognize their channels after an appropriate verification step. They remain linkable personal data, particularly when combined with a name, organization, or leaked third-party data.
 
-Trước xác minh, kể cả một đuôi số điện thoại cũng có thể xác nhận định danh chính đã khớp tài khoản và tiết lộ một kênh liên hệ khác. Vì vậy, không mặc định hiển thị kênh dự phòng bị che ngay sau khi người dùng nhập email.
+Before verification, even trailing phone digits can confirm that a primary identifier matched an account and reveal a secondary contact channel. Therefore, do not display a masked backup channel immediately after a user enters an email.
 
-Khi chính sách cho phép gợi ý, cần giới hạn theo mục đích:
+When policy permits hints, scope them strictly by purpose:
 
-- Chỉ cung cấp kênh đủ điều kiện cho bước hiện tại.
-- Che nhiều hơn với định danh ngắn, vì giữ một vài ký tự có thể gần như lộ toàn bộ.
-- Không cho thay đổi tham số để yêu cầu bản gốc hoặc mức che ít hơn.
-- Không gửi bản gốc trong JSON rồi che ở trình duyệt.
-- Không coi việc đọc đúng phần bị che là bằng chứng xác minh.
+- Expose only channels eligible for the current step.
+- Mask more aggressively for short identifiers, where leaving a few characters can reveal almost everything.
+- Never allow parameter tampering to request the unmasked value or less masking.
+- Never send the raw value in JSON and mask it in the browser.
+- Never treat reading back the masked portion as verification proof.
 
-Máy chủ nên trả một DTO dành riêng cho từng bước, thay vì tuần tự hóa toàn bộ đối tượng người dùng rồi yêu cầu giao diện bỏ các trường nhạy cảm.
+The server should return a DTO tailored to each step rather than serializing the full user object and expecting the UI to drop sensitive fields.
 
-### 5.2. Mất MFA hoặc passkey không mở quyền xem mọi kênh
+### 5.2. Losing MFA or a Passkey Does Not Open Access to All Channels
 
-Một người đã nhấp liên kết email có thể kiểm soát hộp thư, nhưng hộp thư đó cũng có thể đã bị xâm nhập. Chính sách phải xác định bằng chứng này cho phép đặt lại mật khẩu, khởi tạo đánh giá bổ sung hay thay yếu tố xác thực nào. Không tự động coi nó là quyền liệt kê điện thoại dự phòng, xóa tất cả passkey và mở phiên đầy đủ.
+Someone who clicked an email link may control the mailbox, yet that mailbox could also be compromised. Policy must specify whether this proof authorizes a password reset, triggers supplemental review, or permits replacing specific authenticators. Never automatically treat it as authority to list backup phones, delete all passkeys, and open a full session.
 
-Nếu quy trình cần phiên khôi phục, phiên nên bị giới hạn mục đích, thời hạn và tài khoản đã ràng buộc. Quyền của phiên này khác với phiên đăng nhập thông thường. Sau khi khôi phục thành công, thực hiện thay đổi và thu hồi các phiên hoặc yếu tố liên quan theo chính sách; không để phiên khôi phục tiếp tục trở thành đường đọc hồ sơ.
+If a workflow requires a recovery session, restrict that session by purpose, lifetime, and bound account. Its privileges differ from a normal login session. Upon completing recovery, apply changes and revoke related sessions or factors per policy; never let a recovery session persist as a profile-reading path.
 
-Đối với passkey, mã credential và user handle cần được xử lý như các tham chiếu có khả năng liên kết dữ liệu. Việc chúng không phải mật khẩu không có nghĩa có thể công khai chúng trong trang recovery hoặc dùng chúng làm bằng chứng sở hữu.
+For passkeys, credential IDs and user handles must be treated as linkable references. Not being passwords does not mean they can be exposed publicly on recovery pages or accepted as ownership proof.
 
-## 6. Bảo vệ dữ liệu khi lưu và khi tra cứu
+## 6. Protecting Data at Rest and During Lookup
 
-### 6.1. Chọn biện pháp theo thao tác cần thực hiện
+### 6.1. Match Controls to the Operation Needed
 
-| Nhu cầu | Cách tiếp cận | Giới hạn cần hiểu |
+| Need | Approach | Limitation to Understand |
 |---|---|---|
-| Hiển thị gợi ý sau xác minh | Che một phần ở máy chủ | Vẫn có thể nhận diện người dùng; không dùng thay kiểm tra quyền |
-| Gửi email hoặc SMS | Lưu địa chỉ dưới dạng mã hóa có xác thực; giải mã trong thành phần được cấp quyền | Ứng dụng gửi thông báo và nhà cung cấp vẫn phải tiếp xúc với địa chỉ đích |
-| Tra cứu chính xác mà giảm dữ liệu bản rõ trong chỉ mục | Chỉ mục HMAC có khóa riêng trên giá trị chuẩn hóa | Lộ quan hệ bằng nhau trong cùng phạm vi; khi lộ khóa, việc thử từ điển lại trở nên khả thi |
-| Theo dõi yêu cầu trong hệ thống | Mã yêu cầu ngẫu nhiên hoặc tham chiếu nội bộ được kiểm soát | Mã vẫn cần kiểm tra quyền khi dùng để đọc dữ liệu |
-| Thống kê vận hành | Số liệu tổng hợp với nhãn ít chiều | Nhóm quá nhỏ hoặc bộ lọc quá chi tiết vẫn có thể tiết lộ hành vi cá nhân |
+| Displaying hints post-verification | Server-side partial masking | Still identifiable; never substitutes for authorization checks |
+| Sending email or SMS | Store addresses with authenticated encryption; decrypt inside authorized components | Delivery app and provider still handle the target address |
+| Exact lookup while minimizing plaintext in indexes | Keyed HMAC index over canonical value | Exposes equality within scope; key compromise enables dictionary probing |
+| Tracking requests internally | Random request ID or controlled internal reference | IDs still require authorization checks when reading data |
+| Operational analytics | Aggregated metrics with low-cardinality labels | Overly small cohorts or granular filters can still reveal individual behavior |
 
-Mã hóa ở nơi lưu trữ không ngăn được việc ứng dụng có quyền giải mã gửi dữ liệu nhầm ra API hoặc nhật ký. Cần đồng thời kiểm soát truy cập, giảm dữ liệu trong từng thành phần và kiểm soát đầu ra.
+Encryption at rest does not stop an application holding decryption rights from accidentally leaking data in APIs or logs. Access controls, per-component data minimization, and output filtering are needed simultaneously.
 
-### 6.2. Vì sao không dùng hash email đơn thuần?
+### 6.2. Why Not Use Plain Email Hashes?
 
-Email và số điện thoại thường có không gian dự đoán được. Nếu lưu `SHA-256(email)` rồi công khai giá trị này trong log hoặc API, người có danh sách email ứng viên có thể băm từng email để đối chiếu. Hash không biến định danh thành dữ liệu vô danh.
+Emails and phone numbers typically occupy predictable spaces. If `SHA-256(email)` is stored and exposed in logs or APIs, anyone holding a list of candidate emails can hash each one to match them. Hashing does not make identifiers anonymous.
 
-Chỉ mục có khóa có thể được mô tả như sau:
+A keyed index can be expressed as:
 
 ```text
 canonical = canonicalize(identifierType, input)
@@ -157,151 +157,151 @@ lookupKey = HMAC-SHA-256(
 )
 ```
 
-Đây là mã giả cho ý tưởng lập chỉ mục, không phải cơ chế xác thực. Mã hóa có độ dài từng trường giúp tránh nhập nhằng khi ghép dữ liệu. Phân tách mục đích, loại định danh và tenant giúp tránh gộp nhầm các không gian định danh khác nhau.
+This is pseudocode for indexing concepts, not an authentication mechanism. Length-prefixed encoding of each field avoids concatenation ambiguity. Separating purpose, identifier type, and tenant avoids conflating distinct identifier namespaces.
 
-Khóa HMAC phải nằm ngoài bảng dữ liệu chứa chỉ mục và có cơ chế quản lý quyền, phiên bản, thay khóa phù hợp. Chỉ mục dùng cho tra cứu, khóa dùng cho giới hạn tốc độ và dấu liên kết trong audit nên tách mục đích, tránh tạo một nhãn chung để nối mọi hoạt động của người dùng.
+The HMAC key must reside outside the index table with proper access control, versioning, and rotation. Lookup indexes, rate-limit keys, and audit correlation markers should use separate purpose keys rather than creating one universal tag linking all user activity.
 
-HMAC có tính xác định nên vẫn bộc lộ hai bản ghi có cùng đầu vào trong cùng phạm vi. Nó là biện pháp giảm rò rỉ, không phải bảo đảm ẩn danh. Không đưa `lookupKey` ra trình duyệt hoặc gửi cho analytics chỉ vì nó không phải email bản rõ.
+Because HMAC is deterministic, it still reveals when two records share the same input within a scope. It is a leakage-reduction control, not an anonymity guarantee. Never send `lookupKey` to the browser or analytics just because it is not a plaintext email.
 
-Nếu phải giải mã email để gửi thư, một mô hình dữ liệu có thể tách:
+If decrypting emails is needed to send mail, a data model can separate:
 
 ```text
 RecoveryContact
-  accountId             // tham chiếu nội bộ
+  accountId             // internal reference
   tenantId
   identifierType
   lookupKeyVersion
-  lookupKey             // chỉ mục có khóa
-  encryptedDestination  // địa chỉ đã mã hóa có xác thực
+  lookupKey             // keyed index
+  encryptedDestination  // authenticated-encrypted address
   encryptionKeyVersion
   verificationState
   verifiedAt
-  lifecycleState        // đang dùng, bị thu hồi, đang chờ thay đổi...
+  lifecycleState        // active, revoked, pending change...
 ```
 
-Tách quyền tra cứu khỏi quyền giải mã khi kiến trúc cho phép. Khi thay khóa hoặc thay quy tắc chuẩn hóa, cần có kế hoạch chuyển đổi nhất quán để người dùng vẫn tìm đúng tài khoản. Không âm thầm thử nhiều quy tắc làm khôi phục trỏ sang chủ thể khác.
+Separate lookup privileges from decryption privileges where architecture permits. When rotating keys or changing normalization rules, maintain a consistent migration plan so users can still locate the right account. Never silently try multiple rules in a way that routes recovery to a different principal.
 
-## 7. Giảm dữ liệu đi qua hàng đợi, URL, log và công cụ quan sát
+## 7. Minimizing Data Across Queues, URLs, Logs, and Observability
 
-### 7.1. Chỉ đưa dữ liệu cần thiết tới thành phần cần nó
+### 7.1. Pass Only Required Data to Components That Need It
 
-Worker gửi thư thường cần địa chỉ đích, nhưng bộ phận analytics chỉ cần số yêu cầu và kết quả tổng hợp. Một job nên ưu tiên mã yêu cầu và tham chiếu kênh thay vì sao chép toàn bộ hồ sơ tài khoản. Với đầu vào chưa khớp tài khoản, nếu phải lưu tạm để xử lý bất đồng bộ thì cần giảm dữ liệu, bảo vệ bản lưu và đặt thời hạn xóa rõ ràng.
+Mail workers generally need the target address, whereas analytics needs only request counts and aggregate outcomes. A job should prefer a request ID and channel reference rather than copying an entire account profile. For unmatched inputs, if temporary storage is needed for async processing, minimize data, protect the store, and set clear deletion deadlines.
 
-Trước khi gửi, kiểm tra kênh vẫn thuộc tài khoản, còn đủ điều kiện và chưa bị thu hồi. Không chỉ tin rằng quan hệ này vẫn đúng vì lúc tạo yêu cầu nó từng đúng.
+Before sending, verify the channel still belongs to the account, remains eligible, and has not been revoked. Never assume the relationship still holds merely because it held at request creation.
 
-Đích gửi phải lấy từ quan hệ đã lưu và đã xác minh phù hợp. Một tham số `sendTo` do người yêu cầu tự nhập không được ghi đè đích gửi sau khi tra cứu tài khoản. Nếu người dùng mất cả kênh cũ, đưa họ vào quy trình xác minh thay thế riêng, không sửa địa chỉ ngay trong yêu cầu khôi phục ban đầu.
+The delivery target must come from the appropriate stored, verified relationship. A caller-supplied `sendTo` parameter must never override the delivery destination after account lookup. If the user lost their old channel as well, route them to a separate alternate-verification workflow instead of editing the address inside the initial recovery request.
 
-### 7.2. Không đặt định danh vào nơi dễ bị sao chép
+### 7.2. Keep Identifiers Out of Easily Copied Locations
 
-Ưu tiên gửi định danh trong body qua TLS thay vì URL, đồng thời cấu hình không thu thập body nhạy cảm. Dùng POST không tự ngăn reverse proxy, APM, middleware hoặc công cụ hỗ trợ ghi lại nội dung.
+Prefer sending identifiers in request bodies over TLS rather than URLs, and configure middleware not to capture sensitive bodies. Using POST does not automatically stop reverse proxies, APMs, middleware, or support tools from recording contents.
 
-Tránh đặt email, số điện thoại hoặc tên đăng nhập trong:
+Avoid placing emails, phone numbers, or usernames in:
 
-- Query string, đường dẫn trang và URL chuyển hướng.
-- Tên span, nhãn metric hoặc khóa cache được xuất ra công cụ giám sát.
-- Thông điệp exception và bản chụp request khi báo lỗi.
-- Event analytics, session replay, console trình duyệt và ticket hỗ trợ.
+- Query strings, page paths, and redirect URLs.
+- Span names, metric labels, or cache keys exported to monitoring tools.
+- Exception messages and request snapshots on error reports.
+- Analytics events, session replays, browser consoles, and support tickets.
 
-Liên kết khôi phục có thể phải mang token bí mật, nhưng không cần kèm thêm email. Trang nhận token nên hạn chế tài nguyên bên thứ ba, áp dụng chính sách referrer phù hợp và tránh đưa token vào log. Sau khi đổi token hợp lệ lấy trạng thái khôi phục giới hạn, chuyển sang URL sạch theo thiết kế; cần tính đến lịch sử trình duyệt và log của các tầng trung gian.
+Recovery links may need to carry a secret token, yet do not need to include the email as well. Token-landing pages should restrict third-party resources, apply appropriate referrer policies, and keep tokens out of logs. After exchanging a valid token for a scoped recovery state, redirect to a clean URL per design; account for browser history and intermediary logs.
 
-JWT chỉ ký số không che được payload. Nếu dùng định dạng này, không nhét email hoặc điện thoại vào token với giả định rằng người nhận không đọc được. Việc chọn token phải xét cả mục đích, thời hạn, khả năng thu hồi và sử dụng một lần.
+Signed-only JWTs do not hide their payload. If using this format, never embed emails or phone numbers assuming recipients cannot read them. Token selection must evaluate purpose, lifetime, revocation, and single-use guarantees.
 
-### 7.3. Nhật ký đủ điều tra nhưng có giới hạn
+### 7.3. Investigation-Ready Yet Bounded Logs
 
 ```text
-Không nên:
+Avoid:
 recovery_requested email=mai.nguyen@example.test token=<secret>
 
-Có thể dùng trong audit được kiểm soát:
+Acceptable in controlled audit:
 event=recovery_requested request_id=<opaque-reference>
 channel=email decision=accepted policy_version=<version>
 ```
 
-Phân biệt audit nội bộ với phản hồi công khai. Audit có thể cần lý do xử lý chi tiết cho điều tra, nhưng phải hạn chế người đọc, truy vấn hàng loạt và thời hạn lưu. Nếu thực sự cần liên kết về tài khoản, dùng tham chiếu nội bộ trong kho audit phù hợp; không mặc định đẩy nó sang mọi log vận hành.
+Distinguish internal audits from public responses. Audits may require detailed processing reasons for investigation, yet must restrict readers, bulk queries, and retention periods. When linking to an account is genuinely necessary, use an internal reference in an appropriate audit store; do not push it into every operational log by default.
 
-Cơ chế che dữ liệu khi ghi log cần bao phủ gateway, ứng dụng, hàng đợi, lỗi nhà cung cấp và công cụ theo dõi. Lỗi gửi email có thể chứa lại địa chỉ người nhận trong chuỗi exception dù ứng dụng không chủ động ghi trường `email`.
+Log redaction must cover gateways, applications, queues, provider errors, and observability tools. Email delivery failures can echo the recipient address inside exception strings even when the application did not explicitly log an `email` field.
 
-## 8. Giới hạn lạm dụng mà vẫn bảo vệ định danh
+## 8. Limiting Abuse While Protecting Identifiers
 
-Không cần tài khoản tồn tại mới giới hạn yêu cầu. Có thể tính một khóa có HMAC trên định danh chuẩn hóa do người dùng gửi, rồi áp dụng ngân sách yêu cầu ngay cả khi tra cứu không khớp. Điều này giảm nguy cơ endpoint chỉ trả `429` cho tài khoản thật.
+An account does not need to exist for a request to be rate-limited. Compute a keyed HMAC over the user-submitted normalized identifier and apply request budgets even when lookup finds no match. This reduces the risk of endpoints returning `429` exclusively for real accounts.
 
-Cần phối hợp nhiều chiều: nguồn mạng, thiết bị hoặc phiên, định danh được gửi, tài khoản nội bộ khi đã xác định, kênh gửi và ngân sách toàn dịch vụ. Giới hạn riêng theo IP không đủ vì người tấn công có thể phân tán nguồn; khóa cứng theo tài khoản lại có thể bị dùng để cản người thật khôi phục.
+Coordinate multiple dimensions: network source, device or session, submitted identifier, resolved internal account, delivery channel, and service-wide budgets. IP-only limits fall short against distributed attackers; hard per-account locks can be weaponized to block real users from recovering.
 
-Phản hồi giới hạn tốc độ, CAPTCHA và thời gian chờ công khai cần được thiết kế sao cho không trở thành tín hiệu tồn tại tài khoản. Ví dụ, ngân sách nguồn yêu cầu có thể tạo phản hồi `429` không phụ thuộc kết quả tra cứu, còn hạn chế gửi tới kênh cụ thể có thể được xử lý nội bộ với cùng thông báo tiếp nhận chung. Đây là quyết định thiết kế cần kiểm tra trên toàn luồng.
+Rate-limit responses, CAPTCHAs, and public cooldowns must be designed so they never signal account existence. For example, source budgets can return `429` regardless of lookup outcomes, while per-channel send throttling can be handled internally behind the same generic acknowledgment message. This is a design decision that must be verified end-to-end.
 
-Gửi lại token cũng cần giới hạn và không công khai đích gửi. Không cho phép một người nhập hàng loạt email rồi dùng endpoint gửi lại để tìm những email thực sự được xử lý.
+Token resends must also be throttled without disclosing the delivery destination. Never let someone submit bulk emails and use the resend endpoint to identify which emails were actually processed.
 
-## 9. Luồng mẫu có ranh giới dữ liệu rõ ràng
+## 9. Sample Flow with Clear Data Boundaries
 
-Tình huống: Mai mất mật khẩu và điện thoại chứa ứng dụng xác thực, nhưng còn truy cập được email. Hệ thống không được coi việc tìm thấy email là đủ để gỡ MFA.
+Scenario: Mai lost her password and the phone holding her authenticator app, yet still has email access. The system must not treat finding her email as sufficient to remove MFA.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant R as Recovery API
-    participant Q as Xử lý nội bộ
-    participant C as Kênh đã liên kết
-    U->>R: Gửi định danh
-    R->>R: Kiểm tra cấu trúc và giới hạn lạm dụng
-    R->>Q: Yêu cầu xử lý với dữ liệu tối thiểu
-    R-->>U: Thông báo tiếp nhận chung
-    Q->>Q: Tra cứu và kiểm tra điều kiện
-    opt Có kênh phù hợp theo chính sách
-        Q->>C: Gửi hướng dẫn và token dùng một lần
+    participant Q as Internal Processing
+    participant C as Linked Channel
+    U->>R: Submit identifier
+    R->>R: Validate structure and abuse limits
+    R->>Q: Request processing with minimal data
+    R-->>U: Generic acknowledgment message
+    Q->>Q: Lookup and eligibility checks
+    opt Eligible channel per policy
+        Q->>C: Send instructions and single-use token
     end
-    U->>R: Nộp token nhận được
-    R->>R: Xác minh token và ràng buộc tài khoản
-    R-->>U: Bước tiếp theo theo quyền đã đạt
-    U->>R: Hoàn thành bằng chứng bổ sung nếu cần
-    R->>R: Thực hiện thay đổi được cho phép
+    U->>R: Submit received token
+    R->>R: Verify token and account binding
+    R-->>U: Next step per granted privilege
+    U->>R: Complete supplemental proof if needed
+    R->>R: Perform authorized change
 ```
 
-Các quyết định quan trọng trong luồng này:
+Key decisions in this flow:
 
-1. **Khởi tạo:** Không trả tên Mai, số điện thoại, trạng thái MFA hay danh sách passkey từ email được nhập.
-2. **Gửi hướng dẫn:** Lấy đích gửi từ kênh đủ điều kiện trong dữ liệu tài khoản; job không tự nhận địa chỉ thay thế từ người yêu cầu.
-3. **Kiểm tra token:** Token có mục đích, thời hạn, khả năng dùng một lần và ràng buộc tới tài khoản/yêu cầu ở máy chủ. Không tin một `accountId` mới do trình duyệt gửi kèm.
-4. **Cấp quyền bước tiếp theo:** Xác minh email chỉ mở những hành động mà chính sách cho phép. Việc gỡ MFA hoặc thay passkey có thể cần bằng chứng bổ sung, đánh giá rủi ro hoặc quy trình hỗ trợ.
-5. **Hoàn tất:** Ghi audit tối thiểu, gửi thông báo phù hợp tới kênh còn tin cậy và quản lý các phiên liên quan theo chính sách. Không công khai thông tin liên hệ khác trong thông báo hoặc trang xác nhận.
+1. **Initiation:** Do not return Mai's name, phone number, MFA state, or passkey list from the entered email.
+2. **Instruction delivery:** Pull destination from an eligible channel in account data; jobs never accept replacement addresses from the requester.
+3. **Token verification:** Tokens bind server-side to purpose, expiration, single-use state, and account/request. Never trust a new `accountId` sent by the browser.
+4. **Authorizing next steps:** Email verification unlocks only actions permitted by policy. Removing MFA or replacing passkeys may require supplemental proof, risk evaluation, or support workflows.
+5. **Completion:** Record minimal audit entries, notify remaining trusted channels appropriately, and manage related sessions per policy. Do not expose other contact info in notifications or confirmation pages.
 
-Nếu Mai không còn truy cập email, hệ thống có thể đưa hướng dẫn chung tới quy trình hỗ trợ. Nhân viên hỗ trợ không được đọc số điện thoại đầy đủ hoặc xác nhận sự tồn tại tài khoản chỉ vì người gọi biết tên và email. Quyền tra cứu, điều kiện tiết lộ và dấu vết xử lý phải được xác định riêng.
+If Mai also lost email access, the system can offer generic guidance toward support workflows. Support staff must not read out full phone numbers or confirm account existence merely because a caller knows the name and email. Lookup rights, disclosure conditions, and audit trails must be defined separately.
 
-## 10. Các tình huống cần kiểm tra khi thiết kế
+## 10. Scenarios to Test During Design
 
-Bảng dưới đây là tiêu chí kiểm tra hành vi của luồng, không yêu cầu tạo thêm tệp hay chạy chương trình trong bài học này.
+The table below provides behavioral test criteria for the flow without requiring extra files or running programs in this lesson.
 
-| Tình huống | Điều cần quan sát | Kết quả mong muốn |
+| Scenario | What to Observe | Expected Outcome |
 |---|---|---|
-| Cùng đầu vào đúng định dạng, một địa chỉ tồn tại và một địa chỉ không tồn tại | HTTP, body, cookie, chuyển hướng, cấu trúc trang | Không tiết lộ kết quả tra cứu qua các thành phần này |
-| Gửi nhiều yêu cầu với hai nhóm định danh ở tải tương đương | Phân bố độ trễ, lỗi và trạng thái hàng đợi có thể quan sát | Không có khác biệt rõ ràng dùng để phân loại tài khoản |
-| Tài khoản có MFA và tài khoản chưa có MFA | Màn hình trước xác minh, API phụ trợ | Không tiết lộ cấu hình yếu tố từ bước nhập định danh |
-| Gọi API xem kênh trực tiếp, bỏ qua giao diện | Kiểm tra quyền máy chủ và dữ liệu JSON | Không đọc được dữ liệu vượt mức xác minh |
-| Sửa mã tham chiếu yêu cầu hoặc tài khoản | Ràng buộc request, token, phiên khôi phục | Không đọc hoặc thay đổi tài khoản khác |
-| Thay `sendTo` trong request | Nguồn địa chỉ đích | Không chuyển hướng dẫn tới kênh tùy ý |
-| Email có biến thể và số điện thoại có ngữ cảnh quốc gia khác | Quy tắc chuẩn hóa, kết quả tra cứu | Nhất quán với đăng ký; không gộp nhầm chủ thể |
-| Kênh bị thu hồi trong lúc job còn chờ | Kiểm tra trước gửi và trước hành động nhạy cảm | Không tiếp tục dùng quan hệ đã mất hiệu lực |
-| Nhà cung cấp thông báo báo lỗi | Log, trace, cảnh báo và ticket phát sinh | Không phát tán địa chỉ hoặc token từ exception |
-| Người dùng chỉ chứng minh được quyền kiểm soát email | Quyền của phiên khôi phục | Không tự động được gỡ mọi yếu tố và xem toàn bộ hồ sơ |
+| Identical well-formed input, one existing and one non-existing address | HTTP, body, cookies, redirects, page structure | Does not reveal lookup result via any of these signals |
+| High volume across both identifier groups under comparable load | Latency distribution, errors, observable queue states | No clear difference usable to classify accounts |
+| Account with MFA vs. account without MFA | Pre-verification screens, auxiliary APIs | Does not reveal factor configuration at identifier entry |
+| Calling channel-view API directly, bypassing UI | Server authorization checks and JSON payloads | Cannot read data beyond current verification level |
+| Tampering with request reference ID or account ID | Request, token, and recovery session bindings | Cannot read or modify another account |
+| Changing `sendTo` in request | Source of delivery destination | Does not redirect instructions to an arbitrary channel |
+| Email variants and phone numbers with different country contexts | Normalization rules, lookup outcomes | Consistent with registration; never merges wrong principals |
+| Channel revoked while job is queued | Checks before sending and before sensitive actions | Does not continue using an invalidated relationship |
+| Notification provider returns an error | Logs, traces, alerts, generated tickets | Does not leak addresses or tokens from exceptions |
+| User proves control of email only | Recovery session privileges | Does not automatically remove all factors and expose full profile |
 
-Khi kiểm tra cần quan sát cả ứng dụng và hạ tầng trung gian. Một endpoint an toàn ở mức code vẫn có thể rò rỉ body qua reverse proxy hoặc lộ token qua công cụ ghi lại phiên người dùng.
+Testing must observe both the application and intermediary infrastructure. An endpoint secure at the code level can still leak request bodies via reverse proxies or expose tokens via session-replay tools.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**“Email không phải mật khẩu nên có thể ghi vào mọi log.”** Email vẫn có thể xác định cá nhân và nối các sự kiện giữa hệ thống. Chỉ thu thập khi cần, xác định người được đọc và thời hạn lưu.
+**“Email is not a password, so it can go into every log.”** Emails can still identify individuals and correlate events across systems. Collect only when necessary, restrict readers, and enforce retention limits.
 
-**“Đã che số điện thoại nên ai cũng được xem.”** Phần bị che vẫn có thể xác nhận tài khoản và tiết lộ kênh dự phòng. Quyền xem phải phụ thuộc bước xác minh và mục đích.
+**“The phone number is masked, so anyone can see it.”** Masked portions can still confirm an account and expose backup channels. Visibility must depend on verification step and purpose.
 
-**“Dùng SHA-256 là dữ liệu đã vô danh.”** Hash định danh dễ đoán có thể bị đối chiếu bằng từ điển; HMAC giảm một số rủi ro nhưng vẫn cần quản lý khóa và kiểm soát truy cập.
+**“Using SHA-256 makes data anonymous.”** Hashes of predictable identifiers can be matched via dictionaries; HMAC reduces certain risks yet still demands key management and access control.
 
-**“API trả cùng câu thì không thể dò tài khoản.”** Thời gian, mã trạng thái, cookie, trang tiếp theo và endpoint gửi lại đều có thể là kênh phân biệt.
+**“The API returns the same sentence, so accounts cannot be enumerated.”** Timing, status codes, cookies, next pages, and resend endpoints can all become distinguishing channels.
 
-**“Nhấp được liên kết email thì có thể đổi mọi yếu tố.”** Quyền kiểm soát một kênh chỉ là một loại bằng chứng. Mức quyền khôi phục phải phù hợp hành động và rủi ro chiếm đoạt tài khoản.
+**“Clicking an email link lets you change any factor.”** Controlling one channel is only one type of proof. Recovery authority must match the action and account-takeover risk.
 
-**“Xóa log ứng dụng là đã xóa hết dữ liệu.”** Bản sao có thể còn trong hàng đợi, APM, hệ thống hỗ trợ, dữ liệu xuất và bản sao lưu. Thiết kế vòng đời cần xét từng nơi; bản sao lưu phải có giới hạn truy cập và lịch hết hạn, cùng cơ chế tránh khôi phục lại dữ liệu đã được đánh dấu loại bỏ.
+**“Deleting app logs deletes all data.”** Copies may persist in queues, APMs, support systems, exports, and backups. Lifecycle design must address every store; backups need access limits and expiration schedules, plus mechanisms to avoid restoring data marked for deletion.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một hệ thống có API sau:
+A system exposes the following API response:
 
 ```json
 {
@@ -313,8 +313,8 @@ Một hệ thống có API sau:
 }
 ```
 
-Hãy thiết kế lại phản hồi khởi tạo, dữ liệu job gửi thư và quyền của phiên khôi phục sau khi xác minh email.
+Redesign the initiation response, mail-delivery job payload, and recovery session privileges following email verification.
 
-Một phương án hợp lý cần giải thích được vì sao phản hồi công khai chỉ xác nhận tiếp nhận, dữ liệu định danh không xuất hiện trong URL hoặc log thông thường, đích gửi lấy từ kênh đã liên kết và việc thay MFA có điều kiện riêng. Đồng thời, phương án phải nêu cách kiểm tra các kênh rò rỉ ngoài nội dung JSON và cách hỗ trợ người mất cả kênh liên hệ mà không cho họ tự thay đích nhận token.
+A sound solution must explain why the public response only acknowledges receipt, why identifiers are kept out of URLs and routine logs, why delivery targets come from linked channels, and why replacing MFA carries separate conditions. At the same time, it must outline how to inspect leak channels outside the JSON body and how to support users who lost all contact channels without letting them override the token delivery destination.
 
-Nguyên tắc xuyên suốt là chỉ tiết lộ lượng dữ liệu cần cho bước hiện tại, dựa trên bằng chứng đã xác minh và quyền do máy chủ kiểm soát. Định danh giúp tìm tài khoản; quyết định ai được khôi phục tài khoản cần một ranh giới xác minh riêng.
+The overarching principle is disclosing only the data required for the current step, grounded in verified proof and server-controlled privileges. Identifiers locate the account; deciding who gets to recover that account requires a separate verification boundary.

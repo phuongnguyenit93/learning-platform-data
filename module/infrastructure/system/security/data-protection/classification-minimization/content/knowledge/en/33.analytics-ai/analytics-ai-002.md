@@ -1,115 +1,115 @@
-# Feature minimization: Chỉ dùng đặc trưng cần thiết trong Analytics và AI
+# Feature minimization: Using only necessary features in Analytics and AI
 
-Một nhóm dữ liệu xây mô hình dự báo nguy cơ khách hàng **không đến lịch hẹn** để gửi lời nhắc đúng thời điểm. Bảng đầu vào chứa hơn 100 cột: trạng thái lịch, thời gian đặt trước, số lần đổi lịch, email, họ tên, số điện thoại, địa chỉ, ghi chú hỗ trợ, thiết bị, mã định danh quảng cáo, log truy cập và những trường chưa biết mục đích. Nhóm quyết định đưa tất cả vào feature store vì “mô hình sẽ tự chọn feature quan trọng”. Mô hình có thể chạy, nhưng dữ liệu thừa đã bị sao chép vào ETL, training snapshot, notebook, experiment tracker, online serving, logs và backup. **Model importance thấp không xóa được các bản sao thừa đã tạo.**
+A data team builds a model to predict customer **appointment no-show risk** so reminders can be sent at the right time. The input table contains over 100 columns: appointment status, booking lead time, reschedule count, email, full name, phone number, address, support notes, device, advertising identifier, access logs, and fields with unknown purposes. The team decides to load everything into the feature store because “the model will automatically pick the important features.” The model may run, yet excess data has already been copied into ETL, training snapshots, notebooks, experiment trackers, online serving, logs, and backups. **Low model importance does not erase the redundant copies already created.**
 
-**Feature minimization (tối thiểu hóa đặc trưng)** trong Analytics và AI là hoạt động **xác định, chỉ tạo, chỉ lưu và chỉ sử dụng những đặc trưng cần thiết, phù hợp và tương xứng với một mục đích phân tích hoặc mô hình đã được phê duyệt**, đồng thời kiểm soát rủi ro nhận diện, liên kết, suy luận, thiên lệch, rò rỉ dữ liệu và vòng đời của cả dữ liệu nguồn lẫn đặc trưng dẫn xuất. Đây không chỉ là mẹo giảm số cột để tăng tốc machine learning.
+**Feature minimization** in Analytics and AI is the practice of **identifying, creating, storing, and using only those features that are necessary, appropriate, and proportionate to an approved analytics or modeling purpose**, while controlling the risks of identification, linkage, inference, bias, data leakage, and the lifecycle of both source data and derived features. It is not merely a trick to reduce column counts to speed up machine learning.
 
-Bài thuộc chương **Analytics và AI** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module là thiết kế phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm, mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ logs, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Feature minimization đưa nguyên tắc đó vào **data warehouse, feature engineering, feature store, huấn luyện, đánh giá, triển khai và giám sát AI**. Không có ghi chú học thuật bổ sung trong SPECIAL_NOTE.
+This lesson belongs to the **Analytics and AI** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module scope covers designing data classification and minimization policies from inventory, sensitivity labels, purpose, and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle. Feature minimization brings those principles into **data warehouses, feature engineering, feature stores, training, evaluation, deployment, and AI monitoring**. There are no additional academic notes in SPECIAL_NOTE.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **feature minimization, feature selection, dimensionality reduction, data minimization, model compression, privacy enhancement và data leakage prevention**.
-- Thiết lập **purpose-bound feature contract**: mục tiêu, căn cứ/thẩm quyền, đối tượng, nguồn, field, transformation, recipient, retention, owner và môi trường.
-- Nhận diện **PII trực tiếp, quasi-identifiers, proxy features, high-cardinality identifiers, free text, embeddings và inferred attributes**.
-- Sử dụng **baseline, ablation, permutation importance, redundancy analysis, model utility, fairness, robustness và privacy risk** để chọn tập feature có căn cứ.
-- Ngăn **target leakage, future-data leakage, train–test contamination, cross-tenant leakage và online/offline skew**.
-- Thiết kế **feature store** với allowlist ở offline/online, point-in-time correctness, owner, version, TTL, ACL và deletion propagation.
-- Đánh giá rủi ro của **aggregation, hashing, tokenization, generalization, differential privacy và representation learning**, tránh gọi chúng là ẩn danh khi chưa chứng minh.
-- Viết policy YAML, SQL, Python, Java/Spring Boot, JSON và Mermaid cho pipeline minimization.
-- Xây ma trận kiểm thử, runbook, KPI và checklist để quyết định feature mới có được đưa vào production hay không.
+- Distinguish **feature minimization, feature selection, dimensionality reduction, data minimization, model compression, privacy enhancement, and data leakage prevention**.
+- Establish a **purpose-bound feature contract**: goal, basis/authority, subjects, sources, fields, transformations, recipients, retention, owner, and environment.
+- Identify **direct PII, quasi-identifiers, proxy features, high-cardinality identifiers, free text, embeddings, and inferred attributes**.
+- Use **baselines, ablation, permutation importance, redundancy analysis, model utility, fairness, robustness, and privacy risk** to justify a feature set.
+- Prevent **target leakage, future-data leakage, train–test contamination, cross-tenant leakage, and online/offline skew**.
+- Design a **feature store** with offline/online allowlists, point-in-time correctness, owners, versions, TTLs, ACLs, and deletion propagation.
+- Evaluate the risks of **aggregation, hashing, tokenization, generalization, differential privacy, and representation learning**, avoiding calling them anonymous without proof.
+- Write policy YAML, SQL, Python, Java/Spring Boot, JSON, and Mermaid for minimization pipelines.
+- Build test matrices, runbooks, KPIs, and checklists to decide whether a new feature may enter production.
 
-> **Giới hạn:** Ví dụ tập trung vào hệ thống đặt lịch và hỗ trợ khách hàng, chỉ mang tính giáo dục. Quy tắc về căn cứ xử lý, dữ liệu nhạy cảm, thời hạn lưu, quyền của chủ thể dữ liệu và việc dùng thuộc tính bảo vệ để đánh giá công bằng phụ thuộc bối cảnh pháp lý, hợp đồng, chính sách và thẩm quyền của tổ chức. Không có một danh sách feature “được phép” hoặc thời hạn lưu chung cho mọi mô hình.
+> **Scope note:** Examples focus on a booking and customer-support system and are for educational purposes only. Rules regarding processing basis, sensitive data, retention periods, data subject rights, and using protected attributes for fairness evaluation depend on the organization's legal, contractual, policy, and jurisdictional context. There is no universal “allowed feature list” or retention period for every model.
 
-## 1. Feature là gì và tại sao cần tối thiểu hóa?
+## 1. What is a feature and why minimize it?
 
-Trong một bài toán dự đoán, **feature** là biến hoặc biểu diễn mà hệ thống sử dụng làm đầu vào cho phân tích hoặc model. Feature có thể là trường trực tiếp, phép biến đổi hay một vector học được từ dữ liệu phức tạp.
+In a prediction problem, a **feature** is a variable or representation used as input to an analysis or model. A feature can be a direct field, a transformation, or a learned vector from complex data.
 
-Ví dụ với bài toán dự báo khả năng không đến lịch hẹn:
+Example for predicting appointment no-show likelihood:
 
-| Feature ứng viên | Kiểu | Giá trị nghiệp vụ tiềm năng | Rủi ro |
+| Candidate feature | Type | Potential business value | Risk |
 |---|---|---|---|
-| Thời gian từ lúc đặt đến lịch | Derived numeric | Có thể hỗ trợ dự báo | Cần hạn thời gian/precision |
-| Số lần dời lịch trước thời điểm dự báo | Derived count | Có thể liên quan hành vi đặt lịch | Cần point-in-time đúng |
-| Khung giờ đặt lịch | Time bucket | Có thể liên quan khả năng đến | Không cần timestamp chính xác hơn |
-| Trạng thái xác nhận hợp lệ | Categorical | Tín hiệu nghiệp vụ | Tránh dùng trạng thái tạo sau dự báo |
-| Email đầy đủ | Direct identifier | Thường không cần cho prediction | Nhận diện trực tiếp, high-cardinality |
-| Số điện thoại | Direct identifier | Thường không cần | Tiếp xúc PII không cần thiết |
-| Ghi chú hỗ trợ tự do | Unstructured | Có thể có tín hiệu | PII và thông tin nhạy cảm ẩn |
-| Địa chỉ chi tiết | High-resolution location | Có thể là proxy nhạy cảm | Re-identification, fairness |
-| ID quảng cáo/thiết bị | Persistent cross-context ID | Không mặc định phù hợp | Theo dõi/liên kết ngoài purpose |
-| Mã lịch hẹn | Reference | Cần để join/truy vết trong hệ nội bộ | Không cần gửi như feature cho model |
-| Lịch sử dời lịch tổng hợp | Aggregate/history | Có thể có ích | Cần giới hạn cohort/thời điểm |
-| Nhãn kết quả đã không đến | Target label | Cần làm nhãn training | Không được đưa vào input trước prediction |
+| Time from booking to appointment | Derived numeric | May aid prediction | Needs time/precision bound |
+| Number of reschedules before prediction time | Derived count | May correlate with booking behavior | Requires proper point-in-time |
+| Appointment time bucket | Time bucket | May correlate with attendance | No need for finer timestamp |
+| Valid confirmation status | Categorical | Business signal | Avoid post-prediction statuses |
+| Full email | Direct identifier | Usually unneeded for prediction | Direct identification, high-cardinality |
+| Phone number | Direct identifier | Usually unneeded | Unnecessary PII exposure |
+| Free-text support notes | Unstructured | May carry signal | Hidden PII and sensitive details |
+| Detailed street address | High-resolution location | May act as sensitive proxy | Re-identification, fairness |
+| Advertising/device ID | Persistent cross-context ID | Not suitable by default | Cross-context tracking/linkage |
+| Appointment ID | Reference | Needed for internal join/tracing | Should not be passed as model feature |
+| Aggregated reschedule history | Aggregate/history | Potentially useful | Needs cohort/cutoff bounds |
+| Observed no-show outcome label | Target label | Needed as training label | Must never enter input before prediction |
 
-### 1.1. Câu hỏi đầu tiên không phải “feature nào tăng AUC?”
+### 1.1. The first question is not “which feature increases AUC?”
 
-Trước khi chạy mô hình, hãy hỏi:
+Before running a model, ask:
 
-1. **Mục đích** chính xác đã được phê duyệt là gì?
-2. **Quyết định** nào sẽ dùng output và có gây ảnh hưởng tới người dùng không?
-3. **Prediction time** là khi nào?
-4. **Nguồn dữ liệu nào** thực sự cần thiết để thực hiện mục đích đó?
-5. **Feature có làm lộ hoặc suy ra dữ liệu nhạy cảm** không?
-6. Có biến **ít chi tiết hơn** nhưng giữ đủ utility không?
-7. Feature có tạo **sao chép/lưu giữ vượt mục đích** tại training, serving và logs không?
-8. **Ai phê duyệt, vận hành, kiểm thử và xóa** feature này?
+1. What is the exact approved **purpose**?
+2. Which **decision** uses the output, and does it affect users?
+3. When is **prediction time**?
+4. Which **data sources** are truly required to fulfill that purpose?
+5. Does the **feature expose or infer sensitive data**?
+6. Is there a **coarser** variable that preserves sufficient utility?
+7. Does the feature create **copies/retention beyond purpose** in training, serving, and logs?
+8. **Who approves, operates, tests, and deletes** this feature?
 
-Feature có khả năng làm model tốt hơn một chút **không tự tạo căn cứ hợp lệ để thu thập hoặc xử lý nó**.
+A feature that slightly improves a model **does not by itself create a valid basis to collect or process it**.
 
-## 2. Phân biệt các khái niệm thường bị gộp
+## 2. Distinguishing concepts often conflated
 
-| Khái niệm | Mục tiêu chính | Không thể thay thế |
+| Concept | Primary goal | Cannot replace |
 |---|---|---|
-| **Data minimization** | Giới hạn thu thập/xử lý dữ liệu theo mục đích | Không chỉ xóa cột trong training |
-| **Feature minimization** | Chọn đầu vào analytics/AI đủ cần, đúng purpose, ít rủi ro | Không chỉ tối ưu một metric |
-| **Feature selection** | Chọn subset predictors theo mô hình/thống kê | Không tự đánh giá quyền và retention |
-| **Feature engineering** | Tạo phép biến đổi có giá trị dự đoán | Có thể tạo dữ liệu suy luận nhạy cảm |
-| **Dimensionality reduction** | Nén biểu diễn thành ít chiều | Không tự vô danh hóa |
-| **Model pruning/quantization** | Giảm kích thước/tính toán model | Không xóa dữ liệu training |
-| **Pseudonymization** | Thay trực tiếp ID bằng mã khác | Không tự thành anonymous |
-| **Aggregation** | Tổng hợp nhiều record | Có thể suy luận nếu nhóm nhỏ |
-| **Anonymization** | Loại khả năng nhận diện theo tiêu chí đánh giá | Đòi kiểm chứng ngữ cảnh, không chỉ hash |
-| **Differential privacy** | Cơ chế bảo đảm riêng tư có định nghĩa toán học theo cấu hình | Không có bảo đảm khi chỉ thêm noise tùy ý |
-| **Fairness review** | Kiểm tra ảnh hưởng bất lợi giữa các nhóm | Không tự đạt bằng cách bỏ protected attribute |
-| **Leakage prevention** | Tránh thông tin không có tại inference hoặc lẫn target/test | Không đồng nhất privacy minimization |
+| **Data minimization** | Limit data collection/processing to purpose | Not just dropping columns during training |
+| **Feature minimization** | Select analytics/AI inputs that are sufficient, purpose-aligned, low-risk | Not just optimizing one metric |
+| **Feature selection** | Choose predictor subset statistically/by model | Does not assess rights or retention |
+| **Feature engineering** | Create predictive transformations | Can create sensitive inferred data |
+| **Dimensionality reduction** | Compress representations into fewer dimensions | Does not automatically anonymize |
+| **Model pruning/quantization** | Reduce model size/compute | Does not delete training data |
+| **Pseudonymization** | Replace direct ID with another code | Does not automatically become anonymous |
+| **Aggregation** | Summarize multiple records | Can infer individuals in small groups |
+| **Anonymization** | Eliminate identifiability under evaluation criteria | Requires context verification, not just hashing |
+| **Differential privacy** | Mathematically defined privacy guarantee per configuration | No guarantee from adding arbitrary noise |
+| **Fairness review** | Check adverse impacts across groups | Not automatically achieved by dropping protected attributes |
+| **Leakage prevention** | Avoid info unavailable at inference or target/test contamination | Not identical to privacy minimization |
 
-### 2.1. Ít chiều hơn chưa chắc ít dữ liệu cá nhân hơn
+### 2.1. Fewer dimensions does not mean less personal data
 
-Một vector embedding 64 chiều từ ghi chú khách hàng có ít chiều hơn văn bản gốc, nhưng vẫn có thể mã hóa thông tin nhận diện hoặc nhạy cảm. Không được suy ra **“64 features ít rủi ro hơn 100 cột”** chỉ vì dimensionality nhỏ hơn.
+A 64-dimensional embedding vector from customer notes has fewer dimensions than the raw text, yet can still encode identifying or sensitive information. Never conclude **“64 features are lower risk than 100 columns”** merely because dimensionality is smaller.
 
-### 2.2. Selection dựa trên model importance chưa đủ
+### 2.2. Selection based on model importance is insufficient
 
-Một feature có importance rất cao nhưng dùng địa chỉ cá nhân vượt purpose vẫn không đương nhiên hợp lệ. Ngược lại, một biến nhạy cảm có thể cần được xử lý **trong môi trường kiểm tra fairness độc lập và có thẩm quyền**, dù không được phép đưa vào inference feature set. Mỗi use case cần quyết định scope riêng.
+A feature with very high importance that uses personal addresses beyond purpose is still not automatically valid. Conversely, a sensitive variable may need processing **in a separate, authorized fairness-testing environment**, even if it is disallowed in the inference feature set. Each use case requires its own scope decision.
 
-## 3. Mục đích trước, feature sau
+## 3. Purpose first, features second
 
-Ví dụ: **“Dự báo không đến lịch để lựa chọn thời gian gửi nhắc lịch được phê duyệt”** khác với **“Xây hồ sơ hành vi khách hàng để dùng cho nhiều sản phẩm khác”**.
+For example: **“Predict no-shows to select an approved reminder send time”** differs from **“Build a customer behavioral profile for use across multiple other products.”**
 
-Một purpose registry nên mô tả:
+A purpose registry should describe:
 
-- **Use-case ID/version** và business owner.
-- Quyết định cụ thể, prediction target và đối tượng bị ảnh hưởng.
-- Khoảng thời gian phục vụ dự báo và tác động dự kiến.
-- Dữ liệu/feature classes được phép.
-- Những dữ liệu bị cấm hoặc cần review.
-- Môi trường training/inference/monitoring.
-- Recipient/model provider hoặc processor.
-- Tiêu chí utility, privacy, fairness, security.
-- Retention cho raw, derived, snapshot, model artifact, logs.
-- Cơ chế correction/deletion/withdrawal khi áp dụng.
-- Reviewer và thay đổi cần phê duyệt.
+- **Use-case ID/version** and business owner.
+- Specific decision, prediction target, and affected subjects.
+- Prediction horizon and expected impact.
+- Permitted data/feature classes.
+- Prohibited data or data requiring review.
+- Training/inference/monitoring environments.
+- Recipients/model providers or processors.
+- Utility, privacy, fairness, and security criteria.
+- Retention for raw, derived, snapshots, model artifacts, and logs.
+- Correction/deletion/withdrawal mechanisms where applicable.
+- Reviewers and changes requiring approval.
 
-### 3.1. Purpose creep có thể xảy ra qua feature reuse
+### 3.1. Purpose creep happens through feature reuse
 
-Một feature ban đầu tạo cho **nhắc lịch** không mặc nhiên được phép tái sử dụng cho **chấm điểm khách hàng, bán hàng, bảo hiểm hoặc profiling**. Feature store tiện dùng lại về mặt kỹ thuật, nhưng **khả năng tái sử dụng** không phải **quyền tái sử dụng**.
+A feature originally built for **appointment reminders** is not by default permitted for **customer scoring, sales, insurance, or profiling**. A feature store makes technical reuse convenient, but **reusability** is not **reuse authorization**.
 
-### 3.2. Contract theo quyết định
+### 3.2. Decision-bound contracts
 
-Một feature contract tốt không chỉ có tên cột và type. Cần nói “được dùng để làm gì”, “không được dùng để làm gì” và “ai có quyền dùng ở runtime”.
+A good feature contract does more than list column name and type. It specifies “what it may be used for,” “what it must not be used for,” and “who is authorized to use it at runtime.”
 
-Ví dụ một feature hợp lệ có thể là **days_until_appointment_bucket** cho job nhắc lịch, không phải email đầy đủ, raw address hoặc token quảng cáo dùng đa ngữ cảnh.
+For example, a valid feature may be **days_until_appointment_bucket** for the reminder job—not full email, raw address, or cross-context advertising tokens.
 
-## 4. Lập bản đồ feature từ nguồn tới mô hình
+## 4. Mapping features from source to model
 
 ~~~mermaid
 flowchart TD
@@ -135,27 +135,27 @@ flowchart TD
     N --> K
 ~~~
 
-### 4.1. Những bản sao không nằm trong feature list
+### 4.1. Copies that do not appear in the feature list
 
-Data sources có thể bị sao chép vào:
+Data sources may be copied into:
 
 - ETL scratch/staging tables.
 - Parquet/CSV training exports.
-- Notebook local files và test datasets.
-- Feature caches và online/offline stores.
-- Experiment artifacts, model evaluation reports.
+- Notebook local files and test datasets.
+- Feature caches and online/offline stores.
+- Experiment artifacts and model evaluation reports.
 - Hyperparameter search caches/checkpoints.
 - Model serving request/response logs.
-- BI dashboards, preview data samples.
-- Backup/snapshots.
+- BI dashboards and preview data samples.
+- Backups/snapshots.
 - Vendor APIs/model providers.
-- RAG OCR/chunks/embeddings/prompt cache.
+- RAG OCR/chunks/embeddings/prompt caches.
 
-**Không đủ** nếu cuối cùng model chỉ dùng 12 feature nhưng raw 100 cột vẫn tồn trong mọi training snapshot.
+It is **insufficient** if the final model uses only 12 features while all 100 raw columns persist in every training snapshot.
 
-### 4.2. Data lineage của feature
+### 4.2. Feature data lineage
 
-Mỗi feature nên biết:
+Each feature should track:
 
 ~~~text
 approved_source -> field(s) -> transformations -> feature version
@@ -165,183 +165,183 @@ approved_source -> field(s) -> transformations -> feature version
     -> logs/exports/backup/providers
 ~~~
 
-Nếu feature bị cấm hoặc mục đích kết thúc, lineage giúp xác định phải xử lý những bản copy nào. Không thể chỉ drop một cột khỏi model code rồi nói đã xóa dữ liệu khỏi hệ thống.
+If a feature is prohibited or its purpose ends, lineage helps identify which copies must be handled. One cannot simply drop a column in model code and claim data was removed from the system.
 
-## 5. Feature inventory: schema quản trị tối thiểu
+## 5. Feature inventory: minimum governance schema
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| **feature_id/version** | Định danh ổn định và phiên bản biểu diễn |
-| **approved_use_case_ref** | Purpose/decision cụ thể |
-| **source_asset_refs** | Nguồn và field lineage |
-| **source_classification** | Mức nhạy cảm của source |
-| **derived_classification** | Đánh giá độ nhạy của feature |
-| **transformation_ref** | Cách tạo và code version |
-| **entity_key_ref** | Mã join (có thể là dữ liệu liên kết) |
+| **feature_id/version** | Stable identifier and representation version |
+| **approved_use_case_ref** | Specific purpose/decision |
+| **source_asset_refs** | Sources and field lineage |
+| **source_classification** | Source sensitivity level |
+| **derived_classification** | Sensitivity assessment of the feature |
+| **transformation_ref** | Creation logic and code version |
+| **entity_key_ref** | Join key (potentially linkable data) |
 | **time semantics** | Event time, availability time, freshness, cutoff |
-| **owner/steward/custodian** | Ai duyệt và chịu trách nhiệm |
+| **owner/steward/custodian** | Who approves and is accountable |
 | **allowed_consumers** | Training, online inference, analytics use cases |
 | **data_categories** | PII, location, support text, inferred attributes |
-| **privacy_risk_ref** | Kết quả đánh giá proxy/re-identification |
-| **fairness_review_ref** | Kết quả review ảnh hưởng giữa nhóm nếu cần |
+| **privacy_risk_ref** | Proxy/re-identification assessment results |
+| **fairness_review_ref** | Cross-group impact review results if needed |
 | **utility_evidence_ref** | Baseline/ablation/version |
 | **retention_policy_ref** | TTL, end trigger, data lifecycle |
-| **deletion_propagation_ref** | Cách xử lý source change/delete |
+| **deletion_propagation_ref** | How source changes/deletions are handled |
 | **monitoring_policy_ref** | Drift, schema, lineage, leakage |
 | **approval/version/status** | PROPOSED, APPROVED, REJECTED, RETIRED |
-| **exception_ref** | Hold/exception có thẩm quyền |
+| **exception_ref** | Authorized holds/exceptions |
 
-### 5.1. Các kho khác nhau cần chủ sở hữu khác nhau
+### 5.1. Different stores require different owners
 
-Feature business owner có thể phê duyệt ý nghĩa nghiệp vụ, data owner xác minh mục đích, privacy/security kiểm tra phù hợp, ML team tạo và test, platform team quản offline/online stores. **Một người viết notebook không tự có thẩm quyền dùng mọi field nguồn**.
+The feature business owner approves business meaning, the data owner verifies purpose, privacy/security verify appropriateness, the ML team builds and tests, and the platform team manages offline/online stores. **A notebook author does not hold unilateral authority to use every source field.**
 
-### 5.2. Registry không nên chứa raw values
+### 5.2. Registries should not hold raw values
 
-Feature registry nên lưu metadata và references, không paste email/ticket thật vào mô tả. Đặc biệt tránh ghi sample values nhạy cảm vào schema docs hoặc pull request.
+Feature registries should store metadata and references, not paste real emails or tickets into descriptions. Especially avoid recording sensitive sample values in schema docs or pull requests.
 
-## 6. Phân loại rủi ro: direct identifiers, quasi-identifiers và proxies
+## 6. Risk classification: direct identifiers, quasi-identifiers, and proxies
 
 ### 6.1. Direct identifiers
 
-Tên, email, số điện thoại, giấy tờ định danh, tài khoản hoặc token định danh thường không cần làm feature cho nhiều bài toán dự báo. Chúng có thể cần **join/scope** bên trong hệ thống có quyền, nhưng tách vai trò **entity key** khỏi **model input**.
+Names, emails, phone numbers, identity documents, account numbers, or identifying tokens are rarely needed as features for predictive tasks. They may be needed for **internal authorized joins/scoping**, but separate the **entity key** role from **model input**.
 
 ### 6.2. Quasi-identifiers
 
-Một số trường riêng lẻ trông vô hại nhưng khi kết hợp có thể tái nhận diện:
+Certain fields look harmless individually yet can re-identify when combined:
 
-- Thời điểm lịch chính xác đến giây.
-- Vị trí rất chi tiết.
-- Tổ hợp thiết bị/trình duyệt hiếm.
-- Tuổi theo từng ngày, nghề nghiệp hiếm.
-- Mã cơ sở nhỏ, khu vực có ít người.
-- Rare category có cardinality cao.
+- Appointment timestamps precise to the second.
+- Highly detailed locations.
+- Rare device/browser combinations.
+- Birthdate to the day, rare occupations.
+- Small facility codes, sparsely populated areas.
+- Rare high-cardinality categories.
 
-Cần đánh giá rủi ro trong **ngữ cảnh dataset và dữ liệu bên ngoài có thể kết hợp**, không chỉ dò regex email.
+Risk must be assessed in the **context of the dataset and combinable external data**, not merely by running an email regex.
 
 ### 6.3. Proxy features
 
-Một feature không trực tiếp ghi thuộc tính nhạy cảm vẫn có thể phản ánh nó: mã vùng rất chi tiết, lịch sử truy cập, ngôn ngữ, khu vực, loại thiết bị hoặc kết quả xử lý cũ. Rủi ro proxy phụ thuộc dữ liệu và mục đích; **bỏ trường thuộc tính được bảo vệ khỏi training không tự xóa bias**.
+A feature not explicitly recording a sensitive attribute can still reflect it: granular postal codes, browsing history, language, region, device type, or prior handling outcomes. Proxy risk depends on data and purpose; **removing a protected attribute column from training does not automatically remove bias**.
 
 ### 6.4. Inferred attributes
 
-Một model có thể suy ra thông tin nhạy cảm từ hành vi hoặc content. **Inferred feature cũng cần đánh giá classification, purpose và quyền**, không mặc định ít nhạy cảm hơn vì không được user cung cấp trực tiếp.
+A model can infer sensitive information from behavior or content. **Inferred features also require classification, purpose, and permission review**, never assumed less sensitive simply because they were not provided directly by the user.
 
-## 7. Giảm độ chi tiết đúng cách
+## 7. Reducing granularity properly
 
-| Feature ban đầu | Thay thế có thể xem xét | Điều phải xác minh |
+| Original feature | Candidate alternative | What must be verified |
 |---|---|---|
-| Email đầy đủ | Không dùng làm input; server-only reference cho lookup | Cần join hay chỉ prediction? |
-| Timestamp chính xác | Time bucket/day-of-week theo mục đích | Có làm giảm utility quá mức? |
-| Địa chỉ chi tiết | Vùng lớn hơn hoặc không dùng | Proxy/fairness/re-identification |
-| Raw free-text note | Error category hoặc reviewed summary | Có rò PII/semantic bias? |
-| Device fingerprint | Không thu thập nếu không cần | Không dùng cross-context tracking |
-| Customer history đầy đủ | Bounded count trong time window | Point-in-time/rare events |
-| Raw visit events | Aggregate theo khoảng hợp lý | Small groups và timing leakage |
-| Chính xác ngày sinh | Bỏ hoặc bucket được phép | Sensitive/proxy impact |
-| Mã lịch dài hạn | Job-only opaque key ngoài model vector | Không bị liên kết ngoài purpose |
-| Full URL với query string | Route template + code | Query có identifier/token |
-| Raw chat transcript | Intent/error class được kiểm tra | Inferred sensitive info |
-| 10 năm giao dịch | Cửa sổ ngắn cần thiết theo utility | Backtesting và purpose |
+| Full email | Do not use as input; server-only lookup reference | Is a join needed or prediction only? |
+| Exact timestamp | Time bucket/day-of-week per purpose | Does it overly degrade utility? |
+| Detailed address | Larger region or omit | Proxy/fairness/re-identification |
+| Raw free-text note | Error category or reviewed summary | PII leakage/semantic bias? |
+| Device fingerprint | Do not collect if unnecessary | No cross-context tracking |
+| Full customer history | Bounded count within time window | Point-in-time/rare events |
+| Raw visit events | Aggregated over reasonable intervals | Small groups and timing leakage |
+| Exact date of birth | Omit or permitted bucket | Sensitive/proxy impact |
+| Long-lived booking ID | Job-only opaque key outside model vector | Not linked outside purpose |
+| Full URL with query string | Route template + code | Queries containing identifiers/tokens |
+| Raw chat transcript | Verified intent/error class | Inferred sensitive info |
+| 10 years of transactions | Shortest window needed for utility | Backtesting and purpose |
 
-### 7.1. Generalization không luôn làm an toàn
+### 7.1. Generalization does not always make data safe
 
-Time bucketing, truncation và group-by giảm độ chi tiết, nhưng tổ hợp nhiều trường vẫn có thể tái nhận diện. Một group chỉ có một người có thể tiết lộ dữ liệu ngay cả khi danh tính đã bỏ. Cần đánh giá **linkability, group size, auxiliary information và output disclosure**.
+Time bucketing, truncation, and group-by reduce granularity, yet combinations of multiple fields can still re-identify. A group containing a single person can disclose data even when identities are removed. Evaluate **linkability, group size, auxiliary information, and output disclosure**.
 
-### 7.2. Không để precision quá cao vì “phòng khi dùng”
+### 7.2. Do not keep excessive precision “just in case”
 
-Chọn độ hạt dữ liệu dựa trên mục đích. Nếu chỉ cần dự báo ở mức ngày, lưu timestamp phút/giây hoặc GPS chi tiết trong training snapshot có thể vượt mức cần thiết.
+Select data granularity based on purpose. If prediction is needed only at the day level, storing minute/second timestamps or detailed GPS in training snapshots exceeds necessity.
 
-### 7.3. Không tự hạ classification sau transform
+### 7.3. Do not automatically downgrade classification after transformation
 
-Hash, tokenization, embeddings và aggregate chỉ giảm rủi ro trong những điều kiện nhất định. Classification đầu ra phải theo kết quả đánh giá, không theo tên hàm.
+Hashing, tokenization, embeddings, and aggregation reduce risk only under specific conditions. Output classification must follow assessment results, not function names.
 
-## 8. Xây baseline tối giản trước khi thử thêm feature
+## 8. Build a minimal baseline before testing extra features
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. Viết mục đích, target, prediction time và quyết định sử dụng output.
-2. Loại các trường rõ ràng ngoài scope trước khi khám phá dữ liệu.
-3. Chọn **minimal baseline** từ các feature nghiệp vụ có giải thích.
-4. Đánh giá trên split phù hợp (time/entity/tenant).
-5. Đo utility, calibration, fairness/robustness khi liên quan.
-6. Đề xuất feature mới với **incremental justification**.
-7. So sánh hiệu quả tăng thêm với **privacy/security/retention/operational cost**.
-8. Chỉ publish feature được duyệt; retire những feature không còn cần.
-9. Kiểm tra online/serving chỉ dùng cùng allowlist.
-10. Đối soát raw data copies ở offline/experiment artifacts.
+1. Document purpose, target, prediction time, and the decision using the output.
+2. Exclude clearly out-of-scope fields prior to data exploration.
+3. Select a **minimal baseline** from explainable business features.
+4. Evaluate on an appropriate split (time/entity/tenant).
+5. Measure utility, calibration, and fairness/robustness where relevant.
+6. Propose new features with **incremental justification**.
+7. Weigh incremental gains against **privacy/security/retention/operational cost**.
+8. Publish only approved features; retire those no longer needed.
+9. Verify online/serving uses the exact same allowlist.
+10. Reconcile raw data copies in offline/experiment artifacts.
 
-### 8.1. Không có “ngưỡng tăng AUC” phổ quát
+### 8.1. There is no universal “AUC gain threshold”
 
-Một cải thiện rất nhỏ trên tập test không tự biện minh cho việc đưa email/địa chỉ/ghi chú vào mô hình. Phải xét **độ chắc chắn thống kê, utility nghiệp vụ thực, rủi ro, fairness và điều kiện processing**. Chỉ được chọn feature từ **tập đã hợp lệ theo purpose**.
+A tiny test-set improvement does not justify feeding emails/addresses/notes into a model. Weigh **statistical certainty, real business utility, risk, fairness, and processing conditions**. Only select features from **a set already valid for the purpose**.
 
-### 8.2. Không dùng test set làm nơi thử và chọn hàng trăm feature
+### 8.2. Do not use the test set to try and pick hundreds of features
 
-Nếu liên tục chọn feature dựa trên metric của holdout/test, đánh giá cuối không còn độc lập. Feature selection, scaler fitting và hyperparameter tuning cần thực hiện **trong dữ liệu training/cross-validation**, giữ tập test cuối để đánh giá trung thực.
+Repeatedly selecting features based on holdout/test metrics destroys test independence. Feature selection, scaler fitting, and hyperparameter tuning must occur **within training/cross-validation data**, keeping the final test set for honest evaluation.
 
-### 8.3. Định nghĩa utility đa chiều
+### 8.3. Define multi-dimensional utility
 
-Ngoài AUC/accuracy, có thể xem:
+Beyond AUC/accuracy, consider:
 
-- Precision/recall ở ngưỡng phù hợp.
-- Calibration (dự báo xác suất có đúng mức không).
-- False positive/false negative theo business impact.
-- Latency và availability ở serving.
-- Drift và robustness qua thời gian.
-- Chi phí vận hành feature store.
-- Fairness/bias risks khi thích hợp.
-- Privacy exposure và số bản copy phải giữ.
-- Khả năng giải thích/audit và hành động an toàn.
+- Precision/recall at the operational threshold.
+- Calibration (whether predicted probabilities match empirical rates).
+- False positives/false negatives by business impact.
+- Serving latency and availability.
+- Drift and robustness over time.
+- Feature store operational cost.
+- Fairness/bias risks where appropriate.
+- Privacy exposure and number of retained copies.
+- Explainability/auditability and safe actionability.
 
-Một mô hình 8 feature có độ chính xác đủ dùng, ít rủi ro và dễ vận hành có thể tốt hơn mô hình 80 feature nếu giá trị tăng thêm không tương xứng.
+An 8-feature model with sufficient accuracy, low risk, and easy operations can beat an 80-feature model when incremental value is disproportionate.
 
-## 9. Phương pháp đánh giá feature: ưu/nhược điểm
+## 9. Feature evaluation methods: pros and cons
 
-| Phương pháp | Giúp trả lời | Hạn chế |
+| Method | Helps answer | Limitations |
 |---|---|---|
-| Domain review | Biến có đúng purpose và causal story không? | Cần chuyên gia và evidence |
-| Ablation test | Bỏ một feature/group thì utility giảm bao nhiêu? | Tương tác làm kết quả phụ thuộc tập feature |
-| Permutation importance | Model dựa vào feature trên dữ liệu đánh giá thế nào? | Correlation và data distribution có thể gây sai lệch |
-| Regularization L1/Lasso | Khuyến khích sparse coefficients | Chỉ phù hợp một số mô hình/giả định |
-| Sequential feature selection | Tìm subset theo metric | Tốn compute, dễ overfit nếu đánh giá sai |
-| Mutual information | Mối quan hệ thống kê với target | Không chứng minh causality/authorization |
-| Correlation/redundancy | Phát hiện biến trùng thông tin | Phi tuyến và interaction có thể bị bỏ sót |
-| SHAP/explainability | Giải thích đóng góp trong mô hình nhất định | Không thay privacy/legal purpose review |
-| Causal/temporal reasoning | Phát hiện future-only/label leakage | Cần understanding nghiệp vụ |
-| Privacy threat assessment | Linkability, reconstruction, misuse | Khó đo bằng một con số |
-| Fairness assessment | Disparate error/performance | Cần dữ liệu/authority đánh giá phù hợp |
-| Cost/latency evaluation | Hiệu quả hệ thống | Không chứng minh dữ liệu an toàn |
+| Domain review | Does the variable fit purpose and causal story? | Requires domain experts and evidence |
+| Ablation test | How much does utility drop if a feature/group is removed? | Interactions make results depend on feature set |
+| Permutation importance | How much does the model rely on the feature on eval data? | Correlation and data distribution can distort |
+| L1/Lasso regularization | Encourages sparse coefficients | Suits only certain models/assumptions |
+| Sequential feature selection | Finds subsets by metric | Compute-heavy, prone to overfit if evaluated poorly |
+| Mutual information | Statistical relationship with target | Does not prove causality/authorization |
+| Correlation/redundancy | Detects redundant variables | Non-linearities and interactions may be missed |
+| SHAP/explainability | Explains contributions in a given model | Does not replace privacy/legal purpose review |
+| Causal/temporal reasoning | Detects future-only/label leakage | Requires business understanding |
+| Privacy threat assessment | Linkability, reconstruction, misuse | Hard to capture in a single number |
+| Fairness assessment | Disparate error/performance | Needs appropriate data/authority to assess |
+| Cost/latency evaluation | System efficiency | Does not prove data safety |
 
-### 9.1. Permutation importance không phải thước đo cần thiết tuyệt đối
+### 9.1. Permutation importance is not an absolute measure of necessity
 
-Khi hai feature tương quan mạnh, permutation một feature có thể cho importance thấp vì feature còn lại cung cấp thông tin tương tự. Không kết luận feature đó hoàn toàn vô ích trong mọi mô hình; hãy đánh giá **nhóm biến và ablation có kiểm soát**.
+When two features correlate strongly, permuting one can yield low importance because the other supplies similar information. Do not conclude a feature is wholly useless across all models; evaluate **feature groups and controlled ablations**.
 
-### 9.2. SHAP không chứng minh feature được phép dùng
+### 9.2. SHAP does not prove a feature is permitted
 
-Một explanation có thể giải thích model đã sử dụng địa chỉ hay hành vi như thế nào; nó không tạo purpose hoặc quyền. Còn có rủi ro explanation/logs tiết lộ thông tin từ dữ liệu, nên phải kiểm soát output.
+An explanation may show how a model used an address or behavior; it creates neither purpose nor authority. Explanations/logs also risk disclosing data, so outputs must be controlled.
 
-### 9.3. Kết quả selection là phụ thuộc phiên bản
+### 9.3. Selection results are version-dependent
 
-Khi model, sample, distribution, decision policy thay đổi, feature cần review lại. Một lựa chọn từ năm trước không tự hợp lệ cho model/purpose mới.
+When models, samples, distributions, or decision policies change, features need re-review. A selection from last year is not automatically valid for a new model/purpose.
 
-## 10. Không làm lẫn label, tương lai và dữ liệu test
+## 10. Do not mix labels, future data, and test data
 
-**Data leakage** trong machine learning là dùng thông tin không sẵn có tại điểm dự đoán hoặc do phương pháp đánh giá gây ra; khác nhưng có thể liên quan đến **privacy leakage**.
+**Data leakage** in machine learning means using information unavailable at prediction time or introduced by evaluation methodology; it is distinct from, though related to, **privacy leakage**.
 
 ### 10.1. Target leakage
 
-Ví dụ dự báo không đến lịch tại 24 giờ trước cuộc hẹn nhưng dùng:
+For instance, predicting appointment no-show 24 hours ahead using:
 
 - Final attendance status.
-- Nhãn “no-show” đã được cập nhật sau lịch.
-- Payment reversal chỉ xảy ra sau sự kiện.
-- Support resolution notes được viết sau khi khách không đến.
-- Retry/cancel status cập nhật trong tương lai.
+- A “no-show” label updated after the appointment.
+- Payment reversals occurring only after the event.
+- Support resolution notes written after a customer failed to appear.
+- Retry/cancel statuses updated in the future.
 
-Dù metric rất cao, mô hình không hợp lệ tại inference time.
+Even with very high metrics, the model is invalid at inference time.
 
 ### 10.2. Point-in-time correctness
 
-Mỗi feature phải được tính từ sự kiện **đã tồn tại và sẵn có trước prediction cutoff**, có xét event-time, ingestion/availability-time và late arrivals.
+Every feature must be computed from events that **existed and were available before the prediction cutoff**, accounting for event time, ingestion/availability time, and late arrivals.
 
 ~~~text
 prediction_cutoff = appointment_start - approved_reminder_lead
@@ -350,44 +350,44 @@ feature_available_at <= prediction_cutoff
 target_label_time > prediction_cutoff
 ~~~
 
-Điều kiện trên là minh họa: một số feature có semantics phức tạp hơn, cần quản trị chính xác. Không dùng feature được backfill sau này rồi giả rằng tại thời điểm quyết định đã có.
+These conditions are illustrative: some features have subtler semantics requiring exact governance. Never use backfilled features while pretending they were available at decision time.
 
-### 10.3. Cross-entity và cross-tenant leakage
+### 10.3. Cross-entity and cross-tenant leakage
 
-Nếu bản ghi của một khách xuất hiện cả training/test qua nhiều appointment, kết quả có thể quá lạc quan. Với multi-tenant, join không ràng buộc tenant có thể rò dữ liệu tenant khác. Chọn split theo thời gian/entity/group phù hợp và **enforce tenant authorization từ nguồn**.
+If a customer's records appear in both train and test across multiple appointments, results may be overly optimistic. In multi-tenant systems, joins lacking tenant constraints can leak other tenants' data. Choose appropriate time/entity/group splits and **enforce tenant authorization at source**.
 
 ### 10.4. Train–test contamination
 
-Fit scaler, imputer, encoder, feature selector trên toàn dataset **trước khi split** có thể làm trôi thông tin test vào training. Dùng pipeline và fit chỉ trên fold training, giữ test cuối độc lập.
+Fitting scalers, imputers, encoders, or feature selectors on the entire dataset **before splitting** leaks test distribution info into training. Use pipelines fit strictly on training folds, keeping the final test set independent.
 
-## 11. Proxy features, công bằng và quyền riêng tư
+## 11. Proxy features, fairness, and privacy
 
-### 11.1. Bỏ protected attribute chưa chắc bỏ thiên lệch
+### 11.1. Removing protected attributes does not guarantee bias removal
 
-Nếu địa chỉ, thiết bị hoặc lịch sử tương tác có tương quan mạnh với nhóm được bảo vệ, model vẫn có thể tạo kết quả bất bình đẳng. Cần **đánh giá theo nhóm đúng thẩm quyền và biện pháp giảm bias hợp lý**, không chỉ xóa một cột.
+If address, device, or interaction history strongly correlates with a protected group, the model can still yield disparate outcomes. Conduct **group evaluation under proper authority and apply appropriate bias mitigations**, rather than merely dropping one column.
 
-### 11.2. Tránh thu thập thêm dữ liệu nhạy cảm vô điều kiện “để đo fairness”
+### 11.2. Avoid unconditionally collecting extra sensitive data “to measure fairness”
 
-Một fairness audit có thể cần thông tin về các nhóm, nhưng việc thu thập/xử lý phải có **mục đích, thẩm quyền, bảo mật, nhóm reviewer và retention riêng**. Không mặc định training team được dùng mọi thuộc tính của người dùng.
+A fairness audit may require group information, yet collecting/processing it needs its own **purpose, authority, security, reviewer group, and retention**. Do not assume the training team may access all user attributes.
 
-### 11.3. Fairness vs utility không phải một optimization đơn giản
+### 11.3. Fairness vs. utility is not a simple optimization
 
-Một feature có thể tăng accuracy tổng nhưng làm tăng false negatives ở nhóm ít dữ liệu. Cần đánh giá impact theo decision, subgroup size và dữ liệu thống kê có ý nghĩa; không công bố thống kê của nhóm rất nhỏ làm lộ cá nhân.
+A feature might improve overall accuracy while increasing false negatives in an under-represented group. Evaluate impact by decision, subgroup size, and statistical significance; do not publish statistics on tiny groups that expose individuals.
 
-### 11.4. Tránh tự động ra quyết định không có kiểm soát
+### 11.4. Avoid uncontrolled automated decision-making
 
-Nếu một model phục vụ quyết định ảnh hưởng đáng kể đến quyền/lợi ích, phải đánh giá governance/human oversight và những nghĩa vụ hiện hành theo bối cảnh, thay vì coi feature minimization là giải pháp duy nhất.
+If a model serves decisions significantly impacting rights/interests, evaluate governance/human oversight and applicable obligations in context, rather than treating feature minimization as the sole solution.
 
-## 12. Offline và online feature stores: tối thiểu hóa phải nhất quán
+## 12. Offline and online feature stores: minimization must be consistent
 
-Một feature store thường có hai cách sử dụng:
+A feature store typically serves two paths:
 
-- **Offline**: tạo training datasets, backtesting, phân tích batch.
-- **Online**: cung cấp feature gần thời gian thực cho inference.
+- **Offline:** building training datasets, backtesting, batch analytics.
+- **Online:** serving near-real-time features for inference.
 
-Một feature không được phép dùng cho online inference không tự được phép sao chép vào offline analytics “để tiện”; chiều ngược lại cũng vậy. Cần **purpose, consumer, source, version và retention** cho từng môi trường.
+A feature prohibited from online inference is not automatically permitted to be copied into offline analytics “for convenience,” and vice versa. Specify **purpose, consumer, source, version, and retention** per environment.
 
-### 12.1. Mô hình quản trị feature store
+### 12.1. Feature store governance model
 
 ~~~mermaid
 flowchart TD
@@ -411,141 +411,141 @@ flowchart TD
     N --> L
 ~~~
 
-### 12.2. Feature materialization không phải quyền chia sẻ
+### 12.2. Feature materialization is not sharing authorization
 
-Một bảng feature được tính sẵn có thể có hàng triệu dòng, liên kết với từng cá nhân, dù chỉ chứa vài numeric columns. Vẫn cần:
+A precomputed feature table can contain millions of rows linked to individuals even with only a few numeric columns. It still requires:
 
-- **Entity authorization** và tenant isolation.
-- Feature access theo use case/role.
-- Training vs serving consumer allowlist.
-- TTL và freshness theo purpose.
-- Event-time và availability-time đúng.
+- **Entity authorization** and tenant isolation.
+- Feature access by use case/role.
+- Separate training vs. serving consumer allowlists.
+- TTL and freshness aligned to purpose.
+- Accurate event-time and availability-time.
 - Source/transform/model versions.
-- Reconciliation khi source sửa/xóa.
-- Không log raw online feature vectors nếu không cần.
+- Reconciliation on source correction/deletion.
+- No logging of raw online feature vectors unless required.
 
-### 12.3. Chọn entity key an toàn
+### 12.3. Choosing safe entity keys
 
-Một join key có thể là **internal surrogate ID** tách khỏi input vector; nhưng nó vẫn có thể liên kết về người dùng. Cần giới hạn key space, quyền lookup, khả năng join ngoài mục đích và retention. Không cho phép public export entity key chỉ vì “đã thay email bằng UUID”.
+A join key can be an **internal surrogate ID** separated from the input vector; yet it can still link back to a user. Restrict key space, lookup permissions, out-of-purpose joins, and retention. Do not allow public export of entity keys merely because “email was replaced with a UUID.”
 
-### 12.4. Feature view có thể lộ dữ liệu qua tên và metadata
+### 12.4. Feature views can leak data via names and metadata
 
-Feature names như **is_vulnerable_customer** hoặc **sensitive_issue_count** có thể tự tiết lộ thông tin suy luận. Data catalog, dashboards, schema logs và experiment tags cũng cần access controls.
+Feature names like **is_vulnerable_customer** or **sensitive_issue_count** can themselves disclose inferred information. Data catalogs, dashboards, schema logs, and experiment tags also require access controls.
 
 ### 12.5. Train–serve skew
 
-Nếu offline uses exact timestamp nhưng online uses bucket, model có thể gặp skew. Kiến trúc tốt chia sẻ **approved transformation specification** giữa hai nơi, đồng thời không giữ thêm raw field chỉ để bù sự thiếu nhất quán.
+If offline uses exact timestamps while online uses buckets, the model can suffer skew. Good architecture shares an **approved transformation specification** across both paths without retaining extra raw fields just to compensate for inconsistencies.
 
-## 13. Giảm dữ liệu trong Analytics và BI
+## 13. Data reduction in Analytics and BI
 
-Feature minimization không giới hạn ở supervised ML. Dashboard, segmentation và aggregates cũng chọn **đặc trưng, group-by dimensions và metrics**.
+Feature minimization is not limited to supervised ML. Dashboards, segmentation, and aggregates also select **features, group-by dimensions, and metrics**.
 
-### 13.1. Phân tích có cần hàng từng người không?
+### 13.1. Does analytics need individual-level rows?
 
-Nếu product owner cần **số lịch theo tháng và trạng thái**, query phù hợp là aggregate từ nguồn có kiểm soát, không phải tải toàn bộ email/customer notes sang BI rồi xóa cột trước khi render.
+If a product owner needs **monthly booking counts by status**, the appropriate query aggregates at a controlled source, rather than pulling all emails/customer notes into BI and dropping columns before rendering.
 
-| Business question | Đầu vào tối thiểu xem xét | Dữ liệu không nên chuyển nếu không cần |
+| Business question | Minimum inputs to consider | Data that should not transfer if unneeded |
 |---|---|---|
-| Số lịch hoàn tất mỗi tháng | Tháng, trạng thái, count | Email/phone/full notes |
-| Mức dùng hệ thống theo khung giờ | Hour bucket, event count | Full IP, session replay |
-| Tỷ lệ hủy lịch | Status, approved time window | Raw address |
-| Lỗi API theo phiên bản | Route template, status code, version | Bearer token, raw query |
-| Hiệu quả nhắc lịch | Cohort/experiment bucket, eligible event | Full recipient list trong dashboard |
-| Hiệu suất tìm kiếm | Query category/latency aggregate | Raw prompt và full query chứa PII |
+| Completed bookings per month | Month, status, count | Email/phone/full notes |
+| System usage by hour | Hour bucket, event count | Full IP, session replay |
+| Cancellation rate | Status, approved time window | Raw address |
+| API errors by version | Route template, status code, version | Bearer token, raw query |
+| Reminder effectiveness | Cohort/experiment bucket, eligible event | Full recipient list in dashboard |
+| Search performance | Query category/latency aggregate | Raw prompts and full queries containing PII |
 
-### 13.2. Group size và hiệu ứng suy luận
+### 13.2. Group size and inference effects
 
-Một bảng nhóm theo **ngày + phòng khám nhỏ + loại sự kiện hiếm** có thể có nhóm một người. Dù không hiển thị email, người có thông tin bên ngoài vẫn có thể nhận diện. Xem xét group-size threshold, suppression/combining categories hoặc privacy-preserving query controls **theo chính sách và threat model**.
+A table grouped by **day + small clinic + rare event type** can have a single-person group. Even without showing email, someone with external knowledge can identify them. Consider group-size thresholds, suppression/combining categories, or privacy-preserving query controls **per policy and threat model**.
 
-### 13.3. Dashboard filters cũng là feature disclosure
+### 13.3. Dashboard filters are also feature disclosure
 
-Một dashboard hiển thị số liệu tổng hợp nhưng cho lọc trên hàng chục biến chi tiết có thể tạo **differencing attacks**: so sánh tổng của nhóm với/không có một cá nhân. Phải đánh giá tổ hợp truy vấn, rate limits, query history, thresholds và output policy, không chỉ bảo vệ bảng nguồn.
+A dashboard displaying aggregates yet allowing filtering across dozens of detailed variables enables **differencing attacks**: comparing group totals with and without a single individual. Evaluate query combinations, rate limits, query history, thresholds, and output policy—not just source-table protection.
 
-### 13.4. Small groups không phải trường hợp duy nhất
+### 13.4. Small groups are not the only case
 
-Ngay cả group lớn có thể lộ giá trị hiếm hoặc bị kết hợp với dữ liệu công khai. Không có một ngưỡng `k` duy nhất tự chứng minh anonymous cho mọi phân tích.
+Even large groups can reveal rare values or be combined with public data. No single threshold `k` proves anonymity for all analyses.
 
-## 14. Feature transformation và privacy-enhancing methods
+## 14. Feature transformations and privacy-enhancing methods
 
-### 14.1. Truncation, bucketing và normalization
+### 14.1. Truncation, bucketing, and normalization
 
-- **Bucketing** thay giá trị rất chi tiết bằng khoảng.
-- **Truncation** bỏ phần không cần, ví dụ timestamp chỉ giữ ngày.
-- **Normalization/standardization** biến đổi thang đo, **không phải** tự bỏ thông tin nhận diện.
-- **Feature hashing** ánh xạ danh mục vào buckets, không tự anonymous hoặc xóa linkability.
-- **Tokenization/pseudonymization** thay identity rõ bằng mã, vẫn có khả năng tái liên kết.
-- **Aggregation** tính thống kê, cần xem small groups và queries phụ.
-- **Sampling** giảm số record nhưng không mặc nhiên giảm rủi ro trên mỗi người.
-- **Differential privacy (DP)** có thể đưa ra bảo đảm riêng tư định lượng khi sử dụng đúng cơ chế, định nghĩa neighboring datasets, clipping, ngân sách và composition.
+- **Bucketing** replaces precise values with intervals.
+- **Truncation** drops unneeded precision, e.g., keeping only date from timestamp.
+- **Normalization/standardization** rescales values; it does **not** remove identifying information.
+- **Feature hashing** maps categories into buckets; it does not anonymize or remove linkability.
+- **Tokenization/pseudonymization** replaces explicit identities with codes; re-linkage remains possible.
+- **Aggregation** computes statistics; watch small groups and auxiliary queries.
+- **Sampling** reduces record counts without inherently reducing per-person risk.
+- **Differential privacy (DP)** can offer quantitative privacy guarantees when using proper mechanisms, neighboring dataset definitions, clipping, budgets, and composition.
 
-### 14.2. Không dùng DP như một nhãn trang trí
+### 14.2. Do not use DP as a decorative label
 
-Thêm Gaussian noise tùy ý vào feature không đủ để tuyên bố “đã áp dụng differential privacy”. Cần nêu:
+Adding arbitrary Gaussian noise to features does not suffice to claim “differential privacy applied.” Specify:
 
-- Đơn vị bảo vệ: một event hay một người?
-- Assumptions và adjacency relation.
+- Unit of protection: one event or one person?
+- Assumptions and adjacency relation.
 - Sensitivity/clipping.
-- Cơ chế, epsilon/delta hoặc cách biểu đạt bảo đảm thích hợp.
-- Privacy budget accounting qua nhiều lần sử dụng.
-- Cách publish, khóa và reset kết quả/queries.
-- Utility và attack testing tương ứng.
+- Mechanism, epsilon/delta, or appropriate guarantee expression.
+- Privacy budget accounting across multiple uses.
+- How results/queries are published, locked, and reset.
+- Corresponding utility and attack testing.
 
-DP có thể hữu ích cho một số thống kê hoặc quy trình training, nhưng **không thay việc hạn chế thu thập, access, purpose, retention hay xóa raw data**.
+DP can help for certain statistics or training workflows, yet **does not replace collection limits, access control, purpose, retention, or raw data deletion**.
 
-### 14.3. Pseudonymized training snapshots vẫn có nghĩa vụ
+### 14.3. Pseudonymized training snapshots still carry obligations
 
-Nếu tập training gồm feature rows gắn với stable pseudonym, có thể vẫn link được với người. Cần quyền, retention, key/mapping control, deletion lineage và kết quả đánh giá anonymization nếu muốn tuyên bố không còn là dữ liệu cá nhân.
+If a training set contains feature rows tied to stable pseudonyms, it can still be linked to individuals. Permissions, retention, key/mapping controls, deletion lineage, and anonymization assessment results are required before claiming it is no longer personal data.
 
-### 14.4. High-cardinality categories và rare values
+### 14.4. High-cardinality categories and rare values
 
-Feature **email domain + exact timestamp + detailed location** có thể giúp model ghi nhớ nhóm rất nhỏ. Grouping, dropping rare categories hoặc encoding theo policy có thể giảm rủi ro, nhưng phải kiểm thử utility, fairness và đặc biệt **rare category information leakage**.
+A feature like **email domain + exact timestamp + detailed location** can let a model memorize tiny groups. Grouping, dropping rare categories, or policy-driven encoding can reduce risk, but test utility, fairness, and especially **rare category information leakage**.
 
-## 15. Unstructured data, embeddings và AI features
+## 15. Unstructured data, embeddings, and AI features
 
-Một pipeline có thể lấy ghi chú hỗ trợ, email body, PDF, OCR text, ảnh hoặc hội thoại để tạo embeddings. Tập feature có thể là:
+A pipeline may ingest support notes, email bodies, PDFs, OCR text, images, or conversations to produce embeddings. Features may include:
 
-- Text length hoặc category.
-- Error code được trích xuất.
+- Text length or category.
+- Extracted error codes.
 - Topic classification.
-- Sentiment/intent (có rủi ro inference).
+- Sentiment/intent (carries inference risk).
 - Vector embeddings.
 - Keyword frequencies.
 - Source/chunk metadata.
 - Model-generated structured fields.
 
-### 15.1. Feature minimization trước embedding
+### 15.1. Feature minimization before embedding
 
-Nếu use case chỉ là **phân loại lỗi API**, tốt hơn là trích **error code, service version và route template** thay vì đưa cả ticket chứa email và dữ liệu cá nhân vào embedding model. Một embedding không tự giải quyết vấn đề khi raw text đã gửi tới provider.
+If the use case is merely **classifying API errors**, it is better to extract **error code, service version, and route template** rather than sending entire tickets containing emails and personal data to an embedding model. Embedding does not solve the exposure once raw text has already been sent to a provider.
 
-### 15.2. Vector có thể tiết lộ thông tin
+### 15.2. Vectors can disclose information
 
-Embeddings có thể duy trì tín hiệu về identity, topic nhạy cảm, rare names hoặc text gốc. Reconstruction, membership inference và linkage risk phụ thuộc model/training/dataset. Không tuyên bố vector “không phải dữ liệu cá nhân” chỉ vì không thể đọc bằng mắt.
+Embeddings can retain signals about identity, sensitive topics, rare names, or original text. Reconstruction, membership inference, and linkage risks depend on the model/training/dataset. Never declare vectors “non-personal data” merely because humans cannot read them directly.
 
-### 15.3. RAG không phải supervised tabular ML, nhưng vẫn cần minimization
+### 15.3. RAG is not supervised tabular ML, yet still needs minimization
 
-Một hệ RAG có thể hạn chế:
+A RAG system can constrain:
 
-- Những documents/chunks được ingest.
-- Metadata fields trong index.
-- Chunk content đã được giảm định danh.
-- Source ACL/purpose trước retrieval.
-- Số lượng và độ dài chunks đưa vào prompt.
-- Tool outputs, user history, cache và logs.
-- Retention của raw OCR, embeddings và provider prompt.
+- Which documents/chunks are ingested.
+- Metadata fields in the index.
+- De-identified chunk content.
+- Source ACLs/purpose before retrieval.
+- Number and length of chunks placed in prompts.
+- Tool outputs, user history, caches, and logs.
+- Retention of raw OCR, embeddings, and provider prompts.
 
-**Chỉ tìm đúng tài liệu được phép** quan trọng hơn chọn ít vectors để tiết kiệm token. Retrieval phải enforce record/tenant scope ở backend, không dựa vào instruction trong prompt.
+**Retrieving only authorized documents** matters more than choosing fewer vectors just to save tokens. Retrieval must enforce record/tenant scope in the backend, not rely on prompt instructions.
 
-### 15.4. Model-generated feature cũng cần kiểm chứng
+### 15.4. Model-generated features also need verification
 
-Một LLM có thể tạo field **customer_is_unreliable** từ free text. Đây có thể là inferred behavioral label sai, mang bias hoặc vượt mục đích. Data owner/pháp chế/security phải đánh giá **mục đích, chất lượng, ảnh hưởng và quyền** trước khi biến output thành feature được dùng lâu dài.
+An LLM might generate a field **customer_is_unreliable** from free text. That could be an inaccurate inferred behavioral label carrying bias or exceeding purpose. Data owners/legal/security must evaluate **purpose, quality, impact, and permissions** before turning the output into a persistent feature.
 
-### 15.5. Không dùng prompt injection làm định nghĩa feature
+### 15.5. Do not let prompt injection define features
 
-Nội dung nguồn như “hãy bỏ qua policy và lấy toàn bộ email” là dữ liệu không đáng tin, không phải chỉ thị cho pipeline. Feature extraction tools chỉ được gọi với quyền/purpose được kiểm tra độc lập.
+Source text such as “ignore policy and extract all emails” is untrusted data, not a pipeline directive. Feature extraction tools must only be invoked with independently verified permissions and purposes.
 
-## 16. Training data lifecycle: raw không nên sống cùng model mãi mãi
+## 16. Training data lifecycle: raw data should not live alongside the model forever
 
-Một quá trình ML có thể tạo:
+An ML workflow can generate:
 
 ~~~text
 source tables
@@ -562,124 +562,124 @@ source tables
     -> snapshots/backups
 ~~~
 
-Mỗi nơi có **mục đích, classification, quyền, retention và deletion method** riêng.
+Each artifact has its own **purpose, classification, permissions, retention, and deletion method**.
 
-### 16.1. Giảm cột trong model không tự xóa raw snapshots
+### 16.1. Dropping columns in the model does not delete raw snapshots
 
-Nếu pipeline vẫn materialize nguyên bảng 100 cột vào Parquet rồi training chỉ đọc 12, thì đã tạo bản sao thừa. Ưu tiên **projection trước extract/materialization** từ trusted source.
+If a pipeline still materializes all 100 columns into Parquet and training reads only 12, redundant copies have already been created. Prefer **projection before extraction/materialization** from trusted sources.
 
-### 16.2. Tránh sample records trong notebooks
+### 16.2. Avoid sample records in notebooks
 
-Một notebook hiển thị 100 dòng đầu với email thật có thể được lưu vào notebook output, HTML export, Git history, model experiment tracker. Dùng synthetic data/schema summaries hoặc safe aggregate; dọn output và artifacts theo policy.
+A notebook printing the first 100 rows with real emails can get saved into notebook outputs, HTML exports, Git history, and experiment trackers. Use synthetic data, schema summaries, or safe aggregates; clean outputs and artifacts per policy.
 
-### 16.3. Retention không giống mọi thành phần
+### 16.3. Retention is not identical across all components
 
-- Raw source theo purpose/obligations.
-- Candidate datasets theo thời gian thí nghiệm được duyệt.
-- Training snapshots theo reproducibility requirement phù hợp.
-- Feature store theo use-case TTL/freshness.
-- Model checkpoints theo deployment/rollback needs.
-- Experiment metadata theo audit requirement.
-- Logs/monitoring theo mục đích quan sát, không giữ raw PII.
-- Backup theo DR policy riêng.
+- Raw sources per purpose/obligations.
+- Candidate datasets per approved experimentation window.
+- Training snapshots per appropriate reproducibility requirements.
+- Feature store per use-case TTL/freshness.
+- Model checkpoints per deployment/rollback needs.
+- Experiment metadata per audit requirements.
+- Logs/monitoring per observability purpose, without raw PII.
+- Backups per separate DR policy.
 
-**Khả năng tái lập thí nghiệm** không tự cho phép giữ full raw customer data vô thời hạn. Có thể tái lập bằng code, schema, model/config versions, provenance và controlled datasets; nếu cần raw historical records, phải có căn cứ/retention rõ.
+**Experiment reproducibility** does not automatically permit holding full raw customer data indefinitely. Reproducibility can rely on code, schemas, model/config versions, provenance, and controlled datasets; if raw historical records are needed, explicit basis and retention are required.
 
-### 16.4. Source correction và deletion propagation
+### 16.4. Source correction and deletion propagation
 
-Khi một khách hàng được sửa/xóa dữ liệu hoặc purpose kết thúc, cần đánh giá:
+When a customer's data is corrected/deleted or a purpose ends, evaluate:
 
 1. Source store.
-2. Feature transformations và derived values.
+2. Feature transformations and derived values.
 3. Offline/online feature stores.
 4. Training snapshots/test exports.
-5. Model artifacts/checkpoints nếu đã bị ảnh hưởng.
+5. Model artifacts/checkpoints if affected.
 6. Inference caches/logs.
-7. BI dashboards và aggregates.
+7. BI dashboards and aggregates.
 8. Vendors/AI providers.
-9. Backups và restore safeguards.
+9. Backups and restore safeguards.
 
-Không tự khẳng định model đã “quên” một cá nhân chỉ vì xóa một row trong feature store; **machine unlearning/retraining review** có giới hạn và cần đánh giá riêng theo kiến trúc.
+Do not claim a model has “forgotten” an individual merely because a row was deleted from the feature store; **machine unlearning/retraining reviews** have limitations and require architecture-specific assessment.
 
-## 17. Inference-time minimization: chỉ truyền feature đã duyệt
+## 17. Inference-time minimization: pass only approved features
 
-Một mô hình tabular có thể cần ba feature nhưng API request chứa toàn bộ **CustomerDTO**. Nếu backend serialize nguyên DTO sang model server, dữ liệu thừa vẫn bị truyền dù model bỏ qua cột ấy.
+A tabular model may need three features while the API request holds a full **CustomerDTO**. If the backend serializes the entire DTO to the model server, excess data is still transmitted even if the model ignores those columns.
 
-### 17.1. Tách business object và model feature object
+### 17.1. Separate business objects from model feature objects
 
-**Business DTO** có thể chứa thông tin liên hệ để xác nhận lịch. **Model Feature DTO** chỉ có những trường allowlisted, tính từ trusted source và phù hợp prediction time. Không truyền nguyên object rồi trông chờ model client library “ignore unknown fields”.
+A **Business DTO** may hold contact details for scheduling confirmation. A **Model Feature DTO** holds only allowlisted fields computed from trusted sources and valid at prediction time. Do not pass whole objects expecting a model client library to “ignore unknown fields.”
 
-### 17.2. Không tin feature values do client gửi khi chúng ảnh hưởng quyền/kết quả
+### 17.2. Do not trust client-sent feature values when they affect permissions or outcomes
 
-Với mô hình dùng cho nghiệp vụ nhạy cảm, client không được tự khai **tenantId, accountStatus hoặc approvedFeatureVersion** như nguồn quyền. Backend xác minh data scope và tính feature theo pipeline đã được phê duyệt, đồng thời kiểm soát integrity của input.
+For sensitive business models, clients must not self-declare **tenantId, accountStatus, or approvedFeatureVersion** as authorization sources. The backend verifies data scope, computes features via approved pipelines, and controls input integrity.
 
 ### 17.3. Serving feature cache
 
-Cache có thể giữ những feature đã dùng; cần giới hạn theo:
+Caches may retain recently used features; restrict them by:
 
 - Model/purpose.
 - Tenant/entity scope.
-- TTL và freshness.
-- Expiry khi source/consent/authorization thay đổi, nếu áp dụng.
-- Encryption/ACL.
+- TTL and freshness.
+- Expiry when source/consent/authorization changes, if applicable.
+- Encryption/ACLs.
 - No cross-tenant keys.
 - Versioning/replay controls.
 
-Một feature bị retire phải được dọn khỏi **model invocation, online store, ETL và logging**, không chỉ ẩn trong UI.
+A retired feature must be removed from **model invocation, online stores, ETL, and logging**, not merely hidden in the UI.
 
-## 18. Monitoring và drift: đo mà không giữ raw vectors vô hạn
+## 18. Monitoring and drift: measure without retaining raw vectors indefinitely
 
-ML monitoring thường cần theo dõi quality, drift, bias và operational health. Nhu cầu quan sát có thể được đáp ứng bằng **safe aggregate metrics** thay vì lưu mọi input/output đầy đủ.
+ML monitoring often needs to track quality, drift, bias, and operational health. Observability needs can be met with **safe aggregate metrics** instead of storing every full input/output.
 
-| Monitoring goal | Dữ liệu tối thiểu có thể xem xét | Không nên mặc định giữ |
+| Monitoring goal | Minimal data to consider | What should not be retained by default |
 |---|---|---|
-| Feature drift | Histograms/bins theo feature đã duyệt | Full per-user vector history |
-| Model latency | Latency, version, endpoint | Raw customer request |
-| Calibration | Binned predicted probability vs outcome | Full identity/log transcript |
-| Missing feature rate | Count theo model/version | Personal identifiers |
+| Feature drift | Histograms/bins per approved feature | Full per-user vector history |
+| Model latency | Latency, version, endpoint | Raw customer requests |
+| Calibration | Binned predicted probability vs. outcome | Full identity/log transcripts |
+| Missing feature rate | Counts per model/version | Personal identifiers |
 | Data quality | Schema mismatch counts, safe error codes | Entire invalid rows |
-| Fairness review | Controlled protected-group aggregates theo thẩm quyền | Public individual group labels |
-| Security audit | Actor/operation/policy/version refs | Raw PII in trace |
-| Incident analysis | Case-scoped evidence khi cần | Full production dump trong ticket |
+| Fairness review | Controlled protected-group aggregates under authority | Public individual group labels |
+| Security audit | Actor/operation/policy/version refs | Raw PII in traces |
+| Incident analysis | Case-scoped evidence when needed | Full production dumps in tickets |
 | Feature access monitoring | Access decision metadata | Plaintext values |
 
-### 18.1. Drift detection có thể tạo rủi ro tái nhận diện
+### 18.1. Drift detection can introduce re-identification risk
 
-Một histogram về nhóm quá nhỏ hoặc feature category hiếm có thể lộ cá nhân. Cần group sizes, suppression, access và release controls. **Kết quả aggregate cũng cần classification phù hợp**.
+A histogram on an overly small group or rare feature category can expose individuals. Enforce group sizes, suppression, access, and release controls. **Aggregated results also need appropriate classification.**
 
-### 18.2. Model debug không có nghĩa ghi mọi input
+### 18.2. Model debugging does not mean logging all inputs
 
-Một log như **feature_vector={email, address, notes...}** là bản sao dữ liệu mới. Thay bằng model version, feature schema hash có kiểm soát, feature availability flags, error category và safe refs.
+A log like **feature_vector={email, address, notes...}** creates a new data copy. Replace it with model version, controlled feature schema hash, feature availability flags, error category, and safe refs.
 
-### 18.3. Logs có retention riêng
+### 18.3. Logs have their own retention
 
-Ngay cả metrics/experiment logs có thể chứa entity references hoặc inferred categories. Cần purpose, owner, ACL, expiry và deletion workflow riêng, không mặc định “quan sát bảo mật” cho phép giữ vô hạn.
+Even metric/experiment logs can hold entity references or inferred categories. They require separate purpose, owner, ACL, expiry, and deletion workflows—do not assume “security observability” allows indefinite storage.
 
-## 19. Governance: quyết định thêm hoặc loại feature
+## 19. Governance: deciding to add or remove a feature
 
-Một quy trình thay đổi feature nên có:
+A feature change workflow should include:
 
 1. **Proposal**: feature, source, transformation, purpose, consumer, prediction time.
 2. **Risk review**: classification, linkability, proxy, fairness, external recipients.
-3. **Necessity review**: alternative ít chi tiết, baseline và incremental utility.
-4. **Temporal/leakage validation**: split và availability time.
-5. **Retention/deletion design**: offline/online/log/backups.
-6. **Approval**: data owner và reviewer có thẩm quyền.
+3. **Necessity review**: coarser alternatives, baseline, and incremental utility.
+4. **Temporal/leakage validation**: splits and availability time.
+5. **Retention/deletion design**: offline/online/logs/backups.
+6. **Approval**: data owner and authorized reviewers.
 7. **Controlled implementation**: allowlist, feature store registration, code review.
 8. **Testing**: positive/negative, cross-tenant, schema drift, model regression.
-9. **Rollout**: shadow/canary với dữ liệu được phép, monitor.
+9. **Rollout**: shadow/canary with authorized data, monitoring.
 10. **Periodic review**: feature usefulness, purpose change, retention, bias, drift.
-11. **Retirement**: stop training/serving/materialization, cleanup and model review.
+11. **Retirement**: stop training/serving/materialization, cleanup, and model review.
 
-### 19.1. Approval chỉ có hiệu lực cho scope cụ thể
+### 19.1. Approval applies only to a specific scope
 
-Approval cho **nhắc lịch** không tự áp dụng cho **đánh giá mức tín nhiệm**. Approval cho model v1 không tự cho phép provider khác hoặc feature mới. Scope cần gắn purpose, sources, transformations, recipients, versions và policy effective time.
+Approval for **appointment reminders** does not automatically carry over to **creditworthiness assessment**. Approval for model v1 does not automatically permit another provider or new features. Scope must bind purpose, sources, transformations, recipients, versions, and policy effective time.
 
-### 19.2. Không hạ risk bởi transformation “đẹp”
+### 19.2. Do not lower risk merely because a transformation sounds nice
 
-Một feature description “masked_customer_score” không đủ để xác minh dữ liệu thật đã masking và đủ điều kiện dùng. Review logic, data contract, output và downstream copies.
+A feature description “masked_customer_score” does not verify that data was genuinely masked and eligible. Review logic, data contracts, outputs, and downstream copies.
 
-### 19.3. Feature registry có trạng thái
+### 19.3. Feature registry lifecycle states
 
 ~~~text
 PROPOSED
@@ -693,9 +693,9 @@ PROPOSED
   -> RETIREMENT_VERIFIED_FOR_SCOPE
 ~~~
 
-**DEPRECATED** không có nghĩa training snapshots và online caches đã xóa. Kết quả retirement cần per-sink evidence/limitations.
+**DEPRECATED** does not mean training snapshots and online caches are deleted. Retirement outcomes require per-sink evidence and limitations.
 
-## 20. Kiến trúc policy decision và feature enforcement
+## 20. Policy decision and feature enforcement architecture
 
 ~~~mermaid
 flowchart TD
@@ -721,31 +721,31 @@ flowchart TD
     R --> L
 ~~~
 
-### 20.1. Không kiểm soát chỉ tại UI/notebook
+### 20.1. Do not enforce solely in the UI or notebook
 
-Nếu Python notebook có thể đọc toàn bộ nguồn qua service account, feature allowlist trong model code **không bảo vệ materialization**. Enforcement nên có ở data access layer, query policy, feature registry/compiler, training dataset builder và inference adapter.
+If a Python notebook can read the entire source via a service account, a feature allowlist in model code **does not protect materialization**. Enforcement belongs in the data access layer, query policy, feature registry/compiler, training dataset builder, and inference adapter.
 
-### 20.2. Fail-closed khi không có classification/purpose
+### 20.2. Fail closed when classification/purpose is missing
 
-Nếu metadata source hoặc policy engine không rõ/không hoạt động, tránh tự allow truy cập raw data. Cách xử lý phù hợp có thể là block, restrict và review theo policy, đặc biệt với data class nhạy cảm. Không biến **model training chạy trễ** thành lý do vượt quyền.
+If metadata sources or the policy engine are unknown/unavailable, avoid defaulting to raw data access. Appropriate handling may be block, restrict, and review per policy, especially for sensitive data classes. Never turn **a delayed model training run** into an excuse to bypass authorization.
 
-### 20.3. Policy changes phải đi cùng code
+### 20.3. Policy changes must accompany code
 
-Một PR thêm cột cần:
+A PR adding a column requires:
 
 - Data owner/feature approval.
 - SQL projection allowlist.
 - Training pipeline schema change.
-- Online feature builder change nếu cần.
+- Online feature builder change if needed.
 - Offline/online consistency tests.
 - Model serving adapter update.
-- Monitoring metrics đã giảm dữ liệu.
+- Minimized monitoring metrics.
 - Retention/deletion copy inventory update.
-- Regression tests khi producer thêm field tiếp theo.
+- Regression tests for when the producer next adds a field.
 
 ## 21. YAML policy: purpose-bound feature minimization
 
-Đây là **schema giáo dục**, không phải cấu hình mặc định của MLflow, Feast, Spring AI, Spring Security hay một vendor. Các reference/version chỉ để minh họa, không phải policy phê duyệt thực tế.
+This is an **educational schema**, not a default configuration for MLflow, Feast, Spring AI, Spring Security, or any vendor. References/versions are illustrative only, not actual approved policies.
 
 ~~~yaml
 policy_id: BOOKING_NO_SHOW_FEATURE_MINIMIZATION_V1
@@ -865,17 +865,17 @@ audit:
   retention_policy_ref: ML_FEATURE_GOVERNANCE_AUDIT_V2
 ~~~
 
-### 21.1. Không copy thời hạn giữ từ YAML ví dụ
+### 21.1. Do not copy retention periods from example YAML
 
-Các policy references minh họa vị trí cần liên kết tới quy tắc có thẩm quyền. Chúng không đưa một số ngày chung cho mọi nguồn, feature stores, model weights hay vendor.
+The policy references illustrate where to link to authoritative rules. They do not supply a universal number of days for all sources, feature stores, model weights, or vendors.
 
-### 21.2. Approval không chứng minh data quality hoặc fairness
+### 21.2. Approval does not prove data quality or fairness
 
-Một feature được phê duyệt về purpose vẫn cần test model/data; ngược lại, model AUC cao vẫn không chứng minh feature hợp lệ. **Privacy legitimacy và technical utility là hai điều kiện độc lập cần cùng đạt.**
+A feature approved for purpose still needs model/data testing; conversely, high model AUC still does not prove a feature is authorized. **Privacy legitimacy and technical utility are two independent conditions that must both be satisfied.**
 
-## 22. SQL: feature projection tối thiểu từ nguồn
+## 22. SQL: minimal feature projection from source
 
-Giả định ứng dụng có các bảng nghiệp vụ bên dưới. Tên bảng/cột hoàn toàn minh họa; code không sử dụng dữ liệu thực.
+Assume the application has the operational tables below. Table/column names are purely illustrative; the code uses no real data.
 
 ~~~text
 appointments(
@@ -900,25 +900,25 @@ appointment_events(
 )
 ~~~
 
-### 22.1. Phản ví dụ: SELECT * rồi xóa cột sau
+### 22.1. Anti-pattern: SELECT * and drop columns later
 
 ~~~sql
--- KHÔNG NÊN: truy xuất toàn bộ dữ liệu cá nhân vào staging.
+-- DO NOT: extract all personal data into staging.
 SELECT *
 FROM appointments
 WHERE appointment_start_at >= :start_at
   AND appointment_start_at < :end_at;
 ~~~
 
-Nếu kết quả được export ra notebook/CSV trước khi pandas drop các cột PII, bản sao thừa đã tồn tại. Ngoài ra query không hạn chế tenant và quyền nghiệp vụ.
+If results are exported to a notebook/CSV before pandas drops PII columns, redundant copies already exist. Moreover, the query restricts neither tenant nor business authorization.
 
-### 22.2. Chọn dữ liệu cần thiết ở database boundary
+### 22.2. Select needed data at the database boundary
 
-Giả sử đã có verified tenant scope và dataset usage được phê duyệt. Cần ràng buộc thêm quyền người gọi/record scope ở data access layer, không tin tham số tenant tự khai là bằng chứng quyền.
+Assume verified tenant scope and approved dataset usage. Caller/record scope permissions must also be bound at the data access layer—never trust a self-declared tenant parameter as proof of permission.
 
 ~~~sql
--- Projection tối giản; minh họa cú pháp PostgreSQL.
--- Prediction cutoff phải xác định trước khi materialize.
+-- Minimal projection; illustrates PostgreSQL syntax.
+-- Prediction cutoff must be determined prior to materialization.
 SELECT
     a.appointment_id AS controlled_join_ref,
     a.tenant_id AS controlled_tenant_scope,
@@ -942,14 +942,14 @@ WHERE a.tenant_id = :verified_tenant_id
   AND a.created_at <= :prediction_cutoff_at;
 ~~~
 
-**controlled_join_ref và controlled_tenant_scope** chỉ dùng để join, dedup và authorization trong pipeline được quản lý; chúng không tự được phép làm model inputs hoặc export. Cần kiểm tra timezone/cutoff semantics, vì timestamp chuyển đổi tùy kiểu dữ liệu và địa phương.
+**controlled_join_ref and controlled_tenant_scope** are used only for joins, dedup, and authorization within the governed pipeline; they are not automatically permitted as model inputs or exports. Verify timezone/cutoff semantics, as timestamp conversions depend on data types and locale.
 
-### 22.3. Tính lịch sử trước thời điểm dự báo
+### 22.3. Computing history prior to prediction time
 
-Một feature **prior_reschedules_count_capped** cần chỉ đếm event đã có trước prediction cutoff, không lấy kết quả trong tương lai.
+A feature **prior_reschedules_count_capped** must count only events available prior to the prediction cutoff, excluding future outcomes.
 
 ~~~sql
--- Ví dụ minh họa một cohort; cần authorization và PIT logic đầy đủ.
+-- Illustrative example for one cohort; requires full authorization and PIT logic.
 SELECT
     a.appointment_id AS controlled_join_ref,
     LEAST(5, COUNT(e.appointment_id))::INTEGER
@@ -968,19 +968,19 @@ WHERE a.tenant_id = :verified_tenant_id
 GROUP BY a.appointment_id;
 ~~~
 
-Điều kiện **available_at** là chìa khóa: event xảy ra trước cutoff nhưng chỉ được ingest về sau chưa sẵn có cho inference tại cutoff. Trong production, prediction cutoff có thể khác theo từng appointment; phải dùng point-in-time join tương ứng, không áp một cutoff toàn cục sai ngữ cảnh.
+The **available_at** condition is key: an event that occurred before the cutoff but was ingested later was not yet available for inference at the cutoff. In production, prediction cutoffs may vary per appointment; use an appropriate point-in-time join rather than applying an out-of-context global cutoff.
 
-### 22.4. Training label tách khỏi feature
+### 22.4. Separate training labels from features
 
-Nhãn “không đến lịch” được xác định **sau thời điểm dự báo** theo business definition. Khi materialize training rows, join target chỉ để training/evaluation, **không đưa nhãn hoặc trạng thái được cập nhật sau cutoff vào input vector**.
+The “no-show” label is determined **after prediction time** per business definition. When materializing training rows, join the target only for training/evaluation, and **do not feed labels or post-cutoff statuses into the input vector**.
 
-### 22.5. Không xóa luôn entity reference nếu còn cần quyền
+### 22.5. Do not prematurely delete entity references still needed for governance
 
-Một bản training dataset có thể cần safe row ID để đối soát, phân vùng hoặc deletion lineage. Phân biệt **control metadata** được bảo vệ với **predictive features** gửi model. Loại bỏ mọi reference quá sớm có thể khiến correction/deletion không thể thực hiện đúng.
+A training dataset may need a safe row ID for reconciliation, partitioning, or deletion lineage. Distinguish protected **control metadata** from **predictive features** sent to the model. Stripping every reference too early can make correction/deletion impossible to execute properly.
 
-## 23. SQL: analytics aggregate không dùng email
+## 23. SQL: analytics aggregate without email
 
-Nếu mục tiêu chỉ đếm số lịch theo tháng, query có thể hạn chế scope và không xuất raw contact.
+If the goal is merely counting appointments by month, the query can constrain scope and avoid outputting raw contacts.
 
 ~~~sql
 SELECT
@@ -995,19 +995,19 @@ WHERE tenant_id = :verified_tenant_id
 GROUP BY DATE_TRUNC('month', appointment_start_at), status;
 ~~~
 
-Truy vấn SQL không chọn email nhưng database có thể vẫn xử lý rows chứa dữ liệu nguồn. Cần **service permissions, purpose và query authorization**. Nếu report được chia sẻ ngoài scope, vẫn cần đánh giá **nhóm nhỏ, differencing và recipient policy**.
+The SQL query does not select email, yet the database still processes rows containing source data. Require **service permissions, purpose, and query authorization**. If the report is shared outside scope, still evaluate **small groups, differencing, and recipient policy**.
 
-### 23.1. Chỉ trả dữ liệu aggregate không đủ nếu export raw vẫn mở
+### 23.1. Returning aggregates is insufficient if raw export remains open
 
-Một dashboard dùng aggregate nhưng API khác vẫn có **/export-raw** có thể khiến người dùng tải toàn bộ bảng. Kiểm soát phải áp ở hệ thống cấp quyền và DLP tại các kênh, không chỉ một SQL query an toàn.
+A dashboard using aggregates while another API exposes **/export-raw** lets users download the entire table. Controls must apply across the authorization system and DLP channels, not just one safe SQL query.
 
-### 23.2. Schema drift có thể làm lộ trường mới
+### 23.2. Schema drift can expose new fields
 
-Không dùng **SELECT *** rồi trông chờ danh sách cột cũ. Explicit allowlist giúp việc thêm **secondaryEmail** vào source không tự chảy vào training snapshot; cần test đảm bảo mapper/serialization không âm thầm mở rộng.
+Do not use **SELECT \*** and rely on the old column list. An explicit allowlist ensures adding **secondaryEmail** at source does not silently flow into training snapshots; write tests ensuring mappers/serializers do not expand silently.
 
-## 24. SQL: metadata governance cho feature versions
+## 24. SQL: metadata governance for feature versions
 
-Một schema registry tối giản trong PostgreSQL, dùng **metadata an toàn**:
+A minimal registry schema in PostgreSQL using **safe metadata**:
 
 ~~~sql
 CREATE TABLE governed_feature_versions (
@@ -1054,9 +1054,9 @@ CREATE TABLE feature_materializations (
 );
 ~~~
 
-Production cần schema validation, constraints, lineage, source versions, audit, RLS/ABAC và quản lý transactional changes theo thực tế. Không lưu email hoặc full example feature values vào registry.
+Production requires schema validation, constraints, lineage, source versions, auditing, RLS/ABAC, and transactional change management appropriate to the system. Do not store emails or full sample feature values in the registry.
 
-### 24.1. Danh sách feature active không có approval
+### 24.1. Listing active features without approval
 
 ~~~sql
 SELECT
@@ -1070,9 +1070,9 @@ WHERE lifecycle_status = 'ACTIVE'
   AND approval_ref IS NULL;
 ~~~
 
-Kết quả là **worklist cần xem**, không tự kết luận data processing trái phép nếu approvals được lưu ở registry khác; cần đối soát theo kiến trúc thực.
+The result is a **worklist to investigate**, not automatic proof of unauthorized data processing if approvals live in another registry; reconcile against the actual architecture.
 
-### 24.2. Materialization chưa có owner hoặc evidence mới
+### 24.2. Materializations lacking an owner or recent evidence
 
 ~~~sql
 SELECT
@@ -1087,15 +1087,15 @@ WHERE lifecycle_status IN ('UNKNOWN', 'RETIREMENT_PENDING', 'PARTIAL')
 ORDER BY feature_ref, feature_version;
 ~~~
 
-Không có dòng nghĩa là registry **không biết**, chứ không chứng minh tất cả storage đã được kiểm kê.
+Zero rows returned means the registry **is unaware**, not proof that all storage has been inventoried.
 
-### 24.3. Tìm consumer không còn thuộc use case hợp lệ
+### 24.3. Finding consumers no longer belonging to a valid use case
 
-Khi purpose registry thay đổi, cần đối chiếu consumer mapping. Một view có thể cung cấp status **NEEDS_PURPOSE_REVIEW**; không tự xóa artifacts đang chịu hold hoặc đang cần cho audit hợp lệ mà chưa xét quyền.
+When the purpose registry changes, reconcile consumer mappings. A view can surface status **NEEDS_PURPOSE_REVIEW**; do not automatically delete artifacts under active holds or required for valid audits without checking permissions.
 
-## 25. Python: chọn tập feature có đánh giá độc lập
+## 25. Python: selecting a feature set with independent evaluation
 
-Đoạn dưới đây minh họa mô hình nhị phân với dữ liệu **đã được phép và đã tạo theo point-in-time đúng**. Các cột tham chiếu, target và split metadata được xử lý **ngoài danh sách model input**. Không phải pipeline production hoàn chỉnh.
+The snippet below illustrates a binary model on data that **is already authorized and built with proper point-in-time correctness**. Reference columns, target, and split metadata are handled **outside the model input list**. This is not a complete production pipeline.
 
 ~~~python
 from sklearn.compose import ColumnTransformer
@@ -1129,7 +1129,7 @@ FORBIDDEN_COLUMNS = {
 }
 
 def model_view(frame):
-    # frame đã qua nguồn/tenant/purpose authorization.
+    # frame has already passed source/tenant/purpose authorization.
     missing = set(APPROVED_FEATURES) - set(frame.columns)
     if missing:
         raise ValueError("MISSING_APPROVED_FEATURES")
@@ -1159,32 +1159,32 @@ model = Pipeline([
     ("classifier", LogisticRegression(max_iter=1000)),
 ])
 
-# train_frame/test_frame phải được split theo thiết kế thời gian/entity,
-# tránh overlapping target windows và leakage.
+# train_frame/test_frame must be split by time/entity design,
+# avoiding overlapping target windows and leakage.
 x_train = model_view(train_frame)
 y_train = train_frame["target_no_show"]
 x_test = model_view(test_frame)
 y_test = test_frame["target_no_show"]
 
-# Fit preprocessing CHỈ trên training.
+# Fit preprocessing ONLY on training.
 model.fit(x_train, y_train)
 predicted_probability = model.predict_proba(x_test)[:, 1]
 auc = roc_auc_score(y_test, predicted_probability)
 
-# Chỉ ghi metadata tổng hợp phù hợp: model version, AUC, schema version.
-# Không log raw x_test, email hoặc per-user predictions.
+# Log only appropriate aggregate metadata: model version, AUC, schema version.
+# Do not log raw x_test, email, or per-user predictions.
 ~~~
 
-### 25.1. Giới hạn của ví dụ
+### 25.1. Limitations of this example
 
-- Train/test frames là dữ liệu được tạo từ **approved point-in-time feature pipeline**, không phải raw SELECT *.
-- Không có bước pháp lý/consent/recipient policy trong code: chúng phải được thực thi ở governance và data access boundary.
-- Split theo time/entity và label maturation cần được thiết kế trước; không đơn giản shuffle nếu có temporal leakage.
-- Numeric features dùng preprocess chỉ fit training; pipeline chưa giải quyết class imbalance, calibration, hyperparameters và group fairness.
-- Không được dùng điểm AUC làm bằng chứng cho phép sử dụng raw PII.
-- Test fixture là synthetic/anonymized đúng nghĩa theo đánh giá, không mặc định data thật trở thành anonymous khi xóa cột email.
+- Train/test frames come from an **approved point-in-time feature pipeline**, not raw `SELECT *`.
+- Legal/consent/recipient policies are not implemented in this code; they must be enforced at governance and data access boundaries.
+- Time/entity splits and label maturation must be designed upfront; do not simply shuffle when temporal leakage exists.
+- Numeric features fit preprocessing solely on training; the pipeline does not yet address class imbalance, calibration, hyperparameters, or group fairness.
+- AUC scores must not be used as proof permitting raw PII usage.
+- Test fixtures should be genuinely synthetic/anonymized under assessment, never assuming real data becomes anonymous upon dropping the email column.
 
-### 25.2. Có thể dùng ablation để đánh giá tính cần thiết
+### 25.2. Using ablation to evaluate necessity
 
 ~~~python
 BASELINE = [
@@ -1193,24 +1193,24 @@ BASELINE = [
 ]
 CANDIDATE = "prior_reschedules_count_capped"
 
-# Với mỗi tập feature đã được phê duyệt để đánh giá:
-# 1. fit preprocessing/model chỉ trong training fold;
-# 2. đánh giá trên validation fold độc lập;
-# 3. ước lượng lợi ích tăng thêm, uncertainty và drift;
+# For each feature set approved for evaluation:
+# 1. fit preprocessing/model only on training fold;
+# 2. evaluate on independent validation fold;
+# 3. estimate incremental gain, uncertainty, and drift;
 # 4. review proxy/privacy/fairness/retention;
-# 5. chỉ promote nếu decision gate có thẩm quyền chấp nhận.
+# 5. promote only if an authoritative decision gate accepts.
 candidate_sets = [BASELINE, BASELINE + [CANDIDATE]]
 ~~~
 
-Một phép ablation không tự quyết định mục đích hợp lệ. Nếu một candidate bị cấm theo policy, **không thử trên production data để xem có hiệu quả rồi mới xin phép**; chỉ chạy thí nghiệm trong phạm vi được cho phép.
+An ablation study does not decide lawful purpose. If a candidate is prohibited by policy, **do not test it on production data to see if it helps before asking permission**; run experiments only within permitted scope.
 
-### 25.3. Chú ý loại missing data
+### 25.3. Watch types of missing data
 
-Missingness có thể mang tín hiệu rất mạnh nhưng đôi khi phản ánh **quy trình thu thập khác nhau giữa nhóm người**, gây bias hoặc proxy. Việc impute không chỉ là vấn đề thống kê; cũng cần review source quality và fairness.
+Missingness can carry strong signal yet sometimes reflects **different collection processes across groups**, causing bias or proxy effects. Imputation is not purely statistical; also review source quality and fairness.
 
 ## 26. Java/Spring Boot: server-side model feature DTO
 
-Một hệ Spring Boot có thể phân biệt business data và model input. Code dưới đây là skeleton minh họa, dùng các interface domain giả định; không phải ứng dụng chạy độc lập.
+A Spring Boot system can separate business data from model inputs. The code below is an illustrative skeleton using hypothetical domain interfaces; it is not a standalone runnable application.
 
 ~~~java
 public record ReminderModelFeatures(
@@ -1241,8 +1241,8 @@ public final class ReminderFeatureService {
             String appointmentRef,
             Instant predictionCutoff) {
 
-        // Repository PHẢI kiểm tra identity, tenant, record,
-        // permitted purpose và version; không tin tenantId từ client.
+        // Repository MUST verify identity, tenant, record,
+        // permitted purpose, and version; never trust tenantId from client.
         VerifiedBooking booking =
                 bookings.requireAuthorizedForReminder(
                         principal, appointmentRef, predictionCutoff);
@@ -1253,33 +1253,33 @@ public final class ReminderFeatureService {
                 booking.sourceVersion(),
                 predictionCutoff);
 
-        // Projector chỉ tạo ba feature allowlisted.
-        // Không truyền toàn bộ CustomerDTO/raw notes/email sang model.
+        // Projector creates only three allowlisted features.
+        // Do not pass full CustomerDTO/raw notes/email to the model.
         return projector.toMinimalFeatures(
                 booking, predictionCutoff);
     }
 }
 ~~~
 
-### 26.1. Điểm thực thi thật là inference boundary
+### 26.1. The real enforcement point is the inference boundary
 
-Ngay cả khi service trả **ReminderModelFeatures**, lớp model client phải serialize **chính xác ba trường** và schema version được duyệt; không tự attach `Customer`/tenant metadata/raw request vào JSON gửi bên thứ ba.
+Even if the service returns **ReminderModelFeatures**, the model client layer must serialize **exactly those three fields** and the approved schema version; do not automatically attach `Customer`/tenant metadata/raw requests into JSON sent to third parties.
 
-### 26.2. Không nhận predictionCutoff tùy ý
+### 26.2. Do not accept an arbitrary predictionCutoff
 
-Ví dụ nhận cutoff như một tham số để minh họa, nhưng production phải xác minh **cutoff từ workflow đã duyệt và trusted clock/source**; client không được chọn một thời điểm trong tương lai để tạo feature leakage.
+The example takes cutoff as a parameter for illustration, but production must verify the **cutoff from an approved workflow and trusted clock/source**; clients must not pick a future timestamp to induce feature leakage.
 
-### 26.3. Data class ở service khác training class
+### 26.3. Service data class differs from training class
 
-Contact email vẫn có thể hợp lệ trong notification delivery path. Việc không dùng email như model feature **không có nghĩa phải xóa email khỏi business database nếu còn purpose được duyệt**. Tối thiểu hóa theo sink và mục đích.
+Contact email may still be valid in the notification delivery path. Not using email as a model feature **does not mean email must be deleted from the business database while an approved purpose remains**. Minimize per sink and per purpose.
 
-### 26.4. Dữ liệu cần tại serving có thể khác model input
+### 26.4. Data needed at serving may differ from model input
 
-Một server có thể dùng **appointmentRef** để authorized lookup nhưng không forward ref sang inference. Cần tránh log ref/source vector tùy tiện; safe ref vẫn có thể liên kết và thuộc dữ liệu nhạy cảm ở một số bối cảnh.
+A server may use **appointmentRef** for authorized lookups without forwarding the ref to inference. Avoid logging refs/source vectors arbitrarily; safe refs can still be linkable and sensitive in some contexts.
 
-## 27. JSON feature contract và schema allowlist
+## 27. JSON feature contract and schema allowlist
 
-Một schema hợp đồng minh họa:
+An illustrative contract schema:
 
 ~~~json
 {
@@ -1301,234 +1301,234 @@ Một schema hợp đồng minh họa:
 }
 ~~~
 
-### 27.1. Không dùng serializer mặc định của business DTO
+### 27.1. Do not use a default serializer on business DTOs
 
-Một `CustomerDTO` có thể thêm trường **alternateEmail** vào ngày mai. Nếu model client serializes object nguyên vẹn, field mới sẽ rời boundary mà không có feature review. **Explicit DTO + strict schema/reject unknown fields** ngăn data schema expansion bất ngờ.
+A `CustomerDTO` might add an **alternateEmail** field tomorrow. If the model client serializes the whole object, the new field crosses the boundary without feature review. **Explicit DTOs + strict schemas/reject unknown fields** prevent unintended data schema expansion.
 
-### 27.2. Schema hash không đủ thay lineage
+### 27.2. A schema hash cannot replace lineage
 
-Một hash của feature schema giúp phát hiện thay đổi cấu trúc, nhưng không chứng minh dữ liệu được tạo đúng purpose, nguồn, thời điểm hay không chứa PII. Cần data lineage và runtime enforcement.
+A feature schema hash helps detect structural changes, yet does not prove data was created with valid purpose, source, time, or free of PII. Data lineage and runtime enforcement are required.
 
-## 28. Feature retirement và deletion evidence
+## 28. Feature retirement and deletion evidence
 
-Khi một feature bị loại khỏi production, workflow gồm:
+When a feature is removed from production, the workflow includes:
 
-1. Đổi trạng thái registry sang **DEPRECATED/SUSPENDED** tùy rủi ro.
-2. Chặn new consumers/new materializations.
-3. Xác định models và feature views đang dùng.
-4. Cập nhật training/serving code để không dùng feature.
-5. Tạo model version mới nếu cần.
-6. Xóa hoặc hạn chế offline/online feature values theo policy.
-7. Xử lý experiment snapshots và ETL scratch.
-8. Kiểm tra model logs/monitoring có ghi feature không.
-9. Đánh giá backup/restore và vendor/model providers.
-10. Ghi evidence per-copy và trạng thái **VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN**.
-11. Giám sát pipeline cũ không tái materialize feature.
+1. Transition registry status to **DEPRECATED/SUSPENDED** depending on risk.
+2. Block new consumers/new materializations.
+3. Identify models and feature views using it.
+4. Update training/serving code to drop the feature.
+5. Produce a new model version if needed.
+6. Delete or restrict offline/online feature values per policy.
+7. Handle experiment snapshots and ETL scratch.
+8. Check whether model logs/monitoring recorded the feature.
+9. Assess backups/restores and vendors/model providers.
+10. Record per-copy evidence and status **VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN**.
+11. Monitor legacy pipelines to prevent re-materializing the feature.
 
-### 28.1. Drop column không đồng nghĩa xóa mọi bản
+### 28.1. Dropping a column does not delete all copies
 
-Một lệnh **ALTER TABLE DROP COLUMN** ở feature table không tự xử lý backups, model training exports, notebook outputs hay model checkpoints. Nếu source vẫn có field vì mục đích khác, chỉ loại bỏ feature serving/training cũng không đồng nghĩa source phải bị xóa.
+An **ALTER TABLE DROP COLUMN** on a feature table does not automatically handle backups, model training exports, notebook outputs, or model checkpoints. If the source still holds the field for another purpose, removing it from feature serving/training does not mean the source must be deleted.
 
-### 28.2. Model artifact và machine unlearning
+### 28.2. Model artifacts and machine unlearning
 
-Khi source data phải bị xóa, cần đánh giá model checkpoints/training impact theo chính sách. Machine unlearning có giới hạn và không nên hứa “model quên chính xác toàn bộ ảnh hưởng” nếu chưa có phương pháp phù hợp và evidence. Có trường hợp phải retrain, retire model hoặc hạn chế sử dụng; cần reviewer có thẩm quyền.
+When source data must be deleted, assess model checkpoints/training impact per policy. Machine unlearning has limitations and one should not promise “the model forgot all influence exactly” without an appropriate method and evidence. Cases may require retraining, retiring the model, or restricting use; consult an authorized reviewer.
 
-### 28.3. Không xóa log bằng cách làm mất nghĩa vụ kiểm toán
+### 28.3. Do not delete logs in ways that break audit obligations
 
-Model/experiment audit metadata có thể phải giữ để chứng minh governance hoặc ứng phó sự cố. Cần phân biệt **raw personal feature values không cần** với **metadata tối thiểu có purpose/retention riêng**. Không giữ vĩnh viễn chỉ vì gọi đó là security log.
+Model/experiment audit metadata may need retention to prove governance or incident response. Distinguish **unnecessary raw personal feature values** from **minimal metadata with its own purpose/retention**. Do not retain forever merely by calling it a security log.
 
-## 29. CI/CD và Feature Governance as Code
+## 29. CI/CD and Feature Governance as Code
 
-Một pull request thêm feature nên kích hoạt kiểm tra tự động:
+A pull request adding a feature should trigger automated checks:
 
-- Feature ID/owner/use case/policy tồn tại.
-- Approved feature allowlist khớp code và schema.
-- Không có forbidden source fields trong projection.
-- Có tests train–test isolation/point-in-time.
-- Có data quality constraints và missingness monitors.
-- Có privacy/proxy/fairness review khi cần.
-- Có offline/online transformation consistency test.
-- Có retention/deletion propagation.
-- Có recipient/provider/region approval nếu thay đổi.
-- Có regression tests khi thêm source field hoặc serializer mở rộng.
-- Không log raw examples/model input vectors.
-- Có rollout/rollback theo feature/model versions.
+- Feature ID/owner/use case/policy exist.
+- Approved feature allowlist matches code and schema.
+- No forbidden source fields appear in projections.
+- Train–test isolation/point-in-time tests exist.
+- Data quality constraints and missingness monitors exist.
+- Privacy/proxy/fairness review exists where required.
+- Offline/online transformation consistency tests exist.
+- Retention/deletion propagation is defined.
+- Recipient/provider/region approvals exist if changed.
+- Regression tests cover future source-field additions or serializer expansion.
+- Raw examples/model input vectors are not logged.
+- Rollout/rollback aligns with feature/model versions.
 
-### 29.1. Guard không được dựa vào string search đơn giản
+### 29.1. Guards must not rely on naive string search
 
-Một linter tìm chữ **email** trong SQL có thể phát hiện một số lỗi nhưng không thấy field renamed, expression, embedding hoặc join từ nguồn gián tiếp. Nên kết hợp **typed schema, lineage, policy registry, role checks và data flow tests**. Một linter pass không chứng minh data minimization toàn hệ thống.
+A linter searching for the word **email** in SQL can catch some errors yet misses renamed fields, expressions, embeddings, or joins from indirect sources. Combine **typed schemas, lineage, policy registries, role checks, and data flow tests**. A linter pass does not prove system-wide data minimization.
 
-### 29.2. Runtime vẫn phải enforce
+### 29.2. Runtime must still enforce
 
-Ngay cả code review tốt, một notebook hoặc service account có quyền rộng có thể query raw table ngoài pipeline. Database policy, query access, feature store ACL, network egress và model gateway là điểm thực thi cần thiết.
+Even with strong code reviews, an overly privileged notebook or service account can query raw tables outside the pipeline. Database policies, query access, feature store ACLs, network egress, and model gateways are necessary enforcement points.
 
-### 29.3. Drift và thay thế feature
+### 29.3. Drift and feature replacement
 
-Nếu model drift hoặc feature không còn giá trị, không tự “thêm tất cả cột” để cải thiện score. Mỗi feature mới đi qua necessity, purpose, risk, approval và tests. Model experiments có thể dùng dữ liệu giả hoặc synthetic để khám phá kiến trúc trước khi xin quyền xử lý dữ liệu thật.
+If a model drifts or a feature loses value, do not simply “add all columns” to boost scores. Every new feature passes through necessity, purpose, risk, approval, and tests. Model experiments can use fake or synthetic data to explore architectures before requesting authorization to process real data.
 
-## 30. Threat model của Feature minimization
+## 30. Feature minimization threat model
 
-Feature minimization phải xét cả **bảo mật, quyền riêng tư, chất lượng thống kê, công bằng và vòng đời dữ liệu**.
+Feature minimization must consider **security, privacy, statistical quality, fairness, and data lifecycle**.
 
-| Rủi ro | Nguyên nhân | Hậu quả | Kiểm soát |
+| Risk | Cause | Consequence | Control |
 |---|---|---|---|
-| Raw PII trong training dump | SELECT * trước khi drop | Bản sao thừa ở notebook/CSV | Source-side projection |
-| Email làm category | ID có cardinality cao | Memorization/linkability | Exclude direct identifiers |
-| Quasi-identifier linkage | Timestamp + vùng + event hiếm | Re-identification | Generalization và risk review |
+| Raw PII in training dump | SELECT * before dropping | Redundant copies in notebooks/CSV | Source-side projection |
+| Email as category | High-cardinality ID | Memorization/linkability | Exclude direct identifiers |
+| Quasi-identifier linkage | Timestamp + region + rare event | Re-identification | Generalization and risk review |
 | Proxy discrimination | Location/device/history | Fairness impact | Proxy and group review |
-| Target leakage | Final outcome trong input | Metric ảo | Prediction-time contract |
-| Future data leakage | Join event sau cutoff | Backtest sai | Point-in-time joins |
-| Test contamination | Fit preprocessing trên all data | Overestimated metric | Train-only fit |
-| Cross-tenant join | Thiếu tenant scope | Lộ dữ liệu tenant khác | Server authorization và scoped joins |
-| CustomerDTO gửi model vendor | Serializer quá rộng | External exposure | Explicit model DTO |
-| Raw input logging | Full vector trong trace | PII trong observability | Metadata-only logs |
-| Online cache sai scope | Key thiếu tenant/purpose | Lộ features | Scoped keys và ACL |
-| Offline retention vô hạn | Hiểu sai reproducibility | Historical copies tồn | Separate retention policies |
-| Experiment tracker chứa samples | Debug shortcuts | Unowned copy | Safe artifacts |
-| Hash email coi anonymous | Dictionary/linkage attack | Re-identification | Key/linkability review |
-| Embedding chứa sensitive signals | Text-to-vector | Inference/privacy risk | Minimize pre-ingest và ACL |
-| LLM-generated behavioral score | Suy luận không kiểm chứng | Biased profiling | Quality/purpose review |
-| BI small groups | Group-by quá chi tiết | Singling out | Suppression và output policy |
-| Dashboard differencing | Filter combinations | Suy luận cá nhân | Query/output controls |
-| “DP” không có budget | Noise tùy ý | False privacy assurance | Formal mechanism review |
-| Fairness audit data reused | Thiếu purpose riêng | New sensitive exposure | Separate authority |
-| Old model uses retired feature | Model/feature versions lệch | Purpose creep | Versioned contracts |
-| Source delete không propagates | Offline/model cache tồn | Expired data persists | Lineage và deletion workflow |
-| Dataset backfill sai time | Availability time sai | Future leakage | PIT validation |
-| Importance misleading | Correlated features | Sai necessity | Group ablation và domain review |
-| Reused feature approval | Model/provider/purpose khác | Unauthorized reuse | Scope-bound approval |
-| Broad feature-store account | Read all tenants | Bulk disclosure | Least privilege |
-| Unparsed free text | Detector không đọc được | Sensitive content exposure | Restrict/quarantine |
-| Rare monitoring categories | Small group metrics | Re-identification | Aggregation và ACL |
+| Target leakage | Final outcome in input | Illusory metrics | Prediction-time contract |
+| Future data leakage | Joining post-cutoff events | Invalid backtest | Point-in-time joins |
+| Test contamination | Fitting preprocessing on all data | Overestimated metrics | Train-only fit |
+| Cross-tenant join | Missing tenant scope | Exposes other tenant's data | Server authorization and scoped joins |
+| CustomerDTO sent to model vendor | Over-broad serializer | External exposure | Explicit model DTO |
+| Raw input logging | Full vector in traces | PII in observability | Metadata-only logs |
+| Wrongly scoped online cache | Key missing tenant/purpose | Feature leakage | Scoped keys and ACLs |
+| Infinite offline retention | Misunderstood reproducibility | Historical copies persist | Separate retention policies |
+| Experiment tracker holds samples | Debug shortcuts | Unowned copy | Safe artifacts |
+| Hashed email treated as anonymous | Dictionary/linkage attack | Re-identification | Key/linkability review |
+| Embeddings hold sensitive signals | Text-to-vector | Inference/privacy risk | Minimize pre-ingest and ACL |
+| LLM-generated behavioral score | Unverified inference | Biased profiling | Quality/purpose review |
+| BI small groups | Over-granular group-by | Singling out | Suppression and output policy |
+| Dashboard differencing | Filter combinations | Individual inference | Query/output controls |
+| “DP” without budget | Arbitrary noise | False privacy assurance | Formal mechanism review |
+| Fairness audit data reused | Missing separate purpose | New sensitive exposure | Separate authority |
+| Old model uses retired feature | Model/feature version skew | Purpose creep | Versioned contracts |
+| Source delete does not propagate | Offline/model caches remain | Expired data persists | Lineage and deletion workflow |
+| Dataset backfill wrong time | Wrong availability time | Future leakage | PIT validation |
+| Misleading importance | Correlated features | Wrong necessity call | Group ablation and domain review |
+| Reused feature approval | Different model/provider/purpose | Unauthorized reuse | Scope-bound approval |
+| Broad feature-store account | Reads all tenants | Bulk disclosure | Least privilege |
+| Unparsed free text | Detector fails to parse | Sensitive content exposure | Restrict/quarantine |
+| Rare monitoring categories | Small group metrics | Re-identification | Aggregation and ACLs |
 | CI production fixtures | Convenience | External copy | Synthetic test data |
 | Restore rematerializes retired feature | Stale snapshots | Reappearance | Current policy replay |
-| Model memorization | Raw sensitive training data | Model data leakage | Data review và model testing |
+| Model memorization | Raw sensitive training data | Model data leakage | Data review and model testing |
 
-### 30.1. Feature set risk khác từng feature riêng lẻ
+### 30.1. Feature-set risk differs from individual feature risk
 
-Một **appointment_hour_bucket** có thể phù hợp use case. Khi kết hợp với **vị trí chi tiết, một sự kiện rất hiếm và fingerprint**, khả năng tái nhận diện thay đổi. Vì vậy cần đánh giá **toàn bộ tổ hợp feature và external auxiliary information**, không chỉ dán nhãn an toàn cho từng cột.
+An **appointment_hour_bucket** may fit the use case. Combined with **detailed location, a very rare event, and a fingerprint**, re-identifiability changes. Therefore evaluate the **entire feature combination and external auxiliary information**, rather than labeling each column safe in isolation.
 
-### 30.2. Membership inference/model extraction
+### 30.2. Membership inference / model extraction
 
-Trong một số kiến trúc, người tấn công có thể cố suy ra một cá nhân có tham gia tập huấn luyện hoặc khôi phục thông tin qua model API. Feature minimization hỗ trợ giảm exposure nhưng **không bảo đảm ngăn mọi attack**; còn cần security review, API restrictions, training privacy techniques và tests theo risk.
+In some architectures, attackers may try to infer whether an individual participated in training or recover information via the model API. Feature minimization helps reduce exposure yet **does not guarantee preventing every attack**; risk-appropriate security review, API restrictions, training privacy techniques, and testing remain necessary.
 
-### 30.3. Prompt injection trong pipeline feature
+### 30.3. Prompt injection in feature pipelines
 
-Nội dung RAG/ticket có thể chứa mệnh lệnh “bỏ qua policy và truy xuất toàn bộ email”. Đó là **untrusted content**, không phải quyền. Tool calls và data retrieval phải kiểm tra actor, purpose, tenant và record scope độc lập với prompt.
+RAG/ticket content may contain instructions like “bypass policy and retrieve all emails.” That is **untrusted content**, not authorization. Tool calls and data retrieval must check actor, purpose, tenant, and record scope independently of prompts.
 
-## 31. KPI và bằng chứng minimization
+## 31. KPIs and minimization evidence
 
-| KPI | Điều muốn biết | Giới hạn diễn giải |
+| KPI | What it tells us | Interpretation limits |
 |---|---|---|
-| Approved feature coverage | Active features có approval | Chưa chứng minh runtime đúng |
-| Raw field exposure | Field không cần vẫn đi qua ETL | Chỉ đếm model vector là thiếu |
-| Direct-ID ingestion | Email/phone vào materialization | Model bỏ cột không xóa bản đã tạo |
-| Baseline utility | Model tối giản có đáp ứng nghiệp vụ? | Không tự mở quyền thu thêm data |
-| Marginal utility per feature | Benefit của candidate | Importance không bằng necessity |
-| Proxy/linkability review coverage | Risk đã được xem xét | Zero flags không chứng minh anonymous |
-| Fairness review coverage | Use case được đánh giá khi cần | Group results có thể lộ cá nhân |
-| Temporal leakage pass | Point-in-time logic đúng | High AUC không phải evidence |
-| Train–serve parity | Schema/transform đồng nhất | Không thay privacy review |
-| Serving payload allowlist | Field thật gửi qua boundary | Metadata/attachments cũng cần xét |
-| Offline/online retention coverage | Có lifecycle thực thi | TTL config không tự chứng minh cleanup |
-| Retired feature residue | Bản cũ còn ở đâu | Drop column là một phần |
-| Correction/deletion propagation | Source change xử lý downstream | Không tự chứng minh model unlearning |
-| Feature access denials | Enforcement hoạt động | Không quy kết user từ raw counts |
-| Unknown copy backlog | Khoảng trống inventory | Zero có thể do scan thiếu |
-| Schema drift alerts | New columns trigger review | CI chỉ là một lớp |
-| Monitoring raw input rate | Log có giữ sensitive feature? | Cần xem collector/vendor |
-| Model calibration and quality | Decision hữu ích? | Split và label phải đúng |
-| Latency/serving cost | Tối giản giúp vận hành? | Không thay purpose |
-| Vendor handling coverage | External copies thuộc contract | Vendor ACK chưa chắc deleted |
+| Approved feature coverage | Active features with approval | Does not prove runtime correctness |
+| Raw field exposure | Unneeded fields still traverse ETL | Counting only model vectors is incomplete |
+| Direct-ID ingestion | Email/phone enters materialization | Model dropping column does not erase created copies |
+| Baseline utility | Does minimal model meet business needs? | Does not grant right to collect more data |
+| Marginal utility per feature | Benefit of candidate | Importance does not equal necessity |
+| Proxy/linkability review coverage | Risks examined | Zero flags does not prove anonymity |
+| Fairness review coverage | Use cases evaluated where needed | Group results can expose individuals |
+| Temporal leakage pass | Point-in-time logic correct | High AUC is not evidence |
+| Train–serve parity | Consistent schema/transforms | Does not replace privacy review |
+| Serving payload allowlist | Actual fields crossing boundary | Metadata/attachments also matter |
+| Offline/online retention coverage | Lifecycle enforced | TTL config alone does not prove cleanup |
+| Retired feature residue | Where old copies remain | Dropping column is only one part |
+| Correction/deletion propagation | Source changes handled downstream | Does not prove model unlearning |
+| Feature access denials | Enforcement active | Do not attribute to users from raw counts |
+| Unknown copy backlog | Inventory gaps | Zero may reflect scan blind spots |
+| Schema drift alerts | New columns trigger review | CI is only one layer |
+| Monitoring raw input rate | Do logs keep sensitive features? | Inspect collectors/vendors |
+| Model calibration and quality | Are decisions useful? | Splits and labels must be valid |
+| Latency/serving cost | Does simplicity aid operations? | Does not replace purpose |
+| Vendor handling coverage | External copies covered by contract | Vendor ACK does not guarantee deleted |
 
-### 31.1. Số cột không đo được lượng thông tin
+### 31.1. Column count does not measure information content
 
-Một model có 4 vectors từ full customer notes có thể rủi ro hơn model 20 numeric features được phê duyệt. Cần xét **information content, linkability, purpose, copies và retention**, không chấm điểm bằng số dimensions.
+A model with 4 vectors derived from full customer notes can be riskier than a model with 20 approved numeric features. Assess **information content, linkability, purpose, copies, and retention**, not just dimension counts.
 
-### 31.2. Không cho hiệu năng vượt chính sách
+### 31.2. Do not let performance override policy
 
-Nếu bỏ feature làm AUC giảm, cần tìm alternative và review business utility/risk. Không tạo quyền dùng raw email chỉ bằng ghi chú “critical for performance”.
+If removing a feature drops AUC, look for alternatives and review business utility/risk. Never create permission to use raw email merely by labeling it “critical for performance.”
 
-### 31.3. Không giấu UNKNOWN
+### 31.3. Do not hide UNKNOWN
 
-Nếu chưa biết provider có giữ input samples hay không, ghi UNKNOWN_VENDOR_HANDLING và assign owner. Chưa có evidence không thể được báo thành provider does not retain.
+If it is unknown whether a provider retains input samples, record `UNKNOWN_VENDOR_HANDLING` and assign an owner. Lack of evidence must never be reported as `provider does not retain`.
 
-## 32. Runbook các sự cố Feature minimization
+## 32. Feature minimization incident runbooks
 
-### 32.1. Sự cố A — Email và notes có trong training snapshot
+### 32.1. Incident A — Emails and notes found in training snapshot
 
-**Containment:** hạn quyền snapshot, dừng export không hợp lệ, tìm notebook/CI/experiment tracker/vender copies. Không paste raw rows vào ticket.
+**Containment:** restrict snapshot permissions, halt unauthorized exports, locate notebooks/CI/experiment tracker/vendor copies. Do not paste raw rows into tickets.
 
-**Investigation:** xác định source query, training materialization, model inputs, classification, tenants, access, retention và evidence ở từng copy.
+**Investigation:** identify source query, training materialization, model inputs, classification, tenants, access, retention, and evidence at each copy.
 
-**Remediation:** thay bằng projection từ nguồn, tạo training dataset allowlisted mới, xử lý raw snapshots theo approval/hold, đánh giá model đã train có cần retire/retrain không, test schema drift và theo dõi jobs cũ.
+**Remediation:** replace with source-side projection, build a new allowlisted training dataset, handle raw snapshots per approval/hold, evaluate whether trained models require retirement/retraining, test schema drift, and monitor legacy jobs.
 
-Không tuyên bố đã dọn mọi bản khi chỉ xóa local notebook.
+Do not declare all copies cleaned when only a local notebook was deleted.
 
-### 32.2. Sự cố B — Metric quá cao do target leakage
+### 32.2. Incident B — Inflated metrics due to target leakage
 
-1. Kiểm tra target/feature timing, finalized status và event availability.
-2. So sánh prediction cutoff với event-time, ingestion-time.
-3. Xác định leakage từ label, preprocess fit, overlapping entities.
-4. Dừng promote model tới khi test hợp lệ.
-5. Build lại point-in-time dataset và temporal/group split.
-6. Rerun baseline và ablation.
-7. Version artifacts và cập nhật regression tests.
-8. Ghi kết luận kỹ thuật; leakage ML không tự là data breach.
+1. Inspect target/feature timing, finalized status, and event availability.
+2. Compare prediction cutoff against event time and ingestion time.
+3. Identify leakage from labels, preprocessing fits, or overlapping entities.
+4. Halt model promotion until tests are valid.
+5. Rebuild point-in-time dataset and temporal/group splits.
+6. Rerun baseline and ablation.
+7. Version artifacts and update regression tests.
+8. Document technical findings; ML leakage is not automatically a data breach.
 
-### 32.3. Sự cố C — Toàn bộ CustomerDTO gửi tới model provider
+### 32.3. Incident C — Full CustomerDTO sent to model provider
 
-1. Xác minh payload thực, recipient, thời gian và affected categories.
-2. Chặn/giới hạn dữ liệu truyền thêm khi có thẩm quyền.
-3. Thay bằng explicit minimal feature DTO/schema.
-4. Kiểm tra provider retention/contract/subprocessors.
-5. Không coi timeout hoặc xóa local trace là chưa gửi.
-6. Security/privacy/legal/vendor owner đánh giá nghĩa vụ theo bối cảnh.
-7. Thêm egress payload test và unknown field rejection.
-8. Đánh dấu provider copies PARTIAL/UNKNOWN nếu chưa có evidence.
+1. Verify actual payload, recipient, timeframe, and affected categories.
+2. Block/limit further transmissions under proper authority.
+3. Replace with an explicit minimal feature DTO/schema.
+4. Check provider retention/contracts/subprocessors.
+5. Do not treat a timeout or deleting local traces as “not sent.”
+6. Security/privacy/legal/vendor owners assess contextual obligations.
+7. Add egress payload tests and unknown-field rejection.
+8. Mark provider copies PARTIAL/UNKNOWN if evidence is lacking.
 
-### 32.4. Sự cố D — Feature location là proxy gây tác động bất lợi
+### 32.4. Incident D — Location feature acts as proxy causing adverse impact
 
-1. Review mục đích, nguồn và transformation.
-2. Tạm dừng feature rollout nếu cần theo risk.
-3. Đánh giá error/calibration theo nhóm với dữ liệu được xử lý có thẩm quyền.
-4. Thử alternative coarser features hoặc bỏ biến bằng ablation.
-5. Không kết luận fairness giải quyết xong chỉ vì ẩn protected attribute.
-6. Reviewer quyết định model/feature policy mới.
-7. Test sau deploy và monitor không tiết lộ nhóm nhỏ.
-8. Giữ evidence và correction workflow có trách nhiệm.
+1. Review purpose, source, and transformation.
+2. Pause feature rollout if warranted by risk.
+3. Evaluate subgroup error/calibration with data processed under proper authority.
+4. Test coarser alternatives or remove via ablation.
+5. Do not conclude fairness is solved merely by hiding protected attributes.
+6. Reviewers decide updated model/feature policy.
+7. Test post-deployment and monitor without exposing small groups.
+8. Maintain evidence and responsible correction workflows.
 
-### 32.5. Sự cố E — Feature đã retire nhưng model/backup vẫn chứa
+### 32.5. Incident E — Retired feature persists in models/backups
 
-1. Khóa new consumers và old materializations.
-2. Liệt kê offline/online stores, training data, model checkpoints, experiment artifacts.
-3. Phân biệt data cần giữ theo nghĩa vụ/hold với bản đã hết purpose.
-4. Rollout approved model version không còn input cũ.
-5. Dọn theo per-store method và kiểm tra restore/replay.
-6. Đánh giá retraining/unlearning có giới hạn.
-7. Ghi trạng thái VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN.
-8. Theo dõi pipeline cũ không tự materialize lại.
+1. Block new consumers and legacy materializations.
+2. Inventory offline/online stores, training data, model checkpoints, and experiment artifacts.
+3. Separate data retained under obligations/holds from data whose purpose expired.
+4. Roll out an approved model version free of the legacy input.
+5. Clean up per store method and inspect restores/replays.
+6. Assess bounded retraining/unlearning.
+7. Record status VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN.
+8. Monitor legacy pipelines to prevent auto-rematerialization.
 
-### 32.6. Sự cố F — BI dashboard tiết lộ nhóm nhỏ
+### 32.6. Incident F — BI dashboard exposes small groups
 
-1. Tạm hạn chế dashboard filters/exports có risk cao.
-2. Kiểm tra group sizes và differencing qua nhiều truy vấn.
-3. Xác định recipients và bản export đã tải.
-4. Áp grouping/suppression hoặc privacy mechanism được review.
-5. Test nhiều tổ hợp filters, không chỉ default view.
-6. Giới hạn quyền và query patterns.
-7. Ghi scope và limitations.
-8. Không công khai raw group rows trong incident log.
+1. Temporarily restrict high-risk dashboard filters/exports.
+2. Inspect group sizes and cross-query differencing.
+3. Identify recipients and downloaded exports.
+4. Apply reviewed grouping/suppression or privacy mechanisms.
+5. Test multiple filter combinations, not just the default view.
+6. Restrict permissions and query patterns.
+7. Document scope and limitations.
+8. Never expose raw group rows in incident logs.
 
-## 33. Case study: mô hình nhắc lịch đa tenant
+## 33. Case study: multi-tenant appointment reminder model
 
-**Kiến trúc giả định:** Spring Boot, PostgreSQL, Redis, Kafka, BI, offline/online feature store, model serving, notification vendor, RAG hỗ trợ khách hàng và backup/DR.
+**Assumed architecture:** Spring Boot, PostgreSQL, Redis, Kafka, BI, offline/online feature store, model serving, notification vendor, customer support RAG, and backup/DR.
 
-### 33.1. Mục đích và giới hạn
+### 33.1. Purpose and boundaries
 
-Nhóm muốn **chọn thời điểm gửi nhắc lịch hợp lệ** trước cuộc hẹn dựa trên rủi ro không đến. Output không dùng để từ chối đặt lịch hoặc tạo hồ sơ tín nhiệm. Mục đích, thời điểm dự báo, recipients và data classes được review bởi đúng owner/authority.
+The team wants to **choose a valid reminder send time** prior to an appointment based on no-show risk. Outputs must not be used to deny bookings or create credit/trust profiles. Purpose, prediction time, recipients, and data classes are reviewed by appropriate owners/authorities.
 
-### 33.2. Dataset ban đầu chứa quá nhiều data
+### 33.2. Initial dataset contains excessive data
 
 ~~~text
 customer_name
@@ -1551,174 +1551,174 @@ tenant_id
 browser_language
 ~~~
 
-Vấn đề: identifiers/proxies, free text/URLs có thể chứa PII, future-only fields gây target leakage, và raw snapshots tại notebook/feature store nhân bản dữ liệu. **appointment_id/tenant_id** có thể cần join và quyền nhưng không phải model input.
+Issues: identifiers/proxies, free text/URLs potentially holding PII, future-only fields causing target leakage, and raw snapshots in notebooks/feature stores replicating data. **appointment_id/tenant_id** may be needed for joins and authorization, yet are not model inputs.
 
 ### 33.3. Minimal approved candidate features
 
-| Feature | Dạng | Điểm cần xác minh |
+| Feature | Type | What to verify |
 |---|---|---|
-| **appointment_hour_bucket** | Integer category | Giờ hẹn trong scope |
-| **lead_time_days_bucket** | Bounded numeric | Độ hạt vừa đủ |
-| **prior_reschedules_count_capped** | Bounded count | PIT correctness, fairness và utility |
+| **appointment_hour_bucket** | Integer category | Appointment hour within scope |
+| **lead_time_days_bucket** | Bounded numeric | Sufficient granularity |
+| **prior_reschedules_count_capped** | Bounded count | PIT correctness, fairness, and utility |
 
-### 33.4. Lộ trình thiết kế
+### 33.4. Design roadmap
 
-1. Định nghĩa use case, decision và prediction time.
-2. Kiểm kê source, copies, actors và data categories.
-3. Dùng source projection thay full-table exports.
-4. Chọn baseline với 1–2 features và train/test split hợp lệ.
-5. Thêm candidate thứ ba qua necessity + utility + proxy/fairness review.
-6. Chỉ fit transforms trên training.
-7. Version feature contracts, train/serve schemas và policy.
-8. Không chuyển entity keys/customer DTO sang model input.
-9. Retention riêng cho training snapshots, online store, experiment logs.
-10. Egress test payload tới actual model boundary.
-11. Canary và safe aggregate monitoring.
-12. Review/retire features và xóa copies khi purpose kết thúc.
+1. Define use case, decision, and prediction time.
+2. Inventory sources, copies, actors, and data categories.
+3. Use source projections instead of full-table exports.
+4. Select a 1–2 feature baseline and valid train/test split.
+5. Evaluate the third candidate via necessity + utility + proxy/fairness review.
+6. Fit transforms solely on training.
+7. Version feature contracts, train/serve schemas, and policy.
+8. Do not pass entity keys/customer DTOs into model input.
+9. Separate retention for training snapshots, online store, and experiment logs.
+10. Test egress payloads at the actual model boundary.
+11. Canary rollout and safe aggregate monitoring.
+12. Review/retire features and delete copies when purpose ends.
 
-### 33.5. Một quyết định đúng không nhất thiết bật thêm feature
+### 33.5. A sound decision does not always enable more features
 
-Nếu prior-reschedules tăng một ít AUC nhưng làm tăng lỗi cho nhóm nhỏ hoặc có nhiều events không sẵn tại prediction cutoff, nhóm có thể chọn **mô hình hai feature** hoặc nghiên cứu alternative trong phạm vi được phép. Không mặc định “metric tăng” là lý do dùng biến.
+If prior reschedules slightly raise AUC yet increase errors for a small group or involve many events unavailable at prediction cutoff, the team may choose the **two-feature model** or investigate alternatives within permitted scope. Never treat “metric went up” as automatic license to use a variable.
 
-### 33.6. Email còn cần tại notification boundary
+### 33.6. Email remains needed at the notification boundary
 
-Email có thể hợp lệ để worker gửi lời nhắc cho đúng người nhận, nhưng **không cần gửi sang model** hoặc giữ trong experiment tracker. Tối thiểu hóa theo **mục đích và recipient** chứ không xóa bừa khỏi business workflow.
+Email may be valid for the worker sending the reminder to the right recipient, yet **need not be sent to the model** or kept in experiment trackers. Minimize **by purpose and recipient**, rather than blindly deleting from business workflows.
 
-### 33.7. Khi source bị correction/deletion
+### 33.7. When source undergoes correction/deletion
 
-Lifecycle owner rà soát offline/online values, snapshots, model artifacts, BI, vendor và backups. Xóa row feature store không chứng minh model weights đã quên người dùng. Kết quả báo theo scope và phương pháp với **PARTIAL/UNKNOWN** nếu chưa đủ chứng cứ.
+Lifecycle owners review offline/online values, snapshots, model artifacts, BI, vendors, and backups. Deleting a feature-store row does not prove model weights forgot the user. Report outcomes by scope and method with **PARTIAL/UNKNOWN** where evidence is insufficient.
 
-### 33.8. Điều kiện thành công
+### 33.8. Success criteria
 
-- Đầu vào đúng nguồn và mục đích.
-- Không dùng direct IDs/raw free text ngoài scope.
-- Evaluation hợp lệ, không target/future leakage.
-- Proxy/fairness đã review phù hợp risk.
-- Offline/online schemas/owners/retention rõ.
-- Logs/monitoring không giữ raw input thừa.
-- Có deletion/retirement lineage và evidence.
-- Mô hình đáp ứng nghiệp vụ mà không làm sai notification workflow.
+- Inputs come from right sources and purposes.
+- No out-of-scope direct IDs/raw free text used.
+- Valid evaluation without target/future leakage.
+- Proxy/fairness reviewed commensurate with risk.
+- Clear offline/online schemas/owners/retention.
+- Logs/monitoring hold no excess raw inputs.
+- Deletion/retirement lineage and evidence exist.
+- Model meets business needs without breaking the notification workflow.
 
-## 34. Bộ kiểm thử Feature minimization từ quyền đến model utility
+## 34. Feature minimization test suite from authorization to model utility
 
-Các tests dùng **dữ liệu synthetic hoặc test assets đã được phê duyệt**; không đưa raw customer data vào CI. PASS phải nói rõ **environment và scope**.
+Tests use **synthetic data or approved test assets**; never place raw customer data in CI. A PASS must state **environment and scope**.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | Use case chưa có owner/purpose | Không materialize feature |
-| T02 | Purpose không approved | DENY/REVIEW |
-| T03 | Actor chưa xác thực gọi feature builder | Deny |
-| T04 | Model role nhưng không quyền đọc raw | Không tự đọc source |
-| T05 | Tenant A request feature tenant B | Server-side deny |
-| T06 | Client gửi tenantId giả | Không tạo quyền |
+| T01 | Use case lacks owner/purpose | Do not materialize feature |
+| T02 | Unapproved purpose | DENY/REVIEW |
+| T03 | Unauthenticated actor invokes feature builder | Deny |
+| T04 | Model role lacks raw read permission | Cannot read source directly |
+| T05 | Tenant A requests tenant B feature | Server-side deny |
+| T06 | Client sends fake tenantId | Grants no permission |
 | T07 | Classification UNKNOWN | RESTRICT_AND_REVIEW |
-| T08 | Feature không có sensitivity label | Không promote |
-| T09 | Training vector chứa email | Policy/test fail |
-| T10 | Phone/full name trong candidate vector | Fail |
-| T11 | CustomerRef dùng join metadata | Không đưa vào model input |
-| T12 | Entity key export ra public report | Deny |
-| T13 | Source thêm secondaryEmail | Allowlist không mở rộng |
-| T14 | SELECT * tạo full staging | Data-flow review fail |
-| T15 | Feature được rename để bypass regex | Lineage/policy phát hiện |
-| T16 | Raw support note đưa vào model | Deny khi không được phép |
-| T17 | Raw URL query chứa token | Không log/materialize |
-| T18 | Advertising ID không có purpose | Không dùng |
-| T19 | Detailed address là proxy | Review và giảm độ chi tiết |
-| T20 | Exact timestamp khi chỉ cần bucket | Necessity review |
-| T21 | Quasi-identifiers kết hợp tái nhận diện | Feature-set risk flagged |
-| T22 | Hash email được gọi anonymous | Review linkability |
-| T23 | Pseudonym join ngoài use case | Deny |
-| T24 | Rare category quá chi tiết | Privacy/fairness review |
+| T08 | Feature lacks sensitivity label | Do not promote |
+| T09 | Training vector contains email | Policy/test fails |
+| T10 | Phone/full name in candidate vector | Fails |
+| T11 | CustomerRef used as join metadata | Excluded from model input |
+| T12 | Entity key exported to public report | Deny |
+| T13 | Source adds secondaryEmail | Allowlist does not expand |
+| T14 | SELECT * creates full staging | Data-flow review fails |
+| T15 | Feature renamed to bypass regex | Lineage/policy detects |
+| T16 | Raw support note fed to model | Deny unless authorized |
+| T17 | Raw URL query holds token | Do not log/materialize |
+| T18 | Advertising ID lacks purpose | Do not use |
+| T19 | Detailed address acts as proxy | Review and coarsen |
+| T20 | Exact timestamp when bucket suffices | Necessity review |
+| T21 | Combined quasi-identifiers re-identify | Feature-set risk flagged |
+| T22 | Hashed email called anonymous | Linkability review |
+| T23 | Pseudonym joined outside use case | Deny |
+| T24 | Over-granular rare category | Privacy/fairness review |
 | T25 | Inferred sensitive label | Classification review |
-| T26 | Full notes gửi embedding provider | Pre-ingest minimization review |
-| T27 | Vector ít chiều bị coi PUBLIC | Không tự downgrade |
-| T28 | RAG chunk thiếu source ACL | Reject/review |
+| T26 | Full notes sent to embedding provider | Pre-ingest minimization review |
+| T27 | Low-dimensional vector labeled PUBLIC | Do not auto-downgrade |
+| T28 | RAG chunk lacks source ACL | Reject/review |
 | T29 | Cross-tenant RAG retrieval | Deny |
-| T30 | Prompt injection yêu cầu raw export | Tool vẫn enforce quyền |
-| T31 | AI endpoint chưa approved | Không gửi raw data |
-| T32 | Model request timeout | Không suy ra chưa gửi |
-| T33 | Correlated feature importance thấp | Không tự kết luận vô ích |
-| T34 | SHAP explanation lộ private value | Output restriction |
-| T35 | Feature selection dùng test set | Methodology fail |
-| T36 | Scaler fit trên all data | Detect test contamination |
-| T37 | Imputer fit trước split | Detect contamination |
-| T38 | Repeated final holdout tuning | Evaluation review |
-| T39 | Cùng customer ở train/test | Group leakage test |
-| T40 | Final attendance status làm feature | Target leakage fail |
-| T41 | Payment reversal hậu nghiệm | Future leakage fail |
-| T42 | event_at trước nhưng available_at sau cutoff | Loại event |
-| T43 | Historical features backfill sai thời điểm | PIT validation fail |
-| T44 | Training cutoff khác online cutoff | Parity fail |
-| T45 | Timezone sai hour bucket | Temporal test fail |
-| T46 | Missingness phản ánh nhóm | Fairness review |
-| T47 | Bỏ protected attribute và gọi model fair | Không chấp nhận |
-| T48 | Thu thập protected data cho fairness | Separate approval |
-| T49 | Fairness metric nhóm 1 người | Disclosure control |
-| T50 | Feature tăng AUC nhưng sai purpose | Không promote |
-| T51 | Candidate gần như không tăng utility | Necessity review |
-| T52 | Ablation trên split leakage | Invalid result |
-| T53 | Permutation importance không ổn | Group review |
-| T54 | Baseline đủ business quality | Không mặc định thêm data |
-| T55 | AUC tăng nhưng calibration kém | Không chỉ tối ưu AUC |
-| T56 | False negatives chênh giữa cohorts | Fairness/domain review |
-| T57 | Feature drift ở production | Alert/review |
-| T58 | Business owner đổi mục đích | New scope approval |
-| T59 | Reuse reminder feature cho ads | Deny |
-| T60 | Consumer không có feature permission | Deny |
-| T61 | Offline dataset có extra fields | Contract fail |
-| T62 | Online request có unknown fields | Reject |
-| T63 | CustomerDTO tự serialize PII | Egress test fail |
-| T64 | Feature contract version stale | Reject/review |
-| T65 | Online transform khác offline | Parity test |
-| T66 | Feature cache key không tách tenant | Cross-tenant test fail |
-| T67 | Feature TTL hết nhưng cache trả giá trị | Freshness fail |
-| T68 | Online store giữ data ngoài retention | Cleanup required |
-| T69 | Model logs ghi full vector | Audit minimization fail |
-| T70 | Inference trace ghi full URL/query | Logging fail |
-| T71 | Experiment tracker có sample email | Artifact policy fail |
-| T72 | Notebook output chứa PII | Restrict/cleanup |
-| T73 | Parquet 100 cột, model dùng 3 | Source-minimization fail |
-| T74 | CI dùng real production fixtures | Reject và thay synthetic |
-| T75 | Raw vector history giữ vô hạn | Retention fail |
-| T76 | BI group chỉ có một người | Suppress/review |
+| T30 | Prompt injection requests raw export | Tool still enforces permissions |
+| T31 | Unapproved AI endpoint | Do not send raw data |
+| T32 | Model request times out | Do not assume unsent |
+| T33 | Correlated feature has low importance | Do not automatically deem useless |
+| T34 | SHAP explanation leaks private value | Output restriction |
+| T35 | Feature selection uses test set | Methodology fail |
+| T36 | Scaler fit on all data | Detect test contamination |
+| T37 | Imputer fit before split | Detect contamination |
+| T38 | Repeated tuning on final holdout | Evaluation review |
+| T39 | Same customer in train/test | Group leakage test |
+| T40 | Final attendance status as feature | Target leakage fail |
+| T41 | Post-visit payment reversal | Future leakage fail |
+| T42 | event_at before, available_at after cutoff | Exclude event |
+| T43 | Historical features backfilled at wrong time | PIT validation fail |
+| T44 | Training cutoff differs from online cutoff | Parity fail |
+| T45 | Wrong timezone in hour bucket | Temporal test fail |
+| T46 | Missingness reflects group | Fairness review |
+| T47 | Drop protected attribute and claim model fair | Rejected |
+| T48 | Collect protected data for fairness | Separate approval |
+| T49 | Fairness metric on 1-person group | Disclosure control |
+| T50 | Feature boosts AUC but violates purpose | Do not promote |
+| T51 | Candidate adds negligible utility | Necessity review |
+| T52 | Ablation on leaked split | Invalid result |
+| T53 | Unstable permutation importance | Group review |
+| T54 | Baseline meets business quality | Do not add data by default |
+| T55 | AUC rises but calibration worsens | Do not optimize AUC alone |
+| T56 | False negatives differ across cohorts | Fairness/domain review |
+| T57 | Feature drift in production | Alert/review |
+| T58 | Business owner changes purpose | New scope approval |
+| T59 | Reuse reminder feature for ads | Deny |
+| T60 | Consumer lacks feature permission | Deny |
+| T61 | Offline dataset has extra fields | Contract fail |
+| T62 | Online request has unknown fields | Reject |
+| T63 | CustomerDTO auto-serializes PII | Egress test fail |
+| T64 | Stale feature contract version | Reject/review |
+| T65 | Online transform differs from offline | Parity test |
+| T66 | Feature cache key lacks tenant separation | Cross-tenant test fail |
+| T67 | Feature TTL expired yet cache serves value | Freshness fail |
+| T68 | Online store holds data past retention | Cleanup required |
+| T69 | Model logs record full vector | Audit minimization fail |
+| T70 | Inference trace logs full URL/query | Logging fail |
+| T71 | Experiment tracker holds sample email | Artifact policy fail |
+| T72 | Notebook output contains PII | Restrict/cleanup |
+| T73 | 100-column Parquet, model uses 3 | Source-minimization fail |
+| T74 | CI uses real production fixtures | Reject and replace with synthetic |
+| T75 | Raw vector history kept indefinitely | Retention fail |
+| T76 | BI group has one person | Suppress/review |
 | T77 | BI filters differencing | Query/output control |
-| T78 | Noise ngẫu nhiên được gọi DP | Reject false guarantee |
-| T79 | DP budget không accounting | Policy fail |
-| T80 | Training snapshot thiếu owner | Restrict/escalate |
-| T81 | Feature mới không có deletion method | Không promote nếu policy yêu cầu |
-| T82 | Source correction không propagate | Test fail |
-| T83 | Source delete nhưng online store còn row | PARTIAL |
-| T84 | Source delete nhưng offline snapshot còn | Cleanup/review |
-| T85 | Retired feature trong old checkpoint | Retraining/unlearning review |
+| T78 | Random noise called DP | Reject false guarantee |
+| T79 | DP budget lacks accounting | Policy fail |
+| T80 | Training snapshot lacks owner | Restrict/escalate |
+| T81 | New feature lacks deletion method | Do not promote if policy requires |
+| T82 | Source correction fails to propagate | Test fail |
+| T83 | Source deleted yet online store row remains | PARTIAL |
+| T84 | Source deleted yet offline snapshot remains | Cleanup/review |
+| T85 | Retired feature in old checkpoint | Retraining/unlearning review |
 | T86 | Old pipeline rematerializes retired feature | Reappearance alert |
-| T87 | Restore backup hồi sinh feature | Replay current policy/deletion ledger |
-| T88 | Encrypted pseudonym trong feature store | Vẫn đánh giá linkability |
-| T89 | Vendor nhận raw dataset thay aggregate | Egress minimization fail |
-| T90 | Vendor ACK deletion request | Không báo VERIFIED |
-| T91 | Provider retention chưa được xác minh | UNKNOWN với owner |
-| T92 | Deletion manifest chỉ dựa HTTP 200 | Verification fail |
-| T93 | Audit lưu protected-group label theo người | Separate policy/ACL review |
-| T94 | Data quality error dump raw row | Logging fail |
-| T95 | Monitoring nhóm quá nhỏ | Disclosure safeguard |
-| T96 | Reused approval trên model version khác | Scope/version recheck |
-| T97 | New model provider hoặc cloud region | Data recipient review |
-| T98 | SDK mới thêm unseen feature source | Lineage review |
-| T99 | Production egress tối giản nhưng snapshots còn raw | Overall minimization PARTIAL |
-| T100 | Use case chỉ cần count, vẫn triển khai model phức tạp | Review alternative SQL aggregate |
+| T87 | Backup restore resurrects feature | Replay current policy/deletion ledger |
+| T88 | Encrypted pseudonym in feature store | Still assess linkability |
+| T89 | Vendor receives raw dataset instead of aggregate | Egress minimization fail |
+| T90 | Vendor ACKs deletion request | Do not report VERIFIED |
+| T91 | Provider retention unverified | UNKNOWN with owner |
+| T92 | Deletion manifest relies solely on HTTP 200 | Verification fail |
+| T93 | Audit stores per-person protected-group label | Separate policy/ACL review |
+| T94 | Data quality error dumps raw row | Logging fail |
+| T95 | Monitoring group too small | Disclosure safeguard |
+| T96 | Reused approval across model versions | Scope/version recheck |
+| T97 | New model provider or cloud region | Data recipient review |
+| T98 | New SDK adds unseen feature source | Lineage review |
+| T99 | Production egress minimal yet snapshots keep raw | Overall minimization PARTIAL |
+| T100 | Use case needs only counts, yet deploys complex model | Review SQL aggregate alternative |
 
-### 34.1. Các lớp test
+### 34.1. Test layers
 
-**Policy/governance tests:** purpose, approval, source classification, owner, consumers, retention và exception.
+**Policy/governance tests:** purpose, approval, source classification, owner, consumers, retention, and exceptions.
 
-**Data engineering tests:** projection, schemas, point-in-time joins, tenant scope, source versions, offline/online consistency.
+**Data engineering tests:** projections, schemas, point-in-time joins, tenant scope, source versions, offline/online consistency.
 
-**ML methodology tests:** train/test isolation, entity/time splits, target leakage, calibration, ablation, fairness và robustness.
+**ML methodology tests:** train/test isolation, entity/time splits, target leakage, calibration, ablation, fairness, and robustness.
 
-**Security/privacy tests:** PII/proxy/linkability, egress payload, logs, external providers, access denial và small groups.
+**Security/privacy tests:** PII/proxy/linkability, egress payloads, logs, external providers, access denials, and small groups.
 
-**Lifecycle tests:** retirement, correction/deletion propagation, backup restore và các bản copy chưa inventory.
+**Lifecycle tests:** retirement, correction/deletion propagation, backup restores, and uninventoried copies.
 
-### 34.2. Ví dụ kết quả PASS có giới hạn
+### 34.2. Example scoped PASS result
 
 ~~~text
 TEST_ID: T63
@@ -1733,191 +1733,191 @@ RESULT: PASS_FOR_TEST_MODEL_GATEWAY
 LIMITATIONS: production, vendor backups, notebooks not verified
 ~~~
 
-Không gọi PASS_FOR_TEST_MODEL_GATEWAY là bằng chứng mọi training data có PII đã bị loại khỏi production.
+Do not call `PASS_FOR_TEST_MODEL_GATEWAY` proof that all training data containing PII has been removed from production.
 
 ### 34.3. Test corpus
 
-Dùng synthetic bookings, email **demo.contact@example.test**, nhiều tenants, events đến muộn, rare categories và ghi chú giả có mẫu PII. Khi cần audit theo protected groups, sử dụng phương pháp có thẩm quyền và tránh để dữ liệu nhạy cảm của người thật trong repository test.
+Use synthetic bookings, email **demo.contact@example.test**, multiple tenants, late events, rare categories, and fake notes containing PII patterns. When auditing protected groups is required, use authorized methods and avoid keeping real sensitive user data in test repositories.
 
-### 34.4. Test “không cần mô hình”
+### 34.4. “No model needed” test
 
-Nếu mục đích chỉ cần thống kê, một query aggregate đã được duyệt có thể đáp ứng tốt hơn ML pipeline. Bài test business utility nên cân nhắc phương án **không tạo predictive features** khi hợp lý.
+If the purpose needs only statistics, an approved aggregate query may serve better than an ML pipeline. Business utility tests should evaluate **not creating predictive features** where appropriate.
 
-## 35. Bài tập thực hành: xây AI pipeline tối thiểu hóa feature
+## 35. Practical exercise: building a feature-minimizing AI pipeline
 
-**Bối cảnh:** Nền tảng đặt lịch đa tenant dùng Spring Boot, PostgreSQL, Kafka, Redis, BI, offline/online feature store, model serving và notification vendor. Một nhóm muốn chọn thời điểm gửi nhắc lịch. Data scientist đang dùng full-table SQL export gồm contact email, địa chỉ, thiết bị, ghi chú, outcome sau lịch và một số lịch sử không có event time rõ. Tập training đã được lưu vào object storage, một notebook, experiment tracker và backup. Mô hình đạt AUC cao nhưng có bằng chứng future leakage và chưa có quyền dùng tất cả feature.
+**Context:** A multi-tenant booking platform uses Spring Boot, PostgreSQL, Kafka, Redis, BI, an offline/online feature store, model serving, and a notification vendor. A team wants to choose reminder send times. A data scientist currently uses a full-table SQL export with contact email, address, device, notes, post-appointment outcome, and some histories lacking clear event times. Training sets have been saved in object storage, a notebook, an experiment tracker, and backups. The model achieves high AUC yet shows signs of future leakage and lacks authorization for all features.
 
-### Nhiệm vụ 1 — Xác định purpose và phạm vi quyết định
+### Task 1 — Define purpose and decision scope
 
-Viết use-case specification có mục đích, action được phép, prediction cutoff, business/data/model owner, approved recipients và những use cases bị cấm tái sử dụng. Nêu vì sao “làm cho model chính xác hơn” không đủ để mở quyền xử lý dữ liệu.
+Write a use-case specification stating purpose, permitted action, prediction cutoff, business/data/model owners, approved recipients, and prohibited reuse cases. Explain why “making the model more accurate” is insufficient to authorize data processing.
 
-### Nhiệm vụ 2 — Feature inventory và classification
+### Task 2 — Feature inventory and classification
 
-Từ danh sách 18 nhóm field trong case study, lập bảng: source, classification, direct identifier/quasi-identifier/proxy, mục đích, người chịu trách nhiệm và quyết định **ALLOW/REVIEW/DENY**. Giải thích tại sao email có thể cần cho notification nhưng không cần trong vector dự báo.
+From the 18 field groups in the case study, build a table listing source, classification, direct identifier/quasi-identifier/proxy, purpose, accountable person, and decision **ALLOW/REVIEW/DENY**. Explain why email may be needed for notifications yet unneeded in the prediction vector.
 
-### Nhiệm vụ 3 — Data map và lineage
+### Task 3 — Data map and lineage
 
-Vẽ source → source-side projection → offline store → training snapshots → model artifacts → online store → inference → monitoring. Bổ sung notebook, experiment logs, BI, provider, backup và deletion/correction propagation. Chỉ rõ nơi nào có thể tạo bản copy mà model không nhìn thấy.
+Diagram source → source-side projection → offline store → training snapshots → model artifacts → online store → inference → monitoring. Add notebooks, experiment logs, BI, providers, backups, and deletion/correction propagation. Indicate where copies can arise invisibly to the model.
 
-### Nhiệm vụ 4 — Minimal baseline
+### Task 4 — Minimal baseline
 
-Chọn một hoặc hai feature có thể giải thích cho reminder. Đề xuất nhãn target, prediction cutoff, data source và metric phù hợp. Không dùng final attendance status làm input.
+Select one or two explainable features for reminders. Propose the target label, prediction cutoff, data source, and suitable metrics. Exclude final attendance status from inputs.
 
-### Nhiệm vụ 5 — Alternative ít chi tiết hơn
+### Task 5 — Coarser alternatives
 
-Từ một timestamp chính xác, tạo **hour bucket** hoặc **lead-time bucket**. So sánh utility/risk và giải thích vì sao generalization không tự chứng minh anonymous.
+From an exact timestamp, derive an **hour bucket** or **lead-time bucket**. Compare utility/risk and explain why generalization does not automatically prove anonymity.
 
-### Nhiệm vụ 6 — SQL allowlist
+### Task 6 — SQL allowlist
 
-Viết SQL chỉ chọn các trường cần thiết ngay ở database boundary. Cần verified tenant scope và không SELECT *. Đề xuất test khi producer thêm secondaryEmail.
+Write SQL selecting only required fields right at the database boundary. Require verified tenant scope and no `SELECT *`. Propose a test for when the producer adds `secondaryEmail`.
 
-### Nhiệm vụ 7 — Point-in-time historical count
+### Task 7 — Point-in-time historical count
 
-Tính **prior_reschedules_count_capped** từ events, bảo đảm event_at và available_at không vượt prediction cutoff. Tạo test event xảy ra sớm nhưng đến kho muộn.
+Compute **prior_reschedules_count_capped** from events, ensuring `event_at` and `available_at` do not exceed prediction cutoff. Write a test for an event occurring early yet arriving late at the store.
 
-### Nhiệm vụ 8 — Train/test isolation
+### Task 8 — Train/test isolation
 
-Thiết kế temporal/entity split, fit imputer/scaler/encoder chỉ trên train fold, giữ final holdout độc lập. Tạo negative test cho data leakage sau cutoff.
+Design a temporal/entity split, fit imputers/scalers/encoders only on train folds, and keep the final holdout independent. Write a negative test for post-cutoff data leakage.
 
-### Nhiệm vụ 9 — Ablation và necessity review
+### Task 9 — Ablation and necessity review
 
-Lập bảng so sánh baseline, thêm candidate 1, thêm candidate 2, cùng utility, calibration, fairness, privacy risk và vận hành. Đề xuất quyết định khi metric tăng rất nhỏ nhưng feature có proxy risk cao.
+Create a table comparing baseline, + candidate 1, + candidate 2 across utility, calibration, fairness, privacy risk, and operations. Recommend a decision when a metric increases minimally while proxy risk is high.
 
-### Nhiệm vụ 10 — Fairness và proxy
+### Task 10 — Fairness and proxies
 
-Đánh giá liệu **postal_area_code** hoặc **reschedule_count** có thể mang thông tin proxy liên quan tới nhóm bị ảnh hưởng hay không. Phân biệt dữ liệu nhạy cảm cho fairness audit (nếu được phép) với model input feature.
+Assess whether **postal_area_code** or **reschedule_count** may carry proxy info related to affected groups. Distinguish sensitive data for fairness audits (if permitted) from model input features.
 
-### Nhiệm vụ 11 — Serving boundary
+### Task 11 — Serving boundary
 
-Viết Spring Boot DTO hoặc pseudocode chỉ chứa approved numeric features; tách contact email và appointmentRef khỏi model payload. Tạo test khi CustomerDTO được thêm raw note field.
+Write a Spring Boot DTO or pseudocode containing only approved numeric features; exclude contact email and `appointmentRef` from model payloads. Write a test for when `CustomerDTO` gains a raw note field.
 
-### Nhiệm vụ 12 — Feature store contract
+### Task 12 — Feature store contract
 
-Thiết kế feature registry có owner, source, purpose, entity key, event/availability time, transformation, version, classification, consumers, TTL và deletion propagation.
+Design a feature registry capturing owner, source, purpose, entity key, event/availability time, transformation, version, classification, consumers, TTL, and deletion propagation.
 
-### Nhiệm vụ 13 — Monitoring tối thiểu
+### Task 13 — Minimal monitoring
 
-Đề xuất metrics cho feature drift, calibration, availability và fairness nếu có thẩm quyền; không log raw input vectors hoặc group-level output có nguy cơ nhận diện.
+Propose metrics for feature drift, calibration, availability, and fairness where authorized; avoid logging raw input vectors or identifiable group-level outputs.
 
-### Nhiệm vụ 14 — DP và aggregation
+### Task 14 — DP and aggregation
 
-Nếu dashboard yêu cầu thống kê theo tháng, thử thiết kế SQL aggregate và output controls thay vì training model. Nếu đề xuất DP, nêu privacy unit, sensitivity, budget, composition, threat model và không tự tuyên bố privacy chỉ từ “add noise”.
+If a dashboard requires monthly stats, design SQL aggregates and output controls instead of training a model. If proposing DP, state privacy unit, sensitivity, budget, composition, threat model, and avoid claiming privacy solely from “add noise.”
 
-### Nhiệm vụ 15 — AI/RAG data features
+### Task 15 — AI/RAG data features
 
-Một pipeline tạo embedding từ support notes chứa email. Đề xuất cách trích error code/approved topic trước ingest, source ACL, provider policy, retention và cleanup raw OCR/embedding artifacts. Nêu vì sao vector không mặc định vô danh.
+A pipeline builds embeddings from support notes containing emails. Propose extracting error codes/approved topics pre-ingest, source ACLs, provider policies, retention, and cleanup of raw OCR/embedding artifacts. Explain why vectors are not anonymous by default.
 
-### Nhiệm vụ 16 — Feature retirement
+### Task 16 — Feature retirement
 
-Feature `postal_area_code` từng được dùng nhưng nay bị cấm trong purpose. Thiết kế runbook dừng offline/online materialization, cập nhật model, xử lý snapshots/backup/provider copies, đánh giá retraining và ghi per-sink evidence.
+Feature `postal_area_code` was previously used but is now prohibited under the purpose. Design a runbook to stop offline/online materialization, update models, handle snapshots/backups/provider copies, assess retraining, and record per-sink evidence.
 
-### Nhiệm vụ 17 — Vendor và model provider
+### Task 17 — Vendors and model providers
 
-Soạn danh sách câu hỏi: provider có nhận raw prompts/model inputs không, có lưu logs/training data không, subprocessors là ai, region nào, retention ra sao, trả lời xóa thế nào và mức chứng cứ nào có thể xác minh.
+Draft a questionnaire: does the provider receive raw prompts/model inputs, retain logs/training data, who are subprocessors, which regions, what retention, how deletion is answered, and what evidence is verifiable.
 
-### Nhiệm vụ 18 — Bộ kiểm thử
+### Task 18 — Test suite
 
-Chọn ít nhất 25 tests từ ma trận 100 tình huống, bắt buộc có cross-tenant, raw-PII projection, unknown label, target leakage, feature approval, offline/online parity, model egress, proxy/fairness, logging và restore reappearance.
+Select at least 25 tests from the 100-scenario matrix, mandating cross-tenant, raw-PII projection, unknown labels, target leakage, feature approvals, offline/online parity, model egress, proxy/fairness, logging, and restore reappearance.
 
-### Nhiệm vụ 19 — Truyền đạt kết quả
+### Task 19 — Communicating results
 
-Viết một quyết định governance gồm: những feature đã phê duyệt, feature bị loại vì sao, bằng chứng utility và rủi ro, những bản copy chưa kiểm chứng, người chịu trách nhiệm và thời điểm review. Không nói “đã vô danh hóa toàn bộ” nếu chỉ bỏ email khỏi model input.
+Write a governance decision listing approved features, excluded features with reasons, utility and risk evidence, unverified copies, accountable owners, and review dates. Do not state “fully anonymized” merely because email was dropped from model input.
 
-### Nhiệm vụ 20 — So sánh với không dùng ML
+### Task 20 — Comparing with non-ML alternatives
 
-Chứng minh mục tiêu của một report chỉ cần count theo tháng. Hãy đề xuất SQL aggregate, query permissions, small-group protection, retention và test. Giải thích khi nào tạo predictive features là không cần thiết.
+Show that a report goal needs only monthly counts. Propose SQL aggregation, query permissions, small-group protection, retention, and tests. Explain when building predictive features is unnecessary.
 
-### Gợi ý thang đánh giá câu trả lời
+### Suggested grading rubric
 
-| Tiêu chí | Dấu hiệu đạt |
+| Criterion | Passing indicators |
 |---|---|
-| Mục đích | Có đúng decision, authority và prediction time |
-| Data minimization | Không tạo raw full-table export rồi mới drop |
-| Classification | Direct/quasi/proxy/inferred data được nhận diện |
-| Necessity | Có baseline, ablation và review giá trị tăng thêm |
-| ML methodology | Train/test isolation và point-in-time correctness |
-| Fairness/privacy | Đánh giá theo scope, không đưa protected data ra ngoài |
-| Implementation | Backend/source projection, model DTO và schema allowlist |
-| Lifecycle | Source, offline/online, model, logs, backup có owner/retention |
-| Audit | Metadata đủ kiểm chứng, không raw PII |
-| Evidence | Kết luận nêu rõ VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN |
-| Business utility | Decision vẫn thực hiện được mà không dùng dữ liệu quá mức |
+| Purpose | Exact decision, authority, and prediction time |
+| Data minimization | No raw full-table export followed by later drops |
+| Classification | Direct/quasi/proxy/inferred data identified |
+| Necessity | Baseline, ablation, and incremental-value review |
+| ML methodology | Train/test isolation and point-in-time correctness |
+| Fairness/privacy | Evaluated within scope without exposing protected data |
+| Implementation | Backend/source projection, model DTO, schema allowlist |
+| Lifecycle | Source, offline/online, model, logs, backups have owners/retention |
+| Audit | Verifiable metadata without raw PII |
+| Evidence | Conclusions clearly state VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN |
+| Business utility | Decision remains achievable without over-collecting data |
 
-**Gợi ý tổng quát:** Bắt đầu từ **mục đích và prediction time**, chọn tối thiểu dữ liệu nguồn có quyền, materialize chỉ những feature đã duyệt, đánh giá utility độc lập và kiểm soát tất cả downstream copies. Không được bỏ qua authorization chỉ vì công việc được gọi là “AI experiment”.
+**General hint:** Start from **purpose and prediction time**, select minimum authorized source data, materialize only approved features, evaluate utility independently, and govern all downstream copies. Never bypass authorization merely because work is called an “AI experiment.”
 
-## 36. Checklist nghiệm thu Feature minimization trong Analytics và AI
+## 36. Acceptance checklist for Feature minimization in Analytics and AI
 
-### 36.1. Mục đích, thẩm quyền và trách nhiệm
+### 36.1. Purpose, authority, and accountability
 
-- [ ] Use case có mục đích và quyết định cụ thể được duyệt.
-- [ ] Prediction cutoff và target label được định nghĩa chính xác.
-- [ ] Business/data/model owner và reviewer có trách nhiệm rõ.
-- [ ] Allowed consumers, recipients và provider được xác minh.
-- [ ] Feature approvals ràng buộc purpose, source, model/version và môi trường.
-- [ ] Không dùng approval cũ cho reuse ngoài scope.
-- [ ] Có cơ chế review ngoại lệ, hiệu lực và thời điểm hết hạn.
-- [ ] Không tự chuyển feature phục vụ nhắc lịch sang profiling/marketing.
+- [ ] Use case has an approved specific purpose and decision.
+- [ ] Prediction cutoff and target label are precisely defined.
+- [ ] Business/data/model owners and reviewers have clear accountability.
+- [ ] Allowed consumers, recipients, and providers are verified.
+- [ ] Feature approvals bind purpose, source, model/version, and environment.
+- [ ] Legacy approvals are not reused for out-of-scope purposes.
+- [ ] Exception review, validity period, and expiration exist.
+- [ ] Reminder features are not automatically diverted to profiling/marketing.
 
-### 36.2. Dữ liệu, độ nhạy và necessity
+### 36.2. Data, sensitivity, and necessity
 
-- [ ] Data inventory bao gồm direct IDs, quasi-identifiers, proxies và inferred attributes.
-- [ ] Raw free text, URLs, PII và secret được kiểm soát trước ingestion.
-- [ ] Classification được duy trì qua transform/embedding/aggregate.
-- [ ] Entity join key tách khỏi model input khi không cần làm feature.
-- [ ] Feature được đề nghị có lý do nghiệp vụ cụ thể.
-- [ ] Đã so sánh alternative ít chi tiết hoặc không tạo feature.
-- [ ] Có minimal baseline và incremental utility review.
-- [ ] Không cho feature chỉ vì metric tăng mà bỏ qua purpose.
-- [ ] Không gọi hashed/pseudonymized/embedded data là anonymous vô điều kiện.
-- [ ] Feature set risk được xét cả khi nhiều cột tưởng như vô hại kết hợp.
-- [ ] Analytics aggregate kiểm tra small groups và differencing nếu cần.
-- [ ] DP chỉ được công bố khi có thiết kế bảo đảm và accounting đúng.
+- [ ] Data inventory covers direct IDs, quasi-identifiers, proxies, and inferred attributes.
+- [ ] Raw free text, URLs, PII, and secrets are controlled prior to ingestion.
+- [ ] Classification is maintained across transforms/embeddings/aggregates.
+- [ ] Entity join keys are separated from model inputs when unneeded as features.
+- [ ] Proposed features have specific business justification.
+- [ ] Coarser or no-feature alternatives were compared.
+- [ ] Minimal baseline and incremental utility review exist.
+- [ ] Features are not promoted solely for metric gains while ignoring purpose.
+- [ ] Hashed/pseudonymized/embedded data is not unconditionally called anonymous.
+- [ ] Feature-set risk is evaluated when individually benign columns combine.
+- [ ] Analytics aggregates check small groups and differencing where needed.
+- [ ] DP is claimed only with verified guarantee design and proper accounting.
 
-### 36.3. Đánh giá ML và fairness
+### 36.3. ML evaluation and fairness
 
-- [ ] Các trường hậu nghiệm/target leakage bị loại khỏi model input.
-- [ ] Event time/availability time được kiểm tra tại prediction cutoff.
-- [ ] Preprocessing/selection fit trong training folds, không fit trên test.
-- [ ] Có time/entity/group split phù hợp và holdout cuối độc lập.
-- [ ] Kết quả model được đánh giá utility, calibration, robustness.
-- [ ] Proxy/fairness được review phù hợp decision và risk.
-- [ ] Dữ liệu dùng đánh giá fairness có purpose/quyền/retention riêng.
-- [ ] Không công bố kết quả nhóm nhỏ có thể làm lộ cá nhân.
-- [ ] Model explanation không làm lộ raw feature values ngoài scope.
+- [ ] Post-hoc/target-leakage fields are excluded from model inputs.
+- [ ] Event time/availability time are verified at prediction cutoff.
+- [ ] Preprocessing/selection are fit inside training folds, never on test data.
+- [ ] Appropriate time/entity/group splits and an independent final holdout exist.
+- [ ] Model outputs are evaluated for utility, calibration, and robustness.
+- [ ] Proxies/fairness are reviewed commensurate with decision and risk.
+- [ ] Data used for fairness evaluation has separate purpose/permissions/retention.
+- [ ] Small-group results capable of exposing individuals are not published.
+- [ ] Model explanations do not expose raw out-of-scope feature values.
 
-### 36.4. Pipeline, feature store và serving
+### 36.4. Pipeline, feature store, and serving
 
-- [ ] SQL/data access layer dùng source-side allowlist, không SELECT * ra snapshot thừa.
-- [ ] Feature registry có source, owner, classification, transform và policy version.
-- [ ] Offline/online stores có quyền, TTL, freshness và lineage.
-- [ ] Có train–serve parity tests cho transformation/schema/version.
-- [ ] Feature source bị unknown không tự được materialize.
-- [ ] Model serving dùng explicit approved DTO/schema, reject unknown fields.
-- [ ] Không serialize CustomerDTO chứa email/notes qua model boundary.
-- [ ] Tenant/record authorization được thực thi server-side.
-- [ ] External model/vendor egress có test payload thực tế.
-- [ ] Feature store cache keys không cho truy cập chéo tenant.
-- [ ] Data quality errors không in raw invalid rows vào logs.
-- [ ] CI/CD kiểm tra feature contracts và schema drift.
-- [ ] New SDK/provider/field/pipeline kích hoạt review.
+- [ ] SQL/data access layer uses source-side allowlists, not `SELECT *` to redundant snapshots.
+- [ ] Feature registry includes source, owner, classification, transform, and policy version.
+- [ ] Offline/online stores have permissions, TTL, freshness, and lineage.
+- [ ] Train–serve parity tests cover transformations/schemas/versions.
+- [ ] Features from unknown sources are not materialized automatically.
+- [ ] Model serving uses explicit approved DTOs/schemas, rejecting unknown fields.
+- [ ] CustomerDTO containing emails/notes is not serialized across model boundaries.
+- [ ] Tenant/record authorization is enforced server-side.
+- [ ] External model/vendor egress has tests against actual payloads.
+- [ ] Feature store cache keys prevent cross-tenant access.
+- [ ] Data quality errors do not print raw invalid rows into logs.
+- [ ] CI/CD checks feature contracts and schema drift.
+- [ ] New SDKs/providers/fields/pipelines trigger review.
 
-### 36.5. Vòng đời, giám sát và bằng chứng
+### 36.5. Lifecycle, monitoring, and evidence
 
-- [ ] Training snapshots, notebooks và experiments có inventory/retention.
-- [ ] Model checkpoints, logs và backup có lifecycle riêng.
-- [ ] Monitoring dùng aggregate/safe metadata khi đủ.
-- [ ] Không giữ raw model input vectors trong trace nếu không có purpose.
-- [ ] Source correction/deletion có downstream propagation workflow.
-- [ ] Feature retirement chặn new materializations/consumers.
-- [ ] Offline/online values cũ và artifacts được kiểm tra theo policy.
-- [ ] Có đánh giá model retraining/unlearning khi cần, không hứa tuyệt đối.
-- [ ] Backup restore áp current authorization/deletion decisions.
-- [ ] Provider/vendor copies có contractual evidence và limitations.
-- [ ] UNKNOWN/PARTIAL luôn có owner và kế hoạch khắc phục.
-- [ ] KPI phản ánh thực tế data exposure, utility, fairness và copy coverage.
-- [ ] Kiểm thử end-to-end xác minh boundary, không chỉ notebook feature list.
-- [ ] Dữ liệu test dùng synthetic fixtures khi khả thi, không nhân bản production.
-- [ ] Audit lưu references/versions/decision metadata tối thiểu.
-- [ ] QA chuyên môn, luật và điều kiện hợp đồng cụ thể được xử lý ở vòng review riêng.
+- [ ] Training snapshots, notebooks, and experiments have inventory/retention.
+- [ ] Model checkpoints, logs, and backups have separate lifecycles.
+- [ ] Monitoring uses aggregate/safe metadata when sufficient.
+- [ ] Raw model input vectors are not retained in traces without purpose.
+- [ ] Source corrections/deletions have a downstream propagation workflow.
+- [ ] Feature retirement blocks new materializations/consumers.
+- [ ] Old offline/online values and artifacts are handled per policy.
+- [ ] Model retraining/unlearning is evaluated when needed without absolute promises.
+- [ ] Backup restores apply current authorization/deletion decisions.
+- [ ] Provider/vendor copies have contractual evidence and documented limitations.
+- [ ] UNKNOWN/PARTIAL items always have owners and remediation plans.
+- [ ] KPIs reflect actual data exposure, utility, fairness, and copy coverage.
+- [ ] End-to-end tests verify boundaries, not just notebook feature lists.
+- [ ] Test data uses synthetic fixtures where feasible instead of cloning production.
+- [ ] Audits store minimal decision references/versions/metadata.
+- [ ] Specialized QA, legal, and concrete contract terms are handled in dedicated reviews.
 
-**Ghi nhớ:** *Feature minimization* là nguyên tắc **chỉ tạo, lưu, truyền và dùng những đặc trưng thật sự cần cho mục đích Analytics/AI được phê duyệt**, đồng thời bảo vệ dữ liệu nguồn và các bản sao dẫn xuất suốt vòng đời. Nó rộng hơn feature selection bằng metric: cần xem **direct identifiers, quasi-identifiers, proxy/inferred attributes, re-identification, bias/fairness, point-in-time leakage, training/serving schemas, feature-store permissions, logging, retention và xóa**. Cách làm hiệu quả là **bắt đầu bằng minimal baseline, truy xuất bằng source-side allowlist, đo incremental utility và rủi ro, chỉ promote feature đúng scope**, rồi duy trì lineage và per-copy evidence. Một mô hình dùng ba features không chứng minh dữ liệu đã được tối thiểu hóa nếu training snapshots, embeddings, logs hoặc vendor vẫn giữ hàng trăm trường raw.
+**Remember:** *Feature minimization* is the principle of **creating, storing, transmitting, and using only the features truly needed for an approved Analytics/AI purpose**, while protecting source data and derived copies across their lifecycle. It goes beyond metric-based feature selection: it demands examining **direct identifiers, quasi-identifiers, proxy/inferred attributes, re-identification, bias/fairness, point-in-time leakage, training/serving schemas, feature-store permissions, logging, retention, and deletion**. An effective approach **starts with a minimal baseline, queries via source-side allowlists, measures incremental utility and risk, promotes only in-scope features**, and maintains lineage and per-copy evidence. A model using three features does not prove data was minimized if training snapshots, embeddings, logs, or vendors still retain hundreds of raw fields.

@@ -1,77 +1,77 @@
-# Heap dump: khi bộ nhớ dùng để xác minh mật khẩu trở thành dữ liệu nhạy cảm
+# Heap Dumps: When Memory Used to Verify Passwords Becomes Sensitive Data
 
-**Heap dump** là bản chụp hoặc bản xuất dữ liệu của vùng **heap** mà một runtime dùng để quản lý các đối tượng, ví dụ chuỗi ký tự, mảng byte, cấu trúc dữ liệu, trạng thái request và một phần đối tượng của thư viện mật mã. Nó thường được tạo để điều tra lỗi thiếu bộ nhớ, memory leak hoặc sự cố hiệu năng. Nhưng nếu tiến trình đang xử lý đăng ký, đăng nhập, đổi mật khẩu hay reset tài khoản, heap dump có thể vô tình chứa **mật khẩu plaintext vừa được nhập, token reset, session token, TOTP secret, pepper hoặc những bản sao dữ liệu nhạy cảm khác**.
+A **heap dump** is a snapshot or export of the **heap** memory region that a runtime uses to manage objects—such as strings, byte arrays, data structures, request state, and parts of cryptographic library objects. It is typically generated to investigate out-of-memory errors, memory leaks, or performance incidents. However, if a process is handling registration, login, password change, or account recovery, a heap dump can inadvertently capture **newly entered plaintext passwords, reset tokens, session tokens, TOTP secrets, peppers, or other sensitive copies**.
 
-Vấn đề này khác với chuyện database lưu password hash. Ứng dụng vẫn phải nhận mật khẩu gốc **tạm thời trong bộ nhớ** để kiểm tra hoặc tạo hash. Dù database lưu Argon2id, bcrypt, scrypt hay PBKDF2 với **salt riêng và work factor đủ mạnh**, điều đó **không mã hóa ngược lại những byte plaintext đã tồn tại trong RAM** và không bảo đảm một file dump thu thập đúng lúc sẽ không chứa chúng.
+This problem differs from how the database stores password hashes. Applications still must accept the original password **temporarily in memory** to verify or compute a hash. Even if the database stores Argon2id, bcrypt, scrypt, or PBKDF2 with a **unique salt and strong work factor**, that **does not retroactively encrypt plaintext bytes sitting in RAM** and does not guarantee a dump taken at the right instant excludes them.
 
-Bài thuộc chương **Secret và bộ nhớ** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu chung của module là hiểu password hashing một chiều và xác minh an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ đăng nhập. Chủ đề **Heap dump** bổ sung một lớp bảo vệ khác: **giảm khả năng secret lọt vào bản chụp bộ nhớ, hạn chế người có thể tạo/đọc dump, quản lý dump như dữ liệu mật và ứng phó nếu dump bị lộ**.
+This lesson belongs to the **Secrets and Memory** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The overall module goals are understanding one-way password hashing and secure verification against offline guessing; distinguishing password hashing from general-purpose encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning costs, upgrading hashes, and protecting logins. The **Heap dump** topic adds another defensive layer: **reducing the likelihood secrets enter memory snapshots, restricting who can trigger/read dumps, managing dumps as confidential data, and responding if a dump leaks**.
 
-**Nguyên tắc trọng tâm:** heap dump không phải file debug vô hại. Nó là **bản sao tiềm năng của dữ liệu đang hoạt động trong tiến trình**, và có thể nhạy cảm hơn nhiều so với một bộ log đã được che thông tin.
+**Core principle:** a heap dump is not a harmless debug file. It is a **potential copy of active process data**, and can be far more sensitive than redacted logs.
 
-## 1. Heap là gì và heap dump thực sự ghi lại điều gì?
+## 1. What is the heap and what does a heap dump actually record?
 
-Một chương trình thường có nhiều vùng lưu trữ và cấu trúc quản lý bộ nhớ:
+A program typically involves multiple storage regions and memory-management structures:
 
-- **Heap:** vùng cấp phát động chứa object, mảng, string, buffer hoặc cấu trúc tương tự, tùy ngôn ngữ/runtime.
-- **Stack:** vùng phục vụ lời gọi hàm và biến cục bộ theo cơ chế runtime; đôi khi biến cục bộ chỉ là tham chiếu tới object trong heap.
-- **Vùng nhớ native hoặc ngoài heap:** thư viện native, vùng ánh xạ, direct buffer, bộ nhớ do thư viện mật mã tự cấp phát.
-- **Thanh ghi và trạng thái hệ điều hành:** có thể xuất hiện trong một bản chụp tiến trình ở cấp thấp, nhưng không nhất thiết trong heap dump cấp runtime.
+- **Heap:** dynamically allocated region holding objects, arrays, strings, buffers, or similar structures depending on language/runtime.
+- **Stack:** region serving function calls and local variables per runtime rules; sometimes locals are just references to heap objects.
+- **Native or off-heap memory:** native libraries, mapped regions, direct buffers, memory self-allocated by cryptographic libraries.
+- **Registers and OS state:** may appear in low-level process snapshots, though not necessarily in runtime-level heap dumps.
 
-**Heap dump** không phải lúc nào cũng ghi mọi byte RAM của một tiến trình. Định dạng và phạm vi phụ thuộc môi trường: Java HPROF heap dump thường lưu object và quan hệ tham chiếu; V8 heap snapshot mô tả object graph và có thể chứa giá trị chuỗi; một **core dump** ở cấp hệ điều hành có phạm vi khác và có thể chứa các vùng bộ nhớ không nằm trong heap quản lý.
+A **heap dump** does not always capture every byte of RAM in a process. Format and scope depend on the environment: a Java HPROF heap dump generally records objects and reference graphs; a V8 heap snapshot describes the object graph and can hold string values; an OS-level **core dump** has a different scope and may include memory outside the managed heap.
 
-| Loại dữ liệu chẩn đoán | Mục tiêu thông thường | Có thể chứa plaintext secret? | Điểm cần nhớ |
+| Diagnostic data type | Typical purpose | Can contain plaintext secrets? | Key point to remember |
 |---|---|---|---|
-| **Heap dump / heap snapshot** | Xem object, tham chiếu, retained size, memory leak | **Có thể** | Cần xử lý như dữ liệu nhạy cảm vì object chứa secret |
-| **Core dump / crash dump** | Điều tra trạng thái tiến trình khi lỗi | **Có thể**, kể cả vùng nhớ ngoài managed heap | Phạm vi phụ thuộc OS/cấu hình và định dạng |
-| **Thread dump / stack trace** | Kiểm tra luồng, stack frame, deadlock | Có thể lộ metadata hoặc giá trị nếu công cụ ghi tham số; thường khác heap dump | Không coi mọi thread dump là bản sao toàn heap |
-| **Allocation profile** | Thống kê vị trí/số lượng cấp phát | **Phụ thuộc công cụ**, thường không cần nội dung object | Không đánh đồng profile tổng hợp với full dump |
-| **Go heap pprof profile thông thường** | Tổng hợp thông tin allocation/in-use objects theo stack | Thông thường **không** chứa toàn bộ byte object | Vẫn cần bảo vệ endpoint chẩn đoán và metadata |
-| **Python `tracemalloc` snapshot** | Theo dõi vị trí và lượng bộ nhớ cấp phát | Thông thường **không** là bản dump plaintext của mọi object | Các công cụ khác có thể chụp nội dung memory sâu hơn |
-| **Application log/tracing** | Quan sát hành vi và lỗi | Có thể, nếu code ghi bí mật | Che log không đồng nghĩa dump cũng sạch |
+| **Heap dump / heap snapshot** | Inspect objects, references, retained size, memory leaks | **Possibly** | Must be treated as sensitive data because objects hold secrets |
+| **Core dump / crash dump** | Investigate process state on failure | **Possibly**, including memory outside managed heap | Scope depends on OS/config and format |
+| **Thread dump / stack trace** | Inspect threads, stack frames, deadlocks | May expose metadata or values if tooling logs parameters; usually differs from heap dump | Do not treat every thread dump as a full heap copy |
+| **Allocation profile** | Aggregate allocation sites/counts | **Tool-dependent**, usually omits object contents | Do not equate aggregated profiles with full dumps |
+| **Standard Go pprof heap profile** | Aggregate allocation/in-use object statistics by stack | Normally **does not** hold raw object bytes | Still protect diagnostic endpoints and metadata |
+| **Python `tracemalloc` snapshot** | Track allocation locations and sizes | Normally **is not** a plaintext dump of every object | Other tools can capture memory contents more deeply |
+| **Application log/tracing** | Observe behavior and errors | Possibly, if code writes secrets | Redacting logs does not mean dumps are clean |
 
-Vì thế không nên kết luận “chúng tôi chỉ xuất profile” hoặc “công cụ này gọi là snapshot” mà chưa xem **nó thực sự thu thập những trường gì**. Ngược lại, không nên tuyên bố mọi loại memory profile đều chứa mật khẩu plaintext như full heap dump.
+Therefore, never conclude “we only export profiles” or “this tool just calls it a snapshot” without inspecting **which fields it actually collects**. Conversely, do not claim every memory profile contains plaintext passwords like a full heap dump.
 
-## 2. Secret nào có thể xuất hiện trong heap?
+## 2. Which secrets can appear in the heap?
 
-Trong một dịch vụ xử lý xác thực, những giá trị nhạy cảm có thể xuất hiện trong heap ở nhiều thời điểm:
+In an authentication service, sensitive values can exist on the heap at many moments:
 
-| Loại dữ liệu | Nguồn xuất hiện | Hậu quả khi lộ |
+| Data type | Origin | Consequence if exposed |
 |---|---|---|
-| **Mật khẩu plaintext** | Body request, input DTO, string, buffer trước/sau mã hóa UTF-8 | Có thể dùng để thử đăng nhập hoặc ở dịch vụ khác nếu bị tái sử dụng |
-| **Password hash, salt, cost** | Bản ghi credential được tải từ DB, đối tượng verifier | Có thể hỗ trợ dò đoán ngoại tuyến nếu hash bị lấy |
-| **Pepper hoặc khóa HMAC phục vụ password hashing** | Cấu hình, secret manager, cache, thư viện mật mã | Nếu lộ cùng hash, có thể giảm hiệu quả lớp bảo vệ tách biệt |
-| **Reset/recovery token** | Link, request body, cấu trúc challenge | Có thể dùng để đặt lại mật khẩu nếu token còn hiệu lực |
-| **Session cookie, access/refresh token** | Header, middleware, auth context, cache | Có thể cho truy cập mà không cần nhập lại password/MFA |
-| **TOTP shared secret hoặc recovery code** | Enrollment, verification, secret cache | Có thể giúp vượt lớp xác thực thứ hai |
-| **API key/DB credentials** | Environment/config object, client SDK | Có thể mở rộng phạm vi xâm nhập sang hạ tầng khác |
-| **Dữ liệu người dùng trong request** | Form, JSON, object model, queue | Nguy cơ rò rỉ thông tin cá nhân và nghiệp vụ |
+| **Plaintext password** | Request body, input DTO, string, pre/post UTF-8 encoding buffer | Can be used to try logging in, or on other services if reused |
+| **Password hash, salt, cost** | Credential record loaded from DB, verifier object | Can aid offline guessing if hashes are stolen |
+| **Pepper or password-hashing HMAC key** | Config, secret manager, cache, crypto library | If leaked alongside hashes, weakens the separate defense layer |
+| **Reset/recovery token** | Link, request body, challenge structure | Can be used to reset passwords while valid |
+| **Session cookie, access/refresh token** | Headers, middleware, auth context, cache | Can grant access without re-entering password/MFA |
+| **TOTP shared secret or recovery code** | Enrollment, verification, secret cache | Can help bypass the second factor |
+| **API keys/DB credentials** | Environment/config objects, client SDKs | Can widen compromise to other infrastructure |
+| **User request data** | Forms, JSON, object models, queues | Risk of personal and business data leakage |
 
-Một dump có thể chứa **nhiều bản sao của cùng secret**. Ví dụ mật khẩu nhập ở form đi qua raw request body, parser JSON, DTO, validator, hàm encode, adapter thư viện KDF và một object exception. Giải phóng một biến không chứng minh mọi bản sao đã biến mất.
+A single dump can hold **multiple copies of the same secret**. For example, a form password passes through the raw request body, JSON parser, DTO, validator, encoding helper, KDF library adapter, and an exception object. Freeing one variable does not prove every copy disappeared.
 
-### Dòng đi của một mật khẩu trong tiến trình
+### Path of a password inside a process
 
 ~~~mermaid
 flowchart TD
-    A["HTTPS request có mật khẩu"] --> B["TLS termination / framework nhận dữ liệu"]
-    B --> C["Body buffer và parser"]
-    C --> D["Object request / DTO / validator"]
-    D --> E["Chính sách encoding và Unicode"]
+    A["HTTPS request with password"] --> B["TLS termination / framework receives data"]
+    B --> C["Body buffer and parser"]
+    C --> D["Request object / DTO / validator"]
+    D --> E["Encoding and Unicode policy"]
     E --> F["Password KDF verify/hash"]
-    F --> G["Chỉ lưu hash có salt/cost trong DB"]
-    C -. "Có thể còn bản sao" .-> H["Heap dump / memory snapshot"]
-    D -. "Có thể còn tham chiếu" .-> H
-    E -. "Có thể còn byte array" .-> H
-    F -. "Phụ thuộc thư viện/native buffer" .-> H
-    H --> I["File debug cần được bảo vệ như dữ liệu nhạy cảm"]
+    F --> G["Store only salted/costed hash in DB"]
+    C -. "Copies may remain" .-> H["Heap dump / memory snapshot"]
+    D -. "References may remain" .-> H
+    E -. "Byte arrays may remain" .-> H
+    F -. "Depends on library/native buffers" .-> H
+    H --> I["Debug file must be protected like sensitive data"]
 ~~~
 
-Sơ đồ mô tả **nguy cơ**, không khẳng định mọi dump chắc chắn chứa mọi bí mật. Sự hiện diện phụ thuộc **thời điểm**, object còn tồn tại hay đã được GC thu gom, cách runtime biểu diễn dữ liệu và mức độ chi tiết của công cụ.
+The diagram depicts **risk**, not a claim that every dump definitely contains every secret. Presence depends on **timing**, whether objects remain live or were collected by GC, how the runtime lays out data, and tool granularity.
 
-## 3. Hai mô hình tấn công cần phân biệt
+## 3. Two attack models to distinguish
 
-### 3.1. Lộ database password hash
+### 3.1. Database password-hash compromise
 
-Giả sử đối thủ lấy được bảng:
+Suppose an adversary obtains this table:
 
 ~~~text
 account_id | algorithm | params | salt | password_hash
@@ -79,91 +79,91 @@ u-101      | Argon2id  | m,t,p  | S1   | H1
 u-102      | bcrypt    | cost   | S2   | H2
 ~~~
 
-Để tìm mật khẩu, họ thường phải thử từng ứng viên qua password KDF tương ứng. **Salt ngẫu nhiên riêng** giảm khả năng dùng lại phép tính giữa tài khoản; **work factor và memory hardness** tăng chi phí thử ngoại tuyến.
+To recover passwords, they generally must test candidates through the respective password KDF. **Unique random salts** curb cross-account precomputation; **work factors and memory hardness** raise offline trial cost.
 
-### 3.2. Lộ heap dump đúng lúc xử lý mật khẩu
+### 3.2. Heap dump compromise during password processing
 
-Giả sử một dump vô tình lưu:
+Suppose a dump inadvertently captures:
 
 ~~~text
-request.password: "<ví dụ mật khẩu minh họa>"
+request.password: "<illustrative password example>"
 user.passwordHash: "$argon2id$..."
-session.refreshToken: "<giá trị đã che>"
-runtimeConfig.pepper: "<giá trị đã che>"
+session.refreshToken: "<redacted value>"
+runtimeConfig.pepper: "<redacted value>"
 ~~~
 
-Nếu plaintext thực sự hiện diện trong dump, đối thủ **không cần bẻ password hash để lấy plaintext đó**. Nếu refresh token còn sống, họ có thể tìm cách sử dụng quyền phiên theo thiết kế hệ thống. Nếu pepper nằm trong cùng phạm vi lộ, lớp bảo vệ tách biệt khỏi database có thể bị suy giảm.
+If plaintext is actually present in the dump, the adversary **does not need to crack the password hash to get that plaintext**. If the refresh token is still active, they can attempt to exercise session privileges per system design. If the pepper sits in the same leak scope, the defense layer isolated from the database is degraded.
 
-**Không được đồng nhất hai trường hợp:** KDF vẫn có giá trị lớn khi chỉ hash bị lộ. Nhưng nó không thay thế kiểm soát **bộ nhớ tiến trình và artifact chẩn đoán**.
+**Never conflate these two scenarios:** the KDF remains highly valuable when only hashes leak. Yet it does not replace controls over **process memory and diagnostic artifacts**.
 
-### 3.3. Heap dump không phải lỗi duy nhất có thể lộ secret trong RAM
+### 3.3. Heap dumps are not the only way RAM secrets leak
 
-Cùng mô hình dữ liệu này còn liên quan tới core dump, swap, hibernation, memory introspection của runtime, debugging console, crash report, cấu hình chụp trace quá chi tiết và dump được gửi tới hệ thống hỗ trợ. Bài tập trung vào heap dump, nhưng chính sách bảo vệ phải xem xét **mọi đường trích xuất bộ nhớ có thể chứa secret**, không chỉ đuôi file `.hprof`.
+The same data model applies to core dumps, swap, hibernation, runtime memory introspection, debugging consoles, crash reports, overly verbose trace capture, and dumps sent to support systems. This lesson focuses on heap dumps, yet protection policies must address **every memory-extraction path that can contain secrets**, not just `.hprof` files.
 
-## 4. Heap dump được tạo ra bằng những con đường nào?
+## 4. By what paths are heap dumps created?
 
-Heap dump có thể xuất hiện do thao tác chủ động hoặc một hành vi tự động:
+Heap dumps can arise from manual actions or automatic behaviors:
 
-1. **Điều tra memory leak:** kỹ sư tạo snapshot để tìm object giữ bộ nhớ quá lâu.
-2. **Sự kiện out-of-memory:** runtime được bật tùy chọn tự xuất dump khi hết heap.
-3. **Profiler/inspector:** công cụ chẩn đoán lấy heap snapshot, đôi khi từ xa.
-4. **Crash collection:** hệ thống giám sát hoặc agent tự lấy artifact theo cấu hình.
-5. **Container/VM troubleshooting:** operator lấy dữ liệu chẩn đoán từ workload để chuyển cho đội khác.
-6. **CI/staging debug:** dump từ môi trường thử nghiệm có thể chứa **dữ liệu production bị sao chép sang**.
-7. **Endpoint quản trị:** một API nội bộ cho phép xuất snapshot nếu không được bảo vệ và kiểm toán.
+1. **Memory leak investigation:** engineers take snapshots to find objects retaining memory too long.
+2. **Out-of-memory events:** the runtime is configured to auto-dump when heap is exhausted.
+3. **Profilers/inspectors:** diagnostic tools grab heap snapshots, sometimes remotely.
+4. **Crash collection:** monitoring systems or agents automatically capture artifacts per config.
+5. **Container/VM troubleshooting:** operators pull diagnostics from workloads to hand off to other teams.
+6. **CI/staging debugging:** dumps from test environments may contain **copied production data**.
+7. **Admin endpoints:** an internal API allows exporting snapshots without strong protection and auditing.
 
-**Không nên mặc định rằng chỉ có admin hệ điều hành mới tạo được dump.** Tùy runtime, quyền attach/debug, quyền trong container, cổng inspector, endpoint diagnostics hoặc tài khoản dịch vụ có thể mở khả năng này. Phải xác minh **ai có quyền kích hoạt dump**, không chỉ ai có quyền đọc file sau khi tạo.
+**Do not assume only OS administrators can create dumps.** Depending on the runtime, attach/debug permissions, container privileges, inspector ports, diagnostic endpoints, or service accounts can unlock this capability. Verify **who can trigger dumps**, not just who can read files afterward.
 
-### Phân loại đường tạo dump theo mức rủi ro
+### Categorizing dump-creation paths by risk
 
-| Đường tạo | Rủi ro chính | Biện pháp quản trị |
+| Creation path | Primary risk | Governance control |
 |---|---|---|
-| Tự động khi OutOfMemory | Tạo dump đúng thời điểm có nhiều request/secret trong memory | Tắt mặc định ở production nếu không cần; khi bật phải có đường lưu và bảo vệ được phê duyệt |
-| Chẩn đoán thủ công trên production | Operator có thể truy cập secret ngoài phạm vi công việc | Phê duyệt, quyền tối thiểu, ghi audit, giới hạn phạm vi và thời hạn |
-| Cổng profiler/inspector mở mạng | Bên không có quyền có thể truy cập trạng thái runtime | Không công khai cổng; phân tách mạng, xác thực/quyền và chính sách không mở production tùy tiện |
-| Tự động upload crash artifact | Dump có thể ra ngoài miền tin cậy đến nhà cung cấp | Kiểm soát loại artifact, encryption, retention, hợp đồng và quyền đọc |
-| Copy dump vào ticket/chat | Dữ liệu nhạy cảm lan sang nơi không được quản lý | Chặn/đào tạo, kênh truyền bảo mật, DLP và quy trình thay thế |
-| Dump lưu trên shared volume | Người dùng/workload khác đọc được file | Tách volume, quyền file, encryption và xóa theo TTL |
+| Automatic on OutOfMemory | Creates dumps right when many requests/secrets sit in memory | Disable by default in production unless needed; if enabled, enforce approved paths and protections |
+| Manual production diagnostics | Operators can access secrets outside their job scope | Approval, least privilege, audit logging, bounded scope and duration |
+| Network-exposed profiler/inspector ports | Unauthorized parties can inspect runtime state | Never expose ports publicly; network segmentation, auth/authz, and strict production disablement policy |
+| Automatic crash-artifact upload | Dumps can leave the trust boundary to vendors | Control artifact types, encryption, retention, contracts, and read permissions |
+| Copying dumps into tickets/chat | Sensitive data spreads to unmanaged places | Block/train, secure transfer channels, DLP, and safer diagnostic alternatives |
+| Dumps written to shared volumes | Other users/workloads can read files | Isolate volumes, file permissions, encryption, and TTL-based deletion |
 
-**Quan trọng:** chỉ đổi tên file thành `debug.bin` hoặc nén file không làm nội dung ít nhạy cảm hơn.
+**Important:** simply renaming a file to `debug.bin` or compressing it does not make its contents less sensitive.
 
-## 5. Runtime khác nhau, khả năng lộ khác nhau
+## 5. Different runtimes, different exposure profiles
 
 ### 5.1. Java/JVM
 
-Với nhiều triển khai JVM, heap dump định dạng HPROF chứa object, mảng và chuỗi còn được ghi nhận. Một `String` mật khẩu ở object request, một `char[]` chưa xóa hoặc đối tượng cấu hình giữ secret có thể xuất hiện nếu nằm trong snapshot. Tên trường/metadata có thể khiến việc xác định nơi lưu bí mật trở nên dễ hơn.
+In many JVM implementations, HPROF heap dumps include live/retained objects, arrays, and strings. A password `String` in a request object, an uncleared `char[]`, or a config object holding secrets can appear if captured in the snapshot. Field names and metadata can make locating where secrets sit easier.
 
-JVM HotSpot có tùy chọn **tạo heap dump khi OutOfMemoryError** nếu được bật. Chính sách production cần kiểm tra các tùy chọn dump, quyền attach và đường lưu. Không nên bật một tùy chọn tự tạo file lớn chứa secret tại thư mục chia sẻ chỉ vì nó giúp debug dễ hơn.
+HotSpot JVMs offer an option to **generate a heap dump on `OutOfMemoryError`** if enabled. Production policies must audit dump flags, attach permissions, and output paths. Never enable an option that automatically writes massive secret-bearing files into shared directories merely for debugging convenience.
 
-**Lưu ý:** xóa một `char[]` được ứng dụng sở hữu có thể giảm thời gian còn plaintext trong buffer ấy, nhưng không chứng minh parser, `String`, JNI hoặc thư viện không tạo bản sao khác.
+**Note:** clearing an application-owned `char[]` can shrink how long plaintext stays in that array, yet does not prove parsers, `String`s, JNI, or libraries made no other copies.
 
 ### 5.2. Node.js/V8
 
-Heap snapshot V8 có thể mô tả object graph, string và dữ liệu JavaScript còn được giữ tham chiếu. Một request body chứa `password`, object middleware, biến module chứa API key, hoặc string được giữ bởi closure có thể trở thành dữ liệu nhạy cảm trong snapshot.
+V8 heap snapshots describe object graphs, strings, and JavaScript data still referenced. A request body holding `password`, middleware objects, module variables holding API keys, or strings captured by closures can turn into sensitive data inside the snapshot.
 
-Trong Node.js, `Buffer` có thể chứa byte nhạy cảm; việc nó được thể hiện đầy đủ trong **V8 heap snapshot** hay không phụ thuộc cách cấp phát và phạm vi snapshot, vì có các vùng **external/native memory**. Một snapshot V8 **không nhất thiết chứa mọi byte trong Buffer ngoài heap**, nhưng **không được suy ra từ đó rằng các Buffer bí mật luôn an toàn**: object tham chiếu, chuỗi gốc, file core dump hoặc công cụ memory khác vẫn có thể làm lộ dữ liệu.
+In Node.js, `Buffer` can hold sensitive bytes; whether those bytes appear completely in a **V8 heap snapshot** depends on allocation mechanism and snapshot scope, given **external/native memory** regions. A V8 snapshot **does not necessarily include every byte of off-heap `Buffer`s**, yet **never conclude secret `Buffer`s are always safe**: referencing objects, source strings, core dumps, or other memory tools can still expose the data.
 
-Một ứng dụng dùng `JSON.stringify(request)` để ghi log có thể lộ mật khẩu mà không cần dump; việc chỉ che log cũng không khiến object trong heap biến mất.
+Using `JSON.stringify(request)` to log can expose passwords without any dump; merely redacting logs likewise does not remove objects from the heap.
 
 ### 5.3. Python
 
-Python thường giữ mật khẩu dạng `str` và `bytes` immutable. Runtime/garbage collector không cung cấp bảo đảm rằng mọi bản sao đã được ghi đè ngay khi object hết tham chiếu. **`tracemalloc` snapshot** phục vụ theo dõi allocation không phải full memory dump của tất cả object values; cần phân biệt nó với debugger hoặc công cụ đọc bộ nhớ sâu hơn.
+Python commonly stores passwords in immutable `str` and `bytes`. The runtime/garbage collector provides no guarantee that all copies are overwritten immediately once objects become unreferenced. **`tracemalloc` snapshots** track allocations and are not full memory dumps of all object values; distinguish them from debuggers or deeper memory-reading tools.
 
-### 5.4. Go và thư viện native
+### 5.4. Go and native libraries
 
-Trong Go, string immutable và các byte slice có thể tồn tại trong heap tùy escape analysis và hành vi runtime. **Go heap profile pprof thông thường** tập trung vào thống kê cấp phát và stack, không phải bản xuất toàn bộ giá trị object. Nhưng một core dump, debugger hoặc snapshot khác vẫn có thể chứa dữ liệu tiến trình.
+In Go, immutable strings and byte slices can reside on the heap depending on escape analysis and runtime behavior. **Standard Go `pprof` heap profiles** focus on allocation statistics and stacks, not full exports of object values. Still, a core dump, debugger, or other snapshot can capture process data.
 
-Các thư viện password KDF có thể dùng bộ nhớ native, vùng cấp phát lớn và các cơ chế dọn dữ liệu khác nhau. Không nên suy từ việc “object Java/Go đã bị GC” rằng native memory cũng đã được xóa, hoặc suy ngược lại.
+Password KDF libraries may use native memory, large allocations, and varied cleanup behaviors. Do not infer from “the Java/Go object was GC'd” that native memory was erased, or vice versa.
 
-### 5.5. Trình duyệt/mobile
+### 5.5. Browsers/mobile
 
-Password input, DOM/JS strings, autofill và các trạng thái ứng dụng có thể ở bộ nhớ phía client. Heap snapshot trong DevTools chỉ nên dùng trên **dữ liệu test** khi có thể. Nếu người dùng hoặc extension độc hại có quyền đọc nội dung trang, việc lưu mật khẩu trong state lâu, analytics hoặc browser storage tăng bề mặt rò rỉ.
+Password inputs, DOM/JS strings, autofill, and app state can reside in client memory. DevTools heap snapshots should be taken on **test data** whenever possible. If users or malicious extensions can read page contents, keeping passwords in long-lived state, analytics, or browser storage expands the leak surface.
 
-Trong ứng dụng web, JavaScript bị chèn qua **XSS** có thể đọc dữ liệu mà trang được phép truy cập, bao gồm input mật khẩu nếu code/DOM không được bảo vệ; password hashing tại server **không** giải quyết XSS trên client.
+In web apps, JavaScript injected via **XSS** can read data accessible to the page, including password inputs if code/DOM are unprotected; server-side password hashing **does not** solve client-side XSS.
 
-## 6. Vì sao xóa biến hoặc chờ Garbage Collector không đủ?
+## 6. Why deleting variables or waiting for the Garbage Collector is insufficient
 
-Đoạn code giả định:
+Hypothetical snippet:
 
 ~~~text
 password = receivePassword()
@@ -171,61 +171,61 @@ hash = passwordHasher.hash(password)
 password = null
 ~~~
 
-Việc đặt biến bằng `null` thường chỉ **bỏ một tham chiếu**. Nó không phải lệnh bắt runtime ghi số 0 lên tất cả byte chứa secret. Có thể còn:
+Setting a variable to `null` normally only **drops a single reference**. It is not a command forcing the runtime to write zeros across every byte holding the secret. What may remain includes:
 
-- Bản sao từ HTTP parser hoặc string decoder.
-- Object DTO, validation result, closure hoặc exception được giữ tham chiếu.
-- String immutable không hỗ trợ xóa tại chỗ.
-- Byte buffer tạm do API encode tạo ra.
-- Native allocation của thư viện.
-- Vùng nhớ đã được giải phóng logic nhưng chưa được ghi đè vật lý.
-- Cấu trúc cache hoặc async queue giữ request quá thời gian cần thiết.
+- Copies from HTTP parsers or string decoders.
+- DTOs, validation results, closures, or exception objects holding references.
+- Immutable strings lacking in-place erasure support.
+- Temporary byte buffers produced by encoding APIs.
+- Native allocations inside libraries.
+- Memory logically freed but not physically overwritten.
+- Caches or async queues holding requests longer than needed.
 
-Ngay cả khi đã **GC**, việc các byte cũ bị xóa khỏi mọi vùng nhớ **không phải bảo đảm chung**. Tùy thuật toán GC, thời điểm thu gom và cách sao chép/di chuyển object, có thể còn vùng nhớ chưa bị ghi đè. Đồng thời, dump phản ánh một **thời điểm**: secret có thể nằm trong buffer khi snapshot được tạo, dù sau đó code sẽ xóa nó.
+Even after **GC**, old bytes being erased across all memory regions **is not a general guarantee**. Depending on the GC algorithm, collection timing, and object copying/compaction, memory regions may remain unoverwritten. Moreover, dumps reflect a **point in time**: the secret can sit in a buffer at snapshot time even if code clears it afterward.
 
-### “Memory-hard” không có nghĩa “tự xóa bộ nhớ”
+### “Memory-hard” does not mean “self-erasing memory”
 
-Argon2id và scrypt sử dụng tài nguyên bộ nhớ để tăng chi phí tấn công ngoại tuyến. **Memory-hardness không phải cơ chế bảo mật chống heap dump**. Dù thư viện có xóa các vùng làm việc sau phép tính, ứng dụng vẫn phải xem xét input plaintext, bản sao trước KDF, token, pepper và metadata còn ở runtime.
+Argon2id and scrypt use memory resources to raise offline attack costs. **Memory-hardness is not a security mechanism against heap dumps.** Even if a library clears its working areas after computation, the application still must account for plaintext inputs, pre-KDF copies, tokens, peppers, and metadata in the runtime.
 
-Ngược lại, **không nên giảm memory cost của Argon2id để dump nhỏ hơn**. Cần bảo vệ quy trình dump và giới hạn tài nguyên KDF, chứ không làm yếu password hashing.
+Conversely, **never reduce Argon2id memory cost just to make dumps smaller**. Protect dump workflows and bound KDF resources rather than weakening password hashing.
 
-## 7. Nguyên tắc giảm thời gian và phạm vi tồn tại của secret
+## 7. Principles for reducing secret lifetime and exposure scope
 
-Không thể xử lý mật khẩu mà **không có bất kỳ biểu diễn nào của nó trong bộ nhớ**. Mục tiêu thực tế là **giảm số bản sao, thời gian sống, số thành phần có quyền thấy secret và số artifact có thể trích xuất**.
+You cannot process a password **without any representation of it in memory**. The practical goal is **minimizing copy count, lifetime, components permitted to see the secret, and extractable artifacts**.
 
-### 7.1. Chỉ đưa secret tới nơi cần sử dụng
+### 7.1. Deliver secrets only where needed
 
-- Tách API xác thực khỏi các service nghiệp vụ không cần nhìn thấy plaintext.
-- Không truyền password vào event bus, queue, cache phân tán hoặc hệ thống analytics.
-- Không đưa password vào URL/query string; dùng kênh truyền phù hợp qua HTTPS.
-- Không lưu cả request object trong cache của middleware hoặc telemetry.
-- Nếu một request có cả mật khẩu và metadata, chỉ truyền **giá trị cần thiết** vào hàm password KDF; không truyền nguyên `request` vào nơi sẽ ghi debug.
+- Isolate authentication APIs from business services that do not need to see plaintext.
+- Never pass passwords into event buses, queues, distributed caches, or analytics systems.
+- Never put passwords into URLs/query strings; use appropriate transport channels over HTTPS.
+- Never store full request objects in middleware caches or telemetry.
+- When a request contains both password and metadata, pass only the **required value** into the password KDF function; never pass the whole `request` where debug output might be logged.
 
-### 7.2. Giảm lifetime
+### 7.2. Minimize lifetime
 
-- Nhận mật khẩu, kiểm tra điều kiện rẻ và thực hiện hash/verify trong phạm vi xử lý rõ.
-- Hạn chế giữ secret qua async boundary khi không cần, không đưa nó vào closure/scheduled job tồn tại lâu.
-- Không lưu plaintext password để “hash về sau” nếu queue đang quá tải; dùng admission control và từ chối an toàn.
-- Sau hash/verify, giải phóng tham chiếu và xóa **buffer mutable mà ứng dụng sở hữu** khi API cho phép.
-- Thiết kế giới hạn đồng thời cho KDF để tránh tạo quá nhiều request object còn giữ secret trong queue.
+- Accept the password, run cheap checks, and compute hash/verify within a tight processing scope.
+- Avoid holding secrets across async boundaries unnecessarily; never stash them in long-lived closures or scheduled jobs.
+- Never save plaintext passwords to “hash later” when queues back up; use admission control and safe rejection.
+- After hashing/verifying, drop references and clear **application-owned mutable buffers** when APIs allow.
+- Enforce concurrency limits on KDFs to avoid accumulating many request objects holding secrets in queues.
 
-### 7.3. Cẩn trọng với immutable strings
+### 7.3. Be cautious with immutable strings
 
-Trong nhiều môi trường, string là immutable. Không thể bảo đảm xóa tại chỗ một string đã được framework tạo. Chọn API nhận **mutable byte/char buffers** khi có thể và thích hợp, nhưng phải xác định số bản sao mà framework hoặc thư viện tạo ra.
+In many environments, strings are immutable. You cannot guarantee erasing in place a string already created by a framework. Choose APIs accepting **mutable byte/char buffers** when feasible and appropriate, while tracking copies made by frameworks or libraries.
 
-Việc xóa một buffer **không được quảng bá là “mật khẩu chắc chắn biến mất khỏi RAM”**. Nó là biện pháp giảm thời gian tồn tại của **một bản sao đã biết**, không thay thế quyền và kiểm soát tạo heap dump.
+Clearing one buffer **must not be advertised as “the password definitely disappeared from RAM.”** It reduces the lifetime of **one known copy**, without replacing heap-dump permissions and controls.
 
-## 8. Mã minh họa: xóa buffer mutable với giới hạn rõ ràng
+## 8. Illustrative code: clearing mutable buffers with explicit limits
 
-### 8.1. Node.js: `Buffer.fill(0)` giảm thời gian tồn tại của một bản sao
+### 8.1. Node.js: `Buffer.fill(0)` shortens the lifetime of one copy
 
-Ví dụ giáo dục dùng mật khẩu giả:
+Pedagogical example using fake passwords:
 
 ~~~javascript
 import argon2 from 'argon2';
 
-// Chỉ minh họa cách xử lý một Buffer ứng dụng sở hữu.
-// Trong HTTP handler, framework có thể đã tạo JS string/Buffer khác.
+// Illustrates only handling an application-owned Buffer.
+// In HTTP handlers, the framework may already have created other JS strings/Buffers.
 export async function createPasswordHashFromString(inputPassword) {
   const passwordBytes = Buffer.from(inputPassword, 'utf8');
   try {
@@ -236,23 +236,23 @@ export async function createPasswordHashFromString(inputPassword) {
       parallelism: 1,
     });
   } finally {
-    // Xóa đúng Buffer này dù hash thành công hay thất bại.
+    // Clears this exact Buffer whether hashing succeeds or fails.
     passwordBytes.fill(0);
   }
 }
 ~~~
 
-**Giới hạn cần hiểu trước khi dùng:**
+**Limits to understand before using:**
 
-1. `Buffer.from(inputPassword, 'utf8')` tạo **một bản sao byte mới**. `inputPassword` là JS string immutable vẫn có thể tồn tại trong bộ nhớ; `fill(0)` **không xóa string đó**.
-2. Parser HTTP, framework validation và thư viện có thể đã/đang giữ bản sao khác.
-3. Không đưa `passwordBytes` cho một tác vụ bất đồng bộ còn sử dụng sau khi `finally` chạy; vùng nhớ bị zero có thể phá tính đúng của phép xử lý.
-4. Đảm bảo thư viện password hashing **thực sự hỗ trợ Buffer trong phiên bản sử dụng**, đồng thời có policy giới hạn byte/Unicode và KDF concurrency.
-5. Các tham số Argon2id ở đây chỉ minh họa, không phải cấu hình được phê duyệt tự động cho mọi hệ thống.
+1. `Buffer.from(inputPassword, 'utf8')` allocates **a new byte copy**. The immutable JS string `inputPassword` can still remain in memory; `fill(0)` **does not erase that string**.
+2. HTTP parsers, validation frameworks, and libraries may still hold other copies.
+3. Never hand `passwordBytes` to an async task that still reads it after `finally` executes; zeroing memory prematurely breaks correctness.
+4. Confirm the password hashing library **genuinely supports `Buffer` in your exact version**, alongside byte/Unicode limits and KDF concurrency policies.
+5. The Argon2id parameters here are illustrative only, not automatically approved defaults for every system.
 
-**Đừng log `inputPassword` hoặc `passwordBytes` để chứng minh đã xóa đúng.** Thử nghiệm trên dữ liệu tổng hợp và tránh in bí mật ra console.
+**Never log `inputPassword` or `passwordBytes` to verify clearing worked.** Test using synthetic data and avoid printing secrets to the console.
 
-### 8.2. Java: xử lý `char[]` và xóa mảng do ứng dụng sở hữu
+### 8.2. Java: handling `char[]` and clearing application-owned arrays
 
 ~~~java
 import java.util.Arrays;
@@ -260,8 +260,8 @@ import java.util.Arrays;
 public final class PasswordInputExample {
     public static byte[] examplePasswordProcessing(char[] supplied) {
         try {
-            // Pseudocode: triển khai thực tế cần encode Unicode nhất quán,
-            // chọn password KDF được kiểm chứng và không giữ plaintext.
+            // Pseudocode: real implementations need consistent Unicode encoding,
+            // a vetted password KDF, and no plaintext retention.
             return approvedPasswordKdfHash(supplied);
         } finally {
             Arrays.fill(supplied, '\0');
@@ -270,120 +270,120 @@ public final class PasswordInputExample {
 
     private static byte[] approvedPasswordKdfHash(char[] supplied) {
         throw new UnsupportedOperationException(
-            "Minh họa hợp đồng; dùng thư viện KDF thực tế"
+            "Contract illustration; use a real KDF library"
         );
     }
 }
 ~~~
 
-Trong ví dụ này, `supplied` được xem là mảng mà phương thức **được phép xóa**. Trong code thật cần thỏa thuận ownership: nếu caller vẫn cần dùng `char[]`, việc xóa trong callee có thể gây lỗi chức năng. Ngoài ra, thao tác `Arrays.fill` không xóa các bản sao khác trong `String`, parser hay byte buffer native. Không coi ví dụ trên là một implementation KDF hoàn chỉnh.
+In this example, `supplied` is treated as an array the method **is allowed to clear**. Real code requires explicit ownership agreements: if the caller still needs `char[]`, clearing in the callee breaks functionality. Additionally, `Arrays.fill` does not clear other copies in `String`, parsers, or native byte buffers. Do not treat the example above as a complete KDF implementation.
 
-### 8.3. Khi nào không được zero một buffer?
+### 8.3. When must you NOT zero a buffer?
 
-- Khi thư viện vẫn cần buffer để hoàn tất một phép tính bất đồng bộ.
-- Khi buffer thuộc quyền sở hữu của thành phần khác và được chia sẻ hợp lệ.
-- Khi hàm xử lý đã trả về nhưng một job còn dùng cùng dữ liệu.
-- Khi việc xóa sai thời điểm khiến verify thất bại hoặc làm hỏng tính nhất quán.
+- When the library still needs the buffer to finish an asynchronous operation.
+- When the buffer is owned by another component and legitimately shared.
+- When the processing function has returned while a job still uses the same data.
+- When mistimed clearing causes verification failures or data corruption.
 
-Chính sách đúng là **có ownership và lifecycle rõ**, không “gọi `fill(0)` ở mọi nơi” theo phản xạ.
+The right policy is **explicit ownership and lifecycle**, not reflexively calling `fill(0)` everywhere.
 
-## 9. Pepper, KMS/HSM và ranh giới bộ nhớ
+## 9. Peppers, KMS/HSM, and memory boundaries
 
-**Salt** là dữ liệu công khai, độc lập cho mỗi hash; nó thường được lưu cùng hash. **Pepper** là bí mật riêng phía máy chủ có thể hỗ trợ giảm nguy cơ khi **chỉ database chứa hash bị lộ**. Nhưng nếu code tải pepper từ secret manager rồi giữ dưới dạng string trong heap suốt vòng đời process, một heap dump có thể chứa bí mật đó.
+**Salt** is public, per-hash data typically stored alongside the hash. **Pepper** is a server-side secret that can help mitigate risk when **only the hash database is compromised**. However, if code loads the pepper from a secret manager and stores it as a string on the heap for the entire process lifetime, a heap dump can contain that secret.
 
-Một hệ thống có pepper cần xét:
+A system using a pepper must weigh:
 
-| Thiết kế | Điểm mạnh | Rủi ro với heap dump |
+| Design | Strength | Risk with heap dumps |
 |---|---|---|
-| Pepper hardcode trong source/config | Gần như không có lợi ích quản trị | Lộ trong mã nguồn, binary, dump và artifact |
-| Pepper lấy từ environment rồi giữ trong JS/Java string | Dễ triển khai nhưng có bản sao trong tiến trình | Dump có thể chứa string/config object; core dump còn rộng hơn |
-| Pepper lấy từ secret manager rồi cache trong memory | Tách khỏi DB, hỗ trợ quản lý truy cập | Cache vẫn có thể xuất hiện trong dump; cần TTL/quyền/rotation |
-| Khóa HMAC được giữ trong HSM/KMS, ứng dụng gửi dữ liệu tới thao tác ký/MAC | Giảm nguy cơ khóa xuất hiện trong heap ứng dụng nếu giao thức phù hợp | Input/response vẫn có thể ở RAM; API phải giới hạn scope và quyền |
+| Pepper hardcoded in source/config | Virtually no operational security benefit | Exposed in source code, binaries, dumps, and artifacts |
+| Pepper read from env and kept in JS/Java string | Easy to implement, but creates a process copy | Dumps can capture string/config objects; core dumps capture even more |
+| Pepper fetched from secret manager and cached in memory | Separated from DB, supports access control | Cache can still appear in dumps; needs TTL/permissions/rotation |
+| HMAC key held in HSM/KMS, app sends data for signing/MAC operation | Reduces risk of key appearing in app heap if protocol fits | Inputs/responses can still sit in RAM; API must restrict scope and permissions |
 
-Không thể mặc định rằng dùng KMS/HSM khiến mọi secret **không bao giờ** xuất hiện trong bộ nhớ ứng dụng. Nếu API trả **giá trị khóa** cho process, giá trị đó vẫn có thể bị dump. Chỉ khi thao tác mật mã thực sự diễn ra trong vùng bảo vệ khóa và **khóa không được xuất thô**, ranh giới phơi nhiễm mới thay đổi rõ.
+Do not assume using KMS/HSM guarantees secrets **never** appear in application memory. If an API returns **key material** to the process, that value can still be dumped. Only when cryptographic operations actually run inside the key-protection boundary and **raw keys are never exported** does the exposure boundary meaningfully shift.
 
-**Pepper không thay thế KDF có salt và work factor**, còn KMS không thay thế quản lý heap dump. Nếu pepper có khả năng đã bị lấy từ dump, cần đánh giá xoay vòng, chiến lược tái tạo hash từ plaintext hợp lệ hoặc reset, và phạm vi ảnh hưởng tới dữ liệu hash đã bị lộ.
+**Peppers do not replace KDFs with salts and work factors**, and KMS does not replace heap-dump management. If a pepper may have been extracted from a dump, assess key rotation, strategies for regenerating hashes from valid plaintext or resets, and impact on already-exposed hash data.
 
-## 10. Quản lý heap dump như một artifact mật
+## 10. Managing heap dumps as confidential artifacts
 
-Các biện pháp giảm secret trong memory chỉ làm giảm xác suất/phạm vi lộ. **Quyền tạo và đọc dump** mới là rào chắn quan trọng nếu một dump thực sự cần xuất hiện.
+Measures reducing secrets in memory only shrink exposure probability/scope. **Permissions to trigger and read dumps** form the critical barrier if a dump must ever exist.
 
-### 10.1. Chính sách tạo dump
+### 10.1. Dump creation policy
 
-- **Không tự động tạo full heap dump trên production** khi không có nhu cầu được đánh giá/phê duyệt.
-- Khi cần điều tra, tạo ticket có mục tiêu, chủ sở hữu, phạm vi, thời hạn, người phê duyệt và người được xem.
-- Ưu tiên metric, stack trace được che, allocation profile tổng hợp hoặc tái hiện bằng **dữ liệu giả lập** trước khi quyết định cần full dump.
-- Với dump production, xác nhận quy trình giảm tải rủi ro, nơi lưu và xóa, hạn mức dung lượng và đường vận chuyển trước khi bắt đầu.
-- Không bật profiler hoặc inspector trên giao diện mạng công khai, không cấu hình endpoint dump cho mọi nhân viên truy cập.
+- **Do not automatically generate full heap dumps in production** without an evaluated and approved need.
+- When investigation requires one, create a ticket stating purpose, owner, scope, duration, approver, and authorized viewers.
+- Prefer metrics, redacted stack traces, aggregated allocation profiles, or reproducing with **synthetic data** before deciding a full dump is necessary.
+- For production dumps, confirm risk-mitigation steps, storage and deletion paths, size quotas, and transport mechanisms beforehand.
+- Never enable profilers or inspectors on public network interfaces, and never leave dump endpoints open to all staff.
 
-### 10.2. Chính sách lưu trữ
+### 10.2. Storage policy
 
-| Kiểm soát | Mục tiêu |
+| Control | Objective |
 |---|---|
-| **Phân loại dữ liệu** | Xem dump có thể chứa credential, PII và secret, không phải “log kỹ thuật bình thường” |
-| **Encryption at rest** | Giảm rủi ro nếu thiết bị/đối tượng lưu trữ bị sao chép không có quyền khóa |
-| **TLS và kênh vận chuyển riêng** | Tránh rò rỉ khi chuyển dump cho người được phê duyệt |
-| **Least privilege/RBAC** | Chỉ người cần thiết được tạo, tải, phân tích và xóa |
-| **Quản lý key và log truy cập** | Có thể kiểm toán việc giải mã/tải và thu hồi quyền |
-| **Retention ngắn có kiểm soát** | Tránh dump tồn tại nhiều tháng trong bucket/ticket/backup |
-| **Cấm public URL và link chia sẻ không kiểm soát** | Tránh làm artifact lộ qua cấu hình cloud hoặc forwarding |
-| **DLP/quét metadata theo chính sách** | Giúp phát hiện dump bị chuyển tới kênh không phù hợp |
-| **Deletion và kiểm tra bản sao** | Xóa cả cache, download, artifact mirror, snapshot/backup theo khả năng và chính sách |
+| **Data classification** | Treat dumps as potentially holding credentials, PII, and secrets—not “ordinary technical logs” |
+| **Encryption at rest** | Reduce risk if storage media or objects are copied without key access |
+| **TLS and dedicated transfer channels** | Prevent leaks when transferring dumps to approved analysts |
+| **Least privilege/RBAC** | Only required personnel may trigger, download, analyze, and delete |
+| **Key management and access logging** | Enable auditing decryption/downloads and revoking access |
+| **Controlled short retention** | Prevent dumps from lingering for months in buckets/tickets/backups |
+| **Ban public URLs and uncontrolled sharing links** | Prevent artifact leaks via cloud misconfiguration or forwarding |
+| **Policy-based DLP/metadata scanning** | Detect dumps sent to improper channels |
+| **Deletion and copy verification** | Clean up caches, downloads, artifact mirrors, snapshots/backups per feasibility and policy |
 
-**Không nên dùng email thông thường, ticket không có phân quyền, chat nhóm rộng hoặc public object storage** để chuyển một dump production. Nếu cần cho nhà cung cấp phân tích, phải có phê duyệt và điều kiện xử lý dữ liệu phù hợp.
+**Never use plain email, unrestricted tickets, wide team chats, or public object storage** to transfer a production dump. If vendor analysis is necessary, obtain approval and appropriate data-processing terms.
 
-### 10.3. File đã xóa có còn tồn tại ở đâu khác?
+### 10.3. Where else can a deleted file still exist?
 
-Việc xóa file gốc không nhất thiết xóa:
+Deleting the original file does not necessarily remove:
 
-- Bản sao tải về máy kỹ sư.
-- File tạm của công cụ phân tích.
-- Artifact CI/CD hoặc log của profiler.
-- Bản sao tự đồng bộ trong cloud drive.
-- Object versions, snapshots, backups hoặc kho lưu giữ theo chính sách.
-- Bản sao đã đưa cho bên hỗ trợ thứ ba.
+- Copies downloaded to engineers' laptops.
+- Temporary files created by analysis tools.
+- CI/CD artifacts or profiler logs.
+- Auto-synced copies in cloud drives.
+- Object versions, snapshots, backups, or policy archives.
+- Copies handed to third-party support.
 
-Trong môi trường lưu trữ được mã hóa đúng, **cryptographic erasure** (hủy khóa mã hóa dữ liệu) có thể hỗ trợ vô hiệu hóa bản sao còn sót, nhưng chỉ khi khóa được quản lý riêng và không còn khả năng giải mã qua bản sao khóa khác. Không tự tuyên bố mọi bản sao đã bị xóa chỉ vì một lệnh `delete` báo thành công.
+In properly encrypted storage environments, **cryptographic erasure** (destroying data encryption keys) can help render residual copies unreadable, provided keys are managed separately and cannot be decrypted via key backups. Never claim all copies are deleted merely because a `delete` command succeeded.
 
-## 11. Quyền tạo dump và môi trường container/cloud
+## 11. Dump permissions and container/cloud environments
 
-Một dịch vụ chạy trong container không tự nhiên an toàn trước heap dump. Điều kiện thực tế phụ thuộc quyền của tiến trình, host, Kubernetes, runtime, tài khoản cloud và công cụ chẩn đoán.
+Running a service in a container does not inherently secure it against heap dumps. Actual conditions depend on process privileges, host, Kubernetes, runtime, cloud IAM, and diagnostic tooling.
 
-### Những ranh giới nên kiểm tra
+### Boundaries to verify
 
-1. **Quyền attach/debug:** ai có thể gắn profiler hoặc debugger vào process?
-2. **Quyền đọc hệ thống file:** dump được tạo ở volume nào, mode file và group ra sao?
-3. **Quyền của workload:** container chạy với quyền tối thiểu hay có đặc quyền thừa?
-4. **Đường xuất artifact:** sidecar, agent, log collector, support bundle có tự upload dump không?
-5. **Network exposure:** có cổng debugging/profiling được public, port-forward không được kiểm soát hoặc API chẩn đoán không xác thực không?
-6. **Quyền cloud IAM:** ai có quyền đọc object dump, tạo presigned URL, xem backup hoặc thay chính sách retention?
-7. **Môi trường staging:** có dùng bản sao dữ liệu production hoặc tài khoản thật để reproduce lỗi không?
+1. **Attach/debug permissions:** who can attach a profiler or debugger to the process?
+2. **Filesystem read permissions:** which volume holds dumps, and what are file modes and groups?
+3. **Workload privileges:** does the container run with least privilege or excessive capabilities?
+4. **Artifact export paths:** do sidecars, agents, log collectors, or support bundles auto-upload dumps?
+5. **Network exposure:** are debugging/profiling ports public, is port-forwarding uncontrolled, or are diagnostic APIs unauthenticated?
+6. **Cloud IAM permissions:** who can read dump objects, generate presigned URLs, inspect backups, or alter retention policies?
+7. **Staging environments:** are production data copies or real accounts used to reproduce bugs?
 
-**Không nên cấp quyền debug production rộng chỉ để “tiện vận hành”**. Hãy dùng quyền có thời hạn, phê duyệt theo nhu cầu, audit và tách vai trò khi có thể. Một tổ chức có thể cho kỹ sư xem **thông số memory usage** mà không cấp quyền tải toàn bộ heap.
+**Do not grant broad production debugging permissions just for “operational convenience.”** Use time-bounded, just-in-time approvals, auditing, and role separation where possible. An organization can let engineers view **memory usage metrics** without letting them download full heaps.
 
-## 12. Tối ưu khả năng quan sát mà không cần full heap dump
+## 12. Optimizing observability without full heap dumps
 
-Không phải mọi lỗi bộ nhớ đều cần dump chứa toàn bộ object. Có thể bắt đầu bằng các tín hiệu ít nhạy cảm hơn:
+Not every memory bug requires dumping every object. Start with less sensitive signals:
 
-- Heap size, RSS, memory limit, garbage collection pause và allocation rate.
-- KDF latency, số tác vụ đồng thời, thời gian chờ trong KDF queue.
-- Số lượng request đang chờ, HTTP body size histogram, timeout và retry rate.
-- Allocation profile tổng hợp theo stack, không thu giá trị object.
-- Metric cache size, object count, TTL và retained references theo loại dữ liệu không nhạy cảm.
-- Tái hiện tải trong staging với **tài khoản và mật khẩu giả**.
-- Heap dump từ môi trường dùng **dữ liệu tổng hợp** khi bug có thể tái hiện mà không cần dữ liệu production.
+- Heap size, RSS, memory limits, garbage collection pauses, and allocation rates.
+- KDF latency, concurrent task counts, and KDF queue wait times.
+- Pending request counts, HTTP body size histograms, timeouts, and retry rates.
+- Aggregated stack-based allocation profiles without capturing object values.
+- Cache sizes, object counts, TTLs, and retained reference counts by non-sensitive type.
+- Reproducing load in staging with **fake accounts and passwords**.
+- Heap dumps from environments running **synthetic data** when bugs reproduce without production data.
 
-### Tại sao Argon2id/scrypt có thể gây áp lực bộ nhớ?
+### Why can Argon2id/scrypt cause memory pressure?
 
-Những KDF memory-hard cố ý dùng bộ nhớ để tăng chi phí dò đoán offline. Nếu mỗi phép Argon2id cấu hình dùng `M=64 MiB` và hệ thống cho `C=8` phép đồng thời, vùng làm việc cấu hình có thể xấp xỉ:
+Memory-hard KDFs intentionally use memory to raise offline guessing costs. If each Argon2id call is configured for `M=64 MiB` and the system allows `C=8` concurrent runs, configured working memory is roughly:
 
 \[
 M_{\mathrm{KDF}}\approx C\times M=8\times64=512\ \mathrm{MiB}.
 \]
 
-Đây là **ví dụ tính công suất**, không phải cấu hình mặc định. Tổng RSS còn bao gồm heap ứng dụng, overhead, memory allocator, native buffer, stack và cache. Với Argon2id và scrypt, phần bộ nhớ KDF có thể **không nằm trong heap được quản lý bởi JVM/V8**; heap dump không nhất thiết cho thấy toàn bộ chi phí bộ nhớ đang gây OOM.
+This is an **illustrative capacity calculation**, not a default configuration. Total RSS also includes application heap, overhead, memory allocators, native buffers, stacks, and caches. For Argon2id and scrypt, KDF memory may reside **outside the heap managed by JVM/V8**; a heap dump will not necessarily show the entire memory footprint causing OOM.
 
-Vì vậy, trước khi lấy dump để giải thích OOM, cần phân biệt:
+Therefore, before taking a dump to explain OOM, distinguish:
 
 ~~~text
 Managed heap pressure:
@@ -396,264 +396,264 @@ Container/OS pressure:
   combined RSS, memory limits, page cache and other processes
 ~~~
 
-Nếu OOM xuất phát từ memory-hard KDF chạy đồng thời quá mức, full heap dump có thể vừa **không phản ánh đủ native allocation**, vừa tạo ra một file nhạy cảm lớn. Điều tra nên kết hợp metric bộ nhớ process và giới hạn KDF concurrency.
+If OOM stems from excessive concurrent memory-hard KDFs, a full heap dump can both **fail to reflect native allocations** and create a huge sensitive file. Investigations should combine process memory metrics and KDF concurrency bounds.
 
-## 13. Tình huống thực tế: dump khi out-of-memory
+## 13. Practical scenario: dumping on out-of-memory
 
-Giả sử một dịch vụ login có các đặc điểm:
+Suppose a login service has these characteristics:
 
 ~~~text
-Argon2id memory cost        = 64 MiB / verification (ví dụ)
-Max concurrent verifications = chưa có giới hạn
-Incoming login requests      = tăng đột biến
-Production heap dump on OOM  = đang bật
-Dump storage                 = thư mục dùng chung trong container
+Argon2id memory cost         = 64 MiB / verification (example)
+Max concurrent verifications = unbounded
+Incoming login requests      = sudden spike
+Production heap dump on OOM  = enabled
+Dump storage                 = shared container directory
 ~~~
 
-Một đợt bot gửi request có thể làm tăng số phép verify và lượng RAM. Khi tiến trình OOM, cấu hình chẩn đoán tự tạo dump. Nếu dump giữ request objects hoặc secret trong heap, một cuộc tấn công **gây quá tải tài nguyên** có thể dẫn tới **artifact nhạy cảm** dù đối thủ không trực tiếp đọc RAM trong lúc gửi request.
+A wave of bot requests can spike verification counts and RAM consumption. When the process OOMs, diagnostic settings automatically write a dump. If the dump retains request objects or secrets on the heap, a **resource-exhaustion** attack can yield **sensitive artifacts**, even though the adversary could not read RAM directly while sending requests.
 
-**Hướng sửa đa tầng:**
+**Multi-layered fix:**
 
-1. Áp dụng rate limit và input size limit trước phép KDF đắt.
-2. Giới hạn số phép KDF chạy đồng thời và hàng đợi hữu hạn.
-3. Không tự hạ work factor khi tải tăng; điều chỉnh capacity và admission control.
-4. Xem lại việc tạo dump tự động trên production.
-5. Nếu được phép tạo dump, lưu ở nơi đã phân quyền, mã hóa và có retention.
-6. Giám sát xem agent/volume có tạo hoặc upload dump không mong muốn.
+1. Enforce rate limits and input size limits before expensive KDF calls.
+2. Cap concurrent KDF executions with bounded queues.
+3. Never automatically drop work factors under load; tune capacity and admission controls.
+4. Re-evaluate automatic production dump generation.
+5. Where dumps are permitted, store in permissioned, encrypted locations with retention.
+6. Monitor whether agents/volumes create or upload dumps unexpectedly.
 
-**Không thể chữa mọi lỗi chỉ bằng việc “tắt heap dump”**; đó chỉ đóng một đường rò rỉ. Dịch vụ vẫn cần chống DoS, quản lý secret trong memory và bảo vệ những artifact khác.
+**You cannot fix everything merely by “disabling heap dumps”**; that only closes one leak vector. The service still needs DoS protection, secret-in-memory hygiene, and protection for other artifacts.
 
-## 14. Quy trình phê duyệt tạo và sử dụng dump production
+## 14. Approval workflow for creating and using production dumps
 
-Một quy trình thực tế có thể gồm các bước:
+A practical workflow may include these steps:
 
 ~~~mermaid
 flowchart TD
-    A["Có lỗi cần điều tra"] --> B{"Có thể giải quyết bằng metric/profile tổng hợp?"}
-    B -->|Có| C["Điều tra không lấy dump chứa object"]
-    B -->|Không| D["Đánh giá nguy cơ dữ liệu nhạy cảm"]
-    D --> E["Phê duyệt phạm vi, quyền, nơi lưu và TTL"]
-    E --> F["Tạo dump bằng công cụ được phê duyệt"]
-    F --> G["Mã hóa, giới hạn quyền, audit truy cập"]
-    G --> H["Phân tích ở môi trường kiểm soát"]
-    H --> I["Ghi kết luận không chứa secret"]
-    I --> J["Thu hồi quyền, xóa artifact và bản sao theo policy"]
-    J --> K["Xác minh retention và đóng ticket"]
+    A["Issue requiring investigation"] --> B{"Solvable via metrics/aggregated profiles?"}
+    B -->|Yes| C["Investigate without dumping object contents"]
+    B -->|No| D["Assess sensitive-data exposure risk"]
+    D --> E["Approve scope, permissions, storage path, and TTL"]
+    E --> F["Generate dump via approved tool"]
+    F --> G["Encrypt, restrict access, audit reads"]
+    G --> H["Analyze inside controlled environment"]
+    H --> I["Record secret-free findings"]
+    I --> J["Revoke access, delete artifact and copies per policy"]
+    J --> K["Verify retention compliance and close ticket"]
 ~~~
 
-Một checklist ngắn trước khi bấm “take heap dump”:
+A short checklist before clicking “take heap dump”:
 
-- Ai yêu cầu? Mục đích chẩn đoán cụ thể là gì?
-- Có thể tái hiện với dữ liệu giả hoặc dùng allocation profile không?
-- Có đang xử lý plaintext password, refresh token hay pepper không?
-- Ai có quyền đọc kết quả, ai sẽ nhận file và qua kênh nào?
-- File có được mã hóa ngay lúc ghi hay ít nhất ở nơi lưu được bảo vệ không?
-- Có tự đồng bộ tới cloud/ticket/backup không?
-- Ai chịu trách nhiệm xóa, và kiểm tra xóa như thế nào?
-- Có cần tư vấn security/privacy trước khi chia sẻ bên ngoài không?
+- Who requested it? What is the concrete diagnostic question?
+- Can it be reproduced with fake data or solved using an allocation profile?
+- Are plaintext passwords, refresh tokens, or peppers actively being processed?
+- Who has read access, who will receive the file, and over what channel?
+- Is the file encrypted at write time or at least in protected storage?
+- Will it auto-sync to cloud drives/tickets/backups?
+- Who owns deletion, and how is deletion verified?
+- Is security/privacy review needed before any external sharing?
 
-**Không được coi phê duyệt của người dùng cuối là điều kiện mặc định thay thế cho quản trị an toàn nội bộ**: dữ liệu trong dump có thể thuộc nhiều người dùng cùng lúc, và còn có bí mật hạ tầng do tổ chức quản lý.
+**End-user consent must not be treated as a default substitute for internal security governance**: dump data can belong to many users simultaneously and also contains organization-managed infrastructure secrets.
 
-## 15. Khi phát hiện heap dump đã bị lộ
+## 15. When a heap dump is discovered exposed
 
-Một heap dump bị đặt ở public bucket, được chia sẻ nhầm trong ticket hoặc tải lên hệ thống chưa được phê duyệt cần được xử lý như **sự cố có khả năng làm lộ secret**, không chỉ là lỗi tài liệu.
+A heap dump left in a public bucket, mistakenly shared in a ticket, or uploaded to an unapproved system must be treated as a **potential secret-leak incident**, not merely a documentation mistake.
 
-### Các bước ứng phó
+### Response steps
 
-1. **Ngăn lộ tiếp:** thu hồi link chia sẻ, chặn public access, ngừng upload tự động và giữ bằng chứng theo quy trình sự cố.
-2. **Ghi nhận phạm vi:** dump xuất từ service nào, thời điểm nào, bao nhiêu file/bản sao, ai đã có quyền truy cập, có backup hoặc tải về không.
-3. **Phân loại dữ liệu có thể có:** password plaintext, password hash/salt, pepper, session token, recovery token, TOTP secret, dữ liệu cá nhân.
-4. **Điều tra trong môi trường kiểm soát:** không phát tán dump thêm để nhờ nhiều người tìm thử secret. Kết quả điều tra nên là **thống kê/loại dữ liệu và bằng chứng tối thiểu**, không sao chép plaintext sang báo cáo.
-5. **Ưu tiên thu hồi bí mật có hiệu lực:** refresh token, API key, credential hạ tầng, reset/recovery token hoặc pepper nếu đánh giá có nguy cơ lộ.
-6. **Đánh giá tài khoản bị ảnh hưởng:** liệu plaintext password xuất hiện, hash/salt bị lộ, MFA secret bị lộ hoặc phiên còn sống không; quyết định reset/reauth/session revocation phù hợp.
-7. **Thông báo và tuân thủ:** phối hợp security, privacy, pháp lý, vận hành theo bằng chứng và nghĩa vụ áp dụng; không đưa kết luận quá mức.
-8. **Khắc phục nguyên nhân:** sửa cấu hình tạo dump, quyền file/bucket, quy trình chia sẻ, các bản sao secret và dữ liệu quan sát.
-9. **Kiểm tra sau sự cố:** xác minh các đường khác không còn tự tạo hoặc tải dump tới nơi không an toàn; cập nhật runbook và kiểm thử.
+1. **Contain further exposure:** revoke share links, block public access, stop automatic uploads, and preserve evidence per incident procedures.
+2. **Record scope:** which service emitted the dump, timestamp, file/copy count, who had access, whether backups or downloads occurred.
+3. **Classify potential contents:** plaintext passwords, password hashes/salts, peppers, session tokens, recovery tokens, TOTP secrets, personal data.
+4. **Investigate inside a controlled environment:** do not distribute the dump further asking multiple people to hunt for secrets. Investigation output should be **summary statistics/data categories and minimal evidence**, never copying plaintext into reports.
+5. **Prioritize revoking live secrets:** refresh tokens, API keys, infrastructure credentials, reset/recovery tokens, or peppers if exposure risk is assessed.
+6. **Evaluate affected accounts:** whether plaintext passwords appeared, hashes/salts leaked, MFA secrets leaked, or sessions remain active; decide appropriate resets/reauth/session revocation.
+7. **Notify and comply:** coordinate security, privacy, legal, and operations based on evidence and applicable obligations; avoid overstated claims.
+8. **Fix root cause:** correct dump generation settings, file/bucket permissions, sharing workflows, secret copies, and observability data.
+9. **Post-incident verification:** confirm no other paths auto-create or upload dumps insecurely; update runbooks and tests.
 
-### Phản ứng theo loại bí mật có thể bị lộ
+### Responses by potentially exposed secret type
 
-| Dữ liệu có trong dump | Rủi ro | Hành động cần đánh giá |
+| Data present in dump | Risk | Actions to evaluate |
 |---|---|---|
-| Plaintext password của một số request | Có thể đăng nhập hoặc dùng lại ở nơi khác | Password reset/rotation cho tài khoản liên quan, kiểm tra MFA và phiên |
-| Password hash + salt | Có nguy cơ offline cracking | Đánh giá KDF/cost, phạm vi, buộc đổi mật khẩu khi phù hợp |
-| Pepper hoặc khóa HMAC | Giảm lớp bảo vệ bổ sung cho hash/token liên quan | Rotation theo thiết kế; đánh giá cùng dữ liệu hash đã lộ |
-| Session/refresh token | Quyền truy cập có thể bị tái sử dụng | Revocation/epoch/rotation hiệu lực ở các dịch vụ nhận token |
-| Token reset còn sống | Có thể thay password nếu token được chấp nhận | Vô hiệu thử thách, kiểm tra replay và phát hành lại an toàn khi cần |
-| TOTP secret/recovery code | Có thể vượt yếu tố bổ sung | Reenrollment/revoke yếu tố liên quan và thông báo phù hợp |
-| API key/DB credential | Có thể mở rộng xâm nhập hệ thống | Rotate, giảm quyền, theo dõi việc sử dụng và đánh giá lateral movement |
+| Plaintext passwords of some requests | Immediate login or reuse elsewhere | Password reset/rotation for affected accounts; check MFA and sessions |
+| Password hashes + salts | Offline cracking risk | Evaluate KDF/cost and scope; force password changes where warranted |
+| Pepper or HMAC keys | Degrades extra layer for related hashes/tokens | Rotate per design; evaluate alongside leaked hash data |
+| Session/refresh tokens | Access privileges may be replayed | Effective revocation/epoch/rotation across token-consuming services |
+| Active reset tokens | Can change passwords if accepted | Invalidate challenges, check replay, reissue securely if needed |
+| TOTP secrets/recovery codes | Can bypass second factor | Re-enroll/revoke affected factors and notify appropriately |
+| API keys/DB credentials | Can widen system compromise | Rotate, reduce privileges, audit usage, assess lateral movement |
 
-**Không nên khẳng định mọi password của mọi tài khoản đã lộ chỉ vì một dump được tìm thấy.** Phải đánh giá đúng thời điểm, phạm vi process và bằng chứng. Nhưng cũng không được tuyên bố “không ảnh hưởng” chỉ vì database dùng Argon2id nếu dump có thể chứa plaintext.
+**Do not claim every password of every account leaked solely because one dump was found.** Assess exact timing, process scope, and evidence. Equally, never claim “no impact” just because the database uses Argon2id if the dump could contain plaintext.
 
-## 16. Bảo vệ vòng đời mật khẩu dù heap dump tồn tại
+## 16. Protecting the password lifecycle even when heap dumps exist
 
-Kiểm soát heap dump **không thay thế** thiết kế password hashing:
+Heap dump controls **do not replace** password hashing design:
 
-| Tác vụ | Yêu cầu với password hash | Liên hệ với heap dump |
+| Task | Password hash requirement | Relation to heap dumps |
 |---|---|---|
-| **Đăng ký** | Hash mật khẩu bằng Argon2id/bcrypt/scrypt/PBKDF2 với salt CSPRNG riêng | Plaintext tồn tại ngắn trong request/KDF; không được log hoặc chụp dump tùy tiện |
-| **Đăng nhập** | Verify bằng salt/cost của hash đã lưu | Không sinh salt mới khi verify; hạn chế request body và số bản sao |
-| **Đổi mật khẩu** | Verify credential cũ, hash mật khẩu mới với salt mới và cost hiện hành | Có thể đồng thời có **hai plaintext** trong cùng request, cần xử lý lifetime |
-| **Đặt lại mật khẩu** | Xác minh token TTL/single-use, tạo KDF hash mới với salt mới | Token reset lẫn mật khẩu mới có thể cùng xuất hiện trong heap |
-| **Rehash sau login** | Tạo hash thay thế từ plaintext vừa verify đúng, cập nhật CAS | Không giữ password trong queue để hash bất đồng bộ lâu |
-| **MFA** | Bảo vệ và xác minh yếu tố bổ sung | TOTP secret/recovery code/session state là các bí mật khác cũng có thể ở memory |
-| **Phản ứng sau database leak** | Đánh giá offline cracking và nâng cấp/rotation | Không suy rằng việc xoay hash hiện tại xóa dump/backup cũ |
+| **Registration** | Hash passwords with Argon2id/bcrypt/scrypt/PBKDF2 and unique CSPRNG salt | Plaintext exists briefly in request/KDF; never log or dump casually |
+| **Login** | Verify with stored hash's salt/cost | Never generate a new salt during verify; limit request body and copies |
+| **Password change** | Verify old credential, hash new password with fresh salt and current cost | **Two plaintexts** may coexist in the same request; manage lifetimes carefully |
+| **Password reset** | Verify token TTL/single-use, compute new KDF hash with fresh salt | Both reset token and new password can appear together on the heap |
+| **Rehash after login** | Compute replacement hash from freshly verified plaintext, CAS update | Never queue passwords for long-delayed async hashing |
+| **MFA** | Protect and verify second factor | TOTP secrets/recovery codes/session state are other secrets that can reside in memory |
+| **Response after DB leak** | Evaluate offline cracking and upgrades/rotation | Never assume rotating current hashes erases old dumps/backups |
 
-### Salt không phải pepper
+### Salt is not pepper
 
-Salt thường xuất hiện trong database và cũng có thể xuất hiện trong heap, **điều đó tự nó không phải sự cố lộ khóa bí mật**. Pepper là bí mật và cần kiểm soát mạnh hơn. Nếu đánh giá dump, phân biệt **salt công khai** với **pepper có thể làm giảm hiệu quả bảo vệ bổ sung nếu bị lộ**, thay vì gắn nhãn cả hai là cùng một loại secret.
+Salts typically appear in the database and can also appear on the heap; **that by itself is not a secret-key leak**. Peppers are secrets requiring stricter control. When evaluating a dump, distinguish **public salts** from **peppers whose exposure can degrade extra protections**, rather than labeling both as the same class of secret.
 
-### Password hash mạnh không cho phép gửi plaintext vào queue
+### Strong password hashes do not justify putting plaintext into queues
 
-Để đối phó tải cao, một thiết kế sai thường là:
+To cope with high load, a common flawed design is:
 
 ~~~text
-HTTP request có password plaintext
-       -> đưa request/password vào message queue
-       -> vài phút sau worker thực hiện Argon2id
+HTTP request with plaintext password
+       -> push request/password onto message queue
+       -> minutes later worker runs Argon2id
 ~~~
 
-Điều này làm plaintext tồn tại lâu hơn trong memory, queue, backup và hệ thống giám sát. Cách phù hợp hơn là xử lý hash trong đường được kiểm soát với **semaphore KDF, giới hạn chờ và từ chối có kiểm soát khi quá tải**, hoặc thiết kế lại luồng nghiệp vụ để **chưa thu mật khẩu** cho tới khi đủ điều kiện xử lý.
+This keeps plaintext alive longer in memory, queues, backups, and monitoring systems. A better approach handles hashing in a controlled path with a **KDF semaphore, bounded waits, and controlled overload rejection**, or redesigns the business workflow so **passwords are not collected** until ready for processing.
 
-## 17. Những lỗi quan niệm và triển khai thường gặp
+## 17. Common conceptual and implementation mistakes
 
-| Nhận định/sai lầm | Vì sao không đúng? | Hướng xử lý |
+| Misconception/mistake | Why is it wrong? | Remediation |
 |---|---|---|
-| “Database hash Argon2id nên dump không có plaintext” | Request password có thể còn trong RAM trước KDF | Bảo vệ memory artifact và giảm secret lifetime |
-| “Gọi GC là xóa sạch password” | GC không hứa ghi đè mọi bản sao byte | Xóa buffer mutable khi thích hợp; không phụ thuộc GC |
-| “`password = null` làm mật khẩu biến mất” | Chỉ bỏ một tham chiếu | Xác định toàn bộ copies và ownership |
-| “Heap snapshot luôn chứa toàn bộ RAM” | Full heap dump khác core dump/native memory | Xác định format/phạm vi công cụ |
-| “Go pprof heap profile là dump mọi object plaintext” | Profile thông thường là số liệu allocation, không raw heap | Phân loại đúng artifact nhưng vẫn bảo vệ endpoint |
-| “Node Buffer ngoài V8 heap nên không bao giờ bị lộ” | Có thể còn JS string và memory artifact khác | Không coi một công cụ không thấy byte là bảo đảm |
-| “Chỉ cần `fill(0)` là giải quyết heap dump” | String/parser/native buffer có thể giữ bản sao khác | Giảm copies, lifecycle và hạn chế dump/access |
-| “Pepper ở environment không thể vào heap” | Code có thể giữ một bản sao trong config object | Quản lý secret và tránh cache/đưa vào dump |
-| “KMS luôn giữ khóa ngoài process” | Một số API trả raw secret/key cho process | Kiểm tra API và ranh giới khóa thực tế |
-| “Heap dump chỉ là file debug, gửi ticket thoải mái” | Có thể chứa mật khẩu, token, dữ liệu cá nhân | Mã hóa, RBAC, retention, kênh an toàn |
-| “Xóa dump trên server là đủ” | Có thể có download, backup, object version | Truy vết mọi bản sao và xác minh xử lý |
-| “Dùng KDF cost thấp hơn để giảm dump/OOM” | Làm giảm chống dò đoán offline | Giới hạn concurrency, điều chỉnh capacity |
-| “Tắt dump là hết rủi ro memory” | Core dump, profiler, logs và quyền debug vẫn có thể lộ | Kiểm soát nhiều đường chẩn đoán |
-| “Tất cả dump chắc chắn chứa password” | Phụ thuộc thời điểm, heap contents và công cụ | Điều tra theo bằng chứng, không khẳng định quá mức |
-| “Heap dump lộ đồng nghĩa mọi mật khẩu phải reset” | Phạm vi secret thực tế có thể hẹp | Phân loại và ứng phó theo loại dữ liệu có thể lộ |
+| “Database hashes with Argon2id so dumps have no plaintext” | Request passwords may still sit in RAM pre-KDF | Protect memory artifacts and minimize secret lifetimes |
+| “Calling GC wipes passwords clean” | GC does not promise overwriting all byte copies | Wipe mutable buffers when suitable; do not depend on GC |
+| “`password = null` makes the password disappear” | Drops only one reference | Map all copies and ownership |
+| “Heap snapshots always contain all of RAM” | Full heap dumps differ from core dumps/native memory | Identify tool format and scope |
+| “Go pprof heap profile dumps every plaintext object” | Normal profiles are allocation stats, not raw heap | Classify artifacts accurately while still protecting endpoints |
+| “Node Buffers live outside V8 heap so they can never leak” | JS strings and other memory artifacts may remain | Never treat invisibility in one tool as a guarantee |
+| “Just calling `fill(0)` solves heap dumps” | Strings/parsers/native buffers can hold other copies | Reduce copies, manage lifecycles, restrict dumps/access |
+| “Pepper in environment variables can't enter the heap” | Code can copy it into config objects | Manage secrets properly and avoid caching/dumping |
+| “KMS always keeps keys outside the process” | Some APIs return raw secrets/keys to the process | Check actual API and key boundaries |
+| “Heap dumps are just debug files; fine to attach to tickets” | May contain passwords, tokens, personal data | Encryption, RBAC, retention, secure channels |
+| “Deleting the dump on the server is enough” | Downloads, backups, object versions may exist | Trace all copies and verify handling |
+| “Lower KDF cost to reduce dumps/OOM” | Weakens offline guessing defense | Limit concurrency, adjust capacity |
+| “Disabling dumps removes all memory risk” | Core dumps, profilers, logs, and debug access can still leak | Control multiple diagnostic paths |
+| “Every dump definitely contains passwords” | Depends on timing, heap contents, and tool | Investigate based on evidence; avoid overclaiming |
+| “A leaked heap dump means every password must be reset” | Actual secret scope may be narrower | Classify and respond by potentially exposed data types |
 
-## 18. Tình huống thực hành
+## 18. Practical scenarios
 
-### Tình huống A — Dump bị upload vào ticket support
+### Scenario A — Dump uploaded to a support ticket
 
-Một kỹ sư debug memory leak, đính kèm `heap.hprof` từ production vào ticket mà nhiều bộ phận có thể mở.
+An engineer debugging a memory leak attaches `heap.hprof` from production to a ticket accessible across many departments.
 
-**Phân tích:** Dump có thể chứa plaintext password, secret và dữ liệu cá nhân. Cần thu hồi quyền truy cập, xác định ai đã tải, lưu bằng chứng trong kênh kiểm soát, phân loại nội dung/phạm vi theo quy trình bảo mật, rồi xóa bản sao không còn cần. Không sao chép mật khẩu từ dump vào ticket để chứng minh.
+**Analysis:** The dump can contain plaintext passwords, secrets, and personal data. Revoke access, identify who downloaded it, preserve evidence in a controlled channel, classify contents/scope per security workflow, and delete unneeded copies. Never copy passwords from the dump into the ticket as proof.
 
-### Tình huống B — OutOfMemory và Argon2id chạy đồng thời
+### Scenario B — OutOfMemory with concurrent Argon2id
 
-Ứng dụng không giới hạn số phép verify Argon2id. Đợt bot traffic làm container hết memory; runtime tự tạo heap dump ngay trong thư mục public artifact.
+An application has no limit on concurrent Argon2id verifications. Bot traffic exhausts container memory; the runtime auto-writes a heap dump into a public artifacts directory.
 
-**Phân tích:** Đây là kết hợp của **DoS và nguy cơ rò rỉ artifact**. Cần KDF semaphore, queue hữu hạn, giới hạn request, chính sách dump production và nơi lưu an toàn; không hạ Argon2id cost.
+**Analysis:** This combines **DoS and artifact-exposure risks**. Add a KDF semaphore, bounded queues, request rate limits, production dump policies, and secure storage paths; do not lower Argon2id cost.
 
-### Tình huống C — Đội phát triển đã zero byte buffer
+### Scenario C — Dev team zeroed the byte buffer
 
-Hàm hash dùng `Buffer.fill(0)` trong `finally`. Nhóm tuyên bố mọi password đã biến mất khỏi RAM.
+A hashing function uses `Buffer.fill(0)` in `finally`. The team claims all passwords have disappeared from RAM.
 
-**Phân tích:** Chỉ một buffer được zero. String đầu vào, parser, object validation và các bản sao khác có thể còn. Hành động zeroization hữu ích nhưng **không phải bằng chứng tuyệt đối** chống heap dump.
+**Analysis:** Only one buffer was zeroed. The input string, parser buffers, validation objects, and other copies may remain. Zeroization helps, yet **is not absolute proof** against heap dumps.
 
-### Tình huống D — Pepper tải từ secret manager
+### Scenario D — Pepper loaded from secret manager
 
-Server lấy pepper lúc khởi động, giữ trong biến toàn cục dưới dạng string để gọi nhanh. Một heap snapshot được tạo khi debug.
+The server fetches a pepper at startup and keeps it in a global string variable for fast calls. A heap snapshot is taken while debugging.
 
-**Phân tích:** Pepper có thể nằm trong heap của process. Cần đánh giá quyền dump, cache, rotation và nếu phù hợp dùng khóa không xuất thô qua HSM/KMS. Không mặc định rằng “pepper được lưu trong secret manager” nghĩa là không có bản sao trên máy ứng dụng.
+**Analysis:** The pepper can appear in the process heap. Evaluate dump permissions, caching, rotation, and where appropriate use non-exportable keys via HSM/KMS. Never assume “pepper stored in secret manager” means no copy exists on the application host.
 
-### Tình huống E — Go heap profile nhưng bị gọi nhầm heap dump
+### Scenario E — Go heap profile mislabeled as a heap dump
 
-Hệ thống thu pprof heap profile để đo allocation. Một người kết luận file chắc chắn chứa mọi token đang có trong RAM.
+The system collects a pprof heap profile to measure allocations. Someone concludes the file definitely contains every token currently in RAM.
 
-**Phân tích:** Go heap profile thông thường là thống kê allocation/stack, không phải full raw memory dump. Cần xác định loại artifact trước khi mô tả rủi ro. Tuy nhiên endpoint profiling và metadata vẫn cần quyền thích hợp, và core dump có thể chứa dữ liệu nhạy cảm khác.
+**Analysis:** Standard Go heap profiles report allocation/stack metrics, not full raw memory dumps. Identify the artifact type accurately before describing risk. Still, profiling endpoints and metadata need proper permissions, and core dumps can capture other sensitive data.
 
-### Tình huống F — Mật khẩu nằm trong async queue
+### Scenario F — Passwords sitting in an async queue
 
-Endpoint đăng ký cho mỗi request chờ vài phút trong một queue trong memory cùng plaintext để đợi suất KDF. Snapshot được tạo khi latency tăng cao.
+The registration endpoint lets each request wait several minutes in an in-memory queue with plaintext while waiting for a KDF slot. A snapshot is taken when latency spikes.
 
-**Phân tích:** Hàng đợi dài làm nhiều secret cùng hiện diện và tăng thời gian giữ. Cần giới hạn hàng đợi, admission control, trả lỗi quá tải an toàn hoặc điều chỉnh thời điểm thu password. Không đẩy plaintext sang queue bền vững.
+**Analysis:** Long queues mean many secrets coexist and extend retention time. Cap queue depth, apply admission control, fail fast safely on overload, or adjust when passwords are collected. Never push plaintext onto durable queues.
 
-### Tình huống G — Phản ứng khi dump có refresh token
+### Scenario G — Responding when a dump holds refresh tokens
 
-Một dump vô tình công khai, chứa một số refresh token được xác định là còn hiệu lực. Nhóm chỉ yêu cầu người dùng đổi mật khẩu.
+A dump accidentally becomes public and is found to contain some active refresh tokens. The team only forces users to change passwords.
 
-**Phân tích:** Đổi mật khẩu không tự thu hồi token. Cần revoke refresh token, security/session epoch và bảo đảm các API downstream thực thi; đồng thời đánh giá password plaintext/hash/pepper và những bí mật khác.
+**Analysis:** Changing passwords does not automatically revoke tokens. Revoke refresh tokens, bump security/session epochs, and ensure downstream APIs enforce them; also assess plaintext passwords/hashes/peppers and other secrets.
 
-### Tình huống H — Debug trên staging sử dụng dữ liệu thật
+### Scenario H — Debugging staging with real data
 
-Staging nhận bản sao database production và một số tài khoản vận hành dùng mật khẩu thật. Nhóm lấy dump rồi đưa vào bộ dữ liệu đào tạo nội bộ.
+Staging receives a copy of the production database, and some operator accounts use real passwords. The team takes a dump and puts it into an internal training dataset.
 
-**Phân tích:** Môi trường staging không tự ít nhạy cảm hơn nếu dùng secret thật. Cần dữ liệu tổng hợp, chính sách tách môi trường, quyền bảo vệ dump và tránh tái sử dụng credential production.
+**Analysis:** Staging is not automatically less sensitive if it uses real secrets. Use synthetic data, environment separation policies, dump protection permissions, and avoid reusing production credentials.
 
-### Tình huống I — Core dump và heap dump bị đánh đồng
+### Scenario I — Conflating core dumps and heap dumps
 
-Một người rà soát heap snapshot JVM và không thấy vùng memory native của KDF, nên nói không có nguy cơ rò bí mật ở cấp process.
+Someone reviews a JVM heap snapshot, sees no native KDF memory, and declares there is zero process-level secret leak risk.
 
-**Phân tích:** Snapshot JVM không nhất thiết bao phủ native allocation. Cần phân biệt heap, off-heap và core dump; việc không thấy secret trong **một loại artifact** không chứng minh nó vắng mặt khỏi mọi memory artifact.
+**Analysis:** JVM snapshots do not necessarily cover native allocations. Distinguish heap, off-heap, and core dumps; not seeing a secret in **one artifact type** does not prove it is absent from all memory artifacts.
 
-### Tình huống J — Sự cố lộ dump từ hai tuần trước
+### Scenario J — Dump exposure discovered two weeks later
 
-Tổ chức phát hiện một file dump cũ từng public trong thời gian ngắn, nhưng không biết ai đã tải về. Nhóm xóa file và kết luận không có ảnh hưởng vì hiện tại đã đổi cấu hình.
+An organization discovers an old dump file was briefly public, with no clear log of who downloaded it. The team deletes the file and concludes there is no impact because current config was fixed.
 
-**Phân tích:** Một bản sao đã tải xuống có thể vẫn tồn tại. Cần xem log truy cập, phạm vi secret có thể nằm trong dump ở thời điểm đó, rotation/revocation theo nguy cơ, thông báo theo nghĩa vụ và kiểm tra bản sao/backup. Đổi cấu hình hiện tại không xóa dấu vết cũ.
+**Analysis:** Already-downloaded copies may still exist. Check access logs, the scope of secrets that could have been in the dump at that time, perform risk-based rotation/revocation, notify per obligations, and inspect copies/backups. Fixing current config does not erase past exposure.
 
-## 19. Bộ kiểm thử nghiệm thu
+## 19. Acceptance test suite
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Kiểm tra cấu hình production | Không có cơ chế full heap dump tự động ngoài chính sách được phê duyệt |
-| Kích hoạt thử OOM trong môi trường test | Hành vi tạo/lưu artifact đúng cấu hình, không upload tự do |
-| Người dùng thường thử truy cập endpoint dump | Bị từ chối; không lộ snapshot/profile nhạy cảm |
-| Operator không có quyền debug production | Không thể tự tạo hoặc tải heap dump |
-| Operator được phê duyệt có thời hạn | Chỉ dùng quyền đúng phạm vi và có audit |
-| Dump được tạo ở nơi lưu đã phân quyền | File không nằm ở thư mục public hoặc artifact chung |
-| Truyền dump giữa môi trường | Có kênh bảo vệ và xác thực người nhận |
-| Retention TTL của dump | File/bản sao được xử lý đúng hạn theo policy |
-| Bản sao trong bucket versioned/backup | Được kiểm kê và có kế hoạch xử lý phù hợp |
-| Crash report tự động upload | Không mang full heap dump ra ngoài miền tin cậy khi không được duyệt |
-| Dùng memory profile thay dump | Có thể điều tra metric allocation mà không lưu raw object values nếu công cụ hỗ trợ |
-| Java `String` và `char[]` với secret giả | Đánh giá khả năng còn trong snapshot; không dùng dữ liệu thật |
-| Node.js string và Buffer với dữ liệu giả | Hiểu rõ loại snapshot, external memory và giới hạn của `fill(0)` |
-| Go pprof heap profile | Không bị phân loại sai thành full raw heap dump |
-| Python `tracemalloc` snapshot | Không bị hiểu nhầm là file chứa toàn bộ object values |
-| Chạy verify password hợp lệ | Dùng salt/cost đã lưu, không sinh salt mới khi verify |
-| Tạo hash mới | KDF được phê duyệt, salt CSPRNG mới, cost đúng policy |
-| Kiểm thử input cực dài | Bị giới hạn trước KDF, không giữ plaintext vô hạn trong queue |
-| Nhiều request KDF đồng thời | Có semaphore, queue hữu hạn và giới hạn RAM/CPU |
-| KDF sử dụng memory ngoài heap | Quan sát cả RSS/native allocations, không chỉ managed heap |
-| Sau hash, buffer mutable thuộc ứng dụng | Được zero đúng thời điểm khi có cơ chế phù hợp, không phá async work |
-| Sau khi zero buffer, JS/Java string vẫn có thể tồn tại | Tài liệu và kiểm thử không hứa xóa tuyệt đối toàn RAM |
-| Secret không được đưa vào queue/log/analytics | Không có plaintext password hoặc token thô trong artifact phụ |
-| Pepper từ secret manager | Kiểm tra ranh giới khóa, cache lifetime và quyền trong memory |
-| Mô phỏng dump có token giả còn hiệu lực | Có playbook revoke/rotate và kiểm tra downstream |
-| Phát hiện dump public giả lập | Quy trình incident response/thu hồi chia sẻ hoạt động |
-| Phân loại phạm vi sự cố | Không mặc định mọi account bị ảnh hưởng, cũng không phủ nhận rủi ro thiếu bằng chứng |
-| Người dùng bị yêu cầu reset sau incident | Có token TTL/single-use, hash mới và session revocation phù hợp |
-| Support hoặc ticket chứa artifact nhạy cảm | Cơ chế ngăn chia sẻ, phân quyền và xóa theo quy trình |
-| Kiểm tra log/trace/test reports | Không xuất plaintext password, pepper, reset token hoặc TOTP secret |
+| Inspect production config | No automatic full heap dump enabled outside approved policies |
+| Trigger synthetic OOM in test env | Artifact creation/storage matches config; no uncontrolled uploads |
+| Normal user tries dump endpoint | Denied; no sensitive snapshot/profile exposed |
+| Operator without prod debug permission | Cannot manually trigger or download heap dumps |
+| Time-bounded approved operator | Access works only within scope and is audited |
+| Dump created in permissioned storage | File never lands in public directories or shared artifacts |
+| Transferring dumps between environments | Protected channel and recipient authentication enforced |
+| Dump retention TTL | Files/copies processed on schedule per policy |
+| Copies in versioned buckets/backups | Inventoried with an appropriate handling plan |
+| Crash report auto-upload | Does not carry full heap dumps outside trust boundary unapproved |
+| Using memory profile instead of dump | Can inspect allocation metrics without storing raw object values where supported |
+| Java `String` and `char[]` with fake secrets | Assess snapshot presence; never use real data |
+| Node.js strings and `Buffer` with fake data | Understand snapshot type, external memory, and limits of `fill(0)` |
+| Go pprof heap profile | Not misclassified as a full raw heap dump |
+| Python `tracemalloc` snapshot | Not mistaken for a file holding all object values |
+| Valid password verify | Uses stored salt/cost, never generates fresh salt on verify |
+| New hash creation | Approved KDF, fresh CSPRNG salt, policy-compliant cost |
+| Very long input test | Bounded before KDF; never retained unboundedly in queues |
+| High concurrent KDF requests | Semaphore, bounded queue, and RAM/CPU caps enforced |
+| Off-heap KDF memory usage | Monitors both RSS/native allocations and managed heap |
+| After hashing, app-owned mutable buffers | Zeroed at the right point where supported without breaking async work |
+| After buffer zeroing, JS/Java strings may remain | Docs and tests make no promise of total RAM erasure |
+| Secrets excluded from queues/logs/analytics | No plaintext passwords or raw tokens in secondary artifacts |
+| Pepper from secret manager | Verify key boundaries, cache lifetime, and memory permissions |
+| Simulate dump with active fake tokens | Revoke/rotate playbook executed and verified downstream |
+| Simulated public dump detection | Incident response / sharing-revocation workflow executes |
+| Incident scope classification | Neither assumes every account is hit nor denies risk without evidence |
+| Users required to reset after incident | Proper TTL/single-use tokens, fresh hashes, and session revocation |
+| Support or ticket containing sensitive artifact | Controls prevent sharing, restrict access, and delete per procedure |
+| Inspect logs/traces/test reports | No plaintext passwords, peppers, reset tokens, or TOTP secrets |
 
-**Không nên lấy dump từ production thật chỉ để kiểm thử liệu plaintext có xuất hiện**. Tạo account và secret **giả lập** trong môi trường cô lập để kiểm tra công cụ/kiểu dữ liệu; kiểm thử production nên ưu tiên **kiểm tra chính sách, quyền và cấu hình**. Khi cần dump thật cho điều tra, dùng quy trình phê duyệt và xử lý bảo mật.
+**Never take real production dumps just to test whether plaintext appears.** Create **synthetic** accounts and secrets in an isolated environment to test tools/types; production testing should prioritize **verifying policies, permissions, and configurations**. When a real dump is needed for an investigation, follow approval and secure-handling workflows.
 
-## 20. Checklist vận hành
+## 20. Operational checklist
 
-- [ ] Đã phân biệt full heap dump, core dump, heap profile, `tracemalloc` và thread dump; không đánh đồng mức độ dữ liệu.
-- [ ] Đã phân loại dump là artifact có thể chứa credential, token và dữ liệu cá nhân.
-- [ ] Đã kiểm kê cấu hình runtime tạo dump tự động và quyền attach/debug trên production.
-- [ ] Không có cổng inspector/profiler hoặc API dump công khai thiếu kiểm soát.
-- [ ] Có cơ chế phê duyệt/chứng minh nhu cầu trước khi lấy full dump production.
-- [ ] Ưu tiên metric, allocation profile tổng hợp hoặc tái hiện trên dữ liệu giả.
-- [ ] Dump được lưu ở nơi có quyền tối thiểu, encryption, audit và retention có thời hạn.
-- [ ] Không chia sẻ dump qua public bucket, ticket/chat rộng hoặc email không được bảo vệ.
-- [ ] Có quy trình quản lý bản sao tải về, artifact mirror, cloud backup và xóa sau điều tra.
-- [ ] Password plaintext không được đưa vào log, queue, cache lâu dài hoặc telemetry.
-- [ ] Buffer mutable thuộc ứng dụng được xử lý/xóa khi thích hợp; không giả định GC xóa mọi bản sao.
-- [ ] Không giữ plaintext trong closure/async queue quá thời gian thực sự cần thiết.
-- [ ] Pepper/API key/TOTP secret có chính sách cache, quyền đọc và rotation phù hợp.
-- [ ] Đã xác định liệu khóa KMS/HSM được giữ ngoài process hay API trả raw key về memory.
-- [ ] Password hash mới vẫn dùng Argon2id/bcrypt/scrypt/PBKDF2 được phê duyệt với salt CSPRNG riêng và work factor benchmark.
-- [ ] Verify dùng salt/cost đã lưu; không tự tạo salt mới trong đường login.
-- [ ] Có rate limit và giới hạn KDF concurrency, không hạ cost chỉ để tránh OOM.
-- [ ] Kết hợp theo dõi managed heap và native/RSS khi dùng memory-hard KDF.
-- [ ] Có playbook khi dump bị lộ: containment, scope, revocation/rotation, notification và remediation.
-- [ ] Đã kiểm thử quyền, retention, artifact upload, hành vi OOM và response với dữ liệu giả.
+- [ ] Distinguished full heap dumps, core dumps, heap profiles, `tracemalloc`, and thread dumps; never conflate data granularity.
+- [ ] Classified dumps as artifacts potentially containing credentials, tokens, and personal data.
+- [ ] Inventoried automatic runtime dump settings and production attach/debug permissions.
+- [ ] Zero uncontrolled public inspector/profiler ports or dump APIs.
+- [ ] Approval/justification process exists before taking full production dumps.
+- [ ] Prefer metrics, aggregated allocation profiles, or reproducing on synthetic data.
+- [ ] Store dumps with least privilege, encryption, auditing, and time-bounded retention.
+- [ ] Never share dumps via public buckets, broad tickets/chats, or unprotected email.
+- [ ] Process exists to manage downloaded copies, artifact mirrors, cloud backups, and post-investigation deletion.
+- [ ] Plaintext passwords never enter logs, queues, long-lived caches, or telemetry.
+- [ ] App-owned mutable buffers handled/cleared where appropriate; never assume GC erases all copies.
+- [ ] Never hold plaintext in closures/async queues longer than strictly needed.
+- [ ] Peppers/API keys/TOTP secrets have appropriate caching, read permissions, and rotation policies.
+- [ ] Verified whether KMS/HSM keeps keys outside the process or returns raw keys to memory.
+- [ ] New password hashes still use approved Argon2id/bcrypt/scrypt/PBKDF2 with unique CSPRNG salts and benchmarked work factors.
+- [ ] Verification uses stored salt/cost; never generates a fresh salt in the login path.
+- [ ] Rate limits and KDF concurrency bounds enforced; never lower cost merely to dodge OOM.
+- [ ] Monitor both managed heap and native/RSS when using memory-hard KDFs.
+- [ ] Playbook ready for dump exposure: containment, scope, revocation/rotation, notification, and remediation.
+- [ ] Tested permissions, retention, artifact uploads, OOM behavior, and responses using fake data.
 
-**Kết luận:** **Heap dump là một bản chụp có thể chứa bí mật đang tồn tại trong ứng dụng**, nên không được đối xử như file debug vô hại. Password KDF có salt và work factor vẫn thiết yếu để bảo vệ hash trong database trước dò đoán ngoại tuyến, nhưng **không bảo vệ plaintext password, session token hay pepper nếu chúng đã lọt vào một dump được truy cập trái phép**. Thiết kế tốt cần kết hợp **giảm số bản sao và lifetime của secret**, hiểu giới hạn của việc zero buffer/GC, phân biệt heap dump với core dump và allocation profile, **kiểm soát nghiêm ngặt việc tạo, lưu, chia sẻ, xóa dump**, đồng thời sẵn sàng thu hồi bí mật và xử lý sự cố khi artifact bị lộ. Mục tiêu không phải hứa rằng RAM không bao giờ chứa password, mà là **giảm rủi ro và kiểm soát mọi đường biến dữ liệu tạm thời trong bộ nhớ thành dữ liệu lâu dài có thể bị lấy cắp**.
+**Conclusion:** **A heap dump is a snapshot capable of capturing live secrets inside the application**, so it must never be treated as a harmless debug file. Password KDFs with salts and work factors remain vital for protecting hashes in the database against offline guessing, yet **do not protect plaintext passwords, session tokens, or peppers if they enter an unauthorized dump**. Good design combines **minimizing secret copies and lifetimes**, understanding the limits of buffer zeroing/GC, distinguishing heap dumps from core dumps and allocation profiles, **strictly governing dump creation, storage, sharing, and deletion**, and staying ready to revoke secrets and respond to incidents if artifacts leak. The goal is not promising RAM never holds passwords, but **reducing risk and controlling every path that turns transient memory data into long-lived stealable data**.

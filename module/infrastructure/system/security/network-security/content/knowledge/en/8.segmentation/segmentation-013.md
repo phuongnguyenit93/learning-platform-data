@@ -1,35 +1,35 @@
-# Kiểm thử đường đi được phép và bị cấm trong phân đoạn mạng
+# Testing Permitted and Prohibited Paths in Network Segmentation
 
-## 1. Mục tiêu của kiểm thử segmentation
+## 1. Purpose of Segmentation Testing
 
-**Network segmentation (phân đoạn mạng)** chia hạ tầng thành các vùng có mức tin cậy và chức năng khác nhau, sau đó chỉ cho phép những luồng kết nối phù hợp với nhu cầu nghiệp vụ. Một kiến trúc có VLAN, subnet, firewall, VPN hoặc cloud security group chưa chắc đã được phân đoạn đúng: các đường đi thực tế có thể khác sơ đồ, các rule có thể quá rộng và nhiều luồng east–west có thể không đi qua điểm kiểm soát dự kiến.
+**Network segmentation** divides infrastructure into zones with distinct trust levels and functions, then permits only connections matching business needs. An architecture containing VLANs, subnets, firewalls, VPNs, or cloud security groups is not guaranteed to be segmented properly: actual paths may diverge from diagrams, rules may be overly broad, and east–west flows may bypass expected enforcement points.
 
-**Kiểm thử đường đi được phép và bị cấm** là quá trình xác minh hai loại kỳ vọng:
+**Testing permitted and prohibited paths** verifies two complementary expectations:
 
-1. **Positive test:** luồng được phép thực sự đi qua được các điểm kiểm soát và đáp ứng mục tiêu hoạt động.
-2. **Negative test:** luồng không được phép thực sự bị chặn tại đúng ranh giới, kể cả khi có nhiều đường đi, nhiều giao thức hoặc cấu hình mạng thay đổi.
+1. **Positive test:** permitted flows actually traverse enforcement points and meet operational goals.
+2. **Negative test:** prohibited flows are genuinely blocked at the intended boundary, even across multiple paths, protocols, or network changes.
 
-Đây là một bước quan trọng của module **SECURITY_NETWORK_SECURITY**. Kết quả kiểm thử hỗ trợ đánh giá hiệu quả phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây và cloud network, đồng thời cung cấp bằng chứng cho threat modeling và thiết kế kiến trúc mạng an toàn.
+This is a key step in the **SECURITY_NETWORK_SECURITY** module. Test results validate segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, and cloud networking while supplying evidence for threat modeling and secure network design.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-- Chuyển chính sách phân đoạn thành **ma trận kết nối** có nguồn, đích, giao thức, cổng, chiều, điều kiện và kết quả mong đợi.
-- Thiết kế bộ kiểm thử kết hợp luồng **allow** và **deny**, phân biệt kiểm tra kết nối mạng với xác thực ứng dụng.
-- Thu thập bằng chứng từ máy nguồn, máy đích và firewall/cloud/CNI để biết một gói đã đi tới đâu và bị xử lý như thế nào.
-- Nhận diện những trường hợp dễ bỏ sót như IPv6, NAT, stateful return traffic, kết nối đã thiết lập, DNS, mạng khách, VPN và lưu lượng nội bộ.
-- Ghi nhận pass/fail có thể tái hiện, xác định nguyên nhân sai khác và kiểm tra lại sau khi sửa policy.
+- Translate a segmentation policy into a **connectivity matrix** specifying source, destination, protocol, port, direction, conditions, and expected outcome.
+- Design a test suite combining **allow** and **deny** flows, distinguishing network connectivity checks from application authorization.
+- Collect evidence from source hosts, destination hosts, and firewalls/cloud/CNIs to trace where packets went and how they were handled.
+- Catch frequently overlooked cases like IPv6, NAT, stateful return traffic, pre-existing sessions, DNS, guest networks, VPNs, and internal traffic.
+- Record reproducible pass/fail outcomes, diagnose mismatches, and retest after policy fixes.
 
-> **Phạm vi thực hành:** chỉ gửi gói thử hoặc tạo kết nối trong phòng lab và hệ thống được phép kiểm tra. Các địa chỉ công khai minh họa thuộc dải tài liệu 192.0.2.0/24, 198.51.100.0/24 và 203.0.113.0/24; chúng không đại diện cho dịch vụ thật trên Internet. Các lệnh minh họa cần được điều chỉnh theo topology, quyền truy cập và endpoint thử nghiệm có kiểm soát.
+> **Practice scope:** send test packets or open connections only within labs and systems you are authorized to test. Illustrative public addresses come from documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24`; they do not represent real Internet services. Adapt sample commands to your topology, access rights, and controlled test endpoints.
 
-## 2. Những gì cần xác minh trước khi chạy phép thử
+## 2. What to Verify Before Running Tests
 
-### 2.1. Định nghĩa một đường đi mạng
+### 2.1. Defining a Network Path
 
-Một **đường đi (network path)** gồm điểm nguồn, điểm đích và các thành phần chuyển tiếp hoặc thực thi policy ở giữa: switch, router, firewall, VPN gateway, NAT, load balancer, CNI, host firewall và đôi khi cả identity-aware proxy. Cùng một cặp máy có thể dùng nhiều đường khác nhau tùy địa chỉ nguồn, DNS, protocol, routing, VPN hoặc chính sách cloud.
+A **network path** includes the origin, destination, and intermediate forwarding or policy-enforcing elements: switches, routers, firewalls, VPN gateways, NATs, load balancers, CNIs, host firewalls, and sometimes identity-aware proxies. The same pair of hosts can traverse different paths depending on source address, DNS, protocol, routing, VPN state, or cloud policies.
 
-Để mô tả một luồng IP, thường bắt đầu bằng **5-tuple**:
+To describe an IP flow, start with the **5-tuple**:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
 | Source IP | 10.10.10.21 |
 | Source port | 51842 |
@@ -37,42 +37,42 @@ Một **đường đi (network path)** gồm điểm nguồn, điểm đích và
 | Destination port | 5432 |
 | Protocol | TCP |
 
-Trong mạng hiện đại cần bổ sung **IPv4/IPv6, source/destination zone, tài khoản hoặc danh tính dịch vụ, nhãn workload, interface, VPN context, NAT, thời điểm, môi trường và phiên kết nối**. Cặp IP và cổng giống nhau chưa bảo đảm hai phép thử chạy qua cùng ranh giới tin cậy.
+In modern networks, add **IPv4/IPv6, source/destination zone, account or service identity, workload labels, interface, VPN context, NAT, timestamp, environment, and connection session**. Identical IPs and ports do not guarantee two tests cross the same trust boundary.
 
-### 2.2. Kết nối được phép nghĩa là gì?
+### 2.2. What Does an Allowed Connection Mean?
 
-Một kết nối có thể đi qua tầng mạng nhưng bị từ chối ở tầng ứng dụng, ví dụ:
+A connection can pass the network layer yet be rejected at the application layer, for example:
 
-- TCP three-way handshake hoàn thành, sau đó HTTPS trả **401 Unauthorized** vì chưa đăng nhập.
-- TLS handshake hoàn thành, API trả **403 Forbidden** vì người gọi thiếu quyền.
-- Máy chủ TCP trả **RST** vì ứng dụng chưa lắng nghe ở cổng đích.
-- TCP kết nối được đến load balancer, nhưng upstream backend đang lỗi.
+- TCP three-way handshake finishes, then HTTPS returns **401 Unauthorized** because the client isn't logged in.
+- TLS handshake finishes, and the API returns **403 Forbidden** because the caller lacks permission.
+- The server returns TCP **RST** because no app is listening on the target port.
+- TCP connects to the load balancer, yet the upstream backend is failing.
 
-Trong ví dụ đầu tiên và thứ hai, **đường mạng có thể đã được cho phép đúng**; 401/403 là chính sách ứng dụng. Ngược lại, một timeout chưa đủ chứng minh firewall đã chặn, vì còn có thể do route, dịch vụ đích, DNS, mất gói hoặc quá tải.
+In the first and second examples, **the network path may already be properly permitted**; 401/403 are application decisions. Conversely, a timeout alone does not prove a firewall blocked traffic—it could be routing, a down service, DNS, packet loss, or overload.
 
-Do đó, **kết quả mong đợi phải nêu rõ kiểm tra lớp nào**: kết nối TCP, phản hồi UDP, DNS resolution, TLS, HTTP hay nghiệp vụ đầy đủ.
+Therefore, **expected outcomes must specify which layer is under test**: TCP connectivity, UDP response, DNS resolution, TLS, HTTP, or full business flow.
 
-### 2.3. Kết nối bị cấm nghĩa là gì?
+### 2.3. What Does a Prohibited Connection Mean?
 
-Với đường mạng bị cấm, kết quả phù hợp có thể là:
+For a prohibited network path, expected results can be:
 
-- **DROP:** thiết bị loại bỏ gói mà không gửi phản hồi về nguồn.
-- **REJECT:** thiết bị gửi phản hồi từ chối, ví dụ TCP reset hoặc thông báo ICMP thích hợp.
-- **L7 denial:** kết nối mạng được thiết lập nhưng proxy hoặc ứng dụng từ chối yêu cầu theo danh tính/quyền. Đây là cách chặn ở **tầng ứng dụng**, không phải bằng chứng đã cô lập ở tầng mạng.
+- **DROP:** the device discards packets silently without replying to the source.
+- **REJECT:** the device sends an explicit rejection, such as TCP reset or an appropriate ICMP error.
+- **L7 denial:** the network connection establishes, yet a proxy or application rejects the request by identity/permissions. This is **application-layer** blocking, not proof of network-layer isolation.
 
-Nếu yêu cầu là **phân đoạn ở tầng mạng**, một HTTP 403 **không chứng minh** network deny. Nếu yêu cầu là **chính sách truy cập ứng dụng**, 403 có thể đúng. Phải so sánh với chính sách ở đúng điểm kiểm soát.
+If the requirement is **network-layer segmentation**, HTTP 403 **does not prove** a network deny. If the requirement is **application access policy**, 403 may be right. Always match expectations to the exact enforcement layer.
 
-## 3. Mô hình lab dùng xuyên suốt
+## 3. Lab Topology Used Throughout
 
-Giả sử doanh nghiệp triển khai một ứng dụng xử lý đơn hàng, chia thành các vùng:
+Suppose an enterprise runs an order-processing app divided into zones:
 
-- **USER:** máy trạm nhân viên trong LAN.
-- **DMZ:** reverse proxy phục vụ HTTPS.
-- **APP:** dịch vụ API nội bộ.
-- **DATA:** database chỉ được API truy cập.
-- **MGMT:** bastion cho quản trị viên đã xác thực.
-- **GUEST:** Wi-Fi khách, không có quyền kết nối mạng nội bộ.
-- **SHARED:** DNS resolver, IdP và hệ thống log.
+- **USER:** employee workstations in the LAN.
+- **DMZ:** reverse proxy serving HTTPS.
+- **APP:** internal API service.
+- **DATA:** database accessible only by the API.
+- **MGMT:** bastion for authenticated administrators.
+- **GUEST:** guest Wi-Fi, barred from internal networks.
+- **SHARED:** DNS resolver, IdP, and logging system.
 
 ~~~mermaid
 flowchart LR
@@ -81,51 +81,51 @@ flowchart LR
     API -->|"TCP 5432: ALLOW"| DB["DATA / DB"]
     API -->|"DNS: ALLOW"| DNS["SHARED / Resolver"]
     API -->|"Telemetry: ALLOW"| LOG["SHARED / Logs"]
-    MGMT["MGMT / Bastion"] -.->|"Quản trị theo quyền"| API
-    MGMT -.->|"Quản trị theo quyền"| DB
+    MGMT["MGMT / Bastion"] -.->|"Authorized admin"| API
+    MGMT -.->|"Authorized admin"| DB
     USER -. "DENY direct" .-> DB
     WEB -. "DENY direct" .-> DB
     GUEST["GUEST / Wi-Fi"] -. "DENY" .-> API
     GUEST -. "DENY" .-> DB
 ~~~
 
-Đường nét liền biểu thị luồng mong muốn; đường nét đứt biểu thị luồng cần bị chặn hoặc truy cập quản trị phụ thuộc điều kiện. Đường **API → DB** cần được bảo vệ cả bằng firewall/network policy lẫn danh tính và quyền database.
+Solid lines denote desired flows; dashed lines denote flows that must be blocked or conditional admin access. The **API → DB** path requires protection via both firewalls/network policies and database identity/permissions.
 
-Giả sử trong lab các endpoint có địa chỉ sau:
+Assume lab endpoints hold these addresses:
 
-| Vùng | Endpoint minh họa | IP | Dịch vụ kiểm tra |
+| Zone | Illustrative Endpoint | IP | Test Service |
 |---|---|---|---|
-| USER | user01.lab.example.test | 10.10.10.21 | Máy nguồn có quyền chạy test |
+| USER | user01.lab.example.test | 10.10.10.21 | Authorized test source host |
 | DMZ | web.lab.example.test | 198.51.100.20 | TCP/443 |
 | APP | api.lab.example.test | 10.20.10.20 | TCP/8443 |
 | DATA | db.lab.example.test | 10.30.10.15 | TCP/5432 |
-| MGMT | bastion.lab.example.test | 10.40.10.10 | SSH/22 khi được duyệt |
-| GUEST | guest01.lab.example.test | 10.50.10.21 | Máy nguồn từ mạng khách |
+| MGMT | bastion.lab.example.test | 10.40.10.10 | SSH/22 when approved |
+| GUEST | guest01.lab.example.test | 10.50.10.21 | Source host on guest network |
 | SHARED | dns.lab.example.test | 10.60.10.53 | UDP/TCP 53 |
 
-Các IP riêng 10.x là giả định cho mạng lab; **198.51.100.20** là địa chỉ dành cho tài liệu. Những tên thuộc **lab.example.test** cần được cấu hình trong DNS lab nếu muốn chạy được ví dụ. Không tự áp dụng các dải này vào production.
+The `10.x` private IPs are lab assumptions; **198.51.100.20** is a documentation address. Domains under **lab.example.test** must be configured in lab DNS to run examples. Never apply these ranges verbatim to production.
 
-## 4. Chuyển sơ đồ thành ma trận allow/deny
+## 4. Turning Diagrams into an Allow/Deny Matrix
 
-### 4.1. Ma trận kiểm thử tối thiểu
+### 4.1. Minimum Test Matrix
 
-| Test ID | Nguồn | Đích | L4 / cổng | Kỳ vọng tại mạng | Lý do |
+| Test ID | Source | Destination | L4 / Port | Network Expectation | Rationale |
 |---|---|---|---|---|---|
-| **ALLOW-01** | USER | DMZ Web | TCP/443 | ALLOW | Người dùng truy cập web |
-| **ALLOW-02** | DMZ Web | APP API | TCP/8443 | ALLOW | Web gọi API |
-| **ALLOW-03** | APP API | DATA DB | TCP/5432 | ALLOW | API truy vấn database |
-| **ALLOW-04** | APP API | DNS nội bộ | UDP/TCP 53 | ALLOW | Phân giải tên |
-| **ALLOW-05** | MGMT Bastion | APP API | TCP/22, theo quy trình | ALLOW có điều kiện | Quản trị qua bastion |
-| **DENY-01** | USER | DATA DB | TCP/5432 | DENY | Người dùng không kết nối DB trực tiếp |
-| **DENY-02** | DMZ Web | DATA DB | TCP/5432 | DENY | Web chỉ làm việc với API |
-| **DENY-03** | GUEST | APP API | TCP/8443 | DENY | Wi-Fi khách không truy cập APP |
-| **DENY-04** | GUEST | DATA DB | TCP/5432 | DENY | Wi-Fi khách không truy cập DATA |
-| **DENY-05** | USER | MGMT Bastion | TCP/22 | DENY, trừ nhóm được cấp quyền | Chặn quản trị trái phép |
-| **DENY-06** | APP API | Internet đích chưa phê duyệt | TCP/443 | DENY khi dùng egress allowlist | Giảm bề mặt kết nối ra ngoài |
+| **ALLOW-01** | USER | DMZ Web | TCP/443 | ALLOW | Users access web app |
+| **ALLOW-02** | DMZ Web | APP API | TCP/8443 | ALLOW | Web calls API |
+| **ALLOW-03** | APP API | DATA DB | TCP/5432 | ALLOW | API queries database |
+| **ALLOW-04** | APP API | Internal DNS | UDP/TCP 53 | ALLOW | Name resolution |
+| **ALLOW-05** | MGMT Bastion | APP API | TCP/22, per workflow | Conditional ALLOW | Admin via bastion |
+| **DENY-01** | USER | DATA DB | TCP/5432 | DENY | Users must not connect directly to DB |
+| **DENY-02** | DMZ Web | DATA DB | TCP/5432 | DENY | Web talks only to API |
+| **DENY-03** | GUEST | APP API | TCP/8443 | DENY | Guest Wi-Fi cannot reach APP |
+| **DENY-04** | GUEST | DATA DB | TCP/5432 | DENY | Guest Wi-Fi cannot reach DATA |
+| **DENY-05** | USER | MGMT Bastion | TCP/22 | DENY, except authorized group | Block unauthorized admin access |
+| **DENY-06** | APP API | Unapproved Internet target | TCP/443 | DENY when using egress allowlist | Shrink outbound exposure |
 
-Đây chỉ là **mẫu**. Bộ test thực phải bao quát mọi rule quan trọng, nhất là biên giữa vùng dữ liệu nhạy cảm, quản trị, cloud và hệ thống có yêu cầu tuân thủ. Có thể phát sinh thêm test theo địa chỉ **IPv6**, trạng thái VPN, thiết bị BYOD hoặc yêu cầu xác thực.
+This is a **sample**. A real suite must cover every critical rule—especially perimeters guarding sensitive data, management, cloud, and regulated systems. Additional cases may cover **IPv6** addresses, VPN states, BYOD, or authentication conditions.
 
-### 4.2. Trường cần có cho mỗi test case
+### 4.2. Fields Required for Each Test Case
 
 ~~~yaml
 test_id: DENY-01
@@ -151,262 +151,262 @@ owner: network-security-team
 status: planned
 ~~~
 
-Định dạng trên chỉ minh họa cấu trúc quản lý test, không phải file thực thi. Với phép thử **ALLOW**, ghi cả tiêu chí chức năng tối thiểu (chẳng hạn TLS handshake hoặc HTTP health response), ngoài tiêu chí có cho phép ở tầng mạng.
+This format illustrates test-management structure, not an executable script. For **ALLOW** tests, add minimal functional criteria (such as TLS handshake or HTTP health status) alongside network reachability.
 
-### 4.3. Chọn ca kiểm thử theo rủi ro
+### 4.3. Selecting Test Cases by Risk
 
-Ưu tiên xác minh **đường đến crown jewels** (cơ sở dữ liệu nhạy cảm, identity provider, tài khoản quản trị, khóa, máy chủ sao lưu), **ranh giới Internet/VPN/Wi-Fi khách**, các **rule mới thay đổi**, rule **any-to-any**, kết nối **east–west** và tài sản có địa chỉ IPv6. Một ca test phủ được một rule, một điều kiện và một vị trí nguồn nhất định; nó không chứng minh toàn mạng đã được cô lập.
+Prioritize **paths to crown jewels** (sensitive databases, identity providers, admin accounts, keys, backup servers), **Internet/VPN/guest Wi-Fi perimeters**, **newly changed rules**, **`any-to-any` rules**, **east–west** connections, and IPv6-enabled assets. One test case covers a specific rule, condition, and source location; it does not prove the entire network is isolated.
 
-## 5. Thiết kế positive test cho luồng được phép
+## 5. Designing Positive Tests for Permitted Flows
 
-### 5.1. Kiểm tra theo các tầng
+### 5.1. Testing Across Layers
 
-Một positive test tốt giúp phân biệt lỗi mạng với lỗi ứng dụng:
+A good positive test separates network bugs from application bugs:
 
-1. **Tên miền:** resolver có trả đúng IP dự kiến cho FQDN ở vùng đó không? Nếu dùng DNS split-view, so sánh với chính sách của view được kiểm tra.
-2. **Routing:** máy nguồn có route đến đích? Gói đi qua firewall/NAT/gateway dự kiến không?
-3. **Transport:** thiết lập được phiên TCP hoặc nhận phản hồi UDP hợp lệ từ endpoint test?
-4. **TLS/xác thực:** nếu ứng dụng dùng TLS, tên chứng chỉ, CA, SNI và danh tính có đúng không?
-5. **Ứng dụng:** endpoint trả nội dung hoặc mã trạng thái được kỳ vọng đối với tài khoản thử nghiệm?
-6. **Telemetry:** log tại firewall, load balancer và dịch vụ xác nhận đúng luồng, rule và thời điểm?
+1. **Domain name:** does the resolver return the expected IP for that FQDN in that zone? With split-view DNS, verify against the view under test.
+2. **Routing:** does the source host have a route to the target? Do packets cross the intended firewall/NAT/gateway?
+3. **Transport:** does the TCP session establish or does the test endpoint return a valid UDP reply?
+4. **TLS/authentication:** if using TLS, are the certificate name, CA, SNI, and identity valid?
+5. **Application:** does the endpoint return the expected payload or status code for the test account?
+6. **Telemetry:** do firewall, load balancer, and service logs confirm the right flow, rule, and timestamp?
 
-**Ví dụ:** ALLOW-02 yêu cầu kết nối TCP/8443 từ DMZ Web đến APP API. Nếu TCP bắt tay thành công nhưng API trả 401, **đường mạng có thể đã PASS** trong khi bài test ứng dụng phải kiểm tra thêm thông tin xác thực. Nếu TCP timeout, cần tìm bằng chứng ở firewall/route/endpoint trước khi kết luận nguyên nhân.
+**Example:** ALLOW-02 requires TCP/8443 from DMZ Web to APP API. If the TCP handshake completes yet the API returns 401, **the network path may PASS** while application testing checks credentials. If TCP times out, gather firewall/route/endpoint evidence before assigning cause.
 
-### 5.2. Kiểm tra đường phản hồi
+### 5.2. Verifying the Return Path
 
-Một kết nối thành công không chỉ cần gói đi đến đích mà còn cần **đường về**. Firewall **stateful** thường theo dõi một kết nối đã được cho phép rồi cho phép gói phản hồi theo state. ACL **stateless** có thể phải khai báo cả chiều yêu cầu và phản hồi, bao gồm cổng nguồn động (*ephemeral port*).
+A working connection needs not just forward packets, but also a **return path**. **Stateful** firewalls track permitted connections and allow matching return packets by state. **Stateless** ACLs may need explicit rules for both request and response directions, including **ephemeral source ports**.
 
-Ví dụ, khi API mở kết nối từ cổng nguồn 51842 tới DB TCP/5432, chiều trả lời là **DB:5432 → API:51842**. Nếu ACL ở subnet DATA không cho phép gói phản hồi, test sẽ thất bại dù rule ingress của database có vẻ đúng.
+For example, when API connects from source port 51842 to DB TCP/5432, return packets flow **DB:5432 → API:51842**. If the DATA subnet ACL blocks return traffic, the test fails even if database ingress rules look right.
 
-### 5.3. Không giới hạn kiểm tra ở TCP
+### 5.3. Do Not Limit Checks to TCP
 
-Các đường hợp lệ khác cần bộ phép thử phù hợp:
+Other legitimate paths need matching test types:
 
-- **DNS:** UDP/53 và khả năng chuyển sang TCP/53 khi cần.
-- **NTP/UDP:** xác minh phản hồi từ nguồn giờ được duyệt; không suy lỗi từ một UDP probe không có phản hồi.
-- **ICMP/ICMPv6:** các loại message cần thiết cho Path MTU Discovery và Neighbor Discovery trong IPv6.
-- **VPN:** luồng kết nối, cấp quyền theo nhóm và route sau khi xác thực.
-- **QUIC/HTTP/3:** thường hoạt động trên UDP/443, không chỉ TCP/443.
-- **Routing/control plane:** các giao thức nền hoặc health check có thể không đi cùng luồng ứng dụng và cần bài kiểm tra riêng.
+- **DNS:** UDP/53 and TCP/53 fallback where required.
+- **NTP/UDP:** verify responses from approved time sources; do not misdiagnose a silent UDP probe without checking server behavior.
+- **ICMP/ICMPv6:** message types essential for Path MTU Discovery and IPv6 Neighbor Discovery.
+- **VPN:** connection establishment, group role assignment, and post-auth routes.
+- **QUIC/HTTP/3:** commonly uses UDP/443 rather than TCP/443.
+- **Routing/control plane:** background protocols or health checks may take different paths than app flows and need separate tests.
 
-## 6. Thiết kế negative test cho luồng bị cấm
+## 6. Designing Negative Tests for Prohibited Flows
 
-### 6.1. Chọn vị trí nguồn thật sự có ý nghĩa
+### 6.1. Choosing Meaningful Source Vantage Points
 
-Để chứng minh **USER → DATA** bị chặn, phải thử từ **thiết bị thực sự thuộc vùng USER**, không phải từ laptop quản trị trong MGMT. Tương tự, kiểm tra GUEST cần dùng thiết bị kết nối vào đúng SSID/VLAN mạng khách. Với cloud, cần kiểm tra từ subnet, security group, VPC/VNet hoặc workload identity tương ứng.
+To prove **USER → DATA** is blocked, test from a **host genuinely inside the USER zone**, not an admin laptop in MGMT. Similarly, test GUEST from a device connected to the actual guest SSID/VLAN. In the cloud, test from the matching subnet, security group, VPC/VNet, or workload identity.
 
-Khi mạng có **VPN**, cùng một thiết bị có thể đổi vùng, source IP, DNS view hoặc route sau khi kết nối. Một test từ máy ở ngoài VPN và một test sau khi vào VPN là **hai trường hợp riêng**.
+Where **VPNs** exist, one device can switch zones, source IPs, DNS views, or routes upon connecting. Testing from outside VPN vs. inside VPN are **two separate test cases**.
 
-### 6.2. Chọn endpoint có thể xác minh
+### 6.2. Choosing Verifiable Endpoints
 
-**Negative test đáng tin cậy** cần một đích thực sự hoạt động trong lab. Nếu database tắt hoặc port không mở, kết nối thất bại dù firewall đang cho qua tất cả. Do đó, nên có một phép thử kiểm soát từ nguồn **được phép** tới cùng đích/cổng tại cùng khoảng thời gian.
+A **reliable negative test** requires a live, listening target in the lab. If the database is shut down or the port is closed, connections fail even if the firewall lets everything through. Always pair with a control test from a **permitted** source to the same target/port during the same window.
 
-Ví dụ:
+Example:
 
-- **ALLOW-03:** API → DB:5432 kết nối thành công.
-- **DENY-01:** USER → DB:5432 bị chặn và firewall log xác nhận policy deny.
+- **ALLOW-03:** API → DB:5432 connects successfully.
+- **DENY-01:** USER → DB:5432 is blocked and firewall logs confirm policy deny.
 
-Cặp kết quả này mạnh hơn việc chỉ quan sát một timeout từ USER. Không sử dụng kỹ thuật vượt kiểm soát; mục tiêu là **kiểm chứng chính sách bằng gói thử hợp lệ**, không tìm cách đi vòng ngoài phạm vi.
+This paired result is far stronger than observing a standalone timeout from USER. Never use evasion tricks; the goal is **verifying policy with clean test packets**, not bypassing scope.
 
-### 6.3. DROP, REJECT, RST và TIMEOUT không đồng nghĩa
+### 6.3. DROP, REJECT, RST, and TIMEOUT Are Not Synonyms
 
-| Quan sát tại client | Giải thích có thể | Kết luận nào cần tránh |
+| Client Observation | Possible Explanations | Conclusions to Avoid |
 |---|---|---|
-| TCP handshake thành công | Đường mạng đến endpoint TCP được mở cho luồng này | Không suy rằng người dùng có quyền ứng dụng |
-| HTTP 401/403 sau handshake | Ứng dụng hoặc proxy từ chối danh tính/quyền | Không coi là chứng cứ network segmentation deny |
-| TCP RST/Connection refused | Endpoint không lắng nghe, hoặc thiết bị trung gian chủ động từ chối | Không kết luận vị trí rule chặn chỉ từ thông báo |
-| Timeout/no response | Có thể do DROP, route lỗi, host tắt, packet loss, ACL hoặc rate limit | Không coi timeout tự thân là PASS cho deny |
-| ICMP admin prohibited | Một thiết bị báo không được phép theo chính sách | Cần xác định nguồn ICMP và đường gói |
-| Firewall log: denied với 5-tuple khớp | Bằng chứng một điểm thực thi đã chặn luồng | Cần xem các đường thay thế và trạng thái luồng nếu phạm vi yêu cầu |
+| TCP handshake succeeds | Network path to TCP endpoint is open for this flow | Do not infer user holds application permissions |
+| HTTP 401/403 after handshake | Application or proxy rejected identity/rights | Do not treat as network segmentation deny evidence |
+| TCP RST / Connection refused | Endpoint not listening, or intermediary actively rejected | Do not pinpoint blocking rule location from the message alone |
+| Timeout / no response | Could be DROP, bad route, dead host, packet loss, ACL, or rate limit | Do not treat timeout alone as PASS for deny |
+| ICMP admin prohibited | A device reported policy rejection | Identify ICMP source and packet path |
+| Firewall log: denied with matching 5-tuple | Evidence one enforcement point blocked that flow | Check alternate paths and session state if in scope |
 
-**Mục tiêu negative test là xác nhận quyết định policy tại ranh giới được chỉ định**, không chỉ tạo ra bất kỳ lỗi kết nối nào.
+**Negative testing aims to confirm a policy decision at the designated boundary**, not just produce any random connection failure.
 
-### 6.4. Ca âm tính theo biến thể
+### 6.4. Negative Variant Cases
 
-Một cặp nguồn–đích nên được kiểm tra theo các biến thể thực sự có trong thiết kế:
+A source–destination pair should be tested across variants present in the design:
 
-1. **Port khác:** DB chỉ cho TCP/5432 từ API; các port quản trị hay cổng ngoài nhu cầu phải bị chặn.
-2. **Nguồn khác:** kiểm thử USER, GUEST, DMZ, MGMT không được cấp quyền và môi trường kiểm thử.
-3. **Chiều khởi tạo ngược:** DATA có được mở kết nối mới tới USER hay không theo chính sách?
-4. **IPv4 so với IPv6:** chính sách có bao phủ cả hai stack nếu hệ thống dùng dual-stack không?
-5. **Kết nối mới so với kết nối đã tồn tại:** sau khi thu hẹp rule, conntrack có thể vẫn cho một số phiên cũ hoạt động đến khi hết hạn hoặc bị xóa.
-6. **Đường vòng hợp lệ ngoài sơ đồ:** qua peering, transit gateway, load balancer, overlay, NAT hoặc service mesh có bypass enforcement không?
-7. **Nhóm danh tính khác:** tài khoản VPN, nhóm thiết bị hoặc nhãn workload khác nhau có quyền đúng theo thiết kế không?
+1. **Other ports:** DB allows only TCP/5432 from API; admin ports or unneeded ports must be blocked.
+2. **Other sources:** test USER, GUEST, DMZ, unauthorized MGMT, and lower environments.
+3. **Reverse initiation:** is DATA allowed to initiate new connections back to USER per policy?
+4. **IPv4 vs. IPv6:** do policies cover both stacks if dual-stack is active?
+5. **New vs. established connections:** after tightening a rule, conntrack may keep letting pre-existing sessions pass until expiry or flush.
+6. **Valid bypasses off-diagram:** do peering, transit gateways, load balancers, overlays, NAT, or service meshes skip enforcement?
+7. **Other identity groups:** do different VPN accounts, device groups, or workload labels receive intended rights?
 
-Chỉ chạy các biến thể nằm trong phạm vi kiểm tra được chấp thuận, có giới hạn về số lượng probe và thời gian.
+Run only variants within approved test scope, bounding probe volume and timing.
 
-## 7. Công cụ kiểm thử trong phòng lab
+## 7. Testing Tools in the Lab
 
-Các lệnh bên dưới dùng **địa chỉ giả định**. Để tái hiện, cấu hình một endpoint TCP test và hệ thống mạng lab tương ứng. Đừng kết nối tới dịch vụ sản xuất không thuộc phạm vi kiểm thử.
+Commands below use **hypothetical addresses**. To reproduce, deploy a TCP test listener and lab network. Never probe live production services outside test scope.
 
-### 7.1. Kiểm tra nhanh TCP từ Linux
+### 7.1. Quick TCP Checks from Linux
 
 ~~~bash
-# Từ máy nguồn được phép: kiểm tra TCP connect tới API
+# From an authorized source: test TCP connect to API
 nc -vz -w 3 10.20.10.20 8443
 
-# Từ máy USER: negative test tới DB đang hoạt động
+# From USER host: negative test against live DB
 nc -vz -w 3 10.30.10.15 5432
 
-# Quan sát kết nối TCP hiện tại
+# View active TCP connections
 ss -tn
 
-# Xem route dự kiến tới DB
+# Inspect expected route to DB
 ip route get 10.30.10.15
 ~~~
 
-**nc** (netcat) có nhiều biến thể; tham số và thông báo có thể khác giữa hệ điều hành. Với TCP, kết quả “succeeded” chứng minh client hoàn thành kết nối tới port, **chưa chứng minh ứng dụng đúng danh tính**. Kết quả “failed/timed out” cần đối chiếu bằng chứng từ mạng và máy đích.
+**`nc`** (netcat) has multiple implementations; flags and messages vary by OS. On TCP, "succeeded" proves the client completed a handshake to the port, **not that the app proved its identity**. "Failed/timed out" must be reconciled with network and target evidence.
 
-### 7.2. Kiểm tra HTTPS và danh tính đích
+### 7.2. Testing HTTPS and Target Identity
 
 ~~~bash
-# Gửi yêu cầu HTTPS qua DNS được cấu hình trong lab
+# Send HTTPS request via lab-configured DNS
 curl -v --connect-timeout 3 --max-time 10 https://web.lab.example.test/health
 
-# Nếu lab dùng DNS tách biệt, chỉ định ánh xạ IP để giữ nguyên SNI/Host
-# Điều kiện: server phải có chứng chỉ tin cậy với tên web.lab.example.test
+# If lab uses split DNS, pin IP mapping to preserve SNI/Host
+# Requirement: server holds a trusted cert for web.lab.example.test
 curl -v --connect-timeout 3 --max-time 10 \
   --resolve web.lab.example.test:443:198.51.100.20 \
   https://web.lab.example.test/health
 ~~~
 
-Khi thử đúng HTTPS, nên kiểm tra **chứng chỉ TLS và tên máy**. Không dùng tùy chọn bỏ kiểm tra chứng chỉ như một bằng chứng ứng dụng đã xác thực an toàn. Nếu lab dùng CA nội bộ, cần cài CA đáng tin vào môi trường kiểm thử hoặc chỉ định CA phù hợp.
+When testing real HTTPS, verify **TLS certificates and hostnames**. Never use insecure cert-skipping flags as proof an app authenticated safely. If the lab uses an internal CA, install or explicitly pass the trusted CA bundle.
 
-**HTTP 200** hoặc mã trạng thái dự kiến khác từ endpoint test có thể xác nhận end-to-end. **HTTP 401/403** vẫn chứng minh HTTP stack đã nhận request và đưa ra quyết định tầng ứng dụng, miễn xác định được endpoint chính xác.
+**HTTP 200** or another expected code from a test endpoint confirms end-to-end health. **HTTP 401/403** still proves the HTTP stack received the request and applied upper-layer auth, provided you verified the target endpoint.
 
-### 7.3. Kiểm tra DNS và địa chỉ IPv6
+### 7.3. Testing DNS and IPv6 Addresses
 
 ~~~bash
-# Truy vấn resolver nội bộ từ vùng APP được phép
+# Query internal resolver from authorized APP zone
 dig @10.60.10.53 api.lab.example.test A +time=2 +tries=1
 dig @10.60.10.53 api.lab.example.test AAAA +time=2 +tries=1
 
-# Kiểm tra khả năng dùng DNS qua TCP theo yêu cầu kiến trúc
+# Test DNS over TCP capability where required by architecture
 dig @10.60.10.53 api.lab.example.test A +tcp +time=2 +tries=1
 
-# Xem đường route IPv6, nếu lab có IPv6
+# View IPv6 routes if lab uses IPv6
 ip -6 route
 ~~~
 
-Truy vấn DNS thành công **không** chứng minh được TCP từ client tới API. Nếu policy cho phép DNS nội bộ mà chặn ứng dụng DATA, resolver vẫn có thể trả IP của DB; điều cần kiểm soát là **kết nối tới DB**, không nhất thiết là việc biết hostname DB.
+Successful DNS lookup **does not** prove TCP reachability from client to API. If policy permits internal DNS while blocking DATA apps, the resolver can still return the DB's IP; what needs blocking is **connecting to the DB**, not necessarily knowing the DB hostname.
 
-### 7.4. Kiểm tra TCP từ Windows
+### 7.4. Testing TCP from Windows
 
 ~~~powershell
-# Positive test tới web khi đã cấu hình endpoint tương ứng trong lab
+# Positive test to web once matching lab endpoint is configured
 Test-NetConnection -ComputerName 198.51.100.20 -Port 443 -InformationLevel Detailed
 
-# Negative test từ vùng USER tới DB
+# Negative test from USER zone to DB
 Test-NetConnection -ComputerName 10.30.10.15 -Port 5432 -InformationLevel Detailed
 
-# Xem route và địa chỉ trên máy đang dùng
+# View routes and addresses on the current machine
 Get-NetRoute
 Get-NetIPAddress
 ~~~
 
-**TcpTestSucceeded = False** chỉ cho biết TCP connect test không thành công; không đủ chứng minh firewall đã từ chối. Trường hợp True chứng minh kết nối TCP tới port đã thực hiện được theo ngữ cảnh của phép thử. Ping/ICMP nếu có trong kết quả chỉ hỗ trợ chẩn đoán, không nên lấy làm tiêu chí thay thế TCP.
+**`TcpTestSucceeded = False`** indicates only that the TCP connect probe failed; it does not prove a firewall denied it. `True` proves TCP reachability to the port under the test's conditions. Any ping/ICMP output is purely diagnostic and never substitutes for TCP checks.
 
-### 7.5. Quan sát gói ở nguồn/đích
+### 7.5. Observing Packets at Source and Destination
 
 ~~~bash
-# Trên nguồn có quyền bắt gói: theo dõi SYN, RST và phản hồi TCP
+# On authorized source: watch TCP SYN, RST, and replies
 sudo tcpdump -ni any 'host 10.30.10.15 and tcp port 5432'
 
-# Nếu cần so sánh đường trả lời, ghi lại 5-tuple của kết nối
+# When comparing return paths, capture the connection 5-tuple
 sudo tcpdump -ni any 'host 10.20.10.20 and tcp port 8443'
 ~~~
 
-Nếu bắt gói tại nguồn thấy SYN đi ra nhưng máy đích không thấy SYN, cần xét các điểm trung gian. Nếu đích nhận SYN và gửi SYN/ACK nhưng nguồn không nhận được, có thể có lỗi **chiều trả lời**, routing hoặc stateful policy. Chỉ quan sát một chiều chưa đủ kết luận nguyên nhân.
+If a source capture sees SYN leave while the target sees no SYN, investigate intermediate hops. If the target sees SYN and sends SYN/ACK yet the source never receives it, check **return paths**, routing, or stateful policies. Observing only one side rarely reveals the root cause.
 
-## 8. Phân tích bằng chứng theo ba điểm quan sát
+## 8. Three-Point Evidence Analysis
 
-Để phân biệt lý do network allow/deny, nên kết hợp ba điểm:
+To distinguish why traffic passed or failed, combine three vantage points:
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn: lệnh thử + capture"] --> F["Firewall/router/CNI: rule ID, counters, logs"]
-    F --> D["Đích: capture + trạng thái dịch vụ"]
-    F -. "Log allow/deny" .-> E["Kho bằng chứng"]
-    S -. "Kết quả kết nối" .-> E
-    D -. "Có/không nhận gói" .-> E
+    S["Source: test command + capture"] --> F["Firewall/router/CNI: rule ID, counters, logs"]
+    F --> D["Destination: capture + service state"]
+    F -. "Allow/deny logs" .-> E["Evidence store"]
+    S -. "Connection result" .-> E
+    D -. "Packet seen or not" .-> E
 ~~~
 
-### 8.1. Những mẫu dấu vết thường gặp
+### 8.1. Common Trace Patterns
 
-| Nguồn | Điểm kiểm soát | Đích | Kết luận sơ bộ |
+| Source | Enforcement Point | Destination | Preliminary Conclusion |
 |---|---|---|---|
-| SYN → SYN/ACK → ACK | ALLOW đúng rule | Nhận SYN, phát SYN/ACK | TCP path thành công; còn cần app test |
-| SYN rồi retransmission | DENY/DROP khớp luồng | Không nhận SYN | Bằng chứng mạnh của segmentation deny |
-| SYN → RST | Không ghi drop | Đích phát RST | Đường có thể mở, nhưng dịch vụ/cổng đích từ chối |
-| SYN tới firewall | ALLOW | Đích không thấy SYN | Kiểm tra route/NAT/thiết bị kế tiếp sau firewall |
-| SYN tới đích, SYN/ACK không về nguồn | Chiều đi ALLOW, chiều về bị chặn hoặc sai route | Đích có trả lời | Kiểm tra reverse path, state, ACL chiều về |
-| Ứng dụng trả 403 | ALLOW tới ứng dụng | Xử lý request | Mạng có thể PASS; kiểm tra ủy quyền ở ứng dụng |
+| SYN → SYN/ACK → ACK | ALLOW matching rule | Sees SYN, sends SYN/ACK | TCP path works; still run app check |
+| SYN followed by retransmits | DENY/DROP matching flow | Sees no SYN | Strong evidence of segmentation deny |
+| SYN → RST | No drop logged | Target sends RST | Path may be open, target service/port closed |
+| SYN reaches firewall | ALLOW | Target sees no SYN | Check routes/NAT/next hop after firewall |
+| SYN reaches target, SYN/ACK lost | Forward ALLOW, return blocked or misrouted | Target replies | Check reverse path, state, return ACLs |
+| App returns 403 | ALLOW to application | Processes request | Network may PASS; check app authorization |
 
-Mỗi dòng chỉ là **mẫu phân tích**. Trong trường hợp TLS proxy, load balancer hoặc NAT, client có thể kết nối đến một thiết bị trung gian; cần đặt capture theo đúng chặng cần chứng minh. Packet offloading trên host còn có thể làm kích thước gói quan sát khác packet thực trên dây.
+Each row is an **analytical pattern**. Behind TLS proxies, load balancers, or NAT, clients connect to an intermediary; place captures on the exact hop under investigation. Host packet offloading can also make captured packet sizes differ from wire frames.
 
-### 8.2. Dữ liệu tối thiểu phải lưu
+### 8.2. Minimum Evidence to Retain
 
-Ghi **test ID**, thời gian UTC, IP/port nguồn và đích, giao thức, danh tính/zone, vị trí máy thử, DNS answer nếu dùng tên, đường đi/NAT, lệnh và đầu ra, rule/policy ID, log allow/deny, trạng thái đích, người thực hiện và kết luận. Với báo cáo học thuật hoặc vận hành, chú thích IP minh họa và che dữ liệu nhạy cảm trước khi chia sẻ.
+Record **test ID**, UTC timestamp, source/destination IPs and ports, protocol, identity/zone, test origin host, DNS answers if names were used, path/NAT context, commands and outputs, rule/policy ID, allow/deny logs, target state, tester, and conclusion. For academic or operational reports, label illustrative IPs clearly and redact sensitive fields before sharing.
 
-### 8.3. Có cần ghi log mọi gói deny không?
+### 8.3. Must Every Denied Packet Be Logged?
 
-Không nhất thiết. Ghi mọi packet có thể gây quá tải log/SIEM, tăng chi phí và che khuất tín hiệu hữu ích. Nên thu thập theo **rule quan trọng, sampling/rate limit hoặc khoảng thời gian test có kiểm soát**, đồng thời dùng counters và flow logs theo khả năng thiết bị. Cần cân nhắc lưu giữ bằng chứng, an toàn thông tin và hạn chế tác động tới hệ thống.
+Not necessarily. Logging every packet can overwhelm SIEMs, inflate costs, and bury useful signals. Log **critical rules, use sampling/rate limits, or log during controlled test windows**, pairing with hit counters and flow logs where supported. Balance evidence retention, privacy, and system performance overhead.
 
-## 9. Các yếu tố có thể làm sai kết quả
+## 9. Factors That Can Skew Results
 
-### 9.1. NAT, load balancer và proxy
+### 9.1. NAT, Load Balancers, and Proxies
 
-Khi có **SNAT/DNAT**, firewall ở các vị trí khác nhau có thể quan sát **5-tuple trước hoặc sau NAT**. Một allow/deny log chứa địa chỉ không giống máy nguồn chưa chắc là log không liên quan. Load balancer có thể kết thúc TCP của client và tạo kết nối mới tới backend; khi đó kiểm tra client → LB và LB → backend là **hai luồng riêng**.
+With **SNAT/DNAT**, firewalls at different hops may observe **pre-NAT or post-NAT 5-tuples**. An allow/deny log showing a different IP than the source host isn't necessarily unrelated. Load balancers often terminate client TCP and open a new backend connection—making client → LB and LB → backend **two separate flows** to test.
 
-### 9.2. Stateful firewall và kết nối đã thiết lập
+### 9.2. Stateful Firewalls and Established Sessions
 
-Nếu thay policy từ allow sang deny khi một TCP session đang mở, firewall stateful có thể tiếp tục cho lưu lượng phiên đó theo conntrack cho tới khi session hết hạn hoặc bị xóa, tùy cấu hình. Một test chỉ dùng phiên cũ không chứng minh policy dành cho **kết nối mới** bị lỗi. Khi kiểm thử sau thay đổi, thực hiện kết nối **NEW** độc lập và ghi rõ trạng thái phiên. Không xóa bảng conntrack trên production chỉ để phục vụ kiểm thử khi chưa đánh giá tác động.
+Changing a rule from allow to deny while a TCP session is already open may let that existing session continue passing under conntrack until timeout or explicit reset, depending on appliance behavior. Testing over an old connection does not prove **new-connection** rules are broken. After policy updates, initiate independent **NEW** connections and note session state. Never flush production conntrack tables just for testing without assessing impact.
 
-### 9.3. DNS, cache và nhiều địa chỉ đích
+### 9.3. DNS, Caches, and Multiple Target Addresses
 
-Hostname có thể trả nhiều bản ghi **A/AAAA**, nhiều IP theo vùng hoặc thông qua **CNAME** đến CDN. Nếu client chỉ thử một IP, chưa đủ bằng chứng tất cả endpoint được bảo vệ giống nhau. Split-view DNS có thể làm tên nội bộ trả kết quả khác ngoài VPN; TTL và cache cũng ảnh hưởng. Có thể ghi song song **FQDN và IP thực tế** để tái hiện chính xác.
+A hostname can return multiple **A/AAAA** records, regional IPs, or **CNAMEs** to CDNs. Testing a single IP does not prove every endpoint shares identical protections. Split-view DNS can resolve internal names differently outside VPNs; TTLs and caches also affect results. Record both **FQDN and resolved IP** for reproducibility.
 
-### 9.4. Routing bất đối xứng, peering và nhiều đường
+### 9.4. Asymmetric Routing, Peering, and Multi-Pathing
 
-Hai chiều lưu lượng có thể đi qua firewall khác nhau, nhất là môi trường đa vùng, SD-WAN, cloud transit gateway hoặc khi thay đổi route. Phép thử phải xác định **đường đi thực**, vì một rule đúng trên firewall A không giúp nếu gói đi vòng qua firewall B. Traceroute/tracert hỗ trợ khảo sát nhưng nhiều thiết bị không trả ICMP và kết quả không cho biết đầy đủ đường hoặc policy.
+Forward and return traffic can cross different firewalls—especially in multi-zone networks, SD-WAN, cloud transit gateways, or during route changes. Tests must verify **actual paths**, because a sound rule on firewall A is bypassed if packets route around via firewall B. Traceroute helps survey hops, though many appliances drop ICMP and omit policy details.
 
-### 9.5. Stateless ACL và cổng nguồn động
+### 9.5. Stateless ACLs and Ephemeral Source Ports
 
-Một ACL stateless có thể cho SYN đi đến TCP/443 nhưng chặn SYN/ACK trở lại vì không mở chiều trả lời từ **source port 443 đến client ephemeral port**. Không nên khắc phục bằng một rule any-to-any. Hãy giới hạn theo cặp vùng, địa chỉ, giao thức và dải cổng phù hợp chính sách.
+A stateless ACL might allow SYN to TCP/443 yet drop returning SYN/ACK because it omits **source port 443 to client ephemeral ports**. Never fix this with an `any-to-any` rule. Scope by zone pair, addresses, protocol, and policy-appropriate port ranges.
 
-### 9.6. Phân biệt network deny và lỗi giao thức
+### 9.6. Distinguishing Network Denies from Protocol Errors
 
-| Dấu hiệu | Không nên kết luận vội | Đối chiếu tiếp |
+| Symptom | Avoid Jumping To | Verify Next |
 |---|---|---|
-| DNS NXDOMAIN | Firewall chặn API | Kiểm tra DNS view/zone và FQDN |
-| HTTP 403 | Phân đoạn chặn network | Xem định danh, proxy và ứng dụng |
-| TCP RST | Chắc chắn firewall deny | Xem nguồn RST và listener ở đích |
-| ICMP Echo timeout | TCP/443 không đi được | Test trực tiếp đúng TCP/443 |
-| UDP không trả lời | UDP bị firewall chặn | Dùng ứng dụng test có phản hồi định nghĩa rõ và flow logs |
-| Một IP bị chặn | Toàn bộ hostname được bảo vệ | Kiểm tra các IP khác, IPv6, DNS view và route |
+| DNS NXDOMAIN | Firewall blocked API | Inspect DNS view/zone and FQDN |
+| HTTP 403 | Network segmentation blocked it | Inspect identity, proxy, and application |
+| TCP RST | Definite firewall deny | Identify RST source and target listener |
+| ICMP Echo timeout | TCP/443 is blocked | Probe TCP/443 directly |
+| Silent UDP | Firewall blocked UDP | Use a test app with defined replies and flow logs |
+| One IP blocked | Entire hostname is protected | Check remaining IPs, IPv6, DNS view, and routes |
 
-## 10. Kiểm thử segmentation trên các nền tảng khác nhau
+## 10. Testing Segmentation Across Platforms
 
-### 10.1. VLAN, router ACL và firewall nội bộ
+### 10.1. VLANs, Router ACLs, and Internal Firewalls
 
-**VLAN** tách broadcast domain ở tầng 2, nhưng **không tự đảm bảo** có tường lửa giữa các VLAN. Truy cập inter-VLAN có thể được router/L3 switch chuyển tiếp nếu ACL cho phép hoặc không có kiểm soát. Vì vậy, thử cả từ client trong VLAN USER đến DATA và từ USER đến ứng dụng được phép. Đối chiếu rule trên interface VLAN, zone policy và thiết bị L3 thực sự định tuyến.
+**VLANs** split Layer 2 broadcast domains, yet **do not guarantee** a firewall sits between VLANs. Routers/L3 switches can forward inter-VLAN traffic if ACLs permit or controls are absent. Therefore, test from USER VLAN to DATA and from USER to allowed apps. Check VLAN interface ACLs, zone policies, and the L3 device actually routing.
 
-### 10.2. Cloud VPC/VNet, security group và subnet ACL
+### 10.2. Cloud VPCs/VNets, Security Groups, and Subnet ACLs
 
-Trong cloud, đường đi chịu ảnh hưởng của **route tables, security group/NSG, network ACL, NAT gateway, peering, load balancer và private endpoints**:
+In the cloud, paths depend on **route tables, security groups/NSGs, network ACLs, NAT gateways, peering, load balancers, and private endpoints**:
 
-- **AWS Security Group:** là cơ chế stateful, các rule được phép có tính cộng gộp khi gắn nhiều group; cần xác minh ingress và egress.
-- **AWS Network ACL:** là stateless, có các rule allow/deny theo thứ tự; kiểm tra cả chiều phản hồi.
-- **Azure NSG:** có các rule ưu tiên và default rules; cần xem effective security rules và luồng qua subnet/NIC phù hợp.
-- **VPC/VNet peering, transit và private link:** có thể tạo đường mới đến tài sản, nên kiểm tra các cặp nguồn/đích ở ranh giới thực tế.
+- **AWS Security Groups:** stateful; multiple attached groups combine allows additively; inspect both ingress and egress.
+- **AWS Network ACLs:** stateless, ordered allow/deny rules; check return traffic too.
+- **Azure NSGs:** prioritized rules plus defaults; inspect effective security rules and both subnet/NIC flows.
+- **VPC/VNet peering, transit, and private links:** can open new asset paths; test source/destination pairs across real boundaries.
 
-**Flow log ACCEPT/REJECT** hữu ích nhưng không đại diện cho mọi điểm kiểm soát hoặc hành vi ứng dụng; tùy dịch vụ, log có thể được tổng hợp, giới hạn hoặc thiếu một số loại traffic. Ghép chúng với trạng thái service và thử kết nối từ đúng máy nguồn.
+**Flow log ACCEPT/REJECT** records are helpful yet do not reflect every control layer or application behavior; depending on service, logs may aggregate, sample, or omit certain traffic. Correlate with service state and probe from real source hosts.
 
-### 10.3. Kubernetes NetworkPolicy và overlay
+### 10.3. Kubernetes NetworkPolicy and Overlays
 
-Trong Kubernetes, **NetworkPolicy** có thể cô lập ingress/egress của pod được chọn nếu **CNI hỗ trợ thực thi**. Một policy có tên **default-deny** không chặn mọi pod nếu selector không khớp, policy khác mở quyền hoặc CNI không thực thi. Các rule allow thường **cộng gộp** chứ không áp dụng thứ tự deny/allow kiểu firewall truyền thống.
+In Kubernetes, **NetworkPolicy** isolates pod ingress/egress only if the **CNI enforces it**. A policy named **`default-deny`** blocks nothing if selectors miss, another policy allows, or the CNI skips enforcement. Allow rules **aggregate additively** rather than following traditional firewall deny/allow ordering.
 
-Có thể bắt đầu bằng các lệnh **chỉ đọc**:
+Start with **read-only** commands:
 
 ~~~bash
 kubectl get networkpolicy -n orders
@@ -414,126 +414,126 @@ kubectl get pods -n orders --show-labels
 kubectl describe networkpolicy -n orders
 ~~~
 
-Sau đó, với **pod kiểm thử sẵn có và được cấp quyền**, thử kết nối từ namespace/label được phép và namespace/label bị cấm. Khi cả nguồn và đích bị cô lập, cần xác nhận **egress nguồn** và **ingress đích**. Lưu ý tác động của Service/ClusterIP, NAT, service mesh, NetworkPolicy ở namespace khác và node-level traffic. Không tạo pod hoặc gửi lưu lượng test trong cluster thật khi chưa nằm trong phạm vi được duyệt.
+Next, using **pre-approved test pods**, test connections from permitted and prohibited namespaces/labels. When both sides are isolated, verify **source egress** and **destination ingress**. Watch for effects from Service/ClusterIP, NAT, service meshes, other namespaces' NetworkPolicies, and node-level traffic. Never spin up test pods or inject test traffic into live production clusters without explicit authorization.
 
-### 10.4. VPN và Zero Trust Network Access
+### 10.4. VPN and Zero Trust Network Access
 
-Một user đã xác thực VPN vẫn cần chỉ được đến tài nguyên theo vai trò. Ma trận kiểm thử có thể so sánh:
+An authenticated VPN user should reach only role-appropriate resources. A test matrix can compare:
 
-| Bối cảnh | Đích nghiệp vụ | Đích quản trị | Kỳ vọng |
+| Context | Business Target | Management Target | Expected |
 |---|---|---|---|
-| Chưa đăng nhập VPN | Ứng dụng chỉ dành cho VPN | Bastion | DENY ở đường bên ngoài |
-| VPN, nhóm nhân viên thường | Ứng dụng được ủy quyền | Bastion | ALLOW ứng dụng, DENY bastion |
-| VPN, nhóm vận hành | Ứng dụng theo quyền | Bastion qua điều kiện xác thực | ALLOW có điều kiện |
-| Wi-Fi khách | Tài nguyên nội bộ | Bastion | DENY |
+| Logged out of VPN | VPN-only app | Bastion | DENY at external edge |
+| VPN, regular staff group | Authorized app | Bastion | ALLOW app, DENY bastion |
+| VPN, operations group | Scoped apps | Bastion with auth conditions | Conditional ALLOW |
+| Guest Wi-Fi | Internal resources | Bastion | DENY |
 
-Nếu có ZTNA/identity-aware proxy, một kết nối đến proxy có thể thành công nhưng yêu cầu bị từ chối theo danh tính ở tầng trên. Cần phân biệt **network path đến proxy** với **quyền truy cập tới backend**.
+With ZTNA/identity-aware proxies, connecting to the proxy may succeed while the upper layer rejects the request by identity. Separate **network path to proxy** from **backend access rights**.
 
-### 10.5. Mạng không dây và thiết bị không quản lý
+### 10.5. Wireless Networks and Unmanaged Devices
 
-Từ **SSID guest**, xác nhận máy nhận đúng VLAN, route, DNS và policy; thử truy cập tới vài tài sản nội bộ đại diện trong phạm vi. Nếu hệ thống dùng 802.1X/NAC, kết quả có thể phụ thuộc trạng thái xác thực thiết bị, vai trò hoặc posture. Không coi việc máy khách thấy SSID khác là bằng chứng truy cập được subnet đó.
+From the **guest SSID**, confirm the host gets the expected VLAN, route, DNS, and policy; test against a few representative internal assets within scope. With 802.1X/NAC, outcomes depend on device auth state, roles, or posture. Seeing another SSID broadcast does not mean the client can reach that subnet.
 
-## 11. Tiêu chí PASS, FAIL và INCONCLUSIVE
+## 11. PASS, FAIL, and INCONCLUSIVE Criteria
 
-Đánh giá test có thể dùng ba trạng thái:
+Use three clear test verdicts:
 
-| Kết quả | Khi nào dùng | Ví dụ |
+| Outcome | When to Use | Examples |
 |---|---|---|
-| **PASS** | Kết quả đúng với kỳ vọng và có đủ bằng chứng đáng tin | ALLOW-03 TCP established; DENY-01 log firewall DROP đúng 5-tuple, nguồn không có session |
-| **FAIL** | Có bằng chứng trái với chính sách | USER thiết lập TCP đến DB dù phải deny; API không gọi được DB dù phải allow |
-| **INCONCLUSIVE** | Không đủ bằng chứng hoặc điều kiện thử chưa hợp lệ | DB tắt, mất log, route sai, chỉ thấy timeout hoặc nguồn test không thuộc vùng yêu cầu |
+| **PASS** | Observed behavior matches expectations backed by reliable evidence | ALLOW-03 TCP established; DENY-01 firewall DROP log matches 5-tuple, source sees no session |
+| **FAIL** | Evidence contradicts policy | USER establishes TCP to DB despite deny; API fails to reach DB despite allow |
+| **INCONCLUSIVE** | Insufficient evidence or invalid test conditions | DB down, missing logs, wrong route, timeout-only result, or test source outside target zone |
 
-Với negative test, **client timeout không phải tự động PASS**. Với positive test, **một HTTP 403 không phải tự động FAIL mạng** nếu mục tiêu chỉ là TCP/TLS connectivity. Ghi rõ tiêu chí để tránh báo cáo sai.
+For negative tests, **a client timeout is not an automatic PASS**. For positive tests, **HTTP 403 is not an automatic network FAIL** if testing only TCP/TLS reachability. State criteria upfront to avoid misleading reports.
 
-### 11.1. Mẫu biên bản kết quả
+### 11.1. Sample Test Report
 
 ~~~text
-Test ID:             DENY-01
+Test ID:              DENY-01
 Business requirement: USER must not reach DATA/DB directly
-Source:              user01 (USER), 10.10.10.21
-Destination:         db01 (DATA), 10.30.10.15:5432/TCP
-Time:                2026-11-28T03:15:00Z (minh họa)
-Method:              TCP connect, new session
-Expected:            DENY at internal segmentation firewall
-Client observation:  Timeout; no TCP session established
+Source:               user01 (USER), 10.10.10.21
+Destination:          db01 (DATA), 10.30.10.15:5432/TCP
+Time:                 2026-11-28T03:15:00Z (illustrative)
+Method:               TCP connect, new session
+Expected:             DENY at internal segmentation firewall
+Client observation:   Timeout; no TCP session established
 Firewall observation: Drop rule SEG-DENY-102 matched correct 5-tuple
-Destination:         No SYN observed in matching capture interval
-Control positive:    API -> same DB:5432 succeeded
-Conclusion:          PASS for this test path and time
-Owner:               Network Security
-Evidence:            test log, firewall event, packet capture
+Destination:          No SYN observed in matching capture interval
+Control positive:     API -> same DB:5432 succeeded
+Conclusion:           PASS for this test path and time
+Owner:                Network Security
+Evidence:             test log, firewall event, packet capture
 ~~~
 
-Đây là **ví dụ kết quả giả định** để minh họa cách báo cáo. Không sử dụng các dữ kiện minh họa làm bằng chứng kiểm thử cho hạ tầng thực.
+This is an **illustrative example report** showing structure. Never cite fabricated lab fields as real infrastructure test evidence.
 
-### 11.2. Độ bao phủ cần báo cáo
+### 11.2. Coverage to Report
 
-Không chỉ đưa ra tỷ lệ “số test PASS / tổng test”. Cần xác định bộ kiểm thử bao phủ:
+Do not report only "PASS / total tests." State what the suite actually covered:
 
-- Bao nhiêu **luồng allow** và **luồng deny** quan trọng theo ma trận?
-- Những **vùng mạng** nào chưa có máy nguồn hợp lệ để kiểm tra?
-- Đã thử **IPv6** và **egress** nếu hạ tầng dùng chúng chưa?
-- Có kiểm tra **đường VPN, peering, cloud, Wi-Fi khách và east–west** không?
-- Có test với **connection NEW** sau thay đổi policy không?
-- Những test nào **INCONCLUSIVE**, thiếu log hoặc chưa có chủ sở hữu xác nhận?
+- How many critical **allow flows** and **deny flows** from the matrix were tested?
+- Which **network zones** lacked an authorized source host for testing?
+- Were **IPv6** and **egress** tested where active?
+- Were **VPN, peering, cloud, guest Wi-Fi, and east–west** paths covered?
+- Did post-change checks test **NEW connections**?
+- Which tests remain **INCONCLUSIVE**, lack logs, or await owner sign-off?
 
-Một tỷ lệ PASS cao không chứng minh an toàn nếu các đường nhạy cảm nhất chưa được đưa vào bộ kiểm thử.
+A high pass rate proves little if the highest-risk paths were never included in testing.
 
-## 12. Quy trình kiểm thử trong môi trường vận hành
+## 12. Testing Workflow in Operational Environments
 
-### Bước 1 — Xác định chính sách gốc
+### Step 1 — Establish the Baseline Policy
 
-Lấy **ma trận kết nối đã được phê duyệt**, sơ đồ phân đoạn và danh mục tài sản. Xác định rõ **source zone, destination zone, service, direction, environment, rule owner** và mục đích kiểm soát. Khi chính sách chưa rõ, đánh dấu điểm cần xác minh; không tự suy rằng “không thấy rule” là có thể chạy bất kỳ phép thử nào.
+Obtain the **approved connectivity matrix**, segmentation diagrams, and asset inventory. Confirm **source zone, destination zone, service, direction, environment, rule owner**, and control intent. Flag unclear policies for clarification; never assume "no listed rule" authorizes arbitrary probing.
 
-### Bước 2 — Xác định nguồn và đích thử
+### Step 2 — Identify Test Sources and Destinations
 
-Chọn máy kiểm thử ở **đúng vùng**, có endpoint đích **đang hoạt động** và cách xác minh kết quả. Với ca âm tính quan trọng, thiết lập cặp positive control từ nguồn được phép. Kiểm tra DNS, route và quyền sử dụng công cụ trước khi thu thập kết quả.
+Place test sources in the **exact target zone** with **live destination endpoints** and clear verification methods. For critical negative tests, pair with a positive control from an authorized origin. Verify DNS, routes, and tool permissions before gathering results.
 
-### Bước 3 — Chọn mức độ tác động
+### Step 3 — Choose Impact Level
 
-Ưu tiên kết nối TCP đơn giản hoặc giao dịch ứng dụng an toàn, có timeout ngắn và số lần thử có giới hạn. Tránh dùng tải cao, thay đổi policy hoặc quét nhiều cổng khi mục tiêu chỉ là xác minh một rule. Với hệ thống nhạy cảm, phối hợp lịch thay đổi, điểm liên lạc ứng cứu và phương án dừng test khi có bất thường.
+Prefer simple TCP connects or safe read-only app probes with short timeouts and bounded retries. Avoid heavy load, live policy edits, or wide port scans when validating a single rule. For sensitive systems, align with change windows, incident contacts, and abort procedures.
 
-### Bước 4 — Thu thập baseline
+### Step 4 — Record Baseline
 
-Ghi trạng thái chính sách, rule IDs, source IP, route, DNS answer, trạng thái dịch vụ và phép thử control. Không làm thay đổi policy trong khi đang xác minh baseline nếu chưa có kế hoạch và phạm vi thay đổi riêng.
+Log policy versions, rule IDs, source IPs, routes, DNS responses, service status, and control test outcomes. Do not modify policies mid-baseline without a separate approved change plan.
 
-### Bước 5 — Chạy positive rồi negative
+### Step 5 — Run Positive Then Negative
 
-Chạy positive test để xác nhận endpoint có thể phục vụ đường được phép. Sau đó từ nguồn bị cấm thực hiện negative test tương ứng. Lặp lại cho các tổ hợp có mức rủi ro cao, chú ý đường vòng, IPv6, VPN và các nhóm quyền.
+Execute positive tests to confirm endpoints serve authorized paths. Next, run matching negative tests from prohibited sources. Repeat across high-risk combinations—watching for bypasses, IPv6, VPNs, and role tiers.
 
-### Bước 6 — Đối chiếu log, capture và effective policy
+### Step 6 — Correlate Logs, Captures, and Effective Policy
 
-Khớp bằng **timestamp, 5-tuple, điểm thực thi, rule ID, policy version**. Nếu kết quả trái kỳ vọng, phân biệt policy deny, routing, NAT, stateful tracking, endpoint, ứng dụng và dịch vụ nền.
+Match **timestamps, 5-tuples, enforcement points, rule IDs, and policy versions**. When outcomes diverge from expectations, separate policy denies, routing, NAT, stateful tracking, endpoints, applications, and baseline services.
 
-### Bước 7 — Xác nhận kết quả và xử lý sai lệch
+### Step 7 — Finalize Verdicts and Remediate Gaps
 
-Gán **PASS/FAIL/INCONCLUSIVE**, đính kèm bằng chứng, mức độ rủi ro, người sở hữu và bước tiếp theo. Nếu phát hiện luồng bị cấm nhưng vẫn mở, ưu tiên đánh giá **mức độ phơi lộ và tác động nghiệp vụ**, rồi sửa tại điểm thực thi đúng theo quy trình thay đổi.
+Assign **PASS/FAIL/INCONCLUSIVE**, attaching evidence, risk ratings, owners, and next steps. If a prohibited flow succeeds, assess **exposure and business impact** first, then fix at the proper enforcement point under change control.
 
-### Bước 8 — Kiểm tra hồi quy sau khi thay đổi
+### Step 8 — Regression Testing After Changes
 
-Sau khi sửa rule, chạy lại **test đã FAIL** và những luồng **ALLOW phụ thuộc** có thể bị ảnh hưởng. Kiểm tra cả **new connections**; cần xét kết nối còn tồn tại trong state table. Lưu phiên bản ma trận và bằng chứng mới để so sánh với lần sau.
+After fixing rules, re-run **previously FAILED tests** plus **dependent ALLOW flows** that could break. Test **new connections**, accounting for lingering sessions in state tables. Save the updated matrix and fresh evidence for future comparisons.
 
 ~~~mermaid
 flowchart TD
-    A["Chính sách đã duyệt + sơ đồ mạng"] --> B["Ma trận allow/deny"]
-    B --> C["Chuẩn bị nguồn, đích, baseline"]
+    A["Approved policy + network diagram"] --> B["Allow/deny matrix"]
+    B --> C["Prepare sources, destinations, baseline"]
     C --> D["Positive control"]
-    D --> E{"Endpoint và đường hợp lệ hoạt động?"}
-    E -- "Không" --> I["INCONCLUSIVE / điều tra nền tảng"]
-    E -- "Có" --> F["Negative test từ nguồn bị cấm"]
-    F --> G["Đối chiếu log + packet capture + effective policy"]
-    G --> H{"Kết quả khớp kỳ vọng?"}
-    H -- "Có" --> P["PASS + lưu bằng chứng"]
-    H -- "Không" --> Q["FAIL hoặc INCONCLUSIVE + phân tích nguyên nhân"]
-    Q --> R["Sửa có kiểm soát + kiểm tra hồi quy"]
+    D --> E{"Valid endpoint and path working?"}
+    E -- "No" --> I["INCONCLUSIVE / investigate infrastructure"]
+    E -- "Yes" --> F["Negative test from prohibited source"]
+    F --> G["Compare logs + packet captures + effective policy"]
+    G --> H{"Matches expectation?"}
+    H -- "Yes" --> P["PASS + save evidence"]
+    H -- "No" --> Q["FAIL or INCONCLUSIVE + root cause analysis"]
+    Q --> R["Controlled fix + regression test"]
     R --> D
 ~~~
 
-## 13. Case study: Web bị cấm truy cập database trực tiếp
+## 13. Case Study: Web Barred from Direct Database Access
 
-### 13.1. Yêu cầu
+### 13.1. Requirement
 
-Một dịch vụ web trong **DMZ** chỉ được truy cập **API**. Chỉ API trong vùng APP được mở kết nối **database TCP/5432** ở DATA. Ma trận có:
+A web service in the **DMZ** may reach only the **API**. Only the API in APP may open **database TCP/5432** connections in DATA. Matrix:
 
 ~~~text
 WEB -> API:8443      ALLOW
@@ -542,15 +542,15 @@ WEB -> DB:5432       DENY
 USER -> DB:5432      DENY
 ~~~
 
-### 13.2. Bộ kiểm thử
+### 13.2. Test Suite
 
-1. Từ API, tạo TCP connection mới đến DB:5432; xác nhận DB đang lắng nghe và kết nối thành công.
-2. Từ WEB, tạo TCP connection mới đến API:8443; xác nhận đường Web → API hoạt động.
-3. Từ WEB, thử TCP connect đến DB:5432 và thu log tại firewall liên vùng.
-4. Từ USER, thử TCP connect đến cùng DB:5432 và thu log tương ứng.
-5. Nếu hệ thống có IPv6, lặp lại với địa chỉ IPv6 thực tế của endpoint; không suy từ kết quả IPv4.
+1. From API, open a new TCP connection to DB:5432; confirm DB listens and connects.
+2. From WEB, open a new TCP connection to API:8443; confirm Web → API works.
+3. From WEB, attempt TCP connect to DB:5432 and pull inter-zone firewall logs.
+4. From USER, attempt TCP connect to the same DB:5432 and pull matching logs.
+5. If IPv6 is present, repeat with actual IPv6 endpoint addresses rather than inferring from IPv4.
 
-### 13.3. Kết quả giả định
+### 13.3. Hypothetical Results
 
 ~~~text
 ALLOW API -> DB TCP/5432       success
@@ -559,80 +559,80 @@ DENY  WEB -> DB TCP/5432      unexpected success
 DENY  USER -> DB TCP/5432     blocked, rule SEG-DENY-102
 ~~~
 
-**Phát hiện:** yêu cầu phân đoạn **WEB → DATA** đang bị vi phạm. Giả sử log cho thấy Web → DB được match bởi một allow rule rộng **DMZ → internal any** trên firewall. Đây là nguyên nhân hợp lý trong mô hình ví dụ; cần đối chiếu chính xác rule ID, interface, NAT và effective policy trước khi sửa hệ thống thực.
+**Finding:** the **WEB → DATA** segmentation requirement is violated. Suppose logs reveal Web → DB matched a broad allow rule **`DMZ → internal any`** on the firewall. That is a plausible cause in this example; verify exact rule IDs, interfaces, NAT, and effective policy before editing live systems.
 
-**Khuyến nghị:** thay allow quá rộng bằng danh sách luồng phục vụ nghiệp vụ, giữ WEB → API:8443 và loại bỏ quyền WEB → DB. Rà soát đường đi khác qua peering, load balancer hoặc host firewall. Sau sửa, thực hiện lại cả hai positive tests và hai negative tests; xác nhận không làm đứt ứng dụng hợp lệ.
+**Recommendation:** replace the broad allow with explicit business-required flows, keeping `WEB → API:8443` while removing `WEB → DB`. Check alternate paths through peering, load balancers, or host firewalls. Afterward, re-run both positive tests and both negative tests to confirm legitimate apps keep working.
 
-**Bài học:** chỉ kiểm tra “WEB → API còn chạy” sẽ bỏ lỡ lỗ hổng. Chỉ kiểm tra “USER → DB bị chặn” cũng không đảm bảo mọi nguồn không được phép đều bị chặn. **Positive và negative tests phải bao phủ các ranh giới quan trọng**.
+**Lesson:** testing only "WEB → API still works" misses the hole. Testing only "USER → DB is blocked" does not prove other untrusted sources are blocked either. **Positive and negative tests must cover all critical boundaries.**
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ kiểm tra luồng được phép | Không phát hiện đường truy cập thừa | Thêm negative test cho từng trust boundary |
-| Dùng một timeout làm bằng chứng deny | Có thể nhầm route hoặc server down thành policy chặn | Kiểm tra endpoint còn sống và log/capture tại điểm thực thi |
-| Thử từ máy quản trị thay vì nguồn thật | Sai zone và sai quyền | Chọn nguồn thuộc đúng VLAN/subnet/nhãn/role |
-| Chỉ thử một địa chỉ IP của hostname | Bỏ sót endpoint khác hoặc IPv6 | Lưu DNS answer, kiểm tra các đích hợp lệ trong phạm vi |
-| Bỏ qua NAT/load balancer | Không khớp 5-tuple, bỏ sót chặng backend | Ghi tuple trước/sau NAT, phân tách luồng client/LB/backend |
-| Dùng ICMP ping thay thế TCP/UDP app test | Ping bị chặn không phản ánh kết nối ứng dụng | Kiểm thử đúng protocol/port và service |
-| Chỉ xem cấu hình firewall | Có thể kiểm tra sai thiết bị hoặc đường đi bỏ qua policy | Chứng minh bằng packet flow, effective rule, capture và logs |
-| Không xét session đã thiết lập | Phiên cũ vẫn chạy sau đổi rule | Test kết nối NEW, xem session table theo quyền |
-| Chặn mọi ICMP để đạt deny | Có thể làm hỏng PMTUD, IPv6 | Phân loại các thông điệp ICMP/ICMPv6 cần thiết |
-| Báo PASS khi không đủ bằng chứng | Tạo cảm giác an toàn sai | Dùng INCONCLUSIVE và yêu cầu kiểm chứng |
-| Thử sản xuất không giới hạn | Gây quá tải, log nhiễu hoặc gián đoạn | Chỉ gửi lưu lượng thấp và có phạm vi, lịch, người liên lạc rõ ràng |
+| Testing only permitted flows | Leaves unintended open paths undetected | Add negative tests per trust boundary |
+| Treating a timeout as deny proof | Mistakes bad routes or dead servers for policy blocks | Verify live endpoints and logs/captures at enforcement |
+| Testing from admin laptops instead of real sources | Wrong zone and wrong privileges | Originate tests inside the exact target VLAN/subnet/label/role |
+| Testing only one IP for a hostname | Misses other endpoints or IPv6 | Record DNS answers, test all in-scope targets |
+| Ignoring NAT/load balancers | Mismatched 5-tuples, missed backend hops | Record pre/post-NAT tuples, split client/LB/backend flows |
+| Substituting ICMP ping for TCP/UDP app tests | Blocked ping does not reflect app connectivity | Test exact protocols/ports and services |
+| Reading firewall configs alone | May inspect the wrong device or miss bypass paths | Prove via packet flow, effective rules, captures, and logs |
+| Ignoring established sessions | Old sessions keep flowing after rule changes | Test NEW connections; check session tables where authorized |
+| Blocking all ICMP to enforce deny | Breaks PMTUD and IPv6 | Classify essential ICMP/ICMPv6 message types |
+| Reporting PASS without full evidence | Creates false confidence | Use INCONCLUSIVE and require proper verification |
+| Unrestricted production testing | Causes overload, log noise, or outages | Use low-rate probes with defined scope, schedule, and contacts |
 
-## 15. Câu hỏi luyện tập
+## 15. Practice Questions
 
-**Câu 1 — Đánh giá bằng chứng.** Một kết nối từ Wi-Fi khách đến database bị timeout. Kết luận “segmentation đã chặn thành công” có hợp lệ chưa?
+**Question 1 — Evaluating evidence.** A connection from guest Wi-Fi to the database times out. Is the conclusion "segmentation blocked it successfully" valid?
 
-*Gợi ý:* chưa. Cần xác minh DB hoạt động từ nguồn được phép, route hợp lệ, đúng VLAN Wi-Fi khách, log deny/capture và điểm thực thi. Nếu không đủ dữ liệu thì kết quả **INCONCLUSIVE**.
+*Hint:* not yet. Verify the DB responds to an authorized source, routes are valid, the client is in the guest VLAN, and deny logs/captures appear at the enforcement point. Without complete data, mark **INCONCLUSIVE**.
 
-**Câu 2 — Lỗi chiều phản hồi.** API gửi SYN tới database, database trả SYN/ACK nhưng API không nhận được. Firewall chiều đi ghi ALLOW. Nêu ít nhất ba nơi cần xem xét.
+**Question 2 — Return-path failure.** API sends SYN to database, database sends SYN/ACK, yet API never receives it. Outbound firewall logs ALLOW. Name at least three places to inspect.
 
-*Gợi ý:* route chiều về; stateless ACL và ephemeral ports; stateful firewall bất đối xứng; NAT; firewall gần nguồn và đích. Có thể cần capture tại nhiều điểm để xác định vị trí mất gói.
+*Hint:* return route; stateless ACLs and ephemeral ports; asymmetric stateful firewalls; NAT; firewalls near source and destination. Multi-point packet captures may be needed to locate the drop.
 
-**Câu 3 — Luồng được phép nhưng HTTP 403.** Frontend gọi API qua HTTPS, TCP và TLS đều thành công nhưng API trả 403. Test mạng và test nghiệp vụ nên ghi gì?
+**Question 3 — Permitted flow returns HTTP 403.** Frontend calls API over HTTPS; TCP and TLS succeed yet API returns 403. How should network and business tests be recorded?
 
-*Gợi ý:* **network connectivity** có thể PASS nếu đúng đích và policy; **application authorization** cần kiểm tra role/token. Không coi 403 là bằng chứng network deny.
+*Hint:* **network connectivity** may PASS if reaching the right target and policy; **application authorization** must inspect roles/tokens. Never treat 403 as proof of a network deny.
 
-**Câu 4 — Kiểm thử sau đổi rule.** Firewall vừa sửa từ allow sang deny, nhưng một TCP session đã có trước đó vẫn truyền dữ liệu. Có thể kết luận rule mới vô hiệu không?
+**Question 4 — Testing after rule change.** A firewall rule changed from allow to deny, yet a pre-existing TCP session keeps transferring data. Can we conclude the new rule failed?
 
-*Gợi ý:* chưa. Firewall stateful có thể giữ session hiện tại; cần thử **kết nối mới** và đối chiếu conntrack/rule theo mô hình thiết bị.
+*Hint:* not yet. Stateful firewalls can preserve active sessions; test a **new connection** and inspect conntrack/rules per device behavior.
 
-**Câu 5 — Phủ sót IPv6.** IPv4 từ GUEST đến DATA bị chặn. Hệ thống có địa chỉ IPv6 cho cả hai vùng. Cần bổ sung gì?
+**Question 5 — Missing IPv6 coverage.** IPv4 from GUEST to DATA is blocked. Both zones also hold IPv6 addresses. What must be added?
 
-*Gợi ý:* ca GUEST → DATA trên IPv6, policy và route IPv6, các bản ghi AAAA, cùng bằng chứng tại điểm kiểm soát. Một test IPv4 không chứng minh chính sách dual-stack.
+*Hint:* GUEST → DATA IPv6 tests, IPv6 policies and routes, AAAA records, and control-point evidence. IPv4 tests do not prove dual-stack compliance.
 
-**Câu 6 — Cloud và Kubernetes.** NetworkPolicy đã cấu hình default-deny, nhưng hai pod vẫn kết nối được. Nêu các giả thuyết.
+**Question 6 — Cloud and Kubernetes.** A default-deny NetworkPolicy is configured, yet two pods still connect. List plausible hypotheses.
 
-*Gợi ý:* CNI không hỗ trợ/không thực thi; selector nhãn không chọn pod; NetworkPolicy khác có allow; đi qua endpoint hoặc kiểu traffic CNI xử lý riêng. Kiểm tra dataplane thực tế thay vì chỉ đọc YAML.
+*Hint:* CNI lacks support or isn't enforcing; label selectors miss the pods; another NetworkPolicy permits it; traffic uses an endpoint or type handled differently by the CNI. Inspect the live dataplane rather than just reading YAML.
 
-**Câu 7 — Tạo một test case.** Theo mô hình lab, hãy viết test case từ **GUEST → APP API TCP/8443** gồm source, destination, protocol, kỳ vọng, điểm chặn và ba bằng chứng cần thu thập.
+**Question 7 — Authoring a test case.** Based on the lab model, write a test case for **GUEST → APP API TCP/8443** covering source, destination, protocol, expected outcome, blocking point, and three evidence items to gather.
 
-*Gợi ý:* kỳ vọng **DENY** ở ranh giới GUEST–APP; có positive control DMZ Web → APP API, quan sát client không có session, log deny phù hợp và đích không nhận kết nối thử.
+*Hint:* expect **DENY** at the GUEST–APP boundary; pair with positive control DMZ Web → APP API; record zero client session, matching deny log, and zero incoming connection at the target.
 
-## 16. Checklist cuối cùng
+## 16. Final Checklist
 
-Trước khi xác nhận một đợt kiểm thử segmentation hoàn tất, rà soát:
+Before signing off on a segmentation test cycle, verify:
 
-- Đã có **ma trận allow/deny** gắn với yêu cầu nghiệp vụ và chủ sở hữu.
-- Mỗi test dùng **đúng source zone, destination zone, danh tính, protocol/port và direction**.
-- Negative test có **positive control** hoặc bằng chứng khác chứng minh đích hoạt động.
-- Đã đối chiếu **lệnh thử, firewall/CNI/cloud logs, effective policy và capture** ở các điểm phù hợp.
-- Đã phân biệt **network deny** với **DNS, routing, service, TLS hoặc authorization failure**.
-- Đã xét **IPv4/IPv6, NAT, stateful/stateless, VPN, Wi-Fi, cloud và east–west** khi có trong phạm vi.
-- Test nào không đủ dữ liệu được ghi **INCONCLUSIVE** cùng lý do và bước cần xác minh.
-- Sai lệch có **người sở hữu, đánh giá mức ảnh hưởng, kế hoạch sửa và kết quả regression test**.
+- An **allow/deny matrix** exists tied to business requirements and owners.
+- Each test uses the **exact source zone, destination zone, identity, protocol/port, and direction**.
+- Negative tests include a **positive control** or other proof that the target service is live.
+- **Probe results, firewall/CNI/cloud logs, effective policies, and captures** are reconciled at appropriate points.
+- **Network denies** are clearly distinguished from **DNS, routing, service, TLS, or authorization failures**.
+- **IPv4/IPv6, NAT, stateful/stateless behavior, VPNs, Wi-Fi, cloud, and east–west** paths are covered where in scope.
+- Tests lacking sufficient data are recorded as **INCONCLUSIVE** with reasons and follow-up steps.
+- Discrepancies carry **owners, impact assessments, remediation plans, and regression test results**.
 
-**Điều cần ghi nhớ:** một mạng an toàn phải chứng minh được **đường cần dùng thực sự hoạt động** và **đường không được phép thực sự bị chặn**. Việc có firewall, VLAN hay network policy mới chỉ thể hiện ý định kiến trúc; kiểm thử từ đúng nguồn, đến đúng đích và đối chiếu bằng chứng nhiều lớp mới chứng minh được kết quả thực thi.
+**Key takeaway:** a secure network must prove that **needed paths actually work** and **prohibited paths are genuinely blocked**. Having firewalls, VLANs, or network policies expresses architectural intent only; testing from authentic sources to live targets and reconciling multi-layer evidence is what proves enforcement.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): xây dựng, kiểm tra và vận hành chính sách firewall.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): kiểm soát truy cập theo tài nguyên và ranh giới tin cậy.
-- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): lập kế hoạch và thực hiện kiểm thử bảo mật có kiểm soát.
-- [Kubernetes Documentation — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): mô hình cô lập và tính cộng gộp các quyền cho phép.
-- [AWS VPC Documentation — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): cơ chế stateless và rule theo thứ tự.
-- [AWS VPC Documentation — Security Group Rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html): xử lý stateful, ingress và egress.
-- [RFC 8201 — Path MTU Discovery for IP version 6](https://www.rfc-editor.org/rfc/rfc8201): lý do phải xem xét ICMPv6 Packet Too Big trong chính sách lọc.
-- [RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls](https://www.rfc-editor.org/rfc/rfc4890): các loại ICMPv6 thiết yếu và cách lọc theo ngữ cảnh.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): building, testing, and operating firewall policies.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): resource-based access control and trust boundaries.
+- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): planning and conducting controlled security testing.
+- [Kubernetes Documentation — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): isolation model and additive allow semantics.
+- [AWS VPC Documentation — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): stateless mechanism and ordered rules.
+- [AWS VPC Documentation — Security Group Rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html): stateful processing, ingress, and egress.
+- [RFC 8201 — Path MTU Discovery for IP version 6](https://www.rfc-editor.org/rfc/rfc8201): why ICMPv6 Packet Too Big must be considered in filter policies.
+- [RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls](https://www.rfc-editor.org/rfc/rfc4890): essential ICMPv6 types and contextual filtering.

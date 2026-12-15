@@ -1,125 +1,125 @@
-# Migrate shared account: chuyển tài khoản dùng chung vào PAM
+# Migrate Shared Account: Moving Shared Accounts into PAM
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một tài khoản dùng chung (shared account) là tài khoản được nhiều người hoặc nhiều thành phần sử dụng dưới cùng một định danh ở hệ thống đích. Ví dụ thường gặp là tài khoản quản trị cục bộ của máy chủ, tài khoản quản trị thiết bị mạng, tài khoản hỗ trợ trên ứng dụng hoặc một tài khoản quản trị cơ sở dữ liệu đã được nhiều nhóm cùng biết mật khẩu.
+A shared account is an account used by multiple people or multiple components under the same identity on a target system. Common examples are a server's local administrator account, a network device's management account, a support account on an application, or a database administrative account whose password is known to multiple teams.
 
-Chuyển tài khoản đó vào Privileged Access Management (PAM) không chỉ là tạo một bản ghi trong vault. Mục tiêu là chuyển quyền kiểm soát credential, cách cấp quyền sử dụng, đường truy cập và bằng chứng hoạt động sang một quy trình có chủ sở hữu, kiểm soát và kiểm chứng được.
+Moving that account into Privileged Access Management (PAM) is not just creating a record in a vault. The goal is to transfer credential control, privilege granting, access paths, and activity evidence to a process that has ownership, controls, and verifiability.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định một tài khoản dùng chung phục vụ thao tác của con người, workload hay cả hai.
-- Lập bản đồ người dùng, credential, hệ thống đích và các dependency trước khi thay đổi mật khẩu.
-- Chọn giữa loại bỏ tài khoản dùng chung, giữ nó làm tài khoản đích phía sau PAM hoặc cô lập tạm theo ngoại lệ.
-- Lập kế hoạch pilot, cutover, rotation đầu tiên, kiểm thử và khôi phục truy cập.
-- Xác định bằng chứng cần có để tuyên bố một tài khoản đã migrate hoàn tất.
+- Determine whether a shared account serves human operations, workloads, or both.
+- Map users, credentials, target systems, and dependencies before changing passwords.
+- Choose between eliminating the shared account, keeping it as a target account behind PAM, or temporarily isolating it under an exception.
+- Plan pilot, cutover, first rotation, testing, and access recovery.
+- Define the evidence required to declare an account migration complete.
 
-Bài tập trung vào tài khoản dùng chung có đặc quyền trong phạm vi quản trị hệ thống, ứng dụng và hạ tầng nhạy cảm. Mẫu cấu hình và runbook trong bài là ví dụ thiết kế trung lập với nhà cung cấp, không phải cú pháp import trực tiếp của một sản phẩm PAM.
+This lesson focuses on privileged shared accounts within system administration, applications, and sensitive infrastructure. Configuration samples and runbooks in this lesson are vendor-neutral design examples, not direct import syntax for a specific PAM product.
 
-## 2. Điều gì phải thay đổi sau migration?
+## 2. What Must Change After Migration?
 
-### 2.1. Phân biệt ba lớp định danh
+### 2.1. Distinguish Three Identity Layers
 
-Một phiên quản trị qua PAM có thể có ba định danh khác nhau:
+An administrative session through PAM may involve three distinct identities:
 
-| Lớp | Ví dụ | Câu hỏi phải trả lời |
+| Layer | Example | Question to Answer |
 |---|---|---|
-| Người yêu cầu | Người dùng cá nhân `ops.an` | Ai được xác thực và yêu cầu quyền? |
-| Phiên hoặc yêu cầu PAM | `REQ-4821`, `SESSION-771` | Quyền được cấp theo chính sách nào, trong khoảng thời gian nào? |
-| Tài khoản tại hệ thống đích | `ops_shared` trên `app-prod-07` | Tài khoản nào thực thi thao tác ở đích? |
+| Requester | Individual user `ops.an` | Who is authenticated and requesting access? |
+| PAM session or request | `REQ-4821`, `SESSION-771` | Under which policy and time window was access granted? |
+| Target system account | `ops_shared` on `app-prod-07` | Which account executes operations on the target? |
 
-Giữ `ops_shared` làm tài khoản đích không đồng nghĩa với việc tiếp tục cho cả nhóm dùng chung một tài khoản đăng nhập PAM. Mỗi người phải có định danh cá nhân ở lớp yêu cầu; PAM mới có cơ sở gắn người dùng với việc sử dụng tài khoản đích.
+Keeping `ops_shared` as the target account does not mean continuing to let the whole team share one PAM login account. Every person must have an individual identity at the request layer; only then does PAM have a basis to bind users to target account usage.
 
-Nếu ứng dụng đích hỗ trợ tài khoản cá nhân và phân quyền phù hợp, loại bỏ tài khoản dùng chung có thể đem lại khả năng quy trách nhiệm tốt hơn. Nếu hệ thống cũ chỉ hỗ trợ một tài khoản quản trị, có thể giữ tài khoản đó ở phía sau cơ chế cấp phiên hoặc cấp credential được quản lý.
+If the target application supports individual accounts and appropriate authorization, eliminating the shared account can provide stronger accountability. If a legacy system only supports one administrative account, that account can be kept behind a managed session-brokering or credential-checkout mechanism.
 
-### 2.2. So sánh trạng thái trước và sau
+### 2.2. Compare Before and After States
 
-| Khía cạnh | Trước migration | Trạng thái mong muốn |
+| Aspect | Before Migration | Target State |
 |---|---|---|
-| Đăng nhập | Cả nhóm biết cùng một mật khẩu | Người dùng xác thực cá nhân, thường kèm MFA |
-| Cấp quyền | Biết mật khẩu là có thể dùng | Có quyền trên đúng đối tượng, đúng thời gian và đúng mục đích |
-| Lưu credential | Ghi chú, tệp, công cụ chia sẻ hoặc trí nhớ | Vault kiểm soát lưu trữ, truy xuất và vòng đời |
-| Đường truy cập | Nhiều đường trực tiếp ít được theo dõi | Các đường được phê duyệt và kiểm soát rõ ràng |
-| Rotation | Thực hiện thủ công, thiếu dependency | Có cơ chế thay đổi và kiểm tra đăng nhập sau thay đổi |
-| Điều tra | Log chỉ thấy `ops_shared` | Liên kết người dùng, yêu cầu, phiên PAM và sự kiện đích |
-| Thu hồi | Khó thu hồi vì người dùng vẫn biết mật khẩu | Thu hồi quyền cá nhân, xử lý credential và phiên còn hiệu lực |
+| Login | Whole team knows the same password | Users authenticate individually, usually with MFA |
+| Authorization | Knowing the password grants use | Access granted on the right object, at the right time, for the right purpose |
+| Credential storage | Notes, files, sharing tools, or memory | Vault controls storage, retrieval, and lifecycle |
+| Access paths | Multiple poorly monitored direct paths | Approved and explicitly controlled paths |
+| Rotation | Manual, lacking dependency checks | Mechanism to change and verify post-change login |
+| Investigation | Logs only show `ops_shared` | Links user, request, PAM session, and target events |
+| Revocation | Hard to revoke because users still know the password | Revoke individual access; handle credentials and active sessions |
 
-Việc bổ sung MFA ở cổng PAM không tự bảo vệ một đường SSH, RDP, console hoặc API vẫn cho phép dùng trực tiếp mật khẩu cũ. Cần kiểm chứng cả đường truy cập thực tế ở đích.
+Adding MFA at the PAM portal does not automatically protect an SSH, RDP, console, or API path that still permits direct use of the old password. Actual access paths on the target must also be verified.
 
-### 2.3. Hai kiểu sử dụng cần kiểm soát khác nhau
+### 2.3. Two Usage Patterns Require Different Controls
 
-**Cấp phiên qua proxy hoặc broker:** người dùng yêu cầu một phiên tới đích; PAM có thể sử dụng credential mà không tiết lộ trực tiếp cho người dùng. Khả năng che credential, ghi hình hoặc ghi lệnh phụ thuộc sản phẩm, giao thức và cách triển khai, cần kiểm tra bằng thử nghiệm.
+**Session brokering via proxy or broker:** the user requests a session to the target; PAM may use the credential without revealing it directly to the user. Credential masking, video recording, or command logging capabilities depend on the product, protocol, and deployment, and must be verified through testing.
 
-**Cấp credential để sử dụng:** người dùng được xem hoặc lấy credential trong thời hạn cho phép. Việc checkout hết hạn chỉ kết thúc quyền cấp phát theo PAM; mật khẩu tĩnh đã được tiết lộ không tự mất hiệu lực ở đích nếu chưa đổi hoặc vô hiệu hóa bằng cơ chế tương ứng.
+**Credential checkout for use:** the user views or retrieves the credential for an allowed duration. Checkout expiration only ends issuance entitlement in PAM; a static password already revealed does not automatically become invalid on the target unless changed or disabled via an appropriate mechanism.
 
-Khi phải tiết lộ credential, nên cân nhắc checkout độc quyền nếu hệ thống hỗ trợ, thời hạn ngắn và rotation sau sử dụng. Kiểm tra tác động đến phiên đang mở và workload trước khi áp dụng. Rotation mật khẩu thường không đồng nghĩa với việc chấm dứt mọi phiên hoặc token đã được cấp trước đó.
+When credentials must be revealed, consider exclusive checkout if supported by the system, short durations, and rotation after use. Check the impact on active sessions and workloads before applying. Password rotation typically does not automatically terminate all previously issued sessions or tokens.
 
-## 3. Chọn đích migration trước khi chọn công cụ
+## 3. Choose the Migration Target Before Choosing the Tool
 
-### 3.1. Tài khoản dùng chung không phải lúc nào cũng cần giữ
+### 3.1. Shared Accounts Do Not Always Need to Be Kept
 
-Phân loại từng tài khoản theo chức năng và khả năng hệ thống:
+Classify each account by function and system capability:
 
-| Tình huống | Hướng xử lý ưu tiên | Điểm cần xác minh |
+| Situation | Preferred Approach | Points to Verify |
 |---|---|---|
-| Nhiều quản trị viên dùng chung tài khoản nhưng đích hỗ trợ định danh cá nhân | Tạo quyền cá nhân, áp dụng least privilege và loại bỏ nhu cầu dùng chung | Không tạo hàng loạt tài khoản có quyền rộng ngang tài khoản cũ |
-| Thiết bị chỉ có một tài khoản quản trị phù hợp | Giữ tài khoản đích, đặt sau PAM và kiểm soát đường truy cập | Khả năng gắn người dùng với phiên, xử lý phiên đồng thời |
-| Một tài khoản được nhiều ứng dụng cùng sử dụng | Tách thành danh tính workload theo ứng dụng hoặc ranh giới trách nhiệm | Dependency, khả năng nạp credential mới và rollback |
-| Con người và dịch vụ cùng sử dụng một tài khoản | Tách hai luồng trước khi áp dụng chính sách rotation cho người dùng | Dịch vụ không bị đổi mật khẩu ngoài kế hoạch |
-| Tài khoản không còn nhu cầu sử dụng | Vô hiệu hóa hoặc xóa theo quy trình đã phê duyệt | Quan sát đủ chu kỳ vận hành và giữ đường phục hồi phù hợp |
-| Tài khoản phục vụ truy cập khẩn cấp | Quản lý theo quy trình break-glass riêng | Có thể dùng trong tình huống mất thành phần PAM hoặc IdP dự kiến |
+| Multiple admins share an account, but target supports individual identities | Create individual entitlements, apply least privilege, eliminate shared need | Do not mass-create accounts with privileges as broad as the old account |
+| Device only has one suitable administrative account | Keep target account, place behind PAM, and control access paths | Ability to bind users to sessions, handling concurrent sessions |
+| One account is used by multiple applications | Split into workload identities by application or responsibility boundary | Dependencies, ability to reload new credentials, and rollback |
+| Humans and services share the same account | Separate the two flows before applying user-oriented rotation policies | Services do not suffer unscheduled password changes |
+| Account is no longer needed | Disable or delete via approved process | Observe sufficient operational cycles and retain appropriate recovery path |
+| Account serves emergency access | Manage via dedicated break-glass process | Usable during expected failures of PAM or IdP components |
 
-Không chuyển cả một nhóm người vào chung một danh tính PAM để giữ nguyên thói quen cũ. Cách đó làm mất cơ sở phân quyền cá nhân ngay ở lớp kiểm soát mới.
+Do not move an entire team into a single shared PAM identity just to preserve old habits. That destroys the basis for individual authorization right at the new control layer.
 
-### 3.2. Least privilege và JIT/JEA trong kế hoạch
+### 3.2. Least Privilege and JIT/JEA in the Plan
 
-Nếu tài khoản cũ có quyền quản trị toàn hệ thống nhưng người vận hành chỉ cần xem log hoặc khởi động một dịch vụ, đưa nguyên quyền đó vào vault mới chỉ thay đổi cách giữ mật khẩu. Cần xem xét phân tách vai trò, quyền vừa đủ cho nhiệm vụ (JEA) và quyền chỉ cấp khi cần (JIT), nếu hệ thống và sản phẩm hỗ trợ.
+If the legacy account has full system administrative privileges while operators only need to view logs or restart a service, simply placing those same privileges into a new vault only changes how the password is stored. Consider role separation, Just Enough Administration (JEA), and Just-in-Time (JIT) access if supported by the system and product.
 
-Trong kế hoạch cần nói rõ thứ gì hết hạn: quyền yêu cầu, quyền lấy credential, phiên truy cập hay quyền thực thi trên hệ thống đích. Một TTL ở PAM không tự biến tài khoản quản trị tĩnh thành tài khoản hết quyền tại đích.
+The plan must specify what expires: request privilege, credential retrieval privilege, access session, or execution privilege on the target system. A TTL in PAM does not automatically turn a static administrative account into an expiring privilege on the target.
 
-Có thể chia migration thành hai mốc: đưa credential và đường truy cập vào kiểm soát trước, rồi giảm quyền theo một thay đổi riêng. Nếu chọn cách này, ghi rõ quyền rộng còn tồn tại, người chấp nhận rủi ro và hạn xử lý; không đánh dấu đã hoàn thành mục tiêu least privilege khi chưa kiểm chứng.
+Migration can be split into two milestones: bring credentials and access paths under control first, then reduce privileges in a separate change. If choosing this approach, document the remaining broad privileges, risk acceptor, and remediation deadline; do not mark the least-privilege goal complete until verified.
 
-## 4. Kiểm kê tài khoản và dependency
+## 4. Account and Dependency Inventory
 
-### 4.1. Đơn vị kiểm kê là tài khoản trên một phạm vi xác thực
+### 4.1. The Inventory Unit Is an Account Within an Authentication Scope
 
-Hai máy có cùng username `admin` không nhất thiết dùng chung một danh tính. Ngược lại, một tài khoản miền hoặc tài khoản ứng dụng tập trung có thể tác động tới nhiều hệ thống.
+Two hosts sharing the username `admin` do not necessarily share an identity. Conversely, a domain account or centralized application account can impact many systems.
 
-Mỗi bản ghi nên có định danh gồm phạm vi xác thực, hệ thống hoặc nhóm hệ thống chịu ảnh hưởng và username. Phải phân biệt tài khoản cục bộ, tài khoản miền, tài khoản cơ sở dữ liệu và tài khoản ứng dụng trước khi xác định blast radius của rotation.
+Each record should include an identifier consisting of authentication scope, affected system or system group, and username. Local accounts, domain accounts, database accounts, and application accounts must be distinguished before determining rotation blast radius.
 
-Các trường kiểm kê quan trọng:
+Important inventory fields:
 
-- Mã tài khoản, username, hệ thống đích, môi trường và phạm vi xác thực.
-- Chủ sở hữu nghiệp vụ, chủ sở hữu kỹ thuật và người có quyền quyết định thay đổi.
-- Quyền hiện tại, mục đích sử dụng, mức nhạy cảm của dữ liệu và dịch vụ.
-- Những người, nhóm, công cụ và workload đang sử dụng tài khoản.
-- Phương thức xác thực: mật khẩu, SSH key, certificate, token hoặc cơ chế khác.
-- Nơi lưu credential đã biết và cách người dùng đang lấy credential.
-- Các đường truy cập: giao thức, nguồn kết nối, console và đường quản trị ngoài băng.
-- Khả năng đổi credential, giới hạn định dạng, lịch bảo trì và khả năng kiểm tra đăng nhập.
-- Những phiên, kết nối hoặc token còn hiệu lực độc lập với mật khẩu.
-- Cơ chế khôi phục, quản trị tài khoản và xử lý khi tài khoản bị khóa.
+- Account ID, username, target system, environment, and authentication scope.
+- Business owner, technical owner, and change decision authority.
+- Current privileges, usage purpose, data and service sensitivity.
+- People, groups, tools, and workloads using the account.
+- Authentication method: password, SSH key, certificate, token, or other mechanism.
+- Known credential storage locations and how users currently retrieve credentials.
+- Access paths: protocols, connection sources, consoles, and out-of-band management paths.
+- Credential change capability, format constraints, maintenance windows, and login testability.
+- Active sessions, connections, or tokens independent of password state.
+- Recovery mechanisms, account administration, and lockout handling.
 
-Tệp kiểm kê chỉ lưu tham chiếu tới secret được bảo vệ. Không đưa mật khẩu, private key, token hoặc bản sao credential vào bảng migration, ticket và log kiểm thử.
+The inventory file stores references to protected secrets only. Do not put passwords, private keys, tokens, or credential copies into migration sheets, tickets, or test logs.
 
-### 4.2. Dependency cần thu thập từ nhiều nguồn
+### 4.2. Dependencies Must Be Collected from Multiple Sources
 
-Phỏng vấn quản trị viên là một nguồn, nhưng thường không đủ. Có thể đối chiếu log xác thực, cấu hình dịch vụ, bộ lập lịch, pipeline, công cụ giám sát, kho cấu hình và thông tin từ chủ ứng dụng trong phạm vi được phép.
+Administrator interviews are one source, but usually insufficient. Cross-check authentication logs, service configurations, schedulers, pipelines, monitoring tools, configuration stores, and information from application owners within authorized scope.
 
-Với mỗi dependency, cần biết nơi lấy credential, thời điểm sử dụng, cơ chế cache, cách nạp lại và cách kiểm tra thành công. Một tác vụ sao lưu chạy mỗi tuần có thể không xuất hiện trong một cửa sổ quan sát hai giờ.
+For each dependency, know where the credential is retrieved, when it is used, caching behavior, reload method, and how to test success. A weekly backup job may not appear during a two-hour observation window.
 
-Phân biệt ba nhóm dependency:
+Distinguish three dependency groups:
 
-1. **Tương tác:** quản trị viên, nhà cung cấp hỗ trợ, nhóm trực ca.
-2. **Không tương tác:** service, job, tác vụ sao lưu, pipeline, giám sát hoặc script tự động.
-3. **Khôi phục:** tác vụ phục hồi, tài khoản sửa mật khẩu, đường console và quy trình break-glass.
+1. **Interactive:** administrators, support vendors, on-call teams.
+2. **Non-interactive:** services, jobs, backup tasks, pipelines, monitoring, or automated scripts.
+3. **Recovery:** recovery jobs, password-reset accounts, console paths, and break-glass procedures.
 
-Thời gian quan sát phải phủ các chu kỳ sử dụng có liên quan hoặc có bằng chứng thử nghiệm thay thế. Việc chưa thấy log không chứng minh rằng tài khoản không còn dependency.
+The observation window must cover relevant usage cycles or have equivalent testing evidence. Absence of logs does not prove the account has no remaining dependencies.
 
-### 4.3. Mẫu kiểm kê không chứa secret
+### 4.3. Secret-Free Inventory Sample
 
 ```yaml
-# Ví dụ thiết kế, không phải schema import của sản phẩm PAM.
+# Design example, not a PAM product import schema.
 account_id: pam-mig-002
 identity:
   username: ops_shared
@@ -149,352 +149,352 @@ migration:
   change_reference: CHG-4821
 ```
 
-`authority` trong ví dụ giúp phân biệt tài khoản cục bộ này với tài khoản có cùng tên ở nơi khác. Giá trị `OMITTED` nhấn mạnh đây là tài liệu kế hoạch; secret thật phải đi qua cơ chế tiếp nhận được phê duyệt của vault.
+`authority` in the example distinguishes this local account from identically named accounts elsewhere. The `OMITTED` value emphasizes that this is a planning document; actual secrets must go through the vault's approved ingestion mechanism.
 
-### 4.4. Dấu hiệu phải dừng trước rotation
+### 4.4. Signals to Stop Before Rotation
 
-Chưa nên đổi credential khi chưa có người chịu trách nhiệm cho một dependency đang hoạt động, chưa biết cách khôi phục tài khoản hoặc chưa xác định đúng phạm vi tác động. Tương tự, nếu việc nhập credential vào PAM tự động kích hoạt rotation thì phải xử lý dependency trước khi bật cơ chế đó.
+Do not change credentials when an active dependency lacks an accountable owner, when account recovery is unknown, or when impact scope is not properly determined. Similarly, if onboarding a credential into PAM automatically triggers rotation, dependencies must be resolved before enabling that mechanism.
 
-Có thể tiếp tục làm sạch kiểm kê, thiết kế quyền và thử connector trên môi trường phù hợp trong lúc chờ. Việc cần dừng là thay đổi có thể làm đứt truy cập, không phải mọi hoạt động chuẩn bị.
+Inventory cleanup, entitlement design, and connector testing in an appropriate environment can continue while waiting. What must stop are changes that could sever access, not all preparation activities.
 
-## 5. Thiết kế quyền sở hữu và chính sách PAM
+## 5. Designing Ownership and PAM Policies
 
-### 5.1. Tách quyền sử dụng khỏi quyền quản trị vault
+### 5.1. Separate Usage Rights from Vault Administration Rights
 
-Một người được mở phiên tới tài khoản không nhất thiết được xem mật khẩu, sửa chính sách, đổi owner hoặc xóa bản ghi. Nhóm quản trị PAM cũng không nên mặc nhiên được sử dụng toàn bộ tài khoản nghiệp vụ chỉ vì họ vận hành nền tảng.
+Someone allowed to open a session to an account should not necessarily be able to view the password, modify policies, change owners, or delete records. The PAM administration team should also not automatically be allowed to use all business accounts simply because they operate the platform.
 
-| Vai trò | Trách nhiệm trong migration |
+| Role | Responsibility in Migration |
 |---|---|
-| Chủ hệ thống | Xác nhận nhu cầu, dependency và khả năng vận hành sau cutover |
-| Chủ ứng dụng | Kiểm chứng luồng nghiệp vụ và workload dùng credential |
-| Nhóm PAM | Tạo bản ghi, connector, chính sách và bằng chứng vận hành PAM |
-| Nhóm IAM | Bảo đảm danh tính cá nhân, nhóm truy cập và luồng thu hồi |
-| Nhóm mạng/hệ điều hành | Triển khai và kiểm tra đường quản trị được phê duyệt |
-| Nhóm giám sát | Nhận sự kiện, xác nhận cảnh báo và khả năng truy vết |
-| Người điều phối thay đổi | Ra quyết định go/no-go, ghi mốc cutover và kích hoạt phương án phục hồi |
+| System owner | Confirms need, dependencies, and operability after cutover |
+| Application owner | Validates business flows and workloads using the credential |
+| PAM team | Creates records, connectors, policies, and PAM operational evidence |
+| IAM team | Ensures individual identities, access groups, and revocation flows |
+| Network/OS team | Implements and tests approved management paths |
+| Monitoring team | Ingests events, verifies alerts, and ensures traceability |
+| Change coordinator | Makes go/no-go decisions, records cutover milestones, and triggers recovery |
 
-Một cá nhân có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng vẫn cần chỉ rõ ai phê duyệt và ai thực thi. Đối với tài khoản nhạy cảm, cân nhắc tách nhiệm vụ và phê duyệt độc lập theo chính sách.
+One individual may hold multiple roles in a small organization, but who approves and who executes must still be clearly specified. For sensitive accounts, consider separation of duties and independent approval per policy.
 
-### 5.2. Những quyết định cần chốt
+### 5.2. Decisions to Finalize
 
-Trước cutover phải có câu trả lời cho các câu hỏi sau:
+Before cutover, answers must be established for the following questions:
 
-- Ai được yêu cầu dùng tài khoản và nhóm đó được quản lý từ nguồn nào?
-- Ai được phê duyệt, trong trường hợp nào và ngoài giờ làm việc xử lý ra sao?
-- Cho phép lấy credential, chỉ mở phiên hay cả hai?
-- Có cho phép nhiều phiên đồng thời không, và sự đồng thời ảnh hưởng truy vết thế nào?
-- Thời hạn yêu cầu, phiên và quyền truy xuất được đặt ra sao?
-- Rotation diễn ra định kỳ, sau tiết lộ, sau phiên hay theo sự kiện?
-- Khi rotation hoặc kiểm tra credential thất bại, tài khoản chuyển sang trạng thái nào?
-- Ai được thực hiện reconcile/reset và quyền đó được bảo vệ như thế nào?
-- Log, recording và thông tin nhạy cảm trong phiên được truy cập và lưu giữ ra sao?
+- Who can request use of the account, and from which source is that group managed?
+- Who can approve, under what conditions, and how are after-hours requests handled?
+- Is credential checkout allowed, session-only allowed, or both?
+- Are concurrent sessions permitted, and how does concurrency affect attribution?
+- How are request, session, and retrieval durations configured?
+- Does rotation occur periodically, after reveal, after session, or event-driven?
+- When rotation or credential verification fails, what state does the account transition to?
+- Who is permitted to perform reconcile/reset, and how is that privilege protected?
+- How are logs, recordings, and sensitive in-session information accessed and retained?
 
-Đừng bật đồng thời tất cả tính năng kiểm soát mới mà chưa có tiêu chí thử nghiệm. Mỗi kiểm soát phải có hành vi mong đợi, cách xác minh và cách xử lý khi gây lỗi.
+Do not turn on all new control features simultaneously without test criteria. Every control must have expected behavior, a verification method, and failure handling.
 
-### 5.3. Credential dùng để quản lý credential
+### 5.3. Credentials Used to Manage Credentials
 
-Một connector có thể cần quyền đổi mật khẩu hoặc tài khoản khôi phục riêng để sửa lệch trạng thái. Những quyền này cũng là đặc quyền và cần nằm trong phạm vi kiểm kê, phân quyền và giám sát.
+A connector may require password-change privileges or a dedicated recovery account to fix state drift. Those privileges are also privileged access and must be included in inventory, authorization, and monitoring scope.
 
-Không thiết kế một vòng phụ thuộc mà chỉ dùng tài khoản đang lỗi mới có thể sửa chính tài khoản đó. Đồng thời, một tài khoản reconcile có quyền rộng trên nhiều đích sẽ làm tăng blast radius; cần giới hạn phạm vi và thử đúng quyền tối thiểu mà cơ chế quản lý yêu cầu.
+Do not design a circular dependency where only the broken account can fix itself. At the same time, a reconcile account with broad privileges across many targets increases blast radius; scope it tightly and test only the minimum privileges required by the management mechanism.
 
-## 6. Lập các đợt migration và tiêu chí go/no-go
+## 6. Planning Migration Waves and Go/No-Go Criteria
 
-### 6.1. Gom đợt theo dependency
+### 6.1. Group Waves by Dependency
 
-Đợt migration nên là đơn vị có thể kiểm thử và khôi phục độc lập, không đơn giản là một số lượng username. Nhiều tài khoản cùng dùng một connector, cùng thuộc một cụm ứng dụng hoặc cùng dùng một pipeline cập nhật secret có thể tạo ra rủi ro liên quan.
+A migration wave should be a unit that can be tested and recovered independently, not simply a count of usernames. Multiple accounts sharing one connector, belonging to one application cluster, or sharing one secret-update pipeline can create correlated risks.
 
-Pilot nên có phạm vi tác động hạn chế nhưng đại diện cho kiểu tích hợp thực tế. Một tài khoản lab không có workload không chứng minh được rằng việc đổi tài khoản production có job định kỳ sẽ an toàn.
+A pilot should have limited blast radius yet represent real integration patterns. A lab account with no workloads does not prove that changing a production account with scheduled jobs will be safe.
 
-Ví dụ chia đợt:
+Example wave breakdown:
 
-1. Tài khoản quản trị tương tác trên hệ thống ít phụ thuộc.
-2. Tài khoản quản trị trên hệ thống production có cửa sổ bảo trì và owner trực.
-3. Tài khoản có workload sau khi đã tách danh tính hoặc hoàn thành tích hợp secret.
-4. Tài khoản nhạy cảm, hệ thống cũ và các trường hợp cần ngoại lệ có thời hạn.
+1. Interactive administrative accounts on low-dependency systems.
+2. Administrative accounts on production systems with maintenance windows and on-call owners.
+3. Accounts with workloads after identity separation or secret integration is complete.
+4. Sensitive accounts, legacy systems, and cases requiring time-bounded exceptions.
 
-Đây là cách tổ chức ví dụ; mức ưu tiên thực tế còn phụ thuộc nguy cơ lộ credential, mức nhạy cảm, khả năng gián đoạn và nhu cầu xử lý khẩn cấp.
+This is an illustrative organization; actual priority also depends on credential exposure risk, sensitivity, outage tolerance, and emergency handling needs.
 
-### 6.2. Gate trước thay đổi đầu tiên
+### 6.2. Gate Before the First Change
 
-Chỉ quyết định go khi những điều kiện của đợt đã được kiểm chứng:
+Only decide "go" when wave conditions have been verified:
 
-- Đúng tài khoản và đúng hệ thống; owner xác nhận phạm vi tác động.
-- Credential hiện tại được tiếp nhận an toàn và kiểm tra hợp lệ theo quy trình.
-- Dependency đã có người chịu trách nhiệm, phương án cập nhật và kiểm thử.
-- Connector có đường kết nối, quyền và định dạng credential phù hợp.
-- Chính sách quyền, MFA, phê duyệt và thời hạn đã được thử.
-- Có đường khôi phục độc lập phù hợp với sự cố dự kiến.
-- Cơ chế ghi log và liên kết bằng chứng hoạt động.
-- Có người quyết định, người xử lý sự cố, thời gian tối đa và điều kiện rollback.
+- Right account and right system; owner confirms impact scope.
+- Current credential safely ingested and validated per procedure.
+- Dependencies have owners, update plans, and tests.
+- Connector has suitable connectivity, privileges, and credential format support.
+- Authorization, MFA, approval, and duration policies tested.
+- Independent recovery path suited to expected failures.
+- Logging and evidence correlation working.
+- Decision maker, incident responder, maximum duration, and rollback conditions defined.
 
-Giới hạn thời gian, ngưỡng lỗi và số lần retry phải được quyết định trong kế hoạch của hệ thống. Các con số minh họa trong tài liệu không thay thế những giới hạn đó.
+Time limits, error thresholds, and retry counts must be decided in the system's plan. Illustrative figures in documentation do not replace those limits.
 
-## 7. Quy trình migration từ chuẩn bị tới cutover
+## 7. Migration Procedure from Preparation to Cutover
 
-### Bước 1 — Chốt baseline và quyền thay đổi
+### Step 1 — Lock Baseline and Change Authority
 
-Ghi nhận hiện trạng tài khoản, quyền, credential reference, luồng truy cập, các phiên đã mở và trạng thái dịch vụ. Lưu các cấu hình cần phục hồi trong nơi được bảo vệ; backup chứa secret phải được xử lý như secret.
+Record current account state, privileges, credential references, access flows, open sessions, and service status. Store configurations needed for recovery in a protected location; backups containing secrets must be handled as secrets.
 
-Xác định ai đang có quyền đổi credential. Trong cửa sổ cutover cần tránh việc nhóm cũ và PAM cùng đổi mật khẩu độc lập. Một thay đổi ngoài kế hoạch có thể làm vault giữ credential khác với credential ở đích.
+Identify who currently holds credential-change authority. During the cutover window, prevent the legacy team and PAM from changing the password independently at the same time. An unplanned change can leave the vault holding a different credential from the target.
 
-### Bước 2 — Tách dependency không phù hợp
+### Step 2 — Decouple Unsuitable Dependencies
 
-Nếu tài khoản dùng cho cả con người và một tác vụ tự động, tạo hoặc chuyển tác vụ sang danh tính riêng khi có thể. Workload cần quyền và vòng đời credential riêng; không dùng quyền checkout của con người làm cơ chế cấp secret cho dịch vụ chạy nền.
+If the account is used by both humans and an automated task, create or move the task to a separate identity where possible. Workloads need separate privileges and credential lifecycles; do not use human checkout privileges as a secret-delivery mechanism for background services.
 
-Nếu chưa thể tách, ghi rõ toàn bộ consumer và phối hợp cập nhật. Có thể cần dừng consumer, thực hiện rotation trong cửa sổ thay đổi rồi nạp credential mới và mở lại. Không giả định hệ thống hỗ trợ hai mật khẩu cùng tồn tại; chỉ dùng cơ chế chuyển tiếp song song nếu đích thực sự hỗ trợ và đã thử nghiệm.
+If decoupling is not yet possible, list all consumers and coordinate updates. It may be necessary to stop consumers, rotate during a change window, load the new credential, and restart them. Do not assume the system supports two simultaneous passwords; only use parallel transition if the target truly supports and has been tested with it.
 
-### Bước 3 — Onboard vào PAM ở chế độ kiểm soát phù hợp
+### Step 3 — Onboard into PAM in Appropriate Control Mode
 
-Tạo đúng một bản ghi quản lý cho danh tính trong phạm vi đã xác định, gán owner, nhóm quyền và chính sách. Thực hiện nhập credential bằng phương thức được phê duyệt, tránh để secret xuất hiện trong command history hoặc log.
+Create exactly one managed record for the identity within the defined scope, assigning owner, permission groups, and policies. Ingest the credential via an approved method, avoiding secret exposure in command history or logs.
 
-Nếu sản phẩm hỗ trợ giai đoạn onboard chưa tự đổi credential, dùng nó để xác minh ánh xạ và khả năng truy cập trước khi bật rotation. Nếu onboarding tự đổi credential, coi đó là một phần của cutover và áp dụng đầy đủ gate trước thay đổi.
+If the product supports an onboarding stage without automatic credential change, use it to verify mapping and reachability before enabling rotation. If onboarding automatically rotates the credential, treat that as part of cutover and apply all pre-change gates.
 
-Không để hai hệ thống PAM hoặc hai job rotation cùng là nguồn quản lý chủ động cho một credential. Khi chuyển từ công cụ cũ, cần có điểm chuyển quyền quản lý rõ ràng và dừng các job cũ trước khi công cụ mới nhận trách nhiệm.
+Do not let two PAM systems or two rotation jobs act as active management sources for the same credential. When migrating from a legacy tool, establish a clear management handoff point and stop legacy jobs before the new tool takes responsibility.
 
-### Bước 4 — Thử luồng yêu cầu và phiên pilot
+### Step 4 — Test Request Flow and Pilot Session
 
-Người vận hành sử dụng danh tính cá nhân, thực hiện MFA và yêu cầu quyền theo chính sách. Người phê duyệt kiểm tra phạm vi và mục đích, sau đó người dùng mở phiên hoặc nhận credential theo thiết kế.
+An operator uses an individual identity, performs MFA, and requests access per policy. The approver checks scope and purpose, then the user opens a session or retrieves the credential as designed.
 
-Chọn thao tác xác minh ít tác động, đã được owner đồng ý. Kiểm tra tài khoản đích, quyền thực tế và sự kiện tại hệ thống. Nếu cần thử chức năng ghi hoặc quản trị đặc biệt, dùng đối tượng thử và điều kiện hoàn tác đã được phê duyệt.
+Select a low-impact verification operation agreed upon by the owner. Verify target account, effective privileges, and target system events. If write or special administrative functions must be tested, use test objects and approved rollback conditions.
 
-Kết thúc phiên và kiểm tra hành vi khi yêu cầu hết hạn. Kiểm chứng cả trường hợp không được cấp quyền; chỉ thử thành công chưa đủ để chứng minh chính sách có hiệu lực.
+End the session and check behavior when the request expires. Verify denial cases as well; testing only success is insufficient to prove policy enforcement.
 
-### Bước 5 — Thực hiện rotation đầu tiên và xác minh lại
+### Step 5 — Perform First Rotation and Re-Verify
 
-Rotation đầu tiên là một phép thử quan trọng: nó chứng minh PAM có thể thay đổi credential ở đích, giữ giá trị đúng và sử dụng giá trị mới. Một thao tác ghi secret vào vault chưa chứng minh được những điều đó.
+The first rotation is a critical test: it proves PAM can change the credential on the target, store the accurate value, and use the new value. Simply writing a secret into the vault proves none of those things.
 
-Trình tự logic cần có:
+Required logical sequence:
 
-1. Xác nhận cửa sổ thay đổi, trạng thái workload và đường phục hồi.
-2. Thực hiện rotation qua cơ chế đã chọn.
-3. Kiểm tra trạng thái thao tác và trạng thái bản ghi PAM.
-4. Thực hiện một xác thực mới từ luồng được phê duyệt.
-5. Kiểm tra consumer không tương tác và các chức năng liên quan.
-6. Xác nhận credential cũ không còn được chấp nhận bằng phép thử có kiểm soát, nếu phép thử này nằm trong kế hoạch.
-7. Xử lý các phiên và token cũ theo cơ chế riêng của hệ thống.
+1. Confirm change window, workload status, and recovery path.
+2. Execute rotation via the chosen mechanism.
+3. Check operation status and PAM record status.
+4. Perform a fresh authentication from the approved flow.
+5. Verify non-interactive consumers and related functions.
+6. Confirm the old credential is no longer accepted via a controlled test, if included in the plan.
+7. Handle old sessions and tokens according to system-specific mechanisms.
 
-Phép thử credential cũ có thể gây tăng bộ đếm lỗi đăng nhập hoặc khóa tài khoản. Giới hạn số lần thử và phối hợp với chính sách lockout; không thực hiện vòng lặp thử credential để đoán trạng thái.
+Testing the old credential can increment failed-login counters or lock the account. Limit test attempts and coordinate with lockout policies; do not loop credential attempts to guess state.
 
-### Bước 6 — Chuyển đường truy cập và xử lý kênh cũ
+### Step 6 — Switch Access Paths and Handle Legacy Channels
 
-Sau khi đường mới được kiểm chứng, áp dụng các thay đổi để người dùng thông thường chỉ truy cập qua đường được phê duyệt. Có thể cần phối hợp quy tắc mạng, cấu hình giao thức, quyền hệ điều hành, nhóm nguồn và quy trình vận hành.
+Once the new path is verified, apply changes so regular users only access through the approved path. This may require coordinating network rules, protocol settings, OS privileges, source groups, and operational procedures.
 
-Đường khôi phục ngoài PAM, nếu được giữ, phải có owner, giới hạn quyền, cơ chế kiểm soát credential và giám sát riêng. Một ngoại lệ được quản lý khác với một cửa hậu vẫn mở vì chưa ai kiểm tra.
+Any out-of-PAM recovery path retained must have an owner, privilege restrictions, credential controls, and dedicated monitoring. A managed exception differs from a backdoor left open because no one checked.
 
-Thu hồi quyền trên các kho credential cũ và xử lý bản sao đã biết theo chính sách. Việc xóa một tệp chia sẻ không chứng minh mọi người đã quên mật khẩu; rotation mới là bước vô hiệu hóa các bản sao của credential cũ, nếu không còn cơ chế xác thực thay thế sử dụng cùng quyền.
+Revoke access on legacy credential stores and handle known copies per policy. Deleting a shared file does not prove everyone forgot the password; rotation is the step that invalidates old credential copies, provided no alternative authentication mechanism remains with the same privileges.
 
-### Bước 7 — Theo dõi tăng cường và bàn giao
+### Step 7 — Hypercare Monitoring and Handover
 
-Trong giai đoạn sau cutover, theo dõi lỗi xác thực, lỗi rotation, yêu cầu bị từ chối bất thường, truy cập trực tiếp, job định kỳ và phản hồi của nhóm vận hành. Quan sát các chu kỳ nghiệp vụ đủ để đánh giá dependency đã xác định.
+During post-cutover monitoring, watch for authentication failures, rotation errors, unusual denied requests, direct access, scheduled jobs, and operations team feedback. Observe enough business cycles to evaluate identified dependencies.
 
-Bàn giao cho nhóm vận hành khi có runbook, người trực, cảnh báo, bằng chứng và danh sách ngoại lệ còn hiệu lực. Không kéo dài vô hạn trạng thái hỗ trợ đặc biệt để che việc chưa có owner hoặc chưa có quy trình vận hành thường xuyên.
+Hand over to the operations team when runbooks, on-call staffing, alerts, evidence, and active exceptions list are in place. Do not indefinitely extend special support status to mask missing ownership or missing standard operational procedures.
 
-## 8. Tình huống minh họa: tài khoản quản trị có dependency ẩn
+## 8. Illustrative Scenario: Administrative Account with Hidden Dependencies
 
-### 8.1. Hiện trạng
+### 8.1. Current State
 
-`ops_shared` là tài khoản quản trị cục bộ trên `app-prod-07`. Sáu người vận hành biết mật khẩu. Một tác vụ `nightly-health-check` và tác vụ `monthly-export` cũng dùng tài khoản này. Người quản lý ban đầu chỉ liệt kê sáu người và dự định bật rotation sau mỗi phiên.
+`ops_shared` is a local administrator account on `app-prod-07`. Six operators know the password. A `nightly-health-check` task and a `monthly-export` task also use this account. The manager initially listed only the six people and planned to enable rotation after every session.
 
-Nếu triển khai ngay, phiên của một quản trị viên kết thúc có thể làm mật khẩu đổi trước lần chạy tiếp theo của job. Vì `monthly-export` chưa chạy trong giai đoạn pilot ngắn, sự cố có thể xuất hiện nhiều ngày sau khi đội triển khai đã tuyên bố thành công.
+If deployed immediately, an administrator's session ending could change the password before the next job run. Because `monthly-export` did not run during a short pilot, the outage could surface days after the deployment team declared success.
 
-### 8.2. Thiết kế xử lý
+### 8.2. Resolution Design
 
-- Tạo danh tính workload riêng cho hai tác vụ theo khả năng của ứng dụng, với quyền cần thiết cho từng tác vụ.
-- Cập nhật cách lấy secret và kiểm tra nạp lại credential của từng consumer.
-- Thử job theo một kịch bản đại diện đã được owner chấp thuận, thay vì chỉ chờ lịch chạy.
-- Giữ `ops_shared` làm tài khoản tương tác phía sau PAM trong giai đoạn hiện tại.
-- Mỗi người dùng danh tính cá nhân, yêu cầu có thời hạn và mở phiên qua đường quản trị được phê duyệt.
-- Đưa việc giảm quyền hoặc loại bỏ `ops_shared` vào mục tiêu tiếp theo nếu hệ thống hỗ trợ.
+- Create separate workload identities for the two tasks per application capabilities, with privileges needed for each task.
+- Update secret retrieval and verify credential reloading for each consumer.
+- Test the jobs using a representative scenario approved by the owner rather than merely waiting for the schedule.
+- Keep `ops_shared` as an interactive account behind PAM for the current phase.
+- Each person uses an individual identity, time-bounded requests, and opens sessions via the approved administrative path.
+- Place privilege reduction or removal of `ops_shared` into the next target milestone if supported by the system.
 
-Nếu không tạo được danh tính riêng ngay, cần xử lý hai tác vụ như dependency chính thức của tài khoản: dùng lịch rotation phối hợp, giới hạn blast radius và ghi ngoại lệ có thời hạn. Chưa thể áp dụng rotation sau mọi phiên nếu hành vi đó làm gián đoạn consumer.
+If separate identities cannot be created immediately, treat the two tasks as formal dependencies of the account: use a coordinated rotation schedule, limit blast radius, and record a time-bounded exception. Rotation after every session cannot be applied yet if that behavior disrupts consumers.
 
-### 8.3. Timeline minh họa
+### 8.3. Illustrative Timeline
 
 ```text
-Chuẩn bị      : xác định owner, consumer, cách nạp secret và đường phục hồi
-Pilot         : thử tài khoản tương đương, quyền, connector và bằng chứng
-Trước cutover : tách hai workload; xác minh job với danh tính mới
-Cutover       : onboard, mở phiên thử, rotation, xác thực mới
-Khóa đường cũ : giới hạn truy cập trực tiếp theo kế hoạch đã thử
-Theo dõi      : quan sát job, rotation kế tiếp và luồng ngoài giờ
-Bàn giao      : owner ký nhận, đóng thay đổi và ghi ngoại lệ còn lại
+Preparation     : identify owners, consumers, secret reload method, and recovery path
+Pilot           : test equivalent account, privileges, connector, and evidence
+Pre-cutover     : separate two workloads; verify jobs with new identities
+Cutover         : onboard, open test session, rotate, fresh authentication
+Lock old path   : restrict direct access per tested plan
+Monitor         : observe jobs, subsequent rotation, and after-hours flows
+Handover        : owner sign-off, close change, and record remaining exceptions
 ```
 
-Một mốc trong timeline chỉ được đóng khi có bằng chứng tương ứng. Việc hoàn thành bước tiếp theo không bù cho một phép thử thất bại chưa được giải quyết ở bước trước.
+A milestone in the timeline is closed only when corresponding evidence exists. Completing a subsequent step does not compensate for an unresolved failed test in an earlier step.
 
-## 9. Ma trận kiểm thử nghiệm thu
+## 9. Acceptance Testing Matrix
 
-Phải xác định trước kết quả mong đợi và nơi lấy bằng chứng. Thử nghiệm trên production cần nằm trong phạm vi thay đổi đã phê duyệt, đặc biệt với lockout, ngắt phiên và thay đổi đường truy cập.
+Expected results and evidence sources must be defined beforehand. Testing in production must stay within the approved change scope, especially regarding lockouts, session termination, and access-path changes.
 
-| Nhóm | Kịch bản | Kết quả cần thấy | Bằng chứng |
+| Group | Scenario | Required Outcome | Evidence |
 |---|---|---|---|
-| Quyền hợp lệ | Người có quyền mở phiên trong thời hạn | Dùng đúng tài khoản và đúng đích | Request, session ID và sự kiện đích |
-| Quyền bị từ chối | Người ngoài nhóm yêu cầu truy cập | Không được cấp quyền hoặc credential | Sự kiện quyết định chính sách |
-| Phê duyệt | Yêu cầu thuộc diện cần phê duyệt | Chỉ thực hiện sau phê duyệt đúng thẩm quyền | Người phê duyệt, thời điểm, phạm vi |
-| Thời hạn | Yêu cầu hoặc quyền truy xuất hết hạn | Không thể dùng lại quyền đã hết hạn theo thiết kế | Quyết định từ chối và trạng thái yêu cầu |
-| Phiên tồn tại | Thời hạn kết thúc khi đang có phiên | Hành vi ngắt hoặc duy trì đúng chính sách đã xác định | Log kết thúc, thời lượng và sự kiện đích |
-| Rotation | PAM thay credential rồi xác thực mới | Giá trị quản lý và đích đồng bộ | Kết quả rotation, lần xác thực mới |
-| Credential cũ | Thử một lần có kiểm soát sau rotation | Credential cũ bị từ chối nếu đã được thay hoàn toàn | Log thử đã che secret |
-| Consumer | Chạy các workload đã kiểm kê | Đáp ứng chức năng với credential hoặc danh tính mới | Kết quả job và kiểm tra nghiệp vụ |
-| Đường cũ | Kết nối từ nguồn không được phê duyệt | Bị chặn theo thiết kế | Log mạng hoặc xác thực tương ứng |
-| Thu hồi | Bỏ quyền của một người dùng | Không phát sinh quyền hoặc phiên mới trái chính sách | Log IAM/PAM và kết quả thử |
-| Khôi phục | Mô phỏng sự cố được chọn | Phục hồi theo runbook trong điều kiện đã thử | Mốc thời gian và biên bản thử |
-| Truy vết | Chọn một thao tác thử đã biết | Liên kết được người dùng, yêu cầu, phiên và đích | Chuỗi sự kiện tương quan |
+| Valid access | Authorized user opens session within window | Uses right account and right target | Request, session ID, and target events |
+| Denied access | Out-of-group user requests access | Not granted privilege or credential | Policy decision event |
+| Approval | Request requiring approval | Executed only after authorized approval | Approver, timestamp, scope |
+| Expiration | Request or retrieval right expires | Cannot reuse expired right per design | Denial decision and request status |
+| Active session | Duration ends during active session | Terminates or continues strictly per defined policy | Termination log, duration, and target event |
+| Rotation | PAM changes credential then authenticates fresh | Managed value and target synchronized | Rotation result, fresh authentication |
+| Old credential | One controlled attempt post-rotation | Old credential rejected if fully replaced | Redacted test log |
+| Consumers | Run inventoried workloads | Functions properly with new credential or identity | Job result and business check |
+| Legacy path | Connect from unapproved source | Blocked per design | Corresponding network or auth log |
+| Revocation | Remove one user's entitlement | No new access or sessions violating policy | IAM/PAM logs and test result |
+| Recovery | Simulate selected failure | Recovers per runbook under tested conditions | Timeline and test record |
+| Attribution | Select a known test action | Links user, request, session, and target | Correlated event chain |
 
-Kiểm tra thu hồi cần phân biệt quyền tạo phiên mới với phiên đang mở. Nếu phiên hiện tại vẫn tồn tại theo thiết kế, runbook phải nêu cách phát hiện và chấm dứt khi cần.
+Revocation testing must distinguish new session creation rights from active sessions. If existing sessions persist by design, the runbook must specify how to detect and terminate them when needed.
 
-Nếu có nhiều phiên dùng chung một tài khoản đích đồng thời, log ở đích có thể không đủ để quy từng lệnh cho từng người chỉ dựa trên username. Cần dựa vào session metadata, nguồn kết nối, thời gian và dữ liệu tương quan phù hợp; nêu rõ giới hạn khi chứng cứ không phân biệt được.
+If multiple concurrent sessions share one target account, target logs may not suffice to attribute every command to an individual based solely on username. Session metadata, connection source, timing, and appropriate correlation data must be used; explicitly note limitations when evidence cannot distinguish users.
 
-## 10. Lỗi thường gặp và phương án phục hồi
+## 10. Common Failures and Recovery Plans
 
-### 10.1. Các trạng thái lỗi không tương đương
+### 10.1. Failure States Are Not Equivalent
 
-| Dấu hiệu | Khả năng cần kiểm tra | Hành động trước tiên |
+| Symptom | Possibilities to Check | First Action |
 |---|---|---|
-| PAM không kết nối được tới đích | Mạng, DNS, giao thức, connector hoặc tình trạng đích | Kiểm tra đường kết nối và tình trạng dịch vụ trước khi reset mật khẩu |
-| Rotation báo lỗi, credential hiện tại vẫn dùng được | Thao tác đổi bị từ chối hoặc chưa xảy ra | Xác minh trạng thái ở đích và lý do lỗi |
-| PAM không xác thực sau rotation | Giá trị lệch, đổi thành công nhưng lưu lỗi, khóa tài khoản hoặc lỗi khác | Dừng retry không kiểm soát, xác định trạng thái và dùng runbook phục hồi |
-| Người dùng mở được phiên nhưng job lỗi | Dependency chưa cập nhật hoặc consumer dùng cache cũ | Liên hệ owner consumer, kiểm tra cơ chế nạp secret |
-| Vault đúng nhưng không mở được phiên | Lỗi broker/proxy, chính sách hoặc tài nguyên phiên | Tách lỗi cấp phiên khỏi lỗi credential |
-| Truy cập được từ đường cũ sau cutover | Quy tắc chưa bao phủ nguồn/giao thức hoặc ngoại lệ rộng | Xác định đường thực tế và khắc phục theo thay đổi được duyệt |
+| PAM cannot connect to target | Network, DNS, protocol, connector, or target health | Check connectivity and service health before resetting password |
+| Rotation errors, current credential still works | Change operation rejected or did not occur | Verify state on target and failure reason |
+| PAM fails to authenticate post-rotation | Drift, target changed but storage failed, account lock, or other error | Stop uncontrolled retries, determine state, and use recovery runbook |
+| User opens session, but job fails | Unupdated dependency or consumer using stale cache | Contact consumer owner, check secret loading mechanism |
+| Vault correct, but session fails to open | Broker/proxy error, policy, or session resource error | Separate session-brokering failure from credential error |
+| Legacy path still works post-cutover | Rules do not cover source/protocol or overly broad exception | Identify actual path and remediate under approved change |
 
-Không reset credential liên tục khi chưa biết vấn đề là mạng hay mật khẩu. Retry nhiều có thể làm khóa tài khoản, gây thêm thay đổi và phá vỡ bằng chứng cần điều tra.
+Do not repeatedly reset credentials before knowing whether the issue is network or password. Repeated retries can lock the account, introduce more changes, and destroy investigation evidence.
 
-### 10.2. Rollback không nhất thiết là khôi phục mật khẩu cũ
+### 10.2. Rollback Does Not Necessarily Mean Restoring the Old Password
 
-Một rollback hợp lệ là khôi phục khả năng quản trị và trạng thái vận hành được chấp nhận, trong khi giữ kiểm soát phù hợp. Có thể phục hồi cấu hình đường truy cập, chuyển sang đường khẩn cấp đã chuẩn bị hoặc đặt một credential mới rồi đồng bộ lại PAM và consumer.
+A valid rollback restores administrative capability and an acceptable operational state while maintaining appropriate controls. It may involve restoring access-path configurations, switching to a prepared emergency path, or setting a new credential and resynchronizing PAM and consumers.
 
-Không mặc định đặt lại mật khẩu cũ, đặc biệt nếu mật khẩu đó đã bị lộ hoặc đã phân phối cho nhiều người. Một số hệ thống còn chặn tái sử dụng do password history. Nếu sự cố liên quan nghi ngờ xâm phạm, cần phối hợp quy trình ứng phó sự cố khi chọn trạng thái phục hồi.
+Do not default to resetting back to the old password, especially if that password was exposed or distributed to many people. Some systems also block reuse via password history. If the incident involves suspected compromise, coordinate with incident response when choosing the recovery state.
 
-Phân biệt các tình huống:
+Distinguish situations:
 
-- **Trước rotation:** có thể hoãn cutover và giữ trạng thái cũ trong giới hạn thay đổi, nếu chưa có kiểm soát nào bị thay đổi hoặc credential bị lộ.
-- **Sau rotation:** cần xác định credential nào đang hiệu lực và trạng thái consumer; không suy đoán vault hoặc đích chắc chắn đúng.
-- **Sau khóa đường cũ:** việc mở lại phải có phạm vi, thời hạn, owner và giám sát; không mở rộng toàn mạng để giải quyết lỗi cục bộ.
-- **Sau thu hồi quyền người dùng:** cần xử lý cả quyền mới, phiên hiện có và credential đã tiết lộ theo khả năng của hệ thống.
+- **Before rotation:** cutover can be deferred and old state retained within change limits, if no controls were changed or credentials exposed.
+- **After rotation:** determine which credential is currently valid and consumer status; do not guess whether vault or target is definitely right.
+- **After locking legacy paths:** reopening must have scope, duration, owner, and monitoring; do not open the entire network to solve a local failure.
+- **After revoking user privileges:** address new privileges, existing sessions, and revealed credentials according to system capability.
 
-### 10.3. Mẫu runbook ra quyết định
-
-```text
-Khi một bước cutover thất bại:
-  1. Dừng phát sinh phiên và thay đổi credential mới trong phạm vi sự cố.
-  2. Giữ một người điều phối và một nguồn quản lý credential chủ động.
-  3. Ghi thời điểm, account ID, change ID và mã lỗi; không ghi secret.
-  4. Kiểm tra tình trạng hệ thống đích, mạng, PAM và consumer.
-  5. Nếu chưa xác định được credential đang hiệu lực:
-       dùng phương án khôi phục đã phê duyệt;
-       reset/reconcile có kiểm soát nếu phù hợp;
-       xác minh đăng nhập mới và đồng bộ consumer.
-  6. Nếu vượt ngưỡng thời gian hoặc ảnh hưởng đã định:
-       người có thẩm quyền quyết định rollback/phục hồi.
-  7. Chỉ tiếp tục khi trạng thái đã rõ và các phép thử bắt buộc PASS.
-```
-
-Runbook phải nêu người thực thi và cách sử dụng quyền khôi phục. Một câu “liên hệ admin” chưa đủ khi chính tài khoản admin là tài khoản đang mất truy cập.
-
-## 11. Bằng chứng và điều kiện hoàn thành
-
-### 11.1. Chuỗi bằng chứng tối thiểu
-
-Đối với một phiên mẫu, nên liên kết được:
+### 10.3. Decision Runbook Template
 
 ```text
-Danh tính cá nhân
-  -> nhóm quyền và quyết định xác thực
-  -> yêu cầu có mục đích, đích và thời hạn
-  -> phê duyệt nếu chính sách yêu cầu
-  -> tài khoản đích và phiên PAM
-  -> sự kiện/thao tác đã chọn tại hệ thống đích
-  -> kết thúc phiên và xử lý credential sau sử dụng
+When a cutover step fails:
+  1. Halt new sessions and new credential changes within the incident scope.
+  2. Maintain a single coordinator and a single active credential authority.
+  3. Record timestamp, account ID, change ID, and error code; do not record secrets.
+  4. Check target system, network, PAM, and consumer health.
+  5. If the active credential cannot be determined:
+       use the approved recovery plan;
+       perform controlled reset/reconcile if appropriate;
+       verify fresh login and synchronize consumers.
+  6. If time or impact thresholds are exceeded:
+       authorized decision-maker invokes rollback/recovery.
+  7. Proceed only when state is clear and mandatory tests PASS.
 ```
 
-Cần có thời gian đồng bộ đủ chính xác cho việc tương quan và biết múi giờ của nguồn log. Giữ ID của request, session và account thay vì chỉ lưu ảnh chụp màn hình có tên người dùng.
+The runbook must specify who executes and how recovery privileges are used. A note saying "contact admin" is insufficient when the admin account itself is the one losing access.
 
-Recording có thể chứa dữ liệu nhạy cảm. Quyền xem, thời gian lưu, bảo vệ dữ liệu và việc xuất recording phải theo chính sách của tổ chức. Không lấy recording làm nơi lưu mật khẩu hoặc đưa secret vào tài liệu nghiệm thu.
+## 11. Evidence and Completion Conditions
 
-### 11.2. Tách trạng thái quản lý để tránh báo cáo quá mức
+### 11.1. Minimum Evidence Chain
 
-| Trạng thái | Ý nghĩa |
+For a sample session, it should be possible to link:
+
+```text
+Individual identity
+  -> permission group and authentication decision
+  -> request with purpose, target, and duration
+  -> approval if required by policy
+  -> target account and PAM session
+  -> selected events/actions on target system
+  -> session end and post-use credential handling
+```
+
+Time synchronization must be accurate enough for correlation, with log source timezones known. Preserve request, session, and account IDs rather than merely saving screenshots showing usernames.
+
+Recordings may contain sensitive data. Viewing rights, retention, data protection, and recording exports must follow organizational policy. Do not use recordings as password storage or include secrets in acceptance documents.
+
+### 11.2. Separate Management States to Avoid Over-Reporting
+
+| Status | Meaning |
 |---|---|
-| Đã kiểm kê | Biết tài khoản, owner và phạm vi sử dụng đã xác minh |
-| Đã onboard | Có bản ghi PAM và cấu hình liên quan |
-| Đã kiểm tra truy cập | Luồng truy cập được chọn hoạt động |
-| Đã kiểm tra rotation | Đổi credential và đăng nhập mới thành công |
-| Đã cutover | Đường truy cập và consumer đã chuyển theo kế hoạch |
-| Đã nghiệm thu | Đủ tiêu chí, bằng chứng, bàn giao và xử lý ngoại lệ |
+| Inventoried | Account, owner, and verified usage scope known |
+| Onboarded | PAM record and related configuration exist |
+| Access tested | Selected access flow functions |
+| Rotation tested | Credential change and fresh login succeed |
+| Cut over | Access paths and consumers transitioned per plan |
+| Accepted | Meets criteria, evidence, handover, and exception handling |
 
-“Đã onboard” không thay thế “đã nghiệm thu”. Nếu đang giữ một đường trực tiếp chưa đáp ứng thiết kế, bản ghi phải thể hiện ngoại lệ hoặc công việc còn lại.
+"Onboarded" does not substitute for "accepted." If a direct path not meeting the design is retained, the record must reflect an exception or remaining work.
 
-Một tài khoản chỉ nên được tính là migrate hoàn tất khi:
+An account should only be counted as completely migrated when:
 
-1. Định danh và owner đúng, dependency được kiểm chứng.
-2. Người dùng dùng danh tính cá nhân ở lớp yêu cầu.
-3. Quyền và cách cấp credential/phiên đáp ứng chính sách đã chọn.
-4. Rotation hoặc cơ chế vòng đời tương ứng đã được thử và xác minh.
-5. Consumer hoạt động, các phiên hoặc token cũ được xử lý theo kế hoạch.
-6. Đường cũ được đóng hoặc chuyển thành ngoại lệ được quản lý.
-7. Có bằng chứng truy vết, cảnh báo, runbook và bàn giao.
+1. Identity and owner are accurate, and dependencies are verified.
+2. Users use individual identities at the request layer.
+3. Privileges and credential/session delivery meet selected policies.
+4. Rotation or corresponding lifecycle mechanism is tested and verified.
+5. Consumers operate normally, and old sessions or tokens are handled per plan.
+6. Legacy paths are closed or converted into managed exceptions.
+7. Traceability evidence, alerts, runbooks, and handover are in place.
 
-### 11.3. Đo tiến độ có mẫu số rõ ràng
+### 11.3. Measure Progress with a Clear Denominator
 
-Ví dụ: một đợt có 24 tài khoản trong phạm vi. Cả 24 đã onboard, 21 đã thử rotation và 18 đã hoàn tất cutover cùng nghiệm thu. Khi đó tỷ lệ onboard là 24/24, tỷ lệ đã thử rotation là 21/24 và tỷ lệ nghiệm thu là 18/24.
+Example: a wave has 24 accounts in scope. All 24 are onboarded, 21 have tested rotation, and 18 have completed cutover and acceptance. Then the onboard rate is 24/24, rotation-tested rate is 21/24, and acceptance rate is 18/24.
 
-Không báo một tỷ lệ 100% chung nếu mới hoàn thành việc tạo bản ghi. Cũng không coi sáu tài khoản chưa nghiệm thu là đồng nhất: có thể một số đang chờ dependency, một số có ngoại lệ và một số đã thất bại kiểm thử.
+Do not report an overall 100% if only record creation is done. Also do not treat the six unaccepted accounts as uniform: some may be waiting on dependencies, some may have exceptions, and some may have failed tests.
 
-Ngoài số lượng, theo dõi nhóm tài khoản rủi ro cao, tuổi của ngoại lệ, lỗi rotation, dependency chưa có owner và truy cập trực tiếp sau cutover. Cách đo này làm rõ phần rủi ro còn lại thay vì chỉ đếm công việc đã nhập vào vault.
+Beyond counts, track high-risk account groups, exception age, rotation errors, dependencies without owners, and post-cutover direct access. This measurement clarifies remaining risk rather than merely counting vault entries.
 
-## 12. Những sai lầm cần tránh
+## 12. Mistakes to Avoid
 
-**Nhập credential rồi tuyên bố hoàn tất.** Cách này chưa chứng minh rotation, kiểm soát đường truy cập hoặc thu hồi. Cần gắn trạng thái với từng bằng chứng nghiệm thu.
+**Ingesting the credential and declaring completion.** This does not prove rotation, access-path control, or revocation. Bind statuses to specific acceptance evidence.
 
-**Đổi mật khẩu trước khi biết consumer.** Hậu quả có thể là job nền lỗi sau nhiều ngày. Phải kiểm kê đủ chu kỳ sử dụng, thử consumer hoặc ghi rõ phần chưa chứng minh.
+**Changing passwords before knowing consumers.** The consequence can be background jobs failing days later. Inventory full usage cycles, test consumers, or explicitly note unproven items.
 
-**Bật rotation sau mỗi phiên cho tài khoản dùng chung với dịch vụ.** Chính sách hợp lý với con người có thể làm consumer mất kết nối. Tách danh tính hoặc phối hợp vòng đời credential trước.
+**Enabling post-session rotation on accounts shared with services.** A policy suitable for humans can disconnect consumers. Separate identities or coordinate credential lifecycles first.
 
-**Giữ mọi quyền cũ chỉ vì tài khoản đã vào PAM.** Vault bảo vệ credential, không tự thu hẹp quyền trên đích. Cần kế hoạch least privilege riêng hoặc tích hợp trong migration.
+**Keeping all legacy privileges just because the account entered PAM.** A vault protects credentials; it does not automatically narrow privileges on targets. Have a separate least-privilege plan or integrate it into migration.
 
-**Coi hết hạn checkout là mật khẩu đã vô hiệu.** Credential đã tiết lộ vẫn có thể dùng ở đích cho tới khi được thay đổi hoặc thu hồi bằng cơ chế có hiệu lực.
+**Treating checkout expiration as password invalidation.** A revealed credential can still be used on the target until changed or revoked by an effective mechanism.
 
-**Coi rotation là đã chấm dứt mọi phiên.** Phiên và token có vòng đời riêng. Phải xác định rõ hành vi của từng hệ thống và kiểm thử khi cần thu hồi tức thời.
+**Assuming rotation terminates all sessions.** Sessions and tokens have their own lifecycles. Explicitly determine each system's behavior and test when immediate revocation is needed.
 
-**Để hai bộ quản lý cùng đổi một credential.** Đây là nguồn gây lệch trạng thái. Cần chuyển quyền quản lý theo một mốc rõ ràng và kiểm tra các job cũ đã dừng.
+**Letting two management systems change the same credential.** This is a source of state drift. Transfer management authority at a clear milestone and verify legacy jobs have stopped.
 
-**Giữ đường khẩn cấp nhưng không thử.** Quy trình khôi phục có thể phụ thuộc vào thành phần đang hỏng. Thử các kịch bản lỗi đại diện và ghi giới hạn của từng đường.
+**Keeping an emergency path without testing it.** Recovery procedures may depend on the very component failing. Test representative failure scenarios and record limitations of each path.
 
-**Dùng log tài khoản đích để khẳng định chắc chắn người thực hiện.** Với tài khoản dùng chung và phiên đồng thời, cần tương quan thêm bằng chứng; nếu chưa đủ thì phải ghi rõ giới hạn quy trách nhiệm.
+**Using target account logs to definitively claim who acted.** With shared accounts and concurrent sessions, additional evidence correlation is needed; if insufficient, explicitly document attribution limits.
 
-## 13. Bài thực hành thiết kế migration
+## 13. Migration Design Practice Exercise
 
-Một thiết bị quản trị có tài khoản `netops_shared`. Bốn nhân viên nội bộ và một nhóm hỗ trợ bên ngoài biết mật khẩu. Công cụ sao lưu cấu hình kết nối mỗi đêm bằng tài khoản này. Thiết bị có console khôi phục; khả năng tạo tài khoản cá nhân có giới hạn. Đội triển khai dự định đưa tài khoản vào vault và thay mật khẩu ngay.
+A management device has account `netops_shared`. Four internal staff and an external support team know the password. A configuration backup tool connects nightly using this account. The device has a recovery console; the ability to create individual accounts is limited. The deployment team plans to put the account in the vault and change the password immediately.
 
-### Yêu cầu
+### Requirements
 
-1. Lập danh sách thông tin còn thiếu trước khi đổi credential.
-2. Đề xuất đích migration cho người dùng, nhà cung cấp và công cụ sao lưu.
-3. Xác định ít nhất một phép thử quyền hợp lệ, một phép thử từ chối và một phép thử phục hồi.
-4. Nêu điều kiện để đóng đường truy cập trực tiếp.
-5. Viết tiêu chí hoàn thành có thể kiểm chứng cho tài khoản.
+1. List missing information needed before changing the credential.
+2. Propose migration targets for users, the vendor, and the backup tool.
+3. Identify at least one valid-access test, one denial test, and one recovery test.
+4. State conditions for closing direct access paths.
+5. Write verifiable completion criteria for the account.
 
-### Gợi ý lập luận
+### Reasoning Hints
 
-Trước hết cần biết owner, quyền tài khoản, cơ chế đổi mật khẩu, phạm vi xác thực, khả năng tạo danh tính riêng, nguồn truy cập của nhà cung cấp và cách công cụ sao lưu nạp secret. Đồng thời xác minh console có thực sự sử dụng được khi đường PAM hoặc IdP gặp lỗi dự kiến hay không.
+First determine owner, account privileges, password-change mechanism, authentication scope, ability to create separate identities, vendor access source, and how the backup tool loads secrets. Also verify whether the console actually works when expected PAM or IdP paths fail.
 
-Người dùng nội bộ và nhà cung cấp nên có định danh cá nhân hoặc định danh bên ngoài được quản lý ở lớp yêu cầu PAM, quyền theo vai trò và thời hạn phù hợp. Quyền của nhà cung cấp cần owner và cơ chế thu hồi khi hết hợp đồng hoặc hết phiên hỗ trợ.
+Internal users and the vendor should have individual identities or managed external identities at the PAM request layer, role-based privileges, and appropriate durations. Vendor privileges require an owner and revocation mechanism when contracts or support sessions end.
 
-Công cụ sao lưu nên có danh tính workload và quyền phù hợp nếu thiết bị hỗ trợ. Nếu buộc phải dùng chung tài khoản đích, cần một kế hoạch cập nhật credential cho công cụ, thử xác thực mới và kiểm tra kết quả sao lưu trước khi bật rotation thường xuyên.
+The backup tool should have a workload identity and appropriate privileges if supported by the device. If sharing the target account is unavoidable, establish a credential update plan for the tool, test fresh authentication, and verify backup results before enabling routine rotation.
 
-Chỉ đóng đường trực tiếp sau khi luồng qua PAM và đường phục hồi đã được xác minh, các consumer hoạt động và người có thẩm quyền chấp nhận kết quả. Nếu một đường phải giữ lại, ghi nó thành ngoại lệ có phạm vi, thời hạn và cơ chế theo dõi.
+Close direct paths only after PAM flows and recovery paths are verified, consumers are operational, and authorized personnel accept the results. If a path must remain, record it as an exception with scope, duration, and monitoring.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Tài khoản đã xuất hiện trong vault có được coi là đã migrate không?** Chưa đủ. Cần kiểm tra vòng đời credential, quyền, đường truy cập, consumer và bằng chứng bàn giao theo tiêu chí của đợt.
+**Is an account already appearing in the vault considered migrated?** Not enough. Credential lifecycle, privileges, access paths, consumers, and handover evidence must be verified against wave criteria.
 
-**Có bắt buộc xóa mọi tài khoản dùng chung ở hệ thống đích không?** Không phải hệ thống nào cũng hỗ trợ. Có thể giữ tài khoản đích nhưng phải kiểm soát danh tính cá nhân ở lớp yêu cầu và ghi rõ giới hạn truy vết. Khi có thể, ưu tiên loại bỏ nhu cầu dùng chung hoặc giảm quyền.
+**Is it mandatory to delete every shared account on target systems?** Not every system supports this. The target account may be kept, but individual identities must be enforced at the request layer with attribution limits documented. Whenever possible, prioritize eliminating sharing or reducing privileges.
 
-**Vì sao phải kiểm tra lần đăng nhập mới sau rotation?** Phiên đang mở có thể tiếp tục hoạt động dù credential mới chưa được đồng bộ đúng. Một xác thực mới kiểm tra được đường sử dụng credential sau thay đổi.
+**Why must a fresh login be tested after rotation?** Existing sessions may continue working even if the new credential was not synchronized properly. Fresh authentication tests the post-change credential usage path.
 
-**Nếu phát hiện một job chưa rõ owner trong cửa sổ cutover thì làm gì?** Dừng bước có thể ảnh hưởng job, ghi dependency và tìm người chịu trách nhiệm trước khi tiếp tục. Không đoán rằng job có thể bỏ qua chỉ vì chưa thấy lỗi.
+**What should be done if a job with an unknown owner is discovered during the cutover window?** Stop steps that could affect the job, record the dependency, and find an accountable owner before proceeding. Do not guess the job can be ignored simply because no error has appeared yet.
 
-**Khi nào có thể rollback bằng cách mở lại đường cũ?** Khi phương án đó nằm trong kế hoạch được phê duyệt hoặc được người có thẩm quyền chấp nhận trong sự cố, có phạm vi và thời hạn rõ ràng, và không làm mất kiểm soát credential hoặc bằng chứng. Mở lại đường cũ là một thay đổi cần kiểm soát, không phải phản xạ mặc định.
+**When can rollback reopen a legacy path?** When that option is in an approved plan or accepted by an authorized decision-maker during an incident, has clear scope and duration, and does not lose credential control or evidence. Reopening a legacy path is a controlled change, not a default reflex.
 
-Một kế hoạch migrate shared account có chất lượng phải trả lời được bốn câu hỏi xuyên suốt: ai sử dụng, sử dụng qua đường nào, credential thay đổi ra sao và lấy bằng chứng ở đâu. Chỉ khi các câu trả lời đã được kiểm chứng trên phạm vi thực tế, tài khoản mới sẵn sàng chuyển sang vận hành thường xuyên trong PAM.
+A quality shared-account migration plan must answer four overarching questions: who uses it, via which path, how credentials change, and where evidence is retrieved. Only when those answers have been verified across the actual scope is the account ready to transition to steady-state PAM operations.

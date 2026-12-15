@@ -1,102 +1,102 @@
-# Cache protection — Yêu cầu bảo vệ dữ liệu trong cache
+# Cache protection
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson objectives and scope
 
-Cache lưu kết quả có thể tái sử dụng để giảm độ trễ và tải lên nguồn dữ liệu. Việc tái sử dụng đó tạo một câu hỏi bảo mật: **bản dữ liệu được tạo cho ngữ cảnh nào, và có được phép trả lại trong ngữ cảnh hiện tại hay không?**
+Caches store reusable results to reduce latency and load on data sources. That reuse raises a security question: **for which context was a data copy created, and is returning it permitted in the current context?**
 
-Một bản ghi được bảo vệ tốt trong database vẫn có thể bị lộ khi bản sao của nó nằm trong CDN, cache của ứng dụng, trình duyệt hoặc file snapshot. Cache cũng có thể giữ nội dung sai, trạng thái quyền đã hết hiệu lực hoặc dữ liệu khôi phục từ thời điểm cũ.
+A record well protected in a database can still leak when a copy sits in a CDN, application cache, browser, or snapshot file. Caches can also serve wrong content, expired permission states, or data restored from an older point in time.
 
-Trong chương **Data protection** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển các rủi ro đó thành yêu cầu cụ thể, đo được và có thể kiểm chứng. Sau bài học, người học có thể:
+Within the **Data protection** chapter of module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, this lesson turns those risks into concrete, measurable, verifiable requirements. After this lesson, learners can:
 
-- Nhận diện các lớp cache và dữ liệu được phép đặt ở từng lớp.
-- Đặc tả cache key, cô lập tenant, kiểm tra quyền trên cache hit và thời hạn dữ liệu.
-- Phân biệt vô hiệu hóa cache, hết TTL và thu hồi quyền truy cập.
-- Đặt yêu cầu chống cache poisoning, cache deception và lạm dụng tài nguyên.
-- Liên kết yêu cầu với kiến trúc, logging, phục hồi và tiêu chí kiểm thử.
+- Identify cache layers and which data may reside at each layer.
+- Specify cache keys, tenant isolation, permission checks on cache hits, and data freshness limits.
+- Distinguish cache invalidation, TTL expiration, and access revocation.
+- Write requirements countering cache poisoning, cache deception, and resource exhaustion.
+- Link requirements to architecture, logging, recovery, and test criteria.
 
-Các endpoint, mã yêu cầu, kích thước và ngưỡng thời gian dưới đây thuộc **một thiết kế giả định phục vụ học tập**. Chúng phải được lựa chọn lại theo phân loại dữ liệu, mô hình đe dọa và mục tiêu vận hành của hệ thống thực tế.
+Endpoints, requirement codes, sizes, and time thresholds below belong to **a hypothetical design for learning purposes**. They must be re-selected according to actual data classification, threat models, and operational targets.
 
-## 2. Nhìn cache như một kho dữ liệu có vòng đời
+## 2. Viewing caches as data stores with lifecycles
 
-### 2.1. Các lớp cần đưa vào phạm vi
+### 2.1. Layers to include in scope
 
-| Lớp | Ví dụ | Ai có thể dùng chung? | Rủi ro cần đặc tả |
+| Layer | Examples | Who might share it? | Risks to specify |
 | --- | --- | --- | --- |
-| HTTP cache của trình duyệt | Response HTML, JSON, ảnh | Các lần sử dụng cùng hồ sơ trình duyệt | Dữ liệu còn hiển thị khi đổi tài khoản hoặc đăng xuất |
-| Trạng thái ứng dụng phía khách | Bộ nhớ JavaScript, state store, dữ liệu offline | Các màn hình hoặc phiên sử dụng của ứng dụng | Bỏ sót dữ liệu khi chuyển người dùng hoặc tenant |
-| Service worker và kho lưu phía khách | Cache Storage, IndexedDB | Theo origin và thiết kế ứng dụng | Dữ liệu vẫn phục vụ offline dù HTTP policy đã đổi |
-| CDN, reverse proxy, gateway | Cache response ở edge | Nhiều người dùng, nhiều tenant | Response của A bị trả cho B |
-| Cache cục bộ của backend | Map trong process, thư viện cache | Các request qua cùng instance | Key thiếu phạm vi; khó purge mọi instance |
-| Cache phân tán | Redis hoặc dịch vụ tương đương | Nhiều service, instance | Đọc/ghi trái phép, dữ liệu cũ, sai cấu hình |
-| Bản sao vận hành | Replica, snapshot, dump, backup | Nhân sự và hệ thống vận hành | Giữ dữ liệu lâu hơn chính sách hoặc phục hồi bản cũ |
+| Browser HTTP cache | HTML, JSON, image responses | Uses within the same browser profile | Data stays visible after switching accounts or logging out |
+| Client application state | JavaScript memory, state stores, offline data | Screens or sessions of the app | Leftover data when switching users or tenants |
+| Service workers and client stores | Cache Storage, IndexedDB | Per origin and app design | Data still serves offline even after HTTP policy changes |
+| CDN, reverse proxy, gateway | Edge response caches | Many users, many tenants | A's response served to B |
+| Local backend caches | In-process maps, cache libraries | Requests hitting the same instance | Keys omit scope; hard to purge every instance |
+| Distributed caches | Redis or equivalent services | Multiple services, instances | Unauthorized read/write, stale data, misconfiguration |
+| Operational copies | Replicas, snapshots, dumps, backups | Operations staff and systems | Retains data longer than policy or restores stale copies |
 
-Cache HTTP, trạng thái trong JavaScript và kho dữ liệu do service worker quản lý không phải một cơ chế duy nhất. Yêu cầu phải nêu từng lớp và bằng chứng kiểm tra tương ứng.
+HTTP caching, JavaScript state, and service-worker storage are not one single mechanism. Requirements must specify each layer and corresponding verification evidence.
 
-Nếu cùng một sản phẩm lưu session, số lần thử đăng nhập hoặc khóa idempotency, những dữ liệu đó có thể là **trạng thái nghiệp vụ hoặc trạng thái an toàn thông tin có thẩm quyền**, không phải bản sao tùy ý bỏ đi. Cần phân loại riêng trước khi quyết định xóa, khởi tạo lại hoặc cho phép mất dữ liệu.
+If the same product also stores sessions, login-attempt counters, or idempotency keys, that data can be **authoritative business or security state**, not disposable copies. Classify it separately before deciding to flush, reinitialize, or allow data loss.
 
-### 2.2. Bốn thuộc tính cần bảo vệ
+### 2.2. Four properties to protect
 
-- **Bí mật:** chỉ trả dữ liệu cho chủ thể và mục đích được phép.
-- **Toàn vẹn:** dữ liệu, nguồn tạo, schema và ngữ cảnh cache phải đúng.
-- **Tính hiện hành:** không dùng bản cũ khi thay đổi quyền hoặc nội dung khiến nó không còn hợp lệ.
-- **Khả dụng có kiểm soát:** cache hỏng không làm tê liệt nguồn dữ liệu hoặc mở đường bỏ qua xác thực.
+- **Confidentiality:** return data only to authorized subjects and purposes.
+- **Integrity:** data, origin source, schema, and cache context must be valid.
+- **Currency (freshness):** never serve stale copies when permission or content changes make them invalid.
+- **Controlled availability:** cache failures must not overwhelm data sources or open authentication bypasses.
 
-Cache hit chỉ có nghĩa là tìm thấy một entry. Nó không chứng minh entry được tạo đúng, người gọi hiện tại có quyền hoặc dữ liệu còn đủ mới.
+A cache hit only means an entry was found. It does not prove the entry was validly created, the current caller holds permissions, or the data remains fresh enough.
 
-## 3. Tình huống xuyên suốt và phân loại dữ liệu
+## 3. Running scenario and data classification
 
-Nền tảng học tập phục vụ nhiều tổ chức, mỗi tổ chức là một `tenant`. Hệ thống cung cấp danh mục khóa học công khai, tiến độ cá nhân và hồ sơ hỗ trợ.
+A learning platform serves multiple organizations, each a `tenant`. The system provides a public course catalog, personal progress, and support cases.
 
-| Dữ liệu hoặc route | Chính sách HTTP của ví dụ | Cache phía backend | Điều kiện chính |
+| Data or route | Example HTTP policy | Backend cache | Key conditions |
 | --- | --- | --- | --- |
-| `GET /public/courses?lang=vi` | Được dùng shared cache theo danh sách cho phép | Được phép | Chỉ có dữ liệu công khai, không cá nhân hóa hoặc kèm cookie phiên |
-| `GET /api/me/progress` | `Cache-Control: no-store`; CDN bypass | DTO tối thiểu, TTL tối đa 60 giây | Key theo tenant và chủ thể; kiểm tra quyền hiện hành mỗi lần |
-| `GET /api/support/cases/{id}` | `no-store`; CDN bypass | Không lưu nội dung phiếu trong cache của ví dụ | Quyền theo phiếu đang được giao |
-| Response cấp lại bí mật khôi phục | `no-store`; CDN bypass | Không lưu trong data cache | Không đưa bí mật vào key, log hoặc telemetry |
-| Danh sách quyền quyết định truy cập | Không công bố qua route công khai | Không dùng cache quyết định cho phép trong ví dụ | Dùng nguồn trạng thái có thẩm quyền |
-| File tĩnh có phiên bản nội dung | Được cache công khai | Không cần data cache nghiệp vụ | Không chứa dữ liệu người dùng hoặc secret |
+| `GET /public/courses?lang=vi` | Shared cache allowed per allowlist | Allowed | Public data only, no personalization or session cookies |
+| `GET /api/me/progress` | `Cache-Control: no-store`; CDN bypass | Minimal DTO, max TTL 60 seconds | Keyed by tenant and subject; current permissions checked every time |
+| `GET /api/support/cases/{id}` | `no-store`; CDN bypass | Do not cache case contents in this example | Permissions tied to active ticket assignment |
+| Recovery-secret reissuance responses | `no-store`; CDN bypass | Never store in data cache | Never put secrets in keys, logs, or telemetry |
+| Access-decision permission lists | Never expose via public routes | Do not use allow-decision caching in this example | Use authoritative state source |
+| Content-versioned static files | Publicly cacheable | No business data cache needed | Contains no user data or secrets |
 
-Việc cho backend cache DTO tiến độ không mâu thuẫn với việc cấm HTTP cache lưu response. Đó là hai lớp có phạm vi, chủ thể truy cập và cơ chế bảo vệ khác nhau.
+Allowing backend caching of progress DTOs does not conflict with forbidding HTTP caches from storing responses. They are two distinct layers with different scopes, accessors, and safeguards.
 
-Đối với route công khai trong ví dụ, backend chỉ tạo một biểu diễn công khai đã xác định. Nếu request mang thông tin phiên hoặc tham số chưa được phân loại, hệ thống bypass cache hoặc từ chối theo hợp đồng route; không lặng lẽ thêm dữ liệu cá nhân vào biểu diễn công khai.
+For the public route in the example, the backend generates only one defined public representation. If a request carries session info or unclassified parameters, bypass caching or deny per route contract; never silently mix personal data into a public representation.
 
-## 4. Mô hình đe dọa cho cache
+## 4. Threat model for caches
 
-| Rủi ro | Kịch bản | Hậu quả | Hướng yêu cầu |
+| Risk | Scenario | Consequence | Requirement direction |
 | --- | --- | --- | --- |
-| R-01 | Cache key chỉ có `user_id`, bỏ tenant hoặc phạm vi view | Dữ liệu A được trả cho B | Key có ngữ cảnh đáng tin và đối chiếu envelope |
-| R-02 | Đã thu hồi quyền nhưng cache hit trả ngay, không authorize | Người mất quyền vẫn đọc được dữ liệu | Kiểm tra quyền hiện hành trên cả hit và miss |
-| R-03 | CDN lưu response cá nhân do rule “cache mọi GET” | Rò rỉ qua shared cache | Policy theo route, cấm override trên route nhạy cảm |
-| R-04 | Input không có trong key làm thay đổi response được cache | Nội dung độc hại hoặc sai được phát cho người khác | Giới hạn input và đồng nhất cách tạo key |
-| R-05 | URL cá nhân gắn đuôi tĩnh được CDN xem là tài nguyên công khai | Dữ liệu riêng bị cache dưới URL dễ chia sẻ | Tách route động/tĩnh, từ chối đường dẫn ngoài hợp đồng |
-| R-06 | Service khác ghi vào namespace của tiến độ học tập | Cache bị đầu độc, sửa tenant hoặc field | Giới hạn writer, kiểm tra schema và ngữ cảnh |
-| R-07 | Truy cập trực tiếp được cache server, dump hoặc công cụ quản trị | Lộ cả tập dữ liệu hoặc xóa hàng loạt | Mạng, danh tính, quyền tối thiểu, bảo vệ bản sao |
-| R-08 | Nhiều key độc nhất hoặc cùng hết hạn khiến database quá tải | Giảm khả dụng, bỏ qua kiểm soát khi xử lý sự cố | Quota, giới hạn fill và hành vi suy giảm rõ ràng |
-| R-09 | Purge một node nhưng L1, replica hoặc edge khác còn bản cũ | Hành vi không nhất quán, phục vụ dữ liệu hết hiệu lực | Phạm vi invalidation và bằng chứng ở từng lớp |
-| R-10 | Khôi phục snapshot cũ làm sống lại dữ liệu đã xóa hoặc quyền cũ | Tiếp tục phục vụ dữ liệu không còn hợp lệ | Cách ly, đối soát, đổi generation hoặc tái tạo cache |
-| R-11 | Đăng xuất rồi Back, đổi tài khoản hoặc chạy offline vẫn thấy dữ liệu cũ | Rò rỉ trên thiết bị dùng chung | Quản lý state phía khách và kiểm thử vòng đời |
-| R-12 | Key, log hoặc tín hiệu hit/miss làm lộ tài nguyên nhạy cảm | Lộ token, định danh hoặc sự tồn tại của đối tượng | Giảm dữ liệu metadata, authorize và hạn chế quan sát |
+| R-01 | Cache key uses only `user_id`, omitting tenant or view scope | A's data served to B | Keys hold trusted context and match envelope metadata |
+| R-02 | Permissions revoked, yet cache hit returns immediately without authorizing | Revoked user still reads data | Check current permissions on both hits and misses |
+| R-03 | CDN caches personal responses due to “cache all GETs” rule | Leak through shared cache | Route-level policy; forbid overrides on sensitive routes |
+| R-04 | Unkeyed input alters cached response | Malicious or wrong content served to others | Constrain inputs and align key construction |
+| R-05 | Personal URL with static extension treated by CDN as public asset | Private data cached under shareable URL | Separate dynamic/static routes; reject out-of-contract paths |
+| R-06 | Another service writes into the learning-progress namespace | Cache poisoned; tenant or fields altered | Restrict writers; validate schema and context |
+| R-07 | Direct access to cache server, dumps, or admin tools | Full dataset exposed or bulk-deleted | Network, identity, least privilege, copy protection |
+| R-08 | Many unique keys or simultaneous expirations overload database | Availability loss; controls bypassed during incident | Quotas, fill limits, and clear degradation behavior |
+| R-09 | One node purged while L1, replicas, or edge keep old copies | Inconsistent behavior; serves invalidated data | Invalidation scope and per-layer evidence |
+| R-10 | Restoring old snapshot resurrects deleted data or old permissions | Continues serving invalid data | Isolate, reconcile, bump generation, or rebuild cache |
+| R-11 | Logout then Back, account switch, or offline view still shows old data | Exposure on shared devices | Client state lifecycle management and testing |
+| R-12 | Keys, logs, or hit/miss signals reveal sensitive resources | Leaks tokens, identifiers, or object existence | Minimize metadata, authorize, and restrict observability |
 
-Cache poisoning là việc làm cache giữ response sai để phục vụ người khác; cache deception là việc khiến nội dung riêng được coi là nội dung cache được, thường qua sự không thống nhất về đường dẫn. OWASP có mô tả hai nhóm rủi ro này; các yêu cầu và tình huống trong bài là thiết kế riêng cho nền tảng giả định. [OWASP Web Cache Security](https://cheatsheetseries.owasp.org/cheatsheets/Web_Cache_Security_Cheat_Sheet.html).
+Cache poisoning makes caches retain wrong responses to serve others; cache deception tricks caches into treating private content as cacheable, often via path-parsing mismatches. OWASP documents both risk groups; requirements and scenarios here are tailored to the hypothetical platform. [OWASP Web Cache Security](https://cheatsheetseries.owasp.org/cheatsheets/Web_Cache_Security_Cheat_Sheet.html).
 
-## 5. Chính sách HTTP: cấm lưu và cho phép tái sử dụng là hai việc khác nhau
+## 5. HTTP policies: forbidding storage vs. allowing reuse
 
-### 5.1. Các directive dễ nhầm
+### 5.1. Directives commonly confused
 
-Bảng sau dùng dạng response directive không có danh sách field:
+The table below uses response directives without field lists:
 
-| Directive | Ý nghĩa cần nhớ |
+| Directive | Key meaning to remember |
 | --- | --- |
-| `no-store` | Cache HTTP tuân thủ không lưu response để tái sử dụng |
-| `private` | Không cho shared cache lưu; private cache vẫn có thể lưu |
-| `no-cache` | Có thể lưu, nhưng phải xác thực lại trước tái sử dụng |
-| `max-age=N` | Xác định thời gian fresh; không phải giới hạn quyền truy cập |
-| `s-maxage=N` | Điều khiển freshness ở shared cache |
-| `must-revalidate` | Khi stale, phải xác thực lại trước tái sử dụng |
+| `no-store` | Compliant HTTP caches must not store the response for reuse |
+| `private` | Disallows shared caches; private caches may still store |
+| `no-cache` | May store, yet must revalidate before reuse |
+| `max-age=N` | Sets freshness lifetime; not an access-permission limit |
+| `s-maxage=N` | Controls freshness in shared caches |
+| `must-revalidate` | Once stale, must revalidate before reuse |
 
-`max-age=0` không đồng nghĩa cấm lưu. Chọn directive theo yêu cầu dữ liệu, không theo cảm giác từ tên gọi. [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control).
+`max-age=0` does not mean storage is forbidden. Choose directives from data requirements rather than guessing from names. [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control).
 
-Ví dụ response tiến độ cá nhân của thiết kế:
+Example personal-progress response in the design:
 
 ```http
 HTTP/1.1 200 OK
@@ -106,7 +106,7 @@ Cache-Control: no-store
 {"completedLessons": 12, "totalLessons": 20}
 ```
 
-Ví dụ danh mục công khai đã được duyệt:
+Example approved public catalog:
 
 ```http
 HTTP/1.1 200 OK
@@ -117,35 +117,35 @@ Vary: Accept-Encoding
 {"courses": [{"slug": "java-basics", "title": "Java cơ bản"}]}
 ```
 
-Trong ví dụ, ngôn ngữ nằm ở query `lang` và phải thuộc key. `Vary: Accept-Encoding` mô tả thêm biến thể nén. Nếu biểu diễn phụ thuộc header khác thì thiết kế cũng phải xử lý chiều đó.
+In the example, language sits in query `lang` and must belong to the key. `Vary: Accept-Encoding` covers compression variants. If representation depends on other headers, design must cover those dimensions too.
 
-### 5.2. Không suy quyền riêng tư từ cookie hoặc Authorization
+### 5.2. Do not infer privacy from cookies or Authorization
 
-`Set-Cookie` tự nó không cấm lưu cache. Với request có `Authorization`, RFC 9111 đặt điều kiện cho shared cache; một số response directive có thể cho phép chia sẻ. Vì vậy không dựa riêng vào việc có token để kết luận dữ liệu không bị cache.
+`Set-Cookie` alone does not forbid caching. For requests carrying `Authorization`, RFC 9111 sets conditions on shared caches; certain response directives can still permit sharing. Never rely solely on token presence to conclude data will not be cached.
 
-`Vary` phân biệt các biến thể theo header, không thay thế kiểm tra quyền. Trong ví dụ, route cá nhân không được chuyển sang shared cache chỉ bằng cách thêm `Vary: Cookie`. Khi xử lý conditional request, origin vẫn phải kiểm tra quyền trước khi quyết định trả `304`.
+`Vary` differentiates variants by headers; it does not replace permission checks. In the example, personal routes must not switch to shared caching merely by adding `Vary: Cookie`. When handling conditional requests, the origin must still check permissions before deciding to return `304`.
 
-Các nguyên tắc HTTP trên được quy định trong [RFC 9111: lưu response, Authorization và Vary](https://www.rfc-editor.org/rfc/rfc9111.html#section-3).
+These HTTP rules are specified in [RFC 9111: storing responses, Authorization, and Vary](https://www.rfc-editor.org/rfc/rfc9111.html#section-3).
 
-### 5.3. Policy phải có hiệu lực trên đường truyền thực tế
+### 5.3. Policies must hold along the real delivery path
 
-Cần kiểm soát cả framework, proxy, CDN và worker ở edge. Header đúng tại origin chưa đủ nếu rule CDN ghi đè nó.
+Control frameworks, proxies, CDNs, and edge workers alike. Correct headers at the origin are insufficient if CDN rules override them.
 
-Hợp đồng route nhạy cảm trong ví dụ yêu cầu:
+Sensitive-route contracts in the example require:
 
-- Response thành công, lỗi, redirect và nhánh xác thực đều có policy rõ ràng.
-- CDN không áp dụng rule cache công khai cho route này.
-- Request với hậu tố tĩnh lạ không bị ánh xạ sang handler cá nhân rồi đưa vào shared cache.
-- Khi policy thiếu hoặc mâu thuẫn, route không được phép lưu ở shared cache.
-- Nếu từng cấu hình sai, phải chặn phục vụ và xử lý entry cũ; sửa header chỉ điều khiển response về sau, không chứng minh bản đã lưu được loại bỏ.
+- Success, error, redirect, and authentication branches all carry explicit policies.
+- CDNs never apply public cache rules to this route.
+- Requests with strange static suffixes never map to personal handlers and enter shared caches.
+- When policy is missing or conflicting, the route must not store in shared caches.
+- If ever misconfigured, block serving and clear old entries; fixing headers controls only future responses, not proof existing stored entries are gone.
 
-Không dùng sự vắng mặt của `Age` hoặc một header báo `MISS` duy nhất để chứng minh không lưu. Phải kết hợp cấu hình, chuỗi request lặp lại và quan sát lưu trữ ở các lớp có thể kiểm soát.
+Never rely solely on the absence of `Age` or a single `MISS` header to prove non-storage. Combine configuration checks, repeated request sequences, and storage inspection across controllable layers.
 
-## 6. Cache key và cô lập ngữ cảnh
+## 6. Cache keys and context isolation
 
-### 6.1. Key phải đại diện đúng dữ liệu được tái sử dụng
+### 6.1. Keys must accurately represent reused data
 
-Nếu hai request có thể nhận nội dung khác nhau, việc dùng chung key phải được giải thích và kiểm chứng. Với cache dữ liệu cá nhân của ví dụ, key được xây từ cấu trúc:
+If two requests can receive different content, sharing a key must be justified and verified. For the example's personal data cache, keys build from:
 
 ```text
 environment
@@ -161,29 +161,29 @@ resource_version
 cache_generation
 ```
 
-Ví dụ dạng dễ đọc, chỉ dùng định danh giả:
+Readable example using fake identifiers only:
 
 ```text
 prod:learning:k4:tenant-t7:subject-u18:progress:course-c9:view-v2:fields-basic:r31:g8
 ```
 
-Trong triển khai, cần encoding có cấu trúc để tránh nhập nhằng khi định danh chứa dấu phân cách. Tenant phải được suy ra từ ngữ cảnh xác thực và đối chiếu với tài nguyên, không lấy trực tiếp từ header do client tự khai.
+In implementation, use structured encoding to prevent delimiter ambiguity when identifiers contain separators. Tenant must derive from verified authentication context and match the resource, never taken directly from client-supplied headers.
 
-Không đặt bearer token, mật khẩu, email hay bí mật khôi phục vào key. Key thường đi vào log, metric, dashboard và lệnh purge. Nếu dùng mã hóa định danh hoặc HMAC để giảm lộ metadata, vẫn phải quản lý khóa và quyền truy cập; biến đổi định danh không biến nó thành dữ liệu công khai.
+Never place bearer tokens, passwords, emails, or recovery secrets into keys. Keys routinely enter logs, metrics, dashboards, and purge commands. If encrypting or HMAC-ing identifiers to reduce metadata exposure, still manage keys and access permissions; transforming an identifier does not make it public data.
 
-Đưa tenant vào key cũng không tạo cách ly vật lý. Một tài khoản cache có quyền đọc mọi key vẫn có thể đọc dữ liệu nhiều tenant. Yêu cầu phải phân biệt cách ly do ứng dụng kiểm soát với cách ly bằng quyền của hạ tầng hoặc cụm riêng.
+Putting tenant in the key also does not create physical isolation. A cache account permitted to read all keys can still read multi-tenant data. Requirements must separate app-enforced isolation from infrastructure permissions or dedicated clusters.
 
-### 6.2. Key HTTP và key ứng dụng không nhất thiết giống nhau
+### 6.2. HTTP keys and application keys need not match
 
-Ở cache HTTP công khai của ví dụ, hợp đồng key xét method, origin đã được xác minh, đường dẫn và query đã chuẩn hóa, cùng các chiều biểu diễn liên quan.
+In the example's public HTTP cache, the key contract considers method, verified origin, normalized path and query, and relevant representation dimensions.
 
-Không được bỏ query khỏi key nếu origin vẫn dùng query đó để đổi nội dung. Ví dụ, bỏ `lang` nhưng vẫn để origin trả ngôn ngữ theo `lang` sẽ làm trộn biểu diễn. Tham số không biết phải bị từ chối hoặc làm bypass; chỉ loại bỏ sau khi chứng minh nó không ảnh hưởng route, nội dung và quyết định an toàn.
+Never omit a query parameter from the key if the origin uses it to vary content. For instance, omitting `lang` while origin varies language by `lang` mixes representations. Unrecognized parameters must be rejected or bypass cache; drop them only after proving they affect neither routing, content, nor security decisions.
 
-CDN và origin cần thống nhất với request có tham số trùng, encoding lạ, dấu gạch chéo hoặc thông tin host mâu thuẫn. Không để một lớp chuẩn hóa thành tài nguyên công khai còn lớp khác định tuyến sang tài nguyên riêng.
+CDNs and origins must agree on duplicate parameters, odd encodings, slashes, and conflicting host headers. Never let one layer normalize a request as a public asset while another routes it to a private resource.
 
-### 6.3. Hit không thay thế authorization
+### 6.3. A cache hit does not replace authorization
 
-Đường sai:
+Wrong path:
 
 ```text
 if cache contains key_from_request:
@@ -191,7 +191,7 @@ if cache contains key_from_request:
 authenticate_and_authorize()
 ```
 
-Đường yêu cầu của ví dụ:
+Required path in the example:
 
 ```text
 authenticate current request
@@ -203,61 +203,61 @@ validate envelope, schema, version and allowed fields
 return only after current authorization remains valid at decision boundary
 ```
 
-Trạng thái dùng để quyết định quyền không được tin chỉ vì nó nằm trong cùng entry. Trong ví dụ, nguồn quyền có thẩm quyền được kiểm tra riêng; cache dữ liệu không phải nguồn cấp quyền.
+State used for permission decisions must not be trusted solely because it resides in the same entry. In the example, authoritative permission sources are checked separately; the data cache is not an authorization authority.
 
-Nếu cache quyền ở thiết kế khác, phải đặc tả đầy đủ subject, object, action, điều kiện, phiên bản policy, độ trễ thu hồi và hành vi khi nguồn quyền lỗi. TTL ngắn chỉ giới hạn thời gian tồn tại entry, không tự đáp ứng yêu cầu thu hồi.
+If caching permissions in another design, fully specify subject, object, action, conditions, policy version, revocation lag, and behavior when the permission source fails. Short TTLs bound entry lifetime without automatically meeting revocation requirements.
 
-## 7. Bộ yêu cầu bảo vệ cache có thể nghiệm thu
+## 7. Verifiable cache protection requirement set
 
-Mỗi yêu cầu cần nêu dữ liệu, lớp cache, điểm thực thi, hành vi lỗi và bằng chứng. Các ngưỡng dưới đây là giả định của ví dụ: TTL tiến độ tối đa 60 giây, payload tối đa 256 KiB, xóa entry bị ảnh hưởng trong 30 giây ở hệ thống do tổ chức kiểm soát, cảnh báo trong 5 phút.
+Every requirement must state data, cache layer, enforcement point, failure behavior, and evidence. Thresholds below are assumptions for the example: max progress TTL 60 seconds, max payload 256 KiB, affected entries purged within 30 seconds across organization-controlled systems, alerts within 5 minutes.
 
-| Mã | Yêu cầu | Tiêu chí nghiệm thu chính |
+| Code | Requirement | Key acceptance criteria |
 | --- | --- | --- |
-| CP-01 | Mỗi route và dataset phải có hồ sơ cacheability ghi lớp được phép, dữ liệu, chủ sở hữu, TTL, phạm vi người dùng, invalidation và phục hồi | Không có route nhạy cảm trong danh sách triển khai thiếu policy; route chưa phân loại không được shared cache |
-| CP-02 | Key của cache tiến độ phải ràng buộc môi trường, ứng dụng, schema, tenant, chủ thể và các chiều biểu diễn, phiên bản, generation liên quan | Hai người dùng hoặc tenant khác nhau không nhận dữ liệu của nhau khi cache đã được làm nóng |
-| CP-03 | Mọi lần trả dữ liệu cá nhân, kể cả hit, phải qua kiểm tra quyền hiện hành; không lấy entry làm bằng chứng quyền | Thu hồi trước điểm quyết định làm request tiếp theo bị chặn dù entry còn TTL; khi không xác minh được quyền thì không trả dữ liệu |
-| CP-04 | Route nhạy cảm phải phát `no-store` và bypass shared cache trên mọi nhánh response thuộc hợp đồng; cấu hình edge không được ghi đè thành public | Kiểm thử toàn đường qua CDN không tạo entry dùng lại cho người khác; cấu hình sai bị chặn trước triển khai |
-| CP-05 | Route công khai chỉ cache khi các input ảnh hưởng biểu diễn đã được phân loại và nằm trong key, hoặc request bị từ chối/bypass | Thay từng query, header hoặc đường dẫn không làm request khác nhận biểu diễn bị trộn hoặc nội dung do input không kiểm soát tạo ra |
-| CP-06 | TTL tiến độ không vượt 60 giây; mọi entry phải có hạn và không được gia hạn vô hạn bằng thao tác đọc | Sau hạn không phục vụ entry đó; metadata hết hạn được đối chiếu độc lập với TTL của engine |
-| CP-07 | Sự kiện xóa, đổi phân loại hoặc thay đổi biểu diễn phải ngăn phục vụ bản cũ tại cổng trả dữ liệu ngay theo revision/generation hiện hành, và xóa entry bị ảnh hưởng trong 30 giây ở mọi lớp do tổ chức kiểm soát | Thử event trễ, mất event, cache L1 và fill chạy đồng thời không làm bản cũ được phục vụ; quá hạn xóa gây cảnh báo |
-| CP-08 | Chỉ workload được chỉ định được kết nối và đọc/ghi namespace tương ứng; ứng dụng thường không có quyền cấu hình hay xóa toàn bộ kho | Kết nối không xác thực, sai service, đọc/ghi namespace khác và thao tác quản trị ngoài quyền đều bị từ chối |
-| CP-09 | Dữ liệu nhạy cảm phải được bảo vệ trên đường truyền tới cache và replica; bản lưu bền vững, dump và backup phải theo phân loại, quyền và lịch lưu giữ | Kiểm tra cấu hình, chứng thư, kết nối không mã hóa và quyền đọc snapshot; không coi TLS là bảo vệ dữ liệu trên đĩa |
-| CP-10 | Entry chỉ chứa DTO được duyệt, không có bí mật bị cấm; trước sử dụng phải kiểm tra nguồn ghi được phép, schema, ngữ cảnh và kích thước tối đa 256 KiB | Entry sai tenant, thừa field, schema lạ, payload quá lớn hoặc dữ liệu hỏng bị bỏ và không trả ra |
-| CP-11 | Cache lỗi hoặc quá tải không được bỏ kiểm tra quyền; fallback đọc nguồn phải được giới hạn và giữ nguyên phân quyền | Thử timeout, mất cache, nhiều miss đồng thời không cho phép mặc định hoặc gây luồng fallback không kiểm soát |
-| CP-12 | Logout hoặc chuyển tài khoản phải xóa state cá nhân do ứng dụng quản lý; route nhạy cảm không được lưu vào kho offline của ví dụ | Thử Back/Forward, nhiều tab, tài khoản B và offline không hiển thị lại dữ liệu A theo ma trận trình duyệt được hỗ trợ |
-| CP-13 | Log và metric phải ghi đủ route, lớp, hit/miss, phiên bản, invalidation và lỗi bằng metadata tối thiểu; không ghi token, raw key nhạy cảm hoặc response body | Kiểm tra sự kiện mẫu không có secret; sự cố cách ly, purge quá hạn hoặc writer trái phép tạo cảnh báo trong 5 phút |
-| CP-14 | Cache dữ liệu tái tạo được phải được cách ly khi phục hồi và chỉ mở sau đối soát quyền, generation, dữ liệu đã xóa và policy hiện hành | Snapshot cũ không làm sống lại entry hết hiệu lực; cache trống được làm nóng với giới hạn tải đã phê duyệt |
+| CP-01 | Every route and dataset has a cacheability profile stating allowed layers, data, owner, TTL, user scope, invalidation, and recovery | No sensitive route deployed without policy; unclassified routes excluded from shared caches |
+| CP-02 | Progress cache keys bind environment, application, schema, tenant, subject, and relevant representation, version, and generation dimensions | Two distinct users or tenants never receive each other's data even with warm caches |
+| CP-03 | Every return of personal data, including cache hits, passes current authorization; entries never act as permission proof | Revoking before decision point blocks the next request despite remaining TTL; unverifiable permissions return no data |
+| CP-04 | Sensitive routes emit `no-store` and bypass shared caches across all contract response branches; edge configs cannot override to public | End-to-end tests through CDN create no reusable entry for others; misconfigurations fail pre-deploy checks |
+| CP-05 | Public routes cache only when inputs affecting representation are classified and keyed, or requests are rejected/bypassed | Varying each query, header, or path does not serve mixed representations or uncontrolled-input content |
+| CP-06 | Progress TTL never exceeds 60 seconds; all entries expire and never extend indefinitely on reads | Expired entries are not served; expiration metadata cross-checked independently of engine TTL |
+| CP-07 | Deletion, reclassification, or representation changes stop serving stale copies immediately at the serving gate via current revision/generation, and purge affected entries within 30 seconds across organization-controlled layers | Late events, lost events, L1 caches, and concurrent fills do not serve stale copies; overdue purges alert |
+| CP-08 | Only designated workloads may connect and read/write matching namespaces; normal apps lack config-edit or flush-all permissions | Unauthenticated, wrong-service, cross-namespace, and out-of-scope admin actions are denied |
+| CP-09 | Sensitive data is protected in transit to caches and replicas; persistent stores, dumps, and backups follow classification, permissions, and retention | Check configs, certs, plaintext connections, and snapshot read rights; never equate TLS with disk encryption |
+| CP-10 | Entries contain only approved DTOs, no forbidden secrets; before use, verify allowed writer, schema, context, and 256 KiB max size | Wrong-tenant, extra-field, unknown-schema, oversized, or corrupted entries are discarded and never returned |
+| CP-11 | Cache failures or overload never bypass permission checks; source read fallbacks are bounded and preserve authorization | Timeouts, lost cache, and stampedes neither default-allow nor trigger unbounded fallback traffic |
+| CP-12 | Logout or account switch clears app-managed personal state; sensitive routes stay out of example offline stores | Back/Forward, multiple tabs, account B, and offline flows show none of A's data across supported browsers |
+| CP-13 | Logs and metrics record route, layer, hit/miss, version, invalidation, and errors via minimal metadata; never log tokens, sensitive raw keys, or bodies | Sample events hold no secrets; isolation issues, overdue purges, or unauthorized writers alert within 5 minutes |
+| CP-14 | Reconstructable data caches stay isolated on recovery and open only after reconciling permissions, generation, deleted data, and current policy | Old snapshots never resurrect invalidated entries; cold caches warm within approved source-load limits |
 
-CP-07 tách **ngăn phục vụ bản cũ** khỏi **xóa byte khỏi nơi lưu**. Không được dùng ngưỡng xóa 30 giây làm khoảng thời gian được phép trả dữ liệu sau thu hồi. Với bản sao lưu có lịch lưu giữ riêng, phải ghi phạm vi và quy trình xử lý riêng, không tuyên bố purge online đã xóa backup.
+CP-07 separates **preventing stale reads** from **removing bytes from storage**. Never treat the 30-second purge window as permission to serve data after revocation. For backups with separate retention schedules, state scope and handling explicitly rather than claiming online purges deleted backups.
 
-Nếu mục tiêu phục hồi hoặc khả dụng không đáp ứng được yêu cầu trên, nhóm cần điều chỉnh thiết kế hoặc làm rõ yêu cầu trước triển khai. Không âm thầm biến điều kiện an toàn thành tùy chọn khi cache gặp lỗi.
+If recovery or availability targets cannot meet these requirements, adjust the design or clarify requirements before implementation. Never silently make safety conditions optional when caches fail.
 
-## 8. Kiến trúc thực thi và mã giả
+## 8. Enforcement architecture and pseudocode
 
-### 8.1. Phân biệt đường công khai và đường cá nhân
+### 8.1. Distinguish public and personal paths
 
 ```mermaid
 flowchart TD
-    A[Request] --> B{Route được duyệt cache công khai?}
-    B -->|Có| C[CDN với key và policy công khai]
-    C --> D[Handler chỉ trả dữ liệu công khai]
-    B -->|Không| E[CDN bypass]
-    E --> F[Xác thực và ngữ cảnh tenant]
-    F --> G[Nguồn quyền và revision hiện hành]
-    G --> H{Được phép?}
-    H -->|Không| I[Từ chối với policy no-store]
-    H -->|Có| J[Đọc candidate từ data cache]
-    J --> K{Đúng schema, scope, version, hạn?}
-    K -->|Có| L[Kiểm tra tại điểm quyết định]
-    K -->|Không| M[Đọc nguồn trong giới hạn tải]
-    M --> N[Tạo DTO tối thiểu và fill có điều kiện]
+    A[Request] --> B{Route approved for public cache?}
+    B -->|Yes| C[CDN with public key and policy]
+    C --> D[Handler returning public data only]
+    B -->|No| E[CDN bypass]
+    E --> F[Auth and tenant context]
+    F --> G[Current permission and revision source]
+    G --> H{Allowed?}
+    H -->|No| I[Deny with no-store policy]
+    H -->|Yes| J[Read candidate from data cache]
+    J --> K{Valid schema, scope, version, expiry?}
+    K -->|Yes| L[Check at decision boundary]
+    K -->|No| M[Read source within load limits]
+    M --> N[Build minimal DTO and conditional fill]
     N --> L
-    L --> O[Trả dữ liệu với no-store]
+    L --> O[Return data with no-store]
 ```
 
-CDN bypass là yêu cầu cho route cá nhân của thiết kế này. Không áp dụng kết luận đó cho mọi kiến trúc edge; nếu xử lý dữ liệu riêng ở edge thì phải có mô hình danh tính, quyền và cách ly tương ứng được đặc tả riêng.
+CDN bypass is a requirement for personal routes in this design. Do not apply that conclusion to every edge architecture; if private data is processed at the edge, specify corresponding identity, permission, and isolation models separately.
 
-### 8.2. Envelope của entry
+### 8.2. Entry envelope
 
 ```json
 {
@@ -277,11 +277,11 @@ CDN bypass là yêu cầu cho route cá nhân của thiết kế này. Không á
 }
 ```
 
-Đây là cấu trúc minh họa. Các định danh giả không đại diện tài khoản thực. Metadata phải được kiểm tra với ngữ cảnh đã xác minh trước khi dùng `data`.
+This is an illustrative structure. Fake identifiers do not represent real accounts. Metadata must be verified against authenticated context before using `data`.
 
-Đối chiếu metadata phát hiện nhiều lỗi trộn key nhưng không chứng minh tính toàn vẹn trước writer đã bị chiếm quyền. Nếu mô hình đe dọa có writer không tin cậy, cần tách quyền ghi hoặc cơ chế xác thực nội dung với khóa nằm ngoài quyền của writer đó. Một checksum do kẻ sửa dữ liệu tự tính lại không đủ.
+Checking metadata catches key-mixup bugs without proving integrity against a compromised writer. If the threat model includes untrusted writers, separate write permissions or add content authentication with keys outside that writer's access. A checksum recomputed by the data modifier is insufficient.
 
-### 8.3. Mã giả cho cache dữ liệu cá nhân
+### 8.3. Pseudocode for personal data cache
 
 ```text
 getProgress(request):
@@ -315,238 +315,238 @@ getProgress(request):
     return dto with response header "Cache-Control: no-store"
 ```
 
-Các hàm là hợp đồng cần triển khai, không phải API có sẵn. Đọc metadata từ nguồn hiện hành có chi phí, nhưng có thể rẻ hơn việc tái tính toàn bộ DTO. Không được xóa bước đó chỉ để tăng hit ratio khi nó đang bảo đảm thu hồi hoặc ngăn bản đã xóa xuất hiện lại.
+Functions represent contracts to implement, not ready-made APIs. Reading metadata from current sources carries cost, yet may be cheaper than recomputing entire DTOs. Never strip that step just to raise hit ratios if it enforces revocations or blocks deleted data from reappearing.
 
-Cơ chế xác nhận cuối cần có ranh giới quyết định rõ với cập nhật quyền. Nó không đồng nghĩa giữ khóa toàn hệ thống suốt thời gian truyền response. Yêu cầu phải xác định request nào được coi đã được chấp nhận trước thay đổi và request nào phải thấy trạng thái mới.
+Final confirmation needs a clear decision boundary relative to permission updates. It does not mean holding system-wide locks throughout response transmission. Requirements must define which requests count as accepted prior to a change vs. which must observe the new state.
 
-## 9. TTL, invalidation và các tình huống cạnh tranh
+## 9. TTL, invalidation, and race conditions
 
-### 9.1. TTL là giới hạn freshness, không phải quyền
+### 9.1. TTL is a freshness limit, not an authorization grant
 
-TTL 60 giây có thể phù hợp với tiến độ ít nhạy cảm với độ trễ. Nó không cho phép tiếp tục trả dữ liệu trong 60 giây sau khi người dùng bị thu hồi quyền.
+A 60-second TTL may suit latency-tolerant progress views. It does not permit continuing to return data for 60 seconds after a user's access is revoked.
 
-Tách ba trường hợp:
+Separate three cases:
 
-| Thay đổi | Cơ chế cần xem xét |
+| Change | Mechanisms to consider |
 | --- | --- |
-| Tiến độ cập nhật nhưng quyền không đổi | Freshness, resource version và invalidation |
-| Người dùng mất quyền xem | Quyết định quyền hiện hành trên cả cache hit |
-| Dữ liệu bị xóa hoặc đổi phân loại | Chặn bản cũ bằng revision/generation, purge và kiểm soát bản sao |
+| Progress updates while permissions stay unchanged | Freshness, resource version, and invalidation |
+| User loses read permission | Current permission decision even on cache hits |
+| Data deleted or reclassified | Block stale copies via revision/generation, purge, and copy control |
 
-Không làm sliding TTL vô hạn cho entry nhạy cảm. Nếu được làm mới, phải xác minh lại từ nguồn, tạo thời điểm hết hạn và version mới theo policy.
+Never use sliding infinite TTLs on sensitive entries. If refreshing, re-verify from source and establish a new expiration and version per policy.
 
-### 9.2. Invalidation phải chịu được mất thông điệp
+### 9.2. Invalidation must tolerate lost messages
 
-Một chuỗi thiết kế có thể gồm:
+A design sequence can include:
 
-1. Commit cập nhật dữ liệu hoặc quyền và ghi nhận version/revision trong nguồn có thẩm quyền.
-2. Đảm bảo sự kiện invalidation được phát bằng cơ chế có thể đối soát, chẳng hạn outbox trong cùng giao dịch với thay đổi liên quan.
-3. Các cache nhận sự kiện theo cách lặp lại an toàn; không giả định chỉ phát đúng một lần.
-4. Khi đọc, đối chiếu version/generation hiện hành để không phụ thuộc duy nhất vào tốc độ purge.
-5. Theo dõi xác nhận và đối soát các lớp chưa xử lý hoặc không thể liên lạc.
+1. Commit data or permission update and record version/revision in the authoritative store.
+2. Ensure invalidation events emit via a reconcilable mechanism, such as an outbox in the same transaction.
+3. Caches consume events idempotently; never assume exactly-once delivery.
+4. On read, compare against current version/generation so safety does not depend solely on purge speed.
+5. Track acknowledgments and reconcile unreachable or lagging layers.
 
-Outbox làm giảm khoảng trống giữa commit và phát event nhưng không thay thế logic ở phía đọc. Một consumer mất kết nối vẫn có thể chậm purge.
+Outboxes narrow the gap between commit and event emission without replacing read-side logic. Disconnected consumers can still purge late.
 
-### 9.3. Chặn fill cũ sau purge
+### 9.3. Block stale fills after purge
 
-Tình huống quan trọng:
+Critical scenario:
 
 ```text
-T1: Request A đọc dữ liệu phiên bản 31 để tính DTO.
-T2: Quản trị viên xóa hoặc đổi dữ liệu; nguồn chuyển sang phiên bản 32.
-T3: Invalidation xóa entry của phiên bản 31.
-T4: Request A hoàn tất và ghi DTO cũ vào cache.
+T1: Request A reads version 31 data to compute DTO.
+T2: Admin deletes or edits data; source advances to version 32.
+T3: Invalidation deletes version 31 entry.
+T4: Request A finishes and writes stale DTO into cache.
 ```
 
-Nếu cache chỉ dùng key theo resource, bước T4 có thể hồi sinh bản cũ. Cần ghi kèm version, kiểm tra generation hoặc dùng cơ chế ghi có điều kiện. Bên đọc chỉ dùng version hiện hành, nên một entry cũ còn tồn tại cũng không được phục vụ.
+If keys identify only the resource, step T4 resurrects stale data. Include version in keys, check generation, or use conditional writes. Readers inspect only the current version, so leftover stale entries still never get served.
 
-Cần xét cả L1 trong process, cache phân tán và node khởi động lại. Flush cache phân tán không tự xóa map trong mọi instance.
+Consider in-process L1 caches, distributed caches, and restarting nodes. Flushing a distributed cache does not clear maps inside every process instance.
 
-### 9.4. Không hứa thu hồi dữ liệu đã tới người dùng
+### 9.4. Do not promise recalling data already delivered to users
 
-Hệ thống có thể dừng request mới, ngăn tái sử dụng và xóa bản do mình kiểm soát. Nó không thể bảo đảm xóa ảnh chụp màn hình, file đã tải hoặc dữ liệu đã bị bên nhận sao chép.
+The system can stop new requests, prevent reuse, and purge copies it controls. It cannot guarantee deleting screenshots, downloaded files, or data already copied by recipients.
 
-Yêu cầu phải nêu phạm vi “không phục vụ lại sau điểm quyết định” và “xóa bản lưu do tổ chức kiểm soát”. Hai cam kết này kiểm chứng được và khác với việc thu hồi mọi byte đã từng gửi.
+Requirements must state the scope “stop re-serving after decision point” and “purge copies controlled by the organization.” Both commitments are verifiable, unlike recalling every byte ever sent.
 
-## 10. Cache poisoning, cache deception và toàn vẹn dữ liệu
+## 10. Cache poisoning, cache deception, and data integrity
 
-### 10.1. Không để input ngoài key điều khiển response cache được
+### 10.1. Never let unkeyed inputs steer cacheable responses
 
-Ví dụ, route danh mục dùng host từ một header chưa tin cậy để tạo URL trong JSON. Nếu header đó không nằm trong key, một request có thể tạo entry dùng lại cho request khác.
+For example, the catalog route uses a host from an untrusted header to build URLs in JSON. If that header is absent from the key, one request can plant an entry reused for other requests.
 
-Thiết kế ví dụ yêu cầu:
+Example design requirements:
 
-- Origin công khai chỉ chấp nhận host thuộc cấu hình đã phê duyệt.
-- Proxy biên thay thế hoặc loại bỏ forwarded header từ bên ngoài theo hợp đồng.
-- Handler không phản chiếu metadata chưa xác minh vào link, redirect hoặc header của response cache được.
-- Những input làm thay đổi biểu diễn phải nằm trong key hoặc không được chấp nhận cho route đó.
-- Response lỗi hoặc redirect không được tự lưu chung chỉ vì status có thể cache.
+- Public origins accept only hosts from approved configuration.
+- Edge proxies overwrite or strip external forwarded headers per contract.
+- Handlers never reflect unverified metadata into links, redirects, or headers of cacheable responses.
+- Inputs changing representation must sit in the key or be rejected for that route.
+- Error or redirect responses must not auto-cache together solely because status codes are cacheable.
 
-Với phép thử bảo mật, dùng marker vô hại trên môi trường được phép và xác minh marker không lan sang request độc lập. Không cần nội dung gây hại để kiểm chứng tính đúng của key.
+For security testing, use harmless markers in authorized environments and verify markers do not bleed into independent requests. Harmful payloads are unnecessary to test key correctness.
 
-### 10.2. Không phân loại theo đuôi file đơn thuần
+### 10.2. Never classify solely by file extensions
 
-`/api/me/progress/avatar.css` không được trả JSON tiến độ rồi bị CDN coi là CSS công khai. Route động phải từ chối phần đường dẫn không thuộc hợp đồng; rule tài nguyên tĩnh chỉ áp dụng namespace tĩnh đã xác định.
+`/api/me/progress/avatar.css` must never return progress JSON and get treated by a CDN as public CSS. Dynamic routes must reject out-of-contract path segments; static-asset rules apply only to defined static namespaces.
 
-Đối chiếu đuôi file với Content-Type có thể là một tín hiệu bổ sung. Nó không thay thế kiểm tra route và phân loại dữ liệu. Một response gắn Content-Type sai vẫn có thể chứa dữ liệu riêng.
+Matching extension to `Content-Type` can be an extra signal. It does not replace route checks and data classification. A mislabeled `Content-Type` response can still hold private data.
 
-### 10.3. Hạn chế writer và dữ liệu được parse
+### 10.3. Constrain writers and parsed data
 
-Cache không nên trở thành kênh trao đổi object tùy ý giữa mọi service. Hợp đồng cần chỉ định writer, reader, schema và namespace.
+Caches should not become an arbitrary object-exchange bus across services. Contracts must specify writers, readers, schemas, and namespaces.
 
-Trong ví dụ, chỉ parse DTO có schema được duyệt, giới hạn kích thước, độ sâu và trường. Không dùng native object deserialization của Java cho entry không tin cậy. Dữ liệu lỗi bị bỏ, có telemetry tối thiểu và chỉ fallback qua luồng đã được phân quyền.
+In the example, parse only DTOs with approved schemas, bounding size, depth, and fields. Never use native Java object deserialization for untrusted entries. Corrupt data is discarded with minimal telemetry and falls back only via authorized paths.
 
-## 11. Bảo vệ cache server, bản lưu và khả dụng
+## 11. Protecting cache servers, persisted copies, and availability
 
-### 11.1. Mạng, danh tính và quyền
+### 11.1. Network, identity, and permissions
 
-Với cache phân tán, đặc tả cần tách quyền ứng dụng thường khỏi quyền vận hành. Service đọc tiến độ không cần quyền thay cấu hình, đọc mọi namespace hoặc xóa toàn bộ kho.
+For distributed caches, specifications must separate normal app permissions from operations permissions. Progress-reading services need no permission to alter config, read all namespaces, or flush entire stores.
 
-Redis hỗ trợ ACL và TLS cho các kênh liên quan; tài liệu cũng khuyến nghị giới hạn truy cập từ môi trường đáng tin. Những khả năng này phải được cấu hình và kiểm chứng, không tự có chỉ vì chọn Redis. [Redis security](https://redis.io/docs/latest/operate/oss_and_stack/management/security/).
+Redis supports ACLs and TLS for relevant channels; its documentation also recommends restricting access from trusted environments. These features must be configured and verified—they do not enable themselves just by picking Redis. [Redis security](https://redis.io/docs/latest/operate/oss_and_stack/management/security/).
 
-Trong thiết kế ví dụ:
+In the example design:
 
-- Chỉ workload nằm trong danh sách cho phép được kết nối qua đường mạng đã kiểm soát.
-- Mỗi nhóm dịch vụ có danh tính và quyền lệnh/key cần thiết, không dùng chung tài khoản quản trị.
-- Kết nối client và replica phải xác thực đầu bên kia theo kiến trúc; không bỏ kiểm tra chứng thư khi có lỗi.
-- Quyền cấu hình, dump và purge được tách, lưu bằng chứng và giới hạn phạm vi.
-- Credential được cấp từ hệ thống quản lý bí mật, có quy trình đổi và thu hồi.
+- Only allowlisted workloads connect over controlled network paths.
+- Service groups have dedicated identities and command/key rights; no shared admin account.
+- Client and replica connections verify peer identity per architecture; never disable certificate checks on errors.
+- Config, dump, and purge rights are separated, audited, and scoped.
+- Credentials come from a secrets manager with rotation and revocation procedures.
 
-Cần kiểm tra khả năng thực tế của sản phẩm và phiên bản triển khai, đặc biệt nếu đòi hỏi cách ly tenant mạnh. Prefix key chỉ do ứng dụng tuân thủ không phải rào cản với tài khoản có toàn quyền đọc.
+Verify actual product and version capabilities, especially if strong tenant isolation is required. Key prefixes followed only by application convention do not block an account with global read access.
 
-### 11.2. RAM không đồng nghĩa không có bản lưu
+### 11.2. RAM does not mean zero persistence
 
-Cache có thể tạo snapshot, log ghi bền vững, core dump, swap hoặc backup. Hồ sơ dữ liệu phải xác định những nơi nào thực sự tồn tại và ai đọc được.
+Caches can generate snapshots, append-only logs, core dumps, swap files, or backups. Data profiles must identify which copies truly exist and who can read them.
 
-Nếu dữ liệu chỉ cần bản sao tái tạo, có thể thiết kế không tạo persistence cho namespace hoặc cụm tương ứng. Nếu cần persistence, phải bảo vệ bản lưu, khóa mã hóa, quyền đọc và thời gian giữ. TLS chỉ bảo vệ đường truyền, không mã hóa snapshot trên đĩa.
+If data only needs reconstructable copies, design the namespace or cluster without persistence. Where persistence is needed, protect stored files, encryption keys, read permissions, and retention duration. TLS protects transit only; it does not encrypt snapshots on disk.
 
-Xóa entry online không chứng minh dữ liệu đã biến mất khỏi dump và backup. Cần lịch lưu giữ và quy trình phục hồi để bản cũ không quay lại phục vụ.
+Deleting online entries does not prove data vanished from dumps and backups. Define retention schedules and recovery workflows so old copies do not return to service.
 
-### 11.3. Chống cạn tài nguyên và cache stampede
+### 11.3. Guarding against resource exhaustion and cache stampedes
 
-Cache miss hàng loạt có thể dồn tải vào database. Thêm chiều ngẫu nhiên do người gọi kiểm soát vào key cũng có thể làm số entry tăng không giới hạn.
+Massive cache misses can overload databases. Caller-controlled random dimensions in keys can also grow entry counts unboundedly.
 
-Yêu cầu vận hành của ví dụ gồm giới hạn số key hoặc dung lượng theo tenant, kích thước entry, thời gian chờ, số fill đồng thời và số lần retry. Với cùng key đã được phân vùng đúng, có thể hợp nhất request fill; không gộp nhiều người dùng vào cùng kết quả cá nhân.
+Operational requirements in the example include key/capacity limits per tenant, entry size bounds, timeouts, concurrent fill limits, and retry caps. For the exact same properly partitioned key, fill requests may coalesce; never merge multiple users onto a single personal result.
 
-Jitter TTL chỉ được phép trong khoảng không vượt trần dữ liệu. Không kéo dài TTL nhạy cảm để giữ hit ratio. Khi cache lỗi, fallback vẫn kiểm tra quyền và phải có cơ chế hạn chế tải; nếu nguồn không đáp ứng, trả lỗi kiểm soát được.
+TTL jitter is allowed only within bounds not exceeding data ceilings. Never stretch sensitive TTLs to preserve hit ratios. When caches fail, fallbacks still enforce permissions and throttle load; if sources cannot keep up, return controlled errors.
 
-Không dùng stale-if-error cho dữ liệu cá nhân trong ví dụ. Một thiết kế muốn dùng stale cho dữ liệu công khai cần nêu rõ lớp dữ liệu, giới hạn tuổi và điều kiện; không tự lan quy tắc đó sang trạng thái quyền.
+Do not use `stale-if-error` for personal data in the example. Designs wanting stale serving for public data must state data class, age limits, and conditions, never extending that rule to permission states.
 
-## 12. Trình duyệt, logout và phục hồi
+## 12. Browsers, logout, and recovery
 
-### 12.1. Logout phải xét trạng thái ứng dụng
+### 12.1. Logout must address application state
 
-Đăng xuất cần vô hiệu hóa session theo cơ chế xác thực, đồng thời xóa state cá nhân do ứng dụng quản lý. Chuyển tài khoản hoặc tenant phải làm rỗng các truy vấn, view model và kho offline liên quan trước khi hiển thị ngữ cảnh mới.
+Logout must invalidate sessions per authentication mechanics while clearing app-managed personal state. Switching accounts or tenants must empty related queries, view models, and offline stores before displaying the new context.
 
-HTTP cache và back/forward cache không đồng nhất. Chrome có tài liệu về việc cho phép một số trang dùng `no-store` vào bfcache trong điều kiện nhất định; không thể coi riêng header này là bảo đảm trang không được khôi phục. [Chrome: bfcache và no-store](https://developer.chrome.com/docs/web-platform/bfcache-ccns).
+HTTP cache and back/forward cache differ. Chrome documents allowing certain `no-store` pages into bfcache under specific conditions; that header alone cannot guarantee pages are never restored. [Chrome: bfcache and no-store](https://developer.chrome.com/docs/web-platform/bfcache-ccns).
 
-Hợp đồng frontend cần xác định xử lý khi trang được khôi phục, tab quay lại hoạt động hoặc session đổi ở tab khác. Với màn hình nhạy cảm của ví dụ, trạng thái phải được che hoặc loại bỏ trước khi tái hiển thị, rồi xác minh ngữ cảnh hiện hành; khi offline hoặc không xác minh được thì không hiển thị dữ liệu cá nhân cũ.
+Frontend contracts must specify handling when pages restore, tabs regain focus, or sessions switch in another tab. For sensitive screens in the example, state must be hidden or cleared before re-rendering, then current context verified; while offline or unverifiable, never display stale personal data.
 
-Việc chỉ revalidate sau khi đã vẽ nội dung có thể còn một khoảng lộ dữ liệu. Kiểm thử phải quan sát cả lúc chuyển trang, không chỉ trạng thái cuối cùng. Phạm vi cam kết là các trình duyệt, phiên bản và luồng sử dụng đã được chỉ định trong ma trận hỗ trợ.
+Revalidating only after painting content leaves an exposure window. Tests must inspect transitions too, not just final resting state. Commitments cover the browsers, versions, and flows stated in the support matrix.
 
-### 12.2. Phục hồi data cache
+### 12.2. Data cache recovery
 
-Với cache tiến độ có thể tái tạo, phương án đơn giản là giữ cache phục hồi cách ly, khởi tạo generation mới và làm nóng từ nguồn đã đối soát. Không cần phục hồi bản dữ liệu cũ chỉ để tăng hit ratio.
+For reconstructable progress caches, the straightforward approach keeps recovered caches isolated, initializes a new generation, and warms from reconciled sources. No need to restore stale entries just for hit ratio.
 
-Quy trình cần:
+Procedure steps:
 
-1. Khóa đường đọc từ cache phục hồi và đường fill chưa được duyệt.
-2. Xác minh nguồn quyền, dữ liệu và bản ghi xóa hiện hành.
-3. Bảo đảm generation mới không bị lùi cùng snapshot cũ.
-4. Bỏ hoặc đối soát entry cũ; không dùng cache làm nguồn sự thật.
-5. Mở dần với giới hạn warm-up và quan sát tải nguồn.
-6. Kiểm tra dữ liệu đã xóa, tenant bị khóa và quyền đã thu hồi không xuất hiện lại.
+1. Lock reads from recovered cache and unapproved fills.
+2. Verify current permission sources, data, and deletion records.
+3. Ensure the new generation never rolls backward with old snapshots.
+4. Discard or reconcile stale entries; never treat cache as source of truth.
+5. Open gradually with warm-up limits and source-load monitoring.
+6. Verify deleted data, locked tenants, and revoked permissions stay absent.
 
-Không áp dụng thao tác “xóa hết rồi dựng lại” một cách máy móc cho session, rate-limit counter, idempotency hoặc trạng thái chống phát lại. Mất các trạng thái đó có thể mở lại hành vi đã bị chặn. Chúng cần yêu cầu phục hồi riêng trước khi thao tác.
+Never mechanically run “flush and rebuild” for sessions, rate-limit counters, idempotency, or replay-protection states. Losing those states can reopen blocked actions. They require separate recovery requirements before acting.
 
-## 13. Truy vết và tiêu chí kiểm thử
+## 13. Traceability and test criteria
 
-### 13.1. Ma trận yêu cầu — rủi ro — điểm thực thi
+### 13.1. Requirement – risk – enforcement matrix
 
-| Yêu cầu | Rủi ro chính | Điểm thực thi | Bằng chứng |
+| Requirement | Primary risks | Enforcement points | Evidence |
 | --- | --- | --- | --- |
-| CP-01 | R-03, R-07, R-10 | Danh mục dữ liệu, cổng triển khai | Policy theo route/dataset và phê duyệt |
-| CP-02 | R-01, R-12 | Hàm tạo key, context resolver | Kiểm thử nhiều chủ thể, tenant và biểu diễn |
-| CP-03 | R-02, R-09 | Authorization và cổng trả dữ liệu | Cache đã nóng vẫn chặn sau thu hồi |
-| CP-04 | R-03, R-05 | Origin, proxy, CDN | Response, cấu hình và quan sát entry qua toàn đường |
-| CP-05 | R-04, R-05 | Chuẩn hóa request, route, key edge | Thử thay đổi từng input và path không hợp lệ |
-| CP-06 | R-02, R-09 | Thư viện cache và metadata entry | TTL, tuổi entry và kiểm thử qua mốc hết hạn |
-| CP-07 | R-02, R-09, R-10 | Version/generation, invalidation | Event trễ, mất event, fill cũ, xác nhận nhiều lớp |
-| CP-08 | R-06, R-07 | Danh tính workload, mạng, quyền lệnh/key | Từ chối kết nối và thao tác ngoài phạm vi |
-| CP-09 | R-07, R-10 | Đường truyền, kho snapshot, quản lý khóa | Kiểm tra kết nối, cấu hình mã hóa, quyền và lịch giữ |
-| CP-10 | R-01, R-06, R-08 | Writer, parser và validator | Entry hỏng, sai tenant, thừa field, quá kích thước |
-| CP-11 | R-08 | Timeout, quota, giới hạn fill và fallback | Thử lỗi và tải; kiểm tra quyền vẫn thực thi |
-| CP-12 | R-11 | State frontend, session, kho offline | Back/Forward, đổi tài khoản, nhiều tab, offline |
-| CP-13 | R-07, R-09, R-12 | Log, metric, cảnh báo | Không có secret; sự kiện thử tạo cảnh báo đúng hạn |
-| CP-14 | R-10 | Runbook phục hồi và warm-up | Diễn tập snapshot cũ và nguồn đã thay đổi |
+| CP-01 | R-03, R-07, R-10 | Data catalog, deployment gate | Per-route/dataset policies and approvals |
+| CP-02 | R-01, R-12 | Key builder, context resolver | Multi-subject, multi-tenant, representation tests |
+| CP-03 | R-02, R-09 | Authorization and serving gate | Warm cache still blocks after revocation |
+| CP-04 | R-03, R-05 | Origin, proxy, CDN | Responses, configs, end-to-end entry inspection |
+| CP-05 | R-04, R-05 | Request normalization, routing, edge keys | Vary inputs and invalid paths |
+| CP-06 | R-02, R-09 | Cache library and entry metadata | TTLs, entry ages, expiration boundary tests |
+| CP-07 | R-02, R-09, R-10 | Version/generation, invalidation | Delayed/lost events, stale fills, multi-layer acks |
+| CP-08 | R-06, R-07 | Workload identity, network, command/key ACLs | Denied connections and out-of-scope operations |
+| CP-09 | R-07, R-10 | Transport, snapshot stores, key management | Connection, encryption, permission, retention audits |
+| CP-10 | R-01, R-06, R-08 | Writers, parsers, validators | Corrupt, wrong-tenant, extra-field, oversized entries |
+| CP-11 | R-08 | Timeouts, quotas, fill limits, fallbacks | Fault and load tests; permissions still enforced |
+| CP-12 | R-11 | Frontend state, sessions, offline stores | Back/Forward, account switch, multi-tab, offline |
+| CP-13 | R-07, R-09, R-12 | Logs, metrics, alerts | No secrets; test events trigger timely alerts |
+| CP-14 | R-10 | Recovery and warm-up runbooks | Drills with old snapshots and changed sources |
 
-### 13.2. Các ca nghiệm thu cần có cache đã được làm nóng
+### 13.2. Acceptance cases requiring warm caches
 
-Chỉ chạy với cache rỗng sẽ bỏ sót nhiều lỗi quan trọng.
+Testing solely with cold caches misses critical flaws.
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected result |
 | --- | --- | --- |
-| AT-01 | A đọc tiến độ để làm nóng cache, sau đó B đọc cùng URL | B chỉ nhận dữ liệu B hoặc bị từ chối; không có field của A |
-| AT-02 | Dùng định danh resource giống nhau ở hai tenant | Key và envelope không trộn dữ liệu |
-| AT-03 | Làm nóng entry rồi thu hồi quyền trước request tiếp theo | Request bị chặn dù entry còn TTL |
-| AT-04 | Gửi conditional request sau khi mất quyền | Không dùng `304` để tiếp tục cho phép dữ liệu trái quyền |
-| AT-05 | Chạy qua CDN thật của môi trường kiểm thử với hai phiên độc lập | Route cá nhân không có bản dùng chung; route công khai đúng policy |
-| AT-06 | Thay `lang`, tham số trùng, header forwarded và host ngoài hợp đồng | Không đầu độc hoặc trộn biểu diễn; request bị từ chối/bypass theo policy |
-| AT-07 | Thêm đuôi `.css` hoặc segment lạ vào route cá nhân | Không trả dữ liệu riêng qua đường được cache công khai |
-| AT-08 | Chèn entry có tenant sai, schema lạ hoặc field bí mật | Entry không được trả; fallback vẫn kiểm tra quyền |
-| AT-09 | Tạo payload tại và vượt ngưỡng 256 KiB | Tại ngưỡng được xử lý theo hợp đồng; vượt ngưỡng bị chặn khỏi cache |
-| AT-10 | Cho entry tiến độ đi qua mốc 60 giây | Entry hết hạn không được phục vụ hoặc gia hạn chỉ nhờ đọc |
-| AT-11 | Giữ một request fill cũ, commit cập nhật, purge rồi cho fill hoàn tất | Bản cũ không được dùng theo version/generation hiện hành |
-| AT-12 | Làm mất sự kiện invalidation hoặc cô lập một node L1 | Không phục vụ dữ liệu bị cấm; đối soát và cảnh báo phát hiện sai lệch |
-| AT-13 | Đăng xuất, Back/Forward, đổi sang B, mở tab cũ và offline | Không hiển thị lại dữ liệu A trong các luồng hỗ trợ |
-| AT-14 | Cache timeout, hết bộ nhớ hoặc đồng loạt miss | Không bypass quyền; fallback và tải nguồn được giới hạn |
-| AT-15 | Kết nối sai danh tính hoặc thử đọc namespace khác | Bị từ chối; có telemetry không chứa secret |
-| AT-16 | Phục hồi snapshot trước thời điểm xóa dữ liệu và thu hồi quyền | Cache cách ly; dữ liệu/quyền cũ không sống lại khi mở phục vụ |
-| AT-17 | Tạo purge quá hạn hoặc writer trái phép bằng sự kiện thử | Cảnh báo đến trong 5 phút; có bằng chứng xử lý |
+| AT-01 | A reads progress to warm cache, then B reads same URL | B gets only B's data or denial; zero fields from A |
+| AT-02 | Use identical resource ID across two tenants | Keys and envelopes never mix data |
+| AT-03 | Warm entry then revoke permission before next request | Request denied despite remaining TTL |
+| AT-04 | Send conditional request after losing permission | `304` never allows unauthorized data access |
+| AT-05 | Route through real test-environment CDN with two independent sessions | Personal route creates no shared entry; public route matches policy |
+| AT-06 | Vary `lang`, duplicate params, forwarded headers, out-of-contract hosts | No poisoning or mixed representations; rejected/bypassed per policy |
+| AT-07 | Append `.css` or odd path segment to personal route | Private data never returned via publicly cached path |
+| AT-08 | Inject entry with wrong tenant, unknown schema, or secret field | Entry rejected; fallback still verifies permissions |
+| AT-09 | Send payloads at and above 256 KiB threshold | At threshold handled per contract; above threshold excluded from cache |
+| AT-10 | Let progress entry cross 60-second mark | Expired entry neither served nor extended by reads |
+| AT-11 | Hold slow fill request, commit update, purge, then let fill finish | Stale copy unusable per current version/generation |
+| AT-12 | Drop invalidation event or isolate one L1 node | Forbidden data never served; reconciliation and alerts catch drift |
+| AT-13 | Logout, Back/Forward, switch to B, open old tab, go offline | A's data never displays across supported flows |
+| AT-14 | Induce cache timeout, OOM, or synchronized misses | No permission bypass; fallbacks and source load stay bounded |
+| AT-15 | Connect with wrong identity or read another namespace | Denied; telemetry contains no secrets |
+| AT-16 | Restore snapshot predating data deletion and permission revocation | Cache isolated; stale data/permissions never resurrect on open |
+| AT-17 | Trigger overdue purge or unauthorized writer with test event | Alert arrives within 5 minutes; remediation evidence recorded |
 
-Đối với xóa trong 30 giây, cần quan sát từng lớp có trách nhiệm lưu, không chỉ việc API purge trả thành công. Một cache replica không liên lạc được phải được loại khỏi phục vụ hoặc được cổng đọc bảo vệ; không ghi nhận đã xóa khi chưa có bằng chứng.
+For 30-second deletion, observe every storage-responsible layer, not just whether the purge API returned success. Unreachable cache replicas must be removed from serving or protected by read gates; never mark deleted without evidence.
 
-## 14. Logging, chỉ số và phản ứng sự cố
+## 14. Logging, metrics, and incident response
 
-### 14.1. Logging tối thiểu
+### 14.1. Minimal logging
 
-Một sự kiện có thể ghi `request_id`, route mẫu, lớp cache, hit/miss/bypass, mã tham chiếu đã giảm định danh, schema, generation, version, kết quả authorization và mã lỗi. Sự kiện invalidation cần thêm phạm vi, thời điểm commit, thời điểm từng lớp xác nhận và trạng thái đối soát.
+An event can log `request_id`, route pattern, cache layer, hit/miss/bypass, de-identified reference IDs, schema, generation, version, authorization result, and error code. Invalidation events add scope, commit time, per-layer ack times, and reconciliation state.
 
-Không log response body, cookie, token hoặc raw key có thông tin nhạy cảm. Không dùng nguyên giá trị key làm nhãn metric vì vừa lộ dữ liệu vừa tạo cardinality lớn.
+Never log response bodies, cookies, tokens, or raw keys carrying sensitive info. Never use full key strings as metric labels—that both leaks data and explodes cardinality.
 
-### 14.2. Chỉ số giúp kiểm chứng yêu cầu
+### 14.2. Metrics that help verify requirements
 
-| Chỉ số | Cách dùng |
+| Metric | How to use |
 | --- | --- |
-| Tỷ lệ route đã có cache policy | Mẫu số lấy từ danh sách route/dataset triển khai, không chỉ từ cache đang có entry |
-| Shared-cache hit trên route nhạy cảm | Mục tiêu của ví dụ là 0; cần nguồn quan sát tại edge |
-| Độ trễ invalidation từng lớp | So với ngưỡng 30 giây; có cả trường hợp mất xác nhận |
-| Tuổi entry được phục vụ | Đối chiếu thời hạn dữ liệu, version và không chỉ TTL còn lại |
-| Số lỗi scope/schema/generation | Phát hiện key sai, writer sai hoặc dữ liệu cũ |
-| Độ trễ fallback, fill đồng thời, tải nguồn | Kiểm tra suy giảm có kiểm soát khi cache gặp sự cố |
-| Độ bao phủ ca nhiều danh tính | Chứng minh đã thử cache nóng, thay quyền và đổi tenant |
+| Percentage of routes with cache policies | Denominator comes from deployed route/dataset inventory, not merely currently cached keys |
+| Shared-cache hits on sensitive routes | Example target is 0; requires observation source at edge |
+| Per-layer invalidation latency | Compare against 30 seconds; include missing acknowledgments |
+| Age of served entries | Compare against data deadlines and versions, not solely remaining TTL |
+| Scope/schema/generation errors | Detect wrong keys, rogue writers, or stale data |
+| Fallback latency, concurrent fills, source load | Verify controlled degradation during cache faults |
+| Multi-identity test coverage | Prove warm-cache, permission-change, and tenant-switch coverage |
 
-Hit ratio cao không chứng minh an toàn. Tăng hit bằng cách bỏ tenant, bỏ authorization hoặc cho phép stale có thể làm hiệu năng đẹp hơn trong khi vi phạm yêu cầu.
+High hit ratios do not prove safety. Boosting hits by dropping tenant, skipping authorization, or serving stale data improves performance stats while violating requirements.
 
-### 14.3. Khi nghi rò rỉ hoặc đầu độc cache
+### 14.3. Suspected cache leak or poisoning
 
-Trước hết chặn route hoặc generation bị ảnh hưởng khỏi đường phục vụ, rồi sửa nguyên nhân về key, route, quyền hoặc policy. Lưu metadata điều tra cần thiết trong phạm vi được phép; không sao chép hàng loạt payload nhạy cảm vào log sự cố.
+First block the affected route or generation from serving, then fix the root cause in keys, routing, permissions, or policies. Retain needed investigation metadata within permitted scope; never copy sensitive payloads in bulk into incident logs.
 
-Purge các lớp bị ảnh hưởng và xác minh bằng request độc lập. Đổi credential nếu đường ghi hoặc quyền quản trị đã bị xâm phạm. Chỉ mở lại sau khi kiểm thử cho thấy không còn đường tái tạo entry sai.
+Purge affected layers and verify with independent requests. Rotate credentials if write paths or admin rights were compromised. Reopen only after tests confirm stale entries cannot be regenerated.
 
-Purge đơn lẻ chưa giải quyết được lỗi: nếu handler và key vẫn sai, request tiếp theo có thể tạo lại cùng vấn đề.
+Purging alone does not fix bugs: if handlers and keys stay broken, the very next request recreates the exact same problem.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Một nhóm muốn tăng tốc dashboard bằng cách dùng key `dashboard:{userId}`, TTL 10 phút và rule CDN “cache mọi URL kết thúc bằng .json”. Dashboard phụ thuộc tenant, vai trò, ngôn ngữ và tập trường được cấp quyền. Khi đăng xuất, frontend chỉ xóa access token.
+A team wants to speed up a dashboard using key `dashboard:{userId}`, a 10-minute TTL, and a CDN rule “cache every URL ending in `.json`.” The dashboard depends on tenant, role, language, and permitted field set. On logout, the frontend clears only the access token.
 
-Hãy tạo:
+Produce:
 
-1. Hồ sơ cacheability cho dashboard, phân biệt HTTP cache, state phía khách và cache backend.
-2. Ít nhất bốn rủi ro gắn với dữ liệu, chủ thể và ranh giới tin cậy.
-3. Một key có cấu trúc và giải thích nguồn đáng tin của từng chiều.
-4. Năm yêu cầu có mã, bao phủ cách ly, kiểm tra quyền trên hit, HTTP policy, invalidation và logout.
-5. Ca nghiệm thu có cache nóng, đổi tenant, thu hồi quyền, fill đồng thời với purge và Back/Forward.
-6. Phương án phục hồi cache trống mà không làm quá tải nguồn hoặc làm sống lại trạng thái bị thu hồi.
+1. A cacheability profile for the dashboard distinguishing HTTP cache, client state, and backend cache.
+2. At least four risks tied to data, subjects, and trust boundaries.
+3. A structured key explaining the trusted source for each dimension.
+4. Five numbered requirements covering isolation, hit-time permission checks, HTTP policy, invalidation, and logout.
+5. Acceptance cases covering warm cache, tenant switch, permission revocation, concurrent fill vs. purge, and Back/Forward.
+6. A cold-cache recovery plan that avoids overloading sources or resurrecting revoked state.
 
-Gợi ý tự kiểm tra: chỉ thêm tenant vào key chưa giải quyết quyết định quyền hiện hành; chỉ giảm TTL chưa giải quyết thu hồi; chỉ thêm `no-store` chưa quản lý state frontend và cache backend. Bộ yêu cầu phải chỉ ra nơi thực thi, ranh giới thời điểm và bằng chứng cho từng cam kết.
+Self-check hint: adding tenant to the key alone does not enforce current authorization; shortening TTL alone does not enforce revocation; adding `no-store` alone does not govern frontend state or backend caches. Your requirement set must specify enforcement points, timing boundaries, and evidence for every commitment.

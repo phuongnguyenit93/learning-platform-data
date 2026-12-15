@@ -1,57 +1,57 @@
-# Sửa lệch tự động trong Account reconciliation
+# Automated Drift Remediation in Account Reconciliation
 
-## 1. Sửa lệch tự động là gì?
+## 1. What Is Automated Drift Remediation?
 
-**Sửa lệch tự động (automated drift remediation)** là quá trình hệ thống IAM phát hiện trạng thái tài khoản hoặc quyền truy cập tại ứng dụng đích **khác với trạng thái được phép theo nguồn dữ liệu và chính sách hiện hành**, sau đó tự thực hiện **một thay đổi đã được kiểm soát** để đưa hệ thống về trạng thái mong muốn.
+**Automated drift remediation** is the process by which an IAM system detects that an account state or access permission at a target application **differs from the authorized state under current data sources and policies**, and then automatically executes **a controlled change** to bring the system back to its desired state.
 
-Trong **Account reconciliation (đối soát tài khoản)**, ba hoạt động phải được phân biệt:
+In **Account reconciliation**, three activities must be distinguished:
 
-1. **Thu thập trạng thái thực tế (observed state):** đọc tài khoản, nhóm, role, trạng thái kích hoạt và entitlement tại IdP, ứng dụng, hạ tầng.
-2. **Phát hiện sai lệch (drift detection):** so sánh trạng thái thực tế với **desired state** được tính từ HRIS, dữ liệu dự án, hợp đồng, RBAC/ABAC, phê duyệt và các ngoại lệ còn hiệu lực.
-3. **Sửa lệch (remediation):** quyết định **tự sửa, yêu cầu phê duyệt hoặc chuyển điều tra**; gửi thao tác, đọc lại trạng thái và lưu chứng cứ.
+1. **Collecting actual state (observed state):** reading accounts, groups, roles, activation statuses, and entitlements across IdPs, apps, and infrastructure.
+2. **Detecting discrepancies (drift detection):** comparing observed state against **desired state** computed from HRIS, project data, contracts, RBAC/ABAC, approvals, and unexpired exceptions.
+3. **Remediating drift (remediation):** deciding to **auto-fix, require approval, or route for investigation**; dispatching operations, reading back state, and storing evidence.
 
-Ví dụ: HRIS xác nhận nhân viên đã nghỉ việc, IAM đặt trạng thái đích là `DISABLED`, nhưng ứng dụng SaaS vẫn báo tài khoản `ACTIVE`. Đây là một sai lệch nghiêm trọng. Nếu IAM chắc chắn đã ánh xạ đúng người và chính sách cho phép, bộ điều phối có thể tự gửi lệnh vô hiệu hóa tài khoản, rồi kiểm tra lại kết quả.
+For example, HRIS confirms an employee left, IAM sets the target state to `DISABLED`, yet a SaaS app still reports the account as `ACTIVE`. This is a critical discrepancy. If IAM is confident the right person is mapped and policy permits, the orchestrator can automatically issue the account disable command, then verify the result.
 
-Ngược lại, nếu thấy một tài khoản lạ không gắn được với danh tính trong HRIS, **không được tự động xóa** chỉ vì không tìm thấy hồ sơ. Đó có thể là tài khoản dịch vụ, tài khoản break-glass, khách hàng, nhà thầu được quản lý ở nguồn khác hoặc lỗi ánh xạ. Phải nhận diện đúng nguồn sở hữu trước khi xử lý.
+Conversely, if an unknown account appears unlinked to any HRIS identity, **do not auto-delete** simply because no record was found. It might be a service account, break-glass account, customer, contractor managed elsewhere, or a mapping bug. Identify the owning source before acting.
 
-**Mục tiêu không phải làm cho mọi trường đều giống nhau**, mà là bảo đảm quyền truy cập hiệu lực đúng với **căn cứ nghiệp vụ còn hiệu lực**, có kiểm soát tối thiểu quyền và có thể kiểm toán.
+**The goal is not making every field identical**, but ensuring effective access aligns with **valid business justification**, with least-privilege controls and auditability.
 
-## 2. Quan hệ giữa reconciliation, provisioning và Joiner–Mover–Leaver
+## 2. Relationship Between Reconciliation, Provisioning, and Joiner–Mover–Leaver
 
-**Provisioning** cố gắng thực thi thay đổi khi có sự kiện nghiệp vụ. **Reconciliation** kiểm tra lại tình trạng thực tế, phát hiện sự kiện bị bỏ sót, đồng bộ thất bại hoặc quản trị viên thay đổi quyền trực tiếp. **Sửa lệch tự động** khép vòng phản hồi bằng một hành động sửa được phê duyệt theo chính sách.
+**Provisioning** attempts to execute changes when business events occur. **Reconciliation** re-inspects actual state, catching missed events, failed syncs, or direct admin permission edits. **Automated drift remediation** closes the feedback loop with a policy-approved corrective action.
 
-| Bối cảnh | Trạng thái mong muốn | Sai lệch có thể phát hiện | Hành động có thể phù hợp |
+| Context | Desired state | Possible discrepancies detected | Potentially appropriate action |
 |---|---|---|---|
-| **Joiner** | Người mới hợp lệ có tài khoản và quyền nền cần thiết | Ứng dụng thiếu tài khoản/nhóm do provisioning lỗi | Tạo hoặc cấp đúng quyền đã duyệt, nếu điều kiện còn hợp lệ |
-| **Mover** | Vai trò và phạm vi dữ liệu phản ánh nhiệm vụ mới | Nhóm dự án cũ còn, role mới chưa có | Thu hồi quyền cũ; chỉ cấp quyền mới sau khi đủ phê duyệt |
-| **Leaver** | Không còn đường truy cập trái với trạng thái kết thúc quan hệ | IdP đã khóa nhưng SaaS vẫn active | Ưu tiên khóa tài khoản, thu hồi quyền và xác minh |
-| **Access review** | Chỉ các entitlement được tái xác nhận còn hiệu lực | Một ngoại lệ đã hết hạn vẫn được gán | Thu hồi nếu chính sách cho phép, hoặc chuyển chủ sở hữu |
-| **Service account** | Workload có owner, mục đích, quyền và credential còn hợp lệ | Bot thuộc nhóm đặc quyền không còn cần | Rà soát nguồn sở hữu; thu hồi có kiểm soát theo tác động dịch vụ |
+| **Joiner** | Eligible new hire has account and baseline rights | App lacks account/groups due to failed provisioning | Create or grant approved rights if still eligible |
+| **Mover** | Roles and data scope reflect new duties | Old project groups remain, new role absent | Revoke old access; grant new access only after approvals |
+| **Leaver** | No access paths contradicting ended relationship | IdP locked yet SaaS remains active | Prioritize locking account, revoking access, and verifying |
+| **Access review** | Only recertified entitlements remain active | Expired exception still assigned | Revoke if policy permits, or route to owner |
+| **Service account** | Workload has valid owner, purpose, rights, credentials | Bot holds unneeded privileged group | Review owning source; controlled revocation per service impact |
 
-Một sự kiện được xử lý thành công trong hàng đợi **không chứng minh** trạng thái ở đích đã đúng. Ngược lại, reconciliation có thể sửa lệch **ngay cả khi không có sự kiện JML mới**, ví dụ tài khoản đã bị quản trị viên ứng dụng thêm vào nhóm quá quyền.
+An event processed successfully in a queue **does not prove** target state is right. Conversely, reconciliation can fix drift **even without a new JML event**, such as when an app admin manually adds a user to an over-privileged group.
 
-**Sửa lệch tự động không được vượt qua quy trình phê duyệt.** Nếu policy quy định một quyền cần chủ sở hữu dữ liệu duyệt, công cụ reconciliation không thể tự cấp quyền đó chỉ để làm hết chênh lệch.
+**Automated drift remediation must not bypass approval workflows.** If policy requires data-owner approval for a permission, reconciliation cannot auto-grant it merely to eliminate a gap.
 
-## 3. Desired state, observed state và nguồn có thẩm quyền
+## 3. Desired State, Observed State, and Authoritative Sources
 
-Để tự sửa an toàn, IAM phải biết **ai đang quản lý thuộc tính nào** và có thể tin dữ liệu từ đâu.
+To auto-fix safely, IAM must know **who manages which attribute** and where trustworthy data resides.
 
-| Dữ liệu | Nguồn có thẩm quyền thường gặp | Cách sử dụng |
+| Data | Common authoritative source | Usage |
 |---|---|---|
-| Trạng thái nhân viên, ngày nghỉ | HRIS/HCM | Xác định Joiner/Leaver, điều kiện tài khoản được active |
-| Trạng thái hợp đồng nhà thầu | VMS, hợp đồng hoặc sponsor được phê duyệt | Xác định quyền guest/partner và ngày hết hạn |
-| Đơn vị, vị trí, assignment | HRIS hoặc hệ thống phân công chính thức | Tính role nền, phạm vi dữ liệu theo vai trò |
-| Quyền đặc biệt được duyệt | IGA / hệ thống yêu cầu quyền | Bổ sung entitlement ngoài role nền, theo thời hạn |
-| SoD và chính sách truy cập | Policy engine / governance | Chặn tổ hợp quyền hoặc điều kiện bị cấm |
-| Tài khoản/nhóm/role thực tế | IdP, directory, SaaS, ứng dụng đích | Quan sát quyền đã cấp và trạng thái áp dụng |
-| Chủ sở hữu workload | Service catalog, CMDB, nền tảng workload | Quyết định vòng đời tài khoản dịch vụ |
-| Phiên, token, credential | IdP, PAM và ứng dụng liên quan | Đánh giá những đường truy cập còn hoạt động |
+| Employee status, departure date | HRIS/HCM | Determines Joiner/Leaver, eligibility for active account |
+| Contractor contract status | VMS, contract, or approved sponsor | Determines guest/partner rights and expiration date |
+| Org unit, position, assignment | HRIS or official assignment system | Computes baseline roles, role-based data scope |
+| Approved special access | IGA / access request system | Adds time-bound entitlements beyond baseline roles |
+| SoD and access policies | Policy engine / governance | Blocks prohibited permission combinations or conditions |
+| Actual accounts/groups/roles | IdP, directory, SaaS, target apps | Observes granted permissions and applied statuses |
+| Workload ownership | Service catalog, CMDB, workload platform | Determines service account lifecycle |
+| Sessions, tokens, credentials | IdP, PAM, and relevant apps | Evaluates still-active access paths |
 
-**Nguồn sự thật là theo từng thuộc tính và loại chủ thể**, không nhất thiết chỉ có một hệ thống. HRIS có thể xác nhận nhân viên đã nghỉ, nhưng không có danh sách đầy đủ các role nội bộ của SaaS. Ứng dụng SaaS là nơi phải **quan sát** quyền hiệu lực ấy.
+**Source of truth is per attribute and subject type**, not necessarily one single system. HRIS can confirm an employee departed, yet lacks the full list of internal SaaS roles. The SaaS application is where that effective access must be **observed**.
 
-### 3.1. Định nghĩa desired state
+### 3.1. Defining Desired State
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 desired_access(identity, target, time) =
@@ -66,113 +66,113 @@ desired_account_state =
     and security_policy_allows_activation
 ```
 
-Đây là **mã giả**, không phải công thức đại số đủ cho mọi hệ thống. Một người có nhiều quan hệ hợp lệ có thể cần giữ một phần quyền; deny policy, nhóm lồng nhau, phạm vi ABAC và tài khoản đặc quyền có thể khiến cách tính thực tế phức tạp hơn phép cộng/trừ tập hợp.
+This is **pseudocode**, not a complete algebraic formula for every system. One person with multiple valid relationships may need to retain partial access; deny policies, nested groups, ABAC scopes, and privileged accounts make real computations more complex than set union/difference.
 
-### 3.2. Định nghĩa observed state
+### 3.2. Defining Observed State
 
-**Observed state** có thể gồm:
+**Observed state** may comprise:
 
-- Tài khoản có tồn tại và đang `ACTIVE`, `DISABLED` hoặc trạng thái riêng của provider.
-- User thuộc nhóm nào, trực tiếp và gián tiếp nếu hệ thống hỗ trợ.
-- Role, permission và grant trực tiếp trong ứng dụng.
-- Những quyền được suy ra từ thuộc tính và ABAC.
-- Phiên đang sống, refresh token, API token, khóa SSH hoặc credential độc lập nếu có khả năng quan sát.
-- Thời điểm lần cuối đọc dữ liệu, tính nhất quán của API và độ trễ đồng bộ.
+- Whether the account exists and is `ACTIVE`, `DISABLED`, or a provider-specific state.
+- Which groups the user belongs to, directly and indirectly if supported.
+- Roles, permissions, and direct grants inside the app.
+- Permissions derived from attributes and ABAC.
+- Live sessions, refresh tokens, API tokens, SSH keys, or independent credentials where observable.
+- Last read timestamp, API consistency, and sync latency.
 
-Việc đọc lại danh sách nhóm ở IdP **không đủ** để kết luận mọi ứng dụng đã cập nhật. Một app có thể lưu role local, cache claim SSO hoặc chưa đồng bộ thay đổi qua SCIM.
+Reading back group lists from the IdP is **insufficient** to conclude all apps updated. An app may store local roles, cache SSO claims, or lag on SCIM updates.
 
-### 3.3. Sai lệch chưa chắc là vi phạm
+### 3.3. A Discrepancy Is Not Always a Violation
 
-Ví dụ hệ thống đích có quyền `project_reader` ngoài role nền. Nếu quyền đó được cấp bởi **ngoại lệ có phê duyệt và còn hạn**, việc tự gỡ là sai. Vì vậy cần xem **provenance (nguồn gốc quyền)**, lý do nghiệp vụ, owner, phê duyệt, ngày hiệu lực và điều kiện thu hồi.
+For instance, a target system holds `project_reader` beyond baseline roles. If that permission was granted via an **approved, unexpired exception**, auto-removing it is wrong. Thus, check **provenance**, business justification, owner, approvals, effective dates, and revocation conditions.
 
-## 4. Phân loại sai lệch để chọn hành động
+## 4. Classifying Discrepancies to Choose Actions
 
-Không nên dùng một quy tắc chung “thừa thì xóa, thiếu thì thêm” cho toàn bộ IAM.
+Never apply a blanket rule of "extra -> delete, missing -> add" across all of IAM.
 
-| Loại sai lệch | Ví dụ | Hướng xử lý thường phù hợp |
+| Discrepancy type | Example | Typically appropriate handling |
 |---|---|---|
-| **Missing account** | Joiner đã hợp lệ nhưng ứng dụng chưa có tài khoản | Tự tạo nếu đã proofing và đủ phê duyệt; ngăn tạo trùng |
-| **Unexpected active account** | Leaver đã có hiệu lực nhưng SaaS vẫn active | Khóa ưu tiên cao nếu ánh xạ và nguồn chắc chắn |
-| **Missing baseline group** | Nhân viên active thiếu nhóm công cụ chung | Có thể tự thêm theo policy chuẩn |
-| **Excess group membership** | Mover vẫn thuộc nhóm dự án cũ | Tự gỡ nếu không còn căn cứ và mapping chắc chắn |
-| **Unexpected privileged role** | Tài khoản được gán quyền admin ngoài workflow | Cách ly/thu hồi theo policy khẩn cấp hoặc chuyển Security review |
-| **Direct grant ngoài quản trị** | App có role gán tay, IGA không lưu nguồn | Đánh dấu ngoại lệ; xác minh owner trước khi sửa nếu chưa chắc |
-| **Wrong attributes** | Phòng ban app khác HRIS | Cập nhật thuộc tính do HRIS sở hữu, kiểm tra tác động quyền |
-| **Duplicate accounts** | Hai tài khoản tương ứng một worker ID | Điều tra quan hệ; không tự gộp/xóa khi chưa xác minh |
-| **Orphan account** | Không tìm thấy chủ thể nghiệp vụ | Kiểm tra contractor, service account, guest và nguồn ngoài HRIS |
-| **Stale session/token** | Đã gỡ role nhưng token cũ vẫn cấp quyền | Thu hồi phiên/token nếu hỗ trợ; ghi rủi ro còn tồn dư |
+| **Missing account** | Eligible Joiner lacks app account | Auto-create if proofed and approved; prevent duplicates |
+| **Unexpected active account** | Effective Leaver yet SaaS remains active | High-priority lock if mapping and source are certain |
+| **Missing baseline group** | Active employee lacks common tool group | May auto-add per standard policy |
+| **Excess group membership** | Mover still in old project group | Auto-remove if unjustified and mapping is certain |
+| **Unexpected privileged role** | Account assigned admin outside workflow | Isolate/revoke per emergency policy or Security review |
+| **Out-of-governance direct grant** | App has manually granted role, IGA lacks provenance | Flag exception; verify owner before editing if unsure |
+| **Wrong attributes** | App department differs from HRIS | Update HRIS-owned attributes, check permission impact |
+| **Duplicate accounts** | Two accounts map to one worker ID | Investigate relationships; do not auto-merge/delete unverified |
+| **Orphan account** | No business subject found | Check contractors, service accounts, guests, non-HRIS sources |
+| **Stale session/token** | Role removed yet old token still grants access | Revoke session/token if supported; log residual risk |
 
-Có thể chia kết quả phân loại thành:
+Classification outcomes can be grouped into:
 
-- **Auto-remediate:** bằng chứng đủ, hành động được policy cho phép và có thể xác minh.
-- **Approval required:** cần chủ sở hữu dữ liệu, quản lý hoặc bộ phận an ninh phê duyệt.
-- **Manual investigation:** dữ liệu mâu thuẫn, không đủ thông tin hoặc tác động nguy hiểm.
-- **Observe only:** chưa có quyền thực thi hoặc đang trong khoảng đồng bộ chấp nhận được.
-- **No action:** sai lệch chỉ là cách biểu diễn dữ liệu khác nhau nhưng quyền hiệu lực đã đúng.
+- **Auto-remediate:** sufficient evidence, policy-authorized action, verifiable.
+- **Approval required:** needs data owner, manager, or security sign-off.
+- **Manual investigation:** conflicting data, insufficient info, or hazardous impact.
+- **Observe only:** lacks execution authority or within acceptable sync window.
+- **No action:** difference is purely representational while effective access is already accurate.
 
-## 5. Điều kiện tiên quyết để tự sửa an toàn
+## 5. Prerequisites for Safe Auto-Remediation
 
-Một bộ điều phối chỉ nên tự sửa khi vượt qua các **guardrail** sau:
+An orchestrator should auto-fix only after passing these **guardrails**:
 
-1. **Đúng đối tượng:** xác định chắc chắn identity ID, account ID, tenant và ứng dụng đích; không khớp bằng email hiển thị đơn lẻ.
-2. **Nguồn tin cậy:** trạng thái HR/contract và chính sách đang được dùng đã hợp lệ, không thiếu trường bắt buộc.
-3. **Dữ liệu còn mới:** không dựa trên snapshot quá cũ, event đã bị thay thế hoặc kết quả đọc chưa qua độ trễ đồng bộ.
-4. **Quyền quản trị rõ ràng:** hệ thống biết nguồn nào sở hữu group, role hoặc thuộc tính; không tự ghi đè tài nguyên do hệ khác quản lý.
-5. **Hành động được phê duyệt theo policy:** chỉ các thay đổi nằm trong danh mục auto-fix; quyền nhạy cảm có thể cần approval riêng.
-6. **Phạm vi ảnh hưởng giới hạn:** thao tác chỉ nhắm đúng tài khoản/membership, không xóa nhóm dùng chung hoặc thay chính sách của nhiều người.
-7. **Có chiến lược xử lý lỗi:** idempotency, concurrency check, retry có giới hạn và cách điều tra khi kết quả không rõ.
-8. **Có readback:** API cho phép hoặc có cơ chế xác minh độc lập theo phạm vi phù hợp.
-9. **Có audit:** lưu diff, căn cứ quyết định, request ID, policy version và bằng chứng kết quả.
-10. **Có cơ chế dừng:** tự ngừng khi thấy biến động bất thường, nguồn dữ liệu lỗi hoặc số lượng thay đổi tăng đột biến.
+1. **Right subject:** firmly identify identity ID, account ID, tenant, and target app; never match solely by display email.
+2. **Trusted sources:** HR/contract status and active policies are valid, without missing mandatory fields.
+3. **Fresh data:** do not rely on stale snapshots, superseded events, or reads prior to sync delay.
+4. **Clear governance authority:** the system knows who owns the group, role, or attribute; never overwrite resources managed by another system.
+5. **Policy-approved action:** only changes in the auto-fix catalog; sensitive rights may need separate approval.
+6. **Bounded blast radius:** target only the specific account/membership; never delete shared groups or alter multi-user policies.
+7. **Error-handling strategy:** idempotency, concurrency checks, bounded retries, and investigation paths for unclear outcomes.
+8. **Readback capability:** API supports it or an independent verification mechanism exists within scope.
+9. **Auditing:** record diffs, decision rationale, request IDs, policy versions, and outcome evidence.
+10. **Circuit breaker:** auto-halt when observing anomalous spikes, faulty source data, or surging change counts.
 
-**Nếu thiếu điều kiện xác định đúng chủ thể hoặc nguồn quyền, cần dừng tự sửa.** Quyền tự động hóa càng rộng thì kiểm soát trước khi thực thi càng phải chặt.
+**If clear subject identification or permission ownership is missing, halt auto-remediation.** The broader the automation rights, the stricter the pre-execution controls must be.
 
-## 6. Luồng sửa lệch tự động đầu cuối
+## 6. End-to-End Automated Drift Remediation Flow
 
-Quy trình tổng quát:
+General workflow:
 
-1. **Thu thập snapshot:** đọc trạng thái danh tính từ nguồn có thẩm quyền và trạng thái tài khoản/entitlement tại đích.
-2. **Chuẩn hóa:** ánh xạ mã người dùng, group ID, role, tenant, loại tài khoản, ngày hiệu lực vào mô hình chung.
-3. **Tính desired state:** áp dụng RBAC/ABAC, sự kiện JML, ngoại lệ được duyệt, deny policy và điều kiện thời gian.
-4. **Phát hiện drift:** xác định sai lệch có ý nghĩa, phân biệt sai lệch quyền với chênh lệch hiển thị.
-5. **Đánh giá an toàn:** kiểm tra nguồn, độ mới, tính chắc chắn của ánh xạ, xung đột SoD, tác động và phạm vi cho phép tự sửa.
-6. **Lập kế hoạch tối thiểu:** chọn hành động cụ thể, tránh sửa nhiều hơn mức cần thiết.
-7. **Thực thi:** gửi thao tác theo connector/API thích hợp, theo dõi kết quả bất đồng bộ hoặc lỗi.
-8. **Xác minh:** đọc lại trạng thái sau độ trễ phù hợp và so sánh với desired state **hiện hành**.
-9. **Ghi nhận hoặc chuyển xử lý:** `VERIFIED` khi đạt mục tiêu; `RETRY_PENDING`, `APPROVAL_REQUIRED` hoặc `MANUAL_REVIEW` khi chưa đủ căn cứ.
-10. **Đối soát định kỳ:** tiếp tục phát hiện việc quyền bị thêm lại, lỗi đồng bộ hoặc tài khoản mới ngoài tầm quản lý.
+1. **Collect snapshots:** read identity state from authoritative sources and account/entitlement state at targets.
+2. **Normalize:** map user IDs, group IDs, roles, tenants, account types, and effective dates into a common model.
+3. **Compute desired state:** apply RBAC/ABAC, JML events, approved exceptions, deny policies, and time constraints.
+4. **Detect drift:** identify meaningful discrepancies, separating access drift from display differences.
+5. **Safety evaluation:** check sources, freshness, mapping certainty, SoD conflicts, impact, and auto-fix eligibility.
+6. **Minimal plan:** select targeted actions, avoiding editing more than necessary.
+7. **Execute:** dispatch operations via appropriate connectors/APIs, monitoring async outcomes or errors.
+8. **Verify:** read back state after an appropriate lag and compare against **current** desired state.
+9. **Record or escalate:** `VERIFIED` when target reached; `RETRY_PENDING`, `APPROVAL_REQUIRED`, or `MANUAL_REVIEW` when grounds are insufficient.
+10. **Periodic reconciliation:** continually catch re-added rights, sync errors, or newly unmanaged accounts.
 
 ```mermaid
 flowchart TD
-    SRC["HRIS / hợp đồng / IGA / policy"] --> DES["Tính desired state"]
-    OBS["IdP / SaaS / PAM: đọc observed state"] --> DIFF["So sánh và phân loại drift"]
+    SRC["HRIS / contracts / IGA / policies"] --> DES["Compute desired state"]
+    OBS["IdP / SaaS / PAM: read observed state"] --> DIFF["Compare and classify drift"]
     DES --> DIFF
-    DIFF --> SAME{"Có drift ảnh hưởng quyền?"}
-    SAME -->|Không| END["Ghi nhận không cần sửa"]
-    SAME -->|Có| GUARD["Kiểm tra owner, nguồn, version, phạm vi, approval"]
-    GUARD --> SAFE{"Được auto-fix?"}
-    SAFE -->|Không / chưa rõ| REVIEW["Approval hoặc điều tra có owner"]
-    SAFE -->|Có| PLAN["Lập thay đổi tối thiểu, idempotent"]
-    PLAN --> EXEC["SCIM / API / connector thực thi"]
-    EXEC --> VERIFY["Readback và đối soát lại"]
-    VERIFY --> MATCH{"Observed khớp desired hiện hành?"}
-    MATCH -->|Có| AUDIT["VERIFIED + audit evidence"]
-    MATCH -->|Không / chưa rõ| RETRY["Retry có giới hạn hoặc escalation"]
+    DIFF --> SAME{"Access-impacting drift?"}
+    SAME -->|No| END["Record no remediation needed"]
+    SAME -->|Yes| GUARD["Check owner, source, version, scope, approval"]
+    GUARD --> SAFE{"Auto-fix eligible?"}
+    SAFE -->|No / unclear| REVIEW["Approval or owned investigation"]
+    SAFE -->|Yes| PLAN["Plan minimal, idempotent change"]
+    PLAN --> EXEC["SCIM / API / connector executes"]
+    EXEC --> VERIFY["Readback and re-reconcile"]
+    VERIFY --> MATCH{"Observed matches current desired?"}
+    MATCH -->|Yes| AUDIT["VERIFIED + audit evidence"]
+    MATCH -->|No / unclear| RETRY["Bounded retry or escalation"]
     RETRY --> GUARD
 ```
 
-Phần **kiểm tra desired state hiện hành** ở bước cuối là bắt buộc vì HRIS hoặc policy có thể thay đổi **trong khi** hệ thống đang sửa lệch.
+**Re-checking current desired state** at the end is mandatory because HRIS or policies may change **while** the system is remediating drift.
 
-## 7. Phép so sánh mong muốn và thực tế
+## 7. Comparing Desired vs. Actual
 
-Ở mức đơn giản, giả sử mỗi tài khoản có tập entitlement rõ ràng:
+At a simple level, assume each account has an explicit entitlement set:
 
-- `D`: tập quyền mong muốn sau khi đánh giá chính sách.
-- `A`: tập quyền có hiệu lực tại ứng dụng.
-- `Missing = D - A`: quyền có thể cần cấp.
-- `Excess = A - D`: quyền có thể cần thu hồi.
+- `D`: desired permission set after policy evaluation.
+- `A`: effective permission set at the application.
+- `Missing = D - A`: permissions potentially needing grant.
+- `Excess = A - D`: permissions potentially needing revocation.
 
-Ví dụ:
+Example:
 
 ```text
 D = {employee_portal, finance_reader}
@@ -182,38 +182,38 @@ Missing = {finance_reader}
 Excess  = {sales_reader, export_sensitive}
 ```
 
-Nếu HR đã xác nhận người dùng chuyển Sales → Finance và không có ngoại lệ còn hiệu lực, `sales_reader` cùng `export_sensitive` có thể là quyền tồn dư. Nhưng `finance_reader` **chỉ được tự cấp** khi mapping role và phê duyệt đủ điều kiện.
+If HR confirmed the user transferred Sales → Finance with no unexpired exceptions, `sales_reader` and `export_sensitive` are likely residual access. Yet `finance_reader` **may only be auto-granted** when role mapping and approvals satisfy conditions.
 
-### 7.1. Vì sao không chỉ so sánh chuỗi tên quyền?
+### 7.1. Why Not Compare Permission Name Strings Alone?
 
-Hai hệ thống có thể dùng tên khác nhau cho cùng entitlement, hoặc cùng một tên nhóm có phạm vi khác nhau tùy tenant. Cần ánh xạ bằng **ID ổn định**, hệ thống nguồn, version của rule và phạm vi tài nguyên.
+Two systems may name the same entitlement differently, or the same group name may carry different scopes across tenants. Map using **stable IDs**, source systems, rule versions, and resource scopes.
 
-Một số quyền là **điều kiện động**: role `report_reader` có thể cho phép đọc mọi báo cáo thuộc phòng ban hiện tại theo ABAC. Đối soát chỉ nhóm `report_reader` mà không kiểm tra `department_id` có thể bỏ sót phạm vi dữ liệu sai.
+Some permissions are **dynamically conditional**: role `report_reader` might permit reading reports of the current department via ABAC. Reconciling only the `report_reader` group without checking `department_id` can miss wrong data scopes.
 
-### 7.2. Desired state có thể không đầy đủ
+### 7.2. Desired State May Be Incomplete
 
-Nếu bộ phận dự án hoặc hệ thống ngoại lệ không đồng bộ, tập `D` có thể thiếu quyền vẫn được duyệt hợp lệ. Khi đó phép `A - D` có thể báo sai lệch giả. Cần kiểm tra **độ đầy đủ nguồn dữ liệu** trước khi tự thu hồi.
+If a project team or exception system fails to sync, set `D` may omit validly approved rights. Then `A - D` can flag false drift. Verify **source data completeness** before auto-revoking.
 
-Ngược lại, việc không lấy được toàn bộ nhóm ở ứng dụng có thể khiến `A` thiếu quyền thực tế. Không được coi “API không trả về quyền” là bằng chứng quyền không tồn tại.
+Conversely, failing to fetch all app groups can cause `A` to miss actual permissions. Never treat "API returned no permission" as proof the permission does not exist.
 
-## 8. Chính sách quyết định auto-fix
+## 8. Auto-Fix Decision Policies
 
-Một hệ thống có thể định nghĩa **danh mục hành động tự động được phép** theo loại drift và rủi ro.
+A system can define an **allowed automated action catalog** by drift type and risk.
 
-| Hành động | Tự động khi nào? | Khi nào phải dừng/chuyển duyệt? |
+| Action | When to automate? | When to stop / route for approval? |
 |---|---|---|
-| **Cập nhật thuộc tính HR-owned** | Mapping tin cậy, không xung đột, nguồn còn mới | Thay đổi ảnh hưởng rộng, trường được bên khác sở hữu |
-| **Cấp nhóm nền** | Joiner active, proofing/approval đạt, nhóm nằm trong baseline | Nguồn thiếu, người dùng inactive, nhóm đặc quyền |
-| **Gỡ nhóm dự án đã hết hạn** | Có assignment kết thúc, không còn căn cứ khác, group ID đúng | Nhiều assignment chưa đối soát, nhóm shared ownership đặc biệt |
-| **Disable tài khoản Leaver** | Leaver có hiệu lực, account mapping chắc chắn, policy yêu cầu | Không xác định đúng tài khoản hoặc quan hệ vẫn còn hợp lệ |
-| **Thu hồi role đặc quyền ngoài policy** | Có cơ chế khẩn cấp được an ninh duyệt từ trước và xác minh chủ thể | Có break-glass được kích hoạt hợp lệ hoặc thiếu chứng cứ |
-| **Xóa tài khoản** | Quy trình dữ liệu cho phép, đã hoàn tất lưu giữ và kiểm soát | Chưa đánh giá dữ liệu, ownership, legal hold hoặc hệ thống dùng chung |
-| **Sửa ngoại lệ quyền trực tiếp** | Ngoại lệ có nguồn và hạn rõ, chính sách cho phép auto-expire | Chưa có provenance hoặc có tranh chấp phê duyệt |
-| **Tài khoản mồ côi** | Đã xác nhận nguồn/owner và policy quy định cách xử lý | Không tìm được owner hoặc có thể là workload/guest |
+| **Update HR-owned attributes** | Reliable mapping, no conflict, fresh source | Broad-impact changes, fields owned by another party |
+| **Grant baseline groups** | Active Joiner, proofing/approval met, group in baseline | Missing source, inactive user, privileged groups |
+| **Remove expired project groups** | Assignment ended, no other basis, right group ID | Multiple unreconciled assignments, special shared-ownership groups |
+| **Disable Leaver account** | Effective Leaver, certain account mapping, policy requires | Unclear account identity or another valid relationship remains |
+| **Revoke out-of-policy privileged role** | Pre-approved emergency security playbook and verified subject | Validly activated break-glass or insufficient evidence |
+| **Delete account** | Data workflow permits, retention and controls completed | Data, ownership, legal hold, or shared systems unassessed |
+| **Fix direct permission exceptions** | Exception has clear provenance and expiry, policy allows auto-expire | Missing provenance or disputed approvals |
+| **Orphan accounts** | Confirmed source/owner and policy defines handling | Owner unfound or potentially a workload/guest |
 
-**Dừng auto-fix không có nghĩa bỏ qua sai lệch.** Những trường hợp không chắc chắn cần có ticket, owner, deadline và kiểm soát bù nếu rủi ro cao.
+**Stopping auto-fix does not mean ignoring the discrepancy.** Uncertain cases need tickets, owners, deadlines, and compensating controls if risk is high.
 
-### 8.1. Ví dụ rule minh họa
+### 8.1. Illustrative Rule Example
 
 ```yaml
 rule_id: disable-leaver-account
@@ -235,37 +235,37 @@ on_uncertain_mapping: MANUAL_REVIEW
 on_failure: RETRY_AND_ESCALATE
 ```
 
-Đây là **cấu hình ý tưởng**, không phải đặc tả của một sản phẩm IAM. Trường `other_active_relationships` nhắc rằng kết thúc một hợp đồng không luôn có nghĩa **toàn bộ danh tính** phải bị disable.
+This is a **conceptual configuration**, not a specific IAM product specification. The `other_active_relationships` field serves as a reminder that ending one contract does not always mean the **entire identity** must be disabled.
 
-### 8.2. Ngưỡng bảo vệ thay đổi hàng loạt
+### 8.2. Bulk-Change Protection Thresholds
 
-Một lỗi mapping có thể khiến hàng nghìn tài khoản bị đánh dấu sai. Trước khi thực thi batch lớn, nên có:
+One mapping bug can falsely flag thousands of accounts. Before executing large batches, include:
 
-- **Dry-run / preview:** báo số lượng và loại quyền dự kiến thay đổi.
-- **Giới hạn quy mô:** ngưỡng thay đổi trên mỗi tenant, tổ chức hoặc khoảng thời gian.
-- **Canary:** kiểm tra một tập nhỏ và kết quả readback, nếu phù hợp.
-- **Kill switch:** dừng luồng tự sửa khi số drift bất thường, thiếu dữ liệu HR hoặc connector lỗi hàng loạt.
-- **Four-eyes approval:** cần phê duyệt hai bên đối với thao tác diện rộng/rủi ro cao.
-- **Kế hoạch khắc phục:** biết thao tác nào có thể đảo ngược an toàn và thao tác nào không.
+- **Dry-run / preview:** report projected counts and types of permission changes.
+- **Scale limits:** change caps per tenant, organization, or time window.
+- **Canary:** test a small subset and inspect readback results, where suitable.
+- **Kill switch:** halt auto-fix flows upon anomalous drift counts, missing HR data, or widespread connector errors.
+- **Four-eyes approval:** dual sign-off for broad/high-risk operations.
+- **Recovery plan:** know which operations can be safely reversed and which cannot.
 
-Không nên coi việc thay đổi hàng loạt thành công về API là kết quả an toàn về nghiệp vụ.
+Do not equate API-level success of a bulk change with business-level safety.
 
-## 9. Sửa lệch qua IdP, SSO, SCIM và ứng dụng
+## 9. Remediating Drift Across IdP, SSO, SCIM, and Applications
 
-### 9.1. IdP và directory
+### 9.1. IdP and Directories
 
-IdP/directory thường là nơi quản lý **tài khoản, trạng thái xác thực, nhóm và thuộc tính**. Auto-fix có thể sửa:
+IdPs/directories typically manage **accounts, authentication status, groups, and attributes**. Auto-fix can remediate:
 
-- Tài khoản Leaver vẫn `ACTIVE`.
-- Người chuyển phòng ban vẫn thuộc nhóm role cũ.
-- Thuộc tính tổ chức ở directory khác với nguồn HR có thẩm quyền.
-- Thành viên nhóm tĩnh không còn căn cứ hợp lệ.
+- Leaver accounts remaining `ACTIVE`.
+- Transferred employees remaining in old role groups.
+- Directory org attributes differing from authoritative HR sources.
+- Unjustified static group memberships.
 
-Cần hiểu nhóm **tĩnh**, **động** và **lồng nhau**. Với nhóm động, việc gỡ user trực tiếp có thể không có tác dụng hoặc bị rule tự thêm lại. Phải sửa nguồn thuộc tính hoặc policy đúng chủ sở hữu rồi kiểm tra kết quả.
+Understand **static**, **dynamic**, and **nested** groups. With dynamic groups, removing a user directly may fail or be re-added automatically by a rule. Fix the source attribute or properly owned policy, then verify the result.
 
-### 9.2. SCIM provisioning
+### 9.2. SCIM Provisioning
 
-**SCIM (System for Cross-domain Identity Management)** thường hỗ trợ quản lý user và group ở ứng dụng. Với một tài khoản Leaver được xác minh, hành động minh họa để đặt `active=false`:
+**SCIM (System for Cross-domain Identity Management)** typically supports managing users and groups in applications. For a verified Leaver account, an illustrative action setting `active=false`:
 
 ```http
 PATCH /scim/v2/Users/target-user-1042 HTTP/1.1
@@ -281,24 +281,24 @@ Content-Type: application/scim+json
 }
 ```
 
-Ví dụ chỉ mang tính minh họa; phải xác nhận đúng **target user ID, tenant và khả năng provider**. Một API có thể trả `2xx` trước khi trạng thái được đồng bộ hoàn toàn.
+Example only; verify the right **target user ID, tenant, and provider capabilities**. An API may return `2xx` before state fully propagates.
 
-**SCIM không đảm bảo thu hồi mọi phiên hoặc token**. Ngoài ra, ứng dụng có thể có role gán nội bộ không quản lý qua SCIM. Reconciliation cần kiểm tra entitlement và đường truy cập theo khả năng thực tế của ứng dụng.
+**SCIM does not guarantee revoking all sessions or tokens.** Moreover, applications may have internally assigned roles unmanaged via SCIM. Reconciliation must verify entitlements and access paths per the app's actual capabilities.
 
-### 9.3. SSO và federation
+### 9.3. SSO and Federation
 
-Trong SAML/OIDC, ứng dụng có thể nhận claim nhóm hoặc role từ IdP khi đăng nhập. Sau khi cập nhật nhóm, **assertion/token cũ hoặc session cache** có thể tiếp tục phản ánh quyền trước đó. Cần kết hợp:
+In SAML/OIDC, applications may receive group or role claims from the IdP at sign-in. After updating groups, **old assertions/tokens or session caches** may keep reflecting prior permissions. Combine:
 
-- Ngăn xác thực mới tại IdP khi Leaver.
-- Logout/revocation, introspection hoặc policy kiểm tra tại truy cập nếu được hỗ trợ.
-- Đồng bộ và đối soát role nội bộ ứng dụng.
-- Đánh giá độ trễ token và session theo rủi ro.
+- Blocking new authentication at the IdP on Leaver.
+- Logout/revocation, introspection, or access-time policy checks where supported.
+- Syncing and reconciling internal application roles.
+- Evaluating token and session lag by risk.
 
-**Tự sửa “nhóm đúng tại IdP” không đồng nghĩa sửa xong “quyền có hiệu lực tại app”.**
+**Auto-fixing "groups right at the IdP" does not mean "effective access fixed at the app."**
 
-## 10. Mã giả bộ điều phối tự sửa
+## 10. Auto-Remediation Orchestrator Pseudocode
 
-Một mô hình **desired-state controller** có thể xử lý theo logic dưới đây.
+A **desired-state controller** model can follow this logic:
 
 ```text
 function reconcile_identity(identity_id, target_id):
@@ -348,138 +348,138 @@ function reconcile_identity(identity_id, target_id):
     record_verified_or_open_exception(latest_desired, latest_observed)
 ```
 
-Đây là **pseudocode**; triển khai thật cần giải quyết concurrency giữa nhiều worker, retry của connector, rate limit, chính sách phê duyệt, eventual consistency và thao tác đặc thù của từng target.
+This is **pseudocode**; production code must address multi-worker concurrency, connector retries, rate limits, approval policies, eventual consistency, and target-specific behaviors.
 
-### 10.1. Vì sao kiểm tra phiên bản nguồn hai lần?
+### 10.1. Why Check the Source Version Twice?
 
-Giả sử IAM đọc rằng nhân viên đang thuộc phòng Sales, rồi HRIS cập nhật người đó sang Finance ngay trước khi auto-fix cấp quyền Sales. Nếu không kiểm tra **source version** trước khi thi hành, bộ điều phối có thể **cấp lại quyền cũ**.
+Suppose IAM reads that an employee is in Sales, then HRIS moves them to Finance right before auto-fix grants Sales access. Without checking **source version** before executing, the orchestrator could **re-grant old access**.
 
-Nguy hiểm hơn, một tác vụ Joiner cũ có thể chạy sau khi Leaver đã có hiệu lực. Hành động cấp quyền đã cũ cần được đánh dấu `SUPERSEDED`; workflow phải ưu tiên trạng thái mới và kiểm tra tài khoản đã tạo trước đó.
+Worse, an old Joiner task might run after a Leaver took effect. Stale grant actions must be marked `SUPERSEDED`; the workflow must prioritize the newest state and inspect previously created accounts.
 
-### 10.2. Tính idempotent và xử lý timeout
+### 10.2. Idempotency and Timeout Handling
 
-Thao tác `ENSURE_ACCOUNT_DISABLED` phù hợp với tư duy idempotent: dù thực hiện lại, trạng thái mong muốn vẫn là disabled. Nhưng request có thể timeout **sau khi đích đã áp dụng**. Cần đọc lại đích trước khi retry, không mặc nhiên gửi thêm những thao tác có tác dụng phụ khác.
+`ENSURE_ACCOUNT_DISABLED` suits idempotent thinking: even if retried, the desired state remains disabled. Yet a request may time out **after the target already applied it**. Read back the target before retrying rather than blindly issuing actions with side effects.
 
-Với `POST /Users`, retry mà không kiểm tra có thể tạo tài khoản trùng. Cần dùng ID đích ổn định, cơ chế idempotency khi provider hỗ trợ và xác minh không gộp nhầm hai người dùng chỉ vì email giống nhau.
+With `POST /Users`, retrying without checking can spawn duplicate accounts. Use stable target IDs, provider-supported idempotency mechanisms, and verify you do not mistakenly merge two users solely on matching emails.
 
-## 11. Eventual consistency, ổn định hóa và tránh dao động
+## 11. Eventual Consistency, Stabilization, and Avoiding Oscillation
 
-Không ít hệ thống IAM và SaaS có **độ trễ lan truyền dữ liệu**. Một API đọc ngay sau khi ghi có thể tạm trả trạng thái cũ; bộ điều phối không nên lập tức gửi thao tác ngược chỉ vì một snapshot chưa ổn định.
+Many IAM and SaaS systems have **data propagation lag**. A read immediately after a write may temporarily return old state; the orchestrator must not immediately fire a reverse operation due to an unsettled snapshot.
 
-### 11.1. Các nguồn dao động
+### 11.1. Sources of Oscillation
 
-- HRIS cập nhật trạng thái nhưng directory chưa đồng bộ.
-- SCIM provider xử lý bất đồng bộ.
-- Ứng dụng cache role hoặc claim trong phiên đăng nhập.
-- Hai connector cùng quản lý một thuộc tính/nhóm.
-- Rule nhóm động tính lại rồi ghi đè membership thủ công.
-- Phê duyệt ngoại lệ đến chậm so với lịch chạy reconciliation.
-- Workflow cũ retry sau khi policy đã đổi.
+- HRIS updates status while directory has not synced yet.
+- SCIM provider processes asynchronously.
+- App caches roles or claims in login sessions.
+- Two connectors manage the same attribute/group.
+- Dynamic group rules recompute and overwrite manual memberships.
+- Exception approvals arrive later than the reconciliation schedule.
+- Stale workflows retry after policy changes.
 
-### 11.2. Các biện pháp giảm sai sửa
+### 11.2. Safeguards Against Wrong Fixes
 
-1. **Consistency window:** chờ khoảng phù hợp với SLA lan truyền đã biết trước khi kết luận drift tồn tại lâu.
-2. **Versioning:** dùng source version, policy version và revision/ETag của target nếu hỗ trợ.
-3. **Single writer hoặc ownership rõ:** chỉ một hệ thống có trách nhiệm ghi mỗi nhóm thuộc tính hoặc entitlement.
-4. **Stability check:** cần nhiều lần đọc nhất quán với drift ít nghiêm trọng trước khi tự sửa, khi policy cho phép.
-5. **Tái tính desired state sau thao tác:** tránh kế hoạch cũ sửa đè quyết định mới.
-6. **Rate limiting và cooldown:** không gửi thay đổi qua lại liên tục làm tăng lỗi hoặc giới hạn API.
-7. **Cảnh báo oscillation:** theo dõi user/group bị add–remove nhiều lần và dừng workflow để điều tra.
+1. **Consistency windows:** wait a span matching known propagation SLA before concluding long-lived drift.
+2. **Versioning:** use source versions, policy versions, and target revisions/ETags where supported.
+3. **Single writer or clear ownership:** only one system is responsible for writing each attribute or entitlement group.
+4. **Stability checks:** require multiple consistent reads for low-severity drift before auto-fixing, when policy permits.
+5. **Recompute desired state post-action:** prevent old plans from overwriting newer decisions.
+6. **Rate limiting and cooldowns:** avoid rapid back-and-forth edits that spike errors or API limits.
+7. **Oscillation alerts:** detect users/groups repeatedly added and removed, and halt workflows to investigate.
 
-**Không trì hoãn thu hồi khẩn cấp chỉ để chờ consistency window của quyền ít nhạy cảm.** Với Leaver hoặc quyền đặc quyền, chính sách có thể yêu cầu hành động ngăn truy cập ngay, đồng thời tiếp tục đối soát bất đồng bộ.
+**Never delay urgent revocation just to wait out a low-sensitivity consistency window.** For Leavers or privileged rights, policy may demand immediate blocking while continuing async reconciliation.
 
-## 12. Retry, partial success và trạng thái chưa xác minh
+## 12. Retries, Partial Success, and Unverified States
 
-Một đợt reconciliation có thể sửa đúng trên IdP nhưng lỗi ở SaaS khác. Cần theo dõi **từng tài khoản, entitlement và hệ thống đích**.
+A reconciliation run might fix the IdP cleanly while failing on another SaaS app. Track **per account, entitlement, and target system**.
 
-| Trạng thái tác vụ minh họa | Ý nghĩa |
+| Illustrative task state | Meaning |
 |---|---|
-| `DRIFT_DETECTED` | Đã thấy khác biệt cần đánh giá |
-| `AUTO_FIX_ELIGIBLE` | Đã vượt các guardrail cho hành động tự động |
-| `APPROVAL_REQUIRED` | Cần quyết định của người có thẩm quyền |
-| `REMEDIATION_SENT` | Đã gửi thao tác; chưa xác nhận trạng thái thực tế |
-| `VERIFYING` | Đang đọc lại theo cơ chế của target |
-| `VERIFIED` | Observed khớp desired hiện hành trong phạm vi được kiểm tra |
-| `RETRY_PENDING` | Lỗi có thể phục hồi; chờ thử lại |
-| `MANUAL_REVIEW` | Không đủ dữ kiện hoặc lỗi cần xử lý thủ công |
-| `SUPERSEDED` | Kế hoạch cũ không còn phù hợp với trạng thái nguồn mới |
-| `FAILED_ESCALATED` | Quá hạn/ngân sách retry, có owner và cảnh báo |
+| `DRIFT_DETECTED` | Discrepancy spotted needing evaluation |
+| `AUTO_FIX_ELIGIBLE` | Passed guardrails for automated action |
+| `APPROVAL_REQUIRED` | Needs decision from authorized approver |
+| `REMEDIATION_SENT` | Command dispatched; actual state unconfirmed |
+| `VERIFYING` | Reading back per target mechanism |
+| `VERIFIED` | Observed matches current desired within checked scope |
+| `RETRY_PENDING` | Recoverable error; awaiting retry |
+| `MANUAL_REVIEW` | Insufficient data or error needing manual handling |
+| `SUPERSEDED` | Old plan no longer fits newer source state |
+| `FAILED_ESCALATED` | Overdue/retry budget exhausted; has owner and alert |
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRIFT_DETECTED
-    DRIFT_DETECTED --> AUTO_FIX_ELIGIBLE: Guardrails đạt
-    DRIFT_DETECTED --> APPROVAL_REQUIRED: Cần approval
-    DRIFT_DETECTED --> MANUAL_REVIEW: Mapping hoặc nguồn chưa rõ
-    AUTO_FIX_ELIGIBLE --> REMEDIATION_SENT: Thực thi
-    REMEDIATION_SENT --> VERIFYING: Đọc lại đích
-    REMEDIATION_SENT --> RETRY_PENDING: Lỗi tạm thời
-    VERIFYING --> VERIFIED: Desired hiện hành = observed
-    VERIFYING --> RETRY_PENDING: Chưa đạt mục tiêu
-    VERIFYING --> MANUAL_REVIEW: Không đủ khả năng xác minh
-    RETRY_PENDING --> AUTO_FIX_ELIGIBLE: Đến lịch và guardrails vẫn đạt
-    RETRY_PENDING --> FAILED_ESCALATED: Hết retry budget
-    AUTO_FIX_ELIGIBLE --> SUPERSEDED: Nguồn / policy đã đổi
-    APPROVAL_REQUIRED --> AUTO_FIX_ELIGIBLE: Được duyệt và kiểm tra lại
+    DRIFT_DETECTED --> AUTO_FIX_ELIGIBLE: Guardrails passed
+    DRIFT_DETECTED --> APPROVAL_REQUIRED: Approval needed
+    DRIFT_DETECTED --> MANUAL_REVIEW: Unclear mapping or source
+    AUTO_FIX_ELIGIBLE --> REMEDIATION_SENT: Execute
+    REMEDIATION_SENT --> VERIFYING: Read back target
+    REMEDIATION_SENT --> RETRY_PENDING: Transient error
+    VERIFYING --> VERIFIED: Current desired = observed
+    VERIFYING --> RETRY_PENDING: Target not yet met
+    VERIFYING --> MANUAL_REVIEW: Cannot verify
+    RETRY_PENDING --> AUTO_FIX_ELIGIBLE: Scheduled and guardrails still pass
+    RETRY_PENDING --> FAILED_ESCALATED: Retry budget exhausted
+    AUTO_FIX_ELIGIBLE --> SUPERSEDED: Source / policy changed
+    APPROVAL_REQUIRED --> AUTO_FIX_ELIGIBLE: Approved and re-checked
     VERIFIED --> [*]
     SUPERSEDED --> [*]
 ```
 
-**Không chuyển `REMEDIATION_SENT` thành `VERIFIED`** chỉ vì connector trả HTTP `200`. Cần đọc hoặc kiểm tra trạng thái phù hợp; nếu quyền không thể quan sát đầy đủ, ghi phạm vi chưa xác minh và giao owner xử lý.
+**Never transition `REMEDIATION_SENT` to `VERIFIED`** solely because a connector returned HTTP `200`. Read or verify state appropriately; if permissions lack full observability, record the unverified scope and assign an owner.
 
-### 12.1. Retry có kiểm soát
+### 12.1. Controlled Retries
 
-- Thử lại lỗi tạm thời như `429`, `503` với **backoff, jitter và Retry-After** nếu áp dụng.
-- Với timeout không rõ kết quả, **readback trước retry** để tránh tạo account hoặc grant trùng.
-- Với `403` do thiếu quyền, thường cần sửa cấu hình/ủy quyền, không lặp lại vô hạn.
-- Khi hết retry budget, chuyển **DLQ/exception queue** có owner, deadline và audit.
-- Mỗi lần retry phải kiểm tra action còn hợp lệ theo **desired state mới nhất**.
+- Retry transient errors like `429`, `503` with **backoff, jitter, and `Retry-After`** where applicable.
+- For timeouts with unknown outcomes, **read back before retrying** to avoid duplicate accounts or grants.
+- For `403` due to missing permissions, fix configuration/authorization rather than looping forever.
+- When retry budgets exhaust, route to a **DLQ/exception queue** with owner, deadline, and audit.
+- Every retry must confirm the action remains valid under the **latest desired state**.
 
-## 13. Ưu tiên Leaver và những quyền tồn dư nguy hiểm
+## 13. Prioritizing Leavers and Dangerous Residual Access
 
-Trong các tình huống IAM, sai lệch sau Leaver thường có **rủi ro cao** vì chủ thể không còn căn cứ truy cập.
+In IAM scenarios, post-Leaver discrepancies usually carry **high risk** because the subject lacks any basis for access.
 
-Ví dụ:
+Examples:
 
-| Hệ thống | Desired sau Leaver | Observed | Hành động |
+| System | Desired post-Leaver | Observed | Action |
 |---|---|---|---|
-| IdP | Disabled | Disabled | Xác minh đúng, không cần thay đổi |
-| Ứng dụng báo cáo | Disabled, không còn role nhạy cảm | Account active, role `exporter` vẫn có | Ưu tiên disable + thu hồi role |
-| VPN | Không còn session | Một phiên còn hoạt động | Thu hồi hoặc ngăn truy cập theo cơ chế hỗ trợ |
-| SaaS cộng tác | Không còn group dự án | Group membership vẫn tồn tại | Gỡ membership và đọc lại |
-| Kho mã nguồn | Không còn PAT/SSH key cá nhân | Chưa kiểm tra được | Ghi rủi ro, cảnh báo chủ sở hữu và xác minh |
-| PAM | Không còn quyền quản trị | Role admin tồn tại | Thu hồi khẩn cấp và điều tra nguyên nhân |
+| IdP | Disabled | Disabled | Verified accurate, no change needed |
+| Reporting app | Disabled, no sensitive roles | Active account, `exporter` role present | Prioritize disable + revoke role |
+| VPN | No sessions remaining | One active session | Revoke or block access per supported mechanism |
+| Collaboration SaaS | No project groups | Group membership remains | Remove membership and read back |
+| Source code repo | No personal PATs/SSH keys | Cannot inspect yet | Record risk, alert owner, and verify |
+| PAM | No admin rights | Admin role exists | Urgent revocation and root-cause investigation |
 
-**Thu hồi được tài khoản IdP chưa đủ.** SSO, access token, refresh token, session app, quyền local, nhóm trực tiếp và credential độc lập có thể tạo đường truy cập còn hoạt động.
+**Revoking the IdP account alone is insufficient.** SSO, access tokens, refresh tokens, app sessions, local permissions, direct groups, and independent credentials can leave active access paths open.
 
-### 13.1. Khi auto-fix không thể thực hiện
+### 13.1. When Auto-Fix Cannot Execute
 
-Nếu SaaS mất kết nối hoặc không hỗ trợ API thu hồi:
+If a SaaS app is unreachable or lacks a revocation API:
 
-- Cảnh báo Security hoặc chủ sở hữu ứng dụng theo SLA.
-- Áp dụng kiểm soát bù ở tầng có thể kiểm soát khi có thẩm quyền, chẳng hạn chặn tại IdP/gateway.
-- Ghi quyền nào còn tồn dư và thời gian chưa thu hồi được.
-- Duy trì retry và workflow thủ công cho đến khi trạng thái được xác minh.
-- Không kết luận **offboarding hoàn tất** cho đích đang lỗi.
+- Alert Security or the application owner per SLA.
+- Apply compensating controls at controllable layers under proper authority, e.g., blocking at IdP/gateway.
+- Record which permissions remain and duration unrevoked.
+- Keep retries and manual workflows active until state is verified.
+- Never mark **offboarding complete** for failing targets.
 
-Không tự ý chặn toàn bộ mạng hoặc xóa tài nguyên dùng chung để xử lý một tài khoản; biện pháp bù cũng phải được đánh giá tác động.
+Never block an entire network or delete shared resources to handle a single account; compensating measures must also undergo impact assessment.
 
-## 14. Mover, RBAC/ABAC và giới hạn tự sửa quyền
+## 14. Mover, RBAC/ABAC, and Limits of Automated Permission Fixes
 
-### 14.1. Mover cần cả cấp lẫn thu hồi
+### 14.1. Mover Requires Both Granting and Revoking
 
-Một nhân viên chuyển từ bộ phận Sales sang Finance:
+An employee moves from Sales to Finance:
 
-- **Desired:** giữ quyền nền; mất quyền Sales; có thể nhận quyền Finance đã được duyệt.
-- **Observed:** vẫn là member của nhóm Sales, chưa có nhóm Finance.
-- **Auto-fix:** gỡ quyền Sales không còn căn cứ; cấp Finance nếu policy và phê duyệt cho phép.
-- **Guardrail:** không cho auto-fix tự cấp quyền phê duyệt thanh toán đặc biệt chỉ dựa vào `department=FIN`.
+- **Desired:** retain baseline rights; lose Sales rights; potentially receive approved Finance rights.
+- **Observed:** still in Sales group, lacking Finance group.
+- **Auto-fix:** remove unjustified Sales access; grant Finance if policy and approvals permit.
+- **Guardrail:** prevent auto-fix from auto-granting special payment-approval rights based solely on `department=FIN`.
 
-### 14.2. RBAC và ABAC
+### 14.2. RBAC and ABAC
 
-Với **RBAC**, reconciliation có thể so sánh role và group với rule mapping hiện hành. Với **ABAC**, quyền còn phụ thuộc thuộc tính và ngữ cảnh, ví dụ dự án, phân loại tài liệu, trạng thái hợp đồng và thời gian.
+With **RBAC**, reconciliation compares roles and groups against current mapping rules. With **ABAC**, access also depends on attributes and context like project, document classification, contract status, and time.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ```text
 allow(user, "read", document) when
@@ -489,45 +489,45 @@ allow(user, "read", document) when
     and "project_reader" in user.approved_roles
 ```
 
-Nếu IdP đã cập nhật `project_id` nhưng ứng dụng vẫn dùng claim cũ từ token, chỉ sửa membership tại directory chưa giải quyết hết quyền. Cần kiểm tra **policy thực thi và thông tin quyền trong phiên/token** theo cơ chế hỗ trợ.
+If the IdP updated `project_id` while the app still honors an old token claim, updating directory membership alone does not fix access. Check **policy enforcement and session/token permission data** per supported mechanisms.
 
 ### 14.3. Separation of Duties (SoD)
 
-Người có thể **tạo yêu cầu thanh toán** không nhất thiết được **tự phê duyệt yêu cầu đó**. Nếu reconciliation phát hiện role cấp quyền mới tạo tổ hợp xung đột, phải chặn auto-grant và chuyển xử lý theo policy SoD.
+Someone allowed to **create payment requests** should not necessarily be allowed to **approve those requests**. If reconciliation spots a newly granted role forming a conflicting combination, block auto-granting and route per SoD policy.
 
-Không nên “sửa lệch” bằng cách cấp thêm role để giải quyết lỗi nghiệp vụ nếu role đó vi phạm nguyên tắc phân tách nhiệm vụ.
+Never "fix drift" by granting another role to work around a business error if that role violates separation of duties.
 
-## 15. Orphan account, nhiều quan hệ và danh tính máy
+## 15. Orphan Accounts, Multiple Relationships, and Machine Identities
 
-### 15.1. Tài khoản không tìm được chủ sở hữu
+### 15.1. Accounts Without an Identified Owner
 
-Một tài khoản không có bản ghi HRIS có thể là:
+An account lacking an HRIS record may be:
 
-- Nhà thầu được quản lý bởi VMS/sponsor.
-- Guest hoặc tài khoản khách hàng thuộc nền tảng khác.
-- Service account, bot hoặc workload identity.
-- Tài khoản break-glass được kiểm soát độc lập.
-- Tài khoản nhân viên mồ côi thật sự hoặc kết quả mapping lỗi.
+- A contractor managed by VMS/sponsor.
+- A guest or customer account from another platform.
+- A service account, bot, or workload identity.
+- An independently controlled break-glass account.
+- A genuinely orphaned employee account or mapping bug.
 
-Do đó, **orphan detection và orphan remediation** cần có các bước khác nhau. Có thể tự tạo cảnh báo, hạn xác minh, hạn chế theo chính sách, nhưng **không tự gộp/xóa** nếu chưa xác định nguồn sở hữu và tác động.
+Hence, **orphan detection and orphan remediation** need separate steps. Alerts, verification deadlines, and policy restrictions can be automated, yet **never auto-merge/delete** before identifying ownership and impact.
 
-### 15.2. Một người có nhiều hợp đồng/assignment
+### 15.2. One Person with Multiple Contracts/Assignments
 
-Nếu một assignment kết thúc nhưng assignment khác còn hợp lệ, desired state phải phản ánh **hợp của những quyền được phép theo các quan hệ còn hiệu lực**, sau khi áp dụng deny và SoD. Không disable toàn bộ danh tính chỉ vì một sự kiện chấm dứt hợp đồng con.
+If one assignment ends while another stays valid, desired state must reflect the **union of permissions authorized by remaining active relationships**, after applying denies and SoD. Do not disable the entire identity over a single sub-contract termination.
 
-### 15.3. Service account và workload identity
+### 15.3. Service Accounts and Workload Identities
 
-Với tài khoản dịch vụ, nguồn có thẩm quyền thường là **service catalog, CMDB hoặc nền tảng workload**, không phải trạng thái HR của một con người. Auto-fix cần kiểm tra owner, mục đích, môi trường, credential và khả năng gián đoạn sản xuất.
+For service accounts, the authoritative source is usually the **service catalog, CMDB, or workload platform**, not a person's HR state. Auto-fix must consider owner, purpose, environment, credentials, and production disruption risk.
 
-Nếu chủ sở hữu service account nghỉ việc, một hành động an toàn có thể là **mở nhiệm vụ bàn giao owner và rà soát quyền**, không tự xóa tài khoản chạy ứng dụng quan trọng. Nếu workload đã bị hủy và được xác nhận, có thể thu hồi quyền/credential theo quy trình kỹ thuật.
+If a service account's owner departs, a safe action may be **opening an owner-handover and access-review task**, not auto-deleting an account running critical apps. Only when a workload is confirmed decommissioned can rights/credentials be revoked via technical workflows.
 
-## 16. Ví dụ xuyên suốt: phát hiện và tự sửa lệch
+## 16. End-to-End Walkthrough: Detecting and Auto-Remediating Drift
 
-Giả sử **An** có mã nhân viên `W-4312`, làm việc tại Sales, rồi chuyển sang Finance từ ngày 01/12. IAM quản lý danh tính `identity-4312` và liên kết tài khoản tại ứng dụng báo cáo `reports-saas`.
+Suppose **An** has employee ID `W-4312`, worked in Sales, and transfers to Finance on 01/12. IAM manages `identity-4312` and the linked account in reporting app `reports-saas`.
 
-### 16.1. Bước A — Xác định desired state
+### 16.1. Step A — Determine Desired State
 
-HRIS xác nhận assignment Finance có hiệu lực. IGA đã phê duyệt role đọc báo cáo tài chính. IAM tính quyền:
+HRIS confirms the Finance assignment is effective. IGA approved the financial report reader role. IAM computes:
 
 ```text
 desired.roles = {employee_reader, finance_report_reader}
@@ -535,32 +535,32 @@ desired.disabled = false
 desired.expires = according_to_active_employment
 ```
 
-### 16.2. Bước B — Đọc observed state
+### 16.2. Step B — Read Observed State
 
-Ứng dụng SaaS trả:
+The SaaS app returns:
 
 ```text
 observed.roles = {employee_reader, sales_report_reader, sales_exporter}
 observed.disabled = false
 ```
 
-Sai lệch:
+Discrepancies:
 
 - **Missing:** `finance_report_reader`.
-- **Excess:** `sales_report_reader` và `sales_exporter`.
+- **Excess:** `sales_report_reader` and `sales_exporter`.
 
-IAM kiểm tra rằng hai quyền Sales không có ngoại lệ còn hiệu lực và role Finance đã có phê duyệt. Những điều kiện này phải dựa trên nguồn có thẩm quyền, không đoán từ tên role.
+IAM verifies the two Sales rights have no unexpired exceptions and the Finance role has approval. These checks must rest on authoritative sources, not guessing from role names.
 
-### 16.3. Bước C — Kế hoạch sửa tối thiểu
+### 16.3. Step C — Minimal Remediation Plan
 
-Kế hoạch gồm:
+The plan includes:
 
-1. Gỡ `sales_exporter` và `sales_report_reader` theo mapping và quyền quản trị của SaaS.
-2. Thêm `finance_report_reader` nếu role đã được duyệt và không vi phạm SoD.
-3. Làm mới quyền/phiên liên quan theo cơ chế SaaS hỗ trợ nếu việc giữ token cũ gây rủi ro.
-4. Đọc lại trạng thái sau khoảng đồng bộ phù hợp.
+1. Remove `sales_exporter` and `sales_report_reader` per SaaS mapping and admin permissions.
+2. Add `finance_report_reader` if approved and SoD-compliant.
+3. Refresh related permissions/sessions as supported by SaaS if old tokens pose risk.
+4. Read back state after an appropriate sync window.
 
-Kết quả một lần chạy **minh họa**:
+**Illustrative** run output:
 
 ```json
 {
@@ -579,105 +579,105 @@ Kết quả một lần chạy **minh họa**:
 }
 ```
 
-Ví dụ giả định các thao tác đã được kiểm chứng. Trong thực tế, nếu app vẫn trả role cũ hoặc không hỗ trợ readback, phải ghi `PENDING` hoặc `UNVERIFIED` chứ không tự chọn `VERIFIED`.
+The example assumes operations were verified. In reality, if the app still returns old roles or lacks readback support, record `PENDING` or `UNVERIFIED` rather than picking `VERIFIED`.
 
-### 16.4. Bước D — Sau đó An nghỉ việc
+### 16.4. Step D — Later, An Leaves the Company
 
-Một tháng sau, HRIS phát Leaver có hiệu lực. Tác vụ auto-fix cấp Finance trước đó **không được tự chạy lại** nếu connector retry từ hàng đợi lỗi. Bộ điều phối phải tải phiên bản nguồn mới, thấy trạng thái Leaver, hủy grant lỗi thời, disable tài khoản và thu hồi role/token liên quan.
+One month later, HRIS emits an effective Leaver. The earlier Finance-granting auto-fix task **must not re-run** if a connector retries from a dead-letter/error queue. The orchestrator must load the latest source version, see Leaver status, cancel the stale grant, disable the account, and revoke related roles/tokens.
 
-Ví dụ này cho thấy **automatic remediation phải luôn hướng tới trạng thái hiện hành**, chứ không làm “cho xong” mọi lệnh đã từng được yêu cầu.
+This example illustrates why **automatic remediation must always converge toward current state**, rather than blindly finishing every previously queued command.
 
-## 17. Kiểm toán, quan sát vận hành và KPI
+## 17. Auditing, Observability, and KPIs
 
-Việc sửa lệch tự động trực tiếp tác động đến quyền truy cập, nên **mỗi quyết định và tác vụ** phải truy xuất được.
+Because automated drift remediation directly alters access rights, **every decision and action** must be traceable.
 
-| Trường kiểm toán | Vai trò |
+| Audit field | Role |
 |---|---|
-| `reconciliation_run_id`, `drift_id` | Phân biệt từng lần đối soát và sai lệch |
-| `identity_id`, `source_system`, `source_version` | Xác định danh tính và bản ghi có thẩm quyền |
-| `target_system`, `tenant_id`, `target_account_id` | Bảo đảm thao tác đúng đích |
-| `desired_state` / `desired_hash` | Ghi căn cứ trạng thái mong muốn |
-| `observed_state` / `observed_at` | Biết hệ thống thực tế báo gì và lúc nào |
-| `policy_version`, `exception_reference` | Giải thích quyết định và ngoại lệ |
-| `remediation_action`, `operation_id` | Theo dõi thao tác đã gửi |
-| `guardrail_result` | Lý do được tự sửa hay phải chuyển duyệt |
-| `execution_status`, `verified_at` | Phân biệt đã gửi, đã áp dụng và đã xác minh |
-| `escalation_owner`, `deadline` | Trách nhiệm xử lý drift chưa hoàn tất |
+| `reconciliation_run_id`, `drift_id` | Distinguishes each run and discrepancy |
+| `identity_id`, `source_system`, `source_version` | Identifies the subject and authoritative record |
+| `target_system`, `tenant_id`, `target_account_id` | Ensures operations hit the exact right target |
+| `desired_state` / `desired_hash` | Records desired-state basis |
+| `observed_state` / `observed_at` | Shows what the actual system reported and when |
+| `policy_version`, `exception_reference` | Explains the decision and exceptions |
+| `remediation_action`, `operation_id` | Tracks dispatched operations |
+| `guardrail_result` | Why it was auto-fixed vs. routed for approval |
+| `execution_status`, `verified_at` | Separates sent, applied, and verified |
+| `escalation_owner`, `deadline` | Accountability for incomplete drift |
 
-Không ghi access token, secret, hồ sơ HR nhạy cảm hoặc toàn bộ payload chưa được redaction vào audit log nếu không cần. Cần giới hạn quyền xem log và thời hạn lưu giữ phù hợp.
+Do not log access tokens, secrets, sensitive HR files, or unredacted full payloads unnecessarily. Restrict log access and set suitable retention limits.
 
-### 17.1. Các chỉ số hữu ích
+### 17.1. Useful Metrics
 
-- **Drift detection rate:** số/tỷ lệ sai lệch theo ứng dụng, loại quyền và nguồn.
-- **Auto-remediation eligibility rate:** phần trăm drift đủ điều kiện tự sửa.
-- **Verified auto-fix rate:** phần trăm hành động được kiểm chứng thành công, không chỉ API trả `2xx`.
-- **Mean time to remediate (MTTR):** thời gian từ phát hiện đến xác minh, phân loại theo rủi ro.
-- **Leaver residual access age:** thời gian quyền còn tồn dư sau khi quan hệ kết thúc.
-- **Reopened drift rate:** sai lệch xuất hiện trở lại sau khi được sửa.
-- **False positive remediation rate:** số hành động tự sửa sai do dữ liệu nguồn/policy không chính xác.
-- **Manual escalation backlog:** số lượng và tuổi ngoại lệ chưa giải quyết.
-- **System coverage:** tỷ lệ đích có thể đọc entitlement và xác minh trạng thái.
-- **Oscillation count:** số đối tượng bị đổi qua lại nhiều lần giữa các trạng thái.
+- **Drift detection rate:** count/rate of discrepancies by app, permission type, and source.
+- **Auto-remediation eligibility rate:** percentage of drift eligible for auto-fixing.
+- **Verified auto-fix rate:** percentage of actions verified successful, not merely API `2xx`.
+- **Mean time to remediate (MTTR):** time from detection to verification, segmented by risk.
+- **Leaver residual access age:** time access lingers past relationship termination.
+- **Reopened drift rate:** discrepancies reappearing after being fixed.
+- **False positive remediation rate:** erroneous auto-fix actions caused by bad source data/policies.
+- **Manual escalation backlog:** count and age of unresolved exceptions.
+- **System coverage:** percentage of targets able to read entitlements and verify state.
+- **Oscillation count:** objects flipping back and forth between states multiple times.
 
-KPI nên tránh khuyến khích “tự sửa càng nhiều càng tốt”; **tỷ lệ tự sửa cao nhưng sửa nhầm quyền** có thể nguy hiểm hơn một quy trình chậm nhưng có kiểm soát.
+KPIs must avoid incentivizing "auto-fixing as much as possible"; a **high auto-fix rate that modifies wrong permissions** can be more dangerous than a slower, controlled process.
 
-## 18. Các tình huống kiểm thử nên có
+## 18. Essential Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Joiner active thiếu nhóm nền hợp lệ | Tự cấp nếu policy cho phép và đủ approval |
-| Leaver có hiệu lực nhưng account SaaS còn active | Ưu tiên disable, xác minh và kiểm tra phiên/token |
-| Một assignment kết thúc nhưng assignment khác active | Không disable sai danh tính; chỉ gỡ quyền hết căn cứ |
-| Account ID và tenant không khớp | Chặn tự sửa, điều tra mapping |
-| Email trùng giữa hai người | Không tự gộp hoặc xóa tài khoản |
-| Nhóm được gán thủ công có phê duyệt còn hạn | Không coi là quyền thừa và tự gỡ |
-| Rule nhóm động tự thêm user trở lại | Phát hiện vòng lặp, sửa nguồn/rule theo owner |
-| Nhóm lồng nhau còn đường cấp quyền khác | Đối soát quyền hiệu lực, không kết luận từ một membership |
-| SCIM trả `2xx` nhưng role ứng dụng chưa đổi | Chưa VERIFIED; chờ/điều tra trạng thái đích |
-| App chỉ trả snapshot trễ vài phút | Tôn trọng consistency window phù hợp |
-| Sự kiện Joiner cũ retry sau Leaver | Không cấp quyền cũ; chuyển reconcile theo trạng thái mới |
-| Policy thay đổi giữa lúc lập kế hoạch và thực thi | Tính lại desired state, chặn action cũ |
-| Auto-fix tạo xung đột SoD | Chặn quyền xung đột và chuyển phê duyệt/điều tra |
-| Drift hàng loạt sau lỗi mapping HR | Dừng batch/kill switch, preview và xác minh nguồn |
-| Quyền admin xuất hiện ngoài workflow | Thực thi chính sách khẩn cấp nếu có hoặc chuyển Security review |
-| Token cũ còn hiệu lực sau gỡ nhóm | Áp dụng kiểm soát phiên/token có thể thực hiện, ghi rủi ro tồn dư |
-| Service account thiếu HR record | Kiểm tra service catalog/CMDB, không tự xóa |
-| Không đọc được entitlement ở đích | Ghi `UNVERIFIED` và giao owner xác minh |
-| Connector timeout sau khi đã disable | Readback trước retry; không đánh dấu thất bại sai |
-| Sau auto-fix, permission lại xuất hiện | Tìm nguyên nhân đồng bộ/owner tranh chấp và ngừng dao động |
+| Active Joiner missing valid baseline group | Auto-grant if policy allows and approvals pass |
+| Effective Leaver yet SaaS account still active | Prioritize disable, verify, and check sessions/tokens |
+| One assignment ends while another stays active | Do not wrongly disable identity; remove only unjustified access |
+| Account ID and tenant mismatch | Block auto-fix, investigate mapping |
+| Duplicate email between two people | Do not auto-merge or delete accounts |
+| Manually assigned group with unexpired approval | Do not treat as excess access and auto-remove |
+| Dynamic group rule re-adds user | Detect loop, fix source/rule per owner |
+| Nested group preserves another grant path | Reconcile effective access; do not conclude from one membership |
+| SCIM returns `2xx` yet app role unchanged | Not `VERIFIED` yet; wait/investigate target state |
+| App returns snapshots delayed by minutes | Respect appropriate consistency window |
+| Old Joiner event retries after Leaver | Do not grant old access; reconcile per new state |
+| Policy changes between planning and execution | Recompute desired state, block stale action |
+| Auto-fix creates SoD conflict | Block conflicting right and route to approval/investigation |
+| Mass drift after HR mapping bug | Halt batch/kill switch, preview, and verify source |
+| Admin role appears outside workflow | Execute emergency policy if available or route to Security review |
+| Old token remains valid after group removal | Apply feasible session/token controls, log residual risk |
+| Service account lacks HR record | Check service catalog/CMDB, do not auto-delete |
+| Unable to read entitlements at target | Mark `UNVERIFIED` and assign owner to verify |
+| Connector times out after disabling | Readback before retry; do not falsely mark failed |
+| Permission reappears after auto-fix | Find competing sync/owner root cause and stop oscillation |
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Xem mọi khác biệt là vi phạm | Xóa quyền hợp lệ hoặc thay đổi thuộc tính không thuộc quyền quản lý | Phân loại drift, provenance và ownership |
-| Dùng HRIS làm nguồn cho mọi loại danh tính | Xóa nhầm guest, workload, break-glass | Xác định authoritative source theo loại chủ thể |
-| Tự cấp quyền nhạy cảm khi thiếu role | Vượt phê duyệt, vi phạm SoD | Chặn auto-grant khi policy yêu cầu duyệt |
-| Chỉ xem trạng thái IdP | Bỏ sót quyền local, session/token, quyền SaaS | Đối soát từng đích và quyền hiệu lực |
-| Tin API thành công là đã sửa xong | Sai lệch còn tồn tại do eventual consistency | Readback và VERIFY |
-| Dùng email làm khóa reconciliation | Ghép sai người khi email trùng/đổi | Khóa định danh và target account ID ổn định |
-| Retry action cũ không kiểm tra nguồn | Cấp lại quyền sau Leaver | Source version và desired-state recompute |
-| Hai connector cùng ghi một role | Dao động add/remove không dứt | Ownership rõ, phát hiện oscillation |
-| Tự xóa hàng loạt tài khoản “orphan” | Gián đoạn dịch vụ hoặc mất dữ liệu | Guardrails, review, dry-run, kill switch |
-| Không theo dõi trạng thái từng đích | Che mất lỗi thu hồi ở SaaS | Per-target evidence, retry và escalation |
-| Không kiểm tra trạng thái nhiều assignment | Thu hồi sai quyền còn hợp lệ | Tính desired theo mọi quan hệ đang hiệu lực |
-| Chỉ đo số lượng auto-fix | Không thấy các lỗi sửa sai hoặc quyền còn tồn dư | Đo verified rate, false positives, residual access |
+| Treating every difference as a violation | Deletes valid rights or edits unmanaged attributes | Classify drift, provenance, and ownership |
+| Using HRIS as the source for all identity types | Accidentally deletes guests, workloads, break-glass | Define authoritative source per subject type |
+| Auto-granting sensitive rights when missing | Bypasses approvals, violates SoD | Block auto-grants when policy requires approval |
+| Looking only at IdP status | Misses local access, sessions/tokens, SaaS rights | Reconcile per target and effective access |
+| Trusting API success means fixed | Drift persists due to eventual consistency | Readback and `VERIFY` |
+| Using email as reconciliation key | Matches wrong person when emails collide/change | Stable identifiers and target account IDs |
+| Retrying old actions without checking sources | Re-grants access after Leaver | Source versioning and desired-state recomputation |
+| Two connectors writing the same role | Endless add/remove oscillation | Clear ownership, oscillation detection |
+| Bulk-deleting "orphan" accounts | Service outages or data loss | Guardrails, reviews, dry-runs, kill switches |
+| Not tracking per-target status | Hides SaaS revocation failures | Per-target evidence, retries, and escalations |
+| Ignoring multi-assignment status | Wrongly revokes still-valid access | Compute desired across all active relationships |
+| Measuring only auto-fix volume | Hides erroneous edits or residual access | Measure verified rate, false positives, residual access |
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Principles to Remember
 
-**Sửa lệch tự động là vòng phản hồi đóng của Account reconciliation:** phát hiện khác biệt giữa quyền đang có và quyền đáng lẽ được phép, sửa trong phạm vi chính sách cho phép, rồi **xác minh trạng thái thực tế**.
+**Automated drift remediation is the closed feedback loop of Account reconciliation:** detecting differences between current and authorized access, fixing within policy-permitted bounds, and **verifying actual state**.
 
-Những nguyên tắc cốt lõi:
+Core principles:
 
-1. **Tính desired state từ nguồn có thẩm quyền** theo loại danh tính và thuộc tính, không suy từ email hay nhóm IdP đơn lẻ.
-2. **Phát hiện và phân loại drift trước khi sửa**; khác biệt có thể là ngoại lệ hợp lệ, dữ liệu trễ hoặc lỗi mapping.
-3. **Thiết lập guardrails:** đúng account/tenant, dữ liệu còn mới, quyền sở hữu rõ, approval và SoD hợp lệ.
-4. **Chỉ thực hiện thay đổi tối thiểu:** tự sửa các trường hợp được policy cho phép, chuyển những trường hợp chưa chắc chắn sang điều tra.
-5. **Phối hợp HRIS, IdP, SSO, SCIM, RBAC/ABAC và ứng dụng đích:** quyền thực tế có thể tồn tại ngoài nhóm hoặc tài khoản trung tâm.
-6. **Ưu tiên Leaver và quyền rủi ro cao**, nhưng không xóa nhầm tài khoản dùng chung hoặc chủ thể còn quan hệ hợp lệ.
-7. **Chịu lỗi và chống dao động:** idempotency, versioning, retry, consistency window, single writer và kill switch.
-8. **Không cấp quyền theo thông tin cũ:** mỗi retry và mỗi kế hoạch tự sửa phải đối chiếu trạng thái mới nhất.
-9. **Lưu bằng chứng per-target:** tách `SENT`, `APPLIED` và `VERIFIED`; ghi rõ ngoại lệ chưa quan sát được.
-10. **Đo chất lượng thay vì số lượng:** giảm thời gian quyền tồn dư, số sửa nhầm, số drift tái diễn và độ trễ khắc phục.
+1. **Compute desired state from authoritative sources** per identity type and attribute, not from emails or IdP groups alone.
+2. **Detect and classify drift before fixing**; differences may be valid exceptions, delayed data, or mapping errors.
+3. **Enforce guardrails:** right account/tenant, fresh data, clear ownership, valid approvals, and SoD.
+4. **Make minimal changes:** auto-fix policy-eligible cases, route uncertain ones to investigation.
+5. **Coordinate HRIS, IdP, SSO, SCIM, RBAC/ABAC, and target apps:** actual access can exist outside central groups or accounts.
+6. **Prioritize Leavers and high-risk permissions**, without accidentally deleting shared accounts or subjects with other valid relationships.
+7. **Build fault tolerance and anti-oscillation:** idempotency, versioning, retries, consistency windows, single writers, and kill switches.
+8. **Never grant access on stale data:** every retry and auto-fix plan must verify against latest state.
+9. **Store per-target evidence:** separate `SENT`, `APPLIED`, and `VERIFIED`; document unobservable exceptions.
+10. **Measure quality over quantity:** reduce residual access duration, wrong edits, recurring drift, and remediation latency.
 
-**Kết luận:** công cụ tự sửa chỉ thực sự tăng an toàn khi nó biết **điều gì được phép, khi nào được phép tự hành động và cách chứng minh rằng quyền cuối cùng đã đúng**. Trong IAM lifecycle, đó là nền tảng để giảm **quyền truy cập tồn dư** mà không gây ra những lần cấp hoặc thu hồi sai.
+**Conclusion:** an auto-remediation tool genuinely increases security only when it knows **what is allowed, when it is authorized to act autonomously, and how to prove the final access state is right**. In the IAM lifecycle, that is the foundation for reducing **residual access** without causing erroneous grants or revocations.

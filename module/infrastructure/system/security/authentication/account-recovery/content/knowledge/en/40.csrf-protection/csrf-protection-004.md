@@ -1,10 +1,10 @@
-# Xác thực Origin trong luồng khôi phục tài khoản (Origin validation)
+# Origin validation in account recovery flows
 
-## 1. Vì sao API recovery cần biết request bắt nguồn từ đâu?
+## 1. Why does the recovery API need to know where a request originated?
 
-Một trang khôi phục có thể sử dụng cookie để giữ phiên giới hạn sau khi người dùng chứng minh quyền nhận email hoặc hoàn thành một bước xác minh. Khi trình duyệt gửi cookie tự động, một website khác có thể tìm cách khiến trình duyệt gửi request tới dịch vụ recovery.
+A recovery page may use a cookie to maintain a restricted session after the user proves access to email or completes a verification step. When the browser sends cookies automatically, another website might try to cause the browser to send a request to the recovery service.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 POST /recovery/change-password HTTP/1.1
@@ -16,68 +16,68 @@ Content-Type: application/x-www-form-urlencoded
 newPassword=DEMO_PASSWORD_NOT_REAL
 ```
 
-Cookie hợp lệ, nếu có, chỉ cho biết request đang mang một phiên. Nó chưa chứng minh request xuất phát từ giao diện được dịch vụ tin cậy.
+A valid cookie, if present, only indicates the request carries a session. It does not prove the request originated from an interface trusted by the service.
 
-**Origin validation** là kiểm tra phía máy chủ đối với nguồn tạo request. Trong một thiết kế cùng origin, nguồn phải khớp origin công khai của dịch vụ. Nếu frontend và API khác origin, nguồn phải thuộc tập origin được cấp phép rõ ràng cho endpoint đó.
+**Origin validation** is server-side verification of the source that triggered the request. In a same-origin design, the source must match the service's public origin. If the frontend and API are cross-origin, the source must belong to the set of origins explicitly permitted for that endpoint.
 
-Đây là một lớp phòng vệ CSRF. Nó không thay thế xác thực người dùng, kiểm tra recovery token, phạm vi phiên, yêu cầu bằng chứng bổ sung hoặc tính nguyên tử khi tiêu thụ token.
+This is one layer of CSRF defense. It does not replace user authentication, recovery token validation, session scoping, additional evidence requirements, or atomicity when consuming tokens.
 
-## 2. Origin là scheme, host và port
+## 2. Origin is scheme, host, and port
 
-Với các URL HTTP(S) thông thường, origin được xác định bởi bộ ba:
+For standard HTTP(S) URLs, an origin is defined by the tuple:
 
 ```text
 (scheme, host, effective port)
 ```
 
-Đường dẫn, query và fragment không thuộc origin. Quy tắc so sánh và chuẩn hóa cần được thực hiện nhất quán bằng thành phần xử lý URL/origin phù hợp, bao gồm cổng mặc định. [Nguồn: RFC 6454, mục 4–6](https://www.rfc-editor.org/rfc/rfc6454.html#section-4).
+Path, query, and fragment do not belong to the origin. Comparison and normalization rules must be executed consistently using an appropriate URL/origin handling component, including default ports. [Source: RFC 6454, sections 4–6](https://www.rfc-editor.org/rfc/rfc6454.html#section-4).
 
-Giả sử origin được phép là `https://accounts.example.test`:
+Suppose the allowed origin is `https://accounts.example.test`:
 
-| Giá trị nguồn | Kết quả theo chính sách minh họa | Lý do |
+| Source value | Outcome under illustrative policy | Reason |
 | --- | --- | --- |
-| `https://accounts.example.test` | Chấp nhận nguồn | Khớp bộ ba đã cấu hình |
-| `https://accounts.example.test:443` | Cùng origin sau chuẩn hóa hợp lệ | Cổng HTTPS mặc định |
-| `http://accounts.example.test` | Từ chối | Khác scheme |
-| `https://accounts.example.test:8443` | Từ chối | Khác port |
-| `https://help.example.test` | Từ chối nếu chưa được cấp phép | Host khác |
-| `https://accounts.example.test.untrusted.test` | Từ chối | Là host khác hoàn toàn |
-| `https://untrusted.test@accounts.example.test` | Từ chối header dạng này | Có userinfo, không phải biểu diễn Origin mà chính sách chấp nhận |
-| `https://accounts.example.test/recovery` | Từ chối khi nằm trong Origin | Origin không phải URL trang có path |
-| `null` | Không xác lập nguồn tin cậy | Không phải origin HTTPS được phép |
+| `https://accounts.example.test` | Source accepted | Matches configured tuple |
+| `https://accounts.example.test:443` | Same origin after valid normalization | Default HTTPS port |
+| `http://accounts.example.test` | Rejected | Different scheme |
+| `https://accounts.example.test:8443` | Rejected | Different port |
+| `https://help.example.test` | Rejected if not explicitly permitted | Different host |
+| `https://accounts.example.test.untrusted.test` | Rejected | Completely different host |
+| `https://untrusted.test@accounts.example.test` | Reject header in this form | Contains userinfo, not an Origin representation the policy accepts |
+| `https://accounts.example.test/recovery` | Reject when present in Origin | Origin is not a page URL with a path |
+| `null` | Does not establish a trusted source | Not an allowed HTTPS origin |
 
-Bảng không yêu cầu tự viết một parser. Nó chỉ ra các thuộc tính mà thành phần parsing và chính sách cần bảo toàn. Đừng đưa mọi chuỗi qua một URL parser rồi mặc nhiên chấp nhận chỉ vì parser tìm được host mong muốn; đầu vào còn phải đúng dạng header mà ứng dụng hỗ trợ.
+This table does not ask you to write a custom parser. It highlights the properties that parsing components and policies must preserve. Do not feed arbitrary strings through a URL parser and accept them by default simply because the parser found the desired host; the input must also match the header format supported by the application.
 
-## 3. Origin header có ích gì và không chứng minh điều gì?
+## 3. What the Origin header helps with and what it does not prove
 
-Header `Origin` mô tả origin gây ra request và không mang path như `Referer`. Trình duyệt kiểm soát header này; mã JavaScript thông thường không được tự đặt nó như một header tùy ý. Tuy vậy, sự hiện diện và giá trị của nó phụ thuộc ngữ cảnh request. [Nguồn: MDN — Origin header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin).
+The `Origin` header describes the origin that initiated the request and does not carry a path like `Referer`. Browsers control this header; normal JavaScript cannot set it as an arbitrary custom header. However, its presence and value depend on the request context. [Source: MDN — Origin header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin).
 
-Thuộc tính này hữu ích trong mô hình CSRF: website tấn công không thể đơn giản yêu cầu trình duyệt thay origin nguồn bằng origin của dịch vụ recovery.
+This property is useful in the CSRF threat model: an attacking website cannot simply instruct the browser to replace the initiating origin with the recovery service's origin.
 
-Nhưng một HTTP client ngoài trình duyệt có thể tự gửi:
+However, a non-browser HTTP client can send on its own:
 
 ```http
 Origin: https://accounts.example.test
 ```
 
-Vì thế, header khớp không chứng minh:
+Therefore, a matching header does not prove:
 
-- Người gọi là chủ tài khoản.
-- Recovery token còn hạn hoặc chưa dùng.
-- Bằng chứng MFA đã được xác minh.
-- Request có đúng mục đích giao dịch.
-- Trình duyệt không bị XSS trên một origin được tin cậy.
+- The caller is the account owner.
+- The recovery token is unexpired or unused.
+- MFA evidence has been verified.
+- The request matches the intended transaction purpose.
+- The browser is free of XSS on a trusted origin.
 
-Kết quả “nguồn được phép” chỉ cho request đi tiếp tới các kiểm tra còn lại. Nó không được trực tiếp cấp quyền đặt mật khẩu, xóa yếu tố xác thực hoặc tạo session đăng nhập.
+An "allowed source" result only lets the request proceed to the remaining checks. It must never directly grant permission to set a password, remove an authentication factor, or create a login session.
 
-## 4. Xác định nguồn và đích từ hai miền tin cậy khác nhau
+## 4. Determining source and target from two separate trust domains
 
-Cần phân biệt:
+A distinction must be made between:
 
-- **Nguồn request:** lấy từ Origin hoặc, trong chính sách dự phòng có định nghĩa, origin trích từ Referer.
-- **Đích công khai và danh sách nguồn được phép:** lấy từ cấu hình server hoặc mapping đã được kiểm soát.
+- **Request source:** taken from `Origin` or, under a defined fallback policy, the origin extracted from `Referer`.
+- **Public target and allowed source list:** taken from server configuration or verified mappings.
 
-Ví dụ:
+Example:
 
 ```text
 publicRecoveryOrigin:
@@ -87,186 +87,186 @@ allowedBrowserMutationOrigins:
     https://accounts.example.test
 ```
 
-Không tạo danh sách được phép bằng cách sao chép chính header Origin đang cần kiểm tra. Không lấy một tham số `trustedOrigin` trong body hoặc query làm cấu hình.
+Do not build the allowlist by copying the very `Origin` header being validated. Do not take a `trustedOrigin` parameter from the body or query string as configuration.
 
-Đối với hệ thống nhiều tenant, host đầu vào chỉ được dùng để tìm trong mapping tenant/domain đã được đăng ký và xác minh. Biết một host bất kỳ hoặc gửi đúng header Host không tự tạo ra một tenant đáng tin.
+For multi-tenant systems, an incoming host must only be used to look up in a registered and verified tenant/domain mapping. Knowing an arbitrary host or sending a matching `Host` header does not automatically establish a trusted tenant.
 
-OWASP lưu ý rằng ứng dụng sau reverse proxy có thể nhìn thấy host nội bộ thay vì đích công khai. Một giá trị public origin được cấu hình phía server giúp giữ rõ ranh giới tin cậy. [Nguồn: OWASP CSRF Prevention — Identifying the Target Origin](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#identifying-the-target-origin).
+OWASP notes that an application behind a reverse proxy may see an internal host instead of the public target. A server-configured public origin helps keep the trust boundary clear. [Source: OWASP CSRF Prevention — Identifying the Target Origin](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#identifying-the-target-origin).
 
-## 5. Reverse proxy và forwarded header
+## 5. Reverse proxies and forwarded headers
 
-Một đường đi thực tế có thể là:
+A real-world path may look like:
 
 ```text
-Trình duyệt
+Browser
   -> https://accounts.example.test
-  -> CDN hoặc reverse proxy
+  -> CDN or reverse proxy
   -> http://recovery-service:8080
 ```
 
-Nếu so sánh Origin của trình duyệt với `http://recovery-service:8080`, request hợp lệ bị từ chối. Cách sửa là xác định đúng cấu hình origin công khai, không tắt kiểm tra.
+If the browser's `Origin` is compared against `http://recovery-service:8080`, legitimate requests are rejected. The fix is to configure the public origin properly, not to disable the check.
 
-Khi cần dùng `Forwarded`, `X-Forwarded-Host` hoặc `X-Forwarded-Proto`, chỉ tin chúng qua ranh giới proxy đã cấu hình:
+When `Forwarded`, `X-Forwarded-Host`, or `X-Forwarded-Proto` must be used, trust them only across a configured proxy boundary:
 
-1. Ứng dụng nhận kết nối qua các proxy được xác định.
-2. Proxy loại bỏ hoặc ghi đè giá trị forwarded do client gửi.
-3. Quy tắc chọn giá trị trong chuỗi nhiều hop được định nghĩa rõ.
-4. Đường truy cập trực tiếp vào backend không được dùng để bỏ qua ranh giới này.
-5. Đích sau khi dựng lại vẫn thuộc tập host/scheme được dịch vụ chấp nhận.
+1. The application accepts connections through identified proxies.
+2. The proxy strips or overwrites client-sent forwarded values.
+3. Rules for selecting values across multi-hop chains are clearly defined.
+4. Direct paths to the backend cannot be used to bypass this boundary.
+5. The reconstructed target still belongs to the set of hosts/schemes accepted by the service.
 
-Các quy tắc này là điều kiện triển khai của ví dụ, không phải bằng chứng xác thực caller. Forwarded header mô tả đường tới dịch vụ; nó không thay thế Origin hoặc Referer để xác định nguồn trang.
+These rules are deployment prerequisites for the example, not authentication proof of the caller. Forwarded headers describe the route to the service; they do not replace `Origin` or `Referer` for identifying the initiating page.
 
-Không phản xạ một host chưa kiểm soát vào reset URL, redirect hoặc thông báo lỗi trong quá trình xử lý origin mismatch.
+Do not reflect an unvalidated host into reset URLs, redirects, or error messages during origin mismatch handling.
 
-## 6. Thiếu Origin và Origin: null phải là hai trạng thái rõ ràng
+## 6. Missing Origin and Origin: null must be two explicit states
 
-Không phải mọi request đều có một Origin cụ thể. Một GET điều hướng có thể không mang header; một số ngữ cảnh tạo giá trị `null`.
+Not every request carries a specific `Origin`. A GET navigation may omit the header; certain contexts produce the value `null`.
 
-`Origin: null` có thể xuất hiện do opaque origin, iframe sandbox hoặc chuỗi redirect và các quy tắc bảo vệ riêng tư. Nó không đồng nghĩa “cùng origin”, cũng không tự chứng minh request là độc hại. [Nguồn: MDN — Origin, Description](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin#description).
+`Origin: null` can occur due to opaque origins, sandboxed iframes, or redirect chains and privacy-preserving rules. It neither means "same origin" nor proves a request is malicious. [Source: MDN — Origin, Description](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin#description).
 
-Một chính sách minh họa cho endpoint thay đổi qua trình duyệt:
+An illustrative policy for browser-initiated state-changing endpoints:
 
-| Trạng thái đầu vào | Cách xử lý |
+| Input state | Handling |
 | --- | --- |
-| Origin cụ thể, hợp lệ và được phép | Đi tiếp; vẫn phải kiểm tra CSRF token và quyền |
-| Origin cụ thể nhưng không được phép | Từ chối; không dùng Referer để đảo kết quả |
-| Origin hỏng hoặc nhiều giá trị ngoài định dạng hỗ trợ | Từ chối |
-| Không có Origin nhưng có Referer hợp lệ | Nếu chính sách cho phép, trích origin và so sánh chính xác |
-| Không có cả hai nguồn đáng tin | Từ chối hoặc dùng một cơ chế chống CSRF thay thế đã được cấu hình rõ |
-| Origin là `null` | Không allowlist `null`; áp dụng chính sách nguồn không xác định đã định nghĩa |
+| Specific, valid, and permitted Origin | Proceed; must still validate CSRF token and permissions |
+| Specific but unpermitted Origin | Reject; do not use Referer to overturn the outcome |
+| Malformed Origin or multiple values outside supported format | Reject |
+| Missing Origin but valid Referer present | If policy permits, extract origin and match strictly |
+| Both trusted sources absent | Reject or apply an explicitly configured alternative CSRF mechanism |
+| Origin is `null` | Do not allowlist `null`; apply the defined unavailable-source policy |
 
-Ứng dụng có thể chọn chỉ hỗ trợ đúng một serialized origin cho endpoint recovery và từ chối header lặp hoặc danh sách nhiều giá trị. Đây là chính sách đầu vào của ứng dụng; không nên để các tầng proxy và framework tự chọn các giá trị khác nhau trong cùng một request.
+An application may choose to support only a single serialized origin for recovery endpoints and reject duplicate headers or multi-value lists. This is an application input policy; proxy layers and frameworks should not silently pick different values from the same request.
 
-### Dự phòng bằng Referer
+### Referer fallback
 
-Khi Origin thực sự vắng mặt và chính sách cho phép Referer fallback:
+When `Origin` is genuinely absent and policy allows `Referer` fallback:
 
-- Parse Referer như một URL tuyệt đối phù hợp.
-- Trích scheme, host và port để so sánh.
-- Không kiểm tra bằng `contains`, `startsWith` hoặc chỉ tên miền.
-- Không ghi toàn bộ Referer vào log vì path hoặc query có thể chứa dữ liệu nhạy cảm.
+- Parse `Referer` properly as an absolute URL.
+- Extract scheme, host, and port for comparison.
+- Never check using `contains`, `startsWith`, or domain name alone.
+- Do not log the full `Referer` because paths or queries may contain sensitive data.
 
-Một Origin không được phép phải bị từ chối ngay. Không viết logic “Origin sai nhưng Referer đúng thì cho qua”.
+An unpermitted `Origin` must be rejected immediately. Never write logic along the lines of "Origin failed, but Referer matched, so allow."
 
-## 7. Tương tác quan trọng với Referrer-Policy
+## 7. Critical interaction with Referrer-Policy
 
-Trang recovery thường muốn giảm rò rỉ URL bằng `Referrer-Policy: no-referrer`. Cần xem chính sách này cùng cách gửi form, không cấu hình chúng độc lập rồi giả định mọi request hợp lệ vẫn có Origin cụ thể.
+Recovery pages often seek to reduce URL leakage with `Referrer-Policy: no-referrer`. This policy must be examined together with how forms are submitted, rather than configuring them independently and assuming every valid request still carries a concrete `Origin`.
 
-Đối với một số request không dùng GET/HEAD và không ở chế độ CORS, bao gồm việc gửi HTML form, `no-referrer` có thể khiến Origin trở thành `null`, đồng thời Referer bị bỏ. Một fetch mặc định dùng chế độ CORS có cách xử lý khác, kể cả khi URL đích cùng origin. [Nguồn: MDN — Referrer-Policy, Effect on the Origin header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy#effect_on_the_origin_header), [WHATWG Fetch — Append a request Origin header](https://fetch.spec.whatwg.org/#append-a-request-origin-header).
+For certain non-GET/HEAD requests not using CORS mode, including HTML form submissions, `no-referrer` can cause `Origin` to become `null` while `Referer` is omitted. A fetch defaults to CORS mode and handles this differently, even when the target URL is same-origin. [Source: MDN — Referrer-Policy, Effect on the Origin header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy#effect_on_the_origin_header), [WHATWG Fetch — Append a request Origin header](https://fetch.spec.whatwg.org/#append-a-request-origin-header).
 
-Có hai kiểu chính sách có thể thiết kế rõ:
+Two explicit policy patterns can be designed:
 
-### Kiểu A: bắt buộc xác lập được nguồn
+### Pattern A: require an established source
 
-Endpoint chỉ nhận request có nguồn đáng tin từ Origin, hoặc Referer fallback nếu được cấu hình; đồng thời yêu cầu CSRF token phù hợp. Nếu gửi form theo cách làm cả hai nguồn không còn dùng được, client cần dùng một đường gửi được hỗ trợ hoặc thiết kế trang cần được điều chỉnh.
+The endpoint only accepts requests with a trusted source from `Origin`, or `Referer` fallback if configured, while also requiring an appropriate CSRF token. If submitting a form in a way that renders both sources unavailable, the client must use a supported submission path or the page design must be adjusted.
 
-Không nới lỏng toàn bộ endpoint khi gặp trường hợp tương thích. Cũng không chuyển token recovery sang query để né kiểm tra.
+Do not relax the entire endpoint when encountering compatibility cases. Nor should recovery tokens be moved into query parameters to dodge checks.
 
-### Kiểu B: có đường dự phòng bằng CSRF token
+### Pattern B: fallback path via CSRF token
 
-Với một endpoint HTML form cụ thể, dịch vụ có thể cho phép trường hợp nguồn không xác định nếu **một cơ chế chống CSRF độc lập đủ mạnh** thành công, chẳng hạn synchronizer token gắn với pre-session phía server.
+For a specific HTML form endpoint, the service may allow unavailable-source cases if **a sufficiently strong independent CSRF mechanism** succeeds, such as a synchronizer token bound to a server-side pre-session.
 
-Ở đường dự phòng này:
+In this fallback path:
 
-- Việc cho phép dựa trên CSRF token đã xác minh, không dựa trên chuỗi `null`.
-- Token chống CSRF phải không đoán được, gắn với đúng phiên/ngữ cảnh và không bị lộ qua URL hoặc log.
-- Origin cụ thể không được phép, header hỏng hoặc dữ liệu mâu thuẫn vẫn bị từ chối.
-- Session, mục đích recovery và bằng chứng bổ sung vẫn được kiểm tra.
-- Phạm vi ngoại lệ được định nghĩa theo endpoint; không mở một công tắc “thiếu Origin thì bỏ qua mọi kiểm tra”.
+- Authorization relies on the verified CSRF token, not on the string `null`.
+- The anti-CSRF token must be unpredictable, bound to the exact session/context, and never leaked via URLs or logs.
+- Specific unpermitted Origins, malformed headers, or conflicting inputs are still rejected.
+- Session, recovery purpose, and additional evidence are still checked.
+- The exception scope is defined per endpoint; never open a global toggle that "skips all checks when Origin is missing."
 
-`null` có thể do cả ngữ cảnh hợp lệ lẫn ngữ cảnh kẻ tấn công tạo ra. Server không thể phân biệt chúng chỉ từ giá trị header. Chính vì vậy, đường dự phòng phải có cơ chế bảo vệ riêng chứ không chỉ có lời giải thích về trình duyệt.
+`null` can be produced by both legitimate contexts and attacker contexts. The server cannot distinguish them from the header value alone. That is precisely why the fallback path must have its own defense mechanism rather than merely an explanation about browser behavior.
 
-## 8. Mã giả cho chính sách bắt buộc nguồn tin cậy
+## 8. Pseudocode for a policy requiring a trusted source
 
-Mã giả sau chọn kiểu A ở trên. Nó không mô tả mọi biến thể triển khai và không tự cung cấp parser:
+The following pseudocode chooses Pattern A above. It does not cover every implementation variant and does not supply a parser on its own:
 
 ```text
 validateBrowserRecoveryMutation(request, routePolicy):
-    yêu cầu endpoint không thay đổi nghiệp vụ bằng GET hoặc HEAD
+    require endpoint does not change business state via GET or HEAD
     allowed = routePolicy.allowedCanonicalOrigins
 
-    originValues = đọc toàn bộ giá trị header Origin
+    originValues = read all Origin header values
 
-    nếu có nhiều giá trị ngoài định dạng được hỗ trợ:
-        từ chối SOURCE_NOT_ACCEPTED
+    if there are multiple values outside supported format:
+        reject SOURCE_NOT_ACCEPTED
 
-    nếu có Origin:
-        nếu Origin là null:
-            từ chối SOURCE_UNAVAILABLE
+    if Origin is present:
+        if Origin is null:
+            reject SOURCE_UNAVAILABLE
 
         source = parseSupportedSerializedOrigin(Origin)
-        nếu parse thất bại hoặc source không thuộc allowed:
-            từ chối SOURCE_NOT_ACCEPTED
+        if parsing fails or source not in allowed:
+            reject SOURCE_NOT_ACCEPTED
 
-    ngược lại:
-        nếu không cho phép Referer fallback:
-            từ chối SOURCE_UNAVAILABLE
+    else:
+        if Referer fallback is not allowed:
+            reject SOURCE_UNAVAILABLE
 
         source = extractOriginFromValidReferer(request)
-        nếu không xác lập được source hoặc source không thuộc allowed:
-            từ chối SOURCE_NOT_ACCEPTED
+        if source cannot be established or source not in allowed:
+            reject SOURCE_NOT_ACCEPTED
 
-    kiểm tra CSRF token gắn với đúng phiên biểu mẫu
-    kiểm tra recovery session, mục đích, hạn dùng và bằng chứng
-    kiểm tra điều kiện trạng thái hiện tại
-    chỉ sau đó thực hiện chuyển trạng thái nghiệp vụ
+    verify CSRF token bound to the exact form session
+    verify recovery session, purpose, expiration, and evidence
+    verify current state conditions
+    only then execute business state transition
 ```
 
-Thành phần `parseSupportedSerializedOrigin` cần có hợp đồng cụ thể: giới hạn kích thước, hỗ trợ đúng scheme, xử lý host và cổng nhất quán, từ chối userinfo, path, query, fragment và dữ liệu thừa không hợp lệ. Không áp dụng một chuỗi decode tùy ý để “cứu” đầu vào bất thường.
+The `parseSupportedSerializedOrigin` component needs an explicit contract: size limits, support for the right schemes, consistent host and port handling, and rejection of userinfo, path, query, fragment, and invalid trailing data. Do not apply an arbitrary decoding chain to "rescue" malformed input.
 
-Không đánh dấu token đã dùng, tăng bộ đếm nhập sai bằng chứng hoặc xóa yếu tố xác thực trước khi request qua các cổng bảo vệ cần thiết. Có thể ghi nhận từ chối theo một bộ đếm an ninh riêng mà không biến nó thành khóa tài khoản nạn nhân.
+Do not mark a token as used, increment failed-evidence counters, or remove authentication factors before the request passes the required protective gates. Rejections can be recorded under a dedicated security counter without turning them into an account lockout against the victim.
 
-## 9. Same-origin, same-site và CORS là các khái niệm khác nhau
+## 9. Same-origin, same-site, and CORS are distinct concepts
 
-### Same-site chưa đủ để chấp nhận origin
+### Same-site is not enough to accept an origin
 
-`https://accounts.example.test` và `https://community.example.test` là hai origin khác nhau, dù có thể được trình duyệt phân loại cùng site. Một subdomain bị chiếm quyền hoặc cho người dùng đăng nội dung không nên tự được quyền gửi hành động recovery.
+`https://accounts.example.test` and `https://community.example.test` are two different origins, even if the browser classifies them as same-site. A compromised subdomain or one hosting user-submitted content should not automatically gain permission to trigger recovery actions.
 
-Vì vậy, không thay allowlist chính xác bằng wildcard cho toàn bộ subdomain. Cookie SameSite và thông tin same-site không khẳng định mọi ứng dụng cùng miền đăng ký đều đáng tin.
+Therefore, do not replace an exact allowlist with a wildcard for all subdomains. `SameSite` cookies and same-site classification do not establish that every application sharing the registrable domain is trustworthy.
 
-`Sec-Fetch-Site` phân biệt các giá trị như same-origin, same-site, cross-site và none. Nó có thể hỗ trợ một lớp quyết định sớm, nhưng cần chính sách rõ cho client không gửi header và cho frontend được phép khác origin. [Nguồn: MDN — Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site).
+`Sec-Fetch-Site` distinguishes values such as `same-origin`, `same-site`, `cross-site`, and `none`. It can assist an early decision layer, but clear policies are needed for clients that omit the header and for permitted cross-origin frontends. [Source: MDN — Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site).
 
-### CORS không đồng nghĩa request chưa từng tới server
+### CORS does not mean the request never reached the server
 
-CORS điều khiển cách trình duyệt chia sẻ response cho mã phía client; một số request cần preflight, trong khi HTML form và các request đơn giản có thể được gửi mà không có bước này. Vì vậy, không dựa vào việc trang tấn công “không đọc được response” để kết luận hành động không xảy ra. [Nguồn: MDN — CORS Guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+CORS controls how the browser shares responses with client-side code; some requests require preflight, whereas HTML forms and simple requests can be sent without that step. Therefore, never rely on an attacking page "not being able to read the response" to conclude no action occurred. [Source: MDN — CORS Guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-Nếu frontend được phép là `https://app.example.test`, còn API là `https://accounts.example.test`, cần cấu hình rõ quyền CORS, credential và allowlist nguồn cho đúng endpoint. Không phản xạ mọi Origin và bật credential cùng lúc.
+If the permitted frontend is `https://app.example.test` and the API is `https://accounts.example.test`, configure CORS permissions, credentials, and the source allowlist explicitly for the exact endpoint. Never reflect every `Origin` while enabling credentials at the same time.
 
-OPTIONS preflight không được thực hiện hành động recovery. Request POST thực tế vẫn phải qua các kiểm tra của nó.
+An OPTIONS preflight must never execute recovery actions. The actual POST request must still pass its own validations.
 
-## 10. Không làm hỏng bước mở liên kết từ email
+## 10. Do not break opening links from email
 
-Người dùng có thể điều hướng từ webmail, trình duyệt nhúng hoặc ứng dụng khác tới liên kết recovery. Một GET đầu vào không cần chứng minh nó được sinh từ trang recovery đã tải trước đó, vì người dùng chưa hề ở trang ấy.
+Users may navigate from webmail, embedded browsers, or other apps to a recovery link. An incoming GET request does not need to prove it originated from a previously loaded recovery page, because the user was never on that page yet.
 
-Thiết kế cần tách:
+The design must separate:
 
-1. **Tiếp nhận và trình bày:** GET nhận liên kết, tạo trạng thái tạm có giới hạn nếu cần, hiển thị trang hoặc chuyển sang URL sạch.
-2. **Thực hiện quyền:** POST xác nhận hoặc thay đổi, được bảo vệ theo chính sách nguồn, CSRF và quyền giao dịch.
+1. **Intake and presentation:** GET receives the link, creates restricted temporary state if needed, renders the page, or transitions to a clean URL.
+2. **Privilege execution:** POST confirms or applies changes, protected by source policy, CSRF, and transaction authorization.
 
-Không thêm origin của mọi nhà cung cấp email vào allowlist hành động chỉ để cho phép người dùng mở thư. GET đầu vào phải an toàn ngay cả khi bộ quét liên kết hoặc trang khác kích hoạt.
+Do not add every email provider's origin to action allowlists simply to let users open emails. The incoming GET must be safe even if triggered by link scanners or external pages.
 
-Tương tự, callback của một giao thức xác minh qua nhà cung cấp ngoài cần thiết kế riêng với các ràng buộc của giao thức. Không biến một ngoại lệ callback thành miễn kiểm tra nguồn cho mọi endpoint đặt lại mật khẩu hoặc MFA.
+Similarly, protocol callbacks through an external verification provider must be designed separately with that protocol's constraints. Do not turn a callback exception into an exemption from source checks for every password-reset or MFA endpoint.
 
-## 11. Native app và client ngoài trình duyệt
+## 11. Native apps and non-browser clients
 
-Một ứng dụng mobile hoặc tác vụ máy chủ có thể không gửi Origin. Không nên giải quyết bằng quy tắc:
+A mobile application or server-side job may not send an `Origin` header. Do not solve this with a rule like:
 
 ```text
-nếu không có Origin hoặc User-Agent trông giống mobile:
-    bỏ qua kiểm tra và thực hiện recovery
+if Origin is missing or User-Agent looks like mobile:
+    skip check and perform recovery
 ```
 
-Kẻ gửi request tự chọn User-Agent. Không có Origin cũng không chứng minh request không đến từ trình duyệt.
+Callers choose their own `User-Agent`. Nor does a missing `Origin` prove a request did not come from a browser.
 
-Nếu có API dành cho client ngoài trình duyệt, cần một contract riêng về xác thực, khả năng tự động đính kèm credential, quyền theo giao dịch và chống dùng lại. Có thể dùng endpoint hoặc chính sách rõ ràng khác với browser flow, nhưng không được cho một request cookie-based tự nhận mình là native để thoát bảo vệ CSRF.
+If an API is provided for non-browser clients, establish a dedicated contract covering authentication, whether credentials are attached automatically, per-transaction authorization, and replay protection. Different endpoints or explicit policies from browser flows may be used, but a cookie-based request must never claim to be native to escape CSRF protection.
 
-Origin validation chủ yếu hỗ trợ mô hình an ninh của trình duyệt. Nó không phải cơ chế chống giả mạo mọi HTTP client trên Internet.
+Origin validation primarily supports the browser security model. It is not an anti-spoofing mechanism for every HTTP client on the Internet.
 
-## 12. Phản hồi từ chối, quan sát và giới hạn còn lại
+## 12. Rejection responses, observability, and remaining limits
 
-Khi nguồn không được chấp nhận, có thể trả 403 với thông điệp chung và mã hỗ trợ ngẫu nhiên. Không trả danh sách origin nội bộ, recovery token, email hoặc lý do xác minh tài khoản sâu hơn.
+When a source is not accepted, return 403 with a generic message and a random support code. Do not return internal origin lists, recovery tokens, email addresses, or deeper account-verification details.
 
-Một bản ghi vận hành tối giản có thể chứa:
+A minimal operational log record might contain:
 
 ```json
 {
@@ -278,12 +278,12 @@ Một bản ghi vận hành tối giản có thể chứa:
 }
 ```
 
-Các giá trị phân loại do server tạo từ enum. Không ghi raw Referer, toàn bộ URL hoặc header tùy ý vào log chỉ để tìm origin mismatch. Nếu cần quan sát nguồn cụ thể, phải có giới hạn và chính sách giảm thiểu dữ liệu phù hợp.
+Classification values are server-generated from enums. Never log raw `Referer`, full URLs, or arbitrary headers merely to debug origin mismatches. If specific source observability is needed, apply bounds and proper data minimization policies.
 
-Ba giới hạn cuối cùng cần giữ rõ:
+Three final limitations to keep clear:
 
-- XSS trên origin được phép có thể tạo request mang Origin hợp lệ; vẫn cần phòng vệ XSS và giảm mã bên thứ ba trên trang recovery.
-- Request từ nguồn đúng vẫn có thể chứa token sai, phiên hết hạn hoặc thao tác ngoài quyền; backend phải kiểm tra tất cả.
-- Chính sách tương thích cho header thiếu/null phải được thiết kế trước; không sửa sự cố bằng một nhánh cho phép mặc định.
+- XSS on a permitted origin can produce requests carrying a valid `Origin`; XSS defenses and minimizing third-party code on recovery pages remain necessary.
+- A request from the right source can still contain a wrong token, expired session, or unauthorized operation; the backend must verify all of them.
+- Compatibility policies for missing/null headers must be designed upfront; never fix incidents with a default-allow branch.
 
-Một nguồn request đáng tin là một điều kiện để tiếp tục xử lý, không phải kết luận rằng người dùng đã được quyền khôi phục tài khoản.
+A trusted request source is one prerequisite to proceed with processing, not a conclusion that the user is authorized to recover the account.

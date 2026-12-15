@@ -1,35 +1,35 @@
-# Query không có giá trị trong canonicalization và xác thực HMAC
+# Valueless Queries in Canonicalization and HMAC Authentication
 
-> **Chương:** Query canonicalization  
-> **Đề bài:** Query không có giá trị  
-> **Phạm vi module:** Xác thực HTTP request bằng HMAC với shared secret và canonical request gồm phương thức, URI, header hoặc body theo hợp đồng ký. Bài học tập trung vào tham số query không có value, cách chuẩn hóa rõ nghĩa, kiểm thử gateway và mối liên hệ với timestamp/nonce, key rotation và phân quyền.
+> **Chapter:** Query canonicalization  
+> **Topic:** Valueless queries  
+> **Module scope:** HTTP request authentication using HMAC with a shared secret and a canonical request containing the method, URI, headers, or body per a signing contract. This lesson focuses on query parameters without values, unambiguous canonicalization, gateway testing, and the relationship to timestamps/nonces, key rotation, and authorization.
 
-## 1. Query không có giá trị là gì?
+## 1. What Is a Valueless Query?
 
-Một URI có thể chứa query parameter `name=value` nhưng cũng có những dạng không có phần value hoặc có value là chuỗi rỗng:
+A URI can contain `name=value` query parameters, as well as forms lacking a value part or having an empty string value:
 
 ~~~text
-/v1/orders?dryRun          # Có tên dryRun, KHÔNG có dấu "="
-/v1/orders?dryRun=         # Có dấu "=", value là chuỗi rỗng
-/v1/orders?                # Có dấu "?", query dài 0 ký tự
-/v1/orders                 # Không có "?", query vắng mặt
-/v1/orders?note=&dryRun    # Cùng lúc có value rỗng và flag
-/v1/orders?=x             # Có dấu "=", tên parameter rỗng
+/v1/orders?dryRun          # Has name dryRun, NO "=" sign
+/v1/orders?dryRun=         # Has "=", value is empty string
+/v1/orders?                # Has "?", 0-character query
+/v1/orders                 # No "?", absent query
+/v1/orders?note=&dryRun    # Combines empty value and flag
+/v1/orders?=x             # Has "=", empty parameter name
 ~~~
 
-Những kiểu này cần được gọi đúng:
+These forms should be named accurately:
 
-- **Valueless parameter / presence-only flag:** `?dryRun`. Parameter xuất hiện nhưng không có dấu `=`; ứng dụng có thể định nghĩa sự xuất hiện của tên là Boolean `true`.
-- **Empty-value parameter:** `?dryRun=` hoặc `?note=`. Có dấu bằng và chuỗi value có **0 ký tự**.
-- **Empty query:** `/v1/orders?`. Dấu hỏi có mặt nhưng không có cặp parameter nào.
-- **Absent query:** `/v1/orders`. Không tồn tại dấu hỏi hay thành phần query trong request target.
-- **Empty-name parameter:** `?=x`, tên rỗng; không tương đương với valueless flag.
+- **Valueless parameter / presence-only flag:** `?dryRun`. The parameter appears without `=`; an application may treat the name's presence as Boolean `true`.
+- **Empty-value parameter:** `?dryRun=` or `?note=`. Has an equals sign and a **0-character** value string.
+- **Empty query:** `/v1/orders?`. The question mark is present, with no parameter pairs.
+- **Absent query:** `/v1/orders`. Neither a question mark nor a query component exists in the request target.
+- **Empty-name parameter:** `?=x`, blank name; not equivalent to a valueless flag.
 
-**Không có quy tắc HTTP tổng quát nào bắt buộc `flag` và `flag=` phải có cùng ý nghĩa nghiệp vụ.** RFC 3986 xác định cấu trúc query của URI; việc dùng dấu `&` và `=` để parse tham số, và việc diễn giải một tên không value thành Boolean, null hoặc chuỗi rỗng, là **quy tắc của ứng dụng hoặc framework**.
+**No universal HTTP rule requires `flag` and `flag=` to carry the same business meaning.** RFC 3986 defines URI query structure; using `&` and `=` to parse parameters, and interpreting a valueless name as Boolean, null, or empty string, are **application or framework rules**.
 
-### 1.1. Vì sao sự khác biệt này liên quan đến HMAC?
+### 1.1. Why Does This Distinction Matter to HMAC?
 
-Giả sử request:
+Consider this request:
 
 ~~~http
 POST /v1/orders?dryRun HTTP/1.1
@@ -41,78 +41,78 @@ X-Signature: <hmac-base64url>
 {"orderId":"o-123"}
 ~~~
 
-Trong nghiệp vụ mẫu, `dryRun` nghĩa là **kiểm tra đơn hàng nhưng không lưu**. Nếu gateway xóa `dryRun`, chuyển nó thành `dryRun=` hoặc controller diễn giải nó khác verifier, request có thể chuyển từ **kiểm tra thử** thành **thao tác ghi thực**.
+In the sample business logic, `dryRun` means **validate the order without persisting it**. If a gateway strips `dryRun`, rewrites it to `dryRun=`, or the controller interprets it differently than the verifier, the request could flip from a **dry run** to a **real write operation**.
 
-Nếu HMAC chỉ ký body mà bỏ qua query, attacker có thể sửa `dryRun` mà chữ ký vẫn khớp. Nếu HMAC ký query nhưng verifier coi `dryRun` và `dryRun=` giống nhau trong khi business handler phân biệt, một MAC đúng vẫn **không bảo đảm hành động đã được ký chính là hành động được thực thi**.
+If HMAC signs only the body and omits the query, an attacker can toggle `dryRun` while the signature stays valid. If HMAC signs the query, yet the verifier treats `dryRun` and `dryRun=` as identical while the business handler distinguishes them, a valid MAC still **fails to guarantee the signed action is the executed action**.
 
-**Mục tiêu cốt lõi:** sender, verifier, gateway và business handler phải dùng **cùng một định nghĩa byte và cùng một ngữ nghĩa** về “không có value”.
+**Core goal:** the sender, verifier, gateway, and business handler must share **the exact same byte definition and exact same semantics** for "valueless."
 
-### 1.2. Sau bài này người học làm được gì?
+### 1.2. What Will Learners Be Able to Do After This Lesson?
 
-1. Phân biệt `?flag`, `?flag=`, `?`, query absent và `?=x`.
-2. Chọn chính sách rõ ràng: reject, coi valueless như empty hoặc giữ khác biệt.
-3. Viết signing contract cho Boolean flags, empty string, duplicate keys, dấu cộng, UTF-8 và percent-encoding.
-4. Tạo canonical bytes và dùng JCA HMAC-SHA-256 để ký/xác minh HTTP request.
-5. Test parser và gateway bằng golden fixtures có expected độc lập, không chỉ test tự ký/tự verify.
-6. Giải thích vì sao timestamp/nonce, key rotation và authorization không thuộc chức năng canonical query.
+1. Distinguish `?flag`, `?flag=`, `?`, absent query, and `?=x`.
+2. Choose an explicit policy: reject, equate valueless with empty, or keep them distinct.
+3. Write a signing contract for Boolean flags, empty strings, duplicate keys, plus signs, UTF-8, and percent-encoding.
+4. Generate canonical bytes and use JCA HMAC-SHA-256 to sign/verify HTTP requests.
+5. Test parsers and gateways with golden fixtures having independent expected outputs, not merely self-sign/self-verify tests.
+6. Explain why timestamp/nonce, key rotation, and authorization lie outside canonical query responsibility.
 
-## 2. Đọc đúng raw query trước khi parse
+## 2. Reading the Exact Raw Query Before Parsing
 
-Ví dụ URL:
+Example URL:
 
 ~~~text
 https://api.example.test/v1/orders?dryRun&note=#receipt
         authority       path         query     fragment
 ~~~
 
-- **Path:** `/v1/orders`, chọn tài nguyên/route.
-- **Raw query:** `dryRun&note=`, là dữ liệu đầu vào cho canonicalizer.
-- **Fragment:** `receipt`; không được gửi trong HTTP request target thông thường.
+- **Path:** `/v1/orders`, selects the resource/route.
+- **Raw query:** `dryRun&note=`, the input to the canonicalizer.
+- **Fragment:** `receipt`; not transmitted in normal HTTP request targets.
 - **Request target (HTTP/1.1 origin-form):** `/v1/orders?dryRun&note=`.
-- **HTTP/2/3:** pseudo-header `:path` thông thường chứa path và query tương ứng.
+- **HTTP/2/3:** the `:path` pseudo-header normally holds the corresponding path and query.
 
-Trong Java Servlet, `getRequestURI()` cung cấp URI path tại điểm container nhìn thấy; `getQueryString()` cung cấp query string, không kèm dấu hỏi. **Không mặc nhiên giả định hai giá trị này còn đúng với raw bytes ở phía ngoài gateway**, vì proxy/container có thể đã rewrite hoặc normalize.
+In Java Servlets, `getRequestURI()` gives the URI path as seen by the container; `getQueryString()` gives the query string without the question mark. **Do not blindly assume these two values match the raw bytes outside a gateway**, as proxies/containers may already have rewritten or normalized them.
 
-### 2.1. Query string không phải `Map<String,String>`
+### 2.1. A Query String Is Not a `Map<String,String>`
 
-Một parser/framework có thể biến:
+A parser/framework might map:
 
 ~~~text
 dryRun  -> ("dryRun", null)
 dryRun= -> ("dryRun", "")
 ~~~
 
-nhưng cũng có thể biến **cả hai** thành chuỗi rỗng, bỏ flag hoặc áp dụng quy tắc form-urlencoded. Nếu ký một query được dựng lại từ parameter map, có thể đã mất thông tin “có hay không có dấu bằng”, thứ tự cặp, encoded name và duplicate keys.
+or it might turn **both** into empty strings, drop flags, or apply form-urlencoded rules. Signing a query reconstructed from a parameter map can lose whether `=` was present, pair order, encoded names, and duplicate keys.
 
-Một mô hình typed rõ ràng hơn:
+A clearer typed model:
 
 ~~~text
-Flag(name="dryRun")           # không có dấu "="
-Value(name="note", value="")  # có "=" nhưng value dài 0
+Flag(name="dryRun")           # no "=" sign
+Value(name="note", value="")  # has "=" with 0-length value
 Value(name="page", value="2")
 ~~~
 
-Khi có thể, chuyển **typed query đã được verifier kiểm tra** sang business handler, thay vì để controller parse lại raw query bằng parser khác.
+Whenever possible, pass the **verifier-validated typed query** to the business handler rather than letting the controller re-parse the raw query with a different parser.
 
-### 2.2. Những trường hợp phải quyết định từ trước
+### 2.2. Cases That Must Be Decided Upfront
 
-| Raw target | Phân loại | Câu hỏi cần được hợp đồng trả lời |
+| Raw target | Classification | Question the contract must answer |
 |---|---|---|
-| `/v1/orders` | Query vắng mặt | Có được chấp nhận không? |
-| `/v1/orders?` | Query rỗng | Reject hay đồng nhất với absent? |
-| `/v1/orders?dryRun` | Valueless flag | Có phải Boolean true? |
-| `/v1/orders?dryRun=` | Empty value | Có nghĩa giống flag không? |
-| `/v1/orders?dryRun=false` | Value nonempty | Flag-only có được phép nhận value? |
-| `/v1/orders?note=` | Empty string | Có chấp nhận? |
-| `/v1/orders?=x` | Empty name | Chấp nhận hay reject? |
-| `/v1/orders?dryRun&dryRun=` | Trùng tên dưới hai dạng | Parser chọn giá trị đầu/cuối hay reject? |
-| `/v1/orders?dry%52un` | Encoded name | Có cùng nghĩa với dryRun không? |
+| `/v1/orders` | Absent query | Is it permitted? |
+| `/v1/orders?` | Empty query | Reject or equate with absent? |
+| `/v1/orders?dryRun` | Valueless flag | Does it mean Boolean true? |
+| `/v1/orders?dryRun=` | Empty value | Does it mean the same as the flag? |
+| `/v1/orders?dryRun=false` | Non-empty value | Are flag-only parameters allowed values? |
+| `/v1/orders?note=` | Empty string | Is it accepted? |
+| `/v1/orders?=x` | Empty name | Accept or reject? |
+| `/v1/orders?dryRun&dryRun=` | Same name in two forms | Does the parser pick first/last or reject? |
+| `/v1/orders?dry%52un` | Encoded name | Does it share the meaning of `dryRun`? |
 
-Không tự suy từ tên tham số rằng `?token`, `?admin` hoặc `?delete` phải được coi là true. Loại parameter, phạm vi giá trị và tác động của nó phải được khai báo theo từng endpoint.
+Never guess from a parameter's name that `?token`, `?admin`, or `?delete` should default to true. Parameter types, value domains, and effects must be declared per endpoint.
 
-## 3. Ba chiến lược canonical hóa tham số không có value
+## 3. Three Strategies for Canonicalizing Valueless Parameters
 
-### 3.1. Chiến lược A: từ chối valueless parameter
+### 3.1. Strategy A: Reject Valueless Parameters
 
 ~~~text
 ?note=     -> accept
@@ -120,41 +120,41 @@ Không tự suy từ tên tham số rằng `?token`, `?admin` hoặc `?delete` p
 ?dryRun    -> reject
 ~~~
 
-Ưu điểm là schema đơn giản, mọi parameter đều có dấu `=`. Hạn chế là không thể dùng syntax presence-only flag. Phù hợp với API chỉ nhận cặp name/value và không muốn hỗ trợ nhiều cách diễn giải.
+The advantage is a simple schema where every parameter contains `=`. The limitation is inability to use presence-only flag syntax. Well suited for APIs accepting only name/value pairs and avoiding multiple interpretations.
 
-### 3.2. Chiến lược B: coi valueless và empty tương đương
+### 3.2. Strategy B: Treat Valueless and Empty as Equivalent
 
 ~~~text
 ?flag   -> canonical "flag="
 ?flag=  -> canonical "flag="
 ~~~
 
-Chỉ an toàn nếu **business parser cũng thực sự coi hai dạng tương đương trong mọi trường hợp**. Nếu handler xem `?flag` là true nhưng `?flag=` là false hoặc absent, hai request có hành vi khác nhau có thể bị gộp thành **cùng HMAC input**.
+Safe only if **the business parser truly treats both forms identically in every case**. If the handler treats `?flag` as true while treating `?flag=` as false or absent, two requests with different behaviors can collapse into **the same HMAC input**.
 
-Đừng chọn chiến lược này chỉ vì một thư viện tự trả `""` cho cả hai loại.
+Never choose this strategy just because a library happens to return `""` for both forms.
 
-### 3.3. Chiến lược C: giữ khác biệt và áp schema
+### 3.3. Strategy C: Preserve the Distinction and Enforce a Schema
 
 ~~~text
 ?dryRun   -> canonical "dryRun"  (flag)
-?note=    -> canonical "note="  (empty value)
-?dryRun=  -> REJECT nếu dryRun chỉ cho phép flag
-?note     -> REJECT nếu note yêu cầu name=value
+?note=    -> canonical "note="   (empty value)
+?dryRun=  -> REJECT if dryRun allows only flag form
+?note     -> REJECT if note requires name=value
 ~~~
 
-**Bài này dùng chiến lược C**, để minh họa đầy đủ bài toán “query không có giá trị”. Chấp nhận flag được khai báo, cho phép empty value ở đúng parameter và từ chối dạng khác.
+**This lesson uses Strategy C** to demonstrate the full "valueless query" problem. It accepts declared flags, allows empty values on designated parameters, and rejects other forms.
 
-| Tiêu chí | Reject valueless | Gộp thành empty | Giữ khác biệt + schema |
+| Criterion | Reject valueless | Collapse to empty | Preserve distinction + schema |
 |---|---|---|---|
-| Hỗ trợ `?flag` | Không | Có | Có, khi tên nằm trong allowlist |
-| `?flag` và `?flag=` cho cùng chữ ký | Không áp dụng | Có | Không |
-| Cần xác minh semantics downstream | Có | **Đặc biệt quan trọng** | Có, theo typed schema |
-| Độ phức tạp | Thấp | Thấp | Trung bình |
-| Rủi ro bỏ sót kiểu flag | Không | Có | Giảm khi reject ngoài schema |
+| Supports `?flag` | No | Yes | Yes, when name is allowlisted |
+| `?flag` and `?flag=` yield same signature | N/A | Yes | No |
+| Requires verifying downstream semantics | Yes | **Crucial** | Yes, via typed schema |
+| Complexity | Low | Low | Medium |
+| Risk of misinterpreting flags | None | Present | Reduced by rejecting out-of-schema input |
 
-## 4. Những vấn đề định dạng phải xử lý cùng valueless query
+## 4. Formatting Issues to Handle Alongside Valueless Queries
 
-### 4.1. Duplicate parameter và HTTP parameter pollution
+### 4.1. Duplicate Parameters and HTTP Parameter Pollution
 
 ~~~text
 dryRun&dryRun
@@ -163,11 +163,11 @@ dryRun&dry%52un
 note=&note=hello
 ~~~
 
-`%52` là ký tự `R` sau percent-decoding, vì vậy `dryRun` và `dry%52un` trùng tên canonical. Nếu gateway chỉ lấy first value nhưng backend lấy last value, kẻ tấn công có thể khiến **verifier và handler hiểu hai request khác nhau**.
+`%52` percent-decodes to `R`, so `dryRun` and `dry%52un` collide on the canonical name. If the gateway takes only the first value while the backend takes the last, an attacker can cause **the verifier and handler to see two different requests**.
 
-Hợp đồng minh họa sẽ **reject duplicate canonical names**, kể cả khi raw names khác encoding. Với API cần multi-value như `tag=a&tag=b`, cần quy tắc riêng về lưu đủ giá trị, thứ tự/sorting, signing và parsing nghiệp vụ.
+The illustrative contract will **reject duplicate canonical names**, even when raw names differ in encoding. For APIs needing multi-values such as `tag=a&tag=b`, define explicit rules covering retention of all values, order/sorting, signing, and business parsing.
 
-### 4.2. Dấu cộng và khoảng trắng
+### 4.2. Plus Signs and Whitespace
 
 ~~~text
 note=hello+world
@@ -175,11 +175,11 @@ note=hello%20world
 note=1%2B2
 ~~~
 
-Trong `application/x-www-form-urlencoded`, `+` thường mang nghĩa khoảng trắng. Trong URI query tổng quát, `+` có thể là dấu cộng thật. Ví dụ bài học **từ chối dấu cộng thô**; client phải dùng `%20` cho khoảng trắng và `%2B` cho dấu cộng.
+In `application/x-www-form-urlencoded`, `+` usually means space. In generic URI queries, `+` can mean a literal plus sign. This lesson's example **rejects raw plus signs**; clients must use `%20` for spaces and `%2B` for literal pluses.
 
-Không dùng `URLEncoder`/`URLDecoder` một cách máy móc cho canonical query dựa trên RFC 3986 khi những API đó dùng form semantics. Nếu tích hợp đối tác dùng form encoding, phải theo **hợp đồng đối tác** thay vì áp quy tắc bài học.
+Do not mechanically use `URLEncoder`/`URLDecoder` for an RFC 3986-based canonical query when those APIs apply form semantics. If a partner integration mandates form encoding, follow **the partner contract** instead of forcing this lesson's rule.
 
-### 4.3. Percent-encoding và double decoding
+### 4.3. Percent-Encoding and Double Decoding
 
 ~~~text
 dry%52un          -> canonical dryRun
@@ -189,11 +189,11 @@ note=%252F        -> canonical note=%252F
 note=caf%C3%A9    -> canonical note=caf%C3%A9
 ~~~
 
-Quy tắc: raw component chỉ nhận **ASCII unreserved** (`A-Z a-z 0-9 - . _ ~`) hoặc `%HH`. Decode byte escape **một lần**, giải mã UTF-8 **strict**, sau đó encode lại byte không phải ASCII unreserved thành `%HH` chữ hoa. Không tự Unicode normalize và không double-decode. `%252F` phải giữ biểu diễn percent-encoded của ký tự `%`, không bị chuyển thành `/`.
+Rule: raw components accept only **ASCII unreserved** (`A-Z a-z 0-9 - . _ ~`) or `%HH`. Decode escaped bytes **once**, decode UTF-8 **strictly**, and re-encode non-unreserved ASCII bytes as uppercase `%HH`. Never apply automatic Unicode normalization or double decoding. `%252F` must retain the percent-encoded representation of `%` rather than turning into `/`.
 
-Byte UTF-8 không hợp lệ, `%ZZ`, `%A` hoặc ký tự điều khiển phải bị reject. Không “sửa” đầu vào lỗi bằng ký tự thay thế vì sender và receiver có thể tạo chuỗi ký khác nhau.
+Invalid UTF-8 bytes, `%ZZ`, `%A`, or control characters must be rejected. Never "repair" malformed input with replacement characters because sender and receiver could build different signed strings.
 
-### 4.4. Query absent và dấu hỏi cuối
+### 4.4. Absent Query and Trailing Question Mark
 
 ~~~text
 /v1/orders      -> rawQuery = null  -> canonical query ""
@@ -201,94 +201,94 @@ Byte UTF-8 không hợp lệ, `%ZZ`, `%A` hoặc ký tự điều khiển phải
 /v1/orders?note=-> rawQuery = "note=" -> canonical "note="
 ~~~
 
-Hợp đồng bài chọn **reject dấu hỏi cuối** để không phải đồng nhất absent query với present-but-empty query. Một API khác có thể quy định hai loại tương đương; điều quan trọng là không để verifier và business handler tự đưa ra quyết định khác nhau.
+This lesson's contract chooses to **reject trailing question marks** to avoid equating absent queries with present-but-empty queries. Another API may define both as equivalent; what matters is never letting the verifier and business handler decide differently.
 
-### 4.5. Query order
+### 4.5. Query Order
 
 ~~~text
 page=2&dryRun&note=
 note=&page=2&dryRun
 ~~~
 
-Hợp đồng bài sẽ sort theo **canonical encoded name**, vì vậy hai chuỗi có thể cùng canonical thành `dryRun&note=&page=2`. Điều này **chỉ đúng** khi thứ tự tham số không có nghĩa nghiệp vụ. Nếu controller xử lý repeated values theo thứ tự, hoặc query là một chuỗi truy vấn chuyên biệt, đừng tự sort: cần hợp đồng raw query hoặc quy tắc khác.
+This lesson's contract sorts by **canonical encoded name**, so both strings canonicalize to `dryRun&note=&page=2`. This is **valid only** when parameter order carries no business meaning. If the controller processes repeated values by order, or if the query is a specialized query string, do not sort: use a raw-query contract or another rule.
 
-## 5. Hợp đồng minh họa `hmac-flag-v1`
+## 5. Illustrative Contract `hmac-flag-v1`
 
-Đây là **ví dụ ứng dụng để học**, không mặc nhiên tương thích RFC 9421, AWS SigV4 hay API đối tác.
+This is **a standalone educational example**, not inherently compatible with RFC 9421, AWS SigV4, or partner APIs.
 
-### 5.1. Schema cho endpoint /v1/orders
+### 5.1. Schema for Endpoint `/v1/orders`
 
-| Tên parameter | Loại | Dạng hợp lệ | Dạng không hợp lệ | Nghĩa minh họa |
+| Parameter name | Type | Valid form | Invalid form | Illustrative meaning |
 |---|---|---|---|---|
-| `dryRun` | Presence-only flag | `dryRun` | `dryRun=`, `dryRun=true` | Thử xử lý, không ghi đơn |
-| `includeMeta` | Presence-only flag | `includeMeta` | `includeMeta=` | Yêu cầu thêm metadata |
-| `note` | Value, cho phép rỗng | `note=`, `note=hello` | `note` | Ghi chú, empty khác absent |
-| `page` | Value số dương | `page=2` | `page`, `page=`, `page=0` | Phân trang |
+| `dryRun` | Presence-only flag | `dryRun` | `dryRun=`, `dryRun=true` | Test processing without persisting order |
+| `includeMeta` | Presence-only flag | `includeMeta` | `includeMeta=` | Request additional metadata |
+| `note` | Value, empty allowed | `note=`, `note=hello` | `note` | Note; empty differs from absent |
+| `page` | Positive integer value | `page=2` | `page`, `page=`, `page=0` | Pagination |
 
-Parameter không thuộc schema sẽ bị reject, thay vì bị âm thầm bỏ qua. Điều này tránh một parameter nghiệp vụ vô tình không được xác thực.
+Parameters outside the schema are rejected rather than silently ignored, preventing a business parameter from going unauthenticated accidentally.
 
-### 5.2. Thuật toán canonical query
+### 5.2. Canonical Query Algorithm
 
-1. Nhận **raw query không có dấu `?`**, hoặc `null` khi query absent.
+1. Accept **raw query excluding `?`**, or `null` when query is absent.
 2. `null` ⇒ canonical query `""`; raw query `""` ⇒ reject.
-3. Giới hạn 8.192 ký tự ASCII và 50 parameters trong ví dụ.
-4. Split bằng `&`, **giữ phần tử rỗng** để reject `&&`/`&` cuối.
-5. Segment **không có dấu `=`** phải là flag thuộc allowlist.
-6. Segment có **đúng một dấu `=`** phải là value parameter thuộc schema. Empty value chỉ hợp lệ với `note`.
-7. Canonicalize từng name/value bằng percent-decode một lần, UTF-8 strict, encode lại với percent hex chữ hoa.
-8. Reject empty name và duplicate name **sau canonicalization**.
-9. Sắp xếp theo canonical name tăng dần và nối bằng `&`. Flag giữ dạng `name`; value giữ dạng `name=value`.
-10. Chuyển **chính typed values đã parse** sang business handler hoặc dùng parser khác được chứng minh tương thích.
+3. Bound to 8,192 ASCII characters and 50 parameters in this example.
+4. Split on `&`, **keeping empty elements** to reject `&&`/trailing `&`.
+5. A segment **without `=`** must be an allowlisted flag.
+6. A segment with **exactly one `=`** must be a schema-listed value parameter. Empty values are valid only for `note`.
+7. Canonicalize each name/value via single percent-decode, strict UTF-8, and re-encode with uppercase hex percent escapes.
+8. Reject empty names and duplicate names **after canonicalization**.
+9. Sort ascending by canonical name and join with `&`. Flags keep `name`; values keep `name=value`.
+10. Pass **the exact parsed typed values** to the business handler, or use another parser proven compatible.
 
-### 5.3. Golden fixtures cho hợp đồng
+### 5.3. Golden Fixtures for the Contract
 
-| Raw query | Canonical / kết quả | Lý do |
+| Raw query | Canonical / outcome | Reason |
 |---|---|---|
-| `dryRun` | `dryRun` | Flag giữ không có `=` |
-| `dry%52un` | `dryRun` | Encoded name được chuẩn hóa |
-| `note=` | `note=` | Value rỗng |
-| `page=2&dryRun&note=` | `dryRun&note=&page=2` | Sort, vẫn giữ loại |
-| `note=&page=2&dry%52un` | `dryRun&note=&page=2` | Tương đương theo contract |
-| `includeMeta&dryRun` | `dryRun&includeMeta` | Sort flags |
+| `dryRun` | `dryRun` | Flag kept without `=` |
+| `dry%52un` | `dryRun` | Encoded name normalized |
+| `note=` | `note=` | Empty value |
+| `page=2&dryRun&note=` | `dryRun&note=&page=2` | Sorted, preserving types |
+| `note=&page=2&dry%52un` | `dryRun&note=&page=2` | Equivalent per contract |
+| `includeMeta&dryRun` | `dryRun&includeMeta` | Flags sorted |
 | `note=caf%C3%A9` | `note=caf%C3%A9` | UTF-8 |
 | `note=%41` | `note=A` | Encoded unreserved |
-| `note=%2f` | `note=%2F` | Hex uppercase |
+| `note=%2f` | `note=%2F` | Uppercase hex |
 | `note=1%2B2` | `note=1%2B2` | Encoded plus |
-| `note=%252F` | `note=%252F` | Không double-decode |
-| Query absent (`null`) | `""` | Không có query |
-| `""` sau dấu hỏi | **Reject** | Empty query |
-| `dryRun=` | **Reject** | Flag bị truyền như value |
-| `note` | **Reject** | Value thiếu dấu `=` |
+| `note=%252F` | `note=%252F` | No double-decoding |
+| Absent query (`null`) | `""` | No query |
+| `""` after question mark | **Reject** | Empty query |
+| `dryRun=` | **Reject** | Flag passed as value |
+| `note` | **Reject** | Value missing `=` |
 | `dryRun&dry%52un` | **Reject** | Duplicate canonical name |
 | `note=&note=x` | **Reject** | Duplicate value parameter |
-| `page=0` | **Reject** | Value không đúng schema |
-| `debug` | **Reject** | Flag không nằm trong allowlist |
+| `page=0` | **Reject** | Value violates schema |
+| `debug` | **Reject** | Flag not in allowlist |
 | `=x` | **Reject** | Empty name |
 | `note=hello+world` | **Reject** | Raw plus |
-| `note=%C3%28` | **Reject** | UTF-8 hỏng |
+| `note=%C3%28` | **Reject** | Malformed UTF-8 |
 
-**Điểm cốt lõi:** `dryRun` và `dryRun=` không bị canonical về cùng biểu diễn. `dryRun=` bị reject vì sai schema. `note=` được accept nhưng `note` bị reject. Những quy tắc này phải phù hợp với parser ở tầng nghiệp vụ.
+**Key takeaway:** `dryRun` and `dryRun=` do not canonicalize to the same representation. `dryRun=` is rejected for violating schema. `note=` is accepted while `note` is rejected. These rules must align with the business layer parser.
 
-## 6. Đưa query vào canonical request HMAC
+## 6. Embedding the Query in the HMAC Canonical Request
 
-Canonical query chỉ là một thành phần của canonical request. Hợp đồng `hmac-flag-v1` quy định **10 dòng**:
+The canonical query is only one component of the canonical request. Contract `hmac-flag-v1` specifies **10 lines**:
 
-| Dòng | Trường | Cách biểu diễn |
+| Line | Field | Representation |
 |---|---|---|
 | 1 | Version | Literal `hmac-flag-v1` |
-| 2 | Method | `GET` hoặc `POST` theo request thật |
-| 3 | Path | Raw encoded path, ví dụ `/v1/orders` |
-| 4 | Canonical query | Từ thuật toán mục 5 |
-| 5 | Content-Type | Một signed header; trim, lowercase bằng `Locale.ROOT`, vắng mặt là `""` |
+| 2 | Method | `GET` or `POST` matching actual request |
+| 3 | Path | Raw encoded path, e.g., `/v1/orders` |
+| 4 | Canonical query | From Section 5 algorithm |
+| 5 | Content-Type | Signed header; trimmed, lowercased via `Locale.ROOT`, `""` if absent |
 | 6 | Client ID | `X-Client-Id` |
 | 7 | Key ID | `X-Key-Id` |
-| 8 | Timestamp | `X-Timestamp`, Unix epoch seconds thập phân canonical |
-| 9 | Nonce | `X-Nonce`, Base64URL không padding của 16–32 byte CSPRNG |
-| 10 | Body digest | SHA-256 raw request body, lowercase hex |
+| 8 | Timestamp | `X-Timestamp`, canonical decimal Unix epoch seconds |
+| 9 | Nonce | `X-Nonce`, unpadded Base64URL of 16–32 CSPRNG bytes |
+| 10 | Body digest | SHA-256 of raw request body, lowercase hex |
 
-Các dòng nối bằng LF (`\n`), **không có LF cuối**; canonical string được mã hóa UTF-8. Tag ký bằng **HMAC-SHA-256 đầy đủ 32 byte** và truyền qua `X-Signature` bằng Base64URL không padding. Secret là khóa CSPRNG đủ mạnh được cấp riêng cho client/audience, **không đưa trong HTTP request**.
+Lines are joined by LF (`\n`), **with no trailing LF**; the canonical string is UTF-8 encoded. The tag is signed using **full 32-byte HMAC-SHA-256** and sent in `X-Signature` as unpadded Base64URL. The secret is a strong CSPRNG key provisioned per client/audience and **never sent in HTTP requests**.
 
-### 6.1. Ví dụ request có flag và value rỗng
+### 6.1. Example Request with Flag and Empty Value
 
 ~~~http
 POST /v1/orders?page=2&dryRun&note= HTTP/1.1
@@ -321,29 +321,29 @@ merchant-17
 key-2026-11
 1795824000
 b75sZVQmhTBcfnX-bNbGqw
-<sha256-hex-cua-raw-body>
+<sha256-hex-of-raw-body>
 ~~~
 
-Dòng cuối trong dấu ngoặc nhọn góc chỉ là **placeholder**: phải tính SHA-256 thật từ byte body. Nếu body rỗng, digest SHA-256 là:
+The last line in angle brackets is only a **placeholder**: compute the real SHA-256 from body bytes. For an empty body, the SHA-256 digest is:
 
 ~~~text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Khi request không có query, **dòng thứ tư trống**; khi có dấu hỏi nhưng query rỗng, request **bị từ chối** trước phép ký. Bên nhận tra secret theo `(clientId, keyId, audience)` và kiểm tra các trường đã ký, không tin secret do client gửi.
+When the request has no query, **the fourth line is blank**; when `?` is present with an empty query, the request **is rejected** before signing. The receiver looks up the secret by `(clientId, keyId, audience)` and validates the signed fields, never trusting a client-supplied secret.
 
-### 6.2. Vì sao phải ký cả method, path, header và body?
+### 6.2. Why Sign Method, Path, Headers, and Body Too?
 
-Nếu chỉ ký query `dryRun&note=` mà bỏ method, attacker có thể thử chuyển từ `GET` sang `POST`. Nếu bỏ path, attacker có thể chuyển query sang endpoint khác. Nếu bỏ body digest, nội dung order có thể bị thay. Chính sách ký phải ràng buộc **những thành phần thực sự ảnh hưởng tới hành động nghiệp vụ**.
+If only the query `dryRun&note=` is signed without the method, an attacker could try flipping `GET` to `POST`. Without the path, the query could be moved to another endpoint. Without the body digest, the order payload could be altered. The signing policy must bind **every component that affects business execution**.
 
-Chỉ thay đổi thứ tự query (giữ đủ cặp name/value đã duyệt) được chấp nhận theo contract có sort. **Mọi thay đổi làm khác canonical query phải làm HMAC tag không còn hợp lệ với xác suất áp đảo.**
+Only query order permutations (retaining the full validated name/value pairs) are accepted under a sorting contract. **Any non-equivalent change to signed components must invalidate the HMAC tag with overwhelming probability.**
 
 
-## 7. Java 17: giữ đúng flag và empty value khi ký HMAC
+## 7. Java 17: Preserving Flags and Empty Values When Signing HMAC
 
-Ví dụ JDK 17+ dưới đây là mã Java tự chạy. Mục tiêu không phải xây một HTTP server hoàn chỉnh mà là **giữ sự khác nhau giữa một tham số không có dấu bằng và một tham số có value rỗng**, percent-decode chính xác, kiểm tra schema, sort rồi đưa canonical bytes vào HMAC-SHA-256.
+The JDK 17+ example below is runnable standalone Java code. Its goal is not to build a complete HTTP server, but to **preserve the difference between a valueless parameter and an empty-value parameter**, percent-decode accurately, validate schema, sort, and feed canonical bytes into HMAC-SHA-256.
 
-### 7.1. Mã nguồn Java
+### 7.1. Java Source Code
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -376,7 +376,7 @@ public final class ValuelessQueryHmacDemo {
 
     private ValuelessQueryHmacDemo() {}
 
-    // null ở value biểu diễn flag; "" là empty value.
+    // null value represents a flag; "" represents an empty value.
     public record Param(String name, String value, boolean flag) {}
 
     public record ParsedQuery(String canonical, List<Param> params) {}
@@ -597,7 +597,7 @@ public final class ValuelessQueryHmacDemo {
                 .encodeToString(hmac(secret, canonicalBytes(r)));
     }
 
-    // Lõi MAC, chưa thực hiện key lookup, replay check, authorization.
+    // MAC core only; does not yet perform key lookup, replay check, or authorization.
     public static boolean verifyMac(Request r, byte[] secret, String sig)
             throws GeneralSecurityException {
         if (sig == null || sig.length() != 43) return false;
@@ -701,22 +701,22 @@ public final class ValuelessQueryHmacDemo {
 }
 ~~~
 
-Lưu mã thành `ValuelessQueryHmacDemo.java` và chạy trên JDK 17+:
+Save the code as `ValuelessQueryHmacDemo.java` and run on JDK 17+:
 
 ~~~bash
 javac ValuelessQueryHmacDemo.java
 java ValuelessQueryHmacDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS valueless query canonicalization/HMAC
 ~~~
 
-### 7.2. Typed representation và giới hạn của ví dụ
+### 7.2. Typed Representation and Example Limitations
 
-Khi gọi `parseQuery("dryRun&note=")`, kết quả có dạng:
+Calling `parseQuery("dryRun&note=")` yields:
 
 ~~~text
 ParsedQuery:
@@ -726,20 +726,20 @@ ParsedQuery:
     Param(name=note, value="", flag=false)
 ~~~
 
-Đây là khác biệt **có chủ đích**. Internal null chỉ đánh dấu flag, không phải chuỗi ký tự `null` hoặc JSON null. Empty value là chuỗi dài 0, không phải valueless.
+This distinction is **intentional**. Internal null only marks a flag, not the literal string `null` or JSON null. An empty value is a 0-length string, not valueless.
 
-Các giới hạn cần ghi nhớ:
+Limitations to keep in mind:
 
-- `verifyMac` là **lõi mật mã**, chưa phải HMAC request authentication filter production.
-- Code ký timestamp và nonce, kiểm tra định dạng nonce, **chưa kiểm tra độ lệch đồng hồ hoặc nonce đã dùng trong kho chia sẻ**.
-- Ví dụ chỉ hỗ trợ path `/v1/orders` và một schema query đóng. Endpoint thật cần quy tắc path, method, query và quyền truy cập tương ứng.
-- Signed headers phải được kiểm tra **duy nhất**, raw body/framing phải được giới hạn trước khi băm. Byte array của request được snapshot nhưng HTTP adapter vẫn phải bảo vệ dữ liệu gốc.
-- `MessageDigest.isEqual` so **raw MAC bytes**; `String.equals` chỉ dùng cho encoding Base64URL canonical và các fixtures công khai.
-- Một test tự sign rồi verify có thể cùng mắc lỗi ở hai phía. Cần **golden fixtures độc lập** và test vector RFC 4231 để xác nhận HMAC-SHA-256 giữa các implementation.
+- `verifyMac` is **the cryptographic core**, not a production HMAC request authentication filter.
+- The code signs timestamp and nonce and validates nonce formatting, **but does not yet verify clock skew or whether the nonce was already used in a shared store**.
+- The example supports only path `/v1/orders` and a closed query schema. Real endpoints require corresponding path, method, query, and access-control rules.
+- Signed headers must be validated **as single-valued**, and raw body/framing must be bounded prior to hashing. The request's byte array is snapshotted, yet the HTTP adapter must still safeguard the original input.
+- `MessageDigest.isEqual` compares **raw MAC bytes**; `String.equals` is used only for canonical Base64URL encoding and public fixtures.
+- A self-sign-and-verify test can share the same bug on both sides. Use **independent golden fixtures** and RFC 4231 test vectors to confirm HMAC-SHA-256 across implementations.
 
-## 8. Servlet/Spring: tránh mất thông tin có hoặc không có dấu bằng
+## 8. Servlet/Spring: Avoiding Loss of Equals-Sign Presence
 
-Với một HTTP Servlet:
+In an HTTP Servlet:
 
 ~~~java
 String pathAtServlet = request.getRequestURI();
@@ -751,28 +751,28 @@ ValuelessQueryHmacDemo.ParsedQuery parsed =
         ValuelessQueryHmacDemo.parseQuery(rawQueryAtServlet);
 ~~~
 
-`getRequestURI()` và `getQueryString()` mô tả request **tại điểm container quan sát**, không bảo đảm byte còn nguyên từ trước gateway. Cần kiểm thử cụ thể với container, reverse proxy, ingress và các rules normalize/query parsing.
+`getRequestURI()` and `getQueryString()` reflect the request **as observed by the container**, without guaranteeing raw bytes remain untouched upstream of a gateway. Test specifically against the container, reverse proxy, ingress, and normalization/query-parsing rules.
 
-**Không lấy `getParameter("dryRun")` hoặc `getParameterMap()` làm nguồn canonical** nếu parser có thể coi `?dryRun` và `?dryRun=` giống nhau, đổi `+` thành space hoặc gộp duplicate. Spring MVC có thể bind Boolean/Optional/Map theo quy tắc riêng tùy version; phải kiểm thử thực tế với schema.
+**Never use `getParameter("dryRun")` or `getParameterMap()` as the canonical source** if the parser may equate `?dryRun` and `?dryRun=`, turn `+` into spaces, or merge duplicates. Spring MVC can bind Booleans/Optionals/Maps differently depending on version; test against the real schema.
 
-Một thiết kế dễ kiểm soát:
+An easy-to-audit design:
 
 ~~~text
 Request adapter:
-    lấy raw target tại điểm tin cậy
-    parse query, từ chối dữ liệu ngoài schema
-    xác minh HMAC, timestamp, nonce và key record
-    chuyển typed ParsedQuery cùng principal cho handler
+    capture raw target at trusted point
+    parse query, reject out-of-schema data
+    verify HMAC, timestamp, nonce, and key record
+    pass typed ParsedQuery alongside principal to handler
 
 Business handler:
-    dùng typed params đã xác minh
-    không parse lại bằng form semantics khác
-    kiểm tra authorization theo action/resource/tenant
+    use verified typed params
+    do not re-parse with different form semantics
+    check authorization per action/resource/tenant
 ~~~
 
-Nếu muốn sử dụng `dryRun=true` hoặc `dryRun=false` thay vì presence-only flag, cần **định nghĩa schema và phiên bản hợp đồng khác** hoặc thay đổi giao thức có kiểm soát; không tự nhập nhằng với `dryRun`.
+If you prefer `dryRun=true` or `dryRun=false` over a presence-only flag, **define a new schema and contract version** or perform a controlled protocol change; never conflate it ambiguously with `dryRun`.
 
-## 9. Gateway, HTTP/2 và HTTP parameter pollution
+## 9. Gateways, HTTP/2, and HTTP Parameter Pollution
 
 ~~~mermaid
 sequenceDiagram
@@ -781,75 +781,75 @@ sequenceDiagram
     participant V as HMAC Verifier
     participant N as Nonce Store
     participant B as Business
-    C->>C: Ký canonical query + request
+    C->>C: Sign canonical query + request
     C->>G: POST /v1/orders?dryRun&note=
-    G->>V: Raw target có thể bị normalize
-    V->>V: Validate flag/empty/duplicate và HMAC
-    V->>V: Kiểm tra timestamp
-    V->>N: Reserve nonce nguyên tử
-    N-->>V: Nonce mới
+    G->>V: Raw target possibly normalized
+    V->>V: Validate flag/empty/duplicate and HMAC
+    V->>V: Check timestamp
+    V->>N: Reserve nonce atomically
+    N-->>V: Fresh nonce
     V->>B: Authenticated principal + typed query
-    B->>B: Authorization và xử lý dryRun
+    B->>B: Authorization and dryRun logic
 ~~~
 
-| Tình huống | Rủi ro | Test/biện pháp |
+| Scenario | Risk | Test/mitigation |
 |---|---|---|
-| `?dryRun` thành `?dryRun=` | Flag thành empty value | Reject sai schema, không rewrite |
-| `?note=` thành `?note` | Giá trị rỗng thành valueless | Bảo toàn raw query |
-| Proxy bỏ tham số valueless | Mất cờ nghiệp vụ | Verify trước biến đổi |
-| Proxy bỏ cặp `note=` vì rỗng | Mất thông tin signed | Không filter tùy ý |
-| Reorder các tên khác nhau | Hợp đồng có sort có thể cùng HMAC | Business không được phụ thuộc order |
-| Gộp `dryRun&dryRun=` | HTTP parameter pollution | Reject duplicate sau canonicalization |
-| Đổi `+` thành space | Form vs URI semantics | Strict parser reject raw plus |
-| HTTP/2 `:path` → HTTP/1.1 target | Có thể mất representation | Test end-to-end qua gateway |
+| `?dryRun` turns into `?dryRun=` | Flag turns into empty value | Reject schema mismatch; do not rewrite |
+| `?note=` turns into `?note` | Empty value turns valueless | Preserve raw query |
+| Proxy drops valueless parameter | Business flag disappears | Verify before transformation |
+| Proxy drops `note=` because it's empty | Signed data lost | Do not filter arbitrarily |
+| Reordering distinct names | Sorting contracts may share HMAC | Business logic must not depend on order |
+| Collapsing `dryRun&dryRun=` | HTTP parameter pollution | Reject duplicates after canonicalization |
+| Changing `+` to space | Form vs. URI semantics | Strict parser rejects raw plus |
+| HTTP/2 `:path` → HTTP/1.1 target | Representation may be lost | Test end-to-end through gateway |
 
-Không tin `X-Original-URI` hay `X-Forwarded-*` do client tự đặt. Nếu phải đưa original request target từ gateway đến verifier, gateway đáng tin phải xóa header do client khai, thiết lập giá trị nội bộ và bảo vệ kết nối (mTLS/network policy khi phù hợp). Cân nhắc xác minh HMAC ở edge **trước** normalize.
+Never trust caller-supplied `X-Original-URI` or `X-Forwarded-*`. If the original request target must travel from the gateway to the verifier, the trusted gateway must strip caller-declared headers, set internal values, and secure the link (mTLS/network policy as appropriate). Consider verifying HMAC at the edge **before** normalization.
 
-Một ví dụ parameter pollution:
+An example of parameter pollution:
 
 ~~~text
 Raw query:       dryRun&dryRun=
-Verifier parser: lấy first -> dryRun=true
-Handler parser:  lấy last  -> dryRun=false/empty
+Verifier parser: takes first -> dryRun=true
+Handler parser:  takes last  -> dryRun=false/empty
 ~~~
 
-Một HMAC trên dữ liệu bị chọn lọc có thể bỏ sót giá trị handler sẽ xử lý. Contract của bài reject cả `dryRun=` và duplicate canonical name; **typed params đã xác minh** cần được dùng nhất quán cho policy và nghiệp vụ.
+An HMAC over selectively picked data can omit the value the handler will execute. This lesson's contract rejects both `dryRun=` and duplicate canonical names; **verified typed params** must be used consistently for policy and business logic.
 
-## 10. Chống replay và key rotation
+## 10. Anti-Replay and Key Rotation
 
-**Canonical query không tự chống replay.** Một request có method/path/query/body và MAC hoàn toàn đúng vẫn có thể bị gửi lại nguyên trạng.
+**A canonical query does not prevent replay on its own.** A request with an entirely valid method/path/query/body and MAC can still be replayed verbatim.
 
-### 10.1. Timestamp và nonce
+### 10.1. Timestamp and Nonce
 
-Quy tắc minh họa:
+Illustrative rules:
 
 ~~~text
 nowSeconds - 300 <= signedTimestamp <= nowSeconds + 300
-HMAC đúng với secret theo client/key/audience
+Valid HMAC with secret for client/key/audience
 nonceScope = (clientId, keyId, audience, nonce)
-atomic reserve nonce sau khi MAC hợp lệ
-TTL đủ che phủ cửa sổ chấp nhận timestamp
+atomically reserve nonce after valid MAC
+TTL long enough to cover timestamp acceptance window
 ~~~
 
-Với cửa sổ ±300 giây, kho nonce dùng chung có thể dùng Redis primitive tương đương `SET key 1 NX EX 600` theo chính sách đã thiết kế. Không dùng `GET` rồi `SET` vì hai node có thể cùng chấp nhận nonce. Không reserve trước MAC đúng: attacker có thể chiếm nonce của request thật bằng signature giả. Nếu kho nonce không khả dụng mà anti-replay là bắt buộc, **fail closed**.
+For a ±300-second window, a shared nonce store can use a Redis primitive equivalent to `SET key 1 NX EX 600` per the designed policy. Never use `GET` then `SET` because two nodes could accept the same nonce concurrently. Never reserve before the MAC verifies: an attacker could exhaust legitimate request nonces with forged signatures. If the nonce store is unavailable and anti-replay is mandatory, **fail closed**.
 
-Với request tạo đơn hàng, một retry hợp lệ với **nonce mới** vẫn có thể gây ghi dữ liệu hai lần. Cần thêm **idempotency key**; nếu nó ảnh hưởng hành vi, hãy đưa vào dữ liệu ký theo hợp đồng.
+For order-creation requests, a legitimate retry with a **fresh nonce** can still duplicate data writes. Add an **idempotency key**; if it influences behavior, include it in the signed data per the contract.
 
-### 10.2. Key ID và rotation
+### 10.2. Key ID and Rotation
 
-| Key state | Receiver phải làm gì? |
+| Key state | What must the receiver do? |
 |---|---|
-| `ACTIVE` | Có thể verify với secret được cấp |
-| `VERIFY_ONLY` | Chỉ verify trong cửa sổ overlap có deadline |
-| `REVOKED` | Reject dù query/canonical bytes/MAC đúng |
-| Không thuộc client/audience | Reject, không thử secret của tenant khác |
-| Key ID không tồn tại | Reject, không fallback secret mặc định |
+| `ACTIVE` | May verify with provisioned secret |
+| `VERIFY_ONLY` | Verify only during an overlap window with a deadline |
+| `REVOKED` | Reject even if query/canonical bytes/MAC match |
+| Not owned by client/audience | Reject; never try another tenant's secret |
+| Non-existent Key ID | Reject; never fall back to a default secret |
 
-Secret được cấp qua secret manager/KMS hoặc kho bảo vệ thích hợp, nên có entropy cao và tách theo môi trường/đối tác/audience. Mỗi lần đổi key, `Mac.init` phải nạp **khóa đúng cho request đó**; `mac.reset()` không thực hiện rotation.
+Secrets are provisioned via a secret manager/KMS or appropriate secure vault, should have high entropy, and must be isolated per environment/partner/audience. Every time a key changes, `Mac.init` must load **the exact key for that request**; `mac.reset()` does not perform rotation.
 
-## 11. Authentication không thay thế authorization
+## 11. Authentication Does Not Replace Authorization
 
-Giả sử merchant 17 biết secret của mình và ký `POST /v1/orders?includeMeta&note=` hợp lệ, nhưng nghiệp vụ định truy cập metadata thuộc merchant 42:
+Suppose merchant 17 knows its secret and validly signs `POST /v1/orders?includeMeta&note=`, yet the business operation attempts to read metadata belonging to merchant 42:
 
 ~~~text
 Authentication:
@@ -857,7 +857,7 @@ Authentication:
     MAC = valid
     canonicalQuery = includeMeta&note=
     timestamp = valid
-    nonce = new
+    nonce = fresh
 
 Authorization:
     action = orders:metadata:read
@@ -866,18 +866,18 @@ Authorization:
     decision = DENY
 ~~~
 
-HMAC cho biết bên gửi nắm secret tương ứng, không tự cấp quyền dùng `includeMeta`, đọc tài nguyên khác tenant hoặc ghi đơn hàng. Authorization phải dùng **principal, hành động, tài nguyên thật và tenant**, dù query đã ký hoàn toàn đúng.
+HMAC proves the sender possesses the corresponding secret; it does not grant permission to use `includeMeta`, read another tenant's resources, or write orders. Authorization must evaluate **the principal, action, actual resource, and tenant**, even when the query is signed flawlessly.
 
-## 12. Ma trận kiểm thử
+## 12. Test Matrix
 
-### 12.1. Query fixtures
+### 12.1. Query Fixtures
 
 | Raw query | Expected |
 |---|---|
-| `null` | Canonical rỗng, không có param |
+| `null` | Empty canonical, no params |
 | `""` | Reject |
 | `dryRun` | Flag=true, value=null |
-| `note=` | Flag=false, value rỗng |
+| `note=` | Flag=false, empty value |
 | `dryRun=` | Reject |
 | `note` | Reject |
 | `page=2&dryRun&note=` | `dryRun&note=&page=2` |
@@ -892,31 +892,31 @@ HMAC cho biết bên gửi nắm secret tương ứng, không tự cấp quyền
 | `note=hello+world` | Reject raw plus |
 | `note=1%2B2` | Accept percent-encoded plus |
 | `page=0` / `page=` | Reject invalid page |
-| 51 parameters | Reject theo giới hạn |
+| 51 parameters | Reject per limit |
 
-### 12.2. Tampering với chữ ký đã tạo
+### 12.2. Tampering with a Generated Signature
 
-Từ một chữ ký hợp lệ của `POST /v1/orders?dryRun&note=&page=2`:
+Starting from a valid signature on `POST /v1/orders?dryRun&note=&page=2`:
 
-| Thay đổi sau ký | Kỳ vọng |
+| Post-signing change | Expectation |
 |---|---|
-| Bỏ `dryRun` | HMAC fail |
-| Đổi `dryRun` thành `dryRun=` | Reject query |
-| Đổi `note=` thành `note=x` | HMAC fail |
-| Đổi `note=` thành `note` | Reject query |
-| Thêm `includeMeta` | HMAC fail |
-| Đổi `page=2` thành `page=3` | HMAC fail |
-| Đảo thứ tự query theo contract sort | MAC vẫn hợp lệ |
-| Đổi `POST` thành `GET` | HMAC fail |
-| Đổi path, client ID, key ID hoặc body/header đã ký | HMAC fail hoặc reject key/route |
-| Phát lại cùng timestamp/nonce | Nonce store reject |
-| MAC đúng nhưng resource khác tenant | Authorization deny |
+| Remove `dryRun` | HMAC fail |
+| Change `dryRun` to `dryRun=` | Reject query |
+| Change `note=` to `note=x` | HMAC fail |
+| Change `note=` to `note` | Reject query |
+| Add `includeMeta` | HMAC fail |
+| Change `page=2` to `page=3` | HMAC fail |
+| Reorder query per contract sort | MAC remains valid |
+| Change `POST` to `GET` | HMAC fail |
+| Change path, client ID, key ID, or signed body/headers | HMAC fail or reject key/route |
+| Replay same timestamp/nonce | Nonce store rejects |
+| Valid MAC but resource in another tenant | Authorization denies |
 
-Các ca bị từ chối ngay ở validation không bắt buộc phải cho kết quả `invalid_signature`; hãy assert **không vào business handler** và mã lỗi tương ứng với hợp đồng API.
+Cases rejected directly during validation need not return `invalid_signature`; assert **the business handler is never entered** and the error code matches the API contract.
 
-### 12.3. Gateway integration tests
+### 12.3. Gateway Integration Tests
 
-Gửi cùng dữ liệu qua HTTP/1.1 và HTTP/2, gateway và container thực tế:
+Send identical inputs over HTTP/1.1 and HTTP/2 through the real gateway and container:
 
 ~~~text
 GET /v1/orders
@@ -931,65 +931,65 @@ GET /v1/orders?note=hello%20world
 GET /v1/orders?note=hello+world
 ~~~
 
-Đối chiếu ba lớp: **raw target tại verifier**, **typed canonical query** và **giá trị cuối cùng controller/authorization sử dụng**. Kiểm tra thêm cache hit/miss, route rewrite, duplicate signed headers và nhiều verifier nodes nếu production sử dụng chúng.
+Compare all three layers: **raw target at verifier**, **typed canonical query**, and **final values used by controller/authorization**. Also verify cache hits/misses, route rewrites, duplicate signed headers, and multiple verifier nodes if used in production.
 
-### 12.4. Property-based tests
+### 12.4. Property-Based Tests
 
-- Determinism: cùng raw query hợp lệ → cùng canonical bytes.
-- Idempotence: canonicalize kết quả lần nữa không đổi output.
-- Order independence: hoán vị tên khác nhau không đổi canonical.
-- Flag preservation: `dryRun` không bị biến thành `dryRun=`.
-- Empty value preservation: `note=` không bị biến thành `note`.
-- Strict decoding: reject malformed percent, UTF-8 và duplicate after decode.
-- MAC binding: thay canonical bytes đáng kể → tag thay đổi với xác suất áp đảo.
+- Determinism: identical valid raw query → identical canonical bytes.
+- Idempotence: canonicalizing the result again does not alter output.
+- Order independence: permuting distinct names does not change canonical output.
+- Flag preservation: `dryRun` never becomes `dryRun=`.
+- Empty value preservation: `note=` never becomes `note`.
+- Strict decoding: reject malformed percent escapes, UTF-8, and post-decode duplicates.
+- MAC binding: any meaningful change to canonical bytes changes the tag with overwhelming probability.
 
-Sử dụng **golden fixtures độc lập**, test vector RFC 4231 cho HMAC và dữ liệu thử nghiệm thay vì production secrets. Fuzz phải có giới hạn thời gian, kích thước và tài nguyên.
+Use **independent golden fixtures**, RFC 4231 test vectors for HMAC, and test credentials rather than production secrets. Fuzzing must enforce time, size, and resource bounds.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-1. **Định nghĩa schema:** tên nào là flag, tên nào có value; empty value có hợp lệ không?
-2. **Quyết định dấu hỏi cuối:** `/path` và `/path?` tương đương hay reject?
-3. **Validate raw input:** duplicate sau decode, tên rỗng, dấu cộng, percent/UTF-8 lỗi, giới hạn size.
-4. **Định nghĩa tương đương:** sắp xếp hay ký raw query; Unicode và encoding dùng quy tắc nào?
-5. **Bảo toàn semantics:** verifier và handler dùng typed params nhất quán.
-6. **Ký đủ thành phần:** method, path, query, header và raw body digest; ràng buộc audience đáng tin.
-7. **Bảo vệ secret:** lookup đúng client/key/audience, rotation, revoke, không fallback.
-8. **Chống replay:** timestamp, nonce ngẫu nhiên, kho chung ghi nguyên tử, fail closed.
-9. **Phân quyền:** kiểm tra action/resource/tenant cho cả flag như `includeMeta`.
-10. **Kiểm thử toàn tuyến:** gateway, servlet/Spring, business controller, cache và multi-node.
-11. **Quan sát an toàn:** phân loại `invalid_query`, `invalid_signature`, `replayed_nonce`, `permission_denied`; không log secret, expected tag hay body nhạy cảm.
+1. **Define schema:** which names are flags, which take values; are empty values allowed?
+2. **Decide trailing `?`:** are `/path` and `/path?` equivalent or rejected?
+3. **Validate raw input:** post-decode duplicates, empty names, plus signs, invalid percent/UTF-8, size bounds.
+4. **Define equivalence:** sort or sign raw query; which rules govern Unicode and encoding?
+5. **Preserve semantics:** verifier and handler consume consistent typed params.
+6. **Sign sufficient components:** method, path, query, headers, and raw body digest; bind trusted audience.
+7. **Protect secrets:** look up exact client/key/audience, support rotation, revocation, no fallback.
+8. **Prevent replay:** timestamp, random nonce, shared store atomic write, fail closed.
+9. **Authorize:** verify action/resource/tenant even for flags like `includeMeta`.
+10. **End-to-end tests:** gateway, servlet/Spring, business controller, cache, and multi-node.
+11. **Safe observability:** classify `invalid_query`, `invalid_signature`, `replayed_nonce`, `permission_denied`; never log secrets, expected tags, or sensitive bodies.
 
-Có thể trả `400` cho malformed query, `401` cho authentication sai, `403` khi thiếu quyền, `413` cho body quá lớn, `503` khi dependency xác thực bắt buộc không sẵn sàng; chính sách thực tế tùy API contract và yêu cầu hạn chế lộ thông tin.
+You may return `400` for malformed queries, `401` for failed authentication, `403` for missing permissions, `413` for oversized bodies, and `503` when a mandatory auth dependency is unavailable; exact codes depend on the API contract and information-disclosure requirements.
 
-## 14. Bài tập
+## 14. Exercises
 
-**Bài 1 — Phân loại:** Hãy xác định kết quả của `/orders`, `/orders?`, `/orders?dryRun`, `/orders?dryRun=`, `/orders?note=` và `/orders?=x` theo contract của bài.
+**Exercise 1 — Classification:** Determine the outcomes for `/orders`, `/orders?`, `/orders?dryRun`, `/orders?dryRun=`, `/orders?note=`, and `/orders?=x` under this lesson's contract.
 
-**Bài 2 — Parser mismatch:** Một parser trả `""` cho cả `?dryRun` và `?dryRun=`. Vì sao việc dùng nó để dựng HMAC là không phù hợp? Đề xuất typed representation giữ được dấu bằng.
+**Exercise 2 — Parser mismatch:** A parser returns `""` for both `?dryRun` and `?dryRun=`. Why is using it to build an HMAC unsuitable? Propose a typed representation preserving equals-sign presence.
 
-**Bài 3 — Sort:** So sánh `page=2&dryRun&note=` với `note=&page=2&dryRun`. Khi nào chúng cùng canonical, khi nào không?
+**Exercise 3 — Sorting:** Compare `page=2&dryRun&note=` with `note=&page=2&dryRun`. When do they canonicalize identically, and when do they not?
 
-**Bài 4 — Duplicate:** Vì sao `dryRun&dry%52un` phải bị reject? Hãy mô tả cách first-value/last-value giữa proxy và handler có thể tạo lỗ hổng.
+**Exercise 4 — Duplicates:** Why must `dryRun&dry%52un` be rejected? Describe how first-value/last-value disagreement between proxy and handler creates a vulnerability.
 
-**Bài 5 — Dấu cộng:** Khác biệt giữa `note=1+2`, `note=1%2B2` và `note=1%202` là gì?
+**Exercise 5 — Plus signs:** What is the difference between `note=1+2`, `note=1%2B2`, and `note=1%202`?
 
-**Bài 6 — Gateway:** Gateway chuyển `?dryRun` thành `?dryRun=` vì “tối ưu query”. Thiết kế nào bảo đảm request không bị diễn giải sai mà không tắt HMAC?
+**Exercise 6 — Gateway:** A gateway converts `?dryRun` to `?dryRun=` as "query optimization." What design guarantees requests are not misinterpreted without disabling HMAC?
 
-**Bài 7 — Replay:** Request có canonical query và MAC đúng được phát lại cùng timestamp/nonce. Thành phần nào phải reject, và vì sao?
+**Exercise 7 — Replay:** A request with a valid canonical query and MAC is replayed with the same timestamp/nonce. Which component must reject it, and why?
 
-**Bài 8 — Phân quyền:** Merchant A ký `?includeMeta` để xem dữ liệu của merchant B. Vì sao MAC đúng không đủ và tầng nào phải từ chối?
+**Exercise 8 — Authorization:** Merchant A signs `?includeMeta` to inspect merchant B's data. Why is a valid MAC insufficient and which layer must deny it?
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Query không có giá trị** là một sự khác biệt về **biểu diễn và ngữ nghĩa**, không đơn giản chỉ là empty string. `?flag`, `?flag=`, `?` và không có query có thể có tác dụng khác nhau. Signing contract phải **chọn và kiểm thử một chính sách duy nhất**: reject, gộp có chủ đích hoặc bảo toàn sự khác biệt. Chữ ký HMAC phải ràng buộc đúng method/path/query/header/body theo hợp đồng, đồng thời verifier và business handler phải **hiểu cùng một typed query**. Secret/key rotation, timestamp/nonce chống replay, gateway compatibility và **authorization trên hành động/tài nguyên cuối cùng** vẫn là các bước bảo mật độc lập.
+**Valueless queries** represent a difference in **both representation and semantics**, not simply an empty string. `?flag`, `?flag=`, `?`, and an absent query can have distinct effects. The signing contract must **choose and verify one consistent policy**: reject, intentionally collapse, or preserve the difference. The HMAC signature must bind method/path/query/headers/body per contract while the verifier and business handler **share the exact same typed query**. Secret/key rotation, timestamp/nonce anti-replay, gateway compatibility, and **authorization on the final action/resource** remain independent security layers.
 
-**Tài liệu tham khảo:**
+**References:**
 
 - [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): query, percent-encoding, unreserved characters.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI và HTTP method semantics.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target và parsing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-header `:path`.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI and HTTP method semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target and parsing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): `:path` pseudo-header.
 - [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104): keyed-hash message authentication.
-- [RFC 4231 — HMAC test vectors](https://www.rfc-editor.org/rfc/rfc4231): tham khảo kết quả HMAC-SHA-256 độc lập.
-- [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): `getInstance`, `init` và `doFinal`.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): một chuẩn tham khảo ký HTTP components. Hợp đồng `hmac-flag-v1` là **ví dụ học tập riêng**, không tự nhận tương thích RFC 9421.
+- [RFC 4231 — HMAC test vectors](https://www.rfc-editor.org/rfc/rfc4231): independent HMAC-SHA-256 reference results.
+- [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): `getInstance`, `init`, and `doFinal`.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): reference standard for signing HTTP components. The `hmac-flag-v1` contract is **a custom educational example** and does not claim RFC 9421 compliance.

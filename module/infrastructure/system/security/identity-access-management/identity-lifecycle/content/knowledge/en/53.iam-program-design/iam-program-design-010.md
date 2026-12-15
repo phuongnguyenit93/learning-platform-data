@@ -1,413 +1,413 @@
-# Ghi lại quyết định khi thiết kế chương trình IAM
+# Documenting Decisions in IAM Program Design
 
-Một chương trình **Identity and Access Management (IAM)** luôn phải đưa ra những lựa chọn có tác động lâu dài: hệ thống nào là nguồn danh tính có thẩm quyền; tài khoản nào được quản lý; role và policy được định nghĩa ra sao; quyền nào cấp tự động; ai phê duyệt; khi nào phải review; chứng cứ nào đủ để tuyên bố Leaver đã được thu hồi quyền. Nếu các quyết định đó chỉ nằm trong cuộc họp, tin nhắn hoặc trí nhớ của một kỹ sư, tổ chức sẽ khó giải thích tại sao hệ thống hoạt động như hiện tại và càng khó thay đổi an toàn.
+An **Identity and Access Management (IAM)** program must always make choices with long-term consequences: which system is the authoritative identity source; which accounts are governed; how roles and policies are defined; which rights are auto-granted; who approves; when reviews occur; and what evidence suffices to declare a Leaver's access revoked. If those decisions exist only in meetings, chat messages, or one engineer's memory, the organization will struggle to explain why systems behave as they do and even more to change them safely.
 
-**Ghi lại quyết định** là tạo một hồ sơ có cấu trúc, đủ bối cảnh và trách nhiệm giải trình để người khác biết: **đã quyết định điều gì, vì sao, dựa trên căn cứ nào, ai có thẩm quyền, những phương án nào bị loại bỏ, tác động và rủi ro ra sao, khi nào áp dụng, cần kiểm chứng gì và điều kiện nào buộc phải xem xét lại**.
+**Documenting decisions** means creating a structured record with sufficient context and accountability so others know: **what was decided, why, on what basis, who held authority, which alternatives were rejected, what the impacts and risks are, when it applies, what must be verified, and what conditions require revisiting it**.
 
-Ví dụ, công ty chọn **HRIS là nguồn thẩm quyền của trạng thái nhân viên** và chọn **VMS là nguồn của ngày hết hạn hợp đồng nhà thầu**. Một năm sau, hệ thống được thêm tính năng HRIS ghi nhận nhà thầu. Nếu không có hồ sơ quyết định cũ, đội tích hợp có thể dùng quy tắc “giá trị cập nhật gần nhất thắng”, làm một event HRIS không phù hợp tự gia hạn quyền nhà thầu vốn đã hết hiệu lực theo VMS.
+For example, a company designates **HRIS as the authoritative source for employee status** and **VMS for contractor end dates**. A year later, a new HRIS feature starts tracking contractors. Without the historical decision record, the integration team might apply a "last write wins" rule, allowing an invalid HRIS event to automatically extend a contractor's access that had already expired in VMS.
 
-Bài này thuộc chương **Thiết kế chương trình IAM**, module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Nội dung áp dụng cho vòng đời **Joiner–Mover–Leaver (JML)** từ xác minh danh tính, tạo account và cấp quyền đến rà soát, thu hồi, kiểm toán; đồng thời liên kết IdP, SSO, SCIM, RBAC/ABAC, đặc quyền và tài khoản dịch vụ. Trọng tâm ở đây là **hồ sơ ra quyết định và quản trị quyết định**, không chỉ ghi log thao tác hệ thống.
+This lesson belongs to the **IAM Program Design** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Content applies across the **Joiner–Mover–Leaver (JML)** lifecycle from identity verification, account creation, and provisioning to reviews, revocation, and auditing; connecting IdP, SSO, SCIM, RBAC/ABAC, privileged access, and service accounts. The focus here is **decision records and decision governance**, not merely logging system operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **decision record**, **decision log/register**, **Architecture Decision Record (ADR)**, policy, approval, audit trail và biên bản họp.
-2. Xác định những quyết định IAM **phải được ghi lại** vì ảnh hưởng tới identity source, scope, role, policy, lifecycle event, phê duyệt, review, audit, metric và vận hành.
-3. Viết hồ sơ quyết định có **vấn đề, bối cảnh, giả định, lựa chọn thay thế, tiêu chí, lựa chọn được duyệt, hệ quả, owner, bằng chứng và trigger xem xét lại**.
-4. Thiết kế **trạng thái, ID, version, hiệu lực, thời hạn, supersession và thay đổi quyết định** không làm mất lịch sử.
-5. Gắn hồ sơ thiết kế với quyền thực tế: source event → policy/approval → provisioning IdP/SCIM/PAM → target readback → reconciliation.
-6. Ghi các ngoại lệ, vấn đề chưa giải quyết và rủi ro được chấp nhận **có người chịu trách nhiệm, biện pháp bù trừ và thời hạn**.
-7. Kiểm tra chất lượng hồ sơ quyết định và xây dựng decision register phục vụ bàn giao, triển khai, kiểm toán và cải tiến.
+1. Distinguish **decision record**, **decision log/register**, **Architecture Decision Record (ADR)**, policy, approval, audit trail, and meeting minutes.
+2. Identify IAM decisions that **must be documented** because they affect identity sources, scope, roles, policies, lifecycle events, approvals, reviews, auditing, metrics, and operations.
+3. Write decision records containing **problem, context, assumptions, alternatives, criteria, chosen option, consequences, owners, evidence, and review triggers**.
+4. Design **statuses, IDs, versions, effective windows, expirations, supersession, and decision edits** without losing history.
+5. Connect design records to actual permissions: source events → policy/approval → IdP/SCIM/PAM provisioning → target readback → reconciliation.
+6. Document exceptions, unresolved issues, and accepted risks **with accountable owners, compensating controls, and expirations**.
+7. Verify decision-record quality and build a decision register for handoff, deployment, auditing, and continuous improvement.
 
-## 2. Vì sao quyết định IAM cần được lưu bền vững?
+## 2. Why Do IAM Decisions Need Durable Records?
 
-Khác với một thay đổi giao diện, quyết định IAM có thể làm hàng nghìn danh tính được cấp hoặc mất quyền. Một thay đổi tưởng như nhỏ — ví dụ sửa mapping `FINANCE_ANALYST → report:export` — có thể cho phép toàn bộ người đang giữ role xuất dữ liệu nhạy cảm.
+Unlike a UI tweak, an IAM decision can grant or strip permissions across thousands of identities at once. A seemingly small change—such as editing the mapping `FINANCE_ANALYST → report:export`—can allow every holder of that role to export sensitive data.
 
-Quyết định được ghi rõ giúp giải quyết năm vấn đề:
+Clearly documented decisions solve five problems:
 
-| Vấn đề | Khi không ghi lại | Khi có hồ sơ quyết định |
+| Problem | Without Documentation | With Decision Records |
 |---|---|---|
-| **Mất bối cảnh** | Không biết vì sao HRIS được ưu tiên hơn directory trong một thuộc tính. | Có lý do, phạm vi, nguồn thẩm quyền và điều kiện thay đổi. |
-| **Mâu thuẫn chính sách** | Mỗi đội hiểu khác nhau về thời điểm Leaver phải bị khóa. | Có một quyết định được duyệt, mốc thời gian và nghĩa vụ kiểm chứng. |
-| **Rủi ro ẩn** | Phương án được chọn chỉ vì connector dễ làm, không đánh giá quyền local còn tồn tại. | Ghi các phương án, rủi ro chưa giải quyết và kế hoạch bù trừ. |
-| **Thay đổi thiếu kiểm soát** | Người mới thay cấu hình mà không biết các phụ thuộc. | Có impact map, owner, version, rollback và trigger review. |
-| **Không đủ căn cứ kiểm toán** | Log chỉ cho thấy ai đã sửa file, không giải thích tại sao được phép. | Hồ sơ lý do, quyết định có thẩm quyền và liên kết với bằng chứng thực thi. |
+| **Loss of context** | Nobody knows why HRIS took precedence over directory for an attribute. | Rationale, scope, authority source, and change conditions are recorded. |
+| **Policy conflicts** | Teams interpret Leaver lock timing differently. | One approved decision, clear milestones, and verification duties exist. |
+| **Hidden risks** | An option was chosen simply for easy connector setup without checking lingering local accounts. | Documents alternatives, unresolved risks, and compensating plans. |
+| **Uncontrolled changes** | New staff edit configs unaware of downstream dependencies. | Provides impact map, owner, version, rollback, and review triggers. |
+| **Insufficient audit basis** | Logs show only who edited a file, not why it was permitted. | Preserves rationale, authorized approval, and links to execution evidence. |
 
-**Mục tiêu không phải tăng số lượng tài liệu.** Mục tiêu là giảm các quyết định vô hình, đặc biệt quyết định có ảnh hưởng đến nguyên tắc *least privilege*, *Separation of Duties (SoD)*, thời điểm hiệu lực, tính sẵn sàng và quyền truy cập tồn dư.
+**The goal is not increasing paperwork.** The goal is eliminating invisible decisions—especially those affecting *least privilege*, *Separation of Duties (SoD)*, effective timing, availability, and residual access.
 
-## 3. Phân biệt decision record với những tài liệu gần giống
+## 3. Distinguishing Decision Records from Similar Documents
 
-| Thành phần | Nội dung cốt lõi | Ví dụ | Giới hạn |
+| Artifact | Core Content | Example | Limitation |
 |---|---|---|---|
-| **Decision record / ADR** | Lựa chọn và lý do, phương án khác, rủi ro, hệ quả, owner, trạng thái | Chọn nguồn thẩm quyền `employmentStatus` | Không tự thay thế việc thực thi policy. |
-| **Decision register** | Danh mục liên kết các record, trạng thái, trách nhiệm và phụ thuộc | Danh sách IAM-DEC-001...010 | Không thể thay nội dung chi tiết bằng một dòng tiêu đề. |
-| **Policy catalog** | Quy tắc đang có hiệu lực, điều kiện Permit/Deny, assignment, thời hạn | Leaver phải thu hồi role production | Chỉ nói *phải làm gì*; không nhất thiết ghi đủ *vì sao chọn*. |
-| **Approval record** | Ai có thẩm quyền đã duyệt yêu cầu cụ thể | Data owner duyệt xuất báo cáo trong 7 ngày | Không phải mọi approval cá nhân đều là ADR kiến trúc. |
-| **Access review record** | Owner chứng nhận hoặc quyết định thu hồi quyền hiện hữu | Revoke role cũ sau Mover | Không tự mô tả rationale của toàn mô hình quản trị. |
-| **Audit event** | Một sự kiện/hoạt động đã xảy ra, actor, target, outcome, timestamp | `ACCOUNT_DISABLE_REQUESTED` | Không đủ để giải thích lựa chọn thiết kế nếu chỉ có log kỹ thuật. |
-| **Runbook** | Cách vận hành hoặc khắc phục sự cố theo các bước | Xử lý connector SCIM lỗi | Phải bám chính sách đã duyệt; không tự tạo quyền mới. |
-| **Meeting minutes** | Người tham dự, ý kiến và kết luận cuộc họp | Thảo luận chọn IdP | Có thể chứa ý kiến chưa chốt; cần record chính thức cho quyết định có hiệu lực. |
-| **Risk/exception register** | Rủi ro hoặc sai lệch được chấp nhận có điều kiện | Tạm giữ tài khoản local legacy 30 ngày | Phải liên kết quyết định chính nhưng có vòng đời riêng. |
+| **Decision record / ADR** | Choice and rationale, alternatives, risks, consequences, owner, status | Selecting authoritative source for `employmentStatus` | Does not enforce policies by itself. |
+| **Decision register** | Linked catalog of records, statuses, owners, and dependencies | List IAM-DEC-001...010 | A single summary row cannot replace detailed content. |
+| **Policy catalog** | Active rules, Permit/Deny conditions, assignments, expirations | Leaver must revoke production roles | States *what to do*; does not necessarily capture *why chosen*. |
+| **Approval record** | Who with authority approved a specific request | Data owner approves 7-day report export | Not every individual approval is an architectural ADR. |
+| **Access review record** | Owner certifies or revokes existing access | Revoke old role post-Mover | Does not independently document overall governance rationale. |
+| **Audit event** | An event/activity that occurred: actor, target, outcome, timestamp | `ACCOUNT_DISABLE_REQUESTED` | Technical logs alone cannot explain design choices. |
+| **Runbook** | Step-by-step operating or incident recovery instructions | Handling SCIM connector errors | Must adhere to approved policies; never invents new access rules. |
+| **Meeting minutes** | Attendees, opinions, and meeting conclusions | Discussion on choosing an IdP | May contain unfinalized opinions; effective decisions need formal records. |
+| **Risk / exception register** | Conditionally accepted risks or drift | Temporarily retain legacy local account for 30 days | Must link to primary decisions while having its own lifecycle. |
 
-**Lưu ý:** tên **ADR** thường dùng cho quyết định kiến trúc, nhưng mẫu ADR cũng hữu ích cho các lựa chọn thiết kế quản trị IAM. Không cần tạo ADR cho từng lần nhân viên gửi yêu cầu cấp quyền; những request đó nên ở **approval/audit system**. ADR phù hợp khi lựa chọn có tính hệ thống hoặc tạo tiền lệ.
+**Note:** the term **ADR** typically refers to architecture decisions, yet the ADR format also works well for IAM governance design choices. You do not need an ADR every time an employee submits an access request; those belong in the **approval/audit system**. ADRs fit choices that are systemic or precedent-setting.
 
-## 4. Quyết định nào cần ghi lại?
+## 4. Which Decisions Must Be Documented?
 
-Một cách thực tế là chia quyết định thành ba cấp:
+A practical approach splits decisions into three tiers:
 
-1. **Program/architecture decision:** thay đổi cách tổ chức vận hành IAM. Cần decision record đầy đủ.
-2. **Policy/control decision:** xác định điều kiện kiểm soát có hiệu lực trên nhiều đối tượng. Cần owner, version, rationale và quyết định phê duyệt.
-3. **Individual transaction decision:** phê duyệt/thu hồi quyền cho một người hoặc service cụ thể. Cần bản ghi giao dịch có audit, liên kết tới policy/ADR, nhưng không nhất thiết tạo ADR riêng.
+1. **Program / architecture decisions:** alter how the organization runs IAM. Require full decision records.
+2. **Policy / control decisions:** define control conditions applying across many subjects. Require owner, version, rationale, and formal approval.
+3. **Individual transaction decisions:** approving/revoking access for a specific person or service. Require audited transaction records linked to policies/ADRs, without needing separate ADRs.
 
-### Danh mục quyết định theo các cấu phần chương trình
+### Decision Catalog Across Program Components
 
-| Miền thiết kế | Ví dụ quyết định phải lưu | Nếu bỏ qua sẽ xảy ra |
+| Design Domain | Examples of Decisions to Record | What Happens if Omitted |
 |---|---|---|
-| **Identity source** | Thuộc tính nào lấy từ HRIS, VMS, service catalog, SOC; quy tắc xung đột | Nguồn phụ ghi đè trạng thái có thẩm quyền. |
-| **Account scope** | SaaS, cloud, ERP local, shared/service accounts nào nằm trong scope và pha triển khai | Tuyên bố Leaver hoàn tất dù bỏ sót hệ thống. |
-| **Identity correlation** | Khóa nguồn ổn định, xử lý tài khoản trùng, rehire và nhiều quan hệ | Ghép sai account, cấp/thu hồi quyền sai người. |
-| **Role model** | Business/technical roles, birthright, role ownership, cách xử lý role explosion | Quyền không thể giải thích hoặc review. |
-| **Policy model** | RBAC/ABAC, default deny, SoD, thiếu thuộc tính, rule priority | Một hệ thống cho phép còn hệ thống khác từ chối cùng tình huống. |
-| **Lifecycle event** | Ngữ nghĩa Joiner/Mover/Leaver, effectiveAt, ordering, replay, retry | Cấp sớm, thu hồi muộn hoặc áp sự kiện sai thứ tự. |
-| **Approval** | Quyền nào auto-grant, ai có authority, phê duyệt độc lập khi nào | Tự duyệt hoặc cấp quyền nhạy cảm không đúng thẩm quyền. |
-| **Review** | Tần suất theo rủi ro, reviewer, bằng chứng và remediation | Review hình thức, không giải quyết quyền tồn dư. |
-| **Audit** | Event bắt buộc, correlation, retention, target evidence, phân quyền log | Không tái dựng được quyết định hoặc thiếu chứng cứ. |
-| **Metric** | Đơn vị, mẫu số, KPI/SLO, mốc thời gian, account scope version | Dashboard đẹp nhưng không phản ánh quyền thực tế. |
-| **Privileged access** | JIT/PAM, break-glass, điều kiện MFA, session expiry | Đặc quyền lâu dài hoặc kênh khẩn cấp không có kiểm soát. |
-| **Non-human identities** | Workload owner, credential rotation, vòng đời service account | Service account không ai chịu trách nhiệm. |
-| **Resilience** | Khi HRIS/IdP/connector lỗi thì fail closed hay chế độ suy giảm nào | Quyền mới được cấp không kiểm chứng hoặc ngừng hệ thống không cần thiết. |
+| **Identity sources** | Which attributes come from HRIS, VMS, service catalog, SOC; conflict rules | Secondary sources overwrite authoritative state. |
+| **Account scope** | Which SaaS, cloud, local ERP, shared/service accounts fall in scope and rollout phases | Claiming Leaver complete while missing entire systems. |
+| **Identity correlation** | Stable source keys, duplicate handling, rehires, and multiple relationships | Mis-linked accounts; granting/revoking access on wrong people. |
+| **Role model** | Business/technical roles, birthright, role ownership, handling role explosion | Unexplainable or unreviewable permissions. |
+| **Policy model** | RBAC/ABAC, default deny, SoD, missing attributes, rule precedence | One system permits while another denies the exact same scenario. |
+| **Lifecycle events** | Joiner/Mover/Leaver semantics, `effectiveAt`, ordering, replay, retries | Early grants, late revocations, or out-of-order application. |
+| **Approvals** | Which rights auto-grant, who holds authority, when independent approval applies | Self-approval or unauthorized sensitive grants. |
+| **Reviews** | Risk-based cadences, reviewers, evidence, and remediation | Rubber-stamp reviews failing to clean up residual access. |
+| **Auditing** | Mandatory events, correlation, retention, target evidence, log access control | Inability to reconstruct decisions or missing proof. |
+| **Metrics** | Units, denominators, KPIs/SLOs, time milestones, account scope versions | Pretty dashboards failing to reflect actual permissions. |
+| **Privileged access** | JIT/PAM, break-glass, MFA rules, session expiry | Standing privileges or uncontrolled emergency channels. |
+| **Non-human identities** | Workload owners, credential rotation, service account lifecycles | Unowned service accounts. |
+| **Resilience** | Fail-closed vs. degraded modes when HRIS/IdP/connectors fail | Unverified grants or unnecessary system outages. |
 
-Một quyết định đủ lớn để ghi riêng thường thỏa **một hoặc nhiều** tiêu chí: tác động nhiều hệ thống, ảnh hưởng quyền nhạy cảm, phụ thuộc vào giả định có thể thay đổi, khó đảo ngược, tạo ngoại lệ lâu dài hoặc có thể bị chất vấn trong kiểm toán/sự cố.
+A decision large enough for its own record typically meets **one or more** criteria: multi-system impact, sensitive permissions, reliance on mutable assumptions, hard to reverse, creates long-term exceptions, or likely to be questioned in audits or incidents.
 
-### Quyết định chưa có kết luận cũng phải được quản lý
+### Unsettled Decisions Must Also Be Managed
 
-Nếu chưa biết ERP legacy có hỗ trợ đọc lại entitlement, đừng ghi “đã quyết định xác nhận readback”. Hãy tạo record `PROPOSED` hoặc `OPEN_ISSUE`, nêu **giả định đang chờ xác minh**, người chịu trách nhiệm, hạn ra quyết định và tác động tới scope. Không biến giả định thành sự thật chỉ để hoàn thành biểu mẫu.
+If you do not yet know whether a legacy ERP supports entitlement readback, never write "decided to verify via readback." Create a `PROPOSED` or `OPEN_ISSUE` record stating the **pending verification assumption**, accountable owner, decision deadline, and scope impact. Never turn assumptions into fake facts just to finish a template.
 
-## 5. Cấu trúc một hồ sơ quyết định tốt
+## 5. Structure of a Good Decision Record
 
-Một record nên có các thành phần:
+A record should contain these sections:
 
-| Phần | Nội dung bắt buộc | Câu hỏi kiểm tra |
+| Section | Required Content | Verification Question |
 |---|---|---|
-| **Decision ID** | Mã ổn định, không tái sử dụng | Có truy vết được trong policy/config/ticket không? |
-| **Title** | Tên ngắn, thể hiện lựa chọn | Có hiểu đúng việc đã chốt không? |
-| **Status** | Proposed, Accepted, Rejected, Superseded... | Đây là đề xuất hay quy tắc có hiệu lực? |
-| **Context/problem** | Vấn đề, môi trường, yêu cầu nghiệp vụ | Tại sao phải ra quyết định lúc này? |
-| **Scope** | Identity types, systems, tenants, environments, actions | Quyết định áp dụng ở đâu và không áp dụng ở đâu? |
-| **Constraints** | Bảo mật, khả dụng, kỹ thuật, nghĩa vụ, ngân sách | Điều gì không được vi phạm? |
-| **Options** | Các phương án có thể triển khai | Có xem xét lựa chọn thực tế khác không? |
-| **Decision criteria** | Tiêu chí ưu tiên, mức rủi ro, dữ liệu | Vì sao chọn phương án này? |
-| **Chosen decision** | Nguyên tắc/quy tắc cụ thể, không mơ hồ | Đội kỹ thuật có biết phải triển khai gì? |
-| **Rationale** | Căn cứ và trade-off | Nếu điều kiện thay đổi, có thể xét lại không? |
-| **Consequences** | Hệ quả tích cực, tiêu cực, phụ thuộc | Có nêu việc khó và chi phí không? |
-| **Risk/mitigations** | Rủi ro tồn dư, owner, biện pháp bù trừ | Ai chịu trách nhiệm phần chưa giải quyết? |
-| **Authority** | Author, accountable owner, approver(s) và SoD | Ai có thẩm quyền chấp thuận? |
-| **Effective window** | AcceptedAt, effectiveFrom, reviewAt, expiry nếu cần | Khi nào áp dụng và khi nào xem lại? |
-| **Implementation map** | Policy, connector, IdP/SCIM, workflow, ticket | Quyết định đã trở thành thay đổi ở đâu? |
-| **Validation/evidence** | Tests, target readback, metric, audit references | Làm sao biết triển khai đúng? |
-| **Supersedes/dependsOn** | Record bị thay thế và phụ thuộc | Lịch sử có liên tục và không mâu thuẫn không? |
-| **Revision history** | Ai sửa, thay đổi gì, lý do gì | Có thể tái dựng lịch sử quyết định không? |
+| **Decision ID** | Stable code, never reused | Is it traceable across policies/configs/tickets? |
+| **Title** | Short name stating the choice | Does it accurately capture what was finalized? |
+| **Status** | Proposed, Accepted, Rejected, Superseded, etc. | Is this a proposal or an active rule? |
+| **Context / problem** | Problem, environment, business requirements | Why must this decision be made now? |
+| **Scope** | Identity types, systems, tenants, environments, actions | Where does the decision apply and where does it not? |
+| **Constraints** | Security, availability, technical, obligations, budget | What must not be violated? |
+| **Options** | Viable implementation alternatives | Were realistic alternatives evaluated? |
+| **Decision criteria** | Priority criteria, risk tier, data | Why select this option? |
+| **Chosen decision** | Specific, unambiguous principles/rules | Does engineering know what to build? |
+| **Rationale** | Justification and trade-offs | If conditions change, can it be reconsidered? |
+| **Consequences** | Positive/negative impacts, dependencies | Are difficulties and costs stated honestly? |
+| **Risk / mitigations** | Residual risks, owners, compensating controls | Who owns unresolved exposure? |
+| **Authority** | Author, accountable owner, approver(s), and SoD | Who holds authority to approve? |
+| **Effective window** | `AcceptedAt`, `effectiveFrom`, `reviewAt`, expiry if needed | When does it take effect and when must it be reviewed? |
+| **Implementation map** | Policies, connectors, IdP/SCIM, workflows, tickets | Where did the decision turn into actual changes? |
+| **Validation / evidence** | Tests, target readback, metrics, audit references | How do we verify proper implementation? |
+| **Supersedes / dependsOn** | Replaced records and dependencies | Is history continuous and conflict-free? |
+| **Revision history** | Who edited, what changed, and why | Can the decision's evolution be reconstructed? |
 
-**Không phải mọi trường đều dài.** Một quyết định nhỏ có thể chỉ vài đoạn; một lựa chọn nguồn danh tính cho toàn tổ chức có thể cần nhiều bảng, mô hình dữ liệu và test. Điểm chung là các câu hỏi quan trọng có câu trả lời rõ ràng.
+**Not every field must be long.** A small decision may take a few paragraphs; an organization-wide identity source decision may require multiple tables, data models, and tests. What they share is clear answers to critical questions.
 
-## 6. Mẫu ADR cho thiết kế IAM
+## 6. ADR Template for IAM Design
 
-Mẫu sau dùng Markdown để nhóm thiết kế và Security có thể kiểm tra trước khi phê duyệt. Đây là **mẫu tự xây dựng**, không phụ thuộc hệ thống ticket hoặc công cụ quản lý kiến trúc.
+The template below uses Markdown so design teams and Security can inspect it before approval. This is a **self-contained template**, independent of specific ticketing or architecture tools.
 
 ~~~markdown
-# IAM-DEC-014: Chọn nguồn có thẩm quyền cho contractorEndAt
+# IAM-DEC-014: Selecting the Authoritative Source for contractorEndAt
 
 Status: PROPOSED
 Decision owner: Identity Governance Lead
 Approvers: Contract Process Owner, Security Owner
-Scope: Contractor identities; các account trong IAM account scope v3
+Scope: Contractor identities; accounts within IAM account scope v3
 Proposed at: 2026-11-20
-Effective from: Chỉ sau khi được APPROVED và triển khai đủ kiểm soát
-Review trigger: VMS được thay thế hoặc nguồn có thẩm quyền thay đổi
+Effective from: Only after APPROVED and sufficient controls deployed
+Review trigger: VMS replaced or authoritative source changes
 
-## Bối cảnh
-HRIS và VMS đều có trường "ngày kết thúc"; hai giá trị có thể khác nhau.
-Quyền nhà thầu phải chấm dứt theo quan hệ hợp đồng có hiệu lực.
+## Context
+Both HRIS and VMS have an "end date" field; the two values may diverge.
+Contractor access must terminate per the active contractual relationship.
 
-## Mục tiêu và ràng buộc
-- Không tự gia hạn quyền dựa vào dữ liệu không có thẩm quyền.
-- Hỗ trợ sự kiện kết thúc sớm hoặc gia hạn có source version.
-- Có cảnh báo nếu nguồn không sẵn sàng hoặc thiếu dữ liệu.
+## Objectives and Constraints
+- Never auto-extend access based on unauthoritative data.
+- Support early termination or extension events with source versions.
+- Alert if sources are unavailable or missing data.
 
-## Phương án
-A. Ưu tiên VMS cho contractEndAt.
-B. Ưu tiên HRIS.
-C. Giá trị cập nhật gần nhất thắng.
+## Options
+A. Prioritize VMS for contractorEndAt.
+B. Prioritize HRIS.
+C. Last write wins.
 
-## Đề xuất
-Chọn A; HRIS chỉ cung cấp thuộc tính thuộc phạm vi nhân sự.
-Nếu VMS không xác minh được, chặn cấp quyền mới vượt thời hạn được xác nhận;
-chuyển yêu cầu gia hạn sang workflow kiểm tra có thẩm quyền.
+## Proposal
+Select A; HRIS supplies only HR-scoped attributes.
+If VMS cannot verify, block new grants beyond the last confirmed deadline;
+route extension requests to an authorized verification workflow.
 
-## Lý do
-VMS là hệ thống được owner hợp đồng ủy quyền quản lý end date.
-Last-write-wins không thể phân biệt dữ liệu sai và dữ liệu mới.
+## Rationale
+VMS is the system authorized by contract owners to manage end dates.
+Last-write-wins cannot distinguish invalid data from newer valid data.
 
-## Rủi ro và biện pháp
-Mất kết nối VMS: quản lý freshness, alert, retry và chính sách xử lý
-không chắc chắn theo mức rủi ro của hành động.
+## Risks and Mitigations
+VMS connection loss: manage freshness, alerts, retries, and uncertainty
+handling policy scaled to action risk tier.
 
-## Thực thi và kiểm chứng
-- Event contract end / extension có sourceVersion và effectiveAt.
-- Test event trễ, duplicate, gia hạn, chấm dứt sớm.
-- Readback xác nhận thu hồi tại các SaaS và account local.
+## Implementation and Verification
+- Contract end / extension events carry sourceVersion and effectiveAt.
+- Test late, duplicate, extension, and early termination events.
+- Readback confirms revocation across SaaS apps and local accounts.
 
-## Phụ thuộc
+## Dependencies
 Account scope v3; contractor lifecycle policy; event contract.
 
-## Chữ ký và ngày duyệt
-Chưa phê duyệt.
+## Signatures and Approval Date
+Not yet approved.
 ~~~
 
-Mẫu trên thể hiện rõ **đề xuất** chứ chưa phải cấu hình có hiệu lực. Không được xem việc lưu một file `PROPOSED` như quyết định đã được phê duyệt.
+The template explicitly marks a **proposal**, not an active configuration. Saving a `PROPOSED` file must never be treated as an approved decision.
 
-## 7. Từ thảo luận đến quyết định có hiệu lực
+## 7. From Discussion to an Active Decision
 
-Một workflow cơ bản:
+A basic workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Vấn đề / thay đổi được phát hiện"] --> B["Tạo record PROPOSED<br/>bối cảnh và owner"]
-    B --> C["Lựa chọn thay thế<br/>impact, risk, constraints"]
-    C --> D["Thẩm định Security / Business / Architecture"]
+    A["Issue / change identified"] --> B["Create PROPOSED record<br/>context and owner"]
+    B --> C["Evaluate options<br/>impact, risk, constraints"]
+    C --> D["Security / Business / Architecture review"]
     D --> E{"Decision gate"}
-    E -- "Cần bổ sung" --> B
-    E -- "Không chấp nhận" --> F["REJECTED<br/>giữ lý do"]
-    E -- "Được duyệt" --> G["ACCEPTED<br/>decision ID + approval"]
+    E -- "Needs info" --> B
+    E -- "Not accepted" --> F["REJECTED<br/>preserve reason"]
+    E -- "Approved" --> G["ACCEPTED<br/>decision ID + approval"]
     G --> H["Implementation plan<br/>mapping + rollout + rollback"]
-    H --> I["Thực thi policy / workflow / connector"]
+    H --> I["Implement policy / workflow / connector"]
     I --> J["Validation<br/>tests + readback + metrics"]
-    J --> K{"Đạt tiêu chí?"}
-    K -- "Chưa" --> L["Remediation / rollback / reopen"]
+    J --> K{"Meets criteria?"}
+    K -- "No" --> L["Remediation / rollback / reopen"]
     L --> H
-    K -- "Đạt" --> M["IMPLEMENTED / VERIFIED<br/>gắn evidence"]
-    M --> N["Periodic/event-triggered review"]
-    N --> O{"Cần thay đổi?"}
-    O -- "Có" --> P["New decision supersedes old"]
-    O -- "Không" --> N
+    K -- "Yes" --> M["IMPLEMENTED / VERIFIED<br/>attach evidence"]
+    M --> N["Periodic / event-triggered review"]
+    N --> O{"Change needed?"}
+    O -- "Yes" --> P["New decision supersedes old"]
+    O -- "No" --> N
 ~~~
 
-### Tách trạng thái quyết định và trạng thái triển khai
+### Separating Decision Status from Implementation Status
 
-Một quyết định có thể **đã được phê duyệt nhưng chưa triển khai**. Ngược lại một cấu hình có thể đang chạy nhưng chưa được tổ chức chấp thuận, cần xử lý như ngoại lệ hoặc drift.
+A decision can be **approved yet unimplemented**. Conversely, a live configuration might be running without organizational approval, requiring handling as an exception or drift.
 
-| Decision status | Implementation status | Diễn giải |
+| Decision Status | Implementation Status | Interpretation |
 |---|---|---|
-| `PROPOSED` | `NOT_STARTED` | Đang phân tích, chưa có quyền triển khai thay đổi nhạy cảm. |
-| `ACCEPTED` | `PLANNED` | Đã duyệt nhưng chưa tạo thay đổi. |
-| `ACCEPTED` | `IN_PROGRESS` | Đang rollout; cần kiểm soát tác động từng phần. |
-| `ACCEPTED` | `VERIFIED` | Đã có bằng chứng tiêu chí nghiệm thu đạt trong scope. |
-| `ACCEPTED` | `FAILED` | Đã duyệt nhưng kiểm thử hoặc readback không đạt; phải khắc phục. |
-| `SUPERSEDED` | `MIGRATING` | Quyết định mới thay thế; những đích còn bản cũ cần theo dõi. |
-| `REJECTED` | `NOT_STARTED` | Không được lấy proposal này làm căn cứ cấp quyền. |
-| `RETIRED` | `RETIRED` | Quy tắc không còn áp dụng và đã xác nhận gỡ phụ thuộc. |
+| `PROPOSED` | `NOT_STARTED` | Under analysis; unauthorized to deploy sensitive changes. |
+| `ACCEPTED` | `PLANNED` | Approved, yet changes not yet built. |
+| `ACCEPTED` | `IN_PROGRESS` | Rolling out; control partial blast radius. |
+| `ACCEPTED` | `VERIFIED` | Evidence confirms acceptance criteria met across scope. |
+| `ACCEPTED` | `FAILED` | Approved, yet tests or readback failed; must remediate. |
+| `SUPERSEDED` | `MIGRATING` | Replaced by new decision; targets still on old version tracked. |
+| `REJECTED` | `NOT_STARTED` | Must never serve as basis to grant permissions. |
+| `RETIRED` | `RETIRED` | Rule no longer applies and dependencies verified removed. |
 
-Tên trạng thái là gợi ý, nhưng **ngữ nghĩa phải chính xác và nhất quán**. Đừng đặt một cờ `done=true` cho cả “đã đồng ý” và “đã kiểm chứng triển khai xong”.
+Status names are suggestions, yet **semantics must stay exact and consistent**. Never use one `done=true` flag for both "agreed" and "verified deployed."
 
-## 8. Ai phải tham gia và có quyền chốt quyết định?
+## 8. Who Must Participate and Hold Final Sign-Off?
 
-IAM tác động nhiều miền trách nhiệm. Không nên để người triển khai connector đơn phương quyết định dữ liệu nào được tin cậy hoặc quyền dữ liệu nào được tự động cấp.
+IAM spans many accountability domains. Never let connector implementers unilaterally decide which data is trusted or which data permissions auto-grant.
 
-| Loại quyết định | Người phụ trách nội dung | Người cần tham vấn/phê duyệt tùy rủi ro |
+| Decision Type | Content Owner | Parties to Consult / Approve by Risk |
 |---|---|---|
-| Nguồn `employmentStatus` | HR data owner / IAM governance | HR operations, security, architecture. |
-| Nguồn `contractEndAt` | Contract/VMS owner | Sponsor, IAM governance, security. |
-| Role và birthright | Business process owner | Application owner, security, IAM. |
-| RBAC/ABAC và SoD | Security policy owner | Data owner, business owner, architecture. |
-| Quyền xuất dữ liệu nhạy cảm | Data owner | Privacy/security và application owner. |
-| JML event effective time | HR/VMS owner và IAM lifecycle owner | Platform, owner ứng dụng, risk. |
+| `employmentStatus` source | HR data owner / IAM governance | HR operations, security, architecture. |
+| `contractEndAt` source | Contract / VMS owner | Sponsor, IAM governance, security. |
+| Roles and birthright | Business process owner | Application owner, security, IAM. |
+| RBAC/ABAC and SoD | Security policy owner | Data owner, business owner, architecture. |
+| Sensitive data export access | Data owner | Privacy/security and application owner. |
+| JML event effective timing | HR/VMS owner and IAM lifecycle owner | Platform, app owners, risk. |
 | IdP/SSO/SCIM integration | Identity platform owner | Application owner, security, operations. |
-| PAM/JIT/break-glass | Privileged access/security owner | Infrastructure owner, incident response. |
-| Workload identity | Service owner | Resource owner, platform security. |
-| Audit evidence/retention | IAM audit owner | Security, privacy, compliance theo nghĩa vụ thực tế. |
-| KPI/SLO | Program owner | IAM operations, security/risk và các owner đích. |
+| PAM/JIT/break-glass | Privileged access / security owner | Infrastructure owner, incident response. |
+| Workload identities | Service owner | Resource owner, platform security. |
+| Audit evidence / retention | IAM audit owner | Security, privacy, compliance per actual obligations. |
+| KPIs / SLOs | Program owner | IAM operations, security/risk, and target owners. |
 
-### RACI và giới hạn quyền quyết định
+### RACI and Decision-Authority Limits
 
-RACI có thể xác định ai **Responsible** (soạn/triển khai), **Accountable** (chịu trách nhiệm kết luận), **Consulted** (tham vấn) và **Informed** (nhận thông tin). Nhưng RACI không thay thế cơ chế ủy quyền thực tế: owner dữ liệu cần có authority đối với đúng dữ liệu, reviewer không tự chứng nhận đặc quyền của chính mình và người duyệt ngoại lệ phải có trách nhiệm chấp nhận rủi ro.
+RACI clarifies who is **Responsible** (drafting/implementing), **Accountable** (owning final conclusion), **Consulted**, and **Informed**. Yet RACI does not substitute for actual authorization: data owners must have authority over the exact data, reviewers cannot self-certify their own privileges, and exception approvers must hold risk-acceptance accountability.
 
-**Nếu approver không có authority hoặc có xung đột lợi ích, không tự chuyển proposal thành `ACCEPTED`.** Cần chuyển cấp hoặc chọn người có thẩm quyền theo quy trình đã duyệt.
+**If an approver lacks authority or has a conflict of interest, do not transition a proposal to `ACCEPTED`.** Escalate or route to an authorized party per approved procedures.
 
-### Ghi bất đồng thay vì xóa khỏi hồ sơ
+### Recording Dissent Rather Than Deleting It
 
-Khi Security khuyến nghị `default deny` nhưng một ứng dụng legacy cần chế độ suy giảm, record nên lưu:
+When Security recommends `default deny` yet a legacy application requires a degraded mode, the record should capture:
 
-- quan điểm và căn cứ của các bên;
-- phạm vi tác động và những điều kiện không thể đáp ứng;
-- biện pháp bù trừ, expiry, owner nhận rủi ro và thời điểm phải xử lý;
-- kết luận ai đã phê duyệt và giới hạn của kết luận đó.
+- viewpoints and evidence from all sides;
+- blast radius and unmet conditions;
+- compensating controls, expiry, risk-accepting owner, and remediation deadline;
+- final approval outcome and its boundaries.
 
-Không nên biến bất đồng chưa giải quyết thành “đồng thuận” bằng cách xóa ý kiến phản biện.
+Never turn unresolved disagreement into fake "consensus" by erasing dissenting arguments.
 
-## 9. Phân tích và so sánh các phương án
+## 9. Analyzing and Comparing Alternatives
 
-Viết “chọn phương án A vì đơn giản” chưa đủ nếu nó có thể tạo đường truy cập tồn dư. Nên so các phương án theo **tiêu chí đã thống nhất trước**.
+Writing "selected Option A for simplicity" is insufficient if it introduces residual access paths. Compare options using **pre-agreed criteria**.
 
-Ví dụ tổ chức cần quyết định cách provision ứng dụng SaaS:
+For example, the organization must decide how to provision a SaaS application:
 
-| Tiêu chí | SCIM tự động + readback | API custom + readback | Ticket thủ công |
+| Criterion | Automated SCIM + Readback | Custom API + Readback | Manual Tickets |
 |---|---|---|---|
-| Tốc độ xử lý JML | Có thể nhanh khi tích hợp ổn định | Phụ thuộc API và logic custom | Phụ thuộc người xử lý. |
-| Khả năng xác nhận tại đích | Cần kiểm tra SCIM read/search hỗ trợ đến đâu | Có thể thiết kế, tùy API | Cần bằng chứng thao tác/đối soát. |
-| Xử lý retry/idempotency | Vẫn phải thiết kế rõ | Phải tự kiểm soát nhiều hơn | Phải chống thao tác lặp và lỗi con người. |
-| Chi phí ban đầu | Tích hợp chuẩn nếu ứng dụng hỗ trợ đủ | Cao hơn nếu hành vi đặc thù | Thấp ở quy mô nhỏ, chi phí vận hành dài hạn. |
-| Nguy cơ cấp/thu hồi ngoài luồng | Vẫn có nếu app cho direct grants | Tùy phạm vi discovery và quản trị | Có thể lớn nếu thiếu đối soát. |
-| Kiểm toán | Có thể liên kết event–action–readback | Có thể thiết kế đầy đủ | Cần evidence và owner thủ công. |
-| Khả năng mở rộng | Tùy giới hạn connector/nhà cung cấp | Tùy chất lượng triển khai | Thường khó khi số lượng tăng. |
+| JML turnaround speed | Fast once integration is stable | Depends on API and custom logic | Depends on human operators. |
+| Target verification capability | Check how far SCIM read/search goes | Designable depending on API | Requires action evidence/reconciliation. |
+| Retry / idempotency handling | Still must be explicitly designed | Requires greater custom control | Must guard against duplicate edits and human error. |
+| Upfront cost | Standard integration if app supports well | Higher for bespoke behavior | Low at small scale; high long-term ops cost. |
+| Out-of-band grant/revoke risk | Still exists if app allows direct grants | Depends on discovery and governance scope | Potentially large without reconciliation. |
+| Auditing | Links event–action–readback | Fully designable | Relies on manual evidence and owners. |
+| Scalability | Depends on connector/vendor limits | Depends on implementation quality | Generally hard as volume grows. |
 
-Quyết định cuối cùng cần dựa trên **năng lực thực tế của target**. “SCIM có hỗ trợ” không đồng nghĩa có endpoint đọc lại mọi entitlement, khả năng ngắt session hoặc token. Các giả định phải được kiểm chứng bằng thiết kế tích hợp và kiểm thử.
+Final decisions must reflect **actual target capabilities**. "Supports SCIM" does not automatically mean endpoints exist to read back all entitlements or terminate sessions/tokens. Assumptions must be verified via integration design and testing.
 
-### Trade-off nên được ghi bằng ngôn ngữ có thể kiểm chứng
+### Trade-Offs Must Use Verifiable Language
 
-Chẳng hạn: “Chọn SCIM để giảm độ trễ thu hồi so với ticket thủ công; ứng dụng chưa hỗ trợ thu hồi session đang hoạt động, vì vậy cần token/session TTL phù hợp hoặc kiểm soát bổ sung, có owner và kế hoạch xử lý.” Đây là một quyết định có **giới hạn rõ**, không phải tuyên bố quá mức “SCIM giải quyết hoàn toàn Leaver”.
+For instance: "Select SCIM to reduce revocation lag compared to manual tickets; the app lacks active-session revocation, so appropriate token/session TTLs or supplementary controls are required, with an owner and remediation plan." This decision has **explicit boundaries**, rather than overclaiming "SCIM completely solves Leaver."
 
-## 10. Ghi lại quyết định về nguồn và phạm vi danh tính
+## 10. Documenting Identity Source and Scope Decisions
 
-### 10.1. Quyết định nguồn thẩm quyền theo thuộc tính
+### 10.1. Attribute-Level Authority Decisions
 
-Không nên ghi chung “HRIS là nguồn sự thật duy nhất cho IAM” nếu nhà thầu, tài khoản dịch vụ, security hold và phân loại tài nguyên đến từ các nguồn khác.
+Avoid writing generically "HRIS is the single source of truth for IAM" when contractors, service accounts, security holds, and resource classifications arrive from other sources.
 
-| Thuộc tính | Nguồn đề xuất | Điều cần ghi trong decision record |
+| Attribute | Proposed Source | What to Record in Decision Record |
 |---|---|---|
-| `employmentStatus` | HRIS | Phạm vi nhân viên, mã trạng thái, mốc hiệu lực, tần suất cập nhật. |
-| `contractEndAt` | VMS | Định nghĩa thời điểm kết thúc, contract ID, gia hạn, điều kiện không có dữ liệu. |
-| `securityHold` | Quy trình SOC/IdP có thẩm quyền | Ai được đặt/gỡ, ưu tiên trước policy cấp quyền thông thường. |
-| `departmentId` | HRIS | Cách xử lý chuyển phòng ban tương lai hoặc thay đổi trễ. |
-| `serviceOwnerId` | Service catalog | Owner còn hợp lệ, chuyển owner khi nhân viên nghỉ. |
-| `resourceClassification` | Data/resource owner | Giới hạn quyền ABAC, cập nhật khi độ nhạy thay đổi. |
+| `employmentStatus` | HRIS | Employee scope, status codes, effective milestones, update cadence. |
+| `contractEndAt` | VMS | End-time definition, contract ID, extensions, missing-data handling. |
+| `securityHold` | Authorized SOC/IdP process | Who sets/clears it; precedence over routine access policies. |
+| `departmentId` | HRIS | Handling future-dated transfers or late edits. |
+| `serviceOwnerId` | Service catalog | Valid active owner; transfer when employee leaves. |
+| `resourceClassification` | Data / resource owner | ABAC boundaries; updates when sensitivity shifts. |
 
-Hồ sơ cần mô tả **xung đột thẩm quyền**, freshness, trường thiếu, danh tính nhiều quan hệ và cách dùng version. Không áp “giá trị ghi cuối cùng thắng” tùy tiện khi nguồn khác nhau quản lý các ý nghĩa khác nhau.
+Records must describe **authority conflicts**, freshness, missing fields, multi-relationship identities, and version usage. Never apply "last write wins" arbitrarily when different sources govern distinct semantics.
 
-### 10.2. Quyết định account scope và ngoại lệ legacy
+### 10.2. Account Scope and Legacy Exception Decisions
 
-Ví dụ một ứng dụng ERP có account local không hỗ trợ SCIM. Decision record phải nêu:
+Suppose an ERP application has local accounts without SCIM support. The decision record must state:
 
-1. Ứng dụng có nằm trong phạm vi IAM không? Nếu có, từ khi nào?
-2. Cách discovery, liên kết native account ID, chặn đăng nhập, thu hồi quyền trực tiếp là gì?
-3. Bằng chứng nào đủ xác nhận tại đích khi không có read API?
-4. Người nào xử lý ticket thủ công, SLA và escalation?
-5. Đây là mục tiêu cuối hay ngoại lệ tạm thời? Khi nào phải thay thế?
-6. KPI báo cáo có bao gồm ERP và đánh dấu những thao tác chưa thể xác minh không?
+1. Is the application inside IAM scope? If so, since when?
+2. How are discovery, native account ID correlation, login blocking, and direct entitlement revocation performed?
+3. What evidence suffices at the target without a read API?
+4. Who handles manual tickets, with what SLA and escalation?
+5. Is this the target end-state or a temporary exception? When must it be replaced?
+6. Do KPI reports include ERP and flag unverified operations?
 
-Không được làm đẹp tỷ lệ Leaver bằng cách lặng lẽ loại ứng dụng khó tích hợp ra khỏi mẫu số mà không có **quyết định scope có owner và lịch chuyển tiếp**.
+Never inflate Leaver completion rates by quietly dropping hard-to-integrate apps from the denominator without an **owned scope decision and transition schedule**.
 
-## 11. Ghi lại quyết định về role, policy, approval và review
+## 11. Documenting Role, Policy, Approval, and Review Decisions
 
-### Role model
+### Role Model
 
-Quyết định role phải nêu business role nào đại diện công việc, technical entitlement nào được map, phạm vi tenant/resource và quy tắc khi nhiều role cùng cấp một quyền. Nếu role `FINANCE_ANALYST` có thêm `report:export`, hồ sơ thay đổi cần xác định **những người đã giữ role cũng bị ảnh hưởng**, không chỉ request mới.
+Role decisions must document which business roles represent job functions, which technical entitlements map to them, tenant/resource scopes, and rules when multiple roles grant the same permission. If `FINANCE_ANALYST` gains `report:export`, the change record must note that **existing holders are also affected**, not just future requests.
 
-### Policy model
+### Policy Model
 
-Ghi rõ:
+Specify:
 
-- nơi áp dụng default deny và khi dữ liệu thuộc tính bị thiếu;
-- cách kết hợp quy tắc Permit/Deny, SoD và security hold;
-- phân chia chính sách provisioning với runtime authorization tại API;
-- nguồn, độ mới và tính đáng tin của attribute ABAC;
-- policy version có hiệu lực theo thời gian và cách rollback.
+- where default deny applies and how missing attributes are handled;
+- how Permit/Deny, SoD, and security holds combine;
+- separation between provisioning policy and API runtime authorization;
+- provenance, freshness, and trust of ABAC attributes;
+- time-bound policy versioning and rollback procedures.
 
-Ví dụ quyết định “API tài chính luôn kiểm tra tenant hiện hành từ nguồn đáng tin cậy, không chỉ từ claim client gửi” cần liên kết tới policy, PEP, test sai tenant và log truy cập bị từ chối.
+For example, the decision "Financial APIs always check current tenant from trusted sources, never solely from client-sent claims" must link to policies, PEPs, cross-tenant negative tests, and denied-access logs.
 
-### Approval và access review
+### Approvals and Access Reviews
 
-Quyết định phê duyệt phải nêu quyền nào được auto-grant theo policy birthright, quyền nào cần manager/data owner/privileged owner và điều kiện không cho tự duyệt. Quyết định review phải nêu scope, tần suất theo rủi ro, reviewer authority, quyền cấp trực tiếp và trạng thái khắc phục sau khi chọn Revoke.
+Approval decisions must specify which rights auto-grant under birthright policy, which require manager/data owner/privileged owner approval, and anti-self-approval rules. Review decisions must document scope, risk-based frequencies, reviewer authority, direct grants, and remediation tracking post-Revoke.
 
-**Chính sách thu hồi bắt buộc sau Leaver không được phụ thuộc một review/approval tùy ý.** Hồ sơ thiết kế phải thể hiện rõ những hành động IAM buộc thực thi vì quan hệ đã hết hiệu lực, khác với quyết định cấp quyền nhạy cảm mới.
+**Mandatory Leaver revocation policies must never depend on optional reviews/approvals.** Design records must clearly separate actions IAM must enforce because a relationship expired from decisions granting new sensitive access.
 
-## 12. Ghi lại quyết định về lifecycle event và thời gian hiệu lực
+## 12. Documenting Lifecycle Events and Effective Timing
 
-Các event JML dễ gây lỗi vì thời gian phát hành khác thời điểm hiệu lực. Hồ sơ quyết định cần ghi:
+JML events are error-prone because emission time differs from effective time. Decision records must capture:
 
-| Khía cạnh | Câu hỏi phải chốt |
+| Aspect | Question to Finalize |
 |---|---|
-| **Event taxonomy** | Joiner/Mover/Leaver là event nghiệp vụ hay thay đổi thuộc tính? |
-| **Authority** | HRIS, VMS hoặc service catalog được phép phát event nào? |
-| **Identity correlation** | Event liên kết với relationship/identity nào bằng khóa nguồn ổn định? |
-| **Timing** | `occurredAt`, `publishedAt`, `receivedAt`, `effectiveAt` khác gì nhau? |
-| **Future event** | Nếu lịch bắt đầu/chuyển việc/nghỉ việc thay đổi, hủy kế hoạch cũ ra sao? |
-| **Ordering** | Sử dụng source version/sequence nào để chống event đến sai thứ tự? |
-| **Replay/idempotency** | Event lặp và lệnh retry có tạo tác dụng ngoài ý muốn không? |
-| **State transition** | Trạng thái nghiệp vụ, trạng thái account và trạng thái fulfillment được tách thế nào? |
-| **Verification** | Bằng chứng nào xác nhận quyền ở đích đã đổi? |
-| **Failure mode** | Nếu connector lỗi, ai bị cảnh báo, có biện pháp cô lập nào? |
+| **Event taxonomy** | Are Joiner/Mover/Leaver business events or attribute-change events? |
+| **Authority** | Which events may HRIS, VMS, or service catalog emit? |
+| **Identity correlation** | Which relationship/identity does the event bind to via stable source keys? |
+| **Timing** | How do `occurredAt`, `publishedAt`, `receivedAt`, and `effectiveAt` differ? |
+| **Future events** | If start/transfer/termination dates change, how are old plans cancelled? |
+| **Ordering** | Which source version/sequence prevents out-of-order application? |
+| **Replay / idempotency** | Can duplicate events and command retries cause unintended side effects? |
+| **State transitions** | How are business state, account state, and fulfillment state separated? |
+| **Verification** | What evidence confirms target permissions changed? |
+| **Failure modes** | If a connector fails, who gets alerted and what isolation measures exist? |
 
-### Tình huống Mover có lịch tương lai
+### Future-Dated Mover Scenario
 
-Ngày 01/06 HRIS xác nhận nhân viên chuyển Finance → Engineering vào 15/06. Ngày 10/06, HRIS hoãn sang 01/07.
+On 01/06 HRIS confirms an employee moves Finance → Engineering on 15/06. On 10/06, HRIS postpones it to 01/07.
 
-Một quyết định tốt cần nêu:
+A good decision specifies:
 
-1. **Event nguồn có version**, ví dụ `18` và `19`, liên kết cùng relationship.
-2. Lệnh cấp/thu hồi quyền bị lập lịch theo **version cụ thể**.
-3. Khi version `19` đến, lịch version `18` bị vô hiệu hóa.
-4. Đến 15/06, scheduler không được thực thi lịch cũ.
-5. Đến 01/07, hệ thống xác minh lại điều kiện và thực thi đúng thứ tự SoD.
-6. Bằng chứng test cho trường hợp thay lịch và event trễ được gắn vào decision record.
+1. **Versioned source events**, e.g., `18` and `19`, tied to the same relationship.
+2. Scheduled grant/revoke commands bound to the **specific version**.
+3. When version `19` arrives, schedule `18` is invalidated.
+4. On 15/06, the scheduler must not execute the obsolete plan.
+5. On 01/07, the system re-verifies conditions and executes in SoD-safe order.
+6. Test evidence for rescheduling and late events is attached to the decision record.
 
-Nếu thiếu quyết định về hiệu lực tương lai, mỗi đội có thể tự giải thích khác nhau, gây cấp quyền quá sớm hoặc kéo dài quyền cũ.
+Without clear future-effective decisions, teams interpret dates differently, causing premature grants or lingering old privileges.
 
-### Tình huống Leaver có nhiều hệ thống đích
+### Multi-Target Leaver Scenario
 
-Quyết định “Leaver hoàn tất” phải nêu **đơn vị được xác nhận**: chỉ account IdP, mọi account trong scope, hay mọi entitlement/credential có đường xác minh. Định nghĩa này là cơ sở cho vận hành, kiểm toán và metric. Không thể tuyên bố Leaver đã hoàn tất chỉ vì `DisableAccount` đã được gửi và connector trả ACK.
+A "Leaver complete" decision must define the **verified unit**: IdP account only, all accounts in scope, or all verifiable entitlements/credentials. This definition anchors operations, auditing, and metrics. You cannot declare Leaver complete solely because `DisableAccount` was sent and the connector returned ACK.
 
-## 13. Ghi lại quyết định về danh tính phi con người
+## 13. Documenting Non-Human Identity Decisions
 
-Service account và workload identity không có cùng vòng đời với nhân viên, nên quyết định thiết kế phải tránh quy tắc máy móc “người tạo nghỉ việc thì xóa robot”.
+Service accounts and workload identities do not share employee lifecycles, so design decisions must avoid the naive rule "creator leaves ⇒ delete robot."
 
-Một decision record cho workload cần xác định:
+A workload decision record must specify:
 
-- Nguồn `serviceId`/`workloadId`, deployment/environment và owner có thẩm quyền;
-- sự kiện tạo, đổi phạm vi, đổi owner, ngừng triển khai hoặc lộ credential;
-- cơ chế xác thực ưu tiên (ví dụ workload federation khi được hỗ trợ) và lý do dùng credential dài hạn nếu cần;
-- quyền tối thiểu theo service/resource, quy trình phê duyệt và review;
-- điều kiện rotation, revoke credential và xác nhận ở đích;
-- trách nhiệm xử lý khi owner nghỉ hoặc dịch vụ được retired.
+- Source of `serviceId`/`workloadId`, deployment/environment, and authorized owner;
+- events for creation, scope change, owner change, retirement, or credential exposure;
+- preferred authentication mechanism (e.g., workload federation where supported) and rationale if long-lived credentials are needed;
+- least-privilege access per service/resource, approval, and review workflows;
+- rotation, credential revocation, and target confirmation criteria;
+- handling responsibilities when an owner leaves or a service retires.
 
-### Ví dụ decision trade-off cho CI/CD bot
+### Example Decision Trade-Off for a CI/CD Bot
 
-| Phương án | Lợi ích | Rủi ro/công việc cần làm |
+| Option | Benefit | Risks / Required Work |
 |---|---|---|
-| Dùng khóa tĩnh lưu trong pipeline | Dễ tích hợp hệ thống legacy | Nguy cơ rò rỉ, rotation, owner và expiry khó quản trị. |
-| Dùng workload federation/token ngắn hạn | Giảm secret tĩnh, dễ ràng scope/audience | Phụ thuộc tính năng IdP/cloud, cấu hình trust và vận hành. |
-| Dùng tài khoản cá nhân của kỹ sư | Có thể nhanh ban đầu | Phụ thuộc vòng đời nhân viên, khó tách trách nhiệm và truy vết; thường không phù hợp. |
+| Static key stored in pipeline | Easy integration with legacy systems | Exposure risk; hard to govern rotation, owner, and expiry. |
+| Workload federation / short-lived tokens | Reduces static secrets; easier to bind scope/audience | Depends on IdP/cloud features, trust setup, and ops. |
+| Engineer's personal account | Potentially fast initially | Bound to employee lifecycle, weak separation of duties and traceability; generally inappropriate. |
 
-Quyết định cuối cùng phải theo năng lực thực tế và threat model; không giả định mọi nền tảng hỗ trợ cùng công nghệ. Nếu dùng khóa dài hạn tạm thời, record phải nêu owner, expiry/mốc thay thế, kiểm soát bù trừ và dấu vết rà soát.
+Final choices must match actual capabilities and threat models; never assume all platforms support identical tech. If long-lived keys are used temporarily, the record must name an owner, expiry/replacement milestone, compensating controls, and review trail.
 
-## 14. Ghi nhận ngoại lệ và rủi ro được chấp nhận
+## 14. Recording Exceptions and Accepted Risks
 
-Nhiều chương trình IAM phải hỗ trợ ứng dụng legacy hoặc một đường break-glass tồn tại ngoài IdP chính. Không nên che những hạn chế đó bằng câu “đã đạt chuẩn”. Cần **exception record liên kết với decision**, có vòng đời rõ:
+Many IAM programs must accommodate legacy apps or a break-glass path outside the primary IdP. Do not mask those limitations as "compliant." Use **exception records linked to decisions**, with explicit lifecycles:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `exceptionId`, `parentDecisionId` | Liên kết ngoại lệ với chính sách/quyết định gốc. |
-| `riskStatement` | Sự kiện xấu nào có thể xảy ra, tác động tới ai? |
-| `scope` | Account, target, tenant, action và môi trường nào được ngoại lệ? |
-| `reason` | Vì sao chưa thể tuân thủ quyết định bình thường? |
-| `riskOwner` | Ai có thẩm quyền chấp nhận rủi ro còn lại? |
-| `compensatingControls` | Biện pháp bù trừ: giám sát, giới hạn mạng, manual readback, PAM... |
-| `effectiveFrom`, `expiresAt` | Ngoại lệ chỉ có hiệu lực trong khoảng được duyệt. |
-| `reviewAt` | Ngày phải rà soát lại tiến độ xử lý. |
-| `remediationPlan` | Ai sẽ loại bỏ ngoại lệ và điều kiện đóng. |
-| `evidence` | Bằng chứng kiểm soát đang vận hành và đã khắc phục. |
+| `exceptionId`, `parentDecisionId` | Links the exception to the baseline policy/decision. |
+| `riskStatement` | What bad event could happen, affecting whom? |
+| `scope` | Which accounts, targets, tenants, actions, and environments receive the exception? |
+| `reason` | Why is standard compliance not yet achievable? |
+| `riskOwner` | Who holds authority to accept residual risk? |
+| `compensatingControls` | Mitigations: monitoring, network limits, manual readback, PAM, etc. |
+| `effectiveFrom`, `expiresAt` | Exception is valid only within the approved window. |
+| `reviewAt` | Date when remediation progress must be re-evaluated. |
+| `remediationPlan` | Who will eliminate the exception and closing criteria. |
+| `evidence` | Evidence that controls operate and remediation succeeded. |
 
-**Ngoại lệ không tự động cho phép mọi hành động trái policy.** Một số yêu cầu là kiểm soát bắt buộc không thể được miễn theo ý chí của bất kỳ cá nhân nào. Khi chưa đủ authority hoặc thiếu biện pháp bù trừ, phải từ chối hoặc escalated theo quy trình.
+**Exceptions do not automatically permit every out-of-policy action.** Certain requirements are mandatory controls that no individual can arbitrarily waive. When authority or compensating controls are lacking, reject or escalate per procedure.
 
-### Ví dụ: Leaver trên ERP legacy
+### Example: Leaver on Legacy ERP
 
-Giả sử ERP chưa hỗ trợ disable qua API. Đội IAM chọn ticket thủ công trong thời gian chuyển đổi. Record phải chỉ ra đây là giải pháp tạm thời, ai nhận ticket, mức ưu tiên Leaver, quy tắc xác minh thao tác, tần suất đối soát, kênh xử lý khẩn cấp và ngày bắt buộc xem lại phương án. Nếu ERP không thể xác minh quyền thực tế, KPI và audit phải thể hiện **giới hạn bằng chứng**, không ghi `VERIFIED` tùy tiện.
+Suppose ERP does not yet support API disablement. The IAM team selects manual tickets during transition. The record must show this is temporary, who receives tickets, Leaver priority, action verification rules, reconciliation cadence, emergency channel, and mandatory review date. If ERP cannot verify actual permissions, KPIs and audits must disclose **evidence limitations** rather than arbitrarily marking `VERIFIED`.
 
-## 15. Quyết định có version, hiệu lực và khả năng thay thế
+## 15. Versioned, Time-Bound, and Supersedable Decisions
 
-Không xóa quyết định cũ chỉ vì có phương án tốt hơn. Một record cũ là **bằng chứng vì sao hệ thống từng hoạt động theo cách đó**.
+Never delete an old decision just because a better option arrived. An old record is **evidence explaining why systems operated that way historically**.
 
-### Mô hình vòng đời của decision record
+### Decision Record Lifecycle Model
 
 ~~~mermaid
 stateDiagram-v2
@@ -423,27 +423,27 @@ stateDiagram-v2
     RETIRED --> [*]
 ~~~
 
-Sơ đồ thể hiện vòng đời **decision**, chưa bao gồm rollout kỹ thuật. Nếu record cần chỉnh vì lỗi chính tả, tổ chức có thể giữ cùng ID và revision; nếu thay đổi **ngữ nghĩa lựa chọn**, nên tạo quyết định/revision được phê duyệt mới theo quy ước đã ban hành.
+The diagram covers the **decision** lifecycle, excluding technical rollout. For typo fixes, the organization may keep the same ID and increment revision; if **choice semantics** change, create a newly approved decision/revision under published conventions.
 
-### Quy tắc quản trị khi thay quyết định
+### Governance Rules When Changing Decisions
 
-1. Mã decision cũ không được tái sử dụng cho lựa chọn khác.
-2. Quyết định mới ghi `supersedes` hoặc liên kết đến bản cũ.
-3. Chỉ rõ **effectiveFrom** của quyết định mới và thời gian chuyển tiếp.
-4. Kiểm kê các policy, role mapping, connector, runbook, test, dashboard và tài khoản bị tác động.
-5. Có kế hoạch rollout/rollback, readback và xử lý khi một phần hệ thống chưa chuyển.
-6. Không sửa lịch sử audit/approval để làm như thể quyết định mới luôn có hiệu lực.
+1. Old decision IDs must never be reused for different choices.
+2. New decisions record `supersedes` or link to the prior record.
+3. Explicitly specify `effectiveFrom` of the new decision and transition window.
+4. Inventory affected policies, role mappings, connectors, runbooks, tests, dashboards, and accounts.
+5. Maintain rollout/rollback, readback, and partial-migration handling plans.
+6. Never rewrite audit/approval history to pretend the new decision was always active.
 
-Ví dụ thay nguồn `contractEndAt` từ VMS sang hệ thống hợp đồng mới. Trong giai đoạn chuyển tiếp, các nguồn có thể không đồng bộ. Decision phải nêu **thời điểm bàn giao thẩm quyền**, cơ chế kiểm tra sai lệch, đường xử lý sự kiện trễ và cách chứng minh không phát sinh quyền nhà thầu tồn dư.
+For example, switching `contractEndAt` source from VMS to a new contract system. During transition, sources may diverge. The decision must state the **authority handoff time**, drift checks, late-event routing, and how to prove zero residual contractor access arises.
 
-## 16. Một mẫu quyết định có cấu trúc để máy và người cùng đọc
+## 16. A Machine- and Human-Readable Structured Decision Template
 
 ~~~yaml
-# Cấu trúc minh họa cho decision register; không phải schema của công cụ cụ thể.
+# Illustrative structure for a decision register; not a specific tool's schema.
 decision:
   id: IAM-DEC-021
   revision: 2
-  title: Xác nhận thu hồi quyền Leaver bằng target readback
+  title: Verify Leaver access revocation via target readback
   category: LIFECYCLE_CONTROL
   status: ACCEPTED
   ownerTeam: IdentityGovernance
@@ -461,17 +461,17 @@ decision:
       - idp-corp
       - finance-saas
       - cloud-prod
-  problem: Không thể chứng minh Leaver hoàn tất chỉ bằng ACK của connector
+  problem: Cannot prove Leaver completion solely via connector ACK
   options:
     - id: ACK_ONLY
       disposition: REJECTED
-      reason: Không chứng minh được quyền thực tế
+      reason: Does not prove actual permissions
     - id: TARGET_READBACK
       disposition: SELECTED
-      reason: Có bằng chứng đối soát quyền tại đích
+      reason: Provides target permission reconciliation evidence
     - id: MANUAL_ALL_TARGETS
       disposition: REJECTED
-      reason: Khó mở rộng và tăng độ trễ trong target có API
+      reason: Hard to scale and increases latency on API-capable targets
   rules:
     desiredState: NO_ACTIVE_REQUIRED_ACCESS
     completionCondition: ALL_REQUIRED_REVOCATIONS_VERIFIED
@@ -499,31 +499,31 @@ decision:
     owner: IdentityGovernance
 ~~~
 
-**Điểm cần chú ý:** `status: ACCEPTED` nói **quyết định đã được duyệt**, trong khi `implementation.status: IN_PROGRESS` nói **chưa triển khai hoàn tất**. Trường `validation.evidenceRefs: []` không thể bị diễn giải là có đủ bằng chứng chỉ vì quyết định đã được phê duyệt.
+**Note:** `status: ACCEPTED` means **the decision is approved**, while `implementation.status: IN_PROGRESS` means **deployment is not yet finished**. `validation.evidenceRefs: []` must not be interpreted as sufficient evidence simply because the decision was approved.
 
-### Quy tắc dữ liệu của decision record
+### Data Rules for Decision Records
 
-- `id` ổn định; `revision` tăng theo thay đổi nội dung và có history.
-- `title`, `scope`, `status`, `ownerTeam`, `rationale` và `approvedBy` phải có ngữ nghĩa rõ.
-- ID bên ngoài như ticket, policy hoặc evidence phải trỏ tới đối tượng cụ thể; không dùng link mơ hồ chỉ tới trang chủ hệ thống.
-- `effectiveFrom` khác với `acceptedAt`: quyết định được chấp nhận hôm nay nhưng có thể chỉ áp dụng sau rollout.
-- Gắn record với **phiên bản account scope và policy** giúp biết các đối tượng được tính vào kết luận.
-- Không nhét credential, password, bearer token hoặc dữ liệu nhân sự nhạy cảm không cần thiết vào record.
+- `id` is stable; `revision` increments on content changes with history.
+- `title`, `scope`, `status`, `ownerTeam`, `rationale`, and `approvedBy` require clear semantics.
+- External IDs such as tickets, policies, or evidence must point to exact objects—never vague links to system homepages.
+- `effectiveFrom` differs from `acceptedAt`: approved today, yet potentially taking effect only post-rollout.
+- Binding records to **account scope and policy versions** clarifies which subjects count toward conclusions.
+- Never place credentials, passwords, bearer tokens, or unnecessary sensitive HR data into records.
 
-## 17. Decision register và đồ thị phụ thuộc
+## 17. Decision Register and Dependency Graph
 
-Một decision register không chỉ là bảng `id – title – status`; nó phải giúp thấy **quyết định nào phụ thuộc vào quyết định nào** và những thay đổi nào phải được đánh giá lại.
+A decision register is not just an `id – title – status` spreadsheet; it must reveal **which decisions depend on which** and what changes require re-evaluation.
 
-| ID | Quyết định | Status | Owner | Phụ thuộc | Đầu ra kỹ thuật |
+| ID | Decision | Status | Owner | Dependencies | Technical Output |
 |---|---|---|---|---|---|
-| `IAM-DEC-001` | HRIS là nguồn `employmentStatus` của employee | ACCEPTED | HR Data Owner | Không | Identity attribute mapping. |
-| `IAM-DEC-002` | VMS là nguồn `contractEndAt` của contractor | ACCEPTED | Contract Owner | Identity correlation | Contractor lifecycle ingestion. |
-| `IAM-DEC-003` | Account scope gồm IdP, SaaS, ERP local, cloud production | ACCEPTED | IAM Program Owner | Inventory | Connector/discovery plan. |
-| `IAM-DEC-004` | Role baseline theo bộ phận và trạng thái quan hệ | ACCEPTED | Business Role Owner | 001, 003 | Role catalog/policy. |
-| `IAM-DEC-005` | Runtime API kiểm tra tenant bằng ABAC | ACCEPTED | Security/Data Owner | 004 | PDP/PEP policy. |
-| `IAM-DEC-006` | Leaver hoàn tất sau readback ở mọi đích bắt buộc | ACCEPTED | IAM/Security | 001, 002, 003 | Reconciliation control. |
-| `IAM-DEC-007` | Role privileged chỉ nâng tạm qua PAM/JIT | PROPOSED | Security | 003, 005 | PAM policy và workflow. |
-| `IAM-DEC-008` | Metric Leaver theo identity, không chỉ action | ACCEPTED | Program Owner | 003, 006 | KPI definition v1. |
+| `IAM-DEC-001` | HRIS is source for employee `employmentStatus` | ACCEPTED | HR Data Owner | None | Identity attribute mapping. |
+| `IAM-DEC-002` | VMS is source for contractor `contractEndAt` | ACCEPTED | Contract Owner | Identity correlation | Contractor lifecycle ingestion. |
+| `IAM-DEC-003` | Account scope covers IdP, SaaS, local ERP, production cloud | ACCEPTED | IAM Program Owner | Inventory | Connector/discovery plan. |
+| `IAM-DEC-004` | Baseline roles by department and relationship status | ACCEPTED | Business Role Owner | 001, 003 | Role catalog/policies. |
+| `IAM-DEC-005` | Runtime API verifies tenant via ABAC | ACCEPTED | Security/Data Owner | 004 | PDP/PEP policies. |
+| `IAM-DEC-006` | Leaver complete after readback on all mandatory targets | ACCEPTED | IAM/Security | 001, 002, 003 | Reconciliation control. |
+| `IAM-DEC-007` | Privileged roles elevate temporarily only via PAM/JIT | PROPOSED | Security | 003, 005 | PAM policy and workflow. |
+| `IAM-DEC-008` | Leaver metrics per identity, not merely per action | ACCEPTED | Program Owner | 003, 006 | KPI definition v1. |
 
 ~~~mermaid
 flowchart LR
@@ -539,18 +539,18 @@ flowchart LR
     SCOPE --> METRIC
 ~~~
 
-Nếu account scope mở rộng thêm một cloud project, phải đánh giá lại ít nhất **readback/Leaver completion**, audit coverage và KPI mẫu số. Nếu chỉ sửa inventory mà không đánh giá phụ thuộc, các quyết định cũ có thể không còn đúng trên phạm vi mới.
+If account scope expands by adding a cloud project, you must re-evaluate at least **readback/Leaver completion**, audit coverage, and KPI denominators. Editing inventory without reviewing dependencies leaves old decisions invalid on the expanded scope.
 
-### Theo dõi quyết định đang mở
+### Tracking Open Decisions
 
-Register nên có trường `nextAction`, `dueAt`, `blocker` và `owner` đối với `PROPOSED` hoặc `IN_REVIEW`. Các quyết định chưa chốt cần được xem là **rủi ro triển khai** nếu đang chặn một control quan trọng; không tự diễn giải thành đã được chấp thuận do hết hạn cuộc họp.
+The register should include `nextAction`, `dueAt`, `blocker`, and `owner` for `PROPOSED` or `IN_REVIEW` items. Unresolved decisions blocking a critical control must be treated as **deployment risks**; never assume approval just because a meeting ended.
 
-## 18. Liên kết quyết định với triển khai và bằng chứng JML
+## 18. Linking Decisions to Implementation and JML Evidence
 
-Một decision record hữu ích phải **truy vết hai chiều**:
+A useful decision record must support **bidirectional traceability**:
 
-1. **Từ quyết định ra hệ thống:** record → policy/version → configuration/connector → test → rollout → audit/evidence.
-2. **Từ một quyền cụ thể về quyết định:** account/entitlement → source event/approval → policy/role → decision ID → rationale/owner.
+1. **From decision to system:** record → policy/version → configuration/connector → tests → rollout → audit/evidence.
+2. **From a specific permission back to decision:** account/entitlement → source event/approval → policy/role → decision ID → rationale/owner.
 
 ~~~mermaid
 flowchart TD
@@ -568,222 +568,222 @@ flowchart TD
     DEC --> MET
 ~~~
 
-### Ví dụ chi tiết: quyết định Leaver completion
+### Detailed Example: Leaver Completion Decision
 
-**Decision:** Chỉ kết luận Leaver đã hoàn tất khi mọi account/entitlement bắt buộc trong scope đã được xác minh thu hồi; nếu không đọc được đích thì để `INCOMPLETE` và escalation.
+**Decision:** Declare Leaver complete only when all mandatory accounts/entitlements in scope are verified revoked; if a target cannot be read, keep `INCOMPLETE` and escalate.
 
-**Các liên kết phải tồn tại:**
+**Links that must exist:**
 
-- HRIS/VMS event có `sourceEventId`, source version và `effectiveAt`;
-- identity correlation tới `identityId`, source relationship và account inventory;
-- `policyId` / `policyVersion` áp dụng tại thời điểm xử lý;
-- các `actionId` riêng cho IdP, SaaS, local account, cloud role và credential thuộc scope;
-- kết quả từng attempt và `targetEvidenceId` cho trạng thái đọc lại;
-- drift/ticket và owner nếu còn quyền;
-- metric dùng đúng định nghĩa identity-level completion và latency.
+- HRIS/VMS event carrying `sourceEventId`, source version, and `effectiveAt`;
+- identity correlation to `identityId`, source relationship, and account inventory;
+- `policyId` / `policyVersion` active at processing time;
+- distinct `actionId`s for IdP, SaaS, local accounts, cloud roles, and in-scope credentials;
+- per-attempt results and `targetEvidenceId` for readback state;
+- drift/tickets and owners if permissions persist;
+- metrics using exact identity-level completion and latency definitions.
 
-**Cách diễn giải:** Một Leaver có ba target được xác minh và một target vẫn active **không phải `COMPLETED`**. Tỷ lệ action-level có thể cao, nhưng decision record đã quy định nghĩa của “hoàn tất theo identity”.
+**Interpretation:** A Leaver with three verified targets and one still active **is not `COMPLETED`**. Action-level completion may look high, yet the decision record defined "identity-level completion."
 
-### Record quyết định không phải log từng sự kiện
+### Decision Records Are Not Per-Event Logs
 
-Không đưa hàng triệu sự kiện SCIM vào một file ADR. Quyết định ghi **quy tắc và lý do**; audit pipeline ghi **những việc thật sự xảy ra**; evidence store lưu **trạng thái được xác minh**. Các nguồn liên kết bằng mã, version và quyền truy cập phù hợp. Điều này giúp hồ sơ thiết kế ổn định trong khi vẫn truy vết được hoạt động vận hành.
+Do not dump millions of SCIM events into an ADR file. Decisions record **rules and rationale**; the audit pipeline records **what actually happened**; the evidence store holds **verified states**. Components link via IDs, versions, and proper access controls. This keeps design documentation stable while preserving full operational traceability.
 
-## 19. Quyết định về fail-open, fail-closed và vận hành suy giảm
+## 19. Decisions on Fail-Open, Fail-Closed, and Degraded Operation
 
-Một số lựa chọn IAM đòi hỏi đánh giá rủi ro và tính sẵn sàng, đặc biệt khi HRIS, IdP, PDP, PIP hoặc connector không hoạt động.
+Several IAM choices demand weighing risk against availability, especially when HRIS, IdP, PDP, PIP, or connectors go down.
 
-| Tình huống | Lựa chọn cần ghi | Rủi ro nếu không có quyết định |
+| Scenario | Choice to Document | Risk Without a Decision |
 |---|---|---|
-| Không lấy được trạng thái hợp đồng | Chặn cấp quyền mới; dùng dữ liệu cuối còn tin cậy trong giới hạn được duyệt; escalation | Tự gia hạn quyền nhà thầu đã hết hợp đồng. |
-| IdP không hoạt động | Hạn chế đăng nhập thông thường; đường khôi phục/break-glass riêng có kiểm soát | Không thể phục hồi production hoặc mở đường bypass vĩnh viễn. |
-| PIP thiếu thuộc tính ABAC nhạy cảm | Default deny/chờ xác minh theo loại tài nguyên và risk tier | Cho truy cập cross-tenant vì không biết tenant. |
-| Connector SCIM timeout | Retry idempotent + readback, giữ trạng thái chưa xác nhận | Báo Leaver hoàn tất khi SaaS vẫn active. |
-| Audit collector bị lỗi | Queue bền vững, cảnh báo, giới hạn thao tác đặc quyền theo policy | Thay đổi quyền quan trọng không có chứng cứ. |
-| Service catalog không còn owner | Ngăn cấp quyền mới, tạo case chuyển ownership theo rủi ro | Tài khoản dịch vụ nhận thêm quyền không ai chịu trách nhiệm. |
+| Cannot retrieve contract status | Block new grants; use last trusted data within approved limits; escalate | Auto-extending expired contractor access. |
+| IdP unavailable | Restrict normal logins; separate controlled recovery/break-glass path | Inability to recover production or opening permanent bypasses. |
+| PIP lacks sensitive ABAC attribute | Default deny / hold for verification per resource type and risk tier | Allowing cross-tenant access due to unknown tenant. |
+| SCIM connector times out | Idempotent retry + readback; keep unconfirmed status | Reporting Leaver complete while SaaS stays active. |
+| Audit collector fails | Durable queue, alerts, restrict privileged ops per policy | Critical privilege edits lacking evidence. |
+| Service catalog lacks owner | Block new grants; open ownership-transfer case by risk | Service accounts gaining unowned permissions. |
 
-Không có một quy tắc fail-open/fail-closed áp dụng cho toàn tổ chức. Quyết định cần dựa trên **loại thao tác, mức nhạy cảm, thời gian dữ liệu còn đáng tin, sự phụ thuộc vận hành và biện pháp khôi phục**, đồng thời phải được người có thẩm quyền duyệt.
+No single fail-open/fail-closed rule fits an entire organization. Decisions must reflect **operation type, sensitivity, data trust window, operational dependencies, and recovery measures**, approved by authorized parties.
 
-### Ghi giả định và tiêu chí kích hoạt review
+### Recording Assumptions and Review Triggers
 
-Ví dụ “token IdP có tuổi tối đa 15 phút nên quyền bị thu hồi sẽ hết hiệu lực chậm nhất theo đường token này”. Giả định chỉ có ý nghĩa khi **không tồn tại token riêng khác, local login, refresh session hoặc cache ứng dụng chưa kiểm soát**. Nếu phát hiện một đường mới, decision phải được xem xét lại, không tiếp tục khẳng định tính đầy đủ trên cơ sở giả định cũ.
+For example: "IdP tokens live at most 15 minutes, so revoked access expires via this token path within that window." That assumption holds only if **no standalone tokens, local logins, refresh sessions, or unmanaged app caches exist**. If a new path is discovered, the decision must be revisited—never continue claiming completeness based on an invalidated assumption.
 
-## 20. Kiểm chứng chất lượng quyết định trước khi phê duyệt
+## 20. Checking Decision Quality Before Approval
 
-Một hồ sơ không nên được chấp thuận chỉ vì đã điền đủ biểu mẫu. Cần xem nội dung có thể dẫn tới hành động đúng và kiểm tra được không.
+A record should not pass approval merely because every form field is filled. Check whether its content leads to correct, verifiable actions.
 
-### Checklist phản biện
+### Review Checklist
 
-1. **Vấn đề có thực và scope rõ?** Nêu identity types, target, tenant, environment và action bị ảnh hưởng.
-2. **Nguồn sự thật xác định?** Owner của thuộc tính và quyết định có đúng thẩm quyền?
-3. **Các phương án có công bằng?** Có nêu phương án khả thi và lý do loại bỏ, không dựng phương án giả?
-4. **Tiêu chí ra quyết định nhất quán?** Rủi ro, least privilege, vận hành, khả dụng, chi phí và bằng chứng.
-5. **Có điều kiện ngoại lệ?** Trường hợp thiếu dữ liệu, lỗi tích hợp, quyền local và break-glass được xử lý.
-6. **Có SoD và approval phù hợp?** Không cho người hưởng lợi tự mở rộng quyền mà thiếu kiểm soát.
-7. **Có mốc hiệu lực và rollback?** Biết khi nào thay đổi tác động, ai có quyền dừng rollout.
-8. **Có thể đo và kiểm chứng?** Test âm tính, readback và audit evidence gắn mục tiêu.
-9. **Có owner và review trigger?** Ai xử lý khi giả định sai, nền tảng thay đổi hoặc rủi ro mới xuất hiện?
-10. **Không mâu thuẫn quyết định đang hiệu lực?** Nếu mâu thuẫn, phải giải thích record nào được thay thế.
+1. **Is the problem real and scope clear?** Lists affected identity types, targets, tenants, environments, and actions.
+2. **Are sources of truth defined?** Do attribute and decision owners hold proper authority?
+3. **Are options fair?** Lists viable alternatives and rejection reasons without strawman options?
+4. **Are decision criteria consistent?** Risk, least privilege, operations, availability, cost, and evidence.
+5. **Are exceptions addressed?** Missing data, integration failures, local rights, and break-glass handled.
+6. **Are SoD and approvals appropriate?** Prevents beneficiaries from expanding their own privileges unchecked.
+7. **Are effective milestones and rollback defined?** Clear when changes take impact and who can halt rollout.
+8. **Is it measurable and verifiable?** Negative tests, readback, and audit evidence tied to goals.
+9. **Are owners and review triggers present?** Who acts if assumptions fail, platforms change, or new risks emerge?
+10. **No contradiction with active decisions?** If conflicting, specifies which records are superseded.
 
-### Decision readiness gates
+### Decision Readiness Gates
 
-| Gate | Điều kiện phải đạt | Nếu thiếu |
+| Gate | Conditions to Meet | If Missing |
 |---|---|---|
-| **Review-ready** | Có context, scope, options, tiêu chí và owner | Yêu cầu bổ sung. |
-| **Approval-ready** | Có đánh giá rủi ro, thẩm quyền, SoD và phương án kiểm chứng | Chưa chấp thuận. |
-| **Implementation-ready** | Có mapping policy/config, target scope, test và rollback | Không rollout thay đổi nhạy cảm. |
-| **Verification-ready** | Có nguồn dữ liệu readback, audit và điều kiện pass/fail | Không tuyên bố hoàn tất triển khai. |
-| **Retirement-ready** | Phụ thuộc đã chuyển, ngoại lệ được đóng, hệ thống đích xác nhận | Không xóa hồ sơ cũ hoặc ngừng kiểm soát sớm. |
+| **Review-ready** | Has context, scope, options, criteria, and owner | Request completion. |
+| **Approval-ready** | Has risk assessment, authority, SoD, and verification plan | Do not approve yet. |
+| **Implementation-ready** | Has policy/config mapping, target scope, tests, and rollback | Do not roll out sensitive changes. |
+| **Verification-ready** | Has readback data sources, auditing, and pass/fail criteria | Do not declare rollout complete. |
+| **Retirement-ready** | Dependencies migrated, exceptions closed, targets confirmed | Do not delete old records or drop controls early. |
 
-**STEP 4 ở đây là soạn tài liệu học tập**, không phải chạy các gate hoặc Content QA cho hệ thống thật. Các gate là mô hình áp dụng khi triển khai chương trình IAM.
+**STEP 4 here is authoring learning materials**, not running live system gates or Content QA. These gates represent a governance model applied when deploying an IAM program.
 
-## 21. Ghi quyết định khi xảy ra bất đồng hoặc sự cố
+## 21. Documenting Decisions During Disagreements or Incidents
 
-### Tình huống A — Mover và xung đột SoD
+### Scenario A — Mover and SoD Conflict
 
-Nhân viên từ người phê duyệt chi chuyển sang người thực hiện thanh toán. Đội nghiệp vụ muốn cấp quyền mới ngay để không gián đoạn công việc; Security yêu cầu tránh giữ hai quyền xung đột.
+An employee shifts from expense approver to payment executor. The business team wants new access immediately to avoid work disruption; Security requires avoiding holding conflicting rights simultaneously.
 
-**Decision record cần thể hiện:** quy tắc SoD bắt buộc; phương án thu hồi quyền duyệt trước rồi cấp quyền thanh toán, hoặc cơ chế cách ly nguyên tử tương đương; mức độ gián đoạn cho phép; kết quả readback; và phương án nếu target không phản hồi. Chỉ nói “cấp quyền sau khi manager duyệt” là chưa đủ để giải quyết xung đột.
+**What the decision record must show:** mandatory SoD rule; plan to revoke approval rights first then grant payment rights, or an equivalent atomic isolation mechanism; acceptable disruption tolerance; readback expectations; and fallback if targets do not respond. Saying only "grant after manager approves" fails to resolve the conflict.
 
-### Tình huống B — Leaver qua IdP nhưng còn account local
+### Scenario B — Leaver via IdP with Remaining Local Account
 
-Ứng dụng ERP local thiếu API. Đội triển khai đề xuất coi IdP disable là hoàn tất Leaver vì số liệu đẹp hơn.
+A local ERP app lacks APIs. The deployment team proposes counting IdP disablement as Leaver complete to improve metrics.
 
-**Decision record cần thể hiện:** account local nằm trong scope; bằng chứng thao tác thủ công và đối soát; trách nhiệm owner; kế hoạch tích hợp; trạng thái `INCOMPLETE` khi ERP chưa xác nhận; metric báo cáo theo đúng phạm vi. Không được thay đổi ý nghĩa “hoàn tất” chỉ để đạt KPI.
+**What the decision record must show:** local accounts are in scope; manual action evidence and reconciliation; owner accountability; integration roadmap; `INCOMPLETE` status while ERP remains unconfirmed; and metrics reported accurately by scope. Never redefine "complete" merely to hit KPIs.
 
-### Tình huống C — Service owner nghỉ việc
+### Scenario C — Service Owner Terminates
 
-Kỹ sư quản lý robot CI/CD nghỉ việc, nhưng workload đang chạy pipeline production.
+The engineer managing a CI/CD robot resigns, yet the workload runs production pipelines.
 
-**Decision record cần thể hiện:** HRIS Leaver kích hoạt thu hồi quyền cá nhân và review quyền/credential của workload; service catalog chịu trách nhiệm xác nhận workload còn hoạt động; owner mới có thẩm quyền; tiêu chí rotation và ngày phải hoàn tất. Không tự kết luận robot phải bị xóa hoặc tiếp tục vô hạn.
+**What the decision record must show:** HRIS Leaver triggers personal access revocation and workload privilege/credential review; service catalog confirms whether the workload stays active; new authorized owner; rotation criteria and deadline. Never assume the robot must be deleted or run indefinitely.
 
-### Tình huống D — Đường break-glass
+### Scenario D — Break-Glass Path
 
-Nhóm vận hành muốn một account admin dùng được khi IdP lỗi. Security lo ngại đây trở thành tài khoản đặc quyền không giám sát.
+Operations wants an admin account usable when the IdP fails. Security fears it becomes an unmonitored standing privilege.
 
-**Decision record cần thể hiện:** lý do cần độc lập với IdP, phương án bảo vệ credential, người có thể sử dụng, điều kiện khẩn cấp, giới hạn quyền, giám sát ngoại tuyến/đồng bộ hậu sự cố và diễn tập. Phải có người chấp nhận rủi ro còn lại và quy tắc hậu kiểm.
+**What the decision record must show:** rationale for IdP independence, credential protection, authorized custodians, emergency invocation conditions, privilege limits, offline/post-incident log sync, and drills. Requires a residual-risk acceptor and post-incident review rules.
 
-### Tình huống E — Đổi chiến lược review định kỳ
+### Scenario E — Changing Periodic Review Strategy
 
-Tổ chức muốn thay review tất cả quyền mỗi quý bằng **review theo rủi ro và theo sự kiện**.
+The organization wants to replace quarterly all-access reviews with **risk-based and event-driven reviews**.
 
-**Decision record cần thể hiện:** quyền nào tiếp tục review định kỳ, trigger Mover/Leaver/owner-change, owner của từng lớp, cách chứng minh quyền đặc biệt được rà soát, những trường hợp chưa có dữ liệu và kế hoạch đo hiệu quả. Không ghi “review tự động” nếu thực tế chỉ gửi email mà không thực hiện remediation.
+**What the decision record must show:** which privileges retain periodic reviews, Mover/Leaver/owner-change triggers, owners per tier, how special rights are proven reviewed, gaps lacking data, and effectiveness measurement plans. Never write "automated review" if reality merely sends emails without executing remediation.
 
-## 22. Bảo vệ decision record và dữ liệu nhạy cảm
+## 22. Protecting Decision Records and Sensitive Data
 
-Decision record có thể chứa thông tin hệ thống, cấu trúc quyền, điểm yếu connector hoặc rủi ro được chấp nhận. Nó cần **chính sách lưu, phân quyền và bảo vệ tính toàn vẹn** tương ứng:
+Decision records may reveal system architecture, permission structures, connector weaknesses, or accepted risks. They require matching **retention, access control, and integrity protections**:
 
-- **Version control:** giữ lịch sử, người sửa, thời điểm và nội dung thay đổi; nội dung đã duyệt không bị âm thầm sửa thành nghĩa mới.
-- **Approval integrity:** bản được phê duyệt gắn với nội dung/version cụ thể; không dùng chữ ký/approval cũ cho phiên bản khác.
-- **Least privilege:** người soạn/nhận xét không mặc nhiên được chấp thuận quyết định hoặc thay policy production.
-- **Audit của chính decision register:** ai xem, sửa, publish, supersede hoặc xóa bản ghi nhạy cảm.
-- **Data minimization:** lưu ID tham chiếu thay vì password, token, secret, hồ sơ nhân sự cá nhân hoặc thông tin điều tra không cần thiết.
-- **Backup và phục hồi:** có thể truy xuất quyết định lịch sử khi hệ thống lưu trữ chính gặp sự cố.
-- **Retention:** thời gian lưu dựa trên yêu cầu nghiệp vụ, kiểm toán, hợp đồng và pháp lý áp dụng; không tự đặt một thời hạn chung.
-- **Liên kết có quyền:** evidence link không làm lộ dữ liệu của hệ thống khác cho người không có thẩm quyền.
+- **Version control:** preserve history, editor, timestamp, and diffs; approved content cannot silently mutate into new meaning.
+- **Approval integrity:** approvals bind to exact content/versions; never apply old sign-offs to altered versions.
+- **Least privilege:** drafters/commenters cannot implicitly approve decisions or alter production policies.
+- **Auditing the decision register itself:** who viewed, edited, published, superseded, or deleted sensitive records.
+- **Data minimization:** store reference IDs rather than passwords, tokens, secrets, personal HR files, or unnecessary investigation details.
+- **Backup and recovery:** historical decisions remain retrievable if primary storage fails.
+- **Retention:** retention periods based on business, audit, contractual, and legal obligations; do not pick one arbitrary universal duration.
+- **Authorized links:** evidence links must not expose cross-system data to unauthorized viewers.
 
-Nếu dùng một repository Markdown, có thể áp code review/branch protection và phân quyền publish. Nếu dùng hệ thống GRC hoặc ticket, cần điều khiển tương đương: approval authority, versioned content, trạng thái và khả năng xuất lịch sử. Công cụ không quan trọng bằng kiểm soát.
+If using a Markdown repository, enforce code review/branch protection and publish permissions. If using GRC or ticketing tools, enforce equivalent controls: approval authority, versioned content, statuses, and history exports. Controls matter more than tools.
 
-## 23. Chỉ số đánh giá chất lượng hệ thống ghi quyết định
+## 23. Metrics for Evaluating Decision-Recording Quality
 
-Không tối ưu để viết thật nhiều ADR; cần đánh giá **quyết định trọng yếu đã có hồ sơ tốt và được liên kết với kiểm soát thật hay chưa**.
+Do not optimize for writing huge numbers of ADRs; evaluate whether **critical decisions have solid records linked to real controls**.
 
-| Metric | Cách hiểu | Lưu ý |
+| Metric | Interpretation | Notes |
 |---|---|---|
-| **Decision coverage** | Quyết định IAM thuộc danh mục bắt buộc đã có record hợp lệ / tổng quyết định bắt buộc được inventory | Cần danh sách phạm vi chuẩn, không đếm tùy hứng. |
-| **Owner/authority coverage** | Record active có accountable owner và approval phù hợp / tổng record active | Tránh self-approval và owner đã Leaver. |
-| **Implementation traceability** | Record accepted có link tới policy/config/test/rollout phù hợp | Không ngụ ý đã verified chỉ vì có link. |
-| **Verified implementation rate** | Quyết định cần triển khai có bằng chứng pass theo scope / số quyết định đã đến hạn triển khai | Tách accepted và verified. |
-| **Open decision aging** | Thời gian các proposal hoặc blocker chưa có kết luận | Ưu tiên quyết định ảnh hưởng Leaver/privileged. |
-| **Superseded dependency drift** | Policy/connector vẫn dựa trên record đã bị thay thế | Phát hiện rollout chưa hoàn tất. |
-| **Decision review timeliness** | Record được xem lại khi đến hạn hoặc trigger theo chính sách | Nên xét rủi ro; không đợi lịch với sự cố critical. |
-| **Exception expiry compliance** | Ngoại lệ hết hạn được thu hồi/đóng bằng chứng / tổng ngoại lệ đến hạn | Không tự gia hạn để cải thiện số. |
-| **Decision-to-audit traceability** | Luồng quan trọng có thể truy tới decision/policy ID và evidence / luồng thuộc scope kiểm tra | Phải nêu hệ thống thiếu nguồn. |
-| **Policy contradiction findings** | Số quy tắc active mâu thuẫn với decision đang hiệu lực | Đo khả năng kiểm soát thay đổi. |
+| **Decision coverage** | Mandatory-category IAM decisions with valid records / total inventoried mandatory decisions | Needs a canonical scope list, not ad-hoc counts. |
+| **Owner / authority coverage** | Active records with valid accountable owner and approvals / total active records | Prevent self-approval and Leaver owners. |
+| **Implementation traceability** | Accepted records linked to matching policies/configs/tests/rollouts | Links alone do not imply verification. |
+| **Verified implementation rate** | Deployable decisions with scope-passing evidence / decisions past deployment due date | Separate accepted from verified. |
+| **Open decision aging** | Duration proposals or blockers remain undecided | Prioritize decisions impacting Leaver/privileged access. |
+| **Superseded dependency drift** | Policies/connectors still relying on replaced records | Catch incomplete migrations. |
+| **Decision review timeliness** | Records revisited on due date or policy-defined triggers | Weigh risk; do not wait for schedules on critical incidents. |
+| **Exception expiry compliance** | Expired exceptions revoked/closed with evidence / total exceptions due | Never auto-renew to improve metrics. |
+| **Decision-to-audit traceability** | Critical flows traceable to decision/policy IDs and evidence / flows in audit scope | Disclose systems lacking sources. |
+| **Policy contradiction findings** | Active rules contradicting active decisions | Measures change-control discipline. |
 
-Metric catalog nên có owner, mẫu số, nguồn dữ liệu, thời điểm tính, đơn vị, phân loại risk và xử lý thiếu dữ liệu. Ví dụ **90% record được approved** có thể che giấu record Leaver quan trọng chưa triển khai; vì vậy cần drill-down và ưu tiên theo rủi ro, không chỉ tổng tỷ lệ.
+The metric catalog should define owners, denominators, data sources, calculation timing, units, risk tiers, and missing-data handling. For example, **90% of records approved** can hide an unimplemented critical Leaver record; drill down and prioritize by risk rather than relying solely on aggregate ratios.
 
-## 24. Quy trình thực hành xây dựng decision log IAM
+## 24. Practical Process for Building an IAM Decision Log
 
-Một dự án thiết kế IAM có thể triển khai theo trình tự sau:
+An IAM design project can follow this sequence:
 
-1. **Liệt kê miền quyết định:** identity source, account scope, correlation, role, policy, event, approval, review, audit, metric, privileged và workload.
-2. **Xác định owner:** phân công người chịu trách nhiệm kết luận, bên tham vấn và approver phù hợp với từng miền.
-3. **Thống nhất mẫu record:** ID, status, scope, problem, options, rationale, risk, effectiveFrom, review trigger, evidence và links.
-4. **Lập decision register:** đánh số ổn định, hiện trạng, phụ thuộc và những đề xuất đang chờ.
-5. **Ưu tiên quyết định rủi ro cao:** Leaver completion, privileged access, source authority, SoD và break-glass.
-6. **Viết và phản biện:** đưa ra lựa chọn thực tế, ghi căn cứ và phản biện chưa giải quyết; bảo đảm độc lập người xét khi cần.
-7. **Chốt và giao triển khai:** ký nhận decision/version, mapping xuống policy/connector, phân công rollout và kế hoạch rollback.
-8. **Đối soát bằng chứng:** chạy test phù hợp, đọc trạng thái đích, ghi nhận những mục chưa được xác nhận.
-9. **Theo dõi ngoại lệ:** owner, expiry, mitigation, alert và điều kiện kết thúc.
-10. **Xem lại khi ngữ cảnh thay đổi:** thêm SaaS, đổi HRIS, đổi chủ dữ liệu, chính sách SoD mới, connector failure hoặc metric cho thấy quyền tồn dư.
+1. **List decision domains:** identity source, account scope, correlation, role, policy, event, approval, review, audit, metric, privileged access, and workloads.
+2. **Identify owners:** assign final-decision owners, consulted parties, and appropriate approvers per domain.
+3. **Standardize record template:** ID, status, scope, problem, options, rationale, risk, `effectiveFrom`, review triggers, evidence, and links.
+4. **Establish the decision register:** stable numbering, current statuses, dependencies, and pending proposals.
+5. **Prioritize high-risk decisions:** Leaver completion, privileged access, source authority, SoD, and break-glass.
+6. **Draft and challenge:** present realistic options, record rationale and unresolved dissent; enforce reviewer independence where needed.
+7. **Finalize and hand off for implementation:** sign off decision/version, map to policies/connectors, assign rollout and rollback plans.
+8. **Reconcile evidence:** run relevant tests, read target states, record unverified items.
+9. **Track exceptions:** owners, expirations, mitigations, alerts, and closing conditions.
+10. **Revisit when context shifts:** adding SaaS, changing HRIS, changing data owners, new SoD rules, connector failures, or metrics showing residual access.
 
-### Các đầu ra cần bàn giao
+### Deliverables to Hand Off
 
-| Artifact | Mục đích |
+| Artifact | Purpose |
 |---|---|
-| **Decision register** | Danh sách các quyết định và trạng thái, owner, phụ thuộc. |
-| **ADR/decision record** | Bối cảnh, phương án, lựa chọn, rủi ro, lý do và thẩm quyền. |
-| **Policy/role mapping** | Quy tắc nào cụ thể hóa quyết định; phiên bản đang chạy. |
-| **Implementation plan** | Đội/target chịu trách nhiệm, rollout, rollback, thời điểm hiệu lực. |
-| **Validation matrix** | Test positive/negative, readback và phạm vi cần chứng minh. |
-| **Exception/risk register** | Rủi ro chưa giải quyết, owner, mitigation, expiry. |
-| **Audit/evidence links** | Chuỗi sự kiện và kết quả vận hành có thể truy ngược về quyết định. |
-| **Review trigger list** | Điều kiện nào làm quyết định cần xem lại, thay thế hoặc nghỉ áp dụng. |
+| **Decision register** | List of decisions with statuses, owners, and dependencies. |
+| **ADR / decision records** | Context, options, choices, risks, rationale, and authority. |
+| **Policy / role mappings** | Rules concretizing decisions; running versions. |
+| **Implementation plan** | Responsible teams/targets, rollout, rollback, effective times. |
+| **Validation matrix** | Positive/negative tests, readback, and proof scope. |
+| **Exception / risk register** | Unresolved risks, owners, mitigations, expirations. |
+| **Audit / evidence links** | Event chains and operational outcomes traceable back to decisions. |
+| **Review trigger list** | Conditions requiring a decision to be revisited, superseded, or retired. |
 
-## 25. Các lỗi thường gặp khi ghi quyết định
+## 25. Common Mistakes When Documenting Decisions
 
-1. **Chỉ viết kết luận:** “Dùng SCIM” nhưng không có lý do, scope, giới hạn và phương án nếu connector lỗi.
-2. **Nhầm proposal với quyết định:** tài liệu đang `PROPOSED` bị đội triển khai dùng như policy đã được phê duyệt.
-3. **Nhầm quyết định được duyệt với triển khai hoàn tất:** không có test/readback nhưng `status=done`.
-4. **Không nêu phương án bị loại:** người mới không biết vì sao trước đây không chọn ticket, API custom hoặc group synchronization.
-5. **Không có owner/authority:** không ai chịu trách nhiệm khi giả định sai hoặc decision đã lỗi thời.
-6. **Không ghi hệ quả tiêu cực:** che độ trễ Leaver, rủi ro session/token cũ hoặc khó xử lý account local.
-7. **Phạm vi mơ hồ:** “Mọi account” trong khi thực tế chỉ IdP và hai SaaS được tích hợp.
-8. **Không liên kết với role/policy version:** khó xác định một quyền được cấp theo quyết định nào tại thời điểm lịch sử.
-9. **Không quản lý supersession:** quyết định mới xuất hiện nhưng các team vẫn làm theo file cũ.
-10. **Chỉ chọn vì dễ triển khai:** quyết định bỏ qua SoD, dữ liệu nhạy cảm hoặc đường break-glass mà không đánh giá rủi ro.
-11. **Không ghi nguồn thuộc tính và độ mới:** ABAC có thể dùng dữ liệu tenant/hợp đồng đã hết hạn.
-12. **Dùng approval cá nhân thay cho quyết định hệ thống:** quyền đặc biệt được cấp hàng loạt theo yêu cầu riêng lẻ, không có rule quản trị chung.
-13. **Đưa bí mật vào decision record:** token, password hoặc thông tin nhân sự nhạy cảm có thể bị phát tán cùng tài liệu.
-14. **Không xác định trigger review:** ADR sống mãi dù hệ thống, owner và yêu cầu bảo mật đã thay đổi.
-15. **Không xem mức độ bao phủ của audit/metric:** quyết định “Leaver đã được xác minh” không hề bao gồm target legacy.
+1. **Writing only conclusions:** "Use SCIM" with zero rationale, scope, limitations, or connector-failure fallback.
+2. **Confusing proposals with decisions:** `PROPOSED` documents treated by implementers as approved policies.
+3. **Confusing approved decisions with completed deployments:** `status=done` without tests or target readback.
+4. **Omitting rejected alternatives:** newcomers do not know why tickets, custom APIs, or group sync were previously rejected.
+5. **Missing owners/authority:** nobody accountable when assumptions break or decisions become stale.
+6. **Hiding negative consequences:** masking Leaver latency, stale session/token risks, or local-account challenges.
+7. **Vague scope:** claiming "all accounts" while only the IdP and two SaaS apps are actually integrated.
+8. **No links to role/policy versions:** hard to trace which decision governed a historical permission grant.
+9. **Not managing supersession:** new decisions appear yet teams keep following outdated files.
+10. **Choosing purely for implementation ease:** skipping SoD, sensitive data, or break-glass without risk evaluation.
+11. **Omitting attribute sources and freshness:** ABAC may rely on expired tenant or contract data.
+12. **Using individual approvals instead of systemic decisions:** special access bulk-granted via ad-hoc requests with no shared governance rule.
+13. **Putting secrets into decision records:** tokens, passwords, or sensitive HR info leaking alongside documents.
+14. **Lacking review triggers:** ADRs live forever despite changes in systems, owners, and security requirements.
+15. **Ignoring audit/metric coverage:** a "Leaver verified" decision that excludes legacy targets entirely.
 
-## 26. Bài tập thực hành: tạo decision register cho chương trình IAM
+## 26. Practical Exercise: Creating an IAM Decision Register
 
-Một doanh nghiệp có HRIS, VMS, IdP hỗ trợ SSO, hai SaaS có SCIM, một ERP local, cloud production, PAM và robot CI/CD. Doanh nghiệp đang chuẩn hóa Joiner–Mover–Leaver. Các tình huống xuất hiện:
+An enterprise has HRIS, VMS, an SSO-enabled IdP, two SCIM-enabled SaaS apps, a local ERP, production cloud, PAM, and a CI/CD robot. It is standardizing Joiner–Mover–Leaver. Scenarios arise:
 
-1. HRIS và VMS đều lưu ngày kết thúc hợp đồng nhà thầu nhưng giá trị không đồng nhất.
-2. SaaS hỗ trợ SCIM để disable account, nhưng không cho đọc lại đủ entitlement; ERP chỉ có tài khoản local.
-3. Finance yêu cầu role `EXPENSE_APPROVER` và `PAYMENT_EXECUTOR` có thể cùng tồn tại để công việc không gián đoạn; Security phản đối theo SoD.
-4. Người quản trị cần quyền cloud production trong thời gian ngắn; PAM/JIT có thể tích hợp nhưng một số account cũ có quyền direct.
-5. Owner robot CI/CD nghỉ việc; workload vẫn chạy; một credential tĩnh chưa được luân chuyển.
-6. Chương trình muốn báo KPI “Leaver hoàn tất trong 5 phút” nhưng dashboard hiện chỉ đếm lệnh được gửi.
+1. Both HRIS and VMS store contractor end dates, yet values disagree.
+2. SaaS supports SCIM to disable accounts yet cannot read back all entitlements; ERP has local accounts only.
+3. Finance requests `EXPENSE_APPROVER` and `PAYMENT_EXECUTOR` coexist to avoid work disruption; Security objects citing SoD.
+4. Admins need short-term production cloud privileges; PAM/JIT can integrate, yet some legacy accounts have direct grants.
+5. The CI/CD robot's owner resigns; the workload stays running; a static credential has not been rotated.
+6. Leadership wants a KPI reporting "Leaver complete in 5 minutes," yet the dashboard currently counts only dispatched commands.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập decision register có ít nhất **sáu record**, ghi ID, title, status, owner, approver, phụ thuộc, ngày review và kế hoạch thực thi.
-2. Viết **một ADR đầy đủ** về nguồn `contractEndAt`: so sánh HRIS, VMS và last-write-wins; xác định cách xử lý khi nguồn không sẵn sàng.
-3. Viết ADR về **Leaver completion**: phân biệt ACK với target readback; xác định những gì phải báo `INCOMPLETE`.
-4. Lập ma trận risk/mitigation cho ERP local không có API, với owner, hạn xử lý, evidence và metric coverage.
-5. Nêu quyết định SoD của Finance và cách xử lý Mover để không tồn tại giai đoạn giữ hai quyền xung đột trái policy.
-6. Đề xuất policy PAM/JIT và decision record cho quyền cloud, gồm hiệu lực, expiry, break-glass và điều kiện hậu kiểm.
-7. Với robot CI/CD, quyết định cách chuyển owner, credential rotation và điều kiện ngừng dịch vụ; giải thích vì sao Leaver cá nhân không tự đồng nghĩa retired workload.
-8. Vẽ đồ thị phụ thuộc giữa nguồn danh tính, account scope, policy JML, audit evidence và KPI completion.
-9. Xác định **năm kiểm thử âm tính**, gồm event đến trễ, role gán trực tiếp, sai tenant, target không readback và security hold.
-10. Mô tả quy trình **supersede** khi tương lai ERP bổ sung API và hệ thống hợp đồng mới thay thế VMS.
+1. Build a decision register with at least **six records**, recording ID, title, status, owner, approver, dependencies, review date, and execution plan.
+2. Write **one full ADR** for `contractEndAt` source: compare HRIS, VMS, and last-write-wins; define handling when the source is unavailable.
+3. Write an ADR for **Leaver completion**: distinguish ACK from target readback; define what must report `INCOMPLETE`.
+4. Build a risk/mitigation matrix for the API-less local ERP, with owner, deadline, evidence, and metric coverage.
+5. State Finance's SoD decision and Mover handling so zero window holds two conflicting privileges contrary to policy.
+6. Propose a PAM/JIT policy and decision record for cloud privileges, including validity, expiry, break-glass, and post-review rules.
+7. For the CI/CD robot, decide owner transfer, credential rotation, and service-retirement conditions; explain why personal Leaver does not equal retired workload.
+8. Draw a dependency graph across identity sources, account scope, JML policies, audit evidence, and completion KPIs.
+9. Define **five negative tests**, covering late events, directly assigned roles, wrong tenant, missing target readback, and security holds.
+10. Describe the **supersession** workflow when ERP later adds APIs and a new contract system replaces VMS.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-Một bộ hồ sơ quyết định đủ tốt cần chứng minh:
+A sufficient decision documentation package must prove:
 
-- Có **decision ID, status, scope, owner, authority, effectiveFrom và review trigger**.
-- Mỗi lựa chọn có bối cảnh, ít nhất một phương án khác, lý do và hệ quả, không chỉ câu kết luận.
-- Rủi ro còn tồn tại có owner, biện pháp bù trừ, hạn và điều kiện đóng; không bị che giấu trong status `ACCEPTED`.
-- **Approval** của record gắn với đúng nội dung/version và thẩm quyền phê duyệt.
-- **Implementation** được theo dõi riêng; tiêu chí `VERIFIED` dựa trên test và bằng chứng phù hợp, không dựa trên việc gửi lệnh.
-- Quyết định JML phản ánh **nguồn có thẩm quyền, thời điểm hiệu lực, IdP/SCIM/PAM và account local**.
-- Quyền theo RBAC/ABAC, SoD, approval, review và non-human identity có logic nhất quán với các quyết định khác.
-- Mọi quyết định có thể truy vết tới policy/config/runbook/metric/audit mà không đưa secret vào tài liệu.
-- Khi thay đổi hệ thống/nguồn/role/scope, bản cũ được **superseded** có dấu vết và có kế hoạch chuyển tiếp.
+- **Decision IDs, statuses, scopes, owners, authority, `effectiveFrom`, and review triggers** are present.
+- Each choice states context, at least one alternative, rationale, and consequences—never bare conclusions.
+- Residual risks carry owners, compensating controls, deadlines, and closure criteria—never hidden under `ACCEPTED`.
+- Record **approvals** bind to exact content/versions and authorized signers.
+- **Implementation** is tracked separately; `VERIFIED` relies on appropriate tests and evidence, not command dispatch.
+- JML decisions reflect **authoritative sources, effective timing, IdP/SCIM/PAM, and local accounts**.
+- RBAC/ABAC, SoD, approvals, reviews, and non-human identities maintain consistent logic with other decisions.
+- Every decision traces to policies/configs/runbooks/metrics/audits without placing secrets into documents.
+- When systems/sources/roles/scopes change, old records are **superseded** traceably with transition plans.
 
-**Ghi lại quyết định là giữ cho chương trình IAM có bộ nhớ tổ chức và khả năng giải trình.** Một hồ sơ tốt không chỉ cho biết “đã chọn gì” mà còn giúp người vận hành biết tại sao lựa chọn ấy còn đúng, rủi ro nào phải theo dõi, phải triển khai những gì và bằng chứng nào xác nhận quyền truy cập đã được quản trị đúng trong suốt Joiner–Mover–Leaver.
+**Documenting decisions preserves institutional memory and accountability for the IAM program.** Good records state not only "what was picked," but help operators understand why the choice still holds, which risks must be watched, what must be built, and what evidence confirms access was properly governed throughout Joiner–Mover–Leaver.

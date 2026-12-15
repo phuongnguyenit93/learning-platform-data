@@ -1,228 +1,228 @@
-# Auditor: vai trò kiểm toán viên trong security assurance
+# Auditor: The Auditor's Role in Security Assurance
 
-Một hệ thống đã có cơ chế phân quyền quản trị, quy trình duyệt cấp quyền và dashboard báo cáo mọi bài kiểm thử đều thành công. Người quản lý hỏi: **“Có bằng chứng nào cho thấy chỉ những người được phê duyệt mới thực sự có quyền quản trị trong suốt quý vừa qua?”**
+A system already has administrative authorization mechanisms, a privilege approval workflow, and a dashboard reporting that all tests pass. A manager asks: **“Is there evidence showing that only approved individuals actually held administrative privileges throughout the past quarter?”**
 
-Nhóm phát triển có thể đưa ra mã nguồn và test; nhóm vận hành có thể đưa cấu hình tài khoản; Security có thể cung cấp chính sách. Nhưng để trả lời đáng tin cậy, phải có người **xác định tiêu chí, kiểm tra độ đầy đủ và độ tin cậy của bằng chứng, đánh giá các sai lệch và phát hành kết luận với phạm vi, giới hạn rõ ràng**. Đó là trách nhiệm cốt lõi của **auditor (kiểm toán viên)**.
+Development can supply source code and tests; operations can supply account configurations; Security can supply policies. Yet to provide a trustworthy answer, someone must **establish criteria, inspect the sufficiency and reliability of evidence, evaluate deviations, and issue conclusions with clear scope and limitations**. That is the core responsibility of the **auditor**.
 
-Trong module `SECURITY_SECURITY_ASSURANCE`, auditor góp phần xây dựng niềm tin có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật. Kết quả kiểm toán nối từ **rủi ro → yêu cầu → security controls → hoạt động kiểm chứng → phát hiện → hành động khắc phục và đánh giá lại**, để assurance tiếp tục trong phát triển và vận hành.
+In the `SECURITY_SECURITY_ASSURANCE` module, the auditor helps build evidence-based confidence that systems meet security objectives. Audit outputs link **risks → requirements → security controls → verification activities → findings → corrective actions and reassessment**, enabling assurance to continue across development and operations.
 
-> **Điểm cốt lõi:** Auditor không bảo đảm hệ thống an toàn tuyệt đối. Auditor đưa ra **kết luận dựa trên bằng chứng đủ và phù hợp** cho một phạm vi, tiêu chí, giai đoạn và mức độ bảo đảm được xác định.
+> **Core point:** An auditor does not guarantee absolute system security. An auditor issues **conclusions based on sufficient and appropriate evidence** for a defined scope, criteria, period, and level of assurance.
 
-## 1. Auditor là ai và đóng vai trò gì?
+## 1. Who Is an Auditor and What Role Do They Play?
 
-**Auditor** là người thực hiện hoạt động kiểm toán có phương pháp nhằm đánh giá đối tượng được kiểm toán theo **tiêu chí được xác định trước**. Đối tượng có thể là một hệ thống thông tin, nhóm security controls, quy trình phát triển phần mềm, việc vận hành dịch vụ, chương trình quản lý rủi ro hoặc hồ sơ tuân thủ.
+An **auditor** is someone who performs a systematic audit activity to evaluate an audit target against **predetermined criteria**. The target may be an information system, a set of security controls, a software development process, service operations, a risk management program, or compliance records.
 
-Trong security assurance, auditor cần giải quyết các câu hỏi:
+In security assurance, the auditor must address these questions:
 
-- **Tiêu chí là gì?** Chính sách nội bộ, yêu cầu bảo mật, điều khoản hợp đồng, tiêu chuẩn hoặc mục tiêu kiểm soát cụ thể.
-- **Đối tượng và kỳ đánh giá là gì?** Ứng dụng/đội ngũ/môi trường nào và thời gian nào được xét?
-- **Control có được thiết kế phù hợp không?** Nếu triển khai đúng thiết kế, liệu control có thể giảm rủi ro đến mức kỳ vọng?
-- **Control đã được triển khai và vận hành như thế nào?** Có bằng chứng control thực sự hoạt động theo tiêu chí trong kỳ đánh giá?
-- **Có sai lệch hoặc thiếu bằng chứng nào?** Sai lệch ảnh hưởng đến mục tiêu bảo mật và kết luận ra sao?
-- **Ai chịu trách nhiệm khắc phục, khi nào cần xác minh lại?**
+- **What are the criteria?** Internal policies, security requirements, contract clauses, standards, or concrete control objectives.
+- **What are the target and assessment period?** Which application/team/environment and which timeframe are examined?
+- **Is the control appropriately designed?** If implemented as designed, can the control reduce risk to the expected level?
+- **How was the control implemented and operated?** Is there evidence the control actually operated per criteria during the assessment period?
+- **Are there deviations or missing evidence?** How do deviations affect security objectives and the conclusion?
+- **Who is responsible for remediation, and when must it be re-verified?**
 
-Auditor cần hiểu kỹ thuật đủ để đánh giá luận cứ và bằng chứng, nhưng không mặc định phải tự viết code, tự triển khai hạ tầng hay tự vận hành mọi security control. Khi kỹ thuật nằm ngoài năng lực, auditor cần sử dụng chuyên gia phù hợp, xem xét năng lực và tính khách quan của họ, đồng thời làm rõ mức độ dựa vào kết quả của chuyên gia.
+An auditor must understand technical concepts well enough to evaluate arguments and evidence, without automatically needing to write code, deploy infrastructure, or operate every security control themselves. When technical depth exceeds their capability, the auditor must engage appropriate specialists, assess their competence and objectivity, and clarify the extent of reliance on specialist results.
 
-### Các loại auditor thường gặp
+### Common Types of Auditors
 
-| Loại | Ví dụ vai trò | Điều cần lưu ý |
+| Type | Example Role | Key Considerations |
 |---|---|---|
-| **Internal auditor** (kiểm toán nội bộ) | Đánh giá việc áp dụng chính sách phân quyền, quản lý thay đổi và xử lý lỗ hổng trong tổ chức | Cần vị thế và cơ chế báo cáo hỗ trợ tính độc lập đối với hoạt động được kiểm toán |
-| **External auditor** (kiểm toán bên ngoài) | Đánh giá theo hợp đồng, yêu cầu khách hàng hoặc một khuôn khổ bảo đảm cụ thể | Phạm vi, mức bảo đảm và hình thức báo cáo phụ thuộc engagement |
-| **Supplier / third-party auditor** | Đánh giá nhà cung cấp, chuỗi cung ứng hoặc đơn vị xử lý dữ liệu | Quyền tiếp cận bằng chứng, hợp đồng, phạm vi phụ thuộc và bảo mật dữ liệu cần được xác định |
-| **Technical auditor / IT auditor** | Kiểm tra access control, nhật ký, thay đổi cấu hình, pipeline, quản lý secret hoặc recovery | Phải hiểu cơ chế kỹ thuật và cách kiểm chứng control hoạt động trong hệ thống thực |
+| **Internal auditor** | Assesses application of authorization policies, change management, and vulnerability handling within the organization | Needs standing and reporting lines supporting independence from the audited activities |
+| **External auditor** | Assesses under a contract, customer requirement, or specific assurance framework | Scope, assurance level, and reporting format depend on the engagement |
+| **Supplier / third-party auditor** | Assesses vendors, supply chains, or data processors | Evidence access rights, contracts, dependency scope, and data confidentiality must be defined |
+| **Technical auditor / IT auditor** | Inspects access controls, logs, config changes, pipelines, secret management, or recovery | Must understand technical mechanisms and how controls are verified in live systems |
 
-Một tổ chức có thể tham khảo **ISO 19011** cho hướng dẫn quản lý và thực hiện audit hệ thống quản lý, **ISO/IEC 27001** cho yêu cầu của hệ thống quản lý an toàn thông tin, hoặc **NIST SP 800-53A** cho cách đánh giá security/privacy controls. Mỗi engagement phải chỉ rõ **tiêu chí, phiên bản tài liệu, phạm vi và phương pháp áp dụng**; không phải mọi cuộc audit đều là kiểm toán chứng nhận theo một tiêu chuẩn.
+An organization may reference **ISO 19011** for guidance on managing and conducting management system audits, **ISO/IEC 27001** for information security management system requirements, or **NIST SP 800-53A** for assessing security/privacy controls. Every engagement must specify **criteria, document versions, scope, and applied methodology**; not every audit is a certification audit against a standard.
 
-## 2. Ranh giới trách nhiệm của auditor
+## 2. Responsibility Boundaries of the Auditor
 
-Để kết luận có giá trị, phải phân biệt vai trò **thực thi control**, **quản lý rủi ro** và **đánh giá control**.
+For conclusions to be valid, one must distinguish **control execution**, **risk management**, and **control evaluation**.
 
-| Hoạt động | Auditor chịu trách nhiệm | Chủ thể khác thường chịu trách nhiệm |
+| Activity | Auditor Responsibilities | Other Parties Typically Responsible |
 |---|---|---|
-| Xác định mục tiêu/phạm vi/tiêu chí audit | Thiết kế kế hoạch và phương pháp đánh giá, thống nhất quy trình với các bên | Chủ sở hữu hệ thống làm rõ ranh giới, chính sách và tài sản |
-| Kiểm tra chất lượng security controls | Rà soát thiết kế, chọn mẫu, phỏng vấn, đối chiếu cấu hình/log, thực hiện hoặc giám sát thủ tục kiểm tra | Developer/Platform/Ops thiết kế, triển khai, vận hành control |
-| Ghi nhận phát hiện | Mô tả điều kiện thực tế, tiêu chí chưa đạt, bằng chứng, tác động/rủi ro và giới hạn | Chủ sở hữu control cung cấp phản hồi, nguyên nhân và kế hoạch sửa |
-| Đề xuất cải tiến | Nêu thiếu sót cần giải quyết, khuyến nghị phù hợp và ưu tiên xem xét | Nhóm chịu trách nhiệm hệ thống chọn/triển khai giải pháp |
-| Xác minh hành động khắc phục | Kiểm tra lại bằng chứng và xác nhận trạng thái theo tiêu chí | Chủ sở hữu finding sửa lỗi và cung cấp bằng chứng sau sửa |
-| Chấp nhận rủi ro còn lại | Kiểm tra tính hợp lệ của quy trình, cơ sở và thẩm quyền phê duyệt; nêu trong báo cáo khi liên quan | Risk owner hoặc cấp có thẩm quyền quyết định chấp nhận |
-| Phê duyệt release, vận hành sản phẩm | Đánh giá bằng chứng khi được giao; đưa kết luận/khuyến nghị | Product, engineering, vận hành hoặc cơ quan quản trị có thẩm quyền quyết định |
+| Define audit objectives / scope / criteria | Design assessment plan and methodology, align process with stakeholders | System owner clarifies boundaries, policies, and assets |
+| Examine security control quality | Review design, sample, interview, reconcile configs/logs, perform or observe test procedures | Developers/Platform/Ops design, implement, and operate controls |
+| Document findings | Describe actual condition, unmet criteria, evidence, impact/risk, and limitations | Control owner supplies context, root cause, and remediation plan |
+| Recommend improvements | Highlight gaps needing resolution, appropriate recommendations, and review priorities | System-responsible teams select/implement the solution |
+| Verify corrective actions | Re-examine evidence and confirm status against criteria | Finding owner fixes the defect and provides post-fix evidence |
+| Accept residual risk | Check process validity, rationale, and approval authority; note in report where relevant | Risk owner or authorized party decides risk acceptance |
+| Approve release, product operations | Evaluate evidence when tasked; issue conclusions/recommendations | Product, engineering, operations, or authorized governance bodies decide |
 
-**Auditor không được đánh đồng với security engineer, pentester, compliance officer hoặc risk owner.** Vai trò có thể phối hợp, nhưng chức năng khác nhau:
+**An auditor must not be conflated with a security engineer, pentester, compliance officer, or risk owner.** Roles may collaborate, yet their functions differ:
 
-- **Security engineer / developer** thiết kế và đưa control vào hoạt động.
-- **Pentester** chủ yếu tìm cách khai thác điểm yếu trong phạm vi kiểm thử; kết quả pentest là một nguồn bằng chứng cho audit.
-- **Compliance officer** theo dõi việc đáp ứng yêu cầu và quy trình tuân thủ trong hoạt động thường xuyên.
-- **Risk owner** quyết định cách xử lý rủi ro trong thẩm quyền.
-- **Auditor** đánh giá khách quan điều kiện, bằng chứng và sự phù hợp so với tiêu chí; nêu rõ phát hiện và giới hạn kết luận.
+- **Security engineer / developer** designs and puts controls into operation.
+- **Pentester** primarily seeks to exploit weaknesses within test scope; pentest results are one source of evidence for an audit.
+- **Compliance officer** tracks adherence to requirements and compliance processes during ongoing operations.
+- **Risk owner** decides how to treat risks within authority.
+- **Auditor** objectively evaluates conditions, evidence, and alignment against criteria; clearly states findings and conclusion limitations.
 
-Phân công trong thực tế có thể khác, nhưng **người tự triển khai control rồi tự audit để đưa kết luận độc lập về control đó** tạo ra nguy cơ thiên lệch đáng kể. Cần biện pháp bảo vệ tính khách quan hoặc phân tách người thực hiện và người đánh giá tùy mức rủi ro cùng quy định của tổ chức.
+Real-world assignments may vary, but **someone implementing a control and then self-auditing to issue an independent conclusion on that control** introduces significant bias risk. Safeguards for objectivity or separation of execution and evaluation are needed depending on risk level and organizational rules.
 
-## 3. Nền tảng nghề nghiệp: độc lập, khách quan, năng lực và bảo mật thông tin
+## 3. Professional Foundations: Independence, Objectivity, Competence, and Confidentiality
 
-Auditor có thể đưa ra kết luận sai nếu chịu áp lực phải “cho qua” một finding, chỉ nhận bằng chứng được chọn sẵn hoặc dựa vào lời nói mà không đối chiếu nguồn gốc.
+An auditor can reach flawed conclusions if pressured to “pass” a finding, given cherry-picked evidence, or relying on verbal claims without checking authoritative sources.
 
-Các nguyên tắc thực hành:
+Practice principles:
 
-| Nguyên tắc | Hành vi có thể quan sát |
+| Principle | Observable Behavior |
 |---|---|
-| **Độc lập và tránh xung đột lợi ích** | Khai báo khi auditor từng thiết kế/vận hành control đang kiểm toán; sắp xếp reviewer khác nếu cần |
-| **Khách quan và công bằng** | Áp dụng tiêu chí nhất quán, ghi cả bằng chứng phù hợp và bằng chứng trái chiều; cho bên được kiểm toán cơ hội làm rõ |
-| **Dựa trên bằng chứng** | Kết luận liên kết với tài liệu gốc, test, hệ thống ghi nhận hoặc quan sát có thể kiểm tra |
-| **Năng lực chuyên môn** | Hiểu rủi ro, control, hệ thống và giới hạn của phương pháp đánh giá; mời chuyên gia khi cần |
-| **Bảo mật thông tin** | Chỉ truy cập dữ liệu cần thiết; hạn chế sao chép secret, thông tin cá nhân; quản lý lưu giữ và chia sẻ hồ sơ |
-| **Chính trực** | Không bỏ qua sai lệch do áp lực deadline hoặc quan hệ; sửa báo cáo khi có bằng chứng mới |
-| **Cẩn trọng nghề nghiệp** | Phân biệt điều đã quan sát, giả định, suy luận và kết luận; không khẳng định quá độ bao phủ |
+| **Independence and avoiding conflicts of interest** | Disclose if the auditor previously designed/operated the audited control; arrange another reviewer if needed |
+| **Objectivity and fairness** | Apply criteria consistently, record both supporting and contradicting evidence; give auditees a fair chance to clarify |
+| **Evidence-based** | Conclusions link to source documents, tests, authoritative systems of record, or verifiable observations |
+| **Professional competence** | Understand risks, controls, systems, and limitations of assessment methods; involve specialists when needed |
+| **Confidentiality** | Access only needed data; minimize copying secrets or personal data; manage retention and sharing of records |
+| **Integrity** | Do not overlook deviations under deadline pressure or relationships; correct reports when new evidence emerges |
+| **Due professional care** | Distinguish observations, assumptions, inferences, and conclusions; do not overstate coverage |
 
-Đặc biệt, độc lập **không có nghĩa auditor hoàn toàn không tương tác với nhóm kỹ thuật**. Phỏng vấn, walkthrough và xác nhận sự thật là cần thiết. Điều quan trọng là auditor vẫn chủ động chọn thủ tục, đánh giá tính đầy đủ của dữ liệu và giữ quyền nêu ngoại lệ khi bằng chứng không đủ.
+In particular, independence **does not mean the auditor never interacts with engineering teams**. Interviews, walkthroughs, and fact confirmations are essential. What matters is that the auditor retains control over selecting procedures, evaluating data completeness, and raising exceptions when evidence is insufficient.
 
-Ví dụ: khi nhóm phát triển chỉ gửi ảnh chụp màn hình “SAST passed”, auditor có thể hỏi kết quả thuộc commit nào, rule set nào, phạm vi quét nào, những cảnh báo nào đã bị suppress và bản build production có đúng commit đó không. Những câu hỏi này giúp đánh giá **khả năng tin cậy của bằng chứng**, không nhằm “bắt lỗi” cá nhân.
+For example: when developers send only a screenshot saying “SAST passed,” the auditor may ask which commit, rule set, and scan scope the result covers, which alerts were suppressed, and whether the production build matches that commit. Such questions evaluate **evidence trustworthiness**, not “catching individuals out.”
 
-## 4. Các đầu vào và đầu ra auditor cần quản lý
+## 4. Inputs and Outputs an Auditor Must Manage
 
-Một cuộc audit tốt có **điểm bắt đầu**, **tiêu chí quyết định** và **đầu ra truy vết được**.
+A sound audit has a **starting point**, **decision criteria**, and **traceable outputs**.
 
-| Nhóm | Thành phần thường gặp | Mục đích |
+| Category | Common Components | Purpose |
 |---|---|---|
-| **Đầu vào quản trị** | Audit charter/mandate, mục tiêu đánh giá, phạm vi, kỳ đánh giá, chính sách áp dụng | Xác lập quyền, trách nhiệm và giới hạn |
-| **Đầu vào rủi ro** | Risk register, threat model, dữ liệu sự cố, thay đổi trọng yếu, kết quả audit trước | Chọn nội dung quan trọng và điểm cần kiểm tra sâu |
-| **Đầu vào về hệ thống** | Sơ đồ kiến trúc, tài sản, luồng dữ liệu, inventory, control owners | Biết control nằm ở đâu và liên kết với mục tiêu nào |
-| **Đầu vào bằng chứng** | Cấu hình, log, ticket, review, CI reports, biên bản phê duyệt, kết quả kiểm thử | Kiểm tra thiết kế và hoạt động thực tế |
-| **Đầu ra làm việc** | Audit plan, tiêu chí/test procedures, chọn mẫu, working papers, các ngoại lệ tạm thời | Tái hiện được cách kiểm tra và suy luận |
-| **Đầu ra quản trị** | Finding, kết luận, báo cáo audit, action plan và kết quả follow-up | Hỗ trợ quyết định, khắc phục và cải thiện assurance |
+| **Governance inputs** | Audit charter/mandate, assessment objectives, scope, audit period, applicable policies | Establish authority, accountability, and boundaries |
+| **Risk inputs** | Risk register, threat models, incident data, major changes, prior audit results | Select critical areas and points for deep inspection |
+| **System inputs** | Architecture diagrams, assets, data flows, inventory, control owners | Know where controls reside and which objectives they serve |
+| **Evidence inputs** | Configs, logs, tickets, reviews, CI reports, approval records, test results | Verify design and actual operation |
+| **Working outputs** | Audit plan, criteria/test procedures, sampling, working papers, interim exceptions | Make testing and reasoning reproducible |
+| **Governance outputs** | Findings, conclusions, audit report, action plans, and follow-up results | Support decisions, remediation, and assurance improvement |
 
-**Working papers (hồ sơ làm việc)** là bản ghi audit mô tả: mục đích kiểm tra, tiêu chí, đối tượng, nguồn dữ liệu, cách chọn mẫu, thao tác xác minh, kết quả và người rà soát. Nội dung đủ rõ để một người đánh giá có năng lực có thể hiểu vì sao auditor đi đến kết luận.
+**Working papers** are audit records documenting: test objective, criteria, target, data source, sampling method, verification steps, results, and reviewer. Contents must be clear enough for another competent reviewer to understand how the auditor reached conclusions.
 
-Không phải cuộc audit nào cũng yêu cầu lưu bản sao toàn bộ dữ liệu nhạy cảm. Đôi khi chỉ cần tham chiếu có kiểm soát tới dữ liệu gốc, kết quả truy vấn đã che định danh hoặc metadata/hashes được quản lý phù hợp với chính sách lưu trữ.
+Not every audit requires storing copies of full sensitive datasets. Controlled references to source systems, masked query outputs, or metadata/hashes managed per retention policy are often sufficient.
 
-## 5. Quy trình audit trong chương trình security assurance
+## 5. Audit Process in a Security Assurance Program
 
 ```mermaid
 flowchart TD
-    A["Xác lập mandate, tiêu chí, phạm vi và kỳ đánh giá"] --> B["Hiểu hệ thống, rủi ro và security controls"]
-    B --> C["Lập chương trình kiểm tra; chọn mẫu"]
-    C --> D["Thu thập bằng chứng; phỏng vấn, quan sát, kiểm tra"]
-    D --> E{"Bằng chứng đầy đủ và phù hợp?"}
-    E -- "Chưa" --> F["Yêu cầu bổ sung; ghi giới hạn phạm vi"]
+    A["Establish mandate, criteria, scope, and period"] --> B["Understand system, risks, and security controls"]
+    B --> C["Build test program; select samples"]
+    C --> D["Gather evidence; interview, observe, inspect"]
+    D --> E{"Evidence sufficient and appropriate?"}
+    E -- "Not yet" --> F["Request supplements; document scope limits"]
     F --> D
-    E -- "Có hoặc đã ghi giới hạn" --> G["Đối chiếu tiêu chí; đánh giá sai lệch"]
-    G --> H["Thảo luận sự thật; lập finding và báo cáo"]
-    H --> I["Owner lập kế hoạch khắc phục hoặc xử lý rủi ro"]
-    I --> J["Auditor theo dõi, xác minh lại và báo kết quả"]
-    J --> K["Cập nhật kế hoạch audit khi rủi ro thay đổi"]
+    E -- "Yes or limits documented" --> G["Compare against criteria; evaluate deviations"]
+    G --> H["Discuss facts; draft findings and report"]
+    H --> I["Owner plans remediation or risk treatment"]
+    I --> J["Auditor follows up, re-verifies, and reports outcome"]
+    J --> K["Update audit plan as risks change"]
     K --> B
 ```
 
-### Bước 1 — Lập kế hoạch theo rủi ro
+### Step 1 — Risk-Based Planning
 
-Auditor xác định **đối tượng được kiểm toán**, các mục tiêu bảo mật liên quan (confidentiality, integrity, availability, authenticity...), tiêu chí đánh giá và khoảng thời gian. Ví dụ:
+The auditor defines the **audit target**, relevant security objectives (confidentiality, integrity, availability, authenticity, etc.), evaluation criteria, and timeframe. Example:
 
-- **Đối tượng:** `order-service` và cơ chế cấp quyền quản trị tại production.
-- **Mục tiêu:** xác định có bằng chứng rằng quyền `ADMIN` chỉ được cấp và duy trì khi có phê duyệt hợp lệ.
-- **Kỳ đánh giá:** một quý xác định, chẳng hạn 01/07–30/09 của năm đang đánh giá.
-- **Tiêu chí:** chính sách nội bộ yêu cầu có phê duyệt trước khi cấp quyền và rà soát định kỳ.
-- **Ranh giới:** quyền trong IdP và trong ứng dụng; không suy diễn sang toàn bộ hệ thống của tổ chức.
+- **Target:** `order-service` and production administrative privilege provisioning.
+- **Objective:** determine whether evidence shows `ADMIN` privileges are granted and retained only with valid approval.
+- **Assessment period:** a defined quarter, e.g., July 1–September 30 of the assessed year.
+- **Criteria:** internal policy requiring prior approval before granting privileges and periodic access reviews.
+- **Boundaries:** roles in the IdP and inside the application; do not extrapolate across the entire organization.
 
-Kế hoạch cần nêu hệ thống có khả năng ảnh hưởng tới kết luận: nhà cung cấp IAM, ứng dụng tiêu thụ role, nhóm quản trị hạ tầng, cách đồng bộ quyền và các luồng cấp quyền khẩn cấp.
+The plan must list systems affecting the conclusion: IAM providers, role-consuming apps, infrastructure admin teams, permission sync mechanisms, and emergency access paths.
 
-### Bước 2 — Hiểu control và thiết kế thủ tục kiểm tra
+### Step 2 — Understand Controls and Design Test Procedures
 
-Nên phân biệt hai lớp đánh giá:
+Distinguish two assessment layers:
 
-1. **Design effectiveness (hiệu lực thiết kế):** nếu quy trình/phần mềm vận hành đúng như thiết kế, liệu control có thể giải quyết rủi ro? Ví dụ: mọi yêu cầu cấp quyền admin đều phải đi qua phê duyệt của người không phải người yêu cầu.
-2. **Operating effectiveness (hiệu lực vận hành):** trong khoảng thời gian cần đánh giá, có bằng chứng control **đã thực hiện đúng và nhất quán**? Ví dụ: các sự kiện cấp quyền thực tế có phê duyệt đi kèm, ngoại lệ được kiểm soát và các quyền đã hết hạn được thu hồi.
+1. **Design effectiveness:** if the process/software operates as designed, can the control mitigate the risk? Example: every admin grant request must route through an approver other than the requester.
+2. **Operating effectiveness:** within the evaluated timeframe, is there evidence the control **executed accurately and consistently**? Example: actual grant events have matching approvals, exceptions are controlled, and expired privileges are revoked.
 
-Một chính sách được ký duyệt là **bằng chứng của thiết kế/quản trị**, không tự chứng minh mọi trường hợp cấp quyền trong quý đều thực hiện đúng. Ngược lại, một test API hiện tại thành công không tự chứng minh control đã hoạt động suốt ba tháng trước.
+A signed policy is **design/governance evidence**; it does not prove every privilege grant during the quarter followed the rules. Conversely, a passing API test today does not prove the control operated for the preceding three months.
 
-Auditor thường kết hợp **inquiry** (phỏng vấn), **observation** (quan sát), **inspection** (kiểm tra hồ sơ/cấu hình) và **reperformance** (thực hiện lại một bước kiểm tra) tùy mục tiêu. Chỉ phỏng vấn mà không có bằng chứng đối chiếu thường chưa đủ mạnh để kết luận hiệu lực vận hành.
+Auditors typically combine **inquiry**, **observation**, **inspection** (records/configs), and **reperformance** (re-executing a check) depending on the objective. Inquiry alone without corroborating evidence is rarely strong enough to conclude operating effectiveness.
 
-### Bước 3 — Thu thập và xác minh nguồn bằng chứng
+### Step 3 — Collect and Verify Evidence Sources
 
-Một yêu cầu bằng chứng nên có các thuộc tính: **tên dữ liệu cần lấy, phạm vi, chủ sở hữu, nguồn, thời gian xuất, định dạng và quyền truy cập**. Khi có thể, auditor kiểm chứng tính đầy đủ của danh sách gốc: danh sách tài khoản từ hệ thống quản trị, tổng số sự kiện, kỳ xuất log và cách ánh xạ ID với người sử dụng.
+An evidence request should specify: **requested data name, scope, owner, source, extraction timestamp, format, and access rights**. Where possible, the auditor verifies source list completeness: account lists from the management system, total event counts, log export window, and how IDs map to people.
 
-Cần chú ý hai thuộc tính:
+Watch two properties:
 
-- **Sufficiency (đủ):** lượng bằng chứng và độ bao phủ có thích hợp với rủi ro và kết luận không?
-- **Appropriateness (phù hợp/đáng tin):** bằng chứng có liên quan và đủ tin cậy không? Nguồn do hệ thống tự sinh, quyền sửa log, timestamps, công cụ xuất và quá trình chuyển giao có thể ảnh hưởng độ tin cậy.
+- **Sufficiency:** are the quantity and coverage of evidence appropriate for the risk and conclusion?
+- **Appropriateness (reliability):** is the evidence relevant and trustworthy? System-generated origin, log-modification privileges, timestamps, export tools, and handling transfers can affect reliability.
 
-Số lượng lớn ảnh chụp màn hình không bù được một bộ dữ liệu thiếu nguồn gốc hoặc thiếu các sự kiện đã thất bại. Các chứng từ quan trọng có thể cần đối chiếu từ **hai nguồn độc lập tương đối**, chẳng hạn thay đổi quyền trong IAM và ticket phê duyệt của hệ thống quản lý thay đổi.
+A large pile of screenshots cannot compensate for a dataset lacking provenance or missing failed events. Critical records may need reconciliation across **two relatively independent sources**, such as IAM privilege changes and approval tickets from a change management system.
 
-### Bước 4 — Phân tích, đối thoại và lập finding
+### Step 4 — Analysis, Dialogue, and Drafting Findings
 
-Auditor phải tách **sự thật đã thấy** khỏi **giải thích nguyên nhân** và **tác động tiềm tàng**. Khi phát hiện sai lệch, nên thảo luận với control owner để xác nhận ngữ cảnh và loại bỏ hiểu nhầm kỹ thuật, nhưng không thay đổi kết luận chỉ vì bên được kiểm toán muốn báo cáo “xanh”.
+The auditor must separate **observed facts** from **root-cause explanations** and **potential impact**. When spotting deviations, discuss with the control owner to confirm context and rule out technical misunderstandings, without altering conclusions just because the auditee wants a “green” report.
 
-### Bước 5 — Báo cáo và theo dõi khắc phục
+### Step 5 — Reporting and Tracking Remediation
 
-Báo cáo phải giúp người quản lý quyết định được: vấn đề gì, ở đâu, nghiêm trọng ra sao, căn cứ nào, ai xử lý và mốc xác minh tiếp theo. Khi owner triển khai bản sửa hoặc thay đổi quy trình, auditor xem xét **bằng chứng sau sửa**, thay vì chỉ kiểm tra trạng thái ticket đã chuyển thành `Done`.
+Reports must enable managers to decide: what the issue is, where it sits, how severe it is, what basis supports it, who fixes it, and the next verification milestone. When the owner deploys a fix or process change, the auditor inspects **post-fix evidence**, rather than merely checking whether a ticket status changed to `Done`.
 
-## 6. Đánh giá security controls: thiết kế, triển khai, vận hành
+## 6. Evaluating Security Controls: Design, Implementation, Operation
 
-Ví dụ với các control trong hệ thống Java/Spring Boot:
+Examples for controls in a Java/Spring Boot system:
 
-| Security control | Bằng chứng thiết kế | Bằng chứng triển khai | Bằng chứng vận hành |
+| Security Control | Design Evidence | Implementation Evidence | Operating Evidence |
 |---|---|---|---|
-| **Phân quyền API** | Yêu cầu role/object-level authorization và sơ đồ luồng truy cập | Policy trong service, rule trong gateway, cấu hình bảo mật | Kết quả integration test, log truy cập bị từ chối, review thay đổi quyền |
-| **Quản lý secret** | Quy định lưu secret, truy cập và rotation | KMS/secret manager, policy IAM, cấu hình deployment | Log truy cập và rotation thực tế, rà soát secret bị lộ |
-| **Secure SDLC** | Tiêu chí review/threat modeling và kiểm tra dependency | Quy tắc branch protection, pipeline scan, template PR | PR thực tế, kết quả CI, finding và hồ sơ triage |
-| **Giám sát và phản ứng** | Yêu cầu audit log, cảnh báo, quy trình sự cố | Log pipeline và rule cảnh báo | Sự kiện nhận/triage cảnh báo, kết quả diễn tập hoặc điều tra |
-| **Sao lưu và phục hồi** | Mục tiêu RPO/RTO và quy trình restore | Backup job, retention, quyền trên backup | Bản ghi backup và kết quả restore test trong kỳ |
-| **Thay đổi cấu hình** | Chính sách phê duyệt thay đổi production | Infrastructure as Code, quy trình release | Change request, approval, deployment log, đối chiếu bản thực tế |
+| **API Authorization** | Role/object-level authorization requirements and access flow diagrams | Service policies, gateway rules, security configs | Integration test results, denied access logs, permission change reviews |
+| **Secret Management** | Rules on secret storage, access, and rotation | KMS/secret manager, IAM policies, deployment configs | Actual access and rotation logs, leaked-secret scans |
+| **Secure SDLC** | Review/threat modeling criteria and dependency checks | Branch protection rules, pipeline scans, PR templates | Actual PRs, CI results, findings, and triage records |
+| **Monitoring & Response** | Audit log, alert, and incident procedure requirements | Log pipelines and alert rules | Alert receipt/triage events, drill or investigation results |
+| **Backup & Recovery** | RPO/RTO targets and restore procedures | Backup jobs, retention, backup access rights | Backup logs and in-period restore test results |
+| **Configuration Changes** | Production change approval policy | Infrastructure as Code, release workflows | Change requests, approvals, deployment logs, live state reconciliation |
 
-Auditor không thể kết luận control vận hành hiệu quả chỉ từ một trạng thái cấu hình tại thời điểm hiện tại. Nếu kiểm tra một quý, phải xem bằng chứng phù hợp **toàn kỳ hoặc khoảng thời gian được nêu rõ**.
+An auditor cannot conclude a control operates effectively from a single point-in-time configuration state. If auditing a quarter, appropriate evidence must cover **the full period or clearly specified timeframe**.
 
-### Ma trận truy vết: claim, control và thủ tục audit
+### Traceability Matrix: Claims, Controls, and Audit Procedures
 
 ```mermaid
 flowchart LR
-    A["RISK-AC-01: Cấp quyền ADMIN trái phép"] --> B["REQ-AC-01: Cấp quyền phải được phê duyệt"]
-    B --> C["CTRL-AC-01: IAM + workflow phê duyệt"]
-    C --> D["AUD-TEST-01: Đối chiếu cấp quyền với approval"]
-    D --> E["Evidence: IAM log + tickets + export metadata"]
-    E --> F["Kết luận trong kỳ và finding nếu có"]
-    F --> G["Owner sửa quy trình/control"]
-    G --> H["Auditor kiểm chứng hành động khắc phục"]
+    A["RISK-AC-01: Unauthorized ADMIN grant"] --> B["REQ-AC-01: Grants must be approved"]
+    B --> C["CTRL-AC-01: IAM + approval workflow"]
+    C --> D["AUD-TEST-01: Reconcile grants against approvals"]
+    D --> E["Evidence: IAM logs + tickets + export metadata"]
+    E --> F["Period conclusion and findings if any"]
+    F --> G["Owner fixes process/control"]
+    G --> H["Auditor verifies corrective action"]
 ```
 
-Nếu không thể nối một finding với rủi ro hoặc yêu cầu cụ thể, auditor nên làm rõ **tiêu chí nào bị vi phạm** trước khi nâng nó thành phát hiện chính thức.
+If a finding cannot be linked to a specific risk or requirement, the auditor should clarify **which criterion was violated** before elevating it to a formal finding.
 
-## 7. Ví dụ xuyên suốt: audit quyền quản trị hệ thống
+## 7. End-to-End Example: Auditing System Admin Privileges
 
-Giả sử chính sách của một nền tảng nội bộ quy định:
+Suppose an internal platform's policy states:
 
-- **CTRL-PRIV-01:** quyền quản trị chỉ được cấp sau khi người có thẩm quyền phê duyệt.
-- **CTRL-PRIV-02:** quyền quản trị tạm thời phải được thu hồi khi hết hiệu lực.
-- **CTRL-PRIV-03:** chủ sở hữu hệ thống phải rà soát danh sách người có quyền theo chu kỳ quy định.
-- **CTRL-PRIV-04:** việc cấp/thu hồi quyền phải tạo log phục vụ điều tra.
+- **CTRL-PRIV-01:** administrative privileges may be granted only after authorized approval.
+- **CTRL-PRIV-02:** temporary administrative privileges must be revoked upon expiration.
+- **CTRL-PRIV-03:** the system owner must review the privileged user list on a defined schedule.
+- **CTRL-PRIV-04:** privilege grants and revocations must generate logs for investigation.
 
-Các tiêu chí này là **chính sách giả định của ví dụ**, không phải quy tắc pháp luật chung cho mọi hệ thống.
+These criteria are **hypothetical example policies**, not universal legal rules for every system.
 
-### 7.1. Xác định population, cách chọn mẫu và thủ tục
+### 7.1. Defining Population, Sampling, and Procedures
 
-**Population** là toàn bộ tập đối tượng cần đánh giá, ví dụ tất cả **sự kiện cấp quyền ADMIN trong quý**. Trước khi chọn mẫu, auditor phải kiểm tra danh sách này có thực sự đầy đủ hay không. Chỉ lấy “danh sách người đang có ADMIN” tại ngày cuối quý sẽ **bỏ sót các tài khoản được cấp rồi thu hồi trong kỳ**.
+The **population** is the entire set of evaluated items, e.g., all **ADMIN privilege grant events in the quarter**. Before sampling, the auditor must check whether this list is complete. Pulling only the “current ADMIN user list” on the last day of the quarter **misses accounts granted and revoked mid-period**.
 
-Với population có 200 sự kiện, auditor có thể lựa chọn:
+For a population of 200 events, the auditor may choose:
 
-- Kiểm tra tự động **toàn bộ** sự kiện nếu dữ liệu đủ tin cậy và quy tắc đối chiếu rõ ràng.
-- Chọn mẫu **theo rủi ro**, ưu tiên tài khoản đặc quyền cao, cấp quyền ngoài giờ, cấp quyền khẩn cấp, tài khoản dịch vụ hoặc sự kiện có lịch sử sai lệch.
-- Chọn mẫu **ngẫu nhiên** theo phương pháp định sẵn, sau khi có danh sách đầy đủ; ghi nguồn, số lượng, cách chọn và hạn chế suy luận.
+- Automated testing of **all** events if data is trustworthy and reconciliation rules are unambiguous.
+- **Risk-based** sampling, prioritizing high-privilege accounts, after-hours grants, emergency grants, service accounts, or events with historical drift.
+- **Random** sampling via a predefined method after obtaining a complete list; document source, sample size, selection method, and inference limits.
 
-Nếu chọn **20/200 sự kiện** và thấy 2 sự kiện thiếu approval, kết luận được là **2 sai lệch trong 20 mẫu đã kiểm tra**. Không tự suy ra “10% toàn hệ thống vi phạm” với độ tin cậy thống kê xác định nếu chưa thiết kế lấy mẫu thống kê phù hợp. Với hai sai lệch, auditor cần đánh giá lại mức rủi ro, cân nhắc mở rộng mẫu hoặc kiểm tra toàn bộ population.
+If sampling **20/200 events** reveals 2 lacking approval, the valid conclusion is **2 exceptions in 20 sampled items**. Do not automatically extrapolate “10% of the entire system violates policy” with claimed statistical confidence unless a proper statistical sampling plan was designed. With two exceptions, the auditor must reassess risk, consider expanding the sample, or test the full population.
 
-### 7.2. Đối chiếu các nguồn độc lập
+### 7.2. Reconciling Independent Sources
 
-Giả định hệ thống có cấu trúc dữ liệu như sau:
+Assume the system has the following data structures:
 
-| Nguồn | Trường cần đối chiếu | Rủi ro cần xem |
+| Source | Fields to Reconcile | Risks to Check |
 |---|---|---|
-| IAM change log | `event_id`, `principal_id`, `role`, `granted_at`, `granted_by` | Log thiếu kỳ, thiếu loại thao tác hoặc có quyền sửa lịch sử |
-| Approval workflow | `request_id`, `principal_id`, `role`, `approved_at`, `approver`, `status` | Approval tạo sau sự kiện, approve sai người, thông tin không khớp |
-| Access inventory | `principal_id`, `role`, `enabled`, `scope` | Không phản ánh quyền đã thu hồi, quyền kế thừa hoặc group membership |
-| Application log | Thao tác nhạy cảm, principal, timestamp, request ID | Thiếu sự kiện hoặc không biết có log đầy đủ không |
+| IAM change log | `event_id`, `principal_id`, `role`, `granted_at`, `granted_by` | Missing period, missing operation types, or ability to alter history |
+| Approval workflow | `request_id`, `principal_id`, `role`, `approved_at`, `approver`, `status` | Approval created post-event, wrong approver, mismatched attributes |
+| Access inventory | `principal_id`, `role`, `enabled`, `scope` | Fails to reflect revoked rights, inherited roles, or group memberships |
+| Application log | Sensitive actions, principal, timestamp, request ID | Missing events or unknown log completeness |
 
-Một truy vấn **minh họa để định hướng thủ tục** (tên bảng/cột giả định, không thể dùng nguyên trạng trên mọi hệ thống):
+An **illustrative query guiding procedures** (table/column names are hypothetical and cannot be used verbatim on every system):
 
 ```sql
--- Chỉ đọc dữ liệu; kiểm tra phạm vi kỳ đánh giá và quyền truy cập trước khi chạy.
+-- Read-only query; verify audit period scope and access permissions before running.
 SELECT
     g.event_id,
     g.principal_id,
@@ -240,13 +240,13 @@ WHERE g.role_name = 'ADMIN'
   AND g.granted_at < :period_end;
 ```
 
-Khi đánh giá kết quả, auditor kiểm tra **approval tồn tại, đúng người/role/phạm vi, được phê duyệt trước `granted_at`, người phê duyệt có thẩm quyền** và khớp với chính sách ngoại lệ nếu là cấp quyền khẩn cấp.
+When evaluating results, the auditor checks that **approval exists, matches principal/role/scope, was approved prior to `granted_at`, and the approver held authority**—and aligns with emergency exception rules if urgent access.
 
-**Giới hạn của truy vấn:** truy vấn không thể tự chứng minh rằng bảng audit đầy đủ và không bị sửa; không bao phủ quyền kế thừa qua group, role ngoài hệ thống IAM, sai múi giờ hoặc việc identity đổi định danh. Những giới hạn ấy phải được kiểm tra riêng hoặc ghi vào kết luận.
+**Query limitations:** the query cannot itself prove the audit table is complete and tamper-free; it misses inherited group roles, roles outside IAM, timezone mismatches, or identity renames. Those limitations must be tested separately or disclosed in the conclusion.
 
-### 7.3. Viết một finding có thể hành động
+### 7.3. Writing an Actionable Finding
 
-Giả sử auditor xác minh 2 trong 20 sự kiện được chọn **không có phê duyệt hợp lệ tại thời điểm cấp quyền**. Có thể lập finding như sau:
+Suppose the auditor confirms 2 of the 20 sampled events **lacked valid approval at grant time**. A finding can be documented as:
 
 ```yaml
 finding_id: "F-PRIV-2026-01"
@@ -269,158 +269,158 @@ limitations:
   - "Finding based on sample; full population impact not yet determined"
 ```
 
-Để báo cáo khách quan, auditor nên dùng cấu trúc:
+For objective reporting, auditors should structure around:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| **Criteria** | Điều gì theo tiêu chí lẽ ra phải xảy ra? |
-| **Condition** | Thực tế đã phát hiện điều gì? |
-| **Evidence** | Hồ sơ và phép đối chiếu nào chứng minh condition? |
-| **Cause** | Vì sao xảy ra, đã được xác nhận hay chỉ là giả thuyết? |
-| **Effect/Risk** | Tác động thực tế và rủi ro có thể xảy ra là gì? |
-| **Recommendation** | Hướng khắc phục hoặc mục tiêu cải tiến nào nên xem xét? |
-| **Owner/Timeline** | Ai chịu trách nhiệm sửa, thời điểm cam kết? |
-| **Verification** | Bằng chứng và tiêu chí nào dùng để xác nhận vấn đề được xử lý? |
+| **Criteria** | What should have happened according to criteria? |
+| **Condition** | What was actually observed? |
+| **Evidence** | Which records and reconciliations prove the condition? |
+| **Cause** | Why did it happen—confirmed or only hypothesized? |
+| **Effect / Risk** | What is the actual impact and potential risk? |
+| **Recommendation** | What remediation or improvement goal should be considered? |
+| **Owner / Timeline** | Who is accountable for fixing, and by what committed date? |
+| **Verification** | What evidence and criteria will confirm the issue is resolved? |
 
-Điều quan trọng là phân biệt **quan sát đã được xác nhận** (“không tìm thấy phê duyệt hợp lệ trong các nguồn đã đối chiếu”) với **diễn giải cần kiểm chứng** (“không ai phê duyệt”). Nếu hệ thống phê duyệt khác chưa được thu thập, auditor cần xác minh thêm trước khi khẳng định sai phạm.
+It is vital to distinguish **confirmed observation** (“no valid approval found across reconciled sources”) from **unverified interpretation** (“nobody approved”). If another approval system has not yet been collected, the auditor must verify further before claiming a violation.
 
-### 7.4. Khắc phục và xác minh lại
+### 7.4. Remediation and Re-verification
 
-Control owner có thể khắc phục bằng cách ràng buộc thao tác cấp quyền với approval ID đã hợp lệ, từ chối nếu chưa phê duyệt, cải thiện quy trình cấp quyền khẩn cấp, thêm kiểm tra định kỳ và rà soát các quyền đã tồn tại.
+The control owner may remediate by requiring a valid approval ID for grant operations, denying unapproved attempts, tightening emergency grant procedures, adding periodic checks, and reviewing existing permissions.
 
-Auditor xác minh sau khắc phục bằng **mẫu hoặc tập sự kiện phát sinh sau thay đổi**, kiểm tra cấu hình triển khai và các trường hợp không có approval. Một PR đã merge hoặc ticket chuyển `FIXED` **không đủ** để khẳng định control đã hoạt động ổn định. Kết quả có thể là:
+The auditor verifies post-remediation using **post-change event samples or populations**, checking deployed configs and unapproved grant test cases. A merged PR or ticket marked `FIXED` is **insufficient** to assert the control operates reliably. Outcomes may be:
 
-- **Remediated and verified:** đã có bằng chứng control cải thiện và sai lệch được xử lý trong phạm vi kiểm tra.
-- **Action implemented, effectiveness pending:** đã triển khai nhưng chưa đủ thời gian/dữ liệu để kiểm tra hiệu lực vận hành.
-- **Still open:** sai lệch còn tồn tại hoặc bằng chứng chưa đủ.
-- **Risk accepted by authorized owner:** có quyết định chấp nhận rủi ro theo thẩm quyền; điều này **không có nghĩa kết quả audit đã “đạt”**.
+- **Remediated and verified:** evidence confirms the control improved and deviations were resolved within checked scope.
+- **Action implemented, effectiveness pending:** deployed, yet insufficient time/data exists to confirm operating effectiveness.
+- **Still open:** deviation persists or evidence remains insufficient.
+- **Risk accepted by authorized owner:** an authorized risk acceptance exists; this **does not mean the audit result “passed.”**
 
-## 8. Cách auditor đánh giá chất lượng bằng chứng
+## 8. How an Auditor Evaluates Evidence Quality
 
-Bằng chứng tốt không chỉ có “dấu PASS”. Cần xem **liên quan, đầy đủ, đáng tin, hiện hành và tái kiểm tra được**.
+Good evidence is not just a “PASS badge.” One must check **relevance, sufficiency, reliability, currency, and reproducibility**.
 
-| Bằng chứng | Hỗ trợ được gì? | Giới hạn cần đặt câu hỏi |
+| Evidence | What Does It Support? | Limitations to Question |
 |---|---|---|
-| **Policy được phê duyệt** | Thiết kế/quy định mong muốn | Có được áp dụng cho hệ thống và toàn kỳ không? |
-| **Ảnh chụp cấu hình** | Trạng thái một thời điểm | Cấu hình có thuộc production? Có thay đổi sau đó? |
-| **Unit test PASS** | Một số hành vi logic ở bản test | Có áp dụng ở mọi đường gọi thực tế không? |
-| **Integration test PASS** | Hành vi một luồng và môi trường | Test có tương ứng bản production và đúng tenant không? |
-| **Penetration test** | Điểm yếu tìm được trong phạm vi/điều kiện kiểm tra | Không tìm thấy lỗ hổng không chứng minh không có lỗ hổng |
-| **Log hệ thống** | Sự kiện vận hành đã ghi lại | Có đồng bộ giờ, đủ thời hạn, chống sửa/xóa và chứa đủ loại sự kiện? |
-| **Ticket phê duyệt** | Quyết định qua workflow | Quyền đã cấp có đúng người, role, phạm vi và thời điểm không? |
-| **Incident / finding record** | Cách sự cố được ghi nhận và xử lý | Có bằng chứng retest, hiệu quả sau sửa và residual risk không? |
+| **Approved policy** | Desired design/rules | Was it applied to the system and entire period? |
+| **Config snapshot** | Point-in-time state | Is it production? Did it change afterward? |
+| **Unit test PASS** | Specific logic behaviors in test build | Does it apply across all live call paths? |
+| **Integration test PASS** | Behavior of a flow and environment | Do tests match production build and correct tenant? |
+| **Penetration test** | Weaknesses found within test scope/conditions | Finding no vulnerabilities does not prove none exist |
+| **System logs** | Recorded operational events | Are clocks synced, retention adequate, tamper-protected, and event types complete? |
+| **Approval ticket** | Workflow decision | Do granted rights match the person, role, scope, and timing? |
+| **Incident / finding record** | How issues were logged and handled | Is there retest evidence, post-fix effectiveness, and residual risk? |
 
-Nếu bằng chứng không đủ, auditor có thể **mở rộng thủ tục**, yêu cầu bổ sung, ghi giới hạn phạm vi hoặc đưa kết luận chưa thể xác định theo cách báo cáo được áp dụng. Không thể suy ra `PASS` chỉ vì người được kiểm toán nói chưa từng có sự cố.
+If evidence is insufficient, the auditor may **expand procedures**, request supplements, document scope limitations, or issue an inconclusive/qualified finding under the applied reporting scheme. One cannot infer `PASS` just because the auditee says no incidents ever occurred.
 
-Auditor cần bảo vệ bằng chứng bằng nguyên tắc **ít quyền nhất, truy cập có mục đích, lưu giữ theo chính sách và loại bỏ hoặc che thông tin nhạy cảm**. Khi sao chép log hoặc dữ liệu cá nhân, lưu ý vùng pháp lý, hợp đồng và hạn chế chia sẻ; tham chiếu tới hồ sơ gốc có thể phù hợp hơn so với tạo nhiều bản sao.
+Auditors must protect evidence under **least privilege, purpose-bound access, policy-compliant retention, and masking or stripping sensitive data**. When copying logs or personal data, heed legal jurisdictions, contracts, and sharing limits; referencing authoritative records is often better than creating multiple copies.
 
-## 9. Phân biệt audit finding, risk, incident và recommendation
+## 9. Distinguishing Audit Finding, Risk, Incident, and Recommendation
 
-| Thuật ngữ | Ý nghĩa | Trách nhiệm auditor |
+| Term | Meaning | Auditor Responsibility |
 |---|---|---|
-| **Finding** | Sai lệch hoặc nhận định có cơ sở từ so sánh bằng chứng với tiêu chí | Mô tả đúng phạm vi, điều kiện, căn cứ và tác động |
-| **Risk** | Tình huống không chắc chắn có thể gây tác động đến mục tiêu | Làm rõ tác động tiềm tàng, tham chiếu phương pháp đánh giá |
-| **Incident** | Sự kiện đã hoặc có thể gây ảnh hưởng bảo mật theo tiêu chí xử lý sự cố | Thông báo theo quy trình khẩn cấp; không tự biến toàn bộ audit thành điều tra forensics |
-| **Recommendation** | Hướng hành động đề xuất để cải thiện control | Gắn với finding/điều kiện; tránh tự làm owner thay bên được audit |
-| **Management action plan** | Cam kết giải quyết nguyên nhân, biện pháp, owner, thời hạn | Kiểm tra kế hoạch đủ rõ, khả thi về mặt kiểm chứng và có người theo dõi |
-| **Risk acceptance** | Quyết định có thẩm quyền chấp nhận rủi ro còn lại với điều kiện phù hợp | Xác nhận thẩm quyền, thời hạn và tính truy xuất, giữ nguyên sự thật của finding |
+| **Finding** | Substantiated deviation or observation from comparing evidence against criteria | Describe exact scope, condition, basis, and impact |
+| **Risk** | Uncertainty that could impact objectives | Clarify potential impact, reference assessment methodology |
+| **Incident** | Event that has caused or may cause security impact per incident criteria | Notify per emergency procedure; do not turn the entire audit into forensics |
+| **Recommendation** | Suggested direction to improve controls | Tie to finding/condition; avoid acting as owner on behalf of auditee |
+| **Management action plan** | Commitment to address root cause, actions, owner, and deadline | Check that the plan is clear, verifiable, and tracked |
+| **Risk acceptance** | Authorized decision accepting residual risk under suitable conditions | Verify authority, expiration, and traceability while keeping finding facts intact |
 
-Độ nghiêm trọng của finding cần xét **khả năng xảy ra, mức ảnh hưởng, khả năng khai thác, mức phơi lộ, control bù đắp và phạm vi bị ảnh hưởng** theo phương pháp nhất quán của tổ chức. Không nên tự gắn mọi phát hiện thiếu giấy tờ là “Critical”, cũng không hạ mức độ một lỗ hổng phân quyền vì chưa quan sát thấy kẻ tấn công.
+Finding severity must consider **likelihood, impact, exploitability, exposure, compensating controls, and affected scope** using a consistent organizational methodology. Do not label every missing document “Critical,” nor downgrade an authorization flaw simply because no attacker has been seen yet.
 
-Khi phát hiện dấu hiệu đang bị xâm nhập hoặc rủi ro khẩn cấp, auditor cần **escalate ngay theo quy trình** cho chủ sở hữu hệ thống và Incident Response. Chu trình viết báo cáo định kỳ không được làm chậm xử lý nguy cơ cấp bách.
+When spotting indicators of active intrusion or urgent risk, the auditor must **escalate immediately per procedure** to system owners and Incident Response. Periodic reporting cycles must never delay urgent risk handling.
 
-## 10. Viết báo cáo audit để quyết định được
+## 10. Writing Audit Reports That Enable Decisions
 
-Báo cáo audit có ích khi người nhận có thể nhìn thấy **kết luận và giới hạn trước**, sau đó truy vết tới tiêu chí và bằng chứng.
+An audit report is useful when readers see **conclusions and limitations first**, then trace back to criteria and evidence.
 
-Một cấu trúc gợi ý:
+Suggested structure:
 
-1. **Mục tiêu, tiêu chí, phạm vi và kỳ audit:** các hệ thống, môi trường, thời gian và khuôn khổ đánh giá.
-2. **Phương pháp và giới hạn:** loại thủ tục, quy mô/cách chọn mẫu, phần không đủ dữ liệu, yếu tố dựa vào bên thứ ba.
-3. **Kết luận tổng thể:** những control đã có bằng chứng đạt, chưa đạt hoặc chưa đủ bằng chứng; tránh diễn đạt vượt phạm vi.
-4. **Findings ưu tiên:** tiêu chí, điều kiện, rủi ro, bằng chứng, mức ưu tiên và nguyên nhân khi được xác nhận.
-5. **Phản hồi management:** giải trình, owner, kế hoạch hành động, thời hạn và quyết định rủi ro còn lại.
-6. **Follow-up:** cách xác minh hiệu lực sau sửa, người nhận và mốc cập nhật tiếp theo.
+1. **Objective, criteria, scope, and audit period:** systems, environments, timeframe, and assessment framework.
+2. **Methodology and limitations:** procedure types, sample sizes/selection, data gaps, reliance on third parties.
+3. **Overall conclusion:** controls evidenced as met, unmet, or insufficiently evidenced; avoid claims beyond scope.
+4. **Prioritized findings:** criteria, condition, risk, evidence, priority, and confirmed root cause.
+5. **Management response:** rationale, owner, action plan, due date, and residual risk decisions.
+6. **Follow-up:** how post-fix effectiveness will be verified, recipients, and next update milestone.
 
-Ví dụ diễn đạt thận trọng:
+Example cautious phrasing:
 
-> Trong phạm vi kiểm tra quyền `ADMIN` của Application A cho quý đã xác định, quy trình phê duyệt đã được mô tả và triển khai. Tuy nhiên, 2 trong 20 sự kiện cấp quyền được chọn chưa có bằng chứng phê duyệt hợp lệ trước thời điểm cấp. Việc xem xét toàn bộ 200 sự kiện và hiệu lực vận hành sau biện pháp khắc phục vẫn đang tiếp tục; kết luận không mở rộng sang các hệ thống khác.
+> Within the scope of reviewing `ADMIN` privileges in Application A for the defined quarter, the approval process was documented and implemented. However, 2 of 20 sampled privilege grant events lacked evidence of valid prior approval. Review of all 200 events and post-remediation operating effectiveness remains ongoing; conclusions do not extend to other systems.
 
-Tránh câu “Application A đạt 90% an toàn” vì 18/20 mẫu có approval **không phải thước đo an toàn tổng thể** và không đủ để suy diễn tỷ lệ đạt trong population khi chưa có phương pháp thống kê thích hợp.
+Avoid statements like “Application A is 90% secure,” because 18/20 samples having approval **is not a measure of overall security** and does not support inferring population pass rates without an appropriate statistical design.
 
-## 11. Phối hợp với nhóm phát triển, Security, Operations và Risk Owner
+## 11. Collaborating with Development, Security, Operations, and Risk Owners
 
-Auditor cần hợp tác nhưng vẫn giữ quyền đánh giá độc lập.
+Auditors must collaborate while preserving independent judgment.
 
-| Bên phối hợp | Auditor cần trao đổi | Kết quả mong đợi |
+| Collaborator | What Auditor Needs to Discuss | Expected Outcome |
 |---|---|---|
-| **Developer / Tech Lead** | Luồng dữ liệu, logic authorization, test, PR, security requirements và các đường có thể bypass | Hiểu thực tế triển khai và liên kết code với claim |
-| **AppSec / Security Assurance** | Threat model, control catalog, mức rủi ro, kết quả scan, pentest, chính sách | Chọn thủ tục trọng yếu và đánh giá độ mạnh bằng chứng |
-| **Platform / Operations** | IAM, secret store, network policy, deployment, logging, backup/restore | Kiểm tra vận hành control theo thời gian |
-| **Product / Business Owner** | Tài sản, tác động, quy trình nghiệp vụ, ưu tiên thay đổi | Đặt phát hiện vào ngữ cảnh tác động |
-| **Risk Owner / Governance** | Khẩu vị rủi ro, thẩm quyền phê duyệt ngoại lệ, thời hạn xem lại | Đánh giá tính hợp lệ của quyết định xử lý rủi ro |
-| **Incident Response / SOC** | Dấu hiệu bất thường, dữ liệu sự cố, bài học khắc phục | Phát hiện có được theo dõi và phản ứng kịp thời không? |
+| **Developer / Tech Lead** | Data flows, authorization logic, tests, PRs, security requirements, and potential bypass paths | Understand live implementation and link code to claims |
+| **AppSec / Security Assurance** | Threat models, control catalogs, risk levels, scan results, pentests, policies | Prioritize material procedures and evaluate evidence strength |
+| **Platform / Operations** | IAM, secret stores, network policies, deployments, logging, backup/restore | Verify control operation over time |
+| **Product / Business Owner** | Assets, impact, business processes, change priorities | Contextualize findings in business impact |
+| **Risk Owner / Governance** | Risk appetite, exception approval authority, review dates | Assess validity of risk treatment decisions |
+| **Incident Response / SOC** | Anomalies, incident data, remediation lessons | Verify whether findings are monitored and responded to promptly |
 
-Một auditor hiệu quả **không viết sẵn kết luận trước khi thu thập chứng cứ**, cũng không né trao đổi với người nắm hệ thống. Họ giải thích tiêu chí và thủ tục rõ ràng, xác nhận sai lệch bằng ngữ cảnh đầy đủ, tôn trọng dữ liệu được bảo vệ và báo cáo phát hiện mà không quy chụp động cơ cá nhân.
+An effective auditor **never pre-writes conclusions before collecting evidence**, nor avoids talking to system experts. They explain criteria and procedures clearly, validate deviations with full context, respect protected data, and report findings without attributing personal motives.
 
-## 12. Auditor trong assurance liên tục và DevSecOps
+## 12. The Auditor in Continuous Assurance and DevSecOps
 
-Audit theo quý hoặc theo năm vẫn hữu ích, nhưng trong môi trường phát hành nhiều lần mỗi ngày, bằng chứng có thể trở nên lỗi thời nhanh. Auditor nên cùng các nhóm xây cơ chế **continuous auditing/continuous monitoring có kiểm soát**, phù hợp mức rủi ro và mức độc lập cần thiết.
+Quarterly or annual audits remain valuable, yet in environments deploying multiple times daily, evidence grows stale quickly. Auditors should work with teams to build controlled **continuous auditing/continuous monitoring**, matched to risk and required independence.
 
-Ví dụ:
+Examples:
 
-- **CI/CD:** pipeline lưu test report, code review, SAST/SCA, kết quả kiểm tra cấu hình theo commit và build ID.
-- **Deployment:** hệ thống lưu ai phê duyệt, artefact nào được phát hành, cấu hình nào áp dụng và việc rollback.
-- **Access governance:** nguồn danh sách quyền, event cấp/thu hồi, approval và kết quả rà soát định kỳ có thể truy xuất.
-- **Vulnerability management:** ticket có mức độ rủi ro, chủ sở hữu, ngày đến hạn, bằng chứng sửa và retest.
-- **Security operations:** log, alert, incident và kết quả diễn tập recovery được giữ theo chính sách.
-- **Change trigger:** phát hiện mở rộng quyền, đổi trust boundary, thay kho secret hoặc thay đổi nhà cung cấp làm phát sinh nhu cầu đánh giá lại.
+- **CI/CD:** pipelines retain test reports, code reviews, SAST/SCA, and config checks tied to commit and build IDs.
+- **Deployment:** systems record who approved, which artifact released, which config applied, and rollbacks.
+- **Access governance:** traceable sources for privilege lists, grant/revoke events, approvals, and periodic reviews.
+- **Vulnerability management:** tickets with risk severity, owners, due dates, fix evidence, and retests.
+- **Security operations:** logs, alerts, incidents, and recovery drill results retained per policy.
+- **Change triggers:** privilege expansion, trust boundary shifts, secret store changes, or vendor changes trigger reassessment.
 
-Continuous auditing **không đồng nghĩa máy quét tự tạo ra kết luận độc lập**. Auditor vẫn cần xem tính đúng của rule, độ bao phủ của nguồn dữ liệu, quyền quản trị pipeline, các ngoại lệ bị suppress, thời hạn lưu hồ sơ và cách kết quả tự động được triage.
+Continuous auditing **does not mean scanners automatically produce independent conclusions**. Auditors still must examine rule accuracy, data source coverage, pipeline admin rights, suppressed exceptions, retention periods, and how automated findings are triaged.
 
-Một số chỉ báo hữu ích: tỷ lệ control rủi ro cao có evidence còn hiệu lực, tỷ lệ phát hiện quá hạn, tỷ lệ hồ sơ audit có nguồn gốc/phiên bản rõ ràng, thời gian xác minh remediation và số ngoại lệ hết hạn. Những chỉ số này đo **quản trị và độ bao phủ bằng chứng**, không đo trực tiếp “phần trăm hệ thống an toàn”.
+Useful indicators include: % of high-risk controls with valid evidence, % of overdue findings, % of audit records with clear provenance/version, remediation verification turnaround time, and expired exception counts. These metrics measure **governance and evidence coverage**, not directly “percentage of system security.”
 
-### Ví dụ trigger đánh giá lại
+### Example Reassessment Triggers
 
-| Sự kiện | Auditor cần xem xét |
+| Event | What the Auditor Must Check |
 |---|---|
-| Thêm endpoint xuất dữ liệu khách hàng | Yêu cầu bảo mật, authorization, log và kiểm thử luồng mới có nằm trong claim cũ không? |
-| Thay công cụ IAM hoặc sơ đồ role | Bằng chứng phê duyệt/cấp quyền có còn đối chiếu được không? |
-| Rotate khóa ký JWT hoặc chứng chỉ dịch vụ | Trust anchor, cấu hình và khả năng hồi quy xác thực |
-| Đổi pipeline CI hoặc rule suppress | Test/scan report có còn đáng tin, gate có bị bypass không? |
-| Phát hiện lỗ hổng quan trọng hoặc incident | Control nào thất bại, phạm vi ảnh hưởng, evidence sau khắc phục |
-| Đưa nhà cung cấp mới vào đường dữ liệu | Trách nhiệm bảo mật và bằng chứng từ bên thứ ba có đầy đủ không? |
+| Customer data export endpoint added | Do security requirements, authorization, logs, and tests for the new flow fall under old claims? |
+| IAM tool or role schema changed | Can grant/approval evidence still be reconciled? |
+| JWT signing key or service certificate rotated | Trust anchors, configs, and authentication regression risk |
+| CI pipeline or suppression rules changed | Are test/scan reports still trustworthy, and can gates be bypassed? |
+| Critical vulnerability or incident uncovered | Which control failed, impact scope, post-fix evidence |
+| New vendor introduced into data path | Are vendor security responsibilities and evidence sufficient? |
 
-## 13. Sai lầm auditor cần tránh
+## 13. Pitfalls Auditors Must Avoid
 
-| Sai lầm | Vì sao sai | Cách thực hành tốt hơn |
+| Pitfall | Why It Is Wrong | Better Practice |
 |---|---|---|
-| **Đồng nhất compliance với an toàn tuyệt đối** | Tiêu chí có giới hạn, rủi ro mới vẫn xuất hiện | Kết luận theo phạm vi, thời gian, tiêu chí và residual risk |
-| **Kiểm tra giấy tờ nhưng không kiểm tra vận hành** | Chính sách tồn tại chưa chứng minh control hoạt động | Xem cấu hình và bằng chứng hoạt động trong kỳ |
-| **Nhận danh sách chọn sẵn mà không xác nhận population** | Mẫu có thể bỏ sót các sự kiện bất lợi | Đối chiếu nguồn, tổng số, tính toàn vẹn và cách xuất dữ liệu |
-| **Coi ảnh chụp PASS là đủ** | Thiếu commit, thời gian, môi trường, dữ liệu gốc | Yêu cầu test report, artefact ID, rule version và liên kết gốc |
-| **Tuyên bố kết quả vượt độ bao phủ của mẫu** | Không có cơ sở suy ra tính đúng của mọi trường hợp | Nêu đúng số mẫu và giới hạn suy luận |
-| **Chấp nhận lời giải thích mà không kiểm chứng** | Sự thật và giải thích có thể khác nhau | Lưu lý do, thử đối chiếu với nguồn độc lập |
-| **Tự sửa control rồi tự đánh giá độc lập** | Xung đột lợi ích và nguy cơ thiên lệch | Phân tách vai trò hoặc áp dụng biện pháp bảo vệ độc lập |
-| **Đóng finding khi owner nói đã sửa** | Không chứng minh hiệu lực sau thay đổi | Kiểm chứng lại theo tiêu chí và môi trường phù hợp |
-| **Thu thập quá nhiều dữ liệu nhạy cảm** | Tăng nguy cơ lộ hoặc vi phạm quy định lưu trữ | Giảm dữ liệu, phân quyền, che thông tin và đặt retention rõ ràng |
-| **Bỏ qua phát hiện khẩn cấp đến kỳ báo cáo** | Có thể kéo dài rủi ro đang bị khai thác | Escalate theo quy trình khi nhận diện nguy cơ nghiêm trọng |
+| **Equating compliance with absolute security** | Criteria have limits; new risks keep emerging | Conclude within scope, timeframe, criteria, and residual risk |
+| **Checking paperwork without checking operations** | Policy existence does not prove control operation | Inspect configs and in-period operational evidence |
+| **Accepting pre-selected lists without verifying population** | Samples may exclude adverse events | Verify source, totals, integrity, and export method |
+| **Treating a PASS screenshot as sufficient** | Lacks commit, timestamp, environment, raw source | Require test reports, artifact IDs, rule versions, and source links |
+| **Stating conclusions beyond sample coverage** | No basis to infer correctness across all cases | State exact sample counts and inference boundaries |
+| **Accepting explanations without verification** | Facts and explanations can diverge | Document rationale, cross-check against independent sources |
+| **Fixing a control and self-auditing independently** | Conflict of interest and bias risk | Separate roles or apply independent safeguards |
+| **Closing findings when owner says “fixed”** | Does not prove post-change effectiveness | Re-verify against criteria in the proper environment |
+| **Collecting excessive sensitive data** | Increases breach risk and retention violations | Minimize data, restrict access, mask data, set clear retention |
+| **Deferring urgent findings until periodic report** | Can prolong actively exploited risk | Escalate immediately per procedure upon spotting severe threats |
 
-## 14. Checklist dành cho auditor
+## 14. Checklist for the Auditor
 
-Trước khi kết thúc một cuộc audit, auditor có thể tự rà soát:
+Before concluding an audit, an auditor can self-check:
 
-- [ ] Có mandate/quyền thực hiện, mục tiêu, tiêu chí và phạm vi đánh giá rõ ràng.
-- [ ] Có xác định kỳ đánh giá, môi trường, hệ thống, tài sản và rủi ro ưu tiên.
-- [ ] Có đánh giá độc lập/xung đột lợi ích và bố trí reviewer thích hợp.
-- [ ] Có phân biệt design effectiveness với operating effectiveness.
-- [ ] Đã kiểm tra độ đầy đủ của population trước khi chọn mẫu.
-- [ ] Đã ghi phương pháp chọn mẫu, thủ tục kiểm tra, tiêu chí đạt và giới hạn suy luận.
-- [ ] Evidence có nguồn gốc, thời điểm, phiên bản/môi trường, kết quả và bảo vệ thông tin nhạy cảm.
-- [ ] Các kết luận/finding liên kết được với tiêu chí, bằng chứng và rủi ro.
-- [ ] Đã trao đổi để xác nhận sự thật với control owner, ghi lại bất đồng nếu còn.
-- [ ] Báo cáo có phạm vi, giới hạn, finding, mức ưu tiên, owner và thời hạn xử lý.
-- [ ] Có cách kiểm chứng remediation và cập nhật trạng thái, không tự coi ticket đóng là đã hết rủi ro.
-- [ ] Có trigger tái đánh giá khi rủi ro, hệ thống hoặc yêu cầu thay đổi.
+- [ ] Clear mandate/authority, objectives, criteria, and assessment scope exist.
+- [ ] Assessment period, environments, systems, assets, and prioritized risks are defined.
+- [ ] Independence/conflicts of interest are evaluated and an appropriate reviewer assigned.
+- [ ] Design effectiveness is distinguished from operating effectiveness.
+- [ ] Population completeness was verified before sampling.
+- [ ] Sampling method, test procedures, pass criteria, and inference limits are documented.
+- [ ] Evidence has provenance, timestamps, version/environment, results, and protects sensitive info.
+- [ ] Conclusions/findings link back to criteria, evidence, and risks.
+- [ ] Facts were discussed with the control owner, noting any remaining disagreements.
+- [ ] Report includes scope, limits, findings, priorities, owners, and deadlines.
+- [ ] Remediation verification and status updates exist, not treating closed tickets as zero risk.
+- [ ] Reassessment triggers exist when risks, systems, or requirements change.
 
-**Ghi nhớ:** Trong security assurance, auditor là người **kiểm tra độc lập, khách quan và có phương pháp xem bằng chứng hỗ trợ kết luận bảo mật đến đâu**. Giá trị của auditor nằm ở việc xác định rõ tiêu chí, kiểm chứng thiết kế và vận hành controls, báo cáo sai lệch dựa trên sự thật và xác nhận hành động khắc phục — qua đó giúp tổ chức ra quyết định với **mức độ tin cậy được chứng minh**, thay vì dựa vào tuyên bố “hệ thống đã an toàn”.
+**Key takeaway:** In security assurance, the auditor **independently, objectively, and systematically evaluates how far evidence supports security conclusions**. The auditor's value lies in clarifying criteria, verifying control design and operation, reporting fact-based deviations, and confirming corrective actions—enabling the organization to decide with **substantiated confidence**, rather than relying on claims that “the system is already secure.”

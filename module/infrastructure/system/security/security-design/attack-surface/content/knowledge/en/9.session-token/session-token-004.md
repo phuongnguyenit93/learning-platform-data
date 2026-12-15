@@ -1,322 +1,322 @@
-# Session renewal: gia hạn phiên đăng nhập an toàn
+# Session Renewal: Securely Extending Login Sessions
 
-**Session renewal** là quá trình gia hạn hoặc thay thế trạng thái phiên đã xác thực để người dùng tiếp tục sử dụng ứng dụng mà không phải đăng nhập lại ở mọi lần hết hạn ngắn. Việc gia hạn thường diễn ra khi phiên vẫn còn hợp lệ, người dùng có hoạt động phù hợp và ứng dụng xác nhận các điều kiện bảo mật cần thiết.
+**Session renewal** is the process of extending or replacing authenticated session state so users can continue using an application without having to log in again at every short expiration interval. Renewal typically occurs while the session is still valid, the user shows qualifying activity, and the application confirms necessary security conditions.
 
-Gia hạn phiên giúp cân bằng giữa trải nghiệm sử dụng và giới hạn thời gian một thông tin xác thực có thể bị lạm dụng. Nếu phiên quá ngắn, người dùng thường xuyên bị gián đoạn. Nếu phiên được kéo dài vô hạn, cookie hoặc token bị đánh cắp có thể tiếp tục được sử dụng trong thời gian dài. Thiết kế tốt cần giới hạn thời gian không hoạt động, giới hạn tổng tuổi thọ, xác minh trạng thái tài khoản và thu hồi phiên khi có sự kiện rủi ro.
+Session renewal balances usability with limiting the time a credential can be abused. If a session is too short, users are frequently interrupted. If a session is extended indefinitely, a stolen cookie or token can continue to be used for a long time. Good design must limit inactivity duration, limit total lifetime, verify account status, and revoke the session when risk events occur.
 
-Trong quản lý bề mặt tấn công, session renewal cần được xem là một luồng xử lý danh tính có điểm vào, dữ liệu và quyền riêng. Endpoint gia hạn, cookie phiên, refresh token, session store, cơ chế đồng bộ giữa các máy chủ và quy trình thu hồi đều có thể tạo ra đường truy cập. Cần hiểu chính xác ứng dụng gia hạn loại phiên nào và điều kiện nào cho phép phiên tiếp tục.
+In attack surface management, session renewal must be treated as an identity-processing flow with its own entry points, data, and privileges. Renewal endpoints, session cookies, refresh tokens, session stores, cross-server synchronization mechanisms, and revocation workflows can all create access paths. Teams must understand precisely which type of session the application renews and under what conditions the session is allowed to continue.
 
-## Phân biệt session renewal, access-token refresh và đăng nhập lại
+## Distinguishing Session Renewal, Access-Token Refresh, and Re-authentication
 
-Các thuật ngữ này thường bị dùng lẫn nhau, nhưng mô tả những hoạt động khác nhau:
+These terms are often used interchangeably, yet they describe distinct activities:
 
-| Hoạt động | Mục đích | Cơ chế điển hình |
+| Activity | Purpose | Typical Mechanism |
 |---|---|---|
-| Session renewal | Gia hạn hoặc thay thế phiên của ứng dụng | Cập nhật thời hạn session phía máy chủ, phát hành session ID mới hoặc cập nhật cookie |
-| Access-token refresh | Lấy access token mới khi token hiện tại sắp hết hạn hoặc đã hết hạn | Client gửi refresh token đến token endpoint để nhận token mới |
-| Re-authentication | Xác minh lại người dùng bằng một lần đăng nhập hoặc xác thực bổ sung | Nhập lại thông tin đăng nhập, MFA hoặc xác thực mạnh theo yêu cầu |
-| Session restoration | Khôi phục trạng thái phiên đã được lưu theo chính sách | Dùng cơ chế lưu phiên hoặc danh tính đã tin cậy, nhưng vẫn phải kiểm tra thời hạn và trạng thái |
+| Session renewal | Extend or replace an application session | Update server-side session expiration, issue a new session ID, or update cookie |
+| Access-token refresh | Obtain a new access token when the current token is about to expire or has expired | Client sends refresh token to the token endpoint to receive a new token |
+| Re-authentication | Re-verify the user with a fresh login or supplemental authentication | Re-enter credentials, MFA, or strong authentication as required |
+| Session restoration | Restore saved session state per policy | Use session persistence or trusted identity mechanism, while still checking expiration and status |
 
-Một ứng dụng web có thể dùng cookie session và lưu trạng thái phiên phía máy chủ. Khi gia hạn, server kiểm tra session record rồi cập nhật thời hạn và có thể phát hành cookie mới. Ứng dụng khác có thể dùng access token ngắn hạn cùng refresh token; khi access token hết hạn, client đổi refresh token lấy token mới. Sau đó ứng dụng có thể duy trì session logic riêng.
+A web application may use session cookies and store session state on the server. Upon renewal, the server inspects the session record, updates the expiration, and may issue a new cookie. Another application may use short-lived access tokens alongside refresh tokens; when the access token expires, the client exchanges the refresh token for a new token. The application may then maintain separate session logic.
 
-Gia hạn session không đồng nghĩa kéo dài thời hạn access token. Access token không nên được tự ý sửa hoặc gia hạn bằng cách thay đổi claim ở client. Với OAuth, refresh token được gửi đến authorization server theo quy trình token endpoint; ID token cũng không phải refresh token và không dùng để tự gia hạn phiên.
+Renewing a session does not mean extending an access token's lifetime. Access tokens should not be arbitrarily modified or extended by altering claims on the client. In OAuth, refresh tokens are sent to the authorization server via the token endpoint workflow; ID tokens are also not refresh tokens and must not be used to renew sessions by themselves.
 
-## Hai giới hạn thời gian quan trọng
+## Two Critical Time Limits
 
-Chính sách phiên thường kết hợp thời gian không hoạt động và thời gian tồn tại tối đa.
+Session policies typically combine inactivity duration and maximum total lifetime.
 
-- **Idle timeout:** giới hạn thời gian phiên không có hoạt động đủ điều kiện. Hoạt động hợp lệ có thể làm mới thời điểm hết hạn do không hoạt động.
-- **Absolute timeout:** giới hạn tổng thời gian phiên tồn tại kể từ khi được tạo hoặc xác thực lại. Hoạt động liên tục không được kéo dài phiên vượt quá giới hạn này.
+- **Idle timeout:** limits how long a session can remain without qualifying activity. Valid activity may refresh the inactivity expiration timestamp.
+- **Absolute timeout:** limits the total time a session can exist since creation or re-authentication. Continuous activity must not extend the session past this limit.
 
-Một số hệ thống còn dùng **renewal interval** hoặc ngưỡng gia hạn trước khi phiên hết hạn. Đây là thời điểm ứng dụng kiểm tra điều kiện và phát hành trạng thái phiên mới; nó không thay thế idle timeout hay absolute timeout.
+Some systems also use a **renewal interval** or renewal threshold before a session expires. This is the point at which the application evaluates conditions and issues new session state; it replaces neither idle timeout nor absolute timeout.
 
 ~~~mermaid
 flowchart TD
-    LOGIN[Đăng nhập thành công] --> CREATE[Tạo session và thời điểm absolute expiry]
-    CREATE --> ACTIVE[Request hợp lệ]
-    ACTIVE --> CHECK{Session còn hợp lệ?}
-    CHECK -->|Không| EXPIRE[Từ chối và yêu cầu đăng nhập]
-    CHECK -->|Có| IDLE{Vượt idle timeout?}
-    IDLE -->|Có| EXPIRE
-    IDLE -->|Không| RISK{Có sự kiện rủi ro hoặc cần xác thực lại?}
-    RISK -->|Có| REAUTH[Yêu cầu re-authentication / MFA]
-    RISK -->|Không| ABS{Đã đến absolute expiry?}
-    ABS -->|Có| EXPIRE
-    ABS -->|Không| RENEW{Đến ngưỡng renewal?}
-    RENEW -->|Có| ROTATE[Gia hạn hoặc rotate session theo chính sách]
-    RENEW -->|Không| CONTINUE[Tiếp tục phiên hiện tại]
+    LOGIN[Successful login] --> CREATE[Create session and absolute expiry]
+    CREATE --> ACTIVE[Valid request]
+    ACTIVE --> CHECK{Session still valid?}
+    CHECK -->|No| EXPIRE[Reject and require login]
+    CHECK -->|Yes| IDLE{Exceeded idle timeout?}
+    IDLE -->|Yes| EXPIRE
+    IDLE -->|No| RISK{Risk event or re-auth needed?}
+    RISK -->|Yes| REAUTH[Require re-authentication / MFA]
+    RISK -->|No| ABS{Reached absolute expiry?}
+    ABS -->|Yes| EXPIRE
+    ABS -->|No| RENEW{Reached renewal threshold?}
+    RENEW -->|Yes| ROTATE[Renew or rotate session per policy]
+    RENEW -->|No| CONTINUE[Continue current session]
     ROTATE --> CONTINUE
     CONTINUE --> ACTIVE
 ~~~
 
-Ví dụ minh họa: một cổng khách hàng có thể dùng idle timeout 20 phút và absolute timeout 8 giờ. Nếu người dùng thao tác hợp lệ trong thời gian cho phép, thời điểm idle expiry được cập nhật; nhưng sau 8 giờ, người dùng phải xác thực lại. Đây chỉ là giá trị giả định để giải thích cơ chế. Thời hạn thực tế cần dựa trên độ nhạy dữ liệu, loại ứng dụng, thiết bị, rủi ro và yêu cầu nội bộ.
+Illustrative example: a customer portal might use a 20-minute idle timeout and an 8-hour absolute timeout. If the user performs valid actions within the allowed window, the idle expiry is updated; however, after 8 hours, the user must re-authenticate. These are hypothetical values to explain the mechanism. Actual lifetimes must be based on data sensitivity, application type, devices, risk, and internal requirements.
 
-Không phải mọi request đều nên làm mới idle timeout. Request nền, polling, tải tài nguyên tĩnh hoặc heartbeat có thể khiến phiên tồn tại lâu hơn ý định của người dùng. Cần định nghĩa hoạt động nào được xem là tương tác hợp lệ và tránh để tác vụ nền vô tình giữ phiên sống vô hạn.
+Not every request should refresh the idle timeout. Background requests, polling, static asset loads, or heartbeats can keep a session alive longer than intended. Define which activities count as valid user interactions and avoid letting background tasks accidentally keep sessions alive indefinitely.
 
-## Luồng gia hạn session phía máy chủ
+## Server-Side Session Renewal Flow
 
-Với mô hình session truyền thống, trình duyệt giữ một session identifier ngẫu nhiên; trạng thái và thời hạn được lưu ở server-side session store. Luồng gia hạn có thể diễn ra như sau:
+In a traditional session model, the browser holds a random session identifier; state and lifetimes are stored in a server-side session store. The renewal flow can proceed as follows:
 
-1. Người dùng gửi request kèm cookie phiên.
-2. Ứng dụng xác minh session identifier và tìm session record.
-3. Ứng dụng kiểm tra trạng thái tài khoản, thời điểm idle expiry, absolute expiry và trạng thái thu hồi.
-4. Nếu phiên đủ điều kiện, ứng dụng cập nhật thời điểm hoạt động hoặc tạo session record mới theo chính sách.
-5. Nếu cần rotate ID, server phát hành ID mới và vô hiệu hóa ID cũ theo cách an toàn.
-6. Ứng dụng gửi cookie mới với thuộc tính bảo vệ phù hợp.
-7. Server ghi nhận sự kiện gia hạn và liên kết session mới với cùng principal cùng lịch sử xác thực.
+1. The user sends a request with the session cookie.
+2. The application verifies the session identifier and looks up the session record.
+3. The application checks account status, idle expiry, absolute expiry, and revocation status.
+4. If the session is eligible, the application updates the activity timestamp or creates a new session record per policy.
+5. If ID rotation is needed, the server issues a new ID and invalidates the old ID safely.
+6. The application sends a new cookie with appropriate protective attributes.
+7. The server records the renewal event and links the new session to the same principal and authentication history.
 
-Session identifier cần được tạo bằng bộ sinh ngẫu nhiên mật mã, có entropy phù hợp và không chứa thông tin người dùng hoặc quyền dưới dạng có thể đoán. Không dùng email, user ID, timestamp hay giá trị tuần tự làm session ID.
+The session identifier should be generated by a cryptographic random generator with suitable entropy and contain no user info or permissions in predictable form. Do not use email, user ID, timestamps, or sequential values as a session ID.
 
-### Khi nào cần rotate session ID?
+### When Should the Session ID Be Rotated?
 
-Rotate session ID nghĩa là thay định danh phiên bằng một giá trị mới và làm cho định danh cũ không còn được chấp nhận. Việc này đặc biệt quan trọng:
+Rotating a session ID means replacing the session identifier with a new value and making the old identifier no longer accepted. This is especially important:
 
-- Sau khi đăng nhập thành công để ngăn session fixation.
-- Sau khi người dùng hoàn tất MFA hoặc nâng mức bảo đảm xác thực.
-- Khi chuyển từ phiên ít quyền sang phiên có quyền cao hơn.
-- Sau thay đổi nhạy cảm như đổi mật khẩu hoặc khôi phục tài khoản, theo chính sách.
-- Khi có dấu hiệu session identifier bị lộ hoặc có hoạt động bất thường.
-- Theo chu kỳ nếu mô hình rủi ro yêu cầu rotation định kỳ.
+- After successful login to prevent session fixation.
+- After the user completes MFA or raises authentication assurance.
+- When transitioning from a lower-privilege session to a higher-privilege session.
+- After sensitive changes such as password changes or account recovery, per policy.
+- When there are signs of session identifier exposure or anomalous activity.
+- Periodically if the risk model requires scheduled rotation.
 
-Không nhất thiết phải rotate ở mọi request. Rotation quá thường xuyên có thể làm hỏng request đang chạy, nhiều tab hoặc tác vụ nền nếu ứng dụng không quản lý chuyển tiếp cẩn thận. Khi rotate, cần cập nhật session record một cách nhất quán, giới hạn thời gian chấp nhận ID cũ nếu có cơ chế chuyển tiếp, rồi vô hiệu hóa ID cũ. Cơ chế chuyển tiếp không được biến thành cửa sổ replay dài.
+It is unnecessary to rotate on every request. Overly frequent rotation can break in-flight requests, multiple tabs, or background tasks if transitions are not managed carefully. When rotating, update the session record consistently, limit any acceptance window for the old ID if a transition mechanism exists, and then invalidate the old ID. Transition mechanisms must not turn into long replay windows.
 
-## Gia hạn bằng refresh token trong OAuth
+## Renewal via Refresh Tokens in OAuth
 
-Với ứng dụng dùng OAuth 2.0, refresh token cho phép client yêu cầu access token mới mà không cần người dùng thực hiện lại toàn bộ authorization flow mỗi lần access token hết hạn. Refresh token thường có thời hạn, scope và chính sách sử dụng riêng; authorization server có thể thu hồi nó hoặc yêu cầu xác thực lại.
+In OAuth 2.0 applications, refresh tokens allow clients to request new access tokens without requiring the user to repeat the entire authorization flow every time an access token expires. Refresh tokens typically have their own lifetime, scope, and usage policies; the authorization server can revoke them or require re-authentication.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Client nhận access token và có thể nhận refresh token theo chính sách cấp quyền.
-2. Client sử dụng access token để gọi resource server.
-3. Khi access token sắp hết hạn hoặc đã hết hạn, client gửi refresh token đến token endpoint.
-4. Authorization server xác minh client, refresh token, trạng thái grant, scope và các điều kiện liên quan.
-5. Nếu hợp lệ, server cấp access token mới; có thể đồng thời cấp refresh token mới theo chính sách rotation.
-6. Client lưu token mới an toàn và loại bỏ refresh token cũ nếu đã được thay thế.
+1. The client receives an access token and possibly a refresh token per grant policy.
+2. The client uses the access token to call the resource server.
+3. When the access token is about to expire or has expired, the client sends the refresh token to the token endpoint.
+4. The authorization server verifies the client, refresh token, grant status, scope, and related conditions.
+5. If valid, the server issues a new access token; it may simultaneously issue a new refresh token per rotation policy.
+6. The client stores the new tokens securely and discards the old refresh token if replaced.
 
-### Refresh token rotation
+### Refresh Token Rotation
 
-Với rotation, mỗi lần refresh thành công, authorization server cấp refresh token mới và vô hiệu hóa token vừa sử dụng. Nếu token cũ được sử dụng lại, server có thể nhận diện dấu hiệu replay và thu hồi token family hoặc yêu cầu xác thực lại, tùy thiết kế.
+With rotation, on each successful refresh, the authorization server issues a new refresh token and invalidates the token just used. If the old token is reused, the server can detect signs of replay and revoke the token family or require re-authentication, depending on the design.
 
-Rotation giúp phát hiện một số trường hợp refresh token bị sao chép. Tuy nhiên, nó cần xử lý cạnh tranh giữa các request. Nếu hai tab hoặc hai tiến trình cùng dùng một refresh token gần như đồng thời, request đầu có thể làm token cũ mất hiệu lực trước khi request thứ hai đến. Client cần đồng bộ việc refresh, tránh nhiều request đổi token song song và xử lý lỗi theo chính sách.
+Rotation helps detect certain cases of copied refresh tokens. However, it must handle request concurrency. If two tabs or two processes use the same refresh token nearly simultaneously, the first request may invalidate the old token before the second arrives. The client must synchronize refreshes, avoid multiple parallel token-exchange requests, and handle errors per policy.
 
-Một số authorization server hỗ trợ grace period hoặc cơ chế phát hiện reuse với quy tắc riêng. Cần hiểu rõ hành vi của nhà cung cấp và tránh tự mở khoảng thời gian chấp nhận token cũ quá rộng, vì điều đó làm giảm giá trị phát hiện replay.
+Some authorization servers support a grace period or reuse detection with specific rules. Understand the provider's behavior and avoid configuring overly wide windows accepting old tokens, as that diminishes replay detection value.
 
-### Bảo vệ refresh token
+### Protecting Refresh Tokens
 
-- Lưu refresh token ở nơi phù hợp với loại client; không ghi vào URL, log, analytics hoặc báo cáo lỗi.
-- Với ứng dụng web, cân nhắc mô hình Backend-for-Frontend (BFF) để giữ refresh token ở phía server và dùng cookie phiên bảo vệ cho trình duyệt.
-- Với public client, áp dụng PKCE cho authorization code flow và tuân thủ chính sách refresh token của authorization server.
-- Giới hạn scope và thời hạn; dùng rotation hoặc sender-constrained token khi nền tảng hỗ trợ và yêu cầu rủi ro phù hợp.
-- Thu hồi refresh token khi logout, đổi mật khẩu, tài khoản bị khóa, phát hiện compromise hoặc người dùng thu hồi quyền, theo chính sách của hệ thống.
-- Không lưu refresh token trong local storage nếu kiến trúc có lựa chọn an toàn hơn; script chạy cùng origin có thể đọc dữ liệu này nếu xảy ra XSS.
+- Store refresh tokens in a location suitable for the client type; do not record them in URLs, logs, analytics, or error reports.
+- For web applications, consider the Backend-for-Frontend (BFF) pattern to keep refresh tokens server-side and use protected session cookies for the browser.
+- For public clients, apply PKCE for the authorization code flow and follow the authorization server's refresh token policy.
+- Restrict scopes and lifetimes; use rotation or sender-constrained tokens when supported by the platform and appropriate for risk.
+- Revoke refresh tokens upon logout, password change, account lock, detected compromise, or user permission revocation per system policy.
+- Do not store refresh tokens in local storage if the architecture has safer options; scripts running on the same origin can read this data if XSS occurs.
 
-Refresh token là credential có giá trị cao vì nó có thể cấp access token mới. Cần bảo vệ và giám sát nó chặt chẽ hơn access token ngắn hạn.
+A refresh token is a high-value credential because it can mint new access tokens. It requires tighter protection and monitoring than short-lived access tokens.
 
-## Cookie và thông tin phiên trong trình duyệt
+## Cookies and Session Data in the Browser
 
-Với session dựa trên cookie, cookie nên có thuộc tính phù hợp:
+For cookie-based sessions, cookies should carry appropriate attributes:
 
-- **Secure:** chỉ gửi cookie qua kết nối HTTPS.
-- **HttpOnly:** ngăn JavaScript phía client đọc cookie trực tiếp.
-- **SameSite:** giảm việc cookie tự động được gửi trong một số ngữ cảnh cross-site; chọn Lax, Strict hoặc None theo luồng ứng dụng.
-- **Path và Domain:** giới hạn phạm vi gửi cookie ở mức cần thiết; tránh Domain rộng nếu không cần chia sẻ giữa subdomain.
-- **Expires / Max-Age:** phản ánh thời hạn cookie phía trình duyệt, nhưng không thay thế kiểm tra expiry và revocation phía server.
+- **Secure:** send the cookie only over HTTPS connections.
+- **HttpOnly:** prevent client-side JavaScript from reading the cookie directly.
+- **SameSite:** reduce automatic cookie transmission in certain cross-site contexts; choose `Lax`, `Strict`, or `None` according to application flows.
+- **Path and Domain:** limit cookie transmission scope to what is necessary; avoid broad `Domain` unless sharing across subdomains is needed.
+- **Expires / Max-Age:** reflect browser-side cookie lifetime, but never replace server-side expiry and revocation checks.
 
-Thuộc tính cookie cần tương thích với luồng xác thực. Ví dụ, callback OIDC dùng top-level navigation có thể cần chính sách SameSite phù hợp với response mode. Không đặt SameSite=None nếu không cần; khi dùng None, cookie phải có Secure theo yêu cầu trình duyệt hiện đại.
+Cookie attributes must be compatible with authentication flows. For example, an OIDC callback using top-level navigation may require a `SameSite` policy suited to the response mode. Do not set `SameSite=None` unnecessarily; when `None` is used, the cookie must have `Secure` per modern browser requirements.
 
-HttpOnly không ngăn XSS thực hiện request bằng cookie vì trình duyệt vẫn tự gửi cookie theo điều kiện phù hợp. Vì vậy, ứng dụng vẫn cần chống XSS, bảo vệ CSRF và giới hạn quyền của phiên.
+`HttpOnly` does not stop XSS from making requests using the cookie because the browser still attaches the cookie automatically under matching conditions. Therefore, applications still need XSS prevention, CSRF protection, and session privilege restrictions.
 
-Không đặt session ID trong query string hoặc fragment URL. URL có thể xuất hiện trong browser history, proxy log, referrer hoặc hệ thống analytics. Dùng cookie hoặc cơ chế lưu trữ phiên phù hợp và bảo vệ giá trị định danh.
+Do not place session IDs in URL query strings or fragments. URLs can appear in browser history, proxy logs, referrers, or analytics systems. Use cookies or an appropriate session storage mechanism and protect the identifier value.
 
-## Điều kiện được phép gia hạn
+## Conditions Permitting Renewal
 
-Không nên gia hạn chỉ vì client gửi một request có session identifier. Trước khi gia hạn, ứng dụng cần xác minh:
+Renewal should not occur merely because a client sends a request containing a session identifier. Before renewing, the application must verify:
 
-- Session tồn tại, chưa hết hạn và chưa bị thu hồi.
-- Principal vẫn đang hoạt động và tài khoản chưa bị khóa hoặc vô hiệu hóa.
-- Session chưa vượt absolute timeout.
-- Giao dịch refresh token hoặc session renewal phù hợp với client, issuer và transaction đã được tạo.
-- Credential chưa bị đánh dấu compromise hoặc thuộc token family đã bị thu hồi.
-- Mức xác thực hiện tại đủ cho chức năng đang truy cập.
-- Không có tín hiệu rủi ro yêu cầu xác thực lại, chẳng hạn thay đổi quyền hoặc hoạt động bất thường.
-- Thiết bị, tenant, client hoặc điều kiện mạng phù hợp với chính sách nếu ứng dụng sử dụng các tín hiệu này.
+- The session exists, has not expired, and has not been revoked.
+- The principal remains active and the account is not locked or disabled.
+- The session has not exceeded the absolute timeout.
+- The refresh token or session renewal transaction matches the client, issuer, and transaction originally created.
+- The credential has not been flagged as compromised or part of a revoked token family.
+- The current authentication level is sufficient for the functionality being accessed.
+- No risk signals require re-authentication, such as permission changes or anomalous activity.
+- Device, tenant, client, or network conditions match policy if the application uses these signals.
 
-Với hành động nhạy cảm như thay đổi thông tin thanh toán, quản lý MFA, xuất dữ liệu lớn hoặc cấp quyền quản trị, ứng dụng có thể yêu cầu re-authentication hoặc step-up authentication dù session vẫn còn hạn.
+For sensitive actions such as changing payment details, managing MFA, exporting large datasets, or granting administrative privileges, the application may require re-authentication or step-up authentication even if the session is still valid.
 
-## Thu hồi phiên và xử lý sự kiện bảo mật
+## Session Revocation and Security Event Handling
 
-Gia hạn phải tôn trọng trạng thái thu hồi. Một session hoặc refresh token đã bị thu hồi không được hồi sinh chỉ vì người dùng gửi request mới.
+Renewal must respect revocation state. A revoked session or refresh token must never be resurrected simply because the user sends a new request.
 
-Những sự kiện thường cần thu hồi hoặc đánh giá lại phiên:
+Events typically requiring session revocation or re-evaluation:
 
-- Người dùng chủ động đăng xuất.
-- Mật khẩu được thay đổi hoặc tài khoản được khôi phục.
-- Tài khoản bị khóa, nhân sự kết thúc hợp đồng hoặc quyền truy cập bị thu hồi.
-- Quản trị viên thu hồi toàn bộ phiên sau sự cố.
-- Phát hiện session ID, refresh token hoặc thiết bị bị xâm phạm.
-- Thay đổi vai trò hoặc quyền nhạy cảm.
-- Người dùng xóa thiết bị tin cậy hoặc thu hồi một ứng dụng đã kết nối.
-- Chính sách bảo mật hoặc trạng thái rủi ro yêu cầu xác thực lại.
+- User actively logs out.
+- Password is changed or account is recovered.
+- Account is locked, personnel contract ends, or access rights are revoked.
+- Administrator revokes all sessions after an incident.
+- Session ID, refresh token, or device compromise is detected.
+- Sensitive roles or permissions change.
+- User removes a trusted device or revokes a connected application.
+- Security policy or risk status requires re-authentication.
 
-Với session lưu phía server, có thể đánh dấu session record là revoked hoặc xóa record. Với JWT access token tự chứa, việc thu hồi tức thời khó hơn nếu resource server không tra cứu trạng thái. Các lựa chọn gồm access token ngắn hạn, token introspection, denylist, phiên bản xác thực hoặc cơ chế thu hồi ở gateway/resource server. Cần cân bằng độ trễ, tính sẵn sàng và khả năng thu hồi.
+For server-side stored sessions, the session record can be marked revoked or deleted. For self-contained JWT access tokens, immediate revocation is harder if the resource server does not query state. Options include short-lived access tokens, token introspection, denylists, authentication versioning, or revocation checks at the gateway/resource server. Latency, availability, and revocability must be balanced.
 
-Logout phía client chỉ xóa cookie hoặc token ở trình duyệt chưa chắc đã vô hiệu hóa credential phía server. Quy trình logout cần thu hồi session hoặc refresh token theo thiết kế, đồng thời xử lý các phiên khác nếu người dùng chọn đăng xuất toàn bộ thiết bị.
+Client-side logout that only deletes cookies or tokens in the browser does not necessarily invalidate server-side credentials. The logout flow must revoke the session or refresh token by design, and handle other sessions if the user opts to log out of all devices.
 
-## Các rủi ro thường gặp trong session renewal
+## Common Risks in Session Renewal
 
-| Rủi ro | Nguyên nhân | Kiểm soát cần có |
+| Risk | Cause | Required Control |
 |---|---|---|
-| Phiên sống quá lâu | Chỉ dùng sliding timeout mà không có absolute timeout | Đặt cả idle timeout và absolute timeout |
-| Session fixation | Giữ nguyên session ID sau đăng nhập hoặc nâng quyền | Rotate ID sau xác thực và thay đổi mức quyền |
-| Session replay | Session ID hoặc refresh token bị lộ vẫn được chấp nhận | Thu hồi, rotation, phát hiện reuse và giám sát bất thường |
-| Refresh token reuse | Token cũ bị dùng lại sau khi đã rotation | Token family, reuse detection và xử lý đồng bộ refresh |
-| Gia hạn phiên đã thu hồi | Endpoint renewal không kiểm tra trạng thái revoked hoặc account status | Kiểm tra trạng thái server-side ở mỗi lần renewal |
-| Gia hạn bởi hoạt động nền | Polling hoặc heartbeat liên tục reset idle timeout | Chỉ tính tương tác phù hợp là hoạt động gia hạn |
-| Race condition | Nhiều request đồng thời cập nhật hoặc rotate cùng session/token | Cập nhật atomic, khóa hoặc cơ chế đồng bộ phù hợp |
-| Cookie bị lạm dụng | Cookie thiếu Secure/HttpOnly/SameSite hoặc domain quá rộng | Cookie flags, HTTPS, CSRF protection và phạm vi cookie tối thiểu |
-| CSRF trên renewal endpoint | Endpoint thay đổi trạng thái được gọi tự động từ site khác | Dùng phương thức phù hợp, CSRF protection và kiểm tra nguồn theo kiến trúc |
-| Quyền cũ vẫn còn sau thay đổi role | Session chứa claim hoặc quyền không được cập nhật | Invalidate/rotate session hoặc kiểm tra quyền động phía server |
-| Token lộ qua log | Log toàn bộ request, URL hoặc response | Redaction và không ghi credential |
-| Không đồng bộ giữa node | Mỗi instance có session state hoặc cache thu hồi khác nhau | Shared session store, invalidation và đồng bộ trạng thái |
+| Overlong sessions | Using sliding timeout without an absolute timeout | Configure both idle timeout and absolute timeout |
+| Session fixation | Keeping the same session ID after login or privilege escalation | Rotate ID after authentication and privilege changes |
+| Session replay | Exposed session ID or refresh token remains accepted | Revocation, rotation, reuse detection, and anomaly monitoring |
+| Refresh token reuse | Old token reused after rotation | Token family, reuse detection, and synchronized refresh handling |
+| Renewing revoked session | Renewal endpoint fails to check revoked status or account status | Check server-side status on every renewal |
+| Renewal by background activity | Polling or heartbeats continuously reset idle timeout | Count only qualifying interactions as renewal activity |
+| Race condition | Concurrent requests update or rotate the same session/token | Atomic updates, locks, or proper synchronization |
+| Cookie abuse | Cookie lacks Secure/HttpOnly/SameSite or has overly broad domain | Cookie flags, HTTPS, CSRF protection, and minimal cookie scope |
+| CSRF on renewal endpoint | State-changing endpoint called automatically from another site | Appropriate HTTP method, CSRF protection, and origin checks per architecture |
+| Stale permissions after role change | Session contains un-updated claims or permissions | Invalidate/rotate session or check permissions dynamically server-side |
+| Token leakage via logs | Logging full requests, URLs, or responses | Redaction and no credential logging |
+| Cross-node desynchronization | Each instance has different session state or revocation cache | Shared session store, invalidation, and state synchronization |
 
-## Thiết kế bản ghi session renewal inventory
+## Designing a Session Renewal Inventory Record
 
-Session renewal nên được ghi nhận như một phần của inventory danh tính và ứng dụng.
+Session renewal should be documented as part of the identity and application inventory.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to Record |
 |---|---|
-| Session policy ID | Định danh chính sách phiên |
-| Application / environment | Ứng dụng và môi trường áp dụng |
-| Session type | Server-side session, cookie session, token-based session hoặc hybrid |
-| Principal type | Người dùng, quản trị viên, service hoặc loại principal khác |
-| Idle timeout | Thời gian tối đa không hoạt động |
-| Absolute timeout | Tổng tuổi thọ tối đa của phiên |
-| Renewal threshold | Thời điểm hoặc điều kiện bắt đầu gia hạn |
-| Renewal method | Cập nhật session record, rotate ID hoặc refresh token |
-| Rotation policy | Điều kiện, tần suất và xử lý session/token cũ |
-| Re-authentication | Sự kiện hoặc hành động cần xác thực lại |
-| Credential storage | Nơi lưu cookie, session record hoặc refresh token; chỉ lưu tham chiếu, không lưu giá trị bí mật |
-| Revocation | Cơ chế logout, thu hồi phiên và thu hồi token |
-| Cookie policy | Secure, HttpOnly, SameSite, Path, Domain và Max-Age |
-| Concurrency handling | Cách xử lý nhiều tab, request hoặc tiến trình refresh đồng thời |
-| Logging / monitoring | Sự kiện renewal, rotation, failure, reuse và revocation |
-| Owner / evidence | Nhóm chịu trách nhiệm, cấu hình, test và ngày xác minh |
+| Session policy ID | Identifier for the session policy |
+| Application / environment | Applicable application and environment |
+| Session type | Server-side session, cookie session, token-based session, or hybrid |
+| Principal type | User, administrator, service, or other principal type |
+| Idle timeout | Maximum inactivity duration |
+| Absolute timeout | Maximum total session lifetime |
+| Renewal threshold | Timing or condition triggering renewal |
+| Renewal method | Update session record, rotate ID, or refresh token |
+| Rotation policy | Conditions, frequency, and handling of old sessions/tokens |
+| Re-authentication | Events or actions requiring re-authentication |
+| Credential storage | Storage location for cookies, session records, or refresh tokens; store references only, never secret values |
+| Revocation | Logout mechanism, session revocation, and token revocation |
+| Cookie policy | Secure, HttpOnly, SameSite, Path, Domain, and Max-Age |
+| Concurrency handling | Handling multiple tabs, requests, or parallel refresh processes |
+| Logging / monitoring | Renewal, rotation, failure, reuse, and revocation events |
+| Owner / evidence | Responsible team, configurations, tests, and verification date |
 
-Không lưu session ID, refresh token, access token, private key hoặc secret nguyên văn trong inventory. Chỉ lưu metadata, chính sách và tham chiếu đến kho lưu trữ an toàn.
+Never store literal session IDs, refresh tokens, access tokens, private keys, or secrets in the inventory. Store only metadata, policies, and references to secure storage.
 
-## Quy trình thiết kế và xác minh session renewal
+## Process for Designing and Verifying Session Renewal
 
-### 1. Xác định loại phiên và phạm vi
+### 1. Identify Session Types and Scope
 
-Liệt kê ứng dụng, môi trường, loại client, principal, cơ chế session và hệ thống phát hành token. Xác định phiên nào thuộc web, mobile, API hoặc hệ thống quản trị. Ghi rõ session store, identity provider và backend phụ thuộc.
+List applications, environments, client types, principals, session mechanisms, and token-issuing systems. Identify which sessions belong to web, mobile, APIs, or administrative systems. Document dependent session stores, identity providers, and backends.
 
-### 2. Xác định chính sách thời hạn
+### 2. Define Lifetime Policies
 
-Đặt idle timeout, absolute timeout, renewal threshold và thời hạn credential theo mức nhạy cảm. Xác định hoạt động nào được tính là tương tác của người dùng. Với thao tác đặc quyền, xác định thời điểm cần re-authentication hoặc step-up authentication.
+Set idle timeout, absolute timeout, renewal threshold, and credential lifetimes according to sensitivity. Define which activities count as user interaction. For privileged actions, define when re-authentication or step-up authentication is required.
 
-### 3. Lập bản đồ luồng renewal
+### 3. Map the Renewal Flow
 
-Theo dõi request từ client đến session middleware hoặc token endpoint, nơi xác minh trạng thái, nơi cập nhật session và nơi phát hành cookie/token mới. Ghi ranh giới tin cậy, dữ liệu đi qua và cách backend nhận biết phiên mới.
+Trace requests from the client to the session middleware or token endpoint, where state is verified, where the session is updated, and where new cookies/tokens are issued. Document trust boundaries, traversed data, and how backends recognize the new session.
 
-### 4. Xác định rotation và xử lý đồng thời
+### 4. Define Rotation and Concurrency Handling
 
-Quy định khi nào rotate session ID hoặc refresh token; cách vô hiệu hóa giá trị cũ; cách xử lý nhiều tab hoặc request song song; và cách phục hồi khi request refresh thất bại giữa chừng. Cập nhật phải nhất quán để không tạo hai phiên hợp lệ ngoài ý muốn.
+Specify when to rotate session IDs or refresh tokens; how to invalidate old values; how to handle multiple tabs or parallel requests; and how to recover if a refresh request fails mid-flight. Updates must be consistent so two valid sessions are not created unintentionally.
 
-### 5. Xác định thu hồi và re-authentication
+### 5. Define Revocation and Re-authentication
 
-Ghi các sự kiện buộc thu hồi, cách thu hồi trên mọi node, thời gian lan truyền trạng thái và hành vi khi IdP hoặc session store không khả dụng. Xác định các hành động cần xác thực lại dù session còn hiệu lực.
+Document events forcing revocation, how revocation works across all nodes, state propagation latency, and behavior when the IdP or session store is unavailable. Identify actions requiring re-authentication even while the session remains valid.
 
-### 6. Kiểm tra bảo vệ cookie và credential
+### 6. Verify Cookie and Credential Protections
 
-Xác minh cookie flags, HTTPS, phạm vi domain/path, CSRF protection, nơi lưu refresh token, log redaction và quyền truy cập session store. Không đưa giá trị bí mật vào inventory hoặc telemetry.
+Check cookie flags, HTTPS, domain/path scope, CSRF protection, refresh token storage locations, log redaction, and session store access permissions. Do not put secret values in the inventory or telemetry.
 
-### 7. Kiểm thử các tình huống hợp lệ và lỗi
+### 7. Test Valid and Failure Scenarios
 
-Dùng tài khoản, thiết bị và môi trường thử nghiệm được phê duyệt. Kiểm tra renewal khi hoạt động hợp lệ, idle timeout, absolute timeout, session bị thu hồi, account bị khóa, refresh token cũ, nhiều request đồng thời, logout và re-authentication.
+Use approved test accounts, devices, and environments. Test renewal on valid activity, idle timeout, absolute timeout, revoked sessions, locked accounts, old refresh tokens, concurrent requests, logout, and re-authentication.
 
-### 8. Ghi nhận và duy trì
+### 8. Document and Maintain
 
-Lưu chính sách, kết quả, bằng chứng, owner, giới hạn và ngày xác minh. Cập nhật khi thay IdP, session store, cookie domain, token lifetime, ứng dụng client, quyền hoặc quy trình logout. Rà soát định kỳ các phiên tồn tại lâu, token không rõ chủ sở hữu và cơ chế thu hồi.
+Record policies, outcomes, evidence, owners, limitations, and verification dates. Update when changing IdP, session store, cookie domain, token lifetime, client applications, permissions, or logout procedures. Periodically review long-lived sessions, unowned tokens, and revocation mechanisms.
 
-## Ví dụ: gia hạn phiên cho cổng khách hàng
+## Example: Session Renewal for a Customer Portal
 
-Một cổng khách hàng dùng cookie session có trạng thái lưu ở server. Khi người dùng đăng nhập, server tạo session ID ngẫu nhiên, lưu principal, thời điểm xác thực, idle expiry và absolute expiry. Cookie được gửi với Secure, HttpOnly và SameSite phù hợp.
+A customer portal uses cookie sessions with server-side state storage. When a user logs in, the server generates a random session ID and stores the principal, authentication timestamp, idle expiry, and absolute expiry. The cookie is sent with `Secure`, `HttpOnly`, and an appropriate `SameSite` attribute.
 
-Trong lúc sử dụng, request hợp lệ cập nhật thời điểm hoạt động. Khi phiên đến ngưỡng renewal, server kiểm tra session chưa bị thu hồi, tài khoản còn hoạt động và chưa vượt absolute expiry. Nếu đủ điều kiện, server rotate session ID, tạo record mới liên kết với cùng principal, vô hiệu hóa ID cũ và gửi cookie mới. Nếu người dùng không hoạt động vượt idle timeout hoặc phiên đã đạt absolute timeout, server từ chối và yêu cầu đăng nhập lại.
+During usage, valid requests update the activity timestamp. When the session reaches the renewal threshold, the server checks that the session has not been revoked, the account remains active, and the absolute expiry has not been exceeded. If eligible, the server rotates the session ID, creates a new record linked to the same principal, invalidates the old ID, and sends a new cookie. If the user is inactive past the idle timeout or the session reaches the absolute timeout, the server rejects it and requires re-login.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Người dùng có hoạt động hợp lệ, phiên chưa hết hạn | Tiếp tục phiên; cập nhật idle expiry theo chính sách |
-| Phiên đến ngưỡng renewal và đủ điều kiện | Gia hạn hoặc rotate session theo chính sách |
-| Phiên vượt idle timeout | Từ chối phiên và yêu cầu đăng nhập lại |
-| Phiên vượt absolute timeout | Không gia hạn chỉ vì người dùng vẫn hoạt động; yêu cầu xác thực lại |
-| Tài khoản bị khóa | Không gia hạn; thu hồi hoặc từ chối phiên |
-| Session ID cũ được gửi sau rotation | Từ chối ID cũ sau thời gian chuyển tiếp được thiết kế (nếu có) |
-| Người dùng đăng xuất | Thu hồi session phía server và xóa cookie phía client |
-| Người dùng mở nhiều tab | Các request được xử lý nhất quán; không tạo nhiều session ngoài ý muốn |
+| User performs valid activity, session unexpired | Continue session; update idle expiry per policy |
+| Session reaches renewal threshold and is eligible | Renew or rotate session per policy |
+| Session exceeds idle timeout | Reject session and require re-login |
+| Session exceeds absolute timeout | Do not renew simply because user is still active; require re-authentication |
+| Account is locked | Do not renew; revoke or reject session |
+| Old session ID sent after rotation | Reject old ID after designed transition window (if any) |
+| User logs out | Revoke session server-side and clear client cookie |
+| User opens multiple tabs | Requests handled consistently; no unintended duplicate sessions created |
 
-Nếu cổng chuyển sang dùng access token và refresh token, inventory cần ghi riêng thời hạn access token, refresh token, rotation, reuse detection và cơ chế thu hồi. Không nên gộp các giá trị này thành một trường “session timeout” vì chúng có vòng đời và cơ chế kiểm soát khác nhau.
+If the portal switches to access tokens and refresh tokens, the inventory must separately record access token lifetime, refresh token lifetime, rotation, reuse detection, and revocation mechanisms. Do not collapse these values into a single "session timeout" field because they have distinct lifecycles and controls.
 
-## Kiểm thử session renewal trong phạm vi được phép
+## Testing Session Renewal Within Permitted Scope
 
-Kiểm thử nên dùng tài khoản thử nghiệm và dữ liệu không nhạy cảm. Xác nhận trước ứng dụng, môi trường, vai trò, thời hạn chính sách và các hành động được phép. Không dùng token của người khác hoặc cố kéo dài phiên production ngoài phạm vi.
+Testing should use test accounts and non-sensitive data. Confirm in advance the applications, environments, roles, policy lifetimes, and permitted actions. Do not use others' tokens or attempt to extend production sessions outside scope.
 
-Các trường hợp kiểm tra gồm:
+Test cases include:
 
-- Phiên được gia hạn sau hoạt động hợp lệ theo chính sách.
-- Request nền hoặc polling không vô tình giữ phiên sống vô hạn.
-- Idle timeout và absolute timeout được áp dụng độc lập.
-- Session đã logout hoặc bị thu hồi không thể renewal.
-- Tài khoản bị khóa hoặc quyền bị thu hồi không tiếp tục nhận phiên.
-- Session ID thay đổi sau đăng nhập và các sự kiện cần rotation.
-- Session ID cũ không còn được chấp nhận sau rotation.
-- Refresh token cũ bị từ chối sau rotation theo chính sách của authorization server.
-- Hai request refresh đồng thời không làm mất trạng thái hoặc tạo hai token family không mong muốn.
-- Reuse token bị phát hiện và xử lý theo chính sách.
-- Cookie có Secure, HttpOnly, SameSite và phạm vi Path/Domain phù hợp.
-- Endpoint renewal không bị lạm dụng qua CSRF hoặc request cross-site không được phép.
-- Log không chứa session ID, refresh token, access token hoặc secret.
-- Logout một thiết bị và logout toàn bộ thiết bị có hành vi đúng với lựa chọn người dùng.
+- Session is renewed after valid activity per policy.
+- Background requests or polling do not accidentally keep the session alive indefinitely.
+- Idle timeout and absolute timeout are enforced independently.
+- Logged-out or revoked sessions cannot be renewed.
+- Locked accounts or revoked permissions cannot continue receiving sessions.
+- Session ID changes after login and events requiring rotation.
+- Old session ID is no longer accepted after rotation.
+- Old refresh token is rejected after rotation per authorization server policy.
+- Two concurrent refresh requests do not lose state or create two unwanted token families.
+- Token reuse is detected and handled per policy.
+- Cookie has `Secure`, `HttpOnly`, `SameSite`, and appropriate `Path`/`Domain` scope.
+- Renewal endpoint cannot be abused via CSRF or unauthorized cross-site requests.
+- Logs do not contain session IDs, refresh tokens, access tokens, or secrets.
+- Single-device logout and all-devices logout behave in accordance with user selection.
 
-Ghi kết quả mong đợi, kết quả thực tế, thời điểm, loại client, session policy, bằng chứng tối thiểu và giới hạn. Phân biệt lỗi cấu hình đã xác minh với trường hợp không thể kiểm tra do thiếu quyền hoặc môi trường không hỗ trợ.
+Record expected results, actual results, timestamps, client types, session policies, minimal evidence, and limitations. Distinguish verified misconfigurations from cases untestable due to missing permissions or unsupported environments.
 
-## Duy trì chính sách renewal theo thay đổi
+## Maintaining Renewal Policies Across Changes
 
-Session policy thay đổi khi ứng dụng thêm loại client, thay IdP, đổi session store, bổ sung MFA, thay domain cookie hoặc thay đổi mức nhạy cảm dữ liệu. Cần rà soát khi:
+Session policies change when applications add client types, swap IdPs, switch session stores, add MFA, change cookie domains, or change data sensitivity. Review when:
 
-- Thay idle timeout, absolute timeout hoặc renewal threshold.
-- Thay session identifier, cookie, token format hoặc storage.
-- Bật/tắt refresh token rotation hoặc thay chính sách reuse detection.
-- Thay issuer, client, scope hoặc token endpoint.
-- Thay đổi quy trình logout, thu hồi toàn bộ phiên hoặc xử lý tài khoản bị khóa.
-- Thêm chức năng đặc quyền hoặc dữ liệu nhạy cảm cần step-up authentication.
-- Phát hiện session replay, token reuse hoặc lỗi đồng bộ giữa các node.
+- Changing idle timeout, absolute timeout, or renewal thresholds.
+- Changing session identifiers, cookies, token formats, or storage.
+- Enabling/disabling refresh token rotation or changing reuse detection policies.
+- Changing issuer, client, scope, or token endpoint.
+- Changing logout workflows, all-session revocation, or locked-account handling.
+- Adding privileged functions or sensitive data requiring step-up authentication.
+- Detecting session replay, token reuse, or cross-node synchronization errors.
 
-Mọi thay đổi cần có owner, lý do, phạm vi ảnh hưởng, review và kết quả kiểm thử. Theo dõi số phiên vượt thời hạn, số refresh token reuse, số lần renewal thất bại, độ trễ thu hồi và tỷ lệ ứng dụng áp dụng đầy đủ idle/absolute timeout. Các chỉ số cần được phân tích theo loại ứng dụng và client để tránh so sánh các mô hình phiên khác nhau.
+Every change needs an owner, rationale, impact scope, review, and test results. Track expired session counts, refresh token reuse counts, failed renewal counts, revocation latency, and the percentage of applications enforcing complete idle/absolute timeouts. Metrics should be analyzed by application and client type to avoid comparing different session models.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-- **Session renewal và token refresh là một.** Session renewal quản lý phiên ứng dụng; access-token refresh dùng refresh token để lấy access token mới.
-- **Hoạt động liên tục có thể giữ phiên mãi mãi.** Sliding idle timeout vẫn cần absolute timeout để giới hạn tổng tuổi thọ.
-- **Mọi request đều là hoạt động của người dùng.** Polling và tác vụ nền có thể vô tình reset idle timeout.
-- **Rotate session ID ở mọi request luôn an toàn hơn.** Rotation quá thường xuyên có thể gây race và lỗi nhiều tab; cần chọn sự kiện và xử lý chuyển tiếp phù hợp.
-- **Logout phía trình duyệt đã thu hồi phiên.** Cần vô hiệu hóa session hoặc refresh token phía server theo thiết kế.
-- **HttpOnly ngăn mọi tấn công XSS.** HttpOnly ngăn script đọc cookie nhưng không ngăn script thực hiện request bằng phiên của trình duyệt.
-- **Refresh token có thể lưu như dữ liệu thông thường.** Đây là credential giá trị cao, cần bảo vệ, giới hạn và giám sát.
-- **JWT tự chứa có thể thu hồi tức thời mà không cần cơ chế bổ sung.** Nếu resource server không tra cứu trạng thái, token có thể còn hiệu lực đến khi hết hạn.
-- **Phiên hết hạn có thể được gia hạn nếu người dùng gửi request mới.** Phiên đã hết hạn hoặc bị thu hồi phải yêu cầu xác thực lại theo chính sách.
-- **Chỉ cần kiểm tra thời hạn cookie.** Server-side session, token và trạng thái tài khoản cũng phải được xác minh.
+- **Session renewal and token refresh are the same.** Session renewal manages application sessions; access-token refresh uses a refresh token to obtain a new access token.
+- **Continuous activity can keep a session alive forever.** Sliding idle timeouts still require an absolute timeout to cap total lifetime.
+- **Every request represents user activity.** Polling and background tasks can accidentally reset idle timeouts.
+- **Rotating session IDs on every request is always safer.** Overly frequent rotation can cause races and multi-tab errors; choose appropriate events and transition handling.
+- **Browser-side logout already revokes the session.** Sessions or refresh tokens must be invalidated server-side by design.
+- **HttpOnly prevents all XSS attacks.** `HttpOnly` stops scripts from reading cookies, but does not stop scripts from making requests using the browser's session.
+- **Refresh tokens can be stored like ordinary data.** They are high-value credentials requiring protection, limits, and monitoring.
+- **Self-contained JWTs can be revoked immediately without extra mechanisms.** If the resource server does not query state, tokens can remain valid until expiration.
+- **Expired sessions can be renewed if the user sends a new request.** Expired or revoked sessions must require re-authentication per policy.
+- **Checking cookie expiration alone is sufficient.** Server-side sessions, tokens, and account statuses must also be verified.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Phân biệt idle timeout và absolute timeout. Vì sao cần kết hợp cả hai?
-2. Session renewal khác access-token refresh và re-authentication ở điểm nào?
-3. Khi nào cần rotate session ID? Vì sao không nên rotate một cách thiếu kiểm soát ở mọi request?
-4. Refresh token rotation giúp phát hiện replay như thế nào và có thể gặp race condition gì?
-5. Những sự kiện nào cần thu hồi session hoặc refresh token?
-6. Vì sao HttpOnly không thay thế biện pháp chống XSS và CSRF?
-7. Những trường nào cần có trong inventory để mô tả chính sách session renewal?
+1. Distinguish idle timeout and absolute timeout. Why must both be combined?
+2. How does session renewal differ from access-token refresh and re-authentication?
+3. When should session IDs be rotated? Why should you avoid uncontrolled rotation on every request?
+4. How does refresh token rotation help detect replay, and what race conditions can occur?
+5. What events require revoking a session or refresh token?
+6. Why does `HttpOnly` not replace XSS and CSRF protections?
+7. Which fields are needed in the inventory to describe a session renewal policy?
 
-## Kết luận
+## Conclusion
 
-Session renewal duy trì phiên đã xác thực theo chính sách thời hạn và điều kiện rủi ro. Thiết kế cần phân biệt session renewal với access-token refresh và re-authentication; kết hợp idle timeout, absolute timeout, rotation, bảo vệ cookie, kiểm soát refresh token và thu hồi. Ứng dụng chỉ nên gia hạn phiên còn hợp lệ, thuộc tài khoản đang hoạt động và chưa vượt giới hạn tổng tuổi thọ. Khi luồng renewal được kiểm kê, kiểm thử với tình huống đồng thời và sự kiện thu hồi, đồng thời được giám sát theo vòng đời, tổ chức có thể giảm nguy cơ replay và chiếm phiên kéo dài mà vẫn duy trì trải nghiệm phù hợp.
+Session renewal maintains authenticated sessions according to lifetime policies and risk conditions. Designs must distinguish session renewal from access-token refresh and re-authentication; combine idle timeout, absolute timeout, rotation, cookie protection, refresh token controls, and revocation. Applications should only renew sessions that are still valid, belong to active accounts, and have not exceeded total lifetime limits. When the renewal flow is inventoried, tested against concurrency and revocation events, and monitored throughout its lifecycle, organizations can reduce replay and prolonged session hijacking risks while preserving a suitable experience.

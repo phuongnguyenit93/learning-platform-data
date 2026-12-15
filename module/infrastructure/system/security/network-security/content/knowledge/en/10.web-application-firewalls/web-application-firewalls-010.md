@@ -1,71 +1,71 @@
-# WAF trước reverse proxy: kiến trúc, chính sách và vận hành an toàn
+# WAF in Front of a Reverse Proxy: Architecture, Policy, and Safe Operations
 
-**Web Application Firewall (WAF)** là lớp kiểm soát lưu lượng HTTP/HTTPS nhằm phát hiện, ghi nhận hoặc ngăn chặn những yêu cầu có dấu hiệu vi phạm chính sách bảo vệ ứng dụng Web/API. **Reverse proxy** là thành phần nhận request thay cho các server ứng dụng, sau đó định tuyến, cân bằng tải hoặc chuyển tiếp tới backend. Khi đặt **WAF trước reverse proxy** trên đường đi của người dùng, WAF kiểm tra yêu cầu ở biên trước khi request được chuyển tới tầng proxy và ứng dụng.
+A **Web Application Firewall (WAF)** is an HTTP/HTTPS traffic control layer designed to detect, log, or block requests exhibiting signs of policy violations against Web/API applications. A **reverse proxy** receives requests on behalf of application servers, then routes, load-balances, or forwards them to backends. Placing a **WAF in front of a reverse proxy** in the user traffic path allows the WAF to inspect requests at the perimeter before they reach the proxy tier and application.
 
-Bài học thuộc chương **Web application firewall** của module **SECURITY_NETWORK_SECURITY**. Việc bố trí WAF cần kết hợp với phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, mạng không dây và hạ tầng cloud; đồng thời vận dụng phân tích lưu lượng, threat modeling, giám sát xâm nhập và thiết kế kiến trúc mạng an toàn. Một WAF đặt đúng vị trí nhưng để lộ đường truy cập trực tiếp tới origin, tin nhầm header do client gửi hoặc làm gián đoạn luồng hợp lệ vẫn là một triển khai chưa đạt mục tiêu.
+This lesson belongs to the **Web application firewall** chapter of the **SECURITY_NETWORK_SECURITY** module. Positioning a WAF requires alignment with network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, wireless networks, and cloud infrastructure—while applying traffic analysis, threat modeling, intrusion monitoring, and secure network design. A well-placed WAF that leaves direct origin paths exposed, trusts client-spoofed headers, or breaks valid flows still fails its security objective.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Vẽ đường đi **client → WAF → reverse proxy → backend** và xác định ranh giới tin cậy tại từng chặng.
-2. Phân biệt vai trò WAF với reverse proxy, firewall tầng mạng, CDN, IDS/IPS và cơ chế bảo mật tại ứng dụng.
-3. Giải thích nơi **TLS kết thúc**, cách bảo vệ chặng WAF–reverse proxy, và vì sao WAF phải đọc được HTTP để kiểm tra nội dung.
-4. Bảo vệ **origin** khỏi truy cập đi vòng WAF; xác định IP client và xử lý các header chuyển tiếp đáng tin.
-5. Thiết kế quy tắc WAF, quản lý ngoại lệ, rate limit, bot control và chế độ phát hiện trước khi chặn.
-6. Đánh giá giới hạn khi xử lý HTTP/2, HTTP/3, WebSocket, upload, API và các trường hợp nhiều proxy.
-7. Xây dựng bộ kiểm thử, giám sát và quy trình xử lý sự cố/rollback cho WAF nằm trước reverse proxy.
+1. Diagram the **client → WAF → reverse proxy → backend** path and identify trust boundaries at each hop.
+2. Distinguish the WAF's role from reverse proxies, network-layer firewalls, CDNs, IDS/IPS, and application security controls.
+3. Explain where **TLS terminates**, how to secure the WAF–reverse proxy hop, and why the WAF must read HTTP to inspect content.
+4. Protect the **origin** against WAF-bypass traffic; identify client IPs and process trusted forwarding headers.
+5. Design WAF rules, exception governance, rate limits, bot controls, and detection-before-blocking modes.
+6. Assess limitations with HTTP/2, HTTP/3, WebSockets, uploads, APIs, and multi-proxy chains.
+7. Build test suites, monitoring, and incident/rollback procedures for a WAF positioned ahead of a reverse proxy.
 
-## 2. WAF và reverse proxy khác nhau như thế nào?
+## 2. How Do a WAF and a Reverse Proxy Differ?
 
-| Thành phần | Nhiệm vụ chính | Nhìn thấy gì? | Giới hạn |
-| --- | --- | --- | --- |
-| **WAF** | Áp chính sách an ninh cho HTTP request, và có thể response tùy sản phẩm; chặn hoặc ghi nhận rủi ro tại tầng ứng dụng | Method, path, header, query, body nếu lưu lượng được giải mã và công cụ hỗ trợ phân tích | Không thay logic phân quyền của ứng dụng hoặc bảo đảm phát hiện mọi khai thác |
-| **Reverse proxy** | Tiếp nhận kết nối phía client, chuyển tiếp request, chọn backend, cân bằng tải, timeout và đôi khi cache/TLS termination | HTTP tại điểm proxy được giải mã; thông tin upstream và downstream | Không mặc nhiên là WAF dù có thể cấu hình một số bộ lọc |
-| **Firewall L3/L4** | Hạn chế nguồn/đích, giao thức, cổng, luồng vào/ra | Chủ yếu IP, port, trạng thái kết nối | Thường không hiểu đường dẫn API và dữ liệu JSON nằm trong TLS |
-| **IDS/IPS** | Phát hiện hoặc ngăn một số tín hiệu xâm nhập dựa trên lưu lượng quan sát được | Tùy vị trí cảm biến và khả năng giải mã | Không bảo đảm nhìn thấy nội dung HTTPS đầu cuối |
-| **CDN** | Phân phối và cache nội dung gần người dùng, có thể có DDoS/WAF | Các request đi qua edge và nội dung được phép cache | CDN không phải lúc nào cũng bật WAF hoặc bảo vệ origin mặc định |
-| **Ứng dụng/API** | Xác thực, phân quyền từng tài nguyên, xử lý nghiệp vụ, bảo vệ dữ liệu | Ngữ cảnh người dùng, tài nguyên và hành động nghiệp vụ | Không nên tự gánh mọi nhiệm vụ lọc và hấp thụ lưu lượng bất thường tại edge |
+| Component | Primary Role | What Does It See? | Limitations |
+|---|---|---|---|
+| **WAF** | Enforces security policies on HTTP requests (and responses depending on product); blocks or logs application-layer risks | Method, path, headers, query, body if traffic is decrypted and parser-supported | Does not replace app authorization logic or guarantee catching all exploits |
+| **Reverse proxy** | Terminates client connections, forwards requests, selects backends, load balances, enforces timeouts, sometimes caches/terminates TLS | HTTP at the proxy decryption point; upstream and downstream details | Not inherently a WAF even when basic filters are configured |
+| **L3/L4 Firewall** | Restricts sources/destinations, protocols, ports, ingress/egress flows | Primarily IP, port, connection state | Typically blind to API paths and JSON payloads inside TLS |
+| **IDS/IPS** | Detects or prevents intrusion indicators across observed traffic | Depends on sensor placement and decryption capability | Does not automatically see end-to-end HTTPS payloads |
+| **CDN** | Distributes and caches content near users; may include DDoS/WAF | Edge-traversing requests and cacheable content | CDNs do not always enable WAF or protect origins by default |
+| **Application/API** | Authentication, per-resource authorization, business logic, data protection | Full user, resource, and business action context | Should not bear all edge filtering and anomalous load absorption alone |
 
-Một nền tảng có thể **kết hợp WAF và reverse proxy trong cùng sản phẩm hoặc cùng tiến trình**. Tên các thành phần mô tả **vai trò xử lý**, không bắt buộc luôn là hai máy vật lý khác nhau. Điều kiện cốt lõi của đề bài là **logic kiểm tra WAF nằm trước logic chuyển tiếp vào origin** trên đường request.
+A single platform can **bundle WAF and reverse proxy inside one product or process**. Component names denote **processing roles**, not necessarily separate physical hosts. The essential architectural requirement is that **WAF inspection logic executes ahead of forwarding logic into the origin** along the request path.
 
-WAF có thể hỗ trợ các tập quy tắc cho hành vi thường gặp như SQL injection, cross-site scripting (XSS), khai thác đường dẫn, request bất thường, bot hoặc giới hạn tốc độ. Khả năng, phạm vi kiểm tra và mức hiệu quả khác nhau theo sản phẩm và cấu hình; không nên coi việc bật một bộ quy tắc mặc định là đã bảo vệ ứng dụng toàn diện.
+WAFs often provide rule sets for common threats such as SQL injection, cross-site scripting (XSS), path traversal, malformed requests, bots, or rate abuse. Capabilities, inspection depth, and effectiveness vary by product and configuration; turning on a default rule set never guarantees comprehensive application security.
 
-## 3. Sơ đồ kiến trúc WAF trước reverse proxy
+## 3. Architecture Diagram: WAF in Front of a Reverse Proxy
 
-Giả sử hệ thống cung cấp API đơn hàng công khai tại tên miền api.example.test:
+Suppose a system exposes a public order API at `api.example.test`:
 
 ~~~mermaid
 flowchart LR
-    C["Trình duyệt / API client"] -->|"HTTPS"| W["WAF ở edge"]
-    W -->|"HTTPS riêng tới origin"| P["Reverse proxy / Load balancer"]
-    P -->|"TLS nội bộ nếu cần"| A["Order API"]
-    A -->|"Kết nối DB có bảo vệ"| D[("Database")]
-    W -->|"Sự kiện WAF đã lọc"| L["Security logs / SOC"]
-    P -->|"Access log đã lọc"| L
-    subgraph Untrusted["Vùng Internet / client"]
+    C["Browser / API client"] -->|"HTTPS"| W["Edge WAF"]
+    W -->|"Private HTTPS to origin"| P["Reverse proxy / Load balancer"]
+    P -->|"Internal TLS if needed"| A["Order API"]
+    A -->|"Protected DB connection"| D[("Database")]
+    W -->|"Filtered WAF events"| L["Security logs / SOC"]
+    P -->|"Filtered access logs"| L
+    subgraph Untrusted["Internet / client zone"]
       C
     end
-    subgraph Edge["Vùng edge hoặc CDN"]
+    subgraph Edge["Edge or CDN zone"]
       W
     end
-    subgraph DMZ["Vùng reverse proxy / origin"]
+    subgraph DMZ["Reverse proxy / origin zone"]
       P
     end
-    subgraph Internal["Vùng ứng dụng và dữ liệu"]
+    subgraph Internal["Application and data zone"]
       A
       D
     end
 ~~~
 
-Các ranh giới trong sơ đồ cần được ghi rõ:
+Boundaries in the diagram must be documented explicitly:
 
-- **Client → WAF:** client không đáng tin cậy; WAF tiếp nhận request ở biên Internet và là điểm đầu tiên có thể đọc HTTP nếu kết thúc TLS.
-- **WAF → reverse proxy:** là luồng giữa hai hệ thống được tổ chức cho phép, nhưng vẫn cần bảo vệ nguồn gọi, TLS và tính xác thực đầu cuối; không mặc nhiên tin cậy chỉ vì ở mạng nội bộ.
-- **Reverse proxy → API:** là chặng kết nối riêng; phải xác định proxy có kết thúc TLS, tạo kết nối mới, thêm header nào và backend chấp nhận những nguồn nào.
-- **API → database/telemetry:** phải có kiểm soát mạng và quyền tài nguyên độc lập; WAF không thay những cơ chế này.
+- **Client → WAF:** clients are untrusted; the WAF accepts Internet-edge requests and is the first point able to read HTTP if it terminates TLS.
+- **WAF → reverse proxy:** traffic between two organization-authorized systems, yet still requires source restrictions, TLS, and mutual authenticity; never blindly trust traffic merely for crossing internal links.
+- **Reverse proxy → API:** private hop; specify whether the proxy terminates TLS, opens fresh connections, injects headers, and which sources the backend accepts.
+- **API → database/telemetry:** requires independent network controls and resource permissions; the WAF does not replace them.
 
-### 3.1. Đường đi của một request
+### 3.1. Request Journey
 
 ~~~mermaid
 sequenceDiagram
@@ -74,134 +74,134 @@ sequenceDiagram
     participant W as WAF
     participant P as Reverse proxy
     participant A as API
-    U->>D: Phân giải api.example.test
-    D-->>U: Endpoint của WAF / CDN
-    U->>W: TLS handshake và HTTPS request
-    Note over W: Giải mã HTTP nếu WAF kết thúc TLS
-    W->>W: Xác định policy, rule, rate limit
-    alt Request được phép
-      W->>P: Kết nối origin và HTTP request qua TLS
-      P->>A: Chuyển request theo route được cấu hình
+    U->>D: Resolve api.example.test
+    D-->>U: WAF / CDN endpoint
+    U->>W: TLS handshake and HTTPS request
+    Note over W: Decrypt HTTP if WAF terminates TLS
+    W->>W: Evaluate policy, rules, rate limits
+    alt Request allowed
+      W->>P: Connect to origin and send HTTP request over TLS
+      P->>A: Forward request per configured route
       A-->>P: HTTP response
       P-->>W: Response
-      W-->>U: Response qua kết nối HTTPS của client
-    else Request bị chặn
+      W-->>U: Response over client HTTPS connection
+    else Request blocked
       W-->>U: Block / challenge / rate-limit response
     end
 ~~~
 
-DNS chỉ giúp client tìm điểm kết nối; **DNS trỏ về WAF không tự ngăn được client truy cập IP origin trực tiếp**. Cần chặn đường bỏ qua WAF bằng network policy/firewall và cơ chế xác thực origin phù hợp.
+DNS merely directs clients to a connection endpoint; **pointing DNS at a WAF does not prevent clients from hitting the origin IP directly**. Block WAF-bypass paths via network policies/firewalls and suitable origin authentication.
 
-### 3.2. Các biến thể triển khai
+### 3.2. Deployment Variants
 
-| Biến thể | Đường đi | Điều cần kiểm tra |
-| --- | --- | --- |
-| Cloud WAF/CDN → reverse proxy tại doanh nghiệp | Internet → edge của nhà cung cấp → origin công ty | IP nguồn của WAF, kết nối origin, chứng chỉ, chính sách allowlist, vùng địa lý, HA |
-| Cloud WAF → cloud load balancer/reverse proxy | Internet → WAF → load balancer → workload | Security group/NSG, private/public origin, đường ra vào VPC/VNet, WAF bypass |
-| WAF appliance → reverse proxy nội bộ | Firewall biên → WAF → proxy → API | HA, tuyến đối xứng, TLS termination, điểm quản trị và log |
-| Reverse proxy tích hợp WAF | Client → proxy có bộ lọc WAF → upstream | Thứ tự bộ lọc, phạm vi route được bảo vệ, policy theo host/path |
-| API gateway có tính năng WAF | Client → gateway/WAF → backend | Khác biệt policy của gateway và WAF, authentication, giới hạn body và phiên bản HTTP |
+| Variant | Traffic Path | Verification Points |
+|---|---|---|
+| Cloud WAF/CDN → on-prem reverse proxy | Internet → provider edge → company origin | WAF source IPs, origin connectivity, certs, allowlist updates, regions, HA |
+| Cloud WAF → cloud load balancer/reverse proxy | Internet → WAF → load balancer → workload | Security groups/NSGs, private/public origin, VPC/VNet routes, WAF bypass |
+| WAF appliance → internal reverse proxy | Perimeter firewall → WAF → proxy → API | HA, symmetric routing, TLS termination, admin plane, and logs |
+| Reverse proxy with embedded WAF | Client → WAF-enabled proxy → upstream | Filter ordering, protected route scope, per-host/path policies |
+| API gateway with WAF features | Client → gateway/WAF → backend | Policy differences between gateway and WAF, auth, body limits, HTTP versions |
 
-Không chọn công nghệ chỉ theo tên gọi. Cần xác minh **mọi hostname, API route, port và địa chỉ công khai** thực sự đi qua WAF trước khi tới reverse proxy; môi trường thử nghiệm, admin endpoint hoặc cổng phụ là những đường dễ bị bỏ sót.
+Never choose or trust architecture purely by component labels. Verify that **every public hostname, API route, port, and address** traverses the WAF ahead of the reverse proxy; staging environments, admin endpoints, and secondary ports are easily overlooked.
 
-## 4. TLS và khả năng kiểm tra nội dung HTTP
+## 4. TLS and HTTP Content Inspection Capabilities
 
-### 4.1. Vì sao WAF cần giải mã HTTPS?
+### 4.1. Why Must a WAF Decrypt HTTPS?
 
-Một WAF muốn đọc method, URL path, header và request body của HTTPS thường phải nằm **tại một điểm kết thúc TLS được phép**, hoặc có cơ chế giải mã hợp lệ tương đương. Nếu lưu lượng chỉ đi xuyên qua WAF ở dạng TLS pass-through và WAF không có khóa/khả năng giải mã, nó không thể tự kiểm tra đầy đủ nội dung HTTP bị mã hóa; khi đó nó chỉ có thể áp các chính sách dựa trên metadata hoặc khả năng sản phẩm hỗ trợ.
+A WAF inspecting HTTPS methods, URL paths, headers, and request bodies normally must sit **at an authorized TLS termination point** or possess equivalent decryption access. If traffic flows through the WAF purely as TLS pass-through without keys or decryption rights, it cannot fully inspect encrypted HTTP payloads; it can only enforce metadata-based or product-specific transport controls.
 
-Mô hình hai chặng phổ biến:
+Common two-hop model:
 
 ~~~text
 Client ----- HTTPS / TLS A -----> WAF
 WAF    ----- HTTPS / TLS B -----> Reverse proxy / origin
-Reverse proxy --- TLS C hoặc kết nối riêng được bảo vệ ---> API
+Reverse proxy --- TLS C or protected private link ---> API
 ~~~
 
-**TLS A và TLS B là hai kết nối riêng**. WAF đọc nội dung HTTP sau khi giải mã kết nối A, thực thi policy, sau đó gửi dữ liệu được phép tới reverse proxy qua kết nối B. Việc client thấy biểu tượng khóa HTTPS **không chứng minh** kết nối B hoặc C cũng có TLS, hoặc chứng chỉ ở chặng sau được xác minh đúng.
+**TLS A and TLS B are two distinct connections.** The WAF inspects HTTP after decrypting connection A, enforces policies, and forwards allowed traffic to the reverse proxy over connection B. A browser showing the HTTPS padlock **does not prove** connection B or C uses TLS, or that downstream certificates are properly verified.
 
-### 4.2. Bảo vệ chặng WAF → reverse proxy
+### 4.2. Securing the WAF → Reverse Proxy Hop
 
-- **HTTPS từ WAF đến origin:** dùng TLS hiện đại, xác minh chứng chỉ/hostname đúng theo khả năng và chính sách của sản phẩm; tránh chế độ bỏ qua lỗi chứng chỉ chỉ để kết nối được.
-- **Xác thực origin và WAF:** có thể sử dụng mTLS, origin authentication hoặc cơ chế xác thực kết nối tương đương nếu được nền tảng hỗ trợ. Cần quản lý vòng đời khóa, chứng chỉ và quyền cấp phát.
-- **Hostname/SNI:** xác định WAF gửi tên máy chủ nào khi TLS handshake với origin và header Host nào khi chuyển HTTP. Hostname sai có thể làm reverse proxy trả website khác hoặc chứng chỉ không khớp.
-- **Giới hạn nguồn:** tại reverse proxy hoặc firewall trước origin, chỉ cho phép đường kết nối từ các endpoint WAF được duyệt hoặc hệ thống health check có điều kiện rõ ràng.
-- **Quản lý bí mật:** private key/chứng chỉ và credential của WAF, proxy hoặc API phải được bảo vệ, xoay/gia hạn và theo dõi hết hạn.
-- **Đường riêng:** private link, tunnel hoặc mạng nội bộ chỉ giảm bề mặt tiếp xúc nếu được cấu hình chính xác; việc đi qua mạng riêng không thay xác thực và chính sách truy cập.
+- **HTTPS from WAF to origin:** use modern TLS with strict certificate/hostname verification per product capability and policy; avoid disabling cert verification just to make connections succeed.
+- **Origin and WAF mutual authentication:** use mTLS, origin authentication, or equivalent connection verification where supported. Manage key lifecycles, certs, and issuance authority.
+- **Hostname/SNI:** define which hostname the WAF sends in the origin TLS handshake and which `Host` header it forwards. Mismatched hostnames cause the reverse proxy to serve wrong sites or fail cert checks.
+- **Source restriction:** on the reverse proxy or origin firewall, permit connections solely from approved WAF endpoints or tightly scoped health checks.
+- **Secret protection:** protect private keys, certificates, and credentials across WAF, proxy, and APIs; rotate/renew proactively and monitor expiration.
+- **Private links:** private tunnels or internal networks reduce exposure only when configured strictly; traversing a private network never replaces authentication and access control.
 
-Một số hệ thống hỗ trợ HTTP/3 với client nhưng dùng HTTP/2 hoặc HTTP/1.1 ở kết nối tới origin. Việc thay đổi phiên bản giao thức giữa hai chặng **không tự làm mất khả năng bảo vệ bằng TLS**, nhưng làm tăng yêu cầu thống nhất cách diễn giải request và header.
+Some setups speak HTTP/3 to clients while talking HTTP/2 or HTTP/1.1 to the origin. Version translation between hops **does not break TLS protection**, but it raises the need for consistent request and header interpretation.
 
-### 4.3. Sơ đồ phân định trách nhiệm TLS
+### 4.3. TLS Responsibility Matrix
 
-| Chặng | Bên kết thúc TLS | Nơi dữ liệu HTTP ở dạng rõ | Cần xác minh |
-| --- | --- | --- | --- |
-| Client → WAF | WAF/edge hoặc dịch vụ thay nó | Bên trong điểm kiểm tra WAF | Hostname, chứng chỉ, cấu hình TLS, chống chuyển hướng về HTTP ngoài ý muốn |
-| WAF → reverse proxy | Reverse proxy/origin | WAF trước khi gửi; reverse proxy sau khi giải mã | TLS tới origin, chứng chỉ, nguồn WAF, danh tính peer nếu dùng mTLS |
-| Reverse proxy → backend | Backend hoặc proxy tùy kiến trúc | Reverse proxy và điểm xử lý của backend | TLS nội bộ nếu cần, ACL, mTLS/identity, logging |
+| Hop | TLS Terminator | Where HTTP Is Plaintext | What to Verify |
+|---|---|---|---|
+| Client → WAF | WAF/edge or front-end service | Inside WAF inspection boundary | Hostname, certs, TLS settings, no accidental HTTP downgrade |
+| WAF → reverse proxy | Reverse proxy/origin | WAF before sending; reverse proxy after decrypting | Origin TLS, cert verification, WAF source, peer identity if mTLS |
+| Reverse proxy → backend | Backend or proxy per architecture | Reverse proxy and backend handler | Internal TLS if needed, ACLs, mTLS/identity, logging |
 
-Nội dung đã giải mã tại WAF hoặc reverse proxy là **dữ liệu nhạy cảm có thể được ghi log hoặc quan sát bởi người vận hành có quyền**. Cần quản lý truy cập, bảo vệ bộ nhớ/chứng chỉ, hạn chế body logging và chọn nhà cung cấp phù hợp với yêu cầu dữ liệu.
+Decrypted traffic inside the WAF or reverse proxy is **sensitive data observable in memory, logs, or by privileged operators**. Enforce access controls, key/memory protection, minimal body logging, and select vendors aligned with data governance requirements.
 
-## 5. Chặn đường truy cập đi vòng WAF đến origin
+## 5. Blocking Direct WAF-Bypass Paths to the Origin
 
-Đây là một rủi ro đặc biệt quan trọng của kiến trúc **WAF đứng trước reverse proxy**. Nếu reverse proxy vẫn có public IP mở từ toàn Internet, một client có thể bỏ qua DNS endpoint của WAF và kết nối trực tiếp tới origin. Lúc đó rule WAF không được thực thi trên đường bị bỏ qua.
+This is a critical risk when placing a **WAF in front of a reverse proxy**. If the reverse proxy retains a public IP open to the entire Internet, clients can skip the WAF's DNS endpoint and connect straight to the origin, completely bypassing WAF rules.
 
-### 5.1. Các đường bypass thường gặp
+### 5.1. Common Bypass Paths
 
-| Đường đi | Nguyên nhân | Biện pháp |
-| --- | --- | --- |
-| Client → public IP origin | Origin mở inbound trực tiếp | Đưa origin về private network nếu phù hợp hoặc chỉ allow nguồn WAF tại firewall/SG |
-| DNS phụ hoặc hostname cũ → origin | Bản ghi cũ, host thử nghiệm, DNS lịch sử | Kiểm kê tất cả tên miền và endpoint, đóng đường cũ |
-| Cổng phụ 8080/8443 trên reverse proxy | Policy chỉ bảo vệ 443, còn cổng khác mở | Giới hạn port và nguồn tại điểm thực thi gần origin |
-| Đường IPv6 trực tiếp | WAF áp cho IPv4, AAAA hoặc địa chỉ IPv6 origin vẫn được công bố | Kiểm kê A/AAAA, IPv4/IPv6 firewall, DNS và route |
-| CDN/WAF bị tạm bypass trong vận hành | Khôi phục traffic trực tiếp rồi không đóng lại | Thay đổi có owner, expiry, log và kiểm thử sau rollback |
-| Nguồn WAF được giả định từ header | Origin tin giá trị X-Forwarded-For do client tự gửi | Chỉ tin header từ kết nối WAF/proxy đã được xác thực |
+| Path | Cause | Mitigation |
+|---|---|---|
+| Client → public origin IP | Origin accepts arbitrary inbound | Move origin to private network if possible, or allow only WAF sources in firewall/SG |
+| Secondary DNS or legacy hostname → origin | Old records, test hosts, historical DNS | Inventory all domains and endpoints; decommission old paths |
+| Secondary ports 8080/8443 on reverse proxy | Policy guards only 443 while other ports stay open | Restrict ports and sources near the origin |
+| Direct IPv6 path | WAF covers IPv4 while origin `AAAA` or IPv6 stays exposed | Audit `A`/`AAAA` records, IPv4/IPv6 firewalls, DNS, and routing |
+| Temporary operational CDN/WAF bypass | Direct path opened during incident and never closed | Require owner, expiry, logging, and post-rollback verification |
+| Spoofed WAF identity via headers | Origin trusts client-supplied `X-Forwarded-For` | Trust headers solely from authenticated WAF/proxy connections |
 
-### 5.2. Biện pháp bảo vệ origin
+### 5.2. Origin Protection Controls
 
-1. Chọn cấu trúc **origin không nhận kết nối công khai không cần thiết** nếu nền tảng hỗ trợ.
-2. Nếu cần kết nối public từ WAF tới origin, dùng **allowlist các dải nguồn thực của WAF** tại firewall/security group; có cơ chế cập nhật theo thay đổi danh sách của nhà cung cấp.
-3. Bổ sung **mTLS hoặc xác thực origin** để phân biệt lưu lượng từ edge được cấp quyền với đối tượng khác có thể nằm trong cùng dải IP hạ tầng chia sẻ.
-4. Kiểm tra đầy đủ **DNS A/AAAA, port khác, hostname admin, hostname kiểm thử, route VPN và endpoint dự phòng**.
-5. Áp chính sách ở **cả reverse proxy và backend** khi cần; reverse proxy không nên cho phép client trực tiếp bỏ qua WAF thông qua một listener khác.
-6. Thực hiện phép thử kết nối từ nguồn **không** nằm trong allowlist ở môi trường được phép; kết quả mong đợi là **không lập được kết nối tới origin** trong khi truy cập qua WAF vẫn thành công.
+1. Prefer architectures where the **origin accepts zero unneeded public connections** where supported.
+2. When public WAF-to-origin links are required, **allowlist verified WAF source ranges** at firewalls/security groups, updating via official provider feeds.
+3. Add **mTLS or origin authentication** to distinguish authorized edge nodes from unrelated tenants sharing provider infrastructure.
+4. Audit **DNS `A`/`AAAA` records, alternate ports, admin hostnames, test hostnames, VPN routes, and standby endpoints**.
+5. Enforce controls at **both reverse proxy and backend** where needed; prevent clients from bypassing the WAF via secondary listeners on the reverse proxy.
+6. Test connections from a source **outside** the allowlist in an authorized environment; expect **origin connections to fail** while traffic via the WAF succeeds.
 
-Không dùng mỗi một header tùy ý như X-Origin-Secret làm bằng chứng duy nhất để xác thực WAF: header có thể bị giả nếu đường origin trực tiếp còn mở hoặc bí mật bị lộ. Nếu phải dùng token ở origin, cần bảo vệ kênh truyền, giữ bí mật và kết hợp hạn chế nguồn.
+Never rely solely on a custom header like `X-Origin-Secret` to authenticate the WAF: headers can be forged or leaked if direct origin access remains open. Any origin token must travel over protected channels, remain secret, and pair with source restrictions.
 
-## 6. Xác định IP client và tin cậy các header chuyển tiếp
+## 6. Identifying Client IP and Trusting Forwarding Headers
 
-Khi WAF tạo kết nối mới tới reverse proxy, **IP nguồn TCP mà reverse proxy nhìn thấy thường là IP của WAF**. Để ứng dụng và bộ giới hạn tốc độ biết IP client bên ngoài, chuỗi proxy có thể truyền metadata qua các header như **X-Forwarded-For**, **Forwarded** hoặc thông tin tương đương theo nền tảng.
+When the WAF opens a fresh connection to the reverse proxy, the **TCP peer IP seen by the reverse proxy is typically the WAF's IP**. To pass the external client IP to apps and rate limiters, proxies forward metadata via headers like **`X-Forwarded-For`**, **`Forwarded`**, or vendor-specific headers.
 
-Ví dụ logic:
+Logical example:
 
 ~~~text
-Client thực:          198.51.100.25
-WAF nguồn tới origin: 203.0.113.20
-Reverse proxy:        10.30.20.10
+Actual client:         198.51.100.25
+WAF origin-facing IP:  203.0.113.20
+Reverse proxy:         10.30.20.10
 
-WAF gửi metadata về client tới reverse proxy:
+WAF forwards client metadata to reverse proxy:
 X-Forwarded-For: 198.51.100.25
 X-Forwarded-Proto: https
 Host: api.example.test
 ~~~
 
-Trong thực tế, **client có thể tự gửi header cùng tên**. Nếu reverse proxy/app tin mọi giá trị X-Forwarded-For bất kể nguồn, kẻ tấn công có thể giả danh địa chỉ client để né rate limit dựa trên IP, làm sai log hoặc vượt một số rule kiểm soát chỉ dựa vào IP.
+In practice, **clients can inject identical header names**. If the reverse proxy/app blindly trusts `X-Forwarded-For` from any source, attackers can spoof client IPs to evade IP-based rate limits, poison logs, or bypass IP-gated rules.
 
-### 6.1. Thiết kế chuỗi proxy đáng tin
+### 6.1. Designing a Trusted Proxy Chain
 
-- Xác định chính xác **địa chỉ hoặc danh tính của proxy upstream đáng tin**: WAF, CDN hoặc load balancer; không dùng allowlist rộng cho mọi IP từ Internet.
-- Tại trust boundary, **loại bỏ hoặc chuẩn hóa các header client tự gửi** liên quan tới IP, scheme, host và forwarding metadata theo khả năng của edge.
-- Reverse proxy chỉ trích xuất IP client từ header khi **kết nối trực tiếp tới nó đến từ proxy được tin cậy**; nếu từ nguồn khác phải coi header là không đáng tin.
-- Nếu có nhiều proxy, định nghĩa rõ chuỗi hop và quy tắc chọn địa chỉ client (thường duyệt từ bên phải qua các hop đã tin đến IP không tin đầu tiên, theo cơ chế triển khai), không mặc định phần tử đầu của danh sách luôn đáng tin.
-- Ghi cả **IP kết nối tới reverse proxy**, **IP client đã xác minh**, **WAF request ID** và lý do quyết định để điều tra; tránh dùng dữ liệu giả mạo trong access log hoặc policy.
-- Kiểm tra riêng **IPv6**, địa chỉ qua NAT/CGNAT và các header tương đương được nhà cung cấp sử dụng.
+- Explicitly define **trusted upstream proxy addresses or identities** (WAF, CDN, load balancer); never allowlist arbitrary Internet IPs.
+- At the trust boundary, **strip or normalize client-supplied headers** for IP, scheme, host, and forwarding metadata per edge capabilities.
+- The reverse proxy should extract client IP from headers **only when the direct TCP connection comes from a trusted proxy**; otherwise treat forwarding headers as untrusted.
+- Across multi-proxy chains, define hop rules clearly (typically walking right-to-left past trusted hops to the first untrusted IP, per implementation); never blindly trust the leftmost list element.
+- Log **direct peer IP at the reverse proxy**, **verified client IP**, **WAF request ID**, and decision rationale for investigations; keep forged data out of authoritative logs and policies.
+- Account explicitly for **IPv6**, NAT/CGNAT addresses, and vendor-specific headers.
 
-### 6.2. Forwarded scheme, Host và redirect
+### 6.2. Forwarded Scheme, Host, and Redirects
 
-Khi TLS kết thúc ở WAF nhưng reverse proxy nhận request từ WAF theo một chặng riêng, ứng dụng có thể cần biết **scheme gốc** là HTTPS để tạo redirect, URL tuyệt đối hoặc cookie Secure đúng. Các header như X-Forwarded-Proto và Forwarded có thể cung cấp thông tin đó **nếu được đặt bởi proxy đáng tin**.
+When TLS ends at the WAF and the reverse proxy receives traffic over a separate hop, the app may need the **original scheme** (`https`) to generate redirects, absolute URLs, or `Secure` cookies correctly. Headers like `X-Forwarded-Proto` and `Forwarded` supply this **only when set by a trusted proxy**.
 
-Tin nhầm Host hoặc X-Forwarded-Host do client tự gửi có thể dẫn tới **host header injection**, tạo liên kết reset mật khẩu tới hostname không mong muốn hoặc redirect sai. Cần kiểm soát **hostname được phép**, quy tắc chuyển tiếp và giá trị scheme mà ứng dụng sử dụng.
+Trusting client-supplied `Host` or `X-Forwarded-Host` enables **host header injection**, poisoning password-reset links or causing unsafe redirects. Strictly constrain **allowed hostnames**, forwarding rules, and scheme handling inside the application.
 
-### 6.3. Ví dụ khái niệm về trust policy
+### 6.3. Conceptual Trust Policy Example
 
 ~~~yaml
 trusted_proxy_policy:
@@ -220,192 +220,192 @@ trusted_proxy_policy:
     redact: [authorization, cookie, sensitive_query_and_body]
 ~~~
 
-Đây là **pseudo-YAML mô tả yêu cầu thiết kế**, không phải cấu hình chạy trực tiếp trên Nginx, Envoy, HAProxy hoặc nền tảng cloud. Cấu hình thực tế phụ thuộc cú pháp, module xử lý real IP, thứ tự proxy và thiết lập trust chain của sản phẩm.
+This is **pseudo-YAML expressing design requirements**, not live config for Nginx, Envoy, HAProxy, or cloud platforms. Actual configuration depends on syntax, real-IP modules, proxy ordering, and product trust chains.
 
-## 7. Thiết kế chính sách WAF ở phía trước reverse proxy
+## 7. Designing WAF Policies Ahead of a Reverse Proxy
 
-Chính sách WAF nên phản ánh **cấu trúc ứng dụng và rủi ro của từng endpoint**, thay vì chỉ dựa vào một bộ chữ ký chung. Đường dẫn public, API thanh toán, endpoint upload, đường quản trị và webhook từ đối tác có mô hình lưu lượng rất khác nhau.
+WAF policies should reflect **application structure and per-endpoint risk**, rather than relying solely on one generic signature bundle. Public routes, payment APIs, uploads, admin portals, and partner webhooks exhibit vastly different traffic patterns.
 
-### 7.1. Nhóm kiểm soát thường dùng
+### 7.1. Common Control Categories
 
-| Kiểm soát WAF | Mục tiêu | Cách cấu hình và giới hạn |
-| --- | --- | --- |
-| Managed rules / tập quy tắc bảo mật | Phát hiện các mẫu request liên quan tới SQL injection, XSS, path traversal hoặc khai thác phổ biến | Cập nhật phiên bản, giám sát false positive; bộ quy tắc không thay kiểm tra dữ liệu và truy vấn tham số ở backend |
-| Positive security / allowlist | Chỉ nhận method, content type, hostname và route mong muốn | Chỉ áp khi đã hiểu hợp đồng API và luồng hợp lệ, tránh chặn chức năng mới |
-| Custom rule | Áp chính sách cụ thể cho ứng dụng hoặc đối tác | Dựa trên host/path, nguồn đáng tin, identity hoặc thuộc tính được hỗ trợ; luôn ghi lý do và owner |
-| Rate limiting | Giới hạn tần suất request theo IP, token, route hoặc tiêu chí hỗ trợ | Client có thể dùng chung IP qua NAT; rate limit theo IP đơn thuần có thể gây chặn nhầm |
-| Bot management / challenge | Phát hiện, thử thách hoặc hạn chế một số hoạt động tự động | Challenge cần tương thích với API máy-máy, thiết bị trợ năng và client không có trình duyệt |
-| Geo/IP reputation | Giảm tiếp xúc với nguồn rủi ro theo tín hiệu địa lý/uy tín | IP qua VPN, CDN, roaming hoặc NAT không là bằng chứng danh tính hay vị trí chính xác |
-| Request size/body inspection | Hạn chế request quá lớn hoặc kiểm tra payload trong giới hạn hỗ trợ | WAF có giới hạn body/buffer, định dạng, giải nén và khả năng streaming; phải xác định khi vượt giới hạn sẽ xử lý thế nào |
-| Protocol validation | Nhận diện một số request sai định dạng hoặc mâu thuẫn | Không thay cho parser an toàn, giới hạn header và cấu hình thống nhất của reverse proxy/backend |
-| Response inspection / data leakage controls | Một số sản phẩm có thể phân tích response hoặc loại thông tin nhạy cảm | Không phải WAF nào cũng hỗ trợ; không xem đây là giải pháp DLP hoàn chỉnh |
+| WAF Control | Objective | Configuration & Limitations |
+|---|---|---|
+| Managed rules / security rule sets | Detect request patterns linked to SQLi, XSS, path traversal, or common exploits | Track versions, monitor false positives; rules never replace backend validation and parameterized queries |
+| Positive security / allowlisting | Accept only expected methods, content types, hostnames, and routes | Apply only with clear API contracts to avoid breaking new features |
+| Custom rules | Enforce app- or partner-specific rules | Match on host/path, trusted sources, identity, or supported fields; record rationale and owner |
+| Rate limiting | Cap request rates by IP, token, route, or supported criteria | Clients may share NAT IPs; IP-only rate limits risk false blocks |
+| Bot management / challenges | Detect, challenge, or throttle automation | Challenges must accommodate M2M APIs, assistive tech, and non-browser clients |
+| Geo/IP reputation | Reduce exposure to risky networks via geo/reputation feeds | VPN, CDN, roaming, or NAT IPs do not prove identity or exact location |
+| Request size/body inspection | Cap oversized requests or inspect payloads within limits | WAFs cap body/buffer sizes, formats, decompression, and streaming; define overflow behavior |
+| Protocol validation | Catch malformed or ambiguous requests | Never substitutes for hardened parsers, header limits, and consistent proxy/backend settings |
+| Response inspection / DLP controls | Some products inspect responses or scrub sensitive strings | Not universally supported; never treated as full DLP |
 
-**WAF không hiểu đầy đủ quyền nghiệp vụ**. Với lỗi Broken Object Level Authorization (BOLA/IDOR), một request HTTP hoàn toàn hợp lệ có thể đọc dữ liệu của người khác nếu backend thiếu kiểm tra quyền theo đối tượng. Với CSRF, XSS lưu trữ hoặc lỗi logic đặt hàng, WAF có thể hỗ trợ giảm một số đường tấn công nhưng vẫn cần cơ chế chống CSRF, mã hóa đầu ra, quản lý session và authorization trong ứng dụng.
+**A WAF lacks full business-permission awareness.** For Broken Object Level Authorization (BOLA/IDOR), a completely well-formed HTTP request can read another user's records if the backend omits object ownership checks. For CSRF, stored XSS, or order-logic flaws, a WAF helps block certain vectors yet still requires CSRF tokens, output encoding, session hygiene, and application authorization.
 
-### 7.2. Ưu tiên policy theo route
+### 7.2. Prioritizing Policies by Route
 
-Ví dụ hệ thống bán hàng:
+Example storefront architecture:
 
-| Host/path | Chức năng | Kiểm soát đề xuất | Cảnh báo false positive |
-| --- | --- | --- | --- |
-| api.example.test/v1/products | Tìm kiếm/sản phẩm công khai | Managed rules, giới hạn request bất thường, quota hợp lý | Query search chứa ký tự đặc biệt hợp lệ |
-| api.example.test/v1/orders | Tạo/xem đơn hàng | Managed rules, giới hạn method/body, rate limit dựa trên danh tính sau khi xác thực phù hợp | Tải cao theo mùa, yêu cầu JSON phức tạp |
-| api.example.test/v1/payments | Thanh toán | Kiểm soát chặt method, kích thước, rate limit, telemetry; xác thực ở API | Retry của hệ thống thanh toán có thể hợp lệ |
-| api.example.test/v1/uploads | Upload tài liệu | Giới hạn loại file/kích thước phù hợp và quét nội dung ở hệ thống chuyên trách | Multipart upload, file lớn hoặc chunked request |
-| api.example.test/webhooks/vendor | Webhook từ đối tác | Nguồn mạng nếu ổn định, xác thực chữ ký webhook hoặc mTLS, quy tắc riêng | Không dùng browser challenge cho webhook |
-| admin.example.test | Quản trị | Phân tách hostname, kiểm soát mạng/VPN/ZTNA và xác thực mạnh | Không coi IP allowlist hoặc WAF là đủ thay MFA |
+| Host/Path | Function | Proposed Controls | False-Positive Watchouts |
+|---|---|---|---|
+| `api.example.test/v1/products` | Public catalog/search | Managed rules, anomalous-request caps, fair quotas | Valid search queries with special characters |
+| `api.example.test/v1/orders` | Create/view orders | Managed rules, method/body restrictions, identity-based rate limits post-auth | Seasonal peaks, complex JSON bodies |
+| `api.example.test/v1/payments` | Payments | Strict method, size, rate limits, telemetry; API-side auth | Legitimate payment-gateway retries |
+| `api.example.test/v1/uploads` | Document uploads | File-type/size bounds plus dedicated content scanning | Multipart uploads, large or chunked files |
+| `api.example.test/webhooks/vendor` | Partner webhooks | Stable source networks if applicable, webhook signature auth or mTLS, dedicated rules | Never serve browser challenges to webhooks |
+| `admin.example.test` | Administration | Dedicated hostname, network/VPN/ZTNA controls, strong auth | Never treat IP allowlists or WAF as a substitute for MFA |
 
-Những đường dẫn chỉ là **ví dụ**. Cần xác minh tài liệu API thực tế và nguồn traffic trước khi áp dụng. Nếu route chứa thông tin người dùng, hãy tránh ghi đầy đủ path/query nhạy cảm vào log.
+Paths are **illustrative only**. Confirm actual API specs and traffic sources before enforcing. If routes carry user identifiers, avoid logging sensitive path/query fragments verbatim.
 
-### 7.3. Thứ tự đánh giá và ngoại lệ
+### 7.3. Evaluation Order and Exceptions
 
-Các nền tảng WAF có thể đánh giá **rule priority, group, managed rule, custom rule, allow, block, count, challenge** theo thứ tự và ngữ nghĩa khác nhau. Một rule ALLOW rộng có thể khiến các kiểm soát phía sau không còn được áp dụng trong một số sản phẩm; trên sản phẩm khác việc kết hợp luật lại khác.
+WAF platforms evaluate **rule priorities, groups, managed rules, custom rules, allow, block, count, and challenge** with varying semantics. A broad `ALLOW` rule skips subsequent checks in some products while behaving differently in others.
 
-Trước khi tạo ngoại lệ, cần trả lời:
+Before adding an exception, verify:
 
-1. **Rule nào khớp** và request nào bị chặn? Đọc rule ID, path, method, tín hiệu khớp và request ID đã lọc dữ liệu nhạy cảm.
-2. **False positive có thật không?** Kiểm tra request từ ứng dụng được phép, không chỉ dựa vào lời báo “WAF chặn”.
-3. Có thể **điều chỉnh điều kiện cụ thể** theo route, parameter, cấu trúc dữ liệu hoặc rule ID không?
-4. Ngoại lệ có áp dụng cho **đúng hostname, path, phương thức và đối tượng được duyệt** không?
-5. Khi nào ngoại lệ hết hạn và ai chịu trách nhiệm đánh giá lại?
+1. **Which rule matched** and which request was blocked? Inspect rule ID, path, method, match signals, and sanitized request ID.
+2. **Is the false positive real?** Verify against authorized application behavior rather than trusting hearsay.
+3. Can you **narrow the condition** by route, parameter, structure, or rule ID?
+4. Is the exception scoped strictly to the **approved hostname, path, method, and subject**?
+5. When does the exception expire and who owns reviewing it?
 
-Ví dụ: nếu rule phát hiện bất thường trong một tham số tìm kiếm có dữ liệu hợp lệ, nên điều chỉnh **đúng điều kiện gây false positive** sau khi phân tích; không nên tạo ALLOW toàn bộ lưu lượng từ cùng một IP hoặc tắt toàn bộ managed rules.
+For instance, if a rule flags valid characters in a search parameter, tune **only that false-positive condition** after analysis; never blanket-ALLOW all traffic from that IP or disable all managed rules.
 
-### 7.4. Rate limiting và nhận diện người dùng
+### 7.4. Rate Limiting and Client Identification
 
-Nếu nhiều người dùng sau một công ty, VPN hoặc CGNAT dùng cùng IP nguồn, đặt quota quá thấp theo IP có thể chặn cả nhóm. Ngược lại, kẻ xấu có thể phân tán request qua nhiều IP. Hãy lựa chọn tín hiệu phù hợp với khả năng WAF:
+When many users share a corporate, VPN, or CGNAT IP, tight per-IP quotas block entire groups. Conversely, attackers distribute bursts across thousands of IPs. Select signals suited to WAF capabilities:
 
-- IP client đã được xác minh từ chuỗi proxy đáng tin.
-- Danh tính phiên/tài khoản hoặc token **được kiểm chứng ở lớp phù hợp**, nếu WAF có tích hợp và có thể bảo vệ dữ liệu đó.
-- Route hoặc nhóm endpoint, phương thức, kiểu request, thông số hoạt động cho API.
-- Kết hợp giới hạn ở edge với quota theo tài khoản tại API gateway/ứng dụng.
+- Client IP verified across a trusted proxy chain.
+- Session/account identity or token **verified at the right layer**, if integrated and securely handled by the WAF.
+- Route or endpoint group, method, request type, and API operational metrics.
+- Edge limits paired with per-account quotas at the API gateway/application.
 
-Không sử dụng một chuỗi client tự khai trong header làm khóa rate limit tin cậy. Cần xem cả **response trả về khi vượt ngưỡng** (thường là 429, nhưng cấu hình sản phẩm có thể khác), Retry-After nếu có, cơ chế backoff/retry ở client và khả năng làm tăng tải khi client thử lại dồn dập.
+Never use an unverified client-supplied header as a trusted rate-limit key. Align **over-limit responses** (commonly 429, though product settings vary), `Retry-After` if present, client backoff/retries, and retry-storm mitigation.
 
-### 7.5. Bot challenge không phù hợp cho mọi client
+### 7.5. Bot Challenges Do Not Fit Every Client
 
-JavaScript challenge hoặc CAPTCHA có thể dành cho tương tác trình duyệt nhưng gây lỗi cho CLI, mobile SDK, webhook, service-to-service và một số người dùng trợ năng. Đối với API máy-máy, ưu tiên xác thực danh tính, chữ ký request/webhook, mTLS hoặc quota phù hợp theo hợp đồng; chọn policy WAF không yêu cầu hành vi trình duyệt mà client không hỗ trợ.
+JavaScript challenges or CAPTCHAs target interactive browsers and break CLIs, mobile SDKs, webhooks, service-to-service traffic, and some assistive tools. For machine-to-machine APIs, favor client identity, request/webhook signatures, mTLS, or contracted quotas; configure WAF policies without browser-dependent challenges on non-browser routes.
 
-## 8. Những khác biệt giao thức và xử lý request dễ gây sai lệch
+## 8. Protocol and Parsing Differences That Cause Misalignment
 
-### 8.1. HTTP/1.1, HTTP/2 và HTTP/3
+### 8.1. HTTP/1.1, HTTP/2, and HTTP/3
 
-| Luồng | Thực tế có thể gặp | Điều phải kiểm tra |
-| --- | --- | --- |
-| Client → WAF dùng HTTP/1.1 | Bản tin HTTP dạng văn bản trên TCP; HTTPS thêm TLS | Request line, Host, header, body, keep-alive, timeout |
-| Client → WAF dùng HTTP/2 | Frame nhị phân, nhiều stream trên một TCP; thường bảo vệ bằng TLS | Chuyển đổi pseudo-header, giá trị authority, giới hạn stream, parser |
-| Client → WAF dùng HTTP/3 | QUIC trên UDP/443, tích hợp TLS 1.3 | Chính sách UDP/443, WAF có hỗ trợ và kiểm tra được HTTP/3 hay không |
-| WAF → reverse proxy dùng HTTP/1.1 hoặc HTTP/2 | WAF có thể sử dụng phiên bản HTTP khác phía client | Chuẩn hóa method, host, header, body và xử lý protocol conversion |
+| Hop | Typical Reality | What to Verify |
+|---|---|---|
+| Client → WAF (HTTP/1.1) | Text-based HTTP over TCP; HTTPS wraps TLS | Request line, `Host`, headers, body, keep-alive, timeouts |
+| Client → WAF (HTTP/2) | Binary framing, multiplexed streams over TCP; typically TLS-protected | Pseudo-header translation, `:authority`, stream limits, parsers |
+| Client → WAF (HTTP/3) | QUIC over UDP/443 with integrated TLS 1.3 | UDP/443 policy; whether WAF supports and inspects HTTP/3 |
+| WAF → reverse proxy (HTTP/1.1 or HTTP/2) | WAF may speak a different HTTP version than the client | Normalization of method, host, headers, body, and protocol translation |
 
-Khi WAF đổi HTTP/2 thành HTTP/1.1 để gửi origin, hai thành phần phải **diễn giải nhất quán ranh giới bản tin, header và độ dài body**. Sự khác biệt parser, quy tắc ưu tiên header hoặc cách xử lý request framing có thể làm phát sinh **HTTP request smuggling/desynchronization**. Cần dùng bản vá được hỗ trợ, loại bỏ header mâu thuẫn, cấu hình giới hạn hợp lý và kiểm thử tương thích giữa WAF với reverse proxy theo hướng dẫn nhà cung cấp.
+When the WAF translates HTTP/2 down to HTTP/1.1 toward the origin, both tiers must **agree on message boundaries, headers, and body lengths**. Parser discrepancies, header precedence differences, or framing mismatches can enable **HTTP request smuggling/desynchronization**. Keep proxies, WAFs, and servers patched, strip ambiguous headers, bound limits, and test WAF–reverse-proxy compatibility per vendor guidance.
 
-Không giả định WAF nhận HTTP/3 ở edge thì reverse proxy phía sau cũng phải dùng HTTP/3; mỗi chặng có thể thương lượng độc lập. Nếu WAF không hỗ trợ một giao thức đang được công bố, cần có chính sách fallback hoặc tắt giao thức đó ở edge theo quyết định kiến trúc.
+Never assume a WAF accepting HTTP/3 at the edge must speak HTTP/3 to the reverse proxy; each hop negotiates independently. If the WAF lacks full support for an advertised protocol, disable that protocol at the edge or enforce architectural fallback.
 
-### 8.2. Encoding, normalization và đường dẫn
+### 8.2. Encoding, Normalization, and Paths
 
-WAF và reverse proxy có thể chuẩn hóa URL, percent-encoding, Unicode, đường dẫn, dấu gạch chéo, query string hoặc header theo những quy tắc không hoàn toàn giống nhau. Nếu WAF đánh giá một dạng request nhưng origin diễn giải thành một tài nguyên khác, chính sách dựa trên **path** có thể sai mục tiêu.
+The WAF and reverse proxy may normalize URLs, percent-encoding, Unicode, paths, slashes, query strings, or headers under slightly different rules. If the WAF evaluates one path string while the origin routes to a different resource, **path-based** policies misfire.
 
-Các bước kiểm soát gồm: giới hạn phương thức/định dạng được phép, cấu hình xử lý URL và header nhất quán, xác minh request sau chuẩn hóa, kiểm tra route có phân biệt chữ hoa/chữ thường, và áp authorization ở chính backend. Chỉ thực hiện kiểm thử lỗi parser hoặc bypass trên hệ thống được cấp phép và trong kế hoạch kiểm thử an toàn.
+Controls include: restricting permitted methods/formats, aligning URL/header normalization, validating normalized requests, checking route case-sensitivity, and enforcing authorization inside the backend. Run parser-discrepancy or bypass tests solely on authorized systems within safe test plans.
 
-### 8.3. Request body, upload và API JSON
+### 8.3. Request Bodies, Uploads, and JSON APIs
 
-Một WAF có thể giới hạn số byte kiểm tra trong request body, chỉ phân tích một số content type hoặc hoạt động khác nhau với body được nén, stream/chunked, multipart form, GraphQL hay JSON có cấu trúc sâu. Vì vậy cần xem:
+A WAF may cap inspected body bytes, parse only specific content types, or treat compressed, streamed/chunked, multipart, GraphQL, and deeply nested JSON bodies differently. Check:
 
-- **Giới hạn kiểm tra body** và hành vi khi body vượt ngưỡng: block, allow, inspect một phần hay ghi nhận, tùy sản phẩm.
-- **Giới hạn kích thước request/header**, timeout và cơ chế chống gửi request quá chậm.
-- **File upload**: WAF không thay máy quét file, xác thực loại nội dung và xử lý an toàn trên server.
-- **GraphQL/API JSON**: policy cần hiểu route và hợp đồng dữ liệu; query hợp lệ có thể chứa các chuỗi mà rule chữ ký nhận nhầm.
-- **Webhook**: phải kiểm tra chữ ký hoặc xác thực peer tại lớp ứng dụng; chỉ lọc theo path không đủ.
+- **Body inspection limits** and overflow behavior: block, allow, partial inspect, or log only, depending on vendor.
+- **Request/header size limits**, timeouts, and slow-request protections.
+- **File uploads**: WAFs never replace malware scanners, content-type validation, and safe server-side storage.
+- **GraphQL/JSON APIs**: policies must match routes and data contracts; valid queries may include strings flagged by generic signatures.
+- **Webhooks**: verify signatures or peer identity in the app; path filtering alone is insufficient.
 
-Khi bật rule mới, cần kiểm thử các request hợp lệ có payload lớn, ký tự Unicode, phân trang, lặp retry và hình thức upload thực tế. Không chỉ dùng một request GET đơn giản để tuyên bố an toàn.
+When rolling out new rules, test valid large payloads, Unicode text, pagination, retries, and real uploads. Never declare safety from a single simple `GET` test.
 
-### 8.4. WebSocket, SSE và kết nối dài
+### 8.4. WebSockets, SSE, and Long-Lived Connections
 
-WebSocket khởi đầu bằng cơ chế nâng cấp hoặc thiết lập kết nối tùy phiên bản HTTP, sau đó mang dữ liệu theo một cách khác request–response HTTP thường gặp. Một WAF có thể chỉ kiểm tra phần handshake, hoặc có thêm hỗ trợ kiểm tra frame tùy sản phẩm. Với **Server-Sent Events (SSE)** và các kết nối dài, cần chú ý buffering, idle timeout, keepalive và rate limit.
+WebSockets initiate via HTTP upgrade or connection setup depending on HTTP version, then stream frames differently from standard HTTP request–response exchanges. Some WAFs inspect only the initial handshake, while others support frame inspection depending on product. For **Server-Sent Events (SSE)** and long-lived connections, check buffering, idle timeouts, keepalives, and rate limits.
 
-Nếu WAF chỉ kiểm tra handshake, **không** kết luận payload ứng dụng của WebSocket đã được phân tích toàn diện. Backend vẫn cần xác thực phiên, phân quyền từng thông điệp và giới hạn tài nguyên.
+If the WAF inspects only the handshake, **never** assume WebSocket application messages are thoroughly scanned. The backend must still authenticate sessions, authorize each message, and cap resources.
 
-### 8.5. Cache và CDN
+### 8.5. Caching and CDNs
 
-Khi WAF đi kèm CDN, cần xác định request nào được xử lý ngay ở edge cache, request nào đi qua WAF inspection và request nào tới reverse proxy. Quy tắc cache key, biến thể theo header/cookie, TTL và cache-control có thể ảnh hưởng tới dữ liệu riêng tư. Không cache phản hồi cá nhân như phản hồi công khai khi chưa có chính sách đúng; WAF không tự ngăn cache poisoning hoặc lộ dữ liệu do cấu hình cache sai.
+When a WAF pairs with a CDN, map which requests are served directly from edge cache, which traverse WAF inspection, and which reach the reverse proxy. Cache-key rules, header/cookie variations, TTLs, and `Cache-Control` affect private data safety. Never cache personalized responses as public without strict policy; a WAF does not automatically prevent cache poisoning or data leaks from bad cache rules.
 
-## 9. Mô hình hóa mối đe dọa cho WAF trước reverse proxy
+## 9. Threat Modeling a WAF Ahead of a Reverse Proxy
 
-Đặt câu hỏi: **Tài sản nào cần bảo vệ? Ai có thể đi đến điểm đó? Tại điểm nào dữ liệu được giải mã, lọc, chuyển tiếp và ghi lại?** Lập threat model theo đường thực tế của request.
+Ask: **Which assets need protection? Who can reach them? Where is data decrypted, filtered, forwarded, and logged?** Build the threat model around actual request flows.
 
-| ID | Đe dọa / thất bại | Điều kiện | Tác động | Giảm thiểu và phép thử |
-| --- | --- | --- | --- | --- |
-| T01 | Bypass WAF qua IP origin | Origin vẫn mở inbound từ Internet | Request không chịu policy WAF | Firewall/SG chỉ cho WAF được duyệt; thử direct-origin từ nguồn không được cấp phép |
-| T02 | Giả IP client qua header | Proxy tin X-Forwarded-For của mọi nguồn | Log sai, rate limit có thể bị né hoặc gây chặn nhầm | Trust chain, header sanitization; thử header giả bằng dữ liệu lab |
-| T03 | WAF → origin không kiểm tra TLS | WAF bỏ qua hostname/chứng chỉ | Tăng nguy cơ giả mạo/chèn sửa trên chặng origin | TLS verification, mTLS khi phù hợp; kiểm thử chứng chỉ sai ở lab |
-| T04 | WAF và reverse proxy parse HTTP khác nhau | Phiên bản hoặc framing chuyển đổi không nhất quán | Request có thể bị diễn giải sai hoặc bypass một số chính sách | Vá parser, cấu hình thống nhất, kiểm thử tương thích |
-| T05 | False positive đối với request hợp lệ | Managed rule quá rộng, body phức tạp | Gián đoạn giao dịch | Chế độ count, rà log theo rule ID và route; ngoại lệ hẹp |
-| T06 | False negative với logic API | Request hợp lệ về cú pháp nhưng không có quyền | Rò rỉ hoặc thay đổi dữ liệu | Authorization tại API, kiểm thử quyền đối tượng |
-| T07 | Rate limit nhầm theo IP NAT | Nhiều người dùng chia sẻ một public IP | Người dùng hợp lệ bị chặn | Chọn tín hiệu đáng tin, quota theo route/identity, theo dõi phân bố lỗi |
-| T08 | Rule bỏ qua HTTP/3 hoặc hostname phụ | WAF không áp policy đồng nhất | Một nhóm luồng không được kiểm tra | Kiểm kê endpoint và HTTP versions, thử IPv4/IPv6/TCP/UDP |
-| T09 | Log WAF lưu token/payload nhạy cảm | Bật full body/header logging không kiểm soát | Rò rỉ bí mật từ SOC/SIEM | Redaction, RBAC, retention, export policy, thử token giả |
-| T10 | WAF lỗi hoặc upstream hết phiên | HA không đầy đủ, timeout/buffer sai | Gián đoạn dịch vụ | Failover, health check, năng lực xử lý, chế độ fail-open/closed được xác định rõ |
+| ID | Threat / Failure | Precondition | Impact | Mitigation & Test |
+|---|---|---|---|---|
+| T01 | WAF bypass via origin IP | Origin accepts public Internet inbound | Traffic skips WAF policies | Firewall/SG allows approved WAFs only; test direct-origin from unauthorized source |
+| T02 | Client IP spoofing via headers | Proxy trusts `X-Forwarded-For` from any source | Poisoned logs, evaded or misapplied rate limits | Trust chain, header stripping; test forged header with lab data |
+| T03 | WAF → origin skips TLS verification | WAF ignores hostname/cert errors | Spoofing/tampering risk on origin hop | Enable TLS verification, mTLS where fitting; test invalid cert in lab |
+| T04 | WAF and reverse proxy parse HTTP differently | Inconsistent protocol downgrade or framing | Request misinterpretation or policy bypass | Patch parsers, align configs, test compatibility |
+| T05 | False positives on valid requests | Overly broad managed rule, complex bodies | Disrupted transactions | Count mode, inspect logs by rule ID/route; narrow exclusions |
+| T06 | False negatives on API logic | Syntactically valid request lacks authorization | Data leak or tampering | API authorization, object-level access tests |
+| T07 | NAT IP false rate-limiting | Many users share one public IP | Valid users blocked | Choose reliable keys, route/identity quotas, monitor error distributions |
+| T08 | Rules miss HTTP/3 or secondary hostnames | WAF policy not attached uniformly | Traffic slice goes uninspected | Inventory endpoints and HTTP versions; test IPv4/IPv6/TCP/UDP |
+| T09 | WAF logs leak tokens/sensitive payloads | Uncontrolled full body/header logging | Secret leakage in SOC/SIEM | Redaction, RBAC, retention, export controls; test with dummy tokens |
+| T10 | WAF outage or upstream exhaustion | Missing HA, bad timeouts/buffers | Service outage | Failover, health checks, capacity sizing, explicit fail-open/closed policy |
 
-### 9.1. STRIDE trong kiến trúc
+### 9.1. STRIDE in This Architecture
 
-- **Spoofing:** giả IP client trong forwarded header, giả mạo origin hoặc peer không được xác thực.
-- **Tampering:** sửa request trên chặng WAF–origin nếu kết nối không được bảo vệ; xử lý bất nhất dẫn đến request được diễn giải sai.
-- **Repudiation:** không tương quan được WAF request ID, proxy trace ID và API log, khiến không thể xác minh nguồn phát một sự kiện.
-- **Information disclosure:** log WAF lộ Authorization/Cookie hoặc dữ liệu cá nhân; kết nối sau WAF truyền rõ qua một vùng không đáng tin.
-- **Denial of Service:** lưu lượng bất thường hoặc policy quá gắt làm nghẽn WAF/reverse proxy, khiến request hợp lệ bị chặn.
-- **Elevation of privilege:** một request đã qua WAF khai thác quyền ứng dụng nếu API không kiểm tra quyền; WAF không thể thay cơ chế authorization.
+- **Spoofing:** forging client IP in forwarded headers, impersonating origins or unauthenticated peers.
+- **Tampering:** modifying requests on an unprotected WAF–origin link; inconsistent parsing altering request meaning.
+- **Repudiation:** inability to correlate WAF request ID, proxy trace ID, and API logs, obscuring event origin.
+- **Information disclosure:** WAF logs exposing `Authorization`/`Cookie` or PII; unencrypted post-WAF hops crossing untrusted zones.
+- **Denial of Service:** traffic floods or overly aggressive rules choking WAF/reverse proxy and blocking valid requests.
+- **Elevation of privilege:** WAF-permitted requests exploiting missing app authorization; WAF never substitutes for authz.
 
-### 9.2. Threat record mẫu: bypass trực tiếp origin
+### 9.2. Sample Threat Record: Direct Origin Bypass
 
-| Trường | Giá trị minh họa |
-| --- | --- |
-| Asset | API đơn hàng và thông tin khách hàng |
-| Điểm yếu | Reverse proxy có IP origin công khai, cho phép nguồn Internet bất kỳ |
-| Điều kiện | Tác nhân biết địa chỉ origin hoặc một hostname phụ |
-| Đường lộ | Client → origin trực tiếp, không qua WAF |
-| Tác động | WAF không ghi nhận/chặn request đi đường trực tiếp; tăng nguy cơ khai thác backend |
-| Biện pháp | Hạn chế inbound tới WAF được duyệt, mTLS/origin auth nếu hỗ trợ, đóng port phụ và IPv6 path không cần thiết |
-| Xác minh | Qua WAF hoạt động; truy cập trực tiếp origin từ nguồn ngoài allowlist thất bại; log chứng minh rule đúng |
-| Owner | Nhóm mạng/edge phối hợp ứng dụng |
-| Rủi ro còn lại | Tấn công trên đường được phép vẫn có thể xảy ra; backend cần bảo mật và phân quyền |
+| Field | Illustrative Value |
+|---|---|
+| Asset | Order API and customer records |
+| Weakness | Reverse proxy exposes public origin IP open to arbitrary Internet sources |
+| Precondition | Actor discovers origin IP or secondary hostname |
+| Exposure path | Client → origin directly, bypassing WAF |
+| Impact | WAF neither logs nor blocks direct traffic; raises backend exploitation risk |
+| Mitigation | Restrict inbound to approved WAFs, mTLS/origin auth if supported, close spare ports and exposed IPv6 paths |
+| Verification | Access via WAF succeeds; direct origin from outside allowlist fails; logs prove rule enforcement |
+| Owner | Network/edge team with application team |
+| Residual risk | Attacks along authorized paths can still occur; backend requires hardening and authorization |
 
-Việc bảo vệ origin nên được quản lý như một **kiểm soát độc lập** của WAF: WAF có thể phát hiện dấu hiệu rủi ro tốt nhưng vô nghĩa đối với request không đi qua nó.
+Treat origin protection as an **independent control** alongside the WAF: strong WAF rules mean little if traffic never reaches them.
 
-## 10. Quy trình triển khai WAF trước reverse proxy
+## 10. Workflow for Deploying a WAF Ahead of a Reverse Proxy
 
-Triển khai WAF trong đường request chính có thể ảnh hưởng trực tiếp tới khách hàng. Một chính sách tốt cần kết hợp bảo vệ với **tính sẵn sàng và khả năng giải thích quyết định chặn**.
+Deploying a WAF on the primary request path directly impacts customers. Sound rollouts pair protection with **availability and explainable blocking decisions**.
 
-### Bước 1 — Kiểm kê đường vào và phụ thuộc
+### Step 1 — Inventory Ingress Paths and Dependencies
 
-Trước khi chuyển DNS hoặc route qua WAF, ghi lại:
+Before swinging DNS or routing through the WAF, document:
 
-- Tên miền và API version: website, admin, API đối tác, staging và endpoint đặc biệt.
-- Tất cả port và giao thức: TCP/443, HTTP redirect ở 80 nếu có, UDP/443 cho HTTP/3, WebSocket, health check.
-- Điểm kết thúc TLS: client–WAF, WAF–origin, reverse proxy–backend; chứng chỉ và hostname của mỗi chặng.
-- Dải IP nguồn được mong đợi từ WAF, đường quản trị được phê duyệt, nơi thiết lập trust header.
-- Timeout, giới hạn body/header, cỡ file upload, reverse proxy buffering và kết nối dài.
-- Phụ thuộc ngoài: DNS, identity provider, webhook đối tác, CDN, cloud load balancer và SOC.
+- Domains and API versions: public site, admin, partner APIs, staging, and special endpoints.
+- All ports and protocols: TCP/443, HTTP-to-HTTPS redirect on 80 if present, UDP/443 for HTTP/3, WebSockets, health checks.
+- TLS termination points: client–WAF, WAF–origin, reverse proxy–backend; certificates and hostnames per hop.
+- Expected WAF source IP ranges, approved admin paths, and where trusted headers are set.
+- Timeouts, body/header size caps, upload sizes, reverse proxy buffering, and long-lived connections.
+- External dependencies: DNS, identity providers, partner webhooks, CDNs, cloud load balancers, and SOC.
 
-Kết quả cần có là **sơ đồ luồng và danh sách endpoint** được bảo vệ cùng chủ sở hữu từng dịch vụ.
+Deliverable: a **data-flow diagram and endpoint inventory** with service owners.
 
-### Bước 2 — Baseline lưu lượng hợp lệ
+### Step 2 — Baseline Legitimate Traffic
 
-Thu thập thống kê trong một giai đoạn đại diện (bao gồm giờ cao điểm và các tác vụ định kỳ): method, route, content type, kích thước request, tốc độ gọi, tỷ lệ lỗi theo client/region, lưu lượng bot hợp lệ và các trường hợp upload. Dùng log đã loại bỏ thông tin cá nhân hoặc credential không cần thiết.
+Collect statistics over a representative window (including peak hours and batch jobs): methods, routes, content types, request sizes, call rates, client/region error rates, legitimate bots, and real uploads. Use logs stripped of unneeded PII and credentials.
 
-Không tự coi một request đã xảy ra trước đây là an toàn. Mục đích baseline là **hiểu hành vi của ứng dụng**, sau đó đối chiếu với tài liệu API và mô hình đe dọa để quyết định điều gì thực sự nên được cho phép.
+Never assume historical traffic is automatically benign. Baselining builds **understanding of application behavior**, which you then compare against API docs and the threat model to decide what truly belongs.
 
-### Bước 3 — Bật chế độ quan sát / count
+### Step 3 — Enable Observe / Count Mode
 
-Nếu nền tảng hỗ trợ, bắt đầu managed rules ở chế độ **log/count/detection-only** để đánh giá tác động mà chưa chặn request nghiệp vụ. So sánh tín hiệu rule với log của reverse proxy và API theo request ID, thời điểm và route.
+Where supported, start managed rules in **log/count/detection-only** mode to gauge impact without breaking business traffic. Match rule signals against reverse proxy and API logs by request ID, time, and route.
 
-**Chế độ log/count không đảm bảo dữ liệu được bảo vệ khỏi cuộc tấn công đang xảy ra**. Với hệ thống đã có đe dọa nghiêm trọng hoặc endpoint nhạy cảm, chọn chính sách phòng vệ tương xứng sau khi đánh giá rủi ro; không kéo dài quan sát vô thời hạn.
+**Log/count mode does not protect data during an active attack.** For high-threat systems or sensitive endpoints, transition to enforcement proportionally after risk review rather than lingering in observe mode indefinitely.
 
-### Bước 4 — Áp chính sách theo phạm vi nhỏ
+### Step 4 — Apply Tightly Scoped Policies
 
-Ưu tiên hostname/route có rủi ro và hợp đồng request rõ. Cấu hình các hành động cụ thể:
+Prioritize high-risk hostnames/routes with clear contracts. Define concrete actions:
 
 ~~~yaml
-# Policy minh họa; không phải cấu hình thực thi của sản phẩm WAF.
+# Illustrative policy; not executable configuration for a WAF product.
 site: api.example.test
 default_action: inspect_then_forward
 rules:
@@ -434,31 +434,31 @@ origin:
   enable_request_id_correlation: true
 ~~~
 
-Chính sách minh họa nhấn mạnh **phạm vi, hành động, người phụ trách và điều kiện kiểm chứng**. Phần xác thực chữ ký webhook vẫn phải được triển khai tại backend hoặc thành phần thực sự có năng lực xác minh chữ ký. Không giả định WAF hiểu các khóa YAML minh họa ở trên.
+This sample highlights **scope, action, owner, and verification criteria**. Webhook signature verification still runs on the backend or a signature-capable gateway. Do not assume any WAF natively parses these illustrative YAML keys.
 
-### Bước 5 — Chuyển dần sang block có kiểm soát
+### Step 5 — Transition Gradually to Controlled Blocking
 
-Chuyển những rule đã đánh giá từ count sang block, có thể theo endpoint, nhóm client hoặc tỷ lệ traffic khi công nghệ hỗ trợ. Trước mỗi bước, chuẩn bị:
+Promote reviewed rules from count to block, by endpoint, client group, or traffic percentage where supported. Prepare upfront:
 
-1. **Test allow**: đăng nhập, gọi API, upload, checkout, webhook, WebSocket và traffic cao điểm giả lập.
-2. **Test deny**: các điều kiện bị từ chối theo chính sách an toàn, nguồn không được phép tới origin và rate limit được kiểm thử trong lab.
-3. **Tín hiệu rollback**: ngưỡng lỗi 4xx/5xx, suy giảm giao dịch hoặc thay đổi latency vượt giới hạn đã thống nhất.
-4. **Người phụ trách**: ứng dụng, edge/network, bảo mật và đơn vị giám sát theo quy trình tổ chức.
-5. **Phương án khôi phục**: hoàn tác rule WAF gây lỗi theo phiên bản, giữ đường kết nối qua WAF và tiếp tục bảo vệ origin trong điều kiện có thể.
+1. **Allow tests:** login, API calls, uploads, checkout, webhooks, WebSockets, and simulated peak traffic.
+2. **Deny tests:** policy-rejected inputs, unauthorized direct-origin connections, and rate limits in a lab.
+3. **Rollback triggers:** 4xx/5xx thresholds, conversion drops, or latency breaches agreed upon beforehand.
+4. **Accountable responders:** application, edge/network, security, and monitoring teams per org workflow.
+5. **Recovery plan:** roll back the offending WAF rule by version while keeping traffic routed through the WAF and keeping the origin locked down where feasible.
 
-Đối với rule chặn nhầm, **tắt hoặc thu hẹp rule cụ thể** thường tốt hơn chuyển toàn bộ người dùng đi trực tiếp tới origin. Một thay đổi khẩn cấp vẫn cần log, thời hạn ngoại lệ và người chịu trách nhiệm.
+For a misblocking rule, **disabling or narrowing that specific rule** is almost always better than sending users directly to the origin. Emergency changes still require logging, exception expiry, and an owner.
 
-### Bước 6 — Duy trì, cập nhật và quản lý thay đổi
+### Step 6 — Maintain, Update, and Govern Changes
 
-WAF policy là cấu hình cần vòng đời như mã nguồn: lưu phiên bản, diff, reviewer, owner, rollback, log thay đổi và ngày kiểm tra lại. Khi ứng dụng thêm API, thay JSON schema, bật HTTP/3, chuyển CDN, thay reverse proxy hoặc mở endpoint đối tác, cần rà soát WAF và origin policy.
+Treat WAF policies like source code: versioning, diffs, reviewers, owners, rollbacks, change logs, and review dates. Revisit WAF and origin policies whenever apps add APIs, alter JSON schemas, enable HTTP/3, switch CDNs, replace reverse proxies, or open partner endpoints.
 
-Các **managed rule** cũng có thể thay đổi hành vi khi nhà cung cấp cập nhật: cần theo dõi phiên bản/quy tắc mới, tần suất false positive và các ngoại lệ cũ không còn thích hợp.
+**Managed rules** also shift behavior when vendors ship updates: track new rule versions, false-positive spikes, and obsolete exceptions.
 
-## 11. Quan sát, log và tiêu chí đánh giá
+## 11. Observability, Logs, and Evaluation Criteria
 
-### 11.1. Tương quan WAF, reverse proxy và backend
+### 11.1. Correlating WAF, Reverse Proxy, and Backend
 
-Một yêu cầu được cho phép có thể đi qua nhiều hệ thống và tạo nhiều bản ghi:
+An allowed request traverses multiple systems and emits multiple records:
 
 ~~~text
 Client -> WAF -> Reverse proxy -> App API -> Database
@@ -469,44 +469,44 @@ App telemetry:   request_id/trace_id, principal_id (pseudonymized), route, resul
 Network logs:    src/dst IP:port, protocol, allow/deny, interface/zone
 ~~~
 
-WAF có thể chặn request **trước khi reverse proxy thấy nó**. Vì vậy không xuất hiện request trong access log của reverse proxy là điều bình thường với một event bị block tại edge. Ngược lại, một response 403 do API trả về có thể đã đi qua WAF hoàn toàn hợp lệ.
+The WAF can block requests **before the reverse proxy ever sees them**. Absence of a reverse-proxy access log is normal for an edge-blocked request. Conversely, a 403 returned by the API may have passed the WAF legitimately.
 
-Tạo hoặc chuyển tiếp một **request ID đáng tin** và liên kết với trace ID ở backend. Nếu client tự gửi một request ID, cần kiểm tra định dạng/độ dài và tránh để nó gây xung đột hoặc chèn dữ liệu log. Timestamp, timezone và đồng bộ thời gian quan trọng khi tương quan các hệ thống.
+Generate or propagate a **trusted request ID** and tie it to backend trace IDs. If clients send their own request ID, validate format/length and prevent log collisions or injection. Synchronized timestamps and timezones are critical for cross-layer correlation.
 
-### 11.2. Log đủ để xử lý sự cố nhưng không lộ bí mật
+### 11.2. Logs Sufficient for Triage Without Leaking Secrets
 
-| Nên ghi | Cần hạn chế hoặc che |
-| --- | --- |
-| Thời điểm, hostname, route mẫu, method, mã phản hồi | Access token, password, session cookie, Authorization header |
-| Rule ID, action: allow/count/block/challenge | Full request/response body có dữ liệu cá nhân hoặc thanh toán |
-| Request/trace ID, upstream service, latency | Query parameter nhạy cảm, nội dung file upload |
-| IP peer và IP client đã xác minh theo nhu cầu | Header do client tự khai chưa được xác minh và có thể gây log injection |
-| Phiên bản policy, owner và lý do ngoại lệ | Private key, credential từ hệ thống tích hợp |
+| Should Log | Restrict or Redact |
+|---|---|
+| Timestamp, hostname, route template, method, status code | Access tokens, passwords, session cookies, `Authorization` headers |
+| Rule ID, action: allow/count/block/challenge | Full request/response bodies with personal or payment data |
+| Request/trace ID, upstream service, latency | Sensitive query parameters, uploaded file contents |
+| Peer IP and verified client IP as needed | Untrusted client-supplied headers prone to log injection |
+| Policy version, owner, and exception rationale | Private keys, integration credentials |
 
-Hệ thống **WAF, reverse proxy, SIEM, APM và packet capture** đều có thể trở thành kho dữ liệu nhạy cảm. Cần redaction ngay từ nguồn khi có thể, quyền xem log tối thiểu, mã hóa lưu trữ/truyền, retention phù hợp và kiểm soát export. Khi thử khả năng redaction, chỉ dùng **token giả trong lab**.
+**WAFs, reverse proxies, SIEMs, APMs, and packet captures** can all become sensitive data stores. Redact at the source where possible, enforce least-privilege log access, encrypt in transit/at rest, set retention caps, and govern exports. When testing redaction, use **dummy lab tokens only**.
 
-### 11.3. Chỉ số đánh giá
+### 11.3. Evaluation Metrics
 
-| Chỉ số | Cách sử dụng | Điều không nên suy diễn |
-| --- | --- | --- |
-| Số request WAF cho phép/chặn/challenge | Theo dõi thay đổi chính sách và bất thường theo route | Nhiều block không tự động chứng minh hiệu quả an ninh cao |
-| False-positive rate có xác minh | Giảm gián đoạn request hợp lệ | Không kết luận mọi 403 đều là false positive |
-| 4xx/5xx và tỷ lệ giao dịch thành công | Đánh giá tác động tới khách hàng | 403 từ API không nhất thiết do WAF |
-| Latency p50/p95/p99 qua WAF và origin | Theo dõi hiệu năng và nghẽn | Không quy nguyên nhân cho WAF nếu chưa tách từng chặng |
-| Origin direct access denied | Bằng chứng đường bypass bị chặn | Một phép thử IPv4 không chứng minh IPv6/cổng phụ đã an toàn |
-| Rate-limit 429, challenge pass/fail | Điều chỉnh quota và trải nghiệm client | Client sau CGNAT có thể chia sẻ IP |
-| Rule coverage theo host/path/protocol | Phát hiện endpoint chưa chịu policy | WAF coverage không thay API authorization |
-| TLS handshake/cert errors chặng origin | Giám sát kết nối WAF–proxy | HTTPS client hoạt động không bảo đảm mọi origin upstream an toàn |
+| Metric | How to Use | What Not to Assume |
+|---|---|---|
+| WAF allow/block/challenge counts | Track policy changes and per-route anomalies | More blocks do not automatically equal better security |
+| Verified false-positive rate | Reduce disruption to valid requests | Never assume every 403 is a false positive |
+| 4xx/5xx and business success rates | Measure customer impact | API 403s do not necessarily stem from the WAF |
+| p50/p95/p99 latency across WAF and origin | Spot performance bottlenecks | Do not blame the WAF without isolating hops |
+| Direct origin access denied | Evidence that bypass paths are closed | One IPv4 test does not prove IPv6 or spare ports are safe |
+| Rate-limit 429, challenge pass/fail | Tune quotas and client UX | Clients behind CGNAT share IPs |
+| Rule coverage by host/path/protocol | Spot unprotected endpoints | WAF coverage never replaces API authorization |
+| Origin-hop TLS handshake/cert errors | Monitor WAF–proxy link health | Working client HTTPS does not verify every upstream origin |
 
-Cần có baseline trước khi thay đổi và theo dõi sau khi áp rule. Khi hệ thống đa vùng hoặc có failover, tổng hợp theo **đúng WAF instance/edge location và origin pool** để tránh bỏ sót một khu vực cấu hình khác.
+Capture a baseline before edits and monitor afterward. In multi-region or failover setups, aggregate by **exact WAF instance/edge PoP and origin pool** so regional config drift does not hide.
 
-## 12. Thực hành kiểm thử có kiểm soát
+## 12. Controlled Hands-On Testing
 
-Chỉ thực hiện trên hệ thống lab hoặc dịch vụ được phép kiểm thử. Tên miền **api.example.test** và các dải **192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24** là địa chỉ dùng cho tài liệu; thay bằng domain/IP của môi trường lab trước khi chạy. Không gửi payload khai thác hoặc quét ngoài phạm vi.
+Execute only on authorized labs or permitted services. Domain **`api.example.test`** and ranges **`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`** are documentation addresses; substitute your lab's domains/IPs before running. Never send exploit payloads or scans out of scope.
 
-### 12.1. Kiểm tra đường đi qua WAF và TLS
+### 12.1. Testing the WAF Path and TLS
 
-Trong lab có DNS và chứng chỉ hợp lệ:
+In a lab with valid DNS and certificates:
 
 ~~~bash
 curl -vI https://api.example.test/health
@@ -514,13 +514,13 @@ curl --http1.1 -I https://api.example.test/health
 curl --http2 -I https://api.example.test/health
 ~~~
 
-Quan sát phiên bản HTTP được thương lượng (nếu bản build curl hỗ trợ), chứng chỉ của kết nối phía client, status, response headers và thời gian phản hồi. Gói tin phía client chỉ cho thấy **TLS client–WAF**, không trực tiếp chứng minh WAF–origin đã được mã hóa; cần bằng chứng từ cấu hình và log/telemetry chặng sau.
+Inspect negotiated HTTP versions (if supported by your `curl` build), client-facing certificate, status, response headers, and latency. Client-side packet captures reveal **client–WAF TLS** only, never proving WAF–origin encryption; confirm the downstream hop via configs and telemetry.
 
-Nếu có hỗ trợ HTTP/3, kiểm tra riêng **UDP/443 và QUIC** bằng client phù hợp. Không hỗ trợ HTTP/3 ở client không chứng minh WAF hoặc origin có lỗi.
+If HTTP/3 is enabled, test **UDP/443 and QUIC** explicitly with an HTTP/3-capable client. Lack of client HTTP/3 support does not imply a WAF or origin bug.
 
-### 12.2. Thử điều kiện chặn an toàn bằng rule lab
+### 12.2. Safely Testing Blocking with a Lab-Only Rule
 
-Để kiểm chứng đường chặn mà không sử dụng payload tấn công, tạo một **custom WAF rule chỉ trong lab**: từ chối request mang header thử nghiệm có giá trị cố định. Ví dụ về logic:
+To verify blocking mechanics without attack payloads, create a **lab-only custom WAF rule** denying requests bearing a fixed test header. Logic example:
 
 ~~~text
 Rule LAB-ONLY:
@@ -530,237 +530,237 @@ Rule LAB-ONLY:
   ELSE continue with normal inspection
 ~~~
 
-Sau khi rule được áp dụng trong lab:
+Once active in the lab:
 
 ~~~bash
 curl -i https://api.example.test/health
 curl -i -H "X-Lab-WAF-Test: deny-demo" https://api.example.test/health
 ~~~
 
-Request bình thường phải tiếp tục đến backend nếu các điều kiện còn lại cho phép. Request mang header thử nghiệm phải bị WAF từ chối theo **hành động/status đã cấu hình**, và có WAF event tương ứng; nó thường **không** có access log backend nếu chặn trước proxy. Không giả định mọi sản phẩm trả đúng 403 hoặc có cùng cơ chế rule; gỡ rule demo sau khi hoàn thành kiểm thử.
+Normal requests proceed to the backend if other rules allow. Requests carrying the test header are rejected by the WAF per **configured action/status** and emit a WAF event, typically producing **no** backend access log if stopped ahead of the proxy. Never assume every product returns 403 or shares rule semantics; remove the demo rule after testing.
 
-### 12.3. Xác minh không đi vòng WAF
+### 12.3. Verifying Anti-Bypass Controls
 
-Trong lab, kiểm tra từ một client **không nằm trong danh sách nguồn WAF được phép**:
+In the lab, test from a client **outside the approved WAF source list**:
 
-1. Gọi domain chuẩn qua WAF: đường đi hợp lệ phải hoạt động.
-2. Gọi trực tiếp IP/port origin theo cấu hình lab: kết nối phải bị từ chối ở ranh giới origin nếu thiết kế cấm direct-origin.
-3. Lặp lại theo hostname phụ, cổng phụ, IPv4/IPv6 và vùng dự phòng nếu tồn tại.
-4. Kiểm tra firewall/SG/flow log để chứng minh request trực tiếp đã gặp đúng rule deny, không chỉ timeout vì backend chưa chạy.
-5. Với mTLS ở chặng origin, thử client test không có chứng chỉ được cấp quyền; kết nối phải không được xác thực.
+1. Request the domain normally via the WAF: valid path must succeed.
+2. Connect directly to the origin IP/port per lab config: connection must be denied at the origin boundary if direct-origin is prohibited.
+3. Repeat across secondary hostnames, spare ports, IPv4/IPv6, and standby regions where present.
+4. Inspect firewall/SG/flow logs to confirm direct requests hit an explicit deny rule rather than merely timing out against a stopped backend.
+5. With origin-hop mTLS, test a client lacking an authorized cert; authentication must fail.
 
-Không sử dụng public IP lạ lấy từ một dịch vụ thực để “thử bypass”. Hãy dùng địa chỉ origin được quản trị viên cung cấp và quyền kiểm thử rõ ràng.
+Never extract an unknown public IP from a live production service to “test bypass.” Use lab origin addresses provided by admins under explicit testing authorization.
 
-### 12.4. Xác minh header chuyển tiếp
+### 12.4. Verifying Forwarding Headers
 
-Trong lab, gửi một request thử có **X-Forwarded-For giả** và so sánh log:
+In the lab, send a request with a **spoofed `X-Forwarded-For`** and compare logs:
 
 ~~~bash
 curl -i -H "X-Forwarded-For: 192.0.2.123" \
   https://api.example.test/health
 ~~~
 
-Hệ thống phải xác định IP client đáng tin theo kết nối tới WAF/chuỗi proxy, không coi 192.0.2.123 là IP client thực chỉ vì người dùng gửi header đó. Kết quả cần được kiểm tra ở reverse proxy và ứng dụng, nhất là nếu rate limit sử dụng IP client đã chuẩn hóa.
+The system must derive the trusted client IP from the connection entering the WAF/proxy chain, never treating `192.0.2.123` as real solely because the user sent that header. Verify at both reverse proxy and application, especially if rate limits key on normalized client IP.
 
-### 12.5. Ma trận kiểm thử
+### 12.5. Test Matrix
 
-| ID | Luồng / kịch bản | Kỳ vọng | Bằng chứng cần thu |
-| --- | --- | --- | --- |
-| T01 | Client hợp lệ → WAF → proxy → API | ALLOW | WAF request ID, proxy log, API response |
-| T02 | Request có marker của rule lab | BLOCK | WAF rule hit, backend không xử lý |
-| T03 | Client không được phép → IP origin trực tiếp | DENY tại origin boundary | Firewall/SG deny log, không có phiên tới origin |
-| T04 | WAF → proxy qua TLS hợp lệ | ALLOW | Chứng chỉ origin được xác minh, session log |
-| T05 | Kết nối không có origin authentication được yêu cầu | DENY | TLS/mTLS failure hoặc policy deny theo thiết kế |
-| T06 | Client gửi X-Forwarded-For giả | Không làm sai IP client đã xác minh | WAF/proxy/app correlation |
-| T07 | API JSON hợp lệ với ký tự đặc biệt | ALLOW | Tỷ lệ thành công, không false positive |
-| T08 | Upload hợp lệ theo giới hạn | ALLOW | Route, size, MIME, backend success |
-| T09 | Webhook được xác thực | ALLOW, không browser challenge | Request ID, backend signature check |
-| T10 | Rate limit lab vượt ngưỡng cấu hình | Giới hạn request theo policy | Rule/action, timing, phản hồi client |
-| T11 | WebSocket/SSE hợp lệ | Hoạt động trong timeout/chính sách | Handshake, kết nối dài và app telemetry |
-| T12 | HTTP/2 hoặc HTTP/3 nếu được hỗ trợ | Chính sách nhất quán theo đường công bố | Negotiation, rule hit, đường origin |
-| T13 | API không có quyền với đối tượng | Ứng dụng trả từ chối phù hợp | App authorization log, không coi WAF thay quyền |
-| T14 | DNS/hostname phụ và IPv6 origin | Không có đường bypass ngoài phạm vi | A/AAAA, route, origin deny log |
+| ID | Flow / Scenario | Expectation | Evidence to Collect |
+|---|---|---|---|
+| T01 | Valid client → WAF → proxy → API | ALLOW | WAF request ID, proxy log, API response |
+| T02 | Request carrying lab rule marker | BLOCK | WAF rule hit, backend did not process |
+| T03 | Unauthorized client → direct origin IP | DENY at origin boundary | Firewall/SG deny log, no session reaching origin |
+| T04 | WAF → proxy over valid TLS | ALLOW | Origin certificate verified, session log |
+| T05 | Connection lacking required origin auth | DENY | TLS/mTLS failure or policy deny per design |
+| T06 | Client sends spoofed `X-Forwarded-For` | Does not alter verified client IP | WAF/proxy/app correlation |
+| T07 | Valid JSON API call with special characters | ALLOW | Success rate, zero false positives |
+| T08 | Valid upload within caps | ALLOW | Route, size, MIME, backend success |
+| T09 | Authenticated webhook | ALLOW without browser challenge | Request ID, backend signature verification |
+| T10 | Lab rate limit exceeds threshold | Throttled per policy | Rule/action, timing, client response |
+| T11 | Valid WebSocket/SSE | Functions within timeouts/policy | Handshake, long-lived session, app telemetry |
+| T12 | HTTP/2 or HTTP/3 if enabled | Consistent policy across advertised paths | Negotiation, rule hit, origin path |
+| T13 | API lacking object permissions | App returns proper denial | App authz log; never rely on WAF for authz |
+| T14 | Secondary DNS/hostname and origin IPv6 | No out-of-scope bypass paths | `A`/`AAAA` records, routes, origin deny logs |
 
-**Kết quả kỳ vọng** phải được so sánh với kết quả thực tế. Với test deny, timeout đơn lẻ chưa phải bằng chứng vì có thể do route, listener hoặc DNS hỏng. Các phép thử cần ghi thời điểm, nguồn, WAF policy version, rule ID, đường network và người kiểm tra.
+Compare **expected vs. actual** outcomes. For deny tests, a timeout alone is inconclusive since broken routes, listeners, or DNS also time out. Record timestamp, source, WAF policy version, rule ID, network path, and tester.
 
-## 13. Khắc phục sự cố khi WAF nằm trước reverse proxy
+## 13. Troubleshooting WAF in Front of a Reverse Proxy
 
-### 13.1. Phân biệt lỗi tại WAF, reverse proxy và ứng dụng
+### 13.1. Isolating Errors Across WAF, Reverse Proxy, and Application
 
-| Triệu chứng | Khả năng gây ra | Cách kiểm tra |
-| --- | --- | --- |
-| Client nhận phản hồi chặn 403 | WAF, reverse proxy hoặc API đều có thể trả 403 | Request ID, response headers đã xác minh, rule hit và log từng điểm |
-| 429 sau khi tải tăng | Rate limit tại WAF, gateway hoặc API | Quota, client IP đáng tin, route, retry và thời điểm |
-| WAF cho phép nhưng origin trả 502/504 | Backend không sẵn sàng, lỗi DNS/route/TLS/timeout từ WAF hoặc proxy | Upstream connection status, TLS handshake, health check, log origin |
-| Client báo chứng chỉ đúng nhưng WAF không kết nối origin | Chứng chỉ/SNI/hostname ở chặng WAF–origin sai | Xác minh chứng chỉ riêng của origin và cấu hình WAF |
-| Chỉ một nhóm IP bị chặn | Reputation/geolocation, rule nguồn, IPv6 hoặc rate limit | Rule ID, IP đã xác minh, chính sách theo đối tượng |
-| API máy-máy bị yêu cầu CAPTCHA | Bot challenge áp quá rộng | Loại client/route, xác thực API và ngoại lệ hẹp |
-| Upload lớn thất bại | Body inspection limit, proxy max-body-size, buffering/timeout | Giới hạn tại cả WAF, reverse proxy, backend |
-| WebSocket ngắt sau một thời gian | Idle timeout, handshake rule, thiết lập upgrade, gateway | Log kết nối dài và khả năng WebSocket của từng điểm |
-| Client gửi header X-Forwarded-For vẫn “đổi IP” ở log | Proxy tin header từ nguồn không được tin cậy | Trust list, header overwrite, log peer trực tiếp |
-| Gọi domain đúng qua WAF bị block nhưng IP origin vẫn chạy | Origin chưa bị giới hạn nguồn | SG/firewall origin, IPv4/IPv6, cổng và hostname phụ |
-| 200 từ API nhưng dữ liệu vượt quyền | Lỗi authorization ứng dụng | API authorization và bài test đối tượng, không phụ thuộc WAF |
-| Một vùng cloud vẫn chạy policy cũ | Drift cấu hình, failover qua edge khác | Phiên bản policy và route từng edge/origin |
+| Symptom | Likely Cause | How to Check |
+|---|---|---|
+| Client receives 403 block | WAF, reverse proxy, or API can all emit 403 | Request ID, verified response headers, rule hits, and per-layer logs |
+| 429 under traffic rise | Rate limit at WAF, gateway, or API | Quotas, trusted client IP, route, retries, and timestamps |
+| WAF allows, origin returns 502/504 | Backend down, DNS/route/TLS/timeout error from WAF or proxy | Upstream connection state, TLS handshake, health checks, origin logs |
+| Client sees valid cert yet WAF cannot reach origin | Origin-hop cert/SNI/hostname mismatch | Verify origin's own cert and WAF upstream settings |
+| Only one IP group blocked | Reputation/geo, source rule, IPv6, or rate limit | Rule ID, verified IP, per-subject policy |
+| M2M API gets CAPTCHA | Bot challenge scoped too broadly | Client/route type, API auth, narrow exception |
+| Large uploads fail | Body inspection cap, proxy `max-body-size`, buffering/timeout | Limits across WAF, reverse proxy, and backend |
+| WebSocket drops unexpectedly | Idle timeout, handshake rule, upgrade settings, gateway | Long-lived connection logs and WebSocket support per hop |
+| Spoofed `X-Forwarded-For` still changes logged IP | Proxy trusts headers from untrusted sources | Trust list, header overwrite, direct peer logs |
+| Domain via WAF blocked while origin IP still works | Origin lacks source restrictions | Origin SG/firewall, IPv4/IPv6, ports, and secondary hostnames |
+| API returns 200 with unauthorized data | Application authorization flaw | API authz and object-level tests, independent of WAF |
+| One cloud region enforces stale policy | Config drift or failover across edges | Policy version and routing per edge/origin |
 
-### 13.2. Sơ đồ chẩn đoán theo request ID
+### 13.2. Request-ID Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Request không đạt kỳ vọng"] --> B{"Có WAF event tương ứng?"}
-    B -- "Không" --> B1["Kiểm tra DNS, endpoint, TLS trước WAF và đường bypass"]
-    B -- "Có" --> C{"WAF action: block/challenge?"}
-    C -- "Có" --> C1["Đọc rule ID, điều kiện khớp, route, policy version"]
-    C -- "Không" --> D{"Reverse proxy có request?"}
-    D -- "Không" --> D1["Kiểm tra WAF-origin route, TLS, DNS và firewall"]
-    D -- "Có" --> E{"Backend có request?"}
-    E -- "Không" --> E1["Kiểm tra proxy routing, header, upstream và timeout"]
-    E -- "Có" --> F{"Ứng dụng xử lý và phân quyền đúng?"}
-    F -- "Không" --> F1["Xem authn/authz, API log, dữ liệu và nghiệp vụ"]
-    F -- "Có" --> G["So sánh response, latency và telemetry các chặng"]
+    A["Request did not behave as expected"] --> B{"Corresponding WAF event?"}
+    B -- "No" --> B1["Check DNS, endpoint, pre-WAF TLS, and bypass paths"]
+    B -- "Yes" --> C{"WAF action: block/challenge?"}
+    C -- "Yes" --> C1["Read rule ID, match condition, route, policy version"]
+    C -- "No" --> D{"Reverse proxy received request?"}
+    D -- "No" --> D1["Check WAF–origin route, TLS, DNS, and firewall"]
+    D -- "Yes" --> E{"Backend received request?"}
+    E -- "No" --> E1["Check proxy routing, headers, upstreams, and timeouts"]
+    E -- "Yes" --> F{"App handled and authorized properly?"}
+    F -- "No" --> F1["Inspect authn/authz, API logs, data, and logic"]
+    F -- "Yes" --> G["Compare responses, latency, and per-hop telemetry"]
 ~~~
 
-Trước khi thay đổi rule, hãy xác định **yêu cầu nào, tại thời điểm nào, qua hostname nào, từ nguồn nào và bị thành phần nào từ chối**. Các status code chỉ là gợi ý ban đầu. Một lỗi 403 từ backend thường cần nhóm ứng dụng phân tích quyền; một request bị WAF block không nhất thiết đã tới backend.
+Before altering rules, confirm **which request, at which timestamp, to which hostname, from which source, and rejected by which component**. Status codes are only initial hints. A backend 403 usually requires app-team authz review; a WAF-blocked request may never reach the backend.
 
-### 13.3. Xử lý false positive
+### 13.3. Handling False Positives
 
-Ví dụ người dùng tìm kiếm sản phẩm có dấu ngoặc hoặc ký tự SQL thông thường trong tên mặt hàng. Managed rule coi request là nghi vấn và chặn, khiến giao dịch thất bại.
+For example, users search for products containing brackets or ordinary SQL words in item names. A managed rule flags the request and blocks it, breaking checkout.
 
-Quy trình:
+Workflow:
 
-1. Xác minh request **hợp lệ và thuộc hoạt động được cấp quyền**; ghi WAF request ID, rule ID, host/path và mẫu dữ liệu đã ẩn nhạy cảm.
-2. Đối chiếu với tài liệu input/API và backend logs; xác định rule khớp vì tham số nào.
-3. Thử nghiệm ngoại lệ **chỉ với rule/parameter/route liên quan**, không mở toàn bộ endpoint cho mọi kiểm soát.
-4. Kiểm tra lại request hợp lệ và trường hợp cần bị chặn trong môi trường thử.
-5. Ghi owner, lý do, phiên bản rule, thời hạn review và mức rủi ro còn lại.
+1. Verify the request is **valid and part of an authorized workflow**; record WAF request ID, rule ID, host/path, and sanitized sample input.
+2. Cross-reference input/API docs and backend logs; pinpoint which parameter matched.
+3. Trial an exception **only for the specific rule/parameter/route**, never exempting the whole endpoint from all checks.
+4. Re-test valid requests and intended deny cases in a test environment.
+5. Record owner, rationale, rule version, review deadline, and residual risk.
 
-Nếu ứng dụng thay hợp đồng API, có thể cần sửa parser hoặc xác thực dữ liệu tại backend thay vì dựa hoàn toàn vào WAF exclusion.
+If the application changed its API contract, updating backend parsing or validation may be cleaner than relying solely on WAF exclusions.
 
-### 13.4. Khi origin bị từ chối nhầm
+### 13.4. When the Origin Wrongly Rejects the WAF
 
-Nếu WAF đã được cấu hình đúng nhưng reverse proxy từ chối kết nối từ edge, kiểm tra danh sách endpoint WAF được phép, bản cập nhật IP của nhà cung cấp, mTLS/chứng chỉ, route và quy tắc firewall. Đừng mở reverse proxy từ **0.0.0.0/0** để “sửa nhanh” rồi quên thu hẹp; giải pháp phù hợp là xác định chính xác nguồn WAF và điều kiện xác thực, triển khai, kiểm chứng và lưu lại thay đổi.
+If the WAF is configured cleanly yet the reverse proxy drops edge connections, inspect the allowlist of WAF endpoints, provider IP updates, mTLS/certs, routes, and firewall rules. Never open the reverse proxy to **`0.0.0.0/0`** as a “quick fix” and forget to tighten it; identify the exact WAF source and auth requirements, deploy, verify, and log the change.
 
-### 13.5. Fail-open, fail-closed và tính sẵn sàng
+### 13.5. Fail-Open, Fail-Closed, and Availability
 
-Khi WAF hoặc chặng origin gặp lỗi, một số kiến trúc cho phép cấu hình **fail-open** (bỏ qua một số kiểm soát để duy trì dịch vụ) hoặc **fail-closed** (ngừng nhận traffic khi không bảo đảm kiểm soát). Khả năng cụ thể khác nhau theo sản phẩm.
+When the WAF or origin link fails, some architectures allow configuring **fail-open** (bypassing some controls to maintain availability) or **fail-closed** (halting traffic when inspection is unavailable). Exact behavior varies by vendor.
 
-| Lựa chọn | Lợi ích | Rủi ro | Phạm vi cân nhắc |
-| --- | --- | --- | --- |
-| Fail-closed | Giữ ranh giới bảo vệ theo chính sách | Có thể gián đoạn dịch vụ | Dữ liệu/ứng dụng có rủi ro cao, không cho bỏ qua kiểm soát |
-| Fail-open có điều kiện | Có thể duy trì một phần dịch vụ | Có thể tạo cửa sổ traffic không được WAF phân tích | Chỉ khi được đánh giá/phê duyệt, có giới hạn, cảnh báo và phương án phục hồi |
-| Chuyển sang WAF/edge dự phòng | Giữ kiểm soát và nâng availability nếu thiết kế tốt | Rủi ro policy khác biệt giữa các vùng | HA đa vùng, đồng bộ chính sách, kiểm thử failover |
+| Option | Benefit | Risk | When to Consider |
+|---|---|---|---|
+| Fail-closed | Preserves security perimeter per policy | Can cause service outage | High-risk data/apps where skipping checks is unacceptable |
+| Conditional fail-open | Preserves partial service availability | Opens window of uninspected traffic | Only when risk-accepted/approved, bounded, alerted, and recoverable |
+| Failover to standby WAF/edge | Maintains inspection and boosts availability if well designed | Cross-region policy drift risk | Multi-region HA, synced policies, tested failover |
 
-Lựa chọn phải dựa trên mục tiêu **Confidentiality, Integrity, Availability**, khả năng phát hiện thay đổi và quy trình ứng cứu. Tránh dùng đường bypass origin như cơ chế mặc định khi WAF quá tải, vì nó vô hiệu hóa kiểm soát đang được thiết kế để bảo vệ ứng dụng.
+Decisions must reflect **Confidentiality, Integrity, Availability** goals, change detection, and incident procedures. Avoid keeping a public direct-origin bypass open as a default fallback when the WAF overloads, as that nullifies the perimeter control.
 
-## 14. Tình huống kiến trúc tổng hợp
+## 14. Comprehensive Architecture Scenario
 
-Một doanh nghiệp triển khai:
+An enterprise deploys:
 
 ~~~text
-Người dùng Internet
+Internet Users
         |
         v
 Cloud WAF/CDN (public endpoint, TLS)
         |
         v
-Reverse proxy (DMZ, HTTPS từ WAF)
+Reverse proxy (DMZ, HTTPS from WAF)
         |
         v
 API Gateway / Order API
         |
         v
-Database nội bộ
+Internal Database
 ~~~
 
-Trong đợt review, nhóm bảo mật phát hiện:
+During review, security discovers:
 
-- DNS chuẩn đã trỏ tới WAF nhưng reverse proxy còn một IP public dùng khi triển khai.
-- Reverse proxy lấy phần tử đầu tiên trong X-Forwarded-For làm client IP, không kiểm tra source kết nối.
-- Webhook từ đối tác đôi khi bị bot challenge, khiến giao dịch hợp lệ không đến ứng dụng.
-- WAF ghi request header đầy đủ vào SIEM, bao gồm Authorization của API.
-- TLS client–WAF đã hợp lệ nhưng WAF–reverse proxy tạm bật bỏ qua xác minh chứng chỉ origin.
+- Public DNS points to the WAF, yet the reverse proxy retains a public IP left over from deployment.
+- The reverse proxy reads the first entry of `X-Forwarded-For` as client IP without checking the peer connection source.
+- Partner webhooks occasionally hit bot challenges, blocking valid transactions from reaching the app.
+- The WAF ships full request headers to SIEM, including API `Authorization` tokens.
+- Client–WAF TLS is valid, while WAF–reverse proxy temporarily has origin certificate verification disabled.
 
-### 14.1. Phân tích theo thứ tự ưu tiên
+### 14.1. Prioritized Remediation Analysis
 
-| Phát hiện | Nguy cơ chính | Việc xử lý cụ thể | Xác minh |
-| --- | --- | --- | --- |
-| Origin công khai trực tiếp | WAF bị bypass | Chặn nguồn Internet trực tiếp, chỉ nhận WAF đáng tin; cân nhắc origin mTLS | Domain qua WAF còn hoạt động, direct origin bị từ chối trên IPv4/IPv6 |
-| Tin X-Forwarded-For tùy ý | Giả IP nguồn, làm sai rate limit và log | Cấu hình trusted proxies, loại bỏ header không tin cậy, chọn client IP đúng | Header giả không thay đổi verified client IP |
-| Bot challenge chặn webhook | Gián đoạn giao dịch | Policy riêng cho route webhook, xác thực chữ ký/mTLS và quota theo hợp đồng | Webhook hợp lệ hoạt động, request sai xác thực bị backend từ chối |
-| Log Authorization nguyên văn | Lộ bí mật xác thực | Redact header từ nguồn, thu hẹp quyền xem/export, xử lý log lịch sử theo chính sách | Token giả không có trong log mới; truy cập log được kiểm soát |
-| WAF bỏ xác minh chứng chỉ origin | Không xác thực đúng kết nối tới reverse proxy | Bật verify hostname/chứng chỉ, quản lý CA/SNI và mTLS nếu phù hợp | TLS hợp lệ hoạt động; chứng chỉ sai thất bại trong lab |
+| Finding | Primary Risk | Concrete Action | Verification |
+|---|---|---|---|
+| Public direct origin | WAF bypassed | Block arbitrary Internet inbound, accept trusted WAFs only; consider origin mTLS | Domain via WAF works; direct origin denied on IPv4/IPv6 |
+| Blindly trusting `X-Forwarded-For` | IP spoofing breaks rate limits and logs | Configure trusted proxies, strip untrusted headers, extract real client IP properly | Spoofed headers do not alter verified client IP |
+| Bot challenge blocks webhooks | Transaction outage | Dedicated webhook route policy, backend signature/mTLS verification, contracted quotas | Valid webhooks succeed; unauthenticated requests rejected by backend |
+| Logging raw `Authorization` | Credential leakage | Redact headers at source, restrict log read/export, handle legacy logs per policy | Dummy tokens absent from new logs; log access restricted |
+| WAF skips origin cert verification | Unauthenticated origin connection | Enable hostname/cert verification, manage CA/SNI and mTLS if fitting | Valid TLS succeeds; bad cert fails in lab |
 
-Giải pháp cần liên kết **đường mạng**, **cấu hình WAF**, **reverse proxy**, **authorization ứng dụng**, **lưu trữ log** và **quy trình thay đổi**. Chỉ bật thêm một rule chữ ký sẽ không xử lý được các rủi ro về origin bypass, TLS hoặc thông tin header không đáng tin.
+Remediation must connect **network paths**, **WAF config**, **reverse proxy**, **application authorization**, **log storage**, and **change control**. Adding one signature rule will not resolve origin bypass, TLS validation, or untrusted header risks.
 
-### 14.2. Kế hoạch kiểm chứng sau thay đổi
+### 14.2. Post-Change Verification Plan
 
-1. Kiểm tra bản đồ DNS/IPv4/IPv6 và mọi hostname trước, sau WAF.
-2. Xác thực hai chặng TLS, chứng chỉ, hostname, SNI và quyền truy cập origin.
-3. Từ client được phép và client nằm ngoài nguồn được phép, kiểm tra đường qua WAF và direct-origin.
-4. Phát request với forwarded header giả trong lab, đối chiếu IP đã xác minh ở edge/proxy/API.
-5. Kiểm tra webhook hợp lệ, request có chữ ký không hợp lệ và điều kiện rate limit.
-6. Dùng token giả rà log tại WAF, SIEM, reverse proxy và APM.
-7. Xem transaction success, 4xx/5xx, p95 latency và WAF rule hit sau rollout.
-8. Lưu bằng chứng, owner, phiên bản policy và rủi ro còn lại cho lần review tiếp theo.
+1. Audit DNS/IPv4/IPv6 records and all hostnames before and after the WAF.
+2. Verify both TLS hops, certificates, hostnames, SNI, and origin access rules.
+3. Test WAF path and direct-origin from both authorized and unauthorized clients.
+4. Send requests with spoofed forwarded headers in the lab; compare verified IPs across edge/proxy/API.
+5. Test valid webhooks, invalid-signature webhooks, and rate-limit thresholds.
+6. Audit WAF, SIEM, reverse proxy, and APM logs using dummy tokens.
+7. Monitor transaction success, 4xx/5xx, p95 latency, and WAF rule hits post-rollout.
+8. Archive evidence, owners, policy versions, and residual risks for the next review.
 
-## 15. Bài tập thiết kế và câu hỏi ôn tập
+## 15. Design Exercise and Review Questions
 
-### 15.1. Bài tập thiết kế
+### 15.1. Design Exercise
 
-Hãy thiết kế một hệ thống **WAF trước reverse proxy** cho website và API đơn hàng có thêm cổng quản trị, upload tài liệu, webhook đối tác, CDN cache, HTTP/3 cho trình duyệt và API nội bộ xử lý thanh toán.
+Design a **WAF in front of a reverse proxy** for an e-commerce website and order API that also includes an admin portal, document uploads, partner webhooks, CDN caching, HTTP/3 for browsers, and an internal payment-processing API.
 
-Yêu cầu nộp:
+Deliverables:
 
-1. **Sơ đồ kiến trúc** có WAF, DNS, reverse proxy, API, database, log/SOC và các vùng tin cậy; đánh dấu nơi TLS kết thúc.
-2. **Ma trận ít nhất 10 luồng** với nguồn, đích, giao thức/cổng, đường qua WAF hoặc kết nối nội bộ và quyết định allow/deny.
-3. **Kế hoạch bảo vệ origin** bằng firewall/SG, TLS xác thực, hostname, IPv4/IPv6, port phụ và đường truy cập quản trị.
-4. **Policy theo route** cho API công khai, upload, webhook và cổng quản trị; có phân biệt managed rule, rate limit, challenge và xác thực backend.
-5. **Quy trình xử lý forwarded headers** khi hệ thống có hai proxy và client có thể tự gửi X-Forwarded-For.
-6. **Bộ 5 test allow và 5 test deny** gồm trường hợp bypass origin, header giả, rule lab, API thiếu quyền và payload hợp lệ gây false positive.
-7. **Quy trình rollout** từ quan sát đến chặn, telemetry theo request ID, owner, exception expiry và rollback.
+1. **Architecture diagram** showing WAF, DNS, reverse proxy, API, database, logs/SOC, and trust zones; mark where TLS terminates.
+2. **Matrix of at least 10 traffic flows** listing source, destination, protocol/port, WAF-traversed vs. internal path, and allow/deny decision.
+3. **Origin protection plan** covering firewalls/SGs, TLS authentication, hostnames, IPv4/IPv6, secondary ports, and admin access paths.
+4. **Per-route policies** for public APIs, uploads, webhooks, and admin portal; distinguish managed rules, rate limits, challenges, and backend auth.
+5. **Forwarded-header processing flow** with two proxy layers where clients may inject `X-Forwarded-For`.
+6. **Suite of 5 allow tests and 5 deny tests** covering origin bypass, spoofed headers, lab rules, unauthorized API calls, and false-positive-prone valid payloads.
+7. **Rollout plan** from observation to blocking, request-ID telemetry, owners, exception expiry, and rollback.
 
-Tiêu chí đạt: không có đường direct-origin ngoài phạm vi được duyệt; TLS và identity được kiểm tra tại đúng chặng; WAF không được coi là giải pháp thay authorization; log không lưu secret không cần thiết; các ngoại lệ có lý do và bằng chứng.
+Pass criteria: zero unapproved direct-origin paths; TLS and identity verified at appropriate hops; WAF never substitutes for authorization; logs scrub unneeded secrets; exceptions have rationale and evidence.
 
-### 15.2. Câu hỏi tự kiểm tra
+### 15.2. Self-Check Questions
 
-**Câu 1.** Nếu DNS tên miền đã trỏ tới Cloud WAF, liệu mọi request tới origin đều qua WAF?
+**Question 1.** If a domain's DNS points to a Cloud WAF, does every request to the origin pass through the WAF?
 
-*Gợi ý:* Không nhất thiết. IP origin, cổng phụ, bản ghi DNS cũ hoặc IPv6 có thể tạo đường trực tiếp; phải chặn bằng network policy và xác thực origin phù hợp.
+*Hint:* Not necessarily. Origin IP, secondary ports, stale DNS records, or IPv6 can create direct paths; enforce via network policies and suitable origin auth.
 
-**Câu 2.** Vì sao client có HTTPS hợp lệ vẫn chưa chứng minh WAF–reverse proxy an toàn?
+**Question 2.** Why does valid client-side HTTPS not prove the WAF–reverse proxy hop is secure?
 
-*Gợi ý:* Đây là hai kết nối TLS riêng. Phải xác minh mã hóa, chứng chỉ, hostname và peer tại chặng từ WAF đến origin.
+*Hint:* They are two separate TLS connections. You must verify encryption, certificates, hostnames, and peers on the WAF-to-origin hop.
 
-**Câu 3.** Reverse proxy thấy IP nguồn TCP của WAF. Có thể tin X-Forwarded-For đầu tiên để lấy IP client không?
+**Question 3.** The reverse proxy sees the WAF's TCP source IP. Can it trust the first entry of `X-Forwarded-For` as the client IP?
 
-*Gợi ý:* Chỉ được trích xuất thông tin theo quy tắc chuỗi proxy đáng tin. Header do client tự gửi phải được làm sạch/chuẩn hóa; không mặc định phần tử đầu luôn xác thực.
+*Hint:* Extract only per trusted-proxy-chain rules. Client-supplied headers must be stripped/normalized; never blindly trust the leftmost item.
 
-**Câu 4.** WAF đã cho phép request TCP/443, vậy API có cần kiểm tra quyền xem đơn hàng không?
+**Question 4.** The WAF permitted a TCP/443 request; does the API still need to check order-viewing permissions?
 
-*Gợi ý:* Có. WAF không biết đầy đủ quyền nghiệp vụ của từng người dùng và từng đơn hàng.
+*Hint:* Yes. The WAF lacks full business-permission awareness for individual users and orders.
 
-**Câu 5.** Vì sao cần phân biệt WAF trả 403 với API trả 403?
+**Question 5.** Why separate a WAF-returned 403 from an API-returned 403?
 
-*Gợi ý:* Vị trí từ chối khác nhau dẫn đến cách xử lý khác nhau. Cần WAF event, request ID và access log proxy/backend để xác định nơi quyết định.
+*Hint:* Different denial points require different fixes. Use WAF events, request IDs, and proxy/backend access logs to pinpoint the decider.
 
-**Câu 6.** Một webhook bị CAPTCHA dù có chữ ký hợp lệ. Nên tắt WAF cho mọi URL của ứng dụng?
+**Question 6.** A partner webhook hits a CAPTCHA despite carrying a valid signature. Should you turn off the WAF across all app URLs?
 
-*Gợi ý:* Không. Thiết kế policy theo route cho webhook, xác thực chữ ký ở backend, quota thích hợp và tránh challenge đòi trình duyệt trên API máy-máy.
+*Hint:* No. Build a route-specific webhook policy with backend signature auth, suitable quotas, and no browser challenges on M2M APIs.
 
-**Câu 7.** WAF kiểm tra HTTP/3 ở edge nhưng gửi HTTP/1.1 tới reverse proxy có thể gây vấn đề gì?
+**Question 7.** What risks arise when the WAF inspects HTTP/3 at the edge but sends HTTP/1.1 to the reverse proxy?
 
-*Gợi ý:* Cần kiểm soát việc chuyển giao thức và tính nhất quán của cách xử lý header, path, request framing và các giới hạn tại mỗi chặng.
+*Hint:* Protocol translation requires consistent handling of headers, paths, request framing, and limits at every hop.
 
-**Câu 8.** Vì sao việc log toàn bộ body request để “phân tích bảo mật tốt hơn” có thể nguy hiểm?
+**Question 8.** Why can logging full request bodies for “better security analysis” be dangerous?
 
-*Gợi ý:* Body/header có thể chứa mật khẩu, token, dữ liệu cá nhân hoặc thanh toán. Cần thu thập tối thiểu, redaction và quyền đọc/export chặt chẽ.
+*Hint:* Bodies/headers may contain passwords, tokens, personal data, or payment details. Minimize collection, redact, and enforce strict log access/export controls.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Points to Remember
 
-- **WAF trước reverse proxy** có nghĩa request Internet được đánh giá theo chính sách WAF trước khi vào proxy và backend; đây là quyết định về **thứ tự xử lý và ranh giới tin cậy**.
-- Nếu WAF cần phân tích nội dung HTTPS, nó phải có khả năng **đọc HTTP đã giải mã** tại điểm phù hợp. TLS client–WAF và TLS WAF–origin là các kết nối riêng cần bảo vệ.
-- **Bảo vệ origin khỏi đường bypass** là yêu cầu then chốt: DNS trỏ vào WAF chưa đủ, cần mạng/firewall, xác thực peer, kiểm tra IPv4/IPv6, hostname và cổng phụ.
-- Chỉ tin **IP client và forwarded headers** sau khi xác minh chuỗi proxy; header do client tự khai không được dùng làm bằng chứng danh tính hoặc khóa rate limit tin cậy.
-- **Managed rules, custom rules, rate limits và bot control** phải được điều chỉnh theo endpoint, loại client và lưu lượng hợp lệ; tránh ngoại lệ rộng và false positive gây gián đoạn.
-- **HTTP/2, HTTP/3, JSON, multipart upload, WebSocket và chuyển đổi protocol** đòi hỏi kiểm thử đúng đường đi; phạm vi inspect thực tế tùy WAF và proxy.
-- WAF bổ trợ cho **firewall, IDS/IPS, phân đoạn, TLS/mTLS và bảo mật ứng dụng**. Nó không thay xác thực, authorization, bảo vệ dữ liệu và kiểm soát quyền ở backend.
-- Đưa WAF vào vận hành cần **baseline, log/count, rollout theo giai đoạn, test allow/deny, request ID, redaction, cảnh báo, owner và phương án rollback**.
+- **WAF in front of a reverse proxy** means Internet requests are evaluated by WAF policies before entering the proxy and backend; this is a decision about **processing order and trust boundaries**.
+- To inspect HTTPS content, the WAF must **read decrypted HTTP** at an appropriate point. Client–WAF TLS and WAF–origin TLS are separate connections requiring independent protection.
+- **Preventing origin bypass** is paramount: DNS pointing to the WAF is insufficient without network/firewall rules, peer auth, and checks across IPv4/IPv6, hostnames, and secondary ports.
+- Trust **client IPs and forwarded headers** only after verifying the proxy chain; client-supplied headers must never serve as identity proof or trusted rate-limit keys.
+- **Managed rules, custom rules, rate limits, and bot controls** must fit each endpoint, client type, and valid traffic baseline; avoid broad exceptions and disruptive false positives.
+- **HTTP/2, HTTP/3, JSON, multipart uploads, WebSockets, and protocol translation** require end-to-end path testing; real inspection scope varies by WAF and proxy.
+- A WAF complements **firewalls, IDS/IPS, segmentation, TLS/mTLS, and application security**. It never replaces authentication, authorization, data protection, or backend access checks.
+- Operationalizing a WAF requires **baselines, log/count mode, phased rollouts, allow/deny tests, request IDs, redaction, alerts, owners, and rollback plans**.

@@ -1,444 +1,444 @@
-# Recovery factor — Các yếu tố dùng để khôi phục quyền truy cập tài khoản
+# Recovery Factors — Factors Used to Recover Account Access
 
-> **Chương:** Account recovery  
-> **Chủ đề:** Recovery factor
+> **Chapter:** Account recovery  
+> **Topic:** Recovery factor
 
-**Recovery factor** là một bằng chứng hoặc phương thức được hệ thống chấp nhận để giúp người dùng lấy lại quyền truy cập khi họ mất, quên hoặc không còn sử dụng được credential chính. Ví dụ gồm recovery code, email hoặc số điện thoại dự phòng, authenticator thứ hai, passkey trên thiết bị khác, security key dự phòng và quy trình hỗ trợ có xác minh. Recovery factor có thể cứu người dùng khỏi mất tài khoản vĩnh viễn, nhưng cũng có thể trở thành đường tắt để attacker vượt qua password, MFA hoặc passkey nếu nó yếu hơn đáng kể so với phương thức đăng nhập chính.
+A **recovery factor** is an accepted piece of evidence or method used by a system to help users regain access when they have lost, forgotten, or can no longer use their primary credentials. Examples include recovery codes, backup email addresses or phone numbers, a secondary authenticator, a passkey on another device, a backup security key, and a verified support workflow. A recovery factor can save users from permanent account lockout, but it can also become a shortcut for attackers to bypass passwords, MFA, or passkeys if it is substantially weaker than the primary sign-in method.
 
-Thiết kế recovery cần trả lời ba câu hỏi: **bằng chứng nào cho thấy người yêu cầu có quyền kiểm soát tài khoản, bằng chứng đó mạnh đến đâu, và sau khi khôi phục thì những credential/session nào phải được giữ, thay thế hoặc thu hồi?** Không phải mọi kênh liên hệ đều là một yếu tố xác thực độc lập. Email có thể bị chiếm cùng password; SMS có thể bị chuyển SIM; recovery code có thể bị lưu cùng thiết bị bị mất. Cần đánh giá cả tính độc lập và khả năng attacker chiếm nhiều yếu tố cùng lúc.
+Recovery design must answer three questions: **what evidence shows the requester controls the account, how strong is that evidence, and after recovery, which credentials and sessions must be retained, replaced, or revoked?** Not every contact channel is an independent authentication factor. Email can be compromised alongside a password; SMS can be hijacked via SIM swap; recovery codes can be stored on the very device that was lost. Both independence and the likelihood of an attacker compromising multiple factors simultaneously must be evaluated.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối account recovery với credential, password, MFA, passkey, certificate, token, session, SSO và enrollment. Trọng tâm là lựa chọn, đăng ký, bảo vệ, sử dụng và thu hồi recovery factor; chống recovery abuse; và khôi phục tài khoản mà không làm suy yếu toàn bộ mô hình xác thực.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting account recovery with credentials, passwords, MFA, passkeys, certificates, tokens, sessions, SSO, and enrollment. The focus is on selecting, enrolling, protecting, using, and revoking recovery factors; defending against recovery abuse; and recovering accounts without weakening the overall authentication model.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích recovery factor và phân biệt nó với credential đăng nhập, contact channel và identity proofing.
-2. Đánh giá độ mạnh, tính độc lập và rủi ro compromise của từng loại recovery factor.
-3. Thiết kế bộ recovery factor dự phòng phù hợp với giá trị tài khoản và khả năng người dùng.
-4. Đăng ký, xác minh, lưu trữ, luân chuyển và thu hồi recovery code hoặc authenticator dự phòng an toàn.
-5. Thiết kế recovery flow có ràng buộc subject, purpose, thời hạn và giới hạn thử.
-6. Ngăn attacker dùng email, SMS, helpdesk hoặc account linking làm đường vòng vượt MFA/passkey.
-7. Áp dụng step-up, delay, notification, session restriction và review theo rủi ro.
-8. Xây dựng test plan cho factor loss, factor compromise, replay, race condition và recovery abuse.
+1. Explain recovery factors and distinguish them from login credentials, contact channels, and identity proofing.
+2. Evaluate the strength, independence, and compromise risks of each recovery factor type.
+3. Design a backup recovery factor set tailored to account value and user capabilities.
+4. Safely enroll, verify, store, rotate, and revoke recovery codes or backup authenticators.
+5. Design a recovery flow bound to subject, purpose, expiration, and attempt limits.
+6. Prevent attackers from using email, SMS, helpdesk, or account linking as a bypass around MFA/passkeys.
+7. Apply step-up, delays, notifications, session restrictions, and risk-based review.
+8. Build a test plan covering factor loss, factor compromise, replay, race conditions, and recovery abuse.
 
-## 2. Recovery factor là gì?
+## 2. What Is a Recovery Factor?
 
-Khi người dùng không thể đăng nhập bằng phương thức thông thường, hệ thống cần một cách xác minh khác để xác định họ có quyền khôi phục tài khoản. Recovery factor là một trong những bằng chứng đó. Nó có thể là một bí mật đã cấp trước, một authenticator khác, một kênh liên hệ đã xác minh hoặc bằng chứng được đánh giá qua quy trình hỗ trợ.
+When a user cannot sign in via normal methods, the system needs an alternative verification mechanism to determine whether they are authorized to recover the account. A recovery factor is one such piece of evidence. It may be a pre-issued secret, another authenticator, a verified contact channel, or evidence evaluated through a support workflow.
 
-Recovery factor không nhất thiết là yếu tố đăng nhập thường ngày. Một recovery code có thể chỉ dùng một lần khi mất security key; một email dự phòng có thể chỉ nhận thông báo hoặc link khôi phục; một recovery contact có thể hỗ trợ xác nhận trong quy trình có nhiều bên.
+A recovery factor is not necessarily used for everyday sign-in. A recovery code may be used only once when a security key is lost; a backup email may only receive recovery notifications or links; a recovery contact may assist with confirmation in a multi-party workflow.
 
-### 2.1. Phân biệt các khái niệm
+### 2.1. Distinguishing Key Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Primary authenticator** | Phương thức người dùng thường dùng để đăng nhập | Passkey trên điện thoại |
-| **Backup authenticator** | Authenticator thứ hai để tiếp tục đăng nhập khi thiết bị chính mất | Security key dự phòng |
-| **Recovery factor** | Bằng chứng dùng trong quy trình phục hồi quyền truy cập | Recovery code hoặc kênh dự phòng |
-| **Contact channel** | Kênh liên hệ để gửi thông báo hoặc hướng dẫn | Email, số điện thoại |
-| **Identity proofing** | Xác minh người yêu cầu là cá nhân/tổ chức mà họ khai | Đối chiếu hồ sơ với nguồn authoritative |
-| **Recovery process** | Toàn bộ quy trình quyết định và thực hiện khôi phục | Xác minh, chờ, thu hồi yếu tố cũ, cấp yếu tố mới |
+| **Primary authenticator** | The method the user normally uses to sign in | Passkey on a phone |
+| **Backup authenticator** | A second authenticator to continue signing in if the primary device is lost | Backup security key |
+| **Recovery factor** | Evidence used in an access recovery workflow | Recovery code or backup channel |
+| **Contact channel** | Channel used to send notifications or instructions | Email, phone number |
+| **Identity proofing** | Verifying the requester is the individual or organization they claim to be | Cross-checking records against an authoritative source |
+| **Recovery process** | The end-to-end workflow for deciding and executing recovery | Verification, waiting period, revoking old factors, issuing new factors |
 
-Một email đã xác minh không tự động là bằng chứng danh tính mạnh. Nó chỉ chứng minh người dùng có khả năng truy cập hộp thư tại thời điểm kiểm tra, trong phạm vi rủi ro của nhà cung cấp email và cách tài khoản đó được bảo vệ.
+A verified email does not automatically constitute strong identity evidence. It only proves the user can access the mailbox at the time of verification, within the risk profile of the email provider and how that email account is protected.
 
-### 2.2. Recovery không phải reset password đơn thuần
+### 2.2. Recovery Is Not Simply a Password Reset
 
-Người dùng có thể mất passkey nhưng vẫn biết password; mất điện thoại nhưng còn security key; mất mọi authenticator nhưng còn recovery code; hoặc tài khoản bị chiếm và attacker đã thay đổi recovery channel. Mỗi trường hợp cần quy trình khác nhau.
+A user might lose a passkey while still knowing their password; lose a phone while still holding a security key; lose all authenticators while still having recovery codes; or suffer an account compromise where the attacker changed the recovery channel. Each case requires a different workflow.
 
-Recovery có thể bao gồm khôi phục danh tính, cấp credential mới, thu hồi credential cũ, kết thúc session, rà soát linked identity và khôi phục membership. Chỉ đổi password có thể không đủ nếu attacker còn refresh token, passkey hoặc API key.
+Recovery may involve restoring identity, issuing new credentials, revoking old credentials, terminating sessions, auditing linked identities, and restoring memberships. Changing only a password may not suffice if an attacker still holds refresh tokens, passkeys, or API keys.
 
-## 3. Nguyên tắc thiết kế recovery factor
+## 3. Recovery Factor Design Principles
 
-### 3.1. Không tạo đường vòng yếu hơn
+### 3.1. Do Not Create a Weaker Bypass
 
-Nếu đăng nhập yêu cầu passkey chống phishing nhưng recovery chỉ cần biết email, attacker có thể bỏ qua passkey bằng cách chiếm hộp thư. Khi đó mức bảo đảm thực tế của tài khoản bị giới hạn bởi recovery yếu nhất.
+If sign-in requires a phishing-resistant passkey but recovery only requires email access, an attacker can bypass the passkey by compromising the mailbox. In that case, the effective assurance of the account is bounded by the weakest recovery path.
 
-Recovery phải có mức bảo đảm tương xứng với tác động của tài khoản. Nếu không thể cung cấp recovery factor đủ mạnh, có thể cần human review, thời gian chờ, giới hạn quyền sau recovery hoặc xác minh bổ sung.
+Recovery must provide assurance commensurate with the account's impact. If sufficiently strong recovery factors cannot be provisioned, human review, waiting periods, post-recovery privilege restrictions, or supplemental verification may be needed.
 
-### 3.2. Đánh giá tính độc lập
+### 3.2. Evaluate Independence
 
-Hai factor chỉ tăng độ tin cậy khi rủi ro compromise của chúng không hoàn toàn trùng nhau. Ví dụ:
+Two factors increase confidence only when their compromise risks do not completely overlap. For example:
 
-- Password và email cùng dùng một password có thể bị chiếm cùng lúc;
-- Điện thoại chứa cả app email, SMS và TOTP không tạo ra ba thiết bị độc lập;
-- Recovery code lưu trong cùng điện thoại bị mất có thể mất cùng authenticator;
-- Hai security key được cất ở hai địa điểm riêng thường có tính độc lập vật lý tốt hơn.
+- A password and an email account reusing the same password can be compromised together;
+- A phone hosting an email app, SMS, and TOTP does not constitute three independent devices;
+- Recovery codes stored on the same lost phone can be lost alongside the authenticator;
+- Two security keys kept in separate physical locations typically provide better physical independence.
 
-Không chỉ đếm số factor. Hãy xem chúng được lưu ở đâu, ai có quyền truy cập, có cùng recovery path hay không và điều gì xảy ra khi một thiết bị bị chiếm.
+Do not merely count factors. Examine where they are stored, who has access to them, whether they share a recovery path, and what happens if one device is compromised.
 
-### 3.3. Tính khả dụng và khả năng tiếp cận
+### 3.3. Availability and Accessibility
 
-Recovery phải có thể sử dụng trong điều kiện người dùng thực sự gặp sự cố. Không yêu cầu duy nhất một số điện thoại nếu người dùng có thể đổi số hoặc mất SIM; không yêu cầu duy nhất một thiết bị nếu đó là thiết bị đang bị mất. Cung cấp phương án dự phòng đủ an toàn và có hướng dẫn lưu trữ trước khi xảy ra sự cố.
+Recovery must remain usable under real-world failure conditions. Do not rely exclusively on a single phone number when users may change numbers or lose a SIM; do not depend exclusively on a single device when that is the exact device lost. Provide sufficiently secure backup options along with storage guidance before an incident occurs.
 
-### 3.4. Giới hạn quyền sau recovery
+### 3.4. Restrict Privileges After Recovery
 
-Ngay sau khi recovery thành công, hệ thống có thể áp dụng thời gian bảo vệ:
+Immediately following successful recovery, the system can enforce a protection window:
 
-- Thu hồi session và refresh token cũ;
-- Yêu cầu đăng ký lại MFA/passkey;
-- Tạm giới hạn thay đổi email, payment destination hoặc quyền quản trị;
-- Gửi thông báo qua kênh cũ còn tin cậy;
-- Theo dõi đăng nhập và hành động nhạy cảm trong khoảng thời gian xác định.
+- Revoke old sessions and refresh tokens;
+- Require re-enrolling MFA/passkeys;
+- Temporarily restrict changing email, payment destinations, or administrative roles;
+- Send notifications through a still-trusted old channel;
+- Monitor sign-ins and sensitive actions for a defined period.
 
-Thời gian chờ hoặc hạn chế phải dựa trên rủi ro, được giải thích và có đường xử lý cho trường hợp hợp lệ.
+Waiting periods or restrictions must be risk-based, clearly explained, and paired with an escalation path for legitimate cases.
 
-## 4. Các loại recovery factor
+## 4. Types of Recovery Factors
 
-Không có một factor phù hợp mọi người dùng. Mỗi loại có ưu điểm, giới hạn và điều kiện vận hành riêng.
+No single factor fits every user. Each option carries distinct strengths, limitations, and operational requirements.
 
-| Loại | Cách dùng | Điểm mạnh | Rủi ro/giới hạn |
+| Type | Usage | Strengths | Risks/limitations |
 | --- | --- | --- | --- |
-| **Recovery code** | Nhập mã dùng một lần đã cấp trước | Không phụ thuộc mạng hoặc thiết bị đang mất | Có thể bị chụp/lưu không an toàn; phải bảo vệ như bí mật |
-| **Backup passkey** | Dùng passkey trên thiết bị hoặc authenticator khác | Phishing-resistant nếu triển khai đúng WebAuthn | Có thể mất cùng thiết bị; đồng bộ passkey phụ thuộc tài khoản hệ sinh thái |
-| **Security key dự phòng** | Dùng khóa vật lý thứ hai | Tách biệt thiết bị chính, có thể chống phishing | Có thể bị mất hoặc hỏng; cần lưu ở nơi an toàn |
-| **Backup TOTP** | Dùng authenticator thứ hai hoặc secret dự phòng | Có thể hoạt động offline | Seed là bí mật lâu dài; mã có thể bị phishing/relay |
-| **Email recovery** | Nhận link hoặc xác nhận tại hộp thư dự phòng | Dễ dùng và phổ biến | Hộp thư có thể bị chiếm; không mặc định mạnh hơn MFA |
-| **Phone/SMS recovery** | Nhận OTP qua số đã xác minh | Phổ biến, dễ tiếp cận | SIM swap, port-out, chuyển tiếp SMS, mất số |
-| **Recovery contact** | Người được chỉ định xác nhận theo quy trình | Có thể giúp người dùng không còn thiết bị | Social engineering, thông đồng, người liên hệ không sẵn có |
-| **Helpdesk/administrator review** | Nhân viên xác minh theo quy trình | Hỗ trợ trường hợp mất mọi factor | Rủi ro insider, giả mạo và quy trình không nhất quán |
-| **Certificate/PKI recovery** | Dùng certificate hoặc quy trình cấp lại certificate | Phù hợp môi trường quản lý thiết bị | Cần PKI, thu hồi và bảo vệ private key |
+| **Recovery code** | Enter a pre-issued single-use code | Independent of network or the lost device | Can be photographed or stored insecurely; must be protected as a secret |
+| **Backup passkey** | Use a passkey on another device or authenticator | Phishing-resistant when WebAuthn is implemented properly | Can be lost with the device; passkey sync depends on the ecosystem account |
+| **Backup security key** | Use a second physical key | Isolated from the primary device; can be phishing-resistant | Can be lost or damaged; must be stored safely |
+| **Backup TOTP** | Use a second authenticator or backup secret | Works offline | Seed is a long-lived secret; codes can be phished/relayed |
+| **Email recovery** | Receive a link or confirmation at a backup mailbox | Easy to use and widely available | Mailbox can be compromised; not inherently stronger than MFA |
+| **Phone/SMS recovery** | Receive an OTP via a verified number | Common and accessible | SIM swap, port-out, SMS forwarding, number loss |
+| **Recovery contact** | A designated person confirms per workflow | Can help users who lost all devices | Social engineering, collusion, contact unavailability |
+| **Helpdesk/administrator review** | Staff verify following policy | Supports cases where all factors are lost | Insider risk, impersonation, and inconsistent processes |
+| **Certificate/PKI recovery** | Use a certificate or certificate re-issuance flow | Fits managed device environments | Requires PKI, revocation, and private key protection |
 
-## 5. Recovery code
+## 5. Recovery Codes
 
-Recovery code là một bí mật ngẫu nhiên được tạo trước và cấp cho người dùng để sử dụng khi mất phương thức đăng nhập chính. Đây thường là phương án hữu ích vì không cần điện thoại, mạng di động hay hộp thư hoạt động tại thời điểm recovery.
+A recovery code is a pre-generated random secret issued to users for use when they lose their primary sign-in method. It is often a practical option because it does not require a working phone, mobile network, or mailbox at recovery time.
 
-### 5.1. Sinh mã
+### 5.1. Code Generation
 
-- Dùng CSPRNG với entropy đủ lớn;
-- Tạo một hoặc nhiều mã riêng biệt, không dùng mã tuần tự;
-- Không chứa user ID, email hoặc thông tin dễ đoán;
-- Hiển thị một lần khi tạo hoặc cấp lại;
-- Không gửi recovery code qua email/chat không được bảo vệ;
-- Không ghi plaintext vào log, analytics hoặc support ticket.
+- Use a CSPRNG with sufficient entropy;
+- Generate one or more distinct codes; never use sequential codes;
+- Do not embed user IDs, email addresses, or predictable values;
+- Display once upon creation or regeneration;
+- Do not send recovery codes over unprotected email or chat;
+- Never write plaintext codes to logs, analytics, or support tickets.
 
-### 5.2. Lưu trữ phía server
+### 5.2. Server-Side Storage
 
-Nếu server chỉ cần xác minh mã do người dùng nhập, có thể lưu hash an toàn của recovery code thay vì plaintext. Khi người dùng nhập:
+If the server only needs to verify user-submitted codes, it can store a secure hash of each recovery code instead of plaintext. When the user submits a code:
 
-1. Chuẩn hóa định dạng theo quy tắc;
-2. Tìm bản ghi phù hợp bằng cơ chế lookup an toàn;
-3. So sánh hash bằng phương thức phù hợp;
-4. Kiểm tra account, purpose, trạng thái và thời hạn;
-5. Tiêu thụ mã nguyên tử;
-6. Ghi audit mà không ghi mã.
+1. Normalize the format according to defined rules;
+2. Find the matching record via a secure lookup mechanism;
+3. Compare hashes using an appropriate method;
+4. Verify account, purpose, state, and expiration;
+5. Atomically consume the code;
+6. Write an audit entry without logging the code.
 
-Với mã entropy cao, hash mật mã phù hợp có thể dùng để lưu lookup; không áp dụng password hashing chậm một cách máy móc nếu thiết kế cần tra cứu token ngẫu nhiên. Chọn giải pháp theo threat model và thư viện đã được kiểm chứng.
+For high-entropy codes, an appropriate cryptographic hash can be used for lookup storage; do not mechanically apply slow password hashing if the design requires looking up random tokens. Choose the scheme based on your threat model and vetted libraries.
 
-### 5.3. One-time use và chống replay
+### 5.3. One-Time Use and Anti-Replay
 
-Một recovery code chỉ được chấp nhận một lần. Việc kiểm tra và đánh dấu consumed phải nguyên tử để hai request đồng thời không thể cùng dùng một mã. Giới hạn số lần nhập sai theo account, IP/device signal và toàn dịch vụ.
+A recovery code must only be accepted once. Checking and marking the code as consumed must be atomic so two concurrent requests cannot use the same code. Rate-limit failed attempts by account, IP/device signals, and service-wide.
 
-### 5.4. Cấp lại bộ mã
+### 5.4. Regenerating Code Sets
 
-Khi người dùng tạo bộ recovery code mới:
+When a user generates a new set of recovery codes:
 
-- Vô hiệu toàn bộ mã còn lại của bộ cũ;
-- Hiển thị bộ mới một lần;
-- Yêu cầu xác thực đủ mạnh trước khi cấp;
-- Gửi thông báo tới kênh đã đăng ký;
-- Ghi thời điểm và actor.
+- Invalidate all remaining codes from the old set;
+- Display the new set once;
+- Require sufficiently strong authentication before issuance;
+- Send a notification to the registered channel;
+- Record the timestamp and actor.
 
-Không để mã cũ và mới cùng tồn tại vô thời hạn nếu người dùng tin rằng bộ cũ đã bị lộ.
+Do not leave old and new sets active indefinitely if the user believes the old set was exposed.
 
-## 6. Backup passkey và security key
+## 6. Backup Passkeys and Security Keys
 
-Passkey/WebAuthn có thể là phương thức đăng nhập chính hoặc phương án dự phòng. Một người dùng có thể đăng ký nhiều passkey trên các thiết bị khác nhau hoặc thêm security key vật lý dự phòng.
+Passkeys/WebAuthn can serve as either primary sign-in or a backup mechanism. Users can enroll multiple passkeys across different devices or add a physical backup security key.
 
-### 6.1. Backup passkey
+### 6.1. Backup Passkeys
 
-Backup passkey nên được đăng ký khi người dùng vẫn còn một phương thức xác thực đáng tin cậy. RP xác minh registration ceremony theo WebAuthn: challenge, origin, RP ID hash, credential ID và flags theo policy. Private key ở authenticator; server lưu public key và metadata cần thiết.
+Backup passkeys should be enrolled while the user still holds a trusted authentication method. The RP verifies the registration ceremony per WebAuthn: challenge, origin, RP ID hash, credential ID, and flags according to policy. The private key stays on the authenticator; the server stores the public key and required metadata.
 
-Passkey đồng bộ qua hệ sinh thái có thể giúp phục hồi khi đổi thiết bị, nhưng khả năng sử dụng phụ thuộc vào tài khoản đồng bộ, thiết bị và chính sách nhà cung cấp. Không mặc định mọi passkey được đồng bộ hoặc mọi thiết bị đều có thể khôi phục như nhau.
+Ecosystem-synced passkeys can assist recovery when changing devices, though usability depends on the sync account, device, and provider policies. Never assume every passkey is synced or every device recovers identically.
 
-### 6.2. Security key dự phòng
+### 6.2. Backup Security Keys
 
-Với tài khoản có giá trị cao, có thể cấp hai security key:
+For high-value accounts, two security keys can be provisioned:
 
-- Một key dùng thường ngày;
-- Một key dự phòng cất ở nơi riêng, an toàn;
-- Cả hai được đăng ký trong cùng account qua quy trình xác thực;
-- Có nhãn để người dùng nhận biết và thu hồi đúng key;
-- Kiểm tra định kỳ key dự phòng còn hoạt động.
+- One key for daily use;
+- One backup key stored in a separate, secure location;
+- Both enrolled on the same account through an authenticated workflow;
+- Labeled so the user can identify and revoke the right key;
+- Periodically tested to ensure the backup key still works.
 
-Không để key dự phòng cắm thường trực cùng thiết bị chính nếu mục tiêu là tách biệt rủi ro vật lý.
+Do not keep the backup key permanently plugged into the primary device if the goal is physical risk separation.
 
-### 6.3. Mất một passkey
+### 6.3. Losing One Passkey
 
-Nếu còn passkey khác, người dùng có thể xác thực bằng key còn lại, sau đó thu hồi credential đã mất và đăng ký thay thế. Nếu không còn factor nào, cần chuyển sang recovery flow khác có assurance phù hợp; không cho phép support tự gắn passkey mới chỉ dựa trên email.
+If another passkey remains, the user can authenticate with the remaining key, revoke the lost credential, and enroll a replacement. If no factor remains, transition to another recovery flow with appropriate assurance; never allow support to attach a new passkey based solely on email.
 
-## 7. TOTP và authenticator dự phòng
+## 7. TOTP and Backup Authenticators
 
-TOTP có thể là recovery option nếu người dùng đã đăng ký một authenticator độc lập. Secret TOTP là bí mật dài hạn; bất kỳ ai có seed đều có thể tạo mã hợp lệ.
+TOTP can serve as a recovery option if the user has enrolled an independent authenticator. The TOTP secret is a long-lived secret; anyone holding the seed can generate valid codes.
 
-### 7.1. Dùng authenticator thứ hai
+### 7.1. Using a Secondary Authenticator
 
-Người dùng có thể đăng ký TOTP trên thiết bị dự phòng khi vẫn còn đăng nhập và hoàn tất xác minh. Mỗi authenticator nên có record riêng để người dùng gỡ một thiết bị mà không phải reset toàn bộ MFA.
+Users can enroll TOTP on a backup device while signed in and verified. Each authenticator should have its own record so users can remove a single device without resetting all MFA.
 
-### 7.2. Lưu secret
+### 7.2. Storing Secrets
 
-Server cần bảo vệ TOTP seed bằng mã hóa phù hợp và quản lý khóa riêng. Không ghi provisioning URI hoặc seed vào log. Nếu hệ thống chỉ giữ một bản sao secret, việc backup database và key management cần được tính đến trong disaster recovery.
+The server must protect TOTP seeds with appropriate encryption and separate key management. Never log provisioning URIs or seeds. If the system keeps only one copy of the secret, database backups and key management must be accounted for in disaster recovery.
 
-### 7.3. Giới hạn của TOTP
+### 7.3. Limitations of TOTP
 
-TOTP dễ triển khai nhưng mã có thể bị phishing hoặc relay theo thời gian. Không xem TOTP là phishing-resistant. Với tài khoản đặc quyền, ưu tiên passkey/security key hoặc phương thức có assurance phù hợp hơn.
+TOTP is easy to deploy, but codes can be phished or relayed in real time. Do not treat TOTP as phishing-resistant. For privileged accounts, prefer passkeys/security keys or methods offering stronger assurance.
 
-## 8. Email recovery
+## 8. Email Recovery
 
-Email recovery thường gửi link hoặc mã tới địa chỉ đã xác minh trước đó. Đây là một kênh hữu ích, nhưng độ mạnh phụ thuộc vào bảo mật hộp thư và việc email có được bảo vệ bằng MFA/passkey hay không.
+Email recovery typically sends a link or code to a previously verified address. This is a useful channel, but its strength depends on mailbox security and whether the email account itself is protected by MFA/passkeys.
 
-### 8.1. Điều kiện sử dụng
+### 8.1. Usage Conditions
 
-- Email phải được xác minh và gắn với account từ trước;
-- Không cho phép đổi email rồi dùng ngay email mới để recovery account cũ;
-- Link/mã có purpose riêng, TTL ngắn và one-time use;
-- Không chứa password hoặc credential mới trong email;
-- Không tạo session đặc quyền chỉ từ việc mở link;
-- Gửi thông báo tới kênh cũ khi recovery bắt đầu hoặc hoàn tất.
+- The email must already be verified and bound to the account;
+- Do not allow changing the email and immediately using the new email to recover the old account;
+- Links/codes must have a dedicated purpose, short TTL, and single-use semantics;
+- Never include passwords or new credentials in emails;
+- Never create a privileged session solely from opening a link;
+- Notify the old channel when recovery begins or completes.
 
-### 8.2. Hộp thư bị chiếm
+### 8.2. Compromised Mailboxes
 
-Nếu attacker kiểm soát email, email recovery có thể trở thành đường takeover. Với account nhạy cảm, cần thêm factor độc lập, thời gian chờ, review hoặc giới hạn action sau recovery. Không coi email recovery và email notification là hai bằng chứng độc lập.
+If an attacker controls the email account, email recovery becomes a takeover path. For sensitive accounts, require an independent factor, waiting periods, review, or post-recovery action restrictions. Never treat email recovery and email notification as two independent pieces of evidence.
 
-### 8.3. Email không còn truy cập
+### 8.3. Loss of Email Access
 
-Người dùng không còn hộp thư phải có một quy trình khác như backup authenticator, recovery code hoặc identity proofing/support. Không yêu cầu họ truy cập lại chính email đã mất để chứng minh họ không còn truy cập email.
+Users who no longer have access to their mailbox must have an alternative workflow such as a backup authenticator, recovery codes, or identity proofing/support. Never require them to access the very lost email account to prove they lost access to it.
 
-## 9. Phone và SMS recovery
+## 9. Phone and SMS Recovery
 
-SMS OTP dễ tiếp cận nhưng có các rủi ro đặc thù:
+SMS OTPs are accessible, but carry specific risks:
 
-- SIM swap hoặc port-out;
-- Nhân viên nhà mạng bị social engineering;
-- SMS forwarding hoặc malware;
-- Số điện thoại được tái cấp cho người khác;
-- Roaming, mất sóng hoặc không còn giữ số.
+- SIM swap or port-out;
+- Carrier staff subjected to social engineering;
+- SMS forwarding or malware;
+- Phone number recycling to another person;
+- Roaming, lack of signal, or losing the number.
 
-### 9.1. Quản lý số điện thoại
+### 9.1. Managing Phone Numbers
 
-Số điện thoại cần được xác minh trước khi trở thành recovery factor. Thay đổi số phải yêu cầu xác thực bằng factor hiện có hoặc quy trình recovery đủ mạnh. Không cho phép người dùng thay số trong cùng một phiên recovery chưa hoàn tất rồi dùng số mới để tự xác nhận.
+Phone numbers must be verified before becoming a recovery factor. Changing a number must require authentication with an existing factor or a sufficiently strong recovery workflow. Never allow a user to change their phone number within an incomplete recovery session and then use the new number to self-verify.
 
-### 9.2. OTP controls
+### 9.2. OTP Controls
 
-- TTL ngắn;
-- Giới hạn số lần thử và gửi lại;
-- Rate limit theo account, destination và nguồn request;
-- Không dùng lại OTP giữa các purpose;
-- Không ghi plaintext OTP;
-- Có cooldown và phát hiện SMS bombing;
-- Không để thông báo lỗi tiết lộ account có tồn tại hay không.
+- Short TTL;
+- Attempt and resend limits;
+- Rate limiting by account, destination, and request source;
+- Never reuse OTPs across purposes;
+- Never log plaintext OTPs;
+- Cooldowns and SMS bombing detection;
+- Never let error messages leak whether an account exists.
 
-### 9.3. Không dùng SMS làm fallback phổ quát
+### 9.3. Avoid Using SMS as a Universal Fallback
 
-Nếu chính sách yêu cầu phishing resistance, SMS OTP không đáp ứng yêu cầu đó. Có thể dùng SMS cho tài khoản rủi ro thấp hoặc như một tín hiệu trong recovery có kiểm soát, nhưng không tự động hạ assurance của mọi account xuống SMS.
+If policy requires phishing resistance, SMS OTP does not meet that requirement. SMS may be used for low-risk accounts or as one signal in a controlled recovery flow, but do not automatically downgrade every account's assurance level to SMS.
 
-## 10. Recovery contact và social recovery
+## 10. Recovery Contacts and Social Recovery
 
-Một số hệ thống cho phép người dùng chỉ định người liên hệ đáng tin cậy hoặc nhóm người hỗ trợ recovery. Cách này có thể hữu ích khi người dùng mất mọi thiết bị, nhưng cần tránh biến người thân/bạn bè thành một điểm takeover dễ bị social engineering.
+Some systems let users designate trusted contacts or a group of people to assist with recovery. This can help when users lose all devices, but care is needed to avoid turning friends or family into an easily social-engineered takeover point.
 
-### 10.1. Thiết kế recovery contact
+### 10.1. Designing Recovery Contacts
 
-- Người liên hệ phải chấp nhận lời mời và xác minh danh tính của họ;
-- Việc thêm hoặc thay recovery contact cần xác thực mạnh từ account owner;
-- Thông báo tới các kênh hiện tại khi danh sách thay đổi;
-- Có thời gian chờ trước khi contact mới được dùng;
-- Quy định số người cần xác nhận và điều kiện quorum;
-- Không tiết lộ dữ liệu account nhạy cảm cho contact;
-- Ghi audit mọi yêu cầu và quyết định.
+- Contacts must accept the invitation and verify their identity;
+- Adding or changing recovery contacts requires strong authentication from the account owner;
+- Notify existing channels whenever the contact list changes;
+- Enforce a waiting period before a newly added contact can be used;
+- Define how many contacts must confirm and quorum rules;
+- Do not expose sensitive account data to contacts;
+- Audit every request and decision.
 
-### 10.2. Quorum và độc lập
+### 10.2. Quorum and Independence
 
-Nếu cần nhiều contact, yêu cầu hai trong ba người có thể giảm rủi ro một contact bị chiếm. Tuy nhiên, các contact có thể cùng một gia đình, cùng thiết bị hoặc cùng bị lừa; số lượng không đảm bảo độc lập. Hãy đánh giá quan hệ, kênh liên lạc và cách xác minh của từng contact.
+Where multiple contacts are needed, requiring two out of three can reduce single-contact compromise risk. However, contacts may belong to the same household, share devices, or be tricked together; headcount alone does not guarantee independence. Evaluate relationships, communication channels, and verification methods for each contact.
 
-### 10.3. Chống thông đồng và social engineering
+### 10.3. Preventing Collusion and Social Engineering
 
-Recovery contact chỉ cung cấp bằng chứng theo quy trình, không được tự cấp role hoặc credential. Có thể cần thêm thời gian chờ, thông báo cho account owner và xác minh độc lập trước khi thay đổi authenticator.
+Recovery contacts only supply evidence according to workflow; they must never directly grant roles or credentials. Waiting periods, owner notifications, and independent verification may be needed before changing authenticators.
 
-## 11. Helpdesk và administrator-assisted recovery
+## 11. Helpdesk and Administrator-Assisted Recovery
 
-Helpdesk có thể hỗ trợ người dùng mất mọi factor, nhưng đây là điểm có nguy cơ social engineering và insider abuse cao.
+The helpdesk can assist users who have lost all factors, but it represents a high-risk target for social engineering and insider abuse.
 
-### 11.1. Quy trình cần có
+### 11.1. Required Workflow
 
-- Xác minh danh tính theo bằng chứng đã được tổ chức phê duyệt;
-- Phân tách người tiếp nhận yêu cầu và người duyệt với account nhạy cảm;
-- Không dùng câu hỏi bảo mật dựa trên thông tin công khai làm bằng chứng duy nhất;
-- Không yêu cầu người dùng đọc password, OTP hoặc recovery code;
-- Không cho nhân viên biết hoặc đặt password mới;
-- Dùng recovery transaction có thời hạn, purpose và audit;
-- Gửi thông báo qua kênh cũ nếu còn khả năng;
-- Giới hạn quyền sau recovery và thu hồi session/token nghi ngờ.
+- Verify identity using organization-approved evidence;
+- Separate request intake from approval for sensitive accounts;
+- Never rely on security questions based on public data as sole evidence;
+- Never ask users to read out passwords, OTPs, or recovery codes;
+- Never allow staff to know or set new passwords;
+- Use time-bounded, purpose-bound, and audited recovery transactions;
+- Send notifications to the old channel if still reachable;
+- Restrict post-recovery privileges and revoke suspected sessions/tokens.
 
-### 11.2. Không biến support thành bypass
+### 11.2. Do Not Turn Support into a Bypass
 
-Nếu người dùng có thể gọi helpdesk, cung cấp tên, email và vài thông tin cá nhân để bỏ MFA, attacker sẽ nhắm vào helpdesk. Quy trình cần chống giả mạo, ghi nhận lý do ngoại lệ, review và giám sát các yêu cầu bất thường.
+If someone can call the helpdesk, provide a name, email, and a few personal details to strip MFA, attackers will target the helpdesk. Workflows must resist impersonation, log exception justifications, review actions, and monitor anomalous requests.
 
-### 11.3. Break-glass account
+### 11.3. Break-Glass Accounts
 
-Tổ chức có thể cần tài khoản khẩn cấp cho sự cố IdP hoặc mất hệ thống xác thực. Tài khoản này cần số lượng ít, quyền tối thiểu, credential được cất giữ có kiểm soát, phê duyệt kép, audit độc lập và diễn tập định kỳ. Không dùng break-glass như đường recovery tiện lợi hàng ngày.
+Organizations may need emergency accounts for IdP outages or authentication system failures. These accounts must be few in number, least-privileged, stored with controlled credentials, subject to dual approval, independently audited, and periodically rehearsed. Never use break-glass accounts as an everyday recovery convenience.
 
-## 12. Đánh giá độ mạnh và tính độc lập của recovery factor
+## 12. Evaluating Recovery Factor Strength and Independence
 
-Không nên xếp hạng factor chỉ bằng một bảng mạnh/yếu cố định. Đánh giá phụ thuộc vào account, threat model, thiết bị, kênh và quy trình.
+Factors should not be ranked solely by a rigid strong/weak table. Evaluation depends on the account, threat model, device, channel, and workflow.
 
-| Factor | Phishing resistance | Phụ thuộc thiết bị/kênh | Điểm cần xem xét |
+| Factor | Phishing resistance | Device/channel dependency | Key considerations |
 | --- | --- | --- | --- |
-| Recovery code | Không chống phishing tự thân | Phụ thuộc nơi lưu | Bí mật có entropy cao, one-time use |
-| Passkey/WebAuthn | Có thể chống phishing nhờ RP ID/origin | Authenticator và khả năng truy cập | User verification, đồng bộ và thiết bị dự phòng |
-| Security key | Có thể chống phishing | Khóa vật lý | Bảo quản độc lập và quy trình thu hồi |
-| TOTP | Không chống phishing tốt | App và seed | Seed compromise, relay và backup |
-| Email link | Không chống phishing tự thân | Hộp thư | Bảo mật email và account linking |
-| SMS OTP | Không chống phishing tốt | Số/SIM/nhà mạng | SIM swap, port-out và tái cấp số |
-| Recovery contact | Phụ thuộc quy trình | Người liên hệ và kênh của họ | Social engineering và thông đồng |
-| Helpdesk | Phụ thuộc proofing/controls | Nhân viên và quy trình | Insider risk, consistency và audit |
+| Recovery code | Not inherently phishing-resistant | Depends on storage location | High-entropy secret, one-time use |
+| Passkey/WebAuthn | Can be phishing-resistant via RP ID/origin | Authenticator and accessibility | User verification, sync, and backup devices |
+| Security key | Can be phishing-resistant | Physical key | Independent storage and revocation workflow |
+| TOTP | Weak against phishing | App and seed | Seed compromise, relay, and backups |
+| Email link | Not inherently phishing-resistant | Mailbox | Email security and account linking |
+| SMS OTP | Weak against phishing | Number/SIM/carrier | SIM swap, port-out, and number recycling |
+| Recovery contact | Depends on workflow | Contacts and their channels | Social engineering and collusion |
+| Helpdesk | Depends on proofing/controls | Staff and workflow | Insider risk, consistency, and audit |
 
-Với account có giá trị cao, recovery thường cần nhiều lớp bằng chứng và hạn chế sau khôi phục. Với account rủi ro thấp, có thể chấp nhận flow đơn giản hơn nhưng vẫn cần chống replay, brute force và account enumeration.
+For high-value accounts, recovery typically requires layered evidence and post-recovery restrictions. For low-risk accounts, simpler flows may be acceptable, though replay, brute-force, and account enumeration defenses are still required.
 
-## 13. Recovery flow và ràng buộc giao dịch
+## 13. Recovery Flow and Transaction Binding
 
-Recovery factor chỉ là một phần của quy trình. Một flow tổng quát:
+A recovery factor is only one part of the workflow. A general flow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng yêu cầu recovery"] --> B["Tạo recovery transaction"]
-    B --> C["Kiểm tra account state và rate limit"]
-    C --> D["Chọn factor/bằng chứng phù hợp"]
-    D --> E["Xác minh proof và purpose"]
-    E --> F{"Đạt policy?"}
-    F -->|"Không"| G["Từ chối / review / thử phương án hợp lệ"]
-    F -->|"Có"| H["Áp dụng delay hoặc approval nếu cần"]
-    H --> I["Thu hồi hoặc thay credential bị mất"]
-    I --> J["Tạo credential mới và giới hạn session"]
-    J --> K["Thông báo, audit và giám sát"]
+    A["User requests recovery"] --> B["Create recovery transaction"]
+    B --> C["Check account state and rate limit"]
+    C --> D["Select appropriate factor/evidence"]
+    D --> E["Verify proof and purpose"]
+    E --> F{"Meets policy?"}
+    F -->|"No"| G["Reject / review / try valid option"]
+    F -->|"Yes"| H["Apply delay or approval if needed"]
+    H --> I["Revoke or replace lost credential"]
+    I --> J["Create new credential and limit session"]
+    J --> K["Notify, audit, and monitor"]
 ~~~
 
-### 13.1. Recovery transaction
+### 13.1. Recovery Transaction
 
-Transaction cần ràng buộc:
+Transactions should bind:
 
 - Subject/account reference;
-- Purpose cụ thể: reset password, thay MFA, phục hồi passkey hay đổi contact;
-- Factor được dùng và bằng chứng đã xác minh;
-- Thời điểm tạo/hết hạn;
-- Số lần thử và trạng thái;
-- Tenant/client nếu account thuộc nhiều tổ chức;
-- Recovery action dự kiến;
-- Actor hoặc reviewer nếu có.
+- Specific purpose: reset password, replace MFA, recover passkey, or change contact;
+- Factor used and verified evidence;
+- Creation and expiration timestamps;
+- Attempt count and status;
+- Tenant/client if the account spans multiple organizations;
+- Intended recovery action;
+- Actor or reviewer, if any.
 
-Một link khôi phục password không được dùng để thêm passkey hoặc thay email nếu purpose không cho phép. Nếu người dùng thay đổi mục tiêu trong flow, tạo transaction mới và xác minh lại theo policy.
+A password recovery link must not be allowed to add a passkey or change an email if its purpose does not permit it. If the user changes goals mid-flow, create a new transaction and re-verify per policy.
 
-### 13.2. Ràng buộc với account
+### 13.2. Account Binding
 
-Không cho phép người dùng nhập một email rồi nhận recovery token mà không chứng minh mối liên hệ với account. Token phải gắn server-side với subject đã xác định, không chỉ với chuỗi email từ request.
+Do not let a user enter an email address and receive a recovery token without proving its association with the account. Tokens must be bound server-side to a resolved subject, not merely to an email string from the request.
 
-### 13.3. One-time consumption và race
+### 13.3. One-Time Consumption and Race Conditions
 
-Xác minh factor, cập nhật trạng thái và tiêu thụ token phải nguyên tử. Hai request đồng thời không được cùng khôi phục account hoặc cấp hai credential mới từ một proof. Cần idempotency cho retry sau timeout mà không cho phép replay.
+Factor verification, state updates, and token consumption must be atomic. Two concurrent requests must not both recover an account or issue two new credentials from a single proof. Provide idempotency for retries after timeouts without permitting replay.
 
-## 14. Sau khi recovery thành công
+## 14. Post-Recovery Actions
 
-Recovery thành công không có nghĩa mọi thứ trở lại trạng thái cũ. Cần xử lý các credential và session có thể đã bị attacker kiểm soát.
+Successful recovery does not mean everything returns to its prior state. Credentials and sessions that an attacker may have controlled must be addressed.
 
-### 14.1. Thu hồi theo nguyên nhân
+### 14.1. Revocation Based on Cause
 
-- Mất điện thoại: thu hồi authenticator/credential gắn với thiết bị đó;
-- Mất security key: thu hồi credential ID tương ứng và kiểm tra key còn lại;
-- Email bị chiếm: không tiếp tục tin email đó; xem xét thay contact và revoke session;
-- Nghi ngờ password bị lộ: reset password, thu hồi refresh token và session theo policy;
-- Compromise toàn account: thu hồi mọi session/token/API key/certificate liên quan và kiểm tra linked IdP.
+- Lost phone: revoke authenticators/credentials tied to that device;
+- Lost security key: revoke the corresponding credential ID and check remaining keys;
+- Compromised email: stop trusting that email; consider changing contacts and revoking sessions;
+- Suspected password exposure: reset password, revoke refresh tokens and sessions per policy;
+- Full account compromise: revoke all related sessions/tokens/API keys/certificates and inspect linked IdPs.
 
-### 14.2. Session sau recovery
+### 14.2. Post-Recovery Sessions
 
-Có thể cấp một recovery session giới hạn chỉ cho phép:
+A limited recovery session may be issued permitting only:
 
-- Thiết lập password hoặc passkey mới;
-- Đăng ký MFA dự phòng;
-- Xem trạng thái recovery;
-- Hoàn tất các bước bắt buộc.
+- Setting a new password or passkey;
+- Enrolling backup MFA;
+- Viewing recovery status;
+- Completing mandatory steps.
 
-Không cho recovery session truy cập dữ liệu nhạy cảm hoặc thay đổi payment destination/role trước khi hoàn tất enrollment và thời gian bảo vệ cần thiết.
+Do not allow a recovery session to access sensitive data or change payment destinations/roles before enrollment and any required protection window are completed.
 
-### 14.3. Thông báo và cảnh báo
+### 14.3. Notifications and Alerts
 
-Thông báo cho kênh đã đăng ký trước recovery nếu còn tin cậy và cho kênh mới sau khi được xác minh. Nội dung nên nêu thời điểm, thay đổi đã xảy ra và cách báo cáo nếu không phải người dùng thực hiện. Không chứa password, OTP, recovery code hoặc token.
+Notify channels registered prior to recovery if still trusted, as well as new channels once verified. Messages should state the timestamp, changes made, and how to report if the user did not initiate the request. Never include passwords, OTPs, recovery codes, or tokens.
 
-### 14.4. Thời gian chờ
+### 14.4. Waiting Periods
 
-Với thay đổi có rủi ro cao, có thể áp dụng cooldown trước khi cho phép hành động tiếp theo. Thời gian chờ không thay thế xác minh; nó tạo cơ hội phát hiện và phản ứng nếu recovery bị thực hiện bởi attacker. Phải có cơ chế xử lý khi người dùng thực sự cần truy cập khẩn cấp.
+For high-risk changes, a cooldown may apply before permitting subsequent actions. Waiting periods do not replace verification; they create an opportunity to detect and respond if recovery was initiated by an attacker. Provide an escalation path when users genuinely need emergency access.
 
-## 15. Account recovery trong SSO và tenant
+## 15. Account Recovery in SSO and Multi-Tenant Environments
 
-Trong hệ thống federation, RP có thể không quản lý password của người dùng. Recovery thường diễn ra ở IdP; RP cần xử lý session, linked identity và membership của mình.
+In federated systems, an RP might not manage user passwords. Recovery typically happens at the IdP; the RP must handle its own sessions, linked identities, and memberships.
 
-### 15.1. Recovery tại IdP
+### 15.1. Recovery at the IdP
 
-Người dùng khôi phục account ở IdP. RP chỉ nhận kết quả authentication mới sau khi IdP xác minh. RP không nên tự tạo đường recovery riêng yếu hơn để bỏ qua policy của IdP nếu danh tính được quản lý tập trung.
+Users recover their accounts at the IdP. The RP only receives a fresh authentication result after the IdP verifies them. The RP should not create its own weaker recovery path that bypasses IdP policy when identities are centrally managed.
 
-### 15.2. RP session còn tồn tại
+### 15.2. Lingering RP Sessions
 
-Người dùng có thể khôi phục account tại IdP nhưng session RP cũ vẫn còn. Tổ chức cần logout/revocation protocol, session version hoặc kiểm tra account state để thu hồi session cũ theo SLA.
+A user may recover their account at the IdP while old RP sessions remain active. Organizations need logout/revocation protocols, session versioning, or account state checks to revoke old sessions within SLA.
 
-### 15.3. Nhiều tenant
+### 15.3. Multiple Tenants
 
-Một người có thể có membership ở nhiều tenant. Recovery account toàn cục không nên tự cấp lại membership đã bị thu hồi ở tenant cụ thể. Sau recovery, RP vẫn kiểm tra membership và authorization hiện tại.
+A user may hold memberships across multiple tenants. Global account recovery must not automatically reinstate a membership previously revoked in a specific tenant. After recovery, the RP must still check current membership and authorization.
 
-### 15.4. Linked identity bị compromise
+### 15.4. Compromised Linked Identities
 
-Nếu một IdP liên kết bị chiếm, cần xem xét gỡ liên kết, thu hồi session và yêu cầu xác minh lại. Không tự động chuyển quyền sở hữu sang một IdP khác chỉ vì email trùng.
+If a linked IdP is compromised, consider unlinking it, revoking sessions, and requiring re-verification. Never automatically transfer ownership to another IdP solely because email addresses match.
 
-## 16. Những cuộc tấn công nhắm vào recovery
+## 16. Attacks Against Recovery
 
-| Threat | Cách xảy ra | Kiểm soát |
+| Threat | How it happens | Controls |
 | --- | --- | --- |
-| **Email takeover** | Attacker chiếm hộp thư và dùng recovery link | Factor độc lập, notification và delay |
-| **SIM swap** | Attacker chiếm số điện thoại | Không phụ thuộc SMS duy nhất; xác minh thay đổi số |
-| **Recovery code theft** | Mã bị chụp hoặc lưu cùng thiết bị | Hiển thị một lần, hash server-side, revoke/regenerate |
-| **Helpdesk social engineering** | Giả danh người dùng để nhân viên reset MFA | Proofing, dual control, audit và training |
-| **Recovery contact collusion** | Contact bị lừa hoặc thông đồng | Quorum, delay, owner notification |
-| **Account pre-hijacking** | Attacker đăng ký trước email/identity | Claim flow, identity binding và credential reset |
-| **Token replay** | Link/code recovery bị dùng lại | TTL, purpose binding, one-time atomic consumption |
-| **Enumeration** | Dò account qua thông báo recovery | Phản hồi chung và rate limit |
-| **Brute force** | Đoán OTP/recovery code | Entropy, attempt limit và monitoring |
-| **Session persistence** | Attacker giữ session sau recovery | Revoke session/token và kiểm tra version |
-| **Factor replacement race** | Hai request thay recovery factor đồng thời | Transaction/lock và reauthentication |
-| **Recovery bypass** | Recovery yếu hơn login | Assurance tương xứng, review và hạn chế sau recovery |
+| **Email takeover** | Attacker compromises mailbox and uses recovery link | Independent factors, notifications, and delays |
+| **SIM swap** | Attacker hijacks the phone number | Do not rely solely on SMS; verify number changes |
+| **Recovery code theft** | Codes photographed or stored on the same device | Display once, hash server-side, revoke/regenerate |
+| **Helpdesk social engineering** | Impersonating user so staff reset MFA | Proofing, dual control, audit, and training |
+| **Recovery contact collusion** | Contacts deceived or colluding | Quorum, delays, owner notifications |
+| **Account pre-hijacking** | Attacker pre-registers email/identity | Claim flow, identity binding, and credential reset |
+| **Token replay** | Recovery link/code reused | TTL, purpose binding, one-time atomic consumption |
+| **Enumeration** | Probing accounts via recovery responses | Generic responses and rate limits |
+| **Brute force** | Guessing OTPs/recovery codes | Entropy, attempt limits, and monitoring |
+| **Session persistence** | Attacker retains session after recovery | Revoke sessions/tokens and check version |
+| **Factor replacement race** | Two requests replace recovery factor concurrently | Transactions/locks and reauthentication |
+| **Recovery bypass** | Recovery weaker than sign-in | Commensurate assurance, review, and post-recovery limits |
 
-## 17. Audit, privacy và quản trị recovery factor
+## 17. Audit, Privacy, and Recovery Factor Governance
 
-Recovery factor là dữ liệu bảo mật nhạy cảm. Hệ thống cần quản lý vòng đời từ đăng ký tới thu hồi.
+Recovery factors are sensitive security data. Systems must manage their lifecycle from enrollment through revocation.
 
-### 17.1. Audit event
+### 17.1. Audit Events
 
-Nên ghi:
+Record:
 
-- Factor được đăng ký, xác minh, sử dụng, thay thế hoặc thu hồi;
-- Recovery transaction được bắt đầu, duyệt, từ chối hoặc hết hạn;
-- Actor, reviewer, tenant và purpose;
-- Thời điểm, kết quả và reason code;
-- Session/token được revoke;
-- Notification được gửi và trạng thái gửi;
-- Policy version và phương thức proofing.
+- Factor enrolled, verified, used, replaced, or revoked;
+- Recovery transaction started, approved, rejected, or expired;
+- Actor, reviewer, tenant, and purpose;
+- Timestamp, outcome, and reason code;
+- Sessions/tokens revoked;
+- Notifications sent and delivery status;
+- Policy version and proofing method.
 
-Không ghi recovery code, OTP, TOTP seed, private key, activation token, session cookie hoặc refresh token nguyên dạng.
+Never log raw recovery codes, OTPs, TOTP seeds, private keys, activation tokens, session cookies, or refresh tokens.
 
-### 17.2. Hiển thị factor cho người dùng
+### 17.2. Displaying Factors to Users
 
-Trang bảo mật có thể hiển thị:
+Security settings pages can display:
 
-- Loại factor;
-- Nhãn do người dùng đặt;
-- Thời điểm đăng ký và sử dụng gần nhất nếu có;
-- Trạng thái active/revoked;
-- Hướng dẫn tạo hoặc lưu phương án dự phòng.
+- Factor type;
+- User-defined label;
+- Registration and last-used timestamps, if available;
+- Active/revoked status;
+- Guidance for creating or storing backup options.
 
-Không hiển thị secret hoặc recovery code cũ. Không để user agent hoặc vị trí IP được diễn giải như tên thiết bị chắc chắn.
+Do not display old secrets or recovery codes. Do not present user-agent strings or IP locations as definitive device names.
 
-### 17.3. Retention và quyền truy cập
+### 17.3. Retention and Access Control
 
-Giới hạn người có thể xem recovery event. Giữ audit đủ lâu cho điều tra theo policy, nhưng không giữ raw proof hoặc dữ liệu định danh vượt mục đích. Review quyền helpdesk/admin định kỳ và thu hồi khi nhân viên đổi vai trò.
+Restrict who can view recovery events. Retain audit logs long enough for investigations per policy, without holding raw proofs or identifying data beyond their purpose. Periodically review helpdesk/admin permissions and revoke access when staff change roles.
 
-## 18. Pseudocode recovery factor
+## 18. Recovery Factor Pseudocode
 
-### 18.1. Sử dụng recovery code
+### 18.1. Using a Recovery Code
 
 ~~~text
 use_recovery_code(account_ref, code, transaction):
@@ -460,7 +460,7 @@ use_recovery_code(account_ref, code, transaction):
     continue_recovery_with_limited_session(transaction)
 ~~~
 
-### 18.2. Thay factor bị mất
+### 18.2. Replacing a Lost Factor
 
 ~~~text
 replace_lost_factor(account, old_factor_ref, new_factor_proof):
@@ -480,107 +480,107 @@ replace_lost_factor(account, old_factor_ref, new_factor_proof):
     notify_existing_verified_channels(account)
 ~~~
 
-Pseudocode chỉ mô tả nguyên tắc. Triển khai cần xử lý factor uniqueness, concurrent updates, notification retry, key management, recovery policy, idempotency và các thao tác ngoài database.
+This pseudocode illustrates principles only. Implementations must handle factor uniqueness, concurrent updates, notification retries, key management, recovery policy, idempotency, and external operations outside the database.
 
-## 19. Kiểm thử recovery factor
+## 19. Testing Recovery Factors
 
-Test trong môi trường staging với account, factor và contact giả lập. Không dùng recovery code hoặc OTP của người dùng thật.
+Test in staging with simulated accounts, factors, and contacts. Never use real users' recovery codes or OTPs.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| Recovery code | Mã hợp lệ chưa dùng | Được chấp nhận theo đúng purpose |
-| Code replay | Dùng lại mã đã consumed | Từ chối |
-| Concurrent use | Hai request dùng cùng mã | Chỉ một request thành công |
-| Wrong account | Mã của account A dùng cho account B | Từ chối |
-| Wrong purpose | Link email dùng để thêm passkey | Từ chối |
-| Expiry | Recovery token hết hạn | Từ chối |
-| Brute force | Nhập sai nhiều lần | Rate limit/cooldown được áp dụng |
-| Regeneration | Tạo bộ recovery code mới | Bộ cũ bị vô hiệu |
-| Backup passkey | Dùng passkey dự phòng hợp lệ | Xác minh đúng subject và RP |
-| Lost key | Security key bị mất và revoke | Credential ID đó không còn được chấp nhận |
-| TOTP backup | Seed dự phòng đúng và chưa revoke | Xác minh theo time window/policy |
-| Email takeover | Chỉ kiểm soát mailbox nhưng account yêu cầu factor độc lập | Không thể bypass policy |
-| SIM swap | Số điện thoại mới được chuyển quyền sở hữu | Không tự động thay recovery factor |
-| Helpdesk | Caller chỉ biết thông tin công khai | Không được reset MFA |
-| Recovery contact | Một contact xác nhận khi policy cần quorum | Không hoàn tất nếu chưa đủ quorum |
-| Contact change | Đổi email rồi lập tức dùng email mới recovery | Bị chặn theo policy/cooldown |
-| Session revoke | Recovery do compromise | Session/token cũ bị thu hồi theo SLA |
-| Limited session | Recovery thành công nhưng enrollment chưa xong | Chỉ truy cập chức năng recovery được phép |
-| Tenant | Recovery account toàn cục sau khi rời tenant A | Không tự cấp lại membership A |
-| Notification | Thêm factor hoặc recovery hoàn tất | Gửi thông báo không chứa bí mật |
-| Logging | Bật debug/trace | Không log secret, OTP, code hoặc token |
+| Recovery code | Valid unused code | Accepted for the intended purpose |
+| Code replay | Reusing a consumed code | Rejected |
+| Concurrent use | Two requests using the same code | Only one succeeds |
+| Wrong account | Code from account A used for account B | Rejected |
+| Wrong purpose | Email link used to add a passkey | Rejected |
+| Expiry | Expired recovery token | Rejected |
+| Brute force | Repeated incorrect guesses | Rate limiting/cooldown applied |
+| Regeneration | Generating a new set of recovery codes | Old set invalidated |
+| Backup passkey | Using a valid backup passkey | Verified for correct subject and RP |
+| Lost key | Lost and revoked security key | That credential ID is no longer accepted |
+| TOTP backup | Valid unrevoked backup seed | Verified per time window/policy |
+| Email takeover | Mailbox controlled, but account requires independent factor | Cannot bypass policy |
+| SIM swap | Phone number ownership transferred | Does not automatically swap recovery factor |
+| Helpdesk | Caller knows only public information | MFA is not reset |
+| Recovery contact | One contact confirms when policy requires quorum | Does not complete until quorum is met |
+| Contact change | Email changed and immediately used for recovery | Blocked per policy/cooldown |
+| Session revoke | Recovery due to compromise | Old sessions/tokens revoked within SLA |
+| Limited session | Recovery succeeded but enrollment incomplete | Can access only permitted recovery functions |
+| Tenant | Global account recovered after leaving tenant A | Does not reinstate tenant A membership |
+| Notification | Factor added or recovery completed | Notification sent without secrets |
+| Logging | Debug/trace enabled | No secrets, OTPs, codes, or tokens logged |
 
-### 19.1. Bất biến bảo mật
+### 19.1. Security Invariants
 
-- Recovery factor phải gắn với đúng account và purpose;
-- Factor dùng một lần không thể được replay hoặc tiêu thụ hai lần;
-- Recovery không được làm giảm assurance dưới policy của account;
-- Factor mới không được kích hoạt trước khi xác minh đúng transaction;
-- Session/token nghi ngờ được xử lý theo policy sau recovery;
-- Helpdesk và recovery contact không tự cấp quyền vượt quy trình;
-- Membership/authorization được đánh giá độc lập với account recovery;
-- Không ghi bí mật recovery vào log hoặc notification.
+- Recovery factors must be bound to the correct account and purpose;
+- Single-use factors cannot be replayed or consumed twice;
+- Recovery must not reduce assurance below account policy;
+- New factors must not activate before the corresponding transaction is verified;
+- Suspected sessions/tokens are handled per post-recovery policy;
+- Helpdesk and recovery contacts cannot unilaterally grant access bypassing workflow;
+- Membership/authorization is evaluated independently of account recovery;
+- Never record recovery secrets in logs or notifications.
 
-## 20. Những lỗi triển khai thường gặp
+## 20. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Email là recovery duy nhất cho account passkey | Hộp thư bị chiếm sẽ bypass passkey | Factor độc lập hoặc proofing bổ sung |
-| SMS là fallback bắt buộc cho mọi account | SIM swap trở thành đường takeover | Phương thức thay thế theo assurance |
-| Recovery code không one-time | Replay và chiếm account | Atomic consumption và revoke |
-| Recovery code lưu plaintext | DB leak làm lộ toàn bộ mã | Hash/reference an toàn |
-| Tạo recovery code mới nhưng giữ mã cũ | Mã đã lộ vẫn hoạt động | Revoke toàn bộ bộ cũ |
-| Helpdesk reset MFA theo email/tên | Social engineering | Proofing, dual control và audit |
-| Cho phép đổi contact trong cùng recovery | Attacker chuyển kênh rồi chiếm account | Tách transaction, delay và xác minh độc lập |
-| Không revoke session sau compromise | Attacker tiếp tục dùng session cũ | Session/token revocation |
-| Recovery session có quyền đầy đủ | Attacker truy cập trước khi hoàn tất enrollment | Limited recovery session |
-| Factor cùng nằm trên một thiết bị | Mất thiết bị làm mất tất cả factor | Phân tán phương án dự phòng |
-| Recovery contact không có quorum | Một người bị lừa đủ để takeover | Quorum, delay và owner notification |
-| Recovery không kiểm tra tenant | Account khôi phục nhận lại quyền cũ sai phạm vi | Membership/authorization check |
+| Email as sole recovery for passkey accounts | Compromised mailbox bypasses passkeys | Independent factor or supplemental proofing |
+| SMS as mandatory fallback for all accounts | SIM swap becomes a universal takeover path | Alternative methods aligned with assurance |
+| Recovery codes not single-use | Replay and account takeover | Atomic consumption and revocation |
+| Storing plaintext recovery codes | DB leak exposes all codes | Secure hash/reference |
+| Generating new recovery codes while keeping old ones | Exposed codes still work | Revoke entire old set |
+| Helpdesk resetting MFA by email/name | Social engineering | Proofing, dual control, and audit |
+| Allowing contact changes within the same recovery | Attacker redirects channel and takes over account | Separate transactions, delays, and independent verification |
+| Failing to revoke sessions after compromise | Attacker retains old session | Session/token revocation |
+| Full-privilege recovery session | Attacker accesses account before enrollment finishes | Limited recovery session |
+| Storing all factors on one device | Losing the device loses every factor | Diversify backup options |
+| Recovery contacts without quorum | Tricking one person suffices for takeover | Quorum, delays, and owner notification |
+| Recovery ignoring tenant checks | Recovered account regains prior scope improperly | Membership/authorization verification |
 
-## 21. Checklist production
+## 21. Production Checklist
 
-1. **Threat model:** Tài khoản có giá trị gì và attacker có thể chiếm factor/kênh nào?
-2. **Factor inventory:** Người dùng có bao nhiêu factor đăng nhập và recovery đang active?
-3. **Independence:** Các factor dự phòng có cùng phụ thuộc vào một thiết bị, mailbox hoặc tài khoản cloud không?
-4. **Assurance:** Recovery đáp ứng mức bảo đảm cần thiết của account và action?
-5. **Enrollment:** Factor được đăng ký khi account đã xác thực đủ mạnh?
-6. **Storage:** Recovery code/seed/private key được bảo vệ; secret không xuất hiện trong log?
-7. **Purpose binding:** Token và proof gắn đúng subject, tenant, purpose và transaction?
-8. **Expiry/replay:** Có TTL, one-time use, atomic consumption và attempt limit?
-9. **Contact security:** Email/phone được xác minh trước; thay đổi contact có reauthentication và delay phù hợp?
-10. **Helpdesk:** Có proofing, phân tách nhiệm vụ, audit và kiểm soát insider?
-11. **Recovery session:** Quyền sau recovery có giới hạn tới khi hoàn tất credential setup?
-12. **Revocation:** Session, refresh token, passkey, certificate và API key bị mất/compromise được xử lý?
-13. **Notification:** Kênh cũ và mới nhận thông báo phù hợp, không chứa secret?
-14. **Tenant:** Recovery không tự cấp lại membership hoặc role đã bị thu hồi?
-15. **Privacy:** Thu thập bằng chứng tối thiểu, retention và access control rõ?
-16. **Testing:** Đã test replay, race, SIM swap, mailbox takeover, helpdesk abuse và account enumeration?
+1. **Threat model:** What is the account's value, and which factors/channels could an attacker compromise?
+2. **Factor inventory:** How many active login and recovery factors does the user have?
+3. **Independence:** Do backup factors share a dependency on one device, mailbox, or cloud account?
+4. **Assurance:** Does recovery meet the required assurance for the account and action?
+5. **Enrollment:** Are factors enrolled when the account is already strongly authenticated?
+6. **Storage:** Are recovery codes/seeds/private keys protected, with secrets absent from logs?
+7. **Purpose binding:** Are tokens and proofs bound to subject, tenant, purpose, and transaction?
+8. **Expiry/replay:** Are TTLs, single-use semantics, atomic consumption, and attempt limits enforced?
+9. **Contact security:** Are email/phone pre-verified, and do contact changes enforce reauthentication and appropriate delays?
+10. **Helpdesk:** Are proofing, separation of duties, audit, and insider controls in place?
+11. **Recovery session:** Are post-recovery privileges restricted until credential setup completes?
+12. **Revocation:** Are lost/compromised sessions, refresh tokens, passkeys, certificates, and API keys addressed?
+13. **Notification:** Do old and new channels receive appropriate secret-free notifications?
+14. **Tenant:** Does recovery avoid reinstating revoked memberships or roles?
+15. **Privacy:** Are evidence collection minimization, retention, and access controls clear?
+16. **Testing:** Have replay, race conditions, SIM swap, mailbox takeover, helpdesk abuse, and account enumeration been tested?
 
-## 22. Bài tập tình huống
+## 22. Case Study Exercise
 
-Một nền tảng học tập yêu cầu giảng viên đăng nhập bằng passkey. Khi mất điện thoại, giảng viên có thể nhập email để nhận link recovery. Link cho phép đặt password mới, thêm passkey mới và giữ nguyên mọi session cũ. Recovery code được hiển thị trong trang hồ sơ nhưng không có giới hạn số lần dùng. Helpdesk có thể gỡ MFA nếu người gọi cung cấp email và mã học viên.
+A learning platform requires instructors to sign in with a passkey. If they lose their phone, instructors can enter their email to receive a recovery link. The link lets them set a new password, add a new passkey, and keeps all existing sessions alive. Recovery codes are displayed on the profile page with no usage limit. The helpdesk can remove MFA if the caller provides an email and student ID.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định ít nhất **tám lỗ hổng** trong recovery factor, token lifecycle, helpdesk và session management.
-2. Thiết kế bộ recovery factor dự phòng cho giảng viên: security key thứ hai, recovery code và phương án support.
-3. Đề xuất quy trình dùng email recovery mà không biến mailbox thành đường bypass passkey.
-4. Xác định cách lưu, tiêu thụ và cấp lại recovery code.
-5. Thiết kế recovery session giới hạn, thu hồi session cũ và thông báo tới kênh đã đăng ký.
-6. Xây dựng test cho replay, brute force, helpdesk social engineering và concurrent recovery.
+1. Identify at least **eight vulnerabilities** across recovery factors, token lifecycle, helpdesk, and session management.
+2. Design a backup recovery factor set for instructors: a second security key, recovery codes, and a support path.
+3. Propose an email recovery workflow that does not turn the mailbox into a passkey bypass.
+4. Define how recovery codes are stored, consumed, and regenerated.
+5. Design a limited recovery session, old session revocation, and notifications to registered channels.
+6. Write tests for replay, brute force, helpdesk social engineering, and concurrent recovery.
 
-**Gợi ý đối chiếu:** recovery phải có assurance tương xứng; email không phải bằng chứng duy nhất cho account nhạy cảm; recovery code cần entropy, hash và one-time use; helpdesk cần proofing; session/token cũ cần revoke theo policy; recovery session chỉ có quyền giới hạn.
+**Reference guidance:** Recovery must match required assurance; email cannot be sole evidence for sensitive accounts; recovery codes need entropy, hashing, and single-use semantics; helpdesk requires proofing; old sessions/tokens must be revoked per policy; recovery sessions only get restricted privileges.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **Recovery factor** là bằng chứng dự phòng để lấy lại quyền truy cập; nó có thể là recovery code, backup authenticator, email/phone, recovery contact hoặc quy trình support.
-- Recovery yếu hơn login sẽ trở thành đường vòng cho attacker. Đánh giá cả assurance, tính độc lập và nơi lưu factor.
-- Recovery code cần entropy cao, hiển thị một lần, lưu an toàn, giới hạn thử và tiêu thụ nguyên tử một lần.
-- Email và SMS là kênh tiện dụng nhưng có rủi ro mailbox takeover, SIM swap và phishing; không mặc định chúng đáp ứng phishing resistance.
-- Backup passkey/security key cần được đăng ký trước khi mất factor chính và có cách thu hồi riêng.
-- Helpdesk/recovery contact cần proofing, phân quyền, audit, delay hoặc quorum theo rủi ro.
-- Sau recovery, thu hồi credential/session/token bị mất hoặc nghi compromise; giới hạn session cho tới khi hoàn tất thiết lập mới.
-- Recovery không tự cấp lại tenant membership hay authorization; quyền hiện tại phải được kiểm tra độc lập.
+- A **recovery factor** is backup evidence used to regain access; it can be a recovery code, backup authenticator, email/phone, recovery contact, or support workflow.
+- Recovery weaker than sign-in becomes a bypass for attackers. Evaluate assurance, independence, and where factors are stored.
+- Recovery codes need high entropy, one-time display, secure storage, attempt limits, and atomic one-time consumption.
+- Email and SMS are convenient channels, but carry risks of mailbox takeover, SIM swap, and phishing; never assume they provide phishing resistance.
+- Backup passkeys/security keys must be enrolled before primary factors are lost and must support individual revocation.
+- Helpdesk and recovery contacts require proofing, privilege separation, auditing, delays, or quorum proportional to risk.
+- After recovery, revoke lost or suspected compromised credentials, sessions, and tokens; limit sessions until new setup finishes.
+- Recovery never automatically restores tenant memberships or authorization; current permissions must be checked independently.
 
-Recovery an toàn khi người dùng có phương án dự phòng thực sự sử dụng được, còn hệ thống bảo đảm rằng **bằng chứng khôi phục đủ mạnh, gắn đúng tài khoản, chỉ dùng đúng mục đích và không để credential hoặc session cũ tiếp tục nằm trong tay attacker**.
+Recovery is secure when users have genuinely usable backup options and the system ensures that **recovery evidence is sufficiently strong, bound to the right account, restricted to its intended purpose, and leaves no old credentials or sessions in an attacker's hands**.

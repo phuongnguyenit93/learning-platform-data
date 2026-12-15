@@ -1,177 +1,177 @@
-# Credential trong log
+# Credentials in logs
 
-## 1. Vì sao credential trong log là rủi ro nghiêm trọng?
+## 1. Why are credentials in logs a severe risk?
 
-Log giúp vận hành và bảo vệ hệ thống: điều tra lỗi đăng nhập, phát hiện credential stuffing, theo dõi token refresh, phân tích sự cố và chứng minh hành động quản trị. Nhưng log thường được sao chép qua nhiều thành phần: application logger, agent, queue, collector, search index, SIEM, data warehouse, backup và nhà cung cấp bên ngoài. Nếu password, OTP, recovery code, session cookie, access token hoặc private key lọt vào một event, credential có thể tồn tại ở nhiều nơi lâu hơn thời hạn của chính nó.
+Logs help operate and defend systems: troubleshooting login failures, detecting credential stuffing, tracking token refreshes, investigating incidents, and proving administrative actions. Yet logs are routinely replicated across many components: application loggers, agents, queues, collectors, search indexes, SIEMs, data warehouses, backups, and external vendors. If a password, OTP, recovery code, session cookie, access token, or private key slips into a single event, the credential can linger in many places far longer than its own validity window.
 
-**Credential trong log** là mọi trường hợp dữ liệu có thể xác thực, cấp quyền, khôi phục hoặc giúp chiếm phiên xuất hiện trong log, trace, metric label, crash report, analytics event, audit payload hoặc công cụ support. Rủi ro không chỉ là ghi nguyên password. Một URL chứa reset token, header Authorization, QR code TOTP, WebAuthn challenge response, cookie session hay exception có nhúng request object đều có thể làm lộ credential.
+**Credentials in logs** refers to any case where data capable of authenticating, authorizing, recovering accounts, or hijacking sessions appears in logs, traces, metric labels, crash reports, analytics events, audit payloads, or support tooling. The risk extends beyond logging raw passwords. A URL carrying a reset token, an `Authorization` header, a TOTP QR code, a WebAuthn challenge response, a session cookie, or an exception embedding a request object can all expose credentials.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, chủ đề này kết nối password, MFA, passkey, certificate, token, session, account recovery, privacy và incident response. Thiết kế tốt phải ngăn secret đi vào telemetry ngay tại nguồn, chỉ ghi những thuộc tính cần cho quan sát và điều tra, kiểm soát mọi bản sao đã thu thập và có quy trình xử lý khi phát hiện rò rỉ.
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this topic connects passwords, MFA, passkeys, certificates, tokens, sessions, account recovery, privacy, and incident response. Good design stops secrets from entering telemetry at the source, records only attributes needed for observability and investigation, protects all collected copies, and establishes procedures when leaks occur.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện credential và dữ liệu có khả năng cấp quyền trong log.
-- Phân biệt credential secret, identifier, metadata và correlation reference.
-- Thiết kế structured logging theo allowlist.
-- Redact header, URL, request body, exception và trace attribute.
-- Tránh ghi password, OTP, token, cookie, recovery code và private key.
-- Tạo reference phục vụ correlation mà không tạo bearer credential mới.
-- Bảo vệ log pipeline, crash reporting, analytics và support tooling.
-- Thiết lập access control, retention, deletion và audit cho log.
-- Xử lý incident khi credential đã lọt vào log hoặc vendor.
-- Viết test xác nhận secret không xuất hiện trong bất kỳ telemetry output nào.
+- Identify credentials and authorization-bearing data in logs.
+- Distinguish credential secrets, identifiers, metadata, and correlation references.
+- Design allowlist-based structured logging.
+- Redact headers, URLs, request bodies, exceptions, and trace attributes.
+- Avoid logging passwords, OTPs, tokens, cookies, recovery codes, and private keys.
+- Generate correlation references without creating new bearer credentials.
+- Protect log pipelines, crash reporting, analytics, and support tooling.
+- Configure access control, retention, deletion, and auditing for logs.
+- Handle incidents when credentials enter logs or external vendors.
+- Write tests verifying secrets do not appear in any telemetry output.
 
-## 2. Credential nào tuyệt đối không được ghi?
+## 2. Which credentials must never be logged?
 
-Một nguyên tắc an toàn là coi mọi giá trị có thể được dùng trực tiếp hoặc gián tiếp để xác thực, ký, giải mã hay khôi phục tài khoản là secret. Không cần biết credential có thời hạn ngắn hay chỉ dùng một lần; trong thời gian còn hiệu lực, nó vẫn có thể bị lạm dụng.
+A safe principle is to treat any value usable directly or indirectly to authenticate, sign, decrypt, or recover an account as a secret. Regardless of whether a credential is short-lived or single-use, while valid it remains exploitable.
 
-| Credential hoặc dữ liệu | Vì sao nhạy cảm | Cách xử lý trong log |
+| Credential or data | Why it is sensitive | Handling in logs |
 | --- | --- | --- |
-| Password và password confirmation | Có thể đăng nhập trực tiếp; người dùng thường tái sử dụng | Không ghi; redact body ngay tại ingress |
-| OTP, TOTP code | Có thể hoàn tất MFA trong cửa sổ hiệu lực | Không ghi giá trị; chỉ ghi factor type và result |
-| TOTP seed/provisioning URI | Tạo được mã TOTP trong tương lai | Không ghi, không chụp QR enrollment |
-| Recovery/backup code | Có thể khôi phục hoặc vượt MFA | Không ghi; chỉ ghi event và code reference nếu cần |
-| Session cookie/session ID | Có thể hoạt động như bearer credential | Không ghi raw value; dùng reference không thể replay |
-| Access token | Có thể truy cập API theo scope/audience | Không ghi token; chỉ ghi issuer/client/audience và token reference phù hợp |
-| Refresh token | Có thể cấp access token mới hoặc duy trì session | Không ghi; xử lý như credential cấp cao |
-| ID token | Có thể chứa identity claims và được dùng sai ngữ cảnh | Không ghi raw token; chỉ ghi claim tối thiểu đã xác minh nếu cần |
-| Client secret/API key | Có thể xác thực client hoặc integration | Không ghi; dùng key ID/reference |
-| Private key/HMAC secret | Có thể ký hoặc tạo MAC hợp lệ | Không ghi dưới bất kỳ dạng nào |
-| Certificate keystore export/password | Có thể mở khóa private key hoặc kho khóa | Không ghi |
-| Reset/activation/magic link token | Có thể chiếm account hoặc kích hoạt credential | Không ghi URL đầy đủ hoặc token |
-| OAuth authorization code/state/verifier | Có thể hoàn tất hoặc chiếm flow nếu bị lộ | Không ghi giá trị; ghi transaction reference |
-| WebAuthn assertion/response | Có thể chứa dữ liệu xác thực và signature | Không ghi raw payload mặc định; chỉ ghi kết quả/metadata cần thiết |
-| Biometric template/ảnh | Dữ liệu nhạy cảm khó thay đổi | Không thu thập hoặc ghi; OS quản lý cục bộ |
-| Signed request hoặc webhook secret | Có thể tái tạo request được tin cậy | Không ghi key hoặc signature payload đầy đủ nếu không cần |
+| Password and password confirmation | Allows direct login; users frequently reuse passwords | Never log; redact bodies immediately at ingress |
+| OTP, TOTP code | Can complete MFA within the validity window | Never log value; log only factor type and outcome |
+| TOTP seed/provisioning URI | Enables generating future TOTP codes | Never log, never capture enrollment QR codes |
+| Recovery/backup codes | Can recover accounts or bypass MFA | Never log; log only events and code references if needed |
+| Session cookie/session ID | Often acts as a bearer credential | Never log raw values; use non-replayable references |
+| Access token | Grants API access per scope/audience | Never log tokens; log issuer/client/audience and appropriate token references |
+| Refresh token | Can mint new access tokens or sustain sessions | Never log; treat as a high-value credential |
+| ID token | May contain identity claims and be misused out of context | Never log raw tokens; log only minimal verified claims if required |
+| Client secret/API key | Authenticates clients or integrations | Never log; use key IDs/references |
+| Private key/HMAC secret | Can produce valid signatures or MACs | Never log in any form |
+| Certificate keystore export/password | Unlocks private keys or keystores | Never log |
+| Reset/activation/magic link token | Can take over accounts or activate credentials | Never log full URLs or tokens |
+| OAuth authorization code/state/verifier | Can complete or hijack flows if exposed | Never log values; log transaction references |
+| WebAuthn assertion/response | May hold authentication data and signatures | Never log raw payloads by default; log only required outcomes/metadata |
+| Biometric templates/images | Sensitive data that cannot be rotated | Never collect or log; managed locally by OS |
+| Signed requests or webhook secrets | Can forge trusted requests | Never log keys or full signature payloads unnecessarily |
 
-### 2.1. Secret khác identifier
+### 2.1. Secrets vs. identifiers
 
-Email, username, account ID hoặc client ID thường không phải credential có thể dùng trực tiếp để đăng nhập, nhưng vẫn có thể là dữ liệu cá nhân hoặc thông tin nhạy cảm. Không nên log rộng rãi chỉ vì chúng không phải secret.
+Emails, usernames, account IDs, or client IDs are typically not credentials usable directly to log in, yet they can still be personal data or sensitive information. Do not log them freely merely because they are not secrets.
 
-Cần phân biệt:
-- **Secret:** nếu lộ có thể dùng để xác thực, cấp quyền, giải mã hoặc khôi phục.
-- **Identifier:** giúp tìm hoặc liên kết một account, người dùng, thiết bị hay integration.
-- **Metadata:** mô tả loại credential, issuer, expiry, factor type hoặc kết quả.
-- **Correlation reference:** giá trị giả danh để nối các event mà không cho phép dùng lại credential.
-- **Public cryptographic material:** public key/certificate có thể không bí mật, nhưng mapping với người dùng hoặc thiết bị vẫn cần bảo vệ.
+Distinguish among:
+- **Secret:** if exposed, can be used to authenticate, authorize, decrypt, or recover.
+- **Identifier:** helps locate or link an account, user, device, or integration.
+- **Metadata:** describes credential type, issuer, expiry, factor type, or outcome.
+- **Correlation reference:** a pseudonymous value linking events without allowing credential replay.
+- **Public cryptographic material:** public keys/certificates may not be secret, yet their mapping to users or devices still needs protection.
 
-### 2.2. Credential ngắn hạn vẫn là secret
+### 2.2. Short-lived credentials are still secrets
 
-OTP 30 giây, authorization code dùng một lần hoặc reset token có thời hạn ngắn vẫn có thể bị khai thác trong cửa sổ hiệu lực. Log thường được truy cập sau sự kiện và có thể giữ lâu hơn nhiều. Không ghi credential với lý do “nó sắp hết hạn”.
+30-second OTPs, single-use authorization codes, or short-lived reset tokens can still be exploited inside their active window. Logs are often accessed immediately after events and retained far longer. Never log a credential citing "it expires soon."
 
-### 2.3. Hash không tự động làm dữ liệu an toàn
+### 2.3. Hashing does not automatically make data safe
 
-Hash password verifier vẫn là dữ liệu bảo mật có giá trị cao vì có thể hỗ trợ offline guessing. Hash email có thể bị dò từ danh sách phổ biến. Hash session ID không keyed có thể tạo correlation ổn định và có rủi ro nếu entropy thấp.
+Password verifier hashes remain high-value security data because they enable offline guessing. Email hashes can be dictionary-matched against common lists. Unkeyed session ID hashes create stable correlation and carry risks under low entropy.
 
-Nếu cần correlation, chọn cơ chế phù hợp như HMAC với key riêng, version hóa key và access control. Đây vẫn là pseudonymous data nếu tổ chức có khả năng liên kết lại.
+If correlation is needed, choose an appropriate mechanism such as HMAC with a dedicated key, key versioning, and access control. This still qualifies as pseudonymous data if the organization can link it back.
 
-## 3. Nguyên tắc thiết kế: ngăn từ nguồn
+## 3. Design principle: prevent at the source
 
-Redaction tại dashboard hoặc search UI không đủ. Secret có thể đã được gửi tới log collector, message queue, vendor hoặc backup trước khi người vận hành nhìn thấy nó.
+Redacting inside dashboards or search UIs is insufficient. Secrets may already have traversed log collectors, message queues, vendors, or backups before an operator views them.
 
-Một pipeline an toàn nên theo các nguyên tắc:
+A safe pipeline should follow these principles:
 
-1. **Allowlist fields:** chỉ ghi các field đã được phê duyệt.
-2. **Redact at source:** loại secret trước khi serialize hoặc gửi event ra process.
-3. **Structured logging:** dùng field có schema thay vì nối nguyên request/exception thành chuỗi.
-4. **No raw request/response dump:** không ghi toàn bộ body, headers, cookies hoặc environment.
-5. **Safe correlation:** dùng request ID và pseudonymous references, không dùng credential làm ID.
-6. **Pipeline controls:** giới hạn quyền đọc, export, retention và vendor access.
-7. **Regression tests:** kiểm tra secret không lọt qua log, trace, metric, crash report và telemetry.
+1. **Allowlist fields:** emit only pre-approved fields.
+2. **Redact at source:** strip secrets before serializing or emitting events from the process.
+3. **Structured logging:** use schema-typed fields rather than stringifying raw requests/exceptions.
+4. **No raw request/response dumps:** never log full bodies, headers, cookies, or environments.
+5. **Safe correlation:** use request IDs and pseudonymous references, never credentials as IDs.
+6. **Pipeline controls:** restrict read permissions, exports, retention, and vendor access.
+7. **Regression tests:** verify secrets never slip into logs, traces, metrics, crash reports, and telemetry.
 
-### 3.1. Allowlist tốt hơn denylist
+### 3.1. Allowlists outperform denylists
 
-Denylist thường bắt đầu bằng việc loại một vài tên field như password hoặc token. Nó dễ bỏ sót tên khác như passwd, secretValue, otpCode, refresh, authorization, cookie, credential, resetKey hoặc dữ liệu lồng sâu trong object.
+Denylists often start by filtering a few field names like `password` or `token`. They easily miss variants such as `passwd`, `secretValue`, `otpCode`, `refresh`, `authorization`, `cookie`, `credential`, `resetKey`, or nested object fields.
 
-Allowlist xác định chính xác field nào được phép ghi, ví dụ event_type, timestamp, result, reason_code, client_type và correlation_id. Field mới không tự động xuất hiện trong log cho đến khi được review.
+An allowlist specifies the exact permitted fields, such as `event_type`, `timestamp`, `result`, `reason_code`, `client_type`, and `correlation_id`. New fields do not appear in logs automatically until reviewed.
 
-### 3.2. Không serialize object tùy tiện
+### 3.2. Never serialize arbitrary objects
 
-Các anti-pattern thường gặp:
-- Ghi toàn bộ request object.
-- Ghi toàn bộ response object.
-- Gọi toString() trên authentication context.
-- Ghi exception có nhúng URL hoặc header.
-- Ghi toàn bộ environment variables.
-- Ghi toàn bộ HTTP headers để debug.
-- Ghi object ORM có password hash hoặc recovery metadata.
+Common anti-patterns:
+- Logging the entire request object.
+- Logging the entire response object.
+- Calling `toString()` on authentication contexts.
+- Logging exceptions embedding URLs or headers.
+- Logging all environment variables.
+- Logging all HTTP headers for debugging.
+- Logging ORM objects containing password hashes or recovery metadata.
 
-Tạo log event riêng với field rõ ràng. Không để logger tự phản chiếu toàn bộ object hoặc gọi getter có side effect.
+Construct dedicated log events with explicit fields. Never let loggers reflect over entire objects or invoke getters with side effects.
 
-## 4. Xác định điểm credential có thể lọt vào log
+## 4. Identifying where credentials can leak into logs
 
-Credential có thể xuất hiện ở nhiều lớp, không chỉ trong code login.
+Credentials can appear at many layers beyond login handlers.
 
-| Điểm phát sinh | Ví dụ rò rỉ | Kiểm soát |
+| Origin point | Leak example | Control |
 | --- | --- | --- |
-| Reverse proxy/load balancer | Authorization, Cookie, query string | Header/query redaction tại edge |
-| API gateway | Request dump, token validation error | Allowlist fields, không log raw token |
-| Application middleware | Body logging, debug filter | Bỏ qua/redact authentication routes |
-| Authentication service | Password/OTP trong exception | Không truyền secret vào message |
-| Database driver | Query parameter logging | Disable bind parameter logging cho secret |
-| HTTP client | URL có reset token, request headers | Safe URL và header filter |
-| Distributed tracing | Span attribute chứa token hoặc email | Attribute allowlist và processor redaction |
-| Metrics | Label chứa user ID, email hoặc session ID | Bounded-cardinality labels |
-| Crash reporting | Memory/context/request snapshot | Mask field và disable capture ở màn hình nhạy cảm |
-| Analytics/session replay | Input, DOM, screenshot | Disable hoặc mask authentication flow |
-| CI/CD | Secret in command output | Secret masking và tránh echo |
-| Support tool | Ticket chứa reset link hoặc OTP | Không yêu cầu secret; redact attachment |
-| Browser console | Token hoặc form data trong debug | Không console.log credential |
-| Mobile diagnostics | Keychain/Keystore values hoặc request dump | Safe diagnostic schema |
+| Reverse proxy/load balancer | `Authorization`, `Cookie`, query strings | Edge header/query redaction |
+| API gateway | Request dumps, token validation errors | Field allowlists, never log raw tokens |
+| Application middleware | Body logging, debug filters | Bypass/redact authentication routes |
+| Authentication service | Password/OTP inside exceptions | Never pass secrets into messages |
+| Database driver | Query parameter logging | Disable bind parameter logging for secrets |
+| HTTP client | URLs with reset tokens, request headers | Safe URL and header filters |
+| Distributed tracing | Span attributes carrying tokens or emails | Attribute allowlists and processor redaction |
+| Metrics | Labels carrying user IDs, emails, or session IDs | Bounded-cardinality labels |
+| Crash reporting | Memory/context/request snapshots | Mask fields and disable capture on sensitive screens |
+| Analytics/session replay | Inputs, DOM, screenshots | Disable or mask authentication flows |
+| CI/CD | Secrets in command output | Secret masking and avoid echoing |
+| Support tooling | Tickets holding reset links or OTPs | Never request secrets; redact attachments |
+| Browser console | Tokens or form data in debug logs | Never `console.log` credentials |
+| Mobile diagnostics | Keychain/Keystore values or request dumps | Safe diagnostic schemas |
 
-### 4.1. Request body
+### 4.1. Request bodies
 
-Không bật body logging trên endpoint:
+Never enable body logging on endpoints for:
 - Login/password verification.
-- Password reset/change.
+- Password resets/changes.
 - MFA enrollment/verification.
-- Recovery code.
+- Recovery codes.
 - Passkey registration/authentication.
-- OAuth token endpoint.
-- Client credential exchange.
+- OAuth token endpoints.
+- Client credential exchanges.
 - API key creation/rotation.
 - Certificate enrollment.
 
-Nếu cần debug lỗi validation, chỉ log tên field hoặc reason code tổng quát, không log giá trị.
+When debugging validation errors, log only field names or generic reason codes, never field values.
 
-### 4.2. Header
+### 4.2. Headers
 
-Các header thường chứa credential:
-- Authorization.
-- Cookie.
-- Set-Cookie.
-- Proxy-Authorization.
-- X-API-Key hoặc header API key riêng.
-- Signature hoặc request authentication header.
-- Header chứa CSRF token.
-- Header custom mang assertion hoặc identity context nhạy cảm.
+Headers commonly carrying credentials:
+- `Authorization`.
+- `Cookie`.
+- `Set-Cookie`.
+- `Proxy-Authorization`.
+- `X-API-Key` or custom API key headers.
+- Signatures or request authentication headers.
+- Headers carrying CSRF tokens.
+- Custom headers carrying assertions or sensitive identity contexts.
 
-Redaction phải không phân biệt chữ hoa/thường của tên header và cần xử lý header lặp. Không chỉ che Authorization ở application logger nếu proxy trước đó vẫn ghi raw header.
+Redaction must be case-insensitive on header names and handle repeated headers. Scrubbing `Authorization` in the application logger alone is useless if an upstream proxy already logged the raw header.
 
-### 4.3. URL và query string
+### 4.3. URLs and query strings
 
-Không đặt credential trong URL. URL thường được ghi ở access log, browser history, proxy, analytics và Referer. Những giá trị cần tránh:
-- reset token.
-- magic login token.
-- authorization code.
-- API key.
-- session ID.
-- email hoặc phone khi không cần.
-- query parameter có chứa assertion.
+Never place credentials in URLs. URLs are routinely logged in access logs, browser history, proxies, analytics, and `Referer` headers. Values to keep out of URLs:
+- reset tokens.
+- magic login tokens.
+- authorization codes.
+- API keys.
+- session IDs.
+- emails or phone numbers when unnecessary.
+- query parameters containing assertions.
 
-Nếu một flow hiện tại bắt buộc có token trong URL, cần dùng one-time short-lived token, giảm exposure, hạn chế Referer, không tải third-party resource trên trang landing và redact query tại mọi hop. Ưu tiên thiết kế lại để token được gửi qua POST/body hoặc cơ chế protocol an toàn hơn.
+If a legacy flow currently requires a token in a URL, use short-lived single-use tokens, minimize exposure, restrict `Referer`, avoid loading third-party resources on landing pages, and redact query strings at every hop. Prefer redesigning so tokens travel in `POST`/bodies or safer protocol mechanisms.
 
-### 4.4. Exception và stack trace
+### 4.4. Exceptions and stack traces
 
-Exception message có thể chứa URL, SQL bind parameter, request headers hoặc object state. Không nối secret vào exception text. Ghi reason code an toàn và correlation ID; giữ diagnostic detail trong memory hoặc kênh kiểm soát riêng nếu thật sự cần.
+Exception messages can capture URLs, SQL bind parameters, request headers, or object state. Never concatenate secrets into exception text. Record safe reason codes and correlation IDs; keep diagnostic details in memory or tightly controlled channels only if genuinely needed.
 
-Stack trace thường hữu ích nhưng không nên kèm raw request, token hoặc toàn bộ local variables. Crash dump có thể chứa dữ liệu trong memory; đặt access, encryption, retention và capture policy riêng.
+Stack traces are helpful, yet should not bundle raw requests, tokens, or full local variables. Crash dumps can hold in-memory data; enforce dedicated access, encryption, retention, and capture policies.
 
-## 5. Structured logging cho authentication
+## 5. Structured logging for authentication
 
-Structured logging lưu event dưới dạng field có kiểu dữ liệu, giúp truy vấn chính xác và áp dụng schema validation. Với authentication, schema cần cố định và giới hạn dữ liệu.
+Structured logging records events as typed fields, enabling accurate queries and schema validation. For authentication, schemas must be fixed and tightly bounded.
 
-Một event login thất bại có thể ghi:
+A failed login event might log:
 
 ~~~json
 {
@@ -187,62 +187,62 @@ Một event login thất bại có thể ghi:
 }
 ~~~
 
-Ví dụ trên không chứa password, email, raw session ID hoặc token. Schema cụ thể cần được đội vận hành và privacy owner review.
+This example contains no password, email, raw session ID, or token. Specific schemas must be reviewed by operations and privacy owners.
 
-### 5.1. Field nên có
+### 5.1. Fields to include
 
-Tùy event, có thể cân nhắc:
-- event_type.
-- event_time UTC.
-- event_id.
-- result: success/failure/challenge/denied.
-- reason_code thuộc enum đã định nghĩa.
-- auth_method category.
+Depending on the event, consider:
+- `event_type`.
+- `event_time` UTC.
+- `event_id`.
+- `result`: success/failure/challenge/denied.
+- `reason_code` from a defined enum.
+- `auth_method` category.
 - client/application reference.
 - issuer reference.
-- principal reference đã pseudonymize.
-- tenant reference nếu thực sự cần.
-- correlation_id/trace_id.
+- pseudonymized principal reference.
+- tenant reference if truly required.
+- `correlation_id`/`trace_id`.
 - region/environment.
-- policy version hoặc authentication context category.
+- policy version or authentication context category.
 
-Không cần mọi event đều có mọi field. Ghi tối thiểu đủ để vận hành và điều tra.
+Not every event needs every field. Log the minimum sufficient for operations and investigation.
 
-### 5.2. Field không nên có
+### 5.2. Fields to exclude
 
-Không đưa vào schema:
-- password/password confirmation.
-- OTP/TOTP/recovery code.
-- session cookie hoặc bearer token.
-- refresh token.
-- private key hoặc secret.
-- raw WebAuthn response mặc định.
-- raw biometric result/template.
-- reset URL đầy đủ.
-- toàn bộ request body/header.
-- full IP/device fingerprint nếu không có purpose rõ ràng.
+Exclude from schemas:
+- passwords/password confirmations.
+- OTP/TOTP/recovery codes.
+- session cookies or bearer tokens.
+- refresh tokens.
+- private keys or secrets.
+- raw WebAuthn responses by default.
+- raw biometric results/templates.
+- full reset URLs.
+- full request bodies/headers.
+- full IPs/device fingerprints without an explicit purpose.
 
-Schema validator có thể từ chối event nếu xuất hiện key nhạy cảm hoặc field ngoài allowlist.
+Schema validators can reject events containing sensitive keys or non-allowlisted fields.
 
-### 5.3. Reason code thay cho exception detail
+### 5.3. Reason codes instead of exception details
 
-Thay vì log “password abc... for user x failed because ...”, dùng reason code như credential_rejected, account_policy_denied, factor_timeout, token_expired hoặc session_revoked. Chi tiết nội bộ cần thiết có thể nằm trong audit system có quyền hạn chặt hơn, nhưng vẫn không chứa secret.
+Instead of logging `"password abc... for user x failed because ..."`, emit reason codes like `credential_rejected`, `account_policy_denied`, `factor_timeout`, `token_expired`, or `session_revoked`. Required internal details can live in more tightly restricted audit systems, still free of secrets.
 
-Reason code bên ngoài và bên trong có thể khác nhau. Client chỉ cần thông tin an toàn; security operator có thể cần category chi tiết hơn.
+External and internal reason codes can differ. Clients only need safe feedback; security operators may need finer categories.
 
-## 6. Redaction và masking
+## 6. Redaction and masking
 
-Redaction loại bỏ giá trị nhạy cảm trước khi lưu. Masking thay một phần giá trị bằng ký tự che, nhưng không phải lúc nào cũng an toàn.
+Redaction strips sensitive values before storage. Masking replaces part of a value with placeholder characters, which is not always sufficient.
 
-Ví dụ:
-- Email có thể hiển thị dạng đã mask trong UI support nếu cần nhận diện.
-- Token nên bị loại hoàn toàn, không chỉ che vài ký tự.
-- Session ID không nên log prefix/suffix có thể hỗ trợ replay hoặc correlation ngoài ý muốn.
-- Password và OTP không bao giờ nên được mask một phần trong log; không ghi chúng.
+Examples:
+- Emails may appear masked in support UIs if needed for recognition.
+- Tokens must be removed completely, not partially masked.
+- Session IDs should not log prefixes/suffixes that might aid replay or unintended correlation.
+- Passwords and OTPs must never be partially masked in logs; never emit them.
 
-### 6.1. Redact trước khi serialize
+### 6.1. Redact before serialization
 
-Luồng an toàn:
+Safe pipeline flow:
 
 ~~~text
 request arrives
@@ -254,13 +254,13 @@ request arrives
     -> send to collector
 ~~~
 
-Không serialize toàn bộ object rồi dùng regex thay secret trong chuỗi đã tạo. Regex có thể bỏ sót encoding, nested JSON, multiline value hoặc tên field mới.
+Never serialize an entire object and then run regex replacements over the output string. Regexes miss encodings, nested JSON, multiline values, or newly added field names.
 
-### 6.2. Redaction theo schema
+### 6.2. Schema-aware redaction
 
-Redaction nên hiểu cấu trúc dữ liệu:
-- Header names không phân biệt hoa thường.
-- JSON nested fields.
+Redaction should understand data structures:
+- Case-insensitive header names.
+- Nested JSON fields.
 - Form field names.
 - URL query parameters.
 - Multipart upload metadata.
@@ -268,147 +268,147 @@ Redaction nên hiểu cấu trúc dữ liệu:
 - Trace span attributes.
 - Mobile crash breadcrumbs.
 
-Với field có tên bất thường hoặc không được biết, allowlist nên loại khỏi event. Không cố đoán mọi tên secret.
+Unusual or unknown field names should be dropped by the allowlist. Never try to guess every possible secret field name.
 
-### 6.3. Masking không thay thế minimization
+### 6.3. Masking does not replace minimization
 
-Nếu event không cần email, đừng ghi email dạng a***@example.test. Nếu không cần token, đừng ghi eyJ...***. Giữ ít dữ liệu nhất có thể sẽ giảm rủi ro tốt hơn việc che một phần.
+If an event does not need an email, do not emit `a***@example.test`. If it does not need a token, do not emit `eyJ...***`. Keeping minimal data reduces risk far better than partial masking.
 
-## 7. Correlation an toàn
+## 7. Safe correlation
 
-Điều tra incident cần liên kết các event của cùng request, session hoặc principal. Nhưng dùng raw credential làm correlation key tạo thêm đường lộ.
+Incident investigation requires linking events across a request, session, or principal. Using raw credentials as correlation keys creates another leak path.
 
-### 7.1. Request ID và trace ID
+### 7.1. Request IDs and trace IDs
 
-Sinh request ID/trace ID ngẫu nhiên, không chứa user ID, token hoặc session ID. Truyền qua các service theo quy tắc tin cậy. Không cho client tự chọn giá trị tùy ý làm identity proof; có thể nhận traceparent theo chuẩn nhưng cần kiểm tra kích thước/format và không dùng nó làm quyền.
+Generate random request IDs/trace IDs containing no user IDs, tokens, or session IDs. Propagate them across services under trust rules. Never let clients supply arbitrary values as identity proof; standard `traceparent` headers may be accepted after size/format validation without conferring trust or privilege.
 
-### 7.2. Pseudonymous principal reference
+### 7.2. Pseudonymous principal references
 
-Nếu cần nối nhiều event của một principal, có thể tạo keyed HMAC trên stable internal identifier bằng key dành riêng cho telemetry:
+To correlate multiple events for a principal, compute a keyed HMAC over a stable internal identifier using a telemetry-dedicated key:
 
 ~~~text
 principal_ref = HMAC(telemetry_key_version, internal_principal_id)
 ~~~
 
-Key telemetry phải khác password pepper, token signing key hoặc application secret. Cần version hóa để có thể rotate và kiểm soát ai có thể tạo/tra mapping. HMAC reference vẫn là dữ liệu giả danh, không phải anonymous tuyệt đối.
+The telemetry key must differ from password peppers, token signing keys, or application secrets. Version it for rotation and restrict who can generate/resolve mappings. An HMAC reference remains pseudonymous data, not absolute anonymity.
 
-### 7.3. Session reference
+### 7.3. Session references
 
-Có thể tạo session reference riêng cho audit bằng HMAC của session identifier với key telemetry. Không dùng raw session ID, cookie value hoặc hash không keyed. Reference không được chấp nhận ở bất kỳ endpoint xác thực nào.
+Audit systems can create session references via an HMAC of the session identifier with a telemetry key. Never use raw session IDs, cookie values, or unkeyed hashes. References must never be accepted at any authentication endpoint.
 
-Không dùng cùng một reference cho mọi hệ thống nếu điều đó tạo khả năng theo dõi người dùng xuyên dịch vụ ngoài mục đích cần thiết.
+Do not reuse identical references across unrelated systems if doing so enables unintended cross-service user tracking.
 
-### 7.4. Token reference
+### 7.4. Token references
 
-Với JWT, claim jti hoặc token fingerprint có thể giúp điều tra nhưng cần đánh giá privacy và correlation. Không log toàn bộ token để lấy jti. Nếu cần reference, parse token sau khi validation và chỉ ghi claim/reference cần thiết theo policy. Opaque token có thể dùng keyed digest của token ở hệ thống nội bộ, không lưu raw bearer value.
+For JWTs, the `jti` claim or a token fingerprint can help investigations, subject to privacy and correlation review. Never log the full token to extract `jti`. When needed, parse the token post-validation and log only required claims/references per policy. Opaque tokens can use keyed internal digests without storing raw bearer values.
 
-## 8. Password, MFA và recovery logging
+## 8. Password, MFA, and recovery logging
 
-### 8.1. Password
+### 8.1. Passwords
 
-Không log password kể cả khi:
-- Login thất bại.
-- Password policy validation thất bại.
-- Password reset thành công.
-- Password bị từ chối vì breached password list.
-- Người dùng nhập password mới hai lần không khớp.
+Never log passwords even when:
+- Login fails.
+- Password policy validation fails.
+- Password reset succeeds.
+- A password is rejected against a breached-password list.
+- New password and confirmation inputs mismatch.
 
-Chỉ ghi event type, result, reason code và correlation reference. Password verifier hash cũng không nên xuất hiện trong application log hoặc support export.
+Log only event type, outcome, reason code, and correlation reference. Password verifier hashes should also never appear in application logs or support exports.
 
-### 8.2. OTP và TOTP
+### 8.2. OTP and TOTP
 
-Không log OTP nhập vào, TOTP seed, provisioning URI hoặc QR image. Có thể ghi:
+Never log submitted OTPs, TOTP seeds, provisioning URIs, or QR images. You may log:
 - factor type.
 - challenge issued/verified/expired.
-- result category.
-- attempt count theo aggregate.
+- outcome category.
+- aggregate attempt counts.
 - challenge reference.
-- throttling/lockout event.
+- throttling/lockout events.
 
-Không ghi mã OTP ngay cả khi đã hết hạn; log có thể được truy cập sau đó và mã có thể trùng với một mã mới trong cửa sổ khác.
+Never log OTP codes even after expiration; logs may be read promptly or codes may collide across later windows.
 
 ### 8.3. Push MFA
 
-Không log push approval secret, deep link có token hoặc payload chứa challenge secret. Có thể ghi challenge ID, device reference, sent/delivered/approved/denied/timeout và thời điểm.
+Never log push approval secrets, tokenized deep links, or payloads carrying challenge secrets. Log challenge IDs, device references, sent/delivered/approved/denied/timeout states, and timestamps.
 
-Push notification content nên tối thiểu. Không đưa dữ liệu giao dịch, account recovery detail hoặc thông tin cá nhân vào lock-screen notification nếu không cần.
+Keep push notification contents minimal. Never put transaction details, account recovery specifics, or personal data on lock-screen notifications unnecessarily.
 
-### 8.4. Recovery code và password reset
+### 8.4. Recovery codes and password resets
 
-Recovery code và reset token phải được coi như credential. Không log link đầy đủ, request body hoặc email template chứa token. Với email delivery, chỉ log message ID, destination reference đã mask theo policy, template ID và delivery status.
+Treat recovery codes and reset tokens as credentials. Never log full links, request bodies, or email templates holding tokens. For email delivery, log only message IDs, policy-masked destination references, template IDs, and delivery status.
 
-Khi reset password, event có thể ghi password_reset.completed và session_revoke_count, nhưng không ghi password cũ/mới hoặc reset token.
+Upon password reset, events may log `password_reset.completed` and `session_revoke_count`, never old/new passwords or reset tokens.
 
-## 9. Token, cookie và certificate logging
+## 9. Token, cookie, and certificate logging
 
-### 9.1. Access và refresh token
+### 9.1. Access and refresh tokens
 
-Không log Authorization header hoặc raw token trong bất kỳ layer nào. Khi validation thất bại, ghi reason code như expired, invalid_signature, wrong_audience hoặc revoked mà không kèm token.
+Never log `Authorization` headers or raw tokens at any layer. On validation failure, record reason codes such as `expired`, `invalid_signature`, `wrong_audience`, or `revoked` without attaching the token.
 
-Không gửi token vào metric label, trace baggage, URL hoặc support ticket. Bảo đảm reverse proxy và WAF cũng redact.
+Never place tokens in metric labels, trace baggage, URLs, or support tickets. Ensure reverse proxies and WAFs also redact them.
 
-### 9.2. Session cookie
+### 9.2. Session cookies
 
-Không log Cookie hoặc Set-Cookie header. Session ID có thể là bearer credential. Khi cần audit, dùng session reference không thể dùng để xác thực và lưu mapping trong hệ thống hạn chế quyền.
+Never log `Cookie` or `Set-Cookie` headers. Session IDs can serve as bearer credentials. For auditing, log non-authenticatable session references and keep mappings inside restricted systems.
 
-### 9.3. Certificate
+### 9.3. Certificates
 
-Certificate public có thể được chia sẻ trong giao thức, nhưng log vẫn nên tối thiểu:
+Public certificates are shared in protocols, yet logs should remain minimal:
 - issuer reference.
-- certificate serial hoặc fingerprint nếu cần điều tra.
-- subject/SAN đã giảm nhạy cảm.
-- expiry và validation result.
+- certificate serial or fingerprint if needed for investigation.
+- minimized subject/SAN.
+- expiry and validation result.
 - trust chain result.
 
-Không log private key, keystore password, PFX/P12 content hoặc enrollment secret. Certificate serial/fingerprint liên kết với một thiết bị/service vẫn có thể là identifier.
+Never log private keys, keystore passwords, PFX/P12 contents, or enrollment secrets. Certificate serials/fingerprints linked to devices/services remain identifiers.
 
-### 9.4. Private key operation
+### 9.4. Private key operations
 
-Khi ký thất bại, ghi key reference, algorithm category, operation result và error code. Không dump private key object, keystore content hoặc HSM response chứa material nhạy cảm.
+When signing fails, log key reference, algorithm category, operation result, and error code. Never dump private key objects, keystore contents, or HSM responses containing sensitive material.
 
-## 10. Trace, metric và crash reporting
+## 10. Traces, metrics, and crash reporting
 
-Credential có thể lọt vào telemetry ngoài log truyền thống.
+Credentials can escape into telemetry beyond traditional text logs.
 
-### 10.1. Distributed trace
+### 10.1. Distributed traces
 
-Span attributes có thể chứa:
-- HTTP URL đầy đủ.
+Span attributes may capture:
+- Full HTTP URLs.
 - Request/response headers.
-- Query string.
-- User ID/email.
-- Authorization result.
-- Error message.
-- Database statement và bind values.
+- Query strings.
+- User IDs/emails.
+- Authorization results.
+- Error messages.
+- Database statements and bind values.
 
-Cấu hình instrumentation để loại Authorization, Cookie, Set-Cookie, password fields và query parameters nhạy cảm. Dùng URL template/route name thay URL đầy đủ. Không đặt token hoặc email vào span name.
+Configure instrumentation to strip `Authorization`, `Cookie`, `Set-Cookie`, password fields, and sensitive query parameters. Record URL templates/route names instead of full URLs. Never place tokens or emails into span names.
 
 ### 10.2. Metric labels
 
-Không dùng password/token/session ID/email/user ID/IP raw làm label. Những giá trị này vừa tạo cardinality cao vừa tăng rủi ro privacy. Dùng enum như auth_method, result, reason_class, client_type và environment.
+Never use raw passwords, tokens, session IDs, emails, user IDs, or IPs as metric labels. These cause high cardinality and elevate privacy risks. Use bounded enums such as `auth_method`, `result`, `reason_class`, `client_type`, and `environment`.
 
-Không tạo metric riêng cho mỗi principal hoặc session. Điều tra cá nhân qua audit store có kiểm soát.
+Never emit dedicated metrics per principal or session. Investigate individual actors via access-controlled audit stores.
 
-### 10.3. Crash report và memory dump
+### 10.3. Crash reports and memory dumps
 
-Crash reporter có thể thu:
-- Breadcrumb.
-- Screenshot.
-- Network request.
+Crash reporters can capture:
+- Breadcrumbs.
+- Screenshots.
+- Network requests.
 - Local variables.
-- Memory snapshot.
+- Memory snapshots.
 - Device metadata.
-- URL hiện tại.
+- Current URLs.
 
-Tắt hoặc mask capture trên login, MFA, recovery và credential management screens. Không gửi memory dump chứa token/private key tới vendor nếu chưa có kiểm soát phù hợp. Crash report vẫn là telemetry có retention và access policy.
+Disable or mask capture on login, MFA, recovery, and credential management screens. Never send memory dumps holding tokens/private keys to vendors without proper safeguards. Crash reports are telemetry governed by retention and access policies.
 
-### 10.4. Browser console và mobile diagnostics
+### 10.4. Browser consoles and mobile diagnostics
 
-Không console.log form values, headers hoặc token. Không đưa secret vào debug menu, clipboard history hoặc diagnostic bundle. Build production nên tắt verbose authentication debugging; nếu cần debug tạm thời, dùng synthetic credential trong môi trường test.
+Never `console.log` form values, headers, or tokens. Keep secrets out of debug menus, clipboard histories, and diagnostic bundles. Production builds should disable verbose authentication debugging; if temporary debugging is needed, use synthetic credentials in test environments.
 
-## 11. Log pipeline và third-party provider
+## 11. Log pipelines and third-party providers
 
-Một event có thể đi qua nhiều hệ thống. Mỗi hop cần được xem là một trust boundary:
+Events traverse many systems. Every hop is a trust boundary:
 
 ~~~mermaid
 flowchart LR
@@ -421,144 +421,144 @@ flowchart LR
     E --> H[Approved vendor]
 ~~~
 
-### 11.1. Redaction tại nhiều lớp
+### 11.1. Multi-layer redaction
 
-Redaction tại source là bắt buộc. Có thể bổ sung filter ở proxy, collector và storage để phòng lỗi, nhưng không dùng downstream filter làm biện pháp duy nhất.
+Source redaction is mandatory. Add filters at proxies, collectors, and storage as defense-in-depth, never relying solely on downstream filters.
 
-Nếu proxy access log đã ghi query string trước khi application redaction chạy, secret đã bị lộ. Cần kiểm tra toàn bộ đường đi từ edge tới archive.
+If proxy access logs already wrote query strings before application redaction ran, secrets already leaked. Inspect the entire path from edge to archive.
 
-### 11.2. Vendor và data processing
+### 11.2. Vendors and data processing
 
-Trước khi gửi log ra ngoài tổ chức, đánh giá:
-- Vendor nhận field nào.
-- Data location và transfer.
-- Subprocessor.
-- Retention/deletion.
-- Access control và support access.
+Before sending logs externally, evaluate:
+- Which fields the vendor receives.
+- Data location and transfers.
+- Subprocessors.
+- Retention/deletion guarantees.
+- Access controls and support access.
 - Encryption in transit/at rest.
-- Incident notification.
+- Incident notification commitments.
 - Export/API access.
-- Model training hoặc secondary use nếu dịch vụ có tính năng đó.
+- Model training or secondary data uses if offered by the service.
 
-Không gửi raw authentication event tới vendor analytics chỉ vì họ cung cấp dashboard tiện lợi. Dùng event đã tối thiểu hóa và có hợp đồng xử lý phù hợp.
+Never ship raw authentication events to analytics vendors just for convenient dashboards. Send minimized events under proper data processing agreements.
 
-### 11.3. Queue và dead-letter queue
+### 11.3. Queues and dead-letter queues
 
-Message queue và dead-letter queue có thể giữ event lỗi lâu hơn log store. Kiểm tra payload trước khi enqueue, quyền đọc queue, retry policy, retention và cách xóa. Không giả định message chưa được consumer xử lý là không ai có thể đọc.
+Message queues and dead-letter queues can retain failed events longer than log stores. Validate payloads before enqueuing, restrict queue read permissions, and review retry policies, retention, and purging. Never assume unconsumed messages cannot be read.
 
-### 11.4. Backup và export
+### 11.4. Backups and exports
 
-Log export, CSV download, archive và backup đều là bản sao dữ liệu. Đặt quyền, encryption, retention và deletion tương ứng. Không cho phép operator tải raw authentication logs về laptop cá nhân để điều tra.
+Log exports, CSV downloads, archives, and backups are all copies of data. Apply matching permissions, encryption, retention, and deletion rules. Never permit operators to download raw authentication logs onto personal laptops for troubleshooting.
 
-## 12. Access control, integrity và retention
+## 12. Access control, integrity, and retention
 
-Log bảo mật có thể chứa identifier, IP, device metadata và thông tin sự kiện nhạy cảm dù đã loại secret. Cần bảo vệ theo least privilege.
+Security logs can still hold identifiers, IPs, device metadata, and sensitive event details even after stripping secrets. Enforce least privilege.
 
 ### 12.1. Role-based access
 
-Ví dụ phân quyền:
-- Developer xem log môi trường dev/test với dữ liệu tổng hợp.
-- On-call xem event production đã giảm nhạy cảm.
-- Security analyst truy cập audit detail theo case.
-- Support xem trạng thái account và reason tổng quát.
-- Privacy/legal xử lý yêu cầu dữ liệu theo workflow.
-- Platform admin quản lý pipeline nhưng không mặc định đọc secret.
+Example access separation:
+- Developers view dev/test logs with aggregated production data.
+- On-call views minimized production events.
+- Security analysts access detailed audits scoped to cases.
+- Support views account status and high-level reasons.
+- Privacy/legal handles data requests via workflows.
+- Platform admins manage pipelines without default secret access.
 
-Tách quyền xem log, export, sửa retention, quản trị collector và xóa archive. Không để một role vừa sửa authentication policy vừa xóa audit evidence mà không có kiểm soát.
+Separate permissions for viewing logs, exporting, editing retention, administering collectors, and deleting archives. Never allow one role to alter authentication policies and delete audit evidence unchecked.
 
-### 12.2. Audit access vào log
+### 12.2. Auditing log access
 
-Ghi lại ai truy vấn, export hoặc thay đổi cấu hình log. Audit log access không được chứa query nhạy cảm hoặc raw token. Với thao tác export lớn, yêu cầu approval hoặc reason code.
+Record who queried, exported, or altered log configurations. Log-access audits themselves must not contain sensitive query literals or raw tokens. Require approvals or reason codes for bulk exports.
 
 ### 12.3. Retention
 
-Đặt retention theo mục đích:
-- Operational metrics có thể giữ dạng aggregate dài hơn.
-- Authentication event detail giữ theo security investigation need.
-- High-risk incident evidence có thể có legal hold.
-- Raw network/device signal cần retention ngắn hơn nếu không cần lâu.
-- Secret bị ghi nhầm cần purge khẩn cấp theo incident plan.
+Set retention by purpose:
+- Operational metrics can be retained longer in aggregated form.
+- Detailed authentication events match security investigation windows.
+- High-risk incident evidence may enter legal hold.
+- Raw network/device signals require shorter retention if unneeded long-term.
+- Accidentally logged secrets require emergency purging per incident plans.
 
-Không giữ raw login logs vô thời hạn. Đặt owner và automation để xóa ở primary store, replica, index, archive, queue, vendor và backup theo khả năng.
+Never retain raw login logs indefinitely. Assign owners and automate deletion across primary stores, replicas, indexes, archives, queues, vendors, and backups where feasible.
 
 ### 12.4. Tamper resistance
 
-Audit evidence quan trọng cần chống sửa/xóa trái phép:
-- Quyền ghi một chiều hoặc append-only.
-- Storage retention lock/WORM khi phù hợp.
-- Integrity checksum hoặc signing chain theo threat model.
-- Đồng bộ thời gian.
-- Tách quyền quản trị audit store.
-- Alert khi log gap hoặc pipeline bị tắt.
+Critical audit evidence needs protection from unauthorized alteration/deletion:
+- Write-once or append-only permissions.
+- Storage retention locks/WORM where appropriate.
+- Integrity checksums or batch signing chains per threat model.
+- Time synchronization.
+- Separated audit store administrative privileges.
+- Alerts on log gaps or disabled pipelines.
 
-Không dùng hash chain như một biện pháp thay thế access control và backup. Integrity mechanism cần key management và kiểm tra độc lập.
+Never treat hash chains as substitutes for access control and backups. Integrity mechanisms require key management and independent verification.
 
-## 13. Incident response khi credential đã lọt vào log
+## 13. Incident response when credentials enter logs
 
-Khi phát hiện credential trong log, coi đây là một sự cố bảo mật. Việc xóa dòng log trên dashboard không thu hồi credential và không xóa bản sao khác.
+Discovering a credential in logs is a security incident. Deleting a log line in a dashboard neither revokes the credential nor removes downstream copies.
 
-Quy trình:
-1. Xác định loại credential, account/client, issuer, audience và phạm vi quyền.
-2. Xác định thời điểm credential bị ghi và thời gian log đã được lưu/chia sẻ.
-3. Tìm tất cả bản sao: application log, proxy, collector, queue, SIEM, trace, crash report, export, archive, backup và vendor.
-4. Đánh giá credential còn hiệu lực không và có dấu hiệu đã bị truy cập không.
-5. Revoke/rotate credential hoặc session theo mức rủi ro.
-6. Nếu là password, yêu cầu đổi password và xử lý session/token liên quan theo policy.
-7. Nếu là refresh token, revoke token family; nếu là API key/certificate, disable hoặc rotate key.
-8. Hạn chế quyền truy cập log và export liên quan.
-9. Purge hoặc quarantine bản sao theo incident/legal policy; ghi nhận những nơi không thể xóa ngay.
-10. Kiểm tra access audit, download và query history.
-11. Sửa nguồn phát sinh và pipeline redaction.
-12. Thêm regression test bằng synthetic secret.
-13. Thông báo stakeholder/người dùng theo incident policy và nghĩa vụ áp dụng.
+Procedure:
+1. Identify credential type, account/client, issuer, audience, and permission scope.
+2. Determine when the credential was logged and where logs were stored/shared.
+3. Locate all copies: app logs, proxies, collectors, queues, SIEMs, traces, crash reports, exports, archives, backups, and vendors.
+4. Assess whether the credential remains valid and whether unauthorized access occurred.
+5. Revoke/rotate credentials or sessions according to risk.
+6. For passwords, require password resets and handle related sessions/tokens per policy.
+7. For refresh tokens, revoke token families; for API keys/certificates, disable or rotate keys.
+8. Restrict access to affected logs and exports.
+9. Purge or quarantine copies per incident/legal policy; document locations that cannot be deleted immediately.
+10. Review access audits, downloads, and query histories.
+11. Fix the root source and pipeline redaction.
+12. Add regression tests using synthetic secrets.
+13. Notify stakeholders/users per incident policies and applicable obligations.
 
-Không copy credential bị lộ vào ticket hoặc chat để minh họa. Chỉ chia sẻ loại credential, reference đã bảo vệ và thời gian/scope cần điều tra.
+Never paste exposed credentials into tickets or chat for illustration. Share only credential types, protected references, and investigation timeframes/scopes.
 
-### 13.1. Revoke trước, purge sau theo rủi ro
+### 13.1. Revoke first, purge according to risk
 
-Nếu credential còn hiệu lực và có thể bị lạm dụng, ưu tiên thu hồi/rotate nhanh. Purge log quan trọng nhưng có thể mất thời gian do backup hoặc vendor. Ghi nhận chính xác phạm vi còn tồn tại và bảo đảm credential cũ không còn giá trị.
+If a credential remains active and exploitable, prioritize fast revocation/rotation. Purging logs is critical, yet can take longer across backups or vendors. Accurately track lingering copies and guarantee the old credential holds no remaining validity.
 
-### 13.2. Password đã lọt vào log
+### 13.2. Passwords leaked into logs
 
-Nếu password plaintext xuất hiện:
-- Coi password là compromised.
-- Yêu cầu reset theo incident policy.
-- Revoke session và refresh token có liên quan.
-- Kiểm tra password reuse risk nếu có dữ liệu hợp pháp/được phép.
-- Xóa hoặc quarantine các log copy.
-- Không giữ password trong incident report.
-- Kiểm tra log pipeline có ghi các lần reset tiếp theo hay không.
+If a plaintext password appears:
+- Treat the password as compromised.
+- Force a reset per incident policy.
+- Revoke associated sessions and refresh tokens.
+- Assess password-reuse risks if legally/policy permitted.
+- Delete or quarantine log copies.
+- Exclude the password from incident reports.
+- Verify the log pipeline does not record subsequent reset attempts.
 
-### 13.3. Token hoặc private key đã lọt vào log
+### 13.3. Tokens or private keys leaked into logs
 
-Với access/refresh token, đánh giá audience, scope, expiry và revoke strategy. Với private key/HMAC secret, cần rotate key và cập nhật mọi consumer. Nếu key không thể rotate ngay, hạn chế trust, revoke certificate/grant và lên kế hoạch migration khẩn cấp.
+For access/refresh tokens, evaluate audience, scope, expiry, and revocation strategies. For private keys/HMAC secrets, rotate keys and update all consumers. If immediate rotation is impossible, restrict trust, revoke certificates/grants, and execute an emergency migration plan.
 
-## 14. Threat model và lỗi thường gặp
+## 14. Threat model and common pitfalls
 
-| Mối đe dọa/lỗi | Cách xảy ra | Kiểm soát |
+| Threat/mistake | How it happens | Controls |
 | --- | --- | --- |
-| **Raw request logging** | Middleware ghi toàn bộ body/header | Allowlist event và disable body dump |
-| **Authorization header leak** | Proxy/app ghi bearer token | Header redaction tại mọi hop |
-| **Cookie leak** | Access log ghi Cookie/Set-Cookie | Loại header và dùng session reference |
-| **URL token leak** | Reset/magic token nằm trong query | Không đặt secret trong URL; redact query |
-| **Exception leakage** | Exception chứa request/SQL/credential | Reason code và safe exception |
-| **Trace leakage** | Auto instrumentation ghi header/query | Span attribute allowlist |
-| **Metric cardinality/privacy** | Label dùng user/session/IP | Enum và aggregate |
-| **Crash dump leakage** | Memory snapshot chứa token/key | Capture controls, encryption và retention |
-| **Third-party SDK capture** | Session replay ghi input hoặc screenshot | Disable/mask auth screens và vendor review |
-| **Queue/DLQ persistence** | Event nhạy cảm tồn tại trong queue | Source validation, queue ACL và TTL |
-| **Support disclosure** | Ticket chứa OTP/reset link | Support workflow không yêu cầu secret |
-| **Over-retention** | Log giữ vô thời hạn | Retention automation và deletion verification |
-| **Insider misuse** | Operator export log tùy tiện | Least privilege, approval và access audit |
-| **False sense from masking** | Token chỉ bị che một phần | Loại hoàn toàn bearer value |
-| **Weak correlation hash** | Hash identifier/session không keyed | HMAC key riêng và versioning |
-| **Incomplete incident purge** | Chỉ xóa primary log | Inventory toàn bộ replica/vendor/archive/backup |
+| **Raw request logging** | Middleware dumps full bodies/headers | Event allowlists and disable body dumps |
+| **Authorization header leak** | Proxies/apps log bearer tokens | Header redaction at every hop |
+| **Cookie leak** | Access logs record `Cookie`/`Set-Cookie` | Strip headers and use session references |
+| **URL token leak** | Reset/magic tokens placed in query strings | Keep secrets out of URLs; redact queries |
+| **Exception leakage** | Exceptions embed requests/SQL/credentials | Reason codes and safe exceptions |
+| **Trace leakage** | Auto-instrumentation records headers/queries | Span attribute allowlists |
+| **Metric cardinality/privacy** | Labels use raw user/session/IP values | Enums and aggregates |
+| **Crash dump leakage** | Memory snapshots capture tokens/keys | Capture controls, encryption, and retention |
+| **Third-party SDK capture** | Session replay captures inputs or screenshots | Disable/mask auth screens and review vendors |
+| **Queue/DLQ persistence** | Sensitive events linger in queues | Source validation, queue ACLs, and TTLs |
+| **Support disclosure** | Tickets hold OTPs/reset links | Support workflows never request secrets |
+| **Over-retention** | Logs kept indefinitely | Automated retention and deletion verification |
+| **Insider misuse** | Operators freely export logs | Least privilege, approvals, and access audits |
+| **False sense from masking** | Tokens only partially redacted | Strip bearer values completely |
+| **Weak correlation hashes** | Unkeyed hashes of identifiers/sessions | Dedicated HMAC keys and versioning |
+| **Incomplete incident purge** | Only primary logs deleted | Inventory all replicas/vendors/archives/backups |
 
-## 15. Ví dụ: login event an toàn
+## 15. Example: safe login events
 
-Một hệ thống login cần theo dõi password login và MFA nhưng không được ghi secret.
+A login system needs to track password logins and MFA without recording secrets.
 
-Event an toàn có thể:
+A safe event might look like:
 
 ~~~json
 {
@@ -577,9 +577,9 @@ Event an toàn có thể:
 }
 ~~~
 
-Khi MFA hoàn tất, event khác có thể ghi factor verification success và challenge reference. Không ghi OTP, TOTP seed, QR, password hoặc raw session cookie.
+When MFA finishes, a separate event records factor verification success and challenge reference. Never record OTPs, TOTP seeds, QR codes, passwords, or raw session cookies.
 
-Một event audit cho session revoke có thể ghi actor reference, target session reference, reason code và result. Không cần lưu session bearer value để chứng minh hành động đã xảy ra.
+An audit event for session revocation records actor reference, target session reference, reason code, and outcome. Recording the raw session bearer value is never required to prove the action occurred.
 
 ~~~mermaid
 sequenceDiagram
@@ -596,41 +596,41 @@ sequenceDiagram
     Note over L,S: Password, OTP, cookie and token are never emitted
 ~~~
 
-## 16. Kiểm thử credential leakage
+## 16. Testing for credential leakage
 
-Kiểm thử phải bao phủ toàn bộ telemetry pipeline, không chỉ kiểm tra logger function.
+Tests must cover the entire telemetry pipeline, not just unit tests on a logger function.
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| Password login success/failure | Password không xuất hiện ở log/trace |
-| Password reset/change | Password cũ/mới và reset token không xuất hiện |
-| OTP/TOTP verify | Code và seed không xuất hiện |
-| MFA enrollment | QR/provisioning URI không xuất hiện |
-| Recovery code use | Code không xuất hiện |
-| Authorization header | Bearer token bị loại ở proxy/app/trace |
-| Cookie/Set-Cookie | Session cookie không xuất hiện |
-| Refresh token rotation | Raw refresh token không xuất hiện |
-| API key creation | Key chỉ hiển thị theo UX an toàn, không vào log |
-| Certificate/private key operation | Private key/keystore secret không xuất hiện |
-| OAuth callback | Authorization code, state/verifier không vào log |
-| WebAuthn assertion | Raw assertion không bị log ngoài policy |
-| URL query | Reset/magic token bị loại hoặc endpoint không dùng token trong URL |
-| Exception path | Exception không chứa request body/header |
-| Database query logging | Bind parameter nhạy cảm không xuất hiện |
-| Trace instrumentation | Header/query/body nhạy cảm bị loại |
-| Metric labels | Không có email, user ID, token, session ID hoặc IP raw |
-| Crash reporting | Auth screen và memory snapshot được mask/disable |
-| Session replay | Password/OTP/credential field không bị capture |
-| Queue/dead-letter queue | Payload không chứa secret |
-| Vendor export | Chỉ nhận schema đã tối thiểu hóa |
-| Support ticket | Không chứa OTP, reset link hoặc token |
-| Synthetic canary | Canary secret không xuất hiện ở bất kỳ sink nào |
-| Redaction regression | Field mới không được log nếu chưa allowlist |
-| Incident purge | Có inventory và xác nhận xử lý mọi bản sao |
+| Password login success/failure | Password never appears in logs/traces |
+| Password reset/change | Old/new passwords and reset tokens never appear |
+| OTP/TOTP verification | Codes and seeds never appear |
+| MFA enrollment | QR/provisioning URIs never appear |
+| Recovery code usage | Codes never appear |
+| `Authorization` header | Bearer tokens stripped at proxy/app/trace layers |
+| `Cookie`/`Set-Cookie` | Session cookies never appear |
+| Refresh token rotation | Raw refresh tokens never appear |
+| API key creation | Keys shown only via secure UX, never logged |
+| Certificate/private key operations | Private keys/keystore secrets never appear |
+| OAuth callback | Authorization codes, state/verifiers never logged |
+| WebAuthn assertion | Raw assertions never logged outside policy |
+| URL query | Reset/magic tokens stripped or endpoints avoid URL tokens |
+| Exception paths | Exceptions exclude request bodies/headers |
+| Database query logging | Sensitive bind parameters never appear |
+| Trace instrumentation | Sensitive headers/queries/bodies stripped |
+| Metric labels | Zero raw emails, user IDs, tokens, session IDs, or IPs |
+| Crash reporting | Auth screens and memory snapshots masked/disabled |
+| Session replay | Password/OTP/credential fields never captured |
+| Queues/dead-letter queues | Payloads contain zero secrets |
+| Vendor exports | Receive only minimized schemas |
+| Support tickets | Contain no OTPs, reset links, or tokens |
+| Synthetic canaries | Canary secrets appear in zero sinks |
+| Redaction regressions | New fields are excluded unless allowlisted |
+| Incident purge | Full inventory and confirmed handling of every copy |
 
 ### 16.1. Synthetic secret/canary testing
 
-Dùng chuỗi giả lập riêng cho test, ví dụ:
+Use test-only placeholder strings, such as:
 
 ~~~text
 TEST_PASSWORD_NEVER_LOG_7f3a
@@ -639,83 +639,83 @@ TEST_OTP_NEVER_LOG_246810
 TEST_PRIVATE_KEY_NEVER_LOG_4d20
 ~~~
 
-Gửi các giá trị này qua test route trong môi trường cô lập. Sau đó tìm trong:
+Send these values through test routes in an isolated environment. Then search across:
 - stdout/stderr.
 - Application logs.
 - Reverse proxy logs.
-- Trace backend.
+- Trace backends.
 - Metrics exposition.
 - Crash reports.
-- Queue và dead-letter queue.
-- Search index/SIEM.
+- Queues and dead-letter queues.
+- Search indexes/SIEMs.
 - Analytics events.
 - Test artifacts.
 
-Bài test chỉ PASS khi không tìm thấy canary ở sink không được phép. Không dùng credential thật để thử redaction.
+The test passes only if zero canaries appear in unauthorized sinks. Never test redaction using real credentials.
 
-### 16.2. Kiểm tra schema drift
+### 16.2. Schema drift checks
 
-Khi thêm field vào authentication event, CI cần kiểm tra schema và allowlist. Field không biết phải bị reject hoặc bỏ qua, không tự động ghi. Review cả nested object và exception attributes.
+Whenever fields are added to authentication events, CI should validate schemas and allowlists. Unknown fields must be rejected or ignored, never logged automatically. Inspect nested objects and exception attributes as well.
 
-## 17. Checklist review
+## 17. Review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Credential inventory có đầy đủ? | Password, OTP, token, cookie, key, reset code đã được liệt kê |
-| Log có allowlist? | Field mới không tự động được ghi |
-| Redaction thực hiện tại nguồn? | Secret bị loại trước serialize/enqueue |
-| Proxy/gateway được kiểm tra? | Authorization, Cookie và query được bảo vệ |
-| Request body có bị dump? | Authentication route không ghi raw body |
-| Exception có safe? | Reason code thay vì secret/request object |
-| Trace có attribute allowlist? | Không ghi header/query/token nhạy cảm |
-| Metric labels có bounded cardinality? | Không có user/session/email/IP raw |
-| Crash/analytics/session replay được kiểm soát? | Login/MFA/recovery được mask hoặc disable |
-| Correlation có an toàn? | Request ID và HMAC reference không thể replay |
-| HMAC key telemetry tách biệt? | Không dùng signing key/password pepper |
-| Queue/DLQ/vendor được kiểm soát? | ACL, TTL, retention và deletion rõ |
-| Log access được phân quyền? | Least privilege, export approval và access audit |
-| Retention có owner? | Tự động xóa và kiểm tra backup/archive |
-| Audit có integrity? | Append-only hoặc tamper-evident theo risk |
-| Incident response có sẵn? | Revoke/rotate, purge, notify và regression test |
-| Synthetic secret tests chạy? | Canary không xuất hiện ở bất kỳ sink nào |
-| Schema drift được kiểm soát? | Unknown field bị reject hoặc bỏ qua |
+| Is the credential inventory complete? | Passwords, OTPs, tokens, cookies, keys, and reset codes are listed |
+| Do logs enforce allowlists? | New fields are not logged automatically |
+| Does redaction run at the source? | Secrets stripped prior to serialization/enqueuing |
+| Are proxies/gateways verified? | `Authorization`, `Cookie`, and queries protected |
+| Are request bodies dumped? | Authentication routes never log raw bodies |
+| Are exceptions safe? | Reason codes used instead of secrets/request objects |
+| Do traces enforce attribute allowlists? | Sensitive headers/queries/tokens excluded |
+| Do metric labels have bounded cardinality? | Zero raw user/session/email/IP labels |
+| Are crash/analytics/session replays controlled? | Login/MFA/recovery screens masked or disabled |
+| Is correlation safe? | Request IDs and HMAC references cannot be replayed |
+| Are telemetry HMAC keys separated? | Signing keys/password peppers never reused |
+| Are queues/DLQs/vendors controlled? | Clear ACLs, TTLs, retention, and deletion |
+| Is log access role-restricted? | Least privilege, export approvals, and access audits |
+| Does retention have an owner? | Automated deletion and backup/archive checks |
+| Are audits integrity-protected? | Append-only or tamper-evident per risk |
+| Is incident response ready? | Revoke/rotate, purge, notify, and regression tests |
+| Are synthetic secret tests running? | Canaries appear in zero sinks |
+| Is schema drift controlled? | Unknown fields rejected or dropped |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Application logger đã redact password, nhưng reverse proxy vẫn ghi Authorization header. Hệ thống đã an toàn chưa?
+**Scenario 1:** The application logger redacts passwords, yet the reverse proxy still logs the `Authorization` header. Is the system safe?
 
-**Trả lời:** Chưa. Credential có thể lọt ở bất kỳ hop nào. Cần cấu hình redaction tại proxy, gateway, application, collector và các sink liên quan.
+**Answer:** No. Credentials can leak at any hop. Redaction must be configured at proxies, gateways, applications, collectors, and all related sinks.
 
-**Tình huống 2:** Access token chỉ được log 8 ký tự đầu và 4 ký tự cuối. Có thể coi là an toàn không?
+**Scenario 2:** An access token is logged using only its first 8 and last 4 characters. Can this be considered safe?
 
-**Trả lời:** Không mặc định. Một phần token vẫn tạo correlation hoặc hỗ trợ dò đoán trong một số định dạng. Nếu không cần, loại hoàn toàn; nếu cần correlation, dùng keyed reference riêng.
+**Answer:** Not by default. Partial tokens still enable correlation or aid guessing in some formats. If unneeded, strip completely; if correlation is needed, use a separate keyed reference.
 
-**Tình huống 3:** Log chỉ được giữ 24 giờ. Có thể ghi OTP vì nó hết hạn sau 30 giây không?
+**Scenario 3:** Logs are retained for only 24 hours. Can OTPs be logged because they expire in 30 seconds?
 
-**Trả lời:** Không. Log có thể bị đọc ngay trong cửa sổ hiệu lực và vẫn có thể chứa dữ liệu nhạy cảm. Không ghi OTP ở bất kỳ thời điểm nào.
+**Answer:** No. Logs can be read within the active window and still expose sensitive context. Never log OTPs at any time.
 
-**Tình huống 4:** Logger nhận object LoginRequest và tự serialize. Có an toàn nếu developer hiện tại biết object không có password?
+**Scenario 4:** A logger accepts a `LoginRequest` object and auto-serializes it. Is this safe if current developers know the object lacks a password?
 
-**Trả lời:** Không bền vững. Schema có thể thay đổi và field nhạy cảm có thể được thêm sau này. Dùng allowlist event tường minh và schema validation.
+**Answer:** Fragile. Schemas evolve and sensitive fields may be added later. Enforce explicit allowlist events and schema validation.
 
-**Tình huống 5:** Một session ID được SHA-256 rồi đưa vào log để correlation. Có phải reference an toàn không?
+**Scenario 5:** A session ID is SHA-256 hashed before logging for correlation. Is that a safe reference?
 
-**Trả lời:** Không nhất thiết. Hash không keyed có thể tạo correlation ổn định và có rủi ro nếu giá trị đầu vào có thể đoán. Dùng HMAC với key telemetry riêng và không dùng reference như credential.
+**Answer:** Not necessarily. Unkeyed hashes create stable correlation and carry risk if inputs are guessable. Use HMAC with a dedicated telemetry key and never accept references as credentials.
 
-**Tình huống 6:** Reset token đã lọt vào SIEM nhưng đã hết hạn. Có cần incident response không?
+**Scenario 6:** A reset token leaked into the SIEM, yet it has already expired. Is incident response still required?
 
-**Trả lời:** Có. Cần xác định các bản sao, access history, thời điểm và phạm vi. Token hết hạn giảm khả năng sử dụng hiện tại nhưng log vẫn có thể tiết lộ account identifier và có thể chỉ ra lỗi pipeline làm lộ credential khác.
+**Answer:** Yes. Identify copies, access history, timestamps, and scope. Expiration lowers immediate replay risk, yet logs can still expose account identifiers and point to a pipeline bug leaking other credentials.
 
-**Tình huống 7:** Team xóa event khỏi dashboard. Có thể kết luận credential đã được xóa không?
+**Scenario 7:** A team deletes events from the dashboard. Can they conclude the credential has been purged?
 
-**Trả lời:** Không. Cần kiểm tra index, replica, queue, archive, backup, vendor và export. Việc ẩn khỏi dashboard không đồng nghĩa xóa khỏi storage.
+**Answer:** No. Check indexes, replicas, queues, archives, backups, vendors, and exports. Hiding from a dashboard does not delete data from storage.
 
-**Tình huống 8:** Hệ thống cần đếm MFA failure theo user. Có nên tạo metric label user_id không?
+**Scenario 8:** The system needs to count MFA failures per user. Should a `user_id` metric label be added?
 
-**Trả lời:** Không. Dùng aggregate metric theo factor/result và truy vấn audit detail với quyền kiểm soát khi cần điều tra một principal.
+**Answer:** No. Use aggregate metrics by factor/result and query access-controlled audit stores when investigating a specific principal.
 
-## 18. Ghi nhớ
+## 18. Takeaway
 
-**Credential không được xuất hiện trong log, trace, metric, crash report, analytics hoặc support artifact.** Password, OTP, recovery code, session cookie, access/refresh token, API key, private key và reset link đều có thể cấp quyền trực tiếp hoặc gián tiếp. Secret ngắn hạn vẫn là secret; việc che một phần không thay thế loại bỏ hoàn toàn.
+**Credentials must never appear in logs, traces, metrics, crash reports, analytics, or support artifacts.** Passwords, OTPs, recovery codes, session cookies, access/refresh tokens, API keys, private keys, and reset links all grant direct or indirect access. Short-lived secrets are still secrets; partial masking does not substitute for full removal.
 
-Thiết kế structured logging theo allowlist, redact tại nguồn trước khi serialize, tránh dump request/response và dùng reason code cùng correlation reference an toàn. Bảo vệ mọi hop từ proxy tới queue, SIEM, vendor, archive và backup bằng access control, retention, deletion và audit. Khi credential đã lọt vào log, đánh giá và revoke/rotate trước khi xử lý mọi bản sao; sau đó sửa nguồn phát sinh và thêm synthetic canary tests.
+Design allowlist-based structured logging, redact at the source before serialization, avoid dumping requests/responses, and use reason codes alongside safe correlation references. Protect every hop from proxies to queues, SIEMs, vendors, archives, and backups with access controls, retention, deletion, and auditing. When credentials leak into logs, assess and revoke/rotate before purging copies; then fix the leak source and add synthetic canary tests.

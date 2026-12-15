@@ -1,90 +1,90 @@
-# Team relationship: Phân quyền theo quan hệ nhóm trong ReBAC
+# Team relationship: Team-relationship authorization in ReBAC
 
-## 1. Team relationship giải quyết vấn đề gì?
+## 1. What problem does a team relationship solve?
 
-Trong một hệ thống cộng tác, người dùng thường được truy cập tài nguyên vì **họ thuộc một nhóm làm việc có quan hệ với tài nguyên đó**. Ví dụ, thành viên của nhóm `design` có thể xem tài liệu được chia sẻ cho `design`; người quản lý nhóm có thể chỉnh sửa bản nháp nếu chính sách cho phép. Quyền này không hoàn toàn được giải thích bằng một role toàn cục như `viewer` hoặc `editor`.
+In a collaboration system, users often gain access to resources because **they belong to a working team that has a relationship to that resource**. For example, members of the `design` team can view documents shared with `design`; team maintainers can edit drafts if policy allows. This access cannot be fully explained by a global role like `viewer` or `editor`.
 
-**Team relationship** là một loại quan hệ thường được sử dụng trong **Relationship-Based Access Control (ReBAC)**: chủ thể, nhóm và tài nguyên được liên kết bằng những quan hệ có ý nghĩa nghiệp vụ. PDP có thể xét một đường quan hệ hợp lệ để quyết định việc truy cập một đối tượng cụ thể.
+A **team relationship** is a type of relationship commonly used in **Relationship-Based Access Control (ReBAC)**: subjects, teams, and resources are linked by relationships with business semantics. The PDP can evaluate a valid relationship path to decide access to a specific object.
 
 ```text
 user:u17 --member_of--> team:design@T1
 team:design@T1 --can_read--> document:D42@T1
 
-Yêu cầu: can(u17, document:read, D42, context)?
+Request: can(u17, document:read, D42, context)?
 ```
 
-Nếu cả hai quan hệ còn hiệu lực, tài liệu thuộc tenant được xác minh, và không có rào chắn bổ sung nào bị vi phạm, yêu cầu **có thể** được cho phép. Từ “có thể” rất quan trọng: quan hệ nhóm tạo **bằng chứng quyền tiềm năng**, không tự cấp `PERMIT` khi object bị xóa, tài khoản bị khóa, membership hết hạn, tài liệu nhạy cảm đòi MFA hoặc policy trả `DENY`.
+If both relationships remain active, the document belongs to the verified tenant, and no additional guards are violated, the request **can** be permitted. The word "can" is crucial: a team relationship establishes **potential permission evidence**, and does not automatically yield `PERMIT` if the object is deleted, the account is locked, membership expired, sensitive documents require MFA, or policy returns `DENY`.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài học này mở rộng nền tảng **subject – action – resource – context**, kết hợp RBAC, ABAC, quyền theo object và tenant, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson extends the **subject – action – resource – context** foundation, integrating RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policy governance, auditing, and testing access control vulnerabilities.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **team membership**, **team–resource grant**, **team hierarchy**, **role** và **ACL**.
-2. Mô hình hóa điều kiện ReBAC từ đường quan hệ người dùng → nhóm → đối tượng.
-3. Giải thích khi nào quan hệ nhóm trực tiếp và quan hệ nhóm kế thừa được phép chuyển thành quyền.
-4. Thiết kế kiểm tra scope tenant, object state, classification, membership expiry và MFA.
-5. Tránh lỗi vượt quyền từ nested team, quan hệ sai hướng, cache stale, graph traversal hoặc liên kết chéo tenant.
-6. Viết ví dụ server-side và kiểm thử gồm happy path, `DENY`, lỗi PIP/PDP và cập nhật đồng thời.
+1. Distinguish **team membership**, **team–resource grant**, **team hierarchy**, **roles**, and **ACLs**.
+2. Model ReBAC conditions from user → team → object relationship paths.
+3. Explain when direct team relationships and inherited team relationships may translate into permissions.
+4. Design checks for tenant scope, object state, classification, membership expiry, and MFA.
+5. Prevent privilege bypasses from nested teams, reversed edge directions, stale caches, graph traversal, or cross-tenant links.
+6. Write server-side examples and tests covering happy paths, `DENY`, PIP/PDP failures, and concurrent updates.
 
-## 2. Các thành phần của quan hệ nhóm
+## 2. Components of a team relationship
 
-Không nên dùng một nhãn duy nhất như `belongsTo` cho mọi quan hệ. Từng quan hệ mang một ngữ nghĩa và phạm vi riêng:
+Do not use a single label like `belongsTo` for every relationship. Each relationship carries distinct semantics and scope:
 
-| Quan hệ | Ví dụ | Ý nghĩa | Điều **không** tự suy ra |
+| Relationship | Example | Meaning | What it does **not** imply |
 | --- | --- | --- | --- |
-| `member_of` | `u17 → design@T1` | Subject là thành viên nhóm | Không tự đọc mọi tài liệu của nhóm |
-| `maintainer_of` | `u21 → design@T1` | Có trách nhiệm duy trì nhóm theo policy | Không tự là quản trị tenant |
-| `parent_team` | `frontend → engineering` | Một nhóm nằm dưới nhóm khác | Không tự kế thừa mọi đặc quyền nhóm cha |
-| `can_read` | `design@T1 → D42` | Nhóm có thể là nguồn cấp quyền đọc D42 | Không có quyền sửa D42 |
-| `can_comment` | `design@T1 → D42` | Nhóm có thể bình luận nếu state phù hợp | Không tự được publish |
-| `can_edit` | `design@T1 → D42` | Nhóm có thể chỉnh sửa theo policy | Không đổi owner/ACL/tenant |
-| `owns` | `design@T1 → project:P8` | Nhóm sở hữu project trong miền nghiệp vụ | Không tự mở mọi quyền trên resource con |
-| `assigned_to` | `ticket:K9 → design@T1` | Ticket được giao cho nhóm xử lý | Không tự thay thế ACL đọc dữ liệu restricted |
-| `shared_with` | `D42 → design@T1` | Tài liệu được chia sẻ cho nhóm | Chưa biết chính xác action nào được cấp |
+| `member_of` | `u17 → design@T1` | Subject is a team member | Does not automatically read every team document |
+| `maintainer_of` | `u21 → design@T1` | Responsible for maintaining the team per policy | Does not become tenant administrator |
+| `parent_team` | `frontend → engineering` | One team sits under another team | Does not automatically inherit all parent privileges |
+| `can_read` | `design@T1 → D42` | Team may serve as a read-grant source for D42 | Does not grant editing D42 |
+| `can_comment` | `design@T1 → D42` | Team may comment if state matches | Does not automatically grant publish |
+| `can_edit` | `design@T1 → D42` | Team may edit per policy | Cannot change owner/ACL/tenant |
+| `owns` | `design@T1 → project:P8` | Team owns the project in the business domain | Does not open all rights on child resources |
+| `assigned_to` | `ticket:K9 → design@T1` | Ticket assigned to the team for handling | Does not replace ACLs for reading restricted data |
+| `shared_with` | `D42 → design@T1` | Document shared with the team | Does not specify exactly which actions are granted |
 
-Các tên trên là **ví dụ**. Một số hệ thống dùng tuple `object#relation@subject`, một số dùng bảng quan hệ hoặc graph database. Quan trọng hơn cú pháp là **ý nghĩa đã được phê duyệt**, chiều của cạnh, scope và điều kiện hiệu lực.
+The names above are **examples**. Some systems use `object#relation@subject` tuples, while others use relational tables or graph databases. More important than syntax are the **approved semantics**, edge direction, scope, and validity conditions.
 
-### Ba lớp câu hỏi bắt buộc
+### Three mandatory layers of questions
 
-1. **Chủ thể có quan hệ hợp lệ với nhóm không?** Membership còn active, đúng tenant, chưa hết hạn, không bị vô hiệu?
-2. **Nhóm có quan hệ quyền phù hợp với object không?** D42 có `can_read` cho nhóm đó không, grant còn hiệu lực không?
-3. **Request có đáp ứng policy toàn cục và context không?** Object thuộc tenant nào, state/classification là gì, MFA có đủ không?
+1. **Does the subject have a valid relationship to the team?** Is membership active, matching tenant, unexpired, and not disabled?
+2. **Does the team have an appropriate permission relationship to the object?** Does D42 have `can_read` for that team, and is the grant still valid?
+3. **Does the request satisfy global policies and context?** Which tenant does the object belong to, what is its state/classification, and is MFA sufficient?
 
-Chỉ khi đủ cả ba lớp và quyết định cuối là `PERMIT`, PEP mới được thực hiện action.
+Only when all three layers pass and the final decision is `PERMIT` may the PEP execute the action.
 
-## 3. ReBAC khác RBAC, ABAC và ACL như thế nào?
+## 3. How does ReBAC differ from RBAC, ABAC, and ACLs?
 
-Các mô hình có thể phối hợp, không phải lựa chọn loại trừ nhau.
+These models can work together rather than acting as mutually exclusive choices.
 
-| Mô hình | Điểm nhấn | Ví dụ |
+| Model | Emphasis | Example |
 | --- | --- | --- |
-| **RBAC** | Vai trò và tập permission | `editor` có `document:update-content` |
-| **ABAC** | Điều kiện theo thuộc tính subject/resource/context | Chỉ sửa khi `status=draft` và MFA hợp lệ |
-| **ACL** | Danh sách quyền gắn với tài nguyên | D42 cho nhóm `design` quyền đọc |
-| **ReBAC** | Quan hệ và đường đi giữa các thực thể | u17 thuộc `frontend`, `frontend` là nhóm con của `engineering`, D42 chia sẻ cho `engineering` |
+| **RBAC** | Roles and permission sets | `editor` has `document:update-content` |
+| **ABAC** | Conditions on subject/resource/context attributes | Edit only when `status=draft` and MFA is valid |
+| **ACL** | Permission list attached to a resource | D42 grants team `design` read access |
+| **ReBAC** | Relationships and paths among entities | u17 belongs to `frontend`, `frontend` is a subteam of `engineering`, D42 is shared with `engineering` |
 
-RBAC có thể dùng để xác định **loại function** một subject được gọi; ReBAC giúp trả lời **chủ thể liên quan thế nào tới object cụ thể**; ABAC thêm những rào chắn như tenant, trạng thái, classification và thời điểm.
+RBAC can determine **which function types** a subject may invoke; ReBAC helps answer **how the subject relates to a specific object**; ABAC adds guardrails such as tenant, state, classification, and time.
 
-Ví dụ quy tắc đọc:
+Example read rule:
 
 ```text
-PERMIT document:read khi:
+PERMIT document:read when:
   subject.active == true
-  AND subject có membership hợp lệ trong verifiedActiveTenant
+  AND subject holds valid membership in verifiedActiveTenant
   AND resource.tenantId == verifiedActiveTenant
-  AND tồn tại đường quan hệ nhóm được policy cho phép tới resource
+  AND a policy-permitted team relationship path to resource exists
   AND resource.status != deleted
   AND (resource.classification != restricted OR trustedMfa == true)
-  AND không có rào chắn deny bắt buộc nào
+  AND no mandatory deny guard applies
 ```
 
-**Không đồng nhất “có đường đi trên graph” với “được quyền”.** Đường đi phải gồm **những loại quan hệ được phép sử dụng cho đúng action**; không phải mọi cạnh đều có thể bị nối tùy ý.
+**Do not equate "a path exists in the graph" with "authorized".** The path must consist of **relationship types permitted for that exact action**; not every edge may be chained arbitrarily.
 
-## 4. Ví dụ xuyên suốt: Nhóm làm việc trong SaaS đa tenant
+## 4. Running example: teams in a multi-tenant SaaS
 
-Giả sử ứng dụng quản lý tài liệu có hai tenant độc lập:
+Suppose a document management app has two independent tenants:
 
 ```text
 Tenant T1:
@@ -98,46 +98,46 @@ Tenant T2:
   Documents: D90
 ```
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-1. Mọi subject phải có tài khoản và membership **đang hoạt động** ở tenant được server xác minh.
-2. Team phải thuộc tenant hiện hành và còn hoạt động.
-3. Một document chỉ được truy cập qua grant cho team **cùng tenant**.
-4. Thành viên trực tiếp hoặc thành viên của nhóm con có thể thừa hưởng **quyền đọc/bình luận** từ nhóm cha nếu chính sách hierarchy đã cho phép.
-5. `can_edit` chỉ áp dụng cho thành viên `maintainer` **trực tiếp** của team được grant `edit` trong ví dụ này; không tự kế thừa qua nhóm cha.
-6. Không xem document `deleted`; document `restricted` đòi MFA hợp lệ.
-7. Sửa content chỉ được thực hiện khi `status=draft`; bình luận chỉ khi `status=in_review`.
-8. Share hoặc quản lý team không tự được cho phép từ quyền đọc, bình luận hoặc sửa.
+1. Every subject must have an **active** account and membership in the server-verified tenant.
+2. The team must belong to the current tenant and remain active.
+3. A document may be accessed only via grants for teams **in the same tenant**.
+4. Direct members or members of child teams may inherit **read/comment permissions** from parent teams if hierarchy policy enables it.
+5. `can_edit` applies only to **direct `maintainer` members** of the team granted `edit` in this example; it does not automatically inherit through parent teams.
+6. Do not view `deleted` documents; `restricted` documents require valid MFA.
+7. Content edits are permitted only when `status=draft`; comments only when `status=in_review`.
+8. Sharing or team management is not automatically allowed from read, comment, or edit permissions.
 
-### Ma trận tài nguyên và quan hệ
+### Resource and relationship matrix
 
-| Resource | Tenant | Trạng thái | Classification | Grant cho team |
+| Resource | Tenant | Status | Classification | Team grant |
 | --- | --- | --- | --- | --- |
 | D42 | T1 | `published` | `internal` | `engineering → read` |
 | D43 | T1 | `in_review` | `internal` | `design → read, comment` |
 | D44 | T1 | `draft` | `restricted` | `design → read, edit` |
 | D90 | T2 | `published` | `internal` | `design@T2 → read` |
 
-| User | Membership đã xác minh | Quan hệ bổ sung |
+| User | Verified membership | Additional relationship |
 | --- | --- | --- |
-| An | `member@frontend@T1` | `frontend` là nhóm con của `engineering` |
-| Bình | `maintainer@design@T1` | Không là thành viên `design@T2` |
-| Chi | `member@design@T1` | Không phải maintainer |
-| Dũng | `member@design@T2` | Không có role/membership tại T1 |
+| An | `member@frontend@T1` | `frontend` is a child team of `engineering` |
+| Bình | `maintainer@design@T1` | Not a member of `design@T2` |
+| Chi | `member@design@T1` | Not a maintainer |
+| Dũng | `member@design@T2` | No role/membership in T1 |
 
-Ví dụ kết quả:
+Example outcomes:
 
-- An có thể đọc D42 nếu kế thừa `read` từ nhóm cha được bật và điều kiện object/context đều thỏa.
-- An **không** tự được sửa D42; quan hệ cha không mang `edit`.
-- Chi có thể bình luận D43 khi có grant `comment`, document đang `in_review` và membership còn hợp lệ.
-- Bình có thể sửa D44 nếu đang có MFA theo yêu cầu và trạng thái còn là `draft`.
-- Bình không thể đọc D90 bằng quan hệ `design@T1`, dù hai tenant có team trùng tên.
+- An can read D42 if parent-team `read` inheritance is enabled and object/context conditions pass.
+- An **cannot** automatically edit D42; parent relationships do not carry `edit`.
+- Chi can comment on D43 when granted `comment`, the document is `in_review`, and membership is valid.
+- Bình can edit D44 if holding required MFA and the status remains `draft`.
+- Bình cannot read D90 via `design@T1`, even though both tenants have a team with the same name.
 
-**Tên team không phải định danh quyền.** `design@T1` và `design@T2` là hai thực thể khác nhau, nên dùng ID ổn định gắn với tenant hoặc khóa có scope.
+**Team names are not authorization identifiers.** `design@T1` and `design@T2` are distinct entities; use stable tenant-bound IDs or scoped keys.
 
-## 5. Đồ thị quan hệ và chiều của cạnh
+## 5. Relationship graph and edge direction
 
-Một graph đơn giản có thể được biểu diễn:
+A simple graph can be represented as:
 
 ```mermaid
 flowchart LR
@@ -149,7 +149,7 @@ flowchart LR
     H["design@T2"] -->|can_read| I["Document D90@T2"]
 ```
 
-Đường đọc hợp lệ của An:
+An's valid read path:
 
 ```text
 u17 -> member_of(frontend@T1)
@@ -157,20 +157,20 @@ u17 -> member_of(frontend@T1)
     -> can_read(D42@T1)
 ```
 
-Đường ghi của Bình:
+Bình's write path:
 
 ```text
 u21 -> direct_maintainer_of(design@T1)
     -> can_edit(D44@T1)
 
-Và còn phải thỏa D44.status=draft, MFA và các rào chắn khác.
+And must also satisfy D44.status=draft, MFA, and other guards.
 ```
 
-Chiều `child_of` được định nghĩa là **thành viên nhóm con có thể thừa hưởng quyền cho nhóm cha** đối với action được cho phép. Một hệ thống khác có thể chọn mô hình ngược hoặc không kế thừa. Không được suy ngữ nghĩa từ vị trí node trên sơ đồ.
+The `child_of` direction is defined so **child-team members may inherit parent-team permissions** for allowed actions. Another system might invert or disallow inheritance. Never infer semantics from node placement on a diagram.
 
-### Không có “đường đi bất kỳ” nào là hợp lệ
+### No "arbitrary path" is valid
 
-Ví dụ graph có các cạnh `created_by`, `assigned_to`, `reports_to`, `team_owner`, `viewer` không có nghĩa cứ nối được từ user tới object là được quyền. Policy phải định nghĩa **một biểu thức quan hệ có kiểu**, chẳng hạn:
+For example, a graph having `created_by`, `assigned_to`, `reports_to`, `team_owner`, and `viewer` edges does not mean any connection from user to object grants access. Policy must define a **typed relationship expression**, such as:
 
 ```text
 can_read(document) =
@@ -182,36 +182,36 @@ can_edit(document) =
   AND document.status == draft
 ```
 
-Hai biểu thức khác nhau **cố ý không cho `edit` thừa hưởng như `read`**.
+The two expressions **intentionally prevent `edit` from inheriting like `read`**.
 
-## 6. Team membership: trực tiếp, gián tiếp và thời hạn
+## 6. Team membership: direct, indirect, and expiration
 
-Một membership không nên là chuỗi `userId + teamName` đơn giản. Nó thường cần:
+A membership should not be a plain `userId + teamName` string. It usually requires:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `subjectId` | ID đã xác thực của user/service principal |
-| `teamId` | Nhóm cụ thể, không chỉ tên hiển thị |
-| `tenantId` | Phạm vi tenant của membership |
-| `membershipRole` | `member` hoặc `maintainer` trong ví dụ |
-| `active` | Binding còn được dùng không? |
-| `grantedBy`, `source` | Được cấp trực tiếp hay từ IAM/group sync |
-| `validFromUtc`, `expiresAtUtc` | Khoảng hiệu lực rõ ràng nếu có |
-| `revision` | Phiên bản phục vụ quản lý thay đổi/cache |
+| `subjectId` | Authenticated ID of user/service principal |
+| `teamId` | Specific team, not just display name |
+| `tenantId` | Tenant scope of the membership |
+| `membershipRole` | `member` or `maintainer` in the example |
+| `active` | Is the binding currently usable? |
+| `grantedBy`, `source` | Granted directly or via IAM/group sync |
+| `validFromUtc`, `expiresAtUtc` | Explicit validity interval if applicable |
+| `revision` | Version for change control/caching |
 
-**Direct membership** là binding user–team được cấp ở nguồn có thẩm quyền. **Effective membership** có thể được tính từ direct membership cộng những quan hệ kế thừa được policy chấp thuận.
+**Direct membership** is a user–team binding granted at an authoritative source. **Effective membership** can be computed from direct membership plus policy-approved inherited relationships.
 
-Nếu quyền đến từ nhóm IAM/IdP đồng bộ, việc xóa bản ghi trong ứng dụng có thể bị job đồng bộ cấp lại. Khi thu hồi, phải biết **nguồn cấp gốc** và kiểm chứng hiệu lực sau khi thay đổi.
+If permissions come from synced IAM/IdP groups, deleting a local application record could be overwritten by the sync job. When revoking, identify the **originating source** and verify effectiveness after changes.
 
-### Không tự nâng role khi kế thừa
+### Do not automatically escalate roles when inheriting
 
-Giả sử An là `maintainer@frontend`, nhưng `frontend` là nhóm con của `engineering`. Một quy tắc an toàn có thể cho An **thừa hưởng quyền đọc** của engineering, **không** tự biến An thành `maintainer@engineering`. Kế thừa role cao phải là quyết định thiết kế riêng, có đánh giá tác động và test.
+Suppose An is `maintainer@frontend`, and `frontend` is a child of `engineering`. A safe rule may let An **inherit read access** from engineering without turning An into `maintainer@engineering`. Inheriting higher roles must be an explicit design decision with impact assessment and testing.
 
-Ngoài ra, membership `active=true` nhưng tài khoản subject bị khóa hoặc team ở trạng thái `disabled` vẫn không đủ cho phép; các rào chắn toàn cục cần được áp.
+Moreover, `active=true` membership while the subject account is locked or the team is `disabled` is still insufficient to allow; global guardrails must apply.
 
-## 7. Team–resource grant: quyền nào, trên object nào?
+## 7. Team–resource grant: which permissions, on which objects?
 
-Team relationship chỉ có ý nghĩa cấp quyền khi liên kết tới **resource và action được định nghĩa**.
+A team relationship only grants access when linked to a **defined resource and action**.
 
 ```text
 TeamResourceGrant {
@@ -227,26 +227,26 @@ TeamResourceGrant {
 }
 ```
 
-### So sánh các cách biểu diễn
+### Comparing representations
 
-| Cách biểu diễn | Ví dụ | Điều cần bảo đảm |
+| Representation | Example | What must be ensured |
 | --- | --- | --- |
-| Tuple quan hệ | `document:D42#reader@team:engineering` | Relation `reader` được map đúng action |
-| Bảng ACL team | `(D42, engineering, read, T1)` | Grant mang tenant và trạng thái hiệu lực |
-| Policy DSL | `hasTeamRelation(user,D42,"reader")` | Hàm trả kết quả đáng tin, không bỏ qua tenant |
-| Graph database | Edge `team --can_read--> document` | Edge type, traversal và source kiểm soát |
+| Relation tuple | `document:D42#reader@team:engineering` | `reader` relation maps to exact actions |
+| Team ACL table | `(D42, engineering, read, T1)` | Grant carries tenant and active status |
+| Policy DSL | `hasTeamRelation(user,D42,"reader")` | Helper returns trusted result without skipping tenant |
+| Graph database | Edge `team --can_read--> document` | Edge type, traversal, and source are controlled |
 
-Không tự suy rằng vì team được gán `owner_of(project)` thì nó có `delete` trên **mọi** document trong project. Muốn kế thừa quyền qua project, policy phải định nghĩa các cạnh cha–con, quyền được kế thừa, quy tắc loại trừ và giới hạn scope.
+Never infer that because a team is assigned `owner_of(project)` it holds `delete` on **every** document in the project. Inheriting permissions via projects requires policy-defined parent–child edges, inheritable permissions, exclusion rules, and scope bounds.
 
-### Một action có thể được cấp bởi nhiều đường
+### One action can be granted by multiple paths
 
-Ví dụ D42 có cả grant `engineering → read` và `design → read`. Người dùng thuộc một trong hai nhóm có thể đạt điều kiện đọc. Thu hồi grant engineering **không chứng minh** người đó mất quyền nếu họ vẫn thuộc design hoặc còn ACL trực tiếp.
+For instance, D42 has both `engineering → read` and `design → read` grants. A user in either team satisfies the read condition. Revoking engineering's grant **does not prove** the user lost access if they remain in design or hold a direct ACL.
 
-Vì vậy, cần phân biệt **thu hồi một nguồn grant** với **loại bỏ effective permission**. Sau thay đổi phải đánh giá lại quyết định thực tế trên object.
+Hence, distinguish **revoking one grant source** from **removing effective permission**. Re-evaluate the actual decision on the object after changes.
 
-## 8. Nested team: chỉ kế thừa những quyền được policy cho phép
+## 8. Nested teams: inherit only policy-permitted permissions
 
-Nested team giúp mô hình hóa cấu trúc tổ chức:
+Nested teams help model organizational structure:
 
 ```mermaid
 flowchart BT
@@ -255,90 +255,90 @@ flowchart BT
     D["engineering@T1"] -->|can_read| E["D42@T1"]
 ```
 
-Theo quy tắc mẫu, member của `frontend` và `backend` có thể được **xét** quyền đọc D42 qua `engineering`. Nhưng việc kế thừa mang theo nhiều rủi ro:
+Under the sample rules, members of `frontend` and `backend` can be **considered** for read access to D42 via `engineering`. However, inheritance carries several risks:
 
-1. **Chu trình:** `team A → B → A` gây recursion vô hạn nếu không phát hiện.
-2. **Depth quá lớn:** traversal có thể tốn tài nguyên hoặc vượt deadline authorization.
-3. **Grant nhạy cảm lan rộng:** một edge mới có thể thêm hàng nghìn thành viên gián tiếp vào nhóm được chia sẻ.
-4. **Role escalation:** nếu `maintainer` hoặc `admin` bị kế thừa bừa bãi, user có quyền quản trị ngoài ý định.
-5. **Cross-tenant edge:** nhóm `T1` làm con của nhóm `T2` có thể phá isolation.
-6. **Nguồn dữ liệu không thống nhất:** edge đã thu hồi ở IAM nhưng còn cache tại PIP.
+1. **Cycles:** `team A → B → A` causes infinite recursion if undetected.
+2. **Excessive depth:** traversal can exhaust resources or exceed authorization deadlines.
+3. **Broad propagation of sensitive grants:** one new edge can indirectly add thousands of members to a shared team.
+4. **Role escalation:** if `maintainer` or `admin` inherits indiscriminately, users gain unintended administrative access.
+5. **Cross-tenant edges:** making a `T1` team a child of a `T2` team breaks isolation.
+6. **Inconsistent data sources:** edge revoked in IAM yet cached in PIP.
 
-### Hợp đồng kế thừa khuyến nghị
+### Recommended inheritance contract
 
 ```text
 Allowed inheritance:
   - member_of(child) + child_of(child,parent)
-      => effective_membership(parent) với quyền read/comment
+      => effective_membership(parent) for read/comment permissions
 
 Disallowed by default:
   - maintainer_of(child) => maintainer_of(parent)
   - can_edit(parent) => can_edit(child's user)
   - cross-tenant relation
-  - traversal qua edge unknown/disabled/expired
+  - traversal across unknown/disabled/expired edges
 ```
 
-Nếu doanh nghiệp cần kế thừa edit/admin, nên thiết kế **permission riêng** và có đánh giá tác động, giới hạn depth/scope, kiểm soát SoD và approval chặt.
+If an enterprise requires inheriting edit/admin permissions, design a **separate permission** with impact analysis, depth/scope bounds, SoD controls, and strict approvals.
 
-### Phải biết khi nào graph thay đổi
+### Know when the graph changes
 
-Thêm một team con vào parent có thể mở quyền cho **mọi thành viên nhóm con**, không cần cấp mới từng người. Vì vậy, thay đổi `parent_team` trong ReBAC cũng là **thay đổi authorization**, cần diff, phê duyệt, audit, test và cache invalidation.
+Adding a child team under a parent can unlock access for **every child-team member** without creating per-user grants. Thus, changing `parent_team` in ReBAC is also an **authorization change**, requiring diffs, approvals, audits, tests, and cache invalidation.
 
-## 9. Scope tenant và giới hạn đường quan hệ
+## 9. Tenant scope and relationship path bounds
 
-Một lỗi nghiêm trọng là chỉ kiểm tra membership bằng `teamId` nhưng truy vấn resource theo `documentId`, bỏ qua `tenantId`. Trong SaaS, mỗi cạnh phải được xác minh cùng scope:
+A serious bug is checking membership by `teamId` while querying the resource by `documentId`, omitting `tenantId`. In SaaS, every edge must be verified within the same scope:
 
 ```text
 subjectMembership.tenantId
   == team.tenantId
-  == teamParentEdge.tenantId (nếu dùng)
+  == teamParentEdge.tenantId (if used)
   == documentTeamGrant.tenantId
   == document.tenantId
   == verifiedActiveTenantId
 ```
 
-Đây là điều kiện **minh họa cho hệ thống không cho chia sẻ liên tenant**. Nếu sản phẩm thực sự hỗ trợ cộng tác liên tenant, cần thiết kế cơ chế chia sẻ tường minh với invitation, audience, tenant nguồn/đích, phạm vi, approval và thu hồi; không bỏ so sánh tenant một cách chung chung.
+This condition is **illustrative for systems without cross-tenant sharing**. If a product supports cross-tenant collaboration, design an explicit sharing mechanism with invitations, audiences, source/target tenants, scopes, approvals, and revocation instead of broadly dropping tenant checks.
 
-| Dữ kiện | Cần xác minh ở đâu? | Không được tin |
+| Fact | Where to verify? | Do not trust |
 | --- | --- | --- |
-| `subjectId` | Token/session đã xác thực | Header `X-User-ID` tự gửi |
-| `activeTenantId` | Resolver server kiểm chứng membership | `tenantId` trong URL/body chưa kiểm chứng |
-| `teamId`, `team.tenantId` | Team store có thẩm quyền | Tên nhóm hiển thị |
-| `member_of`, `maintainer_of` | Membership store/IAM | Cờ `isTeamMember` do client gửi |
-| `child_of` | Team hierarchy store đã validate | Đồ thị do client tự khai |
-| `document.tenantId`, `status` | Database/resource service | JSON `resourceTenantId` của client |
-| `can_read`, `can_edit` | ACL/grant store có quyền quản trị | Danh sách `permissions` client cung cấp |
-| MFA/clock | Session/IdP/clock tin cậy | Header `mfa=true`, timestamp tự khai |
+| `subjectId` | Authenticated token/session | Self-sent `X-User-ID` header |
+| `activeTenantId` | Server resolver verifying membership | Unverified `tenantId` in URL/body |
+| `teamId`, `team.tenantId` | Authoritative team store | Team display name |
+| `member_of`, `maintainer_of` | Membership store/IAM | Client-sent `isTeamMember` flag |
+| `child_of` | Validated team hierarchy store | Client-declared graph |
+| `document.tenantId`, `status` | Database/resource service | Client's `resourceTenantId` JSON |
+| `can_read`, `can_edit` | Managed ACL/grant store | Client-supplied `permissions` list |
+| MFA/clock | Trusted session/IdP/clock | Self-declared `mfa=true` header, client timestamp |
 
-**BOLA/IDOR** vẫn có thể xảy ra dù graph membership đúng: kẻ tấn công thay `documentId` của một đối tượng cùng tenant nhưng không được chia sẻ cho team của họ. Kiểm tra chỉ theo tenant là **chưa đủ**.
+**BOLA/IDOR** can still happen even with valid group membership: an attacker swaps `documentId` to an object in the same tenant that was not shared with their team. Checking only by tenant is **insufficient**.
 
-## 10. Ví dụ ma trận quyết định theo quan hệ nhóm
+## 10. Example team-relationship decision matrix
 
-Giả sử policy tại mục 4 đã được phát hành:
+Assume the policy in section 4 is published:
 
-| Request | Đường quan hệ | Resource/context | Kết quả |
+| Request | Relationship path | Resource/context | Result |
 | --- | --- | --- | --- |
-| An đọc D42 | `member@frontend → parent engineering → read D42` | `internal`, cùng T1, published | `PERMIT` |
-| An sửa D42 | Chỉ có đường đọc gián tiếp | Không có direct maintainer/edit | `DENY` |
-| Chi bình luận D43 | `member@design → comment D43` | `in_review`, cùng T1 | `PERMIT` |
-| Chi sửa D44 | `member@design → edit D44` | Không phải direct maintainer | `DENY` |
-| Bình sửa D44 | `maintainer@design → edit D44` | `draft`, `restricted`, MFA hợp lệ | `PERMIT` |
-| Bình sửa D44 khi chưa MFA | Đường edit hợp lệ | Restricted nhưng MFA=false | `DENY` |
-| Bình đọc D90 | Membership `design@T1` | D90/`design@T2` | `DENY` |
-| An đọc D43 | Không có đường tới `design` | Cùng tenant nhưng không có grant | `DENY` |
-| User bị thu hồi team membership | Không còn đường tin cậy | D42 vẫn published | `DENY` nếu không còn nguồn grant khác |
-| Edge `child_of` bị PIP timeout | Không kiểm chứng được đường | Chưa có đủ dữ kiện | Lỗi đánh giá/`INDETERMINATE`; không thực thi |
-| Team bị disabled | Quan hệ lưu trong DB vẫn còn | Team không active | `DENY` |
-| D43 chuyển sang `deleted` | Đường comment vẫn còn | Object state không hợp lệ | `DENY` |
+| An reads D42 | `member@frontend → parent engineering → read D42` | `internal`, same T1, published | `PERMIT` |
+| An edits D42 | Indirect read path only | No direct maintainer/edit | `DENY` |
+| Chi comments D43 | `member@design → comment D43` | `in_review`, same T1 | `PERMIT` |
+| Chi edits D44 | `member@design → edit D44` | Not a direct maintainer | `DENY` |
+| Bình edits D44 | `maintainer@design → edit D44` | `draft`, `restricted`, valid MFA | `PERMIT` |
+| Bình edits D44 without MFA | Valid edit path | Restricted with MFA=false | `DENY` |
+| Bình reads D90 | Membership `design@T1` | D90/`design@T2` | `DENY` |
+| An reads D43 | No path to `design` | Same tenant but no grant | `DENY` |
+| User's team membership revoked | No trusted path left | D42 still published | `DENY` if no other grant source |
+| `child_of` edge hits PIP timeout | Unable to verify path | Insufficient facts | Evaluation error/`INDETERMINATE`; do not execute |
+| Team is disabled | Stored DB relation remains | Team inactive | `DENY` |
+| D43 moves to `deleted` | Comment path remains | Invalid object state | `DENY` |
 
-**Lưu ý:** `PERMIT` trong bảng chỉ áp dụng khi các điều kiện chung còn thỏa. Một quyết định đã tính trên snapshot cũ không tự có hiệu lực vô hạn.
+**Note:** `PERMIT` in the table applies only while general conditions remain satisfied. A decision computed on an old snapshot does not remain valid indefinitely.
 
-## 11. Mô hình lưu trữ relational: tách membership, hierarchy và grant
+## 11. Relational storage model: separating membership, hierarchy, and grants
 
-Một thiết kế tham khảo:
+A reference design:
 
 ```sql
--- Lược đồ SQL rút gọn; tên bảng/cột mang tính minh họa.
+-- Simplified SQL schema; table/column names are illustrative.
 CREATE TABLE teams (
   id TEXT NOT NULL,
   tenant_id TEXT NOT NULL,
@@ -384,11 +384,11 @@ CREATE TABLE document_team_grants (
 );
 ```
 
-**Đây chưa phải toàn bộ DDL production**: cần bảng `documents`, foreign key tới object, check constraint/enum, index, cơ chế chống chu trình, kiểm soát actor được thay edge/grant và quy tắc retention/audit. `FOREIGN KEY (tenant_id, ...)` giúp giảm lỗi cross-tenant nhưng **không thay thế kiểm tra quyền của caller**.
+**This is not full production DDL**: you need a `documents` table, foreign keys to objects, check constraints/enums, indexes, cycle-prevention mechanisms, caller authorization for edge/grant writes, and retention/audit rules. `FOREIGN KEY (tenant_id, ...)` reduces cross-tenant mistakes, yet **does not replace caller authorization checks**.
 
-### Phân biệt role trong team và permission trên resource
+### Distinguishing team role from resource permission
 
-`membership_role=maintainer` **không tự chứa permission edit tất cả document**. Nó chỉ là một điều kiện trong policy khi object đã có grant `edit` cho đúng team. Cần tách:
+`membership_role=maintainer` **does not inherently include edit permission on every document**. It is only one policy condition when an object holds an `edit` grant for that exact team. Separate:
 
 ```text
 canEdit(u17, D44) =
@@ -396,18 +396,18 @@ canEdit(u17, D44) =
   AND grant(team:design@T1, D44, edit)
   AND D44.status == draft
   AND D44.tenantId == T1
-  AND context hợp lệ
+  AND valid context
 ```
 
-Chỉ `membership_role=maintainer` nhưng không có grant `edit` thì không được sửa; chỉ có grant `edit` nhưng user là `member` thường cũng không được sửa trong ví dụ.
+Having `membership_role=maintainer` without an `edit` grant does not permit editing; having an `edit` grant while the user is an ordinary `member` also does not permit editing in the example.
 
-## 12. SQL: kiểm tra đường quan hệ với recursive CTE
+## 12. SQL: checking relationship paths with a recursive CTE
 
-Với quan hệ `child → parent`, có thể lấy tập team cấp trên mà subject được thừa hưởng quyền **đọc**. Ví dụ dưới là một phần của phép kiểm tra `document:read`, không phải toàn bộ PDP:
+With `child → parent`, you can gather ancestor teams from which the subject inherits **read** permissions. The example below is one part of a `document:read` check, not the full PDP:
 
 ```sql
--- PostgreSQL minh họa. Các tham số được bind, không nối chuỗi SQL.
--- Subject, tenant và thời điểm do backend kiểm chứng.
+-- Illustrative PostgreSQL. Parameters are bound, never SQL string-concatenated.
+-- Subject, tenant, and timestamp are verified by the backend.
 WITH RECURSIVE reachable(team_id, depth) AS (
   SELECT m.team_id, 0
   FROM team_memberships AS m
@@ -447,21 +447,21 @@ SELECT EXISTS (
 ) AS has_team_read_grant;
 ```
 
-**Không dùng câu SQL này như toàn bộ điều kiện `PERMIT`.** Nó không chứng minh rằng document có thật, thuộc đúng tenant, còn trạng thái hợp lệ, hay phiên đã MFA cho tài liệu `restricted`. Những điều kiện đó cần được kiểm tra tại PDP/service trước khi PEP trả dữ liệu.
+**Do not use this SQL query as the entire `PERMIT` condition.** It does not prove the document exists, belongs to the right tenant, is in a valid state, or has an MFA-verified session for `restricted` documents. Those conditions must be checked at the PDP/service before the PEP returns data.
 
-`UNION ALL` cộng với `max_inheritance_depth` chặn vòng lặp vô hạn về mặt độ sâu, **nhưng không tự phát hiện chu trình hay giới hạn tổng số node**. Hệ thống cần:
+`UNION ALL` plus `max_inheritance_depth` stops infinite recursion by depth, **yet does not detect cycles or bound total node count**. The system must:
 
-- Kiểm tra graph acyclic lúc tạo/thay edge, hoặc dùng traversal có visited/cycle detection rõ ràng.
-- Giới hạn thời gian, số node/edge và tài nguyên của truy vấn.
-- Không cho graph quá sâu bị **cho phép** bằng đường suy luận không đầy đủ; khi không thể kết luận, không cấp quyền.
-- Xem xét snapshot/consistency của membership, hierarchy và grant.
-- Xác minh `tenant_id` trên **document thực**; không chỉ trên grant.
+- Verify acyclicity when creating/modifying edges, or use traversal with explicit visited/cycle detection.
+- Bound query runtime, node/edge counts, and resources.
+- Never let overly deep graphs become **permitted** via incomplete derivation; when inconclusive, grant no access.
+- Account for snapshot/consistency across memberships, hierarchy, and grants.
+- Verify `tenant_id` on the **real document**, not only on the grant.
 
-Khi dùng `read` được kế thừa, **đừng tái sử dụng recursive query này để ngầm cấp edit/admin**.
+When using inherited `read`, **never reuse this recursive query to implicitly grant edit/admin**.
 
-## 13. TypeScript: mô hình graph có nguồn và phiên bản
+## 13. TypeScript: graph model with provenance and versioning
 
-Ví dụ sau minh họa thuật toán độc lập framework. Dữ liệu đầu vào giả định đã được tải bằng PIP từ nguồn tin cậy và **được kiểm tra schema runtime**, bao gồm ID, tenant, revision, trạng thái và timestamp.
+The following example illustrates a framework-independent algorithm. Input data is assumed loaded by a PIP from trusted sources and **runtime schema-validated**, including IDs, tenants, revisions, states, and timestamps.
 
 ```ts
 type TeamRole = "member" | "maintainer";
@@ -508,7 +508,7 @@ type GraphSnapshot = {
   memberships: readonly Membership[];
   parentEdges: readonly ParentEdge[];
   grants: readonly TeamGrant[];
-  // Adapter phải đảm bảo snapshot đầy đủ, nhất quán theo policy.
+  // Adapter must ensure snapshot is complete and consistent per policy.
   snapshotRevision: string;
 };
 type Decision =
@@ -516,11 +516,11 @@ type Decision =
   | { effect: "DENY"; reasonCode: string };
 ```
 
-Đây là cấu trúc **data-oriented** phục vụ ví dụ, không đòi hệ thống thực dùng các type này. Trong production, nếu một PIP chỉ trả một phần graph do timeout nhưng adapter trình bày như “toàn bộ dữ liệu”, evaluator có thể đưa ra quyết định thiếu căn cứ. Giao thức PIP cần nêu tính đầy đủ, độ tươi và lỗi rõ ràng.
+This is a **data-oriented** structure for illustration, not requiring real systems to adopt these exact types. In production, if a PIP returns a partial graph due to timeout yet the adapter presents it as "complete data", the evaluator can make ungrounded decisions. PIP contracts must report completeness, freshness, and errors clearly.
 
-## 14. TypeScript: tính effective team theo chiều kế thừa được duyệt
+## 14. TypeScript: computing effective teams along approved inheritance
 
-Phần này cho **read/comment được kế thừa qua nhóm cha**. Edit chỉ dùng direct maintainer và sẽ được đánh giá riêng.
+This section handles **read/comment inherited via parent teams**. Edit uses direct maintainers only and is evaluated separately.
 
 ```ts
 function isValidAt(expiresAtUtc: string | null, nowMs: number): boolean {
@@ -597,7 +597,7 @@ function resolveReadableTeamIds(
   const visited = new Set<string>();
   const maxDepth = 8;
   const maxTeams = 1000;
-  // Với graph đã được validate không có cycle; visited còn chống lặp.
+  // For graphs already validated acyclic; visited also prevents loops.
   for (let index = 0; index < queue.length; index++) {
     const { teamId, depth } = queue[index];
     if (visited.has(teamId)) continue;
@@ -615,20 +615,20 @@ function resolveReadableTeamIds(
 }
 ```
 
-`maxDepth=8`, `maxTeams=1000` là **ngưỡng minh họa**, không phải chuẩn chung. Nếu graph thực sự dài hơn ngưỡng, hàm **ném lỗi và PEP không cấp quyền**, thay vì coi tập thiếu dữ liệu là bằng chứng có quyền. Adapter phải kiểm tra `role` và dữ liệu tenant của cả grant; phần ví dụ trên chỉ tính team có thể đọc, chưa trả `PERMIT`.
+`maxDepth=8` and `maxTeams=1000` are **illustrative thresholds**, not universal standards. If the graph actually exceeds thresholds, the function **throws an error and the PEP denies access**, rather than treating an incomplete set as proof of permission. The adapter must check `role` and tenant data on grants as well; the snippet above only computes readable teams without returning `PERMIT`.
 
-### Vì sao không `return true` nếu tìm thấy tên team?
+### Why not `return true` on finding a matching team name?
 
-User có thể nằm trong `design@T1` nhưng document được chia sẻ cho `design@T2`. So sánh tên hoặc ID không kèm tenant làm tăng nguy cơ **cross-tenant privilege**. Ngoài ra, quan hệ hợp lệ ở một thời điểm có thể đã hết hạn hoặc bị thu hồi.
+A user may belong to `design@T1` while the document is shared with `design@T2`. Matching names or IDs without tenant increases **cross-tenant privilege** risk. Furthermore, a relationship valid at one time may have expired or been revoked.
 
-## 15. TypeScript: đánh giá action theo graph và object context
+## 15. TypeScript: evaluating actions by graph and object context
 
-Trong ví dụ này:
+In this example:
 
-- `document:read` cần grant `read` của một team trong tập readable.
-- `document:comment:create` cần grant `comment`, chỉ với `in_review`, và cần quyền đọc cùng object.
-- `document:update-content` cần `edit` grant của **team mà subject là direct maintainer**, chỉ với `draft`.
-- `restricted` yêu cầu MFA cho cả đọc, bình luận và sửa.
+- `document:read` requires a `read` grant for a team in the readable set.
+- `document:comment:create` requires a `comment` grant, only in `in_review`, plus read access on the same object.
+- `document:update-content` requires an `edit` grant on a **team where the subject is a direct maintainer**, only in `draft`.
+- `restricted` requires MFA for reading, commenting, and editing.
 
 ```ts
 type AuthzInput = {
@@ -677,8 +677,8 @@ function evaluateTeamDocumentAccess(
     input.subjectId, input.verifiedTenantId, snapshot, input.trustedNowMs
   );
 
-  // Kiểm tra toàn bộ grant trước khi tìm match; tránh .some() dừng sớm
-  // trước một grant sai tenant/permission trong snapshot.
+  // Validate all grants before matching; avoid .some() short-circuiting
+  // before encountering a cross-tenant or invalid-permission grant in snapshot.
   for (const g of snapshot.grants) {
     if (g.tenantId !== input.verifiedTenantId ||
         (g.permission !== "read" && g.permission !== "comment" &&
@@ -722,7 +722,7 @@ function evaluateTeamDocumentAccess(
           m.tenantId === input.verifiedTenantId &&
           m.subjectId === input.subjectId &&
           m.active && m.role === "maintainer" &&
-          readableTeamIds.has(m.teamId) && // Team trực tiếp phải active.
+          readableTeamIds.has(m.teamId) && // Direct team must be active.
           hasStartedAt(m.validFromUtc, input.trustedNowMs) &&
           isValidAt(m.expiresAtUtc, input.trustedNowMs)
         ).map(m => m.teamId)
@@ -738,13 +738,13 @@ function evaluateTeamDocumentAccess(
 }
 ```
 
-**Giới hạn quan trọng của mã minh họa:** input và graph vẫn phải được **validate schema runtime ở adapter** trước khi gọi hàm, gồm ID tenant, danh sách đầy đủ, timestamp hợp lệ, kiểu của tất cả trường và chiều/cấu trúc graph. Mã đã kiểm tra các enum, trạng thái nhóm, thời điểm membership và direct maintainer ở những nhánh chính, nhưng **không thay thế bộ validator đầy đủ hoặc kiểm tra snapshot nhất quán ở production**. Nếu metadata bất thường hoặc PIP không thể bảo đảm đầy đủ, **throw/lỗi đánh giá** và PEP không được thực thi.
+**Important limitations of the illustrative code:** inputs and graph must still undergo **runtime schema validation in the adapter** before calling the function, covering tenant IDs, complete lists, valid timestamps, types of all fields, and graph direction/structure. The code validates enums, team active state, membership timestamps, and direct maintainers in main branches, yet **does not replace a full validator or consistent-snapshot checks in production**. If metadata is anomalous or the PIP cannot guarantee completeness, **throw/fail evaluation** and the PEP must not execute.
 
-Không có nhánh cho `document:share`, `document:delete`, `team:grant-membership` hoặc `team:update-hierarchy`: các action đó **không được phép** bởi evaluator này, dù subject là maintainer.
+There are no branches for `document:share`, `document:delete`, `team:grant-membership`, or `team:update-hierarchy`: those actions are **disallowed** by this evaluator, even if the subject is a maintainer.
 
-## 16. PEP: thu thập quan hệ từ nguồn tin cậy và chặn ở server
+## 16. PEP: collecting relationships from trusted sources and blocking server-side
 
-Một handler đọc document theo ID cần thu thập membership, resource, grant và graph đã xác minh.
+A handler reading a document by ID must collect verified memberships, resources, grants, and graphs.
 
 ```ts
 async function readSharedDocument(request: Request, documentId: string) {
@@ -754,7 +754,7 @@ async function readSharedDocument(request: Request, documentId: string) {
   let decision: Decision;
   let document: Document | null;
   try {
-    // Adapter chịu trách nhiệm scope, schema, nguồn dữ liệu và tính đầy đủ.
+    // Adapter is responsible for scope, schema, data source, and completeness.
     const data = await loadTeamAuthorizationSnapshot({
       subjectId: session.userId,
       tenantId,
@@ -764,7 +764,7 @@ async function readSharedDocument(request: Request, documentId: string) {
     decision = evaluateTeamDocumentAccess({
       subjectId: session.userId,
       verifiedTenantId: tenantId,
-      action: "document:read", // Action từ route server.
+      action: "document:read", // Action from server route.
       subjectActive: data.subjectActive,
       tenantMembershipActive: data.tenantMembershipActive,
       document,
@@ -789,7 +789,7 @@ async function readSharedDocument(request: Request, documentId: string) {
     throw new ForbiddenOrNotFoundError();
   }
 
-  // Projection theo field policy: team-read không mặc định trả mọi field.
+  // Projection per field policy: team-read does not return every field by default.
   return loadAuthorizedDocumentView({
     documentId: document.id,
     tenantId,
@@ -799,34 +799,34 @@ async function readSharedDocument(request: Request, documentId: string) {
 }
 ```
 
-Đây là **pseudocode TypeScript**, không phải SDK cụ thể. Việc tải response sau decision cần được bảo vệ khỏi thay đổi object/scope giữa các bước; nếu yêu cầu nhất quán chặt, dùng cùng snapshot/transaction hoặc tái đánh giá trước khi công bố dữ liệu. Field-level filtering tiếp tục áp dụng cho `internalNotes`, `customerEmail`, `classification` hoặc attachment nếu tài liệu có những field đó.
+This is **TypeScript pseudocode**, not a specific SDK. Loading the response after the decision must be protected from object/scope changes between steps; if strict consistency is required, use the same snapshot/transaction or re-evaluate before releasing data. Field-level filtering continues to apply to `internalNotes`, `customerEmail`, `classification`, or attachments if the document contains those fields.
 
-**Không tin** payload `teamId`, `isMember`, `canRead=true`, danh sách grant hay `activeTenantId` chưa được xác minh do client gửi. Những giá trị ấy chỉ là đề nghị đầu vào; quan hệ quyền thực tế phải đến từ nguồn có thẩm quyền.
+**Never trust** unverified client-sent payloads like `teamId`, `isMember`, `canRead=true`, grant lists, or `activeTenantId`. Those values are only input proposals; actual authorization relationships must come from authoritative sources.
 
-## 17. Chia sẻ vào team và thay đổi membership là những action nhạy cảm
+## 17. Sharing with teams and changing membership are sensitive actions
 
-Một user được đọc document bằng quan hệ nhóm không tự có quyền **thêm người vào team** hoặc **cấp lại quyền document cho team khác**.
+A user permitted to read a document via a team relationship does not automatically have permission to **add people to the team** or **re-share the document with another team**.
 
-| Action quản trị | Rủi ro | Điều kiện authorization riêng |
+| Admin action | Risk | Dedicated authorization conditions |
 | --- | --- | --- |
-| `team:add-member` | Mở rộng quyền tới mọi tài nguyên team đang thấy | Người duyệt có quyền quản lý team trong tenant |
-| `team:remove-member` | Thu hồi quyền của người khác | Scope đúng, không tự bỏ các kiểm soát owner bắt buộc |
-| `team:add-parent` | Có thể làm toàn nhóm con thừa hưởng quyền mới | Review tác động quyền, chống cycle và cross-tenant |
-| `document:share-with-team` | Cấp quyền object cho nhiều người | Chủ thể có quyền share object, đúng tenant/team |
-| `document:change-team-permission` | Đổi từ read sang edit | Review theo độ nhạy action và resource |
-| `team:delete` | Có thể làm mất hoặc đổi đường quan hệ | Quy tắc migration, audit và cleanup |
+| `team:add-member` | Expands access to every resource visible to the team | Approver has team-management permission in tenant |
+| `team:remove-member` | Revokes others' permissions | Exact scope, without stripping mandatory owner controls |
+| `team:add-parent` | Can grant entire child team new inherited rights | Impact review, prevent cycles and cross-tenant edges |
+| `document:share-with-team` | Grants object access to many people | Subject has object share permission, matching tenant/team |
+| `document:change-team-permission` | Changes `read` to `edit` | Review per sensitivity of action and resource |
+| `team:delete` | Can break or alter relationship paths | Migration, audit, and cleanup rules |
 
-Ví dụ, nếu Bình có thể thêm bất kỳ user vào `design@T1`, Bình có thể **gián tiếp cấp quyền đọc D43** cho user đó. Vì vậy `team:add-member` là một hình thức **quản lý entitlement**, không chỉ là thao tác sửa danh sách thành viên thông thường.
+For example, if Bình can add any user to `design@T1`, Bình can **indirectly grant read access to D43** to that user. Hence `team:add-member` is a form of **entitlement management**, not an ordinary roster-editing operation.
 
-### Confused deputy và quyền chia sẻ gián tiếp
+### Confused deputy and indirect sharing rights
 
-Giả sử service account có đặc quyền đọc mọi document, còn người dùng gọi service để tạo link share cho team. Nếu service dùng quyền rộng của chính nó mà không kiểm tra user có `document:share-with-team` trên D42, nó có thể trở thành **confused deputy**: đại diện cho người dùng thực hiện việc cấp quyền trái phép.
+Suppose a service account has privileges to read every document, while a user calls the service to create a share link for a team. If the service uses its broad privilege without verifying the user holds `document:share-with-team` on D42, it can become a **confused deputy**: performing unauthorized privilege grants on the user's behalf.
 
-Service phải giữ identity của actor, tenant, action và resource khi tạo grant; không dùng quyền hạ tầng để bỏ qua quyết định nghiệp vụ.
+Services must preserve actor identity, tenant, action, and resource when creating grants; never use infrastructure privileges to bypass business decisions.
 
-## 18. Bảo vệ thao tác ghi khỏi thay đổi quan hệ đồng thời
+## 18. Protecting write operations against concurrent relationship changes
 
-**TOCTOU** không chỉ nằm ở trạng thái document. Một membership hoặc grant có thể bị thu hồi sau khi PDP cho `PERMIT` nhưng trước khi ghi:
+**TOCTOU** does not apply solely to document status. A membership or grant can be revoked after the PDP returns `PERMIT` yet before the write:
 
 ```mermaid
 sequenceDiagram
@@ -836,23 +836,23 @@ sequenceDiagram
     participant DB as Document + Grant DB
     actor Admin as Tenant admin
     User->>API: PATCH D44/content
-    API->>PDP: Kiểm tra direct maintainer + edit grant
-    PDP-->>API: PERMIT trên snapshot version 7
-    Admin->>DB: Thu hồi edit grant hoặc membership
+    API->>PDP: Check direct maintainer + edit grant
+    PDP-->>API: PERMIT on snapshot version 7
+    Admin->>DB: Revoke edit grant or membership
     DB-->>Admin: Grant/membership version 8
-    API->>DB: Ghi với precondition version / quyền hiện hành
-    DB-->>API: Không khớp; không cập nhật
-    API-->>User: Conflict / quyền đã thay đổi
+    API->>DB: Write with version / current-permission precondition
+    DB-->>API: Mismatch; no update
+    API-->>User: Conflict / permissions changed
 ```
 
-Đối với thao tác ghi, có thể dùng transaction/locking, version hoặc điều kiện trên chính kho dữ liệu để kiểm tra **state, tenant và quan hệ tại thời điểm commit**. Nếu IAM và resource ở hai dịch vụ độc lập, cần xác định **mức nhất quán thu hồi quyền** được doanh nghiệp chấp thuận; không tuyên bố mọi nguồn đã đồng bộ chỉ vì document có `version`.
+For write operations, use transactions/locking, versions, or conditions on the data store itself to verify **state, tenant, and relationships at commit time**. If IAM and resources live in two independent services, define the business-accepted **permission revocation consistency level**; never claim all sources are synchronized merely because the document has a `version`.
 
-### SQL mẫu cho direct maintainer edit
+### Sample SQL for direct maintainer edit
 
 ```sql
--- Ví dụ PostgreSQL nếu documents, teams, memberships và grants cùng DB.
--- :actor_id, :verified_tenant_id đã được server xác minh.
--- MFA/field allowlist vẫn phải được policy/PEP xác minh riêng.
+-- PostgreSQL example when documents, teams, memberships, and grants share the same DB.
+-- :actor_id and :verified_tenant_id are server-verified.
+-- MFA/field allowlist must still be verified separately by policy/PEP.
 UPDATE documents AS d
 SET content = :new_content,
     version = d.version + 1
@@ -884,61 +884,61 @@ WHERE d.id = :document_id
 RETURNING d.id, d.tenant_id, d.version;
 ```
 
-`UPDATE` trả 0 hàng thì **không được báo thành công**. Câu SQL chỉ biểu diễn một chính sách cụ thể, và còn phụ thuộc transaction isolation/locking nếu việc thu hồi cạnh/role đồng thời cần được bảo đảm chính xác tại commit. Nếu document `restricted`, phải có điều kiện MFA hợp lệ ở điểm nghiệp vụ yêu cầu; SQL không tự xác minh được phiên.
+If `UPDATE` returns 0 rows, **never report success**. This SQL expresses only one specific policy, and still depends on transaction isolation/locking if concurrent edge/role revocation must be guaranteed at commit time. If the document is `restricted`, enforce valid MFA at the required point; SQL cannot verify the session itself.
 
-## 19. Cache graph và tính nhất quán khi thu hồi quyền
+## 19. Graph caching and consistency upon permission revocation
 
-ReBAC có thể cần nhiều lần truy vấn graph. Cache giúp tăng tốc nhưng quyết định có thể sai khi membership, cạnh hierarchy hoặc grant thay đổi.
+ReBAC can require multiple graph queries. Caching improves latency, yet decisions can become wrong when memberships, hierarchy edges, or grants change.
 
-| Dữ liệu cache | Khóa nên chứa | Khi nào phải đánh giá lại? |
+| Cached data | Key should include | When must it be re-evaluated? |
 | --- | --- | --- |
-| Direct membership | Subject + tenant + source/revision | User bị thêm/xóa team, hết hạn, vô hiệu |
-| Team hierarchy | Tenant + graph revision | Thêm/xóa `child_of`, team disabled |
-| Effective team set | Subject + tenant + graph/member revisions | Thay membership hoặc hierarchy |
-| Document grants | Tenant + document + grant revision | Share/unshare, đổi `read` thành `edit` |
-| Decision `PERMIT` | Subject + action + object + tenant + context + policy/version | Bất cứ điều kiện cấp quyền nào thay đổi |
+| Direct membership | Subject + tenant + source/revision | User added/removed from team, expired, disabled |
+| Team hierarchy | Tenant + graph revision | `child_of` added/removed, team disabled |
+| Effective team set | Subject + tenant + graph/member revisions | Membership or hierarchy changes |
+| Document grants | Tenant + document + grant revision | Share/unshare, `read` changed to `edit` |
+| `PERMIT` decision | Subject + action + object + tenant + context + policy/version | Any authorizing condition changes |
 
-Đừng dùng key chỉ gồm `teamName` hoặc `subjectId`, vì quyền có thể khác theo tenant. Không cache `PERMIT` trên D42 rồi áp cho D43, hoặc dùng quyền đọc để thực thi edit.
+Never use keys containing only `teamName` or `subjectId`, as permissions can differ across tenants. Never cache `PERMIT` on D42 and apply it to D43, or use read permission to run edit.
 
-### Các câu hỏi nghiệp vụ cần trả lời
+### Business questions to answer
 
-- Thu hồi membership phải có hiệu lực trong bao lâu?
-- Grant có expiry thì TTL cache có vượt expiry không?
-- Khi thay hierarchy, mọi decision dựa vào nhánh cũ có được invalidation không?
-- Nếu PIP không truy vấn được và cache đã stale, hệ thống **không thực thi** hay có chính sách khẩn cấp được kiểm soát?
-- Khi có hai nguồn cấp quyền, thu hồi một nguồn có làm mất toàn bộ effective access không?
+- Within how long must membership revocation take effect?
+- When a grant has an expiry, can the cache TTL exceed that expiry?
+- When changing hierarchy, are all decisions relying on the old subtree invalidated?
+- If the PIP is unreachable and the cache is stale, does the system **refuse execution** or have a controlled emergency policy?
+- When two grant sources exist, does revoking one source remove all effective access?
 
-Đặc biệt với quyền `edit`, `share` hoặc truy cập dữ liệu `restricted`, chính sách consistency/freshness cần mạnh hơn những truy cập ít nhạy cảm nếu rủi ro nghiệp vụ yêu cầu.
+Particularly for `edit`, `share`, or `restricted` data access, consistency/freshness policies must be stricter than for low-sensitivity reads if business risk demands it.
 
-## 20. Danh sách, bulk, GraphQL, file và job nền
+## 20. Lists, bulk actions, GraphQL, files, and background jobs
 
-Một rule đúng tại `GET /documents/:id` không đủ nếu đường khác bỏ qua quan hệ nhóm.
+A correct rule on `GET /documents/:id` is insufficient if other paths ignore team relationships.
 
-### Danh sách và tìm kiếm
+### Lists and search
 
-`GET /documents` phải lọc theo **những object có đường quan hệ hợp lệ tới subject**, **trước khi phân trang, tính `totalCount` hoặc tạo thống kê**. Nếu chỉ giới hạn `tenantId`, user có thể thấy D43 dù không thuộc `design` hoặc không có grant đọc tương ứng.
+`GET /documents` must filter by **objects having a valid relationship path to the subject**, **before pagination, `totalCount` calculation, or statistics**. Filtering only by `tenantId` could expose D43 even when the user does not belong to `design` or lacks a corresponding read grant.
 
-Với query dựa trên graph lớn, có thể dùng index/materialized relationship set, nhưng phải duy trì tính nhất quán với policy và độ tươi; không lấy một danh sách object cũ được cache vô thời hạn làm quyền truy cập.
+For large graph-based queries, you can use indexes/materialized relationship sets, yet must maintain policy consistency and freshness; never use an indefinitely cached old object list as authorization.
 
-### Bulk action
+### Bulk actions
 
-`POST /documents/bulk-comment` có thể chứa object của nhiều team, state khác nhau hoặc tenant khác nhau. Một `PERMIT` cho D43 **không cấp quyền** bình luận D90. Phải xét từng item hoặc dùng predicate tương đương policy, đồng thời xác định `all-or-nothing` hay partial success.
+`POST /documents/bulk-comment` can contain objects from multiple teams, states, or tenants. A `PERMIT` for D43 **does not grant permission** to comment on D90. Check each item or use an equivalent policy predicate, and define `all-or-nothing` vs. partial success.
 
-### GraphQL và nested relation
+### GraphQL and nested relations
 
-Trong GraphQL, một query có thể lấy project, danh sách documents và owner lồng nhau. Mỗi resolver/resource cần bảo vệ đúng quan hệ. Việc có quyền đọc project không tự cấp quyền đọc `owner.email`, `internalNotes` hoặc attachment trong document.
+In GraphQL, a query can fetch a project, document list, and nested owners. Each resolver/resource must guard the exact relationships. Having project read access does not automatically grant reading `owner.email`, `internalNotes`, or document attachments.
 
-### File attachment, export và signed URL
+### File attachments, exports, and signed URLs
 
-Nếu D42 được chia sẻ qua team, file đính kèm có thể cần quyền đọc parent và quyền download riêng. Signed URL phải giới hạn object/TTL; chỉ vì tạo URL lúc user còn membership không có nghĩa URL nên có hiệu lực vô hạn sau thu hồi.
+If D42 is shared via a team, attachments may need parent read access plus dedicated download rights. Signed URLs must bind object/TTL; creating a URL while the user still held membership does not mean the URL should stay valid indefinitely after revocation.
 
-### Background job
+### Background jobs
 
-Job export được tạo khi subject còn trong team nhưng chạy sau khi membership hết hạn cần tuân thủ **authorize-at-use** hoặc hợp đồng capability có thời hạn được phê duyệt. Payload `authorized=true` trong queue không thay thế kiểm tra ở worker khi chính sách yêu cầu còn quyền tại lúc chạy.
+An export job created while the subject was still in the team but executed after membership expired must follow **authorize-at-use** or an approved time-bounded capability contract. An `authorized=true` payload in the queue does not replace worker-side checks when policy requires active permission at run time.
 
-## 21. Audit và truy vết đường quan hệ cấp quyền
+## 21. Auditing and tracing permission-granting relationship paths
 
-Khi một request được cho phép thông qua ReBAC, log “role=member” không đủ để giải thích vì sao user đọc được D42. Cần biết **đường grant**, nguồn quan hệ và policy version:
+When a request is permitted via ReBAC, logging "role=member" is insufficient to explain why the user could read D42. You need **the grant path**, relationship source, and policy version:
 
 ```json
 {
@@ -959,142 +959,142 @@ Khi một request được cho phép thông qua ReBAC, log “role=member” kh�
 }
 ```
 
-Mẫu này chỉ cho thấy **ngữ nghĩa**, không phải yêu cầu phải log toàn bộ graph. Với đồ thị lớn, có thể ghi path ID/snapshot reference và audit chi tiết ở nơi kiểm soát. Không ghi token, bí mật MFA, toàn bộ member list, nội dung document hoặc dữ liệu PII không cần thiết.
+This sample shows **semantics**, not a mandate to log the whole graph. For large graphs, record path IDs/snapshot references and store detailed audits in access-controlled storage. Never log tokens, MFA secrets, full member lists, document contents, or unnecessary PII.
 
-Khi gặp lỗi, cần phân biệt:
+When errors occur, distinguish:
 
-| Trường hợp | Ý nghĩa | Ghi nhận và phản hồi |
+| Case | Meaning | Logging and response |
 | --- | --- | --- |
-| Không có đường grant phù hợp | Đã đánh giá được và không có quyền | `DENY`; có thể `403`/`404` theo API |
-| Membership hết hạn được xác minh | Không còn entitlement | `DENY` |
-| Team disabled | Quan hệ không còn được dùng | `DENY` |
-| PIP timeout khi lấy hierarchy | Không thể kết luận đầy đủ | Lỗi đánh giá/`INDETERMINATE`; không thực thi |
-| Graph cycle/cấu trúc sai | Dữ liệu policy không hợp lệ | Không tạo `PERMIT`; cảnh báo |
-| Resource không tồn tại trong tenant | Không có object hợp lệ trong scope | Không lộ object tenant khác |
-| Policy/version không sẵn sàng | Không có đánh giá đáng tin | Fail-closed; audit lỗi vận hành |
+| No matching grant path | Evaluated successfully and unauthorized | `DENY`; e.g., `403`/`404` per API |
+| Verified expired membership | No longer entitled | `DENY` |
+| Team disabled | Relationship no longer usable | `DENY` |
+| PIP timeout fetching hierarchy | Unable to reach full conclusion | Evaluation error/`INDETERMINATE`; do not execute |
+| Graph cycle/malformed structure | Invalid policy data | Do not generate `PERMIT`; alert |
+| Resource absent in tenant | No valid object in scope | Do not reveal cross-tenant object |
+| Policy/version unavailable | No trusted evaluation | Fail-closed; audit operational error |
 
-**`DENY` và lỗi đánh giá có ý nghĩa khác nhau** để điều tra, dù PEP không thực thi action trong cả hai trường hợp.
+**`DENY` and evaluation errors mean different things** for investigation, even though the PEP blocks execution in both cases.
 
-## 22. Ma trận kiểm thử Team relationship
+## 22. Team relationship test matrix
 
-Nên kết hợp unit test policy, graph traversal, test tích hợp với nguồn membership/team/ACL, HTTP API và fault injection.
+Combine policy unit tests, graph traversal tests, integration tests against membership/team/ACL sources, HTTP APIs, and fault injection.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| TR01 | Direct member@design đọc tài liệu có grant `design → read` | Có thể `PERMIT` khi rào chắn khác thỏa |
-| TR02 | User thuộc nhóm khác không có đường grant | `DENY`, không trả object |
-| TR03 | Thành viên `frontend` đọc D42 qua `engineering` | `PERMIT` nếu inheritance read được bật |
-| TR04 | Thành viên `frontend` cố edit bằng grant `engineering → edit` | `DENY`: edit không tự kế thừa |
-| TR05 | Direct maintainer@design sửa D44 draft có edit grant, MFA | Có thể `PERMIT` |
-| TR06 | Direct member@design (không maintainer) sửa D44 | `DENY` |
-| TR07 | Direct maintainer có role nhưng document không grant edit | `DENY` |
-| TR08 | Grant edit có nhưng document đã published | `DENY` theo object state |
-| TR09 | Member bình luận D43 khi đang in_review và có read+comment | `PERMIT` |
-| TR10 | Member bình luận khi D43 đã archived/deleted | Không thực thi |
-| TR11 | User T1 đổi ID thành D90 của T2 | Không chéo tenant |
-| TR12 | Team cùng tên `design` ở T1/T2 | Không gộp quyền của hai team |
-| TR13 | Edge `child_of` nối hai tenant | Không publish/không dùng edge |
-| TR14 | Graph có chu trình A→B→A | Validation chặn; traversal không treo |
-| TR15 | Graph quá sâu hoặc quá lớn | Không tự cho phép; lỗi đánh giá rõ |
-| TR16 | Hierarchy edge bị disabled | Không thừa hưởng qua edge đó |
-| TR17 | Team bị disabled | Không cấp quyền dựa trên team đó |
-| TR18 | Membership active=false | Không dùng binding |
-| TR19 | Membership vừa hết hạn | Không dùng binding đã hết hiệu lực |
-| TR20 | Grant read hết hạn nhưng còn cache | Không tiếp tục `PERMIT` stale |
-| TR21 | User bị khóa nhưng membership còn active | Rào chắn subject chặn |
-| TR22 | Document restricted, MFA=false | Không trả nội dung |
-| TR23 | Client gửi `isMember=true`, `canRead=true` | Không thay nguồn quan hệ tin cậy |
-| TR24 | User có grant qua hai team, thu hồi một team | Kiểm tra lại effective permissions từ team còn lại |
-| TR25 | User được thêm vào parent team theo inheritance không được phép | Không tự nâng maintainer/admin |
-| TR26 | Thêm child team vào parent có grant read rộng | Đánh giá diff người được hưởng quyền |
-| TR27 | User không có quyền `team:add-member` gọi API thêm user | `DENY`, membership không đổi |
-| TR28 | User có `document:read` cố gọi `share-with-team` | `DENY`, không tạo grant |
-| TR29 | PIP timeout khi tải graph | Lỗi đánh giá; không thực thi |
-| TR30 | PIP trả graph thiếu và không báo incomplete | Contract test phát hiện; không được mặc nhiên chấp nhận snapshot |
-| TR31 | API list trộn document đúng/sai quan hệ | Chỉ object được phép, count không rò rỉ |
-| TR32 | Bulk sửa gồm document team khác | Không sửa item trái quyền |
-| TR33 | GraphQL nested attachment ngoài quyền | Không lộ file/field |
-| TR34 | Job export chạy sau khi thu hồi membership | Tái đánh giá khi policy yêu cầu |
-| TR35 | Quyền được kiểm tra trên document version cũ | Precondition/consistency chặn ghi sai |
-| TR36 | Decision cache từ `read` được dùng cho `edit` | Không dùng nhầm action |
-| TR37 | Service account gọi chức năng thay grant thay user | Chặn confused deputy nếu actor không có quyền |
-| TR38 | Grant membership từ IdP được thu hồi ở bản sao ứng dụng | Test phát hiện đồng bộ cấp lại quyền |
-| TR39 | State/role/permission có enum lạ | Không tạo `PERMIT` bằng fallback |
-| TR40 | Audit `PERMIT` nhưng commit thất bại | Ghi riêng decision và result, không báo đã ghi |
+| TR01 | Direct `member@design` reads doc with `design → read` grant | Can `PERMIT` when other guards pass |
+| TR02 | User in another team without grant path | `DENY`, object not returned |
+| TR03 | `frontend` member reads D42 via `engineering` | `PERMIT` if read inheritance enabled |
+| TR04 | `frontend` member tries editing via `engineering → edit` | `DENY`: edit does not auto-inherit |
+| TR05 | Direct `maintainer@design` edits draft D44 with edit grant, MFA | Can `PERMIT` |
+| TR06 | Direct `member@design` (non-maintainer) edits D44 | `DENY` |
+| TR07 | Direct maintainer has role yet document has no edit grant | `DENY` |
+| TR08 | Edit grant exists yet document is published | `DENY` per object state |
+| TR09 | Member comments on D43 while `in_review` with read+comment | `PERMIT` |
+| TR10 | Member comments when D43 is archived/deleted | Do not execute |
+| TR11 | T1 user changes ID to T2's D90 | No cross-tenant access |
+| TR12 | Teams sharing name `design` in T1/T2 | Permissions of the two teams never merge |
+| TR13 | `child_of` edge bridges two tenants | Do not publish/use edge |
+| TR14 | Graph has cycle A→B→A | Validation rejects; traversal does not hang |
+| TR15 | Graph too deep or too large | Do not auto-allow; explicit evaluation error |
+| TR16 | Hierarchy edge disabled | Do not inherit across that edge |
+| TR17 | Team disabled | Grant no access based on that team |
+| TR18 | Membership `active=false` | Do not use binding |
+| TR19 | Membership just expired | Do not use expired binding |
+| TR20 | Read grant expired while cached | No stale `PERMIT` continues |
+| TR21 | User locked while membership still active | Subject guardrail blocks |
+| TR22 | Document restricted, MFA=false | Do not return content |
+| TR23 | Client sends `isMember=true`, `canRead=true` | Never replaces trusted relation sources |
+| TR24 | User granted via two teams, one team revoked | Re-check effective permissions from remaining team |
+| TR25 | User added to child team with disallowed inheritance | Does not auto-escalate to maintainer/admin |
+| TR26 | Adding child team to parent holding broad read grants | Review diff of newly entitled users |
+| TR27 | User lacking `team:add-member` calls add-user API | `DENY`, membership unchanged |
+| TR28 | User with `document:read` calls `share-with-team` | `DENY`, no grant created |
+| TR29 | PIP times out loading graph | Evaluation error; do not execute |
+| TR30 | PIP returns partial graph without flagging incomplete | Contract test catches; never accept snapshot silently |
+| TR31 | List API mixes authorized/unauthorized documents | Only permitted objects; counts do not leak |
+| TR32 | Bulk edit includes another team's document | Unauthorized item unmodified |
+| TR33 | GraphQL nested unauthorized attachment | File/field not leaked |
+| TR34 | Export job runs after membership revocation | Re-evaluates when required by policy |
+| TR35 | Permission checked on stale document version | Precondition/consistency blocks wrong write |
+| TR36 | Decision cache from `read` reused for `edit` | Never misused across actions |
+| TR37 | Service account invokes grant change on user's behalf | Blocks confused deputy if actor lacks rights |
+| TR38 | IdP-synced membership revoked in local app copy | Test catches sync re-granting permission |
+| TR39 | Unexpected state/role/permission enum | Never falls back to `PERMIT` |
+| TR40 | Audit shows `PERMIT` yet commit failed | Logs decision and result separately; never reports applied |
 
-### Những bất biến cần chứng minh
+### Invariants to prove
 
 ```text
-Không có PERMIT cuối cùng hợp lệ
-  => Không được thực thi action bảo vệ.
+No valid final PERMIT
+  => Protected action must not execute.
 
-Không có đường quan hệ được policy chấp thuận
-  => Không tạo PERMIT chỉ vì user cùng tenant.
+No policy-approved relationship path
+  => Never issue PERMIT merely because user is in same tenant.
 
-Team/Resource/Grant không cùng verified tenant
-  => Không dùng đường quan hệ đó cấp quyền.
+Team/Resource/Grant not in same verified tenant
+  => Never use that relationship path to grant access.
 
-Kế thừa read/comment
-  => Không tự suy ra quyền edit/admin.
+Read/comment inheritance
+  => Never implies edit/admin permissions.
 
-Membership/grant đã hết hạn hoặc bị vô hiệu
-  => Không tiếp tục dựa vào bản cache cũ ngoài chính sách.
+Expired or disabled membership/grant
+  => Never continues relying on stale caches outside policy.
 
-PIP không thể cung cấp graph đầy đủ và đáng tin
-  => Không cấp quyền dựa trên giả định thiếu dữ liệu.
+PIP cannot supply a complete and trusted graph
+  => Never grant access based on incomplete-data assumptions.
 ```
 
-Với action sửa, cần **đọc lại DB** sau test bị chặn để chứng minh không có side effect. Với list/export, kiểm tra cả metadata và artifact thực tế. Với API quản lý team, kiểm tra thay đổi graph và tất cả effective permissions bị ảnh hưởng.
+For write actions, **re-read the DB** after blocked tests to prove zero side effects. For list/export, inspect both metadata and actual artifacts. For team management APIs, verify graph changes and all affected effective permissions.
 
-## 23. Bài tập vận dụng: Team relationship trong quản lý dự án
+## 23. Practical exercise: Team relationships in project management
 
-Một SaaS quản lý dự án có tenant `A` và `B`. Mỗi tenant có team `engineering`, `support`, `finance`. Dự án có `projectId`, `tenantId`, `status`, `classification`; task thuộc project và có `assignedTeamId`, `createdBy`, `state`, `version`.
+A project management SaaS has tenants `A` and `B`. Each tenant has teams `engineering`, `support`, and `finance`. Projects have `projectId`, `tenantId`, `status`, and `classification`; tasks belong to projects and have `assignedTeamId`, `createdBy`, `state`, and `version`.
 
-Yêu cầu:
+Requirements:
 
-1. `engineering` của tenant A được đọc task thuộc project đã chia sẻ cho team này.
-2. `support` có thể bình luận task `open` khi có `comment` grant.
-3. Team maintainer được chỉnh sửa task `draft` đã được chia sẻ quyền edit; không đổi tenant hoặc project bằng payload.
-4. `finance` chỉ đọc budget report đã chia sẻ riêng, không tự được đọc source data của engineering.
-5. Project `restricted` cần MFA và ACL/quan hệ được phê duyệt; team ở tenant B không được truy cập A.
-6. Có team con `mobile` trong `engineering`, nhưng **quyền edit/admin không kế thừa** từ nhóm cha.
-7. Team có thể bị vô hiệu, membership/grant có thời hạn và project có thể bị archive khi job đang chạy.
+1. `engineering` in tenant A can read tasks belonging to projects shared with that team.
+2. `support` can comment on `open` tasks when granted `comment`.
+3. Team maintainers can edit `draft` tasks granted edit access; cannot change tenant or project via payload.
+4. `finance` reads only specifically shared budget reports, without automatically reading engineering source data.
+5. `restricted` projects require MFA and approved ACLs/relationships; teams in tenant B cannot access A.
+6. Child team `mobile` sits under `engineering`, yet **edit/admin permissions do not inherit** from parent teams.
+7. Teams can be disabled, memberships/grants can expire, and projects can be archived while jobs are running.
 
-**Yêu cầu thực hành:**
+**Practical tasks:**
 
-1. Mô hình hóa graph gồm user, team, team hierarchy, project/task và các loại cạnh.
-2. Phân biệt direct membership, effective membership, role trong team và permission trên resource.
-3. Viết biểu thức `canReadTask`, `canCommentTask`, `canEditTask` với tenant, state và context.
-4. Thiết kế schema membership/grant có active, valid interval và revision; đặt nguồn tin cậy.
-5. Vẽ một đường read được kế thừa từ `mobile → engineering` và giải thích vì sao nó không cấp edit.
-6. Viết query hoặc pseudocode kiểm tra đường quan hệ, có chống cycle/depth và cross-tenant.
-7. Thiết kế enforcement cho `POST /teams/:id/members` và `POST /tasks/:id/share`, tránh tự cấp quyền.
-8. Xác định chiến lược thu hồi quyền sau khi đổi parent team và xử lý cache decision.
-9. Nêu điều kiện tại lúc commit khi task đổi `draft → published` hoặc maintainer bị thu hồi.
-10. Viết ít nhất 12 test, gồm cạnh chéo tenant, grant sai action, nested inheritance, cycle, PIP timeout, list/export và job chạy muộn.
+1. Model the graph containing users, teams, team hierarchy, projects/tasks, and edge types.
+2. Distinguish direct membership, effective membership, team role, and resource permission.
+3. Write `canReadTask`, `canCommentTask`, and `canEditTask` expressions including tenant, state, and context.
+4. Design membership/grant schemas with active status, valid intervals, and revisions; specify sources of truth.
+5. Trace an inherited read path from `mobile → engineering` and explain why it does not grant edit.
+6. Write a query or pseudocode checking the relationship path with cycle/depth and cross-tenant protection.
+7. Design enforcement for `POST /teams/:id/members` and `POST /tasks/:id/share`, preventing self-granting.
+8. Define a permission revocation strategy after changing parent teams and handling decision caches.
+9. Specify commit-time conditions when a task transitions `draft → published` or a maintainer is revoked.
+10. Write at least 12 tests covering cross-tenant edges, wrong-action grants, nested inheritance, cycles, PIP timeouts, lists/exports, and late-running jobs.
 
-**Gợi ý đối chiếu:** team membership là **một đoạn của đường quyền**, không phải giấy phép truy cập mọi object. Một maintainer của nhóm con không tự là maintainer của nhóm cha. Quyền chỉ có thể kết luận khi resource, cạnh và membership cùng scope tenant, đang active và đúng action; quyền trên parent/project không được suy sang child/task nếu policy chưa định nghĩa.
+**Reference hints:** team membership is **one segment of a permission path**, not a license to access every object. A child-team maintainer is not automatically a parent-team maintainer. Permissions can be concluded only when resource, edges, and memberships share the same tenant scope, are active, and match the action; permissions on parents/projects must not spill down to children/tasks unless defined by policy.
 
-## 24. Checklist thiết kế Team relationship
+## 24. Team relationship design checklist
 
-- [ ] Team và membership có ID, scope tenant, trạng thái, owner và revision rõ ràng.
-- [ ] Quan hệ `member_of`, `maintainer_of`, `child_of`, `can_read`, `can_edit` có ngữ nghĩa riêng.
-- [ ] Policy chỉ chấp nhận **những kiểu đường quan hệ đã khai báo**, không tùy tiện nối mọi cạnh.
-- [ ] Direct và inherited membership được phân biệt; quyền cao không tự kế thừa.
-- [ ] Subject, team, hierarchy edge, grant và resource được xác minh trong cùng tenant.
-- [ ] Tenant selection là lựa chọn đã được server kiểm tra, không phải header/body tin cậy.
-- [ ] Role/member trong team chưa đủ quyền nếu thiếu grant đúng object/action.
-- [ ] `default deny`, rào chắn global và explicit deny (nếu có) được thực thi đúng.
-- [ ] Đường quan hệ có expiry, active status, provenance và thời hạn cache phù hợp.
-- [ ] Chu trình, độ sâu lớn, graph bất thường và dữ liệu thiếu được phát hiện và xử lý an toàn.
-- [ ] Thao tác thêm thành viên, đổi parent, share và thay grant có authorization/phê duyệt riêng.
-- [ ] PEP ở server bảo vệ REST/GraphQL/list/bulk/export/attachment/job và service nội bộ.
-- [ ] Với action ghi có điều kiện tại thời điểm commit, xét TOCTOU khi membership/grant đổi.
-- [ ] Khi thu hồi, kiểm tra effective permissions từ **mọi** nguồn cấp còn lại.
-- [ ] Cache key/TTL/invalidation phản ánh subject, tenant, object, action, relation/policy revision.
-- [ ] Audit đủ giải thích đường quan hệ và version, không làm lộ dữ liệu nhạy cảm.
-- [ ] Bộ test có cả happy path, `DENY`, chéo tenant, lỗi PIP, cache stale và side effect.
+- [ ] Teams and memberships have clear IDs, tenant scopes, states, owners, and revisions.
+- [ ] `member_of`, `maintainer_of`, `child_of`, `can_read`, and `can_edit` have distinct semantics.
+- [ ] Policy accepts only **declared relationship path types**, never chaining edges arbitrarily.
+- [ ] Direct and inherited memberships are separated; higher roles do not inherit automatically.
+- [ ] Subject, team, hierarchy edge, grant, and resource are verified in the same tenant.
+- [ ] Tenant selection is server-verified, not a trusted header/body claim.
+- [ ] Team role/membership alone is insufficient without an exact object/action grant.
+- [ ] `default deny`, global guards, and explicit deny (if any) are enforced properly.
+- [ ] Relationship paths carry expirations, active status, provenance, and appropriate cache lifetimes.
+- [ ] Cycles, excessive depth, anomalous graphs, and missing data are detected and handled safely.
+- [ ] Adding members, changing parents, sharing, and modifying grants require dedicated authorization/approvals.
+- [ ] Server-side PEPs protect REST/GraphQL/lists/bulk/exports/attachments/jobs and internal services.
+- [ ] Write actions use commit-time conditions covering TOCTOU if memberships/grants change.
+- [ ] On revocation, check effective permissions across **all** remaining grant sources.
+- [ ] Cache keys/TTLs/invalidation reflect subject, tenant, object, action, and relation/policy revisions.
+- [ ] Audits sufficiently explain relationship paths and versions without leaking sensitive data.
+- [ ] Test suite includes happy paths, `DENY`, cross-tenant, PIP errors, stale caches, and side effects.
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-**Team relationship là quan hệ giữa chủ thể, nhóm và tài nguyên được dùng để suy ra quyền theo ReBAC.** Cốt lõi không phải “cùng team là được phép” mà là **tồn tại đúng đường quan hệ, đúng action, đúng phạm vi tenant, còn hiệu lực**, đồng thời subject, resource state và context đều thỏa policy. Phân biệt membership trực tiếp/kế thừa, giới hạn quyền qua nested team, quản lý grant và version, bảo vệ API thay đổi quan hệ, kiểm toán đường cấp quyền và kiểm soát TOCTOU/cache là những điều kiện để ReBAC hoạt động an toàn. **PEP chỉ thực thi khi PDP có `PERMIT` cuối cùng hợp lệ từ dữ liệu đáng tin cậy; không có bằng chứng thì không cấp quyền.**
+**A team relationship is a relationship among subjects, groups, and resources used to derive permissions in ReBAC.** The core idea is not "same team equals allowed", but **"an exact, policy-approved relationship path exists for the right action and tenant scope, and remains active"**, while subject, resource state, and context all satisfy policy. Separating direct/inherited membership, bounding privileges through nested teams, managing grants and versions, protecting relationship-mutation APIs, auditing permission paths, and controlling TOCTOU/caches are essential for safe ReBAC operation. **The PEP executes only when the PDP issues a valid final Permit from trusted data; without evidence, grant no access.**

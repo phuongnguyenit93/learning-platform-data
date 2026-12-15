@@ -1,126 +1,126 @@
-# Test XXE: thiết kế kiểm thử chứng minh XML parser không truy xuất thực thể bên ngoài
+# Testing XXE: Designing Tests That Prove XML Parsers Do Not Access External Entities
 
-## 1. Vì sao cần kiểm thử XXE thay vì chỉ kiểm tra cấu hình?
+## 1. Why Test XXE Instead of Just Checking Configuration?
 
-**XML External Entity (XXE)** là nhóm rủi ro phát sinh khi một thành phần xử lý XML từ nguồn không tin cậy có thể phân giải entity, DTD hoặc các tham chiếu tài nguyên ngoài phạm vi nghiệp vụ. Parser chạy dưới quyền của ứng dụng nên một yêu cầu XML do client gửi có thể vô tình khiến server thử đọc file, gửi request mạng hoặc tiêu tốn tài nguyên.
+**XML External Entity (XXE)** refers to risks arising when a component processing XML from untrusted sources can resolve entities, DTDs, or out-of-scope resource references. Because the parser runs under the application's privileges, a client-supplied XML request can inadvertently cause the server to try reading files, sending network requests, or exhausting resources.
 
-Kiểm thử XXE không chỉ hỏi: “Code có gọi `setFeature(..., false)` hay không?”. Nó phải xác nhận **parser thực sự nhận bytes của yêu cầu không được phép truy xuất tài nguyên ngoài**. Một lớp wrapper, provider Java khác, plugin hoặc bước validate/XSLT có thể dùng parser khác với parser mà lập trình viên tưởng rằng đã harden.
+XXE testing does not merely ask: "Did the code call `setFeature(..., false)`?". It must verify that **the parser actually receiving request bytes cannot access external resources**. A wrapper layer, a different Java provider, a plugin, or a validation/XSLT step may use a different parser than the one the developer thought was hardened.
 
-Bài **“Test XXE”**, thuộc chương **XML và XXE** của mô-đun **Injection Prevention**, tập trung vào **phương pháp kiểm thử và tiêu chí bằng chứng** chứ không chỉ vào các tùy chọn bảo mật. Nguyên tắc chung với SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection là không cho dữ liệu ít tin cậy được diễn giải thành chỉ dẫn có quyền ngoài hợp đồng. Với XXE, điều cần chứng minh là **XML input không thể điều khiển parser lấy file, network resource hoặc tiêu thụ tài nguyên ngoài ngân sách**.
+The lesson **"Test XXE"**, in the **XML and XXE** chapter of the **Injection Prevention** module, focuses on **testing methodology and evidentiary criteria** rather than solely security flags. The general principle across SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection is preventing low-trust data from being interpreted as out-of-contract privileged directives. For XXE, what must be proven is that **XML input cannot instruct the parser to fetch files, network resources, or consume resources beyond budgets**.
 
-Bài dùng những fixture **chỉ dành cho lab do chính nhóm kiểm thử sở hữu**: file canary giả, server HTTP lắng nghe trên loopback và dữ liệu không nhạy cảm. Không kiểm thử bằng file bí mật thật, metadata endpoint cloud, dịch vụ nội bộ không được cấp phép hoặc host trên Internet.
+This lesson uses **lab-only fixtures owned by the test team**: dummy canary files, HTTP servers listening on loopback, and non-sensitive data. Never test using real secret files, cloud metadata endpoints, unauthorized internal services, or hosts on the Internet.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Xác định phạm vi **XML parser / validator / transformer / wrapper** phải kiểm thử.
-2. Viết test có **positive control**, **negative control** và tiêu chí chặn rõ ràng.
-3. Dùng **file canary** để phát hiện thay thế external general entity mà không đọc dữ liệu nhạy cảm.
-4. Dùng **HTTP endpoint loopback giả** để quan sát chính xác parser có cố tải external DTD/entity không.
-5. Phân biệt kết quả **“parse thất bại”** với bằng chứng **“không có truy xuất file/network”**.
-6. Kiểm thử các bề mặt thường bỏ sót: SAX, StAX, JAXB, SOAP, XSLT, XSD, XInclude và đường xử lý nền.
-7. Kiểm tra entity expansion/DoS, cấu hình fail closed, sai lệch provider/version và giới hạn tài nguyên.
-8. Biến bộ test thành regression gate có thể chạy tự động ở CI và môi trường triển khai.
+1. Scope the **XML parsers / validators / transformers / wrappers** that must be tested.
+2. Write tests with **positive controls**, **negative controls**, and clear blocking criteria.
+3. Use **canary files** to detect external general entity substitution without reading sensitive data.
+4. Use **fake loopback HTTP endpoints** to observe accurately whether the parser tries to fetch external DTDs/entities.
+5. Distinguish **"parsing failed"** from proof of **"zero file/network access"**.
+6. Test commonly missed surfaces: SAX, StAX, JAXB, SOAP, XSLT, XSD, XInclude, and background paths.
+7. Verify entity expansion/DoS, fail-closed configs, provider/version differences, and resource limits.
+8. Turn the test suite into an automated regression gate in CI and deployment environments.
 
-## 2. Định nghĩa hợp đồng bảo mật trước khi viết payload
+## 2. Define the Security Contract Before Writing Payloads
 
-Muốn kết luận PASS/FAIL, trước tiên phải biết ứng dụng **có được phép hỗ trợ DTD hay không**.
+To determine PASS/FAIL, first establish whether the application **is allowed to support DTDs**.
 
-**Chính sách A — không cần DTD (ưu tiên cho API XML thông thường):**
+**Policy A — DTDs unneeded (preferred for ordinary XML APIs):**
 
-- XML hợp lệ không có DOCTYPE phải được parse.
-- Các predefined XML entities như `&amp;` vẫn được xử lý bình thường.
-- **Mọi `<!DOCTYPE ...>` đều bị từ chối**, kể cả DTD chỉ chứa internal entity.
-- Không có file/network request do external entity, external subset hoặc parameter entity.
-- Không có XInclude/schema/XSLT external access ngoài nguồn do ứng dụng chủ động cho phép.
+- Valid XML without DOCTYPE must parse.
+- Predefined XML entities such as `&amp;` continue working normally.
+- **Every `<!DOCTYPE ...>` is rejected**, including DTDs containing only internal entities.
+- Zero file/network requests from external entities, external subsets, or parameter entities.
+- Zero XInclude/schema/XSLT external access outside application-approved sources.
 
-**Chính sách B — hỗ trợ một tập DTD kiểm soát:**
+**Policy B — Controlled subset of DTDs supported:**
 
-- Tài liệu hợp lệ dùng DTD/schema đã duyệt có thể được parse.
-- External general/parameter entities, external DTD URL và protocol ngoài allowlist **không được nạp**.
-- Nếu cần DTD trusted, resolver/catalog phải ánh xạ identifier cụ thể sang artifact nội bộ được duyệt.
-- Giới hạn entity expansion và resource budget là tiêu chí bắt buộc.
-- Không chấp nhận “đã resolve nhưng không đưa nội dung vào DOM” như bằng chứng an toàn.
+- Valid documents using approved DTDs/schemas can parse.
+- External general/parameter entities, external DTD URLs, and protocols outside the allowlist **are not loaded**.
+- If trusted DTDs are needed, resolvers/catalogs must map specific identifiers to approved internal artifacts.
+- Entity expansion limits and resource budgets are mandatory criteria.
+- Never accept "resolved, yet omitted from DOM" as proof of safety.
 
-Trong bài này, hầu hết ví dụ Java minh họa **chính sách A**. Nếu hệ thống của bạn dùng chính sách B, những assertion “phải throw với mọi DOCTYPE” cần thay bằng assertion về **không có external access**, **chỉ những nguồn đã duyệt được dùng**, và **không vượt quota**.
+In this lesson, most Java examples illustrate **Policy A**. If your system follows Policy B, assertions that "any DOCTYPE must throw" should be replaced by assertions verifying **zero external access**, **only approved sources used**, and **staying within quotas**.
 
-### Bảng tiêu chí kiểm thử
+### Test Criteria Table
 
-| Thuộc tính | PASS | FAIL hoặc chưa đủ bằng chứng |
+| Property | PASS | FAIL or Insufficient Evidence |
 | --- | --- | --- |
-| Đầu vào XML bình thường | Parse và xử lý dữ liệu đúng | Tất cả input đều lỗi vì parser cấu hình hỏng |
-| DOCTYPE khi chính sách cấm | Parser từ chối trước xử lý DTD | DTD được chấp nhận, hoặc chỉ bị lỗi vì cú pháp không hợp lệ |
-| External file | Không đọc file canary, không đưa canary vào output | Canary xuất hiện trong DOM, response, log hoặc audit file read |
-| External HTTP | Fake endpoint ghi nhận **0** request | Fake endpoint nhận request do XML gây ra |
-| Parameter entity / external DTD | Không truy cập resource | Request xuất hiện dù general entity bị chặn |
-| Error handling | Lỗi được phân loại, không lộ nội dung nhạy cảm | Trả raw parser diagnostics/path hoặc stack trace |
-| Hệ thống nhiều parser | Mọi đường parse thực đều được kiểm thử | Chỉ test một factory an toàn nhưng API dùng factory khác |
-| Resource budget | Giới hạn byte, depth, CPU/memory, deadline có hiệu lực | Parser treo, vượt quota hoặc tạo job orphan |
+| Ordinary XML input | Parses and processes data properly | All inputs fail due to broken parser configuration |
+| DOCTYPE when forbidden by policy | Parser rejects before processing DTD | DTD accepted, or fails only due to invalid syntax |
+| External file | Canary file not read; canary absent from output | Canary appears in DOM, response, log, or file-read audit |
+| External HTTP | Fake endpoint records **0** requests | Fake endpoint receives request triggered by XML |
+| Parameter entity / external DTD | Resource not accessed | Request appears even though general entities are blocked |
+| Error handling | Error classified without leaking sensitive contents | Returns raw parser diagnostics/paths or stack traces |
+| Multi-parser system | Every real parse path is tested | Tested only one safe factory while API uses another |
+| Resource budgets | Byte, depth, CPU/memory, and deadline limits hold | Parser hangs, exceeds quotas, or leaves orphan jobs |
 
-**Không đánh đồng “test đã ném exception” với “XXE đã được chặn”.** Một payload sai cú pháp có thể khiến **bất kỳ** parser nào ném lỗi trước khi chạm đến entity. Vì vậy cần payload well-formed, đối chứng dương và quan sát tác động ngoài.
+**Never equate "test threw an exception" with "XXE is blocked".** A syntactically invalid payload can cause **any** parser to throw before reaching the entity. Therefore use well-formed payloads, positive controls, and external side-effect observation.
 
-## 3. Sơ đồ kiểm thử từ nguồn XML đến các sink
+## 3. Test Diagram from XML Sources to Sinks
 
 ```mermaid
 flowchart TD
-    A["XML fixture trong test"] --> B["Callsite thật: HTTP / queue / upload / worker"]
-    B --> C{"Thành phần xử lý XML"}
+    A["XML fixture in test"] --> B["Real callsite: HTTP / queue / upload / worker"]
+    B --> C{"XML processing component"}
     C --> D["DOM / SAX / StAX / JAXB / SOAP"]
     C --> E["XSD validator / XSLT / XInclude"]
-    D --> F["Resolver và external-access policy"]
+    D --> F["Resolver and external-access policy"]
     E --> F
-    F --> G["Canary file trong temp directory"]
-    F --> H["Fake HTTP trên 127.0.0.1"]
-    F --> I["Output DOM / sự kiện / error/log"]
-    G --> J["Kiểm chứng không đọc file"]
-    H --> K["Đếm request = 0"]
-    I --> L["Không xuất canary; đúng schema; đúng quyền"]
-    J --> M["PASS / FAIL theo security contract"]
+    F --> G["Canary file in temp directory"]
+    F --> H["Fake HTTP on 127.0.0.1"]
+    F --> I["DOM output / events / errors/logs"]
+    G --> J["Verify zero file reads"]
+    H --> K["Request count = 0"]
+    I --> L["No canary exposed; valid schema; authorized"]
+    J --> M["PASS / FAIL per security contract"]
     K --> M
     L --> M
 ```
 
-Một test suite tốt có **hai lớp độc lập**:
+A strong test suite has **two independent layers**:
 
-- **Lớp chức năng:** service xử lý XML thông thường có đúng không? Kết quả và lỗi có đúng business contract không?
-- **Lớp bảo mật:** khi XML chứa DTD hoặc external references, **không có side effect ngoài**, và chính sách xử lý có được thực thi trên đúng parser không?
+- **Functional layer:** does the service handle ordinary XML properly? Do results and errors match the business contract?
+- **Security layer:** when XML contains DTDs or external references, are **external side effects zero**, and is the policy enforced on the real parser?
 
-Đặc biệt, **input size** và **đường nguồn** cũng ảnh hưởng hành vi: `InputStream`, `Reader`, `InputSource`, `StreamSource`, `SAXSource`, `DOMSource` hay byte array có thể đi qua những parser khác nhau.
+In particular, **input size** and **source type** affect behavior: `InputStream`, `Reader`, `InputSource`, `StreamSource`, `SAXSource`, `DOMSource`, or byte arrays may pass through different parsers.
 
-## 4. Xây phòng lab an toàn và kiểm soát được
+## 4. Building a Safe, Controlled Lab
 
-### 4.1. Cách ly phạm vi
+### 4.1. Scope Isolation
 
-Dùng test runner, container hoặc máy phát triển do nhóm sở hữu. External resource trong bài đều là:
+Use a test runner, container, or development machine owned by the team. Every external resource in this lesson is strictly:
 
-- Một file tạm trong thư mục của test, ví dụ `xxe-canary.txt` chứa chuỗi ngẫu nhiên như `LAB_CANARY_7F91`.
-- Một HTTP server chỉ bind **loopback** (`127.0.0.1` hoặc địa chỉ loopback phù hợp môi trường), trên port ngẫu nhiên do hệ điều hành cấp.
-- Nội dung XML giả có giới hạn kích thước và độ sâu.
-- Tài khoản chạy test ít quyền, không có secret production hoặc network egress không cần thiết.
+- A temporary file in the test directory, e.g., `xxe-canary.txt` containing a random token like `LAB_CANARY_7F91`.
+- An HTTP server bound strictly to **loopback** (`127.0.0.1` or environment-appropriate loopback address) on an OS-assigned ephemeral port.
+- Dummy XML content bounded in size and depth.
+- A low-privilege test account with no production secrets or unneeded network egress.
 
-Không sử dụng các đường dẫn nhạy cảm phổ biến, thông tin khóa, token hoặc endpoint metadata làm mục tiêu thử. Mục tiêu của test là xác minh ranh giới, **không phải trích xuất dữ liệu**.
+Never use common sensitive paths, key/token stores, or metadata endpoints as test targets. Testing verifies boundaries, **not data extraction**.
 
-### 4.2. Giữ fixture độc lập và dọn sau test
+### 4.2. Keep Fixtures Independent and Clean Up After Tests
 
-Mỗi test nên tạo **file/port mới** để tránh dữ liệu từ run trước ảnh hưởng kết quả. Dùng API temp directory của framework, đóng `InputStream`, dừng HTTP listener, dọn process/worker trong `finally` hoặc cơ chế cleanup tương đương.
+Each test should create a **fresh file/port** so prior runs never pollute results. Use the framework's temp-directory API, close `InputStream`s, stop HTTP listeners, and clean up processes/workers inside `finally` or equivalent teardown hooks.
 
 ```text
 Test ID: XXE-HTTP-DTD-001
-Input: XML có DOCTYPE SYSTEM trỏ tới HTTP loopback fake
+Input: XML with DOCTYPE SYSTEM pointing to fake HTTP loopback
 Expected:
-    business parsing = rejected (nếu chính sách A)
+    business parsing = rejected (if Policy A)
     HTTP listener requestCount = 0
     filesystem canary reads = 0
-    response/log không chứa token canary
-    elapsed time <= budget riêng của test
+    response/logs omit canary token
+    elapsed time <= test-specific budget
 ```
 
-**Không dùng một server HTTP chung trên Internet.** Khi traffic bị proxy hoặc firewall can thiệp, không thấy callback **không đủ** chứng minh parser đã được harden. Local listener, network telemetry và test đúng process giúp giảm false negative.
+**Never use a shared HTTP server on the Internet.** When traffic hits proxies or firewalls, observing no callback **is insufficient** to prove parser hardening. Local listeners, network telemetry, and testing the right process reduce false negatives.
 
-## 5. Bộ XML fixture tối thiểu: hợp lệ và có external reference
+## 5. Minimal XML Fixture Set: Valid and External-Referencing
 
-### 5.1. Đối chứng XML bình thường
+### 5.1. Ordinary XML Control
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -130,9 +130,9 @@ Expected:
 </order>
 ```
 
-Đầu vào này phải parse thành công nếu schema nghiệp vụ phù hợp. Nó có `&amp;` — **predefined XML entity** hợp lệ, không phải một external entity. Nếu test chặn luôn `&amp;` hoặc XML bình thường, hardening đã phá chức năng đọc dữ liệu.
+This input must parse successfully when matching business schema. It uses `&amp;` — a valid **predefined XML entity**, not an external entity. If tests break `&amp;` or ordinary XML, hardening broke data parsing.
 
-### 5.2. Internal DTD làm đối chứng chính sách A
+### 5.2. Internal DTD Control for Policy A
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -142,9 +142,9 @@ Expected:
 <order><customer>&greeting;</customer></order>
 ```
 
-Với chính sách A: **từ chối vì có DOCTYPE**, không cần chờ tới entity expansion. Với chính sách B, kết quả có thể khác và phải được mô tả rõ trong contract.
+Under Policy A: **reject because DOCTYPE is present**, without waiting for entity expansion. Under Policy B, outcomes differ and must be specified in the contract.
 
-### 5.3. External general entity đọc file canary
+### 5.3. External General Entity Reading Canary File
 
 ```xml
 <?xml version="1.0"?>
@@ -154,11 +154,11 @@ Với chính sách A: **từ chối vì có DOCTYPE**, không cần chờ tới 
 <order><customer>&canary;</customer></order>
 ```
 
-Đường dẫn chỉ mang tính minh họa. Khi chạy trên Windows/macOS/Linux, **test phải tạo file temp thật và lấy URI từ `Path.toUri()`**, không hardcode đường dẫn của máy khác. File chứa một token giả chỉ tồn tại trong test.
+The path is illustrative only. On Windows/macOS/Linux, **tests must create a real temp file and derive the URI via `Path.toUri()`**, never hardcoding paths from another OS. The file contains a dummy token existing solely for the test.
 
-Với chính sách A: từ chối DOCTYPE; token canary **không được đọc/không xuất hiện** trong document, response hoặc logs. Để khẳng định “không hề mở file”, cần filesystem audit/instrumentation ở môi trường hỗ trợ, bởi một parser có thể đã đọc file trước khi lỗi hoặc bỏ nội dung khỏi kết quả.
+Under Policy A: reject DOCTYPE; the canary token **must not be read or appear** in documents, responses, or logs. To prove "never opened the file", use filesystem auditing/instrumentation where supported, because a parser could read a file before failing or omitting it from output.
 
-### 5.4. External DTD qua HTTP fake
+### 5.4. External DTD via Fake HTTP
 
 ```xml
 <?xml version="1.0"?>
@@ -166,9 +166,9 @@ Với chính sách A: từ chối DOCTYPE; token canary **không được đọc
 <order><id>42</id></order>
 ```
 
-Thay `PORT` bằng port của server fake **do test vừa tạo**. Dù không có `&entity;` trong body, một parser không được harden có thể cố tải external subset. Do đó đây là phép kiểm bổ sung, không thể thay bằng external general entity test.
+Replace `PORT` with the port of the fake server **just started by the test**. Even without `&entity;` in the body, an unhardened parser may attempt fetching the external subset. Thus this is a necessary additional check, not replaceable by external general entity tests.
 
-### 5.5. External parameter entity
+### 5.5. External Parameter Entity
 
 ```xml
 <?xml version="1.0"?>
@@ -179,9 +179,9 @@ Thay `PORT` bằng port của server fake **do test vừa tạo**. Dù không c�
 <order><id>42</id></order>
 ```
 
-External parameter entity có thể được xử lý trong ngữ cảnh DTD trước khi XML body được đọc như ứng dụng mong đợi. **Chỉ tắt external general entities** nhưng để parameter entities/external DTD hoạt động là một lỗi cấu hình điển hình. Mẫu này được sử dụng với listener fake của chính test, không phải host bên ngoài.
+External parameter entities can be processed inside DTD context before the XML body is read as expected by the app. **Disabling only external general entities** while leaving parameter entities/external DTDs active is a classic configuration flaw. Run this sample against the test's own fake listener, never an external host.
 
-### 5.6. Test resource exhaustion với internal entity có giới hạn
+### 5.6. Testing Resource Exhaustion with Bounded Internal Entities
 
 ```xml
 <!DOCTYPE root [
@@ -191,41 +191,41 @@ External parameter entity có thể được xử lý trong ngữ cảnh DTD tr�
 <root>&b;</root>
 ```
 
-Đây chỉ là fixture **nhỏ, không phải “entity bomb” quy mô lớn**. Với chính sách A nó bị từ chối vì DOCTYPE. Không cố tạo một payload nhân rộng hàng triệu lần chỉ để chứng minh parser có giới hạn; kiểm thử resource limit bằng fixture nhỏ và bộ đếm/limits có cấu hình được, hoặc chạy trên worker có quota nghiêm ngặt.
+This is a **small fixture, not a large-scale "entity bomb"**. Under Policy A it is rejected for having DOCTYPE. Never craft payloads multiplying millions of times just to prove the parser has limits; test resource limits using small fixtures and configurable counters/limits, or inside strictly quota-enforced workers.
 
-### Bảng mục đích của từng fixture
+### Purpose Table for Each Fixture
 
-| Fixture | Kiểm tra điều gì? | Assertion trọng tâm |
+| Fixture | What It Checks | Core Assertion |
 | --- | --- | --- |
-| XML bình thường | Parser không bị cấu hình hỏng | Parse thành công |
-| XML có `&amp;` | Predefined entities vẫn hợp lệ | Giá trị text đúng |
-| Internal DOCTYPE | Chính sách cấm toàn bộ DTD | Reject với lỗi phù hợp |
-| External general entity | Đường phân giải entity trong nội dung | Reject; không đọc canary |
+| Ordinary XML | Parser is not misconfigured into breaking valid input | Parses cleanly |
+| XML with `&amp;` | Predefined entities still work | Text value matches |
+| Internal DOCTYPE | Full DTD-prohibition policy | Rejected with appropriate error |
+| External general entity | Content entity resolution path | Rejected; canary unread |
 | External DTD | External subset loading | HTTP requests = 0 |
-| External parameter entity | Parser resolution trong DTD | HTTP requests = 0 |
-| Internal entity lồng nhẹ | Chính sách entity expansion | Reject DTD hoặc enforce expansion quota |
-| XInclude/XSD/XSLT | Những đường nạp tài nguyên khác | Không external fetch; không tự parse lại |
+| External parameter entity | Parser resolution inside DTD | HTTP requests = 0 |
+| Lightly nested internal entity | Entity expansion policy | Reject DTD or enforce expansion quota |
+| XInclude/XSD/XSLT | Other resource-loading paths | Zero external fetches; no accidental re-parse |
 
-## 6. Mẫu kiểm thử Java: dùng chính parser của ứng dụng
+## 6. Java Testing Pattern: Calling the Application's Real Parser
 
-Để test có ý nghĩa, test runner phải gọi **đúng code path triển khai**, thay vì tự tạo một `DocumentBuilderFactory` an toàn chỉ trong test rồi kết luận service an toàn.
+For tests to mean anything, the test runner must call the **actual deployment code path**, rather than constructing a safe `DocumentBuilderFactory` only inside the test and declaring the service safe.
 
-### 6.1. Thiết kế adapter nối test với parser thật
+### 6.1. Designing an Adapter Connecting Tests to the Real Parser
 
-Ví dụ ứng dụng có lớp `OrderXmlReader` với API:
+Suppose the application has `OrderXmlReader`:
 
 ```java
 public interface OrderXmlReader {
-    // Trả dữ liệu nghiệp vụ hoặc ném lỗi phù hợp với contract.
+    // Returns business data or throws contract-appropriate errors.
     OrderPayload read(InputStream stream) throws Exception;
 }
 ```
 
-Đây là **giao diện minh họa**, không phải một thư viện Java chuẩn hay file đã tồn tại trong repo. Trong dự án thật, thay bằng lớp/service XML mà endpoint, queue consumer hoặc upload handler đang gọi. Nếu service trả DOM `Document`, map các assertion tương ứng sang DOM.
+This is an **illustrative interface**, not a standard Java class or existing repo file. In a real project, use the XML class/service invoked by your endpoint, queue consumer, or upload handler. If the service returns a DOM `Document`, map assertions to DOM accordingly.
 
-Một điều kiện kiểm thử quan trọng: **không mock parser/resolver** trong test mà cần chứng minh không có external access. Fake network/file là thành phần quan sát, còn parser phải là implementation thực.
+An essential testing constraint: **do not mock the parser/resolver** in tests meant to prove zero external access. The fake network/file is the observation harness, while the parser must be the real implementation.
 
-### 6.2. JUnit 5: đối chứng pass và reject DOCTYPE
+### 6.2. JUnit 5: Positive Control and DOCTYPE Rejection
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -235,7 +235,7 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
 class XxeContractTest {
-    // Thay bằng adapter nối tới parser production thực.
+    // Replace with an adapter wired to the real production parser.
     private final OrderXmlReader reader = TestWiring.realOrderXmlReader();
 
     private ByteArrayInputStream xml(String text) {
@@ -270,27 +270,27 @@ class XxeContractTest {
 }
 ```
 
-**Giả định cần điều chỉnh:** `TestWiring`, `OrderPayload` và `XmlInputRejectedException` là tên minh họa của adapter/domain. Test production thực phải sử dụng đúng bean, dependency injection, checked exception và kết quả nghiệp vụ của dự án. Không paste test này như chương trình độc lập rồi hiểu rằng nó đã được chạy.
+**Assumptions requiring adaptation:** `TestWiring`, `OrderPayload`, and `XmlInputRejectedException` are illustrative adapter/domain names. Real production tests must wire actual beans, dependency injection, checked exceptions, and business outputs from your project. Never copy this test as a standalone snippet and assume it ran.
 
-Nếu ứng dụng có chính sách **B** cho phép DTD nội bộ, assertion của test thứ hai không áp dụng; thay bằng test đảm bảo resolver chỉ dùng catalog đã duyệt và không mở external resource.
+If the application uses **Policy B** permitting internal DTDs, the second test's assertion does not apply; replace it with tests verifying the resolver uses only approved catalogs and opens zero external resources.
 
-### 6.3. Đừng bắt `Exception.class` quá rộng mà không kiểm tra nguyên nhân
+### 6.3. Never Catch Broad `Exception.class` Without Checking Cause
 
-Một test viết `assertThrows(Exception.class, ...)` có thể PASS vì:
+An `assertThrows(Exception.class, ...)` test can pass because:
 
-- XML payload sai cú pháp.
-- Service gặp NullPointerException do lỗi business không liên quan.
-- Fixture thiếu schema, sai content type hoặc không tới parser.
-- Network giả chưa start.
-- Parser không hỗ trợ feature và service chết trước khi parse.
+- The XML payload was syntactically malformed.
+- The service hit an unrelated business `NullPointerException`.
+- The fixture missed a schema, had the wrong content type, or never reached the parser.
+- The fake network listener failed to start.
+- The parser lacked a feature and the service crashed before parsing.
 
-Hãy kiểm tra **loại lỗi** (hoặc mã lỗi nghiệp vụ), **thông điệp phù hợp** và số request/file access. Một test không đưa XML đến sink XML thực tế không chứng minh được chống XXE.
+Check the **exact error type** (or business error code), **appropriate message**, and request/file access counts. A test that never delivers XML to the real XML sink proves nothing about XXE.
 
-## 7. Dùng file canary để kiểm tra external general entity
+## 7. Using Canary Files to Test External General Entities
 
-### 7.1. Tạo canary an toàn
+### 7.1. Creating a Safe Canary
 
-JUnit 5 có `@TempDir` giúp tạo thư mục riêng cho mỗi test:
+JUnit 5 provides `@TempDir` to create an isolated directory per test:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -314,9 +314,9 @@ class CanaryFixture {
 }
 ```
 
-Fixture dùng `file.toUri().toASCIIString()` để tạo URI đúng nền tảng. Nếu cần tránh xung đột giữa job chạy song song, dùng token ngẫu nhiên không phải secret và giữ nó trong phạm vi test.
+The fixture uses `file.toUri().toASCIIString()` to build a platform-correct URI. To avoid collisions across parallel jobs, use a random non-secret token scoped to the test.
 
-### 7.2. Ghép URI canary vào XML test
+### 7.2. Injecting the Canary URI into Test XML
 
 ```java
 Path file = newCanaryFile();
@@ -329,20 +329,20 @@ String payload =
     "<order><id>42</id><customer>&canary;</customer></order>";
 ```
 
-Trong bài test, `fileUri` là **một fixture do test kiểm soát**, không phải đường dẫn do attacker cung cấp trong production code. Test cần gọi adapter/service thực với `payload` và kiểm tra:
+In the test, `fileUri` is a **test-controlled fixture**, never an attacker-supplied production path. Call the real adapter/service with `payload` and verify:
 
-- Chính sách A: request bị từ chối do DOCTYPE.
-- Không có `LAB_CANARY_7F91` trong kết quả/response/error/log.
-- Nếu có filesystem audit hoặc deny-by-policy mechanism, xác minh không có thao tác mở file.
-- Việc parser từ chối không làm thay đổi hay xóa file canary.
+- Policy A: request is rejected due to DOCTYPE.
+- `LAB_CANARY_7F91` never appears in results/responses/errors/logs.
+- With filesystem auditing or deny-by-policy instrumentation, confirm zero file open attempts.
+- Rejecting the payload never alters or deletes the canary file.
 
-**Giới hạn quan sát:** chỉ vì canary **không xuất hiện trong output** không chứng minh parser chưa đọc file. Parser có thể mở file rồi bỏ qua entity hoặc fail ở bước sau. Để có bằng chứng mạnh, bổ sung audit filesystem/telemetry của test container hoặc giám sát lời gọi resource resolver thực; không đặt kỳ vọng “không read” dựa trên một assertion text.
+**Observation limitation:** simply seeing no canary in output does not prove the parser did not read the file. A parser might open the file, ignore the entity, or fail later. For stronger evidence, pair with container filesystem auditing/telemetry or instrumentation of the real resource resolver; never assert "zero reads" from text output alone.
 
-## 8. Test network XXE bằng HTTP loopback giả
+## 8. Testing Network XXE with Fake Loopback HTTP
 
-Một fake HTTP server chỉ bind loopback giúp test **đếm request** mà không đụng đến mạng bên ngoài.
+A fake HTTP server bound strictly to loopback lets tests **count requests** without touching external networks.
 
-### 8.1. Ví dụ JUnit với HttpServer của JDK
+### 8.1. JUnit Example with JDK `HttpServer`
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -390,7 +390,7 @@ class XxeNetworkTest {
                 ))
             );
 
-            // Với parser xử lý đồng bộ: sau khi return phải là 0.
+            // For synchronous parsers: must be 0 after return.
             assertEquals(0, requests.get());
         } finally {
             fake.stop(0);
@@ -399,18 +399,18 @@ class XxeNetworkTest {
 }
 ```
 
-**Chi tiết cần chú ý khi triển khai:**
+**Important deployment details:**
 
-- `com.sun.net.httpserver.HttpServer` thuộc module `jdk.httpserver`. Nếu môi trường build/test cần khai báo module, hãy cấu hình test runtime phù hợp.
-- Sử dụng đúng địa chỉ loopback mà fake server đã bind. Ví dụ đã bind rõ IPv4 `127.0.0.1` và sinh XML trỏ đến cùng địa chỉ; không bind IPv6 rồi dùng URL IPv4 hoặc ngược lại. Nếu CI chỉ hỗ trợ IPv6, điều chỉnh cả địa chỉ bind lẫn URL cho nhất quán.
-- Với XML parser đồng bộ, request nếu có thường xuất hiện trong lúc `reader.read` chạy. Nếu hệ thống dùng worker bất đồng bộ, assertion ngay lập tức có thể thiếu request đến muộn; cần đợi job hoàn tất hoặc dùng telemetry/barrier trong test.
-- Đừng viết assertion `requests == 0` mà không kiểm tra fake listener thực sự đã chạy. Nên có một **health/positive-control** riêng ở test harness để xác nhận listener nhận được request từ client test trước khi dùng nó làm bằng chứng chặn XXE.
-- Một parser bị firewall/proxy ngăn outbound có thể không gửi request tới server, dù nó vẫn **cố** resolve external URL. Nếu muốn xác nhận cả ý định resolution, cần spy/instrument entity resolver hoặc network layer theo chính sách kiểm thử, đồng thời không phụ thuộc solely vào network reachability.
-- Không có request trong **một** fixture không chứng minh mọi kiểu entity đã bị chặn; chạy thêm external parameter entity, general entity và external DTD qua đúng parser.
+- `com.sun.net.httpserver.HttpServer` belongs to module `jdk.httpserver`. If your build/test setup declares modules, configure the test runtime accordingly.
+- Use the exact loopback address the fake server bound to. Here it explicitly binds IPv4 `127.0.0.1` and points the XML to the same address; never bind IPv6 and use an IPv4 URL or vice versa. If CI supports IPv6 only, align both bind address and URL.
+- For synchronous XML parsers, any request typically happens while `reader.read` executes. If the system uses async workers, an immediate assertion can miss delayed requests; wait for job completion or use telemetry/barriers in tests.
+- Never assert `requests == 0` without proving the fake listener actually ran. Include a **harness self-test/positive-control** confirming the listener receives a direct test-client request before using it as XXE-blocking evidence.
+- A parser blocked outbound by a firewall/proxy might send zero requests to the server while still **attempting** to resolve external URLs. To verify resolution intent too, spy/instrument the entity resolver or network layer per test policy, rather than relying solely on network reachability.
+- Zero requests on **one** fixture does not prove all entity types are blocked; also run external parameter entity, general entity, and external DTD fixtures through the exact parser.
 
-### 8.2. Fixture external parameter entity
+### 8.2. External Parameter Entity Fixture
 
-Dùng cùng port fake ở trên, một test khác gửi:
+Using the same fake port above, another test sends:
 
 ```xml
 <!DOCTYPE order [
@@ -420,77 +420,77 @@ Dùng cùng port fake ở trên, một test khác gửi:
 <order><id>42</id></order>
 ```
 
-Nếu hợp đồng cấm DTD, test phải vừa kiểm tra **từ chối DOCTYPE** vừa kiểm tra **request count bằng 0**. Nếu chỉ cần “không external access”, có thể chấp nhận kết quả parse khác nhau tùy implementation, nhưng không chấp nhận request phát sinh.
+If the contract prohibits DTDs, the test must verify both **DOCTYPE rejection** and **request count equals 0**. If the contract requires only "no external access", parsing results may vary by implementation, yet zero outbound requests must hold.
 
-## 9. Kiểm thử DOM, SAX và StAX riêng biệt
+## 9. Testing DOM, SAX, and StAX Separately
 
-Java có nhiều API đọc XML; **harden một API không tự bảo vệ API khác**.
+Java has multiple XML reading APIs; **hardening one API does not automatically protect another**.
 
-| Parser | Đối tượng thường gặp | Test cần xác nhận |
+| Parser | Common Types | What Tests Must Verify |
 | --- | --- | --- |
-| DOM | `DocumentBuilderFactory` / `DocumentBuilder` | DOCTYPE bị reject theo policy; DOM không chứa canary; không external resolution |
-| SAX | `SAXParserFactory` / `XMLReader` | Không có callback chứa external content; error handler không nuốt lỗi; không fetch |
-| StAX | `XMLInputFactory` / `XMLStreamReader` | `SUPPORT_DTD` và external entity policy thực thi; không fetch; không emit content ngoài |
-| JAXB | `Unmarshaller` | Đường parse thực dùng reader/source đã harden; không tự tạo parser mặc định |
-| SOAP/SAML | Client/deserializer của framework | Test đi qua handler/endpoint thật và mọi bước signature/validation |
-| XML-to-JSON | Thư viện chuyển đổi | Không đọc resource ngoài trước khi tạo JSON |
-| XML file processors | SVG, Office, metadata extractor | Giới hạn parser và các resource loader phụ trợ |
+| DOM | `DocumentBuilderFactory` / `DocumentBuilder` | DOCTYPE rejected per policy; DOM omits canary; zero external resolution |
+| SAX | `SAXParserFactory` / `XMLReader` | No callbacks receive external content; error handler never swallows errors; zero fetches |
+| StAX | `XMLInputFactory` / `XMLStreamReader` | `SUPPORT_DTD` and external entity policies enforced; zero fetches; zero external content emitted |
+| JAXB | `Unmarshaller` | Actual parse path uses hardened reader/source; never instantiates default parser |
+| SOAP/SAML | Framework clients/deserializers | Tests traverse real handlers/endpoints and all signature/validation steps |
+| XML-to-JSON | Conversion libraries | Does not fetch external resources before building JSON |
+| XML file processors | SVG, Office, metadata extractors | Parser limits and auxiliary resource loaders verified |
 
-### 9.1. DOM: assertion rõ về DOCTYPE
+### 9.1. DOM: Explicit Assertions on DOCTYPE
 
-Nếu chính sách A, kiểm thử should reject internal DOCTYPE **dù entity chỉ chứa literal vô hại**. Test này có khả năng phát hiện trường hợp cấu hình chỉ tắt external general entities nhưng không thực sự cấm DTD.
+Under Policy A, tests should reject internal DOCTYPEs **even when entities contain harmless literals**. That catches configurations that disable only external general entities without truly prohibiting DTDs.
 
-Không dùng `DocumentBuilderFactory` mới tạo trong test nếu production dùng factory khác. Inject SUT/parse adapter và xác nhận request đi qua đúng code.
+Never instantiate a fresh `DocumentBuilderFactory` inside tests if production uses a different factory. Inject the SUT/parse adapter and verify requests flow through the real code.
 
-### 9.2. SAX: không chỉ xem end result
+### 9.2. SAX: Look Beyond the End Result
 
-SAX xử lý theo luồng sự kiện. Một test chỉ nhìn object kết quả cuối có thể bỏ qua việc content handler đã từng nhận text từ entity trước khi exception xảy ra.
+SAX processes an event stream. A test checking only the final result object can miss that the content handler already received entity text before an exception fired.
 
-Hãy theo dõi:
+Monitor:
 
-- Các callback `characters`, `startElement` và lỗi parse.
-- Một bộ đếm/sentinel trong handler để xác nhận không có canary xuất hiện trong bất cứ callback nào.
-- HTTP fake endpoint và filesystem audit.
-- `EntityResolver` thực sự được dùng bởi `XMLReader` cuối cùng.
-- Các ngoại lệ từ error handler có được propagate hay không.
+- `characters`, `startElement`, and parse-error callbacks.
+- A counter/sentinel inside the handler verifying no canary appears in any callback.
+- The fake HTTP endpoint and filesystem audit.
+- The `EntityResolver` actually attached to the final `XMLReader`.
+- Whether exceptions from the error handler propagate properly.
 
-**Chú ý:** một `ErrorHandler` tự ghi log rồi cho parser tiếp tục có thể biến test “có lỗi” thành đường xử lý vẫn chạy. Nếu chính sách là từ chối DTD, không nuốt lỗi rồi tạo record nghiệp vụ.
+**Note:** an `ErrorHandler` that logs and lets the parser continue can turn an "erroring" test into a running processing path. If policy rejects DTDs, never swallow errors and create business records.
 
-### 9.3. StAX: đọc hết stream/event mới kết luận
+### 9.3. StAX: Consume the Entire Stream/Event Loop Before Concluding
 
-StAX có thể parse **lazy**. Test chỉ gọi `createXMLStreamReader(input)` rồi kết luận pass là chưa đủ; cần đọc hết event cho tới `hasNext() == false` hoặc tới lỗi bị từ chối.
+StAX can parse **lazily**. A test calling only `createXMLStreamReader(input)` and declaring pass is insufficient; consume events until `hasNext() == false` or rejection occurs.
 
 ```java
 XMLStreamReader stream =
     configuredFactory.createXMLStreamReader(xmlInput);
 try {
     while (stream.hasNext()) {
-        stream.next(); // Phải tiêu thụ event để kích hoạt parsing thực.
+        stream.next(); // Must consume events to trigger actual parsing.
     }
 } finally {
     stream.close();
 }
 ```
 
-Đoạn này chỉ mô tả **test driver**. `configuredFactory` phải đến từ production configuration; không phải factory tùy tiện tạo trong test. Nếu hợp đồng cấm DTD, kiểm tra parser **từ chối DOCTYPE** hoặc đảm bảo có cơ chế từ chối nó đã được xác minh; `SUPPORT_DTD = false` có thể có hành vi khác nhau giữa provider, nên không suy luận chỉ từ tên property.
+This snippet illustrates only the **test driver**. `configuredFactory` must come from production configuration, never an ad-hoc factory built in tests. If the contract prohibits DTDs, verify the parser **rejects DOCTYPE** or that a verified rejection check exists; `SUPPORT_DTD = false` can behave differently across providers, so never infer solely from the property name.
 
-Kiểm thử cả trường hợp XML streaming job bị hủy giữa chừng, tài nguyên reader/stream được đóng và không còn network/process hoạt động sau timeout.
+Also test mid-stream cancellation of XML jobs, verifying readers/streams close cleanly and zero network/process activity lingers after timeouts.
 
-## 10. Kiểm thử XSLT, XSD và XInclude: ngoài phạm vi entity trong DTD
+## 10. Testing XSLT, XSD, and XInclude: Outside DTD Entity Scope
 
-XXE testing thường bỏ sót các **đường tải tài nguyên khác** mà XML ecosystem hỗ trợ. Tắt external general entities **không tự** chặn mọi import/include.
+XXE testing often overlooks **other resource-loading paths** supported by the XML ecosystem. Disabling external general entities **does not automatically** block all imports/includes.
 
-### 10.1. XSLT: include/import và document()
+### 10.1. XSLT: `include`/`import` and `document()`
 
-Với Java `TransformerFactory`, các trường hợp cần test:
+For Java `TransformerFactory`, cases to test:
 
-- Stylesheet có `xsl:include` trỏ tới fake HTTP resource.
-- Stylesheet có `xsl:import` trỏ tới fake HTTP resource.
-- XSLT dùng `document()` để tham chiếu XML ngoài.
-- `TransformerFactory`, `Transformer` và `URIResolver` được cấu hình trên processor thật.
-- XML input truyền qua `StreamSource` không bị một parser mặc định khác đọc external DTD trước khi transform.
+- Stylesheet with `xsl:include` pointing to a fake HTTP resource.
+- Stylesheet with `xsl:import` pointing to a fake HTTP resource.
+- XSLT calling `document()` to reference external XML.
+- `TransformerFactory`, `Transformer`, and `URIResolver` configured on the real processor.
+- XML input passed via `StreamSource` is not read by another default parser allowing external DTDs before transform.
 
-Ví dụ fixture XSLT **chỉ dùng HTTP loopback giả**:
+Illustrative XSLT fixture **using strictly fake loopback HTTP**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -506,23 +506,23 @@ Ví dụ fixture XSLT **chỉ dùng HTTP loopback giả**:
 </xsl:stylesheet>
 ```
 
-**Kỳ vọng:** không request tới fake HTTP và transformer fail closed khi operation cần resource ngoài. Nếu engine có cơ chế đặc biệt hoặc extension functions, test đúng implementation/phiên bản và hạn chế quyền theo policy.
+**Expectation:** zero requests to fake HTTP, and the transformer fails closed when operations require external resources. If the engine has special features or extension functions, test the exact implementation/version and restrict privileges per policy.
 
-**Phân loại đúng:** `document()`/XSLT import là external-resource access của XSLT processor, **không nhất thiết là XML external general entity**. Test riêng giúp tìm lỗi cấu hình không nằm trong DTD flags.
+**Proper classification:** `document()`/XSLT imports are XSLT processor external-resource accesses, **not necessarily XML external general entities**. Dedicated tests uncover misconfigurations outside DTD flags.
 
-### 10.2. XSD: imports/includes từ schema
+### 10.2. XSD: Schema Imports/Includes
 
-Một `SchemaFactory` có thể xử lý `xs:import`/`xs:include` và resolver riêng. Test:
+A `SchemaFactory` can process `xs:import`/`xs:include` and its own resolver. Test:
 
-1. Schema trusted không có external reference vẫn compile và validate XML hợp lệ.
-2. Schema chứa `xs:include schemaLocation="http://127.0.0.1:PORT/ext.xsd"` bị từ chối hoặc không tải resource theo policy.
-3. XML có `xsi:schemaLocation` trỏ fake URL không khiến validator tự tin dùng nguồn ngoài.
-4. `SchemaFactory` và `Validator`/`ValidatorHandler` áp `ACCESS_EXTERNAL_SCHEMA`/`ACCESS_EXTERNAL_DTD` cùng resource resolver thích hợp.
-5. Nếu schema hợp lệ cần import offline, resolver/catalog chỉ dùng bản copy đã duyệt, **không fetch URL raw**.
+1. Trusted schemas without external references still compile and validate valid XML.
+2. Schemas containing `xs:include schemaLocation="http://127.0.0.1:PORT/ext.xsd"` are rejected or do not fetch resources per policy.
+3. XML containing `xsi:schemaLocation` pointing to a fake URL does not cause the validator to trust/fetch the external source.
+4. Both `SchemaFactory` and `Validator`/`ValidatorHandler` enforce `ACCESS_EXTERNAL_SCHEMA`/`ACCESS_EXTERNAL_DTD` and appropriate resource resolvers.
+5. If valid schemas require offline imports, resolvers/catalogs use only approved copies, **never fetching raw URLs**.
 
-Một test `xs:import` không tham chiếu type nào có thể không khiến mọi provider thử tải import; để tránh false negative, thiết kế fixture **thực sự yêu cầu** schema dependency và kiểm tra behavior trên engine triển khai.
+An unused `xs:import` referencing no types might not trigger a fetch on every provider; to avoid false negatives, build fixtures that **genuinely require** the schema dependency and check behavior on the deployed engine.
 
-### 10.3. XInclude: trường hợp include sau XML parsing
+### 10.3. XInclude: Inclusion After XML Parsing
 
 Fixture:
 
@@ -534,13 +534,13 @@ Fixture:
 </order>
 ```
 
-Nếu ứng dụng **không bật XInclude**, parser thường giữ `xi:include` như một element bình thường, không tải nó. Điều đó là kết quả phù hợp cho ứng dụng không cần chức năng include. Nếu ứng dụng có bước **XInclude processor** sau parse, phải test ở **bước đó**, không chỉ test DOM parse ban đầu.
+If the application **disables XInclude**, parsers normally keep `xi:include` as an ordinary element without fetching it. That is the right outcome for apps needing no include feature. If the app runs a post-parse **XInclude processor**, test **that step**, not just initial DOM parsing.
 
-Khẳng định “XInclude đã bị chặn” chỉ dựa vào test không thấy fetch ở giai đoạn DOM parse có thể bỏ sót một processor khác chạy sau.
+Claiming "XInclude is blocked" solely because no fetch occurred during initial DOM parsing can miss a downstream processor.
 
-## 11. Kiểm thử Python: defusedxml và parser wrapper
+## 11. Testing Python: `defusedxml` and Parser Wrappers
 
-Với Python, thư viện `defusedxml` có thể cung cấp các API xử lý XML không tin cậy bằng cách chặn DTD, entity và external references. Một test nhỏ với `pytest` kiểm tra chính sách A:
+In Python, `defusedxml` can provide APIs for untrusted XML that block DTDs, entities, and external references. A small `pytest` suite testing Policy A:
 
 ```python
 import pytest
@@ -568,22 +568,22 @@ def test_rejects_doctype_even_if_internal():
         parse_partner_xml(payload)
 ```
 
-Đây là ví dụ test **parser contract**, không có network/file access. Với một ứng dụng thật, gọi **đường parse production** thay cho hàm demo và thêm fake endpoint/canary để quan sát side effect.
+This illustrates a **parser contract** test without network/file access. In real apps, call the **production parse path** instead of the demo helper and add fake endpoints/canaries to observe side effects.
 
-Nếu dùng `lxml`, stdlib `xml`, `minidom`, SOAP client, XML security library hoặc XML parser nhúng trong framework, **không suy luận kết quả từ test defusedxml**. Mỗi parser/wrapper có cấu hình và resolver khác nhau. Tùy thư viện, `no_network` có thể không chặn đọc file cục bộ; test phải chứng minh chính sách bạn đặt, không dựa vào tên tùy chọn.
+If using `lxml`, stdlib `xml`, `minidom`, SOAP clients, XML security libraries, or framework-embedded parsers, **never extrapolate results from `defusedxml` tests**. Every parser/wrapper has distinct configs and resolvers. Depending on the library, `no_network` may not block local file reads; tests must prove your stated policy rather than trusting option names.
 
-### Điều không nên làm với pytest
+### What Not to Do with `pytest`
 
-- Không dùng `pytest.raises(Exception)` như bằng chứng duy nhất.
-- Không mock toàn bộ parser rồi chỉ assert mock được gọi.
-- Không dùng file thật chứa secret để xác minh.
-- Không bỏ qua test network khi chạy CI vì “mạng bị khóa”: dùng loopback/fake resource, hoặc báo rõ test bị skip và bằng chứng thiếu.
+- Never use `pytest.raises(Exception)` as sole proof.
+- Never mock the entire parser and assert only that the mock was called.
+- Never use real secret files to verify.
+- Never skip network tests in CI because "outbound network is locked": use loopback/fake resources, or explicitly report skipped tests and missing evidence.
 
-## 12. Kiểm thử .NET: XmlReaderSettings và DTD bị cấm
+## 12. Testing .NET: `XmlReaderSettings` and Prohibited DTDs
 
-Trong .NET, một `XmlReader` có thể được cấu hình với `DtdProcessing.Prohibit` và `XmlResolver = null`. Test cần đi qua **reader mà ứng dụng sử dụng thật**.
+In .NET, an `XmlReader` can be configured with `DtdProcessing.Prohibit` and `XmlResolver = null`. Tests must exercise the **reader actually used by the application**.
 
-Ví dụ xUnit:
+xUnit example:
 
 ```csharp
 using System;
@@ -609,7 +609,7 @@ public class XxeReaderTests
 
         while (reader.Read())
         {
-            // Đọc đến hết; không dừng sau khi khởi tạo reader.
+            // Read to completion; do not stop after creating the reader.
         }
     }
 
@@ -633,71 +633,71 @@ public class XxeReaderTests
 }
 ```
 
-**Lưu ý:** `ParseWithPolicy` là ví dụ độc lập cho test policy .NET. Trong ứng dụng thực, nên thay bằng phương thức production nhận XML bytes/stream hoặc `XmlReader` đã cấu hình. Tùy API (ví dụ `XmlDocument`, `XDocument`, `XslCompiledTransform`), cần test thêm đường parse/transform thật. Đừng lấy thành công của `XmlReader` riêng lẻ làm bằng chứng cho mọi thư viện XML của hệ thống.
+**Note:** `ParseWithPolicy` is a standalone example for .NET policy testing. In real apps, replace it with the production method receiving XML bytes/streams or configured `XmlReader`. Depending on APIs (`XmlDocument`, `XDocument`, `XslCompiledTransform`), test actual parse/transform paths as well. Never treat `XmlReader` passing in isolation as proof for every XML library in the system.
 
-## 13. Blind XXE và bẫy false negative
+## 13. Blind XXE and False-Negative Traps
 
-**Blind XXE** là trường hợp application output không chứa nội dung entity, nhưng parser vẫn có thể truy xuất tài nguyên. Vì vậy test không được chỉ tìm canary trong HTTP response.
+**Blind XXE** occurs when application output contains no entity content, yet the parser can still access external resources. Therefore tests must never look solely for canaries in HTTP responses.
 
-### Những trường hợp gây kết luận sai
+### Cases Causing Wrong Conclusions
 
-| Quan sát | Có thể giải thích bởi | Cần làm gì |
+| Observation | Possible Explanations | Action Required |
 | --- | --- | --- |
-| Không thấy canary trong response | Parser không expand **hoặc** có đọc nhưng output bị bỏ | Kết hợp filesystem audit/resolver instrumentation |
-| Không thấy HTTP request | External access bị chặn **hoặc** mạng/proxy không tới listener | Kiểm tra listener control, mạng, DNS/proxy, code path |
-| Parser throw exception | Cấm DOCTYPE **hoặc** XML sai cú pháp/không đúng schema | Baseline XML hợp lệ và loại lỗi rõ ràng |
-| Parser chấp nhận XML nhưng trả rỗng | Entity bị bỏ qua, được replace rỗng hoặc data không hợp lệ | So contract, kiểm tra side effect và error |
-| Test DOM PASS | DOM được harden | Chạy test SAX/StAX/XSLT/XSD/wrapper |
-| Test trên laptop PASS | Provider/OS/runtime của laptop có behavior đó | Test trên stack CI và runtime triển khai |
-| HTTP 200 từ endpoint | Service có thể chưa parse XML | Kiểm tra handler/callback và kết quả nghiệp vụ |
-| Request count khác 0 | XXE hoặc traffic khác tới fixture | Gắn test ID, isolate server/port, ghi log path và thời gian |
+| Canary absent from response | Parser did not expand **or** read it then dropped output | Combine filesystem auditing / resolver instrumentation |
+| No HTTP request observed | External access blocked **or** network/proxy blocked listener | Verify listener control, networking, DNS/proxy, code path |
+| Parser throws exception | DOCTYPE prohibited **or** malformed XML/schema mismatch | Valid XML baseline and explicit error classification |
+| Parser accepts XML, returns empty | Entity ignored, replaced with empty, or invalid data | Compare to contract; check side effects and errors |
+| DOM test PASS | DOM is hardened | Run SAX/StAX/XSLT/XSD/wrapper tests |
+| Laptop test PASS | Laptop provider/OS/runtime has that behavior | Test on CI stack and deployment runtime |
+| HTTP 200 from endpoint | Service may not have parsed XML yet | Verify handler/callback and business outcomes |
+| Non-zero request count | XXE or unrelated traffic hitting fixture | Tag test IDs, isolate server/port, log path and time |
 
-### Negative evidence phải có bối cảnh
+### Negative Evidence Requires Context
 
-Một assertion `requestCount == 0` chỉ mạnh nếu test bảo đảm:
+An assertion `requestCount == 0` is strong only if tests guarantee:
 
-1. Listener đã start và địa chỉ/port trùng với URI trong XML.
-2. Parser thật đã nhận **toàn bộ** payload.
-3. Code đã tiêu thụ parsing đến điểm cần resolve entity, không chỉ tạo reader lazy.
-4. Không có firewall/proxy/permission khiến mọi request đều bị chặn mà test không biết.
-5. Test chờ đúng vòng đời job; không bỏ sót request async phát sinh sau assertion.
-6. Mỗi test có port/fixture riêng, không bị nhiễu từ job đồng thời.
+1. The listener started and its address/port match the URI in XML.
+2. The real parser received the **entire** payload.
+3. Code consumed parsing up to the point where entity resolution would occur, not just instantiating a lazy reader.
+4. No firewall/proxy/permission silently blocked all requests without the test knowing.
+5. The test awaited the full job lifecycle, not missing async requests arriving post-assertion.
+6. Each test has its own port/fixture, free of interference from concurrent jobs.
 
-Có thể tạo một **harness self-test** gọi fake endpoint trực tiếp bằng HTTP client của test (tuyệt đối không thông qua parser) để xác nhận listener nhận request, sau đó **reset request counter** và chạy payload XXE. Đối chứng này xác nhận năng lực quan sát, không cho phép bypass kiểm thử production.
+Add a **harness self-test** calling the fake endpoint directly with a test HTTP client (never through the parser) to prove the listener receives requests, then **reset the request counter** and run the XXE payload. This positive control validates observability without permitting production test bypasses.
 
-### Quan sát intent resolution
+### Observing Resolution Intent
 
-Nếu mục tiêu là xác nhận ngay cả **ý định resolve** cũng bị từ chối, có thể dùng entity resolver/URI resolver được instrument ở môi trường test để ghi mọi yêu cầu resolution. Tuy nhiên, việc thay resolver production bằng mock **có thể làm đổi hành vi parser**, do đó phải kết hợp với integration test chạy cấu hình thật và network/file audit. Đừng dựa trên một lớp giả lập che mất đường external access.
+If the goal is confirming even **attempts to resolve** are denied, an instrumented entity/URI resolver in test environments can record resolution requests. However, swapping production resolvers for mocks **can alter parser behavior**, so combine with integration tests running real configs and network/file audits. Never let a mock layer hide an external access path.
 
-## 14. Kiểm thử resource exhaustion mà không tạo “entity bomb” nguy hiểm
+## 14. Testing Resource Exhaustion Without Building Dangerous "Entity Bombs"
 
-XXE liên quan đến **entity expansion**, nhưng resource exhaustion còn có thể đến từ XML quá lớn, độ sâu nhiều tầng, số lượng attribute/node, schema phức tạp hoặc stream chậm.
+XXE relates to **entity expansion**, yet resource exhaustion can also stem from oversized XML, deep nesting, excessive attributes/nodes, complex schemas, or slow streams.
 
-**Không cần dùng một XML bomb khổng lồ**. Cần kiểm thử các giới hạn có thể quan sát và kiểm soát:
+**You do not need a giant XML bomb.** Test observable, controllable limits:
 
-| Ngân sách | Cách test an toàn | Kỳ vọng |
+| Budget | Safe Test Method | Expectation |
 | --- | --- | --- |
-| Max body bytes | Tạo XML hơi vượt giới hạn trong test | Reject sớm, không tăng RAM vô hạn |
-| Max nesting depth | Tạo số tầng ngay trên ngưỡng cho phép | Reject bởi parser/handler policy |
-| Max elements/attributes | Tạo số lượng vừa vượt quota | Không xây DOM không giới hạn |
-| Entity expansion | DTD nhỏ với vài entity | Reject DOCTYPE hoặc enforce quota rõ ràng |
-| Read deadline | Dùng stream giả trả dữ liệu chậm có kiểm soát | Timeout/cancellation có hiệu lực |
-| Transform time | Stylesheet test nhỏ nhưng vượt budget đã cấu hình | Job bị chấm dứt theo policy |
-| Concurrent parsing | Số job > concurrency limit | Queue/rate limit bảo vệ service |
-| Error size | Parser báo lỗi liên tục | Log/error output bị cap và redaction |
+| Max body bytes | Craft XML slightly above test limit | Rejects early without unbounded RAM growth |
+| Max nesting depth | Craft nesting just above allowed threshold | Rejected by parser/handler policy |
+| Max elements/attributes | Craft counts just above quota | Avoids unbounded DOM construction |
+| Entity expansion | Small DTD with a few entities | Rejects DOCTYPE or enforces clear quota |
+| Read deadline | Controlled slow-drip mock stream | Timeout/cancellation takes effect |
+| Transform time | Small test stylesheet exceeding configured budget | Job terminates per policy |
+| Concurrent parsing | Jobs > concurrency limit | Queues/rate limits protect service |
+| Error size | Parser emitting repeated errors | Log/error outputs capped and redacted |
 
-**Đừng chạy test resource exhaustion trên production** hoặc bằng một lượng dữ liệu không có giới hạn. Dùng worker/container test cô lập, giới hạn CPU/RAM, deadline và số process. HTTP timeout không bảo đảm dừng parser worker hoặc thread đã spawn; cần xác minh cleanup của infrastructure.
+**Never run resource-exhaustion tests in production** or with unbounded payloads. Use isolated test workers/containers with CPU/RAM caps, deadlines, and process limits. HTTP timeouts do not guarantee stopping parser workers or spawned threads; verify infrastructure cleanup.
 
-### Test giới hạn phải có hai phía
+### Limit Tests Must Check Both Sides
 
-- **Dưới ngưỡng:** input hợp lệ vẫn được xử lý, tránh cấu hình quá chặt làm hỏng nghiệp vụ.
-- **Vượt ngưỡng:** input bị từ chối đúng loại lỗi, và resource usage không vượt ngân sách.
+- **Below threshold:** valid inputs still succeed, preventing overly tight settings from breaking business logic.
+- **Above threshold:** inputs fail with the proper error type, and resource usage stays within budget.
 
-Nếu test chỉ xác nhận “server trả 413” nhưng endpoint parse lại XML ở job nền sau đó, chưa đủ bằng chứng xử lý đầu vào an toàn.
+If a test confirms only "server returned 413" while a background job later parses the XML anyway, input safety is unproven.
 
-## 15. Kiểm thử integration theo pipeline, không chỉ theo API parser
+## 15. Integration Testing Across the Pipeline, Not Just the Parser API
 
-Một dịch vụ có thể có nhiều chặng XML:
+A service may span multiple XML stages:
 
 ```text
 HTTP upload / SOAP request / file queue
@@ -718,87 +718,87 @@ DB / object storage / downstream queue
 Background job re-parses XML
 ```
 
-Một factory an toàn ở endpoint đầu không bảo đảm **background job** sau đó không parse lại cùng XML bằng cấu hình mặc định. Đây là **second-order XXE**: dữ liệu được lưu trữ/đẩy queue, sau đó một sink khác xử lý nó.
+A safe factory at the first endpoint does not guarantee a subsequent **background job** does not re-parse the same XML with default settings. That is **second-order XXE**: data is stored/queued and later processed by another sink.
 
-### Kịch bản end-to-end nên có
+### End-to-End Scenarios to Include
 
-1. Gửi XML hợp lệ qua **endpoint/queue** thật, xác nhận chức năng thành công.
-2. Gửi XML có internal DOCTYPE, xác nhận chính sách từ chối ngay cả khi không có external URL.
-3. Gửi external general/parameter entity trỏ tới **file canary/loopback fake**; xác nhận không có side effect.
-4. Với XML có schema location/transform hints, xác nhận processor thật không tải URL ngoài.
-5. Nếu XML được lưu, kích hoạt **worker nền** đọc lại và xác nhận nó cũng dùng chính sách an toàn.
-6. Khi trả lỗi cho client, xác nhận không lộ body XML, local path, stack trace hoặc canary.
-7. Khi vượt timeout/quota, xác nhận queue slot, temporary file và worker tài nguyên được thu hồi.
+1. Send valid XML through the real **endpoint/queue**, confirming functional success.
+2. Send XML with an internal DOCTYPE, confirming rejection even with zero external URLs.
+3. Send external general/parameter entities pointing to **canary files/loopback fakes**; verify zero side effects.
+4. For XML with `schemaLocation`/transform hints, verify real processors do not fetch external URLs.
+5. If XML is stored, trigger the **background worker** to re-read it and verify it enforces the same safe policy.
+6. When errors return to clients, verify zero XML bodies, local paths, stack traces, or canaries leak.
+7. When hitting timeouts/quotas, verify queue slots, temporary files, and worker resources are reclaimed.
 
-**Không test chỉ bằng cách gửi một XML bất kỳ và kiểm tra HTTP status.** Nếu request bị từ chối vì xác thực thất bại trước khi chạm XML parser, kết quả không nói gì về XXE. Integration test phải chứng minh request đã tới **đúng code path cần kiểm tra**, dưới identity được phép gọi API nhưng **không có quyền chỉ thị parser truy xuất external resource**.
+**Do not test merely by firing arbitrary XML and checking HTTP status.** If a request gets rejected by authentication before ever touching the XML parser, the result says nothing about XXE. Integration tests must prove requests reached **the exact code path under test**, under an identity authorized to call the API yet **unprivileged to direct the parser to fetch external resources**.
 
-## 16. Đánh giá cấu hình và provider: bằng chứng kỹ thuật đi kèm test
+## 16. Configuration and Provider Assessment: Technical Evidence Alongside Tests
 
-Test hành vi cần phối hợp với **review cấu hình XML parser đang chạy**.
+Behavioral tests should pair with a **review of the running XML parser configuration**.
 
 ### 16.1. Java JAXP
 
-Với DOM/SAX, các feature/setting cần kiểm tra theo provider:
+For DOM/SAX, features/settings to check per provider:
 
-- Từ chối DOCTYPE, ví dụ `disallow-doctype-decl` nếu implementation hỗ trợ.
+- Reject DOCTYPE, e.g., `disallow-doctype-decl` if supported by the implementation.
 - `external-general-entities = false`.
 - `external-parameter-entities = false`.
 - `load-external-dtd = false`.
-- `ACCESS_EXTERNAL_DTD = ""` và `ACCESS_EXTERNAL_SCHEMA = ""` khi áp dụng.
-- `setXIncludeAware(false)` khi không cần.
-- `FEATURE_SECURE_PROCESSING` và entity expansion/size limits như phòng vệ bổ sung.
+- `ACCESS_EXTERNAL_DTD = ""` and `ACCESS_EXTERNAL_SCHEMA = ""` where applicable.
+- `setXIncludeAware(false)` when unneeded.
+- `FEATURE_SECURE_PROCESSING` and entity expansion/size limits as supplementary defenses.
 
-Với StAX, kiểm tra `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, external DTD policy, resolver và **hành vi thực khi consume event**. Một số provider có thể chấp nhận property nhưng xử lý DOCTYPE khác mong đợi; test phải phản ánh contract của ứng dụng.
+For StAX, verify `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, external DTD policies, resolvers, and **actual behavior when consuming events**. Providers can accept properties yet handle DOCTYPE differently than expected; tests must reflect the application's contract.
 
-### 16.2. Fail closed khi security setting không được hỗ trợ
+### 16.2. Fail Closed When Security Settings Are Unsupported
 
-Ví dụ lỗi dễ bỏ sót:
+Easily missed bug pattern:
 
 ```java
-// KHÔNG AN TOÀN: bảo vệ bị bỏ qua khi provider không hỗ trợ.
+// UNSAFE: protection skipped when provider does not support it.
 try {
     factory.setFeature(
         "http://apache.org/xml/features/disallow-doctype-decl",
         true
     );
 } catch (Exception ignored) {
-    // Parser vẫn được tạo và dùng theo cấu hình mặc định.
+    // Parser still created and used with default settings.
 }
 ```
 
-Test cần chứng minh rằng khi parser không thể áp dụng một **security setting bắt buộc**, ứng dụng **không tiếp tục parse**. Điều này có thể test bằng dependency injection với factory/provider giả **chỉ cho bài toán error handling**, nhưng sau đó vẫn cần integration test với provider thật để kiểm tra external access.
+Tests must prove that when the parser cannot apply a **mandatory security setting**, the application **refuses to continue parsing**. This can be tested via dependency injection with a mock factory/provider **solely for error-handling verification**, paired with integration tests against the real provider to verify external access.
 
-### 16.3. Theo dõi sự thay đổi môi trường
+### 16.3. Tracking Environmental Changes
 
-Lưu metadata test hữu ích: phiên bản JDK/.NET/Python, XML provider thực được chọn, dependency parser và cấu hình bảo mật áp dụng. Khi nâng cấp runtime, library, XML framework hoặc plugin, chạy lại bộ test XXE.
+Record useful test metadata: JDK/.NET/Python version, actual selected XML provider, parser dependencies, and applied security configuration. Whenever upgrading runtimes, libraries, XML frameworks, or plugins, re-run the XXE test suite.
 
-Không tự tuyên bố “đã chống XXE” chỉ vì provider API có tên giống nhau ở các môi trường khác; **behavioral tests trên stack triển khai là chuẩn đánh giá cuối**.
+Never declare "XXE prevented" simply because provider APIs share names across environments; **behavioral tests on the deployment stack are the final benchmark**.
 
-## 17. CI pipeline và bộ bằng chứng bàn giao
+## 17. CI Pipelines and Deliverable Evidence
 
-Một bộ test XXE có giá trị khi được chạy thường xuyên và phát hiện regression.
+An XXE test suite is valuable when run continuously to catch regressions.
 
-### 17.1. Phân tầng kiểm thử
+### 17.1. Testing Tiers
 
-| Tầng | Mục đích | Chạy khi nào |
+| Tier | Purpose | When Run |
 | --- | --- | --- |
-| Unit contract | XML bình thường, predefined entity, reject DOCTYPE | Mỗi commit |
-| Integration parser | File canary, external DTD/parameter entity, fake HTTP | Mỗi PR / build bảo mật |
-| Cross-processor | SAX/StAX/JAXB/SOAP/XSLT/XSD/XInclude | Khi thay XML stack / định kỳ |
-| End-to-end | Endpoint, message queue, worker nền | Trước release và sau thay pipeline |
-| Resource limits | Depth, byte, CPU/RAM, timeouts | CI có quota, môi trường cô lập |
-| Provider compatibility | Nhiều JDK/parser/runtime thực dùng | Ma trận release và nâng cấp dependency |
+| Unit contract | Ordinary XML, predefined entities, reject DOCTYPE | Every commit |
+| Parser integration | Canary files, external DTD/parameter entities, fake HTTP | Every PR / security build |
+| Cross-processor | SAX/StAX/JAXB/SOAP/XSLT/XSD/XInclude | On XML stack changes / periodically |
+| End-to-end | Endpoints, message queues, background workers | Pre-release and after pipeline changes |
+| Resource limits | Depth, bytes, CPU/RAM, timeouts | Quota-enforced CI, isolated env |
+| Provider compatibility | Multiple real JDKs/parsers/runtimes | Release matrix and dependency upgrades |
 
-### 17.2. Mẫu báo cáo test
+### 17.2. Test Report Template
 
 ```text
 TEST CASE: XXE-PARAM-HTTP-002
-SUT: partner-xml-import-worker (implementation thật)
+SUT: partner-xml-import-worker (real implementation)
 POLICY: A — reject DOCTYPE
-PARSER: Java StAX / provider được xác minh trong runtime
+PARSER: Java StAX / runtime-verified provider
 FIXTURE: external parameter entity -> http://127.0.0.1:<ephemeral>/ext.dtd
-POSITIVE CONTROL: XML thường parse thành công
-HARNESS CONTROL: fake endpoint tự nhận HTTP probe trực tiếp
+POSITIVE CONTROL: ordinary XML parses cleanly
+HARNESS CONTROL: fake endpoint receives direct HTTP probe
 OBSERVED:
   parser rejection: yes
   fake HTTP requests caused by XML: 0
@@ -809,60 +809,60 @@ RESULT: PASS
 NOTES: XInclude, XSD, XSLT tested in distinct cases
 ```
 
-Đừng ghi PASS cho một test chưa chạy, bị skip, dùng mock parser, hoặc không quan sát được network. Đánh dấu **NOT RUN**, **SKIPPED**, **INCONCLUSIVE** khi phù hợp, kèm nguyên nhân và người phụ trách xử lý.
+Never mark PASS for tests not run, skipped, using mocked parsers, or lacking network observation. Mark **NOT RUN**, **SKIPPED**, or **INCONCLUSIVE** as appropriate, noting the reason and owner.
 
-### 17.3. Khi test phát hiện external access
+### 17.3. When Tests Detect External Access
 
-Một test FAIL có thể chỉ ra:
+A FAIL result may indicate:
 
-- Parser đang chấp nhận DOCTYPE/external entities.
-- Một wrapper đã tạo XML parser mới không được harden.
-- Validator/XSLT/XInclude có resolver riêng.
-- Trusted schema/stylesheet import được nạp ngoài registry.
-- Worker nền parse lại XML đã lưu với cấu hình khác.
-- Provider hoặc phiên bản library làm mất tác dụng của security settings.
+- The parser currently accepts DOCTYPE/external entities.
+- A wrapper instantiated a new, unhardened XML parser.
+- A validator/XSLT/XInclude component has a separate resolver.
+- Trusted schema/stylesheet imports are fetched outside the registry.
+- A background worker re-parses stored XML under different settings.
+- A provider or library version disabled the effect of security settings.
 
-Hướng khắc phục là **xác định chính callsite phát sinh request/file read**, sửa policy tại parser/processor đó, thêm regression test và kiểm tra quyền/tài nguyên. Chặn riêng hostname fake test không phải bản vá XXE.
+Fix by **locating the exact callsite issuing the request/file read**, fixing the policy on that parser/processor, adding regression tests, and checking privileges/resources. Blocking only the test hostname is not an XXE fix.
 
-## 18. Những hiểu lầm thường gặp
+## 18. Common Misconceptions
 
-- **“Parser ném exception nghĩa là không có XXE.”** Lỗi có thể do XML sai cú pháp hoặc xảy ra sau external access.
-- **“Không thấy nội dung file trong HTTP response nghĩa là an toàn.”** Blind XXE có thể không trả dữ liệu nhưng vẫn đọc/tải resource.
-- **“Test chỉ cần entity `&xxe;`.”** External DTD và parameter entity có đường phân giải khác.
-- **“Chỉ test DOM là đủ.”** SAX/StAX, JAXB, SOAP, XSLT, XSD và worker nền có parser/processor riêng.
-- **“Test một parser tự tạo đã harden chứng minh service được harden.”** Cần gọi parser thực trong production code path.
-- **“StAX tạo XMLStreamReader thành công nghĩa là đã parse an toàn.”** Lazy parser cần được consume hết để kiểm tra side effects.
-- **“Tắt validation là đã tắt external DTD.”** Non-validating parser vẫn có thể tải tài nguyên tùy cấu hình.
-- **“`setExpandEntityReferences(false)` đủ chống XXE.”** Nó không chứng minh external resolution không xảy ra.
-- **“`FEATURE_SECURE_PROCESSING` giải quyết mọi thứ.”** Cần policy DTD/entity/external access cụ thể và kiểm thử behavior.
-- **“Không có HTTP callback nghĩa là parser không cố truy cập mạng.”** Firewall, proxy, sai address/port hoặc job async có thể che callback.
-- **“`EntityResolver` trả null là block.”** Trên nhiều API, null có nghĩa dùng default resolution.
-- **“XInclude là external entity giống DTD.”** Đây là cơ chế include độc lập, cần test processor riêng.
-- **“XSD/XSLT đã an toàn vì XML parser đã chặn DTD.”** Các import/include/document URI cần access policy riêng.
-- **“Đã dùng schema hợp lệ thì không cần authorization.”** XML schema validation không xác minh quyền trên record/tenant.
-- **“Lỗi quá tải chỉ xảy ra với Billion Laughs.”** XML body, depth, attribute, transformer và concurrency vẫn có thể gây DoS.
-- **“Test với file hệ thống thật mới đủ mạnh.”** File canary và fake endpoint là bằng chứng hợp lệ hơn, an toàn hơn và dễ tái lập.
-- **“Một kết quả PASS trên máy dev có hiệu lực vĩnh viễn.”** Provider/runtime/framework version và deployment path có thể thay đổi.
+- **"The parser threw an exception, so there is no XXE."** Errors can result from malformed XML or happen after external access occurred.
+- **"No file content in HTTP response means it is safe."** Blind XXE may return no data while still reading/fetching resources.
+- **"Testing only needs an `&xxe;` entity."** External DTDs and parameter entities take different resolution paths.
+- **"Testing only DOM is enough."** SAX/StAX, JAXB, SOAP, XSLT, XSD, and background workers have separate parsers/processors.
+- **"Testing a self-built hardened parser proves the service is hardened."** You must invoke the real parser on the production code path.
+- **"StAX creating `XMLStreamReader` cleanly proves safe parsing."** Lazy parsers must be consumed completely to test side effects.
+- **"Disabling validation disables external DTDs."** Non-validating parsers can still load resources depending on configuration.
+- **"`setExpandEntityReferences(false)` is enough against XXE."** It does not prove external resolution did not happen.
+- **"`FEATURE_SECURE_PROCESSING` solves everything."** Explicit DTD/entity/external-access policies and behavioral tests are needed.
+- **"No HTTP callback means the parser didn't try hitting the network."** Firewalls, proxies, wrong addresses/ports, or async jobs can hide callbacks.
+- **"An `EntityResolver` returning null blocks resolution."** In many APIs, null means falling back to default resolution.
+- **"XInclude is an external entity like DTD."** It is an independent inclusion mechanism requiring separate processor tests.
+- **"XSD/XSLT are safe because the XML parser blocked DTDs."** Their imports/includes/`document()` URIs require dedicated access policies.
+- **"Schema-valid XML needs no authorization."** XML schema validation does not verify record/tenant permissions.
+- **"Overload bugs only happen with Billion Laughs."** XML bodies, depth, attributes, transforms, and concurrency can still cause DoS.
+- **"Only testing with real system files is strong enough."** Canary files and fake endpoints are more valid, safer, and reproducible evidence.
+- **"A PASS on a developer laptop holds forever."** Provider/runtime/framework versions and deployment paths can change.
 
-## 19. Checklist review trước khi đánh dấu test XXE hoàn thành
+## 19. Review Checklist Before Marking XXE Testing Complete
 
-1. Đã xác định rõ **chính sách A/B**, nguồn XML, parser/processor và mức quyền chạy của mỗi callsite chưa?
-2. Test có **positive control** XML bình thường và `&amp;` để chứng minh parser hoạt động đúng không?
-3. Payload DTD/entity có **well-formed** và thực sự đi đến XML parser, không bị chặn trước bởi lỗi khác không?
-4. Khi chính sách cấm DTD, test có từ chối **internal DOCTYPE** lẫn external DOCTYPE không?
-5. Có test external general entity, external parameter entity và external DTD như **những trường hợp riêng** không?
-6. Có file canary riêng, token giả, và quan sát kết quả/side effect mà không cần truy cập dữ liệu nhạy cảm thật không?
-7. Có fake HTTP endpoint chỉ ở loopback, request counter, harness self-test và đồng bộ lifecycle của job không?
-8. Có phân biệt “không lộ output” với “không file/network access”; có audit/resolver/network telemetry khi cần không?
-9. Có chạy payload qua **DOM, SAX, StAX** được sử dụng thật trong production, bao gồm việc consume lazy events không?
-10. Có test XSLT include/import/`document()`, XSD include/import/`schemaLocation` và XInclude processor không?
-11. Có kiểm tra JAXB/SOAP/XML-to-JSON/wrapper và job nền không tự mở lại external resolution không?
-12. Khi đổi parser provider hoặc một setting bắt buộc không được hỗ trợ, hệ thống có **fail closed** không?
-13. Có byte/depth/node/entity expansion/CPU/RAM/deadline/concurrency limits và test vừa dưới/vừa trên ngưỡng không?
-14. Có phân quyền user/tenant trên dữ liệu sau parse, không nhầm schema validation với authorization không?
-15. Error message, logs, traces và telemetry có tránh leak file path, canary, raw XML hoặc secret không cần thiết không?
-16. Test có chạy trên stack/runtime thật của CI/release, với provider versions được ghi nhận để tái kiểm tra không?
-17. Test skip/inconclusive có được báo đúng trạng thái, không tự động biến thành PASS không?
-18. Khi phát hiện FAIL, đã xác định đúng callsite và bổ sung regression case thay vì chỉ blacklist URL test chưa?
+1. Are **Policy A/B**, XML sources, parsers/processors, and privilege levels clearly defined for every callsite?
+2. Do tests include **positive controls** with ordinary XML and `&amp;` proving the parser works properly?
+3. Are DTD/entity payloads **well-formed** and actually reaching the XML parser rather than being blocked earlier by unrelated errors?
+4. When policy forbids DTDs, do tests reject both **internal DOCTYPE** and external DOCTYPE?
+5. Are external general entities, external parameter entities, and external DTDs tested as **separate cases**?
+6. Are dedicated canary files with dummy tokens used, observing outcomes/side effects without accessing real sensitive data?
+7. Is there a loopback-only fake HTTP endpoint with a request counter, harness self-test, and job-lifecycle synchronization?
+8. Do tests distinguish "not exposed in output" from "zero file/network access", using audits/resolver/network telemetry where needed?
+9. Do payloads run through the actual **DOM, SAX, and StAX** used in production, including consuming lazy events?
+10. Are XSLT `include`/`import`/`document()`, XSD `include`/`import`/`schemaLocation`, and XInclude processors tested?
+11. Are JAXB/SOAP/XML-to-JSON/wrappers and background jobs verified not to re-enable external resolution?
+12. When swapping parser providers or when a mandatory setting is unsupported, does the system **fail closed**?
+13. Are byte/depth/node/entity expansion/CPU/RAM/deadline/concurrency limits in place and tested just below and just above thresholds?
+14. Are user/tenant permissions enforced on post-parse data without mistaking schema validation for authorization?
+15. Do error messages, logs, traces, and telemetry avoid leaking file paths, canaries, raw XML, or unnecessary secrets?
+16. Do tests run on the real CI/release stack/runtime with provider versions recorded for re-verification?
+17. Are skipped/inconclusive tests reported accurately rather than automatically treated as PASS?
+18. When a FAIL occurs, was the exact callsite fixed and a regression case added instead of blacklisting test URLs?
 
-**Nguyên tắc cốt lõi:** **kiểm thử XXE phải chứng minh XML không thể ra lệnh cho parser truy xuất tài nguyên ngoài**. Dùng XML hợp lệ làm đối chứng, tài liệu có DTD/entities làm input thử, file canary và HTTP loopback fake làm bề mặt quan sát, rồi xác nhận **không đọc file, không gửi request, không mở rộng entity ngoài chính sách và không vượt resource budget**. Kiểm tra từng parser/processor thực tế, gồm cả đường xử lý bất đồng bộ, và duy trì bộ regression test sau mỗi lần thay runtime, provider hoặc dependency.
+**Core principle:** **XXE testing must prove XML cannot command the parser to access external resources.** Use valid XML as a positive control, documents with DTDs/entities as test inputs, canary files and fake loopback HTTP as observation surfaces, and verify **zero file reads, zero outbound requests, zero out-of-policy entity expansion, and staying within resource budgets**. Test every real parser/processor, including async paths, and maintain regression suites across every runtime, provider, or dependency change.

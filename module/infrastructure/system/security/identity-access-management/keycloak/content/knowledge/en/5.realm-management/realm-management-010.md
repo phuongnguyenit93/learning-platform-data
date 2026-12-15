@@ -1,406 +1,406 @@
-# Đánh giá ảnh hưởng trước khi đổi tên hoặc URL realm
+# Impact Assessment Before Changing a Realm Name or URL
 
-## 1. Đổi tên có thể là một thay đổi giao thức
+## 1. Renaming Can Be a Protocol-Breaking Change
 
-Một realm Keycloak thường được tham chiếu từ nhiều nơi: ứng dụng đăng nhập, API kiểm tra token, nhà cung cấp danh tính, hệ thống email, công cụ quản trị và các bookmark của người dùng. Tên realm có thể xuất hiện trong URL, còn URL công bố tham gia vào định danh của bên phát hành.
+A Keycloak realm is often referenced across many places: login applications, APIs validating tokens, identity providers, email systems, admin tools, and user bookmarks. The realm name can appear in the URL, and the published URL participates in the issuer identifier.
 
-Vì vậy, đổi tên realm hoặc đổi URL của nền tảng danh tính không nên được xem như đổi nhãn giao diện. Dù Keycloak vẫn có cùng người dùng, khóa ký và database, các hệ thống bên ngoài có thể xem đây là một nguồn danh tính khác.
+Therefore, renaming a realm or changing the identity platform's URL should not be treated like editing a UI label. Even though Keycloak retains the same users, signing keys, and database, external systems may view it as a different identity source.
 
-Ví dụ:
-
-```text
-Trước: https://sso.example.vn/realms/learning-old
-Sau:   https://sso.example.vn/realms/learning
-```
-
-Hoặc:
+For example:
 
 ```text
-Trước: https://login-old.example.vn/realms/learning
-Sau:   https://sso.example.vn/realms/learning
+Before: https://sso.example.vn/realms/learning-old
+After:  https://sso.example.vn/realms/learning
 ```
 
-Hai thay đổi đều có thể làm issuer OIDC thay đổi. Cần kiểm tra giá trị công bố thực tế trong metadata của môi trường, không chỉ nhìn tên nút vừa sửa trong giao diện.
+Or:
 
-Bài học xây dựng cách đánh giá và lập kế hoạch trước thay đổi. Các bước áp dụng cho Keycloak như nền tảng danh tính chung, không phụ thuộc ngôn ngữ của ứng dụng sử dụng nó.
+```text
+Before: https://login-old.example.vn/realms/learning
+After:  https://sso.example.vn/realms/learning
+```
 
-## 2. Trước hết, xác định đúng điều muốn thay đổi
+Both changes can alter the OIDC issuer. Verify the actual published value in environment metadata rather than looking only at the field edited in the UI.
 
-| Thao tác | Mục tiêu thường gặp | Mức ảnh hưởng cần xem xét |
+This lesson builds a pre-change assessment and planning approach. The steps apply to Keycloak as a shared identity platform, independent of the language used by consuming applications.
+
+## 2. First, Identify Exactly What You Want to Change
+
+| Operation | Common Goal | Impact Level to Assess |
 |---|---|---|
-| Đổi display name | Thay tên thương hiệu hoặc nhãn trên giao diện | Thường chủ yếu là trình bày; kiểm tra theme và nội dung hiển thị |
-| Đổi tên kỹ thuật của realm | Đổi định danh được dùng trong đường dẫn realm | URL, issuer, tích hợp và công cụ quản trị |
-| Đổi hostname/scheme/port/base path công bố | Chuyển miền, TLS, proxy hoặc cấu trúc đường dẫn | Có thể ảnh hưởng nhiều realm và mọi bên gọi |
-| Chuyển hạ tầng nhưng giữ URL công khai | Đổi cụm, load balancer hoặc địa chỉ IP phía sau | DNS, TLS, định tuyến, dữ liệu và tính sẵn sàng; có thể giữ issuer ổn định |
-| Tạo realm mới rồi chuyển người dùng | Tách tenant, đổi miền tin cậy hoặc di chuyển cấu hình | Danh tính, credential, quyền, phiên và dữ liệu tham chiếu |
+| Change display name | Change brand name or UI label | Primarily presentation; inspect themes and rendered text |
+| Change technical realm name | Change identifier used in realm paths | URLs, issuer, integrations, and admin tooling |
+| Change published hostname/scheme/port/base path | Migrate domain, TLS, proxy, or path structure | Can affect multiple realms and all callers |
+| Migrate infrastructure while keeping public URL | Change cluster, load balancer, or backend IP | DNS, TLS, routing, data, and availability; issuer can stay stable |
+| Create new realm and migrate users | Split tenant, change trust domain, or migrate settings | Identities, credentials, permissions, sessions, and reference data |
 
-Nếu chỉ muốn người dùng nhìn thấy một tên mới, hãy đánh giá display name trước. Không cần đưa toàn bộ hệ thống qua một lần đổi issuer chỉ để thay nhãn thương hiệu.
+If you only want users to see a new name, evaluate the display name first. There is no need to put the entire system through an issuer change just to update a brand label.
 
-Ngược lại, không gọi một thao tác clone/import sang realm mới là “chỉ đổi tên”. Nó có thể tạo một phạm vi người dùng, client, phiên và định danh mới, dù cấu hình trông giống realm cũ.
+Conversely, do not call a clone/import into a new realm "just a rename". It can create a new scope of users, clients, sessions, and identifiers, even if settings look similar to the old realm.
 
-Cũng không giả định mọi phiên bản cho phép cùng một thao tác giao diện hoặc cùng cách cấu hình hostname. Kế hoạch phải dựa trên phiên bản Keycloak, cấu hình proxy và cách công bố URL thực tế.
+Also do not assume every version allows the same UI action or hostname configuration. Plans must be grounded in the exact Keycloak version, proxy setup, and actual URL publication mechanism.
 
-## 3. OIDC: issuer là định danh phải đối chiếu chính xác
+## 3. OIDC: Issuer Is an Identifier Requiring Exact Matching
 
-### 3.1. Tên miền và đường dẫn có ý nghĩa bảo mật
+### 3.1. Domain and Path Carry Security Meaning
 
-Một issuer có thể có dạng:
+An issuer may take the form:
 
 ```text
 https://sso.example.vn/realms/learning
 ```
 
-Đối với client/API xác minh OIDC, issuer không chỉ là một địa chỉ có thể thay bằng bất kỳ alias nào trỏ về cùng máy chủ. Scheme, hostname, port nếu có và đường dẫn tham gia vào định danh được kiểm tra theo giao thức.
+For OIDC clients/APIs, the issuer is not merely an address interchangeable with any alias pointing to the same server. Scheme, hostname, port if present, and path all participate in the protocol-validated identifier.
 
-Hai URL trỏ đến cùng địa chỉ IP không tự trở thành cùng issuer. Cùng chứng chỉ hoặc cùng khóa ký cũng không làm chúng tương đương.
+Two URLs pointing to the same IP address do not automatically become the same issuer. Sharing certificates or signing keys does not make them equivalent either.
 
-Khi issuer đổi, token mới có thể mang `iss` mới trong khi các API còn cấu hình issuer cũ. Token có chữ ký đúng vẫn phải bị từ chối nếu nguồn phát hành không nằm trong chính sách tin cậy của API.
+When the issuer changes, new tokens carry the new `iss` while APIs may still expect the old issuer. Even a validly signed token must be rejected if its issuer falls outside the API's trust policy.
 
-Không sửa vấn đề bằng cách bỏ kiểm tra `iss`, chấp nhận mọi realm hoặc tự tải khóa từ URL bất kỳ được token khai báo.
+Never fix this by disabling `iss` checks, accepting any realm, or dynamically fetching keys from whatever URL a token self-declares.
 
-### 3.2. Metadata kéo theo nhiều endpoint
+### 3.2. Metadata Pulls Many Endpoints Along
 
-Một discovery document có thể công bố:
+A discovery document can publish:
 
 - Issuer.
 - Authorization endpoint.
 - Token endpoint.
-- JWKS URI để lấy khóa xác minh.
-- Endpoint logout và các endpoint giao thức khác tùy khả năng.
+- JWKS URI for verification keys.
+- Logout endpoints and other protocol endpoints as supported.
 
-Ứng dụng dùng discovery vẫn cần được cập nhật issuer/địa chỉ discovery đầu vào và xử lý cache phù hợp. Discovery không có nghĩa ứng dụng tự biết tổ chức vừa đổi hostname sang đâu.
+Applications using discovery still need their configured issuer/discovery input updated and caches handled properly. Discovery does not mean an application automatically knows where an organization moved its hostname.
 
-Ứng dụng hard-code từng endpoint có thêm nhiều vị trí cần sửa. Việc cập nhật authorization endpoint nhưng quên token endpoint có thể làm trang đăng nhập hoạt động rồi thất bại sau callback.
+Applications hardcoding individual endpoints have even more places to update. Updating the authorization endpoint while forgetting the token endpoint can make the login screen work and then fail after callback.
 
-### 3.3. Các giá trị còn tồn tại sau thay đổi
+### 3.3. Artifacts That Persist Across the Change
 
-Sau thời điểm chuyển đổi, hệ thống có thể đồng thời có:
+After cutover, the system may simultaneously contain:
 
 ```text
-Access token cũ: iss = URL cũ
-Access token mới: iss = URL mới
-Client còn cache metadata cũ
-API đã chuyển sang issuer mới
-Phiên và refresh token được tạo trước chuyển đổi
-Giao dịch đăng nhập chưa hoàn tất
+Old access tokens: iss = old URL
+New access tokens: iss = new URL
+Clients still caching old metadata
+APIs already switched to the new issuer
+Sessions and refresh tokens created prior to cutover
+In-flight login transactions
 ```
 
-Chính sách chấp nhận phải được quyết định cho từng nhóm. Không mặc định mọi token cũ tự vô hiệu hóa, cũng không mặc định chúng sẽ tiếp tục hoạt động.
+Acceptance policies must be decided per category. Never assume old tokens automatically invalidate, nor assume they will automatically keep working.
 
-Nếu khóa và chính sách kiểm tra vẫn cho phép issuer cũ, một API xác minh tại chỗ có thể tiếp tục chấp nhận token cũ đến giới hạn được thiết kế. Nếu API chỉ tin issuer mới, nó có thể từ chối ngay các token còn hạn mang issuer cũ.
+If keys and validation policy still permit the old issuer, a locally verifying API may continue accepting old tokens up to their designed limits. If the API trusts only the new issuer, it can immediately reject unexpired tokens carrying the old issuer.
 
-## 4. Định danh người dùng và dữ liệu nghiệp vụ
+## 4. User Identifiers and Business Data
 
-Trong OIDC, nên xét danh tính bên ngoài bằng cặp:
+In OIDC, external identities should be keyed by the pair:
 
 ```text
 (issuer, subject)
 ```
 
-Giả sử trước thay đổi:
+Suppose before the change:
 
 ```text
 issuer  = https://sso.example.vn/realms/learning-old
 subject = user-123
 ```
 
-Sau thay đổi, dù `subject` vẫn là `user-123`, cặp định danh đã khác nếu issuer đổi. Ứng dụng dùng cặp này có thể coi đây là một danh tính mới nếu không có kế hoạch chuyển ánh xạ.
+After the change, even if `subject` remains `user-123`, the identifier pair differs if the issuer changed. Applications keyed on this pair may treat the user as a brand-new identity unless a mapping transition is planned.
 
-Các hệ thống cần kiểm kê gồm:
+Systems to inventory include:
 
-| Nơi lưu tham chiếu | Rủi ro khi chưa xử lý |
+| Where References Are Stored | Risk If Unhandled |
 |---|---|
-| Hồ sơ người học | Tạo bản ghi trùng hoặc không tìm thấy người dùng |
-| Chủ sở hữu khóa học | Mất liên kết quyền sở hữu |
-| Lịch sử học tập/chứng nhận | Không ghép được với danh tính mới |
-| Thành viên tenant | Người dùng mất quyền hoặc bị ghép sai tổ chức |
-| Audit | Sự kiện trước/sau thay đổi bị xem như hai thực thể không liên quan |
-| Tài khoản tích hợp | Tác vụ nền hoặc quyền dịch vụ không còn ánh xạ đúng |
+| Learner profiles | Duplicate records created or user not found |
+| Course ownership | Loss of ownership links |
+| Learning history/certificates | Cannot match records to new identity |
+| Tenant memberships | Users lose access or get mapped to wrong organization |
+| Audit trails | Pre/post-change events appear as two unrelated entities |
+| Integration accounts | Background jobs or service permissions no longer map properly |
 
-Không dùng email làm khóa tự động hợp nhất duy nhất. Email có thể thay đổi, tái cấp hoặc có mức xác minh khác nhau giữa các nguồn danh tính.
+Never use email as the sole automatic merge key. Emails can change, be recycled, or carry different verification guarantees across identity sources.
 
-Nếu đổi tên tại chỗ, một số định danh nội bộ có thể được giữ. Nếu tạo realm mới, import hoặc chuyển nguồn người dùng, kết quả phụ thuộc quy trình cụ thể. Trong mọi trường hợp, phải kiểm chứng ánh xạ thực tế; không suy ra từ việc username vẫn giống nhau.
+If renaming in place, some internal IDs may be preserved. If creating a new realm, importing, or switching user sources, outcomes depend on the exact workflow. In all cases, verify actual mappings; do not infer continuity merely because usernames look the same.
 
-## 5. Lập danh mục các bên phụ thuộc
+## 5. Inventorying Dependent Parties
 
-Trước khi thay đổi, cần một bảng có người sở hữu và cách kiểm chứng. Ví dụ:
+Before making changes, build a table with owners and verification methods. For example:
 
-| Nhóm | Tham chiếu cần tìm | Người/cơ chế chịu trách nhiệm |
+| Group | References to Find | Responsible Person/Mechanism |
 |---|---|---|
-| Ứng dụng OIDC | Issuer, discovery URL, endpoint, cấu hình logout | Nhóm ứng dụng |
-| API | Issuer được chấp nhận, JWKS cache, audience | Nhóm dịch vụ/tài nguyên |
-| SAML SP | Entity ID của IdP, metadata, SSO/SLO endpoints | Nhóm tích hợp SAML |
-| IdP bên ngoài | Callback broker đã đăng ký, metadata và chính sách tin cậy | Chủ sở hữu tích hợp danh tính |
-| Hạ tầng | DNS, TLS, proxy, WAF, route, health check | Nhóm nền tảng |
-| Email | URL hành động, template, link đang chờ xử lý | Nhóm danh tính và thư |
-| Quản trị | Admin API, script, đường dẫn realm | Nhóm vận hành |
-| Quan sát | Dashboard, cảnh báo, truy vấn log, synthetic check | Nhóm vận hành/quan sát |
-| Người dùng | Bookmark, hướng dẫn, liên kết nội bộ | Chủ sở hữu trải nghiệm |
+| OIDC applications | Issuer, discovery URL, endpoints, logout settings | Application team |
+| APIs | Accepted issuers, JWKS cache, audience | Service/resource team |
+| SAML SPs | IdP Entity ID, metadata, SSO/SLO endpoints | SAML integration team |
+| External IdPs | Registered broker callbacks, metadata, trust policies | Identity integration owner |
+| Infrastructure | DNS, TLS, proxies, WAF, routes, health checks | Platform team |
+| Email | Action URLs, templates, pending links | Identity and mail team |
+| Administration | Admin APIs, scripts, realm paths | Operations team |
+| Observability | Dashboards, alerts, log queries, synthetic checks | Operations/observability team |
+| Users | Bookmarks, guides, internal links | Experience owner |
 
-Không chỉ tìm trong mã nguồn ứng dụng. Giá trị cũ có thể nằm trong biến môi trường, secret metadata, cấu hình SaaS, script CI/CD, tài liệu hỗ trợ, theme hoặc database của một dịch vụ khác.
+Do not search only application source code. Old values can hide in environment variables, secret metadata, SaaS configurations, CI/CD scripts, support docs, themes, or another service's database.
 
-Đặc biệt, các client hiếm khi đăng nhập hoặc tác vụ chạy theo lịch có thể chưa lộ lỗi trong vài phút đầu sau chuyển đổi. Cần liệt kê để kiểm tra chủ động.
+In particular, infrequently used clients or scheduled jobs may not surface errors in the first few minutes after cutover. List them for proactive testing.
 
-## 6. Tác động đến client, callback và giao dịch đang dở
+## 6. Impact on Clients, Callbacks, and In-Flight Transactions
 
-### 6.1. Phân biệt hai phía callback
+### 6.1. Distinguishing Two Sides of Callbacks
 
-Callback của ứng dụng thường nằm tại ứng dụng:
+An application's callback usually resides on the application itself:
 
 ```text
 https://learn.example.vn/auth/callback
 ```
 
-Đổi hostname của Keycloak không nhất thiết làm callback này thay đổi. Tuy nhiên, cấu hình issuer của ứng dụng, nơi đổi code và metadata tin cậy vẫn có thể cần đổi.
+Changing Keycloak's hostname does not necessarily change this callback. However, the application's issuer setting, code exchange target, and trusted metadata may still need updates.
 
-Callback mà Keycloak dùng khi đóng vai client của một IdP khác lại thường nằm dưới URL Keycloak, nên có thể bị ảnh hưởng trực tiếp. Hai loại callback không được trộn lẫn trong kế hoạch.
+Callbacks that Keycloak uses when acting as a client to another IdP typically sit under Keycloak's URL and can be directly impacted. Do not confuse the two callback types in your plan.
 
-### 6.2. Giao dịch đăng nhập có thể đi qua thời điểm chuyển đổi
+### 6.2. Login Transactions Can Span the Cutover Window
 
-Một người dùng có thể đã bắt đầu tại issuer cũ, đang nhập MFA, rồi quay về trong lúc hệ thống đã đổi URL. Giao dịch ban đầu có thể chứa:
+A user might start at the old issuer, enter MFA, and return just as the system switches URLs. The initial transaction may hold:
 
-- Issuer và client dự kiến.
-- Redirect URI đã chọn.
-- State, nonce và PKCE verifier.
-- Ngữ cảnh authentication session phía Keycloak.
+- Expected issuer and client.
+- Selected redirect URI.
+- State, nonce, and PKCE verifier.
+- Keycloak-side authentication session context.
 
-Không đổi nguồn tin cậy của một giao dịch đang dở chỉ vì callback đến sau giờ chuyển đổi. Ứng dụng cần biết giao dịch đó thuộc cấu hình nào. Tùy kế hoạch, có thể hoàn tất qua đường cũ được duy trì trong giới hạn hoặc kết thúc giao dịch và yêu cầu bắt đầu lại.
+Do not change the trust source of an in-flight transaction just because the callback arrives after cutover. The application must know which configuration owns that transaction. Depending on the plan, it can complete via a bounded legacy path or terminate and ask the user to restart.
 
-Authorization code có tính chất ngắn hạn và một lần. Không chuyển code sang endpoint của một realm khác để thử, không tắt PKCE và không chấp nhận state thiếu chỉ để cứu một lượt đăng nhập.
+Authorization codes are short-lived and single-use. Never forward a code to another realm's endpoint to retry, disable PKCE, or accept missing state just to rescue an in-flight login.
 
-## 7. Tác động đến SAML
+## 7. Impact on SAML
 
-Với ứng dụng SAML, cần kiểm tra metadata của Keycloak trong vai trò Identity Provider và cách SP xác định bên phát hành.
+For SAML applications, inspect Keycloak's metadata as Identity Provider and how SPs identify the issuer.
 
-Các mục có thể bị ảnh hưởng:
+Items potentially affected:
 
-- Entity ID của IdP, đặc biệt nếu đang gắn với URL realm.
+- IdP Entity ID, especially if tied to the realm URL.
 - Single Sign-On endpoint.
 - Single Logout endpoint.
-- Địa chỉ tải metadata và quy trình làm mới metadata.
-- Cấu hình issuer/audience và điều kiện xác minh thông điệp.
-- Chứng chỉ ký nếu thay đổi đi kèm luân chuyển khóa.
+- Metadata download URL and metadata refresh workflows.
+- Issuer/audience settings and message verification rules.
+- Signing certificates if the change coincides with key rotation.
 
-Không giả định SP tự tải lại metadata liên tục. Một số hệ thống lưu cấu hình tĩnh hoặc yêu cầu thao tác nhập lại có kiểm soát.
+Do not assume SPs continuously reload metadata automatically. Some systems store static configs or require controlled re-import.
 
-Trong một AuthnRequest đang dở, SP có thể đang chờ phản hồi từ thực thể và endpoint cũ. Kế hoạch cần xét tương quan `InResponseTo`, destination/recipient và các điều kiện của profile SAML thực tế.
+In an in-flight AuthnRequest, an SP may await a response from the old entity and endpoint. Planning must consider `InResponseTo` correlation, destination/recipient checks, and actual SAML profile constraints.
 
-Giữ nguyên chứng chỉ ký không đủ để bỏ qua thay đổi Entity ID hoặc endpoint. Cũng không nên chấp nhận mọi issuer chỉ vì chữ ký dùng một chứng chỉ quen thuộc.
+Keeping the same signing certificate is not enough to ignore Entity ID or endpoint changes. Nor should any issuer be accepted simply because the signature uses a familiar certificate.
 
-Nếu Keycloak còn là broker cho một IdP SAML phía trên, phải đánh giá thêm chiều tích hợp đó. Một hệ thống có thể vừa là IdP với ứng dụng vừa là bên sử dụng một IdP khác, với hai bộ metadata/callback khác nhau.
+If Keycloak also brokers an upstream SAML IdP, evaluate that integration direction as well. One system can act simultaneously as an IdP to apps and an SP to another IdP, with two distinct sets of metadata/callbacks.
 
-## 8. Tác động đến identity brokering và nguồn danh tính ngoài
+## 8. Impact on Identity Brokering and External Identity Sources
 
-Một callback broker OIDC thường có hình thức tương tự:
+An OIDC broker callback often resembles:
 
 ```text
 https://sso.example.vn/realms/learning/broker/provider-alias/endpoint
 ```
 
-Đường dẫn cụ thể cần lấy từ cấu hình thực tế và phiên bản triển khai. Khi realm hoặc URL gốc đổi, IdP bên ngoài có thể cần cho phép callback mới.
+Obtain exact paths from actual configuration and deployed version. When the realm or base URL changes, external IdPs may need to allowlist the new callback.
 
-Nếu không cập nhật, người dùng có thể mở được màn hình Keycloak nhưng bị từ chối ngay khi trở về từ IdP. Lỗi này không được sửa bằng cách thêm callback của ứng dụng vào chỗ callback của broker.
+If left un-updated, users may open the Keycloak screen yet be rejected immediately upon returning from the IdP. This error cannot be fixed by adding the application's callback into the broker callback slot.
 
-Cần đánh giá:
+Evaluate:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Đăng ký OAuth/OIDC tại IdP | Callback mới đã được cho phép chưa, có khoảng chuyển tiếp không? |
-| Metadata SAML phía trên | Entity ID/callback liên quan có cần cập nhật không? |
-| Mapping danh tính | Tài khoản bên ngoài còn liên kết đúng người dùng nội bộ không? |
-| Chính sách MFA | Điều kiện xác thực từ IdP có còn được hiểu và chấp nhận đúng không? |
-| Logout | Các địa chỉ và phạm vi kết thúc phiên có còn tương thích không? |
-| Tài liệu hỗ trợ | Người dùng chọn đúng đường đăng nhập sau thay đổi không? |
+| OAuth/OIDC registration at IdP | Is the new callback permitted; is a transition window available? |
+| Upstream SAML metadata | Do related Entity IDs/callbacks need updates? |
+| Identity mapping | Do external accounts still link to the right internal users? |
+| MFA policy | Are authentication assertions from the IdP still understood and accepted properly? |
+| Logout | Are session termination URLs and scopes still compatible? |
+| Support documentation | Will users choose the right login path after the change? |
 
-Nguồn directory như LDAP có thể không dùng URL realm theo cùng cách, nhưng vẫn cần kiểm tra tác động nếu chuyển realm hoặc tái tạo cấu hình liên kết. Đừng mặc định mọi provider đều không bị ảnh hưởng chỉ vì hostname LDAP không đổi.
+Directory sources like LDAP may not use the realm URL in the same way, yet still require impact checks if migrating realms or recreating link configurations. Do not assume all providers are unaffected just because the LDAP hostname did not change.
 
-## 9. Cookie, SSO và phiên đang hoạt động
+## 9. Cookies, SSO, and Active Sessions
 
-Cookie được gửi theo hostname, path và các thuộc tính trình duyệt. Vì vậy:
+Cookies are scoped by hostname, path, and browser attributes. Consequently:
 
-- Đổi hostname có thể làm trình duyệt không gửi cookie của hostname cũ.
-- Đổi đường dẫn realm có thể ảnh hưởng phạm vi path hoặc tham chiếu của các cơ chế phiên.
-- Đổi scheme có thể làm hành vi Secure/SameSite và các điều kiện khác thay đổi.
-- Có bản ghi phiên trong database không đảm bảo trình duyệt tìm lại được phiên qua URL mới.
+- Changing the hostname can stop browsers from sending cookies bound to the old hostname.
+- Changing the realm path can affect path scope or session mechanism references.
+- Changing the scheme can alter Secure/SameSite behavior and related checks.
+- Having a session record in the database does not guarantee the browser can resume that session via the new URL.
 
-Không thể tùy ý sao chép cookie từ miền cũ sang miền mới bằng cấu hình máy chủ. Cần dự kiến khả năng người dùng phải đăng nhập lại và kiểm chứng trải nghiệm thực tế.
+Servers cannot arbitrarily copy cookies from an old domain to a new domain via configuration. Plan for users needing to re-authenticate and test the actual experience.
 
-Cũng cần tách ba điều:
+Also separate three conditions:
 
 ```text
-Phiên Keycloak còn tồn tại
-Client còn giữ token hoặc phiên ứng dụng
-Trình duyệt có thể tái sử dụng SSO qua URL đang dùng
+Keycloak session still exists
+Client still holds tokens or an app session
+Browser can reuse SSO over the active URL
 ```
 
-Ba điều có thể không đồng thời đúng. Một ứng dụng vẫn phục vụ từ phiên riêng trong khi lần refresh token sau đó mới lỗi. Một API vẫn chấp nhận token cũ tại chỗ trong khi đăng nhập mới đã bị gián đoạn.
+All three need not hold simultaneously. An app may continue serving from its own session until a subsequent token refresh fails. An API may accept old tokens locally while new logins are already disrupted.
 
-Kế hoạch phải quyết định cách xử lý refresh token, phiên dài hạn và các loại quyền truy cập đặc biệt được sử dụng. Không chọn thời gian chuyển tiếp chỉ bằng tuổi thọ access token ngắn nhất.
+Plans must decide how to handle refresh tokens, long-lived sessions, and special access types in use. Do not set transition windows based solely on the shortest access token lifespan.
 
-## 10. Email và liên kết đã phát hành
+## 10. Emails and Previously Issued Links
 
-Các email đặt lại mật khẩu, xác minh email hoặc hành động tài khoản có thể chứa URL cũ. Sau khi đổi tên/URL realm, các liên kết đang nằm trong hộp thư có thể:
+Password reset, email verification, or account action emails may contain old URLs. After a realm name/URL change, links sitting in inboxes may:
 
-- Không đến được endpoint.
-- Đến đúng máy chủ nhưng không tìm thấy realm/path.
-- Không hoàn tất hành động do ràng buộc hoặc trạng thái không phù hợp.
-- Được xử lý khác nhau giữa đường cũ và đường mới nếu có alias.
+- Fail to reach the endpoint.
+- Reach the server yet fail to locate the realm/path.
+- Fail to complete the action due to constraints or mismatched state.
+- Behave differently between old and new paths if aliases exist.
 
-Cần xem thời hạn hành động, độ trễ chuyển phát và khả năng gửi lại theo quy trình. Không hứa mọi liên kết cũ sẽ tiếp tục hoạt động chỉ vì có một redirect HTTP.
+Consider action lifespans, delivery latency, and resend capabilities per process. Never promise old links will continue working solely due to an HTTP redirect.
 
-Các template chứa URL viết cứng cũng phải được kiểm tra. Sau thay đổi, gửi một email kiểm thử đến hộp thư kiểm soát và xác nhận hostname, HTTPS, đường dẫn, hạn dùng và kết quả hành động.
+Templates containing hardcoded URLs must also be checked. After changes, send a test email to a controlled mailbox and confirm hostname, HTTPS, path, expiration, and action completion.
 
-Không thu thập toàn bộ action link vào log hay bảng theo dõi để “kiểm kê”. Những liên kết đó có thể mang quyền thực hiện một hành động nhạy cảm.
+Never log or catalog full action links in tracking sheets to "take inventory". Those links can carry capability to perform sensitive actions.
 
-## 11. Hạ tầng, công cụ quản trị và quan sát
+## 11. Infrastructure, Admin Tools, and Observability
 
-### 11.1. Hạ tầng công bố
+### 11.1. Published Infrastructure
 
-Đổi hostname hoặc base path có thể cần cập nhật:
+Changing a hostname or base path may require updating:
 
-- DNS và kế hoạch cache/TTL.
-- Chứng chỉ có tên phù hợp và chuỗi tin cậy.
-- Route ingress, proxy và chính sách header chuyển tiếp.
-- Firewall/WAF và danh sách cho phép tại các bên gọi.
-- Health check, synthetic check và cấu hình cân bằng tải.
-- HSTS hoặc các chính sách ở cấp hostname.
+- DNS and cache/TTL plans.
+- Certificates with matching names and trust chains.
+- Ingress routes, proxies, and forwarding header policies.
+- Firewalls/WAFs and caller allowlists.
+- Health checks, synthetic checks, and load balancer settings.
+- HSTS or hostname-level policies.
 
-Một redirect ở proxy không thay đổi nội dung `iss` bên trong JWT đã ký. Cũng không được sửa payload token trên đường đi để làm nó trông như token của issuer mới; điều đó phá vỡ tính toàn vẹn và mô hình tin cậy.
+A proxy redirect does not rewrite the `iss` claim inside an already-signed JWT. Nor should token payloads be modified in transit to make them look like tokens from the new issuer; doing so breaks integrity and trust models.
 
-### 11.2. Công cụ quản trị
+### 11.2. Admin Tools
 
-Script quản trị có thể dùng đường dẫn dạng:
+Admin scripts may call paths like:
 
 ```text
 /admin/realms/learning-old
 ```
 
-Khi tên realm đổi, script có thể lỗi hoặc thao tác nhầm nếu có logic fallback không an toàn. Cần cập nhật cấu hình của CI/CD, provisioning, backup/export và các tác vụ theo lịch.
+When the realm name changes, scripts can fail or target the wrong resource if unsafe fallback logic exists. Update CI/CD, provisioning, backup/export, and scheduled job configurations.
 
-Đường admin hostname có thể được công bố riêng trong một số triển khai. Không suy ra nó luôn thay đổi cùng URL frontend; kiểm kê cấu hình thực tế của từng bên gọi.
+An admin hostname may be published separately in some deployments. Do not assume it always changes with the frontend URL; inventory each caller's actual config.
 
-### 11.3. Giám sát và điều tra
+### 11.3. Monitoring and Investigation
 
-Dashboard có thể lọc theo realm name, issuer, hostname hoặc đường dẫn. Sau thay đổi, dữ liệu mới có thể tách sang nhãn khác làm biểu đồ cũ trông như không còn lỗi, trong khi sự cố chỉ bị lọc mất.
+Dashboards may filter by realm name, issuer, hostname, or path. After changes, new data may split under a different label, making old charts look error-free while incidents are simply filtered out.
 
-Cần giữ khả năng ghép sự kiện trước và sau chuyển đổi, có mốc thời gian và ánh xạ định danh. Kiểm tra cảnh báo và các tài khoản tổng hợp, không chỉ kiểm tra giao diện quản trị.
+Preserve the ability to correlate pre- and post-cutover events using timestamps and identifier mappings. Verify alerts and synthetic accounts, not just the admin UI.
 
-## 12. Chọn chiến lược chuyển đổi
+## 12. Choosing a Cutover Strategy
 
-### 12.1. Giữ định danh công khai khi chỉ đổi hạ tầng
+### 12.1. Keep Public Identifiers Stable When Only Changing Infrastructure
 
-Nếu mục tiêu là chuyển cụm hoặc máy chủ, duy trì hostname và đường dẫn công khai có thể tránh một lần đổi issuer. DNS, TLS, định tuyến và dữ liệu vẫn cần kế hoạch nhưng các client không nhất thiết phải đổi nguồn tin cậy.
+If the goal is moving clusters or servers, keeping the public hostname and path stable can avoid an issuer change. DNS, TLS, routing, and data still need planning, yet clients do not necessarily have to switch trust sources.
 
-Đây là một lựa chọn thiết kế, không phải khả năng tự động. Phải xác nhận hệ thống mới thật sự công bố cùng issuer và endpoint hợp lệ.
+This is a design choice, not an automatic capability. Confirm the new system actually publishes the same valid issuer and endpoints.
 
-### 12.2. Cắt chuyển có khoảng gián đoạn đã định
+### 12.2. Cutover with a Planned Maintenance Window
 
-Với hệ thống có số tích hợp vừa phải và chấp nhận yêu cầu đăng nhập lại, có thể tổ chức một khoảng thay đổi được phối hợp:
+For systems with moderate integration counts that can tolerate re-authentication, organize a coordinated change window:
 
-1. Chốt cấu hình và kiểm chứng trước trên môi trường tương đương.
-2. Thông báo phạm vi tác động theo quy trình tổ chức.
-3. Cập nhật Keycloak, hạ tầng và các client theo thứ tự đã thử.
-4. Xử lý phiên/giao dịch cũ theo chính sách.
-5. Chạy các phép kiểm tra bắt buộc rồi mở lại đầy đủ.
+1. Finalize configuration and test beforehand in an equivalent environment.
+2. Communicate impact scope per organizational process.
+3. Update Keycloak, infrastructure, and clients in the tested sequence.
+4. Handle old sessions/transactions per policy.
+5. Run mandatory verification checks before reopening fully.
 
-Khoảng gián đoạn vẫn cần dự kiến cho tác vụ nền và token đang có. Không chỉ nhìn lượng người đang ở màn hình login.
+Maintenance windows must still account for background jobs and existing tokens, not just users actively on login screens.
 
-### 12.3. Chuyển tiếp có kiểm soát
+### 12.3. Controlled Transition Period
 
-Một số hệ thống cần hỗ trợ cấu hình cũ và mới trong thời gian giới hạn. Khi đó phải mô tả rõ:
+Some systems need to support old and new configurations for a bounded window. In that case, document clearly:
 
-- Những endpoint nào còn hoạt động ở đường cũ.
-- Những issuer nào từng API chấp nhận.
-- Ánh xạ danh tính cũ/mới và điều kiện không tạo tài khoản trùng.
-- Cách giao dịch đang dở được hoàn tất hoặc bắt đầu lại.
-- Thời điểm ngừng đăng nhập/refresh theo đường cũ.
-- Thời điểm loại bỏ trust cũ khỏi client/API.
+- Which endpoints remain active on the old path.
+- Which issuers each API accepts.
+- Old/new identity mappings and conditions preventing duplicate accounts.
+- How in-flight transactions complete or restart.
+- When logins/refreshes on the old path stop.
+- When old trust is removed from clients/APIs.
 
-Một số yêu cầu có thể cần triển khai song song hoặc lớp tích hợp chuyên biệt, không chỉ thêm alias DNS. Phải kiểm tra tính phù hợp với cấu hình hostname và giao thức của phiên bản đang dùng.
+Some requirements may call for parallel deployments or dedicated integration layers, not just adding a DNS alias. Verify compatibility with hostname settings and protocols in your version.
 
-Không biến khoảng chuyển tiếp thành việc chấp nhận mọi issuer vô thời hạn. Dung sai giao thức không phải một chiến lược di chuyển.
+Never let a transition window turn into accepting every issuer indefinitely. Protocol laxness is not a migration strategy.
 
-## 13. Vì sao redirect HTTP đơn thuần thường chưa đủ?
+## 13. Why Simple HTTP Redirects Are Usually Insufficient
 
-Một redirect có thể giúp người dùng theo bookmark đến trang mới. Nó không tự xử lý:
+A redirect can guide users following bookmarks to a new page. It does not handle:
 
-- Issuer đã ghi trong token.
-- Cấu hình trust của API.
-- Metadata SAML được lưu tĩnh.
-- Callback broker đã đăng ký tại IdP.
-- Cookie của hostname cũ.
-- Ánh xạ `(issuer, subject)` trong dữ liệu ứng dụng.
-- Giao dịch đổi code hoặc refresh đang hướng tới endpoint cũ.
+- The issuer already embedded in tokens.
+- API trust configurations.
+- Statically stored SAML metadata.
+- Broker callbacks registered at IdPs.
+- Cookies bound to the old hostname.
+- `(issuer, subject)` mappings in application data.
+- Code exchange or refresh requests targeting old endpoints.
 
-Đối với POST và các client không phải trình duyệt, cách xử lý redirect còn khác nhau theo mã trạng thái và thư viện. Không thiết kế việc vận chuyển thông tin xác thực dựa trên giả định mọi client sẽ chuyển tiếp cùng cách.
+For POST requests and non-browser clients, redirect handling also varies by status code and client library. Never design credential transport assuming every client follows redirects the same way.
 
-Nếu dùng redirect hoặc alias như một phần kế hoạch, cần ghi rõ nó phục vụ hành trình nào và thử đúng phương thức/request của hành trình đó. Một lần mở URL bằng trình duyệt không đại diện mọi luồng.
+If using redirects or aliases as part of the plan, specify which exact journeys they serve and test the exact HTTP methods/requests of those journeys. Opening a URL once in a browser does not represent every flow.
 
-## 14. Ma trận kiểm chứng trước và sau thay đổi
+## 14. Pre- and Post-Change Verification Matrix
 
-| Nhóm kiểm tra | Trước thay đổi | Sau thay đổi |
+| Check Group | Before Change | After Change |
 |---|---|---|
-| Discovery | Ghi issuer và endpoint đã biết | So sánh chính xác với giá trị mới dự kiến |
-| Đăng nhập mới | User lab qua từng flow cần thiết | Callback, nonce/state/PKCE và phiên hợp lệ |
-| Phiên hiện hữu | Ghi hành vi mong đợi | Tiếp tục hoặc yêu cầu đăng nhập lại đúng chính sách |
-| Refresh token | Xác định phạm vi và thời hạn | Hành vi cũ/mới đúng kế hoạch, không lỗi bất ngờ |
-| API | Token cũ và token mới theo trường hợp thử | Issuer/audience/quyền được kiểm tra đúng |
-| Danh tính | Bản ghi nghiệp vụ trước chuyển | Không tạo trùng, không ghép nhầm, không mất quyền |
-| SAML | Metadata, Entity ID và flow | Đăng nhập/logout và kiểm tra thông điệp hợp lệ |
-| Broker | Mỗi IdP cần dùng | Callback đăng ký đúng, liên kết tài khoản đúng |
-| Email | Link trước chuyển và email mới | Kết quả theo chính sách, có đường gửi lại khi cần |
-| Quản trị | API/script và quyền | Tác vụ theo lịch chạy trên đúng realm |
-| Quan sát | Dashboard/cảnh báo/synthetic | Không mất tín hiệu do nhãn hoặc URL thay đổi |
+| Discovery | Record known issuer and endpoints | Compare precisely against expected new values |
+| Fresh login | Lab user through each required flow | Callbacks, nonce/state/PKCE, and valid session |
+| Existing sessions | Document expected behavior | Continues or requires re-login per policy |
+| Refresh tokens | Define scope and lifespan | Old/new behavior matches plan, no surprises |
+| APIs | Old and new tokens per test case | Issuer/audience/permissions validated accurately |
+| Identities | Pre-migration business records | No duplicates, no mis-merges, no lost access |
+| SAML | Metadata, Entity ID, and flows | Login/logout and valid message checks |
+| Broker | Each active IdP | Registered callback works, account linking accurate |
+| Email | Pre-change links and new emails | Policy-compliant behavior, resend path works if needed |
+| Admin | APIs/scripts and permissions | Scheduled jobs execute against right realm |
+| Observability | Dashboards/alerts/synthetics | No signal loss from label or URL changes |
 
-Không cần dùng tài khoản quyền cao cho mọi phép thử. Chuẩn bị user và client kiểm thử có phạm vi phù hợp, đồng thời bảo vệ code, token, cookie và credential trong bằng chứng.
+High-privilege accounts are not needed for every test. Prepare scoped test users and clients while protecting codes, tokens, cookies, and credentials in evidence.
 
-Chỉ đổi cấu hình ở một ứng dụng mẫu rồi kết luận toàn bộ nền tảng đã sẵn sàng là chưa đủ. Cần danh sách tích hợp có chủ sở hữu và kết quả cho từng loại giao thức/hành trình.
+Updating one sample app and concluding the whole platform is ready is insufficient. Maintain an integration inventory with owners and results per protocol/journey type.
 
-## 15. Rollback cần tính cả những gì đã phát hành mới
+## 15. Rollback Must Account for Newly Issued State
 
-Đổi tên hoặc URL trở lại không chắc hoàn tác toàn bộ quá trình. Trong thời gian cấu hình mới hoạt động, hệ thống có thể đã:
+Changing the name or URL back may not undo the entire process. While the new configuration ran, the system may have:
 
-- Phát hành token mang issuer mới.
-- Gửi email chứa liên kết mới.
-- Tạo phiên hoặc giao dịch đăng nhập mới.
-- Tạo/cập nhật ánh xạ danh tính ở ứng dụng.
-- Đổi đăng ký callback tại IdP hoặc metadata ở SP.
-- Ghi audit theo tên/URL mới.
+- Issued tokens carrying the new issuer.
+- Sent emails containing new links.
+- Created new sessions or login transactions.
+- Created/updated identity mappings in applications.
+- Changed callback registrations at IdPs or metadata at SPs.
+- Recorded audit logs under the new name/URL.
 
-Kế hoạch rollback cần quyết định cách xử lý những trạng thái này. Nếu API quay lại chỉ tin issuer cũ, token mới có thể lập tức thất bại. Nếu có người dùng mới được tạo, phục hồi một bản database cũ có thể làm mất các thay đổi hợp lệ sau mốc backup.
+The rollback plan must decide how to handle this state. If APIs revert to trusting only the old issuer, new tokens can immediately fail. If new users were created, restoring an old database backup can lose valid changes after the backup point.
 
-Do đó, cần tách:
-
-```text
-Quay lại cấu hình URL
-Quay lại cấu hình trust của client/API
-Quay lại đăng ký tại hệ thống bên ngoài
-Xử lý dữ liệu và ánh xạ đã phát sinh
-Xử lý token, phiên và liên kết đã phát hành
-```
-
-Backup là một thành phần của khả năng phục hồi, không phải lời giải tự động cho mọi lớp. Trước thay đổi, thử quy trình phục hồi trên phạm vi phù hợp và xác định điểm nào cần dừng cắt chuyển nếu không đạt kiểm chứng.
-
-## 16. Mẫu hồ sơ đánh giá ảnh hưởng
-
-Một hồ sơ ngắn có thể dùng cấu trúc sau:
+Therefore, separate:
 
 ```text
-Mục tiêu thay đổi:
-Chỉ đổi hiển thị hay đổi định danh/URL:
-Realm và deployment bị ảnh hưởng:
-Issuer trước/sau:
-Các endpoint trước/sau:
-Các client/API/SP/IdP phụ thuộc và chủ sở hữu:
-Ánh xạ danh tính cần thay đổi:
-Chính sách cho token, phiên và giao dịch cũ:
-Cách xử lý email/link đã phát hành:
-Thứ tự chuyển đổi và khoảng chuyển tiếp:
-Tiêu chí kiểm chứng bắt buộc:
-Điều kiện dừng và rollback:
-Thời điểm loại bỏ URL/trust cũ:
+Reverting URL configuration
+Reverting client/API trust configuration
+Reverting registrations in external systems
+Handling newly generated data and mappings
+Handling issued tokens, sessions, and links
 ```
 
-Nếu chưa trả lời được các mục như issuer, danh tính hoặc phạm vi token cũ, thay đổi chưa đủ rõ để thực hiện an toàn. Có thể tiếp tục kiểm kê và thử nghiệm trong lab trước khi chạm đến realm đang phục vụ người dùng.
+Backups are one piece of recoverability, not an automatic fix across all layers. Before changing, test recovery procedures within appropriate scope and define abort criteria if verification fails.
 
-Tên realm và URL công bố là một phần giao diện tích hợp của hệ thống danh tính. Đánh giá trước thay đổi giúp giữ đúng nguồn tin cậy, bảo toàn liên kết người dùng và tránh để một thao tác có vẻ nhỏ trở thành sự cố đăng nhập trên nhiều ứng dụng.
+## 16. Impact Assessment Record Template
+
+A concise record can follow this structure:
+
+```text
+Change goal:
+Display-only change or identifier/URL change:
+Affected realms and deployments:
+Issuer before/after:
+Endpoints before/after:
+Dependent clients/APIs/SPs/IdPs and owners:
+Identity mappings requiring updates:
+Policy for old tokens, sessions, and transactions:
+Handling of already-issued emails/links:
+Cutover sequence and transition window:
+Mandatory verification criteria:
+Abort criteria and rollback:
+Date to decommission old URLs/trust:
+```
+
+If questions such as issuer, identity continuity, or old token scope remain unanswered, the change is not yet clear enough to execute safely. Continue inventorying and testing in a lab before touching realms serving active users.
+
+Realm names and published URLs form part of an identity system's integration interface. Assessing impact before changes keeps trust sources accurate, preserves user links, and prevents an apparently small edit from turning into a multi-application login outage.

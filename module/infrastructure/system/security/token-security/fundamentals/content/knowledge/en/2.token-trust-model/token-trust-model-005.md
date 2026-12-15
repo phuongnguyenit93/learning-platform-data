@@ -1,25 +1,25 @@
-# Audience giới hạn nơi token được chấp nhận
+# Audience Restricts Where a Token Is Accepted
 
-## 1. Vấn đề: token hợp lệ không có nghĩa là hợp lệ ở mọi API
+## 1. Problem: A Valid Token Is Not Valid at Every API
 
-Giả sử một doanh nghiệp có ba API: **Orders API** để xem đơn hàng, **Payments API** để xử lý thanh toán và **Reports API** để xuất báo cáo. Cả ba đều tin cậy cùng một máy chủ phát hành token, chẳng hạn `https://auth.example.com`.
+Suppose an enterprise has three APIs: **Orders API** for viewing orders, **Payments API** for processing payments, and **Reports API** for exporting reports. All three trust the same token-issuing server, such as `https://auth.example.com`.
 
-Một ứng dụng được cấp access token để đọc đơn hàng. Nếu Payments API chỉ kiểm tra rằng token có **chữ ký hợp lệ** và **chưa hết hạn** rồi chấp nhận, token dành cho Orders API có thể bị dùng tại Payments API. Điều này tạo ra lỗi **nhầm lẫn đối tượng nhận** (*audience confusion*) và có thể cho phép **sử dụng lại token qua các dịch vụ** (*cross-service token replay*), đặc biệt khi tên quyền giữa các dịch vụ trùng nhau hoặc API kiểm tra quyền thiếu chặt chẽ.
+An application is issued an access token to read orders. If the Payments API checks only that the token has a **valid signature** and is **not expired** and then accepts it, a token intended for the Orders API could be used at the Payments API. This creates **audience confusion** and can enable **cross-service token replay**, especially when permission names overlap across services or an API's authorization checks are lax.
 
-Giải pháp quan trọng là ràng buộc token với **đối tượng nhận được phép** (*audience*). Trong JWT, đối tượng này thường được biểu diễn bằng claim `aud`. Resource server phải từ chối token không dành cho mình, **ngay cả khi token có chữ ký đúng, issuer đúng và chưa hết hạn**.
+The key solution is binding the token to an **allowed recipient** (*audience*). In a JWT, this recipient is typically represented by the `aud` claim. A resource server must reject tokens not intended for itself, **even if the token has a valid signature, valid issuer, and has not expired**.
 
-> **Ý chính:** `aud` trả lời câu hỏi **“Token này được phát hành cho bên nhận nào?”**. Đây là ranh giới tin cậy của bên nhận token; token có thể được gửi nhầm đến bất kỳ URL nào, nhưng chỉ bên nhận đúng `aud` mới nên chấp nhận nó.
+> **Main point:** `aud` answers the question **"Who was this token issued for?"**. It is the recipient's trust boundary; a token may be misdirected to any URL, but only the intended `aud` recipient should accept it.
 
-Bài này thuộc phần **Mô hình tin cậy** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Mục tiêu là hiểu audience trong vòng đời token bảo mật, phân biệt `aud` với các claims khác, và xác định vị trí kiểm tra audience trong xác thực, phân quyền và OAuth 2.0/OpenID Connect (OIDC).
+This lesson belongs to the **Trust Model** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. The goal is to understand audience across the security token lifecycle, distinguish `aud` from other claims, and identify where audience checks fit within authentication, authorization, and OAuth 2.0/OpenID Connect (OIDC).
 
-## 2. Audience là gì?
+## 2. What Is Audience?
 
-**Audience** là tập đối tượng nhận mà token được dự định phục vụ. Với JWT, claim đăng ký chuẩn `aud` (*audience*) chỉ ra những bên nhận mà token nhắm tới. Theo JWT (RFC 7519), `aud` có thể là:
+**Audience** is the set of recipients a token is intended to serve. In a JWT, the standard registered claim `aud` (*audience*) specifies the intended recipients of the token. According to JWT (RFC 7519), `aud` can be:
 
-- Một **chuỗi** đại diện cho một đối tượng nhận.
-- Một **mảng chuỗi** đại diện cho nhiều đối tượng nhận.
+- A **string** representing a single recipient.
+- An **array of strings** representing multiple recipients.
 
-Ví dụ access token chỉ dành cho Orders API:
+Example access token intended only for the Orders API:
 
 ```json
 {
@@ -31,7 +31,7 @@ Ví dụ access token chỉ dành cho Orders API:
 }
 ```
 
-Ví dụ token được cấp có chủ đích cho **hai** API:
+Example token intentionally issued for **two** APIs:
 
 ```json
 {
@@ -45,79 +45,79 @@ Ví dụ token được cấp có chủ đích cho **hai** API:
 }
 ```
 
-Đây là **payload minh họa**, chưa phải JWT hoàn chỉnh có chữ ký. Claims trong payload chỉ đáng tin **sau khi** resource server kiểm tra token theo profile và quan hệ tin cậy đã cấu hình.
+These are **illustrative payloads**, not complete signed JWTs. Claims in a payload are trustworthy only **after** the resource server validates the token against its configured profile and trust relationships.
 
-Mỗi API cần biết trước **định danh audience được phép của chính mình**, do hợp đồng cấu hình giữa authorization server và resource server xác định. Định danh có thể là một URI như `https://orders-api.example.com` hoặc một chuỗi logic theo profile của hệ thống. Việc dùng URI không nhất thiết có nghĩa API phải truy cập địa chỉ đó hoặc URL HTTP thực tế phải giống hệt; điều quan trọng là **giá trị định danh được thống nhất và được so khớp chính xác**.
+Each API must know its **own allowed audience identifier** in advance, defined by the configuration contract between the authorization server and the resource server. The identifier may be a URI like `https://orders-api.example.com` or a logical string per the system's profile. Using a URI does not necessarily mean the API must be reachable at that address or that the actual HTTP URL must match identically; what matters is that the **identifier value is agreed upon and matched exactly**.
 
-### Quy tắc tiếp nhận
+### Acceptance Rules
 
-Với Orders API được cấu hình audience `https://orders-api.example.com`:
+For the Orders API configured with audience `https://orders-api.example.com`:
 
-| `aud` trong token | Orders API | Giải thích |
+| `aud` in Token | Orders API | Explanation |
 | --- | --- | --- |
-| `"https://orders-api.example.com"` | Chấp nhận **về điều kiện audience** | Đúng đối tượng nhận; vẫn phải kiểm tra các điều kiện khác |
-| `["https://orders-api.example.com", "https://reports-api.example.com"]` | Chấp nhận **về điều kiện audience** | Orders API là một thành viên chính xác của tập audience |
-| `"https://payments-api.example.com"` | **Từ chối** | Token được cấp cho API khác |
-| `"https://orders-api.example.com.evil.invalid"` | **Từ chối** | Giá trị khác hoàn toàn, dù có tiền tố giống |
-| `"https://orders-api.example.com/v2"` | **Từ chối**, trừ khi được cấu hình chính xác như vậy | Audience là định danh; không tự suy diễn quan hệ cha–con của đường dẫn |
-| Thiếu `aud` | **Từ chối** theo profile access token yêu cầu audience | Không có bằng chứng token dành cho API này |
+| `"https://orders-api.example.com"` | Accept **for the audience condition** | Exact intended recipient; remaining checks are still required |
+| `["https://orders-api.example.com", "https://reports-api.example.com"]` | Accept **for the audience condition** | Orders API is an exact member of the audience set |
+| `"https://payments-api.example.com"` | **Reject** | Token was issued for another API |
+| `"https://orders-api.example.com.evil.invalid"` | **Reject** | Completely different value despite matching prefix |
+| `"https://orders-api.example.com/v2"` | **Reject**, unless configured with that exact value | Audience is an identifier; never infer parent–child path relationships |
+| Missing `aud` | **Reject** under an access token profile requiring audience | No proof the token is intended for this API |
 
-**Chấp nhận về điều kiện audience** không có nghĩa là API lập tức cho phép truy cập. Token vẫn phải vượt qua xác minh nguồn phát hành, chữ ký/trạng thái, thời hạn, quyền và chính sách nghiệp vụ.
+**Passing the audience check** does not mean the API immediately grants access. The token must still pass issuer, signature/status, lifetime, permission, and business policy checks.
 
-## 3. Audience nằm ở đâu trong mô hình tin cậy?
+## 3. Where Does Audience Sit in the Trust Model?
 
-Một resource server thường cần kiểm tra các **ranh giới độc lập**:
+A resource server typically needs to verify **independent boundaries**:
 
-1. **Issuer:** Ai đã phát hành token, và API có tin nguồn phát hành đó không?
-2. **Tính xác thực của token:** Chữ ký có hợp lệ với khóa được tin cậy hay token opaque có đang hoạt động theo hệ thống cấp phát?
-3. **Audience:** Token có thực sự **dành cho API hiện tại** không?
-4. **Quyền được cấp:** `scope` hoặc các thông tin quyền có cho phép hành động cần làm không?
-5. **Quyền trên dữ liệu:** Chủ thể có quyền thao tác trên **bản ghi cụ thể** theo chính sách hệ thống không?
+1. **Issuer:** Who issued the token, and does the API trust that issuer?
+2. **Token authenticity:** Is the signature valid against a trusted key, or is the opaque token active according to the issuing system?
+3. **Audience:** Is the token genuinely **intended for the current API**?
+4. **Granted permissions:** Do `scope` or permission attributes allow the requested action?
+5. **Data permissions:** Is the subject allowed to act on the **specific record** per system policy?
 
 ```mermaid
 flowchart TD
-    T["Client gửi access token"] --> A{"Nguồn phát hành và token hợp lệ?"}
-    A -- "Không" --> R["Từ chối"]
-    A -- "Có" --> B{"aud chứa định danh API này?"}
-    B -- "Không" --> R
-    B -- "Có" --> C{"Token còn hiệu lực, đúng loại?"}
-    C -- "Không" --> R
-    C -- "Có" --> D{"Đủ scope/quyền cho hành động?"}
-    D -- "Không" --> R
-    D -- "Có" --> E{"Được phép trên tài nguyên cụ thể?"}
-    E -- "Không" --> R
-    E -- "Có" --> F["Cho phép yêu cầu"]
+    T["Client sends access token"] --> A{"Valid issuer and token?"}
+    A -- "No" --> R["Reject"]
+    A -- "Yes" --> B{"Does aud contain this API's identifier?"}
+    B -- "No" --> R
+    B -- "Yes" --> C{"Unexpired and right token type?"}
+    C -- "No" --> R
+    C -- "Yes" --> D{"Sufficient scope/permissions for action?"}
+    D -- "No" --> R
+    D -- "Yes" --> E{"Allowed on specific resource?"}
+    E -- "No" --> R
+    E -- "Yes" --> F["Allow request"]
 ```
 
-Thứ tự thao tác có thể khác nhau tùy thư viện xác thực và kiến trúc; các kiểm tra bắt buộc vẫn phải được thực thi trước khi sử dụng claims để cho phép truy cập.
+The order of operations may vary by validation library and architecture; mandatory checks must still execute before claims are used to grant access.
 
-### Phân biệt `aud` với các trường thường bị nhầm
+### Distinguishing `aud` from Commonly Confused Fields
 
-| Khái niệm | Câu hỏi nó giải quyết | Ví dụ | Có thay thế `aud` không? |
+| Concept | Question It Resolves | Example | Does It Replace `aud`? |
 | --- | --- | --- | --- |
-| `iss` (*issuer*) | **Ai** phát hành token? | `https://auth.example.com` | **Không**. Một issuer có thể phát hành token cho nhiều API |
-| `aud` (*audience*) | **Bên nhận nào** được phép xử lý token này? | `https://orders-api.example.com` | Đây là kiểm tra đối tượng nhận |
-| `sub` (*subject*) | Token nói về **chủ thể nào**? | `user-123` hoặc một client/workload | **Không**. Danh tính không xác định API đích |
-| `scope` | Token được cấp **phạm vi quyền nào**? | `orders:read` | **Không**. Quyền không xác định API đích một cách đáng tin cậy |
-| `client_id` / `azp` | **Client nào** được xác định/liên quan đến token theo profile? | `mobile-app` | **Không**. Client là bên sử dụng token, không mặc nhiên là API nhận token |
-| `exp` / `nbf` | Token có **đang trong khoảng hiệu lực** không? | Unix timestamp | **Không**. Thời gian không xác định đối tượng nhận |
-| Kiểm tra quyền sở hữu bản ghi | Chủ thể có được truy cập **đơn hàng số 42** không? | Quy tắc owner/tenant/role | **Không**. `aud` chỉ giới hạn nơi token được chấp nhận |
+| `iss` (*issuer*) | **Who** issued the token? | `https://auth.example.com` | **No**. One issuer can issue tokens for many APIs |
+| `aud` (*audience*) | **Which recipient** is allowed to process this token? | `https://orders-api.example.com` | This is the recipient check |
+| `sub` (*subject*) | **Which subject** is the token about? | `user-123` or a client/workload | **No**. Identity does not identify the target API |
+| `scope` | **Which permission scopes** were granted to the token? | `orders:read` | **No**. Permissions do not reliably identify the target API |
+| `client_id` / `azp` | **Which client** is identified/associated with the token per profile? | `mobile-app` | **No**. The client is the token consumer, not implicitly the receiving API |
+| `exp` / `nbf` | Is the token **within its validity window**? | Unix timestamp | **No**. Time does not specify the intended recipient |
+| Record ownership check | May the subject access **order #42**? | Owner/tenant/role rules | **No**. `aud` only restricts where the token is accepted |
 
-Một lỗi phổ biến là cho rằng “issuer tin cậy + scope hợp lệ” đã đủ. Nếu authorization server phát hành token cho nhiều resource server, hai điều kiện đó **không buộc token phải dành cho resource server hiện tại**.
+A common mistake is thinking "trusted issuer + valid scope" is sufficient. If an authorization server issues tokens for multiple resource servers, those two conditions **do not restrict the token to the current resource server**.
 
-## 4. Ví dụ xuyên suốt: Orders API từ chối token dành cho Payments API
+## 4. End-to-End Example: Orders API Rejects a Payments API Token
 
-Giả sử authorization server ký hai access token với cùng khóa và cùng issuer:
+Suppose the authorization server signs two access tokens with the same key and the same issuer:
 
-| Thuộc tính | Token A | Token B |
+| Attribute | Token A | Token B |
 | --- | --- | --- |
 | `iss` | `https://auth.example.com` | `https://auth.example.com` |
 | `sub` | `user-123` | `user-123` |
 | `aud` | `https://orders-api.example.com` | `https://payments-api.example.com` |
 | `scope` | `orders:read` | `payments:read` |
-| Chữ ký/thời hạn | Hợp lệ | Hợp lệ |
+| Signature/lifetime | Valid | Valid |
 
-Khi client gọi Orders API:
+When the client calls the Orders API:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -125,9 +125,9 @@ Host: orders-api.example.com
 Authorization: Bearer <token_A>
 ```
 
-Orders API xác minh token và thấy `aud` đúng. Sau đó nó còn phải xác nhận `orders:read` và quyền của `user-123` đối với đơn hàng 42.
+The Orders API validates the token and sees the right `aud`. Next, it must verify `orders:read` and `user-123`'s permission on order 42.
 
-Nếu cùng client gửi Token B tới Orders API:
+If the same client sends Token B to the Orders API:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -135,7 +135,7 @@ Host: orders-api.example.com
 Authorization: Bearer <token_B>
 ```
 
-Orders API **phải từ chối** vì Token B nhắm tới Payments API. Token B không “trở thành” token dành cho Orders API chỉ vì hai API cùng tin một authorization server.
+The Orders API **must reject it** because Token B targets the Payments API. Token B does not "become" an Orders API token just because both APIs trust the same authorization server.
 
 ```mermaid
 sequenceDiagram
@@ -143,30 +143,30 @@ sequenceDiagram
     participant C as Client
     participant O as Orders API
     participant P as Payments API
-    AS-->>C: Cấp token A: aud=Orders
-    C->>O: GET /orders với token A
-    O->>O: Kiểm tra chữ ký, iss, aud=Orders, exp, scope
-    O-->>C: Dữ liệu nếu đủ quyền
-    C->>P: Gửi lại token A
-    P->>P: Kiểm tra aud: Orders != Payments
-    P-->>C: Từ chối token sai đối tượng nhận
+    AS-->>C: Issues token A: aud=Orders
+    C->>O: GET /orders with token A
+    O->>O: Checks signature, iss, aud=Orders, exp, scope
+    O-->>C: Data if authorized
+    C->>P: Replays token A
+    P->>P: Checks aud: Orders != Payments
+    P-->>C: Rejects token with wrong recipient
 ```
 
-Đặc biệt với **bearer token**, bên nào lấy được chuỗi token có thể thử trình nó. Audience là một lớp giới hạn **nơi token bị đánh cắp có thể được chấp nhận**, nhưng không tự ngăn việc token bị đánh cắp hoặc gửi đi. HTTPS/TLS, bảo vệ nơi lưu token, thời hạn ngắn, thu hồi và các cơ chế ràng buộc người gửi như DPoP/mTLS vẫn quan trọng.
+Especially with **bearer tokens**, any party that obtains the token string can try presenting it. Audience is a layer that limits **where a stolen token can be accepted**, though it does not by itself stop token theft or transmission. HTTPS/TLS, secure token storage, short lifetimes, revocation, and sender-constraining mechanisms like DPoP/mTLS remain essential.
 
-## 5. Audience trong JWT, opaque token và OAuth 2.0/OIDC
+## 5. Audience in JWTs, Opaque Tokens, and OAuth 2.0/OIDC
 
-### 5.1. JWT access token
+### 5.1. JWT Access Tokens
 
-Với JWT access token, resource server có thể kiểm tra `aud` sau khi xác minh chữ ký bằng tập khóa đã tin cậy và kiểm tra token đúng profile. Trong **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, claim `aud` thể hiện resource server hoặc các resource server được chỉ định.
+With a JWT access token, the resource server can validate `aud` after verifying the signature using trusted keys and confirming the right token profile. In **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, the `aud` claim indicates the designated resource server or resource servers.
 
-Điều này cho phép API kiểm tra token cục bộ theo cấu hình rõ ràng. Tuy nhiên, **chữ ký hợp lệ không thay thế kiểm tra audience**. API cần cấu hình audience mong đợi; không lấy giá trị này từ một trường tùy ý do người gọi cung cấp.
+This lets the API validate tokens locally against an explicit configuration. However, **a valid signature does not replace audience validation**. The API must configure its expected audience rather than taking this value from an arbitrary caller-supplied field.
 
-### 5.2. Opaque access token
+### 5.2. Opaque Access Tokens
 
-Opaque token là một giá trị mà resource server không tự giải mã để suy ra claims. API thường xác minh thông qua **token introspection** hoặc tra cứu trạng thái do bên có thẩm quyền cung cấp.
+An opaque token is a value that the resource server does not decode locally to derive claims. The API typically validates it via **token introspection** or an authoritative status lookup.
 
-Phản hồi introspection có thể có `active`, `scope`, `client_id`, `sub`, `aud`, `iss`, `exp`... tùy hệ thống và profile. Ví dụ:
+An introspection response may include `active`, `scope`, `client_id`, `sub`, `aud`, `iss`, `exp`, etc., depending on the system and profile. Example:
 
 ```json
 {
@@ -179,26 +179,26 @@ Phản hồi introspection có thể có `active`, `scope`, `client_id`, `sub`, 
 }
 ```
 
-Ở đây `active: true` **không tự động có nghĩa** token dùng được cho mọi API. Orders API còn phải kiểm tra token được cấp cho mình, bằng trường audience hoặc **ràng buộc đối tượng nhận tương đương** mà authorization server bảo đảm. Nếu profile yêu cầu audience mà introspection không cung cấp dữ liệu xác minh đáng tin cậy, API không được tự coi token là token dùng chung.
+Here `active: true` **does not automatically mean** the token works for every API. The Orders API must still verify that the token was issued for itself, using the audience field or an **equivalent recipient binding** guaranteed by the authorization server. If a profile requires audience and introspection does not provide trusted verification data, the API must not treat the token as a universal token.
 
-Các chi tiết của introspection, bao gồm xác thực resource server và bảo vệ phản hồi, phải tuân theo giao thức và cấu hình hệ thống. Không tin phản hồi introspection từ nguồn không được xác thực.
+Introspection details—including resource server authentication and response protection—must follow the system's protocol and configuration. Never trust introspection responses from unauthenticated sources.
 
-### 5.3. OAuth 2.0 và `resource`
+### 5.3. OAuth 2.0 and `resource`
 
-OAuth 2.0 là khuôn khổ **ủy quyền**. Nó cho phép client nhận access token để gọi resource server. Cơ chế **Resource Indicators for OAuth 2.0 (RFC 8707)** định nghĩa tham số yêu cầu `resource` để client chỉ ra tài nguyên/API dự định truy cập. Chẳng hạn, một yêu cầu ủy quyền hoặc token request có thể chứa:
+OAuth 2.0 is an **authorization** framework. It lets a client obtain access tokens to call resource servers. **Resource Indicators for OAuth 2.0 (RFC 8707)** defines the `resource` request parameter so a client can indicate the intended resource/API to access. For example, an authorization or token request might contain:
 
 ```text
 resource=https://orders-api.example.com
 scope=orders:read
 ```
 
-Authorization server xem xét yêu cầu, chính sách và sự cho phép trước khi cấp token có ràng buộc audience tương ứng. **Client không tự đặt `aud` để tăng quyền**: client chỉ đề nghị resource, còn authorization server quyết định token có được cấp cho resource đó hay không.
+The authorization server evaluates the request, policies, and consent before issuing a token bound to the matching audience. **The client does not set `aud` directly to escalate privileges**: the client merely requests a resource, while the authorization server decides whether to issue a token for that resource.
 
-Không phải nhà cung cấp OAuth nào cũng triển khai tham số `resource` hay ánh xạ trực tiếp nó vào `aud` theo cùng một cách. Hệ thống phải dựa vào hợp đồng/profile cụ thể giữa authorization server và các API. Chẳng hạn, issuer có thể dùng tên logic của API thay vì URL ngoài.
+Not every OAuth provider implements the `resource` parameter or maps it directly into `aud` the same way. Systems must rely on the specific contract/profile between the authorization server and the APIs. For example, an issuer might use a logical API name rather than an external URL.
 
-### 5.4. OIDC ID token: audience thường là client
+### 5.4. OIDC ID Tokens: Audience Is Usually the Client
 
-Trong OIDC, **ID token** cho client biết kết quả xác thực danh tính. `aud` của ID token phải bao gồm **client ID của relying party/client** theo quy tắc OIDC:
+In OIDC, an **ID token** informs the client of the identity authentication result. The `aud` of an ID token must include the **client ID of the relying party/client** per OIDC rules:
 
 ```json
 {
@@ -209,25 +209,25 @@ Trong OIDC, **ID token** cho client biết kết quả xác thực danh tính. `
 }
 ```
 
-Ngược lại, `aud` của **access token dành cho Orders API** biểu diễn resource server/API đích. Vì vậy:
+By contrast, `aud` of an **access token for the Orders API** identifies the target resource server/API. Therefore:
 
-- **OIDC client** xác minh ID token theo yêu cầu OIDC, gồm issuer, audience là client, chữ ký, thời hạn và các ràng buộc của luồng.
-- **Orders API** xác minh **access token** theo profile của API, gồm audience là Orders API và các quyền truy cập.
+- The **OIDC client** validates the ID token per OIDC requirements, including issuer, client audience, signature, lifetime, and flow-specific constraints.
+- The **Orders API** validates the **access token** per the API's profile, including Orders API audience and access permissions.
 
-**Không dùng ID token làm access token** chỉ vì cả hai có dạng JWT. Đây là lỗi **nhầm lẫn loại token** (*token substitution/cross-JWT confusion*). Các trường như `typ`, profile riêng, issuer, audience và cách phát hành phải được kiểm tra nhất quán để giảm khả năng nhầm lẫn. Trong ngữ cảnh OIDC, `azp` có quy tắc xử lý riêng khi cần; nó **không thay thế** audience của access token.
+**Never use an ID token as an access token** merely because both are JWTs. That is a **token substitution / cross-JWT confusion** bug. Fields such as `typ`, specific profiles, issuer, audience, and issuance semantics must be checked consistently to reduce confusion. In OIDC contexts, `azp` has its own handling rules when needed; it **does not replace** an access token's audience.
 
-### 5.5. Refresh token có audience không?
+### 5.5. Do Refresh Tokens Have an Audience?
 
-Refresh token được client trình cho **authorization server/token endpoint** để xin access token mới, không dùng gọi Orders API hay Payments API. Định dạng refresh token có thể opaque hoặc có cấu trúc; không thể giả định nó luôn mang `aud` giống JWT access token.
+Refresh tokens are presented by the client to the **authorization server/token endpoint** to request new access tokens, not to call the Orders API or Payments API. A refresh token's format may be opaque or structured; you cannot assume it always carries an `aud` like a JWT access token.
 
-Resource server phải **từ chối refresh token như một loại thông tin xác thực API**, ngay cả khi kẻ gửi cố tình đặt nó trong header `Authorization`. Authorization server chịu trách nhiệm ràng buộc refresh token với client, phiên, phạm vi quyền, resource được cấp và chính sách rotation/thu hồi.
+A resource server must **reject a refresh token as an API credential**, even if a sender deliberately places it in the `Authorization` header. The authorization server is responsible for binding refresh tokens to the client, session, permission scope, granted resources, and rotation/revocation policies.
 
-## 6. Quy trình xác minh audience tại resource server
+## 6. Audience Verification Workflow at the Resource Server
 
-Mỗi API nên có một **cấu hình xác minh được định nghĩa sẵn**. Ví dụ của Orders API:
+Each API should have a **predefined verification configuration**. Example for the Orders API:
 
 ```yaml
-# Ví dụ cấu hình khái niệm, không phụ thuộc framework
+# Conceptual configuration example, framework-agnostic
 trusted_issuer: "https://auth.example.com"
 expected_audience: "https://orders-api.example.com"
 accepted_token_kind: "access_token"
@@ -236,13 +236,13 @@ allowed_signing_algorithms:
 required_scope_for_get_order: "orders:read"
 ```
 
-Giá trị cấu hình phải đến từ môi trường triển khai, chính sách tin cậy hoặc metadata đã xác thực; không thể chấp nhận `expected_audience` do client tự gửi như tham số cho mỗi request.
+Configuration values must come from the deployment environment, trust policy, or validated metadata; never accept `expected_audience` sent by a client as a per-request parameter.
 
-Pseudo-code minh họa một đường xử lý cho **JWT access token ký số**:
+Pseudocode illustrating a processing path for a **signed JWT access token**:
 
 ```text
 function authorizeGetOrder(rawToken, orderId):
-    # Hàm verifyJwt phải dùng khóa/thuật toán được cấu hình tin cậy.
+    # verifyJwt must use trusted configured keys and algorithms.
     token = verifyJwtSignatureAndProfile(rawToken, trustedIssuerKeys, allowedAlgorithms)
     if token.invalid:
         reject("invalid_token")
@@ -268,115 +268,115 @@ function authorizeGetOrder(rawToken, orderId):
     return loadOrder(orderId)
 ```
 
-Pseudo-code cố ý không phải trình xác minh JWT hoàn chỉnh: hàm `verifyJwtSignatureAndProfile` còn cần kiểm tra định dạng, giới hạn thuật toán, khóa hợp lệ, issuer/key binding và các ràng buộc profile khác. Các thư viện/SDK đã được kiểm chứng nên đảm nhiệm xác minh mật mã; code nghiệp vụ cần bổ sung validator audience và quyền theo chính sách.
+This pseudocode is intentionally not a complete JWT verifier: `verifyJwtSignatureAndProfile` must also check formatting, algorithm constraints, key validity, issuer/key binding, and other profile constraints. Vetted libraries/SDKs should handle cryptographic verification; business code should add audience and policy-based authorization validators.
 
-### Cách so khớp chính xác
+### Exact Matching Rules
 
-- Nếu `aud` là **chuỗi**, kiểm tra **bằng đúng** định danh audience cho phép.
-- Nếu `aud` là **mảng**, kiểm tra có **phần tử bằng đúng** định danh audience cho phép.
-- Nếu thiếu, sai kiểu, rỗng hoặc không khớp trong profile yêu cầu audience, **từ chối**.
-- Không dùng phép kiểm tra tiền tố, hậu tố, chuỗi con hoặc tự áp dụng wildcard như `*.example.com`, trừ khi một giao thức đã định nghĩa chính xác cách khớp khác và được đánh giá riêng. Với JWT thông thường, áp dụng so sánh chuỗi chính xác.
-- Không so khớp bằng tên host của HTTP request hoặc `Origin` để suy ra `aud`. Audience là định danh token được thỏa thuận; `Host`/routing và CORS là những cơ chế khác.
+- If `aud` is a **string**, verify an **exact equality match** with the allowed audience identifier.
+- If `aud` is an **array**, verify it contains an **element equal** to the allowed audience identifier.
+- If missing, wrong type, empty, or unmatched in a profile requiring audience, **reject**.
+- Never use prefix, suffix, or substring checks, or invent wildcards like `*.example.com`, unless a protocol explicitly defines another matching method and it has been evaluated separately. For standard JWTs, use exact string comparison.
+- Never match against the HTTP request's `Host` header or `Origin` to infer `aud`. Audience is an agreed token identifier; `Host`/routing and CORS are separate mechanisms.
 
-Theo RFC 7519, các so sánh `StringOrURI` dùng ngữ nghĩa so khớp chuỗi phân biệt chữ hoa/thường, không mặc định chuẩn hóa URI. Ví dụ, `https://orders-api.example.com` và `https://orders-api.example.com/` có thể là **hai audience khác nhau** theo quy tắc đối chiếu của hệ thống.
+Per RFC 7519, `StringOrURI` comparisons use case-sensitive string-matching semantics and do not normalize URIs by default. For example, `https://orders-api.example.com` and `https://orders-api.example.com/` can be **two different audiences** under system comparison rules.
 
-### Thông báo lỗi cho client
+### Error Responses to the Client
 
-Trong một API Bearer token, token thiếu hoặc không hợp lệ thường dẫn đến **HTTP 401** và có thể kèm challenge theo RFC 6750; token hợp lệ nhưng thiếu quyền được cấp thường dẫn đến **HTTP 403** với `insufficient_scope` theo ngữ cảnh phù hợp. Phân loại lỗi chi tiết tùy vào lớp middleware và profile. Không gửi nguyên token, khóa, claims nhạy cảm hoặc lý do nội bộ quá chi tiết vào response/log.
+In a Bearer token API, a missing or invalid token typically yields **HTTP 401**, optionally with a challenge per RFC 6750; a valid token lacking granted permissions typically yields **HTTP 403** with `insufficient_scope` in appropriate contexts. Exact error categorization depends on middleware and profile. Never expose raw tokens, keys, sensitive claims, or overly detailed internal reasons in responses or logs.
 
-## 7. Những tình huống kiến trúc cần thiết kế audience rõ ràng
+## 7. Architectural Scenarios Requiring Explicit Audience Design
 
-### 7.1. Một authorization server, nhiều API
+### 7.1. One Authorization Server, Multiple APIs
 
-Đây là tình huống cần audience nhất. Từng API có định danh riêng, chẳng hạn:
+This is where audience matters most. Each API has its own identifier, for example:
 
-| Resource server | Audience mong đợi | Scope ví dụ |
+| Resource Server | Expected Audience | Example Scopes |
 | --- | --- | --- |
 | Orders API | `https://orders-api.example.com` | `orders:read`, `orders:write` |
 | Payments API | `https://payments-api.example.com` | `payments:read`, `payments:refund` |
 | Reports API | `https://reports-api.example.com` | `reports:export` |
 
-Một token chứa `orders:read` mà `aud` là Payments API vẫn phải bị Orders API từ chối. Scope và audience giải quyết **hai câu hỏi khác nhau**, cả hai đều bắt buộc theo chính sách.
+A token carrying `orders:read` with `aud` set to Payments API must still be rejected by the Orders API. Scope and audience answer **two distinct questions**, and both are mandatory per policy.
 
-### 7.2. Token có nhiều audiences
+### 7.2. Tokens with Multiple Audiences
 
-JWT cho phép `aud` là mảng. Việc cấp token cho nhiều API có thể hợp lệ nếu đó là chủ đích của hệ thống và mỗi bên đều có hợp đồng tin cậy phù hợp. Tuy nhiên, một token có nhiều audiences có thể được chấp nhận ở **nhiều nơi hơn** khi bị rò rỉ.
+JWT permits `aud` to be an array. Issuing a token for multiple APIs can be valid when intentional and every party shares an appropriate trust contract. However, a multi-audience token can be accepted in **more places** if leaked.
 
-Để giới hạn tác động sự cố, thường ưu tiên **access token dành cho một resource server/nhóm tài nguyên có ranh giới rõ**. Chỉ dùng multi-audience khi có nhu cầu và chính sách thực sự. Không mặc định thêm tất cả API vào `aud` cho tiện tích hợp.
+To limit incident blast radius, **single-resource-server (or bounded resource-group) access tokens** are generally preferred. Use multi-audience tokens only when genuinely required by policy and business needs. Never add every API to `aud` by default for integration convenience.
 
-### 7.3. API Gateway và dịch vụ phía sau
+### 7.3. API Gateways and Downstream Services
 
-Một gateway có thể xác thực token trước khi chuyển yêu cầu đến dịch vụ nội bộ. Cần quyết định rõ **bên nào là resource server thực sự**, **audience áp dụng tại mỗi ranh giới** và **dịch vụ phía sau dựa vào bằng chứng xác thực nào**.
+A gateway may validate tokens before forwarding requests to internal services. You must clearly decide **which component is the actual resource server**, **which audience applies at each boundary**, and **what authentication evidence downstream services rely on**.
 
-- Nếu gateway là nơi thực thi xác thực và ủy quyền, dịch vụ phía sau phải được bảo vệ khỏi truy cập trực tiếp vượt qua gateway và phải tin cậy kênh/định danh do gateway cung cấp theo cơ chế an toàn.
-- Nếu dịch vụ phía sau cũng nhận access token và tự ra quyết định bảo mật, nó cần kiểm tra audience phù hợp với chính mình hoặc ranh giới resource server đã được thiết kế.
-- Không mặc định rằng việc gateway đã xác minh chữ ký cho phép mọi dịch vụ nội bộ bỏ qua kiểm soát riêng.
+- If the gateway enforces authentication and authorization, downstream services must be protected from direct access bypassing the gateway and must trust the channel/identity forwarded by the gateway through a secure mechanism.
+- If downstream services also receive the access token and make independent security decisions, they must validate the audience matching themselves or the designed resource server boundary.
+- Never assume that gateway signature verification allows every internal service to skip its own controls.
 
-### 7.4. Service-to-service và gọi API tiếp theo
+### 7.4. Service-to-Service and Downstream API Calls
 
-Giả sử Orders API nhận token từ client rồi cần gọi Payments API. Token có `aud = Orders` **không tự động hợp lệ ở Payments**. Truyền nguyên bearer token sang Payments và yêu cầu Payments bỏ kiểm tra audience là cách làm nguy hiểm.
+Suppose the Orders API receives a token from a client and then needs to call the Payments API. A token with `aud = Orders` is **not automatically valid at Payments**. Passing the raw bearer token onward to Payments and asking Payments to skip audience validation is dangerous.
 
-Các lựa chọn tùy mục tiêu nghiệp vụ có thể gồm: Orders API nhận **token riêng dành cho Payments** bằng cơ chế ủy quyền của dịch vụ, hoặc dùng **OAuth 2.0 Token Exchange** (nếu authorization server hỗ trợ) để đổi lấy token có audience và quyền phù hợp, hoặc kiến trúc ủy quyền đã định nghĩa rõ. Khi một dịch vụ thực hiện thay người dùng, cần bảo toàn ngữ cảnh ủy quyền cần thiết mà không nâng quyền trái phép.
+Depending on business goals, options include: having the Orders API acquire a **dedicated token for Payments** via a service authorization mechanism, using **OAuth 2.0 Token Exchange** (if supported by the authorization server) to obtain a token with the right audience and permissions, or following an explicitly defined delegation architecture. When a service acts on behalf of a user, preserve the required delegation context without unauthorized privilege escalation.
 
-### 7.5. Phân tách môi trường và tenant
+### 7.5. Environment and Tenant Isolation
 
-Cùng một API có thể tồn tại ở `dev`, `staging` và `production`. Nếu các môi trường dùng chung issuer/khóa hoặc audience không phân tách, token ở môi trường ít được bảo vệ có thể bị thử lại ở môi trường khác. Nên thiết kế ranh giới issuer, audience, client và khóa phù hợp từng môi trường.
+The same API may run in `dev`, `staging`, and `production`. If environments share issuers/keys or lack audience separation, a token from a less-protected environment could be replayed in another environment. Design issuer, audience, client, and key boundaries per environment.
 
-Trong hệ thống nhiều tenant, audience **không tự thay thế tenant isolation**. Dù token đúng API, resource server vẫn cần xác minh tenant và quyền trên dữ liệu. Không thể giả định `aud` đúng là người dùng được phép xem dữ liệu thuộc bất kỳ tenant nào.
+In multi-tenant systems, audience **does not replace tenant isolation**. Even with the right API audience, the resource server must still verify the tenant and data permissions. Never assume a valid `aud` allows a user to view data belonging to any tenant.
 
-## 8. Các lỗi bảo mật thường gặp
+## 8. Common Security Mistakes
 
-| Lỗi | Hệ quả có thể xảy ra | Cách phòng tránh |
+| Mistake | Possible Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra chữ ký và `exp` | Token hợp lệ cho API A được thử ở API B | Bắt buộc kiểm tra audience tại mỗi resource server |
-| Chấp nhận mọi token có `iss` tin cậy | Một issuer phục vụ nhiều ứng dụng/API, gây nhầm lẫn bên nhận | Kết hợp issuer + audience + loại token + quyền |
-| Chấp nhận `aud` thiếu vì “tương thích” | API không còn bằng chứng token hướng tới mình | Quy định profile rõ, từ chối khi không chứng minh được audience |
-| Dùng `contains` cho chuỗi audience | `orders-api.example.com.evil.invalid` có thể bị nhận nhầm | So sánh giá trị audience **chính xác**, kể cả trong mảng |
-| Lấy audience kỳ vọng từ token hoặc request | Client tự chọn điều kiện kiểm tra | Cấu hình audience cố định/đáng tin cho từng API |
-| Dùng ID token để gọi API | API nhận JWT có `aud` là client ID, nhầm loại token | Phân tách validator ID token và access token |
-| Cấp token cùng lúc cho mọi API | Mở rộng nơi bearer token bị lộ có thể hoạt động | Giảm audiences và scopes xuống mức cần thiết |
-| Không kiểm tra phía sau gateway | Đường gọi trực tiếp có thể vượt qua điểm kiểm tra | Bảo vệ đường nội bộ và xác minh/ủy quyền đúng ranh giới |
-| Coi `aud` là phân quyền dữ liệu | Token đúng API vẫn có thể truy cập bản ghi không thuộc quyền | Kiểm tra scope và chính sách cấp đối tượng |
-| Chuyển tiếp token upstream sang downstream tùy tiện | Token dành cho dịch vụ đầu tiên bị sử dụng sai mục đích | Dùng token riêng/token exchange và ràng buộc audience |
+| Checking only signature and `exp` | Token valid for API A is replayed at API B | Enforce audience verification at every resource server |
+| Accepting any token with a trusted `iss` | One issuer serves many apps/APIs, causing recipient confusion | Combine issuer + audience + token type + permissions |
+| Accepting missing `aud` for "compatibility" | API loses proof that the token targets it | Define a clear profile and reject when audience cannot be proven |
+| Using `contains` on the audience string | `orders-api.example.com.evil.invalid` may be accepted by mistake | Perform **exact** audience value comparisons, even inside arrays |
+| Reading expected audience from the token or request | Client chooses its own validation criterion | Configure fixed/trusted expected audience per API |
+| Using an ID token to call an API | API accepts a JWT whose `aud` is a client ID, confusing token types | Separate ID token and access token validators |
+| Issuing tokens for all APIs at once | Widens where a leaked bearer token works | Minimize audiences and scopes to what is necessary |
+| Not checking behind the gateway | Direct network paths can bypass checks | Secure internal paths and verify/authorize at the proper boundaries |
+| Treating `aud` as data authorization | Token for the right API can still access unauthorized records | Check scopes and object-level policies |
+| Blindly forwarding upstream tokens downstream | Token meant for the first service is misused downstream | Use dedicated tokens/token exchange and enforce audience binding |
 
-## 9. Kiểm thử audience trước khi đưa API vào vận hành
+## 9. Testing Audience Before Taking an API Live
 
-Giả định Orders API chấp nhận issuer `https://auth.example.com` và audience `https://orders-api.example.com`, đồng thời yêu cầu `orders:read` cho endpoint `GET /orders/42`. Tất cả token trong bảng, trừ khi ghi khác, có chữ ký và thời hạn hợp lệ.
+Assume the Orders API accepts issuer `https://auth.example.com` and audience `https://orders-api.example.com`, and requires `orders:read` for `GET /orders/42`. All tokens in the table, unless noted otherwise, have valid signatures and lifetimes.
 
-| Tình huống kiểm thử | Kết quả mong đợi | Điều chứng minh |
+| Test Case | Expected Result | What It Proves |
 | --- | --- | --- |
-| `aud` đúng, `scope` có `orders:read`, chủ thể sở hữu đơn | **Cho phép** | Đồng thời thỏa audience, quyền và chính sách dữ liệu |
-| `aud` là Payments API | **Từ chối** | Không chấp nhận token dành cho tài nguyên khác |
-| `aud` là mảng có Orders API | **Qua kiểm tra audience** | Phải kiểm tra thành viên chính xác, rồi tiếp tục kiểm tra quyền |
-| `aud` là chuỗi có thêm hậu tố/đường dẫn | **Từ chối** | Không so khớp tiền tố hoặc chuỗi con |
-| Thiếu `aud` | **Từ chối** | Tuân thủ profile yêu cầu audience |
-| `aud` đúng nhưng issuer khác | **Từ chối** | Audience không thay thế tin cậy vào issuer |
-| `aud` đúng nhưng chữ ký sai hoặc hết hạn | **Từ chối** | Token phải hợp lệ toàn bộ |
-| `aud` đúng nhưng thiếu `orders:read` | **Từ chối** | Audience không thay thế quyền thao tác |
-| `aud` đúng, scope đúng nhưng người dùng không sở hữu đơn | **Từ chối** | Phân quyền trên bản ghi là bước độc lập |
-| ID token OIDC có `aud` là client ID | **Từ chối ở Orders API** | API chỉ chấp nhận access token đúng loại và audience |
+| Valid `aud`, `scope` has `orders:read`, subject owns order | **Allow** | Simultaneously satisfies audience, permission, and data policy |
+| `aud` is Payments API | **Reject** | Does not accept tokens intended for another resource |
+| `aud` is an array containing Orders API | **Passes audience check** | Checks exact array membership, then continues checking permissions |
+| `aud` string has an extra suffix/path | **Reject** | No prefix or substring matching |
+| Missing `aud` | **Reject** | Enforces profile requiring audience |
+| Right `aud` but different issuer | **Reject** | Audience does not replace issuer trust |
+| Right `aud` but invalid signature or expired | **Reject** | Token must be valid overall |
+| Right `aud` but missing `orders:read` | **Reject** | Audience does not replace action permissions |
+| Right `aud`, right scope, but user does not own the order | **Reject** | Record-level authorization is an independent step |
+| OIDC ID token with `aud` equal to client ID | **Reject at Orders API** | API accepts only access tokens of the right type and audience |
 
-Khi chạy thử thực tế, dùng token thử nghiệm do môi trường kiểm thử phát hành và kiểm tra **HTTP response, nhật ký từ chối đã ẩn dữ liệu nhạy cảm, và hành vi tại cả gateway lẫn dịch vụ đích**. Không đưa bearer token thực vào báo cáo lỗi, ảnh chụp màn hình hoặc log ứng dụng.
+When testing in practice, use test tokens issued by a test environment and inspect **HTTP responses, redacted rejection logs, and behavior at both the gateway and target service**. Never place real bearer tokens in bug reports, screenshots, or application logs.
 
-## 10. Tự đánh giá thiết kế
+## 10. Design Self-Assessment
 
-Trước khi kết luận một API đang kiểm soát audience đúng, trả lời được các câu hỏi sau:
+Before concluding that an API controls audience properly, answer these questions:
 
-1. **Định danh:** Audience chính xác dành cho API này là gì, và ai quản lý cấu hình đó?
-2. **Phát hành:** Authorization server phát hành token cho đúng resource bằng quy trình nào? Client có thể yêu cầu resource nào theo chính sách?
-3. **Xác minh:** Mọi đường gọi có kiểm tra đúng issuer, token hợp lệ, loại token và audience hay không?
-4. **Khớp chuỗi:** Validator có xử lý `aud` kiểu chuỗi/mảng và từ chối giá trị thiếu, sai kiểu, chuỗi chỉ tương tự không?
-5. **Phân quyền:** Sau audience, API có kiểm tra scope và quyền trên tài nguyên cụ thể không?
-6. **Đường đi:** Gateway, dịch vụ nội bộ, service-to-service và các môi trường có chung một hợp đồng audience rõ ràng không?
-7. **Sự cố:** Nếu token bị đánh cắp, những resource server nào có thể chấp nhận nó và thời hạn rủi ro là bao lâu?
+1. **Identifier:** What is the exact audience for this API, and who manages that configuration?
+2. **Issuance:** Through what flow does the authorization server issue tokens for the right resource? Which resources may clients request per policy?
+3. **Verification:** Do all request paths validate the right issuer, token validity, token type, and audience?
+4. **String matching:** Does the validator handle both string and array `aud` values and reject missing, wrong-type, or merely similar strings?
+5. **Authorization:** After audience, does the API check scopes and permissions on the specific resource?
+6. **Paths:** Do the gateway, internal services, service-to-service calls, and environments share a clear audience contract?
+7. **Incidents:** If a token is stolen, which resource servers can accept it and how long is the exposure window?
 
-**Ghi nhớ:** `iss` nói ai phát hành, `aud` nói **ai được nhận**, `scope` nói **được làm gì**, còn chính sách nghiệp vụ nói **được làm gì trên dữ liệu nào**. Một resource server an toàn phải xác minh các điều kiện phù hợp theo đúng ranh giới tin cậy. Audience là cách giới hạn việc chấp nhận token giữa các API và là nền tảng quan trọng cho thiết kế cấp phát, kiểm tra claims, giới hạn quyền và giảm tác động khi token bị đánh cắp hoặc phát lại.
+**Remember:** `iss` states who issued it, `aud` states **who may receive it**, `scope` states **what actions are permitted**, and business policy states **what may be done on which data**. A secure resource server must verify the appropriate conditions at each trust boundary. Audience restricts token acceptance across APIs and underpins issuance design, claims validation, least privilege, and limiting the impact of token theft or replay.
 
-### Tiêu chuẩn liên quan để tìm hiểu thêm
+### Related Standards for Further Study
 
-- **RFC 7519 — JSON Web Token (JWT):** định nghĩa `aud` và cách biểu diễn chuỗi/mảng.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** quy ước claims cho JWT access token.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** cách client chỉ ra resource dự định truy cập.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái và metadata token opaque/được introspect.
-- **RFC 8725 — JSON Web Token Best Current Practices:** giảm lỗi cấu hình và nhầm lẫn loại/đối tượng token.
-- **OpenID Connect Core:** audience và quy trình xác minh ID token tại OIDC client.
+- **RFC 7519 — JSON Web Token (JWT):** defines `aud` and string/array representations.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claim conventions for JWT access tokens.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** how clients indicate the intended resource.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** checking status and metadata of opaque/introspected tokens.
+- **RFC 8725 — JSON Web Token Best Current Practices:** reducing misconfiguration and token type/recipient confusion.
+- **OpenID Connect Core:** audience and ID token validation workflow at OIDC clients.

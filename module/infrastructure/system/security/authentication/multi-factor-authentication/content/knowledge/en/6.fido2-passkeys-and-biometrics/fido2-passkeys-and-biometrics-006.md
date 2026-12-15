@@ -1,640 +1,640 @@
-# Hiện diện người dùng, xác minh người dùng và điều kiện đáp ứng MFA
+# User Presence, User Verification, and Meeting MFA Requirements
 
-Một khóa bảo mật yêu cầu **chạm ngón tay** khi đăng nhập. Một passkey khác yêu cầu **PIN hoặc nhận diện khuôn mặt**. Cả hai đều dùng công nghệ FIDO2/WebAuthn và đều có thể chống lại nhiều cuộc tấn công phishing, nhưng **không nhất thiết chứng minh cùng số yếu tố xác thực**.
+One security key requires a **finger touch** at sign-in. Another passkey requires a **PIN or face recognition**. Both use FIDO2/WebAuthn technology and both can resist many phishing attacks, yet they **do not necessarily prove the same number of authentication factors**.
 
-Trong FIDO2, cần phân biệt hai tín hiệu:
+In FIDO2, two signals must be distinguished:
 
-- **User Presence (UP) – hiện diện người dùng:** authenticator xác nhận có tương tác hiện diện, ví dụ người dùng chạm khóa.
-- **User Verification (UV) – xác minh người dùng:** authenticator kiểm tra người được phép dùng khóa, ví dụ bằng PIN cục bộ hoặc sinh trắc học.
+- **User Presence (UP):** the authenticator confirms a presence interaction occurred, such as the user touching the key.
+- **User Verification (UV):** the authenticator verifies the person authorized to use the key, such as via a local PIN or biometrics.
 
-Chạm khóa không tự động trở thành xác minh người dùng. Ngược lại, **một passkey có UV được kiểm tra đúng** có thể kết hợp quyền kiểm soát khóa mật mã (*điều sở hữu*) với PIN (*điều biết*) hoặc sinh trắc học (*đặc điểm vốn có*) trong **một lần đăng nhập**, không cần thêm màn hình OTP.
+Touching a key does not automatically become user verification. Conversely, **a passkey with properly verified UV** can combine control over a cryptographic key (*something you have*) with a PIN (*something you know*) or biometrics (*something you are*) in **a single sign-in**, without needing an additional OTP screen.
 
-Bài thuộc chương **FIDO2, passkey và sinh trắc học** trong kiến thức **bảo mật xác thực đa yếu tố (MFA)** nói chung. Nội dung độc lập với ngôn ngữ lập trình, hệ điều hành và nhà cung cấp dịch vụ.
+This lesson belongs to the **FIDO2, Passkeys, and Biometrics** chapter in general **multi-factor authentication (MFA) security** knowledge. The content is independent of programming languages, operating systems, and service providers.
 
-> **Điểm mấu chốt:** UP trả lời “có tương tác với authenticator không?”, UV trả lời “authenticator đã xác minh người dùng chưa?”. Muốn khẳng định một luồng **đáp ứng MFA**, còn phải xét **những yếu tố độc lập thực sự được kiểm tra**, chính sách của dịch vụ và mức bảo đảm của authenticator.
+> **Key takeaway:** UP answers "was there interaction with the authenticator?", while UV answers "did the authenticator verify the user?" To claim a flow **satisfies MFA**, you must also examine **which independent factors were actually verified**, the service's policy, and the authenticator's assurance level.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **authenticator**, **relying party (RP)**, trình duyệt/client và **khóa công khai–khóa riêng** trong FIDO2/WebAuthn.
-- Phân biệt UP, UV, PIN cục bộ, sinh trắc học, mở khóa thiết bị và thao tác chạm khóa.
-- Đọc ý nghĩa các cờ **UP** và **UV** trong phản hồi WebAuthn ở mức khái niệm.
-- Phân biệt chính sách WebAuthn `userVerification: required`, `preferred` và `discouraged`.
-- Xác định khi nào một khóa chỉ có UP là **một yếu tố**, khi nào **mật khẩu + khóa** trở thành MFA và khi nào **passkey + UV** có thể là authenticator đa yếu tố.
-- Hiểu vì sao **passwordless, phishing-resistant và MFA** là ba thuộc tính liên quan nhưng không đồng nghĩa.
-- Đánh giá PIN/sinh trắc theo giới hạn bảo mật, quyền riêng tư và khả năng tiếp cận.
-- Nhận biết tác động của **passkey đồng bộ**, credential gắn thiết bị, chính sách AAL và attestation.
-- Lập checklist cho verifier, đăng ký yếu tố, xác thực lại, khôi phục và kiểm thử an toàn.
+- Explain the roles of **authenticator**, **relying party (RP)**, browser/client, and **public–private keys** in FIDO2/WebAuthn.
+- Distinguish UP, UV, local PIN, biometrics, device unlock, and touching a key.
+- Read the conceptual meaning of the **UP** and **UV** flags in WebAuthn responses.
+- Distinguish WebAuthn `userVerification` policies: `required`, `preferred`, and `discouraged`.
+- Determine when a UP-only key is **single-factor**, when **password + key** becomes MFA, and when **passkey + UV** can be a multi-factor authenticator.
+- Understand why **passwordless, phishing-resistant, and MFA** are three related but non-synonymous properties.
+- Evaluate PINs/biometrics regarding security limits, privacy, and accessibility.
+- Recognize the impact of **synced passkeys**, device-bound credentials, AAL policies, and attestation.
+- Build checklists for verifiers, factor enrollment, re-authentication, recovery, and security testing.
 
-## 2. FIDO2/WebAuthn chứng minh điều gì?
+## 2. What Does FIDO2/WebAuthn Prove?
 
-FIDO2 thường gồm **WebAuthn** – chuẩn/API giữa dịch vụ, trình duyệt và authenticator – cùng **CTAP** dùng khi client giao tiếp với một số authenticator, chẳng hạn khóa bảo mật ngoài qua USB, NFC hoặc Bluetooth.
+FIDO2 typically comprises **WebAuthn** – the standard/API between service, browser, and authenticator – along with **CTAP** used when the client communicates with certain authenticators, such as external security keys over USB, NFC, or Bluetooth.
 
-Trong quá trình đăng ký, authenticator tạo hoặc quản lý một **credential khóa công khai** cho dịch vụ. Dịch vụ lưu khóa công khai và thông tin nhận diện credential; **khóa riêng** được giữ và bảo vệ theo cơ chế của authenticator. Khi đăng nhập, authenticator **ký thử thách mới**, còn dịch vụ kiểm tra kết quả với khóa công khai đã đăng ký.
+During registration, the authenticator generates or manages a **public-key credential** for the service. The service stores the public key and credential identifying information; the **private key** is held and protected by the authenticator's mechanism. During sign-in, the authenticator **signs a fresh challenge**, and the service verifies the result against the registered public key.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Trình duyệt / Client
+    participant U as User
+    participant C as Browser / Client
     participant A as Authenticator
-    participant R as Dịch vụ (RP)
-    U->>C: Mở đúng dịch vụ
-    C->>R: Yêu cầu xác thực
-    R-->>C: Challenge + RP ID + chính sách UV
-    C->>A: Yêu cầu tạo assertion
-    A->>U: Chạm / PIN / sinh trắc theo chính sách
-    U-->>A: Tương tác cần thiết
-    A-->>C: Chữ ký + authenticatorData (UP, UV...)
-    C->>R: Trả WebAuthn assertion
-    R->>R: Kiểm tra challenge, origin, RP ID, chữ ký, cờ
-    R-->>C: Kết quả xác thực
+    participant R as Service (RP)
+    U->>C: Open legitimate service
+    C->>R: Request authentication
+    R-->>C: Challenge + RP ID + UV policy
+    C->>A: Request assertion
+    A->>U: Touch / PIN / biometric per policy
+    U-->>A: Required interaction
+    A-->>C: Signature + authenticatorData (UP, UV...)
+    C->>R: Return WebAuthn assertion
+    R->>R: Verify challenge, origin, RP ID, signature, flags
+    R-->>C: Authentication result
 ```
 
-Điểm mạnh của WebAuthn nằm ở việc bằng chứng mật mã **gắn với RP ID/origin dự kiến**. Một trang giả ở tên miền không phù hợp thông thường không lấy được chữ ký hợp lệ để đăng nhập vào RP thật khi client và verifier tuân thủ chuẩn.
+WebAuthn's strength lies in cryptographic evidence **bound to the expected RP ID/origin**. A fake site on an unmatched domain generally cannot obtain a valid signature to sign in to the real RP when client and verifier follow the standard.
 
-**Chống phishing không tự có nghĩa MFA.** Một khóa mật mã chỉ chứng minh quyền kiểm soát khóa vẫn có thể chống phishing, dù chưa chứng minh yếu tố thứ hai.
+**Phishing resistance does not automatically mean MFA.** A cryptographic key proving only key control can still resist phishing, even without proving a second factor.
 
-## 3. User Presence (UP) là gì?
+## 3. What Is User Presence (UP)?
 
-**User Presence** là phép thử tại authenticator nhằm cho thấy người dùng **có tương tác hiện diện** với thao tác mật mã.
+**User Presence** is a check at the authenticator indicating the user **performed a presence interaction** for the cryptographic operation.
 
-Ví dụ thường gặp:
+Common examples:
 
-- Chạm nút hoặc vùng cảm ứng trên khóa bảo mật.
-- Chấp thuận thao tác hiện diện theo cơ chế của authenticator.
-- Thực hiện một tương tác mà thiết bị sử dụng làm dấu hiệu người dùng đang có mặt.
+- Touching a button or capacitive pad on a security key.
+- Approving a presence prompt according to the authenticator's mechanism.
+- Performing an interaction that the device uses as a sign that a user is present.
 
-Trong dữ liệu authenticator của WebAuthn, cờ **UP** cho biết phép thử hiện diện đã thành công. Đối với luồng assertion WebAuthn chuẩn, verifier kiểm tra UP theo quy tắc của giao thức.
+In WebAuthn authenticator data, the **UP** flag indicates the presence test succeeded. For standard WebAuthn assertion flows, the verifier checks UP per protocol rules.
 
-### UP không chứng minh những điều nào?
+### What Does UP Not Prove?
 
-UP **không mặc nhiên chứng minh**:
+UP **does not implicitly prove**:
 
-- Người đang chạm là chủ sở hữu hợp pháp của tài khoản.
-- Đã nhập PIN hoặc kiểm tra vân tay/khuôn mặt.
-- Người đó đã đọc và hiểu nội dung giao dịch đang thực hiện.
-- Thiết bị đã xác minh danh tính thực ngoài đời của người dùng.
-- Authenticator đạt một mức bảo đảm AAL cụ thể.
+- That the person touching is the legitimate account owner.
+- That a PIN was entered or fingerprint/face was checked.
+- That the person read and understood the transaction being executed.
+- That the device verified the user's real-world identity.
+- That the authenticator meets a specific AAL assurance level.
 
-Ví dụ: một khóa bảo mật không bật PIN, ai cầm khóa và chạm được vào nó **có thể** làm phép thử UP. Đó có thể là bằng chứng về **quyền kiểm soát một vật sở hữu**, nhưng chưa phải bằng chứng về **điều biết** hoặc **sinh trắc học**.
+Example: a security key without a PIN enabled—anyone holding the key and able to touch it **can** satisfy the UP check. That can be evidence of **control over a physical possession**, but not yet evidence of **knowledge** or **biometrics**.
 
-**UP không tương đương “xác nhận đúng giao dịch”.** Đối với thao tác chuyển tiền hoặc cấp quyền lớn, hệ thống cần cơ chế xác nhận ngữ cảnh, phân quyền và kiểm soát phiên riêng.
+**UP is not equivalent to "confirming the exact transaction."** For money transfers or major privilege grants, systems need separate context confirmation, authorization, and session controls.
 
-## 4. User Verification (UV) là gì?
+## 4. What Is User Verification (UV)?
 
-**User Verification** là quá trình authenticator **xác minh cục bộ một người được phép sử dụng credential**, trước hoặc trong thao tác mật mã theo cơ chế mà authenticator hỗ trợ.
+**User Verification** is the process where the authenticator **locally verifies someone authorized to use the credential**, prior to or during the cryptographic operation via an authenticator-supported mechanism.
 
-Một số phương thức:
+Some methods:
 
-| Cơ chế UV | Loại yếu tố đóng góp | Phạm vi |
+| UV Mechanism | Contributing Factor Type | Scope |
 | --- | --- | --- |
-| **PIN của khóa bảo mật** | Điều người dùng biết | PIN được kiểm tra trong cơ chế của authenticator |
-| **PIN/mật mã cục bộ của thiết bị** | Điều người dùng biết | Có thể được nền tảng dùng để kích hoạt credential theo chính sách |
-| **Vân tay** | Đặc điểm sinh trắc | So khớp ở thiết bị/authenticator |
-| **Khuôn mặt** | Đặc điểm sinh trắc | So khớp qua cơ chế xác minh tại thiết bị |
-| **Phương thức cục bộ khác** | Tùy cơ chế được chứng thực | Phải đánh giá authenticator và chính sách áp dụng |
+| **Security key PIN** | Something the user knows | PIN checked inside the authenticator's mechanism |
+| **Local device PIN/passcode** | Something the user knows | Can be used by the platform to activate the credential per policy |
+| **Fingerprint** | Biometric characteristic | Matched on the device/authenticator |
+| **Facial recognition** | Biometric characteristic | Matched via on-device verification mechanism |
+| **Other local method** | Depends on certified mechanism | Authenticator and applicable policy must be evaluated |
 
-Khi phép kiểm tra cục bộ thành công, authenticator có thể đặt cờ **UV** trong dữ liệu WebAuthn đã được bảo vệ bằng chữ ký. RP xác minh **cờ và chữ ký**, chứ thông thường **không nhận PIN, ảnh khuôn mặt hoặc mẫu vân tay thô**.
+When the local check succeeds, the authenticator can set the **UV** flag in signature-protected WebAuthn data. The RP verifies the **flag and signature**, and normally **does not receive the PIN, facial image, or raw fingerprint template**.
 
-### UV có ý nghĩa gì, và không có ý nghĩa gì?
+### What Does UV Mean, and What Does It Not Mean?
 
-UV cho RP bằng chứng rằng **authenticator báo đã thực hiện xác minh người dùng** theo cơ chế của nó. Tuy nhiên:
+UV gives the RP evidence that **the authenticator reports having verified the user** via its mechanism. However:
 
-- Cờ UV **không cho biết nhất thiết là vân tay hay PIN** đã được dùng.
-- Nó **không tự xác định tên hay danh tính pháp lý** của người vừa xác minh.
-- Nếu nhiều người cùng biết PIN hoặc được đăng ký sinh trắc trên một thiết bị dùng chung, UV không thể tự phân biệt họ ở cấp RP.
-- Độ tin cậy của UV phụ thuộc **authenticator, cấu hình, bảo vệ khóa, đường dẫn client và bằng chứng nguồn gốc thiết bị** khi chính sách cần.
+- The UV flag **does not necessarily reveal whether a fingerprint or PIN** was used.
+- It **does not by itself determine the legal name or identity** of the person who just verified.
+- If multiple people know the PIN or have enrolled biometrics on a shared device, UV cannot distinguish them at the RP level.
+- UV trustworthiness depends on the **authenticator, configuration, key protection, client path, and device provenance evidence** when required by policy.
 
-**Không dùng câu “đã chạm khóa” thay cho “đã xác minh người dùng”.** Hai sự kiện có mục đích bảo mật khác nhau.
+**Do not use "touched the key" interchangeably with "verified the user."** The two events serve different security purposes.
 
-## 5. Bảng đối chiếu UP và UV
+## 5. Comparing UP and UV
 
-| Câu hỏi | **UP – hiện diện** | **UV – xác minh** |
+| Question | **UP – Presence** | **UV – Verification** |
 | --- | --- | --- |
-| Điều gì được xác nhận? | Có tương tác với authenticator | Có xác minh người được phép dùng authenticator |
-| Ví dụ | Chạm khóa | PIN, vân tay, khuôn mặt |
-| Có yêu cầu bí mật/đặc điểm cá nhân không? | Không nhất thiết | Có cơ chế xác minh cục bộ tương ứng |
-| Cờ trong WebAuthn | `UP` | `UV` |
-| Một mình đủ tạo MFA không? | **Không** | **Chưa thể kết luận nếu tách khỏi quyền kiểm soát khóa và chính sách** |
-| Có thể được dùng trong một thao tác? | Có | Có |
-| Liên quan đến bằng chứng sở hữu khóa? | Thể hiện tương tác với authenticator | Bổ sung yếu tố kích hoạt việc dùng khóa |
-| Có tự chứng minh đúng giao dịch hay đúng người ngoài đời? | Không | Không |
+| What is confirmed? | Interaction occurred with the authenticator | The person authorized to use the authenticator was verified |
+| Example | Touching the key | PIN, fingerprint, facial recognition |
+| Requires a secret/personal trait? | Not necessarily | Requires a corresponding local verification mechanism |
+| Flag in WebAuthn | `UP` | `UV` |
+| Sufficient alone to form MFA? | **No** | **Cannot conclude without considering key control and policy** |
+| Can both occur in one action? | Yes | Yes |
+| Relation to proof of key possession? | Demonstrates interaction with authenticator | Adds an activation factor for using the key |
+| Proves exact transaction or real-world person? | No | No |
 
-**Cả UP và UV đều không thay thế chữ ký WebAuthn.** Chữ ký chứng minh quyền kiểm soát khóa của credential; UP/UV cung cấp thông tin về **cách authenticator cho phép thực hiện thao tác đó**.
+**Neither UP nor UV replaces the WebAuthn signature.** The signature proves control of the credential's key; UP/UV provide information about **how the authenticator authorized performing that operation**.
 
-## 6. Khi nào một thao tác xác thực được coi là MFA?
+## 6. When Is an Authentication Operation Considered MFA?
 
-MFA đòi **ít nhất hai loại yếu tố xác thực khác nhau** được chứng minh theo một quy trình đủ tin cậy.
+MFA requires **at least two different authentication factor categories** proved through a sufficiently trustworthy process.
 
-Ba nhóm yếu tố phổ biến:
+Three common factor categories:
 
-1. **Điều biết:** mật khẩu, PIN hoặc bí mật kích hoạt mà người dùng nhớ.
-2. **Điều sở hữu/kiểm soát:** khóa bảo mật, thiết bị/authenticator giữ khóa mật mã.
-3. **Đặc điểm vốn có:** sinh trắc học được xác minh theo cơ chế phù hợp.
+1. **Knowledge:** password, PIN, or activation secret the user remembers.
+2. **Possession/control:** security key, device/authenticator holding cryptographic keys.
+3. **Inherence:** biometrics verified through an appropriate mechanism.
 
-Trong WebAuthn, có hai cách cấu thành MFA cần phân biệt.
+In WebAuthn, two ways of constituting MFA must be distinguished.
 
-### Cách A — Hai authenticator/yếu tố phối hợp
+### Approach A — Two Coordinated Authenticators/Factors
 
-Một dịch vụ yêu cầu:
+A service requires:
 
-- **Mật khẩu tài khoản** được verifier kiểm tra.
-- **Khóa FIDO chỉ cần UP** được verifier xác thực bằng chữ ký hợp lệ.
+- **Account password** verified by the verifier.
+- **UP-only FIDO key** verified by the verifier via valid signature.
 
-Nếu mật khẩu và việc kiểm soát khóa là **hai bằng chứng độc lập**, đó có thể là MFA: *điều biết + điều sở hữu*. Khóa FIDO không nhất thiết phải có PIN riêng trong trường hợp này.
+If the password and key control are **two independent pieces of evidence**, this can be MFA: *knowledge + possession*. The FIDO key does not necessarily need its own PIN in this case.
 
-### Cách B — Một authenticator mật mã đa yếu tố
+### Approach B — One Multi-Factor Cryptographic Authenticator
 
-Một passkey/authenticator có:
+A passkey/authenticator has:
 
-- Khóa mật mã được bảo vệ và chỉ authenticator được phép sử dụng.
-- **PIN hoặc sinh trắc cục bộ** cần thiết để kích hoạt thao tác xác thực.
-- Dữ liệu WebAuthn có **UV hợp lệ**, RP kiểm tra và enforce đúng.
+- A protected cryptographic key usable only by the authenticator.
+- **Local PIN or biometrics** required to activate the authentication operation.
+- WebAuthn data with **valid UV**, checked and enforced properly by the RP.
 
-Khi các điều kiện kỹ thuật và chính sách đáp ứng, đây có thể là một **multi-factor cryptographic authenticator**: quyền kiểm soát khóa + yếu tố kích hoạt. Người dùng có thể đăng nhập **không mật khẩu tài khoản** mà vẫn có MFA.
+When technical and policy conditions are met, this can act as a **multi-factor cryptographic authenticator**: key control + activation factor. Users can sign in **without an account password** and still have MFA.
 
-**Không chỉ đếm số bước trên giao diện.** Một lần dùng passkey với UV có thể kiểm tra hai yếu tố; hai màn hình hỏi mật khẩu và câu hỏi bí mật vẫn chỉ thuộc một nhóm *điều biết*.
+**Do not just count screens in the UI.** One passkey use with UV can verify two factors; two screens asking for a password and a security question still belong only to *knowledge*.
 
-## 7. Ma trận trường hợp: UP, UV và MFA
+## 7. Case Matrix: UP, UV, and MFA
 
-| Luồng | Có UP/UV? | Những yếu tố thực sự tham gia | Có thể đáp ứng MFA? |
+| Flow | Has UP/UV? | Factors Actually Participating | Can Satisfy MFA? |
 | --- | --- | --- | --- |
-| Mật khẩu duy nhất | Không áp dụng WebAuthn | Điều biết | **Không** |
-| Khóa FIDO chỉ chạm, không mật khẩu | UP, không UV | Quyền kiểm soát khóa | **Không chỉ nhờ UP** |
-| Mật khẩu + khóa FIDO chỉ chạm | UP, không UV trên khóa | Điều biết + sở hữu khóa | **Có**, nếu cả hai được xác minh đúng |
-| Passkey + PIN cục bộ, không mật khẩu | UP/UV hợp lệ theo giao thức | Sở hữu khóa + điều biết | **Có thể có**, nếu authenticator/policy đáp ứng |
-| Passkey + sinh trắc cục bộ, không mật khẩu | UP/UV hợp lệ theo giao thức | Sở hữu khóa + đặc điểm vốn có | **Có thể có**, nếu authenticator/policy đáp ứng |
-| Passkey được chấp nhận khi UV không có | UP, UV = 0 | Thường chỉ chứng minh khóa | **Không tự đáp ứng MFA** nếu không có yếu tố khác |
-| Hai mật khẩu liên tiếp | Không áp dụng WebAuthn | Hai lần “điều biết” | **Không** |
-| Mật khẩu + passkey có UV | UP/UV nếu được enforce | Có thể có nhiều yếu tố | **Có**, nhưng không được suy ra mức AAL cao chỉ từ số bước |
+| Password only | WebAuthn N/A | Knowledge | **No** |
+| Touch-only FIDO key, no password | UP, no UV | Key control | **Not solely via UP** |
+| Password + touch-only FIDO key | UP, no UV on key | Knowledge + key possession | **Yes**, if both are properly verified |
+| Passkey + local PIN, no password | Valid UP/UV per protocol | Key possession + knowledge | **Possibly**, if authenticator/policy qualify |
+| Passkey + local biometrics, no password | Valid UP/UV per protocol | Key possession + inherence | **Possibly**, if authenticator/policy qualify |
+| Passkey accepted when UV is absent | UP, UV = 0 | Usually proves key only | **Does not satisfy MFA alone** without another factor |
+| Two consecutive passwords | WebAuthn N/A | Two instances of "knowledge" | **No** |
+| Password + passkey with UV | UP/UV if enforced | Can involve multiple factors | **Yes**, though high AAL cannot be inferred solely from step count |
 
-**“Có thể có”** không phải lời chứng nhận AAL hay FIPS. Cần xác minh cơ chế kích hoạt, quyền kiểm soát khóa, khả năng xuất/đồng bộ, cách verifier xử lý UV và vòng đời đăng ký/khôi phục.
+**"Possibly"** is not an AAL or FIPS certification. One must verify the activation mechanism, key control, exportability/syncing, how the verifier handles UV, and the enrollment/recovery lifecycle.
 
-### Ví dụ dễ mắc sai lầm
+### Common Pitfall Example
 
-Một dịch vụ **không yêu cầu UV**; người dùng đăng nhập bằng khóa chỉ cần chạm. Nhà cung cấp gọi sản phẩm là “passwordless MFA” vì không có mật khẩu và có khóa FIDO. Đây là tuyên bố **không được suy ra chỉ từ luồng vừa mô tả**: dịch vụ đã có xác thực mật mã chống phishing, nhưng chưa chứng minh yếu tố thứ hai.
+A service **does not require UV**; users sign in with a touch-only key. The vendor markets the product as "passwordless MFA" because there is no password and a FIDO key is used. That claim **cannot be inferred from the described flow alone**: the service has phishing-resistant cryptographic authentication, yet has not proved a second factor.
 
-Ngược lại, khóa chỉ chạm có thể **là yếu tố thứ hai rất hữu ích** khi được ghép với mật khẩu tài khoản.
+Conversely, a touch-only key can be a **very useful second factor** when paired with an account password.
 
-## 8. WebAuthn yêu cầu UV ở mức nào?
+## 8. At What Level Does WebAuthn Request UV?
 
-WebAuthn cho phép RP thể hiện nhu cầu xác minh người dùng qua ba giá trị:
+WebAuthn lets an RP express its need for user verification via three values:
 
-| `userVerification` | Ý định của RP | Hệ quả với xác thực |
+| `userVerification` | RP Intent | Consequence for Authentication |
 | --- | --- | --- |
-| `required` | **Bắt buộc UV** | Nếu không thực hiện được UV, luồng phải thất bại; RP kiểm tra UV trong phản hồi |
-| `preferred` | **Ưu tiên UV** | Có thể chấp nhận phản hồi không có UV, tùy chính sách |
-| `discouraged` | **Không yêu cầu/không mong UV** | Không nên dựa vào UV để xác nhận MFA; không có nghĩa cấm mọi authenticator tự xác minh |
+| `required` | **Mandatory UV** | If UV cannot be performed, the flow must fail; RP checks UV in response |
+| `preferred` | **Prefer UV** | May accept a response without UV, depending on policy |
+| `discouraged` | **Not requested/not desired** | Should not rely on UV to confirm MFA; does not prohibit all authenticators from verifying anyway |
 
-Đây là chính sách được gửi trong **yêu cầu tạo/lấy credential**, nhưng **quyết định tin cậy cuối cùng phải nằm ở verifier**.
+This is a policy sent in the **credential creation/retrieval request**, yet **the final trust decision must reside in the verifier**.
 
-### Cạm bẫy với `preferred`
+### The Pitfall with `preferred`
 
-Nếu ứng dụng muốn **bắt buộc MFA** nhưng gửi `preferred`, một authenticator có thể trả phản hồi **UV = 0**. Nếu backend vẫn cho đăng nhập như một trường hợp MFA, hệ thống đã **nâng mức bảo đảm sai**.
+If an application intends to **enforce MFA** yet sends `preferred`, an authenticator may return a response with **UV = 0**. If the backend still allows sign-in as an MFA case, the system has **falsely elevated the assurance level**.
 
-Vì vậy, với luồng passwordless cần UV để đáp ứng MFA:
+Therefore, for passwordless flows needing UV to satisfy MFA:
 
-- RP yêu cầu `userVerification: required` theo giao thức.
-- RP kiểm tra cờ UV trong kết quả đã xác minh chữ ký.
-- Nếu UV không có, RP **không ghi nhận “đã đạt MFA”**; từ chối hoặc yêu cầu một yếu tố khác tùy chính sách.
-- Kiểm tra nhất quán cả **đăng ký** và **đăng nhập**, tránh đăng ký cấu hình một kiểu, thực thi kiểu khác.
+- RP requests `userVerification: required` in the protocol.
+- RP checks the UV flag in the signature-verified result.
+- If UV is absent, RP **must not mark "MFA satisfied"**; reject or require another factor per policy.
+- Enforce consistently across both **registration** and **sign-in**, avoiding configuring one way at registration and enforcing another way later.
 
-**Tuy nhiên, `required` + UV = 1 chưa phải chứng nhận AAL hoàn chỉnh**. Còn phải xét cơ chế authenticator, quản lý credential, khôi phục tài khoản và các yêu cầu khác.
+**However, `required` + UV = 1 is not yet a complete AAL certification.** Authenticator mechanisms, credential management, account recovery, and other requirements must still be considered.
 
-## 9. UP/UV được đưa vào bằng chứng mật mã như thế nào?
+## 9. How Are UP/UV Included in Cryptographic Evidence?
 
-Trong WebAuthn, authenticator trả về **authenticatorData**. Trong đó có:
+In WebAuthn, the authenticator returns **authenticatorData**. It contains:
 
-- Giá trị băm của **RP ID** (`rpIdHash`).
-- Byte cờ, gồm **UP** và **UV**.
-- Một số trạng thái/metadata liên quan, có thể có counter hoặc dữ liệu mở rộng.
+- Hash of the **RP ID** (`rpIdHash`).
+- Flags byte, including **UP** and **UV**.
+- Related state/metadata, potentially including a counter or extension data.
 
-Khi xác thực, authenticator tạo chữ ký trên dữ liệu authenticator và bản băm của dữ liệu client chứa **challenge/origin**. Nhờ vậy verifier có thể kiểm tra rằng các cờ liên quan là một phần của kết quả được bảo vệ bằng chữ ký **từ đúng credential**.
+During authentication, the authenticator creates a signature over authenticator data and the hash of client data containing **challenge/origin**. Thus the verifier can check that the relevant flags are part of the signature-protected output **from the right credential**.
 
 ```text
-Yêu cầu từ RP:
+Request from RP:
   challenge + RP ID + userVerification policy
                      |
                      v
-Authenticator thực hiện xác thực:
-  (tương tác UP) + (xác minh UV nếu cần)
+Authenticator performs authentication:
+  (UP interaction) + (UV verification if needed)
                      |
                      v
-Kết quả:
+Result:
   authenticatorData { rpIdHash, flags: UP/UV/... }
   clientDataJSON { challenge, origin, type, ... }
   signature
                      |
                      v
-RP xác minh chữ ký + challenge + RP ID + origin
-  và kiểm tra UP/UV đúng chính sách
+RP verifies signature + challenge + RP ID + origin
+  and checks UP/UV per policy
 ```
 
-**Không lấy cờ UV từ một giá trị do client tự khai báo không được bảo vệ rồi tin ngay.** Trạng thái phải được lấy từ **phản hồi WebAuthn đã được xác minh đúng**, và credential phải gắn với tài khoản được yêu cầu.
+**Do not read the UV flag from an unprotected client-declared value and immediately trust it.** State must come from the **properly verified WebAuthn response**, and the credential must be bound to the requested account.
 
-## 10. Verifier phải kiểm tra những gì?
+## 10. What Must the Verifier Check?
 
-Một RP triển khai WebAuthn nên có ít nhất các điều kiện tương ứng với thuật toán kiểm tra của chuẩn:
+An RP implementing WebAuthn must enforce at minimum the conditions matching the standard's verification algorithm:
 
-1. **Challenge** khớp yêu cầu vừa phát, có hạn, gắn với giao dịch/phiên đang xử lý.
-2. **Origin** phù hợp ứng dụng/tên miền được RP chấp nhận, gồm các quy tắc đặc biệt chỉ khi được cấu hình rõ.
-3. **RP ID** khớp và `rpIdHash` trong authenticatorData chính xác.
-4. **Loại tác vụ** đúng: phản hồi xác thực không bị nhầm với đăng ký.
-5. **Credential ID/public key** thuộc đúng tài khoản/được phép cho yêu cầu hiện tại.
-6. **Chữ ký** hợp lệ và che phủ dữ liệu chuẩn quy định.
-7. **UP** đáp ứng yêu cầu kiểm tra hiện diện theo WebAuthn.
-8. **UV** bằng 1 nếu RP yêu cầu user verification.
-9. Những thông tin bổ sung như **counter, backup flags, extensions** được xử lý đúng theo định nghĩa và chính sách.
-10. **Chống replay và kiểm soát phiên**: một phản hồi không được dùng lại cho yêu cầu khác, và sau đăng nhập quyền được cấp phù hợp.
+1. **Challenge** matches the recently issued request, is unexpired, and is bound to the active transaction/session.
+2. **Origin** matches an application/domain accepted by the RP, including special rules only when explicitly configured.
+3. **RP ID** matches and `rpIdHash` in authenticatorData is accurate.
+4. **Operation type** is right: an authentication response is not confused with registration.
+5. **Credential ID/public key** belongs to the right account and is permitted for the current request.
+6. **Signature** is valid and covers the specification-defined data.
+7. **UP** satisfies the WebAuthn presence check requirement.
+8. **UV** equals 1 if the RP requires user verification.
+9. Supplemental data like **counter, backup flags, and extensions** are processed correctly per definitions and policy.
+10. **Replay prevention and session controls:** a response cannot be reused for another request, and post-login privileges are granted appropriately.
 
-**Quy trình không chỉ là “nhìn UV = 1”.** Một cờ UV lấy từ phản hồi không có chữ ký hợp lệ hoặc gắn sai challenge/RP **không chứng minh gì đáng tin cậy**.
+**The process is not merely "looking for UV = 1."** A UV flag taken from a response without a valid signature or bound to the wrong challenge/RP **proves nothing trustworthy**.
 
-### Luồng quyết định mẫu (giả mã trung lập)
+### Sample Decision Flow (Language-Neutral Pseudocode)
 
 ```text
-Khi nhận kết quả WebAuthn:
-    Nếu challenge / origin / RP ID / credential không hợp lệ:
-        TỪ CHỐI
+Upon receiving WebAuthn result:
+    If challenge / origin / RP ID / credential is invalid:
+        REJECT
 
-    Nếu chữ ký không hợp lệ:
-        TỪ CHỐI
+    If signature is invalid:
+        REJECT
 
-    Nếu không có UP theo điều kiện giao thức:
-        TỪ CHỐI
+    If UP is missing per protocol conditions:
+        REJECT
 
-    Nếu chính sách yêu cầu UV:
-        Nếu UV != 1:
-            TỪ CHỐI hoặc yêu cầu yếu tố khác
-        Ngược lại:
-            đánh dấu đã đáp ứng yêu cầu UV cho giao dịch
+    If policy requires UV:
+        If UV != 1:
+            REJECT or require another factor
+        Else:
+            mark UV requirement satisfied for transaction
 
-    Nếu chính sách cần hai yếu tố:
-        XÁC MINH thực sự có hai loại yếu tố được chứng minh
-        Không suy diễn chỉ từ tên thiết bị hay chữ "passkey"
+    If policy requires two factors:
+        VERIFY two distinct factor categories were actually proved
+        Do not infer solely from device name or the word "passkey"
 
-    Nếu mọi điều kiện đều đạt:
-        CẤP PHIÊN và mức bảo đảm được phép
+    If all conditions pass:
+        ISSUE SESSION and permitted assurance level
 ```
 
-Đây là **mô hình kiểm tra**, không phải mã nguồn có thể chạy; triển khai thực tế cần thư viện/stack WebAuthn tuân thủ chuẩn và các kiểm soát phiên, đăng ký, thu hồi phù hợp.
+This is a **verification model**, not runnable source code; real implementations need standards-compliant WebAuthn libraries/stacks alongside appropriate session, registration, and revocation controls.
 
-## 11. PIN của authenticator khác mật khẩu tài khoản
+## 11. Authenticator PIN Differs from Account Password
 
-Hai chuỗi ký tự người dùng nhập có thể trông giống nhau nhưng khác **nơi kiểm tra** và **mục đích**.
+Two strings entered by a user can look alike yet differ in **where they are verified** and **their purpose**.
 
-| Đặc điểm | Mật khẩu tài khoản | PIN kích hoạt authenticator |
+| Feature | Account Password | Authenticator Activation PIN |
 | --- | --- | --- |
-| Thành phần kiểm tra | Dịch vụ/verifier hoặc hệ thống xác thực tương ứng | Authenticator hoặc môi trường cục bộ được tin cậy |
-| Mục đích | Chứng minh điều biết với dịch vụ | Cho phép sử dụng khóa riêng đang được bảo vệ |
-| Có cần gửi nguyên PIN đến RP? | Không áp dụng cho PIN; mật khẩu đi qua luồng xác thực của dịch vụ | **Không**; RP thường chỉ nhận bằng chứng WebAuthn |
-| Lộ PIN có đủ dùng passkey từ xa không? | Không cùng ngữ cảnh | Thường **chưa đủ** nếu kẻ tấn công không có quyền kiểm soát credential/thiết bị |
-| Rủi ro chính | Phishing, tái sử dụng, đoán mật khẩu | PIN yếu, nhập nhầm giao diện, lộ thiết bị, giới hạn thử |
+| Verifying component | Service/verifier or corresponding auth system | Authenticator or trusted local environment |
+| Purpose | Proves something known to the service | Authorizes use of the protected private key |
+| Sent raw to RP? | N/A for PIN; password goes through service auth flow | **No**; RP typically receives only WebAuthn evidence |
+| Is exposing PIN enough to use passkey remotely? | Different context | Usually **insufficient** if attacker lacks control of credential/device |
+| Primary risks | Phishing, reuse, password guessing | Weak PIN, entering on wrong UI, device loss, retry limits |
 
-PIN nội bộ của khóa bảo mật là **activation secret**; nó không biến thành “mật khẩu website” chỉ vì người dùng phải nhập số. Authenticator phải hạn chế thử sai và bảo vệ quyền sử dụng private key theo mức bảo đảm cần đạt.
+An internal security-key PIN is an **activation secret**; it does not turn into a "website password" merely because the user has to type digits. The authenticator must limit wrong attempts and protect private-key usage per required assurance level.
 
-**Không tự kết luận một thiết bị đang mở khóa là RP đã có UV cho một assertion mới.** Cần xem cơ chế WebAuthn thực sự được thực hiện và UV flag của kết quả được kiểm tra.
+**Do not automatically conclude an unlocked device means the RP received UV for a new assertion.** Inspect the actual WebAuthn mechanism executed and verify the UV flag in the result.
 
-## 12. Vân tay, khuôn mặt và sinh trắc học có vai trò gì?
+## 12. What Role Do Fingerprints, Faces, and Biometrics Play?
 
-Sinh trắc học có thể được authenticator sử dụng để **kích hoạt quyền dùng khóa**. Trong mô hình WebAuthn thông thường:
+Biometrics can be used by an authenticator to **activate key usage permission**. In the standard WebAuthn model:
 
-1. Thiết bị tiếp nhận mẫu sinh trắc (ví dụ ảnh/vân tay).
-2. Cơ chế cục bộ so sánh với dữ liệu tham chiếu được bảo vệ.
-3. Nếu thành công, authenticator cho phép thực hiện thao tác mật mã.
-4. RP nhận **chữ ký và tín hiệu UV** theo WebAuthn, **không cần nhận mẫu vân tay/khuôn mặt gốc**.
+1. Device captures a biometric sample (e.g., fingerprint/image).
+2. Local mechanism compares against protected reference data.
+3. If matched, the authenticator permits performing the cryptographic operation.
+4. RP receives the **signature and UV signal** per WebAuthn, **without needing the original fingerprint/face template**.
 
-NIST SP 800-63B-4 nhấn mạnh **đặc điểm sinh trắc không phải một authenticator độc lập tự nó**: khi dùng làm yếu tố xác thực, cần gắn với authenticator vật lý theo yêu cầu phù hợp.
+NIST SP 800-63B-4 emphasizes that **a biometric characteristic is not a standalone authenticator on its own**: when used as an authentication factor, it must be bound to a physical authenticator per appropriate requirements.
 
-### Các rủi ro đặc thù
+### Specific Risks
 
-- **False match/false non-match:** nhận nhầm hoặc từ chối nhầm người hợp lệ.
-- **Presentation attack:** dùng bản sao dấu vân tay, ảnh, mặt nạ hoặc kỹ thuật đánh lừa cảm biến.
-- **Dữ liệu sinh trắc bị lộ:** khó “thay mới” vân tay như thay PIN.
-- **Dùng chung thiết bị:** nhiều người có thể được đăng ký sinh trắc, UV không xác định riêng ai ở dịch vụ.
-- **Khả năng tiếp cận:** không phải ai cũng dùng được một loại cảm biến.
+- **False match/false non-match:** falsely accepting an imposter or falsely rejecting a legitimate user.
+- **Presentation attack:** using spoofed fingerprints, photos, masks, or sensor-deceiving techniques.
+- **Exposed biometric data:** hard to "rotate" a fingerprint like changing a PIN.
+- **Shared devices:** multiple people may enroll biometrics on one device; UV does not identify which person at the service level.
+- **Accessibility:** not everyone can use a given sensor type.
 
-**Biện pháp tốt:** ưu tiên xử lý sinh trắc tại thiết bị, bảo vệ dữ liệu tham chiếu, giới hạn thử, có chống giả mạo thích hợp và cho phép một phương án kích hoạt thay thế như PIN **khi chính sách cho phép**.
+**Best practices:** prefer on-device biometric processing, protect reference data, enforce retry limits, implement appropriate anti-spoofing, and permit an alternative activation method such as a PIN **when policy allows**.
 
-### UV không phải “website vừa quét khuôn mặt của bạn”
+### UV Does Not Mean "The Website Just Scanned Your Face"
 
-RP thường không có dữ liệu để biết **vừa dùng khuôn mặt, vân tay hay PIN**. Nó nhận một tín hiệu đã được authenticator bảo vệ. Nếu chính sách pháp lý/thiết bị yêu cầu chính xác phương thức xác minh hoặc phần cứng cụ thể, cần cơ chế đánh giá và bằng chứng bổ sung; không suy ra chỉ từ UV = 1.
+The RP normally lacks data to know **whether face, fingerprint, or PIN was used**. It receives an authenticator-protected signal. If regulatory/device policies require an exact verification modality or specific hardware, supplemental assessment and evidence are needed; do not infer solely from UV = 1.
 
-## 13. Sinh trắc học không đồng nghĩa nhận diện danh tính ngoài đời
+## 13. Biometrics Are Not Real-World Identity Proofing
 
-Ba khái niệm cần tách:
+Three concepts must be separated:
 
-- **Biometric recognition:** máy kiểm tra một đặc điểm sinh trắc có khớp dữ liệu tham chiếu hay không.
-- **User Verification (UV):** authenticator xác nhận một người được phép dùng credential theo cơ chế cục bộ.
-- **Identity proofing:** tổ chức kiểm tra danh tính thực của người đăng ký, một quá trình riêng.
+- **Biometric recognition:** machine checking whether a biometric trait matches reference data.
+- **User Verification (UV):** authenticator confirming a person is permitted to use a credential via a local mechanism.
+- **Identity proofing:** organization verifying a registrant's real-world identity, a separate process.
 
-Một kẻ tấn công có thể đăng ký **thiết bị của mình** vào tài khoản người khác thông qua quy trình khôi phục yếu. Sau đó họ dùng **vân tay thật của chính mình** để thực hiện UV trên thiết bị đó. UV thành công, nhưng **liên kết tài khoản–authenticator đã sai từ lúc đăng ký**.
+An attacker can register **their own device** to someone else's account via a weak recovery flow. Afterward they use **their own real fingerprint** to pass UV on that device. UV succeeds, yet **the account–authenticator binding was wrong from registration**.
 
-Vì vậy, **UV không sửa được enrollment bị lạm dụng**. Muốn an toàn phải bảo vệ cả lúc cấp credential, thêm/xóa passkey, khôi phục và thu hồi tài khoản.
+Therefore, **UV cannot fix abused enrollment**. Security requires protecting credential issuance, passkey addition/removal, recovery, and account revocation.
 
-## 14. Cần xác minh lại mỗi lần hay chỉ cần từng mở khóa máy?
+## 14. Re-Verify Every Time or Just Device Unlock?
 
-Với những thao tác nhạy cảm, nhiều người nghĩ cứ **UV = 1** nghĩa là người dùng vừa quét vân tay trong giây trước. Suy luận này không luôn đúng.
+For sensitive operations, many assume **UV = 1** means the user scanned their fingerprint one second ago. This inference does not always hold.
 
-Tùy authenticator/nền tảng, việc xác minh cục bộ có thể được **quản lý theo phiên hoặc cơ chế kích hoạt**. Một kết quả UV chứng minh authenticator báo đã áp dụng user verification trong giao dịch theo quy tắc của nó; RP **không được tự suy ra thời điểm quét sinh trắc chính xác hoặc một màn hình nhắc cụ thể** chỉ từ cờ UV.
+Depending on the authenticator/platform, local verification may be **managed by a session or activation cache**. A UV result proves the authenticator reports applying user verification in the transaction per its rules; the RP **must not assume the exact timestamp of a biometric scan or a specific UI prompt** solely from the UV flag.
 
-Với hệ thống cần xác thực lại cho giao dịch giá trị cao:
+For systems needing re-authentication on high-value transactions:
 
-- Xác định **mức bảo đảm** và **độ mới của phiên** mà nghiệp vụ cần.
-- Phát một **yêu cầu WebAuthn mới** có challenge riêng và yêu cầu UV thích hợp.
-- Bảo đảm chính sách authenticator/activation factor phù hợp với yêu cầu; với chuẩn nghiêm ngặt, xem yêu cầu kích hoạt trong từng sự kiện.
-- Kết hợp xác nhận **ngữ cảnh giao dịch** nếu cần (đối tượng nhận, số tiền, quyền sắp cấp).
-- Không dùng cờ UV thay thế bảo vệ thiết bị, session hoặc kiểm tra quyền.
+- Define the **assurance level** and **session freshness** required by the business process.
+- Issue a **fresh WebAuthn request** with its own challenge and appropriate UV requirement.
+- Ensure authenticator/activation factor policies match requirements; for strict standards, review per-event activation requirements.
+- Combine with **transaction context confirmation** if needed (recipient, amount, privileges to grant).
+- Never use the UV flag to replace endpoint protection, session protection, or authorization checks.
 
-**Step-up authentication** là yêu cầu tăng bảo đảm ở thời điểm rủi ro cao. Nó không đồng nghĩa với việc cứ hiển thị thêm một nút xác nhận chung chung.
+**Step-up authentication** is requesting higher assurance at high-risk moments. It is not synonymous with merely showing another generic confirmation button.
 
-## 15. Passwordless, MFA và chống phishing là ba thuộc tính khác nhau
+## 15. Passwordless, MFA, and Phishing-Resistant Are Three Different Properties
 
-Hãy đánh giá riêng:
+Evaluate them separately:
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Property | Question | Example |
 | --- | --- | --- |
-| **Passwordless** | Có bỏ yêu cầu nhập mật khẩu tài khoản trong luồng này không? | Passkey đăng nhập trực tiếp |
-| **MFA** | Có hai loại yếu tố độc lập được chứng minh không? | Khóa sở hữu + PIN/biometric, hoặc mật khẩu + khóa |
-| **Phishing-resistant** | Bằng chứng có ràng buộc mật mã với dịch vụ đích để không thể dùng lại từ origin giả thông thường không? | WebAuthn với RP ID/origin được xác minh đúng |
+| **Passwordless** | Is entering an account password omitted in this flow? | Direct passkey sign-in |
+| **MFA** | Are two independent factor categories proved? | Key possession + PIN/biometrics, or password + key |
+| **Phishing-resistant** | Is evidence cryptographically bound to the target service so it cannot be reused from typical fake origins? | WebAuthn with properly verified RP ID/origin |
 
-Ví dụ một khóa FIDO chỉ chạm có thể **passwordless và phishing-resistant** nhưng chưa đủ **MFA** nếu không có yếu tố khác. Một luồng mật khẩu + TOTP là **MFA** nhưng không passwordless và không có cơ chế chống phishing dựa trên origin như WebAuthn. Một passkey có UV được enforce đúng có thể hội tụ **cả ba**, tùy cấu hình và yêu cầu bảo đảm.
+For example, a touch-only FIDO key can be **passwordless and phishing-resistant** yet fail **MFA** without another factor. A password + TOTP flow is **MFA** but neither passwordless nor possessing WebAuthn's origin-based phishing resistance. A passkey with properly enforced UV can combine **all three**, depending on configuration and assurance requirements.
 
-**Không dùng một nhãn tiếp thị thay cho đánh giá kỹ thuật.**
+**Never substitute a marketing label for technical evaluation.**
 
-## 16. Các dạng authenticator FIDO và tác động tới MFA
+## 16. FIDO Authenticator Forms and MFA Impact
 
-| Authenticator | Dấu hiệu hiện diện | Khả năng UV | Lưu ý khi kết luận MFA |
+| Authenticator | Presence Signal | UV Capability | Notes When Concluding MFA |
 | --- | --- | --- | --- |
-| **Khóa FIDO chỉ chạm** | Chạm khóa | Có thể không có | Là yếu tố sở hữu; cần thêm yếu tố độc lập |
-| **Khóa bảo mật có PIN** | Tương tác với khóa | PIN nếu được yêu cầu/kiểm tra | Có thể là authenticator đa yếu tố |
-| **Khóa có cảm biến sinh trắc** | Tương tác với khóa | Sinh trắc/PIN tùy thiết kế | Kiểm tra chính sách UV và nguồn gốc thiết bị |
-| **Platform authenticator trên điện thoại** | Tương tác ở điện thoại | PIN/sinh trắc theo hệ điều hành | Không tự suy ra mức bảo đảm từ thương hiệu máy |
-| **Passkey đồng bộ** | Tương tác trên thiết bị nhận khóa | UV cục bộ tùy chính sách | Đánh giá bảo vệ sync account và khả năng xuất khóa |
-| **Passkey gắn thiết bị** | Tương tác ở thiết bị chứa khóa | UV tùy thiết kế | Kiểm tra thật khả năng không xuất khóa nếu policy yêu cầu |
+| **Touch-only FIDO key** | Touch key | Possibly none | Possession factor; requires an independent additional factor |
+| **Security key with PIN** | Key interaction | PIN if requested/checked | Can be a multi-factor authenticator |
+| **Key with biometric sensor** | Key interaction | Biometric/PIN by design | Check UV policy and device provenance |
+| **Phone platform authenticator** | Phone interaction | OS PIN/biometrics | Do not infer assurance solely from phone brand |
+| **Synced passkey** | Interaction on key-holding device | Local UV per policy | Assess sync account protection and key exportability |
+| **Device-bound passkey** | Interaction on key-holding device | UV by design | Verify actual non-exportability if required by policy |
 
-**Tên thiết bị không bảo đảm UV luôn xảy ra.** Cùng một khóa có thể được dùng với chính sách UV khác nhau giữa các dịch vụ hoặc các thao tác.
+**Device name does not guarantee UV always happens.** The same key can be used with different UV policies across services or operations.
 
-### Đăng nhập trên máy tính bằng passkey trong điện thoại
+### Signing In on a Computer Using a Phone Passkey
 
-Khi dùng cơ chế xác thực qua thiết bị khác (*cross-device/hybrid*), trình duyệt có thể phối hợp với điện thoại để thực hiện một yêu cầu WebAuthn. Số thiết bị không phải tiêu chí trực tiếp của MFA. Điều cần xem vẫn là **credential, quyền kiểm soát khóa, UP/UV, RP binding và việc verifier xác minh kết quả**.
+When using cross-device authentication (*cross-device/hybrid*), the browser can coordinate with a phone to fulfill a WebAuthn request. Device count is not a direct MFA criterion. What still matters is **credential, key control, UP/UV, RP binding, and verifier verification of results**.
 
-Một QR dùng để bắt đầu kết nối thiết bị **không tự trở thành yếu tố xác thực**; bảo đảm đến từ các bước mật mã và xác minh người dùng thực sự diễn ra.
+A QR code used to establish device pairing **does not itself become an authentication factor**; assurance comes from the cryptographic steps and actual user verification that occur.
 
-## 17. Passkey đồng bộ, khóa gắn thiết bị và mức bảo đảm
+## 17. Synced Passkeys, Device-Bound Keys, and Assurance Levels
 
-**Passkey đồng bộ** có thể cho phép một private key/credential được khôi phục hoặc đồng bộ sang thiết bị khác thông qua một *sync fabric*. **Device-bound credential** có thể được thiết kế để khóa không xuất khỏi thiết bị/authenticator nhất định.
+**Synced passkeys** allow a private key/credential to be recovered or synced to other devices via a *sync fabric*. **Device-bound credentials** are designed so the key does not leave a specific device/authenticator.
 
-Cả hai đều có thể dùng WebAuthn và chống phishing khi được triển khai đúng. Tuy nhiên **khả năng xuất khóa và cơ chế quản lý** ảnh hưởng đến mức bảo đảm.
+Both can use WebAuthn and resist phishing when properly implemented. However, **key exportability and management mechanisms** affect assurance level.
 
-Theo **NIST SP 800-63B-4**:
+According to **NIST SP 800-63B-4**:
 
-- **AAL2** yêu cầu hai loại yếu tố; có thể dùng một authenticator mật mã đa yếu tố hoặc sự kết hợp phù hợp của hai yếu tố.
-- Passkey đồng bộ có thể được dùng ở **AAL2**, với các điều kiện bảo vệ khóa, sync fabric, xác minh người dùng và các kiểm soát cần thiết.
-- **AAL3** yêu cầu authenticator mật mã có **khóa riêng không xuất được**, khả năng chống phishing, bảo vệ phần cứng và các điều kiện bổ sung; **syncable authenticator không được sử dụng tại AAL3** theo chuẩn này.
+- **AAL2** requires two factor categories; can use a multi-factor cryptographic authenticator or an appropriate combination of two factors.
+- Synced passkeys may be used at **AAL2**, subject to key protection, sync fabric, user verification, and required control conditions.
+- **AAL3** requires a cryptographic authenticator with **non-exportable private keys**, phishing resistance, hardware protection, and additional conditions; **syncable authenticators are not permitted at AAL3** under this standard.
 
-**Không có phép suy luận “UV = 1 → AAL3”**, kể cả khi UV thực hiện bằng sinh trắc học. AAL3 còn phụ thuộc nhiều điều kiện ngoài UP/UV, gồm việc bảo vệ khóa không xuất được và yêu cầu chứng nhận thích hợp.
+**There is no inference "UV = 1 → AAL3"**, even when UV uses biometrics. AAL3 also depends on many conditions beyond UP/UV, including non-exportable key protection and appropriate validation requirements.
 
-### Các cờ backup của WebAuthn
+### WebAuthn Backup Flags
 
-Bên cạnh UP/UV, WebAuthn có:
+Alongside UP/UV, WebAuthn provides:
 
-- **BE – Backup Eligibility:** credential có được phép sao lưu/đồng bộ theo thiết kế hay không.
-- **BS – Backup State:** credential hiện được báo ở trạng thái đã sao lưu hay chưa.
+- **BE – Backup Eligibility:** whether the credential is permitted to be backed up/synced by design.
+- **BS – Backup State:** whether the credential is currently reported in a backed-up state.
 
-BE và BS có thể hỗ trợ đánh giá chính sách; **BE = 0 hoặc BS = 0 không tự chứng minh** credential đạt toàn bộ yêu cầu phần cứng/AAL3. Một RP cần xem thêm bằng chứng về authenticator, attestation và điều kiện bảo vệ khóa theo mức bảo đảm mục tiêu.
+BE and BS can support policy evaluation; **BE = 0 or BS = 0 does not by itself prove** a credential meets all hardware/AAL3 requirements. An RP must examine additional evidence regarding the authenticator, attestation, and key-protection conditions for the target assurance level.
 
-## 18. Attestation làm được gì, không làm được gì?
+## 18. What Can Attestation Do, and What Can It Not Do?
 
-**Attestation** có thể cung cấp thông tin về **loại, nguồn gốc hoặc thuộc tính của authenticator** tại giai đoạn đăng ký, giúp RP tăng độ tin cậy vào khả năng bảo vệ khóa và cơ chế UV.
+**Attestation** can provide information about **authenticator type, provenance, or attributes** during registration, helping the RP increase confidence in key protection and UV mechanisms.
 
-Nhưng:
+However:
 
-- Không phải tất cả authenticator đều cung cấp attestation giống nhau.
-- Một RP có thể không cần attestation chi tiết cho dịch vụ đại chúng có rủi ro vừa phải.
-- Attestation không thay việc kiểm tra **chữ ký và cờ UV trong từng assertion**.
-- Nó không chứng minh người đang xác thực chính là cá nhân đã được tổ chức kiểm tra danh tính.
-- Chính sách attestation quá hạn chế có thể khiến người dùng chuyển sang phương thức **yếu hơn** như SMS OTP.
+- Not all authenticators provide identical attestation.
+- An RP may not need detailed attestation for moderate-risk consumer services.
+- Attestation does not replace verifying **signatures and UV flags in every assertion**.
+- It does not prove the person authenticating is the individual identity-proofed by the organization.
+- Overly restrictive attestation policies can push users toward **weaker** methods like SMS OTP.
 
-**Cần cân bằng bảo mật và khả năng triển khai.** Trong môi trường doanh nghiệp yêu cầu khóa phần cứng đã quản lý, attestation/thiết bị được kiểm soát có thể quan trọng; với người dùng đại chúng, nên đánh giá rủi ro trước khi yêu cầu một hệ sinh thái khóa duy nhất.
+**Balance security and deployability.** In enterprise environments requiring managed hardware keys, attestation/controlled devices may be important; for general consumers, evaluate risks before mandating a single key ecosystem.
 
-## 19. Kịch bản đe dọa: UP/UV đúng nhưng tài khoản vẫn có thể bị chiếm
+## 19. Threat Scenarios: Valid UP/UV Yet Account Still Compromised
 
-### Kịch bản A — Mất khóa chỉ chạm
+### Scenario A — Lost Touch-Only Key
 
-Kẻ tấn công lấy được khóa FIDO vốn không cần PIN. Nếu dịch vụ chỉ yêu cầu khóa này để đăng nhập, người giữ khóa có thể cố sử dụng nó.
+An attacker steals a FIDO key that requires no PIN. If the service only requires this key to sign in, whoever holds the key can try using it.
 
-**Kết luận:** UP chỉ xác nhận tương tác; không chứng minh người cầm khóa là chủ tài khoản. Cần UV hoặc yếu tố khác, khả năng thu hồi credential và phương án dự phòng.
+**Conclusion:** UP only confirms interaction; it does not prove the holder is the account owner. UV or another factor, credential revocation, and backup options are required.
 
-### Kịch bản B — Passkey có UV nhưng enrollment bị lạm dụng
+### Scenario B — Passkey with UV, Yet Abused Enrollment
 
-Kẻ tấn công chiếm được một phiên tài khoản và đăng ký passkey của chính mình vì dịch vụ không yêu cầu xác thực lại. Về sau họ dùng PIN hợp lệ của mình để làm UV.
+An attacker hijacks an account session and registers their own passkey because the service did not require re-authentication. Afterward they use their own valid PIN for UV.
 
-**Kết luận:** UV chỉ chứng minh người được phép dùng **credential đang đăng ký**; nếu việc đăng ký sai, UV không cứu được quyền sở hữu tài khoản. Bảo vệ enrollment/recovery là bắt buộc.
+**Conclusion:** UV only proves someone authorized to use the **registered credential**; if registration was wrong, UV cannot save account ownership. Protecting enrollment/recovery is mandatory.
 
-### Kịch bản C — Thiết bị nhiễm mã độc
+### Scenario C — Malware-Infected Device
 
-Kẻ tấn công không xuất được khóa riêng, nhưng điều khiển trình duyệt khi phiên đã được tạo, hoặc lạm dụng thao tác trong phiên người dùng.
+The attacker cannot export the private key, yet controls the browser after the session is created, or abuses operations inside the user's session.
 
-**Kết luận:** Phishing resistance và UV không thay thế bảo vệ endpoint, cookie/session, phân quyền và kiểm soát giao dịch.
+**Conclusion:** Phishing resistance and UV do not replace endpoint protection, cookie/session protection, authorization, and transaction controls.
 
-### Kịch bản D — Không có UV nhưng backend ghi “MFA = true”
+### Scenario D — No UV, Yet Backend Records "MFA = true"
 
-RP yêu cầu WebAuthn theo kiểu `preferred`, nhận UV = 0 và vẫn gắn nhãn phiên là đa yếu tố dù không có mật khẩu hay phương thức thứ hai.
+The RP sends WebAuthn with `preferred`, receives UV = 0, and still labels the session as multi-factor despite no password or second method.
 
-**Kết luận:** Đây là **lỗi chính sách xác thực**. RP phải enforce UV hoặc kết hợp yếu tố khác trước khi cấp mức bảo đảm MFA.
+**Conclusion:** This is an **authentication policy failure**. The RP must enforce UV or combine another factor before granting MFA assurance.
 
-### Kịch bản E — Fallback yếu hơn passkey
+### Scenario E — Fallback Weaker Than Passkey
 
-Dịch vụ bắt buộc passkey + UV ở màn hình chính nhưng cho phép xóa passkey qua email hoặc help desk với thông tin dễ biết.
+A service requires passkey + UV at the main screen, yet permits deleting passkeys via email or a help desk using easily obtainable info.
 
-**Kết luận:** Luồng chính mạnh không bảo đảm toàn bộ vòng đời. Cần kiểm soát khôi phục, thông báo, log và thu hồi phiên.
+**Conclusion:** A strong primary flow does not secure the whole lifecycle. Recovery controls, alerts, logs, and session revocation are needed.
 
-## 20. Thiết kế xác thực lại (step-up) cho thao tác nhạy cảm
+## 20. Designing Step-Up Authentication for Sensitive Operations
 
-Những thao tác nên được đánh giá để yêu cầu **mức bảo đảm cao hơn hoặc xác thực lại**:
+Operations that should be evaluated for requiring **higher assurance or re-authentication**:
 
-- Thêm/xóa passkey, khóa bảo mật hoặc thiết bị tin cậy.
-- Thay email/số điện thoại khôi phục.
-- Đổi quyền quản trị, xuất dữ liệu nhạy cảm.
-- Chuyển tiền hoặc thay thông tin thụ hưởng.
-- Mở phiên mới trên thiết bị/địa điểm bất thường khi chính sách đánh giá rủi ro yêu cầu.
+- Adding/removing passkeys, security keys, or trusted devices.
+- Changing recovery email/phone number.
+- Modifying administrative privileges or exporting sensitive data.
+- Transferring funds or changing payee details.
+- Opening a new session on an unusual device/location when risk policy dictates.
 
-### Cách ra quyết định
+### Decision Matrix
 
-| Điều kiện | Quyết định mẫu |
+| Condition | Sample Decision |
 | --- | --- |
-| Phiên mới, WebAuthn UV hợp lệ và policy đủ | Cho phép thao tác trong quyền được cấp |
-| Phiên cũ cần thao tác nhạy cảm | Yêu cầu một assertion WebAuthn mới với UV hoặc một step-up khác |
-| WebAuthn chỉ UP, nhưng thao tác đòi MFA | Yêu cầu yếu tố bổ sung; không nâng mức bảo đảm tự động |
-| Không có authenticator đạt policy | Từ chối thao tác hoặc chuyển sang quy trình recovery được kiểm soát |
-| Vừa thay MFA/khôi phục tài khoản | Giám sát bổ sung, có thể giới hạn tạm hành động nhạy cảm theo chính sách |
+| Fresh session, valid WebAuthn UV, and sufficient policy | Allow operation within granted permissions |
+| Stale session needing sensitive operation | Require a fresh WebAuthn assertion with UV or another step-up |
+| UP-only WebAuthn, yet operation demands MFA | Require an additional factor; do not auto-upgrade assurance |
+| No authenticator meeting policy | Reject operation or route to controlled recovery workflow |
+| MFA/account recovery recently changed | Additional monitoring; optionally impose temporary limits on sensitive actions per policy |
 
-**Xác thực lại phải gắn với đúng mục đích và phiên**. Không chấp nhận một kết quả WebAuthn từ giao dịch A làm bằng chứng cho giao dịch B nếu không có ràng buộc phù hợp. Với giao dịch đặc biệt, phải quan tâm tới việc **người dùng nhìn thấy và phê duyệt đúng nội dung**, không chỉ yêu cầu chạm khóa.
+**Re-authentication must bind to the right purpose and session.** Do not accept a WebAuthn result from transaction A as proof for transaction B without appropriate bindings. For critical transactions, pay attention to ensuring **users see and approve the exact content**, not merely touching a key.
 
-## 21. Đăng ký, thay thế, thu hồi và phục hồi
+## 21. Registration, Replacement, Revocation, and Recovery
 
-Một cơ chế MFA phụ thuộc cả vòng đời authenticator.
+An MFA mechanism depends on the entire authenticator lifecycle.
 
-### Khi đăng ký
+### At Registration
 
-- Người dùng đã xác thực đủ mạnh để **thêm credential mới**.
-- RP phát challenge mới và xác minh registration response.
-- RP ghi đúng **credential ID/public key** vào tài khoản.
-- RP kiểm tra UV nếu chính sách enrollment yêu cầu.
-- RP lưu các thuộc tính cần thiết về loại authenticator/khả năng backup theo chính sách và quyền riêng tư.
-- Thông báo qua kênh hiện hữu khi credential mới được thêm.
+- User is sufficiently strongly authenticated to **add a new credential**.
+- RP issues a fresh challenge and verifies the registration response.
+- RP writes the exact **credential ID/public key** to the account.
+- RP verifies UV if enrollment policy requires it.
+- RP records necessary attributes on authenticator type/backup capability per policy and privacy.
+- Notify via existing verified channels when a new credential is added.
 
-### Khi thay thiết bị
+### When Replacing Devices
 
-- Không mặc định ai đang có phiên còn hiệu lực đều được thêm passkey mới.
-- Với thiết bị mất, có phương án dự phòng đã được đăng ký hoặc quy trình xác minh phục hồi độc lập.
-- Thu hồi credential không còn tin cậy; rà soát cả **session và token đang sống**.
+- Never assume anyone holding a valid session may add a new passkey.
+- For lost devices, have pre-registered backup methods or an independent recovery verification workflow.
+- Revoke untrusted credentials; review **living sessions and tokens**.
 
-### Khi phục hồi tài khoản
+### At Account Recovery
 
-- Không cho phép đường recovery dễ dàng hạ cấp thành chỉ email/SMS nếu mức bảo đảm yêu cầu mạnh hơn.
-- Bộ phận hỗ trợ có quyền reset phải được phân quyền, xác minh đúng người và có log/phê duyệt phù hợp.
-- Đảm bảo người dùng hợp lệ còn khả năng tiếp cận khi không dùng được sinh trắc học.
+- Do not allow recovery paths to easily downgrade to email/SMS-only when higher assurance is required.
+- Support staff with reset authority must be authorized, verify the right person, and have appropriate logging/approvals.
+- Ensure legitimate users retain accessibility when unable to use biometrics.
 
-**Đường yếu nhất thường là đường kẻ tấn công sẽ chọn**, kể cả khi UP/UV của luồng chính được triển khai đúng.
+**The weakest path is usually the one an attacker will pick**, even when UP/UV on the primary flow is implemented properly.
 
-## 22. Kiểm thử theo ma trận đầu vào và kết quả
+## 22. Testing by Input/Outcome Matrix
 
-Các ca dưới đây chỉ nên thực hiện trên **tài khoản, thiết bị và dịch vụ thử nghiệm được phép**.
+The cases below must only be executed against **authorized test accounts, devices, and services**.
 
-| Ca thử | Kỳ vọng |
+| Test Case | Expected Result |
 | --- | --- |
-| Khóa chỉ chạm trả UP=1, UV=0; dịch vụ đòi UV | **Từ chối** |
-| Passkey UV=1, chữ ký/challenge không hợp lệ | **Từ chối** |
-| Passkey UV=1, RP ID hoặc origin không khớp | **Từ chối** |
-| Mật khẩu đúng + khóa UP=1; policy chấp nhận hai yếu tố độc lập | Có thể **đạt MFA** |
-| Khóa UP=1 không mật khẩu, không UV; policy đòi MFA | **Từ chối hoặc step-up** |
-| Dùng `preferred` và nhận UV=0 | Không được mặc định ghi nhận MFA |
-| UV=1 nhưng credential thuộc tài khoản khác | **Từ chối** |
-| Replay assertion từ challenge đã dùng | **Từ chối** |
-| Người dùng hủy PIN/sinh trắc khi `required` | Không hoàn tất xác thực |
-| Khóa bị thu hồi vẫn thử đăng nhập | **Từ chối** |
-| Thêm passkey mới từ một phiên bảo đảm thấp | Yêu cầu xác thực lại/kiểm soát phù hợp |
-| Thiết bị không hỗ trợ sinh trắc nhưng hỗ trợ PIN | Có đường thay thế hợp lệ nếu policy cho phép |
-| Passkey đồng bộ được dùng cho yêu cầu AAL3 của NIST | **Không được coi đạt AAL3** |
-| Xóa authenticator nhưng session cũ còn sống | Xử lý theo chính sách thu hồi phiên, không coi revoke đã đủ |
-| Đổi yếu tố qua help desk với thông tin công khai | Không được tự động chấp nhận reset |
+| Touch-only key returns UP=1, UV=0; service requires UV | **Reject** |
+| Passkey UV=1, invalid signature/challenge | **Reject** |
+| Passkey UV=1, RP ID or origin mismatch | **Reject** |
+| Correct password + UP=1 key; policy accepts two independent factors | Can **satisfy MFA** |
+| UP=1 key without password, no UV; policy requires MFA | **Reject or step-up** |
+| Using `preferred` and receiving UV=0 | Must not automatically record MFA |
+| UV=1 yet credential belongs to another account | **Reject** |
+| Replay assertion from already-used challenge | **Reject** |
+| User cancels PIN/biometric when `required` | Authentication does not complete |
+| Revoked key attempts sign-in | **Reject** |
+| Adding new passkey from a low-assurance session | Require appropriate re-authentication/controls |
+| Device lacks biometrics but supports PIN | Valid alternative path exists if policy permits |
+| Synced passkey used for NIST AAL3 requirement | **Must not be treated as meeting AAL3** |
+| Authenticator removed while old session stays alive | Handle per session revocation policy; do not assume credential removal alone suffices |
+| Factor changed via help desk with public info | Must not auto-accept reset |
 
-**Không chỉ kiểm tra “đăng nhập thành công”.** Mỗi case cần ghi: chính sách UV được yêu cầu, UP/UV thực tế trong phản hồi **đã xác minh**, tài khoản/credential, kết quả từ chối/cho phép và tác động tới phiên.
+**Do not only test "login succeeded."** Each case should log: requested UV policy, actual UP/UV in the **verified** response, account/credential, accept/reject decision, and impact on the session.
 
-## 23. Những ngộ nhận phổ biến
+## 23. Common Misconceptions
 
-| Ngộ nhận | Hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Chạm khóa là xác minh vân tay.” | Chạm thường là **UP**, không nhất thiết có UV. |
-| “UP = 1 nghĩa là người dùng hợp pháp.” | UP xác nhận hiện diện/tương tác, không định danh người dùng. |
-| “Chỉ cần passkey là luôn có MFA.” | Cần chứng minh hai yếu tố; passkey không UV có thể chỉ là một yếu tố. |
-| “Chỉ khóa có PIN mới chống phishing.” | Khóa UP-only cũng có thể chống phishing nhờ ràng buộc WebAuthn; MFA là câu hỏi khác. |
-| “Hai màn hình đăng nhập luôn bằng 2FA.” | Cần hai loại yếu tố, không phải hai bước. |
-| “`preferred` bắt buộc UV.” | `preferred` có thể nhận phản hồi UV=0. |
-| “RP yêu cầu `required` là khỏi cần kiểm tra cờ.” | RP vẫn phải **xác minh UV trong kết quả đã ký**. |
-| “UV = 1 chứng minh người dùng vừa quét khuôn mặt.” | Không kết luận được modality hoặc thời điểm chính xác chỉ từ flag. |
-| “Mẫu sinh trắc được gửi lên website.” | Với WebAuthn thông thường, kiểm tra sinh trắc diễn ra cục bộ. |
-| “Có vân tay là đủ MFA dù không có khóa/thiết bị.” | Sinh trắc đơn lẻ không tự là authenticator đa yếu tố. |
-| “Passkey đồng bộ chắc chắn đạt AAL3.” | NIST AAL3 không cho dùng syncable authenticator. |
-| “Thiết bị gắn khóa + UV = chứng nhận AAL3.” | Cần thêm yêu cầu phần cứng, khóa, kiểm định và quy trình. |
-| “UV tự chữa được tài khoản thêm passkey sai.” | Enrollment/recovery có thể là đường chiếm quyền riêng. |
-| “MFA ngăn được đánh cắp session.” | Phiên/token còn cần bảo vệ độc lập. |
+| "Touching a key verifies a fingerprint." | Touch is typically **UP**, not necessarily UV. |
+| "UP = 1 means legitimate user." | UP confirms presence/interaction, not user verification. |
+| "Just having a passkey always gives MFA." | Two factors must be proved; a passkey without UV can be single-factor. |
+| "Only keys with PINs resist phishing." | UP-only keys can also resist phishing via WebAuthn bindings; MFA is a separate question. |
+| "Two login screens always equal 2FA." | Requires two factor categories, not two steps. |
+| "`preferred` mandates UV." | `preferred` can receive UV=0 responses. |
+| "RP requesting `required` removes the need to check the flag." | RP must still **verify UV in the signed result**. |
+| "UV = 1 proves the user just scanned their face." | Modality or exact scan timing cannot be inferred solely from the flag. |
+| "Biometric templates are uploaded to the website." | In standard WebAuthn, biometric checks happen locally. |
+| "Having a fingerprint is enough for MFA even without a key/device." | Standalone biometrics are not a multi-factor authenticator. |
+| "Synced passkeys definitely meet AAL3." | NIST AAL3 does not permit syncable authenticators. |
+| "Device-bound key + UV = AAL3 certification." | Requires additional hardware, key, validation, and procedural controls. |
+| "UV fixes an account that added the wrong passkey." | Enrollment/recovery can be separate takeover paths. |
+| "MFA prevents session hijacking." | Sessions/tokens still require independent protection. |
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-**Bài 1 – Khóa chỉ chạm**
+**Exercise 1 – Touch-Only Key**
 
-Một ứng dụng cho đăng nhập không mật khẩu bằng khóa FIDO, chỉ chạm nút, không PIN/sinh trắc.
+An app allows passwordless login with a FIDO key, touch only, no PIN/biometrics.
 
-**Câu hỏi:** Có phishing resistance? Có MFA?
+**Question:** Is it phishing-resistant? Is it MFA?
 
-**Đáp án:** Có thể chống phishing khi WebAuthn xác minh đúng RP/origin, nhưng **chưa chứng minh MFA** vì mới thấy một yếu tố kiểm soát khóa và UP. Muốn MFA cần UV hợp lệ hoặc thêm yếu tố độc lập.
+**Answer:** It can resist phishing when WebAuthn properly verifies RP/origin, yet **does not prove MFA** since only key control and UP are seen. MFA requires valid UV or an independent additional factor.
 
-**Bài 2 – Mật khẩu cộng khóa UP-only**
+**Exercise 2 – Password Plus UP-Only Key**
 
-Người dùng nhập mật khẩu tài khoản rồi chạm khóa FIDO. Không có PIN trên khóa.
+A user enters an account password then touches a FIDO key. No PIN is on the key.
 
-**Câu hỏi:** Có thể được xem là MFA không?
+**Question:** Can this be considered MFA?
 
-**Đáp án:** **Có**, nếu mật khẩu và việc sở hữu/kiểm soát khóa được xác thực độc lập và đúng chính sách. UP không phải yếu tố bổ sung thứ ba; nó là tín hiệu tương tác với authenticator.
+**Answer:** **Yes**, if the password and key possession/control are verified independently and per policy. UP is not a third extra factor; it is an interaction signal with the authenticator.
 
-**Bài 3 – Dùng `preferred` cho luồng bắt buộc MFA**
+**Exercise 3 – Using `preferred` for a Mandatory MFA Flow**
 
-RP yêu cầu `userVerification: preferred`, nhận phản hồi UV=0 và vẫn đánh dấu đã hoàn tất MFA.
+The RP requests `userVerification: preferred`, receives UV=0, and still marks MFA complete.
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** Where is the bug?
 
-**Đáp án:** `preferred` không bảo đảm UV. Nếu không có yếu tố thứ hai, backend đã ghi nhận sai mức xác thực. Cần enforce `required` và kiểm tra UV, hoặc buộc thêm yếu tố khác.
+**Answer:** `preferred` does not guarantee UV. Without a second factor, the backend recorded the wrong assurance level. Enforce `required` and verify UV, or mandate another factor.
 
-**Bài 4 – Passkey với vân tay**
+**Exercise 4 – Passkey with Fingerprint**
 
-Authenticator giữ private key, cần vân tay để ký; RP kiểm tra chữ ký và UV hợp lệ.
+The authenticator holds the private key and needs a fingerprint to sign; RP verifies the valid signature and UV.
 
-**Câu hỏi:** Website có xác định được người dùng đã quét ngón nào không?
+**Question:** Can the website tell which finger the user scanned?
 
-**Đáp án:** Không theo tín hiệu WebAuthn thông thường. RP biết authenticator đã thực hiện UV, không nhận mẫu vân tay hay xác định modality cụ thể chỉ từ UV.
+**Answer:** No under standard WebAuthn signals. The RP knows the authenticator performed UV, without receiving fingerprint templates or identifying specific modalities solely from UV.
 
-**Bài 5 – Khôi phục yếu**
+**Exercise 5 – Weak Recovery**
 
-Dịch vụ yêu cầu passkey có UV khi đăng nhập, nhưng chỉ cần email để yêu cầu hỗ trợ xóa tất cả passkey.
+A service mandates passkeys with UV at sign-in, yet needs only an email to ask support to delete all passkeys.
 
-**Câu hỏi:** Đường tấn công nằm ở đâu?
+**Question:** Where is the attack path?
 
-**Đáp án:** **Khôi phục/reset authenticator**. Cần xác minh đủ mạnh, hạn chế quyền hỗ trợ, phê duyệt/log và thông báo thay đổi; tăng UV tại trang login không giải quyết điểm yếu này.
+**Answer:** **Authenticator recovery/reset**. Strong verification, support privilege limits, approvals/logs, and change alerts are needed; increasing UV on the login page does not fix this weakness.
 
-**Bài 6 – Đánh giá AAL3**
+**Exercise 6 – Evaluating AAL3**
 
-Một passkey được đồng bộ qua nhiều thiết bị, có UV và chống phishing.
+A passkey is synced across multiple devices, has UV, and resists phishing.
 
-**Câu hỏi:** Có đủ NIST AAL3 không?
+**Question:** Does it satisfy NIST AAL3?
 
-**Đáp án:** **Không** theo SP 800-63B-4 vì syncable key là khóa có thể xuất/đồng bộ, trong khi AAL3 yêu cầu khóa riêng không xuất được và nhiều điều kiện bổ sung.
+**Answer:** **No** under SP 800-63B-4 because syncable keys are exportable/syncable, whereas AAL3 requires non-exportable private keys and numerous additional conditions.
 
-## 25. Checklist đánh giá UP, UV và MFA
+## 25. UP, UV, and MFA Assessment Checklist
 
-- [ ] Phân biệt rõ **UP** (hiện diện) và **UV** (xác minh cục bộ).
-- [ ] Xác định khóa được bảo vệ ở đâu và ai có thể sử dụng nó.
-- [ ] Khi đòi MFA, đã xác định **hai loại yếu tố độc lập** nào thực sự được kiểm tra.
-- [ ] Không coi nút chạm hoặc UP=1 đơn lẻ là xác minh người dùng.
-- [ ] Nếu dùng passkey passwordless để đáp ứng MFA, yêu cầu UV đúng mức và kiểm tra nó.
-- [ ] Không dựa vào `preferred` để tự suy ra UV sẽ luôn xảy ra.
-- [ ] Kiểm tra chữ ký, challenge, origin, RP ID, credential/account và flags theo WebAuthn.
-- [ ] Không lấy cờ UV từ dữ liệu do client tự khai báo thiếu bảo vệ.
-- [ ] Đã xem sinh trắc là **yếu tố kích hoạt tại thiết bị**, không coi là danh tính pháp lý.
-- [ ] PIN/UV được bảo vệ và hạn chế thử theo mức bảo đảm phù hợp.
-- [ ] Có phương án PIN/khác phù hợp cho người không thể dùng sinh trắc học.
-- [ ] Đã đánh giá **passkey đồng bộ** và **device-bound credential** theo yêu cầu xuất khóa.
-- [ ] Không suy AAL2/AAL3 chỉ từ việc “có passkey” hoặc UV=1.
-- [ ] Có bằng chứng attestation/thiết bị được quản lý nếu chính sách yêu cầu.
-- [ ] Đã bảo vệ enrollment, thêm/xóa passkey, khôi phục và thu hồi.
-- [ ] Có step-up phù hợp trước hành động nhạy cảm, không dựa vào phiên cũ vô hạn.
-- [ ] Có kiểm soát phiên/token, thiết bị nhiễm mã độc và phishing ở các lớp khác.
-- [ ] Đã kiểm thử các ca UV=0, UP=0, sai challenge/origin, replay và credential sai tài khoản.
-- [ ] Có log kiểm toán nhưng không lưu PIN, dữ liệu sinh trắc thô hoặc private key.
-- [ ] Đã đối chiếu phiên bản tiêu chuẩn, yêu cầu ngành và mức bảo đảm của tổ chức.
+- [ ] Clearly distinguish **UP** (presence) and **UV** (local verification).
+- [ ] Identify where keys are protected and who can use them.
+- [ ] When requiring MFA, identified **which two independent factor categories** are actually checked.
+- [ ] Do not treat button touch or UP=1 alone as user verification.
+- [ ] If using passwordless passkeys to meet MFA, require UV at the proper level and verify it.
+- [ ] Do not rely on `preferred` to assume UV will always occur.
+- [ ] Verify signature, challenge, origin, RP ID, credential/account, and flags per WebAuthn.
+- [ ] Do not take the UV flag from unprotected client-declared data.
+- [ ] Treat biometrics as an **on-device activation factor**, not legal identity.
+- [ ] PIN/UV are protected and retry-limited per appropriate assurance level.
+- [ ] Suitable PIN/alternative options exist for people unable to use biometrics.
+- [ ] Evaluated **synced passkeys** and **device-bound credentials** against key-export requirements.
+- [ ] Do not infer AAL2/AAL3 solely from "has passkey" or UV=1.
+- [ ] Attestation/managed-device evidence exists if policy requires it.
+- [ ] Protected enrollment, passkey addition/removal, recovery, and revocation.
+- [ ] Appropriate step-up before sensitive actions, without relying on stale sessions indefinitely.
+- [ ] Controls for sessions/tokens, malware-infected devices, and phishing at other layers.
+- [ ] Tested UV=0, UP=0, wrong challenge/origin, replay, and wrong-account credentials.
+- [ ] Audit logging present without storing PINs, raw biometric data, or private keys.
+- [ ] Cross-checked standard versions, industry requirements, and organizational assurance levels.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **UP cho biết đã có tương tác với authenticator; UV cho biết đã xác minh người được phép dùng authenticator** theo cơ chế cục bộ.
-- **UP không phải yếu tố xác thực bổ sung độc lập** với quyền sở hữu khóa; **PIN hoặc sinh trắc** có thể bổ sung yếu tố khi được kiểm tra và ràng buộc đúng.
-- **Mật khẩu + khóa UP-only có thể là MFA**, nhưng **khóa UP-only dùng một mình** thì không tự đủ hai yếu tố.
-- **Passkey có UV được enforce đúng có thể vừa passwordless, vừa MFA và chống phishing**; ba thuộc tính này phải đánh giá riêng.
-- **RP phải xác minh cờ UV trong phản hồi WebAuthn hợp lệ** khi chính sách yêu cầu, không chỉ tin vào lựa chọn UI.
-- **Sinh trắc thường được xác minh tại thiết bị**, không gửi mẫu thô cho dịch vụ; UV không chứng minh danh tính pháp lý.
-- **UV không tự bảo đảm AAL3**, không thay kiểm soát đăng ký/khôi phục, không bảo vệ mọi phiên đã bị đánh cắp.
-- **Mức bảo đảm thật là kết quả của toàn bộ hệ thống**: authenticator, khóa, verifier, phiên, vòng đời và chính sách.
+- **UP shows interaction occurred with the authenticator; UV shows the person authorized to use the authenticator was verified** via a local mechanism.
+- **UP is not an independent authentication factor** separate from key possession; **PIN or biometrics** can add a factor when properly checked and bound.
+- **Password + UP-only key can be MFA**, whereas a **UP-only key used alone** does not satisfy two factors.
+- **A passkey with properly enforced UV can be passwordless, MFA, and phishing-resistant**; these three properties must be evaluated separately.
+- **The RP must verify the UV flag in a valid WebAuthn response** when policy requires it, not merely trust UI options.
+- **Biometrics are typically verified on-device**, without sending raw samples to the service; UV does not prove legal identity.
+- **UV does not guarantee AAL3**, does not replace enrollment/recovery controls, and does not protect already-stolen sessions.
+- **Real assurance is the result of the whole system**: authenticator, keys, verifier, sessions, lifecycle, and policy.
 
-### Tài liệu tham khảo
+### References
 
-- [W3C – Web Authentication Level 3, Recommendation (2026)](https://www.w3.org/TR/webauthn-3/): định nghĩa User Presence, User Verification, `userVerification`, cờ UP/UV, xác minh assertion và RP ID/origin.
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): các loại yếu tố xác thực, authenticator mật mã, activation factor, sinh trắc học và AAL.
-- [NIST – Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): điều kiện AAL2/AAL3 và yêu cầu phishing resistance/không xuất khóa.
-- [NIST – Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): single-factor/multi-factor cryptographic authenticators, PIN, sinh trắc và giới hạn thử.
-- [NIST – Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): passkey đồng bộ, cờ UV/BE/BS, attestation và các yêu cầu theo mức bảo đảm.
-- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): cách passkey hoạt động và thực hành bảo vệ người dùng.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, enrollment, recovery và các rủi ro phổ biến.
-- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực lại, hạn chế thử và bảo vệ đăng nhập.
+- [W3C – Web Authentication Level 3, Recommendation (2026)](https://www.w3.org/TR/webauthn-3/): definitions of User Presence, User Verification, `userVerification`, UP/UV flags, assertion verification, and RP ID/origin.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication factor types, cryptographic authenticators, activation factors, biometrics, and AAL.
+- [NIST – Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL2/AAL3 conditions and phishing-resistance/non-exportable key requirements.
+- [NIST – Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): single-factor/multi-factor cryptographic authenticators, PIN, biometrics, and retry limits.
+- [NIST – Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/): synced passkeys, UV/BE/BS flags, attestation, and assurance-level requirements.
+- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): how passkeys work and user protection practices.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, enrollment, recovery, and common risks.
+- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): re-authentication, rate limiting, and login protection.
 
-**Lưu ý:** Các kết luận về MFA và AAL trong bài là nguyên tắc đánh giá kỹ thuật, không phải xác nhận tuân thủ cho một sản phẩm cụ thể. Khi xây dựng hệ thống thực tế, cần đối chiếu tiêu chuẩn còn hiệu lực, thiết bị được phép sử dụng, bằng chứng phần cứng và chính sách vận hành.
+**Note:** Conclusions on MFA and AAL in this lesson are technical evaluation principles, not compliance certifications for any specific product. When building real systems, consult active standards, permitted devices, hardware evidence, and operational policies.

@@ -1,86 +1,86 @@
-# Pagination authorization — Phân quyền an toàn khi phân trang API
+# Pagination authorization — Safe authorization for paginated APIs
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền được quyết định theo **chủ thể (subject)**, **hành động (action)**, **tài nguyên (resource)** và **ngữ cảnh (context)**. Bài **Pagination authorization** thuộc chương **API authorization** giải quyết một lỗi tinh vi của API danh sách: hệ thống có thể kiểm tra quyền đúng khi mở *một* tài liệu nhưng vẫn làm lộ tài liệu, số lượng hoặc sự tồn tại của đối tượng ngoài quyền khi **phân trang**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization is decided by **subject**, **action**, **resource**, and **context**. The **Pagination authorization** lesson in the **API authorization** chapter addresses a subtle flaw in list APIs: a system may enforce permissions properly when opening *one* document, yet still leak unauthorized documents, counts, or object existence when **paginating**.
 
-Giả sử Alice chỉ được xem tài liệu do mình sở hữu hoặc được chia sẻ trong `org_a`. API `GET /documents?page=2` lấy 20 bản ghi từ database rồi mới loại những bản ghi Alice không được xem. Kết quả có thể ít hơn 20 bản ghi, `totalCount` vẫn đếm cả dữ liệu bí mật, `hasNextPage` phụ thuộc vào các bản ghi bị ẩn, hoặc cursor trỏ vào một tài liệu mà Alice không được biết. **Ẩn bản ghi ở UI không sửa được những vấn đề này.**
+Suppose Alice is allowed to view only documents she owns or that are shared with her in `org_a`. An API `GET /documents?page=2` fetches 20 records from the database first and then strips records Alice cannot see. The result may have fewer than 20 items, `totalCount` still counts confidential data, `hasNextPage` depends on hidden records, or the cursor points to a document Alice is not supposed to know about. **Hiding records in the UI does not fix any of these problems.**
 
-> **Nguyên tắc cốt lõi:** Phải xác định **tập tài nguyên mà principal được phép biết/đọc cho action danh sách**, rồi mới tính **thứ tự, phân trang, số lượng và metadata**. Cả `items`, `totalCount`, `hasNextPage`, `nextCursor`, thông tin tìm kiếm và response cache phải phản ánh **cùng phạm vi authorization đã được kiểm chứng**.
+> **Core principle:** You must determine the **set of resources the principal is authorized to know about/read for the list action**, and only then compute **ordering, pagination, counts, and metadata**. `items`, `totalCount`, `hasNextPage`, `nextCursor`, search metadata, and response caches must all reflect **the same verified authorization scope**.
 
-Chương trình minh họa một SaaS nhiều tenant với tài liệu riêng tư, áp dụng RBAC cho quyền liệt kê, ACL/owner cho quyền xem metadata từng tài liệu, điều kiện ABAC và PEP ở server. Các ví dụ TypeScript/SQL được giới hạn để dễ học; khi triển khai thực tế phải tích hợp policy và schema của hệ thống.
+The program models a multi-tenant SaaS with private documents, applying RBAC for list permissions, ACL/owner for per-document metadata viewing, ABAC conditions, and server-side PEPs. TypeScript/SQL examples are kept concise for learning; production implementations must integrate with your system's full policies and schemas.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **kiểm quyền sau `LIMIT/OFFSET`** dễ tạo sai lệch, rò rỉ và hành vi phân trang không nhất quán.
-2. Phân biệt quyền **liệt kê tập hợp** với quyền **xem từng resource và từng field**.
-3. Thiết kế API trả `items`, `nextCursor`, `hasNextPage` và `totalCount` dựa trên tập dữ liệu đã được phép.
-4. So sánh **offset pagination** với **keyset/cursor pagination** trong bối cảnh phân quyền và thay đổi dữ liệu.
-5. Bảo vệ cursor khỏi sửa nội dung, dùng lại sai principal/tenant/filter/action và quyền đã hết hiệu lực.
-6. Kết hợp tenant isolation, row-level/object-level policy, ACL/ReBAC, ABAC, database RLS và DTO field-level.
-7. Xử lý revoke, đổi membership, race, cache và các yêu cầu tính nhất quán giữa nhiều trang.
-8. Viết kiểm thử negative, positive, property-based và concurrency để phát hiện BOLA/IDOR, metadata leak và sai lệch phân trang.
+1. Explain why **checking permissions after `LIMIT/OFFSET`** causes skew, leaks, and inconsistent pagination behavior.
+2. Distinguish permission to **list a collection** from permission to **view each resource and each field**.
+3. Design APIs that compute `items`, `nextCursor`, `hasNextPage`, and `totalCount` strictly from the authorized dataset.
+4. Compare **offset pagination** with **keyset/cursor pagination** under authorization and mutating data.
+5. Protect cursors against tampering, reuse across wrong principal/tenant/filter/action, and revoked permissions.
+6. Combine tenant isolation, row-level/object-level policies, ACL/ReBAC, ABAC, database RLS, and field-level DTOs.
+7. Handle revocation, membership changes, races, caching, and cross-page consistency requirements.
+8. Write negative, positive, property-based, and concurrency tests to catch BOLA/IDOR, metadata leaks, and pagination bugs.
 
-## 2. Mô hình dữ liệu và chính sách minh họa
+## 2. Illustrative data model and policy
 
-Ứng dụng quản lý tài liệu của hai tổ chức:
+A document management app for two organizations:
 
-| Tenant | Principal | Tài liệu | Đặc điểm |
+| Tenant | Principal | Document | Characteristics |
 | --- | --- | --- | --- |
-| `org_a` | Alice | `doc_a1` | Alice sở hữu, active |
-| `org_a` | Bob | `doc_a2` | Bob sở hữu, không chia sẻ cho Alice |
-| `org_a` | Bob | `doc_a3` | Bob sở hữu nhưng grant Alice được xem metadata |
-| `org_a` | Alice | `doc_a4` | Alice sở hữu, đã archived |
-| `org_b` | Lan | `doc_b1` | Private, chỉ các principal được cấp tại B |
-| `org_b` | Lan | `doc_b2` | Private, chứa marker `TENANT_B_TEST_ONLY` |
+| `org_a` | Alice | `doc_a1` | Owned by Alice, active |
+| `org_a` | Bob | `doc_a2` | Owned by Bob, not shared with Alice |
+| `org_a` | Bob | `doc_a3` | Owned by Bob, Alice granted metadata read |
+| `org_a` | Alice | `doc_a4` | Owned by Alice, archived |
+| `org_b` | Lan | `doc_b1` | Private, only principals granted in B |
+| `org_b` | Lan | `doc_b2` | Private, contains marker `TENANT_B_TEST_ONLY` |
 
-Chính sách **giả định**:
+**Assumed** policy:
 
-- Alice có membership active trong `org_a` và permission `document:list` ở phạm vi tenant A.
-- Mỗi item được trả còn phải thỏa `document:read-metadata`: **owner** hoặc một grant allow trực tiếp; một explicit deny cùng action có hiệu lực sẽ thắng allow.
-- Chỉ các document `active`, chưa xóa và đúng tenant được tham gia danh sách.
-- `document:read-metadata` **không** tự cho phép tải nội dung `document:read-content` hoặc xem ACL.
-- Role `admin@org_b`, nếu Alice có, không mở quyền đối với `org_a` theo cách vô điều kiện; mọi role và grant đều xét đúng scope.
-- Trong ví dụ SQL, chỉ xét owner và grant trực tiếp cho user; group, project inheritance và cross-tenant sharing cần policy mở rộng riêng.
+- Alice has active membership in `org_a` and permission `document:list` scoped to tenant A.
+- Every returned item must also satisfy `document:read-metadata`: **owner** or a direct allow grant; an active explicit deny for the same action overrides allow.
+- Only `active`, non-deleted documents in the right tenant participate in the list.
+- `document:read-metadata` **does not** automatically permit downloading `document:read-content` or viewing ACLs.
+- An `admin@org_b` role, if Alice holds one, does not unconditionally open `org_a`; every role and grant is evaluated in its exact scope.
+- In the SQL examples, only owner and direct user grants are modeled; groups, project inheritance, and cross-tenant sharing need dedicated policy extensions.
 
-Theo policy này, danh sách mà Alice thấy trong tenant A có `doc_a1` và `doc_a3`; **không có** `doc_a2`, `doc_a4` hay các tài liệu B. Không chỉ `items`, mà `totalCount` và `hasNextPage` cũng phải được tính từ tập **được phép** đó.
+Under this policy, the list Alice sees in tenant A contains `doc_a1` and `doc_a3`; **never** `doc_a2`, `doc_a4`, or B's documents. Not only `items`, but `totalCount` and `hasNextPage` must also be derived from that **authorized** set.
 
-### Hai mức quyền dễ bị nhầm
+### Two privilege levels easily confused
 
 ```text
 document:list@org_a
-   → có quyền gọi thao tác duyệt collection trong A.
+   -> permitted to call collection-browsing operation in A.
 
 document:read-metadata@doc_a3
-   → có quyền nhìn thấy doc_a3 trong collection.
+   -> permitted to see doc_a3 inside the collection.
 
 document:read-content@doc_a3
-   → là quyền riêng, KHÔNG tự suy từ hai quyền trên.
+   -> separate permission, NOT automatically inferred from the two above.
 ```
 
-Một sản phẩm có thể không dùng permission `document:list` tách biệt. Khi đó chính sách phải nêu rõ cách truy cập collection được quyết định. **Không để endpoint list mặc định “có token là xem được mọi row”.**
+A product might not have a separate `document:list` permission. In that case, policy must explicitly define how collection entry is decided. **Never let a list endpoint default to "any valid token sees every row."**
 
-## 3. Các dạng dữ liệu bị lộ khi phân trang
+## 3. Forms of data leaked during pagination
 
-| Bề mặt trả về | Rủi ro nếu chưa kiểm đúng quyền | Cần bảo vệ |
+| Returned surface | Risk if not properly authorized | Required protection |
 | --- | --- | --- |
-| `items[]` hoặc `nodes[]` | Lộ document ngoài ACL/tenant | Object-level filtering |
-| `title`, `ownerEmail`, `classification` | Lộ field nhạy cảm ngay trong item | Field-level projection |
-| `totalCount` | Lộ số lượng document bí mật | Count trên tập được phép hoặc không trả |
-| `hasNextPage` | Suy ra còn bản ghi bị ẩn | Lookahead trên tập được phép |
-| `nextCursor` và `endCursor` | Lộ ID, thời điểm hoặc vị trí của bản ghi cấm | Cursor chỉ dựa trên item được phép; bảo vệ token |
-| `links.next`, `Link` header | URL chứa ID/filter/tenant không được phép | Metadata theo cùng scope |
-| `pageCount`, `lastPage` | Tiết lộ độ lớn danh sách ngoài quyền | Chỉ tính trên tập được phép |
-| Facet/histogram | Lộ trạng thái, nhãn, owner của dữ liệu bị ẩn | Aggregate có authorization |
-| `ETag`, cache hit, response size | Dò thay đổi dữ liệu ngoài quyền | Scope/consistency và giảm side-channel |
-| Search suggestions/rank | Lộ tên tài liệu/từ khóa của tenant khác | Authorization-aware search |
+| `items[]` or `nodes[]` | Exposes out-of-ACL/tenant documents | Object-level filtering |
+| `title`, `ownerEmail`, `classification` | Exposes sensitive fields inside items | Field-level projection |
+| `totalCount` | Reveals count of confidential documents | Count authorized set or omit |
+| `hasNextPage` | Infers hidden records remain | Lookahead on authorized set |
+| `nextCursor` and `endCursor` | Leaks ID, timestamp, or position of forbidden record | Cursor based only on authorized items; protect token |
+| `links.next`, `Link` header | URL contains unauthorized ID/filter/tenant | Metadata under same scope |
+| `pageCount`, `lastPage` | Reveals size of unauthorized list | Compute only on authorized set |
+| Facets/histograms | Reveals statuses, labels, owners of hidden data | Authorization-aware aggregates |
+| `ETag`, cache hits, response size | Probes changes in unauthorized data | Scoping/consistency and side-channel reduction |
+| Search suggestions/ranking | Leaks document names/keywords of other tenants | Authorization-aware search |
 
-**Rò rỉ metadata vẫn là rò rỉ quyền.** Ví dụ `totalCount=124` khi Alice chỉ có hai tài liệu được phép đã tiết lộ thông tin về collection riêng tư, dù `items` cuối cùng chỉ chứa hai dòng.
+**Metadata leakage is still an authorization leak.** For example, `totalCount=124` when Alice has only two permitted documents leaks information about private items in the collection, even if `items` ends up with just two rows.
 
-## 4. Phản mẫu: lấy một trang rồi mới lọc ACL
+## 4. Anti-pattern: fetching a page first and filtering ACLs afterward
 
 ```ts
-// SAI: SQL đã áp LIMIT/OFFSET trước khi kiểm object permission.
+// WRONG: SQL applies LIMIT/OFFSET before checking object permissions.
 const raw = await db.documents.findMany({
   where: { tenantId: requestedTenantId },
   skip: page * pageSize,
@@ -101,29 +101,29 @@ return {
 };
 ```
 
-Ví dụ này có **nhiều** lỗi:
+This snippet has **multiple** flaws:
 
-1. `requestedTenantId` do client gửi chưa chắc là tenant mà actor được phép truy cập.
-2. `totalCount` đếm mọi document của tenant, bao gồm tài liệu private.
-3. `hasNextPage` tính từ các row thô, nên cho biết có thể còn tài liệu bị ẩn.
-4. Tập `visible` thường ngắn hơn `pageSize`; Alice có thể phải bấm nhiều trang mới gặp hai tài liệu mình được phép.
-5. Phân trang bằng `skip` trên tập thô khiến vị trí item phụ thuộc dữ liệu Alice không được xem.
-6. Việc lọc ACL sau khi query có thể đọc/chuyển dữ liệu nhạy cảm vào tầng ứng dụng trước khi có kiểm soát cần thiết.
-7. Nếu một tài liệu thay thứ tự hoặc ACL đổi giữa hai request, kết quả dễ thiếu, lặp hoặc rò metadata.
+1. Client-supplied `requestedTenantId` is not verified as a tenant the actor may access.
+2. `totalCount` counts every document in the tenant, including private documents.
+3. `hasNextPage` is computed from raw rows, signaling whether hidden documents remain.
+4. `visible` is often shorter than `pageSize`; Alice might click through many empty pages before hitting her two authorized documents.
+5. Paginating with `skip` over the raw set makes item positions depend on data Alice cannot see.
+6. Filtering ACLs post-query reads/transfers sensitive data into the application layer before necessary controls run.
+7. If a document's order or ACL shifts between requests, results easily miss, duplicate, or leak metadata.
 
-**Cách đúng không phải chỉ thay `totalCount`.** Phải bảo đảm `items`, thứ tự, `hasNextPage` và cursor đều dựa trên **cùng tập được phép**.
+**The fix is not merely changing `totalCount`.** You must ensure `items`, ordering, `hasNextPage`, and cursors all derive from the **same authorized set**.
 
-## 5. Lọc quyền trước phân trang: mô hình chuẩn
+## 5. Authorizing before paginating: the standard model
 
-Gọi:
+Let:
 
-- `R` là tập tài liệu ban đầu trong hệ thống.
-- `T(actor)` là các tài liệu thuộc tenant mà actor có quyền duyệt trong request này.
-- `A(actor, action, context)` là các tài liệu thỏa object-level/relationship/ABAC/deny.
-- `F` là bộ lọc nghiệp vụ cho phép.
-- `Order` là thứ tự đã định rõ.
+- `R` be the initial set of documents in the system.
+- `T(actor)` be documents belonging to the tenant the actor may browse in this request.
+- `A(actor, action, context)` be documents satisfying object-level/relationship/ABAC/deny rules.
+- `F` be permitted business filters.
+- `Order` be the explicitly defined ordering.
 
-Kết quả phân trang khái niệm:
+Conceptual pagination result:
 
 ```text
 AuthorizedSet = R
@@ -134,69 +134,69 @@ AuthorizedSet = R
 
 Page = LimitAndCursor(Order(AuthorizedSet))
 
-totalCount = Count(AuthorizedSet)                 (nếu API hỗ trợ)
+totalCount = Count(AuthorizedSet)                 (if API supports it)
 hasNextPage = Exists(AuthorizedSet after Page)
-nextCursor = Position(last authorized item)      (nếu có trang sau)
+nextCursor = Position(last authorized item)      (if next page exists)
 ```
 
-Thứ tự này là **mô hình logic**. DB có thể dùng planner/index tối ưu theo cách khác, miễn kết quả và kiểm soát bảo mật tương đương. Tránh ghi code thực tế theo kiểu “query `LIMIT` thô rồi mới loại bằng JavaScript”.
+This ordering is a **logical model**. The DB planner/indexes can optimize execution differently as long as results and security controls are equivalent. Avoid implementing code that "runs a raw `LIMIT` query and strips items in JavaScript".
 
-### Luồng PEP/PDP/PIP
+### PEP/PDP/PIP flow
 
 ```mermaid
 flowchart TD
-    A["GET /tenants/org_a/documents?limit=20&cursor=..."] --> B["PEP xác thực principal"]
-    B --> C["Xác minh document:list tại tenant"]
-    C -->|"Deny"| Z["403/404 không lộ collection"]
+    A["GET /tenants/org_a/documents?limit=20&cursor=..."] --> B["PEP authenticates principal"]
+    B --> C["Verify document:list in tenant"]
+    C -->|"Deny"| Z["403/404 without leaking collection"]
     C -->|"Indeterminate"| X["503 fail closed"]
     C -->|"Permit"| D["Validate filter/sort/pageSize/cursor"]
-    D --> E["Repository/PIP dựng tập document có thể đọc metadata"]
-    E --> F["Áp tenant + ACL/ReBAC + ABAC + explicit deny"]
-    F --> G["ORDER BY ổn định + cursor predicate + LIMIT n+1"]
-    G --> H["Chiếu DTO field được phép"]
-    H --> I["Trả items, hasNextPage, nextCursor; optional count"]
+    D --> E["Repository/PIP builds metadata-readable document set"]
+    E --> F["Apply tenant + ACL/ReBAC + ABAC + explicit deny"]
+    F --> G["Stable ORDER BY + cursor predicate + LIMIT n+1"]
+    G --> H["Project permitted DTO fields"]
+    H --> I["Return items, hasNextPage, nextCursor; optional count"]
 ```
 
-**Collection gate** (`document:list`) và **row-level gate** (`document:read-metadata`) không thay thế nhau. Một middleware chỉ kiểm role được gọi route nhưng không kiểm ACL từng item vẫn là lỗ hổng object-level authorization.
+The **collection gate** (`document:list`) and **row-level gate** (`document:read-metadata`) do not replace each other. Middleware checking only route call role while skipping per-item ACLs remains an object-level authorization vulnerability.
 
-## 6. Ví dụ cụ thể: phân trang sau khi loại tài liệu cấm
+## 6. Concrete example: paginating after excluding forbidden documents
 
-Giả sử các document đã được sắp mới → cũ:
+Suppose documents are sorted newest → oldest:
 
-| Thứ tự thô | Document | Alice có quyền xem metadata? |
+| Raw rank | Document | Does Alice have metadata read permission? |
 | --- | --- | --- |
-| 1 | `doc_a9` | Không |
-| 2 | `doc_a8` | Có |
-| 3 | `doc_a7` | Không |
-| 4 | `doc_a6` | Có |
-| 5 | `doc_a5` | Có |
-| 6 | `doc_a4` | Không |
-| 7 | `doc_a3` | Có |
+| 1 | `doc_a9` | No |
+| 2 | `doc_a8` | Yes |
+| 3 | `doc_a7` | No |
+| 4 | `doc_a6` | Yes |
+| 5 | `doc_a5` | Yes |
+| 6 | `doc_a4` | No |
+| 7 | `doc_a3` | Yes |
 
-Với `pageSize=2`, tập được phép là `[doc_a8, doc_a6, doc_a5, doc_a3]`:
+With `pageSize=2`, the authorized set is `[doc_a8, doc_a6, doc_a5, doc_a3]`:
 
-| Trang | `items[]` | `hasNextPage` | Cursor tiếp |
+| Page | `items[]` | `hasNextPage` | Next cursor |
 | --- | --- | --- | --- |
-| 1 | `doc_a8, doc_a6` | `true` | Sau `doc_a6` |
+| 1 | `doc_a8, doc_a6` | `true` | After `doc_a6` |
 | 2 | `doc_a5, doc_a3` | `false` | `null` |
 
-Nếu áp `LIMIT 2` trước authorization, trang 1 chỉ có `doc_a8`; trang 2 có `doc_a6`; `hasNextPage` dựa trên hai row thô ở trang 1 có thể nói “còn dữ liệu” dù người dùng không biết dữ liệu nào. Đây là **hành vi sai cả về UX lẫn ranh giới quyền**.
+If `LIMIT 2` is applied before authorization, page 1 has only `doc_a8`; page 2 has `doc_a6`; `hasNextPage` from the raw two rows of page 1 claims "more data exists" even when the user sees none. That is **wrong for both UX and permission boundaries**.
 
-**Không lấp trang bằng dữ liệu không được phép.** Nếu chỉ có một tài liệu Alice được đọc trên toàn bộ collection, API phải trả một item và `hasNextPage=false`, không cố tạo đủ `pageSize` bằng dữ liệu cấm.
+**Never pad pages with unauthorized data.** If Alice may read only one document across the entire collection, the API must return one item and `hasNextPage=false`, never trying to fill `pageSize` with forbidden records.
 
-## 7. Offset pagination: đúng về quyền nhưng có giới hạn
+## 7. Offset pagination: permission-correct yet limited
 
-Endpoint quen thuộc:
+Familiar endpoint:
 
 ```http
 GET /api/tenants/org_a/documents?page=3&pageSize=20
 Authorization: Bearer <session>
 ```
 
-Offset pagination dùng `ORDER BY ... LIMIT ... OFFSET ...`. Nếu **WHERE authorization** đúng, offset vẫn có thể an toàn về phạm vi:
+Offset pagination uses `ORDER BY ... LIMIT ... OFFSET ...`. If the **authorization WHERE clause** is accurate, offset can still be scope-safe:
 
 ```sql
--- Minh họa SQL cấu trúc; :verified_tenant_id không lấy thẳng từ client.
+-- Illustrative SQL structure; :verified_tenant_id never comes straight from client.
 SELECT d.id, d.title, d.created_at
 FROM documents d
 WHERE d.tenant_id = :verified_tenant_id
@@ -218,28 +218,28 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :page_size OFFSET :authorized_offset;
 ```
 
-Để đúng policy đầy đủ, phải bổ sung điều kiện document active, expiry của grant, explicit deny, group/ReBAC, classification và các rule liên quan. Ví dụ này chỉ chứng minh **WHERE permission phải có trước phân trang**.
+For full policy accuracy, add active document status, grant expiry, explicit denies, groups/ReBAC, classification, and related rules. This example proves only that **WHERE permissions must precede pagination**.
 
-### Hạn chế của offset
+### Limitations of offset
 
-- `OFFSET` lớn có thể gây query tốn kém; phải giới hạn `page`/`pageSize` và nguồn lực.
-- Khi document được thêm/xóa/đổi quyền giữa hai request, vị trí offset thay đổi nên người dùng có thể thấy lặp hoặc bỏ sót item.
-- Nếu sort không ổn định/không có tie-breaker, cùng một dataset cũng có thể tạo thứ tự mơ hồ.
-- Không được tính `authorized_offset` trên số lượng document thô rồi mới kiểm ACL.
+- Large `OFFSET` can create expensive queries; bound `page`/`pageSize` and resources.
+- When documents are inserted/deleted/re-permissioned between two requests, offset positions shift, causing users to see duplicates or skipped items.
+- Without a deterministic sort/tie-breaker, even a static dataset can yield ambiguous ordering.
+- Never compute `authorized_offset` against raw document counts and check ACLs afterward.
 
-Offset **không mặc định kém an toàn** hơn cursor; cái quyết định an toàn vẫn là **authorized set** và metadata. Cursor/keyset thường phù hợp khi danh sách lớn, nhưng cũng có các rủi ro riêng.
+Offset is **not inherently less secure** than cursors; what ensures safety is the **authorized set** and metadata. Keyset/cursors usually suit large lists better, yet carry their own risks.
 
-## 8. Keyset pagination và thứ tự tổng xác định
+## 8. Keyset pagination and deterministic total ordering
 
-Với keyset, trang tiếp theo bắt đầu **sau khóa sắp xếp cuối cùng của trang trước**, thay vì dùng offset của mọi row.
+With keyset pagination, the next page starts **after the last sort key of the previous page**, instead of offsetting over all rows.
 
-Chọn thứ tự:
+Choose an ordering:
 
 ```sql
 ORDER BY d.created_at DESC, d.id DESC
 ```
 
-`created_at` có thể trùng nhau, nên `id` là **tie-breaker** duy nhất trong phạm vi tenant. Với thứ tự DESC, điều kiện keyset cho trang kế tiếp là:
+`created_at` can collide, so `id` acts as a unique **tie-breaker** within the tenant. For DESC order, the keyset condition for the next page is:
 
 ```sql
 AND (
@@ -251,9 +251,9 @@ AND (
 )
 ```
 
-Nếu kiểu dữ liệu/order dùng các trường `NULL`, collation hoặc sort khác, biểu thức keyset phải được điều chỉnh tương ứng. Cần xác định thứ tự một cách **đơn trị, ổn định, nhất quán với kiểu dữ liệu DB**. Giá trị `lastCreatedAt` trong cursor phải bảo toàn **đúng độ chính xác của timestamp trong DB**: nếu DB lưu microsecond nhưng code chuyển qua JavaScript `Date` rồi làm tròn xuống millisecond, biểu thức so sánh keyset có thể bỏ hoặc lặp document tại ranh giới trang. Hãy dùng biểu diễn chuẩn không mất precision (hoặc cursor position do repository phát hành) và kiểm thử timestamp gần nhau.
+If data types/orderings involve `NULL` fields, collations, or other sort directions, adjust the keyset predicate accordingly. Ordering must be **unique, stable, and consistent with DB data types**. `lastCreatedAt` in the cursor must preserve **exact DB timestamp precision**: if the DB stores microseconds while code converts through a JavaScript `Date` truncating to milliseconds, the keyset comparison can skip or duplicate documents at page boundaries. Use a lossless canonical representation (or repository-issued cursor position) and test colliding timestamps.
 
-### Ví dụ từ danh sách đã được phép
+### Example from the authorized list
 
 ```text
 Authorized rows ORDER BY created_at DESC, id DESC:
@@ -263,34 +263,34 @@ Authorized rows ORDER BY created_at DESC, id DESC:
   doc_a3 (2026-11-26 09:00, a3)
 
 Page size 2:
-  Trang 1: doc_a8, doc_a6
+  Page 1: doc_a8, doc_a6
   Cursor: (2026-11-28 11:00, a6)
-  Trang 2: doc_a5, doc_a3
+  Page 2: doc_a5, doc_a3
 ```
 
-**Không dùng client tự gửi `lastId=doc_a6` như bằng chứng quyền**. Cursor chỉ xác định vị trí; ở mỗi request server vẫn xác minh principal/tenant và lọc tập row hiện hành.
+**Never treat client-sent `lastId=doc_a6` as proof of access.** Cursors only mark position; on every request the server still verifies principal/tenant and filters the current row set.
 
-## 9. Lookahead `pageSize + 1` phải dựa trên tập đã cấp quyền
+## 9. `pageSize + 1` lookahead must run on the authorized set
 
-Một pattern phổ biến để tính `hasNextPage`:
+A common pattern to compute `hasNextPage`:
 
 ```text
 requestedPageSize = 20
 queryLimit = requestedPageSize + 1 = 21
 
-authorizedRows = query 21 rows TRONG authorized set
+authorizedRows = query 21 rows WITHIN authorized set
 items = first 20 authorizedRows
 hasNextPage = authorizedRows.length > 20
 nextCursor = hasNextPage ? cursor(last(items)) : null
 ```
 
-**Sai:** truy 21 row không có ACL rồi lọc xuống 5 row, nhưng tính `hasNextPage` từ số row thô. **Đúng:** lookahead chỉ tính các row đã thỏa authorization và filter của request.
+**Wrong:** querying 21 rows without ACLs, filtering down to 5 rows, yet computing `hasNextPage` from the raw row count. **Right:** lookahead counts only rows satisfying authorization and request filters.
 
-Điều này bảo đảm `hasNextPage` không tiết lộ **số lượng row ngoài quyền** theo logic API. Thực tế vẫn cần quan tâm side-channel thời gian truy vấn và các endpoint aggregate liên quan nếu mô hình đe dọa yêu cầu.
+This ensures `hasNextPage` does not disclose **unauthorized row counts** via API logic. In practice, also consider query-timing side channels and related aggregate endpoints if the threat model requires it.
 
-## 10. SQL minh họa đầy đủ: lọc ACL, deny, tenant, trạng thái trước `LIMIT`
+## 10. Full illustrative SQL: filtering ACL, deny, tenant, and state before `LIMIT`
 
-Giả định các bảng:
+Assuming tables:
 
 ```text
 documents:
@@ -305,11 +305,11 @@ tenant_memberships:
   tenant_id, principal_id, active, role, authz_version
 ```
 
-Server đã xác minh principal và quyền `document:list` cho tenant, rồi thực thi query danh sách bằng **DB role hạn chế**:
+The server has verified the principal and `document:list` permission for the tenant, and runs the list query under a **restricted DB role**:
 
 ```sql
--- PostgreSQL khái niệm. Không bao gồm group/ReBAC hay ABAC phức tạp.
--- :last_created_at = NULL cho trang đầu; :limit_plus_one = pageSize + 1.
+-- Conceptual PostgreSQL. Excludes groups/ReBAC or complex ABAC.
+-- :last_created_at = NULL for first page; :limit_plus_one = pageSize + 1.
 SELECT
   d.id, d.tenant_id, d.title, d.created_at, d.authz_version
 FROM documents AS d
@@ -317,7 +317,7 @@ WHERE d.tenant_id = :verified_tenant_id
   AND d.status = 'active'
   AND d.deleted_at IS NULL
 
-  -- Quyền xem metadata: owner hoặc grant allow chưa hết hiệu lực.
+  -- Metadata view right: owner or unexpired allow grant.
   AND (
     d.owner_id = :verified_principal_id
     OR EXISTS (
@@ -333,7 +333,7 @@ WHERE d.tenant_id = :verified_tenant_id
     )
   )
 
-  -- Explicit deny áp dụng cả với owner, theo policy deny-overrides ví dụ.
+  -- Explicit deny applies even to owner, per illustrative deny-overrides policy.
   AND NOT EXISTS (
     SELECT 1
     FROM document_grants AS gd
@@ -346,7 +346,7 @@ WHERE d.tenant_id = :verified_tenant_id
       AND (gd.expires_at IS NULL OR gd.expires_at > CURRENT_TIMESTAMP)
   )
 
-  -- Điều kiện keyset của cùng thứ tự DESC; chỉ áp dụng nếu có cursor.
+  -- Keyset condition for same DESC order; applies only when cursor present.
   AND (
     :last_created_at IS NULL
     OR d.created_at < :last_created_at
@@ -359,32 +359,32 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :limit_plus_one;
 ```
 
-### Giải thích các ràng buộc
+### Explaining the constraints
 
-1. `verified_tenant_id` được chọn từ tenant mà actor có quyền `document:list`, **không tin body/header**.
-2. `verified_principal_id` lấy từ authentication server.
-3. `EXISTS` kiểm grant mà **không nhân bản document row** khi có nhiều grant.
-4. `NOT EXISTS` triển khai deny-overrides trực tiếp với user theo policy minh họa.
-5. `expires_at` và `revoked_at` phải được xét; grant hết hạn không tạo allow.
-6. `status/deleted_at` ngăn document không còn hợp lệ tham gia collection.
-7. `ORDER BY` có tie-breaker để keyset hoạt động xác định.
-8. `LIMIT` đặt **sau predicate**; chỉ lấy `pageSize+1` trên tập đã được phép.
+1. `verified_tenant_id` comes from a tenant where the actor holds `document:list`, **never trusting body/header**.
+2. `verified_principal_id` comes from the authentication layer.
+3. `EXISTS` checks grants without **multiplying document rows** when multiple grants exist.
+4. `NOT EXISTS` implements direct user deny-overrides per the illustrative policy.
+5. `expires_at` and `revoked_at` must be checked; expired grants do not yield allow.
+6. `status/deleted_at` prevents invalid documents from entering the collection.
+7. `ORDER BY` includes a tie-breaker so keyset ordering is deterministic.
+8. `LIMIT` sits **after predicates**; fetches `pageSize+1` strictly from the permitted set.
 
-**Đừng dùng SQL này nguyên xi** nếu policy thật có group, inherited ACL, relationship graph, clearance, classification, legal hold, document-level deny khác scope hoặc chia sẻ qua tenant. Những điều kiện đó phải được tính **trong authorized set hoặc một nguồn quyết định tương đương**, không âm thầm bỏ qua khi list.
+**Never use this SQL verbatim** if real policy involves groups, inherited ACLs, relationship graphs, clearance, classification, legal holds, other-scoped document denies, or cross-tenant sharing. Those conditions must be evaluated **inside the authorized set or an equivalent decision source**, never silently dropped during listing.
 
-### Vì sao dùng `EXISTS` thay vì `JOIN` thuần?
+### Why use `EXISTS` instead of a plain `JOIN`?
 
-Một document có thể có nhiều grant. Nếu query `JOIN document_grants` rồi `LIMIT` trên các dòng join, một document có thể xuất hiện nhiều lần, làm sai page size, `totalCount` và `hasNextPage`. `EXISTS` kiểm quan hệ mà không tăng số row. Khi buộc phải JOIN, cần kiểm tra `DISTINCT`/grouping và thứ tự để **mỗi resource là đúng một item**.
+A single document can have multiple grants. If a query `JOIN document_grants` and applies `LIMIT` over joined rows, one document appears multiple times, distorting page size, `totalCount`, and `hasNextPage`. `EXISTS` checks relationships without inflating row counts. When a JOIN is unavoidable, verify `DISTINCT`/grouping and ordering so **each resource appears as exactly one item**.
 
-## 11. `totalCount` và `pageCount`: không phải lúc nào cũng nên có
+## 11. `totalCount` and `pageCount`: not always appropriate to return
 
-Một endpoint có thể trả:
+An endpoint might return:
 
 ```json
 {
   "items": [
-    {"id":"doc_a8","title":"Tài liệu 8"},
-    {"id":"doc_a6","title":"Tài liệu 6"}
+    {"id":"doc_a8","title":"Document 8"},
+    {"id":"doc_a6","title":"Document 6"}
   ],
   "pageInfo": {
     "hasNextPage": true,
@@ -394,83 +394,83 @@ Một endpoint có thể trả:
 }
 ```
 
-`totalCount=4` chỉ hợp lệ nếu đếm **bốn document mà actor được phép biết tại phạm vi/query tương ứng**, không phải số document toàn tenant hay toàn hệ thống.
+`totalCount=4` is valid only if it counts the **four documents the actor is permitted to know about in that scope/query**, not all documents across the tenant or system.
 
-### Ba lựa chọn API hợp lệ
+### Three valid API designs
 
-| Thiết kế | Khi phù hợp | Ràng buộc |
+| Design | When suitable | Constraints |
 | --- | --- | --- |
-| Trả exact `totalCount` | UI cần phân trang theo số trang | Cùng authorization/filter và consistency với items |
-| Không trả `totalCount` | Feed/scroll lớn, cần giảm rò metadata và chi phí | Trả `hasNextPage` từ authorized lookahead |
-| Trả count xấp xỉ | Dashboard đặc thù | Chỉ nếu policy cho công bố thống kê xấp xỉ đúng scope; nhãn rõ và không vô tình lộ dữ liệu cấm |
+| Return exact `totalCount` | UI needs numbered pages | Same authorization/filters and consistency as items |
+| Omit `totalCount` | Large feeds/infinite scroll, reducing metadata leaks and cost | Return `hasNextPage` from authorized lookahead |
+| Return approximate count | Specialized dashboards | Only if policy permits publishing scoped approximations; clearly labeled and never leaking forbidden data |
 
-**Không có nghĩa xấp xỉ là tự an toàn.** Một thống kê toàn tenant vẫn có thể lộ dữ liệu riêng tư nếu actor không được xem. Trong trường hợp rủi ro cao, tốt hơn là **không công bố count**.
+**Approximate does not automatically mean safe.** A tenant-wide statistic can still leak private data if the actor lacks access. In high-risk scenarios, **omitting counts** is safer.
 
-### Khi cần exact count
+### When exact counts are required
 
-Count phải dùng **cùng predicate authorization** với item query:
+Counts must use the **exact same authorization predicate** as the item query:
 
 ```sql
--- Mẫu khái niệm: thay nội dung authorized_documents
--- bằng đúng predicate tenant/ACL/deny/ABAC của trang.
+-- Conceptual skeleton: replace authorized_documents body
+-- with the exact tenant/ACL/deny/ABAC predicate of the page.
 WITH authorized_documents AS (
   SELECT d.id
   FROM documents d
   WHERE d.tenant_id = :verified_tenant_id
-    -- Tại đây PHẢI có cùng object authorization và filter
-    -- như query trả items.
+    -- MUST enforce the same object authorization and filters here
+    -- as the query returning items.
 )
 SELECT COUNT(*)
 FROM authorized_documents;
 ```
 
-Đây là **khung**, không phải query đầy đủ để copy chạy: nếu chỉ có điều kiện `tenant_id`, count vẫn chưa bảo vệ ACL. Có thể xây một reusable authorized-set query/CTE/view để tránh hai endpoint áp chính sách khác nhau. Nếu items và count chạy ở hai snapshot DB khác nhau, chúng có thể lệch do đồng thời cập nhật; cần contract nhất quán hoặc bỏ count.
+This is a **skeleton**, not a complete query to copy and run: with only `tenant_id`, count still fails to enforce ACLs. You can build a reusable authorized-set query/CTE/view so two endpoints do not drift in policy. If items and count run under different DB snapshots, concurrent edits can make them disagree; define a consistency contract or drop counts.
 
-## 12. `hasNextPage`, `nextCursor` và side-channel
+## 12. `hasNextPage`, `nextCursor`, and side channels
 
-Khi API trả `items=[]` nhưng `hasNextPage=true` vì đếm từ raw rows, người dùng biết sau vị trí hiện tại còn dữ liệu **mà họ không thấy**. Lặp lại với `pageSize=1` và nhiều cursor có thể giúp suy số lượng hoặc cấu trúc dữ liệu bị ẩn.
+When an API returns `items=[]` yet `hasNextPage=true` from counting raw rows, users learn data exists past the current position **that they cannot see**. Repeating with `pageSize=1` across cursors can help infer the count or structure of hidden data.
 
-Tương tự:
+Similarly:
 
-- `lastPage=100` dù chỉ có một item được phép.
-- Cursor trả thẳng `doc_private_999`.
-- `Link: </documents?cursor=private-id>` chứa khóa của row không có quyền.
-- `X-Total-Count` sử dụng thống kê thô trong khi JSON items đã lọc.
-- Facet `confidential: 12` được tính trước ACL.
+- `lastPage=100` despite only one permitted item.
+- Cursor exposing `doc_private_999` directly.
+- `Link: </documents?cursor=private-id>` containing an unauthorized row's key.
+- `X-Total-Count` using raw stats while JSON items are filtered.
+- Facet `confidential: 12` computed before ACLs.
 
-**Bất biến:** metadata trả về **không được dựa trên row ngoài authorized set** khi policy không cho phép công bố thông tin đó.
+**Invariant:** returned metadata **must not depend on rows outside the authorized set** unless policy permits disclosing that information.
 
-### Không biến endpoint list thành oracle dò ID
+### Do not turn list endpoints into ID-probing oracles
 
-Nếu endpoint trả lỗi khác biệt như “cursor trỏ vào doc_b1 của tenant B” hoặc “document private đã bị xóa”, client có thể dùng cursor/đường dẫn để suy ra danh tính object. Phản hồi công khai nên dùng lỗi generic; hệ thống audit nội bộ có thể ghi lý do chi tiết.
+If an endpoint returns distinct errors like `"cursor points to doc_b1 in tenant B"` or `"private document was deleted"`, clients can probe object identities via cursors/paths. Public responses should return generic errors; internal audits can record detailed reasons.
 
-Không có cơ chế nào tự động loại bỏ mọi **timing side channel**. Với dữ liệu nhạy cảm cao, cần đánh giá thời gian response, kế hoạch truy vấn, cache, rate limiting và độ khác biệt có thể quan sát; không chỉ xem JSON body.
+No single mechanism automatically eliminates all **timing side channels**. For high-sensitivity data, evaluate response latencies, query plans, caching, rate limiting, and observable differences—not just the JSON body.
 
-## 13. Cursor không phải permission hoặc authentication
+## 13. Cursors are neither permissions nor authentication
 
-Một cursor là **dữ liệu trạng thái phân trang**. Nó không phải chứng cứ rằng người giữ cursor được xem các tài liệu ở trang tiếp theo.
+A cursor is **pagination state data**. It is not proof that the holder may view the documents on the next page.
 
 ```text
-Cursor hợp lệ (không bị sửa)
-     KHÔNG đồng nghĩa
-Session hiện tại có document:list
-     KHÔNG đồng nghĩa
-Mỗi document của trang tiếp theo được xem metadata.
+Valid cursor (untampered)
+     DOES NOT MEAN
+Current session has document:list
+     DOES NOT MEAN
+Every document on the next page is metadata-readable.
 ```
 
-Do đó, **mỗi request trang tiếp theo** phải:
+Therefore, **every subsequent page request** must:
 
-1. Xác thực principal/session hiện tại.
-2. Kiểm tra permission collection tại tenant thật.
-3. Xác minh cursor do server phát hành và chỉ dùng trong đúng query context.
-4. Chạy lại object/row authorization trên tập hiện hành hoặc theo snapshot được bảo vệ hợp lệ.
-5. Tính page và pageInfo chỉ từ rows được phép.
+1. Authenticate the current principal/session.
+2. Verify collection permission in the authoritative tenant.
+3. Verify the cursor was issued by the server and matches the exact query context.
+4. Re-run object/row authorization against current permissions or a validly protected snapshot.
+5. Compute `items` and `pageInfo` strictly from permitted rows.
 
-Nếu actor bị thu hồi role hoặc grant giữa trang 1 và trang 2, cursor từ trang 1 **không giữ lại quyền cũ**.
+If an actor loses a role or grant between page 1 and page 2, a cursor from page 1 **does not preserve old permissions**.
 
-## 14. Thiết kế cursor: bind principal, tenant, action, query và thời hạn
+## 14. Cursor design: bind principal, tenant, action, query, and expiry
 
-Một payload cursor **minh họa**:
+An **illustrative** cursor payload:
 
 ```json
 {
@@ -489,64 +489,64 @@ Một payload cursor **minh họa**:
 }
 ```
 
-Đây là dữ liệu minh họa cấu trúc, **không phải cursor thực được ký**. Các field phải được tính hoặc chuẩn hóa từ server và gắn vào một token có tính toàn vẹn, ví dụ `HMAC` hoặc chữ ký phù hợp. Khi cursor chứa ID/metadata nhạy cảm mà caller không được thấy trực tiếp, cần **mã hóa xác thực (AEAD)** hoặc cursor ngẫu nhiên ánh xạ tới trạng thái server-side.
+This illustrates structure, **not a real signed cursor**. Fields must be computed or normalized on the server and wrapped in an integrity-protected token, such as `HMAC` or an appropriate signature. When a cursor carries sensitive IDs/metadata the caller must not inspect directly, use **authenticated encryption (AEAD)** or an opaque random cursor mapped to server-side state.
 
-### Mỗi trường giúp chặn lỗi gì?
+### What flaw does each field prevent?
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `v` | Phiên bản format, tránh parse mơ hồ |
-| `principalId` | Ngăn đem cursor của Bob dùng như cursor của Alice |
-| `tenantId` | Ngăn dùng cursor `org_a` trong query `org_b` |
-| `action` | Ngăn tái sử dụng cursor list trong export/admin operation |
-| `sort` | Vị trí keyset chỉ có nghĩa với đúng thứ tự |
-| `filterDigest` | Không dùng cursor cho filter khác làm lệch phạm vi |
-| `pageSize` | Giữ contract phân trang nhất quán; tùy API có thể cho đổi size nếu thiết kế rõ |
-| `lastCreatedAt/lastId` | Vị trí cuối cùng của item **được phép** |
-| `policyVersion/authzRevision` | Cho phép phát hiện cursor cũ khi policy/grant thay đổi, nếu version đáng tin |
-| `expiresAtMs` | Giới hạn tuổi thọ cursor; không tự làm role sống lại |
+| `v` | Format version, avoids ambiguous parsing |
+| `principalId` | Prevents using Bob's cursor as Alice |
+| `tenantId` | Prevents using an `org_a` cursor in an `org_b` query |
+| `action` | Prevents reusing a list cursor in export/admin operations |
+| `sort` | Keyset position makes sense only under matching ordering |
+| `filterDigest` | Prevents applying cursor to different filters to skew scope |
+| `pageSize` | Keeps pagination contract consistent; APIs may allow changing size if explicitly designed |
+| `lastCreatedAt/lastId` | Position of the last **permitted** item |
+| `policyVersion/authzRevision` | Detects stale cursors when policies/grants change, if version is trusted |
+| `expiresAtMs` | Limits cursor lifetime; never revives revoked roles |
 
-### Base64 không bảo vệ cursor
+### Base64 does not protect a cursor
 
-`Buffer.from(JSON.stringify(payload)).toString("base64url")` chỉ là **mã hóa biểu diễn**, không ngăn client sửa `tenantId`, `lastId`, `filterDigest` hay `expiresAtMs` rồi encode lại. Muốn chống sửa cần HMAC/chữ ký được server **xác minh đầy đủ**, sử dụng thuật toán/khóa quản lý an toàn.
+`Buffer.from(JSON.stringify(payload)).toString("base64url")` is mere **encoding**, not stopping clients from editing `tenantId`, `lastId`, `filterDigest`, or `expiresAtMs` and re-encoding. Tamper resistance requires server-verified HMAC/signatures using securely managed keys/algorithms.
 
-**Chữ ký cũng không che nội dung.** Đừng cho rằng một `base64url(payload).signature` sẽ giấu `lastId` hoặc thông tin cá nhân; nếu payload cần bí mật, dùng token được mã hóa hoặc stateful cursor.
+**Signatures also do not hide content.** Never assume `base64url(payload).signature` conceals `lastId` or personal data; if confidentiality is required, use encrypted tokens or stateful cursors.
 
-## 15. Quy trình xác minh cursor theo thứ tự an toàn
+## 15. Safe cursor verification sequence
 
-Một PEP có thể:
+A PEP can do:
 
 ```mermaid
 flowchart TD
-  A["Request page với cursor"] --> B["Authenticate principal"]
-  B --> C{"List permission tenant hiện hành?"}
-  C -->|Không| D["Không trả dữ liệu"]
-  C -->|Có| E["Verify chữ ký/AEAD, schema, giới hạn kích thước"]
-  E -->|"Sai/expired"| F["400 INVALID_CURSOR chung"]
-  E -->|Hợp lệ| G{"Bind principal/tenant/action/filter/sort/pageSize?"}
-  G -->|Không| F
-  G -->|Có| H{"Policy/grant revision tương thích?"}
-  H -->|Không| I["409 RESTART_PAGINATION hoặc hành vi policy định nghĩa"]
-  H -->|Có| J["Query authorized set theo quyền HIỆN HÀNH"]
+  A["Page request with cursor"] --> B["Authenticate principal"]
+  B --> C{"Current tenant list permission?"}
+  C -->|No| D["Return no data"]
+  C -->|Yes| E["Verify signature/AEAD, schema, size limit"]
+  E -->|"Invalid/expired"| F["Generic 400 INVALID_CURSOR"]
+  E -->|Valid| G{"Bind principal/tenant/action/filter/sort/pageSize?"}
+  G -->|No| F
+  G -->|Yes| H{"Policy/grant revision compatible?"}
+  H -->|No| I["409 RESTART_PAGINATION or policy-defined behavior"]
+  H -->|Yes| J["Query authorized set under CURRENT permissions"]
   J --> K["LIMIT n+1; DTO; hasNextPage; nextCursor"]
 ```
 
-Lỗi `INVALID_CURSOR` nên tránh tiết lộ cursor thuộc principal/tenant nào. Việc từ chối cursor khác context **không thay thế** check role và ACL; vì ngay cả cursor đúng context vẫn có thể hết quyền.
+`INVALID_CURSOR` errors must avoid revealing which principal/tenant owned the cursor. Rejecting mismatched context cursors **does not replace** role and ACL checks, because even a context-matching cursor can lose permissions.
 
-**Không tự suy quyền từ `authzRevision`.** Một revision khớp chỉ là dấu hiệu consistency theo thiết kế; PDP/PEP vẫn phải thực thi rule, đặc biệt nếu có nguồn quyền chưa nằm trong revision đó.
+**Never infer permission from `authzRevision`.** Matching revisions only signal consistency per design; PDP/PEP must still enforce rules, especially if some permission sources lie outside that revision.
 
-### Cần xử lý trường hợp `cursor` cũ thế nào?
+### How to handle stale cursors?
 
-Hai chính sách phổ biến:
+Two common policies:
 
-- **Restart on change:** reject cursor với mã lỗi ứng dụng như `409 RESTART_PAGINATION` khi authz/sort snapshot thay đổi. Client bắt đầu từ trang 1.
-- **Live re-evaluation:** chấp nhận vị trí cursor nếu không gây lộ thông tin, nhưng tính lại tập authorized hiện tại; có thể bỏ sót hoặc lặp item nếu quyền/order thay đổi. Cần mô tả hợp đồng rõ.
+- **Restart on change:** reject the cursor with an application code like `409 RESTART_PAGINATION` when the authz/sort snapshot changes. The client restarts from page 1.
+- **Live re-evaluation:** accept the cursor position if non-leaking, yet recompute the current authorized set; items may duplicate or drop if permissions/ordering shift. Contract must document this clearly.
 
-Không nên trả dữ liệu từ snapshot cũ nếu actor đã mất quyền, trừ khi hệ thống có một **capability** được phê duyệt riêng với semantics phù hợp. Với tài liệu riêng tư, lựa chọn thận trọng là **tái xác minh quyền tại mỗi trang**.
+Never serve data from a stale snapshot after an actor loses access, unless the system has an explicitly approved **capability** with matching semantics. For private documents, the conservative choice is **re-verifying permissions on every page**.
 
-## 16. TypeScript: contract và helper cho API phân trang
+## 16. TypeScript: contract and helpers for paginated APIs
 
-Ví dụ minh họa một endpoint với sort cố định `created_at DESC, id DESC` và filter `status=active`. Các phần liên quan đến token ký, repository và PIP được thể hiện như **interface giả**; nhiệm vụ của bài là authorization, không phải tự xây thư viện mật mã.
+Example illustrating an endpoint with fixed sort `created_at DESC, id DESC` and filter `status=active`. Signing tokens, repositories, and PIPs appear as **mock interfaces**; the lesson covers authorization, not building cryptographic libraries.
 
 ```ts
 type Principal = {
@@ -600,9 +600,9 @@ const MAX_PAGE_SIZE = 50;
 const CURSOR_LIFETIME_MS = 10 * 60 * 1000;
 ```
 
-Giả định `ListDocumentDto.title` là metadata mà actor được phép đọc khi `document:read-metadata` Permit; nếu title bị giới hạn theo classification, DTO phải chiếu hoặc redaction theo field policy, không trả raw DB row.
+Assume `ListDocumentDto.title` is metadata the actor may read when `document:read-metadata` Permits; if titles are classification-restricted, the DTO must project or redact per field policy instead of returning raw DB rows.
 
-### Parse input trước khi query
+### Parse input before querying
 
 ```ts
 function parsePageSize(raw: unknown): number | null {
@@ -631,12 +631,12 @@ function toListDto(row: AuthorizedDocumentRow): ListDocumentDto {
 }
 ```
 
-`parsePageSize` từ chối số âm, zero, giá trị rất lớn và chuỗi không phải số nguyên; API khác có thể chủ động clamp nhưng phải có quy tắc rõ. Nên giới hạn độ dài cursor, số lượng filter và thời gian truy vấn để tránh lạm dụng tài nguyên.
+`parsePageSize` rejects negative numbers, zero, huge values, and non-integer strings; other APIs may clamp explicitly under clear rules. Bound cursor length, filter count, and query timeouts to prevent resource abuse.
 
-## 17. TypeScript: PEP xử lý trang và kiểm context cursor
+## 17. TypeScript: PEP handling pages and checking cursor context
 
 ```ts
-// Pseudocode TypeScript: Request/Reply và các dependency là interface ứng dụng.
+// TypeScript pseudocode: Request/Reply and dependencies are app interfaces.
 async function listDocuments(req: Request, reply: Reply) {
   const requestId = newTrustedRequestId();
   const principal: Principal | null = await authenticateRequest(req);
@@ -654,8 +654,8 @@ async function listDocuments(req: Request, reply: Reply) {
     });
   }
 
-  // Bộ lọc và thứ tự được định nghĩa/normalize trên server.
-  // Không cho client sort/filter theo field mà họ không được biết.
+  // Filters and ordering are defined/normalized on the server.
+  // Disallow clients sorting/filtering by fields they cannot know.
   const sort = "created_desc_id_desc" as const;
   const approvedFilter = { status: "active" as const };
   const filterDigest = fingerprintCanonicalFilter(approvedFilter);
@@ -691,8 +691,8 @@ async function listDocuments(req: Request, reply: Reply) {
       });
     }
 
-    // verifyAndDecode phải xác thực token + schema + giới hạn.
-    // Không chỉ Buffer.from(base64url, ...).toString().
+    // verifyAndDecode must verify token + schema + limits.
+    // Never just Buffer.from(base64url, ...).toString().
     let c: CursorPayload;
     try {
       c = await cursorCodec.verifyAndDecode(req.query.cursor);
@@ -713,7 +713,7 @@ async function listDocuments(req: Request, reply: Reply) {
 
     if (c.policyVersion !== listDecision.policyVersion ||
         c.authzRevision !== listDecision.authzRevision) {
-      // Không tự cấp quyền từ cursor cũ; UI phải tải lại từ trang 1.
+      // Never auto-grant from stale cursor; UI must reload from page 1.
       return reply.status(409).send({
         error: "RESTART_PAGINATION", requestId
       });
@@ -723,8 +723,8 @@ async function listDocuments(req: Request, reply: Reply) {
 
   let authorizedRows: AuthorizedDocumentRow[];
   try {
-    // Đây phải là query AUTHORIZATION-AWARE (tenant + object ACL/
-    // explicit deny + status/ABAC) với lookahead LIMIT pageSize+1.
+    // MUST be an AUTHORIZATION-AWARE query (tenant + object ACL/
+    // explicit deny + status/ABAC) with lookahead LIMIT pageSize+1.
     authorizedRows = await documents.listAuthorizedMetadataPage({
       verifiedPrincipalId: principal.id,
       verifiedTenantId: tenantId,
@@ -770,26 +770,26 @@ async function listDocuments(req: Request, reply: Reply) {
 }
 ```
 
-### Điều kiện để giả mã trên thực sự an toàn
+### Conditions for the pseudocode above to be truly safe
 
-- `authorizeTenantList` phải dùng membership thật, role phù hợp, deny và trạng thái policy hiện hành; nếu PIP lỗi, trả `Indeterminate` chứ không dựng membership giả.
-- `listAuthorizedMetadataPage` phải kiểm **từng row trong query** (hoặc tương đương với nguồn authorization nhất quán) **trước `LIMIT`**; cái tên hàm không tự bảo đảm đúng.
-- `expectedAuthzRevision` chỉ hữu ích nếu repository/PIP **thực sự kiểm tra** snapshot/version; không được bỏ qua tham số rồi tuyên bố không có race.
-- `cursorCodec` phải dùng chuẩn token có tính toàn vẹn và kiểm parser runtime; `verifyAndDecode` không được trả JSON chưa xác minh. Nếu cần bí mật metadata, dùng AEAD/stateful token.
-- `approvedFilter` phải được chuẩn hóa và giới hạn; client không được gửi filter tùy ý trên owner email, classification hay field bị cấm.
-- `toListDto` phải áp dụng **field-level authorization** khi policy yêu cầu; ví dụ giả định `title`/`createdAt` được phép cho mọi row đã được cấp `read-metadata`.
-- Các lỗi của `cursorCodec.signAndEncode`/response/audit và trạng thái DB/PIP giữa các bước phải được xử lý an toàn trong implementation thực, không trả dữ liệu bị thiếu guard.
-- Với role/ACL có thay đổi ngay giữa `authorizeTenantList` và query, cần snapshot/consistency guard hoặc revalidation thích hợp; **không dựa vào hai lần đọc không liên kết và tự cho rằng chúng luôn nhất quán**.
+- `authorizeTenantList` must use real membership, matching roles, denies, and current policy state; if PIP fails, return `Indeterminate` instead of mocking membership.
+- `listAuthorizedMetadataPage` must enforce **per-row authorization inside the query** (or equivalently against a consistent authz source) **before `LIMIT`**; the function name alone guarantees nothing.
+- `expectedAuthzRevision` helps only if the repository/PIP **genuinely verifies** the snapshot/version; never ignore the parameter and claim race freedom.
+- `cursorCodec` must use an integrity-protected token standard with runtime parser validation; `verifyAndDecode` must never return unverified JSON. If metadata confidentiality is needed, use AEAD/stateful tokens.
+- `approvedFilter` must be normalized and restricted; clients cannot send arbitrary filters on owner email, classification, or forbidden fields.
+- `toListDto` must enforce **field-level authorization** when policy requires; the example assumes `title`/`createdAt` are readable for all rows granted `read-metadata`.
+- Failures in `cursorCodec.signAndEncode`/response/audit and DB/PIP state transitions between steps must be handled safely in real implementations without returning unguarded data.
+- If roles/ACLs can change between `authorizeTenantList` and the query, use snapshot/consistency guards or proper revalidation; **never rely on two uncoordinated reads and assume they stay consistent**.
 
-**Điểm nổi bật:** API không trả `totalCount` để tránh truy vấn tổng và không mở thêm bề mặt metadata. Nếu sản phẩm cần tổng số, phải tạo phép đếm dùng đúng cùng predicate và mức nhất quán.
+**Notable point:** the API omits `totalCount` to avoid aggregate queries and avoid exposing an extra metadata surface. If the product needs total counts, build a count using the exact same predicate and consistency level.
 
-## 18. Lọc sau khi truy vấn là không tối ưu; lọc trước bằng policy vẫn có điều kiện
+## 18. Filtering post-query is suboptimal; policy pre-filtering still has conditions
 
-Một số kiến trúc dùng PDP độc lập trả danh sách ID resource có thể đọc thay vì nhúng predicate vào SQL. Khi đó cần thiết kế **authorized candidate set**:
+Some architectures use an independent PDP returning a list of readable resource IDs instead of embedding predicates into SQL. In that case, design an **authorized candidate set**:
 
 ```text
 PIP/PDP: subject + action + tenant + context
-       → authorized resources / policy filter / relation-aware query
+       -> authorized resources / policy filter / relation-aware query
 
 Repository: authorized predicate + business filter
             + stable ordering + cursor + LIMIT n+1
@@ -797,22 +797,22 @@ Repository: authorized predicate + business filter
 PEP: response DTO + authorization outcome
 ```
 
-Không chỉ gọi `canRead` N lần sau khi `LIMIT` rồi tính `hasNextPage` từ raw rows. Nếu engine không thể đẩy policy vào DB:
+Never merely invoke `canRead` N times after `LIMIT` and compute `hasNextPage` from raw rows. If the engine cannot push policies into the DB:
 
-- Có thể duyệt theo batch nội bộ, kiểm từng candidate và **chỉ count/emit các item Permit**.
-- Chỉ dừng khi đủ `n+1` item được phép, đã chứng minh hết nguồn, hoặc đạt ngưỡng bảo vệ tài nguyên.
-- Phải kiểm rằng cursor, `hasNextPage` và metadata **không dựa vào candidate chưa được cấp quyền**.
-- Nếu không thể chứng minh có trang sau, không trả `hasNextPage=true` từ raw batch như một khẳng định sai; cần API contract xử lý incomplete query/unavailable và không leak.
-- Cần kiểm timeout, chi phí và side-channel từ số row bị loại; với quy mô lớn nên cải thiện mô hình query/permission index.
+- Iterate in internal batches, checking each candidate and **counting/emitting only Permitted items**.
+- Stop only when `n+1` permitted items are collected, the source is proven exhausted, or a resource-protection cap is reached.
+- Verify cursors, `hasNextPage`, and metadata **never rely on unauthorized candidates**.
+- If a next page cannot be proved, never return `hasNextPage=true` from a raw batch as a false assertion; define an API contract handling incomplete/unavailable queries without leaking.
+- Monitor timeouts, cost, and side channels from discarded row counts; at large scale, improve the query/permission-index model.
 
-**Đừng tự chọn “false” khi PIP timeout nhưng vẫn trả `200` với trang trống như thể không có tài liệu.** Thiếu dữ liệu quyền là trạng thái lỗi an toàn (`Indeterminate`), khác với một danh sách được xác minh là rỗng.
+**Never pick "false" on PIP timeout and return `200` with an empty page as if no documents exist.** Missing permission data is an error/fail-closed state (`Indeterminate`), distinct from a verified empty list.
 
-## 19. Row-Level Security (RLS) và tenant boundary
+## 19. Row-Level Security (RLS) and tenant boundaries
 
-Trong PostgreSQL, RLS có thể hỗ trợ đảm bảo tenant scope:
+In PostgreSQL, RLS can help enforce tenant scope:
 
 ```sql
--- Minh họa, áp dụng với role DB của ứng dụng có RLS thực sự.
+-- Illustrative, applied under an app DB role actually subject to RLS.
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY documents_tenant_isolation ON documents
@@ -823,52 +823,52 @@ CREATE POLICY documents_tenant_isolation ON documents
   );
 ```
 
-Ví dụ giả định `tenant_id` là UUID trong database thực, **không dùng literal `org_a` từ fixture của các ví dụ trước**. Đây mới là điều kiện tenant; nó không tự kiểm `document:read-metadata` cho từng object.
+This example assumes `tenant_id` is a UUID in a real database, **not the literal `org_a` from earlier example fixtures**. This covers only the tenant condition; it does not check `document:read-metadata` per object.
 
-### Những điều bắt buộc khi dùng RLS
+### Mandatory rules when using RLS
 
-1. Xác minh tenant context từ principal và request được cấp quyền, không tin nguyên `X-Tenant-Id`.
-2. Dùng DB role ứng dụng **không bypass RLS**; kiểm tra superuser, `BYPASSRLS`, owner và cấu hình `FORCE ROW LEVEL SECURITY` nếu phù hợp.
-3. Tránh rò `app.tenant_id` khi connection được tái sử dụng: transaction-scoped setting/cleanup đúng cách.
-4. Test `COUNT`, joins, CTE, search và query aggregate cũng tuân tenant scope.
-5. Bổ sung object/ACL/group/ABAC/field policy; RLS chỉ theo tenant chưa đủ bảo vệ tài liệu private.
-6. Khi permission được tính từ bảng khác, cần kiểm các bảng liên quan và query semantics, không chỉ một predicate trên documents.
+1. Verify tenant context from an authorized principal and request, never trusting raw `X-Tenant-Id`.
+2. Use an application DB role **not bypassing RLS**; audit superuser, `BYPASSRLS`, table owners, and configure `FORCE ROW LEVEL SECURITY` where appropriate.
+3. Prevent `app.tenant_id` leaks across reused connections: proper transaction-scoped setting/cleanup.
+4. Test that `COUNT`, joins, CTEs, search, and aggregate queries also obey tenant scope.
+5. Add object/ACL/group/ABAC/field policies; tenant-only RLS is not enough to protect private documents.
+6. When permissions depend on other tables, check related tables and query semantics, not just one predicate on documents.
 
-**RLS là defense in depth, không phải lý do bỏ PEP/PDP.** Hệ thống còn phải kiểm quyền gọi `document:list` và tránh trả metadata nhạy cảm qua API.
+**RLS is defense in depth, not an excuse to drop PEP/PDP.** The system still must verify `document:list` permission and avoid returning sensitive metadata through APIs.
 
-## 20. List khác detail: kiểm `read-metadata` không mở `read-content`
+## 20. List differs from detail: checking `read-metadata` does not open `read-content`
 
-Một danh sách có thể trả:
+A list may return:
 
 ```json
 {
   "items": [
     {
       "id": "doc_a3",
-      "title": "Tài liệu dự án",
+      "title": "Project document",
       "createdAt": "2026-11-27T09:00:00Z"
     }
   ]
 }
 ```
 
-Nhưng endpoint `GET /documents/doc_a3/content` vẫn cần `document:read-content`. Một grant `read-metadata` không tự cấp quyền tải bản đầy đủ, download attachment, đọc ACL/ownerEmail hoặc export.
+Yet `GET /documents/doc_a3/content` still requires `document:read-content`. A `read-metadata` grant does not unlock full body downloads, attachment downloads, ACL/ownerEmail reads, or exports.
 
-### Field dùng để sort/filter cũng có thể nhạy cảm
+### Fields used for sorting/filtering can also be sensitive
 
-Ví dụ endpoint cho phép:
+Suppose an endpoint allows:
 
 ```http
 GET /documents?sort=ownerEmail&filter[securityLabel]=restricted
 ```
 
-Nếu Alice không được xem `ownerEmail`/`securityLabel`, việc sort/filter theo các field này có thể tiết lộ quan hệ hoặc tạo side-channel qua thứ tự, count và latency. API cần **allowlist filter/sort theo quyền**; không chỉ redaction field khỏi `items` ở cuối.
+If Alice cannot view `ownerEmail`/`securityLabel`, sorting/filtering by these fields can leak relationships or create ordering, count, and latency side channels. APIs need **permission-aware filter/sort allowlists**, not merely redacting fields from `items` at the end.
 
-**Không để client tự truyền SQL column, expression hoặc raw sort**. Parser phải ánh xạ các lựa chọn đã cho phép tới cột/query đã định và parameterize giá trị.
+**Never let clients pass raw SQL columns, expressions, or unvalidated sort strings.** Parsers must map allowed choices to predefined columns/queries and parameterize values.
 
-## 21. GraphQL Relay connections và nested pagination
+## 21. GraphQL Relay connections and nested pagination
 
-GraphQL thường trả:
+GraphQL commonly returns:
 
 ```graphql
 query Documents($first: Int!, $after: String) {
@@ -889,16 +889,16 @@ query Documents($first: Int!, $after: String) {
 }
 ```
 
-**`edges`, `node`, `pageInfo` và `totalCount` đều là một phần của bề mặt authorization.** Resolver phải:
+**`edges`, `node`, `pageInfo`, and `totalCount` are all part of the authorization surface.** Resolvers must:
 
-- Kiểm `document:list` ở collection scope.
-- Chỉ đưa document có quyền `read-metadata` vào connection.
-- Không tính `totalCount` từ toàn bộ bảng khi `edges` đã lọc.
-- Tính `hasNextPage` bằng lookahead trên authorized connection.
-- Ký/bind cursor theo principal/tenant/filter/sort nếu cursor được dùng để truy tiếp.
-- Kiểm field-level trong node và nested resolvers, không chỉ check một lần ở root.
+- Check `document:list` at collection scope.
+- Include only documents with `read-metadata` permission in the connection.
+- Never compute `totalCount` over the entire table while `edges` are filtered.
+- Compute `hasNextPage` via lookahead on the authorized connection.
+- Sign/bind cursors to principal/tenant/filter/sort if used to continue paging.
+- Check field-level access inside nodes and nested resolvers, not once at the root.
 
-### Nested connection dễ sai
+### Nested connections are easy to get wrong
 
 ```graphql
 query {
@@ -911,145 +911,145 @@ query {
 }
 ```
 
-Quyền xem `project_a1` **không mặc nhiên** cấp quyền metadata cho mọi document bên dưới. Query/resolver phải kiểm relation parent–child thực, tenant từng cạnh, inheritance scope và object policy. Tránh áp `LIMIT` trên tất cả children rồi filter ở GraphQL resolver, hoặc để `totalCount` chạy query khác thiếu ACL.
+Permission to view `project_a1` **does not implicitly** grant metadata access to every child document underneath. Queries/resolvers must verify real parent–child relations, edge tenants, inheritance scopes, and object policies. Avoid applying `LIMIT` over all children and filtering in GraphQL resolvers, or letting `totalCount` run an ACL-less query.
 
-Với DataLoader/cache, key phải bao gồm principal/tenant/action hoặc một authority context phù hợp, tránh dùng chung kết quả giữa request của các principal khác nhau.
+For DataLoader/caches, keys must include principal/tenant/action or an appropriate authority context to avoid sharing results across requests from different principals.
 
-## 22. Search, autocomplete, facet và analytics pagination
+## 22. Search, autocomplete, facets, and analytics pagination
 
-Search index có thể lưu dữ liệu từ nhiều tenant và document private:
+Search indices may store data from multiple tenants and private documents:
 
 ```text
 Query:
   GET /search/documents?q=payroll&cursor=...
 
 Risk:
-  Search backend trả kết quả theo từ khóa ở B,
-  API lọc items nhưng giữ totalHits=1234 toàn hệ thống.
+  Search backend matches keywords in B,
+  API filters items yet leaves system-wide totalHits=1234.
 ```
 
-Một pipeline an toàn:
+A safe pipeline:
 
-1. Xác thực actor và collection scope.
-2. Search bằng index/query filter gắn tenant và authorization đúng.
-3. Với quyền phức tạp hoặc eventual-consistency index, **revalidate kết quả** trước khi trả.
-4. `totalHits`, facet, autocomplete, highlight, rank và cursor chỉ phản ánh phạm vi mà policy cho phép công bố.
-5. Kiểm index update/invalidation khi membership, grant, parent hierarchy, owner hoặc tenant thay đổi.
+1. Authenticate actor and collection scope.
+2. Search using index/query filters bound to tenant and proper authorization.
+3. With complex permissions or eventually consistent indices, **revalidate results** before returning.
+4. `totalHits`, facets, autocomplete, highlights, ranking, and cursors reflect only what policy permits disclosing.
+5. Audit index updates/invalidation when memberships, grants, parent hierarchies, owners, or tenants change.
 
-**Tính đúng quyền và tính đúng số lượng khó hơn nếu search engine không hỗ trợ filter permission đầy đủ.** Không trả exact `totalHits` dựa trên index thô rồi coi như đã an toàn vì chỉ lọc `hits[]`. Có thể bỏ count hoặc đổi contract, nhưng không nói chắc có trang sau khi chỉ biết còn raw hit.
+**Ensuring accurate permissions and accurate counts is harder if the search engine lacks full permission filtering.** Never return raw-index `totalHits` and consider it safe simply because `hits[]` were filtered. Omit counts or change the contract, rather than claiming a next page exists based on raw hits.
 
-### Analytics/dashboard
+### Analytics/dashboards
 
-Thống kê “số tài liệu restricted theo team”, tổng invoice hoặc báo cáo export cũng là thao tác đọc dữ liệu ở phạm vi rộng. Cần policy **aggregate/read-report** riêng nếu cần; `document:list` không mặc nhiên cấp quyền analytics toàn tenant.
+Statistics like "number of restricted documents by team", invoice totals, or export reports are also broad data reads. Dedicated **aggregate/read-report** policies are needed when appropriate; `document:list` does not automatically grant tenant-wide analytics.
 
-## 23. Caching trang và quyền thu hồi
+## 23. Page caching and permission revocation
 
-Response trang có thể chứa kết quả phụ thuộc:
+Paginated responses can depend on:
 
-- Principal và membership tenant.
-- Role, group membership, owner/ACL/relationship của từng document.
-- Action `document:list` và `document:read-metadata`.
-- Filter, sort, pageSize, cursor, policy version.
-- Classification, resource state, expiry của grant.
-- Context như MFA/risk nếu policy có.
+- Principal and tenant membership.
+- Roles, group memberships, and owner/ACL/relationships of every document.
+- Actions `document:list` and `document:read-metadata`.
+- Filters, sort, pageSize, cursor, policy version.
+- Classification, resource state, grant expiry.
+- Context such as MFA/risk if policy uses them.
 
-**Phản mẫu:**
+**Anti-pattern:**
 
 ```text
 cache key = "/documents?page=1"
 
-Bob@org_a nhận trang chứa doc_a2.
-Alice@org_a dùng cùng key -> nhận doc_a2 dù không có grant.
+Bob@org_a receives page containing doc_a2.
+Alice@org_a hits the same key -> receives doc_a2 despite lacking grants.
 ```
 
-Cache cần có scope phù hợp, không tái sử dụng page giữa principal/tenant/policy khi không chứng minh hai kết quả được chia sẻ hợp lệ. Với dữ liệu private, `Cache-Control: private, no-store` là lựa chọn thận trọng nhưng vẫn phải bảo vệ server-side caches và CDN.
+Caches require proper scoping, never reusing pages across principals/tenants/policies unless proven validly shared. For private data, `Cache-Control: private, no-store` is a conservative choice, while still protecting server-side caches and CDNs.
 
-### Khi có revoke
+### When revocation occurs
 
-Giả sử Alice đọc trang 1 khi có quyền `doc_a3`; sau đó Bob thu hồi grant trước trang 2:
+Suppose Alice loads page 1 while holding permission on `doc_a3`; then Bob revokes her grant before page 2:
 
-- Trang 2 phải tính lại quyền theo chính sách freshness.
-- Cursor từ trang 1 **không bảo lưu** `doc_a3` trong tập được phép.
-- Count/cached result phải invalidate hoặc kiểm version đúng cam kết.
-- Nếu backend yêu cầu consistency mạnh, có thể trả `RESTART_PAGINATION` thay vì dùng snapshot cũ.
+- Page 2 must recompute permissions per freshness policy.
+- Page 1's cursor **does not retain** `doc_a3` in the authorized set.
+- Counts/cached results must invalidate or verify versions per commitment.
+- If strong consistency is required, return `RESTART_PAGINATION` instead of serving stale snapshots.
 
-TTL ngắn giảm thời gian stale nhưng **không thay thế** chính sách thu hồi tức thời nếu sản phẩm đã cam kết điều đó.
+Short TTLs shrink stale windows yet **do not replace** immediate revocation policies if the product promises them.
 
-## 24. Concurrency: thay đổi dữ liệu giữa các trang
+## 24. Concurrency: data changes between pages
 
-Một sequence:
+A sequence:
 
 ```text
-t0: Alice tải trang 1 với cursor C1.
-t1: Một document mới được thêm.
-t2: doc_a3 đổi created_at hoặc bị move/archived.
-t3: Alice tải trang 2 bằng C1.
+t0: Alice loads page 1 with cursor C1.
+t1: A new document is inserted.
+t2: doc_a3 updates created_at or is moved/archived.
+t3: Alice loads page 2 using C1.
 ```
 
-Keyset có thể tránh một số lỗi do offset thay đổi, nhưng **không bảo đảm snapshot cố định** khi trường sort, membership, ACL hoặc resource state thay đổi.
+Keysets prevent several offset-shift bugs, yet **do not guarantee a frozen snapshot** when sort fields, memberships, ACLs, or resource states mutate.
 
-### Hai contract thường dùng
+### Two common contracts
 
-| Contract | Ưu điểm | Hạn chế |
+| Contract | Advantage | Limitation |
 | --- | --- | --- |
-| **Live pagination**: mỗi trang kiểm quyền/dữ liệu hiện hành | Thu hồi quyền được phản ánh theo chính sách | Có thể lặp/thiếu item khi sort hoặc scope đổi |
-| **Consistent snapshot**: các trang dựa vào snapshot xác định | Thứ tự/count ổn định trong một thời gian | Tốn tài nguyên; phải giải quyết quyền bị thu hồi và tuổi thọ snapshot |
+| **Live pagination**: each page checks current permissions/data | Revocations take effect per policy | Items may repeat/skip when sort or scope changes |
+| **Consistent snapshot**: pages read from a fixed snapshot | Stable ordering/counts for a window | Resource cost; must handle revoked access and snapshot lifetime |
 
-**Snapshot data không phải giấy phép bỏ qua revocation.** Nếu quyền actor bị thu hồi giữa các trang, một snapshot danh sách cũ không được phát content mới trái chính sách. Có thể thiết kế snapshot ID kết hợp kiểm quyền hiện hành hoặc hủy snapshot khi role/ACL thay đổi.
+**Snapshot data is not a license to ignore revocation.** If an actor loses access between pages, an old list snapshot must not serve new content against policy. You can combine snapshot IDs with live permission checks or invalidate snapshots when roles/ACLs change.
 
-### High-water mark chưa đủ trong mọi tình huống
+### High-water marks do not suffice in every case
 
-Lưu mốc lớn nhất `created_at` ở trang đầu giúp giảm ảnh hưởng của bản ghi mới, nhưng nếu sort key có thể sửa hoặc ACL đổi, vẫn có khả năng lặp/bỏ sót. Cần versioned snapshot, immutable sort key hoặc contract live rõ ràng khi yêu cầu tính nhất quán cao.
+Saving the max `created_at` on the first page reduces interference from new inserts, yet if sort keys are mutable or ACLs change, duplicates/skips can still occur. Use versioned snapshots, immutable sort keys, or explicit live contracts when high consistency is required.
 
-## 25. API response lỗi: không coi lỗi quyền là trang rỗng
+## 25. API error responses: never treat permission errors as empty pages
 
-| Tình huống | Response gợi ý | Yêu cầu |
+| Scenario | Suggested response | Requirement |
 | --- | --- | --- |
-| Không có session hợp lệ | `401` | Không trả collection |
-| Actor thiếu `document:list` trong tenant | `403` hoặc `404` theo contract | Không trả metadata tồn tại |
-| Query sai schema, pageSize không hợp lệ | `400` | Không chạy query tốn kém hoặc bỏ policy |
-| Cursor bị sửa/hết hạn/sai context | `400 INVALID_CURSOR` generic | Không giải mã/nhận payload như authority |
-| Permission revision đổi | `409 RESTART_PAGINATION` nếu contract chọn | Không dùng quyết định cache cũ |
-| PIP/DB authorization không sẵn sàng | `503` hoặc lỗi an toàn tương đương | **Không fallback sang list toàn tenant** |
-| Có quyền list nhưng không có document được xem | `200` và `items=[]` | `hasNextPage=false` khi đã chứng minh hết authorized set |
+| No valid session | `401` | Return no collection |
+| Actor lacks `document:list` in tenant | `403` or `404` per contract | Return no existence metadata |
+| Invalid query schema/pageSize | `400` | Avoid expensive queries or skipping policy |
+| Tampered/expired/wrong-context cursor | Generic `400 INVALID_CURSOR` | Never decode/trust payload as authority |
+| Permission revision changed | `409 RESTART_PAGINATION` if contract chooses | Never reuse stale cached decisions |
+| Authorization PIP/DB unavailable | `503` or equivalent safe error | **Never fall back to tenant-wide list** |
+| Has list permission yet zero viewable documents | `200` and `items=[]` | `hasNextPage=false` once authorized set proved empty |
 
-**Đừng biến timeout của PDP thành `items=[]` rồi trả `200`** như thể user không có document. Điều đó có thể che lỗi giám sát, làm sai UI hoặc khiến logic retry đi vào một nhánh fail-open khác.
+**Never turn PDP timeouts into `items=[]` with `200`** as though the user simply has no documents. That hides monitoring failures, misleads UIs, and can push retry logic into another fail-open branch.
 
-Không trả lỗi “cursor này là của Bob tại org_b” cho caller chưa có quyền biết Bob/tenant B. Audit nội bộ có thể lưu `CURSOR_WRONG_PRINCIPAL` hoặc `CURSOR_WRONG_SCOPE` khi cần điều tra.
+Never return `"this cursor belongs to Bob in org_b"` to callers lacking permission to know about Bob/tenant B. Internal audits can record `CURSOR_WRONG_PRINCIPAL` or `CURSOR_WRONG_SCOPE` for investigation.
 
-## 26. Test fixture nhiều tenant, ACL, thời gian và sort
+## 26. Multi-tenant, ACL, timestamp, and sort test fixtures
 
-Một bộ kiểm thử tốt nên tạo:
+A strong test suite should set up:
 
-- **Tenant A/B**, cùng hoặc khác ID document theo schema; actor có role một tenant và actor có role ở cả hai tenant.
-- Document owner, shared, private, archived, revoked grant, expired grant, explicit deny.
-- Document có `created_at` trùng nhau để kiểm tie-breaker `id`.
-- Một số document private **xen kẽ** item được phép theo sort order.
-- Trang có ít item được phép hơn `pageSize` và trang đủ `pageSize+1` item được phép.
-- Cursor bị sửa byte, quá hạn, của principal khác, tenant khác, filter/sort/pageSize khác.
-- Membership/ACL bị revoke giữa page 1 và page 2.
-- Concurrent insert/delete/move/rename/sort-key update, PIP timeout, search index trễ.
-- API list REST, GraphQL, search, export và khả năng cache cross-user.
+- **Tenants A/B**, colliding or distinct document IDs per schema; actors with single-tenant roles and actors with roles in both tenants.
+- Owned, shared, private, archived, revoked-grant, expired-grant, and explicit-deny documents.
+- Documents with identical `created_at` to exercise the `id` tie-breaker.
+- Private documents **interleaved** among permitted items in sort order.
+- Pages with fewer permitted items than `pageSize` and pages with `pageSize+1` permitted items.
+- Byte-tampered cursors, expired cursors, and cursors from other principals, tenants, filters/sorts/pageSizes.
+- Membership/ACL revocation between page 1 and page 2.
+- Concurrent inserts/deletes/moves/renames/sort-key updates, PIP timeouts, stale search indices.
+- REST list, GraphQL, search, export APIs, and cross-user cache reuse attempts.
 
-### Đối chứng dương/âm tính
+### Positive/negative controls
 
 ```text
 Positive:
-  Alice xem doc_a1, doc_a3 theo policy.
-  Bob xem doc_a2 nếu có quyền.
+  Alice views doc_a1, doc_a3 per policy.
+  Bob views doc_a2 if permitted.
 
 Negative:
-  Alice không thấy doc_a2 hoặc tài liệu B.
-  totalCount và pageInfo không dựa trên doc_a2/B.
-  Alice không thể dùng cursor của Bob hoặc tenant B.
+  Alice sees neither doc_a2 nor tenant B documents.
+  totalCount and pageInfo do not reflect doc_a2/B.
+  Alice cannot use Bob's or tenant B's cursor.
 ```
 
-Nếu chỉ test “Alice không thấy doc_b1” nhưng endpoint đang luôn trả `500` hoặc danh sách rỗng do seed lỗi, negative tests có thể xanh giả. Cần positive controls với dữ liệu thật trong fixture.
+If you test only "Alice does not see doc_b1" while the endpoint always returns `500` or empty lists due to broken seeds, negative tests pass falsely. Include positive controls using real fixture data.
 
-## 27. TypeScript test: chứng minh phân trang theo tập được phép
+## 27. TypeScript tests: proving pagination uses only the authorized set
 
 ```ts
-// Giả mã integration test; api, fixture, testDb là dependency của test suite.
+// Integration test pseudocode; api, fixture, testDb are test-suite dependencies.
 test("pages are built from authorized documents only", async () => {
   await fixture.seedDocumentsWithInterleavedPermissions({
     tenantId: "org_a",
@@ -1083,9 +1083,9 @@ test("pages are built from authorized documents only", async () => {
 });
 ```
 
-**Fixture phải bảo đảm đúng thứ tự `created_at/id` và quyền theo policy** trước khi test. Test dùng cursor do server phát hành, không tự ghép cursor giả từ ID trong SQL.
+**Fixtures must ensure exact `created_at/id` order and policy permissions** before running. Tests use server-issued cursors, never hand-crafted cursors built from SQL IDs.
 
-### Test cross-user cursor
+### Cross-user cursor test
 
 ```ts
 test("Bob's cursor is not a transferable authorization", async () => {
@@ -1106,9 +1106,9 @@ test("Bob's cursor is not a transferable authorization", async () => {
 });
 ```
 
-Trạng thái cụ thể phụ thuộc API contract, nhưng **không** được trả trang của Bob cho Alice. Những test này nên chạy bằng principal/credential thật của fixture; không dùng token admin giả làm Alice/Bob.
+Exact status depends on the API contract, yet **Bob's page must never be returned to Alice**. Run these tests with real fixture principals/credentials; never impersonate Alice/Bob with admin tokens.
 
-### Test thu hồi quyền giữa các trang
+### Revocation between pages test
 
 ```ts
 test("revocation prevents stale page authorization", async () => {
@@ -1130,209 +1130,209 @@ test("revocation prevents stale page authorization", async () => {
 });
 ```
 
-Nếu hệ thống cam kết thu hồi theo một độ trễ đã định, test phải đồng bộ với cơ chế/consistency đó thay vì ngủ một khoảng tùy ý rồi đoán. Với revoke tức thời, cần invalidation/version/consistent read hoặc guard tương đương.
+If the system commits to a bounded revocation lag, tests should synchronize with that mechanism/consistency rather than sleeping arbitrarily and guessing. For immediate revocation, invalidation/versioning/consistent reads or equivalent guards are needed.
 
-## 28. Kiểm thử thuộc tính và kịch bản biến hình
+## 28. Property-based testing and metamorphic scenarios
 
-Ngoài fixture cố định, có thể kiểm tra một bất biến tổng quát:
+Beyond fixed fixtures, verify general invariants:
 
 ```text
-Với actor S, tenant T, action document:read-metadata:
+For actor S, tenant T, action document:read-metadata:
 
-Allowed(S,T) = tập document được oracle độc lập xác minh có quyền.
-Observed(S,T) = hợp các items đi qua mọi trang trả về.
+Allowed(S,T) = document set confirmed authorized by independent oracle.
+Observed(S,T) = union of items returned across all pages.
 
-Yêu cầu:
+Requirements:
   Observed(S,T) ⊆ Allowed(S,T)
-  Mọi item không trùng nhau khi dataset/policy snapshot ổn định.
-  Nếu query kết thúc bình thường và snapshot ổn định:
-    Observed(S,T) = Allowed(S,T) sau business filter.
-  totalCount == |Allowed(S,T) sau filter| (nếu hỗ trợ exact count).
-  hasNextPage / cursor dựa vào authorized set.
+  No duplicate items when dataset/policy snapshot is stable.
+  If queries complete normally on a stable snapshot:
+    Observed(S,T) = Allowed(S,T) after business filters.
+  totalCount == |Allowed(S,T) after filters| (if exact count supported).
+  hasNextPage / cursor derived solely from authorized set.
 ```
 
-**Oracle độc lập** nên được tạo từ quyền fixture dự kiến, không chỉ gọi lại chính PDP đang cần test để xác định expected result; nếu dùng cùng implementation, cùng một lỗi có thể khiến test pass giả.
+**The independent oracle** should derive expected outcomes from fixture permissions rather than calling the very PDP under test; sharing the same implementation can cause both to share the same bug and pass falsely.
 
 ### Metamorphic tests
 
-Thử thay đổi đúng một yếu tố trong input/fixture:
+Mutate a single factor in the input/fixture:
 
-1. Thêm document private mới vào tenant A, **không** cấp Alice: trang, count và pageInfo của Alice không được tiết lộ sự tồn tại mới đó (trong điều kiện sort/snapshot khác không đổi).
-2. Thêm document có grant cho Alice: kết quả/`hasNextPage` có thể thay đổi theo authorized set.
-3. Đổi role ở tenant B, giữ scope A không đổi: không mở quyền mới trên A.
-4. Revoke `read-metadata` trên một document: item biến mất khỏi các trang tương lai.
-5. Đổi sort/filter nhưng tái sử dụng cursor cũ: bị từ chối hoặc reset theo contract, không tự áp dụng sai vị trí.
-6. Tạo hai document cùng `created_at`: thứ tự vẫn xác định nhờ `id`.
-7. Thêm grant trùng hoặc nhiều ACL rows: item không bị nhân bản, count không tăng giả.
-8. Thay request từ REST sang GraphQL/search: không có đường nào bỏ qua authorization.
+1. Insert a new private document into tenant A **without** granting Alice: Alice's pages, counts, and pageInfo must not reveal its existence (holding sort/snapshot otherwise constant).
+2. Insert a document granted to Alice: results/`hasNextPage` update according to the authorized set.
+3. Change role in tenant B while keeping scope A unchanged: grants no new access in A.
+4. Revoke `read-metadata` on one document: item disappears from subsequent pages.
+5. Change sort/filter while reusing an old cursor: rejected or reset per contract, never misapplying position.
+6. Create two documents with identical `created_at`: ordering remains deterministic via `id`.
+7. Add duplicate grants or multiple ACL rows: item is not duplicated and counts do not inflate.
+8. Switch from REST to GraphQL/search: no path bypasses authorization.
 
-Lưu seed property-based test để tái hiện các trường hợp hiếm: nhiều row riêng tư xen kẽ, ACL hết hạn, sort key trùng, revoke đúng lúc đổi trang.
+Save property-based test seeds to replay rare edge cases: many interleaved private rows, expired ACLs, colliding sort keys, and revocations mid-pagination.
 
-## 29. Ma trận kiểm thử Pagination authorization
+## 29. Pagination authorization test matrix
 
-| # | Kịch bản | Kỳ vọng |
+| # | Scenario | Expected |
 | --- | --- | --- |
-| 1 | Alice list tài liệu A theo quyền | Chỉ các item metadata được phép |
-| 2 | Bob list tài liệu A theo quyền của Bob | Tập khác Alice nếu ACL khác |
-| 3 | Alice đổi path thành tenant B không có membership | Không cấp quyền/không lộ B |
-| 4 | Alice là admin ở B, viewer ở A | Dùng role đúng tenant A |
-| 5 | Document private xen kẽ các document được phép | Trang được lấp từ authorized set |
-| 6 | Một trang thô đầy nhưng không có row được phép | Không dùng raw count làm `hasNextPage` |
-| 7 | Không có document được phép | `items=[]`, `hasNextPage=false` nếu đã xác minh |
-| 8 | Có đúng `pageSize` item được phép | `hasNextPage=false` |
-| 9 | Có đúng `pageSize+1` item được phép | `hasNextPage=true` trang đầu |
-| 10 | Exact `totalCount` được yêu cầu | Count không bao gồm private/out-of-tenant |
-| 11 | Facet theo status/classification | Không tính dữ liệu ngoài quyền |
-| 12 | `Link` header/`nextCursor` chứa private row ID | Không phát private metadata |
-| 13 | `lastPage` tính từ tổng raw DB | Test phát hiện metadata leak |
-| 14 | `pageSize=0`, âm, chữ hoặc quá max | Query bị từ chối theo contract |
-| 15 | `OFFSET` rất lớn | Bảo vệ tài nguyên, không scan vô hạn |
-| 16 | Các document cùng timestamp | Không lặp/mất do tie-breaker `id` |
-| 17 | Document có nhiều grant allow | Không nhân bản item/count |
-| 18 | Grant expired/revoked | Document không hiện nếu không còn quyền khác |
-| 19 | Explicit deny có hiệu lực, kể cả owner | Không hiện nếu policy deny-overrides |
-| 20 | Parent/project cho quyền nhưng child restricted | Chỉ thừa kế theo rule hợp lệ |
-| 21 | Filter hoặc sort dùng field không được phép | Reject/giới hạn theo policy |
-| 22 | Body/header gửi `isAdmin`, `tenantId` giả | Không mở quyền |
-| 23 | Cursor bị sửa một byte hoặc HMAC sai | `INVALID_CURSOR` |
-| 24 | Cursor base64 tự tạo, chưa ký | Không được tin |
-| 25 | Cursor quá hạn | Từ chối/reset theo contract |
-| 26 | Cursor của Bob gửi bằng session Alice | Không chuyển quyền sang Alice |
-| 27 | Cursor của tenant A dùng trong tenant B | Không chấp nhận context sai |
-| 28 | Cursor đổi filter nhưng giữ sort | Không chấp nhận context sai |
-| 29 | Cursor đổi sort nhưng giữ filter | Không chấp nhận |
-| 30 | Cursor đổi pageSize ngoài contract | Không chấp nhận |
-| 31 | Cursor dùng cho export/delete thay vì list | Không mở action khác |
-| 32 | Role `document:list` bị thu hồi giữa hai trang | Trang kế tiếp bị từ chối |
-| 33 | ACL read-metadata của một item bị revoke | Không trả item trái quyền từ cache |
-| 34 | Policy version đổi, cursor cũ | Restart/recheck theo contract |
-| 35 | PIP/DB authorization timeout | Không trả `200` và dữ liệu thô |
-| 36 | Member không tồn tại vs PIP unavailable | Deny khác Indeterminate, cả hai không Permit |
-| 37 | Concurrent insert trước/trong pagination | Contract live/snapshot được tôn trọng |
-| 38 | Concurrent delete/archival | Không trả resource không còn hợp lệ |
-| 39 | Concurrent update sort key | Không mất/lặp ngoài contract đã công bố |
-| 40 | RLS context bị rò giữa pooled connections | Không trộn tenant A/B |
-| 41 | GraphQL `edges` được lọc nhưng `totalCount` thô | Test FAIL |
-| 42 | GraphQL nested project/documents | Check child object và parent relation |
-| 43 | Search `totalHits` của dữ liệu B | Không lộ cho actor A |
-| 44 | Autocomplete/highlight/facet từ index private | Không lộ |
-| 45 | Page cache dùng chung key giữa Alice/Bob | Không trả page của Bob cho Alice |
-| 46 | CDN/shared cache trả response B cho A | Không phát private content trái quyền |
-| 47 | API list metadata rồi detail content | Content vẫn cần quyền riêng |
-| 48 | Download/thumbnail/HEAD/Range dựa vào cursor | Không dùng cursor thay permission |
-| 49 | Page 1 `hasNextPage=true` nhưng trang 2 từ cursor sai scope | Không cấp quyền |
-| 50 | Item `createdAt`/`title` bị field policy giới hạn | DTO không lộ field |
-| 51 | API query dùng `JOIN` tạo bản ghi trùng | Đếm/phân trang theo resource unique |
-| 52 | Cursor có ID nhạy cảm không mã hóa | Test threat model/confidentiality, dùng AEAD nếu cần |
-| 53 | Trang đầu không có `document:list` nhưng có object grant | Collection policy vẫn enforce |
-| 54 | Request list được phép, item không có ACL | Item bị loại khỏi authorized set |
-| 55 | Test chỉ nhìn HTTP 200, không kiểm pageInfo/count | Bổ sung assertion metadata |
-| 56 | API trả `200 items=[]` khi authz service lỗi | Test FAIL: thiếu bằng chứng |
+| 1 | Alice lists A documents per permissions | Only metadata-permitted items |
+| 2 | Bob lists A documents per Bob's permissions | Different set from Alice when ACLs differ |
+| 3 | Alice changes path to tenant B lacking membership | No access granted / no B leak |
+| 4 | Alice is admin in B, viewer in A | Uses exact role in tenant A |
+| 5 | Private documents interleaved among permitted documents | Pages filled from authorized set |
+| 6 | Full raw page contains zero permitted rows | Never use raw count for `hasNextPage` |
+| 7 | Zero permitted documents | `items=[]`, `hasNextPage=false` once verified |
+| 8 | Exactly `pageSize` permitted items | `hasNextPage=false` |
+| 9 | Exactly `pageSize+1` permitted items | `hasNextPage=true` on first page |
+| 10 | Exact `totalCount` requested | Excludes private/out-of-tenant items |
+| 11 | Facets by status/classification | Never count unauthorized data |
+| 12 | `Link` header/`nextCursor` carries private row ID | Never emit private metadata |
+| 13 | `lastPage` computed from raw DB total | Test catches metadata leak |
+| 14 | `pageSize=0`, negative, non-numeric, or over max | Query rejected per contract |
+| 15 | Very large `OFFSET` | Resource limits enforced, no unbounded scans |
+| 16 | Documents sharing identical timestamps | No duplicates/skips due to `id` tie-breaker |
+| 17 | Document with multiple allow grants | No duplicated items/inflated counts |
+| 18 | Expired/revoked grant | Document absent unless another grant holds |
+| 19 | Active explicit deny, even on owner | Absent under deny-overrides policy |
+| 20 | Parent/project grants access yet child restricted | Inherited only per valid rules |
+| 21 | Filter or sort uses unpermitted field | Rejected/restricted per policy |
+| 22 | Body/header sends spoofed `isAdmin`, `tenantId` | Grants no permissions |
+| 23 | Cursor tampered by one byte or bad HMAC | `INVALID_CURSOR` |
+| 24 | Unsigned self-crafted base64 cursor | Untrusted/rejected |
+| 25 | Expired cursor | Rejected/reset per contract |
+| 26 | Bob's cursor sent in Alice's session | Cannot transfer Bob's access to Alice |
+| 27 | Tenant A cursor used in tenant B | Wrong context rejected |
+| 28 | Cursor changes filter while keeping sort | Wrong context rejected |
+| 29 | Cursor changes sort while keeping filter | Rejected |
+| 30 | Cursor changes pageSize outside contract | Rejected |
+| 31 | List cursor reused for export/delete | Cannot unlock other actions |
+| 32 | `document:list` role revoked between pages | Next page denied |
+| 33 | `read-metadata` ACL on one item revoked | Never return unauthorized item from cache |
+| 34 | Policy version changed, old cursor | Restart/re-check per contract |
+| 35 | PIP/DB authorization timeout | Never return `200` with raw data |
+| 36 | Nonexistent member vs. PIP unavailable | Deny differs from Indeterminate, neither Permits |
+| 37 | Concurrent insert before/during pagination | Live/snapshot contract honored |
+| 38 | Concurrent delete/archival | Never return invalid resources |
+| 39 | Concurrent sort-key update | No skips/duplicates outside published contract |
+| 40 | RLS context leaked across pooled connections | Never mix tenants A/B |
+| 41 | GraphQL `edges` filtered yet `totalCount` raw | Test FAILS |
+| 42 | GraphQL nested project/documents | Check child objects and parent relations |
+| 43 | Search `totalHits` of B data | Never exposed to actor A |
+| 44 | Autocomplete/highlight/facets from private index | Never exposed |
+| 45 | Page cache shares key between Alice/Bob | Never serve Bob's page to Alice |
+| 46 | CDN/shared cache serves B response to A | Never emit unauthorized private content |
+| 47 | List metadata API followed by detail content | Content still requires separate permission |
+| 48 | Download/thumbnail/HEAD/Range relying on cursor | Never substitute cursor for permission |
+| 49 | Page 1 `hasNextPage=true` yet page 2 cursor has wrong scope | Grants no permission |
+| 50 | Item `createdAt`/`title` restricted by field policy | DTO does not leak field |
+| 51 | API query uses `JOIN` creating duplicate rows | Count/paginate unique resources |
+| 52 | Cursor contains unencrypted sensitive ID | Evaluate threat model/confidentiality, use AEAD if needed |
+| 53 | Page 1 lacks `document:list` yet has object grant | Collection policy still enforces |
+| 54 | List request allowed, item lacks ACL | Item excluded from authorized set |
+| 55 | Test inspects only HTTP 200 without checking pageInfo/count | Add metadata assertions |
+| 56 | API returns `200 items=[]` when authz service errors | Test FAILS: missing evidence |
 
-## 30. Những lỗi triển khai thường gặp
+## 30. Common implementation mistakes
 
-| Phản mẫu | Hệ quả | Hướng sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Lọc ACL sau `LIMIT/OFFSET` | Trang thưa, metadata leak, thiếu item | Áp authorization trước page |
-| `COUNT(*)` toàn tenant rồi lọc items | Lộ số document private | Count authorized set hoặc bỏ count |
-| `hasNextPage = rawRows.length === n` | Lộ row ngoài quyền | `n+1` authorized lookahead |
-| Cursor chứa raw private ID | Lộ resource metadata | Cursor từ item được phép + bảo vệ token |
-| Base64 cursor không ký | User sửa tenant/filter/sort/position | HMAC/chữ ký/AEAD/stateful |
-| Cursor đã ký là quyền | Bypass revoke hoặc role change | Re-authorize mỗi page |
-| Cursor không bind principal/tenant | Dùng page context của user khác | Bind context và validate |
-| Không bind filter/sort | Reuse cursor sai collection | Canonical query fingerprint |
-| Chỉ kiểm collection role | Lộ private object cùng tenant | Row-level ACL/ReBAC/ABAC |
-| Chỉ kiểm ACL, bỏ tenant | BOLA cross-tenant | Verified tenant + membership scope |
-| JOIN grants tạo duplicate rows | Sai count, pagination, UI | `EXISTS` hoặc distinct đúng |
-| Sort theo field bị cấm | Side-channel | Sort/filter allowlist theo permission |
-| GraphQL resolver count query khác | Leak qua `totalCount` | Chia sẻ authorized-set predicate |
-| RLS test bằng superuser | Bypass chính sách DB trong test | Test đúng DB role production |
-| Cache page theo URL | Cross-principal response leak | Scope key, invalidation, no-store |
-| PDP lỗi biến thành list rỗng | Che lỗi, fail-open downstream | `Indeterminate` và lỗi an toàn |
-| Snapshot cũ dùng sau revoke | Tiếp tục lộ tài liệu | Recheck/invalidate/restart |
-| Mọi route có `page` mặc định public | Không kiểm policy collection | PEP ở server cho từng action |
+| Filtering ACL after `LIMIT/OFFSET` | Sparse pages, metadata leaks, missing items | Apply authorization before paging |
+| Tenant-wide `COUNT(*)` then filtering items | Leaks private document count | Count authorized set or omit count |
+| `hasNextPage = rawRows.length === n` | Leaks unauthorized rows | `n+1` authorized lookahead |
+| Cursor holds raw private ID | Leaks resource metadata | Cursor from permitted items + token protection |
+| Unsigned base64 cursor | Users edit tenant/filter/sort/position | HMAC/signature/AEAD/stateful |
+| Treating signed cursor as permission | Bypasses revocation or role changes | Re-authorize on every page |
+| Cursor omits principal/tenant binding | Reuses another user's page context | Bind context and validate |
+| Omitting filter/sort binding | Reuses cursor on wrong collection | Canonical query fingerprint |
+| Checking only collection role | Leaks private objects in same tenant | Row-level ACL/ReBAC/ABAC |
+| Checking only ACL, skipping tenant | Cross-tenant BOLA | Verified tenant + membership scope |
+| JOINing grants creates duplicate rows | Wrong counts, pagination, UI | `EXISTS` or proper distinct |
+| Sorting by forbidden field | Side-channel | Permission-aware sort/filter allowlists |
+| GraphQL resolver uses separate count query | Leaks via `totalCount` | Share authorized-set predicate |
+| Testing RLS as superuser | Bypasses DB policies in tests | Test with production DB role |
+| Caching pages by URL | Cross-principal response leak | Scoped keys, invalidation, no-store |
+| Turning PDP errors into empty lists | Hides failures, fail-open downstream | `Indeterminate` and safe errors |
+| Reusing stale snapshot after revocation | Continues exposing documents | Re-check/invalidate/restart |
+| Defaulting all `page` routes to public | Skips collection policy | Server-side PEP per action |
 
-## 31. Bài tập tình huống có lời giải
+## 31. Scenario exercises with solutions
 
-### Tình huống A — Lọc sau khi `LIMIT`
+### Scenario A — Filtering after `LIMIT`
 
-Alice chỉ có quyền xem document đứng thứ 2, 4, 5 trong thứ tự toàn tenant. API lấy `LIMIT 3` trước rồi filter, trả một item và `hasNextPage=true` vì raw rows đủ ba dòng. Vấn đề là gì?
+Alice can view only the 2nd, 4th, and 5th documents in tenant-wide order. The API runs `LIMIT 3` first and filters afterward, returning one item and `hasNextPage=true` because raw rows numbered three. What is the flaw?
 
-**Đáp án:** API phân trang theo **tập thô**, không theo tập được phép; `hasNextPage` cũng chịu ảnh hưởng của các row Alice không được xem. Phải áp ACL/tenant trước sort/page hoặc tạo quy trình cursor duyệt authorized set tương đương.
+**Answer:** The API paginates over the **raw set** rather than the authorized set; `hasNextPage` is also influenced by rows Alice cannot see. Apply ACL/tenant filtering before sorting/paging, or iterate with cursors across the authorized set equivalently.
 
-### Tình huống B — `totalCount` làm lộ dữ liệu
+### Scenario B — `totalCount` leaking data
 
-API trả hai item Alice được phép, nhưng `totalCount=140` là số document của toàn tenant. Vì không có nội dung bí mật trong `items` nên đội phát triển cho rằng an toàn. Đúng không?
+The API returns two items Alice may see, yet `totalCount=140` reflects the entire tenant. Because no secret content appears in `items`, the team deems it safe. Are they right?
 
-**Đáp án:** Không. Count có thể là thông tin nhạy cảm. Nó phải đếm tập được phép theo cùng filter/policy hoặc không được trả nếu không có quyền xem aggregate.
+**Answer:** No. Counts can be sensitive metadata. Count strictly the authorized set under the same filters/policies, or omit the count if viewing aggregates is not permitted.
 
-### Tình huống C — Cursor “đã ký” sau khi bị thu hồi role
+### Scenario C — "Signed" cursor after role revocation
 
-Bob có cursor được ký hợp lệ từ trang 1. Tenant admin thu hồi `document:list` của Bob, nhưng backend cho phép Bob tải trang 2 vì cursor vẫn có chữ ký đúng. Lỗ hổng nào xuất hiện?
+Bob holds a validly signed cursor from page 1. The tenant admin revokes Bob's `document:list`, yet the backend lets Bob fetch page 2 because the cursor signature is still valid. What vulnerability is this?
 
-**Đáp án:** Cursor bị dùng làm **bằng chứng authorization**. Chữ ký chỉ xác minh token không bị sửa; server vẫn phải xác thực principal, tenant/action và quyền hiện hành. Quyết định cũ không tồn tại mãi mãi.
+**Answer:** The cursor is misused as **authorization proof**. Signatures only verify the token was not tampered with; the server must still authenticate the principal, tenant/action, and current permissions. Past decisions do not live forever.
 
-### Tình huống D — Dùng cursor khác người
+### Scenario D — Cross-user cursor reuse
 
-Bob gửi cursor cho Alice. Alice đăng nhập hợp lệ nhưng không có quyền trên tài liệu của Bob. Backend chỉ đọc vị trí `lastId` từ cursor và trả trang tiếp. Cần sửa gì?
+Bob sends his cursor to Alice. Alice logs in validly yet lacks rights to Bob's documents. The backend simply reads `lastId` from the cursor and returns the next page. What must be fixed?
 
-**Đáp án:** Bind/verify cursor tới principal, tenant, action, filter/sort/pageSize và TTL; quan trọng hơn, query phải lọc **authorized set của Alice**, không trả rows theo quyền của Bob. Không dùng base64 không ký làm token có thẩm quyền.
+**Answer:** Bind/verify cursors to principal, tenant, action, filter/sort/pageSize, and TTL; more importantly, queries must filter **Alice's authorized set**, never returning rows under Bob's permissions. Never use unsigned base64 as an authoritative token.
 
-### Tình huống E — Search đúng items, sai `totalHits`
+### Scenario E — Search right `items`, wrong `totalHits`
 
-Search service lọc `hits[]` theo ACL trước khi trả, nhưng trả `totalHits` từ search index toàn hệ thống. Kết quả có thể bị khai thác như thế nào?
+A search service filters `hits[]` by ACL before returning, yet returns `totalHits` from the system-wide search index. How can this be exploited?
 
-**Đáp án:** Caller có thể dò sự tồn tại hoặc số lượng tài liệu private bằng từ khóa và metadata. `totalHits`, facet, highlight và `hasNextPage` phải dựa trên phạm vi có thể công bố hoặc bị loại khỏi response.
+**Answer:** Callers can probe the existence or volume of private documents using keywords and metadata. `totalHits`, facets, highlights, and `hasNextPage` must reflect only the disclosable scope or be removed from responses.
 
-### Tình huống F — Hai tài liệu cùng timestamp
+### Scenario F — Two documents with the same timestamp
 
-Document A và B có cùng `created_at`. Pagination chỉ dùng `ORDER BY created_at DESC` và cursor chứa timestamp. Có thể xảy ra gì?
+Documents A and B share identical `created_at`. Pagination uses only `ORDER BY created_at DESC` and puts only the timestamp in the cursor. What can happen?
 
-**Đáp án:** Thứ tự không duy nhất, có nguy cơ bỏ/lặp item ở ranh giới page. Cần tie-breaker (ví dụ ID duy nhất), điều kiện keyset tương ứng và test timestamp trùng.
+**Answer:** Non-deterministic ordering risks skipping or duplicating items across page boundaries. Add a tie-breaker (e.g., unique ID), corresponding keyset predicates, and tests with colliding timestamps.
 
-### Tình huống G — Quyền bị thu hồi giữa trang
+### Scenario G — Permissions revoked mid-pagination
 
-Alice tải trang 1 khi có quyền trên `doc_a3`. Sau đó grant bị revoke, nhưng cache của trang 2 còn chứa `doc_a3`. Có thể vẫn trả vì đó là “cùng phiên phân trang” không?
+Alice fetches page 1 while holding access to `doc_a3`. Afterward the grant is revoked, yet page 2's cache still includes `doc_a3`. May it still be returned since it is "the same pagination session"?
 
-**Đáp án:** Không mặc định. Phải tuân chính sách revoke/consistency. Có thể re-authorize mỗi trang, invalidation hoặc yêu cầu restart pagination; cursor/snapshot không tự giữ quyền.
+**Answer:** Not by default. Revocation/consistency policies must apply. You can re-authorize every page, invalidate caches, or force pagination restart; cursors/snapshots do not preserve revoked rights.
 
-### Tình huống H — GraphQL nested documents
+### Scenario H — GraphQL nested documents
 
-User được xem metadata của project A, resolver `project.documents(first:20)` lấy mọi document con rồi trả `totalCount` thô; `edges` được lọc theo ACL. Có an toàn không?
+A user can view metadata for project A; resolver `project.documents(first:20)` fetches all child documents and returns raw `totalCount`, while filtering `edges` by ACL. Is this safe?
 
-**Đáp án:** Không. Cần kiểm object-level trên từng document, quan hệ project–document, tenant và các field; `totalCount`/`hasNextPage` phải tương ứng authorized connection. Quyền xem project không tự mở quyền xem mọi child.
+**Answer:** No. Enforce object-level checks on every document, project–document relation, tenant, and fields; `totalCount`/`hasNextPage` must match the authorized connection. Viewing a project does not unlock viewing every child.
 
-### Tình huống I — Query ACL lỗi
+### Scenario I — ACL query failure
 
-PIP/graph service timeout khi lọc tài liệu. Developer trả `200 {items:[], hasNextPage:false}` để không lộ dữ liệu. Đây có phải fail closed đầy đủ không?
+The PIP/graph service times out while filtering documents. A developer returns `200 {items:[], hasNextPage:false}` to avoid leaking data. Is this full fail closed?
 
-**Đáp án:** Tuy không trả nội dung private, phản hồi **giả vờ xác nhận tập rỗng** che lỗi và có thể tạo quyết định sai ở phía client. Cần trả trạng thái `Indeterminate`/lỗi an toàn phù hợp như `503`, tránh tiếp tục xử lý dữ liệu không đủ bằng chứng.
+**Answer:** Although no private content is returned, the response **falsely asserts an empty set**, masking errors and potentially causing wrong client decisions. Return `Indeterminate`/an appropriate safe error such as `503`, avoiding processing data without sufficient evidence.
 
-## 32. Checklist triển khai Pagination authorization
+## 32. Pagination authorization implementation checklist
 
-- [ ] Có permission collection `document:list` (hoặc chính sách tương đương) và object `read-metadata` riêng?
-- [ ] Principal đã xác thực; tenant thật/membership được server xác minh?
-- [ ] Mọi item được lọc theo owner/ACL/ReBAC/ABAC/explicit deny trước `LIMIT/OFFSET` hoặc cách tương đương?
-- [ ] Business filter chỉ được áp dụng trên field/thuộc tính caller được phép sử dụng?
-- [ ] Sort order ổn định, có tie-breaker duy nhất và keyset predicate đúng thứ tự?
-- [ ] `pageSize`/offset/cursor độ dài được giới hạn và validate runtime?
-- [ ] `hasNextPage` tính từ `pageSize+1` **item được phép**, không phải raw rows?
-- [ ] `nextCursor`/`endCursor` trỏ sau item được phép, không chứa private ID không nên lộ?
-- [ ] Cursor có tính toàn vẹn (HMAC/chữ ký/AEAD hoặc stateful), không chỉ base64?
-- [ ] Cursor bind principal, tenant, action, filter, sort, pageSize, TTL và revision cần thiết?
-- [ ] Mỗi request dùng cursor vẫn kiểm quyền hiện hành và xử lý revoke/restart đúng contract?
-- [ ] `totalCount`/`pageCount`/facets/search totalHits chỉ công bố dữ liệu đã được phép?
-- [ ] Nếu exact count, items/count dùng cùng predicate và consistency contract?
-- [ ] Group/multi-parent ACL, classification và field-level policy có được áp dụng trong query thật?
-- [ ] REST/GraphQL/nested resolver/search/export có semantics permission thống nhất?
-- [ ] RLS/DB role/connection pool không làm lộ tài liệu giữa tenant?
-- [ ] Response/decision cache không dùng chung sai principal/tenant/action/snapshot?
-- [ ] PIP timeout, missing ACL, cursor lỗi và `Indeterminate` không thành `Permit` hoặc danh sách giả?
-- [ ] Positive/negative tests gồm item xen kẽ, private count, cursor cross-user, revoke giữa page và timestamp trùng?
-- [ ] Kiểm thử không chỉ `items`, mà cả `pageInfo`, headers, cache, facets và metadata?
+- [ ] Is there a collection permission `document:list` (or equivalent policy) separate from object `read-metadata`?
+- [ ] Is the principal authenticated, with real tenant/membership verified by the server?
+- [ ] Are all items filtered by owner/ACL/ReBAC/ABAC/explicit deny before `LIMIT/OFFSET` or equivalently?
+- [ ] Are business filters permitted only on fields/attributes the caller may use?
+- [ ] Is sort order deterministic, with a unique tie-breaker and matching keyset predicates?
+- [ ] Are `pageSize`/offset/cursor lengths bounded and validated at runtime?
+- [ ] Is `hasNextPage` computed from `pageSize+1` **authorized items**, not raw rows?
+- [ ] Do `nextCursor`/`endCursor` point past permitted items without exposing private IDs?
+- [ ] Are cursors integrity-protected (HMAC/signature/AEAD or stateful), never plain base64?
+- [ ] Do cursors bind principal, tenant, action, filter, sort, pageSize, TTL, and needed revisions?
+- [ ] Does every cursor request re-check current permissions and handle revocation/restart per contract?
+- [ ] Do `totalCount`/`pageCount`/facets/search `totalHits` disclose only authorized data?
+- [ ] If exact counts are returned, do items and count share the same predicate and consistency contract?
+- [ ] Are group/multi-parent ACLs, classification, and field-level policies enforced in the real query?
+- [ ] Do REST/GraphQL/nested resolvers/search/exports share consistent permission semantics?
+- [ ] Are RLS/DB roles/connection pools prevented from leaking documents across tenants?
+- [ ] Do response/decision caches avoid sharing across wrong principals/tenants/actions/snapshots?
+- [ ] Do PIP timeouts, missing ACLs, malformed cursors, and `Indeterminate` avoid yielding `Permit` or fake empty lists?
+- [ ] Do positive/negative tests cover interleaved items, private counts, cross-user cursors, mid-page revocations, and colliding timestamps?
+- [ ] Do tests verify not only `items`, but also `pageInfo`, headers, caches, facets, and metadata?
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Pagination authorization** đòi hỏi nhiều hơn việc lọc dữ liệu ở cuối response. Một API an toàn phải xây dựng **tập đối tượng được phép theo subject–action–resource–context**, áp tenant/owner/ACL/ReBAC/ABAC và deny phù hợp, rồi mới tính thứ tự, `LIMIT/OFFSET` hoặc cursor, `hasNextPage`, `totalCount` và các aggregate. **Cursor chỉ là trạng thái truy vấn, không phải quyền truy cập**: mỗi trang vẫn phải kiểm principal, tenant, action và quyền hiện hành.
+**Pagination authorization** requires far more than filtering data at the end of a response. A secure API must build the **authorized object set by subject–action–resource–context**, applying tenant/owner/ACL/ReBAC/ABAC and denies appropriately before computing ordering, `LIMIT/OFFSET` or cursors, `hasNextPage`, `totalCount`, and aggregates. **Cursors are query state, not access rights**: every page must still verify principal, tenant, action, and current permissions.
 
-Khi kết hợp **PEP tại server, PDP/PIP đáng tin, SQL/RLS có scope, DTO field-level, keyset có thứ tự xác định, cursor được bảo vệ, cache/revocation và kiểm thử nhiều tenant**, đội phát triển có thể ngăn rò rỉ dữ liệu qua danh sách, search và GraphQL dù endpoint detail đã phân quyền đúng. Đó là ứng dụng trực tiếp của **least privilege**, **deny by default** và **fail closed** trong toàn bộ vòng đời API.
+By combining **server-side PEPs, trusted PDP/PIPs, scoped SQL/RLS, field-level DTOs, deterministic keysets, protected cursors, cache/revocation handling, and multi-tenant testing**, engineering teams prevent data leakage across lists, search, and GraphQL even when detail endpoints are already properly secured. That is the direct application of **least privilege**, **deny by default**, and **fail closed** across the entire API lifecycle.

@@ -1,27 +1,27 @@
-# HQL injection: Vì sao sử dụng ORM vẫn có thể bị injection?
+# HQL injection: Why can injection still happen when using an ORM?
 
-## 1. Giới thiệu
+## 1. Introduction
 
-**HQL injection** (Hibernate Query Language injection) xảy ra khi dữ liệu không đáng tin cậy bị ghép vào **chuỗi truy vấn HQL** theo cách khiến Hibernate diễn giải một phần dữ liệu thành **cú pháp truy vấn** thay vì giữ nó là một giá trị. HQL là ngôn ngữ truy vấn hướng đối tượng của Hibernate: truy vấn thường dùng **tên entity và thuộc tính trong mô hình**, thay vì trực tiếp dùng tên bảng và cột SQL.
+**HQL injection** (Hibernate Query Language injection) occurs when untrusted data is concatenated into an **HQL query string** in a way that causes Hibernate to interpret part of the data as **query syntax** rather than treating it strictly as a value. HQL is Hibernate's object-oriented query language: queries typically use **entity and property names in the domain model**, rather than SQL table and column names directly.
 
-Một ORM giúp ánh xạ object với dữ liệu quan hệ và cung cấp API tạo truy vấn, nhưng **ORM không tự động loại bỏ mọi injection**. Nếu lập trình viên tự xây dựng HQL bằng phép nối chuỗi, interpolation hoặc chèn fragment từ request vào `createQuery(...)`, câu HQL vẫn có thể bị điều khiển. Hibernate sau đó có thể chuyển câu HQL đã bị thay đổi sang SQL để thực thi.
+An ORM maps objects to relational data and provides query-building APIs, but **an ORM does not automatically eliminate all injection risks**. If a developer builds HQL manually via string concatenation, interpolation, or inserting fragments from a request into `createQuery(...)`, the HQL statement can still be controlled. Hibernate may then translate that altered HQL statement into SQL for execution.
 
-Bài thuộc chương **ORM và HQL**, trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu lỗ hổng injection khi dữ liệu không đáng tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; nhấn mạnh parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này tập trung vào **HQL injection và cách sử dụng API ORM an toàn**, đồng thời giải thích vì sao validation, authorization và nguyên tắc quyền tối thiểu vẫn cần thiết.
+This lesson belongs to the **ORM and HQL** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module explores injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax—covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—with an emphasis on parameterization, output encoding, testing, and context-aware defense. This lesson focuses on **HQL injection and how to use ORM APIs safely**, while explaining why validation, authorization, and the principle of least privilege remain essential.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt HQL, JPQL, native SQL, Criteria API và các thao tác repository thông thường.
-- Chỉ ra nơi dữ liệu từ request hoặc database có thể bị biến thành cú pháp HQL.
-- Dùng **named parameter**, **positional parameter** hoặc **Criteria API** thay cho nối chuỗi.
-- Thiết kế bộ lọc, sort, `IN` và `LIKE` động nhưng vẫn kiểm soát cấu trúc truy vấn.
-- Bảo vệ các thao tác `UPDATE`, `DELETE` và phạm vi tenant/owner, không nhầm chống injection với kiểm tra quyền.
-- Kiểm thử các tình huống **direct** và **second-order HQL injection** trong ứng dụng ORM.
+- Distinguish HQL, JPQL, native SQL, Criteria API, and standard repository operations.
+- Identify where data from requests or the database can be turned into HQL syntax.
+- Use **named parameters**, **positional parameters**, or the **Criteria API** instead of string concatenation.
+- Design dynamic filters, sorting, `IN`, and `LIKE` clauses while maintaining control over query structure.
+- Protect `UPDATE`, `DELETE`, and tenant/owner scoping without confusing injection prevention with access control.
+- Test **direct** and **second-order HQL injection** scenarios in ORM applications.
 
-## 2. HQL khác SQL thuần ở đâu?
+## 2. How does HQL differ from raw SQL?
 
-**SQL** là ngôn ngữ truy vấn mà relational database xử lý. **HQL** là ngôn ngữ truy vấn mà Hibernate phân tích, dựa trên entity và thuộc tính Java/Kotlin đã được ánh xạ; Hibernate tạo SQL phù hợp với mapping và dialect. **JPQL** là ngôn ngữ truy vấn chuẩn của Jakarta Persistence; HQL có những khả năng mở rộng tùy phiên bản Hibernate.
+**SQL** is the query language processed by a relational database. **HQL** is the query language parsed by Hibernate, based on mapped Java/Kotlin entities and properties; Hibernate generates SQL appropriate for the mapping and dialect. **JPQL** is the standard query language of Jakarta Persistence; HQL provides extensions depending on the Hibernate version.
 
-Giả sử có entity `Account` chứa thuộc tính `email` và `tenantId`:
+Suppose you have an `Account` entity containing `email` and `tenantId` properties:
 
 ~~~java
 @Entity
@@ -33,11 +33,11 @@ public class Account {
     private String email;
     private Long tenantId;
 
-    // Getter, setter và mapping khác được lược bỏ.
+    // Getters, setters, and other mappings omitted.
 }
 ~~~
 
-Một truy vấn HQL có thể viết:
+An HQL query can be written as:
 
 ~~~java
 String hql =
@@ -45,29 +45,29 @@ String hql =
     "where a.tenantId = :tenantId and a.email = :email";
 ~~~
 
-Ở đây:
+Here:
 
-- `Account` là **tên entity**; không nhất thiết trùng tên bảng `accounts`.
-- `a.email` và `a.tenantId` là **thuộc tính đã được ánh xạ**.
-- `:tenantId` và `:email` là **named parameters** dành cho các giá trị.
-- HQL được Hibernate phân tích và chuyển sang SQL; người viết ứng dụng vẫn phải kiểm soát cấu trúc HQL ban đầu.
+- `Account` is the **entity name**; it does not necessarily match the table name `accounts`.
+- `a.email` and `a.tenantId` are **mapped properties**.
+- `:tenantId` and `:email` are **named parameters** intended for values.
+- HQL is parsed by Hibernate and translated into SQL; the application author must still control the initial HQL structure.
 
-| Cách truy vấn | Cấu trúc được viết bằng gì? | Khả năng gây injection nếu dùng sai |
+| Query approach | What is the structure written in? | Potential for injection if misused |
 | --- | --- | --- |
-| **HQL** | Entity, thuộc tính, biểu thức HQL | Nối dữ liệu không tin cậy vào HQL text hoặc fragment động. |
-| **JPQL** | Entity và thuộc tính theo chuẩn Jakarta Persistence | Tương tự HQL khi ghép JPQL text. |
-| **Native SQL trong ORM** | Cú pháp SQL của database | SQL injection nếu nối dữ liệu vào native query. |
-| **Criteria API** | API dựng cây biểu thức truy vấn có kiểu/cấu trúc | Giảm nguy cơ nội suy cú pháp, nhưng vẫn cần kiểm soát thuộc tính/quan hệ được chọn và quyền. |
-| **Repository/derived queries** | Phương thức repository hoặc query khai báo sẵn | Thường bind value, nhưng raw query, SpEL hoặc custom query builder dùng sai vẫn có thể gây rủi ro. |
+| **HQL** | Entities, properties, HQL expressions | Concatenating untrusted data into HQL text or dynamic fragments. |
+| **JPQL** | Entities and properties per Jakarta Persistence standard | Similar to HQL when assembling JPQL text. |
+| **Native SQL in ORM** | Database SQL syntax | SQL injection if data is concatenated into a native query. |
+| **Criteria API** | API that builds a typed/structured query expression tree | Reduces syntax interpolation risk, but still requires controlling selected properties/associations and authorization. |
+| **Repository/derived queries** | Repository methods or pre-declared queries | Usually bind values, but raw queries, SpEL, or custom query builders used improperly can still introduce risk. |
 
-**Chú ý:** HQL injection là thay đổi **ngữ nghĩa hoặc cấu trúc HQL**; không nên mặc định khẳng định rằng nó cho phép chạy mọi lệnh SQL tùy ý hay lệnh hệ điều hành. Tác động cụ thể phụ thuộc ngữ pháp HQL, các hàm và tính năng Hibernate đang hỗ trợ, mapping, quyền DB và cách ứng dụng dùng kết quả.
+**Note:** HQL injection alters **HQL semantics or structure**; one should not assume by default that it allows running arbitrary SQL statements or OS commands. The specific impact depends on the HQL grammar, the functions and features enabled in Hibernate, the mapping, DB privileges, and how the application uses the results.
 
-## 3. Nguyên nhân gốc: trộn dữ liệu với HQL text
+## 3. Root cause: mixing data with HQL text
 
-Ví dụ một endpoint tìm tài khoản theo email:
+Consider an endpoint that looks up an account by email:
 
 ~~~java
-// KHÔNG AN TOÀN: userEmail đến từ HTTP request.
+// UNSAFE: userEmail comes from the HTTP request.
 String userEmail = request.getParameter("email");
 
 String hql =
@@ -78,11 +78,11 @@ List<Account> accounts = session
     .getResultList();
 ~~~
 
-Nếu `userEmail` chứa dấu nháy, câu truy vấn có thể sai cú pháp. Nếu đầu vào có một đoạn mà HQL parser hiểu là biểu thức bổ sung, điều kiện truy vấn có thể bị thay đổi. Đó là **HQL injection**: dữ liệu ở mức tin cậy thấp đã vượt vào vùng cú pháp thực thi.
+If `userEmail` contains quotes, the query can become syntactically invalid. If the input contains a segment that the HQL parser interprets as an additional expression, the query condition can be altered. That is **HQL injection**: low-trust data has crossed into the executable syntax region.
 
-Điểm đáng lưu ý: đoạn mã vẫn gọi `session.createQuery(...)` của Hibernate và Hibernate vẫn là bên tạo SQL. Việc có một lớp ORM ở giữa **không biến phép nối chuỗi không an toàn thành binding**.
+Notice an important detail: the code still calls Hibernate's `session.createQuery(...)` and Hibernate still generates the SQL. Having an ORM layer in between **does not turn unsafe string concatenation into parameter binding**.
 
-### 3.1. Cách sửa: named parameters
+### 3.1. The fix: named parameters
 
 ~~~java
 String hql =
@@ -96,13 +96,13 @@ List<Account> accounts = session
     .getResultList();
 ~~~
 
-HQL text có cấu trúc cố định; các giá trị được truyền riêng tới API của Hibernate. Dù email là `o'reilly@example.test`, nó vẫn là một giá trị. Không cần xóa dấu nháy hoặc tự đặt dấu nháy quanh tham số.
+The HQL text has a fixed structure; the values are passed separately to Hibernate's API. Even if the email is `o'reilly@example.test`, it remains strictly a value. There is no need to strip quotes or manually place quotes around the parameter.
 
-`authenticatedTenantId` phải đến từ **ngữ cảnh xác thực được kiểm soát phía server**, không phải một trường tenantId do client tự khai. Named parameter ngăn thay đổi cấu trúc truy vấn, còn điều kiện tenant giúp kiểm soát **phạm vi dữ liệu**.
+`authenticatedTenantId` must come from a **server-controlled authentication context**, not from a client-supplied tenantId field. Named parameters prevent query structure manipulation, while the tenant condition enforces **data scoping**.
 
 ### 3.2. Positional parameters
 
-HQL/JPQL cũng hỗ trợ tham số theo vị trí, ví dụ:
+HQL/JPQL also supports positional parameters, for example:
 
 ~~~java
 String hql =
@@ -116,33 +116,33 @@ List<Account> accounts = session
     .getResultList();
 ~~~
 
-Nên chọn một kiểu nhất quán trong truy vấn. Với điều kiện có nhiều trường hoặc được bảo trì lâu dài, **named parameter** thường dễ đọc hơn và giúp giảm lỗi đảo thứ tự.
+Choose one consistent style within a query. For conditions with many fields or long-term maintenance, **named parameters** are usually easier to read and help reduce ordering mix-ups.
 
 ~~~mermaid
 flowchart TD
-    I["Input: email, filter, sort"] --> B{"Cách xây HQL?"}
-    B -->|"Ghép input vào HQL string"| H["HQL text bị đầu vào ảnh hưởng"]
-    H --> P["Hibernate parse HQL"]
-    P --> D["Query có thể đổi điều kiện hoặc phạm vi"]
-    B -->|"HQL cố định + bind giá trị"| Q["Hibernate Query.setParameter"]
-    Q --> S["Input chỉ là parameter value"]
-    S --> R["Truy vấn theo cấu trúc đã định"]
+    I["Input: email, filter, sort"] --> B{"How is HQL built?"}
+    B -->|"Concatenate input into HQL string"| H["HQL text is influenced by input"]
+    H --> P["Hibernate parses HQL"]
+    P --> D["Query may alter conditions or scope"]
+    B -->|"Fixed HQL + bind values"| Q["Hibernate Query.setParameter"]
+    Q --> S["Input is only a parameter value"]
+    S --> R["Query executes with defined structure"]
 ~~~
 
-## 4. Không phải chỗ nào cũng dùng parameter được
+## 4. Not every position can use a parameter
 
-Placeholder dùng cho **giá trị**, không dùng thay cho mọi cấu phần ngữ pháp. Trong HQL/JPQL, những thứ như **tên entity, đường dẫn thuộc tính, phép JOIN, toán tử và hướng ORDER BY** là một phần cấu trúc truy vấn.
+Placeholders are for **values**, not replacements for arbitrary grammatical constructs. In HQL/JPQL, elements such as **entity names, property paths, JOIN clauses, operators, and ORDER BY directions** are part of the query structure.
 
-Ví dụ dưới đây **không phải** cách chọn tên thuộc tính bằng parameter:
+The example below is **not** a valid way to select a property name using a parameter:
 
 ~~~java
-// Không coi :sortProperty là tên thuộc tính HQL.
+// Do not treat :sortProperty as an HQL property name.
 String hql = "select a from Account a order by :sortProperty";
 ~~~
 
-Tùy engine, biểu thức trên có thể bị từ chối hoặc được hiểu là sắp xếp theo **một giá trị biểu thức**, không phải thuộc tính người dùng muốn. Để làm sort động, cần cho client chọn trong **một tập lựa chọn do server định nghĩa**.
+Depending on the engine, the expression above may be rejected or interpreted as sorting by **an expression value**, rather than the property the user intended. To implement dynamic sorting, let the client choose from **a server-defined set of options**.
 
-### 4.1. Allowlist cho tên thuộc tính và hướng sắp xếp
+### 4.1. Allowlist for property names and sort direction
 
 ~~~java
 Map<String, String> allowedSortFields = Map.of(
@@ -162,7 +162,7 @@ if (field == null || direction == null) {
     throw new IllegalArgumentException("Unsupported sort");
 }
 
-// Chỉ chèn hằng số được chọn từ allowlist.
+// Only insert constants selected from the allowlist.
 String hql =
     "select a from Account a " +
     "where a.tenantId = :tenantId " +
@@ -175,26 +175,26 @@ List<Account> accounts = session
     .getResultList();
 ~~~
 
-Các chuỗi gắn vào HQL text là **hằng số được định nghĩa trong ứng dụng**, không phải nguyên văn request. Nếu cần chọn những trường liên quan qua JOIN, thiết kế từng lựa chọn hợp lệ thành một phần cấu trúc định trước và xác định rõ quyền xem trường đó.
+The strings appended to the HQL text are **constants defined in the application**, not verbatim request input. If related fields must be selected via JOINs, design each valid option as a predefined structural fragment and explicitly verify permission to view that field.
 
-### 4.2. Những vị trí cần chiến lược riêng
+### 4.2. Positions requiring dedicated strategies
 
-| Thành phần | Có dùng value binding trực tiếp thay cấu trúc? | Cách phòng vệ |
+| Component | Can direct value binding replace structure? | Defense strategy |
 | --- | --- | --- |
-| Email, ID, số lượng, ngày tháng | **Có**, ở vị trí giá trị | Named/positional parameters và kiểm tra kiểu. |
-| Tên entity hoặc thuộc tính | **Không** | Allowlist ánh xạ sang tên được phép; hoặc Criteria API với mapping cố định. |
-| Hướng `asc` / `desc` | **Không** | Enum/mapping sang hằng số. |
-| Toán tử như `=`, `like`, `between` | **Không** | Chọn mẫu biểu thức có sẵn theo lựa chọn được phép. |
-| JOIN động | **Không** | Xây theo các nhánh truy vấn do server định nghĩa, giới hạn quan hệ được phép. |
-| Danh sách giá trị trong `IN` | Có cơ chế binding collection tùy API | Dùng `setParameterList` hoặc API collection chính thức và giới hạn độ dài. |
-| Giới hạn kết quả / offset | Không cần ghép HQL text | Dùng `setMaxResults`, `setFirstResult` sau validation. |
-| Custom raw HQL fragment từ client | Không nên cho phép | Thiết kế một DSL/filter schema giới hạn rồi ánh xạ sang HQL/Criteria. |
+| Email, ID, quantity, date | **Yes**, in value positions | Named/positional parameters and type validation. |
+| Entity or property name | **No** | Allowlist mapping to permitted names; or Criteria API with fixed mapping. |
+| `asc` / `desc` direction | **No** | Enum/mapping to constants. |
+| Operators such as `=`, `like`, `between` | **No** | Select predefined expression templates based on allowed choices. |
+| Dynamic JOIN | **No** | Construct via server-defined query branches, restricting allowed associations. |
+| Value list in `IN` | Collection binding mechanism depends on API | Use `setParameterList` or official collection API and bound the length. |
+| Result limit / offset | No need to concatenate HQL text | Use `setMaxResults`, `setFirstResult` after validation. |
+| Custom raw HQL fragment from client | Should not be allowed | Design a constrained DSL/filter schema and map it to HQL/Criteria. |
 
-## 5. Filter động: hãy dựng cấu trúc từ lựa chọn đã kiểm soát
+## 5. Dynamic filters: build structure from controlled choices
 
-Một tính năng tìm kiếm có thể hỗ trợ các filter tùy chọn như trạng thái và ngày tạo. Sai lầm là để client gửi thẳng một chuỗi điều kiện như `a.status = 'ACTIVE'` rồi nối vào câu HQL.
+A search feature might support optional filters like status and creation date. The mistake is letting the client send a raw condition string like `a.status = 'ACTIVE'` and concatenating it into the HQL statement.
 
-**Thiết kế tốt hơn:** API nhận các trường có kiểu rõ ràng, ví dụ:
+**Better design:** The API accepts strongly typed fields, for example:
 
 ~~~json
 {
@@ -206,7 +206,7 @@ Một tính năng tìm kiếm có thể hỗ trợ các filter tùy chọn như 
 }
 ~~~
 
-Ứng dụng kiểm tra schema, enum và từng trường, sau đó chỉ bổ sung **đoạn HQL hằng** tương ứng:
+The application validates the schema, enums, and individual fields, then appends only the corresponding **constant HQL fragments**:
 
 ~~~java
 StringBuilder hql = new StringBuilder(
@@ -237,15 +237,15 @@ if (emailFilter != null) {
 List<Account> result = query.setMaxResults(50).getResultList();
 ~~~
 
-Đoạn mã trên chỉ minh họa **xây điều kiện có/không**, chưa xử lý `ORDER BY`; nếu cần sắp xếp, áp dụng allowlist như phần trước. StringBuilder **không phải lỗ hổng tự thân**: điều quan trọng là phần được ghép có phải **HQL syntax cố định do lập trình viên kiểm soát** hay là **giá trị/fragment chưa tin cậy**.
+The snippet above only illustrates **optional condition construction** and does not yet handle `ORDER BY`; if sorting is needed, apply an allowlist as shown earlier. `StringBuilder` **is not a vulnerability by itself**: what matters is whether the concatenated parts are **fixed HQL syntax controlled by the developer** or **untrusted values/fragments**.
 
-Với hệ thống hỗ trợ nhiều kiểu filter, Criteria API hoặc query builder có cấu trúc thường giúp dễ bảo trì hơn khi số nhánh điều kiện tăng.
+For systems supporting many filter types, the Criteria API or a structured query builder is often easier to maintain as the number of conditional branches grows.
 
-## 6. Criteria API: dựng truy vấn có cấu trúc
+## 6. Criteria API: building structured queries
 
-**Jakarta Persistence Criteria API** cho phép xây dựng truy vấn bằng các đối tượng biểu thức thay vì tự tạo một chuỗi HQL. Đây là cách hữu ích để biểu diễn filter và kết hợp điều kiện phức tạp.
+The **Jakarta Persistence Criteria API** allows constructing queries using expression objects instead of manually assembling an HQL string. This is a useful way to represent filters and combine complex conditions.
 
-Ví dụ dùng `EntityManager` và Criteria API:
+Example using `EntityManager` and the Criteria API:
 
 ~~~java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -271,18 +271,18 @@ List<Account> accounts = entityManager
     .getResultList();
 ~~~
 
-Cú pháp Java ở đây minh họa API JPA Criteria thông dụng. Hai tham số được đặt tên rõ; đường dẫn thuộc tính do code ứng dụng xác định.
+The Java syntax here illustrates standard JPA Criteria API usage. Both parameters are explicitly named; property paths are determined by application code.
 
-### 6.1. Criteria API không tự làm mọi lựa chọn trở nên có quyền
+### 6.1. Criteria API does not make every selection authorized
 
-Xét đoạn mã:
+Consider this snippet:
 
 ~~~java
-// Dễ gây rủi ro về phạm vi truy vấn nếu fieldName đến từ request.
+// Prone to query-scope risks if fieldName comes from the request.
 Path<?> selected = account.get(fieldName);
 ~~~
 
-Nếu `fieldName` do client tự chọn, đối tượng query vẫn được dựng bằng API có cấu trúc, vì vậy nguy cơ **HQL text injection trực tiếp** giảm đi; nhưng client có thể yêu cầu truy cập hoặc lọc theo các thuộc tính **không được phép**, tạo truy vấn đắt đỏ hoặc dẫn đến sai quy tắc nghiệp vụ. Cần allowlist những thuộc tính và quan hệ được phép ngay cả khi dùng Criteria API.
+If `fieldName` is chosen freely by the client, the query object is still built using a structured API, so the risk of **direct HQL text injection** is reduced; however, the client can request access or filter on **unauthorized properties**, trigger expensive queries, or violate business rules. Allowed properties and associations must still be allowlisted even when using the Criteria API.
 
 ~~~java
 Map<String, String> allowedFields = Map.of(
@@ -295,29 +295,29 @@ if (property == null) {
     throw new IllegalArgumentException("Unsupported field");
 }
 
-// Chỉ dùng property đã chọn từ server-side allowlist.
+// Only use a property selected from the server-side allowlist.
 Path<String> safePath = account.get(property);
 ~~~
 
-Khi mapping thay đổi hoặc property có kiểu khác, nên chuyển sang metamodel có kiểu, ví dụ các thuộc tính tĩnh do annotation processor tạo ra, để tăng kiểm tra kiểu và khả năng bảo trì.
+When mappings change or properties have different types, consider switching to a typed metamodel, such as static attributes generated by an annotation processor, to improve type checking and maintainability.
 
-### 6.2. Query DSL, repository và CriteriaBuilder
+### 6.2. Query DSL, repositories, and CriteriaBuilder
 
-Không có một API nào tự thay thế mọi review bảo mật. Với mọi query builder, cần xác định:
+No single API replaces thorough security review. For any query builder, verify:
 
-- **Giá trị** có đi qua parameter binding hoặc API giữ vai trò dữ liệu không?
-- **Đường dẫn thuộc tính** có được lấy từ tập được phép hay có thể truy vấn trường nhạy cảm?
-- **JOIN hoặc quan hệ** có làm rò rỉ dữ liệu chéo tenant không?
-- **Điều kiện quyền** có được áp dụng tới truy vấn cuối cùng, kể cả lúc count/pagination?
-- **Câu lệnh native/raw** nào vẫn còn nằm ngoài builder?
+- Do **values** go through parameter binding or an API that treats them strictly as data?
+- Are **property paths** drawn from an allowed set, or can sensitive fields be queried?
+- Could **JOINs or associations** leak cross-tenant data?
+- Are **authorization conditions** applied to the final query, including during count/pagination?
+- Do any **native/raw statements** remain outside the builder?
 
-## 7. Danh sách IN, LIKE và phân trang
+## 7. IN lists, LIKE, and pagination
 
-Đây là ba chỗ dễ khiến người viết mã quay lại nối chuỗi HQL không an toàn.
+These are three areas where developers easily fall back to unsafe HQL string concatenation.
 
-### 7.1. Danh sách `IN`
+### 7.1. `IN` lists
 
-HQL/Hibernate hỗ trợ cách bind nhiều phần tử thông qua API collection. Trong Hibernate Query, có thể sử dụng `setParameterList` theo API của phiên bản đang dùng:
+HQL/Hibernate supports binding multiple elements through collection APIs. In Hibernate Query, `setParameterList` can be used according to the API of the version in use:
 
 ~~~java
 List<Long> ids = requestedIds;
@@ -340,11 +340,11 @@ List<Account> accounts = session
     .getResultList();
 ~~~
 
-Cú pháp `in :ids` và `setParameterList` là ví dụ theo Hibernate; nếu dùng Jakarta Persistence chuẩn hoặc phiên bản khác, kiểm tra cú pháp và cơ chế binding collection được hỗ trợ. **Không chuyển list thành chuỗi "1,2,3" rồi ghép vào HQL**. Với danh sách rỗng, chọn chính sách rõ ràng (trả kết quả rỗng hoặc từ chối) thay vì tự tạo điều kiện không hợp lệ.
+The `in :ids` syntax and `setParameterList` are Hibernate examples; if using standard Jakarta Persistence or a different version, check the supported syntax and collection-binding mechanism. **Never convert a list into a string like "1,2,3" and concatenate it into HQL**. For empty lists, adopt an explicit policy (return an empty result or reject) instead of generating an invalid condition.
 
-### 7.2. `LIKE`: bind ngăn HQL injection, nhưng không tự tắt wildcard
+### 7.2. `LIKE`: binding prevents HQL injection, but does not disable wildcards
 
-Trong HQL/JPQL, `%` và `_` trong `like` mang ý nghĩa pattern matching. Nếu người dùng yêu cầu tìm **chính xác ký tự họ nhập**, phải escape wildcard theo cú pháp hỗ trợ, rồi **vẫn bind** pattern.
+In HQL/JPQL, `%` and `_` inside `like` carry pattern-matching semantics. If the user asks to search for the **exact characters they entered**, wildcards must be escaped using supported syntax, and the pattern must **still be bound**.
 
 ~~~java
 String escapeLikeLiteral(String value) {
@@ -368,9 +368,9 @@ List<Account> accounts = session
     .getResultList();
 ~~~
 
-Đây là một **quy tắc tìm kiếm literal** theo cú pháp `escape` mà Hibernate/dialect cần hỗ trợ. Nếu sản phẩm chủ đích cho phép wildcard trong từ khóa, vẫn cần binding; nhưng khi đó phải công khai và kiểm soát semantics tìm kiếm. **Pattern injection** (đổi ý nghĩa wildcard) khác với **HQL injection** (đổi cấu trúc câu truy vấn).
+This is a **literal search rule** using `escape` syntax that Hibernate/the dialect must support. If the product intentionally allows wildcards in search terms, binding is still required; however, search semantics must then be documented and controlled. **Pattern injection** (altering wildcard meaning) is distinct from **HQL injection** (altering query structure).
 
-### 7.3. Phân trang bằng API, không ghép `LIMIT` bừa bãi
+### 7.3. Pagination via API, not arbitrary `LIMIT` concatenation
 
 ~~~java
 if (requestedLimit < 1 || requestedLimit > 100 || requestedOffset < 0) {
@@ -389,16 +389,16 @@ List<Account> result = session
     .getResultList();
 ~~~
 
-Truy vấn nên có **thứ tự xác định** để kết quả phân trang ổn định. Ngoài validation cú pháp số, cần giới hạn kích thước và đánh giá chi phí truy vấn; offset quá lớn vẫn có thể gây vấn đề hiệu năng, dù không gây injection.
+The query should have a **deterministic ordering** for stable pagination results. Beyond numeric syntax validation, bound the page size and evaluate query cost; very large offsets can still cause performance issues even if they do not cause injection.
 
-## 8. HQL UPDATE/DELETE: bảo vệ dữ liệu và tính toàn vẹn
+## 8. HQL UPDATE/DELETE: protecting data and integrity
 
-HQL còn hỗ trợ các dạng thao tác bulk update/delete. Nếu các câu HQL này bị ghép từ dữ liệu ngoài, tác động có thể nghiêm trọng hơn một query đọc: phạm vi bản ghi cập nhật hoặc xóa có thể thay đổi.
+HQL also supports bulk update/delete operations. If these HQL statements are concatenated from external data, the impact can be more severe than a read query: the scope of updated or deleted records can be altered.
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ~~~java
-// KHÔNG AN TOÀN: status đến từ input.
+// UNSAFE: status comes from input.
 String hql =
     "update Account a set a.status = '" + requestedStatus + "' " +
     "where a.id = " + requestedAccountId;
@@ -406,9 +406,9 @@ String hql =
 session.createMutationQuery(hql).executeUpdate();
 ~~~
 
-Ngoài injection do nội suy `requestedStatus` và `requestedAccountId`, đoạn mã còn thiếu kiểm tra tenant/owner và trạng thái chuyển đổi.
+In addition to injection from interpolating `requestedStatus` and `requestedAccountId`, the snippet lacks tenant/owner checks and state-transition validation.
 
-Cách thiết kế tốt hơn:
+Better design:
 
 ~~~java
 if (!Set.of("ACTIVE", "SUSPENDED").contains(requestedStatus)) {
@@ -432,39 +432,39 @@ if (changed != 1) {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Ví dụ sử dụng `createMutationQuery` theo các phiên bản Hibernate hỗ trợ API này; các phiên bản cũ có thể dùng `createQuery(...).executeUpdate()`.
-- Cần thực thi trong **transaction** do ứng dụng quản lý và có cơ chế rollback đúng.
-- Với bulk HQL operations, không nên mặc định tin rằng mọi cơ chế entity lifecycle callback, kiểm tra trạng thái ở service hoặc persistence context cache được áp dụng giống khi thay đổi từng entity; đánh giá đặc điểm phiên bản Hibernate và chiến lược đồng bộ.
-- **Binding** chống HQL injection ở vị trí giá trị; điều kiện tenant, trạng thái và row count giúp kiểm soát quyền và bất biến nghiệp vụ.
-- Các thao tác thay đổi hàng loạt nên có giới hạn phạm vi, audit và kiểm thử trạng thái trước/sau.
+- The example uses `createMutationQuery` for Hibernate versions supporting this API; older versions may use `createQuery(...).executeUpdate()`.
+- It must run inside an application-managed **transaction** with proper rollback handling.
+- For bulk HQL operations, do not assume all entity lifecycle callbacks, service-level state checks, or persistence context caches behave the same as individual entity mutations; evaluate the Hibernate version's behavior and synchronization strategy.
+- **Binding** prevents HQL injection at value positions; tenant, status, and row-count checks enforce authorization and business invariants.
+- Bulk modification operations should have scope limits, auditing, and before/after state testing.
 
-## 9. Second-order HQL injection: dữ liệu đã lưu vẫn có thể gây lỗi
+## 9. Second-order HQL injection: stored data can still cause vulnerabilities
 
-Một giá trị ban đầu có thể được lưu bằng truy vấn có tham số rồi chỉ về sau mới trở thành nguồn injection:
+A value may initially be stored via a parameterized query and only later become an injection source:
 
-1. API nhận tên chiến dịch qua form rồi lưu vào database bằng ORM.
-2. Worker tổng hợp báo cáo đọc tên từ entity.
-3. Worker tự tạo HQL bằng cách nối tên với điều kiện truy vấn.
-4. HQL parser diễn giải nội dung như một phần cú pháp.
+1. An API receives a campaign name via a form and stores it in the database using the ORM.
+2. A reporting worker reads the name from the entity.
+3. The worker constructs HQL by concatenating the name into a query condition.
+4. The HQL parser interprets the content as syntax.
 
 ~~~java
-// Bước lưu có thể an toàn vì ORM persist một thuộc tính string.
+// The save step may be safe because the ORM persists a string property.
 Campaign campaign = new Campaign();
 campaign.setName(submittedName);
 entityManager.persist(campaign);
 
-// Ở một worker khác:
+// In another worker:
 String storedName = campaign.getName();
 
-// KHÔNG AN TOÀN: giá trị đọc từ database vẫn là untrusted.
+// UNSAFE: values read from the database are still untrusted.
 String hql =
     "select c from Campaign c where c.name = '" + storedName + "'";
 var result = entityManager.createQuery(hql, Campaign.class).getResultList();
 ~~~
 
-Cần bind lại ngay tại **lần dùng mới**:
+Bind again at the **new point of use**:
 
 ~~~java
 var result = entityManager.createQuery(
@@ -475,20 +475,20 @@ var result = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Dữ liệu đến từ **cache, message queue, file import, log hoặc API service nội bộ** cũng có thể mang nguồn gốc do người dùng kiểm soát. Không xem giá trị là an toàn cho HQL chỉ vì nó đã nằm trong entity Java hoặc database.
+Data arriving from **caches, message queues, imported files, logs, or internal service APIs** may also originate from user-controlled input. Never treat a value as safe for HQL simply because it already resides in a Java entity or the database.
 
-## 10. Những lỗi phổ biến trong Spring Data JPA và các abstraction
+## 10. Common mistakes in Spring Data JPA and abstractions
 
-Các repository thường che giấu việc tạo truy vấn, nhưng người viết mã cần phân biệt các trường hợp:
+Repositories often hide query creation, but developers must distinguish between cases:
 
 ~~~java
-// Repository method nhận tham số; framework xây query theo tên method.
+// Repository method accepts parameters; framework builds query from method name.
 List<Account> findByTenantIdAndEmail(Long tenantId, String email);
 ~~~
 
-Ví dụ này dùng ý tưởng **derived query** phổ biến của Spring Data: field được định nghĩa trong tên phương thức và value truyền làm tham số.
+This example uses Spring Data's common **derived query** pattern: fields are defined in the method name and values are passed as parameters.
 
-Khi dùng `@Query`, hãy bind trực tiếp:
+When using `@Query`, bind directly:
 
 ~~~java
 @Query("""
@@ -501,28 +501,28 @@ List<Account> search(
 );
 ~~~
 
-Những tình huống cần review riêng:
+Situations requiring dedicated review:
 
-| Tình huống | Nguy cơ | Cách khắc phục |
+| Situation | Risk | Remediation |
 | --- | --- | --- |
-| Tạo HQL/JPQL bằng string interpolation trong service | Dữ liệu thành cú pháp truy vấn | Named parameters hoặc Criteria API. |
-| Spring Data `@Query` hoặc named query có biểu thức động phức tạp | Một số fragment có thể không còn là value thuần | Xác minh cách framework xử lý biến; không chèn raw fragment từ request. |
-| `EntityManager.createNativeQuery(...)` | Trở về native SQL, có thể bị SQL injection | Binding đúng driver/ORM; allowlist identifier. |
-| Repository custom implementation dùng `StringBuilder` | Fragment có thể đến từ input | Chỉ nối HQL do code ứng dụng kiểm soát; bind mọi value. |
-| Sort/property path do client chọn | Dù không injection vẫn có thể truy cập trường trái quyền | Allowlists và phân quyền trên trường/đối tượng. |
-| Dùng dynamic update từ dữ liệu request | Mass assignment hoặc sửa trường nhạy cảm | Field allowlist, DTO, kiểm tra actor/target/action. |
+| Building HQL/JPQL via string interpolation in a service | Data becomes query syntax | Named parameters or Criteria API. |
+| Spring Data `@Query` or named query with complex dynamic expressions | Some fragments may no longer be pure values | Verify how the framework processes variables; never insert raw fragments from requests. |
+| `EntityManager.createNativeQuery(...)` | Falls back to native SQL, risking SQL injection | Proper driver/ORM binding; identifier allowlist. |
+| Custom repository implementation using `StringBuilder` | Fragments might originate from input | Only concatenate application-controlled HQL; bind all values. |
+| Client-chosen sort/property path | Even without injection, can access unauthorized fields | Allowlists and field/object-level authorization. |
+| Dynamic update from request data | Mass assignment or modifying sensitive fields | Field allowlist, DTOs, actor/target/action checks. |
 
-**Không suy diễn rằng mọi `@Query` hoặc mọi method repository đều nguy hiểm.** Rủi ro phụ thuộc nguồn dữ liệu, cách binding và khả năng client điều khiển cấu trúc truy vấn. Ngược lại, cũng không nên coi nhãn “ORM/repository” là bảo đảm an toàn tuyệt đối.
+**Do not assume every `@Query` or every repository method is dangerous.** Risk depends on the data source, binding approach, and whether the client can control query structure. Conversely, do not treat the "ORM/repository" label as an absolute guarantee of safety.
 
-## 11. Ranh giới: injection khác với authorization và business validation
+## 11. Boundaries: injection vs. authorization and business validation
 
-Có ba vấn đề dễ bị nhầm:
+Three distinct issues are frequently confused:
 
-- **HQL injection:** chuỗi input tác động tới cú pháp HQL.
-- **Broken access control:** truy vấn có thể hoàn toàn được parameterized nhưng không lọc đúng tenant/owner, nên trả dữ liệu ngoài quyền.
-- **Business logic flaw:** truy vấn đúng cú pháp và đúng đối tượng nhưng cho phép đổi trạng thái trái quy tắc, ví dụ hủy đơn đã hoàn tất.
+- **HQL injection:** an input string alters HQL syntax.
+- **Broken access control:** a query may be completely parameterized yet fail to filter properly by tenant/owner, returning unauthorized data.
+- **Business logic flaw:** a syntactically valid and properly scoped query permits an invalid state transition, such as cancelling a completed order.
 
-Ví dụ truy vấn sau **không bị HQL injection ở vị trí ID**, nhưng vẫn có lỗi phân quyền nếu client được chọn ID bất kỳ:
+The following query **has no HQL injection at the ID position**, yet still has an authorization flaw if the client can supply any ID:
 
 ~~~java
 Account result = session
@@ -534,7 +534,7 @@ Account result = session
     .uniqueResult();
 ~~~
 
-Thêm điều kiện tenant đã xác thực, hoặc kiểm tra authorization độc lập tại service:
+Add an authenticated tenant condition, or enforce authorization independently in the service layer:
 
 ~~~java
 Account result = session
@@ -548,170 +548,170 @@ Account result = session
     .uniqueResult();
 ~~~
 
-Các cơ chế Hibernate như filter, multi-tenancy hoặc global query restriction có thể hỗ trợ, nhưng phải hiểu phạm vi áp dụng và kiểm chứng ở **mọi kiểu query**, kể cả native query và bulk mutation. Đừng mặc định một filter tự bảo vệ tất cả các đường ghi/đọc, đặc biệt khi code có bypass hoặc session đặc quyền.
+Hibernate mechanisms such as filters, multi-tenancy, or global query restrictions can help, but their applicability must be understood and verified across **every query type**, including native queries and bulk mutations. Do not assume a filter automatically protects all read/write paths, especially if code has bypasses or privileged sessions.
 
-## 12. Phòng thủ nhiều lớp và giới hạn quyền
+## 12. Defense in depth and least privilege
 
-Ưu tiên số một là **không nối dữ liệu chưa tin cậy vào HQL text**. Các lớp còn lại tăng tính an toàn:
+Priority one is **never concatenating untrusted data into HQL text**. Additional layers increase resilience:
 
-| Lớp | Mục tiêu | Ví dụ |
+| Layer | Objective | Example |
 | --- | --- | --- |
-| Hợp đồng input | Giới hạn kiểu, độ dài, enum và các filter hợp lệ | `status` thuộc tập trạng thái cho phép. |
-| Parameter binding | Ngăn dữ liệu thành HQL syntax | `:email` và `setParameter("email", email)`. |
-| Query structure allowlist | Giới hạn tên thuộc tính/điều kiện do client chọn | `sort=created` ánh xạ thành `a.createdAt`. |
-| Authorization | Giới hạn bản ghi và hành động theo chủ thể | `a.tenantId = :tenantId` từ phiên xác thực. |
-| Business invariant | Ngăn chuyển trạng thái trái phép | Chỉ đổi status nếu current status phù hợp. |
-| Least privilege | Giảm quyền nếu còn điểm khai thác | Tài khoản DB chỉ được truy cập bảng/view cần thiết. |
-| Monitoring/audit | Phát hiện truy vấn hoặc cập nhật bất thường | Theo dõi thay đổi hàng loạt, lỗi query và truy cập chéo tenant. |
-| Regression testing | Ngăn lỗi tái xuất hiện | Test tên chứa dấu nháy, filter động, stored input và bulk mutation. |
+| Input contract | Restrict types, lengths, enums, and valid filters | `status` belongs to the allowed status set. |
+| Parameter binding | Prevent data from becoming HQL syntax | `:email` and `setParameter("email", email)`. |
+| Query structure allowlist | Restrict client-chosen property names/conditions | `sort=created` maps to `a.createdAt`. |
+| Authorization | Restrict records and actions by principal | `a.tenantId = :tenantId` from authenticated session. |
+| Business invariants | Prevent unauthorized state transitions | Only change status if current status permits it. |
+| Least privilege | Limit impact if an exploit path remains | DB account can only access required tables/views. |
+| Monitoring/audit | Detect anomalous queries or updates | Monitor bulk changes, query errors, and cross-tenant access. |
+| Regression testing | Prevent recurrence of vulnerabilities | Test names with quotes, dynamic filters, stored inputs, and bulk mutations. |
 
-Một số lưu ý quan trọng:
+Important reminders:
 
-- **Input validation không thay thế binding.** Dấu nháy đơn có thể là ký tự hợp lệ trong tên người hoặc tên tổ chức.
-- **Output encoding không sửa HQL injection.** Nó cần thiết khi giá trị truy vấn được render thành HTML/JavaScript để tránh XSS.
-- **CSP/WAF không thay thế việc sửa HQL builder.** Chúng chỉ hỗ trợ giảm một số tác động hoặc nhận diện request, có thể bỏ sót query từ worker nội bộ.
-- **Quyền DB tối thiểu không khiến HQL injection vô hại.** Truy vấn chỉ đọc vẫn có thể gây lộ dữ liệu trong phạm vi account được cấp.
-- **Ghi log phải an toàn.** Không ghi token/password hay toàn bộ tham số nhạy cảm; giá trị từ log khi hiển thị trên dashboard vẫn phải encode đúng ngữ cảnh.
+- **Input validation does not replace binding.** Single quotes can be valid characters in person or organization names.
+- **Output encoding does not fix HQL injection.** It is required when queried values are rendered into HTML/JavaScript to prevent XSS.
+- **CSP/WAFs do not replace fixing the HQL builder.** They only help mitigate some impacts or flag requests, and can miss queries from internal workers.
+- **Least-privilege DB permissions do not render HQL injection harmless.** Read-only queries can still expose sensitive data within the account's granted scope.
+- **Logging must be safe.** Do not log tokens/passwords or full sensitive parameters; values displayed from logs on a dashboard must still be contextually encoded.
 
-## 13. Threat modeling một endpoint tìm kiếm bằng ORM
+## 13. Threat modeling an ORM-backed search endpoint
 
-Giả sử endpoint `GET /accounts?email=...&sort=...` cần trả hồ sơ thuộc tenant đang đăng nhập. Hãy vẽ luồng:
+Suppose the `GET /accounts?email=...&sort=...` endpoint must return profiles belonging to the logged-in tenant. Map the flow:
 
 ~~~text
 HTTP query parameters
         |
         v
-Controller: parse type + validate filter/sort
+Controller: parse types + validate filter/sort
         |
         v
-Service: lấy authenticatedTenantId
+Service: obtain authenticatedTenantId
         |
         v
-Query builder: HQL cố định hoặc Criteria API
+Query builder: fixed HQL or Criteria API
         |
         v
 Hibernate Query: bind value parameters
         |
         v
-Database: thực thi với quyền tối thiểu
+Database: execute with least privilege
         |
         v
-Serializer / HTML dashboard: chỉ trả trường được phép
+Serializer / HTML dashboard: return only permitted fields
 ~~~
 
-Các câu hỏi khi review:
+Review questions:
 
-1. `email` có được bind như value, không nội suy vào HQL text?
-2. `sort` được ánh xạ qua allowlist, không chèn raw property path?
-3. Query có điều kiện tenant/owner được lấy từ ngữ cảnh xác thực?
-4. Có giới hạn số bản ghi và những liên kết entity được phép fetch?
-5. Có đường raw native SQL, count query hoặc worker nào dùng lại giá trị theo cách không an toàn?
-6. Có cảnh báo khi một yêu cầu dẫn tới số lượng kết quả/cập nhật bất thường?
-7. Các trường nhạy cảm có bị serializer trả ra ngoài dù query đúng không?
+1. Is `email` bound as a value, never interpolated into HQL text?
+2. Is `sort` mapped through an allowlist, never inserting a raw property path?
+3. Does the query enforce a tenant/owner condition sourced from the authentication context?
+4. Are record counts and fetchable entity associations bounded?
+5. Are there any raw native SQL paths, count queries, or workers reusing the value unsafely?
+6. Are alerts triggered when a request produces an unusual result count or update volume?
+7. Can sensitive fields be exposed by the serializer even when the query is correct?
 
-**Một query không bị injection vẫn có thể gây rò rỉ dữ liệu** nếu chọn nhiều trường hơn cần thiết, fetch quan hệ không phù hợp hoặc serializer công khai property nhạy cảm. Đây là kiểm soát bổ sung, không phải cách sửa injection.
+**An injection-free query can still leak data** if it selects more fields than necessary, fetches inappropriate associations, or its serializer exposes sensitive properties. These are complementary controls, not substitutes for fixing injection.
 
-## 14. Chiến lược kiểm thử
+## 14. Testing strategy
 
-Kiểm thử cần chứng minh **dữ liệu không ảnh hưởng đến cấu trúc HQL** và các bất biến nghiệp vụ được giữ nguyên. Ưu tiên môi trường thử nghiệm có dữ liệu giả lập; không cần thử thao tác phá hủy database thực tế.
+Testing must prove that **data cannot influence HQL structure** and that business invariants hold. Prefer test environments with synthetic data; avoid running destructive tests against production databases.
 
-| Ca thử | Thiết lập | Khẳng định cần kiểm tra |
+| Test case | Setup | Assertion to verify |
 | --- | --- | --- |
-| Email chứa dấu nháy | Tài khoản có email string chứa dấu `'` hợp lệ theo hợp đồng | Tìm đúng literal; không lỗi HQL parsing. |
-| Chuỗi trông giống toán tử | Giá trị có dấu ngoặc/dấu nháy được lưu ở field tự do | Không làm thay đổi tập bản ghi do HQL injection. |
-| HQL fragment qua filter | Client đề nghị một biểu thức không có trong schema | API từ chối; không nối fragment vào query text. |
-| Sort ngoài allowlist | Tên property, alias hoặc hướng không hỗ trợ | Không tạo HQL từ input thô. |
-| IN collection rỗng/quá lớn | Danh sách 0, 1, nhiều và vượt giới hạn | Kết quả đúng chính sách; không ghép list thành câu lệnh. |
-| LIKE chứa wildcard | Từ khóa có `%` hoặc `_` | Semantics tìm kiếm đúng yêu cầu; value vẫn bind. |
-| Khác tenant | User A truyền ID tài khoản của B | Không trả/sửa dữ liệu B. |
-| Bulk update | Điều kiện trạng thái không đạt hoặc ID ngoài tenant | Row count 0, không thay đổi bản ghi trái phép. |
-| Second-order input | Lưu tên bằng ORM, worker đọc lại rồi tìm theo tên | Worker vẫn binding, không dùng string interpolation. |
-| Native query trong ORM | Đường code dùng `createNativeQuery` | SQL value cũng được bind; không tự nghĩ ORM đã bảo vệ. |
-| Error handling | Input sai kiểu hoặc query không hợp lệ | Lỗi được kiểm soát, không lộ stack trace hoặc HQL nội bộ. |
+| Email with apostrophe | Account with an email string containing a contract-valid `'` | Matches literally; no HQL parsing error. |
+| Operator-like string | Value containing parentheses/quotes stored in a free-text field | Does not alter the returned record set via HQL injection. |
+| HQL fragment via filter | Client submits an expression absent from the schema | API rejects it; no fragment concatenated into query text. |
+| Non-allowlisted sort | Unsupported property name, alias, or direction | Does not construct HQL from raw input. |
+| Empty/oversized IN collection | Lists of 0, 1, many, and over-limit items | Matches policy; never concatenates list into statement. |
+| LIKE with wildcards | Search term containing `%` or `_` | Search semantics match requirements; value remains bound. |
+| Cross-tenant | User A passes User B's account ID | Does not return or modify B's data. |
+| Bulk update | Status precondition unmet or ID outside tenant | Row count is 0, no unauthorized record modified. |
+| Second-order input | Save name via ORM, worker reads and queries by name | Worker still binds, no string interpolation. |
+| Native query in ORM | Code path using `createNativeQuery` | SQL values are also bound; do not assume ORM protects it automatically. |
+| Error handling | Wrong input type or invalid query | Errors handled gracefully, no stack trace or internal HQL leaked. |
 
-### 14.1. Mẫu test tích hợp kiểm tra kết quả và side effect
+### 14.1. Integration test pattern verifying results and side effects
 
 ~~~text
 Arrange:
-  - Tạo tenant A và tenant B, mỗi tenant có một Account.
-  - Tạo displayName chứa dấu nháy đơn trong tài khoản A.
+  - Create tenant A and tenant B, each with one Account.
+  - Create a displayName containing a single quote in tenant A's account.
 Act:
-  - Query theo tên đã tạo bằng tham số HQL.
-  - User A thử yêu cầu ID account thuộc tenant B.
-  - Thử update một account trong trạng thái không được phép.
+  - Query by the created name using an HQL parameter.
+  - Have user A attempt to request the account ID belonging to tenant B.
+  - Attempt to update an account in a disallowed state.
 Assert:
-  - Query tìm được đúng account A theo giá trị literal.
-  - Không có account B bị đọc hoặc ghi ngoài quyền.
-  - Bulk update không đổi bản ghi trái phép.
-  - Statement shape không phụ thuộc nội dung giá trị.
+  - Query finds only account A by literal value.
+  - No account B is read or written outside authorization.
+  - Bulk update does not modify unauthorized records.
+  - Statement shape does not depend on value contents.
 ~~~
 
-Đừng chỉ nhìn HTTP status. Một request có thể trả lỗi nhưng đã tạo side effect trước khi kiểm tra quyền hoặc trước rollback. Test nên kiểm tra **trạng thái database trước/sau**, row count, transaction và audit event tương ứng.
+Do not inspect only HTTP status codes. A request might return an error after already causing a side effect before authorization checks or before rollback. Tests should inspect **before/after database state**, row counts, transactions, and corresponding audit events.
 
-### 14.2. Review query và logging
+### 14.2. Reviewing queries and logging
 
-- Với query được tạo bằng API, có thể quan sát SQL/HQL hoặc các tham số tại môi trường thử nghiệm để phát hiện interpolation.
-- Không kết luận từ một dòng log SQL đã render có dấu nháy rằng driver thực thi bằng nối chuỗi; nhiều công cụ log định dạng query và value để dễ đọc.
-- Kết hợp kiểm tra API gọi thực tế (`setParameter`, Criteria, raw SQL) và kết quả test, không dựa vào một vài chuỗi payload.
-- Nếu phát hiện query dynamic có nguy cơ, sửa tại điểm tạo query rồi thêm regression test cho đường dữ liệu tương ứng.
+- For queries built via APIs, you can observe generated SQL/HQL or parameters in a test environment to detect interpolation.
+- Do not conclude from a rendered SQL log line containing quotes that the driver executed via string concatenation; many logging tools format queries and values together for readability.
+- Combine inspection of actual API calls (`setParameter`, Criteria, raw SQL) with test outcomes rather than relying on a handful of payload strings.
+- If a risky dynamic query is found, fix it at the query construction site and add a regression test for that data path.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common misconceptions
 
-**“Dùng Hibernate là không thể bị SQL injection.”** Hibernate hỗ trợ parameter binding, nhưng HQL/JPQL/native SQL tự ghép chuỗi vẫn tạo rủi ro. ORM không tự sửa một SQL/HQL string đã bị điều khiển.
+**"Using Hibernate makes SQL injection impossible."** Hibernate supports parameter binding, but manually concatenated HQL/JPQL/native SQL strings still create risk. The ORM cannot repair an already compromised SQL/HQL string.
 
-**“HQL không phải SQL nên không có injection.”** HQL vẫn có parser và cú pháp riêng. Dữ liệu làm thay đổi HQL có thể thay đổi truy vấn SQL mà Hibernate tạo ra.
+**"HQL isn't SQL, so injection can't happen."** HQL has its own parser and syntax. Data that alters HQL can alter the SQL query Hibernate generates.
 
-**“Chặn dấu nháy trong input là đủ.”** Blacklist có thể làm hỏng dữ liệu hợp lệ và không xử lý mọi ngữ cảnh truy vấn. Dùng binding cho value và allowlist cho cấu trúc động.
+**"Blocking quotes in input is enough."** Denylists can break valid data and fail to cover every query context. Use binding for values and allowlists for dynamic structure.
 
-**“Criteria API loại bỏ mọi vấn đề bảo mật.”** Criteria giảm rủi ro nối chuỗi câu truy vấn, nhưng không tự kiểm tra tenant, quyền truy cập thuộc tính hay bất biến nghiệp vụ.
+**"Criteria API eliminates all security issues."** Criteria reduces string concatenation risks, but does not automatically enforce tenant checks, property-access permissions, or business invariants.
 
-**“Có `setParameter` là có thể cho client chọn mọi tên entity hoặc property.”** Parameter đại diện cho value; identifier và đường dẫn thuộc tính cần API dựng cấu trúc có kiểm soát.
+**"Having `setParameter` means the client can choose any entity or property name."** Parameters represent values; identifiers and property paths require controlled structure-building APIs.
 
-**“Dữ liệu đã lưu bằng ORM là đáng tin cho mọi query về sau.”** Một worker vẫn có thể gây second-order injection khi ghép giá trị đọc từ database vào HQL string mới.
+**"Data saved via ORM is safe for all future queries."** A worker can still introduce second-order injection if it concatenates database-read values into a new HQL string.
 
-**“Bulk update an toàn vì Hibernate sẽ kiểm tra entity như khi gọi save.”** Cần đánh giá semantics của bulk DML, callback, persistence context và quy tắc quyền; không nên dựa vào giả định tự động.
+**"Bulk updates are safe because Hibernate validates entities like `save`."** Evaluate the semantics of bulk DML, callbacks, persistence context, and authorization rules; do not rely on automatic assumptions.
 
-**“Bind đúng đồng nghĩa truy vấn có quyền đọc mọi bản ghi tìm được.”** Parameterization và authorization là hai lớp độc lập. Phải kiểm tra actor, target, tenant và hành động.
+**"Proper binding means the query is authorized to return every matched record."** Parameterization and authorization are independent layers. Actor, target, tenant, and action must all be checked.
 
-## 16. Checklist trước khi merge
+## 16. Pre-merge checklist
 
-1. **Nguồn dữ liệu:** Có HQL/JPQL được tạo từ HTTP, event, database, cache hoặc log không?
-2. **HQL text:** Có phép nối hoặc interpolation nào nhận giá trị không tin cậy?
-3. **Binding:** Mọi value có dùng named/positional parameter đúng API?
-4. **Cấu trúc động:** Entity, property, JOIN, operator và ORDER BY có allowlist hoặc builder an toàn?
-5. **Criteria/repository:** Có property path được client chọn tùy ý hoặc một đường query raw không?
-6. **IN/LIKE/pagination:** Có giới hạn tập giá trị, xử lý wildcard và dùng API phân trang?
-7. **Bulk mutation:** Có ràng buộc tenant, trạng thái, transaction, số lượng bản ghi được đổi và audit?
-8. **Authorization:** Chủ thể và phạm vi tài nguyên được kiểm tra độc lập với binding?
-9. **Quyền DB:** Connection phục vụ request có các quyền tối thiểu?
-10. **Output:** Dữ liệu ORM trả về có lọc trường được phép, encode đúng HTML/JSON context khi cần?
-11. **Second-order:** Dữ liệu đã lưu có bị worker/report ghép vào truy vấn mới?
-12. **Kiểm thử:** Test tên có dấu nháy, sort lạ, tenant chéo, update trái trạng thái và lỗi có side effect?
+1. **Data sources:** Is any HQL/JPQL constructed from HTTP, events, database records, caches, or logs?
+2. **HQL text:** Does any concatenation or interpolation accept untrusted values?
+3. **Binding:** Do all values use named/positional parameters via the proper API?
+4. **Dynamic structure:** Are entities, properties, JOINs, operators, and ORDER BY clauses allowlisted or built safely?
+5. **Criteria/repository:** Is there any client-chosen arbitrary property path or raw query path?
+6. **IN/LIKE/pagination:** Are collection sizes bounded, wildcards handled, and pagination APIs used?
+7. **Bulk mutations:** Are tenant constraints, state checks, transactions, affected row counts, and audits enforced?
+8. **Authorization:** Are principal and resource scopes checked independently of parameter binding?
+9. **DB privileges:** Does the request-serving connection run with least privilege?
+10. **Output:** Does returned ORM data filter permitted fields and apply context-appropriate HTML/JSON encoding when needed?
+11. **Second-order:** Is stored data concatenated into new queries by workers or reports?
+12. **Testing:** Are names with quotes, invalid sorts, cross-tenant access, invalid state transitions, and error side effects tested?
 
-## 17. Câu hỏi ôn tập
+## 17. Review questions
 
-**Câu 1.** Tại sao `session.createQuery("... " + email)` có thể nguy hiểm dù dùng Hibernate?
+**Question 1.** Why can `session.createQuery("... " + email)` be dangerous even when using Hibernate?
 
-**Trả lời:** Vì `email` vẫn trở thành một phần của **HQL text** trước khi Hibernate parse. ORM không tách dữ liệu khỏi cú pháp khi lập trình viên đã ghép chúng. Cần named/positional parameters hoặc Criteria API.
+**Answer:** Because `email` becomes part of the **HQL text** before Hibernate parses it. The ORM does not separate data from syntax once the developer has concatenated them. Named/positional parameters or the Criteria API are required.
 
-**Câu 2.** Có thể dùng `setParameter("column", requestedColumn)` để chọn property trong `order by` không?
+**Question 2.** Can `setParameter("column", requestedColumn)` be used to select a property in `order by`?
 
-**Trả lời:** Không. Value parameter không đại diện cho HQL property path. Cần map yêu cầu qua allowlist sang thuộc tính được phép, hoặc chọn một nhánh Criteria API được định nghĩa trước.
+**Answer:** No. A value parameter does not represent an HQL property path. The request must be mapped through an allowlist to permitted properties, or a predefined Criteria API branch must be selected.
 
-**Câu 3.** Nếu một query bind email đúng nhưng thiếu điều kiện tenant, đó có phải HQL injection không?
+**Question 3.** If a query binds email properly but lacks a tenant condition, is that HQL injection?
 
-**Trả lời:** Không nhất thiết. Query có thể an toàn về cú pháp nhưng vi phạm **authorization** hoặc giới hạn dữ liệu. Phải ràng buộc tenant/owner theo người gọi đã được xác thực.
+**Answer:** Not necessarily. The query may be syntactically safe yet violate **authorization** or data scoping. Tenant/owner constraints must be tied to the authenticated caller.
 
-**Câu 4.** Dữ liệu được lưu an toàn bằng `entityManager.persist`, rồi worker ghép tên vào HQL. Lỗ hổng có biến mất không?
+**Question 4.** Data is saved safely via `entityManager.persist`, and later a worker concatenates the name into HQL. Has the vulnerability disappeared?
 
-**Trả lời:** Không. Đây có thể là **second-order HQL injection**. Worker phải tiếp tục bind giá trị trong truy vấn mới; nơi lưu trữ không làm dữ liệu tự an toàn cho interpreter.
+**Answer:** No. This can be **second-order HQL injection**. The worker must still bind the value in the new query; storage does not make data inherently safe for an interpreter.
 
-**Câu 5.** Vì sao dùng Criteria API vẫn cần kiểm tra sort key và các property được phép truy vấn?
+**Question 5.** Why do sort keys and queryable properties still need validation when using the Criteria API?
 
-**Trả lời:** Criteria tránh ghép HQL text ở nhiều tình huống, nhưng một property path tùy ý có thể vượt phạm vi chức năng, chạm trường nhạy cảm hoặc tạo query tốn tài nguyên. Cần allowlist và authorization.
+**Answer:** Criteria avoids HQL text concatenation in many cases, but an arbitrary property path can exceed functional scope, touch sensitive fields, or trigger expensive queries. Allowlists and authorization remain necessary.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-**ORM không phải tấm khiên tự động chống injection.** HQL là một ngôn ngữ truy vấn có cú pháp riêng; nếu dữ liệu chưa tin cậy bị nối thành HQL text, Hibernate vẫn có thể thực thi truy vấn đã bị thay đổi. Phòng vệ cốt lõi là **cấu trúc truy vấn do ứng dụng kiểm soát, value đi qua parameter binding**; dùng Criteria API hoặc repository an toàn khi phù hợp, và allowlist cho entity/property/toán tử/sort động.
+**An ORM is not an automatic shield against injection.** HQL is a query language with its own syntax; if untrusted data is concatenated into HQL text, Hibernate can still execute an altered query. The core defense is **application-controlled query structure with values passed through parameter binding**; use the Criteria API or safe repositories where appropriate, and allowlist dynamic entities, properties, operators, and sort options.
 
-Kết hợp **schema validation, canonicalization nhất quán, authorization theo actor/tenant/target, transaction, least privilege, kiểm thử direct và second-order injection**. Hãy bảo vệ tại từng sink cụ thể: SQL/HQL bằng binding, HTML bằng output encoding/DOM API phù hợp, shell bằng API thư viện/argument array, AI bằng phân cấp chỉ dẫn và kiểm soát quyền công cụ. Đó mới là cách giữ dữ liệu ở vai trò dữ liệu xuyên suốt vòng đời ứng dụng.
+Combine **schema validation, consistent canonicalization, actor/tenant/target authorization, transactions, least privilege, and direct plus second-order injection testing**. Protect each specific sink: SQL/HQL with binding, HTML with output encoding/appropriate DOM APIs, shells with library APIs/argument arrays, and AI with instruction hierarchy and tool permission controls. Only then does data remain strictly data throughout the application lifecycle.

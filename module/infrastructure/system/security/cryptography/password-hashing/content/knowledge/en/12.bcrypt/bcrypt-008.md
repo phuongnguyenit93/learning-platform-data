@@ -1,73 +1,73 @@
-# Giới hạn của bcrypt
+# Limitations of bcrypt
 
-**bcrypt** là một thuật toán password hashing được sử dụng rộng rãi để lưu và xác minh mật khẩu mà không giữ mật khẩu gốc trong cơ sở dữ liệu. bcrypt có **salt riêng** và hệ số chi phí (*cost factor*) để khiến việc thử một mật khẩu ứng viên tốn tài nguyên hơn so với dùng trực tiếp SHA-256 hoặc SHA-512. Tuy vậy, bcrypt có những **giới hạn về độ dài đầu vào, đặc tính bộ nhớ, tương thích phiên bản và hiệu chỉnh hiệu năng** mà đội phát triển cần hiểu trước khi triển khai hoặc duy trì một hệ thống đăng nhập.
+**bcrypt** is a widely used password-hashing algorithm for storing and verifying passwords without keeping original passwords in the database. bcrypt provides **unique salts** and a *cost factor* to make testing a candidate password far more resource-intensive than calling SHA-256 or SHA-512 directly. However, bcrypt carries **limitations around input length, memory characteristics, version compatibility, and performance tuning** that engineering teams must understand before deploying or maintaining a login system.
 
-Bài học thuộc chương **bcrypt** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Trong mục tiêu lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, bài này trả lời câu hỏi: **bcrypt bảo vệ được đến đâu và những tình huống nào cần đặc biệt cẩn thận?** Nội dung liên hệ bcrypt với salt, lựa chọn cost, Argon2id, scrypt, PBKDF2, nâng cấp hash và các biện pháp bảo vệ luồng đăng nhập.
+This lesson belongs to the **bcrypt** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. Toward the goal of storing and verifying passwords securely against offline guessing, it answers: **how far does bcrypt protect you, and which scenarios require extra care?** The material connects bcrypt with salting, cost selection, Argon2id, scrypt, PBKDF2, hash upgrades, and login-flow defenses.
 
-> **Thông điệp chính:** bcrypt vẫn có thể là một lựa chọn phù hợp để **xác minh các hash hiện có** nếu dùng thư viện được bảo trì, salt riêng và cost đủ mạnh. Tuy nhiên, nhiều triển khai bcrypt có giới hạn hiệu dụng **72 byte đầu vào**, không có tham số điều chỉnh dung lượng RAM như Argon2id, và không tự giải quyết các cuộc tấn công bằng mật khẩu đã bị lộ, phishing hay dò đoán trực tuyến.
+> **Main message:** bcrypt can remain a suitable option for **verifying existing hashes** when backed by a maintained library, unique salts, and adequate cost. However, many bcrypt implementations impose an effective **72-byte input limit**, lack a tunable RAM parameter like Argon2id, and do not on their own stop attacks using leaked passwords, phishing, or online guessing.
 
-## 1. bcrypt bảo vệ điều gì, và không bảo vệ điều gì?
+## 1. What Does bcrypt Protect, and What Does It Not?
 
-Khi đăng ký, máy chủ có thể dùng bcrypt để tạo bản ghi:
+At registration, the server can use bcrypt to create a stored record:
 
 ```text
-Mật khẩu mới
+New password
     |
-    +-- salt ngẫu nhiên riêng cho bản ghi
-    +-- cost do chính sách server quy định
+    +-- unique random salt for the record
+    +-- server-policy cost
     |
     v
-  bcrypt  --------------------------> chuỗi hash để lưu
+  bcrypt  --------------------------> hash string to store
 
-Khi đăng nhập:
-Mật khẩu ứng viên + chuỗi hash đã lưu
+At login:
+Candidate password + stored hash string
     |
     v
-  verify của thư viện bcrypt -------> đúng / sai
+  bcrypt library verify -----------> valid / invalid
 ```
 
-Sau khi database bị lộ, người có hash và salt không thể **giải mã** bcrypt để lấy ngay mật khẩu gốc. Nhưng họ có thể chọn một ứng viên, chạy bcrypt với salt và cost tương ứng rồi so với kết quả đã lưu. Vì vậy, bcrypt làm tăng **chi phí của từng lần đoán**, không làm quá trình đoán trở nên bất khả thi.
+After a database breach, someone holding the hash and salt cannot **decrypt** bcrypt to immediately reveal the original password. However, they can pick a candidate, run bcrypt with that salt and cost, and compare against the stored output. Thus, bcrypt raises the **cost per guess**, rather than making guessing impossible.
 
-| Tình huống | bcrypt giúp được gì? | Giới hạn còn lại |
+| Scenario | How bcrypt helps | Remaining limitations |
 | --- | --- | --- |
-| Lộ bản dump chứa hash và salt | Làm phép thử ứng viên tốn CPU hơn hàm băm nhanh | Mật khẩu yếu vẫn có thể bị thử ra bằng từ điển hoặc mẫu phổ biến |
-| Hai người dùng chọn cùng mật khẩu | Salt riêng khiến hash thông thường khác nhau | Salt không ngăn người dùng tái sử dụng mật khẩu ở nhiều nơi |
-| Kẻ tấn công đã biết plaintext từ dịch vụ khác | Hash của dịch vụ hiện tại không tiết lộ thêm mật khẩu gốc | Mật khẩu đúng vẫn có thể được nhập trực tiếp qua endpoint |
-| Lừa nhập mật khẩu vào trang giả | Không có tác dụng trước khi mật khẩu tới server thật | Cần chống phishing, MFA/passkey và bảo vệ thiết bị |
-| Dò đoán trực tuyến với nhiều yêu cầu | Mỗi lần xác minh có chi phí tính | Cần rate limiting, phát hiện lạm dụng và trần tài nguyên |
-| Máy chủ bị chiếm quyền khi xử lý đăng nhập | Dữ liệu hash lưu trữ vẫn không phải plaintext | Đối thủ có thể ghi lại mật khẩu lúc người dùng nhập hoặc đánh cắp phiên |
+| Breach of dump containing hashes and salts | Makes each candidate test more CPU-expensive than fast hashes | Weak passwords can still be cracked via dictionaries or common patterns |
+| Two users choose the same password | Unique salts normally make hashes differ | Salts do not prevent users from reusing passwords across sites |
+| Attacker already knows plaintext from another service | Current service's hash leaks no extra info about the original password | The valid password can still be replayed directly against the login endpoint |
+| User tricked into typing password on a phishing site | No effect before the password reaches the real server | Requires phishing defenses, MFA/passkeys, and device protection |
+| High-volume online guessing | Each verification incurs computational cost | Requires rate limiting, abuse detection, and resource caps |
+| Server compromised while handling logins | Stored hashes remain non-plaintext | Adversaries can capture live passwords at input or steal sessions |
 
-bcrypt là **password hash một chiều**, khác với **mã hóa thông thường** có khóa cho phép giải mã. Hệ thống không được lưu mật khẩu mã hóa để giải mã ở mỗi lần đăng nhập chỉ vì muốn đơn giản hóa việc kiểm tra.
+bcrypt is a **one-way password hash**, unlike **ordinary encryption** using a key that allows decryption. Systems must never store encrypted passwords to decrypt on each login merely for convenience.
 
-## 2. Giới hạn quan trọng nhất: 72 **byte**, không phải 72 ký tự
+## 2. The Most Important Limit: 72 **Bytes**, Not 72 Characters
 
-Đây là vấn đề dễ bị bỏ qua khi ứng dụng hỗ trợ mật khẩu dài hoặc mật khẩu Unicode. Theo thiết kế và thực tế của nhiều phiên bản bcrypt, đầu vào chỉ có **72 byte đầu** ảnh hưởng đến kết quả. Phần sau byte thứ 72 có thể bị **bỏ qua âm thầm** trong các thư viện cũ. Một số phiên bản thư viện hiện đại chuyển sang **báo lỗi** khi đầu vào vượt 72 byte; hành vi cụ thể phải được kiểm chứng theo phiên bản đang chạy.
+This is easily overlooked when applications support long passwords or Unicode passwords. By design and in practice across many bcrypt versions, only the **first 72 input bytes** affect the output. Bytes after position 72 may be **silently ignored** in older libraries. Some modern library versions have switched to **throwing an error** when input exceeds 72 bytes; exact behavior must be verified on the running version.
 
-Giả sử một triển khai cũ **âm thầm cắt** sau 72 byte:
+Suppose an older implementation **silently truncates** past 72 bytes:
 
 ```text
-P1 = [72 byte giống nhau] + "A"
-P2 = [72 byte giống nhau] + "B"
+P1 = [same 72 bytes] + "A"
+P2 = [same 72 bytes] + "B"
 
-bcrypt_cu(P1, salt, cost) == bcrypt_cu(P2, salt, cost)
+old_bcrypt(P1, salt, cost) == old_bcrypt(P2, salt, cost)
 ```
 
-Ở tình huống đó, **phần đuôi khác nhau không tham gia xác minh**. Người dùng có thể tưởng họ có một mật khẩu dài hơn, nhưng hệ thống thực tế chỉ dựa vào một tiền tố. Ví dụ là cách minh họa *hành vi của triển khai có cắt ngầm*; không phải mọi phiên bản thư viện hiện nay đều chấp nhận đầu vào quá 72 byte.
+In that situation, **the differing suffix does not participate in verification**. Users may believe they have a longer password, while the system actually checks only a prefix. This example illustrates *the behavior of a silently truncating implementation*; not every modern library accepts inputs beyond 72 bytes.
 
-### Vì sao Unicode khiến lỗi này dễ xảy ra?
+### Why does Unicode make this mistake easy to trigger?
 
-Độ dài ký tự hiển thị không nhất thiết bằng số byte UTF-8:
+Visible character count does not necessarily equal UTF-8 byte count:
 
-| Mật khẩu mẫu minh họa | Số ký tự theo Python `len` | Số byte UTF-8 | Ý nghĩa |
+| Illustrative mock password | Character count via Python `len` | UTF-8 bytes | Meaning |
 | --- | ---: | ---: | --- |
-| `"a" * 72` | 72 | 72 | Vừa đúng giới hạn 72 byte |
-| `"a" * 73` | 73 | 73 | Vượt giới hạn một byte |
-| `"é" * 36` | 36 | 72 | Có thể dùng hết giới hạn chỉ bằng 36 ký tự |
-| `"é" * 37` | 37 | 74 | Vượt giới hạn dù ít hơn 72 ký tự |
-| `"🔒" * 18` | 18 | 72 | Mỗi biểu tượng này chiếm 4 byte UTF-8 |
-| `"🔒" * 19` | 19 | 76 | Vượt 72 byte dù chỉ có 19 biểu tượng |
+| `"a" * 72` | 72 | 72 | Exactly at the 72-byte limit |
+| `"a" * 73` | 73 | 73 | One byte over the limit |
+| `"é" * 36` | 36 | 72 | Exhausts the limit in just 36 characters |
+| `"é" * 37` | 37 | 74 | Exceeds limit despite fewer than 72 characters |
+| `"🔒" * 18` | 18 | 72 | Each symbol takes 4 UTF-8 bytes |
+| `"🔒" * 19` | 19 | 76 | Exceeds 72 bytes with only 19 symbols |
 
-Ví dụ đếm byte với Python:
+Counting bytes in Python:
 
 ```python
 samples = [
@@ -83,53 +83,53 @@ for value in samples:
     print(len(value), len(value.encode("utf-8")))
 ```
 
-Đoạn mã chỉ in **số lượng ký tự và byte của các chuỗi mẫu**, không dùng với mật khẩu thật và không ghi mật khẩu người dùng vào log. Với Unicode, ký tự có dấu có thể được biểu diễn theo các chuỗi mã khác nhau (*Unicode normalization*); số code point, số ký tự hiển thị và số byte đều có thể khác nhau.
+This code prints only the **character and byte counts of sample strings**; never use it on real passwords or log user passwords. With Unicode, accented characters can also have different code-point encodings (*Unicode normalization*); code-point counts, visible characters, and byte counts can all diverge.
 
-### Hậu quả của cắt ngầm
+### Consequences of silent truncation
 
-- Hai mật khẩu khác nhau ở phần **sau byte thứ 72** có thể được chấp nhận như nhau.
-- Một thay đổi mật khẩu chỉ ở phần đuôi có thể **không làm thay đổi bí mật hiệu dụng** trong hệ thống cũ.
-- Kiểm tra độ dài dựa trên `len(password)` thay vì số byte UTF-8 có thể chấp nhận dữ liệu mà thư viện bcrypt không xử lý như người dùng kỳ vọng.
-- Khi di chuyển sang thuật toán mới đọc **toàn bộ mật khẩu**, logic rehash có thể vô tình thay đổi bí mật thực tế dùng để xác minh.
+- Two passwords differing **after byte 72** can verify interchangeably.
+- Changing a password only in the suffix may **leave the effective secret unchanged** on an older system.
+- Enforcing length limits with `len(password)` instead of UTF-8 byte count may accept inputs that the bcrypt library does not process as users expect.
+- When migrating to an algorithm that processes the **entire password**, rehashing logic can inadvertently change the actual secret used for verification.
 
-**Không cắt mật khẩu âm thầm** trong ứng dụng. Nếu buộc phải tạo hash bcrypt mới và thư viện giới hạn 72 byte, cần có chính sách đầu vào rõ ràng, kiểm tra **số byte sau khi mã hóa**, phản hồi lỗi phù hợp và nhất quán khi đăng ký, đổi mật khẩu và đăng nhập. Với hệ thống cần hỗ trợ mật khẩu/passphrase dài hơn, nên cân nhắc **chuyển sang Argon2id** thay vì giới hạn trải nghiệm người dùng để phù hợp một thuật toán cũ.
+**Never silently truncate passwords** in an application. If you must create new bcrypt hashes and the library enforces a 72-byte cap, define a clear input policy, check **byte length after encoding**, return clear errors, and apply it consistently across registration, password change, and login. For systems needing longer passwords/passphrases, consider **migrating to Argon2id** instead of degrading UX to fit an older algorithm.
 
-## 3. Cắt ngầm, ký tự NUL và các vấn đề mã hóa đầu vào
+## 3. Silent Truncation, NUL Bytes, and Input Encoding Issues
 
-Không thể coi `password` là “chuỗi ký tự” trừu tượng rồi để từng ngôn ngữ hoặc thư viện tự quyết định byte đưa vào bcrypt. Điều cần nhất quán qua mọi lần xác minh là **biểu diễn byte chính xác** của mật khẩu.
+You cannot treat `password` as an abstract "character string" and leave each language or library to pick the bytes passed to bcrypt. What must remain consistent across every verification is the **exact byte representation** of the password.
 
-**Những khác biệt có thể làm thay đổi kết quả:**
+**Differences that can change results:**
 
-1. **Mã hóa ký tự:** cùng ký tự trông giống nhau nhưng backend dùng UTF-8, UTF-16 hoặc một bộ mã khác sẽ tạo byte đầu vào khác nhau.
-2. **Chuẩn hóa Unicode:** một chữ cái có dấu có thể được biểu diễn bằng ký tự dựng sẵn hoặc ký tự cơ sở cộng dấu tổ hợp. Nếu hệ thống chuẩn hóa ở lúc đăng ký nhưng không làm tương tự khi đăng nhập, mật khẩu hợp lệ có thể bị từ chối.
-3. **Cắt theo byte/chuỗi:** cắt chuỗi Unicode theo byte tùy tiện có thể tạo chuỗi byte không còn là UTF-8 hợp lệ, hoặc làm phần đuôi bị bỏ qua.
-4. **Byte NUL (`0x00`):** các phiên bản triển khai dựa vào chuỗi kết thúc bằng NUL hoặc cách xử lý dữ liệu nhị phân đặc biệt có thể có hành vi khác nhau. Không được suy ra mọi thư viện bcrypt hiện đại xử lý byte NUL giống nhau.
-5. **Tiền xử lý không nhất quán:** tự `trim` khoảng trắng, đổi chữ hoa thành chữ thường hoặc thêm/bỏ dấu khi tạo hash mà không làm tương ứng khi verify dẫn đến mất tương thích và có thể giảm độ khó đoán.
+1. **Character encoding:** visually identical characters yield different input bytes depending on whether a backend uses UTF-8, UTF-16, or another encoding.
+2. **Unicode normalization:** an accented letter can be represented as a precomposed character or a base character plus combining mark. If a system normalizes on signup but skips it on login, valid passwords can be rejected.
+3. **Byte/string slicing:** slicing a Unicode string by bytes carelessly can leave invalid UTF-8 sequences or silently discard trailing characters.
+4. **NUL bytes (`0x00`):** implementations relying on NUL-terminated strings or special binary handling can behave differently. Never assume every modern bcrypt library handles NUL bytes identically.
+5. **Inconsistent pre-processing:** trimming whitespace, lowercasing, or stripping/adding accents during hashing without doing the exact same during verification breaks compatibility and may lower unpredictability.
 
-Với ứng dụng mới, tốt nhất là chọn một chính sách đầu vào **nhất quán, có thể kiểm thử, có tài liệu**, dùng thư viện đáng tin cậy và tránh tự thay đổi mật khẩu người dùng. Nếu triển khai cũ đã có quy tắc mã hóa/chuẩn hóa đặc biệt, phải giữ khả năng xác minh đúng bản ghi cũ trong giai đoạn chuyển đổi; không tự ý đổi quy tắc toàn hệ thống làm người dùng không đăng nhập được.
+For new applications, adopt a **consistent, testable, documented** input policy using a trusted library and avoid altering user passwords. Where legacy deployments used special encoding/normalization rules, preserve accurate verification of legacy records during transition; never change rules system-wide abruptly and lock users out.
 
-### Vì sao không tùy tiện “băm trước bcrypt”?
+### Why not arbitrarily "pre-hash before bcrypt"?
 
-Một hướng thường được đề xuất để xử lý giới hạn 72 byte là tạo một digest nhanh từ toàn bộ mật khẩu, sau đó đưa digest vào bcrypt. Tuy nhiên, **tự thêm bước băm** có thể tạo lỗi mới:
+A frequently suggested workaround for the 72-byte limit is computing a fast digest of the full password and feeding that digest to bcrypt. However, **adding a custom pre-hash step** introduces new pitfalls:
 
-- Digest dạng **byte nhị phân** có thể chứa byte NUL; với một số cách xử lý đầu vào bcrypt cũ, điều này gây mất dữ liệu hiệu dụng.
-- Nếu dùng SHA-256 rồi biểu diễn dưới dạng **hex** hoặc Base64, kết quả có định dạng khác với byte digest gốc; chọn/đổi định dạng giữa các lần triển khai sẽ làm **không xác minh được bản ghi cũ**.
-- Một số thiết kế “pre-hash rồi bcrypt” từng gặp vấn đề khi tiền xử lý không phân tách miền, có giá trị băm được dùng lại hoặc kết hợp sai với secret; không nên tùy tiện áp dụng công thức mạng xã hội.
-- Việc tự thay đổi cách dẫn xuất mà **không ghi nhận phiên bản sơ đồ** làm nâng cấp, khôi phục và kiểm toán khó khăn.
+- A **raw binary digest** can contain NUL bytes; with older bcrypt input handling, this causes silent data loss.
+- Using SHA-256 encoded as **hex** or Base64 produces a different format than raw digest bytes; changing formatting across deployments makes **old records unverifiable**.
+- Some "pre-hash then bcrypt" designs suffered flaws when pre-processing lacked domain separation, reused public hash values, or misused secrets; never copy unvetted recipes blindly.
+- Changing derivation steps **without versioning the scheme** complicates upgrades, recovery, and auditing.
 
-Nếu có yêu cầu tương thích bắt buộc với bcrypt và cần hỗ trợ mật khẩu rất dài, chỉ sử dụng **sơ đồ pre-hashing đã được đánh giá và ghi lại chính xác** theo tài liệu bảo mật của thư viện/kiến trúc (ví dụ một sơ đồ có HMAC, mã hóa đầu ra an toàn và quản lý pepper đúng chuẩn nếu thiết kế yêu cầu). Trong phần lớn hệ thống mới, giải pháp rõ ràng hơn là dùng **Argon2id** với giao diện password hashing hiện đại.
+If bcrypt compatibility is strictly mandatory alongside very long passwords, use only an **evaluated and well-documented pre-hashing scheme** per library/architecture security guidance (for example, an HMAC-based design with safe output encoding and proper pepper management if required). In most new systems, **Argon2id** with a modern password-hashing interface is a cleaner solution.
 
-## 4. bcrypt tăng chi phí CPU nhưng không có memory cost điều chỉnh như Argon2id
+## 4. bcrypt Increases CPU Cost Without Tunable Memory Cost Like Argon2id
 
-Thuật toán bcrypt dùng cơ chế dẫn xuất dựa trên Blowfish với bước thiết lập khóa được lặp theo cost. Người triển khai thường thấy tham số `rounds` hoặc `cost`, ví dụ `cost=12`. Mức công việc nội bộ tăng xấp xỉ theo lũy thừa hai khi cost tăng:
+bcrypt uses a Blowfish-based derivation with key-setup rounds controlled by cost. Implementers usually see `rounds` or `cost`, such as `cost=12`. Internal work scales roughly exponentially in base two as cost rises:
 
 \[
-\text{khối lượng công việc} \propto 2^{\mathrm{cost}}.
+\text{work} \propto 2^{\mathrm{cost}}.
 \]
 
-Đây là mô hình chi phí tính toán tương đối; **không** có nghĩa `cost=12` chạy 12 lượt hoặc 12 giây. Một đơn vị tăng cost thường khiến số công việc tăng khoảng gấp đôi, nhưng độ trễ đo thực tế còn phụ thuộc thư viện, CPU, tải đồng thời, bộ nhớ đệm và môi trường máy.
+This is a relative computational cost model; it **does not** mean `cost=12` runs 12 rounds or takes 12 seconds. Increasing cost by one roughly doubles the work, though actual measured latency depends on library, CPU, concurrency, cache, and host environment.
 
-| Cost minh họa | Quy mô công việc tương đối | So với cost 10 |
+| Illustrative cost | Relative work scale | Relative to cost 10 |
 | ---: | ---: | ---: |
 | 10 | \(2^{10}\) | 1× |
 | 11 | \(2^{11}\) | 2× |
@@ -137,85 +137,85 @@ Thuật toán bcrypt dùng cơ chế dẫn xuất dựa trên Blowfish với bư
 | 13 | \(2^{13}\) | 8× |
 | 14 | \(2^{14}\) | 16× |
 
-Bảng thể hiện **sự tăng tương đối theo cost**, không phải benchmark thời gian tuyệt đối, không phải ước lượng số mật khẩu mỗi giây trên GPU và không phải khuyến nghị mọi dịch vụ dùng cost 14.
+This table shows **relative scaling by cost**, not absolute timing benchmarks, GPU guessing rates, or a recommendation that every service use cost 14.
 
-### Giới hạn về memory hardness
+### Memory-hardness limits
 
-bcrypt cần bộ nhớ nội bộ để tính toán, nhưng không có **tham số vùng nhớ lớn có thể điều chỉnh độc lập** như `memory_cost` của Argon2id, hoặc các tham số có thể tạo vùng làm việc lớn của scrypt. Vì vậy, bcrypt thường được mô tả là **chủ yếu tăng chi phí tính toán**, ít có khả năng làm tăng đáng kể **chi phí RAM/VRAM cho mỗi phép thử** theo chính sách.
+bcrypt requires internal memory for computation, yet it lacks an **independently tunable large memory parameter** like Argon2id's `memory_cost`, or scrypt's parameters capable of allocating large working buffers. Consequently, bcrypt is typically described as **primarily CPU-bound**, offering limited ability to raise **RAM/VRAM cost per guess** by policy.
 
-Điều này quan trọng trong mô hình kẻ tấn công dùng GPU/ASIC để thử nhiều ứng viên song song:
+This matters when attackers deploy GPUs or ASICs to test candidates in parallel:
 
-- **Argon2id và scrypt** có thể đặt vùng làm việc bộ nhớ đáng kể cho mỗi phép tính, tác động tới dung lượng và băng thông cần thiết khi chạy hàng loạt ứng viên.
-- **bcrypt** cũng có chi phí tính toán và không “miễn phí” trên GPU/ASIC, nhưng không thể tăng vùng nhớ làm việc hàng chục MiB theo kiểu Argon2id.
-- **PBKDF2** thường tăng số lượt chạy PRF/HMAC và có đặc tính chi phí chủ yếu dựa trên CPU/tính toán, không có núm điều chỉnh bộ nhớ lớn tương tự.
+- **Argon2id and scrypt** can configure substantial working memory per computation, increasing the memory capacity and bandwidth needed to crack in parallel.
+- **bcrypt** still incurs computational expense and is not "free" on GPUs/ASICs, yet it cannot scale working memory to tens of MiB like Argon2id.
+- **PBKDF2** increases PRF/HMAC iterations and is primarily CPU/compute-bound without a comparable large-memory parameter.
 
-Không có nghĩa bcrypt “đã bị phá” hoặc **mọi hash bcrypt đều không an toàn**. Giá trị bảo vệ phụ thuộc mật khẩu, salt, cost, thư viện, phần cứng tấn công và bối cảnh. Nhưng khi chọn cơ chế mới, **Argon2id** thường được ưu tiên nhờ khả năng điều chỉnh bộ nhớ, thời gian và song song.
+This does not mean bcrypt is "broken" or that **all bcrypt hashes are insecure**. Effective protection depends on password quality, salt, cost, library, attacker hardware, and context. Still, when choosing a new mechanism, **Argon2id** is generally preferred for its tunable memory, time, and parallelism.
 
-## 5. Giới hạn cost và nguy cơ quá tải máy chủ
+## 5. Cost Limits and Server Overload Risk
 
-Tăng cost sẽ làm **đắt hơn** mỗi phép thử của kẻ tấn công nhưng cũng khiến **mỗi lần đăng ký/đăng nhập hợp lệ** tốn thêm thời gian. Một dịch vụ có vài lần verify mỗi giây sẽ chịu tải khác với dịch vụ có hàng nghìn yêu cầu cùng lúc.
+Raising cost makes every attacker guess **more expensive**, yet also makes **every legitimate signup/login** slower. A service processing a few verifications per second faces very different load than one handling thousands of concurrent requests.
 
-Ví dụ định tính: nếu `cost=12` được đo là 200 ms cho một lần verify đơn lẻ trên máy thử nghiệm, tăng lên `cost=13` **có thể** khiến công việc tăng khoảng hai lần, nhưng không thể khẳng định độ trễ mọi request sẽ là đúng 400 ms. Khi nhiều request cùng tranh chấp CPU, p95/p99 có thể tăng mạnh hơn.
+Qualitative illustration: if `cost=12` measures 200 ms for a single verify on a test machine, bumping to `cost=13` **may** roughly double the work, yet you cannot assume every request's latency will be exactly 400 ms. When concurrent requests contend for CPU, p95/p99 latency can climb much more steeply.
 
-Khi hiệu chỉnh cost cần đo:
+When tuning cost, measure:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to answer |
 | --- | --- |
-| **Độ trễ** | p50/p95/p99 cho một lần đăng nhập và reset mật khẩu là bao nhiêu? |
-| **CPU và lượng request đồng thời** | Có bao nhiêu phép bcrypt có thể chạy song song mà không tăng hàng đợi quá mức? |
-| **Giới hạn tài nguyên** | Container/host bị giới hạn CPU hoặc chung tài nguyên với dịch vụ khác không? |
-| **Đăng nhập bất thường** | Bot có thể gửi hàng loạt request khiến server phải thực hiện KDF tốn CPU không? |
-| **Hash cũ và hash mới** | Những tài khoản dùng cost cũ được xác minh và nâng cấp thế nào? |
-| **Mục tiêu bảo vệ** | Cost tăng có đủ giá trị chống dò đoán ngoại tuyến so với ngân sách vận hành không? |
+| **Latency** | What are p50/p95/p99 latencies for login and password reset? |
+| **CPU and concurrency** | How many concurrent bcrypt checks can run without excessive queuing? |
+| **Resource limits** | Are containers/hosts CPU-throttled or sharing resources with other services? |
+| **Anomalous login traffic** | Can bots send request floods forcing CPU-heavy KDF work? |
+| **Legacy vs. new hashes** | How are accounts on older costs verified and upgraded? |
+| **Protection goal** | Does the increased cost provide meaningful offline resistance within operational budgets? |
 
-Nên bắt đầu từ hướng dẫn hiện hành của thư viện và chính sách tổ chức, sau đó **benchmark trên máy thực với tải đại diện**. Trần số phép verify hoạt động cùng lúc, rate limiting, phát hiện credential stuffing và xử lý hàng đợi có giới hạn giúp giảm rủi ro **từ chối dịch vụ** khi chi phí mỗi lần xác minh tăng cao.
+Start from current library guidance and organizational policy, then **benchmark on real hardware under representative load**. Capping concurrent verifications, rate limiting, credential-stuffing detection, and bounded queuing mitigate **denial-of-service** risks when per-verification cost rises.
 
-Không được tăng cost đến mức người dùng hợp lệ không thể đăng nhập. Đồng thời, không giảm cost xuống mức quá thấp chỉ vì một bài benchmark đo trên thiết bị chậm; cần cân nhắc kiến trúc, nâng tài nguyên và cơ chế giới hạn truy cập.
+Never raise cost so high that legitimate users struggle to log in. Likewise, never drop cost too low solely because of a benchmark on a slow machine; consider architecture, capacity scaling, and access controls.
 
-## 6. Salt và định dạng hash của bcrypt: điểm mạnh nhưng cũng là yêu cầu tương thích
+## 6. bcrypt Salt and Hash Format: A Strength That Requires Compatibility Care
 
-Một bcrypt hash phổ biến được lưu ở định dạng chuỗi `modular crypt` khoảng **60 ký tự**, có thể biểu diễn:
+A standard bcrypt hash is stored as a `modular crypt` string of roughly **60 characters**, represented as:
 
 ```text
-$2b$12$<22 ký tự salt đã mã hóa><31 ký tự hash đã mã hóa>
+$2b$12$<22 encoded salt chars><31 encoded hash chars>
  |  |             |                     |
- |  |             |                     +-- phần xác minh
- |  |             +-- salt riêng cho bản ghi
+ |  |             |                     +-- verification portion
+ |  |             +-- unique salt for record
  |  +-- cost = 12
- +-- mã định danh biến thể bcrypt
+ +-- bcrypt variant identifier
 ```
 
-**Cấu trúc trên là mô tả**, không phải một hash hợp lệ có thể đưa vào thư viện để xác minh. Chuỗi thực tế thường chứa:
+**The layout above is illustrative**, not a valid hash to pass into a library for verification. Real strings normally contain:
 
-- **Prefix/định danh biến thể** như `$2a$`, `$2b$` và trong một số hệ sinh thái `$2y$`.
-- **Cost** được mã hóa để thuật toán verify dùng đúng giá trị lúc hash được tạo.
-- **Salt ngẫu nhiên 128 bit**, thường được mã hóa thành 22 ký tự theo bảng mã bcrypt.
-- **Phần kết quả hash**, thường mã hóa thành 31 ký tự.
+- **Prefix/variant identifier** such as `$2a$`, `$2b$`, and in some ecosystems `$2y$`.
+- **Encoded cost** so verification runs at the exact setting used at creation.
+- **128-bit random salt**, normally encoded as 22 characters in bcrypt's alphabet.
+- **Hash output portion**, normally encoded as 31 characters.
 
-Salt **không bí mật** và phải được sinh ngẫu nhiên **riêng cho mỗi bản ghi**; thư viện có thể tạo salt bằng API như `gensalt`. Hai tài khoản cùng mật khẩu nhưng salt khác nhau thường có hash khác nhau. Khi verify, thư viện đọc cost và salt từ bản ghi, không sinh salt mới.
+The salt is **not secret** and must be randomly generated **per record**; libraries can generate salts via APIs like `gensalt`. Two accounts with the same password and different salts normally produce distinct hashes. During verification, the library extracts cost and salt from the record rather than creating a new salt.
 
-### Lưu ý về các prefix `$2a$`, `$2b$`, `$2y$`
+### Notes on `$2a$`, `$2b$`, and `$2y$` prefixes
 
-Các prefix phản ánh **lịch sử triển khai và cách sửa lỗi tương thích**, chứ không nên bị xử lý như những nhãn tùy ý có thể thay thế bằng thao tác sửa chuỗi. Một số phiên bản cũ từng có vấn đề khi diễn giải byte đầu vào, nên việc đổi prefix bằng cách thay ký tự **không tương đương rehash an toàn**.
+Prefixes reflect **implementation history and compatibility bug fixes** and must not be treated as arbitrary labels interchangeable via string edits. Some older versions had quirks when interpreting input bytes, so rewriting a prefix character by character **is not equivalent to a safe rehash**.
 
-Khi gặp dữ liệu bcrypt cũ, cần:
+When handling legacy bcrypt records:
 
-1. Xác định **thư viện và phiên bản đã tạo** hash, nếu có thể, cùng quy tắc mã hóa/mật khẩu đầu vào.
-2. Kiểm tra phiên bản thư viện hiện tại **có hỗ trợ xác minh prefix đó** không; một số thư viện không hỗ trợ tất cả biến thể.
-3. Dùng bộ **test vector tương thích** được chuẩn bị trong môi trường an toàn cho dữ liệu cũ, đặc biệt với mật khẩu chứa ký tự đa byte hoặc quá 72 byte.
-4. Xác minh theo định dạng cũ trước khi **rehash bằng chính sách mới**; nếu không thể xác minh một cách đáng tin cậy, chuyển sang **đặt lại mật khẩu an toàn**.
+1. Identify the **library and version that created** the hashes, if possible, along with input encoding/password rules.
+2. Check whether the current library **supports verifying that prefix**; not all libraries support every variant.
+3. Use **compatibility test vectors** prepared safely for legacy data, especially for multi-byte characters or inputs over 72 bytes.
+4. Verify in the old format before **rehashing under current policy**; if verification cannot be trusted, move to a **secure password reset**.
 
-Không tạo hash mới bằng một prefix cũ chỉ để giữ hình thức dữ liệu quen thuộc, và không tự sửa giá trị `$2a$` thành `$2b$` trong database để “nâng cấp” vì điều đó có thể làm mất khả năng xác minh hoặc thay đổi ý nghĩa của dữ liệu cũ.
+Never issue new hashes using an old prefix merely to match familiar data formats, and never rewrite `$2a$` to `$2b$` in the database to "upgrade" hashes, as doing so can break verification or alter legacy semantics.
 
-## 7. Ví dụ Python: tạo và xác minh bcrypt trong giới hạn byte
+## 7. Python Example: Creating and Verifying bcrypt Within the Byte Limit
 
-Ví dụ sau sử dụng thư viện Python `bcrypt`. Nó **từ chối đầu vào dài hơn 72 byte UTF-8** trước khi tạo hash mới hoặc xác minh trong chính sách minh họa. Cách kiểm tra này tránh phụ thuộc vào việc phiên bản thư viện có cắt ngầm hay báo lỗi khi vượt giới hạn.
+The example below uses Python's `bcrypt` library. Under this illustrative policy, it **rejects inputs exceeding 72 UTF-8 bytes** before creating or verifying a hash. This avoids relying on whether a library version silently truncates or throws an error past the limit.
 
 ```python
 import bcrypt
 
 MAX_BCRYPT_PASSWORD_BYTES = 72
-EXAMPLE_COST = 12  # Chỉ dùng minh họa; benchmark trước khi triển khai.
+EXAMPLE_COST = 12  # Illustrative only; benchmark before deploying.
 
 
 def _utf8_bcrypt_input(password: str) -> bytes:
@@ -236,8 +236,8 @@ def verify_bcrypt_record(password: str, saved_hash: bytes) -> bool:
         candidate = _utf8_bcrypt_input(password)
         return bcrypt.checkpw(candidate, saved_hash)
     except ValueError:
-        # Ứng dụng thực tế cần phân biệt lỗi cấu hình/dữ liệu ở log kỹ thuật
-        # an toàn, nhưng không tiết lộ chi tiết ra phản hồi đăng nhập.
+        # Real applications should distinguish config/data errors in secure
+        # technical logs without exposing details in login responses.
         return False
 
 
@@ -246,159 +246,159 @@ assert verify_bcrypt_record("example-only-unique-password", record)
 assert not verify_bcrypt_record("wrong-password", record)
 ```
 
-Những điểm cần hiểu:
+Key takeaways:
 
-- `bcrypt.gensalt()` dùng nguồn ngẫu nhiên phù hợp của thư viện để tạo salt mới và gắn cost. **Mỗi lần tạo hash cần salt riêng**.
-- `bcrypt.hashpw()` tạo hash; `bcrypt.checkpw()` xác minh ứng viên với hash lưu trữ. Không viết hàm so sánh hash tùy ý và không gọi `gensalt()` khi verify.
-- `password.encode("utf-8")` được dùng nhất quán trong ví dụ; **không tự trim, viết thường hoặc sửa ký tự đầu vào**.
-- Dịch vụ cần kiểm tra chính sách mật khẩu, không log plaintext, giới hạn tài nguyên và quản lý lỗi trước khi dùng trong production.
-- Hash được lưu dưới dạng `bytes` trong ví dụ. Nếu database lưu chuỗi, chuyển đổi đúng định dạng ASCII mà thư viện cung cấp, không làm thay đổi nội dung hash.
+- `bcrypt.gensalt()` uses the library's proper random source to create a new salt and embed cost. **Each hash needs its own unique salt**.
+- `bcrypt.hashpw()` creates the hash; `bcrypt.checkpw()` checks the candidate against the stored hash. Never write custom hash comparison functions or call `gensalt()` on verification.
+- `password.encode("utf-8")` is applied consistently here; **never silently trim, lowercase, or mutate input characters**.
+- Services must add password-policy validation, suppress plaintext logging, cap resources, and manage errors before production use.
+- Hashes are handled as `bytes` in the snippet. If your database stores strings, convert strictly using the library's ASCII representation without modifying the hash content.
 
-**Giới hạn quan trọng của ví dụ:** cách từ chối đầu vào quá 72 byte chỉ thích hợp khi ứng dụng kiểm soát được chính sách bcrypt mới. Với dữ liệu **legacy đã cắt ngầm**, áp dụng thay đổi này có thể khiến người dùng từng đăng ký mật khẩu dài không còn đăng nhập được, mặc dù phần tiền tố từng được chấp nhận. Luồng chuyển đổi legacy cần được phân tích riêng ở phần sau.
+**Important limitation of the example:** rejecting >72-byte inputs only works cleanly when the application controls a fresh bcrypt policy. For **silently truncated legacy data**, enforcing this directly can block users with previously accepted long passwords even though their prefix used to verify. Legacy migration paths require separate analysis below.
 
-## 8. Vì sao không được dựa vào hash bcrypt để nhận biết mật khẩu đã vượt 72 byte?
+## 8. Why You Cannot Rely on a bcrypt Hash to Detect >72-Byte Passwords
 
-Bản ghi bcrypt có thể cho biết **cost, salt, kết quả và prefix**, nhưng thông thường **không chứa độ dài mật khẩu ban đầu**. Nếu thư viện cũ đã cắt từ byte 73 trở đi trước khi tạo hash, kết quả lưu không cho biết người dùng nhập 72 byte hay 100 byte.
+A bcrypt record can reveal **cost, salt, output, and prefix**, yet normally **records nothing about the original password's length**. If an older library truncated from byte 73 onward before hashing, the stored value does not show whether the user typed 72 bytes or 100 bytes.
 
-Giả sử người dùng đã đăng ký chuỗi:
+Suppose a user registered the string:
 
 ```text
-P = <72 byte đầu> + <phần đuôi người dùng chọn>
+P = <first 72 bytes> + <user-chosen suffix>
 ```
 
-Trong một hệ thống cũ cắt ngầm, bước verify có thể chấp nhận **bất kỳ đuôi nào** sau 72 byte đầu. Điều này gây khó khăn khi nâng cấp sang Argon2id (vốn xử lý toàn bộ đầu vào được truyền cho thuật toán):
+On an older silently truncating system, verification can accept **any suffix** after the first 72 bytes. This creates a hazard when upgrading to Argon2id (which processes the entire input passed to it):
 
-1. Người dùng nhập `<72 byte đầu> + "suffix-1"`.
-2. Bcrypt cũ xác minh thành công dù mật khẩu đã đăng ký ban đầu có thể kết thúc bằng `"suffix-2"`.
-3. Nếu ứng dụng **tự động rehash toàn bộ chuỗi vừa nhập** bằng Argon2id, hệ thống đang chọn `"suffix-1"` làm mật khẩu mới, trong khi bcrypt cũ **chưa từng xác thực sự khác biệt giữa các đuôi**.
+1. The user enters `<first 72 bytes> + "suffix-1"`.
+2. Legacy bcrypt verifies successfully even though the original password may have ended in `"suffix-2"`.
+3. If the app **automatically rehashes the full entered string** with Argon2id, it effectively adopts `"suffix-1"` as the new password even though legacy bcrypt **never validated differences in suffixes**.
 
-Đây không phải phép chuyển đổi tương đương và có thể gây **khóa tài khoản hoặc đổi bí mật ngoài ý muốn**. Nếu đối thủ biết tiền tố 72 byte, họ cũng có thể lựa chọn phần đuôi và gây ảnh hưởng tới việc chuyển đổi.
+That is not an equivalent conversion and can cause **lockouts or unintended secret changes**. Furthermore, an adversary knowing the 72-byte prefix could choose an arbitrary suffix and manipulate the migration.
 
-### Phương án an toàn cho legacy bị cắt ngầm
+### Safe strategy for silently truncated legacy records
 
-- **Nhận diện nhóm tài khoản rủi ro** dựa trên phiên bản/thư viện cũ, thời gian vận hành và đặc điểm chính sách đầu vào. Không giả định database hash tự chứa bằng chứng mật khẩu gốc dài bao nhiêu.
-- **Không tự rehash toàn bộ ứng viên dài hơn 72 byte** sau khi chỉ xác minh nó bằng bcrypt có cắt ngầm. Xác minh bcrypt khi ấy chưa chứng minh giá trị của phần đuôi.
-- **Yêu cầu đặt mật khẩu mới qua luồng an toàn** nếu không thể tin cậy toàn bộ mật khẩu cũ; áp dụng xác minh danh tính phù hợp, MFA và các biện pháp chống chiếm quyền trong bước reset.
-- **Ghi phiên bản thuật toán và trạng thái chuyển đổi** trong metadata; xác minh legacy theo đúng sơ đồ cũ nếu còn được cho phép, rồi đưa người dùng sang chính sách mới.
-- **Không âm thầm cắt 72 byte để chuyển sang Argon2id**, vì điều đó có thể cố định lại một bí mật mà người dùng tưởng là dài hơn, và làm quy tắc đăng nhập mới khó hiểu.
+- **Identify at-risk account cohorts** from historical library versions, operating timelines, and input policies. Never assume database hashes record original password lengths.
+- **Never automatically rehash full candidates longer than 72 bytes** after merely verifying them with silently truncating bcrypt. That verification does not prove the suffix.
+- **Require a new password through a secure flow** whenever the full legacy password cannot be trusted; apply appropriate identity verification, MFA, and anti-hijacking controls during reset.
+- **Record algorithm version and migration state** in metadata; verify legacy credentials under the exact old scheme while still allowed, then transition users to the new policy.
+- **Never silently truncate to 72 bytes when migrating to Argon2id**, as that locks in a weaker secret than users expected and makes new login rules confusing.
 
-Với mật khẩu cũ chưa chắc vượt giới hạn, có thể nâng cấp từ bcrypt sang Argon2id **sau khi xác minh hợp lệ**, nhưng phải giải quyết chính sách mã hóa, tính tương thích và những ngoại lệ legacy ở trên. Những tài khoản không đăng nhập trong thời gian chuyển đổi có thể cần reset thay vì duy trì bcrypt cũ vô thời hạn.
+For legacy passwords unlikely to have exceeded the limit, upgrading from bcrypt to Argon2id **after valid verification** is viable once encoding, compatibility, and the legacy edge cases above are resolved. Accounts that stay inactive throughout migration may require a reset rather than keeping legacy bcrypt indefinitely.
 
-## 9. Chuyển bcrypt sang Argon2id theo vòng đời hash
+## 9. Migrating bcrypt to Argon2id Across the Hash Lifecycle
 
-Một mô hình chuyển đổi tổng quát:
+A general migration model:
 
 ```mermaid
 flowchart TD
-    A["Người dùng đăng nhập"] --> B["Đọc algorithm, prefix và hash đã lưu"]
-    B --> C{"Loại bản ghi?"}
-    C -->|Argon2id hiện hành| D["Verify và tiếp tục các kiểm tra xác thực"]
-    C -->|bcrypt legacy| E["Verify bằng bộ xác minh tương thích"]
-    E --> F{"Độ dài / sơ đồ legacy đáng tin cậy?"}
-    F -->|Không| G["Yêu cầu reset mật khẩu an toàn"]
-    F -->|Có| H["Tạo hash Argon2id mới với salt riêng"]
-    H --> I["Ghi cập nhật có điều kiện, giữ metadata"]
+    A["User logs in"] --> B["Read stored algorithm, prefix, and hash"]
+    B --> C{"Record type?"}
+    C -->|Current Argon2id| D["Verify and continue auth checks"]
+    C -->|Legacy bcrypt| E["Verify with compatible verifier"]
+    E --> F{"Length / legacy scheme trustworthy?"}
+    F -->|No| G["Require secure password reset"]
+    F -->|Yes| H["Create new Argon2id hash with unique salt"]
+    H --> I["Write conditional update, keep metadata"]
     I --> D
 ```
 
-Những yêu cầu chính:
+Core requirements:
 
-1. **Lưu nhận dạng thuật toán:** có thể dựa trên định dạng `$2b$...` hoặc metadata riêng; Argon2id có chuỗi dạng `$argon2id$...`. Không bắt tất cả bản ghi cũ dùng thuật toán mới mà không phân loại.
-2. **Xác minh với thư viện đúng:** bcrypt hash cũ phải được xác minh bằng đúng quy tắc byte và phiên bản phù hợp. Đừng dùng `Argon2id.verify` với chuỗi bcrypt.
-3. **Quyết định có thể rehash an toàn không:** đặc biệt xem xét legacy truncation, Unicode và tiền xử lý.
-4. **Tạo hash mới từ mật khẩu vừa nhập sau xác minh hợp lệ:** thư viện Argon2id tự sinh **salt mới**, dùng memory/time cost đã hiệu chỉnh trên tải thật và lưu metadata.
-5. **Cập nhật nguyên tử/có điều kiện:** chỉ thay bản ghi khi bản gốc chưa bị một luồng đổi mật khẩu khác thay thế, tránh ghi đè thay đổi hợp lệ.
-6. **Giám sát tiến độ:** số bản ghi còn bcrypt, các phiên bản prefix, độ trễ đăng nhập, lỗi verify và số tài khoản cần reset.
+1. **Store algorithm identifiers:** via formats like `$2b$...` or explicit metadata; Argon2id uses `$argon2id$...`. Never force legacy records through the new algorithm without dispatching properly.
+2. **Verify with the right library:** legacy bcrypt hashes must be checked under exact byte rules and compatible versions. Never pass a bcrypt string into `Argon2id.verify`.
+3. **Decide whether rehashing is safe:** explicitly check for legacy truncation, Unicode rules, and pre-processing.
+4. **Hash the newly verified password:** the Argon2id library generates a **fresh salt**, applies memory/time costs tuned on real load, and records metadata.
+5. **Atomic/conditional updates:** replace the record only if the original hash has not already been updated by a concurrent password change.
+6. **Track progress:** monitor remaining bcrypt counts, prefix variants, login latency, verify failures, and accounts needing resets.
 
-Không thể “tăng cost” của bcrypt hoặc chuyển thành Argon2id **chỉ bằng cách hash lại chuỗi hash cũ** rồi coi như có bản ghi của mật khẩu gốc. Việc hash lại hash chỉ tạo một bí mật khác theo một giao thức khác, không thay thế được xác minh mật khẩu gốc.
+You cannot "raise cost" on bcrypt or convert to Argon2id **merely by rehashing the old hash string** and pretending it represents the original password. Hashing a hash creates a different secret under a different protocol rather than verifying the user's password.
 
-Nếu database hash cũ đã bị đánh cắp, việc chuyển sang Argon2id **không thu hồi bản copy cũ** của kẻ tấn công. Cần đánh giá đặt lại mật khẩu, thu hồi phiên và thông báo người dùng theo mức độ sự cố.
+If the old hash database was already stolen, migrating to Argon2id **does not revoke the attacker's old copy**. Evaluate mandatory resets, session revocation, and user notifications based on incident severity.
 
-## 10. bcrypt cũng có giới hạn ở cấp luồng đăng nhập
+## 10. bcrypt Also Has Login-Flow-Level Limitations
 
-Một hệ thống có cost mạnh và salt riêng vẫn có thể bị chiếm tài khoản nếu luồng đăng nhập không được bảo vệ:
+Even a system with strong cost and unique salts can suffer account takeovers if the login flow is unprotected:
 
-| Nguy cơ | bcrypt có tự giải quyết? | Biện pháp bổ sung |
+| Threat | Does bcrypt solve it alone? | Complementary controls |
 | --- | --- | --- |
-| **Credential stuffing** bằng mật khẩu lấy từ dịch vụ khác | Không; đối thủ đã biết plaintext đúng | Mật khẩu duy nhất từng dịch vụ, MFA/passkey, phát hiện đăng nhập bất thường |
-| **Brute force trực tuyến** | Không chặn request; tăng cost còn làm server tiêu tốn CPU | Rate limit đa tín hiệu, quota, trần verify đồng thời, phát hiện bot |
-| **Phishing/giả mạo trang đăng nhập** | Không; mật khẩu có thể bị lấy trước khi hash | Passkey/WebAuthn, phòng chống phishing, bảo vệ giao diện và domain |
-| **Lộ mật khẩu qua log/trace** | Không | Redaction, không đưa mật khẩu vào URL, analytics hay hệ thống sự kiện |
-| **Nghe lén đường truyền** | Không | TLS và bảo vệ phiên |
-| **Mật khẩu yếu, phổ biến** | Mỗi phép thử tốn CPU hơn nhưng ứng viên có thể bị thử rất sớm | Kiểm tra giá trị đã lộ/phổ biến, hỗ trợ password manager và passphrase ngẫu nhiên |
-| **Đánh cắp cookie/refresh token** | Không | Cookie an toàn, quản lý vòng đời token, thu hồi và giám sát phiên |
-| **Khôi phục tài khoản kém an toàn** | Không | Token reset một lần, thời hạn ngắn, xác minh và chống lạm dụng |
+| **Credential stuffing** with passwords leaked elsewhere | No; the adversary already knows the valid plaintext | Unique passwords per service, MFA/passkeys, anomalous login detection |
+| **Online brute force** | Does not block requests; higher cost can even burn server CPU | Multi-signal rate limits, quotas, concurrent verify caps, bot detection |
+| **Phishing / fake login pages** | No; passwords can be captured before hashing | Passkeys/WebAuthn, anti-phishing, UI and domain protections |
+| **Password leaks in logs/traces** | No | Redaction; keep passwords out of URLs, analytics, and event pipelines |
+| **Transport eavesdropping** | No | TLS and session protection |
+| **Weak, common passwords** | Each guess costs more CPU, yet common candidates are tried first | Check breached/common password lists; support password managers and random passphrases |
+| **Cookie / refresh-token theft** | No | Secure cookies, token lifecycle management, revocation, and session monitoring |
+| **Weak account recovery** | No | Single-use, short-lived reset tokens, verification, and anti-abuse controls |
 
-**Salt** không cần bí mật. **Pepper**, nếu hệ thống sử dụng, cần được giữ tách khỏi database và quản lý như bí mật phía máy chủ, nhưng **không thay** KDF và salt. Không tự nối pepper vào mật khẩu rồi đưa qua bcrypt, bởi **72 byte đầu vào** có thể làm pepper bị cắt hoặc khiến sơ đồ không hoạt động như dự kiến. Thiết kế pepper với bcrypt phải là sơ đồ đã được kiểm chứng và có kế hoạch xoay khóa rõ ràng.
+**Salts** do not need to be secret. **Peppers**, if used, must stay separate from the database and be managed as server-side secrets, yet **do not replace** KDFs or salts. Never concatenate a pepper directly onto passwords before bcrypt, because the **72-byte input limit** can truncate the pepper or break expected behavior. Using a pepper with bcrypt requires a vetted construction and an explicit key-rotation plan.
 
-Đăng nhập thật cũng phải xử lý những bản ghi lỗi thời hoặc không hợp lệ mà không rò thông tin về tài khoản; điều này không có nghĩa mọi yêu cầu phải làm một phép bcrypt đắt bằng nhau trong mọi trường hợp mà cần thiết kế và đo phương án chống enumeration phù hợp.
+Real login endpoints must also handle obsolete or malformed records without leaking account existence; this does not mean every request must perform an equally expensive bcrypt call in all cases, but rather requires designing and measuring proper anti-enumeration controls.
 
-## 11. Tình huống thực hành: chính sách 100 ký tự nhưng hash chỉ xét 72 byte
+## 11. Practice Scenario: 100-Character Policy While Hashing Only 72 Bytes
 
-**Bối cảnh:** một ứng dụng cho phép mật khẩu dài tới 100 ký tự ở form đăng ký. Backend dùng một phiên bản bcrypt cũ có hành vi **âm thầm bỏ byte từ vị trí 73 trở đi**. Đội sản phẩm vừa triển khai chính sách mới cho phép Unicode và khuyến khích người dùng dùng passphrase rất dài.
+**Context:** An application permits passwords up to 100 characters in its signup form. Its backend runs an older bcrypt version that **silently discards bytes from position 73 onward**. The product team recently rolled out Unicode support and encourages long passphrases.
 
-Một người dùng tạo mật khẩu gồm 70 ký tự ASCII cộng hai biểu tượng `🔒`. Phần ASCII chiếm 70 byte, mỗi biểu tượng chiếm 4 byte, tổng cộng **78 byte**. Vì bcrypt cũ chỉ xử lý 72 byte đầu, dữ liệu sau 72 byte không tham gia hash.
+A user creates a password with 70 ASCII characters plus two `🔒` symbols. The ASCII portion takes 70 bytes, and each symbol takes 4 bytes, totaling **78 bytes**. Because legacy bcrypt only processes the first 72 bytes, data past byte 72 does not enter the hash.
 
-**Hệ quả:**
+**Consequences:**
 
-- Giao diện có thể thông báo “mật khẩu dài 72 ký tự, rất mạnh”, nhưng backend chỉ xác minh **72 byte đầu**, có thể cắt ngay giữa biểu diễn UTF-8 của biểu tượng đầu tiên.
-- Hai chuỗi chỉ khác ở các byte sau giới hạn có thể được xem như cùng một mật khẩu bởi bcrypt cũ.
-- Nếu thư viện được nâng cấp lên phiên bản **báo lỗi** khi đầu vào vượt 72 byte mà ứng dụng không điều chỉnh, người dùng có thể bất ngờ không đăng nhập được.
-- Nếu ứng dụng **tự rehash** toàn bộ mật khẩu vừa nhập sang Argon2id sau khi bcrypt cũ chấp nhận, có nguy cơ đưa một phần đuôi chưa từng được bcrypt xác thực thành bí mật mới.
+- The UI may show "72-character password, very strong," while the backend checks only the **first 72 bytes**, potentially slicing right through the UTF-8 encoding of the first symbol.
+- Two strings differing after the boundary can verify as the same password under legacy bcrypt.
+- If the library is upgraded to a version that **throws errors** on >72-byte inputs without updating app logic, users may suddenly be unable to log in.
+- If the application **automatically rehashes** the full submitted password into Argon2id after legacy bcrypt succeeds, it risks promoting an unverified suffix into the new secret.
 
-**Kế hoạch khắc phục:**
+**Remediation plan:**
 
-1. Kiểm tra chính xác thư viện bcrypt và hành vi 72 byte, Unicode, prefix/version đang dùng; lập test vector với dữ liệu **giả**.
-2. Không tạo bcrypt hash mới theo chính sách mập mờ. Với hệ thống cần mật khẩu dài, chọn KDF mới phù hợp như Argon2id.
-3. Phân nhóm các bản ghi legacy; không tự suy luận độ dài mật khẩu cũ từ hash. Với trường hợp không đảm bảo xác minh trọn vẹn, yêu cầu **reset mật khẩu qua luồng an toàn**.
-4. Ghi metadata thuật toán/phiên bản, chuyển dần các bản ghi hợp lệ, giới hạn thời gian giữ thuật toán cũ và theo dõi lỗi đăng nhập.
-5. Bảo vệ endpoint reset/đăng nhập bằng MFA nếu phù hợp, rate limiting, giám sát và kiểm soát phiên; cập nhật hướng dẫn cho người dùng để tránh tái sử dụng mật khẩu.
+1. Verify the exact bcrypt library's 72-byte, Unicode, and prefix/version behavior; build test vectors using **synthetic** data.
+2. Stop creating new bcrypt hashes under ambiguous policies. For systems needing long passwords, adopt an appropriate new KDF such as Argon2id.
+3. Classify legacy records; never infer legacy password lengths from hashes. Where full verification cannot be guaranteed, require a **password reset via a secure flow**.
+4. Store algorithm/version metadata, migrate eligible records incrementally, cap the lifetime of the legacy algorithm, and monitor login failures.
+5. Protect reset/login endpoints with MFA where appropriate, rate limiting, monitoring, and session controls; update user guidance against password reuse.
 
-Tình huống này cho thấy một quyết định **tại lớp UI về số ký tự** có thể không tương thích với **giới hạn byte của thư viện mật mã**. Việc chọn chính sách mật khẩu cần dựa trên hành vi thật của toàn bộ đường đi dữ liệu, không chỉ thuộc tính `maxlength` trong form.
+This scenario highlights how a **UI-layer character-count decision** can clash with a **cryptographic library's byte limit**. Password policy must reflect the real behavior of the entire data pipeline, not just a form's `maxlength` attribute.
 
-## 12. Ngộ nhận phổ biến và checklist
+## 12. Common Misconceptions and Checklist
 
-### Những ngộ nhận cần tránh
+### Misconceptions to avoid
 
-**“bcrypt tự hỗ trợ mật khẩu dài tùy ý.”** Không thể khẳng định. Nhiều triển khai có giới hạn hiệu dụng 72 byte; một số thư viện cắt ngầm, một số báo lỗi.
+**"bcrypt automatically supports arbitrarily long passwords."** Cannot be assumed. Many implementations have an effective 72-byte limit; some silently truncate, others throw errors.
 
-**“72 ký tự tức là 72 byte.”** Sai với UTF-8 và nhiều hệ mã khác. Độ dài được kiểm soát phải tính theo **byte đầu vào mà thư viện thực nhận**.
+**"72 characters means 72 bytes."** False for UTF-8 and many encodings. Controlled length must measure the **input bytes actually received by the library**.
 
-**“Tăng cost đủ cao thì bcrypt sẽ có memory hardness như Argon2id.”** Không. Cost bcrypt chủ yếu tăng công việc tính toán; không cung cấp núm chỉnh vùng nhớ lớn tương đương `memory_cost` của Argon2id.
+**"Raising cost high enough gives bcrypt memory hardness like Argon2id."** No. bcrypt cost primarily increases compute work; it provides no large working-memory knob equivalent to Argon2id's `memory_cost`.
 
-**“Hash bcrypt khác nhau chứng minh người dùng chọn mật khẩu khác nhau.”** Không. Salt riêng có thể làm hash khác nhau dù mật khẩu gốc trùng.
+**"Different bcrypt hashes prove users chose different passwords."** No. Unique salts make hashes differ even when original passwords match.
 
-**“Muốn vượt 72 byte chỉ cần SHA-256(password) rồi bcrypt ngay.”** Cách pre-hash tùy tiện dễ gặp rủi ro về NUL, định dạng, tương thích và quản lý sơ đồ. Nên sử dụng KDF phù hợp hơn hoặc thiết kế đã được đánh giá.
+**"To get past 72 bytes, just run SHA-256(password) then bcrypt."** Ad-hoc pre-hashing risks NUL-byte issues, encoding mismatches, compatibility breaks, and scheme-management bugs. Use a better-suited KDF or a vetted design.
 
-**“Đổi prefix `$2a$` thành `$2b$` là đã nâng cấp hash.”** Không. Prefix gắn với lịch sử và hành vi triển khai; sửa chuỗi không thay phép băm đã tính.
+**"Changing prefix `$2a$` to `$2b$` upgrades the hash."** No. Prefixes reflect historical implementation behavior; editing characters does not change the underlying computation.
 
-**“Đổi thư viện bcrypt là không cần kiểm tra backward compatibility.”** Không đúng. Phải kiểm tra prefix, quy tắc Unicode, độ dài và các trường hợp dữ liệu legacy.
+**"Swapping bcrypt libraries requires no backward-compatibility testing."** False. You must test prefixes, Unicode rules, length limits, and legacy data cases.
 
-**“bcrypt có cost mạnh là không cần rate limiting hay MFA.”** Sai. Cost không chặn credential stuffing hoặc phishing, đồng thời có thể bị lợi dụng để làm cạn CPU server.
+**"Strong bcrypt cost removes the need for rate limiting or MFA."** False. Cost does not block credential stuffing or phishing, and can itself be abused to saturate server CPU.
 
-### Checklist cho người triển khai
+### Implementer checklist
 
-- [ ] Thư viện bcrypt được duy trì, biết rõ phiên bản và hành vi **đầu vào vượt 72 byte**?
-- [ ] Đã kiểm tra **byte UTF-8**, Unicode, NUL và khả năng tương thích prefix của dữ liệu cũ?
-- [ ] Không có đường xử lý âm thầm cắt, trim hoặc chuẩn hóa mật khẩu mà chưa được thiết kế nhất quán?
-- [ ] Mỗi bản ghi có salt ngẫu nhiên riêng do thư viện sinh; verify dùng salt/cost đã lưu?
-- [ ] Cost được đo trên hạ tầng và tải thật, có giám sát p95/p99, CPU và giới hạn verify đồng thời?
-- [ ] Ứng dụng không dùng SHA-256/SHA-512 trực tiếp để thay bcrypt hoặc tự chế pre-hash không có đánh giá?
-- [ ] Có chính sách lưu algorithm/version/metadata và kế hoạch di chuyển an toàn sang Argon2id khi phù hợp?
-- [ ] Các tài khoản legacy có nguy cơ truncation được xử lý bằng reset/migration có kiểm soát?
-- [ ] Có hỗ trợ mật khẩu riêng, password manager, MFA/passkey, rate limiting, TLS và quản lý phiên?
-- [ ] Không lưu plaintext trong database, log, analytics hay hệ thống lỗi/giám sát?
+- [ ] bcrypt library is maintained, with exact version and **>72-byte input** behavior verified?
+- [ ] Tested **UTF-8 bytes**, Unicode, NUL bytes, and prefix compatibility on legacy records?
+- [ ] No undocumented silent truncation, trimming, or inconsistent password normalization?
+- [ ] Every record has a library-generated unique random salt; verification uses stored salt and cost?
+- [ ] Cost is measured on real hardware and load, with p95/p99, CPU, and concurrent verification limits monitored?
+- [ ] Application avoids direct SHA-256/SHA-512 instead of bcrypt and avoids unvetted custom pre-hashing?
+- [ ] Policy stores algorithm/version/metadata and defines a safe migration path to Argon2id when appropriate?
+- [ ] Legacy accounts at risk of truncation are handled via controlled resets or migrations?
+- [ ] Unique passwords, password managers, MFA/passkeys, rate limiting, TLS, and session management are supported?
+- [ ] No plaintext passwords stored in databases, logs, analytics, or error/monitoring systems?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao hai mật khẩu dài 80 byte khác nhau ở 8 byte cuối có thể cùng xác minh được trong một triển khai bcrypt **cắt ngầm**?
-2. Với 19 biểu tượng `🔒`, tổng số byte UTF-8 là bao nhiêu? Có phù hợp giới hạn đầu vào 72 byte không?
-3. `cost=12` và `cost=13` khác nhau thế nào về khối lượng công việc tương đối? Vì sao không thể suy ra thời gian verify tuyệt đối?
-4. Tại sao **bcrypt cost cao** chưa tương đương với **Argon2id memory cost cao**?
-5. Trong một chuỗi dạng `$2b$12$...`, thư viện tìm được những thông tin nào để xác minh mà không cần lưu plaintext?
-6. Vì sao **không được tự sửa prefix** hash bcrypt cũ để coi như nâng cấp?
-7. Khi di chuyển từ bcrypt có cắt ngầm sang Argon2id, tại sao rehash **toàn bộ** ứng viên dài hơn 72 byte sau một lần verify có thể sai về mặt xác minh?
-8. Trong những tình huống nào cần **đặt lại mật khẩu** thay vì rehash tự động khi đăng nhập?
-9. bcrypt có thể làm gì khi database bị lộ, và tại sao vẫn cần bảo vệ khỏi credential stuffing, phishing, brute force trực tuyến và đánh cắp phiên?
+1. Why can two 80-byte passwords differing in the last 8 bytes verify identically under a **silently truncating** bcrypt implementation?
+2. With 19 `🔒` symbols, what is the total UTF-8 byte count? Does it fit within a 72-byte input limit?
+3. How do `cost=12` and `cost=13` differ in relative workload? Why can't you infer absolute verification time from that ratio?
+4. Why is a **high bcrypt cost** not equivalent to a **high Argon2id memory cost**?
+5. In a string like `$2b$12$...`, what information does the library extract to verify without storing plaintext?
+6. Why **must you never manually edit the prefix** of a legacy bcrypt hash as an upgrade?
+7. When migrating from silently truncating bcrypt to Argon2id, why can rehashing the **entire** >72-byte candidate after one match be invalid from a verification standpoint?
+8. Under what circumstances should you require a **password reset** instead of automatic rehashing on login?
+9. What can bcrypt accomplish when a database leaks, and why are protections against credential stuffing, phishing, online brute force, and session hijacking still essential?
 
-**Ghi nhớ:** bcrypt là password KDF có salt và cost, có thể làm chậm dò đoán ngoại tuyến, nhưng **giới hạn 72 byte của nhiều triển khai**, thiếu tham số điều chỉnh bộ nhớ lớn và những vấn đề tương thích lịch sử cần được xử lý cẩn trọng. Khi duy trì bcrypt, hãy kiểm tra byte đầu vào, phiên bản thư viện, cost và tải đăng nhập thực tế. Khi hệ thống cần mật khẩu dài, khả năng hiệu chỉnh memory hardness và kế hoạch nâng cấp lâu dài, **Argon2id thường là lựa chọn phù hợp hơn**. Dù dùng thuật toán nào, vẫn cần salt riêng, mật khẩu khó đoán và duy nhất, nâng cấp hash có kiểm soát và bảo vệ luồng đăng nhập.
+**Remember:** bcrypt is a salted, cost-adjustable password KDF capable of slowing offline guessing, yet **the 72-byte limit of many implementations**, lack of large tunable memory parameters, and historical compatibility quirks require careful handling. When maintaining bcrypt, verify input byte handling, library versions, cost, and real login load. When systems need long passwords, tunable memory hardness, and a long-term upgrade path, **Argon2id is usually a better choice**. Regardless of algorithm, you still need unique salts, hard-to-guess unique passwords, controlled hash upgrades, and login-flow defenses.

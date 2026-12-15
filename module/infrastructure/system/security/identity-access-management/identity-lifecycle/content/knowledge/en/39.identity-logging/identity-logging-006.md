@@ -1,34 +1,34 @@
-# Access change log: nhật ký thay đổi quyền truy cập trong IAM Identity Lifecycle
+# Access change log: access modification logs in IAM Identity Lifecycle
 
-> **Chương: Identity logging.** **Access change log** là tập bản ghi có cấu trúc giúp trả lời **ai hoặc thành phần nào đã yêu cầu, phê duyệt, thực hiện, phát hiện và xác minh thay đổi nào đối với quyền truy cập của chủ thể nào, trên tài nguyên nào, tại thời điểm nào, theo chính sách và căn cứ gì**. Trong IAM, nhật ký này đặc biệt quan trọng với vòng đời **Joiner–Mover–Leaver (JML)**: tạo danh tính/cấp quyền đúng thời điểm, thay quyền khi đổi công việc, thu hồi khi nghỉ việc và phát hiện quyền tồn dư. Bài học liên kết HR/IGA, IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM/PIM, service/workload identities, kiểm toán và tính toàn vẹn của bằng chứng.
+> **Chapter: Identity logging.** An **access change log** is a structured set of records answering **who or which component requested, approved, executed, detected, and verified which change to which subject's access, on which resource, at what time, under which policy and authority**. In IAM, this log is especially critical for the **Joiner–Mover–Leaver (JML)** lifecycle: creating identities/granting access at the right time, shifting permissions on role changes, revoking upon departure, and detecting residual access. This lesson connects HR/IGA, IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM/PIM, service/workload identities, auditing, and evidence integrity.
 
-**Phạm vi bài:** Tập trung vào **các thay đổi quyền truy cập và bằng chứng hội tụ** của chúng. Không đồng nhất access change log với access/activity log ghi từng lần đọc tài nguyên hoặc authentication log ghi mỗi lần đăng nhập. Những loại log đó có thể được **liên kết** để điều tra nhưng trả lời câu hỏi khác nhau.
+**Lesson scope:** Focuses on **access modifications and their convergence evidence**. Do not equate access change logs with access/activity logs recording every resource read, or authentication logs recording every sign-in. Those log types can be **linked** for investigation, yet answer different questions.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **access change log**, phân biệt với **authentication log, authorization decision log, resource activity log và audit event**.
-2. Mô hình hóa thay đổi quyền theo các giai đoạn **requested → approved/denied → provisioned/failed → observed → effective-verified**, không coi một approval là quyền đã thực thi.
-3. Xác định **actor, beneficiary/subject, approver, resource, entitlement, scope, before/after, reason, authority, source version và correlation ID** để tái dựng một thay đổi.
-4. Thiết kế **event taxonomy/schema** cho Joiner, Mover, Leaver, direct grant, Group/role changes, policy changes, service principal, PAM, ngoại lệ SoD và emergency access.
-5. Áp dụng **idempotency, ordering, correlation, durable outbox/queue, readback, reconciliation và tamper-evident storage** cho hệ thống nhiều nguồn bất đồng bộ.
-6. Bảo vệ quyền riêng tư và an toàn log: **không ghi token/password/private key**, có integrity, access control, retention và khả năng xuất chứng cứ có kiểm soát.
-7. Phát hiện các tình huống **stale grant, drift, unauthorized change, privilege escalation, orphan owner, SoD violation, residual access** từ nhật ký và trạng thái thực tế.
-8. Xây dựng pseudocode, ma trận kiểm thử, truy vấn điều tra, metric và bài tập áp dụng ở hệ thống thực tế.
+1. Explain an **access change log** and distinguish it from **authentication logs, authorization decision logs, resource activity logs, and audit events**.
+2. Model access changes across **requested → approved/denied → provisioned/failed → observed → effective-verified**, never treating an approval as executed access.
+3. Identify **actor, beneficiary/subject, approver, resource, entitlement, scope, before/after, reason, authority, source version, and correlation ID** to reconstruct a change.
+4. Design an **event taxonomy/schema** for Joiner, Mover, Leaver, direct grants, Group/role changes, policy changes, service principals, PAM, SoD exceptions, and emergency access.
+5. Apply **idempotency, ordering, correlation, durable outboxes/queues, readback, reconciliation, and tamper-evident storage** for asynchronous multi-source systems.
+6. Protect privacy and log security: **never log tokens/passwords/private keys**, enforce integrity, access control, retention, and controlled evidence export.
+7. Detect **stale grants, drift, unauthorized changes, privilege escalation, orphan owners, SoD violations, and residual access** from logs and actual states.
+8. Build pseudocode, test matrices, investigative queries, metrics, and practical exercises for real-world systems.
 
-## 1. Tình huống mở đầu: phê duyệt thu hồi nhưng quyền vẫn còn
+## 1. Opening scenario: revocation approved yet access remains
 
-Ngày 01/12, Lan chuyển từ Finance sang Support. Workflow IAM ghi nhận người quản lý đã chấp thuận thu hồi **FinanceExporter**. Tuy nhiên connector bị timeout, ứng dụng Finance vẫn có direct grant **report.export**, trong khi token được phát trước đó vẫn có thể được API chấp nhận.
+On Dec 01, Lan transfers from Finance to Support. The IAM workflow records that the manager approved revoking **FinanceExporter**. However, the connector times out, the Finance app still holds a direct grant for `report.export`, and a previously issued token can still be accepted by the API.
 
-Nếu báo cáo chỉ hiển thị:
+If reports show only:
 
 ~~~text
 2026-12-01 09:00  Manager approved revoke FinanceExporter
 Status: COMPLETED
 ~~~
 
-thì tổ chức **không đủ bằng chứng** để kết luận Lan đã mất quyền. Access change log đáng tin cần phản ánh **chuỗi sự kiện với kết quả từng hệ thống**:
+the organization **lacks sufficient evidence** to conclude Lan lost access. A trustworthy access change log must capture **the sequence of events with per-system outcomes**:
 
 ~~~text
 09:00  MOVER_RECORDED             HR position Finance -> Support
@@ -44,51 +44,51 @@ thì tổ chức **không đủ bằng chứng** để kết luận Lan đã m�
 09:12  ACCESS_REVOKE_VERIFIED    verified scope, token caveats recorded
 ~~~
 
-**Không nhất thiết mọi sản phẩm có đúng các tên event này.** Chúng là taxonomy minh họa. Điểm cốt lõi là phân biệt **quyết định**, **thao tác đã gửi**, **trạng thái quan sát được ở đích** và **quyền truy cập thực sự còn dùng được**.
+**Not every product uses these exact event names.** They are an illustrative taxonomy. The core point is separating **decisions**, **dispatched operations**, **observed target state**, and **still-usable effective access**.
 
-## 2. Phân biệt các loại identity/security log
+## 2. Distinguishing identity/security log types
 
-| Loại log | Câu hỏi chính | Ví dụ | Không tự chứng minh |
+| Log type | Primary question | Example | Does not by itself prove |
 | --- | --- | --- | --- |
-| **Access change log** | Quyền nào được cấp, sửa, thu hồi; ai quyết định và kết quả thế nào? | Group membership bị xóa; role admin được cấp. | User đã thực hiện hành động nào. |
-| **Authentication log** | Ai đã xác thực/đăng nhập, khi nào, bằng phương thức nào? | OIDC login success, MFA challenge denied. | Quyền nghiệp vụ nào đã được cấp hoặc gỡ. |
-| **Authorization decision log** | Một request/action được Permit hay Deny theo policy nào? | API từ chối report.export sau Mover. | Cấu hình grant đã thay đổi theo workflow nào. |
-| **Access/activity log** | Có hành động thực tế nào trên tài nguyên? | Tải báo cáo, thay cấu hình, gọi API. | Việc cấp quyền trước đó có được phê duyệt hợp lệ. |
-| **Provisioning/connector log** | Lệnh cập nhật account/Group/role tới target thực hiện ra sao? | SCIM PATCH trả 204, GET readback sau đó. | Tất cả session/token đã bị ngắt. |
-| **Configuration/policy change log** | Ai sửa RBAC/ABAC/PBAC, trust hoặc role definition? | Admin đổi policy cho phép export. | Mọi beneficiary trực tiếp đã được liệt kê. |
-| **Access review log** | Reviewer giữ/giảm/thu hồi quyền theo phạm vi nào? | Resource owner chọn Revoke. | Đích đã thu hồi thành công. |
+| **Access change log** | Which access was granted, modified, or revoked; who decided and what happened? | Group membership removed; admin role granted. | Which actions the user performed. |
+| **Authentication log** | Who authenticated/signed in, when, and by what method? | OIDC login success, MFA challenge denied. | Which business permissions were granted or removed. |
+| **Authorization decision log** | Was a request/action Permitted or Denied per policy? | API denied `report.export` after Mover. | Which workflow changed the grant configuration. |
+| **Access/activity log** | What actual actions occurred on resources? | Downloaded report, changed config, called API. | Whether prior provisioning was validly approved. |
+| **Provisioning/connector log** | How did account/Group/role updates to the target execute? | SCIM PATCH returned 204, followed by GET readback. | All sessions/tokens were terminated. |
+| **Configuration/policy change log** | Who edited RBAC/ABAC/PBAC, trust, or role definitions? | Admin altered policy allowing export. | Every direct beneficiary was enumerated. |
+| **Access review log** | What access did reviewers keep/reduce/revoke within scope? | Resource owner chose Revoke. | Target succeeded in revoking it. |
 
-### Một hành động có thể cần nhiều log cùng lúc
+### One action may require multiple logs simultaneously
 
-Khi một admin cấp **PaymentReleaser** cho Minh, ta có thể cần:
+When an admin grants **PaymentReleaser** to Minh, we may need:
 
-- **Access change event:** grant mới, actor admin, Minh là beneficiary, scope là tenant B.
-- **Approval event:** request nào và ai có authority duyệt.
-- **PAM event:** admin có JIT role đang active từ khi nào, theo incident nào.
-- **Authentication event:** admin dùng MFA/step-up nào để đăng nhập.
-- **Authorization event:** API cấp role đã Permit theo policy nào.
-- **Target readback:** role hoặc Group thực tế được thêm ở ứng dụng nào.
+- **Access change event:** new grant, admin actor, Minh as beneficiary, scope tenant B.
+- **Approval event:** which request and who held approval authority.
+- **PAM event:** when the admin's JIT role activated, under which incident.
+- **Authentication event:** which MFA/step-up the admin used to sign in.
+- **Authorization event:** under which policy the role-granting API Permitted the call.
+- **Target readback:** which role or Group was actually added in which app.
 
-**Đừng trộn tất cả vào một dòng “user accessed system”.** Khi điều tra, các loại event cần có correlation ID, actor/subject reference và thời gian rõ ràng để tái dựng.
+**Do not collapse everything into one "user accessed system" line.** Investigations need correlation IDs, clear actor/subject references, and timestamps for reconstruction.
 
-## 3. Đối tượng của access change: quyền, principal và phạm vi
+## 3. Objects of an access change: entitlement, principal, and scope
 
-Một access change cần mô tả **entitlement** cụ thể:
+An access change must specify the exact **entitlement**:
 
-| Thành phần | Ví dụ | Vì sao quan trọng |
+| Component | Example | Why it matters |
 | --- | --- | --- |
-| **Subject/beneficiary** | IAM:ID-MINH-88 | Ai sẽ có hoặc mất quyền; khác actor. |
-| **Principal/account** | FinanceApp:tenant-b:user-901 | Target local ID; không đồng nhất email với personId. |
-| **Entitlement** | role:ReportExporter, permission:report.export | Biết quyền thực tế cần thay. |
-| **Resource** | FinanceReports-Prod | Cần resource ID, không chỉ tên hiển thị. |
-| **Tenant/scope** | tenant-b, legalEntity LE-B, project P-17 | Một role tên giống nhau có thể có ý nghĩa khác nhau theo scope. |
-| **Access path** | Direct ACL, nested Group, inherited role, policy grant | Xác định đường nào đang thay đổi. |
-| **Effective window** | startAt/endAt, activationAt | Quyền chỉ hợp lệ trong khoảng được duyệt. |
-| **Grant owner** | FinanceDataOwner | Truy trách nhiệm và quyền thay đổi. |
-| **Policy version** | finance-access-v12 | Giải thích kết quả theo rule thời điểm đó. |
-| **Environment** | production/staging | Tránh đánh đồng môi trường. |
+| **Subject/beneficiary** | `IAM:ID-MINH-88` | Who gains or loses access; differs from actor. |
+| **Principal/account** | `FinanceApp:tenant-b:user-901` | Local target ID; do not equate email with `personId`. |
+| **Entitlement** | `role:ReportExporter`, `permission:report.export` | Identifies the exact access needing change. |
+| **Resource** | `FinanceReports-Prod` | Requires resource ID, not just display name. |
+| **Tenant/scope** | `tenant-b`, `legalEntity LE-B`, `project P-17` | Identical role names may mean different things across scopes. |
+| **Access path** | Direct ACL, nested Group, inherited role, policy grant | Identifies which path is changing. |
+| **Effective window** | `startAt`/`endAt`, `activationAt` | Access valid only inside approved intervals. |
+| **Grant owner** | `FinanceDataOwner` | Traces accountability and change authority. |
+| **Policy version** | `finance-access-v12` | Explains outcomes per rules active at that time. |
+| **Environment** | `production`/`staging` | Prevents conflating environments. |
 
-### Một principal có thể có nhiều access path
+### One principal can have multiple access paths
 
 ~~~mermaid
 flowchart LR
@@ -103,28 +103,28 @@ flowchart LR
     C -.-> R
 ~~~
 
-Khi quyết định **thu hồi export nhưng giữ read**, access change log phải ghi **đường direct report.export bị gỡ**. Nó không được tuyên bố “xóa toàn bộ quyền của User” nếu Group FinanceReaders vẫn cấp read hợp lệ.
+When deciding to **revoke export while retaining read**, the access change log must state **the direct `report.export` path was removed**. It must not claim "all User permissions removed" while the `FinanceReaders` Group validly grants read.
 
-### Group membership không đồng nghĩa effective permission
+### Group membership does not equal effective permission
 
-Một SCIM Group có thể là nhóm danh bạ hoặc được mapping sang role ứng dụng. Chỉ khi **Group-to-permission mapping** được xác minh mới có thể kết luận thành viên Group nhận quyền gì. Ngược lại, một tài nguyên có thể được truy cập bằng **direct ACL, sharing link, ABAC policy hoặc service principal** không hiện trong Group.
+A SCIM Group may be a mailing list or mapped to an application role. Only once **Group-to-permission mapping** is verified can Group membership permissions be concluded. Conversely, a resource may be accessible via **direct ACL, sharing links, ABAC policy, or service principals** invisible in Groups.
 
-## 4. Ai là actor, ai hưởng quyền và ai phê duyệt?
+## 4. Who is the actor, beneficiary, and approver?
 
-Một lỗi audit phổ biến là dùng duy nhất trường “user” để biểu diễn mọi vai trò. Với access change, cần tách:
+A common audit mistake is using a single "user" field for every role. Access changes must separate:
 
-| Vai trò | Ý nghĩa | Ví dụ |
+| Role | Meaning | Example |
 | --- | --- | --- |
-| **Actor / initiator** | Chủ thể kích hoạt yêu cầu hoặc thao tác. | HR event producer, admin Lan. |
-| **Requester** | Người yêu cầu quyền vì nghiệp vụ. | Minh xin ReportExporter. |
-| **Beneficiary / subject** | Người/workload sẽ nhận hoặc mất quyền. | IAM:ID-MINH-88. |
-| **Approver / reviewer** | Người có authority xét yêu cầu. | FinanceDataOwner. |
-| **Executor** | Connector, service hoặc admin thực thi tại target. | provisioning-worker-3. |
-| **Delegator / on-behalf-of** | Người đã ủy quyền cho actor. | Security Lead ủy quyền có thời hạn. |
-| **Resource owner** | Người chịu trách nhiệm tài nguyên. | DataOwner tenant B. |
-| **System of record / source authority** | Nguồn dữ liệu có thẩm quyền cho thay đổi. | HR cho Leaver; app target cho observed ACL. |
+| **Actor / initiator** | Subject triggering the request or operation. | HR event producer, admin Lan. |
+| **Requester** | Person requesting access for business need. | Minh requests `ReportExporter`. |
+| **Beneficiary / subject** | Person/workload receiving or losing access. | `IAM:ID-MINH-88`. |
+| **Approver / reviewer** | Person with authority to evaluate the request. | `FinanceDataOwner`. |
+| **Executor** | Connector, service, or admin executing at target. | `provisioning-worker-3`. |
+| **Delegator / on-behalf-of** | Person who delegated authority to the actor. | Security Lead grants time-bound delegation. |
+| **Resource owner** | Person accountable for the resource. | `DataOwner tenant B`. |
+| **System of record / source authority** | Authoritative data source for the change. | HR for Leaver; target app for observed ACL. |
 
-### Ví dụ tự động hóa
+### Automation example
 
 ~~~text
 HR system emits MOVER for Minh.
@@ -139,15 +139,15 @@ Approval policy: policy-based automatic offboarding
 Actual target: Finance SaaS Group membership
 ~~~
 
-Ghi log “provisioning bot revoked role” là đúng ở góc kỹ thuật nhưng **chưa đủ** để giải thích **vì sao và theo thẩm quyền nào**. Không gắn bot thành người chịu trách nhiệm cho quyết định nghiệp vụ mà bot chỉ thực thi.
+Logging "provisioning bot revoked role" is technically accurate yet **insufficient** to explain **why and under whose authority**. Do not make the bot accountable for a business decision it merely executed.
 
-### Self-approval và SoD
+### Self-approval and SoD
 
-Trong quy trình yêu cầu/cấp đặc quyền, actor và approver có thể là **hai account thuộc cùng một người**. Để kiểm tra separation of duties (SoD), log phải giữ **IAM identity ổn định và authority context**; không chỉ đếm hai email khác nhau là hai approvers độc lập.
+In privileged request/grant flows, actor and approver may be **two accounts belonging to the same person**. To verify Separation of Duties (SoD), logs must preserve **stable IAM identities and authority contexts**; never count two distinct emails as two independent approvers.
 
-## 5. Vòng đời của một access change
+## 5. Lifecycle of an access change
 
-### Các trạng thái cần phân biệt
+### States to distinguish
 
 ~~~mermaid
 flowchart TD
@@ -167,41 +167,41 @@ flowchart TD
     C --> Z["AUDIT + RECONCILIATION"]
 ~~~
 
-Một số bước có thể được kết hợp hoặc thực hiện tự động. **Approval denied** không có nghĩa target chắc chắn không có grant (nó có thể đã tồn tại ngoài luồng). **Target ack** không đồng nghĩa effective access verified.
+Some steps may be combined or automated. **Approval denied** does not mean the target definitely lacks the grant (it could exist out-of-band). **Target ack** does not equal verified effective access.
 
-### Phân biệt năm tầng dữ liệu
+### Separating five data layers
 
-1. **Requested:** một người hoặc policy muốn thêm/gỡ quyền.
-2. **Approved/authorized:** yêu cầu đạt thẩm quyền và chính sách tại thời điểm đánh giá.
-3. **Desired:** IAM/IGA mong muốn target có quyền gì sau thay đổi.
-4. **Observed:** connector/API đã nhìn thấy trạng thái thực tế tại target.
-5. **Effective:** Resource Server/PEP có thực sự Permit/Deny hành động trong context liên quan hay không.
+1. **Requested:** a person or policy asks to add/remove access.
+2. **Approved/authorized:** the request meets authority and policy at evaluation time.
+3. **Desired:** IAM/IGA expects the target to hold specific permissions after the change.
+4. **Observed:** connectors/APIs observed the actual state at the target.
+5. **Effective:** the Resource Server/PEP actually Permits or Denies the action in relevant context.
 
-Ví dụ một lệnh **Revoke** đã được approve và API trả 204, nhưng app session vẫn chấp nhận access token mang quyền cũ. **Desired = revoked**, **observed ACL = removed**, **effective access = còn**. Log phải cho thấy khác biệt này, không ép các trạng thái thành một nhãn “SUCCESS”.
+For instance, a **Revoke** command is approved and the API returns 204, yet an app session still accepts an access token carrying old privileges. **Desired = revoked**, **observed ACL = removed**, **effective access = still active**. Logs must expose this discrepancy instead of forcing states into a single "SUCCESS" label.
 
-### Tên event ví dụ
+### Illustrative event names
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| ACCESS_CHANGE_REQUESTED | Bắt đầu một yêu cầu thay đổi quyền. |
-| ACCESS_CHANGE_APPROVED / DENIED | Quyết định cấp quyền theo authority. |
-| ACCESS_GRANT_APPLY_REQUESTED | Connector được yêu cầu cấp. |
-| ACCESS_REVOKE_APPLY_REQUESTED | Connector được yêu cầu gỡ. |
-| TARGET_CHANGE_ACKNOWLEDGED | Target phản hồi thao tác được nhận/xử lý theo contract. |
-| TARGET_CHANGE_FAILED | Thao tác thất bại hoặc chưa rõ kết quả. |
-| TARGET_STATE_OBSERVED | Trạng thái thực tế đã đọc lại. |
-| EFFECTIVE_ACCESS_VERIFIED | Kiểm tra quyền đạt kết quả mong muốn trong scope thử. |
-| ACCESS_CHANGE_SUPERSEDED | Task cũ không còn hợp lệ bởi lifecycle/policy/version mới. |
-| ACCESS_DRIFT_DETECTED | Desired khác observed/effective trong phạm vi quan sát. |
-| ACCESS_EXCEPTION_CREATED/EXPIRED | Ngoại lệ policy được tạo/hết hạn. |
+| `ACCESS_CHANGE_REQUESTED` | Starts an access modification request. |
+| `ACCESS_CHANGE_APPROVED` / `DENIED` | Access decision per authority. |
+| `ACCESS_GRANT_APPLY_REQUESTED` | Connector asked to grant. |
+| `ACCESS_REVOKE_APPLY_REQUESTED` | Connector asked to remove. |
+| `TARGET_CHANGE_ACKNOWLEDGED` | Target acknowledged receiving/processing per contract. |
+| `TARGET_CHANGE_FAILED` | Operation failed or outcome unclear. |
+| `TARGET_STATE_OBSERVED` | Actual state read back. |
+| `EFFECTIVE_ACCESS_VERIFIED` | Permission check achieved expected result in tested scope. |
+| `ACCESS_CHANGE_SUPERSEDED` | Old task invalidated by newer lifecycle/policy/version. |
+| `ACCESS_DRIFT_DETECTED` | Desired differs from observed/effective within inspected scope. |
+| `ACCESS_EXCEPTION_CREATED`/`EXPIRED` | Policy exception created/expired. |
 
-Các nhãn trên là **event catalog minh họa của bài học**, không phải tên event bắt buộc trong SCIM, OIDC, SAML, cloud IAM hoặc hệ thống SIEM.
+These labels are **an illustrative event catalog for this lesson**, not mandatory event names in SCIM, OIDC, SAML, cloud IAM, or SIEMs.
 
-## 6. Before–after: thay đổi quyền thực sự là gì?
+## 6. Before–after: what actually changed in access?
 
-Một bản ghi kiểu “updated User” quá mơ hồ. Để điều tra, cần ghi được **giá trị hoặc trạng thái trước và sau của những thuộc tính liên quan đến quyền**.
+A record like "updated User" is too vague. Investigations need **before and after values or states of permission-related attributes**.
 
-### Ví dụ có kiểm soát phạm vi
+### Scope-controlled example
 
 ~~~json
 {
@@ -223,29 +223,29 @@ Một bản ghi kiểu “updated User” quá mơ hồ. Để điều tra, cầ
 }
 ~~~
 
-**Before–after phải được hiểu theo nguồn và thời điểm.** Giá trị **before** có thể là snapshot observed tại thời điểm thu thập, còn **after** là desired state. Không được trình bày hai thứ như hai trạng thái target đã kiểm chứng nếu chưa readback.
+**Before–after must be interpreted by source and time.** The **before** value may be a snapshot observed at collection time, whereas **after** is desired state. Never present both as two verified target states if readback has not occurred.
 
-### Khi thay đổi role gián tiếp
+### When indirect roles change
 
-Nếu Minh bị gỡ khỏi Group FinanceExporters nhưng còn được cấp **report.export** qua direct ACL, log Group membership sẽ đúng nhưng chưa chứng minh effective permission mất. Nên lưu **grant/path changed** và kết quả đánh giá **all relevant access paths**, hoặc liên kết tới một **effective access evaluation**.
+If Minh is removed from Group `FinanceExporters` yet retains `report.export` via a direct ACL, the Group membership log is accurate yet does not prove effective permission disappeared. Store the **changed grant/path** plus the evaluation of **all relevant access paths**, or link to an **effective access evaluation**.
 
-### Khi thay đổi policy thay vì grant
+### When policies change instead of grants
 
-Nếu admin sửa ABAC rule để tất cả người thuộc phòng Finance được quyền export, có thể **không có thay đổi Group/User riêng lẻ**. Vẫn là **access-impacting policy change** và cần log:
+If an admin edits an ABAC rule so everyone in Finance can export, **no individual User/Group change** may occur. It remains an **access-impacting policy change** and must log:
 
 - Policy ID, version, actor/approval, resource/tenant scope.
-- Điều kiện Permit/Deny trước và sau (hoặc diff/hashes có thể giải thích).
-- Blast radius dự kiến: tập chủ thể/tài nguyên có thể bị ảnh hưởng, với giới hạn tính toán.
-- Thời điểm activate/rollout, PEP nào đã nhận policy.
-- Kiểm thử positive/negative và owner xác minh.
+- Before and after Permit/Deny conditions (or explainable diffs/hashes).
+- Estimated blast radius: set of potentially affected subjects/resources, bounded in computation.
+- Activation/rollout time, and which PEPs received the policy.
+- Positive/negative tests and owner verification.
 
-### Thuộc tính nhạy cảm không nên log nguyên văn
+### Sensitive attributes should not be logged verbatim
 
-Nếu access được xác định bởi classification, contract status, health/clearance hoặc metadata nhạy cảm, chỉ ghi **những trường tối thiểu cần thiết** dưới dạng reference, masked value hoặc mã thay đổi theo policy. Không biến access change log thành kho trích xuất đầy đủ HR profile hay dữ liệu khách hàng.
+If access depends on classification, contract status, health/clearance, or sensitive metadata, record only **the minimal required fields** as references, masked values, or change codes per policy. Never turn access change logs into full extracts of HR profiles or customer data.
 
-## 7. Phạm vi, định danh ổn định và mapping xuyên hệ thống
+## 7. Scope, stable identifiers, and cross-system mapping
 
-Một User có thể xuất hiện dưới nhiều ID:
+A User may appear under many IDs:
 
 ~~~text
 HR employee:       HRIS:EMP-2041
@@ -256,25 +256,25 @@ Cloud admin alias: cloud-b/admin-lan
 Workload bot:      workload:tenant-b:pay-runner
 ~~~
 
-Trong log cần lưu **ID theo namespace, tenant, source system và bằng chứng correlation**, không chỉ email/displayName. Một email có thể được đổi hoặc tái sử dụng; một device có thể được bàn giao; một bot có service owner là người nhưng không trở thành **human identity** của người đó.
+Logs must store **namespaced IDs, tenants, source systems, and correlation evidence**, not just email/`displayName`. Emails change or get recycled; devices are reassigned; bots have human service owners without becoming that person's **human identity**.
 
-### Các quy tắc định danh
+### Identifier rules
 
-- **subjectRef** là beneficiary của thay đổi, không nhất thiết là User đang đăng nhập.
-- **targetPrincipalRef** là account/service principal local tại nơi thay đổi.
-- **resourceRef** cần phân biệt tenant, environment và type, tránh tên “prod” bị trùng.
-- **entitlementRef** phải có namespace/role mapping version khi role tên giống nhau giữa ứng dụng.
-- **actorRef** phải giữ principal thực thi và on-behalf-of/authority chain nếu có.
-- **deviceRef/sessionRef** chỉ thêm khi thực sự liên quan và có nguồn tin cậy.
-- Nếu mapping chưa giải quyết được, dùng trạng thái **IDENTITY_UNRESOLVED**, không tùy tiện chọn một User theo email trùng.
+- **subjectRef** is the beneficiary of the change, not necessarily the signed-in User.
+- **targetPrincipalRef** is the local account/service principal at the target.
+- **resourceRef** must separate tenant, environment, and type to prevent colliding "prod" names.
+- **entitlementRef** needs namespace/role mapping version when role names collide across apps.
+- **actorRef** must preserve the executing principal and on-behalf-of/authority chain if any.
+- **deviceRef/sessionRef** are added only when relevant and from trusted sources.
+- If mapping is unresolved, use `IDENTITY_UNRESOLVED`, never picking a User arbitrarily via duplicate email.
 
-### Vì sao log cần access-path reference?
+### Why do logs need access-path references?
 
-Một tài nguyên có thể có direct grant, inherited role và ABAC Permit. Nếu chỉ log “User X được thêm quyền đọc”, không thể biết cần gỡ **đường nào** khi Mover. Với access review/reconciliation, **grant ID/path** là khóa để truy nguyên source và xử lý phạm vi nhỏ mà không ảnh hưởng người khác.
+A resource may have direct grants, inherited roles, and ABAC Permits. Logging only "User X gained read access" obscures **which path** to remove on Mover. For access reviews and reconciliation, **grant ID/path** is the key to trace sources and remediate narrowly without impacting others.
 
-## 8. Causality: liên kết request, approval, execution và target evidence
+## 8. Causality: linking request, approval, execution, and target evidence
 
-Thay đổi quyền thường đi qua nhiều services, queues và con người. Để tái dựng một thay đổi, cần theo dõi **căn nguyên và chuỗi hệ quả**, không chỉ sắp xếp log theo timestamp.
+Access changes traverse multiple services, queues, and humans. Reconstructing a change requires tracking **root causes and consequence chains**, not just sorting logs by timestamp.
 
 ~~~mermaid
 sequenceDiagram
@@ -299,26 +299,26 @@ sequenceDiagram
     W->>AU: EFFECTIVE_ACCESS_VERIFIED or UNKNOWN
 ~~~
 
-### Cần tối thiểu những ID nào?
+### Minimum IDs required
 
-| ID | Ví dụ | Vai trò |
+| ID | Example | Role |
 | --- | --- | --- |
-| **correlationId** | jml-mover-2041-v72 | Ghép các event cùng nghiệp vụ, không nhất thiết cùng transaction. |
-| **eventId** | evt-001238 | Phân biệt từng event, hỗ trợ idempotent ingestion. |
-| **requestId** | req-771 | Yêu cầu thay đổi quyền. |
-| **approvalId** | approval-501 | Quyết định có căn cứ. |
-| **commandId / idempotencyKey** | revoke-group-771-v2 | Nhận diện thao tác provisioning khi retry. |
-| **sourceEventId/sourceVersion** | hris-event-72 | Phân biệt event hiện hành với retry cũ. |
-| **targetOperationId** | scim-request-81 | Theo dõi phản hồi target/API. |
-| **grantRef** | finance:direct:report-export | Định danh đường quyền cần thay. |
-| **snapshotId** | snap-finance-20261201 | Bằng chứng trạng thái observed trước/sau. |
-| **policyVersion** | sod-policy-v4 | Giải thích quyết định Permit/Deny. |
+| **correlationId** | `jml-mover-2041-v72` | Joins events of the same business flow, not necessarily one transaction. |
+| **eventId** | `evt-001238` | Distinguishes each event, supports idempotent ingestion. |
+| **requestId** | `req-771` | Access change request. |
+| **approvalId** | `approval-501` | Justified decision. |
+| **commandId / idempotencyKey** | `revoke-group-771-v2` | Identifies provisioning operations across retries. |
+| **sourceEventId/sourceVersion** | `hris-event-72` | Separates current events from old retries. |
+| **targetOperationId** | `scim-request-81` | Tracks target/API responses. |
+| **grantRef** | `finance:direct:report-export` | Identifies the permission path to change. |
+| **snapshotId** | `snap-finance-20261201` | Evidence of observed state before/after. |
+| **policyVersion** | `sod-policy-v4` | Explains Permit/Deny decisions. |
 
-**Không phải mọi hệ thống có sẵn toàn bộ ID.** Khi thiếu, có thể gán ID nội bộ bền vững tại cổng tích hợp và lưu mapping. Nhưng không tạo correlation “chắc chắn” bằng cách gộp các event chỉ vì xảy ra gần nhau hoặc cùng email.
+**Not every system provides all IDs out of the box.** When missing, assign durable internal IDs at integration gateways and store mappings. Never fabricate "certain" correlation by merging events merely because they occurred closely in time or share an email.
 
-### Request và event có quan hệ một-nhiều
+### Requests and events have a one-to-many relationship
 
-Một yêu cầu “thu hồi mọi quyền của Lan” có thể dẫn tới **nhiều operations** tại IdP, Finance SaaS, CRM, VPN, PAM và kho key; mỗi operation có trạng thái khác nhau. Một access change log tốt giữ **quan hệ cha–con**:
+One request to "revoke all of Lan's access" can spawn **many operations** across IdP, Finance SaaS, CRM, VPN, PAM, and key vaults, each with its own status. A good access change log retains **parent–child relationships**:
 
 ~~~text
 JML Leaver request req-100
@@ -332,23 +332,23 @@ JML Leaver request req-100
 Overall request: PARTIAL_FAILURE
 ~~~
 
-Không dùng **một success boolean** làm mất thông tin về từng đường truy cập.
+Never use **a single boolean success flag** that discards status per access path.
 
-## 9. Sự kiện Joiner: đăng ký danh tính và cấp quyền ban đầu
+## 9. Joiner events: identity registration and initial provisioning
 
-Với **Joiner**, thay đổi quyền có thể được chuẩn bị trước ngày làm việc. Log cần phân biệt **account creation, entitlement assignment, activation và effective access**.
+For **Joiner**, access changes may be staged before the start date. Logs must separate **account creation, entitlement assignment, activation, and effective access**.
 
-### Luồng điển hình
+### Typical flow
 
-1. HR tạo nhân sự với stable ID, startAt, department, manager và sourceVersion đáng tin.
-2. IAM tạo identity theo quy trình xác minh và account correlation.
-3. IGA tính birthright roles/RBAC theo vị trí, hoặc ABAC dựa trên thuộc tính được xác minh.
-4. Policy/SoD check từ chối những tổ hợp quyền xung đột.
-5. Provisioning tạo account/Group/role, có thể **trước startAt**.
-6. Hệ thống thực thi **activation boundary** để không mở quyền nghiệp vụ sớm.
-7. Readback và kiểm tra resource permission theo scope.
+1. HR creates the employee with stable ID, `startAt`, department, manager, and trusted `sourceVersion`.
+2. IAM creates the identity via verification workflows and account correlation.
+3. IGA computes birthright roles/RBAC by position, or ABAC based on verified attributes.
+4. Policy/SoD checks reject conflicting permission combinations.
+5. Provisioning creates accounts/Groups/roles, potentially **before `startAt`**.
+6. Systems enforce an **activation boundary** so business access does not open early.
+7. Readback and scoped resource permission checks run.
 
-### Ví dụ access change log
+### Illustrative access change log
 
 ~~~text
 Nov 28  USER_PROVISIONED         IdP account for Lan
@@ -357,11 +357,11 @@ Dec 01  IDENTITY_ACTIVATED       startAt=09:00+07, sourceVersion=18
 Dec 01  ACCESS_GRANT_VERIFIED    report.read tenant-b allowed
 ~~~
 
-**Không coi account tồn tại = quyền đã hợp lệ trước startAt.** Nếu Joiner bị hủy, log phải ghi chính sách đã supersede những grant/activation pending và hậu kiểm quyền còn tồn.
+**Do not equate account existence with valid access before `startAt`.** If Joiner is canceled, logs must show policy superseded pending grants/activations and post-checked remaining rights.
 
-### Một lỗi thực tế
+### A real-world failure mode
 
-Worker A tạo Group assignment theo HR event v18. HR sau đó hủy onboarding ở v19, nhưng job v18 retry và vẫn cấp role. Log cần chỉ rõ:
+Worker A creates a Group assignment per HR event v18. HR later cancels onboarding in v19, yet job v18 retries and still grants the role. Logs must show:
 
 ~~~text
 sourceVersion v18: JOINER
@@ -370,26 +370,26 @@ command v18 retry: BLOCKED_SUPERSEDED
 reason: current HR state no longer eligible
 ~~~
 
-Nếu log chỉ ghi **“SCIM POST 201”**, không có lifecycle check, tổ chức khó phát hiện quyền được cấp sai thời điểm.
+If logs record only **"SCIM POST 201"** without lifecycle checks, spotting wrongly timed grants becomes very difficult.
 
-## 10. Sự kiện Mover: thay quyền theo vai trò và ngăn privilege accumulation
+## 10. Mover events: shifting roles and preventing privilege accumulation
 
-Trong **Mover**, điều cần theo dõi không chỉ role mới được thêm mà còn **quyền cũ phải thu hồi**, approval cũ có còn hợp lệ và có toxic combination hay không.
+In **Mover**, track not only newly added roles, but also **old access requiring removal**, whether old approvals stay valid, and whether toxic combinations arise.
 
-### Ví dụ Finance → Support
+### Example: Finance → Support
 
-| Thành phần | Trước Mover | Sau Mover mong muốn | Access change log phải thấy |
+| Component | Before Mover | Desired after Mover | Access change log must show |
 | --- | --- | --- | --- |
-| HR department | FINANCE | SUPPORT | Mover effectiveAt/sourceVersion. |
-| Group | FinanceExporters | Removed | Remove membership requested/applied/readback. |
-| App direct ACL | report.export | Removed | Direct grant revoke và target evidence. |
-| New Group | SupportReaders | Added | Approval, scope, target readback. |
-| App session | Token có role cũ | Không dùng quyền Finance | Logout/authorization policy evidence nếu thuộc scope. |
-| PAM activation | Có thể đang active | Kết thúc nếu không còn role | Privileged session revoke/verified. |
+| HR department | `FINANCE` | `SUPPORT` | Mover `effectiveAt`/`sourceVersion`. |
+| Group | `FinanceExporters` | Removed | Membership removal requested/applied/read back. |
+| App direct ACL | `report.export` | Removed | Direct grant revoke and target evidence. |
+| New Group | `SupportReaders` | Added | Approval, scope, target readback. |
+| App session | Token with old role | Cannot use Finance access | Logout/authz policy evidence if in scope. |
+| PAM activation | Potentially active | Ended if role no longer held | Privileged session revoke/verified. |
 
-### Vì sao cần before/after effective date?
+### Why are before/after effective dates needed?
 
-Một Mover có thể hiệu lực **09:00 ngày 01/12**, nhưng event tới queue **10:00** và connector xử lý **10:05**. Ghi riêng:
+A Mover may take effect at **09:00 on Dec 01**, yet the event hits the queue at **10:00** and the connector runs at **10:05**. Separately record:
 
 ~~~text
 businessEffectiveAt = 09:00
@@ -399,29 +399,29 @@ provisionedAt        = 10:05
 targetVerifiedAt     = 10:06
 ~~~
 
-Nhờ đó có thể phân tích **thời gian quyền cũ tồn dư sau mốc nghiệp vụ**. Không lấy receivedAt làm thời điểm HR đã ra quyết định.
+This allows analyzing **how long old access lingered past the business milestone**. Never treat `receivedAt` as when HR made the decision.
 
-### SoD và toxic combinations
+### SoD and toxic combinations
 
-Khi Mover được cấp PaymentReleaser mà còn VendorEditor qua direct role, log cần có **SoD conflict evaluation** theo capability, legal entity, tenant và quyền hiệu lực; không chỉ ghi “role added”. Nếu grant mới bị chặn do SoD, log nên giữ **ruleId/version, scope, reason code và quyết định**, tránh lộ dữ liệu không cần thiết.
+When a Mover is granted `PaymentReleaser` while still holding `VendorEditor` via a direct role, logs need **SoD conflict evaluation** by capability, legal entity, tenant, and effective permissions—never just "role added." If a new grant is blocked by SoD, logs should preserve `ruleId`/version, scope, reason code, and decision while avoiding unnecessary data leakage.
 
-## 11. Sự kiện Leaver: thu hồi và chứng minh quyền không còn dùng được
+## 11. Leaver events: revoking and proving access is unusable
 
-**Leaver** là trường hợp cần **evidence chi tiết nhất** cho những đường truy cập có mức rủi ro cao. Từ khi sự kiện có hiệu lực đến khi từng target hội tụ có thể xuất hiện **residual access window**.
+**Leaver** demands the **most detailed evidence** for high-risk access paths. Between the effective timestamp and convergence across every target, a **residual access window** can occur.
 
-### Những event nên liên kết
+### Events to correlate
 
-1. HR Leaver event được xác minh, mang identityId/effectiveAt/sourceVersion.
-2. IAM status/eligibility thay đổi, block new grants và account activation.
-3. IdP disable new sign-in hoặc xử lý session theo policy.
-4. SCIM/connector cập nhật User active, Group, role membership và entitlement.
-5. Các app gỡ direct ACL, PAT/API keys hoặc local roles.
-6. PAM/PIM thu hồi eligibility/activation, broker sessions và credential checkout.
-7. Machine/workload credential mà người rời đi biết được đánh giá rotate/revoke hoặc chuyển ownership.
-8. Target readback và resource authorization verification hoàn tất trong scope.
-9. Những đường UNKNOWN/PARTIAL_FAILURE được ghi owner, deadline, containment và retry.
+1. Verified HR Leaver event carrying `identityId`/`effectiveAt`/`sourceVersion`.
+2. IAM status/eligibility updates blocking new grants and account activation.
+3. IdP disables new sign-ins or handles sessions per policy.
+4. SCIM/connectors update User active flags, Groups, role memberships, and entitlements.
+5. Apps remove direct ACLs, PATs/API keys, or local roles.
+6. PAM/PIM revokes eligibility/activations, broker sessions, and credential checkouts.
+7. Machine/workload credentials known to the departing person are evaluated for rotation/revocation or ownership transfer.
+8. Target readbacks and resource authorization checks complete within scope.
+9. `UNKNOWN`/`PARTIAL_FAILURE` paths receive owners, deadlines, containment, and retries.
 
-### Ví dụ timeline
+### Timeline example
 
 ~~~text
 17:00:00  HR_LEAVER_EFFECTIVE       identity=IAM:ID-MINH-88
@@ -435,22 +435,22 @@ Khi Mover được cấp PaymentReleaser mà còn VendorEditor qua direct role, 
 17:01:30  API_DENY_VERIFIED        report.export denied on tested path
 ~~~
 
-Không thể tuyên bố “Leaver hoàn tất lúc 17:00:09” chỉ vì SCIM trả thành công. Audit có thể báo **IdP disable nhanh**, nhưng **access closure** phải theo phạm vi bằng chứng.
+One cannot claim "Leaver completed at 17:00:09" merely because SCIM succeeded. Audits may report **fast IdP disablement**, while **access closure** follows the scope of evidence.
 
-### Token/session không luôn mất ngay
+### Tokens/sessions do not always vanish immediately
 
-- Một **JWT tự chứa** có thể còn được Resource Server chấp nhận đến expiry nếu API chỉ kiểm chữ ký/exp và không có revocation lookup.
-- **Refresh token** bị revoke có thể ngăn cấp token mới, nhưng không mặc nhiên hủy mọi access token đang có.
-- **App cookie/local session** có thể tồn tại nếu RP không nhận logout hoặc không revalidate quyền.
-- **SSH key, PAT và service secret** có thể nằm ngoài IdP.
+- A **self-contained JWT** may still be accepted by Resource Servers until expiry if APIs check only signatures/`exp` without revocation lookups.
+- Revoking a **refresh token** stops minting new tokens, yet does not automatically invalidate existing access tokens.
+- **App cookies/local sessions** can persist if the RP receives no logout or does not revalidate rights.
+- **SSH keys, PATs, and service secrets** can live outside the IdP.
 
-Access change log phải ghi **điểm thu hồi và giới hạn của việc kiểm chứng**, không tự suy “IdP disabled ⇒ toàn bộ token đã vô hiệu”.
+Access change logs must record **revocation points and verification limits**, never assuming "IdP disabled ⇒ all tokens invalidated."
 
-## 12. SCIM provisioning: ghi thay đổi User và Group có căn cứ
+## 12. SCIM provisioning: logging User and Group changes with evidence
 
-SCIM có thể được dùng để đồng bộ **User và Group** vào ứng dụng. Access change log nên nối **ý định nghiệp vụ** với **HTTP request/response** và **trạng thái target đọc lại**.
+SCIM is often used to synchronize **Users and Groups** to applications. Access change logs should link **business intent** with **HTTP requests/responses** and **readback target state**.
 
-### Ví dụ remove Group member
+### Example removing a Group member
 
 ~~~json
 {
@@ -467,54 +467,54 @@ SCIM có thể được dùng để đồng bộ **User và Group** vào ứng d
 }
 ~~~
 
-Đây là event nội bộ, **không phải một SCIM request body**. Nếu phải ghi payload, dùng **allowlist trường cần thiết** và che/thay thế dữ liệu nhạy cảm.
+This is an internal event, **not a SCIM request body**. If payloads must be logged, use an **allowlist of required fields** and redact/substitute sensitive data.
 
-### Những điểm cần lưu ý
+### Key considerations
 
-| Tình huống | Cách hiểu đúng |
+| Scenario | Proper interpretation |
 | --- | --- |
-| SCIM PATCH trả 204 | Thao tác có phản hồi theo hợp đồng HTTP; chưa chắc session/token mất quyền. |
-| SCIM PATCH timeout | Kết quả tại target có thể **không xác định**, không nên retry mù hoặc gắn failure chắc chắn. |
-| SCIM Group lồng nhau | Không phải mọi target có semantics nested Group giống nhau. |
-| SCIM User ID | Là local target resource ID, không mặc nhiên bằng HR personId. |
-| 404 User khi revoke | Có thể account đã xóa, sai tenant/ID hoặc connector thiếu quyền; cần phân biệt. |
-| 429 rate limit | Cần retry/backoff theo chính sách, không ghi kết quả rỗng là thành công. |
-| ETag/If-Match nếu hỗ trợ | Giúp tránh ghi đè dữ liệu mới khi cập nhật đồng thời. |
-| Target sửa ngoài IAM | Cần phát hiện drift bằng audit/reconciliation nguồn target. |
+| SCIM PATCH returns 204 | Operation responded per HTTP contract; does not prove sessions/tokens lost access. |
+| SCIM PATCH timeout | Target outcome is **indeterminate**; do not blindly retry or assert definite failure. |
+| Nested SCIM Groups | Not all targets share identical nested Group semantics. |
+| SCIM User ID | Local target resource ID, not inherently equal to HR `personId`. |
+| 404 User on revoke | Account may be deleted, wrong tenant/ID, or connector lacked rights; distinguish them. |
+| 429 rate limit | Requires policy-based retry/backoff; never log an empty result as success. |
+| ETag/`If-Match` if supported | Prevents overwriting newer data during concurrent updates. |
+| Target edited outside IAM | Detect drift using target-native audits/reconciliation. |
 
-### Tránh lộ dữ liệu qua SCIM payload
+### Avoiding data leaks via SCIM payloads
 
-SCIM User có thể chứa email, số điện thoại, tên, phòng ban, manager hoặc thuộc tính mở rộng. Một access change log không cần sao chép toàn bộ đối tượng User mỗi lần Group thay đổi. Lưu **target ID, operation, entitlement diff, policy/correlation, kết quả**, và tham chiếu source record được bảo vệ nếu cần.
+A SCIM User can hold email, phone number, name, department, manager, or extended attributes. An access change log need not copy the full User object on every Group change. Store **target ID, operation, entitlement diff, policy/correlation, outcome**, plus a protected source reference if needed.
 
-## 13. IdP, SSO, OAuth/OIDC và SAML: ghi thay đổi đúng lớp
+## 13. IdP, SSO, OAuth/OIDC, and SAML: logging changes at the right layer
 
-Không phải mọi sự kiện identity đều là thay đổi entitlement. Cần phân loại rõ:
+Not every identity event is an entitlement change. Classify clearly:
 
-| Sự kiện | Access change log? | Vì sao |
+| Event | Access change log? | Why |
 | --- | --- | --- |
-| User đăng nhập thành công qua OIDC | Thường là authentication event. | Không có grant/role change chỉ vì login. |
-| User được gán app assignment | Có. | Thay phạm vi tài nguyên ứng dụng có thể truy cập. |
-| User bị gỡ khỏi IdP Group cấp quyền app | Có. | Có thay đổi entitlement, cần mapping/correlation. |
-| Refresh token được rotate | Thường là token/session security log. | Không nhất thiết quyền nghiệp vụ đổi. |
-| Refresh token family bị revoke do Leaver | Có thể liên kết access-revocation evidence. | Ảnh hưởng khả năng tiếp tục truy cập. |
-| RP local session bị kết thúc do offboarding | Có thể là child event của access revoke. | Chứng minh một đường truy cập bị đóng. |
-| OIDC client scope/policy được tăng | Có. | Thay capability mà client có thể xin hoặc sử dụng. |
-| SAML app role/attribute mapping đổi | Có. | Ảnh hưởng authorization ở SP. |
-| SSO logout thất bại | Không phải grant change; liên kết để chứng minh residual session. | Kết luận quyền bị thu hồi chưa đầy đủ. |
+| User logs in via OIDC | Usually an authentication event. | No grant/role changed merely by logging in. |
+| User assigned an app assignment | Yes. | Alters accessible application scope. |
+| User removed from IdP Group granting app access | Yes. | Changes entitlement; needs mapping/correlation. |
+| Refresh token rotated | Usually a token/session security log. | Business permissions did not necessarily change. |
+| Refresh token family revoked on Leaver | Can link as access-revocation evidence. | Affects continued access capability. |
+| RP local session ended on offboarding | Can be a child event of access revoke. | Proves one access path closed. |
+| OIDC client scopes/policies expanded | Yes. | Alters capabilities the client can request or use. |
+| SAML app role/attribute mapping changed | Yes. | Affects authorization at the SP. |
+| SSO logout failed | Not a grant change; link to prove residual session. | Concludes access revocation is incomplete. |
 
-### Một IdP Group change có thể ảnh hưởng nhiều ứng dụng
+### One IdP Group change can impact many apps
 
-Gỡ Lan khỏi FinanceAdmins có thể làm mất quyền ở Finance Portal và một hệ thống SaaS khác, **nếu mapping Group→role được cấu hình**. Access change log có thể ghi **logical entitlement change** ở IdP và các **target-specific observations** riêng. Không giả định việc gỡ Group đã tự hội tụ đến mọi ứng dụng nếu connector, token cache hoặc app session còn chưa cập nhật.
+Removing Lan from `FinanceAdmins` can strip access in Finance Portal and another SaaS app **if Group→role mappings are configured**. Access change logs can record the **logical entitlement change** at the IdP plus separate **target-specific observations**. Never assume Group removal auto-converges across every app while connectors, token caches, or app sessions remain stale.
 
-### SAML và OIDC claim cũ
+### Stale SAML and OIDC claims
 
-Một SAML assertion hoặc JWT đã được phát trước Mover có thể còn được ứng dụng sử dụng trong session cục bộ. **Chữ ký hợp lệ không chứng minh thuộc tính quyền vẫn hiện hành**. Khi yêu cầu revoke quyền ngay, cần runtime authorization policy, session revocation hoặc TTL phù hợp; log cần thể hiện **đường kiểm chứng**.
+A SAML assertion or JWT issued prior to Mover may remain used by an app within a local session. **Valid signatures do not prove permission attributes remain current.** When immediate revocation is required, use runtime authorization policies, session revocation, or suitable TTLs; logs must show the **verification path**.
 
-## 14. RBAC, ABAC, PBAC: không chỉ có thay Group membership
+## 14. RBAC, ABAC, PBAC: beyond Group membership changes
 
-### RBAC: role membership và role definition
+### RBAC: role membership and role definitions
 
-RBAC thường liên quan **gán User/service principal vào role** hoặc **thay permission set của role**. Hai loại thay đổi phải được phân biệt:
+RBAC commonly involves **assigning Users/service principals to roles** or **changing a role's permission set**. Both must be distinguished:
 
 ~~~text
 ASSIGN_ROLE:
@@ -529,68 +529,68 @@ UPDATE_ROLE_DEFINITION:
     affected population potentially all current role members
 ~~~
 
-Thay role definition có thể **mở quyền đồng loạt** mà không tạo event cấp role riêng cho từng User. Log cần biết **policy blast radius**, effective time và PEP rollout.
+Changing a role definition can **expand permissions en masse** without emitting per-User role assignment events. Logs must capture **policy blast radius**, effective time, and PEP rollout.
 
-### ABAC: thuộc tính có thể thay quyền mà không có grant trực tiếp
+### ABAC: attributes can alter access without direct grants
 
-Giả sử rule cho phép export nếu subject.department=FINANCE, resource.classification=INTERNAL và subject.tenantId=resource.tenantId. Khi HR đổi department sang SUPPORT, quyền export có thể thay đổi **ngay tại PDP** dù không có Group removal.
+Suppose a rule permits export if `subject.department=FINANCE`, `resource.classification=INTERNAL`, and `subject.tenantId=resource.tenantId`. When HR updates department to `SUPPORT`, export rights can change **immediately at the PDP** with zero Group removals.
 
-Access change logging nên ghi:
+Access change logging should capture:
 
-- Thuộc tính **access-affecting** nào thay đổi, source/version/effectiveAt.
-- Policy ID/version phụ thuộc thuộc tính đó.
-- Phạm vi quyền có thể bị ảnh hưởng, không khẳng định tính đầy đủ khi không mô phỏng được.
-- PIP/PDP freshness và verification phù hợp.
+- Which **access-affecting** attribute changed, its source/version/`effectiveAt`.
+- Policy IDs/versions depending on that attribute.
+- Potentially affected access scope, without claiming completeness if unsimulatable.
+- PIP/PDP freshness and appropriate verification.
 
-Không tự kết luận mỗi thay đổi HR là một grant vật lý bị gỡ; có thể chỉ có **effective permission change**.
+Never assume every HR change equals removing a physical grant; it may be an **effective permission change**.
 
-### PBAC: policy change và decision provenance
+### PBAC: policy changes and decision provenance
 
-Khi policy engine đổi rule Permit/Deny, cần log **ai publish, ai review, phiên bản nào, source policy nào, rollout đến đâu, test evidence**. Log nên nối quyết định runtime về policy version đã dùng, đặc biệt khi có cache hoặc rollout theo nhiều vùng.
+When a policy engine changes Permit/Deny rules, log **who published, who reviewed, which version, which source policy, rollout status, and test evidence**. Logs should link runtime decisions back to the exact policy version used, especially across caches or multi-region rollouts.
 
-### Deny-overrides và phân quyền theo ngữ cảnh
+### Deny-overrides and contextual authorization
 
-Sự tồn tại của một role Permit không chứng minh User được truy cập nếu có **tenant isolation, Leaver hard guard, SoD hoặc resource-specific Deny**. Access change log nên phân biệt **grant exists** với **effective Permit**, tránh đánh giá sai khi role vẫn được lưu để phục vụ lịch sử nhưng action bị Deny theo lifecycle.
+Having a Permit role does not prove a User has access if **tenant isolation, Leaver hard guards, SoD, or resource-specific Denies** exist. Access change logs should separate **grant exists** from **effective Permit**, avoiding misinterpretation when historical roles stay stored yet actions are Denied by lifecycle.
 
-## 15. PAM/PIM, privileged access và emergency access
+## 15. PAM/PIM, privileged access, and emergency access
 
-Với quyền đặc quyền, nhật ký cần ghi không chỉ “đã cấp Admin” mà còn **eligibility, activation, session, authority, incident và kết quả thu hồi**.
+For privileged access, logs must capture not just "Admin granted," but also **eligibility, activation, sessions, authority, incidents, and revocation results**.
 
-### Những event quan trọng
+### Key events
 
-| Event | Ví dụ | Ý nghĩa kiểm toán |
+| Event | Example | Audit meaning |
 | --- | --- | --- |
-| PRIVILEGED_ELIGIBILITY_GRANTED | Minh được eligible CloudAdmin 30 ngày. | Khả năng kích hoạt trong tương lai, dù chưa active. |
-| PRIVILEGED_ACTIVATION_APPROVED | Activation 20 phút được Finance/Security duyệt. | Authority và giới hạn thời gian. |
-| PRIVILEGED_SESSION_STARTED | PAM session trên production resource. | Ai thực sự có một đường admin đang mở. |
-| PRIVILEGED_ROLE_ACTIVATED | Role/credential đã active ở target. | Phải phân biệt ack với khả năng thực thi thật. |
-| PRIVILEGED_ROLE_EXPIRED | Hết activation TTL. | Không mặc nhiên đóng mọi SSH/cloud sessions. |
-| PRIVILEGED_SESSION_TERMINATED | PAM đóng broker session. | Còn phải xét direct sessions ngoài PAM. |
-| EMERGENCY_ACCESS_USED | Break-glass account được dùng theo incident. | Kiểm điều kiện kích hoạt, custody, scope, hậu kiểm. |
-| ADMIN_POLICY_CHANGED | Actor sửa IAM policy/trust. | Có thể tạo đường privilege escalation gián tiếp. |
+| `PRIVILEGED_ELIGIBILITY_GRANTED` | Minh eligible for `CloudAdmin` 30 days. | Ability to activate later, though not yet active. |
+| `PRIVILEGED_ACTIVATION_APPROVED` | 20-minute activation approved by Finance/Security. | Authority and time limit. |
+| `PRIVILEGED_SESSION_STARTED` | PAM session on production resource. | Who actively holds an open admin path. |
+| `PRIVILEGED_ROLE_ACTIVATED` | Role/credential active at target. | Distinguish ack from real execution capability. |
+| `PRIVILEGED_ROLE_EXPIRED` | Activation TTL ended. | Does not inherently close all SSH/cloud sessions. |
+| `PRIVILEGED_SESSION_TERMINATED` | PAM closed broker session. | Must still check direct sessions outside PAM. |
+| `EMERGENCY_ACCESS_USED` | Break-glass account used per incident. | Audit trigger conditions, custody, scope, post-check. |
+| `ADMIN_POLICY_CHANGED` | Actor edited IAM policy/trust. | May create indirect privilege escalation paths. |
 
-### SoD và quyền tự phê duyệt
+### SoD and self-approval privileges
 
-Một người có thể sở hữu **normal account, admin account và một service principal**; log cần liên kết actor, beneficiary và authority để phát hiện **self-approval, tự sửa approver list, tự cấp GlobalAdmin hoặc tắt audit**. Một approval bằng hai account của cùng một người **không tự tạo hai approvers độc lập**.
+One person may own a **normal account, admin account, and service principal**; logs must join actor, beneficiary, and authority to catch **self-approval, editing approver lists, self-granting GlobalAdmin, or disabling audits**. Approval across two accounts of one human **does not create two independent approvers**.
 
-### Break-glass khi logging chính bị lỗi
+### Break-glass when primary logging fails
 
-Emergency access đôi khi phải hoạt động khi IdP/PAM hoặc log pipeline chính không khả dụng. Cần có **evidence/alternate logging được chuẩn bị trước**, ví dụ local protected audit và cơ chế đồng bộ sau sự cố. Điều này **không phải lý do vô hiệu mọi logging** hoặc cho requester tự xác nhận quyền vô thời hạn.
+Emergency access sometimes must operate when IdP/PAM or the main log pipeline is down. Prepare **alternate logging/evidence** beforehand, such as protected local audits synchronized post-incident. This is **never an excuse to disable all logging** or let requesters self-certify indefinite access.
 
-## 16. Machine identity và tài khoản dịch vụ trong access change log
+## 16. Machine identities and service accounts in access change logs
 
-Một workload không có HR employee record nhưng vẫn có quyền đọc/ghi dữ liệu hoặc deploy production. Access change log cần mô hình hóa **principal type** và **ownership**:
+A workload lacks an HR employee record yet still reads/writes data or deploys to production. Access change logs must model **principal types** and **ownership**:
 
-| Principal | Thay đổi cần log | Dữ liệu ownership |
+| Principal | Changes to log | Ownership data |
 | --- | --- | --- |
-| **Service account** | API key/role được cấp, rotate/revoke, scope thay đổi. | Service owner và application/asset record. |
-| **Cloud service principal** | Trust, role assignment, permission/condition thay đổi. | Tenant, workload owner, resource scope. |
-| **Kubernetes service account** | Namespace/role binding, token audience, trust policy. | Cluster namespace và service owner. |
-| **CI/CD runner** | Deploy permission, secret checkout, repository trust. | Pipeline/project owner và environment. |
-| **Device certificate identity** | Certificate issuance/revocation, enrollment/trust thay đổi. | DeviceId, CA, asset owner hoặc site owner. |
-| **Workload federation** | Issuer/subject/audience/trust conditions thay đổi. | Workload identity, host/runtime source, owner. |
+| **Service account** | API keys/roles granted, rotated/revoked, scope shifts. | Service owner and app/asset record. |
+| **Cloud service principal** | Trust, role assignments, permissions/conditions changed. | Tenant, workload owner, resource scope. |
+| **Kubernetes service account** | Namespace/role bindings, token audiences, trust policies. | Cluster namespace and service owner. |
+| **CI/CD runner** | Deploy permissions, secret checkouts, repo trusts. | Pipeline/project owner and environment. |
+| **Device certificate identity** | Cert issuance/revocation, enrollment/trust changes. | `DeviceId`, CA, asset owner or site owner. |
+| **Workload federation** | Issuer/subject/audience/trust conditions changed. | Workload identity, host/runtime source, owner. |
 
-### Một ví dụ quyền gián tiếp
+### An indirect access example
 
 ~~~text
 CI deployer service principal
@@ -599,38 +599,38 @@ CI deployer service principal
     -> can perform privileged action
 ~~~
 
-Log chỉ ghi direct role “DeployRunner” có thể bỏ sót **khả năng tự tăng quyền**. Thay đổi trust và IAM policy phải được coi là access-affecting, với risk tier và review thích hợp.
+Logging only the direct role `DeployRunner` misses **self-elevation capabilities**. Changes to trust and IAM policies must count as access-affecting, with matching risk tiers and reviews.
 
-### Owner nghỉ việc không đồng nghĩa xóa service
+### Owner departure does not mean deleting the service
 
-Khi nhân viên chịu trách nhiệm bot đã Leaver, có thể cần **chuyển service ownership, revoke quyền cá nhân, rotate credential mà người cũ biết, đánh giá trust và tiếp tục service hợp lệ**. Không tự DELETE machine identity production chỉ vì HR identity người chủ đã nghỉ.
+When a bot's responsible employee leaves, **transfer service ownership, revoke personal rights, rotate credentials known to the former owner, review trust, and keep valid services running**. Never `DELETE` production machine identities merely because their human owner left.
 
-### Secret rotation phải tránh ghi secret
+### Secret rotation must avoid logging secrets
 
-Event có thể ghi **secretRef, version/epoch, actor, scope, rotatedAt, previousCredentialRevokedAt và verification**. Không ghi plaintext secret, token, private key hoặc recovery phrase. Nếu phải điều tra sự cố lộ bí mật, log vẫn không được tái phát tán bí mật trong SIEM.
+Events can capture **secretRef, version/epoch, actor, scope, `rotatedAt`, `previousCredentialRevokedAt`, and verification**. Never log plaintext secrets, tokens, private keys, or recovery phrases. Even when investigating secret leaks, logs must never rebroadcast secrets into SIEM.
 
-## 17. Thiết kế event schema cho access change log
+## 17. Designing an access change log event schema
 
-Schema không cần sao chép toàn bộ bản ghi account hoặc permission. Nó cần **đủ để giải thích, kiểm chứng, truy vết và đối soát**.
+Schemas need not duplicate entire account or permission objects. They must hold **enough to explain, verify, trace, and reconcile**.
 
-### Các nhóm trường thiết yếu
+### Essential field groups
 
-| Nhóm | Trường minh họa | Ý nghĩa |
+| Group | Illustrative fields | Meaning |
 | --- | --- | --- |
-| **Envelope** | schemaVersion, eventId, eventType | Nhận diện event và phiên bản cấu trúc. |
-| **Thời gian** | occurredAt, recordedAt, effectiveAt, verifiedAt | Tách thời điểm nghiệp vụ, ghi log và xác minh. |
-| **Nguồn** | sourceSystem, sourceEventId, sourceVersion | Chứng minh provenance và ordering theo nguồn. |
-| **Chuỗi nhân quả** | correlationId, causationId, requestId, commandId | Nối request/approval/worker/target. |
-| **Danh tính** | actorRef, beneficiaryRef, targetPrincipalRef | Phân biệt người quyết định, người hưởng và account đích. |
-| **Thẩm quyền** | approverRef, authorityRef, approvalRef | Chứng minh nguồn phép và SoD. |
-| **Tài nguyên** | resourceRef, tenant, environment, entitlementRef | Biết quyền nào trên đối tượng nào. |
-| **Thao tác** | operation, accessPath, before, after | Diễn giải grant/revoke/modify. |
-| **Quy tắc** | policyId/version, riskTier, reasonCode | Giải thích lý do thay quyền. |
-| **Kết quả** | stage, result, targetStatus, errorCode | Không gộp approval với execution. |
-| **Bằng chứng** | targetSnapshotRef, verificationRef, scopeCoverage | Có thể chứng minh trạng thái thực tế. |
-| **Bảo vệ log** | integrityRef, logProducerIdentity, redactionPolicyVersion | Giúp đánh giá tính tin cậy và hạn chế dữ liệu. |
+| **Envelope** | `schemaVersion`, `eventId`, `eventType` | Identifies event and structure version. |
+| **Time** | `occurredAt`, `recordedAt`, `effectiveAt`, `verifiedAt` | Separates business time, logging time, and verification time. |
+| **Source** | `sourceSystem`, `sourceEventId`, `sourceVersion` | Proves provenance and source-specific ordering. |
+| **Causality** | `correlationId`, `causationId`, `requestId`, `commandId` | Connects request/approval/worker/target. |
+| **Identity** | `actorRef`, `beneficiaryRef`, `targetPrincipalRef` | Separates decider, recipient, and target account. |
+| **Authority** | `approverRef`, `authorityRef`, `approvalRef` | Proves permission basis and SoD. |
+| **Resource** | `resourceRef`, `tenant`, `environment`, `entitlementRef` | Identifies which access on which object. |
+| **Operation** | `operation`, `accessPath`, `before`, `after` | Interprets grant/revoke/modify. |
+| **Policy** | `policyId`/version, `riskTier`, `reasonCode` | Explains why access changed. |
+| **Outcome** | `stage`, `result`, `targetStatus`, `errorCode` | Prevents merging approval with execution. |
+| **Evidence** | `targetSnapshotRef`, `verificationRef`, `scopeCoverage` | Can prove actual state. |
+| **Log protection** | `integrityRef`, `logProducerIdentity`, `redactionPolicyVersion` | Supports assessing trustworthiness and data minimization. |
 
-### JSON event đầy đủ minh họa
+### Full illustrative JSON event
 
 ~~~json
 {
@@ -672,26 +672,26 @@ Schema không cần sao chép toàn bộ bản ghi account hoặc permission. N�
 }
 ~~~
 
-**Chú ý:** kết quả **OBSERVED_MATCH** ở ví dụ chỉ nói role direct đã mất theo API target. Trường **effectiveAccessResult = NOT_TESTED** cố ý ngăn kết luận rằng mọi token/session hoặc path khác đã bị chặn.
+**Note:** `OBSERVED_MATCH` here states only that the direct role disappeared per the target API. `effectiveAccessResult = NOT_TESTED` intentionally prevents concluding all tokens/sessions or other paths were blocked.
 
-### Event immutable và event correction
+### Immutable events and event corrections
 
-Một event audit đã ghi thường nên được **giữ nguyên, append correction/superseding event** thay vì sửa nội dung quá khứ để nó “trông đúng”. Nếu ban đầu mapping sai subject, tạo event **CORRECTION/INVALIDATION** có reference đến event cũ, người sửa, lý do và evidence, nhưng không âm thầm xóa lịch sử quyết định.
+Recorded audit events should generally be **preserved intact, appending correction/superseding events** instead of editing past records to "look right." If a subject was mapped wrongly initially, create a `CORRECTION`/`INVALIDATION` event referencing the old event, editor, reason, and evidence without silently erasing decision history.
 
 ### Schema evolution
 
-Khi bổ sung trường mới:
+When adding new fields:
 
-- Tăng schemaVersion theo chính sách.
-- Giữ tương thích với consumers hoặc có migration được quản lý.
-- Đánh dấu field bắt buộc và field tùy chọn rõ ràng.
-- Định nghĩa giá trị **UNKNOWN/NOT_APPLICABLE** thay vì dùng null một cách mơ hồ.
-- Bảo toàn semantics thời gian, status và principal references.
-- Test replay events cũ; không tự hiểu field thiếu là giá trị an toàn.
+- Increment `schemaVersion` per policy.
+- Maintain consumer compatibility or managed migrations.
+- Clearly distinguish required vs. optional fields.
+- Define explicit `UNKNOWN`/`NOT_APPLICABLE` values instead of ambiguous nulls.
+- Preserve temporal, status, and principal-reference semantics.
+- Test replaying old events; never assume missing fields imply safe values.
 
-## 18. Kiến trúc thu thập, xử lý và lưu access change logs
+## 18. Architecture for collecting, processing, and storing access change logs
 
-Một ứng dụng nhỏ có thể ghi audit vào database có transaction; hệ thống IAM lớn thường phải tổng hợp event từ **HR, IGA, IdP, PAM, SCIM connectors, cloud IAM, application logs và policy engine**.
+A small app may write audits into a transactional database; large IAM ecosystems aggregate events from **HR, IGA, IdP, PAM, SCIM connectors, cloud IAM, application logs, and policy engines**.
 
 ~~~mermaid
 flowchart LR
@@ -709,32 +709,32 @@ flowchart LR
     R --> A
 ~~~
 
-### Các thành phần và trách nhiệm
+### Components and responsibilities
 
-| Thành phần | Trách nhiệm | Rủi ro |
+| Component | Responsibility | Risk |
 | --- | --- | --- |
-| **Event producers** | Phát event có source ID/version và actor context. | App logging khác nhau, thiếu event quan trọng. |
-| **Collectors** | Nhận dữ liệu từ API/stream/log, xác minh nguồn, retry. | Bỏ mất event khi rate limit/network failure. |
-| **Normalizer** | Quy đổi schema, field meanings, tenant, identity mapping. | Gộp nhầm actor/beneficiary hoặc before/desiredAfter. |
-| **Durable stream/queue** | Đệm dữ liệu, xử lý bất đồng bộ, phân luồng. | Duplicate/out-of-order events, retention giới hạn. |
-| **Audit store** | Lưu bằng chứng chống sửa, hỗ trợ truy vấn/retention. | Privileged admin có thể sửa/xóa log nếu thiếu bảo vệ. |
-| **SIEM/detection** | Correlate và phát hiện cấp quyền bất thường. | False positives, thiếu context và alert fatigue. |
-| **Reconciliation engine** | So desired với observed/effective theo scope. | Connector coverage yếu tạo cảm giác sạch giả. |
-| **Reporting/export** | Cung cấp bằng chứng cho owner/auditor. | Rò rỉ PII, log secrets hoặc sai phạm vi xuất. |
+| **Event producers** | Emit events with source ID/version and actor context. | Apps log inconsistently, miss critical events. |
+| **Collectors** | Receive data from APIs/streams/logs, authenticate sources, retry. | Drop events on rate limits/network failures. |
+| **Normalizer** | Convert schemas, field meanings, tenants, identity mappings. | Conflate actor/beneficiary or before/`desiredAfter`. |
+| **Durable stream/queue** | Buffer data, handle async processing, route streams. | Duplicate/out-of-order events, bounded retention. |
+| **Audit store** | Store tamper-resistant evidence, support queries/retention. | Privileged admins alter/delete logs if unprotected. |
+| **SIEM/detection** | Correlate and detect anomalous access changes. | False positives, missing context, alert fatigue. |
+| **Reconciliation engine** | Compare desired vs. observed/effective within scope. | Weak connector coverage creates false clean state. |
+| **Reporting/export** | Deliver evidence to owners/auditors. | Leak PII, log secrets, or export out-of-scope data. |
 
-### Không chỉ có “logging enabled”
+### Beyond "logging enabled"
 
-Một hệ thống báo “audit enabled” nhưng log chỉ nằm trên cùng máy chủ mà admin đang có quyền xóa file có thể **không đáp ứng yêu cầu điều tra đặc quyền**. Cần xem **đường vận chuyển, tính toàn vẹn, quyền admin, chính sách retention và khả năng phát hiện mất sự kiện**.
+A system saying "audit enabled" where logs sit on the same server an admin can delete files from may **fail privileged-investigation requirements**. Inspect **transport paths, integrity, admin privileges, retention policies, and missing-event detection**.
 
-### Sự kiện target có thể độc lập với IAM
+### Target events can occur independently of IAM
 
-Một admin có thể cấp direct grant trong SaaS console, **không đi qua IGA**. Nếu chỉ thu log từ IGA, thay đổi này biến mất khỏi audit IAM. Cần **target-native audit events, connector readback, cloud policy history hoặc reconciliation** theo khả năng từng hệ thống.
+An admin can grant a direct permission inside a SaaS console **bypassing IGA**. Collecting logs only from IGA misses that change. Capture **target-native audit events, connector readbacks, cloud policy histories, or reconciliation** per each system's capabilities.
 
-## 19. Bảo đảm không mất log: transaction, outbox và durability
+## 19. Guaranteeing zero lost logs: transactions, outboxes, and durability
 
-Một câu hỏi khó: sau khi cập nhật quyền thành công, hệ thống **crash trước khi gửi log** thì sao?
+A hard question: after updating permissions succeeds, what if the system **crashes before sending the log**?
 
-### Lỗi dual-write
+### Dual-write failure
 
 ~~~text
 1) Database UPDATE grant -> COMMIT SUCCESS
@@ -744,11 +744,11 @@ Result:
     Access changed, audit event missing.
 ~~~
 
-Nếu làm ngược lại, hệ thống có thể ghi event “GRANTED” nhưng giao dịch cập nhật quyền rollback. Khi đó audit **khẳng định sai trạng thái thực**.
+Doing the reverse can record `"GRANTED"` before the permission transaction rolls back, making the audit **assert a false actual state**.
 
-### Transactional outbox (khi cùng transactional datastore)
+### Transactional outbox (when sharing a transactional datastore)
 
-Một mô hình hữu ích là ghi **business change + outbox event** trong cùng transaction cục bộ:
+A useful pattern writes **business change + outbox event** inside the same local transaction:
 
 ~~~text
 BEGIN TRANSACTION
@@ -770,39 +770,39 @@ OUTBOX RELAY:
     retry with same eventId when delivery uncertain
 ~~~
 
-**Outbox không tự tạo giao dịch phân tán với target SaaS.** Nếu command được gửi tới SCIM API, phải log command attempt, target response/readback và reconciliation riêng. Outbox cũng không tự bảo đảm **exactly-once delivery** tới mọi consumer; nên thiết kế **at-least-once + idempotent processing** khi phù hợp.
+**Outbox does not create a distributed transaction with target SaaS.** Commands sent to SCIM APIs still need command attempt logs, target responses/readbacks, and reconciliation. Nor does outbox automatically guarantee **exactly-once delivery** to every consumer; design **at-least-once + idempotent processing** where appropriate.
 
-### Nếu source không hỗ trợ outbox
+### When sources do not support outboxes
 
-- Thu **native audit log** qua API/stream, theo checkpoint/sequence/cursor có kiểm chứng.
-- Nếu ứng dụng không có event, dùng **periodic snapshot/diff** để phát hiện thay đổi; ghi rõ **observedAt** và không đoán actor nếu không có dữ liệu.
-- Với cloud control plane, lấy change events và policy/state readback theo tính năng có sẵn.
-- Giám sát collector freshness, dead-letter queue, skipped pages, API permissions.
-- Có alert nếu một nguồn bắt buộc không phát event trong khoảng được mong đợi, nhưng phân biệt **không có event** với **đường thu thập đã hỏng**.
+- Pull **native audit logs** via API/streams using verified checkpoints/sequences/cursors.
+- If apps lack events, run **periodic snapshots/diffs** to detect changes; log `observedAt` explicitly without guessing actors when data is absent.
+- For cloud control planes, pull change events and policy/state readbacks per available features.
+- Monitor collector freshness, dead-letter queues, skipped pages, and API permissions.
+- Alert if a mandatory source emits zero events over an expected window, distinguishing **no events** from **broken collection**.
 
-### Thay đổi quyền và log có thể thất bại khác nhau
+### Permission changes and logging can fail independently
 
-| Thay quyền | Ghi log | Phản ứng hợp lý |
+| Access change | Logging | Reasonable reaction |
 | --- | --- | --- |
-| Thành công | Thành công | Tiếp tục readback/verification. |
-| Thất bại | Thành công | Giữ event FAILED/PENDING; không báo grant đã tồn tại. |
-| Thành công | Ghi log thất bại | Cần durable local record/compensating reconciliation, alert nghiêm trọng. |
-| Không rõ | Có event attempt | Readback và đối soát; không retry mù tác vụ không idempotent. |
-| Không rõ | Không có evidence đáng tin | Điều tra nguồn và target state; không kết luận sạch quyền. |
+| Succeeded | Succeeded | Proceed to readback/verification. |
+| Failed | Succeeded | Retain `FAILED`/`PENDING` event; do not claim grant exists. |
+| Succeeded | Failed | Require durable local record/compensating reconciliation, severe alert. |
+| Unknown | Attempt event exists | Read back and reconcile; do not blindly retry non-idempotent tasks. |
+| Unknown | No trusted evidence | Investigate source and target state; never declare clean. |
 
-## 20. Idempotency, out-of-order và duplicate access events
+## 20. Idempotency, out-of-order, and duplicate access events
 
-Trong kiến trúc event-driven, **duplicate messages** là tình huống bình thường có thể xảy ra. Log phải tránh biến một command retry thành **nhiều thay đổi quyền giả**.
+In event-driven architectures, **duplicate messages** are normal occurrences. Logs must avoid turning one command retry into **multiple bogus permission changes**.
 
-### Ba cấp cần phân biệt
+### Three levels to distinguish
 
-1. **Event delivery:** cùng eventId đến hai lần, consumer có thể deduplicate.
-2. **Command execution:** cùng commandId retry, target có thể đã thực hiện; cần readback/idempotency.
-3. **Business intent:** cùng requestId có thể hợp lệ phát nhiều command khác nhau nếu thay nhiều target.
+1. **Event delivery:** same `eventId` arrives twice; consumers can deduplicate.
+2. **Command execution:** same `commandId` retries; target may already have applied it; needs readback/idempotency.
+3. **Business intent:** same `requestId` validly emits multiple distinct commands across targets.
 
-Không dùng eventId giống commandId nếu chúng có semantics khác nhau; việc một yêu cầu sinh nhiều events không phải duplicate.
+Do not set `eventId` equal to `commandId` when semantics differ; one request spawning multiple events is not duplication.
 
-### Tình huống nhận sai thứ tự
+### Out-of-order arrival scenario
 
 ~~~text
 HR sourceVersion 101: JOINER -> grant FinanceReader
@@ -818,35 +818,35 @@ Required:
     record superseded commands and actual target state.
 ~~~
 
-### Quy tắc xử lý
+### Handling rules
 
-- Giữ **sourceVersion, effectiveAt, receivedAt** theo nguồn có thẩm quyền.
-- Khi có state machine, những event trạng thái cuối như revoked/terminated **không bị hồi sinh bởi retry cũ**.
-- Dùng **optimistic concurrency/version guard** tại target nếu hỗ trợ.
-- Không giả định tất cả nguồn dùng một global counter: HR v103 không thể đem so trực tiếp với SCIM ETag v8 như cùng loại.
-- Có khả năng **replay event để tái dựng**, nhưng replay không được thực hiện lại quyền ngoài ý muốn khi job chỉ dành cho audit.
-- Một event correction/retraction phải ghi liên kết với original event thay vì tự xóa.
+- Preserve `sourceVersion`, `effectiveAt`, and `receivedAt` per authoritative source.
+- With state machines, terminal events like revoked/terminated **must not be resurrected by stale retries**.
+- Use **optimistic concurrency/version guards** at targets when supported.
+- Never assume all sources share one global counter: HR v103 cannot be directly compared to SCIM ETag v8 as the same type.
+- Support **replaying events for reconstruction**, without unintendedly re-executing provisioning on audit-only jobs.
+- Correction/retraction events must link to original events rather than deleting them.
 
-### Event dedupe cần giữ bằng chứng
+### Event deduplication must preserve evidence
 
-Deduplicate ở consumer để **tránh đếm hai lần cùng event**; vẫn có thể lưu số lần retry/delivery attempt trong operational metrics riêng. Nếu thật sự có hai hành động cấp quyền độc lập, chúng phải là **hai event nghiệp vụ** dù cùng beneficiary và role.
+Deduplicate at consumers to **avoid double-counting the same event**; still track retries/delivery attempts in separate operational metrics. Two genuinely independent grant actions must carry **two distinct business events** despite matching beneficiary and role.
 
-## 21. Thời gian và độ trễ trong access change log
+## 21. Time and latency in access change logs
 
-Trong JML, **thời điểm có hiệu lực** cực kỳ quan trọng. Cần phân biệt:
+In JML, **effective timestamps** are paramount. Distinguish:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| **businessEffectiveAt** | Quyền đáng lẽ thay đổi theo nghiệp vụ lúc nào. | Leaver 17:00. |
-| **sourceOccurredAt** | HR/IGA/target ghi sự kiện gốc lúc nào. | HR gửi 16:55. |
-| **producedAt** | Producer tạo log lúc nào. | IGA phát event 16:56. |
-| **ingestedAt** | Collector nhận log lúc nào. | SIEM nhận 17:05. |
-| **attemptedAt** | Connector gửi lệnh lúc nào. | 17:01. |
-| **targetAcknowledgedAt** | Target trả phản hồi lúc nào. | 17:01:02. |
-| **observedAt** | Readback target được thực hiện lúc nào. | 17:01:10. |
-| **effectiveVerifiedAt** | Kiểm tra quyền thực tế kết thúc lúc nào. | 17:03. |
+| **businessEffectiveAt** | When access should legally/operationally change. | Leaver 17:00. |
+| **sourceOccurredAt** | When HR/IGA/target recorded the original event. | HR submitted 16:55. |
+| **producedAt** | When the producer generated the log. | IGA emitted event 16:56. |
+| **ingestedAt** | When the collector received the log. | SIEM received 17:05. |
+| **attemptedAt** | When the connector sent the command. | 17:01. |
+| **targetAcknowledgedAt** | When the target responded. | 17:01:02. |
+| **observedAt** | When target readback ran. | 17:01:10. |
+| **effectiveVerifiedAt** | When actual-access testing finished. | 17:03. |
 
-### Đo lag cần nêu rõ mẫu số và loại thời gian
+### Measuring lag requires naming denominators and time types
 
 ~~~text
 Leaver required deadline = businessEffectiveAt + allowedSla
@@ -857,30 +857,30 @@ Verified revocation latency = effectiveVerifiedAt - businessEffectiveAt
 Collector ingestion lag = ingestedAt - producedAt
 ~~~
 
-Các phép đo này chỉ có nghĩa khi **đồng bộ thời gian đủ tin cậy, nguồn được xác minh và timezone nhất quán**. Log có thể chứa clock skew; không lấy chênh lệch âm bất thường làm “thu hồi trước khi có sự kiện” nếu hệ thống lệch đồng hồ.
+These measurements hold meaning only with **reliable clock synchronization, verified sources, and consistent timezones**. Logs can carry clock skew; never treat abnormal negative deltas as "revoked before the event occurred" when hosts have skewed clocks.
 
-### Event time khác processing time
+### Event time vs. processing time
 
-Một event HR phát vào ngày trước nhưng collector chỉ nhận hôm sau có **occurredAt cũ, ingestedAt mới**. Truy vấn theo thời gian sự kiện có thể cần late-arrival handling; truy vấn theo ingestion có thể phát hiện pipeline chậm. **Cả hai có giá trị**, không gộp thành một cột time.
+An HR event emitted yesterday yet received by a collector today has an **old `occurredAt` and recent `ingestedAt`**. Event-time queries need late-arrival handling; ingestion-time queries detect slow pipelines. **Both are valuable**; never collapse them into one time column.
 
-## 22. Tính toàn vẹn và chống sửa/xóa nhật ký
+## 22. Integrity and preventing log alteration/deletion
 
-Audit log có giá trị thấp nếu người được cấp admin có thể **sửa/xóa bằng chứng về chính thao tác của họ** mà không bị phát hiện.
+Audit logs lose value if someone granted admin rights can **alter or delete evidence of their own actions** undetected.
 
-### Những mục tiêu cần đạt
+### Goals to meet
 
-1. **Append-only hoặc immutable retention** trong phạm vi hệ thống hỗ trợ.
-2. **Tách quyền** người quản trị IAM với người được phép sửa/cấu hình audit storage.
-3. **Chống xóa và sửa âm thầm** bằng cơ chế lưu trữ, quyền hệ thống và bằng chứng toàn vẹn.
-4. **Kiểm soát đường ingest**: producer authentication, signing/integrity, TLS và schema validation.
-5. **Kiểm chứng completeness**: sequence gaps, cursor, expected heartbeats và collector health.
-6. **Giữ lịch sử thay đổi policy logging/retention** như một sự kiện đặc quyền cần review.
-7. **Đảm bảo backup/DR và khả năng phục hồi** đủ cho yêu cầu điều tra.
-8. **Quản lý xuất chứng cứ** có approver, scope, chain of custody và access log riêng.
+1. **Append-only or immutable retention** within system capabilities.
+2. **Separation of duties** between IAM administrators and personnel allowed to edit/configure audit storage.
+3. **Prevent silent deletion and alteration** via storage controls, system permissions, and integrity proofs.
+4. **Control the ingest path**: producer authentication, signing/integrity, TLS, and schema validation.
+5. **Verify completeness**: sequence gaps, cursors, expected heartbeats, and collector health.
+6. **Retain change history of logging/retention policies** as privileged events needing review.
+7. **Ensure backup/DR and recovery capability** sufficient for investigations.
+8. **Govern evidence exports** with approvers, scopes, chain of custody, and dedicated access logs.
 
-### Hash chain và signatures
+### Hash chains and signatures
 
-Một thiết kế có thể tạo chuỗi băm:
+A design can construct a hash chain:
 
 ~~~text
 recordHash[i] = HASH(
@@ -892,93 +892,93 @@ periodically:
     store checkpoint independently
 ~~~
 
-**Hash chain không tự bảo đảm log không bị xóa**: người có quyền sửa cả log và checkpoint có thể tạo lại chuỗi. Cần **trust anchor độc lập, hạn chế quyền, retention bất biến, checkpoint/backup bên ngoài và cơ chế kiểm chứng**. Tương tự, chữ ký số chỉ có giá trị khi private key và quy trình phát hành được bảo vệ.
+**A hash chain alone does not guarantee logs cannot be deleted**: anyone holding permissions over both logs and checkpoints can rebuild the chain. Require **independent trust anchors, restricted permissions, immutable retention, external checkpoints/backups, and verification mechanisms**. Likewise, digital signatures hold value only when private keys and issuance flows are protected.
 
-### Không ghi dữ liệu chưa xác minh như bằng chứng chắc chắn
+### Do not record unverified data as indisputable proof
 
-Nếu producer do attacker kiểm soát, log do chính producer tạo có thể sai dù lưu trữ bất biến. Khi điều tra quyền nhạy cảm, nên **correlate nhiều nguồn độc lập**: IGA decision, target cloud audit, session log, network/API evidence và readback.
+If an attacker controls a producer, logs generated by that producer can be false despite immutable storage. For sensitive permissions, **correlate multiple independent sources**: IGA decisions, target cloud audits, session logs, network/API evidence, and readbacks.
 
-### Không xóa dấu vết khi sửa lỗi
+### Never erase trails when fixing errors
 
-Nếu event sai do bug mapping hoặc timezone, thực hiện **correction event** và ghi rõ phương pháp/nguồn; không âm thầm sửa bản ghi gốc rồi tuyên bố lịch sử không đổi.
+If an event is wrong due to a mapping or timezone bug, emit a **correction event** detailing the method/source; never silently edit the original record and claim history never changed.
 
-## 23. Privacy, data minimization, masking và retention
+## 23. Privacy, data minimization, masking, and retention
 
-Access change log có thể chứa dữ liệu nhạy cảm về nhân viên, ứng dụng, group đặc quyền, resource và account hành chính. Việc “audit” không cho phép thu thập vô hạn mọi thứ.
+Access change logs hold sensitive facts about staff, applications, privileged groups, resources, and administrative accounts. "Auditing" does not license unbounded collection.
 
-### Không bao giờ vô tình log
+### Never accidentally log
 
-- **Password**, security answers, recovery codes, MFA seed/OTP.
-- **Raw OAuth access/refresh/ID token** hoặc bearer session cookie.
-- **Private key, secret API key, SSH private key, certificate key material**.
-- **Authorization header, full request body** có credential hoặc PII.
-- **SCIM User object toàn bộ** khi chỉ cần Group ID và member ID.
-- **Nội dung dữ liệu khách hàng/báo cáo** khi thay đổi chỉ là permission.
-- **Device fingerprint/vị trí cá nhân** không phục vụ mục đích kiểm toán đã định.
+- **Passwords**, security answers, recovery codes, MFA seeds/OTPs.
+- **Raw OAuth access/refresh/ID tokens** or bearer session cookies.
+- **Private keys, secret API keys, SSH private keys, certificate key material**.
+- **Authorization headers, full request bodies** containing credentials or PII.
+- **Entire SCIM User objects** when only Group ID and member ID are needed.
+- **Customer/report data contents** when the change is solely a permission.
+- **Device fingerprints/personal locations** outside defined audit purposes.
 
-### Kỹ thuật bảo vệ
+### Protection techniques
 
-| Cách làm | Ví dụ | Lưu ý |
+| Practice | Example | Note |
 | --- | --- | --- |
-| **Allowlist logging** | Chỉ ghi entitlementRef, identityRef, operation và kết quả. | An toàn hơn thu toàn payload rồi cố redact. |
-| **Pseudonymization/reference** | Dùng stable ID thay vì lặp tên/email trong mọi event. | Vẫn là dữ liệu có thể liên hệ tới cá nhân; cần bảo vệ. |
-| **Masking/redaction** | Che một phần nhãn/thuộc tính nhạy cảm. | Không được làm mất khả năng điều tra cần thiết. |
-| **Separate evidence store** | Log tham chiếu snapshot được bảo vệ riêng. | Kiểm soát quyền truy cập, retention và integrity riêng. |
-| **Encryption at rest/in transit** | TLS và storage encryption. | Không thay thế access control. |
-| **RBAC/ABAC cho người đọc log** | Auditor xem summary; incident responder xem chi tiết theo case. | Có audit cả việc truy cập/xuất log. |
-| **Retention policy** | Giữ theo rủi ro, hợp đồng và nghĩa vụ áp dụng. | Không invent một thời hạn chung cho mọi pháp luật. |
-| **Legal hold** | Giữ bản ghi liên quan điều tra vượt lịch xóa thông thường khi hợp lệ. | Có owner, scope và cơ chế gỡ hold đúng thẩm quyền. |
+| **Allowlist logging** | Record only `entitlementRef`, `identityRef`, operation, and result. | Safer than collecting full payloads then attempting redaction. |
+| **Pseudonymization/reference** | Use stable IDs instead of repeating names/emails in every event. | Still personal-linkable data; requires protection. |
+| **Masking/redaction** | Mask sensitive portions of labels/attributes. | Must not destroy required investigative capability. |
+| **Separate evidence store** | Logs reference protected snapshots stored separately. | Independent access control, retention, and integrity. |
+| **Encryption at rest/in transit** | TLS and storage encryption. | Does not replace access control. |
+| **RBAC/ABAC for log readers** | Auditors see summaries; incident responders see case details. | Audit log reading/exporting too. |
+| **Retention policy** | Retain per risk, contract, and applicable obligations. | Never invent one universal legal duration. |
+| **Legal hold** | Preserve investigation-relevant records past normal deletion when valid. | Requires owner, scope, and authorized hold release. |
 
-### Mâu thuẫn giữ lâu và quyền xóa dữ liệu
+### Tension between long retention and data erasure rights
 
-Log có thể phải được giữ theo nghĩa vụ kiểm toán, đồng thời dữ liệu cá nhân cần xử lý phù hợp chính sách và luật áp dụng. Cần **data classification, retention schedules, minimization, legal hold, role-based access và review định kỳ**. Không tự khẳng định “audit log không bao giờ được xóa” hoặc “mọi log phải xóa ngay khi Leaver” trong mọi bối cảnh.
+Logs may require retention for audit obligations while personal data must follow applicable policies and laws. Enforce **data classification, retention schedules, minimization, legal holds, role-based access, and periodic reviews**. Never declare "audit logs can never be deleted" or "all logs must vanish immediately upon Leaver" universally.
 
-### SIEM cũng là tài nguyên nhạy cảm
+### SIEM is also a sensitive resource
 
-Một attacker đọc log có thể tìm **tên tài nguyên, role admin, quy trình approval, incident timing** để hỗ trợ tấn công. Audit system cần **least privilege, MFA, SoD, export approval, monitoring và secret detection** như các hệ thống trọng yếu khác.
+An attacker reading logs discovers **resource names, admin roles, approval workflows, and incident timing** to aid attacks. Audit systems need **least privilege, MFA, SoD, export approvals, monitoring, and secret detection** just like other critical systems.
 
-## 24. Monitoring: phát hiện bất thường từ access change log
+## 24. Monitoring: detecting anomalies from access change logs
 
-### Các mẫu đáng cảnh báo
+### Alert-worthy patterns
 
-| Mẫu | Rủi ro giả thuyết | Cần xác minh |
+| Pattern | Risk hypothesis | What to verify |
 | --- | --- | --- |
-| Grant GlobalAdmin ngoài approval workflow | Privilege escalation. | Break-glass, source authority, target audit, owner. |
-| User tự approve quyền của chính mình | SoD/self-approval. | Linked IAM identities, delegation, policy exceptions. |
-| Group admin cấp quyền cho Leaver | Stale grant hoặc bypass JML. | lifecycle sourceVersion/effectiveAt, target state. |
-| FinanceExporter xuất hiện trở lại sau Mover revoke | Regrant/drift. | Source job/version, role mapping, direct grants. |
-| Policy đổi Permit rộng hơn vào ban đêm | Unauthorized broad access. | Change window, approval, resource scope, actor. |
-| Service principal được cấp tenant-wide role | Workload overprivilege. | Trust, owner, môi trường và necessity. |
-| Một người cấp role rồi tắt audit | Che giấu hành vi. | Actor/SoD, log pipeline gap, independent audit. |
-| Emergency access không có incident binding | Break-glass misuse. | Quy trình offline/custody hợp lệ có tồn tại không. |
-| Revoke command ack nhưng readback vẫn có grant | Provisioning failure/residual access. | Target API, cache, retry, direct path. |
-| SCIM Group đổi ngoài IAM | Drift hoặc thao tác admin trực tiếp. | Target-native logs và authority. |
-| Số event của target giảm đột ngột | Logging outage, disable hoặc collector failure. | Health/sequence/checkpoints, không tự kết luận không có thay đổi. |
-| Cấp quyền ngắn hạn liên tục sát expiry | JIT/session abuse hoặc workflow bất thường. | Nhu cầu nghiệp vụ, policy, actor, audit. |
+| `GlobalAdmin` granted outside approval workflow | Privilege escalation. | Break-glass, source authority, target audit, owner. |
+| User self-approves own permissions | SoD/self-approval. | Linked IAM identities, delegation, policy exceptions. |
+| Group admin grants access to a Leaver | Stale grant or JML bypass. | Lifecycle `sourceVersion`/`effectiveAt`, target state. |
+| `FinanceExporter` reappears after Mover revoke | Re-grant/drift. | Source job/version, role mapping, direct grants. |
+| Policy widens Permit overnight | Unauthorized broad access. | Change window, approval, resource scope, actor. |
+| Service principal granted tenant-wide role | Workload overprivilege. | Trust, owner, environment, and necessity. |
+| One person grants role then disables audit | Concealing actions. | Actor/SoD, log pipeline gap, independent audit. |
+| Emergency access lacks incident binding | Break-glass misuse. | Whether valid offline/custody process existed. |
+| Revoke command acked yet readback retains grant | Provisioning failure/residual access. | Target API, cache, retry, direct path. |
+| SCIM Group modified outside IAM | Drift or direct admin edit. | Target-native logs and authority. |
+| Target event count drops abruptly | Logging outage, disablement, or collector failure. | Health/sequences/checkpoints; do not assume zero changes. |
+| Repeated short-lived grants near expiry | JIT/session abuse or workflow anomaly. | Business need, policy, actor, audit. |
 
-**Cảnh báo là bằng chứng điều tra, không phải kết luận tự động rằng actor đã có hành vi gian lận.** Với các nguồn như IP, giờ hoạt động hoặc địa điểm, có thể có lý do hợp lệ. Cần kết hợp incident context, approval và target evidence.
+**Alerts are investigative leads, not automatic verdicts of fraud.** Signals like IP, time of day, or location may have valid explanations. Combine incident context, approvals, and target evidence.
 
 ### Risk-based prioritization
 
-Ưu tiên cao hơn đối với **privileged roles, financial approvals, dữ liệu nhạy cảm, production access, cross-tenant trust, khả năng sửa audit hoặc tự cấp quyền**. Một thay đổi birthright Group bình thường có thể theo luồng tự động, còn grant GlobalAdmin thiếu approval nên được xem xét nhanh.
+Prioritize **privileged roles, financial approvals, sensitive data, production access, cross-tenant trusts, audit-editing rights, and self-grants**. Normal birthright Group updates can flow automatically, whereas unapproved `GlobalAdmin` grants warrant rapid review.
 
-### Detection không thay preventive control
+### Detection does not replace preventive controls
 
-Nếu hệ thống chỉ tạo SIEM alert **sau khi** một người tự approve và release payment, nó không thay thế **SoD enforcement tại workflow/resource**. Kết hợp **preventive, detective và corrective controls**, và log kết quả của từng lớp.
+Raising a SIEM alert **after** someone self-approves and releases a payment does not replace **SoD enforcement at workflows/resources**. Combine **preventive, detective, and corrective controls**, logging outcomes at every layer.
 
-## 25. Access review, reconciliation và chứng minh quyền đã hội tụ
+## 25. Access reviews, reconciliation, and proving permission convergence
 
-Access review thường tạo các quyết định **Retain, Revoke, Modify, Investigate hoặc Exception**. Access change log cần bảo đảm:
+Access reviews typically yield **Retain, Revoke, Modify, Investigate, or Exception** decisions. Access change logs must ensure:
 
-1. Reviewer có authority phù hợp resource/tenant và không vi phạm SoD.
-2. Quyết định gắn **reviewItemId/snapshotId/policyVersion**.
-3. Remediation task có grant/path scope rõ ràng.
-4. Target operation đã hoàn tất hoặc có lỗi cụ thể.
-5. Target readback/verification cho biết **quyền hiệu lực** theo phạm vi cần thu hồi.
-6. Nếu còn đường khác, event không được đánh dấu “toàn quyền đã thu hồi”.
-7. Những quyết định trên snapshot cũ sau Mover/Leaver phải được **revalidate**, tránh tái cấp quyền trái chính sách.
+1. Reviewers hold authority for the resource/tenant without SoD violations.
+2. Decisions link `reviewItemId`/`snapshotId`/`policyVersion`.
+3. Remediation tasks carry explicit grant/path scope.
+4. Target operations completed or logged concrete errors.
+5. Target readback/verification reflects **effective access** within revocation scope.
+6. If other paths remain, events are never marked "all access revoked."
+7. Decisions made on stale snapshots after Mover/Leaver are **revalidated**, avoiding policy-violating re-grants.
 
-### Reconciliation không phải “so hai list tên role”
+### Reconciliation is not "comparing two role-name lists"
 
 ~~~text
 Desired:
@@ -997,17 +997,17 @@ Reconciliation:
     Verify: export denied; read still permitted if policy allows
 ~~~
 
-**Một log chỉ ghi Group removal không bắt được direct ACL tồn dư** nếu target inventory không bao phủ. Cần biết **coverage và source freshness**, không tuyên bố “zero drift” khi ứng dụng không thể cung cấp grants.
+**Logs recording only Group removals miss residual direct ACLs** if target inventories omit them. Know **coverage and source freshness**, never claiming "zero drift" when an app cannot report its grants.
 
-### Coverage phải đi cùng kết luận
+### Coverage must accompany conclusions
 
-Nếu 80% target apps có connector/audit readback, báo cáo có thể nêu **80% coverage** nhưng không được suy rằng 20% còn lại không có thay đổi trái phép. Ghi **missing sources, permissions, pagination gaps và unverifiable targets** trong audit control report.
+If 80% of target apps provide connector/audit readbacks, reports can state **80% coverage**, but must never infer the remaining 20% lack unauthorized changes. Document **missing sources, permission gaps, pagination gaps, and unverifiable targets** in audit control reports.
 
-## 26. Pseudocode: ghi access change log an toàn
+## 26. Pseudocode: writing access change logs safely
 
-Các đoạn sau là **mã giả kiến trúc**. Chúng không phải API production hoặc schema chuẩn của SCIM/OIDC/SAML.
+The following are **architectural pseudocode**, not production APIs or SCIM/OIDC/SAML standards.
 
-### 26.1. Ghi quyết định cấp quyền
+### 26.1. Recording an access grant decision
 
 ~~~text
 requestAccessChange(actorAuthn, beneficiaryRef, grantRequest):
@@ -1051,15 +1051,15 @@ requestAccessChange(actorAuthn, beneficiaryRef, grantRequest):
     return decision
 ~~~
 
-### Những bảo đảm của đoạn trên
+### Guarantees of the snippet above
 
-- **Actor** không bị nhầm với **beneficiary** hoặc approval authority.
-- **JML sourceVersion** và policy version được lưu cùng quyết định.
-- **Business change + outbox** nhất quán trong một transaction cục bộ.
-- Một approval không tự ghi event **TARGET_VERIFIED** trước khi đọc trạng thái target.
-- Không đưa secret/token hoặc toàn bộ HR record vào payload audit.
+- **Actor** is not conflated with **beneficiary** or approval authority.
+- **JML `sourceVersion`** and policy version are persisted alongside the decision.
+- **Business change + outbox** stay consistent within a local transaction.
+- An approval never prematurely logs `TARGET_VERIFIED` prior to reading target state.
+- No secrets/tokens or full HR records enter the audit payload.
 
-### 26.2. Thực thi provisioning và ghi kết quả
+### 26.2. Executing provisioning and recording results
 
 ~~~text
 applyAccessChange(command):
@@ -1118,9 +1118,9 @@ applyAccessChange(command):
            else PARTIAL_FAILURE_OR_UNKNOWN
 ~~~
 
-**Nếu GET readback cũng lỗi**, không trả VERIFIED; ghi **UNKNOWN/INCOMPLETE**, phân biệt lỗi xác minh với việc target thực sự không còn grant.
+**If GET readback also fails**, never return `VERIFIED`; record `UNKNOWN`/`INCOMPLETE`, distinguishing verification errors from confirmed absence of the grant.
 
-### 26.3. Nhận event trùng hoặc đến muộn
+### 26.3. Receiving duplicate or late events
 
 ~~~text
 ingestAccessEvent(event):
@@ -1142,9 +1142,9 @@ ingestAccessEvent(event):
     return INGESTED
 ~~~
 
-Một **event audit đến muộn vẫn là bằng chứng lịch sử**; không vứt bỏ mà không ghi nhận. Chỉ không được để nó **thay thế desired/current state** hoặc tái cấp quyền trái policy.
+A **late audit event remains historical evidence**; do not discard it unrecorded. Simply prevent it from **overwriting desired/current state** or re-granting access against policy.
 
-### 26.4. Đánh dấu verified có phạm vi
+### 26.4. Marking scoped verification
 
 ~~~text
 verifyRevocation(caseId):
@@ -1174,37 +1174,37 @@ verifyRevocation(caseId):
     return VERIFIED_FOR_DECLARED_SCOPE_ONLY
 ~~~
 
-**Verified luôn có phạm vi.** Một negative test tại Finance API không chứng minh mọi ứng dụng khác đã thu hồi.
+**Verified is always scoped.** One negative test at Finance API does not prove all other apps revoked access.
 
-## 27. Failure modes và cách ghi log trung thực
+## 27. Failure modes and honest logging
 
-| Mã lỗi/tình huống | Kết luận sai thường gặp | Kết quả cần ghi và xử lý |
+| Error/scenario | Common wrong conclusion | What to log and do |
 | --- | --- | --- |
-| **Collector timeout** | Không có event mới nghĩa là không có thay quyền. | SOURCE_UNAVAILABLE / INGESTION_LAG, kiểm cursor. |
-| **HTTP 204 từ SCIM** | Mọi quyền của subject đã mất. | ACKNOWLEDGED, chờ readback và test. |
-| **Target API trả 403** | Subject chắc chắn không có quyền. | Phân biệt 403 do thiếu connector permission với 403 khi test action. |
-| **SCIM 404** | Account chắc chắn đã xóa. | Kiểm đúng tenant/ID, quyền connector, trạng thái target. |
-| **Response timeout sau PATCH** | Lệnh chưa được thực hiện nên cứ PATCH lại. | UNKNOWN_RESULT, GET/readback trước retry. |
-| **API phân trang thiếu trang cuối** | Không còn direct grants ở trang chưa đọc. | SNAPSHOT_INCOMPLETE, không certify. |
-| **Group nested không được expand** | User không có quyền kế thừa. | COVERAGE_GAP, điều tra effective mapping. |
-| **Một email trùng hai identities** | Chọn identity bất kỳ để ghép log. | IDENTITY_UNRESOLVED, giữ raw namespaces an toàn. |
-| **Clock skew** | Target đổi quyền trước request không thể giải thích. | Giữ eventAt/observedAt/ingestedAt và clock quality. |
-| **Producer bị tấn công** | Log do producer gửi luôn đáng tin tuyệt đối. | Cross-check target state và independent evidence. |
-| **Outbox relay retry** | Hai event delivery = hai grants. | Deduplicate eventId; metric retry riêng. |
-| **Approval trên snapshot cũ** | Retain nghĩa là được tái cấp sau Leaver. | SUPERSEDED_BY_LIFECYCLE, không regrant. |
-| **Sửa Group rộng phạm vi** | Gỡ một User bằng cách xóa cả Group. | SCOPE_VIOLATION, đánh giá blast radius. |
-| **Giảm policy Permit rộng nhưng token cũ còn** | PEP đã thực thi ngay. | EFFECTIVE_ACCESS_UNKNOWN/RESIDUAL, kiểm API. |
-| **PAM session terminated** | Tất cả direct admin sessions bị chấm dứt. | Kiểm broker và target sessions độc lập. |
-| **Machine secret rotated** | Secret cũ không còn hoạt động ở mọi consumer. | Revocation/rollout verification, phối hợp owner. |
-| **Audit storage full** | Bỏ ghi log để tiếp tục mọi thao tác admin. | Theo fail-safe chính sách, alert và degraded control. |
-| **Kết nối SIEM lỗi** | Xóa local events để không làm đầy đĩa. | Durable buffer/retention, vận hành khắc phục có kiểm soát. |
-| **Access review quá hạn** | Tự Retain quyền để đóng campaign. | PENDING/ESCALATED, không biến im lặng thành approval. |
-| **Security policy sửa trong lúc event pending** | Dùng policy cũ vì đã có approval trước. | Revalidate version tại commit khi scope/risk đòi hỏi. |
-| **Audit log có token/secret** | Giữ nguyên để phục vụ điều tra. | Contain disclosure, rotate nếu cần, redaction controls có audit. |
+| **Collector timeout** | No new events means no access changes. | `SOURCE_UNAVAILABLE` / `INGESTION_LAG`, check cursor. |
+| **HTTP 204 from SCIM** | Subject lost all permissions. | `ACKNOWLEDGED`, await readback and tests. |
+| **Target API returns 403** | Subject definitely lacks permission. | Separate 403 due to missing connector rights vs. 403 on action test. |
+| **SCIM 404** | Account definitely deleted. | Verify tenant/ID, connector rights, target state. |
+| **Response timeout after PATCH** | Command did not execute so PATCH again. | `UNKNOWN_RESULT`, GET/readback before retry. |
+| **Paginated API drops last page** | No direct grants on unread pages. | `SNAPSHOT_INCOMPLETE`, do not certify. |
+| **Nested Groups unexpanded** | User lacks inherited rights. | `COVERAGE_GAP`, investigate effective mapping. |
+| **One email collides across two identities** | Pick either identity to join logs. | `IDENTITY_UNRESOLVED`, preserve raw namespaces safely. |
+| **Clock skew** | Unexplained target change before request. | Keep `eventAt`/`observedAt`/`ingestedAt` and clock quality. |
+| **Compromised producer** | Producer logs are always absolute truth. | Cross-check target state and independent evidence. |
+| **Outbox relay retries** | Two event deliveries = two grants. | Deduplicate `eventId`; separate retry metrics. |
+| **Approval on stale snapshot** | Retain allows re-grant after Leaver. | `SUPERSEDED_BY_LIFECYCLE`, no re-grant. |
+| **Broad Group edit** | Remove one User by deleting the whole Group. | `SCOPE_VIOLATION`, assess blast radius. |
+| **Narrowed Permit policy yet old tokens live** | PEP enforced immediately. | `EFFECTIVE_ACCESS_UNKNOWN`/`RESIDUAL`, test API. |
+| **PAM session terminated** | All direct admin sessions ended. | Check broker and target sessions independently. |
+| **Machine secret rotated** | Old secret stopped working everywhere. | Verify revocation/rollout with owner. |
+| **Audit storage full** | Drop logs to keep all admin actions running. | Follow fail-safe policy, alert, and degraded controls. |
+| **SIEM connection broken** | Delete local events to save disk. | Durable buffer/retention, controlled recovery ops. |
+| **Overdue Access Review** | Auto-Retain rights to close campaign. | `PENDING`/`ESCALATED`, never turn silence into approval. |
+| **Security policy changed while event pending** | Use old policy since approval predated it. | Revalidate version at commit when scope/risk requires. |
+| **Token/secret found in audit log** | Leave as-is for investigation. | Contain disclosure, rotate if needed, audited redaction controls. |
 
-### Cần phân loại “unknown” là một kết quả thực tế
+### "Unknown" must be classified as a real outcome
 
-Khi collector không có quyền đọc direct ACL, kết quả có thể là:
+When a collector lacks permission to read direct ACLs, the result can be:
 
 ~~~text
 desiredAccess = REVOKED
@@ -1214,15 +1214,15 @@ effectiveExport = NOT_TESTED
 overall = INCOMPLETE
 ~~~
 
-Không biến trạng thái này thành **SUCCESS** hay **DENIED** để đạt SLA. Cần owner xử lý quyền connector/đường kiểm chứng, hoặc ghi rõ một giới hạn rủi ro còn tồn.
+Never convert this into `SUCCESS` or `DENIED` to meet an SLA. Assign an owner to fix connector permissions/verification paths, or record a bounded residual risk.
 
-## 28. Điều tra sự cố và truy vấn access change log
+## 28. Incident investigation and querying access change logs
 
-Một nguồn log tốt cần hỗ trợ **truy vấn theo principal, resource, entitlement, actor, time window và correlationId**, đồng thời biết coverage/retention của từng nguồn.
+A good log store must support **querying by principal, resource, entitlement, actor, time window, and `correlationId`**, while exposing coverage and retention per source.
 
-### Câu hỏi 1: Ai cấp GlobalAdmin cho Minh?
+### Question 1: Who granted GlobalAdmin to Minh?
 
-Truy vấn logic:
+Logical query:
 
 ~~~text
 FILTER entitlementRef = "GlobalAdmin"
@@ -1239,9 +1239,9 @@ JOIN by correlationId/requestId:
     PAM activation
 ~~~
 
-Điều tra không dừng ở “service provisioner là actor” vì cần xác định **ai hoặc chính sách nào có thẩm quyền tạo command**.
+Investigations do not stop at "service provisioner was the actor," because we must identify **who or which policy authorized the command**.
 
-### Câu hỏi 2: Người đã Leaver còn quyền nào sau mốc hiệu lực?
+### Question 2: Which rights does a Leaver retain past the effective timestamp?
 
 ~~~text
 FOR each authoritative Leaver identity:
@@ -1252,9 +1252,9 @@ FOR each authoritative Leaver identity:
     report verified, residual, partial_failure and unknown
 ~~~
 
-Phải phân biệt **quyền còn được gán** và **quyền còn thực sự dùng được**. Một role tồn tại trong database có thể bị hard deny bởi lifecycle policy; ngược lại, app session có thể tiếp tục dù Group đã bị gỡ.
+Distinguish **assigned permissions** from **usable effective permissions**. A role in a database may be hard-denied by lifecycle policy; conversely, an app session may persist despite Group removal.
 
-### Câu hỏi 3: Một app có quyền được cấp ngoài quy trình không?
+### Question 3: Was an app role granted out-of-process?
 
 ~~~text
 TARGET_NATIVE_CHANGE:
@@ -1270,23 +1270,23 @@ Assessment:
     request owner review and target evidence
 ~~~
 
-**Không tìm thấy approval trong IGA** có thể vì workflow ngoại lệ hợp lệ hoặc connector không thu đủ log, nên phải điều tra trước khi kết luận. Nhưng đó là **tín hiệu drift quan trọng**.
+**Not finding an IGA approval** could reflect a valid exception workflow or missing collector logs, so investigate before concluding. Still, it is a **major drift signal**.
 
-### Câu hỏi 4: Xung đột SoD được tạo khi nào?
+### Question 4: When was an SoD conflict created?
 
-Tái dựng thời điểm User có **cả hai khả năng xung đột trong cùng legalEntity/tenant** từ role grants, group inheritance, policy definitions và effective access evidence. Tìm:
+Reconstruct when a User held **both conflicting capabilities in the same `legalEntity`/tenant** from role grants, group inheritance, policy definitions, and effective access evidence. Identify:
 
-- Actor/approval đã thêm capability cuối cùng.
-- Quyền cũ đáng lẽ thu hồi từ Mover lúc nào.
-- Có exception có thời hạn và kiểm soát bù không.
-- API/resource đã Permit giao dịch trái SoD hay chỉ có potential conflict.
-- Thay role definition/policy có mở quyền gián tiếp không.
+- Which actor/approval added the final capability.
+- When the old right should have been revoked upon Mover.
+- Whether a time-bound exception with compensating controls existed.
+- Whether APIs/resources Permitted an SoD-violating transaction or only a potential conflict existed.
+- Whether editing a role definition/policy opened access indirectly.
 
-### Câu hỏi 5: Tại sao grant bị tái cấp sau khi đã thu hồi?
+### Question 5: Why was a grant re-applied after revocation?
 
-Ghép **requestId, sourceVersion, idempotencyKey và target change audit** theo thứ tự nhân quả. Nếu retry của Joiner v41 đến sau Leaver v43, log phải chỉ ra **stale command** và việc target đã chặn hoặc bị regrant; không chỉ thấy hai event grant/revoke mâu thuẫn.
+Join `requestId`, `sourceVersion`, `idempotencyKey`, and target change audits in causal order. If a Joiner v41 retry arrived after Leaver v43, logs must show the **stale command** and whether the target blocked or re-granted it, rather than showing two contradictory grant/revoke lines.
 
-### Khái niệm SQL truy vấn (không ràng buộc vendor)
+### Conceptual SQL query (vendor-agnostic)
 
 ~~~sql
 SELECT
@@ -1306,101 +1306,101 @@ WHERE beneficiary_ref = 'IAM:ID-MINH-88'
 ORDER BY occurred_at, recorded_at, event_id;
 ~~~
 
-**ORDER BY timestamp không chứng minh causality tuyệt đối.** Kết hợp version, causationId và target operation ID; nhớ xử lý clock skew, out-of-order và event đến muộn.
+**`ORDER BY` timestamp does not prove strict causality.** Pair with versions, `causationId`, and target operation IDs; account for clock skew, out-of-order arrivals, and late events.
 
-## 29. Các chỉ số đánh giá chất lượng access change logging
+## 29. Metrics for evaluating access change logging quality
 
-| Chỉ số | Định nghĩa thực hành | Cảnh báo diễn giải |
+| Metric | Practical definition | Interpretation caveat |
 | --- | --- | --- |
-| **Source coverage** | Tỷ lệ ứng dụng/tài nguyên bắt buộc có audit access change. | Không biết target thiếu không đồng nghĩa nó không có grants. |
-| **Critical-event completeness** | Mức đầy đủ event grant/revoke/policy-change từ nguồn đã xác định. | Cần kiểm cursor/sequence/expected operations, không chỉ đếm event. |
-| **Ingestion lag** | Độ trễ producer → audit pipeline. | Cần tách event time và processing time. |
-| **Correlation completeness** | Bao nhiêu target changes nối về request/authority đáng tin. | Không tự đoán actor bằng email/time proximity. |
-| **Identity resolution success** | Bao nhiêu principals map được stable IAM/workload IDs. | Unresolved phải giữ lại để điều tra. |
-| **Approval-to-provisioning latency** | Từ duyệt đến thao tác target. | Không đồng nghĩa đã có quyền. |
-| **Revocation verification latency** | Từ mốc revoke bắt buộc đến effective-access verification. | Phải theo risk tier và scope. |
-| **Desired–observed drift** | Grant/policy nào khác yêu cầu IAM. | Gồm direct grants và permission mapping. |
-| **Residual access after Leaver/Mover** | Đường quyền còn hiệu lực ngoài mốc chính sách. | Rủi ro cao dù approval log “complete”. |
-| **Out-of-band privileged changes** | Grant/policy admin không có workflow hợp lệ được liên kết. | Cần xem emergency/break-glass exceptions. |
-| **Stale command blocked** | Task cũ đã bị chặn trước khi regrant. | Không coi một số lớn chỉ là thành tích: cần điều tra pipeline. |
-| **Retry/duplicate rate** | Tỷ lệ event và command retry. | Tách at-least-once delivery với duplicate business action. |
-| **Unverified remediation count** | Quyết định revoke đã gửi nhưng thiếu bằng chứng. | Không gộp vào verified success. |
-| **Audit integrity verification** | Kiểm chứng chain/checkpoint/immutable retention. | Hash không chứng minh producer đáng tin nếu không đối soát. |
-| **Log leakage detections** | Phát hiện token/secrets trong logs. | Đánh giá nguyên nhân và containment. |
-| **Policy rollout consistency** | PEP/connector đã dùng cùng policy version chưa. | Version drift có thể làm quyền trái intended policy. |
-| **Audit access/export anomalies** | Log bị đọc/xuất trái thẩm quyền. | Audit store cũng phải được bảo vệ. |
+| **Source coverage** | % of mandatory apps/resources with access change audits. | Blindness on missing targets does not mean zero grants. |
+| **Critical-event completeness** | Completeness of grant/revoke/policy-change events from identified sources. | Check cursors/sequences/expected operations, not just counts. |
+| **Ingestion lag** | Latency from producer → audit pipeline. | Separate event time and processing time. |
+| **Correlation completeness** | How many target changes link to trusted requests/authorities. | Never guess actors by email/time proximity. |
+| **Identity resolution success** | How many principals map to stable IAM/workload IDs. | Retain unresolved entries for investigation. |
+| **Approval-to-provisioning latency** | Approval to target operation. | Does not mean access is already effective. |
+| **Revocation verification latency** | Mandatory revoke milestone to effective-access verification. | Segment by risk tier and scope. |
+| **Desired–observed drift** | Which grants/policies differ from IAM requirements. | Includes direct grants and permission mappings. |
+| **Residual access after Leaver/Mover** | Access paths still effective past policy cutoffs. | High risk even when approval logs say "complete." |
+| **Out-of-band privileged changes** | Admin grants/policies lacking linked valid workflows. | Check emergency/break-glass exceptions. |
+| **Stale commands blocked** | Old tasks blocked before re-granting. | High numbers are not purely good news: investigate pipeline. |
+| **Retry/duplicate rate** | Rate of event and command retries. | Separate at-least-once delivery from duplicate business actions. |
+| **Unverified remediation count** | Revoke decisions sent yet lacking evidence. | Never fold into verified successes. |
+| **Audit integrity verification** | Chain/checkpoint/immutable retention checks. | Hashes do not prove producer trustworthiness without reconciliation. |
+| **Log leakage detections** | Detections of tokens/secrets in logs. | Assess root cause and containment. |
+| **Policy rollout consistency** | Have PEPs/connectors adopted the same policy version? | Version drift causes access diverging from intent. |
+| **Audit access/export anomalies** | Unauthorized log reads/exports. | Audit stores must also be protected. |
 
-### Ví dụ phân tích KPI
+### KPI analysis example
 
-Trong một tuần có **100 quyết định Revoke**, 98 lệnh đã gửi tới target, 93 có readback đầy đủ và 82 đã được xác minh quyền hiệu lực trong scope bắt buộc. Khi đó:
+In one week there are **100 Revoke decisions**: 98 commands reached targets, 93 have full readback, and 82 have verified effective access within mandatory scope. Thus:
 
-- Decision completion có thể là **100/100** trong phạm vi ra quyết định.
-- Command delivery được ghi là **98/100**.
-- Target readback coverage đạt **93/100**.
-- Effective revocation verified là **82/100**.
+- Decision completion may be **100/100** within decision scope.
+- Command delivery is **98/100**.
+- Target readback coverage is **93/100**.
+- Effective revocation verified is **82/100**.
 
-Không dùng một tỷ lệ **98%** để tuyên bố “98% truy cập đã được thu hồi an toàn” khi còn những đường chưa được xác minh.
+Never quote **98%** to claim "98% of access was safely revoked" while unverified paths remain.
 
-### SLO logging không nên phá availability/safety
+### Logging SLOs must not break availability/safety
 
-Với thao tác quản trị rủi ro cao, tổ chức có thể yêu cầu durable audit trước commit hoặc cơ chế tương đương. Với hệ thống safety-critical và emergency recovery, quyết định khi audit pipeline lỗi cần có **degraded-mode được thiết kế trước**. Không tự áp “mọi log lỗi thì dừng mọi hoạt động” hoặc “mọi log lỗi vẫn cho admin vô điều kiện” như quy tắc chung.
+For high-risk admin operations, organizations may require durable auditing before commit or an equivalent mechanism. For safety-critical systems and emergency recovery, audit-outage behavior needs a **pre-designed degraded mode**. Never universally force "stop everything on any log error" or "always allow admins unconditionally when logs fail."
 
-## 30. Ma trận kiểm thử Access change log
+## 30. Access change log test matrix
 
-Kiểm thử gồm **độ đầy đủ của event, tính đúng ngữ nghĩa, danh tính/authority, JML, retry, audit integrity, privacy và bằng chứng từ target**. Nên dùng test identities, roles và resources được phép; không tự cấp đặc quyền production thật chỉ để kiểm tra log.
+Testing covers **event completeness, semantic accuracy, identity/authority, JML, retries, audit integrity, privacy, and target evidence**. Use authorized test identities, roles, and resources; never grant real production privileges solely to test logs.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| ACL-01 | Request cấp role được chấp thuận và thực thi. | Có request, approval, command, target readback, verification với correlation. |
-| ACL-02 | Request bị DENIED do thiếu authority. | Ghi actor, beneficiary, reason/policy; không sinh grant. |
-| ACL-03 | User tự phê duyệt quyền bằng admin alias. | SoD phát hiện cùng IAM identity; log actor/approver đúng. |
-| ACL-04 | User có hai local accounts khác tên. | Correlation đúng stable identity; vẫn giữ target account refs riêng. |
-| ACL-05 | Email bị tái sử dụng cho nhân viên khác. | Không gộp lịch sử access change của hai người. |
-| ACL-06 | Cùng role name tại tenant A và B. | Event giữ đúng tenant/resource namespace. |
-| ACL-07 | Grant direct report.export bị gỡ, Group report.read còn. | Log đúng path và action, không báo all-access revoked. |
-| ACL-08 | Thay role definition thêm quyền export cho nhiều User. | Ghi policy/role diff, blast radius và rollout evidence. |
-| ACL-09 | ABAC department từ Finance sang Support. | Ghi access-affecting attribute change, policy link và effective scope. |
-| ACL-10 | Joiner pre-provision trước startAt. | Phân biệt account created với business access activated. |
-| ACL-11 | Joiner bị hủy, provisioning task cũ retry. | Command bị superseded, không tự cấp grant. |
-| ACL-12 | Mover rút Group cũ nhưng direct ACL còn. | Log drift và residual path, không báo verified. |
-| ACL-13 | Mover cấp role mới tạo toxic combination. | Ghi SoD rule/decision và chặn hoặc exception đúng authority. |
-| ACL-14 | Leaver disable IdP nhưng JWT cũ còn Permit. | Ghi residual effective access, chưa VERIFIED. |
-| ACL-15 | Leaver revoke nhiều target, một app timeout. | Parent case PARTIAL_FAILURE, child states chính xác. |
-| ACL-16 | HR event v103 đến trước v101 retry. | Ghi event lịch sử, không regrant do version cũ. |
-| ACL-17 | SCIM PATCH trả HTTP 204. | Ghi ACK, chờ target readback/effective checks. |
-| ACL-18 | SCIM PATCH timeout sau khi target đã xử lý. | Readback và retry idempotent; không duplicate grant. |
-| ACL-19 | Target GET trả 403 do connector thiếu quyền. | UNKNOWN/INCOMPLETE, không báo grant vắng mặt. |
-| ACL-20 | Target pagination chỉ thu một trang. | Snapshot incomplete và cảnh báo coverage. |
-| ACL-21 | Group nested mapping khác nhau ở app. | Không tự suy effective permission từ Group name. |
-| ACL-22 | Target admin cấp quyền trực tiếp ngoài IGA. | Native audit/reconciliation phát hiện potential unauthorized change. |
-| ACL-23 | PAM JIT eligibility được cấp rồi activation hết hạn. | Log cả eligibility, activation và session closure riêng. |
-| ACL-24 | PAM broker session đóng nhưng direct SSH còn. | Không đánh dấu all privileged access revoked. |
-| ACL-25 | Emergency account dùng khi central logging outage. | Alternate protected evidence và post-incident reconciliation. |
-| ACL-26 | Service principal được cấp tenant-wide role. | Có principalType, owner, trust/policy, scope và approval. |
-| ACL-27 | Service owner Leaver, bot production vẫn cần chạy. | Log ownership handoff và credential review, không xóa mù service. |
-| ACL-28 | Private key bị rotate. | Event chỉ chứa secretRef/version/outcome, không log key bytes. |
-| ACL-29 | Producer gửi event trùng eventId. | Consumer deduplicate và đếm delivery retry riêng. |
-| ACL-30 | Hai business changes độc lập cùng beneficiary/role. | Không gộp nhầm chỉ vì content giống nhau. |
-| ACL-31 | Target UPDATE commit nhưng event publish thất bại. | Outbox/durable recovery hoặc alert/reconciliation; không mất log âm thầm. |
-| ACL-32 | Event lưu trước khi UPDATE rollback. | Không ghi sai “GRANTED”; có event attempt/failed và trạng thái đúng. |
-| ACL-33 | Collector down, không có event một ngày. | Health/ingestion alerts, không tuyên bố zero changes. |
-| ACL-34 | Event cũ đến sau khi đã ghi revoke. | Historical event không đảo current state. |
-| ACL-35 | Giờ hệ thống target lệch 5 phút. | Giữ timestamps/source clock, không dùng ordering giả. |
-| ACL-36 | Sửa log cũ khi phát hiện nhầm identity mapping. | Append correction event, bảo toàn original evidence. |
-| ACL-37 | Người có GlobalAdmin thử xóa audit history. | Access control/immutable storage/integrity alert chặn hoặc phát hiện. |
-| ACL-38 | Audit export chứa access token. | FAIL security test, khắc phục redaction và incident containment. |
-| ACL-39 | Auditor chỉ được xem tenant B nhưng query sang A. | Log access control từ chối truy cập ngoài scope. |
-| ACL-40 | Resource owner chọn Revoke nhưng target không hỗ trợ readback. | Result UNVERIFIED với owner/compensating control, không CERTIFIED. |
-| ACL-41 | Role approval thay đổi trong lúc command pending. | Revalidate authority và policy trước commit khi bắt buộc. |
-| ACL-42 | System phát token cũ sau Leaver do worker stale. | Log nguồn, version và action; detect unauthorized regrant. |
-| ACL-43 | Một đối tượng ABAC đổi classification. | Log policy-impacting resource attribute update và affected scope. |
-| ACL-44 | Cùng event qua hai collectors. | Dedupe theo event identity/provenance, không double count. |
-| ACL-45 | Hết retention nhưng có legal hold hợp lệ. | Giữ phạm vi liên quan theo policy, audit lifecycle của hold. |
-| ACL-46 | Hết legal hold. | Áp retention/xóa theo thẩm quyền, log action không lộ nội dung. |
-| ACL-47 | API deny nhưng dữ liệu đã bị thay trước authorization. | FAIL: unauthorized side effect, audit liên kết incident. |
-| ACL-48 | Event nói grant revoked, positive API vẫn trả tài liệu. | Detect inconsistency desired–observed–effective. |
-| ACL-49 | Event source thiếu schema field bắt buộc. | Quarantine/validate và báo missing source, không ép giả giá trị. |
-| ACL-50 | Schema version mới có trường optional. | Consumer cũ không mất các trường cốt lõi hoặc sai semantics. |
+| ACL-01 | Role grant request approved and executed. | Request, approval, command, target readback, and verification correlated. |
+| ACL-02 | Request DENIED for lacking authority. | Logs actor, beneficiary, reason/policy; creates no grant. |
+| ACL-03 | User self-approves access via admin alias. | SoD detects shared IAM identity; actor/approver logged accurately. |
+| ACL-04 | User has two differently named local accounts. | Correlates to stable identity; preserves distinct target account refs. |
+| ACL-05 | Email recycled for a different employee. | Access change histories of the two people are never merged. |
+| ACL-06 | Identical role name in tenants A and B. | Events preserve exact tenant/resource namespace. |
+| ACL-07 | Direct `report.export` revoked, Group `report.read` remains. | Logs exact path and action; does not claim all-access revoked. |
+| ACL-08 | Role definition updated adding export to many Users. | Records policy/role diff, blast radius, and rollout evidence. |
+| ACL-09 | ABAC department shifts Finance → Support. | Records access-affecting attribute change, policy link, effective scope. |
+| ACL-10 | Joiner pre-provisioned before `startAt`. | Distinguishes account created from business access activated. |
+| ACL-11 | Joiner canceled, old provisioning task retries. | Command superseded, no grant created. |
+| ACL-12 | Mover drops old Group yet direct ACL stays. | Logs drift and residual path, not verified. |
+| ACL-13 | Mover adds new role forming toxic combination. | Logs SoD rule/decision and blocks or enforces authorized exception. |
+| ACL-14 | Leaver disables IdP yet old JWT still Permits. | Logs residual effective access, not yet `VERIFIED`. |
+| ACL-15 | Leaver revokes across targets, one app times out. | Parent case `PARTIAL_FAILURE`, child states accurate. |
+| ACL-16 | HR event v103 arrives before v101 retry. | Logs historical event, no re-grant from old version. |
+| ACL-17 | SCIM PATCH returns HTTP 204. | Logs ACK, awaits target readback/effective checks. |
+| ACL-18 | SCIM PATCH times out after target applied. | Readback and idempotent retry; no duplicate grant. |
+| ACL-19 | Target GET returns 403 due to missing connector rights. | `UNKNOWN`/`INCOMPLETE`, never claims grant absent. |
+| ACL-20 | Target pagination fetches only page one. | Snapshot incomplete and coverage alert raised. |
+| ACL-21 | App nested Group mapping differs. | Never infers effective permission from Group name alone. |
+| ACL-22 | Target admin grants directly outside IGA. | Native audit/reconciliation flags potential unauthorized change. |
+| ACL-23 | PAM JIT eligibility granted then activation expires. | Logs eligibility, activation, and session closure separately. |
+| ACL-24 | PAM broker session closes yet direct SSH remains. | Never marks all privileged access revoked. |
+| ACL-25 | Emergency account used during central logging outage. | Alternate protected evidence and post-incident reconciliation. |
+| ACL-26 | Service principal granted tenant-wide role. | Includes `principalType`, owner, trust/policy, scope, and approval. |
+| ACL-27 | Service owner leaves, production bot must continue. | Logs ownership handoff and credential review, no blind deletion. |
+| ACL-28 | Private key rotated. | Event contains only `secretRef`/version/outcome, no key bytes. |
+| ACL-29 | Producer sends duplicate `eventId`. | Consumer deduplicates and counts delivery retries separately. |
+| ACL-30 | Two independent business changes for same beneficiary/role. | Never merged merely due to identical content. |
+| ACL-31 | Target UPDATE commits yet event publish fails. | Outbox/durable recovery or alert/reconciliation; no silent log loss. |
+| ACL-32 | Event saved before UPDATE rolls back. | No false `GRANTED`; attempt/failed event and accurate state exist. |
+| ACL-33 | Collector down, zero events for a day. | Health/ingestion alerts, never claims zero changes. |
+| ACL-34 | Old event arrives after revoke recorded. | Historical event does not flip current state. |
+| ACL-35 | Target host clock skewed 5 minutes. | Preserves timestamps/source clock, no fake ordering. |
+| ACL-36 | Fixing old log after wrong identity mapping found. | Appends correction event, preserves original evidence. |
+| ACL-37 | GlobalAdmin attempts deleting audit history. | Access control/immutable storage/integrity alert blocks or detects. |
+| ACL-38 | Audit export contains an access token. | Security test FAILS, fix redaction and contain incident. |
+| ACL-39 | Auditor scoped to tenant B queries tenant A. | Access control log denies out-of-scope access. |
+| ACL-40 | Resource owner picks Revoke on target lacking readback. | Result `UNVERIFIED` with owner/compensating control, not `CERTIFIED`. |
+| ACL-41 | Role approval changes while command pending. | Revalidates authority and policy before commit when required. |
+| ACL-42 | Stale worker issues old token after Leaver. | Logs source, version, and action; detects unauthorized re-grant. |
+| ACL-43 | ABAC object changes classification. | Logs policy-impacting resource attribute update and affected scope. |
+| ACL-44 | Same event traverses two collectors. | Deduplicated by event identity/provenance, no double count. |
+| ACL-45 | Retention ends under valid legal hold. | Preserves relevant scope per policy, audits hold lifecycle. |
+| ACL-46 | Legal hold expires. | Applies authorized retention/deletion, logs action without payload. |
+| ACL-47 | API denies yet data mutated prior to authorization. | FAIL: unauthorized side effect, audit linked to incident. |
+| ACL-48 | Event says grant revoked, positive API still serves docs. | Detects desired–observed–effective inconsistency. |
+| ACL-49 | Source event misses required schema field. | Quarantines/validates and flags missing source, no guessed defaults. |
+| ACL-50 | New schema version adds optional field. | Old consumers keep core fields and accurate semantics. |
 
 ### Given–When–Then
 
@@ -1455,327 +1455,327 @@ Feature: Access changes are traceable and verifiable across IAM lifecycle
     And missing access paths and accountable owners are recorded
 ~~~
 
-### Cần kiểm tra hành động tại target
+### Target actions must be tested
 
-Một lệnh báo 200/204 hoặc một event **ACCESS_REVOKE_VERIFIED** bị phát sai không đủ chứng minh mọi quyền thực tế đã mất. Với test an toàn, hãy xác nhận target state và **khả năng thực thi action trong context tương ứng**; nếu API trả Deny nhưng có side effect trái quyền, kiểm thử vẫn **FAIL**.
+A 200/204 response or a prematurely emitted `ACCESS_REVOKE_VERIFIED` event does not prove actual access is gone. In safe tests, verify target state and **action executability in proper context**; if an API returns Deny yet produces an unauthorized side effect, the test still **FAILS**.
 
-## 31. Tình huống thực hành
+## 31. Practice scenarios
 
-### Tình huống A — Ai đã cấp role admin?
+### Scenario A — Who granted the admin role?
 
-**Bối cảnh:** SIEM phát hiện role CloudAdmin được gán cho Minh. Log duy nhất ghi actor là provisioning-worker.
+**Context:** SIEM detects the `CloudAdmin` role assigned to Minh. The only log lists actor `provisioning-worker`.
 
-**Câu hỏi:** Có thể kết luận bot tự quyết định cấp quyền không?
+**Question:** Can you conclude the bot decided to grant access on its own?
 
-**Gợi ý:** Không. Cần nối **request, approval, source HR/IGA, authority, ruleId, executor và target evidence**. Bot có thể chỉ thực thi một approval; hoặc có thể đang làm lệnh stale/không hợp lệ.
+**Hint:** No. Link **request, approval, HR/IGA source, authority, `ruleId`, executor, and target evidence**. The bot may merely be executing an approval—or running a stale/invalid command.
 
-### Tình huống B — Approval thu hồi nhưng app vẫn export được
+### Scenario B — Revoke approved yet app still exports
 
-**Bối cảnh:** Reviewer chọn Revoke cho Lan, IGA hiển thị Completed, nhưng Finance API vẫn cho report.export.
+**Context:** Reviewer selects Revoke for Lan, IGA displays Completed, yet Finance API still permits `report.export`.
 
-**Câu hỏi:** Log đang thiếu lớp nào?
+**Question:** Which log layers are missing?
 
-**Gợi ý:** Thiếu **target readback, app-local access path và effective authorization verification**. Decision completed không phải entitlement revoked.
+**Hint:** Missing **target readback, app-local access paths, and effective authorization verification**. Decision completed is not entitlement revoked.
 
-### Tình huống C — Hai tài khoản cùng một người
+### Scenario C — Two accounts for one person
 
-**Bối cảnh:** Một người yêu cầu quyền bằng normal account và duyệt bằng admin account. Log ghi hai email khác nhau.
+**Context:** A person requests access using a normal account and approves using an admin account. Logs record two different emails.
 
-**Câu hỏi:** Vì sao không đủ chứng minh phê duyệt độc lập?
+**Question:** Why is that insufficient to prove independent approval?
 
-**Gợi ý:** Cần IAM identity correlation giữa các accounts và SoD rule; hai account không mặc nhiên là hai người.
+**Hint:** Require IAM identity correlation across accounts and SoD rules; two accounts do not automatically equal two people.
 
-### Tình huống D — Thay chính sách ABAC nhưng không thấy User grant events
+### Scenario D — ABAC policy changed with no User grant events
 
-**Bối cảnh:** Policy đổi từ chỉ Finance được export sang Finance và Support được export. Không có Group assignments mới.
+**Context:** Policy shifts from Finance-only export to Finance and Support export. No new Group assignments occur.
 
-**Câu hỏi:** Access change log có cần ghi nhận không?
+**Question:** Does the access change log need to record this?
 
-**Gợi ý:** Có. Đây là **policy-level access change**, có thể mở quyền cho một tập subject; cần before/after policy, owner, approval, scope, effective time và rollout/test.
+**Hint:** Yes. This is a **policy-level access change** capable of opening access to a set of subjects; capture before/after policy, owner, approval, scope, effective time, and rollout/tests.
 
-### Tình huống E — Leaver nhưng PAT vẫn còn
+### Scenario E — Leaver yet PAT remains
 
-**Bối cảnh:** IdP của nhân viên đã nghỉ báo Disabled, SCIM báo User inactive, nhưng PAT của developer portal còn gọi API.
+**Context:** A departed employee's IdP shows Disabled and SCIM shows User inactive, yet a developer portal PAT still calls APIs.
 
-**Câu hỏi:** Có thể báo offboarding verified không?
+**Question:** Can offboarding be reported as verified?
 
-**Gợi ý:** Chưa trong phạm vi phải thu hồi PAT. Audit case phải ghi đường PAT còn hiệu lực, owner, remediation và test; không gộp “IdP disabled” thành “all access gone”.
+**Hint:** Not within scope requiring PAT revocation. The audit case must record the active PAT path, owner, remediation, and tests; never collapse "IdP disabled" into "all access gone."
 
-### Tình huống F — Outbox relay gửi event hai lần
+### Scenario F — Outbox relay sends an event twice
 
-**Bối cảnh:** Relay publish event EVT-77, mất acknowledgment và publish lại. Consumer tạo hai alert grant độc hại.
+**Context:** Relay publishes `EVT-77`, loses acknowledgment, and republishes. The consumer fires two malicious-grant alerts.
 
-**Câu hỏi:** Nên sửa ở đâu?
+**Question:** Where should the fix go?
 
-**Gợi ý:** Tạo eventId ổn định và consumer idempotent; tách **duplicate transport delivery** khỏi **distinct access changes**. Không loại bỏ legitimate second grant có eventId khác.
+**Hint:** Generate stable `eventId`s and make consumers idempotent; separate **duplicate transport delivery** from **distinct access changes**. Do not drop legitimate second grants carrying different `eventId`s.
 
-### Tình huống G — Log không có actor thật
+### Scenario G — Logs lack a real actor
 
-**Bối cảnh:** Mọi thay đổi role trên SaaS đều xuất hiện actor “integration-bot”; log target không có IGA requestId.
+**Context:** Every role change on SaaS shows actor `integration-bot`; target logs lack an IGA `requestId`.
 
-**Câu hỏi:** Có đủ cho forensic attribution không?
+**Question:** Is this enough for forensic attribution?
 
-**Gợi ý:** Chưa. Cần correlation giữa bot commandId với initiating authority/approver và logs nguồn, đồng thời thu target-native audit cho thay đổi trực tiếp.
+**Hint:** Not yet. Correlate bot `commandId` with initiating authority/approvers and source logs, while collecting target-native audits for direct edits.
 
-### Tình huống H — Sự kiện đến muộn sau Leaver
+### Scenario H — Late event arriving after Leaver
 
-**Bối cảnh:** HR v60 Leaver, sau đó queue giao lại v58 Joiner; producer ghi v58 với ingestedAt mới hơn.
+**Context:** HR v60 Leaver, then the queue redelivers v58 Joiner; the producer logs v58 with a newer `ingestedAt`.
 
-**Câu hỏi:** Có nên xem v58 là trạng thái mới nhất?
+**Question:** Should v58 be treated as the latest state?
 
-**Gợi ý:** Không. Phân biệt sourceVersion, businessEffectiveAt và receivedAt; event cũ vẫn lưu làm lịch sử nhưng không được kích hoạt grant.
+**Hint:** No. Separate `sourceVersion`, `businessEffectiveAt`, and `receivedAt`; retain the old event as history without activating grants.
 
-### Tình huống I — Admin sửa/xóa audit log
+### Scenario I — Admin edits/deletes audit logs
 
-**Bối cảnh:** Một admin có quyền sửa IAM policy và xóa file log trên cùng server.
+**Context:** An admin has privileges to edit IAM policies and delete log files on the same server.
 
-**Câu hỏi:** Làm sao tăng độ tin cậy bằng chứng?
+**Question:** How can evidence trustworthiness be improved?
 
-**Gợi ý:** Tách quyền quản trị, dùng durable/immutable hoặc tamper-evident store với checkpoint độc lập, giám sát thay đổi logging configuration và kiểm tra integrity định kỳ.
+**Hint:** Separate admin duties, use durable/immutable or tamper-evident stores with independent checkpoints, monitor logging configuration changes, and periodically verify integrity.
 
-### Tình huống J — SCIM timeout, lệnh đã có thể thực thi
+### Scenario J — SCIM timeout while command may have applied
 
-**Bối cảnh:** SCIM PATCH remove member timeout, bot retry ngay bằng thao tác ghi đè toàn Group từ snapshot cũ.
+**Context:** SCIM PATCH member removal times out; the bot immediately retries by overwriting the entire Group from an old snapshot.
 
-**Câu hỏi:** Hai rủi ro là gì?
+**Question:** What are the two risks?
 
-**Gợi ý:** Kết quả ban đầu **unknown**; retry mù có thể ghi đè membership mới của người khác. Cần readback, idempotency, PATCH hẹp/version guard nếu hỗ trợ và audit rõ retry outcome.
+**Hint:** Initial result is **unknown**; blind retries can overwrite someone else's newer membership. Require readback, idempotency, narrow PATCHes/version guards where supported, and explicit retry outcome audits.
 
-### Tình huống K — SIEM thiếu sự kiện nhưng báo zero changes
+### Scenario K — SIEM misses events yet reports zero changes
 
-**Bối cảnh:** Collector SaaS bị 403, không lấy được events suốt 12 giờ. Dashboard báo “0 privileged changes”.
+**Context:** A SaaS collector gets 403 and fails to pull events for 12 hours. The dashboard reports "0 privileged changes."
 
-**Câu hỏi:** Kết luận có đáng tin?
+**Question:** Is that conclusion trustworthy?
 
-**Gợi ý:** Không. Cần báo **SOURCE_UNAVAILABLE/INGESTION_GAP** và alert collector health, không biến thiếu dữ liệu thành bằng chứng hệ thống không thay quyền.
+**Hint:** No. Report `SOURCE_UNAVAILABLE`/`INGESTION_GAP` and trigger collector health alerts; never treat missing data as proof of zero permission changes.
 
-### Tình huống L — Đổi secret của bot
+### Scenario L — Bot secret rotated
 
-**Bối cảnh:** Credential production của bot được rotate. Developer đề nghị log cả token cũ và mới để dễ đối soát.
+**Context:** A bot's production credential is rotated. A developer suggests logging both old and new tokens for easy reconciliation.
 
-**Câu hỏi:** Có nên ghi raw tokens?
+**Question:** Should raw tokens be logged?
 
-**Gợi ý:** Không. Lưu **secretRef, key version, issuer/audience nếu cần, rotation/revocation status, owner và evidence reference**; bảo vệ log khỏi rò rỉ.
+**Hint:** No. Store `secretRef`, key version, issuer/audience if needed, rotation/revocation status, owner, and evidence reference; protect logs from leakage.
 
-### Tình huống M — Break-glass khi pipeline logging bị lỗi
+### Scenario M — Break-glass during log pipeline failure
 
-**Bối cảnh:** Incident SEV-1 khiến IdP/SIEM không hoạt động; admin phải dùng recovery account để sửa trust.
+**Context:** A SEV-1 incident knocks out IdP/SIEM; an admin must use a recovery account to repair trust.
 
-**Câu hỏi:** Có cần ghi access change log?
+**Question:** Must an access change log still be kept?
 
-**Gợi ý:** Có, qua **alternate protected audit/degraded-mode đã phê duyệt**, rồi reconcile sau phục hồi. Không nên hứa rằng online SIEM đã ghi đủ nếu nó đang lỗi.
+**Hint:** Yes, via **approved alternate protected audit/degraded-mode**, reconciled after recovery. Never promise online SIEM logged everything while down.
 
-### Tình huống N — Reviewer quyết định Revoke nhưng session admin còn mở
+### Scenario N — Reviewer decides Revoke while admin session stays open
 
-**Bối cảnh:** IAM/PAM đánh dấu privileged eligibility revoked, nhưng cloud admin token đã cấp tiếp tục hoạt động.
+**Context:** IAM/PAM marks privileged eligibility revoked, yet an already-issued cloud admin token keeps working.
 
-**Câu hỏi:** Event nào thiếu?
+**Question:** Which event is missing?
 
-**Gợi ý:** Thiếu hoặc chưa đạt **session/token revocation verification**. Phải ghi effective access boundary, trạng thái còn dùng được và thời điểm xác minh.
+**Hint:** Missing or incomplete **session/token revocation verification**. Record effective access boundaries, usability state, and verification timestamp.
 
-### Tình huống O — Hậu kiểm phát hiện role đã cấp cho sai tenant
+### Scenario O — Post-audit discovers role granted to wrong tenant
 
-**Bối cảnh:** Access approval nói tenant A, target command thao tác tenant B do mapping resourceRef lỗi.
+**Context:** Access approval specified tenant A, yet the target command updated tenant B due to a `resourceRef` mapping bug.
 
-**Câu hỏi:** Audit cần giúp gì?
+**Question:** How must the audit help?
 
-**Gợi ý:** Giữ **requested/approved resourceRef**, actual target ID/tenant, before/after, actor/command, error và correction evidence. Phải contain grant sai, không sửa im lặng lịch sử để trông như đã đúng.
+**Hint:** Retain **requested/approved `resourceRef`**, actual target ID/tenant, before/after, actor/command, error, and correction evidence. Contain the wrong grant without silently rewriting history to look right.
 
-### Tình huống P — Resource review không tìm được local grant
+### Scenario P — Resource review misses local grants
 
-**Bối cảnh:** Access review chỉ có IdP Groups; SaaS direct ACL không có connector nên báo mọi người đã được chứng nhận.
+**Context:** Access review pulls only IdP Groups; SaaS direct ACLs lack a connector, so reports claim everyone is certified.
 
-**Câu hỏi:** Access change log cần chỉ ra giới hạn nào?
+**Question:** What limitation must the access change log declare?
 
-**Gợi ý:** Phải có **coverage metadata, unresolved access paths và source completeness**. Không suy “đã review sạch” khi chưa biết target-native changes.
+**Hint:** Include **coverage metadata, unresolved access paths, and source completeness**. Never infer "cleanly reviewed" when target-native changes are unknown.
 
-## 32. Những sai lầm thường gặp
+## 32. Common mistakes
 
-1. **Ghi access change như một dòng “User updated”.** Không biết entitlement/path/resource và before/after.
-2. **Nhầm actor với beneficiary.** Bot provisioning bị coi là người yêu cầu hoặc người được cấp.
-3. **Dùng email để nối mọi accounts.** Dễ gộp nhầm người, tenant và service.
-4. **Ghi “Approved” là “Granted”.** Quyết định và thực thi là các giai đoạn khác nhau.
-5. **Ghi SCIM 204 là “Revoked everywhere”.** App-local ACL, token và session còn tồn.
-6. **Chỉ lấy log từ IGA.** Bỏ qua direct changes ở SaaS, cloud IAM và database ACL.
-7. **Chỉ log membership, không log role/policy definition.** Một thay đổi role có thể mở quyền cho nhiều người.
-8. **Không gắn effectiveAt/sourceVersion.** Khó phát hiện stale grant sau Mover/Leaver.
-9. **Lấy ingestedAt làm thời điểm nghiệp vụ.** Lag collector làm sai timeline.
-10. **Không có correlationId hoặc causationId.** Không truy nguyên được request tới target.
-11. **Gộp duplicate transport thành duplicate business action.** KPI và alert bị sai.
-12. **Không xử lý failure giữa business commit và audit publish.** Thay quyền không có bằng chứng.
-13. **Tin nguồn log đã bị compromise là sự thật duy nhất.** Có thể ghi điều sai nhưng được lưu bất biến.
-14. **Cho admin sửa/xóa audit log của chính họ.** Không bảo đảm điều tra độc lập.
-15. **Log raw access token, refresh token hoặc secret.** Audit trở thành kho bí mật có thể bị đánh cắp.
-16. **Chép cả SCIM User vào event.** Dư PII và tăng rủi ro tuân thủ.
-17. **Bỏ qua service/workload identities.** Bot được cấp production role ngoài quy trình mà không ai phát hiện.
-18. **Không kiểm completeness của API phân trang.** Snapshot thiếu bị diễn giải là tập grants rỗng.
-19. **Không lưu before/after đúng loại.** Nhầm desiredAfter với observedAfter.
-20. **Không lưu policy version.** Không tái dựng được vì sao quyền được phép ở thời điểm cũ.
-21. **Tắt audit khi có incident.** Làm mất dấu vết thay đổi nhạy cảm.
-22. **Không audit quyền xem/xuất log.** Người không có thẩm quyền có thể đọc cấu trúc đặc quyền.
-23. **Tuyên bố “verified” không nêu scope.** Một API Deny bị hiểu thành mọi hệ thống đã an toàn.
-24. **Không ghi correction event.** Lịch sử bị sửa im lặng, mất tính toàn vẹn.
-25. **Đóng case khi còn PARTIAL_FAILURE.** Không phản ánh quyền tồn dư thực tế.
-26. **Đánh đồng absence of events với absence of changes.** Collector lỗi cũng tạo khoảng im lặng.
+1. **Logging access changes as a single "User updated" line.** Loses entitlement/path/resource and before/after.
+2. **Confusing actor with beneficiary.** Provisioning bot gets treated as requester or recipient.
+3. **Using email to link all accounts.** Easily merges people, tenants, and services.
+4. **Recording "Approved" as "Granted."** Decision and execution are distinct stages.
+5. **Treating SCIM 204 as "Revoked everywhere."** App-local ACLs, tokens, and sessions persist.
+6. **Pulling logs only from IGA.** Misses direct changes in SaaS, cloud IAM, and database ACLs.
+7. **Logging memberships without role/policy definitions.** One role edit can open access for many users.
+8. **Omitting `effectiveAt`/`sourceVersion`.** Hard to catch stale grants after Mover/Leaver.
+9. **Using `ingestedAt` as business time.** Collector lag distorts timelines.
+10. **Missing `correlationId` or `causationId`.** Cannot trace requests to targets.
+11. **Conflating duplicate transports with duplicate business actions.** Breaks KPIs and alerts.
+12. **Ignoring failures between business commit and audit publish.** Permissions change without evidence.
+13. **Trusting a compromised log source as sole truth.** False facts get stored immutably.
+14. **Letting admins edit/delete their own audit logs.** Prevents independent investigation.
+15. **Logging raw access tokens, refresh tokens, or secrets.** Turns audits into stealable secret caches.
+16. **Copying entire SCIM Users into events.** Excess PII and compliance exposure.
+17. **Ignoring service/workload identities.** Bots get production roles out-of-process undetected.
+18. **Ignoring paginated API completeness.** Partial snapshots get misread as empty grant sets.
+19. **Mislabeling before/after types.** Confuses `desiredAfter` with `observedAfter`.
+20. **Omitting policy version.** Cannot reconstruct why access was allowed historically.
+21. **Disabling auditing during incidents.** Destroys trails of sensitive changes.
+22. **Failing to audit log reads/exports.** Unauthorized viewers inspect privilege structures.
+23. **Declaring "verified" without stating scope.** One API Deny gets generalized to every system.
+24. **Omitting correction events.** History gets silently edited, breaking integrity.
+25. **Closing cases while `PARTIAL_FAILURE` remains.** Hides real residual access.
+26. **Equating absence of events with absence of changes.** Broken collectors also produce silence.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-check questions
 
-**1. Access change log trả lời câu hỏi gì?**
+**1. What question does an access change log answer?**
 
-Nó ghi nhận **quyền nào được yêu cầu, phê duyệt, thực hiện, quan sát và xác minh thay đổi**, bởi ai, cho ai, trên tài nguyên/phạm vi nào, theo policy và bằng chứng gì.
+It records **which access was requested, approved, executed, observed, and verified as changed**, by whom, for whom, on which resource/scope, under which policy and evidence.
 
-**2. Access change log có giống authentication log không?**
+**2. Is an access change log the same as an authentication log?**
 
-Không. Authentication log ghi sự kiện xác thực/đăng nhập; access change log ghi những biến đổi quyền, role, Group, policy, trust hoặc entitlement.
+No. Authentication logs record authentication/sign-in events; access change logs record modifications to permissions, roles, Groups, policies, trusts, or entitlements.
 
-**3. Vì sao cần tách actor, beneficiary và approver?**
+**3. Why separate actor, beneficiary, and approver?**
 
-Vì người thực hiện kỹ thuật, người được hưởng quyền và người có thẩm quyền phê duyệt có thể khác nhau; việc phân tách cần cho attribution, approval và SoD.
+Because technical executors, access recipients, and authorizing approvers can differ; separation is needed for attribution, approvals, and SoD.
 
-**4. Một event “ACCESS_CHANGE_APPROVED” có chứng minh role đã tồn tại ở target không?**
+**4. Does an `ACCESS_CHANGE_APPROVED` event prove a role exists at the target?**
 
-Không. Cần provisioning outcome, target readback và, trong phạm vi rủi ro, effective authorization verification.
+No. Provisioning outcomes, target readback, and—within risk scope—effective authorization verification are needed.
 
-**5. SCIM PATCH 204 có bảo đảm mọi session/token đã mất quyền không?**
+**5. Does SCIM PATCH 204 guarantee all sessions/tokens lost access?**
 
-Không. SCIM cập nhật đối tượng tài khoản/Group theo khả năng target, không mặc nhiên revoke app cookie, PAT, JWT hay mọi direct grant.
+No. SCIM updates account/Group objects per target capability; it does not inherently revoke app cookies, PATs, JWTs, or all direct grants.
 
-**6. Before/after trong access change log cần ghi gì?**
+**6. What should before/after in access change logs capture?**
 
-Entitlement/grant/path/resource và trạng thái liên quan, đồng thời nói rõ giá trị nào là **desired** và giá trị nào là **observed**; tránh ghi nhầm dự kiến thành trạng thái đã kiểm chứng.
+Entitlement/grant/path/resource and relevant states, clearly stating which values are **desired** and which are **observed**; avoid mistaking intended states for verified ones.
 
-**7. Vì sao cần tenant và resource namespace?**
+**7. Why are tenant and resource namespaces needed?**
 
-Vì cùng role hoặc User ID có thể tồn tại ở nhiều hệ thống/tenant. Bỏ namespace có thể dẫn đến log sai và thu hồi nhầm đối tượng.
+Because identical role or User IDs can exist across systems/tenants. Dropping namespaces causes wrong logs and revoking the wrong subject.
 
-**8. Một role definition đổi permission có phải access change không nếu không ai được gán role mới?**
+**8. Is changing permissions on a role definition an access change even if nobody is newly assigned the role?**
 
-Có thể có. Người đang giữ role có thể được hưởng quyền rộng hơn hoặc hẹp hơn ngay khi role/policy đổi, dù không có event membership.
+Potentially yes. Current role holders immediately gain broader or narrower rights when the role/policy changes, without any membership events.
 
-**9. ABAC có thể làm thay quyền khi chỉ department thay đổi không?**
+**9. Can ABAC change permissions when only `department` changes?**
 
-Có. PDP có thể Permit/Deny theo department/resource attributes; cần log access-affecting attribute change, policy version và phạm vi ảnh hưởng.
+Yes. PDPs may Permit/Deny based on department/resource attributes; log access-affecting attribute changes, policy versions, and affected scope.
 
-**10. JML sourceVersion hỗ trợ gì?**
+**10. What does JML `sourceVersion` support?**
 
-Giúp nhận biết event/job cũ và ngăn grant bị tái cấp sau Mover/Leaver; cần hiểu version thuộc nguồn nào và effectiveAt ra sao.
+Helps identify stale events/jobs and prevent re-granting access after Mover/Leaver; understand which source owns the version and its `effectiveAt`.
 
-**11. Vì sao eventId và commandId không phải một?**
+**11. Why are `eventId` and `commandId` not the same?**
 
-Một command có thể tạo nhiều events theo giai đoạn, và một event có thể được giao nhiều lần. Event ID định danh bản ghi; command ID định danh thao tác provisioning.
+One command can generate multiple stage events, and one event can be delivered multiple times. Event ID identifies the record; command ID identifies the provisioning operation.
 
-**12. Làm sao phân biệt retry delivery với một grant thứ hai hợp lệ?**
+**12. How do you distinguish a retry delivery from a legitimate second grant?**
 
-Dựa trên eventId/provenance và business request/command identity; không dedupe chỉ vì hai event cùng User/role/timestamp gần nhau.
+By `eventId`/provenance and business request/command identity; never deduplicate solely because two events share a User, role, and nearby timestamps.
 
-**13. Transactional outbox giải quyết điều gì?**
+**13. What does transactional outbox solve?**
 
-Giảm rủi ro **business change đã commit nhưng audit event không được ghi/publish** khi transaction cục bộ có thể lưu change và outbox cùng lúc. Nó không tự bảo đảm target SaaS, consumer hoặc toàn hệ thống exactly-once.
+Reduces the risk that **business changes commit while audit events fail to save/publish** when a local transaction stores both change and outbox together. It does not guarantee end-to-end exactly-once across target SaaS or consumers.
 
-**14. Tại sao phải ghi occurredAt, recordedAt và effectiveAt riêng?**
+**14. Why store `occurredAt`, `recordedAt`, and `effectiveAt` separately?**
 
-Vì thời điểm sự kiện nghiệp vụ, thời điểm log được ghi và thời điểm quyền phải có hiệu lực có thể khác nhau, đặc biệt khi queue chậm hoặc clock lệch.
+Because business event time, log write time, and effective access time can differ, especially under slow queues or clock skew.
 
-**15. Một hash chain có chứng minh log không thể bị giả không?**
+**15. Does a hash chain prove logs cannot be forged?**
 
-Không tự đủ. Cần bảo vệ producer, checkpoint/trust anchor, quyền lưu trữ, retention, quyền kiểm chứng và đối soát nguồn độc lập.
+Not alone. Producer protection, checkpoints/trust anchors, storage permissions, retention, verification authority, and independent source reconciliation are needed.
 
-**16. Những bí mật nào không nên có trong audit log?**
+**16. Which secrets must never appear in audit logs?**
 
-Password, access/refresh tokens nguyên vẹn, session cookies, private keys, MFA seeds/recovery codes, API keys và dữ liệu nhạy cảm không cần thiết.
+Passwords, raw access/refresh tokens, session cookies, private keys, MFA seeds/recovery codes, API keys, and unnecessary sensitive data.
 
-**17. SIEM không nhận event trong một ngày có phải chứng minh không có quyền nào được cấp không?**
+**17. If SIEM receives zero events for a day, does that prove zero permissions were granted?**
 
-Không. Có thể collector/source down; phải kiểm event completeness, health, ingestion lag và native target audit.
+No. Collectors or sources may be down; check event completeness, health, ingestion lag, and native target audits.
 
-**18. Vì sao Leaver cần log cả trạng thái token/session?**
+**18. Why must Leavers also log token/session status?**
 
-Vì IdP disable và Group removal có thể chưa chặn app sessions, PAT, JWT hoặc privileged sessions; quyền tồn dư cần được quan sát và xử lý.
+Because IdP disablement and Group removal may leave app sessions, PATs, JWTs, or privileged sessions active; residual access must be observed and handled.
 
-**19. Khi service owner Leaver, có nên xóa ngay mọi bot của họ không?**
+**19. When a service owner leaves, should all their bots be deleted immediately?**
 
-Không. Thu hồi quyền cá nhân, chuyển service ownership, rotate credentials bị ảnh hưởng và giữ workloads hợp lệ theo chính sách.
+No. Revoke personal access, transfer service ownership, rotate impacted credentials, and retain valid workloads per policy.
 
-**20. Điều gì cho thấy một quyết định Revoke đã được verified?**
+**20. What indicates a Revoke decision has been verified?**
 
-Trong **phạm vi access paths và hành động bắt buộc**, target readback/kiểm tra quyền đã chứng minh không còn grant hoặc action bị Deny theo policy. Những đường chưa kiểm phải ghi UNKNOWN/PARTIAL_FAILURE.
+Within **mandatory access paths and actions**, target readback/access tests prove the grant is absent or the action is Denied per policy. Unchecked paths must carry `UNKNOWN`/`PARTIAL_FAILURE`.
 
-**21. Access review log và access change log liên hệ thế nào?**
+**21. How do access review logs and access change logs relate?**
 
-Access review ghi quyết định giữ/giảm/thu hồi dựa trên snapshot; access change log liên kết quyết định ấy với **remediation và target/effective verification**.
+Access reviews record keep/reduce/revoke decisions on snapshots; access change logs connect those decisions to **remediation and target/effective verification**.
 
-**22. Làm thế nào phát hiện direct grant ngoài IGA?**
+**22. How are direct grants outside IGA detected?**
 
-Thu target-native audit events hoặc periodic reconciliation, đối chiếu request/approval có thẩm quyền và đánh dấu potential unauthorized changes cần review.
+Collect target-native audit events or run periodic reconciliation, compare against authorized requests/approvals, and flag potential unauthorized changes for review.
 
-**23. Vì sao không được lấy event mới đến nhất làm trạng thái mới nhất?**
+**23. Why not treat the most recently arrived event as the latest state?**
 
-Vì retry cũ có thể đến sau, event time khác processing time; cần sourceVersion, causation, effectiveAt và authority.
+Because old retries can arrive late, and event time differs from processing time; rely on `sourceVersion`, causation, `effectiveAt`, and authority.
 
-**24. Việc cấp quyền có thể thành công nhưng log thất bại; phải làm gì?**
+**24. Provisioning can succeed while logging fails; what should be done?**
 
-Cần durable audit/outbox khi có thể, fallback và alert, target reconciliation, phân loại gap thay vì che giấu; policy nhạy cảm có thể yêu cầu audit persistence trước commit.
+Use durable audits/outboxes where possible, fallbacks and alerts, target reconciliation, and classify gaps rather than hiding them; sensitive policies may require audit persistence prior to commit.
 
-**25. Vì sao phải audit cả việc truy cập audit logs?**
+**25. Why must access to audit logs themselves be audited?**
 
-Vì nhật ký chứa thông tin nhạy cảm về nhân viên, vai trò và tài nguyên; truy cập hoặc export trái phép có thể gây rò rỉ và hỗ trợ tấn công.
+Because logs contain sensitive information about staff, roles, and resources; unauthorized reads or exports cause leaks and aid attacks.
 
-## 34. Checklist thiết kế và nghiệm thu Access change log
+## 34. Access change log design and acceptance checklist
 
-### 34.1. Mô hình nghiệp vụ
+### 34.1. Business model
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Acceptance criterion |
 | --- | --- |
-| **Định nghĩa access change** | Bao phủ direct grant, Group/role, policy, trust và effective access-affecting attribute changes theo scope. |
-| **Actor và beneficiary** | Có danh tính riêng, tránh nhầm user gửi lệnh với người nhận quyền. |
-| **Approval/SoD** | Có authority/approver/policy/version và các trường hợp tự duyệt bị phát hiện. |
-| **Resource/tenant** | Sử dụng stable IDs có namespace, scope, environment và access path. |
-| **Before/after** | Phân biệt desired vs observed, không đánh tráo trạng thái. |
-| **JML** | Gắn sourceVersion/effectiveAt, chặn stale grants và đo residual access. |
-| **Machine identities** | Có principalType, workload owner/trust, không đòi HR record cho bot. |
+| **Access change definition** | Covers direct grants, Groups/roles, policies, trusts, and effective access-affecting attribute changes within scope. |
+| **Actor and beneficiary** | Separate identities, preventing confusion between command sender and permission recipient. |
+| **Approval/SoD** | Captures authority/approver/policy/version and detects self-approvals. |
+| **Resource/tenant** | Uses stable namespaced IDs, scopes, environments, and access paths. |
+| **Before/after** | Distinguishes desired vs. observed without swapping states. |
+| **JML** | Attaches `sourceVersion`/`effectiveAt`, blocks stale grants, and measures residual access. |
+| **Machine identities** | Tracks `principalType`, workload owner/trust, without demanding HR records for bots. |
 
-### 34.2. Kỹ thuật và vận hành
+### 34.2. Engineering and operations
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Acceptance criterion |
 | --- | --- |
-| **Schema và provenance** | EventId, eventType, source, schemaVersion, actor, beneficiary, source version đầy đủ. |
-| **Correlation** | Truy request → approval → command → target readback → verification theo ID. |
-| **Durability** | Có outbox/durable buffer/recovery hoặc thiết kế tương đương phù hợp. |
-| **Idempotency** | Retry/delivery trùng không làm sai số grant hoặc event business. |
-| **Ordering** | Event đến muộn không đảo lifecycle/permission state hiện hành. |
-| **Completeness** | Kiểm collectors, pagination, permission, checkpoints, ingestion gaps. |
-| **Integrities** | Quyền lưu trữ/log retention, anti-tamper và checkpoint/independent verification theo risk. |
-| **Privacy** | Allowlist/redaction, không lộ secret/token, có retention và least privilege. |
-| **Access controls** | SIEM/audit store có quyền xem/xuất, SoD và ghi access events riêng. |
-| **Target evidence** | Không nhầm ACK/HTTP response với observed/effective access. |
-| **Reconciliation** | Có report desired–observed–effective với UNKNOWN/PARTIAL_FAILURE. |
-| **Incident response** | Có alert nhạy cảm và đường logging khi một nguồn bị lỗi. |
-| **Reporting** | KPI nêu mẫu số, scope coverage và thời điểm. |
+| **Schema and provenance** | Complete `eventId`, `eventType`, source, `schemaVersion`, actor, beneficiary, `sourceVersion`. |
+| **Correlation** | Traces request → approval → command → target readback → verification by ID. |
+| **Durability** | Outbox/durable buffers/recovery or equivalent reliability design. |
+| **Idempotency** | Retries/duplicate deliveries do not skew grant counts or business events. |
+| **Ordering** | Late arrivals do not reverse current lifecycle/permission state. |
+| **Completeness** | Monitors collectors, pagination, permissions, checkpoints, and ingestion gaps. |
+| **Integrity** | Storage/retention permissions, anti-tamper, and checkpoints/independent verification per risk. |
+| **Privacy** | Allowlists/redaction, zero leaked secrets/tokens, retention, and least privilege. |
+| **Access controls** | SIEM/audit store enforces read/export permissions, SoD, and separate access logging. |
+| **Target evidence** | Never conflates ACKs/HTTP responses with observed/effective access. |
+| **Reconciliation** | Reports desired–observed–effective with `UNKNOWN`/`PARTIAL_FAILURE`. |
+| **Incident response** | Sensitive alerts and fallback logging paths when a source fails. |
+| **Reporting** | KPIs declare denominators, scope coverage, and timestamps. |
 
-### 34.3. Ví dụ tiêu chí nghiệm thu end-to-end
+### 34.3. End-to-end acceptance example
 
 ~~~text
 Case: HR Mover Lan Finance -> Support
 
-ACCEPT nếu:
-  1. HR event có identityId, effectiveAt và sourceVersion.
-  2. Access change log tạo requestId và correlationId.
-  3. Old Finance grant và new Support grant có paths/scope rõ.
-  4. SoD check đánh giá quyền cũ, quyền mới và policy version.
-  5. Các lệnh connector có idempotencyKey và targetOperationId.
-  6. Target ACK và readback được ghi tách biệt.
-  7. Các app-local ACL hoặc access paths chưa kiểm được ghi UNKNOWN.
-  8. Test hiệu lực trong scope cho thấy Finance export Deny.
-  9. Retry command cũ không tái cấp FinanceExporter.
-  10. Audit records không chứa secret/token và có integrity controls.
-  11. Report nêu verifiedAt, residual paths, owner và SLA.
+ACCEPT if:
+  1. HR event carries identityId, effectiveAt, and sourceVersion.
+  2. Access change log creates requestId and correlationId.
+  3. Old Finance grant and new Support grant have clear paths/scopes.
+  4. SoD check evaluates old rights, new rights, and policy version.
+  5. Connector commands carry idempotencyKey and targetOperationId.
+  6. Target ACK and readback are logged separately.
+  7. Unchecked app-local ACLs or access paths are marked UNKNOWN.
+  8. Effective test in scope shows Finance export Denied.
+  9. Old command retries do not re-grant FinanceExporter.
+  10. Audit records contain no secrets/tokens and have integrity controls.
+  11. Report states verifiedAt, residual paths, owner, and SLA.
 ~~~
 
-Nếu một trong các điều kiện bắt buộc không đạt, quy trình có thể vẫn hoàn thành **một phần**, nhưng kết quả audit không nên công bố **ACCESS_CHANGE_VERIFIED** cho toàn bộ phạm vi.
+If any mandatory condition fails, the workflow may still be **partially** complete, yet audit results must not claim `ACCESS_CHANGE_VERIFIED` across the whole scope.
 
-## 35. Tóm tắt một mô hình tốt
+## 35. Summary of a sound model
 
-Một thiết kế **Access change log** đáng tin cần trả lời bốn lớp câu hỏi:
+A trustworthy **access change log** answers four layers of questions:
 
 ~~~text
 WHY?
@@ -1794,14 +1794,14 @@ DID IT REALLY CHANGE?
     residual sessions/tokens, verification result and owner
 ~~~
 
-Không thể biến việc ghi một event **“Access updated”** thành bảo đảm kiểm toán chỉ bằng cách thêm timestamp. Ngược lại, khi hệ thống có **các chủ thể và đường quyền đúng ID, nhân quả có thể truy lại, dữ liệu bền vững, kết quả thực thi tách bạch và xác minh theo phạm vi**, log có thể hỗ trợ cả điều tra an ninh lẫn chất lượng quản trị IAM.
+Logging a single **"Access updated"** event cannot be turned into audit assurance merely by adding a timestamp. Conversely, when systems hold **accurate IDs for subjects and paths, traceable causality, durable records, separated execution outcomes, and scoped verification**, logs support both security investigations and IAM governance quality.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Access change log** ghi **thay đổi quyền truy cập, lý do, actor/beneficiary/approver, resource, entitlement, policy và kết quả**, khác với authentication, activity và authorization decision logs.
-- Tách **requested → approved → desired → provisioned/observed → effective verified**. Một approval, lệnh SCIM 204 hoặc IdP disable **không tự chứng minh quyền và token/session đã mất**.
-- **Joiner** cần log pre-provisioning và startAt; **Mover** cần log quyền cũ/mới và SoD; **Leaver** cần từng đường revoke, kết quả ở đích, residual access và task stale bị chặn. Không cho approval cũ tái cấp quyền trái lifecycle.
-- **IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM, tài khoản dịch vụ, machine identities và application-native ACL** cung cấp các nguồn entitlement/evidence khác nhau. Không kết luận quyền chỉ từ Group hoặc một connector đơn lẻ.
-- Dùng **eventId, correlationId, causationId, commandId, stable identity/resource refs, sourceVersion, effectiveAt và observedAt** để tái dựng nguyên nhân và tránh nhầm duplicate/out-of-order events.
-- Log cần **durable ingestion/outbox hoặc cơ chế tương đương, audit storage chống sửa, quyền truy cập tối thiểu, kiểm completeness, redaction và retention phù hợp**; tuyệt đối tránh biến SIEM thành kho raw secrets/tokens.
-- **Desired–observed–effective reconciliation, target readback, kiểm tra quyền theo scope, cảnh báo thay đổi đặc quyền và trạng thái UNKNOWN/PARTIAL_FAILURE minh bạch** là nền tảng phát hiện drift, truy nguyên trách nhiệm và giảm quyền truy cập tồn dư trong toàn bộ vòng đời danh tính IAM.
+- **Access change logs** record **access changes, reasons, actor/beneficiary/approver, resources, entitlements, policies, and outcomes**, distinct from authentication, activity, and authorization decision logs.
+- Separate **requested → approved → desired → provisioned/observed → effective verified**. An approval, SCIM 204 command, or IdP disable **does not by itself prove rights and tokens/sessions are gone**.
+- **Joiner** requires logging pre-provisioning and `startAt`; **Mover** requires old/new rights and SoD; **Leaver** requires each revocation path, target outcome, residual access, and blocked stale tasks. Never let old approvals re-grant against lifecycle state.
+- **IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM, service accounts, machine identities, and application-native ACLs** supply different entitlement/evidence sources. Never infer rights solely from Groups or a single connector.
+- Use `eventId`, `correlationId`, `causationId`, `commandId`, stable identity/resource refs, `sourceVersion`, `effectiveAt`, and `observedAt` to reconstruct causes and avoid duplicate/out-of-order pitfalls.
+- Logs require **durable ingestion/outboxes or equivalent mechanisms, tamper-resistant audit storage, least-privilege access, completeness checks, redaction, and proper retention**; strictly avoid turning SIEM into a cache of raw secrets/tokens.
+- **Desired–observed–effective reconciliation, target readbacks, scoped permission checks, privileged-change alerting, and transparent `UNKNOWN`/`PARTIAL_FAILURE` states** form the foundation for detecting drift, tracing accountability, and reducing residual access across the IAM identity lifecycle.

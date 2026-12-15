@@ -1,87 +1,87 @@
-# Phát hiện local admin
+# Local Admin Discovery
 
-Trong chương **Discovery** của quản lý truy cập đặc quyền (PAM), phát hiện local admin là quá trình xác định những danh tính đang có quyền quản trị trên từng máy, chúng nhận quyền qua đường nào và kết quả đó được xác minh ở thời điểm nào. Danh tính có thể là tài khoản cục bộ, tài khoản miền, tài khoản dịch vụ hoặc thành viên của nhóm được cấp quyền trên máy.
+In the **Discovery** chapter of Privileged Access Management (PAM), local admin discovery is the process of identifying which identities hold administrative privileges on each host, through which path they receive those privileges, and at what time the result was verified. Identities may be local accounts, domain accounts, service accounts, or members of groups granted rights on the host.
 
-Mục tiêu không dừng ở việc tìm tài khoản có tên `Administrator`. Kết quả discovery cần hỗ trợ kiểm kê quyền, xác định chủ sở hữu, giảm đặc quyền thường trực, triển khai JIT/JEA, quản lý credential trong vault, luân chuyển an toàn và lưu bằng chứng phục vụ kiểm toán hoặc ứng phó sự cố.
+The goal does not stop at finding an account named `Administrator`. Discovery results must support privilege inventorying, owner identification, standing privilege reduction, JIT/JEA implementation, credential management in a vault, safe rotation, and evidence retention for audits or incident response.
 
-Bài học lấy máy trạm và máy chủ Windows thành viên làm ví dụ chính. Các hệ thống khác được đối chiếu để tránh áp dụng máy móc một cách thu thập cho mọi nền tảng. Những đoạn lệnh dưới đây chỉ minh họa truy vấn đọc trên máy được phép kiểm kê; bài học không yêu cầu quét hoặc thay đổi hệ thống thật.
+This lesson uses domain-joined Windows workstations and member servers as the primary example. Other systems are contrasted to avoid mechanically applying one collection method across all platforms. The commands below only illustrate read queries on machines authorized for inventory; this lesson does not call for scanning or modifying real systems.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt tài khoản cục bộ với quyền quản trị cục bộ.
-- Thu thập thành viên trực tiếp của nhóm quản trị và truy vết quyền qua nhóm được lồng vào.
-- Dùng định danh ổn định để tránh gộp nhầm tài khoản cùng tên trên nhiều máy.
-- Phân biệt kết quả đầy đủ, một phần, lỗi và dữ liệu đã cũ.
-- Đánh giá các phát hiện để chuyển sang bước quản trị PAM mà không tự động xóa quyền hoặc đổi mật khẩu.
-- Chuẩn bị bằng chứng về phạm vi thu thập, đường cấp quyền, khoảng trống và thay đổi theo thời gian.
+- Distinguish local accounts from local administrative privileges.
+- Collect direct members of administrative groups and trace privileges through nested groups.
+- Use stable identifiers to avoid mistakenly merging same-named accounts across multiple hosts.
+- Distinguish complete, partial, failed, and stale results.
+- Evaluate findings to transition into PAM management steps without automatically deleting privileges or rotating passwords.
+- Prepare evidence covering collection scope, grant paths, gaps, and changes over time.
 
-## 2. Local account và local admin là hai khái niệm khác nhau
+## 2. Local Account and Local Admin Are Different Concepts
 
-**Tài khoản cục bộ** được quản lý trong phạm vi một máy. **Local admin** mô tả quyền quản trị ở máy đó. Vì vậy, một tài khoản miền có thể là local admin, còn một tài khoản cục bộ có thể chỉ là người dùng thông thường.
+A **local account** is managed within the scope of a single host. **Local admin** describes administrative privileges on that host. Thus, a domain account can be a local admin, while a local account can be merely an ordinary user.
 
-Trên Windows thành viên, một điểm kiểm kê quan trọng là nhóm tích hợp **Administrators**, có SID `S-1-5-32-544`. Tên hiển thị của nhóm có thể thay đổi theo ngôn ngữ. Truy vấn bằng SID giúp tránh phụ thuộc vào tên `Administrators` trên giao diện.
+On domain-joined Windows, a key inventory target is the built-in **Administrators** group, with SID `S-1-5-32-544`. The group's display name can vary by language. Querying by SID avoids relying on the UI name `Administrators`.
 
-| Đối tượng quan sát | Có thể kết luận gì? | Chưa thể kết luận gì? |
+| Observed object | What can be concluded? | What cannot yet be concluded? |
 |---|---|---|
-| Tài khoản cục bộ tồn tại | Máy có danh tính đó | Danh tính có quyền quản trị |
-| Tài khoản nằm trực tiếp trong Administrators | Có đường cấp quyền quản trị qua nhóm | Tài khoản đang đăng nhập hoặc đã sử dụng quyền |
-| Nhóm miền nằm trong Administrators | Nhóm miền là một nguồn cấp quyền trên máy | Chỉ những người được liệt kê trực tiếp trong nhóm mới có quyền |
-| Tài khoản bị vô hiệu hóa nhưng vẫn là thành viên nhóm | Cấu hình quyền còn tồn tại | Tài khoản đang đăng nhập được hoặc hoàn toàn không còn rủi ro |
-| Credential đã có trong vault | Có một đối tượng credential được quản lý | Mọi quyền của danh tính đã tối thiểu hoặc mọi phiên đều đi qua PAM |
+| Local account exists | The host has that identity | The identity has administrative privileges |
+| Account is directly in Administrators | An administrative grant path exists via the group | The account is currently logged in or has used the privilege |
+| Domain group is in Administrators | The domain group is a privilege source on the host | Only directly listed members of the group hold privileges |
+| Disabled account remains a group member | Privilege configuration still exists | The account can currently log in or poses zero remaining risk |
+| Credential is already in vault | A managed credential object exists | All privileges of the identity are minimal or all sessions go through PAM |
 
-Tư cách thành viên nhóm là bằng chứng về một đường cấp quyền. Khả năng truy cập và sử dụng quyền thực tế còn phụ thuộc vào trạng thái tài khoản, quyền đăng nhập, loại phiên, token, chính sách máy và các điều kiện xác thực. Không cần thử đăng nhập đặc quyền để chứng minh mọi phát hiện trong một tác vụ discovery thông thường.
+Group membership is evidence of a privilege-granting path. Actual access and privilege usage also depend on account status, logon rights, session type, tokens, host policies, and authentication conditions. It is not necessary to test privileged logins to prove every finding in a routine discovery task.
 
-UAC có thể ảnh hưởng đến token và thao tác cần nâng quyền. Không nên vì một phiên hiện tại chưa được nâng quyền mà kết luận danh tính không có tư cách quản trị.
+UAC can affect tokens and operations requiring elevation. Do not conclude an identity lacks administrative status merely because a current session is unelevated.
 
-### Giới hạn của việc chỉ xem nhóm Administrators
+### Limits of Inspecting Only the Administrators Group
 
-Nhóm này là một nguồn bằng chứng quan trọng nhưng không mô tả mọi khả năng đặc quyền trên máy. Danh tính hệ thống, quyền được ủy nhiệm riêng, dịch vụ chạy đặc quyền hoặc quyền sửa thành phần mà tiến trình đặc quyền sẽ thực thi có thể tạo rủi ro khác.
+This group is an important evidence source, but does not describe every privileged capability on a host. System identities, separately delegated rights, privileged services, or permissions to modify components executed by privileged processes can create other risks.
 
-Do đó, cần ghi rõ báo cáo đang phản ánh **thành viên và đường quyền qua nhóm Administrators**, hay đã bao gồm đánh giá rộng hơn về đặc quyền hiệu lực. Không đặt tên báo cáo là “mọi đường quản trị đã được phát hiện” khi mới thu một danh sách nhóm.
+Therefore, clearly state whether reports reflect **membership and paths via the Administrators group**, or include a broader evaluation of effective privileges. Do not label a report "all administrative paths discovered" when only a group membership list was collected.
 
-## 3. Bắt đầu từ phạm vi máy cần kiểm kê
+## 3. Starting from the Scope of Hosts to Inventory
 
-Danh sách máy là mẫu số của discovery. Nếu chỉ báo cáo những máy kết nối thành công, báo cáo có thể bỏ qua đúng những máy ít được quản lý nhất.
+The host list is the denominator of discovery. Reporting only hosts that connected successfully can miss the very systems that are least managed.
 
-Với mỗi máy trong phạm vi, nên có:
+For each host in scope, capture:
 
-- Định danh tài sản từ nguồn quản lý đáng tin cậy, tên hiển thị và miền quản lý.
-- Vai trò máy: máy trạm, máy chủ thành viên hoặc loại hệ thống đặc biệt.
-- Môi trường, mức nhạy cảm, chủ sở hữu kỹ thuật và nghiệp vụ nếu có.
-- Phương thức thu thập được phép, thời gian quan sát và yêu cầu độ mới.
-- Trạng thái thu thập, khả năng truy vấn nguồn danh tính liên quan và lỗi cần xử lý.
+- Asset identifier from a trusted management source, display name, and management domain.
+- Host role: workstation, member server, or special system type.
+- Environment, sensitivity level, technical and business owners if available.
+- Authorized collection method, observation time, and freshness requirement.
+- Collection status, ability to query related identity sources, and errors needing resolution.
 
-Tên máy và địa chỉ IP có thể đổi hoặc được tái sử dụng. Cần liên kết kết quả với đúng vòng đời tài sản, không chỉ nối bản ghi bằng chuỗi hostname.
+Hostnames and IP addresses can change or be reused. Results must tie to the actual asset lifecycle, not just join records by hostname string.
 
-**Domain controller cần luồng riêng.** Không xử lý domain controller như một máy chủ thành viên có kho tài khoản cục bộ thông thường. Các nhóm quản trị trên đó liên quan đến phạm vi miền và có mức tác động khác. Công cụ thu thập phải nhận diện vai trò máy trước khi áp dụng cách diễn giải kết quả.
+**Domain controllers require a separate flow.** Do not treat a domain controller like a member server with an ordinary local account store. Administrative groups on it relate to domain scope and carry different impact. Collectors must recognize host role before applying result interpretation.
 
-Máy không tham gia miền, máy ngoài văn phòng, máy tắt hoặc máy nằm trong mạng cô lập vẫn thuộc phạm vi nếu chúng có trong danh mục được giao. Chúng cần trạng thái chưa xác minh hoặc dữ liệu cũ, không bị âm thầm loại khỏi báo cáo.
+Non-domain-joined hosts, off-network hosts, powered-off hosts, or hosts in isolated networks remain in scope if present in the assigned catalog. They require an unverified or stale status, rather than being silently dropped from reports.
 
-## 4. Chọn nguồn thu thập và quyền của collector
+## 4. Choosing Collection Sources and Collector Permissions
 
-Có thể thu thập qua agent quản lý endpoint, truy vấn tại máy, kênh quản trị từ xa được tổ chức cho phép hoặc dữ liệu kiểm kê đã được xác minh. Mỗi nguồn có độ trễ và phạm vi khác nhau.
+Collection can run via endpoint management agents, local host queries, organization-authorized remote management channels, or verified inventory data. Each source differs in latency and scope.
 
-| Nguồn | Giá trị sử dụng | Điểm cần xác minh |
+| Source | Operational value | Points to verify |
 |---|---|---|
-| Quan sát trực tiếp trên endpoint | Phản ánh thành viên nhóm tại lúc truy vấn | Đúng máy, đúng thời điểm, truy vấn có hoàn tất không |
-| Nguồn danh tính miền | Giải thích nhóm miền và thành viên liên quan | Có đủ quyền đọc, có nhóm lồng hoặc quan hệ tin cậy không |
-| Chính sách quản lý tập trung | Thể hiện trạng thái tổ chức muốn áp dụng | Chính sách đã đến máy và có bị cấu hình khác tác động không |
-| Nguồn PAM/vault | Cho biết đối tượng đã được quản lý như thế nào | Ánh xạ tới đúng tài khoản và tài sản, dữ liệu còn mới không |
-| Log hoạt động và thay đổi nhóm | Bổ sung lịch sử sử dụng hoặc thay đổi | Phạm vi log, thời gian lưu, đồng bộ thời gian và phần thiếu |
+| Direct observation on endpoint | Reflects group membership at query time | Right host, right time, whether query completed |
+| Domain identity source | Explains domain groups and related members | Sufficient read rights, nested groups or trust relationships |
+| Centralized management policy | Shows desired state the organization intends to enforce | Whether policy reached the host and whether other config overrides it |
+| PAM/vault source | Shows how objects are currently managed | Mapping to the right account and asset, whether data is fresh |
+| Activity and group-change logs | Adds usage or modification history | Log scope, retention, time sync, and missing coverage |
 
-Chính sách mong muốn và trạng thái quan sát là hai dữ liệu khác nhau. Một chính sách nói nhóm X phải là admin chưa chứng minh máy đã áp dụng thành công. Ngược lại, máy có thành viên ngoài chính sách là một phát hiện cần điều tra, không phải lý do bỏ qua kết quả thực tế.
+Desired policy and observed state are two different datasets. A policy stating group X must be admin does not prove the host applied it successfully. Conversely, a host containing members outside policy is a finding to investigate, not a reason to ignore actual state.
 
-Collector nên dùng quyền đọc tối thiểu đủ cho phương thức thu thập. Nếu cơ chế cụ thể cần quyền cao hơn, phải giới hạn phạm vi, thời hạn và bảo vệ danh tính đó. Không dùng một credential quản trị dùng chung trên toàn bộ hạ tầng chỉ để tiện triển khai discovery.
+Collectors should use minimal read permissions sufficient for the collection method. If a specific mechanism requires higher privileges, restrict its scope and duration and protect that identity. Do not use a single shared administrative credential across the entire infrastructure merely for discovery deployment convenience.
 
-Truy vấn đọc vẫn có thể tạo log, tải xử lý hoặc lỗi xác thực. Khi mở rộng thu thập, cần giới hạn tốc độ, thời gian chờ và số lần thử lại; không tự nâng quyền hoặc đổi phương thức truy cập ngoài phạm vi đã cho phép khi gặp lỗi.
+Read queries can still generate logs, processing load, or authentication errors. When scaling collection, limit rate, timeouts, and retries; do not escalate privileges or switch access methods outside authorized scope when encountering errors.
 
-## 5. Thu thập thành viên trực tiếp trên Windows
+## 5. Collecting Direct Members on Windows
 
-### 5.1. Dùng SID của nhóm thay vì tên hiển thị
+### 5.1. Using Group SID Instead of Display Name
 
-Ví dụ PowerShell sau dành cho Windows có module `Microsoft.PowerShell.LocalAccounts` phù hợp với môi trường chạy. Đoạn lệnh đọc tại máy hiện tại và in một bản ghi kết quả; không ghi file, đổi nhóm hoặc lấy mật khẩu.
+The following PowerShell example targets Windows with the `Microsoft.PowerShell.LocalAccounts` module suitable for the runtime environment. The snippet reads from the current host and prints a result record; it does not write files, modify groups, or retrieve passwords.
 
 ```powershell
 try {
@@ -120,15 +120,15 @@ catch {
 }
 ```
 
-Tên máy trong kết quả chưa thay thế định danh tài sản. Bộ điều phối vẫn cần gắn bản ghi với máy đã được xác minh trong danh mục và ghi nhận phiên bản collector, phương thức thu thập cùng thời gian hoàn tất.
+The hostname in the output does not replace an asset identifier. The orchestrator still needs to link the record to a verified host in the catalog and record collector version, collection method, and completion time.
 
-Khả năng có module, quyền đọc và cách phân giải danh tính phụ thuộc môi trường. Nếu lệnh không tồn tại, không truy vấn được nhóm hoặc gặp lỗi phân giải thành viên, cần ghi nhận lỗi. Không chuyển một lỗi thành mảng rỗng rồi kết luận “không có admin”.
+Module availability, read permissions, and identity resolution depend on the environment. If the command does not exist, the group cannot be queried, or member resolution fails, record the error. Do not convert an error into an empty array and conclude "no admins exist."
 
-Ví dụ này chỉ thu thành viên trực tiếp. Nếu một phần tử là nhóm miền, cần bước truy vết từ nguồn danh tính tương ứng. `principal_source` là thuộc tính hỗ trợ phân loại, không thay thế việc xác minh định danh; giá trị thiếu hoặc không phân giải được phải được giữ là chưa rõ.
+This example collects direct members only. If an item is a domain group, a tracing step from the corresponding identity source is needed. `principal_source` is a helper attribute for classification, not a substitute for verifying identity; missing or unresolvable values must stay undetermined.
 
-### 5.2. Xác định tài khoản quản trị tích hợp kể cả khi đổi tên
+### 5.2. Identifying the Built-In Administrator Account Even When Renamed
 
-Trong phạm vi tài khoản cục bộ trên Windows thành viên, tài khoản quản trị tích hợp có RID `500`, tức SID kết thúc bằng `-500`. Có thể dùng dữ liệu tài khoản để nhận diện thay vì chỉ tìm tên `Administrator`:
+Within local accounts on domain-joined Windows, the built-in administrator account has RID `500`, meaning a SID ending in `-500`. Account data can be used to identify it instead of searching only for the name `Administrator`:
 
 ```powershell
 Get-LocalUser -ErrorAction Stop |
@@ -136,39 +136,39 @@ Get-LocalUser -ErrorAction Stop |
     Select-Object Name, SID, Enabled
 ```
 
-Cần diễn giải kết quả trong ngữ cảnh máy và nguồn tài khoản cục bộ. Không dùng điều kiện “SID kết thúc bằng 500” trên một kho danh tính trộn nhiều miền rồi coi mọi kết quả là cùng một tài khoản.
+Interpret results in the context of the host and local account source. Do not apply the condition "SID ends with 500" across a multi-domain mixed identity store and treat all matches as the same account.
 
-Tài khoản bị đổi tên vẫn phải xuất hiện trong kiểm kê. Trạng thái `Enabled = false` là một điều kiện giảm khả năng sử dụng hiện tại, không xóa đi cấu hình quyền hay nhu cầu bảo vệ tài khoản khi được bật lại.
+Renamed accounts must still appear in inventory. `Enabled = false` is a condition reducing current usability, not something that erases privilege configuration or the need to protect the account if re-enabled.
 
-Không cần đọc password hash, trích xuất kho credential hoặc thử mật khẩu để nhận diện tài khoản này. Discovery về quyền nên thu định danh và thuộc tính cần thiết, không thu nội dung secret.
+Do not read password hashes, extract credential stores, or test passwords to identify this account. Privilege discovery should collect identifiers and needed attributes, not secret contents.
 
-## 6. Mở rộng từ thành viên trực tiếp đến đường cấp quyền
+## 6. Expanding from Direct Members to Privilege Paths
 
-Giả sử nhóm Administrators trên máy `asset-023` chứa nhóm miền `ACME\Ops-Servers`. Nhóm này có thể chứa người dùng hoặc nhóm khác. Nếu chỉ ghi tên nhóm cuối cùng, báo cáo không cho biết những danh tính nào nhận quyền qua nhóm đó.
+Suppose the Administrators group on host `asset-023` contains domain group `ACME\Ops-Servers`. That group may contain users or other groups. Recording only the final group name fails to report which identities receive privileges through it.
 
-Có thể biểu diễn quan hệ:
+The relationship can be represented as:
 
 ```text
 ACME\lan
-    └─ là thành viên của ACME\Ops-Servers
-          └─ là thành viên Administrators trên asset-023
-                └─ có đường cấp quyền quản trị tại asset-023
+    └─ is a member of ACME\Ops-Servers
+          └─ is a member of Administrators on asset-023
+                └─ has local administrative grant path on asset-023
 ```
 
-Mỗi cạnh cần có nguồn và thời gian quan sát. Nếu quan hệ nhóm lấy lúc 09:00 còn endpoint được thu lúc 16:00, đó là hai ảnh chụp khác thời điểm. Báo cáo phải thể hiện sai lệch thời gian thay vì tạo cảm giác toàn bộ chuỗi được xác minh đồng thời.
+Each edge requires a source and observation time. If group relationships were collected at 09:00 while the endpoint was collected at 16:00, those are two snapshots from different times. Reports must show the time discrepancy rather than creating the impression that the entire chain was verified simultaneously.
 
-### 6.1. Nguyên tắc mở rộng nhóm
+### 6.1. Principles for Group Expansion
 
-- Dùng định danh nhóm để tra thành viên, không nối bằng tên hiển thị.
-- Phân giải trong đúng miền hoặc nguồn danh tính; quan hệ qua miền cần nguồn dữ liệu được phép và đủ tin cậy.
-- Theo dõi nhóm đã thăm để tránh lặp hoặc vòng tham chiếu; đặt giới hạn độ sâu và lượng dữ liệu.
-- Giữ lại đường đi từ danh tính đến nhóm quản trị trên từng máy.
-- Ghi rõ điểm dừng do thiếu quyền, hết thời gian, không hỗ trợ hoặc không phân giải được.
-- Kiểm tra ngữ nghĩa nhóm và cơ chế tạo token của nền tảng trước khi gọi mọi đường quan hệ là quyền hiệu lực chắc chắn.
+- Use group identifiers to look up members, do not join by display name.
+- Resolve within the right domain or identity source; cross-domain relationships require authorized and sufficiently trusted data sources.
+- Track visited groups to avoid loops or circular references; set depth and data volume limits.
+- Preserve the path from identity to admin group on each host.
+- Clearly record stopping points caused by missing permissions, timeouts, unsupported mechanisms, or unresolvable objects.
+- Check group semantics and platform token-creation mechanisms before calling every relationship path a guaranteed effective privilege.
 
-Đường quan hệ trong một đồ thị danh tính là bằng chứng phục vụ đánh giá. Quyền hiệu lực thực tế còn phụ thuộc loại nhóm, phạm vi nhóm, quan hệ tin cậy và cơ chế ủy quyền. Công cụ không nên tự suy rộng mọi cạnh `member_of` thành khả năng quản trị thành công trên mọi phiên.
+A relationship path in an identity graph is evidence for evaluation. Actual effective privileges also depend on group type, group scope, trust relationships, and authorization mechanisms. Tools should not automatically extrapolate every `member_of` edge into successful administrative capability across all sessions.
 
-Mã giả sau chỉ mô tả việc thu bằng chứng đường nhóm, không phải bộ máy tính quyền hoàn chỉnh:
+The pseudocode below describes only collecting group-path evidence, not a complete privilege evaluation engine:
 
 ```text
 function trace_members(group_id, authority, visited, path):
@@ -194,33 +194,33 @@ function trace_members(group_id, authority, visited, path):
             )
 ```
 
-Nếu triển khai dùng một bộ nhớ đệm hoặc tập đã thăm chung để giảm truy vấn, vẫn cần giữ đủ đường tham chiếu. Một danh tính có thể nhận quyền qua nhiều nhóm; xóa đường trùng quá sớm có thể làm mất bằng chứng cho một đường cấp quyền độc lập.
+If an implementation uses a shared cache or visited set to reduce queries, it still must preserve sufficient reference paths. An identity can receive privileges through multiple groups; pruning duplicate paths too early can lose evidence of an independent grant path.
 
-### 6.2. Không phân giải được SID chưa có nghĩa là tài khoản mồ côi
+### 6.2. An Unresolved SID Does Not Automatically Mean an Orphaned Account
 
-Một SID chưa hiện tên có thể do thiếu kết nối tới nguồn danh tính, thiếu quyền đọc, lỗi đồng bộ, quan hệ tin cậy không sẵn sàng hoặc đối tượng đã bị xóa. Chỉ quan sát SID không phân giải được chưa đủ phân biệt các trường hợp này.
+A SID whose name fails to resolve may stem from lack of connectivity to the identity source, missing read permissions, sync errors, unavailable trust relationships, or a deleted object. Observing an unresolved SID alone is not enough to distinguish these cases.
 
-Giữ nguyên SID, máy liên quan, nguồn và lỗi phân giải. Gắn trạng thái `UNRESOLVED`, sau đó xác minh với nguồn có thẩm quyền. Chỉ phân loại tài khoản mồ côi hoặc thành viên không còn hợp lệ khi có bằng chứng thích hợp. Không tự xóa thành viên trong lúc discovery.
+Retain the raw SID, related host, source, and resolution error. Mark it `UNRESOLVED`, then verify with the authoritative source. Classify an account as orphaned or membership as invalid only with appropriate evidence. Do not automatically delete members during discovery.
 
-## 7. Chuẩn hóa dữ liệu để không gộp nhầm danh tính
+## 7. Normalizing Data to Avoid Merging Identities by Mistake
 
-Hai máy có thể đều có tài khoản `local-maint`, nhưng đó là hai tài khoản cục bộ khác nhau. Cùng tên cũng không chứng minh dùng chung mật khẩu.
+Two hosts can both have an account `local-maint`, yet those are two different local accounts. Sharing a name also does not prove sharing a password.
 
-Khóa danh tính nên bao gồm nguồn thẩm quyền và định danh ổn định. Với tài khoản cục bộ, cần gắn thêm tài sản/vòng đời máy để diễn giải đúng, đặc biệt khi có tái tạo máy hoặc dữ liệu nguồn không bảo đảm duy nhất.
+Identity keys should include the authority source and stable identifier. For local accounts, attach the asset/host lifecycle to interpret correctly, especially when hosts are rebuilt or source data does not guarantee uniqueness.
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `asset_id`, `management_domain` | Xác định máy và miền quản lý |
-| `principal_id`, `identity_authority` | Xác định danh tính từ đúng nguồn |
-| `display_name` | Hỗ trợ người đọc, không làm khóa duy nhất |
-| `relationship_type` | Phân biệt thành viên trực tiếp, quan hệ nhóm và loại bằng chứng khác |
-| `privilege_path` | Lưu đường cấp quyền đến máy |
-| `account_state` | Đang bật, bị vô hiệu hóa, đã xóa hoặc chưa xác minh |
-| `observed_at`, `source` | Thời gian và xuất xứ dữ liệu |
-| `collection_status`, `resolution_status` | Phân biệt đủ dữ liệu với khoảng trống |
-| `owner_status`, `pam_management_status` | Hỗ trợ bước quản trị tiếp theo |
+| `asset_id`, `management_domain` | Identifies the host and management domain |
+| `principal_id`, `identity_authority` | Identifies the principal from the right source |
+| `display_name` | Aids human readers, never used as unique key |
+| `relationship_type` | Distinguishes direct member, group relationship, and other evidence types |
+| `privilege_path` | Stores the grant path to the host |
+| `account_state` | Enabled, disabled, deleted, or unverified |
+| `observed_at`, `source` | Data timestamp and provenance |
+| `collection_status`, `resolution_status` | Distinguishes complete data from gaps |
+| `owner_status`, `pam_management_status` | Supports subsequent governance steps |
 
-Ví dụ **JSON minh họa mô hình dữ liệu**, không phải schema của một sản phẩm:
+Example **JSON illustrating a data model**, not a product schema:
 
 ```json
 {
@@ -248,131 +248,131 @@ Ví dụ **JSON minh họa mô hình dữ liệu**, không phải schema của m
 }
 ```
 
-Trong ví dụ, thành viên trực tiếp đã được quan sát nhưng trạng thái quản lý PAM và chủ sở hữu chưa được xác minh. Không tự đổi `UNVERIFIED` thành `UNMANAGED` chỉ vì chưa tra được nguồn PAM. Các thuộc tính cần có xuất xứ riêng nếu được bổ sung từ những nguồn khác nhau.
+In the example, direct membership was observed, while PAM management status and owner remain unverified. Do not automatically change `UNVERIFIED` to `UNMANAGED` simply because the PAM source has not yet been queried. Attributes need separate provenance if enriched from different sources.
 
-## 8. Đọc kết quả qua một tình huống cụ thể
+## 8. Reading Results Through a Concrete Scenario
 
-Phạm vi được giao gồm ba máy. Kết quả đầu tiên như sau:
+The assigned scope comprises three hosts. Initial results are as follows:
 
-| Máy | Quan sát | Kết luận ban đầu |
+| Host | Observation | Initial conclusion |
 |---|---|---|
-| `asset-023` | Administrators có tài khoản cục bộ `local-maint`, tài khoản tích hợp RID 500 bị vô hiệu hóa và nhóm miền `Ops-Servers` | Có thành viên trực tiếp; cần truy vết nhóm miền và xác minh quản lý credential |
-| `asset-024` | Có tài khoản cục bộ cùng tên `local-maint` nhưng định danh khác | Là một đối tượng tài khoản khác; chưa kết luận dùng chung mật khẩu |
-| `asset-025` | Không kết nối được qua phương thức thu thập được phép | Chưa biết trạng thái local admin hiện tại |
+| `asset-023` | Administrators has local account `local-maint`, disabled built-in RID 500 account, and domain group `Ops-Servers` | Direct members present; trace domain group and verify credential management |
+| `asset-024` | Has a local account with the same name `local-maint` but different identifier | Separate account object; do not conclude password sharing yet |
+| `asset-025` | Unreachable via authorized collection method | Current local admin state unknown |
 
-Nguồn danh tính cho thấy `Ops-Servers` chứa hai người, trong đó một người đã chuyển đội. Đây là dấu hiệu cần rà soát quyền theo trách nhiệm hiện tại. Người chuyển đội không tự động bị kết luận là truy cập trái phép; cần đối chiếu với chính sách và quyết định cấp quyền còn hiệu lực.
+The identity source shows `Ops-Servers` contains two people, one of whom changed teams. This is a signal to review privileges against current responsibilities. Someone who changed teams is not automatically concluded to have unauthorized access; cross-check against valid policies and access decisions.
 
-Nếu không thể phân giải một nhóm con của `Ops-Servers`, phần thành viên trực tiếp của `asset-023` vẫn có thể thu thành công, nhưng phần truy vết danh tính cuối cùng là chưa đầy đủ. Nên biểu diễn riêng hai trạng thái này thay vì đánh dấu toàn bộ máy đã kiểm kê hoàn chỉnh.
+If a child group of `Ops-Servers` cannot be resolved, direct membership on `asset-023` can still succeed, while final identity tracing is incomplete. Represent those two states separately instead of marking the entire host completely inventoried.
 
-Với `asset-025`, một lần quét thất bại không chứng minh không có local admin. Cũng không được tiếp tục hiển thị kết quả tháng trước như một quan sát mới. Giữ bản ghi cũ với thời điểm gốc, đánh dấu đã cũ và tạo việc bổ sung độ bao phủ.
+For `asset-025`, a failed scan does not prove no local admins exist. Nor should last month's results continue being displayed as fresh observations. Retain the old record with its original timestamp, mark it stale, and create work to restore coverage.
 
-### Phát hiện đáng ưu tiên
+### Priority Findings
 
-- Danh tính không có chủ sở hữu rõ ràng trên máy nhạy cảm.
-- Nhóm rộng được gán vào Administrators của nhiều máy ngoài nhu cầu công việc.
-- Tài khoản có quyền thường trực trong khi công việc chỉ cần thao tác theo phiên.
-- Tài khoản dịch vụ có quyền quản trị nhưng chưa xác định được phụ thuộc vận hành.
-- Cấu hình thực tế lệch khỏi chính sách được phê duyệt.
-- Tài khoản hoặc SID chưa phân giải trên máy quan trọng.
-- Máy quan trọng không thu thập được hoặc dữ liệu đã quá hạn yêu cầu.
+- Identities lacking clear ownership on sensitive hosts.
+- Broad groups placed into Administrators of many hosts beyond job need.
+- Accounts with standing privileges when tasks only need session-based operations.
+- Service accounts with admin privileges whose operational dependencies are unmapped.
+- Actual configuration drifting from approved policy.
+- Unresolved accounts or SIDs on critical hosts.
+- Critical hosts uncollected or holding overdue stale data.
 
-Mức ưu tiên phải kết hợp tác động tài sản, độ rộng quyền, khả năng sử dụng và độ tin cậy dữ liệu. Không dùng một tên tài khoản lạ hoặc một thời điểm đăng nhập cũ làm bằng chứng duy nhất để xóa quyền.
+Priority must combine asset impact, privilege breadth, usability, and data reliability. Do not use an unfamiliar account name or an old login timestamp as sole evidence to remove privileges.
 
-## 9. Phân biệt discovery với thay đổi quản trị PAM
+## 9. Separating Discovery from PAM Management Changes
 
-Discovery tạo đầu vào để ra quyết định. Việc đưa credential vào vault, đổi mật khẩu, gỡ thành viên nhóm hoặc triển khai JIT/JEA là các thay đổi cần thiết kế và thực hiện theo luồng riêng.
+Discovery provides inputs for decision-making. Vaulting credentials, rotating passwords, removing group members, or deploying JIT/JEA are changes that must be designed and executed through separate workflows.
 
-| Phát hiện | Bước quản trị có thể tiếp theo | Điều cần xác minh trước thay đổi |
+| Finding | Possible next governance step | What to verify before changing |
 |---|---|---|
-| Tài khoản local admin chưa có chủ sở hữu | Xác nhận chủ sở hữu và mục đích sử dụng | Ai chịu trách nhiệm, tài khoản còn cần không |
-| Credential quản trị cần được quản lý | Onboard vào cơ chế quản lý phù hợp | Đúng tài khoản/đích, phương thức truy cập và khả năng luân chuyển |
-| Tài khoản dịch vụ là local admin | Thu hẹp quyền hoặc tách danh tính | Dịch vụ, tác vụ, phụ thuộc và quyền tối thiểu thực sự cần |
-| Quyền quản trị thường trực của người dùng | Chuyển phần công việc phù hợp sang JIT/JEA | Khả năng cấp/thu hồi, kênh thực thi và phương án vận hành |
-| Thành viên không còn nhu cầu | Rà soát và gỡ quyền được phê duyệt | Đường quyền khác, tác động và phương án khôi phục |
-| SID không phân giải được | Điều tra nguồn danh tính | Đối tượng đã xóa hay chỉ đang thiếu khả năng quan sát |
+| Local admin account lacking owner | Confirm owner and business purpose | Who is accountable, is the account still needed |
+| Admin credential needing management | Onboard into appropriate management mechanism | Right account/target, access method, and rotation capability |
+| Service account is local admin | Narrow privileges or separate identities | Services, tasks, dependencies, and actual minimum privileges needed |
+| Standing admin privileges of human user | Move suitable work to JIT/JEA | Grant/revocation capability, execution channels, and operational plan |
+| Unneeded membership | Review and remove approved privilege | Alternate paths, impact, and rollback plan |
+| Unresolvable SID | Investigate identity source | Deleted object or merely lacking visibility |
 
-Đổi mật khẩu tài khoản dịch vụ mà chưa biết nơi sử dụng có thể làm dừng dịch vụ hoặc tác vụ. Gỡ một tài khoản khỏi Administrators chưa chắc loại bỏ quyền qua nhóm khác. Ngược lại, đưa mật khẩu vào vault không tự làm giảm quyền hoặc chặn việc dùng credential ngoài phiên PAM.
+Changing a service account password without knowing where it is used can halt services or jobs. Removing an account from Administrators does not necessarily remove privileges through another group. Conversely, vaulting a password does not by itself reduce privileges or block credential use outside PAM sessions.
 
-Không so sánh mật khẩu bằng cách thu và lưu password hash trong kho discovery thông thường. Nếu tổ chức cần đánh giá việc tái sử dụng credential, đó phải là tác vụ riêng có cơ chế và phạm vi được cho phép. Với bài kiểm kê này, cùng tên tài khoản chỉ là một tín hiệu cần xác minh, không phải bằng chứng dùng chung secret.
+Do not compare passwords by collecting and storing password hashes in a regular discovery store. If the organization needs to assess credential reuse, that must be a separate task with authorized mechanisms and scope. For this inventory lesson, identical account names are a signal to verify, not proof of shared secrets.
 
-## 10. Đối chiếu trên Unix/Linux
+## 10. Contrasting with Unix/Linux
 
-Trên Unix/Linux, khái niệm quyền quản trị không thể thay bằng việc tìm một nhóm tên `Administrators`. Cần xem cơ chế của hệ thống cụ thể.
+On Unix/Linux, administrative privilege cannot be replaced by searching for a group named `Administrators`. Examine the specific system's mechanisms.
 
-| Dấu hiệu | Cách hiểu phù hợp |
+| Indicator | Appropriate interpretation |
 |---|---|
-| Tài khoản có UID 0 | Cần được xem xét như danh tính có quyền root theo cơ chế hệ thống |
-| Thành viên nhóm tên `sudo` hoặc `wheel` | Là đầu mối cần tra chính sách; tên nhóm tự nó không cấp mọi quyền |
-| Quy tắc sudo | Cần đọc theo chủ thể, máy, danh tính chạy thay, lệnh, đối số và điều kiện áp dụng |
-| Nhóm từ nguồn danh tính tập trung | Cần xác định cách hệ thống phân giải và áp chính sách ở thời điểm sử dụng |
-| Quyền đặc biệt trên executable hoặc cấu hình dịch vụ | Có thể tạo đường đặc quyền khác, cần luồng đánh giá phù hợp |
+| Account with UID 0 | Must be reviewed as an identity with root privileges per system mechanism |
+| Member of `sudo` or `wheel` group | A lead requiring policy lookup; group name alone does not grant all privileges |
+| `sudo` rules | Must be read by subject, host, run-as identity, command, arguments, and applicable conditions |
+| Groups from central identity source | Determine how the system resolves and applies policy at usage time |
+| Special permissions on executables or service configs | May create other privilege paths requiring appropriate evaluation flows |
 
-Chỉ liệt kê nhóm `sudo` hoặc `wheel` sẽ bỏ sót người được ủy quyền qua quy tắc khác. Chỉ thấy tên trong một file cũng chưa chứng minh đã đọc mọi nguồn cấu hình có hiệu lực hoặc các phần được include.
+Listing only `sudo` or `wheel` groups misses users authorized through other rules. Seeing a name in one file also does not prove every active config source or included fragments were read.
 
-Cùng nguyên tắc với Windows, cần tách thành viên được quan sát, quy tắc cấp quyền và khả năng thực thi thực tế. Không suy rằng quyền chạy một lệnh cụ thể qua sudo đồng nghĩa với quyền root không giới hạn, nhưng cũng cần đánh giá liệu lệnh đó có khả năng thực thi thêm hành động rộng hơn hay không.
+Following the same principle as Windows, separate observed membership, grant rules, and actual execution capability. Do not infer that permission to run one specific command via `sudo` equals unlimited root access, yet also evaluate whether that command can execute broader actions.
 
-## 11. Phát hiện thay đổi và đo độ bao phủ
+## 11. Detecting Changes and Measuring Coverage
 
-Một lần chụp trạng thái không duy trì được kiểm kê lâu dài. Thành viên nhóm, quan hệ nhóm miền, trạng thái tài khoản và tài sản đều có thể thay đổi.
+A one-time state snapshot does not sustain an inventory long-term. Group members, domain group relationships, account states, and assets all change.
 
-Có thể kết hợp thu định kỳ với sự kiện thay đổi thành viên nhóm, tài khoản và chính sách từ các nguồn được phép. Sự kiện giúp phát hiện sớm; lần thu đối soát giúp phát hiện phần bị bỏ lỡ. Không coi thiếu sự kiện là bằng chứng cấu hình không đổi nếu nguồn log không đầy đủ.
+Periodic collection can be combined with change events for group membership, accounts, and policies from authorized sources. Events enable early detection; reconciliation runs catch missed items. Do not treat the absence of events as proof of unchanged configuration when log sources are incomplete.
 
-Khi so sánh hai lần thu, cần phân biệt:
+When comparing two runs, distinguish:
 
-- Thêm hoặc xóa một thành viên trực tiếp.
-- Thay đổi thành viên trong nhóm miền làm thay đổi đường quyền trên nhiều máy.
-- Chỉ đổi tên hiển thị nhưng định danh giữ nguyên.
-- Tài nguyên được tái tạo với định danh mới.
-- Mất khả năng quan sát, khiến đối tượng không còn xuất hiện trong dữ liệu thu về.
+- Adding or removing a direct member.
+- Membership changes in a domain group altering privilege paths across many hosts.
+- Display name changing while identifier stays the same.
+- Resource rebuilt with a new identifier.
+- Loss of visibility, causing objects to disappear from collected data.
 
-Một tài khoản biến mất vì collector lỗi không phải bằng chứng quyền đã bị gỡ. Một nhóm vẫn ở nguyên trên endpoint cũng không chứng minh tập người nhận quyền không đổi.
+An account disappearing because a collector failed is not proof privileges were removed. A group remaining unchanged on an endpoint also does not prove the set of privileged people stayed constant.
 
-### Chỉ số có mẫu số rõ ràng
+### Metrics with Clear Denominators
 
 ```text
-Độ bao phủ thu trực tiếp =
-    số máy có kết quả thu trực tiếp thành công, còn đủ mới
-    / tổng số máy trong phạm vi
+Direct collection coverage =
+    hosts with successful, sufficiently fresh direct collection results
+    / total hosts in scope
 
-Độ đầy đủ truy vết =
-    số máy đủ mới, có thu trực tiếp thành công
-    và đã hoàn tất phần truy vết danh tính cần thiết
-    / tổng số máy trong phạm vi
+Tracing completeness =
+    hosts sufficiently fresh, with successful direct collection
+    and completed required identity tracing
+    / total hosts in scope
 ```
 
-Trong ví dụ ba máy, nếu `asset-023` và `asset-024` thu trực tiếp thành công nhưng `asset-025` thất bại, độ bao phủ thu trực tiếp là `2/3`. Nếu `asset-023` còn một nhóm chưa truy vết xong còn `asset-024` đã đầy đủ, độ đầy đủ truy vết là `1/3` theo cách định nghĩa trên.
+In the three-host example, if `asset-023` and `asset-024` succeed on direct collection while `asset-025` fails, direct collection coverage is `2/3`. If `asset-023` has one un-traced group while `asset-024` is complete, tracing completeness is `1/3` under the definitions above.
 
-Số thành viên trực tiếp, số nhóm và số tài khoản sau mở rộng là các chỉ số khác nhau. Cần khử trùng theo định danh khi đếm tài khoản, đồng thời vẫn giữ nhiều đường cấp quyền để phục vụ thu hồi và điều tra.
+Count of direct members, count of groups, and count of expanded accounts are distinct metrics. Deduplicate by identifier when counting accounts, while preserving multiple grant paths to support revocation and investigation.
 
-Có thể bổ sung tỷ lệ có chủ sở hữu, tỷ lệ được xác minh quản lý PAM, số SID chưa phân giải và tuổi dữ liệu. Những chỉ số này phải nêu rõ mẫu số và trạng thái chưa xác minh, tránh làm tỷ lệ đẹp hơn bằng cách loại các bản ghi khó thu thập.
+Additional metrics can include owner-assigned rate, PAM-management verification rate, unresolved SID count, and data age. These metrics must state denominators and unverified counts, avoiding inflating rates by excluding hard-to-collect records.
 
-## 12. Bằng chứng và kiểm thử chấp nhận
+## 12. Evidence and Acceptance Testing
 
-Bằng chứng nên nối được danh mục phạm vi, lần chạy collector, máy đích, dữ liệu thô cần thiết, bản ghi chuẩn hóa và kết luận. Lưu thời gian quan sát, nguồn, phiên bản công cụ, trạng thái truy vết và lý do thiếu dữ liệu.
+Evidence should connect the scope catalog, collector run, target host, necessary raw data, normalized records, and conclusions. Store observation timestamps, source, tool version, tracing status, and reasons for missing data.
 
-Danh sách quản trị và quan hệ nhóm là dữ liệu nhạy cảm về hạ tầng và danh tính. Chỉ thu những trường cần thiết, kiểm soát người xem/sửa và thời hạn lưu. Không để đầu ra discovery trở thành nơi lưu credential hoặc dữ liệu cá nhân không liên quan.
+Admin lists and group relationships are sensitive infrastructure and identity data. Collect only needed fields, control viewer/editor access, and set retention periods. Do not let discovery outputs become a store for credentials or unrelated personal data.
 
-### Bài tập thực hành
+### Practice Exercise
 
-Thiết kế kiểm kê cho ba máy trong tình huống ở trên. Tạo bản ghi minh họa cho tài khoản cục bộ, nhóm miền và máy không truy vấn được; không dùng credential thật. Sau đó giải thích cách nối đường quyền của một thành viên nhóm miền tới đúng máy và cách chứng minh dữ liệu còn mới.
+Design an inventory for the three hosts in the scenario above. Create sample records for a local account, a domain group, and an unreachable host; use no real credentials. Then explain how to link a domain group member's privilege path to the right host and how to prove data freshness.
 
-### Ma trận nghiệm thu trên môi trường thực hành được phép
+### Acceptance Matrix on an Authorized Lab Environment
 
-| Ca kiểm tra | Kết quả cần đạt |
+| Test case | Expected result |
 |---|---|
-| Nhóm Administrators hiển thị bằng ngôn ngữ khác | Vẫn xác định được nhóm theo SID phù hợp |
-| Tài khoản RID 500 đã đổi tên | Được nhận diện từ nguồn tài khoản cục bộ, không phụ thuộc tên |
-| Tài khoản miền nằm trực tiếp trong nhóm quản trị | Được ghi nhận cùng miền thẩm quyền và định danh |
-| Nhóm miền có thành viên lồng nhau | Lưu được đường quan hệ hoặc chỉ rõ điểm chưa phân giải |
-| Hai máy có tài khoản cùng tên | Không gộp thành một danh tính cục bộ |
-| SID không phân giải được | Giữ SID và lỗi; không tự kết luận mồ côi hoặc xóa thành viên |
-| Collector bị từ chối truy cập hoặc timeout | Báo lỗi/chưa xác minh, không trả kết luận sạch |
-| Thu endpoint thành công nhưng truy vết nhóm thất bại | Tách trạng thái thu trực tiếp và độ đầy đủ truy vết |
-| Dữ liệu quá hạn độ mới | Đánh dấu cũ, không cập nhật giả thời điểm quan sát |
-| Chỉ đổi tên tài khoản | Không báo nhầm thành một lần xóa và thêm danh tính |
-| Thay đổi thành viên nhóm miền, endpoint không đổi | Phát hiện tác động đến đường quyền trên các máy liên quan |
-| Tài khoản đã có đối tượng trong vault | Vẫn kiểm tra đúng ánh xạ và không tự kết luận quyền tối thiểu |
-| Máy là domain controller | Đi vào luồng thu thập và diễn giải riêng |
-| So sánh nhóm trước và sau discovery | Không có thay đổi thành viên do tác vụ thu thập tạo ra |
+| `Administrators` group displayed in another language | Still identified accurately by appropriate SID |
+| Renamed RID 500 account | Identified from local account source, independent of name |
+| Domain account directly in admin group | Recorded with authoritative domain and identifier |
+| Domain group with nested members | Relationship path saved or unresolved point clearly indicated |
+| Two hosts with same-named accounts | Not merged into a single local identity |
+| Unresolvable SID | SID and error preserved; not auto-classified orphaned or deleted |
+| Collector access denied or timeout | Reported as failed/unverified, not returned as clean |
+| Endpoint collection succeeds but group tracing fails | Direct collection status and tracing completeness kept separate |
+| Stale data beyond freshness limit | Marked stale, observation timestamp not falsely refreshed |
+| Account renamed only | Not misreported as identity deletion plus creation |
+| Domain group member changed, endpoint unchanged | Impact detected on privilege paths across affected hosts |
+| Account already has a vault object | Mapping still verified and least privilege not assumed |
+| Host is a domain controller | Routed to separate collection and interpretation flow |
+| Compare group before and after discovery | Zero membership changes caused by collection task |
 
-Kết quả discovery hữu ích khi có thể chỉ ra danh tính nào nhận quyền quản trị trên máy nào, qua đường nào, với mức độ xác minh và thời điểm cụ thể. Những phần chưa biết phải được giữ lại như công việc cần xử lý để bước quản trị PAM tiếp theo dựa trên bằng chứng đầy đủ hơn.
+Discovery results are useful when they pinpoint which identity receives administrative privileges on which host, through which path, at what verification level, and at what specific time. Unknowns must be retained as work items so subsequent PAM governance steps rest on fuller evidence.

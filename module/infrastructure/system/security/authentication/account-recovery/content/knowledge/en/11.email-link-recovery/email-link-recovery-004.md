@@ -1,56 +1,56 @@
-# Thời hạn hiệu lực của liên kết khôi phục qua email
+# Email recovery link expiration
 
-Trong chương **Email Link Recovery**, **Recovery link expiration** là cơ chế giới hạn khoảng thời gian mà một liên kết khôi phục còn được chấp nhận làm bằng chứng. Đây là một phần của **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, nơi người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực và cần một đường khôi phục có kiểm soát.
+In the **Email Link Recovery** chapter, **Recovery link expiration** is the mechanism that limits the time window during which a recovery link remains accepted as proof. This is part of **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, where users may lose their password, MFA, passkey, or authentication device and need a controlled recovery path.
 
-Một liên kết nhận qua email thường chứa bí mật dạng bearer token: người có được bí mật có thể trình nó cho server để xin tiếp tục một hành động. Giới hạn thời gian giúp thu hẹp khoảng khai thác khi email bị đọc trộm, liên kết bị chuyển tiếp hoặc URL bị rò rỉ. Tuy nhiên, thời hạn không thay thế tính ngẫu nhiên, ràng buộc mục đích, sử dụng một lần, kiểm tra rủi ro hay xác minh bổ sung cho hành động nhạy cảm.
+A link received via email typically contains a bearer token secret: anyone obtaining the secret can present it to the server to request continuing an action. Limiting time narrows the exploitation window if an email is read by an unauthorized party, a link is forwarded, or a URL leaks. However, expiration does not replace randomness, purpose binding, single-use enforcement, risk checks, or additional verification for sensitive actions.
 
-Bài học này giải thích cách chọn, lưu và thực thi thời hạn; xử lý thư đến chậm, gửi lại, nhiều thiết bị và thao tác đồng thời; đồng thời phân biệt thời hạn của liên kết với thời hạn của phiên khôi phục sau đó.
+This lesson explains how to choose, store, and enforce expiration; handle delayed emails, resends, multiple devices, and concurrent operations; and distinguish link expiration from the expiration of the subsequent recovery session.
 
-## 1. Hết hạn là điều kiện xác thực phía server
+## 1. Expiration is a server-side verification condition
 
-Lan yêu cầu đặt lại mật khẩu lúc 09:00. Server phát hành một token có hạn cuối là 09:15. Email đến lúc 09:04 và Lan mở liên kết lúc 09:16.
+Lan requests a password reset at 09:00. The server issues a token with a deadline of 09:15. The email arrives at 09:04 and Lan opens the link at 09:16.
 
-Theo chính sách minh họa này, liên kết đã hết hạn dù email mới xuất hiện trong hộp thư được 12 phút. Server xét thời gian phát hành và hạn cuối đã lưu, không xét thời điểm người dùng nhìn thấy thư.
+Under this illustrative policy, the link has expired even though the email only appeared in the mailbox 12 minutes earlier. The server evaluates the stored issuance time and deadline, not the moment the user saw the message.
 
 ```text
 09:00                 09:04                       09:15       09:16
-  | Phát hành token      | Email đến                 | Hết hạn   | Mở link
-  |<---------------- khoảng hiệu lực -------------->|
+  | Token issued         | Email arrives             | Expires   | Link opened
+  |<---------------- validity window --------------->|
 ```
 
-Con số 15 phút chỉ phục vụ ví dụ, không phải mức bắt buộc cho mọi hệ thống. Thời hạn thực tế phải phản ánh rủi ro của hành động, khả năng truy cập email và điều kiện vận hành.
+The 15-minute figure serves only as an example, not a mandatory level for every system. Actual lifetime must reflect the action's risk, email accessibility, and operational conditions.
 
-Một dòng chữ “liên kết hết hạn sau 15 phút” trong email chưa phải cơ chế bảo mật. Server phải kiểm tra hạn cuối tại thời điểm chấp nhận bằng chứng. Đồng hồ đếm ngược trên trình duyệt, cookie hết hạn hoặc thao tác xóa bản ghi định kỳ đều không thay thế kiểm tra này.
+A line reading "link expires in 15 minutes" in the email is not a security mechanism. The server must check the deadline at the moment of accepting the proof. A countdown timer in the browser, an expiring cookie, or periodic record deletion cannot replace this check.
 
-Quy ước rõ ràng cho khoảng hiệu lực:
+Explicit convention for the validity window:
 
 ```text
 issued_at <= server_now < expires_at
 ```
 
-Tại đúng `expires_at`, token đã hết hạn. Dùng nhất quán quy ước này ở mọi endpoint, dịch vụ và phép so sánh; tránh nơi dùng `<`, nơi khác dùng `<=` rồi tạo ra khoảng chấp nhận khác nhau.
+At exactly `expires_at`, the token has expired. Apply this convention consistently across all endpoints, services, and comparisons; avoid using `<` in one place and `<=` in another and creating different acceptance windows.
 
-## 2. Phân biệt các loại thời hạn và trạng thái
+## 2. Distinguishing types of lifetimes and states
 
-Một hành trình khôi phục có thể có nhiều giới hạn độc lập:
+A recovery journey can have multiple independent limits:
 
-| Thành phần | Thời hạn giới hạn điều gì? | Ví dụ sai cần tránh |
+| Component | What does the lifetime limit? | Anti-pattern to avoid |
 |---|---|---|
-| Yêu cầu khôi phục | Tuổi tối đa của một ý định hoặc quy trình khôi phục | Retry liên tục làm yêu cầu sống vô hạn |
-| Token trong email | Khoảng thời gian được phép trình bằng chứng từ email | Mở lại link làm token có thêm thời gian |
-| Phiên khôi phục hạn chế | Thời gian được thực hiện các bước sau khi bằng chứng đã được chấp nhận | Biến token email thành session đăng nhập dài hạn |
-| Quyền thực hiện hành động cuối | Khoảng thời gian cho một thao tác cụ thể, nếu được tách riêng | Dùng quyền đặt lại mật khẩu để gỡ MFA |
-| Bản ghi lưu trữ hoặc audit | Thời gian giữ dữ liệu phục vụ vận hành, điều tra | Bản ghi còn tồn tại nên token được coi là còn hiệu lực |
+| Recovery request | Maximum age of a recovery intent or workflow | Repeated retries keeping the request alive indefinitely |
+| Token in email | Time window allowed to present proof from email | Reopening the link giving the token extra time |
+| Restricted recovery session | Time allowed to complete steps after proof has been accepted | Turning an email token into a long-lived sign-in session |
+| Privilege to execute final action | Window for a specific operation, if separated | Using a password reset privilege to remove MFA |
+| Archival or audit record | Retention period for operations and investigation | Treating a token as valid merely because its record still exists |
 
-Cũng cần tách ba nguyên nhân mất hiệu lực:
+Three causes of invalidation must also be separated:
 
-- **Hết hạn:** đã vượt hạn cuối theo thời gian.
-- **Đã sử dụng:** bằng chứng đã được tiêu thụ thành công.
-- **Bị thu hồi:** server chủ động dừng hiệu lực trước hạn, chẳng hạn khi thay thế challenge hoặc thay đổi trạng thái bảo mật liên quan.
+- **Expired:** past the time deadline.
+- **Consumed:** proof has already been successfully consumed.
+- **Revoked:** server actively stopped validity ahead of deadline, such as when replacing a challenge or changing related security state.
 
-Một token có thể chưa hết hạn nhưng đã dùng hoặc bị thu hồi. Chỉ kiểm tra `expires_at` là chưa đủ. Ngược lại, bản ghi vẫn mang trạng thái `ACTIVE` do tác vụ dọn dẹp chưa chạy không làm một token quá hạn trở nên hợp lệ.
+A token can be unexpired yet already consumed or revoked. Checking only `expires_at` is insufficient. Conversely, a record still carrying an `ACTIVE` status because a cleanup job has not run does not make an overdue token valid.
 
-Mô hình bản ghi minh họa:
+Illustrative record model:
 
 ```text
 EmailRecoveryChallenge
@@ -68,33 +68,33 @@ EmailRecoveryChallenge
   policy_version
 ```
 
-`token_digest` là giá trị dùng để kiểm tra bí mật, không phải token thô. Với token ngẫu nhiên đủ mạnh, có thể dùng cơ chế digest phù hợp để tra cứu và đối chiếu. Không được xem một ID challenge hoặc ID request là bằng chứng thay cho token.
+`token_digest` is the value used to verify the secret, not the raw token. With a sufficiently strong random token, an appropriate digest mechanism can be used for lookup and matching. A challenge ID or request ID must never be treated as proof in place of the token.
 
-## 3. Chọn thời hạn theo rủi ro và khả năng sử dụng
+## 3. Choosing lifetimes based on risk and usability
 
-Thời hạn quá dài kéo dài cơ hội dùng một liên kết bị lộ. Thời hạn quá ngắn có thể khiến người dùng thật liên tục thất bại vì thư đến chậm, đang chuyển thiết bị, cần công nghệ hỗ trợ hoặc không thể truy cập hộp thư ngay lập tức.
+Too long a lifetime widens the opportunity to use a leaked link. Too short a lifetime can cause legitimate users to repeatedly fail due to delayed mail, device switching, assistive technology needs, or inability to access their mailbox immediately.
 
-Khi chọn chính sách, cần xem xét:
+When choosing policy, consider:
 
-| Yếu tố | Câu hỏi thiết kế |
+| Factor | Design question |
 |---|---|
-| Hậu quả của hành động | Liên kết chỉ mở một bước hạn chế hay có thể dẫn đến thay credential? |
-| Bằng chứng bổ sung | Email có phải bằng chứng duy nhất hay còn cần một yếu tố khác? |
-| Độ trễ gửi thư | Phần lớn thư và các trường hợp chậm đáng kể mất bao lâu? |
-| Luồng nhiều thiết bị | Người dùng có thể phải chuyển từ máy tính sang điện thoại hoặc ngược lại không? |
-| Bề mặt rò rỉ | Có proxy, hệ thống theo dõi lỗi, chuyển tiếp thư hoặc công cụ quét link nào xử lý URL? |
-| Khả năng gửi lại | Có thể cấp link mới mà không gây spam hoặc phá luồng đang hợp lệ không? |
-| Khả năng hỗ trợ | Người không dùng được đường tự phục vụ còn quy trình được kiểm soát nào? |
+| Consequence of action | Does the link only open a restricted step or can it lead to credential changes? |
+| Additional proof | Is email the sole proof or is another factor also required? |
+| Mail delivery latency | How long do most messages and significant delay cases take? |
+| Multi-device flow | Might the user have to switch from computer to phone or vice versa? |
+| Leakage surface | Do proxies, error trackers, mail forwarding, or link scanners process the URL? |
+| Resend capability | Can a new link be issued without causing spam or breaking an active valid flow? |
+| Support fallback | What controlled workflow exists for users unable to use the self-service path? |
 
-Không có một giá trị TTL phù hợp cho mọi hành động. Thay mật khẩu, khôi phục MFA và đăng ký lại passkey có thể có yêu cầu bằng chứng khác nhau. Rút ngắn TTL không tự biến email thành bằng chứng đủ mạnh cho mọi loại khôi phục.
+No single TTL value fits all actions. Password changes, MFA recovery, and passkey re-registration can have different proof requirements. Shortening TTL does not by itself turn email into strong enough proof for every type of recovery.
 
-Một chính sách minh họa có thể quy định token email tối đa 15 phút, yêu cầu khôi phục tối đa 30 phút và phiên hạn chế sau xác minh tối đa 5 phút. Các con số này chỉ giúp diễn giải cách phối hợp; sản phẩm cần chọn và đánh giá chính sách riêng.
+An illustrative policy might set the email token to at most 15 minutes, the recovery request to at most 30 minutes, and the post-verification restricted session to at most 5 minutes. These numbers only help explain how they coordinate; products must choose and evaluate their own policies.
 
-Không dùng TTL dài để bù cho một hệ thống gửi thư thường xuyên tắc nghẽn mà không đo nguyên nhân. Theo dõi độ trễ hàng đợi, độ trễ nhà cung cấp và tỷ lệ người dùng nhận thư khi gần hoặc đã hết hạn để điều chỉnh dựa trên dữ liệu.
+Do not use a long TTL to compensate for a chronically congested mail-sending system without measuring the root cause. Monitor queue latency, provider latency, and the rate of users receiving mail near or after expiration to tune based on data.
 
-## 4. Tính hạn cuối và lưu thời gian nhất quán
+## 4. Computing deadlines and storing time consistently
 
-Khi tạo challenge, server chọn thời điểm phát hành từ nguồn thời gian tin cậy và tính một hạn cuối tuyệt đối:
+When creating a challenge, the server reads issuance time from a trusted clock and computes an absolute deadline:
 
 ```text
 challenge_expires_at = min(
@@ -103,33 +103,33 @@ challenge_expires_at = min(
 )
 ```
 
-Công thức này phù hợp với thiết kế trong đó token không được sống lâu hơn yêu cầu cha. Nếu có thêm giới hạn nghiệp vụ, server đưa chúng vào cùng phép lấy hạn sớm nhất. Không để client gửi một `expires_at` lớn hơn rồi ghi đè giá trị này.
+This formula fits a design where a token cannot outlive its parent request. If there are additional business limits, the server incorporates them into the same earliest-deadline calculation. Never let the client send a larger `expires_at` and overwrite this value.
 
-Nên lưu thời điểm tuyệt đối bằng UTC hoặc kiểu thời gian biểu diễn chính xác một thời điểm. Khi hiển thị, có thể đổi sang múi giờ người dùng. Không dùng chuỗi giờ địa phương thiếu múi giờ làm dữ liệu quyết định hiệu lực.
+Store absolute timestamps in UTC or a time type representing an exact instant. When displaying, convert to the user's time zone. Do not use local time strings without time zones as validity-deciding data.
 
-Cần thống nhất đơn vị và độ chính xác. Nhầm epoch giây với epoch mili giây có thể khiến token hết hạn ngay hoặc tồn tại lâu ngoài dự kiến. Nếu database chỉ giữ độ chính xác đến giây còn ứng dụng so sánh đến nano giây, phải xác định cách chuẩn hóa để ranh giới không thay đổi giữa các tầng.
+Units and precision must be consistent. Confusing epoch seconds with epoch milliseconds can cause tokens to expire immediately or persist far longer than intended. If the database keeps only second precision while the application compares to nanoseconds, define how to normalize so the boundary does not shift between layers.
 
-Không tin thời gian từ trình duyệt, header tùy ý hoặc tham số URL. Người gửi có thể sửa tất cả những giá trị đó.
+Do not trust time from the browser, arbitrary headers, or URL parameters. Senders can alter all of those values.
 
-Trong mô hình dùng thời hạn đã lưu, thay đổi cấu hình TTL chỉ áp dụng cho challenge mới. Nếu cần rút ngắn hiệu lực của token cũ vì sự cố, thực hiện thu hồi hoặc thay đổi chính sách có kiểm soát và audit. Tính lại `issued_at + TTL hiện tại` ở mỗi lần dùng có thể vô tình kéo dài token cũ khi TTL cấu hình tăng.
+In a model using stored deadlines, configuration TTL changes apply only to new challenges. If old tokens must have their validity shortened due to an incident, perform controlled revocation or policy changes with auditing. Recomputing `issued_at + current TTL` on every use can accidentally extend old tokens when the configured TTL increases.
 
-## 5. Đồng hồ và kiểm tra trong hệ thống nhiều máy
+## 5. Clocks and checks in multi-machine systems
 
-Nếu API, worker và database dùng các đồng hồ lệch nhau, cùng một token có thể bị máy A từ chối nhưng máy B chấp nhận. Cần xác định nơi có thẩm quyền quyết định thời gian, đồng bộ đồng hồ và giám sát độ lệch trên các thành phần liên quan.
+If the API, worker, and database use skewed clocks, the same token might be rejected by machine A yet accepted by machine B. Identify the authoritative source of time, synchronize clocks, and monitor drift across involved components.
 
-Có thể chọn database làm điểm quyết định hoặc dùng đồng hồ ứng dụng được quản lý nhất quán. Điều quan trọng là thời điểm dùng để kiểm tra cuối cùng phải phù hợp với thao tác chấp nhận bằng chứng.
+You may choose the database as the decision point or use a consistently managed application clock. What matters is that the timestamp used for the final check aligns with the operation accepting the proof.
 
-Một lỗi tinh vi xảy ra khi request bắt đầu trước hạn nhưng phải chờ khóa lâu. Nếu kiểm tra bằng thời điểm đầu request hoặc đầu transaction, token có thể được chấp nhận sau khi đã quá hạn. Cần lấy thời gian phù hợp tại bước quyết định sau khi đã giành được quyền cập nhật. Một số cơ chế lấy thời gian trong database có thể trả thời điểm đầu transaction; phải hiểu ngữ nghĩa của cơ chế được chọn.
+A subtle bug occurs when a request starts before the deadline but waits a long time for a lock. If checking against request start time or transaction start time, the token could be accepted after expiring. Obtain the appropriate timestamp at the decision step after acquiring update authority. Some database time functions return transaction start time; understand the semantics of the chosen mechanism.
 
-Quy định điểm chấp nhận rõ ràng: trong bài này, token phải còn hiệu lực tại thao tác tiêu thụ nguyên tử phía server. Thời điểm người dùng bấm nút hoặc gói tin rời trình duyệt không phải điểm quyết định vì server không thể tin cậy những mốc đó.
+Define an explicit acceptance point: in this lesson, the token must still be valid at the server-side atomic consumption operation. The time the user clicked the button or the packet left the browser is not the decision point because the server cannot trust those timestamps.
 
-Không tự thêm khoảng chấp nhận quá hạn rộng để che sai lệch đồng hồ. Nếu chính sách có dung sai, nó làm tăng cửa sổ hiệu lực thực tế và phải được giới hạn, mô tả, áp dụng nhất quán. Thiết kế minh họa trong bài sử dụng ranh giới nghiêm ngặt `now < expires_at`.
+Do not add a broad grace window past expiration to hide clock skew. If policy includes a tolerance, it widens the effective validity window and must be bounded, documented, and applied uniformly. The illustrative design in this lesson uses the strict boundary `now < expires_at`.
 
-Nếu hệ thống phát hiện nguồn thời gian không đáng tin cậy hoặc không thể đọc trạng thái bắt buộc, không mặc định cấp quyền. Phân loại đây là sự cố tạm thời và xử lý theo chính sách vận hành an toàn.
+If the system detects an untrusted time source or cannot read required state, do not grant privilege by default. Classify this as a transient failure and handle it under safe operational policy.
 
-## 6. Kiểm tra thời hạn trong mã ứng dụng
+## 6. Checking expiration in application code
 
-Ví dụ Java dưới đây chỉ minh họa phép so sánh thời gian và các trạng thái cơ bản. Nó không thay thế kiểm tra token, quan hệ tài khoản, mục đích, transaction hay hạn mức thử:
+The Java example below illustrates only time comparison and basic states. It does not replace token verification, account relationship, purpose, transactions, or attempt limits:
 
 ```java
 import java.time.Clock;
@@ -165,17 +165,17 @@ final class LinkTimePolicy {
 }
 ```
 
-Các mốc thời gian bắt buộc phải được kiểm tra hợp lệ khi tạo hoặc đọc dữ liệu. `expiresAt` phải sau `issuedAt`; TTL phải dương và nằm trong giới hạn chính sách. Không coi dữ liệu thiếu hạn cuối là token không bao giờ hết hạn.
+Required timestamps must be validated when creating or reading data. `expiresAt` must be after `issuedAt`; TTL must be positive and within policy limits. Do not treat missing deadline data as a token that never expires.
 
-Tiêm `Clock` giúp mô tả và kiểm chứng các mốc trước hạn, đúng hạn và sau hạn mà không phụ thuộc thời gian thực của máy. Trong luồng dùng database làm nguồn thời gian quyết định, kiểm tra cuối cùng vẫn cần dựa trên thời gian và cơ chế nguyên tử ở database; không trộn hai nguồn đồng hồ như thể chúng hoàn toàn giống nhau.
+Injecting `Clock` helps describe and verify timestamps before, at, and after the deadline without relying on machine wall-clock time. In a flow using the database as the authoritative time source, the final check still needs to rely on database time and atomic operations; do not mix two clock sources as if they were identical.
 
-Kết quả `true` từ hàm trên chỉ là một điều kiện. Server vẫn phải xác minh bí mật bằng cơ chế phù hợp, kiểm tra request còn được phép tiếp tục, đúng tenant, đúng tài khoản, đúng mục đích và phiên bản challenge được chấp nhận.
+A `true` result from the function above is only one condition. The server must still verify the secret by an appropriate mechanism, confirm the request is still permitted to continue, and verify the tenant, account, purpose, and accepted challenge version.
 
-Nếu dùng token tự chứa có chữ ký, phải xác minh chữ ký, thuật toán được phép và các ràng buộc của token trước khi tin trường hết hạn. Một trường `exp` không được bảo vệ chỉ là dữ liệu do người gửi sửa được. Chữ ký và `exp` cũng không tự cung cấp khả năng sử dụng một lần hoặc thu hồi tức thời; các yêu cầu đó thường cần trạng thái phía server hoặc cơ chế tương đương.
+If using signed self-contained tokens, verify the signature, allowed algorithm, and token constraints before trusting the expiration field. An unprotected `exp` field is just sender-modifiable data. Signatures and `exp` also do not automatically provide single-use enforcement or immediate revocation; those requirements generally need server-side state or an equivalent mechanism.
 
-## 7. Tiêu thụ một lần và chống cuộc đua sát hạn
+## 7. Single-use consumption and preventing races near expiration
 
-Mẫu xử lý sau có thể sai:
+The following handling pattern can be wrong:
 
 ```text
 if token_is_valid_and_not_expired():
@@ -183,9 +183,9 @@ if token_is_valid_and_not_expired():
     mark_token_consumed_later()
 ```
 
-Hai request đồng thời có thể cùng qua kiểm tra, rồi cùng tạo quyền tiếp tục. Request cũng có thể chờ đến quá hạn giữa kiểm tra và cập nhật.
+Two concurrent requests can both pass the check, then both create continuation privileges. A request may also stall past expiration between check and update.
 
-Một trình tự minh họa phù hợp hơn:
+A more appropriate illustrative sequence:
 
 ```text
 candidate = findChallengeUsingPresentedSecret(presented_secret)
@@ -213,146 +213,146 @@ begin transaction
 commit
 ```
 
-Đây là pseudocode mô tả thứ tự và bất biến. Triển khai có thể dùng khóa hàng hoặc cập nhật có điều kiện kết hợp các ràng buộc tương đương. Các đường cập nhật khác cần tuân theo cùng quy tắc cạnh tranh, kể cả thu hồi request và thay thế challenge.
+This is pseudocode describing order and invariants. Implementations may use row locks or conditional updates combining equivalent constraints. Other update paths must follow the same concurrency rules, including request cancellation and challenge replacement.
 
-Nếu thao tác cập nhật có điều kiện không tác động bản ghi nào, không được giả định đã tiêu thụ thành công. Có thể token đã quá hạn, đã dùng, bị thu hồi hoặc request đã đổi trạng thái. Chỉ trả thành công khi hệ thống có bằng chứng bền vững cho đúng thao tác được phép.
+If a conditional update affects zero rows, do not assume consumption succeeded. The token may have expired, already been used, been revoked, or the request may have changed state. Return success only when the system holds durable proof for the exact permitted operation.
 
-Tại ranh giới, token được tiêu thụ hợp lệ ngay trước hạn có thể commit ngay sau hạn theo điểm chấp nhận đã định nghĩa. Nếu nghiệp vụ đòi hành động cuối cũng phải xong trước một hạn khác, cần kiểm tra hạn đó riêng. Không để mỗi endpoint tự suy luận một điểm chấp nhận khác nhau.
+At the boundary, a token validly consumed right before the deadline may commit right after the deadline according to the defined acceptance point. If business logic requires the final action to also finish before another deadline, check that deadline separately. Do not let each endpoint infer a different acceptance point.
 
-Một phản hồi mạng bị mất sau commit không làm token trở lại chưa dùng. Retry phải theo hợp đồng chống lặp của thao tác hoặc yêu cầu bằng chứng phù hợp để tiếp tục kết quả đã tạo, thay vì chấp nhận token lần hai như một lần xác minh mới.
+A lost network response after commit does not revert the token to unused. Retries must follow the operation's anti-duplication contract or require appropriate proof to resume the created outcome, rather than accepting the token a second time as a fresh verification.
 
-## 8. Email đến chậm và yêu cầu gửi lại
+## 8. Delayed emails and resend requests
 
-### 8.1. Xác định TTL bắt đầu từ đâu
+### 8.1. Determining where TTL starts
 
-Trong mô hình bài này, TTL bắt đầu lúc challenge được phát hành, trước khi đưa tác vụ gửi thư vào hàng đợi. Email được nhà cung cấp nhận, được chuyển phát hoặc được người dùng mở không tự làm mới thời hạn.
+In this lesson's model, TTL starts when the challenge is issued, before enqueueing the send job. An email being accepted by the provider, delivered, or opened by the user does not reset the lifetime.
 
-Một hệ thống khác có thể chọn tạo token ngay trước lần gửi đầu tiên để giảm thời gian nằm trong hàng đợi. Nếu chọn cách đó, phải xác định rõ thời điểm phát hành, giới hạn tuổi yêu cầu cha và hành vi khi gửi lại. Không dùng sự kiện mở thư làm mốc tin cậy vì nó không chứng minh người dùng đã đọc và có thể do công cụ quét tạo ra.
+Another system may choose to create the token right before the first send attempt to reduce time spent waiting in the queue. If choosing that approach, clearly define issuance time, parent request age limits, and resend behavior. Do not use an email-open event as a trusted timestamp because it does not prove the user read it and may be triggered by scanners.
 
-Ví dụ:
+Example:
 
-| Mốc | Diễn biến |
+| Timestamp | Event |
 |---|---|
-| 10:00 | Tạo challenge, hạn cuối 10:15 |
-| 10:12 | Worker mới xử lý được tác vụ gửi |
-| 10:14 | Người dùng nhận email |
-| 10:16 | Người dùng bấm liên kết |
+| 10:00 | Create challenge, deadline 10:15 |
+| 10:12 | Worker finally processes send job |
+| 10:14 | User receives email |
+| 10:16 | User clicks link |
 
-Nếu giữ mô hình phát hành lúc 10:00, lần bấm lúc 10:16 phải bị từ chối. Server không lấy 10:14 làm mốc mới để chấp nhận đến 10:29.
+Keeping the 10:00 issuance model, the click at 10:16 must be rejected. The server does not use 10:14 as a new baseline to accept until 10:29.
 
-Worker cần kiểm tra tác vụ còn thích hợp trước khi gửi, tránh phát thư đã hết hạn hoặc không còn đủ thời gian sử dụng theo chính sách. Nếu cấp challenge mới, đó phải là một quyết định phát hành mới có hạn mức và trạng thái tương ứng, không phải âm thầm sửa `expires_at` của token cũ.
+The worker should verify the job is still appropriate before sending, avoiding delivering an already-expired link or one without enough remaining usable time per policy. If issuing a new challenge, that must be a new issuance decision with corresponding quotas and state, not silently editing `expires_at` on the old token.
 
-### 8.2. Retry gửi thư khác với cấp link mới
+### 8.2. Mail delivery retries differ from issuing a new link
 
-Hàng đợi có thể giao lại cùng sự kiện sau lỗi mạng. Giao lại cùng ý định gửi không được tự tạo một token mới, đặt lại số lần thử hoặc kéo dài thời hạn của token cũ.
+A queue may redeliver the same event after a network error. Redelivering the same send intent must not automatically mint a new token, reset attempt counters, or extend the old token's deadline.
 
-Để dựng thư, dịch vụ gửi cần một cách truy cập bí mật được bảo vệ trong thời gian cần thiết. Không thể khôi phục token ngẫu nhiên từ `token_digest` chỉ để gửi lại. Thiết kế payload hoặc kho bí mật tạm thời phải xét quyền truy cập, thời hạn lưu và việc không đưa token vào log.
+To compose the message, the sending service needs a protected way to access the secret for as long as needed. A random token cannot be recovered from `token_digest` solely to resend. Payload design or temporary secret storage must account for access permissions, retention limits, and keeping the token out of logs.
 
-Khi người dùng chủ động xin một link mới, server áp dụng hạn mức và chính sách thay thế. Một lựa chọn là thu hồi challenge trước; lựa chọn khác là cho phép một số challenge cùng tồn tại trong giới hạn được kiểm soát. Cần đánh giá nguy cơ kẻ tấn công dùng yêu cầu vô danh để làm hỏng link hợp lệ của nạn nhân.
+When the user actively requests a new link, the server applies rate limits and a replacement policy. One option is revoking prior challenges; another is allowing a few challenges to coexist within controlled limits. Evaluate the risk of an attacker using anonymous requests to break a victim's valid link.
 
-Trong mọi lựa chọn, token cũ đã hết hạn không được hồi sinh. Hạn cuối của token mới vẫn phải nằm trong giới hạn tuổi yêu cầu hoặc một yêu cầu mới được tạo theo chính sách. Chỉ biết email không cho phép người gửi liên tục kéo dài toàn bộ hành trình khôi phục.
+Under every option, an already-expired old token must not be resurrected. The new token's deadline must still stay within the parent request's age limit or belong to a new request created per policy. Merely knowing an email must not allow a requester to endlessly prolong an entire recovery journey.
 
-## 9. Mở link, công cụ quét email và phiên hạn chế
+## 9. Link opening, email scanners, and restricted sessions
 
-Một số hệ thống email hoặc phần mềm bảo vệ sẽ tự mở URL để kiểm tra. Nếu chỉ một lần `GET` là tiêu thụ token, người dùng có thể nhận thông báo “đã dùng” ngay lần mở đầu tiên của họ.
+Some email systems or security software automatically open URLs for inspection. If a single `GET` consumes the token, users may see an "already used" message on their very first open.
 
-Có thể thiết kế trang đích không thực hiện đổi credential hoặc tiêu thụ bằng chứng chỉ vì được tải. Sau đó yêu cầu một thao tác xác nhận rõ ràng bằng phương thức phù hợp, với kiểm soát ngữ cảnh và chống giả mạo yêu cầu theo thiết kế. Tuy nhiên, không coi một nút bấm hay `POST` là bằng chứng mới về danh tính, và không giả định mọi công cụ quét đều chỉ gửi `GET`.
+The landing page can be designed not to modify credentials or consume proof merely upon being loaded. Then require an explicit confirmation action via an appropriate method, with context control and anti-forgery protection per design. However, do not treat a button click or `POST` as new proof of identity, and do not assume all scanners only send `GET`.
 
-Thời hạn vẫn phải được kiểm tra lại ở bước tiêu thụ cuối cùng. Trang được mở lúc 11:14 nhưng người dùng xác nhận lúc 11:16 không được chấp nhận token có hạn cuối 11:15 chỉ vì trang đã hiển thị trước đó.
+Expiration must still be re-checked at the final consumption step. A page opened at 11:14 where the user confirms at 11:16 must not accept a token with an 11:15 deadline merely because the page was displayed earlier.
 
-Sau khi token được tiêu thụ hợp lệ, server có thể cấp phiên khôi phục hạn chế. Cần công bố mô hình thời hạn của phiên đó. Ví dụ:
+After a token is validly consumed, the server may issue a restricted recovery session. The lifetime model of that session must be explicitly defined. Example:
 
 ```text
-Token email:
+Email token:
   expires_at = 11:15
   consumed_at = 11:14
 
-Request khôi phục:
+Recovery request:
   expires_at = 11:30
 
-Phiên hạn chế được tạo lúc 11:14:
-  expires_at = min(11:14 + 5 phút, 11:30) = 11:19
+Restricted session created at 11:14:
+  expires_at = min(11:14 + 5 minutes, 11:30) = 11:19
 ```
 
-Trong mô hình này, link không dùng lại được sau 11:14. Phiên hạn chế có thể tiếp tục đến 11:19 dù link có hạn cuối 11:15, vì bằng chứng đã được chấp nhận trước đó và server cấp một quyền mới có thời hạn riêng.
+In this model, the link cannot be reused after 11:14. The restricted session can continue until 11:19 even though the link had an 11:15 deadline, because the proof was accepted beforehand and the server issued a new privilege with its own lifetime.
 
-Nếu chính sách yêu cầu mọi bước kết thúc trước hạn link ban đầu, phải giới hạn phiên theo hạn đó. Hai mô hình đều cần được thiết kế rõ; không vô tình tạo phiên dài hạn chỉ vì token được dùng một giây trước khi hết hạn.
+If policy requires every step to finish before the original link deadline, the session must be capped at that deadline. Both models require deliberate design; never inadvertently create a long-lived session just because a token was used one second before expiring.
 
-Phiên hạn chế chỉ được phép thực hiện những bước khôi phục đã cho phép, có thời hạn tuyệt đối và kiểm tra trạng thái cần thiết. Gia hạn theo hoạt động, nếu có, vẫn cần một trần tuyệt đối. Không tự biến phiên này thành session đăng nhập toàn quyền hoặc cho phép đổi mọi yếu tố xác thực.
+The restricted session may execute only permitted recovery steps, has an absolute deadline, and performs necessary state checks. Activity-based extension, if any, still requires an absolute cap. Do not automatically turn this session into a full sign-in session or allow changing all authentication factors.
 
-## 10. Trải nghiệm khi link hết hạn và bảo vệ URL
+## 10. User experience on expiration and URL protection
 
-Thông báo công khai có thể là:
+A public message can read:
 
-> Liên kết không còn hiệu lực. Bạn có thể bắt đầu lại để nhận hướng dẫn mới.
+> This link is no longer valid. You can start over to receive new instructions.
 
-Câu chữ này có thể dùng chung cho token không hợp lệ, hết hạn, đã dùng hoặc bị thu hồi, tùy mức thông tin được phép tiết lộ. Không trả tên tài khoản, địa chỉ nhận thư hoặc trạng thái MFA chỉ vì người gửi có một chuỗi URL.
+This wording can be shared across invalid, expired, used, or revoked tokens, depending on how much information may be disclosed. Do not return the username, delivery address, or MFA status simply because the sender holds a URL string.
 
-Chức năng bắt đầu lại vẫn cần giới hạn tần suất và phản hồi tránh dò tài khoản. Đừng tự gửi email mới mỗi lần ai đó mở một link cũ; kẻ tấn công có thể khai thác việc đó để gây spam.
+Starting over still needs rate limiting and anti-enumeration responses. Do not automatically send a new email every time someone opens an old link; attackers can exploit that to cause spam.
 
-Có thể hiển thị thời hạn trong email và trạng thái trên giao diện để người dùng biết cần hành động sớm. Nếu dùng bộ đếm ngược, coi nó là thông tin hỗ trợ. Server vẫn quyết định sau khi người dùng đổi giờ máy, treo tab, quay lại bằng nút Back hoặc mở link trên thiết bị khác.
+The expiration time in the email and status on the UI can be shown so users know to act promptly. If using a countdown, treat it as informational assistance. The server still decides after the user changes device clock, suspends a tab, navigates via Back button, or opens the link on another device.
 
-URL chứa token cần được bảo vệ dù TTL ngắn:
+URLs containing tokens need protection even with short TTLs:
 
-- Chỉ truyền qua HTTPS và sử dụng miền khôi phục được kiểm soát.
-- Tránh tài nguyên bên thứ ba trên trang nhận token; dùng chính sách referrer phù hợp, chẳng hạn `Referrer-Policy: no-referrer`.
-- Ngăn lưu phản hồi nhạy cảm bằng chính sách cache phù hợp, chẳng hạn `Cache-Control: no-store`.
-- Không ghi URL đầy đủ chứa token vào access log, trace, công cụ phân tích hoặc báo lỗi.
-- Khi đã đổi sang một ngữ cảnh an toàn theo thiết kế, chuyển tới URL sạch để giảm việc token tiếp tục tồn tại trên thanh địa chỉ và các lần điều hướng.
+- Transmit only over HTTPS and use a controlled recovery domain.
+- Avoid third-party resources on the token landing page; use an appropriate referrer policy such as `Referrer-Policy: no-referrer`.
+- Prevent caching sensitive responses with an appropriate cache policy such as `Cache-Control: no-store`.
+- Do not log full URLs containing tokens in access logs, traces, analytics tools, or error reports.
+- Once exchanged into a safe context per design, redirect to a clean URL to reduce the token lingering in the address bar and subsequent navigations.
 
-Các biện pháp header và chuyển hướng không xóa được mọi bản sao đã có trong lịch sử hoặc hệ thống trung gian. Phải ngăn thu thập bí mật tại các điểm liên quan, thay vì dựa vào việc token sắp hết hạn.
+Headers and redirects cannot erase copies already present in history or intermediate systems. Secret collection must be prevented at relevant points rather than relying on the token expiring soon.
 
-## 11. Dọn dữ liệu, cache và khả năng quan sát
+## 11. Data cleanup, caching, and observability
 
-Tác vụ dọn token quá hạn phục vụ lưu trữ và vận hành. Tác vụ này có thể chạy trễ; kiểm tra hiệu lực không được phụ thuộc vào việc bản ghi đã bị xóa hay chưa.
+Expired-token cleanup jobs serve storage and operations. These jobs may run late; validity checks must not depend on whether the record has already been deleted.
 
-Tương tự, cache hết hạn không phải nguồn duy nhất chứng minh token hợp lệ. Cache một kết quả “token còn dùng được” trong vài phút có thể bỏ qua việc token đã được tiêu thụ hoặc bị thu hồi ở nơi khác. Bước chấp nhận bằng chứng phải dựa trên trạng thái có thẩm quyền và thao tác nguyên tử.
+Similarly, an expiring cache entry is not the sole proof of token validity. Caching a "token is still usable" result for several minutes can miss that the token was consumed or revoked elsewhere. Proof acceptance must rely on authoritative state and atomic operations.
 
-Nếu lưu token trong một kho có TTL tự xóa, vẫn phải hiểu độ trễ xóa và tính nguyên tử của thao tác đọc, kiểm tra, tiêu thụ. Không suy luận rằng “còn đọc thấy khóa” đồng nghĩa “còn hiệu lực”.
+If storing tokens in a store with automatic TTL eviction, still understand deletion latency and atomicity of read, check, and consume operations. Do not infer that "key is still readable" means "still valid."
 
-Audit có thể ghi các trường hữu hạn như:
+Audit logs can record bounded fields such as:
 
 ```json
 {
   "event_type": "EMAIL_RECOVERY_LINK_REJECTED",
-  "challenge_reference": "<tham-chieu-noi-bo>",
+  "challenge_reference": "<internal-reference>",
   "reason_code": "EXPIRED",
-  "policy_version": "<phien-ban-chinh-sach>",
-  "decision_at": "<thoi-diem-UTC>",
-  "expires_at": "<han-cuoi-UTC>"
+  "policy_version": "<policy-version>",
+  "decision_at": "<UTC-timestamp>",
+  "expires_at": "<UTC-deadline>"
 }
 ```
 
-Lý do nội bộ giúp vận hành phân biệt hết hạn với đã dùng, bị thu hồi và lỗi hạ tầng. Không nhất thiết trả các lý do đó cho client. Không ghi token thô, digest có thể bị lạm dụng ngoài dự kiến, cookie hoặc nội dung email chứa bí mật vào log thông thường.
+Internal reason codes help operations distinguish expiration from already-used, revoked, and infrastructure errors. Those reasons do not necessarily have to be returned to the client. Do not log raw tokens, digests that could be misused unexpectedly, cookies, or email bodies containing secrets into regular logs.
 
-Các chỉ số hữu ích gồm độ trễ phát hành đến gửi, độ trễ gửi đến lần trình token, tỷ lệ quá hạn và số lần xin gửi lại. Tránh dùng ID từng challenge hay email làm nhãn metric tổng hợp. Việc thu thập thời điểm sử dụng cũng cần chính sách dữ liệu và quyền truy cập phù hợp.
+Useful metrics include issuance-to-send latency, send-to-token-presentation latency, expiration rate, and resend request counts. Avoid using individual challenge IDs or emails as aggregated metric labels. Collecting usage timestamps also requires appropriate data policies and access controls.
 
-Tỷ lệ hết hạn cao có thể do TTL không phù hợp, email bị trễ, công cụ quét, thông báo khó hiểu hoặc người dùng không còn truy cập được hộp thư. Không tự kéo dài toàn bộ token đang tồn tại để xử lý một chỉ số tăng mà chưa xác định nguyên nhân.
+A high expiration rate may stem from an ill-suited TTL, delayed email, scanners, confusing messages, or users no longer having mailbox access. Do not blindly extend all existing tokens to fix a rising metric without identifying the root cause.
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to verify during implementation
 
-Bảng này là đặc tả hành vi để kiểm chứng, không phải kết quả kiểm thử đã chạy cùng bài viết.
+This table is a behavioral specification to verify, not test results executed alongside this article.
 
-| Tình huống | Hành vi cần đạt |
+| Scenario | Required behavior |
 |---|---|
-| Thời điểm chấp nhận trước hạn một đơn vị chính xác được hỗ trợ | Có thể tiếp tục nếu mọi điều kiện khác đều đạt |
-| Thời điểm chấp nhận đúng bằng hạn cuối | Từ chối theo quy ước `now < expires_at` |
-| Token đã quá hạn nhưng bản ghi chưa được dọn | Vẫn từ chối |
-| Trình duyệt sửa giờ về trước | Không thay đổi quyết định phía server |
-| Đổi múi giờ hoặc nhầm đơn vị epoch | Không kéo dài hay rút ngắn hạn ngoài chính sách |
-| Email đến sau hạn cuối | Link không được hồi sinh; người dùng có đường xin lại được kiểm soát |
-| Hàng đợi giao lại cùng sự kiện gửi thư | Không tự cấp token mới hoặc gia hạn token cũ |
-| Hai request tiêu thụ cùng token đồng thời | Chỉ một lần được chấp nhận như bằng chứng mới |
-| Request chờ khóa đến sau hạn | Kiểm tra bằng thời gian tại điểm quyết định phù hợp, không dùng mốc đầu request |
-| Token còn thời gian nhưng đã dùng hoặc bị thu hồi | Từ chối |
-| Yêu cầu cha đã hết hạn trước token | Không cho token vượt giới hạn của yêu cầu cha |
-| Mở trang trước hạn, xác nhận sau hạn | Kiểm tra lại và từ chối nếu link không còn hiệu lực |
-| Công cụ quét tải trang đích | Không tự đổi credential hoặc coi đó là hành động khôi phục hoàn tất |
-| Tăng TTL trong cấu hình | Không âm thầm gia hạn các challenge có hạn cuối đã lưu |
-| Token tự chứa có `exp` bị sửa | Không tin dữ liệu khi chưa xác minh tính toàn vẹn và các ràng buộc |
-| Token hợp lệ cho đặt lại mật khẩu được dùng để xin gỡ MFA | Không cấp quyền ngoài mục đích và bằng chứng được phép |
-| Phiên hạn chế được cấp ngay trước hạn link | Có hạn cuối và phạm vi theo mô hình đã công bố, không thành phiên vô hạn |
-| Phản hồi bị mất sau khi tiêu thụ đã commit | Retry không biến token thành bằng chứng mới lần hai |
-| Không đọc được trạng thái hoặc nguồn thời gian bắt buộc | Không mặc định chấp nhận token |
+| Acceptance timestamp one supported precision unit before deadline | May proceed if all other conditions are met |
+| Acceptance timestamp exactly equal to deadline | Reject per `now < expires_at` convention |
+| Token expired but record not yet cleaned up | Still reject |
+| Browser clock turned back | Does not change server-side decision |
+| Time zone change or epoch unit mismatch | Does not extend or shorten lifetime outside policy |
+| Email arrives after deadline | Link is not resurrected; user has a controlled path to request again |
+| Queue redelivers the same send event | Does not automatically issue a new token or extend the old token |
+| Two requests consume the same token concurrently | Only one is accepted as fresh proof |
+| Request waits on lock until past deadline | Checked against time at the appropriate decision point, not request start time |
+| Token has remaining time but is already used or revoked | Reject |
+| Parent request expired before token | Do not allow token to exceed parent request limit |
+| Page opened before deadline, confirmed after deadline | Re-check and reject if link is no longer valid |
+| Scanner loads landing page | Does not modify credentials or treat it as completed recovery |
+| TTL increased in configuration | Does not silently extend challenges with stored deadlines |
+| Self-contained token with tampered `exp` | Do not trust data without verifying integrity and constraints |
+| Valid token for password reset used to request MFA removal | Do not grant privileges outside permitted purpose and proof |
+| Restricted session granted right before link deadline | Has deadline and scope per published model, never becomes unlimited session |
+| Response lost after consumption committed | Retry does not turn token into fresh proof a second time |
+| Unable to read required state or time source | Do not accept token by default |
 
-Thiết kế thời hạn cần xác định được **mốc bắt đầu**, **hạn cuối tuyệt đối**, **nguồn thời gian có thẩm quyền** và **điểm chấp nhận nguyên tử**. Khi các yếu tố đó được gắn với trạng thái sử dụng một lần, đúng mục đích và đường gửi lại có kiểm soát, liên kết email mới có một vòng đời rõ ràng trong toàn bộ quá trình khôi phục tài khoản.
+Expiration design must define **start time**, **absolute deadline**, **authoritative time source**, and **atomic acceptance point**. Only when those elements are tied to single-use state, exact purpose, and controlled resend paths does an email link have a clear lifecycle across the entire account recovery process.

@@ -1,48 +1,48 @@
-# Đo hash version
+# Measuring Hash Versions
 
-## Mục tiêu
+## Objective
 
-Sau bài này, bạn có thể xác định phiên bản chính sách băm đang được dùng để lưu mật khẩu, đo số lượng tài khoản theo từng phiên bản, theo dõi hiệu năng xác minh và đánh giá tiến độ nâng cấp hash. Bạn cũng biết cách thu thập số liệu mà không làm lộ mật khẩu hoặc dữ liệu xác thực.
+After this lesson, you will be able to identify the hashing policy versions used to store passwords, measure account counts per version, monitor verification performance, and evaluate hash upgrade progress. You will also know how to collect metrics without exposing passwords or credential data.
 
-## 1. “Phiên bản hash” gồm những gì?
+## 1. What Does "Hash Version" Include?
 
-Trong vận hành, cụm từ *hash version* thường bị dùng cho nhiều khái niệm khác nhau. Cần tách chúng ra để số liệu có ý nghĩa:
+In operations, the term *hash version* is often used for several distinct concepts. They must be separated for metrics to be meaningful:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 |---|---|---|
-| Thuật toán và định dạng | Cách tạo và biểu diễn hash | Argon2id, bcrypt, PBKDF2-HMAC-SHA-256 |
-| Phiên bản thuật toán/biến thể | Phiên bản hoặc biến thể mà chuỗi hash ghi nhận | Argon2 `v=19`, bcrypt `$2b$` |
-| Tham số tính toán | Mức chi phí cần thiết khi xác minh | Argon2 `m`, `t`, `p`; bcrypt `cost`; PBKDF2 số vòng lặp |
-| Phiên bản chính sách của ứng dụng | Tập quy tắc mà hệ thống chủ động đặt tên và quản lý | `pwd-v1`, `pwd-v2`, `pwd-v3` |
+| Algorithm and format | How the hash is generated and represented | Argon2id, bcrypt, PBKDF2-HMAC-SHA-256 |
+| Algorithm version/variant | Version or variant encoded in the hash string | Argon2 `v=19`, bcrypt `$2b$` |
+| Cost parameters | Computational cost required during verification | Argon2 `m`, `t`, `p`; bcrypt `cost`; PBKDF2 iteration count |
+| Application policy version | Set of rules explicitly named and managed by the system | `pwd-v1`, `pwd-v2`, `pwd-v3` |
 
-Ví dụ, chuỗi Argon2id sau chứa tên thuật toán, phiên bản thuật toán và tham số:
+For example, the following Argon2id string contains the algorithm name, algorithm version, and parameters:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<digest>
 ~~~
 
-`v=19` là phiên bản thuật toán Argon2 được biểu diễn trong định dạng hash. Nó không tự động có nghĩa là chính sách của ứng dụng đang ở `pwd-v19`. Tương tự, chuỗi bcrypt có thể bắt đầu bằng `$2b$12$`; `$2b$` chỉ biến thể bcrypt, còn `12` là cost factor. Với PBKDF2, cách lưu thuật toán PRF, số vòng lặp, salt và độ dài đầu ra phụ thuộc định dạng mà ứng dụng sử dụng. Vì vậy, hệ thống thường cần một định dạng bao ngoài hoặc metadata để nhận diện đầy đủ.
+`v=19` is the Argon2 algorithm version represented in the hash format. It does not automatically mean the application's policy is `pwd-v19`. Similarly, a bcrypt string might begin with `$2b$12$`; `$2b$` indicates the bcrypt variant, while `12` is the cost factor. For PBKDF2, how the PRF algorithm, iteration count, salt, and output length are stored depends on the application's chosen format. Therefore, systems often need a wrapper format or metadata to identify everything unambiguously.
 
-Một **phiên bản chính sách** nên đại diện cho một cấu hình bất biến: thuật toán, biến thể, tham số, cách mã hóa và các quy tắc xác minh tương ứng. Khi cần thay đổi tham số, hãy tạo mã chính sách mới thay vì âm thầm thay đổi ý nghĩa của mã cũ. Ví dụ minh họa:
+A **policy version** should represent an immutable configuration: algorithm, variant, parameters, encoding, and corresponding verification rules. When parameters must change, create a new policy ID instead of silently altering the meaning of an old ID. Illustrative example:
 
-| Mã chính sách | Cấu hình được đăng ký |
+| Policy ID | Registered Configuration |
 |---|---|
-| `pwd-v1` | PBKDF2-HMAC-SHA-256, số vòng lặp và độ dài đầu ra được cố định trong registry |
-| `pwd-v2` | bcrypt, biến thể `$2b$`, cost được cố định trong registry |
-| `pwd-v3` | Argon2id, phiên bản thuật toán 19, `m=65536 KiB`, `t=3`, `p=1` |
+| `pwd-v1` | PBKDF2-HMAC-SHA-256, iteration count and output length fixed in registry |
+| `pwd-v2` | bcrypt, `$2b$` variant, cost fixed in registry |
+| `pwd-v3` | Argon2id, algorithm version 19, `m=65536 KiB`, `t=3`, `p=1` |
 
-Các giá trị trong bảng chỉ minh họa cách đặt tên và quản lý cấu hình. Tham số triển khai thực tế phải được chọn bằng cách benchmark trên hạ tầng thật, dựa trên mục tiêu bảo mật, tải đăng nhập và giới hạn CPU/bộ nhớ. Không sao chép một bộ tham số mẫu vào production mà chưa đo tải.
+Values in this table only illustrate naming and configuration management. Actual deployment parameters must be selected by benchmarking on real infrastructure, based on security targets, login load, and CPU/memory limits. Never copy sample parameters into production without load testing.
 
-## 2. Xây dựng inventory cho hash đang lưu
+## 2. Building an Inventory of Stored Hashes
 
-Muốn biết hệ thống còn bao nhiêu mật khẩu dùng chính sách cũ, trước hết cần một ảnh chụp inventory. Với mỗi bản ghi thông tin xác thực, hệ thống cần phân loại được:
+To know how many passwords still use old policies, you first need an inventory snapshot. For each credential record, the system must classify it into:
 
-- Chính sách hiện tại.
-- Chính sách cũ vẫn còn được hỗ trợ xác minh.
-- Định dạng không nhận diện được hoặc không hợp lệ.
-- Bản ghi không có hash, đã vô hiệu hóa hoặc thuộc trạng thái không được tính vào mẫu số theo quy ước của hệ thống.
+- Current policy.
+- Legacy policy still supported for verification.
+- Unrecognized or invalid format.
+- Records without a hash, disabled, or in a status excluded from the denominator by system convention.
 
-Nếu bảng thông tin xác thực đã có các cột metadata chuẩn hóa, có thể tổng hợp bằng truy vấn tương tự:
+If the credential table already has standardized metadata columns, you can aggregate with a query like:
 
 ~~~sql
 SELECT hash_scheme, hash_policy, COUNT(*) AS account_count
@@ -51,26 +51,26 @@ WHERE password_hash IS NOT NULL
 GROUP BY hash_scheme, hash_policy;
 ~~~
 
-Tên bảng và cột ở đây là ví dụ. Chỉ dùng cách này khi metadata được cập nhật đồng thời với hash và có quy trình kiểm tra tính nhất quán. Nếu định dạng hash đã tự mô tả, hãy dùng parser của thư viện mật mã để đọc thuật toán và tham số, sau đó ánh xạ vào một registry chính sách được cho phép. Không phân loại bằng vài phép `substring` hoặc regex tự viết trên chuỗi hash: thay đổi định dạng có thể khiến hệ thống gán nhầm phiên bản.
+Table and column names here are examples. Use this approach only when metadata is updated atomically with the hash and backed by consistency checks. If the hash format is self-describing, use the cryptography library's parser to read the algorithm and parameters, then map them against an allowlisted policy registry. Do not classify using ad-hoc `substring` calls or custom regexes on hash strings: format variations can cause misassignment of versions.
 
-Nếu cần lưu thêm `hash_policy` để truy vấn nhanh, hãy coi đó là metadata có kiểm soát. Khi tạo hash mới hoặc nâng cấp hash, cập nhật hash và metadata trong cùng transaction. Định kỳ đối chiếu metadata với kết quả phân tích định dạng hash để phát hiện dữ liệu lệch nhau. Với định dạng PBKDF2 tùy biến, metadata phải xác định rõ PRF, số vòng lặp, salt và độ dài đầu ra; không suy ra chính sách chỉ từ tên “PBKDF2”.
+If `hash_policy` is stored separately for fast queries, treat it as controlled metadata. When creating or upgrading hashes, update the hash and metadata in the same transaction. Periodically reconcile metadata against parsed hash formats to catch data drift. For custom PBKDF2 formats, metadata must explicitly specify PRF, iteration count, salt, and output length; do not infer a policy merely from the name "PBKDF2".
 
-Inventory nên được tổng hợp định kỳ, chẳng hạn mỗi ngày, và lưu dưới dạng số đếm theo chính sách. Chỉ phát ra số liệu tổng hợp; không đưa chuỗi hash vào log, dashboard hay hệ thống metrics. Chuỗi hash là dữ liệu xác thực nhạy cảm vì kẻ tấn công có thể dùng nó để dò mật khẩu ngoại tuyến nếu lấy được.
+Inventories should be aggregated periodically, such as daily, and stored as counts per policy. Emit only aggregate counts; never put hash strings into logs, dashboards, or metric systems. Hash strings are sensitive credential data that attackers can use for offline password guessing if obtained.
 
-## 3. Chọn số liệu cần theo dõi
+## 3. Selecting Metrics to Track
 
-Một dashboard hữu ích cần trả lời ba câu hỏi: còn bao nhiêu hash cũ, việc xác minh có ổn định không, và quá trình nâng cấp có tiến triển không?
+A useful dashboard should answer three questions: how many legacy hashes remain, is verification stable, and is the upgrade progressing?
 
-| Số liệu | Loại | Cách dùng |
+| Metric | Type | Usage |
 |---|---|---|
-| Số tài khoản theo `hash_policy` | Gauge từ inventory | Đo quy mô của từng thế hệ hash tại một thời điểm |
-| Lượt xác minh theo chính sách và kết quả | Counter | Biết chính sách cũ còn được dùng trong đăng nhập hay không |
-| Thời gian xác minh và tạo hash | Histogram | Theo dõi p50, p95, p99 và phát hiện chi phí tăng bất thường |
-| Lượt nâng cấp hash theo chính sách nguồn, đích và kết quả | Counter | Theo dõi số lần rehash thành công hoặc thất bại |
-| Hash đang lưu thuộc định dạng không phân tích được | Gauge từ inventory | Đếm các bản ghi `unknown` tại thời điểm chụp |
-| Lượt parser gặp lỗi khi xác minh | Counter theo loại lỗi | Phát hiện lỗi định dạng hoặc phiên bản chưa được hỗ trợ trong luồng đăng nhập |
+| Accounts by `hash_policy` | Gauge from inventory | Measures the size of each hash generation at a point in time |
+| Verifications by policy and result | Counter | Shows whether legacy policies are still used during logins |
+| Verification and hashing duration | Histogram | Tracks p50, p95, p99 and detects abnormal cost increases |
+| Hash upgrades by source policy, target policy, and result | Counter | Tracks successful or failed rehashes |
+| Stored hashes in unparseable formats | Gauge from inventory | Counts `unknown` records at snapshot time |
+| Parser errors during verification | Counter by error reason | Detects format errors or unsupported versions in the login flow |
 
-Ví dụ tên metric theo phong cách Prometheus:
+Prometheus-style metric examples:
 
 ~~~text
 password_hash_inventory{scheme="argon2id",policy="pwd-v3"} 82000
@@ -81,38 +81,38 @@ password_rehash_total{from_policy="pwd-v2",to_policy="pwd-v3",result="success"} 
 password_hash_parse_error_total{reason="unsupported_format"} 0
 ~~~
 
-`password_hash_inventory` là gauge vì số bản ghi có thể tăng, giảm hoặc chuyển chính sách. Các counter ghi nhận sự kiện tích lũy. Chỉ dùng các nhãn có tập giá trị nhỏ và được kiểm soát, như tên thuật toán, mã chính sách và kết quả. Không dùng email, user ID, IP, salt, digest hoặc toàn bộ chuỗi hash làm nhãn; các giá trị đó tạo cardinality rất lớn và có thể làm lộ dữ liệu nhạy cảm.
+`password_hash_inventory` is a gauge because record counts can rise, fall, or shift across policies. Counters record cumulative events. Use only low-cardinality, controlled labels such as algorithm name, policy ID, and outcome. Never use email, user ID, IP, salt, digest, or full hash strings as labels; those values create excessive cardinality and can expose sensitive data.
 
-Đo thời gian riêng cho thao tác `verify` và `hash`, vì hai thao tác có thể có đặc tính tải khác nhau. Theo dõi thêm CPU, bộ nhớ, độ dài hàng đợi và tỷ lệ timeout ở tầng dịch vụ xác thực. Với thuật toán tiêu tốn bộ nhớ như Argon2id hoặc scrypt, tăng số yêu cầu đồng thời có thể gây áp lực bộ nhớ dù thời gian của một lần xác minh riêng lẻ vẫn ổn định.
+Measure `verify` and `hash` durations separately, as the two operations can have different load characteristics. Also monitor CPU, memory, queue depth, and timeouts at the authentication service layer. With memory-hard algorithms like Argon2id or scrypt, rising concurrency can cause memory pressure even when single-verification latency looks stable.
 
-## 4. Đo tỷ lệ phiên bản và đọc kết quả
+## 4. Measuring Version Ratios and Interpreting Results
 
-Giả sử inventory của một hệ thống có 100.000 tài khoản đủ điều kiện:
+Suppose a system's inventory has 100,000 eligible accounts:
 
-| Chính sách | Thuật toán | Số tài khoản | Tỷ lệ | Cần nâng cấp theo registry |
+| Policy | Algorithm | Accounts | Ratio | Needs Upgrade per Registry |
 |---|---|---:|---:|---|
-| `pwd-v3` | Argon2id | 82.000 | 82% | Không |
-| `pwd-v2` | bcrypt | 14.500 | 14,5% | Có |
-| `pwd-v1` | PBKDF2-HMAC-SHA-256 | 3.500 | 3,5% | Có |
-| **Tổng** |  | **100.000** | **100%** |  |
+| `pwd-v3` | Argon2id | 82,000 | 82% | No |
+| `pwd-v2` | bcrypt | 14,500 | 14.5% | Yes |
+| `pwd-v1` | PBKDF2-HMAC-SHA-256 | 3,500 | 3.5% | Yes |
+| **Total** |  | **100,000** | **100%** |  |
 
-Tỷ lệ của một chính sách được tính như sau:
+The ratio of a policy is calculated as:
 
 \[
-\text{Tỷ lệ chính sách} = \frac{\text{Số tài khoản dùng chính sách}}{\text{Tổng tài khoản có hash hợp lệ}} \times 100\%
+\text{Policy ratio} = \frac{\text{Accounts using policy}}{\text{Total accounts with valid hashes}} \times 100\%
 \]
 
-Trong ví dụ, 18% tài khoản vẫn dùng chính sách cũ. Đây là số lượng hash còn tồn tại, không phải số người dùng đang đăng nhập. Dashboard cần đặt cạnh inventory các counter xác minh theo chính sách để phân biệt hai tình huống: hash cũ vẫn còn trong cơ sở dữ liệu nhưng ít được dùng, hoặc hash cũ vẫn xuất hiện thường xuyên trong luồng đăng nhập.
+In this example, 18% of accounts still use legacy policies. This is the count of stored hashes remaining, not the number of users actively logging in. Dashboards should place verification counters by policy alongside the inventory to distinguish two situations: old hashes remaining in the database but rarely used, versus old hashes still appearing frequently in login traffic.
 
-Khi đọc dashboard, hãy kiểm tra cả số lượng tuyệt đối và tỷ lệ. Tỷ lệ hash hiện tại có thể giảm dù số tài khoản đã nâng cấp tăng, nếu tổng số tài khoản tăng nhanh hơn. Ngược lại, tỷ lệ hash cũ có thể giảm vì tài khoản bị xóa hoặc vô hiệu hóa. Vì vậy, hãy ghi rõ mẫu số, trạng thái tài khoản được tính và thời điểm chụp inventory. Nếu có thể, theo dõi thêm nhóm tài khoản theo khoảng thời gian kể từ lần đăng nhập gần nhất bằng số liệu tổng hợp để ước lượng phần hash cũ có thể còn tồn tại lâu.
+When reading dashboards, inspect both absolute counts and percentages. The percentage of current hashes can drop even while upgraded accounts increase, if total new accounts grow faster. Conversely, the percentage of legacy hashes can fall because accounts are deleted or disabled. Therefore, clearly document the denominator, included account states, and snapshot timestamp. Where possible, also track aggregate buckets by time since last login to estimate how much of the legacy hash pool may persist long-term.
 
-Không kết luận một hash cần nâng cấp chỉ từ tên thuật toán. Registry phải đánh giá cả biến thể và tham số. Một hash bcrypt có cost thấp có thể cần nâng cấp trong khi một hash bcrypt khác đã đáp ứng chính sách của hệ thống. Tương tự, một hash Argon2id có tham số thấp hơn mục tiêu mới vẫn có thể cần rehash dù thuật toán không đổi.
+Do not conclude a hash needs upgrading based solely on algorithm name. The registry must evaluate both variant and parameters. One bcrypt hash with low cost may need upgrading while another bcrypt hash already meets system policy. Similarly, an Argon2id hash with parameters below the new target may still need rehashing even though the algorithm name is unchanged.
 
-## 5. Đo và thực hiện nâng cấp khi đăng nhập
+## 5. Measuring and Executing Upgrades on Login
 
-Một cách phổ biến để chuyển đổi hash là *rehash on login*. Sau khi người dùng nhập đúng mật khẩu, ứng dụng đang có mật khẩu dạng rõ trong bộ nhớ của request và có thể tạo hash theo chính sách hiện tại. Không thể chuyển một hash cũ sang hash mới chỉ bằng cách băm lại chuỗi hash cũ; thao tác đó sẽ làm thay đổi cách xác minh và không tương đương với băm mật khẩu gốc.
+A common way to migrate hashes is *rehash on login*. Once a user enters the correct password, the application has the plaintext password in request memory and can compute a hash under the current policy. You cannot convert an old hash into a new hash simply by hashing the old hash string; doing so alters verification semantics and is not equivalent to hashing the original password.
 
-Luồng xử lý khái quát:
+Conceptual processing flow:
 
 ~~~python
 def authenticate(account, submitted_password):
@@ -164,67 +164,67 @@ def authenticate(account, submitted_password):
     return True
 ~~~
 
-Đây là pseudocode; tên hàm và ngoại lệ cần thay bằng API của thư viện đang dùng. `inspect` và `needs_upgrade` phải dựa trên parser/registry đáng tin cậy. `verify` phải dùng salt và tham số được lưu trong hash. Chỉ tạo hash mới sau khi xác minh thành công.
+This is pseudocode; function names and exceptions must be replaced with the APIs of the library in use. `inspect` and `needs_upgrade` must rely on a trusted parser/registry. `verify` must use the salt and parameters stored in the hash. Generate a new hash only after verification succeeds.
 
-Hàm `compare_and_swap_hash` minh họa cập nhật có điều kiện: chỉ thay hash nếu giá trị đang lưu vẫn bằng hash đã xác minh. Điều này tránh ghi đè một thay đổi mật khẩu vừa diễn ra ở request khác. Nếu thao tác không cập nhật được vì bản ghi đã thay đổi, ghi nhận kết quả `not_updated` và xử lý theo trạng thái mới của tài khoản; không ghi đè mù quáng. Hash mới và metadata chính sách phải được lưu nguyên tử.
+`compare_and_swap_hash` illustrates conditional updates: only replace the hash if the stored value still equals the verified hash. This prevents overwriting a password change that just happened in another request. If the update fails because the record changed, record `not_updated` and handle according to the account's new state; do not overwrite blindly. The new hash and policy metadata must be stored atomically.
 
-Không bắt buộc đăng xuất hoặc từ chối đăng nhập chỉ vì rehash gặp lỗi tạm thời sau khi mật khẩu đã được xác minh. Chính sách xử lý lỗi phải bảo đảm an toàn cho tài khoản và được thiết kế rõ ràng; tối thiểu cần ghi nhận lỗi có kiểm soát, không ghi mật khẩu/hash vào log và không làm mất hash hiện tại. Theo dõi riêng số lần rehash thất bại để phát hiện sự cố lưu trữ hoặc cấu hình.
+Do not force logout or reject login merely because a rehash encountered a transient error after the password was verified. Error handling policies must protect account security and be explicitly designed; at minimum, record errors safely without logging passwords/hashes and without losing the existing hash. Track failed rehashes separately to detect storage or configuration issues.
 
-Rehash on login chỉ nâng cấp tài khoản có đăng nhập. Tài khoản không hoạt động có thể tiếp tục giữ hash cũ trong thời gian dài. Vì vậy, đừng đánh giá tiến độ chỉ bằng số lần rehash thành công. Hãy đối chiếu counter với inventory: inventory cho biết số hash cũ còn tồn tại, counter cho biết tốc độ chuyển đổi đang diễn ra. Với tài khoản không đăng nhập trong thời gian dài, có thể cần một chính sách hết hạn phiên bản hoặc yêu cầu đặt lại mật khẩu theo quy trình sản phẩm và khôi phục tài khoản đã được phê duyệt.
+Rehash on login upgrades only accounts that log in. Inactive accounts may keep old hashes for a long time. Therefore, do not judge progress solely by successful rehash counts. Reconcile counters against inventory: inventory shows remaining legacy hashes, while counters show conversion velocity. For long-inactive accounts, you may need a version expiration policy or require a password reset through approved product and account recovery flows.
 
-## 6. Dùng benchmark để giải thích biến động
+## 6. Using Benchmarks to Explain Variations
 
-Khi thay đổi thuật toán hoặc tham số, hãy benchmark trên cấu hình máy chủ gần với production. Đo thời gian tạo hash và xác minh ở tải bình thường lẫn tải đồng thời dự kiến. Với Argon2id và scrypt, đo cả mức sử dụng bộ nhớ và số request đồng thời an toàn. Với bcrypt và PBKDF2, theo dõi tác động của cost hoặc số vòng lặp lên CPU và độ trễ.
+When changing algorithms or parameters, benchmark on server configurations close to production. Measure both hash creation and verification times under normal load and expected concurrency. For Argon2id and scrypt, measure memory usage and safe concurrent request limits as well. For bcrypt and PBKDF2, monitor the impact of cost or iteration counts on CPU and latency.
 
-So sánh cùng loại thao tác, cùng cấu hình máy và cùng mức tải. Một lần đo đơn lẻ trên máy phát triển không đủ để kết luận chính sách mới phù hợp. Chọn ngân sách độ trễ và tài nguyên cho dịch vụ xác thực, sau đó kiểm tra p95/p99 khi triển khai. Nếu độ trễ tăng đột biến, hãy xem liệu nguyên nhân đến từ tham số hash, tải đồng thời, giới hạn bộ nhớ, hàng đợi hay sự thay đổi hạ tầng.
+Compare identical operation types, identical machine specs, and identical load levels. A single measurement on a developer laptop is insufficient to conclude a new policy is viable. Set latency and resource budgets for the authentication service, then check p95/p99 during deployment. If latency spikes, determine whether the cause is hash parameters, concurrency, memory limits, queues, or infrastructure changes.
 
-Không giảm tham số bảo mật chỉ để làm đẹp dashboard hoặc đạt một con số độ trễ. Nếu chính sách mới vượt ngân sách, hãy đánh giá năng lực hạ tầng, giới hạn concurrency, tối ưu đường đi của request và điều chỉnh kế hoạch triển khai. Mọi thay đổi tham số cần được đăng ký thành phiên bản chính sách mới để inventory và số liệu lịch sử vẫn có thể so sánh.
+Never lower security parameters simply to make dashboards look better or meet a latency target. If a new policy exceeds budget, evaluate infrastructure capacity, limit concurrency, optimize request paths, and adjust the rollout plan. Every parameter change must be registered as a new policy version so inventories and historical metrics remain comparable.
 
-## 7. Cảnh báo và tiêu chí vận hành
+## 7. Alerting and Operational Criteria
 
-Thiết lập cảnh báo theo các điều kiện có ý nghĩa với hệ thống:
+Configure alerts on conditions meaningful to the system:
 
-- Có hash không nhận diện được hoặc lỗi phân tích định dạng tăng đột ngột.
-- Tỷ lệ xác minh thất bại hoặc lỗi xác minh tăng bất thường so với đường cơ sở.
-- p95/p99 của `verify` hoặc `hash` vượt ngân sách đã xác định.
-- Bộ nhớ, CPU hoặc hàng đợi của dịch vụ xác thực tiến gần giới hạn vận hành.
-- Tỷ lệ rehash thất bại tăng, hoặc inventory của chính sách cũ không giảm theo kế hoạch.
-- Số lượng hash theo chính sách thay đổi bất thường sau một lần phát hành hoặc migration.
+- Unrecognized hashes or format parse errors spike suddenly.
+- Verification failure rates or verification errors rise abnormally compared to baseline.
+- `verify` or `hash` p95/p99 exceeds the defined budget.
+- Authentication service memory, CPU, or queues approach operational limits.
+- Rehash failure rate rises, or legacy policy inventory stops declining as planned.
+- Hash counts per policy shift unexpectedly after a release or migration.
 
-Đừng đặt cảnh báo chỉ vì số tài khoản cũ còn lớn nếu kế hoạch chuyển đổi chủ động cho phép người dùng nâng cấp khi đăng nhập. Hãy đặt mục tiêu rõ ràng, ví dụ: không có hash thuộc định dạng không hỗ trợ; p95 xác minh nằm trong ngân sách; tỷ lệ hash dùng chính sách hiện tại tăng theo từng giai đoạn; và số hash cũ còn lại có chủ sở hữu cùng thời hạn xử lý. Các ngưỡng cụ thể phải dựa trên đường cơ sở và yêu cầu dịch vụ.
+Do not page alerts merely because the legacy account count is still large if an active migration plan upgrades users upon login. Set clear targets, such as: zero hashes in unsupported formats; verification p95 within budget; current-policy hash share growing in phases; and remaining legacy hashes having an owner and remediation timeline. Specific thresholds must be grounded in baselines and service requirements.
 
-Khi rollout chính sách mới, nên ghi nhận inventory ban đầu, triển khai bộ xác minh hỗ trợ cả định dạng cũ và mới, bật tạo hash mới theo chính sách hiện tại, rồi theo dõi rehash on login. Chỉ gỡ hỗ trợ xác minh định dạng cũ sau khi inventory về 0 hoặc sau khi đã xử lý các tài khoản còn lại bằng một quy trình được xác định. Giữ khả năng khôi phục dữ liệu và theo dõi lỗi sau mỗi giai đoạn triển khai.
+When rolling out a new policy, record an initial inventory, deploy a verifier supporting both old and new formats, enable new hash creation under the current policy, and monitor rehash on login. Remove support for verifying old formats only after inventory reaches 0 or remaining accounts have been handled through a defined process. Maintain data recovery capabilities and monitor errors after every rollout stage.
 
-## 8. Thực hành đọc một báo cáo hash version
+## 8. Practice: Reading a Hash Version Report
 
-Giả sử báo cáo ngày hôm nay cho thấy:
+Suppose today's report shows:
 
-- `pwd-v3` tăng từ 78.000 lên 82.000 tài khoản.
-- `pwd-v2` giảm từ 18.000 xuống 14.500 tài khoản.
-- `pwd-v1` giữ nguyên ở 3.500 tài khoản.
-- Counter rehash từ `pwd-v2` sang `pwd-v3` ghi nhận 3.400 lần thành công trong ngày.
-- Counter rehash từ `pwd-v1` sang `pwd-v3` không tăng.
+- `pwd-v3` increased from 78,000 to 82,000 accounts.
+- `pwd-v2` decreased from 18,000 to 14,500 accounts.
+- `pwd-v1` stayed constant at 3,500 accounts.
+- Rehash counter from `pwd-v2` to `pwd-v3` recorded 3,400 successes today.
+- Rehash counter from `pwd-v1` to `pwd-v3` did not increment.
 
-Hãy phân tích theo thứ tự:
+Analyze in order:
 
-1. Xác minh hai ảnh chụp inventory có cùng định nghĩa tài khoản và cùng cách tính mẫu số.
-2. Kiểm tra thay đổi của `pwd-v2` có phù hợp với số rehash thành công, tài khoản mới, tài khoản bị xóa và các thay đổi trạng thái hay không.
-3. Kiểm tra counter xác minh theo `pwd-v1`. Nếu vẫn có đăng nhập thành công bằng chính sách này, cần tìm hiểu vì sao luồng nâng cấp không chạy hoặc không cập nhật được.
-4. Kiểm tra metric lỗi, độ trễ và tài nguyên để bảo đảm việc nâng cấp không làm suy giảm dịch vụ đăng nhập.
-5. Ghi lại số hash cũ còn tồn tại, tốc độ giảm và thời điểm dự kiến xử lý nhóm tài khoản không hoạt động.
+1. Verify both inventory snapshots use the same account definition and denominator calculation.
+2. Check whether the change in `pwd-v2` aligns with successful rehashes, new accounts, deleted accounts, and status changes.
+3. Inspect verification counters for `pwd-v1`. If successful logins still occur under this policy, investigate why the upgrade flow did not run or failed to update.
+4. Check error, latency, and resource metrics to ensure upgrades are not degrading the login service.
+5. Record remaining legacy hash counts, rate of decline, and target timeline for handling inactive accounts.
 
-Số liệu trong ví dụ không tự chứng minh migration thành công. Counter sự kiện có thể được phát lại hoặc tăng trong khi cập nhật cơ sở dữ liệu thất bại nếu cách ghi nhận không gắn với kết quả lưu trữ. Vì vậy, metric `rehash success` chỉ nên tăng sau khi cập nhật hash và metadata đã thành công; inventory vẫn là phép đối chiếu cuối cùng về trạng thái đang lưu.
+Numbers in this example do not prove migration succeeded on their own. Event counters can replay or increment while database updates fail if instrumentation is not tied to storage outcomes. Therefore, `rehash success` metrics should increment only after hash and metadata updates succeed; inventory remains the final reconciliation of stored state.
 
-## 9. Checklist triển khai
+## 9. Implementation Checklist
 
-- [ ] Có registry chính sách bất biến, mô tả thuật toán, biến thể và tham số của từng mã.
-- [ ] Có parser từ thư viện phù hợp để phân loại hash; định dạng lạ được đánh dấu `unknown`.
-- [ ] Inventory được tổng hợp định kỳ và có mẫu số được định nghĩa rõ.
-- [ ] Metrics đo số lượng theo chính sách, lượt xác minh, độ trễ, rehash và lỗi định dạng.
-- [ ] Nhãn metrics có cardinality thấp; log và dashboard không chứa mật khẩu hoặc chuỗi hash.
-- [ ] Hash mới và metadata chính sách được cập nhật nguyên tử; rehash dùng cập nhật có điều kiện.
-- [ ] Chỉ rehash sau khi xác minh mật khẩu thành công.
-- [ ] Benchmark và ngưỡng cảnh báo phản ánh tải, CPU và bộ nhớ của môi trường triển khai.
-- [ ] Có kế hoạch cho tài khoản không hoạt động và chỉ gỡ định dạng cũ khi đã xử lý hết các bản ghi còn lại.
+- [ ] Maintain an immutable policy registry describing the algorithm, variant, and parameters of each ID.
+- [ ] Use an appropriate library parser to classify hashes; unknown formats are marked `unknown`.
+- [ ] Aggregate inventory periodically with a clearly defined denominator.
+- [ ] Collect metrics for counts per policy, verifications, latency, rehashes, and format errors.
+- [ ] Keep metric labels low-cardinality; logs and dashboards contain no passwords or hash strings.
+- [ ] Update new hashes and policy metadata atomically; rehashes use conditional updates.
+- [ ] Rehash only after successful password verification.
+- [ ] Ensure benchmarks and alert thresholds reflect deployment load, CPU, and memory.
+- [ ] Have a plan for inactive accounts and remove legacy format support only after remaining records are handled.
 
-Khi đo hash version đúng cách, đội vận hành biết chính xác hệ thống còn lưu những thế hệ hash nào, chúng đang được sử dụng ra sao và việc nâng cấp ảnh hưởng thế nào đến dịch vụ đăng nhập. Những dữ liệu đó giúp chuyển đổi chính sách có kiểm soát mà vẫn giữ được khả năng xác minh mật khẩu của tài khoản hiện hữu.
+When hash versions are measured properly, operations knows exactly which hash generations remain stored, how they are being used, and how upgrades affect the login service. That data enables controlled policy transitions while preserving password verification for existing accounts.

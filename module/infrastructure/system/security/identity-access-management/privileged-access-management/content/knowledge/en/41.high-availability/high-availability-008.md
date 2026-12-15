@@ -1,280 +1,280 @@
-# RPO của PAM
+# PAM RPO
 
-## 1. RPO trả lời câu hỏi nào?
+## 1. What Question Does RPO Answer?
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), dịch vụ hoạt động trở lại chưa chắc có nghĩa là trạng thái quyền và credential đã được khôi phục đúng. Một vault có thể mở được nhưng chỉ còn mật khẩu cũ; một cổng quản trị có thể đăng nhập được nhưng chưa biết tài khoản đã bị thu hồi trước sự cố.
+In a Privileged Access Management (PAM) system, service coming back online does not guarantee privilege and credential state was recovered accurately. A vault may open yet hold only stale passwords; a management portal may accept logins yet remain unaware an account was revoked before the outage.
 
-**Recovery Point Objective — RPO** là mục tiêu giới hạn khoảng thời gian dữ liệu có thể bị mất khi phục hồi sau một sự cố đã xác định. RPO diễn tả mức độ lùi về quá khứ có thể chấp nhận của trạng thái phục hồi, thường được biểu diễn bằng giây, phút hoặc giờ.
+**Recovery Point Objective — RPO** is the target bounding how much data time-window may be lost when recovering after a defined incident. RPO expresses how far back in time a recovered state is permitted to fall, usually stated in seconds, minutes, or hours.
 
-Ví dụ: RPO 5 phút cho dữ liệu vault trong kịch bản mất toàn bộ site chính có nghĩa là tổ chức yêu cầu khả năng phục hồi vault đến một điểm cách thời điểm sự cố không quá 5 phút. Đây là mục tiêu phải được chứng minh bằng dữ liệu phục hồi, chứ không phải lời khẳng định rằng cứ có backup mỗi 5 phút là đã đạt yêu cầu.
+For example: a 5-minute RPO for vault data under total loss of the primary site means the organization requires recovering the vault to a point no older than 5 minutes before the incident. This is an objective that must be proven with recovered data, not an assertion that taking backups every 5 minutes automatically meets the requirement.
 
-PAM có đặc điểm quan trọng: dữ liệu của nó điều khiển quyền truy cập tới nhiều hệ thống khác. Mất một bản ghi có thể đồng nghĩa với việc:
+PAM has a critical trait: its data governs access to many other systems. Losing a single record can mean:
 
-- Không biết mật khẩu hiện tại của một tài khoản quản trị.
-- Khôi phục lại một quyền đã bị thu hồi.
-- Không chứng minh được ai đã lấy credential hoặc thực hiện thao tác.
-- Không phân biệt được rotation đã hoàn tất với rotation còn dang dở.
-- Cấp lại quyền vượt quá thời hạn JIT đã được phê duyệt.
+- Not knowing the current password of an administrative account.
+- Reinstating a previously revoked privilege.
+- Being unable to prove who checked out a credential or performed an operation.
+- Being unable to distinguish completed rotations from in-flight ones.
+- Re-granting privileges beyond an approved JIT expiration.
 
-Vì vậy, RPO của PAM cần gắn với từng loại trạng thái, phạm vi sự cố và điều kiện phục hồi an toàn. Không nên chỉ công bố một con số cho toàn bộ sản phẩm.
+Therefore, PAM RPO must tie to specific state classes, incident scopes, and safe recovery conditions. Do not publish a single number for the entire product.
 
-Sau bài học, người học có thể xác định dữ liệu cần bảo vệ, phân biệt RPO với RTO, thiết kế bằng chứng đo RPO và lập quy trình xử lý trạng thái credential không nhất quán sau khôi phục.
+After this lesson, learners can identify data needing protection, distinguish RPO from RTO, design evidence for measuring RPO, and establish procedures for handling post-recovery credential inconsistencies.
 
-## 2. Phân biệt mục tiêu, điểm phục hồi và tổn thất thực tế
+## 2. Distinguishing Target, Recovery Point, and Actual Loss
 
-Ba khái niệm thường bị gọi chung là “RPO” nhưng cần được tách rõ:
+Three concepts are often lumped together as "RPO" yet must be separated:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| RPO mục tiêu | Khoảng mất dữ liệu tối đa được chấp nhận trong phạm vi đã thỏa thuận | Không quá 300 giây khi mất site A |
-| Điểm phục hồi thực tế | Mốc trạng thái nhất quán thực sự có thể dựng lại từ dữ liệu còn tồn tại | Commit đã kiểm chứng tại 09:56:20 |
-| Khoảng lùi phục hồi quan sát | Chênh lệch giữa thời điểm sự cố và điểm phục hồi đã kiểm chứng | Sự cố 10:00:00, khoảng lùi 220 giây |
-| Dữ liệu thực sự mất | Những thay đổi đã được chấp nhận trước sự cố nhưng không có trong trạng thái phục hồi hoặc nguồn bổ sung hợp lệ | Hai sự kiện thu hồi quyền và một rotation |
-| Độ trễ replica | Mức replica đang chậm hơn nguồn theo một định nghĩa cụ thể | Chậm 40 giây ở bước apply |
+| Target RPO | Maximum acceptable data-loss window within agreed scope | No more than 300 seconds on loss of site A |
+| Actual recovery point | Most recent consistent state actually reconstructible from surviving data | Verified commit at 09:56:20 |
+| Observed recovery lag | Difference between incident time and verified recovery point | Incident 10:00:00, lag 220 seconds |
+| Actual data lost | Changes acknowledged pre-incident missing from recovered state or valid supplemental sources | Two revocation events and one rotation |
+| Replica lag | How far behind source a replica sits under a specific definition | 40 seconds behind at apply step |
 
-Với một tập dữ liệu và một mốc thời gian tin cậy, có thể ước lượng khoảng lùi:
+Given a dataset and trusted timeline, lag can be estimated as:
 
 ```text
-T_su_co       = thời điểm sự cố theo phạm vi đo
-T_phuc_hoi    = thời điểm của trạng thái nhất quán mới nhất đã kiểm chứng
-Khoang_lui   = max(0, T_su_co - T_phuc_hoi)
+T_incident    = time of incident per measurement scope
+T_recovered   = time of latest verified consistent state
+Recovery_lag  = max(0, T_incident - T_recovered)
 
-Dat_muc_tieu_thoi_gian = Khoang_lui <= RPO_muc_tieu
+Time_target_met = Recovery_lag <= Target_RPO
 ```
 
-Công thức chỉ có ý nghĩa khi biết rõ `T_phuc_hoi` đại diện cho điều gì. Thời gian tạo file backup, thời gian copy file xong hay thời gian replica gửi heartbeat không tự động là thời gian của trạng thái có thể phục hồi.
+The formula is meaningful only when what `T_recovered` represents is clear. Backup file creation time, file copy completion time, or replica heartbeat timestamp do not automatically equal the timestamp of recoverable state.
 
-Nếu không có thay đổi dữ liệu trong 10 phút trước sự cố, một bản backup cách sự cố 10 phút vẫn có thể không làm mất giao dịch nào. Ngược lại, mất vài giây dữ liệu trong lúc đang thu hồi tài khoản khẩn cấp có thể gây hậu quả lớn. Do đó, báo cáo nên có cả khoảng lùi thời gian và danh sách hoặc số lượng thay đổi bị thiếu.
+If no data changed during the 10 minutes before an incident, a backup from 10 minutes prior might lose zero transactions. Conversely, losing a few seconds during an emergency account revocation can carry major consequences. Thus reports should state both time lag and the list or count of missing changes.
 
-Trong hệ phân tán, một timestamp không thể thay thế việc xác minh tính đầy đủ. Commit sequence, transaction ID, generation của khóa và version của secret thường là bằng chứng tốt hơn cho thứ tự trạng thái. Đồng hồ dùng để quy đổi sang thời gian phải được giám sát sai lệch.
+In distributed systems, a timestamp cannot replace completeness verification. Commit sequences, transaction IDs, key generations, and secret versions are usually better evidence of state ordering. Clocks used to map to wall time must be monitored for skew.
 
-## 3. RPO khác RTO và tính sẵn sàng
+## 3. RPO Differs from RTO and Availability
 
-**Recovery Time Objective — RTO** là mục tiêu về thời gian khôi phục một chức năng dịch vụ đến mức đã thỏa thuận. RTO quan tâm “bao lâu thì dùng lại được”; RPO quan tâm “dữ liệu được phục hồi mới đến đâu”.
+**Recovery Time Objective — RTO** targets how long it takes to restore a service function to an agreed level. RTO asks "how soon can it be used again?"; RPO asks "how fresh is the recovered data?"
 
-Một PAM có thể đạt RTO nhưng không đạt RPO:
+A PAM system can meet RTO yet miss RPO:
 
-> Sau 8 phút, người vận hành đăng nhập được cổng dự phòng. Tuy nhiên, vault đã lùi về bản sao cách sự cố 45 phút, trong khi RPO được cam kết là 5 phút.
+> After 8 minutes, operators log into the standby portal. However, the vault rolled back to a copy 45 minutes before the outage, against a committed 5-minute RPO.
 
-Một PAM cũng có thể đạt RPO nhưng không đạt RTO:
+A PAM system can also meet RPO yet miss RTO:
 
-> Replica giữ đầy đủ giao dịch đã cam kết, nhưng việc mở khóa bằng HSM và khôi phục kết nối tới hệ thống đích kéo dài 2 giờ, vượt RTO 30 phút.
+> The replica preserved all committed transactions, yet HSM unsealing and restoring connectivity to target systems took 2 hours, exceeding the 30-minute RTO.
 
-Tính sẵn sàng cao (HA) giảm gián đoạn khi một thành phần hỏng. HA không thay thế khôi phục thảm họa (DR) và không tự bảo đảm một RPO cụ thể. Hai node cùng sao chép một thao tác xóa nhầm vẫn có thể cùng mất dữ liệu. Một cụm đồng bộ trong cùng trung tâm dữ liệu cũng không chứng minh được khả năng bảo toàn dữ liệu khi mất cả trung tâm đó.
+High availability (HA) reduces outages when one component fails. HA does not replace disaster recovery (DR) and does not automatically guarantee a specific RPO. Two nodes replicating an accidental deletion still lose data together. A synchronous cluster inside one data center also does not prove data survival if that entire data center is lost.
 
-Khi nghiệm thu, cần có ba kết quả riêng:
+At acceptance, provide three distinct results:
 
-1. Chức năng dịch vụ nào đã hoạt động lại, sau bao lâu.
-2. Dữ liệu nào được khôi phục đến điểm nào.
-3. Quyền truy cập và credential có an toàn, nhất quán với hệ thống đích hay chưa.
+1. Which service functions resumed, and after how long.
+2. Which data recovered, and to what point in time.
+3. Whether access privileges and credentials are safe and consistent with target systems.
 
-Cổng đăng nhập trả HTTP thành công chỉ chứng minh một phần rất nhỏ của ba kết quả này.
+A login portal returning HTTP success proves only a tiny slice of those three outcomes.
 
-## 4. Phân loại dữ liệu PAM trước khi đặt RPO
+## 4. Classifying PAM Data Before Setting RPO
 
-PAM không chỉ là một cơ sở dữ liệu chứa mật khẩu. Một thiết kế RPO phải kiểm kê các trạng thái ảnh hưởng đến khả năng cấp, sử dụng, thu hồi và kiểm toán đặc quyền.
+PAM is more than a password database. An RPO design must inventory all states affecting the ability to issue, use, revoke, and audit privileges.
 
-| Nhóm trạng thái | Hậu quả nếu mất thay đổi gần nhất | Điều cần xác minh khi phục hồi |
+| State Group | Consequence of Losing Recent Changes | What to Verify Upon Recovery |
 |---|---|---|
-| Secret và version của secret | Vault còn credential cũ hoặc thiếu secret vừa tạo | Version có thể giải mã và có quan hệ đúng với credential đang có hiệu lực ở đích |
-| Metadata rotation | Không biết bước nào đã hoàn tất | Operation ID, trạng thái chuyển tiếp, kết quả xác minh và cơ chế đối soát |
-| Policy, membership, scope tài nguyên | Quyền cũ xuất hiện trở lại hoặc quyền mới bị mất | Policy hiệu lực, danh sách bị thu hồi và phạm vi least privilege |
-| Phê duyệt và grant JIT | Grant hết hạn hoặc đã hủy có thể bị dùng lại | Thời hạn tuyệt đối, lý do cấp, trạng thái thu hồi và người phê duyệt |
-| Checkout, lease và lock | Một credential có thể bị nhiều bên lấy ngoài dự kiến | Lease còn hợp lệ hay phải vô hiệu hóa; lock nào được dựng lại |
-| Audit event và chỉ mục tìm kiếm | Thiếu bằng chứng thao tác hoặc khó truy vấn | Luồng sự kiện gốc, tính toàn vẹn, khoảng sequence bị thiếu |
-| Recording phiên | Không điều tra được thao tác trong một đoạn phiên | Segment, manifest, checksum và độ đầy đủ của recording |
-| Khóa mã hóa và thông tin phục hồi | Có backup nhưng không giải mã được vault | Key version, quyền dùng KMS/HSM và thủ tục phục hồi tương ứng |
-| Cấu hình connector và chứng thư | Không quản lý hoặc không xác thực được kết nối | Identity của connector, trust chain, endpoint và chứng thư còn hiệu lực |
+| Secrets and secret versions | Vault holds old credential or lacks newly created secret | Version decryptable and accurately linked to active credential on target |
+| Rotation metadata | Unknown which steps completed | Operation ID, transition state, verification outcome, reconciliation mechanism |
+| Policies, memberships, resource scopes | Old privileges reappear or new privileges vanish | Active policies, revocation lists, least-privilege scopes |
+| Approvals and JIT grants | Expired or canceled grants might be reused | Absolute expiration, grant reason, revocation state, approver |
+| Checkouts, leases, locks | A credential might be checked out by unexpected parties | Which leases remain valid vs invalidated; which locks reconstruct |
+| Audit events and search indices | Missing action evidence or broken queries | Raw event stream, integrity, missing sequence gaps |
+| Session recordings | Cannot investigate actions inside part of a session | Segments, manifests, checksums, recording completeness |
+| Encryption keys and recovery info | Backup exists yet vault cannot decrypt | Key versions, KMS/HSM permissions, corresponding recovery procedures |
+| Connector config and certificates | Cannot manage or authenticate target connections | Connector identities, trust chains, endpoints, valid certificates |
 
-Danh sách này phải được đối chiếu với triển khai thực tế. Một hệ thống có thể lưu policy ở dịch vụ riêng, audit ở nền tảng độc lập và recording ở object storage. Mỗi nơi có cơ chế xác nhận ghi và cơ chế phục hồi khác nhau.
+This list must be checked against actual deployment. A system may store policies in one service, audits in an independent platform, and recordings in object storage. Each has different write acknowledgments and recovery mechanisms.
 
-Khóa mã hóa là phụ thuộc đặc biệt. RPO 1 phút cho secret không có nhiều giá trị nếu bản sao phục hồi thiếu key version đã dùng để mã hóa những secret đó. Tuy nhiên, không thể giải quyết bằng cách đưa khóa giải mã và toàn bộ secret vào cùng một gói không được bảo vệ. Cần cơ chế sao lưu hoặc phục hồi khóa phù hợp với HSM/KMS, phân quyền và sự tách biệt miền sự cố.
+Encryption keys are a special dependency. A 1-minute RPO for secrets has little value if the recovered copy lacks the key version used to encrypt them. Yet this cannot be solved by bundling decryption keys and all secrets into one unprotected package. Key backup or recovery mechanisms suited to HSM/KMS, permission separation, and fault-domain isolation are required.
 
-Không cần sao chép mọi dữ liệu tạm như cache để đạt RPO. Nếu cache có thể dựng lại từ nguồn chuẩn, nên ghi rõ nó là trạng thái dẫn xuất. Ngược lại, một “cache quyền” được dùng như nguồn quyết định độc lập khi mất kết nối có thể mang rủi ro bảo mật và cần được đánh giá riêng.
+Ephemeral data such as caches need not be replicated to meet RPO. If a cache can rebuild from an authoritative source, mark it as derived state. Conversely, an "authorization cache" used as an independent decision source during disconnections introduces security risk requiring separate evaluation.
 
-## 5. Xác định phạm vi sự cố của lời cam kết
+## 5. Defining the Incident Scope of Commitments
 
-Một RPO phải đi cùng một câu mô tả sự cố. “RPO bằng 0” mà không có phạm vi thường không đủ để ra quyết định.
+An RPO must carry an incident scope description. "RPO equals 0" without scope is usually too vague for decision-making.
 
-Những phạm vi khác nhau có thể gồm:
+Different scopes may include:
 
-- Hỏng một tiến trình hoặc một node.
-- Mất một availability zone.
-- Mất toàn bộ site hoặc region.
-- Đứt kết nối giữa site chính và site dự phòng.
-- Xóa nhầm hoặc cập nhật sai dữ liệu.
-- Tài khoản quản trị bị chiếm và dữ liệu bị sửa có chủ ý.
-- Mất đồng thời dịch vụ khóa và kho lưu trữ.
-- Không truy cập được một hệ thống đích trong lúc rotation.
+- Crash of one process or one node.
+- Loss of one availability zone.
+- Loss of an entire site or region.
+- Network break between primary and standby sites.
+- Accidental deletion or bad data update.
+- Compromised admin account and intentional data tampering.
+- Simultaneous loss of key service and storage repository.
+- Target system unreachable mid-rotation.
 
-Với mất node, replica đồng bộ trong cùng cụm có thể đủ. Với mất region, bản sao trong cùng region không đáp ứng phạm vi. Với dữ liệu bị sửa sai, bản sao mới nhất có thể đã chứa lỗi; phải lùi về một điểm sạch cũ hơn và tái áp dụng các thay đổi hợp lệ nếu có đủ bằng chứng.
+For node loss, intra-cluster synchronous replicas may suffice. For region loss, intra-region replicas fail the scope. For corrupted data, the newest replica likely carries the corruption; recovery must step back to an older clean point and replay valid changes if sufficient evidence exists.
 
-Trong tình huống cuối, cần công bố cả:
+In that last case, publish all of:
 
-- Điểm phục hồi mới nhất về mặt kỹ thuật.
-- Điểm sạch đã được xác minh.
-- Khoảng dữ liệu hợp lệ cần dựng lại.
-- Những thay đổi bảo mật phải được tái áp dụng trước khi mở truy cập.
+- Technically newest recovery point.
+- Verified clean point.
+- Range of valid data needing reconstruction.
+- Security changes that must be reapplied before reopening access.
 
-Nếu chỉ có thể phục hồi bản sạch cách sự cố 4 giờ trong khi mục tiêu là 5 phút, phải ghi nhận chênh lệch. Không nên đổi định nghĩa RPO sau sự cố để biến kết quả này thành đạt.
+If only a clean copy 4 hours before the incident can be restored against a 5-minute target, record the gap. Never rewrite RPO definitions after an incident to turn this into a pass.
 
-## 6. Đặt RPO theo tác động nghiệp vụ và rủi ro
+## 6. Setting RPO by Business Impact and Risk
 
-Tổ chức nên bắt đầu từ câu hỏi: “Nếu mất thay đổi này, điều gì xảy ra với hoạt động quản trị, ứng dụng và an toàn truy cập?”
+Organizations should start by asking: "If this change is lost, what happens to administration, applications, and access security?"
 
-Ví dụ, mất một chỉ mục tìm kiếm có thể được xử lý bằng cách xây lại từ audit gốc. Mất sự kiện thu hồi tài khoản của một nhân sự đã nghỉ việc có hậu quả hoàn toàn khác. Hai loại dữ liệu không nhất thiết dùng cùng RPO hoặc cùng hành vi khi thiếu dữ liệu.
+For instance, losing a search index can be fixed by rebuilding from raw audits. Losing an offboarded employee's account revocation event has starkly different consequences. Two data classes need not share the same RPO or missing-data behavior.
 
-Một bảng mục tiêu minh họa:
+An illustrative target table:
 
-| Dữ liệu/chức năng | Mục tiêu minh họa | Điều kiện bổ sung |
+| Data / Function | Illustrative Target | Additional Conditions |
 |---|---|---|
-| Secret quản trị hệ thống trọng yếu | RPO bằng 0 cho giao dịch đã được xác nhận trong phạm vi mất một site | Xác nhận ghi phải bao gồm bản bền vững ở miền còn sống; có đối soát hiệu lực tại đích |
-| Secret dịch vụ ít trọng yếu hơn | Không quá 5 phút khi mất site chính | Có quy trình xử lý version không khớp mà không làm lộ secret |
-| Policy và thu hồi quyền | Không chấp nhận cấp lại quyền đã bị thu hồi | Chặn cấp quyền khi chưa có trạng thái thu hồi đủ mới; nguồn đối soát độc lập |
-| Audit sự kiện quản trị | Không quá 1 phút trong phạm vi sự cố đã chọn | Phát hiện gap, giữ sự kiện gốc và công bố phần chưa chuyển được |
-| Chỉ mục audit | Có thể dựng lại từ nguồn gốc | Nêu riêng thời gian dựng lại và chức năng tìm kiếm bị ảnh hưởng |
-| Recording đang ghi | Giới hạn phần đuôi chưa bền vững theo chính sách phiên | Phải xác định được segment nào đã lưu, segment nào không thể phục hồi |
+| Critical-system admin secrets | RPO = 0 for acknowledged transactions under single-site loss | Write ack must include durable copy in surviving domain; target validity reconciled |
+| Less-critical service secrets | No more than 5 minutes under primary site loss | Procedure to handle version skew without exposing secrets |
+| Policies and revocations | Zero tolerance for re-granting revoked access | Block grants lacking sufficiently fresh revocation state; independent reconciliation source |
+| Admin audit events | No more than 1 minute in chosen outage scope | Gap detection, preserve raw events, publish undelivered tail |
+| Audit search index | Rebuildable from raw source | State rebuild time and affected search features separately |
+| Active session recordings | Bound unsaved tail per session policy | Must identify which segments persisted and which are unrecoverable |
 
-Các con số trên là ví dụ để học cách lập hợp đồng, không phải mức chuẩn áp dụng cho mọi PAM. Mục tiêu cuối cùng phải được chủ hệ thống, chủ dữ liệu và bộ phận an toàn thông tin thống nhất.
+Numbers above are contract-writing examples, not universal standards for every PAM. Final targets must be agreed upon by system owners, data owners, and information security.
 
-Một yêu cầu như “không cấp lại quyền đã thu hồi” là bất biến bảo mật, không chỉ là một con số RPO. Nếu bản sao dự phòng có thể chậm 5 phút, thiết kế cần một cơ chế bổ sung hoặc phải ngừng cấp quyền cho đến khi xác minh được trạng thái hiện hành. Việc hệ thống ngừng cấp quyền lúc mất tính chắc chắn ảnh hưởng RTO/tính sẵn sàng; cần công khai sự đánh đổi đó.
+A requirement like "never reinstate revoked access" is a security invariant, not merely an RPO number. If standby replicas can lag 5 minutes, the design needs an additional mechanism or must halt grants until current state is verified. Halting grants when certainty is lost impacts RTO/availability; make that trade-off explicit.
 
-## 7. Vì sao backup mỗi 5 phút chưa chứng minh RPO 5 phút?
+## 7. Why Taking Backups Every 5 Minutes Does Not Prove a 5-Minute RPO
 
-Giả sử lịch backup là 5 phút một lần:
+Suppose backups run every 5 minutes:
 
 ```text
-09:50:00  Bắt đầu backup B1
-09:52:00  B1 hoàn tất ở site chính
-09:54:00  B1 được chuyển sang site dự phòng
-09:55:00  Bắt đầu backup B2
-09:57:00  B2 hoàn tất ở site chính
-09:58:00  Site chính mất hoàn toàn; B2 chưa chuyển xong
+09:50:00  Backup B1 starts
+09:52:00  B1 finishes at primary site
+09:54:00  B1 finishes transferring to standby site
+09:55:00  Backup B2 starts
+09:57:00  B2 finishes at primary site
+09:58:00  Primary site totally lost; B2 transfer incomplete
 ```
 
-Bản sao dùng được ở site dự phòng có thể vẫn là B1. Nếu điểm dữ liệu nhất quán của B1 là 09:50:00, khoảng lùi là 8 phút. Nếu công cụ backup có cơ chế snapshot khác, phải dùng mốc nhất quán mà công cụ chứng minh được, không tự lấy thời điểm hoàn tất.
+The usable copy at the standby site may still be B1. If B1's consistent data point is 09:50:00, recovery lag is 8 minutes. If the backup tool uses another snapshot mechanism, use the exact consistent marker proven by the tool, never completion time.
 
-Ngoài lịch chạy, RPO còn phụ thuộc:
+Beyond schedule, RPO depends on:
 
-- Backup có hoàn tất và đọc được hay không.
-- Bản sao có tồn tại ngoài miền sự cố hay không.
-- Có đủ chuỗi incremental và transaction log để replay hay không.
-- Log đã đến đích có liên tục, không thiếu đoạn hay không.
-- Có đủ key version để giải mã toàn bộ dữ liệu cần dùng hay không.
-- Điểm phục hồi có nhất quán giữa các thành phần hay không.
-- Bản sao có chứa sự cố logic hoặc dữ liệu đã bị xâm phạm hay không.
+- Whether backups actually finish and are readable.
+- Whether copies exist outside the outage domain.
+- Whether complete incremental chains and transaction logs exist to replay.
+- Whether logs arriving at the destination are contiguous without missing gaps.
+- Whether all key versions exist to decrypt needed data.
+- Whether recovery points align consistently across components.
+- Whether copies contain logical bugs or compromised data.
 
-Nếu có backup nền tại 09:50 và chuỗi transaction log liên tục đã được bảo vệ đến 09:57:40, hệ thống có thể phục hồi mới hơn thời điểm backup nền. Ngược lại, chỉ mất một đoạn log bắt buộc cũng có thể khiến điểm phục hồi liên tục phải dừng ở một mốc cũ hơn.
+If a base backup exists at 09:50 and a contiguous transaction log stream is protected up to 09:57:40, recovery can reach fresher state than the base backup. Conversely, missing just one mandatory log segment can force continuous recovery to stop at a much older marker.
 
-Phải đo **điểm phục hồi có thể dựng lại**. Không cộng máy móc mọi độ trễ vì có giai đoạn chạy chồng nhau, nhưng cũng không bỏ qua bước nào chỉ vì một dashboard hiển thị màu xanh.
+Measure the **reconstructible recovery point**. Do not mechanically sum every delay when phases overlap, yet never skip a step simply because a dashboard displays green.
 
-## 8. Replication đồng bộ, bất đồng bộ và ý nghĩa của RPO bằng 0
+## 8. Synchronous, Asynchronous Replication and What Zero RPO Means
 
-### 8.1. Replication đồng bộ
+### 8.1. Synchronous Replication
 
-Với thiết kế đồng bộ phù hợp, một giao dịch chỉ được báo thành công sau khi dữ liệu đã bền vững trên tập bản sao cần thiết. Khả năng RPO bằng 0 cho giao dịch đã xác nhận phụ thuộc vào việc tập bản sao đó có sống sót qua đúng sự cố đang xét hay không.
+With an appropriate synchronous design, a transaction returns success only after data is durable across the required replica set. Achieving zero RPO for acknowledged transactions depends on whether that replica set survives the exact failure under consideration.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. “Đã ghi” nghĩa là nhận vào RAM, ghi vào log bền vững hay đã apply?
-2. Quorum xác nhận gồm những site hoặc zone nào?
-3. Khi mất liên kết, hệ thống dừng ghi hay tự chuyển sang chế độ yếu hơn?
-4. Có giao dịch nào được báo thành công trước hàng rào bền vững không?
-5. Khi failover, leader cũ được fencing thế nào để không tiếp tục ghi?
-6. Cơ chế này bảo vệ dữ liệu vault hay bao gồm cả các thành phần khác?
+1. Does "written" mean received in RAM, written to durable log, or applied?
+2. Which sites or zones form the acknowledgment quorum?
+3. When links break, does the system halt writes or degrade to a weaker mode?
+4. Are any transactions acknowledged ahead of the durability barrier?
+5. On failover, how is the old leader fenced from continuing writes?
+6. Does this mechanism protect vault data only or other components too?
 
-RPO bằng 0 không đồng nghĩa mọi request đều có kết quả rõ ràng. Nếu giao dịch đã commit nhưng kết nối bị đứt trước khi client nhận phản hồi, client có thể không biết kết quả. Retry phải dùng operation ID và cách xử lý idempotent phù hợp, thay vì tự giả định request thất bại và lặp lại một thao tác thay đổi credential.
+Zero RPO does not mean every request has a clear outcome. If a transaction commits yet the connection drops before the client gets the reply, the client may not know the outcome. Retries must use operation IDs and idempotent handling rather than assuming failure and repeating a credential-changing step.
 
-Replication đồng bộ cũng không khiến việc đổi mật khẩu trên thiết bị đích trở thành một giao dịch nguyên tử với vault. Đó là hai hệ thống khác nhau; cần cơ chế điều phối và phục hồi riêng.
+Synchronous replication also does not make changing passwords on target devices atomic with the vault. Those are two distinct systems requiring separate coordination and recovery mechanisms.
 
-### 8.2. Replication bất đồng bộ
+### 8.2. Asynchronous Replication
 
-Replication bất đồng bộ cho phép nguồn báo thành công trước khi bản sao ở xa bền vững. Vì vậy, có một cửa sổ dữ liệu có thể chưa đến đích tại lúc nguồn mất.
+Asynchronous replication lets the source report success before remote replicas persist changes. Hence a window of unshipped data exists if the source fails.
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-- **Receive watermark:** đích đã nhận đến đâu.
-- **Durable watermark:** dữ liệu đã được lưu bền vững đến đâu.
-- **Apply watermark:** trạng thái ứng dụng đã áp dụng đến đâu.
-- **Verified recoverable watermark:** mốc được chứng minh có thể phục hồi với đủ phụ thuộc.
+- **Receive watermark:** how far the destination received.
+- **Durable watermark:** how far data persisted durably.
+- **Apply watermark:** how far application state applied.
+- **Verified recoverable watermark:** marker proven recoverable with all dependencies.
 
-Nếu log đã bền vững tại đích nhưng chưa apply, replay có thể giúp đạt điểm phục hồi mới hơn, đổi lại thời gian phục hồi tăng. Nếu log mới chỉ nằm trong bộ nhớ của tiến trình vừa chết, không được tính nó là dữ liệu chắc chắn có thể phục hồi.
+If logs persisted durably at destination without being applied yet, replay can reach a fresher recovery point at the cost of longer recovery time. If logs lived only in memory of a crashed process, never count them as reliably recoverable data.
 
-### 8.3. Không có một cơ chế duy nhất giải quyết mọi loại mất dữ liệu
+### 8.3. No Single Mechanism Solves All Data Loss Types
 
-| Cơ chế | Điều có thể giúp bảo vệ | Giới hạn cần xét |
+| Mechanism | What It Helps Protect | Limits to Evaluate |
 |---|---|---|
-| Replica đồng bộ qua miền sự cố | Giao dịch được xác nhận khi một miền bị mất | Độ trễ ghi, quorum, chế độ suy giảm và lỗi logic bị sao chép |
-| Replica bất đồng bộ | Bản sao ở xa với ảnh hưởng độ trễ thấp hơn | Có khoảng dữ liệu chưa bền vững ở xa |
-| Backup cùng log liên tục | Phục hồi về nhiều điểm thời gian | Phụ thuộc chuỗi log, khóa và thời gian replay |
-| Bản sao bất biến/tách quyền | Giảm khả năng bản sao bị sửa hoặc xóa cùng nguồn | Không tự làm bản sao mới hơn; vẫn cần kiểm chứng phục hồi |
-| Luồng audit độc lập | Đối soát sự kiện và phát hiện khoảng thiếu | Audit thường không chứa đủ dữ liệu để tái tạo secret |
-| Bản cấu hình được kiểm soát phiên bản | Dựng lại policy/cấu hình đã phê duyệt | Không thay thế trạng thái thu hồi, lease hoặc secret hiện hành |
+| Synchronous replica across fault domains | Acknowledged transactions when one domain is lost | Write latency, quorum, degraded modes, replicated logic errors |
+| Asynchronous replica | Remote copy with lower latency impact | Window of non-durable remote data |
+| Backups plus continuous logs | Point-in-time recovery across multiple timestamps | Log chain continuity, keys, replay time |
+| Immutable / privilege-separated copies | Reduces risk of copies tampered or deleted alongside source | Does not make copies fresher; restore testing still required |
+| Independent audit stream | Event reconciliation and gap detection | Audits rarely contain enough data to reconstruct secrets |
+| Version-controlled configs | Reconstruct approved policies/configs | Does not replace active revocation, lease, or secret states |
 
-Việc chọn cơ chế cần bám mục tiêu dữ liệu cụ thể, thay vì coi số lượng node là bằng chứng đạt RPO.
+Mechanism choice must follow concrete data objectives rather than treating node count as proof of RPO.
 
-## 9. Rotation là nơi RPO của PAM dễ bị hiểu sai
+## 9. Rotation Is Where PAM RPO Is Most Easily Misunderstood
 
-Giả sử vault và hệ thống đích cùng bắt đầu với credential version `v41`. Một thao tác rotation có operation ID `rot-913` thực hiện các bước khái niệm:
-
-```text
-1. Ghi ý định rotation và operation ID.
-2. Chuẩn bị credential mới theo cơ chế được hỗ trợ.
-3. Thay đổi credential tại hệ thống đích.
-4. Xác minh credential mới có hiệu lực.
-5. Chốt version mới trong vault và trạng thái hoàn tất.
-```
-
-Thứ tự kỹ thuật cụ thể tùy sản phẩm và hệ thống đích. Điều quan trọng là có trạng thái trung gian bền vững và quy trình đối soát cho mọi điểm có thể gián đoạn.
-
-Một tình huống:
+Suppose the vault and target start on credential version `v41`. A rotation with operation ID `rot-913` runs conceptual steps:
 
 ```text
-11:02:00  Site dự phòng có vault version v41.
-11:03:10  Hệ thống đích chấp nhận credential mới của rot-913.
-11:03:12  Vault chính chốt v42.
-11:03:13  Site chính mất trước khi v42 đến site dự phòng.
-11:05:00  Vault dự phòng được mở với v41.
+1. Record rotation intent and operation ID.
+2. Prepare new credential per supported mechanism.
+3. Change credential on target system.
+4. Verify new credential works.
+5. Commit new version in vault and completion state.
 ```
 
-Khoảng lùi dữ liệu có thể nhỏ hơn RPO được đặt ra, nhưng `v41` không còn dùng được ở đích. Đây là hậu quả phải nằm trong thiết kế, không phải một lỗi “ngoài phạm vi” chỉ vì vault đã phục hồi thành công.
+Exact technical order varies by product and target system. What matters is durable intermediate state and reconciliation procedures for every interruption point.
 
-Quy trình xử lý nên dựa vào trạng thái rotation, khả năng của connector và chính sách phục hồi:
+A scenario:
 
-1. Tạm chặn checkout hoặc rotation tự động đối với tài khoản có trạng thái chưa xác định.
-2. Đối chiếu operation ID, version metadata, nguồn audit và trạng thái tại đích qua cơ chế được cấp quyền.
-3. Nếu có credential mới được bảo vệ và khôi phục hợp lệ, xác minh rồi cập nhật quan hệ version theo quy trình của sản phẩm.
-4. Nếu không có cách xác định credential hiện hành, dùng quy trình reconciliation/reset được phê duyệt với một danh tính phục hồi độc lập, giới hạn quyền.
-5. Xác minh credential cuối cùng, khả năng truy cập cần thiết và việc vô hiệu hóa credential không còn hợp lệ.
-6. Ghi sự kiện phục hồi, người thực hiện, tài nguyên bị ảnh hưởng và kết quả.
+```text
+11:02:00  Standby site holds vault version v41.
+11:03:10  Target system accepts new credential from rot-913.
+11:03:12  Primary vault commits v42.
+11:03:13  Primary site is lost before v42 reaches standby site.
+11:05:00  Standby vault opens with v41.
+```
 
-Không ghi mật khẩu thật vào audit để “bù” cho nguy cơ mất dữ liệu. Không đưa thiết bị đích về một mật khẩu cũ hàng loạt chỉ để khớp bản backup. Việc đó có thể làm sống lại credential đã lộ hoặc cắt dịch vụ đang sử dụng credential mới.
+Time lag might fall inside stated RPO, yet `v41` no longer works on the target. This consequence must be accounted for in design, not dismissed as "out of scope" simply because the vault recovered.
 
-Đối với tài khoản dịch vụ, còn phải xét ứng dụng tiêu thụ secret. Vault, tài khoản ở đích và cấu hình/runtime của ứng dụng có thể ở ba version khác nhau. Việc ứng dụng còn chạy nhờ một kết nối cũ không chứng minh rằng lần kết nối tiếp theo sẽ thành công.
+Handling must rely on rotation state, connector capabilities, and recovery policy:
 
-## 10. Mất trạng thái thu hồi quyền khác mất một thay đổi thông thường
+1. Temporarily block automated checkouts or rotations on accounts with uncertain state.
+2. Reconcile operation IDs, version metadata, audit sources, and target status via authorized mechanisms.
+3. If a protected new credential is validly recovered, verify and update version relationships per product workflow.
+4. If current credentials cannot be determined, run an approved reconciliation/reset workflow using an independent, limited-privilege recovery identity.
+5. Verify final credentials, required access, and invalidation of obsolete credentials.
+6. Log the recovery event, operator, affected resources, and results.
 
-Ví dụ, một quyền quản trị được thu hồi lúc 14:58; sự cố xảy ra lúc 15:00; bản phục hồi dừng ở 14:56. Nếu mở lại policy từ bản phục hồi mà không đối soát, tài khoản có thể được cấp quyền trở lại.
+Never write real passwords into audits to "hedge" against data loss. Never revert targets en masse to old passwords just to match backups. Doing so risks resurrecting exposed credentials or breaking services already using the new credential.
 
-RPO 5 phút không phải giấy phép để chấp nhận mọi thay đổi bảo mật trong 5 phút đó bị đảo ngược. Nếu yêu cầu nghiệp vụ là “thu hồi đã xác nhận không được mất hiệu lực”, phải có thiết kế đáp ứng bất biến này trong phạm vi sự cố đã chọn.
+For service accounts, also evaluate consuming applications. The vault, target account, and application runtime/config may sit at three different versions. An app still running on an old connection does not prove its next connection will succeed.
 
-Các hướng xử lý có thể gồm:
+## 10. Losing Revocation State Differs from Losing Ordinary Changes
 
-- Đảm bảo bản ghi thu hồi đã được lưu bền vững ở miền sống sót trước khi xác nhận hoàn tất.
-- Có nguồn trạng thái thu hồi độc lập, được bảo vệ và đủ mới để đối soát trước khi cấp quyền.
-- Từ chối cấp grant mới khi trạng thái policy hoặc thu hồi chưa đủ tin cậy.
-- Áp dụng lại các thu hồi hợp lệ trước khi cho phép truy cập tài nguyên liên quan.
-- Dùng thời hạn tuyệt đối và ràng buộc kiểm tra hiệu lực đối với grant JIT.
+For example, an admin privilege is revoked at 14:58; the outage occurs at 15:00; the recovered copy stops at 14:56. Reopening policies from the recovered copy without reconciliation can grant the account access again.
 
-TTL ngắn chỉ giới hạn một phần cửa sổ rủi ro, không biến thu hồi thành tức thời. Nếu grant hết hạn lúc 15:01 thì bản phục hồi không được tính lại TTL từ thời điểm khởi động để kéo dài nó đến 15:06.
+A 5-minute RPO is not a license to let every security change in those 5 minutes reverse. If business rules require "confirmed revocations must never lose effect," the design must uphold that invariant across the chosen failure scope.
 
-Cũng phải phân biệt thu hồi grant trong PAM với vô hiệu hóa quyền hoặc token ở hệ thống đích. Một phiên đã tồn tại có thể tiếp tục có hiệu lực nếu đích không nhận hoặc không hỗ trợ cơ chế kết thúc tương ứng. Đánh giá phục hồi cần kiểm tra cả đường cấp quyền mới và các quyền đang sống bên ngoài PAM.
+Approaches may include:
 
-## 11. Đo RPO bằng bằng chứng có thể kiểm tra
+- Ensuring revocation records persist durably in surviving domains before confirming completion.
+- Maintaining an independent, protected, sufficiently fresh revocation source to reconcile before granting access.
+- Denying new grants whenever policy or revocation trustworthiness is insufficient.
+- Reapplying valid revocations before permitting access to affected resources.
+- Using absolute expiration times and validity checks for JIT grants.
 
-### 11.1. Xác định watermark cho từng nguồn
+Short TTLs only partially limit exposure; they do not make revocation instantaneous. If a grant expires at 15:01, recovery must not recalculate TTL from restart time and stretch it to 15:06.
 
-Mỗi tập dữ liệu quan trọng nên có một định nghĩa watermark rõ ràng. Ví dụ:
+Also distinguish revoking a grant in PAM from invalidating privileges or tokens on target systems. An existing session may remain active if the target does not receive or support corresponding termination. Recovery evaluation must inspect both new grant issuance and live privileges outside PAM.
+
+## 11. Measuring RPO with Auditable Evidence
+
+### 11.1. Defining Watermarks per Source
+
+Each critical dataset should have an explicit watermark definition. Example:
 
 ```text
 Vault:
@@ -293,230 +293,230 @@ Key dependency:
   key_generation, available_key_versions
 ```
 
-Đây là tên khái niệm minh họa, không phải field chuẩn của một sản phẩm.
+These are illustrative conceptual names, not standard product fields.
 
-“Contiguous” nghĩa là liên tục, không có đoạn thiếu chưa được xử lý. Nhìn thấy event sequence 9000 không chứng minh đã có đầy đủ event 1 đến 9000. Trong hệ có nhiều producer, cần watermark theo partition/producer hoặc cơ chế hợp nhất được thiết kế rõ, không tự lấy một sequence lớn nhất làm số liệu chung.
+"Contiguous" means continuous without unprocessed gaps. Seeing event sequence 9000 does not prove events 1 through 9000 all exist. In multi-producer systems, track per-partition/per-producer watermarks or a clearly designed consolidation mechanism rather than taking one highest sequence number as global state.
 
-### 11.2. Phân biệt số đo vận hành và bằng chứng diễn tập
+### 11.2. Distinguishing Operational Metrics from Drill Evidence
 
-Số đo vận hành cho biết khả năng bảo vệ đang suy giảm, chẳng hạn log shipping bị chậm. Diễn tập phục hồi cho biết một tập bản sao cụ thể thực sự phục hồi được đến đâu.
+Operational metrics indicate when protection degrades, such as delayed log shipping. Recovery drills show what a specific replica set can genuinely restore to.
 
-Có thể theo dõi các chỉ số khái niệm:
+Conceptual metrics to track:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Tuổi của điểm phục hồi đã được xác minh | Biết dữ liệu có thể phục hồi đang cũ đến mức nào |
-| Độ trễ bền vững ở miền dự phòng | Phát hiện dữ liệu chưa được bảo vệ ngoài miền chính |
-| Số gap trong chuỗi log/sự kiện | Tránh coi mốc mới nhất là mốc liên tục |
-| Tuổi của backup hợp lệ gần nhất | Phát hiện backup dừng hoặc không sử dụng được |
-| Độ mới của trạng thái thu hồi | Kiểm soát quyết định cấp quyền sau failover |
-| Số rotation chưa đối soát | Khoanh tài khoản có thể lệch credential |
-| Mức bao phủ key version | Phát hiện secret có bản sao nhưng thiếu khóa dùng được |
+| Age of verified recovery point | Shows how stale recoverable data is getting |
+| Durability lag in standby domain | Detects data not yet protected outside primary domain |
+| Gap count in log/event streams | Prevents treating highest marker as contiguous |
+| Age of latest valid backup | Detects stalled or unusable backups |
+| Freshness of revocation state | Controls grant decisions after failover |
+| Count of unreconciled rotations | Isolates accounts with potential credential skew |
+| Key version coverage | Detects replicated secrets missing usable keys |
 
-Không nên gọi tất cả các chỉ số này là RPO. Độ trễ apply 30 giây có thể không đồng nghĩa mất 30 giây dữ liệu nếu log tương ứng đã bền vững và replay được. Ngược lại, receive lag thấp không đủ nếu dữ liệu chưa được lưu bền vững.
+Do not call all of these metrics RPO. A 30-second apply lag may not mean 30 seconds of data loss if corresponding logs are durable and replayable. Conversely, low receive lag is insufficient if data is not durably persisted.
 
-### 11.3. Thiết kế cảnh báo có khoảng dự phòng
+### 11.3. Designing Alerts with Headroom
 
-Với mục tiêu RPO 300 giây, có thể đặt cảnh báo sớm ở 180 giây và ngưỡng nghiêm trọng ở 240 giây. Những mức này chỉ là ví dụ; cần tính thêm chu kỳ lấy mẫu, độ trễ cảnh báo và thời gian người trực phản ứng.
+For a 300-second RPO target, early warnings might sit at 180 seconds and critical alerts at 240 seconds. These thresholds are examples; account for sampling intervals, alert latency, and on-call response time.
 
-Nếu lần đo cuối đã cũ hoặc nguồn số liệu bị mất, trạng thái phải là “không đủ bằng chứng” hoặc “không xác định”. Không giữ mãi màu xanh từ lần đo thành công trước đó.
+If the last measurement is stale or telemetry is lost, status must read "insufficient evidence" or "unknown." Never hold a dashboard green indefinitely from the last passing check.
 
-Nếu hệ thống cho phép tiếp tục ghi trong khi mất replication, tuổi điểm phục hồi sẽ tăng theo thời gian. Khi vượt mục tiêu, phải ghi nhận vi phạm hoặc trạng thái vận hành suy giảm. Việc tự ngừng một số thao tác thay đổi có thể giảm tổn thất thêm, nhưng không làm những giao dịch đã mất bảo vệ trước đó trở nên an toàn.
+If the system allows writes to continue while replication is down, recovery-point age grows over time. Once exceeding the target, record a breach or degraded state. Halting certain mutations can cap further loss, yet does not make earlier unprotected transactions safe.
 
-## 12. Ví dụ tính RPO và đánh giá kết quả phục hồi
+## 12. Example RPO Calculation and Recovery Evaluation
 
-Một doanh nghiệp đặt RPO 5 phút cho vault khi mất site chính. Sự cố xảy ra lúc 10:00:00. Tại site dự phòng:
+An enterprise sets a 5-minute RPO for the vault under primary site loss. An outage hits at 10:00:00. At the standby site:
 
-- Backup nền có điểm nhất quán 09:45:00.
-- Chuỗi log liên tục, bền vững và giải mã được đến commit tại 09:56:20.
-- File log mang timestamp 09:59:00 có tồn tại nhưng thiếu một đoạn bắt buộc trước đó.
-- Hai rotation sau 09:56:20 đã thay đổi credential ở các hệ thống đích.
-- Một sự kiện thu hồi đặc quyền lúc 09:58:40 có bằng chứng trong nguồn audit độc lập.
+- Base backup has consistent point 09:45:00.
+- Contiguous, durable, decryptable log chain exists up to commit at 09:56:20.
+- A log file timestamped 09:59:00 exists, yet is missing a mandatory earlier segment.
+- Two rotations after 09:56:20 changed credentials on target systems.
+- A privilege revocation at 09:58:40 has evidence in an independent audit source.
 
-Khoảng lùi phục hồi được chứng minh cho vault là:
+Proven recovery lag for the vault is:
 
 ```text
-10:00:00 - 09:56:20 = 3 phút 40 giây = 220 giây
+10:00:00 - 09:56:20 = 3 minutes 40 seconds = 220 seconds
 220 <= 300
 ```
 
-Xét riêng mục tiêu thời gian của vault, kết quả nằm trong RPO. Không được dùng timestamp 09:59:00 để báo khoảng lùi 60 giây vì chuỗi phục hồi chưa liên tục đến đó.
+Looking solely at the vault time target, the result sits within RPO. Do not use timestamp 09:59:00 to claim a 60-second lag because the recovery chain is not contiguous up to that point.
 
-Nhưng kết quả tổng thể chưa đủ điều kiện mở toàn bộ đặc quyền:
+Yet overall results are not ready to reopen all privileges:
 
-| Hạng mục | Kết quả ban đầu | Hành động cần hoàn tất |
+| Item | Initial Result | Required Action to Complete |
 |---|---|---|
-| Vault | Phục hồi được đến 09:56:20 | Xác nhận mốc, phụ thuộc khóa và phạm vi dữ liệu |
-| Hai tài khoản đã rotation | Có nguy cơ vault/đích khác version | Chặn checkout liên quan, đối soát hoặc reconciliation được phê duyệt |
-| Thu hồi lúc 09:58:40 | Chưa nằm trong policy phục hồi | Xác minh bằng chứng và tái áp dụng thu hồi trước khi cấp quyền |
-| Log 09:59:00 | Chưa dùng được do thiếu đoạn | Ghi gap, không tính vào watermark |
-| Dịch vụ truy cập | Chỉ được mở theo phạm vi đã an toàn | Công bố chức năng hoặc tài nguyên còn bị hạn chế |
+| Vault | Recoverable up to 09:56:20 | Confirm marker, key dependencies, data scope |
+| Two rotated accounts | Risk of vault/target version skew | Block related checkouts; reconcile via approved procedure |
+| Revocation at 09:58:40 | Absent from recovered policy | Verify evidence and reapply revocation before granting access |
+| Log at 09:59:00 | Unusable due to missing segment | Record gap; exclude from watermark |
+| Access service | Reopen only within proven safe scope | Publish functions or resources still restricted |
 
-Nếu audit chỉ cho biết “đã rotation” mà không chứa secret mới, không thể tái tạo secret mới từ audit. Nguồn đó giúp xác định tài khoản cần đối soát, không thay thế bản sao vault.
+If audit states only "rotated" without holding the new secret, the new secret cannot be rebuilt from audit. That source identifies accounts needing reconciliation rather than replacing vault copies.
 
-Một báo cáo đúng có thể ghi: “Vault đạt mục tiêu khoảng lùi 220/300 giây; hai tài khoản cần reconciliation; quyền bị thu hồi đã được tái áp dụng; chưa mở checkout cho các tài khoản chưa xác minh.” Báo cáo này hữu ích hơn một nhãn “DR PASS” chung cho mọi thành phần.
+An accurate report states: "Vault achieved 220/300-second lag target; two accounts require reconciliation; revoked privileges reapplied; checkouts remain blocked for unverified accounts." This is far more useful than a blanket "DR PASS" across all components.
 
-## 13. Quy trình diễn tập chứng minh RPO
+## 13. Drill Procedure to Prove RPO
 
-Diễn tập nên thực hiện trong phạm vi được phê duyệt, với tài khoản và dữ liệu thử nghiệm. Không cần sử dụng mật khẩu thật trong báo cáo hay bản chụp màn hình.
+Drills should run within approved scope with test accounts and test data. Never include real passwords in reports or screenshots.
 
-### Bước 1 — Khai báo hợp đồng kiểm tra
+### Step 1 — Declare the Test Contract
 
-Ghi rõ kịch bản sự cố, nhóm dữ liệu, mục tiêu RPO, chức năng cần phục hồi, nguồn timestamp và điều kiện an toàn trước khi mở truy cập. Chọn cách thu thập bằng chứng không phụ thuộc hoàn toàn vào site giả lập bị mất.
+Specify incident scenario, data classes, RPO targets, capabilities to recover, timestamp sources, and safety gates before reopening access. Choose evidence collection that does not depend entirely on the simulated failed site.
 
-### Bước 2 — Tạo các thay đổi có thể nhận diện
+### Step 2 — Generate Identifiable Changes
 
-Dùng operation ID cho các sự kiện thử nghiệm, chẳng hạn:
+Use operation IDs for test events, such as:
 
 ```text
-dr-test-101  tạo secret thử nghiệm
-dr-test-102  thay đổi policy giới hạn cho tài nguyên thử nghiệm
-dr-test-103  cấp grant JIT có thời hạn tuyệt đối
-dr-test-104  thu hồi grant JIT
-dr-test-105  rotation tài khoản thử nghiệm
-dr-test-106  tạo audit event và recording phiên thử nghiệm
+dr-test-101  create test secret
+dr-test-102  modify policy restricting test resource
+dr-test-103  issue JIT grant with absolute expiration
+dr-test-104  revoke JIT grant
+dr-test-105  rotate test account
+dr-test-106  generate test audit event and session recording
 ```
 
-Không dùng giá trị secret làm marker. Ghi nhận acknowledgement và version metadata qua nguồn bằng chứng được bảo vệ.
+Never use secret values as markers. Record acknowledgments and version metadata via protected evidence sources.
 
-### Bước 3 — Mô phỏng sự cố đúng phạm vi
+### Step 3 — Simulate the Exact Scoped Outage
 
-Nếu bài kiểm tra là mất site, không được tiếp tục dùng dữ liệu chưa được bảo vệ từ site đó rồi coi như site đã mất. Nếu chỉ dừng một node, kết quả không thể tự suy rộng thành chứng minh cho mất toàn bộ region.
+If testing site loss, do not continue pulling unprotected data from that site while claiming it is lost. If stopping only one node, results cannot be extrapolated to prove survival of an entire region outage.
 
-Tránh để primary và môi trường khôi phục đồng thời điều khiển cùng tài khoản đích. Cần fencing và giới hạn kết nối tương ứng với thiết kế.
+Prevent primary and recovery environments from controlling the same target accounts concurrently. Apply fencing and network restrictions matching design.
 
-### Bước 4 — Khôi phục vào môi trường được kiểm soát
+### Step 4 — Recover into a Controlled Environment
 
-Dựng lại dữ liệu, khóa, cấu hình và các phụ thuộc cần thiết. Giữ các tác vụ có side effect như rotation, provisioning, mở lại lease hoặc kết nối connector ở trạng thái kiểm soát cho đến khi xác nhận được nguồn ghi có thẩm quyền.
+Restore data, keys, configurations, and required dependencies. Keep side-effecting jobs like rotations, provisioning, lease reopenings, or connector links controlled until authoritative write ownership is confirmed.
 
-Môi trường diễn tập cô lập không nên tự động kết nối và đổi credential của production do kế thừa lịch chạy từ bản backup.
+An isolated drill environment must never auto-connect and change production credentials due to inherited schedules from backups.
 
-### Bước 5 — Xác minh trạng thái và hiệu lực
+### Step 5 — Verify State and Effectiveness
 
-Đối chiếu từng operation ID, commit/version và khoảng log liên tục. Kiểm tra credential bằng quy trình được hỗ trợ với tài khoản thử nghiệm, giới hạn số lần thử để tránh lockout.
+Cross-check every operation ID, commit/version, and contiguous log span. Test credentials via supported procedures on test accounts, limiting attempts to avoid lockouts.
 
-Kiểm tra grant đã thu hồi vẫn bị từ chối, grant hết hạn không được gia hạn lại và dữ liệu recording/audit có mức đầy đủ đúng như báo cáo. Chỉ cần ghi kết quả kiểm tra, không ghi secret.
+Verify revoked grants stay denied, expired grants are not renewed, and recordings/audits have the reported completeness. Record only check results, not secrets.
 
-### Bước 6 — Tính kết quả và ghi ngoại lệ
+### Step 6 — Compute Outcomes and Document Exceptions
 
-Tính khoảng lùi theo từng nguồn. Ghi rõ giao dịch bị thiếu, nguồn không đủ bằng chứng, tài khoản cần đối soát và thời gian hoàn tất các bước an toàn.
+Compute lag per source. List missing transactions, sources lacking sufficient evidence, accounts needing reconciliation, and time to finish safety gates.
 
-Nếu một dữ liệu quan trọng chưa có watermark tin cậy, ghi “chưa chứng minh được”, thay vì tự gán bằng 0.
+If a critical dataset lacks a trustworthy watermark, record "unproven" rather than putting zero.
 
-### Bước 7 — Đóng diễn tập
+### Step 7 — Close the Drill
 
-Thu hồi quyền và secret thử nghiệm theo kế hoạch; bảo vệ bằng chứng và xác nhận môi trường thử không còn quyền ghi vào production ngoài phạm vi. Mỗi vấn đề phát hiện cần có người phụ trách và tiêu chí kiểm tra lại.
+Revoke test grants and secrets per plan; protect evidence and verify the test environment holds no out-of-scope write access to production. Every discovered issue needs an owner and retest criteria.
 
-## 14. Một mẫu hợp đồng RPO có thể review
+## 14. A Reviewable RPO Contract Sample
 
-Mẫu dưới đây chỉ minh họa tài liệu thiết kế; không phải cấu hình có thể nạp trực tiếp vào PAM:
+The template below illustrates design documentation only; it is not configuration loadable directly into PAM:
 
 ```yaml
 rpo_contract:
-  scope: "Mất toàn bộ site A, site B và dịch vụ khóa phục hồi còn khả dụng"
-  clock_reference: "UTC, có giám sát sai lệch"
+  scope: "Loss of entire site A; site B and recovery key service remain available"
+  clock_reference: "UTC, skew monitored"
   datasets:
     - name: "vault"
       target_seconds: 300
       recoverable_point:
         requires:
-          - "Chuỗi commit liên tục và bền vững tại site B"
-          - "Đủ key version để giải mã"
-          - "Snapshot và log cùng một lịch sử hợp lệ"
+          - "Contiguous durable commit chain at site B"
+          - "Sufficient key versions to decrypt"
+          - "Snapshot and logs from the same valid history"
       acceptance:
-        - "Đo được khoảng lùi không quá 300 giây"
-        - "Liệt kê rotation thiếu hoặc chưa xác định kết quả"
-        - "Không mở checkout cho tài khoản chưa đối soát"
+        - "Measured lag no greater than 300 seconds"
+        - "List missing or uncertain-outcome rotations"
+        - "Do not open checkout for unreconciled accounts"
 
     - name: "revocations"
-      security_invariant: "Không cấp lại grant đã được xác nhận thu hồi"
+      security_invariant: "Never re-grant a confirmed revoked grant"
       recovery_gate:
-        - "Có trạng thái thu hồi đủ mới theo nguồn đã phê duyệt"
-        - "Nếu chưa xác minh thì từ chối cấp quyền liên quan"
+        - "Sufficiently fresh revocation state per approved source"
+        - "If unverified, deny related privilege grants"
 
     - name: "audit_events"
       target_seconds: 60
       acceptance:
-        - "Định danh producer, epoch và sequence liên tục"
-        - "Công bố khoảng thiếu và trạng thái bảo toàn bằng chứng"
+        - "Producer ID, epoch, and contiguous sequence"
+        - "Publish gaps and evidence preservation status"
 
   evidence:
     include:
-      - "Thời điểm sự cố và phạm vi giả lập"
+      - "Incident timestamp and simulated scope"
       - "Snapshot ID, commit watermark, key generation"
-      - "Operation ID thử nghiệm và kết quả đối chiếu"
-      - "Khoảng lùi theo từng tập dữ liệu"
-      - "Tài nguyên chưa đủ điều kiện mở truy cập"
+      - "Test operation IDs and reconciliation outcomes"
+      - "Lag per dataset"
+      - "Resources ineligible for access reopening"
     exclude:
-      - "Mật khẩu, private key và token có thể sử dụng"
+      - "Passwords, private keys, and usable tokens"
 ```
 
-Mẫu này giúp người review thấy được mục tiêu, cách chứng minh và điều kiện ra quyết định. Nếu chỉ có `rpo: 5m`, những phần quan trọng nhất vẫn chưa được xác định.
+This template lets reviewers see targets, proof methods, and decision gates. Having only `rpo: 5m` leaves the most critical parts undefined.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-### “Có ba node nên RPO bằng 0”
+### "Three nodes means RPO is zero"
 
-Số lượng node không cho biết giao dịch được xác nhận ở đâu, dữ liệu có bền vững hay không và các node có chung miền sự cố hay không. Cần kiểm tra cơ chế commit và tập bản sao sống sót trong kịch bản đã chọn.
+Node count does not tell where transactions are acknowledged, whether data is durable, or whether nodes share fault domains. Inspect commit mechanisms and surviving replicas under the chosen scenario.
 
-### “Replica còn kết nối nên dữ liệu đã đủ mới”
+### "Replica connected means data is fresh enough"
 
-Heartbeat chỉ chứng minh một dạng kết nối. Replication có thể vẫn kết nối nhưng log chưa đến, chưa bền vững hoặc không replay được. Cần watermark dữ liệu và tuổi số liệu đo.
+Heartbeats prove only one form of connectivity. Replication may stay connected while logs have not arrived, persisted, or replayed. Data watermarks and measurement age are needed.
 
-### “Backup mới nhất luôn là bản phục hồi tốt nhất”
+### "Latest backup is always the best recovery point"
 
-Backup mới nhất có thể chứa lỗi logic, thiếu key version hoặc không hoàn chỉnh. Cần bản mới nhất đáp ứng cả khả năng phục hồi và mức tin cậy của tình huống, đồng thời công bố khoảng lùi phát sinh khi phải chọn bản cũ hơn.
+The newest backup may contain logical errors, miss key versions, or be incomplete. Pick the newest copy meeting both recoverability and situational trustworthiness, and publish extra lag incurred when stepping back.
 
-### “Audit có đủ thì dựng lại được toàn bộ vault”
+### "Complete audit lets us rebuild the entire vault"
 
-Audit không nên chứa secret thật và thường không có toàn bộ trạng thái cần để dựng lại vault. Nó hỗ trợ đối soát, xác định gap và điều tra, không mặc nhiên là transaction log phục hồi.
+Audit must not store real secrets and usually lacks full state needed to rebuild the vault. It aids reconciliation, gap identification, and investigation—not automatically serving as recovery transaction logs.
 
-### “Khôi phục database xong thì có thể mở lại mọi quyền”
+### "Once the database restores, reopen all privileges"
 
-Policy, thu hồi, grant, lease và credential ở đích có thể không đồng nhất với database đã phục hồi. Phải qua các cổng xác minh liên quan trước khi cấp lại đặc quyền.
+Policies, revocations, grants, leases, and target credentials may diverge from the restored database. Pass relevant verification gates before re-issuing privileges.
 
-### “Chấp nhận mất 5 phút dữ liệu nghĩa là chấp nhận mọi quyền cũ sống lại”
+### "Accepting 5 minutes of data loss means accepting old privileges coming back"
 
-Mục tiêu thời gian không xóa bỏ bất biến bảo mật. Nếu yêu cầu không cho phép quyền đã thu hồi xuất hiện trở lại, thiết kế phải giữ hoặc xác minh được trạng thái đó; nếu không, chặn cấp quyền trong thời gian chưa chắc chắn.
+Time targets do not erase security invariants. If requirements forbid revoked access from reappearing, the design must preserve or verify that state; otherwise block grants during uncertainty.
 
-### “RPO nhỏ hơn luôn tốt hơn trong mọi hoàn cảnh”
+### "Smaller RPO is always better in every circumstance"
 
-RPO nhỏ thường cần thêm cơ chế bền vững, băng thông, lưu trữ và kiểm thử. Replication đồng bộ qua khoảng cách xa có thể tăng độ trễ và ảnh hưởng khả năng ghi khi mất kết nối. Mục tiêu phù hợp là mức đáp ứng tác động nghiệp vụ và an toàn, có cơ chế đo và nguồn lực duy trì.
+Smaller RPO usually demands extra durability mechanisms, bandwidth, storage, and testing. Long-distance synchronous replication increases latency and impacts write availability on link loss. Appropriate targets balance business and security impact with measurable mechanisms and operational resources.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Tình huống A — Khoảng lùi và rotation
+### Case A — Lag and Rotation
 
-Sự cố lúc 16:00:00. Vault phục hồi được liên tục đến 15:57:30. Mục tiêu RPO là 180 giây. Một rotation hoàn tất tại đích lúc 15:58:10 nhưng không nằm trong bản vault phục hồi.
+Outage hits at 16:00:00. Vault recovers contiguously up to 15:57:30. RPO target is 180 seconds. A rotation finished on the target at 15:58:10 yet is absent from the recovered vault copy.
 
-Hãy xác định:
+Determine:
 
-1. Khoảng lùi phục hồi và kết quả so với mục tiêu.
-2. Tài khoản vừa rotation có đủ điều kiện checkout ngay không.
-3. Bằng chứng và quy trình cần dùng để xử lý.
+1. Recovery lag and comparison against target.
+2. Whether the rotated account is eligible for immediate checkout.
+3. Evidence and procedures required to handle it.
 
-**Gợi ý đối chiếu:** Khoảng lùi là 150 giây, nằm trong mục tiêu 180 giây. Điều đó chưa chứng minh credential trong vault còn hiệu lực. Tài khoản phải được khoanh lại và đối soát/reconciliation theo quy trình được phê duyệt trước khi cấp credential.
+**Comparison Hint:** Lag is 150 seconds, within the 180-second target. That does not prove the vault credential remains valid. Isolate the account and reconcile per approved procedure before issuing credentials.
 
-### Tình huống B — Thu hồi quyền bị mất trong bản phục hồi
+### Case B — Revocation Lost in Recovered Copy
 
-Bản phục hồi policy dừng ở 08:50. Quyền quản trị của tài khoản thử nghiệm bị thu hồi lúc 08:53. Sự cố lúc 08:54. Hệ thống có mục tiêu RPO 5 phút.
+Recovered policy stops at 08:50. A test account's admin rights were revoked at 08:53. Outage hits at 08:54. The system has a 5-minute RPO target.
 
-Hãy giải thích vì sao không được dùng kết quả “4 phút, đạt RPO” để cho tài khoản tiếp tục truy cập.
+Explain why "4 minutes, RPO met" cannot justify letting the account continue accessing systems.
 
-**Gợi ý đối chiếu:** Kết quả thời gian của policy không chứng minh tuân thủ bất biến thu hồi. Phải lấy trạng thái thu hồi đủ tin cậy từ nguồn đã phê duyệt hoặc từ chối cấp quyền liên quan cho đến khi xác minh. Nếu không có cơ chế này, thiết kế còn một khoảng trống bảo mật dù mục tiêu thời gian có vẻ đạt.
+**Comparison Hint:** Policy time result does not prove compliance with the revocation invariant. Fetch sufficiently trustworthy revocation state from an approved source or deny related grants until verified. Without this mechanism, the design leaves a security gap despite seemingly meeting the time metric.
 
-### Tình huống C — Log đã đến nhưng chưa apply
+### Case C — Logs Arrived Yet Unapplied
 
-Sự cố lúc 12:00. Replica đã apply đến 11:55 nhưng có log liên tục, bền vững và giải mã được đến 11:59:30. Mục tiêu RPO là 60 giây.
+Outage hits at 12:00. Replica applied up to 11:55 yet holds contiguous, durable, decryptable logs up to 11:59:30. RPO target is 60 seconds.
 
-Hãy phân biệt kết quả khi chỉ dùng trạng thái đã apply với kết quả khi khôi phục và replay được log còn lại.
+Distinguish outcomes when using only already-applied state vs recovering and replaying remaining logs.
 
-**Gợi ý đối chiếu:** Trạng thái đã apply có khoảng lùi 300 giây. Nếu thực sự replay thành công và xác minh nhất quán đến 11:59:30, khoảng lùi được chứng minh là 30 giây. Thời gian replay cần được tính trong quá trình khôi phục dịch vụ, không được bỏ qua khi đánh giá RTO.
+**Comparison Hint:** Already-applied state gives 300-second lag. If logs truly replay and verify consistently up to 11:59:30, proven lag is 30 seconds. Replay duration must be counted inside service recovery time, never ignored when assessing RTO.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key Takeaways
 
-RPO của PAM là mục tiêu về độ mới của trạng thái có thể phục hồi trong một phạm vi sự cố cụ thể. Một lịch backup hay một replica đang chạy chưa đủ để chứng minh mục tiêu đó.
+PAM RPO targets the freshness of recoverable state within a concrete incident scope. A backup schedule or running replica alone is insufficient to prove that target.
 
-Phải đánh giá riêng secret, rotation, policy, thu hồi, grant, audit, recording và khóa giải mã theo phụ thuộc thực tế. Đặc biệt, trạng thái trong PAM có thể khác với credential hoặc quyền còn hiệu lực ở hệ thống đích.
+Evaluate secrets, rotations, policies, revocations, grants, audits, recordings, and decryption keys separately according to real dependencies. In particular, PAM state can diverge from credentials or privileges active on target systems.
 
-Một kết quả phục hồi có giá trị cần nêu được điểm dữ liệu liên tục đã xác minh, khoảng lùi so với sự cố, thay đổi bị thiếu và điều kiện mở lại đặc quyền. Đạt con số RPO là một phần của kết quả; khả năng truy cập an toàn và nhất quán phải được chứng minh cùng với nó.
+A valuable recovery result states the verified contiguous data point, lag from the incident, missing changes, and conditions to reopen privileges. Meeting the RPO number is one part of the outcome; safe and consistent access must be proven alongside it.

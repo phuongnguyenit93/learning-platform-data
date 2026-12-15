@@ -1,59 +1,59 @@
-# Khi nào role trong token chưa đủ cho phân quyền chi tiết
+# When Token Roles Are Not Enough for Fine-Grained Authorization
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Role trong access token giúp API biết người gọi có một nhóm trách nhiệm nào đó, chẳng hạn `invoice-viewer` hoặc `invoice-approver`. Tuy nhiên, role `invoice-approver` chưa trả lời được người này có được duyệt **hóa đơn đang được yêu cầu** hay không. Hóa đơn có thể thuộc tenant khác, vượt hạn mức, do chính người gọi tạo hoặc đã bị hủy.
+Roles in an access token help an API know that the caller holds a certain group of responsibilities, such as `invoice-viewer` or `invoice-approver`. However, the `invoice-approver` role cannot yet answer whether this person is allowed to approve **the specific invoice being requested**. The invoice might belong to another tenant, exceed the approval limit, have been created by the caller themselves, or already be cancelled.
 
-Bài học mở đầu chương Authorization Services của Keycloak bằng câu hỏi thiết kế: khi nào có thể dùng role làm điều kiện chính, khi nào cần kết hợp tài nguyên, hành động và ngữ cảnh, và Authorization Services tham gia vào hệ thống ở đâu?
+This lesson opens the Keycloak Authorization Services chapter with a design question: when can roles be used as the primary condition, when is it necessary to combine resources, actions, and context, and where do Authorization Services fit into the system?
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận ra giới hạn của việc kiểm tra role thuần túy trong API.
-- Viết yêu cầu phân quyền theo chủ thể, hành động, tài nguyên và điều kiện.
-- Phân biệt role, scope, policy và permission trong một mô hình phân quyền.
-- Chọn giữa kiểm tra nghiệp vụ tại API, sử dụng Keycloak Authorization Services hoặc phối hợp cả hai.
-- Xác định nguồn dữ liệu và điểm thực thi để quyết định phân quyền có hiệu lực thực tế.
+- Recognize the limitations of pure role checks in an API.
+- Write authorization requirements in terms of subject, action, resource, and condition.
+- Distinguish between role, scope, policy, and permission in an authorization model.
+- Choose between business-logic checks in the API, using Keycloak Authorization Services, or coordinating both.
+- Identify data sources and enforcement points so that authorization decisions take real effect.
 
-Các ví dụ sử dụng API độc lập với ngôn ngữ và framework, phù hợp với quản lý danh tính tập trung, dịch vụ đa tenant và vận hành hệ thống Keycloak.
+The examples use language- and framework-agnostic APIs, suitable for centralized identity management, multi-tenant services, and operating Keycloak systems.
 
-## 1. Role giải quyết tốt điều gì?
+## 1. What Do Roles Solve Well?
 
-Role biểu diễn một trách nhiệm hoặc nhóm quyền được tổ chức định nghĩa. Trong một hệ thống nhỏ, một số hành động thực sự chỉ cần phân biệt các nhóm ổn định:
+A role represents a responsibility or permission group defined by the organization. In a small system, some actions genuinely only need to distinguish stable groups:
 
-| Role | Quyền khái quát trong ứng dụng minh họa |
+| Role | General permission in the illustrative application |
 |---|---|
-| `announcement-reader` | Đọc thông báo nội bộ chung |
-| `announcement-editor` | Soạn thông báo chung |
-| `invoice-viewer` | Có khả năng tham gia chức năng xem hóa đơn |
-| `invoice-approver` | Có khả năng tham gia quy trình phê duyệt |
+| `announcement-reader` | Read general internal announcements |
+| `announcement-editor` | Author general announcements |
+| `invoice-viewer` | Potentially participate in invoice viewing functionality |
+| `invoice-approver` | Potentially participate in the approval workflow |
 
-Nếu tất cả người có `announcement-reader` được đọc cùng một tập thông báo và không có thêm ranh giới tài nguyên, role có thể là đầu vào phân quyền đủ đơn giản. API vẫn phải xác thực token và áp dụng chính sách trên mỗi yêu cầu.
+If everyone with `announcement-reader` is allowed to read the same set of announcements and there are no additional resource boundaries, a role can be a sufficiently simple authorization input. The API must still validate the token and enforce the policy on every request.
 
-Role cũng hữu ích khi hệ thống phức tạp hơn: nó có thể là điều kiện đầu tiên, xác định người gọi có được xem xét cho hành động phê duyệt hay không. Vấn đề xuất hiện khi API suy rộng từ điều kiện đó thành quyền trên mọi đối tượng.
+Roles are also useful when the system becomes more complex: they can serve as the first condition, determining whether the caller is even eligible for the approval action. The problem arises when the API generalizes that condition into permission over every object.
 
-Ví dụ điều kiện quá rộng:
+Example of an overly broad condition:
 
 ```text
 if token has role "invoice-approver":
     approve(invoiceIdFromRequest)
 ```
 
-Đoạn mã bỏ qua quan hệ giữa người gọi và hóa đơn. Thay `invoiceIdFromRequest` có thể làm cho cùng token tác động lên đối tượng mà người dùng không được phép truy cập.
+This snippet ignores the relationship between the caller and the invoice. Swapping `invoiceIdFromRequest` can allow the same token to act on objects the user is not permitted to access.
 
-Nên diễn đạt role là **năng lực khái quát trong một miền quyền đã định nghĩa**. Quyền thực hiện một thao tác cụ thể còn tùy thuộc mô hình của ứng dụng.
+A role should be expressed as **a general capability within a defined permission domain**. Whether a specific operation is permitted still depends on the application's model.
 
-## 2. Ví dụ: hai người có cùng role nhưng quyết định phải khác nhau
+## 2. Example: Two People with the Same Role Must Receive Different Decisions
 
-Giả sử hệ thống có dữ liệu sau:
+Suppose the system has the following data:
 
-| Thuộc tính | Lan | Minh |
+| Attribute | Lan | Minh |
 |---|---|---|
 | Role | `invoice-approver` | `invoice-approver` |
-| Tenant được quản lý | `tenant-a` | `tenant-a` |
-| Hạn mức phê duyệt | 50 triệu đồng | 200 triệu đồng |
-| Định danh người dùng | `user-lan` | `user-minh` |
+| Managed tenant | `tenant-a` | `tenant-a` |
+| Approval limit | 50 million VND | 200 million VND |
+| User identifier | `user-lan` | `user-minh` |
 
-Hóa đơn `INV-7001` có:
+Invoice `INV-7001` has:
 
 ```json
 {
@@ -66,57 +66,57 @@ Hóa đơn `INV-7001` có:
 }
 ```
 
-Chính sách nghiệp vụ giả định:
+Hypothetical business policy:
 
 ```text
-Được phê duyệt hóa đơn khi đồng thời:
-- Người gọi có role invoice-approver.
-- Người gọi có quyền phê duyệt trong tenant của hóa đơn.
-- Người gọi không phải người tạo hóa đơn.
-- Hạn mức của người gọi lớn hơn hoặc bằng số tiền hóa đơn.
-- Hóa đơn đang ở trạng thái submitted.
+An invoice may be approved when all of the following hold:
+- The caller has the invoice-approver role.
+- The caller has approval rights in the invoice's tenant.
+- The caller is not the creator of the invoice.
+- The caller's approval limit is greater than or equal to the invoice amount.
+- The invoice is currently in the submitted status.
 ```
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Lan bị từ chối vì vừa là người tạo vừa không đủ hạn mức.
-- Minh có thể được phép vì đáp ứng các điều kiện trong ví dụ.
-- Người có cùng role nhưng chỉ thuộc `tenant-b` bị từ chối.
-- Minh cũng bị từ chối nếu hóa đơn đã chuyển sang `cancelled`.
+- Lan is denied because she is both the creator and has an insufficient limit.
+- Minh can be permitted because he satisfies the conditions in the example.
+- Someone with the same role who only belongs to `tenant-b` is denied.
+- Minh is also denied if the invoice has transitioned to `cancelled`.
 
-Một role giống nhau xuất hiện trong cả các trường hợp được phép và bị từ chối. Do đó, role là điều kiện cần của chính sách này, nhưng không phải điều kiện đủ.
+The exact same role appears in both the permitted and denied cases. Therefore, the role is a necessary condition of this policy, but not a sufficient one.
 
-## 3. Những dấu hiệu role trong token đã thiếu thông tin
+## 3. Signs That Roles in the Token Lack Information
 
-### 3.1. Quyền phụ thuộc vào đối tượng cụ thể
+### 3.1. Permissions Depend on a Specific Object
 
-Các yêu cầu như “được sửa tài liệu mình sở hữu”, “được xem đơn hàng của tenant hiện tại”, “chỉ được đọc hồ sơ được phân công” đều chứa quan hệ với một đối tượng cụ thể.
+Requirements such as "may edit documents they own", "may view orders of the current tenant", or "may only read assigned records" all contain a relationship to a specific object.
 
-Kiểm tra quyền truy cập chức năng `/invoices` không thay thế việc kiểm tra quyền trên `INV-7001`. ID khó đoán cũng không phải cơ chế phân quyền. Người dùng có thể thu được ID từ log, đường dẫn, liên kết chia sẻ hoặc API khác.
+Checking access to the `/invoices` feature does not replace checking permissions on `INV-7001`. Hard-to-guess IDs are not an authorization mechanism either. Users can obtain IDs from logs, URLs, shared links, or other APIs.
 
-### 3.2. Quyền phụ thuộc vào hành động
+### 3.2. Permissions Depend on the Action
 
-Quyền đọc hóa đơn khác quyền sửa, phê duyệt, hủy hoặc xuất hàng loạt. Một role `invoice-user` quá rộng có thể làm mất sự khác biệt đó.
+Permission to read an invoice differs from permission to edit, approve, cancel, or bulk-export. An overly broad `invoice-user` role can erase that distinction.
 
-Tách các hành động thành `view`, `edit`, `approve`, `cancel`, `export` giúp viết chính sách rõ ràng hơn. Không nên chỉ ánh xạ HTTP method sang quyền mà bỏ qua nghiệp vụ: một `POST` có thể là tạo mới, gửi duyệt hoặc khôi phục dữ liệu, với điều kiện rất khác nhau.
+Splitting actions into `view`, `edit`, `approve`, `cancel`, and `export` makes policies clearer to write. You should not merely map HTTP methods to permissions while ignoring business semantics: a `POST` could be creating a record, submitting for approval, or restoring data, each with very different conditions.
 
-### 3.3. Quyền phụ thuộc vào thuộc tính và quan hệ
+### 3.3. Permissions Depend on Attributes and Relationships
 
-Tenant, bộ phận, mức bảo mật, hạn mức tiền và quan hệ người tạo–người duyệt đều có thể thay đổi kết quả. Role không chứa toàn bộ các giá trị và quan hệ đó.
+Tenant, department, sensitivity level, monetary limit, and creator–approver relationship can all change the outcome. Roles do not contain all of those values and relationships.
 
-ABAC đánh giá thuộc tính của chủ thể, đối tượng, hành động và có thể cả môi trường theo chính sách; đây là cách tiếp cận được mô tả trong [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final). Trong ví dụ hóa đơn, role vẫn có thể là một thuộc tính của chủ thể được kết hợp với tenant, hạn mức và trạng thái tài nguyên.
+ABAC evaluates attributes of the subject, object, action, and possibly the environment against policies; this is the approach described in [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final). In the invoice example, the role can still be an attribute of the subject combined with tenant, limit, and resource status.
 
-Với yêu cầu chia sẻ tài liệu theo nhóm dự án hoặc quan hệ người quản lý–nhân viên, mô hình quan hệ cũng có thể hữu ích. Điều đó không có nghĩa Keycloak tự có một đồ thị quan hệ nghiệp vụ hoàn chỉnh; nguồn quan hệ và cơ chế tích hợp phải được thiết kế.
+For requirements involving document sharing by project group or manager–employee relationships, a relationship-based model can also be useful. That does not mean Keycloak inherently has a complete business relationship graph; the relationship source and integration mechanism must be designed.
 
-### 3.4. Quyền phụ thuộc vào thời điểm và trạng thái hiện tại
+### 3.4. Permissions Depend on Time and Current State
 
-Một access token đã phát hành không tự thay đổi nội dung mỗi khi trạng thái hóa đơn hay phân công công việc thay đổi. Nếu API chỉ xác minh chữ ký và đọc role từ token, nó chưa biết hóa đơn vừa bị hủy hoặc quyền trong một dự án vừa bị thu hồi.
+An already-issued access token does not automatically update its contents whenever an invoice's status or a task assignment changes. If the API only verifies the signature and reads roles from the token, it does not yet know that the invoice was just cancelled or that access in a project was just revoked.
 
-Rút ngắn thời hạn token có thể giảm một phần khoảng trễ của thông tin danh tính, nhưng không thay thế việc kiểm tra trạng thái nghiệp vụ hiện tại. Đăng nhập lại cũng không tự bảo đảm API thực hiện điều kiện “không duyệt hóa đơn do chính mình tạo”.
+Shortening token lifetimes can reduce part of the identity information staleness, but it does not replace checking the current business state. Re-logging in also does not guarantee by itself that the API enforces the "do not approve invoices you created" condition.
 
-### 3.5. Số lượng role bắt đầu tăng theo dữ liệu
+### 3.5. The Number of Roles Starts Growing with the Data
 
-Một dấu hiệu thiết kế cần xem lại là các role như:
+A design smell worth revisiting is roles such as:
 
 ```text
 invoice-approver-tenant-a-under-50m
@@ -126,30 +126,30 @@ invoice-approver-project-117
 invoice-approver-project-118
 ```
 
-Không phải mọi role chứa tên tenant đều sai. Nhưng khi mỗi tài nguyên, hạn mức hoặc trạng thái mới lại cần role mới, tổ chức sẽ phải quản lý một danh mục quyền thay đổi cùng dữ liệu nghiệp vụ. Việc thu hồi, rà soát và giải thích quyền trở nên khó hơn.
+Not every role containing a tenant name is wrong. However, when every new resource, limit, or status requires a new role, the organization will have to manage a permission catalog that changes alongside business data. Revoking, reviewing, and explaining permissions become much harder.
 
-Composite role có thể gom các role để cấp thuận tiện, nhưng không tự tính được quan hệ sở hữu hay trạng thái hóa đơn. Thêm group cũng không tự giải quyết bài toán nếu ứng dụng vẫn bỏ qua tài nguyên đích.
+Composite roles can group roles for convenient assignment, but they cannot automatically compute ownership relationships or invoice status. Adding groups does not solve the problem either if the application still ignores the target resource.
 
-## 4. Viết quyết định bằng bốn nhóm thông tin
+## 4. Writing Decisions Using Four Information Groups
 
-Thay vì bắt đầu bằng danh sách role mới, hãy viết yêu cầu phân quyền dưới dạng:
+Instead of starting with a new list of roles, write the authorization requirement in the form:
 
 ```text
-Subject thực hiện Action trên Resource trong Context nào?
+Which Subject performs which Action on which Resource under what Context?
 ```
 
-| Nhóm | Ví dụ trong bài | Nguồn dữ liệu đề xuất |
+| Group | Example in this lesson | Recommended data source |
 |---|---|---|
-| Subject – chủ thể | Issuer, subject ID, role, tenant membership, hạn mức | Token đã xác thực và nguồn danh tính/quyền được quản trị |
-| Action – hành động | `invoice:approve` | API xác định từ thao tác đang thực hiện |
-| Resource – tài nguyên | `INV-7001`, tenant A, 120 triệu, người tạo Lan | Kho dữ liệu nghiệp vụ có thẩm quyền |
-| Context – ngữ cảnh | Thời điểm, phiên bản hóa đơn, mức xác thực cần thiết | Đồng hồ server, trạng thái giao dịch và ngữ cảnh đã kiểm chứng |
+| Subject | Issuer, subject ID, role, tenant membership, limit | Verified token and governed identity/permission source |
+| Action | `invoice:approve` | Determined by the API from the operation being executed |
+| Resource | `INV-7001`, tenant A, 120 million, created by Lan | Authoritative business data store |
+| Context | Timestamp, invoice version, required authentication level | Server clock, transaction state, and verified context |
 
-API không nên lấy số tiền, tenant hoặc người tạo do caller gửi rồi coi đó là sự thật của hóa đơn đã lưu. Nếu body là `{"tenant_id":"tenant-a","amount_vnd":1000}`, server vẫn cần đọc dữ liệu hiện hành của `INV-7001` để đánh giá thao tác phê duyệt.
+The API should not take the amount, tenant, or creator sent by the caller and treat it as the truth of the stored invoice. Even if the body is `{"tenant_id":"tenant-a","amount_vnd":1000}`, the server still needs to read the current data of `INV-7001` to evaluate the approval operation.
 
-Tương tự, `X-User-Role: invoice-approver` không thay thế role lấy từ nguồn xác thực. Ngay cả claim có chữ ký cũng cần được xem xét nguồn gốc: người dùng có được tự sửa thuộc tính nguồn không, mapper nào phát hành claim, và claim có phù hợp với audience đang nhận không?
+Similarly, `X-User-Role: invoice-approver` does not replace a role obtained from a verified source. Even signed claims need their provenance examined: can the user self-edit the source attribute, which mapper issues the claim, and is the claim appropriate for the receiving audience?
 
-Một mô hình khái niệm cho ví dụ:
+A conceptual model for the example:
 
 ```text
 permit = hasRole(subject, "invoice-approver")
@@ -159,87 +159,87 @@ permit = hasRole(subject, "invoice-approver")
          AND invoice.status == "submitted"
 ```
 
-Đây là đặc tả chính sách, không phải cú pháp nhập trực tiếp vào Keycloak. Việc thể hiện từng điều kiện bằng policy có sẵn, logic ở API hay thành phần tích hợp phụ thuộc khả năng của deployment và nguồn dữ liệu.
+This is a policy specification, not syntax entered directly into Keycloak. How each condition is expressed—whether through built-in policies, API logic, or an integration component—depends on the deployment's capabilities and data sources.
 
-## 5. Authorization Services bổ sung gì cho Keycloak?
+## 5. What Do Authorization Services Add to Keycloak?
 
-Keycloak Authorization Services cho phép mô hình hóa tài nguyên, scope, policy và permission, kết hợp các cơ chế phân quyền. Các thành phần cốt lõi gồm:
+Keycloak Authorization Services allow you to model resources, scopes, policies, and permissions, combining authorization mechanisms. The core components include:
 
-| Khái niệm | Ý nghĩa trong mô hình hóa đơn |
+| Concept | Meaning in the invoice model |
 |---|---|
-| Resource server | `invoice-api`, dịch vụ sở hữu và bảo vệ tài nguyên |
-| Resource | Một loại hóa đơn hoặc một instance như `INV-7001` |
-| Authorization scope | Hành động như `view` hoặc `approve` |
-| Policy | Điều kiện cần đánh giá, ví dụ yêu cầu role phê duyệt |
-| Permission | Liên kết resource/scope được bảo vệ với các policy áp dụng |
+| Resource server | `invoice-api`, the service that owns and protects the resources |
+| Resource | An invoice type or an instance such as `INV-1042` |
+| Authorization scope | An action such as `view` or `approve` |
+| Policy | A condition to be evaluated, e.g., requiring the approval role |
+| Permission | Links protected resources/scopes with the applicable policies |
 
-Keycloak có thể cấp token chứa quyền được đánh giá, gọi là Requesting Party Token (RPT). Ứng dụng phải thực thi các quyền tương ứng tại resource server. Xem [Authorization Services Guide](https://www.keycloak.org/docs/latest/authorization_services/).
+Keycloak can issue a token containing evaluated permissions, called a Requesting Party Token (RPT). The application must enforce the corresponding permissions at the resource server. See [Authorization Services Guide](https://www.keycloak.org/docs/latest/authorization_services/).
 
-Không nên hiểu Authorization Services là công tắc tự biến mọi access token hiện tại thành quyền trên từng dòng dữ liệu. Phải xác định tài nguyên nào được mô hình hóa, policy nhận thông tin gì và API kiểm tra kết quả như thế nào.
+Authorization Services should not be understood as a switch that automatically turns every existing access token into row-level permissions. You must determine which resources are modeled, what information policies receive, and how the API checks the result.
 
-Cũng cần phân biệt hai cách dùng từ “scope”:
+It is also necessary to distinguish two uses of the word "scope":
 
-- Trong luồng OAuth/OIDC, scope như `openid` là thành phần của yêu cầu giao thức.
-- Trong mô hình Authorization Services của ví dụ, `approve` biểu diễn một hành động trên tài nguyên được bảo vệ.
+- In OAuth/OIDC flows, scopes like `openid` are part of the protocol request.
+- In the Authorization Services model of this example, `approve` represents an action on a protected resource.
 
-Không suy ra rằng một token có chuỗi `approve` ở bất kỳ claim nào đều cho phép duyệt mọi hóa đơn. Ý nghĩa của quyền phải gắn với resource server, tài nguyên và hợp đồng kiểm chứng cụ thể.
+Do not infer that a token having the string `approve` in any claim permits approving every invoice. The meaning of a permission must be bound to a specific resource server, resource, and verification contract.
 
-## 6. Quyết định và thực thi là hai trách nhiệm khác nhau
+## 6. Decision and Enforcement Are Two Separate Responsibilities
 
-Một kiến trúc có thể tách điểm quản trị chính sách, điểm ra quyết định và điểm thực thi. Trong ví dụ dưới đây, Keycloak tham gia đánh giá policy, còn API bảo vệ thao tác nghiệp vụ.
+An architecture can separate the policy administration point, the policy decision point, and the policy enforcement point. In the example below, Keycloak participates in policy evaluation, while the API protects the business operation.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|Yêu cầu phê duyệt và token| API[Invoice API: điểm thực thi]
-    API -->|Đọc hóa đơn và phiên bản hiện tại| DB[(Kho dữ liệu nghiệp vụ)]
-    API -->|Yêu cầu đánh giá theo tích hợp đã thiết kế| PDP[Keycloak Authorization Services]
-    PAP[Quản trị resource, scope, policy và permission] --> PDP
-    PDP -->|Kết quả quyền| API
-    API -->|Chỉ cập nhật khi quyền và điều kiện còn hợp lệ| DB
-    API --> AUDIT[Audit quyết định và thao tác]
+    U[User] -->|Approval request and token| API[Invoice API: enforcement point]
+    API -->|Read invoice and current version| DB[(Business data store)]
+    API -->|Evaluation request per designed integration| PDP[Keycloak Authorization Services]
+    PAP[Manage resources, scopes, policies, and permissions] --> PDP
+    PDP -->|Permission result| API
+    API -->|Update only when permission and conditions remain valid| DB
+    API --> AUDIT[Audit decision and operation]
 ```
 
-Sơ đồ là mô hình kiến trúc, không quy định mỗi request đều phải gọi Keycloak trực tiếp. Một hệ thống có thể dùng RPT, đánh giá theo yêu cầu hoặc cache trong giới hạn cho phép. Dù chọn cách nào, API vẫn phải bảo đảm quyền được dùng đúng subject, hành động, tenant và tài nguyên.
+The diagram represents an architectural model; it does not prescribe that every request must call Keycloak directly. A system may use RPTs, on-demand evaluation, or caching within permitted bounds. Regardless of the choice, the API must still ensure permissions are applied for the exact subject, action, tenant, and resource.
 
-Các vai trò thường gặp:
+Common roles:
 
-- **PAP**: nơi quản trị mô hình và chính sách.
-- **PDP**: nơi đánh giá chính sách và đưa ra quyết định.
-- **PEP**: nơi chặn hoặc cho phép thao tác thực tế.
-- **PIP**: nguồn thông tin phục vụ đánh giá.
+- **PAP**: where the model and policies are administered.
+- **PDP**: where policies are evaluated and decisions are made.
+- **PEP**: where actual operations are blocked or allowed.
+- **PIP**: source of information supporting evaluation.
 
-Điểm thực thi phải ở nơi có khả năng ngăn truy cập tài nguyên. Nếu frontend chỉ ẩn nút Approve nhưng API không kiểm tra, người dùng vẫn có thể gọi trực tiếp. Nếu gateway chỉ kiểm tra role mà không biết hóa đơn thuộc tenant nào, API sở hữu hóa đơn vẫn cần kiểm tra quyền ở cấp đối tượng. Cách phân chia trách nhiệm này phù hợp với [OWASP Authorization Patterns](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html).
+The enforcement point must sit where it can block resource access. If the frontend merely hides the Approve button while the API performs no check, users can still call it directly. If the gateway only checks the role without knowing which tenant the invoice belongs to, the API owning the invoice still needs object-level permission checks. This division of responsibilities aligns with [OWASP Authorization Patterns](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html).
 
-Keycloak không tự đọc mọi bảng nghiệp vụ trong database của ứng dụng. Nếu policy cần hạn mức hoặc trạng thái, kiến trúc phải chọn nguồn có thẩm quyền, cách đưa dữ liệu vào đánh giá và giới hạn độ cũ. Với những bất biến giao dịch, kiểm tra trực tiếp tại API có thể vẫn là lựa chọn cần thiết ngay cả khi đã dùng PDP tập trung.
+Keycloak does not automatically read every business table in the application's database. If a policy needs limits or status, the architecture must choose the authoritative source, how data is fed into evaluation, and staleness bounds. For transactional invariants, checking directly in the API may still be necessary even when using a centralized PDP.
 
-## 7. Không biến nhiều điều kiện bắt buộc thành các lựa chọn thay thế
+## 7. Do Not Turn Multiple Mandatory Conditions into Alternatives
 
-Một lỗi nguy hiểm là cấu hình “có role approver” và “đúng tenant” thành hai nhánh mà chỉ cần một nhánh đạt là được phép. Khi đó người có role approver ở tenant A có thể vượt ranh giới tenant B.
+A dangerous mistake is configuring "has approver role" and "correct tenant" as two branches where satisfying just one branch grants access. When that happens, someone with the approver role in tenant A can cross the boundary into tenant B.
 
-Nếu nghiệp vụ yêu cầu đồng thời các điều kiện, biểu thức phải giữ nguyên ý nghĩa AND. Trong aggregated policy của Keycloak, chiến lược `Unanimous` yêu cầu các policy đều có kết quả dương; `Affirmative` chỉ cần một kết quả dương; `Consensus` dựa trên số kết quả dương nhiều hơn âm. Xem [phần decision strategy cho aggregated policy](https://www.keycloak.org/docs/latest/authorization_services/index.html#_policy_aggregated).
+If the business requires all conditions simultaneously, the expression must preserve the AND semantics. In Keycloak's aggregated policy, the `Unanimous` strategy requires all policies to return a positive result; `Affirmative` requires only one positive result; `Consensus` relies on positive results outnumbering negative ones. See the [decision strategy section for aggregated policy](https://www.keycloak.org/docs/latest/authorization_services/index.html#_policy_aggregated).
 
-Không áp dụng tên chiến lược một cách máy móc. Policy phủ định, permission khác cùng bao phủ tài nguyên và cách kết hợp ở các tầng đều có thể ảnh hưởng quyết định cuối cùng. Cần kiểm tra các trường hợp bị từ chối, đặc biệt là trường hợp chỉ đáp ứng một phần điều kiện.
+Do not apply strategy names mechanically. Negated policies, other permissions covering the same resource, and combinations across layers can all affect the final decision. You must test denied cases, especially cases that satisfy only part of the conditions.
 
-Ví dụ ma trận cần giữ:
+Example matrix to uphold:
 
-| Có role | Đúng tenant | Không phải người tạo | Đủ hạn mức | Đang submitted | Quyết định |
+| Has role | Correct tenant | Not creator | Sufficient limit | Status submitted | Decision |
 |---|---|---|---|---|---|
-| Có | Có | Có | Có | Có | Có thể cho phép |
-| Có | Không | Có | Có | Có | Từ chối |
-| Có | Có | Không | Có | Có | Từ chối |
-| Có | Có | Có | Không | Có | Từ chối |
-| Có | Có | Có | Có | Không | Từ chối |
-| Không | Có | Có | Có | Có | Từ chối |
+| Yes | Yes | Yes | Yes | Yes | May permit |
+| Yes | No | Yes | Yes | Yes | Deny |
+| Yes | Yes | No | Yes | Yes | Deny |
+| Yes | Yes | Yes | No | Yes | Deny |
+| Yes | Yes | Yes | Yes | No | Deny |
+| No | Yes | Yes | Yes | Yes | Deny |
 
-“Có thể cho phép” vẫn giả định token hợp lệ và các điều kiện chung của API đã đạt. Bảng này không cấp quyền cho một token giả mạo chỉ vì dữ liệu nghiệp vụ nhìn có vẻ phù hợp.
+"May permit" still assumes a valid token and that general API conditions are met. This table does not grant permission to a forged token just because the business data appears to match.
 
-## 8. Giữ nhất quán giữa kiểm tra quyền và thay đổi dữ liệu
+## 8. Keep Permission Checks Consistent with Data Changes
 
-Giả sử Minh được phép duyệt khi hóa đơn có số tiền 120 triệu và phiên bản 8. Trước khi lệnh cập nhật chạy, một tiến trình khác sửa số tiền thành 300 triệu. Nếu hệ thống vẫn sử dụng quyết định cũ, hạn mức đã bị vượt.
+Suppose Minh is permitted to approve when the invoice has an amount of 120 million and version 8. Before the update command runs, another process modifies the amount to 300 million. If the system still uses the old decision, the approval limit has been exceeded.
 
-Đây là khoảng cách giữa thời điểm kiểm tra và thời điểm sử dụng dữ liệu. Có thể giảm rủi ro bằng cơ chế giao dịch, khóa hoặc kiểm tra phiên bản, tùy kho dữ liệu và loại thao tác.
+This is the gap between the time of check and the time of use (TOCTOU). Risk can be reduced through transactions, locking, or version checks, depending on the data store and operation type.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 identity = verifyTokenAndResolvePrincipal(request.accessToken)
@@ -263,52 +263,52 @@ if not updated:
     rejectAndRequireFreshEvaluation()
 ```
 
-`authorization.evaluate` là giao diện khái niệm của ứng dụng, không phải tên API có sẵn của Keycloak. `approveIfUnchanged` phải được thực thi nguyên tử theo cơ chế lưu trữ; kiểm tra phiên bản bằng một lần đọc rồi ghi vô điều kiện sẽ không đạt mục tiêu này.
+`authorization.evaluate` is a conceptual application interface, not a built-in Keycloak API name. `approveIfUnchanged` must be executed atomically by the storage mechanism; checking the version with a read followed by an unconditional write will not achieve this goal.
 
-Nếu điều kiện quan trọng khác cũng có thể thay đổi, chẳng hạn hạn mức hoặc trạng thái phân công, thiết kế cần xác định mức nhất quán và khoảng trễ chấp nhận được cho chúng. Một quyết định được cache không nên tồn tại lâu hơn thời hạn thu hồi quyền mà sản phẩm yêu cầu.
+If other critical conditions can also change, such as limits or assignment status, the design must define the consistency level and acceptable lag for them. A cached decision should not live longer than the permission revocation window required by the product.
 
-## 9. Khi nào nên dùng giải pháp nào?
+## 9. When Should Which Solution Be Used?
 
-| Đặc điểm hệ thống | Hướng thiết kế hợp lý để xem xét |
+| System characteristic | Reasonable design direction to consider |
 |---|---|
-| Ít chức năng, mỗi role truy cập cùng một tập dữ liệu ổn định | RBAC tại API với hợp đồng role rõ ràng |
-| Quyền phụ thuộc chủ sở hữu và trạng thái, chỉ một dịch vụ sở hữu dữ liệu | Role kết hợp kiểm tra nghiệp vụ tại dịch vụ |
-| Nhiều dịch vụ cần dùng chung chính sách và cách quản trị quyền | Đánh giá Authorization Services cùng cơ chế PEP ở từng dịch vụ |
-| Có chia sẻ tài nguyên, nhiều scope và permission cần quản lý tập trung | Mô hình resource/scope/policy/permission có thể phù hợp |
-| Quan hệ dữ liệu rất lớn hoặc biến động nhanh | Đánh giá mô hình tài nguyên, nguồn thuộc tính, hiệu năng và giải pháp truy vấn quyền trước khi đưa mọi đối tượng vào Keycloak |
+| Few features, each role accesses the same stable dataset | RBAC in the API with a clear role contract |
+| Permissions depend on owner and state, single service owns the data | Roles combined with business checks in the service |
+| Multiple services need shared policies and permission administration | Evaluate Authorization Services with a PEP mechanism in each service |
+| Resource sharing, multiple scopes and permissions needing centralized management | Resource/scope/policy/permission model may be suitable |
+| Very large or rapidly changing data relationships | Evaluate the resource model, attribute sources, performance, and permission query approach before putting every object into Keycloak |
 
-Dùng Authorization Services có chi phí: thiết kế resource, đồng bộ vòng đời, vận hành policy, quan sát quyết định, tích hợp API và xử lý độ sẵn sàng. Một bài toán chỉ cần `owner_id == subject_id` trong một dịch vụ có thể chưa cần toàn bộ cơ chế tập trung.
+Using Authorization Services has costs: resource design, lifecycle synchronization, policy operations, decision observability, API integration, and availability handling. A problem that only needs `owner_id == subject_id` within one service may not need the entire centralized mechanism.
 
-Ngược lại, sao chép cùng một chính sách phức tạp sang nhiều API có thể làm các dịch vụ hiểu quyền khác nhau. Khi đó quản trị chính sách tập trung có giá trị, nhưng cần chứng minh rằng các API thực thi cùng một ý nghĩa và nhận đủ dữ liệu tin cậy.
+Conversely, duplicating the same complex policy across multiple APIs can cause services to interpret permissions differently. In that case, centralized policy management has value, but it must be demonstrated that the APIs enforce the same semantics and receive sufficient trusted data.
 
-Không có một ngưỡng số role chung cho mọi hệ thống. Dấu hiệu quan trọng là role không còn diễn đạt được câu hỏi quyền trên tài nguyên mà không sinh hàng loạt ngoại lệ, hoặc thay đổi chính sách bắt đầu gây sai lệch giữa nhiều dịch vụ.
+There is no single role-count threshold for every system. The key sign is when roles can no longer express permission questions over resources without generating numerous exceptions, or when policy changes begin causing drift across multiple services.
 
-## 10. Các yêu cầu vận hành không thể bỏ qua
+## 10. Non-Negotiable Operational Requirements
 
-Với mô hình được đề xuất cho bài toán hóa đơn, cần xác định các hành vi sau trước khi triển khai:
+With the proposed model for the invoice problem, the following behaviors must be defined before deployment:
 
-- **Thiếu thông tin:** không tìm thấy tenant, hạn mức hoặc policy thì không tự suy ra quyền rộng hơn.
-- **PDP không sẵn sàng:** xác định hành vi từ chối và khả năng sử dụng quyết định đã cache theo giới hạn đã được phê duyệt; không tự chuyển sang chỉ kiểm tra role để duyệt giao dịch.
-- **Cache:** khóa cache phải phân biệt subject, action, resource, tenant và các dữ liệu liên quan; cache theo mỗi user ID là không đủ.
-- **Danh sách và xuất dữ liệu:** kiểm tra ở màn hình chi tiết không bảo vệ API tìm kiếm, thống kê hoặc export. Truy vấn phải tôn trọng phạm vi dữ liệu được cấp.
-- **Thay đổi chính sách:** quản lý phiên bản, rà soát quyền và có khả năng quay lại cấu hình trước khi phát hiện mở quyền ngoài ý muốn.
-- **Audit:** lưu subject, action, resource, tenant, kết quả, lý do đủ dùng và mã tương quan; tránh ghi toàn bộ token hoặc dữ liệu nhạy cảm không cần thiết.
+- **Missing information:** if tenant, limit, or policy is not found, do not infer broader permissions.
+- **PDP unavailable:** define denial behavior and whether cached decisions may be used within approved bounds; do not fall back to role-only checks to approve transactions.
+- **Caching:** cache keys must distinguish subject, action, resource, tenant, and relevant data; caching by user ID alone is insufficient.
+- **Lists and exports:** checks on detail screens do not protect search, analytics, or export APIs. Queries must respect the granted data scope.
+- **Policy changes:** version management, permission reviews, and rollback capability when unintended permission openings are detected.
+- **Auditing:** record subject, action, resource, tenant, outcome, sufficient reason, and correlation ID; avoid logging full tokens or unnecessary sensitive data.
 
-Nguyên tắc từ chối mặc định và kiểm tra quyền trên mỗi yêu cầu là nền tảng được nhấn mạnh trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Với các API danh sách, cần thiết kế bộ lọc quyền tại nơi truy vấn có thể thực thi đúng; không tải mọi bản ghi rồi vô tình trả cả phần không được phép.
+The deny-by-default principle and per-request permission checks are foundations emphasized in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). For list APIs, permission filters must be designed where the query can enforce them properly; do not load all records and accidentally return unauthorized rows.
 
-## 11. Bài tập tự đánh giá thiết kế
+## 11. Design Self-Assessment Exercise
 
-Cho yêu cầu: “Người có role `document-editor` được sửa tài liệu trong dự án mà mình là thành viên, nếu tài liệu chưa khóa; người có role `document-owner` được chia sẻ tài liệu nhưng không được chia sẻ ra ngoài tenant.”
+Given the requirement: "Users with the `document-editor` role may edit documents in projects of which they are a member, if the document is not locked; users with the `document-owner` role may share documents, but must not share outside the tenant."
 
-Hãy xác định:
+Identify:
 
-1. Chủ thể và nguồn dữ liệu chứng minh thành viên dự án.
-2. Tài nguyên được kiểm tra: loại tài liệu hay từng tài liệu cụ thể.
-3. Scope tương ứng với sửa và chia sẻ.
-4. Thuộc tính nào lấy từ token, thuộc tính nào lấy từ database.
-5. Điều kiện nào phải được kiểm tra lại khi ghi dữ liệu.
-6. Điểm thực thi bảo vệ cả API sửa, API chia sẻ và API xuất danh sách.
+1. The subject and the data source proving project membership.
+2. The resource being checked: document type or each specific document.
+3. Scopes corresponding to editing and sharing.
+4. Which attributes come from the token and which come from the database.
+5. Which conditions must be re-checked upon writing data.
+6. The enforcement points protecting the edit API, share API, and list export API.
 
-Một hướng trả lời là dùng role cho năng lực khái quát, quan hệ thành viên dự án cho phạm vi đối tượng, tenant cho ranh giới tổ chức và trạng thái khóa cho điều kiện nghiệp vụ. Authorization Services có thể quản trị và đánh giá những phần đã được mô hình hóa; dịch vụ sở hữu tài liệu phải cung cấp dữ liệu tin cậy và bảo đảm thao tác cuối cùng tuân theo quyết định.
+One direction for an answer is to use roles for general capability, project membership for object scope, tenant for organizational boundary, and lock status for the business condition. Authorization Services can administer and evaluate the modeled parts; the service owning the documents must provide trusted data and ensure the final operation obeys the decision.
 
-Khả năng trả lời chính xác những câu hỏi này cho thấy thiết kế đã đi từ “token có role gì” đến “principal này có được thực hiện hành động này trên tài nguyên này ở thời điểm này hay không”. Đó là thời điểm cần bổ sung phân quyền chi tiết, đồng thời vẫn giữ role như một thành phần hữu ích của chính sách.
+Being able to answer these questions accurately shows that the design has moved from "what roles does the token have" to "is this principal allowed to perform this action on this resource at this time". That is the point where fine-grained authorization should be added, while still keeping roles as a useful component of the policy.

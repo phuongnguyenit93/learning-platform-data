@@ -1,24 +1,24 @@
 # Label hierarchy
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **label hierarchy (phân cấp nhãn)** và vì sao một hệ thống chỉ có tên nhãn nhưng không có định nghĩa thứ tự, ranh giới áp dụng và quy tắc thực thi sẽ khó bảo vệ dữ liệu nhất quán.
-- Thiết kế các mức bảo vệ dữ liệu theo **tác động khi tiết lộ**; phân biệt cấp nhãn với **nhóm dữ liệu**, **mức trọng yếu nghiệp vụ** và **điều kiện xử lý**.
-- Hiểu mô hình **thứ tự toàn phần**, **thứ tự bộ phận**, **compartment** và quy tắc kết hợp nhãn khi dữ liệu được ghép, chuyển đổi hoặc tạo dữ liệu dẫn xuất.
-- Gắn nhãn ở cấp tập dữ liệu, record, field, tài liệu và bản xuất; xử lý dữ liệu chưa có nhãn hoặc nhãn chưa được duyệt.
-- Áp dụng nhãn cùng **role, resource, action, tenant, purpose, người nhận và context** để quyết định quyền truy cập, masking, redaction và chia sẻ.
-- Xây dựng quy trình **nâng nhãn, hạ nhãn có thẩm quyền, truyền nhãn qua data lineage**, quản lý phiên bản chính sách và kiểm thử các tình huống sai quyền.
-- Kết nối phân cấp nhãn với **tối thiểu hóa dữ liệu, retention, xóa dữ liệu, bảo vệ log, backup, test, processor và AI/RAG** trên toàn bộ vòng đời.
+- Explain **label hierarchy** and why a system that only has label names without defined ordering, applicability boundaries, and enforcement rules struggles to protect data consistently.
+- Design data protection tiers based on **disclosure impact**; distinguish label levels from **data categories**, **business criticality**, and **handling conditions**.
+- Understand **total order**, **partial order**, **compartments**, and label combination rules when data is joined, transformed, or used to create derived data.
+- Apply labels at the dataset, record, field, document, and export levels; handle unlabeled data or unapproved labels.
+- Apply labels together with **role, resource, action, tenant, purpose, recipient, and context** to decide access rights, masking, redaction, and sharing.
+- Build workflows for **label escalation, authorized declassification, label propagation via data lineage**, policy versioning, and testing mis-authorization scenarios.
+- Connect label hierarchy with **data minimization, retention, data deletion, log protection, backups, testing, processors, and AI/RAG** across the entire lifecycle.
 
-Bài thuộc chương **Label** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Trong mô-đun này, phân loại và gắn nhãn là nền tảng để tổ chức kiểm kê đúng dữ liệu, xác định mục đích xử lý và phạm vi chia sẻ, giảm dữ liệu thu thập không cần thiết, rồi kiểm soát masking, lưu giữ và xóa từ nguồn tới các bản sao.
+This lesson belongs to the **Label** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. In this module, classification and labeling form the foundation for organizations to accurately inventory data, define processing purposes and sharing scopes, reduce unnecessary data collection, and then control masking, retention, and deletion from sources to copies.
 
-## 1. Label hierarchy là gì?
+## 1. What is label hierarchy?
 
-**Label** là một giá trị hoặc tập thuộc tính gắn với tài sản dữ liệu nhằm mô tả **yêu cầu bảo vệ**, nguồn gốc, điều kiện sử dụng hoặc trạng thái đã đánh giá. **Label hierarchy** là cách tổ chức các nhãn theo quan hệ thứ tự hoặc mức ràng buộc để hệ thống và người dùng biết **nhãn nào yêu cầu kiểm soát mạnh hơn** và khi nào một tập dữ liệu phải kế thừa giới hạn của dữ liệu nguồn.
+A **label** is a value or set of attributes attached to a data asset to describe **protection requirements**, origin, usage conditions, or assessed status. **Label hierarchy** is how labels are organized by ordering or constraint relationships so systems and users know **which label requires stronger controls** and when a dataset must inherit restrictions from source data.
 
-Một ví dụ dễ hiểu là bốn cấp độ bí mật do tổ chức tự định nghĩa:
+An easy-to-understand example is four confidentiality tiers defined by the organization itself:
 
 ```text
 RESTRICTED
@@ -30,100 +30,100 @@ INTERNAL
 PUBLIC
 ```
 
-Mũi tên biểu thị **mức độ kiểm soát tăng dần** trong ví dụ này. Một tài liệu `RESTRICTED` thường đòi hỏi kiểm soát chặt hơn `INTERNAL`, nhưng **“cao hơn” không đồng nghĩa “mọi người có clearance cao đều được xem tất cả”**. Việc xem còn phải kiểm tra nhiệm vụ, tenant, mục đích và quyền được giao.
+The arrows represent **increasing control levels** in this example. A `RESTRICTED` document generally requires tighter controls than `INTERNAL`, but **"higher" does not mean "everyone with high clearance can view everything"**. Viewing must still check duties, tenant, purpose, and assigned permissions.
 
-Cách đặt tên và số cấp là **chính sách của từng tổ chức**, không phải một thang bắt buộc áp dụng chung cho mọi ngành, luật hay hệ thống. Nếu tổ chức dùng ba hoặc năm cấp, cần định nghĩa rõ mục tiêu, ranh giới và những hành động được phép với từng cấp.
+Naming and number of tiers are **each organization's policy**, not a mandatory scale universally applied across every industry, law, or system. If an organization uses three or five tiers, it must clearly define the objective, boundaries, and permitted actions for each tier.
 
-### Vì sao cần hierarchy thay vì chỉ gắn chuỗi?
+### Why is hierarchy needed instead of just attaching strings?
 
-Nếu các hệ thống dùng riêng `private`, `confidential`, `sensitive`, `secret` mà không có từ điển chính sách chung, chúng có thể đưa ra quyết định trái ngược:
+If systems separately use `private`, `confidential`, `sensitive`, `secret` without a shared policy dictionary, they may make contradictory decisions:
 
-- Dịch vụ A coi `sensitive` cao hơn `confidential`; dịch vụ B coi hai giá trị tương đương.
-- Pipeline ghép hai bảng và lấy nhãn thấp hơn vì chỉ dựa vào nhãn của cột đầu tiên.
-- Một file được chuyển sang PDF và bị mất nhãn, khiến endpoint tải cho phép xuất rộng hơn.
-- Hệ thống log chỉ dựa vào nhãn của tài nguyên gốc mà không phân loại nội dung của payload bị ghi.
-- Bộ máy RAG lưu chunk không có nhãn rồi trả nội dung cho người không có quyền trên tài liệu nguồn.
+- Service A treats `sensitive` as higher than `confidential`; Service B treats the two values as equivalent.
+- A pipeline joins two tables and picks the lower label because it only inspects the first column's label.
+- A file is converted to PDF and loses its label, causing the download endpoint to allow broader export.
+- The logging system relies only on the source resource's label without classifying the content of the logged payload.
+- A RAG engine stores chunks without labels and then returns content to users who have no permission on the source document.
 
-Hierarchy chung giúp thiết kế **quy tắc so sánh, kế thừa, kiểm tra quyền và kiểm toán**, nhưng phải đi kèm metadata đầy đủ và nơi thực thi thực sự.
+A shared hierarchy helps design **comparison, inheritance, permission-checking, and auditing rules**, but it must be accompanied by complete metadata and real enforcement points.
 
-## 2. Phân biệt label với những thuộc tính quản trị khác
+## 2. Distinguishing labels from other governance attributes
 
-| Thuộc tính | Trả lời câu hỏi | Ví dụ | Vì sao không nên trộn? |
+| Attribute | Question answered | Example | Why not mix them? |
 | --- | --- | --- | --- |
-| **Data category** | Đây là loại dữ liệu gì? | Identity data, giao dịch, log, tài liệu hợp đồng | Hai tài sản cùng loại có thể có rủi ro khác nhau |
-| **Confidentiality label** | Hậu quả nếu thông tin được tiết lộ sai phạm vi là gì? | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` | Thang bí mật không diễn đạt toàn bộ mục đích và quyền |
-| **Business criticality** | Nếu dữ liệu mất, sai hoặc không sẵn sàng thì nghiệp vụ bị ảnh hưởng thế nào? | `MISSION_CRITICAL` | Dữ liệu công khai vẫn có thể cực kỳ quan trọng với giao dịch |
-| **Processing purpose** | Dữ liệu được xử lý để làm gì? | Xác minh tài khoản, giao hàng, tổng hợp báo cáo | Có clearance không có nghĩa được dùng sai mục đích |
-| **Access entitlement** | Ai có thể làm hành động nào trên tài nguyên? | `read_masked`, `export_original` | Quyền phụ thuộc role, quan hệ, tenant, resource và context |
-| **Compartment / scope** | Dữ liệu bị giới hạn trong vùng hoặc nhóm nào? | Dự án A, khách hàng X, tenant Y | Hai tài sản cùng cấp vẫn có thể không chia sẻ được cho nhau |
-| **Retention policy** | Giữ dữ liệu đến khi nào và xử lý kết thúc ra sao? | Chính sách lưu hồ sơ sau kết thúc nghiệp vụ | Nhãn cao không tự động có thời hạn lưu cố định |
-| **Review status** | Việc đánh giá/duyệt nhãn đã hoàn tất chưa? | `UNASSESSED`, `REVIEW_REQUIRED`, `APPROVED` | “Chưa đánh giá” không phải mức bí mật thấp hơn `PUBLIC` |
+| **Data category** | What kind of data is this? | Identity data, transactions, logs, contract documents | Two assets of the same type may have different risks |
+| **Confidentiality label** | What is the consequence if information is disclosed out of scope? | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` | A confidentiality scale does not express all purposes and permissions |
+| **Business criticality** | If data is lost, corrupted, or unavailable, how is the business impacted? | `MISSION_CRITICAL` | Public data can still be extremely critical for transactions |
+| **Processing purpose** | What is the data processed for? | Account verification, delivery, report aggregation | Having clearance does not authorize misuse for another purpose |
+| **Access entitlement** | Who can perform which action on the resource? | `read_masked`, `export_original` | Permissions depend on role, relationship, tenant, resource, and context |
+| **Compartment / scope** | Within which zone or group is the data restricted? | Project A, customer X, tenant Y | Two assets at the same tier still may not be shareable across each other |
+| **Retention policy** | Until when is data kept and how is end-of-life handled? | Record retention policy after business completion | A high label does not automatically carry a fixed retention duration |
+| **Review status** | Has label assessment/approval been completed? | `UNASSESSED`, `REVIEW_REQUIRED`, `APPROVED` | "Unassessed" is not a confidentiality tier lower than `PUBLIC` |
 
-Ví dụ một bảng giá công khai phục vụ checkout có thể là `PUBLIC` nhưng **mission-critical** về tính toàn vẹn và sẵn sàng. Một ảnh giấy tờ định danh có thể là `RESTRICTED` nhưng chỉ cần giữ trong phạm vi xác minh được phép. Hai tài sản cần kiểm soát khác nhau; không thể mô tả đúng chỉ bằng một số thứ tự.
+For example, a public price list for checkout can be `PUBLIC` yet **mission-critical** for integrity and availability. An identity document image can be `RESTRICTED` yet only need to be kept within the permitted verification scope. The two assets need different controls; they cannot be accurately described by a single ordinal number.
 
-## 3. Thiết kế thang cấp nhãn bí mật
+## 3. Designing a confidentiality label scale
 
-Trong ví dụ sau, các nhãn có thứ tự:
+In the following example, labels have the order:
 
 ```text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ```
 
-Trong giao diện thực tế, có thể hiển thị thành tên tiếng Việt tương ứng với mức bảo vệ nội bộ. Điểm quan trọng không nằm ở con số mà ở **tiêu chí gán, hành động và người ra quyết định**.
+In real interfaces, corresponding localized internal protection tier names may be displayed. What matters is not the numbers, but the **assignment criteria, actions, and decision makers**.
 
-| Cấp | Mô tả minh họa | Tài sản có thể gặp | Kiểm soát thường xem xét |
+| Tier | Illustrative description | Typical assets encountered | Controls typically considered |
 | --- | --- | --- | --- |
-| `PUBLIC` | Dữ liệu được phê duyệt để công bố theo phạm vi xác định | Tài liệu hướng dẫn công khai, bảng giá đã phát hành | Quy trình duyệt phát hành, tính toàn vẹn, không vô tình kèm dữ liệu ẩn |
-| `INTERNAL` | Dành cho hoạt động nội bộ hoặc người được xác định, không mặc định công khai | Quy trình vận hành, mã ticket, thông báo nội bộ | Đăng nhập, kiểm tra quyền công việc, giới hạn chia sẻ |
-| `CONFIDENTIAL` | Rò rỉ có thể ảnh hưởng đáng kể tới tổ chức hoặc cá nhân | Điều khoản hợp đồng chưa công bố, hồ sơ hỗ trợ nhạy cảm | Need-to-know, phân quyền chi tiết, bảo vệ export, log, hạn chế bên nhận |
-| `RESTRICTED` | Rủi ro cao khi lộ, dùng sai hoặc chia sẻ sai đối tượng | Ảnh giấy tờ định danh, secret, dữ liệu cá nhân rủi ro cao theo chính sách | Quyền và mục đích chặt, masking/redaction, kiểm tra egress, audit phù hợp |
+| `PUBLIC` | Data approved for public release within a defined scope | Public guide documents, published price lists | Release approval process, integrity, avoiding accidental hidden data |
+| `INTERNAL` | Intended for internal operations or designated personnel, not public by default | Operational procedures, ticket IDs, internal notices | Authentication, work-role permission checks, sharing limits |
+| `CONFIDENTIAL` | Leakage could significantly impact the organization or individuals | Unpublished contract terms, sensitive support records | Need-to-know, granular access control, export/log protection, recipient restrictions |
+| `RESTRICTED` | High risk if exposed, misused, or shared with the wrong party | Identity document images, secrets, high-risk personal data per policy | Tight permissions and purposes, masking/redaction, egress checks, appropriate auditing |
 
-Không tự quy mọi dữ liệu cá nhân vào duy nhất một nhãn. Một email cá nhân trong ticket, một số định danh trên giấy tờ và một mã giả chưa chắc có cùng rủi ro. Phân loại dựa trên nội dung, ngữ cảnh, khả năng liên kết, tác động và quy định áp dụng.
+Do not automatically lump all personal data into a single label. A personal email in a ticket, an ID number on a document, and a synthetic ID do not necessarily carry the same risk. Classification depends on content, context, linkability, impact, and applicable regulations.
 
-### Định nghĩa tối thiểu cho mỗi label
+### Minimum definition for each label
 
-Mỗi nhãn cần bản định nghĩa chuẩn gồm:
+Each label needs a standard definition including:
 
-1. **Mã định danh ổn định:** ví dụ `C0`–`C3`, tách khỏi tên hiển thị có thể đổi.
-2. **Mô tả và tiêu chí:** dấu hiệu nào buộc nâng cấp hoặc cần rà soát.
-3. **Ai được phép gán, xác nhận hoặc thay đổi:** data owner, steward, privacy/security reviewer khi phù hợp.
-4. **Các kiểm soát mặc định:** chế độ truy cập, chia sẻ, log, export, môi trường test và nơi lưu.
-5. **Cơ chế ngoại lệ:** phạm vi, lý do, người phê duyệt, thời hạn và bằng chứng.
-6. **Phiên bản chính sách:** những thay đổi về thứ tự và quy tắc phải có đường di chuyển tài sản cũ.
-7. **Tương tác với thuộc tính khác:** purpose, tenant, compartment, retention và loại dữ liệu.
+1. **Stable identifier:** e.g., `C0`–`C3`, separated from display names that may change.
+2. **Description and criteria:** which indicators require escalation or review.
+3. **Who is authorized to assign, confirm, or change:** data owner, steward, privacy/security reviewer where appropriate.
+4. **Default controls:** access mode, sharing, logging, export, test environments, and storage location.
+5. **Exception mechanism:** scope, rationale, approver, expiration, and evidence.
+6. **Policy versioning:** changes in ordering and rules must have a migration path for existing assets.
+7. **Interaction with other attributes:** purpose, tenant, compartment, retention, and data category.
 
-Không nên gắn số `RESTRICTED = 3` rồi dùng `3` làm căn cứ duy nhất cho mọi quyết định. Thứ tự chỉ giúp xử lý **một trục độ bí mật**; các điều kiện khác phải kiểm tra riêng.
+Do not assign `RESTRICTED = 3` and then use `3` as the sole basis for every decision. Ordering only helps handle **one confidentiality axis**; other conditions must be checked separately.
 
-## 4. Thứ tự toàn phần và thứ tự bộ phận
+## 4. Total order and partial order
 
-### 4.1. Thứ tự toàn phần cho mức độ bí mật
+### 4.1. Total order for confidentiality level
 
-Một thang đơn giản có quan hệ toàn phần: với hai giá trị `A` và `B`, luôn có thể xác định `A ≤ B` hoặc `B ≤ A`. Điều này hữu ích khi hợp nhất các mức nhạy cảm trên **cùng một trục**.
+A simple scale has a total order: for any two values `A` and `B`, one can always determine `A ≤ B` or `B ≤ A`. This is useful when merging sensitivity levels along **the same axis**.
 
-Ví dụ khi kết hợp một trường `INTERNAL` với một trường `RESTRICTED` thành một file không thể tách trường, quy tắc bảo thủ là gắn file theo mức bảo vệ ít nhất tương đương phần `RESTRICTED`, trừ khi đã có quá trình giảm nhạy cảm và phê duyệt bản xuất.
+For example, when combining an `INTERNAL` field with a `RESTRICTED` field into a file where fields cannot be separated, the conservative rule is to label the file with protection at least equivalent to the `RESTRICTED` portion, unless sensitivity reduction and export approval have taken place.
 
-### 4.2. Thứ tự bộ phận khi có compartment
+### 4.2. Partial order with compartments
 
-Thực tế có những nhãn **không thể so sánh chỉ bằng mức bí mật**. Xét hai tài liệu cùng `CONFIDENTIAL`:
+In practice, there are labels that **cannot be compared by confidentiality level alone**. Consider two documents both marked `CONFIDENTIAL`:
 
-- Tài liệu A chỉ dành cho **Dự án Alpha**.
-- Tài liệu B chỉ dành cho **Dự án Beta**.
+- Document A is solely for **Project Alpha**.
+- Document B is solely for **Project Beta**.
 
-Người được phép xem Alpha không mặc nhiên được xem Beta. Nếu biểu diễn nhãn bằng cặp `(level, compartments)` và xác định quan hệ thống trị của ví dụ là:
+Someone permitted to view Alpha is not automatically permitted to view Beta. If labels are represented as pairs `(level, compartments)` and the example dominance relation is defined as:
 
 ```text
 (L1, C1) dominates (L2, C2)
-  khi L1 >= L2
-  và C1 bao hàm tất cả phần tử của C2
+  when L1 >= L2
+  and C1 includes all elements of C2
 ```
 
-thì nhãn `(CONFIDENTIAL, {Alpha})` và `(CONFIDENTIAL, {Beta})` **không so sánh được** theo quan hệ này. Cặp `(RESTRICTED, {Alpha, Beta})` có thể bao hàm cả hai về **mức và tập compartment**, nhưng vẫn chưa đủ để suy ra quyền thực tế của một người: phải kiểm tra mục đích, quan hệ nghiệp vụ, tenant và chính sách hành động.
+then `(CONFIDENTIAL, {Alpha})` and `(CONFIDENTIAL, {Beta})` are **incomparable** under this relation. The pair `(RESTRICTED, {Alpha, Beta})` may dominate both in **level and compartment set**, yet is still insufficient to infer a person's actual permissions: purpose, business relationship, tenant, and action policies must still be verified.
 
-Đây là **mô hình khái niệm** của phân cấp theo tập thuộc tính. Không bắt buộc mọi hệ thống dùng đúng quan hệ thống trị hoặc trộn compartment và tenant thành một tập duy nhất.
+This is a **conceptual model** of attribute-set hierarchies. Not every system is required to use this exact dominance relation or merge compartments and tenants into one set.
 
-### 4.3. Join khi hợp nhất nhiều nguồn
+### 4.3. Join when merging multiple sources
 
-Trong một cấu trúc thứ tự/lattice phù hợp, phép **join** tìm giới hạn kết hợp bao phủ các nguồn. Ví dụ:
+In an appropriate ordered/lattice structure, the **join** operation finds the combined bound covering the sources. For example:
 
 ```text
 Input A = (CONFIDENTIAL, {Alpha})
@@ -132,16 +132,16 @@ Input B = (RESTRICTED, {Beta})
 Combined = (RESTRICTED, {Alpha, Beta})
 ```
 
-Kết quả ở đây là **mức hạn chế bảo thủ để tiếp tục xử lý**, không phải giấy phép xuất tập hợp Alpha và Beta cho bất kỳ người nào có nhãn `RESTRICTED`. Nếu chính sách cấm kết hợp hai nguồn vì mục đích hoặc tenant, hoạt động phải **DENY/REVIEW**, chứ không phải đơn giản gắn nhãn cao hơn rồi cho phép.
+The result here is a **conservative restriction level for continued processing**, not a license to export the union of Alpha and Beta to anyone holding a `RESTRICTED` label. If policy prohibits combining two sources due to purpose or tenant, the operation must **DENY/REVIEW**, rather than simply attaching a higher label and allowing it.
 
-Cũng không được lấy `MAX(label)` khi các nhãn nằm ở những chiều không cùng trật tự, chẳng hạn `EMPLOYEE_PRIVACY` và `FINANCIAL_PRIVILEGED` nếu chính sách định nghĩa chúng thành các ràng buộc độc lập.
+Likewise, do not take `MAX(label)` when labels lie on dimensions without a shared ordering—such as `EMPLOYEE_PRIVACY` and `FINANCIAL_PRIVILEGED` if policy defines them as independent constraints.
 
-## 5. Các trục metadata ngoài label hierarchy
+## 5. Metadata axes beyond label hierarchy
 
-Một thiết kế thực tế nên biểu diễn nhiều chiều:
+A practical design should represent multiple dimensions:
 
 ```yaml
-# Mô hình ví dụ: không phải cấu hình của sản phẩm cụ thể.
+# Example model: not a configuration for a specific product.
 classification:
   level: CONFIDENTIAL
   scheme_version: "CLASSIFICATION-V2"
@@ -167,136 +167,136 @@ governance:
   evidence_ref: "REVIEW-EXAMPLE"
 ```
 
-Trong mẫu, `level` xác định vị trí trên thang mức bí mật; `compartments` giới hạn phạm vi chia sẻ theo dự án; `tenant_id` ngăn dữ liệu đi giữa khách hàng; `permitted_purposes` giới hạn mục đích; `allowed_actions` giới hạn hành động. Các giá trị là **giả lập**, chỉ có hiệu lực kỹ thuật khi được kết nối với bộ thực thi.
+In this template, `level` specifies position on the confidentiality scale; `compartments` limits sharing scope by project; `tenant_id` prevents data crossing between customers; `permitted_purposes` restricts purpose; `allowed_actions` restricts actions. The values are **illustrative** and only take technical effect when connected to an enforcement engine.
 
-**Không dùng một nhãn duy nhất để bao hàm toàn bộ nghĩa vụ pháp lý hoặc trạng thái đồng ý.** Những quy định riêng về loại dữ liệu, người có dữ liệu liên quan, địa điểm xử lý và cơ sở xử lý phải được đánh giá theo pháp luật/chính sách áp dụng.
+**Do not use a single label to subsume all legal obligations or consent status.** Specific rules on data categories, relevant data subjects, processing locations, and lawful bases must be evaluated under applicable law/policy.
 
-## 6. Gắn label ở cấp nào?
+## 6. At which level should labels be attached?
 
-| Đối tượng | Ưu điểm | Rủi ro/giới hạn | Gợi ý |
+| Object | Advantages | Risks/limitations | Recommendation |
 | --- | --- | --- | --- |
-| **Dataset/table** | Dễ quản lý hàng loạt, hỗ trợ policy mặc định | Mọi trường/record bị coi giống nhau | Dùng nhãn tổng bảo thủ, bổ sung field-level khi cần |
-| **Column/field** | Giảm trường khi xuất; masking chính xác | Trường mới có thể chưa được gắn nhãn | Duy trì data dictionary, schema checks |
-| **Row/record** | Phân loại khác nhau theo từng hồ sơ hoặc tenant | Chính sách phức tạp, hiệu năng và caching | Gắn metadata resource/owner và tenant từ nguồn đáng tin cậy |
-| **Document/file** | Phù hợp PDF, ảnh, hợp đồng, email | Nhiều nội dung trong một file, lớp ẩn/attachment | Kiểm tra text layer, metadata, embedded objects |
-| **Field trong tài liệu** | Tạo bản redaction theo nhu cầu | OCR sai, redaction chưa triệt để | Kiểm thử bản xuất; giữ file gốc theo nhãn nguồn |
-| **Object/event/message** | Có thể kiểm soát ở API, queue, webhook | Payload mới, header và retry có thể mang dữ liệu khác | Contract tests và schema allowlist |
-| **Chunk/embedding/summary** | Phù hợp search, RAG và dữ liệu dẫn xuất | Mất metadata nguồn; nguy cơ suy luận hoặc cache | Gắn lineage, source ACL, tenant, purpose |
-| **Bản export** | Có thể cấp nhãn và quyền riêng cho bản đã giảm dữ liệu | Nhầm bản đã duyệt với bản khác hoặc version mới | Gắn output ID/version và bằng chứng hạ nhãn |
+| **Dataset/table** | Easy bulk management, supports default policy | All fields/records treated alike | Use conservative overall label, add field-level when needed |
+| **Column/field** | Minimize fields on export; accurate masking | New fields may remain unlabeled | Maintain data dictionary, schema checks |
+| **Row/record** | Classification varies per profile or tenant | Policy complexity, performance, and caching | Attach resource/owner and tenant metadata from trusted source |
+| **Document/file** | Suitable for PDFs, images, contracts, emails | Mixed content in one file, hidden layers/attachments | Inspect text layer, metadata, embedded objects |
+| **Fields inside documents** | Enables tailored redacted versions | OCR errors, incomplete redaction | Test exported outputs; keep original file at source label |
+| **Object/event/message** | Controllable at APIs, queues, webhooks | New payloads, headers, and retries may carry different data | Contract tests and schema allowlists |
+| **Chunk/embedding/summary** | Suitable for search, RAG, and derived data | Loss of source metadata; inference or cache risks | Attach lineage, source ACL, tenant, purpose |
+| **Export output** | Can assign distinct label and rights to minimized version | Confusing approved output with other versions | Attach output ID/version and downgrade evidence |
 
-Một tài liệu có trang `RESTRICTED` không thể coi toàn bộ file là `PUBLIC` chỉ vì tiêu đề là công khai. Có thể tạo **bản xuất được redaction** rồi đánh giá riêng bản mới, thay vì hạ nhãn file gốc.
+A document containing a `RESTRICTED` page cannot have the whole file treated as `PUBLIC` just because its title is public. A **redacted export version** can be produced and evaluated separately, rather than downgrading the original file.
 
-### Nhãn nguồn và nhãn hiển thị
+### Source label and display/output label
 
-Cần phân biệt:
+Distinguish between:
 
-- **Nhãn của tài sản gốc:** xác định yêu cầu bảo vệ nội dung lưu trữ.
-- **Nhãn của bản xem/đầu ra:** có thể khác sau khi masking, redaction hoặc tổng hợp được kiểm chứng.
-- **Nhãn dự kiến của job:** nhãn bảo thủ khi pipeline mới sinh đầu ra chưa được review.
+- **Source asset label:** defines protection requirements for stored content.
+- **View/output label:** may differ after verified masking, redaction, or aggregation.
+- **Provisional job label:** conservative label when a pipeline newly generates output not yet reviewed.
 
-Một người có quyền `read_masked` không tự có quyền `read_original` hoặc `export_original`. Giao diện có thể hiển thị nhãn đơn giản cho người dùng, nhưng backend vẫn phải dùng **metadata đáng tin cậy** và phân quyền theo từng action.
+A user with `read_masked` permission does not automatically gain `read_original` or `export_original`. The UI may display a simplified label to users, while the backend must still use **trusted metadata** and authorize per action.
 
-## 7. Kế thừa nhãn từ nguồn tới dữ liệu dẫn xuất
+## 7. Label inheritance from sources to derived data
 
-Khi một phép biến đổi nhận dữ liệu từ nhiều nguồn, output là một tài sản mới có **lineage**. Đầu ra có thể giữ nguyên, giảm hoặc làm tăng thông tin nhạy cảm so với nguồn.
+When a transformation takes data from multiple sources, the output is a new asset with **lineage**. The output may retain, reduce, or increase sensitive information compared to the sources.
 
 ```mermaid
 flowchart TD
-    A["Nguồn A: INTERNAL"] --> JOB["Join / OCR / Summary / Aggregation"]
-    B["Nguồn B: RESTRICTED"] --> JOB
-    JOB --> PROV["Đầu ra tạm: bảo vệ bảo thủ, ghi lineage"]
-    PROV --> DEC{"Đánh giá nội dung và ngữ cảnh"}
-    DEC -- "Chưa đủ" --> HOLD["REVIEW_REQUIRED / không mở chia sẻ"]
-    DEC -- "Giữ rủi ro hoặc tăng rủi ro" --> HIGH["Gắn nhãn/ràng buộc tương ứng"]
-    DEC -- "Đã giảm và có bằng chứng" --> REVIEW["Đề xuất nhãn bản xuất"]
-    REVIEW --> APPROVE{"Được duyệt đúng thẩm quyền?"}
-    APPROVE -- "Không" --> HOLD
-    APPROVE -- "Có" --> OUT["Phân loại bản xuất theo scope được duyệt"]
+    A["Source A: INTERNAL"] --> JOB["Join / OCR / Summary / Aggregation"]
+    B["Source B: RESTRICTED"] --> JOB
+    JOB --> PROV["Provisional output: conservative protection, record lineage"]
+    PROV --> DEC{"Assess content and context"}
+    DEC -- "Insufficient" --> HOLD["REVIEW_REQUIRED / do not open sharing"]
+    DEC -- "Same or increased risk" --> HIGH["Assign corresponding label/constraints"]
+    DEC -- "Reduced with evidence" --> REVIEW["Propose export label"]
+    REVIEW --> APPROVE{"Approved with proper authority?"}
+    APPROVE -- "No" --> HOLD
+    APPROVE -- "Yes" --> OUT["Classify export per approved scope"]
 ```
 
-### Các nguyên tắc thực hành
+### Practical principles
 
-1. **Copy, OCR, ASR, dịch hoặc thay định dạng:** thường giữ thông tin nhạy cảm của nguồn; không tự hạ nhãn.
-2. **JOIN/làm giàu:** có thể tăng khả năng định danh hoặc suy luận; đầu ra có thể cần kiểm soát mạnh hơn từng nguồn riêng.
-3. **AI summary:** ngắn hơn không đồng nghĩa ít nhạy cảm hơn; summary có thể tái hiện dữ liệu hoặc tạo suy luận nhạy cảm.
-4. **Embedding/chunk:** không thể mặc định là anonymous. Gắn source ID, tenant, ACL và điều kiện dùng.
-5. **Aggregation:** có thể giảm tính định danh, nhưng cần đánh giá nhóm nhỏ, bộ lọc liên tiếp, dữ liệu đối chiếu và khả năng suy ra cá nhân.
-6. **Masked/redacted version:** chỉ nên có nhãn khác sau khi kiểm tra nội dung, metadata và khả năng khôi phục thông tin từ bản xuất.
-7. **Output mới từ nguồn bị thiếu nhãn:** không tự gắn `PUBLIC`; đánh dấu cần đánh giá hoặc áp bảo vệ tạm phù hợp.
+1. **Copy, OCR, ASR, translation, or format conversion:** usually preserves source sensitivity; do not auto-downgrade.
+2. **JOIN/enrichment:** may increase identifiability or inference; output may require stronger controls than each individual source.
+3. **AI summary:** shorter does not mean less sensitive; summaries may reproduce data or create sensitive inferences.
+4. **Embedding/chunk:** cannot be assumed anonymous by default. Attach source ID, tenant, ACL, and usage conditions.
+5. **Aggregation:** may reduce identifiability, but small groups, successive filters, reference data, and individual inference must be assessed.
+6. **Masked/redacted version:** should only receive a different label after checking content, metadata, and recoverability from the export.
+7. **New output from unlabeled source:** do not auto-assign `PUBLIC`; mark as needing review or apply appropriate interim protection.
 
-### Bảo vệ khi có nguồn không cùng tenant
+### Protection when sources belong to different tenants
 
-Nếu job JOIN dữ liệu `TENANT-A` với `TENANT-B`, không đủ để kết luận output là `RESTRICTED` và cho hiển thị. Phải xác nhận **việc kết hợp có hợp lệ theo purpose, hợp đồng và quyền hay không**. Chính sách có thể cấm hẳn việc kết hợp, hoặc chỉ cho phép tạo thống kê tổng hợp đã kiểm chứng không còn gắn với từng tenant/cá nhân. Việc nâng nhãn không tự giải quyết vấn đề ranh giới tenant.
+If a job JOINs `TENANT-A` data with `TENANT-B`, it is not sufficient to conclude the output is `RESTRICTED` and display it. It must be confirmed **whether the combination is valid under purpose, contracts, and permissions**. Policy may forbid combining altogether, or only allow generating verified aggregate statistics no longer tied to individual tenants/persons. Raising the label does not solve tenant boundary issues.
 
-## 8. Declassification: khi nào được hạ nhãn?
+## 8. Declassification: when may a label be downgraded?
 
-**Declassification** là quyết định cho phép **một tài sản hoặc bản xuất cụ thể** được xử lý theo mức hạn chế thấp hơn, dựa trên đánh giá nội dung và điều kiện chấp thuận. Nó phải khác với việc một người sửa trực tiếp `classification: PUBLIC` trong metadata để dễ chia sẻ.
+**Declassification** is the decision allowing **a specific asset or export** to be handled at a lower restriction level, based on content assessment and approval conditions. It must differ from someone directly editing `classification: PUBLIC` in metadata for easier sharing.
 
-Ví dụ một báo cáo `RESTRICTED` chứa hồ sơ cá nhân được biến đổi thành **thống kê tổng hợp**, có thể được xem xét chia sẻ rộng hơn nếu mức độ tổng hợp đủ để giảm nguy cơ nhận dạng và đã đáp ứng chính sách. Tuy vậy, hạ nhãn không xảy ra tự động: kết quả nhóm nhỏ hoặc điều kiện truy vấn vẫn có thể lộ thông tin.
+For example, a `RESTRICTED` report containing personal records transformed into **aggregate statistics** may be considered for broader sharing if the aggregation level sufficiently reduces re-identification risk and meets policy. However, downgrading does not happen automatically: small-group results or query conditions can still expose information.
 
-### Quy trình hạ nhãn có kiểm soát
+### Controlled declassification process
 
-1. **Xác định đúng đầu ra:** `asset_id`, `version`, nguồn, người nhận, mục đích.
-2. **Mô tả phép biến đổi:** bỏ trường, redaction, aggregation hoặc biện pháp khác; lưu phiên bản mã/cấu hình.
-3. **Đánh giá rủi ro còn lại:** khả năng khôi phục từ PDF text layer, metadata, mapping, dữ liệu ngoài, truy vấn lặp, AI inference.
-4. **Kiểm thử bằng dữ liệu phù hợp:** dùng dữ liệu giả hoặc phương thức kiểm tra hợp lệ; không để quá trình kiểm thử tạo thêm điểm xuất dữ liệu thật.
-5. **Phê duyệt bởi người có thẩm quyền:** theo chính sách và loại dữ liệu; ghi điều kiện và thời hạn nếu có.
-6. **Cấp nhãn mới cho bản xuất, không sửa nhãn nguồn:** lưu chứng cứ, scope và nơi chia sẻ.
-7. **Giám sát thay đổi:** đầu ra phát hành lại, source/schema/model mới, hoặc phép biến đổi mới phải được đánh giá lại khi ảnh hưởng quyết định.
+1. **Identify the exact output:** `asset_id`, `version`, sources, recipients, purpose.
+2. **Describe the transformation:** field removal, redaction, aggregation, or other measures; record code/config version.
+3. **Assess residual risk:** recoverability from PDF text layer, metadata, mapping tables, external data, repeated queries, AI inference.
+4. **Test with appropriate data:** use synthetic data or valid verification methods; do not let testing create extra exposure points for real data.
+5. **Approve by authorized role:** per policy and data type; record conditions and expiration if applicable.
+6. **Assign a new label to the export, without altering source labels:** store evidence, scope, and sharing locations.
+7. **Monitor changes:** re-issued outputs, new sources/schemas/models, or updated transformations must be re-evaluated when decisions are affected.
 
-Nếu bản PDF chỉ phủ một hình chữ nhật lên số định danh nhưng người đọc vẫn có thể chọn/copy text ở dưới, **không đạt redaction**, nên không đủ điều kiện hạ nhãn. Nếu một report có thể lọc cho ra dữ liệu của đúng một người, việc bỏ tên vẫn chưa đủ chứng minh an toàn.
+If a PDF only places a rectangle over an ID number while readers can still select/copy underlying text, **redaction fails**, so it does not qualify for declassification. If a report can be filtered down to a single person's data, removing the name alone is not enough to prove safety.
 
-### Nâng nhãn (reclassification) và điều chỉnh lỗi
+### Escalation (reclassification) and error correction
 
-Nâng nhãn có thể cần khi phát hiện dữ liệu nhạy cảm bị bỏ sót, nguồn mới có rủi ro cao, hoặc phép JOIN tạo khả năng định danh. Khi nâng:
+Escalation may be needed when missed sensitive data is discovered, a new source carries high risk, or a JOIN creates identifiability. When escalating:
 
-- Cập nhật metadata của đúng tài sản/field và version.
-- Xác định downstream bằng lineage, đánh giá nhãn của bản dẫn xuất và bản export.
-- Thu hồi quyền/link/cache không còn phù hợp và kiểm tra lịch sử chia sẻ.
-- Rà soát mục đích, người nhận, nơi xử lý, log và những bản đã phát sinh.
-- Ghi rõ người phê duyệt, lý do, thời điểm và biện pháp khắc phục.
+- Update metadata of the exact asset/field and version.
+- Identify downstream assets via lineage; assess labels of derived versions and exports.
+- Revoke permissions/links/caches that are no longer appropriate and review sharing history.
+- Review purposes, recipients, processing locations, logs, and already generated copies.
+- Record approver, rationale, timestamp, and remediation actions.
 
-Không hạ nhãn để “phù hợp với quyền của hệ thống đích”; phải điều chỉnh hệ thống đích hoặc giới hạn dữ liệu đầu ra.
+Do not downgrade a label to "match the target system's permissions"; adjust the target system or restrict output data instead.
 
-## 9. Label hierarchy và access control
+## 9. Label hierarchy and access control
 
-Một sự nhầm lẫn phổ biến là “người có clearance `RESTRICTED` được đọc toàn bộ dữ liệu các cấp thấp hơn”. Mô hình phân cấp có thể dùng thứ tự để kiểm tra **một điều kiện cần**, nhưng quyền sử dụng thực tế phải xét nhiều thành phần:
+A common misconception is that "someone with `RESTRICTED` clearance can read all lower-tier data". A hierarchy model can use ordering to check **one necessary condition**, but actual usage rights must examine multiple components:
 
 ```text
-ALLOW(subject, resource, action, context) chỉ khi:
-  1) subject đã xác thực và có trạng thái hợp lệ;
-  2) level/compartment được thỏa theo policy;
-  3) tenant, quan hệ nghiệp vụ, phạm vi hồ sơ được thỏa;
-  4) action được phép: read, export, edit, delete, restore...;
-  5) purpose/workflow được phê duyệt;
-  6) destination/processor được phép nếu dữ liệu rời hệ thống;
-  7) mọi điều kiện bổ sung (MFA, approval, thời gian...) được đáp ứng.
+ALLOW(subject, resource, action, context) only when:
+  1) subject is authenticated and in valid status;
+  2) level/compartment is satisfied per policy;
+  3) tenant, business relationship, record scope are satisfied;
+  4) action is permitted: read, export, edit, delete, restore...;
+  5) purpose/workflow is approved;
+  6) destination/processor is permitted if data leaves the system;
+  7) any additional conditions (MFA, approval, time...) are met.
 ```
 
-Những mục trên có thể được thực thi bởi **PDP (Policy Decision Point)**, **PEP (Policy Enforcement Point)** và dịch vụ metadata/IAM đáng tin cậy. Không cần sử dụng một framework cụ thể để áp dụng các nguyên tắc.
+These checks can be enforced by a **PDP (Policy Decision Point)**, **PEP (Policy Enforcement Point)**, and trusted metadata/IAM services. No specific framework is required to apply these principles.
 
-| Người yêu cầu/hành động | Dữ liệu | Quyết định minh họa |
+| Requester/action | Data | Illustrative decision |
 | --- | --- | --- |
-| Nhân viên hỗ trợ được phân công xem trạng thái ticket | `INTERNAL`, đúng tenant | Có thể `ALLOW` theo workflow |
-| Nhân viên được phân công xem ảnh định danh bị che | `RESTRICTED`, bản masked | Có thể `ALLOW_MASKED` nếu có quyền và purpose |
-| Nhân viên xem masked muốn tải file gốc | `RESTRICTED` | `DENY` nếu thiếu `export_original` |
-| Quản trị viên vận hành backup muốn đọc hồ sơ khách hàng | `RESTRICTED` | Không tự `ALLOW`; cần xét nhiệm vụ và quyền nội dung |
-| Nhân viên dự án Alpha yêu cầu file `CONFIDENTIAL` thuộc Beta | Cùng level, khác compartment | `DENY` nếu không được cấp quyền Beta |
-| Tài khoản thuộc tenant A gọi API của tenant B | Bất kỳ level | `DENY` nếu sai tenant/quan hệ |
-| Job thống kê đã duyệt xuất số lượng theo tháng | Dữ liệu gốc `CONFIDENTIAL` | Chỉ gửi bản aggregate đã được đánh giá, đúng mục đích |
-| Processor mới nhận tài liệu nhạy cảm chưa có đánh giá | `RESTRICTED` | `DENY/REVIEW` trước khi mở luồng |
+| Support staff assigned to view ticket status | `INTERNAL`, matching tenant | May `ALLOW` per workflow |
+| Staff assigned to view masked identity image | `RESTRICTED`, masked version | May `ALLOW_MASKED` with right permission and purpose |
+| Staff viewing masked version wants to download original | `RESTRICTED` | `DENY` if lacking `export_original` |
+| Backup ops admin wants to read customer records | `RESTRICTED` | Do not auto-`ALLOW`; must check duties and content permissions |
+| Project Alpha staff requests `CONFIDENTIAL` file of Beta | Same level, different compartment | `DENY` if not granted Beta access |
+| Account from tenant A calls tenant B API | Any level | `DENY` on wrong tenant/relationship |
+| Approved stats job exports monthly counts | Source data `CONFIDENTIAL` | Send only evaluated aggregate, matching purpose |
+| New processor receives unassessed sensitive documents | `RESTRICTED` | `DENY/REVIEW` before opening flow |
 
-### Lý thuyết MAC không thay thế nghiệp vụ
+### MAC theory does not replace business logic
 
-Các mô hình **mandatory access control (MAC)** truyền thống có thể sử dụng quan hệ mức clearance và compartment để hạn chế dòng thông tin. Chẳng hạn Bell–LaPadula dùng các nguyên tắc về đọc/ghi nhằm bảo vệ tính bí mật trong mô hình của nó. Tuy nhiên, các chính sách nghiệp vụ thường cần **ABAC/RBAC, mục đích, quan hệ hồ sơ và quyền export**; không nên sao chép máy móc một quy tắc lý thuyết sang hệ thống API rồi coi như đã giải quyết tenant isolation hoặc consent.
+Traditional **mandatory access control (MAC)** models can use clearance levels and compartments to restrict information flow. For example, Bell–LaPadula uses read/write rules to protect confidentiality within its model. However, business policies typically require **ABAC/RBAC, purpose, record relationships, and export permissions**; do not mechanically copy a theoretical rule into an API system and assume tenant isolation or consent is solved.
 
-Với dữ liệu có yêu cầu **integrity cao** và **mission-critical**, còn cần các ràng buộc ghi sửa, phê duyệt, transaction và đối soát. Hierarchy nhạy cảm là một trục, không giải quyết mọi rủi ro dữ liệu.
+For data with high **integrity** and **mission-critical** requirements, write/edit constraints, approvals, transactions, and reconciliation are also needed. Sensitivity hierarchy is one axis; it does not solve every data risk.
 
-## 10. Ví dụ metadata và chính sách gắn nhãn
+## 10. Metadata and labeling policy examples
 
-Một record data catalog cần tách **định nghĩa nhãn** với **quyết định áp dụng nhãn cho tài sản**.
+A data catalog record needs to separate **label definitions** from **decisions applying labels to assets**.
 
-### Định nghĩa hierarchy (YAML minh họa)
+### Hierarchy definition (illustrative YAML)
 
 ```yaml
 classification_scheme:
@@ -327,9 +327,9 @@ dimensions:
   retention: "independent_governance_policy"
 ```
 
-Mục `rank` chỉ là thứ tự **trên trục confidentiality**. `unknown_status_action` thể hiện ý tưởng bảo vệ khi chưa xác định được nhãn; cách xử lý thực tế phụ thuộc mức rủi ro và chính sách nghiệp vụ.
+The `rank` field is only an ordering **on the confidentiality axis**. `unknown_status_action` expresses the idea of protecting data when labels are undetermined; actual handling depends on risk level and business policy.
 
-### Bản ghi đã gắn nhãn cho tài sản
+### Labeled record for an asset
 
 ```yaml
 asset_id: SUPPORT-IDENTITY-IMAGE-001
@@ -379,16 +379,16 @@ review:
   evidence_ref: null
 ```
 
-**Lưu ý quan trọng:** trong mẫu, `classification.status: REVIEW_REQUIRED` và `review.status: PENDING` cho biết **chưa có phê duyệt cuối cùng**. Không được xem các giá trị vai trò, policy hoặc processor là bằng chứng hệ thống đã cấp quyền hoặc đã triển khai. Phải xác minh metadata, cấu hình, hợp đồng và kiểm thử đúng phiên bản.
+**Important note:** in the sample, `classification.status: REVIEW_REQUIRED` and `review.status: PENDING` indicate **there is no final approval yet**. Role, policy, or processor values must not be treated as proof that the system has granted access or deployed controls. Metadata, configuration, contracts, and tests of the exact version must be verified.
 
-`retention_policy_ref` chỉ tham chiếu chính sách; không tự đặt thời hạn giữ vì data label `RESTRICTED`.
+`retention_policy_ref` only references a policy; do not set retention duration solely because the data label is `RESTRICTED`.
 
-## 11. Pseudocode: tổng hợp nhãn và kiểm tra chia sẻ
+## 11. Pseudocode: combining labels and checking sharing
 
-Mã giả dưới đây minh họa **hai giai đoạn tách biệt**: sinh nhãn cho output và ra quyết định có được xuất output hay không.
+The pseudocode below illustrates **two separate stages**: generating an output label and deciding whether the output may be released.
 
 ```python
-# Pseudocode minh họa, không dùng trực tiếp cho production.
+# Illustrative pseudocode, not for direct production use.
 RANK = {
     "PUBLIC": 0,
     "INTERNAL": 1,
@@ -403,17 +403,17 @@ def provisional_classification(source_metadata):
     if any(s.classification_status != "APPROVED" for s in source_metadata):
         return {"status": "REVIEW_REQUIRED"}
 
-    # Chỉ lấy rank cao nhất trong cùng thang confidentiality.
+    # Only take the highest rank within the same confidentiality scale.
     level = max(source_metadata, key=lambda s: RANK[s.level]).level
 
-    # Không chỉ gộp level; giữ các hạn chế nguồn.
+    # Do not merge only level; preserve source restrictions.
     compartments = set().union(*(s.compartments for s in source_metadata))
     tenant_ids = {s.tenant_id for s in source_metadata}
     allowed_purposes = set.intersection(
         *(set(s.allowed_purposes) for s in source_metadata)
     )
 
-    # Việc kết hợp khác tenant không được mặc nhiên hợp lệ.
+    # Cross-tenant combination is not valid by default.
     if len(tenant_ids) != 1 or not allowed_purposes:
         return {"status": "REVIEW_REQUIRED"}
 
@@ -451,272 +451,272 @@ def can_release(subject, asset, action, destination, purpose):
     return True
 ```
 
-### Giới hạn của ví dụ
+### Limitations of the example
 
-- `max(...)` chỉ áp dụng cho **cùng hệ phân cấp mức bí mật** và không xét độ nhạy cảm mới do suy luận; output có thể cần **nâng mức** sau review.
-- `set.intersection(...)` là một ví dụ bảo thủ về purpose của nhiều nguồn. Quy tắc đúng cần phản ánh chính sách và quan hệ pháp lý, không nhất thiết là phép giao đơn giản trong mọi hệ thống.
-- `compartments` hợp nhất không có nghĩa mọi người có quyền trong cả hai dự án được phép JOIN hai nguồn. Chính sách kết hợp phải xét rõ trước khi tạo output.
-- Nhãn `PROVISIONAL` **không phải trạng thái được phép chia sẻ rộng**. Chỉ sau đánh giá/phê duyệt mới có `APPROVED` cho scope cụ thể.
-- Thuộc tính `tenant_id`, `classification` và `purpose` phải lấy từ nguồn có thẩm quyền, không tin những giá trị do client tự gửi.
-- Production còn phải xử lý thay đổi quyền giữa lúc kiểm tra và sử dụng, giới hạn cache, lỗi từ metadata/PDP, audit và các đường truy cập trực tiếp vào object.
+- `max(...)` applies only to **the same confidentiality hierarchy** and does not account for new sensitivity from inference; the output may need **escalation** after review.
+- `set.intersection(...)` is a conservative example for purposes across multiple sources. Proper rules must reflect policy and legal relationships, not necessarily simple set intersection in every system.
+- Merged `compartments` do not mean everyone authorized in both projects is allowed to JOIN the two sources. Combination policies must be explicitly checked before producing output.
+- A `PROVISIONAL` label **is not an approved state for broad sharing**. Only after assessment/approval is `APPROVED` granted for a specific scope.
+- Attributes `tenant_id`, `classification`, and `purpose` must come from authoritative sources; never trust values submitted by clients.
+- Production must also handle permission changes between check and use, cache limits, metadata/PDP failures, auditing, and direct object access paths.
 
-## 12. Nhãn đi qua data map và điểm xuất như thế nào?
+## 12. How do labels flow through data maps and egress points?
 
-Phân cấp nhãn phải xuất hiện tại **mọi nơi có thể thay đổi người nhận hoặc phạm vi truy cập**: UI, API, file export, webhook, message broker, ETL, analytics, AI, log và backup.
+Label hierarchy must appear at **every place that can change recipients or access scope**: UI, APIs, file exports, webhooks, message brokers, ETL, analytics, AI, logs, and backups.
 
 ```mermaid
 flowchart LR
-  SRC["Data source / record / field có nhãn"] --> MIN["Minimize / filter / project"]
+  SRC["Labeled data source / record / field"] --> MIN["Minimize / filter / project"]
   MIN --> TRANS["Transform / derive"]
-  TRANS --> META["Gắn source lineage và output label"]
-  META --> PDP{"PDP: nhãn + scope + purpose + action + đích?"}
-  PDP -- "Deny / review" --> STOP["Chặn xuất hoặc giữ kiểm soát"]
-  PDP -- "Allow" --> PEP["PEP tại API/job/event/export"]
-  PEP --> DEST["Người nhận / processor được duyệt"]
-  PEP -. "Audit metadata tối thiểu" .-> LOG["Log và trace đã làm sạch"]
-  DEST --> LIFE["Retention, quyền, bản sao và xóa"]
+  TRANS --> META["Attach source lineage and output label"]
+  META --> PDP{"PDP: label + scope + purpose + action + destination?"}
+  PDP -- "Deny / review" --> STOP["Block export or maintain controls"]
+  PDP -- "Allow" --> PEP["PEP at API/job/event/export"]
+  PEP --> DEST["Approved recipient / processor"]
+  PEP -. "Minimal audit metadata" .-> LOG["Sanitized logs and traces"]
+  DEST --> LIFE["Retention, permissions, copies, and deletion"]
 ```
 
-Một API có thể lấy object nhãn `RESTRICTED`, tạo response chỉ chứa `verification_status` rồi cung cấp cho đối tác đã được phép. Cần đánh giá **bản response** và mục đích; không nên gửi luôn ảnh giấy tờ và hy vọng đối tác bỏ qua phần dư. Ngược lại, nếu backend trả đủ thông tin định danh nhưng frontend chỉ che khi hiển thị, **điểm xuất đã bị vượt qua với dữ liệu gốc**.
+An API may fetch a `RESTRICTED` object, build a response containing only `verification_status`, and deliver it to an authorized partner. The **response** and purpose must be assessed; do not send the full ID image hoping the partner ignores the extra part. Conversely, if the backend returns full identity info and the frontend merely hides it visually, **the egress point has already been bypassed with original data**.
 
-### Mã hóa không thay thế nhãn và purpose
+### Encryption does not replace labels and purpose
 
-HTTPS/TLS hoặc mã hóa lưu trữ bảo vệ dữ liệu trong một số giai đoạn, nhưng không tự trả lời ai được giải mã, có được dùng cho mục đích mới hoặc có được giữ bản sao trong hệ thống BI. Label hierarchy phải gắn với **quyết định cho phép và biện pháp giảm dữ liệu**.
+HTTPS/TLS or encryption at rest protects data in certain stages, but does not answer who may decrypt, whether it may be used for a new purpose, or whether a copy may be kept in a BI system. Label hierarchy must tie into **authorization decisions and data minimization measures**.
 
-## 13. Label hierarchy và data minimization
+## 13. Label hierarchy and data minimization
 
-**Nâng nhãn** không phải phương án duy nhất để giảm rủi ro. Nếu bộ phận nhận chỉ cần hai trường, hãy **giảm dữ liệu** thay vì yêu cầu cấp quyền rộng hơn cho toàn bộ nguồn.
+**Raising a label** is not the only way to reduce risk. If a receiving team only needs two fields, **minimize the data** instead of requesting broader permissions across the entire source.
 
-| Mục đích | Dữ liệu sẵn có | Đầu ra tối thiểu hợp lý | Vai trò của nhãn |
+| Purpose | Available data | Reasonable minimal output | Role of label |
 | --- | --- | --- | --- |
-| Gửi thông báo giao hàng | Hồ sơ khách hàng đầy đủ | Địa chỉ nhận phù hợp, mã đơn, nội dung cần gửi | Ngăn đưa giấy tờ định danh sang provider thông báo |
-| Xem trạng thái xác minh | File scan, OCR text và trạng thái | Mã hồ sơ, trạng thái đã kiểm chứng | Bản scan giữ nhãn cao; bản trạng thái đánh giá riêng |
-| Báo cáo hiệu suất hỗ trợ | Ticket, file, thông tin liên hệ | Số lượng ticket theo thời gian/nhóm | Kiểm tra aggregation, nhóm nhỏ và quyền xuất |
-| Chẩn đoán lỗi ứng dụng | Request body, token, user ID | Correlation ID, mã lỗi, thời điểm | Không log raw dữ liệu nhạy cảm; bảo vệ log theo nội dung |
-| RAG trả câu trả lời trợ giúp | Hàng nghìn tài liệu các tenant | Chunk đúng quyền và cần cho câu hỏi | Lọc quyền nguồn trước retrieval và giữ nhãn trên chunk |
-| Test phân quyền | Hồ sơ production | Danh tính giả, dữ liệu tổng hợp có rủi ro thấp | Không hạ nhãn production copy chỉ vì đổi môi trường |
+| Send delivery notification | Full customer profile | Appropriate delivery address, order ID, message content | Prevent sending ID documents to notification provider |
+| View verification status | Scan file, OCR text, and status | Case ID, verified status | Scan keeps high label; status version assessed separately |
+| Support performance report | Tickets, files, contact info | Ticket counts by time/group | Check aggregation, small groups, and export rights |
+| Application error diagnostics | Request body, token, user ID | Correlation ID, error code, timestamp | Do not log raw sensitive data; protect logs by content |
+| RAG returning help answers | Thousands of documents across tenants | Authorized chunks needed for the question | Filter source permissions before retrieval and keep chunk labels |
+| Authorization testing | Production records | Synthetic identities, low-risk synthetic data | Do not downgrade production copies just because environment changed |
 
-Minimization cần thực hiện **trước khi dữ liệu rời ranh giới tin cậy**. Masking ở giao diện đích không xóa được raw input mà processor đã nhận. Redaction phải xóa thực nội dung khỏi bản xuất, bao gồm text layer, metadata và object nhúng nếu liên quan.
+Minimization must happen **before data leaves the trust boundary**. Masking in the destination UI does not erase raw input already received by a processor. Redaction must genuinely remove content from the export, including text layers, metadata, and embedded objects where relevant.
 
-### Khi dữ liệu kết hợp làm tăng rủi ro
+### When combining data increases risk
 
-Một báo cáo tính tổng có thể làm giảm chi tiết, nhưng JOIN thêm bảng định danh có thể làm tăng rủi ro. Vì vậy:
+An aggregation report may reduce detail, yet JOINing an identity table can increase risk. Therefore:
 
-- Xem xét **source fields thực tế**, không chỉ tên dataset.
-- Kiểm tra những ràng buộc purpose, tenant, consent/cơ sở xử lý theo quy định áp dụng.
-- Đánh giá nội dung output và suy luận có thể thực hiện từ output.
-- Hạn chế filter/export và các truy vấn kết hợp có thể tiết lộ nhóm nhỏ.
-- Ghi phiên bản transform/model để tái đánh giá khi đầu ra thay đổi.
+- Inspect **actual source fields**, not just dataset names.
+- Verify constraints on purpose, tenant, and consent/lawful basis under applicable rules.
+- Evaluate output content and inferences possible from the output.
+- Restrict filters/exports and combined queries that can reveal small groups.
+- Record transform/model versions to re-evaluate when outputs change.
 
-## 14. Nhãn, retention và xóa dữ liệu
+## 14. Labels, retention, and data deletion
 
-Một hiểu lầm phổ biến là “`RESTRICTED` phải giữ lâu nhất” hoặc “`PUBLIC` có thể giữ vô thời hạn”. **Nhãn bí mật không quyết định retention.** Thời hạn lưu phụ thuộc mục đích, nghĩa vụ, nhu cầu nghiệp vụ đã xác định, sự kiện kết thúc và chính sách được phê duyệt.
+A common misconception is "`RESTRICTED` must be kept the longest" or "`PUBLIC` can be kept indefinitely." **Confidentiality labels do not determine retention.** Retention periods depend on purpose, obligations, defined business needs, end triggers, and approved policies.
 
-Một hồ sơ quản trị nên lưu:
+A governance record should track:
 
-- **Mục đích hiện hành và đầu mối:** activity ID, business owner, data owner.
-- **Sự kiện bắt đầu và kết thúc:** hoàn tất yêu cầu, đóng giao dịch, hết nghĩa vụ liên quan.
-- **Retention policy reference:** quy tắc nào áp dụng cho dữ liệu nguồn và từng bản dẫn xuất.
-- **Bản sao liên quan:** log, cache, OCR, search index, báo cáo, backup, processor/subprocessor.
-- **Quyền xóa và restore:** ai được thực hiện, cơ chế xác minh, ngoại lệ hợp lệ.
-- **Tác động của đổi nhãn:** chuyển quyền, giới hạn export, thay đổi người nhận; retention chỉ đổi khi có lý do/chính sách tương ứng.
+- **Active purpose and contact points:** activity ID, business owner, data owner.
+- **Start and end triggers:** request completion, transaction closure, end of relevant obligations.
+- **Retention policy reference:** which rule applies to source data and each derived copy.
+- **Related copies:** logs, caches, OCR, search indexes, reports, backups, processors/subprocessors.
+- **Deletion and restore permissions:** who can execute, verification mechanism, valid exceptions.
+- **Impact of label changes:** permission shifts, export limits, recipient changes; retention only changes with corresponding rationale/policy.
 
-Khi nguồn được xóa hoặc sửa, hệ thống cần tra lineage để xác định những dẫn xuất phải xóa, cập nhật, hạn chế hoặc tiếp tục lưu trong phạm vi nghĩa vụ hợp lệ. Không tự khẳng định tất cả bản sao được xóa ngay nếu backup có lịch giữ riêng hoặc file đã tải ra khỏi hệ thống nằm ngoài khả năng thu hồi trực tiếp.
+When source data is deleted or modified, systems must trace lineage to identify derived assets to delete, update, restrict, or continue retaining under valid obligations. Do not claim all copies are deleted immediately if backups have separate schedules or downloaded files are outside direct recall capability.
 
-### Cơ chế sau restore
+### Post-restore mechanism
 
-Backup có thể khôi phục lại dữ liệu gốc hoặc nhãn cũ. Runbook restore cần **tái áp dụng các quyết định phân loại, quyền, xóa và retention** đã thay đổi sau thời điểm snapshot. Không được để dữ liệu bị thu hồi hoặc đã xóa theo chính sách xuất hiện lại ở endpoint public chỉ vì phục hồi từ backup.
+Backups can restore original data or old labels. Restore runbooks must **re-apply classification, permission, deletion, and retention decisions** that changed after the snapshot timestamp. Data that was revoked or validly deleted per policy must not reappear on a public endpoint just because of a backup restore.
 
-## 15. Label hierarchy cho log, backup và môi trường kiểm thử
+## 15. Label hierarchy for logs, backups, and test environments
 
-### Log và telemetry
+### Logs and telemetry
 
-Log có thể chứa ID, query, cookie, token, file path, OCR text, request body hoặc prompt. Một log `INTERNAL` không nên được giữ nhãn thấp nếu nội dung thực tế chứa dữ liệu `RESTRICTED`. Nên:
+Logs may contain IDs, queries, cookies, tokens, file paths, OCR text, request bodies, or prompts. An `INTERNAL` log must not keep a low label if its actual content contains `RESTRICTED` data. Best practices:
 
-- Loại bỏ payload/secret tại nguồn trước khi gửi collector.
-- Ghi metadata audit đủ dùng, như actor ID được bảo vệ, resource ID, action, policy version, decision và thời điểm.
-- Phân loại log theo nội dung có thể tồn tại, người nhận và khả năng liên kết.
-- Giới hạn quyền nhóm vận hành, retention của log và khả năng export của provider monitoring.
-- Kiểm thử đường lỗi, debug mode, retry và tracing vì chúng dễ ghi thông tin bị bỏ sót.
+- Strip payloads/secrets at the source before sending to collectors.
+- Record sufficient audit metadata, such as protected actor ID, resource ID, action, policy version, decision, and timestamp.
+- Classify logs by potentially present content, recipients, and linkability.
+- Restrict operations team access, log retention, and export capabilities of monitoring providers.
+- Test error paths, debug mode, retries, and tracing because they commonly capture overlooked data.
 
-### Backup, snapshot và archive
+### Backups, snapshots, and archives
 
-Backup thường là **bản sao** nên phải có kiểm soát tương xứng với nội dung nguồn. Mã hóa, quản lý khóa, quyền restore/download, khu vực lưu, retention và khả năng xóa theo chính sách cần được kiểm tra. Nhãn chỉ có giá trị nếu có **quyền được cưỡng chế** ở kho backup, không phải chỉ một tag trong catalog.
+Backups are **copies** and must carry controls commensurate with source content. Encryption, key management, restore/download rights, storage region, retention, and policy-driven deletion capabilities must be checked. A label only has value if there are **enforced permissions** on the backup store, not merely a catalog tag.
 
-### Test/staging và dữ liệu giả
+### Test/staging and synthetic data
 
-Đưa bảng `RESTRICTED` từ production sang staging không làm dữ liệu trở thành `INTERNAL`. Môi trường có thể có nhân sự và vendor khác, nên cần đánh giá mục đích và điểm xuất riêng. Ưu tiên **synthetic data** với schema, điều kiện nghiệp vụ và phân phối phù hợp; nếu dùng bản đã biến đổi từ production, phải đánh giá khả năng tái định danh và mapping còn tồn tại.
+Moving a `RESTRICTED` table from production to staging does not make the data `INTERNAL`. The environment may involve different staff and vendors, so purpose and egress points must be evaluated separately. Prefer **synthetic data** with appropriate schema, business conditions, and distributions; if using transformed production versions, assess re-identifiability and remaining mapping tables.
 
-### Processor/subprocessor
+### Processors/subprocessors
 
-Khi chia sẻ dữ liệu với SaaS, OCR, AI hoặc monitoring, cần liên kết nhãn và mục đích với **bên nhận thực tế, dữ liệu tối thiểu, vùng xử lý, quyền hỗ trợ, retention, log và xóa**. Chứng nhận của vendor không chứng minh mọi luồng đã được phê duyệt; hợp đồng và bằng chứng kỹ thuật phải phù hợp hoạt động xử lý cụ thể.
+When sharing data with SaaS, OCR, AI, or monitoring tools, link labels and purposes with **actual recipients, minimal data, processing region, support access, retention, logs, and deletion**. Vendor certifications do not prove every flow is approved; contracts and technical evidence must match the specific processing activity.
 
-## 16. Nhãn trong RAG, embedding và nội dung do AI tạo
+## 16. Labels in RAG, embeddings, and AI-generated content
 
-Một ứng dụng RAG có thể biến tài liệu `RESTRICTED` thành các chunk và embedding. Nếu chunk mất nhãn, công cụ retrieval có thể trả nội dung dù người dùng không có quyền trên tài liệu gốc.
+A RAG application may turn `RESTRICTED` documents into chunks and embeddings. If chunks lose their labels, the retrieval engine may return content even though the user lacks permission on the original document.
 
-### Truyền nhãn và kiểm tra trước retrieval
+### Label propagation and pre-retrieval filtering
 
 ```mermaid
 flowchart TD
-  DOC["Tài liệu nguồn: nhãn, owner, tenant, ACL, purpose"] --> CHUNK["Chunking / embedding"]
-  CHUNK --> INDEX["Index: source ID, version, label, ACL và scope"]
-  USER["Người dùng + workflow"] --> QUERY["Query / retrieval request"]
-  QUERY --> CHECK["Xác thực và kiểm tra tenant/purpose"]
-  INDEX --> FILTER["Lọc chunk và xác minh quyền nguồn"]
+  DOC["Source document: label, owner, tenant, ACL, purpose"] --> CHUNK["Chunking / embedding"]
+  CHUNK --> INDEX["Index: source ID, version, label, ACL, and scope"]
+  USER["User + workflow"] --> QUERY["Query / retrieval request"]
+  QUERY --> CHECK["Authenticate and check tenant/purpose"]
+  INDEX --> FILTER["Filter chunks and verify source permissions"]
   CHECK --> FILTER
-  FILTER --> CONTEXT["Chỉ nội dung đã được phép vào prompt"]
-  CONTEXT --> MODEL["Model sinh câu trả lời"]
-  MODEL --> OUTPUT["Đánh giá output, trích dẫn và cache"]
-  OUTPUT --> AUDIT["Audit metadata / retention / xử lý xóa"]
+  FILTER --> CONTEXT["Only authorized content enters prompt"]
+  CONTEXT --> MODEL["Model generates answer"]
+  MODEL --> OUTPUT["Assess output, citations, and cache"]
+  OUTPUT --> AUDIT["Audit metadata / retention / deletion handling"]
 ```
 
-Một người có clearance `RESTRICTED` nhưng không được phân công ticket vẫn không được xem chunk của ticket đó. Cần **filter theo tenant/ACL/purpose trước khi đưa nội dung vào prompt**; không thể dùng prompt instruction để thay thế phân quyền.
+A user with `RESTRICTED` clearance who is not assigned to a ticket must still not see chunks from that ticket. **Filter by tenant/ACL/purpose before putting content into the prompt**; prompt instructions cannot replace access control.
 
-### Nhãn cho câu trả lời và cache
+### Labels for answers and caches
 
-Câu trả lời AI có thể giữ hoặc suy ra thông tin nhạy cảm từ nhiều nguồn. Không tự gắn `PUBLIC` vì nội dung được model viết lại. Khi cache output, cần gắn phạm vi người dùng/tenant, nguồn, policy version và điều kiện hết hạn; một khóa cache dựa riêng vào câu hỏi có thể làm nội dung của người A hiện cho người B.
+AI answers can retain or infer sensitive information from multiple sources. Do not auto-assign `PUBLIC` because the content was rewritten by a model. When caching outputs, bind user/tenant scope, sources, policy version, and expiration conditions; a cache key based solely on the question could expose Person A's content to Person B.
 
-Khi tài liệu bị đổi nhãn, thu hồi quyền hoặc xóa, cần invalidation/reindex những chunk, embedding, snippet, summary và cache liên quan theo lineage. Vector không tự động là dữ liệu ẩn danh và phải được đánh giá về khả năng suy luận, truy vấn hoặc tái nhận dạng trong bối cảnh cụ thể.
+When a document is relabeled, has permissions revoked, or is deleted, related chunks, embeddings, snippets, summaries, and caches must be invalidated/reindexed via lineage. Vectors are not automatically anonymous data and must be assessed for inference, querying, or re-identification in context.
 
-### Dữ liệu gửi tới provider AI
+### Data sent to AI providers
 
-Một cuộc gọi model có thể là **điểm xuất** tới processor hoặc bên nhận khác. Trước khi gửi cần xác minh mục đích, loại input, điều kiện lưu và sử dụng để huấn luyện/cải thiện dịch vụ, subprocessors, khu vực xử lý và khả năng xóa. Nhãn chỉ là **một điều kiện** của quyết định; phải áp minimization và chính sách bên nhận.
+A model call can be an **egress point** to a processor or external recipient. Before sending, verify purpose, input types, storage and training/service-improvement terms, subprocessors, processing regions, and deletion capability. Labels are only **one condition** of the decision; minimization and recipient policies must be applied.
 
-## 17. Quy trình xây dựng và vận hành label hierarchy
+## 17. Process for building and operating label hierarchy
 
-Một quy trình triển khai khả thi gồm:
+A feasible implementation process includes:
 
-1. **Xác định phạm vi:** nhóm dữ liệu, quy trình, hệ thống, ranh giới pháp lý và nghiệp vụ áp dụng.
-2. **Định nghĩa các cấp:** tiêu chí nhận biết, tác động khi lộ, kiểm soát và ví dụ rõ ràng; tránh tên mơ hồ.
-3. **Thiết kế thuộc tính bổ sung:** tenant, compartments, data category, purpose, action, processing location, retention.
-4. **Quy định thẩm quyền:** ai gắn nhãn, xét lại, hạ nhãn, phê duyệt export và xử lý ngoại lệ.
-5. **Đăng ký taxonomy version:** mã label ổn định, migration và khả năng tương thích giữa hệ thống.
-6. **Đưa nhãn vào inventory:** gắn nguồn, owner, trường/tài liệu, nhãn và trạng thái đánh giá.
-7. **Kết nối lineage/data map:** nguồn → transform → output → điểm xuất → processor/bản sao.
-8. **Triển khai PEP:** API, job, queue, data warehouse, search và nơi phục vụ file phải cưỡng chế quyền.
-9. **Thiết lập tối thiểu hóa:** chọn trường, masking/redaction và điều kiện duyệt bản xuất.
-10. **Kiểm thử:** dữ liệu giả có nhiều nhãn/tenant, trường hợp nâng/hạ nhãn, direct object access và log.
-11. **Giám sát:** báo sai nhãn, thiếu nhãn, output không có ACL, thay schema/provider, dữ liệu lọt qua log.
-12. **Tái đánh giá:** khi mục đích, loại dữ liệu, người nhận, luật/chính sách hoặc công nghệ thay đổi.
+1. **Define scope:** data groups, processes, systems, legal and business boundaries that apply.
+2. **Define tiers:** recognition criteria, exposure impact, controls, and clear examples; avoid ambiguous names.
+3. **Design additional attributes:** tenant, compartments, data category, purpose, action, processing location, retention.
+4. **Assign authority:** who labels, reviews, downgrades, approves exports, and handles exceptions.
+5. **Register taxonomy versions:** stable label codes, migration, and cross-system compatibility.
+6. **Populate labels in inventory:** attach source, owner, fields/documents, label, and assessment state.
+7. **Connect lineage/data map:** source → transform → output → egress points → processors/copies.
+8. **Deploy PEPs:** APIs, jobs, queues, data warehouses, search, and file serving points must enforce permissions.
+9. **Establish minimization:** field selection, masking/redaction, and export approval conditions.
+10. **Test:** synthetic data with mixed labels/tenants, escalation/declassification cases, direct object access, and logs.
+11. **Monitor:** mislabeling, missing labels, outputs lacking ACLs, schema/provider changes, data leaking into logs.
+12. **Re-evaluate:** when purpose, data category, recipients, laws/policies, or technology change.
 
-### Quy trình xử lý dữ liệu chưa có nhãn
+### Workflow for handling unlabeled data
 
-Những trạng thái quản trị ví dụ:
+Example governance states:
 
-| Trạng thái | Ý nghĩa | Cách xử lý khuyến nghị |
+| Status | Meaning | Recommended handling |
 | --- | --- | --- |
-| `UNASSESSED` | Chưa xác định nhãn | Giới hạn chia sẻ nhạy cảm; lên lịch đánh giá |
-| `DETECTED` | Bộ quét đề xuất loại dữ liệu/nhãn | Xác minh ngữ cảnh, độ tin cậy, nguồn |
-| `REVIEW_REQUIRED` | Có mâu thuẫn, thiếu bằng chứng hoặc rủi ro cao | Không tự hạ nhãn; yêu cầu reviewer có thẩm quyền |
-| `APPROVED` | Đã có quyết định gắn nhãn phù hợp phạm vi | Cưỡng chế policy phiên bản tương ứng |
-| `DISPUTED` | Có phản đối/sai lệch về nhãn | Tạm dùng kiểm soát bảo thủ và xử lý xung đột |
-| `SUPERSEDED` | Quyết định/phiên bản cũ bị thay thế | Migration tài sản và cập nhật downstream |
+| `UNASSESSED` | Label not yet determined | Restrict sensitive sharing; schedule assessment |
+| `DETECTED` | Scanner suggested data category/label | Verify context, confidence, source |
+| `REVIEW_REQUIRED` | Conflict, missing evidence, or high risk | Do not auto-downgrade; require authorized reviewer |
+| `APPROVED` | Valid labeling decision within scope | Enforce corresponding policy version |
+| `DISPUTED` | Objection/discrepancy over label | Apply conservative interim controls and resolve conflict |
+| `SUPERSEDED` | Old decision/version replaced | Migrate assets and update downstream |
 
-Trạng thái này **không** phải các cấp trong hierarchy, và không thể sắp xếp `REVIEW_REQUIRED < PUBLIC`. Nó là chiều trạng thái đánh giá độc lập.
+These statuses are **not** tiers in the hierarchy, and one cannot order `REVIEW_REQUIRED < PUBLIC`. They form an independent assessment-state dimension.
 
-## 18. Kiểm thử cho label hierarchy
+## 18. Testing for label hierarchy
 
-Bộ kiểm thử cần kết hợp các trường hợp được phép và bị từ chối, thay vì chỉ xác nhận có nhãn trong UI.
+Test suites must combine allow and deny cases, rather than merely checking that a label appears in the UI.
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Dữ liệu `CONFIDENTIAL` gắn với tenant A được tài khoản tenant B đọc | `DENY`, dù clearance tương đương |
-| Người dự án Alpha đọc tài liệu cùng cấp của Beta | `DENY` nếu không có compartment Beta |
-| File kết hợp `INTERNAL` và `RESTRICTED` mà chưa được kiểm chứng giảm nhạy cảm | Output không tự hạ dưới `RESTRICTED` và phải đánh giá ràng buộc khác |
-| JOIN hai nguồn khác purpose/tenant | `DENY/REVIEW` nếu không có cơ sở xử lý kết hợp |
-| Đầu ra OCR từ ảnh giấy tờ | Giữ bảo vệ tương xứng, không tự thành `PUBLIC` |
-| Summary ngắn chứa thông tin cá nhân nhạy cảm | Đánh giá nội dung thực; nhãn có thể vẫn cao |
-| PDF được che bằng hình vẽ nhưng text layer còn số định danh | Kiểm thử redaction thất bại; không hạ nhãn |
-| Báo cáo tổng hợp có thể lọc xuống nhóm một người | Không tự công bố; kiểm tra rủi ro suy luận |
-| Người được phân công xem bản masked | `ALLOW_MASKED` nếu mọi điều kiện đúng |
-| Cùng người tải file raw nhưng thiếu quyền export | `DENY` dù đã xem bản masked |
-| Thiếu nhãn hoặc metadata nguồn không đọc được | `REVIEW_REQUIRED/DENY` theo kênh rủi ro, không mặc định `PUBLIC` |
-| API thêm một trường nhạy cảm sau nâng cấp schema | Contract test phát hiện; review nhãn/field allowlist |
-| Job gửi log chứa token hoặc identity document | Sanitizer/chính sách log phát hiện và ngăn raw nội dung đi tiếp |
-| RAG trả chunk không thuộc quyền người dùng | Chặn trước prompt, không tiết lộ snippet/citation |
-| Nguồn bị nâng nhãn, cache/downstream vẫn phục vụ bản cũ | Invalidation/review policy, giới hạn truy cập đúng |
-| Processor/subprocessor mới nhận dữ liệu nhạy cảm | Review dữ liệu, hợp đồng, purpose và đích trước khi mở egress |
-| Báo cáo đã redaction đúng bản/version được phê duyệt | `ALLOW` đúng người nhận và phạm vi chia sẻ |
-| Khôi phục backup làm sống lại nhãn/ACL cũ | Phải áp lại trạng thái phân loại/quyền hiện hành và xử lý xóa |
-| Dữ liệu đã hết retention nhưng thuộc mức cao | Xử lý lưu/xóa theo policy, không giữ vĩnh viễn vì nhãn |
-| Dữ liệu công khai nhưng mission-critical bị sửa trái phép | Phát hiện qua kiểm soát integrity/ghi sửa riêng, không chỉ confidentiality |
+| `CONFIDENTIAL` data bound to tenant A read by tenant B account | `DENY`, even with equivalent clearance |
+| Project Alpha user reads same-tier Beta document | `DENY` if lacking Beta compartment |
+| File combining `INTERNAL` and `RESTRICTED` without verified sensitivity reduction | Output does not auto-drop below `RESTRICTED` and other constraints must be assessed |
+| JOIN two sources with different purpose/tenant | `DENY/REVIEW` if no combined processing basis exists |
+| OCR output from ID document image | Maintain commensurate protection, do not auto-become `PUBLIC` |
+| Short summary containing sensitive personal info | Evaluate actual content; label may remain high |
+| PDF covered with drawn shapes while text layer retains ID number | Redaction test fails; do not downgrade |
+| Aggregated report filterable down to a single-person group | Do not auto-publish; assess inference risk |
+| Assigned user views masked version | `ALLOW_MASKED` if all conditions are met |
+| Same user downloads raw file without export permission | `DENY` despite having viewed masked version |
+| Missing label or unreadable source metadata | `REVIEW_REQUIRED/DENY` on risky channels, do not default to `PUBLIC` |
+| API adds a sensitive field after schema upgrade | Contract test catches it; review label/field allowlist |
+| Job sends logs containing tokens or identity documents | Sanitizer/log policy catches and blocks raw content from propagating |
+| RAG returns chunk outside user's permissions | Blocked before prompt, do not leak snippet/citation |
+| Source escalated while cache/downstream still serves old version | Invalidation/review policy, enforce proper access restrictions |
+| New processor/subprocessor receives sensitive documents | Review data, contract, purpose, and destination before opening egress |
+| Properly redacted report of approved version | `ALLOW` to right recipients and sharing scope |
+| Backup restore revives old labels/ACLs | Must re-apply current classification/permissions and process deletions |
+| Data past retention yet at high tier | Process retention/deletion per policy, do not keep forever because of label |
+| Public yet mission-critical data tampered with | Detected via separate integrity/write-audit controls, not confidentiality alone |
 
-### Chỉ số chất lượng chính sách
+### Policy quality metrics
 
-- Tỷ lệ tài sản có level, version, owner, trạng thái review và lý do gán.
-- Tỷ lệ schema/field nhạy cảm có gắn nhãn và kiểm tra khi thay đổi.
-- Tỷ lệ dẫn xuất có lineage và chính sách kế thừa/đánh giá lại nhãn.
-- Số điểm xuất, query hoặc job sử dụng label nhưng bỏ qua purpose/tenant.
-- Tỷ lệ dữ liệu `REVIEW_REQUIRED` được xử lý và thời gian xử lý.
-- Số lỗi hạ nhãn không có phê duyệt hoặc thiếu chứng cứ kiểm tra bản xuất.
-- Tỷ lệ log/backup/test/AI index được kiểm kê và phân loại tương ứng.
-- Số lần kiểm thử phát hiện trả dữ liệu sai nhãn hoặc ACL.
+- Percentage of assets with level, version, owner, review state, and assignment rationale.
+- Percentage of sensitive schemas/fields labeled and checked on change.
+- Percentage of derived assets with lineage and inheritance/re-evaluation policies.
+- Number of egress points, queries, or jobs using labels while ignoring purpose/tenant.
+- Percentage of `REVIEW_REQUIRED` data resolved and turnaround time.
+- Number of unapproved downgrades or missing export verification evidence.
+- Percentage of logs/backups/tests/AI indexes inventoried and classified accordingly.
+- Number of test runs catching wrong labels or ACLs returned.
 
-Các số đo có thể giúp theo dõi độ phủ nhưng **không thay thế kiểm chứng nội dung thực tế** và đánh giá rủi ro. Việc điền giá trị `APPROVED` vào catalog không đồng nghĩa đã áp quyền ở API hoặc storage.
+Measurements help track coverage but **do not replace actual content verification** and risk evaluation. Populating `APPROVED` in the catalog does not prove permissions are enforced at APIs or storage.
 
-## 19. Sai lầm thường gặp
+## 19. Common pitfalls
 
-1. **Chỉ tạo một enum nhãn:** không có mô tả, tiêu chí, chủ sở hữu và policy thực thi thống nhất.
-2. **Dùng số rank cho mọi điều kiện:** bỏ qua compartment, tenant, purpose và ràng buộc bên nhận.
-3. **Cho người có clearance cao đọc toàn bộ dữ liệu:** quên need-to-know, quan hệ nghiệp vụ và quyền hành động.
-4. **Coi chưa gắn nhãn là `PUBLIC`:** hệ thống mất metadata sẽ mở chia sẻ rộng hơn.
-5. **Tự động hạ nhãn sau OCR, dịch, summary hoặc embedding:** đầu ra có thể giữ và suy ra thông tin nguồn.
-6. **Hạ nhãn bản gốc khi chỉ bản redaction an toàn:** làm hỏng quyền trên nguồn và các bản copy khác.
-7. **Masking chỉ ở frontend:** response API, export khác và log vẫn chứa dữ liệu raw.
-8. **Bỏ quên metadata của file:** comment, text layer, thumbnail hoặc file nhúng chứa dữ liệu không được làm sạch.
-9. **Dùng label làm retention:** giữ quá lâu hoặc xóa sai dữ liệu còn có mục đích/nghĩa vụ.
-10. **Không truyền nhãn qua ETL, event và RAG:** output mất ACL và trở thành đường rò rỉ.
-11. **Không kiểm tra nhãn ở backup/test:** restore hoặc bản sao staging mở dữ liệu trái phép.
-12. **Gộp nhiều dự án/tenant bằng nhãn cao hơn:** vẫn có thể vi phạm phạm vi chia sẻ và mục đích.
-13. **Tin metadata từ client:** người gọi sửa `classification`, `tenant_id` hoặc `purpose` để vượt quyền.
-14. **Không quản lý version:** dữ liệu được gắn theo thang cũ nhưng policy mới thay đổi ý nghĩa.
-15. **Dùng chứng nhận vendor thay cho kiểm tra luồng:** không biết processor nhận gì, có log, retention và subprocessor nào.
-16. **Gọi nhãn bảo mật là mức độ trọng yếu:** bỏ sót kiểm soát tính toàn vẹn, sẵn sàng và phục hồi.
+1. **Creating only a label enum:** lacking descriptions, criteria, owners, and unified enforcement policy.
+2. **Using numeric rank for all conditions:** ignoring compartments, tenants, purposes, and recipient constraints.
+3. **Letting high-clearance users read everything:** forgetting need-to-know, business relationships, and action permissions.
+4. **Treating unlabeled as `PUBLIC`:** metadata loss opens wider sharing.
+5. **Auto-downgrading after OCR, translation, summary, or embedding:** outputs can still retain and infer source info.
+6. **Downgrading the original when only a redacted copy is safe:** breaks protection on the source and other copies.
+7. **Masking only in the frontend:** API responses, other exports, and logs still contain raw data.
+8. **Forgetting file metadata:** comments, text layers, thumbnails, or embedded files contain uncleaned data.
+9. **Using labels as retention:** keeping data too long or improperly deleting data still needed for purposes/obligations.
+10. **Failing to propagate labels through ETL, events, and RAG:** outputs lose ACLs and become leak paths.
+11. **Ignoring labels in backups/tests:** restores or staging copies expose data improperly.
+12. **Merging multiple projects/tenants by raising the label:** still violates sharing scope and purpose.
+13. **Trusting client-supplied metadata:** callers alter `classification`, `tenant_id`, or `purpose` to bypass access control.
+14. **Lacking version management:** data was labeled under an old scale whose meaning changed in a new policy.
+15. **Using vendor certifications instead of flow checks:** not knowing what the processor receives, logs, retains, or sends to subprocessors.
+16. **Calling security labels criticality levels:** missing integrity, availability, and recovery controls.
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive practical exercise
 
-Một công ty xây dựng nền tảng hỗ trợ và bán hàng có những tài sản:
+A company builds a support and sales platform with these assets:
 
-- **A — Tài liệu hướng dẫn công khai:** nội dung đã được phê duyệt xuất bản.
-- **B — Ticket hỗ trợ:** có mã hồ sơ, trạng thái và nội dung trao đổi với khách hàng.
-- **C — Ảnh giấy tờ định danh:** chỉ thu trong quy trình xác minh đặc biệt.
-- **D — OCR text:** trích xuất từ C để nhân viên rà soát.
-- **E — `verification_status`:** chỉ phản ánh kết quả xác minh cho hệ thống nghiệp vụ.
-- **F — Báo cáo số lượng ticket:** tổng hợp theo tuần; hỗ trợ filter theo khách hàng.
-- **G — `rag_chunks` và `embeddings`:** tạo từ B/C, chưa có nhãn và metadata tenant.
-- **H — Log và môi trường test:** hiện lưu raw API payload và một bản sao database production.
+- **A — Public guide documents:** content approved for publication.
+- **B — Support tickets:** contains case ID, status, and customer conversation content.
+- **C — Identity document images:** collected only during a special verification process.
+- **D — OCR text:** extracted from C for staff review.
+- **E — `verification_status`:** reflects only the verification outcome for business systems.
+- **F — Ticket count report:** aggregated weekly; supports filtering by customer.
+- **G — `rag_chunks` and `embeddings`:** created from B/C, currently missing labels and tenant metadata.
+- **H — Logs and test environment:** currently storing raw API payloads and a copy of the production database.
 
-Hệ thống dùng hai dự án Alpha/Beta và có nhiều tenant. Nhân viên Alpha được giao ticket của Alpha. Một đối tác chỉ cần trạng thái xác minh, trong khi nhóm BI cần số ticket theo tuần.
+The system uses two projects, Alpha/Beta, and has multiple tenants. Alpha staff are assigned Alpha tickets. A partner needs only the verification status, while the BI team needs weekly ticket counts.
 
-### Yêu cầu
+### Tasks
 
-1. Đề xuất thang nhãn và gán **nhãn tạm thời** cho A–H, giải thích trường hợp cần đánh giá thay vì tự chọn cấp thấp.
-2. Nêu cách truyền level, compartment, tenant, purpose và quyền khi tạo D, E, F, G.
-3. Thiết kế **điểm xuất tối thiểu** cho đối tác nhận E và dashboard F.
-4. Mô tả trường hợp có thể xem xét hạ nhãn bản export sau redaction hoặc aggregation, cùng bằng chứng phải có.
-5. Viết ít nhất ba test âm và hai test dương; xác định xử lý khi nguồn C bị nâng nhãn hoặc xóa.
-6. Giải thích vì sao không thể gộp nhãn C và `MISSION_CRITICAL` thành một rank duy nhất.
+1. Propose a label scale and assign **provisional labels** to A–H, explaining where evaluation is needed instead of picking a low tier.
+2. Explain how to propagate level, compartment, tenant, purpose, and permissions when creating D, E, F, G.
+3. Design **minimal egress points** for the partner receiving E and dashboard F.
+4. Describe when an export copy may be considered for downgrade after redaction or aggregation, along with required evidence.
+5. Write at least three negative tests and two positive tests; define handling when source C is escalated or deleted.
+6. Explain why C's label and `MISSION_CRITICAL` cannot be collapsed into a single rank.
 
-### Gợi ý đáp án
+### Suggested answer key
 
-| Tài sản | Đề xuất hướng đánh giá | Kiểm soát cần thực hiện |
+| Asset | Proposed assessment direction | Controls to implement |
 | --- | --- | --- |
-| **A** | `PUBLIC` nếu đúng bản đã duyệt công bố | Quản trị phát hành, tránh kèm metadata bí mật |
-| **B** | Thường cần phạm vi nội bộ/hạn chế hơn tùy nội dung ticket | Phân quyền theo ticket, tenant, purpose, giảm trường |
-| **C** | Có thể `RESTRICTED` vì nhiều định danh nhạy cảm | Quyền xem bản gốc, export riêng, OCR processor, retention |
-| **D** | Giữ bảo vệ tương xứng với C vì OCR vẫn chứa định danh | Gắn source ID, tenant, ACL, xóa đầu ra và log |
-| **E** | Đầu ra ít thông tin hơn nhưng vẫn liên quan hồ sơ | Chỉ chia sẻ mã yêu cầu và trạng thái; review quyền/nhãn bản xuất |
-| **F** | Có thể phù hợp nhãn thấp hơn nếu tổng hợp an toàn và được duyệt | Chặn filter nhóm nhỏ/tái định danh, kiểm soát người nhận |
-| **G** | Không tự hạ nhãn vì là chunk/vector; chưa có ACL là rủi ro | `REVIEW_REQUIRED`, gắn nguồn, tenant, nhãn; filter trước RAG |
-| **H** | Log/test có thể giữ dữ liệu mức cao/secret | Ngăn raw log, xử lý dữ liệu đã tồn tại, ưu tiên synthetic test |
+| **A** | `PUBLIC` if exact approved release version | Release governance, avoid hidden internal metadata |
+| **B** | Usually needs internal/more restricted scope depending on ticket content | Authorize by ticket, tenant, purpose, minimize fields |
+| **C** | Potentially `RESTRICTED` due to sensitive identifiers | Original view permission, separate export, OCR processor, retention |
+| **D** | Keep protection commensurate with C since OCR retains identifiers | Attach source ID, tenant, ACL, delete outputs and logs |
+| **E** | Lower-detail output yet still case-related | Share only request ID and status; review export rights/labels |
+| **F** | May suit a lower label if safely aggregated and approved | Block small-group/re-identification filters, control recipients |
+| **G** | Do not auto-downgrade since chunks/vectors; missing ACLs is a risk | `REVIEW_REQUIRED`, attach source, tenant, label; filter before RAG |
+| **H** | Logs/tests may hold high-tier data/secrets | Prevent raw logs, remediate existing data, prefer synthetic tests |
 
-**Test âm:** nhân viên Alpha đọc ticket Beta; người được xem bản masked tải C gốc; RAG đưa chunk ngoài tenant vào prompt; log đưa token sang monitoring. **Test dương:** người được phân công xem đúng trường ticket theo quyền; đối tác đã duyệt nhận đúng bản E không chứa số giấy tờ; báo cáo F tổng hợp chỉ được phát hành sau kiểm tra dữ liệu suy luận và phê duyệt.
+**Negative tests:** Alpha staff reading Beta ticket; masked-view user downloading raw C; RAG injecting cross-tenant chunk into prompt; logs sending tokens to monitoring. **Positive tests:** assigned staff viewing permitted ticket fields; approved partner receiving E without document numbers; aggregated F report released only after inference checks and approval.
 
-Khi C bị nâng nhãn hoặc xóa, phải tra lineage tới D, E, G, cache, log, processor và backup. Không mặc định tất cả dẫn xuất được xóa ngay hoặc đều phải giữ: đánh giá purpose/retention riêng và nghĩa vụ áp dụng. Không để dữ liệu vẫn truy xuất được qua chunk hoặc bản export cũ nếu quyền hiện hành không cho phép.
+When C is escalated or deleted, trace lineage to D, E, G, caches, logs, processors, and backups. Do not assume all derived items are deleted immediately or all must be kept: evaluate individual purpose/retention and applicable obligations. Do not allow data to remain retrievable via chunks or old exports if current permissions forbid it.
 
-**Vì sao tách mission-critical?** Một bộ dữ liệu có thể công khai nhưng cực kỳ quan trọng để checkout; một hồ sơ định danh có thể nhạy cảm cao nhưng không phải đầu vào giao dịch thời gian thực. Nhãn confidentiality và mức độ trọng yếu phục vụ **các quyết định bảo vệ khác nhau**.
+**Why separate mission-critical?** A dataset can be public yet critical for checkout; an identity file can be highly sensitive yet not a real-time transaction input. Confidentiality labels and criticality serve **different protection decisions**.
 
-## Ghi nhớ
+## Key takeaways
 
-**Label hierarchy là hệ thống quan hệ và quy tắc giữa các mức bảo vệ dữ liệu, không chỉ là danh sách tên nhãn.** Thang confidentiality có thể có thứ tự như `PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED`, nhưng khi có compartment, tenant, purpose và điều kiện chia sẻ, quan hệ có thể là **thứ tự bộ phận** và không thể quyết định quyền bằng rank đơn lẻ. Tài sản nguồn, bản dẫn xuất, điểm xuất, log, backup, test và dữ liệu AI/RAG đều cần nhãn, lineage và kiểm soát thực thi. Chỉ hạ nhãn bản xuất sau biến đổi/kiểm chứng và phê duyệt có bằng chứng; còn retention và xóa dữ liệu phải theo mục đích, nghĩa vụ cùng vòng đời được xác định riêng.
+**Label hierarchy is a system of relationships and rules among data protection levels, not merely a list of label names.** A confidentiality scale may follow an order such as `PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED`, yet with compartments, tenants, purposes, and sharing conditions, the relation may be a **partial order** and permissions cannot be decided by a single rank. Source assets, derived copies, egress points, logs, backups, tests, and AI/RAG data all require labels, lineage, and enforced controls. Only downgrade exports after verified transformation and evidence-backed approval; retention and deletion must follow separately defined purposes, obligations, and lifecycles.

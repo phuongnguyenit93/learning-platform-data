@@ -1,29 +1,29 @@
-# Form body trong Body Canonicalization cho HMAC Request Authentication
+# Form body in Body Canonicalization for HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hai cách gửi **HTTP form body** thường gặp: `application/x-www-form-urlencoded` và `multipart/form-data`, bao gồm cách mỗi loại biểu diễn giá trị rỗng, giá trị lặp và dữ liệu nhị phân.
-- Giải thích vì sao **body đã parse thành các field** không nhất thiết có cùng bytes với **body nguyên bản được gửi trên wire**; hiểu tác động của dấu `+`, percent-encoding, thứ tự field, charset, dấu xuống dòng và multipart boundary.
-- Thiết kế một hợp đồng **canonical form body** có thể kiểm thử byte-for-byte, giới hạn biểu diễn nhập nhằng và đưa **SHA-256 của raw body** vào canonical request được HMAC-SHA256 ký.
-- Viết Java/JCA để parse nghiêm ngặt `application/x-www-form-urlencoded`, bảo toàn field rỗng, từ chối encoding không chuẩn và tạo/xác minh HMAC tag.
-- Phân biệt **truyền/đọc body**, **kiểm tra cấu trúc form**, **xác minh HMAC**, **chống replay**, **phân quyền** và **idempotency**.
-- Chẩn đoán lỗi qua proxy/gateway, reverse proxy, HTTP framework, body caching wrapper và quá trình nén/giải nén hoặc ghi lại body.
-- Xây dựng bộ kiểm thử đối với thay đổi field, multipart boundary, body encoding, header `Content-Type`, key rotation và replay giữa nhiều replica.
+- Distinguish the two common ways to send an **HTTP form body**: `application/x-www-form-urlencoded` and `multipart/form-data`, including how each represents empty values, repeated values, and binary data.
+- Explain why **a body parsed into fields** does not necessarily share the same bytes as the **original body sent on the wire**; understand the impact of `+`, percent-encoding, field order, charset, newlines, and multipart boundaries.
+- Design a byte-for-byte testable **canonical form body** contract, restrict ambiguous representations, and include the **SHA-256 of the raw body** in the HMAC-SHA256-signed canonical request.
+- Write Java/JCA code to strictly parse `application/x-www-form-urlencoded`, preserve empty fields, reject non-standard encodings, and compute/verify HMAC tags.
+- Separate **body transmission/reading**, **form structure validation**, **HMAC verification**, **replay protection**, **authorization**, and **idempotency**.
+- Diagnose errors across proxies/gateways, reverse proxies, HTTP frameworks, body caching wrappers, and compression/decompression or body rewriting.
+- Build a test suite covering field changes, multipart boundaries, body encoding, `Content-Type` headers, key rotation, and replay across multiple replicas.
 
-**Bối cảnh:** Chủ đề thuộc chương **Body canonicalization** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module thiết kế xác thực HTTP request bằng **shared secret** và **canonical request** bao phủ method, URI, header hoặc body theo hợp đồng ký; các bước tiếp theo gồm kiểm tra chữ ký, timestamp/nonce chống replay, key rotation, proxy/gateway và phân biệt authentication với authorization. Bài này đi sâu vào **form body**; những khía cạnh khác chỉ được đưa vào khi có liên quan trực tiếp.
+**Context:** This topic belongs to the **Body canonicalization** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module designs HTTP request authentication using a **shared secret** and a **canonical request** covering method, URI, headers, or body per the signing contract; subsequent steps include signature verification, timestamp/nonce replay protection, key rotation, proxies/gateways, and distinguishing authentication from authorization. This lesson focuses on **form bodies**; other aspects are included only where directly relevant.
 
-> Trong bài, hợp đồng `form-body-v1` là một **profile minh họa** do chúng ta tự định nghĩa. Nó không phải format HMAC phổ quát của mọi dịch vụ. Các quyết định về encoding, field, method và header phải được công bố và triển khai thống nhất ở cả client, verifier lẫn backend.
+> In this lesson, the `form-body-v1` contract is an **illustrative profile** we define ourselves. It is not a universal HMAC format for all services. Decisions regarding encoding, fields, methods, and headers must be published and implemented consistently across client, verifier, and backend.
 
-## 1. Form body là gì và vì sao cần canonicalization?
+## 1. What is a form body and why does it need canonicalization?
 
-Một HTTP request có thể mang dữ liệu dạng form trong **request body** thay vì JSON. Hai media type phổ biến là:
+An HTTP request can carry form-structured data in the **request body** instead of JSON. Two common media types are:
 
-1. `application/x-www-form-urlencoded`: body là chuỗi những cặp `name=value`, thường ngăn bằng `&`, với các quy tắc mã hóa ký tự như `+` biểu diễn dấu cách và `%HH` biểu diễn byte.
-2. `multipart/form-data`: body gồm nhiều part, mỗi part có header riêng và được phân cách bằng một **boundary** chỉ định trong `Content-Type`. Thích hợp cho file và dữ liệu nhị phân.
+1. `application/x-www-form-urlencoded`: the body is a sequence of `name=value` pairs, typically separated by `&`, with character-encoding rules such as `+` representing a space and `%HH` representing a byte.
+2. `multipart/form-data`: the body consists of multiple parts, each with its own headers and delimited by a **boundary** specified in `Content-Type`. Suitable for files and binary data.
 
-Ví dụ request từ một dịch vụ đối tác gọi API chuyển tiền thử nghiệm bằng form-urlencoded:
+Example request from a partner service calling a sample transfer API using form-urlencoded:
 
 ```http
 POST /v1/transfers HTTP/1.1
@@ -33,19 +33,19 @@ Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 to=wallet-17&amount=12500&memo=
 ```
 
-Các trường có thể được ứng dụng hiểu như sau:
+The fields can be interpreted by the application as follows:
 
-| Field | Dữ liệu decoded | Ý nghĩa minh họa |
+| Field | Decoded data | Illustrative meaning |
 |---|---|---|
-| `to` | `wallet-17` | Ví nhận tiền |
-| `amount` | `12500` | Số đơn vị tiền nhỏ nhất (integer dạng chuỗi) |
-| `memo` | Chuỗi rỗng `""` | Có field memo nhưng không có nội dung |
+| `to` | `wallet-17` | Recipient wallet |
+| `amount` | `12500` | Minor currency units (integer as string) |
+| `memo` | Empty string `""` | Field `memo` is present with empty content |
 
-Body hiện ở dạng text ASCII, nhưng HMAC thao tác trên **byte[]**, không thao tác trên đối tượng `Map<String,String>` hay giá trị nghiệp vụ trừu tượng.
+Although the body appears as ASCII text, HMAC operates on **`byte[]`**, not on an abstract `Map<String,String>` object or business value.
 
-### Cùng ý nghĩa không có nghĩa cùng bytes
+### Same meaning does not mean same bytes
 
-Ba body sau có thể tạo các tập field gần giống nhau, tùy parser và business logic:
+The following three bodies may yield nearly identical field sets, depending on the parser and business logic:
 
 ```text
 to=wallet-17&amount=12500&memo=
@@ -53,86 +53,86 @@ amount=12500&to=wallet-17&memo=
 to=wallet-17&amount=12500
 ```
 
-- Body 1 và 2 khác **thứ tự cặp**.
-- Body 1 có `memo` present-empty; body 3 **không có field memo**.
-- Một parser có thể gom dữ liệu thành map và đánh mất thứ tự; một framework khác có thể tự gán missing `memo` thành `""`.
-- Vì **bytes khác nhau**, nếu ký digest của raw body thì tag HMAC khác nhau.
+- Bodies 1 and 2 differ in **pair order**.
+- Body 1 has `memo` present-empty; body 3 **omits the `memo` field**.
+- One parser may collect fields into a map and lose order; another framework may default a missing `memo` to `""`.
+- Because **bytes differ**, signing the digest of the raw body produces different HMAC tags.
 
-**Định nghĩa làm việc:** canonicalization phải xác định chính xác biểu diễn được ký và bảo đảm backend sử dụng **cùng dữ liệu** với dữ liệu verifier đã xác nhận. Không có nghĩa cứ parse rồi sắp xếp các field là an toàn.
+**Working definition:** canonicalization must determine the exact signed representation and ensure the backend uses **the same data** that the verifier validated. It does not mean simply parsing and sorting fields is automatically safe.
 
-## 2. Hai loại form body cần xử lý khác nhau
+## 2. Two types of form bodies require different handling
 
-| Khía cạnh | `application/x-www-form-urlencoded` | `multipart/form-data` |
+| Aspect | `application/x-www-form-urlencoded` | `multipart/form-data` |
 |---|---|---|
-| Kết cấu | Cặp `name=value`, phân cách bằng `&` | Các part có boundary và part headers |
-| Dữ liệu điển hình | Form text, field ngắn | Text, file, dữ liệu nhị phân |
-| Dấu cách trong giá trị | Thường mã hóa thành `+` | Dữ liệu part theo encoding/charset đã quy định |
-| Dấu `+` literal | Thường mã hóa `%2B` | Chỉ là một byte/ký tự trong part tương ứng |
-| Dấu `&` trong giá trị | Thường mã hóa `%26` | Không cần `&` làm dấu phân cách field |
-| Thứ tự field/part | Có thể được parser giữ hoặc làm mất | Part order có thể có ý nghĩa với giao thức |
-| Tên trùng | Có thể tồn tại, parser có thể dùng first/last/all | Nhiều part có thể mang cùng tên |
-| Body bytes thay đổi do serialization | Khoảng trắng, percent encoding, thứ tự | Boundary, CRLF, header từng part, file bytes |
-| Cách ký thực tế dễ làm đúng | Hash **raw form body** rồi HMAC canonical request | Hash **raw multipart body** rồi HMAC; boundary/header phải được bảo vệ |
-| Rủi ro lớn | `+`/space, duplicate, empty, encoding khác nhau | Rebuild multipart, boundary ngẫu nhiên, parser khác nhau, file/size lớn |
+| Structure | `name=value` pairs separated by `&` | Parts with boundaries and part headers |
+| Typical data | Text forms, short fields | Text, files, binary data |
+| Spaces in values | Usually encoded as `+` | Part data per specified encoding/charset |
+| Literal `+` | Usually encoded as `%2B` | Just a byte/character within the part |
+| `&` in values | Usually encoded as `%26` | `&` is not needed as a field delimiter |
+| Field/part order | May be preserved or lost by parsers | Part order may be protocol-significant |
+| Duplicate names | May exist; parsers may use first/last/all | Multiple parts may share the same name |
+| Causes of body byte drift | Whitespace, percent-encoding, order | Boundary, CRLF, per-part headers, file bytes |
+| Practical reliable signing | Hash **raw form body** then HMAC canonical request | Hash **raw multipart body** then HMAC; boundary/headers must be protected |
+| Major risks | `+`/space, duplicates, empty values, differing encodings | Rebuilding multipart, random boundaries, parser differences, large files/sizes |
 
-**Không lấy hàm canonicalization của form-urlencoded áp cho multipart.** Multipart có ngữ pháp MIME và part headers riêng; việc tách file rồi serialize lại thành multipart mới có thể đổi bytes dù field/file có vẻ giống nhau.
+**Never apply form-urlencoded canonicalization to multipart.** Multipart has MIME syntax and per-part headers; extracting files and re-serializing into a new multipart payload can change bytes even when fields and files appear identical.
 
-## 3. Những biểu diễn khác nhau của form-urlencoded
+## 3. Different representations of form-urlencoded
 
-Trong `application/x-www-form-urlencoded`, một số quy tắc rất quan trọng:
+In `application/x-www-form-urlencoded`, several rules are critical:
 
 ```text
 memo=hello+world      -> memo = "hello world"
-memo=hello%20world    -> memo = "hello world" (có thể cùng giá trị decoded)
+memo=hello%20world    -> memo = "hello world" (may decode to same value)
 memo=hello%2Bworld    -> memo = "hello+world"
 memo=hello%26world    -> memo = "hello&world"
-memo=                 -> memo có mặt, giá trị ""
-(không có memo)       -> memo vắng mặt
+memo=                 -> memo is present, value ""
+(no memo)             -> memo is absent
 ```
 
-Đây là **những wire representations khác nhau**. Nếu verifier hash raw body, mỗi body cho digest khác nhau dù sau parse có những giá trị tương đương. Điều này không phải lỗi: nếu hợp đồng ký chọn bytes gốc, **client phải ký chính bytes sẽ gửi**.
+These are **distinct wire representations**. If the verifier hashes the raw body, each body produces a different digest even when parsed values match. This is not a bug: if the signing contract selects the original bytes, **the client must sign the exact bytes it will send**.
 
-### 3.1. Empty, absent, bare và duplicate
+### 3.1. Empty, absent, bare, and duplicate fields
 
-| Raw form body | Ngữ nghĩa thường gặp | Chính sách trong `form-body-v1` ở bài |
+| Raw form body | Common semantics | Policy in this lesson's `form-body-v1` |
 |---|---|---|
-| `memo=` | `memo` present-empty | Cho phép |
-| Không có cặp `memo` | `memo` absent | Cho phép, khác `memo=` |
-| `memo` | Bare field, không có `=` | Từ chối |
-| `=value` | Tên field rỗng | Từ chối |
-| `memo=&` | Một segment trống ở cuối | Từ chối |
-| `&memo=` | Một segment trống ở đầu | Từ chối |
-| `memo=&&amount=1` | Segment trống giữa các cặp | Từ chối |
-| `memo=&memo=a` | Duplicate name | Từ chối |
-| `memo=hi+there` | Space được viết bằng `+` | Cho phép |
-| `memo=hi%20there` | Space percent-encoded | Từ chối ở profile canonical hẹp (dùng `+`) |
-| `memo=%2B` | Literal `+` trong giá trị | Cho phép |
-| `memo=hi%2bthere` | Hex lowercase | Từ chối ở profile canonical hẹp |
-| `memo=%41` | Byte `A` percent-encoded dù là unreserved | Từ chối ở profile hẹp (dùng `A`) |
+| `memo=` | `memo` present-empty | Allowed |
+| No `memo` pair | `memo` absent | Allowed, distinct from `memo=` |
+| `memo` | Bare field without `=` | Rejected |
+| `=value` | Empty field name | Rejected |
+| `memo=&` | Trailing empty segment | Rejected |
+| `&memo=` | Leading empty segment | Rejected |
+| `memo=&&amount=1` | Empty segment between pairs | Rejected |
+| `memo=&memo=a` | Duplicate name | Rejected |
+| `memo=hi+there` | Space written as `+` | Allowed |
+| `memo=hi%20there` | Percent-encoded space | Rejected in narrow canonical profile (use `+`) |
+| `memo=%2B` | Literal `+` in value | Allowed |
+| `memo=hi%2bthere` | Lowercase hex | Rejected in narrow canonical profile |
+| `memo=%41` | Unreserved byte `A` percent-encoded | Rejected in narrow profile (use `A`) |
 
-Các quyết định “từ chối” trong bảng **không phải giới hạn bắt buộc của mọi form-urlencoded parser**. Chúng được lựa chọn để **chỉ cho phép một cách serialize canonical cho mỗi giá trị**. Nếu giao thức của bạn cần hỗ trợ duplicate name hoặc body không chuẩn, phải thiết kế cách parse, lựa chọn giá trị và ký phù hợp thay vì âm thầm tự sửa input.
+The "Rejected" decisions in this table **are not mandatory limits for every form-urlencoded parser**. They are chosen to **permit only one canonical serialization per value**. If your protocol must support duplicate names or non-standard bodies, design appropriate parsing, value selection, and signing rather than silently altering inputs.
 
-### 3.2. Charset và decode một lần
+### 3.2. Charset and single-pass decoding
 
-Khi form body chứa Unicode:
+When a form body contains Unicode:
 
 ```text
 memo=caf%C3%A9
 ```
 
-Các byte `C3 A9` percent-encoded là UTF-8 cho chữ `é`. Nếu một phía decode theo UTF-8 còn phía kia theo charset khác, hai thành phần có thể hiểu nội dung khác nhau. Nếu một phía **decode hai lần**, `%2526` có thể thành `%26` ở lượt đầu rồi thành `&` ở lượt sau, làm thay đổi cấu trúc field.
+The percent-encoded bytes `C3 A9` are UTF-8 for `é`. If one side decodes as UTF-8 while the other uses a different charset, they can interpret different content. If one side **double-decodes**, `%2526` can turn into `%26` on the first pass and `&` on the second, altering field structure.
 
-Hợp đồng cần ghi rõ:
+The contract must specify:
 
-- Charset duy nhất, ví dụ **UTF-8**.
-- Percent-decoding thực hiện **đúng một lần**.
-- Từ chối chuỗi byte UTF-8 **malformed** hoặc có sequence không hợp lệ; không thay ký tự hỏng bằng ký tự thay thế rồi tiếp tục xử lý.
-- Không tự normalize Unicode (NFC/NFD) trừ khi hợp đồng định nghĩa rõ và cả hai phía cùng thực hiện.
-- Quy tắc escape canonical nhất quán: ví dụ space dùng `+`, literal plus dùng `%2B`, hex percent uppercase.
+- A single charset, e.g., **UTF-8**.
+- Percent-decoding performed **exactly once**.
+- Rejection of **malformed** UTF-8 byte sequences or invalid escapes; never substitute replacement characters and continue processing.
+- No automatic Unicode normalization (NFC/NFD) unless explicitly defined by the contract and performed by both sides.
+- Consistent canonical escaping rules: e.g., space uses `+`, literal plus uses `%2B`, percent hex is uppercase.
 
-## 4. Hai chiến lược canonicalization, không được trộn lẫn
+## 4. Two canonicalization strategies—do not mix them
 
-### Chiến lược A: ký nguyên raw body bytes
+### Strategy A: sign the raw body bytes as-is
 
 ```text
 bodyDigest = SHA256(exactRawBodyBytes)
@@ -141,58 +141,58 @@ canonicalRequest = method + LF + target + LF + signedHeaders
 tag = HMAC-SHA256(K, UTF8(canonicalRequest))
 ```
 
-Trong mô hình này:
+In this model:
 
-1. Client serialize form **một lần**, lấy byte[] và giữ nguyên để gửi.
-2. Client dùng chính byte[] đó để tính SHA-256.
-3. Verifier nhận body ở **điểm đã thỏa thuận của HTTP pipeline**, tính lại digest trên cùng bytes.
-4. Body parser có thể tạo object nghiệp vụ **sau** khi verifier đã kiểm tra input; các cách diễn giải nhập nhằng phải bị chặn theo hợp đồng.
+1. The client serializes the form **once**, gets `byte[]`, and keeps it intact to send.
+2. The client uses that exact `byte[]` to compute SHA-256.
+3. The verifier reads the body at the **agreed point in the HTTP pipeline** and recomputes the digest on the same bytes.
+4. The body parser may build business objects **after** the verifier validates the input; ambiguous interpretations must be blocked per contract.
 
-Ưu điểm: dễ bảo đảm tính toàn vẹn byte-for-byte; không cần tự viết một thuật toán sắp xếp mọi field. Nhược điểm: cùng dữ liệu nghiệp vụ nhưng serialize khác nhau sẽ tạo chữ ký khác nhau; các proxy làm thay đổi body gây mismatch.
+Advantage: easy to guarantee byte-for-byte integrity without writing a custom sorting algorithm for every field. Drawback: equivalent business data serialized differently produces different signatures; proxies modifying the body cause mismatches.
 
-### Chiến lược B: parse rồi ký canonical form serialization
+### Strategy B: parse then sign a canonical form serialization
 
-Theo chiến lược khác, cả client và verifier:
+Under this alternative, both client and verifier:
 
-1. Parse form theo grammar chặt, xác định duplicate, empty, charset, `+` và percent escape.
-2. Tạo một chuỗi **canonical form body mới** bằng một thuật toán đã được đặc tả đầy đủ, ví dụ sort field (hoặc giữ thứ tự), percent-encode chuẩn, tên/giá trị rỗng rõ ràng.
-3. Tính digest/HMAC trên bytes của chuỗi canonical mới.
+1. Parse the form under a strict grammar, resolving duplicates, empties, charset, `+`, and percent escapes.
+2. Construct a **new canonical form body string** via a fully specified algorithm—e.g., sorting fields (or preserving order), canonical percent-encoding, and explicit empty names/values.
+3. Compute the digest/HMAC over the bytes of that new canonical string.
 
-Chiến lược B có thể hợp lý cho một hệ thống cần coi hai cách biểu diễn tương đương. Nhưng nếu **handler lại đọc và dùng raw body theo parser khác**, attacker có thể lợi dụng việc dữ liệu dùng để verify khác với dữ liệu nghiệp vụ thực thi.
+Strategy B can make sense when a system must treat equivalent representations identically. However, if the **handler re-reads and uses the raw body with a different parser**, an attacker can exploit differences between verified data and executed business data.
 
-**Profile của bài chọn chiến lược A**, đồng thời dùng một **strict canonical-form validator** để chỉ chấp nhận dạng `application/x-www-form-urlencoded` có cách viết duy nhất. Vì vậy nội dung được ký vẫn là **raw body bytes**; parser chỉ kiểm tra body đã thuộc grammar chốt trước và xuất các trường mà backend được phép dùng.
+**This lesson's profile chooses Strategy A**, paired with a **strict canonical-form validator** that only accepts `application/x-www-form-urlencoded` written in one unique way. Thus, what is signed remains the **raw body bytes**; the parser merely verifies the body conforms to the locked-down grammar and emits fields the backend is permitted to use.
 
-## 5. Hợp đồng `form-body-v1` cho một endpoint `POST`
+## 5. The `form-body-v1` contract for a `POST` endpoint
 
-Giả sử API `POST /v1/transfers` được gọi **server-to-server** bằng HMAC-SHA256. Body là form-urlencoded, không phải HTML form chứa secret trong JavaScript trình duyệt.
+Assume the `POST /v1/transfers` API is called **server-to-server** using HMAC-SHA256. The body is form-urlencoded, not an HTML form embedding a secret in browser JavaScript.
 
-### 5.1. Quy tắc body
+### 5.1. Body rules
 
-| Thành phần | Quy định minh họa của `form-body-v1` |
+| Component | Illustrative `form-body-v1` specification |
 |---|---|
-| Media type | Chính xác `application/x-www-form-urlencoded; charset=UTF-8` |
-| Body byte limit | Tối đa 8192 byte; reject body rỗng cho endpoint này |
-| Tên field | ASCII `[A-Za-z][A-Za-z0-9_-]{0,31}`, chỉ `to`, `amount`, `memo` |
-| Field bắt buộc | `to`, `amount`; `memo` là tùy chọn |
-| Field rỗng | `memo=` được chấp nhận, khác `memo` vắng mặt |
-| Duplicate field | Từ chối mọi duplicate name |
-| Thứ tự | **Giữ nguyên thứ tự trên wire**, không sort |
-| Phân cách | Một dấu `&` giữa các pair, mỗi pair có đúng một dấu `=` thô |
-| Raw value | Chỉ ký tự ASCII unreserved, `+` hoặc percent escapes `%HH` viết hoa |
-| Space và plus | Space viết `+`; literal plus viết `%2B` |
-| Encoding Unicode | Các byte UTF-8 được percent-encode, decode một lần bằng UTF-8 strict |
-| Canonical encoding | Decode rồi re-encode phải **trùng raw value**; ngăn `%20`, `%41`, hex lowercase |
-| `Content-Encoding` | **Không chấp nhận**; body phải được truyền không nén ở profile này |
-| Multipart | Không chấp nhận trong version này; có giao thức riêng nếu cần |
-| Field nghiệp vụ | `to`: 1–32 ký tự ASCII phù hợp; `amount`: 1–9 chữ số dương không leading zero; `memo`: 0–64 byte/ký tự theo giới hạn đã kiểm tra |
+| Media type | Exactly `application/x-www-form-urlencoded; charset=UTF-8` |
+| Body byte limit | Maximum 8192 bytes; reject empty body for this endpoint |
+| Field names | ASCII `[A-Za-z][A-Za-z0-9_-]{0,31}`, only `to`, `amount`, `memo` |
+| Required fields | `to`, `amount`; `memo` is optional |
+| Empty field | `memo=` is accepted, distinct from absent `memo` |
+| Duplicate fields | Reject all duplicate names |
+| Order | **Preserve wire order**, do not sort |
+| Separators | Single `&` between pairs, each pair has exactly one raw `=` |
+| Raw value | Only unreserved ASCII characters, `+`, or uppercase `%HH` percent escapes |
+| Space and plus | Space written as `+`; literal plus written as `%2B` |
+| Unicode encoding | UTF-8 bytes percent-encoded, decoded once via strict UTF-8 |
+| Canonical encoding | Decode then re-encode must **equal the raw value**; prevents `%20`, `%41`, lowercase hex |
+| `Content-Encoding` | **Not accepted**; body must be sent uncompressed in this profile |
+| Multipart | Not accepted in this version; define a separate protocol if needed |
+| Business fields | `to`: 1–32 valid ASCII chars; `amount`: 1–9 positive digits with no leading zero; `memo`: 0–64 bytes/chars per checked limit |
 
-Giới hạn `memo` nên được định nghĩa rõ bằng **bytes decoded, số Unicode code point hay số ký tự UI**; ví dụ Java bên dưới giới hạn **64 Unicode code points** và giới hạn cả body 8192 byte. Với dịch vụ tài chính thật cần kiểm tra thêm chính sách tiền tệ, chống overflow, số dư, hạn mức, recipient ownership và transaction; HMAC không thay thế các kiểm tra ấy.
+The `memo` limit should be explicitly defined as **decoded bytes, Unicode code points, or UI characters**; the Java example below limits to **64 Unicode code points** alongside the 8192-byte body limit. Real financial services must also enforce currency policy, overflow protection, balances, limits, recipient ownership, and transactions; HMAC does not replace those checks.
 
-### 5.2. Chữ ký HTTP và những header quan trọng
+### 5.2. HTTP signature and critical headers
 
-Hợp đồng ký `hmac-form-v1`:
+Signing contract `hmac-form-v1`:
 
-| Dòng | Giá trị canonical |
+| Line | Canonical value |
 |---|---|
 | 1 | `POST` |
 | 2 | `/v1/transfers` |
@@ -204,23 +204,23 @@ Hợp đồng ký `hmac-form-v1`:
 | 8 | `x-nonce:<nonce-base64url>` |
 | 9 | `body-sha256:<base64url-of-sha256-of-raw-body>` |
 
-Các dòng được nối bằng LF (`\n`), **không thêm LF cuối**, encode thành UTF-8. Sau đó:
+Lines are joined with LF (`\n`), **no trailing LF**, and UTF-8 encoded. Then:
 
 ```text
 bodyHash     = SHA256(rawFormBodyBytes)
 canonical    = UTF8(joinSignedLinesWithLF(..., Base64URL(bodyHash)))
 signatureRaw = HMAC-SHA256(secretKeyBytes, canonical)
-signature    = Base64URL_NoPadding(signatureRaw)    // 43 ký tự ASCII
+signature    = Base64URL_NoPadding(signatureRaw)    // 43 ASCII characters
 ```
 
-- `X-Signature` được gửi cùng request, **không ký đệ quy chính header này**.
-- `X-Client-Id` và `X-Key-Id` được ký và dùng để tra đúng key theo client/môi trường. Chúng chưa đáng tin trước khi HMAC khớp.
-- Timestamp và nonce được ký, nhưng chỉ có chữ ký hợp lệ **chưa đủ chống replay**.
-- HTTP parser/ingress phải kiểm soát **đúng một giá trị** cho từng signed header, đúng media type, body size và cách chọn host/authority.
-- Đối với `Content-Encoding`, profile này **cấm gửi header** và cấm middleware tự giải nén/biến đổi form. `Transfer-Encoding` của HTTP/1.1 là framing của message; body hash tính từ **bytes body sau khi HTTP parser loại framing**, không bao gồm các byte kích thước chunk. Ingress phải xử lý framing/`Content-Length` nhất quán để tránh request smuggling; không tự thêm vào HMAC những byte framing vốn không phải representation body.
-- Nếu API bổ sung `Idempotency-Key`, `X-Tenant-Id` hoặc header thay đổi cách thực thi nghiệp vụ, hãy **nâng phiên bản hợp đồng ký hoặc ràng buộc bằng một context đáng tin**. Không để backend dùng một header ngoài chữ ký do client tự sửa.
+- `X-Signature` is sent with the request; **do not recursively sign this header itself**.
+- `X-Client-Id` and `X-Key-Id` are signed and used to look up the matching key per client/environment. They are untrusted until HMAC matches.
+- Timestamp and nonce are signed, yet a valid signature alone **is not enough to prevent replay**.
+- The HTTP parser/ingress must enforce **exactly one value** for each signed header, exact media type, body size, and host/authority selection.
+- For `Content-Encoding`, this profile **forbids sending the header** and forbids middleware from auto-decompressing/transforming forms. HTTP/1.1 `Transfer-Encoding` is message framing; the body hash is computed over **body bytes after the HTTP parser strips framing**, excluding chunk size bytes. Ingress must handle framing/`Content-Length` consistently to prevent request smuggling; do not insert non-representation framing bytes into HMAC.
+- If the API adds `Idempotency-Key`, `X-Tenant-Id`, or headers changing business execution, **bump the signing contract version or bind via a trusted context**. Never let the backend rely on an unsigned client-modifiable header.
 
-### 5.3. Request mẫu
+### 5.3. Sample request
 
 ```http
 POST /v1/transfers HTTP/1.1
@@ -228,14 +228,14 @@ Host: api.example.test
 Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 X-Client-Id: partner-17
 X-Key-Id: k2
-X-Timestamp: <unix-seconds-hien-tai>
-X-Nonce: <nonce-ngau-nhien-128-bit>
+X-Timestamp: <current-unix-seconds>
+X-Nonce: <128-bit-random-nonce>
 X-Signature: <hmac-sha256-base64url>
 
 to=wallet-17&amount=12500&memo=
 ```
 
-Các giá trị trong `<...>` chỉ là **placeholder**. Body được giả định có đúng các byte ASCII hiển thị ở dòng cuối, **không có newline cuối**. Canonical string tương ứng:
+Values in `<...>` are **placeholders**. The body is assumed to consist of the exact ASCII bytes shown on the last line, **with no trailing newline**. Corresponding canonical string:
 
 ```text
 POST
@@ -244,16 +244,16 @@ host:api.example.test
 content-type:application/x-www-form-urlencoded; charset=UTF-8
 x-client-id:partner-17
 x-key-id:k2
-x-timestamp:<unix-seconds-hien-tai>
-x-nonce:<nonce-ngau-nhien-128-bit>
-body-sha256:<base64url-sha256-cua-dung-raw-form-body>
+x-timestamp:<current-unix-seconds>
+x-nonce:<128-bit-random-nonce>
+body-sha256:<base64url-sha256-of-exact-raw-form-body>
 ```
 
-Thay `memo=` thành **không có memo**, thêm `&` cuối, đảo thứ tự field hoặc thay `amount` sau khi ký đều làm SHA-256 raw body thay đổi; do đó HMAC của canonical request cũng thay đổi.
+Replacing `memo=` with **no memo**, appending a trailing `&`, reordering fields, or changing `amount` after signing changes the raw-body SHA-256, and therefore changes the canonical request's HMAC.
 
-## 6. Java 17+: parser canonical form, ký và xác minh HMAC-SHA256
+## 6. Java 17+: canonical form parser, signing, and HMAC-SHA256 verification
 
-Ví dụ Java sau triển khai **một profile minh họa đầy đủ ở tầng byte**. Nó kiểm tra encoding của form-urlencoded, parse field theo thứ tự, không bỏ field empty và dùng `javax.crypto.Mac` để tính HMAC. Không yêu cầu thư viện ngoài JDK.
+The Java example below implements **a complete illustrative byte-level profile**. It validates form-urlencoded encoding, parses fields in order, preserves empty fields, and uses `javax.crypto.Mac` to compute HMAC. No libraries outside the JDK are required.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -314,7 +314,7 @@ public final class SignedFormBodyV1 {
         return -1;
     }
 
-    // Chỉ nhận một cách serialize canonical cho mỗi decoded value.
+    // Accepts only one canonical serialization per decoded value.
     private static String encodeFormValue(String value) {
         StringBuilder encoded = new StringBuilder();
         for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
@@ -367,21 +367,21 @@ public final class SignedFormBodyV1 {
             throw new IllegalArgumentException("Invalid UTF-8", invalidUtf8);
         }
 
-        // Reject %20 thay '+', %41 thay 'A', lower-case %hh, ...
+        // Reject %20 instead of '+', %41 instead of 'A', lowercase %hh, ...
         if (!encodeFormValue(decoded).equals(raw)) {
             throw new IllegalArgumentException("Noncanonical form encoding");
         }
         return decoded;
     }
 
-    /** Parse strict form body, bảo toàn present-empty và thứ tự field. */
+    /** Strict form body parse, preserving present-empty and field order. */
     public static Map<String, String> parseBody(byte[] rawBody) {
         if (rawBody == null || rawBody.length == 0 ||
                 rawBody.length > MAX_BODY_BYTES) {
             throw new IllegalArgumentException("Invalid body length");
         }
-        // Form canonical trên wire chỉ chứa ASCII; Unicode phải được
-        // percent-encode thành những byte UTF-8.
+        // Canonical form on the wire contains only ASCII; Unicode must be
+        // percent-encoded into UTF-8 bytes.
         for (byte b : rawBody) {
             if ((b & 0xff) >= 128) {
                 throw new IllegalArgumentException("Non-ASCII wire byte");
@@ -411,7 +411,7 @@ public final class SignedFormBodyV1 {
             result.put(name, decodeFormValueStrict(encodedValue));
         }
 
-        // Business schema cho endpoint minh họa.
+        // Business schema for the illustrative endpoint.
         for (String name : result.keySet()) {
             if (!"to".equals(name) && !"amount".equals(name) &&
                     !"memo".equals(name)) {
@@ -462,7 +462,7 @@ public final class SignedFormBodyV1 {
             throw new IllegalArgumentException("Invalid signed request");
         }
 
-        parseBody(p.rawBody()); // Không tự serialize lại form.
+        parseBody(p.rawBody()); // Do not re-serialize the form.
         byte[] digest = MessageDigest.getInstance("SHA-256")
                 .digest(p.rawBody());
 
@@ -517,8 +517,8 @@ public final class SignedFormBodyV1 {
 
     public static void main(String[] args)
             throws GeneralSecurityException {
-        // Chỉ mô phỏng provisioning; không dùng lại key in ra/log
-        // hoặc sinh key mới tại verifier cho mỗi HTTP request.
+        // Provisioning simulation only; never reuse a printed/logged key
+        // or generate a new key at the verifier per HTTP request.
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         byte[] nonceBytes = new byte[16];
@@ -558,37 +558,37 @@ public final class SignedFormBodyV1 {
                     .getBytes(StandardCharsets.US_ASCII));
             throw new AssertionError("Noncanonical space accepted");
         } catch (IllegalArgumentException expected) {
-            // PASS: space canonical theo profile phải dùng '+'.
+            // PASS: canonical space in this profile must use '+'.
         }
         System.out.println("Form-body HMAC checks: PASS");
     }
 }
 ```
 
-### Những điểm mã đã bảo vệ
+### What the code already protects
 
-1. `parseBody()` chỉ nhận **body ASCII trên wire**, giới hạn kích thước, không cho bare/empty field name/duplicate/segment rỗng và không tự xóa `memo=`.
-2. `decodeFormValueStrict()` decode percent escape **một lần**, yêu cầu valid UTF-8 và **encode lại phải bằng chuỗi gốc**, chặn các encoding không canonical.
-3. `memo=` hợp lệ, `memo` vắng mặt cũng hợp lệ nhưng tạo raw body khác; body hash luôn giữ được khác biệt ấy.
-4. `canonical()` ký **raw body SHA-256** và các trường method, request-target, Host, Content-Type, client ID, key ID, timestamp, nonce theo đúng thứ tự.
-5. `verify()` kiểm tra Base64URL chữ ký HMAC-SHA256 có 43 ký tự, decode thành 32 byte, re-encode canonical và so tag bằng `MessageDigest.isEqual`.
-6. `main()` minh họa rằng chỉ bỏ empty `memo=` sau khi ký cũng khiến chữ ký không khớp.
+1. `parseBody()` accepts only **ASCII bodies on the wire**, enforces size limits, rejects bare/empty field names/duplicates/empty segments, and preserves `memo=`.
+2. `decodeFormValueStrict()` decodes percent escapes **once**, requires valid UTF-8, and checks that **re-encoding equals the original string**, blocking non-canonical encodings.
+3. `memo=` is valid, absent `memo` is also valid, yet they produce different raw bodies; the body hash always preserves that distinction.
+4. `canonical()` signs **raw body SHA-256** plus method, request-target, Host, Content-Type, client ID, key ID, timestamp, and nonce in exact order.
+5. `verify()` checks that the Base64URL HMAC-SHA256 signature is 43 characters, decodes to 32 bytes, re-encodes canonically, and compares tags via `MessageDigest.isEqual`.
+6. `main()` demonstrates that merely dropping empty `memo=` after signing causes a signature mismatch.
 
-### Những việc mã chưa làm
+### What the code does not do yet
 
-Class là ví dụ về **strict form parser + canonical bytes + HMAC**, **không phải HTTP middleware hoàn chỉnh**. HTTP adapter phải:
+This class is an example of a **strict form parser + canonical bytes + HMAC**, **not a complete HTTP middleware**. The HTTP adapter must:
 
-- Đọc **exact body bytes đã thỏa thuận**, không lấy object form từ `getParameterMap()` rồi serialize lại.
-- Kiểm tra HTTP framing, header trùng, `Content-Type`, `Content-Encoding`, giới hạn bộ nhớ, kích thước body và authority qua proxy.
-- Tra secret theo **`(environment, clientId, keyId)`**, kiểm tra trạng thái và audience; không truyền arbitrary secret do caller tự cung cấp ở production.
-- Kiểm tra timestamp theo đồng hồ server, nonce trong shared store nguyên tử và key rotation.
-- Chuyển principal đã xác thực qua kênh tin cậy rồi kiểm tra quyền trên tài nguyên, recipient và hạn mức; bảo đảm handler sử dụng **chính những field đã parse và verify**.
+- Read the **exact agreed body bytes**, never pulling a form object from `getParameterMap()` and re-serializing it.
+- Enforce HTTP framing, duplicate header rejection, `Content-Type`, `Content-Encoding`, memory bounds, body size, and authority through proxies.
+- Look up the secret by **`(environment, clientId, keyId)`**, checking status and audience; never accept an arbitrary caller-supplied secret in production.
+- Check timestamp against the server clock, nonces in an atomic shared store, and key rotation.
+- Pass the verified principal over a trusted channel and check authorization on resources, recipients, and limits; ensure the handler uses **the exact parsed and verified fields**.
 
-**Một chi tiết cần thận trọng:** ví dụ sử dụng `Collections.unmodifiableMap(result)` để không sửa map sau parse. Nó không đồng nghĩa đã có một hệ thống chống thay đổi dữ liệu bất biến end-to-end; cần giữ body/parsed fields gắn với request context đã xác thực và không cho middleware khác ghi đè sau xác minh.
+**One cautious detail:** the example uses `Collections.unmodifiableMap(result)` so the map is not mutated after parsing. That does not by itself create an end-to-end immutable anti-tampering system; keep body/parsed fields bound to the authenticated request context and prevent other middleware from overwriting them after verification.
 
-## 7. Multipart/form-data: tại sao không nên tự serialize lại trước khi ký?
+## 7. Multipart/form-data: why should you not re-serialize before signing?
 
-Multipart thường xuất hiện khi gửi file hoặc nhiều part. Ví dụ minh họa có boundary `formBoundary7`:
+Multipart typically appears when uploading files or multiple parts. Illustrative example with boundary `formBoundary7`:
 
 ```http
 POST /v1/documents HTTP/1.1
@@ -607,37 +607,37 @@ Content-Type: application/pdf
 --formBoundary7--
 ```
 
-Đây chỉ là **sơ đồ văn bản**, không phải bản dump byte-perfect: multipart thật cần **CRLF** đúng vị trí, và `<raw-file-bytes>` có thể chứa bất kỳ byte nhị phân. Tránh tự copy ví dụ text vào test như một binary multipart hợp lệ.
+This is only a **text diagram**, not a byte-perfect dump: real multipart requires **CRLF** in exact positions, and `<raw-file-bytes>` can contain arbitrary binary bytes. Avoid copying text examples into tests as valid binary multipart payloads.
 
-### Những thứ làm raw multipart bytes khác nhau
+### What makes raw multipart bytes differ
 
-- **Boundary** được client chọn (thường ngẫu nhiên) và phải trùng giá trị trong `Content-Type` với delimiter trong body.
-- **Thứ tự part**, vị trí CRLF, dấu `--` kết thúc và newline cuối.
-- `Content-Disposition` và filename, charset, escaping, tên field, part headers và thứ tự của chúng.
-- Nội dung file thật; ngay cả cùng file, serializer có thể chọn boundary và part headers khác nhau.
-- Một số framework buffering/streaming có thể biến đổi representation hoặc tự chọn boundary mới.
+- **Boundary** chosen by the client (often random), which must match the value in `Content-Type` with the delimiters in the body.
+- **Part order**, CRLF placement, closing `--`, and trailing newline.
+- `Content-Disposition` and filename, charset, escaping, field names, part headers, and their order.
+- Actual file content; even for the same file, serializers can pick different boundaries and part headers.
+- Some buffering/streaming frameworks can alter representation or generate a new boundary.
 
-Nếu client hash raw multipart **sau khi serialize**, rồi HTTP library **serialize lại lần nữa** với boundary khác, chữ ký sẽ sai dù file giống hệt. Do đó **client phải chốt multipart body bytes một lần trước khi ký** hoặc có cơ chế streaming ký chính bytes được truyền.
+If the client hashes raw multipart **after serializing**, and then the HTTP library **re-serializes again** with a different boundary, the signature will fail even though the file is identical. Therefore, **the client must finalize multipart body bytes once before signing** or use a streaming mechanism that signs the exact bytes transmitted.
 
-### Thiết kế an toàn cho multipart
+### Safe design for multipart
 
-1. **Đặc tả media type/boundary** và ký `Content-Type` với giá trị boundary của request thật.
-2. Tính SHA-256 từ **raw multipart representation bytes**, bao gồm delimiter, part headers và part payload theo hợp đồng.
-3. Không parse rồi tự tạo body mới ở verifier để tính HMAC; nếu phải chuẩn hóa theo cấu trúc part, cần một **giao thức canonical multipart riêng** với semantics rất chặt.
-4. Giới hạn tổng size, số part, header từng part, kích thước file, thời gian đọc/streaming; không cho parser vượt ngưỡng trước khi signature được xác minh.
-5. Kiểm tra duplicate field, filename độc hại, path traversal, MIME sniffing và quyền upload **độc lập với HMAC**.
+1. **Specify media type/boundary** and sign `Content-Type` with the actual request's boundary value.
+2. Compute SHA-256 over the **raw multipart representation bytes**, including delimiters, part headers, and part payloads per contract.
+3. Do not parse and build a new body on the verifier to compute HMAC; if normalization by part structure is required, define a **separate canonical multipart protocol** with very strict semantics.
+4. Limit total size, part count, per-part headers, file size, and read/streaming duration; never let the parser exceed limits before signature verification.
+5. Validate duplicate fields, malicious filenames, path traversal, MIME sniffing, and upload authorization **independently of HMAC**.
 
-Multipart **không được hỗ trợ** bởi `form-body-v1` ở phần 5. Nếu cần, hãy định nghĩa `multipart-v1` riêng thay vì cho cùng một verifier nhận cả hai media type rồi “đoán” body canonicalization.
+Multipart **is not supported** by `form-body-v1` in section 5. If needed, define a separate `multipart-v1` rather than letting one verifier accept both media types and "guess" body canonicalization.
 
-### Streaming body hash không buộc phải giữ hết file trong RAM
+### Streaming body hashes without holding the entire file in RAM
 
-Với form/file lớn, có thể cập nhật digest theo chunk **theo đúng thứ tự bytes**:
+For large forms/files, update the digest chunk-by-chunk **in exact byte order**:
 
 ```java
 import java.security.MessageDigest;
 import java.io.InputStream;
 
-// Pseudocode trong một method có xử lý ngoại lệ và giới hạn size:
+// Pseudocode inside a method with exception handling and size limits:
 MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
 byte[] buffer = new byte[8192];
 int read;
@@ -647,9 +647,9 @@ while ((read = input.read(buffer)) != -1) {
 byte[] bodyHash = sha256.digest();
 ```
 
-**Lưu ý:** snippet là **pseudocode**: cần có `InputStream input`, giới hạn số byte và thời gian, xử lý lỗi giữa chừng, cơ chế replay body nếu handler cần đọc lại, và đảm bảo dữ liệu verifier hash **chính là dữ liệu handler sử dụng**. Tránh thực thi side effect trước khi body và signature đã được kiểm chứng đầy đủ.
+**Note:** this snippet is **pseudocode**: you need `InputStream input`, byte and time limits, mid-stream error handling, a body-replay mechanism if the handler needs to re-read, and a guarantee that the data the verifier hashes **is the exact data the handler uses**. Avoid side effects before both body and signature are fully verified.
 
-## 8. Luồng xác minh form body trong hệ thống nhiều lớp
+## 8. Form body verification flow in a multi-layer system
 
 ```mermaid
 sequenceDiagram
@@ -660,174 +660,174 @@ sequenceDiagram
     participant K as Key Store
     participant N as Shared nonce store
     participant B as Backend
-    C->>C: Serialize form body một lần, chốt Content-Type
-    C->>C: Hash exact body bytes, dựng canonical request, ký HMAC
+    C->>C: Serialize form body once, lock Content-Type
+    C->>C: Hash exact body bytes, build canonical request, sign HMAC
     C->>G: HTTPS POST + form bytes + signed headers + signature
-    G->>G: Parse framing, size/header limits, không rewrite signed body
-    G->>V: Request có raw body và authority đáng tin
+    G->>G: Parse framing, size/header limits, do not rewrite signed body
+    G->>V: Request with raw body and trusted authority
     V->>V: Validate media type, strict form grammar, metadata format
     V->>K: Lookup(env, clientId, keyId)
-    K-->>V: Key và principal owner, status
-    V->>V: Tính body digest, canonical bytes, HMAC + so tag
-    alt Signature hoặc key không hợp lệ
+    K-->>V: Key, principal owner, status
+    V->>V: Compute body digest, canonical bytes, HMAC + compare tag
+    alt Invalid signature or key
         V-->>C: Reject authentication
-    else HMAC hợp lệ
+    else Valid HMAC
         V->>N: Atomic insert-if-absent(clientId, nonce)
-        alt Nonce đã dùng / store lỗi
+        alt Used nonce / store error
             V-->>C: Reject replay / fail closed
-        else Nonce mới
+        else Fresh nonce
             N-->>V: Inserted
-            V->>B: Principal + field values đã parse theo contract
+            V->>B: Principal + parsed field values per contract
             B->>B: Authorization, limits, idempotency, transaction
             B-->>C: Business response
         end
     end
 ```
 
-Từ sơ đồ, có ba ranh giới tin cậy:
+From the diagram, there are three trust boundaries:
 
-- **Wire → verifier:** body bytes phải được lấy ở đúng điểm sau khi HTTP parser xử lý transfer framing nhưng **trước khi middleware biến đổi representation** ngoài hợp đồng.
-- **Verifier → backend:** các field được backend dùng phải tương ứng với **body đã ký và đã parse**, không bị framework parse lại theo quy tắc khác rồi làm thay đổi `memo=`, duplicate hoặc charset.
-- **Authentication → authorization:** HMAC có thể chứng minh client sử dụng secret đúng scope, nhưng không cấp quyền gửi tiền tới mọi ví hoặc vượt hạn mức.
+- **Wire → verifier:** body bytes must be captured right after the HTTP parser handles transfer framing, **before middleware alters representation** outside the contract.
+- **Verifier → backend:** fields used by the backend must correspond to the **signed and parsed body**, not re-parsed by the framework under different rules that alter `memo=`, duplicates, or charset.
+- **Authentication → authorization:** HMAC can prove the client used a secret within scope, yet does not grant permission to send money to every wallet or exceed limits.
 
-## 9. Proxy/gateway, framework và nguy cơ body bị biến đổi
+## 9. Proxies/gateways, frameworks, and risks of body mutation
 
-Các lỗi thường xảy ra:
+Common failures:
 
-| Thành phần/tình huống | Body hoặc metadata bị đổi ra sao? | Hậu quả |
+| Component/situation | How body or metadata is altered | Consequence |
 |---|---|---|
-| Browser/form serializer | `"hello world"` encode `hello+world` | Ký chuỗi khác với bytes gửi nếu client tự tạo form khác |
-| HTTP client tạo form từ `Map` | Reorder field hoặc bỏ field empty | Digest khác hoặc ngữ nghĩa khác |
-| API gateway decode rồi encode | `%20` ↔ `+`, `%2B` ↔ `+` sai cách | HMAC mismatch hoặc parser differential |
-| Servlet framework `getParameterMap()` | Đã decode/gộp field; có thể không còn raw bytes | Không dựng lại được body chính xác để verify |
-| Logging middleware | Đọc hết input stream trước verifier | Verifier thấy body rỗng nếu không cache/rewind an toàn |
-| JSON/form converter | Chuyển form thành JSON hoặc ngược lại | Bytes và `Content-Type` thay đổi |
-| Compression middleware | Gzip/ungzip representation hoặc sửa `Content-Encoding` | Digest không còn tương ứng request client ký |
-| Multipart serializer | Sinh boundary mới và part headers khác | Body hash khác dù file giống nhau |
-| Proxy xử lý `Content-Length`/`Transfer-Encoding` không nhất quán | Hai hop nhìn thấy ranh giới message khác nhau | Request smuggling/parser ambiguity, không phải lỗi HMAC thuần túy |
-| Gateway rewrite method/URI/Host | Signed fields thay đổi | Signature mismatch hoặc routing sai đích |
-| Duplicate `Content-Type` | Proxy và backend chọn giá trị khác nhau | Cùng body có thể bị diễn giải khác |
+| Browser/form serializer | `"hello world"` encoded as `hello+world` | Signs a string differing from sent bytes if client builds form separately |
+| HTTP client builds form from `Map` | Reorders fields or drops empty fields | Digest differs or semantics differ |
+| API gateway decodes then re-encodes | `%20` ↔ `+`, `%2B` ↔ `+` mismatch | HMAC mismatch or parser differential |
+| Servlet framework `getParameterMap()` | Already decoded/merged fields; raw bytes may be lost | Exact body cannot be reconstructed to verify |
+| Logging middleware | Reads entire input stream before verifier | Verifier sees empty body without safe caching/rewind |
+| JSON/form converter | Converts form to JSON or vice versa | Bytes and `Content-Type` change |
+| Compression middleware | Gzips/ungzips representation or alters `Content-Encoding` | Digest no longer matches client-signed request |
+| Multipart serializer | Generates new boundary and different part headers | Body hash differs even for identical file |
+| Proxy handles `Content-Length`/`Transfer-Encoding` inconsistently | Two hops see different message boundaries | Request smuggling/parser ambiguity, not a pure HMAC bug |
+| Gateway rewrites method/URI/Host | Signed fields change | Signature mismatch or misrouting |
+| Duplicate `Content-Type` | Proxy and backend pick different values | Same body interpreted differently |
 
-**Không sửa lỗi mismatch bằng cách bỏ body khỏi chữ ký.** Thay vào đó, phải xác định **bytes cần bảo vệ**, điểm tính digest và quy tắc parse/serialize.
+**Never fix a mismatch by removing the body from the signature.** Instead, identify the **bytes to protect**, the digest computation point, and parse/serialize rules.
 
-### Vị trí đặt verifier
+### Where to place the verifier
 
-**Verify tại edge trước transform:** edge nhìn thấy form bytes từ request public, kiểm tra HMAC rồi chuyển principal/parsed fields qua kênh nội bộ bảo vệ. Backend không được nhận request bỏ qua edge và không được tin header `X-Authenticated-Client` do caller tự gửi.
+**Verify at the edge before transforms:** the edge sees the form bytes from the public request, checks HMAC, and forwards the principal/parsed fields over a protected internal channel. The backend must reject requests bypassing the edge and must never trust caller-supplied `X-Authenticated-Client` headers.
 
-**Verify sau proxy:** ingress cần bảo đảm **representation bytes không bị biến đổi ngoài hợp đồng** trước khi verifier đọc. Metadata như public Host, original target phải đến từ proxy được ủy quyền; không dùng `X-Forwarded-*` hoặc `X-Original-URI` tự khai từ Internet.
+**Verify behind a proxy:** ingress must guarantee **representation bytes are not modified outside the contract** before the verifier reads them. Metadata like public Host or original target must come from an authorized proxy; never use Internet-supplied `X-Forwarded-*` or `X-Original-URI`.
 
-Nếu hệ thống thực sự cần nén body hoặc chuyển đổi MIME, có thể thiết kế một **giao thức ký mới** định nghĩa chính xác ký bytes trước hay sau transform; tất cả hop phải kiểm thử tương ứng. Không tự áp dụng `decompress()` trước khi băm cho client/server khi contract chưa ghi điều đó.
+If the system genuinely needs body compression or MIME conversion, design a **new signing protocol** specifying whether bytes are signed before or after transformation, and test every hop accordingly. Never call `decompress()` before hashing on client/server when the contract does not state it.
 
-### Form body trong trình duyệt khác server-to-server
+### Browser form bodies differ from server-to-server
 
-Không đặt **shared secret HMAC của ứng dụng** trong HTML, JavaScript trình duyệt hoặc mobile client không thể bảo vệ key theo mô hình yêu cầu. Với browser form sử dụng session cookie, phải áp dụng mô hình xác thực người dùng và **CSRF protection** thích hợp; HMAC server-to-server không tự thay thế CSRF, TLS hoặc authorization.
+Never embed **application HMAC shared secrets** in HTML, browser JavaScript, or mobile clients unable to protect keys under the required model. For browser forms using session cookies, apply an appropriate user authentication model and **CSRF protection**; server-to-server HMAC does not replace CSRF, TLS, or authorization.
 
-## 10. Replay protection, key rotation và phân quyền
+## 10. Replay protection, key rotation, and authorization
 
-### 10.1. Timestamp và nonce
+### 10.1. Timestamp and nonce
 
-Chữ ký đúng trên form body **không tự ngăn** request cũ được gửi lại nguyên vẹn. Hệ thống cần:
+A valid signature on a form body **does not stop** an old request from being replayed verbatim. The system must:
 
-1. Ký `x-timestamp` và `x-nonce` vào canonical request.
-2. Kiểm tra timestamp trong cửa sổ thời gian hợp lệ, ví dụ ±300 giây với clock đã đồng bộ.
-3. **Chỉ sau HMAC thành công**, ghi `(clientId, nonce)` vào kho **dùng chung cho mọi verifier replica** bằng atomic insert-if-absent.
-4. Giữ nonce đủ lâu để request có timestamp đã dùng không còn được chấp nhận, kể cả trường hợp đến rất sớm trong cửa sổ.
-5. Nếu store lỗi, endpoint chuyển tiền nhạy cảm phải **fail closed**; không xử lý transfer khi không thể bảo đảm replay policy.
+1. Sign `x-timestamp` and `x-nonce` in the canonical request.
+2. Check timestamp within a valid time window, e.g., ±300 seconds with synchronized clocks.
+3. **Only after HMAC succeeds**, record `(clientId, nonce)` in a store **shared across all verifier replicas** using atomic insert-if-absent.
+4. Retain nonces long enough that any request with a used timestamp is no longer accepted, including requests arriving very early in the window.
+5. If the store fails, sensitive transfer endpoints must **fail closed**; never process a transfer when replay policy cannot be enforced.
 
-Khi client bị timeout sau khi server đã xử lý transfer, retry với **nonce mới** là một request HMAC hợp lệ khác; cần **idempotency key** được ký và cơ chế lưu kết quả/transaction để không chuyển tiền hai lần. `form-body-v1` ở đây chưa có `Idempotency-Key`: **không được dùng trực tiếp làm giao thức chuyển tiền production** khi thiếu cơ chế đó.
+When a client times out after the server already processed a transfer, retrying with a **fresh nonce** is another valid HMAC request; you need a signed **idempotency key** and result/transaction storage to avoid transferring twice. `form-body-v1` here lacks `Idempotency-Key`: **do not use it directly as a production transfer protocol** without that mechanism.
 
-### 10.2. Key ID và rotation
+### 10.2. Key ID and rotation
 
-Verifier tra secret theo `(environment, clientId, keyId)`, kiểm tra trạng thái, thời hạn và service/audience. Trong khoảng chuyển tiếp, có thể cho phép `k1` và `k2`; sau khi thu hồi `k1`, mọi replica phải từ chối tag tính bằng secret đó ngay theo chính sách. `keyId` được đưa vào phần ký để ràng buộc phiên bản.
+The verifier looks up the secret by `(environment, clientId, keyId)`, verifying status, validity period, and service/audience. During a transition window, both `k1` and `k2` may be permitted; after revoking `k1`, all replicas must immediately reject tags computed with that secret per policy. `keyId` is included in the signed data to bind the version.
 
-Nếu secret bị lộ, attacker có thể tự tạo body form **mới** và chữ ký mới, timestamp/nonce mới. Replay protection không giải quyết việc key đã lộ; phải thu hồi, luân chuyển, kiểm tra log/audit và giới hạn quyền của key.
+If a secret is compromised, an attacker can forge **new** form bodies, new signatures, and fresh timestamps/nonces. Replay protection does not solve key compromise; revoke, rotate, inspect logs/audits, and restrict key permissions.
 
-### 10.3. Authentication không phải authorization
+### 10.3. Authentication is not authorization
 
-Một client có HMAC hợp lệ cho body:
+A client with a valid HMAC for the body:
 
 ```text
 to=wallet-99&amount=999999999&memo=
 ```
 
-vẫn có thể **không có quyền** chuyển tới `wallet-99`, không đủ số dư hoặc vượt hạn mức. Backend phải dùng **principal lấy từ key record đã verify** để quyết định quyền với recipient, tenant và số tiền; đồng thời kiểm tra validation/transaction. Chữ ký chỉ cho thấy một key hợp lệ đã được sử dụng để ký những bytes cụ thể, không có nghĩa mọi nghiệp vụ trong bytes ấy được phép.
+may still **lack permission** to transfer to `wallet-99`, have insufficient balance, or exceed limits. The backend must use the **principal from the verified key record** to decide permissions on recipient, tenant, and amount, while enforcing validation/transaction checks. A signature only shows a valid key signed those specific bytes, not that every business action inside those bytes is authorized.
 
-## 11. Ma trận kiểm thử form-body canonicalization
+## 11. Form-body canonicalization test matrix
 
-| Ca kiểm thử | Body hoặc thao tác | Kết quả kỳ vọng với `form-body-v1` |
+| Test case | Body or action | Expected result with `form-body-v1` |
 |---|---|---|
-| Happy path | `to=wallet-17&amount=12500&memo=` | Parse hợp lệ, HMAC khớp với key đúng |
-| Không có memo | `to=wallet-17&amount=12500` | Parse hợp lệ; **HMAC khác** body có `memo=` |
-| Memo rỗng | `memo=` | Present-empty, giữ field trong parsed map |
+| Happy path | `to=wallet-17&amount=12500&memo=` | Parses validly, HMAC matches with right key |
+| Absent memo | `to=wallet-17&amount=12500` | Parses validly; **HMAC differs** from body with `memo=` |
+| Empty memo | `memo=` | Present-empty, field retained in parsed map |
 | Bare memo | `memo` | Reject grammar |
 | Empty name | `=abc` | Reject grammar |
-| Dấu `&` cuối | `to=wallet-17&amount=12500&` | Reject segment rỗng |
+| Trailing `&` | `to=wallet-17&amount=12500&` | Reject empty segment |
 | Duplicate name | `amount=12500&amount=1` | Reject |
-| Space canonical | `memo=hello+world` | Parse thành `"hello world"`; chấp nhận |
-| Space percent | `memo=hello%20world` | Reject noncanonical encoding |
-| Literal plus | `memo=A%2BB` | Parse thành `"A+B"`; chấp nhận |
-| Raw plus với nghĩa literal | `memo=A+B` | Parse thành `"A B"`; **không** phải literal plus |
-| Percent hex lowercase | `memo=%2b` | Reject |
-| Unreserved escape | `memo=%41` | Reject; canonical là `memo=A` |
-| UTF-8 valid | `memo=caf%C3%A9` | Chấp nhận, decode thành `café` |
-| UTF-8 invalid | `memo=%C3%28` | Reject, không thay bằng replacement character |
-| Double encoding | `memo=%252B` | Decode một lần thành `"%2B"`; handler không được decode lần hai |
-| Không đủ field | Thiếu `to` hoặc `amount` | Reject theo business schema |
-| Amount rỗng/leading zero | `amount=` hoặc `amount=0125` | Reject |
-| Sửa body sau ký | Đổi `amount` hoặc xóa `memo=` mà giữ tag | HMAC mismatch |
-| Đảo thứ tự field | Serialize lại `amount` trước `to` | Raw bytes khác; phải ký lại |
-| Content-Type sai | JSON, multipart hoặc thiếu charset theo profile | Reject trước verify |
-| Content-Encoding không cho phép | Gzip body hoặc header compression representation | Reject theo hợp đồng |
-| Multipart boundary đổi | Ký body multipart rồi thư viện serialize lại boundary | HMAC mismatch trong protocol multipart tương ứng |
-| HTTP parser framing sai | `Content-Length`/`Transfer-Encoding` nhập nhằng | Reject tại ingress theo HTTP framing policy |
-| Key bị thu hồi | Chữ ký đúng nhưng key DISABLED | Reject |
-| Replay trên hai replica | Hai request cùng nonce/tag | Nhiều nhất một request qua replay gate |
-| HMAC hợp lệ nhưng vượt quyền | Recipient/tenant không được phép | Authentication pass, authorization deny |
-| Gateway transform | `+`/`%20` đổi, body hoặc header bị rewrite | Reject hoặc mismatch theo contract, không âm thầm nhận |
+| Canonical space | `memo=hello+world` | Parses to `"hello world"`; accepted |
+| Percent space | `memo=hello%20world` | Reject non-canonical encoding |
+| Literal plus | `memo=A%2BB` | Parses to `"A+B"`; accepted |
+| Raw plus meant as literal | `memo=A+B` | Parses to `"A B"`; **not** literal plus |
+| Lowercase percent hex | `memo=%2b` | Reject |
+| Unreserved escape | `memo=%41` | Reject; canonical is `memo=A` |
+| Valid UTF-8 | `memo=caf%C3%A9` | Accepted, decodes to `café` |
+| Invalid UTF-8 | `memo=%C3%28` | Reject, do not substitute replacement character |
+| Double encoding | `memo=%252B` | Decodes once to `"%2B"`; handler must not decode a second time |
+| Missing required field | Missing `to` or `amount` | Reject per business schema |
+| Empty/leading-zero amount | `amount=` or `amount=0125` | Reject |
+| Body altered after signing | Change `amount` or delete `memo=` while keeping tag | HMAC mismatch |
+| Reordered fields | Re-serialize `amount` before `to` | Raw bytes differ; must re-sign |
+| Wrong `Content-Type` | JSON, multipart, or missing charset per profile | Reject before verify |
+| Disallowed `Content-Encoding` | Gzip body or compression header representation | Reject per contract |
+| Changed multipart boundary | Sign multipart body then library re-serializes boundary | HMAC mismatch in corresponding multipart protocol |
+| Bad HTTP parser framing | Ambiguous `Content-Length`/`Transfer-Encoding` | Reject at ingress per HTTP framing policy |
+| Revoked key | Valid signature yet key DISABLED | Reject |
+| Replay across two replicas | Two requests with same nonce/tag | At most one request passes replay gate |
+| Valid HMAC yet unauthorized | Out-of-scope recipient/tenant | Authentication pass, authorization deny |
+| Gateway transform | `+`/`%20` converted, body or header rewritten | Reject or mismatch per contract, never silently accept |
 
-### Các bất biến cần assert
+### Invariants to assert
 
-- **Byte-level:** `SHA256(clientSentRawBody) == SHA256(verifierReceivedRawBody)` ở điểm được định nghĩa.
-- **Parser-level:** `memo=` phải cho `containsKey("memo") == true` và `get("memo").equals("")`; absent memo phải cho `containsKey("memo") == false`.
-- **Execution-level:** handler sử dụng đúng `to`, `amount` và `memo` được parse từ body đã HMAC verify; không có một parser thứ hai làm đổi cách diễn giải.
-- **Security-level:** chữ ký khớp không bỏ qua nonce, key lifecycle, quyền recipient hoặc nghiệp vụ idempotent.
-- **Network-level:** test các bất biến trên qua **client HTTP thật, gateway, verifier và backend**, không chỉ từ hàm Java.
+- **Byte-level:** `SHA256(clientSentRawBody) == SHA256(verifierReceivedRawBody)` at the defined point.
+- **Parser-level:** `memo=` must yield `containsKey("memo") == true` and `get("memo").equals("")`; absent memo must yield `containsKey("memo") == false`.
+- **Execution-level:** the handler uses the exact `to`, `amount`, and `memo` parsed from the HMAC-verified body; no second parser alters interpretation.
+- **Security-level:** a matching signature never bypasses nonces, key lifecycle, recipient permissions, or idempotent business logic.
+- **Network-level:** test these invariants through a **real HTTP client, gateway, verifier, and backend**, not only in-process Java calls.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-1. **Hash `Map.toString()` thay vì body bytes:** thứ tự, dấu cách và format của `Map` không phải wire contract.
-2. **Parse trước rồi rebuild form bằng `URLEncoder` mà không có đặc tả:** thứ tự cặp, duplicate, encoding Unicode và `+` có thể đổi.
-3. **Dùng `String.trim()` trên body:** làm mất khoảng trắng có ý nghĩa, nhất là ở đầu/cuối dữ liệu.
-4. **Đánh đồng field rỗng với field vắng mặt:** `memo=` và không có `memo` có thể khác business semantics.
-5. **Ký raw body nhưng để middleware ghi lại body:** verifier và handler có thể xử lý hai representation khác nhau.
-6. **Bỏ qua `Content-Type` hoặc multipart boundary:** cùng bytes có thể được diễn giải bằng parser khác; HMAC không còn ràng buộc đúng ngữ nghĩa.
-7. **Đọc body stream hai lần mà không có cơ chế buffering/replay:** lần đọc sau có thể rỗng, gây mismatch hoặc xử lý sai.
-8. **Giải nén body trước khi băm mà client ký body nén:** hai phía không còn ký cùng bytes; cần thống nhất tầng representation.
-9. **Thử mọi key khi key ID sai:** nguy cơ cross-tenant key confusion; luôn lookup theo owner/environment/service.
-10. **Chỉ kiểm tra timestamp mà không lưu nonce:** attacker phát lại nguyên form body và tag trong cửa sổ thời gian.
-11. **Để form body được xem là “hợp lệ” sau HMAC mà bỏ qua quyền/transaction:** signed transfer không phải transfer được cấp phép.
-12. **Nhét shared secret vào mã JavaScript của HTML form:** secret không còn bí mật trong mô hình browser; cần giao thức auth phù hợp.
+1. **Hashing `Map.toString()` instead of body bytes:** `Map` order, spacing, and formatting are not a wire contract.
+2. **Parsing first then rebuilding form via `URLEncoder` without a spec:** pair order, duplicates, Unicode encoding, and `+` can change.
+3. **Calling `String.trim()` on the body:** strips meaningful whitespace, especially at the start/end of values.
+4. **Equating empty fields with absent fields:** `memo=` and omitting `memo` can have different business semantics.
+5. **Signing raw body while letting middleware rewrite the body:** verifier and handler may process two different representations.
+6. **Ignoring `Content-Type` or multipart boundary:** the same bytes can be interpreted by a different parser; HMAC no longer binds the intended meaning.
+7. **Reading the body stream twice without buffering/replay:** the second read can be empty, causing mismatches or wrong processing.
+8. **Decompressing the body before hashing when the client signed compressed bytes:** the two sides no longer sign the same bytes; align on the representation layer.
+9. **Trying every key when key ID fails:** risk of cross-tenant key confusion; always look up by owner/environment/service.
+10. **Checking only timestamp without storing nonces:** an attacker replays the exact form body and tag within the time window.
+11. **Treating a form body as "valid" after HMAC while skipping authorization/transaction checks:** a signed transfer is not an authorized transfer.
+12. **Embedding shared secrets in HTML form JavaScript:** secrets do not stay secret in the browser model; use an appropriate auth protocol.
 
-## 13. Bài tập thực hành: ký form body qua API gateway
+## 13. Practice exercise: signing form bodies through an API gateway
 
-Hệ thống `partner-payments` có endpoint `POST /v1/transfers` nhận form-urlencoded, chạy sau reverse proxy, có ba replica verifier và secret manager. Đối tác có `clientId=partner-17`, đang chuyển từ `keyId=k1` sang `k2`.
+The `partner-payments` system has a `POST /v1/transfers` endpoint accepting form-urlencoded behind a reverse proxy, with three verifier replicas and a secret manager. Partner `clientId=partner-17` is rotating from `keyId=k1` to `k2`.
 
-**Yêu cầu thực hiện:**
+**Requirements:**
 
-1. Đặc tả chính xác field `to`, `amount`, `memo`; phân biệt absent và present-empty, giới hạn độ dài, duplicate và các trường ngoài schema.
-2. Chọn policy `application/x-www-form-urlencoded; charset=UTF-8`; quy định `+`, `%20`, `%2B`, hex uppercase, UTF-8 invalid, Unicode và decode một lần.
-3. Viết client Java serialize **body bytes một lần**, tạo timestamp/nonce, ký method/URI/Host/Content-Type/client/key ID và body SHA-256 bằng HMAC-SHA256.
-4. Viết verifier giữ raw body bytes ở điểm tin cậy, parse strict grammar, lookup đúng key, tính lại HMAC và so tag bytes bằng `MessageDigest.isEqual`.
-5. Đảm bảo backend nhận **principal đã xác thực + form fields đã verify**, không tự decode một lần nữa hoặc tin header `X-Authenticated-Client` do caller tự đặt.
-6. Tạo test `memo=` so với memo absent, `memo=hello+world` so với `memo=hello%20world`, duplicate `amount`, invalid UTF-8 và body bị gateway biến đổi.
-7. Thử signature đúng nhưng timestamp quá cũ, nonce được replay tới hai replica, key `k1` bị thu hồi và principal vượt quyền recipient.
-8. Mở rộng sang `multipart/form-data` với một part file: thiết kế quy tắc boundary, CRLF, part headers và raw body hash. Chứng minh client không thay boundary sau khi ký và có giới hạn upload.
-9. Đề xuất `Idempotency-Key` được ký, transaction và quy trình retry khi server đã xử lý transfer nhưng client mất response.
+1. Specify exact fields `to`, `amount`, `memo`; distinguish absent from present-empty, length limits, duplicates, and out-of-schema fields.
+2. Choose policy `application/x-www-form-urlencoded; charset=UTF-8`; specify `+`, `%20`, `%2B`, uppercase hex, invalid UTF-8, Unicode, and single-pass decoding.
+3. Write a Java client that serializes **body bytes once**, generates timestamp/nonce, and signs method/URI/Host/Content-Type/client/key ID and body SHA-256 with HMAC-SHA256.
+4. Write a verifier preserving raw body bytes at the trusted point, parsing strict grammar, looking up the exact key, recomputing HMAC, and comparing tag bytes with `MessageDigest.isEqual`.
+5. Ensure the backend receives the **authenticated principal + verified form fields**, without decoding a second time or trusting caller-set `X-Authenticated-Client` headers.
+6. Create tests for `memo=` vs absent memo, `memo=hello+world` vs `memo=hello%20world`, duplicate `amount`, invalid UTF-8, and gateway-mutated bodies.
+7. Test a valid signature with an expired timestamp, a nonce replayed to two replicas, a revoked `k1` key, and a principal exceeding recipient authorization.
+8. Extend to `multipart/form-data` with one file part: design rules for boundary, CRLF, part headers, and raw body hash. Prove the client does not alter the boundary after signing and enforce upload limits.
+9. Propose a signed `Idempotency-Key`, transactions, and a retry workflow when the server already processed the transfer yet the client lost the response.
 
-**Tiêu chí hoàn thành:** Có thể chứng minh **exact bytes client ký = bytes verifier hash = representation backend sử dụng** theo hợp đồng. Không làm mất field rỗng, không nhận encoding nhập nhằng, không tự biến multipart thành form-urlencoded, và không bỏ qua **replay protection, key rotation, idempotency hay authorization**.
+**Completion criteria:** You can prove **exact client-signed bytes == verifier-hashed bytes == backend-used representation** per contract. Never lose empty fields, never accept ambiguous encodings, never silently turn multipart into form-urlencoded, and never skip **replay protection, key rotation, idempotency, or authorization**.
 
 ---
 
-## Ghi nhớ
+## Remember
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **form body** là dữ liệu có thể được serialize theo nhiều cách dù cùng giá trị nghiệp vụ. Để xác thực đúng, hãy chốt **raw form bytes và Content-Type trước khi ký**, quy định rõ cách xử lý `+`/space, percent-encoding, Unicode, thứ tự, duplicate và giá trị rỗng; sau đó đưa digest của **exact raw body** vào canonical request được HMAC-SHA256 bảo vệ. Với multipart, boundary, CRLF, part headers và file bytes cũng là một phần của representation phải xử lý nhất quán. HMAC đúng vẫn phải đi cùng **timestamp/nonce chống replay**, **key rotation**, kiểm thử proxy/gateway và **authorization độc lập**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, a **form body** is data that can be serialized in multiple ways despite identical business values. To authenticate properly, lock down **raw form bytes and `Content-Type` before signing**, explicitly define rules for `+`/space, percent-encoding, Unicode, order, duplicates, and empty values; then place the digest of the **exact raw body** into the HMAC-SHA256-protected canonical request. For multipart, boundary, CRLF, part headers, and file bytes are also part of the representation that must be handled consistently. A valid HMAC must still be paired with **timestamp/nonce replay protection**, **key rotation**, proxy/gateway testing, and **independent authorization**.

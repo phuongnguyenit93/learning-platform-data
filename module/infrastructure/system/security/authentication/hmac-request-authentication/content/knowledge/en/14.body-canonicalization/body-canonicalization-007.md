@@ -1,12 +1,12 @@
-# Content encoding trong body canonicalization của HMAC request
+# Content encoding in body canonicalization of HMAC requests
 
-> **Chương:** Body canonicalization  
-> **Đề bài:** Content encoding  
-> **Bối cảnh module:** Thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request bao gồm method, URI, header hoặc body theo hợp đồng ký. Bài học tập trung vào HTTP `Content-Encoding`, ảnh hưởng của nén/giải nén đối với byte body dùng để ký, kiểm thử proxy/gateway, và mối quan hệ với timestamp/nonce chống replay, key rotation cùng authorization.
+> **Chapter:** Body canonicalization  
+> **Topic:** Content encoding  
+> **Module context:** Designing HTTP request authentication using HMAC with a shared secret and a canonical request including method, URI, headers, or body per signing contract. This lesson focuses on HTTP `Content-Encoding`, the effect of compression/decompression on body bytes used for signing, proxy/gateway testing, and relationships with timestamp/nonce replay protection, key rotation, and authorization.
 
-## 1. Content encoding là gì?
+## 1. What is content encoding?
 
-Trong HTTP, **Content-Encoding** là trường mô tả **content coding đã áp dụng lên representation data** (nội dung được gửi). Một trường hợp phổ biến là client nén JSON bằng gzip trước khi gửi:
+In HTTP, **`Content-Encoding`** is the field describing the **content coding applied to the representation data** (the content being sent). A common case is a client compressing JSON with gzip before sending:
 
 ~~~http
 POST /v1/orders?mode=preview HTTP/1.1
@@ -19,103 +19,103 @@ X-Timestamp: 1795824000
 X-Nonce: b75sZVQmhTBcfnX-bNbGqw
 X-Signature: <base64url-hmac>
 
-<bytes-cua-GZIP-dung-khong-phai-JSON-raw>
+<exact-GZIP-bytes-not-raw-JSON>
 ~~~
 
-Ở đây:
+Here:
 
-- `Content-Type: application/json` cho biết **kiểu dữ liệu representation sau khi giải mã content coding** là JSON.
-- `Content-Encoding: gzip` cho biết những byte **đang được truyền làm request content** là representation đã được nén bằng gzip.
-- Nếu server muốn parse JSON, nó phải **giải nén gzip** trước khi giải mã UTF-8/JSON.
-- Nếu signing contract quy định **ký body bytes đã nén**, sender phải băm **đúng các byte gzip được gửi**, không băm JSON sau giải nén.
-- Nếu signing contract quy định **ký bytes sau giải nén**, cả hai phía phải áp dụng quy tắc decompress, giới hạn tài nguyên và xử lý proxy giống nhau. Đây là một lựa chọn khác, không tự tương đương.
+- `Content-Type: application/json` indicates that the **representation media type after decoding content coding** is JSON.
+- `Content-Encoding: gzip` indicates that the bytes **currently transmitted as request content** are the gzip-compressed representation.
+- If the server wants to parse JSON, it must **gunzip** before UTF-8/JSON decoding.
+- If the signing contract specifies **signing compressed body bytes**, the sender must hash **the exact gzip bytes sent**, not the post-decompression JSON.
+- If the signing contract specifies **signing post-decompression bytes**, both sides must apply identical decompression rules, resource limits, and proxy handling. That is a different choice, not automatically equivalent.
 
-**Content encoding không phải mã hóa bảo mật (encryption).** gzip làm giảm kích thước biểu diễn dữ liệu, nhưng không cung cấp tính bí mật, tính toàn vẹn hoặc bằng chứng ai gửi request. HTTPS/TLS bảo vệ kênh truyền; HMAC ràng buộc các thành phần request đã được hợp đồng ký.
+**Content encoding is not security encryption.** Gzip shrinks data representation size, yet provides no confidentiality, integrity, or proof of who sent the request. HTTPS/TLS protects the transport channel; HMAC binds request components covered by the signing contract.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `Content-Encoding`, `Content-Type`, `Transfer-Encoding`, `Accept-Encoding` và `Content-Length`.
-2. Giải thích vì sao **cùng nội dung JSON** nhưng hai gzip payload có thể khác byte và dẫn tới **MAC khác nhau**.
-3. Chọn rõ **representation bytes trước khi giải nén** hay **decoded bytes sau khi giải nén** làm nguồn băm body.
-4. Viết hợp đồng ký cố định thuật toán, header encoding, raw target, body digest và signed metadata.
-5. Dùng JDK 17 thực hành nén gzip, băm SHA-256 trên encoded bytes, tạo HMAC-SHA-256, đối chiếu tag và giải nén có giới hạn sau xác minh.
-6. Kiểm thử biến đổi body qua reverse proxy/gateway, lỗi content coding, compression bomb và cache/transcoding.
-7. Kết hợp content encoding với timestamp/nonce, key rotation và authorization theo principal/tài nguyên thật.
+1. Distinguish `Content-Encoding`, `Content-Type`, `Transfer-Encoding`, `Accept-Encoding`, and `Content-Length`.
+2. Explain why **identical JSON content** compressed into two gzip payloads can differ in bytes and produce **different MACs**.
+3. Explicitly choose **pre-decompression representation bytes** or **post-decompression decoded bytes** as the body hashing source.
+4. Write a signing contract fixing algorithm, encoding header, raw target, body digest, and signed metadata.
+5. Use JDK 17 to compress with gzip, compute SHA-256 over encoded bytes, generate HMAC-SHA-256, verify tags, and decompress with bounds after verification.
+6. Test body transformations across reverse proxies/gateways, content-coding errors, compression bombs, and caching/transcoding.
+7. Combine content encoding with timestamp/nonce, key rotation, and authorization by actual principal/resource.
 
-## 2. Phân biệt năm khái niệm HTTP dễ nhầm
+## 2. Distinguishing five commonly confused HTTP concepts
 
-| Trường/khái niệm | Ví dụ | Chức năng | Ảnh hưởng đến HMAC |
+| Field/concept | Example | Purpose | Impact on HMAC |
 |---|---|---|---|
-| **Content-Type** | `application/json` | Mô tả media type của representation | Nên ký nếu parser hoặc business logic phụ thuộc media type |
-| **Content-Encoding** | `gzip` | Mô tả content coding của representation | Phải có quy tắc rõ; nên ký khi nó quyết định cách hiểu body |
-| **Transfer-Encoding** | `chunked` (HTTP/1.1) | Mã hóa truyền tải/framing của HTTP message | Không đồng nghĩa `Content-Encoding`; body bytes dùng ký thường lấy **sau khi giải transfer framing** |
-| **Accept-Encoding** | `gzip, br` | Cho biết content codings client chấp nhận cho **response** | Không tự cho biết request body đã được nén hay chưa |
-| **Content-Length** | `128` | Độ dài content bytes theo HTTP framing nếu trường được dùng hợp lệ | Với gzip request, phản ánh **kích thước encoded content**, không phải JSON sau giải nén |
-| **Raw body bytes tại điểm verify** | Mảng byte `byte[]` | Dữ liệu thực mà HTTP stack chuyển cho ứng dụng sau xử lý framing | Phải xác định rõ nó còn encoded hay đã bị middleware decompress |
+| **Content-Type** | `application/json` | Describes representation media type | Should be signed if parser or business logic depends on media type |
+| **Content-Encoding** | `gzip` | Describes representation content coding | Must have explicit rules; should be signed when it governs body interpretation |
+| **Transfer-Encoding** | `chunked` (HTTP/1.1) | Transport/framing coding of the HTTP message | Not synonymous with `Content-Encoding`; signed body bytes are usually taken **after stripping transfer framing** |
+| **Accept-Encoding** | `gzip, br` | Indicates content codings the client accepts for the **response** | Does not itself indicate whether the request body is compressed |
+| **Content-Length** | `128` | Length of content bytes in HTTP framing when validly used | For gzip requests, reflects **encoded content size**, not post-decompression JSON |
+| **Raw body bytes at verify point** | `byte[]` array | Actual data handed by the HTTP stack to the application after framing | Must clarify whether it is still encoded or already decompressed by middleware |
 
-Lưu ý: `Transfer-Encoding: chunked` thuộc cách đóng gói message của HTTP/1.1, không dùng như một content coding. HTTP/2/3 không vận chuyển body bằng `Transfer-Encoding: chunked` theo kiểu HTTP/1.1. Nếu hợp đồng ký **encoded representation body**, sender và receiver nên cùng tính digest trên **content bytes đã bỏ transfer framing**, chứ không băm những ký tự `chunk-size` hoặc ranh giới frame trên dây.
+Note: `Transfer-Encoding: chunked` belongs to HTTP/1.1 message framing, not content coding. HTTP/2 and HTTP/3 do not carry bodies with HTTP/1.1-style `Transfer-Encoding: chunked`. When a contract signs the **encoded representation body**, sender and receiver should compute the digest over **content bytes after transfer framing removal**, rather than hashing `chunk-size` characters or wire frame boundaries.
 
-### 2.1. Ba lớp byte trong một request
+### 2.1. Three byte layers in a request
 
-Giả sử một JSON document:
+Suppose we have a JSON document:
 
 ~~~json
 {"orderId":"o-123","amount":150000}
 ~~~
 
-Quá trình gửi có thể là:
+The sending pipeline can look like:
 
 ~~~text
 A. Semantic object:
    orderId=o-123, amount=150000
             |
             v
-B. JSON serialize thành UTF-8:
+B. JSON serialized to UTF-8:
    7B 22 6F 72 64 65 72 49 64 22 ... 7D
             |
             v   Content-Encoding: gzip
 C. Encoded representation bytes:
-   1F 8B 08 ... (gzip data và trailer)
+   1F 8B 08 ... (gzip data and trailer)
             |
             v   HTTP message framing / TLS
-D. Byte stream trên kết nối:
+D. Byte stream on the wire:
    request headers + framing + payload
 ~~~
 
-Khi ký **theo lớp C**, digest là `SHA-256(gzipBytes)`. Ký theo lớp B nghĩa là `SHA-256(utf8JsonBytes)`. Ký theo lớp A đòi hỏi **canonical serialization có đặc tả riêng**; hai đối tượng JSON tương đương chưa chắc cho cùng byte serialization.
+Signing **at layer C** sets the digest to `SHA-256(gzipBytes)`. Signing at layer B means `SHA-256(utf8JsonBytes)`. Signing at layer A requires **explicitly specified canonical serialization**; two equivalent JSON objects do not automatically serialize to the same bytes.
 
-Không có phép HMAC nào tự biết lớp nào là “đúng”. **Hợp đồng ký quyết định**, và hai đầu phải có khả năng tái dựng chính xác đầu vào đó.
+No HMAC primitive knows on its own which layer is "right." **The signing contract decides**, and both ends must be able to reconstruct that exact input.
 
-## 3. Vì sao Content-Encoding làm chữ ký dễ sai?
+## 3. Why does `Content-Encoding` easily break signatures?
 
-### 3.1. Cùng JSON, khác gzip bytes
+### 3.1. Same JSON, different gzip bytes
 
-Hai client cùng nén chuỗi JSON, nhưng dùng khác compression level, implementation hoặc metadata trong gzip header. Hai payload có thể:
+Two clients compress the same JSON string using different compression levels, implementations, or gzip header metadata. The two payloads can have:
 
 ~~~text
 gzipBytesA != gzipBytesB
 gunzip(gzipBytesA) == gunzip(gzipBytesB)
 ~~~
 
-Cả hai giải nén thành **cùng JSON bytes**, nhưng:
+Both decompress to the **exact same JSON bytes**, yet:
 
 ~~~text
-SHA-256(gzipBytesA) != SHA-256(gzipBytesB)   (gần như chắc chắn)
+SHA-256(gzipBytesA) != SHA-256(gzipBytesB)   (almost certainly)
 HMAC(K, canonical(..., hashA)) != HMAC(K, canonical(..., hashB))
 ~~~
 
-Vì thế, nếu hợp đồng ký **encoded bytes**, sender phải gửi **nguyên mảng byte đã ký**; receiver băm **nguyên mảng byte nhận được**, không tự nén lại JSON và không dùng gzip output của một thư viện khác để dựng expected digest.
+Therefore, if the contract signs **encoded bytes**, the sender must transmit the **exact byte array it signed**; the receiver must hash the **exact received byte array**, never recompressing JSON or using gzip output from another library to construct the expected digest.
 
-**Ví dụ cụ thể:** một gzip stream có thể mang thời gian trong bốn byte MTIME của header. Đổi các byte MTIME theo cú pháp gzip hợp lệ không đổi nội dung giải nén, nhưng đổi bytes đã ký. Chương trình Java ở mục 7 có bài test đúng tính chất này.
+**Concrete example:** a gzip stream can carry a timestamp in the four `MTIME` bytes of its header. Changing `MTIME` bytes within valid gzip syntax does not alter the decompressed content, yet alters the signed bytes. The Java program in section 7 tests this exact property.
 
-### 3.2. Content-Encoding absent, identity và gzip
+### 3.2. Absent `Content-Encoding`, `identity`, and `gzip`
 
-Ba request có thể khác biểu diễn:
+Three requests can have different representations:
 
 ~~~text
-Request A: không có Content-Encoding
+Request A: no Content-Encoding
            body = raw UTF-8 JSON
 
 Request B: Content-Encoding: identity
@@ -125,17 +125,17 @@ Request C: Content-Encoding: gzip
            body = gzip(raw UTF-8 JSON)
 ~~~
 
-Trong HTTP, `identity` biểu diễn không có content coding. Tuy nhiên, **signing contract cần nêu rõ** header absent có tương đương với explicit `identity` hay không. Ví dụ của bài này chọn **không chấp nhận explicit identity**, chỉ cho phép:
+In HTTP, `identity` indicates no content coding. However, the **signing contract must state** whether an absent header is equivalent to explicit `identity`. This lesson's example chooses **not to accept explicit `identity`**, permitting only:
 
-- **Không có** `Content-Encoding` ⇒ body không áp content coding, dòng canonical encoding rỗng.
-- **Có đúng một** `Content-Encoding: gzip` ⇒ body là gzip bytes, dòng canonical encoding bằng `gzip`.
-- Mọi giá trị khác hoặc nhiều Content-Encoding ⇒ **reject** theo hợp đồng minh họa.
+- **Absent** `Content-Encoding` ⇒ body has no content coding, canonical encoding line is empty.
+- **Single** `Content-Encoding: gzip` ⇒ body is gzip bytes, canonical encoding line equals `gzip`.
+- Any other value or multiple `Content-Encoding` values ⇒ **reject** per illustrative contract.
 
-Đây là chính sách của ví dụ chứ không phải phán quyết rằng mọi HTTP content coding ngoài gzip đều không hợp lệ. Hệ thống thật có thể dùng `br`, `deflate`, `zstd` hoặc chuỗi nhiều coding nếu các phía và hạ tầng hỗ trợ, nhưng mỗi trường hợp đòi hỏi **parser, signature contract và test vectors phù hợp**.
+This is a policy of the example, not a judgment that HTTP content codings other than gzip are invalid. Real systems may support `br`, `deflate`, `zstd`, or chains of codings if all parties and infrastructure support them, though each case requires **appropriate parsers, signature contracts, and test vectors**.
 
-### 3.3. Tên content coding và thứ tự áp dụng
+### 3.3. Content coding names and application order
 
-Content coding là tên token HTTP; tên coding được định nghĩa không phân biệt chữ hoa/chữ thường. Vì vậy, ví dụ sẽ chuẩn hóa:
+Content coding names are HTTP tokens defined as case-insensitive. Thus, the example normalizes:
 
 ~~~text
 Content-Encoding: gzip
@@ -143,60 +143,60 @@ Content-Encoding: GZIP
 Content-Encoding:  gzip
 ~~~
 
-về cùng literal canonical `gzip`, sau khi đã parse header an toàn và trim optional whitespace ở đầu/cuối. **Không áp dụng cách chuẩn hóa này lên raw body bytes**.
+to the same canonical literal `gzip`, after safely parsing the header and trimming leading/trailing optional whitespace. **Never apply such normalization to raw body bytes.**
 
-Nếu dùng nhiều codings, ví dụ:
+When multiple codings are used, e.g.:
 
 ~~~http
 Content-Encoding: gzip, br
 ~~~
 
-thứ tự có ý nghĩa: sender áp các coding theo thứ tự được nêu; receiver cần decode theo **thứ tự ngược lại**. Không thể sort danh sách coding như danh sách tham số query. Vì hợp đồng bài học chỉ cho một coding, trường này sẽ bị **reject**, không tự chọn coding đầu hoặc cuối.
+order is significant: the sender applies codings in listed order; the receiver must decode in **reverse order**. You cannot sort coding lists like query parameters. Because this lesson's contract allows only one coding, this header will be **rejected**, never picking the first or last coding arbitrarily.
 
-## 4. Chọn byte body nào để ký?
+## 4. Choosing which body bytes to sign
 
-Có ba chiến lược cần phân biệt:
+Distinguish three strategies:
 
-| Chiến lược | Dữ liệu băm/ký | Ưu điểm | Rủi ro |
+| Strategy | Data hashed/signed | Advantages | Risks |
 |---|---|---|---|
-| **A. Ký encoded body bytes** | SHA-256 trên mảng bytes sau content coding nhưng trước giải nén | Rõ byte, phát hiện mọi thay đổi compressed representation | Gateway decompress/recompress làm HMAC fail; cùng JSON có nhiều tag hợp lệ theo từng byte |
-| **B. Ký decoded body bytes** | Giải content coding rồi SHA-256 dữ liệu sau decode | Cho phép một số representation nén khác nhau có cùng digest | Phải giải nén **trước MAC** với giới hạn nghiêm; dễ mismatch middleware và bị tiêu thụ tài nguyên |
-| **C. Ký canonical media representation** | Giải nén, parse, canonical serialize (ví dụ JSON theo đặc tả) rồi băm | Có thể ổn định trước khác biệt whitespace/serialization | Phức tạp; cần chuẩn hóa đầy đủ số, Unicode, thứ tự field, duplicate keys, encoding; rủi ro parser khác nghĩa |
+| **A. Sign encoded body bytes** | SHA-256 over the byte array after content coding, before decompression | Clear byte boundary, detects any change to compressed representation | Gateway decompression/recompression breaks HMAC; identical JSON has different valid tags per byte stream |
+| **B. Sign decoded body bytes** | Decode content coding then SHA-256 post-decode data | Allows different compressed representations to share a digest | Must decompress **before MAC** under strict bounds; prone to middleware mismatches and resource exhaustion |
+| **C. Sign canonical media representation** | Decompress, parse, canonically serialize (e.g., JSON per spec) then hash | Stable across whitespace/serialization differences | Complex; requires strict normalization of numbers, Unicode, field order, duplicate keys, encodings; parser differential risk |
 
-Không nên tự chuyển từ chiến lược A sang B khi thấy HMAC fail: đó là **đổi giao thức bảo mật**, không phải một bước sửa lỗi vô hại.
+Do not switch from Strategy A to B simply because HMAC fails: that is **changing the security protocol**, not a harmless bug fix.
 
-**Bài này chọn chiến lược A** cho hợp đồng minh họa `hmac-content-encoding-v1`. Body digest tính từ **encoded representation bytes tại điểm verifier nhận sau HTTP transfer framing**, tức trước bất kỳ bước content decoding nào.
+**This lesson chooses Strategy A** for the illustrative `hmac-content-encoding-v1` contract. The body digest is computed from **encoded representation bytes received by the verifier after HTTP transfer framing**, prior to any content decoding.
 
-### 4.1. Hệ quả của chiến lược A
+### 4.1. Implications of Strategy A
 
 Sender:
 
 ~~~text
-1. JSON serialize (UTF-8) thành rawJsonBytes
-2. Nếu dùng gzip: encodedBytes = gzip(rawJsonBytes)
-   Nếu không: encodedBytes = rawJsonBytes
+1. JSON serialize (UTF-8) into rawJsonBytes
+2. If using gzip: encodedBytes = gzip(rawJsonBytes)
+   Otherwise: encodedBytes = rawJsonBytes
 3. SHA-256(encodedBytes) -> lowercase hex
-4. Tạo canonical request gồm method, target, Content-Type,
+4. Build canonical request with method, target, Content-Type,
    Content-Encoding, client ID, key ID, timestamp, nonce, body hash
 5. HMAC-SHA-256(secret, canonical UTF-8 bytes)
-6. Gửi ĐÚNG encodedBytes cùng các signed headers và signature
+6. Send EXACT encodedBytes with signed headers and signature
 ~~~
 
 Receiver:
 
 ~~~text
-1. HTTP parser kiểm tra framing và cấp encodedBytes sau transfer decoding
-2. Giới hạn kích thước encodedBytes và kiểm tra signed headers
-3. Xác thực client/key/audience, timestamp và canonical request
-4. Tính SHA-256 trên encodedBytes khi CHƯA giải nén
-5. So HMAC tag theo dạng chuẩn, sau đó reserve nonce nguyên tử
-6. Chỉ sau khi xác thực: gzip-decode nếu header chỉ rõ,
-   giới hạn decoded size, parse JSON và làm authorization/business
+1. HTTP parser validates framing and provides encodedBytes after transfer decoding
+2. Cap encodedBytes size and validate signed headers
+3. Validate client/key/audience, timestamp, and canonical request
+4. Compute SHA-256 on encodedBytes BEFORE decompressing
+5. Compare HMAC tag canonically, then atomically reserve nonce
+6. Only after authentication: gzip-decode if header specifies,
+   enforce decoded size limit, parse JSON, and run authorization/business logic
 ~~~
 
-**Tuyệt đối không** dùng lại decoded JSON từ request body deserializer để dựng SHA-256 khi contract yêu cầu encoded bytes. Điều đó có thể làm mất bytes gốc và tạo hai khái niệm “request đã ký” và “request được xử lý” khác nhau.
+**Never** use decoded JSON from a request body deserializer to reconstruct SHA-256 when the contract requires encoded bytes. That loses original bytes and creates two divergent notions of "signed request" versus "processed request."
 
-### 4.2. Một ví dụ byte-level
+### 4.2. A byte-level example
 
 ~~~text
 Original document bytes:  {"x":1}
@@ -206,32 +206,32 @@ Content-Encoding absent:  signed encoding field = ""
 Content-Encoding gzip:    signed encoding field = "gzip"
 ~~~
 
-Ngay cả khi `gunzip(G) = U`, hai canonical requests khác cả **encoding field** lẫn **body digest**. Vì thế sender không được ký JSON raw rồi gửi gzip bytes dưới header `Content-Encoding: gzip`, hoặc ngược lại.
+Even though `gunzip(G) = U`, the two canonical requests differ in both the **encoding field** and the **body digest**. Therefore, the sender must never sign raw JSON and transmit gzip bytes under `Content-Encoding: gzip`, or vice versa.
 
-## 5. Hợp đồng ký HTTP hmac-content-encoding-v1
+## 5. HTTP signing contract `hmac-content-encoding-v1`
 
-Ví dụ chọn **một version rõ ràng** để bài thực hành có thể độc lập với quy tắc của các API khác. Đây không phải định dạng RFC 9421 mặc định.
+The example picks an **explicit version** so the lab remains independent of other APIs' rules. This is not a default RFC 9421 format.
 
-### 5.1. Các thành phần canonical
+### 5.1. Canonical components
 
-| Dòng | Trường | Quy tắc của hợp đồng minh họa |
+| Line | Field | Illustrative contract rule |
 |---|---|---|
 | 1 | Version | Literal `hmac-content-encoding-v1` |
-| 2 | HTTP method | Ví dụ chỉ hỗ trợ `POST`, không được đổi khi ký |
-| 3 | Raw request target | Encoded path/query theo contract, ví dụ `/v1/orders?mode=preview` |
-| 4 | Content-Type | Chấp nhận `application/json`, trim OWS và lowercase |
-| 5 | Content-Encoding | **Không có header** ⇒ dòng rỗng; đúng một `gzip` ⇒ literal `gzip`, chuẩn hóa case/OWS |
-| 6 | Client ID | `X-Client-Id`, đã được cấp và được ký |
-| 7 | Key ID | `X-Key-Id` để lookup secret của client/audience, được ký |
-| 8 | Timestamp | `X-Timestamp`, Unix seconds thập phân canonical |
-| 9 | Nonce | `X-Nonce`, Base64URL không padding của 16–32 byte ngẫu nhiên |
-| 10 | Body digest | Lowercase hex SHA-256 của **encoded request content bytes** |
+| 2 | HTTP method | Example supports only `POST`; never altered when signing |
+| 3 | Raw request target | Encoded path/query per contract, e.g., `/v1/orders?mode=preview` |
+| 4 | Content-Type | Accepts `application/json`, OWS-trimmed and lowercased |
+| 5 | Content-Encoding | **Header absent** ⇒ empty line; single `gzip` ⇒ literal `gzip`, case/OWS normalized |
+| 6 | Client ID | `X-Client-Id`, provisioned and signed |
+| 7 | Key ID | `X-Key-Id` to look up client/audience secret, signed |
+| 8 | Timestamp | `X-Timestamp`, canonical decimal Unix seconds |
+| 9 | Nonce | `X-Nonce`, unpadded Base64URL of 16–32 random bytes |
+| 10 | Body digest | Lowercase hex SHA-256 of **encoded request content bytes** |
 
-Ghép các dòng bằng **LF** (`\n`), **không có LF cuối**, mã hóa canonical string bằng UTF-8. Tag là **HMAC-SHA-256 đầy đủ 32 byte**, truyền trong `X-Signature` bằng Base64URL không padding (thường dài 43 ký tự).
+Join lines with **LF** (`\n`), **no trailing LF**, and UTF-8 encode the canonical string. The tag is **full 32-byte HMAC-SHA-256**, carried in `X-Signature` as unpadded Base64URL (43 characters).
 
-Trong ví dụ, `Content-Type: application/json; charset=UTF-8` bị reject vì hợp đồng chỉ nhận chính xác `application/json`. Đây là giới hạn **có chủ đích** để giảm chi tiết nhiễu; một API thật có thể hỗ trợ media-type parameters bằng parser/canonicalization được mô tả và kiểm thử riêng.
+In this example, `Content-Type: application/json; charset=UTF-8` is rejected because the contract accepts only exact `application/json`. This is an **intentional limitation** to reduce distracting detail; real APIs may support media-type parameters with separately documented and tested parsing/canonicalization.
 
-### 5.2. Gzip request mẫu
+### 5.2. Sample gzip request
 
 ~~~http
 POST /v1/orders?mode=preview HTTP/1.1
@@ -247,7 +247,7 @@ X-Signature: <base64url-hmac-sha256>
 <gzip-binary-data>
 ~~~
 
-Canonical request gồm **10 dòng**:
+**10-line** canonical request:
 
 ~~~text
 hmac-content-encoding-v1
@@ -262,9 +262,9 @@ b75sZVQmhTBcfnX-bNbGqw
 <sha256-hex-of-gzip-bytes>
 ~~~
 
-Dòng cuối là **chỗ giữ chỗ** vì digest tùy chính xác byte gzip thực tế. Không copy literal trong dấu ngoặc vào chữ ký; phải băm mảng gzip bytes đã được tạo cho request này.
+The last line is a **placeholder**, since the digest depends on the exact gzip bytes. Never copy the bracketed literal into a signature; hash the gzip byte array created for this request.
 
-### 5.3. Khi request không có Content-Encoding
+### 5.3. When the request has no `Content-Encoding`
 
 ~~~http
 POST /v1/orders?mode=preview HTTP/1.1
@@ -279,7 +279,7 @@ X-Signature: <base64url-hmac-sha256>
 {"orderId":"o-123"}
 ~~~
 
-Canonical string có **dòng thứ năm rỗng**:
+The canonical string has an **empty fifth line**:
 
 ~~~text
 hmac-content-encoding-v1
@@ -294,21 +294,21 @@ b75sZVQmhTBcfnX-bNbGqw
 <sha256-hex-of-raw-json-bytes>
 ~~~
 
-Giả sử request **không có body**, SHA-256 của 0 byte là:
+If the request has **no body**, the SHA-256 of 0 bytes is:
 
 ~~~text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-**Không nhầm:** body không có content coding **không có nghĩa** body rỗng. Một request có JSON raw bytes và không có `Content-Encoding` vẫn phải băm toàn bộ JSON bytes thực tế. Một **gzip representation của nội dung rỗng** cũng có mảng encoded bytes không rỗng vì gzip có header/trailer; digest của gzip(empty) khác digest của 0 byte.
+**Do not confuse:** a body without content coding **does not mean** an empty body. A request with raw JSON bytes and no `Content-Encoding` still hashes the full actual JSON bytes. Likewise, a **gzip representation of empty content** has a non-empty encoded byte array due to gzip headers/trailers; `gzip(empty)` has a different digest from 0 bytes.
 
-### 5.4. Các trường ký thêm và audience
+### 5.4. Additional signed fields and audience
 
-Hợp đồng ví dụ đưa Content-Type/Encoding, method, target và body hash vào signature. Nó **không đưa Host vào chuỗi ký**. Để ngăn signature áp dụng chéo dịch vụ, server phải ràng buộc client/key ID với **audience/môi trường dịch vụ** tại key store; nếu cần, đưa audience/authority được xác định từ nguồn đáng tin vào phiên bản canonical request mới.
+The sample contract places Content-Type/Encoding, method, target, and body hash into the signature. It **does not include `Host`** in the signed string. To prevent signatures from applying across services, the server must bind client/key IDs to **service audience/environment** in the key store; if needed, include an audience/authority from a trusted source in a new canonical request version.
 
-Signature bảo vệ chỉ những thành phần được ký. Nếu một header chưa ký như `X-Mode` làm thay đổi hành vi nghiệp vụ, phải thêm nó vào hợp đồng ký hoặc loại bỏ ảnh hưởng của header đó.
+A signature protects only the signed components. If an unsigned header such as `X-Mode` alters business behavior, either add it to the signing contract or eliminate its effect.
 
-## 6. Content-Encoding ở gateway và trust boundary
+## 6. `Content-Encoding` at gateways and trust boundaries
 
 ~~~mermaid
 sequenceDiagram
@@ -318,61 +318,61 @@ sequenceDiagram
     participant K as Key Store
     participant N as Shared Nonce Store
     participant B as Business Handler
-    C->>C: Serialize JSON, gzip và ký encoded bytes
+    C->>C: Serialize JSON, gzip, and sign encoded bytes
     C->>G: HTTPS + Content-Encoding:gzip + signature
-    G->>G: Có thể giải nén/chuyển coding
-    G->>V: Target, headers, encoded body tại verifier
-    V->>K: Tra secret theo client/keyId/audience
-    K-->>V: Secret và key status
-    V->>V: Kiểm tra header, timestamp và HMAC trên encoded bytes
-    V->>N: Reserve nonce nguyên tử
-    N-->>V: Thành công
-    V->>B: Decode gzip có giới hạn, kiểm tra quyền và xử lý
+    G->>G: May decompress/transcode coding
+    G->>V: Target, headers, encoded body at verifier
+    V->>K: Look up secret by client/keyId/audience
+    K-->>V: Secret and key status
+    V->>V: Validate headers, timestamp, and HMAC over encoded bytes
+    V->>N: Atomic nonce reservation
+    N-->>V: Success
+    V->>B: Bounded gzip decode, check authorization, and process
 ~~~
 
-### 6.1. Các phép biến đổi cần kiểm thử
+### 6.1. Transformations to test
 
-| Hành vi hạ tầng | Điều xảy ra với HMAC theo hợp đồng A | Cách xử lý đúng |
+| Infrastructure behavior | What happens to HMAC under Contract A | Proper handling |
 |---|---|---|
-| Proxy giữ nguyên Content-Encoding và encoded bytes | Tag có thể xác minh thành công | Cấu hình raw body passthrough, kiểm tra điểm lấy bytes |
-| Gateway **giải nén gzip** rồi bỏ Content-Encoding | Body digest và encoding field đổi | **Verify trước giải nén** hoặc thiết kế lại ranh giới bảo mật |
-| Gateway giải nén rồi **nén lại gzip** | Gzip bytes có thể khác dù JSON giống | Không tự re-gzip trước verify; verify ở edge nếu cần |
-| Proxy đổi case `GZIP` → `gzip` | Ví dụ normalize field, canonical text không đổi | Được nếu đúng một header và bytes không đổi |
-| Proxy thêm `Content-Encoding: gzip` nhưng không nén | Tag/semantics thay đổi, nội dung có thể lỗi | Reject; không “sửa” bằng cách bỏ header trong canonical |
-| Proxy loại bỏ header gzip nhưng giữ gzip bytes | Receiver không biết phải decode, MAC khác | Reject hoặc sửa cấu hình proxy |
-| Hai giá trị `gzip, br` hay duplicate header | Ngoài hợp đồng ví dụ | Reject, không chọn last/first |
-| HTTP/1.1 chunked → HTTP/2 DATA frames | Framing khác nhưng representation bytes có thể y nguyên | Băm bytes **sau transfer framing**, không băm chunk markers |
-| Reverse proxy rewrite path/query | Canonical target khác | Verify ở đúng ranh giới hoặc dùng trusted original target |
-| WAF tự parse body rồi serialize lại | Dữ liệu JSON có thể tương đương nhưng bytes khác | Không reserialize body trước MAC, hoặc thay contract |
-| Thay Content-Type sau khi ký | Canonical text khác, parser có thể đổi | Không bỏ qua Content-Type trong signed fields |
+| Proxy preserves `Content-Encoding` and encoded bytes | Tag verifies successfully | Configure raw body passthrough, verify byte extraction point |
+| Gateway **decompresses gzip** and strips `Content-Encoding` | Body digest and encoding field change | **Verify before decompression** or redesign security boundary |
+| Gateway decompresses then **recompresses gzip** | Gzip bytes may differ despite identical JSON | Never auto-re-gzip before verification; verify at edge if needed |
+| Proxy normalizes case `GZIP` → `gzip` | E.g., field normalization; canonical text unchanged | Fine if single header and body bytes unchanged |
+| Proxy adds `Content-Encoding: gzip` without compressing | Tag/semantics change, content likely fails | Reject; do not "fix" by stripping header in canonical |
+| Proxy strips gzip header while keeping gzip bytes | Receiver fails to decode, MAC differs | Reject or fix proxy configuration |
+| Multiple values `gzip, br` or duplicate header | Outside sample contract | Reject; do not pick last/first |
+| HTTP/1.1 chunked → HTTP/2 DATA frames | Framing differs yet representation bytes remain identical | Hash bytes **after transfer framing**, not chunk markers |
+| Reverse proxy rewrites path/query | Canonical target differs | Verify at right boundary or use trusted original target |
+| WAF parses and re-serializes body | JSON data equivalent yet bytes differ | Do not re-serialize body before MAC, or change contract |
+| Alters `Content-Type` after signing | Canonical text differs, parser may change | Do not omit `Content-Type` from signed fields |
 
-### 6.2. Chọn điểm verify
+### 6.2. Choosing the verification point
 
-**Kiến trúc 1: verify tại edge, trước biến đổi.** Gateway có HMAC verifier truy cập đúng encoded bytes và original target. Sau khi verify, gateway có thể decode và chuyển principal an toàn đến backend theo ranh giới tin cậy. Nếu gateway chỉ chuyển một header “đã verify” mà backend chấp nhận từ internet, attacker có thể giả header. Cần strip header ngoài, xác thực gateway nội bộ và bảo vệ giao tiếp.
+**Architecture 1: verify at the edge, before transforms.** The gateway's HMAC verifier accesses exact encoded bytes and original target. After verification, the gateway may decode and forward the verified principal to the backend across a trusted boundary. If the gateway merely forwards a "verified" header that the backend accepts from the Internet, attackers can forge that header. Strip external headers, authenticate internal gateway hops, and secure communication.
 
-**Kiến trúc 2: backend verify trực tiếp.** Proxy phải **bảo toàn encoded representation**, signed headers và target đúng hợp đồng. HMAC filter cần chạy **trước** middleware decompress/deserializer có thể làm mất raw bytes. Nếu upstream đã transform body, không thể tái tạo chắc chắn gzip bytes ban đầu từ JSON đã giải nén.
+**Architecture 2: backend verifies directly.** The proxy must **preserve the encoded representation**, signed headers, and target per contract. The HMAC filter must run **before** decompress/deserializer middleware that discards raw bytes. If upstream already transformed the body, original gzip bytes cannot be reliably reconstructed from decompressed JSON.
 
-Không tin `X-Original-URI`, `X-Original-Content-Encoding` hay `X-Forwarded-*` do internet client tự gửi. Proxy đáng tin phải tự tạo metadata sau khi xóa giá trị client tự khai và bảo vệ kết nối proxy → backend; metadata này cũng không tự thay thế signature kiểm chứng tại ranh giới phù hợp.
+Never trust `X-Original-URI`, `X-Original-Content-Encoding`, or `X-Forwarded-*` sent by Internet clients. A trusted proxy must generate metadata itself after stripping client-supplied values and securing the proxy → backend connection; such metadata does not replace signature verification at the proper boundary.
 
-### 6.3. Content-Length và nguy cơ đọc nhầm dữ liệu
+### 6.3. `Content-Length` and the risk of misreading data
 
-Với request gzip:
+For a gzip request:
 
 ~~~text
 JSON raw length:       300 bytes
-Gzip encoded length:   140 bytes   (minh họa)
-Content-Length:        140        (nếu HTTP/1.1 dùng header này)
-Byte body để ký:       140 bytes gzip
-Body sau gunzip:       300 bytes JSON
+Gzip encoded length:   140 bytes   (illustrative)
+Content-Length:        140        (if HTTP/1.1 uses this header)
+Body bytes to sign:    140 gzip bytes
+Body after gunzip:     300 JSON bytes
 ~~~
 
-Không dùng `Content-Length` làm **decoded body length**, và không tự coi `Content-Length: 0` là đồng nghĩa với một gzip stream biểu diễn body rỗng. Header này thuộc HTTP message framing và phải được kiểm tra nhất quán cùng transfer framing; tình huống `Content-Length` / `Transfer-Encoding` mâu thuẫn cần được HTTP stack xử lý an toàn, tránh request smuggling.
+Never treat `Content-Length` as the **decoded body length**, and never assume `Content-Length: 0` equates to a gzip stream representing an empty body. This header belongs to HTTP message framing and must be validated consistently alongside transfer framing; conflicting `Content-Length` / `Transfer-Encoding` must be handled safely by the HTTP stack to prevent request smuggling.
 
-## 7. Java 17: ký encoded gzip bytes và xác minh trước khi giải nén
+## 7. Java 17: signing encoded gzip bytes and verifying before decompression
 
-Chương trình sau chạy **chỉ với JDK 17+**, không cần Gradle/JUnit. Nó cho phép **không có Content-Encoding** hoặc **đúng một gzip coding**, đóng băng mảng body tại lúc tạo request, tạo canonical request, ký HMAC và chỉ giải nén sau khi `verifyMac` thành công. Bộ giải nén áp giới hạn decoded bytes để minh họa cách hạn chế compression bomb.
+The following program runs **with JDK 17+ only**, without Gradle/JUnit. It accepts **absent `Content-Encoding`** or **a single `gzip` coding**, snapshots the body array on request creation, builds the canonical request, signs HMAC, and decompresses only after `verifyMac` succeeds. The decoder enforces a decoded byte limit to illustrate mitigating compression bombs.
 
-### 7.1. Mã nguồn độc lập
+### 7.1. Standalone source code
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -422,7 +422,7 @@ public final class ContentEncodingHmacDemo {
         }
     }
 
-    // null = header vắng mặt; không gộp "identity" vào absent.
+    // null = absent header; do not merge "identity" into absent.
     public static String canonicalEncoding(String header) {
         if (header == null) return "";
         if (header.length() > 64
@@ -525,7 +525,7 @@ public final class ContentEncodingHmacDemo {
                 .encodeToString(hmac(secret, canonicalBytes(request)));
     }
 
-    // Chỉ xác minh MAC. Key status, clock, nonce store ở tầng receiver.
+    // Verifies MAC only. Key status, clock, nonce store live in receiver layer.
     public static boolean verifyMac(Request request, byte[] secret,
                                     String signature)
             throws GeneralSecurityException {
@@ -553,8 +553,8 @@ public final class ContentEncodingHmacDemo {
         return output.toByteArray();
     }
 
-    // Chỉ gọi SAU khi MAC, timestamp và nonce đã hợp lệ.
-    // Đầu vào được giới hạn size, decoded output có quota riêng.
+    // Call ONLY AFTER MAC, timestamp, and nonce succeed.
+    // Input size is bounded, and decoded output has its own quota.
     public static byte[] decodeLimited(Request request)
             throws IOException {
         String encoding = canonicalEncoding(request.contentEncoding());
@@ -623,7 +623,7 @@ public final class ContentEncodingHmacDemo {
         require(Arrays.equals(rawJson, decodeLimited(original)),
                 "Decoded JSON must match");
 
-        // Đổi metadata MTIME của gzip; vẫn giải nén cùng JSON.
+        // Mutate gzip MTIME metadata; still decompresses to identical JSON.
         byte[] gzipVariant = compressed.clone();
         gzipVariant[4] = (byte) (gzipVariant[4] ^ 0x01);
         Request sameJsonDifferentGzip = new Request(
@@ -636,8 +636,8 @@ public final class ContentEncodingHmacDemo {
         require(!verifyMac(sameJsonDifferentGzip, secret, signature),
                 "Changed encoded bytes must fail MAC");
 
-        // Cùng compressed bytes nhưng bỏ Content-Encoding:
-        // MAC không được chấp nhận.
+        // Same compressed bytes yet drop Content-Encoding:
+        // MAC must not be accepted.
         Request removedCoding = new Request(
                 original.method(), original.rawTarget(),
                 original.contentType(), null,
@@ -677,71 +677,71 @@ public final class ContentEncodingHmacDemo {
 }
 ~~~
 
-Đặt mã trong `ContentEncodingHmacDemo.java` và chạy:
+Save the code in `ContentEncodingHmacDemo.java` and run:
 
 ~~~bash
 javac ContentEncodingHmacDemo.java
 java ContentEncodingHmacDemo
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 PASS content-encoding HMAC/gzip checks
 ~~~
 
-### 7.2. Kết quả test chứng minh điều gì?
+### 7.2. What do the test results prove?
 
-1. Một gzip request được ký trên encoded bytes và kiểm tra lại bằng cùng secret có MAC hợp lệ.
-2. `gzipVariant` thay **một byte MTIME ở gzip header**, vẫn giải nén thành **cùng JSON bytes**, nhưng MAC gốc **không còn khớp**. Đây chính là khác biệt giữa byte identity và semantic equivalence.
-3. Giữ nguyên gzip body nhưng **bỏ Content-Encoding** sẽ làm canonical encoding line khác: MAC không khớp.
-4. Đổi raw request target `mode=preview` thành `mode=commit` nhưng giữ tag cũ: MAC không khớp.
-5. Gửi JSON chưa nén có thể có HMAC hợp lệ **riêng** theo hợp đồng, nhưng không dùng lại chữ ký của gzip representation.
-6. Chỉ Content-Encoding absent hoặc gzip được hỗ trợ; explicit `identity` hay nhiều coding bị từ chối.
+1. A gzip request signed over encoded bytes and verified with the same secret yields a valid MAC.
+2. `gzipVariant` alters **one MTIME byte in the gzip header**, still decompressing to **the exact same JSON bytes**, yet the original MAC **no longer matches**. This is the exact distinction between byte identity and semantic equivalence.
+3. Keeping the gzip body while **dropping `Content-Encoding`** alters the canonical encoding line: the MAC does not match.
+4. Changing raw request target `mode=preview` to `mode=commit` while keeping the old tag: the MAC does not match.
+5. Sending uncompressed JSON can have its **own** valid HMAC under the contract, but cannot reuse the gzip representation's signature.
+6. Only absent `Content-Encoding` or `gzip` is supported; explicit `identity` or multiple codings are rejected.
 
-**Giới hạn:** sample chưa triển khai HTTP server/filter, không chạy timestamp/nonce store và không tra key state. Nó cũng chỉ cho một tập raw targets hẹp và `Content-Type` đơn giản. Hệ thống production cần xử lý duplicate HTTP headers, body size trước buffer, HTTP framing, proxy, charset/media type parameters và authentication/authorization đầy đủ.
+**Limitations:** the sample does not implement an HTTP server/filter, timestamp/nonce store, or key-state lookup. It also allows only a narrow set of raw targets and a simple `Content-Type`. Production systems must handle duplicate HTTP headers, pre-buffer body sizing, HTTP framing, proxies, charset/media-type parameters, and full authentication/authorization.
 
-### 7.3. Vì sao giải nén phải có giới hạn?
+### 7.3. Why must decompression be bounded?
 
-Một payload gzip rất nhỏ có thể giải nén thành lượng dữ liệu lớn. Nếu application tự động decompress trước khi áp giới hạn, attacker có thể tiêu tốn RAM/CPU (**compression bomb**). Nên có nhiều lớp giới hạn:
+A tiny gzip payload can expand into a huge amount of data. If an application automatically decompresses before imposing limits, an attacker can exhaust RAM/CPU (**compression bomb**). Multiple layers of limits are needed:
 
-- **Maximum encoded size** trước khi buffer hoặc tính digest.
-- **Maximum decoded size** được kiểm tra theo số byte thực đọc từ decoder.
-- Giới hạn **thời gian/CPU**, số content codings lồng nhau (ví dụ chỉ cho phép một), request rate và concurrency.
-- Kiểm tra **CRC/trailer/gzip integrity**, dữ liệu truncated, illegal gzip member và định dạng content không hợp lệ.
-- Kiểm soát **tỷ lệ nén** và dữ liệu có thể gây tải CPU lớn nếu threat model yêu cầu.
-- Không cho decoded content được sử dụng trước khi MAC/anti-replay/authorization đầy đủ, trừ khi có thiết kế trust boundary cụ thể.
+- **Maximum encoded size** before buffering or computing the digest.
+- **Maximum decoded size** checked against the actual bytes read from the decoder.
+- Limits on **time/CPU**, nested content codings (e.g., allow only one), request rate, and concurrency.
+- Verification of **CRC/trailer/gzip integrity**, truncated data, illegal gzip members, and invalid content formatting.
+- Controls on **compression ratio** and inputs causing high CPU load if required by the threat model.
+- Prevent decoded content from being used before full MAC/anti-replay/authorization, unless under a dedicated trust-boundary design.
 
-Trong ví dụ `decodeLimited` chặn tổng byte đầu ra và đầu vào, nhưng **không thay** timeouts, request rate limits và kiểm soát tài nguyên ở server thật.
+In the example, `decodeLimited` caps total output and input bytes, yet **does not replace** timeouts, request rate limits, and server resource controls.
 
-## 8. Test matrix: algorithm, body và gateway
+## 8. Test matrix: algorithm, body, and gateway
 
-### 8.1. Unit tests theo content coding
+### 8.1. Unit tests by content coding
 
-| Test | Input / hành động | Expected |
+| Test | Input / action | Expected |
 |---|---|---|
-| Plain JSON | Không có Content-Encoding, hash raw JSON bytes | HMAC hợp lệ nếu ký đúng |
-| Gzip JSON | Content-Encoding gzip, hash gzip bytes | HMAC hợp lệ nếu ký đúng |
-| Cùng JSON, khác gzip metadata | Gzip variant và giữ tag cũ | **MAC fail** |
-| Gzip body, bỏ header gzip | Không đổi body, giữ tag | **MAC fail** |
-| Plain body, thêm header gzip | Không đổi body, giữ tag | **MAC fail**, decoder có thể reject |
-| `Content-Encoding: GZIP` | Same bytes, normalized token `gzip` | Có thể cho cùng MAC theo contract |
-| Explicit `identity` | Ngoài hợp đồng | Reject |
+| Plain JSON | No `Content-Encoding`, hash raw JSON bytes | Valid HMAC when signed properly |
+| Gzip JSON | `Content-Encoding` gzip, hash gzip bytes | Valid HMAC when signed properly |
+| Same JSON, different gzip metadata | Gzip variant keeping old tag | **MAC fail** |
+| Gzip body, gzip header stripped | Keep body, keep tag | **MAC fail** |
+| Plain body, gzip header added | Keep body, keep tag | **MAC fail**, decoder may reject |
+| `Content-Encoding: GZIP` | Same bytes, normalized token `gzip` | Can produce same MAC per contract |
+| Explicit `identity` | Outside contract | Reject |
 | `gzip, br` | Multiple codings | Reject |
-| Unknown coding `zstd` | Chưa được hỗ trợ trong contract | Reject |
-| Header lặp `Content-Encoding` | Parser ambiguous | Reject |
-| Gzip truncated/CRC sai, nhưng HMAC hợp lệ từ client có key | Không giải nén/parse thành công | Reject ở decoder sau auth |
-| Raw body quá lớn | Vượt max encoded size | Reject trước khi xử lý |
-| Decoded body quá lớn | Gzip bomb vượt max decoded size | Reject sau khi giới hạn |
-| Ký JSON raw nhưng gửi gzip bytes | Body digest khác | MAC fail |
-| Ký gzip bytes nhưng verifier hash decoded JSON | Test bất đồng hợp đồng | Không tương thích; cần sửa luồng |
-| Content-Type đổi từ JSON sang kiểu khác | Giữ tag cũ | MAC fail hoặc reject media type |
-| Path/query/method thay đổi | Giữ tag cũ | MAC fail hoặc reject raw target |
-| Signature Base64URL malformed | Tag sai độ dài/encoding | Reject |
+| Unknown coding `zstd` | Unsupported in contract | Reject |
+| Duplicate `Content-Encoding` header | Ambiguous parser input | Reject |
+| Truncated/bad-CRC gzip with valid HMAC from keyed client | Fails to decompress/parse | Reject in decoder after auth |
+| Raw body too large | Exceeds max encoded size | Reject before processing |
+| Decoded body too large | Gzip bomb exceeds max decoded size | Reject by limit |
+| Signed raw JSON yet sent gzip bytes | Body digest differs | MAC fail |
+| Signed gzip bytes yet verifier hashes decoded JSON | Contract disagreement test | Incompatible; fix pipeline |
+| `Content-Type` changed from JSON to another type | Keep old tag | MAC fail or reject media type |
+| Path/query/method altered | Keep old tag | MAC fail or reject raw target |
+| Malformed Base64URL signature | Wrong tag length/encoding | Reject |
 
-### 8.2. Golden fixtures cần lưu
+### 8.2. Golden fixtures to preserve
 
-Để tránh test xanh giả, hãy tạo bộ fixture với các trường:
+To avoid false-green tests, create fixtures containing these fields:
 
 ~~~text
 algorithm=HmacSHA256
@@ -752,17 +752,17 @@ method=POST
 rawTarget=/v1/orders?mode=preview
 contentType=application/json
 contentEncoding=gzip
-encodedBodyBase64=<base64-cua-byte-gzip-co-dinh>
-expectedBodySha256Hex=<sha256-cua-encodedBodyBase64-sau-decode>
-expectedCanonicalText=<10-dong-chinh-xac>
-expectedMacHex=<HMAC-test-key-tren-canonical-UTF8>
+encodedBodyBase64=<base64-of-fixed-gzip-bytes>
+expectedBodySha256Hex=<sha256-of-decoded-encodedBodyBase64>
+expectedCanonicalText=<exact-10-lines>
+expectedMacHex=<HMAC-with-test-key-over-canonical-UTF8>
 ~~~
 
-Expected canonical và HMAC phải được tạo/đối chiếu bằng **implementation độc lập** hoặc vector đã kiểm tra, không chỉ gọi hai hàm sign và verify của cùng một thư viện. Gzip payload phải được lưu như **mảng byte cố định** (ví dụ Base64), không sinh gzip lại bằng toolchain khác trong mỗi lần chạy CI rồi mong digest trùng. Thêm vector RFC 4231 để xác minh `HmacSHA256` độc lập.
+Expected canonical text and HMAC must be generated/verified by an **independent implementation** or vetted vectors, never merely by calling sign and verify from the same library. The gzip payload must be stored as a **fixed byte array** (e.g., Base64), never re-gzipped across toolchains on every CI run while expecting the digest to match. Include RFC 4231 vectors to verify `HmacSHA256` independently.
 
-### 8.3. Integration tests qua proxy/gateway
+### 8.3. Integration tests through proxy/gateway
 
-Chạy các trường hợp sau qua đường production-like:
+Run the following cases through a production-like path:
 
 ~~~text
 Client -> TLS endpoint -> CDN/WAF -> gateway
@@ -770,71 +770,71 @@ Client -> TLS endpoint -> CDN/WAF -> gateway
        -> JSON parser -> authorization -> business
 ~~~
 
-Với mỗi ca, ghi nhận bằng fixture/test log **không nhạy cảm**:
+For each case, record in **non-sensitive** fixtures/test logs:
 
-1. Encoded body bytes + SHA-256 ở sender.
-2. Encoding header, body bytes và body hash ở **đúng điểm HMAC verifier**.
-3. Content bytes sau decode và JSON object mà handler thực sự nhìn thấy.
-4. Route/target, principal, key state, timestamp/nonce và authorization decision.
-5. Gateway có tự giải nén, recompress, thay Content-Length, convert HTTP/2 hoặc rewrite URI không.
+1. Encoded body bytes + SHA-256 at the sender.
+2. Encoding header, body bytes, and body hash at the **exact HMAC verifier point**.
+3. Post-decode content bytes and the JSON object actually seen by the handler.
+4. Route/target, principal, key state, timestamp/nonce, and authorization decision.
+5. Whether the gateway auto-decompresses, recompresses, changes `Content-Length`, converts to HTTP/2, or rewrites the URI.
 
-Khi xảy ra mismatch, **đừng bỏ Content-Encoding khỏi chữ ký để “cho chạy được”**: trước tiên phải xác định có thành phần nào đổi bytes sau khi sender ký. Nếu cần gateway biến đổi content, hãy đặt authentication trước điểm biến đổi và thiết kế trust boundary nội bộ minh bạch.
+When a mismatch occurs, **never drop `Content-Encoding` from the signature "to make it work"**: first identify which component changed bytes after the sender signed. If the gateway must transform content, place authentication before the transform point and design a transparent internal trust boundary.
 
-## 9. Timestamp, nonce và key rotation độc lập với nén
+## 9. Timestamp, nonce, and key rotation independent of compression
 
-Một request đã ký gzip bytes đúng vẫn có thể bị **replay** vì attacker có thể sao chép nguyên encoded body, headers và tag.
+A request whose gzip bytes are validly signed can still be **replayed**, because an attacker can copy the exact encoded body, headers, and tag.
 
-### 9.1. Pipeline receiver
+### 9.1. Receiver pipeline
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request + encoded body"] --> B["Kiểm tra framing, limit và signed headers"]
-    B --> C["Lookup secret theo clientId/keyId/audience"]
-    C --> D{"Key được phép verify?"}
-    D -- Không --> X["Reject"]
-    D -- Có --> E["Kiểm tra timestamp trong cửa sổ"]
+    A["Receive request + encoded body"] --> B["Check framing, limits, and signed headers"]
+    B --> C["Look up secret by clientId/keyId/audience"]
+    C --> D{"Key allowed to verify?"}
+    D -- No --> X["Reject"]
+    D -- Yes --> E["Check timestamp within window"]
     E --> F["Canonical method/target/Content-Encoding/body hash"]
-    F --> G{"HMAC đúng?"}
-    G -- Không --> X
-    G -- Có --> H["Atomic reserve nonce"]
-    H --> I{"Nonce mới?"}
-    I -- Không --> X
-    I -- Có --> J["Giải Content-Encoding với giới hạn"]
-    J --> K["Parse JSON, tạo principal và authorization"]
+    F --> G{"Valid HMAC?"}
+    G -- No --> X
+    G -- Yes --> H["Atomically reserve nonce"]
+    H --> I{"Fresh nonce?"}
+    I -- No --> X
+    I -- Yes --> J["Decode Content-Encoding within limits"]
+    J --> K["Parse JSON, establish principal, and authorize"]
 ~~~
 
-Điều kiện minh họa:
+Illustrative conditions:
 
 ~~~text
 nowSeconds - 300 <= signedTimestamp <= nowSeconds + 300
 nonceScope = (clientId, keyId, audience, nonce)
-reserve nonce atomically sau khi MAC đúng
-TTL phủ toàn bộ thời gian timestamp có thể còn hợp lệ
+atomically reserve nonce after MAC succeeds
+TTL covers the entire time the timestamp can remain valid
 ~~~
 
-Với cửa sổ ±300 giây, TTL khoảng 600 giây từ lần reserve có thể phù hợp theo chính sách ví dụ. Kho nonce phải **chia sẻ giữa các node** và dùng primitive atomic (ví dụ tương đương `SET key 1 NX EX 600` trong Redis). Không dùng `GET` rồi `SET`; hai request đồng thời có thể cùng vượt qua. Nếu kho nonce không sẵn sàng và chống replay bắt buộc, **fail closed**.
+With a ±300-second window, a TTL of roughly 600 seconds from reservation can fit the example policy. The nonce store must be **shared across nodes** and use an atomic primitive (e.g., equivalent to `SET key 1 NX EX 600` in Redis). Never do `GET` then `SET`; two concurrent requests can both pass. If the nonce store is unavailable and replay protection is required, **fail closed**.
 
 ### 9.2. Key rotation
 
-| Key state | Hành vi |
+| Key state | Behavior |
 |---|---|
-| `ACTIVE` | Có thể verify request với secret tương ứng |
-| `VERIFY_ONLY` | Chỉ verify trong cửa sổ chuyển tiếp đã phê duyệt |
-| `REVOKED` | Reject dù gzip body và MAC đều hợp lệ về mặt toán học |
-| Key ID thuộc client/audience khác | Reject; không thử secret tenant khác |
-| Key ID không tồn tại | Reject; không fallback secret mặc định |
+| `ACTIVE` | Can verify requests with corresponding secret |
+| `VERIFY_ONLY` | Verifies only during an approved transition window |
+| `REVOKED` | Reject even if gzip body and MAC are mathematically valid |
+| Key ID belonging to another client/audience | Reject; never try another tenant's secret |
+| Non-existent Key ID | Reject; never fall back to a default secret |
 
-Không chia sẻ một `Mac` có trạng thái giữa nhiều request/threads. Mỗi phép HMAC dùng `Mac.init` với secret đúng của key record; `Mac.reset()` không thay khóa. Rotation không cho phép ngầm đổi từ ký encoded body sang decoded body; đó là **thay phiên bản giao thức**, nên cần negotiation/rollout và test riêng.
+Never share a stateful `Mac` across requests/threads. Each HMAC computation calls `Mac.init` with the exact key record's secret; `Mac.reset()` does not change keys. Rotation does not permit silently switching from signing encoded bodies to decoded bodies; that is a **protocol version change** requiring negotiation/rollout and separate tests.
 
-## 10. Authentication và authorization sau content decoding
+## 10. Authentication and authorization after content decoding
 
-Giả sử merchant 17 có secret hợp lệ và ký payload gzip chứa:
+Suppose merchant 17 holds a valid secret and signs a gzip payload containing:
 
 ~~~json
 {"orderId":"order-99","action":"refund","amount":150000}
 ~~~
 
-Server decompress JSON và tìm thấy `order-99` thuộc merchant 42:
+The server decompresses the JSON and finds that `order-99` belongs to merchant 42:
 
 ~~~text
 Authentication:
@@ -853,57 +853,57 @@ Authorization:
     decision = DENY
 ~~~
 
-MAC hợp lệ chứng minh **request đã ký không bị thay đổi theo hợp đồng**, không chứng minh merchant 17 có quyền hoàn tiền cho order 99. Business handler phải kiểm tra **principal, action, resource, owner/tenant**, cả khi body đã được giải nén và parser JSON đã chạy.
+A valid MAC proves **the signed request was not modified under the contract**, not that merchant 17 is authorized to refund order 99. The business handler must verify **principal, action, resource, and owner/tenant**, even after the body is decompressed and JSON parsed.
 
-Nếu JSON chứa duplicate keys, số dạng khác nhau hoặc các kiểu dữ liệu mơ hồ, application cần chính sách parser/validation để tránh hai tầng hiểu khác nhau. Ký encoded bytes đảm bảo những bytes đó được bảo vệ, nhưng **không tự xác định một ngữ nghĩa JSON duy nhất**.
+If JSON contains duplicate keys, differing number forms, or ambiguous data types, the application needs parser/validation policies to prevent two layers from interpreting differently. Signing encoded bytes ensures those bytes are protected, but **does not itself guarantee unique JSON semantics**.
 
-## 11. Các sai lầm phổ biến
+## 11. Common mistakes
 
-1. **Nhầm Content-Encoding với Content-Type:** gzip là content coding, không phải media type.
-2. **Nhầm Content-Encoding với Transfer-Encoding:** chunked framing không tương đương gzip representation.
-3. **Dùng Accept-Encoding để suy request body encoding:** trường này liên quan lựa chọn coding cho response.
-4. **Hash decoded JSON khi sender ký gzip bytes:** verifier dùng sai message.
-5. **Nén lại JSON trước verify:** gzip output có thể khác byte dù nội dung tương đương.
-6. **Không ký Content-Encoding:** attacker có thể thay cách server diễn giải cùng mảng body.
-7. **Tự chấp nhận explicit identity:** làm lệch contract absent header nếu không quy định tương đương.
-8. **Cho phép nhiều Content-Encoding rồi sort:** coding order có nghĩa, không thể sắp xếp tùy ý.
-9. **Không giới hạn decompression:** dễ bị compression bomb hoặc tiêu thụ tài nguyên.
-10. **Verify sau khi middleware đã decode:** raw encoded bytes có thể đã mất.
-11. **Chỉ test trực tiếp app:** không phát hiện gateway tự giải nén/recompress hoặc chuyển HTTP framing.
-12. **Tưởng HMAC chống replay:** cần timestamp/nonce và atomic store.
-13. **Tưởng MAC hợp lệ cho phép mọi hành động:** cần authorization theo tài nguyên sau decode.
+1. **Confusing `Content-Encoding` with `Content-Type`:** gzip is a content coding, not a media type.
+2. **Confusing `Content-Encoding` with `Transfer-Encoding`:** chunked framing is not equivalent to gzip representation.
+3. **Using `Accept-Encoding` to infer request body encoding:** that header concerns coding selection for the response.
+4. **Hashing decoded JSON when the sender signed gzip bytes:** verifier uses the wrong message.
+5. **Recompressing JSON before verifying:** gzip output can differ in bytes despite equivalent content.
+6. **Omitting `Content-Encoding` from signature:** an attacker can alter how the server interprets the exact same body bytes.
+7. **Accepting explicit `identity` automatically:** diverges from an absent-header contract unless declared equivalent.
+8. **Allowing multiple `Content-Encoding` values and sorting them:** coding order is meaningful and cannot be sorted arbitrarily.
+9. **Unbounded decompression:** exposes the system to compression bombs or resource exhaustion.
+10. **Verifying after middleware already decoded:** raw encoded bytes may already be lost.
+11. **Testing only directly against the app:** misses gateways auto-decompressing/recompressing or altering HTTP framing.
+12. **Assuming HMAC prevents replay:** requires signed timestamp/nonce and an atomic store.
+13. **Assuming a valid MAC permits any action:** requires resource-level authorization after decoding.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài 1 — Năm khái niệm:** Một POST có `Content-Type: application/json`, `Content-Encoding: gzip`, `Accept-Encoding: br` và `Transfer-Encoding: chunked` trong HTTP/1.1. Hãy giải thích vai trò từng trường và xác định byte nào được đưa vào SHA-256 theo `hmac-content-encoding-v1`.
+**Exercise 1 — Five concepts:** A POST request has `Content-Type: application/json`, `Content-Encoding: gzip`, `Accept-Encoding: br`, and `Transfer-Encoding: chunked` in HTTP/1.1. Explain each field's role and identify which bytes enter SHA-256 under `hmac-content-encoding-v1`.
 
-**Bài 2 — Gzip variant:** Cùng JSON được nén thành hai gzip streams hợp lệ có metadata khác nhau. Khi signer hash encoded bytes, hai chữ ký có phải bằng nhau không? Nếu muốn coi chúng tương đương phải thay hợp đồng thế nào?
+**Exercise 2 — Gzip variants:** The same JSON is compressed into two valid gzip streams with different metadata. When the signer hashes encoded bytes, must the two signatures be equal? How must the contract change to treat them as equivalent?
 
-**Bài 3 — Identity vs gzip:** So sánh request không có Content-Encoding với request `Content-Encoding: identity` và `Content-Encoding: gzip`. Trường hợp nào được contract bài học chấp nhận?
+**Exercise 3 — Identity vs gzip:** Compare a request without `Content-Encoding` against `Content-Encoding: identity` and `Content-Encoding: gzip`. Which cases does this lesson's contract accept?
 
-**Bài 4 — Gateway decompress:** Client ký gzip body, gateway tự giải nén thành JSON rồi bỏ header gzip trước backend. Tại sao backend HMAC fail? Hãy thiết kế vị trí xác minh phù hợp.
+**Exercise 4 — Gateway decompression:** The client signs a gzip body, and the gateway auto-decompresses it to JSON and strips the gzip header before the backend. Why does backend HMAC fail? Design an appropriate verification point.
 
-**Bài 5 — Content-Length:** Encoded gzip body dài 140 byte, giải nén ra 300 byte. Trong HTTP/1.1 với Content-Length, trường này mô tả độ dài nào? Vì sao không lấy nó làm decoded size limit?
+**Exercise 5 — Content-Length:** An encoded gzip body is 140 bytes long and decompresses to 300 bytes. In HTTP/1.1 with `Content-Length`, which length does this field describe? Why should it not serve as the decoded size limit?
 
-**Bài 6 — Compression bomb:** Attacker có key hợp lệ và gửi một gzip body nhỏ giải nén thành dữ liệu lớn. Chặn ở bước nào, đặt những giới hạn nào và vì sao giới hạn encoded size là chưa đủ?
+**Exercise 6 — Compression bomb:** An attacker holding a valid key sends a small gzip body that decompresses into massive data. At which step should it be blocked, what limits should be set, and why is an encoded-size limit insufficient?
 
-**Bài 7 — Replay:** Request gzip có MAC đúng được gửi lại với cùng nonce và timestamp. Điều gì phải xảy ra? Vì sao gzip/Content-Encoding không liên quan đến tính mới?
+**Exercise 7 — Replay:** A gzip request with a valid MAC is replayed with the same nonce and timestamp. What must happen? Why are gzip/`Content-Encoding` unrelated to freshness?
 
-**Bài 8 — Authorization:** Merchant A có chữ ký HMAC hợp lệ cho compressed JSON yêu cầu hoàn tiền tài nguyên của merchant B. Sau khi giải nén, tầng nào cần từ chối và dựa trên dữ liệu gì?
+**Exercise 8 — Authorization:** Merchant A has a valid HMAC signature for compressed JSON requesting a refund on Merchant B's resource. After decompression, which layer must reject it and based on what data?
 
-## 13. Kết luận
+## 13. Conclusion
 
-**Content encoding là một yếu tố thuộc biểu diễn byte của HTTP request content**, vì vậy nó phải được thiết kế cùng **body canonicalization** và chữ ký HMAC. Quy tắc quan trọng nhất là chọn rõ **ký encoded bytes hay decoded bytes**, đưa `Content-Encoding` vào hợp đồng và kiểm thử mọi tầng có thể thay đổi representation. Hợp đồng ví dụ ký **gzip bytes trước khi giải nén**, xác minh cả encoding field và body digest, rồi mới decode có giới hạn. Bảo vệ hoàn chỉnh còn cần quản lý key rotation, timestamp/nonce chống replay, kiểm thử proxy/gateway và **authorization độc lập theo tài nguyên thực**.
+**Content encoding is an element of the HTTP request content's byte representation**, so it must be designed together with **body canonicalization** and HMAC signatures. The most important rule is choosing clearly whether to **sign encoded bytes or decoded bytes**, including `Content-Encoding` in the contract, and testing every layer that can alter representation. The illustrative contract signs **gzip bytes prior to decompression**, verifies both the encoding field and the body digest, and only then decodes within bounds. Complete protection also requires key rotation management, timestamp/nonce replay protection, proxy/gateway testing, and **independent authorization against actual resources**.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): content codings, `Content-Encoding`, `Content-Type` và `Content-Length`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing và `Transfer-Encoding`.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HTTP/2 message semantics và DATA frames.
-- [RFC 1952 — GZIP File Format Specification](https://www.rfc-editor.org/rfc/rfc1952): gzip header, MTIME, compressed data và trailer.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): content codings, `Content-Encoding`, `Content-Type`, and `Content-Length`.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing and `Transfer-Encoding`.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HTTP/2 message semantics and DATA frames.
+- [RFC 1952 — GZIP File Format Specification](https://www.rfc-editor.org/rfc/rfc1952): gzip header, MTIME, compressed data, and trailer.
 - [RFC 2104 — HMAC](https://www.rfc-editor.org/rfc/rfc2104): keyed-hash message authentication.
-- [RFC 4231 — Test Vectors for HMAC-SHA-256](https://www.rfc-editor.org/rfc/rfc4231): kiểm chứng HMAC bằng vector độc lập.
-- [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): content/representation digest fields, khác với keyed MAC.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): tham khảo chuẩn ký HTTP components; `hmac-content-encoding-v1` trong bài chỉ là **hợp đồng học tập**, không mặc nhiên tuân thủ RFC 9421.
-- [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): API HMAC chuẩn của JCA.
-- [Java SE 17 — GZIPInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/GZIPInputStream.html): giải gzip stream; ứng dụng phải tự áp giới hạn đầu ra.
+- [RFC 4231 — Test Vectors for HMAC-SHA-256](https://www.rfc-editor.org/rfc/rfc4231): independent vector verification for HMAC.
+- [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): content/representation digest fields, distinct from keyed MACs.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): reference standard for signing HTTP components; `hmac-content-encoding-v1` in this lesson is a **pedagogical contract**, not inherently RFC 9421 compliant.
+- [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): standard JCA HMAC API.
+- [Java SE 17 — GZIPInputStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/GZIPInputStream.html): gzip stream decoding; applications must enforce output limits themselves.

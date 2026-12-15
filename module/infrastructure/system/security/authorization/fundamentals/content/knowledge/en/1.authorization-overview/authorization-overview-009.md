@@ -1,147 +1,147 @@
-# Policy quyết định ra sao
+# How Policies Make Decisions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **policy (chính sách phân quyền)** biến thông tin về **chủ thể, hành động, tài nguyên và ngữ cảnh** thành một quyết định có thể thực thi như thế nào.
-2. Phân biệt các bước **tìm chính sách áp dụng**, **đánh giá điều kiện**, **xử lý xung đột**, **mặc định từ chối** và **cưỡng chế quyết định**.
-3. Hiểu sự phối hợp giữa **PEP, PDP, PIP, PAP**, cũng như vai trò của RBAC, ABAC, quyền cấp đối tượng và ranh giới tenant.
-4. Đọc và triển khai ví dụ policy minh bạch, kiểm tra được; nhận diện các điểm dễ gây cấp quyền quá mức.
-5. Xây dựng bảng kiểm thử, nhật ký kiểm toán và quy trình cập nhật chính sách an toàn.
+1. Explain how a **policy** transforms information about **subject, action, resource, and context** into an enforceable decision.
+2. Distinguish the steps of **finding applicable policies**, **evaluating conditions**, **resolving conflicts**, **default deny**, and **enforcing the decision**.
+3. Understand how **PEP, PDP, PIP, and PAP** coordinate, as well as the roles of RBAC, ABAC, object-level permissions, and tenant boundaries.
+4. Read and implement transparent, testable policy examples, and identify spots prone to over-permissioning.
+5. Build test matrices, audit logs, and safe policy-update workflows.
 
-## 1. Policy là quy tắc để trả lời một câu hỏi cụ thể
+## 1. A Policy Is a Set of Rules to Answer a Specific Question
 
-**Authentication (xác thực)** kiểm tra một yêu cầu đang đại diện cho ai. **Authorization (phân quyền)** kiểm tra chủ thể đó **có được phép** thực hiện một hành động trên một tài nguyên trong ngữ cảnh hiện tại hay không. Một phiên đăng nhập hoặc JWT hợp lệ tự nó không bảo đảm quyền đọc, sửa, phê duyệt hay xóa một đối tượng.
+**Authentication** verifies who a request represents. **Authorization** verifies whether that subject **is allowed** to perform an action on a resource in the current context. A valid login session or JWT alone does not guarantee permission to read, edit, approve, or delete an object.
 
-**Authorization policy** là tập quy tắc mô tả **khi nào cho phép, khi nào từ chối**. Quy tắc có thể dựa trên:
+An **authorization policy** is a set of rules describing **when to permit and when to deny**. Rules can be based on:
 
-- **RBAC:** vai trò của người dùng, chẳng hạn `approver` hoặc `viewer`, thường gắn với tenant hoặc phạm vi tổ chức.
-- **ABAC:** thuộc tính của chủ thể, tài nguyên, thao tác và ngữ cảnh, chẳng hạn hạn mức phê duyệt, trạng thái phiếu, thời điểm hoặc rủi ro.
-- **Quyền cấp đối tượng (ACL/quan hệ):** quyền đối với **một bản ghi** cụ thể, chẳng hạn chủ sở hữu tài liệu hoặc người được chia sẻ đích danh.
-- **Ranh giới tenant:** chủ thể có tư cách thành viên phù hợp và tài nguyên thuộc tenant nào.
+- **RBAC:** the user's role, such as `approver` or `viewer`, usually scoped to a tenant or organization.
+- **ABAC:** attributes of the subject, resource, operation, and context, such as approval limits, voucher status, time, or risk.
+- **Object-level permissions (ACL / relationships):** permissions on **a specific record**, such as document owner or explicitly shared recipients.
+- **Tenant boundaries:** whether the subject holds valid membership and which tenant the resource belongs to.
 
-Ví dụ, trong hệ thống kế toán nhiều công ty: **Lan có được phê duyệt phiếu chi `inv-82` của công ty A không?** Câu trả lời không đến từ tên Lan hay việc Lan đã đăng nhập, mà từ chính sách kết hợp vai trò tại A, trạng thái phiếu, hạn mức, quan hệ người lập/người duyệt và các điều kiện khóa giao dịch.
+For example, in a multi-company accounting system: **Is Lan allowed to approve expense voucher `inv-82` for company A?** The answer comes not from Lan's name or the fact that Lan logged in, but from policies combining her role in A, voucher status, approval limit, creator/approver relationship, and transaction-freeze conditions.
 
-Có thể xem một yêu cầu quyết định quyền là:
+An authorization decision request can be viewed as:
 
 ```text
 authorize(subject, action, resource, context) -> decision
 
-subject  = Lan, thành viên tenant A, vai trò approver, hạn mức 25 triệu
+subject  = Lan, member of tenant A, role approver, limit 25 million
 action   = invoice:approve
-resource = inv-82, tenant A, 18 triệu, pending, người lập Minh
-context  = tenant A đang được chọn, giao dịch chưa bị đóng băng
-decision = PERMIT (nếu mọi điều kiện áp dụng đều thỏa)
+resource = inv-82, tenant A, 18 million, pending, created by Minh
+context  = tenant A selected, transaction not frozen
+decision = PERMIT (if all applicable conditions are met)
 ```
 
-**Quyết định** và **thực thi** là hai bước khác nhau: policy có thể trả `PERMIT`, nhưng chỉ API/service thực hiện hành động sau khi nhận và kiểm tra kết quả mới thực sự bảo vệ dữ liệu.
+**Decision** and **enforcement** are two separate steps: a policy may return `PERMIT`, yet only the API/service executing the action after receiving and validating the result actually protects the data.
 
-## 2. Một quyết định cần đầu vào nào và nguồn nào đáng tin?
+## 2. Which Inputs Does a Decision Need, and Which Sources Are Trusted?
 
-| Thành phần | Ví dụ thuộc tính | Nguồn tin cậy điển hình |
+| Component | Example attributes | Typical trusted source |
 | --- | --- | --- |
-| **Subject (chủ thể)** | `subject.id`, tài khoản bị khóa hay chưa, thành viên tenant, vai trò, hạn mức | Phiên/token đã được xác thực; cơ sở dữ liệu tài khoản và membership do server đọc |
-| **Action (hành động)** | `invoice:read`, `invoice:approve`, `invoice:cancel` | Hành động cố định mà endpoint/service đang xử lý; không dùng `action` tự khai trong body để thay quyền |
-| **Resource (tài nguyên)** | `invoice.id`, `tenantId`, `createdBy`, `amount`, `status`, `frozen` | Bản ghi thực được nạp từ DB theo phạm vi tenant đã kiểm tra |
-| **Context (ngữ cảnh)** | Tenant hoạt động, thời gian, thiết bị, phiên, cờ tạm khóa, môi trường | Kết hợp thông tin từ request với kiểm chứng phía server và hệ thống policy |
+| **Subject** | `subject.id`, whether account is suspended, tenant membership, role, limit | Verified session/token; account and membership databases read by the server |
+| **Action** | `invoice:read`, `invoice:approve`, `invoice:cancel` | Fixed action handled by the endpoint/service; do not use a self-declared `action` in the body to alter permissions |
+| **Resource** | `invoice.id`, `tenantId`, `createdBy`, `amount`, `status`, `frozen` | Real record loaded from the DB within a verified tenant scope |
+| **Context** | Active tenant, time, device, session, temporary lock flag, environment | Combination of request metadata with server-side verification and policy state |
 
-Hai nguyên tắc quan trọng:
+Two critical principles:
 
-**Thứ nhất, thuộc tính dùng để cấp quyền phải được kiểm chứng.** Client có thể gửi `tenantId=A`, `role=admin` hoặc `ownerId=Lan`, nhưng đó chỉ là dữ liệu đầu vào. Server phải xác minh người dùng thực sự thuộc tenant A, có đúng vai trò và tài nguyên thực sự thuộc tenant được chọn. Một header `X-Tenant-Id` không tự chứng minh tư cách thành viên.
+**First, attributes used to grant permissions must be verified.** A client can send `tenantId=A`, `role=admin`, or `ownerId=Lan`, but those are merely raw inputs. The server must verify that the user actually belongs to tenant A, holds that role, and that the resource actually belongs to the selected tenant. An `X-Tenant-Id` header does not prove membership.
 
-**Thứ hai, kiểm tra phải gắn với đối tượng thực.** Quyền `invoice:approve` không có nghĩa là được phê duyệt mọi hóa đơn. Khi xử lý ID trong URL, server phải nạp đúng đối tượng, kiểm tra tenant, trạng thái và các thuộc tính của đối tượng đó. Nếu chỉ kiểm tra vai trò rồi truy xuất theo ID do client đưa, hệ thống dễ gặp **BOLA/IDOR (Broken Object Level Authorization/Insecure Direct Object Reference)**.
+**Second, checks must bind to the real object.** Having `invoice:approve` does not mean permission to approve every invoice. When handling an ID from a URL, the server must load the exact object and verify its tenant, status, and attributes. Checking only the role and then fetching by client-supplied ID exposes the system to **BOLA/IDOR (Broken Object Level Authorization / Insecure Direct Object Reference)**.
 
-Một đối tượng có thể được chia sẻ hợp lệ xuyên tenant, nhưng khi đó hệ thống cần **quy tắc chia sẻ riêng, tường minh** và dữ liệu quan hệ đã được kiểm chứng. Không nên tạo ngoại lệ ngầm bằng cách bỏ qua kiểm tra tenant.
+An object can legitimately be shared across tenants, but that requires **explicit sharing rules** and verified relationship data. Never create implicit exceptions by skipping tenant checks.
 
-## 3. Luồng ra quyết định từ request đến hành động
+## 3. Decision Flow from Request to Action
 
-Một luồng thực thi có thể mô tả như sau:
+An execution flow can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[Client yêu cầu thao tác] --> B[PEP: xác thực và xác định action]
-    B --> C{Danh tính hợp lệ?}
-    C -->|Không| U[401 / từ chối]
-    C -->|Có| D[PIP: nạp membership, tài nguyên, thuộc tính]
-    D --> E{Tài nguyên và tenant hợp lệ?}
-    E -->|Không| N[403 hoặc 404 theo chính sách]
-    E -->|Có| F[PDP: tìm và đánh giá các quy tắc]
-    F --> G[Giải quyết xung đột và mặc định từ chối]
-    G --> H{Quyết định cuối cùng}
-    H -->|DENY| I[PEP từ chối và ghi nhận]
-    H -->|PERMIT| J[PEP cưỡng chế điều kiện kèm theo]
-    J --> K[Thực thi thao tác có bảo vệ tại DB]
-    K --> L[Trả kết quả và kiểm toán]
+    A[Client requests operation] --> B[PEP: authenticate and identify action]
+    B --> C{Valid identity?}
+    C -->|No| U[401 / reject]
+    C -->|Yes| D[PIP: load membership, resource, attributes]
+    D --> E{Resource and tenant valid?}
+    E -->|No| N[403 or 404 per policy]
+    E -->|Yes| F[PDP: find and evaluate rules]
+    F --> G[Resolve conflicts and default deny]
+    G --> H{Final decision}
+    H -->|DENY| I[PEP denies and logs]
+    H -->|PERMIT| J[PEP enforces attached conditions]
+    J --> K[Execute operation with DB guards]
+    K --> L[Return result and audit]
 ```
 
-Các thành phần thường gặp:
+Common architectural components:
 
-| Ký hiệu | Tên | Trách nhiệm |
+| Abbreviation | Name | Responsibility |
 | --- | --- | --- |
-| **PEP** | Policy Enforcement Point | Điểm chặn, yêu cầu quyết định quyền và **bắt buộc thực thi** `PERMIT`/`DENY`; thường nằm ở controller, service hay lớp dữ liệu |
-| **PDP** | Policy Decision Point | Đánh giá policy từ dữ liệu đã kiểm chứng; trả kết quả và mã lý do |
-| **PIP** | Policy Information Point | Cung cấp các thuộc tính cần cho quyết định như role trong tenant, ACL, trạng thái giao dịch |
-| **PAP** | Policy Administration Point | Nơi quản trị, rà soát, phiên bản hóa và phát hành policy |
+| **PEP** | Policy Enforcement Point | Interception point that requests a decision and **enforces** `PERMIT`/`DENY`; typically in controllers, services, or the data layer |
+| **PDP** | Policy Decision Point | Evaluates policy over verified data; returns the decision and reason codes |
+| **PIP** | Policy Information Point | Supplies attributes needed for the decision, such as tenant role, ACLs, transaction status |
+| **PAP** | Policy Administration Point | Where policies are managed, reviewed, versioned, and published |
 
-Quy trình thường có tám bước:
+The flow typically has eight steps:
 
-1. **Nhận diện chủ thể:** xác minh phiên/token, thời hạn, ràng buộc danh tính. Nếu chưa xác thực hợp lệ, API thường trả `401`.
-2. **Xác định hành động nghiệp vụ:** chọn đúng quyền mà endpoint cần, ví dụ `invoice:approve`, chứ không chỉ dựa vào phương thức HTTP.
-3. **Nạp tài nguyên và phạm vi:** lấy đối tượng theo ID và tenant được chọn; xác minh membership. Đối tượng ngoài phạm vi có thể được biểu diễn như `404` để tránh tiết lộ tồn tại.
-4. **Thu thập thuộc tính:** lấy vai trò tenant, hạn mức, chủ sở hữu/người lập, trạng thái, ACL và ngữ cảnh từ nguồn đáng tin.
-5. **Đánh giá quy tắc:** xét những rule có điều kiện khớp với yêu cầu.
-6. **Kết hợp kết quả:** xử lý nhiều rule cùng áp dụng, các xung đột cho phép/từ chối, hoặc trường hợp không rule nào khớp.
-7. **Cưỡng chế:** chỉ thực hiện thao tác nếu kết quả cuối là `PERMIT`; áp dụng các nghĩa vụ bổ sung nếu policy yêu cầu.
-8. **Ghi nhận:** lưu quyết định, phiên bản chính sách và kết quả thao tác thực tế để có thể kiểm toán, gỡ lỗi.
+1. **Identify subject:** verify session/token, expiration, and identity bindings. If unauthenticated or invalid, APIs typically return `401`.
+2. **Determine business action:** select the exact permission the endpoint requires, e.g., `invoice:approve`, rather than relying solely on the HTTP method.
+3. **Load resource and scope:** fetch the object by ID and selected tenant; verify membership. Out-of-scope objects may be represented as `404` to avoid disclosing existence.
+4. **Gather attributes:** fetch tenant role, limits, owner/creator, status, ACLs, and context from trusted sources.
+5. **Evaluate rules:** assess rules whose conditions match the request.
+6. **Combine results:** handle multiple applicable rules, permit/deny conflicts, or the case where no rule matches.
+7. **Enforce:** execute the operation only if the final result is `PERMIT`; apply any additional obligations required by policy.
+8. **Record:** store the decision, policy version, and actual execution outcome for auditing and debugging.
 
-**Lưu ý về HTTP:** `401` thường biểu thị thiếu xác thực hợp lệ; `403` thường biểu thị yêu cầu không đủ quyền. `404` có thể được chọn để che giấu sự tồn tại của tài nguyên bị cấm xem. Chính sách tiết lộ thông tin phải nhất quán; mã HTTP không thể thay thế kiểm tra quyền.
+**HTTP note:** `401` usually indicates missing valid authentication; `403` usually indicates insufficient authorization. `404` can be chosen to hide the existence of forbidden resources. Information-disclosure policy must be consistent; HTTP status codes cannot replace permission checks.
 
-## 4. Rule khớp thế nào? Quy tắc nào thắng?
+## 4. How Do Rules Match? Which Rule Wins?
 
-Một **rule** thường gồm: tên/ID, phạm vi áp dụng, điều kiện `when` và hiệu lực `effect`. Trong ví dụ đơn giản này, rule trả `PERMIT` hoặc `DENY` nếu điều kiện khớp; nếu không khớp thì là `NOT_APPLICABLE` (không áp dụng).
+A **rule** typically has a name/ID, target scope, `when` condition, and `effect`. In this simple model, a rule returns `PERMIT` or `DENY` if its condition matches; otherwise it returns `NOT_APPLICABLE`.
 
-Giả sử yêu cầu là phê duyệt phiếu chi, với các quy tắc:
+Suppose the request is to approve an expense voucher, with the following rules:
 
-| ID | Điều kiện | Hiệu lực nếu khớp | Ý nghĩa |
+| ID | Condition | Effect if matched | Meaning |
 | --- | --- | --- | --- |
-| `G1` | Chủ thể không xác thực, bị đình chỉ, không có membership hoạt động tại tenant, hoặc phiếu thuộc tenant khác | `DENY` | Hàng rào bắt buộc, không được bỏ qua |
-| `D1` | Phiếu đang bị đóng băng (`frozen=true`) | `DENY` | Chặn thao tác dù người dùng có quyền |
-| `D2` | Người phê duyệt cũng là người lập phiếu | `DENY` | Tách biệt nhiệm vụ |
-| `P1` | `action=invoice:approve`; role tại tenant là `approver`; phiếu `pending`; số tiền nằm trong hạn mức | `PERMIT` | Cho phép trong điều kiện nghiệp vụ |
-| Mặc định | Không rule cho phép nào khớp | `DENY` | Không tự mở quyền cho yêu cầu chưa định nghĩa |
+| `G1` | Subject is unauthenticated, suspended, lacks active tenant membership, or voucher belongs to another tenant | `DENY` | Mandatory guardrail, never bypassed |
+| `D1` | Voucher is frozen (`frozen=true`) | `DENY` | Blocks operation regardless of user permissions |
+| `D2` | Approver is also the voucher creator | `DENY` | Separation of duties |
+| `P1` | `action=invoice:approve`; tenant role is `approver`; voucher is `pending`; amount is within limit | `PERMIT` | Permits under business conditions |
+| Default | No permit rule matches | `DENY` | Does not implicitly open access for undefined requests |
 
-**Quy tắc kết hợp (combining algorithm)** cần được mô tả rõ. Ví dụ chọn **deny-overrides**: nếu có ít nhất một rule từ chối áp dụng thì quyết định cuối là `DENY`, kể cả khi rule cho phép cũng khớp. Nếu không có rule từ chối và có ít nhất một rule cho phép thì `PERMIT`. Nếu không rule nào áp dụng thì `DENY`.
+The **combining algorithm** must be stated clearly. For example, using **deny-overrides**: if at least one matching deny rule applies, the final decision is `DENY`, even if a permit rule also matches. If no deny rule applies and at least one permit rule matches, the decision is `PERMIT`. If no rule applies, the decision is `DENY`.
 
 ```text
-Các kết quả rule        Quyết định theo deny-overrides
+Rule results               Decision under deny-overrides
 -----------------------------------------------------
-PERMIT, NOT_APPLICABLE  PERMIT
-PERMIT, DENY            DENY
-DENY                    DENY
-NOT_APPLICABLE          DENY (mặc định)
-Lỗi/thiếu dữ liệu cần thiết DENY (fail closed)
+PERMIT, NOT_APPLICABLE     PERMIT
+PERMIT, DENY               DENY
+DENY                       DENY
+NOT_APPLICABLE             DENY (default)
+Error/missing required data DENY (fail closed)
 ```
 
-Thứ tự viết rule không nên vô tình trở thành thứ tự cấp quyền. Nếu dùng cơ chế “rule đầu tiên khớp thắng”, hãy ghi rõ và kiểm thử thứ tự ưu tiên. Các cơ chế khác như permit-overrides hoặc first-applicable có thể hữu ích trong những bài toán khác nhưng **không tương đương** deny-overrides: chọn sai thuật toán sẽ thay đổi quyền thực tế.
+Rule authoring order should not accidentally become the grant order. If using a "first-applicable rule wins" mechanism, document and test precedence explicitly. Other algorithms such as permit-overrides or first-applicable can be useful in different problems, but they are **not equivalent** to deny-overrides: picking the wrong algorithm changes effective permissions.
 
-Trong một số policy engine, kết quả **nội bộ** có thể bao gồm `NOT_APPLICABLE` và `INDETERMINATE` (không đánh giá được vì lỗi hoặc thiếu dữ liệu). Đây không phải là lý do để server cho phép truy cập. Ở ranh giới thực thi, cơ chế mặc định an toàn thường ánh xạ các trường hợp không thể xác nhận quyền sang **từ chối**; đồng thời ghi lý do và cảnh báo phù hợp.
+In some policy engines, **internal** evaluation results can include `NOT_APPLICABLE` and `INDETERMINATE` (unable to evaluate due to errors or missing data). Neither is a reason for the server to grant access. At the enforcement boundary, a safe default maps cases where permission cannot be confirmed to **deny**, while logging an appropriate reason and alert.
 
-### Ví dụ theo vết quyết định
+### Decision Trace Example
 
-Giả sử Lan có membership `approver` tại tenant A, hạn mức **25 triệu đồng**. Phiếu `inv-82` thuộc tenant A, đang `pending`, giá trị **18 triệu đồng**, do Minh lập và `frozen=false`.
+Suppose Lan has an `approver` membership in tenant A with a **25 million VND** limit. Voucher `inv-82` belongs to tenant A, is `pending`, has amount **18 million VND**, was created by Minh, and has `frozen=false`.
 
-1. G1 không chặn: Lan được xác thực, membership còn hiệu lực và phiếu thuộc A.
-2. D1 không khớp: phiếu không bị đóng băng.
-3. D2 không khớp: Lan khác người lập phiếu.
-4. P1 khớp: đúng action, đúng vai trò, đúng trạng thái và nằm trong hạn mức.
-5. PDP trả `PERMIT`; PEP chỉ tiến hành phê duyệt sau khi giữ an toàn điều kiện ghi.
+1. G1 does not block: Lan is authenticated, membership is active, and voucher belongs to A.
+2. D1 does not match: voucher is not frozen.
+3. D2 does not match: Lan is not the creator.
+4. P1 matches: right action, right role, right state, and within limit.
+5. PDP returns `PERMIT`; PEP proceeds with approval only while preserving write-time safety conditions.
 
-Nếu phiếu bị đổi thành `frozen=true` thì cả **D1 và P1** đều có thể khớp, nhưng kết quả cuối là **`DENY`**. Nếu số tiền tăng lên 35 triệu thì P1 không khớp và kết quả cũng **`DENY`**. Nếu Lan chuyển sang tenant B nhưng vẫn gọi phê duyệt `inv-82` của A thì hàng rào G1 từ chối trước khi xét hạn mức.
+If the voucher changes to `frozen=true`, both **D1 and P1** can match, yet the final result is **`DENY`**. If the amount increases to 35 million, P1 no longer matches and the result is also **`DENY`**. If Lan switches to tenant B and tries to approve `inv-82` in A, guardrail G1 denies before checking the limit.
 
-## 5. Ví dụ TypeScript: Policy Decision Point có mặc định từ chối
+## 5. TypeScript Example: A Deny-by-Default Policy Decision Point
 
-Ví dụ sau mô phỏng quy tắc phê duyệt vừa trình bày. Dữ liệu `Subject`, `Membership` và `Invoice` **phải được server lấy từ nguồn tin cậy**, không được tạo trực tiếp từ các trường `role`, `approvalLimit` hoặc `frozen` do client gửi. Hạn mức/số tiền được biểu diễn bằng **số nguyên đồng hoặc đơn vị tiền nhỏ nhất**, tránh sai số số thực.
+The following example simulates the approval rules above. `Subject`, `Membership`, and `Invoice` **must be loaded by the server from trusted sources**, never constructed directly from client-sent `role`, `approvalLimit`, or `frozen` fields. Limits and amounts are represented as **integer VND or smallest currency units** to avoid floating-point inaccuracies.
 
 ```ts
 type Role = "viewer" | "approver";
@@ -151,7 +151,7 @@ type Membership = {
   tenantId: string;
   role: Role;
   active: boolean;
-  approvalLimit: number; // Số nguyên theo đơn vị tiền đã thống nhất.
+  approvalLimit: number; // Integer in agreed currency units.
 };
 
 type Subject = {
@@ -229,7 +229,7 @@ function decide(
 function authorizeInvoice(request: AuthorizationRequest): Decision {
   const { subject, action, invoice, activeTenantId } = request;
 
-  // Hàng rào G1: xác thực, tenant và membership là tiền điều kiện.
+  // Guardrail G1: authentication, tenant, and membership are preconditions.
   if (!subject) return decide("DENY", "UNAUTHENTICATED");
   if (typeof subject.id !== "string" || subject.id.length === 0 ||
       typeof subject.suspended !== "boolean") {
@@ -246,12 +246,12 @@ function authorizeInvoice(request: AuthorizationRequest): Decision {
     return decide("DENY", "NO_ACTIVE_MEMBERSHIP");
   }
 
-  // Từ chối action chưa được policy này khai báo.
+  // Deny any action not declared by this policy.
   if (action !== "invoice:approve") {
     return decide("DENY", "ACTION_NOT_SUPPORTED");
   }
 
-  // Đảm bảo các giá trị từ PIP hợp lệ trước khi xét policy.
+  // Ensure values from PIP are valid before evaluating policy.
   if (typeof invoice.createdBy !== "string" ||
       invoice.createdBy.length === 0 ||
       typeof invoice.frozen !== "boolean" ||
@@ -265,7 +265,7 @@ function authorizeInvoice(request: AuthorizationRequest): Decision {
   try {
     const applicable = rules.filter(rule => rule.matches(facts));
 
-    // deny-overrides: rule từ chối luôn được ưu tiên.
+    // deny-overrides: deny rules always take precedence.
     const blocked = applicable.find(rule => rule.effect === "DENY");
     if (blocked) return decide("DENY", "EXPLICIT_DENY", blocked.id);
 
@@ -274,20 +274,20 @@ function authorizeInvoice(request: AuthorizationRequest): Decision {
 
     return decide("DENY", "NO_PERMIT_RULE");
   } catch {
-    // Không biến lỗi tính toán policy thành quyền truy cập.
+    // Never turn policy evaluation errors into access grants.
     return decide("DENY", "POLICY_EVALUATION_ERROR");
   }
 }
 ```
 
-Đây là **một policy minh họa có phạm vi hẹp**: chỉ xét `invoice:approve`. Nó không tự cấp quyền đọc, cập nhật hay quản trị phiếu chi. Nếu cần thêm action, phải định nghĩa rule mới với kiểm thử riêng. `DENY` với `UNAUTHENTICATED` trong hàm là quyết định nội bộ; PEP có thể ánh xạ sang HTTP `401`. Các mã lý do chi tiết chỉ dành cho log nội bộ khi chúng có thể tiết lộ thông tin nhạy cảm.
+This is a **narrowly scoped illustrative policy**: it evaluates only `invoice:approve`. It does not implicitly grant read, update, or admin permissions on invoices. Adding new actions requires defining new rules with separate tests. `DENY` with `UNAUTHENTICATED` inside the function is an internal decision; the PEP can map it to HTTP `401`. Detailed reason codes should stay in internal logs whenever returning them could disclose sensitive information.
 
-Trong ứng dụng thực, mã kiểm tra phải đi cùng luồng thực thi ở server:
+In a real application, the check must sit on the server execution path:
 
 ```ts
-// Pseudocode: các hàm phụ thuộc kiến trúc dự án.
+// Pseudocode: helpers depend on project architecture.
 async function approveInvoiceHandler(request) {
-  const identity = await verifySession(request);  // Không tin userId trong body.
+  const identity = await verifySession(request);  // Do not trust userId in body.
   if (!identity) return http(401);
 
   const tenantId = request.params.tenantId;
@@ -306,33 +306,33 @@ async function approveInvoiceHandler(request) {
   auditAuthorizationDecision(identity.id, invoice.id, decision);
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Trong transaction: kiểm tra lại trạng thái và các tiền điều kiện
-  // có thể thay đổi giữa lúc đánh giá quyền và lúc ghi vào DB.
+  // Inside transaction: re-check state and preconditions
+  // that could change between policy evaluation and DB write.
   return approveWithRevalidatedGuards(subject, invoice, tenantId);
 }
 ```
 
-Hàm handler chỉ là **pseudocode định hướng**, vì các hàm xác thực, DB, audit và giao dịch cần triển khai trong ứng dụng cụ thể. Với thao tác ghi nhạy cảm, cần bảo vệ cả thời điểm thực hiện: tài khoản có thể bị thu hồi quyền hoặc phiếu bị đóng băng sau khi PDP quyết định nhưng trước khi cập nhật (**TOCTOU – time of check to time of use**). Có thể dùng giao dịch, điều kiện cập nhật theo trạng thái/phiên bản và cơ chế tái kiểm tra quyền phù hợp. **`PERMIT` không đồng nghĩa giao dịch đã commit thành công.**
+The handler function is only **directional pseudocode**, since authentication, DB, audit, and transaction helpers must be implemented in the concrete application. For sensitive writes, protect execution time as well: an account could have permissions revoked or a voucher could be frozen after the PDP decides and before the update (**TOCTOU – time of check to time of use**). Use transactions, state/version-guarded updates, and appropriate permission re-checks. **`PERMIT` does not mean the transaction has committed successfully.**
 
-## 6. Policy kết hợp RBAC, ABAC, quyền đối tượng và tenant như thế nào?
+## 6. How Do Policies Combine RBAC, ABAC, Object Permissions, and Tenant Scope?
 
-Việc gọi `role === "admin"` ở một vị trí riêng lẻ hiếm khi đủ để ra quyết định an toàn. Để đánh giá một tài nguyên cụ thể, policy có thể cần đồng thời:
+Calling `role === "admin"` in a single spot is rarely enough for a safe decision. To evaluate a specific resource, a policy may simultaneously require:
 
-| Lớp kiểm tra | Câu hỏi ví dụ | Lỗi khi bỏ qua |
+| Check layer | Example question | Bug if omitted |
 | --- | --- | --- |
-| **Tenant** | Người dùng đang có membership hợp lệ tại tenant sở hữu phiếu không? | Quản trị viên A truy cập dữ liệu tenant B |
-| **RBAC** | Người dùng có `approver` trong **đúng tenant** không? | `viewer` gọi trực tiếp API phê duyệt |
-| **ABAC** | Phiếu đang `pending`? Số tiền trong hạn mức? Tài khoản bị đình chỉ? | Phê duyệt phiếu đã hoàn tất hoặc vượt hạn mức |
-| **Quan hệ/đối tượng** | Người phê duyệt có khác người lập? Đối tượng được chia sẻ cho ai? | Tự phê duyệt hoặc đọc tài liệu riêng của người khác |
-| **Điều kiện hệ thống** | Phiếu có bị khóa? Chính sách còn hiệu lực? | Thao tác trong lúc đóng băng quy trình |
+| **Tenant** | Does the user hold an active membership in the voucher's tenant? | Admin of A accesses tenant B's data |
+| **RBAC** | Does the user have `approver` in the **right tenant**? | `viewer` calls the approval API directly |
+| **ABAC** | Is the voucher `pending`? Amount within limit? Account suspended? | Approving finalized or over-limit vouchers |
+| **Relationships / object** | Is the approver different from the creator? Who is the object shared with? | Self-approval or reading someone else's private document |
+| **System conditions** | Is the voucher locked? Is the policy still active? | Operating during a workflow freeze |
 
-Các lớp này được kết hợp thành **một câu trả lời cuối**. Một vai trò có quyền rộng chỉ có thể vượt qua điều kiện khác khi policy nghiệp vụ **quy định rõ và kiểm thử** ngoại lệ đó. Đừng để đặc quyền `admin` của một tenant ngầm bỏ qua tenant scoping hoặc quy tắc tách biệt người lập/người duyệt.
+These layers combine into **one final answer**. A broad role can override another condition only when business policy **explicitly specifies and tests** that exception. Do not let a tenant's `admin` privilege silently bypass tenant scoping or creator/approver separation rules.
 
-Policy cũng cần áp dụng cho **danh sách, tìm kiếm và export**. Ví dụ, endpoint `GET /invoices` không được trả toàn bộ hóa đơn rồi chỉ phân quyền khi người dùng mở một hóa đơn cụ thể. Phạm vi query, pagination và export phải bảo đảm chỉ bao gồm những bản ghi được phép; nếu cần, lọc các trường dữ liệu nhạy cảm ở cấp thuộc tính trước khi trả về.
+Policies must also apply to **lists, search, and exports**. For example, `GET /invoices` must not return all invoices and enforce authorization only when a user opens a single invoice. Query scope, pagination, and exports must ensure only authorized records are included; where needed, filter sensitive fields at the attribute level before returning responses.
 
-## 7. Thực thi quyết định: nghĩa vụ, lỗi và thay đổi đồng thời
+## 7. Enforcing Decisions: Obligations, Errors, and Concurrent Changes
 
-Một PDP có thể trả một quyết định kèm yêu cầu xử lý, chẳng hạn:
+A PDP can return a decision with required post-processing instructions, such as:
 
 ```json
 {
@@ -343,87 +343,87 @@ Một PDP có thể trả một quyết định kèm yêu cầu xử lý, chẳn
 }
 ```
 
-`obligations` ở đây chỉ là **ví dụ của một giao thức policy hỗ trợ nghĩa vụ**; hàm TypeScript phía trên trả quyết định đơn giản và chưa phát sinh trường này. Nếu hệ thống sử dụng obligations thì **PEP phải hiểu và thực thi đầy đủ** trước/đúng khi hoàn tất thao tác. Không nên cho phép hành động nếu một nghĩa vụ bắt buộc bị bỏ qua. Một số trường hợp cần “che trường số tài khoản” hoặc “yêu cầu phê duyệt cấp hai”; hệ thống phải thiết kế rõ đó là điều kiện của quyền, nghĩa vụ thực thi hay một bước nghiệp vụ riêng.
+`obligations` here is only **an example of a policy protocol that supports obligations**; the TypeScript function above returns a simple decision and does not emit this field. If a system uses obligations, **the PEP must understand and fully execute them** before/when completing the operation. An action should not be allowed if a mandatory obligation is skipped. Some cases require "mask bank account field" or "require second-level approval"; the system must explicitly design whether each is a permission condition, an enforcement obligation, or a separate business step.
 
-Các trường hợp lỗi cần quy ước thống nhất:
+Error cases require consistent conventions:
 
-- **PIP không trả thuộc tính cần thiết:** không đoán role, hạn mức, owner hoặc tenant; từ chối và ghi nhận sự cố.
-- **PDP lỗi hoặc timeout:** quyết định cuối phải an toàn theo chính sách ứng dụng, thông thường là không thực hiện hành động.
-- **Không có rule khớp:** mặc định `DENY`. Endpoint mới không được trở nên công khai chỉ vì chưa có rule.
-- **Policy/cấu hình không hợp lệ:** không nạp phiên bản lỗi như chính sách cho phép; có cơ chế từ chối hoặc rollback phiên bản đã biết hợp lệ theo quy trình phát hành.
-- **Dữ liệu thay đổi giữa kiểm tra và commit:** bảo vệ các tiền điều kiện quan trọng ở tầng giao dịch hoặc kiểm tra lại tại thời điểm ghi.
+- **PIP fails to return required attributes:** do not guess role, limit, owner, or tenant; deny and log an incident.
+- **PDP errors or times out:** the final outcome must fail safely per application policy, normally aborting the action.
+- **No rule matches:** default to `DENY`. New endpoints must never become public simply because no rule exists yet.
+- **Invalid policy/configuration:** do not load a broken version as permissive policy; provide rejection or rollback to a known-good version in the release workflow.
+- **Data changes between check and commit:** protect critical preconditions at the transaction layer or re-check at write time.
 
-Đối với hệ thống dùng **cache** hoặc đưa role vào JWT, cần xác định thời điểm thu hồi quyền có hiệu lực. Người dùng rời tenant, bị đình chỉ hoặc mất quyền đối tượng có thể vẫn sở hữu một token chưa hết hạn. Vì vậy quyết định phải dựa vào dữ liệu đủ mới; thiết kế TTL, invalidation hay truy vấn trực tiếp theo mức độ rủi ro. Không coi token có chữ ký hợp lệ là bằng chứng rằng role chứa trong nó luôn còn hiệu lực.
+For systems using **caches** or embedding roles in JWTs, define when permission revocations take effect. A user who leaves a tenant, gets suspended, or loses object access may still hold an unexpired token. Decisions must therefore rely on sufficiently fresh data; design TTLs, invalidation, or direct lookups according to risk level. Never treat a validly signed token as proof that the roles inside it remain valid.
 
-## 8. Quản lý policy có phiên bản và kiểm toán được
+## 8. Managing Versioned and Auditable Policies
 
-Policy là mã nghiệp vụ bảo mật: mỗi thay đổi có thể cấp thêm hoặc thu hồi quyền. Quy trình quản lý nên có người sở hữu, xem xét thay đổi và bằng chứng kiểm thử.
+Policies are security business code: every change can grant or revoke access. Management processes should have owners, change review, and test evidence.
 
-**Ví dụ luồng thay đổi:** Nhóm kế toán muốn tăng hạn mức phê duyệt từ 25 lên 40 triệu cho một vai trò. Trước khi áp dụng, cần xác định tenant/phòng ban nào bị ảnh hưởng, trường nào là nguồn hạn mức, có yêu cầu phê duyệt hai người hay không, và cách thu hồi khi phân quyền sai. Đưa thay đổi qua môi trường kiểm thử và rollout có theo dõi sẽ giúp phát hiện điều kiện `PERMIT` mở rộng ngoài dự kiến.
+**Example change flow:** The accounting team wants to raise a role's approval limit from 25 to 40 million. Before applying it, determine which tenants/departments are affected, which field is the source of the limit, whether dual approval is required, and how to roll back if misconfigured. Passing the change through staging tests and monitored rollout helps catch unintended `PERMIT` expansion.
 
-Một bản ghi kiểm toán quyết định tối thiểu có thể gồm:
+A minimal decision audit record can contain:
 
-| Trường | Giá trị minh họa | Mục đích |
+| Field | Illustrative value | Purpose |
 | --- | --- | --- |
-| `timestamp`, `requestId` | Thời điểm, mã tương quan request | Theo dõi toàn bộ luồng |
-| `subjectId`, `tenantId` | `lan`, `tenant-A` | Xác định chủ thể và phạm vi |
-| `action`, `resourceType`, `resourceId` | `invoice:approve`, `invoice`, `inv-82` | Biết chính xác thao tác được yêu cầu |
-| `effect`, `reason`, `matchedRule` | `DENY`, `EXPLICIT_DENY`, `D1_FROZEN` | Giải thích quyết định nội bộ |
-| `policyVersion` | `invoice-approval-v1` | Truy vết chính sách đã đánh giá |
-| `executionOutcome` | `blocked` / `committed` / `failed` | Phân biệt quyết định quyền với kết quả ghi thật |
+| `timestamp`, `requestId` | Timestamp, request correlation ID | Trace the full flow |
+| `subjectId`, `tenantId` | `lan`, `tenant-A` | Identify subject and scope |
+| `action`, `resourceType`, `resourceId` | `invoice:approve`, `invoice`, `inv-82` | Know the exact requested operation |
+| `effect`, `reason`, `matchedRule` | `DENY`, `EXPLICIT_DENY`, `D1_FROZEN` | Explain the internal decision |
+| `policyVersion` | `invoice-approval-v1` | Trace which policy was evaluated |
+| `executionOutcome` | `blocked` / `committed` / `failed` | Distinguish permission decision from actual write outcome |
 
-Tránh log mật khẩu, access token nguyên bản, dữ liệu cá nhân không cần thiết hoặc toàn bộ body. Hạn chế người đọc log, kiểm soát thời gian lưu và khả năng sửa đổi; chọn mã lý do trả về client sao cho không làm lộ tài nguyên của tenant khác. Với quyền nhạy cảm, có thể theo dõi các dấu hiệu như số lượng `DENY` đột biến, thao tác bị từ chối xuyên tenant hoặc chính sách mới tạo lượng `PERMIT` tăng khác thường.
+Avoid logging passwords, raw access tokens, unnecessary personal data, or full request bodies. Restrict log readers, control retention and immutability, and choose client-facing reason codes that do not leak resources from other tenants. For sensitive permissions, monitor signals such as sudden `DENY` spikes, cross-tenant denials, or unusual increases in `PERMIT` outcomes after a policy update.
 
-## 9. Kiểm thử một policy bằng bảng quyết định
+## 9. Testing a Policy with a Decision Table
 
-Giả sử policy ở mục 5, tạo dữ liệu kiểm thử độc lập cho tenant A và B; Lan có role `approver` tại A, hạn mức 25 triệu, được xác thực và không bị đình chỉ trừ khi ghi khác. Mỗi ca phải kiểm tra **kết quả PDP** và **hành vi thực tế của API**.
+Assuming the policy in Section 5, create independent test fixtures for tenants A and B; Lan has role `approver` in A, limit 25 million, is authenticated, and is not suspended unless stated otherwise. Every case must check both the **PDP outcome** and **actual API behavior**.
 
-| Ca | Điều kiện thay đổi từ trường hợp chuẩn | Kết quả | Lý do kỳ vọng |
+| Case | Condition changed from baseline | Outcome | Expected reason |
 | --- | --- | --- | --- |
-| 1 | Phiếu A, 18 triệu, `pending`, do Minh lập, không đóng băng | `PERMIT` | P1 khớp, không có rule từ chối |
-| 2 | Phiếu A, 18 triệu, `pending`, do **Lan** lập | `DENY` | D2 thắng P1, cấm tự duyệt |
-| 3 | Phiếu A, 18 triệu, `pending`, `frozen=true` | `DENY` | D1 thắng P1 |
-| 4 | Phiếu A, **35 triệu**, `pending` | `DENY` | Vượt hạn mức, không rule cho phép |
-| 5 | Phiếu A, 18 triệu, `approved` | `DENY` | Trạng thái không thỏa P1 |
-| 6 | Lan chỉ còn vai trò `viewer` tại A | `DENY` | Không có role cho phép |
-| 7 | Membership A của Lan không còn hoạt động | `DENY` | G1: thiếu membership hợp lệ |
-| 8 | Lan bị đình chỉ tài khoản | `DENY` | G1: `ACCOUNT_SUSPENDED` |
-| 9 | Phiếu thật thuộc B, URL chọn A | `DENY` | G1: tenant mismatch; API có thể trả `404` |
-| 10 | Action `invoice:cancel` hoặc action chưa định nghĩa | `DENY` | `ACTION_NOT_SUPPORTED` |
-| 11 | Thiếu chủ thể đã xác thực | `DENY` | `UNAUTHENTICATED`, API thường `401` |
-| 12 | PIP trả `amount`, hạn mức hoặc thuộc tính bắt buộc không hợp lệ | `DENY` | `INVALID_POLICY_ATTRIBUTES` |
-| 13 | Rule engine không đánh giá được hoặc bị lỗi | `DENY` | Không biến lỗi thành cho phép |
+| 1 | Voucher A, 18M, `pending`, created by Minh, not frozen | `PERMIT` | P1 matches, no deny rule |
+| 2 | Voucher A, 18M, `pending`, created by **Lan** | `DENY` | D2 overrides P1, prohibits self-approval |
+| 3 | Voucher A, 18M, `pending`, `frozen=true` | `DENY` | D1 overrides P1 |
+| 4 | Voucher A, **35M**, `pending` | `DENY` | Exceeds limit, no permit rule |
+| 5 | Voucher A, 18M, `approved` | `DENY` | Status does not satisfy P1 |
+| 6 | Lan only has role `viewer` in A | `DENY` | No permitted role |
+| 7 | Lan's membership in A is inactive | `DENY` | G1: missing active membership |
+| 8 | Lan's account is suspended | `DENY` | G1: `ACCOUNT_SUSPENDED` |
+| 9 | Real voucher belongs to B, URL picks A | `DENY` | G1: tenant mismatch; API may return `404` |
+| 10 | Action `invoice:cancel` or undefined action | `DENY` | `ACTION_NOT_SUPPORTED` |
+| 11 | Missing authenticated subject | `DENY` | `UNAUTHENTICATED`, API typically `401` |
+| 12 | PIP returns invalid `amount`, limit, or required attribute | `DENY` | `INVALID_POLICY_ATTRIBUTES` |
+| 13 | Rule engine fails to evaluate or errors | `DENY` | Never turn errors into permits |
 
-Kiểm thử nên bao gồm:
+Testing should include:
 
-1. **Unit test PDP:** truyền những tổ hợp thuộc tính tiêu biểu, kiểm tra `effect`, `reason` và `matchedRule`; bổ sung kiểm tra xung đột `PERMIT`/`DENY`.
-2. **Integration test API/DB:** gọi endpoint với người dùng thật trong test fixture, đổi ID tài nguyên, tenant trong route, request body và method. Xác minh không có đọc/ghi trái quyền.
-3. **Boundary test:** số tiền đúng bằng hạn mức, vừa vượt hạn mức, số tiền âm hoặc không nguyên, trạng thái lạ, membership hết hạn.
-4. **Concurrency/revocation test:** đóng băng phiếu, thu hồi membership hoặc đổi hạn mức trong lúc xử lý; xác nhận hợp đồng hiệu lực khi commit.
-5. **Property-based test:** với mọi phiếu thuộc tenant B, người dùng **chỉ** có quyền tại tenant A không thể phê duyệt khi gọi theo tenant A; với mọi phiếu bị đóng băng, không được trả `PERMIT`.
+1. **PDP unit tests:** pass representative attribute combinations, verify `effect`, `reason`, and `matchedRule`; include `PERMIT`/`DENY` conflict tests.
+2. **API/DB integration tests:** call endpoints with real users in test fixtures, swapping resource IDs, route tenants, request bodies, and methods. Verify no unauthorized reads or writes occur.
+3. **Boundary tests:** amount equal to limit, just over limit, negative or non-integer amounts, unexpected statuses, expired memberships.
+4. **Concurrency/revocation tests:** freeze the voucher, revoke membership, or change limits mid-flight; confirm valid contracts at commit time.
+5. **Property-based tests:** for any voucher in tenant B, a user with permissions **only** in tenant A can never approve it when calling under tenant A; for any frozen voucher, `PERMIT` is never returned.
 
-Để tránh test chỉ lặp lại logic của hàm, hãy viết **bảng quyết định dựa trên yêu cầu nghiệp vụ** trước; kiểm thử API và trạng thái DB sau yêu cầu cũng quan trọng như kiểm thử kết quả của hàm. Nếu sửa policy, cập nhật review nghiệp vụ và kỳ vọng test một cách có chủ đích.
+To avoid tests merely mirroring function code, write the **decision table from business requirements** first; testing the API and post-request DB state is just as important as testing the decision function's return value. When changing a policy, deliberately update business reviews and test expectations.
 
-## 10. Bài tập vận dụng: tìm quyết định và giải thích nguyên nhân
+## 10. Practice Exercise: Determine Decisions and Explain Causes
 
-Hệ thống có policy `invoice-approval-v1` theo quy tắc G1, D1, D2 và P1 đã mô tả. Huy là `approver` tại tenant `East`, hạn mức 50 triệu và đang hoạt động. Hãy xác định `PERMIT` hay `DENY`:
+The system uses policy `invoice-approval-v1` with rules G1, D1, D2, and P1 described above. Huy is an active `approver` in tenant `East` with a 50 million limit. Determine `PERMIT` or `DENY`:
 
-1. Huy phê duyệt phiếu 40 triệu thuộc `East`, trạng thái `pending`, do Mai lập, `frozen=false`.
-2. Phiếu câu 1 bị đóng băng trước khi Huy gọi API.
-3. Huy phê duyệt phiếu 40 triệu, `pending`, do chính Huy lập.
-4. Huy muốn phê duyệt phiếu `inv-West` thuộc tenant `West` trong URL có `activeTenantId=East`.
-5. Quản trị viên thêm một action mới `invoice:force-approve` nhưng chưa phát hành policy cho action đó.
+1. Huy approves a 40 million voucher in `East`, status `pending`, created by Mai, `frozen=false`.
+2. The voucher from item 1 is frozen before Huy calls the API.
+3. Huy approves a 40 million `pending` voucher created by Huy himself.
+4. Huy tries to approve voucher `inv-West` belonging to tenant `West` with `activeTenantId=East` in the URL.
+5. An administrator adds a new action `invoice:force-approve` without publishing a policy for it yet.
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Quyết định | Giải thích |
+| Item | Decision | Explanation |
 | --- | --- | --- |
-| 1 | `PERMIT` | Tenant/membership hợp lệ, P1 khớp, không rule từ chối |
-| 2 | `DENY` | D1 khớp và ưu tiên hơn P1 |
-| 3 | `DENY` | D2 chặn tự duyệt kể cả số tiền trong hạn mức |
-| 4 | `DENY` | Sai tenant; việc biết ID không cấp quyền |
-| 5 | `DENY` | Action không được khai báo; áp dụng mặc định từ chối |
+| 1 | `PERMIT` | Valid tenant/membership, P1 matches, no deny rule |
+| 2 | `DENY` | D1 matches and takes precedence over P1 |
+| 3 | `DENY` | D2 blocks self-approval even within limit |
+| 4 | `DENY` | Wrong tenant; knowing the ID does not grant permission |
+| 5 | `DENY` | Undeclared action; default deny applies |
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Một policy ra quyết định theo chuỗi: **thu thập thuộc tính đáng tin → xác định phạm vi tenant/tài nguyên → đánh giá rule → kết hợp kết quả → mặc định từ chối nếu chưa đủ điều kiện → PEP cưỡng chế → ghi nhận để kiểm toán**. Vai trò, thuộc tính và quan hệ đối tượng là đầu vào của quyết định, không phải các dấu hiệu có thể tin từ client. Khi xem một API, luôn hỏi: **quy tắc nào cho phép, quy tắc nào có thể từ chối, khi xung đột thì rule nào thắng, dữ liệu có đủ mới không và điều gì ngăn một quyết định `PERMIT` cũ trở thành thao tác trái quyền tại thời điểm ghi?**
+A policy reaches a decision along a chain: **gather trusted attributes → establish tenant/resource scope → evaluate rules → combine outcomes → default deny if conditions are unmet → PEP enforces → record for audit**. Roles, attributes, and object relationships are inputs to the decision, not claims to be trusted from the client. Whenever reviewing an API, always ask: **which rule allows it, which rule can deny it, which rule wins in a conflict, is the data fresh enough, and what prevents a stale `PERMIT` decision from becoming an unauthorized write at commit time?**

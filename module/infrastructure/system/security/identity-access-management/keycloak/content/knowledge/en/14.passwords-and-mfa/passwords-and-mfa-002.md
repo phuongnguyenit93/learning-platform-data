@@ -1,291 +1,291 @@
-# Brute-force detection cùng đánh đổi về khóa tài khoản
+# Brute-force detection and account lockout trade-offs
 
-Brute-force detection của Keycloak làm chậm hoặc chặn các lần xác thực sai lặp lại. Cơ chế này giúp giảm số lần một kẻ tấn công có thể thử mật khẩu, OTP hoặc mã khôi phục. Tuy nhiên, nếu chỉ cần biết username là có thể làm tài khoản bị khóa, chính cơ chế bảo vệ cũng có thể trở thành công cụ gây từ chối dịch vụ cho người dùng hợp lệ.
+Keycloak's brute-force detection slows down or blocks repeated failed authentication attempts. This mechanism helps reduce the number of times an attacker can guess a password, OTP, or recovery code. However, if merely knowing a username allows someone to lock out an account, the protection mechanism itself can become a tool for denial of service against legitimate users.
 
-Vì vậy, cấu hình tốt không chỉ hỏi “khóa sau bao nhiêu lần sai”, mà còn phải cân bằng khả năng chống đoán credential, ảnh hưởng đến đăng nhập thật, khả năng khôi phục và năng lực vận hành. Bài học trình bày mô hình xử lý của Keycloak, cách đọc các tham số và cách kiểm thử chính sách trong một nền tảng danh tính tập trung.
+Therefore, good configuration does not ask only "lock after how many failures," but also balances credential-guessing resistance, impact on genuine logins, recoverability, and operational capacity. This lesson presents Keycloak's processing model, how to interpret its parameters, and how to test the policy in a centralized identity platform.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt brute force, password spraying và credential stuffing.
-- Đọc các tham số đếm thất bại, thời gian chờ và đặt lại bộ đếm.
-- So sánh khóa tạm thời, khóa vĩnh viễn và chế độ kết hợp.
-- Nhận diện rủi ro kẻ tấn công chủ động khóa tài khoản của người khác.
-- Xem trạng thái và xử lý mở khóa bằng công cụ quản trị phù hợp.
-- Thiết kế các lớp bảo vệ, quan sát và kiểm thử cho nhiều client hoặc nhiều node.
+- Distinguish brute force, password spraying, and credential stuffing.
+- Interpret failure counting, wait duration, and counter reset parameters.
+- Compare temporary lockout, permanent lockout, and combined mode.
+- Identify the risk of attackers intentionally locking out other people's accounts.
+- Inspect status and handle unlocking using appropriate administrative tools.
+- Design layered defenses, observability, and testing for multiple clients or multiple nodes.
 
-Các ví dụ sử dụng cấu hình quản trị và HTTP chung, không phụ thuộc Java, Spring hoặc framework ứng dụng.
+Examples use general administrative configuration and HTTP, independent of Java, Spring, or application frameworks.
 
-## 2. Các kiểu tấn công cần phân biệt
+## 2. Attack types to distinguish
 
-| Kiểu | Mẫu hành vi | Giới hạn của khóa theo tài khoản |
+| Type | Behavior pattern | Limit of per-account lockout |
 | --- | --- | --- |
-| Brute force tập trung | Thử nhiều credential cho một user | Bộ đếm của user dễ nhận ra mẫu này |
-| Password spraying | Thử rất ít mật khẩu phổ biến trên nhiều user | Mỗi user có thể chưa chạm ngưỡng |
-| Credential stuffing | Thử các cặp tài khoản/mật khẩu đã bị lộ | Một cặp đúng có thể thành công ngay, không cần nhiều lần sai |
-| Đoán OTP | Thử nhiều mã sau khi đã biết hoặc vượt qua yếu tố đầu | Cần kiểm soát thất bại của yếu tố bổ sung |
-| Khóa tài khoản có chủ đích | Cố tình nhập sai cho user mục tiêu | Có thể kích hoạt khóa mà không cần biết mật khẩu đúng |
+| Targeted brute force | Trying many credentials against one user | Per-user counter easily detects this pattern |
+| Password spraying | Trying very few common passwords across many users | Each individual user may stay below threshold |
+| Credential stuffing | Trying leaked account/password pairs | A valid pair can succeed immediately without many failures |
+| OTP guessing | Trying many codes after knowing or bypassing the first factor | Requires failure controls on the secondary factor |
+| Intentional account lockout | Deliberately entering wrong credentials for a target user | Can trigger lockout without knowing the valid password |
 
-Một bộ đếm trên user là một lớp bảo vệ cần thiết cho những mẫu thích hợp, nhưng không tự giải quyết mọi kiểu lạm dụng đăng nhập.
+A per-user counter is a necessary layer of defense for appropriate patterns, but it does not by itself solve every form of login abuse.
 
-## 3. Keycloak bảo vệ ở đâu?
+## 3. Where does Keycloak protect?
 
-Trong Admin Console, cấu hình thường nằm tại:
+In the Admin Console, the configuration is typically located at:
 
 ```text
 Realm settings → Security defenses → Brute force detection
 ```
 
-Cần kiểm tra đúng realm và phiên bản. Tài liệu hiện hành mô tả brute-force detection mặc định chưa được bật và các chế độ khóa tương ứng. Không suy ra một realm đang được bảo vệ chỉ vì nó có màn hình cấu hình.
+Check the right realm and version. Current documentation notes that brute-force detection is disabled by default along with the corresponding lockout modes. Do not assume a realm is protected merely because the configuration screen exists.
 
-Keycloak áp dụng cơ chế này cho các phương thức dễ bị đoán như mật khẩu, OTP và recovery code theo khả năng phiên bản. Không coi đây là một lớp chặn mạng chung cho tất cả request hoặc mọi phương thức xác thực. [Hướng dẫn Keycloak về brute force attacks](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
+Keycloak applies this mechanism to guessable methods such as passwords, OTP, and recovery codes depending on version capabilities. Do not treat it as a general network-blocking layer for all requests or every authentication method. [Keycloak documentation on brute force attacks](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
 
-### 3.1. Phạm vi tập trung ảnh hưởng nhiều ứng dụng
+### 3.1. Centralized scope affects multiple applications
 
-Một user trong cùng realm có thể đăng nhập qua nhiều client. Trạng thái bảo vệ của user tại Keycloak có thể tác động tới việc xác thực ở nhiều ứng dụng đó, không chỉ trang vừa nhập sai.
+One user in the same realm can log in through multiple clients. The user's protection state in Keycloak can affect authentication across those applications, not only the page where wrong input was just submitted.
 
-Do đó, việc một ứng dụng cũ tự động gửi lại credential sai có thể làm người dùng gặp lỗi khi đăng nhập ứng dụng khác. Khi chẩn đoán, cần xem client và đường xác thực gây thất bại, không chỉ ứng dụng nơi user báo lỗi.
+Consequently, a legacy application automatically resending stale credentials can cause a user to encounter errors when logging into another application. When diagnosing, check the client and authentication path causing failures, not just the application where the user reports the error.
 
-### 3.2. Khóa xác thực khác thu hồi mọi quyền truy cập
+### 3.2. Authentication lockout differs from revoking all access
 
-Không giả định khóa brute force tự chấm dứt mọi phiên SSO, hủy mọi refresh token hoặc làm mọi access token JWT bị API từ chối ngay.
+Do not assume a brute-force lockout automatically terminates all SSO sessions, cancels all refresh tokens, or causes all JWT access tokens to be rejected immediately by APIs.
 
-Nếu mục tiêu là xử lý tài khoản đã bị xâm nhập, cần xem riêng trạng thái phiên, token, IdP upstream và thông tin xác thực. Brute-force detection không thay thế một quy trình thu hồi truy cập.
+If the goal is to handle a compromised account, inspect session state, tokens, upstream IdPs, and credentials separately. Brute-force detection does not replace an access revocation procedure.
 
-## 4. Ba chế độ khóa và đánh đổi chính
+## 4. Three lockout modes and key trade-offs
 
-### 4.1. Khóa tạm thời
+### 4.1. Temporary lockout
 
-User bị hạn chế xác thực trong một khoảng chờ. Sau khoảng đó, hệ thống có thể cho thử lại nếu không có điều kiện khóa khác.
+The user is restricted from authenticating for a wait period. After that period, the system can allow another attempt if no other lockout condition applies.
 
-Ưu điểm là người dùng có thể tự phục hồi sau khi nhập sai vô ý. Nhược điểm là kẻ tấn công có thể tiếp tục gây các đợt chờ, còn cơ chế khóa không tự chứng minh tài khoản đã an toàn.
+The advantage is that users can self-recover after accidental mistyping. The downside is that an attacker can keep triggering wait windows, and lockout alone does not prove the account is safe.
 
-### 4.2. Khóa vĩnh viễn
+### 4.2. Permanent lockout
 
-“Vĩnh viễn” ở đây có nghĩa không tự hết hạn như một khoảng chờ thông thường; cần thao tác quản trị phù hợp để cho phép tài khoản hoạt động lại.
+"Permanent" here means it does not expire automatically like a normal wait window; appropriate administrative action is required to allow the account to operate again.
 
-Cách này dừng chuỗi thử cho tới khi có người xử lý, nhưng tăng rủi ro từ chối dịch vụ có chủ đích và chi phí hỗ trợ. Một username dễ đoán có thể trở thành mục tiêu bị khóa trước thời điểm quan trọng.
+This stops guessing chains until someone intervenes, but increases intentional denial-of-service risk and support overhead. A predictable username can become a target for lockout right before a critical moment.
 
-### 4.3. Khóa vĩnh viễn sau một số lần khóa tạm
+### 4.3. Permanent lockout after a number of temporary lockouts
 
-Chế độ kết hợp áp dụng khóa tạm trước, rồi có thể chuyển sang khóa vĩnh viễn theo bộ đếm và ngưỡng được cấu hình.
+Combined mode applies temporary lockouts first and can escalate to permanent lockout based on configured counters and thresholds.
 
-Không coi một lần khóa tạm tương đương một lần nhập sai. Bộ đếm khóa và bộ đếm thất bại có vai trò khác nhau; quick-login protection, đăng nhập thành công và khoảng đặt lại cũng có thể tác động theo thuật toán của phiên bản.
+Do not treat one temporary lockout as equivalent to one failed attempt. Lockout counters and failure counters serve different roles; quick-login protection, successful logins, and reset windows can also interact depending on the version's algorithm.
 
-| Chế độ | Khả năng người dùng tự phục hồi | Rủi ro gây khóa có chủ đích | Yêu cầu vận hành |
+| Mode | User self-recovery | Intentional lockout risk | Operational requirement |
 | --- | --- | --- | --- |
-| Tạm thời | Có sau cửa sổ chờ phù hợp | Vẫn tồn tại, có thể bị lặp lại | Theo dõi và xử lý nguồn gây sai liên tục |
-| Vĩnh viễn | Thường cần quản trị | Cao nếu username đã biết và ngưỡng dễ kích hoạt | Quy trình xác minh và mở khóa sẵn sàng |
-| Kết hợp | Có ở giai đoạn đầu | Tăng khi chuyển sang khóa vĩnh viễn | Hiểu rõ các bộ đếm và ngưỡng chuyển chế độ |
+| Temporary | Yes after appropriate wait window | Still exists; can be repeated | Monitor and address sources of continuous failures |
+| Permanent | Usually requires admin action | High if username is known and threshold is easy to hit | Verification and unlock workflow ready |
+| Combined | Yes in early stage | Increases when escalating to permanent lockout | Clear understanding of counters and escalation thresholds |
 
-Không có chế độ phù hợp cho mọi đối tượng. Cổng người học công khai, tài khoản vận hành nội bộ và tài khoản quản trị có mô hình sử dụng và khả năng hỗ trợ khác nhau.
+No single mode fits all audiences. Public learner portals, internal staff accounts, and administrator accounts have different usage patterns and support capacities.
 
-## 5. Các tham số cần hiểu theo nhóm
+## 5. Parameters to understand by group
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| Max Login Failures | Ngưỡng thất bại dùng trong quyết định khóa hoặc tính thời gian chờ |
-| Strategy to increase wait time | Cách tăng thời gian chờ, chẳng hạn By multiples hoặc Linear |
-| Wait Increment | Đơn vị thời gian tăng thêm theo chiến lược |
-| Max Wait | Trần thời gian khóa tạm được áp dụng theo cơ chế tương ứng |
-| Failure Reset Time | Khoảng không có thất bại tương ứng để bộ đếm được đặt lại theo thuật toán |
-| Quick Login Check Milliseconds | Khoảng thời gian dùng để nhận diện các lần thất bại quá sát nhau |
-| Minimum Quick Login Wait | Khoảng chờ tối thiểu do cơ chế quick login áp dụng |
-| Maximum temporary Lockouts | Tham số chuyển từ khóa tạm sang khóa vĩnh viễn trong chế độ kết hợp |
-| Maximum Secondary Authentication Failures | Ngưỡng riêng liên quan thất bại yếu tố thứ hai khi được phiên bản hỗ trợ và bật |
+| Max Login Failures | Failure threshold used in lockout decisions or wait calculation |
+| Strategy to increase wait time | How wait time grows, such as By multiples or Linear |
+| Wait Increment | Unit of added wait time under the strategy |
+| Max Wait | Ceiling on temporary lockout wait applied under the corresponding mechanism |
+| Failure Reset Time | Window without corresponding failures for the counter to reset per the algorithm |
+| Quick Login Check Milliseconds | Time interval used to detect failures occurring too closely together |
+| Minimum Quick Login Wait | Minimum wait applied by the quick-login mechanism |
+| Maximum temporary Lockouts | Parameter escalating from temporary to permanent lockout in combined mode |
+| Maximum Secondary Authentication Failures | Separate threshold for secondary-factor failures when supported and enabled |
 
-Không nhập các số theo một ảnh chụp cũ mà không kiểm tra đơn vị. Milliseconds, seconds, minutes và hours khác nhau đáng kể. Tên tham số, mặc định và những field xuất hiện theo chế độ có thể thay đổi theo phiên bản.
+Do not copy numbers from an old screenshot without checking units. Milliseconds, seconds, minutes, and hours differ dramatically. Parameter names, defaults, and fields shown per mode can vary across versions.
 
-### 5.1. Failure Reset Time không phải lịch dọn bộ đếm cố định
+### 5.1. Failure Reset Time is not a fixed cleanup schedule
 
-Không nên hiểu tham số này là “đúng mỗi một giờ, mọi user được xóa lỗi một lần”. Tài liệu thuật toán mô tả việc xét thời gian giữa thất bại hiện tại và thất bại trước đó để đặt lại bộ đếm trong các chế độ tương ứng.
+Do not interpret this parameter as "every hour on the hour, every user's errors are cleared." The algorithm documentation describes checking the time between the current failure and the previous failure to reset the counter in corresponding modes.
 
-Nếu có các thất bại lặp lại, thời điểm phục hồi có thể khác điều người vận hành dự đoán từ một lịch cố định.
+If repeated failures occur, actual recovery timing may differ from what an operator predicts from a fixed schedule.
 
-### 5.2. Max Wait và Failure Reset Time cần phối hợp
+### 5.2. Max Wait and Failure Reset Time must coordinate
 
-Nếu bộ đếm được reset quá sớm so với khoảng chờ đang muốn tăng, chiến lược có thể không đạt được mức chờ dự kiến. Tài liệu Keycloak khuyến nghị Failure Reset Time lớn hơn Max Wait cho thuật toán được mô tả.
+If the counter resets too early relative to the intended growing wait window, the strategy may never reach expected wait durations. Keycloak documentation recommends that Failure Reset Time be greater than Max Wait for the described algorithm.
 
-Ngược lại, giữ lịch sử lỗi quá lâu có thể làm những sai sót rời rạc tích lũy và ảnh hưởng người dùng thật. Cần chọn theo dữ liệu sử dụng và kiểm thử, không chỉ theo trực giác “lâu hơn thì an toàn hơn”.
+Conversely, keeping failure history for too long can let sporadic mistakes accumulate and affect genuine users. Choose values based on usage data and testing, not simply an intuition that "longer is safer."
 
-## 6. Cách tính thời gian chờ trong một ví dụ
+## 6. How wait time is calculated in an example
 
-Dùng bộ số **chỉ để học thuật toán**, không phải cấu hình đề xuất mặc định cho production:
+Use this number set **only to study the algorithm**, not as a recommended production default:
 
 ```text
 N = Max Login Failures = 5
-W = Wait Increment = 30 giây
-C = Max Wait = 180 giây
-Failure Reset Time = 3600 giây
+W = Wait Increment = 30 seconds
+C = Max Wait = 180 seconds
+Failure Reset Time = 3600 seconds
 ```
 
-Gọi `n` là số thất bại đang được bộ đếm ghi nhận. Tạm bỏ qua quick-login protection và các điều kiện khóa khác để so sánh hai chiến lược.
+Let `n` be the failure count currently recorded by the counter. Temporarily ignore quick-login protection and other lockout conditions to compare the two strategies.
 
 ### 6.1. By multiples
 
-Thời gian chờ cơ sở:
+Base wait time:
 
 ```text
 wait_base = W × floor(n / N)
 wait_effective = min(wait_base, C)
 ```
 
-Thời gian tăng khi bộ đếm đi qua các bội số của ngưỡng.
+Wait time increases as the counter crosses multiples of the threshold.
 
 ### 6.2. Linear
 
-Trong phần chưa chạm ngưỡng, chờ cơ sở bằng 0. Khi đã chạm ngưỡng:
+Before reaching the threshold, base wait is 0. Once the threshold is reached:
 
 ```text
 wait_base = W × (1 + n - N)
 wait_effective = min(wait_base, C)
 ```
 
-Có thể viết gộp phần chưa đạt ngưỡng bằng `max(0, W × (1 + n - N))` cho ví dụ này.
+For this example, the below-threshold case can be written concisely as `max(0, W × (1 + n - N))`.
 
-### 6.3. So sánh
+### 6.3. Comparison
 
-| `n` được ghi nhận | By multiples | Linear |
+| Recorded `n` | By multiples | Linear |
 | --- | --- | --- |
-| 1–4 | 0 giây | 0 giây |
-| 5 | 30 giây | 30 giây |
-| 6 | 30 giây | 60 giây |
-| 7 | 30 giây | 90 giây |
-| 9 | 30 giây | 150 giây |
-| 10 | 60 giây | 180 giây |
-| 15 | 90 giây | 180 giây |
+| 1–4 | 0 seconds | 0 seconds |
+| 5 | 30 seconds | 30 seconds |
+| 6 | 30 seconds | 60 seconds |
+| 7 | 30 seconds | 90 seconds |
+| 9 | 30 seconds | 150 seconds |
+| 10 | 60 seconds | 180 seconds |
+| 15 | 90 seconds | 180 seconds |
 
-Bảng không có nghĩa cứ gửi 15 HTTP request thật nhanh là bộ đếm chắc chắn đạt 15. Tài liệu Keycloak nêu rằng thất bại khi tài khoản đang bị khóa tạm không làm `count` tăng theo cùng cách. Để quan sát các hàng sau ngưỡng, phải xét các lần thử được phép diễn ra sau thời gian chờ, đồng thời chưa làm bộ đếm reset.
+The table does not mean sending 15 rapid HTTP requests guarantees the counter reaches 15. Keycloak documentation states that failures while the account is temporarily locked do not increment `count` in the same way. To observe rows beyond the threshold, you must consider attempts permitted after the wait expires while the counter has not yet reset.
 
-Công thức, cách giới hạn Max Wait và nhánh quick login được mô tả trong [thuật toán brute-force detection của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
+The formulas, Max Wait capping, and quick-login branch are described in [Keycloak's brute-force detection algorithm](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
 
-### 6.4. Quick login có thể gây chờ trước ngưỡng chính
+### 6.4. Quick login can trigger a wait before the main threshold
 
-Nếu các lần thất bại quá sát nhau và thời gian chờ theo ngưỡng chưa dương, cơ chế quick login có thể áp dụng Minimum Quick Login Wait.
+If failures occur too closely together and the threshold-based wait is not yet positive, the quick-login mechanism can apply Minimum Quick Login Wait.
 
-Vì vậy, người dùng hoặc bộ kiểm thử có thể gặp khóa tạm trước số lần mà họ dự đoán chỉ từ Max Login Failures. Đây là lý do phải ghi thời điểm từng lần thử thay vì chỉ đếm số lần bấm nút.
+Therefore, users or test suites may hit a temporary lockout sooner than predicted from Max Login Failures alone. That is why timestamps for every attempt must be recorded rather than only counting button clicks.
 
-## 7. Vòng đời bộ đếm không giống số dòng log
+## 7. Counter lifecycle is not identical to log line counts
 
-Một mô hình khái niệm cho khóa tạm:
+A conceptual model for temporary lockout:
 
 ```mermaid
 flowchart TD
-    A[Nhận một lần xác thực liên quan] --> B{Đang bị khóa?}
-    B -->|Có| C[Từ chối theo trạng thái khóa]
-    B -->|Không| D[Thực hiện xác thực phù hợp]
-    D --> E{Kết quả?}
-    E -->|Thành công| F[Cập nhật/reset bộ đếm theo cơ chế]
-    E -->|Thất bại| G[Xét khoảng reset và tăng bộ đếm]
-    G --> H[Tính wait theo chiến lược và quick-login]
-    H --> I{Có điều kiện khóa?}
-    I -->|Có| J[Cập nhật trạng thái khóa]
-    I -->|Không| K[Cho phép lần thử tiếp theo theo chính sách]
+    A[Receive relevant authentication attempt] --> B{Currently locked?}
+    B -->|Yes| C[Reject according to lock state]
+    B -->|No| D[Perform appropriate authentication]
+    D --> E{Outcome?}
+    E -->|Success| F[Update/reset counter per mechanism]
+    E -->|Failure| G[Check reset window and increment counter]
+    G --> H[Compute wait from strategy and quick-login]
+    H --> I{Lockout condition met?}
+    I -->|Yes| J[Update lock state]
+    I -->|No| K[Allow next attempt per policy]
 ```
 
-Sơ đồ không thay thế thuật toán chi tiết của từng phiên bản, nhất là chế độ kết hợp và bộ đếm yếu tố thứ hai.
+This diagram does not replace the detailed algorithm of each version, especially combined mode and secondary-factor counters.
 
-Những điểm cần giữ:
+Key points to keep in mind:
 
-- Một request bị chặn vì đã khóa không nhất thiết là một lần kiểm tra mật khẩu mới.
-- Đăng nhập thành công có thể đặt lại các bộ đếm tương ứng.
-- Các log event, bộ đếm tổng và bộ đếm riêng của yếu tố thứ hai không phải cùng một đại lượng.
-- Mật khẩu đúng không tự chứng minh người dùng đã hoàn thành toàn bộ MFA và vào ứng dụng.
+- A request blocked because the account is already locked is not necessarily a fresh password verification attempt.
+- A successful login can reset corresponding counters.
+- Log events, total counters, and secondary-factor-specific counters are not the same metric.
+- A correct password does not prove the user completed full MFA and entered the application.
 
-Khi có nhiều authenticator trong một flow, cần kiểm thử những sự kiện thành công/thất bại mà các authenticator thực sự báo cho cơ chế bảo vệ.
+When multiple authenticators exist in a flow, test what success/failure events each authenticator actually reports to the defense mechanism.
 
-## 8. Bảo vệ OTP và thất bại yếu tố thứ hai
+## 8. Protecting OTP and secondary-factor failures
 
-Kẻ tấn công đã biết mật khẩu có thể tập trung vào đoán OTP. Nếu chỉ quan sát tổng thất bại password hoặc chỉ thấy bước đầu thành công, nhóm vận hành có thể bỏ sót việc yếu tố thứ hai đang bị thử liên tục.
+An attacker who already knows the password may focus on guessing OTPs. If operations monitors only total password failures or sees the first step succeed, it may miss that the second factor is being hammered continuously.
 
-Các bản Keycloak có hỗ trợ **Maximum Secondary Authentication Failures** cung cấp một ngưỡng riêng cho những thất bại yếu tố bổ sung thích hợp, được tài liệu hiện hành mô tả với OTP. Khi cơ chế này được bật và vượt ngưỡng, tài khoản có thể bị khóa vĩnh viễn.
+Keycloak versions supporting **Maximum Secondary Authentication Failures** provide a dedicated threshold for eligible additional-factor failures, documented for OTP in current documentation. When enabled and exceeded, the account can be permanently locked.
 
-Điểm cần chú ý là cơ chế riêng này có thể tác động ngay cả khi chế độ brute force chính là tạm thời. Không hứa với người dùng rằng “mọi khóa đều tự hết sau Max Wait” nếu còn một đường dẫn tới khóa vĩnh viễn.
+A crucial detail is that this separate mechanism can take effect even when the primary brute-force mode is temporary. Do not promise users that "every lockout clears automatically after Max Wait" if a path to permanent lockout still exists.
 
-Cần thử:
+Test these scenarios:
 
 ```text
-Mật khẩu sai nhiều lần
-Mật khẩu đúng rồi OTP sai nhiều lần
-OTP thành công sau một chuỗi sai
-Hủy và bắt đầu lại luồng xác thực
-User có phương thức thứ hai khác ngoài OTP
+Multiple wrong passwords
+Correct password followed by multiple wrong OTPs
+Successful OTP after a series of failures
+Canceling and restarting the authentication flow
+User with a secondary method other than OTP
 ```
 
-Không mặc định mọi authenticator đều dùng cùng bộ đếm thứ hai. Kiểm tra đúng khả năng và thuật toán của bản đang chạy. [Keycloak về secondary authentication failures lockout](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
+Do not assume every authenticator uses the exact same secondary counter. Verify the capabilities and algorithm of your running version. [Keycloak on secondary authentication failures lockout](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
 
-## 9. Đánh đổi: chống đoán credential và từ chối dịch vụ
+## 9. Trade-offs: credential-guessing defense vs. denial of service
 
-### 9.1. Ngưỡng thấp làm giảm thử nhưng tăng ảnh hưởng lỗi thật
+### 9.1. Low thresholds reduce guessing but increase impact of honest mistakes
 
-Người dùng có thể nhập sai vì:
+Users can mistype because of:
 
-- Bàn phím hoặc bộ gõ khác với dự kiến.
-- Password manager giữ thông tin cũ.
-- Một ứng dụng hoặc thiết bị tiếp tục dùng mật khẩu đã thay đổi.
-- Đồng hồ hoặc quy trình sử dụng OTP có vấn đề.
-- Người dùng không phân biệt các tài khoản/realm.
+- Unexpected keyboard layouts or input methods.
+- Password managers holding outdated entries.
+- An application or device continuing to send a previously changed password.
+- OTP clock drift or usage workflow mistakes.
+- Users confusing different accounts or realms.
 
-Ngưỡng quá thấp hoặc khoảng chờ quá dài có thể biến các lỗi này thành mất khả năng làm việc kéo dài.
+Thresholds that are too low or waits that are too long can turn these mistakes into prolonged inability to work.
 
-### 9.2. Kẻ tấn công có thể chủ động khóa tài khoản
+### 9.2. Attackers can deliberately lock out accounts
 
-Nếu một tài khoản bị khóa chỉ bởi các lần nhập sai, kẻ tấn công không cần biết mật khẩu để gây ảnh hưởng. Với username công khai hoặc dễ đoán, họ có thể nhắm vào người dùng cụ thể.
+If an account locks solely from failed submissions, an attacker does not need to know the password to cause disruption. With public or predictable usernames, they can target specific users.
 
-Khóa vĩnh viễn làm chi phí khôi phục cao hơn. Ngay cả khóa tạm cũng có thể gây tác động lớn nếu bị tái kích hoạt đúng lúc người dùng cần đăng nhập.
+Permanent lockout raises recovery costs. Even temporary lockout can have major impact if re-triggered right when the user needs to log in.
 
-Keycloak nêu rõ rủi ro denial of service này trong tài liệu brute-force detection. Cần bổ sung kiểm soát nguồn và quan sát thay vì chỉ hạ ngưỡng tài khoản. [Đánh đổi được Keycloak mô tả](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
+Keycloak explicitly notes this denial-of-service risk in its brute-force detection documentation. Add source controls and observability rather than merely lowering per-account thresholds. [Trade-offs described by Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_brute_force_attacks).
 
-### 9.3. Password spraying có thể nằm dưới ngưỡng từng user
+### 9.3. Password spraying can stay below per-user thresholds
 
-Một mẫu ít thất bại trên rất nhiều tài khoản có thể không làm một user riêng lẻ bị khóa. Hệ thống cần phát hiện mẫu ở cấp nhiều user, client, nguồn mạng và thời gian.
+A pattern of few failures across many accounts may not lock any single user. The system needs cross-user, client, network-source, and temporal pattern detection.
 
-### 9.4. Credential stuffing có thể dùng credential đúng
+### 9.4. Credential stuffing can use valid credentials
 
-Bộ đếm sai không ngăn được một lần đăng nhập bằng mật khẩu bị lộ nhưng còn đúng. Cần phối hợp chính sách mật khẩu, hạn chế sử dụng mật khẩu đã lộ theo khả năng hệ thống, MFA/passkey và giám sát đăng nhập bất thường.
+Failure counters cannot stop a login using a leaked password that is still valid. Combine password policy, restricting use of breached passwords where supported, MFA/passkeys, and anomalous-login monitoring.
 
-Không thông báo “tài khoản không thể bị chiếm” chỉ vì brute-force detection đã bật.
+Never state "accounts cannot be compromised" merely because brute-force detection is enabled.
 
-## 10. Bảo vệ nhiều lớp mà không tạo một điểm nghẽn mới
+## 10. Defense in depth without creating a new bottleneck
 
-| Lớp | Mục đích | Rủi ro cần tránh |
+| Layer | Purpose | Risk to avoid |
 | --- | --- | --- |
-| Keycloak theo user | Hạn chế thử lặp lại vào tài khoản | Bị dùng để khóa user mục tiêu |
-| Reverse proxy/API gateway/WAF | Giới hạn tải và nguồn lạm dụng trước khi xử lý sâu | Chặn nhầm nhiều user cùng NAT/VPN |
-| Phát hiện liên tài khoản | Nhận ra spraying, nguồn phân tán hoặc client lỗi | Chỉ nhìn từng IP hoặc một ngưỡng đơn lẻ |
-| MFA/passkey | Giảm khả năng mật khẩu bị lộ dẫn ngay tới chiếm tài khoản | Flow yếu hoặc recovery tạo đường bỏ qua |
-| Quan sát và hỗ trợ | Phát hiện, xác minh, mở khóa và xử lý nguyên nhân | Mở khóa tự động vô điều kiện hoặc gây chậm phục hồi |
+| Keycloak per-user | Limit repeated attempts against an account | Being weaponized to lock targeted users |
+| Reverse proxy/API gateway/WAF | Limit load and abusive sources before deep processing | Mistakenly blocking many users sharing NAT/VPN |
+| Cross-account detection | Spot spraying, distributed sources, or misbehaving clients | Looking only at single IPs or one isolated threshold |
+| MFA/passkeys | Reduce risk that a leaked password leads directly to takeover | Weak flows or recovery creating a bypass path |
+| Observability and support | Detect, verify, unlock, and fix root cause | Unconditional auto-unlocking or slow recovery |
 
-### 10.1. Rate limiting theo IP chưa đủ
+### 10.1. Per-IP rate limiting is not enough
 
-Một botnet có thể phân tán nhiều IP. Ngược lại, nhiều người dùng hợp lệ có thể dùng chung IP của trường học hoặc doanh nghiệp.
+A botnet can distribute attempts across many IPs. Conversely, many legitimate users can share a school or corporate IP.
 
-Chính sách giới hạn cần xem đồng thời nguồn, tài khoản mục tiêu, client và tổng lưu lượng theo khả năng hạ tầng. Không dùng một ngưỡng IP quá chặt cho toàn bộ điểm đăng nhập mà chưa thử mẫu NAT thực tế.
+Limiting policies must consider source, target account, client, and total traffic within infrastructure capacity. Do not apply a tight global IP threshold across all login endpoints without testing real NAT patterns.
 
-### 10.2. Xác định đúng địa chỉ nguồn sau proxy
+### 10.2. Identifying the true source address behind a proxy
 
-Nếu Keycloak chỉ thấy IP của reverse proxy, log và các quyết định dựa vào nguồn có thể mất ý nghĩa. Ngược lại, tin một forwarded header do client tùy ý gửi có thể làm dữ liệu nguồn sai.
+If Keycloak sees only the reverse proxy's IP, logs and source-based decisions lose meaning. Conversely, trusting arbitrary client-supplied forwarded headers can falsify source data.
 
-Cần cấu hình proxy tin cậy và đường đi mạng theo mô hình triển khai. Không dùng việc đổi một header trong request làm bằng chứng đáng tin về nguồn đăng nhập.
+Configure trusted proxies and network paths according to your deployment topology. Never treat changing a request header as trustworthy evidence of login origin.
 
-### 10.3. Hạn chế tải trước những bước tốn tài nguyên
+### 10.3. Limiting load before expensive steps
 
-Các request xác thực sai vẫn có thể gây chi phí xử lý. Rate limiting hoặc kiểm soát ở lớp biên giúp bảo vệ năng lực phục vụ; khóa theo tài khoản không tự bảo đảm hệ thống chịu được mọi tải tấn công.
+Failed authentication requests still incur processing cost. Edge rate limiting or controls help protect availability; per-account lockout alone does not guarantee the system can withstand attack traffic.
 
-Những biện pháp bổ sung như challenge tương tác cần được đánh giá theo khả năng tích hợp, khả năng tiếp cận và tác động UX. Không coi một CAPTCHA đặt ở một màn hình là tự bảo vệ mọi endpoint xác thực.
+Additional measures such as interactive challenges should be evaluated for integration, accessibility, and UX impact. Do not assume placing a CAPTCHA on one screen protects every authentication endpoint.
 
-## 11. Quan sát trạng thái khóa và xử lý mở khóa
+## 11. Inspecting lock status and handling unlocks
 
-### 11.1. Không chỉ đọc field enabled của user
+### 11.1. Do not read only the user's `enabled` field
 
-Trạng thái tạm khóa do brute force khác trạng thái tài khoản bị vô hiệu hóa theo quản trị. Các bản Keycloak có thay đổi về cách biểu diễn user tạm khóa trong API user.
+Temporary lockout due to brute force differs from administrative account disablement. Keycloak versions have changed how temporarily locked users are represented in the user API.
 
-Tài liệu nâng cấp nêu cần dùng endpoint Attack Detection để kiểm tra trạng thái khóa tạm, thay vì suy ra chỉ từ `enabled` trong UserRepresentation. [Hướng dẫn Keycloak về đọc user tạm khóa](https://www.keycloak.org/docs/latest/upgrading/index.html).
+Upgrade documentation states that the Attack Detection endpoint should be used to inspect temporary lock status rather than inferring it solely from `enabled` in UserRepresentation. [Keycloak guidance on reading temporarily locked users](https://www.keycloak.org/docs/latest/upgrading/index.html).
 
-### 11.2. Đọc trạng thái brute force
+### 11.2. Reading brute-force status
 
-Yêu cầu minh họa:
+Illustrative request:
 
 ```http
 GET /admin/realms/training/attack-detection/brute-force/users/USER_ID HTTP/1.1
@@ -294,13 +294,13 @@ Authorization: Bearer ADMIN_ACCESS_TOKEN
 Accept: application/json
 ```
 
-`USER_ID` là định danh nội bộ đúng của user trong realm, không phải username hoặc email.
+`USER_ID` is the user's internal ID in the realm, not their username or email.
 
-Phản hồi là một đối tượng trạng thái; các field cụ thể cần đối chiếu bản triển khai. Hệ thống hỗ trợ nên hiển thị dữ liệu theo đúng ý nghĩa về số thất bại, trạng thái/thời điểm khóa và nguồn thất bại nếu có.
+The response is a status object; exact fields must be checked against your deployed version. Support tools should display fields accurately according to their meaning regarding failure counts, lock state/timestamp, and failure source if present.
 
-### 11.3. Xóa trạng thái thất bại của một user
+### 11.3. Clearing failure state for a user
 
-API được tài liệu hóa:
+Documented API:
 
 ```http
 DELETE /admin/realms/training/attack-detection/brute-force/users/USER_ID HTTP/1.1
@@ -308,96 +308,96 @@ Host: sso.example.test
 Authorization: Bearer ADMIN_ACCESS_TOKEN
 ```
 
-Tài liệu mô tả thao tác này xóa các thất bại đăng nhập của user và có thể giải phóng user đang bị khóa tạm. Không mặc định nó giải quyết mọi trạng thái vô hiệu hóa hay mọi nguyên nhân không đăng nhập được. [Keycloak Admin REST API, Attack Detection](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+Documentation describes this operation as clearing the user's login failures and potentially releasing a temporarily locked user. Do not assume it resolves every disabled state or every inability to log in. [Keycloak Admin REST API, Attack Detection](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-Không dùng endpoint xóa trạng thái của tất cả user để xử lý một trường hợp đơn lẻ. Danh tính quản trị phải có quyền phù hợp và được giữ ở công cụ vận hành/backend, không đưa token quản trị cho người dùng cuối.
+Do not use the endpoint that clears status for all users to handle a single case. The administrative identity must have appropriate permissions and reside in backend/operational tooling—never expose admin tokens to end users.
 
-### 11.4. Quy trình mở khóa cần xử lý nguyên nhân
+### 11.4. Unlock workflow must address root cause
 
-1. Xác định đúng realm/user và trạng thái khóa.
-2. Phân biệt nhập sai vô ý, client dùng credential cũ, tấn công có chủ đích và dấu hiệu tài khoản bị lộ.
-3. Xác minh người yêu cầu theo quy trình hỗ trợ.
-4. Xử lý nguồn gây thất bại tiếp diễn trong phạm vi có thể.
-5. Xóa trạng thái thất bại hoặc khôi phục trạng thái tài khoản bằng thao tác phù hợp.
-6. Đọc lại trạng thái và thử đăng nhập có kiểm soát.
-7. Theo dõi xem tài khoản có bị khóa trở lại hay không.
+1. Identify the exact realm/user and lock status.
+2. Distinguish accidental mistyping, a client sending stale credentials, intentional attack, and signs of account compromise.
+3. Verify the requester per support procedure.
+4. Remediate any ongoing failure source where possible.
+5. Clear failure state or restore account status via the appropriate operation.
+6. Re-read status and perform a controlled login check.
+7. Monitor whether the account locks again.
 
-Nếu tài khoản bị vô hiệu hóa vì một quyết định nghiệp vụ khác, không bật lại chỉ vì nhận yêu cầu “mở khóa brute force”. Nếu nghi lộ credential, mở khóa mà không xử lý credential và phiên liên quan không hoàn thành việc bảo vệ tài khoản.
+If an account was disabled for another business reason, do not re-enable it simply upon receiving a "brute-force unlock" request. If credential exposure is suspected, unlocking without handling credentials and related sessions leaves the account unprotected.
 
-## 12. Thông báo cho người dùng và tránh dò tài khoản
+## 12. User messaging and avoiding account enumeration
 
-Tài liệu Keycloak mô tả thông báo lỗi mặc định khi bị khóa có thể giống lỗi username/password không hợp lệ để không tiết lộ trạng thái khóa cho người ngoài.
+Keycloak documentation notes that the default error message when locked can match an invalid username/password error so lock status is not disclosed externally.
 
-Ứng dụng hoặc theme không nên vô tình phá mục tiêu này bằng một thông báo công khai như:
+Applications or themes should not inadvertently defeat this goal with a public message such as:
 
 ```text
-Username này tồn tại và còn đúng 2 lần thử trước khi bị khóa.
+This username exists and has exactly 2 attempts left before lockout.
 ```
 
-Tuy nhiên, người dùng hợp lệ vẫn cần một đường hỗ trợ dễ hiểu, chẳng hạn thử lại sau, dùng quy trình khôi phục phù hợp hoặc liên hệ hỗ trợ theo chính sách.
+However, legitimate users still need an understandable support path, such as retrying later, using an appropriate recovery flow, or contacting support per policy.
 
-Thông báo chi tiết có thể được cung cấp trong ngữ cảnh đã xác minh đáng tin cậy hơn. Cần kiểm soát tần suất thông báo để kẻ tấn công không biến một chuỗi nhập sai thành đợt spam email/SMS cho nạn nhân.
+More detailed messaging can be provided in a more reliably verified context. Notification frequency must be controlled so attackers cannot turn a series of failed logins into an email/SMS spam flood against the victim.
 
-## 13. Chính sách theo bối cảnh sử dụng
+## 13. Context-specific policies
 
-Không đưa một bộ số vào mọi realm chỉ vì nó từng hoạt động ở môi trường khác.
+Do not copy one set of numbers into every realm just because it worked in another environment.
 
-| Bối cảnh | Ưu tiên cần cân nhắc |
+| Context | Priorities to weigh |
 | --- | --- |
-| Cổng người học công khai | Khả năng tự phục hồi, chống khóa có chủ đích, tải lớn và hỗ trợ số đông |
-| Ứng dụng nhân viên nội bộ | Tích hợp nguồn danh tính, nhiều user cùng mạng, client cũ giữ credential |
-| Tài khoản quản trị | Hạn chế bề mặt truy cập, phương thức mạnh, giám sát và đường khôi phục được kiểm soát |
-| Tổ chức có thời điểm cao điểm | Ảnh hưởng của khóa nhầm trước kỳ thi, đăng ký hoặc vận hành quan trọng |
+| Public learner portal | Self-recovery, defense against intentional lockout, high scale, and mass support |
+| Internal employee apps | Identity source integration, shared corporate IPs, legacy clients caching credentials |
+| Admin accounts | Restricted access surface, strong methods, monitoring, and controlled recovery paths |
+| Organizations with peak periods | Impact of false lockouts right before exams, registration, or critical operations |
 
-Khi điều chỉnh, quan sát cả hai phía:
-
-```text
-Số lần đoán bị hạn chế và khả năng phát hiện lạm dụng
-```
-
-và:
+When tuning, watch both sides:
 
 ```text
-Tỷ lệ user hợp lệ bị chặn, thời gian phục hồi, tải hỗ trợ
+Number of guesses restricted and abuse-detection capability
 ```
 
-Một cấu hình khiến rất ít người đăng nhập thành công không tự chứng minh hiệu quả bảo mật cao.
+and:
 
-## 14. Nhiều node, federation và IdP upstream
+```text
+Rate of legitimate users blocked, recovery time, support load
+```
 
-### 14.1. Tính nhất quán giữa các node
+A configuration under which very few people succeed in logging in does not by itself prove high security effectiveness.
 
-Kiểm thử qua nhiều node để xác minh các lần thất bại và trạng thái khóa được xử lý nhất quán theo kiến trúc được hỗ trợ.
+## 14. Multi-node, federation, and upstream IdPs
 
-Không dựa vào sticky session như lý do bỏ qua việc kiểm tra khi failover. Cũng không khởi động lại một node như một phương pháp mở khóa chuẩn; trạng thái và cơ chế lưu trữ có vòng đời riêng.
+### 14.1. Consistency across nodes
 
-### 14.2. LDAP hoặc nguồn credential bên ngoài
+Test across multiple nodes to verify that failures and lock states are handled consistently under the supported architecture.
 
-Một user có thể chịu cả chính sách khóa của Keycloak và của thư mục bên ngoài. Một bộ đếm được xóa ở Keycloak không tự mở khóa tài khoản tại LDAP/Active Directory hoặc nguồn tương ứng.
+Do not rely on sticky sessions as an excuse to skip failover testing. Nor should restarting a node be treated as a standard unlock method; state and storage mechanisms have their own lifecycles.
 
-Cần xác định credential được kiểm tra ở đâu và lỗi phát sinh từ lớp nào. Nếu hai lớp có chính sách không được phối hợp, người dùng có thể hết thời gian chờ ở một lớp nhưng vẫn bị từ chối ở lớp khác.
+### 14.2. LDAP or external credential sources
 
-### 14.3. Keycloak làm broker
+A user may be subject to both Keycloak's lockout policy and an external directory's policy. Clearing a counter in Keycloak does not automatically unlock the account in LDAP/Active Directory or the corresponding source.
 
-Nếu mật khẩu được nhập ở IdP upstream, khả năng kiểm soát thất bại mật khẩu nằm chủ yếu ở nơi thực hiện xác thực đó. Không giả định mọi lần mật khẩu sai tại upstream đều được cộng giống nhau vào bộ đếm local Keycloak.
+Determine where credentials are checked and which layer raises the error. If the two layers have uncoordinated policies, a user may wait out one layer only to remain rejected by the other.
 
-Ngược lại, nếu Keycloak còn chạy OTP local sau broker, bước đó có cơ chế thất bại riêng cần kiểm thử. Giám sát nên liên kết các tầng phù hợp mà không thu thập token hoặc credential nhạy cảm vào log.
+### 14.3. Keycloak as broker
 
-## 15. Chỉ số và bằng chứng vận hành
+If the password is entered at an upstream IdP, password failure controls reside primarily where that authentication executes. Do not assume every wrong password at upstream increments Keycloak's local counter identically.
 
-Các nhóm thông tin hữu ích:
+Conversely, if Keycloak still runs local OTP after brokering, that step has its own failure mechanism requiring testing. Monitoring should correlate layers appropriately without logging sensitive tokens or credentials.
 
-| Nhóm | Ví dụ |
+## 15. Operational metrics and evidence
+
+Useful information groups:
+
+| Group | Examples |
 | --- | --- |
-| Thất bại | Theo realm, client, user mục tiêu và nguồn phù hợp |
-| Khóa | Số khóa tạm, khóa vĩnh viễn, nguyên nhân và thời gian |
-| Phục hồi | Số lần mở khóa, thời gian xử lý, tỷ lệ khóa lại |
-| Mẫu liên tài khoản | Một nguồn nhắm nhiều user hoặc nhiều nguồn nhắm một user |
-| Tác động thực | User hợp lệ bị chặn và khối lượng yêu cầu hỗ trợ |
+| Failures | By realm, client, target user, and appropriate source |
+| Lockouts | Temporary lockouts, permanent lockouts, cause, and duration |
+| Recovery | Unlock count, handling time, re-lock rate |
+| Cross-account patterns | One source targeting many users or many sources targeting one user |
+| Real impact | Legitimate users blocked and support ticket volume |
 
-Cần cấu hình lưu sự kiện/log phù hợp; không giả định mọi dashboard có sẵn hoặc mọi field đều được ghi tự động. Không ghi mật khẩu, OTP, recovery code, cookie hay token quản trị.
+Configure event/log storage appropriately; do not assume every dashboard is prebuilt or every field is logged automatically. Never log passwords, OTPs, recovery codes, cookies, or admin tokens.
 
-Một bản ghi mở khóa có thể gồm:
+An unlock record might look like:
 
 ```json
 {
@@ -410,41 +410,41 @@ Một bản ghi mở khóa có thể gồm:
 }
 ```
 
-Đây là mô hình gợi ý cho hệ thống vận hành, không phải định dạng event bắt buộc của Keycloak.
+This is a suggested model for operational systems, not a mandatory Keycloak event format.
 
-## 16. Kiểm thử có kiểm soát
+## 16. Controlled testing
 
-Chỉ dùng realm và tài khoản thử nghiệm do nhóm kiểm soát, với số lần thử được giới hạn. Không dùng tài khoản thật đang cần phục vụ để tìm hiểu thời điểm bị khóa.
+Use only realms and test accounts controlled by the team, with bounded attempt counts. Never probe real production accounts needing availability to discover when lockout triggers.
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test matrix
 
-| Ca | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Một vài lần mật khẩu sai rồi đúng | Hành vi reset bộ đếm phù hợp |
-| Đạt ngưỡng chiến lược chính | Thời điểm bắt đầu chờ đúng |
-| Thất bại rất sát nhau | Quick-login protection có thể tác động trước ngưỡng |
-| Thử khi đang khóa tạm | Không nhầm request bị chặn với lần kiểm tra credential mới |
-| Hết chờ rồi tiếp tục sai | Thời gian tăng đúng chiến lược và trần |
-| Khoảng cách vượt Failure Reset Time | Bộ đếm reset theo thuật toán |
-| Chế độ kết hợp | Số khóa tạm và thời điểm chuyển khóa vĩnh viễn đúng bản triển khai |
-| Mật khẩu đúng nhưng OTP sai lặp lại | Bộ đếm/khóa yếu tố thứ hai đúng chính sách |
-| Một user qua hai client | Hiểu được phạm vi trạng thái tập trung |
-| Nhiều user cùng IP | Rate limiting không gây ảnh hưởng vượt mức chấp nhận |
-| Một user qua nhiều node | Hành vi nhất quán khi đổi node/failover |
-| Mở khóa trong khi nguồn lỗi còn chạy | Phát hiện khóa lại và không kết luận xử lý xong |
-| User liên kết nguồn bên ngoài | Phân biệt trạng thái Keycloak và upstream |
-| Phiên/token đã cấp trước khóa | Ghi nhận chính sách truy cập thực, không tự suy ra thu hồi toàn bộ |
+| A few wrong passwords then correct | Appropriate counter reset behavior |
+| Reaching primary strategy threshold | Wait starts at expected point |
+| Very closely spaced failures | Quick-login protection may trigger before main threshold |
+| Attempting while temporarily locked | Do not confuse blocked requests with fresh credential checks |
+| Continuing to fail after wait expires | Wait grows per strategy and respects cap |
+| Gap exceeding Failure Reset Time | Counter resets per algorithm |
+| Combined mode | Temporary lockout count and escalation timing match deployed version |
+| Correct password but repeated wrong OTP | Secondary-factor counter/lockout matches policy |
+| One user across two clients | Understand centralized state scope |
+| Multiple users sharing an IP | Rate limiting does not cause unacceptable collateral impact |
+| One user across multiple nodes | Consistent behavior across node switches/failover |
+| Unlocking while failure source still active | Re-lock detected and issue not prematurely closed |
+| User federated from external source | Distinguish Keycloak state from upstream state |
+| Sessions/tokens issued prior to lockout | Observe actual access policy; do not assume full revocation |
 
-### 16.2. Bài thực hành thuật toán
+### 16.2. Algorithm lab exercise
 
-1. Ghi phiên bản Keycloak và cấu hình trước thay đổi.
-2. Bật chế độ khóa tạm trong realm thử nghiệm.
-3. Dùng một bộ số nhỏ, có đơn vị rõ ràng, để quan sát thời gian chờ.
-4. Thử các lần thất bại cách nhau đủ để phân biệt chiến lược chính với quick login.
-5. Ghi thời điểm, số thất bại được phản ánh và trạng thái đọc qua Attack Detection.
-6. Thử lại với khoảng thất bại rất ngắn để quan sát quick-login protection.
-7. Xóa trạng thái của đúng user thử nghiệm, readback và kiểm tra phục hồi.
-8. Nếu thử chế độ kết hợp hoặc secondary lockout, ghi rõ điều kiện khóa vĩnh viễn và cách khôi phục.
-9. Khôi phục cấu hình dự kiến sau khi hoàn tất bài thực hành.
+1. Record Keycloak version and pre-change configuration.
+2. Enable temporary lockout mode in a test realm.
+3. Use a small set of numbers with clear units to observe wait times.
+4. Space failed attempts enough to distinguish the main strategy from quick login.
+5. Record timestamps, reflected failure counts, and status read via Attack Detection.
+6. Retry with very short intervals between failures to observe quick-login protection.
+7. Clear status for that exact test user, read back, and verify recovery.
+8. If testing combined mode or secondary lockout, document permanent lockout conditions and recovery steps.
+9. Restore intended configuration after completing the exercise.
 
-Kết quả cần thể hiện cả khả năng hạn chế thử credential và ảnh hưởng tới người dùng hợp lệ. Một chính sách brute-force detection đáng tin cậy có ngưỡng được hiểu rõ, các lớp kiểm soát bổ sung và quy trình phục hồi không bị biến thành đường vô hiệu hóa bảo vệ.
+Results must capture both credential-guessing restriction and impact on legitimate users. A reliable brute-force detection policy has well-understood thresholds, complementary defense layers, and a recovery workflow that does not become a bypass around protection.

@@ -1,387 +1,387 @@
 # Domain privileged account
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Tài khoản đặc quyền**, bài học này giải thích tài khoản đặc quyền trong một miền quản trị danh tính, với **Active Directory Domain Services — AD DS** làm ví dụ chính. Nội dung thuộc module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, tập trung kiểm soát quyền quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm.
+In the **Privileged Accounts** chapter, this lesson explains privileged accounts within an identity governance domain, using **Active Directory Domain Services — AD DS** as the primary example. This content belongs to module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, focusing on controlling administrative permissions, service accounts, and sensitive infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tài khoản domain thông thường, tài khoản quản trị cục bộ và tài khoản có đặc quyền trong domain.
-- Nhận diện quyền trực tiếp, quyền được ủy quyền và đường tác động gián tiếp tới tầng danh tính.
-- Xác định phạm vi kiểm kê vượt ra ngoài một nhóm có tên quản trị.
-- Thiết kế truy cập theo least privilege, JIT/JEA, vault và giám sát phù hợp.
-- Giải thích vì sao đổi mật khẩu hoặc xóa thành viên nhóm chưa đủ để kết luận truy cập đã bị thu hồi.
+- Distinguish regular domain accounts, local administrative accounts, and accounts with privileges in a domain.
+- Identify direct permissions, delegated permissions, and indirect impact paths to the identity layer.
+- Define inventory scope extending beyond a group with an administrative name.
+- Design access under least privilege, JIT/JEA, vaulting, and appropriate monitoring.
+- Explain why changing a password or removing group membership is insufficient to conclude access has been revoked.
 
-## 1. Domain privileged account là gì?
+## 1. What is a domain privileged account?
 
-**Domain privileged account** là tài khoản có khả năng quản trị hoặc tác động đáng kể đến các đối tượng, chính sách, dịch vụ hoặc tài nguyên trong một domain. Tài khoản có thể nhận đặc quyền trực tiếp qua nhóm, được ủy quyền trên một tập đối tượng, hoặc có khả năng điều khiển một thành phần nắm quyền cao hơn.
+A **domain privileged account** is an account capable of administering or significantly impacting objects, policies, services, or resources within a domain. The account may receive privileges directly through groups, via delegation over a set of objects, or by controlling a component that holds higher privileges.
 
-Trong AD DS, domain là một miền của hệ thống thư mục và quản trị danh tính. Nó không chỉ là tên DNS. Tài khoản có tên dạng domain không tự có nghĩa là tài khoản đó có quyền quản trị.
+In AD DS, a domain is an administrative boundary of the directory and identity governance system. It is not merely a DNS name. Having a domain-style account name does not itself mean that account holds administrative permissions.
 
-Ví dụ:
+Example:
 
-- Tài khoản nhân viên dùng để đăng nhập vào ứng dụng nội bộ có thể là tài khoản domain thông thường.
-- Tài khoản được ủy quyền đặt lại mật khẩu cho một nhóm người dùng có đặc quyền trong phạm vi được ủy quyền.
-- Tài khoản có quyền sửa chính sách áp dụng lên nhiều máy có thể tác động gián tiếp đến các máy đó.
-- Tài khoản quản trị domain controller hoặc kiểm soát thành phần phục hồi tầng danh tính có mức nhạy cảm rất cao.
+- An employee account used to sign into internal applications may be a regular domain account.
+- An account delegated to reset passwords for a group of users holds privileges within the delegated scope.
+- An account permitted to edit policies applied across many hosts can indirectly impact those hosts.
+- An account administering domain controllers or controlling identity-layer recovery components carries very high sensitivity.
 
-Câu hỏi quyết định là **tài khoản có thể làm gì và tác động tới đâu**, thay vì tên tài khoản có hậu tố `admin` hay không.
+The decisive question is **what the account can do and how far its impact reaches**, rather than whether the account name carries an `admin` suffix.
 
-## 2. Phân biệt những khái niệm dễ nhầm
+## 2. Distinguishing easily confused concepts
 
-| Khái niệm | Phạm vi ý nghĩa | Điểm cần chú ý |
+| Concept | Scope of meaning | Point to note |
 |---|---|---|
-| Domain account | Tài khoản được quản lý trong domain | Có thể là người dùng thông thường hoặc có đặc quyền |
-| Local administrative account | Tài khoản hoặc chủ thể có quyền quản trị trên một máy cụ thể | Quyền trên máy có thể tạo đường tiếp cận credential hoặc phiên của người khác |
-| Domain privileged account | Tài khoản có quyền nhạy cảm trong domain hoặc trên tài nguyên do domain quản lý | Phải đánh giá quyền hiệu lực và đường tác động |
-| Domain Admins | Một nhóm đặc quyền trong AD DS | Thành viên nhóm không phải là toàn bộ tập danh tính có rủi ro đặc quyền |
-| Forest-level administrative account | Tài khoản có quyền ở tầng forest, chẳng hạn qua vai trò quản trị forest | Phạm vi khác với công việc quản trị một tập đối tượng trong một domain |
-| Domain controller — DC | Máy chủ thực hiện các chức năng thư mục và xác thực của AD DS | Quyền kiểm soát DC gắn với an toàn của tầng danh tính |
+| Domain account | Account managed in the domain | Can be an ordinary user or privileged |
+| Local administrative account | Account or subject with admin permissions on a specific host | Host permissions can create paths to reach others' credentials or sessions |
+| Domain privileged account | Account with sensitive permissions in the domain or on domain-managed resources | Must evaluate effective permissions and impact paths |
+| Domain Admins | A privileged group in AD DS | Group members are not the entire set of identities carrying privilege risk |
+| Forest-level administrative account | Account holding permissions at the forest layer, e.g., via forest admin roles | Different scope from administering a set of objects in one domain |
+| Domain controller — DC | Server performing AD DS directory and authentication functions | Control over DCs is tied to security of the identity layer |
 
-Một tài khoản domain có thể được cấp quyền quản trị cục bộ trên một nhóm máy mà không phải thành viên Domain Admins. Ngược lại, một tài khoản có quyền quản trị đối tượng thư mục không nhất thiết cần quyền quản trị mọi máy chủ ứng dụng.
+A domain account can be granted local administrative permissions on a group of hosts without being a member of Domain Admins. Conversely, an account with directory-object administrative permissions does not necessarily need administrative permissions on every application server.
 
-Với AD DS, không nên xem các domain trong cùng forest là những vùng cô lập bảo mật tuyệt đối. Thiết kế cần xét quyền cấp forest, quan hệ tin cậy và các thành phần quản trị chung. Việc phân chia domain không tự chứng minh một sự cố đã bị giới hạn trong một vùng.
+In AD DS, domains within the same forest should not be treated as absolute security isolation boundaries. Designs must consider forest-level permissions, trust relationships, and shared management components. Splitting domains does not by itself prove an incident was contained within one region.
 
-## 3. Vì sao loại tài khoản này cần kiểm soát chặt?
+## 3. Why does this account type require strict control?
 
-Một domain thường kết nối danh tính với nhiều hệ thống. Nếu một tài khoản có thể thay đổi nhóm, chính sách hoặc credential của tài khoản khác, tác động của nó có thể lớn hơn quyền trên một ứng dụng đơn lẻ.
+A domain typically connects identities to many systems. If an account can modify groups, policies, or credentials of other accounts, its impact can exceed permissions on any single application.
 
-Các nhóm khả năng có tác động lớn gồm:
+High-impact capability groups include:
 
-- Thay đổi danh tính: tạo tài khoản, đặt lại credential hoặc sửa thuộc tính nhạy cảm.
-- Thay đổi quyền: quản lý nhóm đặc quyền, chỉnh quyền trên đối tượng hoặc cơ chế ủy quyền.
-- Thay đổi chính sách: sửa cấu hình có hiệu lực trên người dùng hoặc máy tính.
-- Điều khiển hạ tầng danh tính: quản trị DC, hệ thống quản lý, bản sao lưu hoặc nền tảng chạy DC.
-- Tiếp cận dữ liệu nhạy cảm: đọc dữ liệu thư mục, bản sao lưu hoặc vật liệu xác thực ngoài nhu cầu.
-- Tạo đường duy trì truy cập: thêm danh tính, credential hoặc cấu hình cho phép tiếp tục truy cập sau khi tài khoản ban đầu bị xử lý.
+- Modifying identities: creating accounts, resetting credentials, or editing sensitive attributes.
+- Modifying permissions: managing privileged groups, editing object permissions, or delegation mechanisms.
+- Modifying policies: altering configurations effective across users or computers.
+- Controlling identity infrastructure: administering DCs, management systems, backups, or platforms running DCs.
+- Accessing sensitive data: reading directory data, backups, or authentication material beyond need.
+- Creating persistence paths: adding identities, credentials, or configurations allowing continued access after the original account is handled.
 
-Mức tác động tùy quyền và kiến trúc thực tế. Không phải mọi tài khoản được ủy quyền trên một OU đều có thể kiểm soát toàn domain. Tuy nhiên, cũng không nên đánh giá thấp một quyền có phạm vi hẹp nếu nó chạm tới một danh tính hoặc thành phần rất quan trọng.
+Impact depends on actual permissions and architecture. Not every account delegated on an OU can control the entire domain. However, do not underestimate a narrow-scope permission if it touches a critical identity or component.
 
-## 4. Các dạng đặc quyền cần đưa vào phạm vi
+## 4. Types of privileges to bring into scope
 
-### 4.1. Thành viên nhóm đặc quyền
+### 4.1. Members of privileged groups
 
-Đây là nhóm dễ nhận diện nhất: tài khoản nhận quyền qua một nhóm quản trị hoặc vai trò có tác động lớn. Cần xét cả thành viên trực tiếp và các quan hệ nhóm lồng nhau được hệ thống áp dụng.
+This is the easiest group to identify: accounts receiving permissions through an administrative group or high-impact role. Both direct membership and nested group relationships enforced by the system must be examined.
 
-Tên nhóm giúp định hướng kiểm kê, nhưng quyền mặc định có thể đã bị thay đổi. Một nhóm do tổ chức tự tạo cũng có thể nắm quyền tương đương hoặc tạo đường tới nhóm quản trị khác.
+Group names guide inventory, yet default permissions may have been altered. An organization-created custom group can also hold equivalent permissions or create paths to other administrative groups.
 
-### 4.2. Quyền được ủy quyền trên đối tượng thư mục
+### 4.2. Delegated permissions on directory objects
 
-Một nhóm hỗ trợ có thể được phép đặt lại mật khẩu hoặc quản lý một số đối tượng trong một Organizational Unit — OU. Đây là cách giảm nhu cầu cấp quản trị toàn domain.
+A support team may be allowed to reset passwords or manage certain objects within an Organizational Unit — OU. This is a way to reduce the need to grant domain-wide administration.
 
-Tuy nhiên, cần kiểm tra chính xác:
+However, verify precisely:
 
-- Những đối tượng nào thuộc phạm vi hiệu lực?
-- Quyền được thừa kế theo cách nào và có ngoại lệ nào?
-- Có thể sửa thành viên nhóm nhạy cảm hoặc thông tin phục hồi của tài khoản quản trị không?
-- Có thể đổi chủ sở hữu hoặc quyền truy cập của đối tượng để mở rộng quyền không?
-- Khi di chuyển đối tượng hoặc thay đổi cấu trúc OU, phạm vi ủy quyền có thay đổi không?
+- Which objects fall within the effective scope?
+- How are permissions inherited and what exceptions exist?
+- Can it modify sensitive group memberships or recovery details of administrative accounts?
+- Can it change object ownership or access permissions to expand privileges?
+- When moving objects or changing OU structure, does the delegation scope shift?
 
-Không nên giả định mọi đối tượng trong một OU đều tuân theo cùng một cơ chế thừa kế. Cần xác minh quyền hiệu lực của đối tượng nhạy cảm theo cấu hình thực tế.
+Do not assume every object in an OU follows identical inheritance rules. Verify effective permissions on sensitive objects against actual configuration.
 
-### 4.3. Quyền quản lý chính sách và công cụ tự động hóa
+### 4.3. Permissions to manage policies and automation tools
 
-Group Policy Object — GPO có thể ảnh hưởng đến nhiều người dùng hoặc máy tính khi được liên kết và áp dụng. Khả năng sửa nội dung GPO và khả năng quản lý liên kết/phạm vi là những quyền cần được xem xét riêng.
+Group Policy Objects — GPOs can affect many users or computers when linked and applied. The ability to edit GPO content and the ability to manage links/scope are permissions that must be examined separately.
 
-Một GPO không được áp dụng không tự tạo cùng tác động như một GPO đang có hiệu lực trên tài nguyên quan trọng. Ngược lại, quyền sửa một GPO có hiệu lực trên hệ thống nhạy cảm có thể tạo đường tác động lớn mà không cần gán trực tiếp nhóm quản trị domain.
+An unapplied GPO does not create the same impact as a GPO currently enforced on critical resources. Conversely, permission to edit a GPO active on sensitive systems can create a high-impact path without directly assigning a domain admin group.
 
-Script, phần mềm quản lý và workflow chạy dưới danh tính có quyền cao cũng cần được bảo vệ tương tự. Tài khoản sửa được đầu vào hoặc mã thực thi có thể ảnh hưởng đến hành động của danh tính thực thi.
+Scripts, management software, and workflows running under high-privilege identities require similar protection. An account able to edit inputs or executable code can influence the actions of the executing identity.
 
-### 4.4. Tài khoản dịch vụ
+### 4.4. Service accounts
 
-Tài khoản đồng bộ, sao lưu hoặc quản lý hệ thống có thể giữ quyền cao để thực hiện công việc. Việc chúng không có người đăng nhập trực tiếp không làm giảm mức nhạy cảm.
+Synchronization, backup, or system management accounts may hold high permissions to perform their work. The fact that no human logs into them interactively does not reduce their sensitivity.
 
-Cần xác định quyền thật sự cần cho dịch vụ, chủ sở hữu, máy được phép sử dụng, cơ chế cấp credential và khả năng đăng nhập tương tác. Không cấp quyền quản trị domain cho tài khoản dịch vụ chỉ để tránh xử lý một lỗi phân quyền chưa được chẩn đoán.
+Determine permissions genuinely required for the service, the owner, permitted hosts, credential issuance mechanisms, and interactive login capability. Do not grant domain admin permissions to a service account merely to avoid diagnosing a missing permission error.
 
-### 4.5. Quyền kiểm soát hạ tầng hỗ trợ
+### 4.5. Permissions controlling supporting infrastructure
 
-Tài khoản không có nhóm đặc quyền trong AD vẫn có thể ảnh hưởng đến tầng danh tính nếu nó quản trị nền tảng chạy DC, hệ thống quản lý máy, bản sao lưu hoặc công cụ chứa credential quản trị.
+An account without a privileged group in AD can still affect the identity layer if it administers the platform hosting DCs, host management systems, backups, or tools holding administrative credentials.
 
-Đây là lý do kiểm kê PAM phải theo cả **quyền trên thư mục** và **đường điều khiển các thành phần liên quan**. Với môi trường hybrid, cần xem thêm công cụ đồng bộ, danh tính kết nối và luồng quản trị nối giữa các miền hệ thống.
+This is why PAM inventory must follow both **directory permissions** and **control paths over related components**. In hybrid environments, also examine synchronization tools, connector identities, and administrative flows bridging system domains.
 
-## 5. Mô hình hóa đường tác động thay vì chỉ đếm tài khoản
+## 5. Modeling impact paths rather than just counting accounts
 
-Một sơ đồ đơn giản giúp thấy các quan hệ đặc quyền:
+A simple diagram helps reveal privileged relationships:
 
 ```mermaid
 flowchart TD
-    A[Danh tính quản trị cá nhân] --> B[Nhóm và vai trò]
-    B --> C[Quyền trên đối tượng thư mục]
-    C --> D[Tài khoản hoặc nhóm nhạy cảm]
-    A --> E[Quyền sửa chính sách hoặc workflow]
-    E --> F[Máy và dịch vụ chịu tác động]
-    G[Tài khoản dịch vụ] --> C
-    H[Quản trị nền tảng hoặc sao lưu] --> I[Hạ tầng danh tính]
+    A[Personal administrative identity] --> B[Groups and roles]
+    B --> C[Permissions on directory objects]
+    C --> D[Sensitive accounts or groups]
+    A --> E[Permissions to edit policies or workflows]
+    E --> F[Affected hosts and services]
+    G[Service account] --> C
+    H[Platform or backup administration] --> I[Identity infrastructure]
     D --> I
     F --> I
 ```
 
-Mỗi cạnh là một khả năng cần được chứng minh theo cấu hình thực tế. Sơ đồ không có nghĩa mọi quyền sửa chính sách đều tự động dẫn tới kiểm soát DC.
+Each edge represents a capability that must be verified against actual configuration. The diagram does not mean every policy-editing permission automatically leads to DC control.
 
-Ví dụ, một tài khoản hỗ trợ chỉ được quản lý người dùng thường trong OU A có phạm vi hẹp hơn tài khoản quản lý mọi người dùng. Nhưng nếu một danh tính dịch vụ rất mạnh được đặt vào OU A và chịu đúng quyền ủy quyền đó, mức rủi ro có thể thay đổi.
+For example, a support account allowed to manage only ordinary users in OU A has a narrower scope than one managing all users. Yet if a very powerful service identity is placed inside OU A and falls under that same delegation, the risk profile can change.
 
-Do đó, rà soát phải bao gồm cả đối tượng được quản trị, quyền kết hợp và những thay đổi cấu trúc có thể làm dịch chuyển ranh giới.
+Therefore, reviews must cover managed objects, combined permissions, and structural changes that can shift boundaries.
 
-## 6. Kiểm kê: cần ghi những gì?
+## 6. Inventory: what needs to be recorded?
 
-Một hồ sơ hữu ích nên nối danh tính, quyền, mục đích và tài nguyên:
+A useful profile should connect identity, permissions, purpose, and resources:
 
-| Trường thông tin | Nội dung cần ghi |
+| Information field | Content to record |
 |---|---|
-| Mã danh tính | Định danh ổn định và domain/miền quản lý |
-| Loại chủ thể | Người dùng, tài khoản dịch vụ, tài khoản dùng chung hoặc khẩn cấp |
-| Chủ sở hữu | Người hoặc nhóm chịu trách nhiệm, đầu mối thay thế |
-| Nhiệm vụ | Lý do cần quyền và công việc được giao |
-| Nguồn quyền | Nhóm, vai trò, ACL, ủy quyền, chính sách và đường điều khiển khác |
-| Phạm vi | Đối tượng, OU, máy, môi trường và tầng quản trị |
-| Credential | Loại và tham chiếu nguồn quản lý, không ghi secret |
-| Nguồn đăng nhập | Thiết bị, cổng hoặc hệ thống được phép sử dụng |
-| Phụ thuộc | Dịch vụ, workflow hoặc cấu hình cần cập nhật khi thay đổi |
-| Vòng đời | Cấp, kích hoạt, rà soát, thu hồi và xử lý phiên/token |
+| Identity ID | Stable identifier and domain/administrative realm |
+| Subject type | Human, service account, shared account, or emergency account |
+| Owner | Accountable person or team, backup contact |
+| Task | Reason permissions are needed and assigned work |
+| Permission source | Groups, roles, ACLs, delegations, policies, and other control paths |
+| Scope | Objects, OUs, hosts, environments, and administrative tier |
+| Credential | Type and management source reference; do not record secrets |
+| Login source | Permitted devices, gateways, or systems |
+| Dependencies | Services, workflows, or configurations needing updates upon change |
+| Lifecycle | Provisioning, activation, review, revocation, and session/token handling |
 
-Ví dụ hồ sơ minh họa:
+Illustrative profile example:
 
 ```text
-Danh tính: ops-directory-users
-Loại: tài khoản quản trị cá nhân theo vai trò
-Chủ sở hữu nghiệp vụ: nhóm hỗ trợ danh tính
-Nhiệm vụ: hỗ trợ người dùng thường thuộc phạm vi được giao
-Quyền: các thao tác được ủy quyền đã xác định trên tập đối tượng phù hợp
-Giới hạn: không quản lý danh tính quản trị hoặc thành viên nhóm đặc quyền
-Nguồn truy cập: môi trường quản trị được chấp thuận
-Credential: theo chính sách xác thực và quản lý secret tương ứng
-Bằng chứng: yêu cầu công việc, danh tính nguồn, thay đổi đối tượng và kết quả
-Rà soát: khi đổi nhiệm vụ, đổi cấu trúc OU và theo lịch của chủ sở hữu
+Identity: ops-directory-users
+Type: role-based personal administrative account
+Business owner: identity support team
+Task: support ordinary users within assigned scope
+Permissions: defined delegated operations on appropriate object set
+Restrictions: does not manage administrative identities or privileged group members
+Access source: approved administrative environment
+Credential: per corresponding authentication and secret management policy
+Evidence: work request, source identity, object changes, and outcome
+Review: upon role change, OU structure change, and per owner schedule
 ```
 
-Bản kiểm kê không nên chứa mật khẩu, khóa hoặc bản sao token. Dữ liệu về quyền và cấu trúc quản trị cũng cần được hạn chế truy cập vì có thể tiết lộ các đường tác động nhạy cảm.
+Inventories should not contain passwords, keys, or token copies. Data about permissions and administrative structure also requires restricted access because it can reveal sensitive impact paths.
 
-## 7. Áp dụng least privilege và tách danh tính
+## 7. Applying least privilege and separating identities
 
-Một kỹ sư quản trị domain nên có danh tính làm việc thường ngày riêng với danh tính dùng cho công việc đặc quyền theo thiết kế của tổ chức. Danh tính quản trị không nên được dùng để đọc email hoặc mở nội dung không phục vụ quản trị.
+An engineer administering a domain should have a daily working identity separate from the identity used for privileged work per the organization's design. Administrative identities should not be used to read email or open non-administrative content.
 
-Việc tách cần bao phủ:
+Separation must cover:
 
-- Quyền trên domain và tài nguyên đích.
-- Credential và cơ chế phục hồi danh tính.
-- Thiết bị hoặc môi trường sử dụng.
-- Phiên truy cập và nơi credential có thể xuất hiện.
-- Hồ sơ sở hữu và thu hồi khi thay đổi công việc.
+- Permissions on the domain and target resources.
+- Credentials and identity recovery mechanisms.
+- Devices or environments used.
+- Access sessions and where credentials can appear.
+- Ownership records and revocation upon job changes.
 
-Cùng mật khẩu hoặc khả năng đặt lại credential quản trị chỉ bằng hộp thư thường có thể làm suy yếu ranh giới. Cần kiểm tra cả người có quyền khôi phục danh tính quản trị và người quản lý máy trạm dùng để quản trị.
+Sharing passwords or being able to reset administrative credentials solely via an ordinary mailbox can weaken boundaries. Check both who has permission to recover administrative identities and who manages the workstations used for administration.
 
-### Ủy quyền theo nhiệm vụ
+### Task-based delegation
 
-Ví dụ, nhóm hỗ trợ có thể chỉ cần quản lý một tập người dùng thường, còn nhóm vận hành cần quyền trên một nhóm máy chủ ứng dụng. Hai nhiệm vụ này không mặc nhiên cần cùng một tài khoản quản trị toàn domain.
+For example, a support team may only need to manage a set of ordinary users, while an operations team needs permissions on a group of application servers. These two tasks do not inherently require the same domain-wide administrative account.
 
-Quyền quản trị tầng danh tính cần được bảo vệ khác với quyền vận hành máy chủ ứng dụng. Nếu cùng một danh tính có quyền trên cả hai và thường đăng nhập vào máy chủ ứng dụng, một sự cố ở máy đó có thể ảnh hưởng đến phương tiện quản trị tầng danh tính.
+Identity-layer administrative permissions must be protected differently from application-server operations permissions. If the same identity holds permissions on both and routinely logs into application servers, an incident on that server can affect identity-layer administration material.
 
-Không nên để tài khoản có đặc quyền cao đăng nhập vào nhiều hệ thống có mức tin cậy thấp hơn chỉ vì tiện. Cần xác định đường quản trị và kiểu đăng nhập phù hợp, đồng thời kiểm tra hành vi xác thực cụ thể của hệ thống.
+Do not let highly privileged accounts log into multiple lower-trust systems merely for convenience. Define appropriate administrative paths and login types, and verify concrete system authentication behavior.
 
-## 8. JIT và JEA: thu hẹp thời gian lẫn hành động
+## 8. JIT and JEA: narrowing both time and actions
 
-**JIT** giới hạn thời gian cấp hoặc kích hoạt quyền. **JEA**, hoặc một cơ chế quản trị tác vụ giới hạn, thu hẹp những thao tác có thể thực hiện. Hai chiều kiểm soát này bổ sung cho việc tách tài khoản.
+**JIT** limits how long permissions are granted or activated. **JEA**, or a restricted task-administration mechanism, narrows which operations can be performed. These two control dimensions complement account separation.
 
-Ví dụ:
+Example:
 
-| Nhiệm vụ | Thiết kế nên xem xét |
+| Task | Design to consider |
 |---|---|
-| Hỗ trợ mở khóa một người dùng thường | Giao diện tác vụ có giới hạn đối tượng, điều kiện và bằng chứng |
-| Sửa cấu hình của một nhóm máy ứng dụng | Vai trò chuyên biệt cho đúng tài nguyên, thời hạn và thay đổi |
-| Quản trị chính sách danh tính quan trọng | Danh tính chuyên biệt, điều kiện mạnh hơn, phê duyệt theo rủi ro |
-| Phục hồi khi luồng PAM bị lỗi | Danh tính khẩn cấp được chuẩn bị và tránh phụ thuộc vòng |
+| Support unlocking an ordinary user | Task interface with object restrictions, conditions, and evidence |
+| Editing configuration of an application server group | Dedicated role for exact resources, duration, and changes |
+| Administering critical identity policies | Dedicated identity, stronger conditions, risk-based approval |
+| Recovering when PAM flow fails | Prepared emergency identity avoiding circular dependencies |
 
-Cấp Domain Admins trong một thời gian ngắn có thể giảm thời gian giữ quyền nhưng chưa chứng minh phạm vi quyền phù hợp nhiệm vụ. Nếu một tác vụ có thể được ủy quyền hẹp hơn, cần đánh giá lựa chọn đó.
+Granting Domain Admins for a short duration can reduce time holding permissions, yet does not prove the permission scope fits the task. If a task can be delegated more narrowly, evaluate that option.
 
-Cũng không nên mặc định cơ chế JIT của một nền tảng áp dụng được trực tiếp cho mọi domain hoặc mọi kiểu đăng nhập. Phải xác định cách cấp quyền, độ trễ truyền thay đổi và hành vi của phiên hiện hữu trong hạ tầng thực tế.
+Also do not assume a platform's JIT mechanism applies directly to every domain or every login type. Determine how permissions are granted, change-propagation latency, and behavior of existing sessions in actual infrastructure.
 
-Nếu giao diện tác vụ chạy dưới danh tính mạnh, cần bảo vệ mã, cấu hình và tham số của nó. Người yêu cầu không được tự sửa công cụ để biến một thao tác giới hạn thành khả năng thực thi tùy ý.
+If a task interface runs under a strong identity, protect its code, configuration, and parameters. Requesters must not be able to edit the tool to turn a restricted operation into arbitrary execution capability.
 
-## 9. Credential, vault và luân chuyển
+## 9. Credentials, vault, and rotation
 
-Vault hỗ trợ quản lý credential, kiểm soát việc cấp phát, ghi nhận sử dụng và tích hợp luân chuyển khi hệ thống hỗ trợ. Với tài khoản đặc quyền domain, cần xem cả phạm vi quyền của tài khoản lẫn phạm vi người được lấy secret.
+Vaults support credential management, issuance control, usage logging, and rotation integration where supported by systems. For domain privileged accounts, consider both the account's permission scope and the scope of people permitted to retrieve secrets.
 
-Hai mô hình thường gặp:
+Two common models:
 
-- Người dùng nhận credential theo chính sách. Cần kiểm soát việc tiết lộ, sao chép và thời gian còn hiệu lực.
-- Hệ thống môi giới kết nối bằng credential mà người dùng không cần biết. Vẫn cần giới hạn quyền và giám sát hoạt động tại đích.
+- Users receive credentials per policy. Control disclosure, copying, and remaining validity duration.
+- Brokering systems connect using credentials without users needing to know them. Still restrict permissions and monitor activity at targets.
 
-Đưa một mật khẩu vào vault không làm mất các bản sao trong script hoặc cấu hình. Cũng không ngăn truy cập trực tiếp nếu người dùng vẫn có credential và đường mạng tới tài nguyên.
+Putting a password into a vault does not erase copies inside scripts or configurations. Nor does it prevent direct access if users still hold the credential and network path to resources.
 
-### Luân chuyển cần xét phụ thuộc
+### Rotation must consider dependencies
 
-Một tài khoản dịch vụ có thể được dùng trên nhiều máy, tác vụ và ứng dụng. Đổi mật khẩu mà không biết các nơi sử dụng có thể làm gián đoạn dịch vụ.
+A service account may be used across multiple hosts, tasks, and applications. Changing its password without knowing usage locations can disrupt services.
 
-Một kế hoạch phù hợp cần xác định:
+An appropriate plan must identify:
 
-1. Credential được những thành phần nào sử dụng.
-2. Công nghệ có hỗ trợ cơ chế quản lý tự động hoặc credential ngắn hạn phù hợp hay không.
-3. Thứ tự cập nhật, kiểm tra chức năng và xử lý thất bại.
-4. Cách xác nhận credential cũ không còn được chấp nhận theo thiết kế.
-5. Cách xử lý phiên hoặc token đã tồn tại.
+1. Which components use the credential.
+2. Whether technology supports automated management or suitable short-lived credentials.
+3. Update ordering, functional testing, and failure handling.
+4. How to confirm the old credential is no longer accepted as designed.
+5. How to handle existing sessions or tokens.
 
-Tài khoản dịch vụ được quản lý tự động, nếu phù hợp hạ tầng, có thể giảm nhu cầu con người xử lý mật khẩu. Khả năng đó không tự làm giảm quyền của tài khoản hoặc loại bỏ yêu cầu kiểm soát máy được phép sử dụng nó.
+Automatically managed service accounts, when suited to infrastructure, can reduce the need for humans to handle passwords. That capability does not automatically reduce account permissions or remove the requirement to control which hosts may use it.
 
-Không thay đổi credential của các danh tính hệ thống đặc biệt theo một quy trình mật khẩu thông thường nếu chưa hiểu tác động. Những thao tác khôi phục liên quan đến vật liệu xác thực của domain cần kế hoạch riêng, xác định phụ thuộc và được thực hiện bởi người có thẩm quyền.
+Do not alter credentials of special system identities via ordinary password workflows without understanding the impact. Recovery operations involving domain authentication material require dedicated plans, identified dependencies, and execution by authorized personnel.
 
-## 10. Kiểm soát nguồn truy cập và phiên quản trị
+## 10. Controlling access sources and administrative sessions
 
-Một tài khoản mạnh được bảo vệ tốt vẫn có thể gặp rủi ro nếu sử dụng trên thiết bị đã bị chiếm. Thiết kế cần xác định môi trường quản trị đáng tin cậy và các đường kết nối được chấp thuận.
+A well-protected strong account still faces risk if used on a compromised device. Designs must define trusted administrative environments and approved connection paths.
 
-Có thể xem xét:
+Consider:
 
-- Máy trạm hoặc môi trường quản trị được bảo vệ và giới hạn hoạt động.
-- Cổng quản trị, bastion hoặc cơ chế môi giới phiên khi phù hợp.
-- Giới hạn các kiểu đăng nhập và đích truy cập theo nhu cầu thực tế.
-- Bảo vệ cơ chế xác thực, yếu tố bổ sung và công cụ quản lý credential.
-- Ghi nhận hoạt động tại điểm truy cập và tài nguyên đích.
+- Protected administrative workstations or environments with restricted activities.
+- Administrative gateways, bastions, or session brokering mechanisms where appropriate.
+- Restricting login types and target destinations to actual needs.
+- Protecting authentication mechanisms, additional factors, and credential management tools.
+- Recording activity at access points and target resources.
 
-MFA tại một cổng không tự có nghĩa mọi đường xác thực phía sau đều được kiểm soát tương đương. Cần kiểm kê các đường trực tiếp, giao thức quản trị, tác vụ nền và khả năng sử dụng credential ngoài cổng.
+MFA at a gateway does not automatically mean all authentication paths behind it are equivalently controlled. Inventory direct paths, administrative protocols, background tasks, and ability to use credentials outside the gateway.
 
-Bản ghi hình phiên chỉ là một loại bằng chứng. Hoạt động thực hiện qua API, công cụ từ xa hoặc tiến trình nền có thể cần nhật ký từ DC, máy đích và hệ thống quản lý tương ứng. Khả năng ghi lại và khả năng ngăn hành động là hai chức năng phải được đánh giá riêng.
+Session video recording is only one type of evidence. Activities executed via API, remote tools, or background processes may require logs from DCs, target hosts, and corresponding management systems. Recording capability and prevention capability are two functions that must be evaluated separately.
 
-## 11. Vòng đời quyền và vấn đề phiên còn hiệu lực
+## 11. Permission lifecycle and the problem of still-valid sessions
 
-Một vòng đời kiểm soát có thể gồm:
+A control lifecycle may include:
 
 ```text
-Nhiệm vụ và chủ sở hữu
-    -> xác định vai trò/ủy quyền cần thiết
-    -> phê duyệt và cấp hoặc kích hoạt quyền
-    -> xác thực từ môi trường được chấp thuận
-    -> thực hiện, giám sát và ghi nhận thay đổi
-    -> kết thúc công việc và thu hồi quyền
-    -> xử lý phiên/token/credential liên quan
-    -> rà soát và lưu bằng chứng
+Task and owner
+    -> determine required role/delegation
+    -> approve and grant or activate permissions
+    -> authenticate from approved environment
+    -> execute, monitor, and record changes
+    -> finish work and revoke permissions
+    -> handle related sessions/tokens/credentials
+    -> review and retain evidence
 ```
 
-Trong môi trường domain, thông tin quyền có thể được đưa vào token hoặc vé xác thực tại thời điểm tạo ngữ cảnh. Thay đổi nhóm hoặc chính sách không nên được hiểu là mọi phiên cũ lập tức đổi khả năng truy cập theo cùng một cách.
+In domain environments, permission information may be embedded into tokens or authentication tickets at context creation time. Group or policy changes should not be assumed to alter every old session's access capability immediately in the same way.
 
-Ngoài ra, thay đổi trong hạ tầng phân tán có thể cần thời gian để được quan sát nhất quán. Vì vậy, thiết kế phải xác định những điểm cần kiểm tra và cơ chế xử lý phiên trên từng loại tài nguyên.
+Additionally, changes in distributed infrastructure may take time to be observed consistently. Therefore, designs must identify verification points and session-handling mechanisms on each resource type.
 
-Ví dụ sau khi thu hồi một vai trò:
+Example after revoking a role:
 
-| Câu hỏi | Điều cần xác minh |
+| Question | What to verify |
 |---|---|
-| Tài khoản còn có thể nhận quyền mới không? | Thành viên nhóm, vai trò, điều kiện và trạng thái tài khoản |
-| Phiên cũ còn thao tác được không? | Ngữ cảnh đăng nhập, kết nối và cơ chế kết thúc trên đích |
-| Credential đã lộ còn sử dụng được không? | Thay thế/vô hiệu hóa đúng loại credential và kiểm tra phù hợp |
-| Có đường truy cập khác được tạo ra không? | Danh tính mới, khóa, nhóm, ACL, chính sách hoặc tác vụ đã thay đổi |
+| Can the account still receive new permissions? | Group membership, roles, conditions, and account status |
+| Can old sessions still operate? | Login context, connections, and termination mechanisms on targets |
+| Can exposed credentials still be used? | Replace/disable the right credential type and test appropriately |
+| Were other access paths created? | New identities, keys, groups, ACLs, policies, or modified tasks |
 
-Đổi mật khẩu, khóa tài khoản hoặc xóa nhóm là các biện pháp có giá trị nhưng không thể thay thế việc đánh giá toàn bộ trạng thái truy cập đang tồn tại.
+Changing passwords, locking accounts, or removing groups are valuable measures but cannot replace assessing the entire existing access state.
 
-## 12. Bằng chứng kiểm toán cần liên kết tới hoạt động thực tế
+## 12. Audit evidence must link to actual activity
 
-Một hồ sơ kiểm toán nên trả lời được ai được quyền, vì sao có quyền, quyền có phạm vi gì và đã được sử dụng như thế nào.
+An audit record should answer who received permissions, why permissions existed, what scope permissions held, and how they were used.
 
-| Câu hỏi | Bằng chứng minh họa |
+| Question | Illustrative evidence |
 |---|---|
-| Tài khoản thuộc ai hoặc workload nào? | Hồ sơ sở hữu và mã định danh liên kết |
-| Vì sao cần quyền? | Nhiệm vụ, quyết định chủ sở hữu và điều kiện cấp |
-| Quyền đến từ đâu? | Nhóm, vai trò, ACL, ủy quyền và thay đổi liên quan |
-| Đã truy cập từ đâu? | Nguồn thiết bị, hệ thống trung gian và thời điểm |
-| Đã thay đổi gì? | Hoạt động trên đối tượng, chính sách và tài nguyên đích |
-| Quyền đã kết thúc chưa? | Thu hồi cùng kết quả xử lý phiên/token và credential khi có áp dụng |
+| Which person or workload owns the account? | Ownership record and linked identifier |
+| Why are permissions needed? | Task, owner decision, and grant conditions |
+| Where did permissions come from? | Groups, roles, ACLs, delegations, and related changes |
+| Where was access initiated from? | Source device, intermediary system, and timestamp |
+| What was changed? | Operations on objects, policies, and target resources |
+| Have permissions ended? | Revocation along with session/token and credential handling outcomes where applicable |
 
-Giám sát nên xem cả hoạt động đăng nhập lẫn thay đổi quyền: thêm thành viên nhóm, sửa ACL, thay chính sách, thay phương tiện xác thực hoặc tạo danh tính mới. Một sự kiện có hợp lệ hay không phải được đối chiếu với nhiệm vụ và thẩm quyền, không chỉ dựa vào tên tài khoản.
+Monitoring should cover both login activities and permission changes: adding group members, editing ACLs, changing policies, altering authentication factors, or creating new identities. Whether an event is valid must be cross-checked against task and authority, not judged solely by account name.
 
-Cần cấu hình thu thập phù hợp; không nên mặc định mọi thay đổi nhạy cảm đều đã được ghi đầy đủ. Bảo vệ log khỏi sửa/xóa trái phép, duy trì thời gian đủ nhất quán và dùng mã yêu cầu hoặc mã phiên để nối dữ liệu giữa các nguồn.
+Configure collection appropriately; do not assume all sensitive changes are already fully logged. Protect logs from unauthorized modification/deletion, keep clocks sufficiently consistent, and use request IDs or session IDs to correlate data across sources.
 
-Log và bản ghi phiên có thể chứa thông tin nhạy cảm. Quyền xem, xuất và lưu giữ bằng chứng cũng phải được kiểm soát. Không ghi giá trị secret thật để làm bằng chứng luân chuyển.
+Logs and session recordings may contain sensitive information. Viewing, exporting, and retaining evidence must also be controlled. Do not record real secret values as proof of rotation.
 
-## 13. Ví dụ: hỗ trợ người dùng mà không cấp quản trị toàn domain
+## 13. Example: supporting users without granting domain-wide admin
 
-### Bối cảnh
+### Context
 
-Nhóm hỗ trợ cần mở khóa và đặt lại mật khẩu cho người dùng thường trong OU `Branch-Users`. Trước đây, cả nhóm được thêm vào một nhóm quản trị rộng để tránh lỗi phân quyền.
+The support team needs to unlock and reset passwords for ordinary users in OU `Branch-Users`. Previously, the whole team was added to a broad administrative group to avoid permission errors.
 
-### Thiết kế đề xuất
+### Proposed design
 
-1. Chủ sở hữu danh tính xác định tập người dùng và các thao tác hỗ trợ thực sự cần thiết.
-2. Tạo vai trò hoặc nhóm nhận ủy quyền theo phạm vi được xác định, không dùng quyền quản trị toàn domain làm mặc định.
-3. Tách danh tính hỗ trợ có đặc quyền khỏi tài khoản email thường ngày theo mô hình áp dụng.
-4. Bảo vệ quyền sửa thành viên nhóm hỗ trợ và cấu hình ủy quyền.
-5. Sử dụng môi trường hoặc giao diện quản trị phù hợp, có mã yêu cầu và liên kết người thực hiện.
-6. Loại quyền rộng trước đây sau khi kiểm chứng công việc hợp lệ vẫn hoạt động.
-7. Rà soát lại khi di chuyển đối tượng, đổi cấu trúc OU hoặc thêm loại danh tính mới.
+1. The identity owner defines the set of users and exact support operations actually needed.
+2. Create a role or group receiving delegation over the defined scope, avoiding domain-wide admin permissions as the default.
+3. Separate privileged support identities from daily email accounts per applicable model.
+4. Protect permissions to edit support group membership and delegation configuration.
+5. Use an appropriate administrative environment or interface, with ticket/request IDs and actor linkage.
+6. Remove prior broad permissions after verifying legitimate work still succeeds.
+7. Re-review when moving objects, changing OU structure, or adding new identity types.
 
-### Các điểm cần kiểm chứng
+### Points to verify
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Hỗ trợ một người dùng thường nằm trong phạm vi | Được phép theo quy trình xác minh người dùng |
-| Tác động người dùng ngoài phạm vi | Bị từ chối |
-| Đặt lại credential của danh tính quản trị không thuộc phạm vi | Bị từ chối theo thiết kế |
-| Sửa thành viên nhóm đặc quyền hoặc quyền ủy quyền | Bị từ chối nếu không thuộc nhiệm vụ |
-| Tự thay chính sách để mở rộng phạm vi | Bị ngăn chặn |
-| Truy cập qua tài khoản thường sau khi rút quyền cũ | Không còn đặc quyền ngoài chính sách |
+| Supporting an ordinary user within scope | Permitted per user verification workflow |
+| Affecting users outside scope | Denied |
+| Resetting credentials of out-of-scope admin identities | Denied by design |
+| Editing privileged group memberships or delegation rights | Denied if outside task |
+| Self-modifying policies to expand scope | Blocked |
+| Accessing via regular account after removing old rights | No remaining out-of-policy privileges |
 
-Nếu một thao tác bị từ chối vì cơ chế bảo vệ đặc biệt trên đối tượng, không nên lập tức giải quyết bằng cách cấp quyền toàn domain. Cần xác nhận công việc đó có thực sự thuộc nhiệm vụ hỗ trợ và có cần một luồng quản trị khác hay không.
+If an operation is denied because of special protection mechanisms on an object, do not immediately solve it by granting domain-wide permissions. Confirm whether that task genuinely belongs to support duties and whether a different administrative flow is required.
 
-## 14. Ứng phó khi nghi ngờ tài khoản domain đặc quyền bị chiếm
+## 14. Responding when a privileged domain account is suspected compromised
 
-Phạm vi phản ứng phải tương xứng với quyền mà tài khoản đã có và các thành phần nó có thể kiểm soát.
+Response scope must match the permissions the account held and the components it could control.
 
-Một luồng xử lý ở mức khái niệm gồm:
+A conceptual handling flow includes:
 
-1. **Xác định phạm vi:** danh tính, nguồn quyền, thời điểm, tài nguyên và các phiên liên quan.
-2. **Hạn chế truy cập:** ngăn cấp quyền mới, xử lý phiên và credential theo kế hoạch ứng phó.
-3. **Bảo toàn bằng chứng:** giữ nhật ký, dữ liệu thay đổi và các nguồn liên quan bằng cách phù hợp.
-4. **Điều tra thay đổi:** xem danh tính, nhóm, ACL, chính sách, công cụ tự động hóa và credential mới được tạo.
-5. **Đánh giá tầng danh tính:** xác định liệu DC, hạ tầng quản trị hoặc vật liệu xác thực nhạy cảm có bị ảnh hưởng không.
-6. **Khôi phục có kiểm soát:** thực hiện kế hoạch phù hợp với phạm vi đã xác định, xác minh độ tin cậy và chức năng.
-7. **Rà soát nguyên nhân:** xử lý quyền thừa, nguồn thiết bị, đường ủy quyền và khoảng trống giám sát.
+1. **Determine scope:** identity, permission sources, timeframe, resources, and related sessions.
+2. **Restrict access:** prevent new grants, handle sessions and credentials per response plan.
+3. **Preserve evidence:** retain logs, change data, and related sources appropriately.
+4. **Investigate changes:** inspect newly created identities, groups, ACLs, policies, automation tools, and credentials.
+5. **Assess identity layer:** determine whether DCs, administrative infrastructure, or sensitive authentication material were affected.
+6. **Controlled recovery:** execute a plan suited to identified scope, verifying trustworthiness and functionality.
+7. **Root-cause review:** address excess permissions, device sources, delegation paths, and monitoring gaps.
 
-Nếu tầng danh tính đã bị kiểm soát, chỉ đổi mật khẩu tài khoản ban đầu không đủ chứng minh môi trường an toàn. Kế hoạch phục hồi có thể phải xử lý nhiều danh tính, khóa, hệ thống và chuỗi tin cậy, tùy kết quả điều tra.
+If the identity layer was controlled, merely changing the initial account's password does not prove the environment is safe. Recovery plans may have to address multiple identities, keys, systems, and trust chains, depending on investigation findings.
 
-Đường break-glass cần được chuẩn bị trước, tránh phụ thuộc vòng vào thành phần đang cần phục hồi. Đồng thời phải kiểm tra đường đó còn đáng tin cậy trong tình huống bị tấn công, thay vì giả định nó an toàn chỉ vì ít sử dụng.
+Break-glass paths must be prepared in advance, avoiding circular dependencies on components needing recovery. Also verify that path remains trustworthy in an attack scenario rather than assuming it is safe simply because it is rarely used.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Handling direction |
 |---|---|---|
-| Chỉ kiểm kê Domain Admins | Bỏ sót ủy quyền, quyền chính sách và hạ tầng hỗ trợ | Kiểm kê quyền hiệu lực và đường điều khiển |
-| Cấp quyền toàn domain để xử lý mọi lỗi | Tăng đặc quyền vượt nhu cầu | Chẩn đoán quyền thiếu và ủy quyền theo nhiệm vụ |
-| Dùng tài khoản domain đặc quyền cho email | Tăng tiếp xúc credential/phiên ở luồng thường ngày | Tách danh tính và môi trường quản trị |
-| Tài khoản dịch vụ có quyền rộng nhưng không có chủ sở hữu | Khó giảm quyền, luân chuyển và điều tra | Gắn mục đích, phụ thuộc và chủ sở hữu |
-| Mật khẩu trong vault nhưng ai cũng được lấy | Vault không tạo được ranh giới truy cập cần thiết | Giới hạn quyền lấy/sử dụng credential |
-| Cho sửa công cụ chạy quyền cao mà không xem đó là đặc quyền | Tạo đường tác động gián tiếp | Bảo vệ mã, cấu hình và danh tính thực thi |
-| Xóa thành viên nhóm rồi kết luận mọi phiên đã hết quyền | Bỏ sót ngữ cảnh xác thực và kết nối hiện hữu | Kiểm tra cơ chế thu hồi thực tế trên đích |
-| Coi mỗi domain cùng forest là vùng cô lập hoàn toàn | Đánh giá thấp đường ảnh hưởng chung | Xét quyền cấp forest và các quan hệ quản trị |
-| Đổi credential mà không biết phụ thuộc | Làm gián đoạn dịch vụ hoặc để bản cũ tồn tại | Lập bản đồ sử dụng và kiểm tra chuyển đổi |
+| Inventorying only Domain Admins | Misses delegations, policy permissions, and supporting infrastructure | Inventory effective permissions and control paths |
+| Granting domain-wide rights to fix every error | Increases privilege beyond need | Diagnose missing permission and delegate by task |
+| Using privileged domain accounts for email | Exposes credentials/sessions in daily flows | Separate identities and administrative environments |
+| Service accounts with broad rights and no owner | Hard to narrow permissions, rotate, and investigate | Assign purpose, dependencies, and owner |
+| Password in vault yet anyone can retrieve it | Vault fails to establish needed access boundary | Restrict permissions to retrieve/use credentials |
+| Allowing edits to high-privilege tools without treating it as privilege | Creates indirect impact paths | Protect code, configuration, and execution identity |
+| Removing group member and concluding all sessions lost access | Misses authentication context and existing connections | Verify actual revocation mechanisms on targets |
+| Treating every domain in the same forest as completely isolated | Underestimates shared impact paths | Consider forest-level permissions and administrative relationships |
+| Changing credentials without knowing dependencies | Breaks services or leaves old copies active | Map usage and test transitions |
 
-## 16. Bài tập tình huống
+## 16. Case study exercise
 
-### Đề bài
+### Scenario
 
-Một công ty có ba nhóm tài khoản:
+A company has three account groups:
 
-- Nhóm hỗ trợ được ủy quyền quản lý người dùng trong một OU.
-- Tài khoản dịch vụ quản lý máy chủ có quyền rất rộng và mật khẩu được lưu trong script cũ.
-- Nhóm hạ tầng không có thành viên Domain Admins nhưng có thể quản trị nền tảng chạy các DC.
+- A support team delegated to manage users in one OU.
+- A server-management service account with very broad permissions whose password is stored in legacy scripts.
+- An infrastructure team with no Domain Admins members, yet able to administer the platform running the DCs.
 
-Một thành viên hỗ trợ vừa được giao thêm quyền sửa một GPO có hiệu lực trên máy chủ quan trọng. Công ty cho rằng chỉ nhóm Domain Admins mới thuộc phạm vi PAM.
+A support member was recently granted additional permission to edit a GPO active on critical servers. The company believes only the Domain Admins group falls within PAM scope.
 
-Hãy phân tích:
+Analyze:
 
-1. Những danh tính nào cần được đánh giá và vì sao?
-2. Cần kiểm tra gì về quyền ủy quyền và phạm vi GPO?
-3. Tài khoản dịch vụ cần được quản lý credential và quyền như thế nào?
-4. Vì sao nhóm hạ tầng không thể bị loại khỏi đánh giá chỉ vì không có tên trong Domain Admins?
-5. Cần bằng chứng nào để xác nhận các quyền rộng đã được thu hẹp?
+1. Which identities need evaluation and why?
+2. What must be checked regarding delegated permissions and GPO scope?
+3. How must the service account's credentials and permissions be managed?
+4. Why cannot the infrastructure team be excluded from evaluation merely because they are not named in Domain Admins?
+5. What evidence is needed to confirm broad permissions have been narrowed?
 
-### Gợi ý phân tích
+### Analysis hints
 
-Cả ba nhóm đều cần đánh giá theo khả năng thực tế. Ủy quyền trong OU là đặc quyền có phạm vi; GPO có hiệu lực có thể tạo đường tác động đến máy; tài khoản dịch vụ nắm quyền và secret có thể bị lộ; nhóm quản trị nền tảng có thể ảnh hưởng tới hạ tầng danh tính.
+All three groups require evaluation by practical capability. Delegation within an OU is scoped privilege; an active GPO can create an impact path to hosts; the service account holds permissions and potentially exposed secrets; the platform admin team can affect identity infrastructure.
 
-Cần xác định đối tượng chịu quyền ủy quyền, cơ chế thừa kế, danh tính nhạy cảm, quyền sửa nội dung GPO và quyền quản lý phạm vi áp dụng. Không suy mức tác động chỉ từ tên OU hoặc tên GPO.
+Identify objects subject to delegation, inheritance mechanisms, sensitive identities, permissions to edit GPO content, and permissions to manage application scope. Do not infer impact level solely from OU names or GPO names.
 
-Tài khoản dịch vụ cần chủ sở hữu, mục đích, bản đồ phụ thuộc, quyền theo nhiệm vụ và nguồn credential được quản lý. Xử lý secret trong script phải đi kèm luân chuyển phù hợp, cập nhật nơi sử dụng và kiểm tra chức năng. Chỉ chuyển một bản mật khẩu vào vault không loại bỏ bản đã bị sao chép.
+Service accounts need an owner, purpose, dependency map, task-based permissions, and managed credential source. Handling secrets in scripts must pair with appropriate rotation, updating usage locations, and functional verification. Moving one copy of a password into a vault does not eliminate already-copied versions.
 
-Bằng chứng thu hẹp gồm quyền trước/sau, quyết định của chủ sở hữu, kết quả tác vụ hợp lệ qua luồng mới, kết quả từ chối hành động ngoài phạm vi và trạng thái truy cập sau thu hồi. Việc chỉ báo cáo số thành viên Domain Admins giảm chưa chứng minh các đường điều khiển khác đã được xử lý.
+Narrowing evidence includes before/after permissions, owner decisions, legitimate task outcomes via the new flow, denial results for out-of-scope actions, and post-revocation access state. Reporting only that Domain Admins headcount dropped does not prove other control paths were addressed.
 
-## 17. Kiến thức cần ghi nhớ
+## 17. Takeaways
 
-Domain privileged account được xác định bằng khả năng tác động đến domain và tài nguyên liên quan. Nhóm quản trị nổi bật chỉ là một phần của phạm vi; quyền được ủy quyền, chính sách, tài khoản dịch vụ và hạ tầng hỗ trợ cũng có thể tạo đặc quyền quan trọng.
+A domain privileged account is defined by its ability to impact the domain and related resources. Prominent administrative groups are only part of the scope; delegated permissions, policies, service accounts, and supporting infrastructure can also create critical privileges.
 
-PAM cần kiểm kê theo quyền hiệu lực, gắn chủ sở hữu, tách danh tính và môi trường quản trị, giảm quyền theo nhiệm vụ, quản lý credential và thu thập bằng chứng. Việc kết thúc quyền phải xét cả phiên, token, credential và những thay đổi đã tạo ra, đặc biệt khi có dấu hiệu tầng danh tính bị ảnh hưởng.
+PAM must inventory by effective permissions, assign owners, separate identities and administrative environments, narrow permissions by task, manage credentials, and collect evidence. Ending access must address sessions, tokens, credentials, and generated changes, especially when signs indicate the identity layer was affected.

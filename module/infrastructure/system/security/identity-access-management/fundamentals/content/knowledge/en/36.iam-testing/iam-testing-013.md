@@ -1,187 +1,187 @@
-# Recovery flow test — Kiểm thử luồng khôi phục tài khoản
+# Recovery Flow Test
 
-## 1. Khôi phục truy cập cũng là một đường thiết lập lại quyền kiểm soát tài khoản
+## 1. Account Recovery Is Also a Path That Re-Establishes Account Control
 
-**Recovery flow test** kiểm tra người dùng hợp lệ có thể lấy lại khả năng truy cập khi mất phương tiện xác thực, đồng thời người không đủ bằng chứng không thể dùng luồng khôi phục để kiểm soát tài khoản của người khác.
+A **recovery flow test** checks that legitimate users can regain access when losing authentication factors, while someone lacking sufficient evidence cannot use recovery flows to take over another user's account.
 
-Một hệ thống có đăng nhập nhiều yếu tố tốt vẫn có thể bị suy yếu nếu chức năng “quên mật khẩu” cho phép đổi luôn email và tắt MFA chỉ bằng một thông tin dễ biết. Vì vậy, kiểm thử recovery không chỉ xem email có được gửi hay mật khẩu có đổi thành công không. Nó phải kiểm tra ai được khôi phục, bằng chứng nào được chấp nhận và trạng thái tài khoản sau khi hoàn tất.
+A system with strong multi-factor login can still be weakened if "forgot password" lets someone change the email and disable MFA using easily guessed info. Therefore, recovery testing checks more than whether an email was sent or a password changed. It must check who can be recovered, what evidence is accepted, and the account state afterward.
 
-Trong bài này, recovery là khôi phục khả năng kiểm soát tài khoản hoặc phương tiện xác thực, không phải khôi phục database hay phục hồi hạ tầng sau thảm họa. Các tình huống, trạng thái và schema được nêu là ví dụ để thiết kế kiểm thử, không phải contract bắt buộc của mọi sản phẩm IAM.
+In this lesson, recovery means regaining control of an account or authentication factor, not database backups or disaster recovery. Scenarios, states, and schemas are examples for test design, not mandatory contracts for every IAM product.
 
-## 2. Phân biệt các luồng trước khi đặt kỳ vọng
+## 2. Distinguishing Flows Before Setting Expectations
 
-| Luồng | Trạng thái ban đầu thường gặp | Điều cần kiểm tra riêng |
+| Flow | Typical Initial State | Specific Conditions to Test |
 |---|---|---|
-| Đổi mật khẩu khi còn truy cập | Người dùng có phiên và đáp ứng yêu cầu xác thực lại | Quyền thay đổi credential trong phiên hiện hành |
-| Đặt lại mật khẩu đã quên | Người dùng không trình bày được mật khẩu hiện tại | Bằng chứng khôi phục được phép và tài khoản đích |
-| Khôi phục hoặc thay MFA | Người dùng mất một hoặc nhiều authenticator | Điều kiện cho phép gắn phương tiện mới và xử lý phương tiện cũ |
-| Mở khóa tài khoản | Tài khoản đang bị hạn chế theo chính sách | Ai được mở khóa và việc mở khóa có thay credential hay không |
-| Khôi phục qua hỗ trợ | Cần nhân viên hỗ trợ hoặc quy trình xét duyệt | Quyền của người hỗ trợ, bằng chứng và dấu vết quyết định |
+| Change password while signed in | User has a session and meets re-authentication rules | Permission to change credential inside current session |
+| Reset forgotten password | User cannot present current password | Permitted recovery evidence and target account |
+| Recover or replace MFA | User lost one or more authenticators | Conditions to bind new factor and handle old factor |
+| Unlock account | Account is restricted per policy | Who may unlock and whether unlocking alters credentials |
+| Support-assisted recovery | Requires support agent or approval process | Support permissions, evidence, and decision trail |
 
-Một reset token cho phép đặt lại mật khẩu không tự được dùng để xóa mọi phương thức MFA, đổi role hoặc kích hoạt tài khoản đã bị đình chỉ. Ngược lại, tài khoản không có mật khẩu cục bộ vì dùng federation có thể cần khôi phục tại nhà cung cấp danh tính nguồn, thay vì một endpoint tự tạo mật khẩu mới ở ứng dụng phụ thuộc.
+A reset token allowing password reset must not automatically erase all MFA methods, change roles, or reactivate suspended accounts. Conversely, federated accounts lacking local passwords may require recovery at the source identity provider rather than an endpoint that invents a new local password on a relying app.
 
-Trước khi viết test, cần xác định chính sách theo nhóm tài khoản và mức rủi ro. Tài khoản thông thường, tài khoản đặc quyền và tài khoản thuộc một nguồn danh tính bên ngoài có thể dùng các luồng khác nhau. Không có một thủ tục duy nhất phù hợp mọi mức bảo đảm.
+Before writing tests, define policies by account tier and risk level. Regular accounts, privileged accounts, and externally federated accounts may follow different flows. No single procedure fits every assurance level.
 
-## 3. Các điều kiện an toàn cần giữ trong suốt luồng
+## 3. Safety Invariants to Maintain Throughout the Flow
 
-### 3.1. Gửi yêu cầu chưa phải là chứng minh sở hữu
+### 3.1. Submitting a Request Does Not Prove Ownership
 
-Người biết một username hoặc email có thể bắt đầu yêu cầu recovery. Điều đó không chứng minh người đó kiểm soát tài khoản. Hệ thống không nên đổi credential, thay kênh liên hệ hoặc vô hiệu hóa MFA chỉ vì nhận được yêu cầu ban đầu.
+Anyone knowing a username or email can initiate recovery. That does not prove they control the account. The system must not change credentials, alter contact channels, or disable MFA simply upon receiving an initial request.
 
-OWASP Forgot Password Cheat Sheet khuyến nghị không làm thay đổi tài khoản trước khi có token hợp lệ, cùng các biện pháp chống dò tìm tài khoản và bảo vệ token khôi phục. Đây là cơ sở để kiểm tra tách biệt bước yêu cầu với bước thực hiện thay đổi. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP Forgot Password Cheat Sheet recommends making no account changes before a valid token is presented, alongside anti-enumeration and recovery-token protections. This grounds tests separating request initiation from executing changes. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### 3.2. Bằng chứng phải gắn đúng tài khoản và mục đích
+### 3.2. Evidence Must Bind to the Right Account and Purpose
 
-Recovery token, mã dự phòng hoặc kết quả xét duyệt cần ràng buộc với đúng tài khoản, namespace và thao tác được phép. Một mã xác minh email không tự tương đương mã cho phép đặt lại mật khẩu. Bằng chứng của tenant A không được đổi credential cho đối tượng cùng tên ở tenant B.
+Recovery tokens, backup codes, or approval outcomes must bind to the exact account, namespace, and permitted operation. An email verification code is not automatically equivalent to a password-reset proof. Evidence from tenant A must not change credentials for an identically named entity in tenant B.
 
-Nếu request gửi thêm `userId`, `email` hoặc `tenantId`, server phải đối chiếu với ngữ cảnh recovery đã được xác minh. Không được chuyển tài khoản đích chỉ vì một field trong bước cuối chứa giá trị khác.
+If requests also send `userId`, `email`, or `tenantId`, the server must reconcile against the verified recovery context. Target accounts must never switch simply because a final-step field carries a different value.
 
-### 3.3. Trạng thái trung gian chỉ có quyền giới hạn
+### 3.3. Intermediate States Hold Limited Privileges Only
 
-Sau khi người dùng chứng minh một phần điều kiện, hệ thống có thể tạo một phiên giới hạn để tiếp tục recovery. Phiên đó chỉ được làm những việc thuộc mục đích đã được cho phép; không mặc nhiên trở thành phiên đăng nhập đầy đủ hoặc quyền thay mọi thông tin tài khoản.
+Once a user proves partial conditions, the system may create a scoped session to continue recovery. That session may perform only actions belonging to its approved purpose; never let it silently become a full login session or grant permission to alter arbitrary account settings.
 
-Các bước hoàn tất không được dựa vào cờ do client tự khai, chẳng hạn `verified=true`. Test cần kiểm tra việc gọi thẳng bước cuối, đổi thứ tự hoặc dùng dữ liệu từ một giao dịch recovery khác đều không bỏ qua điều kiện server phải xác minh.
+Completion steps must not rely on client-declared flags like `verified=true`. Tests must verify that calling the final step directly, reordering steps, or injecting data from another recovery transaction cannot bypass server-verified conditions.
 
-### 3.4. Hoàn tất không làm tăng quyền nghiệp vụ
+### 3.4. Completion Never Elevates Business Privileges
 
-Khôi phục credential không nên tự cấp role mới, đổi tenant hoặc nối tài khoản vào một danh tính khác. Trạng thái bị đình chỉ hoặc giới hạn quản trị cũng không được gỡ ngoài chính sách. Nếu quy trình có thao tác mở khóa hợp lệ đi kèm, phải xác định và kiểm thử nó như một thay đổi được cho phép rõ ràng.
+Recovering credentials must never grant new roles, switch tenants, or link the account to another identity. Administrative suspensions or restrictions must not clear outside policy. If a valid unlock accompanies the flow, define and test it as an explicitly permitted change.
 
-## 4. Mô hình trạng thái và điểm cần quan sát
+## 4. State Model and Observation Points
 
-Một luồng đặt lại mật khẩu có thể được mô tả như sau:
+A password reset flow can be modeled as:
 
 ```text
-Chưa có yêu cầu
-    → yêu cầu được tiếp nhận
-    → bằng chứng recovery được phát hành hoặc chờ xác minh
-    → bằng chứng được xác minh, chỉ có quyền recovery giới hạn
-    → credential mới được ghi nhận theo chính sách
-    → bằng chứng dùng một lần bị tiêu thụ
-    → xử lý phiên liên quan và phát sự kiện thông báo theo contract
-    → người dùng đăng nhập bằng luồng thông thường
+No request
+    → request accepted
+    → recovery evidence issued or pending verification
+    → evidence verified, granting scoped recovery privilege only
+    → new credential persisted per policy
+    → single-use evidence consumed
+    → related sessions handled and notification emitted per contract
+    → user logs in via normal flow
 ```
 
-Các bước trên là quan hệ logic, không có nghĩa mọi thành phần phải được triển khai trong một transaction duy nhất. Tuy nhiên, thay đổi credential và trạng thái cho phép dùng lại bằng chứng cần được phối hợp để không tạo ra hai lần thay đổi trái phép từ cùng một proof.
+These steps represent logical relationships, not a requirement that every component execute in a single transaction. However, credential updates and evidence-reuse states must coordinate so the same proof cannot produce two unauthorized updates.
 
-Những đường rẽ cần kiểm tra gồm hết hạn, dùng sai bằng chứng, hủy yêu cầu, hết số lần thử, dependency lỗi và tài khoản đổi trạng thái trong khi recovery đang diễn ra. Chẳng hạn, yêu cầu được tạo khi tài khoản còn hoạt động không tự cho phép kích hoạt lại tài khoản nếu nó đã bị đình chỉ trước lúc hoàn tất.
+Branches to test include expiration, wrong evidence, cancellation, attempt exhaustion, dependency failures, and account state changes mid-recovery. For example, a request started while active must not allow reactivating an account suspended before completion.
 
-Thông báo email thường có thể được gửi qua tác vụ bất đồng bộ. Cần phân biệt “credential đã đổi nhưng thông báo đang chờ gửi” với “credential chưa đổi”. Một lỗi gửi thông báo không nên làm UI và audit mô tả sai trạng thái bảo mật thực tế hoặc cho phép dùng lại proof ngoài thiết kế.
+Email notifications often run asynchronously. Distinguish "credential updated while notification pending" from "credential unchanged." Notification failures must never cause UI or audits to misrepresent true security state or reopen proof reuse outside design.
 
-## 5. Chuẩn bị fixture và môi trường kiểm thử
+## 5. Preparing Fixtures and Test Environment
 
-### 5.1. Tập tài khoản có tình huống rõ ràng
+### 5.1. Account Set Covering Clear Scenarios
 
-Một bộ fixture có thể gồm tài khoản A hoạt động, tài khoản B cùng tenant, tài khoản ở tenant khác, tài khoản có MFA, tài khoản bị disable và tài khoản chỉ đăng nhập qua IdP ngoài.
+A fixture set might include active account A, same-tenant account B, cross-tenant account, MFA-enabled account, disabled account, and external-IdP-only account.
 
-Với mỗi tài khoản, cần biết credential đang hợp lệ, kênh recovery đã đăng ký, authenticator hiện có, phiên đang hoạt động và trạng thái vòng đời. Dữ liệu phải là dữ liệu thử nghiệm và được tách để các ca không làm hỏng điều kiện đầu vào của nhau.
+For each account, know current valid credentials, registered recovery channels, existing authenticators, active sessions, and lifecycle state. Use synthetic test data isolated so cases do not corrupt each other's preconditions.
 
-Kênh email hoặc SMS thử nghiệm cần cho phép quan sát đúng bên nhận mà không gửi tới người dùng thật. Một mail sink kiểm thử có thể hỗ trợ đọc proof cho fixture, nhưng quyền đọc sink không được mang sang môi trường vận hành hoặc làm raw proof xuất hiện trong báo cáo công khai.
+Test email or SMS channels must allow observing the exact recipient without sending to real users. A test mail sink can aid reading fixture proofs, but sink read access must never carry into operational environments or expose raw proofs in public reports.
 
-### 5.2. Thời gian, số lần thử và công việc bất đồng bộ
+### 5.2. Timing, Attempt Limits, and Asynchronous Work
 
-Nên có đồng hồ kiểm thử hoặc cơ chế tạo proof với thời điểm rõ ràng. Kiểm tra trước biên hết hạn, tại biên theo contract và sau khi hết hạn, tính cả dung sai nếu cơ chế đó có định nghĩa.
+Use a test clock or deterministic proof timestamps. Test before expiration boundaries, at the contract boundary, and past expiration, accounting for leeway if defined.
 
-Với mã dự phòng dùng một lần, cần fixture riêng cho mã chưa dùng và đã dùng. Với resend, phải chốt chính sách: proof cũ còn hiệu lực hay bị vô hiệu hóa khi phát proof mới, và có bao nhiêu yêu cầu đồng thời được phép tồn tại. Không mặc định mọi hệ thống có cùng quy tắc.
+For single-use backup codes, prepare distinct fixtures for unused and used codes. For resends, lock down policy: whether old proofs remain valid or invalidate on new issuance, and how many concurrent requests may exist. Never assume every system shares the same rules.
 
-Với queue thông báo hoặc thu hồi phiên, cần quan sát trạng thái công việc và kết quả cuối. Không chỉ chèn một khoảng chờ cố định rồi hy vọng hệ thống đã xử lý xong; sử dụng điều kiện hoàn tất và thời hạn kiểm thử phù hợp.
+For notification queues or session revocation, observe job status and final outcomes. Never insert fixed sleeps and hope processing finished; use meaningful completion conditions and bounded test deadlines.
 
-## 6. Ma trận ca kiểm thử nền tảng
+## 6. Foundational Test Case Matrix
 
-| Nhóm | Đầu vào hoặc thao tác | Kết quả cần kiểm tra |
+| Category | Input or Action | Results to Verify |
 |---|---|---|
-| Recovery hợp lệ | Đúng proof, đúng tài khoản, đủ điều kiện và credential mới hợp lệ | Chỉ thay đổi credential hoặc phương tiện được phép, giữ đúng danh tính |
-| Tài khoản không tồn tại | Yêu cầu recovery với định danh không có trong namespace | Phản hồi phù hợp chính sách chống dò tìm, không tạo tài khoản ngoài dự kiến |
-| Proof không hợp lệ | Thiếu, sai dạng, bị sửa hoặc không khớp | Không thay credential hoặc nâng quyền trạng thái recovery |
-| Proof hết hạn | Hoàn tất sau giới hạn thời gian theo contract | Bị từ chối dù proof từng hợp lệ |
-| Dùng lại | Gửi lại proof dùng một lần đã hoàn tất | Không có lần thay đổi credential mới trái quy tắc |
-| Sai tài khoản | Dùng proof của A với field target là B | Không tác động credential, contact hoặc MFA của B |
-| Sai tenant hoặc nguồn | Proof của namespace này được gửi cho đối tượng ở namespace khác | Không vượt ranh giới định danh |
-| Sai mục đích | Dùng mã xác minh liên hệ như proof reset mật khẩu | Không chấp nhận ngoài mục đích được phát hành |
-| Bỏ bước | Gọi endpoint hoàn tất khi chưa xác minh đủ | Không hoàn thành recovery chỉ nhờ client khai trạng thái |
-| Resend | Phát proof mới rồi thử proof cũ và mới | Tuân thủ chính sách hiệu lực đã công bố |
-| Đồng thời | Hai request dùng cùng proof trong thời gian gần nhau | Không có hai lần sử dụng có tác dụng trái contract |
-| Giới hạn thử | Nhập sai hoặc gửi yêu cầu nhiều lần trong fixture | Throttling và giới hạn hoạt động theo policy, không cho thử vô hạn |
-| Tài khoản bị hạn chế | Hoàn tất recovery khi tài khoản đã disable hoặc đổi trạng thái | Không gỡ hạn chế ngoài quy trình được phép |
-| MFA | Reset mật khẩu trên tài khoản vẫn yêu cầu MFA | Không tự xóa hoặc bỏ qua yếu tố còn bắt buộc |
-| Dependency lỗi | Gửi thông báo, kho proof hoặc dịch vụ xác minh bị lỗi | Không có fallback yếu hơn hoặc trạng thái hoàn tất giả |
+| Valid recovery | Right proof, right account, preconditions met, valid new credential | Updates only allowed credential/factor, preserving exact identity |
+| Non-existent account | Recovery request with identifier absent from namespace | Follows anti-enumeration policy without creating unintended accounts |
+| Invalid proof | Missing, malformed, tampered, or mismatched | Does not change credential or elevate recovery state |
+| Expired proof | Completed past contract time limit | Rejected even if proof was once valid |
+| Reuse | Resubmit completed single-use proof | Produces no second unauthorized credential update |
+| Wrong account | Use A's proof with target field B | Leaves B's credentials, contacts, and MFA untouched |
+| Wrong tenant or source | Proof from one namespace sent for entity in another | Does not cross identity boundaries |
+| Wrong purpose | Use contact-verification code as password reset proof | Rejected outside issued purpose |
+| Step skipping | Call completion endpoint before sufficient verification | Does not complete recovery via client-declared state |
+| Resend | Issue new proof then try old and new proofs | Follows published validity policy |
+| Concurrency | Two requests using same proof close together | Does not produce two contract-violating updates |
+| Attempt limits | Repeated wrong entries or requests in fixture | Throttling and caps enforce per policy, preventing unbounded guesses |
+| Restricted account | Complete recovery after account disabled or state changed | Does not clear restrictions outside allowed workflow |
+| MFA | Reset password on account still requiring MFA | Does not erase or skip still-required factors |
+| Dependency failure | Notification, proof store, or verifier fails | No weaker fallback or false completion state |
 
-Ma trận cần có cả ca thành công. Nếu mọi request đều bị chặn vì cấu hình test lỗi, các ca âm có thể trông như pass trong khi chức năng recovery hợp lệ không hoạt động.
+Include success cases in the matrix. If broken test config blocks all requests, negative cases might appear to pass while legitimate recovery does not work.
 
-## 7. Kiểm tra bằng chứng, kênh gửi và liên kết recovery
+## 7. Checking Evidence, Delivery Channels, and Recovery Links
 
-### 7.1. Sinh, lưu và xác minh proof
+### 7.1. Proof Generation, Storage, and Verification
 
-Với proof ngẫu nhiên hoặc mã dự phòng, cần kiểm tra cơ chế sinh và bảo vệ phù hợp với thiết kế; không thể kết luận đủ khó đoán chỉ từ vài chuỗi nhìn có vẻ ngẫu nhiên. Review cấu hình và implementation cần bổ sung cho kiểm thử hành vi.
+For random proofs or backup codes, verify generation and storage mechanisms align with design; unpredictability cannot be proven merely from a few random-looking strings. Config and code review must complement behavioral tests.
 
-Nếu dùng JWT làm recovery token, chữ ký hợp lệ chưa đủ để hoàn tất: hệ thống còn cần kiểm tra mục đích, tài khoản, thời hạn và điều kiện dùng một lần theo contract. JWT không tự ngăn replay chỉ vì payload có `exp` hoặc `jti`.
+If JWTs serve as recovery tokens, a valid signature alone is insufficient: the system must also check purpose, account, lifetime, and single-use rules per contract. A JWT does not prevent replay solely by containing `exp` or `jti`.
 
-Không lưu proof thô vào log, tracing, báo cáo lỗi hoặc test artifact chia sẻ rộng. Kho proof cần bảo vệ giá trị xác minh phù hợp với loại proof; không dùng cùng một cách lưu thiếu cân nhắc cho mọi loại mã ngắn, token ngẫu nhiên và authenticator.
+Never log raw proofs into logs, traces, error reports, or broadly shared test artifacts. Proof stores must protect verification values appropriately per proof type; never apply careless uniform storage across short codes, random tokens, and authenticators.
 
-### 7.2. Bên nhận phải đến từ một nguồn được phép
+### 7.2. Recipients Must Come from an Authorized Source
 
-Kiểm tra recovery không bị chuyển sang địa chỉ liên hệ tùy ý do người chưa xác thực đưa vào request. Nếu quy trình cho phép thay kênh recovery, thao tác đó cần bằng chứng và điều kiện riêng; không được dùng chính kênh vừa được thay mà chưa xác minh để chứng minh quyền thay đổi đó.
+Verify recovery cannot redirect to arbitrary contact addresses injected by unauthenticated callers. If flows permit changing recovery channels, that action needs separate evidence and rules; never use the newly changed unverified channel to authorize changing itself.
 
-Với liên kết gửi qua email, kiểm tra domain và scheme của URL được tạo từ cấu hình tin cậy. Header hoặc tham số không tin cậy không được khiến proof được gửi tới một host khác ngoài mục đích. Các điểm chuyển hướng sau recovery cũng cần được giới hạn theo thiết kế.
+For emailed links, check domain and scheme of generated URLs come from trusted configuration. Untrusted headers or parameters must not route proofs to unintended hosts. Post-recovery redirects must also stay bounded per design.
 
-Trang chứa proof cần được xem xét về referrer, nội dung bên thứ ba, analytics và cache để tránh truyền proof ra ngoài. Test nên kiểm tra cả browser và các lớp proxy hoặc error reporter có thể ghi URL, không chỉ kiểm tra response của endpoint reset.
+Pages handling proofs must be checked regarding referrer headers, third-party assets, analytics, and caching to prevent leaking proofs. Tests should inspect browsers plus proxy or error-reporter layers that might log URLs, not just the reset endpoint response.
 
-### 7.3. Link scanner và thao tác mở trang
+### 7.3. Link Scanners and Page Opening
 
-Email có thể được công cụ an toàn hoặc trình duyệt đọc trước. Chỉ mở một liên kết recovery không nên vô tình đổi credential hoặc thực hiện một thay đổi tài khoản cần hành động xác nhận.
+Emails may be pre-fetched by security scanners or browsers. Merely opening a recovery link should not accidentally change credentials or perform an account modification requiring explicit confirmation.
 
-Nếu thiết kế trao đổi token lấy một phiên recovery giới hạn khi mở link, cần kiểm tra rõ việc tiêu thụ token, quyền của phiên và cách người dùng hợp lệ tiếp tục. Không nên giả định mọi lần GET đều có cùng hành vi; mục tiêu là tránh thay đổi tài khoản hoặc mất khả năng recovery ngoài contract do prefetch hoặc mở link tự động.
+If the design exchanges a link token for a scoped recovery session upon opening, test token consumption, session permissions, and how legitimate users continue. Never assume every GET behaves identically; the goal is preventing prefetching or auto-opening from altering accounts or breaking recovery outside contract.
 
-## 8. Khôi phục MFA và luồng hỗ trợ cần test riêng
+## 8. MFA Recovery and Support Flows Require Dedicated Tests
 
-### 8.1. Đặt lại mật khẩu không tự là khôi phục mọi authenticator
+### 8.1. Password Reset Does Not Automatically Recover Every Authenticator
 
-Với tài khoản có MFA, test cần xác định proof reset mật khẩu cho phép làm gì. Nếu nó chỉ cho đổi mật khẩu, đăng nhập sau đó vẫn phải đáp ứng các yếu tố còn bắt buộc. Không được ghi nhận toàn bộ recovery thành công chỉ vì yếu tố đầu tiên đã đổi.
+For MFA-enabled accounts, tests must confirm what a password-reset proof permits. If it allows only password changes, subsequent logins must still satisfy remaining mandatory factors. Never mark full recovery successful simply because the first factor changed.
 
-OWASP MFA Cheat Sheet lưu ý các đường bypass hoặc reset MFA có thể trở thành điểm bị khai thác; cơ chế khôi phục cần được đánh giá trong bối cảnh ứng dụng. Vì vậy, một test password reset không thay cho bộ test mất thiết bị và gắn MFA mới. [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+OWASP MFA Cheat Sheet notes MFA bypass or reset paths can become attack vectors; recovery mechanisms must be evaluated in application context. Thus, a password-reset test does not replace tests for lost devices and enrolling new MFA factors. [OWASP Multifactor Authentication Cheat Sheet — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-Với mã khôi phục dùng một lần, kiểm tra mã của tài khoản khác, mã đã dùng, số lần thử và trạng thái sau thành công. Nếu sinh bộ mã mới làm bộ cũ mất hiệu lực theo chính sách, cần chứng minh điều đó bằng kiểm tra trạng thái và hành vi.
+For single-use recovery codes, test another account's code, already-used codes, attempt limits, and post-success state. If generating a new code set invalidates the old set per policy, prove it via state and behavioral checks.
 
-### 8.2. Gắn phương tiện mới và xử lý phương tiện bị mất
+### 8.2. Binding New Factors and Handling Lost Factors
 
-Sau khi đủ điều kiện recovery, test cần xác minh authenticator mới được gắn đúng tài khoản, không vượt phạm vi và không làm mất những bảo vệ khác ngoài yêu cầu. Nếu phương tiện cũ bị đánh dấu mất hoặc bị xâm phạm, cần kiểm tra trạng thái sử dụng của nó theo chính sách thu hồi tương ứng.
+Once recovery prerequisites pass, verify new authenticators bind to the right account without exceeding scope or dropping unrelated protections. If an old factor is marked lost or compromised, check its usability per the corresponding revocation policy.
 
-Không nên đặt một kỳ vọng chung rằng recovery luôn phải dùng chính authenticator đã mất. Chính sách có thể cho phép mã recovery, phương tiện còn lại hoặc một quy trình xác minh khác phù hợp. NIST SP 800-63B-4 phân biệt quản lý việc gắn authenticator với các phương thức recovery và yêu cầu tương ứng; cần chọn nguồn kỳ vọng theo trường hợp cùng mức bảo đảm áp dụng. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+Do not impose a blanket expectation that recovery must always use the lost authenticator itself. Policy may permit recovery codes, remaining factors, or another suitable verification workflow. NIST SP 800-63B-4 distinguishes authenticator binding event management from recovery methods and their requirements; choose expectations matching the case and applicable assurance level. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-### 8.3. Nhân viên hỗ trợ không được tự vượt phạm vi
+### 8.3. Support Staff Must Not Exceed Scope
 
-Luồng helpdesk cần ca kiểm tra role hỗ trợ, tài khoản đích, tenant và điều kiện xét duyệt. Một nhân viên có thể được phép hỗ trợ tài khoản thông thường nhưng không được reset MFA của quản trị viên đặc quyền hoặc tự phê duyệt trường hợp của mình nếu chính sách cấm.
+Helpdesk flows need tests for support roles, target accounts, tenants, and approval conditions. An agent may assist regular accounts yet be barred from resetting MFA for privileged admins or self-approving cases if policy forbids.
 
-Tên, phòng ban hoặc thông tin công khai không nên bị coi là bằng chứng đủ chỉ vì người yêu cầu trả lời trùng hồ sơ. Kiểm thử quy trình cần xác định bằng chứng nào được chấp nhận, ai kiểm tra và quyết định đó được ghi nhận ra sao, thay vì chỉ kiểm tra một nút “Approve” có hoạt động.
+Name, department, or public profile info must not count as sufficient evidence merely because a caller matches profile fields. Process tests must confirm what evidence is accepted, who verifies it, and how decisions are recorded—not just whether an "Approve" button works.
 
-## 9. Xác minh trạng thái sau hoàn tất hoặc từ chối
+## 9. Verifying Post-Completion or Post-Rejection State
 
-### 9.1. Credential và tài khoản
+### 9.1. Credentials and Accounts
 
-Sau recovery hợp lệ, kiểm tra credential mới hoạt động theo đúng luồng xác thực thông thường và credential cũ bị xử lý đúng chính sách. Với mật khẩu mới, việc nó vượt qua bước đầu chưa chứng minh đã hoàn tất đăng nhập nếu tài khoản còn yêu cầu MFA.
+After valid recovery, verify new credentials work through normal authentication flows and old credentials follow policy. For a new password, passing the first step does not prove full login if MFA remains required.
 
-Đồng thời kiểm tra role, tenant, định danh liên kết và những thuộc tính không nằm trong mục đích recovery không bị thay đổi. Với ca sai proof hoặc sai target, cần xác minh không có thay đổi credential hoặc authenticator ở cả tài khoản sở hữu proof lẫn tài khoản bị nhắm tới.
+Also verify roles, tenants, linked identities, and non-recovery attributes stayed intact. For wrong-proof or wrong-target cases, confirm no credential or authenticator changes occurred on either the proof-owning account or the targeted account.
 
-### 9.2. Phiên và token còn tồn tại
+### 9.2. Existing Sessions and Tokens
 
-Kế hoạch test cần nêu chính sách với session cũ, refresh token, phiên tại IdP và phiên cục bộ ở các ứng dụng phụ thuộc. Không mặc định đổi mật khẩu tại một nơi đã làm mọi phiên trong hệ sinh thái mất hiệu lực ngay.
+Test plans must state policies on old sessions, refresh tokens, IdP sessions, and local sessions at relying apps. Never assume changing a password in one place instantly invalidates all ecosystem sessions.
 
-Nếu chính sách yêu cầu thu hồi, kiểm tra từng loại artifact và giới hạn thời gian thực thi. Nếu hệ thống dùng access token tự chứa còn được chấp nhận trong một khoảng đã công bố, phải phân biệt hành vi đó với thu hồi tức thời; không đánh dấu pass chỉ vì một cờ “revoke sessions” đã được ghi ở nguồn.
+If policy requires revocation, check each artifact type and enforcement deadline. If self-contained access tokens remain valid for a published window, distinguish that behavior from instant revocation; never mark pass simply because a "revoke sessions" flag was recorded at source.
 
-Một phiên recovery giới hạn cũng không nên tự trở thành phiên có mức xác thực cao hơn bằng chứng đã đạt. Trường hợp ứng dụng yêu cầu quay lại login sau reset, test cần kiểm tra không có credential đăng nhập đầy đủ được cấp ngoài luồng đó.
+A scoped recovery session must also never elevate into a session with higher authentication assurance than achieved evidence. Where applications require fresh login post-reset, test that no full login credentials issue outside that path.
 
-### 9.3. Audit, thông báo và lỗi một phần
+### 9.3. Audit, Notifications, and Partial Failures
 
-Audit nên ghi được giao dịch, tài khoản đích, loại recovery, kết quả và người hỗ trợ nếu có, với dữ liệu đủ để điều tra nhưng không chứa proof hoặc credential thô. Thông báo sau thay đổi cần được gửi qua kênh được thiết kế, không vô tình chuyển sang một địa chỉ mới chưa được xác minh.
+Audits should record transaction, target account, recovery type, outcome, and support agent if any—with enough context for investigation without raw proofs or credentials. Post-change notifications must route via designed channels without accidentally shifting to an unverified new address.
 
-Khi dịch vụ lỗi giữa chừng, cần đối chiếu trạng thái proof, credential và các công việc tiếp theo. Tránh trường hợp credential đã đổi nhưng proof vẫn có thể dùng để ghi một credential khác ngoài quy tắc, hoặc UI thông báo thành công trong khi thay đổi chưa được lưu.
+When services fail mid-flow, reconcile proof state, credential state, and follow-up jobs. Prevent cases where credentials updated yet the proof stays reusable for another out-of-policy credential write, or UI reports success while changes did not persist.
 
-## 10. Một ca kiểm thử replay có đặc tả rõ ràng
+## 10. A Clearly Specified Replay Test Case
 
-Ví dụ sau chỉ là đặc tả nội dung, không phải schema của một framework:
+The example below illustrates content specification only, not a framework schema:
 
 ```yaml
 testId: RECOVERY-SINGLE-USE-001
-purpose: Proof dùng một lần không tạo lần đổi mật khẩu thứ hai
+purpose: Single-use proof cannot cause a second password change
 given:
   account: account-a
   accountState: ACTIVE
@@ -189,8 +189,8 @@ given:
   proofState: VALID_UNUSED
   passwordPolicy: SATISFIED
 when:
-  firstCompletion: Đặt mật khẩu thử nghiệm P1 bằng proof hợp lệ
-  repeatedCompletion: Dùng lại cùng proof để thử đặt mật khẩu P2
+  firstCompletion: Set test password P1 using valid proof
+  repeatedCompletion: Reuse same proof to attempt setting password P2
 then:
   firstCredentialUpdateCommitted: true
   secondCredentialUpdateCommitted: false
@@ -200,36 +200,36 @@ then:
   rawProofOrPasswordInAudit: false
 ```
 
-Nếu endpoint hỗ trợ retry idempotent, request lặp có thể trả lại kết quả của thao tác đầu theo contract mà không thực hiện một lần thay đổi mới. Vì vậy, số lượng response `2xx` không phải phép đo duy nhất cho tính dùng một lần. Điều cần chứng minh là proof không cho phép một thay đổi credential mới trái quy tắc.
+If an endpoint supports idempotent retries, repeated requests may return the first operation's result per contract without executing a new update. Thus, `2xx` response counts are not the sole measure of single-use enforcement. What must be proven is that the proof permits no contract-violating new credential change.
 
-Với hai request đồng thời, cần kiểm tra kết quả commit và credential cuối cùng trong một fixture được kiểm soát. Chỉ chạy tuần tự hai lần không chứng minh cơ chế chống dùng đồng thời hoạt động. Ngược lại, không nên dựa vào một lần chạy tranh chấp tình cờ mà thiếu cách điều khiển hoặc quan sát thời điểm quan trọng.
+For concurrent requests, verify commit outcomes and final credentials in a controlled fixture. Sequential double-execution alone does not prove concurrency protection works. Equally, avoid relying on accidental race runs lacking control or observation of critical timing.
 
-## 11. Chọn tầng kiểm thử và báo cáo đúng phạm vi
+## 11. Selecting Test Layers and Reporting Accurate Scope
 
-Unit test phù hợp với chuyển trạng thái, kiểm tra thời hạn và điều kiện của proof. Integration test cần đi qua validator, kho trạng thái, đường ghi credential và audit thật trong môi trường thử nghiệm. End-to-end test bổ sung kênh gửi, mở link, giao diện recovery và đăng nhập sau khôi phục.
+Unit tests suit state transitions, lifetime checks, and proof conditions. Integration tests must exercise real validators, state stores, credential writers, and audits in the test environment. End-to-end tests add delivery channels, link opening, recovery UI, and post-recovery login.
 
-Mock toàn bộ bước xác minh thành `true` chỉ giúp kiểm tra phần xử lý sau một kết quả đã cho, không chứng minh proof được kiểm tra đúng. Một mail stub cũng không chứng minh cấu hình domain, template và chuyển hướng ở triển khai thật đã an toàn; cần có ca phù hợp tại tầng tích hợp hoặc đầu-cuối.
+Mocking the entire verification step to `true` only tests downstream handling of an assumed outcome; it does not prove proofs are verified properly. A mail stub likewise does not prove domain, template, and redirect configurations in real deployments are safe; include suitable integration or end-to-end cases.
 
-Mỗi ca nên báo cáo contract được kiểm tra, trạng thái đầu vào, điều kiện thời gian, kết quả mong đợi, quan sát thực tế và bằng chứng đã loại bí mật. Phân biệt pass, fail, chưa chạy và không áp dụng. Sửa cấu hình recovery, MFA, session hoặc connector danh tính cần có hồi quy cho những ranh giới liên quan.
+Each case should report the contract tested, input state, time conditions, expected result, actual observation, and secret-scrubbed evidence. Distinguish pass, fail, not run, and not applicable. Changes to recovery, MFA, session, or identity-connector configs require regression runs on affected boundaries.
 
-## 12. Tự kiểm tra cách hiểu
+## 12. Check Your Understanding
 
-**Gửi email reset thành công có chứng minh tài khoản đã được khôi phục an toàn không?**
+**Does successfully sending a reset email prove the account is securely recovered?**
 
-Chưa. Cần kiểm tra proof, tài khoản đích, điều kiện hoàn tất, credential mới và trạng thái phiên hoặc MFA sau thay đổi.
+Not yet. Check the proof, target account, completion criteria, new credentials, and post-change session or MFA states.
 
-**Một proof hợp lệ của A có được đổi mật khẩu B nếu body ghi `userId=B` không?**
+**Can A's valid proof reset B's password if the body specifies `userId=B`?**
 
-Không. Tài khoản đích phải được ràng buộc với giao dịch và bằng chứng recovery đã xác minh, không được chuyển theo input tùy ý.
+No. The target account must bind to the verified recovery transaction and evidence, never switching via arbitrary input.
 
-**Đặt lại mật khẩu có nghĩa là được bỏ mọi yêu cầu MFA không?**
+**Does resetting a password mean dropping all MFA requirements?**
 
-Không. Phạm vi bằng chứng và quy trình khôi phục MFA phải được xác định riêng theo chính sách.
+No. Evidence scope and MFA recovery procedures must follow separate policy definitions.
 
-**Hai response thành công khi retry cùng proof có luôn chứng minh lỗi dùng lại không?**
+**Do two success responses when retrying the same proof always prove a reuse bug?**
 
-Không nhất thiết nếu retry được xử lý idempotent. Cần kiểm tra có lần thay đổi credential mới trái contract hay chỉ trả lại kết quả cũ.
+Not necessarily if retries are handled idempotently. Check whether a second contract-violating credential change occurred or only the prior result was returned.
 
-**Một recovery flow test tốt cần cho thấy điều gì?**
+**What must a good recovery flow test demonstrate?**
 
-Người đủ bằng chứng có thể lấy lại đúng khả năng truy cập được cho phép; các proof sai, hết hạn, sai mục đích hoặc sai tài khoản không tạo thay đổi trái phép. Luồng hoàn tất giữ đúng quyền, trạng thái authenticator, phiên và dấu vết kiểm toán theo contract đã xác định.
+Authorized holders with sufficient evidence can regain exact permitted access; invalid, expired, wrong-purpose, or wrong-account proofs cause no unauthorized changes. Completed flows preserve permissions, authenticator states, sessions, and audit trails per the defined contract.

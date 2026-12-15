@@ -1,64 +1,64 @@
 # Cloud role
 
-**Chương:** Cloud IAM  
-**Chủ đề:** Cloud role  
-**Phạm vi:** Thiết kế, gán, sử dụng, rà soát và thu hồi vai trò truy cập tài nguyên đám mây trong vòng đời danh tính **Joiner–Mover–Leaver (JML)**.
+**Chapter:** Cloud IAM  
+**Topic:** Cloud role  
+**Scope:** Designing, assigning, using, reviewing, and revoking roles for accessing cloud resources within the **Joiner–Mover–Leaver (JML)** identity lifecycle.
 
-## 1. Cloud role là gì và giải quyết vấn đề nào?
+## 1. What is a cloud role and what problem does it solve?
 
-**Cloud role** là một cấu trúc của hệ thống **Identity and Access Management (IAM)** dùng để nhóm hoặc biểu diễn tập quyền truy cập. Tùy nhà cung cấp, role có thể là **một thực thể được principal đảm nhận để nhận quyền trong phiên** (ví dụ AWS IAM role), hoặc **một tập quyền được gán cho principal tại một phạm vi tài nguyên** (ví dụ Azure RBAC role, Google Cloud IAM role). Điểm chung là role giúp diễn đạt **được phép thực hiện hành động nào trên tài nguyên nào**, thay vì cấp từng quyền rời rạc cho từng nhân viên.
+A **cloud role** is a construct in an **Identity and Access Management (IAM)** system used to group or represent a set of access permissions. Depending on the provider, a role may be **an entity assumed by a principal to receive permissions for a session** (e.g., an AWS IAM role), or **a set of permissions assigned to a principal at a resource scope** (e.g., an Azure RBAC role, a Google Cloud IAM role). What they share is that a role expresses **which actions are permitted on which resources**, rather than granting isolated permissions piecemeal to each employee.
 
-Ví dụ, đội hỗ trợ vận hành cần xem log của dịch vụ thanh toán trong môi trường production. Thay vì cấp cho từng người quyền quản trị toàn bộ cloud account, tổ chức định nghĩa vai trò **PaymentLogReader**, chỉ cho phép đọc log ở phạm vi cần thiết và gán cho những người có công việc tương ứng. Khi một người chuyển đội hoặc nghỉ việc, quyền liên quan phải được rà soát và thu hồi.
+For example, an operations support team needs to view logs for the payment service in production. Instead of granting each person administrative privileges over the entire cloud account, the organization defines a **PaymentLogReader** role that allows reading logs only within the necessary scope and assigns it to personnel whose job requires it. When someone transfers teams or leaves the company, those associated permissions must be reviewed and revoked.
 
-Cloud role là thành phần nền tảng của **Role-Based Access Control (RBAC)**, nhưng một role không thể tự chứng minh ai là người dùng và không tự hết hiệu lực khi dữ liệu nhân sự thay đổi. Toàn bộ quy trình cần liên kết:
+A cloud role is a foundational component of **Role-Based Access Control (RBAC)**, yet a role cannot prove who a user is on its own and does not automatically expire when HR data changes. The entire process must connect:
 
-- **Nguồn danh tính:** HRIS, hệ thống quản lý đối tác hoặc sổ đăng ký workload; xác định chủ thể và trạng thái hợp lệ.
-- **IdP/SSO:** Xác thực người dùng; có thể phát SAML assertion hoặc OpenID Connect (OIDC) token cho federation.
-- **Provisioning/SCIM:** Đồng bộ tài khoản và nhóm ở hệ thống đích có hỗ trợ; có thể hỗ trợ ánh xạ quyền tùy tích hợp.
-- **Cloud IAM:** Đánh giá role, policy, phạm vi, trust và điều kiện khi truy cập tài nguyên.
-- **Identity Governance / Lifecycle:** Quản lý Joiner–Mover–Leaver, phê duyệt, chứng cứ kiểm toán và rà soát quyền truy cập tồn dư.
+- **Identity source:** HRIS, partner management system, or workload registry; determines subjects and valid status.
+- **IdP/SSO:** Authenticates users; can issue SAML assertions or OpenID Connect (OIDC) tokens for federation.
+- **Provisioning/SCIM:** Synchronizes accounts and groups in supported target systems; may assist with permission mapping depending on integration.
+- **Cloud IAM:** Evaluates roles, policies, scopes, trusts, and conditions upon resource access.
+- **Identity Governance / Lifecycle:** Manages Joiner–Mover–Leaver, approvals, audit evidence, and reviews of residual access.
 
-Sau bài học, bạn cần phân biệt role với user/group/policy, mô tả cơ chế role ở AWS, Azure và Google Cloud, thiết kế danh mục role theo **least privilege**, giải thích cách role đi qua các bước JML, và xác minh được rằng một quyền cũ đã thực sự hết hiệu lực.
+After this lesson, you should be able to distinguish roles from users/groups/policies, describe role mechanisms in AWS, Azure, and Google Cloud, design a role catalog following **least privilege**, explain how roles flow through JML steps, and verify that stale permissions are genuinely invalidated.
 
-## 2. Phân biệt role, principal, policy và assignment
+## 2. Distinguishing role, principal, policy, and assignment
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| **Identity** | Ai hoặc workload nào tồn tại trong hệ thống? | Nhân viên có ID EMP-3021; service account của ứng dụng |
-| **Principal** | Chủ thể nào đang thực hiện yêu cầu và được IAM đánh giá? | User, role session, workload principal |
-| **Credential/session** | Chủ thể đã chứng minh danh tính bằng cách nào, trong khoảng thời gian nào? | SSO session, token ngắn hạn, managed identity |
-| **Permission** | Thao tác nguyên tử nào được phép? | Xem log, đọc object, triển khai ứng dụng |
-| **Policy** | Quy tắc cho phép hoặc từ chối trong điều kiện và phạm vi nào? | Quy tắc chỉ đọc log của project dev |
-| **Role** | Tập quyền hoặc thực thể vai trò nào biểu diễn chức trách truy cập? | PaymentLogReader, DeploymentOperator |
-| **Group** | Tập hợp chủ thể nào để quản lý membership? | Nhóm đội platform tại IdP |
-| **Role assignment/binding** | Ai được gắn role nào, tại scope nào? | Nhóm platform được gán Reader ở một resource group |
-| **Trust/assume-role relationship** | Principal nguồn nào được phép nhận quyền qua một role? | Pipeline CI/CD được tin cậy để assume deployment role |
-| **Entitlement** | Quyền truy cập thực tế nào đang được cấp cho principal? | Thành viên nhóm, role assignment, IAM binding, access grant |
+| **Identity** | Which person or workload exists in the system? | Employee with ID EMP-3021; application's service account |
+| **Principal** | Which subject is making the request and being evaluated by IAM? | User, role session, workload principal |
+| **Credential/session** | How did the subject prove identity, and for what duration? | SSO session, short-lived token, managed identity |
+| **Permission** | Which atomic operation is permitted? | View logs, read object, deploy application |
+| **Policy** | Which rule allows or denies under what conditions and scope? | Rule allowing only log reads on the dev project |
+| **Role** | Which permission set or role entity represents an access responsibility? | PaymentLogReader, DeploymentOperator |
+| **Group** | Which collection of principals manages membership? | Platform team group at the IdP |
+| **Role assignment/binding** | Who is granted which role, at which scope? | Platform group assigned Reader on a resource group |
+| **Trust/assume-role relationship** | Which source principal is allowed to receive permissions through a role? | CI/CD pipeline trusted to assume a deployment role |
+| **Entitlement** | What effective access rights are currently granted to a principal? | Group membership, role assignment, IAM binding, access grant |
 
-**Role không đồng nghĩa group.** Group tập hợp thành viên; role diễn tả khả năng truy cập hoặc tập quyền. Một group có thể nhận nhiều role; một role có thể được nhiều group hoặc principal sử dụng. **Role không đồng nghĩa policy**: ở một số nền tảng role có policy gắn với nó, ở nền tảng khác role chính là tập permissions được tham chiếu bởi binding.
+**A role is not synonymous with a group.** A group aggregates members; a role expresses access capabilities or a set of permissions. One group may receive multiple roles; one role may be used by multiple groups or principals. **A role is not synonymous with a policy**: on some platforms a role has policies attached to it, while on others the role itself is a collection of permissions referenced by a binding.
 
-**Một role được định nghĩa chưa có nghĩa người dùng có quyền đó.** Cần xét principal được gắn/được phép đảm nhận role hay không, phạm vi role, các điều kiện và lớp policy khác. Ngược lại, xóa một role assignment ở một nơi chưa chứng minh principal mất mọi quyền tương đương nếu vẫn có binding hoặc đường truy cập khác.
+**A defined role does not mean a user has those permissions.** You must examine whether the principal is assigned/permitted to assume the role, the role's scope, conditions, and other policy layers. Conversely, deleting a role assignment in one place does not prove the principal lost all equivalent access if other bindings or access paths remain.
 
-### 2.1. Ba lớp quyết định quyền
+### 2.1. Three layers of authorization decisions
 
 ~~~mermaid
 flowchart TD
-    A["Danh tính người dùng / workload"] --> B["Xác thực: IdP, federation, token"]
-    B --> C["Principal được cloud IAM nhận diện"]
+    A["User / workload identity"] --> B["Authentication: IdP, federation, token"]
+    B --> C["Principal recognized by cloud IAM"]
     C --> D["Role / group / trust / assignment"]
-    D --> E["Permissions + scope + điều kiện"]
-    E --> F{"IAM cho phép yêu cầu?"}
-    F -->|Có, không bị deny hoặc giới hạn khác| G["Thực hiện thao tác trên tài nguyên"]
-    F -->|Không| H["Access denied và log"]
+    D --> E["Permissions + scope + conditions"]
+    E --> F{"Does IAM allow the request?"}
+    F -->|Yes, not blocked by deny or other limits| G["Execute operation on resource"]
+    F -->|No| H["Access denied and logged"]
     I["JML / IGA / access review"] -.-> D
-    J["Chính sách cấp tổ chức / boundary"] -.-> E
+    J["Organization-level policies / boundaries"] -.-> E
 ~~~
 
-Sơ đồ mô tả kiểm soát logic, không phải thứ tự áp policy cố định của mọi nhà cung cấp. Một số hệ thống có **explicit deny**, hạn chế cấp tổ chức, quyền kế thừa hoặc policy tại tài nguyên. Cần hiểu cách các lớp đó kết hợp để đánh giá **effective permissions**.
+The diagram depicts logical controls, not a fixed policy evaluation order across all providers. Some systems feature **explicit denies**, organization-level restrictions, inherited permissions, or resource policies. You must understand how these layers combine to evaluate **effective permissions**.
 
-### 2.2. Tư duy principal – action – resource – context
+### 2.2. Principal – action – resource – context thinking
 
-Một yêu cầu truy cập có thể được biểu diễn ở mức khái niệm:
+An access request can be represented conceptually:
 
 ~~~text
 canAccess(principal, action, resource, context)
@@ -68,50 +68,50 @@ canAccess(principal, action, resource, context)
       AND NOT blockedByApplicableRestrictions(...)
 ~~~
 
-Đây là **giả mã khái niệm**, không phải thuật toán thay thế IAM của nhà cung cấp. “Identity còn active” là một tín hiệu quan trọng, nhưng không phải mọi cloud service tự truy vấn HRIS tại thời điểm gọi API. Vì thế quy trình cấp/thu hồi quyền cần thực thi ở IdP và các hệ thống cloud đích, đồng thời xem xét session hoặc credential đã phát hành.
+This is **conceptual pseudocode**, not an algorithm replacing a provider's IAM engine. "Identity is still active" is an important signal, yet not every cloud service queries HRIS at API call time. Hence, grant/revocation workflows must execute at the IdP and target cloud systems while also accounting for already-issued sessions or credentials.
 
-## 3. Role có hai góc nhìn vòng đời
+## 3. Two lifecycle perspectives for a role
 
-Khi nói “quản lý vòng đời cloud role”, cần tách:
+When speaking of "cloud role lifecycle management," separate two things:
 
-1. **Vòng đời định nghĩa role (role definition lifecycle):** Thiết kế quyền, phê duyệt, xuất bản, thay đổi phiên bản, rà soát và ngừng sử dụng vai trò. Ví dụ nâng cấp role LogReader khi ứng dụng chuyển sang dịch vụ log khác.
-2. **Vòng đời gán role cho principal (role entitlement lifecycle):** Cấp role khi có nhu cầu, thay đổi scope/role khi chuyển nhiệm vụ, thu hồi khi hết nhu cầu hoặc nhân viên nghỉ việc.
+1. **Role definition lifecycle:** Designing permissions, approving, publishing, versioning, reviewing, and retiring a role. For example, updating a `LogReader` role when an application migrates to a different logging service.
+2. **Role entitlement lifecycle:** Granting a role when needed, modifying scope/role upon job transfer, and revoking it when no longer needed or when an employee leaves.
 
-Hai vòng đời này liên quan nhưng không giống nhau. **Xóa role definition** khi một nhân viên nghỉ việc có thể làm gián đoạn những người khác đang sử dụng role. Trong sự kiện Leaver, thông thường phải thu hồi **assignment/binding, trust và credential liên quan đến người đó**, còn role dùng chung vẫn tồn tại nếu doanh nghiệp còn nhu cầu.
+These two lifecycles are related but distinct. **Deleting a role definition** when one employee leaves can disrupt everyone else using that role. In a Leaver event, you typically revoke **the assignments/bindings, trusts, and credentials associated with that person**, while a shared role remains intact as long as the enterprise still needs it.
 
-### 3.1. Mẫu hồ sơ quản trị một role
+### 3.1. Sample governance record for a role
 
-| Trường | Nội dung nên quản lý | Ví dụ minh họa |
+| Field | Content to manage | Illustrative example |
 | --- | --- | --- |
-| Role ID | ID kỹ thuật ổn định | cloud.role.payment-log-reader |
-| Tên hiển thị | Dễ hiểu theo chức năng | Payment Log Reader |
-| Mục đích | Tác vụ được role hỗ trợ | Điều tra lỗi dịch vụ thanh toán |
-| Provider và scope | Nơi role có ý nghĩa | AWS account prod-payments / log resources |
-| Permissions | Action và tài nguyên được cho phép | Chỉ đọc log cần thiết |
-| Principal đủ điều kiện | Nhóm người hoặc workload được phép nhận | Nhóm Payment Operations |
-| Owner | Chịu trách nhiệm nội dung role | Platform Security |
-| Người phê duyệt | Căn cứ cấp quyền | Payment Service Owner |
-| Điều kiện | MFA, thiết bị, môi trường, thời hạn nếu được hỗ trợ | Quyền đặc biệt tối đa trong cửa sổ trực |
-| Risk level | Độ nhạy của quyền | Medium |
-| Version/review | Lịch sử thay đổi và kỳ xem xét | v2, review hàng quý |
-| Trạng thái | Draft, active, deprecated, retired | active |
+| Role ID | Stable technical ID | cloud.role.payment-log-reader |
+| Display name | Clear functional name | Payment Log Reader |
+| Purpose | Tasks supported by the role | Investigating payment service errors |
+| Provider and scope | Where the role applies | AWS account prod-payments / log resources |
+| Permissions | Allowed actions and resources | Read-only access to required logs |
+| Eligible principals | People or workloads allowed to receive it | Payment Operations team |
+| Owner | Accountable for role contents | Platform Security |
+| Approver | Authorization basis for granting | Payment Service Owner |
+| Conditions | MFA, device, environment, duration if supported | Elevated access capped to on-call window |
+| Risk level | Sensitivity of permissions | Medium |
+| Version/review | Change history and review cadence | v2, quarterly review |
+| Status | Draft, active, deprecated, retired | active |
 
-Tên role nên thể hiện ý nghĩa nghiệp vụ và phạm vi. Tránh các tên mơ hồ như “SuperUser2”, “AllDeveloper” khi thực chất cấp quyền ghi trên dữ liệu production. Tên dễ hiểu giúp owner xác nhận đúng nhu cầu trong các đợt rà soát.
+Role names should reflect business meaning and scope. Avoid vague names like "SuperUser2" or "AllDeveloper" when the role actually grants write access to production data. Clear names help owners confirm actual need during reviews.
 
-## 4. Role trong AWS IAM
+## 4. Roles in AWS IAM
 
-**AWS IAM role** là một IAM identity có **trust policy** xác định ai có thể đảm nhận role và **permissions policies** quyết định phiên đảm nhận role có thể làm gì. Principal được chấp nhận có thể dùng **AWS Security Token Service (STS)** để nhận thông tin xác thực tạm thời. Role khác với IAM user: role thường không có mật khẩu đăng nhập cố định hay access key dài hạn gắn trực tiếp theo kiểu IAM user.
+An **AWS IAM role** is an IAM identity with a **trust policy** defining who can assume the role and **permissions policies** determining what a session assuming the role can do. Eligible principals can use **AWS Security Token Service (STS)** to obtain temporary credentials. A role differs from an IAM user: a role generally does not have a static login password or long-term access keys directly attached like an IAM user.
 
-### 4.1. Trust policy và permissions policy phải tách bạch
+### 4.1. Trust policy and permissions policy must remain distinct
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| **Trust policy** | Ai được phép assume role và phải đáp ứng điều kiện nào? | Một role CI/CD đã định danh, hoặc issuer OIDC có subject phù hợp |
-| **Permissions policy** | Sau khi assume role, phiên này có thể thực hiện action nào trên resource nào? | Ghi artifact vào một bucket triển khai |
-| **Session policy/tags** | Có hạn chế hoặc ngữ cảnh bổ sung cho phiên không? | Giới hạn quyền trong session, nhãn môi trường |
-| **SCP / permissions boundary và cơ chế hạn chế liên quan** | Quyền tối đa bị giới hạn thế nào trong account/organization? | Cấm một số hành động quản trị dù policy role rộng |
+| **Trust policy** | Who is allowed to assume the role and under what conditions? | An identified CI/CD role, or an OIDC issuer with a matching subject |
+| **Permissions policy** | Once assumed, which actions can this session take on which resources? | Writing artifacts to a deployment bucket |
+| **Session policy/tags** | Are there additional session restrictions or context? | Session permission cap, environment tags |
+| **SCP / permissions boundary and related constraints** | How are maximum permissions bounded within the account/organization? | Prohibiting certain admin actions even if the role policy is broader |
 
-Ví dụ mô hình triển khai một ứng dụng (giả mã, **không phải JSON policy có thể áp trực tiếp**):
+Illustrative deployment model (pseudocode, **not a JSON policy ready for direct deployment**):
 
 ~~~yaml
 role:
@@ -134,58 +134,58 @@ session:
 owner: application-platform
 ~~~
 
-Mục đích ví dụ là cho thấy **cùng lúc cần kiểm soát danh tính nguồn và phạm vi quyền**, không hàm ý các khóa YAML trên được AWS IAM hiểu nguyên trạng. Trong hệ thống thật, điều kiện trust của OIDC cần dùng claim key và condition operator mà AWS hỗ trợ cho từng issuer; action/resource phải dùng tên API và ARN chính xác.
+This example illustrates **controlling both source identity and permission scope simultaneously**; it does not imply AWS IAM understands those YAML keys verbatim. In a real system, OIDC trust conditions must use claim keys and condition operators supported by AWS for each issuer, and actions/resources must use exact API names and ARNs.
 
-### 4.2. Người dùng đảm nhận role và IAM Identity Center
+### 4.2. Users assuming roles and IAM Identity Center
 
-Doanh nghiệp thường cho nhân viên đăng nhập qua IdP/SSO rồi chọn quyền được cấp cho các AWS account. **AWS IAM Identity Center** có thể dùng **permission sets** để cung cấp quyền truy cập account; hệ thống tạo và quản lý các IAM role liên quan trong account đích. Người quản trị cần phân biệt permission set/assignment ở lớp quản lý tập trung với IAM role và policy thực tế trong account.
+Enterprises commonly have employees sign in via IdP/SSO and select granted roles across AWS accounts. **AWS IAM Identity Center** can use **permission sets** to provision account access; the system creates and manages the corresponding IAM roles in target accounts. Administrators must distinguish centralized permission sets/assignments from the actual IAM roles and policies inside an account.
 
-Ví dụ: nhóm IdP **finance-auditors** được phép dùng permission set chỉ đọc trên account tài chính. Khi nhân viên rời nhóm, quá trình deprovision/đồng bộ và điều chỉnh assignment phải được xác minh, kể cả quyền cấp trực tiếp hoặc tài khoản địa phương nằm ngoài mô hình trung tâm.
+For example, the IdP group **finance-auditors** is authorized to use a read-only permission set on finance accounts. When an employee leaves the group, deprovisioning/synchronization and assignment updates must be verified—including direct grants or local accounts outside the centralized model.
 
 ### 4.3. Cross-account assume role
 
-Một workload trong AWS account A cần đọc dữ liệu từ AWS account B. Khi thiết kế, thường phải:
+A workload in AWS account A needs to read data from AWS account B. Design typically requires:
 
-1. Xác định principal nguồn hợp lệ ở A.
-2. Thiết lập trust policy của role đích ở B cho phép đúng principal nguồn, kèm điều kiện cần thiết.
-3. Bảo đảm bên nguồn có quyền thực hiện thao tác assume role khi cơ chế đánh giá yêu cầu.
-4. Giới hạn permissions của role đích theo tài nguyên và action được phép.
-5. Ghi nhận owner hai bên, thời hạn và kiểm tra lại khi quan hệ hợp tác thay đổi.
+1. Identify the valid source principal in A.
+2. Configure the target role's trust policy in B to allow only the exact source principal, with required conditions.
+3. Ensure the source side has permission to perform the assume-role operation where required by evaluation rules.
+4. Restrict the target role's permissions to allowed resources and actions.
+5. Record owners on both sides, duration, and re-verify when the collaboration changes.
 
-**Trust cho phép đảm nhận role không đồng nghĩa role có quyền quản trị toàn account.** Quyền thực thi phụ thuộc policy của role, các giới hạn liên quan và policy tài nguyên. Khi ngừng tích hợp, cần thu hồi cả đường trust/grant và xử lý phiên hoặc credential đã phát hành theo khả năng nền tảng.
+**Trust allowing role assumption does not mean the role has account-wide admin permissions.** Execution permissions depend on the role's policies, applicable boundaries, and resource policies. When ending an integration, revoke both trust/grant paths and handle issued sessions or credentials per platform capabilities.
 
-## 5. Role trong Microsoft Azure
+## 5. Roles in Microsoft Azure
 
-**Azure Role-Based Access Control (Azure RBAC)** quản lý quyền truy cập tài nguyên Azure bằng cách gán một **role definition** cho **security principal** tại một **scope**.
+**Azure Role-Based Access Control (Azure RBAC)** manages access to Azure resources by assigning a **role definition** to a **security principal** at a **scope**.
 
 ~~~text
 Azure RBAC assignment
     = (security principal, role definition, scope)
 ~~~
 
-Ví dụ, một nhóm người dùng từ Microsoft Entra ID được gán role **Reader** tại một resource group. Nhóm này có quyền đọc các tài nguyên thuộc phạm vi theo khả năng của role, bao gồm quyền kế thừa xuống tài nguyên con; người dùng không mặc nhiên có quyền tương tự trên các subscription khác.
+For example, a Microsoft Entra ID user group is assigned the **Reader** role on a resource group. The group gains read access to resources within that scope per the role's capabilities, including inheritance down to child resources; users do not implicitly gain equivalent access on other subscriptions.
 
-| Khái niệm Azure | Ý nghĩa |
+| Azure concept | Meaning |
 | --- | --- |
-| **Role definition** | Tập actions, notActions và các quyền dữ liệu tương ứng theo cấu trúc role |
-| **Built-in role** | Role do Azure cung cấp, ví dụ Reader, Contributor, Owner |
-| **Custom role** | Role do tổ chức định nghĩa khi built-in role quá rộng hoặc thiếu quyền cụ thể |
-| **Role assignment** | Liên kết principal + role definition + scope |
-| **Scope** | Management group, subscription, resource group hoặc resource |
-| **Data plane vs management plane** | Quyền quản trị tài nguyên khác với quyền đọc/ghi dữ liệu của dịch vụ; cần kiểm tra riêng |
+| **Role definition** | Collection of actions, notActions, and corresponding data permissions per role structure |
+| **Built-in role** | Azure-provided role, such as Reader, Contributor, Owner |
+| **Custom role** | Organization-defined role when built-in roles are too broad or lack specific permissions |
+| **Role assignment** | Association of principal + role definition + scope |
+| **Scope** | Management group, subscription, resource group, or resource |
+| **Data plane vs management plane** | Resource management permissions differ from service data read/write permissions; inspect separately |
 
-**Microsoft Entra directory roles** (ví dụ các quyền quản trị thư mục) là một hệ vai trò khác với Azure RBAC trên tài nguyên. Không được đánh đồng quản trị IdP/tenant với quyền trên mọi resource trong subscription, dù một số đường nâng quyền hoặc cơ chế quản trị đặc biệt có thể tồn tại và phải được kiểm soát.
+**Microsoft Entra directory roles** (e.g., directory administration roles) are a separate role system from Azure RBAC on resources. Do not equate IdP/tenant administration with access to every resource in a subscription, even though certain elevation paths or special administrative mechanisms may exist and must be controlled.
 
-### 5.1. Quyền kế thừa và phạm vi
+### 5.1. Inherited permissions and scope
 
-Một assignment tại management group/subscription có thể bao phủ nhiều resource group; assignment tại một resource chỉ áp dụng ở phạm vi được gán. Vì vậy “cấp Contributor cho đội phát triển” chưa đầy đủ nếu không chỉ rõ scope.
+An assignment at a management group/subscription can span multiple resource groups; an assignment on a single resource applies only to that assigned scope. Thus, "grant Contributor to the development team" is incomplete without specifying the scope.
 
-Role **Owner** có thể quản lý truy cập tại phạm vi tương ứng nên rủi ro cao hơn những vai trò chỉ quản trị tài nguyên thông thường. Khi dùng **Privileged Identity Management (PIM)** theo khả năng và cấu hình phù hợp, tổ chức có thể kiểm soát activation có thời hạn, phê duyệt và yêu cầu xác thực bổ sung đối với vai trò đủ điều kiện.
+The **Owner** role can manage access within its scope and therefore carries higher risk than roles that only manage ordinary resources. When using **Privileged Identity Management (PIM)** as supported and configured, organizations can enforce time-bound activation, approvals, and additional authentication requirements for eligible roles.
 
-### 5.2. Ví dụ gán role Azure ở mức khái niệm
+### 5.2. Conceptual Azure role assignment example
 
 ~~~yaml
-# Giả mã nghiệp vụ, không phải định dạng API Azure
+# Business pseudocode, not an Azure API format
 principal: group:platform-developers
 roleDefinition: Reader
 scope: subscription:sub-learning/resourceGroup:rg-learning-dev
@@ -194,22 +194,22 @@ reviewOwner: platform-team
 expiresOn: review-required
 ~~~
 
-**Chỉ đổi group ở IdP không bảo đảm mọi Azure role assignment trực tiếp đã biến mất.** Trong Mover/Leaver, phải truy vấn quyền tại các scope có liên quan, kể cả quyền kế thừa, quyền trực tiếp và các hệ thống dữ liệu có cơ chế phân quyền riêng.
+**Changing groups in the IdP alone does not guarantee all direct Azure role assignments have disappeared.** During Mover/Leaver, query permissions across relevant scopes, including inherited permissions, direct assignments, and data services with their own authorization mechanisms.
 
-## 6. Role trong Google Cloud IAM
+## 6. Roles in Google Cloud IAM
 
-Trong **Google Cloud IAM**, role là **tập permissions**; principal được cấp một role thông qua **IAM allow policy binding** trên organization, folder, project hoặc tài nguyên có hỗ trợ. Một binding có thể chứa các member và điều kiện (IAM Conditions) tùy khả năng của chính sách và dịch vụ.
+In **Google Cloud IAM**, a role is a **collection of permissions**; a principal is granted a role via an **IAM allow policy binding** on an organization, folder, project, or supported resource. A binding may include members and conditions (IAM Conditions) depending on policy and service support.
 
-Google Cloud có những loại role thường gặp:
+Common Google Cloud role types:
 
-- **Basic roles:** Owner, Editor, Viewer; thường rộng, cần cân nhắc kỹ vì quyền có thể vượt nhu cầu tối thiểu.
-- **Predefined roles:** Role do Google Cloud cung cấp cho dịch vụ hoặc chức năng cụ thể; thường là điểm khởi đầu phù hợp.
-- **Custom roles:** Tập permissions do tổ chức định nghĩa, phù hợp khi không có role sẵn đáp ứng nguyên tắc ít quyền nhất và permissions được hỗ trợ cho custom role.
+- **Basic roles:** Owner, Editor, Viewer; generally broad and require careful consideration because permissions may exceed minimum need.
+- **Predefined roles:** Roles provided by Google Cloud for specific services or functions; usually a good starting point.
+- **Custom roles:** Organization-defined permission sets, useful when predefined roles are broader than needed and the permissions are supported in custom roles.
 
-### 6.1. Role và binding trong Google Cloud
+### 6.1. Roles and bindings in Google Cloud
 
 ~~~yaml
-# Ví dụ mô hình YAML diễn giải IAM binding; kiểm tra cú pháp API khi triển khai
+# Illustrative YAML model explaining IAM bindings; verify API syntax before deployment
 resource: projects/analytics-dev
 bindings:
   - role: roles/logging.viewer
@@ -217,50 +217,50 @@ bindings:
       - group:analytics-ops@example.org
 ~~~
 
-Ví dụ trên thể hiện ý tưởng: nhóm analytics-ops được gắn quyền xem log ở project analytics-dev. **Tên nhóm và project chỉ là dữ liệu giả định.** Cần xác minh chính xác role, scope, điều kiện và chính sách kế thừa thực tế trong triển khai.
+This example illustrates the concept: the `analytics-ops` group is bound to the log-viewing role on project `analytics-dev`. **Group and project names are fictional.** Verify exact roles, scopes, conditions, and effective inheritance policies in actual deployment.
 
-Không nên mô tả Google Cloud IAM role như thể bất kỳ người dùng nào cũng phải “assume role” theo đúng cách AWS STS. Mô hình cơ bản của Google Cloud là **binding role với principal trên resource**; đối với workload, có các cơ chế như **service account impersonation** hoặc **Workload Identity Federation** để nhận quyền được cấp cho danh tính đích.
+Do not describe Google Cloud IAM roles as if every user must "assume a role" in the exact AWS STS style. Google Cloud's core model is **binding a role to a principal on a resource**; for workloads, mechanisms such as **service account impersonation** or **Workload Identity Federation** exist to obtain permissions granted to a target identity.
 
-### 6.2. Service account và quyền impersonation
+### 6.2. Service accounts and impersonation permissions
 
-Service account là principal riêng, có thể được cấp quyền trên tài nguyên. Một người hoặc workload có quyền impersonate service account có thể thực hiện hành động dưới danh tính đó trong phạm vi quyền được cấp; quyền tạo token hoặc dùng service account phải được rà soát như một đường nâng đặc quyền.
+A service account is a distinct principal that can be granted resource permissions. A human or workload holding permission to impersonate a service account can act as that identity within its granted permissions; permissions to mint tokens or use a service account must be reviewed as a privilege escalation path.
 
-Ví dụ: pipeline được phép sử dụng service account triển khai cho project staging nhưng không được dùng service account production. Khi pipeline bị xóa, cần thu hồi trust và các binding liên quan; nếu còn principal khác có quyền impersonation, chỉ xóa liên kết pipeline không đủ để khẳng định danh tính đích đã được quản trị an toàn.
+For example, a pipeline is allowed to use a deployment service account for the staging project, not the production service account. When the pipeline is deleted, revoke related trusts and bindings; if another principal still holds impersonation rights, removing only the pipeline link is insufficient to declare the target identity safely governed.
 
-## 7. Xây dựng danh mục role theo chức trách
+## 7. Building a role catalog by job function
 
-Một danh mục role hiệu quả cần phản ánh **công việc cụ thể**, đủ chi tiết để hạn chế quyền, nhưng không tạo hàng nghìn role khó duy trì. Người thiết kế nên bắt đầu từ tác vụ, tài nguyên và ngữ cảnh rồi mới chọn built-in/custom role.
+An effective role catalog should reflect **specific job duties**, granular enough to limit permissions without creating thousands of unmaintainable roles. Designers should start from tasks, resources, and context before selecting built-in or custom roles.
 
-### 7.1. Quy trình thiết kế
+### 7.1. Design process
 
-1. **Liệt kê tác vụ:** Ví dụ xem log, đọc metric, triển khai staging, khôi phục backup, xoay secret, thay đổi IAM.
-2. **Xác định nhóm chủ thể:** Nhân viên thường, SRE, ứng dụng, CI/CD, nhà thầu, đối tác, kiểm toán.
-3. **Xác định tài nguyên và môi trường:** Account/subscription/project, resource group, database, bucket, service, production hay development.
-4. **Xác định thao tác tối thiểu:** Đọc, ghi, xóa, quản trị quyền; lưu ý một API có thể kéo theo nhiều permissions phụ trợ.
-5. **Kiểm tra quyền phân tách:** Một người có nên vừa phê duyệt vừa triển khai không? Quyền có tạo hoặc gán quyền cao hơn không?
-6. **Chọn role:** Ưu tiên role dựng sẵn với scope phù hợp; dùng custom role khi role có sẵn rộng hơn cần thiết và nền tảng hỗ trợ.
-7. **Xác định owner, phê duyệt, thời hạn:** Tài liệu hóa ai được nhận role, ở đâu, vì sao và khi nào review.
-8. **Thử nghiệm:** Kiểm tra các hành động cần thiết được phép và những hành động nhạy cảm ngoài phạm vi bị từ chối.
+1. **List tasks:** E.g., view logs, read metrics, deploy to staging, restore backups, rotate secrets, modify IAM.
+2. **Identify principal categories:** Regular employees, SREs, applications, CI/CD, contractors, partners, auditors.
+3. **Identify resources and environments:** Account/subscription/project, resource group, database, bucket, service, production vs. development.
+4. **Determine minimum operations:** Read, write, delete, manage permissions; note that a single API call may require supporting permissions.
+5. **Check separation of duties:** Should one person both approve and deploy? Can a permission create or assign higher privileges?
+6. **Select roles:** Prefer built-in roles with appropriate scope; use custom roles when built-in roles exceed need and the platform supports it.
+7. **Define owner, approver, duration:** Document who can receive the role, where, why, and when it is reviewed.
+8. **Test:** Verify required actions are permitted and sensitive out-of-scope actions are denied.
 
-### 7.2. Ví dụ ma trận role
+### 7.2. Example role matrix
 
-| Role nghiệp vụ | Đối tượng | Phạm vi | Hành động tiêu biểu | Giới hạn |
+| Business role | Target audience | Scope | Typical actions | Boundaries |
 | --- | --- | --- | --- | --- |
-| DevLogReader | Developer/SRE | Project dev của đội | Đọc log và metric | Không quản trị IAM hoặc đọc secret |
-| StagingDeployer | Pipeline đã được duyệt | Staging của một dịch vụ | Triển khai phiên bản mới | Trust ràng buộc repository và môi trường |
-| ProdIncidentViewer | Người trực vận hành | Log/metric production | Xem telemetry phục vụ điều tra | Phiên hạn chế, không thay đổi dịch vụ |
-| ProdOperatorElevated | Người trực đã phê duyệt | Một service production | Thao tác xử lý sự cố được phép | MFA mạnh, thời hạn, audit, phê duyệt |
-| CloudIAMAuditor | Security auditor | Những scope được duyệt | Đọc IAM policy và lịch sử thay đổi | Không gán quyền hoặc thay đổi policy |
-| SecretRotator | Automation | Một nhóm secret được quản lý | Thay phiên bản secret theo workflow | Không đọc secret khác hoặc thay role |
+| DevLogReader | Developer/SRE | Team's dev project | Read logs and metrics | No IAM administration or reading secrets |
+| StagingDeployer | Approved pipeline | One service's staging | Deploy new versions | Trust bound to repository and environment |
+| ProdIncidentViewer | On-call responder | Production logs/metrics | View telemetry for investigation | Restricted session, no service changes |
+| ProdOperatorElevated | Approved on-call responder | One production service | Approved incident remediation actions | Strong MFA, time-bound, audited, approved |
+| CloudIAMAuditor | Security auditor | Approved audit scopes | Read IAM policies and change history | Cannot assign roles or modify policies |
+| SecretRotator | Automation | Managed group of secrets | Rotate secret versions per workflow | Cannot read other secrets or modify roles |
 
-Đây là **vai trò nghiệp vụ mẫu**, không phải tên role chuẩn của AWS, Azure hoặc Google Cloud. Khi triển khai cần ánh xạ thành chính sách, permission set, assignment hoặc binding cụ thể.
+These are **sample business roles**, not standard role names in AWS, Azure, or Google Cloud. Implementation must map them to specific policies, permission sets, assignments, or bindings.
 
-### 7.3. RBAC kết hợp ABAC và các điều kiện
+### 7.3. Combining RBAC with ABAC and conditions
 
-**RBAC** cấp quyền theo role; **Attribute-Based Access Control (ABAC)** đánh giá thuộc tính của principal, tài nguyên hoặc ngữ cảnh. Hai mô hình có thể kết hợp:
+**RBAC** grants permissions by role; **Attribute-Based Access Control (ABAC)** evaluates attributes of the principal, resource, or context. The two models can work together:
 
 ~~~yaml
-# Giả mã điều kiện, không áp trực tiếp vào cloud provider
+# Conditional pseudocode, not directly applicable to a cloud provider
 role: log-reader
 principal:
   employmentStatus: active
@@ -275,74 +275,74 @@ decision:
     - resource.environment == dev
 ~~~
 
-ABAC đòi hỏi thuộc tính từ nguồn đáng tin cậy và được cập nhật đúng hạn. Nếu người dùng có thể tự thay nhãn “team=platform” trên một resource, dùng nhãn đó làm điều kiện bảo mật có thể mở đường vượt quyền. Thuộc tính không thay thế việc phát hiện và thu hồi các role đã gán trực tiếp.
+ABAC requires attributes from trusted sources updated in a timely manner. If a user can self-edit a `team=platform` tag on a resource, relying on that tag as a security condition can open a privilege escalation bypass. Attributes do not replace detecting and revoking directly assigned roles.
 
-## 8. Cloud role trong Joiner–Mover–Leaver
+## 8. Cloud roles in Joiner–Mover–Leaver
 
-**Joiner–Mover–Leaver** là cơ chế làm cho entitlement theo kịp tư cách thực tế của người dùng. Mục tiêu không đơn thuần là thay danh sách nhóm: sau mỗi sự kiện, phải so sánh **desired access** với **actual access** tại những cloud target liên quan.
+**Joiner–Mover–Leaver** keeps entitlements aligned with a user's actual status. The objective is not merely updating group lists: after each event, **desired access** must be compared against **actual access** at the relevant target clouds.
 
-| Sự kiện | Điều kiện đầu vào | Hành động trên role và entitlement | Bằng chứng hoàn tất |
+| Event | Input preconditions | Actions on roles and entitlements | Completion evidence |
 | --- | --- | --- | --- |
-| **Joiner** | Danh tính đã xác minh, trạng thái hợp lệ, công việc và ngày hiệu lực | Chọn role tối thiểu; phê duyệt; gán theo group/assignment/binding hoặc trust được duyệt | Principal truy cập được tác vụ cần thiết và không có quyền ngoài phạm vi |
-| **Mover** | Đổi vai trò, team, dự án, môi trường hoặc cấp nhạy cảm | Tính lại role; thu hồi entitlement cũ; cấp role mới; xử lý quyền xung đột | Quyền cũ được xác minh đã thu hồi, quyền mới đúng phạm vi |
-| **Leaver** | Nghỉ việc, hết hợp đồng, tài khoản bị đình chỉ | Chặn đăng nhập; thu hồi mọi assignment/binding, trust, key và session có thể thu hồi | Không còn đường truy cập được xác định; có kết quả từ đích |
+| **Joiner** | Verified identity, valid status, job duties, effective date | Select minimal role; approve; assign via approved group/assignment/binding or trust | Principal performs required tasks and holds no out-of-scope permissions |
+| **Mover** | Change of role, team, project, environment, or sensitivity level | Recompute roles; revoke old entitlements; grant new roles; resolve conflicting permissions | Old permissions verified revoked, new permissions properly scoped |
+| **Leaver** | Offboarding, contract end, account suspension | Block sign-in; revoke all revocable assignments/bindings, trusts, keys, and sessions | No identified access paths remain; target results recorded |
 
-### 8.1. Joiner: từ công việc đến role
+### 8.1. Joiner: from job duties to role
 
-Ví dụ kỹ sư mới gia nhập nhóm Platform. HRIS xác nhận ID **EMP-3021**, người quản lý và ngày bắt đầu. Hệ thống IAM xác định nhóm Platform Developers được cấp role chỉ đọc log và triển khai dev tại đúng project. Nếu người đó cần quyền production, workflow phải yêu cầu phê duyệt bổ sung và thời hạn phù hợp.
+For example, a new engineer joins the Platform team. HRIS confirms ID **EMP-3021**, manager, and start date. IAM determines the Platform Developers group receives log-read and dev-deployment roles on the exact project. If that person requires production access, the workflow must enforce additional approval and an appropriate expiration.
 
-Các thông tin cần ghi: identity ID ổn định, source event, account/project/subscription ID, role ID, scope, owner, lý do cấp, phê duyệt, hiệu lực, hạn dùng nếu có, mã yêu cầu và bằng chứng sau cấp.
+Information to record: stable identity ID, source event, account/project/subscription ID, role ID, scope, owner, grant justification, approval, effective time, expiration if applicable, request ticket, and post-provisioning verification evidence.
 
-Việc có cùng chức danh “Software Engineer” **không mặc nhiên** cho mọi nhân viên quyền sửa production. Role catalog và policy phải phân biệt môi trường, dịch vụ và nghĩa vụ công việc.
+Sharing the job title "Software Engineer" **does not automatically** grant every employee production write permissions. The role catalog and policies must differentiate environments, services, and job obligations.
 
-### 8.2. Mover: thu hồi trước khi quyền cũ thành tồn dư
+### 8.2. Mover: revoke before old permissions become residual
 
-Một người chuyển từ đội Payment Operations sang đội Analytics. Nếu chỉ thêm role DataReader cho môi trường mới, người đó vẫn có quyền thao tác account thanh toán cũ. Tình trạng này là **privilege accumulation**.
+Someone transfers from Payment Operations to Analytics. Merely adding the `DataReader` role for the new environment leaves them with operational access on the old payments account. This condition is **privilege accumulation**.
 
-Quy trình Mover phù hợp:
+Proper Mover workflow:
 
-1. Nhận sự kiện thay đổi có ngày hiệu lực từ HRIS hoặc hệ thống có thẩm quyền.
-2. Tính lại danh sách role/assignment hợp lệ theo công việc mới và những ngoại lệ đang được phê duyệt.
-3. Truy vấn role hiện tại ở các cloud account, project, subscription, nested group, local principal và trust có liên quan.
-4. Thu hồi quyền không còn hợp lệ, đồng thời điều phối thứ tự cấp quyền mới để hạn chế gián đoạn nghiệp vụ và xung đột **Separation of Duties (SoD)**.
-5. Kiểm tra hiệu lực tại hệ thống đích, kể cả quyền có được từ đường gán khác.
-6. Ghi nhận quyền tạm thời ngoại lệ cùng owner và thời hạn, tránh biến ngoại lệ thành quyền vĩnh viễn.
+1. Receive the change event with effective date from HRIS or an authoritative source.
+2. Recompute valid roles/assignments for the new duties and any active approved exceptions.
+3. Query current roles across relevant cloud accounts, projects, subscriptions, nested groups, local principals, and trusts.
+4. Revoke invalid permissions while coordinating the ordering of new grants to minimize business disruption and **Separation of Duties (SoD)** conflicts.
+5. Verify effective access at target systems, including permissions inherited or obtained through alternate paths.
+6. Record temporary exception grants with an owner and expiration date, preventing exceptions from becoming permanent.
 
-**Quan trọng:** Tên role có thể giữ nguyên nhưng scope đổi. “Reader trên project dev” và “Reader trên organization” không tương đương. Khi đối soát phải so cả role, principal và phạm vi.
+**Important:** A role name may stay the same while the scope changes. "Reader on a dev project" and "Reader on the organization" are not equivalent. Reconciliation must compare role, principal, and scope together.
 
-### 8.3. Leaver: thu hồi role không có nghĩa kết thúc mọi session
+### 8.3. Leaver: revoking a role does not automatically end every session
 
-Khi nhân viên nghỉ việc, IdP thường khóa danh tính để ngăn đăng nhập mới. Tuy nhiên, quyền tại cloud có thể còn qua:
+When an employee leaves, the IdP typically locks the identity to block new sign-ins. However, cloud access may persist via:
 
-- Role assignment/binding trực tiếp tại nhiều account hoặc project.
-- Nhóm lồng nhau hoặc role được cấp qua account phụ.
-- Tài khoản cloud-local không được liên kết đúng với IdP.
-- Credential dài hạn, API key hoặc token do người đó nắm giữ.
-- Session/temporary credentials đã phát hành trước thời điểm thu hồi.
-- Quyền được người đó sử dụng để impersonate service account hoặc assume một role khác.
+- Direct role assignments/bindings across multiple accounts or projects.
+- Nested groups or roles granted through secondary accounts.
+- Cloud-local accounts not properly linked to the IdP.
+- Long-lived credentials, API keys, or tokens held by that person.
+- Sessions/temporary credentials issued before revocation.
+- Permissions used by that person to impersonate service accounts or assume other roles.
 
-Thực hiện Leaver theo thứ tự có kiểm soát: vô hiệu hóa danh tính nguồn, thu hồi entitlement trên từng target, xử lý credential/session theo cơ chế của provider, chuyển giao service account hoặc pipeline do người đó sở hữu và xác minh trạng thái cuối. **Một session đã phát hành có thể chưa bị hủy tức thì chỉ vì assignment gốc thay đổi**; cách thu hồi cụ thể tùy provider, thời hạn token và cơ chế dịch vụ.
+Execute Leaver in controlled order: disable source identity, revoke entitlements per target, address credentials/sessions per provider mechanisms, transfer ownership of service accounts or pipelines owned by that person, and verify final state. **An already-issued session may not terminate immediately just because the underlying assignment changed**; exact revocation behavior depends on the provider, token lifetime, and service mechanisms.
 
-### 8.4. Không xóa role dùng chung khi một người nghỉ việc
+### 8.4. Do not delete shared roles when one person leaves
 
-Giả sử role **PlatformLogReader** đang phục vụ 40 kỹ sư. Nếu một kỹ sư nghỉ việc, hành động đúng là loại principal đó khỏi những đường được cấp role (group, assignment, trust hoặc binding). Xóa role definition sẽ ảnh hưởng 39 người còn lại và có thể làm ngừng automation.
+Suppose the **PlatformLogReader** role serves 40 engineers. If one engineer leaves, the right action is removing that principal from the paths granting the role (groups, assignments, trusts, or bindings). Deleting the role definition disrupts the remaining 39 engineers and can break automation.
 
-Chỉ retire role definition khi **toàn tổ chức không còn nhu cầu** hoặc đã có vai trò thay thế, với kế hoạch di chuyển mọi principal phụ thuộc và kiểm tra quyền sau chuyển đổi.
+Retire a role definition only when **the entire organization no longer needs it** or a replacement role exists, with a migration plan for all dependent principals and post-migration permission verification.
 
-## 9. Provisioning, SSO, SCIM và role mapping
+## 9. Provisioning, SSO, SCIM, and role mapping
 
-Khi hệ thống danh tính doanh nghiệp quản lý quyền cloud, cần phân biệt các luồng:
+When enterprise identity systems manage cloud access, distinguish these flows:
 
-| Thành phần | Vai trò chính | Điều không thể mặc nhiên giả định |
+| Component | Primary role | What cannot be assumed automatically |
 | --- | --- | --- |
-| **IdP** | Lưu user, group, thuộc tính; xác thực và áp điều kiện đăng nhập | Không tự cấp role đúng trong mọi cloud account |
-| **SSO qua SAML/OIDC** | Chuyển bằng chứng xác thực đến bên tin cậy | Không đồng nghĩa đã provision account hoặc thu hồi session cũ |
-| **SCIM** | Quản lý user/group qua API tại hệ thống hỗ trợ | Không phải API phổ quát để tạo mọi cloud role/assignment |
-| **IGA/JML workflow** | Phê duyệt, tính quyền mong muốn, điều phối cấp/thu hồi | Không nên coi request thành công là bằng chứng đã thực thi tại đích |
-| **Cloud IAM** | Áp role/policy/trust/scope cho truy cập tài nguyên | Không phải lúc nào cũng tự hiểu trạng thái nhân sự |
-| **Reconciliation** | Đọc lại trạng thái quyền thực tế, phát hiện chênh lệch | Không thể chỉ dựa vào lịch sử request đã gửi |
+| **IdP** | Stores users, groups, attributes; authenticates and enforces sign-in policies | Does not automatically assign exact roles in every cloud account |
+| **SSO via SAML/OIDC** | Transfers authentication proof to relying parties | Does not mean accounts are provisioned or old sessions revoked |
+| **SCIM** | Manages users/groups via API in supported systems | Not a universal API for creating every cloud role/assignment |
+| **IGA/JML workflow** | Approvals, desired-access calculation, orchestration of grants/revocations | A successful request should not be treated as proof of target execution |
+| **Cloud IAM** | Applies roles/policies/trusts/scopes for resource access | Not always automatically aware of HR status |
+| **Reconciliation** | Reads back actual permission state and detects drift | Cannot rely solely on sent request history |
 
-### 9.1. Luồng cập nhật role sau thay đổi nhân sự
+### 9.1. Role update flow after an HR change
 
 ~~~mermaid
 sequenceDiagram
@@ -351,106 +351,106 @@ sequenceDiagram
     participant ID as IdP / Groups
     participant C as Cloud IAM
     participant A as Audit / Reconciliation
-    HR->>L: Mover: thay đổi role nghiệp vụ
-    L->>L: Xác định desired entitlements
-    L->>ID: Cập nhật thuộc tính và membership
-    L->>C: Thu hồi grant cũ, cấp grant được duyệt
-    C-->>L: Kết quả API
-    L->>C: Đọc lại assignment, role, scope và trust
+    HR->>L: Mover: business role changed
+    L->>L: Determine desired entitlements
+    L->>ID: Update attributes and membership
+    L->>C: Revoke old grants, apply approved grants
+    C-->>L: API result
+    L->>C: Read back assignments, roles, scopes, and trusts
     C-->>L: Actual entitlements
-    L->>A: So sánh actual với desired
-    alt Không còn lệch quyền
+    L->>A: Compare actual vs desired
+    alt No permission drift
         A-->>L: Verified
-    else Có lệch hoặc lỗi
-        A-->>L: Escalate + retry có kiểm soát
+    else Drift or error detected
+        A-->>L: Escalate + controlled retry
     end
 ~~~
 
-Một hệ thống có thể dùng đồng bộ membership từ IdP để gián tiếp cấp role; một hệ thống khác phải gọi API cloud IAM riêng. **Thiết kế cần xác định rõ nguồn của từng entitlement và cách thu hồi tại đích**, không mặc định SCIM sẽ giải quyết toàn bộ.
+One system may use IdP membership sync to grant roles indirectly; another must call cloud IAM APIs directly. **Design must explicitly identify the source of each entitlement and how it is revoked at the target**, without assuming SCIM handles everything.
 
-### 9.2. Idempotency và lỗi từng phần
+### 9.2. Idempotency and partial failures
 
-Trong JML tự động, một request có thể thành công tại AWS nhưng thất bại ở Azure. Nên:
+In automated JML, a request may succeed in AWS while failing in Azure. Therefore:
 
-1. Có khóa tương quan cho mỗi sự kiện, identity và target để chống tạo assignment trùng khi retry.
-2. Đặt trạng thái rõ: pending, applied, verified, failed hoặc exception.
-3. Chỉ đánh dấu verified sau khi đọc lại quyền tại cloud target.
-4. Cảnh báo ưu tiên với lỗi thu hồi quyền production/privileged role.
-5. Có owner xử lý ngoại lệ, thời hạn khắc phục và ghi nhận lý do.
+1. Maintain correlation keys per event, identity, and target to prevent duplicate assignments on retry.
+2. Track explicit statuses: `pending`, `applied`, `verified`, `failed`, or `exception`.
+3. Mark `verified` only after reading permissions back from the target cloud.
+4. Prioritize alerts for failures revoking production/privileged roles.
+5. Assign an owner to resolve exceptions, with a remediation deadline and documented reason.
 
-Nếu source event bị gửi lặp, workflow không được tạo hai con đường cấp quyền khác nhau. Nếu một cloud target không phản hồi, trạng thái phải phản ánh **chưa xác minh**, không tự suy ra đã an toàn.
+If a source event is replayed, the workflow must not create two divergent grant paths. If a cloud target is unresponsive, the state must reflect **unverified**, never assumed safe.
 
-## 10. Privileged role, quyền có thời hạn và quyền nâng cao
+## 10. Privileged roles, time-bound access, and elevation
 
-Một role có quyền thay đổi IAM, truy cập secret, xóa backup, tắt audit log hoặc quản trị tổ chức có rủi ro cao. **Privileged Access Management (PAM)** và các cơ chế như JIT/just-in-time elevation hoặc PIM có thể giúp giới hạn thời gian và tăng khả năng kiểm soát.
+A role with permissions to modify IAM, access secrets, delete backups, disable audit logs, or administer the organization carries high risk. **Privileged Access Management (PAM)** and mechanisms such as JIT/just-in-time elevation or PIM help limit duration and increase control.
 
-Quy trình cấp quyền cao nên có:
+An elevated access process should include:
 
-- **Eligibility:** Ai đủ điều kiện yêu cầu quyền và tại phạm vi nào?
-- **Reason:** Cần thao tác nào, ticket/incident nào, trong bao lâu?
-- **Approval:** Ai xác nhận độc lập nếu rủi ro yêu cầu?
-- **Strong authentication:** MFA chống phishing khi khả thi và chính sách thiết bị phù hợp.
-- **Activation:** Quyền có hiệu lực trong thời gian xác định, kèm session/audit.
-- **Expiration/revocation:** Quyền được thu hồi khi hết thời gian hoặc sự kiện thay đổi.
-- **Verification:** Đối soát assignment, grant và phiên có liên quan sau khi kết thúc.
+- **Eligibility:** Who is eligible to request the role and at which scope?
+- **Reason:** What task, ticket/incident, and for how long?
+- **Approval:** Who confirms independently when risk requires it?
+- **Strong authentication:** Phishing-resistant MFA where feasible and appropriate device policies.
+- **Activation:** Permissions active for a bounded window with session/audit logging.
+- **Expiration/revocation:** Permissions revoked upon timeout or status change.
+- **Verification:** Reconcile relevant assignments, grants, and sessions after conclusion.
 
-Ví dụ người trực vận hành chỉ được **đọc production thường xuyên**. Khi có incident nghiêm trọng, họ yêu cầu quyền **ProdOperatorElevated** cho một dịch vụ cụ thể trong 45 phút, được phê duyệt theo quy trình. Hết thời gian, quyền nâng cao phải được kết thúc và kiểm chứng.
+For example, an on-call responder normally holds **read-only production** access. During a severe incident, they request **ProdOperatorElevated** for a specific service for 45 minutes, approved per procedure. When time expires, elevated permissions must terminate and be verified.
 
-### 10.1. Đường nâng đặc quyền gián tiếp
+### 10.1. Indirect privilege escalation paths
 
-Một principal không có role Administrator vẫn có thể nguy hiểm nếu có quyền:
+A principal without an `Administrator` role can still be dangerous if permitted to:
 
-- Tạo hoặc sửa role/policy và tự gán quyền.
-- Gán role cao cho principal khác.
-- Impersonate service account có quyền mạnh.
-- Thay trust policy để principal bên ngoài đảm nhận role.
-- Đọc secret/credential của workload có đặc quyền.
-- Thay đổi automation/pipeline triển khai đang nắm role production.
+- Create or modify roles/policies and grant themselves permissions.
+- Assign high roles to other principals.
+- Impersonate a service account with strong permissions.
+- Modify trust policies to let external principals assume roles.
+- Read secrets/credentials belonging to privileged workloads.
+- Modify deployment automation/pipelines holding production roles.
 
-**Đánh giá rủi ro role phải xét quyền có thể dẫn tới quyền khác**, không chỉ xét role name hoặc số lượng permissions.
+**Role risk evaluation must inspect permissions that lead to other permissions**, not just the role name or permission count.
 
-### 10.2. Break-glass role
+### 10.2. Break-glass roles
 
-Tài khoản hoặc role khẩn cấp giúp xử lý khi IdP/SSO hoặc cơ chế cấp quyền thường xuyên gặp sự cố. Thiết kế cần xác định:
+Emergency accounts or roles keep operations running if IdP/SSO or routine provisioning fails. Design must define:
 
-- Người chịu trách nhiệm và cách bảo quản phương thức truy cập khẩn cấp.
-- Điều kiện kích hoạt, cảnh báo và lưu dấu mọi lần sử dụng.
-- Tách biệt với đường truy cập thường ngày, giới hạn người đủ thẩm quyền.
-- Kiểm tra khả năng sử dụng có kiểm soát và rà soát sau mỗi lần kích hoạt.
+- Accountable custodians and how emergency access factors are secured.
+- Activation conditions, alerting, and complete audit trail of every use.
+- Separation from routine daily access, restricted to authorized personnel.
+- Controlled usability testing and post-activation review.
 
-Không dùng quyền khẩn cấp như giải pháp thay thế lâu dài cho role catalog bị thiết kế thiếu.
+Do not use emergency access as a permanent workaround for an inadequately designed role catalog.
 
-## 11. Role cho service account và workload
+## 11. Roles for service accounts and workloads
 
-Cloud IAM không chỉ phục vụ nhân viên. Một service, máy ảo, container, function hoặc pipeline CI/CD cần role phù hợp để gọi API. **Workload identity** nên là principal được quản lý riêng, có owner và phạm vi quyền rõ ràng.
+Cloud IAM is not only for employees. A service, VM, container, function, or CI/CD pipeline needs an appropriate role to call APIs. A **workload identity** should be an independently managed principal with a clear owner and permission scope.
 
-| Trường hợp | Cách cấp quyền nên cân nhắc | Kiểm soát |
+| Scenario | Grant approach to consider | Controls |
 | --- | --- | --- |
-| VM/compute trong AWS | Instance profile gắn IAM role, nhận credential tạm thời qua nền tảng | Role riêng từng workload, ít quyền, không lưu key dài hạn |
-| Workload trong Azure | Managed identity + Azure RBAC role assignment tại scope cần thiết | Owner, scope, quyền không vượt nhu cầu ứng dụng |
-| Service trong Google Cloud | Service account được gán IAM roles phù hợp | Quyền impersonation, service account key và owner |
-| CI/CD nằm ngoài cloud | OIDC/Workload Identity Federation khi phù hợp | Giới hạn issuer, audience, subject, repository/nhánh/môi trường |
-| Tích hợp kế thừa dùng secret tĩnh | Secret manager, rotation và quy trình hết hạn | Lộ secret, chia sẻ, owner mồ côi, thời hạn sử dụng |
+| VM/compute in AWS | Instance profile attached to IAM role, receiving temporary credentials via platform | Per-workload role, least privilege, no long-lived keys |
+| Workload in Azure | Managed identity + Azure RBAC role assignment at needed scope | Owner, scope, permissions not exceeding application need |
+| Service in Google Cloud | Service account assigned appropriate IAM roles | Impersonation controls, service account keys, and owner |
+| External CI/CD | OIDC/Workload Identity Federation where suitable | Restrict issuer, audience, subject, repository/branch/environment |
+| Legacy integration using static secrets | Secret manager, rotation, and expiration workflow | Secret exposure, sharing, orphan owner, lifetime limits |
 
-**Không chạy ứng dụng production bằng tài khoản cá nhân của lập trình viên.** Khi người đó rời công ty, ứng dụng có thể bị gián đoạn hoặc secret của họ còn nằm trong pipeline. Workload cần danh tính và role riêng, với ownership chuyển giao được.
+**Do not run production applications using a developer's personal account.** When that person leaves the company, the application may break or their secret may linger in the pipeline. Workloads need dedicated identities and roles with transferable ownership.
 
-Vòng đời JML cho workload:
+JML lifecycle for workloads:
 
-- **Joiner:** Đăng ký workload, owner, mục đích, tạo principal, role/trust và audit thông qua workflow/IaC được duyệt.
-- **Mover:** Khi đổi team, project, repository hoặc môi trường, cập nhật trust và role, rút quyền cũ rồi xác minh.
-- **Leaver:** Khi service/pipeline ngừng hoạt động, thu hồi binding, trust, credential, key và kiểm tra không còn đường truy cập hợp lệ.
+- **Joiner:** Register workload, owner, and purpose; create principal, role/trust, and audit logging through approved workflows/IaC.
+- **Mover:** When changing teams, projects, repositories, or environments, update trusts and roles, revoke old permissions, and verify.
+- **Leaver:** When a service/pipeline retires, revoke bindings, trusts, credentials, and keys, and confirm no valid access paths remain.
 
-Một role không còn được ứng dụng sử dụng nên được đánh giá để thu hồi; **không chỉ dựa vào số lần gọi API gần đây** vì job định kỳ có thể ít khi chạy nhưng vẫn cần quyền trong thời gian hợp lệ.
+A role no longer used by an application should be evaluated for revocation; **do not rely solely on recent API call counts**, because scheduled jobs may run infrequently while still legitimately needing permissions.
 
-## 12. Rà soát role và quyền truy cập tồn dư
+## 12. Role reviews and residual access
 
-Trong kiểm toán IAM, cần phân biệt:
+In IAM auditing, distinguish:
 
-- **Desired access:** Entitlement hợp lệ theo chức trách, trạng thái danh tính, chính sách, phê duyệt và phạm vi công việc.
-- **Assigned access:** Role assignment, binding, membership, policy hoặc trust thực sự đang được cấu hình.
-- **Effective access:** Quyền thực tế được đánh giá sau khi xét kế thừa, deny, boundary, resource policy và các điều kiện có liên quan.
+- **Desired access:** Valid entitlements per job function, identity status, policy, approvals, and work scope.
+- **Assigned access:** Role assignments, bindings, memberships, policies, or trusts actually configured.
+- **Effective access:** Actual evaluated permissions after accounting for inheritance, denies, boundaries, resource policies, and relevant conditions.
 
-Ví dụ sau là **giả mã**, không phải code dùng trực tiếp trên AWS/Azure/GCP:
+The following example is **pseudocode**, not code to run directly on AWS/Azure/GCP:
 
 ~~~text
 sourceEvent = getAuthorizedLifecycleEvent(identityId)
@@ -471,54 +471,54 @@ for target in targets:
         createEscalation(sourceEvent, target, verify.diff)
 ~~~
 
-Phép trừ chỉ có ý nghĩa sau khi chuẩn hóa cùng **principal, role, scope, điều kiện, thời hạn và nguồn quyền**. Một binding tại organization và binding tại project không thể coi là giống nhau dù cùng tên role. Quyền kế thừa hoặc được cấp qua group cần được đánh giá bằng cách thích hợp của cloud provider.
+Set subtraction is meaningful only after normalizing **principal, role, scope, conditions, duration, and grant source**. A binding at the organization level and a binding at a project level are not equivalent even with the same role name. Inherited or group-granted permissions must be evaluated using provider-appropriate methods.
 
-### 12.1. Mẫu báo cáo access review
+### 12.1. Sample access review report
 
-| Dữ liệu kiểm toán | Vì sao cần? |
+| Audit data | Why it is needed |
 | --- | --- |
-| Principal ID, loại danh tính, trạng thái nguồn | Phân biệt nhân viên, đối tác, guest, service account |
-| Role/permission set ID và phiên bản | Biết chính xác tập quyền đang đánh giá |
-| Account/project/subscription và resource scope | Không bỏ sót quyền rộng hoặc quyền kế thừa |
-| Nguồn cấp quyền | Group, trực tiếp, federation, resource policy, impersonation |
-| Role owner và business owner | Có người đủ thẩm quyền xác nhận nhu cầu |
-| Căn cứ phê duyệt, thời gian hiệu lực và hạn dùng | Loại bỏ quyền tạm thời tồn quá lâu |
-| Kết quả sử dụng nếu có | Hỗ trợ tìm quyền thừa; cần xét bối cảnh |
-| Quyết định review và kết quả thực thi | Phân biệt “đã yêu cầu thu hồi” với “đã thu hồi” |
-| Trạng thái xác minh tại đích | Chứng minh không còn đường truy cập ngoài ý muốn |
+| Principal ID, identity type, source status | Distinguish employees, partners, guests, and service accounts |
+| Role/permission set ID and version | Know the exact permission set under evaluation |
+| Account/project/subscription and resource scope | Avoid missing broad or inherited access |
+| Grant source | Group, direct, federation, resource policy, impersonation |
+| Role owner and business owner | Ensure an authorized person validates business need |
+| Approval basis, effective time, and expiration | Eliminate overly long-lived temporary access |
+| Usage telemetry if available | Helps spot excess permissions; requires context |
+| Review decision and execution outcome | Separate "revocation requested" from "revoked" |
+| Target verification status | Prove no unintended access paths remain |
 
-### 12.2. Trạng thái review cần có ý nghĩa
+### 12.2. Review statuses must carry clear meaning
 
 ~~~text
-REQUESTED    Yêu cầu cấp/thu hồi đang chờ xử lý
-APPROVED     Quyết định nghiệp vụ được ghi nhận
-APPLIED      API hoặc tác vụ thay đổi đã báo thành công
-VERIFIED     Đã đọc lại target và xác minh trạng thái mong muốn
-FAILED       Thao tác lỗi và có hành động khắc phục
-EXCEPTION    Có ngoại lệ rõ owner, lý do và hạn hết hiệu lực
+REQUESTED    Grant/revocation request pending processing
+APPROVED     Business decision recorded
+APPLIED      API or change task reported success
+VERIFIED     Target read back and desired state confirmed
+FAILED       Operation failed with remediation action
+EXCEPTION    Exception with clear owner, reason, and expiration
 ~~~
 
-Chỉ trạng thái **VERIFIED** mới cho biết có bằng chứng kỹ thuật rằng thay đổi ở đích đạt yêu cầu được kiểm tra. Khi session cũ không thể thu hồi tức thì, báo cáo cần ghi rõ độ trễ hoặc hạn hiệu lực và biện pháp giảm rủi ro.
+Only **VERIFIED** indicates technical evidence that the target state satisfies verification criteria. When old sessions cannot be revoked immediately, the report must document the lag or expiry window and risk mitigation controls.
 
-## 13. Tình huống xuyên suốt: kỹ sư chuyển từ Dev sang SRE
+## 13. End-to-end scenario: engineer moves from Dev to SRE
 
-Giả sử công ty có IdP tập trung và ba môi trường: **learning-dev**, **learning-staging**, **learning-prod**. Nhân viên **Minh**, có ID nội bộ **EMP-3021**, ban đầu là lập trình viên của sản phẩm Learning.
+Suppose a company has a centralized IdP and three environments: **learning-dev**, **learning-staging**, and **learning-prod**. Employee **Minh**, internal ID **EMP-3021**, starts as a developer on the Learning product.
 
 ### 13.1. Joiner
 
-HRIS xác nhận Minh gia nhập. IGA tạo hoặc liên kết tài khoản IdP và gán nhóm dev. Tổ chức duyệt quyền **DevLogReader** và **DevDeployer** chỉ tại môi trường learning-dev. Minh có thể xem log và triển khai dev, nhưng không thể thay IAM production.
+HRIS confirms Minh joined. IGA creates or links the IdP account and assigns the dev group. The organization approves **DevLogReader** and **DevDeployer** exclusively in `learning-dev`. Minh can view logs and deploy to dev, but cannot modify production IAM.
 
 ### 13.2. Mover
 
-Minh chuyển sang SRE, cần quan sát production và có khả năng nhận quyền xử lý sự cố tạm thời. Desired access mới là **ProdIncidentViewer** thường trực; **ProdOperatorElevated** chỉ có thể kích hoạt theo approval và thời hạn. Workflow phải thu hồi role triển khai dev nếu công việc mới không cần, đồng thời rà soát mọi assignment trực tiếp hoặc role session còn tồn tại.
+Minh transfers to SRE, needing production observability and the ability to obtain temporary incident-response privileges. The new desired access is standing **ProdIncidentViewer**; **ProdOperatorElevated** can only be activated with approval and a time limit. The workflow must revoke dev deployment roles if no longer needed by the new job, while reviewing any residual direct assignments or active role sessions.
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS: Mover"] --> D["Tính desired roles"]
-    D --> OLD["Thu hồi DevDeployer khi không còn cần"]
-    D --> NEW["Cấp ProdIncidentViewer"]
-    NEW --> ELEV["ProdOperatorElevated: chỉ JIT + approval"]
-    OLD --> CHECK["Đọc lại IAM thực tế"]
+    HR["HRIS: Mover"] --> D["Compute desired roles"]
+    D --> OLD["Revoke DevDeployer when no longer needed"]
+    D --> NEW["Grant ProdIncidentViewer"]
+    NEW --> ELEV["ProdOperatorElevated: JIT + approval only"]
+    OLD --> CHECK["Read back actual IAM"]
     NEW --> CHECK
     ELEV --> CHECK
     CHECK --> AUD["Verified / Exception + Audit"]
@@ -526,9 +526,9 @@ flowchart LR
 
 ### 13.3. Leaver
 
-Khi Minh nghỉ việc, IdP khóa account theo ngày hiệu lực. Hệ thống thu hồi role assignments/bindings ở các môi trường, xem xét quyền qua nhóm và trực tiếp, xử lý credential/session theo provider, và chuyển giao ownership của automation mà Minh quản lý. Role definition **ProdIncidentViewer** vẫn được giữ nếu các SRE khác còn sử dụng.
+When Minh leaves the company, the IdP locks the account on the effective date. The system revokes role assignments/bindings across environments, checks group and direct access, handles credentials/sessions per provider, and transfers ownership of automation Minh managed. The **ProdIncidentViewer** role definition remains intact if other SREs still use it.
 
-Một bản ghi kiểm toán minh họa:
+Illustrative audit record:
 
 ~~~json
 {
@@ -545,85 +545,85 @@ Một bản ghi kiểm toán minh họa:
 }
 ~~~
 
-Trạng thái **verification_pending** có nghĩa chưa được khẳng định quyền đã hết hiệu lực. Sau khi đọc lại cloud IAM và xác nhận không còn assignment hoặc đường truy cập tương đương, workflow mới chuyển trạng thái verified, lưu thời điểm và bằng chứng.
+The **verification_pending** status means permissions have not yet been confirmed invalidated. Only after reading back cloud IAM and verifying no assignments or equivalent access paths remain does the workflow transition to `verified`, storing the timestamp and evidence.
 
-### 13.4. Vì sao role name không đủ?
+### 13.4. Why a role name alone is insufficient
 
-Giả sử ở dev và prod đều có một role tên **Reader**, nhưng gán ở scope organization cho Minh sẽ tạo phạm vi truy cập rộng hơn nhiều so với dự kiến. Quy trình đối soát phải dùng **định danh role, provider, scope và nguồn cấp quyền**. Tài liệu “đã gỡ Reader ở dev” không đủ nếu Minh vẫn được kế thừa Reader từ organization.
+Suppose both dev and prod have a role named **Reader**, yet assigning it at the organization scope gives Minh far broader access than intended. Reconciliation must use **role identifier, provider, scope, and grant source**. Documentation claiming "removed Reader in dev" is insufficient if Minh still inherits Reader from the organization.
 
-## 14. Những lỗi thiết kế và cách phòng tránh
+## 14. Design mistakes and how to avoid them
 
-| Lỗi | Điều có thể xảy ra | Biện pháp kiểm soát |
+| Mistake | What can happen | Control measure |
 | --- | --- | --- |
-| Role quá rộng hoặc cấp ở scope cha | Người dùng truy cập dữ liệu và dịch vụ ngoài công việc | Chọn permissions tối thiểu và gán ở scope hẹp |
-| Chỉ thêm role mới sau Mover | Quyền của đội cũ tích tụ | Tính desired vs actual, thu hồi role cũ có xác minh |
-| Dựa hoàn toàn vào IdP group | Bỏ qua role assignment trực tiếp, local user hoặc resource policy | Inventory mọi nguồn cấp quyền trên cloud target |
-| Cho phép trust từ principal quá rộng | Bên ngoài có thể assume role hoặc dùng workload principal trái dự kiến | Khóa issuer/audience/subject, principal và điều kiện phù hợp |
-| Quyền sửa IAM bị xem nhẹ | Người dùng tự nâng đặc quyền hoặc gán role cho người khác | Phân tách IAM administration, giới hạn policy mutation |
-| Dùng key tĩnh cho role/workload | Key vẫn sống sau khi người tạo nghỉ việc | Credential ngắn hạn/federation, rotation và owner rõ |
-| Xóa role definition khi một người nghỉ | Làm gián đoạn nhiều người hoặc workload khác | Thu hồi assignment cụ thể, giữ role dùng chung nếu còn nhu cầu |
-| Tin rằng API revoke thành công là đủ | Actual access vẫn còn do lỗi đồng bộ, cache hoặc đường quyền khác | Đọc lại và xác minh quyền hiệu lực |
-| Bỏ qua session đã cấp | Quyền tồn tại đến khi token/session hết hạn | Cơ chế revoke phù hợp, giới hạn thời gian và cảnh báo |
-| Không có owner của role | Không ai chịu trách nhiệm review, phê duyệt và retire | Role catalog, owner và kỳ review bắt buộc |
-| Không phân biệt role Azure với role Entra | Phê duyệt sai quyền quản trị thư mục/tài nguyên | Lập tài liệu mô hình quyền riêng và kiểm tra scope |
-| Chỉ xét role IAM, bỏ qua quyền truy cập dữ liệu | IAM cho phép gọi dịch vụ nhưng cơ chế dữ liệu còn quyền riêng hoặc ngược lại | Kiểm tra quyền ở cả management plane và data plane |
+| Overly broad role or granted at parent scope | User accesses data and services outside job duties | Select minimal permissions and assign at narrow scope |
+| Adding only new roles after Mover | Previous team permissions accumulate | Compute desired vs actual, revoke old roles with verification |
+| Relying solely on IdP groups | Misses direct role assignments, local users, or resource policies | Inventory all permission sources at target clouds |
+| Allowing overly broad principal trust | External actors can assume roles or use workload principals unexpectedly | Lock down issuer/audience/subject, principals, and appropriate conditions |
+| Taking IAM modification rights lightly | Users self-escalate or grant roles to others | Separate IAM administration, restrict policy mutations |
+| Using static keys for roles/workloads | Keys stay alive after creator leaves | Short-lived credentials/federation, rotation, and clear owner |
+| Deleting role definition when one person leaves | Disrupts many other users or workloads | Revoke specific assignments; keep shared roles if still needed |
+| Trusting a successful revoke API call is enough | Actual access persists due to sync failure, caching, or alternate paths | Read back and verify effective permissions |
+| Ignoring already-issued sessions | Permissions persist until token/session expiry | Appropriate revocation mechanisms, time limits, and alerts |
+| No role owner | No one accountable for review, approval, and retirement | Role catalog, owners, and mandatory review cadence |
+| Confusing Azure roles with Entra roles | Misapproving directory/resource administrative rights | Document separate permission models and check scope |
+| Checking only IAM roles, ignoring data-plane access | IAM allows calling the service while data layer retains separate access, or vice versa | Inspect permissions at both management plane and data plane |
 
-## 15. Chỉ số quản trị cloud role
+## 15. Cloud role governance metrics
 
-| Chỉ số | Ý nghĩa và cách diễn giải |
+| Metric | Meaning and interpretation |
 | --- | --- |
-| **Số stale role assignments** | Entitlement còn tồn tại sau khi tư cách hoặc nhiệm vụ đã thay đổi |
-| **P95 thời gian thu hồi role sau Leaver** | Khoảng từ thời điểm Leaver có hiệu lực đến lúc target xác minh quyền đã thu hồi |
-| **Tỷ lệ privileged roles có hạn dùng/review** | Mức độ kiểm soát quyền cao thay vì cấp vô thời hạn |
-| **Số principal có đường nâng đặc quyền** | Bao gồm quyền sửa IAM, role impersonation, trust và secret nhạy cảm |
-| **Tỷ lệ role có owner và mô tả mục đích** | Chất lượng danh mục role phục vụ phê duyệt và rà soát |
-| **Tỷ lệ JML events được VERIFIED** | Tỷ lệ sự kiện có kết quả đối soát thật tại đích |
-| **Số role không còn sử dụng hoặc trùng chức năng** | Cơ hội thu gọn catalog và giảm sai sót |
-| **Tỷ lệ workload dùng credential ngắn hạn** | Mức độ giảm phụ thuộc access key/secret lâu dài |
+| **Stale role assignments count** | Entitlements persisting after status or duty changes |
+| **P95 role revocation time after Leaver** | Interval from Leaver effective time until target verifies revocation |
+| **Percentage of privileged roles with expiry/review** | Control over elevated privileges versus indefinite grants |
+| **Principals with escalation paths** | Includes IAM mutation, role impersonation, trust, and sensitive secrets |
+| **Percentage of roles with owner and purpose description** | Role catalog quality for approvals and reviews |
+| **Percentage of JML events VERIFIED** | Rate of events with actual target reconciliation results |
+| **Unused or duplicate roles count** | Opportunity to slim catalog and reduce errors |
+| **Percentage of workloads using short-lived credentials** | Progress reducing dependency on long-term access keys/secrets |
 
-Các chỉ số cần phân loại theo **production/non-production, người dùng/workload, mức đặc quyền và provider**. Một stale privileged role trên production phải được ưu tiên hơn quyền đọc hạn chế trên sandbox.
+Metrics should be segmented by **production/non-production, human/workload, privilege level, and provider**. A stale privileged role in production must take priority over a restricted read role in a sandbox.
 
-## 16. Bài tập áp dụng
+## 16. Practice exercises
 
-### Bài tập 1: Xây role tối thiểu
+### Exercise 1: Designing a minimal role
 
-Yêu cầu: Nhóm kiểm toán cần xem cấu hình IAM và log liên quan ở một môi trường production, không được sửa policy hoặc triển khai mã.
+Requirement: An audit team needs to view IAM configurations and related logs in a production environment, without modifying policies or deploying code.
 
-Hãy xác định principal/group đủ điều kiện, scope tài nguyên, role/permissions cần đọc, người phê duyệt, cách xác thực, thời hạn và cách xác minh quyền ghi bị từ chối.
+Identify eligible principals/groups, resource scope, readable roles/permissions, approver, authentication method, duration, and how to verify write permissions are denied.
 
-**Gợi ý:** Role “Owner/Administrator” quá rộng. Xem xét role chỉ đọc cụ thể theo dịch vụ và phạm vi; kiểm tra quyền đọc dữ liệu nhạy cảm có nằm ngoài mục đích kiểm toán không.
+**Hint:** An "Owner/Administrator" role is too broad. Look for service- and scope-specific read-only roles; verify whether reading sensitive data falls outside audit objectives.
 
-### Bài tập 2: Tìm quyền tồn dư
+### Exercise 2: Finding residual access
 
-Một nhân viên vừa chuyển từ nhóm A sang B. Hệ thống IdP đã xóa họ khỏi nhóm A, nhưng Azure subscription production vẫn có **Contributor assignment trực tiếp** và Google Cloud project vẫn có **IAM binding kế thừa**.
+An employee recently transferred from Team A to Team B. The IdP removed them from Team A's group, yet a production Azure subscription still holds a **direct Contributor assignment** and a Google Cloud project still holds an **inherited IAM binding**.
 
-**Câu hỏi:** Có thể đánh dấu sự kiện Mover là hoàn tất chưa?
+**Question:** Can the Mover event be marked complete?
 
-**Đáp án:** Chưa. Phải xác định entitlement nào còn hợp lệ, thu hồi quyền không được duyệt tại các scope đích, kiểm tra quyền còn hiệu lực qua những đường cấp khác và lưu bằng chứng sau thu hồi.
+**Answer:** Not yet. Determine which entitlements remain valid, revoke unapproved permissions across target scopes, verify remaining effective permissions through other grant paths, and record post-revocation evidence.
 
-### Bài tập 3: Role cho pipeline CI/CD
+### Exercise 3: Role for a CI/CD pipeline
 
-Pipeline chỉ được triển khai staging nhưng đang dùng access key có quyền quản trị toàn cloud account. Hãy đề xuất cấu hình tốt hơn.
+A pipeline only deploys to staging yet uses an access key with administrative rights over the entire cloud account. Propose a better configuration.
 
-**Gợi ý đáp án:** Dùng một principal/role triển khai riêng, ưu tiên OIDC federation hoặc identity do nền tảng quản lý để cấp credential ngắn hạn; giới hạn issuer/audience/subject tương ứng repository và môi trường; permissions chỉ cho tác vụ deployment trên tài nguyên staging; kiểm soát owner, log và vòng đời thu hồi khi pipeline bị xóa.
+**Suggested answer:** Use a dedicated deployment principal/role, preferring OIDC federation or a platform-managed identity to issue short-lived credentials; constrain issuer/audience/subject to match the repository and environment; restrict permissions strictly to deployment tasks on staging resources; manage owner, logs, and revocation lifecycle when the pipeline is deleted.
 
-## 17. Checklist thực hành khi cấp hoặc thu hồi cloud role
+## 17. Practical checklist when granting or revoking cloud roles
 
-1. **Nhận dạng:** Biết chính xác principal, identity ID ổn định và loại danh tính.
-2. **Nhu cầu:** Role có mô tả công việc, owner và căn cứ phê duyệt.
-3. **Phạm vi:** Xác định rõ AWS account, Azure subscription/resource scope hay Google Cloud project/resource.
-4. **Ít quyền:** Chọn permissions nhỏ nhất; xem cả các đường nâng đặc quyền gián tiếp.
-5. **Tin cậy:** Với federation/assume role, giới hạn principal, issuer, audience và điều kiện.
-6. **Xác thực:** Áp SSO/MFA hoặc workload federation/managed identity phù hợp.
-7. **Thời gian:** Quyền nhạy cảm ưu tiên phiên/ngày hết hạn và review.
-8. **JML:** Joiner cấp đúng role; Mover thu hồi role cũ; Leaver xử lý assignments, trust, credential và session.
-9. **Thực thi:** Đồng bộ bằng API/SCIM khi có hỗ trợ, retry an toàn và ghi nhận lỗi từng target.
-10. **Kiểm chứng:** Đọc lại quyền thực tế; lưu bằng chứng và owner của mọi ngoại lệ.
-11. **Workload:** Service account, pipeline, CI/CD role có owner và vòng đời độc lập với nhân viên.
-12. **Kiểm toán:** Có lịch sử định nghĩa role, người nhận, phê duyệt, thay đổi, review và thu hồi.
+1. **Identification:** Know the exact principal, stable identity ID, and identity type.
+2. **Need:** Role has a job description, owner, and approval basis.
+3. **Scope:** Clearly specify AWS account, Azure subscription/resource scope, or Google Cloud project/resource.
+4. **Least privilege:** Choose minimal permissions; inspect indirect privilege escalation paths.
+5. **Trust:** For federation/assume role, constrain principal, issuer, audience, and conditions.
+6. **Authentication:** Enforce appropriate SSO/MFA or workload federation/managed identity.
+7. **Duration:** Sensitive permissions favor session/expiration limits and reviews.
+8. **JML:** Joiner grants exact roles; Mover revokes old roles; Leaver handles assignments, trusts, credentials, and sessions.
+9. **Execution:** Synchronize via API/SCIM where supported, retry safely, and record per-target errors.
+10. **Verification:** Read back actual permissions; retain evidence and owners for all exceptions.
+11. **Workloads:** Service accounts, pipelines, and CI/CD roles have owners and lifecycles independent of employees.
+12. **Auditing:** Maintain history of role definitions, recipients, approvals, changes, reviews, and revocations.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Cloud role** giúp nhóm quyền thành vai trò có thể quản lý, nhưng cách biểu diễn khác nhau giữa nhà cung cấp: **AWS IAM role** là thực thể có trust policy và permissions policy, thường được đảm nhận để nhận credential tạm thời; **Azure RBAC role** là tập quyền gắn cho principal tại một scope; **Google Cloud IAM role** là tập permissions được cấp qua IAM binding tại tài nguyên.
+**Cloud roles** group permissions into manageable roles, though representations differ by provider: an **AWS IAM role** is an entity with trust and permissions policies usually assumed for temporary credentials; an **Azure RBAC role** is a permission set assigned to a principal at a scope; and a **Google Cloud IAM role** is a permission set granted via IAM bindings on resources.
 
-Trong quản lý vòng đời danh tính, cần quản lý đồng thời **định nghĩa role** và **entitlement gán cho principal**. Kết nối HRIS, IdP, SSO, SCIM/provisioning, RBAC/ABAC và cloud IAM giúp các sự kiện **Joiner–Mover–Leaver** dẫn đến quyền đúng tại tài nguyên. Tổ chức chỉ có thể kết luận đã giảm được quyền truy cập tồn dư khi những role assignment, binding, trust và credential không còn hợp lệ đã được thu hồi, **quyền thực tế được xác minh** và có bằng chứng kiểm toán.
+In identity lifecycle management, you must manage both **role definitions** and **principal entitlements**. Connecting HRIS, IdP, SSO, SCIM/provisioning, RBAC/ABAC, and cloud IAM ensures **Joiner–Mover–Leaver** events lead to accurate resource permissions. An organization can conclude residual access has been reduced only when invalid role assignments, bindings, trusts, and credentials have been revoked, **actual permissions are verified**, and audit evidence is recorded.

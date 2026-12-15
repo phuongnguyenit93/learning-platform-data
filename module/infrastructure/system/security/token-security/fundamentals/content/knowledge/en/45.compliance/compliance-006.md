@@ -1,26 +1,26 @@
-# Pseudonymous subject
+# Pseudonymous Subjects
 
-## Mục tiêu
+## Objectives
 
-Token bảo mật cần nhận diện chủ thể để API áp dụng quyền truy cập, ghi nhận hành động và liên kết request trong một phạm vi được phép. Tuy nhiên, đưa email, số điện thoại hoặc mã khách hàng trực tiếp vào token làm tăng lượng dữ liệu cá nhân xuất hiện trong log, trace, cache, hệ thống phân tích và các dịch vụ nhận token.
+Security tokens need to identify a subject so APIs can enforce access permissions, record actions, and correlate requests within a permitted scope. However, placing email addresses, phone numbers, or customer IDs directly inside tokens increases the amount of personal data appearing in logs, traces, caches, analytics systems, and token-receiving services.
 
-**Pseudonymous subject** là cách biểu diễn chủ thể bằng một định danh giả danh, thường là chuỗi opaque không trực tiếp tiết lộ danh tính thật. Định danh này giúp hệ thống nhận biết cùng một chủ thể trong phạm vi được thiết kế, đồng thời giảm việc chia sẻ dữ liệu định danh trực tiếp giữa các thành phần.
+A **pseudonymous subject** represents the subject using a pseudonymous identifier—typically an opaque string that does not directly reveal real-world identity. This identifier lets systems recognize the same subject within a designed scope while reducing direct sharing of identifying data across components.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của claim `sub` và quan hệ với `iss` trong JWT/OIDC.
-- Phân biệt subject công khai (public) và subject theo cặp (pairwise) trong OpenID Connect.
-- Thiết kế subject ổn định, không chứa PII và có phạm vi sử dụng rõ ràng.
-- Phân biệt pseudonymization với anonymization và hiểu giới hạn tuân thủ.
-- Tránh liên kết chéo người dùng giữa tenant, client hoặc mục đích xử lý.
-- Bảo vệ bảng ánh xạ, khóa HMAC, log, metric, trace và dữ liệu kiểm toán.
-- Xây dựng kiểm thử cho tính ổn định, không va chạm, giới hạn phạm vi và quyền riêng tư của subject.
+- Explain the role of the `sub` claim and its relationship to `iss` in JWT/OIDC.
+- Distinguish public subjects and pairwise subjects in OpenID Connect.
+- Design stable, PII-free subjects with clear usage boundaries.
+- Distinguish pseudonymization from anonymization and understand compliance boundaries.
+- Prevent cross-linking users across tenants, clients, or processing purposes.
+- Protect mapping tables, HMAC keys, logs, metrics, traces, and audit data.
+- Build tests for subject stability, collision resistance, scope boundaries, and privacy.
 
-## 1. Vì sao subject nên là định danh giả danh?
+## 1. Why Should Subjects Be Pseudonymous Identifiers?
 
-Một JWT có thể chứa claim `sub` để xác định chủ thể mà token đại diện. Nếu hệ thống đặt trực tiếp email vào `sub`, mọi resource server, log collector hoặc công cụ quan sát nhận được token đều có thể đọc email đó. JWT thường chỉ được mã hóa Base64URL và ký; chữ ký không che giấu nội dung payload.
+A JWT can contain the `sub` claim to identify the subject represented by the token. If a system puts an email address directly into `sub`, every resource server, log collector, or observability tool receiving the token can read that email. JWTs are typically only Base64URL-encoded and signed; signatures do not conceal payload contents.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~json
 {
@@ -31,7 +31,7 @@ Ví dụ không nên dùng:
 }
 ~~~
 
-Một thiết kế tốt hơn dùng subject opaque:
+A better design uses an opaque subject:
 
 ~~~json
 {
@@ -42,83 +42,83 @@ Một thiết kế tốt hơn dùng subject opaque:
 }
 ~~~
 
-Giá trị subject giả danh không tự tiết lộ email hay tên người dùng. Resource server dùng subject này để tìm quan hệ quyền hoặc dữ liệu trong phạm vi được cấp phép.
+A pseudonymous subject does not inherently reveal the user's email or name. The resource server uses this subject to look up permission relationships or data within its authorized scope.
 
-Tuy vậy, subject giả danh vẫn có thể liên kết các hoạt động của cùng một người. Nếu có bảng ánh xạ từ subject sang tài khoản thật, hoặc có dữ liệu phụ trợ giúp tái nhận diện, subject vẫn là dữ liệu có khả năng liên quan đến một cá nhân. **Pseudonymization làm giảm khả năng nhận diện trực tiếp; nó không tự biến dữ liệu thành dữ liệu vô danh.**
+Still, a pseudonymous subject can link activities of the same person. If a mapping table links the subject to a real account, or if auxiliary data enables re-identification, the subject remains data linkable to an individual. **Pseudonymization reduces direct identifiability; it does not automatically make data anonymous.**
 
-### Subject trả lời câu hỏi nào?
+### Which Questions Does Subject Answer?
 
-| Thành phần | Vai trò | Không nên hiểu là |
+| Component | Role | Should Not Be Confused With |
 | --- | --- | --- |
-| `sub` | Định danh chủ thể trong phạm vi issuer/profile xác định | Email, username hoặc ID toàn cục bắt buộc |
-| `iss` | Định danh nhà phát hành | Tenant ID |
-| `aud` | Resource server/bên nhận token | Subject hoặc client đang đăng nhập |
-| `client_id` / `azp` | Định danh ứng dụng client theo profile | Subject của người dùng |
-| `tenant_id` / `tid` | Ngữ cảnh tenant nếu nhà phát hành định nghĩa | Thay thế `sub` |
-| `scope` / `roles` | Quyền hoặc phạm vi được cấp | Danh tính của chủ thể |
+| `sub` | Subject identifier within a defined issuer/profile scope | Email, username, or mandatory global ID |
+| `iss` | Issuer identifier | Tenant ID |
+| `aud` | Token recipient / resource server | Subject or logged-in client |
+| `client_id` / `azp` | Client application identifier per profile | User subject |
+| `tenant_id` / `tid` | Tenant context if defined by the issuer | Replacement for `sub` |
+| `scope` / `roles` | Granted permissions or scopes | Subject identity |
 
-Trong hệ thống có nhiều issuer, không dùng `sub` đơn lẻ làm khóa toàn cục. Cặp `(iss, sub)` mới xác định subject trong không gian định danh của nhà phát hành. Hai issuer khác nhau có thể phát hành cùng chuỗi `sub` cho hai người khác nhau.
+In multi-issuer systems, never use `sub` alone as a global key. The `(iss, sub)` pair identifies the subject within the issuer's namespace. Two different issuers can issue the exact same `sub` string for two different people.
 
-## 2. Public subject và pairwise subject trong OIDC
+## 2. Public Subjects and Pairwise Subjects in OIDC
 
-OpenID Connect định nghĩa hai loại subject identifier quan trọng:
+OpenID Connect defines two major subject identifier types:
 
-- **Public subject:** cùng một người dùng có cùng `sub` khi đăng nhập qua các client thuộc cùng issuer.
-- **Pairwise subject:** cùng một người dùng nhận subject khác nhau cho các client thuộc các sector khác nhau. Điều này giảm khả năng các client tự liên kết hoạt động của người dùng với nhau.
+- **Public subject:** the same user receives the same `sub` when signing in across clients belonging to the same issuer.
+- **Pairwise subject:** the same user receives different subjects for clients belonging to different sectors. This reduces the ability of clients to independently correlate a user's activities across services.
 
-Ví dụ:
+Example:
 
-| Người dùng thật | Client / sector | Subject |
+| Real User | Client / Sector | Subject |
 | --- | --- | --- |
-| Tài khoản A | `shop.example.test` | `p_91a0...` |
-| Tài khoản A | `support.example.test` | `p_4c82...` |
-| Tài khoản A | `billing.example.test` | `p_7e10...` |
+| Account A | `shop.example.test` | `p_91a0...` |
+| Account A | `support.example.test` | `p_4c82...` |
+| Account A | `billing.example.test` | `p_7e10...` |
 
-Các ứng dụng trên có thể cùng xác thực một tài khoản, nhưng không thể chỉ so sánh `sub` để biết đó là cùng một người nếu nhà cung cấp dùng pairwise subject. Việc liên kết giữa các ứng dụng cần một cơ chế có thẩm quyền và mục đích được phép, chẳng hạn backend identity service với kiểm soát truy cập phù hợp.
+These applications can authenticate the same account yet cannot simply compare `sub` to tell it is the same person if the provider uses pairwise subjects. Linking across applications requires an authorized mechanism and permitted purpose, such as a backend identity service with proper access controls.
 
-### Sector identifier
+### Sector Identifier
 
-Trong OIDC, pairwise subject được tính theo sector identifier. Với web client, sector thường được xác định từ host của redirect URI đã đăng ký; client có thể dùng `sector_identifier_uri` theo quy tắc của OIDC để nhóm các redirect URI. Các client thuộc cùng sector có thể nhận cùng pairwise subject cho một người dùng, còn client ở sector khác nhận giá trị khác.
+In OIDC, pairwise subjects are computed by sector identifier. For web clients, the sector is typically determined from the host of registered redirect URIs; clients may use `sector_identifier_uri` per OIDC rules to group redirect URIs. Clients in the same sector can receive the same pairwise subject for a user, whereas clients in different sectors receive different values.
 
-Không tự coi hostname của tenant, API audience hoặc `client_id` là sector identifier nếu cấu hình OIDC không quy định như vậy. Cần kiểm tra chính xác cách Identity Provider triển khai public/pairwise subject và sector.
+Do not treat a tenant hostname, API audience, or `client_id` as a sector identifier unless the OIDC configuration specifies it. Verify exactly how your Identity Provider implements public/pairwise subjects and sectors.
 
-### Vì sao pairwise hữu ích?
+### Why Is Pairwise Useful?
 
-Pairwise subject hạn chế khả năng các bên nhận token tự ghép hồ sơ người dùng từ nhiều ứng dụng. Ví dụ, hệ thống cửa hàng và hệ thống hỗ trợ có thể không cần biết cùng một người dùng đang sử dụng cả hai dịch vụ. Nếu cả hai nhận một `sub` toàn cục, việc liên kết dữ liệu trở nên dễ dàng hơn mức cần thiết.
+Pairwise subjects limit token recipients from assembling user profiles across multiple applications on their own. For instance, an online store and a support system may have no need to know the same person uses both services. If both receive a global `sub`, joining datasets becomes easier than necessary.
 
-Pairwise subject không ngăn mọi hình thức liên kết. Các thuộc tính khác như email, số điện thoại, địa chỉ IP, thiết bị, thời gian hoạt động hoặc claim tùy chỉnh vẫn có thể làm lộ mối liên hệ. Privacy review cần xem toàn bộ payload và dữ liệu quan sát, không chỉ riêng `sub`.
+Pairwise subjects do not prevent all forms of linkage. Other attributes such as email, phone number, IP address, device, timing, or custom claims can still expose connections. Privacy reviews must inspect the entire payload and observable telemetry, not `sub` alone.
 
-## 3. Thiết kế pseudonymous subject cho access token
+## 3. Designing Pseudonymous Subjects for Access Tokens
 
-Một subject tốt cần có các đặc tính:
+A well-designed subject should have these properties:
 
-1. **Opaque:** không chứa email, tên, số điện thoại, mã nhân viên hoặc ID có thể đoán ra.
-2. **Ổn định trong phạm vi cần thiết:** cùng một chủ thể nhận cùng subject trong cùng issuer/purpose/sector nếu hợp đồng yêu cầu tính ổn định.
-3. **Có phạm vi:** không tái sử dụng một subject toàn cục cho mọi tenant, client và mục đích nếu không cần liên kết.
-4. **Không tái sử dụng:** khi tài khoản bị xóa hoặc subject bị ngừng, không gán lại giá trị đó cho người khác.
-5. **Không thể suy đoán dễ dàng:** tránh số thứ tự tăng dần, hash email thuần hoặc phép mã hóa có thể đảo ngược bằng khóa phổ biến.
-6. **Được phát hành từ nguồn tin cậy:** resource server chỉ sử dụng subject sau khi xác minh token, issuer và audience.
-7. **Không thay đổi tùy tiện:** đổi subject có thể phá vỡ quan hệ dữ liệu, audit và quyền đã gắn với subject cũ.
+1. **Opaque:** contains no email, name, phone number, employee ID, or guessable ID.
+2. **Stable within the required scope:** the same principal receives the same subject within the same issuer/purpose/sector if the contract requires stability.
+3. **Scoped:** do not reuse one global subject across all tenants, clients, and purposes when cross-linking is unnecessary.
+4. **Non-reusable:** when an account is deleted or a subject is retired, never reassign that value to someone else.
+5. **Hard to guess:** avoid sequential integers, plain email hashes, or encryption reversible with common keys.
+6. **Issued by a trusted source:** resource servers use the subject only after verifying the token, issuer, and audience.
+7. **Not changed arbitrarily:** changing subjects can break data relationships, audit trails, and permissions bound to the old subject.
 
-Ví dụ một API nội bộ có thể lưu quan hệ:
+For example, an internal API can store the relationship:
 
 ~~~text
 (issuer_alias, subject, tenant_id) -> internal_principal_id
 ~~~
 
-Khóa quan hệ phải phản ánh đúng mô hình định danh. Nếu `sub` là pairwise theo client, backend cần biết issuer và ngữ cảnh sector/client theo hợp đồng trước khi tra cứu. Không được xóa các thành phần phạm vi rồi chỉ dùng `sub` làm khóa.
+Relationship keys must reflect the identity model accurately. If `sub` is pairwise per client, the backend needs the issuer and sector/client context per contract before performing lookups. Never strip scope components and use `sub` alone as the key.
 
-### Subject trong access token và ID token
+### Subjects in Access Tokens and ID Tokens
 
-ID token OIDC xác nhận danh tính đăng nhập cho client; `sub` trong ID token là định danh subject theo issuer và subject type. Access token dành cho resource server và có thể mang `sub` theo profile/nhà phát hành tương ứng.
+OIDC ID tokens assert login identity to the client; `sub` in an ID token is the subject identifier per issuer and subject type. Access tokens target resource servers and can carry `sub` per the corresponding profile/issuer.
 
-Không giả định `sub` trong mọi access token luôn bằng `sub` trong ID token, đặc biệt khi có token exchange, delegation, service account hoặc profile riêng. Hãy tuân theo hợp đồng của authorization server. Resource server không nên tự suy ra người dùng từ `client_id` khi token đại diện cho một ứng dụng hoặc service principal.
+Do not assume `sub` in every access token always equals `sub` in the ID token, especially with token exchange, delegation, service accounts, or dedicated profiles. Follow the authorization server contract. Resource servers should not infer a human user from `client_id` when the token represents an application or service principal.
 
-## 4. Các cách tạo subject giả danh
+## 4. Approaches for Generating Pseudonymous Subjects
 
-### Cách A — Định danh ngẫu nhiên và bảng ánh xạ
+### Approach A — Random Identifiers and a Mapping Table
 
-Identity service tạo một giá trị ngẫu nhiên đủ mạnh, ví dụ UUID ngẫu nhiên hoặc chuỗi ngẫu nhiên dài, rồi lưu ánh xạ:
+The identity service generates a sufficiently strong random value—such as a random UUID or long random string—and stores the mapping:
 
 ~~~text
 principal_id (internal) | issuer | sector | pseudonymous_sub
@@ -127,24 +127,24 @@ P-10042                 | idp-1  | shop   | p_a83f...
 P-10042                 | idp-1  | support| p_71c2...
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không để lộ cấu trúc ID nội bộ.
-- Có thể tạo pairwise subject khác nhau cho từng sector.
-- Có thể thu hồi hoặc thay đổi mapping có kiểm soát.
-- Dễ quản lý vòng đời và xử lý tài khoản hợp nhất/tách.
+- Does not expose internal ID structures.
+- Naturally produces distinct pairwise subjects per sector.
+- Allows controlled revocation or mapping updates.
+- Simplifies lifecycle management and account merges/splits.
 
-Nhược điểm:
+Disadvantages:
 
-- Cần lưu trữ mapping và bảo vệ dữ liệu.
-- Phải xử lý transaction, backup, khôi phục và đồng bộ khi cấp subject.
-- Bảng mapping trở thành tài sản nhạy cảm vì có thể liên kết pseudonym với danh tính thật.
+- Requires storing and protecting mapping data.
+- Must handle transactions, backups, recovery, and synchronization during issuance.
+- The mapping table becomes a sensitive asset because it links pseudonyms to real identities.
 
-Đây thường là lựa chọn dễ quản trị khi hệ thống cần pairwise subject, hỗ trợ nhiều issuer/tenant hoặc có quy trình thay đổi định danh phức tạp.
+This is often the most governable option when systems need pairwise subjects, multiple issuers/tenants, or complex identity change workflows.
 
-### Cách B — HMAC theo phạm vi
+### Approach B — Scoped HMAC
 
-Có thể tạo pseudonym xác định bằng HMAC với khóa bí mật phía server:
+Deterministic pseudonyms can be derived using HMAC with a server-side secret key:
 
 ~~~text
 subject = base64url(
@@ -155,75 +155,75 @@ subject = base64url(
 )
 ~~~
 
-Trong đó:
+Where:
 
-- `K_scope` là khóa bí mật được quản lý an toàn và tách theo phạm vi hoặc phiên bản.
-- `issuer` và `sector` ngăn cùng một ID nội bộ tạo ra cùng pseudonym ở các phạm vi khác nhau.
-- `internal_subject` là định danh nội bộ ổn định, không phải dữ liệu do client tùy ý gửi.
-- Kết quả chỉ được phát hành qua identity service; không gửi khóa HMAC đến resource server.
+- `K_scope` is a securely managed secret key separated by scope or version.
+- `issuer` and `sector` prevent the same internal ID from producing the same pseudonym across different scopes.
+- `internal_subject` is a stable internal identifier, never arbitrary client-supplied input.
+- Outputs are issued only by the identity service; never distribute the HMAC key to resource servers.
 
-HMAC giúp chống đoán giá trị nếu khóa đủ mạnh và được bảo vệ. Nhưng HMAC không mã hóa dữ liệu gốc và không cung cấp khả năng giải mã ngược. Nếu cần tra cứu principal từ subject, hệ thống phải có mapping hoặc tính toán lại khi biết principal và key.
+HMAC prevents guessing values if the key is strong and protected. However, HMAC does not encrypt the original data and provides no reverse decryption. If a principal must be looked up from a subject, the system needs a mapping or must recompute given the principal and key.
 
-Không dùng SHA-256 trực tiếp trên email hoặc số điện thoại. Các giá trị này có entropy thấp và có thể bị dò bằng từ điển; salt công khai cũng không ngăn việc dò từng giá trị phổ biến. HMAC với secret quản lý phía server tốt hơn cho pseudonym ổn định, nhưng vẫn cần phân tích khả năng liên kết và quản trị khóa.
+Never run plain SHA-256 directly over emails or phone numbers. Those inputs have low entropy and are vulnerable to dictionary attacks; public salts still fail to stop guessing common values. HMAC with a server-managed secret is better for deterministic pseudonyms, yet still requires linkability analysis and key governance.
 
-### So sánh lựa chọn
+### Comparing Approaches
 
-| Tiêu chí | Random + mapping | HMAC scoped |
+| Criterion | Random + Mapping | Scoped HMAC |
 | --- | --- | --- |
-| Tạo pairwise subject | Tự nhiên qua mapping theo sector | Cần đưa sector vào đầu vào HMAC |
-| Tra ngược về principal | Có qua bảng mapping được bảo vệ | Cần mapping hoặc tính lại với key và principal |
-| Đổi subject | Có thể cấp giá trị mới và quản lý alias | Đổi key/scope làm thay đổi kết quả |
-| Phụ thuộc storage | Cao hơn | Có thể thấp hơn khi chỉ cần tái tính |
-| Quản trị khóa | Không cần khóa tạo pseudonym, nhưng mapping cần bảo vệ | Cần secret, rotation và versioning |
-| Xử lý merge/split tài khoản | Linh hoạt qua mapping | Cần quy tắc và mapping bổ sung |
-| Rủi ro liên kết | Nếu dùng chung mapping/ID ở nhiều nơi | Nếu dùng cùng key và cùng input trên nhiều phạm vi |
+| Pairwise subject creation | Natural via per-sector mapping | Requires sector in HMAC input |
+| Reverse lookup to principal | Yes, via protected mapping table | Requires mapping or recomputing with key and principal |
+| Subject rotation | Can issue new values and manage aliases | Changing key/scope changes output |
+| Storage dependency | Higher | Can be lower when only recomputation is needed |
+| Key management | No pseudonym-derivation key needed, but mapping needs protection | Requires secrets, rotation, and versioning |
+| Account merge/split handling | Flexible via mapping | Requires extra rules and mappings |
+| Linkability risk | If shared mappings/IDs span multiple contexts | If same key and inputs span multiple scopes |
 
-Không có cách nào tự động đáp ứng mọi yêu cầu. Chọn theo mục đích, khả năng vận hành, phạm vi liên kết cần thiết và yêu cầu pháp lý.
+No approach automatically satisfies every requirement. Choose based on purpose, operational capabilities, required linking boundaries, and legal obligations.
 
-## 5. Pseudonymization không phải anonymization
+## 5. Pseudonymization Is Not Anonymization
 
-Pseudonymization thay thế thông tin nhận diện trực tiếp bằng một định danh khác. Nếu có thông tin bổ sung hoặc khóa để liên kết lại với cá nhân, dữ liệu vẫn có thể được tái nhận diện.
+Pseudonymization replaces direct identifying information with another identifier. Whenever auxiliary data or keys exist to link back to an individual, the data can still be re-identified.
 
-Ví dụ:
+Examples:
 
-- `sub = p_a83f...` không nói trực tiếp người dùng là ai.
-- Bảng mapping `p_a83f... → account 10042` có thể xác định người dùng.
-- Một tập log chứa subject, IP, thời gian và hành vi chi tiết có thể cho phép suy ra danh tính ngay cả khi không có mapping.
-- Nếu cùng pseudonym được dùng ở nhiều dịch vụ, các dịch vụ có thể liên kết lịch sử hoạt động.
+- `sub = p_a83f...` does not directly state who the user is.
+- A mapping table `p_a83f... -> account 10042` identifies the user.
+- A log dataset containing subject, IP, timestamps, and detailed behavior may allow inferring identity even without a mapping table.
+- If the same pseudonym spans multiple services, those services can link activity histories.
 
-Vì vậy, pseudonymous subject là một **biện pháp bảo vệ dữ liệu**, không phải lý do để bỏ qua nghĩa vụ bảo vệ dữ liệu cá nhân.
+Therefore, a pseudonymous subject is a **data protection safeguard**, not an exemption from personal data protection obligations.
 
-### Các nguyên tắc compliance cần áp dụng
+### Compliance Principles to Apply
 
-Tùy luật và vai trò tổ chức, cần đánh giá các nguyên tắc như:
+Depending on applicable laws and organizational roles, evaluate principles such as:
 
-- **Data minimization:** chỉ đưa claim cần thiết vào token.
-- **Purpose limitation:** dùng subject đúng mục đích đã xác định; không tái sử dụng để theo dõi hoạt động ngoài mục đích.
-- **Storage limitation:** đặt thời hạn lưu giữ mapping, event, log và dữ liệu liên kết.
-- **Integrity and confidentiality:** giới hạn truy cập, mã hóa dữ liệu lưu trữ và bảo vệ khóa.
-- **Accountability:** lưu hồ sơ về thiết kế, mục đích, người truy cập mapping và quyết định thay đổi.
-- **Privacy by design/default:** mặc định không chia sẻ định danh trực tiếp và không bật liên kết chéo nếu không cần.
+- **Data minimization:** include only necessary claims in tokens.
+- **Purpose limitation:** use subjects strictly for defined purposes; do not repurpose for out-of-scope tracking.
+- **Storage limitation:** enforce retention periods on mappings, events, logs, and linked data.
+- **Integrity and confidentiality:** restrict access, encrypt stored data, and protect keys.
+- **Accountability:** maintain records of design, purpose, mapping access, and change decisions.
+- **Privacy by design/default:** do not share direct identifiers or enable cross-linking by default unless necessary.
 
-Theo GDPR, pseudonymized data vẫn có thể là personal data khi có thể quy về một cá nhân bằng thông tin bổ sung. Tổ chức cần đánh giá căn cứ xử lý, vai trò controller/processor, nghĩa vụ thông báo, quyền của chủ thể dữ liệu và yêu cầu đánh giá tác động khi áp dụng. Các quy định cụ thể phải được đối chiếu với pháp luật áp dụng và tư vấn pháp lý của tổ chức; không suy luận rằng chỉ đổi email thành một chuỗi ngẫu nhiên là đã tuân thủ.
+Under GDPR, pseudonymized data can still be personal data when attributable to a natural person via additional information. Organizations must assess processing bases, controller/processor roles, notice obligations, data subject rights, and impact assessment requirements where applicable. Specific requirements must be verified against applicable law and organizational legal counsel; never conclude that swapping an email for a random string alone achieves compliance.
 
-## 6. Bảo vệ bảng mapping và khóa pseudonym
+## 6. Protecting Mapping Tables and Pseudonym Keys
 
-Nếu hệ thống có mapping từ pseudonymous subject sang internal principal, đây là dữ liệu có độ nhạy cao.
+If a system maintains mappings from pseudonymous subjects to internal principals, that data is highly sensitive.
 
-Các biện pháp:
+Controls:
 
-1. **Tách quyền:** resource server thông thường chỉ cần subject đã xác thực; không cần quyền đọc mapping toàn cục.
-2. **Least privilege:** chỉ identity service hoặc quy trình nghiệp vụ được phê duyệt mới có thể tra mapping.
-3. **Mã hóa khi lưu:** bảo vệ database, backup, snapshot và bản export.
-4. **Audit access:** ghi nhận ai truy cập mapping, mục đích, thời điểm và kết quả; không log dữ liệu nhạy cảm không cần thiết.
-5. **Tách môi trường:** key và mapping của development, staging, production không dùng chung.
-6. **Bảo vệ khóa HMAC:** lưu trong KMS/HSM hoặc secret manager phù hợp; hạn chế quyền sử dụng và rotation.
-7. **Không đưa mapping vào token:** token chỉ mang pseudonymous subject; không mang internal principal ID hoặc bảng liên kết.
-8. **Retention có chủ đích:** xóa hoặc hạn chế mapping khi hết mục đích, đồng thời xử lý các yêu cầu lưu trữ bắt buộc và audit theo chính sách.
+1. **Separation of privileges:** ordinary resource servers need only the verified subject; they do not need global mapping read permissions.
+2. **Least privilege:** only the identity service or approved workflows may query mappings.
+3. **Encryption at rest:** protect databases, backups, snapshots, and exports.
+4. **Access auditing:** record who accessed mappings, purpose, timestamp, and outcome; avoid logging unnecessary sensitive data.
+5. **Environment isolation:** never share keys or mappings across development, staging, and production.
+6. **HMAC key protection:** store keys in KMS/HSM or an appropriate secret manager; restrict usage permissions and enforce rotation.
+7. **Keep mappings out of tokens:** tokens carry only the pseudonymous subject, never internal principal IDs or linking tables.
+8. **Intentional retention:** delete or restrict mappings when purposes end, while handling mandatory retention and audits per policy.
 
-### Quản lý HMAC key rotation
+### Managing HMAC Key Rotation
 
-Nếu subject được tính trực tiếp từ HMAC, thay khóa sẽ tạo pseudonym mới. Có thể quản lý phiên bản khóa:
+If subjects are computed directly from HMAC, changing the key produces new pseudonyms. Key versions can be tracked:
 
 ~~~text
 subject format: ps_v2_<base64url-hmac>
@@ -231,22 +231,22 @@ key version: v2
 scope: issuer + sector
 ~~~
 
-Tuy nhiên, không nên tự ý chuyển subject của tất cả người dùng ngay khi xoay khóa. Cần xác định:
+However, do not abruptly change every user's subject upon rotating keys. Determine:
 
-- Có cần giữ khả năng tra cứu subject cũ trong thời gian chuyển tiếp không?
-- Có thể tính subject mới từ principal nội bộ không?
-- Token cũ còn hiệu lực bao lâu?
-- Database và cache có hỗ trợ alias cũ/mới không?
-- Các hệ thống audit có cần giữ subject cũ để tra cứu lịch sử không?
-- Có rủi ro hai phiên bản key cùng tạo ra mapping không nhất quán không?
+- Must old subjects remain resolvable during a transition period?
+- Can new subjects be recomputed from internal principals?
+- How long do old tokens remain valid?
+- Do databases and caches support old/new aliases?
+- Do audit systems need old subjects to query historical events?
+- Is there a risk of two key versions creating inconsistent mappings?
 
-Một phương án là lưu mapping giữa principal, sector và subject version; phát hành subject mới cho token mới, chấp nhận subject cũ trong khoảng chuyển đổi có giới hạn, rồi loại bỏ theo kế hoạch. Việc giữ alias phải có mục đích và thời hạn, không biến thành liên kết vĩnh viễn không kiểm soát.
+One pattern stores mappings across principal, sector, and subject version—issuing new subjects for new tokens, accepting old subjects during a bounded transition window, and retiring them on schedule. Keeping aliases must have a clear purpose and expiration, not become permanent uncontrolled linkage.
 
-## 7. Dùng subject trong authorization và multi-tenant
+## 7. Using Subjects in Authorization and Multi-Tenant Systems
 
-Subject giả danh xác định chủ thể trong phạm vi issuer; nó không tự xác định tenant hoặc quyền trên dữ liệu.
+A pseudonymous subject identifies the principal within an issuer's scope; it does not establish tenant context or data permissions on its own.
 
-Một quyết định truy cập có thể cần các yếu tố:
+An access decision may require these factors:
 
 ~~~text
 verified issuer
@@ -257,7 +257,7 @@ verified issuer
 + requested action
 ~~~
 
-Ví dụ API nhận token đã xác minh:
+Example token received and verified by an API:
 
 ~~~json
 {
@@ -269,44 +269,44 @@ Ví dụ API nhận token đã xác minh:
 }
 ~~~
 
-API cần kiểm tra:
+The API must verify:
 
-- Chữ ký, issuer, audience, thời gian và token profile hợp lệ.
-- `sub` được diễn giải trong namespace của `iss`.
-- `tenant_id` (nếu có) được issuer tin cậy phát hành và đúng policy; hoặc tenant được xác định qua membership server-side.
-- Chủ thể có quyền `orders:read` trong tenant đó.
-- Truy vấn dữ liệu được ràng buộc bằng tenant context đã xác thực.
+- Signature, issuer, audience, timestamps, and token profile are valid.
+- `sub` is interpreted within `iss`'s namespace.
+- `tenant_id` (if present) was issued by a trusted issuer and matches policy, or the tenant is resolved via server-side membership.
+- The principal holds `orders:read` permission within that tenant.
+- Data queries are scoped by the authenticated tenant context.
 
-Không dùng subject làm tenant ID. Không dùng tenant ID để thay subject. Không giả định một người dùng chỉ thuộc một tenant. Nếu cùng người dùng có nhiều tenant membership, policy phải xác định tenant đang hoạt động cho từng request.
+Never use subject as tenant ID. Never use tenant ID in place of subject. Never assume a user belongs to only one tenant. When the same user holds multiple tenant memberships, policy must establish the active tenant for each request.
 
-### Tránh liên kết subject giữa các issuer
+### Avoiding Cross-Issuer Subject Collisions
 
-Hai issuer có thể cấp cùng `sub`, hoặc một issuer có thể cấp subject theo pairwise sector. Khóa dữ liệu nên chứa namespace:
+Two issuers can issue the same `sub`, or one issuer can issue subjects per pairwise sector. Data keys should include a namespace:
 
 ~~~text
 principal_key = (issuer_id, subject_type, subject_value)
 ~~~
 
-Nếu cần liên kết tài khoản giữa hai issuer, hãy thực hiện qua quy trình account linking được xác thực, có sự đồng ý/căn cứ xử lý và audit phù hợp. Không tự ghép hai tài khoản vì email trùng nhau hoặc vì chuỗi `sub` giống nhau.
+If accounts must be linked across two issuers, do so via an authenticated account-linking workflow with appropriate consent/processing basis and auditing. Never merge two accounts merely because emails match or `sub` strings look identical.
 
-## 8. Bảo vệ subject trong log, metric và trace
+## 8. Protecting Subjects in Logs, Metrics, and Traces
 
-Subject giả danh vẫn có thể theo dõi hành vi của một người theo thời gian. Vì vậy, không nên đưa `sub` vào mọi hệ thống telemetry một cách mặc định.
+Pseudonymous subjects can still track a person's behavior over time. Therefore, do not send `sub` to every telemetry system by default.
 
-| Kênh | Khuyến nghị |
+| Channel | Recommendation |
 | --- | --- |
-| Application log | Chỉ ghi khi cần điều tra; dùng tham chiếu có phạm vi và quyền truy cập hạn chế |
-| Security audit event | Ghi pseudonymous subject hoặc reference cần thiết, issuer alias, action và outcome |
-| Metrics | Không dùng `sub` làm label; dùng outcome, service, client class và enum giới hạn |
-| Distributed trace | Không thêm `sub` vào span/baggage mặc định; dùng correlation ID ngẫu nhiên của request |
-| Error response | Không trả subject, mapping hoặc thông tin tài khoản nội bộ cho client |
-| Analytics | Ưu tiên dữ liệu tổng hợp; giới hạn khả năng liên kết chéo mục đích |
+| Application logs | Log only when needed for investigation; use scoped references with restricted access |
+| Security audit events | Record pseudonymous subjects or necessary references, issuer alias, action, and outcome |
+| Metrics | Never use `sub` as a label; use outcome, service, client class, and bounded enums |
+| Distributed traces | Do not add `sub` to spans/baggage by default; use random request correlation IDs |
+| Error responses | Never return subjects, mappings, or internal account info to clients |
+| Analytics | Prefer aggregated data; limit cross-purpose linkability |
 
-Nếu cần một mã correlation ổn định cho điều tra, tạo reference riêng cho mục đích audit thay vì tái sử dụng `sub` toàn cục. Reference này vẫn cần kiểm soát truy cập và retention. Không băm `sub` bằng SHA-256 rồi cho rằng kết quả đã vô danh; nếu input có thể đoán được, hash có thể bị dò và vẫn cho phép liên kết.
+If investigations need a stable correlation ID, derive a dedicated audit reference rather than reusing global `sub`. That reference still requires access controls and retention limits. Never hash `sub` with SHA-256 and assume the output is anonymous; if inputs are guessable, hashes can be brute-forced and still allow linking.
 
-## 9. Ví dụ Java: tạo subject HMAC theo sector
+## 9. Java Example: Generating Sector-Scoped HMAC Subjects
 
-Ví dụ dưới đây minh họa HMAC-SHA-256 với secret do hệ thống quản lý. Trong production, key phải lấy từ KMS/HSM hoặc secret manager, không hardcode trong source code, file cấu hình được commit hoặc token.
+The example below illustrates HMAC-SHA-256 with a system-managed secret. In production, keys must come from KMS/HSM or a secret manager—never hardcoded in source code, committed config files, or tokens.
 
 ~~~java
 import javax.crypto.Mac;
@@ -353,28 +353,28 @@ final class PseudonymousSubjectFactory {
 }
 ~~~
 
-Byte `\u0000` phân tách các thành phần đầu vào để tránh nhập nhằng khi ghép chuỗi. Phiên bản `v1` giúp nhận biết quy tắc/key version. Giá trị `internalSubject` phải đến từ identity store đáng tin, không lấy từ request chưa xác thực.
+The `\u0000` byte separates input components to prevent ambiguity during string concatenation. The `v1` prefix identifies the rule/key version. `internalSubject` must come from a trusted identity store, never from an unauthenticated request.
 
-Đoạn code không giải quyết việc quản lý key, mapping, rotation hoặc xóa dữ liệu. Nó chỉ minh họa phép tính. Nếu dùng pairwise subject theo OIDC, hãy tuân theo chuẩn và cấu hình sector của provider; không tự triển khai thuật toán rồi tuyên bố tương thích OIDC nếu chưa đáp ứng đầy đủ quy tắc.
+This snippet does not address key management, mappings, rotation, or data deletion—it only illustrates the computation. If using OIDC pairwise subjects, follow the specification and provider sector configuration; do not implement a custom algorithm and claim OIDC compliance without meeting all requirements.
 
-## 10. Kiểm thử pseudonymous subject
+## 10. Testing Pseudonymous Subjects
 
-Test cần chứng minh subject có tính ổn định trong phạm vi được thiết kế, khác nhau giữa các phạm vi cần tách và không tiết lộ PII.
+Tests must prove subjects are stable within their designed scope, distinct across separated scopes, and do not leak PII.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Cùng issuer, sector và principal tạo subject hai lần | Kết quả ổn định |
-| Cùng principal nhưng sector khác nhau | Subject khác nhau nếu policy pairwise yêu cầu |
-| Cùng principal nhưng issuer khác nhau | Namespace/pseudonym không bị trộn |
-| Principal khác nhau cùng sector | Subject khác nhau với xác suất va chạm không đáng kể |
-| Subject không chứa email/tên/số điện thoại | Không lộ PII trực tiếp |
-| Key version thay đổi | Subject mới được quản lý theo migration/alias policy |
-| Token issuer không tin cậy | Không sử dụng `sub` để tra principal |
-| Subject trùng nhưng issuer khác | Không coi là cùng principal |
-| Client cố gửi `X-Subject` hoặc `X-User-Id` | Không ghi đè danh tính đã xác thực |
-| Mapping service không truy cập được | Fail theo policy; không fallback sang email hoặc dữ liệu client tự gửi |
+| Same issuer, sector, and principal generating subject twice | Stable output |
+| Same principal across different sectors | Distinct subjects if pairwise policy requires |
+| Same principal across different issuers | Namespaces/pseudonyms do not mix |
+| Different principals in the same sector | Distinct subjects with negligible collision probability |
+| Subject contains no email/name/phone | No direct PII leakage |
+| Key version changes | New subjects managed per migration/alias policy |
+| Untrusted token issuer | `sub` not used to look up principals |
+| Matching subject string from different issuers | Not treated as the same principal |
+| Client attempts to send `X-Subject` or `X-User-Id` | Does not override authenticated identity |
+| Mapping service unavailable | Fails per policy; does not fall back to email or client-sent data |
 
-### Ví dụ unit test
+### Unit Test Example
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -434,79 +434,79 @@ class PseudonymousSubjectFactoryTest {
 }
 ~~~
 
-Test cuối chỉ minh họa rằng output không chứa chuỗi đầu vào trực tiếp; nó không chứng minh output không thể bị tái nhận diện hoặc không thể liên kết. Bộ test production cần dùng key fixture riêng, kiểm tra mapping authorization, key rotation, access control và log/metric leakage. Không dùng dữ liệu cá nhân thật trong test.
+The final test only shows that the output does not contain the input string literally; it does not prove the output cannot be re-identified or linked. Production test suites must use dedicated key fixtures and verify mapping authorization, key rotation, access controls, and log/metric leakage. Never use real personal data in tests.
 
-### Kiểm thử log và telemetry
+### Testing Logs and Telemetry
 
-- Capture log trong test khi refresh/access token được xác minh; kiểm tra không có token nguyên văn.
-- Kiểm tra metric registry không có tag `sub`, email, `user_id` hoặc family ID.
-- Kiểm tra trace exporter không nhận raw token hoặc subject toàn cục ngoài policy.
-- Kiểm tra audit event chỉ có trường được phê duyệt và reference đúng phạm vi.
-- Kiểm tra subject của issuer A không bị tra cứu bằng namespace issuer B.
-- Kiểm tra mapping service yêu cầu quyền phù hợp và ghi audit cho truy cập nhạy cảm.
+- Capture logs during tests while access/refresh tokens are verified; verify no verbatim tokens appear.
+- Verify the metric registry contains no `sub`, email, `user_id`, or family ID tags.
+- Verify trace exporters receive no raw tokens or global subjects outside policy.
+- Verify audit events contain only approved fields and properly scoped references.
+- Verify a subject from issuer A cannot be queried under issuer B's namespace.
+- Verify the mapping service enforces required permissions and audits sensitive accesses.
 
-## 11. Vòng đời tài khoản và subject
+## 11. Account Lifecycle and Subjects
 
-Subject cần được quản lý xuyên suốt vòng đời tài khoản:
+Subjects must be governed across the entire account lifecycle:
 
-- **Tạo tài khoản:** cấp subject ổn định theo issuer/sector và lưu mapping nếu cần.
-- **Đổi email/tên:** không thay subject chỉ vì thuộc tính hồ sơ thay đổi.
-- **Đổi tenant hoặc sector:** xác định có cần subject mới hay không theo phạm vi và mục đích.
-- **Hợp nhất tài khoản:** dùng quy trình account linking; không tự thay subject cũ bằng subject của tài khoản khác mà không migration/audit.
-- **Khóa tài khoản:** vô hiệu hóa phiên/token theo policy; subject không trở thành quyền truy cập.
-- **Xóa tài khoản:** xử lý mapping, token, log và dữ liệu còn lưu theo retention/legal hold; không tái sử dụng subject cho người khác.
-- **Khôi phục tài khoản:** xác minh chủ thể và quyết định giữ hay cấp lại subject theo policy; không dựa vào email cũ làm bằng chứng duy nhất.
+- **Account creation:** issue stable subjects per issuer/sector and store mappings if needed.
+- **Email/name change:** never change subjects merely because profile attributes change.
+- **Tenant or sector change:** determine whether a new subject is needed based on scope and purpose.
+- **Account merge:** use an account-linking workflow; never overwrite an old subject with another account's subject without migration and auditing.
+- **Account lock:** invalidate sessions/tokens per policy; subjects do not grant access.
+- **Account deletion:** handle mappings, tokens, logs, and retained data per retention/legal holds; never reuse a deleted subject for someone else.
+- **Account recovery:** verify the subject and decide whether to keep or re-issue the subject per policy; never rely on old email addresses as sole proof.
 
-Nếu subject bị thay đổi, token cũ có thể vẫn còn hiệu lực trong thời hạn của nó. Cần thu hồi phiên hoặc token phù hợp, cập nhật cache và quan hệ quyền để tránh hai subject cùng đại diện cho một principal trong khoảng chuyển tiếp không kiểm soát.
+If a subject changes, existing tokens may still remain valid within their lifetimes. Revoke appropriate sessions or tokens, update caches, and refresh permission links to prevent two subjects from representing one principal during an uncontrolled transition window.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt email vào `sub` | PII xuất hiện ở mọi nơi nhận token | Dùng subject opaque |
-| Dùng `sub` mà bỏ `iss` | Đụng định danh giữa các issuer | Khóa theo `(iss, sub)` |
-| Dùng một subject toàn cục cho mọi client | Các bên dễ liên kết hoạt động | Cân nhắc pairwise subject |
-| Hash email thuần | Có thể dò bằng từ điển | HMAC với secret hoặc random mapping |
-| Cho rằng pseudonym là anonymous | Đánh giá sai nghĩa vụ bảo vệ dữ liệu | Đánh giá khả năng tái nhận diện và dữ liệu phụ trợ |
-| Dùng subject làm tenant ID | Sai ranh giới định danh và dữ liệu | Tách subject, tenant và authorization |
-| Ghi `sub` vào mọi metric label | Cardinality cao và theo dõi người dùng | Metric chỉ dùng nhãn enum |
-| Cho resource server đọc mapping toàn cục | Tăng nguy cơ tái nhận diện | Tách service và least privilege |
-| Xoay HMAC key không có kế hoạch | Subject đổi hàng loạt, mất liên kết dữ liệu | Versioning, migration và alias có thời hạn |
-| Tái sử dụng subject sau khi xóa tài khoản | Audit và tham chiếu lịch sử bị nhập nhằng | Không tái sử dụng subject |
-| Tin `sub` từ request/header | Client có thể giả mạo danh tính | Chỉ lấy từ token đã xác minh |
+| Putting email in `sub` | PII appears everywhere tokens travel | Use opaque subjects |
+| Using `sub` without `iss` | Identifier collisions across issuers | Key by `(iss, sub)` |
+| One global subject across all clients | Parties can easily correlate activities | Consider pairwise subjects |
+| Plain hashing of emails | Vulnerable to dictionary attacks | HMAC with secret or random mappings |
+| Treating pseudonyms as anonymous | Misjudges data protection obligations | Assess re-identifiability and auxiliary data |
+| Using subject as tenant ID | Confuses identity and data boundaries | Separate subject, tenant, and authorization |
+| Logging `sub` in all metric labels | High cardinality and user tracking | Use enum-only metric labels |
+| Letting resource servers read global mappings | Increases re-identification risk | Isolate service and enforce least privilege |
+| Unplanned HMAC key rotation | Mass subject changes breaking data links | Versioning, migration, and time-bound aliases |
+| Reusing subjects after account deletion | Corrupts audit trails and historical references | Never reuse subjects |
+| Trusting `sub` from requests/headers | Clients can spoof identities | Take subject only from verified tokens |
 
-## 13. Checklist thiết kế và compliance
+## 13. Design and Compliance Checklist
 
-- [ ] `sub` không chứa PII trực tiếp hoặc ID nội bộ có thể suy đoán.
-- [ ] Subject được diễn giải cùng namespace `iss`.
-- [ ] Public/pairwise subject được chọn theo nhu cầu liên kết thực tế.
-- [ ] Sector identifier được cấu hình đúng theo OIDC provider.
-- [ ] Subject ổn định trong phạm vi cần thiết và không tái sử dụng.
-- [ ] Pseudonymization không bị hiểu nhầm là anonymization.
-- [ ] Có mục đích xử lý, căn cứ và thời hạn lưu trữ rõ ràng.
-- [ ] Mapping và HMAC key được bảo vệ, tách quyền và audit.
-- [ ] Không phát hành internal principal ID hoặc mapping vào token.
-- [ ] Tenant, subject, audience và scope được kiểm tra riêng.
-- [ ] Log, metric và trace không chứa token hoặc định danh không cần thiết.
-- [ ] Có quy trình key rotation, account linking, account deletion và subject migration.
-- [ ] Có test ổn định, pairwise scope, namespace issuer và chống rò rỉ PII.
-- [ ] Có quy trình xử lý yêu cầu của chủ thể dữ liệu và sự cố lộ mapping.
+- [ ] `sub` contains no direct PII or guessable internal IDs.
+- [ ] Subjects are interpreted within the `iss` namespace.
+- [ ] Public/pairwise subjects are chosen based on genuine linking needs.
+- [ ] Sector identifiers are configured accurately per the OIDC provider.
+- [ ] Subjects are stable within required scopes and never reused.
+- [ ] Pseudonymization is not mistaken for anonymization.
+- [ ] Processing purposes, legal bases, and retention periods are clearly defined.
+- [ ] Mappings and HMAC keys are protected, privilege-separated, and audited.
+- [ ] Internal principal IDs and mappings are never issued inside tokens.
+- [ ] Tenant, subject, audience, and scope are checked separately.
+- [ ] Logs, metrics, and traces contain no tokens or unnecessary identifiers.
+- [ ] Processes exist for key rotation, account linking, account deletion, and subject migration.
+- [ ] Tests cover stability, pairwise scope, issuer namespacing, and PII leak prevention.
+- [ ] Processes exist to handle data subject requests and mapping exposure incidents.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `sub` là định danh subject trong phạm vi issuer; luôn xét cùng `iss`.
-- Pairwise subject giúp hạn chế liên kết người dùng giữa các sector/client, nhưng không ngăn mọi hình thức suy luận danh tính.
-- Pseudonymization giảm nhận diện trực tiếp; dữ liệu vẫn có thể là dữ liệu cá nhân nếu có thể tái nhận diện.
-- Random mapping và HMAC scoped là hai cách phổ biến, mỗi cách có yêu cầu vận hành riêng.
-- Không dùng email hash thuần, raw subject làm metric label hoặc mapping toàn cục không kiểm soát.
-- Subject không thay thế tenant context, scope, role hoặc authorization.
-- Quyền truy cập mapping và khóa pseudonym phải được bảo vệ như tài sản nhạy cảm.
+- `sub` is an issuer-scoped subject identifier; always pair it with `iss`.
+- Pairwise subjects help restrict independent RPs/sectors from linking users, though they do not prevent every form of identity inference.
+- Pseudonymization reduces direct identifiability; data can still be personal data if re-identifiable.
+- Random mappings and scoped HMAC are two common patterns, each with distinct operational requirements.
+- Never use plain email hashes, raw subjects as metric labels, or uncontrolled global mappings.
+- Subjects do not replace tenant context, scope, role, or authorization.
+- Access to mapping tables and pseudonym keys must be protected as sensitive assets.
 
-### Tiêu chuẩn tham khảo
+### Reference Standards
 
-- **OpenID Connect Core 1.0:** Subject Identifier Types, public và pairwise subject identifiers.
-- **RFC 7519 — JSON Web Token:** claim `sub` và `iss`.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** subject và các claim trong JWT access token.
-- **GDPR, Article 4(5):** khái niệm pseudonymisation và thông tin bổ sung cần được giữ riêng.
-- **GDPR, Article 25 và 32:** data protection by design/default và bảo mật xử lý.
-- **NIST Privacy Framework:** quản trị rủi ro quyền riêng tư trong vòng đời dữ liệu.
+- **OpenID Connect Core 1.0:** Subject Identifier Types, public and pairwise subject identifiers.
+- **RFC 7519 — JSON Web Token:** `sub` and `iss` claims.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** subject and claims in JWT access tokens.
+- **GDPR, Article 4(5):** definition of pseudonymisation and keeping additional information separate.
+- **GDPR, Articles 25 and 32:** data protection by design/default and security of processing.
+- **NIST Privacy Framework:** managing privacy risks across the data lifecycle.

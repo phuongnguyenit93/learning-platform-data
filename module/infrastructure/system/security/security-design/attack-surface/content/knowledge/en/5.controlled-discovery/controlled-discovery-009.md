@@ -1,146 +1,146 @@
-# Rà soát URL từ kho lưu trữ (Archive URL review)
+# Archive URL review
 
-Rà soát URL từ kho lưu trữ là kỹ thuật khám phá thụ động, sử dụng các bản ghi và bản chụp trang web được lưu lại theo thời gian để tìm hiểu những đường dẫn mà một tên miền từng công bố. Kết quả có thể cho thấy endpoint cũ, API phiên bản trước, trang quản trị, tệp tài liệu, luồng đăng nhập, tham số URL và các hostname từng được sử dụng.
+Archive URL review is a passive discovery technique that uses historical web records and snapshots stored over time to identify paths a domain previously published. Results can reveal legacy endpoints, prior API versions, administrative pages, documentation files, login flows, URL parameters, and hostnames formerly used.
 
-Trong đánh giá bề mặt tấn công, những URL lịch sử có giá trị vì chúng phản ánh dấu vết triển khai qua nhiều giai đoạn. Một ứng dụng có thể đã loại bỏ một chức năng nhưng URL vẫn còn trong tài liệu, liên kết ngoài hoặc bản ghi archive. Một endpoint không còn được quảng bá có thể vẫn tồn tại trong môi trường hiện tại. Ngược lại, một URL có trong archive không chứng minh endpoint vẫn hoạt động hoặc còn thuộc quyền quản lý của tổ chức.
+In attack surface assessments, historical URLs are valuable because they reflect deployment footprints across multiple phases. An application may have removed a feature while its URL remains in documentation, external links, or archive records. An endpoint no longer advertised may still exist in the current environment. Conversely, a URL existing in an archive does not prove the endpoint is still active or remains under the organization's control.
 
-Rà soát cần có phạm vi được phê duyệt, giới hạn rõ ràng và cách xử lý dữ liệu phù hợp. Mục tiêu là lập danh sách ứng viên để chủ sở hữu xác minh, tìm tài sản bị bỏ quên và cập nhật bản đồ bề mặt tấn công. Việc khám phá từ archive không phải là cho phép truy cập vào mọi URL được tìm thấy, tải hàng loạt nội dung nhạy cảm hoặc kiểm thử khai thác endpoint.
+Reviews require an approved scope, clear limits, and appropriate data handling. The goal is to build a candidate list for owner verification, locate forgotten assets, and update the attack surface map. Discovering URLs from archives does not authorize accessing every URL found, bulk-downloading sensitive content, or testing endpoint exploitation.
 
-Bài học này trình bày cách xác định phạm vi, chọn nguồn archive, truy vấn và thu thập URL, chuẩn hóa dữ liệu, phân loại endpoint và tham số, đánh giá độ tin cậy, xác minh an toàn, ưu tiên phát hiện, lưu bằng chứng và theo dõi thay đổi.
+This lesson covers defining scope, choosing archive sources, querying and collecting URLs, normalizing data, classifying endpoints and parameters, assessing confidence, safely verifying state, prioritizing findings, preserving evidence, and tracking changes.
 
-## 1. Archive URL review là gì?
+## 1. What is archive URL review?
 
-**Archive URL review** là quá trình tìm kiếm, phân tích và xác minh các URL lịch sử được ghi nhận bởi dịch vụ lưu trữ web hoặc nguồn dữ liệu lịch sử có thẩm quyền. Các nguồn này có thể lưu URL đã được crawler phát hiện, thời điểm thu thập, mã phản hồi, loại nội dung, fingerprint nội dung và bản chụp của trang.
+**Archive URL review** is the process of searching, analyzing, and verifying historical URLs recorded by web archiving services or authoritative historical data sources. These sources can store crawler-discovered URLs, capture timestamps, response codes, content types, content fingerprints, and page snapshots.
 
-Rà soát URL lịch sử có thể giúp trả lời:
+Reviewing historical URLs helps answer:
 
-- Những hostname và đường dẫn nào từng được công bố?
-- API hoặc giao diện nào từng tồn tại?
-- Các phiên bản cũ của ứng dụng đã dùng route hoặc tham số nào?
-- Có trang quản trị, debug, tài liệu hoặc chức năng thử nghiệm từng được đưa ra Internet không?
-- Có endpoint cũ liên quan đến upload, export, tìm kiếm, đăng nhập hoặc tích hợp không?
-- Những URL nào cần được chủ sở hữu xác minh trong hệ thống hiện tại?
-- Bề mặt tấn công đã thay đổi ra sao giữa các giai đoạn phát hành?
+- Which hostnames and paths were previously published?
+- Which APIs or interfaces previously existed?
+- Which routes or parameters did earlier application versions use?
+- Were admin, debug, documentation, or test features ever exposed to the Internet?
+- Are there legacy endpoints related to upload, export, search, login, or integrations?
+- Which URLs should owners verify in the current system?
+- How has the attack surface changed across release phases?
 
-Archive chỉ là một nguồn bằng chứng lịch sử. Bản ghi có thể không đầy đủ, trùng lặp, bị lỗi hoặc được thu thập khi trang chuyển hướng. Snapshot có thể khác nội dung hiện tại do phiên bản, vị trí địa lý, cookie, cache hoặc quyền truy cập. Do đó, cần tách biệt ba trạng thái:
+Archives are solely a historical evidence source. Records may be incomplete, duplicated, erroneous, or captured during page redirects. Snapshots may differ from current content due to versioning, geography, cookies, caches, or access controls. Therefore, separate three states:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Được ghi nhận trong archive | Có bản ghi URL hoặc snapshot trong nguồn lịch sử |
-| Được xác minh hiện tại | Có bằng chứng an toàn cho thấy URL hoặc tài nguyên tương ứng hiện còn tồn tại |
-| Được xác nhận thuộc phạm vi | Chủ sở hữu hoặc bằng chứng quản lý xác nhận tài sản thuộc hệ thống đang đánh giá |
+| Recorded in archive | URL record or snapshot exists in historical source |
+| Currently verified | Safe evidence shows the URL or corresponding resource currently still exists |
+| Confirmed in scope | Owner or management evidence confirms the asset belongs to the assessed system |
 
-Một URL chỉ được coi là phát hiện hiện tại sau khi có bước xác minh phù hợp. Một URL lịch sử không còn hoạt động vẫn có giá trị để hiểu thay đổi kiến trúc, nhưng không nên được báo cáo như một endpoint đang phơi lộ.
+A URL should be treated as a current finding only after an appropriate verification step. A historical URL that is no longer active remains valuable for understanding architectural changes, yet should not be reported as an exposed endpoint.
 
-## 2. Khi nào nên sử dụng nguồn archive?
+## 2. When should archive sources be used?
 
-Nguồn archive đặc biệt hữu ích khi đánh giá cần hiểu lịch sử công bố của một ứng dụng hoặc tên miền. Các trường hợp thường gặp:
+Archive sources are particularly useful when an assessment needs to understand the publication history of an application or domain. Common cases include:
 
-- Chuẩn bị kiểm kê bề mặt tấn công cho một ứng dụng đã vận hành lâu năm.
-- Tìm endpoint cũ sau khi tái cấu trúc hoặc thay đổi phiên bản API.
-- Đối chiếu danh sách URL hiện tại với các route từng được công bố.
-- Kiểm tra hostname và đường dẫn từng xuất hiện trong tài liệu công khai.
-- Rà soát chức năng thử nghiệm hoặc trang quản trị đã bị bỏ quên.
-- Xác định các URL cũ có thể còn được liên kết từ trang khác.
-- Hỗ trợ đánh giá thay đổi trước và sau khi chuyển nền tảng hoặc nhà cung cấp.
-- Chuẩn bị danh sách ứng viên để chủ sở hữu ứng dụng rà soát.
+- Preparing an attack surface inventory for a long-running application.
+- Locating legacy endpoints after refactoring or API versioning changes.
+- Reconciling current URL lists against previously published routes.
+- Checking hostnames and paths that previously appeared in public documentation.
+- Reviewing forgotten test functions or administrative pages.
+- Identifying old URLs that may still be linked from external pages.
+- Supporting change reviews before and after platform or provider migrations.
+- Preparing candidate lists for application owners to review.
 
-Archive không thay thế kiểm kê DNS, API gateway, cloud inventory, repository, tài liệu API hoặc dữ liệu runtime. Các nguồn này phản ánh trạng thái ở những góc nhìn khác nhau. Archive cho biết điều gì từng được quan sát từ bên ngoài; inventory và cấu hình hiện tại giúp xác định điều gì đang được quản lý; log runtime cho biết điều gì thực sự nhận lưu lượng.
+Archives do not replace DNS inventories, API gateways, cloud inventories, repositories, API documentation, or runtime data. Those sources reflect state from different angles. Archives show what was once observed externally; current inventory and configurations identify what is managed; runtime logs show what actually receives traffic.
 
-Không nên dùng archive làm nguồn duy nhất để xác nhận một endpoint đã bị xóa, một chức năng không còn tồn tại hoặc một hệ thống không còn thuộc phạm vi. Kết luận đó cần được đối chiếu với chủ sở hữu và dữ liệu hiện tại.
+Do not use archives as the sole source to confirm an endpoint was deleted, a feature no longer exists, or a system is out of scope. Those conclusions must be cross-checked with owners and current data.
 
-## 3. Xác định phạm vi và điều kiện cho phép
+## 3. Defining scope and authorization conditions
 
-Trước khi truy vấn, ghi rõ đối tượng được phép rà soát. Việc một tên miền có thể tìm thấy trên Internet không tự động chứng minh người đánh giá có quyền kiểm thử hệ thống liên quan.
+Before querying, explicitly document what is permitted for review. The fact that a domain can be found on the Internet does not automatically prove the assessor has permission to test related systems.
 
-### 3.1. Xác định tài sản mục tiêu
+### 3.1. Identifying target assets
 
-Phạm vi có thể bao gồm:
+Scope may include:
 
-- Tên miền gốc được tổ chức sở hữu.
-- Subdomain đã được xác nhận thuộc ứng dụng.
-- Hostname của API, tài liệu hoặc cổng người dùng.
-- Tên miền cũ vẫn thuộc quyền quản lý của tổ chức.
-- Tên miền hoặc hostname của môi trường staging nếu được cho phép.
-- Các hostname liên quan được chủ sở hữu xác nhận trong văn bản phạm vi.
+- Root domains owned by the organization.
+- Confirmed subdomains belonging to the application.
+- Hostnames for APIs, documentation, or user portals.
+- Legacy domains still under organizational control.
+- Staging environment domains or hostnames if authorized.
+- Related hostnames confirmed by owners in the scoping document.
 
-Với mỗi mục tiêu, ghi nhận tên chuẩn, chủ sở hữu, ứng dụng liên quan, môi trường và nguồn xác minh quyền kiểm soát. Nếu một hostname chuyển sang nhà cung cấp hoặc chủ sở hữu khác, cần xác minh quyền rà soát trước khi tiếp tục.
+For each target, record canonical name, owner, related application, environment, and source verifying control. If a hostname transitioned to another provider or owner, verify review authorization before proceeding.
 
-### 3.2. Ghi rõ phần bao gồm và loại trừ
+### 3.2. Specifying inclusions and exclusions
 
-Một phạm vi kiểm tra nên chỉ ra:
+A review scope should specify:
 
-| Thành phần | Nội dung cần xác định |
+| Component | Details to define |
 |---|---|
-| Domain | Tên miền gốc và hostname cụ thể được phép tìm kiếm |
-| Subdomain | Có bao gồm subdomain lịch sử, wildcard hoặc hostname cũ không? |
-| Thời gian | Khoảng thời gian archive cần xem xét |
-| Nguồn | Dịch vụ archive hoặc dữ liệu nội bộ được phép sử dụng |
-| Phương pháp | Truy vấn chỉ đọc, tải snapshot có chọn lọc hay xác minh URL hiện tại |
-| Giới hạn | Số truy vấn, tần suất, dung lượng và thời gian thực hiện |
-| Dữ liệu | Quy tắc xử lý thông tin cá nhân, secret và tài liệu nhạy cảm |
-| Ngoại lệ | Domain bên thứ ba, hệ thống không thuộc quyền quản lý và loại nội dung bị loại trừ |
-| Đầu mối | Chủ sở hữu, người phê duyệt và liên hệ khi phát hiện dữ liệu nhạy cảm |
+| Domain | Root domains and specific hostnames permitted for searching |
+| Subdomain | Whether historical subdomains, wildcards, or legacy hostnames are included |
+| Timeframe | Archive timeframe to examine |
+| Source | Permitted archive services or internal data sources |
+| Method | Read-only querying, selective snapshot download, or current URL verification |
+| Limits | Query count, frequency, volume, and execution duration |
+| Data | Rules for handling personal info, secrets, and sensitive documents |
+| Exclusions | Third-party domains, unmanaged systems, and excluded content types |
+| Contacts | Owner, approver, and contact when sensitive data is discovered |
 
-Nếu phạm vi chỉ cho phép thu thập URL từ archive, không mở rộng sang truy cập trực tiếp endpoint hiện tại. Nếu cần xác minh hiện trạng, phải có bước và giới hạn tương ứng trong phạm vi được phê duyệt.
+If scope authorizes only collecting URLs from archives, do not expand into directly accessing current endpoints. If current-state verification is needed, corresponding steps and limits must exist in the approved scope.
 
-### 3.3. Tôn trọng ranh giới bên thứ ba
+### 3.3. Respecting third-party boundaries
 
-Một ứng dụng có thể nhúng script, hình ảnh, font hoặc API từ nhà cung cấp khác. URL của những tài nguyên này có thể xuất hiện trong snapshot nhưng không vì thế trở thành tài sản thuộc tổ chức. Ghi nhận chúng là dependency hoặc tham chiếu bên ngoài, rồi xác minh chủ sở hữu trước khi đưa vào danh sách kiểm tra trực tiếp.
+An application may embed scripts, images, fonts, or APIs from external providers. URLs for these resources may appear in snapshots, yet that does not make them organizational assets. Record them as dependencies or external references, and verify ownership before adding them to direct testing lists.
 
-Không thử đăng nhập, gửi dữ liệu, thay đổi trạng thái hoặc chạy kiểm thử trên endpoint của bên thứ ba nếu chưa có sự cho phép riêng.
+Do not attempt logins, submit data, alter state, or run tests on third-party endpoints without separate authorization.
 
-## 4. Nguồn dữ liệu archive
+## 4. Archive data sources
 
 ### 4.1. Internet Archive Wayback Machine
 
-Wayback Machine lưu các bản chụp trang web theo thời gian. Có thể tìm kiếm theo URL hoặc dùng chỉ mục CDX để thu thập metadata về các URL đã được ghi nhận.
+The Wayback Machine stores web page snapshots over time. One can search by URL or use the CDX index to gather metadata on recorded URLs.
 
-Một bản ghi CDX thường có các trường:
+A CDX record typically includes these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| original | URL ban đầu được crawler ghi nhận |
-| timestamp | Thời điểm snapshot được tạo |
-| statuscode | Mã phản hồi được ghi lại |
-| mimetype | Loại nội dung |
-| digest | Fingerprint nội dung trong hệ thống archive |
-| length | Kích thước bản ghi hoặc nội dung theo định dạng nguồn |
+| original | Original URL recorded by the crawler |
+| timestamp | Time the snapshot was created |
+| statuscode | Recorded response code |
+| mimetype | Content type |
+| digest | Content fingerprint in the archive system |
+| length | Record or content size per source format |
 
-Các trường có thể khác nhau theo nguồn, truy vấn và định dạng trả về. Không giả định mọi bản ghi đều có đầy đủ metadata.
+Fields can vary by source, query, and output format. Do not assume every record contains complete metadata.
 
 ### 4.2. Common Crawl
 
-Common Crawl cung cấp các tập dữ liệu crawl web và chỉ mục có thể dùng để tìm URL lịch sử. Dữ liệu được tổ chức theo từng đợt crawl; kết quả phụ thuộc thời gian thu thập, phạm vi crawler và chính sách của tập dữ liệu.
+Common Crawl provides web crawl datasets and indexes usable for finding historical URLs. Data is organized by crawl runs; results depend on collection timing, crawler scope, and dataset policies.
 
-Khi dùng Common Crawl:
+When using Common Crawl:
 
-- Ghi lại tên hoặc mã của crawl index.
-- Lưu thời điểm crawl và nguồn chỉ mục.
-- Phân biệt URL được lập chỉ mục với nội dung snapshot có thể truy xuất.
-- Không xem một lần không tìm thấy là bằng chứng URL chưa từng tồn tại.
-- Tuân thủ điều kiện sử dụng và giới hạn truy vấn của dịch vụ.
+- Record the crawl index name or identifier.
+- Store crawl timestamp and index source.
+- Distinguish indexed URLs from retrievable snapshot content.
+- Do not treat a single absence as proof a URL never existed.
+- Comply with the service's terms of use and query limits.
 
-### 4.3. Nguồn lịch sử nội bộ
+### 4.3. Internal historical sources
 
-Ngoài archive công khai, tổ chức có thể có:
+Beyond public archives, organizations may possess:
 
-- Báo cáo attack surface từ các đợt đánh giá trước.
-- Log crawler và hệ thống kiểm kê URL.
-- Tài liệu API hoặc sơ đồ route cũ.
-- Kết quả kiểm thử bảo mật đã được phê duyệt.
-- Snapshot cấu hình reverse proxy, gateway hoặc CDN.
-- Ticket thay đổi và lịch sử phát hành.
+- Attack surface reports from prior assessments.
+- Crawler logs and URL inventory systems.
+- Legacy API documentation or route diagrams.
+- Approved security testing results.
+- Configuration snapshots of reverse proxies, gateways, or CDNs.
+- Change tickets and release history.
 
-Nguồn nội bộ cần được phân loại theo độ tin cậy, quyền truy cập và thời điểm tạo. Không trộn dữ liệu nội bộ nhạy cảm vào kho kết quả dùng chung nếu chưa được phép.
+Internal sources must be classified by confidence, access permissions, and creation time. Do not mix sensitive internal data into shared result stores without authorization.
 
-## 5. Thu thập URL từ archive
+## 5. Collecting URLs from archives
 
-Quy trình thu thập nên bắt đầu bằng truy vấn hẹp cho tên miền đã được phê duyệt, sau đó mở rộng có kiểm soát khi cần. Mục tiêu là thu được danh sách ứng viên có nguồn gốc rõ ràng, không phải tạo càng nhiều URL càng tốt.
+Collection should start with narrow queries for approved domains, then expand in a controlled manner as needed. The goal is obtaining a candidate list with clear provenance, not generating as many URLs as possible.
 
-### 5.1. Truy vấn CDX theo domain
+### 5.1. Querying CDX by domain
 
-Ví dụ truy vấn chỉ đọc cho một domain minh họa:
+Example read-only query for an illustrative domain:
 
 ~~~bash
 curl -G 'https://web.archive.org/cdx/search/cdx' \
@@ -151,432 +151,431 @@ curl -G 'https://web.archive.org/cdx/search/cdx' \
   --data-urlencode 'collapse=urlkey'
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Thay example.org bằng domain đã được cho phép.
-- Trường fl yêu cầu các metadata cần thiết cho rà soát.
-- Bộ lọc statuscode:200 chỉ lấy bản ghi có mã phản hồi 200 theo dữ liệu archive; không chứng minh URL hiện vẫn trả về 200.
-- collapse=urlkey giúp giảm các bản ghi lặp theo khóa URL trong kết quả phù hợp.
-- Truy vấn có thể cần phân trang hoặc giới hạn thời gian tùy quy mô dữ liệu.
+- Replace example.org with an authorized domain.
+- The `fl` field requests metadata needed for review.
+- The `statuscode:200` filter retrieves only records with a 200 status per archive data; it does not prove the URL currently still returns 200.
+- `collapse=urlkey` helps reduce duplicate records by URL key in matching results.
+- Queries may require pagination or date bounds depending on data volume.
 
-Không nên dùng truy vấn domain rộng trên các tên miền không nằm trong phạm vi. Nếu nguồn hỗ trợ lọc theo thời gian, loại nội dung hoặc hostname, hãy sử dụng các bộ lọc phù hợp để giảm dữ liệu không liên quan.
+Avoid broad domain queries on domains outside scope. If the source supports filtering by time, content type, or hostname, use appropriate filters to reduce irrelevant data.
 
-### 5.2. Tìm theo hostname
+### 5.2. Searching by hostname
 
-Khi cần bao gồm subdomain, xác định rõ cách truy vấn của nguồn. Một số dịch vụ hỗ trợ tìm kiếm theo domain và subdomain; một số chỉ khớp hostname chính xác hoặc cần wildcard. Kiểm tra cú pháp của nguồn trước khi kết luận phạm vi kết quả.
+When subdomains need inclusion, check how the source handles queries. Some services support domain-and-subdomain searches; others match exact hostnames or require wildcards. Verify source syntax before concluding result coverage.
 
-Ghi nhận riêng:
+Record separately:
 
-- Domain gốc.
-- Subdomain hiện được xác nhận.
-- Hostname lịch sử chưa rõ chủ sở hữu.
-- Hostname của nhà cung cấp hoặc nền tảng bên ngoài.
+- Root domain.
+- Currently confirmed subdomains.
+- Historical hostnames with unknown owners.
+- Hostnames of external providers or platforms.
 
-Không tự động thêm mọi hostname xuất hiện trong archive vào phạm vi trực tiếp.
+Do not automatically add every hostname appearing in archives into direct testing scope.
 
-### 5.3. Lưu nguồn và thời điểm
+### 5.3. Recording provenance and timestamp
 
-Mỗi tập kết quả cần có metadata của lần thu thập:
+Each result set needs collection metadata:
 
-- Người hoặc quy trình thực hiện.
-- Domain và điều kiện truy vấn.
-- Nguồn archive.
-- Thời điểm truy vấn.
-- Khoảng thời gian snapshot được yêu cầu.
-- Bộ lọc và cách phân trang.
-- Số bản ghi nhận được.
-- Lỗi, giới hạn hoặc kết quả không đầy đủ.
+- Operator or process executing collection.
+- Domain and query conditions.
+- Archive source.
+- Query timestamp.
+- Requested snapshot time range.
+- Filters and pagination approach.
+- Number of records received.
+- Errors, limits, or incomplete results.
 
-Lưu dữ liệu thô ở dạng chỉ đọc hoặc có kiểm soát phiên bản để có thể tái tạo quá trình phân tích. Không chỉnh sửa bản ghi gốc khi chuẩn hóa; lưu kết quả chuẩn hóa trong trường hoặc tập dữ liệu riêng.
+Store raw data in read-only or version-controlled form so analysis can be reproduced. Do not modify raw records during normalization; store normalized results in separate fields or datasets.
 
-## 6. Chuẩn hóa và khử trùng lặp URL
+## 6. Normalizing and deduplicating URLs
 
-Dữ liệu archive thường có nhiều biểu diễn của cùng một URL. Chuẩn hóa giúp so sánh và nhóm kết quả, nhưng cần bảo toàn URL gốc vì thay đổi nhỏ có thể làm thay đổi ý nghĩa của request.
+Archive data often contains multiple representations of the same URL. Normalization helps compare and group results, yet the raw URL must be preserved because minor changes can alter request semantics.
 
-### 6.1. Các bước chuẩn hóa
+### 6.1. Normalization steps
 
-Có thể tạo một khóa chuẩn hóa để so sánh:
+A comparison normalization key can be built by:
 
-1. Loại bỏ khoảng trắng thừa quanh bản ghi.
-2. Tách scheme, hostname, port, path, query và fragment.
-3. Chuẩn hóa hostname về dạng chữ thường và xử lý IDNA nhất quán.
-4. Loại bỏ port mặc định nếu không làm mất ý nghĩa nguồn.
-5. Loại bỏ fragment khi so sánh request tới server vì fragment thường chỉ được xử lý phía client.
-6. Chuẩn hóa cách biểu diễn ký tự percent-encoding một cách thận trọng.
-7. Giữ nguyên path và query gốc trong trường raw_url.
-8. Ghi riêng normalized_url và lý do của từng phép biến đổi.
+1. Trimming extra whitespace around records.
+2. Parsing scheme, hostname, port, path, query, and fragment.
+3. Lowercasing hostnames and handling IDNA consistently.
+4. Stripping default ports if doing so does not lose source meaning.
+5. Stripping fragments when comparing server requests, since fragments are typically client-side only.
+6. Cautiously normalizing percent-encoding representations.
+7. Preserving the original path and query in `raw_url`.
+8. Recording `normalized_url` separately along with rationale for each transformation.
 
-Không tự động đổi chữ hoa thành chữ thường trong path. Máy chủ có thể phân biệt /Admin với /admin. Không xóa dấu gạch chéo cuối, không giải mã hoặc mã hóa lại toàn bộ query, và không sắp xếp tham số nếu chưa biết hệ thống có coi thứ tự là có ý nghĩa hay không.
+Do not automatically lowercase paths. Servers may distinguish `/Admin` from `/admin`. Do not strip trailing slashes, decode or re-encode entire query strings, or sort parameters unless you know the system treats order as insignificant.
 
-### 6.2. Khử trùng lặp
+### 6.2. Deduplication
 
-Nên thực hiện nhiều mức khử trùng lặp:
+Deduplicate at multiple levels:
 
-- **Trùng chính xác:** raw URL giống nhau hoàn toàn.
-- **Trùng theo khóa URL:** cùng URL theo quy tắc của nguồn archive.
-- **Trùng nội dung:** các snapshot có cùng digest.
-- **Trùng route:** cùng hostname và path nhưng khác query hoặc thời điểm.
+- **Exact match:** identical raw URLs.
+- **URL-key match:** identical URLs per the archive source's rules.
+- **Content match:** snapshots sharing the same digest.
+- **Route match:** identical hostname and path yet differing query or timestamp.
 
-Không gộp các URL khác tham số thành một URL duy nhất. Tham số có thể biểu diễn chức năng hoặc đối tượng khác nhau. Giữ danh sách tham số và các biến thể trong tập dữ liệu liên kết.
+Do not collapse URLs with differing parameters into one single URL. Parameters can represent distinct functions or objects. Preserve parameter lists and variants in linked datasets.
 
-### 6.3. Ví dụ dữ liệu sau chuẩn hóa
+### 6.3. Example post-normalization data
 
-| Raw URL | Host | Path | Query keys | Ghi chú |
+| Raw URL | Host | Path | Query keys | Notes |
 |---|---|---|---|---|
-| https://example.org/docs?lang=vi | example.org | /docs | lang | Trang tài liệu |
-| https://example.org/api/v1/orders?id=123 | example.org | /api/v1/orders | id | URL có tham số định danh |
-| https://old.example.org/login | old.example.org | /login | — | Hostname lịch sử |
-| https://example.org/assets/app.js?v=4 | example.org | /assets/app.js | v | Tài nguyên tĩnh |
+| https://example.org/docs?lang=vi | example.org | /docs | lang | Documentation page |
+| https://example.org/api/v1/orders?id=123 | example.org | /api/v1/orders | id | URL with object ID parameter |
+| https://old.example.org/login | old.example.org | /login | — | Historical hostname |
+| https://example.org/assets/app.js?v=4 | example.org | /assets/app.js | v | Static asset |
 
-Các URL trên chỉ là ví dụ minh họa. Không dùng giá trị tham số trong ví dụ làm bằng chứng về dữ liệu thực tế.
+These URLs are illustrative examples only. Do not treat parameter values in examples as evidence of real data.
 
-## 7. Phân loại endpoint và chức năng
+## 7. Classifying endpoints and functions
 
-Sau khi chuẩn hóa, phân loại URL để xác định loại tài sản và câu hỏi cần đặt ra. Không suy ra lỗ hổng chỉ từ tên path.
+After normalization, classify URLs to determine asset types and questions to ask. Do not infer vulnerabilities solely from path names.
 
-| Nhóm | Dấu hiệu thường gặp | Câu hỏi rà soát |
+| Group | Common indicators | Review questions |
 |---|---|---|
-| Trang công khai | Trang nội dung, trang sản phẩm, tài liệu | Có thuộc ứng dụng hiện tại không? |
-| Xác thực và tài khoản | Login, logout, callback, reset, profile | Luồng xác thực cũ có còn được dùng không? |
-| API | Version, resource, endpoint dữ liệu | API có tài liệu và owner không? |
-| Quản trị | Portal, console, management route | Có còn hoạt động và được bảo vệ đúng không? |
-| Debug và vận hành | Health, metrics, status, diagnostics | Có lộ thông tin vận hành hoặc chỉ dành nội bộ không? |
-| Upload và import | Upload, attachment, import, media | Có kiểm soát loại tệp và quyền truy cập không? |
-| Export và báo cáo | Export, download, report | Có thể lộ dữ liệu hoặc bản xuất cũ không? |
-| Tìm kiếm và truy vấn | Search, filter, query, lookup | Tham số có thể truy cập dữ liệu vượt phạm vi không? |
-| Webhook và tích hợp | Callback, webhook, notify | Nguồn gửi và chữ ký có được xác minh không? |
-| Tài nguyên tĩnh | JS, CSS, image, font, source map | Có metadata hoặc tài liệu nội bộ bị công bố không? |
-| Tệp cấu hình và backup | Manifest, backup, archive, config | Có nguy cơ lộ dữ liệu hoặc bí mật không? |
-| Endpoint cũ | Legacy route, API version cũ, hostname cũ | Có phụ thuộc còn hoạt động hoặc route thay thế không? |
+| Public pages | Content pages, product pages, docs | Do they belong to the current application? |
+| Authentication & accounts | Login, logout, callback, reset, profile | Are legacy auth flows still in use? |
+| APIs | Version, resource, data endpoints | Does the API have documentation and an owner? |
+| Administration | Portal, console, management route | Is it still active and properly protected? |
+| Debug & operations | Health, metrics, status, diagnostics | Does it expose operational info or belong internal-only? |
+| Upload & import | Upload, attachment, import, media | Are file types and access permissions controlled? |
+| Export & reporting | Export, download, report | Could old exports or data be exposed? |
+| Search & query | Search, filter, query, lookup | Can parameters access out-of-scope data? |
+| Webhooks & integrations | Callback, webhook, notify | Are sender origin and signatures verified? |
+| Static assets | JS, CSS, image, font, source map | Are internal metadata or docs published? |
+| Config & backup files | Manifest, backup, archive, config | Is there risk of exposing data or secrets? |
+| Legacy endpoints | Legacy routes, old API versions, old hostnames | Are there active dependencies or replacement routes? |
 
-Tên đường dẫn chỉ là tín hiệu để phân loại. Ví dụ, path có từ admin không chứng minh trang đó là bảng quản trị; path có từ debug không chứng minh endpoint đang lộ thông tin. Cần kiểm tra ngữ cảnh và nguồn bằng chứng.
+Path names are solely classification signals. For example, a path containing `admin` does not prove the page is an admin panel; a path containing `debug` does not prove the endpoint leaks info. Inspect context and evidence sources.
 
-### 7.1. Nhóm theo chức năng
+### 7.1. Grouping by function
 
-Có thể nhóm URL theo:
+URLs can be grouped by:
 
-- Hostname và ứng dụng.
-- Path prefix hoặc route.
-- Phiên bản API.
-- Loại nội dung.
-- Nhóm nghiệp vụ.
-- Môi trường.
-- Thời gian xuất hiện lần đầu và lần cuối trong archive.
+- Hostname and application.
+- Path prefix or route.
+- API version.
+- Content type.
+- Business group.
+- Environment.
+- First and last appearance timestamps in archives.
 
-Việc nhóm giúp phát hiện các route cũ cùng thuộc một chức năng, nhưng cần giữ lại URL cụ thể để chủ sở hữu xác minh.
+Grouping helps uncover legacy routes belonging to the same function, while keeping concrete URLs intact for owner verification.
 
-## 8. Phân tích tham số URL
+## 8. Analyzing URL parameters
 
-Tham số giúp hiểu cách một endpoint nhận dữ liệu và xác định đối tượng. Archive có thể ghi lại tên tham số, nhưng giá trị trong URL đôi khi chứa thông tin cá nhân, token hoặc dữ liệu nhạy cảm.
+Parameters help reveal how an endpoint receives input and selects objects. Archives may record parameter names, yet URL values sometimes contain personal info, tokens, or sensitive data.
 
-### 8.1. Lập danh sách tên tham số
+### 8.1. Listing parameter names
 
-Ghi nhận tên tham số theo endpoint và thời điểm. Ví dụ các nhóm thường gặp:
+Record parameter names by endpoint and timestamp. Common groups include:
 
-| Nhóm tham số | Ví dụ tên | Ý nghĩa cần xem xét |
+| Parameter group | Example names | Meaning to examine |
 |---|---|---|
-| Định danh đối tượng | id, user, account, order | Chọn đối tượng hoặc bản ghi |
-| Điều hướng | next, return, redirect, callback | Chuyển hướng sau thao tác |
-| Tìm kiếm | q, query, filter, sort | Điều kiện tìm hoặc lọc dữ liệu |
-| Tệp | file, path, name, download | Chọn hoặc tải tài nguyên |
-| Phân trang | page, offset, limit, cursor | Điều khiển tập kết quả |
-| Ngôn ngữ và giao diện | lang, locale, theme | Thay đổi cách hiển thị |
-| Phiên hoặc xác thực | token, code, state, session | Có thể chứa dữ liệu xác thực hoặc trạng thái |
-| Tích hợp | signature, event, source | Xử lý thông điệp từ hệ thống khác |
+| Object identifiers | id, user, account, order | Selects objects or records |
+| Navigation | next, return, redirect, callback | Redirects after an action |
+| Search | q, query, filter, sort | Data search or filtering criteria |
+| Files | file, path, name, download | Selects or downloads resources |
+| Pagination | page, offset, limit, cursor | Controls result sets |
+| Language & UI | lang, locale, theme | Alters presentation |
+| Session or auth | token, code, state, session | May contain authentication or state data |
+| Integration | signature, event, source | Processes messages from other systems |
 
-Tên tham số chỉ là gợi ý. Cần đối chiếu tài liệu API, mã nguồn hoặc owner để hiểu đúng chức năng.
+Parameter names are merely hints. Reconcile against API documentation, source code, or owners to understand actual function.
 
-### 8.2. Bảo vệ giá trị nhạy cảm
+### 8.2. Protecting sensitive values
 
-Không sao chép giá trị token, code, session, email, số điện thoại hoặc định danh cá nhân vào báo cáo. Nếu phát hiện giá trị có vẻ nhạy cảm:
+Do not copy token, code, session, email, phone number, or personal identifier values into reports. If values appear sensitive:
 
-- Che giá trị và chỉ giữ tên tham số cùng vị trí.
-- Không thử dùng token hoặc mã xác thực.
-- Không mở rộng truy cập vào dữ liệu được tham chiếu.
-- Ghi nhận nguồn, thời điểm và loại dữ liệu ở mức tối thiểu.
-- Báo chủ sở hữu hoặc đầu mối an ninh theo quy trình xử lý dữ liệu nhạy cảm.
+- Mask values and retain only parameter names and locations.
+- Do not attempt to replay tokens or verification codes.
+- Do not expand access into referenced data.
+- Record source, timestamp, and data type minimally.
+- Notify the owner or security contact per sensitive-data handling procedures.
 
-URL lịch sử có thể chứa reset token hoặc liên kết chia sẻ đã hết hạn. Dù vậy, không nên giả định giá trị đã vô hại; cần coi là dữ liệu nhạy cảm cho đến khi được xác minh.
+Historical URLs may contain expired reset tokens or share links. Even so, do not assume values are harmless; treat them as sensitive data until verified.
 
-### 8.3. Không suy luận lỗ hổng chỉ từ tham số
+### 8.3. Do not infer vulnerabilities solely from parameters
 
-Một URL có tham số id không chứng minh có lỗi phân quyền đối tượng. Tham số redirect không chứng minh có open redirect. Tham số file hoặc path không chứng minh có path traversal. Các tên này chỉ giúp tạo giả thuyết cần kiểm tra bằng tài liệu, mã nguồn hoặc thử nghiệm được cho phép.
+A URL with an `id` parameter does not prove an object-level authorization flaw. A `redirect` parameter does not prove an open redirect. A `file` or `path` parameter does not prove path traversal. These names merely help form hypotheses requiring checks via documentation, source code, or authorized testing.
 
-Không thêm payload, thử truy cập đối tượng khác hoặc thay đổi giá trị để kiểm tra trên hệ thống thật nếu phạm vi chưa cho phép.
+Do not inject payloads, test access to other objects, or alter values on live systems without scope authorization.
 
-## 9. Phân tích thời gian và lịch sử thay đổi
+## 9. Temporal analysis and change history
 
-Mốc thời gian giúp hiểu một URL xuất hiện trong giai đoạn nào và có thể liên quan tới phiên bản ứng dụng nào. Không coi thời điểm archive là ngày endpoint được tạo hoặc xóa chính xác; đó là thời điểm crawler ghi nhận snapshot.
+Timestamps help determine during which period a URL appeared and which application version it may relate to. Do not treat archive timestamps as exact endpoint creation or deletion dates; they indicate when the crawler captured the snapshot.
 
-Với mỗi URL, có thể lưu:
+For each URL, you can store:
 
-- Snapshot đầu tiên tìm thấy.
-- Snapshot gần nhất tìm thấy.
-- Số lần được ghi nhận.
-- Các giai đoạn có thay đổi nội dung.
-- Các status code được archive ghi lại.
-- Thay đổi hostname, path, query hoặc MIME type.
-- Digest hoặc fingerprint theo snapshot.
+- First snapshot found.
+- Most recent snapshot found.
+- Number of times recorded.
+- Periods with content changes.
+- Status codes recorded by the archive.
+- Changes in hostname, path, query, or MIME type.
+- Digest or fingerprint per snapshot.
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-- URL xuất hiện lần đầu trong giai đoạn phát hành nào?
-- Có thay đổi từ API v1 sang v2 không?
-- Hostname cũ có được chuyển hướng sang hostname mới không?
-- Một trang quản trị từng xuất hiện rồi biến mất ở thời điểm nào?
-- Có tài liệu hoặc JavaScript cũ tham chiếu endpoint không còn được quảng bá?
-- Một URL có xuất hiện lại sau thời gian dài không?
+- During which release phase did the URL first appear?
+- Was there a transition from API v1 to v2?
+- Did an old hostname redirect to a new hostname?
+- When did an admin page appear and later disappear?
+- Do old documents or JavaScript files reference endpoints no longer advertised?
+- Did a URL reappear after a long absence?
 
-Khi so sánh snapshot, phân biệt thay đổi nội dung thực với thay đổi do banner, quảng cáo, timestamp hoặc nội dung cá nhân hóa. Digest khác nhau không nhất thiết có nghĩa là logic endpoint đã thay đổi.
+When comparing snapshots, distinguish substantive content changes from changes caused by banners, ads, timestamps, or personalized content. Different digests do not necessarily mean endpoint logic changed.
 
-## 10. Đánh giá độ tin cậy của phát hiện
+## 10. Assessing finding confidence
 
-Không phải bản ghi archive nào cũng có chất lượng như nhau. Đánh giá độ tin cậy giúp tránh biến một URL lỗi hoặc URL của bên thứ ba thành phát hiện bảo mật.
+Not every archive record has equal quality. Confidence assessment prevents turning an erroneous URL or third-party URL into a security finding.
 
-Các yếu tố:
+Factors:
 
-1. **Nguồn:** archive có uy tín và truy vấn có thể tái tạo không?
-2. **Thời gian:** snapshot có timestamp rõ ràng và phù hợp mục tiêu không?
-3. **Hostname:** domain có được xác nhận thuộc tổ chức tại thời điểm đánh giá không?
-4. **Mã phản hồi:** status code có đáng tin cậy và phù hợp với loại nội dung không?
-5. **Loại nội dung:** MIME type có phù hợp với endpoint được suy luận không?
-6. **Tính nhất quán:** URL có xuất hiện ở nhiều snapshot hoặc nguồn độc lập không?
-7. **Liên hệ với ứng dụng:** có tài liệu, asset inventory hoặc owner xác nhận không?
-8. **Xác minh hiện tại:** có bằng chứng hiện trạng được thu thập trong phạm vi cho phép không?
+1. **Source:** is the archive reputable and the query reproducible?
+2. **Timing:** does the snapshot have a clear timestamp matching the objective?
+3. **Hostname:** is the domain confirmed to belong to the organization at assessment time?
+4. **Response code:** is the status code reliable and consistent with content type?
+5. **Content type:** does MIME type align with the inferred endpoint?
+6. **Consistency:** does the URL appear across multiple snapshots or independent sources?
+7. **Application linkage:** is there documentation, asset inventory, or owner confirmation?
+8. **Current verification:** is current-state evidence collected within permitted scope?
 
-Có thể dùng mức tin cậy định tính:
+Qualitative confidence tiers can be used:
 
-| Mức | Điều kiện tham khảo |
+| Level | Reference criteria |
 |---|---|
-| Cao | URL rõ ràng, hostname được xác nhận, nhiều bằng chứng nhất quán và hiện trạng được xác minh |
-| Trung bình | Có snapshot đáng tin cậy nhưng thiếu xác nhận owner hoặc chưa xác minh hiện trạng |
-| Thấp | Một bản ghi đơn lẻ, hostname chưa rõ, metadata thiếu hoặc có khả năng là URL bên thứ ba |
+| High | Clear URL, confirmed hostname, multiple consistent pieces of evidence, and current state verified |
+| Medium | Reliable snapshot exists, yet lacks owner confirmation or current-state verification |
+| Low | Single isolated record, unclear hostname, missing metadata, or potentially third-party URL |
 
-Ghi rõ điều gì đã được quan sát và điều gì mới là giả thuyết. Ví dụ, "archive ghi nhận endpoint /api/v1/orders vào tháng 4" là sự kiện; "endpoint này vẫn mở trong production" chỉ được khẳng định khi có bằng chứng hiện tại.
+Clearly separate observed facts from hypotheses. For example, "the archive recorded endpoint /api/v1/orders in April" is a fact; "this endpoint remains open in production" is asserted only with current evidence.
 
-## 11. Xác minh URL hiện tại một cách an toàn
+## 11. Safely verifying current URLs
 
-Sau khi thu thập và phân loại, một số URL cần được xác minh hiện trạng. Bước này phải nằm trong phạm vi cho phép và sử dụng phương pháp có tác động thấp.
+After collection and classification, certain URLs require current-state verification. This step must remain within authorized scope and use low-impact methods.
 
-### 11.1. Ưu tiên xác minh từ nguồn nội bộ
+### 11.1. Prioritize verification from internal sources
 
-Trước khi gửi request tới hệ thống đang chạy, đối chiếu:
+Before sending requests to running systems, cross-check:
 
-- DNS và certificate inventory.
-- API gateway và reverse proxy configuration.
-- Route trong source code hoặc API specification.
-- Cloud asset inventory và load balancer.
-- Release history và tài liệu kiến trúc.
-- Log truy cập đã được thu thập hợp lệ.
-- Chủ sở hữu ứng dụng hoặc đội vận hành.
+- DNS and certificate inventory.
+- API gateway and reverse proxy configurations.
+- Routes in source code or API specifications.
+- Cloud asset inventory and load balancers.
+- Release history and architecture documentation.
+- Legitimately collected access logs.
+- Application owners or operations teams.
 
-Nguồn nội bộ có thể xác nhận endpoint còn được cấu hình mà không cần gửi request trực tiếp.
+Internal sources can confirm an endpoint remains configured without sending direct requests.
 
-### 11.2. Nếu được phép gửi request
+### 11.2. If sending requests is authorized
 
-Khi phạm vi cho phép kiểm tra trực tiếp:
+When scope permits direct checking:
 
-- Dùng hostname và URL đã được xác nhận trong phạm vi.
-- Ưu tiên request không gây thay đổi trạng thái.
-- Giới hạn tần suất, thời gian và số lượng URL.
-- Không gửi dữ liệu cá nhân, token hoặc payload thử nghiệm.
-- Không thử đăng nhập hoặc vượt qua xác thực.
-- Không gọi hành động tạo, sửa, xóa, upload hoặc gửi giao dịch.
-- Không tự động theo redirect sang domain ngoài phạm vi.
-- Dừng khi có dấu hiệu gây tải, lỗi hoặc tác động không mong muốn.
-- Ghi lại thời điểm, phương pháp, response metadata và giới hạn xác minh.
+- Use hostnames and URLs confirmed in scope.
+- Prefer non-state-changing requests.
+- Limit frequency, timeframe, and URL count.
+- Do not send personal data, tokens, or test payloads.
+- Do not attempt logins or bypass authentication.
+- Do not invoke create, modify, delete, upload, or transactional actions.
+- Do not automatically follow redirects to out-of-scope domains.
+- Stop when signs of load, errors, or unintended impact appear.
+- Record timestamps, methods, response metadata, and verification limits.
 
-HEAD request có thể hữu ích nhưng không phải máy chủ nào cũng hỗ trợ hoặc xử lý giống GET. Một phản hồi 404 không chứng minh tài nguyên không tồn tại trong mọi trường hợp; gateway có thể che giấu route hoặc trả phản hồi chung. Một phản hồi 200 cũng không chứng minh chức năng được phép truy cập hoặc endpoint có lỗ hổng.
+HEAD requests can be useful, yet not all servers support or handle them identically to GET. A 404 response does not prove a resource does not exist in all cases; gateways may mask routes or return generic responses. A 200 response also does not prove the function is accessible to unauthorized users or vulnerable.
 
-### 11.3. Phân biệt snapshot với hiện trạng
+### 11.3. Distinguishing snapshots from current state
 
-Một snapshot có thể chứa nội dung nhạy cảm không còn được công bố. Không dùng bản chụp lịch sử để suy ra dữ liệu hiện tại hoặc để truy cập vào tài khoản, tệp và chức năng của người khác. Nếu archive lưu dữ liệu cá nhân hoặc secret, áp dụng quy trình bảo vệ dữ liệu và báo cáo phù hợp.
+A snapshot may contain sensitive content no longer published. Do not use historical captures to infer current data or to access accounts, files, and functions of others. If archives store personal data or secrets, apply appropriate data protection and reporting procedures.
 
-## 12. Ưu tiên phát hiện và chuyển giao xử lý
+## 12. Prioritizing findings and handing off for handling
 
-Mục đích của archive review là tạo ra các phát hiện có thể hành động. Ưu tiên dựa trên tác động tiềm tàng, khả năng hiện diện hiện tại, độ nhạy cảm và độ tin cậy của bằng chứng.
+The purpose of archive review is producing actionable findings. Prioritize by potential impact, likelihood of current presence, sensitivity, and evidence confidence.
 
-Các yếu tố đánh giá:
+Evaluation factors:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Mức nhạy cảm | URL liên quan tới quản trị, xác thực, dữ liệu hoặc vận hành không? |
-| Khả năng hiện diện | Có bằng chứng endpoint hoặc cấu hình còn tồn tại không? |
-| Mức phơi lộ | Tài nguyên từng công khai hay chỉ được tham chiếu từ tài liệu? |
-| Quyền cần thiết | Endpoint yêu cầu xác thực, vai trò hoặc điều kiện nào? |
-| Tác động | Nếu chức năng còn tồn tại và thiếu kiểm soát, ảnh hưởng có thể là gì? |
-| Tuổi dữ liệu | Snapshot cũ đến mức nào và có thể đã bị thay thế không? |
-| Độ tin cậy | Có bao nhiêu nguồn và bằng chứng độc lập hỗ trợ? |
-| Owner | Có nhóm chịu trách nhiệm xác minh và xử lý không? |
+| Sensitivity | Does the URL relate to administration, authentication, data, or operations? |
+| Likelihood of presence | Is there evidence the endpoint or config still exists? |
+| Exposure level | Was the resource public or merely referenced from documentation? |
+| Required privileges | What authentication, roles, or conditions does the endpoint require? |
+| Impact | If the function still exists with weak controls, what could the impact be? |
+| Data age | How old is the snapshot and might it have been replaced? |
+| Confidence | How many independent sources and pieces of evidence support it? |
+| Owner | Is there an accountable team to verify and remediate? |
 
-Ví dụ cách ưu tiên:
+Example prioritization:
 
-- **Ưu tiên cao để xác minh:** URL lịch sử liên quan đến quản trị hoặc dữ liệu nhạy cảm, hostname thuộc tổ chức và có dấu hiệu hiện diện hiện tại.
-- **Ưu tiên trung bình:** API phiên bản cũ hoặc chức năng upload/export từng được công bố nhưng chưa rõ trạng thái.
-- **Ưu tiên thấp:** tài nguyên tĩnh cũ, URL trùng lặp hoặc hostname bên thứ ba đã được xác nhận không thuộc phạm vi.
+- **High priority to verify:** historical URLs related to administration or sensitive data, organization-owned hostname, and signs of current presence.
+- **Medium priority:** old API versions or previously published upload/export functions whose status is unclear.
+- **Low priority:** old static assets, duplicate URLs, or third-party hostnames confirmed out of scope.
 
-Đây là thứ tự rà soát, không phải kết luận rằng có lỗ hổng. Chủ sở hữu cần xác nhận trạng thái, mục đích và biện pháp bảo vệ trước khi phát hành phát hiện cuối cùng.
+This is a review order, not a conclusion of vulnerability. Owners must confirm status, purpose, and safeguards before issuing a final finding.
 
-## 13. Lưu bằng chứng và lập báo cáo
+## 13. Preserving evidence and reporting
 
-Một phát hiện cần cho phép người khác tái tạo quá trình tìm kiếm mà không phải lưu trữ hoặc chia sẻ dữ liệu nhạy cảm không cần thiết.
+A finding must allow others to reproduce the search without unnecessarily storing or sharing sensitive data.
 
-### 13.1. Trường dữ liệu cho một phát hiện
+### 13.1. Data fields for a finding
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Finding ID | Mã phát hiện duy nhất |
-| Scope ID | Mã phạm vi đã phê duyệt |
-| Original URL | URL gốc, đã che giá trị nhạy cảm nếu cần |
-| Normalized URL | URL dùng để nhóm và so sánh |
-| Hostname owner | Chủ sở hữu hoặc trạng thái chưa xác minh |
-| Archive source | Dịch vụ và chỉ mục nguồn |
-| Snapshot timestamp | Thời điểm archive ghi nhận |
-| Status / MIME | Metadata của snapshot |
-| Classification | Loại endpoint hoặc chức năng |
-| Parameter names | Tên tham số, không lưu giá trị nhạy cảm |
-| Current verification | Chưa kiểm tra, xác nhận hiện diện, không tìm thấy hoặc chưa rõ |
-| Evidence reference | Tham chiếu tới bản ghi hoặc snapshot được phép lưu |
-| Confidence | Cao, trung bình hoặc thấp |
-| Potential impact | Tác động nếu URL còn tồn tại và có kiểm soát yếu |
-| Owner | Nhóm nhận xử lý |
-| Recommendation | Bước xác minh hoặc khắc phục đề xuất |
-| Review date | Ngày rà soát và trạng thái xử lý |
+| Finding ID | Unique finding identifier |
+| Scope ID | Approved scope identifier |
+| Original URL | Raw URL, sensitive values masked if needed |
+| Normalized URL | URL used for grouping and comparison |
+| Hostname owner | Owner or unverified status |
+| Archive source | Service and index source |
+| Snapshot timestamp | Time recorded by archive |
+| Status / MIME | Snapshot metadata |
+| Classification | Endpoint or function type |
+| Parameter names | Parameter names, without sensitive values |
+| Current verification | Untested, confirmed present, not found, or unclear |
+| Evidence reference | Reference to permitted stored record or snapshot |
+| Confidence | High, medium, or low |
+| Potential impact | Impact if URL still exists with weak controls |
+| Owner | Intake handling team |
+| Recommendation | Proposed verification or remediation step |
+| Review date | Review date and handling status |
 
-### 13.2. Bảo toàn bằng chứng
+### 13.2. Preserving evidence
 
-- Giữ truy vấn, metadata và thời điểm truy xuất.
-- Lưu URL gốc ở vùng có quyền truy cập phù hợp.
-- Che token, mã xác thực và dữ liệu cá nhân trong báo cáo.
-- Ghi rõ snapshot có được tải về hay chỉ xem metadata.
-- Dùng hash hoặc digest để xác nhận tệp bằng chứng không bị thay đổi khi cần.
-- Hạn chế số người có thể xem snapshot chứa dữ liệu nhạy cảm.
-- Tuân thủ chính sách lưu giữ và xóa dữ liệu.
-- Không phát tán URL có chứa secret qua ticket hoặc chat thông thường.
+- Retain query, metadata, and retrieval timestamp.
+- Store raw URLs in an appropriately access-controlled area.
+- Mask tokens, verification codes, and personal data in reports.
+- Note whether snapshots were downloaded or only metadata inspected.
+- Use hashes or digests to verify evidence files were not altered when needed.
+- Restrict who can view snapshots containing sensitive data.
+- Comply with data retention and deletion policies.
+- Do not distribute URLs containing secrets over ordinary tickets or chat.
 
-Báo cáo nên tách ba phần: dữ liệu archive quan sát được, kết quả xác minh hiện tại và nhận định rủi ro. Cách trình bày này giúp đội vận hành không nhầm một URL lịch sử với sự cố đang diễn ra.
+Reports should separate three sections: observed archive data, current verification results, and risk assessment. This structure keeps operations teams from confusing a historical URL with an active incident.
 
-## 14. Ví dụ: phát hiện endpoint API cũ
+## 14. Example: discovering a legacy API endpoint
 
-Giả sử đội bảo mật được phép rà soát domain của cổng khách hàng. Truy vấn archive ghi nhận nhiều snapshot của một endpoint API phiên bản cũ. URL từng xuất hiện trong JavaScript công khai và tài liệu tích hợp.
+Suppose the security team is authorized to review a customer portal domain. Archive queries record multiple snapshots of an old-version API endpoint. The URL previously appeared in public JavaScript and integration docs.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Ghi lại URL, snapshot timestamp, status code và MIME type từ archive.
-2. Chuẩn hóa hostname và path, giữ nguyên URL gốc trong vùng bằng chứng.
-3. Nhóm endpoint theo phiên bản API và thời điểm xuất hiện.
-4. Kiểm tra tài liệu nội bộ và lịch sử phát hành để tìm owner.
-5. Đối chiếu API gateway, route trong mã nguồn và log hiện tại.
-6. Nếu phạm vi cho phép, xác minh bằng request không gây thay đổi và giới hạn tần suất.
-7. Xác định endpoint đã bị loại bỏ, còn được dùng bởi client cũ hay vẫn được công bố.
-8. Nếu còn tồn tại, chủ sở hữu đánh giá xác thực, phân quyền, logging và kế hoạch deprecation.
-9. Cập nhật danh mục endpoint, bằng chứng và trạng thái xử lý.
+1. Record URL, snapshot timestamp, status code, and MIME type from the archive.
+2. Normalize hostname and path, preserving the raw URL in the evidence store.
+3. Group endpoints by API version and appearance period.
+4. Check internal documentation and release history to locate the owner.
+5. Reconcile API gateway, source-code routes, and current logs.
+6. If scope permits, verify using rate-limited, non-state-changing requests.
+7. Determine whether the endpoint was removed, is still used by legacy clients, or remains exposed.
+8. If still present, the owner evaluates authentication, authorization, logging, and deprecation plans.
+9. Update the endpoint catalog, evidence, and handling status.
 
-Sơ đồ quy trình:
+Workflow diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Phạm vi được phê duyệt] --> B[Truy vấn nguồn archive]
-    B --> C[Thu thập URL và metadata]
-    C --> D[Chuẩn hóa và khử trùng lặp]
-    D --> E[Phân loại endpoint và tham số]
-    E --> F[Đánh giá độ tin cậy và độ nhạy cảm]
-    F --> G[Đối chiếu inventory và owner]
-    G --> H{Có cần xác minh hiện tại?}
-    H -->|Không| I[Ghi nhận phát hiện lịch sử]
-    H -->|Có và được phép| J[Xác minh an toàn, giới hạn]
-    J --> K[Đánh giá tác động và ưu tiên]
-    I --> L[Báo cáo và cập nhật bản đồ]
+    A[Approved scope] --> B[Query archive sources]
+    B --> C[Collect URLs and metadata]
+    C --> D[Normalize and deduplicate]
+    D --> E[Classify endpoints and parameters]
+    E --> F[Assess confidence and sensitivity]
+    F --> G[Reconcile inventory and owner]
+    G --> H{Current verification needed?}
+    H -->|No| I[Record historical finding]
+    H -->|Yes and permitted| J[Safe, bounded verification]
+    J --> K[Assess impact and prioritize]
+    I --> L[Report and update map]
     K --> L
 ~~~
 
-Ví dụ này không khẳng định endpoint cũ có lỗ hổng. Kết quả cần mô tả rõ URL đã được archive ghi nhận, bằng chứng hiện trạng và quyết định của owner.
+This example does not assert the legacy endpoint is vulnerable. Results must clearly state the archive-recorded URL, current-state evidence, and owner decision.
 
-## 15. Theo dõi thay đổi qua nhiều lần rà soát
+## 15. Tracking changes across multiple reviews
 
-Archive review có thể được lặp lại theo chu kỳ hoặc sau các thay đổi lớn. So sánh kết quả giúp nhận diện route mới, hostname mới, API cũ biến mất hoặc chức năng xuất hiện trở lại.
+Archive reviews can be repeated periodically or after major changes. Comparing results helps identify new routes, new hostnames, disappearing legacy APIs, or reappearing functions.
 
-Khi so sánh hai lần rà soát:
+When comparing two reviews:
 
-- Giữ nguyên phạm vi và bộ lọc để so sánh có ý nghĩa.
-- Ghi lại nguồn archive và khoảng thời gian crawl.
-- Phân biệt URL mới được archive ghi nhận với endpoint mới được triển khai.
-- Đối chiếu hostname và route với inventory hiện tại.
-- Nhóm thay đổi theo ứng dụng, owner và loại endpoint.
-- Điều tra URL nhạy cảm mới xuất hiện hoặc URL cũ xuất hiện lại.
-- Cập nhật trạng thái phát hiện và thời điểm owner xác minh.
+- Keep scope and filters consistent for meaningful comparisons.
+- Record archive sources and crawl time ranges.
+- Distinguish newly archived URLs from newly deployed endpoints.
+- Reconcile hostnames and routes against current inventory.
+- Group changes by application, owner, and endpoint type.
+- Investigate newly appearing sensitive URLs or reappearing old URLs.
+- Update finding status and owner verification timestamps.
 
-Một URL lần đầu xuất hiện trong archive có thể chỉ là URL cũ vừa được crawler phát hiện. Không kết luận nó mới được triển khai nếu chưa có bằng chứng từ release hoặc cấu hình.
+A URL appearing in an archive for the first time may simply be an old URL newly discovered by a crawler. Do not conclude it was newly deployed without release or configuration evidence.
 
-Các chỉ số theo dõi có thể gồm:
+Trackable metrics can include:
 
-- Số URL lịch sử thu thập được trong phạm vi.
-- Tỷ lệ URL đã chuẩn hóa và gắn loại.
-- Số hostname chưa rõ owner.
-- Số endpoint lịch sử đã được xác minh hiện trạng.
-- Số URL nhạy cảm cần chủ sở hữu rà soát.
-- Thời gian từ phát hiện đến khi owner xác nhận.
-- Số endpoint cũ đã được deprecate hoặc loại bỏ có kiểm soát.
-- Số phát hiện chưa xử lý qua các kỳ rà soát.
+- Number of historical URLs collected within scope.
+- Percentage of URLs normalized and classified.
+- Number of hostnames with unknown owners.
+- Number of historical endpoints verified for current state.
+- Number of sensitive URLs requiring owner review.
+- Time from discovery to owner confirmation.
+- Number of legacy endpoints deprecated or removed in a controlled manner.
+- Number of unresolved findings across review cycles.
 
-Không tối ưu chỉ số bằng cách loại bỏ URL khỏi báo cáo khi chưa hiểu trạng thái. Một phát hiện chưa xác minh cần giữ trạng thái chưa rõ và người chịu trách nhiệm.
+Do not optimize metrics by stripping URLs from reports before understanding their state. Unverified findings should retain an unknown status and an accountable owner.
 
-## 16. Sai lầm thường gặp
+## 16. Common pitfalls
 
-**Coi mọi URL trong archive là endpoint đang hoạt động.** Archive ghi lại lịch sử. Xác minh trạng thái hiện tại trước khi báo cáo endpoint còn phơi lộ.
+**Treating every URL in an archive as an active endpoint.** Archives record history. Verify current state before reporting an endpoint as still exposed.
 
-**Xem một lần không tìm thấy là bằng chứng không tồn tại.** Crawler có thể chưa thu thập URL hoặc nguồn archive không có snapshot. Đối chiếu thêm inventory và tài liệu.
+**Treating a single absence as proof of non-existence.** Crawlers may not have fetched the URL or archive sources may lack snapshots. Cross-check inventory and documentation.
 
-**Truy vấn domain quá rộng.** Có thể thu được nhiều URL bên thứ ba hoặc hostname ngoài phạm vi. Giới hạn theo domain và xác nhận quyền sở hữu.
+**Querying overly broad domains.** This can pull in many third-party URLs or out-of-scope hostnames. Constrain by domain and confirm ownership.
 
-**Gộp URL chỉ vì cùng path.** Query, hostname, chữ hoa/thường và encoding có thể làm thay đổi ý nghĩa. Giữ URL gốc và quy tắc chuẩn hóa riêng.
+**Collapsing URLs solely because paths match.** Queries, hostnames, casing, and encoding can change semantics. Keep raw URLs and separate normalization rules.
 
-**Lưu giá trị tham số nhạy cảm.** URL có thể chứa token, mã xác thực hoặc thông tin cá nhân. Chỉ giữ tên tham số và che giá trị.
+**Storing sensitive parameter values.** URLs can contain tokens, verification codes, or personal info. Retain only parameter names and mask values.
 
-**Tải hàng loạt snapshot không cần thiết.** Việc tải có thể thu thập dữ liệu cá nhân hoặc tài liệu nhạy cảm. Ưu tiên metadata, chỉ xem nội dung cần thiết và được phép.
+**Unnecessarily downloading snapshots in bulk.** Downloads may collect personal data or sensitive documents. Prioritize metadata; inspect only necessary and authorized content.
 
-**Tự động truy cập mọi URL tìm thấy.** URL có thể dẫn tới domain bên thứ ba hoặc chức năng thay đổi trạng thái. Xác minh owner và phạm vi trước khi gửi request.
+**Automatically accessing every URL found.** URLs may lead to third-party domains or state-changing functions. Verify owner and scope before sending requests.
 
-**Theo redirect ra ngoài phạm vi.** Snapshot hoặc endpoint có thể chuyển hướng tới dịch vụ khác. Không tự động theo redirect nếu chưa xác nhận quyền.
+**Following redirects out of scope.** Snapshots or endpoints may redirect to other services. Do not automatically follow redirects without confirming authorization.
 
-**Suy luận lỗ hổng từ tên route hoặc tham số.** Từ ngữ như admin, debug, id hoặc redirect chỉ là tín hiệu. Cần bằng chứng cấu hình và xác minh được cho phép.
+**Inferring vulnerabilities from route or parameter names.** Terms like admin, debug, id, or redirect are merely signals. Configuration evidence and authorized verification are required.
 
-**Bỏ qua timestamp và nguồn.** Một URL không có thời điểm hoặc nguồn rõ ràng khó tái tạo và dễ bị hiểu sai. Lưu metadata truy vấn cùng phát hiện.
+**Omitting timestamps and sources.** A URL without clear timing or provenance is hard to reproduce and easy to misinterpret. Store query metadata with findings.
 
-**Không chuyển phát hiện cho owner.** Danh sách URL không có người xử lý sẽ nhanh chóng lỗi thời. Gắn owner, hạn xác minh và trạng thái xử lý.
+**Failing to hand findings to owners.** URL lists without assignees quickly grow stale. Attach owners, verification deadlines, and handling statuses.
 
-## 17. Checklist archive URL review
+## 17. Archive URL review checklist
 
-- [ ] Phạm vi domain, hostname và thời gian được phê duyệt.
-- [ ] Các tên miền và hostname bên thứ ba được nhận diện riêng.
-- [ ] Nguồn archive, truy vấn và thời điểm thu thập được ghi lại.
-- [ ] Metadata snapshot được giữ cùng URL gốc.
-- [ ] URL được chuẩn hóa mà không làm mất path hoặc query quan trọng.
-- [ ] Bản ghi trùng lặp được xử lý có quy tắc.
-- [ ] Endpoint được phân loại theo chức năng và mức nhạy cảm.
-- [ ] Tên tham số được ghi nhận mà không lưu giá trị nhạy cảm.
-- [ ] URL có dấu hiệu chứa token hoặc dữ liệu cá nhân được xử lý an toàn.
-- [ ] Kết quả archive được phân biệt với hiện trạng đã xác minh.
-- [ ] Việc truy cập trực tiếp chỉ diễn ra khi phạm vi cho phép.
-- [ ] Request xác minh có giới hạn và không gây thay đổi trạng thái.
-- [ ] Redirect và tài nguyên ngoài phạm vi được kiểm soát.
-- [ ] Mỗi phát hiện có owner, độ tin cậy và khuyến nghị.
-- [ ] Bằng chứng có nguồn, timestamp và quyền truy cập phù hợp.
-- [ ] Kết quả được đối chiếu với inventory và cập nhật theo chu kỳ.
+- [ ] Scope of domains, hostnames, and timeframe is approved.
+- [ ] Third-party domains and hostnames are identified separately.
+- [ ] Archive sources, queries, and collection timestamps are recorded.
+- [ ] Snapshot metadata is retained alongside raw URLs.
+- [ ] URLs are normalized without losing critical paths or queries.
+- [ ] Duplicate records are handled under defined rules.
+- [ ] Endpoints are classified by function and sensitivity.
+- [ ] Parameter names are recorded without storing sensitive values.
+- [ ] URLs showing signs of tokens or personal data are handled securely.
+- [ ] Archive findings are distinguished from verified current state.
+- [ ] Direct access occurs only when scope permits.
+- [ ] Verification requests are bounded and non-state-changing.
+- [ ] Redirects and out-of-scope resources are controlled.
+- [ ] Each finding includes owner, confidence, and recommendation.
+- [ ] Evidence has provenance, timestamp, and appropriate access controls.
+- [ ] Results are reconciled with inventory and updated periodically.
 
-## 18. Đầu ra cần có
+## 18. Required outputs
 
-Một lần archive URL review có chất lượng nên tạo ra:
+A quality archive URL review should produce:
 
-1. **Tuyên bố phạm vi:** domain, hostname, thời gian, nguồn và giới hạn được phê duyệt.
-2. **Tập dữ liệu thô:** URL và metadata archive, có nguồn gốc và thời điểm truy vấn.
-3. **Danh sách URL chuẩn hóa:** URL gốc, khóa chuẩn hóa, nhóm trùng lặp và biến thể.
-4. **Danh mục endpoint:** loại chức năng, hostname, path, tham số và thời gian ghi nhận.
-5. **Danh sách URL nhạy cảm:** mục cần owner xác minh, giá trị nhạy cảm đã được che.
-6. **Bảng đối chiếu hiện trạng:** inventory, cấu hình, log hoặc kết quả xác minh an toàn.
-7. **Danh sách phát hiện ưu tiên:** bằng chứng, độ tin cậy, tác động tiềm tàng và owner.
-8. **Báo cáo giới hạn:** nguồn thiếu dữ liệu, hostname chưa rõ quyền sở hữu và URL chưa xác minh.
-9. **Kế hoạch theo dõi:** lịch rà soát, cách so sánh kết quả và quy trình cập nhật.
+1. **Scope statement:** approved domains, hostnames, timeframe, sources, and limits.
+2. **Raw dataset:** URLs and archive metadata with provenance and query timestamps.
+3. **Normalized URL list:** raw URLs, normalization keys, duplicate groups, and variants.
+4. **Endpoint catalog:** function types, hostnames, paths, parameters, and recorded timestamps.
+5. **Sensitive URL list:** items needing owner verification, with sensitive values masked.
+6. **Current-state reconciliation table:** inventory, configs, logs, or safe verification results.
+7. **Prioritized findings list:** evidence, confidence, potential impact, and owner.
+8. **Limitations report:** sources lacking data, unowned hostnames, and unverified URLs.
+9. **Monitoring plan:** review cadence, result comparison method, and update workflow.
 
-Các đầu ra này giúp chuyển dữ liệu lịch sử thành thông tin hữu ích cho quản lý bề mặt tấn công. Khi một URL cũ được phát hiện, nhóm cần biết nó thuộc ứng dụng nào, ai chịu trách nhiệm, trạng thái hiện tại ra sao và bằng chứng nào hỗ trợ kết luận. Khi các câu trả lời được ghi nhận nhất quán, tổ chức có thể phát hiện tài sản bị bỏ quên, giảm endpoint không cần thiết và theo dõi thay đổi của bề mặt tấn công mà vẫn giữ hoạt động khám phá trong phạm vi được phép.
-
+These outputs turn historical data into actionable information for attack surface management. When an old URL is discovered, teams need to know which application it belongs to, who is accountable, what its current status is, and what evidence supports the conclusion. When these answers are recorded consistently, organizations can detect forgotten assets, eliminate unnecessary endpoints, and track attack surface changes while keeping discovery within authorized scope.

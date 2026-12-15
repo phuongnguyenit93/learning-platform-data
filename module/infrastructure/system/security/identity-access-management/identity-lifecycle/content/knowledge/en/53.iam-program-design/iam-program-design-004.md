@@ -1,64 +1,64 @@
-# Xác định policy model khi thiết kế chương trình IAM
+# Defining the Policy Model in IAM Program Design
 
-Một chương trình **Identity and Access Management (IAM)** không thể quản trị vòng đời danh tính chỉ bằng việc tạo tài khoản và đồng bộ nhóm. Hệ thống còn phải trả lời nhất quán: **ai được truy cập tài nguyên nào, thực hiện hành động gì, trong điều kiện nào, trong bao lâu và ai chịu trách nhiệm cho quyết định đó?** Tập hợp quy tắc ra quyết định, dữ liệu đầu vào, thứ tự áp dụng và cơ chế thực thi được gọi là **policy model** (mô hình chính sách).
+An **Identity and Access Management (IAM)** program cannot govern the identity lifecycle merely by creating accounts and syncing groups. The system must also consistently answer: **who may access which resource, perform what action, under what conditions, for how long, and who is accountable for that decision?** The set of decision rules, input data, precedence order, and enforcement mechanisms is called the **policy model**.
 
-Ví dụ, một nhân viên có role `FINANCE_ANALYST` nhưng đang bị khóa vì sự cố bảo mật thì có được tải báo cáo hay không? Khi họ chuyển sang bộ phận kỹ thuật, quyền nào phải được thu hồi ngay? Nếu hệ thống không nhận được trạng thái hợp đồng của nhà thầu, chính sách sẽ xử lý thế nào? Đó là các quyết định cần có lời giải được kiểm chứng trong thiết kế policy model.
+For example, if an employee holds the `FINANCE_ANALYST` role but is locked due to a security incident, are they allowed to download reports? When they transfer to Engineering, which permissions must be revoked immediately? If the system does not receive a contractor's contract status, how will policy handle it? These are decisions that need verifiable answers within the policy model design.
 
-Bài học thuộc chương **Thiết kế chương trình IAM**, module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Phạm vi áp dụng bao gồm **Joiner–Mover–Leaver (JML)**, xác minh danh tính, cấp và thu hồi tài khoản/quyền, IdP, SSO, SCIM, RBAC/ABAC, danh tính dịch vụ, kiểm toán và ngăn quyền truy cập tồn dư. Không có ghi chú bổ sung riêng cho bài học này.
+This lesson belongs to the **IAM Program Design** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Applicable scope includes **Joiner–Mover–Leaver (JML)**, identity verification, account/entitlement provisioning and revocation, IdP, SSO, SCIM, RBAC/ABAC, service identities, auditing, and preventing residual access. No special supplementary notes apply to this lesson.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt policy model với role model, identity source, account scope, xác thực và cơ chế provisioning.
-2. Xác định các đầu vào tối thiểu của một quyết định truy cập: chủ thể, hành động, tài nguyên, ngữ cảnh và trạng thái vòng đời.
-3. Thiết kế chính sách rõ **điều kiện cho phép, điều kiện từ chối, quy tắc xung đột, mặc định khi thiếu dữ liệu** và điểm thực thi.
-4. Liên kết chính sách cấp/thu hồi quyền trong JML với quyết định phân quyền tại thời điểm truy cập.
-5. Kết hợp RBAC, ABAC, kiểm soát phân tách nhiệm vụ (SoD), đặc quyền có thời hạn và ngoại lệ khẩn cấp.
-6. Xây dựng hợp đồng dữ liệu, ma trận kiểm thử, nhật ký kiểm toán và cơ chế quản trị phiên bản policy.
+1. Distinguish the policy model from the role model, identity source, account scope, authentication, and provisioning mechanisms.
+2. Identify the minimum inputs for an access decision: subject, action, resource, context, and lifecycle state.
+3. Design policies with explicit **allow conditions, deny conditions, conflict rules, missing-data defaults**, and enforcement points.
+4. Connect JML grant/revoke policies with runtime authorization decisions.
+5. Combine RBAC, ABAC, Separation of Duties (SoD) controls, time-bound privileges, and emergency exceptions.
+6. Build data contracts, test matrices, audit logs, and policy version governance mechanisms.
 
-## 2. Policy model là gì và khác những thành phần IAM khác thế nào?
+## 2. What Is a Policy Model and How Does It Differ from Other IAM Components?
 
-**Policy** là quy tắc quy định điều kiện và kết quả của một quyết định. **Policy model** mô tả cách biểu diễn, đánh giá, kết hợp, thực thi và quản trị một hoặc nhiều policy trong toàn hệ thống.
+A **policy** is a rule specifying the conditions and outcome of a decision. A **policy model** describes how one or more policies are represented, evaluated, combined, enforced, and governed across the entire system.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Example |
 |---|---|---|
-| **Identity source** | Ai hoặc hệ thống nào có thẩm quyền xác nhận thông tin? | HRIS xác nhận trạng thái nhân viên; hệ thống hợp đồng xác nhận ngày hết hạn nhà thầu. |
-| **Account scope** | Những tài khoản và hệ thống nào thuộc phạm vi quản trị? | Tài khoản IdP, SaaS, quản trị cloud, tài khoản local và service account. |
-| **Role model** | Công việc hoặc trách nhiệm nào tương ứng những entitlement gì? | Role `FINANCE_ANALYST` gồm quyền đọc báo cáo tài chính được phê duyệt. |
-| **Policy model** | Điều kiện nào cho phép/cấm gán role, cấp quyền và thực hiện hành động? | Chỉ cho phép đọc báo cáo trong tenant được phân công khi danh tính hợp lệ. |
-| **IdP / SSO** | Ai được xác thực, có thể tạo phiên đăng nhập và truyền claim ra sao? | MFA, OIDC/SAML, xác thực liên kết. |
-| **Provisioning / SCIM / API** | Làm thế nào áp trạng thái tài khoản và entitlement xuống hệ thống đích? | Tạo user, gán nhóm, vô hiệu hóa account hoặc gỡ quyền. |
-| **Ứng dụng / API / tài nguyên** | Quyết định truy cập được thực thi ở đâu? | API từ chối đọc dữ liệu không thuộc tenant của người gọi. |
+| **Identity source** | Who or which system has authority to confirm information? | HRIS confirms employee status; contract system confirms contractor expiration date. |
+| **Account scope** | Which accounts and systems fall under governance scope? | IdP accounts, SaaS, cloud admin, local accounts, and service accounts. |
+| **Role model** | Which jobs or responsibilities correspond to which entitlements? | Role `FINANCE_ANALYST` includes permission to read approved financial reports. |
+| **Policy model** | Which conditions permit/forbid role assignment, permission grants, and action execution? | Allow reading reports only within the assigned tenant while the identity is valid. |
+| **IdP / SSO** | Who can authenticate, establish login sessions, and transmit claims? | MFA, OIDC/SAML, federated authentication. |
+| **Provisioning / SCIM / API** | How are account states and entitlements applied to target systems? | Create users, assign groups, disable accounts, or remove permissions. |
+| **Applications / APIs / resources** | Where are access decisions enforced? | The API rejects reads of data outside the caller's tenant. |
 
-Một role hợp lệ **không tự động đồng nghĩa** với quyền truy cập đang được phép. Policy có thể yêu cầu trạng thái làm việc hợp lệ, không bị khóa bảo mật, đúng tenant, giới hạn thời gian hoặc phê duyệt bổ sung.
+A valid role **does not automatically equate** to currently permitted access. Policy may require valid employment status, no security hold, matching tenant, time limits, or additional approvals.
 
-### Phân biệt hai thời điểm ra quyết định
+### Distinguishing Two Decision Times
 
-Policy model nên mô tả rõ **hai tầng** thường phối hợp với nhau:
+A policy model should clearly describe **two layers** that commonly work together:
 
-- **Chính sách vòng đời và cấp phát (provisioning/governance policy):** quyết định có nên tạo account, gán role, thu hồi entitlement hoặc yêu cầu rà soát/phê duyệt khi nhận sự kiện JML.
-- **Chính sách thực thi lúc truy cập (runtime authorization policy):** quyết định có cho phép một hành động cụ thể trên tài nguyên cụ thể ở thời điểm yêu cầu được xử lý không.
+- **Lifecycle and provisioning policy (provisioning/governance policy):** decides whether to create an account, assign a role, revoke entitlements, or require review/approval when receiving JML events.
+- **Runtime authorization policy:** decides whether to permit a specific action on a specific resource at the moment a request is processed.
 
-Ví dụ, IAM provision role `REPORT_VIEWER` cho nhân viên tại ứng dụng. Khi nhân viên gọi API đọc báo cáo, ứng dụng vẫn phải kiểm tra báo cáo thuộc đúng tenant và người dùng không bị hạn chế bởi chính sách đang hiệu lực. Tầng provisioning và tầng runtime cần **nhất quán về chính sách** nhưng không nhất thiết chạy chung một bộ máy.
+For example, IAM provisions the `REPORT_VIEWER` role for an employee in an application. When the employee calls the API to read a report, the application must still verify that the report belongs to the right tenant and the user is not restricted by active policies. The provisioning layer and runtime layer must be **policy-consistent**, though they do not necessarily run on the same engine.
 
-## 3. Các thành phần trong một quyết định policy
+## 3. Components of a Policy Decision
 
-Mô hình phân quyền thông dụng có thể dùng bộ dữ liệu **subject – action – resource – environment**, bổ sung thông tin quan hệ, trạng thái vòng đời và nguồn xác minh.
+A common authorization model uses the tuple **subject – action – resource – environment**, enriched with relationship info, lifecycle state, and verification provenance.
 
-| Thành phần | Ý nghĩa | Dữ liệu minh họa |
+| Component | Meaning | Illustrative Data |
 |---|---|---|
-| **Subject** | Danh tính hoặc workload yêu cầu truy cập | `identityId`, `identityType`, role, tenant, trạng thái hợp đồng. |
-| **Action** | Hành động được yêu cầu | `report:read`, `expense:approve`, `user:disable`, `secret:rotate`. |
-| **Resource** | Tài nguyên hoặc đối tượng được truy cập | `reportId`, `tenantId`, `projectId`, độ nhạy, owner. |
-| **Environment** | Ngữ cảnh thực thi | Thời gian, môi trường prod, trạng thái MFA, mức tin cậy phiên, rủi ro. |
-| **Relationship** | Quan hệ giữa chủ thể và tài nguyên | Thành viên dự án, người quản lý, chủ sở hữu tài nguyên, người tạo giao dịch. |
-| **Lifecycle state** | Điều kiện tồn tại và quyền truy cập của danh tính | `ACTIVE`, ngày hiệu lực, kết thúc hợp đồng, `securityHold`. |
-| **Policy metadata** | Căn cứ và khả năng kiểm toán quyết định | Policy ID, phiên bản, owner, hiệu lực, approval, lý do, correlation ID. |
+| **Subject** | Identity or workload requesting access | `identityId`, `identityType`, roles, tenant, contract status. |
+| **Action** | Requested operation | `report:read`, `expense:approve`, `user:disable`, `secret:rotate`. |
+| **Resource** | Target resource or object being accessed | `reportId`, `tenantId`, `projectId`, sensitivity, owner. |
+| **Environment** | Execution context | Time, prod environment, MFA status, session trust level, risk. |
+| **Relationship** | Relationship between subject and resource | Project member, manager, resource owner, transaction creator. |
+| **Lifecycle state** | Existence and access eligibility of the identity | `ACTIVE`, effective date, contract end, `securityHold`. |
+| **Policy metadata** | Rationale and auditability of the decision | Policy ID, version, owner, validity, approval, reason, correlation ID. |
 
-Hệ thống phải định nghĩa **nguồn có thẩm quyền** cho từng thuộc tính. Phòng ban có thể đến từ HRIS; owner của workload đến từ service catalog; trạng thái khóa khẩn cấp đến từ bộ phận an ninh; phân loại dữ liệu đến từ data catalog. Không nên tin trực tiếp vào giá trị tenant/role do client gửi nếu server có thể xác minh hoặc dẫn xuất chúng từ nguồn tin cậy.
+The system must define the **authoritative source** for each attribute. Department may come from HRIS; workload owner from the service catalog; emergency lock status from security; data classification from the data catalog. Never blindly trust tenant/role values sent by the client if the server can verify or derive them from trusted sources.
 
-### Một yêu cầu quyết định minh họa
+### An Illustrative Decision Request
 
 ~~~json
 {
@@ -84,114 +84,114 @@ Hệ thống phải định nghĩa **nguồn có thẩm quyền** cho từng thu
 }
 ~~~
 
-Đây là dữ liệu minh họa ở điểm quyết định, **không phải bộ claim nên nhét nguyên vào token**. Tính tin cậy và độ mới của thông tin là quan trọng: các thuộc tính vòng đời nhạy cảm có thể cần được tra cứu từ nguồn đã xác thực hoặc được duy trì qua bộ nhớ đệm có giới hạn rõ ràng.
+This is illustrative data at the decision point, **not a set of claims to stuff verbatim into a token**. Trustworthiness and freshness of information are critical: sensitive lifecycle attributes may need to be looked up from verified sources or maintained via caches with clearly bounded lifetimes.
 
-## 4. Các lớp chính sách cần có trong chương trình IAM
+## 4. Policy Layers Needed in an IAM Program
 
-Không nên gom mọi quy tắc vào một biểu thức cho phép duy nhất. Phân loại policy theo mục đích giúp xác định owner và thời điểm thực thi:
+Do not lump every rule into a single allow expression. Categorizing policies by purpose clarifies owners and enforcement points:
 
-| Lớp policy | Câu hỏi ra quyết định | Điểm áp dụng thường gặp |
+| Policy Class | Decision Question | Common Enforcement Points |
 |---|---|---|
-| **Identity eligibility** | Danh tính có hợp lệ và đúng thời điểm hiệu lực? | Lớp nhận nguồn, IGA, IdP, hệ thống quản trị vòng đời. |
-| **Account lifecycle** | Khi nào tạo, khóa, vô hiệu hóa, xóa hoặc rà soát account? | Workflow JML, provisioning connector, hệ thống đích. |
-| **Access assignment** | Ai đủ điều kiện nhận role/entitlement? Cần ai phê duyệt? | IGA, yêu cầu truy cập, role catalog. |
-| **Authentication / session** | Cần MFA, xác thực mạnh, thời hạn phiên hay điều kiện thiết bị nào? | IdP, SSO, dịch vụ kiểm soát phiên. |
-| **Runtime authorization** | Chủ thể được làm hành động nào với tài nguyên hiện tại? | Backend/API, dịch vụ, policy enforcement point. |
-| **Privileged access** | Khi nào được nâng quyền, trong bao lâu, có cần PAM/JIT không? | PAM, cloud IAM, công cụ quản trị và API nhạy cảm. |
-| **Separation of Duties** | Các vai trò hoặc thao tác nào không được kết hợp? | Role assignment, phê duyệt, quy trình nghiệp vụ. |
-| **Access review / recertification** | Ai phải xác nhận lại nhu cầu truy cập và khi nào? | IGA, application owner, quản lý nghiệp vụ. |
-| **Exception / emergency** | Ai có quyền cho phép ngoại lệ; cần điều kiện bù trừ nào? | Quy trình phê duyệt ngoại lệ, break-glass, SOC. |
-| **Audit / retention** | Cần lưu quyết định và bằng chứng gì, bao lâu và ai được xem? | IAM audit pipeline, SIEM, hệ thống quản trị hồ sơ. |
+| **Identity eligibility** | Is the identity valid and within its effective window? | Ingestion layer, IGA, IdP, lifecycle governance system. |
+| **Account lifecycle** | When to create, lock, disable, delete, or review accounts? | JML workflows, provisioning connectors, target systems. |
+| **Access assignment** | Who is eligible for a role/entitlement? Whose approval is needed? | IGA, access requests, role catalog. |
+| **Authentication / session** | What MFA, strong auth, session lifetime, or device posture is required? | IdP, SSO, session control services. |
+| **Runtime authorization** | What actions may the subject perform on the current resource? | Backend/API, services, policy enforcement points. |
+| **Privileged access** | When is elevation allowed, for how long, and is PAM/JIT required? | PAM, cloud IAM, admin tools, and sensitive APIs. |
+| **Separation of Duties** | Which roles or operations must not be combined? | Role assignment, approvals, business workflows. |
+| **Access review / recertification** | Who must recertify ongoing access need and when? | IGA, application owners, business managers. |
+| **Exception / emergency** | Who may authorize exceptions; what compensating controls are needed? | Exception approval workflow, break-glass, SOC. |
+| **Audit / retention** | What decisions and evidence must be logged, for how long, and who may view them? | IAM audit pipeline, SIEM, records management system. |
 
-Mỗi lớp có thể được triển khai bằng công cụ riêng. Điều quan trọng là chỉ rõ **các quy tắc nào có hiệu lực với đối tượng nào** và không có khoảng trống giữa “đã phê duyệt”, “đã cấp quyền” và “đã thực thi”.
+Each layer may be implemented using different tools. What matters is specifying **which rules apply to which subjects** and leaving no gaps between "approved," "provisioned," and "enforced."
 
-## 5. Kiến trúc ra quyết định: PAP, PDP, PIP, PEP
+## 5. Decision Architecture: PAP, PDP, PIP, PEP
 
-Đối với phân quyền lúc truy cập, kiến trúc policy thường tách bốn trách nhiệm:
+For runtime authorization, policy architecture typically separates four responsibilities:
 
-- **Policy Administration Point (PAP):** quản lý nội dung, phiên bản, kiểm tra, phê duyệt và phát hành policy.
-- **Policy Decision Point (PDP):** đánh giá một yêu cầu cùng dữ liệu cần thiết để trả về quyết định, ví dụ `Permit` hoặc `Deny`.
-- **Policy Information Point (PIP):** cung cấp thuộc tính hoặc dữ kiện cần cho việc đánh giá, như bộ phận, tenant, trạng thái hợp đồng, phân loại tài nguyên.
-- **Policy Enforcement Point (PEP):** chặn hoặc cho phép hành động thực tế dựa trên quyết định, thường nằm tại API, ứng dụng, gateway hoặc lớp dữ liệu.
+- **Policy Administration Point (PAP):** manages policy authoring, versioning, testing, approval, and publishing.
+- **Policy Decision Point (PDP):** evaluates a request along with required facts to return a decision, such as `Permit` or `Deny`.
+- **Policy Information Point (PIP):** supplies attributes or facts needed for evaluation, such as department, tenant, contract status, or resource classification.
+- **Policy Enforcement Point (PEP):** blocks or allows the actual action based on the decision, typically placed at the API, application, gateway, or data layer.
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / VMS / service catalog<br/>Nguồn vòng đời"] --> ID["Registry / IGA<br/>Identity và JML"]
-    ID --> PROV["Provisioning / SCIM / API<br/>Account + entitlement"]
-    PROV --> APP["Ứng dụng / tài nguyên"]
-    DEV["PAP<br/>Soạn - duyệt - phát hành policy"] --> PDP["PDP<br/>Đánh giá truy cập"]
-    SRC["PIP<br/>Thuộc tính đáng tin cậy"] --> PDP
+    HR["HRIS / VMS / service catalog<br/>Lifecycle sources"] --> ID["Registry / IGA<br/>Identity and JML"]
+    ID --> PROV["Provisioning / SCIM / API<br/>Accounts + entitlements"]
+    PROV --> APP["Applications / resources"]
+    DEV["PAP<br/>Author - approve - publish policy"] --> PDP["PDP<br/>Evaluate access"]
+    SRC["PIP<br/>Trusted attributes"] --> PDP
     ID --> SRC
-    APP --> PEP["PEP<br/>Chặn / cho phép tại điểm truy cập"]
-    PEP -->|Yêu cầu quyết định| PDP
-    PDP -->|Permit / Deny + lý do| PEP
-    PEP --> AUDIT["Audit / giám sát"]
+    APP --> PEP["PEP<br/>Block / allow at access point"]
+    PEP -->|Decision request| PDP
+    PDP -->|Permit / Deny + reason| PEP
+    PEP --> AUDIT["Audit / monitoring"]
     PDP --> AUDIT
     PROV --> AUDIT
 ~~~
 
-Một sản phẩm có thể gộp PAP/PDP/PIP/PEP, nhưng trách nhiệm vẫn cần được xác định. **PEP phải đặt tại nơi có thể ngăn hành động**: chỉ ẩn nút “Phê duyệt” trên giao diện người dùng không đủ nếu người dùng vẫn gọi được API trực tiếp.
+A single product may bundle PAP/PDP/PIP/PEP, yet the responsibilities must still be defined. **The PEP must sit where it can actually prevent the action**: merely hiding an "Approve" button in the UI is insufficient if the user can still call the API directly.
 
-Đối với nghiệp vụ có rủi ro cao, PEP cần xác thực rằng quyết định PDP ứng với đúng **chủ thể, hành động, tài nguyên và ngữ cảnh yêu cầu**. Không được áp kết quả cho một resource khác hoặc dùng quyết định cũ quá thời gian an toàn.
+For high-risk operations, the PEP must verify that the PDP decision corresponds to the exact **subject, action, resource, and request context**. Never apply a result to a different resource or reuse a stale decision beyond a safe time window.
 
-## 6. Xác định quy tắc ưu tiên và kết quả đánh giá
+## 6. Defining Precedence Rules and Evaluation Outcomes
 
-Nếu có nhiều policy áp dụng cùng lúc, hệ thống cần **thuật toán kết hợp quyết định** rõ ràng. Không nên để thứ tự xuất hiện trong file hoặc thứ tự hoàn thành của các dịch vụ quyết định quyền truy cập một cách ngẫu nhiên.
+When multiple policies apply simultaneously, the system needs an explicit **combining algorithm**. Never let file order or service completion order determine access randomly.
 
-### 6.1. Một cách thiết kế phổ biến
+### 6.1. A Common Design Pattern
 
-1. **Điều kiện chặn bắt buộc:** danh tính không hợp lệ, hết thời hạn, bị khóa bảo mật hoặc không thỏa yêu cầu xác thực cần thiết → từ chối.
-2. **Điều kiện phủ định / xung đột:** thuộc diện SoD, tài nguyên bị hạn chế hoặc chính sách cấm đặc thù → từ chối.
-3. **Điều kiện cho phép:** có entitlement/role hợp lệ, nằm trong scope và thỏa các điều kiện ABAC → có thể cho phép.
-4. **Mặc định:** không tìm được căn cứ cho phép hợp lệ → từ chối (*default deny*).
+1. **Mandatory blocking conditions:** invalid identity, expired window, security hold, or unmet required authentication → deny.
+2. **Negative / conflict conditions:** SoD violations, restricted resources, or explicit deny rules → deny.
+3. **Allow conditions:** valid entitlement/role, within scope, and ABAC conditions satisfied → may permit.
+4. **Default:** no valid permit basis found → deny (*default deny*).
 
-Nhiều hệ thống biểu diễn kết quả nội bộ thành `Permit`, `Deny`, `NotApplicable` và `Indeterminate`. Khi triển khai, phải định nghĩa cách kết hợp chúng theo loại thao tác. Với hành động nhạy cảm, **không đánh đồng “không xác định được” với “cho phép”**.
+Many systems represent internal evaluation results as `Permit`, `Deny`, `NotApplicable`, and `Indeterminate`. When implementing, define how these combine per operation type. For sensitive actions, **never equate "indeterminate" with "permit."**
 
-| Tình huống | Kết quả dự kiến | Giải thích |
+| Scenario | Expected Outcome | Explanation |
 |---|---|---|
-| Có role cho phép đọc, tenant khớp, danh tính hợp lệ | `Permit` | Các điều kiện cho phép đều được xác minh. |
-| Có role cho phép nhưng `securityHold=true` | `Deny` | Hạn chế bảo mật có ưu tiên theo policy được phê duyệt. |
-| Không có role hoặc entitlement cho hành động | `Deny` | Không có căn cứ cho phép; áp dụng default deny. |
-| Có quyền phê duyệt nhưng giao dịch do chính mình tạo | `Deny` | Vi phạm SoD theo giao dịch. |
-| Không xác minh được trạng thái nhà thầu khi truy cập tài nguyên nhạy cảm | Từ chối hoặc tạm dừng theo chính sách đã định | Thiếu dữ liệu quan trọng không được âm thầm cho phép. |
-| Yêu cầu không nằm trong miền trách nhiệm của một policy con | `NotApplicable` ở policy đó | Bộ kết hợp tiếp tục xét những policy khác theo quy tắc được cấu hình. |
-| Dịch vụ thuộc tính trả lỗi | `Indeterminate` ở tầng đánh giá | Cần quy tắc xử lý lỗi, ghi audit và lộ trình khắc phục. |
+| Has read role, tenant matches, valid identity | `Permit` | All allow conditions are verified. |
+| Has allow role, but `securityHold=true` | `Deny` | Security restriction takes precedence per approved policy. |
+| No role or entitlement for the action | `Deny` | No allow basis; default deny applies. |
+| Has approval rights, but transaction created by self | `Deny` | Violates transaction-level SoD. |
+| Cannot verify contractor status on sensitive resource | Deny or pause per defined policy | Missing critical data must not silently permit. |
+| Request falls outside a sub-policy's scope | `NotApplicable` for that policy | Combiner continues evaluating other policies per configured rules. |
+| Attribute service returns an error | `Indeterminate` at evaluation layer | Requires error handling rules, audit logging, and remediation path. |
 
-**Thứ tự ưu tiên không phải quy luật bất biến cho mọi nghiệp vụ.** Nếu một tổ chức cho phép break-glass trong một số sự cố, đó phải là đường quyết định riêng được phê duyệt với kiểm soát bù trừ, phạm vi, thời hạn và audit. Tránh tạo một rule “emergency=true → Permit mọi thứ” để vượt mọi kiểm soát.
+**Precedence order is not an immutable law for every business case.** If an organization allows break-glass in certain incidents, that must be a separate approved decision path with compensating controls, scope, expiration, and audit. Avoid writing a rule like "emergency=true → Permit everything" that bypasses all controls.
 
-### 6.2. Giới hạn giữa “không xác minh được” và “không còn hợp lệ”
+### 6.2. Boundary Between "Unverifiable" and "No Longer Valid"
 
-Một sự kiện nghỉ việc hợp lệ có hiệu lực phải kích hoạt thu hồi. Nhưng **lỗi kết nối HRIS** không chứng minh rằng tất cả nhân viên đã nghỉ việc. Khi hệ thống nguồn không sẵn sàng, policy model nên phân biệt:
+An effective, valid termination event must trigger revocation. However, an **HRIS connection error** does not prove that all employees have terminated. When a source system is unavailable, the policy model should distinguish:
 
-- Trạng thái hợp lệ đã biết gần nhất, độ mới và thời điểm hết hiệu lực của thông tin đó.
-- Loại thao tác (đọc thông tin ít nhạy cảm hay thay đổi quyền quản trị production).
-- Khả năng kiểm tra online, chế độ vận hành suy giảm và cơ chế ứng phó rủi ro.
+- Last known valid state, its freshness, and when trust in that information expires.
+- Operation type (reading low-sensitivity info vs. changing production admin rights).
+- Online check capability, degraded operating mode, and risk response mechanisms.
 
-Ví dụ, hệ thống có thể tạm chặn **cấp quyền mới** khi thiếu bằng chứng nhân sự, nhưng cần quy trình khả dụng riêng để duy trì một số tác vụ đã được đánh giá rủi ro. Đối với truy cập nhạy cảm, hết thời gian tin cậy của dữ liệu quan trọng thường phải dẫn tới từ chối/chờ xác minh.
+For instance, the system can temporarily block **new permission grants** when HR evidence is missing, while maintaining a separate availability procedure for risk-assessed tasks. For sensitive access, expiration of trust in critical data should generally result in denial or pending verification.
 
-## 7. Chọn cách biểu diễn chính sách: RBAC, ABAC và quan hệ
+## 7. Choosing Policy Representations: RBAC, ABAC, and Relationships
 
-### 7.1. RBAC cho nhóm công việc ổn định
+### 7.1. RBAC for Stable Job Groups
 
-**RBAC (Role-Based Access Control)** quyết định quyền dựa trên role đã gán. Ví dụ role `SUPPORT_AGENT` cho phép xem hồ sơ yêu cầu hỗ trợ. Đây là mô hình phù hợp khi nhiều người có nhiệm vụ tương tự, dễ phê duyệt và rà soát theo vai trò.
+**RBAC (Role-Based Access Control)** decides permissions based on assigned roles. For example, `SUPPORT_AGENT` allows viewing support request records. This model fits when many people share similar duties, making role-based approval and review straightforward.
 
-Role là **đầu vào của policy**; việc có role chưa chắc đủ nếu yêu cầu còn phải thỏa trạng thái vòng đời, phạm vi tenant hoặc điều kiện giao dịch.
+A role is a **policy input**; holding a role may not be sufficient if the request must also satisfy lifecycle state, tenant scope, or transaction conditions.
 
-### 7.2. ABAC cho điều kiện thay đổi theo ngữ cảnh
+### 7.2. ABAC for Context-Dependent Conditions
 
-**ABAC (Attribute-Based Access Control)** dùng thuộc tính của chủ thể, hành động, tài nguyên và môi trường. Ví dụ role `SUPPORT_AGENT` chỉ được đọc ticket khi `ticket.tenantId` khớp tenant được phân công và ticket chưa bị hạn chế theo chính sách dữ liệu.
+**ABAC (Attribute-Based Access Control)** uses attributes of the subject, action, resource, and environment. For instance, `SUPPORT_AGENT` may read a ticket only when `ticket.tenantId` matches the assigned tenant and the ticket is not restricted under data policy.
 
-ABAC giúp tránh tạo rất nhiều role chỉ khác tenant, dự án, hạn mức hoặc mức phân loại dữ liệu. Đổi lại, ABAC đòi hỏi nguồn thuộc tính đáng tin cậy, cách xử lý thiếu dữ liệu và kiểm thử tốt.
+ABAC avoids creating excessive roles differing only by tenant, project, limit, or data classification. In return, ABAC requires trustworthy attribute sources, missing-data handling, and thorough testing.
 
-### 7.3. Quan hệ sở hữu và cấp quyền theo tài nguyên
+### 7.3. Ownership and Resource-Level Sharing Relationships
 
-Với các ứng dụng cộng tác, có thể cần quan hệ như “chủ dự án”, “thành viên nhóm”, “người được chủ tài nguyên chia sẻ”. Quan hệ này đôi khi được mô tả bằng **Relationship-Based Access Control (ReBAC)**. Nó bổ sung cho RBAC/ABAC khi quyết định truy cập phụ thuộc đồ thị quan hệ giữa người dùng, nhóm và tài nguyên.
+For collaborative applications, relationships like "project owner," "team member," or "shared by resource owner" may be needed. This is sometimes modeled as **Relationship-Based Access Control (ReBAC)**. It complements RBAC/ABAC when access decisions depend on a relationship graph across users, groups, and resources.
 
-Ví dụ một người được xem tài liệu vì là thành viên dự án A, dù không có role `DOCUMENT_GLOBAL_READER`. Quan hệ phải có nguồn và vòng đời rõ ràng; quyền chia sẻ không được tồn tại vô hạn sau khi người dùng rời dự án.
+For example, someone may view a document because they are a member of Project A, even without a `DOCUMENT_GLOBAL_READER` role. Relationships must have clear sources and lifecycles; shared access must not persist indefinitely after a user leaves the project.
 
-### 7.4. Mô hình kết hợp
+### 7.4. Hybrid Model
 
-Trong thực tế, có thể dùng:
+In practice, you can combine them:
 
 ~~~text
 Role       : EXPENSE_APPROVER
@@ -200,37 +200,37 @@ Attributes : approvalTenantId=VN, approvalLimit=20_000_000
 Relation   : requesterIdentityId != approverIdentityId
 Context    : lifecycle ACTIVE, securityHold=false
 
-Decision   : Permit nếu tất cả điều kiện bắt buộc thỏa mãn
+Decision   : Permit if all mandatory conditions are satisfied
 ~~~
 
-Role xác định **loại hành động**; thuộc tính và quan hệ xác định **tài nguyên và điều kiện**. Mô hình kết hợp phù hợp khi tổ chức vừa muốn role catalog dễ quản trị vừa cần giới hạn chi tiết tại ứng dụng.
+Roles determine the **action category**; attributes and relationships determine the **resource and conditions**. A hybrid model works well when an organization wants both an easily governable role catalog and fine-grained enforcement inside applications.
 
-## 8. Ví dụ policy model: ứng dụng phê duyệt chi phí
+## 8. Policy Model Example: Expense Approval Application
 
-Giả sử doanh nghiệp có ứng dụng ExpenseHub phục vụ nhiều tenant. Các yêu cầu nghiệp vụ:
+Suppose an enterprise runs the multi-tenant ExpenseHub application. Business requirements:
 
-- Nhân viên được tạo phiếu chi cho tenant mình thuộc về.
-- Người phê duyệt có role `EXPENSE_APPROVER` và hạn mức đủ lớn mới được duyệt.
-- Người tạo phiếu không được tự duyệt phiếu của mình.
-- Người thực hiện thanh toán không được đồng thời duyệt cùng giao dịch.
-- Truy cập bị chặn nếu danh tính hết hiệu lực hoặc bị khóa bảo mật.
-- Mọi hành động phê duyệt phải có log quyết định và thực thi.
+- Employees can create expense claims for their assigned tenant.
+- Approvers with `EXPENSE_APPROVER` and a sufficient limit can approve claims.
+- Claim creators cannot self-approve their own claims.
+- Payment executors cannot simultaneously approve the same transaction.
+- Access is blocked if the identity expires or is under a security hold.
+- Every approval action must log both the decision and execution.
 
-### 8.1. Ma trận chính sách
+### 8.1. Policy Matrix
 
-| Hành động | Chủ thể/role | Tài nguyên | Điều kiện bắt buộc | Kết quả khi không đạt |
+| Action | Subject / Role | Resource | Mandatory Conditions | Outcome When Unmet |
 |---|---|---|---|---|
-| Tạo phiếu | `EXPENSE_REQUESTER` | Phiếu mới | Đúng tenant được phép, danh tính hợp lệ | Từ chối tạo. |
-| Xem phiếu | `EXPENSE_REQUESTER` | Phiếu của mình | Chủ thể trùng người tạo, đúng tenant | Từ chối xem. |
-| Xem phiếu | `EXPENSE_AUDITOR` | Phiếu trong scope kiểm toán | Có assignment kiểm toán hợp lệ, chỉ đọc | Từ chối hoặc giới hạn theo phạm vi. |
-| Phê duyệt | `EXPENSE_APPROVER` | Phiếu chờ duyệt | Đúng tenant, đúng hạn mức, không phải người tạo, không xung đột nhiệm vụ | Từ chối phê duyệt. |
-| Thanh toán | `PAYMENT_EXECUTOR` | Phiếu đã duyệt | Đúng scope thanh toán và không phải người phê duyệt giao dịch nếu policy cấm | Từ chối thanh toán. |
-| Cấu hình quyền | `EXPENSE_SECURITY_ADMIN` | Chính sách ứng dụng | Phê duyệt đặc quyền, xác thực mạnh, thời hạn phù hợp | Từ chối thay đổi. |
+| Create claim | `EXPENSE_REQUESTER` | New claim | Allowed tenant, valid identity | Deny creation. |
+| View claim | `EXPENSE_REQUESTER` | Own claim | Subject matches creator, matching tenant | Deny view. |
+| View claim | `EXPENSE_AUDITOR` | Claims in audit scope | Valid audit assignment, read-only | Deny or restrict to scope. |
+| Approve | `EXPENSE_APPROVER` | Claim pending approval | Matching tenant, within limit, not creator, no SoD conflict | Deny approval. |
+| Execute payment | `PAYMENT_EXECUTOR` | Approved claim | Valid payment scope and not transaction approver if prohibited by policy | Deny payment. |
+| Configure permissions | `EXPENSE_SECURITY_ADMIN` | Application policy | Privileged approval, strong auth, appropriate duration | Deny change. |
 
-### 8.2. Mẫu policy có cấu trúc
+### 8.2. Structured Policy Sample
 
 ~~~yaml
-# Schema minh họa để thảo luận thiết kế; không chạy trực tiếp trên sản phẩm IAM.
+# Illustrative schema for design discussion; does not run directly on an IAM product.
 policySet:
   id: expense-authorization
   version: 4
@@ -261,9 +261,9 @@ policySet:
       auditLevel: HIGH
 ~~~
 
-**Cảnh báo về ngữ nghĩa:** các chuỗi biểu thức chỉ minh họa ý tưởng. Triển khai thực tế cần ngôn ngữ policy, trình biên dịch/engine có kiểu dữ liệu và định nghĩa toán tử chặt chẽ. Phải xác định trường thiếu/null, cách so sánh số tiền/đơn vị tiền, đồng hồ, biểu thức logic và precedence. Đừng tin tưởng vào việc phân tích những chuỗi này bằng `eval`.
+**Semantics warning:** expression strings only illustrate the concept. Production implementations require a policy language and compiler/engine with strict data typing and operator definitions. Missing/null fields, monetary/currency comparisons, clocks, logical expressions, and precedence must all be defined. Never rely on parsing such strings with `eval`.
 
-### 8.3. Giả mã cho một quyết định runtime
+### 8.3. Pseudocode for a Runtime Decision
 
 ~~~text
 authorize(subject, action, resource, context):
@@ -290,11 +290,11 @@ authorize(subject, action, resource, context):
     return Permit("policy-conditions-satisfied")
 ~~~
 
-Giả mã rút gọn để giải thích đường ra quyết định, chưa thể hiện toàn bộ quy tắc kết hợp, việc xác thực nguồn dữ liệu, cache, nghĩa vụ hậu kiểm hoặc xử lý lỗi. Với các thao tác thay đổi dữ liệu, điều kiện như trạng thái phiếu và người phê duyệt cần được **kiểm tra nguyên tử cùng thao tác ghi** khi có nguy cơ tranh chấp đồng thời (*time-of-check to time-of-use*), tránh việc phiếu bị thay đổi sau khi cấp phép nhưng trước khi cập nhật.
+This simplified pseudocode explains the decision flow and omits full combining rules, source verification, caching, post-decision obligations, and error handling. For data-mutating operations, conditions such as claim status and approver must be **checked atomically with the write operation** whenever concurrency races (*time-of-check to time-of-use*) are possible, preventing the claim from changing between authorization and update.
 
-### 8.4. Kết quả đánh giá và nghĩa vụ thực thi
+### 8.4. Evaluation Result and Enforcement Obligations
 
-Một phản hồi quyết định có thể chứa:
+A decision response may contain:
 
 ~~~json
 {
@@ -310,25 +310,25 @@ Một phản hồi quyết định có thể chứa:
 }
 ~~~
 
-`obligations` là hành động hoặc điều kiện mà PEP **phải thực thi** trước/khi cho phép theo thiết kế; nếu không thể thực hiện nghĩa vụ bắt buộc thì không được âm thầm tiếp tục như không có điều kiện. Dữ liệu phản hồi gửi cho client cần tối thiểu, tránh lộ điều kiện nội bộ nhạy cảm hoặc thông tin cá nhân không cần thiết.
+`obligations` are actions or conditions that the PEP **must execute** before or when permitting access per design; if a mandatory obligation cannot be fulfilled, execution must not silently proceed as if no condition existed. Response data returned to the client should be minimal to avoid leaking sensitive internal conditions or unnecessary personal information.
 
-## 9. Policy model gắn với Joiner–Mover–Leaver
+## 9. Policy Model Tied to Joiner–Mover–Leaver
 
-### Joiner — đủ điều kiện nhưng chưa chắc được cấp mọi quyền
+### Joiner — Eligible, Yet Not Automatically Granted Everything
 
-Khi HRIS hoặc hệ thống quản lý hợp đồng xác nhận một người bắt đầu quan hệ với tổ chức, IAM kiểm tra:
+When HRIS or the contract management system confirms someone starts a relationship with the organization, IAM checks:
 
-1. Danh tính đã được xác minh và có khóa nguồn ổn định chưa?
-2. Thời điểm bắt đầu có hiệu lực chưa, có chặn bảo mật hoặc kiểm tra bắt buộc nào chưa hoàn tất không?
-3. Account nào thuộc scope được tạo hoặc kích hoạt?
-4. Role cơ sở nào được cấp theo chính sách, role nào cần phê duyệt riêng?
-5. Hành động provisioning đã thực thi ở IdP/ứng dụng chưa; đã đọc lại kết quả chưa?
+1. Is the identity verified with a stable source key?
+2. Has the start time taken effect, and are there any security blocks or incomplete mandatory checks?
+3. Which accounts in scope are created or activated?
+4. Which baseline roles are granted by policy, and which require separate approval?
+5. Have provisioning actions executed at the IdP/applications, and have results been read back?
 
-Ví dụ hồ sơ nhân sự được tạo ngày 01/06 nhưng bắt đầu công việc ngày 15/06. Policy có thể cho phép chuẩn bị account sớm nhưng chỉ kích hoạt đăng nhập hoặc entitlement nhạy cảm đúng thời điểm đã phê duyệt. Cần phân biệt **ngày hồ sơ được nhập** và **ngày quyền có hiệu lực**.
+For example, an HR record is created on 01/06 with a start date of 15/06. Policy may allow preparing accounts early while activating sign-in or sensitive entitlements only at the approved effective time. Distinguish **record entry date** from **permission effective date**.
 
-### Mover — tính lại quyền theo trạng thái mới
+### Mover — Recalculating Permissions from New State
 
-Khi phòng ban, dự án, vai trò công việc, người quản lý hoặc phạm vi tenant thay đổi, IAM tính lại **trạng thái quyền mong muốn** từ các policy đang hiệu lực:
+When department, project, job role, manager, or tenant scope changes, IAM recalculates **desired permission state** from active policies:
 
 ~~~text
 desiredEntitlements = evaluateAssignmentPolicies(newIdentityFacts)
@@ -342,267 +342,267 @@ executeRiskAwareRevokeAndGrantPlan()
 reconcileTargetsUntilConfirmedOrEscalated()
 ~~~
 
-Phép so sánh mang tính khái niệm: khi một entitlement được nhiều role hợp lệ cùng cấp, không được gỡ nó nếu vẫn còn một nguồn cấp quyền hợp lệ khác. Phải xét **nguồn gốc cấp quyền, scope, thời hạn và quyền trực tiếp**.
+This comparison is conceptual: when an entitlement is granted by multiple valid roles simultaneously, do not remove it while another valid grant source remains. You must consider **grant provenance, scope, expiration, and direct grants**.
 
-Ví dụ nhân viên chuyển từ nhóm phê duyệt chi sang nhóm thanh toán. Nếu SoD cấm đồng thời hai quyền, quy trình Mover cần thu hồi và xác nhận quyền phê duyệt trước khi cấp quyền thanh toán, hoặc áp một cách xử lý nguyên tử/tạm khóa an toàn tương đương. Chỉ thêm role mới rồi chờ lần đồng bộ tiếp theo xóa role cũ có thể tạo khoảng trống kiểm soát.
+For example, an employee moves from expense approval to payment execution. If SoD forbids holding both permissions simultaneously, the Mover workflow must revoke and verify removal of approval rights before granting payment execution rights, or apply an equally safe atomic/temporary-lock mechanism. Simply adding the new role and waiting for the next sync to delete the old role can create a control gap.
 
-### Leaver — xác định điều kiện chấm dứt toàn bộ truy cập
+### Leaver — Defining Termination Conditions for All Access
 
-Khi nguồn có thẩm quyền phát sự kiện nghỉ việc/hết hợp đồng với thời điểm hiệu lực, policy cần quyết định:
+When an authoritative source emits a termination/contract-end event with an effective time, policy must decide:
 
-- Chặn đăng nhập và phiên còn hiệu lực bằng những kênh khả dụng.
-- Thu hồi các assignment và entitlement tại **mọi account thuộc scope**, kể cả local account và quyền được cấp trực tiếp.
-- Thu hồi hoặc luân chuyển các credential gắn với cá nhân như token, API key, SSH key khi cần.
-- Giữ bản ghi kiểm toán hoặc dữ liệu theo thời hạn pháp lý, tách biệt với quyền truy cập đã vô hiệu hóa.
-- Theo dõi lỗi connector và tiếp tục đối soát cho đến khi quyền ở đích được xác nhận đã thu hồi.
+- Block sign-in and active sessions across available channels.
+- Revoke assignments and entitlements across **every account in scope**, including local accounts and directly granted permissions.
+- Revoke or rotate personally bound credentials such as tokens, API keys, and SSH keys as needed.
+- Retain audit records or data per legal retention periods, separate from disabled access permissions.
+- Track connector failures and continue reconciling until target permissions are confirmed revoked.
 
-**“Đã gửi lệnh SCIM disable” chưa đồng nghĩa “Leaver hoàn tất”.** Cần bằng chứng từ ứng dụng đích hoặc quy trình thao tác có xác nhận. Một account có thể hết quyền đăng nhập qua SSO nhưng vẫn có token cũ, quyền direct hoặc lối đăng nhập local.
+**"SCIM disable command sent" does not equal "Leaver complete."** Evidence from the target application or a verified manual process is required. An account may lose SSO login while retaining old tokens, direct permissions, or local login paths.
 
-### Danh tính phi con người có vòng đời riêng
+### Non-Human Identities Have Their Own Lifecycles
 
-Service account và workload identity không nên phụ thuộc hoàn toàn vào `employeeId` của kỹ sư từng tạo chúng. Policy model cần gắn chúng với `serviceId`/`workloadId`, môi trường, mục đích, chủ sở hữu dịch vụ và lịch rà soát.
+Service accounts and workload identities must not depend entirely on the `employeeId` of the engineer who created them. The policy model must bind them to `serviceId`/`workloadId`, environment, purpose, service owner, and a review schedule.
 
-Khi owner là nhân viên nghỉ việc, policy có thể kích hoạt **chuyển giao ownership, rà soát quyền và luân chuyển credential**; quyết định thu hồi toàn bộ account còn phụ thuộc việc workload đã ngừng hoạt động hay chưa và đánh giá rủi ro. Khi dịch vụ ngừng triển khai, sự kiện từ hệ thống quản lý workload mới là căn cứ trực tiếp cho thu hồi danh tính máy.
+When an employee owner leaves, policy may trigger **ownership transfer, permission review, and credential rotation**; revoking the entire account depends on whether the workload has stopped running and on risk assessment. When the service is decommissioned, events from the workload management system serve as the direct basis for revoking machine identities.
 
-## 10. Chất lượng thuộc tính và độ trễ của IdP/SSO
+## 10. Attribute Quality and IdP/SSO Latency
 
-Policy chỉ đáng tin cậy khi dữ liệu dùng để đánh giá chính xác và đủ mới.
+Policies are only as reliable as the accuracy and freshness of the data used to evaluate them.
 
-| Thuộc tính | Nguồn/owner thường gặp | Rủi ro nếu sai hoặc cũ |
+| Attribute | Common Source / Owner | Risk if Wrong or Stale |
 |---|---|---|
-| `employmentStatus`, ngày hiệu lực | HRIS | Người đã nghỉ có thể tiếp tục truy cập hoặc người mới bị chặn nhầm. |
-| `contractEndAt` | Hệ thống hợp đồng/VMS | Nhà thầu hết hạn vẫn giữ quyền. |
-| `departmentId`, `managerId` | HRIS hoặc dữ liệu tổ chức có thẩm quyền | Gán nhầm role, người phê duyệt sai. |
-| `securityHold` | SOC/IdP theo quy trình bảo mật | Lệnh khóa khẩn cấp bị bỏ qua. |
-| `assignedTenantIds` | Hệ thống phân công/owner nghiệp vụ | Rò rỉ dữ liệu giữa các tenant. |
-| `resource.classification` | Data owner/data catalog | Cho phép truy cập vượt mức nhạy cảm. |
-| `workloadId`, `serviceOwnerId` | Service catalog/cloud inventory | Không xác định được chủ thể chịu trách nhiệm. |
-| `mfaSatisfied` hoặc mức xác thực | IdP/session infrastructure | Truy cập nhạy cảm được phép khi chưa đủ xác thực. |
+| `employmentStatus`, effective dates | HRIS | Departed staff retain access or new hires are wrongly blocked. |
+| `contractEndAt` | Contract system / VMS | Expired contractors keep permissions. |
+| `departmentId`, `managerId` | HRIS or authoritative org data | Wrong roles assigned, wrong approvers routed. |
+| `securityHold` | SOC / IdP per security process | Emergency locks bypassed. |
+| `assignedTenantIds` | Assignment system / business owner | Cross-tenant data leakage. |
+| `resource.classification` | Data owner / data catalog | Access permitted above sensitivity limits. |
+| `workloadId`, `serviceOwnerId` | Service catalog / cloud inventory | No identifiable accountable subject. |
+| `mfaSatisfied` or auth level | IdP / session infrastructure | Sensitive access permitted without sufficient authentication. |
 
-**IdP phát token không có nghĩa các claim còn mới đến hết phiên.** Nếu quyền thay đổi giữa chừng, claim role hoặc nhóm trong token đã phát hành có thể chưa phản ánh quyết định mới. Với tài nguyên nhạy cảm, cần lựa chọn một hoặc nhiều cơ chế phù hợp như token thời hạn ngắn, đánh giá policy phía backend, kiểm tra trạng thái online, thu hồi phiên/token được hỗ trợ và tín hiệu vô hiệu hóa khẩn cấp.
+**Token issuance by the IdP does not mean claims remain fresh until session end.** If permissions change mid-session, role or group claims inside an already-issued token may not reflect the new decision. For sensitive resources, choose one or more appropriate mechanisms such as short-lived tokens, backend policy evaluation, online state checks, supported session/token revocation, and emergency invalidation signals.
 
-Không nên dựa hoàn toàn vào claim client có thể tự sửa. PEP phải xác thực token và các thuộc tính đáng tin cậy; tài nguyên thực tế được truy cập phải được xác minh từ server, nhất là tenant ID hoặc owner ID nằm trong URL.
+Do not rely entirely on client-modifiable claims. The PEP must validate tokens and trusted attributes; the actual resource being accessed must be verified server-side, especially tenant IDs or owner IDs appearing in URLs.
 
-### Chính sách thiếu dữ liệu và mất kết nối
+### Missing Data and Disconnection Policies
 
-Với từng thuộc tính quan trọng, ghi rõ:
+For every critical attribute, document:
 
-1. Nguồn có thẩm quyền và giao diện lấy dữ liệu.
-2. Định dạng, trường bắt buộc, version/thời điểm hiệu lực.
-3. Thời gian dữ liệu còn được coi là đáng tin và điều kiện làm mới.
-4. Hành động khi trường không có, không khớp hoặc nguồn không sẵn sàng.
-5. Người nhận cảnh báo, cách khôi phục và sự kiện cần audit.
+1. Authoritative source and retrieval interface.
+2. Format, required fields, and version/effective timestamp.
+3. Freshness window for trust and refresh conditions.
+4. Action when fields are absent, mismatched, or the source is unavailable.
+5. Alert recipients, recovery procedures, and events to audit.
 
-Việc tiếp tục sử dụng cache là **quyết định rủi ro** phải được viết thành policy, không mặc định áp dụng cho mọi hành động. Với việc cấp quyền cao hoặc thao tác dữ liệu nhạy cảm, thường cần xác minh lại khi thuộc tính cốt lõi quá hạn.
+Continuing to use cached data is a **risk decision** that must be codified in policy, not applied blindly to all actions. For high-privilege grants or sensitive data operations, re-verification is generally required once core attributes become stale.
 
-## 11. SoD, least privilege, JIT và truy cập có thời hạn
+## 11. SoD, Least Privilege, JIT, and Time-Bound Access
 
 ### Separation of Duties
 
-**Separation of Duties (SoD)** hạn chế một cá nhân tự thực hiện các bước có xung đột lợi ích:
+**Separation of Duties (SoD)** prevents an individual from executing conflicting steps independently:
 
-- **Static SoD:** không cho giữ đồng thời hai role xung đột, ví dụ người duyệt chi và người thực hiện thanh toán nếu quy định tổ chức cấm.
-- **Dynamic SoD:** kiểm tra ở giao dịch cụ thể, ví dụ người tạo phiếu không được tự phê duyệt phiếu đó, kể cả khi có role người phê duyệt hợp lệ.
-- **Approval separation:** người xin quyền đặc biệt không tự phê duyệt yêu cầu của mình.
+- **Static SoD:** prohibit holding two conflicting roles simultaneously—for example, expense approver and payment executor if barred by organizational policy.
+- **Dynamic SoD:** checked per specific transaction—for example, the claim creator cannot approve that claim even with a valid approver role.
+- **Approval separation:** a requester for special privileges cannot self-approve their own request.
 
-SoD phải xét **quyền hiệu lực** từ mọi đường: role kế thừa, nhóm động, quyền gán trực tiếp và ngoại lệ. Chỉ so sánh tên role có thể bỏ sót entitlement gây xung đột.
+SoD must examine **effective permissions** across all paths: inherited roles, dynamic groups, direct grants, and exceptions. Comparing role names alone can miss conflicting entitlements.
 
-### Least privilege và role có phạm vi
+### Least Privilege and Scoped Roles
 
-Nguyên tắc **least privilege** yêu cầu chỉ cấp quyền cần thiết, trong tài nguyên cần thiết và thời gian cần thiết. Ví dụ, vai trò đọc báo cáo tenant VN không nên cho phép đọc tenant khác hoặc quyền quản trị hệ thống báo cáo.
+The **least privilege** principle requires granting only the permissions needed, on the required resources, for the required duration. For example, a role reading VN tenant reports should not allow reading other tenants or administering the reporting system.
 
-Nếu tổ chức sử dụng quyền truy cập đặc quyền, policy nên xác định rõ:
+Where privileged access is used, policy should explicitly define:
 
-- Điều kiện đủ tư cách và người phê duyệt độc lập.
-- MFA hoặc mức xác thực mạnh hơn khi cần.
-- Phạm vi tài nguyên, hành động và khoảng thời gian cho phép.
-- Cơ chế **Privileged Access Management (PAM)**, nâng quyền **Just-in-Time (JIT)** hoặc **Just-Enough-Access** khi nền tảng hỗ trợ.
-- Ghi nhật ký và kiểm tra quyền đã thu hồi khi thời hạn kết thúc.
+- Eligibility requirements and independent approvers.
+- MFA or stronger authentication levels where required.
+- Permitted resource scope, actions, and time window.
+- **Privileged Access Management (PAM)**, **Just-in-Time (JIT)** elevation, or **Just-Enough-Access** where supported by platforms.
+- Logging and verifying permission revocation when the window ends.
 
-Một phiên quản trị hết hạn phải dẫn tới **kết thúc quyền hiệu lực** tại hệ thống thực thi. Chỉ ghi ngày hết hạn trong catalog nhưng để quyền cloud tồn tại vô hạn là thiết kế chưa hoàn chỉnh.
+An expired admin session must result in **termination of effective privileges** at the enforcement system. Recording an expiration date in a catalog while leaving cloud permissions active indefinitely is an incomplete design.
 
-## 12. Chính sách ngoại lệ và break-glass
+## 12. Exception and Break-Glass Policies
 
-Trong vận hành có thể phát sinh ngoại lệ, ví dụ ứng dụng cũ không hỗ trợ MFA hoặc khi IdP gặp sự cố cần sử dụng **break-glass account** để khôi phục dịch vụ. Policy model phải quy định:
+Operations can give rise to exceptions—for example, a legacy app lacking MFA support, or an IdP outage requiring a **break-glass account** for service recovery. The policy model must specify:
 
-| Điều kiện | Yêu cầu quản trị |
+| Condition | Governance Requirement |
 |---|---|
-| Lý do ngoại lệ | Ghi rõ nhu cầu nghiệp vụ, sự cố hoặc hạn chế kỹ thuật. |
-| Chủ thể và phạm vi | Account/người được phép, hệ thống, tài nguyên, quyền và giới hạn thời gian. |
-| Quyền phê duyệt | Owner và bộ phận chịu trách nhiệm rủi ro; không tự phê duyệt tùy tiện. |
-| Biện pháp bù trừ | PAM, bảo vệ credential, giám sát phiên, giới hạn mạng hoặc review bổ sung. |
-| Thời hạn và kết thúc | Ngày hết hiệu lực, tiêu chí gia hạn, xác nhận thu hồi sau khi kết thúc. |
-| Kiểm toán | Ai kích hoạt, lúc nào, thao tác gì, kết quả, điều tra sau sự kiện. |
+| Exception reason | Documented business need, incident, or technical constraint. |
+| Subject and scope | Permitted accounts/people, systems, resources, privileges, and time bounds. |
+| Approval authority | Owner and risk-accepting authority; no arbitrary self-approval. |
+| Compensating controls | PAM, credential protection, session monitoring, network limits, or extra reviews. |
+| Duration and termination | Expiration date, renewal criteria, and revocation confirmation upon end. |
+| Auditing | Who activated it, when, what actions occurred, outcomes, and post-incident review. |
 
-**Break-glass** không phải lệnh cho phép toàn quyền vĩnh viễn. Account khẩn cấp có thể cần tồn tại độc lập với hệ thống xác thực đang gặp sự cố, nhưng phải được bảo vệ và giám sát nghiêm ngặt, chỉ hoạt động trong kịch bản đã phê duyệt. Cần diễn tập khả năng khôi phục, rà soát người giữ quyền và luân chuyển credential sau sử dụng theo chính sách.
+**Break-glass** is not a permanent all-access pass. Emergency accounts may need to exist independently of a failing authentication system, yet they must be strictly protected and monitored, operating only under approved scenarios. Recovery drills, custodian reviews, and post-use credential rotation must follow policy.
 
-Khi một ngoại lệ hết hạn, việc thu hồi quyền phải được xác nhận ở đích. **Không tự động gia hạn** chỉ vì không nhận được phản hồi từ owner.
+When an exception expires, permission revocation must be confirmed at the target. **Do not auto-renew** simply because the owner did not respond.
 
-## 13. Quản trị vòng đời của chính policy
+## 13. Lifecycle Governance of Policies Themselves
 
-Policy cũng phải trải qua một vòng đời được kiểm soát, vì một thay đổi có thể mở rộng hoặc thu hẹp quyền của hàng nghìn danh tính cùng lúc.
+Policies must also undergo a controlled lifecycle, because a single change can expand or narrow access for thousands of identities simultaneously.
 
 ~~~mermaid
 flowchart LR
-    D["Draft<br/>Mục đích, owner, điều kiện"] --> R["Review<br/>Bảo mật + nghiệp vụ"]
+    D["Draft<br/>Purpose, owner, conditions"] --> R["Review<br/>Security + business"]
     R --> T["Test<br/>Positive / negative / SoD"]
-    T --> A["Approve<br/>Có bằng chứng"]
+    T --> A["Approve<br/>With evidence"]
     A --> P["Publish<br/>Version + rollout"]
-    P --> M["Monitor<br/>Quyết định + drift"]
-    M --> C["Change / retire<br/>Đánh giá tác động"]
+    P --> M["Monitor<br/>Decisions + drift"]
+    M --> C["Change / retire<br/>Impact assessment"]
     C --> D
 ~~~
 
-Mỗi policy quan trọng cần một hồ sơ gồm:
+Each critical policy requires a record including:
 
-| Thuộc tính quản trị | Mục đích |
+| Governance Attribute | Purpose |
 |---|---|
-| `policyId`, `version` | Truy xuất đúng phiên bản đã quyết định một lần truy cập. |
-| `purpose` và `owner` | Ai chịu trách nhiệm nội dung và mục tiêu bảo vệ. |
-| `target`, `scope` | Đối tượng, ứng dụng, tenant, môi trường, action/resource được áp. |
-| `effect`, `combiningRule` | Cách đánh giá, kết hợp Permit/Deny, mặc định. |
-| `sourceContracts` | Nguồn thuộc tính, độ tin cậy, độ mới, xử lý lỗi. |
-| `approvals`, `SoD` | Điều kiện phê duyệt và kiểm tra xung đột. |
-| `effectiveFrom`, `effectiveUntil` | Thời điểm hiệu lực và kết thúc. |
-| `tests`, `rolloutPlan`, `rollbackPlan` | Bằng chứng kiểm tra, triển khai và phục hồi. |
-| `reviewAt`, `lifecycleStatus` | Chu kỳ tái đánh giá; draft, active, deprecated, retired. |
+| `policyId`, `version` | Trace the exact version that decided a specific access event. |
+| `purpose` and `owner` | Who is accountable for content and protection goals. |
+| `target`, `scope` | Subjects, apps, tenants, environments, and actions/resources covered. |
+| `effect`, `combiningRule` | Evaluation logic, Permit/Deny combination, and default behavior. |
+| `sourceContracts` | Attribute sources, trust, freshness, and error handling. |
+| `approvals`, `SoD` | Approval prerequisites and conflict checks. |
+| `effectiveFrom`, `effectiveUntil` | Start and end timestamps of validity. |
+| `tests`, `rolloutPlan`, `rollbackPlan` | Verification evidence, deployment, and recovery steps. |
+| `reviewAt`, `lifecycleStatus` | Recertification cadence; draft, active, deprecated, retired. |
 
-### Thay đổi policy phải kiểm tra tác động
+### Policy Changes Must Undergo Impact Analysis
 
-Ví dụ thêm quyền `report:export` vào role `FINANCE_ANALYST` không chỉ tác động người yêu cầu mới: **toàn bộ người đang có role** có thể nhận quyền xuất dữ liệu. Trước khi publish cần xác định:
+For example, adding `report:export` to the `FINANCE_ANALYST` role does not affect only new requesters: **everyone currently holding the role** may gain export privileges. Before publishing, determine:
 
-1. Những người, workload và tài nguyên nào sẽ được phép thêm hoặc bị chặn?
-2. Có vi phạm SoD, giới hạn tenant hoặc chính sách dữ liệu không?
-3. Ứng dụng và connector nào cần cập nhật entitlement thực tế?
-4. Có cần phê duyệt lại, thông báo hoặc hướng dẫn sử dụng không?
-5. Nếu rollout sai, rollback policy có đủ hay phải thu hồi entitlement đã provision ở đích?
+1. Which people, workloads, and resources will gain new access or be blocked?
+2. Does it violate SoD, tenant boundaries, or data policies?
+3. Which applications and connectors must update actual entitlements?
+4. Are re-approvals, notifications, or usage guidelines required?
+5. If rollout fails, is rolling back the policy sufficient or must provisioned entitlements at targets also be revoked?
 
-Trong hệ thống lớn, có thể chạy **dry-run/simulation**, so sánh quyết định policy mới với bản đang chạy, triển khai theo nhóm nhỏ và giám sát số lần từ chối/cho phép thay đổi bất thường. Các kết quả kiểm tra chỉ có ý nghĩa khi tập yêu cầu mẫu đại diện cho môi trường thật, kể cả trường hợp âm tính.
+In large systems, **dry-run/simulation** can compare new policy decisions against the running version, roll out to small cohorts, and monitor unexpected spikes in permits or denies. Test results are meaningful only when sample requests represent the real environment, including negative cases.
 
-## 14. Kiểm thử policy model bằng decision table
+## 14. Testing the Policy Model with Decision Tables
 
-Chính sách cần có **kiểm thử mong đợi** trước khi đưa vào sản xuất. Mỗi test phải mô tả dữ kiện đầu vào, quyết định dự kiến và, nếu có, hành động provisioning cần xảy ra.
+Policies need **expected-outcome tests** before entering production. Each test must specify input facts, expected decision, and, where applicable, required provisioning actions.
 
-Ví dụ cho hệ thống phê duyệt chi:
+Example for the expense approval system:
 
-| Ca kiểm thử | Dữ kiện chính | Kết quả mong đợi |
+| Test Case | Key Facts | Expected Outcome |
 |---|---|---|
-| 1. Phê duyệt hợp lệ | Role đúng, tenant khớp, hạn mức đủ, người tạo khác, danh tính active | `Permit` và ghi audit. |
-| 2. Chênh tenant | Có role nhưng resource ở tenant khác | `Deny`, không lộ nội dung. |
-| 3. Không đủ hạn mức | `expense.amount > approvalLimit` | `Deny`. |
-| 4. Tự phê duyệt | `requesterIdentityId == identityId` | `Deny` theo SoD. |
-| 5. Người dùng bị khóa | `securityHold=true` | `Deny` dù role vẫn tồn tại. |
-| 6. Nhà thầu hết hạn | `now >= contractEndAt` | Không đủ điều kiện truy cập; kích hoạt thu hồi theo JML. |
-| 7. Thiếu dữ liệu cốt lõi | Không xác minh được tenant hoặc trạng thái vòng đời | Từ chối/chờ xác minh theo chính sách an toàn. |
-| 8. Claim role đã lỗi thời | Token còn role nhưng assignment đã bị thu hồi | Không cho phép trên hệ thống nhạy cảm khi nguồn quyết định hiện hành báo đã thu hồi. |
-| 9. Role chồng lấp | Hai role cùng cấp một entitlement, chỉ một role bị gỡ | Giữ quyền nếu nguồn cấp hợp lệ khác vẫn còn; đồng thời kiểm tra SoD. |
-| 10. Quyền trực tiếp ngoài role | App còn permission nhưng role catalog không còn căn cứ | Đối soát phát hiện drift và xử lý thu hồi/ngoại lệ. |
-| 11. Hết phiên nâng quyền | JIT expiry đã qua | Chặn truy cập quản trị và xác minh role đích đã hết hiệu lực. |
-| 12. Mất kết nối thuộc tính | PIP lỗi giữa lúc phê duyệt | Không tự cho phép; trả kết quả lỗi/từ chối theo chính sách, có cảnh báo. |
+| 1. Valid approval | Correct role, matching tenant, sufficient limit, different creator, active identity | `Permit` and record audit. |
+| 2. Tenant mismatch | Holds role, but resource belongs to another tenant | `Deny`, without leaking content. |
+| 3. Insufficient limit | `expense.amount > approvalLimit` | `Deny`. |
+| 4. Self-approval | `requesterIdentityId == identityId` | `Deny` per SoD. |
+| 5. Locked user | `securityHold=true` | `Deny` even though role still exists. |
+| 6. Expired contractor | `now >= contractEndAt` | Ineligible for access; trigger JML revocation. |
+| 7. Missing core data | Cannot verify tenant or lifecycle state | Deny / hold for verification per safe policy. |
+| 8. Stale role claim | Token still has role, but assignment was revoked | Disallow on sensitive systems when current decision source reports revoked. |
+| 9. Overlapping roles | Two roles grant same entitlement; only one is removed | Retain permission if another valid grant source remains; check SoD simultaneously. |
+| 10. Direct out-of-band permission | App still has permission, though role catalog has no basis | Reconciliation detects drift and triggers revocation/exception. |
+| 11. Expired elevation session | JIT expiry passed | Block admin access and verify target role has expired. |
+| 12. Attribute connection loss | PIP fails during approval | Do not auto-permit; return error/deny per policy with alert. |
 
-### Kiểm thử cả điểm thực thi
+### Test Enforcement Points Too
 
-Không chỉ chạy unit test cho biểu thức policy. Cần kiểm tra end-to-end:
+Do not run unit tests only on policy expressions. Verify end-to-end:
 
-- Backend/API có thật sự chặn một yêu cầu bị `Deny`, kể cả khi gửi URL hoặc resource ID trực tiếp?
-- Application có dùng đúng tenant và resource thật thay vì thuộc tính tùy ý từ request không?
-- Việc thu hồi vai trò qua SCIM/API có được kiểm tra bằng trạng thái thực tế tại đích?
-- Kiểm tra có bắt được permission được gán trực tiếp hoặc group lồng nhau không?
-- Ứng dụng có ghi và theo dõi được sự cố không thực hiện nghĩa vụ bắt buộc của PEP?
-- Thao tác nhạy cảm có xử lý race condition giữa quyết định Permit và cập nhật giao dịch không?
+- Does the backend/API genuinely block a `Deny` request, even when submitting URLs or resource IDs directly?
+- Does the application use the verified tenant and actual resource rather than arbitrary attributes from the request?
+- Is role revocation via SCIM/API verified against actual target state?
+- Do tests catch directly assigned permissions or nested groups?
+- Does the application log and track failures to execute mandatory PEP obligations?
+- Do sensitive operations handle race conditions between a Permit decision and transaction updates?
 
-Một policy trả về `Deny` đúng nhưng API vẫn thực hiện thay đổi là **lỗi thực thi truy cập**, không phải một hệ thống IAM an toàn.
+A policy returning `Deny` accurately while the API still executes the mutation is an **access enforcement failure**, not a secure IAM system.
 
-## 15. Audit và giám sát chính sách
+## 15. Policy Auditing and Monitoring
 
-Để điều tra sự cố hoặc rà soát quyền, hệ thống cần trả lời được **ai yêu cầu gì, trên tài nguyên nào, thời điểm nào, quyết định theo policy nào và hành động thực tế ra sao**.
+To investigate incidents or review permissions, the system must answer **who requested what, on which resource, when, under which policy decision, and what actually happened**.
 
-Một sự kiện audit nên có ít nhất:
+An audit event should contain at least:
 
-- Request/correlation ID; thời điểm yêu cầu, quyết định và thực thi.
-- Identity hoặc workload ID ổn định; loại danh tính, tài khoản/tenant liên quan.
-- Action và resource ID; phân loại độ nhạy nếu cần.
-- Policy ID, version, decision và reason code; nguồn/phiên bản các thuộc tính cốt lõi.
-- Kết quả PEP hoặc provisioning: thành công, bị từ chối, đang chờ, lỗi hay không đối soát được.
-- Phê duyệt, ngoại lệ và người chịu trách nhiệm nếu quyết định liên quan nâng quyền.
+- Request/correlation ID; request, decision, and execution timestamps.
+- Stable identity or workload ID; identity type, associated accounts/tenants.
+- Action and resource ID; sensitivity classification if needed.
+- Policy ID, version, decision, and reason code; provenance/version of core attributes.
+- PEP or provisioning outcome: succeeded, denied, pending, failed, or unreconciled.
+- Approvals, exceptions, and accountable owners if the decision involves privilege elevation.
 
-Nhật ký không nên chứa password, bearer token, bí mật hoặc toàn bộ dữ liệu cá nhân khi không cần thiết. Chỉ lưu các thuộc tính tối thiểu đủ để giải thích quyết định, bảo vệ log khỏi bị sửa trái phép và quy định thời gian lưu theo yêu cầu của tổ chức.
+Logs must not contain passwords, bearer tokens, secrets, or full personal data when unnecessary. Store only minimal attributes needed to explain decisions, protect logs from unauthorized tampering, and define retention periods per organizational requirements.
 
-### Chỉ số giúp phát hiện policy model có vấn đề
+### Metrics to Detect Policy Model Issues
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| **Authorization decision drift** | Tỷ lệ quyết định khác giữa phiên bản policy mới và đang chạy trên cùng tập yêu cầu. |
-| **Deny/Permit anomaly** | Bất thường về tỷ lệ cho phép/từ chối theo ứng dụng, role, tenant, tài nguyên. |
-| **Policy coverage** | Hành động/tài nguyên nhạy cảm nào chưa có PEP và policy có owner. |
-| **Attribute freshness/error rate** | Tần suất thuộc tính nguồn quá hạn, thiếu, lỗi hoặc không khớp. |
-| **SoD violation rate** | Xung đột role/permission hoặc giao dịch bị chặn/được xử lý ngoại lệ. |
-| **Provisioning reconciliation drift** | Sai lệch giữa entitlement mong muốn và quyền thực tế. |
-| **Leaver revocation latency** | Thời gian từ mốc nghỉ việc có hiệu lực đến khi quyền tại đích được xác nhận đã thu hồi. |
-| **Exception aging** | Số ngoại lệ quá hạn hoặc không còn owner, đặc biệt đặc quyền. |
-| **Policy review compliance** | Policy nhạy cảm được rà soát đúng hạn và có bằng chứng chấp thuận. |
+| **Authorization decision drift** | Rate of differing decisions between new and active policy versions on the same request set. |
+| **Deny/Permit anomaly** | Anomalies in allow/deny rates by app, role, tenant, or resource. |
+| **Policy coverage** | Sensitive actions/resources lacking a PEP and owned policy. |
+| **Attribute freshness/error rate** | Frequency of stale, missing, errored, or mismatched source attributes. |
+| **SoD violation rate** | Role/permission or transaction conflicts blocked or handled as exceptions. |
+| **Provisioning reconciliation drift** | Discrepancy between desired entitlements and actual permissions. |
+| **Leaver revocation latency** | Time from effective termination milestone until target permissions are confirmed revoked. |
+| **Exception aging** | Overdue or ownerless exceptions, especially privileged ones. |
+| **Policy review compliance** | Sensitive policies reviewed on schedule with approval evidence. |
 
-Chỉ số cần được phân tích theo mức rủi ro. Tỷ lệ từ chối cao có thể là dấu hiệu tấn công, nhưng cũng có thể phản ánh policy hoặc dữ liệu thuộc tính triển khai sai; cần đối chiếu log và bối cảnh thay vì kết luận ngay.
+Metrics must be analyzed by risk level. A high deny rate could signal an attack, or it could reflect misconfigured policies or attribute data; cross-check logs and context before jumping to conclusions.
 
-## 16. Quy trình xác định policy model cho dự án IAM
+## 16. Process for Defining a Policy Model in an IAM Project
 
-Một nhóm triển khai có thể đi theo lộ trình sau:
+An implementation team can follow this roadmap:
 
-1. **Thống nhất mục tiêu kiểm soát:** liệt kê hành động cần bảo vệ, dữ liệu nhạy cảm, rủi ro, yêu cầu SoD và nghĩa vụ kiểm toán.
-2. **Xác định ranh giới:** loại danh tính, account scope, hệ thống/tenant và tài nguyên nào thuộc giai đoạn đầu.
-3. **Xác nhận nguồn dữ liệu:** owner, độ tin cậy, độ mới, thời điểm hiệu lực cho thuộc tính nhân sự, nhà thầu, workload, tenant, resource và security hold.
-4. **Thiết kế các policy family:** eligibility, assignment, runtime authorization, privileged, exception, review và audit. Chỉ rõ policy nào chạy khi JML, policy nào chạy tại API.
-5. **Chốt ngữ nghĩa ra quyết định:** Permit/Deny, mặc định, quy tắc kết hợp, xử lý missing/error, thứ tự SoD và ràng buộc bắt buộc.
-6. **Chọn nơi thực thi:** PAP/PDP/PIP/PEP, IdP/SSO, provisioning qua SCIM/API, PAM và điểm kiểm tra nội bộ của ứng dụng.
-7. **Thử và mô phỏng:** decision table, negative tests, sự kiện JML, thiếu dữ liệu, quyền cấp trực tiếp, nhiều tenant, lỗi connector và quyền đã hết hạn.
-8. **Phát hành theo phiên bản:** owner duyệt, rollout có kiểm soát, theo dõi khác biệt và có cơ chế rollback/thu hồi entitlement phát sinh.
-9. **Vận hành liên tục:** đo độ trễ thu hồi, drift, SoD, ngoại lệ, trạng thái PEP, review policy và kiểm soát khi thay đổi hệ thống.
+1. **Agree on control objectives:** list actions to protect, sensitive data, risks, SoD requirements, and audit obligations.
+2. **Define boundaries:** identity types, account scope, systems/tenants, and resources included in Phase 1.
+3. **Confirm data sources:** owners, trustworthiness, freshness, and effective times for HR, contractor, workload, tenant, resource, and security-hold attributes.
+4. **Design policy families:** eligibility, assignment, runtime authorization, privileged, exception, review, and audit. Specify which policies run during JML vs. at APIs.
+5. **Finalize decision semantics:** Permit/Deny, defaults, combining rules, missing/error handling, SoD precedence, and mandatory constraints.
+6. **Choose enforcement points:** PAP/PDP/PIP/PEP, IdP/SSO, SCIM/API provisioning, PAM, and internal application checks.
+7. **Test and simulate:** decision tables, negative tests, JML events, missing data, direct grants, multi-tenant cases, connector errors, and expired access.
+8. **Publish with versioning:** owner approval, controlled rollout, diff monitoring, and rollback/entitlement-revocation plans.
+9. **Operate continuously:** measure revocation latency, drift, SoD, exceptions, PEP health, policy reviews, and change controls.
 
-**Đầu ra tối thiểu:** policy inventory/catalog; bảng authority của thuộc tính; ma trận subject/action/resource/context; quy tắc combining/default; mapping policy–enforcement point; bộ test quyết định; hồ sơ owner/phê duyệt; phương án audit và ứng phó khi hệ thống không sẵn sàng.
+**Minimum outputs:** policy inventory/catalog; attribute authority table; subject/action/resource/context matrix; combining/default rules; policy-to-enforcement-point mapping; decision test suite; owner/approval records; audit and unavailability response plans.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-- **Cho rằng đã có role là đã có policy hoàn chỉnh.** Role không giải quyết hết trạng thái vòng đời, tenant, thời gian, SoD và hạn chế bảo mật.
-- **Để mặc định allow khi không có rule phù hợp.** Một hành động nhạy cảm có thể được phép chỉ vì lập trình viên quên thêm policy.
-- **Tùy ý chọn rule nào chạy trước.** Khi nhiều rule xung đột, hành vi có thể thay đổi theo thứ tự triển khai hoặc câu lệnh.
-- **Dùng thuộc tính do client tự gửi làm căn cứ phân quyền.** Người dùng có thể sửa tenant ID hoặc role trong payload nếu server không xác minh.
-- **Chỉ kiểm tra phân quyền ở giao diện.** API hoặc đường truy cập trực tiếp vẫn có thể thực thi hành động.
-- **Không kiểm soát độ mới của claim và cache.** Role đã bị thu hồi nhưng token/phiên cũ vẫn được coi là hợp lệ.
-- **Chỉ kiểm tra SoD khi gán role.** Bỏ sót xung đột xảy ra trên một giao dịch cụ thể hoặc do quyền trực tiếp.
-- **Không gắn owner và version cho policy.** Không biết ai chấp thuận quy tắc hoặc bản nào đã quyết định một sự kiện.
-- **Trộn quy trình provisioning với kiểm tra runtime.** Gán nhóm thành công không có nghĩa mọi tài nguyên đã được bảo vệ đúng.
-- **Đánh dấu Leaver thành công khi đã gửi yêu cầu.** Quyền local, token, đặc quyền và tài khoản phụ có thể tồn tại.
-- **Cho service account kế thừa quyền của người tạo.** Khi người tạo chuyển việc, vòng đời workload trở nên mơ hồ.
-- **Ngoại lệ không có hạn hoặc audit.** Truy cập tạm thời trở thành quyền tồn dư lâu dài.
+- **Assuming having roles equals having a complete policy.** Roles alone do not address lifecycle state, tenants, timing, SoD, and security restrictions.
+- **Defaulting to allow when no rule matches.** A sensitive action can be permitted simply because a developer forgot to add a policy.
+- **Arbitrarily deciding which rule runs first.** When rules conflict, behavior can change depending on deployment order or statement order.
+- **Using client-submitted attributes for authorization.** Users can alter tenant IDs or roles in payloads if the server does not verify them.
+- **Checking authorization only in the UI.** APIs or direct access paths can still execute actions.
+- **Ignoring claim and cache freshness.** Revoked roles remain valid inside old tokens/sessions.
+- **Checking SoD only during role assignment.** Misses conflicts arising on specific transactions or from direct grants.
+- **Omitting owners and versions on policies.** Impossible to tell who approved a rule or which version decided an event.
+- **Conflating provisioning workflows with runtime checks.** Successful group assignment does not mean every resource is properly protected.
+- **Marking Leaver successful upon sending requests.** Local permissions, tokens, privileges, and secondary accounts may persist.
+- **Letting service accounts inherit the creator's permissions.** When the creator changes jobs, workload lifecycles become ambiguous.
+- **Exceptions without expirations or audits.** Temporary access turns into long-term residual permissions.
 
-## 18. Bài tập thực hành: xây dựng policy model cho tổ chức đa tenant
+## 18. Practical Exercise: Building a Policy Model for a Multi-Tenant Organization
 
-Một doanh nghiệp có nhân viên, nhà thầu, tài khoản dịch vụ và ứng dụng quản lý chi phí. Nhân viên phòng tài chính có thể xem báo cáo; trưởng bộ phận được phê duyệt khoản chi trong hạn mức; nhà thầu chỉ được truy cập dự án được phân công đến ngày hết hợp đồng. Hệ thống có hai tenant VN và SG. Một role quản trị production chỉ được nâng quyền tạm thời khi có sự cố được phê duyệt.
+An enterprise has employees, contractors, service accounts, and an expense management application. Finance employees can view reports; department heads can approve expenses within limits; contractors can access only assigned projects until contract end. The system has two tenants, VN and SG. A production admin role may only be elevated temporarily during an approved incident.
 
-Hãy thiết kế một policy model và trả lời:
+Design a policy model and answer:
 
-1. Với các action `report:read`, `expense:approve` và `cloud:admin`, subject, resource, environment và thuộc tính nguồn nào bắt buộc?
-2. Viết **ba policy Permit** và **hai policy Deny** có scope, thời hạn và điều kiện cụ thể. Khi nhiều policy cùng áp dụng, kết quả nào ưu tiên?
-3. Áp ABAC để ngăn đọc dữ liệu tenant SG khi người dùng chỉ có assignment tenant VN.
-4. Xác định cả **static SoD** (role xung đột) và **dynamic SoD** (tự duyệt phiếu) trong quy trình chi phí.
-5. Vạch quy trình Joiner cho nhà thầu bắt đầu sau bảy ngày, Mover của nhân viên từ Finance sang Engineering, và Leaver khẩn cấp của một quản trị viên.
-6. Thiết kế cơ chế xử lý khi PIP không trả được trạng thái hợp đồng hoặc khi IdP token mang claim role cũ.
-7. Chỉ rõ PAP, PDP, PIP, PEP, ứng dụng đích, điểm provisioning và dữ liệu audit cần lưu.
-8. Đề xuất ít nhất tám test, gồm cả ca hợp lệ, sai tenant, thiếu dữ kiện, SoD, hết hạn và lỗi thu hồi quyền ở đích.
+1. For actions `report:read`, `expense:approve`, and `cloud:admin`, which subject, resource, environment, and source attributes are mandatory?
+2. Write **three Permit policies** and **two Deny policies** with concrete scope, expiration, and conditions. When multiple policies apply, which outcome takes precedence?
+3. Apply ABAC to prevent reading SG tenant data when a user only has a VN tenant assignment.
+4. Define both **static SoD** (conflicting roles) and **dynamic SoD** (self-approving claims) in the expense workflow.
+5. Outline the Joiner workflow for a contractor starting in seven days, Mover for an employee transferring from Finance to Engineering, and emergency Leaver for an administrator.
+6. Design handling when the PIP fails to return contract status or when an IdP token carries stale role claims.
+7. Specify PAP, PDP, PIP, PEP, target applications, provisioning points, and required audit data.
+8. Propose at least eight tests, covering valid cases, wrong tenant, missing facts, SoD, expiration, and target revocation errors.
 
-**Gợi ý đầu ra:** một bảng policy gồm `policyId`, `subject`, `action`, `resourceScope`, `conditions`, `effect`, `owner`, `effectiveUntil` và `enforcementPoint`; thêm một decision table và sơ đồ luồng JML → provisioning → runtime authorization → reconciliation.
+**Suggested output:** a policy table containing `policyId`, `subject`, `action`, `resourceScope`, `conditions`, `effect`, `owner`, `effectiveUntil`, and `enforcementPoint`; plus a decision table and a flow diagram of JML → provisioning → runtime authorization → reconciliation.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-Một policy model đủ rõ để nhóm kỹ thuật bắt đầu triển khai cần chứng minh được:
+A policy model clear enough for engineering implementation must demonstrate:
 
-- Có định nghĩa và nguồn đáng tin cậy cho các thuộc tính quyết định.
-- Có điều kiện Permit, Deny, default và cách xử lý xung đột/thiếu dữ liệu.
-- Quyền theo role kết hợp đúng với giới hạn tài nguyên, tenant, thời gian và SoD.
-- Điểm thực thi có khả năng chặn hành động thực tế, kể cả truy cập API trực tiếp.
-- JML có các sự kiện, thời điểm hiệu lực và quy trình thu hồi quyền được đọc lại từ đích.
-- Đặc quyền, tài khoản dịch vụ và break-glass có chính sách riêng, owner và audit phù hợp.
-- Mọi thay đổi policy có version, kiểm thử, phê duyệt và kế hoạch khôi phục.
-- Nhật ký và chỉ số có thể giải thích quyết định, phát hiện sai lệch và đo quyền tồn dư.
+- Definitions and trusted sources for decision attributes.
+- Permit, Deny, default conditions, and conflict/missing-data handling.
+- Proper combination of role permissions with resource, tenant, time, and SoD limits.
+- Enforcement points capable of blocking actual actions, including direct API access.
+- JML events, effective timestamps, and target-readback revocation workflows.
+- Appropriate dedicated policies, owners, and audits for privileges, service accounts, and break-glass.
+- Versioning, testing, approval, and rollback plans for all policy changes.
+- Logs and metrics capable of explaining decisions, detecting drift, and measuring residual access.
 
-**Policy model tạo ra ngôn ngữ quyết định chung cho IAM:** nguồn danh tính cung cấp sự thật, role model mô tả trách nhiệm, account scope xác định nơi quản lý, còn policy quyết định khi nào một hành động được phép và hệ thống phải thực thi/kiểm chứng điều gì. Khi những thành phần này nhất quán, tổ chức mới có thể quản trị quyền truy cập xuyên suốt Joiner–Mover–Leaver một cách giải thích được và kiểm toán được.
+**The policy model creates a shared decision language for IAM:** identity sources supply facts, the role model describes responsibilities, account scope defines management boundaries, and policies decide when an action is permitted and what the system must enforce and verify. When these components align, the organization can govern access across Joiner–Mover–Leaver in an explainable and auditable way.

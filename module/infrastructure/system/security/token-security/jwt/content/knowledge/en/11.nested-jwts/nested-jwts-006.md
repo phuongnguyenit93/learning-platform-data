@@ -1,33 +1,33 @@
-# Phân biệt bên ký, bên mã hóa và bên nhận
+# Distinguishing Signer, Encryptor, and Recipient
 
-> **Chương:** JWT lồng nhau  
-> **Phạm vi:** Security – JSON Web Token (JWT), thuộc module SECURITY_TOKEN_SECURITY_JWT. Nội dung áp dụng cho hệ thống sử dụng JWT/JOSE nói chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+> **Chapter:** Nested JWTs  
+> **Scope:** Security – JSON Web Token (JWT), belonging to module SECURITY_TOKEN_SECURITY_JWT. Applicable to systems using JWT/JOSE in general, independent of programming language and framework.
 
-## 1. Vì sao phải tách biệt các vai trò?
+## 1. Why Must Roles Be Separated?
 
-Trong Nested JWT, nhiều bên có thể tham gia tạo, bảo vệ, chuyển tiếp và xử lý token. Một bên có thể đồng thời giữ nhiều vai trò, nhưng **mỗi vai trò trả lời một câu hỏi bảo mật khác nhau**:
+In a Nested JWT, multiple parties can participate in creating, protecting, forwarding, and processing a token. One party may hold several roles simultaneously, yet **each role answers a different security question**:
 
-- **Issuer (bên phát hành claims):** Ai đưa ra các khẳng định trong Claims Set, ví dụ danh tính, audience hoặc quyền?
-- **Signer (bên ký):** Ai đã tạo chữ ký hoặc MAC bảo vệ một JWS cụ thể?
-- **Encryptor (bên mã hóa):** Ai thực hiện thao tác tạo JWE và bảo vệ nội dung cho recipient?
-- **Recipient (bên nhận dự kiến):** Nội dung được mã hóa dành cho ai?
-- **Decryptor (bên giải mã):** Ai thực sự nắm hoặc được phép sử dụng khóa để giải mã?
-- **Validator (bên xác minh):** Ai kiểm tra các lớp mật mã, danh tính và claims?
-- **Forwarder (bên chuyển tiếp):** Ai vận chuyển token giữa các hệ thống mà không nhất thiết đọc được nội dung?
+- **Issuer (claims issuer):** Who makes the assertions in the Claims Set, such as identity, audience, or permissions?
+- **Signer:** Who created the signature or MAC protecting a specific JWS?
+- **Encryptor:** Who performed the JWE creation operation and protected the content for the recipient?
+- **Recipient (intended recipient):** Who is the content encrypted for?
+- **Decryptor:** Who actually holds or is authorized to use the key to decrypt?
+- **Validator:** Who checks the cryptographic layers, identities, and claims?
+- **Forwarder:** Who transports the token between systems without necessarily being able to read the content?
 
-Các vai trò có thể trùng nhau. Ví dụ, một identity provider có thể vừa là issuer vừa là signer; API có thể vừa là recipient vừa là validator. Một gateway có thể là signer của lớp ngoài nhưng không phải issuer của claims. Một dịch vụ mã hóa trung gian có thể tạo JWE cho API mà không phải là bên phát hành claims.
+Roles can overlap. For instance, an identity provider can be both issuer and signer; an API can be both recipient and validator. A gateway can be the outer-layer signer without being the claims issuer. An intermediary encryption service can create a JWE for an API without being the issuer of the claims.
 
-Nếu gộp tất cả thành khái niệm “bên gửi” hoặc “bên tạo token”, hệ thống dễ suy luận sai rằng giải mã thành công chứng minh danh tính người gửi, hoặc chữ ký của gateway chứng minh issuer gốc đã phát hành claims.
+If everything is lumped together into "sender" or "token creator," systems easily make flawed inferences—such as assuming successful decryption proves the sender's identity, or a gateway's signature proves the original issuer issued the claims.
 
-**Nguyên tắc:** Luôn xác định vai trò theo từng thao tác mật mã và từng lớp JOSE, sau đó mới xác định mối quan hệ tin cậy giữa các vai trò đó.
+**Principle:** Always identify roles per cryptographic operation and per JOSE layer first, and only then determine the trust relationships among those roles.
 
-## 2. Định nghĩa và trách nhiệm của từng vai trò
+## 2. Definition and Responsibility of Each Role
 
-### 2.1. Issuer — bên phát hành claims
+### 2.1. Issuer — Claims Issuer
 
-Issuer là chủ thể chịu trách nhiệm về ý nghĩa và tính đúng đắn của các claims mà nó phát hành.
+The issuer is the principal responsible for the meaning and accuracy of the claims it issues.
 
-Ví dụ, issuer A tạo Claims Set:
+For example, issuer A creates a Claims Set:
 
 ```json
 {
@@ -40,156 +40,156 @@ Ví dụ, issuer A tạo Claims Set:
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `iss` định danh issuer theo profile đã thỏa thuận.
-- `sub` xác định chủ thể mà token nói đến.
-- `aud` chỉ ra bên nhận dự kiến.
-- `scope` mô tả quyền được yêu cầu xem xét.
+- `iss` identifies the issuer per the agreed profile.
+- `sub` identifies the subject the token refers to.
+- `aud` indicates the intended recipient.
+- `scope` describes the permissions requested for consideration.
 
-Issuer chịu trách nhiệm bảo đảm các claims phản ánh đúng quyết định và ngữ cảnh mà issuer có quyền khẳng định. Việc có chuỗi `iss` trong payload không tự chứng minh ai đã phát hành token; bên nhận cần xác thực bằng chữ ký hoặc một cơ chế tin cậy khác.
+The issuer is responsible for ensuring the claims accurately reflect decisions and contexts the issuer is authorized to assert. Having an `iss` string in the payload does not by itself prove who issued the token; the recipient must verify it via a signature or another trusted mechanism.
 
-Issuer không nhất thiết là bên trực tiếp mã hóa JWE hoặc bên giữ khóa giải mã. Trong hệ thống nhiều dịch vụ, issuer có thể giao token cho một dịch vụ mã hóa hoặc gateway xử lý tiếp.
+The issuer is not necessarily the party that directly encrypts the JWE or holds the decryption key. In multi-service architectures, the issuer may hand the token off to an encryption service or gateway for further processing.
 
-### 2.2. Signer — bên ký JWS
+### 2.2. Signer — JWS Signer
 
-Signer là chủ thể thực hiện thao tác ký số hoặc tạo MAC trên JWS Signing Input.
+The signer is the principal performing the digital signature or MAC computation over the JWS Signing Input.
 
-Với chữ ký bất đối xứng:
+With asymmetric signatures:
 
-- Signer dùng **khóa riêng ký**.
-- Validator dùng **khóa công khai xác minh** tương ứng.
-- Nếu khóa được bảo vệ và ràng buộc đúng với một danh tính tin cậy, chữ ký hợp lệ là bằng chứng rằng thông điệp được ký bởi bên nắm khóa riêng tương ứng (hoặc bởi hệ thống được phép sử dụng khóa đó).
+- The signer uses the **signing private key**.
+- The validator uses the corresponding **verification public key**.
+- When the key is protected and properly bound to a trusted identity, a valid signature serves as evidence that the message was signed by the party holding the corresponding private key (or by a system authorized to use that key).
 
-Với MAC:
+With MAC:
 
-- Signer và validator cùng sở hữu một bí mật.
-- Mọi bên có bí mật đều có thể tạo MAC hợp lệ.
-- MAC xác thực dữ liệu trong nhóm chia sẻ khóa nhưng không xác định duy nhất thành viên nào đã tạo nó.
+- The signer and validator share a secret.
+- Any party possessing the secret can generate a valid MAC.
+- A MAC authenticates data within the key-sharing group, yet does not uniquely identify which member created it.
 
-Signer có thể là issuer, gateway, broker hoặc dịch vụ khác được ủy quyền. Vì vậy, cần trả lời hai câu hỏi riêng:
+The signer may be the issuer, a gateway, a broker, or another authorized service. Therefore, two separate questions must be answered:
 
-1. Chữ ký này thuộc về khóa của signer nào?
-2. Signer đó có quyền phát hành claims hoặc đại diện cho issuer trong ngữ cảnh này không?
+1. Which signer's key does this signature belong to?
+2. Is that signer authorized to issue claims or represent the issuer in this context?
 
-Chữ ký hợp lệ chỉ trả lời câu hỏi thứ nhất khi quan hệ khóa–danh tính đã được xác lập. Câu hỏi thứ hai cần chính sách tin cậy/ủy quyền.
+A valid signature answers only the first question once the key–identity relationship is established. The second question requires a trust/delegation policy.
 
-### 2.3. Encryptor — bên mã hóa JWE
+### 2.3. Encryptor — JWE Encryptor
 
-Encryptor là chủ thể thực hiện thao tác tạo JWE: chọn phương thức quản lý khóa, thiết lập hoặc tạo CEK, mã hóa plaintext và tạo các thành phần JWE.
+The encryptor is the principal performing the JWE creation operation: choosing the key management method, establishing or generating the CEK, encrypting the plaintext, and assembling the JWE parts.
 
-Trong ví dụ dùng mã hóa khóa công khai:
+In an example using public-key encryption:
 
-- Encryptor lấy **khóa công khai của recipient** từ nguồn tin cậy.
-- Encryptor tạo hoặc thiết lập CEK theo thuật toán JWE.
-- Encryptor mã hóa plaintext bằng thuật toán `enc`.
-- Encryptor tạo encrypted key hoặc dữ liệu cần thiết theo thuật toán `alg`.
+- The encryptor retrieves the **recipient's public key** from a trusted source.
+- The encryptor generates or establishes a CEK per the JWE algorithm.
+- The encryptor encrypts the plaintext using the `enc` algorithm.
+- The encryptor constructs the encrypted key or data required by the `alg` algorithm.
 
-Encryptor biết plaintext trước khi mã hóa, hoặc được giao dữ liệu để mã hóa. Sau khi tạo JWE, encryptor không nhất thiết là bên có thể giải mã về sau.
+The encryptor knows the plaintext before encryption, or is entrusted with the data to encrypt. After creating the JWE, the encryptor is not necessarily able to decrypt it later.
 
-Điểm quan trọng: **khóa công khai của recipient thường không bí mật**. Bất kỳ ai có khóa công khai đó và biết thuật toán phù hợp đều có thể tạo một JWE gửi cho recipient. Vì vậy, việc recipient giải mã được JWE không tự chứng minh encryptor là issuer hoặc signer được tin cậy.
+Crucial point: **the recipient's public key is usually not secret**. Anyone with that public key and knowledge of the right algorithm can construct a JWE addressed to the recipient. Therefore, the recipient being able to decrypt a JWE does not by itself prove the encryptor is a trusted issuer or signer.
 
-### 2.4. Recipient — bên nhận dự kiến
+### 2.4. Recipient — Intended Recipient
 
-Recipient là bên mà nội dung JWE được mã hóa dành cho.
+The recipient is the party for whom the JWE content is encrypted.
 
-Trong cơ chế mã hóa khóa công khai thông thường:
+In a typical public-key encryption mechanism:
 
-- Recipient sở hữu khóa riêng.
-- Bên mã hóa dùng khóa công khai tương ứng.
-- Recipient dùng khóa riêng để phục hồi CEK hoặc thiết lập CEK rồi giải mã nội dung.
+- The recipient holds the private key.
+- The encryptor uses the corresponding public key.
+- The recipient uses the private key to recover or establish the CEK and decrypt the content.
 
-Recipient được xác định bởi cấu hình khóa và hợp đồng giao tiếp. Một claim `aud` có thể ràng buộc token với một dịch vụ hoặc đối tượng nhận theo ngữ nghĩa ứng dụng, nhưng bản thân `aud` không phải cơ chế mã hóa.
+The recipient is defined by key configuration and the communication contract. An `aud` claim can bind the token to a service or receiving entity at the application-semantic level, yet `aud` itself is not an encryption mechanism.
 
-Recipient không nhất thiết là signer hoặc issuer. Recipient có thể giải mã token do một bên khác tạo, sau đó xác minh chữ ký của issuer bằng khóa công khai được phân phối riêng.
+The recipient does not have to be the signer or issuer. The recipient can decrypt a token created by another party and then verify the issuer's signature using a separately distributed public key.
 
-### 2.5. Decryptor — bên thực hiện giải mã
+### 2.5. Decryptor — Party Performing Decryption
 
-Decryptor là thành phần thực tế sử dụng khóa giải mã hoặc dịch vụ khóa để phục hồi plaintext.
+The decryptor is the component that actually uses the decryption key or key service to recover plaintext.
 
-Trong mô hình đơn giản, decryptor chính là recipient. Trong hệ thống lớn, recipient có thể ủy quyền thao tác giải mã cho một HSM, KMS hoặc dịch vụ bảo mật chuyên trách.
+In a simple model, the decryptor is the recipient itself. In larger systems, the recipient may delegate decryption to an HSM, KMS, or dedicated security service.
 
-Khi việc giải mã được ủy quyền:
+When decryption is delegated:
 
-- Phải xác định rõ thành phần nào được phép gửi yêu cầu giải mã.
-- Phải giới hạn key usage và quyền truy cập.
-- Cần quy định plaintext được trả về cho ai, tồn tại ở đâu và được xóa/log như thế nào.
-- Việc decryptor có thể giải mã không đồng nghĩa nó được quyền sử dụng claims để ra quyết định nghiệp vụ.
+- It must be clearly defined which components are permitted to submit decryption requests.
+- Key usage and access permissions must be restricted.
+- It must be specified who receives the returned plaintext, where it resides, and how it is cleared/logged.
+- The decryptor's ability to decrypt does not mean it is authorized to use the claims to make business decisions.
 
-### 2.6. Validator — bên xác minh token
+### 2.6. Validator — Token Verifier
 
-Validator là thành phần kiểm tra Nested JWT theo hợp đồng đã cấu hình.
+The validator is the component checking the Nested JWT against the configured contract.
 
-Validator có thể thực hiện một hoặc nhiều thao tác:
+The validator may perform one or more operations:
 
-- Xác minh chữ ký JWS bằng khóa công khai tin cậy.
-- Xác thực và giải mã JWE bằng khóa giải mã được phép.
-- Kiểm tra cấu trúc lồng, `cty`, `typ`, thuật toán và `kid`.
-- Kiểm tra quan hệ signer–issuer–recipient.
-- Kiểm tra `iss`, `aud`, thời hạn, scope, tài nguyên và chính sách chống phát lại.
+- Verify the JWS signature using a trusted public key.
+- Authenticate and decrypt the JWE using an allowed decryption key.
+- Validate nesting structure, `cty`, `typ`, algorithms, and `kid`.
+- Check the signer–issuer–recipient relationship.
+- Validate `iss`, `aud`, expiration, scope, resource, and replay policy.
 
-Validator có thể trùng với recipient, nhưng cũng có thể là một gateway kiểm tra chữ ký ngoài trước khi chuyển tiếp token. Nếu validator không giải mã JWE, nó không thể kiểm tra claims đang nằm trong ciphertext.
+The validator may be the same as the recipient, or it may be a gateway checking the outer signature before forwarding the token. If the validator does not decrypt the JWE, it cannot inspect claims residing inside the ciphertext.
 
-## 3. Phân biệt vai trò với khóa tương ứng
+## 3. Mapping Roles to Their Corresponding Keys
 
-| Vai trò/thao tác | Khóa hoặc dữ liệu liên quan | Ý nghĩa |
+| Role / Operation | Associated Key or Data | Meaning |
 |---|---|---|
-| Issuer | Claims Set và danh tính issuer; có thể có khóa ký riêng | Chịu trách nhiệm về nội dung claims. Nếu tự ký, issuer cũng là signer. |
-| Signer JWS bất đối xứng | Khóa riêng ký | Tạo chữ ký trên JWS Signing Input. |
-| Validator JWS | Khóa công khai xác minh | Kiểm tra chữ ký và ràng buộc khóa với signer được tin cậy. |
-| Signer/validator dùng MAC | Bí mật chia sẻ | Mọi thành viên có bí mật có thể tạo MAC hợp lệ. |
-| Encryptor JWE | Khóa công khai recipient, CEK hoặc khóa/secret theo chế độ `alg` | Tạo ciphertext và các thành phần JWE. |
-| Recipient/decryptor | Khóa riêng hoặc bí mật phù hợp với chế độ quản lý khóa | Phục hồi CEK/plaintext và xác thực nội dung JWE. |
-| Forwarder | Chuỗi token; có thể có khóa xác minh nếu cần | Chuyển tiếp hoặc xác minh lớp mà nó được phép xử lý. |
+| Issuer | Claims Set and issuer identity; may have its own signing key | Responsible for claims content. If self-signing, the issuer is also the signer. |
+| Asymmetric JWS Signer | Signing private key | Produces the signature over the JWS Signing Input. |
+| JWS Validator | Verification public key | Checks the signature and binds the key to a trusted signer. |
+| MAC Signer/Validator | Shared secret | Any member holding the secret can produce a valid MAC. |
+| JWE Encryptor | Recipient's public key, CEK, or key/secret per `alg` mode | Produces ciphertext and JWE parts. |
+| Recipient/Decryptor | Private key or secret matching the key management mode | Recovers CEK/plaintext and authenticates JWE content. |
+| Forwarder | Token string; may hold a verification key if needed | Forwards or verifies the layer it is permitted to handle. |
 
-### 3.1. Hướng sử dụng khóa trong mã hóa khóa công khai
+### 3.1. Key Usage Direction in Public-Key Encryption
 
 ```mermaid
 flowchart LR
-    A["Recipient B tạo/cấp khóa"] --> P["Khóa công khai B"]
-    A --> S["Khóa riêng B"]
-    P --> E["Encryptor E dùng để tạo JWE"]
-    E --> T["JWE gửi đến B"]
-    T --> D["B dùng khóa riêng để giải mã"]
+    A["Recipient B generates/provisions key"] --> P["B's Public Key"]
+    A --> S["B's Private Key"]
+    P --> E["Encryptor E uses it to create JWE"]
+    E --> T["JWE sent to B"]
+    T --> D["B uses private key to decrypt"]
     S --> D
 ```
 
-Khóa công khai có thể được phân phối cho nhiều bên. Vì vậy, nó cho phép nhiều encryptor tạo JWE cho B. Khóa riêng được giữ bởi B hoặc thành phần giải mã được ủy quyền.
+The public key can be distributed to many parties. Consequently, it allows many encryptors to build JWEs for B. The private key is held by B or an authorized decryption component.
 
-### 3.2. Hướng sử dụng khóa trong chữ ký bất đối xứng
+### 3.2. Key Usage Direction in Asymmetric Signatures
 
 ```mermaid
 flowchart LR
-    S["Signer A giữ khóa riêng"] --> J["Ký JWS"]
-    J --> T["JWS được gửi cho validator"]
-    P["Khóa công khai A đã được tin cậy"] --> V["Validator xác minh"]
+    S["Signer A holds private key"] --> J["Sign JWS"]
+    J --> T["JWS sent to validator"]
+    P["A's Trusted Public Key"] --> V["Validator verifies"]
     T --> V
 ```
 
-Khác với mã hóa khóa công khai, signer cần giữ bí mật khóa riêng. Validator có thể công khai khóa xác minh mà không cho phép người khác tạo chữ ký tương ứng.
+Unlike public-key encryption, the signer must keep the private key secret. The validator can publish or share the verification key without enabling others to forge corresponding signatures.
 
-### 3.3. Hai chiều khóa không thể đánh đồng
+### 3.3. The Two Key Directions Cannot Be Equated
 
-| Câu hỏi | Chữ ký JWS | Mã hóa JWE |
+| Question | JWS Signature | JWE Encryption |
 |---|---|---|
-| Ai dùng khóa riêng trong mô hình bất đối xứng? | Signer dùng khóa riêng để ký. | Recipient dùng khóa riêng để giải mã/thiết lập CEK. |
-| Ai có thể giữ khóa công khai? | Validator có thể giữ khóa công khai để xác minh. | Encryptor có thể giữ khóa công khai recipient để mã hóa. |
-| Mục tiêu chính | Xác thực nguồn ký và tính toàn vẹn thông điệp theo quan hệ khóa tin cậy. | Giữ bí mật nội dung đối với bên không có khóa giải mã. |
-| Có chứng minh danh tính encryptor không? | Không áp dụng. | Không, chỉ riêng JWE với mã hóa khóa công khai không xác thực danh tính sender. |
-| Có thể kiểm tra mà không cần khóa bí mật không? | Có thể xác minh chữ ký bất đối xứng bằng khóa công khai. | Không thể lấy plaintext nếu không có khả năng giải mã phù hợp. |
+| Who uses the private key in the asymmetric model? | Signer uses the private key to sign. | Recipient uses the private key to decrypt/establish the CEK. |
+| Who can hold the public key? | Validator can hold the public key to verify. | Encryptor can hold the recipient's public key to encrypt. |
+| Primary goal | Authenticate signing origin and message integrity per trusted key relationship. | Keep content confidential from parties without the decryption key. |
+| Does it prove the encryptor's identity? | Not applicable. | No; JWE with public-key encryption alone does not authenticate sender identity. |
+| Can it be checked without a secret key? | Asymmetric signatures can be verified using the public key. | Plaintext cannot be recovered without the appropriate decryption capability. |
 
-## 4. Các vai trò kết hợp như thế nào trong Nested JWT?
+## 4. How Do Roles Combine in a Nested JWT?
 
-Hai cấu trúc phổ biến làm thay đổi vị trí của signer và encryptor.
+The two common structures change the positions of the signer and encryptor.
 
-### 4.1. Ký rồi mã hóa — JWE(JWS(claims))
+### 4.1. Sign-Then-Encrypt — JWE(JWS(claims))
 
-Thứ tự tạo:
+Creation order:
 
-1. Issuer A tạo claims.
-2. Signer S ký claims thành JWS.
-3. Encryptor E mã hóa toàn bộ JWS thành JWE cho recipient B.
-4. B nhận JWE, giải mã, rồi xác minh JWS.
+1. Issuer A creates claims.
+2. Signer S signs claims into a JWS.
+3. Encryptor E encrypts the entire JWS into a JWE for recipient B.
+4. B receives the JWE, decrypts it, then verifies the JWS.
 
 ```mermaid
 sequenceDiagram
@@ -198,34 +198,34 @@ sequenceDiagram
     participant E as Encryptor E
     participant B as Recipient B
     A->>S: Claims Set
-    S->>S: Ký claims bằng khóa riêng
-    S->>E: JWS hoàn chỉnh
-    E->>E: Mã hóa JWS bằng khóa công khai của B
-    E->>B: JWE chứa JWS
-    B->>B: Giải mã và xác thực JWE
-    B->>B: Xác minh chữ ký JWS của S
-    B->>B: Kiểm tra claims và quyền
+    S->>S: Sign claims with private key
+    S->>E: Complete JWS
+    E->>E: Encrypt JWS with B's public key
+    E->>B: JWE containing JWS
+    B->>B: Decrypt and authenticate JWE
+    B->>B: Verify S's JWS signature
+    B->>B: Validate claims and permissions
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- **Signer S** ký lớp trong; chữ ký của S bảo vệ claims.
-- **Encryptor E** tạo lớp JWE ngoài; E bảo vệ tính bí mật của JWS đối với các bên không có khóa giải mã.
-- **Recipient B** giải mã lớp ngoài.
-- **Validator** xác minh chữ ký JWS bên trong và kiểm tra claims.
+- **Signer S** signs the inner layer; S's signature protects the claims.
+- **Encryptor E** builds the outer JWE layer; E protects the confidentiality of the JWS from parties lacking the decryption key.
+- **Recipient B** decrypts the outer layer.
+- **Validator** verifies the inner JWS signature and checks claims.
 
-Nếu S là issuer A, chữ ký có thể xác thực nguồn phát hành claims theo quan hệ khóa–issuer. Nếu S khác A, cần cơ chế ủy quyền hoặc một chữ ký nguồn gốc khác theo hợp đồng.
+If S is issuer A, the signature can authenticate the claims' issuing origin per the key–issuer relationship. If S differs from A, a delegation mechanism or another origin signature is required per the contract.
 
-E có thể trùng với S hoặc A. Nếu E là dịch vụ trung gian, E thường thấy JWS plaintext trước khi mã hóa; việc E mã hóa không tự làm E trở thành signer.
+E may be the same as S or A. If E is an intermediary service, E typically sees the plaintext JWS before encryption; the fact that E encrypts does not automatically make E the signer.
 
-### 4.2. Mã hóa rồi ký — JWS(JWE(claims))
+### 4.2. Encrypt-Then-Sign — JWS(JWE(claims))
 
-Thứ tự tạo:
+Creation order:
 
-1. Issuer A tạo claims.
-2. Encryptor E mã hóa claims thành JWE cho recipient B.
-3. Signer S ký toàn bộ chuỗi JWE thành JWS.
-4. B hoặc một trung gian xác minh chữ ký JWS ngoài; B tiếp tục giải mã JWE.
+1. Issuer A creates claims.
+2. Encryptor E encrypts claims into a JWE for recipient B.
+3. Signer S signs the entire JWE string into a JWS.
+4. B or an intermediary verifies the outer JWS signature; B proceeds to decrypt the JWE.
 
 ```mermaid
 sequenceDiagram
@@ -235,198 +235,198 @@ sequenceDiagram
     participant M as Mediator M
     participant B as Recipient B
     A->>E: Claims Set
-    E->>E: Mã hóa claims cho B
-    E->>S: JWE hoàn chỉnh
-    S->>S: Ký toàn bộ chuỗi JWE
-    S->>M: JWS chứa JWE
-    M->>M: Xác minh chữ ký ngoài (không giải mã)
-    M->>B: Chuyển tiếp JWS
-    B->>B: Xác minh chữ ký theo hợp đồng
-    B->>B: Giải mã và xác thực JWE
-    B->>B: Kiểm tra claims và quyền
+    E->>E: Encrypt claims for B
+    E->>S: Complete JWE
+    S->>S: Sign entire JWE string
+    S->>M: JWS containing JWE
+    M->>M: Verify outer signature (no decryption)
+    M->>B: Forward JWS
+    B->>B: Verify signature per contract
+    B->>B: Decrypt and authenticate JWE
+    B->>B: Validate claims and permissions
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- **Encryptor E** tạo JWE; E biết plaintext claims trong quá trình mã hóa.
-- **Signer S** ký đối tượng JWE; chữ ký ngoài xác thực chính chuỗi JWE.
-- **Mediator M** có thể xác minh chữ ký mà không cần khóa giải mã.
-- **Recipient B** xác minh chữ ký theo hợp đồng, giải mã JWE và kiểm tra claims.
+- **Encryptor E** creates the JWE; E knows the plaintext claims during encryption.
+- **Signer S** signs the JWE object; the outer signature authenticates the exact JWE string.
+- **Mediator M** can verify the signature without needing the decryption key.
+- **Recipient B** verifies the signature per the contract, decrypts the JWE, and validates the claims.
 
-Nếu S khác A, chữ ký S không tự chứng minh A phát hành claims. Nó chỉ chứng minh S ký đúng ciphertext đó, trừ khi hợp đồng quy định S là bên có thẩm quyền xác nhận hoặc đại diện cho A.
+If S differs from A, S's signature does not by itself prove A issued the claims. It proves only that S signed that exact ciphertext, unless the contract designates S as authorized to endorse or represent A.
 
-### 4.3. Bảng đối chiếu vai trò theo cấu trúc
+### 4.3. Role Comparison Table by Structure
 
-| Vai trò | JWE(JWS(claims)) | JWS(JWE(claims)) |
+| Role | JWE(JWS(claims)) | JWS(JWE(claims)) |
 |---|---|---|
-| Issuer | Tạo Claims Set; có thể cũng là signer. | Tạo Claims Set; có thể cũng là encryptor hoặc signer. |
-| Signer | Ký JWS bên trong. | Ký JWS bên ngoài, tức toàn bộ JWE. |
-| Encryptor | Mã hóa JWS thành JWE bên ngoài. | Mã hóa claims thành JWE bên trong. |
-| Recipient | Giải mã JWE, sau đó xác minh JWS theo hợp đồng. | Xác minh JWS, sau đó giải mã JWE. |
-| Mediator | Không thể xem JWS bên trong nếu không giải mã JWE. | Có thể xác minh JWS ngoài mà không cần giải mã JWE. |
+| Issuer | Creates Claims Set; may also be the signer. | Creates Claims Set; may also be the encryptor or signer. |
+| Signer | Signs the inner JWS. | Signs the outer JWS, i.e., the entire JWE. |
+| Encryptor | Encrypts the JWS into the outer JWE. | Encrypts the claims into the inner JWE. |
+| Recipient | Decrypts the JWE, then verifies the JWS per contract. | Verifies the JWS, then decrypts the JWE. |
+| Mediator | Cannot inspect the inner JWS without decrypting the JWE. | Can verify the outer JWS without decrypting the JWE. |
 
-## 5. Ai có thể đọc, tạo, xác minh và giải mã?
+## 5. Who Can Read, Create, Verify, and Decrypt?
 
-Các khả năng phụ thuộc vào khóa và vị trí lớp, không chỉ phụ thuộc tên vai trò.
+Capabilities depend on keys and layer position, not solely on role names.
 
-| Hành động | Điều kiện | Điều không thể suy ra |
+| Action | Requirement | What Cannot Be Inferred |
 |---|---|---|
-| Đọc claims plaintext | Có plaintext từ issuer/encryptor hoặc có khả năng giải mã JWE tương ứng. | Đọc được claims không có nghĩa được quyền sử dụng claims. |
-| Tạo JWS bất đối xứng | Có khóa riêng ký hợp lệ. | Có khóa ký không tự cấp quyền phát hành mọi loại claims. |
-| Xác minh JWS bất đối xứng | Có khóa công khai tương ứng và quan hệ tin cậy với signer. | Chữ ký đúng không chứng minh signer là issuer nếu hai vai trò khác nhau. |
-| Tạo JWE cho recipient dùng khóa công khai | Có khóa công khai của recipient và hỗ trợ thuật toán tương ứng. | Tạo JWE không chứng minh danh tính sender. |
-| Giải mã JWE | Có khóa riêng hoặc bí mật phù hợp với thuật toán quản lý khóa. | Giải mã thành công không xác thực issuer. |
-| Xác minh JWS ngoài của JWS(JWE) | Có khóa xác minh của signer ngoài. | Không đọc được claims nếu không giải mã JWE trong. |
-| Xác minh JWS trong của JWE(JWS) | Phải lấy được JWS sau khi giải mã JWE ngoài và có khóa xác minh signer. | Không thể xác minh lớp trong trước khi phục hồi JWS. |
-| Ra quyết định authorization | Có token đã xác minh và ngữ cảnh yêu cầu; áp dụng chính sách quyền. | Không phải mọi recipient hoặc decryptor đều được phép cấp quyền nghiệp vụ. |
+| Read plaintext claims | Possess plaintext from issuer/encryptor or ability to decrypt the corresponding JWE. | Being able to read claims does not imply permission to use them. |
+| Create asymmetric JWS | Possess a valid signing private key. | Holding a signing key does not grant authority to issue arbitrary claims. |
+| Verify asymmetric JWS | Possess the corresponding public key and a trust relationship with the signer. | A valid signature does not prove the signer is the issuer if the two roles differ. |
+| Create JWE for recipient using public key | Possess recipient's public key and support corresponding algorithms. | Creating a JWE does not prove sender identity. |
+| Decrypt JWE | Possess private key or secret matching the key management algorithm. | Successful decryption does not authenticate the issuer. |
+| Verify outer JWS of JWS(JWE) | Possess the outer signer's verification key. | Cannot read claims without decrypting the inner JWE. |
+| Verify inner JWS of JWE(JWS) | Must obtain the JWS after decrypting the outer JWE and possess the signer's verification key. | Cannot verify the inner layer before recovering the JWS. |
+| Make authorization decisions | Possess verified token and request context; apply permission policy. | Not every recipient or decryptor is authorized to grant business permissions. |
 
-### 5.1. JWE không xác thực danh tính encryptor
+### 5.1. JWE Does Not Authenticate the Encryptor's Identity
 
-Đây là điểm thường bị hiểu sai.
+This is a frequently misunderstood point.
 
-Giả sử B công khai khóa mã hóa cho các đối tác. A có thể tạo JWE gửi B, nhưng một bên C khác cũng có thể tạo JWE gửi B bằng cùng khóa công khai.
+Suppose B publishes its encryption key to partners. A can create a JWE for B, yet another party C can also create a JWE for B using the same public key.
 
-Khi B giải mã thành công và authentication tag hợp lệ, B biết ciphertext khớp với CEK được dùng trong quá trình tạo JWE. Điều này **không xác định duy nhất ai đã tạo JWE**. Với các chế độ mã hóa khóa công khai, sender có thể tự tạo CEK và bảo vệ CEK cho B.
+When B decrypts successfully and the authentication tag is valid, B knows the ciphertext matches the CEK used during JWE creation. This **does not uniquely identify who created the JWE**. With public-key encryption modes, any sender can generate a fresh CEK and protect that CEK for B.
 
-Nếu cần xác thực sender, cần một chữ ký JWS hoặc một cơ chế xác thực nguồn gốc được quy định riêng. Không được suy ra danh tính encryptor từ `kid` của JWE hoặc từ việc tag hợp lệ.
+If sender authentication is required, a JWS signature or a separately specified origin-authentication mechanism is needed. Never infer the encryptor's identity from the JWE's `kid` or from a valid tag.
 
-### 5.2. JWS với MAC không xác định duy nhất signer
+### 5.2. JWS with MAC Does Not Uniquely Identify the Signer
 
-Tương tự, nếu JWS sử dụng MAC với một shared secret, mọi bên biết bí mật đều có thể tạo MAC hợp lệ.
+Similarly, if JWS uses a MAC with a shared secret, any party knowing the secret can produce a valid MAC.
 
-Nếu hệ thống cần bằng chứng riêng biệt về bên ký, chữ ký bất đối xứng thường phù hợp hơn: signer giữ khóa riêng, validator dùng khóa công khai được gắn với danh tính signer.
+If the system requires distinct evidence of the signing party, asymmetric signatures are usually more suitable: the signer holds the private key, and the validator uses the public key bound to the signer's identity.
 
-## 6. Những tổ hợp vai trò thường gặp
+## 6. Common Role Combinations
 
-| Tổ hợp | Mô tả | Điều cần lưu ý |
+| Combination | Description | Considerations |
 |---|---|---|
-| Issuer = Signer = Encryptor | Một tổ chức phát hành claims, ký JWS và mã hóa thành JWE. | Bên nhận vẫn phải xác minh chữ ký, giải mã và kiểm tra audience/claims. |
-| Issuer = Signer, Encryptor khác | Issuer ký claims; dịch vụ trung gian mã hóa JWS cho recipient. | Dịch vụ mã hóa không tự trở thành issuer hoặc signer. |
-| Issuer = Encryptor, Signer khác | Issuer tạo JWE; gateway ký ciphertext. | Chữ ký gateway xác thực gateway; cần quy định quyền đại diện hoặc nguồn gốc issuer. |
-| Signer = Recipient | Một bên nhận đồng thời ký một lớp phản hồi hoặc xác nhận. | Vai trò thay đổi theo từng thông điệp; không suy ra vai trò trong token khác. |
-| Recipient = Validator = Decryptor | API nhận, xác minh và giải mã token. | Đây là mô hình thường gặp; cần phân quyền riêng giữa xử lý khóa và authorization. |
-| Recipient khác Decryptor | Recipient ủy quyền giải mã cho HSM/KMS hoặc dịch vụ bảo mật. | Cần kiểm soát truy cập, ranh giới plaintext và quyền sử dụng khóa. |
-| Forwarder chỉ chuyển tiếp | Proxy chuyển token nguyên vẹn mà không xác minh hoặc giải mã. | Không nên tuyên bố proxy đã xác thực nội dung hoặc issuer. |
-| Mediator xác minh chữ ký ngoài | Gateway xác minh JWS(JWE) rồi chuyển tiếp JWE. | Gateway biết signer của ciphertext nhưng không biết claims plaintext nếu không giải mã. |
+| Issuer = Signer = Encryptor | One organization issues claims, signs JWS, and encrypts into JWE. | Recipient must still verify signature, decrypt, and check audience/claims. |
+| Issuer = Signer, different Encryptor | Issuer signs claims; an intermediary service encrypts the JWS for the recipient. | The encryption service does not automatically become the issuer or signer. |
+| Issuer = Encryptor, different Signer | Issuer creates JWE; a gateway signs the ciphertext. | Gateway signature authenticates the gateway; delegation rights or issuer provenance must be specified. |
+| Signer = Recipient | A receiving party simultaneously signs a response or confirmation layer. | Roles change per message; do not infer roles across different tokens. |
+| Recipient = Validator = Decryptor | API receives, verifies, and decrypts the token. | Common model; separate privileges between key handling and authorization. |
+| Recipient differs from Decryptor | Recipient delegates decryption to an HSM/KMS or security service. | Access control, plaintext boundaries, and key-usage permissions are required. |
+| Forward-only Forwarder | Proxy forwards the intact token without verifying or decrypting. | Must not claim the proxy authenticated the content or issuer. |
+| Mediator verifying outer signature | Gateway verifies JWS(JWE) then forwards the JWE. | Gateway knows the ciphertext signer, yet does not know plaintext claims without decrypting. |
 
-Các tổ hợp này không loại trừ nhau. Một hệ thống có thể có nhiều vai trò trong một tổ chức hoặc phân chia qua nhiều dịch vụ. Điều quan trọng là tài liệu hóa **vai trò của từng chủ thể đối với từng lớp token**.
+These combinations are not mutually exclusive. A system may assign multiple roles within one organization or distribute them across multiple services. What matters is documenting **each principal's role for every token layer**.
 
-## 7. Ràng buộc vai trò bằng hợp đồng và chính sách khóa
+## 7. Binding Roles via Contract and Key Policy
 
-Trước khi triển khai, cần định nghĩa một bảng vai trò và khóa rõ ràng.
+Before implementation, a clear role and key matrix must be defined.
 
-| Trường chính sách | Ví dụ |
+| Policy Field | Example |
 |---|---|
-| Issuer được phép | `https://identity.example.test` |
-| Signer JWS trong | Issuer A; khóa `issuer-a-sign-2026`; ES256 |
-| Encryptor JWE ngoài | Dịch vụ E; sử dụng khóa công khai của B; RSA-OAEP-256/A256GCM |
-| Recipient JWE ngoài | `billing-api`; khóa giải mã `billing-api-enc-2026` |
-| Validator | Billing API; xác minh JWS sau khi giải mã JWE |
-| Audience được chấp nhận | `billing-api` |
-| Token type | `billing-access+jwt` theo profile |
-| Thời hạn tối đa | Ví dụ 5 phút, tùy chính sách |
-| Quyền được cấp | `invoice:read` trên tài nguyên được phép |
+| Allowed Issuer | `https://identity.example.test` |
+| Inner JWS Signer | Issuer A; key `issuer-a-sign-2026`; ES256 |
+| Outer JWE Encryptor | Service E; uses B's public key; RSA-OAEP-256/A256GCM |
+| Outer JWE Recipient | `billing-api`; decryption key `billing-api-enc-2026` |
+| Validator | Billing API; verifies JWS after decrypting JWE |
+| Accepted Audience | `billing-api` |
+| Token Type | `billing-access+jwt` per profile |
+| Maximum Lifetime | E.g., 5 minutes, per policy |
+| Granted Permission | `invoice:read` on authorized resources |
 
-Bảng phải được cấu hình ngoài token hoặc lấy từ nguồn cấu hình tin cậy. Không để token tự khai báo mình là issuer, signer hoặc recipient được phép.
+This table must be configured out-of-band from the token or retrieved from a trusted configuration source. Do not let the token self-declare itself as an authorized issuer, signer, or recipient.
 
-### 7.1. Phân phối và bảo vệ khóa
+### 7.1. Key Distribution and Protection
 
-- Phân phối khóa công khai xác minh qua trust store, JWKS endpoint hoặc cơ chế đã được xác thực.
-- Phân phối khóa công khai mã hóa của recipient qua nguồn tin cậy và có kiểm soát thay đổi.
-- Bảo vệ khóa riêng ký và khóa riêng giải mã; giới hạn người và dịch vụ có quyền sử dụng.
-- Gắn `kid` với issuer/recipient, thuật toán, mục đích và thời hạn khóa.
-- Xoay vòng và thu hồi khóa theo quy trình rõ ràng.
-- Không ghi khóa riêng, shared secret, CEK hoặc plaintext nhạy cảm vào log.
+- Distribute verification public keys via a trust store, JWKS endpoint, or authenticated mechanism.
+- Distribute recipient encryption public keys through trusted channels with change control.
+- Protect signing private keys and decryption private keys; restrict which people and services may access them.
+- Associate `kid` with the issuer/recipient, algorithm, purpose, and key lifetime.
+- Rotate and revoke keys according to clear procedures.
+- Never log private keys, shared secrets, CEKs, or sensitive plaintext.
 
-### 7.2. Tách biệt quyền sử dụng khóa và quyền sử dụng dữ liệu
+### 7.2. Separating Key Usage Rights from Data Usage Rights
 
-Một dịch vụ có thể được phép yêu cầu HSM giải mã nhưng không được phép xem hoặc lưu plaintext. Một API có thể xem claims nhưng chỉ được cấp quyền thực hiện các thao tác được scope cho phép.
+A service may be permitted to ask an HSM to decrypt yet not be permitted to view or store the plaintext. An API may view claims yet be authorized to perform only operations permitted by scope.
 
-Do đó cần tách:
+Therefore, separate:
 
-1. **Quyền sử dụng khóa:** ai có thể ký, xác minh, mã hóa, giải mã?
-2. **Quyền truy cập dữ liệu:** ai được phép đọc claims và plaintext?
-3. **Quyền nghiệp vụ:** chủ thể trong claims có được thực hiện hành động cụ thể không?
+1. **Key usage rights:** who can sign, verify, encrypt, or decrypt?
+2. **Data access rights:** who is permitted to read claims and plaintext?
+3. **Business permissions:** is the subject in the claims allowed to perform the specific action?
 
-Không gộp ba quyền này thành một quyền “được xử lý JWT”.
+Do not collapse these three permissions into a single "permitted to handle JWT" privilege.
 
-## 8. Quy trình kiểm tra theo vai trò
+## 8. Role-Based Verification Workflow
 
-Khi một Nested JWT đến endpoint, validator nên thực hiện theo cấu trúc đã định nghĩa.
+When a Nested JWT arrives at an endpoint, the validator should execute according to the defined structure.
 
-### Với JWE(JWS(claims))
+### For JWE(JWS(claims))
 
-1. Kiểm tra endpoint có yêu cầu JWE ngoài không.
-2. Kiểm tra `alg`, `enc`, `kid`, `cty` theo hợp đồng JWE.
-3. Chọn khóa giải mã của recipient được phép.
-4. Giải mã và xác thực JWE hoàn chỉnh.
-5. Nhận JWS trong; kiểm tra định dạng, `alg`, `kid`, `typ`.
-6. Chọn khóa xác minh gắn với issuer/signer dự kiến.
-7. Xác minh chữ ký JWS.
-8. Kiểm tra quan hệ signer–issuer, claims, audience, thời hạn và quyền.
+1. Verify whether the endpoint requires an outer JWE.
+2. Check `alg`, `enc`, `kid`, and `cty` against the JWE contract.
+3. Select an allowed recipient decryption key.
+4. Decrypt and fully authenticate the JWE.
+5. Obtain the inner JWS; check format, `alg`, `kid`, and `typ`.
+6. Select the verification key bound to the expected issuer/signer.
+7. Verify the JWS signature.
+8. Check the signer–issuer relationship, claims, audience, expiration, and permissions.
 
-### Với JWS(JWE(claims))
+### For JWS(JWE(claims))
 
-1. Kiểm tra endpoint có yêu cầu JWS ngoài không.
-2. Kiểm tra `alg`, `kid`, `cty` và loại token ngoài theo hợp đồng.
-3. Chọn khóa xác minh gắn với signer ngoài.
-4. Xác minh chữ ký JWS trước khi sử dụng payload.
-5. Nhận JWE trong; kiểm tra `alg`, `enc`, `kid`, `typ`.
-6. Chọn khóa giải mã thuộc recipient.
-7. Giải mã và xác thực JWE hoàn chỉnh.
-8. Kiểm tra issuer claims, signer–issuer relationship, audience, thời hạn và quyền.
+1. Verify whether the endpoint requires an outer JWS.
+2. Check `alg`, `kid`, `cty`, and outer token type against the contract.
+3. Select the verification key bound to the outer signer.
+4. Verify the JWS signature before using the payload.
+5. Obtain the inner JWE; check `alg`, `enc`, `kid`, and `typ`.
+6. Select the decryption key belonging to the recipient.
+7. Decrypt and fully authenticate the JWE.
+8. Check the claims issuer, signer–issuer relationship, audience, expiration, and permissions.
 
-Nếu một thao tác thất bại, từ chối toàn bộ token. Không fallback sang cấu trúc khác, không chấp nhận một lớp hợp lệ để bỏ qua lớp còn lại. Đây là nguyên tắc xác minh mọi thao tác mật mã của [RFC 8725 §3.3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.3).
+If any operation fails, reject the entire token. Do not fall back to another structure, and do not accept one valid layer to skip the remaining layer. This is the principle of verifying all cryptographic operations in [RFC 8725 §3.3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.3).
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi issuer, signer và encryptor là cùng một người. | Gán sai nguồn gốc claims hoặc quyền phát hành. | Mô tả từng vai trò theo từng lớp. |
-| Cho rằng người mã hóa là người phát hành claims. | JWE không chứng minh danh tính sender. | Dùng JWS hoặc cơ chế nguồn gốc riêng. |
-| Cho rằng người giải mã là recipient duy nhất. | Dịch vụ/HSM được ủy quyền cũng có thể thực hiện thao tác giải mã. | Quy định rõ recipient, decryptor và ranh giới dữ liệu. |
-| Tin `iss` trước khi xác minh chữ ký. | Token có thể tự khai báo issuer giả. | Ràng buộc khóa với issuer tin cậy, rồi kiểm tra `iss`. |
-| Dùng khóa của recipient để xác minh chữ ký issuer. | Nhầm mục đích khóa và danh tính. | Tách khóa theo vai trò, thuật toán và chủ thể. |
-| Chấp nhận JWE tag hợp lệ như bằng chứng người gửi. | Bất kỳ bên có khóa công khai recipient có thể tạo JWE. | Xác minh JWS hoặc cơ chế xác thực sender riêng. |
-| Dùng MAC rồi tuyên bố xác định duy nhất signer. | Mọi thành viên có shared secret đều có thể tạo MAC. | Dùng chữ ký bất đối xứng nếu cần định danh riêng signer. |
-| Trung gian xác minh chữ ký ngoài rồi tự cấp quyền dựa trên claims mã hóa. | Trung gian chưa đọc hoặc xác minh claims. | Chỉ định tuyến theo metadata được phép; recipient giải mã và kiểm tra quyền. |
-| Không giới hạn quyền truy cập HSM/KMS. | Dịch vụ khác có thể lạm dụng khả năng giải mã/ký. | Phân quyền theo key usage, workload identity và audit. |
-| Cho phép plaintext tồn tại ở nhiều thành phần. | Mở rộng bề mặt lộ dữ liệu. | Giới hạn điểm giải mã và thời gian tồn tại plaintext. |
+| Treating issuer, signer, and encryptor as the same entity. | Misattributes claims origin or issuance authority. | Describe each role per layer. |
+| Assuming the encryptor is the claims issuer. | JWE does not prove sender identity. | Use JWS or a separate origin mechanism. |
+| Assuming the decryptor is the sole recipient. | An authorized service/HSM may also perform decryption. | Explicitly define recipient, decryptor, and data boundaries. |
+| Trusting `iss` before signature verification. | A token can self-declare a fake issuer. | Bind keys to trusted issuers, then check `iss`. |
+| Using the recipient's key to verify the issuer's signature. | Confuses key purposes and identities. | Separate keys by role, algorithm, and principal. |
+| Accepting a valid JWE tag as proof of sender. | Any party with the recipient's public key can build a JWE. | Verify a JWS or dedicated sender authentication mechanism. |
+| Using MAC and claiming unique signer identification. | Every member with the shared secret can generate a MAC. | Use asymmetric signatures if distinct signer identification is needed. |
+| Intermediary verifies outer signature and grants authorization based on encrypted claims. | The intermediary has neither read nor verified the claims. | Route only using permitted metadata; recipient decrypts and checks authorization. |
+| Not restricting access to HSM/KMS. | Other services can abuse decryption/signing capabilities. | Enforce permissions by key usage, workload identity, and audit logging. |
+| Allowing plaintext to exist across many components. | Expands the data exposure surface. | Restrict decryption points and plaintext lifetime. |
 
-## 10. Checklist kiểm thử vai trò
+## 10. Role Testing Checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Signer trùng issuer và khóa được gắn đúng với issuer. | Có thể xác thực claims sau khi xác minh chữ ký và kiểm tra claims. |
-| Signer là gateway khác issuer nhưng không được ủy quyền. | Không chấp nhận claims như thể do issuer đó phát hành. |
-| JWE được mã hóa cho recipient bằng khóa công khai hợp lệ nhưng không có chữ ký tin cậy. | Không coi nguồn gốc sender là đã xác thực. |
-| Recipient giải mã JWE thành công nhưng claims có `iss` không được tin cậy. | Từ chối. |
-| Signer ký JWS ngoài của JWE nhưng payload JWE bị thay đổi sau khi ký. | Chữ ký JWS phải thất bại. |
-| Mediator chỉ có khóa xác minh JWS ngoài của JWS(JWE). | Có thể xác minh signer, không thể đọc claims. |
-| Mediator không có khóa giải mã của JWE(JWS). | Không thể xem JWS bên trong hoặc xác minh signer trong. |
-| Shared secret MAC bị nhiều bên cùng nắm giữ. | Không tuyên bố xác định duy nhất bên tạo MAC. |
-| HSM/KMS được ủy quyền giải mã nhưng workload không có quyền đọc plaintext. | Từ chối trả plaintext cho workload đó. |
-| Khóa ký hoặc giải mã bị thu hồi. | Từ chối theo chính sách vòng đời khóa. |
-| Token đúng mật mã nhưng sai audience, thời hạn hoặc scope. | Từ chối ở bước kiểm tra claims/authorization. |
+| Signer equals issuer and key is properly bound to the issuer. | Claims can be authenticated after signature verification and claims validation. |
+| Signer is a gateway different from the issuer without delegation authority. | Do not accept claims as issued by that issuer. |
+| JWE is encrypted for recipient with a valid public key but has no trusted signature. | Do not treat sender origin as authenticated. |
+| Recipient decrypts JWE successfully, but claims have an untrusted `iss`. | Reject. |
+| Signer signs the outer JWS of a JWE, but the JWE payload is modified after signing. | JWS signature verification must fail. |
+| Mediator only holds the outer JWS verification key of `JWS(JWE)`. | Can verify the signer; cannot read claims. |
+| Mediator lacks the decryption key of `JWE(JWS)`. | Cannot view the inner JWS or verify the inner signer. |
+| Shared secret MAC is held by multiple parties. | Do not claim unique identification of the MAC creator. |
+| HSM/KMS is authorized to decrypt, but the caller workload lacks permission to read plaintext. | Refuse to return plaintext to that workload. |
+| Signing or decryption key is revoked. | Reject per key lifecycle policy. |
+| Cryptographically valid token with wrong audience, expiration, or scope. | Reject at claims/authorization checks. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Issuer và signer khác nhau ở điểm nào?
-2. Vì sao encryptor có thể không phải issuer hoặc signer?
-3. Trong JWE dùng khóa công khai của recipient, tại sao giải mã thành công không chứng minh ai đã tạo JWE?
-4. Ai giữ khóa riêng trong JWS chữ ký bất đối xứng và ai giữ khóa riêng trong JWE mã hóa khóa công khai?
-5. Với `JWE(JWS(claims))`, ai ký và ai mã hóa? Recipient xử lý hai lớp theo thứ tự nào?
-6. Với `JWS(JWE(claims))`, bên trung gian có thể xác minh điều gì mà không cần giải mã?
-7. Vì sao MAC không xác định duy nhất signer khi nhiều bên chia sẻ bí mật?
-8. Nếu recipient ủy quyền giải mã cho HSM/KMS, cần quy định những ranh giới quyền nào?
-9. Tại sao cần tách quyền sử dụng khóa, quyền truy cập dữ liệu và quyền nghiệp vụ?
-10. Nếu signer là gateway khác issuer, điều kiện tin cậy nào cần được xác lập?
+1. How do issuer and signer differ?
+2. Why might an encryptor not be the issuer or signer?
+3. In a JWE using the recipient's public key, why does successful decryption not prove who created the JWE?
+4. Who holds the private key in an asymmetric-signature JWS, and who holds the private key in a public-key-encrypted JWE?
+5. With `JWE(JWS(claims))`, who signs and who encrypts? In what order does the recipient process the two layers?
+6. With `JWS(JWE(claims))`, what can an intermediary verify without decrypting?
+7. Why does a MAC not uniquely identify the signer when multiple parties share the secret?
+8. If the recipient delegates decryption to an HSM/KMS, what permission boundaries must be defined?
+9. Why must key usage rights, data access rights, and business permissions be separated?
+10. If the signer is a gateway different from the issuer, what trust conditions must be established?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515.html): tạo và xác minh chữ ký, JWS Compact Serialization và JOSE Header.
-- [RFC 7516 – JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516.html): mã hóa, quản lý CEK, recipient và xác thực nội dung.
-- [RFC 7517 – JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517.html): biểu diễn và phân phối khóa, `kid`, `use`, `key_ops`.
-- [RFC 7518 – JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518.html): thuật toán JWS, quản lý khóa JWE và mã hóa nội dung.
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): claims, issuer, audience và Nested JWT.
-- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): xác minh tất cả thao tác mật mã (§3.3), xác minh issuer/audience và phân tách quy tắc cho từng loại JWT.
+- [RFC 7515 – JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515.html): creating and verifying signatures, JWS Compact Serialization, and JOSE Header.
+- [RFC 7516 – JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516.html): encryption, CEK management, recipients, and content authentication.
+- [RFC 7517 – JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517.html): key representation and distribution, `kid`, `use`, `key_ops`.
+- [RFC 7518 – JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518.html): JWS algorithms, JWE key management, and content encryption.
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): claims, issuer, audience, and Nested JWT.
+- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): verifying all cryptographic operations (§3.3), issuer/audience checks, and separating rules for each JWT type.

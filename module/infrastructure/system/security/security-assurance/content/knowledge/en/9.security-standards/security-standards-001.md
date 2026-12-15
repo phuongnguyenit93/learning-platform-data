@@ -1,214 +1,214 @@
-# Standard và guideline trong security assurance
+# Standards and Guidelines in Security Assurance
 
-Một nhóm phát triển nhận hai tài liệu về bảo mật API. Tài liệu thứ nhất yêu cầu: **“Mọi API trả dữ liệu khách hàng phải kiểm tra quyền trên đúng đối tượng và tenant trước khi trả dữ liệu.”** Tài liệu thứ hai gợi ý: **“Với ứng dụng Spring Boot, nên triển khai kiểm tra quyền tại service và bổ sung integration test cho trường hợp truy cập chéo tenant.”**
+A development team receives two documents about API security. The first document requires: **"Every API returning customer data must check permissions on the exact object and tenant before returning data."** The second document suggests: **"For Spring Boot applications, permission checks should be implemented in the service layer and integration tests should be added for cross-tenant access cases."**
 
-Sau một lần review, nhóm chọn thư viện phân quyền khác với ví dụ trong tài liệu thứ hai. Auditor hỏi: **“Như vậy có vi phạm quy định không?”** Câu trả lời phụ thuộc việc tổ chức đã phân biệt rõ **standard** (tiêu chuẩn bắt buộc trong phạm vi được ban hành) và **guideline** (hướng dẫn triển khai có tính khuyến nghị) hay chưa. Nhóm có thể dùng giải pháp khác hướng dẫn nhưng vẫn đáp ứng đầy đủ standard, miễn là có bằng chứng phù hợp.
+After a review, the team chooses an authorization library different from the example in the second document. An auditor asks: **"Is this a policy violation?"** The answer depends on whether the organization has clearly distinguished between a **standard** (a mandatory standard within the issued scope) and a **guideline** (recommended implementation guidance). The team can use a solution different from the guideline and still fully satisfy the standard, provided appropriate evidence exists.
 
-Trong chương *Security standard* của module `SECURITY_SECURITY_ASSURANCE`, mục tiêu không chỉ là biết tên các bộ tiêu chuẩn. Người học cần biết cách chuyển **rủi ro và mục tiêu bảo mật** thành quy tắc có thể áp dụng, triển khai **security controls**, kiểm chứng bằng **test/audit**, xử lý sai lệch và duy trì **security assurance** xuyên suốt phát triển và vận hành.
+In the *Security standard* chapter of the `SECURITY_SECURITY_ASSURANCE` module, the goal is not only to know the names of standard frameworks. Learners need to know how to translate **risks and security objectives** into enforceable rules, implement **security controls**, verify through **testing/auditing**, handle deviations, and maintain **security assurance** across development and operations.
 
-> **Nguyên tắc trọng tâm:** Standard xác định **điều kiện phải đạt**; guideline giúp giải thích **những cách có thể đạt**. Mức độ bắt buộc thực tế vẫn phụ thuộc vào văn bản ban hành, phạm vi áp dụng, hợp đồng và nghĩa vụ liên quan. Assurance kiểm tra **hành vi và bằng chứng**, chứ không chỉ kiểm tra có một tài liệu tên “Standard” hay không.
+> **Core principle:** A standard defines **what conditions must be met**; a guideline helps explain **possible ways to achieve them**. Actual mandatory force still depends on the issuing document, scope of applicability, contracts, and related obligations. Assurance verifies **behavior and evidence**, not merely whether a document named "Standard" exists.
 
-## 1. Standard và guideline là gì?
+## 1. What are standards and guidelines?
 
-### 1.1. Security standard — tiêu chuẩn bảo mật
+### 1.1. Security standard
 
-Trong quản trị nội bộ, **security standard** là tập hợp các yêu cầu hoặc tiêu chí kỹ thuật/quy trình được tổ chức **quy định phải tuân thủ** đối với một tập đối tượng đã xác định. Standard thường chuyển nguyên tắc cấp cao của policy thành yêu cầu nhất quán và đo được.
+In internal governance, a **security standard** is a set of technical or procedural requirements or criteria that an organization **mandates compliance with** for a defined set of subjects. A standard typically translates high-level policy principles into consistent, measurable requirements.
 
-Ví dụ, tổ chức có thể quy định:
+For example, an organization might mandate:
 
-- Các API xử lý dữ liệu khách hàng **phải** kiểm tra authorization ở cấp tài nguyên.
-- Token dùng cho một API **phải** được xác minh đúng nguồn phát hành, đối tượng nhận và thời hạn theo mô hình xác thực đã chọn.
-- Secret của production **không được** lưu trong repository hoặc log.
-- Quyền đặc biệt **phải** có owner, lý do, phạm vi, thời hạn và phê duyệt theo ma trận thẩm quyền.
-- Mọi finding vượt ngưỡng rủi ro **phải** được sửa hoặc xử lý theo quy trình ngoại lệ được phê duyệt trước mốc được quy định.
+- APIs processing customer data **must** enforce resource-level authorization checks.
+- Tokens used for an API **must** be verified for the correct issuer, audience, and expiration according to the chosen authentication model.
+- Production secrets **must not** be stored in repositories or logs.
+- Privileged permissions **must** have an owner, justification, scope, duration, and approval according to the authority matrix.
+- Every finding exceeding the risk threshold **must** be remediated or handled through an approved exception process before the specified deadline.
 
-Các điều khoản này chỉ có giá trị quản trị thực tế khi định nghĩa rõ **phạm vi**, **mức áp dụng**, **trách nhiệm**, **tiêu chí kiểm tra** và **quy trình ngoại lệ**. Một câu “hệ thống phải bảo mật” không tạo thành tiêu chí đủ rõ để auditor đánh giá.
+These clauses only have practical governance value when **scope**, **applicability level**, **responsibilities**, **verification criteria**, and **exception procedures** are clearly defined. A statement such as "the system must be secure" does not form a sufficiently clear criterion for an auditor to assess.
 
-Từ *standard* còn được dùng cho **tiêu chuẩn do tổ chức bên ngoài công bố**. Không phải tất cả tài liệu có tên “standard” đều tự động là luật hoặc bắt buộc đối với mọi hệ thống. Tổ chức phải xác định cơ sở áp dụng: quy định, hợp đồng, yêu cầu khách hàng, chứng nhận, hoặc quyết định áp dụng nội bộ.
+The term *standard* is also used for **standards published by external organizations**. Not every document titled "standard" is automatically law or mandatory for every system. The organization must determine the basis of applicability: regulations, contracts, customer requirements, certifications, or internal adoption decisions.
 
-### 1.2. Security guideline — hướng dẫn bảo mật
+### 1.2. Security guideline
 
-**Security guideline** đưa ra **khuyến nghị, mẫu thiết kế, ví dụ triển khai, trade-off và cách thực hành** giúp nhóm đáp ứng policy/standard trong các bối cảnh kỹ thuật khác nhau.
+A **security guideline** provides **recommendations, design patterns, implementation examples, trade-offs, and practical approaches** to help teams satisfy policies/standards across different technical contexts.
 
-Ví dụ:
+For example:
 
-- Khuyến nghị dùng policy ở service layer hoặc cơ chế authorization tập trung có thể kiểm chứng để tránh BOLA.
-- Minh họa cấu hình Spring Security, kiểm tra principal và tenant từ nguồn đáng tin.
-- Đề xuất negative tests cho truy cập chéo người dùng, chéo tenant, token hết hạn và đường qua queue.
-- Gợi ý dùng secret manager và danh tính workload ngắn hạn thay cho credential dài hạn.
-- Cung cấp checklist review DFD, trust boundary và các đường bypass thường bị bỏ sót.
+- Recommending policy enforcement in the service layer or a verifiable centralized authorization mechanism to prevent BOLA.
+- Illustrating Spring Security configuration, verifying principal and tenant from a trusted source.
+- Suggesting negative tests for cross-user access, cross-tenant access, expired tokens, and queue-based paths.
+- Suggesting the use of a secret manager and short-lived workload identities instead of long-lived credentials.
+- Providing checklists for reviewing DFDs, trust boundaries, and commonly overlooked bypass paths.
 
-Guideline giúp các nhóm **không phải tự phát minh lại một cách làm an toàn**, nhưng không phải mọi ví dụ đều bắt buộc áp dụng nguyên trạng. Nếu một hệ thống dùng cơ chế khác đạt cùng mục tiêu và có bằng chứng thích hợp, việc không làm theo **một khuyến nghị thuần túy** chưa đủ để kết luận vi phạm standard.
+Guidelines help teams **avoid reinventing a secure approach from scratch**, but not every example is mandatory to adopt verbatim. If a system uses a different mechanism that achieves the same objective and has appropriate evidence, not following **a pure recommendation** is not sufficient to conclude a standard violation.
 
-**Ngoại lệ quan trọng:** một guideline có thể chứa phần đã được policy hoặc hợp đồng **viện dẫn thành bắt buộc**, hoặc chính tài liệu được ban hành với một số điều khoản bắt buộc. Vì vậy, phải đọc **ngôn ngữ quy định, phạm vi và quyết định ban hành**, không suy ra tính bắt buộc chỉ từ tên file.
+**Important exception:** a guideline may contain parts that a policy or contract has **incorporated by reference as mandatory**, or the document itself may be issued with certain mandatory clauses. Therefore, one must read the **normative language, scope, and issuing decision**, rather than inferring mandatory force solely from the file name.
 
-### 1.3. Bảng so sánh
+### 1.3. Comparison table
 
-| Tiêu chí | Standard | Guideline |
+| Criterion | Standard | Guideline |
 |---|---|---|
-| **Mục đích** | Xác lập tiêu chí tối thiểu hoặc kết quả bắt buộc trong phạm vi | Hỗ trợ lựa chọn cách triển khai để đạt tiêu chí |
-| **Cách diễn đạt** | “Phải”, “không được”, điều kiện chấp nhận, trường hợp ngoại lệ | “Nên”, “có thể”, lựa chọn tham khảo, lời giải thích |
-| **Tính linh hoạt** | Khác biệt chỉ được cho phép theo cơ chế đã quy định | Cho phép chọn cách khác nếu vẫn đáp ứng nghĩa vụ cao hơn |
-| **Đối tượng** | Vai trò, hệ thống, môi trường, dữ liệu, control thuộc phạm vi áp dụng | Nhóm kỹ thuật và người thực thi theo bối cảnh |
-| **Cách kiểm chứng** | Đối chiếu tiêu chí với thiết kế, cấu hình và bằng chứng vận hành | Xem cách áp dụng, sự phù hợp và chất lượng giải pháp |
-| **Khi không làm theo** | Có thể trở thành finding/exception nếu không đạt yêu cầu | Cần xem kết quả có còn đáp ứng standard không; không mặc định là finding |
-| **Ví dụ** | “Quyền đọc đơn phải ràng buộc đúng tenant và owner.” | “Nên sử dụng truy vấn dữ liệu có điều kiện tenant + owner, kết hợp integration test.” |
+| **Purpose** | Establishes minimum criteria or mandatory outcomes within scope | Supports choosing implementation approaches to meet criteria |
+| **Phrasing** | "Must", "must not", acceptance conditions, exception cases | "Should", "may", reference options, explanations |
+| **Flexibility** | Deviations are only allowed via defined mechanisms | Allows choosing alternative approaches if higher-level obligations are still met |
+| **Audience / Subject** | Roles, systems, environments, data, and controls within scope | Engineering teams and implementers based on context |
+| **Verification method** | Compares criteria against design, configuration, and operational evidence | Reviews application, suitability, and solution quality |
+| **When not followed** | May become a finding/exception if requirements are not met | Needs assessment of whether outcomes still satisfy the standard; not automatically a finding |
+| **Example** | "Order read permissions must bind to the correct tenant and owner." | "Data queries should include tenant + owner predicates, combined with integration tests." |
 
-## 2. Đặt standard và guideline vào hệ thống tài liệu quản trị
+## 2. Placing standards and guidelines in the governance documentation system
 
-Standard và guideline không tồn tại độc lập. Chúng thường là một phần của hệ thống quản trị gồm policy, tiêu chuẩn, thủ tục, kiến trúc và các control đang hoạt động.
+Standards and guidelines do not exist in isolation. They are typically part of a governance system comprising policies, standards, procedures, architecture, and operating controls.
 
-| Loại tài liệu / thành phần | Câu hỏi nó trả lời | Ví dụ |
+| Document type / component | Question it answers | Example |
 |---|---|---|
-| **Security policy** | Tổ chức cam kết bảo vệ điều gì, nguyên tắc và trách nhiệm là gì? | Chỉ chủ thể được phép mới truy cập dữ liệu nhạy cảm |
-| **Security standard** | Tiêu chí tối thiểu bắt buộc và cách đánh giá đạt/không đạt là gì? | Mọi đường đọc đơn phải kiểm tra tenant/owner trước khi trả nội dung |
-| **Security guideline** | Những thiết kế, thư viện, mô hình hoặc test nào được khuyến nghị? | Hướng dẫn dùng Spring Security cùng authorization ở tầng nghiệp vụ |
-| **Procedure / runbook** | Ai thực hiện các bước nào, khi nào, và lưu bằng chứng ở đâu? | Quy trình yêu cầu quyền, phê duyệt, cấp, rà soát và thu hồi |
-| **Control baseline** | Tập controls tối thiểu được lựa chọn cho một loại hệ thống | Bộ yêu cầu cho API Internet-facing xử lý dữ liệu khách hàng |
-| **Technical control** | Hệ thống thực tế bảo vệ dữ liệu/hành động bằng cách nào? | Rule IAM, policy service, secret manager, ký thông điệp |
-| **Evidence / assurance case** | Cơ sở nào chứng minh control đáp ứng yêu cầu trong phạm vi? | Code review, test, config, log, audit, finding và retest |
+| **Security policy** | What does the organization commit to protecting, and what are the principles and responsibilities? | Only authorized subjects may access sensitive data |
+| **Security standard** | What are the mandatory minimum criteria and how is pass/fail evaluated? | Every order-read path must verify tenant/owner before returning content |
+| **Security guideline** | Which designs, libraries, patterns, or tests are recommended? | Guidance on using Spring Security with business-layer authorization |
+| **Procedure / runbook** | Who performs which steps, when, and where is evidence stored? | Process for requesting, approving, provisioning, reviewing, and revoking access |
+| **Control baseline** | Minimum set of controls selected for a system category | Requirement set for Internet-facing APIs handling customer data |
+| **Technical control** | How does the system actually protect data or actions? | IAM rules, policy service, secret manager, message signing |
+| **Evidence / assurance case** | What basis proves the control satisfies requirements within scope? | Code reviews, tests, configs, logs, audits, findings, and retests |
 
 ```mermaid
 flowchart TD
-    R["Rủi ro, tài sản và mục tiêu bảo mật"] --> P["Security policy"]
-    P --> S["Standard: điều kiện bắt buộc"]
+    R["Risks, assets, and security objectives"] --> P["Security policy"]
+    P --> S["Standard: mandatory conditions"]
     S --> C["Security controls / baseline"]
-    G["Guideline: gợi ý cách triển khai"] -. "Hướng dẫn chọn giải pháp" .-> C
-    PR["Procedure: ai làm, khi nào"] --> C
-    C --> E["Kiểm thử, review, audit & evidence"]
-    E --> A["Đánh giá claim / residual risk"]
-    A --> F["Finding, khắc phục hoặc ngoại lệ"]
+    G["Guideline: suggested implementation approaches"] -. "Guides solution selection" .-> C
+    PR["Procedure: who does what, when"] --> C
+    C --> E["Testing, review, audit & evidence"]
+    E --> A["Claim / residual risk assessment"]
+    A --> F["Finding, remediation, or exception"]
     F --> C
     A --> R
 ```
 
-Sơ đồ là **quan hệ logic**; tổ chức có thể bố trí các tài liệu khác nhau. Điểm cần bảo đảm là có thể truy vết **vì sao yêu cầu tồn tại, ai sở hữu, control nào thực hiện và bằng chứng nào hỗ trợ kết luận**.
+The diagram represents **logical relationships**; organizations may structure documents differently. The essential point is ensuring traceability for **why a requirement exists, who owns it, which control implements it, and what evidence supports the conclusion**.
 
-## 3. Ngôn ngữ quy định: MUST, SHOULD và MAY
+## 3. Normative language: MUST, SHOULD, and MAY
 
-Một cách giúp tài liệu bớt mơ hồ là định nghĩa rõ ý nghĩa của những từ thể hiện mức bắt buộc. Có thể dùng quy ước tương tự các thuật ngữ quy phạm thường thấy trong tài liệu kỹ thuật:
+One way to reduce ambiguity in documentation is to clearly define the meaning of words expressing mandatory levels. Conventions similar to normative terms commonly found in technical specifications can be used:
 
-| Từ | Diễn giải khi **được văn bản quy định rõ** | Ví dụ |
+| Term | Interpretation when **explicitly defined by the document** | Example |
 |---|---|---|
-| **MUST / SHALL / PHẢI** | Yêu cầu bắt buộc trong phạm vi được xác định | “Service phải từ chối request thiếu danh tính đã xác thực.” |
-| **MUST NOT / KHÔNG ĐƯỢC** | Hành vi bị cấm trong phạm vi xác định | “Không được ghi secret nguyên bản vào log.” |
-| **SHOULD / NÊN** | Khuyến nghị mạnh; nếu đi theo cách khác cần cân nhắc hệ quả | “Nên dùng mẫu policy thống nhất để tránh logic phân quyền phân tán.” |
-| **SHOULD NOT / KHÔNG NÊN** | Cách làm thường không được khuyến nghị | “Không nên truyền token qua URL.” |
-| **MAY / CÓ THỂ** | Lựa chọn được phép hoặc gợi ý tham khảo | “Có thể dùng row-level security như lớp bảo vệ bổ sung.” |
+| **MUST / SHALL** | Mandatory requirement within the defined scope | "The service must reject requests lacking an authenticated identity." |
+| **MUST NOT** | Prohibited behavior within the defined scope | "Raw secrets must not be written to logs." |
+| **SHOULD** | Strong recommendation; choosing another approach requires considering consequences | "A unified policy pattern should be used to avoid fragmented authorization logic." |
+| **SHOULD NOT** | Practice generally not recommended | "Tokens should not be passed in URLs." |
+| **MAY** | Permitted option or reference suggestion | "Row-level security may be used as an additional defense layer." |
 
-**Không có quy tắc chung rằng mọi chữ “nên” trong mọi công ty đều tự động yêu cầu phê duyệt ngoại lệ.** Tài liệu phải nêu nghĩa vụ với `SHOULD` nếu tổ chức muốn có cơ chế ghi nhận lý do khi không áp dụng. Tránh sao chép ngôn ngữ quy phạm từ một chuẩn mà không đưa ra định nghĩa trong chính tài liệu được ban hành.
+**There is no universal rule that every "should" in every company automatically requires an exception approval.** The document must state the obligation attached to `SHOULD` if the organization wants a mechanism to record justification when it is not applied. Avoid copying normative language from an external standard without providing definitions inside the issued document itself.
 
-Một yêu cầu bắt buộc chất lượng tốt nên có:
+A well-written mandatory requirement should include:
 
-1. **Chủ thể phải tuân thủ:** nhóm, hệ thống, dịch vụ hoặc đối tượng dữ liệu nào.
-2. **Hành vi/thuộc tính:** phải có, không được làm hoặc phải đạt tiêu chí gì.
-3. **Điều kiện áp dụng:** loại dữ liệu, mức rủi ro, môi trường, loại giao dịch.
-4. **Phương pháp xác minh:** test, kiểm tra cấu hình, audit hoặc bằng chứng vận hành nào.
-5. **Thẩm quyền ngoại lệ:** ai phê duyệt, điều kiện và thời hạn nếu không thể đáp ứng ngay.
+1. **Subject required to comply:** which team, system, service, or data object.
+2. **Behavior/attribute:** what must exist, must not be done, or what criteria must be met.
+3. **Applicability conditions:** data classification, risk level, environment, transaction type.
+4. **Verification method:** which tests, configuration checks, audits, or operational evidence.
+5. **Exception authority:** who approves, under what conditions, and for what duration if immediate compliance is not possible.
 
-**Ví dụ chưa tốt:** “API phải an toàn”.
+**Poor example:** "APIs must be secure."
 
-**Ví dụ có thể kiểm chứng:** “Với mọi API đọc dữ liệu đơn hàng của người dùng trong production, service phải kiểm tra quyền đối với đối tượng và tenant trước khi trả dữ liệu; yêu cầu chéo tenant phải bị từ chối và không được lộ nội dung đơn; kết quả được kiểm tra bằng negative integration tests gắn với bản phát hành.”
+**Verifiable example:** "For every API reading user order data in production, the service must verify permissions on the object and tenant before returning data; cross-tenant requests must be denied and must not disclose order contents; results are verified by negative integration tests tied to the release."
 
-Tất cả yêu cầu còn phải phù hợp kiến trúc thực tế. Một công nghệ cụ thể không nên được quy định bắt buộc nếu nhiều cách triển khai an toàn khác có thể đáp ứng cùng tiêu chí và không có lý do nghiệp vụ/quản trị yêu cầu sự đồng nhất công nghệ.
+All requirements must also align with the actual architecture. A specific technology should not be mandated if multiple other secure implementations can satisfy the same criteria and no business or governance reason requires technological uniformity.
 
-## 4. Phân biệt tiêu chuẩn bên ngoài và tiêu chuẩn nội bộ
+## 4. Distinguishing external standards from internal standards
 
-Khi xây chương trình security assurance, tổ chức thường tham khảo nhiều nguồn. **Tên và phiên bản tài liệu** phải được xác định theo quyết định áp dụng thực tế; không nên mặc định mọi hệ thống đều cần tuân thủ phiên bản mới nhất của tất cả nguồn bên ngoài.
+When building a security assurance program, organizations often reference multiple sources. **Document names and versions** must be determined based on actual adoption decisions; one should not assume every system must comply with the latest version of every external source.
 
-| Nhóm nguồn | Mục đích thường gặp | Cách sử dụng thận trọng |
+| Source group | Common purpose | Careful usage |
 |---|---|---|
-| **ISO/IEC 27001** | Yêu cầu cho hệ thống quản lý an toàn thông tin (ISMS) | Xác định phạm vi ISMS, yêu cầu áp dụng và bằng chứng quản trị; không tự suy ra chứng nhận cho từng ứng dụng |
-| **ISO/IEC 27002** | Hướng dẫn liên quan đến các biện pháp kiểm soát an toàn thông tin | Dùng để tham khảo lựa chọn/triển khai controls trong bối cảnh của tổ chức |
-| **NIST Cybersecurity Framework (CSF)** | Khung mô tả kết quả quản lý rủi ro an ninh mạng | Dùng tổ chức kết quả cần đạt và đánh giá khoảng trống; không nhầm framework với một chứng nhận tự động |
-| **NIST SP 800-53** | Danh mục security/privacy controls | Lựa chọn, điều chỉnh control baseline phù hợp hệ thống và nghĩa vụ |
-| **NIST SP 800-53A** | Hướng dẫn đánh giá controls | Tham khảo cách xây thủ tục kiểm tra, nguồn bằng chứng và kết luận |
-| **OWASP ASVS** | Tập yêu cầu kiểm chứng bảo mật ứng dụng | Chọn yêu cầu có thể test cho loại ứng dụng và mức bảo đảm mong muốn |
-| **OWASP Cheat Sheet Series** | Hướng dẫn kỹ thuật về các chủ đề phát triển ứng dụng | Tham khảo giải pháp triển khai và câu hỏi code review, không coi mọi ví dụ là yêu cầu chung |
-| **CIS Benchmarks** | Khuyến nghị cấu hình an toàn cho nhiều nền tảng | Chọn profile/phiên bản phù hợp, kiểm thử tác động vận hành trước khi áp dụng |
-| **Hợp đồng/quy định ngành, ví dụ PCI DSS nếu thuộc phạm vi** | Nghĩa vụ cụ thể theo bối cảnh pháp lý/hợp đồng và phạm vi hệ thống | Làm rõ nghĩa vụ thật sự, phạm vi, phiên bản và người có thẩm quyền diễn giải |
+| **ISO/IEC 27001** | Requirements for an Information Security Management System (ISMS) | Defines ISMS scope, applicable requirements, and governance evidence; does not automatically imply certification for individual applications |
+| **ISO/IEC 27002** | Guidance related to information security controls | Used as a reference for selecting/implementing controls in the organization's context |
+| **NIST Cybersecurity Framework (CSF)** | Framework describing cybersecurity risk management outcomes | Used to organize target outcomes and assess gaps; do not confuse a framework with an automatic certification |
+| **NIST SP 800-53** | Catalog of security and privacy controls | Select and tailor a control baseline suited to the system and obligations |
+| **NIST SP 800-53A** | Guidance for assessing controls | Reference for building assessment procedures, evidence sources, and determinations |
+| **OWASP ASVS** | Set of application security verification requirements | Select testable requirements appropriate for the application type and desired assurance level |
+| **OWASP Cheat Sheet Series** | Technical guidance on application development topics | Reference implementation solutions and code review questions; do not treat every example as a universal requirement |
+| **CIS Benchmarks** | Secure configuration recommendations for various platforms | Select an appropriate profile/version and test operational impact before applying |
+| **Contracts/industry regulations, e.g., PCI DSS if in scope** | Specific obligations based on legal/contractual context and system scope | Clarify actual obligations, scope, version, and authoritative interpreters |
 
-Một số tài liệu có **phần yêu cầu bắt buộc** lẫn **phần hướng dẫn**. Không thể chỉ dựa vào chữ *standard*, *framework* hay *guide* trong tiêu đề để kết luận tất cả điều khoản có cùng mức cưỡng chế.
+Some documents contain both **mandatory requirement sections** and **guidance sections**. One cannot rely solely on the words *standard*, *framework*, or *guide* in the title to conclude that all clauses carry the same enforcement level.
 
-### Ba câu hỏi khi lựa chọn nguồn
+### Three questions when selecting a source
 
-- **Đúng đối tượng chưa?** Một benchmark Linux server không tự thay thế hướng dẫn kiểm tra logic nghiệp vụ của API.
-- **Đúng nghĩa vụ chưa?** Tài liệu được tham khảo tự nguyện, được hợp đồng viện dẫn hay nằm trong nghĩa vụ bắt buộc?
-- **Đúng phiên bản/phạm vi chưa?** Đã xác định bản ban hành, mục áp dụng, điểm điều chỉnh (*tailoring*) và kiểm soát nội bộ tương ứng?
+- **Is it the right target?** A Linux server benchmark does not replace guidance for verifying API business logic.
+- **Is it the right obligation?** Is the document referenced voluntarily, cited in a contract, or part of a mandatory obligation?
+- **Is it the right version/scope?** Have the issued edition, applicable items, *tailoring* points, and corresponding internal controls been determined?
 
-Chẳng hạn, tổ chức có thể dùng OWASP ASVS làm **nguồn lựa chọn yêu cầu xác minh ứng dụng**, sau đó ban hành standard nội bộ với mã, tiêu chí và phạm vi của riêng mình. Điều đó **không đồng nghĩa ứng dụng đã được một bên ngoài chứng nhận theo ASVS** chỉ vì đã lập bảng mapping.
+For example, an organization might use OWASP ASVS as a **source for selecting application verification requirements**, then issue an internal standard with its own IDs, criteria, and scope. That **does not mean the application has been externally certified against ASVS** simply because a mapping table was created.
 
-## 5. Chọn nội dung nào phải là standard, nội dung nào nên là guideline?
+## 5. Deciding what must be a standard vs. what should be a guideline
 
-Tổ chức không nên đưa mọi kinh nghiệm kỹ thuật vào một standard bắt buộc. Một standard quá chi tiết và cứng nhắc sẽ nhanh lỗi thời; một standard quá chung lại khó kiểm chứng.
+An organization should not put every engineering practice into a mandatory standard. An overly detailed and rigid standard quickly becomes obsolete; an overly general standard is hard to verify.
 
-| Tình huống | Đưa vào standard khi... | Đưa vào guideline khi... |
+| Scenario | Put in a standard when... | Put in a guideline when... |
 |---|---|---|
-| **Authorization** | Phải kiểm tra quyền đúng tài nguyên, tenant, hành động | Chọn Spring Security, policy-as-code, query filter hoặc lớp phòng vệ bổ sung |
-| **Authentication** | Phải kiểm tra nguồn danh tính, trạng thái token/phiên theo yêu cầu | Ví dụ cấu hình IdP/SDK cụ thể |
-| **Secrets** | Cấm commit secret sống, quy định vòng đời và nguồn lưu trữ được chấp thuận | Hướng dẫn tích hợp workload identity/secret manager cho từng nền tảng |
-| **Logging** | Phải ghi sự kiện nhạy cảm phù hợp, không ghi credential nguyên bản | Mẫu log có cấu trúc, cách dùng correlation ID và thư viện logging |
-| **Dependencies** | Phải quản lý thành phần và xử lý lỗ hổng theo mức rủi ro | Hướng dẫn chạy SCA, tạo SBOM, nâng phiên bản an toàn |
-| **CI/CD** | Phải bảo vệ quyền merge/deploy và khả năng truy vết artefact | Mẫu pipeline trên GitHub Actions, GitLab CI hoặc hệ thống khác |
-| **Backup/restore** | Phải đáp ứng tiêu chí phục hồi đã được phê duyệt | Hướng dẫn chọn snapshot, diễn tập restore và tự động hóa |
-| **Access review** | Phải có chủ sở hữu và kiểm tra định kỳ theo chính sách | Mẫu chiến dịch review, cách đối chiếu entitlement kế thừa |
+| **Authorization** | Permissions must be checked for the exact resource, tenant, and action | Choosing Spring Security, policy-as-code, query filters, or additional defense layers |
+| **Authentication** | Identity source and token/session state must be verified as required | Specific IdP/SDK configuration examples |
+| **Secrets** | Prohibiting committing live secrets; specifying lifecycle and approved storage sources | Guidance on integrating workload identity/secret manager per platform |
+| **Logging** | Sensitive events must be logged appropriately without logging raw credentials | Structured log templates, correlation ID usage, and logging libraries |
+| **Dependencies** | Components must be managed and vulnerabilities handled by risk level | Guidance on running SCA, generating SBOMs, and safe version upgrades |
+| **CI/CD** | Merge/deploy permissions and artifact traceability must be protected | Pipeline templates on GitHub Actions, GitLab CI, or other systems |
+| **Backup/restore** | Approved recovery criteria must be met | Guidance on choosing snapshots, restore drills, and automation |
+| **Access review** | Ownership and periodic reviews per policy are required | Review campaign templates, how to reconcile inherited entitlements |
 
-**Quy tắc thiết kế hữu ích:** standard mô tả *security outcome* và các điều kiện tối thiểu không thể bỏ qua; guideline mô tả *implementation options* và hướng xử lý trade-off. Có những trường hợp tổ chức **cần bắt buộc một phương pháp cụ thể** (ví dụ tiêu chuẩn hóa trên một loại kho bí mật hoặc quy trình build). Khi ấy, phương pháp nên nằm trong standard/baseline với lý do và phạm vi rõ ràng, không được “giấu” nghĩa vụ bắt buộc trong một tài liệu khuyến nghị.
+**A useful design rule:** a standard describes the *security outcome* and non-negotiable minimum conditions; a guideline describes *implementation options* and how to handle trade-offs. There are cases where the organization **needs to mandate a specific method** (e.g., standardizing on one type of secret store or build process). In such cases, the method should reside in the standard/baseline with clear rationale and scope, rather than "hiding" a mandatory obligation inside a recommendation document.
 
-## 6. Ví dụ xuyên suốt: chuẩn bảo mật API nhiều tenant
+## 6. End-to-end example: multi-tenant API security standard
 
-Giả sử một nền tảng bán hàng Java/Spring Boot phục vụ nhiều tenant. Dữ liệu đơn hàng mang `tenantId` và `ownerId`. Một phát hiện BOLA cho thấy người dùng A biết ID đơn của B có thể đọc dữ liệu B.
+Suppose a Java/Spring Boot sales platform serves multiple tenants. Order data carries `tenantId` and `ownerId`. A BOLA finding shows that user A, knowing B's order ID, can read B's data.
 
-### 6.1. Từ rủi ro đến yêu cầu
+### 6.1. From risk to requirements
 
-| Tầng | Mã hoặc tên | Nội dung |
+| Layer | ID or name | Content |
 |---|---|---|
-| **Rủi ro** | `RISK-ORD-01` | Người dùng có quyền truy cập API nhưng đọc đơn không thuộc quyền |
-| **Security objective** | Confidentiality, integrity và cách ly tenant | Chỉ chủ thể được quyền mới đọc/sửa dữ liệu theo phạm vi |
-| **Policy** | `POL-AC-01` | Mọi truy cập dữ liệu khách hàng phải được cho phép theo nhu cầu, chủ thể và phạm vi |
-| **Standard** | `STD-API-AC-01` | API nhạy cảm bắt buộc có object-level authorization và negative tests |
-| **Guideline** | `GUI-API-AC-01` | Hướng dẫn triển khai authorization theo tenant/owner trong Spring Boot |
-| **Control** | `CTRL-ORDER-AUTHZ` | Kiểm tra quyền trước khi trả/cập nhật đơn hàng trên mọi đường xử lý thuộc phạm vi |
-| **Assessment** | `TEST-ORDER-AC-01..05` | Test owner, cross-owner, cross-tenant, thiếu danh tính, đường export |
-| **Evidence** | CI, review, config, release | Bằng chứng gắn commit/môi trường, phạm vi và kết quả |
-| **Residual risk** | `RISK-ORD-01-RES` | Các luồng cũ chưa kiểm chứng hoặc giả định chưa đủ bằng chứng |
+| **Risk** | `RISK-ORD-01` | An API-authorized user reads orders they do not own |
+| **Security objective** | Confidentiality, integrity, and tenant isolation | Only authorized subjects read/modify data within scope |
+| **Policy** | `POL-AC-01` | Every access to customer data must be authorized by need, subject, and scope |
+| **Standard** | `STD-API-AC-01` | Sensitive APIs must have object-level authorization and negative tests |
+| **Guideline** | `GUI-API-AC-01` | Guidance for implementing tenant/owner authorization in Spring Boot |
+| **Control** | `CTRL-ORDER-AUTHZ` | Check permissions before returning/updating orders across all in-scope processing paths |
+| **Assessment** | `TEST-ORDER-AC-01..05` | Tests for owner, cross-owner, cross-tenant, missing identity, export path |
+| **Evidence** | CI, review, config, release | Evidence tied to commit/environment, scope, and results |
+| **Residual risk** | `RISK-ORD-01-RES` | Unverified legacy flows or assumptions lacking sufficient evidence |
 
-Điểm khác biệt quan trọng: **standard không phải một dòng cấu hình**, guideline không phải “giấy miễn kiểm thử”. Cả hai giúp xây một chuỗi truy vết có thể kiểm tra.
+An important distinction: **a standard is not a single configuration line**, and a guideline is not a "testing exemption pass." Both help build a verifiable traceability chain.
 
-### 6.2. Trích đoạn standard mẫu: `STD-API-AC-01`
+### 6.2. Sample standard excerpt: `STD-API-AC-01`
 
-Đây là **ví dụ văn bản nội bộ giả định**, không phải điều khoản được trích từ một tiêu chuẩn ngoài:
+This is a **hypothetical internal document example**, not clauses extracted from an external standard:
 
-> **Đối tượng:** Các API và luồng bất đồng bộ đọc hoặc sửa dữ liệu đơn hàng của khách hàng trong môi trường production.
+> **Applicability:** APIs and asynchronous flows reading or modifying customer order data in the production environment.
 >
-> **AC-01 (MUST):** Trước khi trả hoặc sửa dữ liệu, hệ thống phải xác định danh tính từ nguồn tin cậy và kiểm tra quyền theo **đối tượng tài nguyên, hành động và tenant**.
+> **AC-01 (MUST):** Before returning or modifying data, the system must establish identity from a trusted source and verify permissions by **resource object, action, and tenant**.
 >
-> **AC-02 (MUST NOT):** Không được dùng `tenantId`, `ownerId` hoặc vai trò do client tự khai báo làm căn cứ cấp quyền nếu chưa được đối chiếu với nguồn có thẩm quyền.
+> **AC-02 (MUST NOT):** Caller-asserted `tenantId`, `ownerId`, or roles must not be used as the basis for granting access unless verified against an authoritative source.
 >
-> **AC-03 (MUST):** Khi thiếu danh tính hoặc thuộc tính cần cho quyết định, hệ thống phải từ chối thao tác có quyền; không được tạo tác dụng phụ trước khi hoàn tất kiểm tra.
+> **AC-03 (MUST):** When identity or attributes required for a decision are missing, the system must deny the privileged operation; no side effects may be produced before completing the check.
 >
-> **AC-04 (MUST):** Các API và consumer trong phạm vi phải có test trường hợp hợp lệ, sai chủ sở hữu, sai tenant và đường truy cập phụ tương ứng.
+> **AC-04 (MUST):** In-scope APIs and consumers must have tests covering valid cases, wrong owner, wrong tenant, and corresponding secondary access paths.
 >
-> **AC-05 (MUST):** Kết quả kiểm chứng phải liên kết được với mã yêu cầu, commit/build, môi trường, thời gian và bản triển khai cần đánh giá.
+> **AC-05 (MUST):** Verification results must be linkable to the requirement ID, commit/build, environment, timestamp, and target deployment under evaluation.
 
-Để thành standard thực tế, tài liệu cần được **owner có thẩm quyền ban hành**, có ngày hiệu lực, phiên bản, phạm vi, định nghĩa thuật ngữ, ngưỡng/ngoại lệ áp dụng và phương pháp đánh giá chi tiết. Nếu dùng mô hình phức tạp với quản trị viên hỗ trợ nhiều tenant, các hành động đó cần **policy và tiêu chí kiểm tra riêng**, không tự mở quyền cho role chung.
+To become a real standard, the document needs to be **issued by an authorized owner**, with an effective date, version, scope, glossary of terms, applicability thresholds/exceptions, and detailed assessment methods. If using a complex model with support admins across multiple tenants, those actions require **separate policies and verification criteria**, rather than silently opening access to a generic role.
 
-### 6.3. Guideline mẫu: `GUI-API-AC-01`
+### 6.3. Sample guideline: `GUI-API-AC-01`
 
-Hướng dẫn này đề xuất một trong các cách hiện thực hóa `STD-API-AC-01`:
+This guideline suggests one way to realize `STD-API-AC-01`:
 
-1. Tạo principal từ authentication context đã xác minh, không lấy danh tính và tenant từ request body hoặc header tự khai báo.
-2. Đặt kiểm tra authorization ở tầng nghiệp vụ có thẩm quyền trên đối tượng và hành động; nếu cần, bổ sung kiểm tra tại gateway và database.
-3. Ràng buộc truy vấn dữ liệu bằng cả `tenantId` và `ownerId`, hoặc dùng policy engine có kết quả tương đương đã kiểm chứng.
-4. Chạy negative tests cho cross-tenant, cross-owner, tài khoản thiếu quyền, token sai nguồn và các luồng queue/export.
-5. Bảo đảm việc từ chối không trả dữ liệu trái phép hoặc tạo tác dụng phụ, kể cả khi có cache hoặc retry.
-6. Lưu test/review/release evidence, ghi giới hạn kiểm tra và các đường cần tái đánh giá.
+1. Construct the principal from a verified authentication context; do not take identity and tenant from request bodies or self-asserted headers.
+2. Place authorization checks in the authoritative business layer for the object and action; if needed, add checks at the gateway and database.
+3. Constrain data queries by both `tenantId` and `ownerId`, or use a policy engine with verified equivalent results.
+4. Run negative tests for cross-tenant, cross-owner, under-privileged accounts, wrong-issuer tokens, and queue/export flows.
+5. Ensure denials do not return unauthorized data or cause side effects, even with caching or retries.
+6. Store test/review/release evidence, documenting test limitations and paths requiring reassessment.
 
-Guideline không bắt buộc mọi service dùng một thư viện, một annotation hay một kiểu repository. Nhóm có thể dùng **ABAC, ReBAC, row-level security hoặc policy service** nếu chứng minh được tiêu chí bắt buộc vẫn được đáp ứng.
+The guideline does not force every service to use one library, annotation, or repository style. Teams may use **ABAC, ReBAC, row-level security, or a policy service** if they can prove the mandatory criteria are still satisfied.
 
-### 6.4. Ví dụ Java 17 thực hiện một phần guideline
+### 6.4. Java 17 example implementing part of the guideline
 
-Mã dưới đây minh họa một hướng triển khai với tầng service kiểm tra **chủ sở hữu và tenant** trong truy vấn. Đây là mẫu độc lập về mặt ý tưởng; có thể dùng repository Spring Data hoặc một adapter truy cập dữ liệu thực tế.
+The code below illustrates one implementation approach where the service layer checks **owner and tenant** in the query. This is a conceptually independent pattern; a Spring Data repository or an actual data access adapter can be used.
 
 ```java
 import java.util.Optional;
@@ -243,149 +243,149 @@ final class OrderReader {
 }
 ```
 
-**Điều kiện tin cậy:** `Caller` phải được tạo từ thông tin xác thực do thành phần đáng tin kiểm chứng (ví dụ xác minh đầy đủ chữ ký, issuer, audience và thời hạn JWT theo chính sách). Nếu caller được tạo từ `X-User-Id` hoặc `X-Tenant-Id` do client tự gửi, giải pháp **không đáp ứng standard** dù truy vấn có lọc tenant.
+**Trust condition:** `Caller` must be constructed from authentication data verified by a trusted component (e.g., full verification of JWT signature, issuer, audience, and expiration per policy). If the caller is constructed from client-supplied `X-User-Id` or `X-Tenant-Id` headers, the solution **does not meet the standard** even if the query filters by tenant.
 
-Bên cạnh đó, policy phải có mặt trên **mọi đường đọc và sửa dữ liệu** trong phạm vi, không chỉ hàm `readOwnOrder`. Tùy hợp đồng API, service có thể trả `403` hoặc `404` để tránh tiết lộ sự tồn tại của tài nguyên; điều quan trọng là **không lộ dữ liệu trái quyền** và không thực hiện tác dụng phụ bị cấm.
+In addition, the policy must be present on **every data read and write path** within scope, not only the `readOwnOrder` method. Depending on the API contract, the service may return `403` or `404` to avoid disclosing resource existence; what matters is **not leaking unauthorized data** and not performing prohibited side effects.
 
-### 6.5. Đọc guideline như một gợi ý, không phải cơ sở kết luận
+### 6.5. Reading a guideline as a suggestion, not a basis for conclusions
 
-Giả sử đội A dùng truy vấn có `tenantId`/`ownerId` trong repository, đội B dùng policy engine và row-level security. Cả hai có thể **tuân thủ standard** nếu từng đội chứng minh:
+Suppose team A uses queries with `tenantId`/`ownerId` in the repository, while team B uses a policy engine and row-level security. Both can **comply with the standard** if each team proves:
 
-- Principal và thuộc tính có nguồn đáng tin.
-- Các thao tác đúng phạm vi quyền mới được cho phép.
-- Không tồn tại đường xử lý hoặc cache/export có thể bỏ qua control trong phạm vi kết luận.
-- Các trường hợp được phép, bị từ chối và lỗi được kiểm chứng ở môi trường phù hợp.
-- Bằng chứng gắn được với bản release và chính sách đang có hiệu lực.
+- Principals and attributes originate from a trusted source.
+- Only operations within the authorized scope are permitted.
+- No processing path or cache/export can bypass the control within the conclusion scope.
+- Permitted, denied, and error cases are verified in an appropriate environment.
+- Evidence links to the active release and effective policy.
 
-Ngược lại, một đội sao chép y nguyên đoạn code guideline nhưng **không gọi kiểm tra ở endpoint export** vẫn có thể vi phạm standard. **Sao chép ví dụ không bằng chứng minh kết quả.**
+Conversely, a team that copies the guideline code verbatim but **fails to invoke the check on the export endpoint** may still violate the standard. **Copying an example is not equivalent to proving the outcome.**
 
-## 7. Cách viết standard có thể kiểm thử và audit
+## 7. How to write a testable and auditable standard
 
-Một standard hữu ích cần tránh cả hai cực đoan: **không kiểm tra được** và **ràng buộc công nghệ không cần thiết**. Có thể dùng biểu mẫu sau:
+A useful standard must avoid both extremes: **being unverifiable** and **imposing unnecessary technology lock-in**. The following template can be used:
 
-| Trường | Tác dụng |
+| Field | Purpose |
 |---|---|
-| **Standard ID / Title** | Định danh và chủ đề nhất quán |
-| **Purpose / Risk** | Vì sao control cần thiết và mục tiêu bảo mật liên quan |
-| **Applicability / Scope** | Hệ thống, dữ liệu, rủi ro, môi trường, phiên bản nào phải áp dụng |
-| **Normative requirements** | Các mệnh đề `MUST`/`MUST NOT` được viết rõ |
-| **Acceptance criteria** | Hành vi nào được coi đạt, trường hợp nào phải bị từ chối |
-| **Implementation options** | Có thể viện dẫn guideline, nhưng không trộn khuyến nghị vào phần bắt buộc |
-| **Control owner** | Vai trò chịu trách nhiệm thiết kế, triển khai và vận hành |
-| **Evidence / assessment method** | Loại bằng chứng cần thiết và cách kiểm chứng |
-| **Exception / risk handling** | Thẩm quyền, điều kiện và kỳ hạn xem lại |
-| **Version / review triggers** | Người phê duyệt, ngày hiệu lực, phiên bản và sự kiện cần đánh giá lại |
+| **Standard ID / Title** | Consistent identifier and topic |
+| **Purpose / Risk** | Why the control is needed and related security objectives |
+| **Applicability / Scope** | Which systems, data, risks, environments, and versions must apply |
+| **Normative requirements** | Clearly written `MUST`/`MUST NOT` clauses |
+| **Acceptance criteria** | What behavior passes, what cases must be denied |
+| **Implementation options** | May reference guidelines, without mixing recommendations into the mandatory section |
+| **Control owner** | Role responsible for design, implementation, and operation |
+| **Evidence / assessment method** | Required evidence types and verification method |
+| **Exception / risk handling** | Authority, conditions, and review period |
+| **Version / review triggers** | Approver, effective date, version, and events triggering reassessment |
 
-Một mệnh đề tốt gồm **subject + điều kiện + hành vi bắt buộc + kết quả có thể kiểm tra**. Ví dụ:
+A good clause consists of **subject + condition + mandatory behavior + verifiable outcome**. For example:
 
-**Chưa đủ rõ:** “Phải log các hoạt động quan trọng.”
+**Insufficiently clear:** "Important activities must be logged."
 
-**Rõ hơn:** “Trong môi trường production, thao tác cấp/thu hồi quyền quản trị phải tạo audit event có danh tính chủ thể, loại hành động, đối tượng, kết quả và thời gian; chỉ người được phân quyền mới được xem/sửa cấu hình lưu trữ log; không ghi credential nguyên bản.”
+**Clearer:** "In the production environment, granting or revoking administrative privileges must generate an audit event containing subject identity, action type, target, outcome, and timestamp; only authorized personnel may view or modify log storage configuration; raw credentials must not be logged."
 
-Mệnh đề thứ hai vẫn cần bổ sung tiêu chuẩn về **retention, tính toàn vẹn, nguồn thời gian, quyền truy cập, trường thông tin và đánh giá sự kiện thiếu** theo môi trường.
+The second clause still needs supplemental criteria regarding **retention, integrity, time source, access permissions, data fields, and evaluation of missing events** appropriate to the environment.
 
-### Tránh chỉ tiêu gây hiểu nhầm
+### Avoiding misleading metrics
 
-Một quy định “100% SAST pass” nghe có thể đo được, nhưng chưa bảo đảm logic authorization an toàn. SAST không phát hiện toàn bộ lỗ hổng. Nên diễn đạt **kết quả cần đạt theo rủi ro** (không có finding vượt ngưỡng chưa được xử lý theo chính sách, có negative tests cho yêu cầu trọng yếu) và dùng SAST như **một nguồn bằng chứng**, không phải phép thử duy nhất.
+A rule like "100% SAST pass" sounds measurable, but it does not ensure authorization logic is secure. SAST does not detect all vulnerabilities. One should express **target outcomes by risk** (no unresolved findings exceeding thresholds per policy, negative tests exist for critical requirements) and use SAST as **one source of evidence**, not the sole test.
 
-## 8. Guideline tốt cần gồm những gì?
+## 8. What should a good guideline contain?
 
-Khác standard, guideline được phép đi sâu vào triển khai và trade-off, nhưng phải **không làm mờ nghĩa vụ bắt buộc**.
+Unlike a standard, a guideline may delve into implementation details and trade-offs, but it must **not blur mandatory obligations**.
 
-Một guideline hữu ích có thể gồm:
+A useful guideline may include:
 
-- **Khi nào dùng:** loại ứng dụng, dữ liệu, kiến trúc, điều kiện loại trừ.
-- **Mục tiêu và standard liên quan:** liên kết tới điều khoản bắt buộc mà hướng dẫn hỗ trợ.
-- **Các phương án:** ví dụ chính sách trong service, policy engine hoặc bảo vệ ở tầng dữ liệu.
-- **Ưu/nhược điểm:** hiệu năng, độ phức tạp, khả năng mở rộng, độ trễ khi quyền thay đổi, auditability.
-- **Mẫu code/cấu hình an toàn:** tránh secret thật, nêu phần minh họa và điều kiện đầu vào.
-- **Anti-pattern:** sai lầm dễ gặp, đường bypass và các giả định sai.
-- **Test matrix:** cả trường hợp hợp lệ lẫn bị từ chối, lỗi và tình huống dữ liệu bất thường.
-- **Giới hạn và đánh giá lại:** thứ chưa được bảo vệ trong ví dụ, điều kiện khiến hướng dẫn lỗi thời.
+- **When to use:** application types, data, architectures, exclusion conditions.
+- **Related objectives and standards:** links to the mandatory clauses the guidance supports.
+- **Options:** e.g., in-service policies, policy engines, or data-layer protections.
+- **Pros/cons:** performance, complexity, scalability, latency when permissions change, auditability.
+- **Secure code/config examples:** avoid real secrets; state illustrative parts and input preconditions.
+- **Anti-patterns:** common mistakes, bypass paths, and false assumptions.
+- **Test matrix:** both valid and denied cases, error paths, and abnormal data scenarios.
+- **Limitations and reassessment:** what is not covered in the examples, conditions under which the guidance becomes outdated.
 
-Chẳng hạn guideline về **secret management** nên phân biệt secret dùng trên local development, trong CI và production, giải thích vì sao không để secret trong source code, hướng dẫn thao tác rotation khi lộ và kiểm tra secret cũ không còn hợp lệ. Nó không nên khuyên copy credential production vào máy cá nhân để “test nhanh”.
+For example, a **secret management** guideline should distinguish secrets used in local development, CI, and production, explain why secrets must not reside in source code, guide rotation operations upon exposure, and verify old secrets are invalidated. It should not advise copying production credentials onto personal laptops for "quick testing."
 
-### Khi guideline lệch khỏi hệ thống thực tế
+### When a guideline diverges from the actual system
 
-Một hướng dẫn có thể tham khảo framework/library phiên bản cũ hoặc hạ tầng không còn dùng. Người áp dụng nên:
+A guide might reference an older framework/library version or deprecated infrastructure. Implementers should:
 
-1. Xác định yêu cầu standard vẫn phải đạt.
-2. Kiểm tra giả định công nghệ của guideline có đúng không.
-3. Đề xuất phương án phù hợp hơn với threat model.
-4. Thu bằng chứng bằng test/review tương ứng.
-5. Gửi phản hồi để cập nhật guideline, thay vì cố giữ một ví dụ lỗi thời.
+1. Identify the standard requirements that must still be met.
+2. Check whether the guideline's technology assumptions still hold.
+3. Propose an approach better aligned with the threat model.
+4. Collect corresponding evidence via tests/reviews.
+5. Submit feedback to update the guideline, rather than forcing an outdated example.
 
-Một guideline tốt nên dễ tiếp nhận các hướng triển khai tương đương, miễn là các **yêu cầu bảo mật bắt buộc không bị làm yếu**.
+A good guideline should easily accommodate equivalent implementation approaches, provided **mandatory security requirements are not weakened**.
 
-## 9. Baseline, tailoring và sự khác biệt theo mức rủi ro
+## 9. Baselines, tailoring, and risk-based differentiation
 
-Không phải hệ thống nào cũng cần cùng một tập controls chi tiết. Một API nội bộ không xử lý dữ liệu nhạy cảm, một dịch vụ thanh toán Internet-facing và một hệ thống quản lý bí mật production có **rủi ro và nghĩa vụ khác nhau**.
+Not every system needs the exact same set of detailed controls. An internal API handling non-sensitive data, an Internet-facing payment service, and a production secrets management system have **different risks and obligations**.
 
-**Control baseline** là tập yêu cầu được lựa chọn làm mức khởi điểm cho một lớp hệ thống. Tổ chức có thể:
+A **control baseline** is a selected set of requirements serving as a starting point for a class of systems. The organization can:
 
-- Áp dụng baseline chung cho mọi dịch vụ.
-- Bổ sung yêu cầu cho hệ thống có dữ liệu nhạy cảm, tài khoản đặc quyền hoặc giao dịch tài chính.
-- Điều chỉnh (*tailor*) những yêu cầu không áp dụng, với lý do và thẩm quyền rõ.
-- Áp dụng control thay thế khi phương án gốc không phù hợp, kèm bằng chứng đạt mục tiêu tương đương hoặc đáp ứng rủi ro theo quyết định đã phê duyệt.
+- Apply a common baseline to all services.
+- Add requirements for systems handling sensitive data, privileged accounts, or financial transactions.
+- Adjust (*tailor*) non-applicable requirements, with clear justification and authority.
+- Apply compensating/alternative controls when the original method is unsuitable, accompanied by evidence achieving an equivalent objective or addressing the risk per an approved decision.
 
-| Loại hệ thống giả định | Yêu cầu cơ sở | Yêu cầu tăng cường có thể cần |
+| Hypothetical system type | Baseline requirements | Potential enhanced requirements |
 |---|---|---|
-| Trang thông tin công khai | Quản lý cập nhật, bảo vệ quyền sửa nội dung, logging phù hợp | Giám sát chống sửa nội dung trái phép |
-| API nội bộ có dữ liệu công việc | Authentication, authorization, secrets và dependency management | Workload identity, phân quyền theo dữ liệu |
-| API khách hàng nhiều tenant | Các yêu cầu cơ sở | Object-level authorization, test cross-tenant, giám sát export |
-| Dịch vụ xử lý dữ liệu rất nhạy cảm | Các yêu cầu cơ sở và quyền tối thiểu | Phê duyệt đặc biệt, bảo vệ dữ liệu, audit độc lập và kiểm tra chuyên sâu |
-| Control plane / CI production | Các yêu cầu cơ sở | Segregation of duties, JIT/PAM, provenance và bảo vệ pipeline |
+| Public informational site | Update management, content edit protection, appropriate logging | Monitoring against unauthorized content modification |
+| Internal API with business data | Authentication, authorization, secrets, and dependency management | Workload identity, data-level authorization |
+| Multi-tenant customer API | Baseline requirements | Object-level authorization, cross-tenant testing, export monitoring |
+| Service handling highly sensitive data | Baseline requirements and least privilege | Special approvals, data protection, independent audit, and deep testing |
+| Control plane / production CI | Baseline requirements | Segregation of duties, JIT/PAM, provenance, and pipeline protection |
 
-**Bảng là ví dụ thiết kế baseline**, không phải phân cấp bắt buộc của một bộ tiêu chuẩn bên ngoài. Bước đánh giá cần dựa vào phân loại tài sản, mô hình đe dọa, tác động và nghĩa vụ cụ thể.
+**The table is a baseline design example**, not a mandatory hierarchy from an external standard. Assessment steps must be based on asset classification, threat model, impact, and specific obligations.
 
-Tailoring không đồng nghĩa bỏ control theo ý thích. Mỗi thay đổi phạm vi hoặc mức yêu cầu cần có **rationale, người phê duyệt, bằng chứng và thời hạn xem xét** phù hợp cơ chế quản trị.
+Tailoring does not mean dropping controls at will. Every change in scope or requirement level requires **rationale, an approver, evidence, and a review period** aligned with governance mechanisms.
 
-## 10. Chuyển standard thành security controls và kiểm thử
+## 10. Translating standards into security controls and tests
 
-Một điều khoản standard không nên kết thúc tại spreadsheet `COMPLIANT`. Nó cần được kết nối đến **control implementation** và **assessment procedures**.
+A standard clause should not end at a `COMPLIANT` cell in a spreadsheet. It needs to connect to **control implementation** and **assessment procedures**.
 
 ```mermaid
 flowchart LR
-    R["RISK-ORD-01: BOLA"] --> P["Policy: chỉ chủ thể có quyền được xem đơn"]
-    P --> S["STD-API-AC-01: yêu cầu bắt buộc"]
-    S --> C["CTRL-ORDER-AUTHZ: phân quyền theo đối tượng"]
-    G["GUI-API-AC-01: hướng dẫn"] -. "Implementation options" .-> C
+    R["RISK-ORD-01: BOLA"] --> P["Policy: only authorized subjects view orders"]
+    P --> S["STD-API-AC-01: mandatory requirements"]
+    S --> C["CTRL-ORDER-AUTHZ: object-level authorization"]
+    G["GUI-API-AC-01: guideline"] -. "Implementation options" .-> C
     C --> T["Review + negative integration tests"]
-    T --> E["Evidence theo commit/build/release"]
+    T --> E["Evidence per commit/build/release"]
     E --> A["Assurance claim & residual risk"]
-    A --> F["Finding nếu không đạt hoặc thiếu chứng cứ"]
+    A --> F["Finding if failed or lacking evidence"]
     F --> C
 ```
 
-### Ma trận kiểm chứng yêu cầu
+### Requirement verification matrix
 
-| Điều khoản | Kỹ thuật đánh giá | Tiêu chí đạt | Bằng chứng |
+| Clause | Assessment technique | Pass criteria | Evidence |
 |---|---|---|---|
-| `AC-01` | Review luồng identity; thử truy cập tài nguyên theo chủ thể | Không đọc/sửa dữ liệu sai phạm vi quyền | DFD, policy code, API test |
-| `AC-02` | Gửi header/body `tenantId` giả; thử cross-tenant | Thuộc tính do client gửi không cấp thêm quyền | Negative integration test |
-| `AC-03` | Thiếu principal, dữ liệu policy không có; test failure mode | Không trả dữ liệu hoặc tạo tác dụng phụ trái phép | Error path test, DB/queue assertions |
-| `AC-04` | Kiểm kê endpoint, consumer và test cases | Tất cả luồng thuộc phạm vi có kiểm tra phù hợp | Inventory, coverage matrix, test report |
-| `AC-05` | Đối chiếu build/test với bản triển khai | Evidence có nguồn, thời gian và phiên bản đáng tin | CI run, release record, config review |
+| `AC-01` | Review identity flow; test resource access by subject | No reading/modifying data outside permission scope | DFD, policy code, API tests |
+| `AC-02` | Send spoofed `tenantId` header/body; test cross-tenant | Client-supplied attributes grant no extra privileges | Negative integration test |
+| `AC-03` | Missing principal, unavailable policy data; test failure modes | No data returned or unauthorized side effects created | Error path tests, DB/queue assertions |
+| `AC-04` | Inventory endpoints, consumers, and test cases | All in-scope flows have appropriate verification | Inventory, coverage matrix, test report |
+| `AC-05` | Reconcile build/tests with deployed release | Evidence has trusted source, timestamp, and version | CI run, release record, config review |
 
-Một test unit có thể chứng minh hàm phân quyền trả `DENY` cho sai tenant, nhưng **không chứng minh tất cả controller/worker thực sự gọi hàm đó**. Cần kết hợp code review, integration test và kiểm tra cấu hình/runtime, đặc biệt khi dữ liệu đi qua API gateway, cache, queue, export hoặc storage.
+A unit test can prove that an authorization function returns `DENY` for the wrong tenant, but **it does not prove that every controller/worker actually calls that function**. Code review, integration testing, and configuration/runtime checks must be combined, especially when data passes through API gateways, caches, queues, exports, or storage.
 
-### Lập luận bảo đảm: Claim – Argument – Evidence
+### Assurance argument: Claim – Argument – Evidence
 
-Trong security assurance, mỗi điều khoản standard có thể hỗ trợ một **assurance case** với ba thành phần:
+In security assurance, each standard clause can support an **assurance case** with three components:
 
-| Thành phần | Ví dụ gắn với `STD-API-AC-01` |
+| Component | Example tied to `STD-API-AC-01` |
 |---|---|
-| **Claim (điều cần chứng minh)** | Tất cả đường đọc đơn hàng thuộc phạm vi release đã kiểm tra đều từ chối truy cập sai user/tenant |
-| **Argument (lập luận)** | Bên nhận lấy identity từ nguồn đáng tin, thực thi object-level authorization trước khi trả dữ liệu, và các đường API/queue/export đều được rà soát |
-| **Evidence (bằng chứng)** | Threat model, code/config review, negative integration tests, deployment record và kết quả retest gắn phiên bản |
+| **Claim (what must be proven)** | All in-scope order read paths for the tested release deny cross-user/tenant access |
+| **Argument (reasoning)** | The receiver obtains identity from a trusted source, enforces object-level authorization before returning data, and API/queue/export paths have all been reviewed |
+| **Evidence (proof)** | Threat model, code/config reviews, negative integration tests, deployment records, and version-linked retest results |
 
-Nếu chỉ có unit test của một hàm hoặc chưa đánh giá luồng export, **claim phải được thu hẹp hoặc kết luận chưa đủ bằng chứng**. Việc đạt một tiêu chí standard và việc có đủ chứng cứ cho tuyên bố rộng hơn là hai câu hỏi liên quan nhưng không đồng nhất.
+If only a unit test of one function exists or the export flow has not been assessed, **the claim must be narrowed or concluded as lacking sufficient evidence**. Meeting a single standard criterion and having sufficient evidence for a broader claim are related but not identical questions.
 
-**Tính đủ và tính phù hợp của bằng chứng** là phần của assurance: test có đúng requirement không, có bao phủ trường hợp âm tính không, có gắn đúng bản release không và có các luồng chưa kiểm tra không?
+**Sufficiency and appropriateness of evidence** are part of assurance: do tests match the requirement, cover negative cases, tie to the exact release, and identify any untested paths?
 
-## 11. Mẫu manifest quản lý standard và evidence
+## 11. Sample manifest for managing standards and evidence
 
-Một số nhóm quản lý metadata của standard theo dạng cấu trúc để dễ truy vết. Ví dụ dưới đây là **mẫu dữ liệu minh họa**, không phải định dạng bắt buộc của một công cụ CI hay một bộ tiêu chuẩn cụ thể:
+Some teams manage standard metadata in structured form for easier traceability. The example below is an **illustrative data template**, not a mandatory format of any specific CI tool or standard set:
 
 ```yaml
 standard_id: "STD-API-AC-01"
@@ -425,213 +425,213 @@ reassessment_triggers:
   - "New endpoint, tenant model, policy or identity-provider change"
 ```
 
-**Không lưu bí mật** (token, private key, mật khẩu) trong manifest, ticket, PR hay CI report. Các đường dẫn evidence phải được phân quyền và lưu theo chính sách bảo vệ dữ liệu. Tài liệu mã hóa cấu trúc giúp quản lý, nhưng một số trường `PASS` được điền thủ công vẫn cần kiểm tra bằng chứng gốc.
+**Do not store secrets** (tokens, private keys, passwords) in manifests, tickets, PRs, or CI reports. Evidence links must have access control and be stored according to data protection policies. Structured metadata helps management, but manually populated `PASS` fields still require verification of underlying source evidence.
 
-### “Standards as code” và “policy as code” có gì khác?
+### How do "standards as code" and "policy as code" differ?
 
-- **Standards as code:** biểu diễn một phần yêu cầu/tiêu chí ở dạng cấu trúc để kiểm tra và truy vết tự động.
-- **Policy as code:** biểu diễn các quy tắc kỹ thuật có thể được máy đánh giá và thực thi/kiểm tra, ví dụ policy IAM hoặc policy engine.
-- **Compliance/assurance evidence automation:** tự động thu lại kết quả test, kiểm tra cấu hình, build metadata và trạng thái finding.
+- **Standards as code:** representing part of requirements/criteria in structured form for automated checking and traceability.
+- **Policy as code:** representing technical rules that can be machine-evaluated and enforced/checked, such as IAM policies or policy engines.
+- **Compliance/assurance evidence automation:** automatically collecting test results, configuration checks, build metadata, and finding statuses.
 
-Ba khái niệm có thể liên kết, nhưng **không đồng nhất**. Một rule kiểm tra “bucket không public” không chứng minh dữ liệu trên bucket được phân loại đúng, IAM chỉ có người được phép, hoặc các access review đã diễn ra trong kỳ.
+These three concepts can be linked, but they are **not identical**. A rule checking "bucket is not public" does not prove data in the bucket is properly classified, IAM only contains authorized identities, or access reviews occurred during the period.
 
-## 12. Quản lý ngoại lệ: chuẩn không phù hợp thì xử lý thế nào?
+## 12. Exception management: what to do when a standard cannot be met?
 
-Nếu một hệ thống chưa thể đáp ứng yêu cầu bắt buộc, tổ chức cần **cơ chế ngoại lệ có kiểm soát**, không sửa dòng `MUST` thành `SHOULD` âm thầm trong PR.
+If a system cannot yet satisfy a mandatory requirement, the organization needs a **controlled exception mechanism**, rather than quietly changing `MUST` to `SHOULD` in a PR.
 
-Một ngoại lệ phù hợp thường ghi:
+An appropriate exception typically records:
 
-1. **Điều khoản bị ảnh hưởng**, hệ thống/tenant/môi trường, các tài sản và luồng nghiệp vụ liên quan.
-2. **Lý do chưa thể đáp ứng**, điều kiện kỹ thuật và mốc dự kiến có thể khắc phục.
-3. **Kịch bản rủi ro**, khả năng xảy ra, tác động, phạm vi phơi lộ và biện pháp bù đắp.
-4. **Người có thẩm quyền chấp nhận rủi ro**, phân biệt với người triển khai.
-5. **Thời hạn hiệu lực**, trigger rà soát và điều kiện thu hồi ngoại lệ.
-6. **Kế hoạch hành động** với owner, mốc kiểm chứng và bằng chứng cần tạo.
-7. **Trạng thái assurance** phản ánh đúng control chưa đạt hoặc chưa đủ bằng chứng.
+1. **Affected clause**, system/tenant/environment, related assets, and business flows.
+2. **Reason compliance cannot be met**, technical constraints, and target remediation timeline.
+3. **Risk scenario**, likelihood, impact, exposure scope, and compensating controls.
+4. **Authorized risk acceptor**, distinct from the implementer.
+5. **Validity period**, review triggers, and revocation conditions.
+6. **Action plan** with owner, verification milestones, and required evidence.
+7. **Assurance status** accurately reflecting an unmet control or insufficient evidence.
 
-Ví dụ: một consumer legacy chưa hỗ trợ authorization theo tenant và chưa thể thay đổi trước release. Nhóm đề xuất tạm hạn chế quyền publish/consume, chặn đường gọi từ Internet và tăng giám sát, đồng thời lập kế hoạch sửa. Các biện pháp này **có thể giảm rủi ro**, nhưng nếu standard yêu cầu bắt buộc kiểm tra tenant ở mọi luồng thì control **vẫn chưa đạt standard** cho đến khi có phương án được phê duyệt hoặc yêu cầu được đáp ứng. Không dùng `PASS` để che finding.
+Example: a legacy consumer does not yet support tenant-level authorization and cannot be changed before release. The team proposes temporarily restricting publish/consume permissions, blocking Internet-facing calls, and increasing monitoring while planning the fix. These measures **may reduce risk**, but if the standard mandates tenant checks on all flows, the control **still fails to meet the standard** until an approved path exists or the requirement is fulfilled. Do not use `PASS` to hide a finding.
 
-**Phân biệt ba tình huống:**
+**Distinguishing three cases:**
 
-| Trường hợp | Cách diễn giải |
+| Case | Interpretation |
 |---|---|
-| Không làm theo **guideline không bắt buộc**, nhưng đạt đầy đủ standard bằng cách khác | Có thể hợp lệ; nên ghi rationale và bằng chứng nếu rủi ro đáng kể |
-| Chưa đáp ứng **standard bắt buộc**, được risk owner phê duyệt ngoại lệ | Là **ngoại lệ/rủi ro được chấp nhận**, không phải bằng chứng tiêu chí đã đạt |
-| Không rõ có đạt standard vì test/evidence thiếu | **Inconclusive/chưa được kiểm chứng**; không tự ghi `PASS` hoặc `FALSE POSITIVE` |
+| Not following a **non-mandatory guideline**, but fully meeting the standard via another approach | May be valid; rationale and evidence should be recorded if risk is significant |
+| Not yet meeting a **mandatory standard**, with an exception approved by the risk owner | Is an **exception/accepted risk**, not evidence that the criterion passed |
+| Unclear whether the standard is met due to missing tests/evidence | **Inconclusive/unverified**; do not mark `PASS` or `FALSE POSITIVE` |
 
-Nếu điều khoản bắt buộc xuất phát từ nghĩa vụ pháp luật/hợp đồng, quyết định ngoại lệ nội bộ **không mặc nhiên miễn** nghĩa vụ bên ngoài. Cần chuyển đến bên chịu trách nhiệm pháp lý, tuân thủ hoặc quan hệ hợp đồng khi thích hợp.
+If a mandatory clause originates from legal or contractual obligations, an internal exception decision **does not automatically waive** external obligations. It must be escalated to legal, compliance, or contract owners as appropriate.
 
-## 13. Audit standard khác với review guideline
+## 13. Auditing standards vs. reviewing guidelines
 
-Auditor và người đánh giá assurance cần bắt đầu từ **tiêu chí có hiệu lực**, sau đó đánh giá bằng chứng thực tế.
+Auditors and assurance assessors must start from **effective criteria**, then evaluate actual evidence.
 
-### 13.1. Kiểm tra design, implementation và operating effectiveness
+### 13.1. Checking design, implementation, and operating effectiveness
 
-| Cấp đánh giá | Câu hỏi | Ví dụ bằng chứng |
+| Assessment level | Question | Example evidence |
 |---|---|---|
-| **Design effectiveness** | Nếu thực hiện như thiết kế, control có đáp ứng tiêu chí không? | Kiến trúc, requirement, policy decision, review DFD |
-| **Implementation** | Quy tắc có được triển khai đúng trên hệ thống đang xét không? | Source code, policy config, IAM mapping, CI/deployment review |
-| **Operating effectiveness** | Trong kỳ đánh giá, control có hoạt động đúng/nhất quán không? | Log, access reviews, test và hồ sơ release trong kỳ, phê duyệt thực tế |
-| **Remediation verification** | Sai lệch đã được xử lý ở bản/môi trường phù hợp chưa? | PR, test hồi quy, deployment record và retest sau sửa |
+| **Design effectiveness** | If implemented as designed, does the control meet the criteria? | Architecture, requirements, policy decisions, DFD reviews |
+| **Implementation effectiveness** | Is the rule correctly implemented on the system under review? | Source code, policy configs, IAM mappings, CI/deployment reviews |
+| **Operating effectiveness** | During the assessment period, did the control operate properly and consistently? | Logs, access reviews, tests and release records in period, actual approvals |
+| **Remediation verification** | Has the deviation been resolved in the target build/environment? | PRs, regression tests, deployment records, and post-fix retests |
 
-Một ảnh chụp quyền hôm nay **không chứng minh** quyền đã được kiểm soát trong cả quý. Một unit test trên staging **không chứng minh** cấu hình production đang dùng đúng chính sách. Một guideline được sao chép nguyên văn **không chứng minh** control đã được áp dụng.
+A permission snapshot taken today **does not prove** permissions were controlled across the entire quarter. A unit test on staging **does not prove** production configuration uses the right policy. A guideline copied verbatim **does not prove** the control was applied.
 
-### 13.2. Mẫu finding có tiêu chí rõ
+### 13.2. Finding template with clear criteria
 
-Giả sử auditor kiểm tra `STD-API-AC-01/AC-04`, phát hiện `order-export-worker` nhận `tenantId` từ queue mà không kiểm tra quyền hoặc nguồn tin cậy:
+Suppose an auditor checks `STD-API-AC-01/AC-04` and discovers `order-export-worker` accepts `tenantId` from a queue without checking permissions or trust source:
 
-| Thành phần | Nội dung minh họa |
+| Component | Illustrative content |
 |---|---|
-| **Criteria** | `AC-01`, `AC-02`, `AC-04`: mọi luồng đọc dữ liệu trong phạm vi phải xác minh quyền và có kiểm thử |
-| **Condition** | Consumer sử dụng `tenantId` từ job payload làm điều kiện đọc dữ liệu mà không đối chiếu thông tin đã tin cậy |
-| **Evidence** | Review code, chính sách IAM queue, test cross-tenant theo phạm vi được phép |
-| **Risk** | Lộ dữ liệu giữa các tenant thông qua luồng export |
-| **Cause** | Giả định queue nội bộ đáng tin; nguyên nhân gốc cần xác nhận với owner |
-| **Recommendation** | Ràng buộc job với người yêu cầu/tenant từ nguồn tin cậy, kiểm tra quyền tại consumer, thêm test |
-| **Owner** | Đội phụ trách `export-worker`, phối hợp với Platform/IAM |
-| **Verification** | Retest job giả, cross-tenant và kiểm tra bản deploy thực |
-| **Residual risk** | Các đường export khác chưa được đánh giá, cần rà soát riêng |
+| **Criteria** | `AC-01`, `AC-02`, `AC-04`: all in-scope data read flows must verify permissions and have tests |
+| **Condition** | Consumer uses `tenantId` from job payload as query filter without verifying against trusted information |
+| **Evidence** | Code review, queue IAM policy, cross-tenant test within authorized scope |
+| **Risk** | Cross-tenant data exposure via the export flow |
+| **Cause** | Assumed internal queue is trusted; root cause to be confirmed with owner |
+| **Recommendation** | Bind job to requester/tenant from a trusted source, enforce permissions in consumer, add tests |
+| **Owner** | Team owning `export-worker`, coordinating with Platform/IAM |
+| **Verification** | Retest forged job, cross-tenant access, and check actual deployed build |
+| **Residual risk** | Other export paths have not yet been assessed and require separate review |
 
-Điều này là finding **không đạt standard**, không phải chỉ vì nhóm “không dùng thư viện được guideline khuyên”. Nếu triển khai khác guideline nhưng chứng minh được đúng hành vi bắt buộc, auditor nên ghi nhận bằng chứng thay vì ép một thư viện cụ thể khi standard không yêu cầu.
+This is a **standard non-compliance finding**, not merely because the team "did not use the library recommended by the guideline." If an implementation differs from the guideline yet demonstrates the required behavior, the auditor should record the evidence rather than enforcing a specific library when the standard does not require it.
 
-### 13.3. Báo cáo kết luận có giới hạn
+### 13.3. Reporting conclusions with limitations
 
-Cách diễn đạt phù hợp:
+Appropriate phrasing:
 
-> Đối với `GET /api/orders/{id}` của phiên bản đang đánh giá, việc xác minh danh tính và kiểm tra quyền theo tenant/owner đã được kiểm chứng bằng code review và integration test. Tuy nhiên, luồng `order-export-worker` chưa có bằng chứng đáp ứng `AC-01` và `AC-04`, nên chưa có cơ sở kết luận toàn bộ luồng đọc đơn tuân thủ `STD-API-AC-01`.
+> For `GET /api/orders/{id}` of the evaluated version, identity verification and tenant/owner permission checks were verified via code review and integration tests. However, the `order-export-worker` flow lacks evidence satisfying `AC-01` and `AC-04`, so there is insufficient basis to conclude that all order read flows comply with `STD-API-AC-01`.
 
-Kết luận nêu được **đã chứng minh điều gì, chưa chứng minh điều gì và yêu cầu nào bị ảnh hưởng**. “Hệ thống compliant 90%” có thể gây hiểu nhầm nếu 10% còn lại là đường có quyền truy cập dữ liệu nhạy cảm nhất.
+The conclusion states **what was proven, what was not proven, and which requirements are affected**. "The system is 90% compliant" can be misleading if the remaining 10% is the path accessing the most sensitive data.
 
-## 14. Quản trị vòng đời standard và guideline
+## 14. Managing the lifecycle of standards and guidelines
 
-Một standard tốt có thể trở thành rủi ro nếu bị bỏ quên khi công nghệ, tổ chức hoặc nghĩa vụ thay đổi. Cần quản lý **version, ban hành, phổ biến, chuyển tiếp, rà soát và thu hồi**.
+A good standard can become a risk if neglected when technology, organization, or obligations change. Organizations need to manage **versioning, issuance, communication, transition, review, and retirement**.
 
 ```mermaid
 flowchart TD
-    A["Rủi ro, finding hoặc yêu cầu mới"] --> B["Đề xuất standard/guideline"]
-    B --> C["Tham vấn chủ sở hữu, kỹ thuật, Security và Risk"]
-    C --> D["Soạn tiêu chí + phạm vi + evidence"]
-    D --> E{"Review / phê duyệt theo thẩm quyền?"}
-    E -- "Chưa" --> D
-    E -- "Đạt" --> F["Ban hành phiên bản và ngày hiệu lực"]
-    F --> G["Triển khai controls, truyền thông, hỗ trợ"]
-    G --> H["Assessment, monitoring, audit và finding"]
-    H --> I["Thay đổi hệ thống / rủi ro / công nghệ"]
+    A["Risk, finding, or new requirement"] --> B["Propose standard/guideline"]
+    B --> C["Consult owners, engineering, Security, and Risk"]
+    C --> D["Draft criteria + scope + evidence"]
+    D --> E{"Reviewed / approved per authority?"}
+    E -- "No" --> D
+    E -- "Passed" --> F["Issue version and effective date"]
+    F --> G["Implement controls, communicate, support"]
+    G --> H["Assessment, monitoring, audit, and findings"]
+    H --> I["System / risk / technology changes"]
     I --> B
 ```
 
-### Metadata tối thiểu
+### Minimum metadata
 
-| Thuộc tính | Lý do cần |
+| Attribute | Why needed |
 |---|---|
-| **ID và tên** | Không nhầm lẫn giữa nhiều standard/guideline |
-| **Owner và approver** | Xác định ai có quyền ban hành và chịu trách nhiệm nội dung |
-| **Version / effective date** | Biết tài liệu nào có hiệu lực khi một release được đánh giá |
-| **Scope / applicability** | Tránh áp dụng ngoài phạm vi và bỏ sót tài sản |
-| **Dependencies / references** | Biết chính sách và tiêu chuẩn khác nào được viện dẫn |
-| **Normative vs informative** | Phân biệt điều bắt buộc và nội dung giải thích |
-| **Exception policy** | Cách xử lý khi không đáp ứng đúng hạn |
-| **Transition / review trigger** | Cách chuyển phiên bản, hỗ trợ legacy và thời điểm đánh giá lại |
-| **Change history** | Vì sao tiêu chí đổi và tác động tới bằng chứng cũ |
+| **ID and title** | Avoid confusion across multiple standards/guidelines |
+| **Owner and approver** | Identify who has authority to issue and responsibility for content |
+| **Version / effective date** | Know which document was in effect when a release was assessed |
+| **Scope / applicability** | Avoid out-of-scope application and missed assets |
+| **Dependencies / references** | Know which other policies and standards are referenced |
+| **Normative vs informative** | Distinguish mandatory clauses from explanatory content |
+| **Exception policy** | How to handle inability to comply on time |
+| **Transition / review trigger** | How to migrate versions, handle legacy systems, and when to reassess |
+| **Change history** | Why criteria changed and impact on prior evidence |
 
-**Versioning và chuyển tiếp** rất quan trọng. Nếu standard mới có hiệu lực vào ngày 01/12 và đòi test chéo tenant bổ sung, cần định nghĩa phạm vi áp dụng cho **dịch vụ mới, thay đổi lớn và hệ thống cũ**. Không mặc định một release trước ngày hiệu lực đã vi phạm standard chưa ban hành; đồng thời không miễn vô hạn cho legacy nếu rủi ro cao.
+**Versioning and transition** are crucial. If a new standard takes effect on 01/12 and requires additional cross-tenant tests, applicability must be defined for **new services, major changes, and legacy systems**. Do not assume a release prior to the effective date violated an unissued standard; simultaneously, do not indefinitely exempt legacy systems when risk is high.
 
-### Xử lý mâu thuẫn và các tiêu chí chồng lấp
+### Resolving conflicts and overlapping criteria
 
-Khi hai văn bản đưa ra yêu cầu khác nhau, nhóm cần:
+When two documents state different requirements, teams need to:
 
-1. Xác định **phạm vi và phiên bản** mỗi tài liệu.
-2. Xác định **thẩm quyền ban hành, thứ bậc chính sách và nghĩa vụ ngoài tổ chức**.
-3. Làm rõ tiêu chí nào chặt hơn hoặc khác bản chất; không tự động chọn quy định dễ nhất.
-4. Ghi quyết định diễn giải với owner có thẩm quyền.
-5. Cập nhật mapping, guideline và kiểm thử để tránh thực thi mỗi đội một cách.
+1. Identify the **scope and version** of each document.
+2. Determine **issuing authority, policy hierarchy, and external obligations**.
+3. Clarify which criterion is stricter or differs in nature; do not automatically pick the easiest rule.
+4. Record the interpretation decision with the authorized owner.
+5. Update mappings, guidelines, and tests to avoid each team implementing differently.
 
-Một guideline không nên ngầm **nới lỏng** standard mà nó được viết để hướng dẫn. Khi thấy ví dụ trái với tiêu chí bắt buộc, ưu tiên xử lý mâu thuẫn qua quy trình quản trị.
+A guideline must never silently **relax** the standard it was written to guide. When an example conflicts with mandatory criteria, prioritize resolving the conflict through governance.
 
-## 15. Vai trò và trách nhiệm trong chương trình standards
+## 15. Roles and responsibilities in a standards program
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Security governance / policy owner** | Quản lý cấu trúc tài liệu, chuẩn hóa ngôn ngữ, phạm vi, version và quy trình phê duyệt |
-| **Risk owner / Business owner** | Cung cấp bối cảnh tác động, ưu tiên và quyết định rủi ro còn lại theo thẩm quyền |
-| **AppSec / Security architect** | Đề xuất yêu cầu kỹ thuật có căn cứ, hướng dẫn cách triển khai, hỗ trợ threat modeling và kiểm thử |
-| **Developer / Tech Lead** | Triển khai controls phù hợp standard, chọn hướng thực hiện, tạo tests và evidence, sửa findings |
-| **Platform / Operations** | Áp dụng baseline IAM, network, container, secrets, CI/CD, giám sát và cung cấp bằng chứng vận hành |
-| **Product / Data owner** | Xác định tài sản và phạm vi dữ liệu cần bảo vệ, phê duyệt nhu cầu và quyền trong phần việc được giao |
-| **Auditor / Independent assessor** | Đánh giá mức tuân thủ, chất lượng bằng chứng, ghi giới hạn/finding và xác minh khắc phục |
-| **Compliance / Legal khi liên quan** | Làm rõ nghĩa vụ pháp lý, hợp đồng và cơ sở áp dụng của tài liệu bên ngoài |
+| **Security governance / policy owner** | Manage document structure, standardize language, scope, versioning, and approval workflow |
+| **Risk owner / Business owner** | Provide impact context, prioritization, and residual risk decisions within authority |
+| **AppSec / Security architect** | Propose justified technical requirements, guide implementation, support threat modeling and testing |
+| **Developer / Tech Lead** | Implement controls meeting standards, choose implementation approaches, create tests/evidence, fix findings |
+| **Platform / Operations** | Apply IAM, network, container, secrets, CI/CD, and monitoring baselines; provide operational evidence |
+| **Product / Data owner** | Identify assets and data protection scope; approve business needs and access within assigned domain |
+| **Auditor / Independent assessor** | Assess compliance and evidence quality, record limitations/findings, and verify remediation |
+| **Compliance / Legal when relevant** | Clarify legal/contractual obligations and applicability basis of external documents |
 
-Ở tổ chức nhỏ, một người có thể kiêm nhiều vai trò, nhưng vẫn cần **phân biệt người triển khai với người có thẩm quyền chấp nhận rủi ro**, và áp dụng review độc lập khi mức rủi ro đòi hỏi.
+In small organizations, one person may hold multiple roles, yet it remains necessary to **separate the implementer from the authority accepting risk**, and apply independent review when risk demands.
 
-## 16. Duy trì standard và guideline trong DevSecOps
+## 16. Maintaining standards and guidelines in DevSecOps
 
-Security assurance chỉ thực sự liên tục khi tiêu chí không dừng ở văn bản mà ảnh hưởng đến **thay đổi code, cấu hình, pipeline, phát hành và vận hành**.
+Security assurance only becomes truly continuous when criteria do not remain on paper but influence **code changes, configuration, pipelines, releases, and operations**.
 
-| Giai đoạn | Standard yêu cầu | Guideline hỗ trợ | Bằng chứng |
+| Stage | Standard requires | Guideline supports | Evidence |
 |---|---|---|---|
-| **Thiết kế** | Xác định yêu cầu bảo mật cho dữ liệu/chức năng có rủi ro | Mẫu DFD, threat model, trust boundary | Risk register, requirement/control mapping |
-| **PR / Coding** | Code phải đáp ứng quy tắc bảo mật áp dụng | Mẫu secure coding, review checklist, thư viện khuyến nghị | PR, review, unit/negative tests |
-| **CI / Build** | Security gates và nguồn artefact đáp ứng baseline | Mẫu pipeline SAST/SCA/secret scan/test | Scan report, build/commit, exception record |
-| **Pre-release** | Mọi finding vượt ngưỡng phải được xử lý theo chính sách | Checklist readiness, phương án retest/rollback | Release approval, risk treatment, test reports |
-| **Production** | IAM, log, secrets, patching và access review tuân thủ mức áp dụng | Runbook, cấu hình tham khảo, monitoring patterns | Runtime configs, audit trails, review records |
-| **Sau incident/change** | Rủi ro mới và control bị ảnh hưởng phải được đánh giá lại | Hướng dẫn RCA, test hồi quy và cập nhật standard | Finding, corrective actions, evidence mới |
+| **Design** | Identify security requirements for risky data/functions | DFD, threat model, trust boundary templates | Risk register, requirement/control mapping |
+| **PR / Coding** | Code must meet applicable security rules | Secure coding patterns, review checklists, recommended libraries | PRs, reviews, unit/negative tests |
+| **CI / Build** | Security gates and artifact provenance meet baseline | Pipeline templates for SAST/SCA/secret scan/tests | Scan reports, build/commit, exception records |
+| **Pre-release** | Findings exceeding thresholds handled per policy | Readiness checklist, retest/rollback plans | Release approval, risk treatment, test reports |
+| **Production** | IAM, logs, secrets, patching, and access reviews comply with applicable level | Runbooks, reference configs, monitoring patterns | Runtime configs, audit trails, review records |
+| **Post-incident/change** | New risks and affected controls must be reassessed | RCA guidance, regression tests, and standard updates | Findings, corrective actions, new evidence |
 
-Một số **trigger** cần rà soát:
+Certain **triggers** requiring review:
 
-- Thay đổi lớn của Java/Spring Boot, IdP hoặc thư viện bảo mật.
-- Thêm tenant, endpoint, API xuất dữ liệu, service account hoặc luồng queue.
-- Bằng chứng phát hiện kiểu tấn công mới hoặc sai lệch lặp lại.
-- Chuyển hạ tầng, mô hình CI/CD, cloud provider hoặc hệ thống log.
-- Cập nhật nghĩa vụ bên ngoài, hợp đồng hoặc phân loại dữ liệu.
-- Nhiều nhóm dùng guideline khác nhau và phát sinh bất nhất bảo mật.
+- Major changes to Java/Spring Boot, IdP, or security libraries.
+- Adding tenants, endpoints, data export APIs, service accounts, or queue flows.
+- Evidence of new attack patterns or recurring deviations.
+- Migrating infrastructure, CI/CD models, cloud providers, or logging systems.
+- Updates to external obligations, contracts, or data classifications.
+- Multiple teams using different guidelines resulting in security inconsistencies.
 
-### Chỉ số chương trình
+### Program metrics
 
-| Chỉ số | Có ích để đo | Không tự chứng minh |
+| Metric | Useful for measuring | Does not automatically prove |
 |---|---|---|
-| Tỷ lệ standard có owner, phiên bản và phạm vi rõ | Chất lượng quản trị tài liệu | Mọi yêu cầu đang được thực thi |
-| Tỷ lệ requirement rủi ro cao có control/evidence traceable | Độ bao phủ assurance | Control luôn hoạt động đúng |
-| Số finding vi phạm standard quá hạn | Khả năng xử lý sai lệch theo policy | Độ lớn của rủi ro nếu không xem tác động |
-| Tỷ lệ ngoại lệ có hạn và được tái đánh giá | Mức kiểm soát rủi ro tồn đọng | Ngoại lệ đồng nghĩa an toàn |
-| Tỷ lệ thay đổi được kiểm tra theo standard phù hợp | Mức tích hợp vào SDLC | Test/scan có đủ chất lượng |
-| Số lần guideline được cập nhật sau incident/finding | Khả năng học hỏi và cải tiến | Số bản cập nhật càng nhiều thì càng an toàn |
+| % of standards with clear owner, version, and scope | Document governance quality | All requirements are being enforced |
+| % of high-risk requirements with traceable controls/evidence | Assurance coverage | Controls always operate properly |
+| Number of overdue standard-violation findings | Ability to remediate deviations per policy | Magnitude of risk without reviewing impact |
+| % of exceptions with expiry and reassessment | Control over outstanding risks | Exceptions equal security |
+| % of changes checked against applicable standards | SDLC integration level | Tests/scans are of sufficient quality |
+| Number of guidelines updated after incidents/findings | Learning and improvement capability | More updates automatically mean safer systems |
 
-Cần định nghĩa **mẫu số, thời kỳ, trạng thái evidence hợp lệ và điều kiện loại trừ**. Không dùng `100% documents published` hay `100% tests green` làm đồng nghĩa “100% rủi ro được kiểm soát”.
+**Denominators, time periods, valid evidence states, and exclusion conditions** must be defined. Do not use `100% documents published` or `100% tests green` as synonymous with "100% of risks controlled."
 
-## 17. Những sai lầm phổ biến
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| **Đặt tên “standard” cho một tài liệu toàn lời khuyên** | Không có tiêu chí audit rõ | Phân loại phần bắt buộc và phần hướng dẫn, ghi phạm vi |
-| **Đặt lời bắt buộc trong guideline mà không nêu nghĩa vụ** | Nhóm không biết phải tuân thủ hay có thể chọn cách khác | Ban hành trong standard hoặc viện dẫn rõ điều khoản |
-| **Chỉ chép tên ISO/NIST/OWASP vào tài liệu** | Không biết mục nào thực sự áp dụng | Chọn phiên bản, điều khoản, phạm vi và mapping cụ thể |
-| **Standard chỉ nêu “bảo mật tốt”** | Không thể kiểm chứng | Viết hành vi, ngữ cảnh và acceptance criteria |
-| **Bắt buộc một thư viện duy nhất không có lý do** | Khó đổi công nghệ, tạo ngoại lệ hình thức | Chuẩn hóa outcome; nêu phương pháp bắt buộc riêng khi thật cần |
-| **Sao chép mẫu guideline rồi coi như compliant** | Lỗ hổng logic/đường bypass còn tồn tại | Test các đường đi thực và đánh giá bằng chứng theo release |
-| **Bỏ qua quyền và trách nhiệm về ngoại lệ** | Risk owner không biết rủi ro tồn đọng | Có phê duyệt đúng cấp, thời hạn, biện pháp giảm thiểu và retest |
-| **Giữ guideline lỗi thời sau thay công nghệ** | Nhóm áp dụng cấu hình cũ không an toàn | Review khi đổi framework, incident hoặc phát hiện mới |
-| **Đồng nhất scan PASS với assurance** | Các rủi ro ngoài khả năng quét bị bỏ sót | Kết hợp threat modeling, test âm tính, review và audit |
-| **Đánh dấu tất cả hệ thống tuân thủ cùng baseline** | Không phản ánh khác biệt tài sản, nghĩa vụ và tác động | Phân nhóm theo rủi ro, tailoring có kiểm soát và evidence |
-| **Xem không dùng guideline là finding tự động** | Nhầm giải pháp thay thế hợp lệ với vi phạm | Đánh giá tiêu chí của standard và bằng chứng thực |
-| **Đóng finding ngay khi PR merge** | Chưa xác minh control đã chạy trong môi trường mục tiêu | Retest và đối chiếu release/deployment |
+| **Naming a document full of advice "standard"** | No clear audit criteria | Separate mandatory sections from guidance, state scope |
+| **Putting mandatory wording in a guideline without stating obligation** | Teams do not know whether compliance is required or alternatives are allowed | Issue inside a standard or explicitly incorporate clauses by reference |
+| **Merely copying ISO/NIST/OWASP names into docs** | Unclear which items actually apply | Select specific versions, clauses, scope, and mappings |
+| **Standard only states "good security"** | Unverifiable | Write behaviors, context, and acceptance criteria |
+| **Mandating a single library without justification** | Hard to change technology, creates formalistic exceptions | Standardize outcomes; specify mandatory methods only when truly needed |
+| **Copying guideline code and assuming compliance** | Logic flaws/bypass paths still exist | Test real paths and evaluate release-tied evidence |
+| **Ignoring exception authority and accountability** | Risk owner unaware of outstanding risks | Require proper-level approvals, expiry, mitigations, and retests |
+| **Keeping outdated guidelines after technology changes** | Teams apply insecure legacy configs | Review on framework changes, incidents, or new findings |
+| **Equating scan PASS with assurance** | Risks outside scanner capability are missed | Combine threat modeling, negative tests, reviews, and audits |
+| **Marking all systems compliant with the same baseline** | Fails to reflect asset, obligation, and impact differences | Tier by risk, controlled tailoring, and evidence |
+| **Treating non-use of a guideline as an automatic finding** | Confuses valid alternatives with violations | Evaluate standard criteria and actual evidence |
+| **Closing findings immediately on PR merge** | Unverified whether control runs in target environment | Retest and reconcile against release/deployment |
 
-## 18. Checklist áp dụng cho một standard và guideline
+## 18. Checklist for applying a standard and guideline
 
-Khi xây hoặc đánh giá tài liệu trong chương trình security assurance, hãy tự kiểm tra:
+When creating or evaluating documents in a security assurance program, self-check:
 
-- [ ] **Mục tiêu:** tài sản, kịch bản rủi ro và mục tiêu bảo mật được nêu rõ.
-- [ ] **Phân loại:** biết đâu là policy, standard bắt buộc, guideline khuyến nghị, procedure và control.
-- [ ] **Phạm vi:** hệ thống, dữ liệu, môi trường, nhóm áp dụng, ngoại lệ và ngày hiệu lực rõ.
-- [ ] **Nguồn ngoài:** các phiên bản/điều khoản ISO, NIST, OWASP, CIS hoặc nghĩa vụ khác được xác định đúng khi viện dẫn.
-- [ ] **Ngôn ngữ:** `MUST`/`SHOULD`/`MAY` có định nghĩa trong ngữ cảnh tài liệu.
-- [ ] **Kiểm chứng:** mỗi yêu cầu bắt buộc có acceptance criteria và phương pháp đánh giá.
-- [ ] **Phân tầng:** guideline cung cấp lựa chọn triển khai, trade-off, anti-pattern và test gợi ý mà không làm yếu standard.
-- [ ] **Ownership:** có người phê duyệt, control owner, người đánh giá và risk owner phù hợp.
-- [ ] **Traceability:** nối risk/requirement/control/test/evidence/finding theo mã và phiên bản.
-- [ ] **Bằng chứng:** kết quả test/review/audit gắn commit, build, môi trường và thời gian.
-- [ ] **Ngoại lệ:** được phê duyệt đúng thẩm quyền, có biện pháp giảm thiểu, thời hạn và trigger rà soát.
-- [ ] **Khắc phục:** finding có tiêu chí, nguyên nhân, owner, hành động và bằng chứng retest.
-- [ ] **Vòng đời:** standard/guideline có version, ngày hiệu lực, lịch review và quy trình thay đổi.
-- [ ] **Liên tục:** thay đổi rủi ro, hệ thống và công nghệ làm phát sinh đánh giá lại control và bằng chứng.
+- [ ] **Objective:** assets, risk scenarios, and security objectives are clearly stated.
+- [ ] **Classification:** clear distinction between policy, mandatory standard, recommended guideline, procedure, and control.
+- [ ] **Scope:** systems, data, environments, applicable groups, exceptions, and effective dates are clear.
+- [ ] **External sources:** versions/clauses of ISO, NIST, OWASP, CIS, or other obligations are accurately identified when referenced.
+- [ ] **Language:** `MUST`/`SHOULD`/`MAY` are defined within the document context.
+- [ ] **Verification:** every mandatory requirement has acceptance criteria and an assessment method.
+- [ ] **Layering:** guidelines provide implementation options, trade-offs, anti-patterns, and suggested tests without weakening standards.
+- [ ] **Ownership:** appropriate approver, control owner, assessor, and risk owner exist.
+- [ ] **Traceability:** risk/requirement/control/test/evidence/finding are linked by ID and version.
+- [ ] **Evidence:** test/review/audit results tie to commit, build, environment, and timestamp.
+- [ ] **Exceptions:** approved with proper authority, mitigations, expiration, and review triggers.
+- [ ] **Remediation:** findings have criteria, root cause, owner, actions, and retest evidence.
+- [ ] **Lifecycle:** standards/guidelines have versions, effective dates, review schedules, and change processes.
+- [ ] **Continuity:** changes in risks, systems, and technology trigger reassessment of controls and evidence.
 
-**Ghi nhớ:** **Standard** giúp tổ chức xác định **kết quả và điều kiện bảo mật bắt buộc phải đạt**; **guideline** giúp đội ngũ chọn **cách triển khai phù hợp và an toàn**. Trong security assurance, cả hai chỉ thực sự có giá trị khi được gắn với **rủi ro, security controls, phương pháp kiểm chứng, bằng chứng còn hiệu lực, xử lý finding và tái đánh giá sau thay đổi**. Một hệ thống không trở nên đáng tin chỉ vì đã có tài liệu; điều cần chứng minh là **các tiêu chí bắt buộc đã được hiện thực hóa và hoạt động trong phạm vi được kết luận**.
+**Remember:** A **standard** helps an organization define **mandatory security outcomes and conditions that must be met**; a **guideline** helps teams choose **appropriate and secure implementation approaches**. In security assurance, both only hold real value when tied to **risks, security controls, verification methods, valid evidence, finding remediation, and post-change reassessment**. A system does not become trustworthy merely by having documentation; what must be proven is that **mandatory criteria have been realized and operate within the concluded scope**.

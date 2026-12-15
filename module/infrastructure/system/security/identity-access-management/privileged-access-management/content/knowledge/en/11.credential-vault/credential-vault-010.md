@@ -1,149 +1,149 @@
-# Vault audit trail
+# Vault Audit Trail
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Vault**, audit trail là chuỗi bản ghi giúp giải thích ai đã yêu cầu, được cho phép, sử dụng hoặc thay đổi khả năng truy cập credential đặc quyền; hành động liên quan đến đối tượng nào, ở thời điểm nào và có kết quả gì.
+In the **Vault** chapter, an audit trail is the sequence of records explaining who requested, was granted, used, or changed access to privileged credentials; which object the action involved, at what time, and with what outcome.
 
-Trong **Privileged Access Management (PAM)**, vault lưu giữ credential cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Audit trail hỗ trợ kiểm kê quyền, least privilege, JIT/JEA, luân chuyển credential, giám sát phiên và lưu bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+In **Privileged Access Management (PAM)**, the vault stores credentials for administrative accounts, service accounts, and sensitive infrastructure. Audit trails support entitlement inventory, least privilege, JIT/JEA, credential rotation, session monitoring, and evidence retention for audits and incident response.
 
-**Có log không tự chứng minh đã có một audit trail đầy đủ và đáng tin cậy.** Cần xác định sự kiện nào được ghi, ý nghĩa của kết quả, cách bảo vệ bản ghi, độ đầy đủ của đường thu thập và khả năng liên kết với hoạt động ở hệ thống đích.
+**Having logs does not prove you have a complete, trustworthy audit trail.** You must define which events are recorded, what outcomes mean, how records are protected, collection completeness, and correlation with target-system activity.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt audit trail với log chẩn đoán và số liệu vận hành.
-- Xác định các nhóm sự kiện cần ghi trong vòng đời credential.
-- Thiết kế bản ghi có danh tính, tài nguyên, quyết định và kết quả đủ rõ.
-- Tránh đưa bí mật vào audit và bảo vệ metadata nhạy cảm.
-- Đánh giá tính toàn vẹn, độ đầy đủ và độ trễ của đường thu thập.
-- Sử dụng audit để kiểm tra chính sách, điều tra bất thường và ghi nhận giới hạn kết luận.
+- Distinguish audit trails from diagnostic logs and operational metrics.
+- Identify event groups that must be recorded across the credential lifecycle.
+- Design records containing sufficiently clear identity, resource, decision, and outcome fields.
+- Keep secrets out of audit logs and protect sensitive metadata.
+- Assess integrity, completeness, and latency across the collection pipeline.
+- Use audit logs to validate policies, investigate anomalies, and state conclusion limits.
 
-## 1. Audit trail cần trả lời những câu hỏi nào?
+## 1. What Questions Must an Audit Trail Answer?
 
-Một chuỗi bằng chứng có ích cần trả lời được:
+A useful evidence chain must answer:
 
-1. Ai hoặc workload nào khởi tạo yêu cầu?
-2. Thành phần nào thực sự gọi vault?
-3. Yêu cầu nhằm vào credential, tài khoản hoặc cấu hình nào?
-4. Chính sách và điều kiện nào được áp dụng?
-5. Quyết định là cho phép hay từ chối?
-6. Hành động có thực thi không và thành công ở lớp nào?
-7. Credential hoặc phiên bản liên quan được sử dụng tiếp ở đâu?
-8. Có thay đổi quyền, cấu hình hoặc cơ chế audit nào trước và sau sự kiện?
-9. Có khoảng trống dữ liệu khiến chưa thể kết luận không?
+1. Which person or workload initiated the request?
+2. Which component actually called the vault?
+3. Which credential, account, or configuration did the request target?
+4. Which policies and conditions applied?
+5. Was the decision allow or deny?
+6. Did the action execute, and at which layer did it succeed?
+7. Where was the credential or corresponding version used next?
+8. Were there permission, configuration, or audit-mechanism changes before or after the event?
+9. Are there data gaps preventing a definitive conclusion?
 
-Ví dụ, một sự kiện “cho phép đọc” và một sự kiện “đã gửi phản hồi” mang ý nghĩa khác nhau. Cả hai vẫn chưa tự chứng minh người nhận đã đăng nhập vào hệ thống đích.
+For instance, a "read permitted" event and a "response sent" event carry different meanings. Neither proves on its own that the recipient logged into the target system.
 
-Audit trail phải giữ được những khác biệt này để tránh suy luận quá mức.
+Audit trails must preserve these distinctions to prevent over-inference.
 
-### Phân biệt các loại dữ liệu
+### Distinguishing Data Types
 
-| Loại dữ liệu | Mục đích chính | Ví dụ |
-| --- | --- | --- |
-| Audit trail | Truy trách nhiệm, kiểm tra quyết định và thay đổi | Ai sửa policy, ai truy xuất credential |
-| Log chẩn đoán | Tìm nguyên nhân lỗi kỹ thuật | Lỗi connector hoặc lỗi phân tích yêu cầu |
-| Số liệu vận hành | Theo dõi tải và sức khỏe dịch vụ | Số yêu cầu, độ trễ, dung lượng hàng đợi |
-| Bản ghi phiên | Quan sát một phiên theo khả năng giải pháp | Metadata phiên, hình ảnh hoặc nội dung được ghi |
-| Audit tại đích | Ghi nhận hành động trên tài nguyên đích | Xác thực, thay quyền, thao tác quản trị |
+| Data Type | Primary Purpose | Example |
+|---|---|---|
+| Audit trail | Accountability, verifying decisions and changes | Who edited a policy, who retrieved a credential |
+| Diagnostic logs | Root-causing technical failures | Connector error or request parsing error |
+| Operational metrics | Tracking service load and health | Request rate, latency, queue depth |
+| Session recordings | Observing a session per solution capabilities | Session metadata, video, or captured commands |
+| Target-side audit | Recording actions on target resources | Authentications, privilege changes, admin actions |
 
-Các loại dữ liệu bổ sung cho nhau. Một biểu đồ số lần đọc không thay thế bản ghi về từng danh tính và tài nguyên. Một bản ghi vault cũng không thay thế toàn bộ audit của hệ thống đích.
+These data types complement one another. A chart of read counts does not replace per-identity, per-resource records. A vault record likewise does not replace full auditing on target systems.
 
-## 2. Phạm vi sự kiện cần bao phủ
+## 2. Event Scope to Cover
 
-Không nên chỉ ghi những lần đọc bí mật thành công.
+Do not log only successful secret reads.
 
-| Nhóm | Ví dụ sự kiện cần xem xét | Giá trị điều tra |
-| --- | --- | --- |
-| Xác thực | Thành công, thất bại, nhận danh tính liên kết | Xác định danh tính và điều kiện tiếp cận |
-| Quyết định truy cập | Cho phép, từ chối, thiếu điều kiện phê duyệt | Giải thích vì sao hành động được thực hiện hoặc bị chặn |
-| Credential | Tạo, nhập, đọc, dùng qua broker, đổi phiên bản, thu hồi, xóa | Theo dõi vòng đời và phạm vi phân phối |
-| Lease hoặc checkout | Cấp, gia hạn, hết hạn, trả lại, kết quả xử lý | Phân biệt trạng thái quản lý với hiệu lực ở đích |
-| Chính sách | Tạo, sửa, gán quyền, thay điều kiện hoặc người phê duyệt | Phát hiện mở rộng đường quyền |
-| Quản trị vault | Đổi cấu hình, connector, endpoint, cơ chế xác thực | Xác định thay đổi có thể ảnh hưởng toàn kho |
-| Khóa và khôi phục | Hoạt động quản lý khóa, backup, restore theo khả năng hệ thống | Theo dõi các đường tiếp cận hoặc làm mất dữ liệu |
-| Audit | Đổi nơi nhận, bộ lọc, thời hạn, quyền xem hoặc xuất | Phát hiện thay đổi khả năng quan sát |
-| Sử dụng khẩn cấp | Kích hoạt break-glass, lý do, phạm vi và kết thúc | Kiểm tra truy cập ngoài luồng thông thường |
+| Group | Example Events to Consider | Investigative Value |
+|---|---|---|
+| Authentication | Success, failure, federated identity acceptance | Identifies principal and access conditions |
+| Access decisions | Allow, deny, missing approval conditions | Explains why an action proceeded or was blocked |
+| Credentials | Create, import, read, use via broker, rotate version, revoke, delete | Tracks lifecycle and distribution scope |
+| Leases or checkouts | Issue, renew, expire, check in, processing outcome | Distinguishes management state from target validity |
+| Policies | Create, edit, assign rights, modify conditions or approvers | Detects privilege-path expansion |
+| Vault administration | Edit configs, connectors, endpoints, auth mechanisms | Identifies changes capable of affecting the whole store |
+| Keys and recovery | Key management actions, backups, restores per system capability | Tracks paths accessing or risking loss of data |
+| Audit | Change destinations, filters, retention, view or export rights | Detects observability tampering |
+| Emergency usage | Break-glass activation, justification, scope, termination | Audits access outside normal workflows |
 
-Với mỗi nhóm, cần xác định nguồn nào tạo bằng chứng. Một số sự kiện nằm tại vault, một số nằm ở nguồn danh tính, bộ quản lý khóa, broker hoặc nơi lưu audit.
+For each group, identify which source generates the evidence. Some events originate in the vault, others in identity sources, key managers, brokers, or audit storage.
 
-Không thể yêu cầu vault tự chứng minh mọi hoạt động xảy ra ngoài tầm quan sát của nó.
+The vault cannot be expected to prove activities occurring outside its line of sight.
 
-## 3. Ngữ nghĩa sự kiện: ghi đúng điều đã xảy ra
+## 3. Event Semantics: Record What Actually Happened
 
-Một hành động thường đi qua nhiều trạng thái:
+An action often passes through multiple states:
 
 ~~~text
-Yêu cầu được tiếp nhận
+Request received
          |
          v
-Danh tính được xác thực
+Identity authenticated
          |
          v
-Chính sách đưa ra quyết định
+Policy renders decision
          |
          v
-Hành động được thực thi
+Action executed
          |
          v
-Phản hồi hoặc trạng thái được phát hành
+Response or state emitted
          |
          v
-Bên nhận sử dụng tại hệ thống đích
+Recipient uses credential on target system
 ~~~
 
-Các trạng thái không tự suy ra nhau.
+States do not imply one another automatically.
 
-### Những kết luận cần tránh
+### Conclusions to Avoid
 
-| Bản ghi quan sát được | Chưa đủ để kết luận |
-| --- | --- |
-| Policy cho phép đọc bí mật | Giá trị bí mật đã được gửi |
-| Vault ghi phản hồi đã gửi | Người dùng đã nhìn thấy hoặc đã sử dụng bí mật |
-| Broker lấy credential | Phiên tại đích đã thiết lập thành công |
-| Vault cập nhật phiên bản | Credential mới đã có hiệu lực tại đích |
-| Lease hết hạn | Credential và mọi phiên ở đích đã bị thu hồi |
-| Yêu cầu thu hồi đã gửi | Đích đã hoàn tất việc thu hồi |
-| Không có sự kiện truy xuất | Không có đường sử dụng nào khác hoặc không có khoảng trống log |
+| Observed Record | Insufficient to Conclude |
+|---|---|
+| Policy allowed reading secret | Secret value was sent |
+| Vault logged response sent | User viewed or used the secret |
+| Broker fetched credential | Target session established successfully |
+| Vault updated version | New credential is active on target |
+| Lease expired | Credential and all target sessions were revoked |
+| Revocation request sent | Target completed revocation |
+| No retrieval events present | No other usage paths exist or no log gaps occurred |
 
-Cần thống nhất ý nghĩa các trường kết quả. Chẳng hạn “success” phải cho biết thành công của xác thực, quyết định policy, thao tác vault hay xác minh ở đích.
+Standardize result field meanings. For example, "success" must clarify whether authentication, policy decision, vault operation, or target verification succeeded.
 
-Nếu không biết kết quả cuối, hãy ghi trạng thái chưa xác định và liên kết công việc đối soát. Không biến timeout thành bằng chứng chắc chắn thao tác chưa xảy ra.
+When final outcomes are unknown, log an indeterminate status and link a reconciliation task. Never turn a timeout into certainty that an operation did not occur.
 
-## 4. Mô hình bản ghi audit
+## 4. Audit Record Model
 
-Một bản ghi nên đủ cấu trúc để tìm kiếm và liên kết, đồng thời giữ được ngữ nghĩa nguồn.
+A record should be structured enough for search and correlation while preserving source semantics.
 
-| Nhóm trường | Nội dung điển hình |
-| --- | --- |
-| Định danh sự kiện | ID sự kiện, phiên bản schema, loại sự kiện |
-| Nguồn | Thành phần, node, phạm vi quản lý, thế hệ tiến trình khi cần |
-| Thời gian | Thời điểm sự kiện, thời điểm tiếp nhận, độ tin cậy thời gian |
-| Danh tính | Principal gọi trực tiếp, loại danh tính, bên khởi tạo được xác minh nếu có |
-| Yêu cầu | ID do hệ thống kiểm soát, mã liên kết, mục đích hoặc hồ sơ được tham chiếu |
-| Tài nguyên | ID bản ghi credential, tài khoản đích, môi trường hoặc phạm vi |
-| Phân quyền | Quyết định, policy và phiên bản, điều kiện hoặc phê duyệt liên quan |
-| Thực thi | Hành động, trạng thái, kết quả, mã lỗi đã làm sạch |
-| Liên kết | Phiên, thao tác rotation, phiên bản credential, thay đổi cấu hình |
-| Chất lượng | Trường thiếu, giới hạn thu thập hoặc thông tin chuẩn hóa |
+| Field Group | Typical Content |
+|---|---|
+| Event identity | Event ID, schema version, event type |
+| Source | Component, node, management scope, process generation when needed |
+| Time | Event timestamp, ingestion timestamp, clock reliability |
+| Identity | Direct calling principal, identity type, verified initiator if present |
+| Request | System-controlled ID, correlation ID, justification or referenced ticket |
+| Resource | Credential record ID, target account, environment or scope |
+| Authorization | Decision, policy and version, related conditions or approvals |
+| Execution | Action, state, outcome, sanitized error codes |
+| Correlation | Session, rotation operation, credential version, configuration change |
+| Quality | Missing fields, collection limits, normalization notes |
 
-Không phải sự kiện nào cũng có mọi trường. Cần phân biệt trường không áp dụng với trường bị thiếu do lỗi.
+Not every event carries every field. Distinguish non-applicable fields from fields missing due to error.
 
-### Danh tính gọi trực tiếp và người khởi tạo
+### Direct Caller vs. Initiator
 
-Một broker có thể gọi vault bằng danh tính dịch vụ thay mặt người vận hành. Nếu chỉ ghi broker, khó phân biệt người yêu cầu; nếu chỉ ghi tên người dùng do client gửi lên, có thể quy kết sai.
+A broker may call the vault under a service identity on an operator's behalf. Recording only the broker obscures who initiated it; recording only a client-supplied username risks misattribution.
 
-Cần giữ cả principal thực thi và bên khởi tạo khi bên khởi tạo đã được xác minh qua cơ chế tin cậy. Nguồn của thông tin đại diện phải rõ ràng.
+Retain both executing principal and initiator when the initiator is verified via a trusted mechanism. Provenance of delegation info must be explicit.
 
-Trường “người yêu cầu”, “owner” hoặc “ticket” do client tự cung cấp chỉ là dữ liệu khai báo nếu chưa được đối chiếu. Nó không tự trở thành bằng chứng thẩm quyền.
+Client-supplied "requester," "owner," or "ticket" fields are merely asserted data unless cross-checked. They do not become proof of authority by themselves.
 
-### Định danh phải tồn tại qua thay đổi tên
+### Identifiers Must Survive Renames
 
-Tên hiển thị có thể đổi hoặc trùng giữa các môi trường. Nên dùng ID ổn định trong phạm vi nguồn, kèm ngữ cảnh tenant, hệ thống và tài nguyên.
+Display names can change or collide across environments. Use source-scoped stable IDs alongside tenant, system, and resource context.
 
-Khi cần giải thích lịch sử, phải biết ánh xạ danh tính và policy tại thời điểm sự kiện. Tra danh tính theo trạng thái hiện tại có thể dẫn đến quy kết sai cho một bản ghi cũ.
+When explaining history, know the identity and policy mappings active at event time. Looking up identities solely by current state can misattribute historical records.
 
-## 5. Ví dụ một sự kiện truy xuất
+## 5. Example Retrieval Event
 
-Ví dụ sau là **dữ liệu minh họa, không phải schema bắt buộc của một sản phẩm**. Các định danh đều mang tính minh họa và không chứa credential.
+The following example is **illustrative data, not a mandatory schema of any specific product**. All identifiers are illustrative and contain no credentials.
 
 ~~~json
 {
@@ -179,419 +179,419 @@ Ví dụ sau là **dữ liệu minh họa, không phải schema bắt buộc c�
 }
 ~~~
 
-Trong ví dụ, “response-sent” chỉ có nghĩa theo định nghĩa của nguồn rằng phản hồi đã được gửi ra khỏi thành phần xử lý. Nó không tự chứng minh bên nhận đã lưu, đọc hoặc dùng credential để đăng nhập.
+In this example, `response-sent` means only per source semantics that a response left the processing component. It does not prove the recipient saved, read, or used the credential to authenticate.
 
-Thời điểm tiếp nhận do đường thu thập gắn vào phải được phân biệt với thời điểm nguồn phát sự kiện. Trường sequence cũng chỉ có ý nghĩa theo phạm vi và thế hệ nguồn đã định nghĩa, không phải thứ tự toàn cục của mọi node.
+Ingestion time added by the collection pipeline must be kept distinct from source emission time. Sequence numbers are also meaningful only within their defined source scope and generation, not as a global ordering across all nodes.
 
-## 6. Không để audit trở thành một kho bí mật thứ hai
+## 6. Do Not Let Audit Become a Second Secret Store
 
-Audit thường có nhiều người dùng, nhiều bản sao và vòng đời riêng. Đưa credential vào đó làm tăng đáng kể phạm vi cần bảo vệ.
+Audit logs often have broader audiences, more replicas, and separate lifecycles. Placing credentials inside them dramatically expands the protection boundary.
 
-### Những dữ liệu cần loại khỏi bản ghi
+### Data to Exclude from Records
 
-- Mật khẩu và giá trị bí mật.
-- Token truy cập, refresh token hoặc session token có thể sử dụng.
-- Khóa riêng và vật liệu khôi phục nhạy cảm.
-- Header xác thực.
-- Payload phản hồi chứa bí mật.
-- Tham số URL hoặc thông báo lỗi có chèn credential.
-- Nội dung cấu hình chứa bí mật không cần thiết.
+- Passwords and secret values.
+- Usable access tokens, refresh tokens, or session tokens.
+- Private keys and sensitive recovery materials.
+- Authentication headers.
+- Response payloads containing secrets.
+- URL parameters or error messages embedding credentials.
+- Configuration bodies containing unnecessary secrets.
 
-Cần kiểm tra cả đường thành công lẫn đường lỗi. Exception, stack trace hoặc log debug có thể vô tình ghi payload dù sự kiện audit chính đã được làm sạch.
+Inspect both success and failure paths. Exceptions, stack traces, or debug logs may accidentally dump payloads even when the primary audit event is sanitized.
 
-### Dùng tham chiếu thay giá trị
+### Use References Instead of Values
 
-Nên ghi ID credential, phiên bản, loại credential và kết quả sử dụng. Những thông tin này thường đủ để liên kết vòng đời mà không ghi giá trị.
+Log credential IDs, versions, credential types, and usage outcomes. That information usually suffices for lifecycle correlation without logging values.
 
-Ngay cả metadata như đường dẫn bí mật, tên tài khoản, địa chỉ đích và owner cũng có thể nhạy cảm. Quyền đọc audit phải gắn với nhiệm vụ.
+Even metadata such as secret paths, account names, target addresses, and owners can be sensitive. Audit read access must align with job duties.
 
-### Hash hoặc mã hóa trường không tự giải quyết mọi rủi ro
+### Hashing or Encrypting Fields Does Not Solve Every Risk
 
-Một số thiết kế che hoặc biến đổi trường nhạy cảm. Cần hiểu cơ chế và khả năng liên kết của nó.
+Some designs mask or transform sensitive fields. Understand the mechanism and its correlation properties.
 
-Hash đơn giản trên dữ liệu dễ đoán có thể bị suy đoán bằng tập giá trị ứng viên. Cơ chế có khóa cũng phải bảo vệ khóa và kiểm soát bên có thể yêu cầu tính giá trị tương ứng.
+Simple hashes over predictable inputs can be guessed against candidate dictionaries. Keyed schemes must still protect keys and control who can request computing corresponding transforms.
 
-Không cần lưu hash của mật khẩu chỉ để chứng minh đã truy xuất đúng. Dùng định danh phiên bản do hệ thống quản lý thường phù hợp hơn cho mục đích đó.
+There is no need to store password hashes just to prove the right value was retrieved. System-managed version identifiers are usually better suited for that purpose.
 
-## 7. Kiến trúc thu thập và lưu giữ
+## 7. Collection and Retention Architecture
 
 ~~~mermaid
 flowchart LR
-    Vault[Vault và API] --> Buffer[Bộ đệm được bảo vệ]
-    Broker[Broker và bộ rotation] --> Buffer
-    Buffer --> Transport[Kênh truyền xác thực]
-    Transport --> Store[Kho audit được bảo vệ]
-    Store --> Normalize[Chuẩn hóa và liên kết]
-    Normalize --> Detect[Phát hiện và xử lý]
-    Store --> Review[Tra cứu và xuất bằng chứng]
-    Health[Theo dõi sức khỏe đường thu thập] --> Detect
+    Vault[Vault and API] --> Buffer[Protected buffer]
+    Broker[Brokers and rotators] --> Buffer
+    Buffer --> Transport[Authenticated transport]
+    Transport --> Store[Protected audit store]
+    Store --> Normalize[Normalize and correlate]
+    Normalize --> Detect[Detect and respond]
+    Store --> Review[Query and export evidence]
+    Health[Monitor pipeline health] --> Detect
 ~~~
 
-Đây là mô hình logic. Không bắt buộc các nguồn dùng chung một bộ đệm hoặc tất cả chức năng nằm trên một nền tảng.
+This is a logical model. Sources are not required to share one buffer or place all functions on a single platform.
 
-### 7.1. Tại nguồn
+### 7.1. At the Source
 
-Nguồn cần tạo bản ghi có ý nghĩa, loại dữ liệu bí mật và giữ ID liên kết. Nếu sự kiện không được tạo đúng tại nguồn, việc lưu trữ tốt ở phía sau không khôi phục được thông tin chưa từng có.
+Sources must emit meaningful records, strip secret data, and retain correlation IDs. If events are not generated accurately at the source, downstream storage cannot recover information that never existed.
 
-### 7.2. Bộ đệm và truyền tải
+### 7.2. Buffering and Transport
 
-Cần xác định dữ liệu được giữ khi nơi nhận không sẵn sàng, giới hạn dung lượng, cách bảo vệ và thời điểm nguồn coi bản ghi đã được tiếp nhận.
+Define how data is retained when receivers are unavailable, buffer capacities, protection mechanisms, and when sources treat records as accepted.
 
-Một xác nhận ở đầu vào bộ thu không nhất thiết có nghĩa dữ liệu đã được lưu bền vững tại nơi cuối cùng. Ngữ nghĩa xác nhận cần được thiết kế và kiểm tra.
+An acknowledgment at an ingest collector does not necessarily mean data is durably committed to final storage. Acknowledgment semantics must be designed and tested.
 
-### 7.3. Kho lưu và lớp phân tích
+### 7.3. Store and Analytics Layer
 
-Kho lưu bảo vệ dữ liệu theo chính sách; lớp phân tích tạo chỉ số, liên kết và cảnh báo. Nếu lớp phân tích lỗi, cần có cách xác định dữ liệu gốc còn ở đâu và khả năng xử lý lại.
+The store protects data per policy; the analytics layer builds metrics, correlations, and alerts. If analytics fails, ensure you know where raw source data resides and how to reprocess.
 
-“Bản gốc” ở đây là sự kiện nguồn đã được thiết kế để không chứa bí mật, không phải sao chép nguyên payload xác thực hoặc phản hồi chứa credential.
+"Raw" here means source events already designed to omit secrets, not copying raw auth payloads or credential-bearing responses.
 
-## 8. Độ đầy đủ: phát hiện mất, lặp và sai thứ tự
+## 8. Completeness: Detecting Drops, Duplicates, and Reordering
 
-Một audit trail có thể bị thiếu dù không có lỗi hiển thị trên giao diện.
+An audit trail can drop events without showing visible errors in the UI.
 
-### 8.1. Mất dữ liệu
+### 8.1. Data Loss
 
-Các nguyên nhân có thể gồm:
+Causes may include:
 
-- Nguồn không ghi một loại hành động.
-- Bộ lọc loại nhầm sự kiện.
-- Bộ đệm đầy hoặc ổ đĩa không còn dung lượng.
-- Lỗi truyền tải hoặc hết thời gian giữ.
-- Parser không tương thích schema mới.
-- Một node chưa được cấu hình gửi audit.
-- Chuyển vai trò hoặc khôi phục làm lệch trạng thái thu thập.
+- Source fails to emit a category of actions.
+- Filters misdrop events.
+- Buffers fill up or disks run out of space.
+- Transport errors or retention expiry.
+- Parsers fail on new schemas.
+- A node lacks audit forwarding configuration.
+- Failover or restore shifts collection state.
 
-Không có sự kiện có thể nghĩa là không có hoạt động, nhưng cũng có thể nghĩa là mất khả năng quan sát. Cần tín hiệu sức khỏe độc lập để phân biệt.
+Zero events might mean zero activity, or it might mean lost visibility. Independent health signals are needed to tell them apart.
 
-### 8.2. Sự kiện lặp
+### 8.2. Duplicate Events
 
-Cơ chế gửi lại có thể tạo bản ghi lặp. Cần chống đếm trùng bằng khóa có phạm vi đủ rõ, chẳng hạn nguồn, thế hệ và ID sự kiện.
+Retry mechanisms can emit duplicate records. Deduplicate using a sufficiently scoped key, such as source, generation, and event ID.
 
-Nếu cùng một ID xuất hiện với nội dung khác nhau, không nên im lặng loại bỏ một bản. Đây có thể là lỗi hoặc dấu hiệu toàn vẹn cần xem xét.
+If the same ID appears with differing content, never silently discard one copy. That could indicate a bug or integrity anomaly needing review.
 
-Không nên khẳng định “chỉ có đúng một bản ghi” nếu thiết kế thực tế cho phép gửi lại và chưa có cơ chế xử lý lặp được xác minh.
+Never claim "exactly one record per event" if practical design permits retries without verified deduplication.
 
-### 8.3. Sai thứ tự
+### 8.3. Out-of-Order Delivery
 
-Sự kiện có thể đến muộn hoặc qua các đường khác nhau. Thời gian tiếp nhận không tự biểu diễn thứ tự thực thi.
+Events may arrive late or via separate paths. Ingestion timestamps do not represent execution order.
 
-Sequence giúp phân tích trong phạm vi nguồn nếu nguồn hỗ trợ, nhưng cần hiểu khi nào nó bắt đầu lại, có được cấp cho mọi loại sự kiện không và bộ lọc có tạo khoảng số hợp lệ không.
+Sequence numbers aid ordering within a source when supported, provided you know when sequences reset, whether every event type receives one, and whether filters create legitimate gaps.
 
-Một khoảng sequence là tín hiệu cần giải thích, không tự động là bằng chứng tấn công.
+A sequence gap is a signal requiring explanation, not automatic proof of an attack.
 
-### 8.4. Thời gian
+### 8.4. Time
 
-Cần đồng bộ và theo dõi sai lệch thời gian của các nguồn. Thời gian nguồn, thời gian tiếp nhận và thời gian xử lý phải được phân biệt.
+Synchronize and monitor clock skew across sources. Source time, ingestion time, and processing time must stay distinct.
 
-Chênh lệch giữa thời gian sự kiện và thời gian tiếp nhận có thể bao gồm cả độ trễ truyền lẫn sai lệch đồng hồ. Không coi đó là phép đo chính xác duy nhất của độ trễ đường truyền khi chưa biết chất lượng thời gian.
+The difference between event time and ingestion time can combine transport latency and clock skew. Never treat it as an exact transport-latency measurement without knowing clock quality.
 
-## 9. Tính toàn vẹn và phân tách quyền
+## 9. Integrity and Privilege Separation
 
-Bảo vệ audit cần xét cả người vận hành vault, người quản trị kho log, người quản lý khóa và người có thể sửa pipeline.
+Protecting audit must consider vault operators, log-store admins, key managers, and anyone able to edit pipelines.
 
-### Những quyền nên được xem xét riêng
+### Privileges to Review Separately
 
-| Khả năng | Rủi ro |
-| --- | --- |
-| Đọc audit | Lộ cấu trúc quyền và dữ liệu hoạt động |
-| Sửa hoặc xóa bản ghi | Làm sai bằng chứng |
-| Đổi bộ lọc hoặc nơi nhận | Tạo điểm mù cho hoạt động sau đó |
-| Đổi policy lưu giữ | Làm mất dữ liệu sớm hơn dự kiến |
-| Xuất bằng chứng | Tạo bản sao ngoài phạm vi kiểm soát |
-| Quản lý khóa bảo vệ | Có thể ảnh hưởng đọc dữ liệu hoặc xác minh |
-| Sửa mã nguồn tạo sự kiện | Có thể thay đổi nội dung trước khi ghi |
+| Capability | Risk |
+|---|---|
+| Read audit | Exposes privilege structures and operational data |
+| Edit or delete records | Falsifies evidence |
+| Alter filters or destinations | Creates blind spots for subsequent activity |
+| Change retention policy | Loses data earlier than intended |
+| Export evidence | Creates copies outside controlled boundaries |
+| Manage protection keys | Can affect data readability or verification |
+| Edit event-emitting code | Can alter content before emission |
 
-Không nên để người sử dụng một credential có thể tự xóa mọi dấu vết sử dụng đó.
+Someone using a credential should never be able to erase all traces of that use.
 
-### Append-only và khả năng phát hiện sửa đổi
+### Append-Only and Tamper Detection
 
-Cơ chế chỉ ghi thêm hoặc lưu giữ có bảo vệ có thể giảm nguy cơ sửa, xóa theo thiết kế. Tuy nhiên, phải xét quyền quản trị, cấu hình, khóa và đường khôi phục thực tế.
+Append-only or protected retention mechanisms can reduce modification and deletion risks per design. However, always verify real admin privileges, configurations, keys, and recovery paths.
 
-Hash chain hoặc chữ ký có thể giúp phát hiện một số thay đổi nếu khóa, điểm neo và quy trình xác minh được bảo vệ. Chúng không tự bảo đảm:
+Hash chains or signatures can help detect certain alterations if keys, anchors, and verification procedures are protected. They do not guarantee on their own that:
 
-- Sự kiện đúng đã được tạo ngay từ đầu.
-- Không có sự kiện bị bỏ trước khi ký.
-- Không có phần cuối chuỗi bị loại bỏ khi thiếu điểm kiểm chứng độc lập.
-- Thành phần cầm khóa ký chưa bị kiểm soát.
-- Nội dung đã ghi phản ánh toàn bộ hoạt động.
+- Accurate events were created in the first place.
+- No events were dropped prior to signing.
+- Tail entries were not truncated absent an independent anchor.
+- Key-holding components were not compromised.
+- Recorded contents reflect all activity.
 
-Chữ ký chứng minh quan hệ với khóa theo cơ chế xác minh, không tự chứng minh mọi hành động được ghi là hợp lệ.
+Signatures prove a relationship to a key per verification mechanics, not that every logged action was legitimate.
 
-### Audit cho chính việc quản lý audit
+### Auditing Audit Administration
 
-Cần ghi nhận truy vấn hoặc xuất dữ liệu nhạy cảm, thay quyền, thay nơi nhận và thay cấu hình quan trọng.
+Log sensitive queries or exports, permission edits, destination changes, and critical config edits.
 
-Mục tiêu là truy được hoạt động quản trị và tiếp cận bằng chứng. Không cần tạo một vòng lặp vô hạn bằng cách ghi lại mỗi lần một sự kiện nội bộ khác được ghi.
+The objective is tracing administration and evidence access. There is no need to create an infinite loop by logging every single internal write of another audit event.
 
-## 10. Khi đường audit không sẵn sàng
+## 10. When the Audit Path Is Unavailable
 
-Tổ chức cần quyết định hành vi cho từng lớp thao tác, thay vì chỉ dựa vào mặc định của sản phẩm.
+Organizations must define behavior per operation class rather than relying on product defaults.
 
-Những câu hỏi cần giải quyết:
+Questions to settle:
 
-- Thao tác nào bắt buộc có bản ghi bền vững trước khi thực hiện?
-- Có được tiếp tục bằng bộ đệm được bảo vệ không?
-- Bộ đệm đầy thì dừng thao tác nào?
-- Quy trình khẩn cấp nào được phép hoạt động trong điều kiện suy giảm?
-- Ai có quyền quyết định và bằng chứng thay thế là gì?
-- Sau phục hồi, làm thế nào gửi lại, đối soát và công bố khoảng trống?
+- Which operations require durable logging before proceeding?
+- Can operations continue using a protected buffer?
+- Which operations halt if the buffer fills?
+- Which emergency processes may operate in degraded mode?
+- Who holds decision authority and what compensating evidence applies?
+- Post-recovery, how are logs backfilled, reconciled, and gaps disclosed?
 
-### Ghi ý định và ghi kết quả
+### Logging Intent vs. Logging Outcome
 
-Một thiết kế có thể ghi ý định trước khi thực thi thao tác quan trọng, rồi ghi kết quả sau đó.
+A design may log intent before executing critical actions, then log outcome afterward.
 
-Cách này giúp nhận biết công việc chưa có kết quả cuối, nhưng bản ghi ý định không được coi là bằng chứng thao tác đã hoàn thành. Nếu mất kết nối giữa hai thời điểm, cần đối soát với trạng thái vault hoặc đích.
+This reveals work lacking a final outcome, yet an intent record is not proof an action completed. If connectivity drops in between, reconcile against vault or target state.
 
-### Dừng hay tiếp tục phải có ngữ nghĩa rõ
+### Fail-Closed vs. Fail-Open Semantics Must Be Explicit
 
-Với một số thao tác nhạy cảm, không ghi được bằng chứng bắt buộc có thể là điều kiện dừng. Với một số tình huống phục hồi, quy trình có thể cho phép tiếp tục có điều kiện.
+For certain sensitive actions, inability to record mandatory evidence may be a stop condition. For certain recovery scenarios, procedures may allow conditional continuation.
 
-Không nên âm thầm bỏ log để duy trì giao diện hoạt động. Cũng không nên đặt yêu cầu dừng chung mà chưa xét đường khẩn cấp và khả năng phục hồi của hạ tầng PAM.
+Never silently drop logs just to keep the UI working. Equally, avoid blanket halts without evaluating emergency paths and PAM infrastructure recovery.
 
-## 11. Liên kết với rotation, JIT và giám sát phiên
+## 11. Correlating with Rotation, JIT, and Session Monitoring
 
 ### 11.1. Rotation
 
-Cần liên kết được:
+Must correlate:
 
-1. Ai hoặc thành phần nào khởi tạo thay đổi.
-2. Tài khoản và phiên bản liên quan.
-3. Thao tác tại nơi có thẩm quyền đổi credential.
-4. Trạng thái vault ghi nhận.
-5. Kết quả xác minh ở đích.
-6. Bên phụ thuộc đã chuyển đổi trong phạm vi.
-7. Lỗi hoặc trạng thái chưa xác định.
+1. Which person or component initiated the change.
+2. Involved accounts and versions.
+3. Actions at the authoritative credential-change point.
+4. State recorded by the vault.
+5. Target verification results.
+6. Dependent consumers transitioned within scope.
+7. Errors or indeterminate states.
 
-Không ghi giá trị credential cũ hoặc mới vào sự kiện để hỗ trợ đối soát.
+Never log old or new credential values to aid reconciliation.
 
-### 11.2. JIT và checkout
+### 11.2. JIT and Checkout
 
-Cần phân biệt yêu cầu, quyết định, kích hoạt, gia hạn, hết hạn và xác minh thu hồi.
+Distinguish request, decision, activation, renewal, expiration, and revocation verification.
 
-Một sự kiện “hết hạn” trong PAM không tự chứng minh role, credential hoặc phiên ở đích đã hết tác dụng. Bằng chứng thu hồi phải chỉ rõ đối tượng và kết quả thực tế theo khả năng nền tảng.
+An "expired" event in PAM does not prove roles, credentials, or sessions on the target ceased working. Revocation evidence must specify exact objects and real outcomes per platform capabilities.
 
-### 11.3. Broker và phiên
+### 11.3. Brokers and Sessions
 
-Vault có thể chứng minh broker đã được cấp credential. Để biết người nào mở phiên, vào đích nào và đã làm gì, cần liên kết thêm bằng chứng của broker và đích.
+The vault can prove a broker received a credential. Knowing which human opened a session, to which target, and what they did requires linking broker and target evidence.
 
-Không mặc định mọi giao thức đều ghi được mọi thao tác. Bản ghi hình, metadata kết nối và audit câu lệnh có phạm vi khác nhau.
+Never assume every protocol logs every action. Video captures, connection metadata, and command audits cover different scopes.
 
-Nếu người dùng có thể truy cập trực tiếp ngoài broker, audit của vault chưa bao phủ đường đó. Đây là một giới hạn cần xử lý hoặc công bố, không nên che bằng nhãn “mọi phiên đã được giám sát”.
+If users can connect directly outside the broker, vault audit does not cover that path. That limitation must be fixed or disclosed, never masked under a "monitored all sessions" label.
 
-## 12. Từ audit đến phát hiện bất thường
+## 12. From Audit to Anomaly Detection
 
-Một số tình huống đáng xem xét:
+Situations worth examining:
 
-| Tín hiệu | Câu hỏi cần điều tra |
-| --- | --- |
-| Nhiều credential được truy xuất trong thời gian ngắn | Có tác vụ được chấp nhận hay hoạt động thu thập bất thường? |
-| Workload đọc bí mật ngoài phạm vi thông thường | Policy, owner hoặc cách dùng có thay đổi không? |
-| Policy mở rộng ngay trước lần truy xuất | Thay đổi có thẩm quyền và đúng nhu cầu không? |
-| Dùng break-glass | Có điều kiện kích hoạt, người chịu trách nhiệm và review không? |
-| Nhiều yêu cầu bị từ chối | Lỗi triển khai, credential hết hạn hay hoạt động thăm dò? |
-| Đổi cấu hình audit gần sự kiện nhạy cảm | Có tạo khoảng trống bằng chứng không? |
-| Rotation chưa có xác minh cuối | Có nguy cơ lệch trạng thái hoặc credential cũ còn hiệu lực? |
-| Một node ngừng gửi sự kiện | Không có hoạt động hay đường thu thập bị lỗi? |
+| Signal | Questions to Investigate |
+|---|---|
+| Burst of credentials retrieved quickly | Approved automation job or abnormal harvesting? |
+| Workload reads secrets outside normal scope | Did policies, owners, or usage patterns change? |
+| Policy expanded right before retrieval | Was the change authorized and justified? |
+| Break-glass usage | Did activation conditions, owner, and review exist? |
+| Spike in denied requests | Deployment bug, expired credential, or probing? |
+| Audit config altered near sensitive events | Did it create an evidence blind spot? |
+| Rotations lacking final verification | Risk of state drift or old credentials staying active? |
+| A node stops emitting events | Idle period or broken collection pipeline? |
 
-Một tín hiệu bất thường chưa phải kết luận tài khoản bị chiếm quyền. Cần đối chiếu lịch thay đổi, owner, công việc hợp lệ và giới hạn dữ liệu.
+An anomaly signal is not a conclusion of account compromise. Cross-check change calendars, owners, legitimate jobs, and data limits.
 
-### Luật phát hiện cần gắn với ngữ cảnh
+### Detection Rules Need Context
 
-Ngưỡng truy xuất phù hợp với một tài khoản người dùng có thể không phù hợp với một job được phép đọc nhiều credential. Không dùng một con số chung cho mọi chủ thể.
+Retrieval thresholds suited to a human account may misfire for a job authorized to read many credentials. Never apply one static number across all subjects.
 
-Cần xác định tập bí mật được phép, giờ hoặc sự kiện công việc, vai trò principal và nguồn dữ liệu đủ bao phủ. Những điều này phải được cập nhật khi dịch vụ thay đổi.
+Define permitted secret sets, operational hours or triggers, principal roles, and sufficiently covering data sources. Update these whenever services change.
 
-### Kết quả phát hiện phải dẫn đến công việc
+### Detections Must Drive Action
 
-Cảnh báo cần có người tiếp nhận, bằng chứng được tham chiếu, phạm vi tài nguyên và hành động xử lý theo thẩm quyền.
+Alerts require an owner, referenced evidence, resource scope, and authorized response actions.
 
-Không gửi giá trị bí mật cùng thông báo. Người xử lý cần truy cập bằng chứng qua kênh được bảo vệ.
+Never send secret values inside alert notifications. Responders must access evidence through protected channels.
 
-## 13. Ví dụ điều tra: pipeline đọc credential ngoài phạm vi
+## 13. Investigation Example: Pipeline Reads Out-of-Scope Credential
 
-Một pipeline A thường chỉ nhận credential triển khai của dịch vụ A. Audit ghi nhận chuỗi sự kiện minh họa:
+Pipeline A normally receives only deployment credentials for Service A. Audit captures an illustrative sequence:
 
-| Thời điểm minh họa | Quan sát |
-| --- | --- |
-| 08:00 | Một thay đổi policy mở rộng phạm vi đọc của pipeline A |
-| 08:02 | Pipeline A được cho phép đọc credential của dịch vụ B, phản hồi được ghi là đã gửi |
-| 08:03 | Hệ thống phát hiện khác biệt với phạm vi được kỳ vọng |
-| 08:04 | Người có thẩm quyền hạn chế đường cấp mới theo quy trình |
-| 08:05 | Khởi tạo xử lý credential B và đối soát hoạt động tại đích |
+| Illustrative Time | Observation |
+|---|---|
+| 08:00 | A policy change widens Pipeline A's read scope |
+| 08:02 | Pipeline A is permitted to read Service B's credential; response logged as sent |
+| 08:03 | Detection flags divergence from expected scope |
+| 08:04 | Authorized responder restricts new issuance path per process |
+| 08:05 | Credential B remediation and target activity reconciliation begin |
 
-### 13.1. Những điều có thể kết luận ban đầu
+### 13.1. Initial Conclusions Supported
 
-Nếu đường audit có đủ bằng chứng, có thể xác định thay đổi policy, danh tính thực hiện, policy áp dụng và việc cấp credential theo ngữ nghĩa nguồn.
+If audit has adequate evidence, you can establish the policy change, executing identity, applied policy, and credential issuance per source semantics.
 
-Chưa thể chỉ từ đó khẳng định:
+From that alone, you cannot yet assert:
 
-- Người tấn công đã thực hiện thay đổi.
-- Pipeline đã sử dụng credential ở đích.
-- Credential chỉ được cấp một lần.
-- Mọi bản sao credential đã bị thu hồi.
-- Không còn phiên nào đang hoạt động.
+- An attacker performed the change.
+- The pipeline used the credential on the target.
+- The credential was issued only once.
+- Every credential copy was revoked.
+- No active sessions remain.
 
-### 13.2. Những bằng chứng cần bổ sung
+### 13.2. Additional Evidence Required
 
-Cần kiểm tra nguồn thẩm quyền của thay đổi, hồ sơ công việc, danh tính pipeline, log tại đích, các lần cấp liên quan và sức khỏe đường thu thập.
+Inspect change authority, change tickets, pipeline identity, target logs, related issuances, and collection pipeline health.
 
-Nếu cần rotation, phải theo dõi đến xác minh ở đích. Nếu có phiên đang chạy, xem cơ chế xử lý phiên theo mục tiêu containment.
+If rotation is required, track through target verification. If active sessions exist, inspect session termination per containment goals.
 
-Hạn chế policy chỉ cắt một đường cấp mới. Credential đã được gửi ra ngoài vault có vòng đời riêng.
+Restricting the policy cuts only one new issuance path. Credentials already sent outside the vault follow their own lifecycles.
 
-### 13.3. Bảo toàn và ghi giới hạn
+### 13.3. Preserving Evidence and Documenting Limits
 
-Cần giữ các sự kiện liên quan cùng schema, nguồn, phiên bản policy và quy tắc liên kết. Ghi rõ cửa sổ thời gian, nguồn đã xem và khoảng trống.
+Preserve related events alongside schemas, sources, policy versions, and correlation rules. State clearly the time window, examined sources, and gaps.
 
-Một timeline nên phân biệt thời điểm nguồn, thời điểm tiếp nhận và thứ tự đã xác minh. Không sắp theo một trường thời gian duy nhất rồi coi đó là quan hệ nhân quả chắc chắn.
+A timeline must distinguish source time, ingestion time, and verified ordering. Never sort by one timestamp field and treat it as proven causality.
 
-## 14. Tra cứu và xuất bằng chứng
+## 14. Querying and Exporting Evidence
 
-Truy vấn nên bắt đầu từ một câu hỏi cụ thể, chẳng hạn:
+Queries should start from a specific question, such as:
 
-- Ai được cấp credential X trong một cửa sổ thời gian?
-- Policy nào có hiệu lực cho lần truy xuất?
-- Có thay đổi thẩm quyền trước sự kiện không?
-- Rotation nào chưa có kết quả xác minh?
-- Những nguồn nào không gửi dữ liệu trong cùng giai đoạn?
+- Who received credential X within a time window?
+- Which policy governed the retrieval?
+- Were there authority changes prior to the event?
+- Which rotations lack verification results?
+- Which sources failed to emit data during the same period?
 
-Có thể kết hợp mã yêu cầu, tài khoản đích, phiên bản credential, principal và ID phiên. Không nên chỉ tìm theo tên hiển thị hoặc vài từ trong thông báo tự do.
+Combine request IDs, target accounts, credential versions, principals, and session IDs. Avoid searching solely by display names or free-text message fragments.
 
-### Hồ sơ xuất bằng chứng
+### Evidence Export Records
 
-Khi cần xuất, nên ghi:
+When exports are needed, record:
 
-- Mục đích, người thực hiện và người được phép nhận.
-- Phạm vi truy vấn, cửa sổ thời gian và bộ lọc.
-- Nguồn, phiên bản schema và bước chuẩn hóa liên quan.
-- Thời điểm xuất và định danh bộ bằng chứng.
-- Cơ chế kiểm tra toàn vẹn phù hợp.
-- Giới hạn dữ liệu và thông tin đã che.
-- Nơi lưu, quyền truy cập và vòng đời của bản xuất.
+- Purpose, actor, and authorized recipients.
+- Query scope, time window, and filters.
+- Sources, schema versions, and relevant normalization steps.
+- Export timestamp and evidence-bundle identifier.
+- Appropriate integrity verification mechanism.
+- Data limitations and redacted fields.
+- Storage location, access permissions, and export lifecycle.
 
-Nếu dùng hash để kiểm tra toàn vẹn bản xuất, cần bảo vệ giá trị tham chiếu hoặc kênh xác minh. Lưu file và hash ở cùng một nơi mà cùng người có thể sửa cả hai không tạo được mọi bảo đảm mong muốn.
+If using hashes to verify export integrity, protect reference values or verification channels. Storing both file and hash where one person can alter both fails to deliver desired guarantees.
 
-Xuất dữ liệu không nên trở thành đường đưa toàn bộ audit nhạy cảm vào tài liệu công khai hoặc công cụ không thuộc phạm vi được chấp nhận.
+Data exports must never become a channel dumping sensitive audit logs into public documents or unapproved tools.
 
-## 15. Lưu giữ, khôi phục và vòng đời bằng chứng
+## 15. Evidence Retention, Recovery, and Lifecycle
 
-Thời hạn lưu giữ cần dựa trên mục tiêu vận hành, kiểm tra, điều tra và yêu cầu thực tế áp dụng. Không có một thời hạn chung thích hợp cho mọi tổ chức.
+Retention periods should reflect operational, audit, investigative, and practical requirements. No single retention period fits every organization.
 
-Cần xác định:
+Define:
 
-- Những loại sự kiện và bản ghi phiên cần giữ.
-- Khoảng thời gian tìm kiếm trực tiếp và cách truy xuất dữ liệu lưu trữ.
-- Quyền đọc, xuất, thay policy và xóa.
-- Cơ chế bảo vệ khóa cùng dữ liệu sao lưu.
-- Cách thực hiện xóa theo chính sách và ghi nhận hành động đó.
-- Cách xử lý bằng chứng đang phục vụ một cuộc điều tra.
+- Which event types and session records must be kept.
+- Live search windows and archive retrieval methods.
+- Read, export, policy-edit, and deletion rights.
+- Key protection alongside backup data.
+- How policy-driven deletion executes and is logged.
+- How evidence supporting an active investigation is preserved.
 
-### Xóa tài khoản không đồng nghĩa xóa lịch sử
+### Deleting an Account Does Not Mean Deleting History
 
-Audit có thể cần tiếp tục giải thích hoạt động của tài khoản đã bị xóa. Cần giữ định danh và ngữ cảnh phù hợp mà không biến kho audit thành nơi lưu bí mật đã thu hồi.
+Audits may still need to explain activity of deleted accounts. Retain appropriate identifiers and context without turning the audit store into a store of revoked secrets.
 
-### Khôi phục audit khác khôi phục credential
+### Restoring Audit Differs from Restoring Credentials
 
-Kho audit và vault có thể có cơ chế khôi phục khác nhau. Khi khôi phục, cần kiểm tra dữ liệu, khóa, schema, quyền và liên kết thời gian.
+Audit stores and vaults may use separate recovery mechanisms. On restore, inspect data, keys, schemas, permissions, and time correlation.
 
-Bản audit cũ có thể giải thích một trạng thái credential trước đây; nó không thay thế kiểm tra credential hiện tại ở đích và không nên chứa giá trị để khôi phục mật khẩu.
+Old audit records can explain past credential states; they do not replace checking current target credentials and should not hold values to recover passwords.
 
-Nếu khôi phục làm thay đổi ID nguồn hoặc sequence, cần giữ ngữ cảnh thế hệ để tránh gộp nhầm hoặc loại nhầm sự kiện.
+If restoration shifts source IDs or sequences, preserve generation context to avoid mis-merging or mis-dropping events.
 
-## 16. Xác minh chất lượng audit trail
+## 16. Verifying Audit Trail Quality
 
-Cần kiểm tra bằng những sự kiện được kiểm soát trong phạm vi phù hợp:
+Test with controlled events within an appropriate scope:
 
-1. Một yêu cầu được phép.
-2. Một yêu cầu bị từ chối đúng policy.
-3. Một thay đổi policy hoặc cấu hình được chấp nhận.
-4. Một thao tác vòng đời credential thuộc phạm vi.
-5. Một phiên hoặc tác vụ cần liên kết với đích.
-6. Một tình huống suy giảm đường thu thập nếu kế hoạch cho phép.
+1. An authorized request.
+2. A request properly denied by policy.
+3. An accepted policy or configuration change.
+4. An in-scope credential lifecycle operation.
+5. A session or job requiring target correlation.
+6. A degraded collection-pipeline scenario if permitted by plan.
 
-Mục tiêu là xác nhận loại sự kiện, danh tính, tài nguyên, quyết định, kết quả, liên kết và việc không ghi bí mật.
+The objective is confirming event types, identities, resources, decisions, outcomes, correlations, and absence of secrets.
 
-### Kiểm tra độ đầy đủ có mẫu số rõ
+### Completeness Checks Require a Known Denominator
 
-Nếu một kịch bản thử đã tạo 100 sự kiện kỳ vọng và nơi nhận có 99 sự kiện hợp lệ sau xử lý lặp, có một phần cần đối soát.
+If a test scenario generates 100 expected events and the receiver holds 99 valid events post-deduplication, there is a gap to reconcile.
 
-Kết quả đó chỉ nói về tập sự kiện kiểm tra đã biết. Không thể suy ra “bao phủ 99% mọi hoạt động thực tế” khi chưa biết toàn bộ sự kiện đáng lẽ phải được tạo.
+That result speaks only to the known test set. Never conclude "99% coverage of all real activity" without knowing all events that ought to have been generated.
 
-### Những chỉ số hữu ích
+### Useful Metrics
 
-| Chỉ số | Ý nghĩa và giới hạn |
-| --- | --- |
-| Độ phủ loại sự kiện | Loại hành động nào trong phạm vi có bằng chứng |
-| Nguồn đang gửi dữ liệu | Phát hiện node hoặc thành phần bị mất quan sát |
-| Tuổi dữ liệu gần nhất | Cần kết hợp nhịp hoạt động và tín hiệu sức khỏe |
-| Độ trễ tiếp nhận | Cần hiểu sai lệch đồng hồ và cách đo |
-| Lỗi schema hoặc parser | Sự kiện có thể tồn tại nhưng không tra cứu đúng |
-| Tỷ lệ liên kết yêu cầu với phiên | Phản ánh phần có đủ khóa liên kết theo phạm vi |
-| Khoảng trống và sự kiện xung đột ID | Cần điều tra nguyên nhân trước khi kết luận |
-| Sự kiện nhạy cảm chưa được xử lý | Khoảng cách giữa quan sát và hành động |
+| Metric | Meaning and Limitations |
+|---|---|
+| Event-type coverage | Which in-scope action types produce evidence |
+| Actively emitting sources | Detects nodes or components losing visibility |
+| Data freshness | Must combine with activity cadence and health signals |
+| Ingestion latency | Requires understanding clock skew and measurement |
+| Schema or parser errors | Events may exist yet remain unsearchable properly |
+| Request-to-session correlation rate | Reflects scope coverage with sufficient join keys |
+| Gaps and ID-collision events | Investigate root cause before drawing conclusions |
+| Unhandled sensitive events | Gap between observation and action |
 
-Một dashboard có màu xanh không thay thế việc kiểm tra rằng dữ liệu đúng và có ý nghĩa.
+A green dashboard never replaces verifying that data is accurate and meaningful.
 
-## 17. Phân công trách nhiệm
+## 17. Assigning Responsibilities
 
-| Vai trò | Trách nhiệm điển hình |
-| --- | --- |
-| Chủ sở hữu chương trình PAM | Xác định phạm vi và mục tiêu bằng chứng |
-| Đội vận hành PAM | Cấu hình nguồn, kiểm tra sự kiện và xử lý lỗi tại thành phần được giao |
-| Đội quản lý đường thu thập | Vận hành truyền, lưu, quyền truy cập và trạng thái pipeline |
-| Đội bảo mật hoặc ứng phó | Phát hiện, phân tích, điều phối xử lý theo thẩm quyền |
-| Chủ sở hữu dịch vụ | Giải thích nhu cầu, phụ thuộc và tác động tại đích |
-| Người xem xét độc lập | Đánh giá bằng chứng với mức độc lập phù hợp |
+| Role | Typical Responsibilities |
+|---|---|
+| PAM program owner | Define evidence scope and objectives |
+| PAM operations team | Configure sources, verify events, troubleshoot assigned components |
+| Pipeline team | Operate transport, storage, access permissions, and pipeline health |
+| Security or response team | Detect, analyze, and coordinate handling per authority |
+| Service owners | Explain needs, dependencies, and target-side impacts |
+| Independent reviewers | Evaluate evidence with appropriate independence |
 
-Có log không có nghĩa đã có người theo dõi. Có cảnh báo không có nghĩa đã có người chịu trách nhiệm xử lý.
+Having logs does not mean anyone is watching. Having alerts does not mean anyone owns responding.
 
-Cũng cần xác định ai có thể đổi policy audit, ai duyệt thay đổi quan trọng và ai xác nhận sau thay đổi rằng khả năng quan sát vẫn đáp ứng mục tiêu.
+Also define who can modify audit policies, approve critical changes, and confirm post-change that visibility still meets objectives.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
-| --- | --- | --- |
-| Chỉ ghi truy xuất thành công | Thiếu bằng chứng từ chối và thay đổi đường quyền | Bao phủ vòng đời và hoạt động quản trị |
-| Dùng một trường “success” chung | Dễ nhầm cho phép với sử dụng thành công | Ghi giai đoạn và kết quả có ngữ nghĩa |
-| Chỉ ghi tài khoản broker | Khó quy trách nhiệm cho người khởi tạo | Liên kết danh tính được xác minh |
-| Tin tên người dùng do client gửi | Có thể quy kết sai | Giữ nguồn tin cậy và principal gọi thực tế |
-| Ghi payload chứa bí mật | Tạo thêm kho credential | Loại dữ liệu bí mật ngay trong thiết kế sự kiện |
-| Cho người dùng vault xóa log liên quan | Có thể mất dấu vết | Phân tách quyền và bảo vệ kho audit |
-| Không theo dõi sức khỏe pipeline | Nhầm mất log với không có hoạt động | Có tín hiệu nguồn, lỗi và độ đầy đủ |
-| Gộp theo tên hoặc ID thiếu scope | Liên kết sai hoặc loại nhầm sự kiện | Dùng định danh có ngữ cảnh nguồn |
-| Xem hash chain là bảo đảm tuyệt đối | Bỏ qua nguồn, khóa và phần chưa ghi | Xác định đúng giả định và giới hạn |
-| Chặn policy rồi coi đã containment xong | Credential hoặc phiên cũ vẫn có thể dùng | Xét đích, phiên và quyền phát sinh |
+| Mistake | Consequence | Remediation |
+|---|---|---|
+| Logging only successful retrievals | Lacks deny evidence and privilege-path changes | Cover full lifecycle and admin activity |
+| Using a single generic "success" field | Easy to confuse allow with successful use | Record semantic stage and outcome |
+| Logging only the broker account | Hard to attribute to initiating human | Link verified initiator identity |
+| Trusting client-sent usernames | Risk of misattribution | Keep trusted provenance and actual caller principal |
+| Logging secret-bearing payloads | Creates a second credential store | Strip secrets by event design |
+| Letting vault users delete related logs | Risk of losing traces | Separate privileges and harden audit store |
+| Not monitoring pipeline health | Confuses missing logs with zero activity | Track source heartbeats, errors, and completeness |
+| Joining on names or unscoped IDs | Mis-links or drops events | Use source-contexted identifiers |
+| Treating hash chains as absolute proof | Ignores sources, keys, and unlogged gaps | State exact assumptions and limits |
+| Blocking policy and calling containment done | Old credentials or sessions may still work | Check targets, sessions, and derived privileges |
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercise
 
-Một vault ghi tất cả lần đọc thành công nhưng không ghi thay đổi policy. Log được lưu trên cùng máy mà quản trị viên vault có thể xóa. Các node gửi dữ liệu về nơi tập trung, nhưng không có cảnh báo khi một node ngừng gửi. Nhóm điều tra không thấy truy xuất credential trong một khoảng thời gian rồi kết luận không có ai sử dụng tài khoản đích.
+A vault logs all successful reads but does not log policy edits. Logs reside on the same host where vault administrators can delete them. Nodes forward data centrally, yet no alert fires when a node stops sending. Investigators see no credential retrievals over a period and conclude nobody used the target account.
 
-Hãy xác định:
+Identify:
 
-1. Những khoảng trống nào làm kết luận chưa đủ cơ sở?
-2. Vì sao không có log truy xuất chưa chứng minh không có sử dụng?
-3. Cần bổ sung gì để truy vết việc mở rộng quyền?
-4. Làm thế nào giảm nguy cơ xóa hoặc sửa bằng chứng?
-5. Những dữ liệu nào cần liên kết để điều tra tại đích?
+1. Which gaps leave that conclusion unsupported?
+2. Why does the absence of retrieval logs fail to prove zero usage?
+3. What must be added to trace privilege expansion?
+4. How do you reduce the risk of evidence deletion or tampering?
+5. Which data must be correlated to investigate on the target?
 
-### Gợi ý phân tích
+### Analysis Guide
 
-**Khoảng trống:** thiếu sự kiện policy, thiếu độc lập trong bảo vệ log và thiếu tín hiệu mất nguồn. Không biết tập dữ liệu có đầy đủ hay không.
+**Gaps:** missing policy events, lack of independent log protection, and missing source-drop signals. Dataset completeness is unknown.
 
-**Sử dụng:** credential có thể đã được lấy trước đó, còn bản sao hoặc phiên đang hoạt động, hoặc tồn tại đường truy cập ngoài vault.
+**Usage:** credentials could have been fetched earlier, copies or active sessions may remain, or access paths outside the vault may exist.
 
-**Thay quyền:** cần ghi danh tính, quyết định, nội dung thay đổi thích hợp hoặc tham chiếu phiên bản trước/sau, nguồn thẩm quyền và kết quả.
+**Privilege changes:** log identity, decision, appropriate change details or before/after version references, authority provenance, and outcome.
 
-**Bảo vệ:** xem quyền xóa, nơi lưu, pipeline, khóa, cơ chế toàn vẹn và đường quản trị, không chỉ bật một tùy chọn trên giao diện.
+**Protection:** review delete rights, storage, pipelines, keys, integrity mechanisms, and admin paths—not just toggling a UI option.
 
-**Liên kết:** cần danh tính ban đầu, lần cấp credential, phiên bản, phiên broker nếu có, tài khoản đích và audit hoạt động ở đích, kèm chất lượng thời gian và giới hạn dữ liệu.
+**Correlation:** initial identity, credential issuance, version, broker session if any, target account, and target activity audits, noting clock quality and data limits.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key Takeaways
 
-- Vault audit trail phải giải thích danh tính, tài nguyên, quyết định, hành động và kết quả trong vòng đời credential.
-- Cho phép, gửi credential, đăng nhập và thực hiện tác vụ là những sự kiện khác nhau.
-- Không ghi giá trị bí mật; metadata và bản ghi phiên cũng cần được bảo vệ.
-- Tính toàn vẹn cần đi cùng độ đầy đủ, nguồn tin cậy, thời gian và khả năng liên kết.
-- Không có sự kiện chưa đủ chứng minh không có hoạt động khi chưa xác nhận sức khỏe và phạm vi thu thập.
-- Hết hạn hoặc thu hồi trong vault cần được liên kết với hiệu lực credential và phiên tại đích.
-- Bằng chứng có ích phải dẫn đến người chịu trách nhiệm, quyết định xử lý và kết luận đúng trong giới hạn dữ liệu.
+- A vault audit trail must explain identity, resource, decision, action, and outcome across the credential lifecycle.
+- Allowing, sending a credential, authenticating, and executing tasks are distinct events.
+- Never log secret values; metadata and session records also require protection.
+- Integrity must pair with completeness, trusted provenance, accurate time, and correlation.
+- Absence of events cannot prove zero activity before collection health and scope are confirmed.
+- Expiration or revocation in the vault must connect to credential validity and active sessions on targets.
+- Useful evidence must lead to accountable owners, response decisions, and conclusions accurate within data limits.

@@ -1,85 +1,85 @@
-# Audit trail (Dấu vết kiểm toán cho hoạt động xác thực)
+# Audit trail (Audit trails for authentication activity)
 
-> **Chương:** Monitoring và audit  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Monitoring and auditing  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Learners know how to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Xây dựng dấu vết kiểm toán đáng tin cậy cho các quyết định và thay đổi liên quan đến identity; ghi nhận actor, subject, action, target, outcome, thời điểm và nguồn gốc; bảo đảm tính đầy đủ, toàn vẹn, khả năng truy vết và kiểm soát truy cập; hỗ trợ điều tra, chứng minh việc thực thi policy và quản lý dữ liệu theo retention/privacy.
+> **Focus:** Building trustworthy audit trails for identity-related decisions and changes; recording actor, subject, action, target, outcome, timestamp, and provenance; ensuring completeness, integrity, traceability, and access control; supporting investigations, proving policy enforcement, and managing data under retention/privacy rules.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích audit trail và phân biệt audit record với application log, authentication event, metric, trace và event sourcing.
-2. Xác định hành động xác thực, quản trị và vòng đời identity cần được kiểm toán.
-3. Thiết kế record có actor, subject, action, target, result, reason, source, timestamp và correlation.
-4. Phân biệt người khởi tạo, người phê duyệt, workload thực thi và đối tượng bị tác động.
-5. Ghi nhận thay đổi trạng thái theo cách đủ để điều tra nhưng không làm lộ password, token, OTP hoặc private key.
-6. Bảo đảm audit record được tạo tại nguồn có thẩm quyền và nhất quán với transaction nghiệp vụ.
-7. Áp dụng append-only storage, hash chain, signed checkpoint, WORM và separation of duties.
-8. Quản lý chain of custody, retention, legal hold, quyền truy cập và export bằng chứng.
-9. Thiết kế audit review, detection, forensic timeline và incident response.
-10. Kiểm thử tính đầy đủ, tính toàn vẹn, ordering, privacy, khả năng phục hồi và các đường truy cập audit.
+1. Explain audit trails and distinguish audit records from application logs, authentication events, metrics, traces, and event sourcing.
+2. Identify authentication, administrative, and identity lifecycle actions requiring auditing.
+3. Design records capturing actor, subject, action, target, result, reason, source, timestamp, and correlation.
+4. Distinguish the initiator, approver, executing workload, and affected target.
+5. Record state changes in enough detail for investigation without exposing passwords, tokens, OTPs, or private keys.
+6. Ensure audit records originate from authoritative sources and remain consistent with business transactions.
+7. Apply append-only storage, hash chains, signed checkpoints, WORM, and separation of duties.
+8. Manage chain of custody, retention, legal hold, access controls, and evidence exports.
+9. Design audit reviews, detections, forensic timelines, and incident response workflows.
+10. Test completeness, integrity, ordering, privacy, resilience, and audit access paths.
 
-## 1. Audit trail là gì?
+## 1. What is an audit trail?
 
-**Audit trail (dấu vết kiểm toán)** là tập hợp các bản ghi có cấu trúc, được liên kết theo thời gian và nguồn gốc, mô tả các hành động quan trọng đã xảy ra trong hệ thống. Với authentication, audit trail cho biết danh tính được tạo, xác minh, liên kết, thay đổi, sử dụng hoặc thu hồi như thế nào; ai hoặc thành phần nào thực hiện; kết quả ra sao; và policy nào được áp dụng.
+An **audit trail** is a collection of structured records, linked chronologically and by provenance, describing significant actions that occurred in a system. For authentication, an audit trail shows how identities were created, verified, linked, modified, used, or revoked; who or what component performed the action; what resulted; and which policy applied.
 
-Một audit trail hữu ích phải cho phép người có thẩm quyền trả lời:
+A useful audit trail must enable authorized personnel to answer:
 
-- Ai đã thực hiện hành động?
-- Hành động nào đã xảy ra?
-- Đối tượng hoặc account nào bị tác động?
-- Hành động diễn ra khi nào và từ thành phần nào?
-- Kết quả thành công, thất bại, bị từ chối hay đang chờ?
-- Bằng chứng xác thực và policy nào liên quan?
-- Sự kiện trước/sau nào tạo thành cùng một workflow?
-- Record có bị sửa, xóa hoặc thiếu trong quá trình lưu trữ không?
+- Who performed the action?
+- What action occurred?
+- Which object or account was affected?
+- When did the action happen and from which component?
+- Was the result success, failure, denied, or pending?
+- Which authentication evidence and policy applied?
+- Which preceding/following events belong to the same workflow?
+- Were any records altered, deleted, or missing in storage?
 
-### Ví dụ
+### Example
 
-Một quản trị viên gỡ authenticator khỏi tài khoản học viên. Audit trail cần thể hiện:
+An administrator removes an authenticator from a learner's account. The audit trail must reflect:
 
-- Actor là quản trị viên đã xác thực bằng privileged access workflow.
-- Subject là tài khoản học viên.
-- Action là remove authenticator.
-- Target là authenticator reference đã được bảo vệ.
-- Reason và approval reference theo policy.
-- Thời điểm, nguồn, tenant và kết quả.
-- Session hoặc interaction reference liên quan.
-- Policy version đã được áp dụng.
+- Actor is the administrator authenticated via a privileged access workflow.
+- Subject is the learner account.
+- Action is remove authenticator.
+- Target is the protected authenticator reference.
+- Reason and approval reference per policy.
+- Timestamp, source, tenant, and outcome.
+- Related session or interaction reference.
+- Applied policy version.
 
-Chỉ ghi một dòng “MFA removed” không đủ để điều tra nếu không biết ai thực hiện và account nào bị ảnh hưởng.
+Merely logging “MFA removed” is insufficient for investigation if you cannot tell who performed it and which account was affected.
 
-## 2. Phân biệt audit trail với log, event và event sourcing
+## 2. Distinguishing audit trails from logs, events, and event sourcing
 
-Các khái niệm có thể dùng chung hạ tầng nhưng không có cùng mục đích.
+These concepts may share infrastructure yet serve distinct purposes.
 
-| Khái niệm | Mục đích | Đặc điểm |
+| Concept | Purpose | Characteristics |
 | --- | --- | --- |
-| **Audit trail** | Bằng chứng về hành động, quyết định và thay đổi cần truy cứu. | Có actor/target/result, provenance, integrity và retention. |
-| Authentication event | Mô tả một sự kiện xác thực cụ thể. | Schema event, outcome và context; có thể là đầu vào của audit. |
-| Application log | Debug và vận hành ứng dụng. | Có thể chi tiết, ngắn hạn và thay đổi theo phiên bản code. |
-| Metric | Đo số lượng, tỷ lệ và xu hướng. | Dữ liệu tổng hợp, không phải bằng chứng cho từng hành động. |
-| Distributed trace | Theo dõi request qua nhiều service. | Timing và dependency; trace có thể bị sampling. |
-| Event sourcing | Lưu chuỗi domain event làm nguồn dựng trạng thái ứng dụng. | Phục vụ mô hình dữ liệu và replay state, không mặc nhiên là audit evidence. |
+| **Audit trail** | Evidence of actions, decisions, and changes requiring accountability. | Has actor/target/result, provenance, integrity, and retention. |
+| Authentication event | Describes a specific authentication occurrence. | Event schema, outcome, and context; can serve as input to audits. |
+| Application log | Debugging and application operations. | Can be verbose, short-lived, and fluctuate across code releases. |
+| Metric | Measures counts, rates, and trends. | Aggregated data, not evidence of individual actions. |
+| Distributed trace | Tracks requests across services. | Timing and dependencies; traces may be sampled. |
+| Event sourcing | Stores domain event streams to reconstruct application state. | Serves data modeling and state replay, not automatically audit evidence. |
 
-Không phải mọi log đều là audit trail. Debug log có thể bị rotate, sampling hoặc xóa theo vận hành; event sourcing có thể chỉ lưu thay đổi domain mà không có actor, approval hoặc nguồn xác thực cần cho kiểm toán.
+Not every log is an audit trail. Debug logs may be rotated, sampled, or deleted operationally; event sourcing may record domain mutations without the actor, approval, or authentication source needed for auditing.
 
-### Một hành động có thể tạo nhiều record
+### One action can produce multiple records
 
-Ví dụ admin thay đổi MFA policy:
+For example, an admin updates an MFA policy:
 
-- Application log ghi lỗi hoặc latency của request.
-- Authentication event ghi policy change initiated/completed.
-- Audit trail ghi actor, target, before/after summary, approval, result và policy version.
-- Metric tăng bộ đếm policy change.
-- Trace nối request qua Admin API và Identity Service.
+- Application log records errors or request latency.
+- Authentication event records policy change initiated/completed.
+- Audit trail records actor, target, before/after summary, approval, result, and policy version.
+- Metric increments a policy-change counter.
+- Trace links the request across Admin API and Identity Service.
 
-Các bản ghi bổ sung nhau nhưng không thay thế audit record.
+These records complement one another without replacing the audit record.
 
-## 3. Phạm vi audit trong vòng đời identity
+## 3. Audit scope across the identity lifecycle
 
-Audit trail cần bao phủ những hành động có thể thay đổi danh tính, bằng chứng xác thực, quyền hoặc trạng thái phiên.
+An audit trail must cover actions capable of altering identities, authentication evidence, privileges, or session states.
 
 ~~~mermaid
 flowchart TD
@@ -97,72 +97,72 @@ flowchart TD
     H --> I
 ~~~
 
-### Nhóm hành động cần xem xét
+### Action groups to consider
 
-| Nhóm | Hành động cần audit |
+| Group | Actions to Audit |
 | --- | --- |
-| Account lifecycle | Tạo, kích hoạt, suspend, restore, deprovision, merge. |
-| Identity linking | Link/unlink external identity, đổi primary identity. |
-| Credential | Password reset/change, passkey add/remove, certificate issue/revoke. |
+| Account lifecycle | Create, activate, suspend, restore, deprovision, merge. |
+| Identity linking | Link/unlink external identity, change primary identity. |
+| Credentials | Password reset/change, passkey add/remove, certificate issue/revoke. |
 | Authentication | Login success/failure, step-up, MFA approve/deny, federation callback. |
 | Session/token | Session create/rotate/revoke, token grant/revoke, refresh-token reuse. |
-| Recovery | Recovery request, verification, completion, thay recovery channel. |
-| Authorization | Role/group/tenant membership change, policy decision nhạy cảm. |
-| Administration | Thay issuer, signing key, MFA policy, trusted device, risk threshold. |
+| Recovery | Recovery request, verification, completion, recovery channel change. |
+| Authorization | Role/group/tenant membership change, sensitive policy decisions. |
+| Administration | Change issuer, signing key, MFA policy, trusted device, risk threshold. |
 | Privileged access | Elevation, break-glass, impersonation, support access. |
 | Service identity | Workload credential issue/rotation/revoke, client registration change. |
 | Audit administration | Query/export/delete/retention change, integrity verification. |
 
-Không nhất thiết lưu mọi lần đọc tài nguyên thông thường trong cùng audit stream. Xác định phạm vi dựa trên rủi ro, yêu cầu điều tra, privacy và nghĩa vụ lưu giữ.
+It is not necessary to store every routine resource read in the same audit stream. Define scope based on risk, investigative needs, privacy, and retention obligations.
 
-## 4. Nguyên tắc của audit trail đáng tin cậy
+## 4. Principles of a trustworthy audit trail
 
-Một audit trail tốt cần đáp ứng nhiều thuộc tính đồng thời:
+A sound audit trail must satisfy multiple properties simultaneously:
 
-1. **Attributable:** có thể xác định actor và nguồn thực hiện hành động.
-2. **Accurate:** record phản ánh đúng kết quả và trạng thái đã commit.
-3. **Complete:** các hành động thuộc phạm vi được ghi nhận, có thể phát hiện khoảng trống.
-4. **Chronological:** có timestamp và quan hệ thứ tự đủ để dựng timeline.
-5. **Tamper-evident:** sửa đổi hoặc xóa trái phép có thể bị phát hiện.
-6. **Confidential:** chỉ người được phép mới đọc được dữ liệu.
-7. **Available:** record có thể truy xuất khi điều tra hoặc audit.
-8. **Traceable:** liên kết được các hành động qua account, session, request và service.
-9. **Understandable:** vocabulary, schema và reason code có ý nghĩa ổn định.
-10. **Proportionate:** chỉ giữ dữ liệu cần thiết và trong thời hạn phù hợp.
+1. **Attributable:** the actor and originating source can be identified.
+2. **Accurate:** records reflect the true committed outcome and state.
+3. **Complete:** in-scope actions are captured, and gaps can be detected.
+4. **Chronological:** timestamps and ordering relations suffice to reconstruct timelines.
+5. **Tamper-evident:** unauthorized edits or deletions can be detected.
+6. **Confidential:** only authorized parties can read the data.
+7. **Available:** records remain retrievable during investigations or audits.
+8. **Traceable:** actions can be linked across accounts, sessions, requests, and services.
+9. **Understandable:** vocabularies, schemas, and reason codes carry stable meanings.
+10. **Proportionate:** retains only necessary data for an appropriate duration.
 
-### Audit không tự chứng minh ý định của con người
+### Audits do not prove human intent on their own
 
-Một record có actor identity chứng minh hệ thống đã gắn hành động với principal được xác thực. Nó không tự chứng minh người đó thực sự có ý định hoặc không bị malware điều khiển. Khi cần, kết hợp authentication assurance, approval workflow, device context và evidence độc lập.
+A record with an actor identity proves the system attributed the action to an authenticated principal. It does not by itself prove the human intended it or was free of malware control. When needed, combine authentication assurance, approval workflows, device context, and independent evidence.
 
-Chữ ký của audit service chứng minh record được phát hành bởi service/key đó; không phải chữ ký của con người đã nhấn nút.
+A signature from the audit service proves the record was issued by that service/key; it is not the signature of the human who clicked the button.
 
-## 5. Cấu trúc một audit record
+## 5. Structure of an audit record
 
-Schema nên đủ ổn định để nhiều service ghi cùng ngữ nghĩa.
+Schemas should be stable enough for multiple services to record consistent semantics.
 
-| Field | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| audit_id | ID duy nhất của record. | Dùng deduplication và tham chiếu bằng chứng. |
-| schema_version | Version cấu trúc. | Quản lý compatibility. |
-| event_type | Hành động đã xảy ra. | Vocabulary có kiểm soát. |
-| occurred_at | Thời điểm hành động theo nguồn. | UTC, có độ chính xác phù hợp. |
-| recorded_at | Thời điểm record được ghi bền vững. | Phân biệt với occurred_at. |
-| actor | Principal thực hiện hành động. | User, workload, client hoặc operator. |
-| subject | Principal/account được đại diện hoặc bị tác động. | Có thể khác actor. |
-| approver | Người/phần tử phê duyệt nếu có. | Lưu approval reference. |
-| target | Đối tượng bị tác động. | Account, credential, session, policy. |
-| action | Hành động và phạm vi. | Ví dụ credential.remove. |
-| result | Kết quả cuối. | Success, denied, failed, pending. |
-| reason_code | Lý do chuẩn hóa. | Không dùng raw exception. |
-| source | Service, client, device hoặc network context. | Theo privacy policy. |
-| tenant_ref | Tenant đã được xác minh. | Không tin giá trị client tự khai. |
-| correlation_id | Liên kết workflow. | Không dùng token/cookie làm ID. |
-| causation_id | Record/event gây ra hành động này. | Hữu ích cho chuỗi workflow. |
-| policy_version | Policy áp dụng. | Hỗ trợ tái dựng quyết định. |
-| change_summary | Tóm tắt thay đổi đã được phép ghi. | Redact giá trị nhạy cảm. |
-| evidence_refs | Tham chiếu record/bằng chứng liên quan. | Không nhúng secret. |
+| `audit_id` | Unique ID of the record. | Used for deduplication and evidence references. |
+| `schema_version` | Structure version. | Manages compatibility. |
+| `event_type` | Action that occurred. | Controlled vocabulary. |
+| `occurred_at` | Action timestamp per source. | UTC, appropriate precision. |
+| `recorded_at` | Timestamp when durably recorded. | Distinguished from `occurred_at`. |
+| `actor` | Principal performing the action. | User, workload, client, or operator. |
+| `subject` | Principal/account represented or affected. | May differ from actor. |
+| `approver` | Approving person/entity if applicable. | Store approval reference. |
+| `target` | Object acted upon. | Account, credential, session, policy. |
+| `action` | Action and scope. | e.g., `credential.remove`. |
+| `result` | Final outcome. | `success`, `denied`, `failed`, `pending`. |
+| `reason_code` | Standardized reason. | Do not use raw exceptions. |
+| `source` | Service, client, device, or network context. | Per privacy policy. |
+| `tenant_ref` | Verified tenant. | Never trust self-asserted client values. |
+| `correlation_id` | Links workflows. | Do not use tokens/cookies as IDs. |
+| `causation_id` | Record/event that caused this action. | Useful for workflow chains. |
+| `policy_version` | Applied policy. | Supports reconstructing decisions. |
+| `change_summary` | Permitted summary of changes. | Redact sensitive values. |
+| `evidence_refs` | References to related records/evidence. | Never embed secrets. |
 
-### Ví dụ JSON
+### JSON example
 
 ~~~json
 {
@@ -198,63 +198,63 @@ Schema nên đủ ổn định để nhiều service ghi cùng ngữ nghĩa.
 }
 ~~~
 
-Ví dụ dùng reference giả và không chứa secret. Trong hệ thống thực tế, subject_ref và target reference cần được bảo vệ theo quyền truy cập và retention.
+This example uses placeholder references and contains no secrets. In real systems, `subject_ref` and target references must be protected by access controls and retention policies.
 
-## 6. Actor, subject, approver và producer
+## 6. Actor, subject, approver, and producer
 
-Audit record phải phân biệt các vai trò.
+Audit records must distinguish these roles.
 
-- **Actor:** principal khởi tạo hoặc thực hiện hành động.
-- **Subject:** account hoặc identity bị tác động, hoặc người mà actor đại diện.
-- **Approver:** principal phê duyệt theo workflow.
-- **Producer:** service ghi record.
-- **Source:** thiết bị, client, network hoặc upstream component.
-- **Target:** resource cụ thể bị thay đổi.
+- **Actor:** the principal initiating or executing the action.
+- **Subject:** the affected account or identity, or whom the actor represents.
+- **Approver:** the principal approving per workflow.
+- **Producer:** the service recording the entry.
+- **Source:** the device, client, network, or upstream component.
+- **Target:** the specific resource being modified.
 
-### Ví dụ: helpdesk recovery
+### Example: helpdesk recovery
 
-Helpdesk operator hỗ trợ học viên khôi phục tài khoản:
+A helpdesk operator assists a learner with account recovery:
 
 - Actor: operator.
-- Subject: học viên.
-- Approver: supervisor nếu policy yêu cầu.
+- Subject: learner.
+- Approver: supervisor if required by policy.
 - Producer: identity administration service.
-- Target: recovery method hoặc authenticator.
-- Source: admin console và managed workstation.
+- Target: recovery method or authenticator.
+- Source: admin console and managed workstation.
 
-Không ghi actor là học viên chỉ vì tài khoản học viên đang được xử lý. Điều này làm sai lệch trách nhiệm và gây khó khăn khi điều tra insider threat.
+Never record the learner as the actor merely because the learner's account is being modified. That distorts accountability and hampers insider-threat investigations.
 
-### Actor không được lấy từ request body
+### Actors must not come from the request body
 
-Không tin trường actor/user ID do browser gửi. Actor phải lấy từ authenticated principal của session/token hoặc workload identity đã xác minh. Nếu gateway truyền actor, backend cần xác thực gateway và bảo đảm header/context không thể bị caller giả mạo.
+Never trust an `actor` or user ID sent by a browser. The actor must come from the verified session/token principal or verified workload identity. If a gateway forwards the actor, the backend must authenticate the gateway and ensure callers cannot spoof headers/context.
 
-## 7. Action, target và thay đổi trước/sau
+## 7. Action, target, and before/after changes
 
-Một record nên mô tả rõ hành động và đối tượng thay đổi.
+Records should clearly state the action and modified object.
 
 ### Action
 
-Dùng verb hoặc action code có vocabulary ổn định:
+Use verbs or action codes from a stable vocabulary:
 
-- create
-- activate
-- link
-- unlink
-- verify
-- enroll
-- remove
-- rotate
-- revoke
-- suspend
-- restore
-- approve
-- deny
-- export
-- change_policy
+- `create`
+- `activate`
+- `link`
+- `unlink`
+- `verify`
+- `enroll`
+- `remove`
+- `rotate`
+- `revoke`
+- `suspend`
+- `restore`
+- `approve`
+- `deny`
+- `export`
+- `change_policy`
 
 ### Target
 
-Target có thể là:
+Targets may include:
 
 - User/account.
 - Credential/authenticator.
@@ -262,60 +262,60 @@ Target có thể là:
 - External identity link.
 - Tenant membership.
 - Role/group.
-- Federation issuer hoặc signing key.
+- Federation issuer or signing key.
 - Authentication policy.
 - Workload/service principal.
 
 ### Before/after
 
-Với thay đổi trạng thái, ghi delta đủ để điều tra. Không sao chép toàn bộ object hoặc record nhạy cảm.
+For state mutations, record enough delta to investigate. Do not copy entire objects or sensitive records.
 
-Ví dụ:
+Examples:
 
-- MFA required: false → true.
-- Account state: active → suspended.
-- Role: learner → instructor.
-- Certificate state: active → revoked.
+- MFA required: `false` → `true`.
+- Account state: `active` → `suspended`.
+- Role: `learner` → `instructor`.
+- Certificate state: `active` → `revoked`.
 
-Không ghi password cũ/mới, private key, OTP seed, recovery code hoặc raw token. Với dữ liệu nhạy cảm, chỉ ghi thuộc tính đã thay đổi và reference có quyền kiểm soát.
+Never log old/new passwords, private keys, OTP seeds, recovery codes, or raw tokens. For sensitive fields, record only the attribute changed and a controlled reference.
 
-## 8. Nguồn có thẩm quyền và provenance
+## 8. Authoritative sources and provenance
 
-Audit record phải được phát ra từ thành phần biết kết quả thực tế và có quyền ghi nhận nó.
+Audit records must be emitted by the component that knows the actual outcome and has authority to record it.
 
-| Hành động | Nguồn có thẩm quyền |
+| Action | Authoritative Source |
 | --- | --- |
-| Password verification | Authentication service sau khi thực hiện verify. |
-| MFA approval | MFA verifier sau khi kiểm tra challenge. |
-| Passkey registration | WebAuthn RP sau khi xác minh ceremony. |
-| OIDC login accepted | RP sau khi kiểm tra callback và token. |
-| Session revoked | Session service/store sau khi commit revoke. |
-| Token grant issued | Authorization Server sau khi phát token. |
-| Role changed | Authorization/identity administration service sau khi commit. |
+| Password verification | Authentication service after performing verification. |
+| MFA approval | MFA verifier after checking the challenge. |
+| Passkey registration | WebAuthn RP after verifying the ceremony. |
+| OIDC login accepted | RP after validating callback and tokens. |
+| Session revoked | Session service/store after committing revocation. |
+| Token grant issued | Authorization Server after issuing the token. |
+| Role changed | Authorization/identity administration service after commit. |
 | DB secret accessed | Secret manager/provider audit. |
-| Audit exported | Audit service sau khi tạo export. |
+| Audit exported | Audit service after generating the export. |
 
-### Requested và completed là hai sự kiện khác nhau
+### Requested and completed are two distinct events
 
-Một admin gửi yêu cầu suspend account chưa có nghĩa account đã bị suspend. Có thể ghi:
+An admin submitting an account suspension request does not mean the account has been suspended. Record separately:
 
-1. account.suspension.requested
-2. account.suspension.approved
-3. account.suspension.completed hoặc account.suspension.failed
+1. `account.suspension.requested`
+2. `account.suspension.approved`
+3. `account.suspension.completed` or `account.suspension.failed`
 
-Điều này giúp phân biệt ý định, phê duyệt và trạng thái cuối.
+This distinguishes intent, approval, and final state.
 
 ### Provenance
 
-Producer identity, service version, environment và nguồn request cần được xác minh. Nếu producer không xác thực hoặc có quyền publish tùy ý, attacker có thể chèn record giả vào audit trail.
+Producer identity, service version, environment, and request source must be verified. If producers are unauthenticated or have overly broad publish rights, attackers can inject forged records into the audit trail.
 
-## 9. Ghi audit nhất quán với transaction
+## 9. Recording audits consistently with transactions
 
-Một thay đổi nghiệp vụ và audit record cần có quan hệ nhất quán. Nếu account đã bị suspend nhưng audit không ghi, điều tra sẽ thiếu bằng chứng. Nếu audit ghi thành công trước khi transaction rollback, record lại mô tả điều chưa xảy ra.
+Business state mutations and audit records must stay consistent. If an account is suspended without an audit record, investigations lack evidence. If an audit succeeds before a transaction rolls back, the record describes something that never occurred.
 
 ### Transactional outbox
 
-Ghi thay đổi nghiệp vụ và audit event vào cùng database transaction, sau đó publisher gửi event tới audit pipeline.
+Write the business mutation and the audit event inside the same database transaction; a publisher then forwards the event to the audit pipeline.
 
 ~~~mermaid
 flowchart TD
@@ -330,41 +330,41 @@ flowchart TD
     A --> V["Integrity verification"]
 ~~~
 
-### Quy tắc
+### Rules
 
-- Nếu nghiệp vụ rollback, audit record completed cũng phải rollback.
-- Nếu commit thành công nhưng publish lỗi, outbox giữ record để retry.
-- Publisher có thể gửi trùng; consumer deduplicate theo audit_id.
-- Không đánh dấu published trước khi broker xác nhận.
-- Có metric cho backlog, retry, dead-letter và delivery lag.
-- Event requested/denied có thể được ghi theo transaction riêng nếu không có state change.
+- If the business transaction rolls back, the `completed` audit record must also roll back.
+- If commit succeeds but publishing fails, the outbox retains the record for retry.
+- Publishers may send duplicates; consumers deduplicate by `audit_id`.
+- Never mark published before broker acknowledgement.
+- Emit metrics for backlog, retries, dead-letters, and delivery lag.
+- `requested`/`denied` events can be recorded in a separate transaction when no state mutation occurs.
 
-Không giả định exactly-once delivery xuyên database, broker và audit store. Thiết kế at-least-once cùng consumer idempotent thường thực tế hơn.
+Never assume exactly-once delivery across database, broker, and audit store. At-least-once delivery paired with idempotent consumers is far more practical.
 
-## 10. Append-only và tamper-evident storage
+## 10. Append-only and tamper-evident storage
 
-Audit trail cần chống sửa hoặc xóa trái phép. Append-only nghĩa là record mới được thêm vào; record cũ không bị sửa trực tiếp trong luồng vận hành bình thường.
+Audit trails must resist unauthorized modification or deletion. Append-only means new records are appended; existing records are never modified in place during normal operations.
 
-### Kiểm soát lưu trữ
+### Storage controls
 
-- Database role ghi audit chỉ được INSERT, không UPDATE/DELETE.
-- Quyền quản trị retention tách khỏi quyền ghi record.
-- Dùng immutable/WORM storage khi yêu cầu.
-- Bật versioning và retention lock theo policy.
-- Mã hóa at rest và bảo vệ encryption key.
-- Backup sang account/region có quyền độc lập.
-- Audit mọi hành động query, export, delete và thay đổi policy.
-- Định kỳ kiểm tra restore và integrity.
+- Database roles writing audits have only `INSERT`, never `UPDATE`/`DELETE`.
+- Retention administration privileges are separated from record writing privileges.
+- Use immutable/WORM storage where required.
+- Enable versioning and retention locks per policy.
+- Encrypt at rest and protect encryption keys.
+- Back up to an account/region with independent permissions.
+- Audit every query, export, delete, and policy change action.
+- Periodically test restores and integrity verification.
 
-Nếu cần sửa thông tin sai, tạo correction record tham chiếu record cũ và giải thích lý do. Không âm thầm ghi đè lịch sử.
+When erroneous data must be corrected, insert a new correction record referencing the old record and explaining why. Never silently overwrite history.
 
-### Append-only không đồng nghĩa không thể bị xóa
+### Append-only does not mean undeletable
 
-Một database user không có DELETE vẫn có thể bị administrator hoặc storage operator xóa ở tầng cao hơn. Cần phân tách quyền, immutable retention, external checkpoint và giám sát hoạt động quản trị.
+A database user without `DELETE` can still be bypassed by higher-level storage operators or administrators. Combine separation of duties, immutable retention, external checkpoints, and administrative monitoring.
 
-## 11. Hash chain và signed checkpoint
+## 11. Hash chains and signed checkpoints
 
-Hash chain liên kết record với record trước để phát hiện thay đổi trong chuỗi.
+A hash chain links each record to its predecessor to detect mid-chain tampering.
 
 ~~~text
 H0 = trusted_initial_anchor
@@ -374,87 +374,87 @@ H3 = HASH(H2 || canonical_record_3)
 ...
 ~~~
 
-Nếu record giữa chuỗi bị sửa, hash tiếp theo sẽ không còn khớp với giá trị đã lưu.
+If a record mid-chain is modified, subsequent hashes fail to match stored values.
 
 ### Canonicalization
 
-Trước khi hash, phải xác định cách serialize ổn định:
+Before hashing, define deterministic serialization:
 
-- Thứ tự field.
-- Encoding UTF-8.
-- Chuẩn hóa timestamp.
-- Cách biểu diễn null/number/string.
-- Quy tắc escape và Unicode normalization nếu cần.
-- Version của canonicalization.
+- Field ordering.
+- UTF-8 encoding.
+- Timestamp normalization.
+- Representation of null/number/string types.
+- Escaping rules and Unicode normalization if needed.
+- Canonicalization version.
 
-Nếu cùng record có hai cách serialize khác nhau, hash sẽ khác dù nội dung logic giống nhau.
+If the same logical record serializes two ways, hashes will diverge despite identical logical contents.
 
-### Signed checkpoint
+### Signed checkpoints
 
-Có thể ký hash đầu/cuối của batch bằng signing key được bảo vệ trong KMS/HSM, rồi lưu checkpoint ở hệ thống độc lập hoặc archive có retention lock.
+You can sign the start/end hash of a batch using a signing key protected inside KMS/HSM, then store the checkpoint in an independent system or retention-locked archive.
 
-### Giới hạn
+### Limitations
 
-Hash chain không tự chứng minh event đã đầy đủ. Nếu attacker xóa record và có quyền tính lại toàn bộ chain cùng anchor, chuỗi mới vẫn có thể hợp lệ. Cần external anchoring, separation of duties, immutable backup và kiểm tra sequence/gap để tăng khả năng phát hiện.
+Hash chains alone do not prove event completeness. If an attacker deletes records and controls enough permissions to recompute the entire chain from the anchor, the new chain will still validate. Combine external anchoring, separation of duties, immutable backups, and sequence/gap checks to strengthen tamper detection.
 
-Chữ ký checkpoint chứng minh holder của signing key đã ký digest; không chứng minh nội dung nghiệp vụ là đúng nếu producer ban đầu phát dữ liệu sai.
+A checkpoint signature proves the holder of the signing key signed that digest; it does not prove the business facts are true if the original producer emitted false data.
 
-## 12. Chain of custody và bảo toàn bằng chứng
+## 12. Chain of custody and evidence preservation
 
-Khi audit record được dùng trong điều tra hoặc quy trình pháp lý, cần bảo đảm bằng chứng không bị thay đổi ngoài kiểm soát.
+When audit records serve investigations or legal proceedings, ensure evidence is not altered out of control.
 
-### Các bước
+### Steps
 
-1. Xác định phạm vi và nguồn dữ liệu.
-2. Ghi người thu thập, thời điểm và quyền được sử dụng.
-3. Tạo bản export có định dạng và manifest rõ.
-4. Tính hash cho file/batch export.
-5. Lưu bản gốc ở nơi chỉ đọc/immutable.
-6. Ghi mọi lần copy, transfer, access và analysis.
-7. Giữ timezone, schema version và mapping tài liệu.
-8. Ghi công cụ và phiên bản dùng để parse/verify.
-9. Phân biệt bản gốc, bản đã redact và bản phân tích.
-10. Ghi người nhận và lý do chia sẻ.
+1. Define the scope and data sources.
+2. Record who collected the data, when, and under what authorization.
+3. Produce an export with an explicit format and manifest.
+4. Compute hashes over exported files/batches.
+5. Store originals in read-only/immutable storage.
+6. Log every copy, transfer, access, and analysis.
+7. Retain timezone, schema version, and documented mappings.
+8. Record tools and versions used for parsing/verification.
+9. Distinguish originals, redacted copies, and analytical derivatives.
+10. Record recipients and the rationale for sharing.
 
-Không chỉnh sửa trực tiếp bản gốc để ẩn PII. Tạo bản sao đã redact, giữ reference và audit việc tạo bản sao.
+Never modify originals directly to mask PII. Produce a redacted copy, preserve references, and audit creation of the copy.
 
-### Evidence reference
+### Evidence references
 
-Ticket hoặc incident report nên tham chiếu audit_id, time range và export manifest. Không copy token, password hoặc raw assertion vào ticket để “giữ bằng chứng”.
+Tickets or incident reports should reference `audit_id`, time ranges, and export manifests. Never copy tokens, passwords, or raw assertions into tickets to “preserve evidence”.
 
-## 13. Timestamp, ordering và correlation
+## 13. Timestamps, ordering, and correlation
 
-Audit timeline cần xử lý đồng hồ lệch và event đến muộn.
+Audit timelines must handle clock skew and late-arriving events.
 
-### Thời gian
+### Time
 
-- Dùng UTC và timestamp có timezone.
-- Ghi occurred_at và recorded_at riêng.
-- Đồng bộ đồng hồ của service, database và collector.
-- Ghi nhận clock skew khi vượt ngưỡng.
-- Không chỉ dựa timestamp để kết luận thứ tự khi hai máy lệch giờ.
+- Use UTC and timezone-aware timestamps.
+- Record `occurred_at` and `recorded_at` separately.
+- Synchronize clocks across services, databases, and collectors.
+- Log clock skew when thresholds are exceeded.
+- Never rely on timestamps alone to determine order across machines with skewed clocks.
 
 ### Ordering
 
-Có thể dùng sequence number theo account, session hoặc aggregate. Nếu hệ thống không bảo đảm thứ tự toàn cục, tài liệu phải nêu rõ phạm vi ordering.
+Use sequence numbers scoped per account, session, or aggregate. If the system does not guarantee global ordering, document the exact ordering scope.
 
 ### Correlation
 
-Dùng correlation_id/interaction_id để nối:
+Use `correlation_id`/`interaction_id` to link:
 
 - Login transaction.
 - MFA challenge.
 - OIDC/SAML callback.
 - Session creation.
 - Token issuance.
-- Privileged action.
-- Recovery workflow.
+- Privileged actions.
+- Recovery workflows.
 
-Không dùng session cookie, access token hoặc authorization code làm correlation ID. Dùng reference đã bảo vệ hoặc identifier ngẫu nhiên không mang quyền truy cập.
+Never use session cookies, access tokens, or authorization codes as correlation IDs. Use protected references or random identifiers conferring no access rights.
 
-## 14. Audit pipeline và ranh giới tin cậy
+## 14. Audit pipeline and trust boundaries
 
-Audit data có thể đi qua nhiều thành phần trước khi lưu trữ.
+Audit data traverses multiple components before reaching long-term storage.
 
 ~~~mermaid
 flowchart LR
@@ -467,168 +467,168 @@ flowchart LR
     Q --> SIEM["SIEM / investigation"]
 ~~~
 
-### Kiểm soát từng hop
+### Per-hop controls
 
-- Producer xác thực bằng workload identity/mTLS.
-- Broker ACL giới hạn producer theo topic và tenant.
-- Collector xác minh schema, producer và payload size.
-- Normalization không được thay đổi ngữ nghĩa hoặc xóa evidence quan trọng.
-- Audit store tách quyền append, query, export và administration.
-- Integrity verifier chạy độc lập với writer.
-- SIEM nhận dữ liệu theo quyền read-only.
-- Dead-letter queue được bảo vệ và có quy trình xử lý.
+- Producers authenticate via workload identity/mTLS.
+- Broker ACLs restrict producers by topic and tenant.
+- Collectors verify schemas, producers, and payload sizes.
+- Normalization must never alter semantics or drop vital evidence.
+- Audit stores separate append, query, export, and administration permissions.
+- Integrity verifiers run independently of writers.
+- SIEMs consume data with read-only access.
+- Dead-letter queues are secured and have an operational triage process.
 
 ### Tenant isolation
 
-Tenant context phải do nguồn tin cậy xác định và được kiểm tra tại ingestion. Không cho consumer hoặc analyst tenant A query record tenant B nếu không có quyền cross-tenant được phê duyệt.
+Tenant context must come from trusted sources and be verified at ingestion. Never permit tenant A consumers or analysts to query tenant B records without approved cross-tenant authorization.
 
-## 15. Privacy và data minimization
+## 15. Privacy and data minimization
 
-Audit trail cần đủ chi tiết để điều tra nhưng không nên trở thành kho chứa credential hoặc hồ sơ cá nhân không giới hạn.
+Audit trails need sufficient detail for investigations without becoming repositories for credentials or unbounded personal profiles.
 
-### Không ghi
+### Do not record
 
-- Password hoặc password hash nếu không cần thiết cho mục đích audit.
-- OTP, TOTP seed, recovery code.
-- Session cookie, access token, refresh token.
-- Authorization code, PKCE verifier.
-- Private key, client secret hoặc DB password.
-- Raw request body chứa credential.
-- Full assertion/token nếu chỉ cần issuer, subject reference và result.
+- Passwords or password hashes unless strictly required for a specific audit purpose.
+- OTPs, TOTP seeds, or recovery codes.
+- Session cookies, access tokens, or refresh tokens.
+- Authorization codes or PKCE verifiers.
+- Private keys, client secrets, or DB passwords.
+- Raw request bodies containing credentials.
+- Full assertions/tokens when issuer, subject reference, and outcome suffice.
 
-### Dữ liệu cần cân nhắc
+### Data requiring consideration
 
-- Email, phone và username.
-- IP address, geolocation và device fingerprint.
-- Role, group và tenant membership.
-- Authentication assurance và risk signal.
-- Admin/operator identifier.
-- Nội dung before/after của profile.
+- Email, phone number, and username.
+- IP address, geolocation, and device fingerprint.
+- Role, group, and tenant membership.
+- Authentication assurance and risk signals.
+- Admin/operator identifiers.
+- Profile before/after contents.
 
-Chỉ ghi dữ liệu cần cho mục đích audit. Có thể dùng subject reference, HMAC pseudonym hoặc identifier nội bộ; hash email không key vẫn dễ bị dò dictionary.
+Record only data necessary for audit purposes. Use subject references, HMAC pseudonyms, or internal identifiers; unkeyed email hashes remain vulnerable to dictionary attacks.
 
-### Redaction và access
+### Redaction and access
 
-- Redact ở nguồn trước khi ghi.
-- Giới hạn field allowlist.
-- Có test scan secret trong event.
-- Kiểm soát quyền query/export.
-- Ghi audit mọi lần truy cập audit data.
-- Dùng bản export đã redact cho chia sẻ.
-- Có retention và deletion policy rõ.
+- Redact at the source prior to emission.
+- Enforce field allowlists.
+- Run automated tests scanning events for secrets.
+- Restrict query/export permissions.
+- Audit every access to audit data.
+- Share redacted exports when external distribution is required.
+- Enforce explicit retention and deletion policies.
 
-Pseudonymization không phải anonymization nếu tổ chức vẫn có thể liên kết reference với người dùng.
+Pseudonymization is not anonymization if the organization can still link references back to users.
 
-## 16. Retention, legal hold và lifecycle
+## 16. Retention, legal hold, and lifecycle
 
-Retention phụ thuộc mục đích, rủi ro, hợp đồng và nghĩa vụ pháp lý. Không có một thời hạn đúng cho mọi event.
+Retention depends on purpose, risk, contracts, and legal mandates. No single duration fits all event types.
 
-### Phân lớp
+### Tiers
 
-- Hot: truy vấn nhanh và phát hiện gần thời gian thực.
-- Warm: điều tra và audit định kỳ.
-- Archive: lưu dài hạn, ít truy cập, có integrity protection.
-- Expired: hết retention hoặc được xử lý theo yêu cầu hợp lệ.
+- Hot: fast querying and near-real-time detection.
+- Warm: periodic investigations and audits.
+- Archive: long-term, infrequent access with integrity protections.
+- Expired: past retention or disposed per valid request.
 
-### Policy cần quy định
+### Policies should define
 
-- Event family nào được giữ.
-- Retention duration và lý do.
-- Ai có quyền đọc/export.
-- Legal hold áp dụng thế nào.
-- Backup/replica có cùng lifecycle hay không.
-- Xóa an toàn khi hết hạn.
-- Xử lý yêu cầu xóa/correction dữ liệu cá nhân.
-- Cách giữ integrity khi archive hoặc migrate storage.
+- Which event families are retained.
+- Retention duration and rationale.
+- Who may read/export.
+- How legal holds apply.
+- Whether backups/replicas follow the same lifecycle.
+- Secure deletion procedures upon expiry.
+- Handling of personal data deletion/correction requests.
+- Preserving integrity across archival or storage migrations.
 
-Legal hold phải có owner, phạm vi, thời điểm bắt đầu/kết thúc và audit trail. Không dùng legal hold như lý do giữ mọi dữ liệu vô thời hạn.
+Legal holds require an owner, scope, start/end dates, and an audit trail. Never use legal hold as an excuse to retain everything indefinitely.
 
-## 17. Quyền truy cập audit và audit chính audit
+## 17. Audit access permissions and auditing the audit
 
-Audit trail có thể chứa dữ liệu nhạy cảm và bằng chứng về hoạt động nội bộ. Quyền đọc nó cần được kiểm soát.
+Audit trails contain sensitive data and evidence of internal activity. Read permissions must be strictly governed.
 
-### Tách vai trò
+### Separation of roles
 
-| Vai trò | Quyền gợi ý |
+| Role | Suggested Permissions |
 | --- | --- |
-| Audit writer | Append record, không sửa/xóa record cũ. |
-| SOC analyst | Query event theo phạm vi điều tra. |
-| Auditor | Read-only theo scope được phê duyệt. |
-| Export operator | Tạo export theo approval và purpose. |
-| Retention administrator | Quản lý lifecycle, không sửa nội dung nghiệp vụ. |
-| Storage administrator | Vận hành storage, không tự ý đọc nội dung nếu có thể tách. |
-| Integrity verifier | Kiểm tra hash/signature độc lập. |
+| Audit writer | Append records only; cannot modify/delete old records. |
+| SOC analyst | Query events within investigative scope. |
+| Auditor | Read-only within approved scope. |
+| Export operator | Generate exports under approval and purpose. |
+| Retention administrator | Manage lifecycle without altering business contents. |
+| Storage administrator | Operate storage without casually reading contents where separable. |
+| Integrity verifier | Independently verify hashes/signatures. |
 
-### Ghi nhận việc đọc audit
+### Auditing audit access
 
-Các hành động sau cũng cần audit:
+These actions must also be audited:
 
-- Search/query audit.
-- Export/download.
-- Thay đổi query scope hoặc retention.
-- Cấp quyền analyst/auditor.
-- Thay signing key hoặc integrity configuration.
-- Xóa theo retention/legal hold.
-- Truy cập break-glass.
+- Audit searches/queries.
+- Exports/downloads.
+- Changes to query scopes or retention.
+- Granting analyst/auditor permissions.
+- Rotating signing keys or altering integrity configs.
+- Deletions under retention/legal hold.
+- Break-glass accesses.
 
-Nếu audit reader có thể đọc dữ liệu của mọi người mà không để lại dấu vết, audit system trở thành điểm mù và insider risk.
+If audit readers can query everyone's data without leaving a trace, the audit system becomes a blind spot and an insider risk.
 
-## 18. Review và detection dựa trên audit trail
+## 18. Reviews and detections based on the audit trail
 
-Audit trail hỗ trợ cả điều tra sau sự cố và phát hiện sớm.
+Audit trails support both post-incident forensics and proactive detection.
 
-### Hành động cần review định kỳ
+### Actions requiring periodic review
 
-- Admin thay đổi MFA, password hoặc recovery policy.
-- Thêm/bỏ trusted issuer hoặc signing key.
-- Cấp quyền đặc biệt hoặc cross-tenant role.
-- Helpdesk reset authenticator.
-- Account merge hoặc identity link/unlink.
-- Break-glass và impersonation.
-- Bulk export user/session/audit data.
-- Thay đổi retention hoặc audit configuration.
-- Workload credential issue/revoke.
-- Audit query/export ngoài baseline.
+- Admins altering MFA, password, or recovery policies.
+- Adding/removing trusted issuers or signing keys.
+- Granting special privileges or cross-tenant roles.
+- Helpdesk authenticator resets.
+- Account merges or identity links/unlinks.
+- Break-glass and impersonation usage.
+- Bulk exports of user/session/audit data.
+- Changes to retention or audit configurations.
+- Workload credential issuance/revocation.
+- Audit queries/exports outside baseline.
 
-### Detection pattern
+### Detection patterns
 
-| Pattern | Audit evidence liên quan | Hành động |
+| Pattern | Related Audit Evidence | Action |
 | --- | --- | --- |
-| MFA removed rồi login mới | Authenticator removal, login, session created. | Review account takeover risk. |
-| Recovery channel changed rồi password reset | Recovery method update, reset completed. | Step-up/revoke session theo policy. |
-| Privilege escalation | Role/grant change, approval, admin action. | Alert và xác minh approval. |
-| Cross-tenant access | Actor, tenant, target resource, decision. | Deny và điều tra mapping. |
-| Break-glass use | Emergency access start/end, commands/actions. | Review sau sự cố bắt buộc. |
-| Audit export bất thường | Query/export actor, scope, volume. | Alert, suspend export nếu cần. |
-| Revoked identity vẫn hoạt động | Revoke record và downstream access event. | Tìm propagation gap. |
+| MFA removed followed by new login | Authenticator removal, login, session created. | Review account takeover risk. |
+| Recovery channel changed then password reset | Recovery method update, reset completed. | Step-up/revoke sessions per policy. |
+| Privilege escalation | Role/grant change, approval, admin action. | Alert and verify approval. |
+| Cross-tenant access | Actor, tenant, target resource, decision. | Deny and investigate mapping. |
+| Break-glass use | Emergency access start/end, commands/actions. | Mandatory post-incident review. |
+| Unusual audit export | Query/export actor, scope, volume. | Alert, suspend export if needed. |
+| Revoked identity still active | Revoke record and downstream access event. | Locate propagation gap. |
 
-Detection là tín hiệu cần xác minh; không nên tự động kết luận sai phạm chỉ từ một event.
+Detections are signals requiring verification; never automatically conclude wrongdoing from a single event.
 
-## 19. Forensic timeline và incident response
+## 19. Forensic timelines and incident response
 
-Audit trail giúp dựng timeline và phạm vi ảnh hưởng khi có account takeover, insider misuse hoặc credential compromise.
+Audit trails enable timeline reconstruction and impact scoping during account takeovers, insider misuse, or credential compromises.
 
-### Quy trình điều tra
+### Investigation workflow
 
-1. Xác định alert/incident ID, account, tenant và khoảng thời gian.
-2. Thu thập audit record từ IdP, RP, session, token, admin và downstream service.
-3. Xác minh producer, schema, timestamp và integrity.
-4. Nối actor, subject, target, correlation và causation.
-5. Dựng timeline, đánh dấu event đến muộn hoặc thiếu.
-6. Xác định credential, session, token, role và resource bị ảnh hưởng.
-7. Preserve evidence và ghi chain of custody.
-8. Contain: revoke session/token/grant, disable identity hoặc workload theo policy.
-9. Kiểm tra dữ liệu đã đọc/sửa/xuất và thay đổi policy.
-10. Recover và theo dõi hành vi sau containment.
-11. Ghi residual risk, quyết định và bài học.
+1. Identify the alert/incident ID, account, tenant, and time range.
+2. Collect audit records from IdP, RP, session, token, admin, and downstream services.
+3. Verify producers, schemas, timestamps, and integrity.
+4. Link actor, subject, target, correlation, and causation.
+5. Reconstruct the timeline, flagging late or missing events.
+6. Identify affected credentials, sessions, tokens, roles, and resources.
+7. Preserve evidence and record chain of custody.
+8. Contain: revoke sessions/tokens/grants, disable identities or workloads per policy.
+9. Inspect read/modified/exported data and policy changes.
+10. Recover and monitor post-containment behavior.
+11. Document residual risk, decisions, and lessons learned.
 
-### Không suy diễn vượt bằng chứng
+### Do not extrapolate beyond evidence
 
-Audit record cho biết hệ thống đã ghi nhận một hành động theo identity và nguồn tại thời điểm đó. Nó không tự chứng minh ai ngồi trước thiết bị hoặc ý định của họ. Ghi rõ điều gì được quan sát, điều gì suy luận và điều gì chưa xác định.
+An audit record proves the system recorded an action attributed to that identity and source at that timestamp. It does not prove who physically sat at the keyboard or their intent. Clearly distinguish what was directly observed, what is inferred, and what remains undetermined.
 
-## 20. Java: mô hình audit record
+## 20. Java: audit record model
 
-Dùng type rõ và allowlist field để tránh vô tình serialize toàn bộ request hoặc credential object.
+Use explicit types and field allowlists to prevent accidentally serializing entire requests or credential objects.
 
 ~~~java
 import java.time.Instant;
@@ -681,11 +681,11 @@ public record AuditRecord(
 }
 ~~~
 
-Record chỉ minh họa. Production cần phân biệt occurredAt và recordedAt thực tế, validate actor/subject từ trusted context, schema versioning, redaction, producer identity và persistence bền vững. Không cho client tự truyền actorRef hoặc result.
+This record is illustrative only. Production requires separating real `occurredAt` and `recordedAt`, validating `actor`/`subject` from trusted contexts, schema versioning, redaction, producer identity, and durable persistence. Never permit clients to supply `actorRef` or `result`.
 
 ## 21. Java/SQL: transactional outbox
 
-Ví dụ bảng PostgreSQL cho outbox:
+Example PostgreSQL outbox table:
 
 ~~~sql
 CREATE TABLE audit_outbox (
@@ -704,7 +704,7 @@ CREATE INDEX audit_outbox_pending_idx
     WHERE published_at IS NULL;
 ~~~
 
-Bảng này là hàng đợi phát hành tạm thời; audit store cuối cùng cần policy append-only và integrity riêng. Payload phải được tạo từ allowlist field, không serialize HTTP request.
+This table acts as a temporary publishing queue; the final audit store needs its own append-only and integrity policies. Payloads must be constructed from allowlisted fields, never serialized HTTP requests.
 
 ~~~java
 @Transactional
@@ -731,191 +731,191 @@ public void revokeAuthenticator(
 }
 ~~~
 
-Ví dụ dùng abstraction repository để minh họa. Thay đổi credential state và insert outbox phải nằm trong cùng transaction. Publisher gửi record sau commit; consumer deduplicate theo audit_id.
+The example uses repository abstractions for illustration. Credential state updates and outbox inserts must reside in the same transaction. The publisher dispatches records post-commit; consumers deduplicate by `audit_id`.
 
-## 22. Failure mode và resilience
+## 22. Failure modes and resilience
 
-Audit system cũng có thể lỗi. Phải phân loại mức quan trọng của hành động và định nghĩa behavior khi audit store unavailable.
+Audit systems can fail as well. Classify action criticality and define behavior when the audit store is unavailable.
 
 ### Failure cases
 
-- Database transaction commit nhưng publisher dừng.
-- Broker nhận message nhưng acknowledgement bị mất.
-- Audit store đầy hoặc không ghi được.
-- Schema version mới chưa được consumer hỗ trợ.
+- Database transaction commits, then the publisher stops.
+- Broker receives the message, but the acknowledgement is lost.
+- Audit store is full or unwritable.
+- New schema version unsupported by consumers.
 - Signing key/checkpoint service unavailable.
-- Collector nhận event trễ hoặc sai thứ tự.
+- Collector receives events late or out of order.
 - Storage replication lag.
-- Integrity verification phát hiện gap.
-- Clock synchronization lỗi.
-- Audit export bị timeout giữa chừng.
+- Integrity verification detects a gap.
+- Clock synchronization fails.
+- Audit export times out mid-flight.
 
-### Chính sách
+### Policies
 
-- Audit-critical state change nên dùng outbox hoặc durable local queue.
-- Không báo action completed nếu state chưa commit.
-- Retry có backoff và giới hạn; dead-letter có owner.
-- Consumer idempotent theo audit_id.
-- Có alert cho backlog, gap, drop và integrity failure.
-- Hành động đặc quyền có thể fail closed hoặc chờ durable audit theo policy.
-- Metrics/debug telemetry có thể degrade riêng, không nhất thiết làm login thất bại.
-- Có backup/restore và reconciliation.
+- Audit-critical state changes should use an outbox or durable local queue.
+- Never report an action completed if state has not committed.
+- Retries with backoff and bounds; dead-letter queues with owners.
+- Consumers idempotent by `audit_id`.
+- Alerts for backlogs, gaps, drops, and integrity failures.
+- Privileged actions may fail closed or wait for durable audit per policy.
+- Metrics/debug telemetry may degrade independently without breaking logins.
+- Maintain backups/restores and reconciliation.
 
-Không âm thầm bỏ audit record quan trọng để duy trì availability mà không phát hiện hoặc cảnh báo.
+Never silently discard critical audit records to preserve availability without detection or alerting.
 
-## 23. Các lỗi thiết kế thường gặp
+## 23. Common design mistakes
 
-| Lỗi | Hậu quả | Biện pháp |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ ghi “success/failure” | Không biết actor, target hoặc policy. | Schema actor/action/target/result. |
-| Dùng debug log làm audit | Log có thể bị rotate, sampling hoặc sửa. | Audit store và retention riêng. |
-| Ghi sau khi trả success | Record có thể mất nếu process crash. | Transactional outbox/durable write. |
-| Ghi trước khi commit | Audit mô tả thay đổi chưa xảy ra. | Commit state và outbox cùng transaction. |
-| Actor do client khai | Có thể giả mạo người thực hiện. | Trusted principal từ session/token/workload. |
-| Lưu raw token/password | Audit leak trở thành credential compromise. | Allowlist, redaction và reference. |
-| Một admin vừa ghi vừa xóa audit | Có thể che dấu hành động. | Separation of duties, WORM và external checkpoint. |
-| Hash chain không external anchor | Attacker có thể tính lại chuỗi. | Signed checkpoint và anchor độc lập. |
-| Không có event ID | Duplicate khó nhận diện. | ID duy nhất và idempotent consumer. |
-| Chỉ dùng timestamp | Clock skew làm sai timeline. | occurred_at, recorded_at, sequence và correlation. |
-| Không audit việc đọc/export | Insider có thể truy cập dữ liệu mà không dấu vết. | Audit query/export/permission change. |
-| Retention vô hạn | Tăng privacy risk và chi phí. | Retention theo purpose và legal policy. |
-| Before/after quá chi tiết | Lộ PII/secret trong history. | Change summary và data minimization. |
-| Không kiểm tra completeness | Event gap không được phát hiện. | Sequence/gap monitoring và reconciliation. |
-| Gộp actor với subject | Quy trách nhiệm sai. | Model role riêng. |
-| Không version schema | Consumer hiểu sai record mới. | Schema version và contract test. |
+| Recording only “success/failure” | Unknown actor, target, or policy. | Schema with actor/action/target/result. |
+| Using debug logs for auditing | Logs get rotated, sampled, or edited. | Dedicated audit store and retention. |
+| Writing after returning success | Records lost if process crashes. | Transactional outbox/durable writes. |
+| Writing before commit | Audit describes changes that rolled back. | Commit state and outbox in one transaction. |
+| Client-supplied actor | Perpetrators can spoof identities. | Trusted principal from session/token/workload. |
+| Storing raw tokens/passwords | Audit leaks cause credential compromise. | Allowlists, redaction, and references. |
+| Same admin writes and deletes audits | Can cover up malicious actions. | Separation of duties, WORM, external checkpoints. |
+| Hash chain without external anchor | Attackers can recompute the chain. | Signed checkpoints and independent anchors. |
+| Missing event IDs | Duplicates hard to identify. | Unique IDs and idempotent consumers. |
+| Relying solely on timestamps | Clock skew distorts timelines. | `occurred_at`, `recorded_at`, sequences, correlation. |
+| Not auditing reads/exports | Insiders access data untracked. | Audit queries/exports/permission changes. |
+| Indefinite retention | Increases privacy risk and costs. | Purpose-bound and legal retention policies. |
+| Overly detailed before/after diffs | Exposes PII/secrets in history. | Change summaries and data minimization. |
+| Not checking completeness | Event gaps go undetected. | Sequence/gap monitoring and reconciliation. |
+| Merging actor with subject | Misattributes accountability. | Model distinct roles. |
+| Unversioned schemas | Consumers misparse new records. | Schema versioning and contract tests. |
 
-## 24. Ví dụ thực tế: Learning Platform
+## 24. Practical example: Learning Platform
 
-Learning Platform có IdP của trường, Learning Portal, Session Service, Enrollment API, Staff Console và Audit Pipeline.
+The Learning Platform runs a school IdP, Learning Portal, Session Service, Enrollment API, Staff Console, and Audit Pipeline.
 
-### Admin reset authenticator
+### Admin resetting an authenticator
 
-1. Staff operator đăng nhập qua IdP và MFA.
-2. Staff Console gửi yêu cầu reset authenticator cho học viên.
-3. Identity Administration xác minh role, tenant, approval và reason.
-4. Service revoke authenticator và commit trạng thái.
-5. Transactional outbox ghi audit record trong cùng transaction.
-6. Publisher gửi record tới Audit Pipeline.
-7. Audit Store lưu append-only và cập nhật integrity checkpoint.
-8. SOC có thể query theo actor, subject, tenant và correlation ID.
+1. A staff operator signs in via IdP and MFA.
+2. Staff Console submits a request to reset a learner's authenticator.
+3. Identity Administration verifies role, tenant, approval, and reason.
+4. The service revokes the authenticator and commits state.
+5. The transactional outbox inserts the audit record in the same transaction.
+6. The publisher sends the record to the Audit Pipeline.
+7. The Audit Store persists it append-only and updates the integrity checkpoint.
+8. SOC can query by actor, subject, tenant, and correlation ID.
 
-### Điều tra account takeover
+### Investigating account takeover
 
-Học viên báo có người lạ truy cập. Điều tra viên tìm thấy:
+A learner reports unauthorized access. Investigators find:
 
-- Login failure từ nhiều nguồn.
-- Login success sau một lần MFA approval.
-- Passkey mới được thêm.
-- Session mới được tạo.
-- Recovery email thay đổi.
-- Export dữ liệu sau đó.
+- Login failures from multiple sources.
+- Login success following an MFA approval.
+- A new passkey added.
+- A new session created.
+- Recovery email changed.
+- Subsequent data export.
 
-Audit trail giúp nối các hành động theo subject, session reference và interaction. Team xác minh actor/source của passkey enrollment, revoke session và authenticator theo policy, rồi đánh giá dữ liệu đã export.
+The audit trail links these actions via subject, session reference, and interaction ID. The team verifies the enrollment event's actor/source, revokes sessions and authenticators per policy, and assesses exported data.
 
-### Audit export bất thường
+### Unusual audit export
 
-Một analyst tải lượng lớn audit records ngoài phạm vi incident. Hệ thống ghi audit query/export, alert theo volume và yêu cầu approval bổ sung. Quyền đọc audit cũng được kiểm toán như quyền quản trị identity.
+An analyst downloads a large batch of audit records outside any active incident scope. The system logs the audit query/export, fires a volume alert, and requires additional approval. Audit read access is audited just like identity administration.
 
-## 25. Kiểm thử audit trail
+## 25. Testing the audit trail
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Login success | Đăng nhập bằng fixture hợp lệ. | Có record actor, subject, method, outcome và correlation. |
-| Login failure | Dùng credential test sai. | Có record failure, không có password. |
-| MFA change | Thêm/gỡ authenticator. | Actor, subject, target và result chính xác. |
-| Recovery admin | Operator reset recovery method. | Operator là actor, user là subject; approval được tham chiếu. |
-| Role change | Thay role/tenant membership. | Before/after summary, actor và policy version được ghi. |
-| Failed transaction | Rollback thay đổi identity. | Không có audit record completed giả. |
-| Outbox retry | Ngắt broker sau commit. | Outbox giữ record và publisher retry. |
-| Duplicate publish | Publish cùng audit_id hai lần. | Consumer deduplicate hoặc idempotent. |
-| Ordering | Gửi record đến muộn. | Timeline dùng sequence/correlation; không ghi đè state mới. |
-| Actor spoofing | Gửi actorRef giả trong request body. | Audit lấy actor từ trusted principal. |
-| Producer spoofing | Publish từ workload không được phép. | Broker/collector từ chối. |
-| Tenant spoofing | Gửi tenant khác với trusted context. | Record không bị gắn tenant giả; request bị deny khi cần. |
-| Secret scan | Quét payload, log và outbox. | Không có password, OTP, token, cookie hoặc private key. |
-| PII review | Kiểm tra email/IP/device fields. | Chỉ lưu trường cần thiết, có bảo vệ. |
-| Tamper test | Sửa record trong test store. | Integrity verifier phát hiện mismatch. |
-| Deletion attempt | Writer role thử UPDATE/DELETE. | DB/storage từ chối. |
-| Admin separation | Storage admin thử sửa audit content. | Không có quyền hoặc hành động được phát hiện qua independent control. |
-| Checkpoint verification | Sửa batch sau khi ký checkpoint. | Signature/hash verification thất bại. |
-| Missing record | Bỏ một sequence trong test stream. | Gap monitoring cảnh báo. |
-| Export audit | Analyst export theo scope được cấp. | Export được audit, manifest/hash được tạo. |
-| Unauthorized query | Tenant analyst query tenant khác. | Access bị từ chối và có audit event. |
-| Retention expiry | Chạy policy trên fixture hết hạn. | Dữ liệu được xử lý theo policy; legal hold được tôn trọng. |
-| Legal hold | Đặt hold trên fixture. | Record không bị xóa trong thời gian hold. |
-| Clock skew | Mô phỏng lệch đồng hồ. | occurred_at/recorded_at phân biệt và skew được cảnh báo. |
-| Storage outage | Làm audit store unavailable. | Outbox/durable queue giữ record; hành động nhạy cảm theo fail policy. |
-| Incident timeline | Tạo chuỗi login, MFA, session và recovery test. | Có thể dựng timeline qua correlation và evidence references. |
-| Audit-of-audit | Query/export/change retention. | Hành động truy cập audit cũng được ghi nhận. |
+| Login success | Log in with valid test fixtures. | Record includes actor, subject, method, outcome, and correlation. |
+| Login failure | Use invalid test credentials. | Failure record emitted without password. |
+| MFA change | Add/remove an authenticator. | Actor, subject, target, and outcome accurate. |
+| Recovery admin | Operator resets a recovery method. | Operator is actor, user is subject; approval referenced. |
+| Role change | Alter role/tenant membership. | Before/after summary, actor, and policy version logged. |
+| Failed transaction | Roll back an identity change. | No bogus `completed` audit record created. |
+| Outbox retry | Disconnect broker post-commit. | Outbox retains record and publisher retries. |
+| Duplicate publish | Publish same `audit_id` twice. | Consumer deduplicates or handles idempotently. |
+| Ordering | Deliver an out-of-order late record. | Timeline uses sequence/correlation; does not overwrite newer state. |
+| Actor spoofing | Send forged `actorRef` in request body. | Audit takes actor from trusted principal. |
+| Producer spoofing | Publish from unauthorized workload. | Broker/collector rejects. |
+| Tenant spoofing | Send tenant differing from trusted context. | Record never tagged with forged tenant; request denied as needed. |
+| Secret scan | Scan payloads, logs, and outbox. | No passwords, OTPs, tokens, cookies, or private keys. |
+| PII review | Inspect email/IP/device fields. | Only required fields stored with protections. |
+| Tamper test | Alter a record in test store. | Integrity verifier flags mismatch. |
+| Deletion attempt | Writer role attempts `UPDATE`/`DELETE`. | DB/storage denies. |
+| Admin separation | Storage admin attempts to alter audit content. | Lacks permissions or detected via independent controls. |
+| Checkpoint verification | Modify batch after signing checkpoint. | Signature/hash verification fails. |
+| Missing record | Drop one sequence entry in test stream. | Gap monitoring alerts. |
+| Export audit | Analyst exports within granted scope. | Export audited; manifest/hash generated. |
+| Unauthorized query | Tenant analyst queries another tenant. | Access denied and audit event emitted. |
+| Retention expiry | Execute policy on expired fixtures. | Data processed per policy; legal holds honored. |
+| Legal hold | Place hold on test fixture. | Record retained while hold is active. |
+| Clock skew | Simulate clock drift. | `occurred_at`/`recorded_at` separated and skew alerted. |
+| Storage outage | Make audit store unavailable. | Outbox/durable queue holds records; sensitive actions obey fail policy. |
+| Incident timeline | Generate test login, MFA, session, and recovery chain. | Timeline reconstructible via correlation and evidence refs. |
+| Audit-of-audit | Query/export/change retention. | Audit access actions themselves are logged. |
 
-## 26. Checklist triển khai
+## 26. Implementation checklist
 
-- [ ] Đã xác định hành động identity/authentication cần audit.
-- [ ] Audit record có schema version, ID, actor, subject, action, target và result.
-- [ ] Actor, subject, approver, producer và source được phân biệt.
-- [ ] Actor/tenant được lấy từ trusted context, không từ payload tự khai.
-- [ ] Record được phát ra từ service có thẩm quyền sau khi biết kết quả.
-- [ ] State change và audit outbox nhất quán transaction.
-- [ ] Delivery retry, duplicate, late event và dead-letter được xử lý.
-- [ ] Audit store append-only; correction tạo record mới.
-- [ ] Hash/signature/checkpoint được bảo vệ bằng quyền và key độc lập.
-- [ ] Có kiểm tra gap/completeness và integrity định kỳ.
-- [ ] Chain of custody được ghi khi export bằng chứng.
-- [ ] Không ghi password, OTP, token, cookie, recovery code hoặc private key.
-- [ ] PII được tối thiểu hóa, pseudonymize và có retention.
-- [ ] Query/export/delete/retention change đều được audit.
-- [ ] Quyền writer, analyst, auditor, export và storage admin được tách.
-- [ ] Tenant isolation áp dụng ở ingestion, query và export.
-- [ ] Timestamp UTC, occurred_at/recorded_at và correlation được chuẩn hóa.
-- [ ] Có alert cho privilege change, recovery, break-glass và audit tampering.
-- [ ] Có runbook cho account takeover, insider misuse và credential compromise.
-- [ ] Có test transaction rollback, duplicate, out-of-order, tamper, outage và legal hold.
-- [ ] Có backup, restore, retention review và owner cho audit system.
+- [ ] Identity/authentication actions requiring audits are defined.
+- [ ] Audit records carry schema version, ID, actor, subject, action, target, and result.
+- [ ] Actor, subject, approver, producer, and source are distinguished.
+- [ ] Actor/tenant derive from trusted context, never self-reported payloads.
+- [ ] Records originate from authoritative services after outcomes are known.
+- [ ] State mutations and audit outbox entries are transactionally consistent.
+- [ ] Delivery retries, duplicates, late events, and dead-letters are handled.
+- [ ] Audit store is append-only; corrections create new records.
+- [ ] Hashes/signatures/checkpoints are protected with independent permissions and keys.
+- [ ] Periodic gap/completeness and integrity checks are in place.
+- [ ] Chain of custody is logged when exporting evidence.
+- [ ] Passwords, OTPs, tokens, cookies, recovery codes, and private keys are never logged.
+- [ ] PII is minimized, pseudonymized, and covered by retention policies.
+- [ ] Queries/exports/deletes/retention changes are all audited.
+- [ ] Writer, analyst, auditor, export, and storage admin roles are separated.
+- [ ] Tenant isolation is enforced at ingestion, query, and export.
+- [ ] UTC timestamps, `occurred_at`/`recorded_at`, and correlation are standardized.
+- [ ] Alerts exist for privilege changes, recovery, break-glass, and audit tampering.
+- [ ] Runbooks exist for account takeover, insider misuse, and credential compromise.
+- [ ] Tests cover transaction rollbacks, duplicates, out-of-order events, tampering, outages, and legal holds.
+- [ ] Backups, restores, retention reviews, and an audit system owner are established.
 
-## 27. Tự kiểm tra
+## 27. Self-check
 
-**Câu 1.** Audit trail khác application log như thế nào?
+**Question 1.** How does an audit trail differ from application logs?
 
-**Đáp án:** Audit trail là bằng chứng có cấu trúc về actor, action, target và result, có provenance, integrity và retention rõ. Application log chủ yếu phục vụ debug/vận hành và không mặc nhiên đáp ứng các yêu cầu đó.
+**Answer:** An audit trail is structured evidence of actor, action, target, and result with explicit provenance, integrity, and retention. Application logs mainly serve debugging/operations and do not inherently meet those requirements.
 
-**Câu 2.** Vì sao phải phân biệt actor và subject?
+**Question 2.** Why must actor and subject be distinguished?
 
-**Đáp án:** Actor thực hiện hành động; subject là account bị tác động hoặc được đại diện. Nhầm hai vai trò làm sai lệch trách nhiệm và timeline.
+**Answer:** The actor executes the action; the subject is the account affected or represented. Confusing the two misattributes accountability and corrupts timelines.
 
-**Câu 3.** Khi admin gửi yêu cầu suspend account, có nên ghi ngay audit success không?
+**Question 3.** When an admin submits an account suspension request, should an audit `success` record be written immediately?
 
-**Đáp án:** Không. Cần phân biệt requested, approved và completed; chỉ ghi completed sau khi trạng thái thực sự được commit.
+**Answer:** No. Distinguish `requested`, `approved`, and `completed`; record `completed` only after the state change has actually committed.
 
-**Câu 4.** Transactional outbox giải quyết vấn đề gì?
+**Question 4.** What problem does the transactional outbox solve?
 
-**Đáp án:** Nó ghi state change và audit event trong cùng transaction, sau đó publisher retry phát event, giảm nguy cơ thay đổi đã commit nhưng audit record bị mất.
+**Answer:** It writes state changes and audit events in the same transaction, then a publisher retries delivery, reducing the risk of committed mutations losing their audit records.
 
-**Câu 5.** Vì sao audit writer không nên có quyền sửa/xóa record cũ?
+**Question 5.** Why should audit writers lack permissions to modify or delete old records?
 
-**Đáp án:** Nếu writer có thể sửa lịch sử, lỗi hoặc insider có thể che dấu hành động. Append-only và separation of duties tăng khả năng phát hiện.
+**Answer:** If writers can alter history, bugs or insiders can cover up actions. Append-only storage and separation of duties improve tamper detection.
 
-**Câu 6.** Hash chain có bảo đảm audit trail đầy đủ không?
+**Question 6.** Does a hash chain guarantee the audit trail is complete?
 
-**Đáp án:** Không. Hash chain giúp phát hiện sửa đổi trong chuỗi đã có; cần sequence/gap monitoring, external anchor và independent backup để phát hiện thiếu record hoặc việc tính lại chuỗi.
+**Answer:** No. Hash chains detect tampering within existing sequences; sequence/gap monitoring, external anchors, and independent backups are needed to detect missing records or chain recomputation.
 
-**Câu 7.** Chữ ký checkpoint chứng minh điều gì?
+**Question 7.** What does a checkpoint signature prove?
 
-**Đáp án:** Nó chứng minh digest được ký bằng key tương ứng. Nó không tự chứng minh actor con người có ý định hoặc dữ liệu nguồn là đúng.
+**Answer:** It proves the digest was signed by the corresponding key. It does not prove human actor intent or that the source data was truthful.
 
-**Câu 8.** Vì sao phải audit việc đọc và export audit data?
+**Question 8.** Why must reading and exporting audit data be audited?
 
-**Đáp án:** Audit trail chứa dữ liệu nhạy cảm; query/export trái phép có thể là insider misuse hoặc data exfiltration và cần được truy vết.
+**Answer:** Audit trails contain sensitive data; unauthorized queries/exports may represent insider misuse or data exfiltration and must be traceable.
 
-**Câu 9.** Có nên lưu raw access token để tiện điều tra không?
+**Question 9.** Should raw access tokens be stored to simplify investigations?
 
-**Đáp án:** Không. Token là bearer credential. Lưu token có thể tạo đường truy cập mới cho người đọc log; dùng reference đã bảo vệ và metadata tối thiểu.
+**Answer:** No. Tokens are bearer credentials. Storing them creates a new access vector for anyone reading logs; use protected references and minimal metadata.
 
-**Câu 10.** Audit record có thể chứng minh ai thực sự ngồi trước thiết bị không?
+**Question 10.** Can an audit record prove who physically sat at the device?
 
-**Đáp án:** Không tự nó. Record liên kết hành động với principal và nguồn đã xác thực; malware, shared device hoặc session theft vẫn có thể khiến người điều khiển thực tế khác chủ tài khoản.
+**Answer:** Not by itself. Records tie actions to authenticated principals and sources; malware, shared devices, or session theft can mean the actual operator differs from the account owner.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Audit trail** là bằng chứng có cấu trúc về ai đã làm gì, trên đối tượng nào, khi nào, từ nguồn nào và với kết quả ra sao. Một record đáng tin cần actor/subject/approver rõ, provenance từ service có thẩm quyền, timestamp/correlation ổn định và được ghi nhất quán với thay đổi nghiệp vụ.
+**Audit trails** provide structured evidence of who did what, to which object, when, from what source, and with what outcome. Reliable records require clear actor/subject/approver roles, provenance from authoritative services, stable timestamps/correlation, and transactional consistency with business mutations.
 
-Append-only storage, separation of duties, hash chain, signed checkpoint và chain of custody giúp phát hiện hoặc kiểm soát việc sửa/xóa bằng chứng; chúng cần được kết hợp với external anchor, backup và kiểm tra completeness. Bảo vệ privacy bằng data minimization, redaction, retention và kiểm toán cả hoạt động query/export. **Audit trail chỉ hữu ích khi record phản ánh đúng hành động, có thể kiểm chứng nguồn gốc, truy vết được và không trở thành nơi lưu credential.**
+Append-only storage, separation of duties, hash chains, signed checkpoints, and chain of custody help detect or control evidence tampering; combine them with external anchors, backups, and completeness checks. Protect privacy via data minimization, redaction, retention, and auditing queries/exports. **An audit trail is valuable only when records accurately reflect actions, provenance is verifiable, actions are traceable, and it never becomes a credential repository.**

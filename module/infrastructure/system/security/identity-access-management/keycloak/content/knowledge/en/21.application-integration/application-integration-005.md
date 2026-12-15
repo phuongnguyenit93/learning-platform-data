@@ -1,138 +1,138 @@
-# Backend for Frontend cùng quản lý token tại máy chủ
+# Backend for Frontend with Server-Side Token Management
 
-## Mục tiêu và bối cảnh
+## Goals and Context
 
-Một ứng dụng web có thể dùng Backend for Frontend – BFF để xử lý đăng nhập OIDC và các lời gọi API ở phía server. Trình duyệt sử dụng cookie phiên của ứng dụng; BFF giữ access token và refresh token, rồi gắn access token thích hợp khi gọi API downstream.
+A web application can use a Backend for Frontend (BFF) to handle OIDC login and API calls on the server side. The browser uses an application session cookie; the BFF retains access tokens and refresh tokens, attaching the appropriate access token when calling downstream APIs.
 
-Mô hình này phù hợp khi đội phát triển muốn tập trung trách nhiệm OAuth/OIDC và quản lý token tại backend. Nó cũng đưa thêm trách nhiệm vận hành vào BFF: bảo vệ phiên, chống CSRF, giữ token an toàn, kiểm soát proxy và đồng bộ trạng thái giữa nhiều node.
+This model fits when development teams want to centralize OAuth/OIDC and token management responsibilities at the backend. It also introduces operational responsibilities into the BFF: session protection, CSRF defense, token safeguarding, proxy controls, and multi-node state synchronization.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả luồng đăng nhập và gọi API qua BFF với Keycloak.
-- Tách phiên trình duyệt, phiên ứng dụng và vòng đời token.
-- Thiết kế cookie cùng kho phiên phía server.
-- Xử lý refresh, logout, lỗi và khả năng mở rộng mà không đưa token về frontend.
-- Nhận ra các lỗi CSRF, proxy tùy ý và dùng token máy thay quyền người dùng.
+- Describe the login and API call flow through a BFF with Keycloak.
+- Separate browser sessions, application sessions, and token lifecycles.
+- Design cookies alongside a server-side session store.
+- Handle refresh, logout, errors, and scalability without exposing tokens to the frontend.
+- Identify pitfalls involving CSRF, arbitrary proxying, and substituting machine tokens for user permissions.
 
-Các ví dụ độc lập với ngôn ngữ và framework.
+The examples are language- and framework-agnostic.
 
-## 1. BFF đóng vai client OIDC cho frontend
+## 1. BFF Acting as the OIDC Client for the Frontend
 
-Trong mô hình đang xét, BFF có ba trách nhiệm chính:
+In the model under consideration, the BFF has three primary responsibilities:
 
-1. Tham gia luồng đăng nhập với Keycloak như một confidential client.
-2. Quản lý access token và refresh token gắn với phiên người dùng tại server.
-3. Chuyển tiếp các thao tác API đã được cho phép tới resource server, kèm token đúng.
+1. Participating in the login flow with Keycloak as a confidential client.
+2. Managing access tokens and refresh tokens tied to the user's session on the server.
+3. Forwarding authorized API operations to resource servers with the right token.
 
-Đây là mô hình BFF được mô tả trong [RFC 10017, phần Backend for Frontend](https://www.ietf.org/ietf-ftp/rfc/rfc10017.html#section-6.1).
+This is the BFF pattern described in [RFC 10017, Backend for Frontend section](https://www.ietf.org/ietf-ftp/rfc/rfc10017.html#section-6.1).
 
-Một cách triển khai dễ kiểm soát origin là:
+An easily origin-controlled deployment layout is:
 
 ```text
 https://portal.example.test/              frontend
-https://portal.example.test/bff/login    bắt đầu đăng nhập
-https://portal.example.test/bff/callback callback OIDC
-https://portal.example.test/bff/orders   API của BFF phục vụ frontend
+https://portal.example.test/bff/login     initiate login
+https://portal.example.test/bff/callback  OIDC callback
+https://portal.example.test/bff/orders    BFF API serving frontend
 ```
 
-BFF gọi tới API nội bộ hoặc API được cấu hình, chẳng hạn `https://orders-api.internal.example.test`. Trình duyệt không cần được phát access token để gọi trực tiếp API đó trong mô hình này.
+The BFF calls internal or configured APIs, such as `https://orders-api.internal.example.test`. The browser does not need to be issued access tokens to call those APIs directly in this model.
 
-| Thành phần | Dữ liệu xác thực cần giữ |
+| Component | Authentication Data Held |
 |---|---|
-| Trình duyệt | Cookie phiên opaque của ứng dụng; dữ liệu chống CSRF theo cơ chế đã chọn |
-| BFF | Token, thông tin phiên và credential của confidential client |
-| Keycloak | Danh tính, phiên SSO và cấu hình client/realm |
-| API downstream | Cấu hình xác thực access token và chính sách phân quyền nghiệp vụ |
+| Browser | Application's opaque session cookie; anti-CSRF data per chosen mechanism |
+| BFF | Tokens, session state, and confidential client credentials |
+| Keycloak | Identity, SSO session, and client/realm configuration |
+| Downstream API | Access token validation configuration and business authorization policies |
 
-Cookie opaque chỉ chứa một mã tham chiếu ngẫu nhiên tới phiên. Việc đóng gói access token và refresh token vào cookie, kể cả cookie mã hóa, không phải mô hình lưu token tại server đang được hướng dẫn trong bài này.
+The opaque cookie contains only a random reference ID to the session. Packing access tokens and refresh tokens into a cookie, even an encrypted cookie, is not the server-side token storage model taught in this lesson.
 
-## 2. Luồng đăng nhập từ trình duyệt tới Keycloak
+## 2. Login Flow from Browser to Keycloak
 
-Một luồng Authorization Code với PKCE có thể diễn ra như sau:
+An Authorization Code flow with PKCE can proceed as follows:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant BFF as Backend for Frontend
     participant KC as Keycloak
-    participant Store as Kho phiên server
-    User->>Browser: Chọn đăng nhập
-    Browser->>BFF: Bắt đầu giao dịch đăng nhập
-    BFF->>Store: Lưu state, nonce, PKCE và tương quan giao dịch
-    BFF-->>Browser: Chuyển hướng tới Keycloak
+    participant Store as Server session store
+    User->>Browser: Choose login
+    Browser->>BFF: Start login transaction
+    BFF->>Store: Save state, nonce, PKCE, and transaction correlation
+    BFF-->>Browser: Redirect to Keycloak
     Browser->>KC: Authorization request
-    KC-->>Browser: Xác thực, MFA nếu policy yêu cầu; trả code
-    Browser->>BFF: Callback chứa code và state
-    BFF->>Store: Kiểm tra tương quan giao dịch
-    BFF->>KC: Đổi code bằng PKCE và client authentication
-    KC-->>BFF: ID token, access token, refresh token nếu được cấp
-    BFF->>Store: Tạo phiên mới và lưu token được bảo vệ
-    BFF-->>Browser: Cookie phiên ứng dụng và chuyển về trang
+    KC-->>Browser: Authenticate, MFA if policy requires; return code
+    Browser->>BFF: Callback containing code and state
+    BFF->>Store: Verify transaction correlation
+    BFF->>KC: Exchange code using PKCE and client authentication
+    KC-->>BFF: ID token, access token, refresh token if issued
+    BFF->>Store: Create new session and store protected tokens
+    BFF-->>Browser: Application session cookie and redirect to page
 ```
 
-Các việc quan trọng ở callback:
+Critical actions at the callback:
 
-- Chỉ chấp nhận response đúng giao dịch đăng nhập của trình duyệt này.
-- Sử dụng state, nonce và PKCE theo thư viện/luồng đã chọn.
-- Xác thực kết quả OIDC: issuer, chữ ký, audience, thời hạn và các điều kiện liên quan.
-- Không tái sử dụng một mã phiên chưa xác thực làm phiên đã đăng nhập nếu điều đó gây session fixation.
-- Chỉ cho chuyển hướng sau đăng nhập đến đích nội bộ hoặc đích nằm trong danh sách được phép.
+- Accept only responses matching this browser's login transaction.
+- Use state, nonce, and PKCE per the chosen library/flow.
+- Validate the OIDC result: issuer, signature, audience, expiration, and related conditions.
+- Do not reuse an unauthenticated session ID as the logged-in session if doing so introduces session fixation.
+- Allow post-login redirects only to internal destinations or destinations on an allowlist.
 
-Dùng thư viện OIDC được duy trì để xử lý giao thức. Đoạn “decode ID token rồi đọc sub” không thay thế việc xác thực callback.
+Use a maintained OIDC library to handle the protocol. Code that "decodes the ID token and reads sub" does not replace callback validation.
 
-Frontend không cần nhận `access_token`, `refresh_token` hoặc `id_token` trong JSON của callback. Callback nên kết thúc bằng việc thiết lập phiên server và điều hướng về giao diện sạch, tránh để code hoặc thông tin lỗi nhạy cảm tồn tại lâu trong URL/log.
+The frontend does not need to receive `access_token`, `refresh_token`, or `id_token` in callback JSON. The callback should conclude by establishing the server session and redirecting to a clean UI URL, avoiding leaving codes or sensitive error info in URLs/logs for long.
 
-## 3. Cấu hình client Keycloak theo vai trò BFF
+## 3. Configuring the Keycloak Client for the BFF Role
 
-Một cấu hình khái niệm:
+A conceptual configuration:
 
 ```text
 Realm: workforce
 OIDC client: portal-bff
-Client authentication: bật cho confidential client
-Standard Flow: bật cho Authorization Code
+Client authentication: enabled for confidential client
+Standard Flow: enabled for Authorization Code
 Redirect URI: https://portal.example.test/bff/callback
-Post-logout redirect URI: đích cụ thể đã đăng ký
-PKCE: S256 theo khả năng và chính sách của deployment
-Scope: openid và các scope cần thiết
-Audience access token: API downstream được phép nhận token
+Post-logout redirect URI: specific registered destination
+PKCE: S256 per deployment capability and policy
+Scope: openid and necessary scopes
+Access token audience: downstream APIs authorized to receive the token
 ```
 
-Các tên và URL là ví dụ, không phải cấu hình mặc định của Keycloak. Credential của `portal-bff` được giữ tại môi trường server, qua cơ chế quản lý secret phù hợp; không đưa vào frontend hoặc repository công khai.
+Names and URLs are examples, not Keycloak defaults. `portal-bff` credentials are kept in the server environment via an appropriate secret management mechanism; never place them in frontend code or public repositories.
 
-Có thể bắt đầu từ discovery của realm:
+You can start from realm discovery:
 
 ```text
 https://id.example.test/realms/workforce/.well-known/openid-configuration
 ```
 
-Các endpoint OIDC được Keycloak công bố trong [hướng dẫn OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers).
+OIDC endpoints are published by Keycloak in its [OIDC endpoints guide](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Không giả định token của client `portal-bff` tự có audience của mọi API. Cần cấu hình và kiểm tra claim thực tế của access token để API đích xác thực đúng. Scope và role cũng phải được giới hạn theo chức năng mà BFF phục vụ.
+Do not assume a token for client `portal-bff` automatically includes the audience of every API. Actual access token claims must be configured and verified so target APIs validate properly. Scopes and roles must also be restricted to the functions the BFF serves.
 
-Không bật `offline_access` chỉ để người dùng “không bị đăng xuất”. Quyền offline và phiên tương tác có mục đích, vòng đời và yêu cầu thu hồi khác nhau; chỉ cấp khi có nhu cầu đã được thiết kế.
+Do not enable `offline_access` merely so users "don't get logged out." Offline grants and interactive sessions have different purposes, lifecycles, and revocation requirements; grant them only when a designed need exists.
 
-## 4. Cookie phiên và kho token phía server
+## 4. Session Cookies and Server-Side Token Storage
 
-Ví dụ header cookie phiên:
+Example session cookie header:
 
 ```http
 Set-Cookie: __Host-bff-session=<random-opaque-id>; Path=/; Secure; HttpOnly; SameSite=Strict
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `Secure`: trình duyệt gửi cookie qua HTTPS.
-- `HttpOnly`: JavaScript không trực tiếp đọc cookie phiên.
-- `SameSite`: hạn chế một số tình huống gửi cookie từ ngữ cảnh khác site.
-- Tiền tố `__Host-`: yêu cầu Secure, Path=/ và không có Domain, giúp giới hạn cookie vào host thiết lập nó.
+- `Secure`: browser sends the cookie only over HTTPS.
+- `HttpOnly`: JavaScript cannot directly read the session cookie.
+- `SameSite`: restricts certain cases where cookies are sent from cross-site contexts.
+- `__Host-` prefix: requires Secure, Path=/, and no Domain attribute, helping confine the cookie to the host that set it.
 
-Đây là ví dụ về thuộc tính bảo vệ phiên, không phải mọi chi tiết cấu hình của middleware. Giao dịch OIDC chuyển hướng từ Keycloak về ứng dụng có thể cần cookie tương quan tạm thời hoặc cơ chế giao dịch riêng với hành vi SameSite phù hợp. Phải kiểm chứng luồng login/callback trên trình duyệt thực tế; không hạ bảo vệ cookie phiên một cách tùy tiện khi gặp vòng lặp đăng nhập.
+This is an example of session protection attributes, not every detail of middleware configuration. An OIDC transaction redirecting from Keycloak back to the application may require a temporary correlation cookie or separate transaction mechanism with appropriate SameSite behavior. Test the login/callback flow on real browsers; do not arbitrarily weaken session cookie protections when encountering a login loop.
 
-OWASP mô tả các thuộc tính cookie và biện pháp chống session fixation trong [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+OWASP details cookie attributes and session fixation defenses in the [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Bản ghi phiên phía server có thể chứa các nhóm thông tin:
+A server-side session record may contain these groups of fields:
 
 ```json
 {
@@ -151,32 +151,32 @@ Bản ghi phiên phía server có thể chứa các nhóm thông tin:
 }
 ```
 
-Đây là schema minh họa của ứng dụng. Nó không phải payload token hay cấu trúc session mặc định của Keycloak; các thời hạn cũng chỉ là ví dụ.
+This is an illustrative application schema. It is not a token payload or Keycloak's default session structure; timestamps are likewise illustrative.
 
-Kho phiên cần bảo vệ cả truy cập lẫn dữ liệu lưu trữ. Không để một kho cache công khai trở thành nơi có thể đọc toàn bộ refresh token. Hạn chế quyền của service, bảo vệ kết nối, quản lý khóa nếu mã hóa và tránh đưa token vào log hoặc bản dump phục vụ hỗ trợ.
+The session store must protect both access and data at rest. Do not let an exposed cache become a place where all refresh tokens can be read. Restrict service permissions, secure connections, manage keys if encrypting, and avoid placing tokens in logs or support dumps.
 
-Các response phiên và dữ liệu cá nhân cần chính sách cache phù hợp, chẳng hạn không để CDN dùng chung cache cho `/bff/session` giữa nhiều người dùng.
+Session responses and personal data require proper caching policies—for example, never letting a CDN share cached `/bff/session` responses across multiple users.
 
-## 5. Gọi API: cookie ở đầu vào, access token ở đầu ra
+## 5. Calling APIs: Cookie Inbound, Access Token Outbound
 
-Một request trình duyệt có thể là:
+A browser request may look like:
 
 ```http
 GET /bff/orders
 Cookie: __Host-bff-session=<opaque-id>
 ```
 
-Sau khi kiểm tra phiên, BFF gọi API đích:
+After validating the session, the BFF calls the target API:
 
 ```http
 GET /orders
 Host: orders-api.internal.example.test
-Authorization: Bearer <access-token-cua-phien-nguoi-dung>
+Authorization: Bearer <user-session-access-token>
 ```
 
-BFF không chuyển tiếp nguyên cookie phiên tới API không cần cookie đó. Nó cũng không tin một header `Authorization` do frontend tự thêm để thay token đang gắn với phiên, trừ khi kiến trúc có chủ ý hỗ trợ một cơ chế xác thực khác với ranh giới rõ ràng.
+The BFF does not forward the raw session cookie to APIs that do not need that cookie. Nor does it trust an `Authorization` header added by the frontend to override the session-bound token, unless the architecture intentionally supports another authentication mechanism with clear boundaries.
 
-Pseudocode độc lập framework:
+Framework-agnostic pseudocode:
 
 ```text
 function listOrders(request):
@@ -198,25 +198,25 @@ function listOrders(request):
     return mapAllowedResponse(response)
 ```
 
-`getUsableUserAccessToken` là một trách nhiệm khái niệm, không phải API Keycloak có sẵn. Nó phải giữ đúng subject, issuer, audience và phiên; không đổi sang token máy có quyền rộng khi token người dùng không sử dụng được.
+`getUsableUserAccessToken` is a conceptual responsibility, not a built-in Keycloak API. It must preserve the exact subject, issuer, audience, and session; never fall back to a broad-privilege machine token when the user's token is unusable.
 
-API downstream vẫn phải xác thực access token và kiểm tra quyền trên đơn hàng, tenant và hành động cụ thể. BFF có thể thêm kiểm tra ở tầng trải nghiệm, nhưng không làm mất trách nhiệm bảo vệ dữ liệu của API.
+Downstream APIs still must validate access tokens and check permissions on specific orders, tenants, and actions. The BFF can add UX-layer checks, but that does not remove the API's data-protection responsibility.
 
-## 6. BFF cần chống CSRF vì trình duyệt tự gửi cookie
+## 6. BFF Needs CSRF Defense Because Browsers Send Cookies Automatically
 
-Việc giữ OAuth token ở server giảm sự tiếp xúc của token với JavaScript, nhưng cookie phiên vẫn được trình duyệt tự gửi. Một trang độc hại có thể cố khiến trình duyệt gửi yêu cầu tạo đơn, đổi thông tin hoặc đăng xuất tới BFF.
+Keeping OAuth tokens on the server reduces token exposure to JavaScript, but the session cookie is still sent automatically by the browser. A malicious site could try to make the browser send requests to create orders, change details, or log out against the BFF.
 
-Một thiết kế cho thao tác thay đổi trạng thái thường phối hợp:
+A design for state-changing operations typically combines:
 
-- Cơ chế CSRF của framework hoặc synchronizer token gắn với phiên.
-- Kiểm tra Origin và các tín hiệu request theo danh sách nguồn được phép.
-- Thuộc tính SameSite phù hợp.
-- Chỉ dùng phương thức thay đổi trạng thái cho thao tác tương ứng; không tạo đơn hay xóa dữ liệu bằng GET.
-- Cấu hình CORS chặt chẽ nếu frontend và BFF khác origin.
+- Framework CSRF protection or a session-bound synchronizer token.
+- Origin verification and request signal checks against an allowed-origins list.
+- Appropriate SameSite attributes.
+- Using state-changing methods strictly for corresponding operations; never create orders or delete data via GET.
+- Strict CORS configuration if frontend and BFF reside on different origins.
 
-OWASP lưu ý SameSite là một lớp bảo vệ bổ sung và thường không thay thế được phòng vệ CSRF đầy đủ. Xem [CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+OWASP notes that SameSite is a defense-in-depth layer and usually cannot replace full CSRF protection. See the [CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Ví dụ request frontend có CSRF token theo cơ chế đã chọn:
+Example frontend request carrying a CSRF token per the chosen mechanism:
 
 ```javascript
 await fetch('/bff/orders', {
@@ -230,131 +230,131 @@ await fetch('/bff/orders', {
 });
 ```
 
-BFF phải xác minh token đó với phiên trước khi gọi API. `csrfToken` không phải OAuth access token và không được dùng làm credential ở downstream.
+The BFF must verify that token against the session before calling the API. `csrfToken` is not an OAuth access token and must not be used as a downstream credential.
 
-CORS chủ yếu kiểm soát khả năng script đọc hoặc thực hiện một số request qua trình duyệt; không nên coi riêng nó là toàn bộ bảo vệ CSRF. Cũng cần phân biệt same-site với same-origin: các subdomain khác nhau có thể cùng site, nên một subdomain không đáng tin cậy vẫn ảnh hưởng thiết kế cookie và CSRF.
+CORS primarily governs whether scripts can read or initiate certain requests via the browser; it should not be treated alone as complete CSRF protection. Also distinguish same-site from same-origin: different subdomains can be same-site, so an untrusted subdomain still affects cookie and CSRF design.
 
-BFF cũng không loại bỏ XSS. Script độc hại chạy ngay trong origin của ứng dụng có thể yêu cầu BFF thực hiện thao tác và đọc dữ liệu như frontend hợp lệ. Vẫn cần phòng vệ XSS, CSP phù hợp và kiểm soát những thao tác nhạy cảm.
+The BFF does not eliminate XSS either. Malicious script running directly inside the application's origin can instruct the BFF to perform actions and read data just like the legitimate frontend. XSS prevention, an appropriate CSP, and controls on sensitive operations remain necessary.
 
-## 7. Refresh token cần được điều phối như trạng thái dùng chung
+## 7. Refresh Tokens Must Be Coordinated as Shared State
 
-BFF có thể làm mới token trước khi access token hết hạn theo một ngưỡng nhỏ đã cấu hình. Không dùng một lịch refresh vô hạn để giữ mọi phiên sống mãi, kể cả khi người dùng đã rời ứng dụng.
+The BFF can refresh tokens slightly before access token expiration based on a small configured threshold. Do not run an infinite refresh schedule keeping all sessions alive forever, even after the user has left the application.
 
-Một luồng xử lý khái niệm:
+A conceptual processing flow:
 
 ```text
-Đọc phiên còn active và token hiện tại.
-Nếu access token còn đủ thời hạn: dùng token.
-Nếu cần refresh:
-    Giành quyền refresh cho phiên bằng cơ chế đồng bộ phù hợp.
-    Đọc lại trạng thái để tránh refresh trùng.
-    Gọi token endpoint bằng refresh token hiện hành.
-    Nếu thành công: cập nhật token bundle nguyên tử.
-    Nếu phiên đã đóng hoặc version không còn phù hợp: không phục hồi phiên cũ.
-    Nếu refresh bị từ chối vĩnh viễn: kết thúc phiên và yêu cầu đăng nhập lại.
+Read active session and current token.
+If access token has sufficient remaining lifetime: use token.
+If refresh is needed:
+    Acquire refresh lock for the session via appropriate synchronization.
+    Re-read state to avoid duplicate refresh.
+    Call token endpoint with current refresh token.
+    If successful: atomically update token bundle.
+    If session was closed or version no longer matches: do not resurrect old session.
+    If refresh is permanently rejected: terminate session and require re-login.
 ```
 
-Khi có refresh token rotation hoặc chính sách thu hồi/reuse tương ứng, dùng lại refresh token cũ có thể gây lỗi hoặc phản ứng bảo vệ từ máy chủ danh tính. RFC 9700 mô tả các yêu cầu bảo vệ và giới hạn sử dụng refresh token trong [Refresh Token Protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
+When refresh token rotation or corresponding revocation/reuse policies apply, reusing an old refresh token can trigger errors or protective responses from the identity server. RFC 9700 describes protection requirements and usage constraints in [Refresh Token Protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14).
 
-Trong nhiều node, khóa trong bộ nhớ của từng tiến trình không đủ nếu hai node cùng refresh một phiên. Cần cơ chế điều phối hoặc cập nhật có kiểm tra version trong kho dùng chung. Khi token endpoint trả token mới, lưu cùng trạng thái liên quan một cách nhất quán; tránh để node chậm ghi lại token cũ.
+Across multiple nodes, per-process in-memory locks are insufficient if two nodes refresh the same session concurrently. Use coordination or version-checked updates in the shared store. When the token endpoint returns new tokens, store them atomically alongside related state; prevent a slow node from writing back an old token.
 
-Phân biệt lỗi:
+Distinguish error types:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Approach |
 |---|---|
-| Refresh bị từ chối vì token không còn hợp lệ | Đóng phiên tương ứng, yêu cầu đăng nhập lại theo luồng rõ ràng |
-| Timeout hoặc lỗi mạng tạm thời | Xử lý tạm thời có giới hạn; không mặc định người dùng bị thu hồi quyền |
-| Access token vẫn dùng được theo chính sách | Có thể tiếp tục trong phạm vi thời hạn đã thiết kế |
-| Không có token đủ điều kiện để gọi API | Không thực hiện thao tác được bảo vệ |
+| Refresh rejected because token is no longer valid | Close the corresponding session, require re-login via a clear flow |
+| Timeout or transient network error | Handle transiently with bounded retries; do not assume user access was revoked |
+| Access token still usable per policy | Can continue within its designed lifetime |
+| No eligible token to call API | Do not execute protected operation |
 
-Không tự retry mọi lệnh nghiệp vụ sau một lỗi token. Với tạo đơn hoặc thanh toán, retry có thể lặp tác dụng phụ; cần biết request đã tới API chưa và dùng cơ chế idempotency phù hợp.
+Do not automatically retry every business command after a token error. For order creation or payment, retries can duplicate side effects; determine whether the request reached the API and use appropriate idempotency mechanisms.
 
-## 8. Tách thời hạn phiên BFF, token và phiên SSO Keycloak
+## 8. Separating BFF Session, Token, and Keycloak SSO Lifetimes
 
-Ít nhất có ba vòng đời:
+There are at least three lifecycles:
 
-| Vòng đời | Ai quản lý | Ý nghĩa |
+| Lifecycle | Managed By | Meaning |
 |---|---|---|
-| Phiên BFF | Ứng dụng | Cookie có còn trỏ đến phiên active không; idle và absolute timeout |
-| Access/refresh token | Keycloak và client theo giao thức | Token còn dùng được, còn được làm mới hay không |
-| Phiên SSO và client session | Keycloak | Quan hệ đăng nhập tập trung và giới hạn phiên của realm/client |
+| BFF session | Application | Whether the cookie still points to an active session; idle and absolute timeouts |
+| Access/refresh token | Keycloak and client per protocol | Whether tokens remain usable or refreshable |
+| SSO session and client session | Keycloak | Centralized login relationship and realm/client session limits |
 
-Cookie còn tồn tại không chứng minh refresh token còn hợp lệ. Access token chưa hết hạn cũng không tự chứng minh phiên BFF vẫn được phép sử dụng. BFF phải kiểm tra trạng thái phiên của mình trước khi gọi API.
+An existing cookie does not prove the refresh token is still valid. An unexpired access token also does not automatically prove the BFF session is still permitted for use. The BFF must check its own session state before calling APIs.
 
-Keycloak cho phép quản trị session và token timeout; một thao tác logout không mặc định làm mọi JWT access token đã phát hành biến mất ngay tại các API chỉ xác minh offline. Xem [quản lý phiên trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_user-sessions).
+Keycloak allows administering session and token timeouts; a logout action does not automatically make every issued JWT access token vanish instantly at APIs doing offline-only verification. See [user session management in Keycloak](https://www.keycloak.org/docs/latest/server_admin/#_user-sessions).
 
-Vì vậy, cần công bố hành vi sau logout/thu hồi và giới hạn độ trễ tương ứng. Với thao tác nhạy cảm, có thể cần kiểm tra lại ngữ cảnh hoặc yêu cầu người dùng xác thực lại theo chính sách, thay vì chỉ kéo dài phiên cục bộ.
+Therefore, document post-logout/revocation behavior and corresponding latency bounds. For sensitive operations, context re-evaluation or fresh user authentication per policy may be needed rather than simply extending the local session.
 
-### Logout cục bộ và logout SSO
+### Local Logout and SSO Logout
 
-Một thao tác logout ứng dụng nên:
+An application logout operation should:
 
-1. Được bảo vệ chống yêu cầu giả mạo theo cách phù hợp.
-2. Đánh dấu phiên server đã đóng và gỡ token khỏi phạm vi có thể sử dụng.
-3. Xóa cookie với thuộc tính tương ứng.
-4. Thực hiện RP-Initiated Logout tại Keycloak nếu yêu cầu sản phẩm là kết thúc cả phiên SSO.
-5. Chỉ chuyển hướng về URL đã cho phép.
+1. Be protected against forged requests appropriately.
+2. Mark the server session closed and remove tokens from usable scope.
+3. Clear the cookie with matching attributes.
+4. Perform RP-Initiated Logout at Keycloak if the product requires ending the SSO session as well.
+5. Redirect only to allowed URLs.
 
-Nếu hỗ trợ back-channel logout, BFF phải xác minh Logout Token và tìm đúng phiên bằng ngữ cảnh issuer cùng định danh session/subject theo giao thức. Không tin một POST chỉ mang `user_id` rồi xóa phiên. Cơ chế được mô tả trong [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
+If supporting back-channel logout, the BFF must validate the Logout Token and locate the right session using issuer context and session/subject identifiers per the protocol. Never trust a bare POST carrying `user_id` to delete sessions. The mechanism is specified in [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
 
-Việc nhận logout và refresh đồng thời cần được xử lý sao cho refresh không tạo lại một phiên đã bị đóng.
+Concurrent logout and refresh handling must ensure a refresh cannot resurrect a session that has already been closed.
 
-## 9. Không xây BFF thành proxy tùy ý
+## 9. Do Not Build the BFF as an Arbitrary Proxy
 
-Một endpoint như sau rất nguy hiểm nếu tự gắn token người dùng vào URL do caller chọn:
+An endpoint like the following is very dangerous if it automatically attaches user tokens to a caller-selected URL:
 
 ```text
 /bff/proxy?url=https://caller-chosen.example/resource
 ```
 
-Caller có thể khiến BFF gửi token hoặc dữ liệu tới đích ngoài dự kiến. Một thiết kế tốt hơn định nghĩa tuyến cụ thể:
+A caller could trick the BFF into sending tokens or data to unintended destinations. A safer design defines explicit routes:
 
-| Tuyến BFF | Đích được cấu hình | Phương thức cho phép |
+| BFF Route | Configured Target | Allowed Methods |
 |---|---|---|
-| `/bff/orders` | Orders API, path `/orders` | GET, POST theo hợp đồng |
-| `/bff/orders/{id}` | Orders API, tài nguyên ID đã kiểm tra | GET theo hợp đồng |
-| `/bff/profile` | Profile API, path được định nghĩa | GET, PATCH theo quyền |
+| `/bff/orders` | Orders API, path `/orders` | GET, POST per contract |
+| `/bff/orders/{id}` | Orders API, validated resource ID | GET per contract |
+| `/bff/profile` | Profile API, defined path | GET, PATCH per permissions |
 
-Giới hạn scheme, host, port, path và method theo kiến trúc. Kiểm soát redirect của HTTP client để không vô tình chuyển token sang host khác; không chuyển tiếp tùy ý cookie, Authorization hoặc header nội bộ do caller cung cấp.
+Restrict scheme, host, port, path, and method architecturally. Control HTTP client redirects so tokens are never accidentally forwarded to another host; do not arbitrarily forward caller-supplied cookies, Authorization headers, or internal headers.
 
-Nếu có nhiều API, chọn token phù hợp với audience của từng API. Không dùng một access token đặc quyền rộng cho mọi upstream chỉ vì cùng BFF gọi.
+When multiple APIs exist, select the token matching each API's audience. Never use a single broad-privileged access token for all upstreams merely because the same BFF calls them.
 
-Với đa tenant, tenant trong route chỉ là tài nguyên caller muốn truy cập. BFF và API phải đối chiếu quyền của subject trên tenant đó, không đổi cấu hình issuer/client chỉ dựa trên chuỗi tenant tùy ý từ request.
+In multi-tenant setups, the tenant in the route is only the resource the caller wants to access. The BFF and API must verify the subject's permissions on that tenant, never switching issuer/client config solely based on an arbitrary tenant string from the request.
 
-## 10. Vận hành BFF trên nhiều node
+## 10. Operating a BFF Across Multiple Nodes
 
-BFF giữ trạng thái nhạy cảm nên cần thiết kế khả năng sẵn sàng và khả năng khôi phục:
+Because the BFF holds sensitive state, availability and recovery must be designed:
 
-- Kho phiên dùng chung hoặc cơ chế phân phối có chủ đích, với thời hạn và quyền truy cập rõ ràng.
-- State, nonce và PKCE transaction còn truy cập được khi callback tới node khác.
-- Cơ chế điều phối refresh và logout không chỉ tồn tại trong một process.
-- Khóa bảo vệ dữ liệu/cookie và credential client có kế hoạch phân phối, xoay vòng và thu hồi.
-- Reverse proxy tạo đúng URL public và chỉ tin forwarding headers từ nguồn đã cấu hình.
-- Health check, timeout và giới hạn request không biến lỗi thành hành vi mở quyền.
+- Shared session store or deliberate distribution mechanism, with clear expiration and access controls.
+- State, nonce, and PKCE transactions accessible if the callback lands on a different node.
+- Refresh and logout coordination not confined to a single process.
+- Distribution, rotation, and revocation plans for data/cookie protection keys and client credentials.
+- Reverse proxy producing accurate public URLs and trusting forwarding headers only from configured sources.
+- Health checks, timeouts, and request limits that never fail open into granting access.
 
-Sticky session có thể giảm một số tình huống chuyển node nhưng không thay thế mô hình kho phiên và xử lý mất node.
+Sticky sessions can reduce certain cross-node transitions but do not replace a session store model and node-failure handling.
 
-Theo dõi các chỉ số như lỗi callback, phiên không tìm thấy, lỗi refresh, xung đột refresh, latency upstream và tỷ lệ từ chối. Log dùng mã tương quan và định danh nội bộ đủ để điều tra; không ghi bearer token, refresh token, secret hoặc toàn bộ cookie phiên.
+Monitor metrics such as callback errors, session-not-found counts, refresh errors, refresh conflicts, upstream latency, and rejection rates. Logs should use correlation IDs and internal identifiers sufficient for investigation; never log bearer tokens, refresh tokens, secrets, or full session cookies.
 
-BFF trở thành một tầng đi qua của nhiều request nên cần tính toán tài nguyên, giới hạn kích thước upload/download, streaming và thời gian chờ. Nếu có cache, không để kết quả riêng của một subject/tenant được trả cho người khác.
+Because the BFF sits in the path of many requests, account for resources, upload/download size limits, streaming, and timeouts. If caching exists, never allow a response private to one subject/tenant to be served to another.
 
-## 11. Các tình huống cần kiểm chứng trước khi triển khai
+## 11. Scenarios to Verify Before Deployment
 
-Bảng này là tiêu chí kiểm chứng thiết kế, không phải kết quả chạy thử một deployment trong phạm vi bài học.
+This table lists design verification criteria, not test results from a specific deployment within this lesson.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Đăng nhập thành công | Browser có cookie phiên; OAuth token không được trả cho JavaScript |
-| Callback sai state hoặc không đúng giao dịch | Không tạo phiên authenticated |
-| Cookie bị sửa hoặc phiên đã hết hạn | Không gọi downstream bằng token của phiên đó |
-| POST thiếu/sai CSRF token | Bị chặn trước thao tác API |
-| Request từ origin không được phép | Không sử dụng phiên để thực hiện thao tác trái phép |
-| Nhiều request cần refresh cùng lúc | Token được cập nhật nhất quán, không phát sinh chuỗi refresh trùng ngoài thiết kế |
-| Refresh bị từ chối | Phiên được xử lý rõ ràng, không fallback sang service account |
-| Callback hoặc request tới node khác | Không mất kiểm tra tương quan hoặc dùng nhầm token |
-| Caller cố đổi host proxy | Không gửi token đến đích ngoài danh sách được phép |
-| User tenant A yêu cầu tài nguyên tenant B | Bị từ chối theo phân quyền tài nguyên |
-| Logout trong lúc refresh | Phiên đã đóng không bị hồi sinh |
-| Keycloak hoặc kho phiên tạm lỗi | Không bỏ qua xác thực và phân quyền |
+| Successful login | Browser receives session cookie; OAuth tokens are not returned to JavaScript |
+| Callback with wrong state or invalid transaction | No authenticated session created |
+| Tampered cookie or expired session | Downstream is not called with that session's tokens |
+| POST missing/invalid CSRF token | Blocked before API operation |
+| Request from disallowed origin | Session is not used to execute unauthorized action |
+| Concurrent requests needing refresh | Tokens updated consistently without unintended duplicate refresh chains |
+| Refresh rejected | Session handled cleanly without falling back to a service account |
+| Callback or request hitting another node | Does not lose correlation checks or use the wrong token |
+| Caller tries changing proxy host | Tokens are not sent outside the allowed destination list |
+| Tenant A user requests tenant B resource | Rejected per resource authorization |
+| Logout during refresh | Closed session is not resurrected |
+| Keycloak or session store temporarily fails | Does not bypass authentication and authorization |
 
-BFF giúp đưa quản lý OAuth token vào server và cung cấp một biên tích hợp rõ cho frontend. Hiệu quả của mô hình phụ thuộc vào việc bảo vệ phiên cookie, dựng các lời gọi downstream có giới hạn, giữ đúng danh tính người dùng và vận hành nhất quán trong toàn bộ vòng đời phiên.
+A BFF moves OAuth token management onto the server and provides a clean integration boundary for the frontend. The effectiveness of the pattern depends on protecting session cookies, crafting constrained downstream calls, preserving exact user identity, and operating consistently across the entire session lifecycle.

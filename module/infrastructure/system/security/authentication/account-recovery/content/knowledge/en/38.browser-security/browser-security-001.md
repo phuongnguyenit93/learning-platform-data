@@ -1,68 +1,68 @@
-# Recovery page origin — Origin của trang khôi phục tài khoản
+# Recovery page origin
 
-## 1. Origin là một phần của ranh giới tin cậy
+## 1. Origin is part of the trust boundary
 
-Trang khôi phục nhận dữ liệu có thể dẫn tới đặt lại mật khẩu, thay đổi MFA hoặc đăng ký lại phương thức xác thực. Vì vậy, quyết định đặt trang ở đâu liên quan trực tiếp tới những mã JavaScript, ứng dụng và dịch vụ có thể tác động tới quá trình khôi phục.
+A recovery page accepts inputs that can lead to password resets, MFA changes, or re-enrollment of authentication methods. Therefore, deciding where the page is hosted directly affects which JavaScript code, applications, and services can influence the recovery process.
 
-Một trang có đúng logo và giao diện chưa chứng minh nó thuộc hệ thống. HTTPS bảo vệ kết nối tới hostname đang truy cập, nhưng một hostname giả cũng có thể có chứng chỉ hợp lệ. Người dùng cần tới đúng địa chỉ chính thức; hệ thống cần bảo đảm cả liên kết được phát hành lẫn nơi nhận dữ liệu đều thuộc ranh giới đã chọn.
+A page with the right logo and UI does not prove it belongs to the system. HTTPS protects the connection to the hostname being accessed, yet a spoofed hostname can also have a valid certificate. Users need to reach the official address; the system must ensure that both the issued link and the endpoint receiving the data belong to the chosen boundary.
 
-Có ba địa chỉ cần phân biệt trong thiết kế:
+There are three addresses to distinguish in design:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Origin của trang | HTML và mã chạy trong trình duyệt được cung cấp từ đâu? |
-| Origin của API | Token, mật khẩu mới và thao tác xác nhận được gửi tới đâu? |
-| Đích điều hướng sau recovery | Người dùng sẽ được chuyển tới địa chỉ nào khi hoàn thành? |
+| Page origin | Where are the HTML and code running in the browser served from? |
+| API origin | Where are tokens, new passwords, and confirmation actions sent? |
+| Post-recovery navigation target | Which address will the user be redirected to upon completion? |
 
-Ba thành phần có thể cùng origin hoặc khác nhau theo kiến trúc. Việc cho phép một đích không tự động cho phép hai đích còn lại. Một URL hợp lệ để quay về trang đăng nhập không mặc nhiên là nơi được nhận token recovery.
+The three components may share the same origin or differ depending on architecture. Allowing one target does not automatically allow the other two. A valid URL for returning to the sign-in page is not inherently a valid destination to receive recovery tokens.
 
-## 2. Origin gồm những gì?
+## 2. What makes up an origin?
 
-Đối với URL HTTP(S) thông thường, origin được xác định bởi scheme, host và port. Path, query và fragment không tạo ra origin mới. Cách phân chia này được mô tả trong [RFC 6454 về Web Origin](https://www.rfc-editor.org/rfc/rfc6454.html).
+For standard HTTP(S) URLs, an origin is defined by scheme, host, and port. Path, query, and fragment do not create a new origin. This separation is described in [RFC 6454 on Web Origin](https://www.rfc-editor.org/rfc/rfc6454.html).
 
-Lấy `https://accounts.example.invalid/recovery/start` làm địa chỉ chính thức trong ví dụ:
+Taking `https://accounts.example.invalid/recovery/start` as the official address in the example:
 
-| URL so sánh | Cùng origin? | Giải thích |
+| Comparison URL | Same origin? | Explanation |
 | --- | --- | --- |
-| `https://accounts.example.invalid/login` | Có | Chỉ khác path |
-| `https://accounts.example.invalid/recovery/start?step=2` | Có | Query không đổi origin |
-| `https://accounts.example.invalid:443/recovery/start` | Có | 443 là port mặc định của HTTPS |
-| `http://accounts.example.invalid/recovery/start` | Không | Khác scheme |
-| `https://accounts.example.invalid:8443/recovery/start` | Không | Khác port hiệu lực |
-| `https://help.example.invalid/recovery/start` | Không | Khác host |
-| `https://accounts.example.invalid.attacker.invalid/recovery/start` | Không | Host thuộc địa chỉ khác |
+| `https://accounts.example.invalid/login` | Yes | Differs only by path |
+| `https://accounts.example.invalid/recovery/start?step=2` | Yes | Query does not change origin |
+| `https://accounts.example.invalid:443/recovery/start` | Yes | 443 is the default HTTPS port |
+| `http://accounts.example.invalid/recovery/start` | No | Different scheme |
+| `https://accounts.example.invalid:8443/recovery/start` | No | Different effective port |
+| `https://help.example.invalid/recovery/start` | No | Different host |
+| `https://accounts.example.invalid.attacker.invalid/recovery/start` | No | Host belongs to a different address |
 
-Các domain `.invalid` trong bài chỉ dùng minh họa, không phải endpoint hoạt động.
+The `.invalid` domains in this article are used for illustration only, not active endpoints.
 
-Một hệ quả quan trọng: đặt recovery ở `/secure/recovery` không tách nó khỏi `/blog` trên cùng origin. Tên thư mục nghe an toàn không tạo thêm một lớp cách ly của trình duyệt.
+An important consequence: placing recovery at `/secure/recovery` does not isolate it from `/blog` on the same origin. A safe-sounding directory name does not add an extra browser isolation layer.
 
-### Same-origin và same-site phục vụ những ranh giới khác nhau
+### Same-origin and same-site serve different boundaries
 
-Hai subdomain có thể khác origin nhưng vẫn cùng site. Với HTTP(S), khái niệm site xét scheme và miền đăng ký được; port không phân tách site như origin. Đây là sự khác biệt được nêu trong [HTML Standard về origin và site](https://html.spec.whatwg.org/multipage/browsers.html#sites).
+Two subdomains can have different origins while still being same-site. For HTTP(S), the site concept considers scheme and registrable domain; port does not separate sites the way it separates origins. This distinction is stated in the [HTML Standard on origins and sites](https://html.spec.whatwg.org/multipage/browsers.html#sites).
 
-Vì vậy, một trang trên subdomain tiếp thị không được xem là đồng nhất với trang recovery chỉ vì cùng công ty quản lý. Quyền thực tế phải xét theo origin và các cơ chế liên quan, không suy từ sự giống nhau của tên miền.
+Therefore, a page on a marketing subdomain must not be treated as identical to the recovery page merely because the same company manages both. Actual permissions must be evaluated by origin and related mechanisms, not inferred from domain name similarity.
 
-## 3. Chọn nơi đặt trang recovery
+## 3. Choosing where to host the recovery page
 
-Mục tiêu là thu hẹp những thành phần có khả năng thực thi mã hoặc thay đổi nội dung trên trang khôi phục. Việc chọn riêng một hostname chỉ có giá trị khi quyền triển khai, nội dung và cấu hình của hostname đó cũng được quản lý phù hợp.
+The goal is to narrow down which components can execute code or modify content on the recovery page. Choosing a separate hostname only has value when deployment permissions, content, and configuration of that hostname are also managed appropriately.
 
-| Phương án | Điểm thuận lợi | Điều phải kiểm soát |
+| Option | Advantages | What must be controlled |
 | --- | --- | --- |
-| Cùng origin với ứng dụng chính | Gọi API tương đối và tích hợp phiên đơn giản | Mã trên origin ứng dụng có thể ảnh hưởng tới recovery nếu bị khai thác |
-| Subdomain chuyên dụng, như `accounts.example.invalid` | Có thể tách ứng dụng, cookie và quyền triển khai | Vẫn phải xét quan hệ same-site và rủi ro từ subdomain lân cận |
-| Domain đăng ký riêng cho định danh | Có thể tách thêm ranh giới site | Tăng yêu cầu quản lý domain, nhận diện địa chỉ và tích hợp giữa các hệ thống |
+| Same origin as the main application | Relative API calls and simpler session integration | Code on the application origin can affect recovery if exploited |
+| Dedicated subdomain, such as `accounts.example.invalid` | Can separate applications, cookies, and deployment permissions | Must still consider same-site relationships and risks from adjacent subdomains |
+| Separate registrable domain for identity | Can further separate the site boundary | Increases requirements for domain management, address recognition, and cross-system integration |
 
-Không có phương án duy nhất phù hợp cho mọi sản phẩm. Với ứng dụng nhỏ được quản lý chặt, dùng cùng origin có thể hợp lý. Với nền tảng có nội dung người dùng, nhiều nhóm triển khai hoặc nhiều tenant, tách trang định danh thường giúp thể hiện ranh giới rõ hơn, nhưng không tự sửa các lỗi phân quyền.
+There is no single option suitable for every product. For a small, tightly managed application, sharing an origin can be reasonable. For platforms with user-generated content, multiple deployment teams, or multiple tenants, separating the identity page often makes boundaries clearer, though it does not automatically fix authorization flaws.
 
-Những nội dung cần đặc biệt cân nhắc khi dùng chung origin với recovery gồm trang HTML do khách hàng tải lên, trình xem tài liệu có thể thực thi script, ứng dụng cũ ít được bảo trì và plugin do bên ngoài quản lý. Nếu một thành phần như vậy có lỗ hổng cho phép chạy script trên cùng origin, path recovery không tạo ra hàng rào ngăn cách riêng.
+Content that requires special consideration when sharing an origin with recovery includes customer-uploaded HTML pages, document viewers capable of executing scripts, poorly maintained legacy applications, and externally managed plugins. If such a component has a vulnerability allowing script execution on the same origin, the recovery path creates no separate barrier.
 
-Ngay cả khi file script được tải từ một domain khác, script được trang đưa vào thực thi vẫn có thể tương tác với trang theo quyền của ngữ cảnh đó. Do đó, lựa chọn origin cần đi cùng quyết định mã nào được phép chạy trên trang recovery.
+Even if a script file is loaded from a different domain, a script included and executed by the page can still interact with the page with the privileges of that context. Therefore, choosing an origin must go hand in hand with deciding which code is permitted to run on the recovery page.
 
-## 4. Phát hành liên kết từ cấu hình tin cậy
+## 4. Issuing links from trusted configuration
 
-Origin chính thức cần có nguồn cấu hình được kiểm soát phía server. Không lấy trực tiếp hostname từ request yêu cầu quên mật khẩu để dựng liên kết gửi email. OWASP cảnh báo việc dựa vào header `Host` có thể dẫn tới Host Header Injection; URL reset nên dùng địa chỉ cố định hoặc danh sách domain tin cậy. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+The official origin must come from a server-controlled configuration source. Do not take the hostname directly from the forgot-password request to construct the email link. OWASP warns that relying on the `Host` header can lead to Host Header Injection; reset URLs should use a fixed address or a trusted domain allowlist. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Ví dụ cấu hình thiết kế, không phải một schema bắt buộc:
+Design configuration example, not a mandatory schema:
 
 ```yaml
 recovery:
@@ -71,7 +71,7 @@ recovery:
   completionPath: /login
 ```
 
-Đoạn JavaScript sau minh họa việc tạo URL trong thành phần phát hành liên kết phía server:
+The following JavaScript snippet illustrates building the URL in the server-side link-issuing component:
 
 ```javascript
 const RECOVERY_ORIGIN = "https://accounts.example.invalid";
@@ -83,110 +83,110 @@ function buildRecoveryLink(opaqueToken) {
 }
 ```
 
-Đoạn mã dùng API URL để phân tích địa chỉ và mã hóa tham số, thay vì ghép token thẳng vào chuỗi URL. API này được định nghĩa trong [WHATWG URL Standard](https://url.spec.whatwg.org/#api). Ví dụ chỉ minh họa nguồn origin và cách dựng link; nó không bao gồm sinh, lưu, xác minh hay thu hồi token. URL kết quả vẫn chứa bí mật và không được đưa nguyên vẹn vào log.
+The snippet uses the URL API to parse the address and encode parameters, rather than concatenating the token directly into a URL string. This API is defined in the [WHATWG URL Standard](https://url.spec.whatwg.org/#api). The example only illustrates the origin source and link construction; it does not cover generating, storing, verifying, or revoking tokens. The resulting URL still contains a secret and must not be written verbatim to logs.
 
-Trong mô hình reverse proxy, backend có thể nhìn thấy host hoặc scheme nội bộ. Cấu hình public origin giúp tránh vô tình gửi link tới hostname nội bộ hoặc dùng HTTP. Nếu hệ thống thực sự cần thông tin chuyển tiếp, chỉ tin dữ liệu do proxy được xác định là tin cậy cung cấp và đối chiếu với cấu hình domain được phép; không tin mọi `X-Forwarded-Host` do client gửi.
+In a reverse proxy setup, the backend may see an internal host or scheme. Configuring the public origin prevents accidentally sending links pointing to an internal hostname or using HTTP. If the system genuinely needs forwarded information, only trust data provided by an identified trusted proxy and match it against configured allowed domains; do not trust arbitrary `X-Forwarded-Host` headers sent by clients.
 
-Với hệ thống đa tenant, ánh xạ từ tenant sang recovery origin phải nằm trong cấu hình đã xác minh. Một trường `tenantDomain` ở body request không phải bằng chứng người gửi kiểm soát domain đó. Khi không tìm được ánh xạ hợp lệ, hệ thống không tự dùng domain do client gợi ý làm phương án dự phòng.
+In multi-tenant systems, the mapping from tenant to recovery origin must reside in verified configuration. A `tenantDomain` field in a request body is not proof that the sender controls that domain. When no valid mapping is found, the system must not fall back to a client-suggested domain.
 
-## 5. So sánh địa chỉ bằng thành phần URL
+## 5. Comparing addresses by URL components
 
-Kiểm tra origin không nên dựa trên việc chuỗi chứa tên thương hiệu hoặc bắt đầu bằng một đoạn quen thuộc. Ví dụ:
+Origin checks should not rely on whether a string contains a brand name or starts with a familiar prefix. For example:
 
 ```text
 https://accounts.example.invalid.attacker.invalid/recovery
 https://accounts.example.invalid@attacker.invalid/recovery
 ```
 
-Ở URL thứ nhất, host có phần đuôi khác. Ở URL thứ hai, phần đứng trước `@` là user information; host thực sự là `attacker.invalid`. Một phép tìm chuỗi `accounts.example.invalid` có thể chấp nhận cả hai.
+In the first URL, the host has a different suffix. In the second URL, the part before `@` is user information; the actual host is `attacker.invalid`. A substring search for `accounts.example.invalid` could accept both.
 
-Một chính sách cho recovery nên định nghĩa rõ scheme HTTPS, origin chính xác và các path được phục vụ. Việc phân tích và chuẩn hóa dùng thư viện URL phù hợp với môi trường; sau đó so sánh với danh sách nhỏ các giá trị tin cậy. Không dùng `endsWith("example.invalid")` như toàn bộ quy tắc xác thực domain.
+A recovery policy should explicitly define the HTTPS scheme, exact origin, and served paths. Parsing and normalization should use a URL library appropriate for the environment, followed by comparison against a small list of trusted values. Do not use `endsWith("example.invalid")` as the entire domain validation rule.
 
-Nếu một URL được dùng làm đích quay về, kiểm tra cùng origin vẫn chưa đủ: một path trên origin chính thức có thể là endpoint chuyển hướng tiếp. Chọn đích cố định hoặc ánh xạ một mã nội bộ như `LOGIN` sang đường dẫn đã biết thường dễ kiểm soát hơn nhận URL tùy ý.
+If a URL is used as a return destination, a same-origin check is still insufficient: a path on the official origin might be an open redirect endpoint. Choosing a fixed destination or mapping an internal code such as `LOGIN` to a known path is usually easier to control than accepting an arbitrary URL.
 
-Một đoạn JavaScript tự kiểm tra `window.location.origin` trên trang chính thức chỉ hỗ trợ logic giao diện. Nó không ngăn kẻ giả mạo dựng một website khác rồi xóa đoạn kiểm tra đó. Server vẫn phải kiểm soát nơi phát hành và tiếp nhận credential; người dùng vẫn cần nhận diện đúng hostname.
+A JavaScript snippet checking `window.location.origin` on the official page only supports UI logic. It does not stop an impersonator from hosting another website and removing that check. The server must still control where credentials are issued and received; users still need to verify the correct hostname.
 
-## 6. Giữ trang và API trong ranh giới đã chọn
+## 6. Keeping the page and API within the chosen boundary
 
-Một phương án dễ diễn giải là phục vụ cả trang và API recovery dưới origin chuyên dụng, ví dụ:
+An easy-to-reason-about approach is serving both the recovery page and API under a dedicated origin, for example:
 
 ```text
 GET  https://accounts.example.invalid/recovery/start
 POST https://accounts.example.invalid/recovery/confirm
 ```
 
-Frontend có thể gọi endpoint tương đối `/recovery/confirm`. Hạ tầng phía sau có thể là nhiều service, nhưng trình duyệt vẫn tương tác với public origin đã xác định. Routing nội bộ không nên biến một tham số từ client thành đích upstream tùy ý.
+The frontend can call the relative endpoint `/recovery/confirm`. The backend infrastructure may consist of multiple services, yet the browser still interacts with the defined public origin. Internal routing must not turn a client parameter into an arbitrary upstream target.
 
-Nếu frontend và API khác origin, cần cấu hình tích hợp rõ ràng: origin frontend nào được dùng, request nào mang credential và cơ chế nào cho phép thực hiện hành động. CORS là giao thức để server cho phép chia sẻ response giữa các origin trong trình duyệt; nó không xác minh quyền khôi phục một tài khoản. [Fetch Standard về CORS](https://fetch.spec.whatwg.org/#http-cors-protocol).
+If the frontend and API have different origins, explicit integration configuration is required: which frontend origins are allowed, which requests carry credentials, and which mechanisms authorize the action. CORS is a protocol for servers to permit sharing responses across origins in the browser; it does not verify authorization to recover an account. [Fetch Standard on CORS](https://fetch.spec.whatwg.org/#http-cors-protocol).
 
-Không phản chiếu mọi header `Origin` vào `Access-Control-Allow-Origin` chỉ để frontend hết lỗi. Không đưa token vào URL của một API bên ngoài do tham số trên trang quyết định. Việc trình duyệt không cho script đọc response cũng không chứng minh request chưa tới server.
+Do not reflect every `Origin` header into `Access-Control-Allow-Origin` just to stop frontend errors. Do not pass tokens in the URL of an external API determined by a page parameter. The fact that the browser prevents scripts from reading a response does not prove the request never reached the server.
 
-### Phiên recovery và cookie
+### Recovery session and cookies
 
-Nếu dùng cookie cho phiên recovery, có thể chọn cookie host-only với thuộc tính phù hợp. Ví dụ sau chỉ dùng giá trị giả:
+If using cookies for the recovery session, a host-only cookie with appropriate attributes can be chosen. The following example uses dummy values only:
 
 ```http
 Set-Cookie: __Host-recovery=DEMO_SESSION_NOT_VALID; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-Tiền tố `__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain`, giúp giới hạn cookie vào host đã đặt. Cookie vẫn không được cách ly theo port. `HttpOnly` hạn chế đọc cookie bằng JavaScript, không ngăn script gửi request bằng phiên đó. [Đặc tả HTTP Cookies](https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html).
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute, helping restrict the cookie to the host that set it. Cookies are still not isolated by port. `HttpOnly` restricts reading the cookie via JavaScript, but does not prevent scripts from sending requests using that session. [HTTP Cookies Specification](https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html).
 
-Giá trị `SameSite` cần phù hợp luồng đi vào từ email và điều hướng hợp lệ. Không mặc định rằng đặt `Strict` luôn giữ nguyên trải nghiệm; người dùng mở link từ ngoài site có thể chưa gửi cookie có sẵn. Phiên recovery cũng cần quyền hạn hẹp, không tự trở thành phiên đăng nhập đầy đủ chỉ vì trình duyệt đã có cookie.
+The `SameSite` value must fit flows arriving from email and legitimate navigation. Do not assume that setting `Strict` always preserves the experience; users opening links from outside the site might not have existing cookies sent. The recovery session must also have narrow privileges and must not automatically become a full login session just because the browser already holds a cookie.
 
-### Origin của request và chống CSRF
+### Request origin and CSRF protection
 
-Với hành động thay đổi trạng thái, server cần cơ chế chống CSRF phù hợp, như token CSRF gắn phiên kết hợp kiểm tra nguồn request. Header `Origin` và Fetch Metadata là tín hiệu hữu ích trong ngữ cảnh trình duyệt; chúng không thay thế bằng chứng người dùng đã vượt qua xác minh recovery. Không dựa riêng vào `SameSite` khi subdomain lân cận có thể không đáng tin cậy. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+For state-changing actions, the server needs appropriate CSRF protection, such as a session-bound CSRF token combined with request origin checks. The `Origin` header and Fetch Metadata are useful signals in a browser context; they do not replace proof that the user passed recovery verification. Do not rely solely on `SameSite` when adjacent subdomains may be untrusted. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Mở trang bằng GET không nên trực tiếp đổi mật khẩu, xóa MFA hay đăng ký phương thức xác thực mới. Các bước đó cần hành động xác nhận và trạng thái xác minh hợp lệ phía server. Yêu cầu thiếu tín hiệu nguồn cần có chính sách xử lý rõ cho endpoint liên quan, thay vì tự xem là đáng tin.
+Opening a page via GET should not directly change a password, remove MFA, or register a new authentication method. Those steps require explicit confirmation actions and valid server-side verification state. Requests missing origin signals need a clear handling policy on the relevant endpoint, rather than being assumed trustworthy by default.
 
-## 7. Bảo vệ ngữ cảnh hiển thị của trang chính thức
+## 7. Protecting the display context of the official page
 
-Trang recovery có thể bị đặt trong iframe của website khác để đánh lừa thao tác. Form cũng có thể bị hướng tới một đích ngoài dự kiến nếu trang bị thay đổi. CSP cung cấp các chỉ thị kiểm soát việc nhúng trang và đích submit form. [Content Security Policy Level 3](https://www.w3.org/TR/CSP3/).
+A recovery page may be placed inside another website's iframe to trick user interactions. Forms can also be pointed to an unintended target if the page is altered. CSP provides directives to control page embedding and form submission targets. [Content Security Policy Level 3](https://www.w3.org/TR/CSP3/).
 
-Ví dụ response header cho một trang tự chứa, chỉ dùng tài nguyên cùng origin:
+Example response header for a self-contained page using only same-origin resources:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ```
 
-Trong ví dụ, `frame-ancestors 'none'` cấm nhúng trang; `form-action 'self'` giới hạn nơi gửi form; `connect-src 'self'` giới hạn kết nối do các API chịu chỉ thị này quản lý. `frame-ancestors` phải được gửi qua HTTP header, không có hiệu lực khi chỉ đặt trong thẻ meta.
+In the example, `frame-ancestors 'none'` forbids embedding the page; `form-action 'self'` restricts where forms can submit; `connect-src 'self'` restricts connections governed by this directive. `frame-ancestors` must be sent via an HTTP header and has no effect when placed only in a meta tag.
 
-Đây là chính sách minh họa cho kiến trúc nói trên. Nếu ứng dụng cần API khác origin hoặc script nội tuyến, phải thiết kế nguồn và cơ chế cho phép tương ứng. Mở rộng bằng wildcard chỉ để tránh lỗi sẽ làm yếu ranh giới đã chọn. CSP cũng không sửa lỗi phân quyền ở API hoặc khiến một origin đã bị chiếm quyền trở nên đáng tin.
+This is an illustrative policy for the architecture described above. If the application needs cross-origin APIs or inline scripts, the corresponding sources and authorization mechanisms must be designed intentionally. Widening with wildcards just to avoid errors weakens the chosen boundary. CSP also does not fix API authorization bugs or make a compromised origin trustworthy.
 
-## 8. Ví dụ thiết kế cho nền tảng khôi phục tài khoản
+## 8. Design example for an account recovery platform
 
-Giả sử một nền tảng có ba khu vực:
+Suppose a platform has three zones:
 
 ```text
-app.example.invalid          Ứng dụng chính
-accounts.example.invalid     Đăng nhập và khôi phục
-uploads.example.invalid      Nội dung do người dùng cung cấp
+app.example.invalid          Main application
+accounts.example.invalid     Sign-in and recovery
+uploads.example.invalid      User-supplied content
 ```
 
-Đây là cách phân bổ minh họa, không phải xác nhận ba subdomain đã được cách ly đầy đủ.
+This is an illustrative allocation, not a guarantee that the three subdomains are fully isolated.
 
-Một luồng recovery có thể diễn ra như sau:
+A recovery flow may proceed as follows:
 
-1. Người dùng yêu cầu khôi phục từ ứng dụng; server xác định tài khoản và tạo yêu cầu theo chính sách chống lạm dụng.
-2. Thành phần gửi email dựng link từ public origin `https://accounts.example.invalid`, không dùng host do người yêu cầu cung cấp.
-3. Trình duyệt mở trang trên origin đó. Trang không cần chạy script từ khu vực uploads hoặc công cụ hỗ trợ bên ngoài để xác minh token.
-4. Các bước xác nhận gửi tới API recovery đã chọn. Server kiểm tra token, trạng thái yêu cầu, quyền hạn của phiên và chính sách chống CSRF tương ứng.
-5. Sau hoàn thành, hệ thống vô hiệu quyền recovery phù hợp và đưa người dùng tới đích đăng nhập đã định trước. Không chuyển tiếp token recovery sang ứng dụng bằng URL quay về.
+1. The user requests recovery from the application; the server identifies the account and creates a request according to anti-abuse policies.
+2. The email-sending component constructs the link from the public origin `https://accounts.example.invalid`, not using a host supplied by the requester.
+3. The browser opens the page on that origin. The page does not need to run scripts from the uploads zone or external support tools to verify the token.
+4. Confirmation steps are submitted to the chosen recovery API. The server checks the token, request state, session privileges, and corresponding CSRF policy.
+5. Upon completion, the system invalidates the appropriate recovery privileges and sends the user to the predetermined sign-in target. Do not forward the recovery token to the application via a return URL.
 
-Nếu `uploads.example.invalid` gặp sự cố, origin khác giúp tránh việc xem nó như cùng một ngữ cảnh trang với accounts. Tuy nhiên, request từ uploads vẫn cần được xem xét theo chính sách server; quan hệ same-site không đủ để cấp quyền thay đổi mật khẩu. Nếu accounts dùng cookie có `Domain=example.invalid`, phạm vi cookie cũng cần được xem xét lại thay vì suy rằng tên subdomain đã giải quyết toàn bộ việc tách phiên.
+If `uploads.example.invalid` is compromised, a different origin prevents it from being treated as the same page context as accounts. However, requests from uploads must still be evaluated under server policy; a same-site relationship is not enough to grant permission to change passwords. If accounts uses a cookie with `Domain=example.invalid`, cookie scope must also be reviewed rather than assuming subdomain names solve all session isolation.
 
-Trong trường hợp mất MFA hoặc passkey, origin đúng chỉ bảo vệ một phần đường tương tác. Chính sách chứng minh danh tính, quyền đăng ký phương thức mới và xử lý session cũ vẫn phải do server thực thi. Giao diện đang ở đúng hostname không phải bằng chứng rằng người thao tác là chủ tài khoản.
+In cases of lost MFA or passkey, the correct origin protects only part of the interaction path. Identity-proofing policies, authorization to register new methods, and handling of existing sessions must still be enforced by the server. Being on the right hostname in the UI is not proof that the operator is the account owner.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-| Nhầm lẫn | Hệ quả đối với recovery |
+| Misconception | Consequence for recovery |
 | --- | --- |
-| Đổi path là tách origin | Mã không đáng tin trên cùng origin vẫn có thể ảnh hưởng trang |
-| Cùng domain công ty là cùng mức tin cậy | Subdomain do tenant hoặc bên ngoài vận hành có thể có rủi ro khác |
-| HTTPS chứng minh website chính thức | Người dùng vẫn có thể đang ở hostname giả |
-| CORS cho phép thì được đổi mật khẩu | API vẫn phải xác minh quyền recovery và trạng thái hợp lệ |
-| Cookie host-only cách ly mọi thành phần origin | Cookie không được giới hạn theo port |
-| Header `Origin` đúng là đã xác minh danh tính | Nguồn request và quyền sở hữu tài khoản là hai điều kiện riêng |
-| Trang chính thức được phép redirect tùy ý | Credential hoặc người dùng có thể bị đưa ra khỏi ranh giới đã chọn |
+| Changing the path separates the origin | Untrusted code on the same origin can still affect the page |
+| Same company domain means same trust level | Subdomains operated by tenants or external parties may carry different risks |
+| HTTPS proves the official website | Users may still be on a spoofed hostname |
+| CORS allowing access means password reset is authorized | The API must still verify recovery privileges and valid state |
+| Host-only cookies isolate all origin components | Cookies are not restricted by port |
+| A valid `Origin` header proves identity | Request origin and account ownership are two separate conditions |
+| The official page can redirect arbitrarily | Credentials or users may be sent outside the chosen boundary |
 
-Origin của trang recovery cần được xác định từ cấu hình tin cậy và duy trì qua toàn bộ luồng: liên kết ban đầu, mã chạy trên trang, nơi nhận dữ liệu và đích điều hướng cuối. Ranh giới đó giúp giảm các thành phần có thể tiếp cận quá trình khôi phục, còn quyết định cho phép thay đổi tài khoản luôn cần bằng chứng và kiểm soát phía server.
+The recovery page origin must be determined from trusted configuration and maintained throughout the entire flow: the initial link, scripts running on the page, where data is received, and the final navigation target. That boundary reduces which components can access the recovery process, while decisions to allow account changes always require server-side evidence and enforcement.

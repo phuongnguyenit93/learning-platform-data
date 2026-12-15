@@ -1,70 +1,70 @@
-# Key version trong HMAC request authentication
+# Key version in HMAC request authentication
 
-## 1. Key version giải quyết vấn đề gì?
+## 1. What problem does key version solve?
 
-Trong hệ thống xác thực HTTP request bằng HMAC, client và server chia sẻ một secret để tính và kiểm tra chữ ký trên **canonical request** theo hợp đồng ký. Secret cần được thay theo chu kỳ hoặc khi nghi ngờ lộ. Trong thời gian chuyển đổi, một client có thể còn gửi request bằng khóa cũ trong khi các instance mới đã chuyển sang khóa mới.
+In an HTTP request authentication system using HMAC, the client and server share a secret to compute and verify a signature over a **canonical request** according to the signing contract. The secret needs to be rotated periodically or when exposure is suspected. During the transition period, one client may still send requests using the old key while newer instances have already switched to the new key.
 
-**Key version** là nhãn định danh một thế hệ khóa cụ thể của cùng một client hoặc cùng một tích hợp. Nó giúp server xác định **đúng secret** cần dùng để xác minh một request và giúp vận hành phân biệt lưu lượng dùng khóa cũ, khóa mới. Ví dụ:
+A **key version** is an identifier label for a specific generation of a key belonging to the same client or integration. It helps the server identify the **exact secret** to use for verifying a request and helps operations distinguish traffic using the old key from traffic using the new key. For example:
 
-| Client | Key version | Secret thực tế | Trạng thái | Vai trò |
+| Client | Key version | Actual secret | State | Role |
 | --- | ---: | --- | --- | --- |
-| partner-a | 3 | Bí mật riêng K3 trong secret manager | ACTIVE | Khóa đang dùng trước rotation |
-| partner-a | 4 | Bí mật riêng K4 trong secret manager | ACTIVE | Khóa mới trong giai đoạn chuyển tiếp |
-| partner-a | 2 | Bí mật cũ K2, không còn dùng | RETIRED | Lịch sử, bị từ chối khi xác thực |
+| partner-a | 3 | Dedicated secret K3 in secret manager | ACTIVE | Key currently in use before rotation |
+| partner-a | 4 | Dedicated secret K4 in secret manager | ACTIVE | New key during the transition phase |
+| partner-a | 2 | Old secret K2, no longer in use | RETIRED | Historical, rejected during authentication |
 
-Từ bảng này, request khai báo client = partner-a và version = 4 phải được xác minh **chỉ với K4**, rồi kiểm tra K4 có còn hợp lệ hay không. Server không thử lần lượt tất cả secret còn lưu để tìm ra chữ ký khớp.
+From this table, a request declaring `client = partner-a` and `version = 4` must be verified **only with K4**, and then K4 is checked to see if it is still valid. The server must not try all stored secrets sequentially to find a matching signature.
 
-Key version **không phải secret**, không được coi là yếu tố bảo mật, không tự tạo ra độ mạnh mật mã và không thay thế kiểm tra trạng thái credential. Chữ ký HMAC chỉ được tin cậy sau khi server tái tạo canonical request chính xác, dùng đúng key, kiểm tra freshness/replay và hoàn tất quyết định xác thực.
+A key version **is not a secret**, must not be treated as a security factor, does not by itself provide cryptographic strength, and does not replace credential state checks. An HMAC signature is trusted only after the server reconstructs the exact canonical request, uses the correct key, validates freshness/replay, and completes the authentication decision.
 
-## 2. Phân biệt các loại version dễ bị nhầm
+## 2. Distinguishing easily confused version types
 
-Trong một hệ thống HMAC có thể xuất hiện nhiều trường mang tên “version”:
+In an HMAC system, several fields bearing the name “version” may appear:
 
-| Thuộc tính | Ví dụ | Chức năng |
+| Attribute | Example | Function |
 | --- | --- | --- |
-| **Key version** | 4 | Xác định thế hệ secret dùng để ký và xác minh |
-| **Key ID** | partner-a-k4 | Định danh một credential cụ thể; có thể thay cho cặp client + key version |
-| **Canonical contract version** | HMAC-REQUEST-V1 | Xác định quy tắc tạo canonical request, thứ tự và chuẩn hóa trường |
-| **HMAC algorithm** | HmacSHA256 | Xác định hàm MAC; không có nghĩa version = 256 |
-| **Record revision / row version** | 12 | Chống ghi đè khi hai tác vụ quản trị cập nhật metadata đồng thời |
-| **API version** | /v2/payments | Phiên bản giao diện nghiệp vụ; không quyết định secret được dùng |
+| **Key version** | 4 | Identifies the secret generation used for signing and verification |
+| **Key ID** | partner-a-k4 | Identifies a specific credential; can substitute for the client + key version pair |
+| **Canonical contract version** | HMAC-REQUEST-V1 | Defines the rules for constructing the canonical request, field ordering, and normalization |
+| **HMAC algorithm** | HmacSHA256 | Identifies the MAC function; does not mean version = 256 |
+| **Record revision / row version** | 12 | Prevents overwrites when two administrative tasks update metadata concurrently |
+| **API version** | /v2/payments | Business interface version; does not determine which secret is used |
 
-Cần tách key version và record revision: key version 4 có thể trải qua nhiều lần sửa metadata (ACTIVE → SUSPENDED → REVOKED), nhưng vẫn là **cùng một secret K4** và vẫn là key version 4. Không tăng key version chỉ vì sửa trạng thái, đổi tên hiển thị hoặc cập nhật ngày hết hạn; tăng key version khi phát hành một thế hệ secret mới.
+Key version and record revision must be kept separate: key version 4 may go through multiple metadata updates (ACTIVE → SUSPENDED → REVOKED), yet it remains the **same secret K4** and remains key version 4. Do not increment key version merely for changing state, renaming a display name, or updating an expiration date; increment key version when issuing a new secret generation.
 
-Tương tự, thay key version không mặc định thay canonical contract version. Một hệ thống có thể xác minh K3 và K4 cùng bằng hợp đồng HMAC-REQUEST-V1. Nếu thay cả format canonical request, cần một kế hoạch tương thích và kiểm thử riêng để tránh nhầm lỗi canonicalization thành lỗi rotation.
+Similarly, changing the key version does not by default change the canonical contract version. A system can verify both K3 and K4 under the same `HMAC-REQUEST-V1` contract. If the canonical request format itself changes, a separate compatibility and testing plan is required so canonicalization errors are not mistaken for rotation errors.
 
-## 3. Hai mô hình định danh khóa hợp lệ
+## 3. Two valid key identification models
 
-### 3.1. Key ID duy nhất cho từng thế hệ
+### 3.1. A unique Key ID per generation
 
-Mỗi secret mới có một key ID bất biến, ví dụ partner-a-k3, partner-a-k4. Request gửi key ID; server tra cứu đúng credential. Trường key_version trong registry chủ yếu phục vụ hiển thị, đối chiếu và chính sách rotation. Khi sử dụng cách này, key ID đã đủ định danh secret; nếu request còn gửi key version thì **hai giá trị phải khớp metadata**.
+Each new secret has an immutable key ID, such as `partner-a-k3` or `partner-a-k4`. The request sends the key ID; the server looks up the exact credential. The `key_version` field in the registry mainly serves display, reconciliation, and rotation policy purposes. With this approach, the key ID alone is sufficient to identify the secret; if the request also sends a key version, **the two values must match the metadata**.
 
-Ưu điểm: có thể tra cứu một bước; dễ thu hồi riêng từng credential. Lưu ý: **không tái sử dụng key ID** cho secret khác, kể cả khi secret cũ đã bị RETIRED.
+Advantage: single-step lookup; easy per-credential revocation. Note: **never reuse a key ID** for a different secret, even after the old secret is RETIRED.
 
-### 3.2. Client ID ổn định kết hợp key version
+### 3.2. A stable Client ID combined with a key version
 
-Client gửi hai trường, ví dụ:
+The client sends two fields, for example:
 
 ~~~http
 X-Client-Id: partner-a
 X-Key-Version: 4
 ~~~
 
-Server dùng khóa tra cứu tổng hợp **(client_id, key_version)**. Với cùng client, version 3 và 4 trỏ đến hai secret khác nhau. Đây là mô hình được dùng để minh họa trong phần tiếp theo.
+The server uses the composite lookup key **(client_id, key_version)**. For the same client, versions 3 and 4 point to two different secrets. This is the model used for illustration in the following sections.
 
-Cả hai mô hình đều hợp lệ nếu có hợp đồng rõ ràng. Không nên mơ hồ lúc thì hiểu key ID là client ID, lúc lại hiểu key ID là một credential riêng. Một khi giao thức chọn định danh nào, client, gateway, server và registry đều phải dùng chung định nghĩa.
+Both models are valid if backed by an explicit contract. Do not treat key ID inconsistently—sometimes as a client ID and other times as a distinct credential. Once the protocol chooses an identifier scheme, the client, gateway, server, and registry must all share the same definition.
 
-### Những bất biến cần giữ
+### Invariants to uphold
 
-1. **Một cặp (client_id, key_version) ánh xạ đến tối đa một secret qua toàn bộ lịch sử.** Nếu lộ secret, phát hành version mới và không “thay secret dưới cùng version”.
-2. **Mỗi version có secret độc lập, đủ entropy**, tạo bằng nguồn ngẫu nhiên mật mã; không dùng lại secret cũ hoặc suy ra K4 bằng phép ghép chuỗi với K3.
-3. Version được tăng đơn điệu trong phạm vi một client và không tái sử dụng sau khi xóa/hủy bản ghi; việc tăng số không làm key trở nên an toàn hơn, nhưng giúp quản lý rõ ràng.
-4. Số version mới **không mặc nhiên là version đang được phép sử dụng**. Server phải kiểm tra trạng thái, thời gian hiệu lực và chính sách cho phép đồng thời.
-5. Client phải chỉ định version rõ ràng khi ký. Server chỉ truy xuất secret của version được yêu cầu, không tự động fallback sang version khác.
+1. **A `(client_id, key_version)` pair maps to at most one secret across all history.** If a secret is leaked, issue a new version and never “swap the secret under the same version”.
+2. **Each version has an independent secret with sufficient entropy**, generated using a cryptographic random source; never reuse an old secret or derive K4 by concatenating strings with K3.
+3. Versions increase monotonically within the scope of a client and are never reused after deleting/canceling a record; incrementing the number does not make a key more secure, but keeps management unambiguous.
+4. A higher version number **is not automatically the currently allowed version**. The server must check state, validity period, and concurrent allowance policy.
+5. The client must specify the version explicitly when signing. The server retrieves only the secret of the requested version and never falls back automatically to another version.
 
-## 4. Khai báo key version trong request và canonical request
+## 4. Declaring key version in the request and canonical request
 
-Giả sử hợp đồng HMAC-REQUEST-V1 quy định client gửi:
+Suppose the `HMAC-REQUEST-V1` contract specifies that the client sends:
 
 ~~~http
 POST /v1/transfers?currency=VND HTTP/1.1
@@ -74,12 +74,12 @@ X-Client-Id: partner-a
 X-Key-Version: 4
 X-Timestamp: 2026-11-28T03:00:00Z
 X-Nonce: 80696fe4-963b-41f8-8e08-e07fe2cccf74
-X-Signature: <base64-cua-hmac-sha256>
+X-Signature: <base64-of-hmac-sha256>
 
 {"amount":125000}
 ~~~
 
-Ví dụ này dùng ký hiệu ở giá trị chữ ký để minh họa, không phải chữ ký HMAC có thể kiểm chứng. Hợp đồng ký phải định nghĩa chính xác cách tạo canonical request, ví dụ chuỗi UTF-8 gồm các dòng theo thứ tự cố định:
+This example uses a placeholder for the signature value for illustration, not a verifiable HMAC signature. The signing contract must define exactly how to build the canonical request, for example a UTF-8 string of lines in a fixed order:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -89,39 +89,39 @@ partner-a
 4
 2026-11-28T03:00:00Z
 80696fe4-963b-41f8-8e08-e07fe2cccf74
-<sha256-hex-cua-body-nguyen-ban>
+<sha256-hex-of-raw-body>
 ~~~
 
-Giá trị ở dòng cuối phải được thay bằng digest SHA-256 thực tế của body bytes; nội dung trên là **mẫu cấu trúc**, chưa phải vector chữ ký hoàn chỉnh. Các bên phải chốt quy tắc method viết hoa, encode và thứ tự query parameter, dấu gạch chéo, ký tự Unicode, normalization, newline, body rỗng và proxy rewrite. Header được ký phải có cách lấy giá trị nhất quán; nếu có duplicate header hoặc giá trị mơ hồ, áp dụng quy tắc chuẩn hóa hoặc từ chối theo hợp đồng.
+The value on the last line must be replaced with the actual SHA-256 digest of the body bytes; the content above is a **structural template**, not a complete signature vector. All parties must lock down rules for uppercase methods, query parameter encoding and ordering, slashes, Unicode characters, normalization, newlines, empty bodies, and proxy rewrites. Signed headers must have a consistent extraction rule; if duplicate headers or ambiguous values occur, apply normalization rules or reject according to the contract.
 
-Công thức:
+Formula:
 
 \[
 \text{signature} = \operatorname{Base64}\bigl(\operatorname{HMAC\mbox{-}SHA256}(K_4,\ \operatorname{UTF8}(\text{canonicalRequest}))\bigr)
 \]
 
-Trong ví dụ, **client ID và key version nằm trong canonical request** cùng timestamp, nonce và digest body. Vì vậy, chỉnh X-Key-Version từ 4 thành 3 sẽ thay dữ liệu được ký. Tuy nhiên, kiểm tra chữ ký vẫn phải luôn dùng secret được định danh bởi **cặp client ID + version của request**; không tin vào header chỉ vì nó xuất hiện trong chuỗi ký.
+In the example, **both the client ID and key version are inside the canonical request** along with the timestamp, nonce, and body digest. Therefore, changing `X-Key-Version` from 4 to 3 alters the signed data. However, signature verification must still always use the secret identified by the **client ID + version pair of the request**; do not trust a header simply because it appears in the signed string.
 
-Nếu gateway xử lý TLS, route hoặc rewrite path trước khi server xác minh, phải thống nhất điểm lấy URI chính tắc. Không sử dụng bừa header chuyển tiếp do người gọi tự cung cấp để dựng canonical request. Với một endpoint đã ký, thay đổi cách chuẩn hóa cần được kiểm thử tương thích giữa client, gateway và server.
+If a gateway terminates TLS, routes, or rewrites paths before the server verifies, all parties must agree on where the canonical URI is taken from. Never blindly use caller-supplied forwarded headers to construct the canonical request. For any signed endpoint, changes to normalization rules must be compatibility-tested across client, gateway, and server.
 
-### Tránh version mơ hồ
+### Avoiding ambiguous versions
 
-Version cần có một dạng biểu diễn chuẩn. Ví dụ yêu cầu số thập phân dương, không có dấu cộng, số 0 đầu chuỗi hoặc khoảng trắng:
+Version needs a canonical representation. For example, require positive decimal integers with no plus sign, leading zeros, or whitespace:
 
-| Header | Xử lý đề xuất |
+| Header | Recommended handling |
 | --- | --- |
-| X-Key-Version: 4 | Hợp lệ về cú pháp |
-| X-Key-Version: 04 | Từ chối, tránh hai cách biểu diễn của cùng version |
-| X-Key-Version: +4 | Từ chối |
-| X-Key-Version: 4, 5 hoặc nhiều header trùng tên | Từ chối vì mơ hồ |
-| Không gửi X-Key-Version | Từ chối theo hợp đồng yêu cầu version tường minh |
-| X-Key-Version: latest | Từ chối; client không được yêu cầu server tự chọn |
+| X-Key-Version: 4 | Syntactically valid |
+| X-Key-Version: 04 | Reject, to prevent two representations of the same version |
+| X-Key-Version: +4 | Reject |
+| X-Key-Version: 4, 5 or multiple same-named headers | Reject due to ambiguity |
+| Missing X-Key-Version | Reject under a contract requiring an explicit version |
+| X-Key-Version: latest | Reject; the client must not ask the server to pick automatically |
 
-Có thể dùng version dạng chuỗi thay vì số, nhưng vẫn cần quy tắc duy nhất về ký tự, chuẩn hóa và tính bất biến. Các giá trị key ID/version mang tính định tuyến nên đặt giới hạn độ dài và format trước khi gọi registry.
+String-based versions may be used instead of numbers, but still require unique rules for allowed characters, normalization, and immutability. Routing-sensitive key ID/version values should have length and format limits enforced before calling the registry.
 
-## 5. Mô hình dữ liệu cho nhiều key version
+## 5. Data model for multiple key versions
 
-Một registry HMAC nên lưu được nhiều phiên bản của cùng client đồng thời và quản lý từng credential độc lập. Ví dụ PostgreSQL:
+An HMAC registry should be able to store multiple versions for the same client simultaneously and manage each credential independently. PostgreSQL example:
 
 ~~~sql
 CREATE TABLE hmac_key_versions (
@@ -146,19 +146,19 @@ CREATE INDEX hmac_key_versions_active_idx
     ON hmac_key_versions (client_id, lifecycle_state, expires_at);
 ~~~
 
-Trong đó:
+Where:
 
-- **secret_ref** trỏ đến kho secret được bảo vệ; không đặt secret dạng rõ vào bản ghi hoặc log. Hạn chế quyền đọc theo nhu cầu tối thiểu.
-- **key_version** là định danh thế hệ secret; chỉ tăng khi phát hành key mới. Không cập nhật key_version của một bản ghi hiện hữu.
-- **row_version** phục vụ optimistic locking khi thay đổi trạng thái. Không xuất trường này thay cho X-Key-Version.
-- **valid_from / expires_at** giới hạn thời gian hiệu lực của từng version bằng thời gian server.
-- **canonical_contract_version / algorithm_id** ghi hợp đồng ký và thuật toán được hỗ trợ, phải được ràng buộc bằng cấu hình tin cậy. Không nhận giá trị thuật toán tùy ý từ request rồi thực thi.
+- **secret_ref** points to a protected secret store; never put plaintext secrets into database rows or logs. Restrict read access to least privilege.
+- **key_version** is the secret generation identifier; increment only when issuing a new key. Never update `key_version` on an existing record.
+- **row_version** supports optimistic locking when changing state. Do not expose this field in place of `X-Key-Version`.
+- **valid_from / expires_at** bound each version's validity window using server time.
+- **canonical_contract_version / algorithm_id** record the signing contract and supported algorithm, which must be constrained by trusted configuration. Never accept an arbitrary algorithm value from the request and execute it.
 
-Lược đồ minh họa chưa bao gồm bảng chủ sở hữu client, RBAC, audit log và outbox phát sự kiện. Cần bảo đảm thao tác cấp version mới được **tuần tự hóa theo client**, ví dụ giữ row client làm điểm cấp phát version trong transaction, hoặc retry có kiểm soát khi vi phạm khóa chính. Không tính MAX(key_version) + 1 rồi ghi một cách ngây thơ trong nhiều tác vụ song song, vì hai tác vụ có thể cùng chọn một version. Khi có chính sách chỉ cho tối đa hai version đồng thời ACTIVE, kiểm tra và cập nhật phải thực hiện nguyên tử theo client.
+This illustrative schema omits the client owner table, RBAC, audit logs, and event outbox. Issuance of new versions must be **serialized per client**, for example by locking the client row as the version allocation point within a transaction, or using controlled retries on primary key conflicts. Do not naively compute `MAX(key_version) + 1` and write across concurrent tasks, because two tasks could pick the same version. When policy allows at most two concurrently ACTIVE versions, the check and update must be executed atomically per client.
 
-Registry cũng phải giữ lịch sử version hoặc một bộ đếm không quay lại, để việc xóa bản ghi cũ không khiến version cũ được tái sử dụng.
+The registry must also retain version history or a non-decrementing counter so that deleting old rows never causes old versions to be reused.
 
-## 6. Luồng xác minh sử dụng đúng version
+## 6. Verification flow using the exact version
 
 ~~~mermaid
 sequenceDiagram
@@ -169,32 +169,32 @@ sequenceDiagram
     participant N as Replay store
     C->>G: Request + clientId + version=4 + HMAC
     G->>R: Lookup (clientId, 4)
-    R-->>G: Metadata K4, trạng thái, secretRef
-    G->>G: Kiểm tra hiệu lực K4
-    G->>V: Lấy secret của K4
+    R-->>G: Metadata K4, state, secretRef
+    G->>G: Check validity of K4
+    G->>V: Fetch secret for K4
     V-->>G: Secret K4
-    G->>G: Canonicalize và verify HMAC bằng K4
-    G->>G: Kiểm tra timestamp từ request
-    G->>N: Đăng ký nonce theo client/version (atomic)
-    N-->>G: Nonce mới hoặc trùng
-    G->>G: Xác thực principal, sau đó phân quyền
-    G-->>C: Kết quả
+    G->>G: Canonicalize and verify HMAC with K4
+    G->>G: Validate request timestamp
+    G->>N: Register nonce by client/version (atomic)
+    N-->>G: Fresh or duplicate nonce
+    G->>G: Authenticate principal, then authorize
+    G-->>C: Result
 ~~~
 
-Quy trình chuẩn:
+Standard flow:
 
-1. Parse client ID và version theo đúng format, từ chối request có header trùng hoặc giá trị mơ hồ.
-2. Tra cứu **duy nhất** bản ghi có (client_id, key_version) chính xác. Không lấy “version mới nhất” khi client đã khai báo một version khác.
-3. Chỉ tiếp tục nếu bản ghi ở ACTIVE, valid_from ≤ giờ server < expires_at, không bị thu hồi. Không tin vào thời gian do client gửi để xác định key còn hiệu lực.
-4. Lấy secret của đúng version, tạo canonical request theo contract được cho phép và tính HMAC. So sánh chữ ký trên cùng độ dài bằng hàm so sánh an toàn về timing.
-5. Kiểm tra timestamp nằm trong cửa sổ chấp nhận. Ghi nonce vào kho dùng chung bằng phép **insert-if-absent nguyên tử** sau khi chữ ký đã được xác minh, với TTL bao phủ toàn bộ thời gian request đó có thể được chấp nhận.
-6. Xác định principal đã xác thực và kiểm tra phân quyền cho tài nguyên/action. Một HMAC đúng bằng version ACTIVE **không tự cấp thêm quyền**.
+1. Parse client ID and version in strict format; reject requests with duplicate headers or ambiguous values.
+2. Look up the **single** record matching the exact `(client_id, key_version)`. Do not fetch the “latest version” when the client declared a different version.
+3. Proceed only if the record is ACTIVE, `valid_from <= server time < expires_at`, and not revoked. Never trust client-supplied time to determine whether a key is still valid.
+4. Retrieve the secret for that exact version, build the canonical request under the permitted contract, and compute the HMAC. Compare signatures of equal length using a timing-safe comparison function.
+5. Check that the timestamp falls within the acceptance window. Record the nonce in the shared store via an **atomic insert-if-absent** operation after the signature has been verified, with a TTL covering the full window during which the request could be accepted.
+6. Establish the authenticated principal and check authorization for the resource/action. A valid HMAC with an ACTIVE version **does not by itself grant additional permissions**.
 
-**Không thử K4 → K3 → K2** khi chữ ký với K4 sai. Fallback như vậy khiến lỗi client bị che khuất, tăng số phép HMAC, làm chính sách thu hồi khó kiểm soát và có thể cho phép dùng secret đã nghỉ sử dụng. Nếu cần hỗ trợ key cũ trong cửa sổ rotation, cho client chỉ rõ version cũ **còn ACTIVE**; server kiểm tra chính xác version đó.
+**Do not try K4 → K3 → K2** when the signature with K4 fails. Such fallback masks client bugs, multiplies HMAC operations, makes revocation policies hard to enforce, and can allow retired secrets to be used. If an old key needs to be supported during a rotation window, have the client explicitly specify the old version **while it is still ACTIVE**; the server verifies that exact version.
 
-### Mẫu Java 17: chỉ chọn một key version
+### Java 17 sample: selecting only one key version
 
-Ví dụ sau giả định framework đã lấy method và canonical URI theo hợp đồng đáng tin cậy, body là byte gốc thực tế, và không có header trùng. Nó minh họa quyết định dùng đúng key version và xác minh chữ ký. Các dịch vụ registry, secret manager và replay store phải được triển khai với cơ chế truy cập, timeout, cache và lỗi phù hợp.
+The following example assumes the framework has extracted the method and canonical URI according to a trusted contract, the body consists of the actual raw bytes, and there are no duplicate headers. It illustrates the decision to use the exact key version and verify the signature. The registry, secret manager, and replay store services must be implemented with appropriate access controls, timeouts, caching, and error handling.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -238,8 +238,8 @@ public final class VersionedHmacVerifier {
         byte[] load(String secretRef);
     }
 
-    // Một hàm kiểm tra chữ ký; timestamp, nonce và authorization được
-    // xử lý tại các bước riêng sau khi kết quả chữ ký thành công.
+    // One function checking the signature; timestamp, nonce, and authorization
+    // are handled in separate steps after the signature check succeeds.
     static boolean verifySignature(
         SignedRequest request,
         Instant serverNow,
@@ -298,121 +298,121 @@ public final class VersionedHmacVerifier {
 }
 ~~~
 
-Đoạn code được cố ý giới hạn ở **xác minh chữ ký bằng version được chỉ định**. Hệ thống thật cần kiểm tra phương thức, canonical target và các header trên request gốc (không lấy thông tin được client tự gán “đã chuẩn hóa”), giới hạn kích thước body, xác thực cú pháp timestamp/nonce, chống replay, quản lý secret bytes an toàn và ánh xạ lỗi nội bộ thành phản hồi chuẩn. Khi registry hoặc secret manager không thể chứng minh credential đang hợp lệ, chính sách xác thực an toàn phải từ chối (fail closed).
+This snippet is intentionally scoped to **verifying the signature using the specified version**. A real system must validate method, canonical target, and headers on the original request (never taking caller-claimed “pre-canonicalized” fields), enforce body size limits, validate timestamp/nonce syntax, enforce replay protection, manage secret bytes safely, and map internal errors to standard responses. When the registry or secret manager cannot prove the credential is currently valid, a safe authentication policy must reject (fail closed).
 
-Nếu registry lấy từ cache, cần cơ chế cập nhật/thu hồi trạng thái có độ mới được kiểm soát. Việc hàm verifySignature trả true dựa trên một snapshot ACTIVE đã cũ không chứng minh key còn được phép sử dụng ở nguồn tại cùng thời điểm.
+If the registry is read from a cache, a status update/revocation mechanism with controlled freshness is required. Having `verifySignature` return true based on a stale ACTIVE snapshot does not prove the key is still allowed at the source of truth at that same moment.
 
-## 7. Phát hành version mới và chuyển tiếp an toàn
+## 7. Issuing a new version and transitioning safely
 
-Giả sử client partner-a đang ký bằng K3 (version = 3), cần chuyển sang K4 (version = 4).
+Suppose client `partner-a` is currently signing with K3 (version = 3) and needs to switch to K4 (version = 4).
 
-| Giai đoạn | K3 | K4 | Hành động |
+| Phase | K3 | K4 | Action |
 | --- | --- | --- | --- |
-| Trước rotation | ACTIVE | Chưa tồn tại | Chỉ chấp nhận version 3 |
-| Chuẩn bị | ACTIVE | PENDING | Sinh secret mới, lưu ref, phân phối bằng kênh an toàn |
-| Kích hoạt | ACTIVE | ACTIVE | Server sẵn sàng nhận cả version 3 và 4 |
-| Client chuyển dần | ACTIVE | ACTIVE | Client bắt đầu ký version 4, theo dõi lưu lượng còn dùng version 3 |
-| Kết thúc cửa sổ | RETIRED | ACTIVE | Dừng chấp nhận version 3 |
-| Sự cố lộ K3 | REVOKED | ACTIVE nếu vẫn an toàn | Thu hồi K3 ngay; không chờ ngày kết thúc |
+| Before rotation | ACTIVE | Does not exist yet | Accept only version 3 |
+| Preparation | ACTIVE | PENDING | Generate new secret, store ref, distribute via secure channel |
+| Activation | ACTIVE | ACTIVE | Server ready to accept both version 3 and version 4 |
+| Gradual client cutover | ACTIVE | ACTIVE | Client begins signing with version 4, monitor remaining version 3 traffic |
+| End of window | RETIRED | ACTIVE | Stop accepting version 3 |
+| K3 exposure incident | REVOKED | ACTIVE if still safe | Revoke K3 immediately; do not wait for end date |
 
-### Trình tự triển khai khuyến nghị
+### Recommended rollout sequence
 
-1. **Tạo K4 riêng biệt.** Cấp version 4 một cách nguyên tử, tạo secret có đủ độ ngẫu nhiên từ CSPRNG và lưu ở secret manager. Ghi nhận K4 là PENDING và mối liên hệ với K3. Không ghi secret mới vào log, issue hoặc hệ thống giám sát.
-2. **Đồng bộ verifier trước.** Đảm bảo các instance/gateway đã có khả năng tra cứu version 4 và hợp đồng canonical request đã được kiểm thử. Việc đăng ký key server-side phải hoàn tất trước khi client bắt đầu gửi lưu lượng dùng K4.
-3. **Kích hoạt K4 và phân phối secret.** Chỉ gửi qua kênh cấp phát có xác thực, bảo mật; xác nhận client sở hữu secret đúng. Duy trì K3 ACTIVE trong thời gian chồng lấp đã phê duyệt.
-4. **Chuyển client theo từng nhóm.** Mỗi request ký bằng secret tương ứng với version ghi trong header. Không dùng secret K3 nhưng gửi version 4, và không cố “tự sửa” version sau khi tính chữ ký.
-5. **Quan sát số request theo version.** Kiểm tra client nào còn gửi version 3, lý do thất bại, số lỗi xác minh chữ ký và các instance có lệch trạng thái. Đặt ngưỡng/điều kiện kết thúc chuyển tiếp trước khi chuyển K3 sang RETIRED.
-6. **Đóng vòng đời K3.** Sau khi đạt điều kiện, ngừng chấp nhận K3 và giữ metadata/audit theo chính sách lưu trữ. Hủy secret K3 khỏi kho khi phù hợp chính sách khôi phục và kiểm toán. Nếu nghi lộ, REVOKED ngay, không chờ cửa sổ chuyển tiếp.
+1. **Create K4 separately.** Allocate version 4 atomically, generate a secret with sufficient randomness from a CSPRNG, and store it in the secret manager. Record K4 as PENDING along with its relationship to K3. Never log the new secret into logs, issues, or monitoring systems.
+2. **Sync verifiers first.** Ensure instances/gateways can look up version 4 and that the canonical request contract has been tested. Server-side key registration must complete before the client begins sending traffic with K4.
+3. **Activate K4 and distribute the secret.** Deliver only over an authenticated, secure provisioning channel; confirm the client holds the right secret. Keep K3 ACTIVE for the approved overlap window.
+4. **Migrate clients in batches.** Each request signs with the secret corresponding to the version declared in the header. Never sign with secret K3 while sending version 4, and never try to “auto-correct” the version after computing the signature.
+5. **Observe request counts by version.** Identify which clients still send version 3, failure reasons, signature verification errors, and any out-of-sync instances. Set thresholds/exit criteria for ending the transition before moving K3 to RETIRED.
+6. **Close K3's lifecycle.** Once exit criteria are met, stop accepting K3 and retain metadata/audit records according to retention policy. Destroy secret K3 from the store when appropriate under recovery and audit policies. If exposure is suspected, set REVOKED immediately without waiting for the transition window.
 
-Version **tăng theo thứ tự cấp phát**, còn việc sử dụng có thể không liên tục: K4 có thể bị phát hành lỗi rồi REVOKED, sau đó tạo K5. Không được đổi tên K5 thành K4 để “liền dãy số”.
+Versions **increase in allocation order**, while active usage may be non-contiguous: K4 may be issued defectively and REVOKED, followed by creating K5. Never rename K5 to K4 just to “keep numbers consecutive”.
 
-### Rollback được phép đến đâu?
+### How far is rollback permitted?
 
-Trong quá trình chuyển tiếp, nếu K4 gặp lỗi triển khai và K3 vẫn ACTIVE, client có thể quay về ký bằng K3 theo quy trình phê duyệt. Đây là rollback **chỉ trong cửa sổ mà K3 còn được tin cậy**.
+During the transition, if K4 encounters a deployment issue and K3 is still ACTIVE, the client may revert to signing with K3 under an approved process. This is a rollback **only within the window where K3 is still trusted**.
 
-Một khi K3 đã REVOKED do lộ key hoặc RETIRED theo chính sách trạng thái kết thúc, không mở lại K3 chỉ để sửa lỗi rollout. Phát hành K5 với secret mới và khắc phục lỗi client. Cần nêu rõ quyết định này trong runbook vận hành, bởi việc “khôi phục nhanh” bằng khóa cũ có thể làm mất ý nghĩa thu hồi.
+Once K3 is REVOKED due to compromise or RETIRED under terminal-state policy, never reopen K3 just to work around a rollout bug. Issue K5 with a new secret and fix the client bug. State this rule explicitly in the operational runbook, because a “quick restore” using an old key can defeat the purpose of revocation.
 
-## 8. Những lỗi thường gặp khi dùng key version
+## 8. Common mistakes when using key versions
 
-### Lỗi 1: Header version mới nhưng ký bằng secret cũ
+### Mistake 1: New version header, but signed with the old secret
 
-Một client cache secret K3 nhưng config version đã chuyển thành 4. Chữ ký sẽ sai nếu K3 và K4 khác nhau như yêu cầu. Server phải ghi mã lỗi nội bộ đủ để đội vận hành điều tra (ví dụ SIGNATURE_MISMATCH đối với version 4), nhưng không tiết lộ secret hay trạng thái các version của client khác.
+A client caches secret K3 while its config version has already switched to 4. The signature will fail if K3 and K4 are distinct as required. The server must log an internal error code sufficient for operations to investigate (e.g., `SIGNATURE_MISMATCH` for version 4), without exposing secrets or the state of other clients' versions.
 
-### Lỗi 2: Server lấy “latest” thay vì version trong request
+### Mistake 2: Server picks “latest” instead of the version in the request
 
-Server thấy version mới nhất là 4 và dùng K4 xác minh cả request khai version 3. Kết quả là client chưa chuyển bị từ chối không cần thiết; nếu server còn tự fallback, hệ thống mất khả năng xác định key đã dùng. Cần lookup đúng cặp (client, version) và chỉ tin vào kết quả HMAC với key đó.
+The server sees the latest version is 4 and uses K4 to verify even a request declaring version 3. As a result, unmigrated clients are unnecessarily rejected; if the server also falls back automatically, the system loses the ability to tell which key was used. Look up the exact `(client, version)` pair and trust only the HMAC result with that key.
 
-### Lỗi 3: Thay secret ngay dưới version hiện có
+### Mistake 3: Swapping the secret directly under an existing version
 
-K3 bị ghi đè bằng secret mới nhưng version vẫn là 3. Các instance giữ cache secret cũ có kết quả trái ngược nhau; audit không thể xác định thế hệ khóa nào ký request. **Phát hành K4** là thao tác đúng; K3 giữ danh tính và lịch sử bất biến.
+K3 is overwritten with a new secret while the version stays 3. Instances holding cached old secrets produce conflicting results; audit cannot determine which key generation signed a request. **Issuing K4** is the right operation; K3 keeps its immutable identity and history.
 
-### Lỗi 4: Version được ký nhưng proxy thay đổi thành phần canonical request
+### Mistake 4: Version is signed, but a proxy alters canonical request components
 
-Client ký target /v1/transfers?currency=VND, proxy sửa thứ tự query hoặc decode đường dẫn, server dựng canonical bytes khác. Đây là lỗi hợp đồng ký qua gateway, không nhất thiết là lỗi key version. Cần test xuyên proxy với URI, query, header và body thực tế trước rotation.
+The client signs target `/v1/transfers?currency=VND`, a proxy reorders query parameters or decodes the path, and the server builds different canonical bytes. This is a signing-contract issue across the gateway, not necessarily a key version issue. Test through the proxy with real URIs, queries, headers, and bodies before rotating.
 
-### Lỗi 5: Cache vẫn cho dùng version cũ sau thu hồi
+### Mistake 5: Cache continues allowing an old version after revocation
 
-Registry đã REVOKED K3 nhưng một gateway vẫn giữ ACTIVE trong cache. Nếu hệ thống yêu cầu thu hồi gần như tức thời, phải thiết kế invalidation có version/revision, giới hạn TTL và xác minh freshness ở đường xác thực quan trọng. Không cho cache phục hồi trạng thái cũ khi nhận event đến sai thứ tự.
+The registry has REVOKED K3, but a gateway still holds ACTIVE in cache. If the system requires near-instant revocation, design versioned/revisioned invalidation, cap TTLs, and verify freshness on critical authentication paths. Do not let caches reinstate older states when events arrive out of order.
 
-### Lỗi 6: Cho phép client chọn thuật toán yếu hơn theo version
+### Mistake 6: Allowing the client to choose a weaker algorithm per version
 
-Key version dùng để chọn secret, không là tín hiệu “chấp nhận mọi thuật toán ghi trong request”. Hợp đồng ký và thuật toán được phép phải đến từ chính sách server. Không hỗ trợ downgrade sang một thuật toán yếu hoặc bỏ kiểm tra chữ ký khi không tìm được version.
+Key version selects a secret, not a signal to “accept whatever algorithm is written in the request”. The signing contract and allowed algorithms must come from server policy. Never support downgrades to a weak algorithm or skip signature checks when a version is not found.
 
-### Lỗi 7: Bỏ quên nonce khi hai version cùng ACTIVE
+### Mistake 7: Forgetting nonces while two versions are simultaneously ACTIVE
 
-Trong cửa sổ rotation, request ký K3 và K4 đều cần timestamp/nonce. Kho nonce nên dùng định danh đủ phân biệt (client_id, key_version, nonce), dùng thao tác atomic giữa tất cả verifier. TTL phải bao phủ thời gian chấp nhận replay dựa trên timestamp. Chỉ ghi nonce sau khi xác minh chữ ký đúng để hạn chế kẻ tấn công giữ trước nonce của client.
+During the rotation window, requests signed with K3 and K4 both require timestamps/nonces. The nonce store should use a sufficiently distinct identifier (`client_id`, `key_version`, `nonce` or principal-scoped policy) with atomic operations across all verifiers. TTL must cover the replay acceptance window based on the timestamp. Record the nonce only after the signature verifies to limit attackers from pre-occupying a client's nonces.
 
-## 9. Nhật ký, metric và kiểm soát vận hành theo version
+## 9. Versioned logging, metrics, and operational controls
 
-Key version giúp hiểu chính xác tiến độ chuyển đổi, nhưng cũng làm tăng lượng metadata cần bảo vệ. Một dashboard hữu ích có thể hiển thị:
+Key versions make transition progress clear, but also increase the metadata that must be protected. A useful dashboard can display:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tổng request xác thực thành công theo key version | Client đã thật sự chuyển qua K4 hay chưa |
-| Request với K3 sau hạn chuyển tiếp | Client đang kẹt bản cũ hoặc có lưu lượng đáng ngờ |
-| Lỗi SIGNATURE_MISMATCH theo key version | Sai secret, cấu hình version, hoặc khác canonicalization |
-| Request dùng REVOKED/RETIRED version | Nhận biết key bị dùng sau khi mất hiệu lực |
-| Độ trễ đồng bộ trạng thái và phiên bản cache | Đo cửa sổ có thể chấp nhận key đã thu hồi |
-| Thời gian còn lại trước expires_at của version đang ACTIVE | Chuẩn bị rotation kế tiếp đúng hạn |
+| Total successfully authenticated requests by key version | Whether clients have truly migrated to K4 |
+| Requests with K3 past the transition deadline | Clients stuck on old versions or suspicious traffic |
+| `SIGNATURE_MISMATCH` errors by key version | Wrong secret, version misconfiguration, or canonicalization divergence |
+| Requests using REVOKED/RETIRED versions | Detecting use of keys after they lost validity |
+| State sync latency and cache versions | Measuring the window during which a revoked key might still be accepted |
+| Time remaining before `expires_at` of the ACTIVE version | Preparing the next rotation on time |
 
-Không đặt client ID/version có cardinality cao tùy ý vào nhãn metric toàn cục. Dùng nhãn hữu hạn cho dashboard tổng quát; chi tiết theo client và version nằm trong log bảo mật/audit có kiểm soát truy cập và chính sách lưu trữ. Không log secret, byte của HMAC key, body nhạy cảm hay header chứa chữ ký.
+Do not put arbitrary high-cardinality client IDs/versions into global metric labels. Use bounded labels for high-level dashboards; per-client and per-version details belong in access-controlled security/audit logs with a defined retention policy. Never log secrets, HMAC key bytes, sensitive bodies, or signature headers.
 
-Một audit event cho phát hành version mới có thể chứa client ID, version cũ/mới, actor, thời gian, lý do, ticket/correlation ID, trạng thái trước/sau và bản ghi phiên bản metadata. Đảm bảo kết quả thay đổi registry và sự kiện thông báo có thể đối chiếu được, ví dụ transactional outbox.
+An audit event for issuing a new version can include client ID, old/new versions, actor, timestamp, reason, ticket/correlation ID, before/after states, and metadata row version. Ensure registry mutations and notification events are reconcilable, e.g., via a transactional outbox.
 
-Báo cáo “mọi client đã dùng K4” phải dựa trên dữ liệu **sử dụng thực tế** và độ trễ của hệ thống log. Sự vắng mặt của request bằng K3 trong vài phút không chứng minh một batch job chỉ chạy hằng ngày đã cập nhật; thời gian chuyển tiếp cần dựa vào chu kỳ hoạt động của tất cả client được hỗ trợ.
+Reporting that “all clients are on K4” must rely on **actual usage** data and account for log ingestion delay. Absence of K3 requests over a few minutes does not prove a daily batch job has updated; transition duration must cover the activity cycles of all supported clients.
 
-## 10. Kiểm thử bắt buộc
+## 10. Mandatory testing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Request version 3, chữ ký K3 đúng, K3 ACTIVE | Xác thực có thể thành công sau khi qua timestamp/nonce và các kiểm tra khác |
-| Request version 4, chữ ký K4 đúng, K4 ACTIVE | Tương tự; sử dụng riêng K4 |
-| Header version 4 nhưng tính HMAC bằng K3 | Từ chối SIGNATURE_MISMATCH |
-| Header version 03 | Từ chối vì biểu diễn version không chuẩn |
-| Header version không tồn tại hoặc thiếu | Từ chối, không dò thử các khóa khác |
-| Version 3 RETIRED, chữ ký K3 vẫn đúng | Từ chối do trạng thái |
-| Version 3 REVOKED, chưa hết expires_at | Từ chối ngay theo yêu cầu freshness của hệ thống |
-| Version 4 ACTIVE nhưng chưa tới valid_from | Từ chối |
-| ServerNow đúng bằng expires_at của K4 | Từ chối; khoảng hiệu lực là nửa mở |
-| Version 4 ACTIVE, HMAC đúng nhưng nonce đã dùng | Từ chối replay trên mọi instance |
-| Hai tác vụ cùng cấp version 5 | Chỉ một tác vụ thành công với cặp (client, 5); tác vụ còn lại retry hoặc báo xung đột |
-| Revoke K3 và sự kiện cache đến không đúng thứ tự | Không hồi sinh K3 ở một node khác |
-| Client gửi version 4 qua proxy biến đổi URI | Phát hiện mismatch canonical request và xử lý theo hợp đồng ký |
-| Registry hoặc secret manager không khả dụng | Fail closed; có cảnh báo nhưng không thử version khác |
+| Request version 3, valid K3 signature, K3 ACTIVE | Authentication may succeed after timestamp/nonce and other checks pass |
+| Request version 4, valid K4 signature, K4 ACTIVE | Same; uses K4 exclusively |
+| Header version 4 but HMAC computed with K3 | Reject `SIGNATURE_MISMATCH` |
+| Header version 03 | Reject due to non-canonical version representation |
+| Non-existent or missing version header | Reject; do not probe other keys |
+| Version 3 RETIRED, K3 signature still valid | Reject due to state |
+| Version 3 REVOKED, `expires_at` not yet reached | Reject immediately per system freshness requirements |
+| Version 4 ACTIVE but before `valid_from` | Reject |
+| `ServerNow` equals `expires_at` of K4 | Reject; validity interval is half-open |
+| Version 4 ACTIVE, valid HMAC, but nonce already used | Reject replay across all instances |
+| Two tasks concurrently allocate version 5 | Only one succeeds with `(client, 5)`; the other retries or reports conflict |
+| Revoke K3 and cache events arrive out of order | Never resurrect K3 on another node |
+| Client sends version 4 through a URI-mutating proxy | Detect canonical request mismatch and handle per signing contract |
+| Registry or secret manager unavailable | Fail closed; raise alert without trying other versions |
 
-Nên bổ sung kiểm thử phân tán: trong khi K3 và K4 cùng ACTIVE, phát request song song tới nhiều gateway/region, sau đó RETIRE hoặc REVOKE K3 và đo thời gian cho tới khi tất cả node đều từ chối. Kiểm tra riêng trường hợp client chạy chậm, nhiều instance có bản cấu hình khác nhau, duplicate header, version số quá lớn, ký tự lạ, body thay đổi và đồng hồ lệch.
+Distributed tests should also be added: while K3 and K4 are both ACTIVE, send parallel requests to multiple gateways/regions, then RETIRE or REVOKE K3 and measure the time until all nodes reject it. Specifically test slow clients, instances with different config versions, duplicate headers, overly large version numbers, strange characters, modified bodies, and clock skew.
 
-**Phân biệt xác thực với phân quyền:** sau khi K4 được xác minh, server chỉ biết request đến từ principal sở hữu K4 theo chính sách xác thực. Principal đó vẫn cần được kiểm tra quyền truy cập vào thao tác chuyển tiền, xem dữ liệu hoặc tài nguyên cụ thể. K4 mới hơn K3 không có nghĩa quyền cao hơn.
+**Distinguishing authentication from authorization:** after K4 is verified, the server only knows the request came from the principal owning K4 under the authentication policy. That principal must still be authorized for the transfer operation, data read, or specific resource. K4 being newer than K3 does not mean higher privileges.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercise
 
-Một đối tác có K8 ACTIVE, K9 PENDING. Client đã cập nhật cấu hình X-Key-Version: 9 nhưng vẫn giữ secret K8 trong bộ nhớ. Gateway A có metadata K9; gateway B chỉ có cache của K8. Hãy phân tích:
+A partner has K8 ACTIVE and K9 PENDING. The client has updated its config to `X-Key-Version: 9` but still holds secret K8 in memory. Gateway A has K9 metadata; gateway B only has a cached K8. Analyze:
 
-1. Request version 9 ký bằng K8 có được chấp nhận tại A không? Nếu B không tìm thấy K9 thì phải xử lý ra sao?
-2. Thứ tự triển khai nào giúp tránh downtime khi chuyển từ K8 sang K9?
-3. Nếu K8 bị lộ ngay trước khi K9 được kích hoạt, có được cho K8 tiếp tục dùng trong giai đoạn chồng lấp không?
-4. Những chỉ số vận hành nào cho biết client đã thực sự chuyển sang K9?
+1. Will a version 9 request signed with K8 be accepted at A? If B cannot find K9, how must it handle the request?
+2. What rollout sequence avoids downtime when migrating from K8 to K9?
+3. If K8 is exposed right before K9 is activated, may K8 continue to be used during an overlap phase?
+4. What operational metrics indicate the client has truly switched to K9?
 
-**Gợi ý:** A phải từ chối vì K9 chưa ACTIVE và chữ ký không khớp với secret K9; B phải từ chối an toàn vì không tìm thấy version 9. Cần chuẩn bị registry/verifier, phân phối secret K9, kích hoạt K9 rồi mới chuyển client; giữ K8 ACTIVE chỉ khi vẫn tin cậy, và REVOKE ngay nếu K8 đã bị lộ. Theo dõi request thành công/thất bại theo version, lưu ý cả các client ít gửi request và độ trễ log.
+**Hints:** A must reject because K9 is not ACTIVE and the signature does not match secret K9; B must reject safely (fail closed) because version 9 is not found. Prepare the registry/verifiers, distribute secret K9, activate K9, and only then switch the client; keep K8 ACTIVE only while still trusted, and REVOKE immediately if K8 is compromised. Track succeeded/failed requests by version, accounting for infrequent clients and log lag.
 
-Key version phát huy giá trị khi **định danh bất biến một secret cụ thể**, được truyền và ràng buộc rõ ràng trong hợp đồng ký, được chọn chính xác lúc xác minh, và có trạng thái vòng đời riêng. Nhờ vậy, HMAC request authentication có thể chuyển khóa với cửa sổ tương thích có kiểm soát mà vẫn thực thi chính xác việc hết hạn và thu hồi credential.
+Key version delivers value when it **immutably identifies a specific secret**, is explicitly transmitted and bound in the signing contract, is selected accurately during verification, and carries its own lifecycle state. In doing so, HMAC request authentication can rotate keys with a controlled compatibility window while still strictly enforcing credential expiration and revocation.

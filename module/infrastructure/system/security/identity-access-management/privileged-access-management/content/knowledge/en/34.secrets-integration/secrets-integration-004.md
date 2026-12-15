@@ -1,178 +1,178 @@
 # Secret injection
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Secret injection là cách đưa bí mật đến workload vào thời điểm chạy, để ứng dụng sử dụng được credential mà không phải chứa credential đó trong mã nguồn, image, manifest công khai hoặc tham số dòng lệnh.
+Secret injection is the practice of delivering secrets to a workload at runtime so the application can use credentials without embedding them in source code, images, public manifests, or command-line arguments.
 
-Trong module Privileged Access Management (PAM), secret injection nối chính sách cấp quyền với hành vi sử dụng quyền. Vault có thể bảo vệ mật khẩu quản trị rất tốt, nhưng lợi ích đó giảm mạnh nếu pipeline sao chép mật khẩu vào log, container lưu nó vĩnh viễn hoặc ứng dụng tiếp tục dùng credential sau khi quyền đã bị thu hồi.
+In a Privileged Access Management (PAM) module, secret injection connects authorization policy with privilege usage behavior. A vault can protect administrative passwords very well, yet that benefit drops sharply if pipelines copy passwords into logs, containers persist them permanently, or applications continue using credentials after access has been revoked.
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt secret injection với lưu trữ secret, masking và mã hóa.
-- Chọn cách cấp secret phù hợp cho ứng dụng Java, container và tác vụ tự động.
-- Thiết kế luồng cấp secret dựa trên workload identity và quyền tối thiểu.
-- Xử lý rotation, hết hạn, mất kết nối và thu hồi mà không tạo đường vòng đặc quyền.
-- Kiểm tra việc cấp secret bằng bằng chứng truy cập, thay vì ghi giá trị bí mật vào log.
+- Distinguish secret injection from secret storage, masking, and encryption.
+- Choose an appropriate secret delivery method for Java applications, containers, and automated tasks.
+- Design secret delivery flows based on workload identity and least privilege.
+- Handle rotation, expiration, connectivity loss, and revocation without creating privilege-escalation backdoors.
+- Verify secret delivery via access evidence rather than logging secret values.
 
-Ví dụ xuyên suốt là dịch vụ Java `checkout-api` cần kết nối cơ sở dữ liệu để xử lý đơn hàng. Dịch vụ chỉ cần quyền ứng dụng trên một tập bảng xác định, không cần tài khoản `root`, quyền quản trị database hay quyền đọc mọi secret trong vault.
+The running example is the Java service `checkout-api`, which needs to connect to a database to process orders. The service only requires application permissions on a specific set of tables—not a `root` account, database admin rights, or permission to read every secret in the vault.
 
-## 2. Secret injection giải quyết vấn đề gì?
+## 2. What problem does secret injection solve?
 
-### 2.1. Secret cần đến đúng nơi, đúng lúc
+### 2.1. Secrets must reach the right place at the right time
 
-Một workload muốn gọi hệ thống khác thường cần một trong các dạng thông tin sau:
+A workload calling another system typically needs one of the following forms of information:
 
-- Mật khẩu của tài khoản dịch vụ.
-- API token hoặc access token có thời hạn.
-- Private key và chứng thư để xác thực máy.
-- Cặp username/password được tạo động.
-- Credential tạm thời để thực hiện một thao tác đặc quyền đã được phê duyệt.
+- A service account password.
+- A time-bound API token or access token.
+- A private key and certificate for machine authentication.
+- A dynamically generated username/password pair.
+- A temporary credential to perform an approved privileged action.
 
-Nếu đặt mật khẩu trong mã nguồn, người có quyền đọc repository có thể lấy được nó. Nếu đưa vào image, người kéo image hoặc đọc lớp image có thể khôi phục credential ngay cả khi một lớp sau đã xóa file. Nếu truyền qua tham số dòng lệnh, giá trị có thể xuất hiện trong danh sách tiến trình, lịch sử shell hoặc bản ghi tác vụ.
+If a password is placed in source code, anyone with repository read access can obtain it. If baked into an image, anyone pulling the image or inspecting image layers can recover the credential even if a later layer deletes the file. If passed via command-line arguments, the value can appear in process listings, shell histories, or task logs.
 
-Secret injection chuyển việc cung cấp credential sang giai đoạn chạy. Một thành phần được tin cậy xác thực workload, kiểm tra quyền, lấy hoặc phát hành secret, rồi cấp secret qua một kênh giới hạn phạm vi.
+Secret injection shifts credential provisioning to runtime. A trusted component authenticates the workload, checks permissions, fetches or issues the secret, and delivers it over a scoped channel.
 
-Điểm quan trọng là giảm số bản sao và giảm thời gian tồn tại. Đưa secret vào runtime không làm nó biến mất: ứng dụng vẫn có thể phải giữ secret trong bộ nhớ và gửi credential đến hệ thống đích khi xác thực.
+The key is minimizing copies and lifetime. Injecting a secret at runtime does not make it vanish: the application may still hold the secret in memory and send the credential to the target system during authentication.
 
-### 2.2. Những khái niệm dễ nhầm
+### 2.2. Easily confused concepts
 
-| Khái niệm | Trả lời câu hỏi | Không tự bảo đảm |
+| Concept | Answers the question | Does not automatically guarantee |
 |---|---|---|
-| Secret storage | Secret được lưu và bảo vệ ở đâu? | Ứng dụng nhận secret bằng kênh nào |
-| Secret injection | Secret đến workload như thế nào? | Secret có quyền tối thiểu hay không |
-| Secret rotation | Khi nào và bằng cách nào thay credential? | Ứng dụng đã dùng phiên bản mới |
-| Secret masking | Giá trị nào bị che trong đầu ra? | Giá trị chưa từng bị lộ qua kênh khác |
-| Encryption | Dữ liệu được mã hóa trong trạng thái hoặc đường truyền nào? | Người được phép giải mã sử dụng đúng mục đích |
-| Workload identity | Hệ thống nhận biết workload nào đang yêu cầu? | Workload được phép lấy mọi secret |
+| Secret storage | Where is the secret stored and protected? | By which channel the application receives the secret |
+| Secret injection | How does the secret reach the workload? | Whether the secret carries least privilege |
+| Secret rotation | When and how is a credential replaced? | Whether the application is already using the new version |
+| Secret masking | Which values are redacted in output? | That the value was never leaked via another channel |
+| Encryption | In which state or transit path is data encrypted? | That authorized decryptors use it for the right purpose |
+| Workload identity | How does the system identify the requesting workload? | That the workload is permitted to retrieve arbitrary secrets |
 
-Một pipeline hiển thị `****` vẫn có thể truyền secret cho plugin không đáng tin. Một volume được mã hóa vẫn để tiến trình có quyền đọc volume nhìn thấy bản rõ. Cần đánh giá cả luồng sử dụng, không chỉ cơ chế lưu.
+A pipeline displaying `****` can still pass the secret to an untrusted plugin. An encrypted volume still lets processes with volume read permissions see plaintext. You must evaluate the entire usage flow, not just the storage mechanism.
 
-## 3. Luồng tin cậy từ identity đến hệ thống đích
+## 3. Trust flow from identity to target system
 
-Một thiết kế phổ biến có sáu thành phần:
+A common design comprises six elements:
 
-1. Workload thực hiện nghiệp vụ.
-2. Identity provider hoặc nền tảng thực thi cung cấp danh tính workload.
-3. Secret broker, agent hoặc SDK xác thực với vault.
-4. Policy xác định workload được đọc đường dẫn hoặc xin loại credential nào.
-5. Kênh injection chuyển credential đến ứng dụng.
-6. Hệ thống đích kiểm tra credential và quyền tương ứng.
+1. Workload executing business logic.
+2. Identity provider or execution platform supplying workload identity.
+3. Secret broker, agent, or SDK authenticating with the vault.
+4. Policy defining which paths or credential types the workload may request.
+5. Injection channel transferring the credential to the application.
+6. Target system verifying the credential and corresponding permissions.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng Java
-    participant I as Injector hoặc agent
+    participant A as Java application
+    participant I as Injector or agent
     participant V as Vault / secret service
     participant D as Database
-    I->>V: Xác thực bằng workload identity
-    V->>V: Kiểm tra policy và phạm vi môi trường
-    V-->>I: Credential cùng version / lease / expiry
-    I-->>A: Cấp qua file hoặc kênh runtime
-    A->>D: Mở kết nối bằng credential được cấp
-    D-->>A: Kết nối theo quyền của tài khoản
-    Note over I,V: Renewal và rotation cần luồng riêng
-    Note over A,D: Kết nối đã mở có thể sống lâu hơn credential
+    I->>V: Authenticate with workload identity
+    V->>V: Check policy and environment scope
+    V-->>I: Credential with version / lease / expiry
+    I-->>A: Deliver via file or runtime channel
+    A->>D: Open connection using delivered credential
+    D-->>A: Connection under account permissions
+    Note over I,V: Renewal and rotation need separate flows
+    Note over A,D: Open connections may outlive the credential
 ~~~
 
-Mỗi mũi tên là một ranh giới tin cậy cần xem xét. TLS bảo vệ đường truyền đến vault, nhưng không kiểm soát được việc agent đặt file cho mọi tiến trình đọc. File permission đúng cũng không ngăn được ứng dụng đã bị chiếm quyền sử dụng credential mà chính nó được phép đọc.
+Each arrow is a trust boundary to examine. TLS protects transit to the vault, yet does not prevent an agent from writing a file readable by every process. Proper file permissions also cannot prevent a compromised application from using credentials it is legitimately allowed to read.
 
-### 3.1. Tránh vòng lặp “cần secret để lấy secret”
+### 3.1. Avoiding the "need a secret to get a secret" loop
 
-Một lỗi thiết kế thường gặp là loại mật khẩu database khỏi cấu hình, rồi thay bằng vault token cố định có quyền rộng. Khi đó chỉ chuyển vị trí của bí mật có rủi ro lớn nhất.
+A common design flaw is removing the database password from configuration and replacing it with a static, broadly privileged vault token. That merely relocates the highest-risk secret.
 
-Ưu tiên xác thực dựa trên danh tính nền tảng:
+Prefer authentication grounded in platform identity:
 
-- Service account hoặc danh tính được ràng buộc với workload.
-- Danh tính máy được quản lý và có vòng đời rõ ràng.
-- Chứng thư hoặc token ngắn hạn được phát hành theo cơ chế tin cậy đã thiết lập.
-- Federation với điều kiện cụ thể về issuer, audience, môi trường và workload.
+- Service accounts or identities bound to the workload.
+- Managed machine identities with explicit lifecycles.
+- Short-lived certificates or tokens issued by an established trust mechanism.
+- Federation with strict conditions on issuer, audience, environment, and workload.
 
-Không có cơ chế nào tạo ra niềm tin từ hư không. Cần biết ai phát hành danh tính, ai có quyền gán danh tính đó cho workload, token tồn tại bao lâu và thành phần nào có thể giả mạo hoặc đọc token.
+No mechanism creates trust out of thin air. You must know who issues the identity, who has rights to assign that identity to workloads, how long tokens last, and which components can forge or read tokens.
 
-### 3.2. Ánh xạ quyền theo workload
+### 3.2. Mapping permissions per workload
 
-Đối với `checkout-api` chạy ở production, policy nên thể hiện được các giới hạn sau:
+For `checkout-api` running in production, the policy should express these boundaries:
 
-- Chỉ xin credential cho role database của `checkout-api`.
-- Không đọc credential của `reporting-api` hoặc môi trường khác.
-- Không quản trị policy vault, không liệt kê mọi đường dẫn nếu không cần.
-- Không được cấp credential có TTL vượt giới hạn đã phê duyệt.
-- Không dùng lại danh tính của pipeline deploy cho ứng dụng đang chạy.
+- Only request credentials for `checkout-api`'s database role.
+- Do not read credentials for `reporting-api` or other environments.
+- Do not administer vault policies or list arbitrary paths unnecessarily.
+- Do not receive credentials with TTLs exceeding approved limits.
+- Do not reuse the deployment pipeline's identity for the running application.
 
-Role được phép phát hành credential phải tương ứng với quyền thực tế tại database. Policy vault hẹp nhưng database account có quyền quản trị vẫn tạo ra đặc quyền quá mức.
+The role permitted to issue credentials must correspond to actual permissions in the database. A narrow vault policy paired with an admin-privileged database account still produces excessive privilege.
 
-## 4. Chọn kênh injection
+## 4. Choosing an injection channel
 
-Không có một cách cấp secret tối ưu cho mọi hệ thống. Hãy chọn theo khả năng reload của ứng dụng, thời hạn credential, ranh giới tiến trình và mô hình vận hành.
+No single secret delivery approach is optimal for every system. Choose based on application reload capabilities, credential lifetime, process boundaries, and operational model.
 
-| Cách cấp | Thích hợp khi | Điểm cần kiểm soát |
+| Delivery method | Suitable when | Controls required |
 |---|---|---|
-| Biến môi trường | Ứng dụng cũ chỉ nhận cấu hình lúc khởi động | Có thể bị kế thừa bởi tiến trình con; thường cần restart để thay giá trị |
-| File được mount hoặc render | Ứng dụng đọc được file và có thể reload | Quyền đọc, cập nhật nguyên tử, tránh bản sao và file tạm |
-| SDK gọi secret service | Ứng dụng quản lý được xác thực, cache và refresh | Tăng trách nhiệm trong code; phải xử lý dependency và lỗi truy cập |
-| Agent hoặc sidecar | Muốn tách phần tích hợp vault khỏi ứng dụng | Agent trở thành thành phần có quyền nhạy cảm; cần quản lý vòng đời |
-| File descriptor hoặc kênh IPC | Workload và nền tảng có hỗ trợ chuyên biệt | Cần xác thực peer, framing, giới hạn truy cập và xử lý reconnect |
-| Proxy thực hiện xác thực thay ứng dụng | Giao thức và sản phẩm hỗ trợ mô hình này | Proxy mang đặc quyền, phải ràng buộc identity và ngăn bypass |
+| Environment variables | Legacy apps only read config at startup | Can be inherited by child processes; usually requires restart to update values |
+| Mounted or rendered file | App can read files and reload | Read permissions, atomic updates, avoiding copies and temp files |
+| SDK calling secret service | App can manage auth, caching, and refresh | Increases code responsibility; must handle dependencies and access failures |
+| Agent or sidecar | Want to decouple vault integration from app | Agent becomes a sensitive-privilege component; lifecycle must be managed |
+| File descriptor or IPC channel | Workload and platform provide specialized support | Peer authentication, framing, access limits, and reconnect handling |
+| Proxy authenticating on app's behalf | Protocols and products support this model | Proxy holds privilege; must bind identity and prevent bypass |
 
-Agent là một thành phần thực hiện injection, không phải một kênh độc lập hoàn toàn: agent thường ghi file, phục vụ socket hoặc cung cấp proxy. SDK cũng có thể dùng cache và giữ secret trong bộ nhớ.
+An agent is a component executing injection, not an entirely independent channel: agents typically write files, serve sockets, or provide proxies. SDKs may also cache and keep secrets in memory.
 
-### 4.1. Biến môi trường
+### 4.1. Environment variables
 
-Ưu điểm là dễ tích hợp với ứng dụng cũ. Tuy nhiên, biến môi trường có thể bị lộ qua:
+The advantage is easy integration with legacy applications. However, environment variables can leak via:
 
-- Chẩn đoán môi trường, crash report hoặc endpoint debug.
-- Tiến trình con được tạo mà không lọc môi trường.
-- Công cụ quản trị hoặc cơ chế kiểm tra tiến trình, tùy quyền hệ điều hành.
-- Shell script dùng `set -x`, lệnh `env`, `printenv` hoặc in cấu hình.
-- Hệ thống thu thập hỗ trợ kỹ thuật sao chép môi trường vào gói diagnostic.
+- Environment diagnostics, crash reports, or debug endpoints.
+- Child processes spawned without filtering the environment.
+- Administrative tools or process inspection mechanisms, depending on OS permissions.
+- Shell scripts using `set -x`, `env`, `printenv`, or printing configuration.
+- Support bundle collectors copying environments into diagnostic packages.
 
-Không phải mọi người dùng trên máy đều đọc được môi trường của mọi tiến trình. Khả năng này phụ thuộc hệ điều hành, quyền truy cập, namespace và cấu hình bảo vệ. Dù vậy, không nên xem biến môi trường là vùng lưu trữ bí mật chuyên dụng.
+Not every user on a machine can read every process's environment; this depends on OS, permissions, namespaces, and hardening configuration. Even so, environment variables should not be treated as dedicated secret storage.
 
-Biến môi trường của một tiến trình đang chạy không tự đổi khi nguồn secret đổi. Đối với mô hình này, rotation thường cần tạo tiến trình mới với giá trị mới và thay thế tiến trình cũ có kiểm soát.
+A running process's environment variables do not automatically update when the secret source changes. In this model, rotation typically requires spawning a new process with the new value and replacing the old process in a controlled manner.
 
-### 4.2. File runtime
+### 4.2. Runtime files
 
-File phù hợp khi ứng dụng có thể đọc credential từ đường dẫn như `/run/secrets/db/password`. Thiết kế nên bảo đảm:
+Files are suitable when applications can read credentials from a path like `/run/secrets/db/password`. The design should ensure:
 
-- Chỉ các UID/GID cần thiết có quyền đọc.
-- Ứng dụng không có quyền sửa nguồn secret nếu không cần.
-- Không đặt trong thư mục được phục vụ qua HTTP hoặc đồng bộ ra ngoài.
-- Không sao chép vào cấu hình sinh sẵn, workspace, artifact hoặc image.
-- Không để công cụ backup và log collector tự động thu thập.
-- Không ghi credential vào tên file.
+- Only required UIDs/GIDs have read access.
+- The application lacks write permission to the secret source unless needed.
+- Not placed in directories served over HTTP or synced externally.
+- Not copied into pre-generated configs, workspaces, artifacts, or images.
+- Excluded from automatic collection by backup tools and log collectors.
+- Credentials are not embedded in filenames.
 
-Nếu ghi đè trực tiếp một file, ứng dụng có thể đọc đúng lúc file mới chỉ được ghi một phần. Injector nên chuẩn bị phiên bản hoàn chỉnh rồi công bố nguyên tử bằng cơ chế phù hợp của nền tảng, chẳng hạn thay file bằng rename trên cùng filesystem.
+Directly overwriting a file in place can cause the application to read a partially written file. The injector should stage a complete version and publish it atomically via an appropriate platform mechanism, such as replacing the file via rename on the same filesystem.
 
-Cần xác minh filesystem, volume driver và cơ chế mount thực tế có hỗ trợ tính chất mong muốn. Không suy ra rằng mọi cách ghi file đều nguyên tử.
+Verify that the actual filesystem, volume driver, and mount mechanism support the desired properties. Do not assume every file write is atomic.
 
-File nằm trên bộ nhớ tạm có thể giảm việc ghi xuống đĩa, nhưng không bảo đảm dữ liệu chưa bao giờ xuất hiện ở swap, dump hoặc snapshot. Đánh giá cả nền tảng bên dưới.
+Files in memory-backed filesystems can reduce disk writes, but do not guarantee data never appears in swap, dumps, or snapshots. Evaluate the underlying platform as well.
 
-### 4.3. SDK và cache trong ứng dụng
+### 4.3. In-application SDKs and caching
 
-Ứng dụng gọi trực tiếp secret service có thể chủ động lấy credential mới, xử lý TTL và quan sát lỗi. Đổi lại, nó phải quản lý:
+An application calling the secret service directly can proactively fetch new credentials, manage TTLs, and observe errors. In return, it must manage:
 
-- Xác thực workload và refresh danh tính.
-- Timeout, retry có giới hạn và backoff.
-- Cache theo version hoặc lease, với thời hạn sử dụng rõ ràng.
-- Tránh hàng trăm luồng đồng thời cùng gọi vault khi cache hết hạn.
-- Không ghi payload request/response chứa secret.
-- Thu hồi và hủy credential theo vòng đời được hỗ trợ.
+- Workload authentication and identity refresh.
+- Timeouts, bounded retries, and backoff.
+- Caching by version or lease, with clear usage deadlines.
+- Avoiding hundreds of threads calling the vault simultaneously when cache expires.
+- Not logging request/response payloads containing secrets.
+- Revoking and discarding credentials per supported lifecycle.
 
-Một cache không có thời hạn có thể biến credential ngắn hạn thành bí mật được sử dụng vô thời hạn trong ứng dụng, hoặc khiến ứng dụng liên tục dùng credential đã bị hệ thống đích từ chối.
+An unbounded cache can turn a short-lived credential into an indefinitely used secret inside the application, or cause the application to keep using credentials already rejected by the target system.
 
-### 4.4. Agent khởi tạo và agent chạy liên tục
+### 4.4. Init agents and continuous agents
 
-Thành phần khởi tạo chỉ chuẩn bị secret trước khi ứng dụng chạy. Sau khi kết thúc, nó không còn thực hiện renewal hay cập nhật file.
+An initialization component prepares secrets only before the application starts. Once finished, it no longer performs renewals or file updates.
 
-Agent chạy liên tục có thể theo dõi lease và cập nhật secret, nhưng cần có cơ chế báo cho ứng dụng biết lúc nào dữ liệu mới sẵn sàng. Việc agent cập nhật file không tự động thay password đang nằm trong connection pool của ứng dụng.
+A continuous agent can track leases and update secrets, yet requires a mechanism to notify the application when new data is ready. An agent updating a file does not automatically swap passwords sitting inside the application's connection pool.
 
-Trong một số thiết kế, ứng dụng có thể mất readiness khi credential sắp hết hạn mà không có bản thay thế. Đó là quyết định vận hành cần chủ động thiết kế, không phải chức năng mặc định của mọi injector.
+In some designs, an application may lose readiness when a credential nears expiration without a replacement. That is an operational decision to design deliberately, not a default behavior of every injector.
 
-## 5. Ví dụ Java: đọc mật khẩu từ file được cấp lúc chạy
+## 5. Java example: reading a password from a runtime-injected file
 
-Giả sử ứng dụng nhận đường dẫn file qua biến `DB_PASSWORD_FILE`. Biến này chứa đường dẫn, không chứa mật khẩu. File được tạo hoặc mount bởi nền tảng trước khi ứng dụng khởi tạo database pool.
+Suppose the application receives the file path via the `DB_PASSWORD_FILE` variable. This variable holds the path, not the password. The file is created or mounted by the platform before the application initializes its database pool.
 
-Ví dụ sau sử dụng Java 17 trở lên. Nó đọc tối đa 4.097 byte để từ chối file quá lớn, giải mã UTF-8 nghiêm ngặt và không tự ý loại bỏ khoảng trắng.
+The following example uses Java 17 or newer. It reads at most 4,097 bytes to reject oversized files, performs strict UTF-8 decoding, and does not arbitrarily strip whitespace.
 
 ~~~java
 import java.io.IOException;
@@ -213,7 +213,7 @@ final class InjectedPassword {
                 throw new IOException("Injected password is not valid UTF-8");
             }
 
-            // Hợp đồng của ví dụ: mật khẩu UTF-8, không CR/LF/NUL.
+            // Example contract: UTF-8 password, no CR/LF/NUL.
             if (value.indexOf('\r') >= 0
                     || value.indexOf('\n') >= 0
                     || value.indexOf('\0') >= 0) {
@@ -227,7 +227,7 @@ final class InjectedPassword {
 }
 ~~~
 
-Ứng dụng có thể gọi ở bước tạo pool:
+The application can call this during pool creation:
 
 ~~~java
 String passwordFile = System.getenv("DB_PASSWORD_FILE");
@@ -237,47 +237,47 @@ if (passwordFile == null || passwordFile.isBlank()) {
 
 String dbPassword = InjectedPassword.read(Path.of(passwordFile));
 
-// Truyền dbPassword vào API cấu hình DataSource/pool cụ thể.
-// Không nối password vào JDBC URL, log hoặc thông báo lỗi.
+// Pass dbPassword into the specific DataSource/pool configuration API.
+// Do not concatenate password into JDBC URL, logs, or error messages.
 ~~~
 
-### 5.1. Những giới hạn cần hiểu từ ví dụ
+### 5.1. Limits to understand from the example
 
-Đoạn code không phải một secret manager hoàn chỉnh. Nó chỉ minh họa ranh giới giữa dữ liệu được cấp và ứng dụng tiêu thụ.
+This code is not a complete secret manager. It only illustrates the boundary between delivered data and the consuming application.
 
-- Giới hạn 4.096 byte là hợp đồng của ứng dụng mẫu, không phải chuẩn chung cho mọi loại secret.
-- `trim()` hoặc `strip()` có thể làm thay đổi mật khẩu hợp lệ có khoảng trắng đầu/cuối.
-- Nếu nền tảng cố ý thêm một newline, phải thống nhất hợp đồng và xử lý chính xác định dạng đó; không tùy tiện sửa mọi secret.
-- Xóa mảng byte là biện pháp giảm bản sao còn tồn tại, không bảo đảm xóa toàn bộ dấu vết khỏi bộ nhớ.
-- `String` là bất biến; không thể cam kết xóa bản rõ đã được tạo trong JVM. Driver, thư viện pool và JVM có thể tạo thêm bản sao.
-- Đường dẫn phải đến từ cấu hình được tin cậy. Không nhận đường dẫn từ request của người dùng để đọc file tùy ý.
-- Lỗi được báo không chứa giá trị secret; hệ thống log vẫn phải kiểm soát exception của driver và thư viện liên quan.
+- The 4,096-byte limit is the sample application's contract, not a universal standard for every secret type.
+- `trim()` or `strip()` can alter valid passwords that contain leading or trailing whitespace.
+- If the platform intentionally appends a newline, agree on the contract and handle that exact format; do not arbitrarily modify every secret.
+- Clearing the byte array reduces lingering copies; it does not guarantee erasing all traces from memory.
+- `String` is immutable; you cannot guarantee clearing plaintext created in the JVM. Drivers, pool libraries, and the JVM may create additional copies.
+- The path must come from trusted configuration. Never accept a path from a user request to read arbitrary files.
+- Reported errors must not contain the secret value; logging must still control exceptions thrown by drivers and related libraries.
 
-Một số API nhận `char[]` và cho phép giảm thời gian tồn tại của dữ liệu hơn so với `String`. Tuy nhiên, khả năng xóa bộ nhớ phụ thuộc toàn bộ chuỗi thư viện; không nên tuyên bố “zero secret in memory” chỉ vì một lớp dùng mảng ký tự.
+Some APIs accept `char[]`, allowing shorter data retention than `String`. However, memory erasure capability depends on the entire library chain; do not claim "zero secret in memory" simply because one layer uses character arrays.
 
-### 5.2. Đọc một lần hay đọc lại?
+### 5.2. Read once or re-read?
 
-Đọc lúc khởi động phù hợp với ứng dụng sử dụng credential tĩnh và triển khai rolling restart khi rotation. Với credential có TTL ngắn, cần thiết kế refresh chủ động.
+Reading at startup suits applications using static credentials and rolling restarts during rotation. For short-TTL credentials, design proactive refresh.
 
-Không nên đọc file ở mỗi SQL query. Cách này vừa tăng I/O vừa không thay được thông tin xác thực của kết nối đã mở.
+Do not read the file on every SQL query. That both increases I/O and fails to update credentials on already-opened connections.
 
-Một mô hình thực tế là:
+A practical pattern is:
 
-1. Bộ điều khiển credential phát hiện phiên bản mới.
-2. Đọc trọn snapshot credential mới.
-3. Tạo pool hoặc tập kết nối mới.
-4. Kiểm tra kết nối thử bằng quyền ứng dụng tối thiểu.
-5. Chuyển lưu lượng sang pool mới.
-6. Drain pool cũ trong thời hạn giới hạn.
-7. Đóng pool cũ và hoàn tất thu hồi theo chính sách.
+1. Credential controller detects a new version.
+2. Read a complete snapshot of the new credential.
+3. Build a new pool or connection set.
+4. Test connectivity using minimal application permissions.
+5. Switch traffic to the new pool.
+6. Drain the old pool within a bounded timeout.
+7. Close the old pool and complete revocation per policy.
 
-Nếu username và password cùng thay đổi, cần coi chúng là một snapshot nhất quán. Đọc hai file vào hai thời điểm có thể ghép username của phiên bản cũ với password của phiên bản mới. Có thể dùng một tài liệu credential được công bố nguyên tử, hoặc cơ chế versioning bảo đảm đọc đúng cùng phiên bản.
+If both username and password change together, treat them as a consistent snapshot. Reading two files at two different times can pair an old username with a new password. Use a single atomically published credential document or a versioning mechanism ensuring matching versions are read.
 
-## 6. Ví dụ Kubernetes: mount secret thành file
+## 6. Kubernetes example: mounting a secret as a file
 
-Ví dụ sau dùng đối tượng Kubernetes Secret đã được cấp sẵn để minh họa cách ứng dụng nhận file. Nó không minh họa tích hợp vault hoặc tự động phát hành dynamic credential.
+The following example uses a pre-provisioned Kubernetes Secret object to illustrate how an application receives a file. It does not illustrate vault integration or automatic dynamic credential issuance.
 
-Giả định Secret tên `checkout-db-runtime` có key `password`, và ứng dụng có quyền đọc bằng group đã cấu hình.
+Assume a Secret named `checkout-db-runtime` has key `password`, and the application has read permission via the configured group.
 
 ~~~yaml
 apiVersion: v1
@@ -320,286 +320,286 @@ spec:
       emptyDir: {}
 ~~~
 
-Image trong ví dụ là tên minh họa. Khi triển khai thực tế cần image đã kiểm soát nguồn gốc, phiên bản và quyền chạy. Xác minh quyền file trên container thực tế, kể cả ảnh hưởng của nền tảng bảo mật và loại volume.
+The image in the example is an illustrative placeholder. Real deployments require images with verified provenance, versions, and execution permissions. Verify file permissions inside the actual container, including effects of security platforms and volume types.
 
-### 6.1. Cơ chế này bảo đảm điều gì?
+### 6.1. What does this mechanism ensure?
 
-Ứng dụng đọc mật khẩu qua file chỉ đọc. Nó không cần tự gọi Kubernetes API để lấy Secret; vì vậy ví dụ tắt việc tự động mount token service account cho Pod. Kubelet và cơ chế cấp volume của nền tảng vẫn tham gia đưa Secret tới workload.
+The application reads the password via a read-only file. It does not need to call the Kubernetes API itself to fetch the Secret; hence the example disables automatic mounting of the service account token into the Pod. Kubelet and the platform's volume provisioning mechanism still participate in delivering the Secret to the workload.
 
-Đối với tích hợp dùng CSI driver, federation hoặc agent, yêu cầu identity và token có thể khác. Không sao chép tùy chọn tắt token sang mọi kiến trúc mà bỏ qua yêu cầu của provider.
+For integrations using CSI drivers, federation, or agents, identity and token requirements may differ. Do not blindly copy token-disabling options into every architecture while overlooking provider requirements.
 
-`readOnly: true` hạn chế việc ứng dụng sửa volume qua mount đó. Nó không ngăn ứng dụng đọc file rồi gửi giá trị ra ngoài. Cần bổ sung kiểm soát mạng, quyền thực thi, giám sát và giới hạn quyền của credential.
+`readOnly: true` restricts the application from modifying the volume through that mount. It does not stop the application from reading the file and sending the value outward. Network controls, execution permissions, monitoring, and credential permission limits must still be added.
 
-### 6.2. Những điều không được suy diễn
+### 6.2. What not to infer
 
-- Giá trị base64 trong Kubernetes Secret không đồng nghĩa với mã hóa.
-- Cần cấu hình và kiểm tra bảo vệ dữ liệu lưu trữ, quyền API và truy cập tới node.
-- Quyền tạo Pod trong một namespace có thể cho phép một chủ thể tạo workload dùng Secret của namespace đó, tùy admission policy và các kiểm soát liên quan. Chỉ hạn chế quyền `get Secret` là chưa đủ.
-- Secret mount được cập nhật theo cơ chế đồng bộ của nền tảng, không phải cam kết cập nhật tức thời.
-- Mount bằng `subPath` không nhận cập nhật Secret theo cùng cơ chế như mount volume Secret thông thường.
-- Khi đường dẫn được thay bằng phiên bản mới, ứng dụng giữ file descriptor cũ có thể vẫn đọc nội dung cũ. Cần mở lại đường dẫn để nhận bản mới.
-- Một ứng dụng đã đọc password vào bộ nhớ hoặc pool không tự reload chỉ vì file đã thay đổi.
-- Namespace giúp tổ chức và áp dụng policy, nhưng không thay thế đánh giá đầy đủ về ranh giới cách ly và quyền quản trị cluster.
+- Base64 values in a Kubernetes Secret do not equal encryption.
+- Encryption at rest, API permissions, and node access must be configured and verified.
+- Permission to create Pods in a namespace can allow a principal to launch workloads using Secrets in that namespace, depending on admission policies and related controls. Restricting only `get Secret` is insufficient.
+- Secret mounts update via the platform's sync mechanism, not an instant update guarantee.
+- Mounting via `subPath` does not receive Secret updates in the same way as ordinary Secret volume mounts.
+- When a path is replaced with a new version, an application holding an old file descriptor may keep reading old contents. Re-open the path to get the new version.
+- An application that has already loaded a password into memory or a pool does not automatically reload just because the file changed.
+- Namespaces help organize and apply policies, but do not replace a thorough evaluation of isolation boundaries and cluster admin permissions.
 
-Đừng kiểm tra cơ chế mount bằng cách chạy `cat` rồi chụp màn hình secret production. Có thể kiểm tra owner, mode, thời điểm thay đổi, version không nhạy cảm và một thao tác xác thực đã được giới hạn.
+Do not verify mounts by running `cat` and screenshotting a production secret. You can inspect owner, mode, modification time, non-sensitive version metadata, and a scoped authentication test.
 
-## 7. Injection phải đi cùng rotation và TTL
+## 7. Injection must go hand-in-hand with rotation and TTL
 
-### 7.1. Phân biệt các mốc thời gian
+### 7.1. Distinguishing timestamps
 
-Với dynamic credential, cần phân biệt ít nhất bốn mốc:
+For dynamic credentials, distinguish at least four milestones:
 
-- Thời điểm phát hành credential.
-- Thời điểm credential hoặc lease hết hạn.
-- Thời điểm ứng dụng ngừng tạo kết nối mới bằng bản cũ.
-- Thời điểm hệ thống đích ngừng chấp nhận hoặc kết thúc việc sử dụng bản cũ.
+- Time the credential is issued.
+- Time the credential or lease expires.
+- Time the application stops creating new connections with the old version.
+- Time the target system stops accepting or terminates usage of the old version.
 
-Bốn mốc này không nhất thiết trùng nhau. Một token hết hạn có thể khiến request mới bị từ chối, còn một kết nối database đã xác thực có thể tiếp tục hoạt động tùy hệ thống và cách thu hồi.
+These four milestones do not necessarily coincide. An expired token may cause new requests to fail, whereas an already-authenticated database connection may keep running depending on the system and revocation mechanism.
 
-Renew lease cũng không luôn đồng nghĩa với cấp một password mới. Phải phân biệt gia hạn quyền dùng credential hiện tại với rotation thay giá trị credential.
+Renewing a lease also does not always mean issuing a new password. Distinguish renewing permission to use the current credential from rotation that replaces the credential value.
 
-### 7.2. Lập kế hoạch refresh trước hạn
+### 7.2. Planning proactive refresh before expiration
 
-Giả sử credential có TTL 30 phút. Một thiết kế có thể chủ động refresh khi còn 10 phút, thử lại có backoff và chuyển sang credential mới trước khi bản cũ hết hạn.
+Suppose a credential has a 30-minute TTL. A design might proactively refresh with 10 minutes remaining, retry with backoff, and switch to the new credential before the old one expires.
 
-Các con số trên là ví dụ, không phải công thức bắt buộc. Khoảng đệm cần đủ cho:
+These numbers are examples, not a mandatory formula. The buffer must accommodate:
 
-- Sai lệch đồng hồ trong giới hạn cho phép.
-- Timeout và retry.
-- Thời gian cập nhật kênh injection.
-- Thời gian tạo pool và kiểm tra kết nối.
-- Rolling deployment hoặc drain kết nối cũ.
-- Sự cố ngắn hạn của vault hoặc hệ thống đích.
+- Clock skew within acceptable bounds.
+- Timeouts and retries.
+- Time to update the injection channel.
+- Time to create a pool and validate connections.
+- Rolling deployments or draining old connections.
+- Brief outages of the vault or target system.
 
-Thêm jitter giúp tránh việc mọi replica cùng refresh tại một thời điểm. Vẫn cần giới hạn số lần retry và lưu lượng đến vault.
+Adding jitter prevents all replicas from refreshing simultaneously. Retry caps and rate limits against the vault are still necessary.
 
-### 7.3. Rotation không đồng nghĩa với thu hồi hoàn chỉnh
+### 7.3. Rotation does not equal complete revocation
 
-Một chu trình rotation an toàn thường gồm:
+A safe rotation cycle typically includes:
 
-1. Tạo hoặc nhận credential mới.
-2. Cấp phiên bản mới đến đúng workload.
-3. Xác minh workload đã tiêu thụ phiên bản mới.
-4. Ngăn phát sinh sử dụng bản cũ.
-5. Thu hồi credential cũ và xử lý phiên/kết nối còn tồn tại theo khả năng hệ thống.
-6. Lưu bằng chứng chuyển đổi và kết quả thu hồi.
+1. Generate or obtain the new credential.
+2. Deliver the new version to the exact workload.
+3. Verify the workload has consumed the new version.
+4. Prevent new usage of the old version.
+5. Revoke the old credential and handle remaining sessions/connections per system capabilities.
+6. Persist transition evidence and revocation outcomes.
 
-Nếu hệ thống đích chỉ hỗ trợ một password hoạt động tại một thời điểm, thay password có thể làm gián đoạn kết nối mới trong lúc consumer chưa nhận được bản mới. Cần chọn chiến lược phù hợp: hai tài khoản luân phiên, cơ chế chồng lấn có kiểm soát nếu sản phẩm hỗ trợ, hoặc cửa sổ bảo trì.
+If the target system supports only one active password at a time, changing the password can disrupt new connections before consumers receive the new version. Select an appropriate strategy: two alternating accounts, a controlled overlap mechanism if the product supports it, or a maintenance window.
 
-Không tự mặc định luôn có khoảng chồng lấn. Khả năng đó phụ thuộc loại credential và hệ thống đích.
+Do not assume an overlap window is always available. That capability depends on the credential type and target system.
 
-## 8. Xử lý lỗi mà không tạo cửa hậu
+## 8. Handling errors without creating backdoors
 
-### 8.1. Khởi động khi chưa có secret
+### 8.1. Startup when the secret is not yet present
 
-Khi file chưa xuất hiện hoặc credential không hợp lệ:
+When the file has not appeared or the credential is invalid:
 
-- Chờ trong thời hạn giới hạn nếu injector có cơ chế chuẩn bị bất đồng bộ.
-- Không cho workload nhận lưu lượng cần database khi chưa sẵn sàng.
-- Trả lỗi có mã nguyên nhân, không in secret.
-- Không fallback sang password mặc định, tài khoản quản trị hoặc secret được nhúng trong image.
-- Phân biệt lỗi chưa sẵn sàng với lỗi cấu hình không thể tự khôi phục.
+- Wait within a bounded timeout if the injector uses asynchronous preparation.
+- Do not allow the workload to receive traffic needing the database while unready.
+- Return an error with a reason code without printing the secret.
+- Do not fall back to default passwords, administrative accounts, or secrets embedded in images.
+- Distinguish transient unready states from unrecoverable configuration errors.
 
-Readiness nên phản ánh khả năng phục vụ nghiệp vụ. Liveness không nên chỉ phản ánh việc vault tạm thời không truy cập được, vì restart đồng loạt có thể làm mất credential còn hợp lệ và khiến sự cố lan rộng.
+Readiness should reflect business serving capability. Liveness should not solely reflect temporary vault unreachability, because mass restarts can discard still-valid credentials and widen the incident.
 
-### 8.2. Vault tạm thời mất kết nối
+### 8.2. Temporary vault connectivity loss
 
-Có thể tiếp tục dùng credential đã cấp nếu nó còn hiệu lực và chính sách cho phép. Điều đó khác với kéo dài thời hạn một cách tùy tiện.
+Already-issued credentials may continue to be used if still valid and permitted by policy. That is different from arbitrarily extending deadlines.
 
-Ứng dụng hoặc agent phải biết:
+The application or agent must know:
 
-- Bản credential hiện tại còn được phép dùng đến khi nào.
-- Khi nào dừng mở kết nối mới.
-- Khi nào mất readiness.
-- Việc thu hồi từ xa có kênh thông báo nào, hoặc chỉ có thể phát hiện ở lần sử dụng tiếp theo.
-- Có quy trình break-glass được kiểm soát riêng hay không.
+- Until when the current credential version is permitted to be used.
+- When to stop opening new connections.
+- When to lose readiness.
+- What notification channel exists for remote revocation, or whether it is only detected on next use.
+- Whether a separately controlled break-glass process exists.
 
-Không lưu bản sao plaintext dài hạn làm “phương án dự phòng” ngoài sự quản lý của vault. Nếu có cơ chế khôi phục khẩn cấp, nó cần danh tính riêng, phê duyệt, thời hạn và audit phù hợp.
+Do not store long-lived plaintext copies as a "backup plan" outside vault management. If an emergency recovery mechanism exists, it needs its own identity, approvals, expiration, and auditing.
 
-### 8.3. File mới không hợp lệ
+### 8.3. Invalid new file
 
-Injector có thể gặp template lỗi, trường thiếu hoặc kết quả chưa đầy đủ. Consumer nên từ chối bản mới không hợp lệ, phát cảnh báo và chỉ tiếp tục dùng bản cũ trong phạm vi còn được phép.
+An injector may produce broken templates, missing fields, or incomplete outputs. Consumers should reject invalid new versions, raise alerts, and continue using the old version only within permitted bounds.
 
-Không chuyển pool sang một snapshot thiếu password rồi chờ lỗi nghiệp vụ phát hiện. Xác thực định dạng và kết nối thử trước khi thay consumer đang phục vụ.
+Do not switch a pool to a snapshot missing a password and wait for business errors to surface it. Validate formatting and test connectivity before replacing the serving consumer.
 
-### 8.4. Thu hồi khẩn cấp
+### 8.4. Emergency revocation
 
-Khi nghi ngờ lộ credential, chỉ xóa file injection là chưa đủ. Bản sao có thể vẫn nằm trong bộ nhớ hoặc kết nối đang mở.
+When credential exposure is suspected, merely deleting the injection file is insufficient. Copies may still reside in memory or open connections.
 
-Quy trình cần xét việc:
+Procedures must consider:
 
-- Thu hồi hoặc vô hiệu hóa credential tại nguồn và hệ thống đích.
-- Thu hồi identity hoặc policy của workload bị xâm phạm.
-- Chặn hoặc cô lập workload để ngăn tiếp tục sử dụng.
-- Đóng kết nối hoặc kết thúc session nếu nền tảng hỗ trợ.
-- Cấp lại credential cho workload sạch và xác minh phục hồi.
-- Giữ bằng chứng điều tra với quyền truy cập hạn chế.
+- Revoking or disabling the credential at the source and target system.
+- Revoking the identity or policy of the compromised workload.
+- Blocking or isolating the workload to prevent continued usage.
+- Closing connections or terminating sessions if supported by the platform.
+- Re-issuing credentials to a clean workload and verifying recovery.
+- Preserving forensic evidence under restricted access.
 
-Mức độ và thứ tự hành động phụ thuộc sự cố; không giả định restart ứng dụng luôn đủ để xử lý credential đã bị lộ ra ngoài.
+Severity and action order depend on the incident; do not assume restarting the application is always sufficient to address an externally leaked credential.
 
-## 9. Giảm các đường rò rỉ phổ biến
+## 9. Reducing common leak paths
 
-### 9.1. Log và observability
+### 9.1. Logs and observability
 
-Không ghi password, token, private key hoặc toàn bộ payload từ secret service. Cũng cần xem xét các dữ liệu gián tiếp:
+Do not log passwords, tokens, private keys, or full payloads from secret services. Also examine indirect data:
 
-- JDBC URL có tham số mật khẩu.
-- HTTP header xác thực.
-- Đối tượng cấu hình được tự động chuyển thành chuỗi.
-- Trace chứa body hoặc metadata nhạy cảm.
-- Nội dung template sau khi render.
-- Dump môi trường và gói hỗ trợ kỹ thuật.
+- JDBC URLs with password parameters.
+- HTTP authentication headers.
+- Configuration objects automatically converted to strings.
+- Traces containing sensitive bodies or metadata.
+- Rendered template contents.
+- Environment dumps and technical support bundles.
 
-Masking là lớp phòng vệ bổ sung. Nó có thể không nhận diện được giá trị đã encode, được chia nhỏ hoặc bị biến đổi. Đích đầu tiên là không thu thập dữ liệu bí mật vào hệ thống quan sát.
+Masking is a supplementary defense layer. It may fail to recognize encoded, split, or transformed values. The primary goal is never collecting secret data into observability systems in the first place.
 
-### 9.2. Tiến trình, shell và pipeline
+### 9.2. Processes, shells, and pipelines
 
-Không truyền secret bằng cách nối nó vào chuỗi lệnh. Tránh bật shell tracing trong đoạn xử lý credential.
+Do not pass secrets by concatenating them into command strings. Avoid enabling shell tracing in sections handling credentials.
 
-Credential phục vụ deploy nên tách khỏi credential runtime. Pipeline không cần đọc mật khẩu database của production nếu nền tảng runtime có thể tự cấp secret cho đúng workload.
+Deployment credentials should be separated from runtime credentials. Pipelines do not need to read production database passwords if the runtime platform can provision secrets directly to the proper workload.
 
-Nếu ứng dụng sinh tiến trình con, chỉ truyền tập biến môi trường cần thiết. Không mặc định sao chép tất cả thông tin xác thực sang công cụ chuyển đổi file, script hỗ trợ hoặc lệnh chẩn đoán.
+If the application spawns child processes, pass only the required subset of environment variables. Do not indiscriminately copy all authentication data to file-conversion tools, helper scripts, or diagnostic commands.
 
-### 9.3. File tạm, quyền ghi và nhiều container
+### 9.3. Temp files, write permissions, and multiple containers
 
-File tạm chứa secret cần quyền hạn chế ngay từ lúc tạo. Ghi file rồi mới `chmod` có thể tạo khoảng thời gian file có quyền rộng hơn mong muốn.
+Temp files holding secrets need restricted permissions from the moment of creation. Writing a file and running `chmod` afterward creates a window where the file has broader permissions than intended.
 
-Trong Pod có nhiều container, chỉ mount secret vào container thật sự cần. Không mount cùng một volume secret vào sidecar thu log chỉ vì dùng chung một Pod.
+In multi-container Pods, mount secrets only into containers that genuinely require them. Do not mount the same secret volume into a log-collecting sidecar just because they share a Pod.
 
-Chia sẻ namespace tiến trình, quyền debug, quyền exec và quyền đọc filesystem trên node cũng có thể ảnh hưởng đến khả năng tiếp cận secret. Cần đánh giá các quyền này trong mô hình đe dọa thực tế.
+Shared process namespaces, debug permissions, exec permissions, and host node filesystem read access can also affect secret accessibility. Evaluate these permissions in a realistic threat model.
 
-### 9.4. Tránh biến đổi secret thành định dạng có thể thực thi
+### 9.4. Avoiding turning secrets into executable formats
 
-Render password vào shell script, YAML, JSON hoặc URI bằng nối chuỗi có thể làm hỏng cấu trúc nếu giá trị chứa ký tự đặc biệt.
+Rendering passwords into shell scripts, YAML, JSON, or URIs via string concatenation can break structure if values contain special characters.
 
-Ưu tiên:
+Prefer:
 
-- API có tham số tách biệt.
-- Serializer đúng định dạng.
-- File giá trị thuần khi chỉ cần một secret.
-- Hợp đồng encoding rõ ràng.
-- Không chạy `eval` hoặc `source` trên file được tạo từ dữ liệu secret.
+- APIs with separate parameters.
+- Format-proper serializers.
+- Raw-value files when only a single secret is needed.
+- Clear encoding contracts.
+- Never running `eval` or `source` on files generated from secret data.
 
-Secret là dữ liệu. Một injector có quyền cao không nên biến nó thành mã lệnh để thực thi.
+A secret is data. A privileged injector should not turn it into executable code.
 
-## 10. Audit: chứng minh đã cấp đúng mà không ghi secret
+## 10. Audit: proving proper delivery without logging secrets
 
-Một bản ghi audit hữu ích có thể gồm:
+A useful audit record may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Workload identity | Ai thực sự yêu cầu credential |
-| Môi trường và instance | Phân biệt production, staging và replica |
-| Role hoặc tham chiếu secret được cho phép | Xác định phạm vi quyền |
-| Version hoặc lease reference | Theo dõi vòng đời mà không ghi giá trị |
-| Thời điểm cấp, refresh, hết hạn | Đối chiếu hành vi sử dụng |
-| Kết quả và mã lỗi | Phát hiện từ chối hoặc lỗi hệ thống |
-| Correlation ID | Nối sự kiện vault, injector, ứng dụng và hệ thống đích |
-| Bằng chứng chuyển consumer | Xác nhận bản mới đã được dùng |
+| Workload identity | Who actually requested the credential |
+| Environment and instance | Distinguish production, staging, and replicas |
+| Permitted role or secret reference | Identify privilege scope |
+| Version or lease reference | Track lifecycle without logging values |
+| Issue, refresh, expiration timestamps | Correlate usage behavior |
+| Outcome and error code | Detect denials or system errors |
+| Correlation ID | Link events across vault, injector, app, and target system |
+| Consumer cutover evidence | Confirm the new version is in use |
 
-Tên đường dẫn, lease ID và metadata cũng có thể nhạy cảm. Chỉ thu thập mức cần thiết, hạn chế quyền đọc và không coi mọi metadata là công khai.
+Path names, lease IDs, and metadata can also be sensitive. Collect only what is necessary, restrict read permissions, and do not treat all metadata as public.
 
-Không ghi hash của password yếu để thay cho password trong log. Hash đó vẫn có thể tạo điều kiện thử đoán ngoại tuyến. Ưu tiên version ID hoặc mã tham chiếu không chứa bí mật do hệ thống quản lý cung cấp.
+Do not log hashes of weak passwords in place of passwords. Such hashes can still enable offline guessing attacks. Prefer non-secret version IDs or reference identifiers provided by the management system.
 
-Các tín hiệu vận hành đáng theo dõi gồm tỷ lệ injection thành công, thời gian chờ secret, số lần refresh thất bại, credential sắp hết hạn, độ trễ cập nhật và lỗi xác thực ở hệ thống đích. Tránh dùng secret value hoặc nhãn có số lượng không giới hạn làm metric label.
+Operational signals worth monitoring include injection success rate, secret wait time, refresh failures, credentials nearing expiration, update latency, and target-side authentication errors. Avoid using secret values or unbounded cardinality labels as metric labels.
 
-## 11. Kịch bản thiết kế cho checkout-api
+## 11. Design scenario for checkout-api
 
-Giả sử có ba replica `checkout-api`, mỗi replica dùng credential database có TTL 30 phút.
+Suppose there are three `checkout-api` replicas, each using a database credential with a 30-minute TTL.
 
-### 11.1. Thiết kế đề xuất
+### 11.1. Proposed design
 
-- Mỗi workload được xác thực bằng identity của môi trường production.
-- Policy chỉ cho phép xin role database `checkout-runtime`.
-- Role database có quyền nghiệp vụ tối thiểu và không có quyền quản trị.
-- Injector công bố snapshot credential cùng metadata về version và expiry.
-- Ứng dụng refresh trước hạn, tạo pool mới và kiểm tra kết nối.
-- Pool cũ được drain với giới hạn thời gian.
-- Audit ghi identity, tham chiếu credential và trạng thái chuyển đổi.
-- Credential cũ được thu hồi theo chính sách sau khi consumer đã chuyển, hoặc ngay lập tức khi có sự cố cần cô lập.
+- Each workload authenticates using a production environment identity.
+- Policy permits requesting only the `checkout-runtime` database role.
+- The database role has minimal business permissions and no administrative rights.
+- The injector publishes credential snapshots alongside version and expiry metadata.
+- The application refreshes ahead of expiration, builds a new pool, and validates connectivity.
+- Old pools drain within a bounded timeout.
+- Audits log identity, credential reference, and cutover state.
+- Old credentials are revoked per policy once consumers have switched, or immediately during an incident requiring isolation.
 
-Có thể chọn credential riêng theo replica để tăng khả năng quy trách nhiệm và giới hạn ảnh hưởng. Đổi lại, phải xét giới hạn tài khoản, kết nối, lưu lượng cấp credential và chi phí vận hành. Nếu dùng credential chung, cần chấp nhận khả năng khó phân biệt replica ở phía database và phạm vi thu hồi rộng hơn.
+Per-replica credentials may be chosen to sharpen accountability and limit blast radius. In return, evaluate account limits, connection limits, issuance throughput, and operational overhead. If sharing a credential, accept the reduced ability to distinguish replicas at the database layer and the broader revocation impact.
 
-### 11.2. Tình huống lỗi
+### 11.2. Failure scenario
 
-Tại phút thứ 20, vault không truy cập được. Credential hiện tại còn hiệu lực nhưng chưa có bản mới. Injector thử lại với backoff và phát cảnh báo.
+At minute 20, the vault becomes unreachable. The current credential remains valid, though no new version is available. The injector retries with backoff and emits alerts.
 
-Trước khi hết thời hạn an toàn, ứng dụng cần chuyển sang trạng thái đã định trước: tiếp tục phục vụ phần nghiệp vụ không cần database, mất readiness đối với phần phụ thuộc database, hoặc dừng nhận request mới theo kiến trúc cụ thể.
+Before the safe deadline expires, the application must transition to a predefined state: keep serving business flows not needing the database, lose readiness for database-dependent paths, or stop accepting new requests depending on the architecture.
 
-Không được đánh dấu refresh thành công chỉ vì file vẫn tồn tại. Cần kiểm tra version hoặc thời hạn bản hiện tại.
+Do not mark refresh successful simply because the file still exists. Check the current version or expiration timestamp.
 
-Sau khi vault phục hồi, injector lấy credential mới. Ứng dụng xác minh snapshot, tạo pool mới và chuyển lưu lượng. Việc đã phục hồi kết nối tới vault không tự chứng minh database đang chấp nhận credential mới; cần kiểm tra cả consumer và đích.
+Once the vault recovers, the injector fetches a new credential. The application validates the snapshot, builds a new pool, and switches traffic. Restoring connectivity to the vault does not by itself prove the database accepts the new credential; verify both consumer and target.
 
-## 12. Bài thực hành
+## 12. Lab exercise
 
-Thực hiện trên môi trường lab với credential giả hoặc tài khoản có quyền giới hạn.
+Execute in a lab environment with dummy credentials or restricted accounts.
 
-### Bước 1: Định nghĩa hợp đồng injection
+### Step 1: Define the injection contract
 
-Ghi rõ:
+Specify:
 
-- Workload nào cần secret và để làm việc gì.
-- Định dạng, encoding, đường dẫn hoặc API cấp secret.
-- Cách xác thực workload.
-- Quyền tối thiểu tại vault và hệ thống đích.
-- Secret tĩnh hay động, TTL và cách rotation.
-- Khi nào ứng dụng được xem là sẵn sàng.
-- Cách thu hồi và bằng chứng cần giữ.
+- Which workload needs the secret and for what purpose.
+- Format, encoding, path, or secret delivery API.
+- How the workload authenticates.
+- Least-privilege permissions at the vault and target system.
+- Static vs. dynamic secret, TTL, and rotation method.
+- When the application is considered ready.
+- How revocation works and what evidence must be retained.
 
-### Bước 2: Kiểm tra luồng thành công
+### Step 2: Verify the happy path
 
-Cấp một secret thử nghiệm qua file runtime. Xác minh ứng dụng kết nối được, các file cấu hình thường không chứa password và log không có giá trị thử nghiệm.
+Deliver a test secret via a runtime file. Verify the application connects, regular config files contain no password, and logs contain no test value.
 
-Dùng một dấu hiệu kiểm thử chỉ dành cho lab để kiểm tra rò rỉ trong log/artifact. Không sao chép password production vào truy vấn tìm kiếm hoặc hệ thống kiểm tra bên ngoài.
+Use a lab-only canary marker to check for leaks across logs/artifacts. Never paste production passwords into search queries or external inspection tools.
 
-### Bước 3: Kiểm tra quyền truy cập
+### Step 3: Verify access controls
 
-Thử từ danh tính workload khác và xác nhận bị từ chối. Kiểm tra container không liên quan không được mount secret, file không được đọc bởi UID ngoài phạm vi thiết kế và ứng dụng không sửa được nguồn secret qua mount chỉ đọc.
+Test from another workload identity and confirm denial. Verify unrelated containers do not mount the secret, files cannot be read by out-of-scope UIDs, and the application cannot modify the secret source via a read-only mount.
 
-### Bước 4: Kiểm tra rotation
+### Step 4: Verify rotation
 
-Cấp bản mới, quan sát thời gian truyền tới ứng dụng và kiểm tra kết nối mới dùng credential mới. Xác nhận bản cũ bị từ chối theo chính sách tại hệ thống đích, đồng thời xử lý kết nối cũ theo hành vi đã xác định.
+Issue a new version, observe propagation time to the application, and verify new connections use the new credential. Confirm the old version is rejected per target policy while existing connections follow defined behavior.
 
-### Bước 5: Kiểm tra lỗi
+### Step 5: Verify failure modes
 
-Thử các trường hợp:
+Test cases:
 
-- Không có file khi khởi động.
-- File rỗng, quá lớn hoặc sai encoding.
-- File chứa newline ngoài hợp đồng.
-- Injector không truy cập được vault.
-- Credential mới không được hệ thống đích chấp nhận.
-- Identity workload bị thu hồi.
-- Credential hết hạn trong lúc còn kết nối đang mở.
+- File missing at startup.
+- Empty, oversized, or invalid-encoding file.
+- File containing out-of-contract newlines.
+- Injector unable to reach the vault.
+- New credential rejected by target system.
+- Workload identity revoked.
+- Credential expiring while connections remain open.
 
-Mỗi trường hợp cần có hành vi mong đợi và bằng chứng quan sát được. Một ứng dụng tiếp tục trả HTTP 200 trong khi mọi thao tác database đều lỗi không phải là dấu hiệu injection thành công.
+Each case must have expected behavior and observable evidence. An application continuing to return HTTP 200 while all database operations fail is not a sign of successful injection.
 
-## 13. Các lỗi thiết kế cần nhận ra
+## 13. Design flaws to recognize
 
-| Lỗi | Hệ quả | Hướng sửa |
+| Flaw | Consequence | Fix |
 |---|---|---|
-| Nhúng vault token quản trị vào image | Image trở thành nguồn lấy đặc quyền rộng | Dùng workload identity và policy hẹp |
-| Copy secret vào file cấu hình lâu dài | Tăng bản sao ngoài quản lý vòng đời | Đọc từ kênh runtime có kiểm soát |
-| Dùng init container với credential TTL ngắn mà không refresh | Ứng dụng giữ bản hết hạn | Chọn refresh liên tục hoặc thay tiến trình trước hạn |
-| Chỉ cập nhật file, không cập nhật pool | Rotation chưa đến consumer thực sự | Có giao thức reload và chuyển kết nối |
-| In cấu hình để debug | Credential đi vào log và gói hỗ trợ | Chỉ log metadata cần thiết |
-| Cho mọi workload dùng một admin account | Phạm vi ảnh hưởng lớn, khó quy trách nhiệm | Tách identity và quyền nghiệp vụ |
-| Fallback sang password mặc định khi vault lỗi | Tạo đường vòng ngoài chính sách | Thiết kế trạng thái lỗi và phục hồi rõ ràng |
-| Xóa file rồi coi như đã thu hồi | Credential còn dùng được ở nơi khác | Thu hồi tại nguồn/đích và xử lý session |
-| Dùng `trim()` cho mọi password | Thay đổi giá trị hợp lệ | Thống nhất hợp đồng dữ liệu |
-| Chỉ kiểm tra RBAC đọc Secret | Bỏ sót quyền tạo workload hoặc debug | Đánh giá toàn bộ đường truy cập đến runtime |
+| Embedding admin vault token in image | Image becomes a source of broad privilege | Use workload identity and narrow policies |
+| Copying secrets into long-lived config files | Increases copies outside lifecycle control | Read from controlled runtime channels |
+| Using init container with short-TTL credentials without refresh | Application retains expired versions | Choose continuous refresh or replace process before expiry |
+| Updating file only without updating pool | Rotation never reaches actual consumers | Implement reload and connection-switching protocol |
+| Printing config to debug | Credentials enter logs and support bundles | Log only necessary metadata |
+| Giving all workloads one admin account | Large blast radius, weak accountability | Separate identities and business permissions |
+| Falling back to default password on vault error | Creates an out-of-policy bypass | Design explicit error and recovery states |
+| Deleting file and treating as revoked | Credential remains usable elsewhere | Revoke at source/target and handle sessions |
+| Calling `trim()` on all passwords | Alters valid values | Align on data contract |
+| Auditing only Secret read RBAC | Overlooks workload creation or debug rights | Evaluate all paths reaching runtime |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Vì sao chuyển password từ YAML sang biến môi trường chưa đủ để kết luận an toàn?
-2. Workload dùng danh tính nào để lấy secret đầu tiên?
-3. Ai có quyền gán danh tính đó cho một workload khác?
-4. File secret đã đổi thì connection pool có tự dùng password mới không?
-5. Username và password được đọc như thế nào để không ghép nhầm phiên bản?
-6. TTL của credential khác gì thời gian tồn tại của kết nối đã xác thực?
-7. Khi vault mất kết nối, ứng dụng được dùng bản cache đến thời điểm nào?
-8. Quy trình thu hồi có xử lý bản sao trong bộ nhớ và session đang mở không?
-9. Audit có chứng minh consumer đã chuyển sang version mới mà không ghi giá trị secret không?
-10. Có quyền debug, exec, tạo Pod hoặc đọc node nào làm vượt qua giới hạn đã đặt cho secret không?
+1. Why is moving a password from YAML to an environment variable insufficient to conclude it is secure?
+2. Which identity does the workload use to fetch its first secret?
+3. Who has permission to assign that identity to another workload?
+4. When the secret file changes, does the connection pool automatically start using the new password?
+5. How are username and password read so versions are never mismatched?
+6. How does credential TTL differ from the lifetime of an authenticated connection?
+7. When the vault loses connectivity, until what point may an application use a cached version?
+8. Does the revocation procedure handle in-memory copies and open sessions?
+9. Do audits prove consumers switched to the new version without logging secret values?
+10. Do any debug, exec, Pod creation, or node-read permissions bypass the limits set for the secret?
 
-Secret injection hoàn chỉnh cần nối được identity, policy, kênh cấp, consumer, rotation và thu hồi. Đích cần đạt là workload nhận đúng credential với quyền và thời hạn cần thiết, còn việc sử dụng credential được kiểm chứng qua bằng chứng không chứa bí mật.
+Complete secret injection must connect identity, policy, delivery channel, consumer, rotation, and revocation. The goal is for the workload to receive the exact credential with required permissions and lifetime, while credential usage is verified through non-secret evidence.

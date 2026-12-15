@@ -1,135 +1,135 @@
-# Directory là gì trong hệ thống quản lý vòng đời danh tính IAM?
+# What Is a Directory in an IAM Identity Lifecycle Management System?
 
-## 1. Khái niệm Directory service
+## 1. Directory Service Concept
 
-**Directory service (dịch vụ thư mục)** là hệ thống dùng để **lưu trữ, tổ chức và tra cứu thông tin về những đối tượng** như người dùng, nhóm, thiết bị, tài khoản dịch vụ và tài nguyên trong một phạm vi quản trị. Khác với một bảng danh bạ chỉ chứa tên và số điện thoại, directory phục vụ cả **định danh, tìm kiếm, quản trị thuộc tính, quan hệ nhóm và các chính sách truy cập**.
+A **directory service** is a system used to **store, organize, and look up information about objects** such as users, groups, devices, service accounts, and resources within an administrative scope. Unlike a simple phonebook that only contains names and phone numbers, a directory serves **identification, search, attribute management, group relationships, and access policies**.
 
-Ví dụ: một doanh nghiệp có hàng nghìn nhân viên. Khi một ứng dụng muốn biết tài khoản `linh` thuộc bộ phận nào, có còn hoạt động không hoặc có thuộc nhóm `project-p1-readers` không, ứng dụng hoặc hệ thống IAM có thể tham khảo dữ liệu trong directory đã được quản trị.
+For example, an enterprise has thousands of employees. When an application wants to know which department the account `linh` belongs to, whether it is still active, or whether it belongs to the `project-p1-readers` group, the application or IAM system can consult the managed data in the directory.
 
-Những chức năng thường gặp:
+Common functions include:
 
-- **Lưu đối tượng**: người dùng, nhóm, thiết bị, máy tính, dịch vụ hoặc đối tượng được mở rộng theo schema.
-- **Tổ chức cấu trúc**: sắp xếp đối tượng theo domain, organizational unit, container hoặc tenant tùy sản phẩm.
-- **Tra cứu có cấu trúc**: tìm theo thuộc tính, nhóm và phạm vi thư mục.
-- **Quản lý quan hệ**: tài khoản thuộc nhóm nào, ai quản lý đối tượng, thuộc tính nào được kế thừa.
-- **Hỗ trợ xác thực**: một số directory có thể kiểm tra thông tin xác thực hoặc tích hợp Kerberos/cơ chế khác.
-- **Hỗ trợ phân quyền**: dùng group, security identifier, access control list (ACL) và các thông tin khác làm đầu vào quyết định truy cập.
-- **Đồng bộ**: cung cấp hoặc tiếp nhận thay đổi từ HRIS, IAM, IdP, ứng dụng và hệ thống provisioning.
+- **Storing objects**: users, groups, devices, computers, services, or schema-extended objects.
+- **Organizing structure**: arranging objects by domain, organizational unit, container, or tenant depending on the product.
+- **Structured lookup**: searching by attributes, groups, and directory scope.
+- **Managing relationships**: which groups an account belongs to, who manages an object, and which attributes are inherited.
+- **Supporting authentication**: some directories can verify credentials or integrate with Kerberos/other mechanisms.
+- **Supporting authorization**: using groups, security identifiers, access control lists (ACLs), and other information as inputs for access decisions.
+- **Synchronization**: providing changes to or receiving changes from HRIS, IAM, IdP, applications, and provisioning systems.
 
-**Directory không tự đồng nghĩa với toàn bộ IAM.** Nó là một thành phần dữ liệu và quản trị quan trọng, nhưng việc xác minh danh tính ban đầu, phê duyệt quyền, quản lý Joiner–Mover–Leaver (JML), kiểm toán và thu hồi phiên/token thường cần phối hợp nhiều hệ thống khác.
+**A directory is not synonymous with the entire IAM system.** It is an important data and management component, but initial identity proofing, access approval, Joiner–Mover–Leaver (JML) management, auditing, and session/token revocation typically require coordination across multiple other systems.
 
-### 1.1. Một ví dụ ngắn
+### 1.1. A Brief Example
 
-Giả sử nhân viên **Linh** được tuyển vào nhóm Phân tích dữ liệu:
+Suppose employee **Linh** is hired into the Data Analytics team:
 
-1. HRIS xác nhận quan hệ công việc và mã nhân viên ổn định.
-2. IAM tạo hoặc liên kết danh tính của Linh.
-3. Directory có bản ghi tài khoản với các thuộc tính cần thiết: mã nhân viên, tên hiển thị, phòng ban và trạng thái.
-4. IAM thêm tài khoản vào nhóm `data-readers` nếu chính sách và phê duyệt cho phép.
-5. IdP sử dụng directory hoặc dữ liệu được đồng bộ từ directory để xác thực/định danh.
-6. Ứng dụng kiểm tra quyền theo nhóm hoặc entitlement được provision tới đích.
-7. Khi Linh chuyển vai trò hoặc nghỉ việc, directory phải được cập nhật **và** các hệ thống liên quan phải đối soát quyền thực tế.
+1. HRIS confirms the employment relationship and a stable employee ID.
+2. IAM creates or links Linh's identity.
+3. The directory holds an account record with the required attributes: employee ID, display name, department, and status.
+4. IAM adds the account to the `data-readers` group if policy and approvals permit.
+5. The IdP uses the directory or data synchronized from the directory for authentication/identification.
+6. The application checks permissions by group or by entitlements provisioned to the target.
+7. When Linh changes roles or leaves the company, the directory must be updated **and** related systems must reconcile actual effective permissions.
 
-Đây là vòng đời điển hình cho thấy directory giúp **quản lý tập trung đối tượng**, nhưng không thể thay thế các bước cấp và thu hồi quyền.
+This typical lifecycle illustrates that a directory enables **centralized object management**, but cannot replace the steps of granting and revoking permissions.
 
-## 2. Vì sao gọi là “directory”?
+## 2. Why Is It Called a "Directory"?
 
-Hình dung directory như một **danh bạ có cấu trúc và được quản trị**. Mỗi đối tượng có một danh tính trong phạm vi thư mục và tập thuộc tính mô tả nó.
+Think of a directory as a **structured, governed address book**. Each object has an identity within the directory scope and a set of attributes describing it.
 
-Ví dụ người dùng có thể có:
+For example, a user may have:
 
-| Thuộc tính logic | Giá trị giả định | Mục đích |
+| Logical attribute | Hypothetical value | Purpose |
 |---|---|---|
-| `identity_id` hoặc `worker_id` | `W-5210` | Liên kết với nguồn nhân sự có thẩm quyền |
-| `uid` hoặc username | `linh` | Tên đăng nhập hoặc thuộc tính tra cứu |
-| `displayName` | `Trần Minh Linh` | Hiển thị cho con người |
-| `mail` | `linh@example.org` | Liên lạc và tra cứu |
-| `department` | `DATA` | Đầu vào RBAC/ABAC theo chính sách |
-| `manager` | Tham chiếu quản lý | Quy trình phê duyệt và sơ đồ tổ chức |
-| `status` | `ACTIVE` | Điều kiện được sử dụng tài khoản |
-| `groupMembership` | `data-readers` | Quan hệ cấp quyền qua nhóm |
+| `identity_id` or `worker_id` | `W-5210` | Links to the authoritative HR source |
+| `uid` or username | `linh` | Login name or lookup attribute |
+| `displayName` | `Trần Minh Linh` | Human-readable display name |
+| `mail` | `linh@example.org` | Contact and lookup |
+| `department` | `DATA` | Policy-driven RBAC/ABAC input |
+| `manager` | Manager reference | Approval workflows and org chart |
+| `status` | `ACTIVE` | Condition for account usability |
+| `groupMembership` | `data-readers` | Group-based permission relationship |
 
-Những tên trường trong bảng là **mô hình logic**, không phải một schema LDAP thống nhất: Active Directory Domain Services (AD DS), OpenLDAP và cloud directory có thuộc tính, cú pháp và cách lưu khác nhau.
+The field names in this table represent a **logical model**, not a single unified LDAP schema: Active Directory Domain Services (AD DS), OpenLDAP, and cloud directories differ in attributes, syntax, and storage mechanisms.
 
-### 2.1. Đặc tính của directory
+### 2.1. Characteristics of a Directory
 
-Nhiều directory truyền thống được tối ưu cho:
+Many traditional directories are optimized for:
 
-- **Tra cứu nhiều, cập nhật có kiểm soát**.
-- **Phân cấp hoặc phân vùng** giúp xác định phạm vi quản trị.
-- **Dữ liệu có schema** và quy tắc kiểm tra thuộc tính.
-- **Chỉ mục** phục vụ tìm người, nhóm và thuộc tính.
-- **Nhân bản (replication)** giữa các máy chủ để tăng khả dụng.
-- **Phân quyền đọc/ghi chi tiết** đối với đối tượng và thuộc tính.
+- **Read-heavy lookups and controlled updates**.
+- **Hierarchy or partitioning** to define administrative scope.
+- **Schema-governed data** and attribute validation rules.
+- **Indexing** for searching people, groups, and attributes.
+- **Replication** across servers to improve availability.
+- **Granular read/write permissions** over objects and attributes.
 
-Đặc tính cụ thể phụ thuộc sản phẩm. Không nên coi mọi directory là một database quan hệ, một máy chủ LDAP hoặc một IdP hoàn chỉnh.
+Specific characteristics depend on the product. Not every directory should be treated as a relational database, an LDAP server, or a complete IdP.
 
-## 3. Directory khác HRIS, IAM, IdP và cơ sở dữ liệu như thế nào?
+## 3. How Does a Directory Differ from HRIS, IAM, IdP, and a Database?
 
-Sự phân biệt này đặc biệt quan trọng trong **identity lifecycle**.
+This distinction is especially important in the **identity lifecycle**.
 
-| Thành phần | Trách nhiệm chính | Điều không tự đảm bảo |
+| Component | Primary responsibility | What it does not guarantee by itself |
 |---|---|---|
-| **HRIS/HCM** | Hồ sơ nhân sự, ngày bắt đầu/nghỉ, hợp đồng và sự kiện công việc | Không chứng minh người đang đăng nhập đúng là nhân viên; không quản lý mọi tài khoản ứng dụng |
-| **Directory service** | Lưu/tra cứu đối tượng, thuộc tính và nhóm; đôi khi hỗ trợ xác thực | Không tự phê duyệt mọi quyền hoặc xử lý đầy đủ JML |
-| **IAM/IGA** | Điều phối danh tính, phê duyệt, phân quyền, SoD, access review và reconciliation | Cần nguồn dữ liệu cùng cơ chế thực thi tại hệ thống đích |
-| **Identity Provider (IdP)** | Xác thực người dùng, MFA, cấp thông điệp SSO/federation, quản lý phiên | Không mặc nhiên biết mọi quyền local tại mọi ứng dụng |
-| **SCIM / provisioning** | Giao thức/cơ chế đồng bộ user, group và trạng thái đến ứng dụng | Không thay thế LDAP bind, SSO hoặc chính sách quyền nghiệp vụ |
-| **Ứng dụng đích** | Quản lý phiên, tài khoản/role cục bộ, thực thi quyền dữ liệu | Không nhất thiết là nguồn có thẩm quyền của thông tin nhân sự |
-| **RDBMS** | Lưu dữ liệu nghiệp vụ và thực thi truy vấn/giao dịch tổng quát | Không mặc nhiên cung cấp schema, giao thức và quan hệ danh tính chuẩn |
+| **HRIS/HCM** | Personnel records, start/termination dates, contracts, and employment events | Does not prove the person logging in is the employee; does not manage every application account |
+| **Directory service** | Stores/looks up objects, attributes, and groups; sometimes supports authentication | Does not independently approve all permissions or handle the full JML lifecycle |
+| **IAM/IGA** | Coordinates identities, approvals, authorization, SoD, access reviews, and reconciliation | Requires data sources and enforcement mechanisms at target systems |
+| **Identity Provider (IdP)** | Authenticates users, enforces MFA, issues SSO/federation assertions, manages sessions | Does not automatically know every local permission in every application |
+| **SCIM / provisioning** | Protocol/mechanism to sync users, groups, and status to applications | Does not replace LDAP bind, SSO, or business authorization policies |
+| **Target application** | Manages sessions, local accounts/roles, and enforces data permissions | Not necessarily the authoritative source of personnel data |
+| **RDBMS** | Stores business data and executes general queries/transactions | Does not inherently provide standard identity schemas, protocols, and relationships |
 
-Ví dụ: HRIS xác nhận `W-5210` đã nghỉ việc; IAM tính rằng các quyền của người đó phải bị thu hồi; directory disable account hoặc gỡ group; IdP chặn xác thực mới; SCIM/API cập nhật tài khoản tại SaaS; ứng dụng thu hồi phiên và thực thi role mới. **Không bước nào thay thế hoàn toàn các bước còn lại**.
+For example: HRIS confirms `W-5210` has left; IAM calculates that their permissions must be revoked; the directory disables the account or removes groups; the IdP blocks new authentications; SCIM/APIs update the account in SaaS; and the application revokes sessions and enforces updated roles. **No single step completely replaces the others**.
 
-### 3.1. Directory có thể là nguồn sự thật, nhưng không cho mọi thứ
+### 3.1. A Directory Can Be a Source of Truth, but Not for Everything
 
-Directory có thể là **nguồn chuẩn cho các thuộc tính kỹ thuật** như username, object ID, group nội bộ hoặc trạng thái tài khoản. Tuy nhiên, **ngày bắt đầu và kết thúc hợp đồng** thường phải lấy từ HRIS hoặc hệ thống hợp đồng được chỉ định.
+A directory can be the **authoritative source for technical attributes** such as username, object ID, internal groups, or account status. However, **contract start and end dates** typically must come from HRIS or a designated contract system.
 
-Cần xác định **authoritative source theo từng thuộc tính** để tránh vòng đồng bộ: directory cập nhật HRIS rồi HRIS lại ghi đè directory mà không có nguyên tắc sở hữu rõ ràng.
+It is necessary to define the **authoritative source per attribute** to avoid synchronization loops: the directory updating HRIS and HRIS overwriting the directory without clear ownership rules.
 
-## 4. Mô hình dữ liệu thư mục: entry, attribute và schema
+## 4. Directory Data Model: Entry, Attribute, and Schema
 
-Trong hệ thống directory dùng **LDAP (Lightweight Directory Access Protocol)**, dữ liệu thường được thể hiện thành các **entry**. Mỗi entry có **Distinguished Name (DN)** và tập thuộc tính.
+In directory systems using **LDAP (Lightweight Directory Access Protocol)**, data is typically represented as **entries**. Each entry has a **Distinguished Name (DN)** and a set of attributes.
 
-### 4.1. Entry là gì?
+### 4.1. What Is an Entry?
 
-Một entry có thể đại diện cho:
+An entry may represent:
 
-- Người dùng (user/person).
-- Nhóm (group).
-- Organizational Unit (OU).
-- Máy tính, thiết bị hoặc tài khoản dịch vụ.
-- Tài nguyên được schema cho phép.
+- A user (user/person).
+- A group.
+- An Organizational Unit (OU).
+- A computer, device, or service account.
+- Any resource permitted by the schema.
 
-Entry có các thuộc tính như `cn`, `sn`, `uid`, `mail` hoặc `member` tùy object class và server.
+An entry contains attributes such as `cn`, `sn`, `uid`, `mail`, or `member`, depending on the object class and server.
 
-### 4.2. Attribute là gì?
+### 4.2. What Is an Attribute?
 
-**Attribute** là một trường dữ liệu có tên và kiểu/cú pháp cụ thể. Một số thuộc tính có một giá trị, một số cho phép nhiều giá trị. Ví dụ:
+An **attribute** is a named data field with a specific type/syntax. Some attributes are single-valued, while others allow multiple values. For example:
 
-- `cn`: tên thông dụng.
-- `sn`: họ hoặc phần tên gia đình theo schema.
-- `mail`: email.
-- `member`: danh sách DN thành viên của một nhóm dạng `groupOfNames`.
-- `objectClass`: mô tả loại đối tượng và những ràng buộc schema.
+- `cn`: common name.
+- `sn`: surname or family name according to the schema.
+- `mail`: email address.
+- `member`: list of member DNs in a `groupOfNames` group.
+- `objectClass`: describes the object type and schema constraints.
 
-Không tự giả định mọi thuộc tính đều tồn tại trên mọi server hoặc có ý nghĩa giống nhau. Chẳng hạn `memberOf` có thể là thuộc tính được tính hoặc do tiện ích/sản phẩm hỗ trợ, không phải lúc nào cũng có thể đọc và ghi như một trường lưu cố định.
+Do not assume every attribute exists on every server or carries the same meaning. For instance, `memberOf` may be a computed attribute or supported via a specific extension/product feature, and cannot always be read and written like a static stored field.
 
-### 4.3. Schema và objectClass
+### 4.3. Schema and objectClass
 
-**Schema** quy định một entry thuộc những lớp đối tượng nào, thuộc tính nào bắt buộc hoặc được phép và cách so sánh giá trị. Ví dụ:
+A **schema** specifies which object classes an entry belongs to, which attributes are mandatory or allowed, and how values are compared. For example:
 
-- `person` có thể yêu cầu `sn` và `cn` theo schema LDAP phù hợp.
-- `inetOrgPerson` mở rộng các thông tin phổ biến về con người.
-- `organizationalUnit` được dùng để biểu diễn OU.
-- `groupOfNames` là một kiểu nhóm có danh sách thành viên dưới dạng DN.
+- `person` may require `sn` and `cn` under the corresponding LDAP schema.
+- `inetOrgPerson` extends common attributes for people.
+- `organizationalUnit` is used to represent an OU.
+- `groupOfNames` is a group type that lists members by DN.
 
-Các hệ thống có **schema mở rộng**, nên không lấy ví dụ một server rồi mặc định áp dụng nguyên xi cho AD DS hoặc cloud directory.
+Systems have **extended schemas**, so do not take an example from one server and assume it applies verbatim to AD DS or a cloud directory.
 
-## 5. Directory Information Tree, DN và RDN
+## 5. Directory Information Tree, DN, and RDN
 
-Trong LDAP truyền thống, các entry thường được sắp theo **Directory Information Tree (DIT)**. DIT là cây định danh, không nhất thiết trùng cấu trúc phòng ban thực tế của công ty.
+In traditional LDAP, entries are typically arranged in a **Directory Information Tree (DIT)**. The DIT is an identification tree and does not necessarily mirror the company's actual departmental org chart.
 
-Ví dụ một cây giả định:
+Example hypothetical tree:
 
 ```text
 dc=example,dc=org
@@ -145,55 +145,55 @@ dc=example,dc=org
 
 ### 5.1. DN (Distinguished Name)
 
-**DN** là tên phân biệt vị trí của entry trong cây, chẳng hạn:
+A **DN** uniquely identifies the position of an entry in the tree, for example:
 
 ```text
 uid=linh,ou=People,dc=example,dc=org
 ```
 
-Các thành phần DN:
+Components of the DN:
 
-- `uid=linh`: **Relative Distinguished Name (RDN)** của entry trong container cha.
-- `ou=People`: đơn vị/container chứa entry.
-- `dc=example,dc=org`: các thành phần tên miền theo mô hình thư mục.
+- `uid=linh`: **Relative Distinguished Name (RDN)** of the entry within its parent container.
+- `ou=People`: organizational unit/container holding the entry.
+- `dc=example,dc=org`: domain components in the directory model.
 
-DN dùng để tìm entry trong cấu trúc LDAP; **không nên coi DN là ID người dùng bất biến**. Khi entry được di chuyển sang OU khác hoặc đổi tên, DN có thể thay đổi.
+The DN is used to locate an entry in the LDAP structure; **a DN should not be treated as an immutable user ID**. When an entry is moved to another OU or renamed, its DN can change.
 
-### 5.2. Khóa định danh ổn định
+### 5.2. Stable Identifiers
 
-Để liên kết danh tính xuyên hệ thống, tổ chức nên dùng **ID nội bộ ổn định** và thuộc tính bất biến/ít thay đổi được nhà cung cấp hỗ trợ, ví dụ `objectGUID` trong Active Directory hoặc `entryUUID` ở một số LDAP server. Những ID này có **phạm vi và quy tắc ổn định theo sản phẩm**; chuyển forest, migration hoặc xóa rồi tạo lại có thể đòi ánh xạ mới.
+To correlate identities across systems, organizations should use a **stable internal ID** and a vendor-supported immutable/low-churn attribute, such as `objectGUID` in Active Directory or `entryUUID` in some LDAP servers. These IDs have **product-specific scope and stability rules**; forest moves, migrations, or delete-and-recreate operations may require new mappings.
 
-**Email, DN, tên hiển thị và username không nên là khóa liên kết duy nhất**: chúng có thể đổi, trùng hoặc được tái sử dụng.
+**Email, DN, display name, and username should not serve as the sole correlation key**: they can change, collide, or be reused.
 
-## 6. LDAP là gì và directory được truy cập thế nào?
+## 6. What Is LDAP and How Is a Directory Accessed?
 
-**LDAP** là giao thức cho phép client **tra cứu và quản lý thông tin thư mục**. Một LDAP server triển khai mô hình directory có thể nhận yêu cầu tìm kiếm và thay đổi entry theo quyền được cấp.
+**LDAP** is a protocol that allows clients to **look up and manage directory information**. An LDAP server implementing the directory model can accept search and entry modification requests according to granted permissions.
 
-Các thao tác tiêu biểu:
+Typical operations:
 
-| Thao tác LDAP | Ý nghĩa khái quát | Ví dụ IAM |
+| LDAP operation | General meaning | IAM example |
 |---|---|---|
-| **Bind** | Thiết lập ngữ cảnh xác thực cho kết nối | Service connector xác thực trước khi tra cứu |
-| **Search** | Tìm entry theo base DN, scope, filter và thuộc tính | Tìm tài khoản theo worker ID |
-| **Compare** | So sánh thuộc tính với giá trị theo cách server hỗ trợ | Kiểm tra một giá trị thuộc tính |
-| **Add** | Tạo entry mới | Provision user hoặc group |
-| **Modify** | Thay thuộc tính/giá trị | Cập nhật phòng ban hoặc membership |
-| **Modify DN** | Đổi RDN hoặc di chuyển entry nếu được hỗ trợ | Đổi OU/username |
-| **Delete** | Xóa entry | Dọn tài khoản sau thời hạn lưu giữ |
-| **Unbind** | Kết thúc phiên LDAP | Đóng kết nối có kiểm soát |
+| **Bind** | Establishes the authentication context for a connection | Service connector authenticates before querying |
+| **Search** | Finds entries by base DN, scope, filter, and attributes | Looks up an account by worker ID |
+| **Compare** | Compares an attribute against a value as supported by the server | Verifies a single attribute value |
+| **Add** | Creates a new entry | Provisions a user or group |
+| **Modify** | Changes attributes/values | Updates department or membership |
+| **Modify DN** | Changes the RDN or moves the entry if supported | Changes OU/username |
+| **Delete** | Deletes an entry | Cleans up accounts after retention period |
+| **Unbind** | Terminates the LDAP session | Closes the connection in a controlled manner |
 
-**LDAP không đồng nghĩa với HTTP API**. Nó có ngữ nghĩa, schema, cách kiểm soát phiên và thao tác riêng. SCIM là một cách khác để quản lý user/group, thường sử dụng HTTP/JSON ở ứng dụng hiện đại; hai giao thức có thể cùng tồn tại trong một kiến trúc IAM.
+**LDAP is not synonymous with an HTTP API.** It has its own semantics, schema, session controls, and operations. SCIM is another way to manage users/groups, commonly using HTTP/JSON in modern applications; both protocols can coexist in an IAM architecture.
 
-### 6.1. Base DN, scope và filter
+### 6.1. Base DN, Scope, and Filter
 
-Một LDAP search cần trả lời:
+An LDAP search must answer:
 
-1. **Tìm bắt đầu từ đâu?** `base DN`.
-2. **Tìm sâu đến mức nào?** `scope`: base, một cấp hoặc subtree theo ngữ nghĩa LDAP.
-3. **Đối tượng thỏa điều kiện gì?** `filter`.
-4. **Muốn đọc thuộc tính nào?** Chỉ yêu cầu dữ liệu cần thiết.
+1. **Where should the search start?** `base DN`.
+2. **How deep should it search?** `scope`: base, one-level, or subtree per LDAP semantics.
+3. **Which objects match the condition?** `filter`.
+4. **Which attributes should be read?** Request only the needed data.
 
-Ví dụ:
+Example:
 
 ```text
 Base DN: ou=People,dc=example,dc=org
@@ -202,13 +202,13 @@ Filter: (&(objectClass=inetOrgPerson)(uid=linh))
 Attributes: dn, cn, mail, uid
 ```
 
-Filter `(&(...)(...))` nghĩa là **AND**. Các toán tử phổ biến có thể gồm `&` (AND), `|` (OR) và `!` (NOT), với biểu thức so sánh đúng cú pháp LDAP.
+The filter `(&(...)(...))` means **AND**. Common operators may include `&` (AND), `|` (OR), and `!` (NOT), with comparison expressions following valid LDAP syntax.
 
-**Phải escape giá trị do người dùng cung cấp** theo quy tắc LDAP filter tương ứng; không nối chuỗi raw vào filter, vì có thể tạo **LDAP injection**. DN và filter có **quy tắc escaping khác nhau**, không dùng lẫn lộn.
+**User-supplied values must be escaped** according to the appropriate LDAP filter rules; never concatenate raw strings into a filter, as this can introduce **LDAP injection**. DNs and filters have **different escaping rules** and must not be mixed up.
 
-### 6.2. Ví dụ thao tác tra cứu
+### 6.2. Lookup Operation Example
 
-Một ví dụ với công cụ `ldapsearch` trên môi trường có hỗ trợ; tên máy, tài khoản và DN đều là dữ liệu giả:
+An example using `ldapsearch` in a supported environment; hostnames, accounts, and DNs are all fictitious data:
 
 ```bash
 ldapsearch \
@@ -222,13 +222,13 @@ ldapsearch \
   dn cn mail uid
 ```
 
-`-W` yêu cầu nhập bí mật tương tác thay vì đặt mật khẩu trên dòng lệnh. Trong triển khai sản xuất, connector nên dùng cơ chế xác thực dịch vụ được cho phép, **TLS được kiểm tra certificate/hostname**, quyền tối thiểu, giới hạn số bản ghi và thời gian truy vấn.
+`-W` prompts interactively for the secret instead of placing the password on the command line. In production deployments, connectors should use approved service authentication mechanisms, **TLS with certificate/hostname verification**, least privilege, result size limits, and query timeouts.
 
-Không chạy truy vấn rộng không có filter hoặc quyền đọc quá lớn trên directory sản xuất nếu chưa có chính sách và đánh giá tải.
+Do not run broad unfiltered queries or grant overly broad read permissions on a production directory without policy approval and load assessment.
 
-## 7. Ví dụ LDIF: user và group
+## 7. LDIF Example: User and Group
 
-**LDAP Data Interchange Format (LDIF)** là định dạng văn bản thường dùng để mô tả entry và thao tác LDAP. Ví dụ đơn giản:
+**LDAP Data Interchange Format (LDIF)** is a text format commonly used to describe entries and LDAP operations. A simple example:
 
 ```ldif
 dn: uid=linh,ou=People,dc=example,dc=org
@@ -246,112 +246,112 @@ cn: project-p1-readers
 member: uid=linh,ou=People,dc=example,dc=org
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Entry đầu là một người dùng theo schema minh họa.
-- Entry thứ hai là nhóm có một thành viên, được tham chiếu bằng DN.
-- Những dòng `objectClass` quyết định thuộc tính nào được phép/bắt buộc theo schema.
-- `member` là quan hệ nhóm, có thể ảnh hưởng quyền thông qua cơ chế phân quyền bên ngoài LDAP.
+- The first entry is a user following an illustrative schema.
+- The second entry is a group with one member, referenced by DN.
+- The `objectClass` lines determine which attributes are allowed/required by the schema.
+- `member` represents group membership, which may affect permissions through authorization mechanisms outside LDAP.
 
-**Không sao chép LDIF mẫu vào sản xuất khi chưa kiểm tra schema**. Active Directory có mô hình user/group, thuộc tính và quy tắc thao tác riêng; không phải mọi object class của ví dụ này đều đại diện cách provision user trong AD.
+**Do not copy sample LDIF into production without checking the schema.** Active Directory has its own user/group model, attributes, and operational rules; not all object classes in this example represent how users are provisioned in AD.
 
-### 7.1. Group membership không phải entitlement cuối cùng
+### 7.1. Group Membership Is Not the Final Entitlement
 
-Được liệt kê trong `member` không tự động chứng minh có quyền đọc một báo cáo. Quyền còn phụ thuộc:
+Being listed in `member` does not automatically prove permission to read a report. Permissions also depend on:
 
-- Ứng dụng có dùng nhóm đó không?
-- Nhóm có được ánh xạ tới role nào?
-- Role có bị deny hoặc giới hạn theo ABAC không?
-- Có nhóm lồng nhau, dynamic group hoặc quyền gán trực tiếp không?
-- Ứng dụng đã đồng bộ thay đổi nhóm và làm mới cache/phiên chưa?
+- Does the application use that group?
+- Which role is the group mapped to?
+- Is the role denied or restricted by ABAC?
+- Are there nested groups, dynamic groups, or directly assigned permissions?
+- Has the application synced the group change and refreshed its cache/session?
 
-Cần đối soát **quyền có hiệu lực**, không chỉ tồn tại một dòng membership.
+**Effective permissions** must be reconciled, not merely the presence of a membership line.
 
-## 8. Active Directory, OpenLDAP và cloud directory khác nhau thế nào?
+## 8. How Do Active Directory, OpenLDAP, and Cloud Directories Differ?
 
-“Directory” là **khái niệm hệ thống**, không phải tên của một sản phẩm duy nhất.
+"Directory" is a **system concept**, not the name of a single product.
 
-| Công nghệ | Đặc trưng chính | Lưu ý với IAM |
+| Technology | Key characteristics | IAM considerations |
 |---|---|---|
-| **Microsoft Active Directory Domain Services (AD DS)** | Directory cho domain Windows, đối tượng user/group/computer, LDAP, Kerberos, Group Policy, domain controller | Có SID/GUID, OU/domain/forest, group scope, quyền và cơ chế replication riêng |
-| **OpenLDAP** | Bộ phần mềm triển khai LDAP server có schema và backend tùy cấu hình | Cần thiết kế schema, ACL, replication, connector và bảo trì |
-| **Các LDAP server khác** | Cung cấp directory qua LDAP với tính năng quản lý danh tính tùy sản phẩm | Không mặc định mọi thuộc tính/extension giống nhau |
-| **Microsoft Entra ID / cloud identity directory** | Quản lý danh tính và nhóm ở tenant cloud, tích hợp xác thực, SSO và API quản trị | Không phải một LDAP server AD DS có thể thay thế trực tiếp; giao diện và policy khác |
-| **Directory tích hợp của nền tảng/ứng dụng** | Danh sách user/group nội bộ của một hệ thống | Có thể cần SCIM/API và ánh xạ tài khoản riêng |
+| **Microsoft Active Directory Domain Services (AD DS)** | Directory for Windows domains; user/group/computer objects, LDAP, Kerberos, Group Policy, domain controllers | Has SID/GUID, OU/domain/forest, group scope, and its own permissions and replication mechanisms |
+| **OpenLDAP** | Software suite implementing an LDAP server with configurable schemas and backends | Requires designing schemas, ACLs, replication, connectors, and maintenance |
+| **Other LDAP servers** | Provide directory services over LDAP with product-specific identity management features | Do not assume all attributes/extensions are identical |
+| **Microsoft Entra ID / cloud identity directory** | Manages identities and groups in a cloud tenant; integrates authentication, SSO, and management APIs | Not a drop-in replacement for an AD DS LDAP server; interfaces and policies differ |
+| **Platform/application built-in directory** | Internal user/group list of a single system | May require SCIM/APIs and separate account mapping |
 
-### 8.1. AD DS: domain, OU, user, group và SID
+### 8.1. AD DS: Domain, OU, User, Group, and SID
 
-Trong AD DS:
+In AD DS:
 
-- **Domain** là phạm vi directory và quản trị xác thực theo thiết kế AD.
-- **Forest** gồm một hoặc nhiều domain với quan hệ tin cậy và schema/kiến trúc nhất định.
-- **Organizational Unit (OU)** giúp tổ chức đối tượng, ủy quyền quản trị và áp dụng chính sách trong môi trường thích hợp.
-- **Domain Controller (DC)** cung cấp các dịch vụ liên quan directory/domain.
-- **Security Identifier (SID)** là mã định danh bảo mật có vai trò trong kiểm soát truy cập Windows.
-- **Object GUID** hỗ trợ định danh đối tượng trong directory.
-- **Group** có thể có scope/type khác nhau, ảnh hưởng cách sử dụng quyền.
+- **Domain** is a directory and authentication administration boundary in AD design.
+- **Forest** consists of one or more domains with trust relationships and a shared schema/architecture.
+- **Organizational Unit (OU)** helps organize objects, delegate administration, and apply policies in appropriate environments.
+- **Domain Controller (DC)** provides directory/domain-related services.
+- **Security Identifier (SID)** is a security identifier used in Windows access control.
+- **Object GUID** supports identifying objects within the directory.
+- **Group** can have different scopes/types that affect how permissions are used.
 
-**OU không phải security group.** Đặt một người trong OU `Finance` không tự động làm người đó có cùng quyền với nhóm `Finance-Readers`, trừ khi một chính sách khác ánh xạ rõ ràng.
+**An OU is not a security group.** Placing a user in the `Finance` OU does not automatically grant them the same permissions as the `Finance-Readers` group, unless another policy explicitly maps it.
 
-### 8.2. Entra ID không phải bản sao LDAP của AD DS
+### 8.2. Entra ID Is Not an LDAP Replica of AD DS
 
-Microsoft Entra ID hỗ trợ danh tính cloud, tenant, nhóm, chính sách truy cập và SSO, nhưng **không có ngữ nghĩa LDAP/OU/Group Policy giống AD DS**. Các ứng dụng thường tích hợp qua OIDC/SAML, Microsoft Graph hoặc SCIM theo năng lực cụ thể.
+Microsoft Entra ID supports cloud identities, tenants, groups, access policies, and SSO, but **does not share AD DS's LDAP/OU/Group Policy semantics**. Applications typically integrate via OIDC/SAML, Microsoft Graph, or SCIM depending on specific capabilities.
 
-Khi doanh nghiệp kết hợp on-prem AD DS và Entra ID, phải xác định **hướng đồng bộ**, thuộc tính nào do nguồn nào sở hữu, cách xử lý cloud-only accounts và thời điểm thay đổi có hiệu lực. Không tự giả định một thao tác gỡ nhóm tại AD sẽ lập tức thu hồi mọi token và phiên cloud.
+When an enterprise combines on-prem AD DS and Entra ID, it must define the **sync direction**, which source owns which attribute, how cloud-only accounts are handled, and when changes take effect. Do not assume that removing a group in AD immediately revokes all cloud tokens and sessions.
 
-## 9. Directory và authentication: bind, Kerberos, IdP
+## 9. Directory and Authentication: Bind, Kerberos, IdP
 
-Directory có thể tham gia xác thực nhưng không phải **mọi directory đều là IdP cung cấp SSO**.
+A directory may participate in authentication, but **not every directory is an IdP providing SSO**.
 
 ### 9.1. LDAP Bind
 
-Một ứng dụng có thể thực hiện LDAP Bind để xác thực tài khoản theo khả năng server. Tuy nhiên:
+An application may perform an LDAP Bind to authenticate an account as supported by the server. However:
 
-- **Simple Bind với mật khẩu phải được bảo vệ bằng TLS** và xác minh certificate/server đúng.
-- Không gửi thông tin xác thực qua LDAP plaintext trên mạng không được tin cậy.
-- Không cho ứng dụng tùy tiện dùng tài khoản bind có quyền quản trị directory.
-- Kiểm soát số lần thử, lỗi truy cập và audit.
-- Không lưu mật khẩu người dùng vào cache/log ứng dụng chỉ để thực hiện bind.
+- **Simple Bind with a password must be protected by TLS** with proper certificate/server verification.
+- Do not send credentials over plaintext LDAP across untrusted networks.
+- Do not let applications arbitrarily use a bind account with directory administrator privileges.
+- Control retry attempts, access errors, and auditing.
+- Do not cache or log user passwords in applications just to perform bind operations.
 
-Tùy server, các cơ chế **SASL, Kerberos hoặc phương thức khác** có thể được dùng theo chính sách. Không nên diễn giải `Bind success` là bằng chứng người dùng đã được cấp mọi quyền nghiệp vụ.
+Depending on the server, **SASL, Kerberos, or other mechanisms** may be used per policy. `Bind success` should not be interpreted as proof that the user has been granted all business permissions.
 
-### 9.2. Kerberos và AD
+### 9.2. Kerberos and AD
 
-Trong môi trường AD DS, **Kerberos** là thành phần xác thực quan trọng. Nó dùng ticket và quan hệ tin cậy phù hợp để hỗ trợ xác thực mà không yêu cầu ứng dụng truyền lại mật khẩu người dùng ở mọi bước.
+In an AD DS environment, **Kerberos** is a key authentication component. It uses tickets and appropriate trust relationships to support authentication without requiring applications to resend the user's password at every step.
 
-Kerberos, LDAP và SAML/OIDC phục vụ mục tiêu khác nhau: LDAP quản lý/tra cứu directory; Kerberos có thể xác thực trong domain; IdP có thể phát hành assertion/token SSO cho ứng dụng web.
+Kerberos, LDAP, and SAML/OIDC serve different purposes: LDAP manages/queries the directory; Kerberos can authenticate within the domain; and an IdP can issue SSO assertions/tokens for web applications.
 
-### 9.3. Directory trong hệ thống IdP
+### 9.3. The Directory in an IdP System
 
-IdP có thể:
+An IdP can:
 
-1. Dùng directory làm **user store** hoặc kho thuộc tính.
-2. Kiểm tra thông tin xác thực qua nguồn được cấu hình.
-3. Áp dụng MFA, policy đăng nhập và session riêng.
-4. Phát hành kết quả đăng nhập OIDC/SAML cho từng ứng dụng.
+1. Use the directory as a **user store** or attribute store.
+2. Verify credentials against configured sources.
+3. Enforce MFA, login policies, and its own sessions.
+4. Issue OIDC/SAML login results to each application.
 
-**Thành công khi tìm người dùng trong directory không chứng minh người đó đang có phiên đăng nhập hợp lệ**, và một phiên IdP hợp lệ không tự bảo đảm tất cả quyền trong ứng dụng đích.
+**Successfully finding a user in the directory does not prove that the user currently has a valid login session**, and a valid IdP session does not automatically guarantee all permissions inside target applications.
 
-## 10. Nhóm, RBAC, ABAC và quyền hiệu lực
+## 10. Groups, RBAC, ABAC, and Effective Permissions
 
-Directory thường chứa **nhóm bảo mật và thuộc tính** làm dữ liệu đầu vào cho phân quyền.
+Directories typically hold **security groups and attributes** as input data for authorization.
 
-### 10.1. RBAC bằng nhóm
+### 10.1. Group-Based RBAC
 
-**Role-Based Access Control (RBAC)** có thể ánh xạ group sang entitlement:
+**Role-Based Access Control (RBAC)** can map groups to entitlements:
 
-| Group | Role ứng dụng minh họa | Quyền được phép |
+| Group | Illustrative application role | Allowed permissions |
 |---|---|---|
-| `employees` | `employee_basic` | Truy cập cổng nội bộ |
-| `project-p1-readers` | `project_p1_viewer` | Đọc tài liệu P1 |
-| `finance-analysts` | `finance_reader` | Xem báo cáo tài chính được giao |
-| `production-admins` | `prod_admin` | Đặc quyền quản trị có kiểm soát bổ sung |
+| `employees` | `employee_basic` | Access internal portal |
+| `project-p1-readers` | `project_p1_viewer` | Read P1 documents |
+| `finance-analysts` | `finance_reader` | View assigned financial reports |
+| `production-admins` | `prod_admin` | Administrative privileges with additional controls |
 
-Các mapping chỉ có hiệu lực khi **được cấu hình và phê duyệt**. Không nên suy từ tên group rằng nó chắc chắn cấp quyền như mong muốn.
+Mappings only take effect when **configured and approved**. Do not infer from a group name that it definitely grants the expected permissions.
 
-### 10.2. ABAC bằng thuộc tính
+### 10.2. Attribute-Based ABAC
 
-**Attribute-Based Access Control (ABAC)** đánh giá thuộc tính người dùng, tài nguyên và ngữ cảnh, ví dụ:
+**Attribute-Based Access Control (ABAC)** evaluates user, resource, and context attributes, for example:
 
 ```text
 allow(user, "read", report) when
@@ -361,421 +361,421 @@ allow(user, "read", report) when
     and user.tenant_id == report.tenant_id
 ```
 
-Nếu `department_id` ở directory bị chậm cập nhật sau Mover, ứng dụng có thể tiếp tục ra quyết định dựa trên thông tin cũ. Với quyền nhạy cảm, cần kiểm soát độ mới dữ liệu và quyền hiệu lực tại **điểm thực thi policy**, không chỉ cập nhật trường hiển thị.
+If `department_id` in the directory is slow to update after a Mover event, the application may continue making decisions based on stale data. For sensitive permissions, data freshness and effective permissions must be verified at the **policy enforcement point**, not just by updating a display field.
 
-### 10.3. Nhóm trực tiếp, nhóm lồng nhau và nhóm động
+### 10.3. Direct Groups, Nested Groups, and Dynamic Groups
 
-- **Nhóm trực tiếp:** tài khoản được gán membership rõ ràng.
-- **Nhóm lồng nhau:** nhóm này là thành viên của nhóm khác; quyền có thể được kế thừa khi nền tảng hỗ trợ.
-- **Nhóm động:** membership được suy từ thuộc tính/rule, không phải thao tác add/remove trực tiếp theo cách nhóm tĩnh.
-- **Nhóm ứng dụng local:** quyền tồn tại trong SaaS hoặc ứng dụng riêng, không nhất thiết xuất hiện trong directory trung tâm.
+- **Direct group:** an account is explicitly assigned membership.
+- **Nested group:** one group is a member of another group; permissions may be inherited when supported by the platform.
+- **Dynamic group:** membership is derived from attributes/rules rather than direct add/remove operations like static groups.
+- **App-local group:** permissions exist inside a SaaS or standalone application and do not necessarily appear in the central directory.
 
-Để thu hồi đúng, IAM phải kiểm tra **tất cả nguồn quyền có thể quan sát**, không chỉ một nhóm trong directory.
+To revoke access properly, IAM must inspect **all observable permission sources**, not just a single group in the directory.
 
-## 11. Directory trong kiến trúc IAM lifecycle
+## 11. The Directory in the IAM Lifecycle Architecture
 
-Một kiến trúc mô tả quan hệ giữa HRIS, directory, IdP và ứng dụng:
+An architecture depicting the relationships among HRIS, directory, IdP, and applications:
 
 ```mermaid
 flowchart TD
-    HR["HRIS / hợp đồng / sponsor"] -->|"Joiner–Mover–Leaver, effective_at"| IAM["IAM / IGA"]
-    IAM -->|"Phê duyệt, role mapping, policy"| POLICY["RBAC / ABAC / SoD"]
-    IAM -->|"Tạo/cập nhật/disable account và group"| DIR["Directory service"]
-    DIR -->|"Tài khoản, thuộc tính, nhóm"| IDP["IdP: MFA, đăng nhập, SSO"]
-    IDP -->|"OIDC / SAML"| APP1["Ứng dụng A"]
-    IDP -->|"OIDC / SAML"| APP2["Ứng dụng B"]
+    HR["HRIS / contracts / sponsor"] -->|"Joiner–Mover–Leaver, effective_at"| IAM["IAM / IGA"]
+    IAM -->|"Approvals, role mapping, policy"| POLICY["RBAC / ABAC / SoD"]
+    IAM -->|"Create/update/disable accounts and groups"| DIR["Directory service"]
+    DIR -->|"Accounts, attributes, groups"| IDP["IdP: MFA, login, SSO"]
+    IDP -->|"OIDC / SAML"| APP1["Application A"]
+    IDP -->|"OIDC / SAML"| APP2["Application B"]
     IAM -->|"SCIM / API provisioning"| APP1
     IAM -->|"SCIM / API provisioning"| APP2
     DIR -->|"Readback account/group"| REC["Reconciliation"]
     APP1 -->|"Readback role/entitlement"| REC
     APP2 -->|"Readback role/entitlement"| REC
-    REC -->|"Drift, lỗi, quyền tồn dư"| IAM
+    REC -->|"Drift, errors, residual access"| IAM
     IAM --> AUD["Audit / monitoring"]
     REC --> AUD
 ```
 
-Trong kiến trúc khác, **IdP có thể tích hợp sẵn directory** hoặc là cloud directory; không nhất thiết luôn có hai sản phẩm riêng. Sơ đồ chỉ thể hiện **vai trò logic**, không áp đặt công nghệ cụ thể.
+In other architectures, **the IdP may have a built-in directory** or be a cloud directory; there do not always have to be two separate products. The diagram only shows **logical roles**, without mandating specific technologies.
 
-### 11.1. Vì sao phải có reconciliation?
+### 11.1. Why Is Reconciliation Necessary?
 
-Một lệnh cập nhật directory thành công **chưa chứng minh** ứng dụng SaaS đã đổi quyền. Có thể xảy ra:
+A successful directory update command **does not prove** that a SaaS application has changed permissions. The following can happen:
 
-- SCIM connector lỗi hoặc đồng bộ chậm.
-- Ứng dụng giữ role local độc lập.
-- Token OIDC/SAML hoặc session đã phát hành chứa claim nhóm cũ.
-- Một quản trị viên gán quyền trực tiếp tại ứng dụng.
-- Nhóm động tự thêm người dùng trở lại.
-- Replica directory chưa nhận thay đổi.
+- The SCIM connector fails or syncs slowly.
+- The application maintains independent local roles.
+- Previously issued OIDC/SAML tokens or sessions still carry old group claims.
+- An administrator assigned permissions directly inside the application.
+- A dynamic group automatically re-adds the user.
+- A directory replica has not yet received the change.
 
-Do đó, IAM cần đối soát **desired state** so với **observed state** ở từng đích và ghi kết quả đã xác minh.
+Therefore, IAM must reconcile the **desired state** against the **observed state** at each target and record verified results.
 
-## 12. Joiner: đưa danh tính mới vào directory
+## 12. Joiner: Onboarding a New Identity into the Directory
 
-Trong **Joiner lifecycle**, directory thường tiếp nhận một đối tượng mới sau khi đã có nguồn nghiệp vụ xác nhận.
+In the **Joiner lifecycle**, the directory typically receives a new object after confirmation from an authoritative business source.
 
-Quy trình minh họa:
+Illustrative workflow:
 
-1. **HRIS/HCM** cung cấp worker ID, quan hệ làm việc, ngày bắt đầu và thuộc tính cần thiết.
-2. **Identity proofing** xác minh người đang nhận tài khoản đúng với hồ sơ.
-3. IAM kiểm tra tài khoản đã tồn tại chưa, xử lý trùng danh tính, rehire hoặc nhiều hợp đồng.
-4. IAM tạo directory entry hoặc liên kết với entry sẵn có bằng ID ổn định.
-5. Tạo các thuộc tính kỹ thuật như username, DN/OU, trạng thái tài khoản theo chính sách.
-6. Thêm các group nền và role theo **RBAC/ABAC** sau kiểm tra phê duyệt và SoD.
-7. IdP đăng ký authenticator/MFA và quản lý phiên xác thực.
-8. SCIM/API provision tài khoản/nhóm đến ứng dụng có quyền.
-9. Kích hoạt theo ngày hiệu lực, không tự mở quyền chỉ vì đã pre-provision.
-10. Đối soát từng ứng dụng để xác minh tài khoản và quyền đã sẵn sàng.
+1. **HRIS/HCM** provides the worker ID, employment relationship, start date, and required attributes.
+2. **Identity proofing** verifies that the person receiving the account matches the record.
+3. IAM checks whether an account already exists, handling duplicate identities, rehires, or multiple contracts.
+4. IAM creates a directory entry or links to an existing entry using a stable ID.
+5. Technical attributes such as username, DN/OU, and account status are generated per policy.
+6. Baseline groups and roles are added under **RBAC/ABAC** after approval and SoD checks.
+7. The IdP enrolls authenticators/MFA and manages authentication sessions.
+8. SCIM/APIs provision accounts/groups to authorized applications.
+9. Activation occurs according to the effective date; access is not opened simply because pre-provisioning occurred.
+10. Each application is reconciled to verify that the account and permissions are ready.
 
-### 12.1. Pre-provisioning và thời điểm hiệu lực
+### 12.1. Pre-Provisioning and Effective Time
 
-Một công ty có thể tạo directory account trước ngày nhân viên bắt đầu để chuẩn bị email và thiết bị. Tuy nhiên, **tạo entry khác với cho phép đăng nhập hoặc truy cập tài nguyên**. Cần tách trạng thái `PREPROVISIONED` khỏi `ACTIVE` và áp dụng điều kiện proofing, MFA, ngày hiệu lực và policy trước khi cấp quyền thực sự.
+A company may create a directory account before an employee's start date to prepare email and devices. However, **creating an entry is different from allowing login or resource access**. The `PREPROVISIONED` state must be separated from `ACTIVE`, and proofing, MFA, effective date, and policy checks must be enforced before granting actual access.
 
-### 12.2. Không tạo trùng khi retry
+### 12.2. Preventing Duplicates on Retry
 
-Một request tạo user có thể timeout **sau khi directory đã tạo entry**. Khi retry, IAM cần đọc lại bằng **khóa định danh ổn định**, kiểm tra đúng người và tenant/domain trước khi phát lệnh tạo mới. Không tự ghép tài khoản chỉ vì username hoặc email trùng.
+A user creation request may time out **after the directory has already created the entry**. On retry, IAM should read back using a **stable identifier** and verify the correct person and tenant/domain before issuing a new create command. Never merge accounts automatically just because usernames or emails match.
 
-## 13. Mover: đồng bộ thuộc tính và tính lại nhóm
+## 13. Mover: Synchronizing Attributes and Recalculating Groups
 
-**Mover** xuất hiện khi một nhân viên đổi phòng ban, vai trò, dự án, quản lý hoặc phạm vi hợp đồng.
+A **Mover** occurs when an employee changes department, role, project, manager, or contract scope.
 
-Ví dụ `W-5210` chuyển từ `SALES` sang `FIN`:
+Example: `W-5210` moves from `SALES` to `FIN`:
 
-| Thông tin | Trước Mover | Sau Mover |
+| Information | Before Mover | After Mover |
 |---|---|---|
-| Worker ID | `W-5210` | Giữ nguyên nếu cùng danh tính |
-| Bộ phận | `SALES` | `FIN` |
-| Nhóm nghiệp vụ | `sales-report-readers` | `finance-report-readers` nếu được duyệt |
-| Quyền dự án | Dự án Sales trước đây | Tính lại theo assignment còn hiệu lực |
-| IdP account | Vẫn có thể là một tài khoản | Cập nhật thuộc tính, policy theo trạng thái mới |
-| Ứng dụng SaaS | Role Sales local có thể còn | SCIM/API thu hồi/cấp quyền và đối soát |
+| Worker ID | `W-5210` | Unchanged if the same identity |
+| Department | `SALES` | `FIN` |
+| Business group | `sales-report-readers` | `finance-report-readers` if approved |
+| Project access | Previous Sales projects | Recalculated based on still-valid assignments |
+| IdP account | May still be the same account | Attributes and policies updated per new state |
+| SaaS application | Local Sales role may remain | SCIM/API revokes/grants permissions and reconciles |
 
-Các bước quan trọng:
+Key steps:
 
-1. Nhận sự kiện Mover từ nguồn có thẩm quyền, xác định `effective_at`.
-2. Tính **desired groups/entitlements** theo mọi assignment còn hiệu lực.
-3. Thu hồi group và role cũ **không còn căn cứ hợp lệ**.
-4. Cấp nhóm mới sau phê duyệt, kiểm tra **Separation of Duties (SoD)**.
-5. Cập nhật thuộc tính directory, IdP và ứng dụng; xử lý token/session cũ theo rủi ro.
-6. Đọc lại quyền thực tế ở từng đích, không chỉ xác minh group ở directory.
+1. Receive the Mover event from the authoritative source and determine `effective_at`.
+2. Compute **desired groups/entitlements** based on all still-valid assignments.
+3. Revoke old groups and roles **that no longer have a valid basis**.
+4. Grant new groups after approval, checking **Separation of Duties (SoD)**.
+5. Update directory, IdP, and application attributes; handle old tokens/sessions according to risk.
+6. Read back actual permissions at each target, not just verifying groups in the directory.
 
-### 13.1. Di chuyển OU không tự giải quyết phân quyền
+### 13.1. Moving OUs Does Not Automatically Resolve Authorization
 
-Nếu chuyển một user entry từ `ou=Sales` sang `ou=Finance`, DN có thể thay đổi. Nhưng **chuyển OU không tự động gỡ nhóm Sales hay cấp nhóm Finance**, trừ khi hệ thống có chính sách riêng thực hiện việc đó. Cần làm rõ từng cơ chế cấp quyền.
+If a user entry is moved from `ou=Sales` to `ou=Finance`, the DN may change. However, **moving an OU does not automatically remove Sales groups or grant Finance groups**, unless a dedicated policy performs that action. Each authorization mechanism must be explicitly defined.
 
-### 13.2. Tránh tích lũy quyền
+### 13.2. Avoiding Privilege Accumulation
 
-Nếu sau mỗi lần Mover chỉ **thêm group mới**, người dùng sẽ tích lũy entitlement và có thể nắm hai quyền xung đột. IAM nên tính chênh lệch giữa **desired access** và **actual effective access**, bao gồm quyền gán trực tiếp, nhóm lồng nhau và các ngoại lệ có hạn.
+If each Mover only **adds new groups**, users accumulate entitlements and may end up holding conflicting permissions. IAM should compute the delta between **desired access** and **actual effective access**, including direct grants, nested groups, and time-bound exceptions.
 
-## 14. Leaver: directory account, group và quyền tồn dư
+## 14. Leaver: Directory Accounts, Groups, and Residual Access
 
-Khi nguồn có thẩm quyền xác nhận **Leaver**, IAM cần **ngăn truy cập theo thời điểm hiệu lực** và tiếp tục thu hồi quyền ở tất cả đích liên quan.
+When an authoritative source confirms a **Leaver**, IAM must **block access at the effective time** and continue revoking permissions across all related targets.
 
-### 14.1. Thao tác tại directory
+### 14.1. Actions at the Directory
 
-Tùy nền tảng và chính sách:
+Depending on platform and policy:
 
-- Đặt trạng thái tài khoản bị disable/không được xác thực.
-- Gỡ membership khỏi các nhóm cấp quyền không còn căn cứ.
-- Xử lý nhóm đặc quyền, nhóm dự án, quyền ủy quyền và các grant khác.
-- Kiểm tra account lock, login restrictions và đường xác thực riêng.
-- Giữ lại object trong thời hạn cần thiết cho kiểm toán/quy trình dữ liệu, sau đó mới delete theo chính sách.
-- Ghi rõ thao tác nào đã thực hiện và đã readback.
+- Set the account status to disabled/unauthenticatable.
+- Remove membership from authorization groups that no longer have a valid basis.
+- Handle privileged groups, project groups, delegated rights, and other grants.
+- Check account locks, login restrictions, and alternate authentication paths.
+- Retain the object for the period required for auditing/data workflows, and only delete it afterward per policy.
+- Record clearly which actions were executed and read back.
 
-**Disable và delete khác nhau.** Disable nhằm ngăn sử dụng tài khoản; delete có thể ảnh hưởng dữ liệu, quyền sở hữu, quan hệ tham chiếu và khả năng điều tra. Không xóa tự động chỉ vì cần chặn truy cập ngay.
+**Disable and delete are different.** Disabling is intended to prevent account usage; deleting can affect data, ownership, referential integrity, and forensic investigation capability. Do not delete automatically just because immediate access blocking is needed.
 
-### 14.2. Không chỉ xóa user khỏi directory
+### 14.2. Do Not Merely Delete the User from the Directory
 
-Một ứng dụng SaaS có thể giữ:
+A SaaS application may still hold:
 
-- Tài khoản local và mật khẩu riêng.
-- Phiên ứng dụng, refresh/access token còn hiệu lực.
-- Role hoặc membership cấp trực tiếp bên ngoài directory.
-- API key, personal access token, SSH key hoặc credential độc lập.
-- Quyền trong tenant đối tác hoặc hệ thống legacy.
+- A local account and its own password.
+- Active application sessions and valid refresh/access tokens.
+- Roles or memberships assigned directly outside the directory.
+- API keys, personal access tokens, SSH keys, or independent credentials.
+- Permissions in partner tenants or legacy systems.
 
-Vì vậy, **Leaver được coi là đã hoàn tất theo phạm vi kiểm soát chỉ khi từng đích quan trọng được xác minh**. Một lệnh disable tại directory không tự động thu hồi mọi session hoặc token trên cloud.
+Therefore, **a Leaver is considered complete within the control scope only when each critical target has been verified**. A disable command in the directory does not automatically revoke every cloud session or token.
 
-### 14.3. Cẩn thận với nhiều quan hệ hợp lệ
+### 14.3. Caution with Multiple Valid Relationships
 
-Nếu một người chấm dứt hợp đồng A nhưng vẫn có hợp đồng B, hệ thống phải xác định **danh tính và account nào chịu ảnh hưởng**. Không tự disable một danh tính dùng chung nếu quan hệ B vẫn còn hiệu lực và policy cho phép tiếp tục truy cập.
+If a person terminates contract A while still holding contract B, the system must determine **which identities and accounts are affected**. Do not automatically disable a shared identity if relationship B remains active and policy permits continued access.
 
-## 15. LDAP replication, độ trễ và tính nhất quán
+## 15. LDAP Replication, Latency, and Consistency
 
-Nhiều directory triển khai **replication** để phục vụ nhiều máy chủ và tăng độ sẵn sàng. Tùy sản phẩm, việc cập nhật trên một node có thể chưa xuất hiện ngay ở node khác.
+Many directories deploy **replication** to serve across multiple servers and increase availability. Depending on the product, an update on one node may not appear immediately on another node.
 
-### 15.1. Ví dụ độ trễ
+### 15.1. Latency Example
 
-1. IAM gỡ người dùng khỏi nhóm `finance-readers` tại một directory server.
-2. Một ứng dụng đọc membership từ replica chưa nhận thay đổi.
-3. Ứng dụng tạm thời vẫn thấy người dùng thuộc nhóm.
-4. Sau replication, kết quả tra cứu mới phản ánh membership đã gỡ.
-5. Nếu ứng dụng còn cache riêng hoặc session/token cũ, quyền thực tế vẫn có thể tồn tại lâu hơn replication.
+1. IAM removes a user from the `finance-readers` group on one directory server.
+2. An application reads membership from a replica that has not yet received the change.
+3. The application temporarily still sees the user as a member of the group.
+4. After replication, lookup results reflect the removed membership.
+5. If the application maintains its own cache or old sessions/tokens, effective access may persist even longer than replication.
 
-Vì thế cần hiểu **độ trễ ở nhiều lớp**: directory replication, IdP sync, SCIM provisioning, application cache, token/session.
+Therefore, it is necessary to understand **latency across multiple layers**: directory replication, IdP sync, SCIM provisioning, application caches, and tokens/sessions.
 
-### 15.2. Cách thiết kế chịu độ trễ
+### 15.2. Designing for Latency Tolerance
 
-- Xác định SLA đồng bộ và nguồn đọc phù hợp từng loại tác vụ.
-- Dùng version, timestamp và cơ chế đồng bộ của sản phẩm để phát hiện dữ liệu cũ.
-- Tách trạng thái `SENT`, `APPLIED` và `VERIFIED`.
-- Retry với backoff và idempotency khi lỗi tạm thời.
-- Tránh để event Joiner/Mover cũ chạy lại sau khi Leaver đã có hiệu lực.
-- Dùng reconciliation theo trạng thái hiện hành thay vì tin hoàn toàn vào một sự kiện.
-- Với quyền đặc quyền, áp dụng biện pháp chặn truy cập ở những lớp hỗ trợ thay vì chỉ chờ replication.
+- Define sync SLAs and appropriate read sources for each operation type.
+- Use versions, timestamps, and product sync mechanisms to detect stale data.
+- Separate `SENT`, `APPLIED`, and `VERIFIED` states.
+- Retry with backoff and idempotency on transient errors.
+- Prevent old Joiner/Mover events from re-running after a Leaver has taken effect.
+- Use state-based reconciliation rather than relying entirely on a single event.
+- For privileged access, apply access-blocking measures at supporting layers instead of merely waiting for replication.
 
-**Không dùng một khoảng chờ cố định làm bằng chứng chắc chắn quyền đã thu hồi**. Kiểm tra trạng thái thực tế bằng cơ chế được phép mới là căn cứ đáng tin hơn.
+**Do not use a fixed sleep duration as proof that permissions have been revoked.** Checking actual state through an authorized mechanism is a much more reliable basis.
 
-## 16. Đồng bộ directory với HRIS, IdP và SCIM
+## 16. Synchronizing the Directory with HRIS, IdP, and SCIM
 
-Trong tổ chức lớn, directory hiếm khi đứng độc lập. Có thể có **đồng bộ hai chiều hoặc một chiều**, nhưng quyền sở hữu dữ liệu phải được thiết kế rất rõ.
+In large enterprises, a directory rarely stands alone. There may be **bidirectional or unidirectional synchronization**, but data ownership must be very clearly designed.
 
-### 16.1. Hướng đồng bộ điển hình
+### 16.1. Typical Synchronization Flows
 
-| Luồng | Ví dụ | Rủi ro cần quản lý |
+| Flow | Example | Risks to manage |
 |---|---|---|
-| HRIS → IAM → directory | Worker status, department, manager | Dữ liệu nguồn sai hoặc đến trễ |
-| Directory → IdP | Username, nhóm, thuộc tính người dùng | Claim/phiên IdP có thể chưa mới |
-| IAM/IdP → SaaS qua SCIM | Tạo/đổi/disable user và group | Provider chỉ hỗ trợ một phần tính năng |
-| SaaS → IAM reconciliation | Observed account/role | Thiếu quyền đọc hoặc dữ liệu đích không đầy đủ |
-| Service catalog → IAM | Owner, mục đích của workload | Nhầm tài khoản máy với nhân viên |
-| Admin thay quyền tại ứng dụng → audit | Phát hiện direct grant ngoài policy | Không nhìn thấy nếu chỉ đọc directory |
+| HRIS → IAM → directory | Worker status, department, manager | Source data is inaccurate or arrives late |
+| Directory → IdP | Username, groups, user attributes | IdP claims/sessions may be stale |
+| IAM/IdP → SaaS via SCIM | Create/update/disable users and groups | Provider only supports a subset of features |
+| SaaS → IAM reconciliation | Observed account/role | Missing read permissions or incomplete target data |
+| Service catalog → IAM | Owner and purpose of a workload | Confusing machine accounts with employees |
+| Admin changes permissions in app → audit | Detecting out-of-policy direct grants | Invisible if only reading the directory |
 
-### 16.2. Tránh vòng ghi đè
+### 16.2. Avoiding Overwrite Loops
 
-Nếu HRIS sở hữu `department` nhưng một quản trị viên sửa trong directory, đồng bộ có thể ghi đè lần thay đổi này. Nếu không có quy tắc ownership, hai hệ thống có thể liên tục **ghi qua ghi lại**.
+If HRIS owns `department` but an administrator edits it in the directory, synchronization may overwrite that edit. Without clear ownership rules, two systems can continuously **overwrite each other back and forth**.
 
-Một hợp đồng dữ liệu nên xác định:
+A data contract should specify:
 
-- Thuộc tính nào do hệ thống nào sở hữu.
-- ID nào dùng để liên kết một người hoặc một account.
-- Bên nào được quyền ghi, bên nào chỉ được đọc.
-- Quy tắc xử lý xung đột và khi nguồn không khả dụng.
-- Cách xử lý sự kiện đến trễ, hủy hoặc thay đổi hồi tố.
-- Trạng thái cuối nào cần được xác minh.
+- Which system owns which attribute.
+- Which ID links a person or an account.
+- Which party has write permission and which is read-only.
+- Rules for conflict handling and source unavailability.
+- How to handle late-arriving, canceled, or retroactive events.
+- Which final state must be verified.
 
-### 16.3. LDAP và SCIM dùng khi nào?
+### 16.3. When to Use LDAP vs. SCIM
 
-**LDAP** thường phục vụ truy vấn/quản trị một directory có cấu trúc và schema riêng. **SCIM** thường phục vụ đồng bộ danh tính và nhóm giữa hệ thống quản lý danh tính với ứng dụng đích. Có thể dùng **cả hai**: IAM cập nhật AD/LDAP, đồng thời qua SCIM provision tài khoản vào SaaS.
+**LDAP** typically serves queries/administration against a structured directory with its own schema. **SCIM** typically synchronizes identities and groups between an identity management system and target applications. **Both** can be used together: IAM updates AD/LDAP while also provisioning accounts into SaaS via SCIM.
 
-Không nên xem SCIM như thay thế toàn diện cho Kerberos, LDAP Search hoặc mọi chức năng của AD DS.
+SCIM should not be viewed as a complete replacement for Kerberos, LDAP Search, or all AD DS capabilities.
 
-## 17. Bảo mật directory service
+## 17. Securing the Directory Service
 
-Directory thường chứa **danh sách người dùng, nhóm, tài khoản kỹ thuật và thông tin cấu trúc tổ chức**, nên việc bảo vệ nó ảnh hưởng trực tiếp đến an toàn IAM.
+Because a directory typically contains **lists of users, groups, technical accounts, and organizational structure information**, protecting it directly affects IAM security.
 
-### 17.1. Mã hóa và xác thực kết nối
+### 17.1. Encryption and Connection Authentication
 
-- Sử dụng **LDAP over TLS** theo cách nhà cung cấp hỗ trợ, chẳng hạn LDAPS hoặc StartTLS với cấu hình đúng.
-- Xác minh certificate chain, hostname, phiên bản và chính sách TLS; **không tắt certificate validation để sửa lỗi kết nối**.
-- Tránh Simple Bind không mã hóa trên mạng không tin cậy.
-- Ưu tiên cơ chế xác thực connector thích hợp theo chính sách và hạ tầng.
-- Bảo vệ credential của connector bằng secret manager hoặc cơ chế tương đương, không đưa vào source code hoặc log.
-- Giới hạn kết nối đến directory theo mạng, firewall và quyền truy cập cần thiết.
+- Use **LDAP over TLS** as supported by the vendor, such as properly configured LDAPS or StartTLS.
+- Verify the certificate chain, hostname, TLS version, and policy; **never disable certificate validation to fix connection errors**.
+- Avoid unencrypted Simple Bind over untrusted networks.
+- Prefer appropriate connector authentication mechanisms per policy and infrastructure.
+- Protect connector credentials using a secret manager or equivalent mechanism, never in source code or logs.
+- Restrict network connections to the directory via firewall rules and least-necessary access.
 
-### 17.2. Least privilege và ACL
+### 17.2. Least Privilege and ACLs
 
-Mỗi tài khoản kỹ thuật nên chỉ được:
+Each technical account should only be allowed to:
 
-- Đọc những OU/thuộc tính cần thiết.
-- Tạo user ở phạm vi cụ thể nếu có nhiệm vụ provisioning.
-- Thay group membership trong phạm vi được cấp.
-- Disable account theo policy khi Leaver.
-- **Không tự động có Domain Admin hoặc quyền write toàn directory** nếu không cần.
+- Read the necessary OUs/attributes.
+- Create users in a specific scope if tasked with provisioning.
+- Modify group memberships within its granted scope.
+- Disable accounts per policy on Leaver.
+- **Never automatically receive Domain Admin or directory-wide write access** unless required.
 
-Cần phân biệt **quyền đọc một entry** và **quyền sửa/xóa entry**. Một connector chỉ cần tra cứu email không nên được phép sửa thành viên nhóm quản trị.
+Distinguish between **permission to read an entry** and **permission to modify/delete an entry**. A connector that only needs to look up email addresses should not be allowed to edit administrative group memberships.
 
-### 17.3. LDAP injection và tìm kiếm an toàn
+### 17.3. LDAP Injection and Safe Searching
 
-Nếu một ứng dụng ghép giá trị do người dùng nhập vào filter mà không escape, attacker có thể sửa ý nghĩa truy vấn. Các biện pháp:
+If an application concatenates user-supplied values into a filter without escaping, an attacker can alter the query's meaning. Countermeasures:
 
-1. Sử dụng thư viện LDAP có hỗ trợ **filter escaping** chính xác.
-2. Giới hạn search base và scope thay vì tìm toàn directory.
-3. Chỉ đọc các attribute cần thiết.
-4. Áp dụng paging, size/time limits và rate limiting thích hợp.
-5. Không cho client tùy ý chỉ định base DN hoặc filter nguyên gốc nếu không có chính sách.
-6. Ghi audit truy vấn bất thường mà không lộ dữ liệu hoặc credential.
+1. Use an LDAP library that supports proper **filter escaping**.
+2. Restrict the search base and scope instead of searching the entire directory.
+3. Read only the required attributes.
+4. Apply appropriate paging, size/time limits, and rate limiting.
+5. Do not allow clients to arbitrarily specify raw base DNs or filters without policy controls.
+6. Audit anomalous queries without exposing sensitive data or credentials.
 
-**Escape filter và escape DN là hai thao tác khác nhau.** Không dùng công thức nối chuỗi tổng quát để tạo filter, nhất là với username, email và identifier từ request.
+**Filter escaping and DN escaping are two different operations.** Do not use generic string concatenation to construct filters, especially with usernames, emails, and identifiers from requests.
 
-### 17.4. Giảm dữ liệu và bảo vệ riêng tư
+### 17.4. Data Minimization and Privacy Protection
 
-Directory có thể chứa dữ liệu cá nhân. Không sao chép toàn bộ hồ sơ HR hoặc thuộc tính nhạy cảm vào mọi directory hoặc token SSO chỉ để tiện lập trình. Cần hạn chế mục đích, quyền đọc thuộc tính, dữ liệu đồng bộ và thời hạn lưu theo pháp lý/chính sách áp dụng.
+A directory may contain personal data. Do not copy full HR dossiers or sensitive attributes into every directory or SSO token just for programming convenience. Limit purpose, attribute read permissions, synchronized data, and retention periods in accordance with applicable laws and policies.
 
-## 18. Quản lý tài khoản dịch vụ và workload trong directory
+## 18. Managing Service Accounts and Workloads in the Directory
 
-Directory không chỉ có tài khoản con người. Nó có thể chứa **service account**, tài khoản máy, tài khoản tích hợp hoặc danh tính workload; mỗi loại có vòng đời khác nhau.
+A directory does not hold only human accounts. It can contain **service accounts**, machine accounts, integration accounts, or workload identities; each type has a different lifecycle.
 
-### 18.1. Không gán mọi tài khoản cho HRIS
+### 18.1. Do Not Tie Every Account to HRIS
 
-Một tài khoản `svc-report-sync` có thể chạy đồng bộ báo cáo dù người sở hữu kỹ thuật nghỉ việc. Nguồn có thẩm quyền nên gồm:
+An account `svc-report-sync` may continue running report synchronization even if its technical owner leaves the company. Authoritative sources should include:
 
-- Service catalog hoặc CMDB.
-- Owner nghiệp vụ và kỹ thuật.
-- Mục đích, ứng dụng, tenant/domain và môi trường.
-- Quyền cần thiết, secret/credential và hạn sử dụng.
-- Quy trình thay owner, rotation, vô hiệu hóa khi workload không còn cần.
+- Service catalog or CMDB.
+- Business and technical owners.
+- Purpose, application, tenant/domain, and environment.
+- Required permissions, secrets/credentials, and expiration.
+- Procedures for owner transfer, rotation, and deactivation when the workload is no longer needed.
 
-**Không tự xóa service account chỉ vì không tìm thấy trong HRIS.** Đó có thể là workload hợp lệ; nhưng tài khoản không có owner phải được báo và xử lý.
+**Do not automatically delete a service account simply because it is not found in HRIS.** It may be a valid workload; however, an ownerless account must be flagged and addressed.
 
-### 18.2. Khi owner trở thành Mover/Leaver
+### 18.2. When an Owner Becomes a Mover/Leaver
 
-Nếu owner của một tài khoản dịch vụ chuyển phòng hoặc nghỉ việc:
+If the owner of a service account transfers departments or leaves:
 
-1. Xác định workload nào thuộc trách nhiệm owner đó.
-2. Giao lại ownership cho người/nhóm được phê duyệt.
-3. Rà soát credential, khóa, quyền truy cập và nơi lưu secret.
-4. Rotation credential khi chính sách/rủi ro yêu cầu.
-5. Chỉ disable workload nếu có căn cứ nó không còn hợp lệ.
-6. Đối soát quyền và cập nhật audit.
+1. Identify which workloads fall under that owner's responsibility.
+2. Reassign ownership to an approved person/team.
+3. Review credentials, keys, access permissions, and secret storage locations.
+4. Rotate credentials when required by policy or risk.
+5. Disable the workload only if there is evidence it is no longer valid.
+6. Reconcile permissions and update audit records.
 
-MFA phù hợp với **con người quản trị vault/console**; còn workload thường cần danh tính máy và các cơ chế như mTLS, khóa hoặc token ngắn hạn, không nên chia sẻ một TOTP cá nhân cho nhiều hệ thống.
+MFA is suited for **humans administering vaults/consoles**; workloads typically require machine identities and mechanisms such as mTLS, keys, or short-lived tokens, rather than sharing an individual's TOTP across systems.
 
-## 19. Tình huống thực tế: directory xuyên suốt JML
+## 19. Practical Scenario: The Directory Across JML
 
-Giả sử **An** được nhận làm nhân viên phân tích dữ liệu, mã nhân viên `W-5210`. Công ty dùng AD DS cho một số ứng dụng nội bộ, IdP cho SSO và SCIM cho phần mềm SaaS.
+Suppose **An** is hired as a data analyst with employee ID `W-5210`. The company uses AD DS for some internal applications, an IdP for SSO, and SCIM for SaaS software.
 
-### 19.1. Joiner — tạo danh tính đúng người
+### 19.1. Joiner — Creating the Identity for the Right Person
 
-- HRIS xác nhận `W-5210` với ngày bắt đầu 01/12.
-- Quy trình proofing bảo đảm người kích hoạt đúng là An.
-- IAM tạo hoặc liên kết account trong directory với ID ổn định và thuộc tính công việc tối thiểu.
-- Nhóm `data-readers` được cấp theo role nền.
-- IdP cung cấp MFA/SSO; SCIM tạo account ứng dụng phân tích.
-- IAM xác minh quyền tại đích, không chỉ thao tác add group thành công.
+- HRIS confirms `W-5210` with a start date of Dec 1.
+- The proofing workflow ensures the person activating the account is indeed An.
+- IAM creates or links the account in the directory with a stable ID and minimal employment attributes.
+- The `data-readers` group is granted according to the baseline role.
+- The IdP provides MFA/SSO; SCIM creates the analytics application account.
+- IAM verifies permissions at the target, not merely that the add-group operation succeeded.
 
-### 19.2. Mover — chuyển từ Data sang Finance
+### 19.2. Mover — Transferring from Data to Finance
 
-- HRIS cập nhật `department_id=FIN` và ngày hiệu lực.
-- IAM xác định nhóm `data-readers` không còn căn cứ, trong khi `finance-report-readers` cần được phê duyệt.
-- Directory được cập nhật, nhưng việc đổi OU/thuộc tính **không tự thu hồi mọi quyền**.
-- SCIM và các connector cập nhật SaaS; token/phiên cũ được đánh giá theo rủi ro.
-- Reconciliation tìm một role xuất dữ liệu gán trực tiếp tại app cũ; owner phải thu hồi quyền này.
+- HRIS updates `department_id=FIN` and the effective date.
+- IAM determines that the `data-readers` group no longer has a valid basis, while `finance-report-readers` requires approval.
+- The directory is updated, but changing OU/attributes **does not automatically revoke all permissions**.
+- SCIM and connectors update SaaS apps; old tokens/sessions are evaluated based on risk.
+- Reconciliation finds a data export role assigned directly in the old app; the owner must revoke this permission.
 
-### 19.3. Leaver — chặn và thu hồi
+### 19.3. Leaver — Blocking and Revoking
 
-- HRIS thông báo kết thúc hợp đồng đúng thời điểm.
-- IAM disable account ở directory/IdP, thu hồi nhóm và quyền đặc quyền.
-- Ứng dụng SaaS được deprovision; phiên/token/credential độc lập được xử lý theo khả năng hỗ trợ.
-- Một SaaS vẫn báo account active vì SCIM connector lỗi: hệ thống ghi `RETRY_PENDING` chứ không báo đã hoàn tất.
-- Sau khi khôi phục connector, IAM đọc lại trạng thái và ghi `VERIFIED`.
+- HRIS notifies contract termination at the effective time.
+- IAM disables the account in the directory/IdP and revokes groups and privileged rights.
+- SaaS applications are deprovisioned; independent sessions/tokens/credentials are handled as supported.
+- One SaaS app still reports the account as active because the SCIM connector failed: the system records `RETRY_PENDING` rather than reporting completion.
+- After the connector recovers, IAM reads back the state and records `VERIFIED`.
 
-**Bài học:** directory giúp tập trung quản lý danh tính và nhóm, nhưng một quy trình JML thành công đòi **khả năng xác minh quyền đã thực sự thay đổi ở mọi đích quan trọng**.
+**Lesson:** a directory helps centralize identity and group management, but a successful JML process requires **the ability to verify that permissions have actually changed at every critical target**.
 
-## 20. Các lỗi thường gặp khi sử dụng directory
+## 20. Common Mistakes When Using a Directory
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý đúng |
+| Symptom | Possible cause | Proper handling |
 |---|---|---|
-| Không tìm thấy user qua LDAP | Sai base DN/scope, filter, ACL hoặc tài khoản nằm OU khác | Kiểm tra mapping và phạm vi tìm kiếm; không bỏ kiểm soát truy cập |
-| LDAP Bind thất bại | Sai credential, account bị khóa hoặc chính sách xác thực/TLS | Kiểm tra nguyên nhân và cơ chế xác thực; không ghi secret vào log |
-| Tài khoản đổi OU làm ứng dụng “mất user” | App liên kết bằng DN thay vì ID ổn định | Dùng mapping ổn định, xử lý rename/move đúng |
-| Search chậm hoặc trả quá nhiều bản ghi | Filter rộng, thiếu index, không phân trang | Giới hạn filter, attribute, scope, paging và tải |
-| Gỡ nhóm nhưng quyền vẫn còn | Nested group, role app local, token/session cũ | Đối soát quyền hiệu lực tại app |
-| Nhóm động tự thêm user trở lại | Rule hoặc thuộc tính nguồn vẫn thỏa điều kiện | Sửa nguồn/rule đúng owner và kiểm tra lại |
-| HRIS đã báo Leaver nhưng directory vẫn active | Đồng bộ lỗi, event đến chậm, mapping sai | Ưu tiên chặn truy cập, retry/escalation và readback |
-| AD đã đổi group nhưng SaaS chưa cập nhật | SCIM/sync trễ hoặc connector lỗi | Kiểm tra trạng thái đích và hàng đợi đồng bộ |
-| Hai tài khoản cùng email | Email được tái sử dụng hoặc có nhiều quan hệ | Không tự gộp; đối chiếu identity ID và nguồn có thẩm quyền |
-| LDAP query lỗi sau cert rotation | Trust/certificate không khớp | Sửa chứng thư/CA đúng, không tắt TLS validation |
-| Service account bị đánh dấu orphan | Không có trong HRIS | Kiểm tra service catalog/CMDB và owner |
-| Người dùng bị sai quyền sau tái cơ cấu | Mapping OU/role hoặc policy thay đổi hàng loạt | Dry-run, kiểm tra SoD, kiểm soát tác động và đối soát |
+| User not found via LDAP | Wrong base DN/scope, filter, ACL, or account in another OU | Check mapping and search scope; do not bypass access controls |
+| LDAP Bind failure | Wrong credential, locked account, or authentication/TLS policy | Check root cause and authentication mechanism; do not log secrets |
+| Account OU change causes app to "lose user" | App correlates by DN instead of stable ID | Use stable mapping and handle renames/moves properly |
+| Slow search or too many records returned | Broad filter, missing index, no pagination | Constrain filters, attributes, scope, paging, and load |
+| Group removed but access remains | Nested groups, app-local roles, stale tokens/sessions | Reconcile effective permissions at the app |
+| Dynamic group re-adds the user | Rule or source attribute still satisfies the condition | Fix the source/rule with the proper owner and re-check |
+| HRIS reports Leaver but directory remains active | Sync failure, delayed event, wrong mapping | Prioritize blocking access, retry/escalate, and read back |
+| AD group changed but SaaS not updated | SCIM/sync delay or connector error | Check target status and sync queue |
+| Two accounts share the same email | Email was reused or multiple relationships exist | Do not auto-merge; verify identity ID and authoritative source |
+| LDAP queries fail after cert rotation | Mismatched trust/certificate | Fix certificate/CA properly; do not disable TLS validation |
+| Service account flagged as orphan | Absent from HRIS | Check service catalog/CMDB and owner |
+| Users receive wrong permissions after reorganization | Bulk changes to OU/role mappings or policies | Dry-run, check SoD, control blast radius, and reconcile |
 
-## 21. Kiểm toán và các chỉ số vận hành
+## 21. Auditing and Operational Metrics
 
-Directory cần có khả năng truy vết **ai thay đổi entry/nhóm nào, vì sao, khi nào và thay đổi đã có hiệu lực chưa**.
+A directory must be able to trace **who changed which entry/group, why, when, and whether the change has taken effect**.
 
-### 21.1. Audit metadata gợi ý
+### 21.1. Suggested Audit Metadata
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_id` / `operation_id` | Liên kết sự kiện HR với thao tác directory |
-| `identity_id` / `worker_id` | Gắn đúng người hoặc workload |
-| `directory_object_id` / `account_id` | Xác định object thực tế, không chỉ DN/email |
-| `source_system` / `source_version` | Nguồn có thẩm quyền và phiên bản |
+| `event_id` / `operation_id` | Links the HR event to the directory operation |
+| `identity_id` / `worker_id` | Ties to the right person or workload |
+| `directory_object_id` / `account_id` | Identifies the actual object, not just DN/email |
+| `source_system` / `source_version` | Authoritative source and version |
 | `operation_type` | Create, Modify, Add/Remove Group, Disable, Delete |
-| `effective_at` / `executed_at` | Mốc nghiệp vụ và thời điểm thực thi |
-| `target_server` / `domain_or_tenant` | Nơi thực hiện, phục vụ kiểm tra replica/tenant |
-| `policy_version` / `approval_ref` | Căn cứ phân quyền và phê duyệt |
-| `result` / `verified_at` | Phân biệt đã gửi lệnh và trạng thái đã kiểm tra |
-| `exception_owner` / `deadline` | Quản lý lỗi hoặc quyền tồn dư chưa xử lý |
+| `effective_at` / `executed_at` | Business effective timestamp and execution timestamp |
+| `target_server` / `domain_or_tenant` | Execution target, for checking replicas/tenants |
+| `policy_version` / `approval_ref` | Authorization and approval basis |
+| `result` / `verified_at` | Distinguishes command sent from verified state |
+| `exception_owner` / `deadline` | Manages errors or unresolved residual access |
 
-**Không lưu mật khẩu, token bind, private key, secret hoặc toàn bộ hồ sơ nhân sự nhạy cảm trong audit log**. Dùng correlation ID, thông tin đối tượng và metadata phù hợp.
+**Do not store passwords, bind tokens, private keys, secrets, or full sensitive HR records in audit logs.** Use correlation IDs, object identifiers, and appropriate metadata.
 
-### 21.2. KPI có ý nghĩa
+### 21.2. Meaningful KPIs
 
-- **Joiner provisioning latency:** từ khi quan hệ hợp lệ có hiệu lực đến khi directory account sẵn sàng.
-- **Mover group-change latency:** thời gian cập nhật và xác minh membership sau đổi vai trò.
-- **Leaver account-disable latency:** thời gian chặn tài khoản sau sự kiện có hiệu lực.
-- **Residual entitlement count:** số quyền tại đích không còn căn cứ nhưng vẫn tồn tại.
-- **Identity-linking error rate:** các bản ghi trùng hoặc mapping sai chủ thể.
-- **Directory replication lag:** độ trễ bản ghi lan truyền giữa replica theo khả năng quan sát.
-- **SCIM/API sync failure rate:** tỷ lệ cập nhật từ directory/IAM sang ứng dụng bị lỗi.
-- **Orphan service account count:** tài khoản kỹ thuật thiếu owner hợp lệ.
-- **Reconciliation coverage:** tỷ lệ hệ thống có readback và kiểm tra quyền.
-- **Privileged group drift:** quyền nhóm quản trị thay đổi ngoài quy trình.
+- **Joiner provisioning latency:** from when a valid relationship takes effect until the directory account is ready.
+- **Mover group-change latency:** time to update and verify memberships after a role change.
+- **Leaver account-disable latency:** time to block the account after the effective termination event.
+- **Residual entitlement count:** number of permissions at targets that lack a valid basis yet persist.
+- **Identity-linking error rate:** duplicate records or mis-mapped subjects.
+- **Directory replication lag:** delay for records to propagate across replicas within observability limits.
+- **SCIM/API sync failure rate:** rate of failed updates from directory/IAM to applications.
+- **Orphan service account count:** technical accounts lacking a valid owner.
+- **Reconciliation coverage:** proportion of systems with readback and permission verification.
+- **Privileged group drift:** out-of-process changes to administrative group permissions.
 
-Đừng tối ưu chỉ số “tạo user nhanh” nhưng bỏ qua xác minh danh tính, quyền bị cấp sai hoặc thời gian thu hồi quyền sau Leaver.
+Do not optimize solely for "fast user creation" while neglecting identity verification, mis-provisioned permissions, or revocation time after a Leaver event.
 
-## 22. Những tình huống kiểm thử quan trọng
+## 22. Key Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Search user với base DN/scope/filter hợp lệ | Tìm đúng entry và các thuộc tính được phép đọc |
-| Username chứa ký tự đặc biệt trong LDAP filter | Escape đúng, không xảy ra LDAP injection |
-| Người dùng đổi email | ID liên kết không đổi, không tạo bản ghi trùng |
-| Entry được chuyển OU | Account linking vẫn đúng dù DN thay đổi |
-| Thêm user vào group tĩnh có phê duyệt | Membership xuất hiện và quyền chỉ trong phạm vi policy |
-| User có nested group và direct grant | Quyền hiệu lực được tính đủ nguồn |
-| Nhóm động nhận dữ liệu HR trễ | Không tự kết luận quyền đã cập nhật; có cơ chế đối soát |
-| Joiner đến sớm trước ngày làm việc | Có thể pre-provision nhưng quyền bị hạn chế |
-| Joiner được gửi lặp sau timeout tạo user | Không tạo account trùng |
-| Mover Sales → Finance | Thu hồi quyền Sales không còn căn cứ và cấp Finance được duyệt |
-| Mover cần quyền xung đột SoD | Không cấp tổ hợp quyền bị cấm |
-| Leaver có hiệu lực | Chặn đăng nhập directory/IdP và xử lý quyền ở ứng dụng |
-| IdP disable nhưng SaaS vẫn active | Phát hiện và xử lý như lệch trạng thái, chưa VERIFIED |
-| Một hợp đồng kết thúc, hợp đồng khác còn active | Không disable sai toàn bộ danh tính |
-| Lệnh xóa nhóm tại directory đã chạy nhưng app còn token cũ | Xử lý session/token theo khả năng và ghi rủi ro |
-| LDAP endpoint dùng certificate sai/không tin cậy | Từ chối hoặc sửa trust, không bỏ xác minh TLS |
-| Service bind account bị gán quyền quá rộng | Phát hiện và giảm quyền connector |
-| Service account không có HR record | Kiểm tra nguồn kỹ thuật, không xóa tùy tiện |
-| Hai nguồn cùng sửa một thuộc tính | Ownership rule ngăn ghi đè vòng lặp |
-| Replica trả trạng thái cũ | Xử lý consistency/retry; không tự báo đã hoàn tất |
-| Directory không có khả năng quan sát entitlement của SaaS | Ghi `UNVERIFIED` và workflow xác minh bổ sung |
-| Xóa user thay vì disable khi cần chặn khẩn cấp | Bị policy ngăn nếu chưa đủ điều kiện retention/xóa |
+| Search user with valid base DN/scope/filter | Finds the exact entry and permitted attributes |
+| Username contains special characters in LDAP filter | Properly escaped; no LDAP injection occurs |
+| User changes email | Linking ID stays unchanged; no duplicate record created |
+| Entry is moved to another OU | Account linking remains accurate despite DN change |
+| Add user to an approved static group | Membership appears and access stays within policy scope |
+| User has nested groups and direct grants | Effective permissions are calculated across all sources |
+| Dynamic group receives delayed HR data | Do not assume permissions are updated; reconciliation catches it |
+| Joiner arrives before start date | May pre-provision, but access remains restricted |
+| Joiner retried after user creation timeout | No duplicate account is created |
+| Mover Sales → Finance | Revokes ungrounded Sales permissions and grants approved Finance permissions |
+| Mover requires SoD-conflicting permissions | Prohibited permission combination is not granted |
+| Leaver takes effect | Blocks directory/IdP login and handles application permissions |
+| IdP disabled while SaaS remains active | Detected and handled as state drift, not VERIFIED |
+| One contract ends while another remains active | Does not erroneously disable the entire shared identity |
+| Group removal ran in directory but app holds old token | Sessions/tokens handled as supported and risk recorded |
+| LDAP endpoint uses invalid/untrusted certificate | Rejected or trust fixed; never skip TLS verification |
+| Service bind account assigned overly broad permissions | Detected and connector privileges reduced |
+| Service account has no HR record | Checked against technical source; not arbitrarily deleted |
+| Two sources edit the same attribute | Ownership rules prevent overwrite loops |
+| Replica returns stale state | Consistency/retry handled; does not falsely report completion |
+| Directory lacks visibility into SaaS entitlements | Recorded as `UNVERIFIED` with supplemental verification workflow |
+| Deleting user instead of disabling for urgent block | Prevented by policy if retention/deletion criteria are not met |
 
-## 23. Những hiểu lầm cần tránh
+## 23. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Directory là một bảng người dùng đơn giản” | Directory còn có schema, phân cấp, nhóm, ACL, tìm kiếm và replication |
-| “LDAP và Active Directory là cùng một thứ” | LDAP là giao thức; AD DS là hệ thống directory có LDAP cùng cơ chế khác |
-| “Entra ID dùng LDAP/OU như AD DS” | Cloud identity directory có mô hình/API và chính sách khác |
-| “Directory là HRIS” | HRIS quản lý quan hệ nhân sự; directory quản lý danh tính/tài khoản kỹ thuật theo phạm vi |
-| “Có user trong directory là đăng nhập được mọi app” | Còn IdP, phiên, MFA, provisioning và authorization ở app |
-| “Có group trong directory là có quyền ngay” | Phải có mapping, đồng bộ và policy đích, cũng như trạng thái phiên |
-| “DN hoặc email là ID bất biến” | Chúng có thể đổi; dùng ID ổn định theo nguồn và sản phẩm |
-| “Đổi OU là chuyển toàn bộ quyền” | OU khác group/role; entitlement phải được tính và cập nhật riêng |
-| “LDAP Bind thành công là có quyền admin” | Bind xác lập ngữ cảnh xác thực; quyền còn phụ thuộc ACL/policy |
-| “SCIM là LDAP mới và thay thế Kerberos” | SCIM hỗ trợ đồng bộ user/group, không thay thế mọi vai trò LDAP/Kerberos |
-| “Disable trong directory là logout mọi nơi” | Token, ứng dụng SaaS và session local có thể còn hiệu lực |
-| “Không tìm thấy HR record nghĩa là account giả” | Có thể là guest, nhà thầu, service account hoặc dữ liệu mapping thiếu |
-| “Lệnh update thành công tức quyền đã thu hồi” | Cần xác minh trạng thái thực tế tại từng đích |
+| "A directory is just a simple user table" | A directory also has schemas, hierarchy, groups, ACLs, search, and replication |
+| "LDAP and Active Directory are the same thing" | LDAP is a protocol; AD DS is a directory system supporting LDAP alongside other mechanisms |
+| "Entra ID uses LDAP/OUs like AD DS" | Cloud identity directories have different models/APIs and policies |
+| "The directory is the HRIS" | HRIS manages HR relationships; the directory manages technical identities/accounts within scope |
+| "Having a user in the directory means you can log into every app" | IdP, sessions, MFA, provisioning, and app authorization are also involved |
+| "Being in a directory group means immediate permissions" | Mappings, synchronization, target policies, and session state are also required |
+| "DN or email is an immutable ID" | They can change; use stable IDs per source and product |
+| "Changing OU transfers all permissions" | OUs differ from groups/roles; entitlements must be evaluated and updated separately |
+| "LDAP Bind success means admin access" | Bind establishes authentication context; permissions still depend on ACLs/policies |
+| "SCIM is the new LDAP and replaces Kerberos" | SCIM supports user/group syncing, not all roles of LDAP/Kerberos |
+| "Disabling in the directory logs out everywhere" | Tokens, SaaS apps, and local sessions may remain valid |
+| "No HR record means a fake account" | It may be a guest, contractor, service account, or missing mapping data |
+| "Update command succeeded means permissions are revoked" | Actual state must be verified at each target |
 
-## 24. Nguyên tắc thiết kế cần ghi nhớ
+## 24. Design Principles to Remember
 
-**Directory service là nền tảng lưu, tổ chức và tra cứu danh tính cùng các quan hệ nhóm trong nhiều hệ thống IAM**, nhưng phải được đặt đúng vị trí trong vòng đời quản trị quyền.
+**A directory service is the foundation for storing, organizing, and looking up identities and group relationships in many IAM systems**, but it must be placed properly within the access governance lifecycle.
 
-Để triển khai có trách nhiệm:
+To implement responsibly:
 
-1. **Phân biệt vai trò hệ thống:** HRIS là nguồn nghiệp vụ; directory quản lý object/attribute/group; IdP xác thực/SSO; IAM/IGA điều phối phê duyệt và quyền.
-2. **Hiểu mô hình LDAP:** entry, schema, objectClass, DIT, DN, RDN, base/scope/filter và quyền ACL.
-3. **Không dùng email hoặc DN làm khóa duy nhất:** dùng ID ổn định và mapping theo phạm vi domain/tenant.
-4. **Bảo vệ directory:** TLS được xác minh, quyền connector tối thiểu, filter escaping và giới hạn tra cứu.
-5. **Quản lý nhóm như một nguồn quyền có điều kiện:** kiểm tra nested/dynamic groups, role trực tiếp và policy RBAC/ABAC.
-6. **Liên kết chặt với Joiner:** proofing, pre-provision an toàn, đúng ngày hiệu lực, đăng ký MFA và quyền ban đầu được duyệt.
-7. **Thực hiện Mover hai chiều:** cấp quyền mới và thu hồi quyền cũ, không tích lũy nhóm qua nhiều vai trò.
-8. **Thực hiện Leaver end-to-end:** disable directory/IdP, thu hồi nhóm/ứng dụng/phiên/token và đối soát.
-9. **Tính đến replication và eventual consistency:** không coi một response thành công là bằng chứng mọi đích đã cập nhật.
-10. **Xử lý riêng workload và guest:** owner, nguồn có thẩm quyền, credential và thời hạn khác với nhân sự.
-11. **Đặt quyền sở hữu dữ liệu rõ ràng:** tránh đồng bộ vòng lặp, tài khoản trùng và quyền tồn dư.
-12. **Duy trì audit/reconciliation:** chỉ kết luận thành công khi trạng thái thực tế đã được xác minh trong phạm vi kiểm soát.
+1. **Distinguish system roles:** HRIS is the business source; the directory manages objects/attributes/groups; the IdP handles authentication/SSO; IAM/IGA coordinates approvals and permissions.
+2. **Understand the LDAP model:** entries, schemas, `objectClass`, DIT, DN, RDN, base/scope/filter, and ACL permissions.
+3. **Never use email or DN as the sole key:** use stable IDs and domain/tenant-scoped mappings.
+4. **Protect the directory:** verified TLS, least-privilege connectors, filter escaping, and query limits.
+5. **Manage groups as a conditional permission source:** check nested/dynamic groups, direct roles, and RBAC/ABAC policies.
+6. **Integrate tightly with Joiner:** proofing, safe pre-provisioning, proper effective date, MFA enrollment, and approved baseline access.
+7. **Execute Mover bidirectionally:** grant new permissions and revoke old ones without accumulating groups across roles.
+8. **Execute Leaver end-to-end:** disable directory/IdP, revoke groups/apps/sessions/tokens, and reconcile.
+9. **Account for replication and eventual consistency:** do not treat a single successful response as proof that every target has updated.
+10. **Handle workloads and guests separately:** owners, authoritative sources, credentials, and lifespans differ from workforce personnel.
+11. **Establish clear data ownership:** prevent sync loops, duplicate accounts, and residual permissions.
+12. **Maintain audit/reconciliation:** conclude success only when actual state has been verified within the control scope.
 
-**Kết luận:** hiểu đúng directory giúp thiết kế hệ thống IAM có **danh tính nhất quán, tra cứu hiệu quả, nhóm và thuộc tính đáng tin cậy**, đồng thời tránh nhầm lẫn giữa việc lưu tài khoản với việc **cấp hoặc thu hồi quyền truy cập thực tế**. Khi phối hợp với IdP, SSO, SCIM, RBAC/ABAC và JML, directory trở thành thành phần quan trọng để giảm **quyền truy cập tồn dư** trong toàn bộ vòng đời danh tính.
+**Conclusion:** Understanding directories properly helps design IAM systems with **consistent identities, efficient lookups, and reliable groups and attributes**, while avoiding confusion between storing an account and **granting or revoking actual access**. When coordinated with IdP, SSO, SCIM, RBAC/ABAC, and JML, the directory becomes a vital component for reducing **residual access** throughout the entire identity lifecycle.

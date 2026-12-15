@@ -1,127 +1,127 @@
-# Dependency review: rà soát phụ thuộc trong hệ thống xác thực
+# Dependency review: Reviewing dependencies in authentication systems
 
-Dependency review là hoạt động kiểm kê, đánh giá và quản lý rủi ro của các thành phần phần mềm mà một hệ thống phụ thuộc vào. Những thành phần này có thể là thư viện trực tiếp, thư viện bắc cầu, framework, plugin build, SDK của nhà cung cấp danh tính, gói JavaScript ở giao diện đăng nhập, image container hoặc thành phần hệ điều hành.
+Dependency review is the practice of inventorying, evaluating, and managing the risks of software components a system depends on. These components can be direct libraries, transitive libraries, frameworks, build plugins, identity provider SDKs, JavaScript packages in login UIs, container images, or operating system components.
 
-Trong hệ thống xác thực, một dependency nhỏ cũng có thể nằm trên đường đi của credential hoặc quyết định một token có được chấp nhận hay không. Lỗ hổng trong thư viện phân tích JWT, thư viện mật mã, HTTP client, parser chứng chỉ, SDK OIDC hoặc middleware session có thể làm suy yếu toàn bộ ranh giới tin cậy. Một gói độc hại trong quá trình build cũng có thể đọc secret của CI, chèn mã vào artifact hoặc đánh cắp credential khi ứng dụng khởi động.
+In an authentication system, even a small dependency can sit on the credential path or decide whether a token is accepted. A vulnerability in a JWT parsing library, cryptographic library, HTTP client, certificate parser, OIDC SDK, or session middleware can undermine the entire trust boundary. A malicious package during build time can also read CI secrets, inject code into artifacts, or steal credentials when the application starts.
 
-Vì vậy, rà soát dependency phải trả lời được bốn câu hỏi:
+Therefore, dependency review must answer four questions:
 
-1. Hệ thống thực sự sử dụng những thành phần nào, ở đâu và theo phiên bản nào?
-2. Thành phần nào có rủi ro bảo mật, nguồn gốc hoặc khả năng bảo trì đáng lo ngại?
-3. Rủi ro đó có thể tác động đến luồng xác thực, dữ liệu, token hoặc quyền nào?
-4. Cần cập nhật, thay thế, cô lập hay chấp nhận rủi ro có thời hạn bằng bằng chứng gì?
+1. Which components does the system actually use, where, and at what versions?
+2. Which components carry concerning security, provenance, or maintainability risks?
+3. Which authentication flows, data, tokens, or privileges could those risks affect?
+4. With what evidence should we update, replace, isolate, or grant a time-bound risk acceptance?
 
-Bài học đặt dependency review trong bối cảnh module SECURITY_AUTHENTICATION_FUNDAMENTALS: đánh giá các thành phần tham gia xử lý credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên và liên kết danh tính. Đây là một hoạt động của security review và quản lý chuỗi cung ứng phần mềm; nó bổ sung cho kiểm thử bảo mật và rà soát cấu hình, không thay thế các hoạt động đó.
+This lesson situates dependency review within the SECURITY_AUTHENTICATION_FUNDAMENTALS module: evaluating components involved in processing credentials, passwords, MFA, passkeys, certificates, tokens, sessions, and identity linking. It is a security review and software supply chain management activity; it complements security testing and configuration review rather than replacing them.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt dependency trực tiếp, bắc cầu, runtime, build-time và thành phần được đóng gói cùng ứng dụng.
-- Lập danh mục dependency và xác định dependency nào nằm trên đường đi của xác thực.
-- Đọc dependency tree, lock file, SBOM và kết quả Software Composition Analysis (SCA).
-- Đánh giá cảnh báo CVE theo phiên bản bị ảnh hưởng, khả năng tiếp cận mã lỗi, điều kiện khai thác và tác động đến hệ thống.
-- Nhận diện rủi ro chuỗi cung ứng như typosquatting, dependency confusion, maintainer compromise và artifact bị thay thế.
-- Lập kế hoạch cập nhật hoặc thay thế dependency có kiểm soát, sau đó xác minh bằng build, test và bằng chứng triển khai.
-- Viết kết luận review có phạm vi, mức độ, bằng chứng, hành động và thời hạn xử lý rõ ràng.
+- Distinguish direct, transitive, runtime, build-time, and bundled application dependencies.
+- Build a dependency inventory and identify which dependencies sit on authentication paths.
+- Interpret dependency trees, lock files, SBOMs, and Software Composition Analysis (SCA) findings.
+- Evaluate CVE alerts by affected versions, reachability to vulnerable code, exploit preconditions, and system impact.
+- Recognize supply chain risks such as typosquatting, dependency confusion, maintainer compromise, and artifact substitution.
+- Plan controlled dependency updates or replacements, then verify them through builds, tests, and deployment evidence.
+- Write review conclusions with clear scope, severity, evidence, actions, and deadlines.
 
-## 1. Dependency là gì trong một hệ thống xác thực?
+## 1. What is a dependency in an authentication system?
 
-Dependency là thành phần mà phần mềm cần đến để biên dịch, đóng gói, khởi chạy hoặc thực hiện chức năng. Một dependency có thể cung cấp chức năng nghiệp vụ, nhưng cũng có thể xử lý dữ liệu nhạy cảm hoặc quyết định một kiểm tra an ninh quan trọng.
+A dependency is any component software needs to compile, package, launch, or execute functionality. A dependency may provide business features, yet also handle sensitive data or enforce critical security checks.
 
-### 1.1. Các loại dependency cần kiểm kê
+### 1.1. Types of Dependencies to Inventory
 
-| Loại | Ví dụ trong hệ thống xác thực | Vì sao cần rà soát |
+| Type | Examples in Authentication Systems | Why Review It |
 |---|---|---|
-| Dependency trực tiếp | Thư viện JWT, OIDC client, WebAuthn, password hashing hoặc SDK identity provider được khai báo trong ứng dụng | Nhóm phát triển chủ động lựa chọn và thường có thể cập nhật trực tiếp |
-| Dependency bắc cầu | Parser JSON, thư viện ASN.1, HTTP client hoặc crypto provider được thư viện khác kéo vào | Có thể tồn tại lỗ hổng dù nhóm phát triển không khai báo trực tiếp |
-| Runtime dependency | Thư viện được tải khi ứng dụng chạy | Có thể tác động trực tiếp đến request, token, session hoặc credential |
-| Build-time dependency | Compiler plugin, annotation processor, code generator, Gradle/Maven plugin | Có thể thực thi mã trong pipeline và tiếp cận source, artifact hoặc secret CI |
-| Test dependency | Mock server, test framework, fixture parser, integration-test container | Thường không chạy production nhưng vẫn có thể ảnh hưởng môi trường CI hoặc bị đóng gói nhầm |
-| Frontend dependency | Package quản lý form đăng nhập, WebAuthn browser helper, OAuth redirect hoặc UI MFA | Có thể tác động đến origin đăng nhập, dữ liệu người dùng và luồng trình duyệt |
-| Container / OS component | Base image, OpenSSL, CA bundle, shell utility, package hệ điều hành | Ứng dụng có thể dùng thành phần này dù không xuất hiện trong dependency manifest |
-| SDK / agent bên ngoài | SDK identity provider, telemetry agent, APM agent, service mesh sidecar | Có thể nhận token, claim, header hoặc thông tin định danh trong quá trình hoạt động |
+| Direct dependency | JWT libraries, OIDC clients, WebAuthn, password hashing, or identity provider SDKs declared by the app | Actively chosen by the development team and usually directly updatable |
+| Transitive dependency | JSON parsers, ASN.1 libraries, HTTP clients, or crypto providers pulled in by other libraries | May contain vulnerabilities even though the team did not declare them directly |
+| Runtime dependency | Libraries loaded when the application runs | Can directly affect requests, tokens, sessions, or credentials |
+| Build-time dependency | Compiler plugins, annotation processors, code generators, Gradle/Maven plugins | Can execute code in pipelines and access source, artifacts, or CI secrets |
+| Test dependency | Mock servers, test frameworks, fixture parsers, integration-test containers | Usually absent in production, yet can affect CI environments or be bundled by mistake |
+| Frontend dependency | Packages handling login forms, WebAuthn browser helpers, OAuth redirects, or MFA UIs | Can affect login origins, user data, and browser flows |
+| Container / OS component | Base images, OpenSSL, CA bundles, shell utilities, OS packages | Applications may rely on these even when absent from app dependency manifests |
+| External SDK / agent | Identity provider SDKs, telemetry agents, APM agents, service mesh sidecars | Can receive tokens, claims, headers, or identity information during operation |
 
-Không nên chỉ kiểm tra file khai báo dependency trực tiếp. Dependency tree thực tế sau khi giải quyết phiên bản, artifact được đóng gói và image triển khai mới phản ánh gần đúng những gì hệ thống chạy.
+Do not inspect only direct dependency declaration files. The resolved dependency tree, packaged artifacts, and deployed images reflect far more accurately what the system actually runs.
 
-### 1.2. Phân biệt dependency với dịch vụ bên ngoài
+### 1.2. Distinguishing Dependencies from External Services
 
-Một identity provider hoặc dịch vụ MFA được gọi qua mạng có thể không phải thư viện được đóng gói vào ứng dụng, nhưng vẫn là thành phần phụ thuộc về mặt vận hành và tin cậy. Review nên ghi nhận:
+An identity provider or MFA service called over the network may not be a library bundled into the application, yet it remains an operational and trust dependency. A review should document:
 
-- Tổ chức nào vận hành dịch vụ và ai chịu trách nhiệm bảo mật?
-- Ứng dụng gửi những dữ liệu nào: định danh, email, IP, token, assertion hay metadata thiết bị?
-- Dịch vụ xác minh callback, chữ ký, issuer, audience và trạng thái giao dịch như thế nào?
-- Khi dịch vụ ngừng hoạt động hoặc bị xâm phạm, hệ thống có fail open, fail closed hay có fallback?
-- Có cơ chế xoay secret, chứng thư, signing key và thu hồi grant không?
+- Which organization operates the service and who owns its security?
+- Which data does the application send: identifiers, emails, IPs, tokens, assertions, or device metadata?
+- How does the service verify callbacks, signatures, issuers, audiences, and transaction state?
+- When the service goes down or is compromised, does the system fail open, fail closed, or fall back?
+- Are mechanisms in place to rotate secrets, certificates, signing keys, and revoke grants?
 
-Phạm vi bài học tập trung vào dependency phần mềm, nhưng kết luận phải nêu rõ nếu rủi ro còn phụ thuộc vào dịch vụ hoặc cấu hình bên ngoài.
+This lesson focuses on software dependencies, but conclusions must explicitly note if risk also depends on external services or configurations.
 
-### 1.3. Vì sao dependency xác thực có tác động lớn?
+### 1.3. Why Authentication Dependencies Have High Impact
 
-Một dependency có thể nằm ở một trong các vị trí sau:
+A dependency may sit at any of these positions:
 
-- Nhận mật khẩu và chuyển mật khẩu đến password verifier.
-- Tạo, lưu hoặc xác minh mã MFA.
-- Tạo challenge, kiểm tra origin hoặc xác minh chữ ký WebAuthn.
-- Parse và xác minh JWT, SAML assertion hoặc OAuth response.
-- Xây dựng chuỗi tin cậy chứng chỉ và kiểm tra trạng thái thu hồi.
-- Tạo session, cookie, CSRF token hoặc xử lý logout.
-- Tra cứu liên kết danh tính và xử lý callback từ identity provider.
-- Gửi request đến token endpoint hoặc user-info endpoint.
-- Ghi log, trace, metric hoặc báo cáo lỗi có chứa thông tin nhạy cảm.
+- Receiving passwords and passing them to password verifiers.
+- Generating, storing, or verifying MFA codes.
+- Generating challenges, checking origins, or verifying WebAuthn signatures.
+- Parsing and verifying JWTs, SAML assertions, or OAuth responses.
+- Building certificate trust chains and checking revocation status.
+- Creating sessions, cookies, CSRF tokens, or handling logout.
+- Looking up identity links and handling callbacks from identity providers.
+- Sending requests to token endpoints or user-info endpoints.
+- Writing logs, traces, metrics, or error reports containing sensitive information.
 
-Lỗi trong dependency ở các vị trí này có thể khiến kẻ tấn công giả mạo danh tính, chiếm phiên, vượt MFA, đánh cắp token hoặc làm lộ thông tin. Tuy nhiên, mức tác động phụ thuộc vào cách ứng dụng sử dụng thư viện, cấu hình, quyền của tiến trình và các lớp kiểm soát còn lại.
+Flaws in dependencies at these positions can allow attackers to spoof identities, hijack sessions, bypass MFA, steal tokens, or leak sensitive data. However, actual impact depends on how the application calls the library, configurations, process privileges, and remaining layers of control.
 
-## 2. Lập danh mục dependency và xác định phạm vi
+## 2. Building a Dependency Inventory and Defining Scope
 
-Một review tốt bắt đầu bằng danh mục có thể tái lập. Danh mục phải gắn với một ứng dụng, phiên bản, commit, build hoặc artifact cụ thể.
+A good review starts with a reproducible inventory tied to a specific application, version, commit, build, or artifact.
 
-### 2.1. Những nguồn dữ liệu nên thu thập
+### 2.1. Data Sources to Collect
 
-- Manifest: pom.xml, build.gradle, build.gradle.kts, package.json, requirements hoặc manifest tương ứng.
-- Lock file: Gradle dependency lock, npm lock file hoặc lock file của hệ sinh thái đang dùng.
-- Dependency tree sau khi resolve.
-- SBOM (Software Bill of Materials) của artifact hoặc image được phát hành.
-- Danh sách plugin build, compiler plugin, annotation processor và CI action.
-- Container image digest và danh sách package hệ điều hành.
-- Kết quả SCA, vulnerability scanner, secret scanner và license scanner.
-- Artifact repository, package registry, nguồn tải và thông tin provenance nếu có.
-- Phiên bản runtime thực tế và cấu hình bật/tắt dependency theo profile.
+- Manifests: `pom.xml`, `build.gradle`, `build.gradle.kts`, `package.json`, `requirements`, or equivalent manifests.
+- Lock files: Gradle dependency locks, npm lock files, or ecosystem lock files.
+- Resolved dependency trees.
+- SBOM (Software Bill of Materials) of released artifacts or images.
+- Lists of build plugins, compiler plugins, annotation processors, and CI actions.
+- Container image digests and OS package lists.
+- Results from SCA, vulnerability scanners, secret scanners, and license scanners.
+- Artifact repositories, package registries, download sources, and provenance metadata if available.
+- Actual runtime versions and profile-specific dependency toggles.
 
-Ghi lại thời điểm tạo danh mục. Dependency tree có thể thay đổi theo repository, profile, platform, version catalog, variant hoặc cấu hình build. Một báo cáo cũ không tự động đại diện cho artifact mới.
+Record when the inventory was generated. Dependency trees can change by repository, profile, platform, version catalog, variant, or build configuration. An outdated report does not automatically represent a new artifact.
 
-### 2.2. Từ manifest đến dependency tree
+### 2.2. From Manifest to Dependency Tree
 
-Manifest cho biết ý định khai báo. Dependency tree cho biết quan hệ phụ thuộc được resolver chọn tại thời điểm build. Hai thứ có thể khác nhau do:
+Manifests state declared intent. Dependency trees show what the resolver selected at build time. The two can diverge due to:
 
-- Version range hoặc dynamic version.
-- BOM và dependency management.
-- Conflict resolution giữa nhiều phiên bản.
-- Optional dependency hoặc profile theo môi trường.
-- Plugin và platform-specific variant.
-- Dependency được kéo vào bởi framework hoặc SDK.
+- Version ranges or dynamic versions.
+- BOMs and dependency management.
+- Conflict resolution across multiple versions.
+- Optional dependencies or environment profiles.
+- Plugins and platform-specific variants.
+- Dependencies pulled in by frameworks or SDKs.
 
-Với dự án Java dùng Maven, có thể bắt đầu bằng:
+For Java projects using Maven, you can start with:
 
 ~~~bash
 mvn dependency:tree
 mvn dependency:tree -Dscope=runtime
 ~~~
 
-Với dự án Gradle:
+For Gradle projects:
 
 ~~~bash
 ./gradlew dependencies
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ~~~
 
-Tên configuration và module cần điều chỉnh theo dự án. Một lệnh xem dependency tree không chứng minh rằng artifact production đã được triển khai đúng với cây đó; hãy liên kết kết quả với commit, build và artifact digest.
+Adjust configuration and module names to match the project. Viewing a dependency tree does not prove the production artifact was deployed with that exact tree; tie the results to the commit, build, and artifact digest.
 
-### 2.3. Lock file và khả năng tái lập
+### 2.3. Lock Files and Reproducibility
 
-Lock file ghi nhận phiên bản đã được resolver chọn để các lần build sau có kết quả nhất quán hơn. Dependency locking giúp giảm việc một build hôm nay và ngày mai tự động lấy hai phiên bản khác nhau do khai báo dynamic.
+Lock files record the exact versions selected by the resolver so subsequent builds produce consistent results. Dependency locking helps prevent today's build and tomorrow's build from silently pulling two different versions due to dynamic declarations.
 
-Ví dụ cấu hình Gradle để bật dependency locking:
+Example Gradle configuration to enable dependency locking:
 
 ~~~kotlin
 dependencyLocking {
@@ -129,315 +129,315 @@ dependencyLocking {
 }
 ~~~
 
-Sau khi cấu hình, nhóm phát triển tạo và quản lý lock state theo quy trình của dự án. Lock file phải được review cùng thay đổi dependency; không cập nhật hàng loạt một cách mù quáng.
+Once configured, teams generate and manage lock state per project workflows. Lock files must be reviewed alongside dependency changes; never blindly run bulk updates.
 
-Locking giải quyết tính ổn định của phiên bản, nhưng không chứng minh phiên bản đã khóa là an toàn. Một phiên bản độc hại hoặc đã có lỗ hổng vẫn có thể được khóa ổn định.
+Locking ensures version stability, but it does not prove a locked version is secure. A malicious or vulnerable version can still be locked consistently.
 
-### 2.4. SBOM giúp trả lời điều gì?
+### 2.4. What Does an SBOM Answer?
 
-SBOM mô tả các thành phần có trong một sản phẩm phần mềm. Định dạng phổ biến gồm CycloneDX và SPDX. Tùy công cụ, SBOM có thể ghi:
+An SBOM describes the components included in a software product. Common formats include CycloneDX and SPDX. Depending on the tool, an SBOM can record:
 
-- Tên package, phiên bản, supplier và định danh package.
-- Quan hệ giữa các thành phần.
-- License.
-- Hash hoặc thông tin nhận dạng artifact.
-- Dependency trực tiếp và bắc cầu.
-- Metadata về build hoặc nguồn tạo SBOM.
+- Package names, versions, suppliers, and package identifiers.
+- Relationships between components.
+- Licenses.
+- Hashes or artifact identifying metadata.
+- Direct and transitive dependencies.
+- Build metadata or SBOM generation source.
 
-SBOM hỗ trợ đối chiếu nhanh khi một lỗ hổng mới được công bố. Tuy vậy, SBOM có thể thiếu package của hệ điều hành, thành phần được tải động, plugin hoặc thông tin nguồn gốc. Cần biết công cụ đã quét loại artifact nào và giới hạn của kết quả.
+SBOMs enable rapid cross-referencing when a new vulnerability is disclosed. Still, SBOMs can omit OS packages, dynamically loaded components, plugins, or provenance details. Understand which artifact types the generating tool scanned and the limitations of its output.
 
-## 3. Xác định dependency nào nằm trên đường đi xác thực
+## 3. Identifying Dependencies on Authentication Paths
 
-Không phải mọi dependency có cùng mức rủi ro. Hãy vẽ luồng xác thực và đánh dấu thành phần thực sự xử lý dữ liệu hoặc quyết định bảo mật.
+Not every dependency carries the same risk. Diagram authentication flows and highlight components that actually process sensitive data or make security decisions.
 
-| Luồng | Nhóm dependency liên quan | Câu hỏi review |
+| Flow | Related Dependency Groups | Review Questions |
 |---|---|---|
-| Password authentication | Framework security, password encoder, KDF provider, database driver | Mật khẩu có được băm bằng thuật toán phù hợp? Có bị log hoặc đưa vào exception không? |
-| MFA / OTP | TOTP library, QR encoder, SMS/email SDK, push provider | Secret MFA có bị lộ? Có kiểm tra time window, replay và rate limit không? |
-| Passkey / WebAuthn | WebAuthn server library, CBOR/COSE parser, browser helper | Có xác minh challenge, origin, RP ID, chữ ký và credential state đúng không? |
-| Certificate authentication | TLS provider, X.509 parser, PKIX validator, OCSP/CRL client | Có xác minh chain, SAN, EKU, thời hạn và revocation theo policy không? |
-| OAuth / OIDC / federation | OAuth client, OIDC library, JWT/JWS parser, SAML parser, HTTP client | Có kiểm tra issuer, audience, state, nonce, PKCE và redirect URI không? |
-| Session management | Web framework, cookie/session middleware, CSRF library, distributed cache client | Session ID có được bảo vệ, rotate, expire và revoke đúng không? |
-| Identity linking / recovery | Email/SMS SDK, account-linking module, workflow engine | Có ngăn liên kết nhầm tài khoản hoặc dùng recovery token nhiều lần không? |
-| Logging / observability | Logging facade, encoder, tracing agent, APM exporter | Có redaction token, cookie, password, recovery code và assertion không? |
+| Password authentication | Security frameworks, password encoders, KDF providers, database drivers | Are passwords hashed with an appropriate algorithm? Are they logged or leaked in exceptions? |
+| MFA / OTP | TOTP libraries, QR encoders, SMS/email SDKs, push providers | Are MFA secrets exposed? Are time windows, replays, and rate limits checked? |
+| Passkeys / WebAuthn | WebAuthn server libraries, CBOR/COSE parsers, browser helpers | Are challenges, origins, RP IDs, signatures, and credential states verified accurately? |
+| Certificate authentication | TLS providers, X.509 parsers, PKIX validators, OCSP/CRL clients | Are chains, SANs, EKUs, validity periods, and revocation verified per policy? |
+| OAuth / OIDC / federation | OAuth clients, OIDC libraries, JWT/JWS parsers, SAML parsers, HTTP clients | Are issuers, audiences, state, nonces, PKCE, and redirect URIs checked? |
+| Session management | Web frameworks, cookie/session middleware, CSRF libraries, distributed cache clients | Are session IDs protected, rotated, expired, and revoked properly? |
+| Identity linking / recovery | Email/SMS SDKs, account-linking modules, workflow engines | Are erroneous account links and multi-use recovery tokens prevented? |
+| Logging / observability | Logging facades, encoders, tracing agents, APM exporters | Are tokens, cookies, passwords, recovery codes, and assertions redacted? |
 
-Tạo bản đồ dependency với các thuộc tính: module sử dụng, endpoint hoặc luồng liên quan, dữ liệu đầu vào, quyền của tiến trình, phiên bản và người sở hữu. Bản đồ này giúp phân biệt một parser chỉ dùng trong test với parser được gọi trên request không tin cậy trong production.
+Map dependencies with attributes: consuming module, associated endpoints or flows, input data, process privileges, version, and owner. This map helps distinguish a parser used only in tests from one invoked on untrusted production requests.
 
-### 3.1. Đánh giá vị trí dữ liệu và quyền
+### 3.1. Assessing Data Exposure and Privileges
 
-Với từng dependency quan trọng, hỏi:
+For each critical dependency, ask:
 
-- Nó nhận dữ liệu từ người dùng, trình duyệt, IdP hay chỉ từ cấu hình nội bộ?
-- Dữ liệu có được xác thực trước khi đưa vào thư viện không?
-- Thư viện có chạy với quyền truy cập filesystem, network, environment variable hoặc secret store không?
-- Nó có thể gọi callback hoặc plugin do bên ngoài cung cấp không?
-- Lỗi có làm hệ thống từ chối truy cập, chấp nhận sai danh tính hay rò rỉ dữ liệu?
-- Có thể tắt chức năng hoặc thay thư viện mà không phá vỡ luồng đăng nhập không?
+- Does it receive data from users, browsers, IdPs, or only internal configurations?
+- Is input validated before being passed to the library?
+- Does the library run with access to the filesystem, network, environment variables, or secret stores?
+- Can it invoke externally supplied callbacks or plugins?
+- Would a flaw cause denial of access, acceptance of forged identities, or data leakage?
+- Can the feature be disabled or the library swapped without breaking login flows?
 
-Một parser xử lý token từ Internet có bề mặt tấn công khác một tiện ích chỉ xử lý dữ liệu test. Một build plugin có thể không chạy trong production nhưng vẫn có quyền đọc signing key và repository credential trong CI; vì vậy build-time dependency cũng cần review.
+A parser processing tokens from the Internet has a different attack surface than a utility processing test fixtures. A build plugin may never run in production yet still hold access to signing keys and repository credentials in CI; thus build-time dependencies also require review.
 
-## 4. Các nhóm rủi ro dependency
+## 4. Dependency Risk Categories
 
-### 4.1. Lỗ hổng đã công bố
+### 4.1. Disclosed Vulnerabilities
 
-Lỗ hổng có thể được công bố dưới CVE hoặc advisory của hệ sinh thái. Cần xác định:
+Vulnerabilities may be published as CVEs or ecosystem advisories. Determine:
 
-- Package và phiên bản có đúng với thành phần trong artifact không?
-- Advisory áp dụng cho module, classifier hoặc platform nào?
-- Phiên bản đang dùng nằm trong dải bị ảnh hưởng hay đã được vá?
-- Lỗ hổng cần cấu hình hoặc điều kiện kích hoạt nào?
-- Mã dễ bị lỗi có thể được gọi từ luồng thực tế không?
-- Có exploit công khai, khai thác thực tế hoặc dấu hiệu bị lạm dụng không?
-- Có bản vá, phiên bản thay thế hoặc workaround được nhà cung cấp khuyến nghị không?
+- Do the package and version match the component inside the artifact?
+- Which module, classifier, or platform does the advisory apply to?
+- Is the active version within the affected range or patched?
+- Which configurations or preconditions are needed to trigger the vulnerability?
+- Is the vulnerable code reachable from real flows?
+- Are there public exploits, active exploitation, or signs of abuse?
+- Is there a patch, replacement version, or vendor-recommended workaround?
 
-Không kết luận “không ảnh hưởng” chỉ vì scanner không tìm thấy CVE. Scanner có thể chưa nhận diện đúng package, thiếu advisory hoặc chưa hỗ trợ phiên bản mới. Cũng không kết luận “bị khai thác được” chỉ vì một CVE có điểm nghiêm trọng cao.
+Do not conclude “not affected” merely because a scanner found no CVEs. Scanners may fail to identify packages accurately, lack advisories, or lack support for newer versions. Conversely, do not conclude “exploitable” solely from a high CVE severity score.
 
-### 4.2. Dependency bị bỏ bảo trì
+### 4.2. Unmaintained Dependencies
 
-Dấu hiệu cần chú ý:
+Warning signs:
 
-- Không có bản phát hành hoặc sửa lỗi trong thời gian dài.
-- Maintainer không còn phản hồi issue bảo mật.
-- Phiên bản hiện tại không còn được hỗ trợ.
-- Không có quy trình công bố advisory hoặc phát hành bản vá.
-- Dependency giữ nhiều API cũ, dùng thuật toán đã lỗi thời hoặc yêu cầu runtime không còn được hỗ trợ.
+- No releases or bug fixes over an extended period.
+- Maintainers unresponsive to security issues.
+- Current version is past end-of-life.
+- No clear advisory disclosure or patching process.
+- Dependency retains legacy APIs, uses deprecated algorithms, or requires unsupported runtimes.
 
-Không có commit gần đây không tự động chứng minh dự án không an toàn; thư viện ổn định có thể ít thay đổi. Hãy đánh giá khả năng nhận bản vá, mức độ phụ thuộc và phương án thay thế.
+Lack of recent commits does not automatically prove a project is unsafe; stable libraries may change infrequently. Evaluate patch responsiveness, reliance level, and replacement options.
 
-### 4.3. Rủi ro nguồn gốc và chuỗi cung ứng
+### 4.3. Provenance and Supply Chain Risks
 
-| Rủi ro | Cách xảy ra | Tín hiệu cần xem xét |
+| Risk | How It Happens | Signals to Inspect |
 |---|---|---|
-| Typosquatting | Package có tên gần giống package phổ biến | Tên, namespace, maintainer, lịch sử phát hành và mức độ phổ biến bất thường |
-| Dependency confusion | Resolver lấy package cùng tên từ registry không tin cậy | Cấu hình repository, namespace nội bộ, thứ tự ưu tiên và policy registry |
-| Maintainer compromise | Tài khoản maintainer hoặc quyền publish bị chiếm | Thay đổi maintainer, release bất thường, artifact khác biệt hoặc cảnh báo từ registry |
-| Malicious release | Phiên bản mới chứa mã độc hoặc hành vi không liên quan | Script cài đặt, code obfuscation, truy cập network/file/secret bất thường |
-| Repository takeover | Tên package cũ được đăng ký lại sau khi package bị bỏ | Thay đổi chủ sở hữu, namespace hoặc lịch sử phát hành |
-| Build plugin compromise | Plugin thực thi mã trong pipeline | Plugin có quyền quá rộng, tải mã động, thay đổi artifact hoặc truy cập secret CI |
-| Artifact substitution | Artifact tải về khác artifact đã review | Hash/signature không khớp, nguồn tải không được xác thực |
-| Compromised CI action | Action hoặc runner bị thay đổi | Reference theo nhánh có thể đổi, quyền token CI rộng và log/build bất thường |
+| Typosquatting | Package name closely mimics a popular package | Name, namespace, maintainer, release history, and unusual popularity |
+| Dependency confusion | Resolver pulls a same-named package from an untrusted registry | Repository config, internal namespaces, priority order, and registry policies |
+| Maintainer compromise | Maintainer account or publishing rights hijacked | Maintainer changes, anomalous releases, artifact diffs, or registry warnings |
+| Malicious release | New version contains malware or unrelated behavior | Install scripts, code obfuscation, anomalous network/file/secret access |
+| Repository takeover | Old package name re-registered after abandonment | Ownership changes, namespace changes, or release history anomalies |
+| Build plugin compromise | Plugin executes code inside pipelines | Overly broad plugin privileges, dynamic code loading, artifact tampering, CI secret access |
+| Artifact substitution | Downloaded artifact differs from the reviewed artifact | Mismatched hashes/signatures, unauthenticated download sources |
+| Compromised CI action | Action or runner altered | Mutable branch references, broad CI token scopes, anomalous build logs |
 
-Không tải hoặc chạy một package đáng ngờ trên máy phát triển hoặc pipeline production chỉ để “xem thử”. Dùng môi trường phân tích cô lập, không có credential thật và có kiểm soát network nếu cần phân tích hành vi.
+Never download or run a suspicious package on developer workstations or production pipelines just to “try it out.” Use isolated analysis environments without real credentials and with controlled networking if behavioral analysis is required.
 
-### 4.4. Rủi ro mật mã và giao thức
+### 4.4. Cryptographic and Protocol Risks
 
-Với dependency xử lý mật mã hoặc giao thức xác thực, review cần xem cả hỗ trợ thuật toán lẫn cách ứng dụng gọi thư viện:
+For dependencies handling cryptography or authentication protocols, review both algorithm support and how the application invokes the library:
 
-- Có còn hỗ trợ thuật toán hoặc protocol đã lỗi thời không?
-- Có sử dụng API mặc định an toàn hay ứng dụng tự bật chế độ yếu?
-- Có kiểm tra chữ ký, MAC và chứng thư đúng cách không?
-- Có dùng nguồn ngẫu nhiên an toàn và xử lý lỗi đúng không?
-- Có xác minh hostname, certificate chain và thời hạn TLS không?
-- Có parser dễ bị DoS do input quá lớn, lồng sâu hoặc cấu trúc bất thường không?
-- Có phân biệt token cho các issuer, audience hoặc purpose khác nhau không?
+- Does it still support deprecated algorithms or protocols?
+- Does it use safe-by-default APIs, or did the application enable weak modes?
+- Are signatures, MACs, and certificates validated properly?
+- Are secure random sources and proper error handling used?
+- Are hostnames, certificate chains, and TLS validity verified?
+- Are parsers vulnerable to DoS via oversized, deeply nested, or malformed inputs?
+- Are tokens distinguished across issuers, audiences, or purposes?
 
-Một thư viện mật mã được bảo trì tốt không thể sửa lỗi khi ứng dụng tự bỏ qua kiểm tra chữ ký, chấp nhận mọi audience hoặc tắt xác minh hostname.
+A well-maintained cryptographic library cannot fix application code that skips signature verification, accepts any audience, or disables hostname verification.
 
-### 4.5. Rủi ro license và điều khoản sử dụng
+### 4.5. Licensing and Terms Risks
 
-License không phải lỗ hổng kỹ thuật, nhưng có thể là rủi ro phát hành và vận hành. Cần ghi nhận license, nghĩa vụ phân phối source hoặc notice, hạn chế sử dụng và quy trình phê duyệt của tổ chức. Không gộp license risk với vulnerability severity; báo cáo nên tách hai loại kết luận.
+Licenses are not technical vulnerabilities, yet they can pose release and operational risks. Document licenses, source/notice distribution obligations, usage restrictions, and organizational approval workflows. Do not conflate license risk with vulnerability severity; keep the two conclusions separate in reports.
 
-## 5. Đọc và xác minh cảnh báo SCA
+## 5. Reading and Verifying SCA Alerts
 
-SCA (Software Composition Analysis) so khớp danh mục dependency với cơ sở dữ liệu lỗ hổng, license và đôi khi cả dữ liệu nguồn gốc. Công cụ hỗ trợ phát hiện, nhưng người review vẫn phải xác minh ngữ cảnh.
+SCA (Software Composition Analysis) matches a dependency inventory against vulnerability databases, license data, and sometimes provenance data. Tools assist discovery, but reviewers must validate context.
 
-### 5.1. Các trường cần đọc trong một finding
+### 5.1. Fields to Read in a Finding
 
-| Trường | Ý nghĩa | Cách kiểm tra |
+| Field | Meaning | How to Verify |
 |---|---|---|
-| Package identity | Tên, namespace, ecosystem và phiên bản | Đối chiếu manifest, lock file và SBOM |
-| Advisory / CVE | Định danh cảnh báo | Đọc mô tả và nguồn advisory gốc |
-| Affected range | Dải phiên bản bị ảnh hưởng | So sánh đúng quy tắc version của ecosystem |
-| Fixed version | Phiên bản được cho là đã sửa | Xác minh changelog, release note và advisory |
-| Severity / CVSS | Mức nghiêm trọng kỹ thuật | Xem vector và giả định của điểm số |
-| EPSS / exploitation signal | Ước lượng hoặc tín hiệu khai thác | Dùng như một yếu tố ưu tiên, không coi là bằng chứng hệ thống đã bị xâm nhập |
-| Reachability | Mã lỗi có thể được gọi từ ứng dụng không | Kiểm tra call path, feature, endpoint và cấu hình |
-| Runtime exposure | Dependency có trong artifact hoặc môi trường chạy không | Đối chiếu image, package và deployment |
-| License | Điều kiện sử dụng/phân phối | Xác minh license của đúng artifact và policy tổ chức |
-| Evidence / confidence | Chất lượng dữ liệu và độ chắc chắn | Ghi rõ nguồn, thời điểm và giới hạn scanner |
+| Package identity | Name, namespace, ecosystem, and version | Cross-check manifest, lock file, and SBOM |
+| Advisory / CVE | Alert identifier | Read the description and original advisory source |
+| Affected range | Vulnerable version range | Compare using the ecosystem's exact versioning rules |
+| Fixed version | Version claimed to fix the issue | Verify changelogs, release notes, and advisories |
+| Severity / CVSS | Technical severity score | Inspect vector string and scoring assumptions |
+| EPSS / exploitation signal | Exploitation likelihood or activity signals | Use for prioritization, not as proof of system compromise |
+| Reachability | Whether vulnerable code can be invoked by the app | Inspect call paths, features, endpoints, and configurations |
+| Runtime exposure | Whether the dependency exists in the artifact or runtime | Cross-check image, package, and deployment |
+| License | Usage/distribution terms | Verify license of the exact artifact against org policy |
+| Evidence / confidence | Data quality and certainty | Record sources, timestamps, and scanner limitations |
 
-### 5.2. Không chỉ dựa vào điểm CVSS
+### 5.2. Do Not Rely Solely on CVSS Scores
 
-CVSS mô tả đặc tính và mức độ nghiêm trọng của lỗ hổng trong điều kiện giả định. Độ ưu tiên xử lý trong một hệ thống còn phụ thuộc:
+CVSS describes vulnerability characteristics and severity under generalized assumptions. Remediation priority in a real system also depends on:
 
-- Dependency có thực sự được triển khai không?
-- Luồng bị ảnh hưởng có bật trong production không?
-- Kẻ tấn công có thể kiểm soát input đi vào mã dễ bị lỗi không?
-- Có cần quyền, tương tác người dùng hoặc điều kiện mạng đặc biệt không?
-- Thành phần có xử lý credential, token, signing key hay dữ liệu nhạy cảm không?
-- Có biện pháp giảm thiểu đã được kiểm chứng không?
-- Hệ thống có public exposure, tenant đa người dùng hoặc quyền quản trị cao không?
-- Lỗ hổng có được khai thác thực tế hoặc có exploit khả dụng không?
+- Is the dependency actually deployed?
+- Is the affected flow enabled in production?
+- Can an attacker control inputs reaching the vulnerable code?
+- Are special privileges, user interactions, or network conditions required?
+- Does the component handle credentials, tokens, signing keys, or sensitive data?
+- Are verified mitigations in place?
+- Does the system have public exposure, multi-tenancy, or high admin privileges?
+- Is the vulnerability actively exploited or do exploits exist?
 
-Một CVE có CVSS cao nhưng chỉ ảnh hưởng công cụ test không có mặt trong production có thể được ưu tiên thấp hơn lỗ hổng mức vừa trong JWT verifier đang nhận request Internet. Tuy nhiên, build tool vẫn có thể là rủi ro cao nếu pipeline giữ production secret.
+A high-CVSS CVE affecting only a test tool absent from production may be prioritized lower than a medium-severity flaw in a JWT verifier handling Internet traffic. Conversely, a build tool flaw can still be high risk if the pipeline holds production secrets.
 
-### 5.3. Reachability cần bằng chứng
+### 5.3. Reachability Requires Evidence
 
-Reachability là đánh giá liệu ứng dụng có thể gọi đến đoạn mã dễ bị lỗi trong điều kiện thực tế. Có thể xem xét:
+Reachability assesses whether the application can invoke vulnerable code under real conditions. Examine:
 
-1. Dependency xuất hiện trong dependency tree nào?
-2. Module bị ảnh hưởng có được đóng gói và tải không?
-3. API hoặc class dễ bị lỗi có được gọi không?
-4. Dữ liệu đầu vào có thể đến từ nguồn không tin cậy không?
-5. Cấu hình cần thiết để kích hoạt lỗ hổng có đang bật không?
-6. Có kiểm thử hoặc trace nào chứng minh đường đi không?
+1. Which dependency tree contains the dependency?
+2. Is the affected module packaged and loaded?
+3. Are the vulnerable APIs or classes invoked?
+4. Can inputs originate from untrusted sources?
+5. Are the configurations needed to trigger the bug enabled?
+6. Do tests or traces demonstrate the path?
 
-Nếu chưa thể chứng minh reachability, ghi “chưa xác định” và đề xuất xác minh. Không biến việc scanner không thấy call path thành kết luận chắc chắn rằng lỗ hổng không thể khai thác.
+If reachability cannot be proven, mark it “undetermined” and propose verification. Never turn a scanner's failure to find a call path into a firm conclusion that the vulnerability is unexploitable.
 
-## 6. Rà soát dependency theo từng luồng xác thực
+## 6. Reviewing Dependencies by Authentication Flow
 
-### 6.1. Password và password hashing
+### 6.1. Passwords and Password Hashing
 
-Đối với thư viện password hashing hoặc crypto provider:
+For password hashing libraries or crypto providers:
 
-- Xác minh thuật toán được hỗ trợ và cấu hình sử dụng thực tế.
-- Ưu tiên password hashing chuyên dụng như Argon2id, bcrypt hoặc scrypt theo chính sách và năng lực nền tảng; không dùng hash nhanh thông thường để lưu mật khẩu.
-- Kiểm tra salt được tạo riêng cho mỗi mật khẩu và tham số cost có thể điều chỉnh.
-- Kiểm tra thư viện có xử lý migration hash khi nâng tham số không.
-- Xác minh API không log mật khẩu, hash, salt hoặc request body nhạy cảm.
-- Kiểm tra giới hạn tài nguyên để tránh input gây tiêu thụ CPU/RAM quá mức.
+- Verify supported algorithms and actual configured parameters.
+- Prefer dedicated password hashing algorithms like Argon2id, bcrypt, or scrypt per policy and platform capability; never use plain fast hashes to store passwords.
+- Check that unique salts are generated per password and cost parameters are tunable.
+- Verify the library supports hash migration when cost parameters increase.
+- Confirm APIs never log passwords, hashes, salts, or sensitive request bodies.
+- Check resource limits to prevent inputs from causing excessive CPU/RAM consumption.
 
-Review dependency không thể chỉ nhìn tên thư viện. Cần kiểm tra cấu hình thực tế và xác minh hash được tạo ra bằng thuật toán, tham số và format dự kiến.
+Dependency review cannot stop at the library name. Inspect actual configurations and verify hashes are generated with the expected algorithm, parameters, and format.
 
-### 6.2. MFA và OTP
+### 6.2. MFA and OTP
 
-Với thư viện TOTP/HOTP hoặc SDK gửi mã:
+For TOTP/HOTP libraries or delivery SDKs:
 
-- Xác minh kiểm tra counter/time-step, cửa sổ thời gian và replay.
-- Kiểm tra mã có bị chấp nhận nhiều lần trong cùng giao dịch không.
-- Đánh giá rate limit, lockout và chống enumeration ở lớp ứng dụng.
-- Bảo vệ secret seed, QR enrollment và recovery code.
-- Kiểm tra SDK SMS/email có log nội dung OTP hoặc ghi payload vào analytics không.
-- Xác minh callback từ push provider có chữ ký hoặc cơ chế xác thực phù hợp.
+- Verify counter/time-step checks, time windows, and replay handling.
+- Check whether codes can be accepted multiple times within the same transaction.
+- Evaluate rate limits, lockouts, and anti-enumeration at the application layer.
+- Protect secret seeds, QR enrollments, and recovery codes.
+- Check whether SMS/email SDKs log OTP contents or write payloads to analytics.
+- Verify callbacks from push providers use signatures or appropriate authentication.
 
-Dependency cung cấp TOTP không tự bảo đảm rằng hệ thống chống brute force. Chính sách giới hạn lần thử và trạng thái sử dụng mã thường nằm ở lớp ứng dụng hoặc kho dữ liệu.
+A library providing TOTP does not automatically ensure brute-force resistance. Attempt limits and code consumption state typically live in the application layer or data store.
 
-### 6.3. Passkey và WebAuthn
+### 6.3. Passkeys and WebAuthn
 
-Dependency WebAuthn có thể xử lý CBOR, COSE, authenticator data và client data. Review cần kiểm tra:
+WebAuthn dependencies may parse CBOR, COSE, authenticator data, and client data. Reviews must check:
 
-- Phiên bản thư viện còn được hỗ trợ và có bản vá parser không?
-- Có xác minh challenge được tạo cho đúng giao dịch và chỉ dùng một lần không?
-- Có kiểm tra origin và RP ID theo cấu hình chính xác không?
-- Có xác minh chữ ký, credential public key và loại thuật toán được cho phép không?
-- Có kiểm tra user presence / user verification theo policy không?
-- Có kiểm soát counter hoặc tín hiệu clone theo cách phù hợp với authenticator hiện đại không?
-- Có xử lý an toàn credential ID, attestation và metadata nhạy cảm không?
-- Có cập nhật chính sách khi thư viện thay đổi cách parse hoặc kiểm tra extension không?
+- Is the library version supported with parser patches applied?
+- Are challenges generated for the right transaction and single-use?
+- Are origin and RP ID validated against exact configurations?
+- Are signatures, credential public keys, and allowed algorithm types verified?
+- Are user presence / user verification checked per policy?
+- Are counters or clone signals handled appropriately for modern authenticators?
+- Are credential IDs, attestations, and sensitive metadata handled safely?
+- Are policies updated when the library changes how extensions are parsed or checked?
 
-Không coi việc thư viện trả về “verification successful” là đủ nếu ứng dụng truyền sai expected origin, RP ID, challenge hoặc user context.
+Never treat a library returning “verification successful” as sufficient if the application passes the wrong expected origin, RP ID, challenge, or user context.
 
-### 6.4. Certificate và PKI
+### 6.4. Certificates and PKI
 
-Đối với X.509, TLS và PKIX dependency:
+For X.509, TLS, and PKIX dependencies:
 
-- Kiểm tra xây dựng và xác minh certificate chain.
-- Kiểm tra SAN, EKU, key usage, issuer, subject và thời hạn.
-- Kiểm tra hostname verification và trust store.
-- Xác định chính sách CRL/OCSP, cache và hành vi khi dịch vụ kiểm tra trạng thái không sẵn sàng.
-- Kiểm tra parser xử lý certificate bất thường hoặc chuỗi lớn như thế nào.
-- Đảm bảo private key không bị ghi log hoặc export ngoài policy.
+- Check certificate chain construction and validation.
+- Check SAN, EKU, key usage, issuer, subject, and validity periods.
+- Check hostname verification and trust stores.
+- Determine CRL/OCSP policies, caching, and behavior when status services are unavailable.
+- Check how parsers handle malformed certificates or large chains.
+- Ensure private keys are never logged or exported outside policy.
 
-Đặc biệt tránh tự viết logic xác minh chứng chỉ bằng cách so sánh chuỗi subject hoặc chỉ kiểm tra ngày hết hạn. Hãy dùng thư viện PKI được hỗ trợ và cấu hình trust anchor rõ ràng.
+Specifically avoid custom certificate verification logic that compares subject strings or checks only expiration dates. Use supported PKI libraries with explicit trust anchors.
 
-### 6.5. OAuth, OIDC, JWT và federation
+### 6.5. OAuth, OIDC, JWT, and Federation
 
-Với thư viện protocol:
+For protocol libraries:
 
-- Kiểm tra issuer, audience, signature, algorithm allowlist và thời hạn.
-- Kiểm tra state, nonce và PKCE theo flow.
-- Ràng buộc redirect URI chính xác.
-- Phân biệt ID token, access token và authorization code.
-- Xác minh token endpoint, JWKS endpoint và TLS hostname.
-- Xử lý key rotation và cache JWKS an toàn.
-- Kiểm tra SAML signature wrapping, XML parser hardening và các tùy chọn external entity nếu có SAML/XML.
-- Xác minh clock skew và cách xử lý claim thiếu hoặc sai kiểu.
+- Check issuer, audience, signature, algorithm allowlists, and lifetimes.
+- Check `state`, `nonce`, and PKCE per flow.
+- Enforce exact redirect URI binding.
+- Distinguish ID tokens, access tokens, and authorization codes.
+- Verify token endpoints, JWKS endpoints, and TLS hostnames.
+- Handle key rotation and JWKS caching safely.
+- Check SAML signature wrapping, XML parser hardening, and external entity options if SAML/XML is used.
+- Verify clock skew and handling of missing or wrong-type claims.
 
-Thư viện JWT có thể parse token mà không xác minh chữ ký. API parse không đồng nghĩa API verify. Review phải xác định ứng dụng gọi đúng API và từ chối token nếu bất kỳ kiểm tra bắt buộc nào thất bại.
+JWT libraries can parse tokens without verifying signatures. A `parse` API is not equivalent to a `verify` API. Reviews must confirm the application calls the right API and rejects tokens if any mandatory check fails.
 
-### 6.6. Session, cookie và HTTP client
+### 6.6. Sessions, Cookies, and HTTP Clients
 
-Đánh giá framework và middleware xử lý:
+Evaluate frameworks and middleware handling:
 
-- Session ID có được rotate sau đăng nhập hoặc nâng quyền không?
-- Cookie có Secure, HttpOnly và SameSite phù hợp không?
-- Có giới hạn idle timeout và absolute lifetime không?
-- Logout có hủy trạng thái server-side và token liên quan không?
-- HTTP client có xác minh TLS và hostname không?
-- Redirect có thể làm lộ Authorization header hoặc token đến host khác không?
-- Retry có thể gửi lại authorization code, OTP hoặc thao tác nhạy cảm không?
-- Error message có chứa header, cookie hoặc token không?
+- Do session IDs rotate after login or privilege elevation?
+- Do cookies have appropriate `Secure`, `HttpOnly`, and `SameSite` flags?
+- Are idle timeouts and absolute lifetimes enforced?
+- Does logout invalidate server-side state and associated tokens?
+- Do HTTP clients verify TLS and hostnames?
+- Can redirects leak `Authorization` headers or tokens to other hosts?
+- Can retries re-send authorization codes, OTPs, or sensitive operations?
+- Do error messages contain headers, cookies, or tokens?
 
-Một HTTP client có redirect behavior không an toàn có thể chuyển credential đến một origin khác. Review cần kiểm tra cả default behavior lẫn wrapper của ứng dụng.
+An HTTP client with unsafe redirect behavior can forward credentials to a different origin. Reviews must inspect both default behaviors and application wrappers.
 
-## 7. Quy trình dependency review có thể lặp lại
+## 7. A Repeatable Dependency Review Process
 
-### Bước 1 — Chốt phạm vi và phiên bản
+### Step 1 — Lock Scope and Version
 
-Ghi nhận repository, module, commit, build profile, artifact, môi trường và ngày review. Xác định mục tiêu là source tree, container image, production artifact hay tất cả. Không trộn kết quả của các phiên bản khác nhau.
+Record repository, module, commit, build profile, artifact, environment, and review date. Specify whether the target is a source tree, container image, production artifact, or all of them. Do not mix results across different versions.
 
-### Bước 2 — Thu thập danh mục
+### Step 2 — Collect Inventory
 
-Tạo dependency tree, lock file và SBOM. Thu thập cả build plugin, CI action, container base image và package hệ điều hành có liên quan. Ghi rõ thành phần nào không thể nhận diện hoặc chưa có dữ liệu.
+Generate dependency trees, lock files, and SBOMs. Collect relevant build plugins, CI actions, container base images, and OS packages. Note any components that cannot be identified or lack data.
 
-### Bước 3 — Quét và đối chiếu nguồn
+### Step 3 — Scan and Cross-Check Sources
 
-Chạy SCA/vulnerability scanner và license scanner trong pipeline hoặc môi trường review. Đối chiếu advisory với nguồn của maintainer, ecosystem hoặc cơ sở dữ liệu đáng tin cậy. Kiểm tra package identity để tránh nhầm tên hoặc nhầm phiên bản.
+Run SCA/vulnerability scanners and license scanners in the pipeline or review environment. Cross-check advisories against maintainer sources, ecosystems, or trusted databases. Verify package identity to avoid name or version confusion.
 
-### Bước 4 — Xác minh ảnh hưởng xác thực
+### Step 4 — Verify Authentication Impact
 
-Với từng finding, liên kết dependency với luồng xác thực, endpoint, dữ liệu, quyền và cấu hình. Đánh giá reachability, runtime exposure, điều kiện khai thác và biện pháp giảm thiểu.
+For each finding, map the dependency to authentication flows, endpoints, data, privileges, and configurations. Assess reachability, runtime exposure, exploit preconditions, and mitigations.
 
-### Bước 5 — Xếp hạng và quyết định
+### Step 5 — Prioritize and Decide
 
-Chấm mức độ theo tác động, khả năng khai thác, exposure, độ nhạy dữ liệu và chất lượng bằng chứng. Xác định một trong các quyết định:
+Rate severity by impact, exploitability, exposure, data sensitivity, and evidence quality. Select one of the decisions:
 
-- Update: nâng lên phiên bản đã vá.
-- Replace: thay dependency bằng thành phần được hỗ trợ.
-- Remove: loại bỏ dependency không cần thiết.
-- Mitigate: giảm exposure hoặc tắt chức năng dễ bị lỗi trong thời gian chờ bản vá.
-- Accept temporarily: chấp nhận có thời hạn, có chủ sở hữu, lý do và biện pháp giảm thiểu.
-- Investigate: cần thêm bằng chứng trước khi quyết định.
+- Update: upgrade to a patched version.
+- Replace: swap the dependency for a supported alternative.
+- Remove: eliminate unnecessary dependencies.
+- Mitigate: reduce exposure or disable vulnerable features while awaiting a patch.
+- Accept temporarily: time-bound acceptance with owner, rationale, and mitigations.
+- Investigate: gather more evidence before deciding.
 
-### Bước 6 — Thay đổi và kiểm thử
+### Step 6 — Modify and Test
 
-Thay đổi dependency trong nhánh có review. Kiểm tra release note, breaking change, migration note và thay đổi API. Chạy build, unit test, integration test và security regression test liên quan đến luồng xác thực.
+Update dependencies in a reviewed branch. Check release notes, breaking changes, migration notes, and API changes. Run builds, unit tests, integration tests, and security regression tests covering authentication flows.
 
-Kiểm thử tối thiểu nên bao gồm:
+Minimum testing should cover:
 
-- Đăng nhập hợp lệ và từ chối credential không hợp lệ.
-- Token sai chữ ký, issuer, audience, thời hạn hoặc nonce.
-- Authorization code dùng lại hoặc PKCE không khớp.
-- MFA code hết hạn hoặc đã dùng lại.
-- WebAuthn challenge/origin/RP ID sai.
-- Certificate hết hạn, sai SAN hoặc chain không tin cậy.
-- Session cũ sau logout hoặc sau khi đổi quyền.
-- Lỗi dependency không làm hệ thống chuyển sang trạng thái fail-open.
+- Valid logins and rejection of invalid credentials.
+- Tokens with wrong signatures, issuers, audiences, expiries, or nonces.
+- Reused authorization codes or mismatched PKCE.
+- Expired or reused MFA codes.
+- Wrong WebAuthn challenges/origins/RP IDs.
+- Expired certificates, wrong SANs, or untrusted chains.
+- Old sessions after logout or privilege changes.
+- Dependency failures not causing the system to fail open.
 
-Không chỉ chạy test happy path. Cập nhật parser, crypto provider hoặc authentication framework có thể làm thay đổi cách xử lý dữ liệu sai định dạng và lỗi xác minh.
+Do not run only happy-path tests. Updating parsers, crypto providers, or authentication frameworks can alter how malformed inputs and verification errors are handled.
 
-### Bước 7 — Xác minh artifact và triển khai
+### Step 7 — Verify Artifacts and Deployment
 
-Tạo lại SBOM cho artifact mới, xác minh package version và hash, sau đó đối chiếu với artifact được triển khai. Kiểm tra container image digest, dependency lock state và provenance theo quy trình release.
+Regenerate the SBOM for the new artifact, verify package versions and hashes, and match against the deployed artifact. Check container image digests, dependency lock states, and provenance per release workflows.
 
-Với hệ thống xác thực quan trọng, có thể triển khai theo canary hoặc rollout có giám sát. Theo dõi tỷ lệ đăng nhập thất bại, lỗi token validation, lỗi TLS, lỗi callback, MFA enrollment và các cảnh báo bất thường sau cập nhật.
+For critical authentication systems, consider canary rollouts or monitored deployments. Monitor login failure rates, token validation errors, TLS errors, callback errors, MFA enrollments, and anomalous alerts post-update.
 
-### Bước 8 — Ghi nhận và theo dõi
+### Step 8 — Record and Track
 
-Mỗi finding cần có owner, mức độ, bằng chứng, quyết định, hạn xử lý, trạng thái và điều kiện đóng. Nếu chấp nhận tạm thời, phải có ngày hết hạn và sự kiện kích hoạt review lại, chẳng hạn bản vá được phát hành hoặc dependency bị khai thác thực tế.
+Each finding needs an owner, severity, evidence, decision, due date, status, and closure criteria. Temporary acceptances require an expiration date and re-review triggers, such as patch releases or active exploitation.
 
-## 8. Ví dụ thực hành với Maven và Gradle
+## 8. Practical Examples with Maven and Gradle
 
-### 8.1. Maven: kiểm tra dependency tree
+### 8.1. Maven: Inspecting Dependency Trees
 
 ~~~bash
 mvn dependency:tree
 mvn dependency:tree -Dscope=runtime
 ~~~
 
-Đọc kết quả để xác định dependency nào kéo một thư viện vào và phiên bản nào được chọn. Nếu thư viện JWT xuất hiện qua một SDK identity provider, ghi lại cả đường phụ thuộc để xác định nơi cần nâng phiên bản.
+Read the output to identify which dependency pulls in a library and which version is resolved. If a JWT library enters through an identity provider SDK, record the full dependency path to determine where upgrades must occur.
 
-Có thể dùng dependencyManagement hoặc BOM để quản lý phiên bản nhất quán:
+You can use `dependencyManagement` or a BOM to manage versions consistently:
 
 ~~~xml
 <dependencyManagement>
@@ -453,18 +453,18 @@ Có thể dùng dependencyManagement hoặc BOM để quản lý phiên bản nh
 </dependencyManagement>
 ~~~
 
-Đây là ví dụ cấu trúc minh họa; tọa độ và phiên bản phải lấy từ BOM thật của dự án. Không sao chép một version minh họa vào production.
+This is an illustrative structural example; coordinates and versions must come from the project's actual BOM. Never copy an illustrative version into production.
 
-### 8.2. Gradle: xem dependency và nguồn phiên bản
+### 8.2. Gradle: Viewing Dependencies and Version Sources
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency jose --configuration runtimeClasspath
 ~~~
 
-Tên dependency và configuration cần điều chỉnh theo project. Dependency insight giúp tìm lý do một phiên bản được chọn, ví dụ do constraint, platform hoặc một dependency khác yêu cầu.
+Adjust dependency and configuration names per project. `dependencyInsight` reveals why a version was chosen—for example, due to a constraint, platform, or another dependency's requirement.
 
-Có thể khai báo version catalog để tập trung quản lý:
+You can declare a version catalog for centralized management:
 
 ~~~toml
 [versions]
@@ -474,23 +474,23 @@ security-lib = "1.2.3"
 security-core = { module = "com.example.security:security-core", version.ref = "security-lib" }
 ~~~
 
-Version catalog cải thiện khả năng quản lý và review; nó không tự xác minh package an toàn.
+Version catalogs improve manageability and reviewability; they do not by themselves verify a package is secure.
 
-### 8.3. Dependency verification
+### 8.3. Dependency Verification
 
-Gradle hỗ trợ verification metadata để kiểm tra artifact theo checksum hoặc chữ ký đã được cấu hình. Khi sử dụng, cần:
+Gradle supports verification metadata to check artifacts against configured checksums or signatures. When using it:
 
-- Lấy checksum hoặc chữ ký từ nguồn tin cậy độc lập.
-- Review thay đổi verification metadata như thay đổi mã nguồn nhạy cảm.
-- Không tự động chấp nhận mọi checksum mới chỉ vì build báo mismatch.
-- Bảo vệ khóa ký và quy trình phát hành artifact.
-- Kiểm tra cả plugin và dependency theo phạm vi công cụ hỗ trợ.
+- Obtain checksums or signatures from independent trusted sources.
+- Review verification metadata changes like sensitive source code changes.
+- Never automatically accept new checksums merely because a build reports a mismatch.
+- Protect signing keys and artifact release processes.
+- Check both plugins and dependencies within the tool's supported scope.
 
-Checksum chứng minh artifact khớp với giá trị tham chiếu. Nếu giá trị tham chiếu được lấy từ cùng nguồn đã bị xâm phạm, nó không chứng minh artifact đáng tin cậy.
+Checksums prove an artifact matches a reference value. If that reference value comes from the same compromised source, it does not prove the artifact is trustworthy.
 
-### 8.4. SCA và SBOM trong pipeline
+### 8.4. SCA and SBOM in Pipelines
 
-Một pipeline có thể tổ chức như sau:
+A pipeline can be structured as follows:
 
 ~~~text
 Checkout source
@@ -517,102 +517,102 @@ Verify artifact provenance and digest
 Publish only approved artifact
 ~~~
 
-Công cụ có thể gồm scanner theo ecosystem, SCA scanner, SBOM generator và image scanner. Chọn công cụ dựa trên ecosystem, khả năng nhận diện package, độ cập nhật advisory, hỗ trợ CI và cách xuất bằng chứng. Không có một scanner duy nhất bao phủ mọi dependency hoặc mọi dạng rủi ro chuỗi cung ứng.
+Tooling may include ecosystem scanners, SCA scanners, SBOM generators, and image scanners. Choose tools based on ecosystem, package identification accuracy, advisory freshness, CI support, and evidence export. No single scanner covers every dependency or supply chain risk.
 
-## 9. Tình huống minh họa: thư viện JWT bắc cầu có lỗ hổng
+## 9. Illustrative Scenario: Vulnerable Transitive JWT Library
 
-Một dịch vụ đăng nhập sử dụng SDK của identity provider. SDK kéo vào thư viện JWT parser ở dạng dependency bắc cầu. SCA cảnh báo phiên bản parser có một lỗ hổng liên quan đến xử lý header token.
+A login service uses an identity provider SDK. The SDK pulls in a JWT parser library as a transitive dependency. SCA alerts that the parser version has a vulnerability related to token header processing.
 
-Nhóm review không nên dừng ở việc nhìn điểm CVSS. Hãy làm theo trình tự:
+The review team should not stop at the CVSS score. Follow this sequence:
 
-1. Xác minh package identity và phiên bản trong runtime dependency tree.
-2. Kiểm tra thư viện parser có nằm trong artifact production không.
-3. Đọc advisory để xác định điều kiện khai thác và module/API bị ảnh hưởng.
-4. Xác định dịch vụ có parse JWT từ request không tin cậy bằng API bị ảnh hưởng không.
-5. Kiểm tra token có được xác minh chữ ký, issuer, audience và algorithm allowlist trước khi dùng claim không.
-6. Kiểm tra phiên bản đã vá và khả năng tương thích của SDK.
-7. Nâng dependency hoặc SDK theo đường được nhà cung cấp hỗ trợ; tránh ép một phiên bản bắc cầu nếu SDK yêu cầu API không tương thích.
-8. Chạy regression test với token hợp lệ, token sai chữ ký, token sai audience, header bất thường và token quá lớn.
-9. Tạo SBOM mới, xác minh artifact mới và theo dõi lỗi xác thực sau triển khai.
+1. Verify the package identity and version in the runtime dependency tree.
+2. Check whether the parser library is included in the production artifact.
+3. Read the advisory to determine exploit preconditions and affected modules/APIs.
+4. Determine whether the service parses JWTs from untrusted requests using the affected API.
+5. Check whether tokens verify signature, issuer, audience, and algorithm allowlists before claims are used.
+6. Check patched versions and SDK compatibility.
+7. Upgrade the dependency or SDK along a vendor-supported path; avoid forcing a transitive override if the SDK relies on incompatible APIs.
+8. Run regression tests with valid tokens, invalid signatures, wrong audiences, malformed headers, and oversized tokens.
+9. Generate a new SBOM, verify the new artifact, and monitor authentication errors post-deployment.
 
-**Kết luận review mẫu:** Finding ảnh hưởng đến parser được đóng gói trong runtime artifact và có đường gọi từ endpoint xác minh token. Nhóm đã cập nhật SDK lên phiên bản đã vá, kiểm thử các trường hợp token hợp lệ/không hợp lệ và xác minh SBOM của artifact mới. Nếu chưa chứng minh được call path, ghi rõ reachability chưa xác định và đặt hạn xác minh; không tự đóng finding bằng giả định.
+**Sample review conclusion:** The finding affects a parser bundled in the runtime artifact with a call path from the token verification endpoint. The team updated the SDK to a patched release, tested valid/invalid token cases, and verified the new artifact's SBOM. If a call path cannot be proven, record reachability as undetermined and set a verification deadline; never close a finding on assumptions.
 
-## 10. Tình huống chuỗi cung ứng: package đăng nhập bị thay đổi
+## 10. Supply Chain Scenario: Modified Login Package
 
-Một package frontend dùng trong trang đăng nhập phát hành phiên bản mới. Sau khi nâng phiên bản, pipeline phát hiện package có script cài đặt mới và hành vi truy cập network không phù hợp với chức năng.
+A frontend package used on the login page releases a new version. After upgrading, the pipeline detects a new install script and network access behavior inconsistent with the package's purpose.
 
-Quy trình ứng phó:
+Response workflow:
 
-1. Dừng promotion của artifact chưa phát hành; xác định build nào đã dùng phiên bản đáng ngờ.
-2. Lưu metadata package, lock file, hash, build log và thời điểm tải.
-3. Kiểm tra package đến từ registry và namespace nào; so sánh release với phiên bản trước và thông tin maintainer.
-4. Xác định package có chạy trong CI, lúc cài đặt hay trong trình duyệt người dùng.
-5. Nếu pipeline có thể đã lộ secret, rà soát quyền CI và xoay credential có nguy cơ bị đọc.
-6. Nếu artifact đã đến production, đánh giá hành vi có thể đã chạy trên trình duyệt và dữ liệu nào có thể bị truy cập.
-7. Gỡ hoặc khóa phiên bản đáng ngờ, thay bằng phiên bản xác minh được hoặc package thay thế.
-8. Tạo lại artifact trong môi trường sạch, kiểm tra lock file và provenance.
-9. Tăng kiểm soát registry, dependency review và quyền token của pipeline.
+1. Halt promotion of unreleased artifacts; identify which builds used the suspicious version.
+2. Preserve package metadata, lock files, hashes, build logs, and download timestamps.
+3. Check which registry and namespace served the package; compare the release with prior versions and maintainer details.
+4. Determine whether the package executed in CI, during install, or in user browsers.
+5. If pipelines may have exposed secrets, audit CI permissions and rotate potentially accessed credentials.
+6. If the artifact reached production, evaluate potential browser execution and exposed data.
+7. Remove or pin away from the suspicious version, replacing it with a verified version or alternative package.
+8. Rebuild artifacts in a clean environment and verify lock files and provenance.
+9. Strengthen registry controls, dependency reviews, and pipeline token permissions.
 
-Không phải mọi thay đổi script cài đặt đều là mã độc. Cần xác minh hành vi và nguồn phát hành, nhưng không đưa artifact chưa rõ nguồn gốc vào môi trường có secret thật để kiểm tra.
+Not every install script change is malicious. Verify behavior and release provenance, but never run unverified artifacts in environments holding real secrets to test them.
 
-## 11. Ưu tiên xử lý và ngoại lệ
+## 11. Prioritization and Exceptions
 
-Có thể dùng ma trận tham khảo dưới đây để thống nhất cách ưu tiên:
+The reference matrix below can align prioritization:
 
-| Mức | Điều kiện tham khảo | Kỳ vọng xử lý |
+| Level | Reference Criteria | Resolution Expectation |
 |---|---|---|
-| P0 / khẩn cấp | Dependency có dấu hiệu độc hại hoặc lỗ hổng đang bị khai thác, nằm trên đường xác thực/credential đặc quyền hoặc có nguy cơ lộ secret diện rộng | Cô lập, thu hồi credential liên quan khi cần, xác minh phạm vi và triển khai biện pháp khẩn cấp |
-| P1 / cao | Lỗ hổng nghiêm trọng, runtime exposed, input không tin cậy có thể đến mã dễ bị lỗi hoặc ảnh hưởng token/identity boundary | Ưu tiên bản vá hoặc workaround được kiểm chứng; đặt owner và hạn xử lý ngắn |
-| P2 / trung bình | Có lỗ hổng nhưng điều kiện khai thác hạn chế, exposure thấp hoặc có kiểm soát giảm thiểu đáng tin cậy | Lên lịch nâng cấp, kiểm thử và theo dõi advisory |
-| P3 / thấp | Rủi ro thấp, không có đường thực thi liên quan hoặc thành phần chỉ dùng trong môi trường giới hạn | Ghi nhận, xử lý theo chu kỳ bảo trì và đánh giá lại khi phạm vi thay đổi |
+| P0 / Urgent | Dependency shows malicious indicators or active exploitation, sits on privileged auth/credential paths, or risks widespread secret exposure | Isolate, revoke affected credentials as needed, assess scope, and deploy emergency mitigations |
+| P1 / High | Severe vulnerability, runtime exposed, untrusted input can reach vulnerable code or impact token/identity boundaries | Prioritize patched version or verified workaround; assign owner and short deadline |
+| P2 / Medium | Vulnerability with constrained exploit conditions, low exposure, or reliable mitigating controls | Schedule upgrade, test, and monitor advisories |
+| P3 / Low | Low risk, no relevant execution path, or component limited to restricted environments | Record, address in maintenance cycles, and re-evaluate if scope changes |
 
-Đây là khung nội bộ tham khảo, không phải SLA phổ quát. Tổ chức cần quy định thời hạn theo mức độ, loại dữ liệu, nghĩa vụ pháp lý và khả năng vận hành.
+This is an internal reference framework, not a universal SLA. Organizations must set timelines based on severity, data classification, legal obligations, and operational capacity.
 
-### 11.1. Khi cần chấp nhận rủi ro tạm thời
+### 11.1. When Temporary Risk Acceptance Is Needed
 
-Một ngoại lệ hợp lệ cần có:
+A valid exception requires:
 
-- Dependency, phiên bản, artifact và môi trường chính xác.
-- Advisory hoặc rủi ro được xem xét.
-- Bằng chứng về reachability, exposure và điều kiện khai thác.
-- Lý do chưa thể cập nhật hoặc thay thế.
-- Biện pháp giảm thiểu có thể kiểm tra.
-- Người chịu trách nhiệm chấp nhận rủi ro.
-- Ngày hết hạn và điều kiện review lại.
-- Kế hoạch chuyển sang phiên bản đã vá hoặc giải pháp thay thế.
+- Exact dependency, version, artifact, and environment.
+- Reviewed advisory or risk.
+- Evidence of reachability, exposure, and exploit preconditions.
+- Rationale for not updating or replacing yet.
+- Verifiable mitigating controls.
+- Accountable risk owner.
+- Expiration date and re-review conditions.
+- Plan to migrate to a patched version or alternative.
 
-Không chấp nhận ngoại lệ vô thời hạn chỉ vì “không có thời gian nâng cấp”. Nếu dependency nằm trong luồng xác thực, cần đánh giá rõ tác động tới danh tính, phiên và quyền truy cập.
+Never accept indefinite exceptions simply because there is “no time to upgrade.” If the dependency sits in an authentication flow, explicitly assess impacts on identity, sessions, and access control.
 
-## 12. Kiểm soát liên tục trong vòng đời phát triển
+## 12. Continuous Controls Across the Development Lifecycle
 
-Dependency review hiệu quả khi được thực hiện nhiều thời điểm:
+Dependency review works best across multiple checkpoints:
 
-- Khi thêm hoặc nâng dependency trong pull request.
-- Khi lock file thay đổi.
-- Khi tạo release hoặc container image.
-- Theo lịch định kỳ để tìm advisory mới.
-- Khi có thông báo maintainer compromise hoặc package bị thu hồi.
-- Khi thay đổi identity provider, framework, protocol hoặc runtime.
-- Sau sự cố có liên quan đến credential, token hoặc build pipeline.
+- When adding or upgrading dependencies in pull requests.
+- When lock files change.
+- When building releases or container images.
+- On recurring schedules to catch newly published advisories.
+- Upon announcements of maintainer compromises or yanked packages.
+- When changing identity providers, frameworks, protocols, or runtimes.
+- After incidents involving credentials, tokens, or build pipelines.
 
-Các kiểm soát nên bao gồm:
+Controls should include:
 
-1. Chỉ cho phép registry và namespace được phê duyệt.
-2. Ưu tiên phiên bản cụ thể, lock file và dependency constraints.
-3. Review thay đổi dependency như thay đổi mã nguồn có rủi ro.
-4. Bảo vệ CI token bằng quyền tối thiểu, thời hạn ngắn và scope hẹp.
-5. Dùng SBOM cho artifact phát hành và lưu gắn với build ID.
-6. Xác minh hash/chữ ký/provenance theo trust root đã thiết lập.
-7. Chặn hoặc yêu cầu phê duyệt khi finding vượt ngưỡng policy.
-8. Có quy trình exception với owner và ngày hết hạn.
-9. Theo dõi dependency hết hỗ trợ và kế hoạch nâng cấp.
-10. Định kỳ kiểm tra artifact production có khớp với dependency đã review.
+1. Allowing only approved registries and namespaces.
+2. Preferring pinned versions, lock files, and dependency constraints.
+3. Reviewing dependency changes like high-risk source code changes.
+4. Protecting CI tokens with least privilege, short lifetimes, and narrow scopes.
+5. Generating SBOMs for released artifacts and linking them to build IDs.
+6. Verifying hashes/signatures/provenance against established trust roots.
+7. Blocking or requiring approval when findings exceed policy thresholds.
+8. Enforcing an exception workflow with owners and expiration dates.
+9. Tracking end-of-life dependencies and upgrade plans.
+10. Periodically verifying production artifacts match reviewed dependencies.
 
-Không nên tự động nâng mọi dependency lên phiên bản mới nhất mà không kiểm thử. Cập nhật bảo mật cần đi cùng kiểm tra tương thích, regression test và khả năng rollback an toàn.
+Never automatically upgrade all dependencies to the latest versions without testing. Security updates must include compatibility checks, regression tests, and safe rollback capability.
 
-## 13. Mẫu ghi nhận một dependency finding
+## 13. Dependency Finding Template
 
-Có thể dùng cấu trúc sau trong báo cáo review:
+Use the following structure in review reports:
 
 ~~~text
 Finding ID:
@@ -641,9 +641,9 @@ Exception expiry (if applicable):
 Status:
 ~~~
 
-Một finding tốt cho phép người khác tái lập kết luận. Tránh ghi “thư viện không an toàn” mà không nêu package, phiên bản, artifact, nguồn advisory và tác động.
+A good finding enables others to reproduce the conclusion. Avoid writing “insecure library” without naming the package, version, artifact, advisory source, and impact.
 
-### 13.1. Ví dụ ghi nhận ngắn
+### 13.1. Brief Sample Entry
 
 ~~~text
 Finding ID: AUTH-DEP-014
@@ -658,74 +658,73 @@ Validation: Signature, issuer, audience, expiry and malformed-token regression t
 Residual risk: None known for the reviewed artifact; monitor upstream advisories
 ~~~
 
-Các giá trị trên chỉ minh họa cấu trúc báo cáo, không mô tả một finding thực tế của dự án.
+The values above illustrate report structure only and do not describe an actual project finding.
 
-## 14. Checklist cho reviewer
+## 14. Reviewer Checklist
 
-### Phạm vi và inventory
+### Scope and Inventory
 
-- [ ] Đã xác định repository, module, commit, build profile và artifact.
-- [ ] Đã thu thập manifest, lock file, dependency tree và SBOM phù hợp.
-- [ ] Đã xem xét dependency bắc cầu, plugin build, CI action, container và package hệ điều hành.
-- [ ] Đã phân biệt runtime, build-time và test-only dependency.
-- [ ] Đã ghi nhận giới hạn của công cụ hoặc thành phần chưa nhận diện.
+- [ ] Identified repository, module, commit, build profile, and artifact.
+- [ ] Collected manifests, lock files, dependency trees, and appropriate SBOMs.
+- [ ] Inspected transitive dependencies, build plugins, CI actions, containers, and OS packages.
+- [ ] Distinguished runtime, build-time, and test-only dependencies.
+- [ ] Documented tool limitations or unidentified components.
 
-### Rủi ro và tác động xác thực
+### Authentication Risks and Impact
 
-- [ ] Đã xác định dependency nào xử lý password, MFA, passkey, certificate, token, session hoặc recovery.
-- [ ] Đã đối chiếu package/version với advisory đáng tin cậy.
-- [ ] Đã kiểm tra affected range, fixed version và điều kiện khai thác.
-- [ ] Đã đánh giá reachability và nguồn input không tin cậy.
-- [ ] Đã xem xét quyền của dependency, CI và môi trường chạy.
-- [ ] Đã kiểm tra provenance, maintainer, registry và dấu hiệu release bất thường.
-- [ ] Đã xem xét license và tình trạng bảo trì riêng với vulnerability finding.
+- [ ] Identified which dependencies process passwords, MFA, passkeys, certificates, tokens, sessions, or recovery.
+- [ ] Cross-checked packages/versions against trusted advisories.
+- [ ] Checked affected ranges, fixed versions, and exploit preconditions.
+- [ ] Evaluated reachability and untrusted input sources.
+- [ ] Inspected privileges of dependencies, CI, and runtime environments.
+- [ ] Checked provenance, maintainers, registries, and anomalous release indicators.
+- [ ] Evaluated licenses and maintenance status separately from vulnerability findings.
 
-### Khắc phục và xác minh
+### Remediation and Verification
 
-- [ ] Đã chọn update, replace, remove, mitigate, accept temporarily hoặc investigate.
-- [ ] Đã review lock file và thay đổi version.
-- [ ] Đã chạy build và regression test liên quan đến luồng xác thực.
-- [ ] Đã kiểm tra negative case như token sai chữ ký/audience, OTP replay và certificate không hợp lệ.
-- [ ] Đã tạo lại SBOM và xác minh artifact sau cập nhật.
-- [ ] Đã ghi owner, hạn xử lý, bằng chứng và residual risk.
-- [ ] Ngoại lệ có ngày hết hạn và điều kiện review lại.
+- [ ] Selected update, replace, remove, mitigate, accept temporarily, or investigate.
+- [ ] Reviewed lock files and version changes.
+- [ ] Ran builds and regression tests covering authentication flows.
+- [ ] Tested negative cases such as invalid token signatures/audiences, OTP replay, and invalid certificates.
+- [ ] Regenerated SBOMs and verified artifacts after updates.
+- [ ] Recorded owner, due date, evidence, and residual risk.
+- [ ] Exceptions have expiration dates and re-review triggers.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-**Câu 1.** Vì sao chỉ đọc manifest dependency trực tiếp chưa đủ để rà soát bảo mật?
+**Question 1.** Why is reading only the direct dependency manifest insufficient for security review?
 
-**Gợi ý:** Thư viện trực tiếp có thể kéo theo dependency bắc cầu; build plugin, container và package hệ điều hành cũng có thể tham gia build hoặc runtime. Cần dependency tree và SBOM phù hợp với artifact.
+**Hint:** Direct libraries pull in transitive dependencies; build plugins, containers, and OS packages can also participate in build or runtime. You need dependency trees and SBOMs matching the artifact.
 
-**Câu 2.** Scanner báo một CVE nghiêm trọng trong dependency. Có thể lập tức kết luận production bị khai thác được không?
+**Question 2.** A scanner reports a critical CVE in a dependency. Can you immediately conclude production is exploitable?
 
-**Gợi ý:** Chưa. Cần xác minh package/version, affected range, artifact có chứa dependency không, mã dễ bị lỗi có reachable không và điều kiện khai thác có tồn tại không. Cũng phải xem xét exposure và biện pháp giảm thiểu.
+**Hint:** Not yet. Verify package/version, affected range, whether the artifact contains the dependency, whether vulnerable code is reachable, and whether preconditions exist. Also assess exposure and mitigations.
 
-**Câu 3.** Dependency locking có chứng minh dependency an toàn không?
+**Question 3.** Does dependency locking prove a dependency is secure?
 
-**Gợi ý:** Không. Locking làm phiên bản được resolve ổn định và tái lập hơn; nó không xác nhận phiên bản đã khóa không có lỗ hổng hoặc nguồn phát hành đáng tin cậy.
+**Hint:** No. Locking makes resolved versions stable and reproducible; it does not confirm a locked version has no vulnerabilities or comes from a trusted publisher.
 
-**Câu 4.** Vì sao build-time dependency vẫn cần được review nếu không được đóng gói vào production?
+**Question 4.** Why must build-time dependencies still be reviewed if they are not packaged into production?
 
-**Gợi ý:** Plugin hoặc công cụ build có thể chạy trong CI, đọc source, signing key, registry credential và secret của pipeline. Nếu bị xâm phạm, nó có thể thay đổi artifact hoặc lấy secret.
+**Hint:** Plugins or build tools can execute in CI and read source code, signing keys, registry credentials, and pipeline secrets. If compromised, they can tamper with artifacts or steal secrets.
 
-**Câu 5.** Một thư viện JWT xác minh chữ ký đúng nhưng ứng dụng không kiểm tra audience. Finding thuộc trách nhiệm của ai?
+**Question 5.** A JWT library verifies signatures properly, but the application fails to check the audience. Who owns the finding?
 
-**Gợi ý:** Cần xem cả API và cách ứng dụng tích hợp. Thư viện cung cấp chức năng xác minh chữ ký không tự bảo đảm toàn bộ policy token. Ứng dụng phải kiểm tra audience và các claim bắt buộc theo resource server.
+**Hint:** Inspect both the API and how the application integrates it. A library providing signature verification does not automatically enforce full token policy. The application must validate audience and mandatory claims per resource server.
 
-**Câu 6.** Vì sao checksum tải cùng artifact từ một registry không đủ để chứng minh artifact đáng tin cậy?
+**Question 6.** Why is a checksum downloaded alongside an artifact from the same registry insufficient to prove the artifact is trustworthy?
 
-**Gợi ý:** Nếu artifact và checksum cùng bị thay thế từ một nguồn đã bị xâm phạm, chúng vẫn khớp nhau. Cần trust root hoặc bằng chứng provenance/chữ ký độc lập theo policy.
+**Hint:** If both the artifact and checksum were replaced at a compromised source, they will still match each other. An independent trust root or provenance/signature proof per policy is required.
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Key Principles to Remember
 
-1. Review dependency phải gắn với artifact và phiên bản thực tế được build hoặc triển khai.
-2. Kiểm tra cả dependency trực tiếp, bắc cầu, build-time, frontend, container và hệ điều hành.
-3. Đánh giá lỗ hổng bằng phiên bản, điều kiện khai thác, reachability, exposure và tác động xác thực.
-4. Một thư viện bảo mật tốt không bù được cách tích hợp sai hoặc cấu hình bỏ qua kiểm tra.
-5. Lock file, SBOM, checksum và provenance giải quyết các câu hỏi khác nhau; không công cụ nào thay thế tất cả.
-6. Rủi ro chuỗi cung ứng có thể xuất hiện qua maintainer, registry, build plugin, CI action hoặc artifact.
-7. Cập nhật phải đi cùng regression test, xác minh artifact và theo dõi sau triển khai.
-8. Ngoại lệ cần owner, bằng chứng, biện pháp giảm thiểu và ngày hết hạn.
+1. Dependency reviews must tie to the actual artifact and version built or deployed.
+2. Inspect direct, transitive, build-time, frontend, container, and OS dependencies.
+3. Assess vulnerabilities by version, exploit preconditions, reachability, exposure, and authentication impact.
+4. A secure library cannot compensate for faulty integration or configurations that bypass checks.
+5. Lock files, SBOMs, checksums, and provenance answer different questions; no single tool replaces all others.
+6. Supply chain risks can emerge through maintainers, registries, build plugins, CI actions, or artifacts.
+7. Updates must include regression testing, artifact verification, and post-deployment monitoring.
+8. Exceptions require owners, evidence, mitigations, and expiration dates.
 
-Dependency review hoàn tất khi nhóm có thể chỉ ra thành phần nào được sử dụng, rủi ro nào ảnh hưởng đến luồng xác thực, quyết định xử lý dựa trên bằng chứng nào và artifact sau xử lý đã được xác minh ra sao.
-
+A dependency review is complete when the team can point to which components are used, which risks affect authentication flows, what evidence supports each treatment decision, and how the updated artifact was verified.

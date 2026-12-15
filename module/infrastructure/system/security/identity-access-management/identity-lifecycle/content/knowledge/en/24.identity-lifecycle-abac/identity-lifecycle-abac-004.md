@@ -1,33 +1,33 @@
-# Action attribute trong ABAC và quản lý vòng đời danh tính IAM
+# Action Attributes in ABAC and IAM Identity Lifecycle Management
 
-## 1. Action attribute là gì?
+## 1. What Is an Action Attribute?
 
-Trong **Attribute-Based Access Control (ABAC)**, quyết định cho phép hoặc từ chối truy cập được tạo từ các **thuộc tính của chủ thể, tài nguyên, hành động và môi trường**, kết hợp với những quy tắc chính sách đã được phê duyệt.
+In **Attribute-Based Access Control (ABAC)**, the decision to permit or deny access is formed from **attributes of the subject, resource, action, and environment**, combined with approved policy rules.
 
-**Action attribute (thuộc tính của hành động)** mô tả **điều mà chủ thể đang yêu cầu hệ thống thực hiện**. Thành phần này giúp bộ kiểm tra quyền phân biệt những yêu cầu nhìn bề ngoài giống nhau nhưng mang ý nghĩa hoặc mức rủi ro rất khác.
+**Action attributes** describe **what the subject is asking the system to perform**. This component enables the authorization checker to distinguish requests that appear similar on the surface yet carry vastly different meanings or risk levels.
 
-Ví dụ, đối với một báo cáo tài chính:
+For example, for a financial report:
 
-- `report:read`: xem nội dung báo cáo.
-- `report:export`: xuất dữ liệu ra tệp.
-- `report:update`: chỉnh sửa nội dung.
-- `report:delete`: xóa báo cáo.
-- `report:approve`: phê duyệt báo cáo.
+- `report:read`: view report contents.
+- `report:export`: export data to a file.
+- `report:update`: edit contents.
+- `report:delete`: delete the report.
+- `report:approve`: approve the report.
 
-Một người được quyền `report:read` **không tự động** có quyền `report:export` hoặc `report:approve`. ABAC xét **action được yêu cầu** cùng những thông tin khác để đưa ra quyết định.
+Someone granted `report:read` does **not automatically** have `report:export` or `report:approve`. ABAC examines the **requested action** alongside other information to make a decision.
 
-Trong module quản lý vòng đời danh tính **Identity and Access Management (IAM)**, action attribute còn được sử dụng khi hệ thống thực hiện thao tác nhạy cảm:
+In the **Identity and Access Management (IAM)** identity lifecycle module, action attributes are also used when the system performs sensitive operations:
 
 - Joiner: `identity:create`, `account:activate`, `role:assign`.
 - Mover: `role:revoke`, `role:assign`, `identity:update_department`.
 - Leaver: `account:disable`, `session:revoke`, `credential:revoke`.
-- Quản trị vận hành: `group:add_member`, `group:remove_member`, `policy:update`.
+- Operational administration: `group:add_member`, `group:remove_member`, `policy:update`.
 
-**Điểm mấu chốt:** action attribute không phải quyền đã có, cũng không phải kết quả thao tác. Nó là **dữ liệu đầu vào được hệ thống diễn giải và bảo vệ** để xác định hành động đang được yêu cầu có được phép thực hiện hay không.
+**Key point:** an action attribute is neither an already-held permission nor the outcome of an operation. It is **input data interpreted and protected by the system** to determine whether the requested action is permitted to execute.
 
-## 2. Vị trí của action attribute trong mô hình ABAC
+## 2. Place of Action Attributes in the ABAC Model
 
-Một yêu cầu truy cập có thể được mô hình hóa:
+An access request can be modeled as:
 
 ```text
 Request = {
@@ -42,16 +42,16 @@ Decision =
   -> PERMIT | DENY | INDETERMINATE | NOT_APPLICABLE
 ```
 
-Bốn nhóm thuộc tính có vai trò khác nhau.
+The four attribute groups play distinct roles.
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Group | Question | Examples |
 |---|---|---|
-| **Subject** | Ai đang yêu cầu? | `identity_id`, vai trò, phòng ban, trạng thái nhân sự, tenant |
-| **Resource / object** | Đối tượng nào bị tác động? | `report_id`, chủ sở hữu, dự án, trạng thái, độ nhạy |
-| **Action** | Muốn làm gì với đối tượng? | `report:read`, `report:export`, `invoice:approve` |
-| **Environment** | Trong điều kiện nào? | Thời gian, mức xác thực, thiết bị, nguồn mạng, tín hiệu rủi ro |
+| **Subject** | Who is requesting? | `identity_id`, roles, department, employment status, tenant |
+| **Resource / object** | Which object is affected? | `report_id`, owner, project, state, sensitivity |
+| **Action** | What do they want to do with the object? | `report:read`, `report:export`, `invoice:approve` |
+| **Environment** | Under what conditions? | Time, authentication level, device, network source, risk signals |
 
-Ví dụ nhân viên An yêu cầu xuất báo cáo P1:
+Example of employee An requesting to export report P1:
 
 ```text
 Subject:
@@ -74,30 +74,30 @@ Environment:
   device_trusted = true
 ```
 
-Dù An là `project_report_viewer` và có thể đọc báo cáo, yêu cầu **xuất dữ liệu** vẫn có thể bị từ chối vì role không có quyền `report:export` hoặc chính sách dữ liệu không cho phép đưa nội dung ra ngoài.
+Even though An is a `project_report_viewer` and can read the report, the **data export** request may still be denied because the role lacks `report:export` or data policies prohibit taking content outside.
 
-### 2.1. Action attribute không đứng một mình
+### 2.1. Action Attributes Do Not Stand Alone
 
-Một action như `delete` không có đầy đủ ý nghĩa nếu không biết **xóa đối tượng gì**. Xóa một nhãn dự án và xóa toàn bộ dự án khác rủi ro, điều kiện phê duyệt và phạm vi ảnh hưởng.
+An action like `delete` lacks full meaning without knowing **what object is being deleted**. Deleting a project tag versus deleting an entire project differ in risk, approval conditions, and blast radius.
 
-Hệ thống cần xác định **hành động đã chuẩn hóa**, loại tài nguyên, phạm vi và những ràng buộc liên quan; không nên chỉ kiểm tra chuỗi `"delete"` mà không biết domain nghiệp vụ.
+The system must identify the **normalized action**, resource type, scope, and related constraints; it should not check only a `"delete"` string without knowing the business domain.
 
-## 3. Phân biệt action, action attribute và permission
+## 3. Distinguishing Action, Action Attribute, and Permission
 
-Ba khái niệm thường bị dùng lẫn lộn.
+Three concepts are frequently conflated.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Action** | Thao tác cụ thể đang được yêu cầu | Phê duyệt hóa đơn 123 |
-| **Action attribute** | Dữ liệu mô tả thao tác đó để policy đánh giá | `action.id=invoice:approve`, `action.scope=single` |
-| **Permission** | Quyền được phép thực hiện một loại thao tác trên phạm vi tài nguyên | `invoice:approve` cho tenant A |
-| **Entitlement** | Quyền hoặc gán quyền đang được hệ thống đích quản lý | Role `finance_approver` tại SaaS |
-| **Role** | Tập trách nhiệm, thường ánh xạ tới nhiều permission | `finance_approver` |
-| **Policy** | Quy tắc quyết định PERMIT/DENY từ các thuộc tính | Chỉ approver không phải người tạo hóa đơn được duyệt |
+| **Action** | The concrete operation being requested | Approving invoice 123 |
+| **Action attribute** | Data describing that operation for policy evaluation | `action.id=invoice:approve`, `action.scope=single` |
+| **Permission** | Allowed ability to perform a type of operation on a resource scope | `invoice:approve` for tenant A |
+| **Entitlement** | Permission or assignment managed by a target system | Role `finance_approver` in SaaS |
+| **Role** | Set of responsibilities, typically mapped to multiple permissions | `finance_approver` |
+| **Policy** | Rule deciding PERMIT/DENY from attributes | Only an approver who did not create the invoice may approve |
 
-Một permission có thể có tên gần giống action ID, nhưng **được cấp permission** vẫn chưa đủ khi ABAC áp dụng thêm các điều kiện về người yêu cầu, hóa đơn cụ thể, môi trường và Separation of Duties (SoD).
+A permission may share a similar name with an action ID, yet **holding a permission** is still insufficient when ABAC enforces further conditions on the requester, specific invoice, environment, and Separation of Duties (SoD).
 
-Ví dụ:
+Example:
 
 ```text
 User has permission: invoice:approve
@@ -112,114 +112,114 @@ Additional constraints:
   user.employment_status == ACTIVE
 ```
 
-Nếu hóa đơn do chính người dùng tạo, quyết định cuối **DENY** dù role đã được cấp quyền `invoice:approve`.
+If the invoice was created by that same user, the final decision is **DENY** even though the role has been granted `invoice:approve`.
 
-## 4. Các thuộc tính action thường gặp
+## 4. Common Action Attributes
 
-Tùy hệ thống, một action có thể được mô tả bởi nhiều trường. **Không có bộ trường duy nhất bắt buộc cho mọi hệ thống ABAC**; đây là một thiết kế tham khảo.
+Depending on the system, an action can be described by many fields. **There is no single mandatory set of fields for all ABAC systems**; this is a reference design.
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 |---|---|---|
-| `action.id` | `report:export` | Định danh hành động nghiệp vụ đã chuẩn hóa |
-| `action.domain` | `report` | Phân vùng nhóm hành động |
-| `action.operation` | `export` | Động từ hoặc loại thao tác |
-| `action.category` | `DATA_EGRESS` | Nhóm kiểm soát rủi ro |
-| `action.scope_type` | `SINGLE_RESOURCE` / `BULK` | Phân biệt thao tác đơn lẻ và hàng loạt |
-| `action.changes_entitlements` | `true` | Đánh dấu hành động có thể thay đổi quyền truy cập |
-| `action.is_privileged` | `true` | Nhận diện thao tác đặc quyền theo phân loại chính sách |
-| `action.requires_approval` | `true` | Thông tin chính sách về điều kiện phê duyệt |
-| `action.is_reversible` | `false` | Hỗ trợ lập kế hoạch kiểm soát thao tác khó đảo ngược |
+| `action.id` | `report:export` | Normalized business action identifier |
+| `action.domain` | `report` | Partitions action groups |
+| `action.operation` | `export` | Verb or operation type |
+| `action.category` | `DATA_EGRESS` | Risk control category |
+| `action.scope_type` | `SINGLE_RESOURCE` / `BULK` | Distinguishes single-item from bulk operations |
+| `action.changes_entitlements` | `true` | Marks actions that can alter access rights |
+| `action.is_privileged` | `true` | Identifies privileged operations per policy classification |
+| `action.requires_approval` | `true` | Policy metadata on approval conditions |
+| `action.is_reversible` | `false` | Assists control planning for hard-to-reverse operations |
 
-**Không phải mọi trường trên đều là dữ kiện do caller quyết định.** Ví dụ `is_privileged`, `requires_approval` và `is_reversible` phải được xác định từ **catalogue/chính sách đáng tin cậy**, không nhận một cờ `false` từ trình duyệt để bỏ qua kiểm soát.
+**Not all of these fields are facts decided by the caller.** For example, `is_privileged`, `requires_approval`, and `is_reversible` must be determined from a **trusted catalogue/policy**, never accepting a `false` flag from the browser to bypass controls.
 
-### 4.1. Action ID là trường cốt lõi
+### 4.1. Action ID Is the Core Field
 
-Một action ID nên:
+An action ID should:
 
-- Có **ý nghĩa nghiệp vụ cụ thể**, chẳng hạn `customer:read` hoặc `account:disable`.
-- Ổn định để dùng trong policy, audit và test.
-- Phân biệt những thao tác có điều kiện quyền khác nhau.
-- Không phụ thuộc hoàn toàn vào tên nút bấm hoặc tên hàm trong code.
-- Được quản lý phiên bản hoặc có quy tắc tương thích khi đổi ý nghĩa.
-- Có người sở hữu chính sách và phạm vi tài nguyên rõ.
+- Carry **specific business meaning**, such as `customer:read` or `account:disable`.
+- Be stable for use in policies, audits, and tests.
+- Distinguish operations that carry different permission conditions.
+- Not depend entirely on UI button names or function names in code.
+- Be versioned or have compatibility rules when meaning changes.
+- Have a clear policy owner and resource scope.
 
-### 4.2. Metadata về rủi ro không thay thế kết quả đánh giá
+### 4.2. Risk Metadata Does Not Replace Evaluation Results
 
-`action.category=PRIVILEGED` có thể làm chính sách yêu cầu MFA mạnh hoặc phê duyệt, nhưng bản thân trường đó **không cho phép thao tác**. Quyết định cuối phải dựa trên **subject, resource, action, environment và các deny rule**.
+`action.category=PRIVILEGED` can prompt policies to require strong MFA or approval, yet that field alone **does not permit the operation**. The final decision must rely on **subject, resource, action, environment, and deny rules**.
 
-## 5. Hành động nghiệp vụ không đồng nghĩa HTTP method
+## 5. Business Actions Are Not Synonymous with HTTP Methods
 
-Sai lầm phổ biến là ánh xạ:
+A common mistake is mapping:
 
 - `GET = read`
 - `POST = create`
 - `PUT/PATCH = update`
 - `DELETE = delete`
 
-Bảng trên chỉ là gợi ý ở mức giao thức HTTP; nó **không đủ để đưa ra quyết định ABAC**.
+This mapping is only an HTTP protocol-level hint; it **is not sufficient for ABAC decisions**.
 
-| API request | HTTP method | Action nghiệp vụ đúng hơn |
+| API Request | HTTP Method | More Accurate Business Action |
 |---|---|---|
 | `GET /reports/42` | GET | `report:read` |
 | `GET /reports/42/export` | GET | `report:export` |
 | `POST /invoices/123/approve` | POST | `invoice:approve` |
 | `POST /accounts/1042/disable` | POST | `account:disable` |
-| `PATCH /scim/v2/Users/1042` với `active=false` | PATCH | `account:disable` hoặc action tương đương |
-| `PATCH /scim/v2/Users/1042` đổi `nickName` | PATCH | `account:update_profile` |
-| `PATCH /scim/v2/Groups/G1` thêm member | PATCH | `group:add_member` |
-| `PATCH /scim/v2/Groups/G1` gỡ member | PATCH | `group:remove_member` |
+| `PATCH /scim/v2/Users/1042` with `active=false` | PATCH | `account:disable` or equivalent action |
+| `PATCH /scim/v2/Users/1042` changing `nickName` | PATCH | `account:update_profile` |
+| `PATCH /scim/v2/Groups/G1` adding member | PATCH | `group:add_member` |
+| `PATCH /scim/v2/Groups/G1` removing member | PATCH | `group:remove_member` |
 | `POST /users/bulk-import` | POST | `identity:bulk_create` |
 | `DELETE /reports/42` | DELETE | `report:delete` |
 
-**Hai yêu cầu cùng HTTP PATCH có thể mang hành động bảo mật trái ngược**: thêm người vào nhóm đặc quyền là **cấp quyền**; gỡ người khỏi nhóm là **thu hồi quyền**. Nếu chỉ kiểm tra `method == PATCH`, hệ thống có thể vô tình cho phép người chỉ được cập nhật hồ sơ tự cấp quyền admin.
+**Two requests using the same HTTP PATCH can carry opposite security actions**: adding someone to a privileged group **grants access**; removing someone from a group **revokes access**. If the system checks only `method == PATCH`, someone authorized only to update profiles could inadvertently grant themselves admin rights.
 
-### 5.1. GET cũng có thể làm lộ dữ liệu
+### 5.1. GET Can Also Expose Data
 
-Một endpoint tải file CSV có thể dùng GET nhưng thực chất thực hiện **data export**. Chính sách có thể yêu cầu role riêng, thiết bị tin cậy hoặc kiểm soát chống rò rỉ. Không được phân loại mọi GET vào nhóm `read_low_risk`.
+A CSV download endpoint may use GET yet actually perform a **data export**. Policies may require a dedicated role, trusted device, or data-leakage controls. Never classify every GET into a `read_low_risk` bucket.
 
-### 5.2. POST không phải lúc nào cũng tạo dữ liệu
+### 5.2. POST Does Not Always Create Data
 
-Nhiều thao tác như **approve, submit, execute, cancel, transfer, restore** được triển khai qua POST. Action attribute cần mô tả **ý nghĩa và tác động**, không chỉ cách API được gọi.
+Many operations such as **approve, submit, execute, cancel, transfer, restore** are implemented via POST. Action attributes must describe **meaning and impact**, not just how the API is invoked.
 
-## 6. Thiết kế action catalogue
+## 6. Designing an Action Catalogue
 
-**Action catalogue** là danh mục những thao tác nghiệp vụ mà hệ thống hỗ trợ và những metadata cần thiết cho authorization.
+An **action catalogue** is the directory of business operations supported by a system and the metadata needed for authorization.
 
-Ví dụ:
+Example:
 
-| Action ID | Ý nghĩa | Mức phân loại | Bảo vệ bổ sung |
+| Action ID | Meaning | Classification | Additional Protections |
 |---|---|---|---|
-| `report:read` | Đọc một báo cáo | READ | Scope dự án và phân loại dữ liệu |
-| `report:export` | Xuất dữ liệu | DATA_EGRESS | Quyền export, giới hạn tenant và môi trường |
-| `invoice:create` | Tạo hóa đơn | WRITE | Role và phạm vi tài chính |
-| `invoice:approve` | Phê duyệt hóa đơn | APPROVAL | SoD, trạng thái hóa đơn, MFA mới khi cần |
-| `identity:update_profile` | Cập nhật trường hồ sơ được phép | IDENTITY_WRITE | Field ownership và audit |
-| `role:assign` | Gán role | ENTITLEMENT_GRANT | Approval, SoD, quyền quản trị role |
-| `role:revoke` | Thu hồi role | ENTITLEMENT_REVOKE | Đúng người, scope và nguồn có thẩm quyền |
-| `account:disable` | Vô hiệu hóa tài khoản | ACCOUNT_CONTROL | Chủ thể/tenant chính xác, sự kiện JML |
-| `policy:modify` | Thay chính sách authorization | SECURITY_ADMIN | Phê duyệt độc lập, audit và đánh giá tác động |
-| `credential:rotate` | Luân chuyển bí mật | CREDENTIAL_CONTROL | Owner, workload impact, secret lifecycle |
+| `report:read` | Read a report | READ | Project scope and data classification |
+| `report:export` | Export data | DATA_EGRESS | Export right, tenant and environment limits |
+| `invoice:create` | Create an invoice | WRITE | Role and financial scope |
+| `invoice:approve` | Approve an invoice | APPROVAL | SoD, invoice state, fresh MFA when needed |
+| `identity:update_profile` | Update permitted profile fields | IDENTITY_WRITE | Field ownership and audit |
+| `role:assign` | Assign a role | ENTITLEMENT_GRANT | Approval, SoD, role governance rights |
+| `role:revoke` | Revoke a role | ENTITLEMENT_REVOKE | Right target, scope, and authoritative basis |
+| `account:disable` | Disable an account | ACCOUNT_CONTROL | Accurate subject/tenant, JML event |
+| `policy:modify` | Change authorization policy | SECURITY_ADMIN | Independent approval, audit, and impact review |
+| `credential:rotate` | Rotate secrets | CREDENTIAL_CONTROL | Owner, workload impact, secret lifecycle |
 
-Các phân loại trên chỉ là **mẫu thiết kế**. Một tổ chức có thể yêu cầu approval khác tùy dữ liệu và hệ thống; không dùng bảng như chính sách sản xuất nếu chưa được thẩm định.
+These classifications are **design patterns** only. Organizations may require different approvals depending on data and systems; do not use the table directly as production policy without validation.
 
-### 6.1. Đặt tên nhất quán
+### 6.1. Consistent Naming
 
-Quy ước `resource:verb` giúp dễ đọc, nhưng phải giải quyết các câu hỏi:
+The `resource:verb` convention aids readability, yet must answer:
 
-- `resource` là loại đối tượng hay một instance cụ thể?
-- `verb` chỉ thao tác thực tế hay gồm nhiều tác dụng phụ?
-- Action có tác dụng thay quyền, thay trạng thái tài khoản hoặc thay dữ liệu?
-- Có yêu cầu scope `tenant/project/environment` không?
-- Những thao tác bulk có ID tách biệt không?
-- Ai phê duyệt việc thêm hoặc thay đổi ý nghĩa action?
+- Is `resource` an object type or a specific instance?
+- Does `verb` denote the actual operation or include multiple side effects?
+- Does the action alter permissions, account states, or data?
+- Is a `tenant/project/environment` scope required?
+- Do bulk operations have separate IDs?
+- Who approves adding or changing an action's meaning?
 
-Không nên đặt tên quá chung như `manage_all`, `update_anything` hoặc `admin` rồi dùng cho nhiều thay đổi nhạy cảm không liên quan.
+Avoid overly generic names like `manage_all`, `update_anything`, or `admin` used across unrelated sensitive changes.
 
-## 7. Nguồn dữ liệu tin cậy cho action attribute
+## 7. Trusted Data Sources for Action Attributes
 
-**Hành động được yêu cầu phải do lớp thực thi phía server suy ra từ endpoint và payload đã được xác minh**, không phải tin một chuỗi `action` do client tự khai báo.
+**The requested action must be derived by the server-side enforcement layer from the verified endpoint and payload**, rather than trusting an `action` string declared by the client.
 
-Ví dụ client gửi:
+For example, client sends:
 
 ```json
 {
@@ -229,32 +229,32 @@ Ví dụ client gửi:
 }
 ```
 
-Nếu backend thực sự duyệt hóa đơn nhưng policy engine nhận `invoice:read` từ client, attacker có thể khai báo action ít rủi ro để được phép. Đây là lỗi **action spoofing**.
+If the backend actually approves the invoice while the policy engine receives `invoice:read` from the client, an attacker can declare a low-risk action to gain permission. This is an **action spoofing** flaw.
 
-### 7.1. Mô hình đúng
+### 7.1. Proper Model
 
-1. Router/server xác định endpoint và hành vi được gọi.
-2. Bộ xử lý nghiệp vụ xác định **operation thực tế** từ request đã parse.
-3. Action ID được lấy từ **action catalogue đáng tin cậy**.
-4. Resource và scope được nạp từ nguồn server-side hoặc kiểm tra ánh xạ.
-5. PEP gửi context đó đến PDP để đánh giá.
-6. Chỉ khi PDP PERMIT và mọi điều kiện thực thi đạt, backend mới thực hiện tác động.
+1. Router/server identifies the invoked endpoint and behavior.
+2. Business handler determines the **actual operation** from the parsed request.
+3. Action ID is obtained from the **trusted action catalogue**.
+4. Resource and scope are loaded from server-side sources or verified mappings.
+5. PEP sends that context to PDP for evaluation.
+6. Only when PDP PERMITS and all enforcement conditions pass does the backend apply the effect.
 
-### 7.2. Khi nào payload làm thay đổi action?
+### 7.2. When Payloads Change the Action
 
-Một API có thể nhận cùng HTTP PATCH nhưng có nhiều loại thay đổi. Server phải **parse và phân loại từng thay đổi**, ví dụ:
+An API can accept the same HTTP PATCH for multiple change types. The server must **parse and classify each change**, for example:
 
 - `active=false` → `account:disable`.
 - `active=true` → `account:activate`.
-- Ghi `department` → `identity:update_department`.
-- Thêm member vào group → `group:add_member`.
-- Gỡ member khỏi group → `group:remove_member`.
+- Writing `department` → `identity:update_department`.
+- Adding group member → `group:add_member`.
+- Removing group member → `group:remove_member`.
 
-Không nên gom tất cả thành `scim:patch` rồi cấp quyền rộng cho connector không cần thiết.
+Avoid collapsing all of them into `scim:patch` and granting unnecessary broad permissions to connectors.
 
-## 8. Chuẩn hóa yêu cầu ABAC
+## 8. Normalizing ABAC Requests
 
-Một request được chuẩn hóa có thể dùng các field có nguồn và ý nghĩa rõ ràng.
+A normalized request can use fields with clear sources and meanings.
 
 ```json
 {
@@ -287,67 +287,67 @@ Một request được chuẩn hóa có thể dùng các field có nguồn và �
 }
 ```
 
-Đây là **schema minh họa cho authorization context**, không phải định dạng chuẩn bắt buộc của XACML hoặc sản phẩm IAM. Các thuộc tính như `roles`, `resource.status`, `action.category`, `authAgeSeconds` phải lấy từ **nguồn đáng tin và có độ mới phù hợp**.
+This is an **illustrative schema for authorization context**, not a mandatory format of XACML or an IAM product. Attributes like `roles`, `resource.status`, `action.category`, `authAgeSeconds` must come from **trusted sources with appropriate freshness**.
 
-### 8.1. Thiết kế kiểu dữ liệu
+### 8.1. Data Type Design
 
-Nên dùng kiểu dữ liệu có thể kiểm tra:
+Use verifiable data types:
 
-- Action ID: mã từ danh mục cho phép.
-- Operation/category: enum có schema rõ.
-- Bulk count: số nguyên không âm.
-- Scope: ID tài nguyên/tenant, không chỉ tên hiển thị.
-- Risk metadata: phân loại từ policy/catalogue phía server.
-- Time: timestamp có timezone, không so sánh chuỗi mơ hồ.
-- Boolean: kiểu boolean thật, không dùng chuỗi `"false"`.
+- Action ID: code from an allowed catalogue.
+- Operation/category: enum with an explicit schema.
+- Bulk count: non-negative integer.
+- Scope: resource/tenant IDs, not display names alone.
+- Risk metadata: server-side classification from policy/catalogue.
+- Time: timezone-aware timestamps, not ambiguous string comparisons.
+- Boolean: true boolean type, not `"false"` strings.
 
-**Đồng nhất kiểu dữ liệu và ngữ nghĩa** giúp tránh tình huống một dịch vụ hiểu `"approve"` khác dịch vụ còn lại.
+**Consistent types and semantics** prevent situations where one service interprets `"approve"` differently from another.
 
-## 9. PEP, PDP, PIP và PAP xử lý action attribute
+## 9. PEP, PDP, PIP, and PAP Handling Action Attributes
 
-Một kiến trúc authorization thường phân chia:
+An authorization architecture typically separates:
 
-- **PEP (Policy Enforcement Point):** chặn request và chỉ thực thi khi được cho phép.
-- **PDP (Policy Decision Point):** đánh giá chính sách, trả quyết định.
-- **PIP (Policy Information Point):** cung cấp thuộc tính như user status, resource owner, session assurance.
-- **PAP (Policy Administration Point):** quản lý chính sách và action catalogue.
+- **PEP (Policy Enforcement Point):** intercepts requests and executes only when permitted.
+- **PDP (Policy Decision Point):** evaluates policies and returns decisions.
+- **PIP (Policy Information Point):** supplies attributes such as user status, resource owner, session assurance.
+- **PAP (Policy Administration Point):** manages policies and the action catalogue.
 
 ```mermaid
 flowchart TD
-    C["Client gọi API"] --> PEP["PEP: xác định action thật, subject và resource"]
+    C["Client calls API"] --> PEP["PEP: identify real action, subject, and resource"]
     PEP --> PIP["PIP: HR/IAM, resource store, IdP context"]
     PIP --> PDP["PDP: policy + action catalogue"]
     PEP --> PDP
-    PAP["PAP: quản lý policy, SoD, version"] --> PDP
+    PAP["PAP: manage policy, SoD, version"] --> PDP
     PDP --> D{"Decision"}
-    D -->|"PERMIT và obligations đạt"| EXE["Thực hiện đúng action được duyệt"]
-    D -->|"DENY / INDETERMINATE / không áp dụng"| STOP["Chặn, xử lý lỗi an toàn"]
-    EXE --> LOG["Audit action và resource đã tác động"]
+    D -->|"PERMIT and obligations met"| EXE["Perform exact approved action"]
+    D -->|"DENY / INDETERMINATE / not applicable"| STOP["Block, handle error safely"]
+    EXE --> LOG["Audit affected action and resource"]
     STOP --> LOG
 ```
 
-### 9.1. Không bỏ PEP ở các đường khác nhau
+### 9.1. Do Not Omit PEPs on Alternate Paths
 
-Nếu UI đã ẩn nút `Approve` nhưng API không kiểm tra `invoice:approve`, người dùng có thể gọi API trực tiếp. PEP phải tồn tại ở **điểm tác động**:
+If the UI hides the `Approve` button yet the API does not check `invoice:approve`, users can invoke the API directly. PEPs must exist at **points of effect**:
 
-- HTTP controller / service.
-- GraphQL mutation và field resolver nhạy cảm.
-- gRPC endpoint.
-- Message consumer.
-- Batch job và scheduled task.
-- Admin console và CLI.
+- HTTP controllers / services.
+- GraphQL mutations and sensitive field resolvers.
+- gRPC endpoints.
+- Message consumers.
+- Batch jobs and scheduled tasks.
+- Admin consoles and CLIs.
 
-Một hệ thống có nhiều giao diện vẫn cần **cùng semantics hành động**, dù công nghệ PEP khác nhau.
+A system with multiple interfaces still needs **consistent action semantics**, even if PEP technologies differ.
 
-### 9.2. PDP không tự thực hiện action
+### 9.2. The PDP Does Not Execute Actions Directly
 
-PDP trả **quyết định và có thể kèm obligations/advice** theo khả năng engine. PEP hoặc thành phần liên quan phải thực thi obligations theo policy, ví dụ ghi audit bổ sung hay yêu cầu xác thực lại. Không được coi `PERMIT` là đủ nếu một obligation bắt buộc chưa được thực hiện.
+The PDP returns a **decision and potentially obligations/advice** depending on engine capabilities. The PEP or related components must enforce policy obligations, such as extra audit logging or requiring re-authentication. Never treat `PERMIT` as sufficient if a mandatory obligation has not been fulfilled.
 
-## 10. Mô hình chính sách: action kết hợp nhiều thuộc tính
+## 10. Policy Modeling: Combining Actions with Multiple Attributes
 
-Một chính sách ABAC thường dùng action làm điều kiện chính rồi bổ sung các thuộc tính khác.
+An ABAC policy typically uses the action as a primary condition and adds further attributes.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ```text
 PERMIT report:read IF
@@ -367,11 +367,11 @@ PERMIT report:export IF
 DENY OTHERWISE
 ```
 
-**`report:export` cần chính sách riêng** dù cùng tài nguyên và người dùng. Mục tiêu không phải phân biệt action chỉ bằng chuỗi, mà là **gắn đúng điều kiện với tác động thực tế**.
+**`report:export` needs its own policy** even with the same resource and user. The goal is not merely distinguishing actions by string, but **binding the right conditions to the actual impact**.
 
-### 10.1. Deny rule ưu tiên cho hành động nguy hiểm
+### 10.1. High-Priority Deny Rules for Dangerous Actions
 
-Ví dụ:
+Example:
 
 ```text
 DENY IF subject.status IN {TERMINATED, SUSPENDED}
@@ -383,90 +383,90 @@ DENY IF action.changes_entitlements == true
     AND subject.tenant_id != resource.tenant_id
 ```
 
-Cách kết hợp nhiều policy cần có **combining algorithm** rõ ràng (deny-overrides, permit-overrides, first-applicable hoặc cách khác nếu engine hỗ trợ). Không được tự giả định mọi ABAC engine sẽ kết hợp quyết định theo cùng một mặc định.
+Combining multiple policies requires an explicit **combining algorithm** (deny-overrides, permit-overrides, first-applicable, or others if supported by the engine). Never assume every ABAC engine combines decisions with the same default.
 
-### 10.2. Missing attribute phải được xử lý an toàn
+### 10.2. Missing Attributes Must Be Handled Safely
 
-Nếu thiếu `resource.created_by` trong yêu cầu duyệt hóa đơn, hệ thống không nên mặc nhiên hiểu người tạo khác người duyệt. Thiếu thuộc tính quyết định có thể dẫn tới **INDETERMINATE** hoặc từ chối theo chiến lược fail-closed; cần ghi lỗi thuộc tính và sửa nguồn, không cấp quyền để tránh ảnh hưởng trải nghiệm.
+If `resource.created_by` is missing in an invoice approval request, the system must not assume the creator differs from the approver. Missing decisive attributes can result in **INDETERMINATE** or denial under fail-closed strategy; log attribute errors and fix the source rather than granting access to avoid impacting UX.
 
-## 11. Action attribute trong chính sách XACML
+## 11. Action Attributes in XACML Policies
 
-**XACML (eXtensible Access Control Markup Language)** là một mô hình/ngôn ngữ chính sách ABAC tiêu biểu. XACML phân loại thuộc tính thành các category, trong đó có **subject, resource, action, environment**.
+**XACML (eXtensible Access Control Markup Language)** is a prominent ABAC policy model/language. XACML groups attributes into categories, including **subject, resource, action, environment**.
 
-Ví dụ các định danh thường gặp trong XACML:
+Common XACML identifier examples:
 
 - Action category: `urn:oasis:names:tc:xacml:3.0:attribute-category:action`.
 - Action ID attribute: `urn:oasis:names:tc:xacml:1.0:action:action-id`.
 
-Một yêu cầu XACML có thể mang giá trị action ID như `invoice:approve` để PDP so với policy. Tên action và các thuộc tính tùy chỉnh còn lại phải tuân thủ hợp đồng của hệ thống.
+An XACML request can carry an action ID value such as `invoice:approve` for the PDP to compare against policies. Action names and remaining custom attributes must adhere to the system contract.
 
-**Lưu ý:** đây là **ví dụ về cấu trúc và định danh**, không có nghĩa mọi engine ABAC đều phải dùng XACML hoặc toàn bộ thuộc tính action là chuẩn XACML định sẵn.
+**Note:** these are **examples of structure and identifiers**, not a requirement that every ABAC engine use XACML or that all action attributes are predefined in XACML.
 
-### 11.1. Không nhầm XACML với OAuth scope
+### 11.1. Do Not Confuse XACML with OAuth Scope
 
-Một OAuth access token có thể mang `scope=report.read`. Scope này là tín hiệu ủy quyền thuộc **hợp đồng token/API**, không thay thế quyết định ABAC cho từng resource/action. API vẫn phải kiểm tra action thực tế, audience, tenant, resource owner và các chính sách khác.
+An OAuth access token can carry `scope=report.read`. That scope is an authorization signal under the **token/API contract**, not a substitute for per-resource/action ABAC decisions. The API still must check the actual action, audience, tenant, resource owner, and other policies.
 
-## 12. Action và CRUD: một điểm khởi đầu, không phải mô hình đầy đủ
+## 12. Actions and CRUD: A Starting Point, Not a Complete Model
 
-Phân loại CRUD có ích cho thao tác dữ liệu đơn giản:
+CRUD classification is useful for simple data operations:
 
-| CRUD | Action ID minh họa |
+| CRUD | Illustrative Action ID |
 |---|---|
 | Create | `document:create` |
 | Read | `document:read` |
 | Update | `document:update` |
 | Delete | `document:delete` |
 
-Nhưng nhiều thao tác nghiệp vụ **không thể gom an toàn vào CRUD**:
+However, many business operations **cannot be safely collapsed into CRUD**:
 
-- `invoice:approve`: phê duyệt có trách nhiệm và SoD.
-- `payment:execute`: thực hiện thanh toán.
-- `report:export`: đưa dữ liệu ra ngoài.
-- `user:impersonate`: tác động bảo mật đặc biệt.
-- `policy:publish`: thay cách kiểm tra quyền của nhiều người.
-- `role:assign`: cấp thêm khả năng truy cập.
-- `token:revoke`: vô hiệu hóa một credential.
-- `account:reactivate`: mở lại truy cập sau khóa.
+- `invoice:approve`: approval carrying accountability and SoD.
+- `payment:execute`: executing payment.
+- `report:export`: moving data outside.
+- `user:impersonate`: special security impact.
+- `policy:publish`: alters how many people's permissions are checked.
+- `role:assign`: grants additional access capability.
+- `token:revoke`: invalidates a credential.
+- `account:reactivate`: reopens access after lockout.
 
-Hai thao tác cùng `UPDATE` có thể đòi policy khác nhau, vì vậy action attribute cần **mang ý nghĩa nghiệp vụ** đủ chi tiết.
+Two operations both labeled `UPDATE` can demand different policies, so action attributes must **carry sufficient business specificity**.
 
-## 13. Action attribute và rủi ro thao tác
+## 13. Action Attributes and Operational Risk
 
-Một hành động có thể được phân loại theo tác động để lựa chọn lớp bảo vệ:
+Actions can be classified by impact to select appropriate protective layers:
 
-| Loại tác động | Ví dụ | Kiểm soát điển hình |
+| Impact Type | Example | Typical Controls |
 |---|---|---|
-| **Read thông thường** | Đọc hướng dẫn nội bộ | Quyền đọc + tenant |
-| **Read nhạy cảm** | Xem dữ liệu cá nhân | Quyền dữ liệu, phân loại, audit |
-| **Data egress** | Export tập dữ liệu khách hàng | Quyền export riêng, hạn mức, thiết bị phù hợp |
-| **Modification** | Chỉnh một bản ghi | Role chỉnh sửa, ownership, trạng thái |
-| **Business approval** | Duyệt thanh toán | SoD, approval limits, authentication freshness |
-| **Entitlement grant** | Cấp role quản trị | Phê duyệt, SoD, PAM/JIT, audit |
-| **Entitlement revoke** | Gỡ role | Xác minh đúng subject/target và căn cứ |
-| **Security configuration** | Đổi policy ABAC | Quyền đặc quyền, peer review, change control |
-| **Destructive/bulk** | Xóa nhiều tài khoản | Dry-run, giới hạn quy mô, phê duyệt bổ sung |
+| **Standard Read** | Reading internal guidelines | Read permission + tenant |
+| **Sensitive Read** | Viewing personal data | Data permission, classification, audit |
+| **Data egress** | Exporting customer dataset | Separate export right, quotas, compliant device |
+| **Modification** | Editing a record | Edit role, ownership, state |
+| **Business approval** | Approving payment | SoD, approval limits, authentication freshness |
+| **Entitlement grant** | Granting admin role | Approval, SoD, PAM/JIT, audit |
+| **Entitlement revoke** | Removing role | Verify right subject/target and basis |
+| **Security configuration** | Changing ABAC policy | Privileged permission, peer review, change control |
+| **Destructive/bulk** | Deleting many accounts | Dry-run, scale limit, extra approval |
 
-### 13.1. Phân loại rủi ro phải do hệ thống kiểm soát
+### 13.1. Risk Classification Must Be System-Controlled
 
-Không cho client tự gửi `action.risk_level="LOW"` và được PDP tin tưởng. Giá trị rủi ro có thể được **PAP/action catalogue** xác định cùng các thông tin khác như giá trị giao dịch, độ nhạy tài nguyên, số đối tượng trong batch.
+Do not let clients send `action.risk_level="LOW"` and have the PDP trust it. Risk values can be set by the **PAP/action catalogue** combined with transaction value, resource sensitivity, and batch object count.
 
-### 13.2. Mức xác thực là thuộc tính môi trường hoặc phiên
+### 13.2. Authentication Level Is an Environment or Session Attribute
 
-Nếu `invoice:approve` cần MFA mạnh và xác thực gần đây, policy có thể so sánh:
+If `invoice:approve` requires strong MFA and recent authentication, policy can compare:
 
-- Action yêu cầu: `invoice:approve`.
-- Điều kiện đăng nhập: `environment.authentication_assurance`.
-- Tuổi xác thực: `environment.auth_age_seconds`.
+- Requested action: `invoice:approve`.
+- Login condition: `environment.authentication_assurance`.
+- Authentication age: `environment.auth_age_seconds`.
 
-**Không nên biến “đã đăng ký MFA” thành bằng chứng rằng lần xác thực hiện tại đạt mức yêu cầu.** IdP cần cung cấp kết quả xác thực đáng tin và còn hiệu lực.
+**Do not treat “MFA enrolled” as proof that the current authentication meets the required level.** The IdP must provide a trusted and still-valid authentication outcome.
 
-## 14. Action attribute và Separation of Duties
+## 14. Action Attributes and Separation of Duties
 
-**Separation of Duties (SoD)** ngăn một người thực hiện trọn một chuỗi hành động nhạy cảm mà không có kiểm soát độc lập.
+**Separation of Duties (SoD)** prevents one person from executing an entire sensitive chain of actions without independent oversight.
 
-### 14.1. Ví dụ tạo và duyệt hóa đơn
+### 14.1. Creating and Approving an Invoice Example
 
-Giả sử Mai có role `invoice_approver`. Yêu cầu:
+Suppose Mai holds the `invoice_approver` role. Request:
 
 ```text
 subject.id = I-1042
@@ -484,38 +484,38 @@ DENY IF
     AND resource.created_by == subject.id
 ```
 
-Dù Mai có role duyệt, **không được duyệt chính hóa đơn mình tạo**.
+Even though Mai has the approver role, she **must not approve the very invoice she created**.
 
-### 14.2. Static và Dynamic SoD
+### 14.2. Static and Dynamic SoD
 
-- **Static SoD (SSD):** ngăn một chủ thể được gán đồng thời các role xung đột.
-- **Dynamic SoD (DSD):** ngăn kích hoạt đồng thời role xung đột khi nền tảng hỗ trợ.
-- **Transaction-level SoD:** so sánh **action đang yêu cầu** với lịch sử/thuộc tính của tài nguyên cụ thể.
+- **Static SoD (SSD):** prevents a subject from being assigned conflicting roles simultaneously.
+- **Dynamic SoD (DSD):** prevents activating conflicting roles simultaneously where the platform supports it.
+- **Transaction-level SoD:** compares the **requested action** against history/attributes of the specific resource.
 
-Action attribute đặc biệt hữu ích trong transaction-level SoD vì **tạo, sửa, duyệt, giải ngân và hủy** là các hành động riêng, cần đối chiếu người thực hiện ở các bước.
+Action attributes are especially valuable in transaction-level SoD because **create, edit, approve, disburse, and cancel** are distinct actions requiring actor comparison across steps.
 
-### 14.3. Không chỉ kiểm tra role trong JWT
+### 14.3. Do Not Check Only Roles in a JWT
 
-Một token có role `invoice_approver` không tự chứa lịch sử ai tạo hóa đơn 123. PEP/PDP phải đọc thuộc tính tài nguyên đáng tin để áp dụng SoD, không suy đoán theo role.
+A token containing the `invoice_approver` role does not carry the history of who created invoice 123. PEP/PDP must read trusted resource attributes to enforce SoD rather than guessing from roles.
 
-## 15. Action attribute khi xử lý trường dữ liệu
+## 15. Action Attributes When Handling Data Fields
 
-Một API `PATCH /users/{id}` có thể thay nhiều field, nhưng **không nên cấp quyền cập nhật mọi field** chỉ vì có permission `user:update`.
+A `PATCH /users/{id}` API may modify multiple fields, yet **must not grant permission to update every field** solely due to holding `user:update`.
 
-Ví dụ:
+Examples:
 
-| Field cần đổi | Action nghiệp vụ | Chủ thể có thể được phép |
+| Field to Change | Business Action | Subjects Potentially Permitted |
 |---|---|---|
-| Tên hiển thị | `profile:update_display_name` | Người dùng hoặc admin phù hợp |
-| Phòng ban | `identity:update_department` | Luồng đồng bộ HR/IAM được ủy quyền |
-| Trạng thái active | `account:activate` / `account:disable` | IAM lifecycle hoặc admin được cấp quyền |
-| Manager | `identity:update_manager` | Nguồn HR/ủy quyền tương ứng |
-| Nhóm admin | `group:add_privileged_member` | Quản trị danh tính đặc quyền, có approval |
-| MFA recovery method | `authenticator:update_recovery` | Luồng account recovery đủ tin cậy |
+| Display name | `profile:update_display_name` | User or appropriate admin |
+| Department | `identity:update_department` | Authorized HR/IAM sync workflow |
+| Active status | `account:activate` / `account:disable` | IAM lifecycle or authorized admin |
+| Manager | `identity:update_manager` | Corresponding HR/delegated source |
+| Admin group | `group:add_privileged_member` | Privileged identity admin, with approval |
+| MFA recovery method | `authenticator:update_recovery` | Sufficiently trusted account recovery flow |
 
-### 15.1. Bảo vệ chống mass assignment
+### 15.1. Protecting Against Mass Assignment
 
-Nếu một endpoint tự động ghi mọi field JSON vào entity mà không kiểm tra quyền **theo từng hành động/thuộc tính**, client có thể gửi:
+If an endpoint automatically writes every JSON field onto an entity without **per-action/attribute** authorization checks, a client could send:
 
 ```json
 {
@@ -525,26 +525,26 @@ Nếu một endpoint tự động ghi mọi field JSON vào entity mà không ki
 }
 ```
 
-Hệ thống phải **allowlist những field được phép chỉnh**, xác định action thực tế của từng field nhạy cảm và đánh giá policy tương ứng. Không cho một `profile:update` trở thành quyền `account:activate` hoặc `role:assign`.
+The system must **allowlist editable fields**, determine the actual action for each sensitive field, and evaluate corresponding policies. Never let `profile:update` become `account:activate` or `role:assign`.
 
-## 16. Action attribute trong Joiner lifecycle
+## 16. Action Attributes in the Joiner Lifecycle
 
-**Joiner** gồm nhiều hành động cần phân biệt thay vì một quyền chung `manage_identity`.
+**Joiner** involves multiple actions to distinguish instead of one generic `manage_identity` permission.
 
-| Bước Joiner | Action | Điều kiện điển hình |
+| Joiner Step | Action | Typical Conditions |
 |---|---|---|
-| Tiếp nhận hồ sơ | `identity:create_record` | Nguồn HRIS/VMS đáng tin |
-| Liên kết tài khoản | `account:link` | Identity proofing và mapping chắc chắn |
-| Tạo tài khoản ứng dụng | `account:provision` | Có quan hệ và phạm vi được phê duyệt |
-| Kích hoạt đăng nhập | `account:activate` | Đến ngày hiệu lực, đủ MFA/policy |
-| Gán vai trò nền | `role:assign` | RBAC/ABAC, least privilege, SoD |
-| Thêm nhóm | `group:add_member` | Nhóm đúng tenant và entitlement hợp lệ |
+| Record intake | `identity:create_record` | Trusted HRIS/VMS source |
+| Account linking | `account:link` | Solid identity proofing and mapping |
+| Application account creation | `account:provision` | Approved relationship and scope |
+| Login activation | `account:activate` | Effective date reached, MFA/policy met |
+| Baseline role assignment | `role:assign` | RBAC/ABAC, least privilege, SoD |
+| Group addition | `group:add_member` | Group matches tenant and valid entitlement |
 
-### 16.1. Ví dụ Joiner
+### 16.1. Joiner Example
 
-Linh được tuyển vào dự án P1 với ngày bắt đầu 01/12. Trước ngày đó, IAM có thể được cho phép `account:provision` để chuẩn bị tài khoản nhưng **không được `account:activate` hoặc `group:add_member` vào nhóm có quyền dữ liệu** nếu chính sách chỉ cho phép sau ngày hiệu lực.
+Linh is hired for project P1 starting 01/12. Before that date, IAM may be allowed `account:provision` to prepare accounts yet **must not `account:activate` or `group:add_member` into data-bearing groups** if policy permits access only after the effective date.
 
-Một policy có thể viết:
+A policy might be written as:
 
 ```text
 PERMIT account:provision IF
@@ -558,95 +558,95 @@ PERMIT account:activate IF
     AND required_security_controls == SATISFIED
 ```
 
-Các trường ở đây minh họa, không phải API chuẩn. **Action làm rõ sự khác biệt giữa “tạo trước” và “cho phép truy cập”.**
+These fields are illustrative, not a standard API. **Actions clarify the difference between “pre-create” and “permit access.”**
 
-### 16.2. Không coi hệ thống gửi sự kiện luôn được quyền thực hiện mọi action
+### 16.2. Do Not Assume Event-Sending Systems Can Execute All Actions
 
-Một HRIS có thể có thẩm quyền phát **sự kiện tuyển dụng**, nhưng không tự được gọi endpoint cấp `production_admin`. IAM/IGA phải đánh giá quyền của connector và các điều kiện approval riêng cho action cấp role.
+An HRIS may have authority to emit **hiring events**, yet must not automatically be permitted to call endpoints granting `production_admin`. IAM/IGA must evaluate connector permissions and separate approval conditions for role-granting actions.
 
-## 17. Action attribute trong Mover lifecycle
+## 17. Action Attributes in the Mover Lifecycle
 
-**Mover** là lúc một người chuyển vai trò, phòng ban, dự án hoặc phạm vi trách nhiệm. Action attribute giúp phân biệt **thay thuộc tính** với **cấp** và **thu hồi** quyền.
+**Mover** is when someone changes role, department, project, or scope of responsibility. Action attributes distinguish **attribute changes** from **granting** and **revoking** permissions.
 
-Ví dụ một nhân viên chuyển P1 → P2:
+Example of an employee transferring P1 → P2:
 
-1. `identity:update_assignment`: cập nhật assignment hợp lệ.
-2. `role:revoke`: thu hồi role P1 không còn căn cứ.
-3. `group:remove_member`: gỡ membership P1.
-4. `role:assign`: cấp role P2 đã được phê duyệt.
-5. `group:add_member`: đồng bộ membership P2.
-6. `session:reassess`: đánh giá phiên/claim cũ khi cần.
+1. `identity:update_assignment`: update valid assignment.
+2. `role:revoke`: revoke P1 roles no longer justified.
+3. `group:remove_member`: remove P1 membership.
+4. `role:assign`: assign approved P2 roles.
+5. `group:add_member`: sync P2 membership.
+6. `session:reassess`: evaluate old sessions/claims as needed.
 
-### 17.1. Chặn privilege creep
+### 17.1. Preventing Privilege Creep
 
-Nếu workflow chỉ cho `role:assign` mà không xử lý `role:revoke`, người dùng có thể tích lũy quyền từ nhiều vị trí công việc. IAM nên tính **desired state** rồi lập các action cụ thể để **gỡ quyền cũ không còn căn cứ** và cấp quyền mới đúng thời điểm.
+If a workflow permits only `role:assign` without processing `role:revoke`, users can accumulate rights across multiple job positions. IAM should compute **desired state** and emit specific actions to **remove unjustified old permissions** and grant new ones at the right time.
 
-### 17.2. Quyền xung đột và thứ tự thao tác
+### 17.2. Conflicting Permissions and Execution Order
 
-Nếu người chuyển bộ phận cần gỡ role `invoice_creator` trước khi nhận `invoice_approver`, SoD có thể yêu cầu **đảm bảo revoke trước grant**. Những action này thường được thực thi qua các API khác nhau, nên cần quản lý trạng thái và xác minh từng đích.
+If a department transferee must have `invoice_creator` removed before receiving `invoice_approver`, SoD may require **ensuring revoke precedes grant**. These actions often execute via different APIs, requiring state management and per-target verification.
 
-### 17.3. Không sửa quyền dựa trên sự kiện cũ
+### 17.3. Do Not Modify Permissions Based on Stale Events
 
-Một yêu cầu `group:add_member` do Mover lần trước tạo ra có thể được retry sau khi nhân viên đã chuyển sang nhóm khác hoặc trở thành Leaver. Trước khi thực thi, kiểm tra phiên bản HR/policy và desired access hiện hành; đánh dấu job cũ `SUPERSEDED` nếu không còn hợp lệ.
+A `group:add_member` request created by a previous Mover might be retried after the employee already moved to another group or became a Leaver. Before executing, check HR/policy version and current desired access; mark obsolete jobs `SUPERSEDED` if no longer valid.
 
-## 18. Action attribute trong Leaver lifecycle
+## 18. Action Attributes in the Leaver Lifecycle
 
-**Leaver** yêu cầu thu hồi nhiều đường truy cập, mỗi đường có action và quyền quản trị khác nhau.
+**Leaver** requires revoking multiple access paths, each with distinct actions and governance rights.
 
-| Hành động | Đích | Rủi ro nếu bị bỏ sót |
+| Action | Target | Risk If Missed |
 |---|---|---|
-| `account:disable` | IdP hoặc account ứng dụng | Tài khoản còn đăng nhập được |
-| `session:revoke` | IdP và ứng dụng hỗ trợ | Phiên cũ tiếp tục được dùng |
-| `token:revoke` | Authorization server/ứng dụng | Refresh/API token còn hiệu lực |
-| `group:remove_member` | Directory/SCIM Group | Người nghỉ còn membership |
-| `role:revoke` | IGA/SaaS | Quyền trực tiếp vẫn tồn tại |
-| `credential:revoke` | Vault/PAM/ứng dụng | PAT/SSH key/secret cá nhân còn hoạt động |
-| `account:delete` | Hệ thống đích | Hành động hủy dữ liệu, cần policy lưu giữ riêng |
+| `account:disable` | IdP or app account | Account can still sign in |
+| `session:revoke` | IdP and supporting apps | Old sessions continue to be used |
+| `token:revoke` | Authorization server/app | Refresh/API tokens remain valid |
+| `group:remove_member` | Directory/SCIM Group | Departed user keeps membership |
+| `role:revoke` | IGA/SaaS | Direct permissions still exist |
+| `credential:revoke` | Vault/PAM/app | Personal PATs/SSH keys/secrets still work |
+| `account:delete` | Target system | Data-destructive action, needs separate retention policy |
 
-### 18.1. Disable khác delete
+### 18.1. Disable Differs from Delete
 
-`account:disable` thường để **chặn truy cập**; `account:delete` là hành động phá hủy tài nguyên, có thể tác động dữ liệu, pháp lý, audit và các đối tượng liên quan. Không dùng chung action ID `account:remove` cho cả hai nếu chính sách quản trị khác nhau.
+`account:disable` is normally to **block access**; `account:delete` is a resource-destructive action that can impact data, legal compliance, audits, and linked objects. Do not reuse a shared action ID `account:remove` for both when governance policies differ.
 
-### 18.2. Action thu hồi cũng cần authorization
+### 18.2. Revocation Actions Also Require Authorization
 
-Chỉ vì `role:revoke` hướng đến giảm quyền không có nghĩa **mọi caller đều được tự thu hồi role của bất kỳ ai**. Một kẻ tấn công có thể lạm dụng API thu hồi để gây gián đoạn dịch vụ hoặc vô hiệu hóa tài khoản quản trị.
+Just because `role:revoke` aims to reduce access does not mean **any caller should be allowed to revoke anyone's roles**. An attacker could abuse revocation APIs to cause service disruption or disable admin accounts.
 
-Hệ thống phải kiểm tra:
+The system must verify:
 
-- Caller có thẩm quyền thay đúng target không?
-- Target account có liên kết chính xác với danh tính được yêu cầu không?
-- Có quan hệ khác còn hiệu lực cần giữ quyền không?
-- Role/nhóm có thuộc phạm vi quản trị của workflow không?
-- Có đang tác động tài khoản máy/break-glass hoặc nhóm dùng chung không?
+- Does the caller have authority to change that exact target?
+- Is the target account accurately linked to the requested identity?
+- Are other active relationships present that must retain the permission?
+- Does the role/group fall within the workflow's management scope?
+- Is a machine/break-glass account or shared group being impacted?
 
-### 18.3. Trạng thái thực tế vẫn là tiêu chuẩn cuối
+### 18.3. Actual State Remains the Final Standard
 
-Gửi `account:disable` thành công không chứng minh mọi phiên và token ứng dụng mất hiệu lực. IAM cần theo dõi từng action và **readback/reconciliation** cho hệ thống đích.
+Sending `account:disable` successfully does not prove all application sessions and tokens have been invalidated. IAM must track each action and perform **readback/reconciliation** on target systems.
 
-## 19. IdP, SSO, SCIM và action attribute
+## 19. IdP, SSO, SCIM, and Action Attributes
 
-Các thành phần IAM có ranh giới chức năng khác nhau:
+IAM components have distinct functional boundaries:
 
-| Thành phần | Liên hệ với action |
+| Component | Relation to Actions |
 |---|---|
-| **IdP** | Xác thực người yêu cầu, cung cấp session/assurance; có API quản trị account |
-| **SSO/OIDC/SAML** | Truyền kết quả xác thực đến ứng dụng; không tự quyết mọi action nghiệp vụ |
-| **SCIM** | Gửi thao tác tạo, cập nhật, disable user/group; cần phân biệt tác động của PATCH |
-| **IGA** | Đánh giá yêu cầu cấp/thu hồi, approval, SoD, JML |
-| **RBAC** | Cung cấp permission ứng viên dựa trên role |
-| **ABAC** | Kết hợp action với subject/resource/environment để ra quyết định |
-| **Ứng dụng đích** | Thực thi action và kiểm tra quyền trên tài nguyên thật |
-| **Audit/Reconciliation** | Truy vết action được yêu cầu, đã thực hiện và trạng thái hiệu lực |
+| **IdP** | Authenticates requester, supplies session/assurance; has account management APIs |
+| **SSO/OIDC/SAML** | Conveys authentication results to apps; does not independently decide all business actions |
+| **SCIM** | Sends user/group create, update, disable operations; PATCH impacts must be distinguished |
+| **IGA** | Evaluates grant/revoke requests, approvals, SoD, JML |
+| **RBAC** | Supplies candidate permissions based on roles |
+| **ABAC** | Combines action with subject/resource/environment to make decisions |
+| **Target application** | Executes actions and checks permissions on real resources |
+| **Audit/Reconciliation** | Traces requested actions, executed actions, and effective states |
 
-### 19.1. OIDC ID token không phải action permission
+### 19.1. OIDC ID Token Is Not an Action Permission
 
-ID token thường dùng để truyền kết quả xác thực danh tính đến OIDC client. Không dùng một ID token có chữ ký hợp lệ làm lý do bỏ qua authorization cho `invoice:approve` hoặc `role:assign`.
+An ID token normally conveys identity authentication results to an OIDC client. Never use a validly signed ID token as a reason to skip authorization for `invoice:approve` or `role:assign`.
 
-Nếu API dùng OAuth access token, nó cần xác minh **issuer, audience, scope, thời hạn và điều kiện tin cậy**, rồi kiểm tra action thực tế trên resource cụ thể theo policy. Scope tổng quát không tự đảm bảo permission theo đối tượng.
+If an API uses OAuth access tokens, it must verify **issuer, audience, scope, expiration, and trust conditions**, then check the real action on the specific resource per policy. Broad scopes do not automatically guarantee per-object permissions.
 
-### 19.2. Phân biệt các SCIM PATCH operation
+### 19.2. Distinguishing SCIM PATCH Operations
 
-Một request SCIM PATCH có thể chứa nhiều thao tác:
+A SCIM PATCH request can include multiple operations:
 
 ```json
 {
@@ -658,23 +658,23 @@ Một request SCIM PATCH có thể chứa nhiều thao tác:
 }
 ```
 
-Client đang yêu cầu **hai hành động logic** khác loại (`account:disable` và cập nhật hồ sơ). Gateway/connector phải bảo đảm **mọi field/operation đều được phép**. Không cấp quyền cập nhật hồ sơ rồi để caller vô hiệu hóa hoặc kích hoạt tài khoản.
+The client is requesting **two distinct logical actions** (`account:disable` and profile update). Gateways/connectors must ensure **every field/operation is authorized**. Never grant profile-update rights and let the caller disable or activate accounts.
 
-### 19.3. Group membership mang ngữ nghĩa đặc biệt
+### 19.3. Group Membership Carries Special Semantics
 
-`PATCH /Groups/G1` có thể chứa:
+`PATCH /Groups/G1` can contain:
 
 - `add` member → `group:add_member`.
 - `remove` member → `group:remove_member`.
-- `replace` toàn bộ `members` → hành động thay danh sách nhóm có phạm vi rộng hơn.
+- `replace` entire `members` → broader action replacing the group's membership list.
 
-Nếu group cấp quyền quản trị, chính sách action phải đánh giá **mức nhạy cảm của group** và quyền được cấp/thu hồi, không chỉ nhìn thao tác HTTP.
+If the group grants admin rights, the action policy must evaluate **group sensitivity** and the permissions granted/revoked, not only the HTTP operation.
 
-## 20. Thiết kế PEP với ví dụ Java/Spring
+## 20. PEP Design with a Java/Spring Example
 
-Trong ứng dụng Java, một controller có thể chuyển request sang service, nhưng **authorization phải được kiểm tra trước thao tác có tác dụng phụ** và không chỉ dựa vào quyền hiển thị trên giao diện.
+In a Java application, a controller can dispatch requests to a service, yet **authorization must be checked before side-effecting operations** rather than relying solely on UI visibility.
 
-Ví dụ **mã giả Java**, sử dụng tên lớp minh họa:
+**Java pseudocode** example using illustrative class names:
 
 ```java
 @PostMapping("/invoices/{invoiceId}/approve")
@@ -700,7 +700,7 @@ public ResponseEntity<?> approveInvoice(
         throw new AccessDeniedException("Not authorized");
     }
 
-    // Trong triển khai thật: bảo vệ TOCTOU và trạng thái giao dịch
+    // In real implementation: TOCTOU protection and transaction state
     invoiceService.approveWithRecheck(
         invoiceId,
         subject.identityId(),
@@ -711,11 +711,11 @@ public ResponseEntity<?> approveInvoice(
 }
 ```
 
-**Đây không phải mã có thể biên dịch và dùng ngay**. Triển khai thật cần xử lý authentication, repository ownership, race condition, exception mapping và policy recheck. Đặc biệt, nếu hóa đơn bị sửa sau khi PDP đọc nhưng trước khi commit, nghiệp vụ cần **kiểm tra lại trạng thái trong transaction**.
+**This is not ready-to-compile production code.** Real implementations must handle authentication, repository ownership, race conditions, exception mapping, and policy recheck. In particular, if the invoice is modified after the PDP reads it yet before commit, the business logic must **recheck state inside the transaction**.
 
-### 20.1. Không cho client chọn action để tránh kiểm tra
+### 20.1. Do Not Let Clients Choose Actions to Evade Checks
 
-Sai:
+Wrong:
 
 ```text
 action = request.body.action
@@ -723,7 +723,7 @@ if PDP.permit(action):
     invoiceService.approve(invoiceId)
 ```
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ```text
 action = ActionCatalog.INVOICE_APPROVE
@@ -732,43 +732,43 @@ if PDP.permit(subject, action, resource, environment):
     approveWithBusinessChecksAndTransaction()
 ```
 
-### 20.2. Bảo vệ cả đường bất đồng bộ
+### 20.2. Protect Asynchronous Paths Too
 
-Nếu controller chỉ kiểm tra `invoice:approve` rồi đẩy job vào queue, worker cần bảo đảm:
+If the controller checks `invoice:approve` and then pushes a job onto a queue, the worker must ensure:
 
-- Job phát sinh từ request/luồng được ủy quyền.
-- Người yêu cầu và action được ghi rõ, không bị sửa trong queue.
-- Chính sách có yêu cầu **đánh giá lại tại thời điểm thực hiện** không.
-- Trạng thái tài khoản và resource vẫn đáp ứng điều kiện.
-- Không thực hiện khi job đã bị hủy, superseded hoặc hết hạn.
+- The job originated from an authorized request/flow.
+- The requester and action are recorded explicitly and cannot be tampered with in the queue.
+- Whether policy requires **re-evaluation at execution time**.
+- Account and resource states still satisfy conditions.
+- No execution occurs if the job was canceled, superseded, or expired.
 
-## 21. Action trong GraphQL, gRPC, CLI và batch job
+## 21. Actions in GraphQL, gRPC, CLI, and Batch Jobs
 
-Không phải mọi hệ thống dùng endpoint REST một-một.
+Not every system uses one-to-one REST endpoints.
 
-| Bề mặt thực thi | Rủi ro | Cách kiểm soát |
+| Execution Surface | Risk | Control |
 |---|---|---|
-| **GraphQL query** | Một query đọc nhiều trường nhạy cảm khác nhau | Kiểm tra action/field/resource phù hợp |
-| **GraphQL mutation** | Một mutation có thể tạo nhiều tác dụng phụ | Xác định action thật và mọi thay đổi liên quan |
-| **gRPC** | Method tên kỹ thuật không diễn đạt hết quyền | Mapping method + payload sang action nghiệp vụ |
-| **Admin CLI** | CLI có thể bỏ qua UI permission | PEP tại service/API, không chỉ trên giao diện |
-| **Message consumer** | Event giả hoặc stale job gây tác dụng phụ | Xác minh nguồn, chủ thể ủy quyền, action và version |
-| **Batch import** | Một request ảnh hưởng nhiều user | Action bulk riêng, giới hạn quy mô, audit từng mục |
-| **Automation/workflow** | Kết hợp nhiều action với nguồn và quyền khác nhau | Phân quyền từng bước, tránh quyền connector quá rộng |
+| **GraphQL query** | One query reads multiple fields of varying sensitivity | Check appropriate action/field/resource |
+| **GraphQL mutation** | One mutation may produce multiple side effects | Identify true action and all affected changes |
+| **gRPC** | Technical method names do not express full permissions | Map method + payload to business action |
+| **Admin CLI** | CLI can bypass UI permissions | PEP at service/API, not solely in UI |
+| **Message consumer** | Spoofed events or stale jobs trigger side effects | Verify source, authorizing subject, action, and version |
+| **Batch import** | One request impacts many users | Separate bulk action, scale limits, per-item audit |
+| **Automation/workflow** | Combines multiple actions across differing sources and permissions | Per-step authorization, avoid overly broad connector rights |
 
-### 21.1. Bulk action không phải N lần single action tương đương
+### 21.1. A Bulk Action Is Not N Equivalent Single Actions
 
-Một tài khoản có quyền `user:disable_one` không nên mặc nhiên có quyền `user:disable_bulk` đối với 10.000 người. Bulk action có **blast radius** khác, nên action catalogue có thể định nghĩa quyền riêng, hạn mức, approval hai người, dry-run và kill switch.
+An account allowed `user:disable_one` should not automatically have `user:disable_bulk` for 10,000 people. Bulk actions have a different **blast radius**, so the action catalogue can define separate permissions, quotas, two-person approval, dry-run, and kill switches.
 
-### 21.2. Kiểm tra mọi action của một yêu cầu tổng hợp
+### 21.2. Check Every Action of a Composite Request
 
-Nếu một batch có 100 mục, không nên chỉ kiểm tra mục đầu tiên hoặc chỉ xem action chung `BULK_UPDATE`. Cần xác định **tập thao tác và đối tượng thực tế**, áp dụng chính sách phù hợp cho từng phần hoặc từ chối toàn bộ tùy hợp đồng giao dịch.
+If a batch has 100 items, do not check only the first item or look only at a generic `BULK_UPDATE` action. Determine the **set of actual operations and objects**, applying appropriate policy to each part or rejecting the whole per transaction contract.
 
-## 22. Action attribute cho tài khoản dịch vụ và workload identity
+## 22. Action Attributes for Service Accounts and Workload Identities
 
-**Service account, bot, CI/CD runner và workload identity** cũng yêu cầu hành động như đọc secrets, triển khai hệ thống hoặc cập nhật tài nguyên.
+**Service accounts, bots, CI/CD runners, and workload identities** also request actions such as reading secrets, deploying systems, or updating resources.
 
-Ví dụ workload `svc-report-sync`:
+Example workload `svc-report-sync`:
 
 ```text
 subject.type = WORKLOAD
@@ -783,65 +783,65 @@ resource.tenant = tenant-a
 environment.workload_attestation = VERIFIED
 ```
 
-Policy có thể cho phép ghi đúng bucket báo cáo nhưng từ chối:
+Policy can permit writing to the right report bucket while denying:
 
 - `identity:manage_users`.
 - `secret:read_all`.
 - `production:admin`.
 - `invoice:approve`.
 
-### 22.1. Không dùng quyền của owner thay quyền của workload
+### 22.1. Do Not Use Owner Permissions in Place of Workload Permissions
 
-Một người quản trị workload có thể có role admin để cấu hình dịch vụ. Điều đó **không có nghĩa workload được thừa hưởng toàn bộ quyền của người quản trị**. Workload cần danh tính, action permission và scope riêng.
+A workload administrator may hold an admin role to configure the service. That **does not mean the workload inherits all of the administrator's permissions**. Workloads require separate identities, action permissions, and scopes.
 
-### 22.2. Leaver của owner
+### 22.2. Owner Leaver
 
-Khi nhân viên sở hữu bot nghỉ việc, IAM phải thu hồi **quyền hành động của cá nhân**, bàn giao owner và xem xét credential rotation. Không tự disable bot hợp lệ khi chưa có căn cứ từ service catalog/CMDB và đánh giá phụ thuộc sản xuất.
+When the employee owning a bot leaves, IAM must revoke the **individual's action permissions**, hand over the owner, and review credential rotation. Do not automatically disable a valid bot without grounds from the service catalog/CMDB and production dependency assessment.
 
-## 23. Caching, độ mới và kiểm soát cạnh tranh
+## 23. Caching, Freshness, and Concurrency Control
 
-Để giảm độ trễ, hệ thống có thể cache role, resource attributes hoặc kết quả PDP. Tuy nhiên một quyết định `PERMIT` có thể **trở nên sai** khi danh tính hoặc tài nguyên thay đổi.
+To reduce latency, systems can cache roles, resource attributes, or PDP results. However, a `PERMIT` decision can **become wrong** when identity or resource changes.
 
-### 23.1. Tại sao kết quả cũ nguy hiểm?
+### 23.1. Why Are Stale Results Dangerous?
 
-1. An được cấp `report:export` khi đang ở dự án P1.
-2. Mover chuyển An sang P2.
-3. Cache giữ PERMIT cho `report:export` đối với P1.
-4. An tiếp tục xuất dữ liệu P1 sau khi quyền đã bị thu hồi.
+1. An is granted `report:export` while on project P1.
+2. Mover transfers An to P2.
+3. Cache retains PERMIT for `report:export` on P1.
+4. An continues exporting P1 data after permission was revoked.
 
-Một cache an toàn phải gắn với **subject, action, resource, tenant, policy version và các context quan trọng**, có TTL phù hợp, khả năng invalidation và kiểm tra lại khi rủi ro cao.
+A safe cache must bind to **subject, action, resource, tenant, policy version, and critical context**, with appropriate TTL, invalidation capability, and re-checking when risk is high.
 
-### 23.2. Với action đặc quyền
+### 23.2. For Privileged Actions
 
-Đối với `role:assign`, `policy:modify`, `account:reactivate` hoặc `invoice:approve`:
+For `role:assign`, `policy:modify`, `account:reactivate`, or `invoice:approve`:
 
-- Hạn chế cache quyết định hoặc yêu cầu authorization mới theo chính sách.
-- Kiểm tra **trạng thái account và resource mới nhất** khi thực thi.
-- Dùng transaction/optimistic concurrency để chống **time-of-check/time-of-use (TOCTOU)**.
-- Tái kiểm tra chính sách nếu job bị chờ lâu.
-- Không sử dụng token/claim quá hạn để giữ quyền đã bị gỡ.
+- Restrict decision caching or require fresh authorization per policy.
+- Check **latest account and resource state** upon execution.
+- Use transactions/optimistic concurrency to prevent **time-of-check/time-of-use (TOCTOU)**.
+- Re-check policy if jobs wait too long.
+- Never use expired/outdated tokens/claims to keep removed permissions.
 
-### 23.3. Khi PDP/PIP không khả dụng
+### 23.3. When PDP/PIP Is Unavailable
 
-Nếu không lấy được thuộc tính cần để đánh giá action, hệ thống nên **fail-closed cho thao tác nhạy cảm** theo chính sách đã phê duyệt; không tự chuyển lỗi thành PERMIT. Cơ chế break-glass cần được thiết kế riêng, có phạm vi, MFA/approval và audit, không phải một nhánh `allow=true` trong exception handler.
+If attributes needed to evaluate an action cannot be fetched, the system should **fail-closed for sensitive operations** per approved policy; never turn failures into PERMIT automatically. Break-glass mechanisms must be designed separately, with scope, MFA/approval, and audit—not an `allow=true` branch inside an exception handler.
 
-## 24. Reconciliation: quyền hành động đã thay đổi thật chưa?
+## 24. Reconciliation: Have Action Permissions Actually Changed?
 
-Trong IAM, có sự khác nhau giữa **đã gửi lệnh thu hồi**, **đã đổi role/nhóm** và **ứng dụng thực sự từ chối action**.
+In IAM, there is a difference between **sending a revocation command**, **changing a role/group**, and **the application actually denying the action**.
 
-Ví dụ HRIS xác nhận Leaver; IAM gửi SCIM PATCH gỡ người dùng khỏi nhóm `finance-approvers`. Nếu token SaaS cũ vẫn chứa role `finance_approver`, ứng dụng có thể vẫn cho `invoice:approve` nếu không kiểm tra trạng thái mới.
+For example, HRIS confirms a Leaver; IAM sends a SCIM PATCH removing the user from `finance-approvers`. If an old SaaS token still holds the `finance_approver` role, the app might still allow `invoice:approve` if it does not check fresh status.
 
-### 24.1. Ba cấp bằng chứng
+### 24.1. Three Levels of Evidence
 
-| Trạng thái | Điều có thể khẳng định |
+| State | What Can Be Asserted |
 |---|---|
-| `REQUESTED` | IAM đã yêu cầu thu hồi quyền |
-| `APPLIED` | Đích xác nhận cập nhật account/group/role |
-| `VERIFIED` | Đã kiểm tra quyền thực tế theo phạm vi bằng chứng phù hợp |
+| `REQUESTED` | IAM requested permission revocation |
+| `APPLIED` | Target confirmed account/group/role update |
+| `VERIFIED` | Actual permission tested within appropriate evidence scope |
 
-**Phạm vi VERIFY phải rõ:** kiểm tra membership vắng mặt không tự chứng minh session/token đã bị thu hồi. Với action nhạy cảm, có thể cần kiểm tra API authorization tương ứng theo quy trình kiểm thử an toàn hoặc đọc nguồn entitlement thực tế.
+**VERIFY scope must be explicit:** verifying group-membership absence does not prove sessions/tokens were revoked. For sensitive actions, testing corresponding API authorization via safe verification procedures or reading the real entitlement source may be required.
 
-### 24.2. Desired state và observed state
+### 24.2. Desired State vs. Observed State
 
 ```text
 Desired:
@@ -858,27 +858,27 @@ Result:
   open remediation, do not mark full Leaver closure
 ```
 
-Nếu thiếu khả năng quan sát, cần đánh dấu `UNVERIFIED` và chủ sở hữu ngoại lệ, không đoán kết quả.
+If observability is lacking, mark `UNVERIFIED` with an exception owner rather than guessing the outcome.
 
-## 25. Ghi log và kiểm toán action attribute
+## 25. Logging and Auditing Action Attributes
 
-Audit cần trả lời: **ai yêu cầu làm gì với đối tượng nào, trong điều kiện nào và hệ thống đã quyết định/thực thi ra sao?**
+Audits must answer: **who requested what on which object, under what conditions, and how did the system decide/execute?**
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `request_id` / `correlation_id` | Liên kết request, PDP và tác vụ thực thi |
-| `subject_id` / `initiator_type` | Người hoặc workload đã yêu cầu |
-| `action_id` / `action_catalog_version` | Hành động được nhận diện theo catalogue nào |
-| `resource_type` / `resource_id` | Đối tượng bị tác động |
-| `tenant_id` / `scope` | Ranh giới quản trị |
-| `policy_id` / `policy_version` | Căn cứ ra quyết định |
-| `decision` / `deny_reason_code` | PERMIT/DENY/INDETERMINATE và lý do ở mức phù hợp |
-| `authn_context` | Mức xác thực cần thiết, không chứa secret |
-| `source_event_id` / `source_version` | Căn cứ JML nếu có |
-| `executed_at` / `execution_result` | Có thực hiện action hay chưa |
-| `verified_at` / `observed_state` | Bằng chứng trạng thái thực tế |
+| `request_id` / `correlation_id` | Links request, PDP, and execution task |
+| `subject_id` / `initiator_type` | Person or workload requesting |
+| `action_id` / `action_catalog_version` | Action identified per which catalogue |
+| `resource_type` / `resource_id` | Target object affected |
+| `tenant_id` / `scope` | Governance boundary |
+| `policy_id` / `policy_version` | Decision basis |
+| `decision` / `deny_reason_code` | PERMIT/DENY/INDETERMINATE and reason at appropriate level |
+| `authn_context` | Needed authentication level, containing no secrets |
+| `source_event_id` / `source_version` | JML basis if applicable |
+| `executed_at` / `execution_result` | Whether action executed |
+| `verified_at` / `observed_state` | Evidence of actual state |
 
-Một ví dụ **không chứa token, session cookie hoặc dữ liệu nhạy cảm không cần thiết**:
+An example **containing no tokens, session cookies, or unnecessary sensitive data**:
 
 ```json
 {
@@ -896,53 +896,53 @@ Một ví dụ **không chứa token, session cookie hoặc dữ liệu nhạy c
 }
 ```
 
-Không log toàn bộ nội dung hóa đơn, dữ liệu cá nhân, mật khẩu hoặc access token chỉ để chứng minh một policy đã kiểm tra `invoice:approve`.
+Do not log full invoice contents, personal data, passwords, or access tokens merely to prove a policy checked `invoice:approve`.
 
-### 25.1. Chỉ số vận hành có ý nghĩa
+### 25.1. Meaningful Operational Metrics
 
-- **Action authorization denial rate:** tỷ lệ từ chối theo từng action.
-- **Privileged action attempts:** số lần thử `role:assign`, `policy:modify` và các thao tác đặc quyền.
-- **Cross-tenant denial count:** yêu cầu bị chặn do sai tenant/scope.
-- **SoD violations prevented:** thao tác phê duyệt bị chặn vì xung đột.
-- **Stale-permission incidents:** hành động còn được phép sau Mover/Leaver không đúng chính sách.
-- **PDP latency/error rate:** độ trễ và lỗi đánh giá, nhất là với action nhạy cảm.
-- **Missing-attribute decisions:** quyết định thất bại do dữ liệu không đầy đủ.
-- **Unauthorized bulk action attempts:** các yêu cầu hàng loạt vượt quyền.
-- **Action catalogue coverage:** tỷ lệ endpoint/mutation có mapping hành động được kiểm tra.
-- **Revocation verification latency:** thời gian từ sự kiện thu hồi đến khi action tương ứng không còn được phép.
+- **Action authorization denial rate:** denial rate per action.
+- **Privileged action attempts:** attempts at `role:assign`, `policy:modify`, and privileged operations.
+- **Cross-tenant denial count:** requests blocked for wrong tenant/scope.
+- **SoD violations prevented:** approval operations blocked due to conflict.
+- **Stale-permission incidents:** actions still allowed after Mover/Leaver against policy.
+- **PDP latency/error rate:** evaluation latency and errors, especially for sensitive actions.
+- **Missing-attribute decisions:** decisions failing due to incomplete data.
+- **Unauthorized bulk action attempts:** out-of-bounds bulk requests.
+- **Action catalogue coverage:** percentage of endpoints/mutations with verified action mappings.
+- **Revocation verification latency:** time from revocation event until the corresponding action is no longer permitted.
 
-## 26. Ví dụ xuyên suốt: nhân viên kế toán và hệ thống phê duyệt
+## 26. End-to-End Example: Accountant and Approval System
 
-Giả sử doanh nghiệp có:
+Suppose an enterprise has:
 
-- **HRIS** theo dõi nhân viên và assignment.
-- **IdP** xác thực qua SSO/MFA.
-- **IGA** phê duyệt role và theo dõi JML.
-- **Accounting API** xử lý tạo, duyệt và hủy hóa đơn.
-- **PDP** kiểm tra ABAC tại thời điểm thao tác.
+- **HRIS** tracking employees and assignments.
+- **IdP** authenticating via SSO/MFA.
+- **IGA** approving roles and tracking JML.
+- **Accounting API** handling invoice creation, approval, and cancellation.
+- **PDP** checking ABAC at operation time.
 
-Nhân viên **Mai** có `identity_id=I-1042`.
+Employee **Mai** has `identity_id=I-1042`.
 
-### 26.1. Giai đoạn A — Joiner
+### 26.1. Phase A — Joiner
 
-Mai gia nhập với vai trò `invoice_creator`. IGA gán quyền `invoice:create` nhưng không gán `invoice:approve`.
+Mai joins in the `invoice_creator` role. IGA assigns `invoice:create` but not `invoice:approve`.
 
-Mai gọi:
+Mai calls:
 
 ```text
 POST /invoices
 Derived action.id = invoice:create
 Subject.role = invoice_creator
-Decision = PERMIT (nếu mọi điều kiện khác đạt)
+Decision = PERMIT (if all other conditions pass)
 ```
 
-Nếu Mai gọi `POST /invoices/123/approve`, server ánh xạ thành `invoice:approve` và trả DENY. Việc Mai đăng nhập SSO thành công **không làm thay đổi kết quả**.
+If Mai calls `POST /invoices/123/approve`, the server maps it to `invoice:approve` and returns DENY. Mai's successful SSO sign-in **does not alter the outcome**.
 
-### 26.2. Giai đoạn B — Mover sang vai trò phê duyệt
+### 26.2. Phase B — Mover to Approver Role
 
-HRIS xác nhận Mai chuyển sang vị trí kiểm soát. IGA gỡ `invoice_creator` và cấp `invoice_approver` sau approval/SoD.
+HRIS confirms Mai moves to a control position. IGA removes `invoice_creator` and grants `invoice_approver` after approval/SoD.
 
-Khi Mai yêu cầu duyệt `invoice-123`:
+When Mai requests to approve `invoice-123`:
 
 ```text
 Subject:
@@ -962,91 +962,91 @@ Environment:
   authentication_freshness=VALID
 
 Decision:
-  PERMIT (nếu tất cả điều kiện policy đều đạt)
+  PERMIT (if all policy conditions pass)
 ```
 
-Nếu Mai chính là người đã tạo hóa đơn, **transaction-level SoD** vẫn DENY.
+If Mai herself created the invoice, **transaction-level SoD** still DENIES.
 
-### 26.3. Giai đoạn C — Leaver
+### 26.3. Phase C — Leaver
 
-Mai nghỉ việc. HRIS phát sự kiện Leaver. IAM disable tài khoản, thu hồi role và xử lý phiên/token. Accounting API không được tiếp tục cho phép `invoice:approve` chỉ vì token cũ còn claim `finance_approver`.
+Mai leaves the company. HRIS emits a Leaver event. IAM disables the account, revokes roles, and handles sessions/tokens. The Accounting API must not keep permitting `invoice:approve` solely because an old token retains the `finance_approver` claim.
 
-IAM đối soát và phát hiện một role local còn tồn tại trong SaaS. Trạng thái thu hồi tại hệ thống này vẫn là **chưa xác minh hoàn tất** và phải tiếp tục xử lý.
+IAM reconciles and discovers a local role remaining in SaaS. Revocation status at this system stays **not fully verified** and must continue to be remediated.
 
-### 26.4. Điều bài toán cho thấy
+### 26.4. What This Scenario Demonstrates
 
-Một action attribute tốt giúp phân biệt **tạo – xem – duyệt – thu hồi – vô hiệu hóa**. Tuy nhiên quyền đúng cuối cùng cần **danh tính đúng, trạng thái nhân sự hiện hành, role/thuộc tính có thẩm quyền, chính sách, thực thi ở backend và đối soát**.
+Good action attributes separate **create – view – approve – revoke – disable**. Yet accurate permissions ultimately require **correct identity, current HR status, authoritative roles/attributes, policies, backend enforcement, and reconciliation**.
 
-## 27. Kiểm thử action attribute trong ABAC
+## 27. Testing Action Attributes in ABAC
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Người có `report:read` yêu cầu `report:read` đúng dự án | PERMIT nếu đủ các điều kiện khác |
-| Người có `report:read` yêu cầu `report:export` | DENY nếu thiếu quyền export |
-| Client gửi `action=read` nhưng endpoint thực hiện approve | Server dùng action thật `invoice:approve`, không tin client |
-| POST thực hiện approve | Chính sách kiểm tra `invoice:approve`, không coi POST là create chung |
-| PATCH đổi `nickName` | Chỉ kiểm tra action cập nhật field được phép |
-| PATCH `active=true` | Kiểm tra action `account:activate` riêng |
-| PATCH Group thêm user admin | Yêu cầu quyền `group:add_member` tương ứng và approval |
-| PATCH Group gỡ một thành viên | Không cho phép xóa cả Group hoặc member khác |
-| PATCH có hai thao tác khác nhau | Mọi thao tác/field nhạy cảm đều được authorize |
-| Batch disable 10.000 user | Quyền bulk, giới hạn quy mô và phê duyệt theo policy |
-| Khác tenant giữa subject và resource | DENY dù role đúng |
-| Trường `resource.created_by` bị thiếu | Không tự PERMIT thao tác duyệt |
-| Người tạo hóa đơn thử duyệt chính hóa đơn | DENY theo SoD |
-| Token có scope read nhưng gọi export | API từ chối nếu scope/action không phù hợp |
-| Resource đổi trạng thái sau khi PDP PERMIT | Kiểm tra trong transaction trước commit |
-| PIP không khả dụng với action nhạy cảm | Fail-closed/đưa vào xử lý an toàn |
-| Role bị thu hồi sau Mover nhưng cache vẫn giữ PERMIT | Invalidate/recheck theo policy, không cho quyền cũ tồn dư |
-| Joiner grant retry sau Leaver | Bỏ qua action cũ, đối soát desired state |
-| Service account muốn `identity:manage_users` | DENY nếu workload không có quyền |
-| Client gửi `risk_level=LOW` cho admin action | Bỏ cờ không tin cậy, lấy phân loại action catalogue |
-| UI ẩn nút Delete nhưng API vẫn có thể gọi | Backend vẫn DENY nếu thiếu permission |
-| Audit cho quyết định bị từ chối | Có action ID, resource ID, policy version, không chứa secret |
-| Ứng dụng có role direct ngoài IAM | Reconciliation phát hiện quyền hiệu lực bất thường |
-| Leaver logout IdP nhưng app session còn sống | Không tự coi mọi action đã bị chặn nếu chưa có bằng chứng |
-| Mức MFA chưa đáp ứng action nhạy cảm | Step-up hoặc DENY theo policy |
-| Cùng một người có hai assignment hợp lệ | Quyền được tính theo quan hệ còn hiệu lực, không revoke sai |
-| Action ID đổi ý nghĩa sau deploy | Versioning và test ngăn mismatch giữa PEP/PDP |
+| User with `report:read` requests `report:read` on right project | PERMIT if other conditions pass |
+| User with `report:read` requests `report:export` | DENY if lacking export right |
+| Client sends `action=read` while endpoint executes approve | Server uses real action `invoice:approve`, ignores client |
+| POST performs approve | Policy checks `invoice:approve`, does not treat POST as generic create |
+| PATCH updates `nickName` | Checks only allowed field-update action |
+| PATCH `active=true` | Checks separate `account:activate` action |
+| PATCH Group adds admin user | Requires matching `group:add_member` permission and approval |
+| PATCH Group removes one member | Does not permit deleting whole Group or other members |
+| PATCH contains two different operations | All sensitive operations/fields are authorized |
+| Batch disable 10,000 users | Bulk permission, scale limit, and approval per policy |
+| Tenant mismatch between subject and resource | DENY even if role matches |
+| `resource.created_by` field missing | Do not auto-PERMIT approval operation |
+| Invoice creator attempts to approve own invoice | DENY per SoD |
+| Token has read scope yet calls export | API denies if scope/action inappropriate |
+| Resource changes state after PDP PERMIT | Check inside transaction before commit |
+| PIP unavailable for sensitive action | Fail-closed/route to safe handling |
+| Role revoked after Mover while cache holds PERMIT | Invalidate/recheck per policy, prevent stale access |
+| Joiner grant retried after Leaver | Ignore stale action, reconcile desired state |
+| Service account wants `identity:manage_users` | DENY if workload lacks permission |
+| Client sends `risk_level=LOW` for admin action | Ignore untrusted flag, take action catalogue classification |
+| UI hides Delete button yet API remains callable | Backend still DENIES without permission |
+| Audit for denied decision | Has action ID, resource ID, policy version, no secrets |
+| Application has direct role outside IAM | Reconciliation detects anomalous effective permission |
+| Leaver IdP logout yet app session still alive | Do not assume all actions blocked without evidence |
+| MFA level insufficient for sensitive action | Step-up or DENY per policy |
+| Same person holds two valid assignments | Permissions computed per active relationship, no wrong revocation |
+| Action ID changes meaning after deploy | Versioning and tests prevent PEP/PDP mismatch |
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách tránh |
+| Mistake | Risk | How to Avoid |
 |---|---|---|
-| Dùng HTTP method làm action duy nhất | GET export hoặc POST approve bị kiểm tra sai quyền | Định nghĩa action nghiệp vụ |
-| Tin action/risk do client gửi | Action spoofing, bypass policy | Server derivation và catalogue đáng tin |
-| Dùng permission `update_all` quá rộng | Có thể sửa status/role ngoài ý định | Field-level, action-specific authorization |
-| Chỉ kiểm tra role, bỏ qua action | Người xem có thể duyệt/xuất/xóa | Kiểm tra permission cho hành động thực |
-| Không kiểm tra resource/tenant | BOLA/IDOR, truy cập chéo tenant | ABAC với resource scope |
-| Bỏ SoD đối với approve | Một người tự tạo rồi tự duyệt | So sánh action với lịch sử tài nguyên |
-| Dùng `mfa_enabled` thay bằng chứng xác thực hiện hành | Action đặc quyền không được bảo vệ đủ | Kiểm tra authn context/freshness |
-| Coi role trong JWT luôn mới | Quyền còn sau Mover/Leaver | TTL, revocation, PDP/resource recheck |
-| Chỉ authorize controller mà không bảo vệ worker | Job cũ/giả có thể thực hiện action | Bảo vệ message consumer và job metadata |
-| Một PERMIT áp cho toàn bộ batch khác nhau | Cấp/thu hồi sai trên nhiều đối tượng | Kiểm tra từng operation/scope và batch policy |
-| Không version action catalogue | PEP và PDP hiểu action khác nhau | Quản lý schema/version, kiểm thử tương thích |
-| Fail-open khi thiếu PIP | Cho action rủi ro cao dù không có chứng cứ | Fail-closed và ngoại lệ kiểm soát |
-| Coi `role:revoke` luôn vô hại | Tài khoản quan trọng bị khóa trái phép | Quyền quản trị revoke, đúng target và phạm vi |
-| Không kiểm tra TOCTOU | Phê duyệt trạng thái cũ rồi ghi trạng thái mới | Transaction, optimistic locking, recheck |
-| Audit chỉ ghi HTTP 200 | Không biết action nào được duyệt và quyền nào còn hiệu lực | Log action/decision/execution/verification |
-| SCIM PATCH thành công là mọi token đã mất quyền | Token, session hoặc role local tồn dư | Reconciliation và quản lý phiên/token |
+| Using HTTP method as sole action | GET export or POST approve checked with wrong permissions | Define business actions |
+| Trusting client-sent action/risk | Action spoofing, policy bypass | Server derivation and trusted catalogue |
+| Overbroad `update_all` permission | Unintended status/role edits | Field-level, action-specific authorization |
+| Checking only role, ignoring action | Viewer can approve/export/delete | Check permission for actual operation |
+| Ignoring resource/tenant | BOLA/IDOR, cross-tenant access | ABAC with resource scope |
+| Skipping SoD on approve | One person creates and self-approves | Compare action against resource history |
+| Using `mfa_enabled` instead of current authentication proof | Privileged actions insufficiently protected | Check authn context/freshness |
+| Assuming roles in JWT are always fresh | Permissions persist after Mover/Leaver | TTL, revocation, PDP/resource recheck |
+| Authorizing only controller without protecting worker | Stale/spoofed job can execute action | Protect message consumers and job metadata |
+| Applying single PERMIT across heterogeneous batch | Incorrect grants/revokes across objects | Check each operation/scope and batch policy |
+| Not versioning action catalogue | PEP and PDP interpret actions differently | Manage schema/version, compatibility tests |
+| Fail-open on missing PIP | Allows high-risk action without evidence | Fail-closed and controlled exceptions |
+| Treating `role:revoke` as always harmless | Critical accounts improperly locked | Govern revoke rights, exact target and scope |
+| Not checking TOCTOU | Approving old state then committing new state | Transactions, optimistic locking, recheck |
+| Auditing only HTTP 200 | Unclear which actions were approved and which rights remain | Log action/decision/execution/verification |
+| Treating SCIM PATCH success as all tokens revoked | Residual tokens, sessions, or local roles | Reconciliation and session/token management |
 
-## 29. Nguyên tắc cần ghi nhớ
+## 29. Key Principles to Remember
 
-**Action attribute là dữ liệu mô tả hành động đang được yêu cầu trong một quyết định ABAC.** Nó giúp hệ thống áp chính sách **đúng với tác động thực tế**, thay vì chỉ dựa vào người dùng, role hoặc HTTP method.
+**Action attributes describe the requested operation in an ABAC decision.** They enable systems to apply policies **matching actual impact**, rather than relying solely on user, role, or HTTP method.
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-1. **Định nghĩa action theo nghiệp vụ:** phân biệt read, export, approve, assign, revoke, disable và delete.
-2. **Giữ ranh giới rõ ràng:** action là điều đang được yêu cầu; permission là quyền có thể được cấp; decision là kết quả đánh giá policy.
-3. **Kết hợp bốn nhóm thuộc tính:** subject, resource, action, environment theo nguồn đáng tin.
-4. **Không tin action do client tự khai báo:** suy ra action từ endpoint/operation thực sự; đối chiếu action catalogue phía server.
-5. **Không coi HTTP method là đủ:** PATCH/POST/GET có thể mang những tác động và rủi ro rất khác.
-6. **Kiểm tra scope và SoD:** một role đủ quyền danh nghĩa vẫn có thể bị deny do tenant, owner, trạng thái hoặc lịch sử giao dịch.
-7. **Quản lý action nhạy cảm:** step-up MFA, approval, PAM/JIT, bulk limits và audit tùy rủi ro.
-8. **Authorize mọi điểm thực thi:** API, GraphQL, gRPC, CLI, batch và job bất đồng bộ.
-9. **Phối hợp đúng JML:** Joiner tạo/cấp đúng lúc; Mover gỡ quyền cũ/cấp quyền mới; Leaver disable/revoke và xác minh.
-10. **Liên kết IdP/SSO/SCIM nhưng không nhầm chức năng:** xác thực không thay authorization; provisioning không bảo đảm token/session đã hết hiệu lực.
-11. **Chống quyền cũ và TOCTOU:** recheck nguồn, version, policy và resource trước action rủi ro cao.
-12. **Đo kết quả thực tế:** log action/decision/execution, readback và reconciliation để phát hiện quyền tồn dư.
+1. **Define actions by business semantics:** distinguish read, export, approve, assign, revoke, disable, and delete.
+2. **Keep boundaries clear:** action is what is requested; permission is what may be granted; decision is the policy evaluation result.
+3. **Combine four attribute groups:** subject, resource, action, environment from trusted sources.
+4. **Do not trust client-declared actions:** derive action from the actual endpoint/operation; cross-check server-side action catalogue.
+5. **Do not treat HTTP method as enough:** PATCH/POST/GET can carry vastly different impacts and risks.
+6. **Check scope and SoD:** a nominally sufficient role can still be denied due to tenant, owner, state, or transaction history.
+7. **Govern sensitive actions:** step-up MFA, approval, PAM/JIT, bulk limits, and risk-appropriate auditing.
+8. **Authorize all enforcement points:** API, GraphQL, gRPC, CLI, batch, and async jobs.
+9. **Align properly with JML:** Joiner creates/grants at right time; Mover removes old/grants new; Leaver disables/revokes and verifies.
+10. **Connect IdP/SSO/SCIM without conflating functions:** authentication does not replace authorization; provisioning does not guarantee tokens/sessions expired.
+11. **Prevent stale permissions and TOCTOU:** recheck source, version, policy, and resource before high-risk actions.
+12. **Measure real outcomes:** log action/decision/execution, read back, and reconcile to detect residual access.
 
-**Kết luận:** muốn kiểm soát truy cập đúng, hệ thống phải biết **ai đang làm gì, trên tài nguyên nào, trong điều kiện nào**. Action attribute là phần mô tả **“đang làm gì”** của ABAC. Khi được thiết kế chính xác và gắn với lifecycle IAM, nó hỗ trợ **cấp quyền đúng thao tác, thu hồi quyền kịp thời và hạn chế quyền truy cập tồn dư** khi danh tính hoặc nhiệm vụ thay đổi.
+**Conclusion:** for accurate access control, a system must know **who is doing what, on which resource, under what conditions**. Action attributes supply the **“doing what”** part of ABAC. When designed accurately and tied to the IAM lifecycle, they support **granting exact operations, revoking permissions promptly, and curbing residual access** when identities or duties change.

@@ -1,437 +1,437 @@
-# Import user cùng ánh xạ định danh và thuộc tính
+# User Import with Identifier and Attribute Mapping
 
-Trong user federation, Keycloak có thể sử dụng người dùng nằm trong LDAP hoặc Active Directory mà không biến Keycloak thành nơi quản lý gốc của mọi dữ liệu. Tùy cấu hình, Keycloak tạo một bản ghi người dùng cục bộ được liên kết với nguồn thư mục, hoặc truy cập người dùng thông qua provider mà không nhập thành bản ghi người dùng cục bộ theo cách đó.
+In user federation, Keycloak can use users residing in LDAP or Active Directory without turning Keycloak into the authoritative origin for all data. Depending on configuration, Keycloak creates a local user record linked to the directory source, or accesses users through the provider without importing them into local user records in that manner.
 
-Quyết định bật import chỉ là bước đầu. Thiết kế đúng còn phải giữ được mối liên hệ ổn định với tài khoản thư mục, xác định thuộc tính nào do hệ thống nào quản lý và ngăn việc ánh xạ nhầm dẫn đến nhận sai danh tính hoặc cấp sai quyền. Bài học trình bày các nguyên tắc đó trong Keycloak, độc lập với ngôn ngữ và framework của ứng dụng sử dụng đăng nhập tập trung.
+Enabling import is only the first step. A proper design must maintain a stable link to the directory account, define which system manages which attribute, and prevent mis-mapping from causing wrong identity recognition or improper privilege grants. This lesson presents those principles in Keycloak, independent of the language and framework of applications using centralized login.
 
-## 1. Import user thực sự có nghĩa là gì?
+## 1. What Does Importing Users Actually Mean?
 
-Với LDAP federation, khi bật khả năng nhập người dùng, Keycloak có thể tạo bản ghi cục bộ khi truy cập người dùng hoặc khi chạy đồng bộ theo cấu hình. Bản ghi này vẫn liên kết với LDAP provider và định danh của đối tượng ở nguồn.
+With LDAP federation, when user import is enabled, Keycloak can create a local record when accessing a user or running a configured sync. This record remains linked to the LDAP provider and the object's identifier at the source.
 
 ```mermaid
 flowchart LR
-    L[Đối tượng người dùng trong LDAP] -->|Định danh nguồn và thuộc tính| P[LDAP federation provider]
-    P -->|Import và ánh xạ| K[Bản ghi người dùng trong Keycloak]
-    K -->|Thông tin xác thực và claim theo cấu hình| A[Ứng dụng]
-    K -.->|Liên kết về đối tượng nguồn| L
+    L[User Object in LDAP] -->|Source Identifier and Attributes| P[LDAP Federation Provider]
+    P -->|Import and Mapping| K[User Record in Keycloak]
+    K -->|Authentication Info and Claims per Config| A[Application]
+    K -.->|Link Back to Source Object| L
 ```
 
-Không hiểu import là xuất toàn bộ tài khoản khỏi LDAP rồi chuyển quyền sở hữu sang Keycloak. Cũng không hiểu import là sao chép mật khẩu từ thư mục vào cơ sở dữ liệu Keycloak. Trong cấu hình federation thông thường, việc kiểm tra mật khẩu vẫn có thể được ủy quyền cho LDAP; nơi lưu và kiểm tra từng loại credential phụ thuộc provider, chế độ chỉnh sửa cùng luồng xác thực được cấu hình.
+Do not interpret import as exporting all accounts out of LDAP and transferring ownership to Keycloak. Nor interpret import as copying passwords from the directory into the Keycloak database. In typical federation setups, password verification can still be delegated to LDAP; where each credential type is stored and verified depends on the provider, edit mode, and configured authentication flows.
 
-Ví dụ, Keycloak có thể giữ hồ sơ được nhập từ LDAP và đồng thời quản lý một yếu tố MFA cục bộ được bổ sung cho người dùng. Mật khẩu thư mục và credential MFA là hai loại dữ liệu với vòng đời khác nhau.
+For example, Keycloak can hold an imported profile from LDAP while simultaneously managing a local MFA factor enrolled for the user. Directory passwords and MFA credentials are two data types with distinct lifecycles.
 
-### 1.1. Có import và không import
+### 1.1. With Import vs. Without Import
 
-| Khía cạnh | Bật import | Không import |
+| Aspect | Import Enabled | Import Disabled |
 |---|---|---|
-| Biểu diễn người dùng | Có bản ghi cục bộ liên kết với nguồn theo cơ chế federation | Provider cung cấp biểu diễn người dùng mà không nhập thành bản ghi cục bộ theo cùng cơ chế |
-| Dữ liệu hồ sơ | Có thể được lưu cục bộ và cập nhật theo mapper, truy cập hoặc đồng bộ | Phụ thuộc khả năng truy cập và cung cấp dữ liệu của provider |
-| Khả năng quản lý cục bộ | Có thể thuận lợi hơn cho dữ liệu bổ sung và một số thao tác quản trị | Phải kiểm tra các khả năng và hạn chế cụ thể của provider |
-| Phụ thuộc LDAP | Vẫn có thể cần LDAP cho tìm kiếm, kiểm tra mật khẩu hoặc đọc thuộc tính | Vẫn phụ thuộc provider và chính sách cache; thường phải đánh giá kỹ tải truy vấn |
-| Rủi ro cần quản lý | Hồ sơ cũ, liên kết sai, dữ liệu cục bộ khác nguồn | Hiệu năng, tính sẵn sàng và khả năng tương thích chức năng |
+| User representation | Local record linked to source per federation mechanism | Provider supplies user representation without importing into a local record under the same mechanism |
+| Profile data | Can be stored locally and updated via mappers, access, or sync | Depends on provider reachability and data-serving capabilities |
+| Local management capability | Often more convenient for supplemental data and certain admin operations | Must verify specific capabilities and limitations of the provider |
+| LDAP dependency | May still require LDAP for searches, password checks, or attribute reads | Still depends on provider and cache policy; usually requires careful query load evaluation |
+| Risks to manage | Stale profiles, broken links, local data diverging from source | Performance, availability, and feature compatibility |
 
-Không dùng bảng này như cam kết rằng mọi tính năng của Keycloak đều hoạt động giống nhau ở hai chế độ. Những chức năng như tìm kiếm, đếm người dùng, chỉnh sửa hồ sơ, lưu thuộc tính bổ sung hoặc các credential cần được kiểm tra trên phiên bản và provider thực tế.
+Do not treat this table as a promise that all Keycloak features work identically in both modes. Capabilities such as searching, user counting, profile editing, storing extra attributes, or managing credentials must be tested on the actual version and provider.
 
-## 2. Có nhiều lớp định danh khác nhau
+## 2. Multiple Layers of Identifiers Exist
 
-Một người có thể xuất hiện dưới nhiều giá trị định danh:
+A person can appear under several distinct identifier values:
 
-| Lớp | Ví dụ minh họa | Vai trò |
+| Layer | Illustrative Example | Role |
 |---|---|---|
-| Định danh đối tượng thư mục | `entryUUID` trong một số LDAP hoặc `objectGUID` trong Active Directory | Nhận diện ổn định một đối tượng ở nguồn |
-| Distinguished Name, viết tắt DN | `uid=linh,ou=employees,dc=corp,dc=example` | Vị trí hiện tại của đối tượng trong cây thư mục |
-| Tên đăng nhập | `linh.nguyen` | Giá trị con người dùng để tìm hoặc đăng nhập tài khoản |
-| Email | `linh.nguyen@corp.example` | Địa chỉ liên lạc và có thể là giá trị đăng nhập tùy chính sách |
-| Định danh người dùng trong Keycloak | Một ID do Keycloak quản lý | Nhận diện người dùng trong realm và liên kết dữ liệu cục bộ |
-| Subject trong token | Claim `sub` của token OIDC | Định danh mà ứng dụng nhận theo cấu hình phát hành token |
+| Directory object identifier | `entryUUID` in some LDAPs or `objectGUID` in Active Directory | Stably identifies an object at the source |
+| Distinguished Name, abbreviated DN | `uid=linh,ou=employees,dc=corp,dc=example` | Current location of the object in the directory tree |
+| Username | `linh.nguyen` | Value humans use to search or log in to an account |
+| Email | `linh.nguyen@corp.example` | Contact address and potentially a login value per policy |
+| Keycloak user identifier | An ID managed by Keycloak | Identifies the user in the realm and binds local data |
+| Subject in token | Claim `sub` of an OIDC token | Identifier received by applications per token issuance config |
 
-Các giá trị này không có cùng tính ổn định và không nên bị thay thế cho nhau một cách ngầm định.
+These values do not share the same stability and must not be substituted for one another implicitly.
 
-### 2.1. Tên đăng nhập và email có thể thay đổi
+### 2.1. Usernames and Emails Can Change
 
-Một nhân viên đổi họ, chuyển đơn vị hoặc được đổi tên đăng nhập. Nếu liên kết chỉ dựa vào username hoặc email, hệ thống có thể tạo tài khoản mới, gắn nhầm vào tài khoản cũ hoặc mất quyền liên quan đến bản ghi hiện tại.
+An employee changes their surname, transfers departments, or gets a username change. If linking relies solely on username or email, the system might create a new account, mistakenly attach to an old account, or lose permissions tied to the current record.
 
-Email còn có thể được tái sử dụng cho người khác sau khi nhân viên nghỉ việc. Vì vậy, trùng email không đủ để kết luận hai bản ghi là cùng một người.
+Emails can also be recycled for someone else after an employee leaves. Therefore, matching emails are insufficient to conclude two records belong to the same person.
 
-### 2.2. DN là địa chỉ trong cây, không nhất thiết là định danh bất biến
+### 2.2. DN Is an Address in the Tree, Not Necessarily an Immutable Identifier
 
-Một đối tượng LDAP có thể được chuyển từ OU này sang OU khác hoặc đổi RDN. Khi đó DN thay đổi, dù đối tượng vẫn là tài khoản cũ.
+An LDAP object can move from one OU to another or change its RDN. When that happens, the DN changes even though the object remains the same account.
 
-Ví dụ:
+Example:
 
 ```text
-Trước: uid=linh,ou=engineering,dc=corp,dc=example
-Sau:   uid=linh,ou=platform,dc=corp,dc=example
+Before: uid=linh,ou=engineering,dc=corp,dc=example
+After:  uid=linh,ou=platform,dc=corp,dc=example
 ```
 
-Nếu directory giữ nguyên UUID của đối tượng, đây có thể vẫn là cùng một danh tính. Thiết kế chỉ lấy toàn bộ DN làm khóa liên kết sẽ khó xử lý việc di chuyển này.
+If the directory preserves the object's UUID, this may still be the same identity. A design that uses the full DN as the sole link key will struggle with such moves.
 
-### 2.3. Định danh nguồn cần được hiểu trong phạm vi provider
+### 2.3. Source Identifiers Must Be Understood Within Provider Scope
 
-Một khóa liên kết hợp lý về mặt thiết kế thường có cấu trúc:
+A structurally sound link key typically takes the form:
 
 ```text
-(nguồn thư mục / federation provider, định danh bất biến ở nguồn)
+(directory source / federation provider, immutable identifier at source)
 ```
 
-Không chỉ dùng một chuỗi UUID rời rạc mà bỏ qua nguồn cấp nó. Hai thư mục độc lập hoặc hai vùng dữ liệu có thể có quy tắc định danh và quy trình tái sử dụng khác nhau.
+Do not use a bare UUID string while ignoring which source issued it. Two independent directories or data domains may have different identifier rules and reuse workflows.
 
-Keycloak quản lý liên kết của người dùng được nhập với federation provider cùng thông tin nhận diện đối tượng nguồn. Những trường nội bộ biểu diễn liên kết không nên bị sửa trực tiếp trong cơ sở dữ liệu hoặc bị coi là API ổn định cho ứng dụng.
+Keycloak manages the link between an imported user and its federation provider along with source object identification info. Internal fields representing links should not be edited directly in the database or treated as a stable API for applications.
 
-### 2.4. `sub` không phải username LDAP
+### 2.4. `sub` Is Not the LDAP Username
 
-Ứng dụng không nên suy diễn rằng `sub` luôn bằng UUID thư mục, username hay email. Giá trị subject do Keycloak phát hành phụ thuộc danh tính người dùng và cấu hình liên quan; cần có hợp đồng rõ ràng cho client.
+Applications should not infer that `sub` always equals the directory UUID, username, or email. The subject value issued by Keycloak depends on the user identity and related configurations; a clear contract is required for clients.
 
-Trong ứng dụng OIDC, khóa nhận diện tài khoản thường dựa vào cặp issuer và subject, tức `(iss, sub)`, đã được xác thực đúng. Nếu muốn cấp thêm mã nhân sự hoặc định danh nghiệp vụ, ánh xạ thành claim riêng với chính sách truy cập phù hợp. Không thay subject bằng email chỉ để dễ đọc.
+In OIDC applications, the account identification key typically relies on the properly validated issuer and subject pair, `(iss, sub)`. If you wish to provide an employee ID or business identifier, map it as a dedicated claim with appropriate access policy. Do not replace subject with email just for readability.
 
-## 3. Chọn thuộc tính nhận diện người dùng trong LDAP
+## 3. Choosing User Identification Attributes in LDAP
 
-LDAP provider cần biết thuộc tính nào dùng làm username và thuộc tính nào dùng làm định danh đối tượng nguồn. Hai lựa chọn này giải quyết hai bài toán khác nhau.
+The LDAP provider needs to know which attribute serves as username and which serves as source object identifier. These two choices solve two different problems.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Loại nguồn | Thuộc tính đăng nhập có thể dùng | Thuộc tính định danh đối tượng có thể dùng |
+| Source Type | Possible Login Attribute | Possible Object Identifier Attribute |
 |---|---|---|
-| Một LDAP sử dụng schema phổ biến | `uid` | `entryUUID` nếu nguồn cung cấp và duy trì ổn định |
-| Active Directory | `sAMAccountName` hoặc `userPrincipalName` theo thiết kế | `objectGUID` |
+| A common-schema LDAP | `uid` | `entryUUID` if provided and kept stable by source |
+| Active Directory | `sAMAccountName` or `userPrincipalName` per design | `objectGUID` |
 
-Không sao chép các giá trị trên mà bỏ qua schema thực tế. Cần kiểm chứng thuộc tính tồn tại, có quyền đọc, có định dạng provider hỗ trợ và giữ được tính ổn định mong muốn.
+Do not copy these values while ignoring the actual schema. Verify that the attribute exists, is readable, has a provider-supported format, and maintains desired stability.
 
-Đặc biệt, `objectGUID` có biểu diễn nhị phân và cách hiển thị riêng. Dùng khả năng hỗ trợ phù hợp của provider cho Active Directory thay vì tự lấy chuỗi hiển thị ở một công cụ rồi biến đổi tùy ý thành khóa. Các biểu diễn khác nhau của cùng dữ liệu có thể gây sai liên kết nếu được xử lý không nhất quán.
+Specifically, `objectGUID` has a binary representation and specific display formats. Use the provider's appropriate Active Directory support rather than grabbing a display string from a tool and arbitrarily transforming it into a key. Different representations of the same data can cause broken links if handled inconsistently.
 
-### 3.1. Bốn câu hỏi trước khi chọn khóa
+### 3.1. Four Questions Before Choosing a Key
 
-1. Giá trị có duy nhất trong phạm vi tìm kiếm của provider không?
-2. Giá trị có giữ nguyên khi đổi username, email hoặc chuyển OU không?
-3. Khi xóa rồi tạo lại tài khoản, giá trị có phản ánh đó là một đối tượng mới không?
-4. Các cơ chế sao lưu, khôi phục và di chuyển thư mục ảnh hưởng thế nào đến giá trị đó?
+1. Is the value unique within the provider's search scope?
+2. Does the value stay unchanged when username, email, or OU changes?
+3. When an account is deleted and recreated, does the value reflect that it is a new object?
+4. How do directory backup, restore, and migration mechanisms affect that value?
 
-Một thuộc tính tên là `employeeId` không tự động đáp ứng các điều kiện trên. Mã nhân sự có thể do hệ thống khác quản lý, thiếu ở một số tài khoản hoặc được tái sử dụng theo quy trình tổ chức.
+An attribute named `employeeId` does not automatically meet these conditions. Employee IDs may be managed by another system, absent on some accounts, or reused under organizational procedures.
 
-## 4. Thiết kế bảng ánh xạ thuộc tính
+## 4. Designing an Attribute Mapping Table
 
-Trước khi tạo mapper, lập bảng xác định dữ liệu đến từ đâu, dùng để làm gì và ai được sửa.
+Before creating mappers, build a table specifying where data comes from, what it is used for, and who may modify it.
 
-| Dữ liệu đích | Nguồn minh họa | Nơi quản lý gốc | Quy tắc cần quyết định |
+| Target Data | Illustrative Source | Authoritative Management Place | Rules to Decide |
 |---|---|---|---|
-| Username | `uid` hoặc thuộc tính AD đã chọn | Thư mục | Có cho đổi tên không; xử lý trùng như thế nào |
-| Email | `mail` | Thư mục hoặc hệ thống hồ sơ đã phê duyệt | Thiếu, nhiều giá trị và trạng thái xác minh |
-| First name | `givenName` | Thư mục | Chuẩn hóa khoảng trắng và Unicode |
-| Last name | `sn` | Thư mục | Có thể thiếu theo chính sách tên người dùng |
-| Mã nhân sự | Thuộc tính nội bộ đã thống nhất | Hệ thống nhân sự thông qua thư mục | Độ nhạy cảm, tính duy nhất và nhu cầu đưa vào token |
-| Phòng ban | `department` hoặc thuộc tính tương đương | Thư mục | Một hay nhiều giá trị; có được dùng cho phân quyền không |
-| Tùy chọn giao diện | Thuộc tính cục bộ | Keycloak hoặc ứng dụng | Không bị đồng bộ nguồn ghi đè |
+| Username | `uid` or chosen AD attribute | Directory | Is renaming allowed; how are collisions handled |
+| Email | `mail` | Directory or approved system of record | Missing values, multi-valued entries, and verification status |
+| First name | `givenName` | Directory | Whitespace and Unicode normalization |
+| Last name | `sn` | Directory | May be missing depending on user naming policy |
+| Employee ID | Agreed internal attribute | HR system via directory | Sensitivity, uniqueness, and need in tokens |
+| Department | `department` or equivalent attribute | Directory | Single or multi-valued; whether used for authorization |
+| UI preferences | Local attribute | Keycloak or application | Must not be overwritten by source sync |
 
-Tên thuộc tính LDAP phải dựa trên schema thực tế. `department` trong một thư mục không có nghĩa mọi LDAP đều sử dụng hoặc hiểu nó giống nhau.
+LDAP attribute names must be based on the actual schema. `department` in one directory does not mean every LDAP uses or interprets it identically.
 
-### 4.1. Mapper cần có trách nhiệm rõ ràng
+### 4.1. Mappers Need Clear Responsibilities
 
-Một mapper không chỉ là phép đổi tên cột. Cần xác định:
+A mapper is not just column renaming. Determine:
 
-- Thuộc tính nào được đọc từ LDAP.
-- Dữ liệu được đọc ở thời điểm import, đồng bộ hay khi truy cập người dùng.
-- Giá trị có được lưu ở Keycloak không.
-- Có luôn ưu tiên đọc lại từ LDAP hay dùng giá trị cục bộ trong một số tình huống.
-- Thay đổi ở Keycloak có được phép ghi ngược về LDAP không.
-- Nếu nguồn thiếu hoặc không đọc được thuộc tính, có xóa giá trị cũ hay giữ lại.
+- Which attribute is read from LDAP.
+- Whether data is read at import time, sync time, or user access time.
+- Whether the value is stored in Keycloak.
+- Whether LDAP is always read preferentially or local values are used in certain situations.
+- Whether changes in Keycloak are permitted to write back to LDAP.
+- If the source lacks or cannot read the attribute, whether old values are cleared or retained.
 
-Keycloak cung cấp các loại mapper và tùy chọn liên quan đến thuộc tính LDAP, chế độ đọc hoặc ghi. Tên tùy chọn và sự kết hợp hợp lệ phải được đối chiếu với phiên bản đang dùng. Không giả định rằng mọi mapper đều có cùng hành vi đồng bộ hoặc cùng hỗ trợ ghi ngược.
+Keycloak provides mapper types and options governing LDAP attributes, read modes, or write modes. Exact option names and valid combinations must be checked against the running version. Do not assume all mappers share identical sync behavior or write-back support.
 
-### 4.2. Tránh nhiều mapper cùng sở hữu một giá trị
+### 4.2. Avoid Multiple Mappers Owning the Same Value
 
-Nếu hai mapper cùng ghi `email`, kết quả có thể phụ thuộc cấu hình hoặc thứ tự xử lý mà quản trị viên không dự định sử dụng làm chính sách.
+If two mappers both write `email`, the outcome can depend on configuration or processing order that administrators never intended as policy.
 
-Ví dụ không rõ ràng:
+Ambiguous example:
 
 ```text
 Mapper A: LDAP mail          → Keycloak email
 Mapper B: LDAP alternateMail → Keycloak email
 ```
 
-Thiết kế tốt hơn là chọn một nguồn chuẩn, quy tắc ưu tiên tường minh hoặc lưu các địa chỉ thay thế vào thuộc tính riêng khi có nhu cầu. Đừng dùng xung đột mapper để thực hiện quy tắc nghiệp vụ.
+A better design selects one canonical source, explicit precedence rules, or stores alternate addresses in a separate attribute when needed. Do not use mapper collisions to implement business rules.
 
-## 5. Xử lý giá trị thiếu, nhiều giá trị và chuẩn hóa
+## 5. Handling Missing Values, Multi-Valued Attributes, and Normalization
 
-### 5.1. Thiếu khác với rỗng và khác với không đọc được
+### 5.1. Missing Differs from Empty and Differs from Unreadable
 
-Có ít nhất ba tình huống:
+There are at least three scenarios:
 
 ```text
-Nguồn không có thuộc tính
-Nguồn có thuộc tính nhưng giá trị không phù hợp
-Client không có quyền đọc thuộc tính
+Source lacks the attribute
+Source has the attribute but the value is unsuitable
+Client lacks permission to read the attribute
 ```
 
-Nếu cùng xử lý cả ba thành chuỗi rỗng, hệ thống có thể xóa email của người dùng chỉ vì tài khoản bind vừa bị thay ACL.
+If all three are treated identically as an empty string, the system could wipe a user's email simply because the bind account's ACL was just altered.
 
-Chính sách cần phân biệt lỗi vận hành với dữ liệu thực sự thiếu. Tại bước triển khai, dùng tài khoản bind thực tế để xác nhận quyền đọc thuộc tính và quan sát hành vi mapper khi dữ liệu vắng mặt.
+Policy must separate operational errors from genuinely missing data. At deployment, use the actual bind account to confirm attribute read permissions and observe mapper behavior when data is absent.
 
-### 5.2. Thuộc tính đa trị cần một quy tắc chọn
+### 5.2. Multi-Valued Attributes Need a Selection Rule
 
-LDAP có thể cung cấp nhiều giá trị cho một thuộc tính. Đích đến trong Keycloak hoặc claim của ứng dụng có thể chỉ nhận một giá trị.
+LDAP can supply multiple values for a single attribute. Destinations in Keycloak or application claims may accept only a single value.
 
-Không coi “phần tử đầu tiên nhận được” là địa chỉ chính nếu schema không đảm bảo điều đó. Cần một quy tắc nguồn rõ ràng hoặc một thuộc tính chuyên dụng cho giá trị chính. Với claim mảng, xác định cách chuẩn hóa, loại trùng, độ dài tối đa và độ nhạy cảm trước khi phát hành.
+Do not treat "the first element received" as the primary address unless the schema guarantees it. Define an explicit source rule or dedicated attribute for the primary value. For array claims, define normalization, deduplication, maximum length, and sensitivity before issuance.
 
-### 5.3. Chuẩn hóa không được làm gộp hai người
+### 5.3. Normalization Must Not Merge Two People
 
-Các thao tác như chuyển chữ thường, bỏ dấu, cắt phần miền hoặc bỏ ký tự đặc biệt có thể làm hai giá trị khác nhau trở thành một.
+Operations such as lowercasing, stripping diacritics, stripping domain parts, or removing special characters can turn two distinct values into one.
 
-Ví dụ:
+Example:
 
 ```text
 an@tenant-a.example
 an@tenant-b.example
 ```
 
-Nếu mapper bỏ phần sau `@`, cả hai thành `an`. Trong hệ thống dùng một realm cho nhiều nguồn, điều này có thể gây xung đột hoặc nhập nhầm người dùng.
+If a mapper strips everything after `@`, both become `an`. In a system using one realm for multiple sources, this can cause collisions or mis-import users.
 
-Xác định chính sách username phù hợp trước khi import hàng loạt. Kiểm tra tính duy nhất của giá trị sau chuẩn hóa, không chỉ tính duy nhất của dữ liệu gốc.
+Define an appropriate username policy before bulk import. Check uniqueness of normalized values, not just uniqueness of raw source data.
 
-## 6. Chế độ chỉnh sửa và quyền sở hữu dữ liệu
+## 6. Edit Mode and Data Ownership
 
-Chế độ chỉnh sửa của LDAP provider ảnh hưởng đến nơi thay đổi dữ liệu được xử lý. Những chế độ thường gặp trong Keycloak là `READ_ONLY`, `WRITABLE` và `UNSYNCED`, nhưng tác động cụ thể còn phụ thuộc mapper, credential và khả năng của nguồn.
+The LDAP provider's edit mode affects where data modifications are processed. Common modes in Keycloak are `READ_ONLY`, `WRITABLE`, and `UNSYNCED`, though concrete effects also depend on mappers, credentials, and source capabilities.
 
-| Chế độ | Ý nghĩa định hướng | Điểm cần kiểm chứng |
+| Mode | Directional Meaning | Points to Verify |
 |---|---|---|
-| `READ_ONLY` | Dữ liệu thuộc nguồn được đối xử theo hướng chỉ đọc | Thuộc tính nào bị khóa, dữ liệu cục bộ nào vẫn quản lý được |
-| `WRITABLE` | Một số thay đổi có thể được ghi về LDAP | ACL thực tế, schema, mapper và hỗ trợ thao tác ghi |
-| `UNSYNCED` | Cho phép giữ một số thay đổi cục bộ mà không đồng bộ ngược về LDAP | Dữ liệu nào trở thành khác nguồn và việc đồng bộ sau đó ảnh hưởng thế nào |
+| `READ_ONLY` | Source-owned data is treated as read-only | Which attributes are locked, which local data can still be managed |
+| `WRITABLE` | Certain changes can be written back to LDAP | Actual ACLs, schema, mappers, and write operation support |
+| `UNSYNCED` | Allows keeping certain local changes without syncing back to LDAP | Which data diverges from source and how subsequent syncs affect it |
 
-Không diễn giải `READ_ONLY` là toàn bộ tài khoản không thể có bất kỳ dữ liệu cục bộ nào. Cũng không diễn giải `WRITABLE` là Keycloak mặc nhiên có quyền ghi mọi thuộc tính: phía LDAP vẫn phải cấp quyền và hỗ trợ thao tác đó.
+Do not interpret `READ_ONLY` as meaning the entire account cannot hold any local data. Nor interpret `WRITABLE` as Keycloak inherently having permission to write every attribute: the LDAP side must still grant permission and support the operation.
 
-Cần đặc biệt thận trọng với mật khẩu. Không suy ra nơi kiểm tra hoặc lưu mật khẩu chỉ từ hành vi của một mapper hồ sơ. Khi thay đổi chế độ provider, phải kiểm thử riêng các luồng đăng nhập, đổi mật khẩu, đặt lại mật khẩu và credential cục bộ đang dùng.
+Exercise particular caution with passwords. Do not deduce where passwords are verified or stored solely from the behavior of a profile mapper. When changing provider modes, separately test login, password change, password reset, and active local credentials.
 
-### 6.1. Ví dụ phân công quyền sở hữu
+### 6.1. Ownership Assignment Example
 
-Một tổ chức có thể chọn:
+An organization might choose:
 
 ```text
-LDAP quản lý:
+LDAP manages:
   - username
-  - họ tên
-  - email công việc
-  - mã nhân sự
+  - full name
+  - work email
+  - employee ID
 
-Keycloak quản lý:
-  - credential MFA được đăng ký tại Keycloak
-  - một số thiết lập tài khoản cục bộ đã phê duyệt
+Keycloak manages:
+  - MFA credentials enrolled in Keycloak
+  - certain approved local account settings
 
-Ứng dụng quản lý:
-  - tùy chọn giao diện của ứng dụng
-  - dữ liệu nghiệp vụ riêng
+Application manages:
+  - application UI preferences
+  - application-specific business data
 ```
 
-Với cách phân công này, người dùng không được tự sửa mã nhân sự qua hồ sơ rồi dùng mã đó để nhận quyền ứng dụng. Cấu hình User Profile, quyền quản trị và mapper cần cùng bảo vệ quy tắc sở hữu dữ liệu.
+Under this assignment, users must not be able to edit their employee ID via their profile and then use that ID to gain application permissions. User Profile configuration, administrative rights, and mappers must jointly enforce data ownership rules.
 
-## 7. Import và đồng bộ diễn ra theo những đường nào?
+## 7. Through Which Paths Do Import and Sync Occur?
 
-### 7.1. Import khi truy cập người dùng
+### 7.1. On-Demand Import on User Access
 
-Tùy luồng và cấu hình, Keycloak có thể tìm người dùng qua provider khi đăng nhập hoặc khi thực hiện thao tác truy cập người dùng, rồi tạo bản ghi cục bộ nếu import được bật.
+Depending on flow and configuration, Keycloak can locate a user via the provider upon login or user lookup operations and create a local record if import is enabled.
 
-Cần thử bằng tài khoản chưa từng xuất hiện trong Keycloak để quan sát đúng hành vi. Một tài khoản đã được import trước đó có thể che đi lỗi quyền đọc, mapper hoặc bước tạo người dùng mới.
+Test using an account that has never appeared in Keycloak to observe true behavior. A previously imported account can mask read permission errors, mapper errors, or new-user creation failures.
 
-### 7.2. Đồng bộ toàn bộ
+### 7.2. Full Sync
 
-Đồng bộ toàn bộ có thể được dùng để đưa tập người dùng trong phạm vi provider vào Keycloak và cập nhật dữ liệu theo cấu hình.
+Full sync can bring the user population within the provider's scope into Keycloak and update data per configuration.
 
-Trước khi chạy trên dữ liệu lớn:
+Before running on large datasets:
 
-- Kiểm tra Users DN, bộ lọc và search scope.
-- Ước lượng số lượng người dùng và khả năng phân trang của thư mục.
-- Kiểm tra giá trị trùng hoặc thiếu thuộc tính bắt buộc.
-- Chọn thời điểm phù hợp và giám sát tải LDAP cùng cơ sở dữ liệu Keycloak.
-- Xác định cách ghi nhận kết quả tạo mới, cập nhật và lỗi.
+- Check Users DN, filters, and search scope.
+- Estimate user counts and directory pagination capabilities.
+- Check for duplicate values or missing mandatory attributes.
+- Pick an appropriate window and monitor both LDAP and Keycloak database load.
+- Define how creations, updates, and errors are logged.
 
-Không mở rộng base DN từ một OU thử nghiệm sang gốc miền chỉ để import đủ một vài người còn thiếu. Điều đó có thể kéo vào tài khoản dịch vụ, tài khoản hệ thống và người dùng ngoài phạm vi realm.
+Do not broaden base DN from a test OU to the domain root just to import a few missing people. Doing so can pull in service accounts, system accounts, and users outside the realm's scope.
 
-### 7.3. Đồng bộ người dùng thay đổi
+### 7.3. Changed Users Sync
 
-Đồng bộ thay đổi thường dựa trên thông tin thời điểm cập nhật hoặc cơ chế mà provider hỗ trợ. Cần kiểm tra thuộc tính theo dõi thay đổi, quyền đọc và cách xác định mốc đồng bộ.
+Changed users sync typically relies on modification timestamps or provider-supported mechanisms. Verify change-tracking attributes, read permissions, and how sync checkpoints are determined.
 
-Không coi đồng bộ thay đổi là nhật ký đầy đủ của mọi sự kiện vòng đời. Việc xóa đối tượng, chuyển ra ngoài phạm vi tìm kiếm hoặc thay ACL có thể không được phản ánh giống một bản ghi được chỉnh sửa trong phạm vi. Cần kiểm thử riêng và có cơ chế đối soát.
+Do not treat changed sync as a complete log of all lifecycle events. Object deletions, moves outside search scope, or ACL changes may not be reflected the same way as an edited record within scope. Test separately and maintain reconciliation mechanisms.
 
-### 7.4. Đọc lại thuộc tính và cache
+### 7.4. Re-Reading Attributes and Caching
 
-Ngay cả khi dữ liệu đã được cập nhật ở LDAP, người dùng, phiên hoặc token đang tồn tại có thể vẫn phản ánh dữ liệu cũ theo vòng đời riêng.
+Even when data is updated in LDAP, users, existing sessions, or issued tokens may still reflect old data according to their own lifecycles.
 
 ```text
-Thay đổi ở LDAP
-  → Provider hoặc đồng bộ nhìn thấy thay đổi
-  → Hồ sơ Keycloak và cache phản ánh thay đổi
-  → Token mới được phát hành theo cấu hình
-  → Ứng dụng nhận và sử dụng dữ liệu mới
+Change in LDAP
+  → Provider or sync observes change
+  → Keycloak profile and cache reflect change
+  → New token issued per configuration
+  → Application receives and uses new data
 ```
 
-Một access token đã phát hành không tự sửa nội dung khi LDAP thay đổi. Với thuộc tính có tác động phân quyền, phải thiết kế thời gian chấp nhận dữ liệu cũ và cơ chế thu hồi hoặc đánh giá quyền bổ sung khi cần.
+An already-issued access token does not rewrite its contents when LDAP changes. For attributes impacting authorization, design acceptable staleness windows and revocation or supplemental evaluation mechanisms when needed.
 
-## 8. Xử lý trùng lặp và nhiều nguồn người dùng
+## 8. Handling Duplicates and Multiple User Sources
 
-Một realm có thể có người dùng cục bộ và nhiều federation provider. Điều này làm tăng khả năng trùng username hoặc email.
+A realm can contain local users and multiple federation providers. This increases the likelihood of username or email collisions.
 
-Giả sử:
+Suppose:
 
 ```text
-Nguồn nhân viên:   username = minh
-Nguồn đối tác:     username = minh
-Tài khoản cục bộ:  username = minh
+Employee source:   username = minh
+Partner source:    username = minh
+Local account:     username = minh
 ```
 
-Thứ tự ưu tiên tìm kiếm của provider có thể ảnh hưởng đến cách Keycloak tìm thấy người dùng, nhưng không phải quy tắc chứng minh ba tài khoản này là cùng một người. Không dùng thay đổi thứ tự provider như phương án gộp tài khoản.
+Provider search priority can affect how Keycloak finds a user, but it is not a rule proving these three accounts belong to the same person. Do not use reordering providers as an account-merging strategy.
 
-Có thể chọn một trong các chiến lược theo nhu cầu:
+Choose among strategies based on requirements:
 
-- Dùng namespace username có phân biệt nguồn một cách ổn định.
-- Dùng realm riêng khi cần ranh giới quản trị và danh tính tách biệt.
-- Giữ một nguồn danh tính chuẩn và loại bỏ sự chồng lấn bằng quy trình dữ liệu nguồn.
+- Use namespaced usernames distinguishing sources stably.
+- Use separate realms when separate administrative and identity boundaries are needed.
+- Keep one canonical identity source and eliminate overlap through source data workflows.
 
-Mỗi cách có ảnh hưởng đến trải nghiệm đăng nhập, URL issuer, client và mô hình vận hành. Cần quyết định trước khi phát hành nhiều tài khoản cho ứng dụng.
+Each approach affects login UX, issuer URLs, clients, and operational models. Decide before issuing many accounts to applications.
 
-### 8.1. Không tự nối tài khoản bằng email
+### 8.1. Do Not Manually Link Accounts by Email
 
-Một người quản trị thấy email LDAP trùng với email của tài khoản Keycloak cục bộ không có nghĩa họ được phép sửa liên kết nguồn trực tiếp để hợp nhất.
+An administrator seeing an LDAP email match a local Keycloak account's email does not mean they may directly edit source links to merge them.
 
-Việc nối hoặc di chuyển tài khoản cần quy trình xác minh người sở hữu, tác động đến credential, phiên, group, role và dữ liệu ứng dụng. Với tài khoản nhạy cảm, mức chứng minh danh tính phải tương xứng với quyền mà tài khoản đã có.
+Linking or migrating accounts requires owner verification and affects credentials, sessions, groups, roles, and application data. For sensitive accounts, identity proofing must match the privileges the account holds.
 
-### 8.2. Người dùng bị xóa rồi tạo lại
+### 8.2. User Deleted and Recreated
 
-Giả sử tài khoản cũ có username `linh.nguyen` và UUID nguồn `U1`. Sau khi bị xóa, một đối tượng mới được tạo với cùng username nhưng UUID `U2`.
+Suppose an old account had username `linh.nguyen` and source UUID `U1`. After deletion, a new object is created with the same username but UUID `U2`.
 
 ```text
-Cũ: (provider-A, U1) → bản ghi Keycloak K1
-Mới: (provider-A, U2) → đối tượng nguồn khác
+Old: (provider-A, U1) → Keycloak record K1
+New: (provider-A, U2) → distinct source object
 ```
 
-Đây phải được xem là một thay đổi danh tính cần xử lý có chủ đích, không phải tiếp tục tài khoản cũ chỉ vì username giống nhau. Nếu gắn tự động vào `K1`, tài khoản mới có thể nhận lại role, credential cục bộ hoặc quyền nghiệp vụ của chủ cũ.
+This must be treated as an identity change requiring deliberate handling, not a continuation of the old account simply because the username matches. Automatically binding to `K1` can pass the previous owner's roles, local credentials, or business permissions to the new account.
 
-Hành vi thực tế khi gặp xung đột cần được kiểm thử. Không giả định Keycloak sẽ tự giải quyết theo quy tắc nhân sự của tổ chức.
+Actual conflict behavior must be tested. Do not assume Keycloak resolves it automatically according to your organization's HR rules.
 
-## 9. Ánh xạ thuộc tính không đồng nghĩa đưa thuộc tính vào token
+## 9. Mapping Attributes Does Not Mean Putting Attributes in Tokens
 
-Có hai tầng cấu hình khác nhau:
+There are two distinct configuration layers:
 
 ```text
 LDAP attribute
     ↓ LDAP federation mapper
-Thuộc tính người dùng trong Keycloak
-    ↓ Protocol mapper và client scope
-Claim gửi đến ứng dụng
+User attribute in Keycloak
+    ↓ Protocol mapper and client scope
+Claim sent to application
 ```
 
-Một thuộc tính được import không có nghĩa mọi client tự nhận nó trong token. Ngược lại, mapper token có thể đọc dữ liệu theo cấu hình mà người thiết kế cần hiểu rõ.
+An imported attribute does not mean every client automatically receives it in tokens. Conversely, token mappers can read data per configuration that designers must understand clearly.
 
-Ví dụ, `employeeNumber` có thể cần cho một ứng dụng nội bộ nhưng không cần cho cổng đối tác. Chỉ cấp claim cho client và scope có nhu cầu; không đưa mọi thuộc tính LDAP vào token để thuận tiện cho việc phát triển.
+For example, `employeeNumber` may be needed by an internal app but not by an external partner portal. Issue claims only to clients and scopes that need them; do not dump every LDAP attribute into tokens for development convenience.
 
-### 9.1. Dữ liệu định danh và dữ liệu cấp quyền cần tiêu chuẩn khác nhau
+### 9.1. Identity Data and Authorization Data Require Different Standards
 
-Tên hiển thị dùng cho giao diện có thể chấp nhận cập nhật chậm trong một khoảng ngắn. Một thuộc tính cho biết quyền phê duyệt thanh toán cần chính sách chặt hơn về nguồn quản lý, quyền sửa, độ mới và kiểm toán.
+A display name used for UI can tolerate short update delays. An attribute indicating payment approval authority needs stricter policies on authoritative source, edit rights, freshness, and auditing.
 
-Không ánh xạ một thuộc tính người dùng tự sửa thành role hoặc claim đặc quyền. Khi dùng thuộc tính cho quyết định truy cập, cần xác định ai có thể sửa nó ở LDAP, tại Keycloak và qua mọi giao diện hồ sơ liên quan.
+Do not map a user-editable attribute to privileged roles or claims. When using an attribute for access decisions, identify who can edit it in LDAP, in Keycloak, and through any related profile interfaces.
 
-### 9.2. Email hợp lệ về định dạng không có nghĩa đã được xác minh
+### 9.2. Syntactically Valid Email Does Not Mean Verified
 
-Việc nhập một địa chỉ từ thuộc tính `mail` không tự chứng minh người dùng kiểm soát hộp thư đó. Nếu tổ chức coi email trong LDAP là đã được xác minh, cần chính sách và quy trình nguồn đảm bảo điều này trước khi phát hành trạng thái xác minh tương ứng.
+Importing an address from the `mail` attribute does not prove the user controls that mailbox. If the organization treats LDAP emails as verified, source policies and processes must guarantee that before issuing the corresponding verification status.
 
-Không tự đặt `email_verified` thành đúng chỉ vì địa chỉ có hậu tố công ty. Một hậu tố đúng không thay thế kiểm soát việc tạo hoặc thay đổi thuộc tính ở thư mục.
+Do not automatically mark `email_verified` as true solely because the address ends in the corporate domain. A matching suffix does not replace controls over attribute creation or modification in the directory.
 
-## 10. Quy trình triển khai thử trước khi mở rộng
+## 10. Pilot Rollout Workflow Before Scaling
 
-### Bước 1: Chọn tập người dùng thử nghiệm
+### Step 1: Select a Test User Set
 
-Dùng một OU hoặc bộ lọc giới hạn có đủ các tình huống:
+Use a limited OU or filter covering key scenarios:
 
-- Người dùng có hồ sơ đầy đủ.
-- Người dùng thiếu một thuộc tính tùy chọn.
-- Người dùng có ký tự Unicode trong họ tên.
-- Người dùng có nhiều giá trị ở thuộc tính cần ánh xạ.
-- Người dùng có username gần giống hoặc trùng với nguồn khác.
-- Người dùng sẽ được đổi tên hoặc chuyển OU trong kiểm thử.
+- A user with a complete profile.
+- A user missing an optional attribute.
+- A user with Unicode characters in their full name.
+- A user with multiple values in a mapped attribute.
+- A user whose username is similar to or collides with another source.
+- A user who will be renamed or moved between OUs during testing.
 
-### Bước 2: Chốt hợp đồng định danh và quyền sở hữu
+### Step 2: Lock the Identity and Ownership Contract
 
-Ghi nhận provider, thuộc tính UUID, username, chính sách chuẩn hóa và bảng ánh xạ. Xác định trường nào chỉ nguồn LDAP được sửa và trường nào được bổ sung cục bộ.
+Document provider, UUID attribute, username, normalization policy, and mapping table. Specify which fields only LDAP modifies and which are supplemented locally.
 
-Không nhập hàng loạt trước rồi mới chọn khóa liên kết lâu dài. Sửa quyết định này khi tài khoản đã có credential, phiên và dữ liệu ứng dụng sẽ khó hơn nhiều.
+Do not bulk import first and choose a long-term link key later. Fixing that decision after accounts hold credentials, sessions, and application data is far harder.
 
-### Bước 3: Kiểm tra import lần đầu
+### Step 3: Verify First-Time Import
 
-Với một người dùng chưa có bản ghi cục bộ, xác nhận:
+For a user with no existing local record, confirm:
 
-1. Chỉ đúng đối tượng nguồn được tìm thấy.
-2. Bản ghi Keycloak được tạo theo thiết kế.
-3. Liên kết provider và đối tượng nguồn đúng.
-4. Thuộc tính đích có giá trị và định dạng mong đợi.
-5. Người dùng không nhận role hoặc group ngoài phạm vi.
-6. Đăng nhập cùng các yếu tố xác thực cần thiết hoạt động đúng.
+1. Only the intended source object is found.
+2. The Keycloak record is created per design.
+3. Provider and source object links are accurate.
+4. Target attributes have expected values and formats.
+5. The user receives no out-of-scope roles or groups.
+6. Login along with required authentication factors works properly.
 
-### Bước 4: Kiểm tra cập nhật và tình huống âm
+### Step 4: Test Updates and Negative Scenarios
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Đổi tên hiển thị ở LDAP | Khi nào Keycloak và token mới phản ánh thay đổi |
-| Đổi username nhưng giữ UUID nguồn | Có giữ đúng liên kết hay xuất hiện xung đột, bản ghi mới |
-| Chuyển OU nhưng giữ đối tượng | Provider còn tìm được không; phạm vi DN ảnh hưởng thế nào |
-| Xóa thuộc tính email | Giá trị cũ được giữ hay xóa theo chính sách nào |
-| Mất quyền đọc một thuộc tính | Có báo lỗi đủ rõ hay bị hiểu thành dữ liệu trống |
-| Tạo mới tài khoản cùng username sau khi xóa tài khoản cũ | Không nhận nhầm liên kết và quyền của chủ cũ |
-| Sửa thuộc tính nguồn từ giao diện Keycloak | Bị chặn, ghi cục bộ hay ghi LDAP đúng chế độ đã chọn |
-| Chạy lại cùng một đợt đồng bộ | Không tạo thêm người dùng vì sai khóa hoặc chuẩn hóa |
-| LDAP tạm thời không sẵn sàng | Hành vi đăng nhập và đọc hồ sơ phù hợp với cấu hình thực tế |
+| Change display name in LDAP | When Keycloak and new tokens reflect the change |
+| Rename username while keeping source UUID | Whether link holds or conflicts/new records appear |
+| Move OU while keeping object | Whether provider still finds user; how DN scope behaves |
+| Delete email attribute | Whether old value is kept or cleared per policy |
+| Lose read permission on an attribute | Whether a clear error appears or it is misinterpreted as empty data |
+| Create new account with same username after deleting old one | Does not wrongly inherit old identity's links and permissions |
+| Edit source attribute from Keycloak UI | Blocked, written locally, or written to LDAP per chosen mode |
+| Re-run the same sync batch | Does not create duplicate users due to key or normalization bugs |
+| LDAP temporarily unavailable | Login and profile-read behavior matches actual configuration |
 
-Đổi username hoặc chuyển OU là yêu cầu kiểm thử, không phải bảo đảm mọi cấu hình mapper đều tự xử lý đúng. Kết quả phải được quan sát trên cấu hình triển khai cụ thể.
+Testing username renames or OU moves is a verification requirement, not a guarantee every mapper config handles them automatically. Results must be observed on your specific deployment configuration.
 
-### Bước 5: Mở rộng và đối soát
+### Step 5: Expand and Reconcile
 
-Sau khi thử nghiệm đạt yêu cầu, mở rộng phạm vi từng bước. So sánh số người dùng dự kiến với số tạo mới, cập nhật và lỗi; kiểm tra mẫu theo định danh nguồn, không chỉ dựa vào số lượng tổng.
+After pilot tests pass, expand scope incrementally. Compare expected user counts against created, updated, and failed counts; spot-check samples by source identifier rather than relying only on totals.
 
-Hai tập dữ liệu có cùng số bản ghi vẫn có thể chứa những người khác nhau. Đối soát cần có khóa ổn định, phạm vi tìm kiếm và những ngoại lệ đã biết.
+Two datasets with identical record counts can still contain different people. Reconciliation requires stable keys, search scope, and documented exceptions.
 
-## 11. Thay đổi cấu hình sau khi đã import
+## 11. Changing Configuration After Import
 
-Các thay đổi sau có thể tác động lớn:
+The following changes can have major impacts:
 
-- Đổi thuộc tính UUID hoặc username của provider.
-- Thay provider bằng một provider mới dù cùng trỏ tới một máy chủ.
-- Di chuyển người dùng sang thư mục khác.
-- Thay cách chuẩn hóa username.
-- Chuyển chế độ import hoặc chế độ chỉnh sửa.
-- Đổi mapper từ dùng dữ liệu cục bộ sang luôn đọc nguồn.
+- Changing the provider's UUID or username attribute.
+- Replacing a provider with a new one even if pointing to the same server.
+- Migrating users to a different directory.
+- Changing username normalization rules.
+- Switching import mode or edit mode.
+- Changing a mapper from using local data to always reading source.
 
-Không giả định bật hoặc tắt một tùy chọn sẽ chuyển đổi an toàn mọi người dùng đã tồn tại. Provider mới có thể là một nguồn khác về mặt liên kết dù URL giống cũ.
+Do not assume toggling an option safely converts all existing users. A new provider may represent a different source for linking purposes even if the URL matches the old one.
 
-Một quy trình thay đổi cần có:
+A change procedure must include:
 
-1. Danh sách đối tượng và liên kết hiện tại trong phạm vi cần di chuyển, được thu thập qua cơ chế quản trị hỗ trợ.
-2. Bản sao lưu và kế hoạch khôi phục phù hợp với môi trường.
-3. Kiểm thử với tập đại diện, bao gồm tài khoản có MFA, role, group và phiên đang tồn tại.
-4. Quy tắc xử lý xung đột, tài khoản bị thiếu và tài khoản được tạo lại.
-5. Bằng chứng rằng ứng dụng vẫn nhận đúng danh tính và không tạo hồ sơ nghiệp vụ ngoài ý muốn.
+1. A list of current objects and links within migration scope, collected via supported administrative mechanisms.
+2. Environment-appropriate backups and rollback plans.
+3. Testing with a representative sample, including accounts with MFA, roles, groups, and active sessions.
+4. Rules for handling conflicts, missing accounts, and recreated accounts.
+5. Evidence that applications still recognize the right identities without creating unintended business profiles.
 
-Tránh xóa toàn bộ người dùng đã import rồi đồng bộ lại như một cách sửa mapper. Xóa và tạo lại có thể làm thay đổi ID, mất dữ liệu cục bộ hoặc để lại liên kết hỏng ở ứng dụng. Dùng quy trình quản trị hoặc di chuyển được hỗ trợ và kiểm tra tác động trước.
+Avoid deleting all imported users and re-syncing as a way to fix mappers. Deleting and recreating can alter IDs, lose local data, or leave broken links in applications. Use supported administrative or migration workflows and test impact beforehand.
 
-## 12. Tình huống thực tế
+## 12. Real-World Scenario
 
-Một tổ chức bật import cho 8.000 nhân viên. Username được lấy từ `sAMAccountName`, còn định danh nguồn dùng `objectGUID`. Họ tên và email do Active Directory quản lý; Keycloak quản lý thêm credential MFA.
+An organization enabled import for 8,000 employees. Username came from `sAMAccountName`, while the source identifier used `objectGUID`. Full name and email were managed by Active Directory; Keycloak additionally managed MFA credentials.
 
-Một nhân viên đổi họ nên username và email được đổi, nhưng đối tượng Active Directory vẫn giữ nguyên GUID. Yêu cầu nghiệp vụ là giữ nguyên tài khoản Keycloak và liên kết ứng dụng, đồng thời cập nhật hồ sơ theo chính sách đồng bộ. Nhóm triển khai kiểm thử luồng đổi tên để bảo đảm cấu hình thực tế đáp ứng yêu cầu này.
+An employee changed their surname, so username and email changed, while the Active Directory object kept the same GUID. The business requirement was to preserve the Keycloak account and application links while updating the profile per sync policy. The deployment team tested the rename flow to confirm the actual configuration met this requirement.
 
-Sau đó, một tài khoản cũ bị xóa và một người mới được cấp cùng username. GUID mới khác GUID cũ. Nhóm vận hành xử lý như tài khoản nguồn mới, kiểm tra xung đột và vòng đời tài khoản cũ, không tự chuyển role hoặc credential MFA sang người mới.
+Later, an old account was deleted and a new person was assigned the same username. The new GUID differed from the old GUID. Operations handled it as a new source account, checking conflicts and the old account's lifecycle, without transferring roles or MFA credentials to the new person.
 
-Trong cùng đợt triển khai, ứng dụng kế toán cần mã nhân sự nhưng cổng hỗ trợ bên ngoài chỉ cần tên hiển thị. Thuộc tính mã nhân sự được import có kiểm soát vào Keycloak, rồi chỉ được phát hành cho client kế toán qua cấu hình claim phù hợp.
+In the same rollout, the accounting application needed employee IDs while the external support portal needed only display names. The employee ID attribute was imported in a controlled manner into Keycloak, and then issued solely to the accounting client via appropriate claim configuration.
 
-Tình huống này cho thấy ba quyết định phải đi cùng nhau: liên kết theo đối tượng nguồn ổn định, quản lý thuộc tính theo nơi chịu trách nhiệm và phát hành dữ liệu đúng phạm vi ứng dụng.
+This scenario shows three decisions must work together: linking by stable source object, managing attributes by accountable owner, and issuing data scoped strictly to application needs.
 
-## 13. Tiêu chí hoàn thành
+## 13. Completion Criteria
 
-Một cấu hình import và ánh xạ đã sẵn sàng cần có các bằng chứng sau:
+A ready import and mapping configuration requires evidence of the following:
 
-- Định danh nguồn được chọn có tính duy nhất và vòng đời được hiểu rõ.
-- Username, email, DN và ID cục bộ không bị coi là cùng một loại khóa.
-- Mỗi thuộc tính có nguồn chuẩn, quy tắc đọc hoặc ghi và cách xử lý giá trị thiếu.
-- Các mapper không tranh nhau ghi cùng một trường mà thiếu chính sách rõ ràng.
-- Tài khoản từ nhiều nguồn có chiến lược tránh trùng lặp.
-- Đổi tên, chuyển OU và xóa rồi tạo lại đã được kiểm thử.
-- Dữ liệu đưa vào token được giới hạn theo client và nhu cầu sử dụng.
-- Có đối soát đồng bộ và quy trình thay đổi cấu hình cho người dùng đã import.
+- The chosen source identifier is unique and its lifecycle is well understood.
+- Username, email, DN, and local ID are not treated as the same type of key.
+- Each attribute has a canonical source, read/write rules, and missing-value handling.
+- Mappers do not compete to write the same field without an explicit policy.
+- Accounts across multiple sources have a deduplication strategy.
+- Renames, OU moves, and delete-recreate cases have been tested.
+- Data placed into tokens is scoped by client and usage need.
+- Sync reconciliation and post-import config change workflows exist.
 
-Import đúng giúp Keycloak làm cầu nối giữa nguồn danh tính tập trung và ứng dụng mà vẫn giữ được danh tính liên tục, quyền sở hữu dữ liệu rõ ràng và khả năng kiểm soát những thay đổi trong vòng đời tài khoản.
+Proper import lets Keycloak bridge centralized identity sources and applications while maintaining identity continuity, clear data ownership, and control over account lifecycle changes.

@@ -1,68 +1,68 @@
-# Command execution alert: giám sát và cảnh báo thực thi lệnh bất thường để phát hiện injection
+# Command execution alert: monitoring and alerting abnormal command execution to detect injection
 
-> **Chương:** Monitoring  
+> **Chapter:** Monitoring  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Trọng tâm:** Command execution alert — thiết kế tín hiệu, quy tắc phát hiện, cảnh báo và quy trình ứng phó khi ứng dụng hoặc workload thực thi tiến trình/lệnh ngoài ý định. Nội dung tập trung vào **OS command injection**, nhưng liên hệ với SQL/NoSQL, LDAP, XPath, template, XSS và prompt injection ở chỗ: dữ liệu không tin cậy có thể đi qua nhiều tầng rồi dẫn tới một thao tác thực thi.  
-> **Giới hạn:** Cảnh báo hỗ trợ **phát hiện và ứng phó**, không thay thế phòng ngừa bằng API an toàn, input validation theo ngữ cảnh, phân quyền, hạn chế đặc quyền và quản lý mạng.
+> **Focus:** Command execution alert — designing signals, detection rules, alerts, and response procedures when an application or workload executes unintended processes/commands. The content focuses on **OS command injection**, while connecting to SQL/NoSQL, LDAP, XPath, template, XSS, and prompt injection in that untrusted data can cross multiple layers and lead to an execution operation.  
+> **Boundary:** Alerting supports **detection and response**; it does not replace prevention via safe APIs, context-aware input validation, authorization, least privilege, and network controls.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích command execution alert khác **preventive control**, **process audit**, **application log**, **EDR detection** và **incident** thế nào.
-2. Xác định các nguồn giám sát lệnh/tiến trình trên Linux, Windows, container/Kubernetes và tại API gọi process của ứng dụng.
-3. Đề xuất schema sự kiện tập trung vào **executable, parent process, argv có chọn lọc, service identity, host/container, policy decision, request/trace correlation** mà không làm lộ secrets.
-4. Thiết kế tín hiệu có độ tin cậy cao: web service không được phép spawn shell; executable/command-template ngoài allowlist; bất thường về parent-child, user, working directory, tần suất, network follow-up.
-5. Phân biệt **detection intent** với chữ ký chuỗi dễ né; hiểu false positive, false negative, sampling, thiếu telemetry và khả năng kiểm soát của kẻ tấn công.
-6. Viết ví dụ policy wrapper và event logger cho `Node.js`, minh họa các quy tắc detection bằng Sigma-style và PromQL; hiểu các giả định cần điều chỉnh khi đưa vào production.
-7. Thiết lập severity, correlation, deduplication, routing, escalation, containment và forensics mà không hành động tự động gây hại vô ý.
-8. Xây ma trận test bằng process simulator/fixture an toàn, negative tests, validation trên Linux/Windows/container và checklist vận hành.
+1. Explain how a command execution alert differs from a **preventive control**, **process audit**, **application log**, **EDR detection**, and **incident**.
+2. Identify command/process monitoring sources on Linux, Windows, containers/Kubernetes, and at application process-invocation APIs.
+3. Propose an event schema centered on **executable, parent process, selective argv, service identity, host/container, policy decision, and request/trace correlation** without leaking secrets.
+4. Design high-confidence signals: web services prohibited from spawning shells; out-of-allowlist executables/command templates; anomalies in parent-child relationships, users, working directories, frequency, and follow-up network activity.
+5. Distinguish **detection intent** from easily bypassed string signatures; understand false positives, false negatives, sampling, telemetry gaps, and attacker control.
+6. Write an example policy wrapper and event logger in `Node.js`, illustrate detection rules in Sigma-style and PromQL, and understand assumptions requiring tuning for production.
+7. Establish severity, correlation, deduplication, routing, escalation, containment, and forensics without harmful unintended automation.
+8. Build a test matrix with safe process simulators/fixtures, negative tests, Linux/Windows/container validation, and operational checklists.
 
-## 1. Command execution alert là gì?
+## 1. What is a command execution alert?
 
-**Command execution alert** là thông báo có ngữ cảnh được tạo khi một hệ thống quan sát thấy việc thực thi lệnh hoặc tiến trình **đáng ngờ so với chức năng và chính sách được phép**. Một alert hữu ích trả lời:
+A **command execution alert** is a contextual notification generated when a system observes command or process execution that is **suspicious relative to permitted functions and policies**. A useful alert answers:
 
-- **Chuyện gì xảy ra?** Một process được tạo, một API shell được gọi, hay một policy đã chặn một execution attempt?
-- **Ở đâu?** Dịch vụ, máy chủ, container, pod, phiên bản deploy, môi trường và workload identity.
-- **Ai/điều gì khởi phát?** Parent process, service account, request/trace hoặc job ID nếu có thể liên kết đáng tin cậy.
-- **Bất thường vì sao?** Executable không thuộc policy, shell xuất hiện từ HTTP worker, tần suất tăng, thực thi ở thư mục lạ, quyền cao bất thường.
-- **Đã xảy ra hậu quả gì?** Attempt bị từ chối trước spawn, process thực sự chạy, có child/connection đáng ngờ, exit status, tài nguyên bị thay đổi.
-- **Cần làm gì?** Xác minh nguồn, phạm vi, mức độ khẩn cấp, phân công responder và hành động hạn chế rủi ro.
+- **What happened?** Was a process spawned, a shell API invoked, or an execution attempt blocked by policy?
+- **Where?** Service, host, container, pod, deployment version, environment, and workload identity.
+- **Who/what triggered it?** Parent process, service account, request/trace, or job ID if reliably linkable.
+- **Why is it anomalous?** Non-policy executable, shell spawned by an HTTP worker, spike in frequency, unusual working directory, or abnormally high privileges.
+- **What consequences occurred?** Attempt denied before spawn, process actually ran, suspicious child/network connection, exit status, or modified resources.
+- **What needs to be done?** Verify source, scope, urgency, assigned responder, and risk-containment actions.
 
-Không nên coi **bất kỳ process mới nào** cũng là incident: web server, image processor, build worker, backup, cron, job queue và hệ thống vận hành đều có thể chạy process hợp lệ. Ngược lại, một process khởi chạy thành công **chưa chắc** đã tạo alert nếu sensor hoặc correlation thiếu.
+Do not treat **every new process** as an incident: web servers, image processors, build workers, backups, cron jobs, job queues, and operational tooling legitimately run processes. Conversely, a successfully launched process **may not** generate an alert if sensors or correlation are missing.
 
-### 1.1. Ví dụ tình huống
+### 1.1. Scenario example
 
-Một API tạo thumbnail chỉ được phép gọi một executable xử lý ảnh từ đường dẫn cố định. Hệ thống thấy HTTP worker cố chạy một **shell interpreter** không thuộc allowlist, hoặc gọi executable từ vị trí bất ngờ.
+A thumbnail-generation API is only allowed to invoke a single image-processing executable at a fixed path. The system observes the HTTP worker attempting to launch a **shell interpreter** outside the allowlist, or invoking an executable from an unexpected location.
 
-Điều cần xác minh không chỉ là command line có ký tự `;`, `|` hay `&&`. Một dấu `&` có thể xuất hiện trong tên file hợp lệ, và attacker có thể dùng cách khác không cần metacharacter quen thuộc. **Tín hiệu mạnh hơn** là: một service có contract rõ ràng “không bao giờ chạy shell” nhưng đã có **process creation event** đi ngược contract ấy.
+What needs verification is not merely whether the command line contains `;`, `|`, or `&&`. An `&` character can appear in a valid filename, and an attacker can use techniques without familiar metacharacters. **A stronger signal** is: a service with an explicit contract of “never spawns a shell” produced a **process creation event** violating that contract.
 
-### 1.2. Monitoring không giống prevention
+### 1.2. Monitoring is not prevention
 
-| Lớp | Câu hỏi | Cơ chế |
+| Layer | Question | Mechanism |
 |---|---|---|
-| Prevention | Có cho phép dữ liệu chọn executable/arguments/capability không? | Fixed executable, argv tách biệt, `shell=false`, allowlist options, least privilege |
-| Validation | Input có hợp business grammar không? | ID/enum/path/size constraints, authz |
-| Runtime enforcement | Workload có được phép spawn process này không? | OS/container isolation, seccomp/AppArmor/SELinux/Windows application control khi phù hợp |
-| Telemetry | Process/attempt nào đã xảy ra? | API wrapper events, OS process creation logs, EDR/eBPF/audit |
-| Detection | Sự kiện nào trái baseline/policy? | Quy tắc context-aware, threshold, correlation |
-| Alerting | Ai cần phản ứng khi nào? | Severity, routing, dedupe, SLA, runbook |
-| Response | Ngăn lan rộng và xác minh impact ra sao? | Triage, isolate, rotate scoped secrets, incident handling |
-| QA | Chính sách/detection có hoạt động không? | Safe tests, replay fixtures, coverage/latency metrics |
+| Prevention | Is data allowed to choose executable/arguments/capabilities? | Fixed executable, separated argv, `shell=false`, option allowlists, least privilege |
+| Validation | Does input match business grammar? | ID/enum/path/size constraints, authz |
+| Runtime enforcement | Is the workload allowed to spawn this process? | OS/container isolation, seccomp/AppArmor/SELinux/Windows application control where appropriate |
+| Telemetry | Which processes/attempts occurred? | API wrapper events, OS process creation logs, EDR/eBPF/audit |
+| Detection | Which events violate baseline/policy? | Context-aware rules, thresholds, correlation |
+| Alerting | Who needs to respond and when? | Severity, routing, dedupe, SLA, runbook |
+| Response | How to stop spread and verify impact? | Triage, isolate, rotate scoped secrets, incident handling |
+| QA | Do policies/detections work? | Safe tests, replay fixtures, coverage/latency metrics |
 
-**Bất biến:** một alert tốt không hợp thức hóa thiết kế cho phép client điều khiển shell. Nếu command API bất an toàn, phải sửa **root cause** chứ không chỉ tăng độ nhạy monitoring.
+**Invariant:** a good alert never legitimizes designs that let clients control shells. If a command API is unsafe, fix the **root cause** rather than merely turning up monitoring sensitivity.
 
-## 2. Threat model: đường từ dữ liệu không tin cậy tới lệnh
+## 2. Threat model: path from untrusted data to commands
 
-Một đường thực thi thường gồm:
+An execution path typically involves:
 
 ```mermaid
 flowchart TD
     A["Untrusted request / file / webhook / queue"] --> B["Controller / worker"]
-    B --> C{"Code dùng dữ liệu thế nào?"}
-    C -->|"Dữ liệu vào safe API"| D["Fixed executable + argv"]
-    C -->|"Ghép thành command source"| E["Shell hoặc interpreter xử lý chuỗi"]
-    C -->|"Chọn executable/options trái policy"| F["Unexpected capability"]
+    B --> C{"How does code use the data?"}
+    C -->|"Data enters safe API"| D["Fixed executable + argv"]
+    C -->|"Concatenated into command source"| E["Shell or string-evaluating interpreter"]
+    C -->|"Selects executable/options against policy"| F["Unexpected capability"]
     E --> G["Process creation / side effects"]
     F --> G
     D --> H["Legitimate process"]
@@ -72,9 +72,9 @@ flowchart TD
     J --> K["Actionable alert"]
 ```
 
-### 2.1. Command execution hợp lệ
+### 2.1. Legitimate command execution
 
-Ví dụ batch job chạy chương trình chuyển đổi PDF cố định, với arguments theo format đã kiểm soát:
+For example, a batch job runs a fixed PDF converter program with arguments in a controlled format:
 
 ```text
 Service: document-worker
@@ -83,105 +83,105 @@ Arguments: ["--input", "<internal-file-id>", "--output", "<server-output-path>"]
 Caller: asynchronous job authorized by application
 ```
 
-Đây là mẫu **minh họa**, không phải lệnh thực tế để chạy. Nó vẫn cần kiểm tra tool options, path handling và resource quota. Nhưng có thể nằm trong *expected process profile* của `document-worker`.
+This is an **illustrative pattern**, not an actual command to run. It still requires checks on tool options, path handling, and resource quotas, yet it fits within the *expected process profile* of `document-worker`.
 
-### 2.2. Command execution bất thường
+### 2.2. Anomalous command execution
 
-Một service REST `profile-api` theo thiết kế **không bao giờ** gọi process. Nếu process monitor phát hiện `profile-api → shell`, đây là tín hiệu có độ ưu tiên cao, ngay cả khi command line được redacted hoặc chưa biết attacker payload.
+A REST service `profile-api` is designed **never** to invoke processes. If the process monitor detects `profile-api → shell`, that is a high-priority signal even if the command line is redacted or the attacker payload is unknown.
 
-### 2.3. Không chỉ request trực tiếp
+### 2.3. Not only direct requests
 
-Nguồn input có thể là:
+Input sources can include:
 
-- HTTP query/body/path và cookie/header.
-- Dữ liệu đã lưu trong database từ người dùng (second-order injection).
-- Queue message/event, webhook, CSV/JSON/XML import.
-- Tên tệp/path, metadata từ external API.
-- Template expression, dynamic code runner hoặc plugin hooks.
-- Nội dung ngoài ý định được đưa vào agent/tool execution.
+- HTTP query/body/path and cookies/headers.
+- User-submitted data persisted in the database (second-order injection).
+- Queue messages/events, webhooks, CSV/JSON/XML imports.
+- Filenames/paths and metadata from external APIs.
+- Template expressions, dynamic code runners, or plugin hooks.
+- Unintended content passed into agent/tool execution.
 
-**Request ID có thể vắng mặt** nếu process khởi chạy từ background task nhiều phút sau ingest. Khi ấy dùng job ID, original event ID và data lineage được tạo bởi hệ thống, không giả tạo quan hệ “process này chắc chắn thuộc request X” nếu không có bằng chứng.
+**Request IDs may be absent** if a process starts from a background task minutes after ingestion. In that case, use system-generated job IDs, original event IDs, and data lineage—never fabricate a link claiming “this process definitely belongs to request X” without evidence.
 
-### 2.4. Command execution alert không bao phủ mọi injection
+### 2.4. Command execution alerts do not cover all injections
 
-SQL injection có thể hoàn toàn nằm trong DB process và **không spawn OS child process**. XSS có thể chạy trong browser; prompt injection có thể tác động một LLM tool workflow; template injection có thể thực thi trong cùng application process. Vì vậy:
+SQL injection can remain entirely inside the DB process **without spawning an OS child process**. XSS runs in the browser; prompt injection can affect an LLM tool workflow; template injection can execute inside the application process itself. Therefore:
 
-- **Command execution alert** bổ trợ, không thay query audit, DOM/XSS telemetry, safe parser checks, prompt/tool authorization.
-- Không tuyên bố “không có process alert = không có injection”.
-- Tập trung vào **OS-level capability** thực sự có thể quan sát bằng nguồn này.
+- **Command execution alerts** complement—never replace—query audits, DOM/XSS telemetry, safe parser checks, and prompt/tool authorization.
+- Never claim “no process alerts = no injection”.
+- Focus on **OS-level capabilities** genuinely observable via these sources.
 
-## 3. Phải định nghĩa rõ “execution attempt”, “spawn” và “observed process”
+## 3. Clearly distinguish “execution attempt”, “spawn”, and “observed process”
 
-Ba lớp sự kiện thường bị trộn lẫn:
+Three event classes are often conflated:
 
-| Loại sự kiện | Nguồn thường gặp | Ý nghĩa |
+| Event type | Common source | Meaning |
 |---|---|---|
-| `execution_requested` | Wrapper API trước process spawn | Code đã yêu cầu chạy lệnh; có thể bị chặn |
-| `execution_denied` | Policy gate hoặc OS enforcement | Yêu cầu bị từ chối theo policy |
-| `process_created` / `exec_success` | OS/EDR/audit runtime | Hệ điều hành đã ghi nhận tạo process hoặc chương trình được exec |
-| `process_exited` | OS/child process callback | Process kết thúc; exit code/signal |
-| `process_network_connection` | Network/EDR correlation | Process có kết nối outbound/inbound, nếu telemetry hỗ trợ |
-| `suspicious_execution_alert` | Detection pipeline | Rule quyết định cần báo động, dựa trên một hoặc nhiều events |
+| `execution_requested` | Wrapper API prior to process spawn | Code requested command execution; may still be blocked |
+| `execution_denied` | Policy gate or OS enforcement | Request rejected by policy |
+| `process_created` / `exec_success` | OS/EDR/audit runtime | OS recorded process creation or program exec |
+| `process_exited` | OS/child process callback | Process ended; exit code/signal |
+| `process_network_connection` | Network/EDR correlation | Process made outbound/inbound connection, if telemetry supports it |
+| `suspicious_execution_alert` | Detection pipeline | Rule decided to alert based on one or more events |
 
-### 3.1. Vì sao cần phân biệt?
+### 3.1. Why distinguish them?
 
-Một wrapper có thể **ghi attempt và từ chối trước spawn**. Alert severity cao vì input đang cố vượt policy, nhưng không được nói “shell đã chạy thành công”.
+A wrapper may **log an attempt and deny it before spawning**. Alert severity may be high because input tried to violate policy, but you must never state “a shell executed successfully”.
 
-Ngược lại, OS event có thể ghi một process được tạo nhưng không biết request nào gây ra. Không tự gán `tenantId` hoặc `userId` chỉ từ timestamp gần nhau; cần **correlation có độ tin cậy và provenance**.
+Conversely, an OS event may record a created process without knowing which request triggered it. Never assign `tenantId` or `userId` purely from close timestamps; require **correlation with reliable confidence and provenance**.
 
-### 3.2. Những điều monitoring có thể bỏ sót
+### 3.2. What monitoring can miss
 
-- In-process `eval` hoặc dynamic language execution không tạo OS child.
-- Process sensor cài sau khi incident xảy ra.
-- Kernel/EDR logs bị mất, sampling, buffer overflow hoặc sensor tắt.
-- Short-lived process khởi chạy/kết thúc nhanh, PID reuse hoặc parent process thoát trước khi thu thập.
-- Container metadata gắn sau process event, dẫn đến thiếu pod/deployment context.
-- Command interpreter chạy qua một binary tên khác hoặc tool cho phép internal execution mà không spawn shell.
-- Process được khởi tạo trước khi tracing context gắn vào job.
+- In-process `eval` or dynamic language execution that spawns no OS child.
+- Process sensors installed after an incident occurred.
+- Dropped kernel/EDR logs, sampling, buffer overflows, or disabled sensors.
+- Short-lived processes starting/exiting rapidly, PID reuse, or parent processes exiting before collection.
+- Container metadata attached after the process event, missing pod/deployment context.
+- Command interpreters launched under a renamed binary or tools allowing internal execution without spawning a shell.
+- Processes started before tracing context attached to a job.
 
-**Telemetry coverage** phải được đo và giám sát như một tính năng an ninh, không phải giả định luôn đầy đủ.
+**Telemetry coverage** must be measured and monitored like a security feature, never assumed complete.
 
-## 4. Nguồn telemetry cho command execution alert
+## 4. Telemetry sources for command execution alerts
 
-### 4.1. Instrumentation trong ứng dụng
+### 4.1. In-application instrumentation
 
-Một wrapper dùng chung quanh `spawn`/`execFile`/`subprocess.run`/`ProcessBuilder` có thể ghi:
+A shared wrapper around `spawn`/`execFile`/`subprocess.run`/`ProcessBuilder` can record:
 
 - Service, operation name, approved executable ID/template.
-- Request ID/job ID/trace ID do hệ thống tạo.
-- Kết quả `allowed`/`denied` và lý do.
+- System-generated Request ID/job ID/trace ID.
+- `allowed`/`denied` outcome and reason.
 - Start/end/exit code, timeout, limit exceeded.
-- Số lần gọi và thời gian thực thi.
+- Invocation counts and execution duration.
 
-**Ưu điểm:** context nghiệp vụ tốt, có thể chặn từ sớm, biết policy decision.
+**Pros:** rich business context, early blocking capability, visibility into policy decisions.
 
-**Nhược điểm:** bị bypass nếu developer gọi API tạo process khác, một dependency tự spawn, code bị compromise hoặc process chạy ngoài ứng dụng. Do đó cần **OS-level observation** độc lập.
+**Cons:** bypassed if a developer calls another process API, a dependency spawns directly, code is compromised, or processes run outside the app. Independent **OS-level observation** is therefore necessary.
 
-### 4.2. Linux: audit, eBPF và process monitoring
+### 4.2. Linux: audit, eBPF, and process monitoring
 
-Nguồn phổ biến:
+Common sources:
 
-- **Linux audit framework** khi được cấu hình để ghi những syscalls/process events phù hợp, ví dụ exec transitions.
-- **eBPF-based process sensors** hoặc runtime security agent có khả năng theo dõi `execve`/process lifecycle.
+- **Linux audit framework** when configured to record relevant syscalls/process events, e.g., exec transitions.
+- **eBPF-based process sensors** or runtime security agents tracking `execve`/process lifecycles.
 - EDR/host telemetry agents.
-- Application/systemd/service journal logs, bổ sung ngữ cảnh nhưng không thay syscall/process audit.
+- Application/systemd/service journal logs, adding context without replacing syscall/process auditing.
 
-Lưu ý kỹ thuật: không có một cấu hình `auditd`, eBPF hook hay agent duy nhất mặc định đầy đủ cho mọi kernel, container hoặc permissions. Những syscalls, namespace, PID, capture limits và event schemas có thể thay đổi theo sản phẩm. **Test trên kernel/runtime được triển khai**.
+Technical note: no single `auditd` configuration, eBPF hook, or agent is complete by default across every kernel, container, or permission setup. Syscalls, namespaces, PIDs, capture limits, and event schemas vary by product. **Test on the exact target kernel/runtime**.
 
-### 4.3. Windows: process creation và PowerShell telemetry
+### 4.3. Windows: process creation and PowerShell telemetry
 
-Trên Windows, có thể dùng:
+On Windows, you can use:
 
-- Windows Security **Event ID 4688** (*A new process has been created*) khi **Audit Process Creation** được bật; việc ghi command line còn phụ thuộc cấu hình audit riêng.
-- **Sysmon Event ID 1** (*Process Create*) nếu Sysmon được cài/cấu hình đúng, thường có richer process metadata.
-- PowerShell logging như **Script Block Logging Event ID 4104** nếu được bật và thu thập, để thấy một phần script-level activity.
-- EDR sensor metadata, application-control events và lịch sử process tùy deployment.
+- Windows Security **Event ID 4688** (*A new process has been created*) when **Audit Process Creation** is enabled; logging the command line depends on a separate audit setting.
+- **Sysmon Event ID 1** (*Process Create*) when Sysmon is properly installed/configured, typically with richer process metadata.
+- PowerShell logging such as **Script Block Logging Event ID 4104** when enabled and collected, providing partial script-level visibility.
+- EDR sensor metadata, application-control events, and process history depending on deployment.
 
-**Cần kiểm tra trạng thái bật logging, chính sách thu thập, retention và privacy.** Không giả định thấy `4688` đồng nghĩa có full command line, hoặc `4104` là danh sách mọi shell execution; chúng phụ thuộc policy và không thay process observation.
+**Verify logging enablement, collection policies, retention, and privacy.** Never assume seeing `4688` guarantees full command lines, or that `4104` lists every shell execution; they depend on policy and do not replace process observation.
 
-### 4.4. Containers và Kubernetes
+### 4.4. Containers and Kubernetes
 
-Ở containerized workloads, cần liên kết:
+For containerized workloads, link:
 
 ```text
 host/pod process event
@@ -192,47 +192,47 @@ host/pod process event
   → node / environment / release
 ```
 
-Nguồn như Kubernetes API audit logs ghi **Kubernetes API requests** (ví dụ một thao tác liên quan tới `pods/exec`) nhưng **không tự thay thế host/container process creation telemetry**. Có process được tạo trong container mà không hề có Kubernetes `pods/exec` API call.
+Sources like Kubernetes API audit logs record **Kubernetes API requests** (such as operations involving `pods/exec`) but **do not replace host/container process creation telemetry**. Processes can spawn inside containers without any Kubernetes `pods/exec` API call.
 
-Ngược lại, người vận hành chạy `kubectl exec` hợp lệ có thể tạo process lạ trong pod; correlation với cluster API audit/authorization và change record giúp giảm false positives, nhưng không nên allowlist bừa mọi session “admin”.
+Conversely, an operator running legitimate `kubectl exec` may spawn unusual processes in a pod; correlating with cluster API audit/authorization and change records reduces false positives, though you must never blindly allowlist every “admin” session.
 
 ### 4.5. Cloud/serverless runtimes
 
-Một số serverless platforms giới hạn khả năng thấy OS process events hoặc runtime cấm spawn. Trong môi trường đó, ưu tiên:
+Some serverless platforms restrict visibility into OS process events or block spawning at the runtime. In those environments, prioritize:
 
-- Instrumentation tại application/process API.
+- Instrumentation at application/process APIs.
 - Runtime policy/configuration events.
-- Provider security logs nếu có và phù hợp.
-- Network egress/side effects monitoring.
-- Test xem sensor thực sự quan sát được event nào.
+- Provider security logs where available and appropriate.
+- Network egress/side-effect monitoring.
+- Testing which events sensors can actually observe.
 
-**Không tự nhận một EDR/eBPF feature có sẵn trên mọi managed platform.** Nếu không có process-level visibility, cần nêu blind spot và chọn preventive controls phù hợp hơn.
+**Never assume an EDR/eBPF feature is available on every managed platform.** Where process-level visibility is absent, document the blind spot and emphasize stronger preventive controls.
 
-## 5. Mô hình sự kiện tối thiểu: đủ điều tra, ít lộ bí mật
+## 5. Minimal event model: investigable with minimal secret exposure
 
-Một sự kiện có chất lượng cần được chuẩn hóa và có nguồn gốc rõ.
+A high-quality event should be normalized with clear provenance.
 
-| Field | Vai trò | Cảnh báo riêng tư/toàn vẹn |
+| Field | Role | Privacy/integrity caveat |
 |---|---|---|
-| `event.timestamp` | Thời điểm event do sensor quan sát | Clock skew, timezone, độ chính xác |
-| `event.kind` | `requested`, `denied`, `started`, `exited` | Không trộn attempt với success |
-| `service.name` | Dịch vụ chịu trách nhiệm | Bản ghi do hạ tầng xác định |
-| `deployment.environment` | Prod/staging/dev | Không lấy từ client |
-| `host.id` / `container.id` / `pod.uid` | Vị trí runtime | ID do platform cung cấp |
-| `process.executable` | Binary path/name quan sát | Không coi basename là identity bất biến |
-| `process.entity_id` | Stable process identity nếu sensor có | Tốt hơn PID đơn lẻ |
-| `process.pid`, `process.parent_pid` | Process relationship | PID reuse, namespace |
-| `process.parent.executable` | Ai khởi tạo process | Có thể mất nếu parent thoát sớm |
-| `process.argv_redacted` | Một phần args để điều tra | Có thể chứa mật khẩu, token, PII |
-| `process.command_template_id` | Approved operation/template | Do app đặt, không do client chọn |
-| `user/actor.id` | Service/user context xác thực | Không suy từ user-controlled header |
-| `trace.id`, `request.id`, `job.id` | Correlation | Scope riêng, không tạo liên kết giả |
-| `policy.id/version/decision` | Rule và kết quả tại boundary | Cho phép review drift |
-| `exit.status` | Kết thúc process | Không chứng minh command không có side effect |
-| `rule.id`, `rule.version` | Detection provenance | Dùng để tune/rollback |
-| `event.ingest_time` | Khi pipeline nhận event | Đo latency/drop, không nhầm với occurrence |
+| `event.timestamp` | Time observed by sensor | Clock skew, timezone, precision |
+| `event.kind` | `requested`, `denied`, `started`, `exited` | Do not mix attempts with successes |
+| `service.name` | Responsible service | Infrastructure-determined record |
+| `deployment.environment` | Prod/staging/dev | Never taken from client |
+| `host.id` / `container.id` / `pod.uid` | Runtime location | Platform-supplied IDs |
+| `process.executable` | Observed binary path/name | Do not treat basename as immutable identity |
+| `process.entity_id` | Stable process identity if supported | Better than standalone PID |
+| `process.pid`, `process.parent_pid` | Process relationship | PID reuse, namespaces |
+| `process.parent.executable` | What launched the process | May be lost if parent exits early |
+| `process.argv_redacted` | Partial args for investigation | Can contain passwords, tokens, PII |
+| `process.command_template_id` | Approved operation/template | App-assigned, never client-chosen |
+| `user/actor.id` | Verified service/user context | Never inferred from user-controlled headers |
+| `trace.id`, `request.id`, `job.id` | Correlation | Scoped appropriately; no fabricated links |
+| `policy.id/version/decision` | Rule and decision at boundary | Enables drift review |
+| `exit.status` | Process termination | Does not prove command had no side effects |
+| `rule.id`, `rule.version` | Detection provenance | Used for tuning/rollback |
+| `event.ingest_time` | When pipeline received event | Measures latency/drops; do not confuse with occurrence |
 
-### 5.1. Event minh họa đã redacted
+### 5.1. Illustrative redacted event
 
 ```json
 {
@@ -264,105 +264,105 @@ Một sự kiện có chất lượng cần được chuẩn hóa và có nguồ
 }
 ```
 
-Mốc thời gian/IDs trên là **dữ liệu minh họa**. Event này nói một request bị **từ chối**, không nói shell đã chạy. Nếu OS sensor ghi nhận process thực sự tạo ra, nó cần event `process_created` **riêng** và có quy tắc correlation.
+These timestamps/IDs are **illustrative data**. This event states a request was **denied**, not that a shell ran. If an OS sensor records a process actually created, it requires a **separate** `process_created` event and a correlation rule.
 
-### 5.2. Hạn chế ghi raw command lines
+### 5.2. Restrict logging raw command lines
 
-`argv` hoặc command line có thể chứa:
+`argv` or command lines can contain:
 
-- Mật khẩu, API key, session token.
-- Access URLs có signed query parameters.
-- Tên khách hàng, email, file path chứa PII.
-- SQL snippets, thông tin nội bộ.
-- Nội dung nhập trực tiếp từ request.
+- Passwords, API keys, session tokens.
+- Access URLs with signed query parameters.
+- Customer names, emails, file paths containing PII.
+- SQL snippets, internal secrets.
+- Direct request inputs.
 
-Ưu tiên **template ID, executable allowlist ID, option names/argc, exit code, redaction và bounded hashing** nếu phù hợp. Nếu tổ chức quyết định thu raw args cho incident forensics, cần phân quyền, retention ngắn, encryption và quy trình xử lý dữ liệu nhạy cảm; không dùng raw argv làm Prometheus label hoặc đưa vào public alert message.
+Prefer **template IDs, executable allowlist IDs, option names/argc, exit codes, redaction, and bounded hashing** where suitable. If the organization decides to collect raw args for incident forensics, enforce strict authorization, short retention, encryption, and sensitive-data handling; never put raw argv into Prometheus labels or public alert messages.
 
-### 5.3. Không tin metadata do client tự khai
+### 5.3. Never trust client-declared metadata
 
-Một HTTP header `X-Request-Id` do client gửi có thể bị trùng hoặc giả mạo. Gateway nên sinh/validate request ID theo quy tắc của tổ chức; span/trace từ W3C headers có trust-boundary riêng. Actor identity cần được server xác thực, không copy `userId` từ JSON request vào security event mà coi là thật.
+A client-sent HTTP `X-Request-Id` header can collide or be spoofed. Gateways should generate/validate request IDs per organizational rules; W3C span/trace headers have separate trust boundaries. Actor identity must be server-authenticated; never copy a `userId` from request JSON into a security event as truth.
 
-### 5.4. Quy định retention và threat model
+### 5.4. Retention rules and threat model
 
-Quy tắc lưu telemetry cần phân loại dữ liệu:
+Telemetry retention rules must follow data classification:
 
-- Aggregated metrics giữ lâu hơn nếu không chứa PII.
-- Process event metadata phục vụ triage theo retention và quyền truy cập.
-- Raw command line (nếu có) là dữ liệu nhạy cảm, được hạn chế người xem.
-- Forensic exports có chain-of-custody, integrity/hash, thời hạn lưu và quy trình xóa theo policy.
+- Aggregated metrics kept longer if free of PII.
+- Process event metadata retained for triage per retention and access controls.
+- Raw command lines (if collected) treated as sensitive data with restricted viewers.
+- Forensic exports governed by chain-of-custody, integrity/hashes, retention limits, and policy-compliant deletion.
 
-**Không “log mọi thứ” để tạo cảnh báo tốt hơn**: quá nhiều dữ liệu có thể gây lộ bí mật, tăng chi phí và làm alert fatigue.
+**Do not “log everything” hoping for better alerts**: excessive data causes secret leaks, higher costs, and alert fatigue.
 
 
-## 6. Xác định baseline và command policy trước khi viết rule
+## 6. Define baselines and command policies before writing rules
 
-Một detection chỉ có ý nghĩa nếu biết dịch vụ **được phép làm gì**. Nếu đội vận hành không biết image worker cần binary nào, quy tắc “bất kỳ child process nào cũng bất thường” dễ tạo nhiều false positive.
+A detection only makes sense if you know **what the service is allowed to do**. If operations does not know which binaries an image worker needs, a rule saying “any child process is anomalous” will generate heavy false positives.
 
 ### 6.1. Process execution inventory
 
-Với mỗi service/workload, mô tả:
+For each service/workload, document:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Questions to answer |
 |---|---|
-| Chức năng | Tại sao workload cần thực thi process? |
-| Executable | Những binary cụ thể nào cần thiết? Đường dẫn, package/image digest, publisher? |
-| Execution API | `spawn`/`execFile`, `subprocess.run`, `ProcessBuilder` hay framework runner? |
-| Shell | Có trường hợp hợp lệ cần shell hay không? Nếu không, cấm theo policy. |
-| Arguments | Những options nào là cố định, lựa chọn nào nằm trong allowlist? |
-| Input | Giá trị nào đến từ request, queue, file metadata? |
-| Identity | Process chạy bằng user/service account nào? |
-| Runtime | Host/container image/namespace nào? |
-| Cardinality | Tần suất thông thường, peak batch, concurrency? |
+| Purpose | Why does the workload need to execute processes? |
+| Executable | Which exact binaries are required? Path, package/image digest, publisher? |
+| Execution API | `spawn`/`execFile`, `subprocess.run`, `ProcessBuilder`, or framework runner? |
+| Shell | Is there any valid case needing a shell? If not, forbid by policy. |
+| Arguments | Which options are fixed, and which selections are allowlisted? |
+| Input | Which values come from requests, queues, or file metadata? |
+| Identity | Under which user/service account does the process run? |
+| Runtime | Which host/container image/namespace? |
+| Cardinality | Normal frequency, batch peaks, concurrency? |
 | Side effects | File system, network, DB, object store, child processes? |
-| Owner | Nhóm nào chịu trách nhiệm khi alert? |
-| Rollout | Thay executable/profile có đi qua change review không? |
+| Owner | Which team owns alert triage? |
+| Rollout | Do executable/profile changes go through change review? |
 
-**Baseline tốt là danh sách có chủ đích**, không chỉ học tự động từ lịch sử. Nếu giai đoạn học baseline đang có hành vi bị compromise, hệ thống có thể “học” luôn điều không được phép.
+**A good baseline is an intentional specification**, not just auto-learned history. If a workload is already compromised during baseline learning, the system will “learn” unauthorized behavior as normal.
 
-### 6.2. Phân tầng theo loại workload
+### 6.2. Tiering by workload type
 
-| Workload | Chính sách giả định | Tín hiệu ưu tiên |
+| Workload | Assumed policy | Priority signal |
 |---|---|---|
-| `profile-api` (CRUD thuần) | Không spawn process | **Bất kỳ process execution** từ service đáng điều tra |
-| `image-worker` | Chỉ image encoder/decoder approved | Shell/utility khác template hoặc executable |
-| `document-worker` | Converter approved, arguments giới hạn | Interpreter, compiler, tool mới, path lạ |
-| `build-runner` | Nhiều processes hợp lệ | Identity, build job attestation, project/workspace scope, egress |
-| `admin-maintenance` | Process execution hợp lệ có chủ đích | Change ticket, access approval, host/pod, time window |
-| `batch-etl` | Script/CLI định kỳ | Lệch executable, user, schedule, arguments/cost |
-| `serverless-fn` | Spawn thường bị hạn chế | Attempt bất thường, runtime policy events, egress |
+| `profile-api` (pure CRUD) | No process spawning | **Any process execution** from this service warrants investigation |
+| `image-worker` | Only approved image encoder/decoder | Shell/utility outside template or executable |
+| `document-worker` | Approved converter, bounded arguments | Interpreter, compiler, new tool, unexpected path |
+| `build-runner` | Many legitimate processes | Identity, build job attestation, project/workspace scope, egress |
+| `admin-maintenance` | Intentional legitimate process execution | Change ticket, access approval, host/pod, time window |
+| `batch-etl` | Periodic scripts/CLIs | Deviation in executable, user, schedule, arguments/cost |
+| `serverless-fn` | Spawning typically restricted | Unusual attempts, runtime policy events, egress |
 
-Các tên trên mang tính minh họa. Không có một rule “mọi shell đều là tấn công”: build CI có thể gọi shell liên tục, còn một request-serving worker không cần shell thì chỉ một lần gọi có thể đã nghiêm trọng.
+These names are illustrative. There is no universal rule that “every shell is an attack”: a CI builder invokes shells constantly, while for a request-serving worker that never needs a shell, even one invocation can be critical.
 
-### 6.3. Baseline phải chứa phiên bản
+### 6.3. Baselines must be versioned
 
-Một thay đổi release hợp lệ có thể thêm approved executable hoặc đổi path. Một exception nên gắn với:
+A legitimate release may add an approved executable or alter a path. Exceptions should bind to:
 
-- Service/workload identity cụ thể.
-- Binary identity/path/hash hoặc template ID.
-- Environment và phạm vi host/container.
-- Người duyệt, lý do, expiry/TTL.
-- Rule version và change record.
+- Specific service/workload identity.
+- Binary identity/path/hash or template ID.
+- Environment and host/container scope.
+- Approver, rationale, and expiry/TTL.
+- Rule version and change record.
 
-**Không tạo allowlist toàn tổ chức** chỉ vì một dịch vụ cần một công cụ. Rule exception quá rộng là điểm mù lâu dài.
+**Never create an organization-wide allowlist** just because one service needs a tool. Overbroad rule exceptions create permanent blind spots.
 
-## 7. Detection signals: từ mạnh đến yếu
+## 7. Detection signals: from strong to weak
 
-### 7.1. High confidence: process bị cấm theo contract
+### 7.1. High confidence: process prohibited by contract
 
-Ví dụ:
+Examples:
 
-- Service có policy `process_spawn: none` nhưng OS telemetry ghi process con.
-- API process wrapper ghi `execution_denied: UNEXPECTED_EXECUTABLE` với attempt đã có actor/request context.
-- Process được thực thi dưới service identity với executable không có trong explicit allowlist.
-- Một application worker spawn shell interpreter dù contract không cho shell.
+- A service with policy `process_spawn: none` shows a child process in OS telemetry.
+- API process wrapper records `execution_denied: UNEXPECTED_EXECUTABLE` with actor/request context.
+- A process executes under a service identity with an executable absent from the explicit allowlist.
+- An application worker spawns a shell interpreter despite a no-shell contract.
 
-**Vì sao mạnh?** Rule dựa **vi phạm policy đã được phê duyệt**, không chỉ so khớp chuỗi command-line vốn dễ gây false positives.
+**Why strong?** Rules rely on **approved policy violations**, not brittle command-line string matching prone to false positives.
 
-Tuy nhiên, lỗi triển khai/change chưa cập nhật baseline cũng có thể làm trigger. Vì vậy alert vẫn cần triage để quyết định incident, không mặc định mọi alert là compromise.
+However, deployment mistakes or un-updated baselines can also trigger them. Alerts still require triage before declaring an incident; never assume every alert is a compromise.
 
-### 7.2. Medium confidence: parent-child relationship bất thường
+### 7.2. Medium confidence: unusual parent-child relationship
 
-Tín hiệu:
+Signal:
 
 ```text
 request-serving process
@@ -370,72 +370,72 @@ request-serving process
   → optional additional child process
 ```
 
-Cần xét parent process identity, host, workload, deployment, change window và expected behavior. Một shell xuất hiện từ CI runner có ý nghĩa khác shell xuất hiện từ `profile-api`.
+Evaluate parent process identity, host, workload, deployment, change windows, and expected behavior. A shell spawned by a CI runner means something very different from a shell spawned by `profile-api`.
 
-### 7.3. Medium/low confidence: command-line pattern
+### 7.3. Medium/low confidence: command-line patterns
 
-Có thể phát hiện:
+Can detect:
 
-- Option làm interpreter nhận command string thay vì file/script approved.
-- Hành vi thực thi nội dung encoded/obfuscated ngoài expected workflow.
-- Sử dụng utility để tạo process, đọc file cấu hình nhạy cảm hoặc mở kết nối không mong đợi.
-- Invocation bất thường của tool chưa nằm trong approved process tree.
+- Options passing a command string to an interpreter instead of an approved file/script.
+- Execution of encoded/obfuscated content outside expected workflows.
+- Utilities invoked to spawn processes, read sensitive configs, or open unexpected connections.
+- Unusual invocations of tools absent from the approved process tree.
 
-Nhưng các patterns thường:
+However, patterns typically:
 
-- Dễ bị tránh bằng biến thể cú pháp, alias hoặc interpreter khác.
-- Có false positives trong maintenance/debug/build.
-- Lộ secrets nếu cần giữ raw arguments.
-- Phụ thuộc OS, shell, locale và collector normalization.
+- Are easily evaded via syntax variants, aliases, or alternative interpreters.
+- Suffer false positives during maintenance/debugging/builds.
+- Risk exposing secrets if raw arguments must be retained.
+- Depend on OS, shell, locale, and collector normalization.
 
-**Dùng patterns làm một lớp phụ trợ**, không thay policy-based detection và không công khai payload đầy đủ trong alert.
+**Use patterns as a secondary layer**, not a replacement for policy-based detection, and never publish full payloads in alerts.
 
-### 7.4. Behavioral signals và chain correlation
+### 7.4. Behavioral signals and chain correlation
 
-Tín hiệu nguy hiểm hơn khi kết hợp:
+Signals grow more urgent when combined:
 
-1. Endpoint có request input bất thường hoặc nhiều lỗi validation.
-2. Worker thực hiện process ngoài baseline trong cùng trace/job context.
-3. Process child tiếp tục tạo tiến trình khác, đọc file nhạy cảm hoặc kết nối network ngoài policy.
-4. Alert xảy ra dưới service account có quyền truy cập secrets hoặc production data.
+1. An endpoint sees unusual request inputs or validation error spikes.
+2. A worker runs an out-of-baseline process in the same trace/job context.
+3. The child process spawns further descendants, reads sensitive files, or opens out-of-policy network connections.
+4. The alert occurs under a service account with access to secrets or production data.
 
-Không phải lúc nào tất cả evidence có cùng trace ID. Cần mô hình correlation có **confidence level**:
+Not all evidence always shares a trace ID. Use a correlation model with explicit **confidence levels**:
 
-- **Direct:** wrapper event và process event có stable process entity ID/trace propagation.
-- **Strong:** cùng container/service, parent-child chain, thời gian gần nhau và event provenance đáng tin.
-- **Weak:** chỉ trùng timestamp/host; không suy gán actor cụ thể.
+- **Direct:** wrapper event and process event share stable process entity IDs/trace propagation.
+- **Strong:** same container/service, parent-child chain, tight time proximity, and trusted event provenance.
+- **Weak:** timestamp/host proximity only; never attribute a specific actor.
 
-### 7.5. Kết quả exit code không quyết định an toàn
+### 7.5. Exit codes do not determine safety
 
-Một process kết thúc exit code 1 vẫn có thể đã thực hiện side effect trước khi lỗi. Một command bị wrapper reject trước spawn lại có độ rủi ro khác hẳn một command thực sự khởi chạy.
+A process exiting with code 1 may already have caused side effects before failing. A command rejected by a wrapper before spawning carries an entirely different risk profile from one that actually launched.
 
-Đừng dùng quy tắc:
+Never use the rule:
 
 ```text
 exit_code != 0  => incident
 exit_code == 0  => safe
 ```
 
-Exit code chỉ là **một thuộc tính** của observation.
+Exit code is simply **one attribute** of an observation.
 
-## 8. Quy tắc cảnh báo có thể kiểm toán
+## 8. Auditable alert rules
 
-Để một rule được vận hành lâu dài, nên có:
+For a rule to be maintainable long-term, document:
 
-- ID phiên bản ổn định, ví dụ `DET-CMD-001`.
-- Mục đích/trường hợp phát hiện.
-- Điều kiện bằng schema fields cụ thể.
-- Data source và assumptions.
-- Service scope, environment, exclusions.
-- Severity, routing, dedupe window.
-- Expected false positives và suppression policy.
-- Cách thử positive/negative.
-- Playbook link, owner, rollback.
+- Stable versioned ID, e.g., `DET-CMD-001`.
+- Detection intent/use case.
+- Conditions in explicit schema fields.
+- Data sources and assumptions.
+- Service scope, environment, and exclusions.
+- Severity, routing, and dedupe window.
+- Expected false positives and suppression policy.
+- Positive/negative testing procedures.
+- Playbook link, owner, and rollback steps.
 - Telemetry coverage/health dependencies.
 
-### 8.1. Rule A — Service không được spawn process
+### 8.1. Rule A — Service prohibited from spawning processes
 
-**Intent:** một API chỉ xử lý HTTP/DB không được spawn OS processes.
+**Intent:** a pure HTTP/DB API must not spawn OS processes.
 
 ```text
 IF event.kind == "process_created"
@@ -445,9 +445,9 @@ THEN create HIGH alert
      group by service.name + container.id + rule.id
 ```
 
-Đây là **pseudocode**. Để chạy thật cần process telemetry được map đúng workload identity; không coi tên process được khai trong command line là `service.name` đáng tin.
+This is **pseudocode**. Running it in practice requires mapping process telemetry accurately to workload identity; never treat a self-reported process name on the command line as a trusted `service.name`.
 
-### 8.2. Rule B — Process wrapper từ chối executable
+### 8.2. Rule B — Process wrapper denies executable
 
 ```text
 IF event.kind == "execution_denied"
@@ -457,9 +457,9 @@ THEN alert HIGH
      unless approved temporary exception matches exact workload
 ```
 
-Alert này mô tả **blocked attempt**, không được tự đổi thành “process was executed”. Nếu một malicious input được từ chối tại runtime, cần điều tra nguồn và xác minh wrapper/boundary còn nguyên.
+This alert describes a **blocked attempt** and must never be reworded as “process was executed”. If malicious input was denied at runtime, investigate the source and verify the wrapper/boundary remains intact.
 
-### 8.3. Rule C — Executable ngoài profile
+### 8.3. Rule C — Executable outside profile
 
 ```text
 IF process_created == true
@@ -467,9 +467,9 @@ AND approved_exec_profile(service, image_digest, executable_id) == false
 THEN alert MEDIUM/HIGH depending on workload
 ```
 
-Cần định nghĩa `executable_id` dựa đáng tin (path + binary identity/package/image metadata nếu có), không chỉ tên base file. Một binary ở path giống approved nhưng nội dung bị thay có thể nguy hiểm; image signing/file integrity và runtime enforcement là lớp bổ sung.
+Define `executable_id` reliably (path + binary identity/package/image metadata where available), not basename alone. A binary at an approved path whose contents were replaced is dangerous; image signing/file integrity and runtime enforcement add defense.
 
-### 8.4. Rule D — Burst bất thường
+### 8.4. Rule D — Anomalous burst
 
 ```text
 IF app_process_spawn_denied_count(service, 5 minutes)
@@ -477,9 +477,9 @@ IF app_process_spawn_denied_count(service, 5 minutes)
 THEN alert anomaly / possible probing
 ```
 
-Một attempt bị chặn có thể cần alert ngay nếu service hiếm khi chạy process. Một service xử lý build có thể cần ngưỡng lớn hơn và thêm dimension như actor/workload. **Threshold phải dựa baseline và risk**, không dùng số mặc định cho mọi service.
+Even one denied attempt warrants immediate alerting if a service rarely runs processes. A build service may need higher thresholds and extra dimensions like actor/workload. **Thresholds must reflect baseline and risk**, not a single default across all services.
 
-### 8.5. Rule E — Process + egress ngoài chính sách
+### 8.5. Rule E — Process + out-of-policy egress
 
 ```text
 unexpected_child_process
@@ -489,9 +489,9 @@ AND stable process/container identity matches
 => critical triage candidate
 ```
 
-Không phải network connection nào cũng là exfiltration. Cần xét DNS/IP/port, service purpose, expected dependency, proxy policy và provenance. Với telemetry không đủ, không nâng severity chỉ bằng ước đoán địa chỉ.
+Not every network connection is exfiltration. Check DNS/IP/port, service purpose, expected dependencies, proxy policies, and provenance. Without sufficient telemetry, do not inflate severity merely by guessing destination addresses.
 
-### 8.6. Rule F — Process tạo từ interactive container access
+### 8.6. Rule F — Process created via interactive container access
 
 ```text
 container_process_created
@@ -501,7 +501,7 @@ AND change approval NOT observed
 => investigate interactive access
 ```
 
-Một process sinh ra trong container **không nhất thiết** do `kubectl exec`, và một Kubernetes API event **không chứng minh** process đã khởi tạo thành công. Hai sources bổ trợ nhau, cần phân biệt authz/audit/actual creation.
+A process inside a container **does not necessarily** originate from `kubectl exec`, and a Kubernetes API event **does not prove** the specific process launched successfully. Both sources complement each other; distinguish authz, audit, and actual creation.
 
 ### 8.7. Rule G — Sensor health degraded
 
@@ -512,11 +512,11 @@ OR last_successful_event_age exceeds SLO
 THEN alert "DETECTION_COVERAGE_GAP"
 ```
 
-Đây là **alert về điểm mù**, không phải command injection confirmation. Tuy nhiên, với production security monitoring, mất sensor phải được ưu tiên xử lý; “không có cảnh báo tiến trình” là vô nghĩa nếu source đang tắt.
+This is a **blind-spot alert**, not confirmation of command injection. Still, for production security monitoring, sensor loss is a top-priority fix: “zero process alerts” is meaningless if the source is offline.
 
-## 9. Sigma-style detection: minh họa parent-child bất thường
+## 9. Sigma-style detection: illustrating abnormal parent-child relationships
 
-Sigma là cách mô tả quy tắc tìm kiếm sự kiện theo schema và mapping tới một SIEM backend. Ví dụ sau mang tính **giáo dục**, giả định pipeline đã map tên executable và parent process đúng; **không bảo đảm chạy nguyên trạng trên mọi SIEM**.
+Sigma expresses event-search rules against a schema mapped to a SIEM backend. The example below is **educational**, assuming the pipeline maps executable and parent process names properly; **it is not guaranteed to run unchanged on every SIEM**.
 
 ```yaml
 title: Unexpected Shell Child Of Request Serving Workload
@@ -556,21 +556,21 @@ tags:
   - attack.execution
 ```
 
-### 9.1. Giới hạn và yêu cầu tune của rule
+### 9.1. Rule limitations and tuning requirements
 
-- `ParentImage|endswith` là **heuristic**, không phải kiểm tra image digest hoặc workload identity; có thể nhận nhầm binary cùng tên.
-- Trong container, `ParentImage` có thể là interpreter/runtime process (ví dụ `node`) thay vì tên service custom. Rule cần được ánh xạ theo **cây process thực tế** và container service metadata.
-- Danh sách shell không đầy đủ; attacker/legitimate programs có thể dùng tools khác.
-- `Image` và `ParentImage` chưa chắc có sẵn ở mọi collector hoặc mapping.
-- Với Windows, path separator/Unicode normalization và process identity cần test trên source thật.
-- Sigma rule chưa chứa tenant, route, signed deploy, policy exception và correlation; SIEM correlation cần bổ sung.
-- Trước production, chuyển sang rule với **service/workload-specific policy** và test fixtures theo từng OS.
+- `ParentImage|endswith` is a **heuristic**, not an image digest or workload identity check; it can misidentify similarly named binaries.
+- In containers, `ParentImage` is often the interpreter/runtime process (e.g., `node`) rather than the custom service name. Rules must map to the **actual process tree** and container service metadata.
+- The shell list is incomplete; attackers and legitimate programs can use other tools.
+- `Image` and `ParentImage` may not exist in every collector or mapping.
+- On Windows, path separators/Unicode normalization and process identity require testing on real sources.
+- The Sigma rule omits tenant, route, signed deploy, policy exceptions, and correlation; SIEM correlation must supplement it.
+- Before production, convert into **service/workload-specific policy rules** and test fixtures per OS.
 
-**Không xem “triển khai một Sigma YAML” là hoàn thành detection engineering.** Còn phải có data onboarding, tuning, alert routing, coverage tests và runbook.
+**Never treat “deploying a Sigma YAML” as finishing detection engineering.** Data onboarding, tuning, alert routing, coverage tests, and runbooks are all required.
 
-## 10. Prometheus/PromQL: alert từ policy wrapper metrics
+## 10. Prometheus/PromQL: alerting from policy wrapper metrics
 
-Một application wrapper có thể xuất **counter** theo reason/result, ví dụ:
+An application wrapper can export a **counter** by reason/result, for example:
 
 ```text
 app_process_spawn_attempts_total{
@@ -581,9 +581,9 @@ app_process_spawn_attempts_total{
 }
 ```
 
-Đây là **tên metrics và labels minh họa**, không phải một metric tự có sẵn trong hệ thống.
+These are **illustrative metric and label names**, not built-in system metrics.
 
-### 10.1. Alert bất kỳ attempt bị policy chặn trong khoảng ngắn
+### 10.1. Alert on any policy-denied attempt in a short window
 
 ```yaml
 groups:
@@ -610,17 +610,17 @@ groups:
             attempt, not evidence the process ran.
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Counter tăng theo attempt; `increase(metric[5m])` tính số tăng trong cửa sổ 5 phút theo cách Prometheus suy luận từ samples.
-- Group theo `service` và `environment`, không đưa `argv`, `query`, `userId`, `traceId` vào labels.
-- `> 0` phù hợp nếu việc vi phạm executable policy là bất thường ngay một lần. Trong môi trường có bootstrap noise, cân nhắc suppression có điều kiện và runbook thay vì bỏ alert vô hạn.
-- `for: 0m` mang nghĩa không chờ trạng thái alert kéo dài thêm; alert vẫn phụ thuộc scrape/evaluation interval và rules engine.
-- Nếu agent/exporter mất metrics, biểu thức trên có thể không trả gì. Cần **up/telemetry-health alert riêng**.
+- The counter increments per attempt; `increase(metric[5m])` estimates the increase over 5 minutes using Prometheus sample extrapolation.
+- Group by `service` and `environment`; never put `argv`, `query`, `userId`, or `traceId` in labels.
+- `> 0` fits when even a single executable policy violation is abnormal. If bootstrap noise exists, use scoped conditional suppression and runbooks rather than abandoning alerts indefinitely.
+- `for: 0m` means no extra pending duration once evaluated; alerts still depend on scrape/evaluation intervals and the rules engine.
+- If the agent/exporter drops metrics, this expression may return nothing. Add a **separate up/telemetry-health alert**.
 
-### 10.2. Alert về độ phủ sensor
+### 10.2. Sensor coverage alert
 
-Ví dụ cần xác định metric `process_sensor_healthy` do đội monitoring cung cấp:
+Suppose monitoring teams define a metric `process_sensor_healthy`:
 
 ```yaml
 - alert: ProcessSensorUnhealthy
@@ -633,38 +633,38 @@ Ví dụ cần xác định metric `process_sensor_healthy` do đội monitoring
     summary: "Process telemetry sensor is unhealthy"
 ```
 
-Lỗi **sensor down nhưng series biến mất** không bị bắt chỉ bằng `== 0`. Cần thêm `absent`/inventory-based checks hoặc synthetic heartbeat tùy kiến trúc. Đừng gọi coverage pass chỉ vì metric đang thiếu.
+A failure where the **sensor goes down and the series disappears** will not be caught by `== 0` alone. Add `absent`/inventory-based checks or synthetic heartbeats depending on architecture. Never treat missing metrics as passing coverage.
 
-### 10.3. Đừng dùng raw command làm Prometheus label
+### 10.3. Never use raw commands as Prometheus labels
 
-Label như `command_line`, `request_id` hay `input_value` tạo high cardinality, tăng chi phí và có thể làm lộ bí mật. Dùng enum/approved IDs; các chi tiết nhạy cảm hơn được lưu ở restricted event store có TTL và phân quyền.
+Labels like `command_line`, `request_id`, or `input_value` explode cardinality, inflate costs, and leak secrets. Use enums/approved IDs; keep richer details in restricted event stores with TTLs and access control.
 
-### 10.4. Đếm attempt không đồng nghĩa biết số process thực chạy
+### 10.4. Counting attempts does not tell you how many processes actually ran
 
-`app_process_spawn_attempts_total{decision="denied"}` đo **policy decision** của wrapper. Số process được hệ điều hành tạo phải lấy từ **OS sensor**, hoặc một metric process_started có semantics rõ. Không gộp hai số để báo cáo “x process command injections thành công”.
+`app_process_spawn_attempts_total{decision="denied"}` measures the wrapper's **policy decision**. Actual OS-created processes must come from an **OS sensor**, or a `process_started` metric with explicit semantics. Never merge the two numbers to report “x successful command injections”.
 
 
-## 11. Instrumentation tại code gọi process: vừa enforce vừa quan sát
+## 11. Instrumentation at process-spawning code: enforcing while observing
 
-Ứng dụng nên giảm tối đa nhu cầu spawn OS process. Nếu nghiệp vụ bắt buộc, dùng API gọi process **tách executable và arguments**, cố định executable và kiểm soát arguments. Instrumentation ở đây có hai mục tiêu:
+Applications should minimize spawning OS processes. When strictly required by business logic, use process APIs that **separate executable and arguments**, pin the executable, and constrain arguments. Instrumentation here serves two goals:
 
-1. **Prevention:** từ chối operation không nằm trong allowlist trước khi gọi OS.
-2. **Observability:** ghi attempt/decision/start/failure với provenance đáng tin, không ghi raw user input.
+1. **Prevention:** reject out-of-allowlist operations before invoking the OS.
+2. **Observability:** record attempt/decision/start/failure with trusted provenance, without logging raw user inputs.
 
-### 11.1. Anti-pattern: ghép shell command
+### 11.1. Anti-pattern: concatenating shell commands
 
 ```js
 import { exec } from "node:child_process";
 
-// KHÔNG AN TOÀN: tham số do người dùng chọn trở thành một phần shell source.
+// UNSAFE: user-selected parameter becomes part of shell source.
 exec("convert-tool --input " + userProvidedPath);
 ```
 
-Rủi ro không nằm ở một ký tự cụ thể mà ở chỗ **toàn bộ string được shell diễn giải**. Dùng shell command string rồi cố blacklist `;`/`|`/`&` không thể thay thế bảo vệ cấu trúc.
+The risk is not any single character, but that **the entire string is interpreted by a shell**. Passing a shell command string while trying to blacklist `;`/`|`/`&` cannot replace structural isolation.
 
-### 11.2. Ví dụ TypeScript: fixed operation và audit event
+### 11.2. TypeScript example: fixed operation and audit events
 
-Mẫu sau chỉ minh họa cấu trúc cho một **internal document conversion job**. Nó không phải một thư viện production hoàn chỉnh. Những đường dẫn, tên binary và service names chỉ là dữ liệu minh họa; trước khi chạy thật cần cấp phát đúng file paths, quyền, container isolation và output limits.
+The sample below illustrates structure for an **internal document conversion job**. It is not a production-complete library. Paths, binary names, and service names are illustrative; production requires proper file paths, permissions, container isolation, and output limits.
 
 ```ts
 import { spawn } from "node:child_process";
@@ -684,8 +684,8 @@ type ProcessAudit = {
 };
 
 function audit(event: ProcessAudit) {
-  // Trong production, gửi tới structured logger/event pipeline;
-  // tuyệt đối không log raw argv, PII hoặc secrets mặc định.
+  // In production, send to a structured logger/event pipeline;
+  // never log raw argv, PII, or secrets by default.
   console.info(JSON.stringify(event));
 }
 
@@ -703,7 +703,7 @@ const APPROVED = new Map<ApprovedOperation, {
 ]);
 
 function validateInternalId(raw: string): string {
-  // Grammar minh họa cho opaque ID nội bộ.
+  // Illustrative grammar for an internal opaque ID.
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(raw)) {
     throw new Error("INVALID_INTERNAL_ID");
   }
@@ -792,23 +792,23 @@ export function runApprovedOperation(
 }
 ```
 
-### 11.3. Các bảo đảm và giới hạn của mẫu
+### 11.3. Guarantees and limitations of the pattern
 
-- `ApprovedOperation` giới hạn operations ở compile time, nhưng runtime check `APPROVED.get` vẫn cần khi JavaScript nhận giá trị từ nguồn bất kỳ.
-- Binary path là **cố định**, `shell:false` và arguments tách biệt; không có raw command string.
-- `validateInternalId` giới hạn ID theo grammar đã định, không cố dùng URL/HTML escaping làm shell sanitizer.
-- `stdio:"ignore"` giảm rủi ro ghi output nhạy cảm vào logs, nhưng có thể không phù hợp job cần output; nếu thu output phải có size/redaction limits.
-- `timeout` là một hạn chế của Node child process; cần kiểm tra behavior khi process có grandchildren hoặc không chịu chấm dứt. Dùng OS/container cgroup/resource limits và cancellation phù hợp.
-- `cwd:"/var/empty"` chỉ là ví dụ đường dẫn cố định, **không chứng minh sandbox** hoặc filesystem isolation.
-- `spawn` event có thể cho PID khi process được tạo; `error`/`close` cần quản lý **đúng một lần resolve/reject** trong implementation thật. Mẫu ngắn minh họa, không xử lý mọi race/cleanup/cancellation cases.
-- `console.info` trong demo không thay một event transport có backpressure, integrity, retention và monitoring health.
-- **Wrapper không ngăn một dependency khác trực tiếp gọi process API.** Cần OS/container enforcement và external process telemetry để bắt những đường không đi qua wrapper.
-- Những arguments có ký tự đặc biệt **không được đưa qua shell**, nhưng **option injection** vẫn có thể xảy ra nếu application cho input điều khiển options của executable. Vì thế arguments cũng cần domain/option allowlist.
-- Nếu `converter` là một tool xử lý file chưa tin cậy, cần riêng sandbox, decoder hardening và file/CPU/memory/time limits; `shell:false` không sửa lỗi trong converter.
+- `ApprovedOperation` restricts operations at compile time, yet runtime `APPROVED.get` checks remain necessary when JavaScript receives values from any source.
+- The binary path is **fixed**, `shell:false`, and arguments are separated; there is no raw command string.
+- `validateInternalId` constrains IDs to the defined grammar instead of trying to use URL/HTML escaping as a shell sanitizer.
+- `stdio:"ignore"` lowers the risk of logging sensitive output, though it may not suit jobs needing output; if capturing output, enforce size/redaction limits.
+- `timeout` is a Node child-process limit; verify behavior if the process spawns grandchildren or ignores termination. Use OS/container cgroup/resource limits and proper cancellation.
+- `cwd:"/var/empty"` is merely an illustrative fixed path, **not proof of sandboxing** or filesystem isolation.
+- The `spawn` event provides PID when created; `error`/`close` must resolve/reject **exactly once** in a real implementation. This short sample illustrates the pattern without handling all race/cleanup/cancellation cases.
+- `console.info` in the demo does not replace an event transport with backpressure, integrity, retention, and monitoring health.
+- **The wrapper cannot stop another dependency from calling process APIs directly.** OS/container enforcement and external process telemetry are required to catch paths bypassing the wrapper.
+- Arguments with special characters **do not go through a shell**, yet **option injection** remains possible if the app lets input control executable options. Arguments therefore also need domain/option allowlists.
+- If `converter` processes untrusted files, enforce separate sandboxing, decoder hardening, and file/CPU/memory/time limits; `shell:false` does not fix bugs inside `converter`.
 
-### 11.4. Đừng đặt raw input vào `reason`
+### 11.4. Do not put raw input into `reason`
 
-Một error event sai:
+A bad error event:
 
 ```json
 {
@@ -817,9 +817,9 @@ Một error event sai:
 }
 ```
 
-Nếu input chứa secrets, newline, terminal control sequences hoặc payload dài, log có thể bị leak/injection hoặc tăng chi phí.
+If input contains secrets, newlines, terminal control sequences, or long payloads, logs can suffer leaks/injection or inflated costs.
 
-Event tốt hơn:
+A better event:
 
 ```json
 {
@@ -830,15 +830,15 @@ Event tốt hơn:
 }
 ```
 
-Nếu cần forensic raw evidence, thu qua một **restricted channel** có field-level access, redaction, retention và điều kiện kích hoạt rõ ràng.
+If raw forensic evidence is needed, collect it through a **restricted channel** with field-level access, redaction, retention, and explicit activation criteria.
 
-### 11.5. Không gắn danh tính người dùng tùy tiện
+### 11.5. Do not attach arbitrary user identities
 
-Trong một asynchronous worker, `inputId` không chứng minh actor. Nếu job mang `actorId`, hãy xác minh nó được gắn bởi trusted producer, có ownership/resource authorization và workflow identity. Không cho client tự ghi `traceId`/`actorId` vào process audit rồi coi là xác thực.
+In an asynchronous worker, `inputId` does not prove the actor. If a job carries an `actorId`, verify it was attached by a trusted producer with ownership/resource authorization and workflow identity. Never let clients write `traceId`/`actorId` into process audits as authenticated facts.
 
-## 12. Python và Java: API an toàn vẫn cần telemetry
+## 12. Python and Java: safe APIs still need telemetry
 
-### 12.1. Python: argument vector, không shell concatenation
+### 12.1. Python: argument vectors, not shell concatenation
 
 ```python
 import subprocess
@@ -866,15 +866,15 @@ def run_approved_converter(input_id: str) -> None:
     )
 ```
 
-`shell=False` giúp không đi qua shell khi truyền argument list như trên, nhưng:
+`shell=False` avoids invoking a shell when passing an argument list as above, yet:
 
-- Nếu executable đọc arguments như options, option/parameter validation vẫn cần thiết.
-- Nếu executable path có thể thay đổi do untrusted file writes hoặc PATH search, đó là một ranh giới khác.
-- `timeout` không bao trùm mọi descendants/resource use.
-- `DEVNULL` không có output cho debugging; nếu thu output, phải bảo vệ size/secrets.
-- Logging ở nơi gọi function chỉ thấy **calls đi qua function này**.
+- If the executable parses arguments as options, option/parameter validation is still required.
+- If the executable path can be altered via untrusted file writes or PATH lookup, that is another boundary.
+- `timeout` does not cover all descendants/resource consumption.
+- `DEVNULL` omits debugging output; if capturing output, protect size/secrets.
+- Logging at the call site only observes **calls passing through this function**.
 
-### 12.2. Java: `ProcessBuilder` và policy boundary
+### 12.2. Java: `ProcessBuilder` and policy boundaries
 
 ```java
 import java.io.IOException;
@@ -903,25 +903,25 @@ public final class ApprovedProcess {
 }
 ```
 
-`ProcessBuilder` dùng argument vector nhưng không có nghĩa mọi input đã an toàn: executable có thể có argument/option injection, arbitrary file access hoặc các vulnerabilities khác. Việc monitor actual process creation và enforce runtime policy vẫn quan trọng.
+`ProcessBuilder` uses an argument vector, which does not make all inputs automatically safe: the executable may still suffer argument/option injection, arbitrary file access, or other flaws. Monitoring actual process creation and enforcing runtime policies remain essential.
 
-### 12.3. Test behavior chứ không chỉ test code style
+### 12.3. Test behavior, not just code style
 
-Một code review phát hiện mọi call tới `exec`/`spawn` không bảo đảm:
+A code review checking every call to `exec`/`spawn` does not guarantee:
 
-- Dependency bên thứ ba không spawn.
-- Child process không spawn descendants.
-- Runtime không có dynamic execution trong process.
-- OS sensor không bị tắt.
-- Quy tắc detection nhận đúng service identity.
+- Third-party dependencies do not spawn processes.
+- Child processes do not spawn descendants.
+- The runtime has no in-process dynamic execution.
+- OS sensors are not disabled.
+- Detection rules accurately receive service identity.
 
-Cần **runtime evidence** và tests ở ranh giới process, không chỉ static grep.
+**Runtime evidence** and process-boundary tests are needed, not static grep alone.
 
-## 13. Correlation: từ request tới process mà không kết luận quá mức
+## 13. Correlation: from request to process without overreaching
 
-### 13.1. Correlation mạnh: trusted context propagation
+### 13.1. Strong correlation: trusted context propagation
 
-Một request có thể sinh `requestId`/`traceId` do gateway/tracing system quản lý. Process wrapper tạo `attemptId` và link tới trace; OS sensor ghi `process entity ID`/PID. Khi ghép được:
+A request can generate a gateway/tracing-managed `requestId`/`traceId`. The process wrapper creates `attemptId` linked to the trace; the OS sensor records `process entity ID`/PID. When joined:
 
 ```text
 HTTP request trace
@@ -931,13 +931,13 @@ HTTP request trace
   → optional descendant process/network events
 ```
 
-Mức độ tin cậy cao hơn khi có **timestamp + host/container + parent/process entity ID + thread/trace context** khớp, thay vì chỉ trùng command string.
+Confidence is higher when **timestamp + host/container + parent/process entity ID + thread/trace context** align, rather than matching a command string alone.
 
-### 13.2. Correlation yếu cần ghi nhãn
+### 13.2. Weak correlation must be labeled
 
-Nếu process sensor chỉ có container ID và timestamp, còn app log có request ID, có thể có hàng nghìn requests đồng thời trong container đó. Một process trong cùng 100 ms không chứng minh request nào là nguyên nhân.
+If the process sensor only has container ID and timestamp while app logs hold request ID, thousands of concurrent requests may be running inside that container. A process spawning within the same 100 ms does not prove which request caused it.
 
-Alert nên phân biệt:
+Alerts should distinguish:
 
 ```text
 Observed: unexpected process in container C at time T
@@ -945,100 +945,100 @@ Correlated: service S and deployment R
 Possible contributing requests: not established
 ```
 
-Đừng nói “user U đã thực thi lệnh” nếu không có evidence.
+Never state “user U executed the command” without evidence.
 
-### 13.3. PID reuse và process identity
+### 13.3. PID reuse and process identity
 
-Một PID có thể được tái sử dụng, nhất là trên long-running hosts. Khi sensor hỗ trợ, dùng stable **process entity ID** hoặc kết hợp PID với start time, host/namespace, parent process identity và event provenance.
+A PID can be reused, especially on long-running hosts. Where supported by sensors, use a stable **process entity ID** or combine PID with start time, host/namespace, parent process identity, and event provenance.
 
-Trong containers, PID nhìn từ container và host có thể khác nhau. Chỉ ghép process chain sau khi biết namespace mapping; đừng dùng `pid=1` của container như một định danh duy nhất toàn cluster.
+In containers, PIDs inside the container and on the host differ. Join process chains only after confirming namespace mapping; never treat container `pid=1` as a cluster-wide unique identifier.
 
-### 13.4. Trace IDs và tenant privacy
+### 13.4. Trace IDs and tenant privacy
 
-Trace ID giúp correlation nhưng cũng có thể bị gửi ra ngoài trong headers. Kiểm tra scope, retention và correlation provenance; không đưa raw user IDs hoặc tenant secrets vào metric labels hay public notifications.
+Trace IDs aid correlation but can also be exposed externally in headers. Verify scope, retention, and correlation provenance; never put raw user IDs or tenant secrets into metric labels or public notifications.
 
-### 13.5. Timeline rõ ràng
+### 13.5. Explicit timelines
 
-Ví dụ:
+Example:
 
-| Thời điểm tương đối | Event | Có thể khẳng định |
+| Relative time | Event | What can be asserted |
 |---|---|---|
-| T0 | HTTP request nhận | Request đã tới API |
-| T0+20 ms | Policy wrapper `execution_denied` | Attempt bị policy chặn |
-| T0+24 ms | HTTP 4xx | Request bị từ chối ở app |
-| T0+50 ms | Không thấy OS process | Chưa có process evidence; phụ thuộc sensor health |
-| T0+70 ms | Audit event ship thành công | Telemetry được ingest |
+| T0 | HTTP request received | Request reached API |
+| T0+20 ms | Policy wrapper `execution_denied` | Attempt was blocked by policy |
+| T0+24 ms | HTTP 4xx | Request rejected by app |
+| T0+50 ms | No OS process seen | No process evidence; contingent on sensor health |
+| T0+70 ms | Audit event shipped successfully | Telemetry ingested |
 
-Nếu lại có một `process_created` từ OS tại T0+22 ms, phải điều tra một code path khác hoặc policy bypass; không tự giả định đó là cùng attempt nếu process identity không khớp.
+If an OS `process_created` appears at T0+22 ms instead, investigate another code path or policy bypass; never assume it is the same attempt if process identities do not match.
 
-## 14. Severity, confidence và blast radius
+## 14. Severity, confidence, and blast radius
 
-Một alert nên mang **mức độ nghiêm trọng** và **độ tin cậy bằng chứng** riêng.
+An alert should carry separate **severity** and **evidence confidence** values.
 
-### 14.1. Gợi ý phân tầng severity
+### 14.1. Suggested severity tiers
 
-| Mức | Tình huống minh họa | Hành động ban đầu |
+| Level | Illustrative scenario | Initial action |
 |---|---|---|
-| Critical | Process ngoài baseline đã chạy trong production với service identity đặc quyền, kèm bằng chứng ảnh hưởng dữ liệu/egress hoặc hành vi khác nghiêm trọng | Incident response ngay theo on-call runbook |
-| High | Web-facing service không được spawn process nhưng OS xác nhận đã tạo shell/interpreter | Triage khẩn, xác minh workload và giới hạn capability |
-| High | Application policy chặn attempt dùng executable cấm có request context | Điều tra input/path; xác minh không có process thật |
-| Medium | Worker có process hợp lệ nhưng arguments/template/profile lệch và chưa có impact evidence | Owner review, xác minh deploy/job |
-| Low/Info | Một sự kiện pattern-level yếu, environment staging hoặc anomaly baseline chưa tune | Quan sát, tune hoặc tạo case theo ngữ cảnh |
-| Coverage alert | Sensor/collector down, không phải process evidence | Khôi phục visibility và đánh giá thời gian mù |
+| Critical | Out-of-baseline process ran in production under privileged service identity, with data/egress impact or other severe behavior | Immediate incident response per on-call runbook |
+| High | Web-facing service barred from spawning processes has OS-confirmed shell/interpreter creation | Urgent triage, verify workload and restrict capabilities |
+| High | Application policy blocked attempt using prohibited executable with request context | Investigate input/path; verify no actual process ran |
+| Medium | Worker permitted processes deviates on arguments/template/profile with no impact evidence yet | Owner review, verify deploy/job |
+| Low/Info | Weak pattern-level event, staging environment, or untuned baseline anomaly | Observe, tune, or file case per context |
+| Coverage alert | Sensor/collector down, not process evidence | Restore visibility and assess blind-spot window |
 
-Đây là **đề xuất policy**, không phải chuẩn severity phổ quát. Một attempt bị chặn có thể chỉ medium hoặc phải high tùy khả năng attacker tiếp tục thử và tài sản bị nhắm tới.
+These are **policy suggestions**, not universal severity standards. A blocked attempt might be medium or high depending on the attacker's ability to keep probing and the targeted asset.
 
-### 14.2. Confidence không phải severity
+### 14.2. Confidence is not severity
 
-- **High confidence, medium impact:** executable trái policy trong một container ít đặc quyền, đã bị chặn.
-- **Medium confidence, high impact:** hành vi gợi ý process compromise trên hệ thống nắm secrets, chưa xác minh correlation.
-- **Low confidence, unknown impact:** một command-line substring xuất hiện trong CI pipeline.
+- **High confidence, medium impact:** policy-violating executable in a low-privilege container, already blocked.
+- **Medium confidence, high impact:** behavior suggesting process compromise on a system holding secrets, correlation unverified.
+- **Low confidence, unknown impact:** a command-line substring appearing in a CI pipeline.
 
-Tách hai trục để responder biết **mức ưu tiên** và **mức chắc chắn**.
+Separate the two axes so responders know both **urgency** and **certainty**.
 
-### 14.3. Context làm thay đổi severity
+### 14.3. Context that changes severity
 
-- Production hay development?
-- Service có khả năng đọc secrets/PII/payment systems?
-- Process chạy với UID/root/capabilities nào?
-- Có network egress ra ngoài policy?
-- Có change window/diagnostic session được duyệt?
-- Event bị blocked trước spawn hay actual process created?
-- Sensor health và source integrity đạt không?
-- Lặp nhiều lần, cùng actor/job hay nhiều workloads?
+- Production or development?
+- Can the service read secrets/PII/payment systems?
+- Under what UID/root/capabilities did the process run?
+- Was there out-of-policy network egress?
+- Was there an approved change window/diagnostic session?
+- Was the event blocked before spawn or actually created?
+- Are sensor health and source integrity intact?
+- Did it repeat multiple times across the same actor/job or multiple workloads?
 
-**Không hạ mức severity chỉ vì process exit nonzero hoặc request trả 500**; side effect có thể đã xảy ra.
+**Never lower severity merely because the process exited nonzero or the request returned 500**; side effects may already have occurred.
 
-## 15. Alert routing, deduplication và giảm alert fatigue
+## 15. Alert routing, deduplication, and reducing alert fatigue
 
-### 15.1. Alert phải có owner
+### 15.1. Alerts must have owners
 
-Mọi rule cần định nghĩa:
+Every rule must define:
 
 - Primary response owner: Security/SOC/on-call.
 - Application/service owner.
-- Escalation khi owner không phản hồi.
-- Mức độ ưu tiên và thời gian xử lý theo chính sách tổ chức.
-- Runbook tương ứng rule ID.
-- Links tới dashboard/traces/process events có quyền truy cập kiểm soát.
+- Escalation path if the owner does not respond.
+- Priority and SLA per organizational policy.
+- Runbook matching the rule ID.
+- Links to access-controlled dashboards/traces/process events.
 
-Một alert gửi tới channel chung mà không có owner thường khó được xử lý đúng lúc.
+Alerts sent to generic channels without owners rarely receive timely handling.
 
-### 15.2. Dedupe theo nguồn đáng tin, không theo raw payload
+### 15.2. Deduplicate by trusted source, not raw payload
 
-Ví dụ grouping key:
+Example grouping key:
 
 ```text
 rule.id + service.name + environment + container.id + short_window
 ```
 
-Không tạo một incident ticket mới cho mỗi repeated attempt cùng nguồn. Tuy nhiên phải giữ **event count và representative evidence** để không che một burst tăng nhanh.
+Do not open a new incident ticket for every repeated attempt from the same source. Still preserve **event counts and representative evidence** so a rising burst is never hidden.
 
-Không đưa raw command line, user input hoặc full URL token vào dedupe key. Chúng có thể chứa PII/secret, dễ bị attacker thay đổi nhằm phá grouping.
+Never put raw command lines, user inputs, or full URL tokens into dedupe keys. They may hold PII/secrets and can be varied by attackers to break grouping.
 
-### 15.3. Suppression có điều kiện và thời hạn
+### 15.3. Conditional, time-bounded suppression
 
-Một policy exception hợp lệ cần:
+A valid policy exception requires:
 
 ```text
 workload = document-worker
@@ -1050,21 +1050,21 @@ reason = documented maintenance change
 approved_by = named owner
 ```
 
-Tránh blanket suppression kiểu “ignore all shell events from production” hoặc “ignore every command when user is admin”. Nếu exception cần cấp cho một diagnostic session, gắn identity, scope, change ticket và TTL rõ.
+Avoid blanket suppressions like “ignore all shell events from production” or “ignore every command when user is admin”. If an exception covers a diagnostic session, bind identity, scope, change ticket, and an explicit TTL.
 
-### 15.4. Chống noisy alert trong triển khai
+### 15.4. Preventing noisy alerts in deployment
 
-- Canary/simulate trước khi alert toàn production.
-- Đo false-positive rate và exception frequency.
-- Ưu tiên high-confidence policy violations.
-- Correlate repeated events thành một incident.
-- Đảm bảo rule có runbook/action owner.
-- Phân biệt maintenance time windows được duyệt và event trái policy.
-- Không auto-disable rule khi noise tăng mà chưa đánh giá attack/telemetry drift.
+- Canary/simulate before alerting across all of production.
+- Measure false-positive rates and exception frequency.
+- Prioritize high-confidence policy violations.
+- Correlate repeated events into a single incident.
+- Ensure every rule has a runbook/action owner.
+- Distinguish approved maintenance windows from out-of-policy events.
+- Never auto-disable rules when noise spikes without assessing attack/telemetry drift.
 
-### 15.5. Alert notification không được leak bí mật
+### 15.5. Alert notifications must not leak secrets
 
-Một message phù hợp:
+An appropriate message:
 
 ```text
 HIGH DET-CMD-001
@@ -1077,26 +1077,26 @@ Evidence: restricted event reference E-123
 Runbook: Command Execution Triage
 ```
 
-Một message không phù hợp là copy toàn bộ command line, token, query parameters, stdout/stderr hoặc nội dung file nhạy cảm vào chat/on-call pager.
+An inappropriate message copies full command lines, tokens, query parameters, stdout/stderr, or sensitive file contents into chat or on-call pagers.
 
 
-## 16. Runbook: xử lý một Command Execution Alert
+## 16. Runbook: handling a Command Execution Alert
 
-**Mục tiêu của runbook** là xác minh trạng thái thực tế, bảo toàn bằng chứng và giảm thiểu rủi ro. Không phải mọi alert đều cần tự động tắt toàn bộ production service.
+**The runbook's goal** is to verify actual state, preserve evidence, and reduce risk. Not every alert calls for automatically shutting down the entire production service.
 
-### 16.1. Bước 1 — Xác nhận loại sự kiện và nguồn
+### 16.1. Step 1 — Confirm event type and source
 
-Responder cần xác định:
+Responders must determine:
 
-1. Alert do **application wrapper** hay **OS/EDR process sensor** phát ra?
-2. `execution_denied`, `process_started` hay chỉ một **substring pattern**?
-3. Sensor có đang healthy không? Có drop/backlog không?
-4. Rule ID/version, timestamp, container/host identity và evidence reference?
-5. Có approved maintenance/deploy phù hợp scope và thời gian không?
+1. Was the alert raised by the **application wrapper** or an **OS/EDR process sensor**?
+2. Is it `execution_denied`, `process_started`, or merely a **substring pattern**?
+3. Is the sensor healthy? Are there drops or backlogs?
+4. What are the rule ID/version, timestamp, container/host identity, and evidence reference?
+5. Does an approved maintenance/deploy match the scope and timing?
 
-Tránh tuyên bố “remote code execution thành công” chỉ dựa một wrapper denied event.
+Avoid declaring “successful remote code execution” based solely on a wrapper-denied event.
 
-### 16.2. Bước 2 — Xác định scope
+### 16.2. Step 2 — Determine scope
 
 ```text
 Alert
@@ -1104,87 +1104,87 @@ Alert
   → environment/deployment/version
   → host/container/pod
   → process entity / parent tree
-  → trace/job correlation (nếu có)
+  → trace/job correlation (if available)
   → executable/template/policy deviation
   → observed side effects/network events
 ```
 
-Trong một cluster, cùng container name có thể xuất hiện ở nhiều pods. Cần stable IDs (pod UID/container ID/process identity) để tránh ghép sai nhiều incidents.
+In a cluster, the same container name can appear across many pods. Use stable IDs (pod UID/container ID/process identity) to avoid conflating separate incidents.
 
-### 16.3. Bước 3 — Xác minh hoạt động hợp lệ
+### 16.3. Step 3 — Verify legitimate activity
 
-Kiểm tra có căn cứ:
+Check with solid evidence:
 
-- Release/change request được duyệt.
-- Image digest và executable identity đúng expected baseline.
-- Người vận hành diagnostic session đã được xác thực/ủy quyền.
-- Job ID và business operation có tồn tại/hợp lệ.
-- Policy exception có hiệu lực đúng workload, host, TTL.
-- Tần suất, chain và outbound connections có phù hợp không.
+- Approved release/change request.
+- Image digest and executable identity matching the expected baseline.
+- Operator diagnostic session authenticated and authorized.
+- Job ID and business operation valid and existing.
+- Policy exception active for the exact workload, host, and TTL.
+- Frequency, chain, and outbound connections consistent with normal behavior.
 
-**Không hạ alert chỉ vì một người nói “đây là debug”**; cần change evidence và scope match.
+**Never downgrade an alert just because someone says “that was debugging”**; require change evidence and scope alignment.
 
-### 16.4. Bước 4 — Đánh giá evidence về injection
+### 16.4. Step 4 — Evaluate evidence of injection
 
-Tìm dấu hiệu:
+Look for signs:
 
-- Controller/worker có ghép user-controlled values vào command string hoặc cấu trúc executable/options không?
-- Có đường input từ request, queue, stored metadata hoặc external API tới process invocation?
-- Attempt bị blocked hay đã spawn thành công?
-- Child process có shell/interpreter không nằm trong chức năng?
-- Có thực thi nhiều processes liên tiếp hoặc đọc/ghi tài nguyên khác dự kiến?
-- Có stack trace/error events phù hợp với command runner nhưng không cần mở raw secrets?
-- Có network egress trái policy không?
+- Did a controller/worker concatenate user-controlled values into a command string or executable/option structure?
+- Is there an input path from request, queue, stored metadata, or external API to process invocation?
+- Was the attempt blocked or actually spawned?
+- Does the child process involve a shell/interpreter outside its intended function?
+- Were multiple consecutive processes launched, or unexpected resources read/written?
+- Do stack traces/error events align with the command runner without exposing raw secrets?
+- Was there out-of-policy network egress?
 
-Đây là bước **kiểm tra code/config và evidence**, không phải chạy lại untrusted payload trên production.
+This step is **inspecting code/config and evidence**, not re-running untrusted payloads in production.
 
-### 16.5. Bước 5 — Containment theo mức độ và quyền
+### 16.5. Step 5 — Scope- and authority-appropriate containment
 
-Hành động có thể gồm:
+Actions may include:
 
-- Dừng/giới hạn endpoint hoặc job queue cụ thể theo change/incident authority.
-- Scale/restart/replace workload qua quy trình vận hành phù hợp, sau khi đánh giá preservation of evidence.
-- Cô lập network egress của container/host bị ảnh hưởng.
-- Thu hẹp service identity permissions/credentials đang có nguy cơ lộ.
-- Block một command template hoặc executable mới ngoài policy.
-- Rotate scoped secrets nếu có bằng chứng/khả năng exposure và theo playbook.
-- Yêu cầu hỗ trợ SOC, platform, application, database teams.
+- Pausing/throttling the specific endpoint or job queue per change/incident authority.
+- Scaling/restarting/replacing the workload via proper operational procedures, after evaluating evidence preservation.
+- Isolating network egress for the affected container/host.
+- Narrowing service identity permissions/credentials at risk of exposure.
+- Blocking a newly introduced out-of-policy command template or executable.
+- Rotating scoped secrets if exposure is evidenced/plausible per playbook.
+- Engaging SOC, platform, application, and database teams.
 
-**Đừng tự động xóa process logs, xóa container/files hoặc terminate toàn bộ cluster** khi chưa có policy/đánh giá blast radius. Automated containment chỉ phù hợp khi đã được phê duyệt, kiểm thử và có rollback path.
+**Never automatically wipe process logs, delete containers/files, or terminate entire clusters** without policy and blast-radius assessment. Automated containment is appropriate only when pre-approved, tested, and backed by a rollback path.
 
-### 16.6. Bước 6 — Bảo toàn bằng chứng
+### 16.6. Step 6 — Preserve evidence
 
-Thu thập theo quyền và chính sách:
+Collect per authority and policy:
 
-- Alert/raw event IDs và thời gian.
-- Relevant process tree, image digest, host/pod IDs.
-- Application request/job trace, authn context đáng tin.
+- Alert/raw event IDs and timestamps.
+- Relevant process trees, image digests, host/pod IDs.
+- Application request/job traces and trusted authn context.
 - Change/release records.
-- Limited network/DNS observations.
-- Relevant files/hashes nếu được incident lead phê duyệt.
-- Collector health, dropped events, clock skew.
-- Policy/rule version tại thời điểm sự kiện.
+- Bounded network/DNS observations.
+- Relevant files/hashes if approved by the incident lead.
+- Collector health, dropped events, and clock skew.
+- Policy/rule version at the time of the event.
 
-Có thể cần lưu bằng chứng bất biến trong forensic store có access audit; tránh đưa full argv, access tokens hoặc PII vào ticket công khai.
+Store evidence immutably in a forensic store with access auditing where required; avoid putting full argv, access tokens, or PII into public tickets.
 
-### 16.7. Bước 7 — Khắc phục root cause
+### 16.7. Step 7 — Remediate root cause
 
-Nếu có injection:
+If injection is present:
 
-1. Loại bỏ shell command construction từ untrusted values.
-2. Dùng fixed executable/argv, validate operations/options theo allowlist.
-3. Giới hạn file/network/OS capabilities, sandbox converter khi cần.
-4. Kiểm tra authz ở resource/action boundary.
-5. Test mọi đường gọi process có thể bypass wrapper.
-6. Cập nhật detection rules và coverage tests.
-7. Thêm regression test ngăn lỗi tái xuất hiện.
-8. Đánh giá thêm các injection sinks khác nếu cùng nguồn input được dùng ở SQL/template/URL.
+1. Remove shell command construction from untrusted values.
+2. Use fixed executables/argv, validating operations/options against an allowlist.
+3. Restrict file/network/OS capabilities and sandbox converters where needed.
+4. Check authorization at resource/action boundaries.
+5. Test all process-invocation paths that might bypass the wrapper.
+6. Update detection rules and coverage tests.
+7. Add regression tests preventing recurrence.
+8. Evaluate other injection sinks if the same input feeds SQL/templates/URLs.
 
-**Một alert đóng sau khắc phục code không đảm bảo toàn bộ sự cố đã được xử lý.** Incident response còn cần phạm vi ảnh hưởng, potential data exposure, notification theo policy và xác nhận không còn persistence.
+**Closing an alert after a code fix does not mean the full incident is resolved.** Incident response still requires assessing impact scope, potential data exposure, policy-mandated notifications, and verifying no persistence remains.
 
-### 16.8. Bước 8 — Đóng incident có evidence
+### 16.8. Step 8 — Evidence-backed incident closure
 
-Một closure record nên nêu:
+A closure record should state:
 
 ```text
 Alert rule/version:
@@ -1200,11 +1200,11 @@ Detection regression test:
 Owner and follow-up:
 ```
 
-Không dùng “không thấy side effect” như bằng chứng tuyệt đối không có hậu quả nếu telemetry đang thiếu.
+Never state “no side effects observed” as proof of zero consequences if telemetry was missing.
 
-## 17. Reliability: chính hệ thống cảnh báo cũng cần được giám sát
+## 17. Reliability: the alerting system itself must be monitored
 
-### 17.1. Đường dữ liệu
+### 17.1. Data pipeline
 
 ```mermaid
 flowchart LR
@@ -1219,105 +1219,105 @@ flowchart LR
     H --> J["Triage + incident response"]
 ```
 
-Pipeline này có các failure modes riêng:
+This pipeline has its own failure modes:
 
-- Agent bị crash hoặc thiếu quyền trên host.
-- Kernel buffer/event queue bị tràn.
-- Log transport chậm/backpressure.
-- Field mapping thay đổi sau agent upgrade.
-- Container metadata không kịp enrich trước rule.
-- Deduper gộp nhầm events từ workloads khác nhau.
-- SIEM query không chạy hoặc rule bị disable.
-- Alert routing mất credentials/permission.
-- Incident ticket đã tạo nhưng không được ai nhận.
+- Agents crashing or lacking host permissions.
+- Kernel buffers/event queues overflowing.
+- Slow log transport/backpressure.
+- Field mappings breaking after agent upgrades.
+- Container metadata failing to enrich before rule evaluation.
+- Deduplicators erroneously merging events from distinct workloads.
+- SIEM queries failing to run or rules disabled.
+- Alert routing losing credentials/permissions.
+- Incident tickets created but never claimed.
 
-### 17.2. Những chỉ số health nên theo dõi
+### 17.2. Health metrics to track
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 |---|---|
-| `sensor_healthy` | Sensor có chạy trên đúng hosts/nodes không? |
-| `last_event_age` | Lần gần nhất nhận event hợp lệ cách đây bao lâu? |
-| `events_dropped_total` | Có mất process events vì backlog/buffer không? |
-| `event_ingest_lag_seconds` | Event đến detection pipeline trễ bao nhiêu? |
-| `events_by_source_total` | Nguồn Linux/Windows/app còn dữ liệu không? |
-| `parser_mapping_errors_total` | Schema mapping có lỗi khi nâng agent không? |
-| `alert_delivery_failures_total` | On-call nhận được alert không? |
-| `rule_eval_duration_seconds` | Rule có trễ đến mức bỏ qua cửa sổ correlation không? |
-| `detection_test_last_pass` | Synthetic/safe detection test gần nhất có PASS không? |
-| `telemetry_coverage_fraction` | Bao nhiêu workload thuộc diện phải giám sát thực sự có sensor? |
+| `sensor_healthy` | Is the sensor running on the expected hosts/nodes? |
+| `last_event_age` | How long since the last valid event arrived? |
+| `events_dropped_total` | Are process events lost to backlogs/buffers? |
+| `event_ingest_lag_seconds` | How late do events reach the detection pipeline? |
+| `events_by_source_total` | Are Linux/Windows/app sources still producing data? |
+| `parser_mapping_errors_total` | Did schema mapping break after an agent upgrade? |
+| `alert_delivery_failures_total` | Are alerts reaching on-call? |
+| `rule_eval_duration_seconds` | Are rules lagging past correlation windows? |
+| `detection_test_last_pass` | Did the latest synthetic/safe detection test PASS? |
+| `telemetry_coverage_fraction` | What fraction of monitored workloads actually have active sensors? |
 
-Không dùng **số lượng incident thấp** làm chứng minh detection hoạt động tốt. Có thể bạn đơn giản đang mù.
+Never use **low incident counts** to prove detection is working well. You may simply be blind.
 
-### 17.3. Heartbeat không chứng minh process event coverage
+### 17.3. Heartbeats do not prove process event coverage
 
-Một agent có heartbeat xanh nhưng kernel hook không hoạt động hoặc process events bị lọc sai. Cần **safe synthetic process activity** và xác minh event đến dashboard/rule, cùng kiểm tra dropped-event metrics.
+An agent can report a green heartbeat while its kernel hook is broken or process events are misfiltered. Run **safe synthetic process activity**, verify events reach dashboards/rules, and monitor dropped-event metrics.
 
-Synthetic tests phải chạy dưới **một test workload được phép** và tránh thực thi shell/payload tùy ý trong production. Nếu chỉ được phép chạy trên staging, nêu rõ giới hạn confidence đối với production sensor mapping.
+Synthetic tests must run under an **authorized test workload** without executing arbitrary shells/payloads in production. If permitted only in staging, explicitly document the confidence gap for production sensor mapping.
 
-### 17.4. Event delay và correlation window
+### 17.4. Event delay and correlation windows
 
-Nếu sensor A gửi event gần real-time còn source B trễ vài phút, một rule yêu cầu sự kiện trong 30 giây có thể bỏ lỡ chain. Cần phân biệt **event time** và **ingestion time**, đo lag và chọn window có đủ coverage.
+If sensor A ships events near real-time while source B lags several minutes, a rule requiring events within 30 seconds will miss the chain. Distinguish **event time** and **ingestion time**, measure lag, and size windows for adequate coverage.
 
-Không tự nới window quá lớn khiến unrelated requests/processes bị ghép nhầm; kết hợp stable entity IDs và confidence levels.
+Do not widen windows excessively so unrelated requests/processes get joined; combine stable entity IDs and confidence levels.
 
-### 17.5. Tamper resistance và trust boundary
+### 17.5. Tamper resistance and trust boundaries
 
-Khi một workload bị compromise, chính nó có thể dừng application-level logging, sửa fields hoặc không gọi wrapper. OS/host sensor và restricted event store nên có identity/integrity độc lập ở mức phù hợp threat model.
+When a workload is compromised, it can halt application-level logging, forge fields, or bypass the wrapper. OS/host sensors and restricted event stores should maintain independent identity/integrity commensurate with the threat model.
 
-**Không tin tuyệt đối một log line do chính process nghi ngờ bị compromise tự ghi**; cần xác minh với OS telemetry, platform audit và network evidence.
+**Never place blind trust in log lines written by a process suspected of compromise**; cross-check against OS telemetry, platform audits, and network evidence.
 
-## 18. Detection tuning: false positive và false negative
+## 18. Detection tuning: false positives and false negatives
 
-### 18.1. False positive ví dụ
+### 18.1. False positive examples
 
-- Deploy mới đưa converter hợp lệ vào image nhưng allowlist chưa cập nhật.
-- SRE vào pod để debug theo change ticket.
-- Một library phụ trợ hợp lệ spawn utility tạm thời.
-- Batch job tăng traffic cuối tháng, khiến burst rule vượt ngưỡng.
-- AV/monitoring agent thực thi dưới parent process bất ngờ do cách OS ghi telemetry.
-- Worker spawn shell vì một script cũ được phê duyệt, nhưng security baseline vẫn có mục tiêu loại bỏ nó.
+- A new deploy adds a valid converter to the image before the allowlist is updated.
+- An SRE enters a pod to debug under an approved change ticket.
+- A legitimate supporting library spawns a temporary utility.
+- End-of-month batch jobs spike traffic, tripping burst thresholds.
+- An AV/monitoring agent runs under an unexpected parent process due to OS telemetry quirks.
+- A worker spawns a shell for an approved legacy script while the security baseline aims to retire it.
 
-Cách xử lý: xác định **business reason, scope, identity, thời gian, version**, thêm exception hẹp/TTL nếu cần và mở issue loại bỏ dependency không mong muốn. Không tạo allowlist rộng chỉ để giảm noise.
+Remediation: verify **business reason, scope, identity, timing, and version**, add a narrow TTL-bound exception if warranted, and file an issue to eliminate unwanted dependencies. Never create wide allowlists just to quiet noise.
 
-### 18.2. False negative ví dụ
+### 18.2. False negative examples
 
-- Attacker sử dụng một executable đã allowlisted với options nguy hiểm.
-- `shell:false` nhưng user input được đưa vào một tool có command-like option và tạo side effect trái ý.
-- In-process dynamic execution không tạo child process.
-- Process được gọi từ library không đi qua wrapper; app metrics không có event.
-- OS sensor bị thiếu trên node mới hoặc một ephemeral pod.
-- SIEM chỉ match command line substring, attacker chọn một technique khác.
-- Event bị mất do buffer overflow hoặc correlation window sai.
-- Detection chỉ xem process name, binary ở path quen thuộc nhưng đã bị thay.
+- An attacker uses an allowlisted executable with dangerous options.
+- `shell:false`, yet user input reaches a tool option causing unintended side effects.
+- In-process dynamic execution creates no child process.
+- A process is launched by a library bypassing the wrapper; app metrics see nothing.
+- OS sensors are missing on a new node or ephemeral pod.
+- SIEM matches only command-line substrings, and the attacker uses another technique.
+- Events drop due to buffer overflow or misconfigured correlation windows.
+- Detection checks only process name while the binary at a familiar path was replaced.
 
-Cách giảm:
+Mitigations:
 
-- Enforce input/operation/option allowlist và least privilege.
-- OS-level process allowlisting/hardening khi khả thi.
-- Theo dõi file integrity/image digest và network policies.
-- Duy trì nhiều nguồn telemetry độc lập.
-- Có regression tests từng boundary.
-- Theo dõi coverage, drop rate, detection latency.
+- Enforce input/operation/option allowlists and least privilege.
+- OS-level process allowlisting/hardening where feasible.
+- Monitor file integrity/image digests and network policies.
+- Maintain multiple independent telemetry sources.
+- Keep regression tests per boundary.
+- Track coverage, drop rates, and detection latency.
 
-**Không thể đạt 100% detection chỉ bằng command execution alert**. Mục tiêu là quan sát các rủi ro cụ thể, giảm thời gian phát hiện và hỗ trợ ứng phó chính xác.
+**100% detection cannot be achieved with command execution alerts alone.** The goal is observing concrete risks, shortening time to detect, and supporting accurate response.
 
-### 18.3. Rule tune nên có measurement
+### 18.3. Rule tuning should be measured
 
-Các chỉ số như:
+Track metrics such as:
 
-- Precision sau triage: alerts đúng policy violation / total triaged alerts.
-- False-positive/benign rate theo service và rule.
-- True-positive test coverage theo scenarios được phép.
-- Time-to-detect từ event occurrence tới alert.
-- Time-to-acknowledge/triage và time-to-contain.
-- Event coverage trên workloads yêu cầu.
-- Telemetry drop rate và enrichment completeness.
+- Post-triage precision: alerts representing true policy violations / total triaged alerts.
+- False-positive/benign rate by service and rule.
+- True-positive test coverage across authorized scenarios.
+- Time-to-detect from event occurrence to alert.
+- Time-to-acknowledge/triage and time-to-contain.
+- Event coverage across required workloads.
+- Telemetry drop rates and enrichment completeness.
 
-**Lưu ý:** precision thật trong production khó đo vì chưa biết toàn bộ missed attacks. Không lấy số alert đã xác nhận làm mẫu tuyệt đối cho mọi hành vi; cần dùng test scenarios và coverage analysis để đo chất lượng detection.
+**Note:** true production precision is hard to measure because missed attacks are unknown. Never treat confirmed alert counts as the denominator for all activity; measure quality using test scenarios and coverage analysis.
 
 ### 18.4. Exception drift
 
-Một exception ban đầu có TTL 1 ngày nhưng sau đó được kéo dài vô hạn có thể che attack paths. Tạo quy trình review:
+An exception granted with a 1-day TTL that gets extended indefinitely can conceal attack paths. Enforce a review lifecycle:
 
 ```text
 owner → documented reason → exact scope
@@ -1325,11 +1325,11 @@ owner → documented reason → exact scope
       → expiration/review → removal
 ```
 
-Kiểm tra exceptions như code changes; không chỉ là thao tác GUI không có audit.
+Review exceptions like code changes, not unaudited GUI clicks.
 
-## 19. Tình huống thực tế: thumbnail API bất ngờ thực thi shell
+## 19. Real-world scenario: thumbnail API unexpectedly executes a shell
 
-### 19.1. Kiến trúc bình thường
+### 19.1. Normal architecture
 
 ```text
 Client uploads image
@@ -1339,29 +1339,29 @@ Client uploads image
   → object storage write
 ```
 
-Một biến thể sai là controller truyền **raw filename** hoặc một user-provided option string vào shell command source. Mặc dù file name có vẻ là “dữ liệu”, shell có thể diễn giải một phần thành cú pháp nếu code ghép chuỗi.
+A flawed variant passes a **raw filename** or user-provided option string into a shell command string. Even though a filename looks like “data”, the shell can interpret parts of it as syntax when strings are concatenated.
 
 ### 19.2. Observations
 
-Giả sử monitoring ghi:
+Suppose monitoring records:
 
-| Nguồn | Event | Ý nghĩa |
+| Source | Event | Meaning |
 |---|---|---|
-| API wrapper | `execution_denied`, executable ID ngoài profile | Attempt bị chặn trước spawn |
-| OS sensor | Không thấy shell process tương ứng | Chưa có execution evidence nếu sensor healthy |
-| HTTP logs | Một số request cùng API route bị 4xx | Correlation cần trace/provenance |
-| Deployment metadata | Image digest không đổi | Không chứng minh code hoàn toàn an toàn |
-| Queue telemetry | Job ID có liên kết tới request được xác thực | Có thể xác minh context |
+| API wrapper | `execution_denied`, out-of-profile executable ID | Attempt blocked before spawn |
+| OS sensor | No corresponding shell process seen | No execution evidence if sensor healthy |
+| HTTP logs | Some requests on same API route returned 4xx | Correlation needs trace/provenance |
+| Deployment metadata | Image digest unchanged | Does not prove code is completely safe |
+| Queue telemetry | Job ID links to an authenticated request | Context can be verified |
 
-**Kết luận có thể phát biểu:** đã có một **attempt ngoài policy** và wrapper báo bị chặn. Chưa đủ evidence kết luận shell đã chạy.
+**Valid conclusion:** an **out-of-policy attempt** occurred and the wrapper reported blocking it. There is insufficient evidence to conclude a shell ran.
 
-Nếu OS sensor lại ghi:
+If instead the OS sensor logs:
 
 ```text
 image-worker → shell process
 ```
 
-trên cùng container/time, cần mở incident cho **observed process execution** và tìm đường bypass wrapper; mức severity cao hơn tùy ảnh hưởng.
+on the same container/time, open an incident for **observed process execution** and hunt for the wrapper bypass path; assign higher severity based on impact.
 
 ### 19.3. Detection proposal
 
@@ -1376,109 +1376,109 @@ Action:
        mark "actual process observed"
 ```
 
-Cần tránh trộn A và B trong một alert title khiến responder nhầm tình trạng.
+Avoid conflating A and B in a single alert title that misleads responders about execution status.
 
-### 19.4. Fix cần thực hiện
+### 19.4. Required fixes
 
-- Chọn **internal image ID** thay vì raw user filename/path.
-- Fixed executable, arguments tách biệt; kiểm tra options và file path server-side.
-- Resource limits, sandbox image converter, least privilege, egress restriction.
-- Không cho client override executable hoặc output path.
-- Regression test rằng input bất thường được **từ chối trước process spawn**.
-- OS sensor phát hiện đường spawn trực tiếp ngoài wrapper.
-- Đồng thời kiểm soát file upload metadata, MIME/content validation và storage rights.
+- Select an **internal image ID** instead of raw user filenames/paths.
+- Fixed executable, separated arguments; validate options and file paths server-side.
+- Enforce resource limits, sandbox the image converter, apply least privilege, and restrict egress.
+- Never allow clients to override executables or output paths.
+- Regression-test that anomalous inputs are **rejected before process spawn**.
+- OS sensors catch direct spawn paths bypassing the wrapper.
+- Also control file upload metadata, MIME/content validation, and storage permissions.
 
-### 19.5. Báo cáo sau incident
+### 19.5. Post-incident report
 
-Ghi nguồn input được **xác minh** thay vì phỏng đoán, evidence về process, review side effects/network, phạm vi tác động, alert coverage, rule tuning và corrective actions. Một test FAIL do user input không hợp lệ không tự chứng minh có attacker; có thể là client bug.
+Document **verified** input sources rather than guesses, process evidence, side-effect/network reviews, impact scope, alert coverage, rule tuning, and corrective actions. A test failure caused by invalid user input does not prove an attacker; it could be a client bug.
 
-## 20. Tình huống thứ hai: batch worker hợp lệ nhưng alert ồn
+## 20. Second scenario: legitimate batch worker causing noisy alerts
 
-Một report-worker thường gọi approved formatter hàng nghìn lần vào đầu tháng. Rule “>100 process starts/5m” kích hoạt hàng trăm alerts.
+A report-worker legitimately invokes an approved formatter thousands of times at month start. A rule “>100 process starts/5m” fires hundreds of alerts.
 
-### 20.1. Không chỉ tăng threshold vô hạn
+### 20.1. Do not simply raise the threshold indefinitely
 
-Cần phân tích:
+Analyze:
 
-- Formatter có thật sự cần spawn quá nhiều lần, hay có thể dùng thư viện/in-process API?
-- Rate có phù hợp workload peak và quota không?
-- Có bất kỳ executable mới, shell hoặc user identity khác trong burst không?
-- Image digest/release change có đúng không?
-- Alerts có bị lặp theo cùng job ID không?
-- Một actor không có quyền có thể kích hoạt batch run vô hạn không?
+- Does the formatter truly need to spawn that often, or can an in-process library/API be used?
+- Does the rate match workload peaks and quotas?
+- Were any new executables, shells, or different user identities present in the burst?
+- Were image digests/release changes valid?
+- Did alerts repeat under the same job ID?
+- Can an unauthorized actor trigger unlimited batch runs?
 
-### 20.2. Tuning hợp lý
+### 20.2. Sensible tuning
 
-- Rule **unexpected executable** vẫn alert ngay.
-- Rule **expected formatter high rate** dùng threshold theo job class/peak baseline, hoặc theo resource budgets.
-- Nhóm repeated events theo job/workload/window với count và histogram.
-- Không allowlist mọi process dưới report-worker.
-- Có quota cho job submissions và database/output processing.
-- Xác minh process sensor vẫn thu đủ sự kiện sau tune.
+- Keep **unexpected executable** rules alerting immediately.
+- Tune **expected formatter high rate** rules using job-class/peak baselines or resource budgets.
+- Group repeated events by job/workload/window with counts and histograms.
+- Never allowlist every process under report-worker.
+- Enforce quotas on job submissions and database/output processing.
+- Verify process sensors still capture complete events after tuning.
 
-### 20.3. Kết quả mong muốn
+### 20.3. Desired outcome
 
-Một batch hợp lệ không làm SOC mất tập trung, nhưng nếu một report job bất ngờ spawn shell hoặc tool mới, rule high-confidence vẫn kích hoạt. **Độ nhạy khác nhau theo chức năng**, không chỉ theo tên process.
+A legitimate batch run does not distract the SOC, yet if a report job suddenly spawns a shell or unfamiliar tool, high-confidence rules still trigger. **Sensitivity varies by function**, not merely by process name.
 
 
-## 21. Ma trận kiểm thử Command Execution Alert
+## 21. Command Execution Alert testing matrix
 
-**Nguyên tắc:** dùng synthetic events, fake process spawner hoặc test workload/staging được cấp phép. Không gửi payload khai thác vào production để “xem detector có thấy không”.
+**Principle:** use synthetic events, fake process spawners, or authorized test workloads/staging. Never send exploit payloads into production just “to see if the detector catches them”.
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Group | Scenario | Expectation |
 |---|---|---|
-| Wrapper denied | Operation không trong allowlist | `execution_denied`, **không OS spawn** |
-| Wrapper allowed | Fixed executable + validated ID | `execution_requested` rồi process outcome |
-| OS process | API không được spawn nhưng có process mới | HIGH finding ghi **OBSERVED_PROCESS** |
-| Blocked vs spawned | Attempt bị deny, không có OS evidence | Không ghi “RCE thành công” |
-| Approved job | Document converter đúng policy | Không cảnh báo sai |
-| Binary lạ | Worker spawn executable ngoài profile | Alert theo policy |
+| Wrapper denied | Operation not in allowlist | `execution_denied`, **no OS spawn** |
+| Wrapper allowed | Fixed executable + validated ID | `execution_requested` then process outcome |
+| OS process | No-spawn API produces new process | HIGH finding marked **OBSERVED_PROCESS** |
+| Blocked vs spawned | Denied attempt, no OS evidence | Never report “RCE succeeded” |
+| Approved job | Document converter within policy | No false alert |
+| Unfamiliar binary | Worker spawns out-of-profile executable | Alert per policy |
 | Service-to-shell | Web request worker → shell | High-confidence policy violation |
-| Binary hợp lệ/option sai | Allowed tool nhưng option trái policy | Argument-policy alert hoặc reject |
-| Replacement binary | Path trùng nhưng image/digest sai | File integrity/image policy bắt |
-| PID reuse | Hai process cùng PID ở thời điểm khác | Không ghép thành một process |
-| Container PID | Host và pod nhìn PID khác | Dùng stable process/container identity |
-| Parent exit sớm | Không còn parent metadata | Confidence thấp hơn, không đoán request |
-| Request thiếu trace | Background job không HTTP trace | Dùng trusted job ID |
-| Fake trace header | Client tự khai request ID/actor | Không suy actor đáng tin |
-| Concurrent traffic | Nhiều requests chung container | Không gán user chỉ qua timestamp |
-| Short-lived child | Process thoát rất nhanh | Sensor event/drop coverage được đo |
-| Child descendants | Process tạo grandchild | Giám sát chain nếu sensor hỗ trợ |
-| Interpreter alternative | Không chứa chữ “bash” | Policy executable vẫn bắt vi phạm |
-| In-process eval | Không có process con | Nêu blind spot, controls khác xử lý |
-| CI legitimately shells | CI runner shell theo job được phép | Baseline không báo giả |
-| Approved exception | Exact workload+TTL+change | Suppress đúng phạm vi |
-| Expired exception | TTL đã hết | Rule hoạt động trở lại |
-| Wrong service exception | Exception của A, event ở B | Không suppress B |
-| Batch burst hợp lệ | Formatter nhiều lần theo job | Rate tuning; vẫn bắt executable lạ |
-| Repeated blocked attempts | Nhiều attempts trong 5 phút | Một alert có count, routing |
-| Sensor off | Node không có sensor | Coverage alert |
+| Valid binary/bad option | Allowed tool with out-of-policy option | Argument-policy alert or reject |
+| Replaced binary | Same path, wrong image/digest | Caught by file integrity/image policy |
+| PID reuse | Two processes share PID at different times | Not merged into one process |
+| Container PID | Host and pod see different PIDs | Use stable process/container identity |
+| Parent exits early | Parent metadata missing | Lower confidence; never guess request |
+| Request missing trace | Background job lacks HTTP trace | Use trusted job ID |
+| Spoofed trace header | Client supplies request ID/actor | Never infer trusted actor |
+| Concurrent traffic | Many requests in one container | Never assign user from timestamp alone |
+| Short-lived child | Process exits rapidly | Sensor event/drop coverage measured |
+| Child descendants | Process spawns grandchild | Monitor chain if sensor supports |
+| Alternative interpreter | Lacks string “bash” | Executable policy still catches violation |
+| In-process eval | No child process | Document blind spot; handled by other controls |
+| CI legitimate shells | CI runner invokes shell for approved job | Baseline avoids false alerts |
+| Approved exception | Exact workload+TTL+change | Scoped suppression |
+| Expired exception | TTL elapsed | Rule reactivates |
+| Wrong service exception | Exception for A, event on B | Does not suppress B |
+| Legitimate batch burst | Formatter runs many times per job | Rate-tuned; still catches unfamiliar executables |
+| Repeated blocked attempts | Many attempts in 5 minutes | Single grouped alert with count and routing |
+| Sensor off | Node lacks sensor | Coverage alert |
 | Agent dropped events | Buffer/queue overflow | Loss/backpressure alert |
-| Mapping drift | Agent nâng cấp đổi schema | Synthetic detection regression fail |
-| Slow ingestion | Event đến chậm | Latency SLO và correlation window |
-| Duplicate OS events | Hai nguồn log cùng process | Dedupe theo entity/provenance |
-| Secrets in argv | Credential trong process arguments | Không lộ trong pager/log labels |
-| Unicode/control chars | Input có CR/LF/Bidi trong log | Structured event không bị forged |
-| High-cardinality metrics | User input thành label | Reject/remove unbounded labels |
-| Wrapper/OS conflict | Wrapper deny nhưng OS báo process spawned | Mở investigation code path/sensor |
-| Exit code nonzero | Process thất bại | Không khẳng định vô hại |
-| Egress sau spawn | Child kết nối ngoài policy | Correlate và tăng ưu tiên |
-| Kubernetes exec audit | Approved admin interactive session | Đánh giá access và change evidence |
-| Autoscaled node | Node mới thiếu sensor | Coverage gate/check |
-| Library bypass | Third-party trực tiếp spawn | OS sensor phát hiện |
-| Pager down | SIEM tạo finding nhưng delivery fail | Alert delivery health |
-| Retention lapse | Evidence quá hạn | Triage ghi rõ unavailable evidence |
-| No side effects | API 4xx và DB/queue counters bằng 0 | Test thực tại business boundaries |
+| Mapping drift | Agent upgrade alters schema | Synthetic detection regression fails |
+| Slow ingestion | Events arrive delayed | Latency SLO and correlation window |
+| Duplicate OS events | Two log sources report same process | Deduplicate by entity/provenance |
+| Secrets in argv | Credentials in process arguments | Never exposed in pagers/log labels |
+| Unicode/control chars | Input has CR/LF/Bidi in logs | Structured events are not forged |
+| High-cardinality metrics | User input used as label | Unbounded labels rejected/stripped |
+| Wrapper/OS conflict | Wrapper denies yet OS reports spawn | Open code-path/sensor investigation |
+| Nonzero exit code | Process fails | Do not claim harmless |
+| Post-spawn egress | Child connects outside policy | Correlate and raise priority |
+| Kubernetes exec audit | Approved admin interactive session | Assess access and change evidence |
+| Autoscaled node | New node lacks sensor | Coverage gate/check catches it |
+| Library bypass | Third-party spawns directly | Caught by OS sensor |
+| Pager down | SIEM creates finding, delivery fails | Alert delivery health fires |
+| Retention lapse | Evidence expired | Triage notes unavailable evidence |
+| No side effects | API 4xx and DB/queue counters remain 0 | Verified at business boundaries |
 
-### 21.1. Ba bất biến quan trọng
+### 21.1. Three key invariants
 
-1. **Prevention:** process ngoài policy bị application gate từ chối trước spawn.
-2. **Observation:** nếu process thực sự tạo ra ở workload bắt buộc giám sát và sensor healthy, event đến detection trong window công bố.
-3. **Alert semantics:** denied attempt, observed process và pattern-only suspicious evidence có **tên trạng thái riêng**; không dùng chung một thông điệp gây hiểu nhầm.
+1. **Prevention:** out-of-policy processes are rejected by the application gate prior to spawn.
+2. **Observation:** if a process is actually created on a monitored workload with a healthy sensor, the event reaches detection within the published window.
+3. **Alert semantics:** denied attempts, observed processes, and pattern-only suspicious evidence carry **distinct status names**; never reuse one misleading message.
 
-### 21.2. Không lấy unit test làm bằng chứng end-to-end
+### 21.2. Never treat unit tests as end-to-end proof
 
-Unit test fake spawner chứng minh policy logic nhưng **không chứng minh** eBPF/EDR, SIEM mapping hoặc pager thực hoạt động. End-to-end phải chứng minh:
+Unit tests with a fake spawner prove policy logic, **not** that eBPF/EDR, SIEM mappings, or live pagers work. End-to-end testing must prove:
 
 ```text
 Approved synthetic process in test workload
@@ -1490,11 +1490,11 @@ Approved synthetic process in test workload
   → responder acknowledges
 ```
 
-Khi sensor chỉ hỗ trợ staging, phải báo giới hạn về production coverage, không tự giả định hai environments giống nhau.
+If sensors are verified only in staging, explicitly report the gap in production coverage rather than assuming both environments match.
 
-## 22. Ví dụ unit test: phân biệt blocked attempt và observed execution
+## 22. Unit test example: distinguishing blocked attempts from observed execution
 
-Một detector thuần không tự tạo OS process. Nó nhận **event đã được chuẩn hóa**, trả finding với evidence semantics đúng.
+A pure detector does not spawn OS processes itself. It takes **normalized events** and returns findings with accurate evidence semantics.
 
 ```ts
 import assert from "node:assert/strict";
@@ -1570,11 +1570,11 @@ const legitimate = detect({
 assert.equal(legitimate, null);
 ```
 
-**Giới hạn của ví dụ:** `service` phải được gắn từ trusted workload inventory, không phải do client chọn. Mẫu chưa có process entity ID, exception TTL, approved binary profile, observer confidence, sensor health, actual side effects hoặc incident routing. Đây là **unit demonstration**, không phải production SIEM detection.
+**Limitations of the example:** `service` must come from trusted workload inventory, never client selection. The sample omits process entity IDs, exception TTLs, approved binary profiles, observer confidence, sensor health, actual side effects, and incident routing. This is a **unit demonstration**, not production SIEM detection.
 
-### 22.1. Test policy wrapper mà không spawn
+### 22.1. Testing the policy wrapper without spawning
 
-Fake process adapter có thể ghi số lần OS spawn được yêu cầu:
+A fake process adapter can count requested OS spawns:
 
 ```text
 input operation = forbidden
@@ -1583,81 +1583,81 @@ mock_spawn_calls = 0
 expected detector = BLOCKED_ATTEMPT
 ```
 
-Nếu `mock_spawn_calls > 0`, application boundary đã không chặn đúng, dù HTTP response có thể là 4xx. Với approved operations, mock xác nhận executable path là fixed và arguments là tách biệt; không đưa user input thành arbitrary executable/option names.
+If `mock_spawn_calls > 0`, the application boundary failed to block properly even if the HTTP response is 4xx. For approved operations, mocks verify the executable path is fixed and arguments are separated, never letting user input supply arbitrary executables/options.
 
-### 22.2. Test không làm lộ secrets
+### 22.2. Testing against secret leakage
 
-Tạo fake argument chứa marker `TEST_SECRET_DO_NOT_EXPOSE`. Test rằng marker không xuất hiện trong:
+Create a fake argument holding marker `TEST_SECRET_DO_NOT_EXPOSE`. Assert the marker never appears in:
 
-- Prometheus metrics labels.
-- Alert summary/description/ticket.
-- Normalized event store dành cho người xem không có quyền.
-- Application log dòng lỗi thông thường.
+- Prometheus metric labels.
+- Alert summaries/descriptions/tickets.
+- Normalized event stores readable by unprivileged viewers.
+- Routine application error logs.
 
-Nếu hệ thống có restricted raw evidence store, kiểm tra access control, redaction, encryption và retention theo policy. **Không dùng production secret thật trong test**.
+If a restricted raw evidence store exists, test access controls, redaction, encryption, and retention per policy. **Never use real production secrets in tests**.
 
-### 22.3. Test độ phủ trên OS/container
+### 22.3. Testing OS/container coverage
 
-Thêm tests theo platform thực tế:
+Add tests per real platform:
 
-- Linux process lifecycle trên kernel version đang chạy.
-- Windows 4688/Sysmon event mapping khi sources được bật.
-- Kubernetes host/container/pod metadata và exec API audit khác nhau.
-- PID namespace, parent exit, process short-lived.
-- Agent restart, version upgrade và collector backpressure.
-- Egress correlation và clock skew.
-- Alert routing, suppression TTL và on-call acknowledgment.
+- Linux process lifecycles on the active kernel version.
+- Windows 4688/Sysmon event mapping when sources are enabled.
+- Kubernetes host/container/pod metadata vs exec API audit differences.
+- PID namespaces, early parent exits, and short-lived processes.
+- Agent restarts, version upgrades, and collector backpressure.
+- Egress correlation and clock skew.
+- Alert routing, suppression TTLs, and on-call acknowledgment.
 
-Mọi test có process thật phải dùng môi trường và executable vô hại **được cấp phép**.
+All tests involving real processes must use **authorized** environments and harmless executables.
 
-## 23. Các phản ví dụ đáng chú ý
+## 23. Notable counterexamples
 
-### 23.1. “Chỉ cần keyword `bash` là đủ”
+### 23.1. “Matching the keyword `bash` is enough”
 
-Không. Process có thể dùng interpreter khác hoặc tool hợp lệ với options nguy hiểm. Keyword là tín hiệu hỗ trợ; policy-based executable/operation allowlist và runtime observation quan trọng hơn.
+No. Processes can use other interpreters or legitimate tools with dangerous options. Keywords are supporting hints; policy-based executable/operation allowlists and runtime observation matter far more.
 
-### 23.2. “Bất kỳ shell process nào cũng là RCE”
+### 23.2. “Any shell process is RCE”
 
-Không. CI/CD, backup, diagnostics và maintenance có shell hợp lệ. Cần baseline và evidence theo workload/identity/change. Nhưng một web API được thiết kế **không bao giờ spawn** thì một process con là tín hiệu mạnh.
+No. CI/CD, backups, diagnostics, and maintenance legitimately use shells. Baselines and evidence per workload/identity/change are needed. Conversely, for a web API designed **never to spawn**, a child process is a strong signal.
 
-### 23.3. “Denied event chứng minh attacker đã chạy command”
+### 23.3. “A denied event proves the attacker ran a command”
 
-Sai. Denied attempt cần điều tra nhưng **chưa phải observed process**. Tách label và severity để phản ánh đúng bằng chứng.
+False. A denied attempt needs investigation, yet it is **not an observed process**. Separate labels and severity to reflect actual evidence.
 
-### 23.4. “Process exit 1 là không có hậu quả”
+### 23.4. “Process exit 1 means no consequences”
 
-Sai. Side effect có thể xảy ra trước exit. Cần process tree, file/network/DB observations và policy context.
+False. Side effects can occur before exiting. Check process trees, file/network/DB observations, and policy context.
 
-### 23.5. “Log toàn bộ argv sẽ giảm thời gian triage”
+### 23.5. “Logging full argv saves triage time”
 
-Có thể lộ tokens, PII, URLs có chữ ký và secrets. Dùng template ID/argv redaction/restricted evidence.
+It can expose tokens, PII, signed URLs, and secrets. Use template IDs, argv redaction, and restricted evidence stores.
 
-### 23.6. “Wrapper là đủ”
+### 23.6. “A wrapper is enough”
 
-Không. Third-party dependency hoặc code path khác có thể spawn ngoài wrapper. OS telemetry và runtime enforcement bổ sung.
+No. Third-party dependencies or other code paths can spawn outside the wrapper. OS telemetry and runtime enforcement provide essential backup.
 
-### 23.7. “Có OS audit là đủ”
+### 23.7. “OS auditing alone is enough”
 
-Không. OS event có thể thiếu business context hoặc request lineage; parser/sensor có thể bỏ sót in-process execution. Kết hợp instrumentation và source health.
+No. OS events may lack business context or request lineage, and sensors can miss in-process execution. Combine app instrumentation with source health.
 
-### 23.8. “Không có process event tức là không có injection”
+### 23.8. “Zero process events means no injection”
 
-Không. Sensor có thể down hoặc attack ở SQL, browser, template/in-process, LLM tool workflow. Chỉ kết luận trong phạm vi visibility đã được chứng minh.
+No. Sensors could be down, or attacks could target SQL, browsers, in-process templates, or LLM tool workflows. Conclude only within proven visibility scope.
 
-### 23.9. “Tắt alert noisy là xong”
+### 23.9. “Just disable noisy alerts”
 
-Không. Phải điều chỉnh baseline, grouping và exception scope/TTL; giữ high-confidence violations hoạt động.
+No. Tune baselines, grouping, and scoped/TTL exceptions while keeping high-confidence violations active.
 
-### 23.10. “Tự động kill toàn cluster khi phát hiện shell”
+### 23.10. “Auto-kill the entire cluster on shell detection”
 
-Hành động quá rộng có thể phá availability và mất bằng chứng. Containment cần quyền, blast-radius analysis, rollback và runbook đã được phê duyệt.
+Overbroad automation breaks availability and destroys evidence. Containment requires authorization, blast-radius analysis, rollback, and pre-approved runbooks.
 
 
-## 24. Bài tập tự đánh giá có đáp án
+## 24. Self-assessment exercises with answers
 
-### Bài A — Blocked attempt và successful execution
+### Exercise A — Blocked attempt vs successful execution
 
-`image-api` ghi event:
+`image-api` logs event:
 
 ```json
 {
@@ -1667,227 +1667,218 @@ Hành động quá rộng có thể phá availability và mất bằng chứng. 
 }
 ```
 
-**Câu hỏi:** có thể thông báo “image-api đã thực thi shell” không?
+**Question:** Can you announce “image-api executed a shell”?
 
-**Đáp án:** Không. Event này chỉ chứng minh application policy **ghi nhận attempt bị từ chối**. Cần OS process evidence mới kết luận process được tạo. Alert có thể high vì ngoài policy, nhưng observation là **BLOCKED_ATTEMPT**.
+**Answer:** No. This event only proves application policy **recorded a denied attempt**. OS process evidence is required to conclude a process was created. The alert can still be high priority for being out-of-policy, with observation labeled **BLOCKED_ATTEMPT**.
 
-### Bài B — Web API thuần có child process mới
+### Exercise B — Pure web API spawns a new child process
 
-`profile-api` không được spawn bất kỳ process nào, nhưng OS sensor ghi event `process_created` thuộc workload này.
+`profile-api` must never spawn any process, yet the OS sensor records `process_created` under this workload.
 
-**Đáp án:** Đây là high-confidence policy violation; điều tra parent/process identity, deployment, service account, diagnostic session và side effects. Không cần chờ thấy metacharacters trong request mới alert.
+**Answer:** High-confidence policy violation; investigate parent/process identity, deployment, service account, diagnostic sessions, and side effects. Do not wait to see metacharacters in requests before alerting.
 
-### Bài C — CI runner thường xuyên tạo shell
+### Exercise C — CI runner frequently spawns shells
 
-Một CI runner chạy shell nhiều lần trong workflow hợp lệ.
+A CI runner executes shells repeatedly during normal workflows.
 
-**Đáp án:** Không nên áp rule “mọi shell đều high” giống request-serving API. Baseline CI có job identity, approvals, repository permissions, secrets scope, expected process tree và network policy riêng.
+**Answer:** Do not apply the same “any shell is high” rule as for a request-serving API. CI baselines depend on job identity, approvals, repository permissions, secret scopes, expected process trees, and network policies.
 
-### Bài D — Process exit nonzero
+### Exercise D — Process exits nonzero
 
-Một process đáng ngờ exit code 1.
+A suspicious process exits with code 1.
 
-**Đáp án:** Không được xem nó vô hại chỉ vì thất bại. Có thể đã tạo file, đọc secret hoặc mở connection trước khi exit. Cần evidence cho side effects và quyền của service.
+**Answer:** Never treat it as harmless just because it failed. It may have created files, read secrets, or opened connections before exiting. Check side-effect evidence and service privileges.
 
-### Bài E — Không có OS process event
+### Exercise E — No OS process event
 
-Wrapper ghi `execution_denied`, còn sensor không có process event.
+The wrapper records `execution_denied`, and the OS sensor shows no process event.
 
-**Đáp án:** Nếu sensor healthy, điều này **phù hợp** với attempt bị chặn, nhưng không chứng minh không có bất kỳ process nào khác. Nếu sensor down/drop, đó là coverage gap; cần ghi rõ confidence.
+**Answer:** If the sensor is healthy, this is **consistent** with a blocked attempt, though it does not prove zero other processes exist. If the sensor is down/dropping, it is a coverage gap; document confidence accordingly.
 
-### Bài F — Lộ API key trong command line
+### Exercise F — API key exposed in command line
 
-Process telemetry có arguments chứa signed URL/token.
+Process telemetry includes arguments with signed URLs/tokens.
 
-**Đáp án:** Không đưa raw argv vào pager/chat/Prometheus labels. Dùng redacted event metadata, restricted evidence access, retention, audit và xử lý secret rotation nếu có exposure thực sự.
+**Answer:** Never put raw argv into pagers, chat, or Prometheus labels. Use redacted event metadata, restricted evidence access, retention, auditing, and rotate secrets if real exposure occurred.
 
-### Bài G — Process name không xác định danh tính
+### Exercise G — Process name does not establish identity
 
-Rule kiểm tra `Image.endsWith("/converter")` để allowlist approved converter.
+A rule checks `Image.endsWith("/converter")` to allowlist an approved converter.
 
-**Đáp án:** Basename/path có thể bị trùng hoặc binary bị thay. Kết hợp signed image/digest/file integrity, workload identity, package provenance và trusted process metadata; rule substring là heuristic, không phải bảo đảm.
+**Answer:** Basenames/paths can collide or binaries can be replaced. Combine signed images/digests/file integrity, workload identity, package provenance, and trusted process metadata; substring rules are heuristics, not guarantees.
 
-### Bài H — PID của hai containers đều bằng 1
+### Exercise H — Two containers both show PID 1
 
-Hai containers có process `pid=1`.
+Two containers each have a process with `pid=1`.
 
-**Đáp án:** PID riêng không phải unique global process identity. Dùng container ID/pod UID/host PID namespace, start time và process entity ID khi có.
+**Answer:** PID alone is not a cluster-unique process identity. Use container ID/pod UID/host PID namespace, start time, and process entity IDs where available.
 
-### Bài I — Alert correlation dựa timestamp
+### Exercise I — Timestamp-based alert correlation
 
-Một container xử lý 3.000 requests/s, process event xuất hiện 20 ms sau một request.
+A container handles 3,000 requests/s; a process event appears 20 ms after one request.
 
-**Đáp án:** Không thể gán actor bằng timestamp đơn thuần. Cần trusted trace/job linkage, parent-child/process identity hoặc mô tả “actor chưa xác minh”.
+**Answer:** Actors cannot be attributed by timestamp alone. Require trusted trace/job linkage, parent-child/process identity, or state “actor unverified”.
 
-### Bài J — Rule bị noise vì batch job
+### Exercise J — Batch job creates noisy alerts
 
-Một formatter approved được gọi 2.000 lần đầu tháng.
+An approved formatter is invoked 2,000 times at month start.
 
-**Đáp án:** Tách **approved high-rate** metric khỏi **unexpected executable** high-confidence alerts; tune threshold theo job class, quota và baseline. Không tắt mọi process alerts dưới worker.
+**Answer:** Separate **approved high-rate** metrics from **unexpected executable** high-confidence alerts; tune thresholds by job class, quotas, and baselines. Never silence all process alerts on the worker.
 
-### Bài K — Kubernetes audit có `pods/exec` event
+### Exercise K — Kubernetes audit records `pods/exec`
 
-Có một API audit event về interactive exec vào pod.
+An API audit event shows interactive exec into a pod.
 
-**Đáp án:** Nó nói về một Kubernetes API action, không chứng minh toàn bộ OS process activity hay rằng process cụ thể đã chạy thành công. Correlate với host process events, actor authorization và maintenance evidence.
+**Answer:** It describes a Kubernetes API action, not complete OS process activity or whether a specific process succeeded. Correlate with host process events, actor authorization, and maintenance evidence.
 
-### Bài L — Process alert không thấy SQL injection
+### Exercise L — Process alerts miss SQL injection
 
-Một SQL injection có thể truy vấn trái quyền mà không tạo OS process.
+A SQL injection queries unauthorized data without spawning any OS process.
 
-**Đáp án:** Command execution alert không bao phủ các injection không dẫn tới process spawn. Cần database/query audit, parameterization, authz và monitoring riêng cho sink.
+**Answer:** Command execution alerts do not cover injections that do not spawn processes. Separate database/query audits, parameterization, authz, and sink-specific monitoring are required.
 
-### Bài M — Một utility không dùng shell nhưng đọc file trái phép
+### Exercise M — Utility without a shell reads unauthorized files
 
-App dùng `spawn` với `shell:false` nhưng người dùng được chọn arbitrary file path và options.
+An app uses `spawn` with `shell:false`, yet lets users pick arbitrary file paths and options.
 
-**Đáp án:** Shell injection có thể đã giảm, nhưng vẫn có file access/option injection và authorization bugs. Cần allowlisted operations/options, opaque resource IDs, path confinement và runtime sandbox.
+**Answer:** Shell injection may be mitigated, but file access/option injection and authorization bugs remain. Enforce allowlisted operations/options, opaque resource IDs, path confinement, and runtime sandboxing.
 
-### Bài N — Synthetic test PASS ở staging
+### Exercise N — Synthetic test passes in staging
 
-Synthetic event từ staging đến SIEM và pager đúng.
+A synthetic event flows from staging to SIEM and pager accurately.
 
-**Đáp án:** Chứng minh đường test ở staging, không tự khẳng định production sensor coverage. Cần inventory production, health/dropped-event metrics và test/assurance phù hợp policy.
+**Answer:** Proves the staging test path, not production sensor coverage. Maintain production inventories, health/dropped-event metrics, and policy-appropriate tests/assurance.
 
-### Bài O — Agent báo healthy nhưng process rule im lặng
+### Exercise O — Agent reports healthy while process rules stay silent
 
-Agent heartbeat PASS, nhưng process creation mapping từ `Image` sang `process.executable` bị lỗi sau upgrade.
+Agent heartbeat passes, yet mapping `Image` to `process.executable` broke after an upgrade.
 
-**Đáp án:** Heartbeat một mình không chứng minh detection hoạt động. Cần synthetic known-event/mapping test, schema health và alert về coverage gap.
+**Answer:** Heartbeats alone do not prove detection works. Run synthetic known-event/mapping tests, schema health checks, and coverage-gap alerts.
 
-### Bài P — Alert tự động cô lập workload
+### Exercise P — Alert auto-isolates workload
 
-Một rule high-confidence muốn tự động cô lập node production.
+A high-confidence rule attempts to auto-isolate a production node.
 
-**Đáp án:** Cần phê duyệt containment automation, đánh giá blast radius, evidence preservation, rollback, circuit-breaker và incident lead policy. Không cho mọi pattern-level heuristic tự động kill hệ thống.
+**Answer:** Requires pre-approved containment automation, blast-radius assessment, evidence preservation, rollback, circuit-breakers, and incident lead policy. Never let pattern-level heuristics auto-kill systems.
 
-### Bài Q — Nhiều alert có cùng rule nhưng khác người dùng
+### Exercise Q — Many alerts share a rule but differ by user input
 
-Attacker có thể thay input để sinh hàng nghìn command lines khác nhau.
+An attacker varies input to spawn thousands of distinct command lines.
 
-**Đáp án:** Dedupe bằng rule/service/workload/window và giữ event count; không tạo grouping key từ raw command/input. Nhưng vẫn phải xem actor/correlation ở restricted case evidence khi có độ tin cậy.
+**Answer:** Deduplicate by rule/service/workload/window while preserving event counts; never build grouping keys from raw commands/inputs. Keep actor/correlation details in restricted case evidence where confidence allows.
 
-### Bài R — Forensic evidence không còn
+### Exercise R — Forensic evidence expired
 
-Alert tới on-call sau khi raw process event hết retention.
+An alert reaches on-call after raw process events passed retention.
 
-**Đáp án:** Đây là operational gap: điều chỉnh retention/ingest-to-alert SLO, lưu evidence ref an toàn và đánh dấu mức độ xác minh bị hạn chế. Không tự khẳng định một kết luận chỉ từ alert summary.
+**Answer:** This is an operational gap: adjust retention and ingest-to-alert SLOs, preserve secure evidence references, and explicitly mark verification limits. Never fabricate conclusions solely from alert summaries.
 
-## 25. Checklist code review và vận hành: Command Execution Alert
+## 25. Code review and operations checklist: Command Execution Alert
 
-### Prevention và business boundary
+### Prevention and business boundaries
 
-- [ ] Mọi code path thực thi process được kiểm kê; có service owner và lý do nghiệp vụ.
-- [ ] Nếu không cần spawn, workload policy cấm việc đó hoặc giám sát mọi spawn là vi phạm.
-- [ ] Nếu bắt buộc spawn, executable cố định, arguments tách biệt, `shell:false` khi phù hợp.
-- [ ] Input không được tùy chọn executable, command template, file path hoặc privileged options.
-- [ ] Option injection, path traversal, file reading và external network side effects được đánh giá riêng.
-- [ ] Runtime permissions/containers/seccomp/AppArmor/SELinux hoặc platform controls được chọn theo threat model.
-- [ ] Authentication, tenant/object/action authorization áp trước capability invocation.
-- [ ] Timeout, CPU/memory, file size, stdout/stderr capture và process tree quotas được cân nhắc.
-- [ ] Monitoring không được viện làm lý do giữ shell concatenation hoặc thiếu authorization.
+- [ ] Every process-spawning code path is inventoried with a service owner and business justification.
+- [ ] Where spawning is unnecessary, workload policy forbids it or monitors any spawn as a violation.
+- [ ] Where spawning is required, executables are fixed, arguments separated, and `shell:false` enforced where applicable.
+- [ ] Input cannot arbitrarily select executables, command templates, file paths, or privileged options.
+- [ ] Option injection, path traversal, file reads, and external network side effects are evaluated separately.
+- [ ] Runtime permissions/containers/seccomp/AppArmor/SELinux or platform controls align with the threat model.
+- [ ] Authentication and tenant/object/action authorization precede capability invocation.
+- [ ] Timeouts, CPU/memory, file size, stdout/stderr capture, and process tree quotas are addressed.
+- [ ] Monitoring is never used as an excuse to retain shell concatenation or omit authorization.
 
-### Data sources và coverage
+### Data sources and coverage
 
-- [ ] Có OS/host/container process telemetry phù hợp deployment, không chỉ app wrapper.
-- [ ] Linux audit/eBPF/EDR sources được kiểm tra trên kernel version thực.
-- [ ] Windows audit 4688/Sysmon Event ID 1/PowerShell 4104 nếu dùng được bật, map đúng và có retention.
-- [ ] Container process mapping gắn host/container/pod/workload identity, image digest và node.
-- [ ] Kubernetes API audit được phân biệt với process creation trong container.
-- [ ] Short-lived processes, PID reuse, namespace và parent-child identity có policy correlation.
-- [ ] App wrapper ghi request/decision/outcome mà không log raw secrets.
-- [ ] Monitoring biết những execution paths không quan sát được như in-process eval.
-- [ ] Có inventory workloads bắt buộc sensor và coverage dashboard.
-- [ ] Sensor heartbeat, dropped events, mapping errors, ingest lag và rule evaluation health được giám sát.
+- [ ] OS/host/container process telemetry fits the deployment, not just app wrappers.
+- [ ] Linux audit/eBPF/EDR sources are verified on the actual kernel version.
+- [ ] Windows audit 4688/Sysmon Event ID 1/PowerShell 4104 (if used) are enabled, mapped properly, and have retention.
+- [ ] Container process mapping attaches host/container/pod/workload identity, image digest, and node.
+- [ ] Kubernetes API audit is distinguished from in-container process creation.
+- [ ] Short-lived processes, PID reuse, namespaces, and parent-child identities have correlation policies.
+- [ ] App wrappers log requests/decisions/outcomes without raw secrets.
+- [ ] Monitoring documents unobservable execution paths such as in-process eval.
+- [ ] Workloads requiring sensors are inventoried with a coverage dashboard.
+- [ ] Sensor heartbeats, dropped events, mapping errors, ingest lag, and rule evaluation health are monitored.
 
 ### Detection engineering
 
-- [ ] Rule có ID, version, detection intent, data source, owner và false-positive assumptions.
-- [ ] Baseline theo service/job/identity, không dùng một threshold/process allowlist toàn tổ chức.
-- [ ] Process trái allowlist và app-to-shell bất thường có high-confidence detection.
-- [ ] Rule phân biệt `execution_denied` với `process_created`.
-- [ ] Command-line substrings chỉ là tín hiệu phụ; không coi là bảo đảm.
-- [ ] Process identity xét image/path/provenance/digest khi có thể, không chỉ basename.
-- [ ] Alert correlation dùng stable process/container/trace/job provenance, không gán actor từ timestamp.
-- [ ] Có exception scopes/TTL/approval/audit, không suppress vô hạn.
-- [ ] Dedupe giữ counts và source evidence, không xóa dấu burst.
-- [ ] Có sensor-health/coverage-gap alert độc lập với suspicious process alerts.
+- [ ] Rules specify ID, version, detection intent, data sources, owner, and false-positive assumptions.
+- [ ] Baselines are scoped by service/job/identity, avoiding org-wide thresholds or process allowlists.
+- [ ] Out-of-allowlist processes and abnormal app-to-shell transitions trigger high-confidence detections.
+- [ ] Rules distinguish `execution_denied` from `process_created`.
+- [ ] Command-line substrings are treated only as secondary hints, never guarantees.
+- [ ] Process identity considers image/path/provenance/digest where possible, not basename alone.
+- [ ] Alert correlation uses stable process/container/trace/job provenance, never attributing actors from timestamps alone.
+- [ ] Exceptions have scope/TTL/approval/audit rather than indefinite suppression.
+- [ ] Deduplication preserves counts and source evidence without masking bursts.
+- [ ] Sensor-health/coverage-gap alerts are independent of suspicious process alerts.
 
-### Privacy, severity và response
+### Privacy, severity, and response
 
-- [ ] Raw argv, signed URLs, credentials, PII và stdout/stderr không xuất hiện ở metrics labels hoặc public notifications.
-- [ ] Structured event schema được version hóa và có trusted identity/provenance.
-- [ ] Restricted forensic event store có RBAC, retention, audit và redaction.
-- [ ] Severity dựa observed vs blocked, production, privileges, possible side effects, egress và business scope.
-- [ ] Confidence/evidence quality được biểu diễn tách severity.
-- [ ] Pager/ticket gắn đúng on-call team, owner và runbook.
-- [ ] Runbook có triage, evidence preservation, containment, code fix và regression tests.
-- [ ] Automated containment có scope, approvals, rollback và blast-radius guardrails.
-- [ ] Closure record không phát biểu “không có ảnh hưởng” khi telemetry không đầy đủ.
+- [ ] Raw argv, signed URLs, credentials, PII, and stdout/stderr stay out of metric labels and public notifications.
+- [ ] Structured event schemas are versioned with trusted identity/provenance.
+- [ ] Restricted forensic event stores enforce RBAC, retention, auditing, and redaction.
+- [ ] Severity reflects observed vs blocked, production status, privileges, possible side effects, egress, and business scope.
+- [ ] Confidence/evidence quality is represented separately from severity.
+- [ ] Pagers/tickets route to the right on-call team, owner, and runbook.
+- [ ] Runbooks cover triage, evidence preservation, containment, code fixes, and regression tests.
+- [ ] Automated containment enforces scoping, approvals, rollback, and blast-radius guardrails.
+- [ ] Closure records never claim “no impact” when telemetry is incomplete.
 
-### Kiểm thử và bảo trì
+### Testing and maintenance
 
-- [ ] Unit tests có approved vs denied vs actual observed fixtures.
-- [ ] Mock spawner chứng minh blocked operation **không gọi OS spawn**.
-- [ ] Integration tests kiểm tra app events, process telemetry và field mapping trên test workload.
-- [ ] End-to-end tests kiểm tra rule → dedupe → pager/ticket → acknowledgment.
-- [ ] Test sensor disabled/drop/backpressure và coverage alerts.
-- [ ] Test duplicates, PID reuse, container mapping, missing trace và correlation ambiguity.
-- [ ] Test raw args chứa test secret không xuất hiện ở notifications/metrics.
-- [ ] Test maintenance exceptions, TTL expiration, image update và baseline versioning.
-- [ ] Sau nâng OS/kernel, runtime, agent, SIEM pipeline hoặc service image, chạy regression tests.
-- [ ] Kết quả viết bài này **không được coi là đã chạy tests hay đã QA học thuật**; vòng chuyên môn thuộc bước quy trình tiếp theo.
+- [ ] Unit tests include approved vs denied vs actually observed fixtures.
+- [ ] Mock spawners prove blocked operations **never invoke OS spawn**.
+- [ ] Integration tests verify app events, process telemetry, and field mappings on test workloads.
+- [ ] End-to-end tests verify rule → dedupe → pager/ticket → acknowledgment.
+- [ ] Sensor disabled/drop/backpressure and coverage alerts are tested.
+- [ ] Duplicates, PID reuse, container mappings, missing traces, and correlation ambiguity are tested.
+- [ ] Raw args containing test secrets are tested not to appear in notifications/metrics.
+- [ ] Maintenance exceptions, TTL expiration, image updates, and baseline versioning are tested.
+- [ ] Regression tests rerun after OS/kernel, runtime, agent, SIEM pipeline, or service image upgrades.
+- [ ] Authoring this document **does not constitute running tests or academic QA**; formal verification belongs to subsequent workflow steps.
 
-## 26. Kế hoạch triển khai theo giai đoạn
+## 26. Phased rollout plan
 
-### Giai đoạn 1 — Khảo sát và chặn những đường không cần thiết
+### Phase 1 — Survey and eliminate unnecessary paths
 
-1. Kiểm kê services/worker jobs có khả năng spawn OS process.
-2. Xác định process-free services và approved executables cho workloads cần thiết.
-3. Xóa ghép shell command strings từ untrusted data; dùng fixed executable/argv/API an toàn.
-4. Kiểm tra option/path validation, authz, least privilege và resource limits.
-5. Chỉ định application owner cho từng process execution profile.
+1. Inventory services/worker jobs capable of spawning OS processes.
+2. Identify process-free services and approved executables for workloads requiring them.
+3. Eliminate shell command string concatenation from untrusted data; use fixed executables/argv/safe APIs.
+4. Check option/path validation, authz, least privilege, and resource limits.
+5. Assign an application owner for every process execution profile.
 
-### Giai đoạn 2 — Nguồn telemetry và event schema
+### Phase 2 — Telemetry sources and event schema
 
-1. Chọn instrumentation wrapper và OS sensor phù hợp platform.
-2. Map event kind, process identity, parent, workload, environment, policy decision.
-3. Thiết kế redaction/privacy/retention trước khi mở raw argument collection.
-4. Đo sensor coverage và ingest lag/dropped events.
-5. Tạo synthetic events/test workload không gây side effects.
+1. Select instrumentation wrappers and OS sensors suited to the platform.
+2. Map event kind, process identity, parent, workload, environment, and policy decision.
+3. Design redaction/privacy/retention before enabling raw argument collection.
+4. Measure sensor coverage, ingest lag, and dropped events.
+5. Create synthetic events/test workloads free of side effects.
 
-### Giai đoạn 3 — Detection và alert routing
+### Phase 3 — Detection and alert routing
 
-1. Triển khai high-confidence policy violation rules trước.
-2. Thêm baseline-aware heuristics và rate/network correlation sau.
-3. Định nghĩa severity, evidence confidence, owner, dedupe và runbook.
-4. Cài exceptions scoped/TTL, change controls và approval.
+1. Deploy high-confidence policy violation rules first.
+2. Add baseline-aware heuristics and rate/network correlation afterward.
+3. Define severity, evidence confidence, owners, dedupe, and runbooks.
+4. Implement scoped/TTL exceptions, change controls, and approvals.
 5. Test end-to-end synthetic events → on-call acknowledgment.
 
-### Giai đoạn 4 — Cải thiện liên tục
+### Phase 4 — Continuous improvement
 
-1. Review alerts và false positives với application/platform owners.
-2. Đánh giá những telemetry blind spots mới từ runtime upgrades và dịch vụ mới.
-3. Theo dõi precision, sensor coverage, detection latency và response time.
-4. Điều chỉnh baseline để phản ánh nghiệp vụ **mà không nới quyền vô hạn**.
-5. Thêm regression tests khi sửa command-execution code hoặc deployment policy.
-6. Diễn tập incident/containment theo quy trình được cấp phép.
+1. Review alerts and false positives with application/platform owners.
+2. Assess new telemetry blind spots from runtime upgrades and new services.
+3. Track precision, sensor coverage, detection latency, and response times.
+4. Adjust baselines to reflect business needs **without endlessly widening permissions**.
+5. Add regression tests whenever modifying command-execution code or deployment policies.
+6. Run authorized incident/containment drills.
 
-## Ghi nhớ
+## Remember
 
-**Command execution alert là một năng lực phát hiện và ứng phó**, dựa trên sự kiện application/OS cho biết workload đã yêu cầu, bị từ chối hoặc thực sự khởi tạo process. Giá trị lớn nhất đến từ việc định nghĩa rõ **workload được phép thực thi gì**, sau đó phát hiện những process/executable/operation/parent-child chains **đi ngược hợp đồng đó**.
+**Command execution alerts are a detection and response capability**, grounded in application/OS events showing whether a workload requested, denied, or actually spawned a process. Their greatest value comes from explicitly defining **what a workload is allowed to execute**, then catching processes, executables, operations, or parent-child chains **that violate that contract**.
 
-Cần **phân biệt `execution_denied` với `process_created`**: một blocked attempt đáng điều tra nhưng không phải bằng chứng một lệnh đã chạy. Process telemetry cần nguồn và provenance đáng tin, xử lý PID/container namespace, thiếu trace, ingestion latency và sensor failures. Các rule chỉ match command-line substrings có nhiều điểm mù; dùng allowlist/policy context, correlation, sensor health và validation trên môi trường thực.
+Always **distinguish `execution_denied` from `process_created`**: a blocked attempt warrants investigation, not declaring that a command ran. Process telemetry requires trusted sources and provenance, handling PID/container namespaces, missing traces, ingestion latency, and sensor failures. Rules matching only command-line substrings suffer severe blind spots; rely on allowlists/policy context, correlation, sensor health, and testing in real environments.
 
-Cảnh báo chỉ hữu ích khi **có owner, severity, deduplication, evidence privacy và runbook**. Không log raw command/credential rộng rãi, không gán actor từ timestamp yếu và không tự kill toàn bộ workload từ một pattern chưa xác minh. Đồng thời phải sửa **root cause**: loại bỏ shell concatenation, dùng fixed executable/argv, giới hạn options/capabilities, kiểm tra authz và resource limits.
+Alerts are useful only with **clear ownership, severity, deduplication, evidence privacy, and runbooks**. Never log raw commands/credentials broadly, attribute actors from weak timestamps, or auto-kill entire workloads on unverified patterns. Always fix the **root cause**: eliminate shell concatenation, use fixed executables/argv, constrain options/capabilities, and enforce authz and resource limits.
 
-**Bất biến cuối cùng:** dữ liệu không tin cậy không được quyết định cú pháp lệnh hoặc capability ngoài policy; nếu một attempt/process trái policy xuất hiện, telemetry phải mô tả **đúng điều đã quan sát**, cảnh báo phải đến người có trách nhiệm với bằng chứng đủ an toàn để điều tra, và hệ thống vẫn phải có các lớp prevention độc lập kể cả khi sensor hoặc detector bị lỗi.
-
-
-
-
-
-
-
-
-
+**Final invariant:** untrusted data must never dictate command syntax or capabilities outside policy; when an out-of-policy attempt or process occurs, telemetry must describe **precisely what was observed**, alerts must reach responsible owners with safe investigative evidence, and independent preventive layers must remain intact even if sensors or detectors fail.

@@ -1,31 +1,31 @@
-# Bảo vệ REST API tại network boundary: thiết kế điểm kiểm soát giữa mạng và dịch vụ
+# Protecting REST APIs at the Network Boundary: Designing Control Points Between the Network and Services
 
-**Network boundary (ranh giới mạng)** là nơi lưu lượng đi qua giữa những vùng có mức tin cậy hoặc quyền truy cập khác nhau, ví dụ Internet → vùng public edge, đối tác → API B2B, VPN → mạng nội bộ, namespace Kubernetes → dịch vụ backend, hoặc một VPC/VNet → VPC/VNet khác. **Bảo vệ REST API tại network boundary** là thiết kế và kiểm chứng những lớp kiểm soát ở các điểm này để **chỉ lưu lượng hợp lệ, đã được phân loại và được phép mới đến đúng API**, đồng thời giới hạn khả năng khai thác, lạm dụng, làm quá tải và di chuyển ngang.
+The **network boundary** is where traffic traverses between zones with different trust levels or access permissions—for example, Internet → public edge, partner → B2B API, VPN → internal network, Kubernetes namespace → backend services, or one VPC/VNet → another VPC/VNet. **Protecting REST APIs at the network boundary** means designing and verifying controls at these points so that **only valid, classified, and authorized traffic reaches the right API**, while limiting exploitation, abuse, overload, and lateral movement.
 
-REST API thường phục vụ HTTP/HTTPS với các endpoint theo tài nguyên, ví dụ GET /v1/orders hoặc POST /v1/payments. Khác với trang web chỉ dùng bởi trình duyệt, client của API có thể là **ứng dụng mobile, backend service, thiết bị IoT, đối tác hoặc trình duyệt**, nên không thể coi CORS, session cookie hay một WAF là biện pháp bảo vệ hoàn chỉnh.
+REST APIs typically serve HTTP/HTTPS with resource-oriented endpoints, such as `GET /v1/orders` or `POST /v1/payments`. Unlike browser-only web pages, API clients can be **mobile apps, backend services, IoT devices, partners, or browsers**, so CORS, session cookies, or a WAF alone cannot be treated as complete protection.
 
-Trong chương **API và network service security** của học phần **SECURITY_NETWORK_SECURITY**, bảo vệ API cần kết hợp **phân đoạn, firewall/ACL, VPN, DNS, TLS/mTLS, WAF, API gateway, chống DDoS, IDS/IPS, identity và cloud security**. Điểm then chốt: **network boundary là lớp thực thi cần thiết, nhưng không thay thế authorization theo đối tượng và logic nghiệp vụ trong ứng dụng**. Một yêu cầu đã qua TLS và qua WAF vẫn có thể là yêu cầu trái quyền nếu API không kiểm tra người gọi có được xem đối tượng cụ thể hay không.
+Within the **API and network service security** chapter of the **SECURITY_NETWORK_SECURITY** module, API protection requires combining **segmentation, firewalls/ACLs, VPNs, DNS, TLS/mTLS, WAF, API gateways, DDoS protection, IDS/IPS, identity, and cloud security**. The key point: **the network boundary is a necessary enforcement layer, but it does not replace object-level authorization and business logic inside the application**. A request that passes TLS and the WAF can still be unauthorized if the API fails to check whether the caller is permitted to view that specific object.
 
-Bài học xây dựng kiến trúc tham chiếu, mô hình đe dọa, cấu hình minh họa, kiểm thử phòng thủ và quy trình vận hành. Các tên miền có hậu tố **.example**, IP private và những số liệu trong ví dụ chỉ phục vụ học tập; các lệnh chủ động chỉ dùng trong môi trường do người học quản trị hoặc được phép kiểm thử.
+This lesson builds a reference architecture, threat model, illustrative configurations, defensive testing, and operational procedures. Domain names ending in **.example**, private IPs, and figures in the examples are for educational purposes only; active commands must only be used in environments you administer or are authorized to test.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Nhận diện những **trust boundaries** mà request REST API phải đi qua và xác định điểm thực thi phù hợp.
-2. Phân biệt vai trò của **network firewall, DDoS protection, reverse proxy, WAF, API gateway, identity provider, service mesh và application**.
-3. Thiết kế **TLS/mTLS và xác thực endpoint** trên từng chặng, không suy từ HTTPS ở edge ra mã hóa toàn tuyến.
-4. Áp dụng authentication/token verification ở edge nhưng vẫn giữ **object-level và function-level authorization** ở backend.
-5. Kiểm soát route, HTTP method, request size, Content-Type, header, schema, timeout và những dạng input bất thường.
-6. Bảo vệ trước **request flood, bot abuse, credential abuse, resource exhaustion** với rate limit, quota và backpressure.
-7. Nhận biết rủi ro **spoofed client IP, forwarded headers, origin bypass, SSRF, CORS/CSRF và API shadow endpoints**.
-8. Thiết kế chính sách cho REST API chạy trong cloud/Kubernetes với ingress/egress, identity và segmentation.
-9. Tạo ma trận **positive/negative tests** cho phép/chặn, identity, object ownership và tải được phép.
-10. Đọc telemetry để điều tra sự cố mà không làm lộ token, dữ liệu cá nhân hoặc bí mật nghiệp vụ.
+1. Identify the **trust boundaries** that a REST API request traverses and determine appropriate enforcement points.
+2. Distinguish the roles of **network firewall, DDoS protection, reverse proxy, WAF, API gateway, identity provider, service mesh, and application**.
+3. Design **TLS/mTLS and endpoint authentication** per hop, without assuming HTTPS at the edge implies end-to-end encryption.
+4. Apply authentication/token verification at the edge while preserving **object-level and function-level authorization** in the backend.
+5. Control routes, HTTP methods, request size, `Content-Type`, headers, schema, timeouts, and anomalous input forms.
+6. Defend against **request floods, bot abuse, credential abuse, and resource exhaustion** using rate limits, quotas, and backpressure.
+7. Recognize risks from **spoofed client IPs, forwarded headers, origin bypass, SSRF, CORS/CSRF, and shadow API endpoints**.
+8. Design policies for REST APIs running in cloud/Kubernetes with ingress/egress, identity, and segmentation.
+9. Create a matrix of **positive/negative tests** for allow/deny, identity, object ownership, and permitted load.
+10. Read telemetry to investigate incidents without exposing tokens, personal data, or business secrets.
 
-## 2. Network boundary trong hệ thống REST API là gì?
+## 2. What Is a Network Boundary in a REST API System?
 
-Ranh giới mạng được xác định bởi **trust level và chính sách truy cập**, không đơn thuần bởi một firewall vật lý. Một request có thể đi qua nhiều ranh giới:
+A network boundary is defined by **trust level and access policy**, not merely by a physical firewall. A request may cross multiple boundaries:
 
 ~~~mermaid
 flowchart LR
@@ -36,131 +36,131 @@ flowchart LR
     S --> A[REST API]
     A --> D[(Database / Internal Services)]
     I[Identity Provider] -.Issuer, keys, introspection.-> G
-    G -.Auth context đã xác minh.-> A
+    G -.Verified Auth context.-> A
     W -.Security logs.-> SOC[SIEM / SOC]
     G -.API audit/metrics.-> SOC
     A -.Object authorization logs.-> SOC
 ~~~
 
-Không phải kiến trúc nào cũng có tất cả các khối. Một sản phẩm API gateway có thể tích hợp WAF, rate limit, routing và authentication; một CDN có thể có lớp chống DDoS. **Khả năng thực tế phụ thuộc dịch vụ, phiên bản và cấu hình**. Nhiều lớp chỉ hữu ích khi chúng xử lý **các mối đe dọa khác nhau hoặc giảm blast radius**, thay vì chồng chéo mà không có owner.
+Not every architecture has all of these blocks. One API gateway product may integrate WAF, rate limiting, routing, and authentication; a CDN may include a DDoS protection layer. **Actual capabilities depend on the service, version, and configuration**. Multiple layers are only useful when they address **different threats or reduce blast radius**, rather than overlapping without clear ownership.
 
-### 2.1. Ranh giới theo vị trí
+### 2.1. Boundaries by Location
 
-| Ranh giới | Ví dụ | Câu hỏi bảo mật |
+| Boundary | Example | Security Question |
 |---|---|---|
-| **Internet → public edge** | Client bên ngoài vào CDN/WAF | Ai có thể kết nối, có bị flood và bypass origin không? |
-| **Edge → origin** | CDN kết nối API gateway riêng | Origin chỉ nhận từ edge được duyệt? TLS origin có verify đúng? |
-| **Gateway → application** | Request đã định tuyến vào service | Identity context có đáng tin, route nào được phép? |
-| **Application → data/service** | API gọi DB hoặc backend khác | Có kiểm soát egress, service identity và least privilege? |
-| **Partner → B2B API** | Doanh nghiệp khác dùng API | Partner identity, quota, IP range và quyền theo tenant? |
-| **VPN → internal API** | Nhân viên từ xa gọi API quản trị | Có cần role, MFA, device posture, jump host hay per-app policy? |
-| **Pod → Pod / VPC → VPC** | East–west service traffic | Có NetworkPolicy/SG/mTLS và chặn lateral movement? |
+| **Internet → public edge** | External client reaching CDN/WAF | Who can connect, and can it be flooded or origin-bypassed? |
+| **Edge → origin** | CDN connecting to a private API gateway | Does the origin accept traffic only from approved edges? Is origin TLS verified properly? |
+| **Gateway → application** | Request routed into a service | Is the identity context trustworthy, and which routes are allowed? |
+| **Application → data/service** | API calling a DB or another backend | Are egress, service identity, and least privilege controlled? |
+| **Partner → B2B API** | Another enterprise consuming the API | Partner identity, quota, IP range, and per-tenant permissions? |
+| **VPN → internal API** | Remote staff calling an admin API | Are role, MFA, device posture, jump host, or per-app policy required? |
+| **Pod → Pod / VPC → VPC** | East–west service traffic | Are NetworkPolicy/SG/mTLS in place and lateral movement blocked? |
 
-**Không phải cứ “nội bộ” là đáng tin.** Máy trạm, container, service hoặc tài khoản đã bị chiếm có thể gửi request độc hại từ vùng được cấp route. Chính sách nên gắn với **identity, ứng dụng, dữ liệu và mục đích truy cập**, thay vì tin mọi IP thuộc private range.
+**"Internal" does not automatically mean trustworthy.** Compromised workstations, containers, services, or accounts can send malicious requests from routed zones. Policies should bind to **identity, application, data, and access purpose**, rather than trusting every IP in private ranges.
 
-### 2.2. Phân biệt kiểm soát kết nối và kiểm soát dữ liệu
+### 2.2. Distinguishing Connection Controls from Data Controls
 
-- **L3/L4 controls:** địa chỉ nguồn/đích, port, protocol, zone, route, stateful connection.
-- **L7 controls:** HTTP method, path, header, payload, token, schema, API consumer, quota, status code.
-- **Business controls:** quyền sở hữu order/account, role tenant, chức năng được cấp phép, điều kiện nghiệp vụ.
+- **L3/L4 controls:** source/destination addresses, ports, protocols, zones, routes, stateful connections.
+- **L7 controls:** HTTP methods, paths, headers, payloads, tokens, schemas, API consumers, quotas, status codes.
+- **Business controls:** order/account ownership, tenant roles, permitted functions, business conditions.
 
-Firewall mạng có thể cho phép TCP/443 nhưng **không quyết định một user có quyền GET /v1/orders/42** trừ khi có đủ ngữ cảnh ứng dụng và policy tương ứng.
+A network firewall can allow TCP/443, but it **cannot decide whether a user has permission to `GET /v1/orders/42`** unless it has full application context and the corresponding policy.
 
-## 3. Biết mình đang bảo vệ API nào: API inventory
+## 3. Know Which API You Are Protecting: API Inventory
 
-Trước khi viết rule WAF hoặc gateway, cần biết **API surface** thực tế. Nhiều rủi ro phát sinh từ endpoint cũ, staging được công khai, gateway còn route đến service đã ngừng, hoặc cloud ingress ngoài danh sách.
+Before writing WAF or gateway rules, you must know the actual **API surface**. Many risks arise from legacy endpoints, publicly exposed staging environments, gateway routes still pointing to retired services, or unlisted cloud ingresses.
 
-### 3.1. Bản ghi inventory tối thiểu
+### 3.1. Minimum Inventory Record
 
-| Trường | Ví dụ | Giá trị |
+| Field | Example | Value |
 |---|---|---|
-| API ID / Owner | orders-api / orders-team | Xác định trách nhiệm |
-| Environment | production / staging | Ngăn truy cập nhầm môi trường |
-| Hostname/route | api.corp.example /v1/orders | Định tuyến và policy |
-| Exposure | public, partner, VPN-only, internal | Chọn trust boundary |
-| Authentication | OAuth access token, mTLS, workload identity | Không áp sai profile |
-| Authorization | user, tenant, scope, object owner | Ai được gọi gì |
-| HTTP methods | GET, POST, PATCH, DELETE... | Deny method ngoài hợp đồng |
-| Data classification | public, internal, sensitive | Giới hạn log, rate, response |
-| Upstream service | app namespace, deployment, port | Phân đoạn và ownership |
-| API contract | OpenAPI version, schema ref | Kiểm tra request/response |
-| Rate/budget | limit theo consumer & workload | Tránh resource exhaustion |
-| Controls | WAF, API gateway, DDoS, SG/NetworkPolicy | Biết nơi enforcement |
-| Lifecycle | active, deprecated, retired | Tránh shadow API |
-| Telemetry | gateway + app audit + metrics | Khả năng điều tra |
+| API ID / Owner | orders-api / orders-team | Establishes accountability |
+| Environment | production / staging | Prevents cross-environment access mistakes |
+| Hostname/route | api.corp.example /v1/orders | Routing and policy |
+| Exposure | public, partner, VPN-only, internal | Selects the trust boundary |
+| Authentication | OAuth access token, mTLS, workload identity | Avoids applying the wrong profile |
+| Authorization | user, tenant, scope, object owner | Who can call what |
+| HTTP methods | GET, POST, PATCH, DELETE... | Deny out-of-contract methods |
+| Data classification | public, internal, sensitive | Restricts logging, rates, responses |
+| Upstream service | app namespace, deployment, port | Segmentation and ownership |
+| API contract | OpenAPI version, schema ref | Request/response validation |
+| Rate/budget | limit per consumer & workload | Prevents resource exhaustion |
+| Controls | WAF, API gateway, DDoS, SG/NetworkPolicy | Knows where enforcement lives |
+| Lifecycle | active, deprecated, retired | Prevents shadow APIs |
+| Telemetry | gateway + app audit + metrics | Investigation capability |
 
-**Một hostname không nhất thiết là một API**: API gateway có thể route nhiều service theo prefix; một service có nhiều versions/hosts; một IP có thể đại diện load balancer hoặc CDN.
+**One hostname does not necessarily equal one API**: an API gateway can route to multiple services by prefix; one service can have multiple versions/hosts; one IP can represent a load balancer or CDN.
 
-### 3.2. Shadow API và stale routes
+### 3.2. Shadow APIs and Stale Routes
 
-Một **shadow API** là API/endpoint tồn tại nhưng ngoài quản trị mong muốn. Nguyên nhân thường gồm:
-- Developer mở tạm ingress và quên đóng.
-- Staging/demo dùng chung hostname hoặc gateway với production.
-- Đường /v0, /internal, /debug, /admin còn được publish.
-- API Gateway route vẫn trỏ backend cũ.
-- Một service có public IP ngoài CDN/WAF.
-- Service phát hành endpoint mới nhưng OpenAPI/inventory chưa cập nhật.
+A **shadow API** is an API/endpoint that exists outside intended governance. Common causes include:
+- A developer temporarily opens an ingress and forgets to close it.
+- Staging/demo shares the same hostname or gateway as production.
+- `/v0`, `/internal`, `/debug`, or `/admin` paths remain published.
+- An API gateway route still points to an old backend.
+- A service has a public IP outside the CDN/WAF.
+- A service ships a new endpoint without updating OpenAPI/inventory.
 
-Đầu tiên hãy đối soát **service catalog, OpenAPI contract, gateway config, load balancer, cloud inventory, Kubernetes ingress và DNS**. Không cần quét ngẫu nhiên toàn Internet khi đã có dữ liệu quản trị và phạm vi rõ.
+First reconcile the **service catalog, OpenAPI contracts, gateway configs, load balancers, cloud inventory, Kubernetes ingresses, and DNS**. There is no need to scan the Internet indiscriminately when governance data and scope are already well-defined.
 
-## 4. Threat model của REST API tại network boundary
+## 4. Threat Model of a REST API at the Network Boundary
 
-Một threat model hữu ích xác định **tài sản, tác nhân, điểm kiểm soát, đường đi, khả năng đối thủ và tác động**.
+A useful threat model identifies **assets, actors, control points, paths, adversary capabilities, and impacts**.
 
-### 4.1. Ví dụ: hệ thống Orders API
+### 4.1. Example: Orders API System
 
-Giả định:
-- Người dùng đăng nhập ứng dụng mobile và lấy access token.
-- Đối tác được cấp client credential để đồng bộ đơn.
-- REST API public sau CDN/WAF/gateway.
-- Orders service cần truy cập database và notification service.
-- Admin API chỉ được dùng từ VPN/nhóm quản trị.
+Assumptions:
+- Users sign in via a mobile app and obtain an access token.
+- Partners are issued client credentials to synchronize orders.
+- The REST API is public behind a CDN/WAF/gateway.
+- The Orders service needs access to a database and a notification service.
+- Admin APIs are usable only from a VPN/admin group.
 
-Tài sản: đơn hàng, thông tin tài khoản, token, dữ liệu thanh toán, trạng thái đơn, credential backend và khả năng sẵn sàng của dịch vụ.
+Assets: orders, account information, tokens, payment data, order status, backend credentials, and service availability.
 
-Đối thủ/nguồn lỗi:
-- Client ngoài Internet gửi request không hợp lệ hoặc quá mức.
-- User hợp lệ cố truy cập object của user/tenant khác.
-- Partner bị lộ key hoặc gửi request ngoài quota.
-- Workload nội bộ bị chiếm cố gọi API quản trị.
-- Proxy/gateway sai cấu hình làm lộ origin hoặc tin spoofed headers.
-- Ứng dụng cho phép gọi URL tùy ý, gây **SSRF**.
-- Traffic DDoS làm cạn connection/CPU/backend pool.
-- Deployment config drift mở thêm endpoint không được phê duyệt.
+Adversaries/failure sources:
+- Internet clients sending malformed or excessive requests.
+- Legitimate users attempting to access another user's/tenant's objects.
+- Partners with leaked keys or sending requests beyond quota.
+- Compromised internal workloads attempting to call admin APIs.
+- Misconfigured proxies/gateways exposing the origin or trusting spoofed headers.
+- Applications allowing arbitrary URL calls, causing **SSRF**.
+- DDoS traffic exhausting connections/CPU/backend pools.
+- Deployment config drift opening unapproved endpoints.
 
-### 4.2. Phân biệt các loại kiểm soát
+### 4.2. Distinguishing Types of Controls
 
-| Rủi ro | Network boundary có thể giảm như thế nào? | Điều backend vẫn phải làm |
+| Risk | How Can the Network Boundary Reduce It? | What the Backend Must Still Do |
 |---|---|---|
-| Scan/traffic không hợp lệ | ACL, WAF, route allowlist, request size limit | Tránh lộ debug/API không cần |
-| Token thiếu/sai | API gateway xác minh issuer/audience/expiry | Authorization theo object/action |
-| Request quá mức | Rate limit/quota/bot policy, queue/bulkhead | Giới hạn công việc DB, transaction cost |
-| Injection payload | WAF và input validation schema hỗ trợ | Parameterized queries, output encoding, validation đúng ngữ nghĩa |
-| BOLA/IDOR | Edge xác thực user/tenant context | So quyền truy cập **từng object** |
-| SSRF | Egress proxy/network policy/destination allowlist | Không cho user điều khiển URL tùy ý; xử lý redirect/DNS |
-| Origin bypass | Origin firewall/private networking/mTLS edge→origin | Không tin mọi request có đúng header |
-| Data leakage | TLS, response header, logging controls | Data minimization, field-level authorization |
-| Service-to-service abuse | Segmentation, mTLS, egress ACL | Xác thực workload và RBAC/ABAC nội bộ |
-| API DoS | DDoS edge, connection limiting, caching | Backpressure, concurrency limits và timeouts |
+| Scans/invalid traffic | ACLs, WAF, route allowlist, request size limit | Avoid exposing debug/unnecessary APIs |
+| Missing/invalid token | API gateway verifies issuer/audience/expiry | Object/action authorization |
+| Excessive requests | Rate limits/quotas/bot policies, queues/bulkheads | Limit DB work, transaction cost |
+| Injection payloads | WAF and schema input validation assist | Parameterized queries, output encoding, semantic validation |
+| BOLA/IDOR | Edge authenticates user/tenant context | Check access rights on **each object** |
+| SSRF | Egress proxy/network policy/destination allowlist | Do not let users control arbitrary URLs; handle redirects/DNS |
+| Origin bypass | Origin firewall/private networking/edge→origin mTLS | Do not trust every request just for having the right header |
+| Data leakage | TLS, response headers, logging controls | Data minimization, field-level authorization |
+| Service-to-service abuse | Segmentation, mTLS, egress ACLs | Workload authentication and internal RBAC/ABAC |
+| API DoS | Edge DDoS, connection limiting, caching | Backpressure, concurrency limits, and timeouts |
 
-**Một WAF “đang bật” không chứng minh mọi OWASP API risk đã được xử lý.** Các lỗi nghiệp vụ như truy cập object trái quyền đòi backend biết **ai sở hữu gì**, điều mà edge không luôn có.
+**Having a WAF "enabled" does not prove all OWASP API risks are mitigated.** Business logic flaws such as unauthorized object access require the backend to know **who owns what**, which the edge does not always have.
 
-## 5. Kiến trúc phòng vệ nhiều lớp
+## 5. Multi-Layer Defense Architecture
 
-Có thể tổ chức thành năm lớp:
+It can be organized into five layers:
 
-1. **Reachability:** DNS/routing/firewall đảm bảo chỉ edge được duyệt có đường vào origin.
-2. **Transport:** TLS và certificate verification bảo vệ đúng chặng, mTLS khi thích hợp.
-3. **Request gate:** gateway/WAF giới hạn HTTP methods/routes, authentication, quota và malformed requests.
-4. **Service authorization:** ứng dụng kiểm tra role, tenant, object ownership, dữ liệu và thao tác.
-5. **Operations:** logs, metrics, alert, incident response, config drift, secret rotation và SLO.
+1. **Reachability:** DNS/routing/firewalls ensure only approved edges have a path to the origin.
+2. **Transport:** TLS and certificate verification protect each hop appropriately, with mTLS where suitable.
+3. **Request gate:** gateway/WAF restricts HTTP methods/routes, authentication, quotas, and malformed requests.
+4. **Service authorization:** application checks role, tenant, object ownership, data, and operations.
+5. **Operations:** logs, metrics, alerts, incident response, config drift, secret rotation, and SLOs.
 
 ~~~mermaid
 flowchart TD
     PUB[Public client] -->|HTTPS| EDGE[CDN + DDoS]
     EDGE --> WAF[WAF: managed + custom rules]
     WAF --> GW[API gateway: route/auth/quota]
-    GW -->|mTLS hoặc TLS được xác thực| APP[REST application]
+    GW -->|mTLS or verified TLS| APP[REST application]
     APP --> AUTHZ[Object + function authorization]
     AUTHZ --> DATA[(Database)]
     GW -.Rate/error/audit events.-> SOC[SIEM / Observability]
@@ -169,313 +169,313 @@ flowchart TD
     CTRL -.Controls.-> GW
 ~~~
 
-Trong một triển khai nhỏ, một reverse proxy trước ứng dụng có thể là điểm kiểm soát L7. Với tổ chức lớn, nhiều thành phần đảm nhiệm các chức năng khác nhau. Dù hình thức nào, phải có **owner cho từng chính sách và phép thử chứng minh đường đi thật**.
+In a small deployment, a single reverse proxy in front of the application may serve as the L7 control point. In large organizations, multiple components handle different functions. Regardless of form, there must be an **owner for each policy and tests proving the real traffic path**.
 
-## 6. Bảo vệ TLS tại edge và trên đường tới backend
+## 6. Protecting TLS at the Edge and En Route to the Backend
 
-**TLS** giảm nguy cơ nghe lén/sửa dữ liệu trên chặng được bảo vệ và giúp client xác thực server theo chứng chỉ. Nhưng nhiều kiến trúc terminate TLS tại CDN, WAF hoặc load balancer.
+**TLS** reduces the risk of eavesdropping/tampering on the protected hop and helps clients authenticate the server by certificate. However, many architectures terminate TLS at the CDN, WAF, or load balancer.
 
-### 6.1. Hai hoặc nhiều phiên TLS độc lập
+### 6.1. Two or More Independent TLS Sessions
 
 ~~~text
 Client --TLS A--> CDN/WAF --TLS B--> API Gateway --TLS C/mTLS--> Backend API
                    ^                       ^                     ^
-                Giải mã A               Giải mã B              Giải mã C
+                Decrypt A               Decrypt B              Decrypt C
 ~~~
 
-Mỗi hop có **certificate trust, hostname verification, TLS versions, cipher policy, key management** riêng. Cần xác định:
-- Edge đã xác minh HTTPS certificate cho origin đúng tên chưa?
-- Gateway có nhận traffic từ edge qua private network hoặc mTLS không?
-- Backend có certificate và identity riêng không?
-- Có route đi thẳng tới origin bỏ qua WAF không?
-- API logs chứa các header hoặc access token quá nhạy cảm không?
-- Certificate renewal/rotation có gây downtime không?
+Each hop has its own **certificate trust, hostname verification, TLS versions, cipher policy, and key management**. You must verify:
+- Does the edge properly verify the origin's HTTPS certificate name?
+- Does the gateway receive traffic from the edge over a private network or mTLS?
+- Does the backend have its own certificate and identity?
+- Is there a direct path to the origin bypassing the WAF?
+- Do API logs contain overly sensitive headers or access tokens?
+- Does certificate renewal/rotation cause downtime?
 
-**HTTPS trong trình duyệt không tự chứng minh TLS end-to-end tới database.** Sau termination, dữ liệu có thể được xử lý dưới dạng plaintext tại các điểm được phép, vì vậy cần giảm quyền đọc dữ liệu và audit thích hợp.
+**HTTPS in the browser does not automatically prove end-to-end TLS to the database.** After termination, data may be processed in plaintext at authorized points, so appropriate data-read minimization and auditing are required.
 
-### 6.2. TLS policy
+### 6.2. TLS Policy
 
-Với triển khai hiện đại:
-- Ưu tiên TLS 1.3; TLS 1.2 có profile mạnh nếu cần tương thích.
-- Dùng cipher suite và nhóm trao đổi khóa được tổ chức phê duyệt.
-- Kiểm tra certificate chain, hostname/SAN và hiệu lực chứng chỉ.
-- Không bật lại phiên bản/cipher cũ chỉ để một client legacy hoạt động mà không đánh giá rủi ro.
-- Với mTLS, xác minh danh tính client/workload **và** authorization sau TLS.
-- Quản lý private key, session ticket keys và rotation qua hệ thống có quyền phù hợp.
-- Kiểm tra HTTP/2, HTTP/3/QUIC nếu edge hỗ trợ, vì đường vận chuyển có khác biệt.
+For modern deployments:
+- Prefer TLS 1.3; use TLS 1.2 with a strong profile if compatibility is required.
+- Use cipher suites and key exchange groups approved by the organization.
+- Verify the certificate chain, hostname/SAN, and certificate validity.
+- Do not re-enable legacy versions/ciphers just to let one legacy client work without a risk assessment.
+- With mTLS, verify client/workload identity **and** enforce authorization after TLS.
+- Manage private keys, session ticket keys, and rotation through an appropriately permissioned system.
+- Check HTTP/2 and HTTP/3/QUIC if supported by the edge, as transport paths differ.
 
-**mTLS chứng minh hai đầu có credential được chấp nhận; không có nghĩa mọi user request bên trong được phép.** Backend vẫn cần kiểm tra nội dung token và quyền nghiệp vụ.
+**mTLS proves both ends possess an accepted credential; it does not mean every user request inside is permitted.** The backend still needs to validate token contents and business permissions.
 
-## 7. Authentication ở gateway và authorization trong ứng dụng
+## 7. Authentication at the Gateway and Authorization in the Application
 
-Hai câu hỏi không được gộp:
+Two questions must not be conflated:
 
-- **Authentication (AuthN):** người gọi/tác nhân là ai, bằng chứng là gì?
-- **Authorization (AuthZ):** tác nhân này được gọi **chức năng nào, tài nguyên nào và trên object nào**?
+- **Authentication (AuthN):** Who is the caller/actor, and what is the proof?
+- **Authorization (AuthZ):** Which **functions, resources, and objects** is this actor allowed to invoke?
 
-### 7.1. OAuth 2.0 và access token
+### 7.1. OAuth 2.0 and Access Tokens
 
-Một thiết kế API có thể dùng access token do Authorization Server/IdP phát hành. Gateway hoặc resource server kiểm tra token theo **định dạng và hợp đồng tin cậy**.
+An API design may use access tokens issued by an Authorization Server/IdP. The gateway or resource server validates the token according to its **format and trust contract**.
 
-**Không phải mọi OAuth access token đều là JWT**. Token có thể opaque và cần introspection hoặc cơ chế xác minh do IdP hỗ trợ. Nếu access token là JWT ký số, validation thường xét:
+**Not all OAuth access tokens are JWTs**. Tokens may be opaque and require introspection or an IdP-supported verification mechanism. If the access token is a signed JWT, validation typically checks:
 
-| Kiểm tra | Vì sao cần |
+| Check | Why It Is Needed |
 |---|---|
-| Chữ ký bằng khóa và thuật toán được phép | Ngăn dùng token bị sửa hoặc giả |
-| **Issuer (iss)** | Chỉ chấp nhận IdP được cấp phép |
-| **Audience (aud)** | Token phải dành cho API này, không phải dịch vụ khác |
-| **Expiry (exp)** và not-before (nbf) khi có | Không dùng token ngoài thời hạn |
-| Token type/scope/permission | Không nhầm access token với ID token hoặc loại khác |
-| Key ID/JWKS rotation | Tìm đúng khóa với trust policy và cache hợp lý |
-| Tenant/client identity | Ánh xạ token vào đúng miền quyền |
-| Revocation/session policy | Xử lý token bị thu hồi, logout hoặc account vô hiệu |
+| Signature with allowed key and algorithm | Prevents using tampered or forged tokens |
+| **Issuer (iss)** | Accepts only authorized IdPs |
+| **Audience (aud)** | Token must be intended for this API, not another service |
+| **Expiry (exp)** and not-before (nbf) when present | Rejects out-of-window tokens |
+| Token type/scope/permission | Prevents confusing an ID token or other type for an access token |
+| Key ID/JWKS rotation | Locates the right key with proper trust policy and caching |
+| Tenant/client identity | Maps the token to the correct permission domain |
+| Revocation/session policy | Handles revoked tokens, logouts, or disabled accounts |
 
-**Không dùng ID token của OpenID Connect thay access token** trừ khi giao thức/API được thiết kế rõ cho mục đích đó. ID token nhằm cung cấp thông tin xác thực phiên người dùng cho client; resource server phải chấp nhận đúng loại credential được quy định.
+**Do not use an OpenID Connect ID token in place of an access token** unless the protocol/API is explicitly designed for it. An ID token provides user session authentication info to the client; the resource server must accept only the designated credential type.
 
-### 7.2. Token validation không đồng nghĩa authorization
+### 7.2. Token Validation Does Not Equal Authorization
 
-Ví dụ GET /v1/orders/42 với token của user Alice:
-- Gateway xác minh token do IdP hợp lệ phát hành cho Orders API.
-- Gateway cho phép route GET /v1/orders/{id} với scope orders:read.
-- Backend kiểm tra **Order 42 có thuộc Alice hoặc tenant mà Alice được phép truy cập không**.
+For example, `GET /v1/orders/42` with user Alice's token:
+- The gateway verifies the token was issued by a valid IdP for the Orders API.
+- The gateway allows route `GET /v1/orders/{id}` with scope `orders:read`.
+- The backend checks **whether Order 42 belongs to Alice or a tenant Alice is authorized to access**.
 
-Nếu chỉ kiểm tra scope mà không kiểm tra owner, ứng dụng có thể gặp **Broken Object Level Authorization (BOLA/IDOR)**. Việc đổi order ID không nên giúp người dùng xem đơn của người khác.
+If only the scope is checked without checking ownership, the application may suffer from **Broken Object Level Authorization (BOLA/IDOR)**. Changing an order ID should not allow a user to view someone else's order.
 
-### 7.3. Function-level authorization
+### 7.3. Function-Level Authorization
 
-Một endpoint POST /v1/admin/refunds hoặc DELETE /v1/users/{id} cần quyền chức năng chuyên biệt. Một token hợp lệ có thể chỉ đủ đọc dữ liệu, không đủ tạo hoàn tiền hoặc xóa user.
+An endpoint like `POST /v1/admin/refunds` or `DELETE /v1/users/{id}` requires specialized functional permissions. A valid token may only be sufficient to read data, not to issue refunds or delete users.
 
-**Deny by default** cho route/method ngoài danh sách đã phê duyệt. Gateway có thể ngăn gọi admin path từ Internet, nhưng backend vẫn phải kiểm tra role/permission vì đường đi nội bộ hoặc cấu hình edge có thể thay đổi.
+**Deny by default** for routes/methods outside the approved list. The gateway may block calls to admin paths from the Internet, but the backend must still check roles/permissions because internal paths or edge configurations can change.
 
-### 7.4. Client credentials và machine-to-machine
+### 7.4. Client Credentials and Machine-to-Machine
 
-Đối tác hoặc workload dùng OAuth client credentials có thể nhận token đại diện cho **ứng dụng/client**, không phải một user tương tác. Policy phải giới hạn:
-- Client ID và tenant/partner.
-- Scopes và permitted methods.
-- Audience API.
-- Quota, rate limit và egress data.
-- Thời hạn token, credential rotation và revoke.
-- Mỗi resource/tenant mà client được phép thao tác.
+Partners or workloads using OAuth client credentials receive tokens representing an **application/client**, not an interactive user. Policy must restrict:
+- Client ID and tenant/partner.
+- Scopes and permitted methods.
+- Target API audience.
+- Quotas, rate limits, and data egress.
+- Token lifetime, credential rotation, and revocation.
+- Each resource/tenant the client is allowed to act upon.
 
-**Không lưu client secret trong mobile app hoặc browser public client** như một credential bí mật dài hạn, vì những môi trường này không bảo đảm giữ được secret.
+**Do not store client secrets in mobile apps or browser public clients** as long-lived confidential credentials, since those environments cannot guarantee secret confidentiality.
 
-### 7.5. Sender-constrained tokens
+### 7.5. Sender-Constrained Tokens
 
-Một số hệ thống nhạy cảm sử dụng **mTLS-bound access tokens** hoặc **DPoP** để ràng buộc việc dùng token với bằng chứng sở hữu khóa. Điều này có thể giảm nguy cơ replay của bearer token bị đánh cắp trong những điều kiện phù hợp, nhưng còn cần gateway/resource server thực thi đúng ràng buộc và bảo vệ key. Không coi mọi JWT có chữ ký là token sender-constrained.
+Some sensitive systems use **mTLS-bound access tokens** or **DPoP** to bind token usage to proof of key possession. This can reduce the replay risk of stolen bearer tokens under appropriate conditions, but still requires the gateway/resource server to enforce the binding properly and protect keys. Do not assume every signed JWT is a sender-constrained token.
 
-## 8. Chính sách route và HTTP method tại boundary
+## 8. Route and HTTP Method Policies at the Boundary
 
-API Gateway nên biết route nào được public, route nào chỉ cho partner/VPN và route nào internal-only.
+The API Gateway should know which routes are public, which are partner/VPN-only, and which are internal-only.
 
-### 8.1. Ma trận ví dụ
+### 8.1. Example Matrix
 
-| Route | Method | Consumer | Policy tại boundary | Policy backend |
+| Route | Method | Consumer | Boundary Policy | Backend Policy |
 |---|---|---|---|---|
-| /health/live | GET | Load balancer/monitor | Chỉ nguồn monitor đã duyệt nếu không public | Không lộ cấu hình/secret |
-| /v1/products | GET | Public | Rate/cache, request size, bot policy | Chỉ dữ liệu public |
-| /v1/orders | POST | User đã đăng nhập | Token hợp lệ, body size, quota | Kiểm tra user, input, transaction |
-| /v1/orders/{id} | GET | User hoặc service được cấp | Token + orders:read | Kiểm tra object owner/tenant |
-| /v1/partner/reconcile | POST | Partner B2B | mTLS/token + quota riêng | Quyền theo partner và dữ liệu |
-| /v1/admin/config | PATCH | Admin qua kênh được quản lý | Không public; VPN/ZTNA + MFA/role | Kiểm tra permission và audit thay đổi |
-| /internal/debug | Bất kỳ | Không có | Deny tại public boundary | Không bật trong production |
+| `/health/live` | GET | Load balancer/monitor | Approved monitor sources only if not public | Do not expose configs/secrets |
+| `/v1/products` | GET | Public | Rate/cache, request size, bot policy | Public data only |
+| `/v1/orders` | POST | Authenticated user | Valid token, body size, quota | Validate user, input, transaction |
+| `/v1/orders/{id}` | GET | Authorized user or service | Token + `orders:read` | Check object owner/tenant |
+| `/v1/partner/reconcile` | POST | B2B partner | mTLS/token + dedicated quota | Per-partner permissions and data |
+| `/v1/admin/config` | PATCH | Admin over managed channel | Not public; VPN/ZTNA + MFA/role | Check permission and audit changes |
+| `/internal/debug` | Any | None | Deny at public boundary | Do not enable in production |
 
-**Một route có tên /internal không tự trở thành private.** Quyền riêng tư do network path, service identity và enforcement quyết định, không do tên prefix.
+**A route named `/internal` does not automatically become private.** Privacy is determined by network path, service identity, and enforcement—not by prefix name.
 
-### 8.2. Deny method ngoài hợp đồng
+### 8.2. Denying Out-of-Contract Methods
 
-Nếu một API chỉ hỗ trợ GET/POST, gateway có thể từ chối những method không dùng. Tuy nhiên cần biết:
-- **HEAD** có thể được ứng dụng/framework hỗ trợ theo ngữ nghĩa của GET.
-- **OPTIONS** có thể phục vụ CORS preflight khi có client trình duyệt.
-- Method override qua header/query cần được quản lý nếu framework hỗ trợ.
-- Các method custom có thể hợp lệ với API riêng, phải nằm trong contract.
-- Reverse proxy/backend có thể diễn giải request khác nhau nếu parsing không đồng nhất.
+If an API only supports GET/POST, the gateway can reject unused methods. However, note:
+- **HEAD** may be supported by the application/framework with GET semantics.
+- **OPTIONS** may serve CORS preflight when browser clients exist.
+- Method override via header/query must be controlled if supported by the framework.
+- Custom methods may be valid for specific APIs and must be in the contract.
+- Reverse proxies/backends may interpret requests differently if parsing is inconsistent.
 
-**Không loại bỏ OPTIONS bừa bãi** nếu browser client thực sự cần CORS preflight. Cần đồng thời bảo đảm OPTIONS không cung cấp một đường gọi business logic bị bỏ qua auth.
+**Do not strip OPTIONS indiscriminately** if browser clients genuinely require CORS preflight. At the same time, ensure OPTIONS does not provide an unauthenticated path to invoke business logic.
 
-### 8.3. Versioning và endpoint cũ
+### 8.3. Versioning and Legacy Endpoints
 
-API v1 và v2 có thể tồn tại song song. Phải có:
-- Owner và lịch deprecation.
-- Danh sách routes public/internal đúng.
-- Chính sách auth và WAF nhất quán.
-- Metrics chứng minh client còn sử dụng phiên bản cũ.
-- Kế hoạch chặn/remove route sau ngày ngừng hỗ trợ.
+API v1 and v2 may coexist. You must have:
+- An owner and deprecation schedule.
+- Accurate public/internal route lists.
+- Consistent auth and WAF policies.
+- Metrics proving whether clients still use the old version.
+- A plan to block/remove routes after the end-of-support date.
 
-**Không xóa v1 ngay khi v2 deploy thành công**, nhưng cũng không giữ một route legacy vô thời hạn chỉ vì sợ ảnh hưởng client không rõ nguồn.
+**Do not delete v1 immediately when v2 deploys successfully**, nor keep a legacy route indefinitely just out of fear of impacting unknown clients.
 
-## 9. Chuẩn hóa HTTP và giới hạn request
+## 9. HTTP Normalization and Request Limits
 
-Một rủi ro tại boundary là **edge và backend hiểu request khác nhau**. HTTP request có path, method, headers, framing và body. Nếu proxy, WAF và app parse/normalize không nhất quán, một số kiểm soát L7 có thể bị vượt qua.
+A key boundary risk is **the edge and backend interpreting a request differently**. An HTTP request has a path, method, headers, framing, and body. If the proxy, WAF, and app parse/normalize inconsistently, some L7 controls can be bypassed.
 
-### 9.1. Những nhóm kiểm tra
+### 9.1. Inspection Categories
 
-| Đầu vào | Policy cần cân nhắc | Lỗi có thể xảy ra |
+| Input | Policy to Consider | Potential Errors |
 |---|---|---|
-| URL path và percent-encoding | Chuẩn hóa và đối chiếu route bằng một cách hiểu nhất quán | WAF match path khác với backend |
-| HTTP method | Allowlist theo route, xử lý HEAD/OPTIONS | Method ngoài contract đi vào backend |
-| Host/authority/SNI | Xác minh host hợp lệ và route theo host được duyệt | Request tới virtual host sai |
-| Headers | Kích thước/số lượng, ký tự hợp lệ, loại bỏ header không tin | Parser ambiguity, identity spoofing |
-| Content-Type | JSON hoặc media type đã công bố | Backend parse sai định dạng |
-| Content-Length/framing | Một parser thống nhất cho từng hop | Request desynchronization/smuggling |
-| Body size | Giới hạn theo route và nghiệp vụ | Memory/CPU exhaustion |
-| JSON nesting/arrays | Depth/collection limits | Parsing cost quá lớn |
-| Query parameters | Kiểu, độ dài, số lượng, encoding | Query amplification |
-| Timeout/deadline | Giới hạn kết nối và upstream request | Slow clients giữ tài nguyên |
-| Compression | Giới hạn kích thước sau giải nén | Decompression/resource abuse |
+| URL path and percent-encoding | Normalize and match routes with a single consistent interpretation | WAF matches a different path than the backend |
+| HTTP method | Per-route allowlist, handling HEAD/OPTIONS | Out-of-contract method reaches backend |
+| Host/authority/SNI | Verify valid host and route to approved hosts | Request routed to wrong virtual host |
+| Headers | Size/count limits, valid characters, strip untrusted headers | Parser ambiguity, identity spoofing |
+| Content-Type | JSON or published media types | Backend parses with wrong format |
+| Content-Length/framing | One consistent parser per hop | Request desynchronization/smuggling |
+| Body size | Limits per route and business need | Memory/CPU exhaustion |
+| JSON nesting/arrays | Depth/collection limits | Excessive parsing cost |
+| Query parameters | Type, length, count, encoding | Query amplification |
+| Timeout/deadline | Connection and upstream request limits | Slow clients holding resources |
+| Compression | Size limits after decompression | Decompression/resource abuse |
 
-### 9.2. Không chỉ lọc bằng regex WAF
+### 9.2. Do Not Rely Only on WAF Regex Filtering
 
-WAF có thể chặn một số mẫu input, nhưng các giá trị như order_id, tenant_id, discount_code và business state cần được validate **theo schema và ngữ nghĩa** tại ứng dụng. Backend phải dùng parameterized queries và safe APIs; network boundary không thay thế an toàn truy vấn database.
+A WAF can block certain input patterns, but values such as `order_id`, `tenant_id`, `discount_code`, and business state must be validated **by schema and semantics** in the application. The backend must use parameterized queries and safe APIs; the network boundary does not replace secure database querying.
 
-### 9.3. Request smuggling và sự bất đồng parser
+### 9.3. Request Smuggling and Parser Discrepancies
 
-**HTTP request smuggling/desynchronization** có thể phát sinh khi các hop không thống nhất về ranh giới request, đặc biệt trong một số tổ hợp HTTP/1.1 framing, chuyển đổi HTTP/2↔HTTP/1.1 và triển khai proxy/backend. Phòng vệ trọng tâm:
-- Dùng các phiên bản reverse proxy/gateway và HTTP stack được vá.
-- Từ chối request framing không hợp lệ/không rõ ràng.
-- Cấu hình các hop thống nhất cách xử lý headers và message length.
-- Hạn chế những chuyển đổi protocol không cần thiết.
-- Dùng kiểm thử chuyên biệt **có quyền trong lab** và xác minh bản vá từ vendor.
-- Giám sát dấu hiệu parse errors, 400/502 bất thường và backend request mismatch.
+**HTTP request smuggling/desynchronization** can arise when hops disagree on request boundaries, especially in certain HTTP/1.1 framing combinations, HTTP/2↔HTTP/1.1 downgrades, and proxy/backend implementations. Core defenses:
+- Use patched versions of reverse proxies/gateways and HTTP stacks.
+- Reject invalid/ambiguous request framing.
+- Configure hops consistently for header and message length handling.
+- Minimize unnecessary protocol conversions.
+- Use dedicated testing **with authorization in a lab** and verify vendor patches.
+- Monitor for parse errors, unusual 400/502 spikes, and backend request mismatches.
 
-Không nên tự viết bộ lọc dựa trên một chuỗi ký tự và tuyên bố đã loại bỏ mọi request smuggling. Đây là vấn đề **tương tác giao thức giữa nhiều thành phần**.
+Do not write custom string-based filters and claim to have eliminated all request smuggling. This is a **multi-component protocol interaction problem**.
 
-## 10. Ranh giới tin cậy của IP client và proxy headers
+## 10. Trust Boundaries for Client IP and Proxy Headers
 
-**X-Forwarded-For, Forwarded, X-Real-IP, X-Forwarded-Proto** và những header tương tự có thể được reverse proxy gửi để chuyển thông tin của client gốc tới backend. Nhưng đây là **HTTP headers**, và client Internet cũng có thể tự gửi giá trị cùng tên.
+**X-Forwarded-For, Forwarded, X-Real-IP, X-Forwarded-Proto**, and similar headers may be sent by reverse proxies to pass original client info to the backend. However, these are **HTTP headers**, and Internet clients can send values with the same names.
 
-### 10.1. Tấn công nhầm nguồn trong log hoặc policy
+### 10.1. Source Spoofing in Logs or Policies
 
-Nếu API dùng giá trị X-Forwarded-For đầu tiên do request cung cấp để áp IP allowlist/rate limit, một caller có thể làm hệ thống **tin vào IP giả** nếu gateway không xác minh hoặc viết đè header đúng cách.
+If an API uses the first `X-Forwarded-For` value supplied by a request to enforce an IP allowlist or rate limit, a caller can make the system **trust a spoofed IP** if the gateway does not properly verify or overwrite the header.
 
 ~~~mermaid
 flowchart LR
-    CLIENT[Client ngoài Internet] -->|TCP tới edge| EDGE[Trusted edge proxy]
-    EDGE -->|Header client identity do edge xác định| GW[API Gateway]
+    CLIENT[Internet Client] -->|TCP to edge| EDGE[Trusted edge proxy]
+    EDGE -->|Edge-determined client identity header| GW[API Gateway]
     GW --> APP[Backend]
-    CLIENT -.Header tự khai báo không đáng tin.-> EDGE
-    EDGE -.Giới hạn upstream bằng network ACL/mTLS.-> APP
+    CLIENT -.Untrusted self-asserted header.-> EDGE
+    EDGE -.Restrict upstream via network ACL/mTLS.-> APP
 ~~~
 
-### 10.2. Thiết kế trust proxy chain
+### 10.2. Designing a Proxy Trust Chain
 
-1. Xác định **danh sách proxy/hop được tin** theo mạng, mTLS hoặc identity.
-2. Chỉ tin forwarded metadata khi request tới từ **proxy được phép**.
-3. Ở ingress đầu tiên, **loại bỏ hoặc tái tạo** các identity headers mà client có thể tự khai báo.
-4. Cấu hình trusted proxy count/CIDR theo sản phẩm, tránh tin toàn bộ Internet.
-5. Dùng **network peer IP đã xác minh** và chuỗi proxy được kiểm soát để chọn client IP.
-6. Ghi đồng thời ingress peer, client IP đã chuẩn hóa và chuỗi proxy phục vụ điều tra theo chính sách.
-7. Kiểm tra cả đường trực tiếp tới origin: nếu có, client có thể bypass logic proxy.
+1. Define the **list of trusted proxies/hops** by network, mTLS, or identity.
+2. Trust forwarded metadata only when the request comes from an **approved proxy**.
+3. At the first ingress, **strip or regenerate** identity headers that clients can self-assert.
+4. Configure trusted proxy count/CIDRs per product; avoid trusting the entire Internet.
+5. Use the **verified network peer IP** and controlled proxy chain to select the client IP.
+6. Log the ingress peer, normalized client IP, and proxy chain together for policy-compliant investigations.
+7. Check direct paths to the origin: if any exist, clients can bypass proxy logic.
 
-**Địa chỉ IP không phải danh tính người dùng.** NAT/CGNAT, proxy và VPN có thể khiến nhiều user chia sẻ cùng IP, còn IP của user có thể thay đổi khi roaming.
+**An IP address is not a user identity.** NAT/CGNAT, proxies, and VPNs can cause many users to share the same IP, while a user's IP can change while roaming.
 
-### 10.3. Identity headers từ gateway
+### 10.3. Identity Headers from the Gateway
 
-Một số gateway gửi user/role vào các header nội bộ sau khi xác thực. Backend chỉ nên tin các header đó khi:
-- Không có đường client ngoài gửi thẳng tới backend.
-- Gateway xóa dữ liệu header do client tự cung cấp.
-- Kênh gateway→backend được giới hạn bằng identity/mTLS/ACL.
-- Có định dạng/protocol xác thực context phù hợp và khả năng audit.
-- Backend tiếp tục xác minh quyền theo object và nghiệp vụ.
+Some gateways pass user/role in internal headers after authentication. The backend should trust those headers only when:
+- External clients have no direct path to the backend.
+- The gateway strips client-supplied header data.
+- The gateway→backend channel is restricted by identity/mTLS/ACL.
+- An appropriate context verification format/protocol and auditing exist.
+- The backend continues to verify object and business permissions.
 
-Không lấy header **X-User-Role: admin** từ client làm bằng chứng quyền.
+Never take a client-supplied **`X-User-Role: admin`** header as proof of authorization.
 
-## 11. WAF: tác dụng và giới hạn trước REST API
+## 11. WAF: Capabilities and Limitations for REST APIs
 
-**Web Application Firewall (WAF)** giúp kiểm tra HTTP traffic và áp một số rule/bộ phát hiện ở lớp ứng dụng. Với REST API, WAF có thể hỗ trợ:
-- Chặn các mẫu request bất thường và một số loại injection phổ biến.
-- Giới hạn method/path/content type đã biết.
-- Phát hiện traffic automation và một số tín hiệu bot.
-- Phân loại nguồn rủi ro theo reputation/geo nếu hợp quy định.
-- Áp challenge/rate policy trong những trường hợp phù hợp.
-- Phát sinh log hữu ích cho SOC/incident response.
+A **Web Application Firewall (WAF)** inspects HTTP traffic and applies application-layer rules/detections. For REST APIs, a WAF can assist with:
+- Blocking malformed request patterns and some common injection types.
+- Restricting known methods/paths/content types.
+- Detecting automated traffic and some bot signals.
+- Classifying risky sources by reputation/geo where compliant.
+- Applying challenges/rate policies in appropriate cases.
+- Generating useful logs for SOC/incident response.
 
-### 11.1. WAF không thay thế authentication và object authorization
+### 11.1. A WAF Does Not Replace Authentication and Object Authorization
 
-WAF không tự biết user Alice có quyền đọc Order 42 hay không nếu không có mapping business. Nó cũng không tự xác minh JWT trừ khi sản phẩm/policy được cấu hình cho tác vụ đó.
+A WAF does not inherently know whether user Alice is authorized to read Order 42 without business mapping. Nor does it validate JWTs automatically unless the product/policy is configured for that task.
 
-**WAF managed rules có false positive và false negative.** Một request JSON hợp lệ có thể chứa chuỗi giống mẫu SQL/HTML; một request gây lạm dụng nghiệp vụ có thể không chứa chuỗi nghi vấn nào.
+**WAF managed rules have false positives and false negatives.** A valid JSON request may contain strings resembling SQL/HTML patterns; a business-logic abuse request may contain no suspicious strings at all.
 
-### 11.2. Chính sách rollout
+### 11.2. Rollout Policy
 
-Một quy trình phòng vệ hợp lý:
-1. Bật **log/monitor mode** khi đánh giá rule mới theo điều kiện sản phẩm.
-2. Đo tác động lên client thật, đặc biệt mobile/partner.
-3. Xác định rule/path/consumer gây false positive.
-4. Tạo ngoại lệ **hẹp** theo endpoint, field, rule và thời hạn thay vì tắt cả WAF.
-5. Chuyển sang enforce theo change window/canary.
-6. Theo dõi denied legitimate requests và security alerts.
-7. Review ngoại lệ/managed rules khi API hoặc vendor cập nhật.
+A sound defensive workflow:
+1. Enable **log/monitor mode** when evaluating new rules per product conditions.
+2. Measure impact on real clients, especially mobile/partners.
+3. Identify rules/paths/consumers causing false positives.
+4. Create **narrow** exceptions scoped by endpoint, field, rule, and expiration rather than disabling the whole WAF.
+5. Switch to enforce mode during a change window/canary.
+6. Monitor denied legitimate requests and security alerts.
+7. Review exceptions/managed rules when the API or vendor rules update.
 
-**Chỉ dựa vào WAF action=block không đủ để xác định một cuộc tấn công đã bị ngăn toàn diện.** Có thể origin vẫn công khai trên địa chỉ khác, hoặc request đi từ mạng nội bộ bypass WAF.
+**Relying solely on `WAF action=block` is not enough to confirm an attack was completely prevented.** The origin might still be public on another address, or requests might arrive from an internal network bypassing the WAF.
 
-## 12. Rate limiting, quota và fairness theo consumer
+## 12. Rate Limiting, Quotas, and Consumer Fairness
 
-Một API có thể bị làm quá tải bởi **request hợp lệ về định dạng nhưng quá nhiều hoặc quá tốn tài nguyên**. Rate limiting hạn chế tốc độ tiếp nhận theo một chiều; **quota** giới hạn tổng sử dụng trong khoảng thời gian; **concurrency limits** giới hạn số công việc đang xử lý.
+An API can be overwhelmed by **well-formed requests that are too frequent or too resource-intensive**. Rate limiting restricts ingestion speed over a dimension; **quotas** limit total usage over a time period; **concurrency limits** cap the number of in-flight tasks.
 
-### 12.1. Chọn khóa giới hạn phù hợp
+### 12.1. Choosing the Right Limit Key
 
-| Khóa | Lợi ích | Giới hạn |
+| Key | Benefit | Limitation |
 |---|---|---|
-| Source IP | Đơn giản ở bước chưa xác thực | NAT/CGNAT gây chung IP, IP đổi, proxy spoofing nếu sai |
-| Authenticated user ID | Công bằng theo user | Cần xác minh token trước |
-| Client ID/partner ID | Quota theo hợp đồng B2B | Một client có thể đại diện nhiều user |
-| Tenant ID | Bảo vệ công suất cho tenant | Tenant lớn cần mức phân bổ riêng |
-| Route/method | Giới hạn endpoint đắt tiền | Phải biết cost khác nhau theo tham số |
-| Device/session ID | Hỗ trợ hạn chế abuse theo device | Identifier có thể bị thay đổi hoặc giả |
-| API key | Dễ tính quota cho consumer | API key là secret, có thể bị lộ/chia sẻ |
-| Global concurrency | Bảo vệ backend pool | Không tự đảm bảo fairness theo client |
+| Source IP | Simple before authentication | NAT/CGNAT shares IPs, dynamic IPs, proxy spoofing if misconfigured |
+| Authenticated user ID | Fair per user | Requires verifying the token first |
+| Client ID/partner ID | Quota per B2B contract | One client may represent many users |
+| Tenant ID | Protects capacity per tenant | Large tenants need dedicated allocations |
+| Route/method | Caps expensive endpoints | Must account for cost variance by parameters |
+| Device/session ID | Helps curb per-device abuse | Identifiers can be rotated or spoofed |
+| API key | Easy consumer quota accounting | API key is a secret and can be leaked/shared |
+| Global concurrency | Protects backend pools | Does not ensure per-client fairness on its own |
 
-**Không dùng IP làm khóa rate-limit duy nhất** cho tất cả trường hợp. Một IP của doanh nghiệp hoặc nhà mạng có thể đại diện hàng trăm người dùng hợp lệ.
+**Do not use IP as the sole rate-limit key** in all cases. An enterprise or carrier IP can represent hundreds of legitimate users.
 
-### 12.2. Token bucket, sliding window và quota
+### 12.2. Token Bucket, Sliding Window, and Quotas
 
-Một số thuật toán thường gặp:
-- **Token bucket:** cho phép burst hữu hạn rồi refill với tốc độ cố định.
-- **Fixed window:** dễ thực hiện nhưng có thể có burst ở ranh giới cửa sổ.
-- **Sliding window:** giảm một số hiệu ứng biên, cần cân nhắc bộ nhớ/tính phân tán.
-- **Leaky bucket/queue:** điều tiết lưu lượng/công việc theo tốc độ.
-- **Concurrency semaphore:** giới hạn số request cùng lúc.
-- **Daily/monthly quota:** giới hạn mức tiêu thụ dài hạn.
+Common algorithms:
+- **Token bucket:** allows bounded bursts, then refills at a steady rate.
+- **Fixed window:** simple to implement, but can allow bursts at window boundaries.
+- **Sliding window:** reduces boundary effects; requires considering memory/distribution.
+- **Leaky bucket/queue:** smooths traffic/work at a steady rate.
+- **Concurrency semaphore:** limits simultaneous in-flight requests.
+- **Daily/monthly quota:** limits long-term consumption.
 
-Không có một thuật toán phù hợp mọi endpoint. **GET /v1/products** có thể cache tốt, trong khi **POST /v1/reports** tạo truy vấn DB nặng nên cần chính sách cost/concurrency khác.
+No single algorithm fits every endpoint. **`GET /v1/products`** may cache well, whereas **`POST /v1/reports`** triggers heavy DB queries and needs a different cost/concurrency policy.
 
-### 12.3. Phản hồi và trải nghiệm client
+### 12.3. Client Responses and Experience
 
-Khi vượt rate limit, REST API thường trả **429 Too Many Requests**, có thể kèm **Retry-After** hoặc metadata giới hạn nếu được hỗ trợ và chính sách cho phép. Client nên:
-- Tôn trọng Retry-After khi có.
-- Dùng exponential backoff với jitter cho lỗi có thể retry.
-- Không retry vô hạn.
-- Cẩn thận với thao tác **không idempotent** như tạo thanh toán/đơn hàng.
-- Sử dụng idempotency key theo thiết kế nếu API hỗ trợ để tránh tạo giao dịch trùng.
+When exceeding a rate limit, REST APIs typically return **`429 Too Many Requests`**, optionally with **`Retry-After`** or limit metadata if supported and allowed by policy. Clients should:
+- Respect `Retry-After` when present.
+- Use exponential backoff with jitter for retryable errors.
+- Avoid infinite retries.
+- Be cautious with **non-idempotent** operations like creating payments/orders.
+- Use idempotency keys as designed if supported by the API to avoid duplicate transactions.
 
-**429 là tín hiệu rate/quota, không phải bằng chứng attacker.** Một consumer hợp lệ cũng có thể vượt mức do bug hoặc đợt cao điểm.
+**A 429 is a rate/quota signal, not proof of an attacker.** A legitimate consumer can also exceed limits due to a bug or traffic spike.
 
-### 12.4. Giới hạn phân tán và độ chính xác
+### 12.4. Distributed Limits and Accuracy
 
-Khi API gateway có nhiều instance/region, local counters không tự cho một quota toàn cục chính xác. Cần quyết định:
-- Shared store hoặc distributed limiter có độ nhất quán phù hợp.
-- Cách xử lý khi store limiter mất kết nối (fail open/fail closed có điều kiện).
-- Giới hạn tại edge và backend để tránh một điểm bảo vệ duy nhất.
-- Key cardinality, memory, hot tenants và tránh lạm dụng nguồn tài nguyên limiter.
-- Kịch bản HA và failover khi một region down.
+When an API gateway has multiple instances/regions, local counters do not automatically yield an accurate global quota. You must decide on:
+- A shared store or distributed limiter with appropriate consistency.
+- Behavior when the limiter store loses connectivity (conditional fail-open/fail-closed).
+- Limits at both edge and backend to avoid a single point of protection.
+- Key cardinality, memory, hot tenants, and preventing exhaustion of limiter resources.
+- HA and failover scenarios when a region goes down.
 
-Không để rate limiter trở thành một **single point of failure** gây ngừng toàn API.
+Do not let the rate limiter become a **single point of failure** that brings down the entire API.
 
-## 13. Chống application-layer DoS/DDoS tại boundary
+## 13. Preventing Application-Layer DoS/DDoS at the Boundary
 
-Một request HTTP nhỏ vẫn có thể tiêu tốn tài nguyên lớn: tìm kiếm thiếu giới hạn, tổng hợp báo cáo, export file, truy vấn liên kết nhiều bảng hoặc thao tác tới dịch vụ bên ngoài. Vì vậy phòng vệ L7 không chỉ đếm số request/giây.
+Even a small HTTP request can consume large resources: unbounded searches, report aggregations, file exports, multi-table joins, or calls to external services. Therefore, L7 defense is not just counting requests per second.
 
-### 13.1. Những tài nguyên cần bảo vệ
+### 13.1. Resources to Protect
 
-- Connection và TLS handshakes.
-- Worker threads/event loop, CPU và memory.
-- DB connection pool, query time và locks.
-- Cache capacity và cache miss rate.
-- Queue/broker, external API quota và storage I/O.
-- Số lượng file upload hoặc bytes sau giải nén.
-- Downstream dependencies như payment/notification services.
+- Connections and TLS handshakes.
+- Worker threads/event loops, CPU, and memory.
+- DB connection pools, query times, and locks.
+- Cache capacity and cache miss rates.
+- Queues/brokers, external API quotas, and storage I/O.
+- File upload counts or decompressed bytes.
+- Downstream dependencies such as payment/notification services.
 
-### 13.2. Defense in depth cho DoS
+### 13.2. Defense in Depth for DoS
 
 ~~~mermaid
 flowchart TD
@@ -488,92 +488,92 @@ flowchart TD
     APP -.SLO/error/queue metrics.-> OBS[Monitoring]
 ~~~
 
-Nhiều lớp cần **mục tiêu khác nhau**:
-- Upstream chống lưu lượng lớn trước khi nghẽn đường.
-- Edge giảm traffic HTTP không hợp lệ.
-- Gateway thực thi quota/consumer fairness.
-- Backend giới hạn chi phí thật, queue, retry và timeout.
-- Network/firewall giữ reachability policy, không để origin bị gọi thẳng.
+Multiple layers serve **different goals**:
+- Upstream mitigates volumetric traffic before links saturate.
+- Edge reduces invalid HTTP traffic.
+- Gateway enforces consumer quotas/fairness.
+- Backend caps actual work cost, queues, retries, and timeouts.
+- Network/firewall maintains reachability policy, preventing direct calls to the origin.
 
-### 13.3. Circuit breaker, retry và bulkhead
+### 13.3. Circuit Breakers, Retries, and Bulkheads
 
-- **Timeout/deadline:** ngăn request treo vô hạn.
-- **Circuit breaker:** giảm việc tiếp tục gọi dependency đang lỗi.
-- **Bulkhead:** cô lập tài nguyên giữa nhóm request/tenant.
-- **Backpressure:** từ chối/điều tiết khi backend sắp quá tải.
-- **Queue bounds:** tránh hàng đợi tăng vô hạn.
-- **Retry budget:** tránh nhiều tầng tự retry cùng lúc làm khuếch đại tải.
+- **Timeout/deadline:** prevents requests from hanging indefinitely.
+- **Circuit breaker:** reduces continued calls to a failing dependency.
+- **Bulkhead:** isolates resources across request groups/tenants.
+- **Backpressure:** rejects/throttles when the backend nears overload.
+- **Queue bounds:** prevents unbounded queue growth.
+- **Retry budget:** prevents multiple layers from retrying simultaneously and amplifying load.
 
-Tất cả cần đo trên hệ thống thực. Một timeout quá thấp có thể chặn request hợp lệ; một timeout quá cao có thể làm cạn worker pool.
+All of these must be measured on the real system. Too low a timeout can drop legitimate requests; too high a timeout can exhaust worker pools.
 
-### 13.4. HTTP status khi quá tải
+### 13.4. HTTP Status Codes Under Overload
 
-- **413 Payload Too Large:** body vượt mức được áp.
-- **429 Too Many Requests:** vượt giới hạn consumer/route.
-- **503 Service Unavailable:** backend/gateway tạm không phục vụ, có thể do quá tải hoặc maintenance.
-- **504 Gateway Timeout:** gateway không nhận phản hồi upstream kịp thời.
-- **408 Request Timeout:** một số trường hợp request client chưa hoàn chỉnh trong giới hạn thời gian.
+- **413 Payload Too Large:** body exceeds the enforced limit.
+- **429 Too Many Requests:** consumer/route limit exceeded.
+- **503 Service Unavailable:** backend/gateway temporarily unavailable, possibly due to overload or maintenance.
+- **504 Gateway Timeout:** gateway did not receive an upstream response in time.
+- **408 Request Timeout:** some cases where the client request did not complete within the time limit.
 
-**Không dùng status code thay cho điều tra.** 503 có thể do deployment lỗi hoặc DB down chứ không nhất thiết bị DDoS; log, latency và resource metrics quyết định nguyên nhân.
+**Do not use status codes in place of investigation.** A 503 may stem from a bad deployment or DB outage rather than a DDoS attack; logs, latency, and resource metrics determine the cause.
 
-## 14. Bot abuse, credential stuffing và các API nhạy cảm
+## 14. Bot Abuse, Credential Stuffing, and Sensitive APIs
 
-Các endpoint như login, password reset, OTP, token issuance, voucher redemption và search có thể bị lạm dụng dù request có định dạng hợp lệ.
+Endpoints such as login, password reset, OTP, token issuance, voucher redemption, and search can be abused even when requests are validly formatted.
 
-### 14.1. Bảo vệ login/credential endpoints
+### 14.1. Protecting Login/Credential Endpoints
 
-- Rate limit theo **account/user và nguồn đã chuẩn hóa**, không chỉ IP.
-- Chặn hoặc điều tiết theo anomaly/velocity và tín hiệu rủi ro.
-- MFA phù hợp với use case.
-- Phản hồi không làm lộ account existence ngoài mức được policy chấp nhận.
-- Kiểm soát reset/OTP resend và chi phí gửi email/SMS.
-- Giới hạn lockout để tránh attacker khóa hàng loạt tài khoản hợp lệ.
-- Giám sát tỷ lệ login failure/success, token issue và unusual client patterns.
-- Đảm bảo credential không bị ghi vào access logs.
+- Rate limit by **account/user and normalized source**, not solely by IP.
+- Block or throttle based on anomaly/velocity and risk signals.
+- MFA appropriate to the use case.
+- Responses should not disclose account existence beyond what policy permits.
+- Control reset/OTP resends and email/SMS sending costs.
+- Bound lockouts so attackers cannot lock out large numbers of legitimate accounts.
+- Monitor login failure/success ratios, token issuance, and unusual client patterns.
+- Ensure credentials are never written to access logs.
 
-### 14.2. Bot challenge không phải giải pháp cho mọi API
+### 14.2. Bot Challenges Are Not for Every API
 
-Challenge trình duyệt có thể phá vỡ client API machine-to-machine hoặc mobile app. Với partner API, dùng client identity, mTLS/sender-constrained token, quotas và policy doanh nghiệp sẽ phù hợp hơn CAPTCHA đặt trên mọi request.
+Browser challenges can break machine-to-machine API clients or mobile apps. For partner APIs, client identity, mTLS/sender-constrained tokens, quotas, and business policies are far more appropriate than placing a CAPTCHA on every request.
 
-### 14.3. Enumeration và data scraping
+### 14.3. Enumeration and Data Scraping
 
-REST API public có thể bị truy vấn lặp để trích xuất dữ liệu. Cần kết hợp:
-- Object-level authorization và field-level access.
-- Pagination limits và query cost budget.
-- Consumer quotas, anomaly detection.
-- Cache policy và dữ liệu public/private rõ ràng.
-- Data minimization: không trả quá nhiều trường chỉ vì API schema có chúng.
-- Audit và giới hạn export/bulk endpoints.
+Public REST APIs can be queried repeatedly to extract data. Combine:
+- Object-level authorization and field-level access.
+- Pagination limits and query cost budgets.
+- Consumer quotas and anomaly detection.
+- Clear cache policies and public/private data separation.
+- Data minimization: do not return excessive fields just because the API schema includes them.
+- Auditing and limits on export/bulk endpoints.
 
-**Bảo vệ khỏi scraping không đồng nghĩa chặn mọi crawler**: xác định dữ liệu công khai, quyền sử dụng và chính sách sản phẩm trước khi áp rule.
+**Defending against scraping does not mean blocking every crawler**: define public data, usage rights, and product policy before applying rules.
 
-## 15. CORS và CSRF: bảo vệ đúng lớp client
+## 15. CORS and CSRF: Protecting at the Right Client Layer
 
-**CORS (Cross-Origin Resource Sharing)** là chính sách do **trình duyệt** thực thi để quyết định liệu JavaScript từ origin khác có thể đọc response. CORS **không phải firewall** và không ngăn curl, backend service hoặc mobile client gửi request.
+**CORS (Cross-Origin Resource Sharing)** is a **browser-enforced** policy that determines whether JavaScript from another origin can read a response. CORS **is not a firewall** and does not stop `curl`, backend services, or mobile clients from sending requests.
 
-### 15.1. Các lỗi CORS thường gặp
+### 15.1. Common CORS Mistakes
 
-- Cho phép tất cả origins cho API nhạy cảm mà không đánh giá dữ liệu.
-- Phản chiếu Origin tùy ý rồi bật credentials.
-- Sai cấu hình Access-Control-Allow-Credentials với wildcard origin.
-- Đưa API bảo vệ bằng cookie vào cross-origin mà không có chính sách CSRF phù hợp.
-- Chỉ test từ browser rồi cho rằng API không thể bị gọi từ client khác.
+- Allowing all origins for sensitive APIs without evaluating the data.
+- Reflecting arbitrary `Origin` headers with credentials enabled.
+- Misconfiguring `Access-Control-Allow-Credentials` with a wildcard origin.
+- Exposing cookie-protected APIs cross-origin without proper CSRF controls.
+- Testing only from a browser and assuming the API cannot be called by other clients.
 
-**Một token bị lộ** vẫn có thể được dùng bởi client ngoài browser tùy thiết kế; CORS không thay thế authentication.
+**A leaked token** can still be used by non-browser clients depending on design; CORS does not replace authentication.
 
-### 15.2. CSRF khi dùng cookie/session
+### 15.2. CSRF When Using Cookies/Sessions
 
-Nếu API sử dụng **cookie tự gửi tự động** bởi trình duyệt, các thao tác thay đổi trạng thái có thể cần CSRF defenses như token, SameSite cookie và kiểm tra Origin/Referer phù hợp. Khi dùng bearer token trong Authorization header do client chủ động thêm, mô hình CSRF khác, nhưng vẫn phải phòng **XSS/token theft** và những đường browser credentials khác.
+If an API relies on **cookies automatically sent by the browser**, state-changing operations may need CSRF defenses such as tokens, `SameSite` cookies, and appropriate `Origin`/`Referer` checks. When using bearer tokens explicitly attached by the client in the `Authorization` header, the CSRF model differs, though you must still defend against **XSS/token theft** and other browser credential paths.
 
-Đánh giá CORS/CSRF dựa trên **cách client gửi credential thật**, không áp một mẫu bất biến cho mọi REST API.
+Evaluate CORS/CSRF based on **how clients actually send credentials**, rather than applying one rigid template to every REST API.
 
-## 16. SSRF và kiểm soát egress từ API
+## 16. SSRF and Controlling Egress from APIs
 
-**Server-Side Request Forgery (SSRF)** xảy ra khi một API khiến server thực hiện yêu cầu đến một đích mà attacker có thể ảnh hưởng vượt quyền dự kiến, ví dụ chức năng nhập URL, webhook, fetch image hoặc chuyển đổi tài liệu.
+**Server-Side Request Forgery (SSRF)** occurs when an API causes the server to make a request to a destination that an attacker can influence beyond intended permissions—for example, URL import features, webhooks, image fetchers, or document converters.
 
-**Network boundary không chỉ có ingress.** Tại API/backend cần cả **egress boundary**, ngăn service truy cập metadata service, mạng management, DB hoặc endpoint không thuộc nhiệm vụ.
+**The network boundary is not only ingress.** At the API/backend, an **egress boundary** is also required to prevent services from reaching metadata services, management networks, DBs, or out-of-scope endpoints.
 
-### 16.1. Kiến trúc egress an toàn
+### 16.1. Secure Egress Architecture
 
 ~~~mermaid
 flowchart LR
@@ -585,51 +585,51 @@ flowchart LR
     EGRESS -.Logs.-> SOC[SIEM]
 ~~~
 
-### 16.2. Những biện pháp kết hợp
+### 16.2. Combined Measures
 
-1. Không để request client tự quyết định URL tùy ý khi không cần.
-2. Chọn destination theo **allowlist ứng dụng** hoặc partner IDs được quản trị.
-3. Giới hạn scheme/protocol, port, redirects và các URL forms được phép.
-4. Kiểm tra DNS resolution và nguy cơ **DNS rebinding** trong luồng kết nối.
-5. Chặn private/link-local/metadata endpoints theo policy, đặc biệt trong cloud.
-6. Áp **network egress ACL, Kubernetes NetworkPolicy, security group, proxy** theo đường thực tế.
-7. Dùng IAM tối thiểu, tránh metadata credential có quyền quá rộng.
-8. Giới hạn timeout, response size, redirect count và chi phí tải nội dung.
-9. Audit outbound requests và alert trên destination khác baseline.
+1. Do not let client requests specify arbitrary URLs when unnecessary.
+2. Select destinations via an **application allowlist** or managed partner IDs.
+3. Restrict allowed schemes/protocols, ports, redirects, and URL forms.
+4. Check DNS resolution and **DNS rebinding** risks in the connection flow.
+5. Block private/link-local/metadata endpoints by policy, especially in the cloud.
+6. Apply **network egress ACLs, Kubernetes NetworkPolicy, security groups, and proxies** along the actual path.
+7. Use least-privilege IAM to avoid overly broad metadata credentials.
+8. Limit timeouts, response sizes, redirect counts, and content-fetching costs.
+9. Audit outbound requests and alert on destinations deviating from baseline.
 
-**Chỉ kiểm tra chuỗi URL bằng cách tìm từ khóa không đủ chống SSRF**. DNS có thể thay đổi, redirect chuyển đích, định dạng IP có nhiều biểu diễn và mạng có các đường đi khác nhau. Cần kiểm tra destination kết nối thực và egress policy độc lập.
+**Checking URL strings for keywords alone is insufficient against SSRF.** DNS can change, redirects alter destinations, IP formats have multiple representations, and networks have multiple paths. Validate the actual connected destination and enforce independent egress policies.
 
-## 17. Bảo vệ origin: không cho gọi trực tiếp bỏ qua WAF/gateway
+## 17. Protecting the Origin: Prevent Direct Calls Bypassing WAF/Gateway
 
-Một sai lầm thường gặp: API public qua CDN có WAF, nhưng origin load balancer vẫn có public IP và chấp nhận kết nối trực tiếp từ Internet.
+A common mistake: an API is public via a CDN with WAF, yet the origin load balancer still has a public IP and accepts direct connections from the Internet.
 
-### 17.1. Những lớp chống origin bypass
+### 17.1. Layers Against Origin Bypass
 
-- Origin ở **private subnet** khi kiến trúc cho phép.
-- Firewall/security group chỉ cho **CDN/edge/gateway** được phê duyệt kết nối, cập nhật IP ranges theo cơ chế nhà cung cấp.
-- **mTLS** hoặc chứng minh caller identity trên đường edge→origin khi phù hợp.
-- Kiểm tra Host/SNI và certificate ở origin, không dựa vào header có thể giả.
-- Không có đường public cũ/alternate hostname/IP chưa quản lý.
-- Origin không cho truy cập admin/debug routes trực tiếp.
-- Kiểm thử network path từ những nguồn **không được phép** trong lab/phạm vi được duyệt.
+- Place the origin in a **private subnet** when architecture permits.
+- Firewall/security groups allow connections only from approved **CDNs/edges/gateways**, updating IP ranges via provider mechanisms.
+- **mTLS** or caller identity verification on the edge→origin link where appropriate.
+- Validate Host/SNI and certificates at the origin instead of relying on spoofable headers.
+- Eliminate unmanaged legacy public paths/alternate hostnames/IPs.
+- Prevent direct access to admin/debug routes on the origin.
+- Test network paths from **unauthorized** sources within approved lab/test scopes.
 
-**Một custom secret header do CDN gửi có thể bổ sung lớp kiểm soát**, nhưng nếu bị lộ hoặc origin vẫn nhận từ Internet, nó không mạnh bằng network isolation và peer authentication. Không coi một header hardcoded là bằng chứng mTLS.
+**A custom secret header sent by the CDN can add a layer of control**, but if leaked or if the origin remains open to the Internet, it is weaker than network isolation and peer authentication. Do not equate a hardcoded header with mTLS.
 
-### 17.2. Không chỉ bảo vệ inbound 443
+### 17.2. Protect More Than Inbound 443
 
-Các management ports, health endpoints, metrics endpoints, SSH/RDP và database ports phải được bảo vệ riêng. Không đặt API admin tại cùng route public nếu không có policy rõ; không cho các dịch vụ backend lắng nghe trên mọi network interface ngoài nhu cầu.
+Management ports, health endpoints, metrics endpoints, SSH/RDP, and database ports must be protected separately. Do not place admin APIs on the same public route without explicit policy; do not bind backend services on all network interfaces beyond necessity.
 
-## 18. REST API trong Kubernetes và cloud
+## 18. REST APIs in Kubernetes and the Cloud
 
-### 18.1. Tách ingress, service và workload
+### 18.1. Separating Ingress, Service, and Workload
 
-Một triển khai Kubernetes có thể gồm:
-- **Cloud LB** nhận traffic.
-- **Ingress controller hoặc Gateway API** áp route/TLS/auth plugins.
-- **Service** phân phối đến Pods.
-- **NetworkPolicy/CNI** điều khiển luồng Pod↔Pod và egress nếu được hỗ trợ/thực thi.
-- **Service mesh** cung cấp workload identity/mTLS/policy tùy kiến trúc.
-- **Application** xác thực object và business permissions.
+A Kubernetes deployment may include:
+- **Cloud LB** receiving traffic.
+- **Ingress controller or Gateway API** applying route/TLS/auth plugins.
+- **Service** distributing to Pods.
+- **NetworkPolicy/CNI** controlling Pod↔Pod flows and egress where supported/enforced.
+- **Service mesh** providing workload identity/mTLS/policy depending on architecture.
+- **Application** validating object and business permissions.
 
 ~~~mermaid
 flowchart TD
@@ -644,44 +644,44 @@ flowchart TD
     OBS -.Observe.-> POD
 ~~~
 
-**Ingress/Gateway resources không tự thay thế NetworkPolicy**, và **NetworkPolicy không tự thực thi** nếu CNI không hỗ trợ semantics được yêu cầu. Cũng cần hiểu cloud load balancer/security group, host networking, IPv6 và các đường admin/service khác.
+**Ingress/Gateway resources do not replace NetworkPolicy**, and **NetworkPolicy is not enforced** if the CNI does not support the required semantics. You must also account for cloud load balancers/security groups, host networking, IPv6, and other admin/service paths.
 
-### 18.2. Các vấn đề cần kiểm chứng
+### 18.2. Items to Verify
 
-| Vùng | Kiểm chứng |
+| Area | Verification |
 |---|---|
-| Cloud WAF/CDN | Policy gắn đúng hostname/route và origin không bypass |
-| Load balancer | Listener TLS, security policy, healthy targets, client IP handling |
-| Kubernetes Gateway/Ingress | Route/hostname/method, TLS termination, auth và defaults |
-| NetworkPolicy | Chỉ cho namespace/service được phép vào Pod và outbound cần thiết |
-| Service mesh | mTLS peer identity, authorization và đường bypass |
-| API Pods | Không chạy quyền admin không cần thiết, secret từ cơ chế an toàn |
-| Database | Không public, chỉ API identity được phép, auth bắt buộc |
-| DNS | Public/private zones, không nhầm backend route |
-| CI/CD | Image scan, secrets, policy as code, provenance |
-| Cloud audit | IAM thay đổi LB/WAF/route/SG, API key và token key rotation |
+| Cloud WAF/CDN | Policy bound to the right hostname/route and no origin bypass |
+| Load balancer | TLS listener, security policy, healthy targets, client IP handling |
+| Kubernetes Gateway/Ingress | Route/hostname/method, TLS termination, auth, and defaults |
+| NetworkPolicy | Only permitted namespaces/services can reach Pods, plus required outbound only |
+| Service mesh | mTLS peer identity, authorization, and bypass paths |
+| API Pods | No unnecessary admin privileges; secrets from secure mechanisms |
+| Database | Not public; only authorized API identities; auth mandatory |
+| DNS | Public/private zones; no mistaken backend routes |
+| CI/CD | Image scanning, secrets, policy as code, provenance |
+| Cloud audit | IAM changes to LB/WAF/routes/SGs, API key and token key rotation |
 
-### 18.3. Multi-region và failover
+### 18.3. Multi-Region and Failover
 
-Một WAF/gateway có thể hoạt động tốt ở region A nhưng khi failover tới region B, backend mới có thể thiếu:
-- Policy allow/deny tương đương.
+A WAF/gateway may work fine in region A, yet upon failing over to region B, the new backend may lack:
+- Equivalent allow/deny policies.
 - JWT issuer/JWKS cache/IdP connectivity.
-- mTLS cert và CA trust bundle.
-- Rate limit counters/quota nhất quán.
-- DNS/private endpoints, database route và firewall.
+- mTLS certs and CA trust bundles.
+- Consistent rate-limit counters/quotas.
+- DNS/private endpoints, database routes, and firewalls.
 - Log forwarding/SIEM collectors.
-- DDoS capacity hoặc connection limits.
+- DDoS capacity or connection limits.
 
-Cần test **security parity khi failover**, không chỉ test khả năng 200 OK. Luồng bị cấm phải tiếp tục bị cấm ở region dự phòng.
+Test **security parity during failover**, not just 200 OK availability. Forbidden flows must remain forbidden in the standby region.
 
-## 19. Cấu hình minh họa ở reverse proxy và gateway
+## 19. Illustrative Configurations at Reverse Proxy and Gateway
 
-Các ví dụ sau là **mẫu học tập**, không phải cấu hình production hoàn chỉnh. Không sao chép vào hệ thống thật trước khi xác định sản phẩm/version, trust chain, backend route và policy bảo mật.
+The following examples are **learning templates**, not complete production configurations. Do not copy them into real systems before verifying product/version, trust chains, backend routes, and security policies.
 
-### 19.1. Nginx: giới hạn tải và proxy request cơ bản
+### 19.1. Nginx: Basic Load Limiting and Request Proxying
 
 ~~~nginx
-# Ví dụ rút gọn: limit_req_zone thường đặt trong khối http
+# Abbreviated example: limit_req_zone is typically placed in the http block
 http {
     limit_req_zone $binary_remote_addr zone=public_api:10m rate=20r/s;
 
@@ -701,7 +701,7 @@ http {
         client_body_timeout 15s;
         send_timeout 15s;
 
-        # Ví dụ cơ bản: chưa phải chính sách đủ cho authenticated API.
+        # Basic example: not yet a complete policy for an authenticated API.
         location /v1/ {
             limit_req zone=public_api burst=40 nodelay;
             limit_req_status 429;
@@ -710,8 +710,8 @@ http {
             proxy_set_header X-Request-ID $request_id;
             proxy_set_header X-Forwarded-Proto $scheme;
 
-            # Dùng địa chỉ peer trực tiếp thay vì nối mù header từ client.
-            # Chain nhiều trusted proxies cần cấu hình real_ip riêng.
+            # Use the direct peer address rather than blindly appending client headers.
+            # Multi-proxy chains require dedicated real_ip configuration.
             proxy_set_header X-Forwarded-For $remote_addr;
 
             proxy_connect_timeout 5s;
@@ -720,7 +720,7 @@ http {
             proxy_pass http://api_backend;
         }
 
-        # Không public quản trị/debug.
+        # Do not expose admin/debug publicly.
         location /internal/ {
             return 404;
         }
@@ -728,18 +728,18 @@ http {
 }
 ~~~
 
-Giới hạn cần hiểu:
-- Đây là ví dụ **rate limit theo IP**, không có identity-aware quota, OAuth/JWT validation hoặc WAF.
-- **proxy_pass http://...** chỉ phù hợp lab/backend tin cậy trong ví dụ; production có thể cần **HTTPS/mTLS và xác minh chứng chỉ upstream**.
-- Nginx config ở đây không tự giới hạn mọi URL ngoài /v1; cần có **default deny/default route policy** đúng.
-- Nếu có CDN đứng trước, **$remote_addr có thể là IP CDN**, làm rate limit sai theo consumer; cần cấu hình trusted proxy chain, không nhận X-Forwarded-For tùy ý.
-- Cần thêm TLS profile, request logging an toàn, header-size limits, health checks, HA và upstream/backpressure.
-- **return 404** cho một route không chứng minh một origin khác không có đường truy cập đó.
+Limitations to understand:
+- This example uses **IP-based rate limiting**, with no identity-aware quotas, OAuth/JWT validation, or WAF.
+- **`proxy_pass http://...`** is suitable only for labs/trusted backends in the example; production may require **HTTPS/mTLS and upstream certificate verification**.
+- This Nginx config does not automatically restrict every URL outside `/v1`; proper **default-deny/default-route policies** are needed.
+- If a CDN sits in front, **`$remote_addr` may be the CDN IP**, breaking per-consumer rate limiting; configure a trusted proxy chain instead of accepting arbitrary `X-Forwarded-For` values.
+- Additional TLS profiles, safe request logging, header-size limits, health checks, HA, and upstream/backpressure controls are needed.
+- **`return 404`** on one route does not prove another origin lacks access to that path.
 
-### 19.2. Pseudopolicy của API gateway
+### 19.2. API Gateway Pseudopolicy
 
 ~~~yaml
-# Ví dụ policy logic; không phải schema chính thức của một gateway.
+# Logical policy example; not an official schema for any specific gateway.
 api: orders
 version: v1
 public_hosts:
@@ -782,138 +782,138 @@ defaults:
   upstream_tls: verify-peer
 ~~~
 
-Cần **chuyển pseudopolicy thành cấu hình đúng của sản phẩm** và kiểm tra backend thực thi object authorization. Một số gateway không hỗ trợ mọi chức năng nêu trên; một policy có tên giống nhau chưa chắc có cùng semantics.
+Translate the pseudopolicy into **exact product configuration** and verify that the backend enforces object authorization. Some gateways do not support all features shown above; similarly named policies may have different semantics across products.
 
-### 19.3. OpenAPI giúp gì?
+### 19.3. How Does OpenAPI Help?
 
-**OpenAPI** có thể mô tả routes, request/response schemas, authentication schemes và những yêu cầu security chung. Nó giúp:
-- Phát hiện API drift ngoài contract.
-- Tạo test cases chính xác cho method/path/content type.
-- Phân loại route cần token, scope hoặc mTLS.
-- Xác định input size/schema và response fields.
+**OpenAPI** can describe routes, request/response schemas, authentication schemes, and general security requirements. It helps:
+- Detect API drift outside the contract.
+- Generate accurate test cases for methods/paths/content types.
+- Classify routes requiring tokens, scopes, or mTLS.
+- Define input sizes/schemas and response fields.
 
-Nhưng OpenAPI security declaration **không tự tạo enforcement**, và khai báo không thể tự mô tả đầy đủ quyền sở hữu từng object của mỗi tenant. Cần cả gateway config và code-level authorization tests.
+However, OpenAPI security declarations **do not create enforcement on their own**, and declarations cannot fully express per-object ownership for every tenant. Both gateway configs and code-level authorization tests are required.
 
-## 20. Quan sát, audit và bảo vệ dữ liệu log
+## 20. Observability, Auditing, and Protecting Log Data
 
-Tại boundary, logging cần trả lời: **ai gọi API nào, qua hop nào, bị chặn/cho phép ở đâu, tại sao và backend có xử lý thành công không?**
+At the boundary, logging must answer: **who called which API, through which hops, where it was blocked/allowed, why, and whether the backend processed it successfully?**
 
-### 20.1. Các trường telemetry hữu ích
+### 20.1. Useful Telemetry Fields
 
-| Trường | Vai trò | Lưu ý bảo mật |
+| Field | Role | Security Note |
 |---|---|---|
-| Event time, timezone, ingest time | Dựng timeline | Đồng bộ đồng hồ và thời gian nguồn |
-| Request/correlation ID | Nối edge → gateway → app | Không coi ID do client gửi là bằng chứng danh tính |
-| Edge/LB/gateway instance | Tìm điểm thực thi | Đủ metadata, không lộ secret |
-| Authenticated subject/client ID | Attribution theo policy | Pseudonymization nếu cần |
-| Tenant/service identity | Kiểm soát quota và điều tra | Giới hạn quyền đọc logs |
-| Normalized client IP & trusted proxy path | Giải thích nguồn | Không tin forwarded headers không kiểm chứng |
-| Method và route template | Phân loại request | Tránh lưu ID nhạy cảm trong raw path nếu không cần |
-| AuthN/AuthZ decision | Phân biệt 401/403 và BOLA denial | Không log toàn bộ token |
-| WAF rule/action | Triage false positive và threat | Log rule/version và mode |
-| Rate/quota/concurrency decision | Nhận diện overload/abuse | Không phơi quota của tenant khác |
-| HTTP status và upstream status | Phân biệt edge vs backend errors | 5xx không tự là tấn công |
-| Latency, bytes, request cost | Giám sát sức khỏe | Giữ sampling và cardinality hợp lý |
-| TLS version, peer identity khi phù hợp | Kiểm tra transport policy | Không log session secrets |
-| Change/policy version | Dò cấu hình drift | Có audit actor/approval |
+| Event time, timezone, ingest time | Reconstruct timelines | Synchronize clocks and source time |
+| Request/correlation ID | Link edge → gateway → app | Do not treat client-supplied IDs as proof of identity |
+| Edge/LB/gateway instance | Locate enforcement point | Sufficient metadata without leaking secrets |
+| Authenticated subject/client ID | Policy attribution | Pseudonymize if needed |
+| Tenant/service identity | Quota control and investigation | Restrict log read access |
+| Normalized client IP & trusted proxy path | Explain source | Do not trust unverified forwarded headers |
+| Method and route template | Classify requests | Avoid storing sensitive IDs in raw paths unnecessarily |
+| AuthN/AuthZ decision | Distinguish 401/403 and BOLA denials | Do not log full tokens |
+| WAF rule/action | Triage false positives and threats | Log rule/version and mode |
+| Rate/quota/concurrency decision | Identify overload/abuse | Do not expose another tenant's quota |
+| HTTP status and upstream status | Distinguish edge vs backend errors | 5xx does not automatically mean an attack |
+| Latency, bytes, request cost | Health monitoring | Keep sampling and cardinality reasonable |
+| TLS version, peer identity when appropriate | Verify transport policy | Do not log session secrets |
+| Change/policy version | Detect config drift | Audit actor/approval |
 
-### 20.2. Những thứ không nên log
+### 20.2. What Should Not Be Logged
 
 - Authorization bearer tokens, OAuth client secrets, API keys, private keys.
-- Session cookies, OTP, password reset tokens, credentials.
-- Toàn bộ payment/PII hoặc body nhạy cảm nếu không có cơ sở và kiểm soát.
-- Query parameters chứa secret; URL có thể xuất hiện trong proxy logs nếu không lọc.
-- Raw uploaded files không cần thiết.
-- Mã truy cập admin hoặc token nội bộ trong error traces.
+- Session cookies, OTPs, password reset tokens, credentials.
+- Full payment/PII or sensitive bodies without basis and controls.
+- Query parameters containing secrets; URLs can appear in proxy logs if unfiltered.
+- Unnecessary raw uploaded files.
+- Admin access codes or internal tokens in error traces.
 
-**Ẩn token trong response nhưng ghi lại trong access log vẫn là rò rỉ.** Cần review log ở CDN/WAF/gateway, ứng dụng, APM, traces và error reporting.
+**Redacting a token in the response while still recording it in access logs is still a leak.** Review logs across CDN/WAF/gateway, application, APM, traces, and error reporting.
 
-### 20.3. Giới hạn của IDS/NDR khi có TLS
+### 20.3. Limitations of IDS/NDR with TLS
 
-NIDS trước TLS termination có thể quan sát IP, port, timing và một số handshake metadata, nhưng không đọc HTTP payload được TLS mã hóa. WAF/gateway/endpoint ở điểm giải mã có thể cho telemetry L7 phù hợp quyền.
+An NIDS before TLS termination can observe IPs, ports, timing, and some handshake metadata, but cannot read TLS-encrypted HTTP payloads. A WAF/gateway/endpoint at the decryption point can provide authorized L7 telemetry.
 
-Khi traffic chuyển sang CDN, VPN hoặc region khác, sensor coverage có thể thay đổi. **Số alert giảm sau đổi route không tự chứng minh nguy cơ giảm**; cần đánh giá lại điểm quan sát và log pipeline.
+When traffic shifts to a CDN, VPN, or another region, sensor coverage may change. **A drop in alerts after a route change does not prove risk decreased**; reassess observation points and log pipelines.
 
-## 21. Giám sát SLI/SLO và phát hiện sai lệch chính sách
+## 21. Monitoring SLIs/SLOs and Detecting Policy Drift
 
-Một API có thể an toàn về authentication nhưng vẫn không đạt availability; ngược lại API trả 200 nhanh vẫn có thể lộ dữ liệu do sai authorization.
+An API can have secure authentication yet fail availability; conversely, an API returning 200 quickly can still leak data due to broken authorization.
 
-### 21.1. SLI quan trọng
+### 21.1. Important SLIs
 
-- **Availability/success rate** cho business transactions.
-- **Latency p50/p95/p99** theo route và consumer.
-- **HTTP 4xx/5xx** phân nhóm theo edge/gateway/backend.
-- **401/403** theo route, tenant và auth policy.
-- **429 và limiter saturation** để phát hiện quota phù hợp hay quá chặt.
-- **DDoS/WAF actions** và false-positive impact.
-- **Origin bypass detections** và đường public không có owner.
+- **Availability/success rate** for business transactions.
+- **Latency p50/p95/p99** by route and consumer.
+- **HTTP 4xx/5xx** grouped by edge/gateway/backend.
+- **401/403** by route, tenant, and auth policy.
+- **429 and limiter saturation** to check whether quotas fit or are too tight.
+- **DDoS/WAF actions** and false-positive impact.
+- **Origin bypass detections** and unowned public paths.
 - **Backend concurrency, DB pool, queue depth, retries**.
 - **Certificate expiry, TLS handshake failures, mTLS policy failures**.
-- **Policy drift** giữa các regions/environments.
+- **Policy drift** across regions/environments.
 - **Telemetry loss, log ingest delay**.
-- **Denied-flow tests** định kỳ trên route nhạy cảm.
+- Periodic **denied-flow tests** on sensitive routes.
 
-### 21.2. Không tối ưu chỉ một chỉ số
+### 21.2. Do Not Optimize a Single Metric
 
-Nếu giảm error rate bằng cách **bỏ auth**, đó là thất bại bảo mật dù dashboard availability có đẹp hơn. Nếu chặn mọi user bằng WAF, số request độc hại tới backend có thể về 0 nhưng dịch vụ cũng không còn dùng được.
+Lowering error rates by **disabling auth** is a security failure even if the availability dashboard looks greener. Blocking every user with a WAF may drop malicious requests to zero, but the service becomes unusable.
 
-Đánh giá đồng thời **security decision quality, application SLO, legitimate traffic success và capacity**.
+Evaluate **security decision quality, application SLOs, legitimate traffic success, and capacity** together.
 
-### 21.3. Xác nhận thay đổi theo từng vùng
+### 21.3. Verifying Changes Per Region
 
-Một cloud API có thể được triển khai sang nhiều region. Sau policy change cần kiểm tra:
-- Route/method và auth rules giống ý định giữa các zones.
-- JWKS issuer/audience và key rotations.
-- Rate quota vẫn công bằng hoặc được định nghĩa là per-region.
-- Origin chỉ nhận từ edge hoặc mạng được duyệt.
-- TLS cert/trust bundle, WAF rule revisions và DNS.
-- Log retention và alert routing.
+A cloud API may be deployed across multiple regions. After a policy change, verify:
+- Route/method and auth rules match intent across zones.
+- JWKS issuer/audience and key rotations.
+- Rate quotas remain fair or are defined per-region.
+- Origin accepts traffic only from edges or approved networks.
+- TLS certs/trust bundles, WAF rule revisions, and DNS.
+- Log retention and alert routing.
 
-## 22. Ma trận kiểm thử REST API tại network boundary
+## 22. REST API Test Matrix at the Network Boundary
 
-**Chỉ thử trên lab/staging hoặc endpoint được phép kiểm tra.** Các ca chủ động dưới đây phải có giới hạn tải/đường đi và không làm ảnh hưởng người dùng sản xuất.
+**Test only in labs/staging or on authorized endpoints.** Active cases below must have load/path limits and must not impact production users.
 
-| ID | Kịch bản | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expected | Evidence |
 |---|---|---|---|
-| B01 | Client hợp lệ gọi GET public | 200/response theo contract | Edge/gateway/app logs |
-| B02 | Client không token gọi route private | 401 hoặc quyết định auth phù hợp | Auth gateway logs |
-| B03 | Access token hết hạn | Từ chối | Token validation logs |
-| B04 | Token issuer/audience sai | Từ chối | Identity validation evidence |
-| B05 | Token có scope đọc gọi method ghi | 403/deny theo policy | Gateway + backend authZ |
-| B06 | User A yêu cầu object của user B | Từ chối ở backend | Object-level authorization tests |
-| B07 | Partner chỉ có quyền tenant X gọi tenant Y | Từ chối | Tenant authZ audit |
-| B08 | Method không có trong contract | 405 hoặc deny route theo cấu hình | Route policy |
-| B09 | Path /internal/admin từ Internet | Không reachable/deny | Boundary policy + flow |
-| B10 | Request body vượt ngưỡng ở lab | 413/deny và backend không cạn tài nguyên | Gateway logs, resource stats |
-| B11 | Sai Content-Type hoặc JSON schema | 4xx hợp lý, không vào business logic trái ý | Validation logs |
-| B12 | Forwarded client IP tự khai báo | Không dùng để vượt rate/IP policy | Ingress peer vs normalized IP |
-| B13 | Origin trực tiếp từ nguồn ngoài danh sách | Bị chặn | SG/firewall/mTLS logs |
-| B14 | Edge→origin certificate sai | Không bỏ verification | TLS upstream logs |
-| B15 | Rate limit tại tải lab hợp lệ có kiểm soát | 429 tại ngưỡng theo thiết kế | Limiter counters, Retry-After |
-| B16 | Quota của partner A và B độc lập | Không ảnh hưởng ngoài policy | Consumer quotas |
-| B17 | Backend dependency chậm trong lab | Deadline/bulkhead/circuit breaker hoạt động | Queue/latency metrics |
-| B18 | CORS browser với Origin không được phép | Trình duyệt không đọc response theo policy | Browser preflight/response |
-| B19 | CSRF scenario với cookie session | Có cơ chế phòng vệ theo auth scheme | SameSite/token/Origin checks |
-| B20 | App tính toán URL outbound | Egress chỉ tới destination allowlist | Proxy/SG/egress logs |
-| B21 | IPv6 client tới API | Cùng auth/TLS/WAF policy với IPv4 | IPv6 route + policy |
-| B22 | mTLS client không đúng danh tính | Từ chối | Gateway TLS + identity logs |
-| B23 | CDN failover sang region B | Positive và negative cases vẫn đúng | Policy version + app transactions |
-| B24 | Client mobile/partner hợp lệ | Không bị chặn sai bởi WAF/quota | Canary/false positive evidence |
-| B25 | Log pipeline tạm lỗi | Có alert thiếu telemetry | Collector/ingest health |
-| B26 | Unknown hostname/route | Không định tuyến vào sensitive backend | Default route/404/deny |
-| B27 | API version đã retired | Không còn public access theo kế hoạch | Gateway inventory + regression |
-| B28 | Backend direct service-to-service access | mTLS/authZ/NetworkPolicy đúng | CNI/mesh + app audit |
+| B01 | Valid client calls public GET | 200/response per contract | Edge/gateway/app logs |
+| B02 | Client without token calls private route | 401 or appropriate auth decision | Auth gateway logs |
+| B03 | Expired access token | Rejected | Token validation logs |
+| B04 | Wrong token issuer/audience | Rejected | Identity validation evidence |
+| B05 | Read-scoped token calls write method | 403/deny per policy | Gateway + backend authZ |
+| B06 | User A requests User B's object | Denied at backend | Object-level authorization tests |
+| B07 | Partner authorized for tenant X calls tenant Y | Denied | Tenant authZ audit |
+| B08 | Method not in contract | 405 or route deny per config | Route policy |
+| B09 | `/internal/admin` path from Internet | Unreachable/denied | Boundary policy + flow |
+| B10 | Request body exceeds threshold in lab | 413/deny and backend does not exhaust resources | Gateway logs, resource stats |
+| B11 | Wrong Content-Type or JSON schema | Appropriate 4xx, does not enter unintended business logic | Validation logs |
+| B12 | Self-asserted forwarded client IP | Not used to bypass rate/IP policy | Ingress peer vs normalized IP |
+| B13 | Direct origin call from unlisted source | Blocked | SG/firewall/mTLS logs |
+| B14 | Wrong edge→origin certificate | Does not skip verification | TLS upstream logs |
+| B15 | Rate limit under controlled valid lab load | 429 at designed threshold | Limiter counters, Retry-After |
+| B16 | Partner A and B quotas independent | No cross-impact outside policy | Consumer quotas |
+| B17 | Slow backend dependency in lab | Deadline/bulkhead/circuit breaker active | Queue/latency metrics |
+| B18 | Browser CORS with disallowed Origin | Browser does not read response per policy | Browser preflight/response |
+| B19 | CSRF scenario with cookie session | Defenses active per auth scheme | SameSite/token/Origin checks |
+| B20 | App computes outbound URL | Egress only to destination allowlist | Proxy/SG/egress logs |
+| B21 | IPv6 client calling API | Same auth/TLS/WAF policy as IPv4 | IPv6 route + policy |
+| B22 | mTLS client with wrong identity | Rejected | Gateway TLS + identity logs |
+| B23 | CDN failover to region B | Positive and negative cases still hold | Policy version + app transactions |
+| B24 | Valid mobile/partner client | Not falsely blocked by WAF/quota | Canary/false positive evidence |
+| B25 | Log pipeline temporary failure | Alert on telemetry loss | Collector/ingest health |
+| B26 | Unknown hostname/route | Not routed to sensitive backend | Default route/404/deny |
+| B27 | Retired API version | No longer publicly accessible per plan | Gateway inventory + regression |
+| B28 | Backend direct service-to-service access | mTLS/authZ/NetworkPolicy enforced | CNI/mesh + app audit |
 
-**Không đánh dấu PASS nếu chưa có kết quả thực tế.** Ghi test owner, thời điểm UTC, client identity, version config, request ID và quyết định tại từng lớp. Status có thể là **PASSED, FAILED, NOT_RUN, BLOCKED hoặc INCONCLUSIVE**.
+**Do not mark PASS without actual results.** Record test owner, UTC timestamp, client identity, config version, request ID, and decision at each layer. Statuses may be **PASSED, FAILED, NOT_RUN, BLOCKED, or INCONCLUSIVE**.
 
-## 23. Thực hành kiểm tra an toàn, không tạo tải
+## 23. Safe, Non-Load-Generating Verification Practices
 
-Các ví dụ chỉ dành cho API lab do người học quản trị hoặc được cấp quyền. Domain **api.lab.example** là placeholder không phải endpoint đang chạy. Không sử dụng vòng lặp gửi hàng nghìn request để “thử” rate limit khi chưa có môi trường cô lập và phê duyệt.
+Examples are strictly for lab APIs you administer or are authorized to test. Domain **`api.lab.example`** is a placeholder, not a live endpoint. Do not run loops sending thousands of requests to "test" rate limits without an isolated environment and approval.
 
-### 23.1. Xem TLS/certificate của API lab
+### 23.1. Inspecting TLS/Certificates of a Lab API
 
 ~~~bash
-# Thay hostname bằng API lab của bạn
+# Replace hostname with your lab API
 openssl s_client \
   -connect api.lab.example:443 \
   -servername api.lab.example \
@@ -922,35 +922,35 @@ openssl s_client \
   -brief < /dev/null
 ~~~
 
-**-servername** gửi SNI; **-verify_hostname** giúp kiểm tra tên theo OpenSSL, với trust store phù hợp. TLS handshake thành công **không** chứng minh upstream edge→origin được bảo vệ hoặc API authZ đúng.
+**`-servername`** sends SNI; **`-verify_hostname`** checks the name via OpenSSL against the appropriate trust store. A successful TLS handshake **does not** prove the edge→origin upstream is protected or that API authZ is correct.
 
-### 23.2. Gửi request GET nhỏ được cấp quyền
+### 23.2. Sending a Small Authorized GET Request
 
 ~~~bash
-# Xem header và response của route public trong lab
+# Inspect headers and response of a public route in the lab
 curl --fail-with-body --silent --show-error \
   --max-time 10 \
   -D - \
   https://api.lab.example/v1/products
 ~~~
 
-Nếu bản curl không hỗ trợ **--fail-with-body**, có thể thay bằng cách dùng **curl -i** và tự xem HTTP status trong lab. Không đưa access token thật vào lệnh/traces chia sẻ công khai.
+If your `curl` version lacks **`--fail-with-body`**, use **`curl -i`** and inspect the HTTP status manually in the lab. Do not put real access tokens in shared commands/traces.
 
-### 23.3. Quan sát method không hỗ trợ
+### 23.3. Observing Unsupported Methods
 
 ~~~bash
-# Chỉ một request trong lab; biết rằng endpoint lab có tồn tại
+# Single request in lab; assumes the lab endpoint exists
 curl --silent --show-error \
   --max-time 10 \
   -i -X OPTIONS \
   https://api.lab.example/v1/orders
 ~~~
 
-Kết quả có thể là 200/204 cho CORS preflight, 405 hoặc quyết định chính sách khác. **OPTIONS không mặc nhiên đáng ngờ**; điều cần kiểm tra là nó có bị dùng để bỏ qua auth hoặc gọi business logic hay không.
+The result may be 200/204 for CORS preflight, 405, or another policy decision. **`OPTIONS` is not inherently suspicious**; what must be checked is whether it can be used to bypass auth or invoke business logic.
 
-### 23.4. Đọc response status thay vì đoán nguồn lỗi
+### 23.4. Reading Response Statuses Instead of Guessing Error Sources
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -960,267 +960,267 @@ Retry-After: 5
 {"error":"rate_limit_exceeded","request_id":"lab-request-42"}
 ~~~
 
-Đây là **response minh họa**. Một 429 có thể do edge, gateway hoặc backend gửi; cần **request ID, policy version và log tương ứng**. Không kết luận đó là DDoS chỉ vì client vượt quota.
+This is an **illustrative response**. A 429 may come from the edge, gateway, or backend; check the **request ID, policy version, and corresponding logs**. Do not conclude it is a DDoS just because a client exceeded its quota.
 
-### 23.5. Kiểm tra quyết định trong nhiều điểm
+### 23.5. Verifying Decisions Across Multiple Points
 
-Một test nên thu:
-1. **Client:** request method/path, thời gian, response/status.
-2. **Edge/WAF:** route, action, rule ID và normalized client IP.
+A test should collect:
+1. **Client:** request method/path, timestamp, response/status.
+2. **Edge/WAF:** route, action, rule ID, and normalized client IP.
 3. **Gateway:** authentication/authorization/quota decision.
 4. **Backend:** object-level permission, data access, application result.
-5. **Network:** flow/SG/NetworkPolicy khi cần chứng minh segmentation.
+5. **Network:** flow/SG/NetworkPolicy logs when proving segmentation.
 
-Tránh đưa raw Authorization header, cookie, access token hoặc dữ liệu cá nhân vào bằng chứng.
+Avoid placing raw `Authorization` headers, cookies, access tokens, or personal data in evidence artifacts.
 
-## 24. Chẩn đoán lỗi khi áp chính sách boundary
+## 24. Diagnosing Failures When Applying Boundary Policies
 
-### 24.1. Gateway trả 401 cho tất cả request
+### 24.1. Gateway Returns 401 for All Requests
 
-**Khả năng:** issuer/audience sai, JWKS không lấy được, clock skew, token type không phù hợp, client gửi thiếu header, hoặc gateway policy mới.
+**Possibilities:** wrong issuer/audience, unreachable JWKS, clock skew, wrong token type, client omitting header, or new gateway policy.
 
-**Kiểm tra:** token metadata không nhạy cảm, logs auth, trust issuer, key rotation và client configuration. Không tắt signature verification để “khôi phục nhanh”.
+**Checks:** non-sensitive token metadata, auth logs, trust issuer, key rotation, and client config. Never disable signature verification for a "quick recovery."
 
-### 24.2. Token hợp lệ nhưng nhận 403
+### 24.2. Valid Token Still Receives 403
 
-**Khả năng:** thiếu scope/role, tenant mismatch, object ownership không hợp lệ, policy ở gateway hoặc app deny.
+**Possibilities:** missing scope/role, tenant mismatch, invalid object ownership, gateway or app policy deny.
 
-**Kiểm tra:** request ID và authZ decision ở cả hai lớp. Một 403 có thể là **hành vi bảo mật đúng**; không tự mở quyền nếu không có approval.
+**Checks:** request ID and authZ decision at both layers. A 403 may be **correct security behavior**; do not open permissions without approval.
 
-### 24.3. IP allowlist hoạt động bất thường sau khi thêm CDN
+### 24.3. IP Allowlist Behaves Unexpectedly After Adding a CDN
 
-**Khả năng:** origin thấy IP của CDN thay vì client, hoặc cấu hình trusted proxy chain sai.
+**Possibilities:** origin sees CDN IP instead of client IP, or misconfigured trusted proxy chain.
 
-**Kiểm tra:** peer IP tại gateway, CIDR proxy được tin, X-Forwarded-For processing và WAF identity. Không tin mọi X-Forwarded-For từ Internet.
+**Checks:** peer IP at gateway, trusted proxy CIDRs, `X-Forwarded-For` handling, and WAF identity. Do not trust arbitrary `X-Forwarded-For` headers from the Internet.
 
-### 24.4. API trả nhiều 429 cho khách hợp lệ
+### 24.4. API Returns Many 429s to Legitimate Customers
 
-**Khả năng:** rate limit chỉ theo IP sau CGNAT, local counters mất đồng bộ, quota chưa phù hợp hoặc retry storm từ mobile app.
+**Possibilities:** IP-only rate limiting behind CGNAT, unsynchronized local counters, mis-sized quotas, or mobile app retry storm.
 
-**Kiểm tra:** authenticated user/client/tenant, actual load, Retry-After, log limits và error budget. Điều chỉnh theo dữ liệu và quyền, không tắt limiter toàn hệ thống.
+**Checks:** authenticated user/client/tenant, actual load, `Retry-After`, limit logs, and error budget. Tune based on data and ownership rather than disabling the limiter globally.
 
-### 24.5. API trả 502/504 khi backend còn CPU thấp
+### 24.5. API Returns 502/504 While Backend CPU Is Low
 
-**Khả năng:** DNS/route không đúng, upstream TLS verify fail, connection pool, network policy, timeout, DB dependency hoặc policy version bị drift.
+**Possibilities:** incorrect DNS/route, upstream TLS verification failure, connection pool exhaustion, network policy, timeouts, DB dependency, or drifted policy version.
 
-**Kiểm tra:** edge/gateway/upstream status, route, TCP/TLS logs, dependency metrics, firewall/SG. Không kết luận chỉ cần tăng CPU.
+**Checks:** edge/gateway/upstream statuses, routes, TCP/TLS logs, dependency metrics, firewall/SGs. Do not assume adding CPU will fix it.
 
-### 24.6. WAF chặn upload JSON hợp lệ
+### 24.6. WAF Blocks Valid JSON Uploads
 
-**Khả năng:** body-size/depth limit, signature false positive, content encoding hoặc rule chỉ nên áp một endpoint.
+**Possibilities:** body-size/depth limits, signature false positive, content encoding, or a rule that should apply only to one endpoint.
 
-**Kiểm tra:** rule ID, payload mẫu đã redacted, route/method, schema và business need. Tạo ngoại lệ **hẹp** thay vì vô hiệu toàn WAF.
+**Checks:** rule ID, redacted sample payload, route/method, schema, and business need. Add a **narrow** exception instead of disabling the entire WAF.
 
-### 24.7. API chỉ lỗi trên IPv6 hoặc HTTP/3
+### 24.7. API Fails Only on IPv6 or HTTP/3
 
-**Khả năng:** IPv6 firewall, load balancer listener, DNS AAAA, QUIC UDP/443, TLS config hoặc gateway compatibility.
+**Possibilities:** IPv6 firewall, load balancer listener, DNS AAAA, QUIC UDP/443, TLS config, or gateway compatibility.
 
-**Kiểm tra:** address family, protocol, DNS và edge logs riêng. Thành công trên IPv4/TCP không chứng minh IPv6/QUIC đã đúng policy.
+**Checks:** address family, protocol, DNS, and edge logs separately. Success on IPv4/TCP does not prove IPv6/QUIC policies are correct.
 
-### 24.8. API chạy qua edge nhưng direct-origin cũng truy cập được
+### 24.8. API Runs Behind Edge but Direct-Origin Is Also Reachable
 
-**Khả năng:** origin public route/SG cho toàn Internet, alternate hostname, wrong firewall attachment hoặc mTLS không bắt buộc.
+**Possibilities:** public origin route/SG open to the whole Internet, alternate hostname, wrong firewall attachment, or non-mandatory mTLS.
 
-**Khắc phục:** đặt origin private khi có thể, giới hạn ingress theo edge identity, kiểm tra route dự phòng và bổ sung negative test.
+**Remediation:** make the origin private where possible, restrict ingress to edge identity, check backup paths, and add negative tests.
 
-## 25. Runbook phản ứng khi API bị lạm dụng hoặc có dấu hiệu vượt boundary
+## 25. Runbook for API Abuse or Boundary Bypass Indications
 
-### Giai đoạn A — Phát hiện và phân loại
+### Phase A — Detection and Triage
 
-1. Xác định loại vấn đề: **availability, auth abuse, route bypass, data exposure, config drift hay nghi vấn mã độc**.
-2. Ghi thời điểm, hostname, API ID, route/method, vùng cloud và policy version.
-3. Tương quan WAF/gateway logs với app authZ, IdP, database và flow logs.
-4. Phân biệt surge hợp lệ (sự kiện kinh doanh, deployment) với hành vi lạm dụng.
-5. Xác định ảnh hưởng tới user, tenant, dữ liệu và các dependency.
-6. Bảo toàn log/evidence theo quyền, tránh xuất token/secrets.
+1. Identify the issue type: **availability, auth abuse, route bypass, data exposure, config drift, or suspected malware**.
+2. Record timestamp, hostname, API ID, route/method, cloud region, and policy version.
+3. Correlate WAF/gateway logs with app authZ, IdP, database, and flow logs.
+4. Distinguish legitimate surges (business events, deployments) from abusive behavior.
+5. Determine impact on users, tenants, data, and dependencies.
+6. Preserve logs/evidence per authorization, avoiding exporting tokens/secrets.
 
-### Giai đoạn B — Giảm tác động có kiểm soát
+### Phase B — Controlled Mitigation
 
-- Nếu **request flood**: áp limit/challenge cho nhóm route/consumer phù hợp, phối hợp upstream DDoS protection; tránh chặn nhầm toàn người dùng hợp lệ.
-- Nếu **credential abuse**: xem MFA/rate/account security và thông tin IdP; không lock toàn bộ user thiếu cơ sở.
-- Nếu **token/credential lộ**: revoke/rotate theo capability, điều tra log, giảm quyền và kiểm tra active sessions.
-- Nếu **origin bypass**: thu hẹp SG/ACL và yêu cầu edge→origin identity, xác minh đường dự phòng.
-- Nếu **object-level authZ lỗi**: sửa/chặn chức năng hoặc route nhạy cảm, bảo vệ dữ liệu và điều tra phạm vi đọc/ghi.
-- Nếu **SSRF**: thu hẹp egress, khóa destination không được phép, kiểm tra quyền IAM và logs của metadata/control plane.
-- Nếu **WAF false positive**: tạo exception chính xác rule/route thay vì bỏ mọi policy.
-- Nếu **capacity cạn**: kích hoạt backpressure/circuit breaker/điều phối lưu lượng, theo runbook.
+- If **request flood**: apply limits/challenges to the appropriate routes/consumers, coordinate upstream DDoS protection; avoid blocking all legitimate users.
+- If **credential abuse**: check MFA/rate/account security and IdP data; do not lock out all users without basis.
+- If **leaked token/credential**: revoke/rotate per capability, inspect logs, reduce permissions, and check active sessions.
+- If **origin bypass**: tighten SG/ACLs and require edge→origin identity; check backup paths.
+- If **object-level authZ flaw**: fix/disable sensitive functions or routes, protect data, and investigate read/write scope.
+- If **SSRF**: tighten egress, lock down disallowed destinations, check IAM permissions and metadata/control-plane logs.
+- If **WAF false positive**: create an exact rule/route exception rather than dropping all policies.
+- If **capacity exhaustion**: trigger backpressure/circuit breakers/traffic shaping per runbook.
 
-### Giai đoạn C — Phục hồi
+### Phase C — Recovery
 
-1. Xác định cấu hình/cause và bản vá đã được review.
-2. Test positive/negative cases trong lab hoặc staging.
-3. Rollout canary và theo dõi security SLI cùng application SLO.
-4. Khôi phục quotas, WAF rules và routing về trạng thái đã phê duyệt.
-5. Xác minh origin/private backend, TLS, JWT, route và audit logs.
-6. Đóng sự cố khi có bằng chứng traffic hợp lệ phục hồi **và** quyền truy cập trái phép bị chặn.
+1. Verify config/root cause and reviewed patch.
+2. Run positive/negative tests in lab or staging.
+3. Canary rollout and monitor security SLIs alongside application SLOs.
+4. Restore quotas, WAF rules, and routing to approved states.
+5. Verify origin/private backend, TLS, JWT, routes, and audit logs.
+6. Close the incident only with evidence that legitimate traffic has recovered **and** unauthorized access is blocked.
 
-### Giai đoạn D — Hậu kiểm
+### Phase D — Post-Incident Review
 
-Ghi:
-- Root cause và các **trust boundaries** bị thiếu kiểm soát.
-- Mốc phát hiện, ứng phó và thời gian phục hồi.
-- Tác động thực, không chỉ số lượng request bị block.
-- Vì sao API inventory/contract/policy drift không phát hiện sớm.
-- Việc cần làm: owner, hạn hoàn thành, test hồi quy và cập nhật runbook.
+Document:
+- Root cause and **trust boundaries** lacking controls.
+- Detection, response, and recovery timestamps.
+- Actual impact, not just blocked request counts.
+- Why API inventory/contract/policy drift was not caught earlier.
+- Action items: owner, due date, regression tests, and runbook updates.
 
-## 26. Tình huống phân tích và đáp án gợi ý
+## 26. Case Studies and Suggested Answers
 
-### Tình huống A — User có token hợp lệ xem đơn người khác
+### Scenario A — User with Valid Token Views Another User's Order
 
-Gateway chấp nhận JWT hợp lệ và scope orders:read, nhưng User A gọi GET /v1/orders/42 và nhận dữ liệu thuộc User B.
+The gateway accepts a valid JWT and `orders:read` scope, yet User A calls `GET /v1/orders/42` and receives data belonging to User B.
 
-**Phân tích:** đây là **BOLA/IDOR**. Gateway đã xác thực thành công, nhưng app thiếu object-level authorization. Cần kiểm tra owner/tenant theo object ngay trong backend, thêm test User A → object User B bị từ chối.
+**Analysis:** this is **BOLA/IDOR**. The gateway authenticated successfully, but the app lacks object-level authorization. Check object owner/tenant directly in the backend and add a test ensuring User A → User B's object is denied.
 
-### Tình huống B — WAF có hiệu lực nhưng backend vẫn public
+### Scenario B — WAF Active While Backend Remains Public
 
-Doanh nghiệp bật WAF ở CDN. Một nhóm backend có public IP và security group cho TCP/443 từ mọi nguồn.
+An enterprise enables WAF at the CDN. A backend group has a public IP and a security group allowing TCP/443 from any source.
 
-**Phân tích:** rủi ro **origin bypass**. Cần private network hoặc hạn chế ingress chỉ tới edge/gateway được cấp phép, kèm mTLS nếu phù hợp. Test request trực tiếp từ nguồn không được phép phải bị chặn.
+**Analysis:** **origin bypass** risk. Use a private network or restrict ingress strictly to authorized edges/gateways, with mTLS if appropriate. Test that direct requests from unauthorized sources are blocked.
 
-### Tình huống C — Rate limit chỉ theo IP làm ảnh hưởng khách hàng lớn
+### Scenario C — IP-Only Rate Limit Impacts a Large Customer
 
-Nhiều người dùng hợp lệ trong một công ty đi chung NAT IP; tất cả nhận 429 khi đạt giới hạn 20 request/giây.
+Many legitimate users in one company share a NAT IP; all receive 429 when hitting a 20 requests/second cap.
 
-**Phân tích:** IP-only limit không công bằng trong CGNAT/NAT. Cân nhắc quota theo user/tenant/client sau auth, kết hợp limit riêng cho request trước auth để chống abuse.
+**Analysis:** IP-only limits are unfair under CGNAT/NAT. Consider per-user/tenant/client quotas post-auth, combined with a separate pre-auth limit to curb abuse.
 
-### Tình huống D — Client tự gửi X-Forwarded-For
+### Scenario D — Client Sends Self-Asserted X-Forwarded-For
 
-API Gateway chấp nhận header X-Forwarded-For từ client mà không biết request có đến từ proxy được tin hay không; rule IP allowlist dựa vào header đó.
+The API Gateway accepts `X-Forwarded-For` from clients without checking whether the request came from a trusted proxy; IP allowlist rules rely on that header.
 
-**Phân tích:** trust boundary bị nhầm. Phải bỏ/ghi lại header tại ingress đầu tiên, giới hạn trusted proxy chain và nhận peer IP thực từ kết nối đã được phép.
+**Analysis:** confused trust boundary. Strip/rewrite the header at the first ingress, restrict the trusted proxy chain, and take the real peer IP from authorized connections.
 
-### Tình huống E — Mobile app gọi API nhưng CORS không chặn
+### Scenario E — Mobile App Calls API Unblocked by CORS
 
-Một đội cho rằng Access-Control-Allow-Origin chỉ cho tên miền chính sẽ ngăn mobile app hoặc script bên ngoài gọi endpoint.
+A team believes `Access-Control-Allow-Origin` set only to the main domain will stop mobile apps or external scripts from calling an endpoint.
 
-**Phân tích:** CORS là policy trình duyệt về đọc response, không phải mạng hoặc authentication. Mobile app/server có thể gửi HTTP request trực tiếp. Cần token/permission/quota và validation ở server.
+**Analysis:** CORS is a browser policy governing response reads, not a network or authentication control. Mobile apps/servers can send direct HTTP requests. Server-side tokens/permissions/quotas and validation are required.
 
-### Tình huống F — Browser cookie API gặp CSRF
+### Scenario F — Browser Cookie API Hit by CSRF
 
-API dùng session cookie để xác thực hành động đổi email; một trang khác có thể khiến browser gửi request theo cơ chế credential hiện hành.
+An API uses session cookies to authenticate an email-change action; another site can cause the browser to send a request under active credentials.
 
-**Phân tích:** cần đánh giá **CSRF** theo cookie, SameSite, token/Origin validation và cách app xử lý state change. Không dùng CORS như biện pháp duy nhất.
+**Analysis:** evaluate **CSRF** controls for cookies, `SameSite`, token/Origin validation, and how the app handles state changes. Do not rely on CORS alone.
 
-### Tình huống G — Partner lạm dụng endpoint export
+### Scenario G — Partner Abuses Export Endpoint
 
-Đối tác có client credential đúng nhưng gửi nhiều yêu cầu export dữ liệu lớn, khiến DB connection pool cạn.
+A partner has valid client credentials but sends many heavy data-export requests, exhausting the DB connection pool.
 
-**Phân tích:** authentication hợp lệ không ngăn **resource exhaustion**. Dùng quota theo partner, concurrency limit, async export queue, query budget, timeout và audit, đồng thời bảo đảm tenant-scoped authorization.
+**Analysis:** valid authentication does not prevent **resource exhaustion**. Apply per-partner quotas, concurrency limits, async export queues, query budgets, timeouts, and auditing, while ensuring tenant-scoped authorization.
 
-### Tình huống H — API có WAF nhưng SSRF tới network nội bộ
+### Scenario H — API Has WAF but Suffers SSRF to Internal Network
 
-Một endpoint fetch-image cho phép user cung cấp URL; backend có quyền kết nối mạng management và metadata service.
+An image-fetch endpoint lets users supply a URL; the backend has connectivity to management networks and the metadata service.
 
-**Phân tích:** WAF ingress không đủ. Cần ứng dụng cho phép đúng destination, xử lý redirect/DNS an toàn, egress network policy, IAM tối thiểu và giám sát outbound flows.
+**Analysis:** ingress WAF is insufficient. The application must enforce allowed destinations, handle redirects/DNS safely, apply egress network policies, minimize IAM permissions, and monitor outbound flows.
 
-### Tình huống I — API admin chỉ “ẩn” dưới /internal
+### Scenario I — Admin API "Hidden" Under `/internal`
 
-Developer đặt route /internal/admin và tin rằng người ngoài sẽ không đoán được path. Cloud LB vẫn chuyển toàn bộ request vào service.
+A developer puts a route at `/internal/admin` believing outsiders will not guess the path. The cloud LB still forwards all requests to the service.
 
-**Phân tích:** security by obscurity. Dùng network segmentation/VPN/ZTNA, route deny-by-default, role/MFA, app authorization và audit.
+**Analysis:** security by obscurity. Use network segmentation/VPN/ZTNA, deny-by-default routing, roles/MFA, app authorization, and auditing.
 
-### Tình huống J — Chuyển traffic sang vùng dự phòng nhưng giảm bảo mật
+### Scenario J — Failover to Standby Region Weakens Security
 
-Region B phục vụ API thành công, nhưng WAF policy cũ và gateway cho phép một route admin từng bị chặn ở region A.
+Region B serves the API successfully, but an outdated WAF policy and gateway allow an admin route that was blocked in Region A.
 
-**Phân tích:** failover không đạt **security parity**. Cần policy-as-code, review drift và kiểm thử cả các luồng bị cấm khi triển khai/khôi phục.
+**Analysis:** failover failed **security parity**. Enforce policy-as-code, drift reviews, and test denied flows during deployments/failover drills.
 
-### Tình huống K — TLS tại CDN tốt, origin TLS bị tắt verification
+### Scenario K — CDN TLS Good, Origin TLS Verification Disabled
 
-Client nhận HTTPS hợp lệ ở CDN, nhưng kết nối CDN→origin được cấu hình bỏ kiểm tra certificate.
+Clients get valid HTTPS at the CDN, but the CDN→origin connection is configured to skip certificate verification.
 
-**Phân tích:** TLS A không bảo vệ danh tính ở hop TLS B. Cần xác minh certificate, SNI/hostname, trust chain origin và egress/network path; không đánh dấu “end-to-end secure” từ biểu tượng khóa trình duyệt.
+**Analysis:** TLS A does not protect identity on hop TLS B. Enforce origin certificate, SNI/hostname, trust chain verification, and egress/network path controls; never infer "end-to-end secure" from a browser padlock icon.
 
-### Tình huống L — Backend tin header role do client gửi
+### Scenario L — Backend Trusts Client-Supplied Role Header
 
-Ứng dụng đọc X-User-Role để quyết định quyền, nhưng load balancer không xóa các header identity do client tự khai báo.
+The app reads `X-User-Role` to decide permissions, but the load balancer does not strip client-supplied identity headers.
 
-**Phân tích:** nguy cơ giả mạo authorization context. Gateway phải tái tạo identity từ token đã được xác minh, backend chỉ tin traffic từ gateway bảo vệ bằng network identity và tiếp tục kiểm tra quyền nghiệp vụ.
+**Analysis:** authorization context spoofing risk. The gateway must rebuild identity from verified tokens; the backend must trust traffic only from a network-authenticated gateway and still verify business permissions.
 
-### Tình huống M — WAF chặn request hợp lệ mang nội dung JSON đặc biệt
+### Scenario M — WAF Blocks Valid Requests Containing Special JSON Content
 
-Một request hợp lệ bị rule phát hiện injection chặn do chuỗi trong field mô tả sản phẩm.
+A legitimate request is blocked by an injection rule due to a string inside a product description field.
 
-**Phân tích:** cần triage false positive bằng rule ID, schema và request đã được redacted. Tinh chỉnh ngoại lệ đúng field/route/rule với thời hạn, không disable toàn bộ protection.
+**Analysis:** triage false positives using rule ID, schema, and a redacted request. Craft a narrow exception scoped to field/route/rule with an expiration rather than disabling all protection.
 
-### Tình huống N — API trả 200 nhưng data leakage tiếp tục
+### Scenario N — API Returns 200 Yet Continues Leaking Data
 
-Một endpoint trả cả những trường nhạy cảm không nằm trong hợp đồng client, dù request đã qua WAF, có token hợp lệ và trong quota.
+An endpoint returns sensitive fields outside the client contract even though the request passed the WAF, carried a valid token, and stayed within quota.
 
-**Phân tích:** lỗi **object/field-level authorization và excessive data exposure**. Phải thu hẹp response DTO, data classification, quyền theo field và kiểm thử dữ liệu; network boundary không tự biết trường nào được phép trả.
+**Analysis:** **object/field-level authorization and excessive data exposure** bug. Narrow response DTOs, classify data, enforce per-field permissions, and test returned payloads; the network boundary does not know which fields may be returned.
 
-## 27. Sai lầm thường gặp
+## 27. Common Mistakes
 
-1. **Cho rằng HTTPS là đủ bảo vệ API.** TLS không xác minh quyền trên object.
-2. **Tin private IP là trusted user.** Client nội bộ/đã kết nối VPN vẫn có thể bị chiếm.
-3. **Dựa hoàn toàn vào WAF.** WAF không giải quyết mọi lỗi nghiệp vụ hoặc object authorization.
-4. **JWT signature valid đồng nghĩa user được phép.** Còn issuer/audience/type/scope/tenant và authZ.
-5. **Dùng ID token làm access token.** Dễ nhầm mục tiêu token.
-6. **Coi OAuth access token luôn là JWT.** Có thể là opaque token cần introspection.
-7. **Không kiểm tra từng object/tenant.** Gây BOLA/IDOR.
-8. **Để route /admin public và chỉ đổi tên path.** Không tạo network isolation.
-9. **Mở origin public ngoài WAF.** Có thể bypass rules và rate limiting.
-10. **Tin mọi X-Forwarded-For.** Cho phép client tự khai báo IP giả.
-11. **Dùng source IP làm danh tính người dùng.** NAT/CGNAT và VPN làm attribution sai.
-12. **Dùng một limit cho mọi route.** Endpoint tạo báo cáo khác endpoint đọc dữ liệu cache.
-13. **Tắt limiter khi gặp 429.** Có thể che nguyên nhân client retry storm hoặc quá tải.
-14. **Chỉ chặn request/giây mà không giới hạn concurrency.** Công việc dài vẫn cạn tài nguyên.
-15. **Không giới hạn size/depth của JSON/body.** Parser/backend có thể bị quá tải.
-16. **Không đồng bộ HTTP parsing giữa edge và backend.** Có thể có request desync.
-17. **Coi CORS là firewall cho mọi client.** CORS chủ yếu do browser thực thi.
-18. **Quên CSRF với cookie-authenticated API.** Cần xem credential tự gửi.
-19. **Không kiểm soát outbound khi có fetch URL/webhook.** SSRF có thể vượt vùng tin cậy.
-20. **Chỉ kiểm tra ingress IPv4.** IPv6 có thể mở đường khác hoặc thiếu rule.
-21. **Service mesh mTLS tự cấp quyền API.** mTLS identity khác function/object authorization.
-22. **Để gateway tin token nhưng backend tin header do client sửa.** Phá trust boundary.
-23. **Dùng secret header làm lớp chứng minh duy nhất giữa edge và origin.** Header có thể bị lộ/giả nếu đường không khóa.
-24. **Không phân biệt 401 với 403.** Gây sai điều tra auth vs authZ.
-25. **Bật bot challenge cho mọi B2B API.** Làm hỏng machine clients hợp lệ.
-26. **Không giữ logs sau TLS termination.** NIDS ngoài chỉ thấy ciphertext/metadata.
-27. **Log nguyên bearer token hoặc dữ liệu thanh toán.** Tăng nguy cơ rò bí mật.
-28. **Không kiểm tra rate-limit state phân tán.** Quota có thể bị vượt hoặc sai khi nhiều gateway.
-29. **Không có API inventory.** Shadow/staging/retired endpoints khó kiểm soát.
-30. **Xem một response 200 là PASS toàn hệ thống.** Phải test cả denied paths và dữ liệu trả về.
-31. **Chỉ thử môi trường primary.** Failover có thể mất WAF, auth, logs hoặc ACL.
-32. **Không có rollback và owner cho rule.** Thay đổi edge có thể gây mất dịch vụ hàng loạt.
+1. **Assuming HTTPS is enough to protect an API.** TLS does not verify object permissions.
+2. **Trusting private IPs as trusted users.** Internal/VPN-connected clients can still be compromised.
+3. **Relying solely on a WAF.** A WAF does not fix business logic flaws or object authorization.
+4. **Assuming a valid JWT signature means the user is authorized.** Issuer/audience/type/scope/tenant and AuthZ still matter.
+5. **Using an ID token as an access token.** Confuses token purpose.
+6. **Assuming OAuth access tokens are always JWTs.** They may be opaque tokens requiring introspection.
+7. **Failing to check each object/tenant.** Causes BOLA/IDOR.
+8. **Leaving `/admin` public and just renaming the path.** Creates no network isolation.
+9. **Exposing the origin publicly outside the WAF.** Allows bypassing rules and rate limiting.
+10. **Trusting any `X-Forwarded-For`.** Lets clients assert fake IPs.
+11. **Using source IP as user identity.** NAT/CGNAT and VPNs distort attribution.
+12. **Applying one limit to every route.** Reporting endpoints differ from cached read endpoints.
+13. **Disabling limiters when seeing 429s.** Can mask client retry storms or overload.
+14. **Capping RPS without capping concurrency.** Slow tasks still exhaust resources.
+15. **Omitting JSON/body size and depth limits.** Parsers/backends can be overwhelmed.
+16. **Not aligning HTTP parsing between edge and backend.** Can enable request desync.
+17. **Treating CORS as a firewall for all clients.** CORS is enforced primarily by browsers.
+18. **Forgetting CSRF on cookie-authenticated APIs.** Auto-sent credentials must be accounted for.
+19. **Neglecting outbound controls on URL fetch/webhook features.** SSRF can cross trust zones.
+20. **Checking only IPv4 ingress.** IPv6 may expose alternate paths or lack rules.
+21. **Assuming service mesh mTLS grants API permissions.** mTLS identity differs from function/object authorization.
+22. **Having the gateway trust tokens while the backend trusts client-modifiable headers.** Breaks the trust boundary.
+23. **Using a secret header as the sole proof between edge and origin.** Headers can leak or be forged if paths are unauthenticated.
+24. **Not distinguishing 401 from 403.** Misleads auth vs authZ investigations.
+25. **Enabling bot challenges for all B2B APIs.** Breaks legitimate machine clients.
+26. **Not keeping logs after TLS termination.** External NIDS sees only ciphertext/metadata.
+27. **Logging raw bearer tokens or payment data.** Increases secret leakage risk.
+28. **Failing to verify distributed rate-limit state.** Quotas can be exceeded or skewed across gateways.
+29. **Lacking an API inventory.** Shadow/staging/retired endpoints evade control.
+30. **Treating a 200 response as a system-wide PASS.** Denied paths and returned payloads must also be tested.
+31. **Testing only the primary environment.** Failover may lack WAF, auth, logs, or ACLs.
+32. **Lacking rollback and rule owners.** Edge changes can cause widespread outages.
 
-## 28. Checklist bảo vệ REST API tại network boundary
+## 28. Checklist for Protecting REST APIs at the Network Boundary
 
-- [ ] Có API inventory với owner, environment, public/private routes, methods và data classification.
-- [ ] Đã xác định trust boundaries: Internet→edge, edge→origin, gateway→app, app→downstream.
-- [ ] Public exposure chỉ qua endpoint/host đã được phê duyệt; origin không dễ bypass.
-- [ ] Có firewall/SG/NetworkPolicy phù hợp ở L3/L4 và cả IPv4/IPv6.
-- [ ] Dùng TLS policy hiện đại; xác minh certificate và peer ở từng hop.
-- [ ] Áp mTLS hoặc workload identity khi cần, không đánh đồng mTLS với authorization.
-- [ ] API Gateway/WAF có route allowlist và default-deny cho unknown/admin routes.
-- [ ] Authentication xác minh access token đúng loại, issuer, audience, chữ ký và expiry.
-- [ ] Có JWT/JWKS rotation hoặc introspection cho token opaque theo sản phẩm.
-- [ ] Object-level, tenant-level, function-level và field-level authorization ở backend.
-- [ ] Có scope/role rõ cho partner, employee, admin, workload và không cấp Any→Any.
-- [ ] Không tin forwarded headers từ client ngoài trusted proxy chain.
-- [ ] Identity headers được strip/rebuild và backend không truy cập được ngoài đường tin cậy.
-- [ ] Có Content-Type, method, path, header/body size, JSON depth và timeout limits.
-- [ ] Reverse proxy/backend dùng HTTP parsing nhất quán và được cập nhật bản vá.
-- [ ] WAF rules theo API contract, có điều kiện rollout, theo dõi false positives.
-- [ ] Có rate limiting/quota theo consumer/tenant/route, kết hợp pre-auth IP guard.
-- [ ] Có concurrency bounds, query cost budget, queue limits và retry/backpressure.
-- [ ] Phân biệt 429/503/504, có Retry-After/observability hợp lý.
-- [ ] Với login/OTP/reset, có chống abuse mà không gây lockout hàng loạt.
-- [ ] CORS chỉ là browser policy; dùng CSRF protection khi cookie credentials yêu cầu.
-- [ ] Ứng dụng có URL fetch/webhook được bảo vệ SSRF với egress policy.
-- [ ] Egress tới metadata/control-plane, mạng management và service nhạy cảm bị hạn chế.
-- [ ] Cloud/Kubernetes ingress, SG, Gateway API, NetworkPolicy và mesh được kiểm chứng.
-- [ ] Failover region/site vẫn giữ security parity, identity, WAF, quota và logs.
-- [ ] Access logs không chứa token, API key, cookie, PII/payment bodies ngoài nhu cầu có kiểm soát.
-- [ ] Request correlation ID nối được edge, gateway, app, identity và DB audit.
-- [ ] Có metrics p95/p99, request success, auth deny, WAF actions, 429, saturation và telemetry loss.
-- [ ] Chạy positive và negative tests trên route, role, object ownership, HTTP method và origin.
-- [ ] Có owner/change approval, canary, rollback và runbook ứng phó sự cố API.
-- [ ] Review định kỳ shadow endpoints, v0/v1, key/cert expiry và drift giữa môi trường.
-- [ ] Không coi một security control hoặc một test đơn lẻ là đủ chứng minh REST API an toàn.
+- [ ] API inventory exists with owner, environment, public/private routes, methods, and data classification.
+- [ ] Trust boundaries defined: Internet→edge, edge→origin, gateway→app, app→downstream.
+- [ ] Public exposure goes only through approved endpoints/hosts; origin is not easily bypassed.
+- [ ] Appropriate L3/L4 firewalls/SGs/NetworkPolicies exist for both IPv4 and IPv6.
+- [ ] Modern TLS policy used; certificates and peers verified at every hop.
+- [ ] mTLS or workload identity applied where needed, without equating mTLS with authorization.
+- [ ] API Gateway/WAF enforces a route allowlist and default-deny for unknown/admin routes.
+- [ ] Authentication verifies access token type, issuer, audience, signature, and expiry.
+- [ ] JWT/JWKS rotation or opaque token introspection implemented per product.
+- [ ] Object-level, tenant-level, function-level, and field-level authorization enforced in the backend.
+- [ ] Distinct scopes/roles defined for partners, employees, admins, and workloads; no Any→Any grants.
+- [ ] Forwarded headers from clients outside the trusted proxy chain are never trusted.
+- [ ] Identity headers stripped/rebuilt and backend unreachable outside trusted paths.
+- [ ] `Content-Type`, method, path, header/body size, JSON depth, and timeout limits enforced.
+- [ ] Reverse proxy/backend use consistent HTTP parsing and receive security patches.
+- [ ] WAF rules match API contract with staged rollout and false-positive monitoring.
+- [ ] Rate limiting/quotas scoped by consumer/tenant/route alongside pre-auth IP guards.
+- [ ] Concurrency bounds, query cost budgets, queue limits, and retry/backpressure enforced.
+- [ ] 429/503/504 distinguished, with proper `Retry-After` and observability.
+- [ ] Login/OTP/reset endpoints protected against abuse without causing mass lockouts.
+- [ ] CORS treated strictly as browser policy; CSRF protection used when cookie credentials require it.
+- [ ] Applications with URL fetch/webhooks protected against SSRF via egress policies.
+- [ ] Egress to metadata/control-plane, management networks, and sensitive services restricted.
+- [ ] Cloud/Kubernetes ingress, SGs, Gateway API, NetworkPolicy, and mesh verified.
+- [ ] Failover regions/sites preserve security parity, identity, WAF, quotas, and logs.
+- [ ] Access logs exclude tokens, API keys, cookies, and unnecessary PII/payment bodies.
+- [ ] Request correlation IDs link edge, gateway, app, identity, and DB audits.
+- [ ] Metrics cover p95/p99, request success, auth denials, WAF actions, 429s, saturation, and telemetry loss.
+- [ ] Positive and negative tests executed across routes, roles, object ownership, HTTP methods, and origin.
+- [ ] Owners, change approval, canary, rollback, and API incident runbooks established.
+- [ ] Regular reviews of shadow endpoints, v0/v1, key/cert expiry, and cross-environment drift.
+- [ ] No single security control or single test is treated as sufficient proof that the REST API is secure.
 
-## 29. Tổng kết
+## 29. Summary
 
-**Bảo vệ REST API tại network boundary** là thiết kế những ranh giới **ai được kết nối, kết nối bằng danh tính nào, gửi request nào, sử dụng bao nhiêu tài nguyên và đi tới vùng nào**, với bằng chứng kiểm chứng được ở từng hop. **CDN/DDoS protection, WAF, API gateway, TLS/mTLS, firewall, IAM và network segmentation** phối hợp để giảm rủi ro, nhưng **authorization theo chức năng, tenant, object và dữ liệu** vẫn phải được ứng dụng thực thi.
+**Protecting REST APIs at the network boundary** means designing boundaries governing **who can connect, with which identity, sending which requests, consuming how many resources, and reaching which zones**, backed by verifiable evidence at every hop. **CDN/DDoS protection, WAF, API gateways, TLS/mTLS, firewalls, IAM, and network segmentation** work together to reduce risk, while **function-, tenant-, object-, and data-level authorization** must still be enforced by the application.
 
-Trong phạm vi **SECURITY_NETWORK_SECURITY**, kiến trúc đáng tin phải ngăn **origin bypass**, không tin **proxy headers** ngoài nguồn được xác thực, có **rate limit và backpressure** cho tài nguyên thực, kiểm soát **ingress lẫn egress**, bảo vệ **cloud/Kubernetes/VPN**, theo dõi **IDS/IPS/telemetry** và kiểm thử cả những request **được phép lẫn bị cấm**. Mục tiêu không phải “chặn thật nhiều”, mà là **giữ API khả dụng cho người dùng hợp lệ, hạn chế lạm dụng và bảo toàn đúng ranh giới quyền truy cập qua mọi đường mạng và trạng thái vận hành**.
+Within **SECURITY_NETWORK_SECURITY**, a trustworthy architecture must prevent **origin bypass**, distrust **proxy headers** outside verified sources, enforce **rate limits and backpressure** on real resources, control **both ingress and egress**, secure **cloud/Kubernetes/VPN** paths, monitor **IDS/IPS/telemetry**, and test both **permitted and forbidden** requests. The goal is not simply "blocking as much as possible," but **keeping the API available for legitimate users, curbing abuse, and preserving exact access boundaries across all network paths and operational states**.

@@ -1,66 +1,66 @@
-# Debug mode: chẩn đoán an toàn trong hệ thống xác thực
+# Debug mode: safe diagnostics in authentication systems
 
-> **Chương:** Error và privacy  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này giải thích cách cung cấp thông tin chẩn đoán đủ để phát hiện và sửa lỗi authentication mà không làm lộ credential, dữ liệu cá nhân, cấu hình nội bộ hoặc chi tiết giúp attacker vượt qua hệ thống.
+> **Chapter:** Error and privacy  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module covers identity verification principles spanning credentials, passwords, MFA, passkeys, and certificates through tokens, sessions, identity linking, and account recovery. This lesson explains how to supply sufficient diagnostic information to detect and fix authentication failures without exposing credentials, personal data, internal configurations, or details that help attackers bypass controls.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt debug mode, diagnostic logging, audit logging và production observability.
-2. Mô hình hóa rủi ro khi bật debug mode trong authentication service.
-3. Nhận diện dữ liệu nhạy cảm có thể xuất hiện trong error, log, trace, dump và diagnostic bundle.
-4. Thiết kế error response an toàn cho password, MFA, passkey, token, session và recovery.
-5. Quản lý debug feature bằng environment, feature flag, authorization, approval và thời hạn.
-6. Thu thập correlation ID và structured telemetry mà không ghi secret.
-7. Giới hạn debug endpoint, actuator, heap dump, thread dump và support tooling.
-8. Xử lý production incident bằng quy trình break-glass có audit và cleanup.
-9. Triển khai cấu hình Java/Spring an toàn và xây dựng ma trận kiểm thử debug mode.
+1. Distinguish debug mode, diagnostic logging, audit logging, and production observability.
+2. Model the risks of enabling debug mode in authentication services.
+3. Identify sensitive data that can surface in errors, logs, traces, dumps, and diagnostic bundles.
+4. Design safe error responses for passwords, MFA, passkeys, tokens, sessions, and recovery.
+5. Govern debug features using environments, feature flags, authorization, approvals, and expirations.
+6. Collect correlation IDs and structured telemetry without recording secrets.
+7. Restrict debug endpoints, actuators, heap dumps, thread dumps, and support tooling.
+8. Handle production incidents using audited break-glass procedures with automated cleanup.
+9. Implement safe Java/Spring configurations and build a debug-mode test matrix.
 
-## 2. Debug mode là gì?
+## 2. What is debug mode?
 
-**Debug mode** là chế độ hoặc tập cấu hình làm tăng mức thông tin chẩn đoán để giúp developer/operator hiểu trạng thái và nguyên nhân lỗi. Nó có thể bật stack trace, request detail, diagnostic endpoint, protocol trace, verbose log, profiling hoặc công cụ quan sát nội bộ.
+**Debug mode** is an operating mode or configuration set that increases diagnostic detail to help developers and operators understand system state and root causes of failures. It may enable stack traces, request details, diagnostic endpoints, protocol traces, verbose logging, profiling, or internal inspection tools.
 
-Trong hệ thống xác thực, debug có thể giúp tìm nguyên nhân:
+In authentication systems, debugging can help pinpoint why:
 
-- Password verifier không khớp.
-- WebAuthn challenge hết hạn hoặc origin/RP ID không khớp.
-- TOTP code nằm ngoài time window.
-- JWT sai issuer, audience, signature hoặc expiry.
-- Certificate chain không được trust.
-- Session bị invalidate hoặc cookie không được gửi.
-- OAuth callback sai state/nonce.
-- Recovery grant đã hết hạn hoặc đã được tiêu thụ.
+- A password verifier failed to match.
+- A WebAuthn challenge expired or mismatched origin/RP ID.
+- A TOTP code fell outside the allowed time window.
+- A JWT failed issuer, audience, signature, or expiry checks.
+- A certificate chain was untrusted.
+- A session was invalidated or a cookie was omitted.
+- An OAuth callback had a mismatched state/nonce.
+- A recovery grant expired or was already consumed.
 
-Nhưng thông tin giúp developer chẩn đoán cũng có thể giúp attacker hiểu cách hệ thống hoạt động, tìm account hợp lệ, lấy credential hoặc vượt qua trust boundary.
+However, the same details that help developers troubleshoot can also help attackers map system internals, enumerate valid accounts, harvest credentials, or bypass trust boundaries.
 
-Vì vậy, debug mode phải có phạm vi, người được phép bật, dữ liệu được phép thu thập, nơi lưu trữ, thời hạn và quy trình tắt rõ ràng. Debug không phải lý do để ghi toàn bộ request/response hoặc hiển thị exception nội bộ cho người dùng.
+Therefore, debug mode must have explicit scope, authorized activators, allowlisted data, controlled storage, bounded lifetimes, and clear shutdown procedures. Debugging is never a license to log full requests/responses or expose internal exceptions to users.
 
-## 3. Debug mode, logging, audit và observability
+## 3. Debug mode, logging, auditing, and observability
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| Debug mode | Tăng thông tin chẩn đoán có kiểm soát | Trace bước xác minh OIDC callback |
-| Application logging | Ghi trạng thái xử lý ứng dụng | Authentication handler trả reason code |
-| Security audit | Ghi bằng chứng hành động và quyết định | User đăng ký passkey mới |
-| Metrics | Đo số lượng và xu hướng | Tỷ lệ MFA failure theo method |
-| Distributed tracing | Theo dõi request qua nhiều service | Gateway → IdP → token service |
-| Profiling/diagnostic dump | Tìm vấn đề hiệu năng hoặc trạng thái process | Thread dump khi authentication bị treo |
+| Debug mode | Temporarily increase controlled diagnostics | Tracing OIDC callback verification steps |
+| Application logging | Record application processing state | Authentication handler emits reason code |
+| Security auditing | Record evidence of actions and decisions | User registers a new passkey |
+| Metrics | Measure counts and trends | MFA failure rate by method |
+| Distributed tracing | Follow requests across services | Gateway → IdP → token service |
+| Profiling/diagnostic dumps | Troubleshoot performance or process hangs | Thread dump during hung authentication |
 
-Các loại telemetry bổ sung cho nhau. Không nên bật debug toàn cục chỉ vì cần một audit event hoặc metric. Hãy chọn công cụ ít dữ liệu nhạy cảm nhất có thể trả lời câu hỏi điều tra.
+Different telemetry types complement each other. Never enable global debug mode merely to capture one audit event or metric. Choose the tool exposing the least sensitive data capable of answering the investigative question.
 
-## 4. Threat model khi bật debug
+## 4. Threat model when enabling debug mode
 
-Debug mode làm tăng bề mặt dữ liệu và bề mặt điều khiển:
+Debug mode expands both the data surface and control surface:
 
-- Error response có thể tiết lộ stack trace, class name, SQL, file path hoặc dependency version.
-- Log có thể ghi password, OTP, Authorization header, cookie hoặc token.
-- Protocol trace có thể lưu assertion, authorization code, SAML response hoặc client secret.
-- Diagnostic endpoint có thể tiết lộ environment variable, configuration và heap state.
-- Heap/thread dump có thể chứa plaintext secret đang ở memory.
-- Debug console có thể cho phép thay đổi state hoặc thực thi lệnh.
-- Debug flag có thể bị bật qua query parameter, header hoặc client-controlled configuration.
-- Support bundle có thể được tải lên ticket hoặc chia sẻ ngoài trust boundary.
+- Error responses can expose stack traces, class names, SQL, file paths, or dependency versions.
+- Logs can capture passwords, OTPs, `Authorization` headers, cookies, or tokens.
+- Protocol traces can record assertions, authorization codes, SAML responses, or client secrets.
+- Diagnostic endpoints can reveal environment variables, configurations, and heap state.
+- Heap/thread dumps can hold plaintext secrets resident in memory.
+- Debug consoles can permit state modification or command execution.
+- Debug flags might be toggled via query parameters, headers, or client-controlled inputs.
+- Support bundles might be uploaded to tickets or shared outside trust boundaries.
 
 ~~~mermaid
 flowchart TD
@@ -76,82 +76,82 @@ flowchart TD
     X -.-> D
 ~~~
 
-Threat model cần xét cả attacker bên ngoài lẫn insider, vendor support, CI/CD pipeline, log processor và người có quyền đọc observability platform.
+Threat models must account for external attackers as well as insiders, vendor support, CI/CD pipelines, log processors, and anyone with read access to observability platforms.
 
-## 5. Nguyên tắc: debug phải fail safe
+## 5. Principle: debug must fail safe
 
-Một thiết kế an toàn nên tuân theo:
+A secure design should enforce:
 
-1. Debug mặc định tắt ở production.
-2. Không cho request client tự bật debug bằng header, query parameter hoặc body field.
-3. Debug flag phải được điều khiển từ trusted control plane hoặc deployment configuration.
-4. Chỉ principal có quyền chẩn đoán mới bật hoặc đọc diagnostic data.
-5. Scope debug giới hạn theo service, environment, account hoặc request.
-6. Debug có expiry tự động và người chịu trách nhiệm.
-7. Thu thập theo allowlist; không dump toàn bộ object/request.
-8. Redact secret trước khi ghi hoặc export.
-9. Diagnostic store tách quyền với application runtime.
-10. Mọi lần bật, đọc, export và tắt debug đều có audit.
+1. Debug is disabled by default in production.
+2. Clients cannot trigger debug via headers, query parameters, or body fields.
+3. Debug flags are controlled solely by a trusted control plane or deployment configuration.
+4. Only principals with diagnostic permissions can enable or read diagnostic data.
+5. Debug scope is constrained by service, environment, account, or request.
+6. Debug settings expire automatically and carry an accountable owner.
+7. Collection uses allowlists; never dump whole objects or requests.
+8. Secrets are redacted before writing or exporting.
+9. Diagnostic stores are access-isolated from application runtimes.
+10. Every enable, read, export, and disable action is audited.
 
-Nếu debug control plane không truy cập được, production không được tự chuyển sang verbose mode. Giữ trạng thái an toàn hiện tại và tạo cảnh báo.
+If the debug control plane becomes unreachable, production must never fall back into verbose mode. Preserve the current safe state and raise an alert.
 
-## 6. Không tiết lộ chi tiết lỗi xác thực cho người dùng
+## 6. Do not expose authentication error details to users
 
-Thông báo công khai nên đủ hữu ích để người dùng biết bước tiếp theo nhưng không tiết lộ account existence, credential state hoặc nội bộ hệ thống.
+Public messages should give users helpful next steps without disclosing account existence, credential state, or system internals.
 
-Ví dụ:
+Examples:
 
-| Tình huống nội bộ | Response công khai an toàn hơn |
+| Internal condition | Safer public response |
 |---|---|
-| Username không tồn tại | Thông tin đăng nhập không hợp lệ |
-| Password sai | Thông tin đăng nhập không hợp lệ |
-| Account bị khóa | Không thể hoàn tất đăng nhập; dùng kênh hỗ trợ chính thức nếu cần |
-| Email recovery không tồn tại | Nếu tài khoản đủ điều kiện, hướng dẫn sẽ được gửi |
-| MFA code sai/hết hạn | Không thể xác minh mã; thử lại hoặc dùng phương thức được hỗ trợ |
-| Token sai chữ ký | Yêu cầu không hợp lệ hoặc không được phép |
-| Certificate chain không trust | Kết nối không được chấp nhận |
+| Username does not exist | Invalid sign-in credentials |
+| Wrong password | Invalid sign-in credentials |
+| Account locked | Unable to complete sign-in; use official support channels if needed |
+| Recovery email does not exist | If the account is eligible, instructions will be sent |
+| MFA code wrong/expired | Unable to verify code; try again or use a supported method |
+| Token invalid signature | Invalid or unauthorized request |
+| Untrusted certificate chain | Connection not accepted |
 
-Không nên trả khác biệt dễ dò giữa username tồn tại và không tồn tại ở endpoint login/recovery. Với một số workflow đã xác thực, có thể cung cấp hướng dẫn chi tiết hơn vì principal đã được xác minh.
+Never return distinguishable errors between existing and non-existent usernames on login/recovery endpoints. In certain authenticated workflows, more detailed guidance may be shown once the principal is verified.
 
-### Public error và internal reason
+### Public errors vs. internal reasons
 
-Tách hai lớp:
+Separate two layers:
 
-- **Public code/message:** ổn định, ít thông tin, không chứa chi tiết nhạy cảm.
-- **Internal reason code:** giúp operator phân biệt nguyên nhân như INVALID_CREDENTIAL, CHALLENGE_EXPIRED, ISSUER_MISMATCH hoặc SESSION_REVOKED.
+- **Public code/message:** stable, low-detail, free of sensitive information.
+- **Internal reason code:** lets operators distinguish causes such as `INVALID_CREDENTIAL`, `CHALLENGE_EXPIRED`, `ISSUER_MISMATCH`, or `SESSION_REVOKED`.
 
-Internal reason chỉ nằm trong log/trace có kiểm soát. Không đưa raw exception hoặc stack trace vào response.
+Internal reasons belong strictly in controlled logs and traces. Never include raw exceptions or stack traces in public responses.
 
-## 7. Những dữ liệu tuyệt đối không ghi vào debug log
+## 7. Data that must never enter debug logs
 
-Không ghi trực tiếp:
+Never log directly:
 
-- Password, password reset token hoặc bootstrap password.
-- OTP, TOTP seed, recovery code hoặc provisioning URI.
-- Passkey private key, authenticator private material hoặc raw attestation data nếu không cần thiết.
-- Access token, refresh token, ID token, authorization code hoặc SAML assertion.
-- Session cookie, CSRF token hoặc Authorization header.
-- API key, client secret, database password và cloud credential.
-- Private key, key export material hoặc decrypted secret.
-- Toàn bộ request/response body khi schema có thể chứa dữ liệu xác thực.
+- Passwords, password reset tokens, or bootstrap passwords.
+- OTPs, TOTP seeds, recovery codes, or provisioning URIs.
+- Passkey private keys, authenticator private material, or raw attestation data when unnecessary.
+- Access tokens, refresh tokens, ID tokens, authorization codes, or SAML assertions.
+- Session cookies, CSRF tokens, or `Authorization` headers.
+- API keys, client secrets, database passwords, and cloud credentials.
+- Private keys, key export material, or decrypted secrets.
+- Full request/response bodies whenever schemas can carry authentication data.
 
-Các dữ liệu này có thể xuất hiện trong:
+Such data frequently leaks through:
 
-- Application log và exception message.
-- HTTP access log và reverse proxy.
+- Application logs and exception messages.
+- HTTP access logs and reverse proxies.
 - Distributed trace/span attributes.
-- APM agent và profiler.
-- Heap dump, core dump và crash report.
-- Browser console và client telemetry.
-- CI test output, screenshots và support bundle.
+- APM agents and profilers.
+- Heap dumps, core dumps, and crash reports.
+- Browser consoles and client telemetry.
+- CI test output, screenshots, and support bundles.
 
-Không cho rằng dữ liệu an toàn chỉ vì log ở private network. Log thường có nhiều người và hệ thống có quyền đọc hơn secret manager.
+Never assume logs are safe merely because they reside on a private network. Far more people and systems typically read logs than access secret managers.
 
-## 8. Redaction và data minimization
+## 8. Redaction and data minimization
 
-**Redaction** loại bỏ hoặc thay thế dữ liệu nhạy cảm trước khi ghi. **Data minimization** chỉ thu thập những trường cần thiết cho mục tiêu chẩn đoán.
+**Redaction** strips or masks sensitive data before recording. **Data minimization** collects only fields required for diagnostic objectives.
 
-Ví dụ:
+Example:
 
 ~~~text
 Unsafe:
@@ -170,153 +170,153 @@ Safer:
   request_id = req-91ac
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Dùng allowlist field thay vì ghi object rồi cố redact mọi trường.
-- Dùng opaque reference thay cho raw credential.
-- Mask PII theo policy, ví dụ chỉ giữ phần tối thiểu cần thiết.
-- Không dùng token hash làm nhãn metric hoặc label có cardinality cao.
-- Không đưa email, username, session ID hoặc IP vào metric label nếu không cần.
-- Kiểm tra nested object, exception cause và serialization output.
-- Redact tại source trước khi dữ liệu rời process.
-- Kiểm thử redaction bằng secret canary giả lập.
+- Use field allowlists instead of logging whole objects and trying to scrub fields afterward.
+- Replace raw credentials with opaque references.
+- Mask PII per policy, keeping only minimal needed fragments.
+- Never place token hashes in metric labels or high-cardinality labels.
+- Keep emails, usernames, session IDs, and IPs out of metric labels unless required.
+- Inspect nested objects, exception causes, and serialized outputs.
+- Redact at the source before data leaves the process.
+- Verify redaction using synthetic secret canaries.
 
-Masking một phần không phải lúc nào cũng an toàn. Một email bị che một phần vẫn có thể nhận diện người dùng trong tập dữ liệu nhỏ; chọn pseudonymous ID nếu mục tiêu là correlation.
+Partial masking is not always safe. Even a partially masked email can identify someone in small datasets; use pseudonymous IDs when correlation is the goal.
 
-## 9. Correlation ID thay cho raw credential
+## 9. Correlation IDs instead of raw credentials
 
-Khi request đi qua gateway, authentication service, token service và application API, operator cần ghép các sự kiện lại với nhau.
+As requests cross gateways, authentication services, token services, and application APIs, operators need to link events across hops.
 
-Dùng:
+Use:
 
-- Request ID do gateway/server tạo.
-- Trace ID/span ID từ tracing system.
-- Authentication transaction ID.
-- Session reference nội bộ không dùng để xác thực.
-- Credential ID hoặc key ID không bí mật.
-- Policy decision ID.
-- Provider request ID.
+- Gateway- or server-generated request IDs.
+- Trace IDs/span IDs from tracing systems.
+- Authentication transaction IDs.
+- Internal non-authenticating session references.
+- Non-secret credential IDs or key IDs.
+- Policy decision IDs.
+- Provider request IDs.
 
-Không dùng raw session cookie, bearer token, OTP hoặc authorization code làm correlation key. Không nhận correlation ID từ client như bằng chứng duy nhất; gateway có thể tạo hoặc chuẩn hóa ID và bảo vệ tính duy nhất trong phạm vi cần thiết.
+Never use raw session cookies, bearer tokens, OTPs, or authorization codes as correlation keys. Never trust client-supplied correlation IDs blindly; gateways should generate or normalize IDs and enforce uniqueness where needed.
 
-Correlation ID không nên mang PII hoặc dữ liệu có thể đoán. Với public response, có thể trả request ID để người dùng cung cấp cho support.
+Correlation IDs should contain no PII or guessable patterns. Public responses may return a request ID for users to share with support.
 
-## 10. Debug password authentication
+## 10. Debugging password authentication
 
-Khi password login thất bại, operator thường cần biết bước nào lỗi:
+When password login fails, operators typically need to know which stage rejected the request:
 
 - Request validation.
 - Account lookup.
-- Rate limit hoặc abuse control.
+- Rate limiting or abuse control.
 - Password hash verification.
 - Account status.
 - MFA requirement.
 - Session creation.
 
-Thông tin an toàn có thể ghi:
+Safe information to record:
 
 - Authentication transaction ID.
-- Kết quả từng stage dưới dạng success/denied.
-- Algorithm/profile của password verifier nếu cần điều tra migration.
-- Reason code nội bộ.
+- Per-stage outcome as success/denied.
+- Password verifier algorithm/profile when investigating migrations.
+- Internal reason code.
 - Rate-limit bucket reference.
-- Account pseudonymous reference.
+- Pseudonymous account reference.
 
-Không ghi:
+Never record:
 
-- Password nhập vào.
-- Password hash đầy đủ nếu log không cần và có thể bị dùng để offline cracking.
-- Password reset token.
-- Secret pepper hoặc KMS key.
+- Entered passwords.
+- Full password hashes unless required and controlled, as they enable offline cracking.
+- Password reset tokens.
+- Secret peppers or KMS keys.
 
-Password hash là dữ liệu nhạy cảm. Dù không phải plaintext, việc đưa hash vào log làm tăng bề mặt tấn công và không cần thiết cho hầu hết chẩn đoán.
+Password hashes are sensitive security data. Even without plaintext, logging hashes widens the attack surface and is unnecessary for routine troubleshooting.
 
-## 11. Debug MFA, passkey và recovery
+## 11. Debugging MFA, passkeys, and recovery
 
-### TOTP và push
+### TOTP and push
 
-Có thể ghi factor type, transaction ID, result, time window identifier và reason code. Không ghi OTP hoặc TOTP seed. Với push, không log nội dung bí mật của challenge hoặc mã number-matching nếu mã đó có thể được dùng để hoàn tất approval.
+Record factor type, transaction ID, outcome, time window identifier, and reason code. Never log OTPs or TOTP seeds. For push, never log secret challenge payloads or number-matching codes if those codes can authorize approvals.
 
-### Passkey/WebAuthn
+### Passkeys/WebAuthn
 
-Có thể ghi:
+Safe to log:
 
-- RP ID theo cấu hình.
-- Origin đã chuẩn hóa nếu policy cho phép.
-- Challenge reference, không ghi raw challenge nếu không cần.
-- Credential ID dạng reference/pseudonymous.
-- Result của kiểm tra origin, RP ID hash, signature và user verification.
-- Attestation format/policy result ở mức cần thiết.
+- Configured RP ID.
+- Normalized origin if permitted by policy.
+- Challenge reference rather than raw challenges when unnecessary.
+- Pseudonymous/reference credential IDs.
+- Outcomes of origin, RP ID hash, signature, and user verification checks.
+- Attestation format/policy outcomes at required granularity.
 
-Không ghi private key, raw assertion, toàn bộ clientDataJSON/authenticatorData hoặc attestation object nếu không có nhu cầu pháp lý/kỹ thuật được phê duyệt. Những payload này có thể chứa identifier và dữ liệu thiết bị.
+Never log private keys, raw assertions, or full `clientDataJSON`/`authenticatorData`/attestation objects without an approved legal or engineering requirement. Those payloads carry device identifiers and metadata.
 
 ### Recovery
 
-Ghi recovery purpose, grant reference, trạng thái pending/consumed/expired và decision. Không ghi recovery link, token hoặc code. Không bật debug để in nội dung email/SMS.
+Record recovery purpose, grant reference, `pending`/`consumed`/`expired` state, and policy decision. Never log recovery links, tokens, or codes, and never enable debug flags to print email/SMS bodies.
 
-## 12. Debug token, OAuth/OIDC và SAML
+## 12. Debugging tokens, OAuth/OIDC, and SAML
 
-Các luồng federation thường chứa artifact có giá trị cao:
+Federation flows handle high-value artifacts:
 
-- OAuth authorization code.
-- PKCE verifier.
-- OIDC ID token và access/refresh token.
-- State và nonce.
-- SAML Response/Assertion.
-- Client secret và private signing key.
+- OAuth authorization codes.
+- PKCE verifiers.
+- OIDC ID tokens and access/refresh tokens.
+- `state` and `nonce` values.
+- SAML Responses/Assertions.
+- Client secrets and private signing keys.
 
-Không log raw artifact hoặc bật wire logging ở production để chẩn đoán callback.
+Never log raw artifacts or turn on production wire logging to troubleshoot callbacks.
 
-Thay vào đó, ghi kết quả validation:
+Instead, record validation outcomes:
 
 - Configured issuer matched/mismatched.
 - Audience matched/mismatched.
-- Signature validation result và key ID.
-- Token expired/not-yet-valid.
-- State/nonce transaction reference matched/mismatched.
+- Signature verification outcome and key ID.
+- Token expired / not-yet-valid.
+- `state`/`nonce` transaction reference matched/mismatched.
 - Redirect URI profile matched/mismatched.
 - Scope/consent decision.
-- Correlation ID từ IdP/provider nếu được cung cấp.
+- Correlation ID provided by the IdP/provider.
 
-Nếu cần xem payload trong môi trường test, dùng token và identity giả lập. Không copy production token vào issue tracker hoặc chat.
+To inspect payloads in test environments, use synthetic tokens and identities. Never paste production tokens into issue trackers or chat channels.
 
-## 13. Debug certificate và mTLS
+## 13. Debugging certificates and mTLS
 
-Khi TLS handshake thất bại, log an toàn có thể ghi:
+When TLS handshakes fail, safe logs can include:
 
 - Peer identity reference.
-- Certificate issuer/subject/SAN đã được chuẩn hóa theo policy.
-- Serial number hoặc certificate fingerprint nếu cần correlation.
-- Validity result.
-- Chain validation result.
-- EKU/key usage result.
+- Normalized certificate issuer/subject/SAN per policy.
+- Serial number or certificate fingerprint when needed for correlation.
+- Validity outcome.
+- Chain validation outcome.
+- EKU/key usage outcome.
 - Trust anchor/profile ID.
-- TLS alert category và handshake phase.
+- TLS alert category and handshake phase.
 
-Không export private key để debug. Không ghi nội dung keystore hoặc secret password. Certificate metadata cũng có thể tiết lộ topology và danh tính workload, nên giới hạn quyền đọc và retention.
+Never export private keys for debugging, and never log keystore contents or keystore passwords. Certificate metadata can also expose workload topology and identities, so restrict read access and retention.
 
-## 14. Debug endpoint và management interface
+## 14. Debug endpoints and management interfaces
 
-Các endpoint như health, metrics, info, env, config, heapdump, threaddump và mappings có thể tiết lộ thông tin nhạy cảm.
+Endpoints such as `health`, `metrics`, `info`, `env`, `config`, `heapdump`, `threaddump`, and `mappings` can leak sensitive internals.
 
-Quy tắc:
+Rules:
 
-- Chỉ expose endpoint thực sự cần.
-- Tách management port/network khỏi public application traffic.
-- Yêu cầu authentication và authorization mạnh.
-- Không public endpoint env/config/heapdump.
-- Không trả environment variables hoặc secret references có thể bị khai thác.
-- Giới hạn source network và workload identity.
-- Ghi audit cho mọi lần truy cập.
-- Không dùng endpoint debug có khả năng thay đổi runtime config nếu không có approval.
+- Expose only strictly necessary endpoints.
+- Isolate management ports/networks from public application traffic.
+- Enforce strong authentication and authorization.
+- Never expose `env`, `config`, or `heapdump` publicly.
+- Never return environment variables or exploitable secret references.
+- Restrict source networks and workload identities.
+- Audit every access.
+- Prohibit runtime configuration changes via debug endpoints without explicit approval.
 
-Health endpoint nên trả trạng thái tối thiểu, ví dụ UP/DOWN hoặc readiness status, không trả connection string, dependency host, version chi tiết hoặc stack trace.
+Health endpoints should return minimal status such as `UP`/`DOWN` or readiness, omitting connection strings, dependency hosts, detailed versions, and stack traces.
 
 ### Spring Boot Actuator
 
-Spring Boot Actuator cung cấp nhiều management endpoint. Chỉ expose những endpoint cần thiết qua cấu hình rõ ràng; không mở rộng tất cả endpoint vì tiện debugging.
+Spring Boot Actuator provides numerous management endpoints. Expose only required endpoints via explicit configuration; never enable all endpoints for convenience.
 
-Ví dụ cấu hình giới hạn:
+Restricted configuration example:
 
 ~~~yaml
 management:
@@ -331,156 +331,156 @@ management:
     port: 9091
 ~~~
 
-Đây là ví dụ minh họa. Management port riêng không tự làm endpoint an toàn; cần network policy, authentication/authorization, TLS phù hợp và kiểm tra rằng port không được publish ra internet. Không expose env, configprops, heapdump hoặc threaddump công khai.
+This is an illustrative example. A dedicated management port alone does not secure endpoints; enforce network policies, authentication/authorization, and TLS, and verify the port is never exposed to the internet. Never expose `env`, `configprops`, `heapdump`, or `threaddump` publicly.
 
-## 15. Debug feature flag và cấu hình theo môi trường
+## 15. Debug feature flags and environment-specific configuration
 
-Không nên dùng một boolean global có thể được thay đổi bởi mọi developer hoặc request client.
+Never use a single global boolean editable by any developer or toggled by client requests.
 
-Thiết kế feature flag:
+Feature flag design:
 
-- Mặc định false ở production.
-- Được quản lý bởi control plane có authentication và authorization.
-- Có scope theo service, instance, environment hoặc transaction.
-- Có owner, reason, ticket/incident ID và expiry.
-- Có audit cho enable/disable và người phê duyệt.
-- Không thay đổi log level toàn hệ thống nếu chỉ cần trace một request.
-- Có kill switch để tắt ngay khi phát hiện dữ liệu nhạy cảm.
+- Default to `false` in production.
+- Managed through an authenticated, authorized control plane.
+- Scoped by service, instance, environment, or transaction.
+- Tagged with owner, reason, ticket/incident ID, and expiry.
+- Audited for every enable/disable action and approver.
+- Avoid changing global log levels when tracing a single request suffices.
+- Include a kill switch to disable immediately if sensitive data appears.
 
-Tách cấu hình:
+Configuration separation:
 
-| Môi trường | Debug policy |
+| Environment | Debug policy |
 |---|---|
-| Local development | Có thể bật verbose, dùng dữ liệu giả |
-| Automated test | Có thể bật trace có kiểm soát và fixture giả |
-| Staging | Giới hạn theo quyền, dữ liệu đã mask |
-| Production | Tắt mặc định; bật tạm thời theo incident và scope hẹp |
+| Local development | Verbose logging allowed using synthetic data |
+| Automated testing | Controlled tracing with synthetic fixtures |
+| Staging | Role-restricted with masked data |
+| Production | Disabled by default; enabled briefly per incident with narrow scope |
 
-Không để profile local/dev được kích hoạt nhầm trong production. Kiểm tra profile, environment variable và deployment manifest trong pipeline.
+Never allow local/dev profiles to activate accidentally in production. Validate active profiles, environment variables, and deployment manifests in CI/CD pipelines.
 
-## 16. Debug một request cụ thể
+## 16. Debugging a specific request
 
-Thay vì bật debug toàn service, có thể bật diagnostic sampling cho một transaction:
+Rather than enabling service-wide debug logging, enable scoped diagnostic sampling for a single transaction:
 
-1. Operator tạo incident/change reference.
-2. Chọn service, environment và khoảng thời gian.
-3. Chọn request ID hoặc transaction ID đã biết.
-4. Hệ thống xác minh quyền operator và approval.
-5. Chỉ thu allowlisted fields cho request đó.
-6. Diagnostic context tự hết hạn.
-7. Event bật/tắt và người đọc bundle được audit.
-8. Bundle được lưu ở nơi có quyền truy cập giới hạn.
+1. Operator creates an incident/change reference.
+2. Selects target service, environment, and time window.
+3. Selects a known request ID or transaction ID.
+4. System verifies operator authorization and approval.
+5. Collects only allowlisted fields for that request.
+6. Diagnostic context expires automatically.
+7. Flag changes and bundle reads are audited.
+8. Bundles reside in an access-restricted store.
 
-Không cho client tự gửi header như X-Debug: true rồi server ghi request body. Nếu cần propagation, gateway phải xác minh debug grant và tạo context nội bộ có chữ ký hoặc metadata được bảo vệ.
+Never let clients send headers like `X-Debug: true` to trigger request body logging. If propagation is needed, gateways must verify an authorized debug grant and attach a signed or protected internal context.
 
-## 17. Stack trace và exception handling
+## 17. Stack traces and exception handling
 
-Stack trace hữu ích cho developer nhưng thường không phù hợp với public response.
+Stack traces aid developers yet do not belong in public responses.
 
-Public response nên chứa:
+Public responses should contain:
 
-- Error code ổn định.
-- Thông điệp hướng dẫn ngắn.
+- Stable error code.
+- Short guiding message.
 - Request/correlation ID.
-- HTTP status phù hợp.
+- Appropriate HTTP status.
 
-Internal log có thể chứa:
+Internal logs may contain:
 
 - Exception class.
-- Stack trace nếu policy cho phép.
+- Stack trace if permitted by policy.
 - Component/stage.
 - Sanitized input metadata.
 - Correlation ID.
 - Reason code.
 
-Trước khi ghi exception, cần kiểm tra message và cause chain không chứa URL có token, SQL bind values, credential hoặc request body. Một thư viện có thể đưa secret vào exception message dù application không chủ ý.
+Before logging exceptions, verify that messages and cause chains contain no URLs with tokens, SQL bind values, credentials, or request bodies. Libraries can embed secrets inside exception messages unexpectedly.
 
-Không trả stack trace, SQL statement, file path, hostname nội bộ hoặc dependency version cho client.
+Never return stack traces, SQL statements, file paths, internal hostnames, or dependency versions to clients.
 
-## 18. Diagnostic dump và support bundle
+## 18. Diagnostic dumps and support bundles
 
-Heap dump, core dump, thread dump và support bundle có thể chứa:
+Heap dumps, core dumps, thread dumps, and support bundles can hold:
 
-- Plaintext secret trong memory.
-- Request body và response cache.
-- Token, cookie hoặc authorization header.
-- PII và dữ liệu nghiệp vụ.
-- Environment variable và connection string.
-- Internal hostname, topology và file path.
+- Plaintext secrets in memory.
+- Request bodies and response caches.
+- Tokens, cookies, or `Authorization` headers.
+- PII and business records.
+- Environment variables and connection strings.
+- Internal hostnames, topologies, and file paths.
 
-Trước khi thu thập:
+Before collecting:
 
-1. Xác định câu hỏi chẩn đoán và artifact tối thiểu.
-2. Đánh giá có thể dùng thread dump/metric thay heap dump không.
-3. Xác minh approval và quyền operator.
-4. Ghi vị trí lưu, encryption, owner và expiry.
-5. Hạn chế tải xuống và chia sẻ.
-6. Scan/redact theo công cụ đã được kiểm chứng.
-7. Xóa artifact khi hết mục đích/retention.
+1. Define the diagnostic question and smallest necessary artifact.
+2. Check whether thread dumps or metrics can replace heap dumps.
+3. Verify approval and operator permissions.
+4. Document storage location, encryption, owner, and expiry.
+5. Restrict downloads and sharing.
+6. Scan/redact using vetted tools.
+7. Delete artifacts once purpose/retention ends.
 
-Không gửi heap dump production qua email hoặc issue tracker công khai. Không upload bundle lên dịch vụ bên ngoài chưa được phê duyệt.
+Never email production heap dumps or attach them to public issue trackers. Never upload bundles to unapproved external services.
 
-## 19. Debug mode và privacy
+## 19. Debug mode and privacy
 
-Diagnostic data có thể tạo hồ sơ hành vi người dùng nếu thu thập quá mức:
+Excessive diagnostic collection can build detailed user behavioral profiles:
 
-- Login time và location.
-- IP/device fingerprint.
-- Email, phone và username.
-- Factor enrollment và recovery history.
+- Login timestamps and locations.
+- IP/device fingerprints.
+- Emails, phone numbers, and usernames.
+- Factor enrollment and recovery history.
 - Session activity.
 - Failed authentication patterns.
-- Organization membership.
+- Organization memberships.
 
-Nguyên tắc privacy:
+Privacy principles:
 
-- Xác định mục đích cụ thể trước khi thu thập.
-- Thu thập ít nhất có thể.
-- Pseudonymize subject khi không cần danh tính thật.
-- Giới hạn quyền truy cập theo vai trò.
-- Đặt retention và xóa theo lịch.
-- Ghi audit khi export/read diagnostic data.
-- Không dùng debug telemetry cho mục đích khác nếu chưa có căn cứ và thông báo phù hợp.
-- Tránh metric label có giá trị nhận dạng cá nhân.
+- Define a specific purpose before collecting.
+- Collect the minimum required data.
+- Pseudonymize subjects when real identities are unneeded.
+- Restrict access by role.
+- Enforce retention limits and scheduled deletion.
+- Audit exports and reads of diagnostic data.
+- Never repurpose debug telemetry without valid basis and notice.
+- Avoid personally identifying values in metric labels.
 
-Debug data vẫn là dữ liệu cần bảo vệ. Việc không chứa password không có nghĩa nó vô hại.
+Diagnostic data remains sensitive data. The absence of passwords does not make it harmless.
 
-## 20. Audit việc bật và sử dụng debug
+## 20. Auditing debug activation and usage
 
-Các event cần ghi:
+Events to record:
 
 - Debug flag enabled/disabled.
-- Actor và approver.
+- Actor and approver.
 - Service/environment/scope.
 - Reason/incident reference.
-- Start time và expiry.
-- Log level hoặc diagnostic category đã bật.
+- Start time and expiration.
+- Enabled log level or diagnostic category.
 - Bundle created/downloaded/exported/deleted.
-- Access denied hoặc approval failure.
-- Emergency override và post-review.
+- Access denials or approval failures.
+- Emergency overrides and post-use reviews.
 
-Không ghi secret hoặc nội dung raw diagnostic bundle vào audit. Audit phải nằm ngoài quyền kiểm soát trực tiếp của operator đang bật debug khi có thể.
+Never log secrets or raw diagnostic bundle contents in audits. Keep audit trails outside the direct control of the operator enabling debug whenever possible.
 
-## 21. Incident response khi debug bị bật sai
+## 21. Incident response when debug is misconfigured
 
-Nếu phát hiện debug mode đang bật ngoài policy:
+If debug mode is discovered active outside policy:
 
-1. Xác định service, instance, thời điểm và người bật.
-2. Tắt debug hoặc thu hẹp scope ngay khi có thể.
-3. Xác định loại dữ liệu đã được ghi hoặc expose.
-4. Kiểm tra log, trace, dump, endpoint và support bundle.
-5. Nếu credential có thể đã lộ, revoke/rotate credential liên quan.
-6. Thu hồi diagnostic link hoặc quyền truy cập bundle.
-7. Kiểm tra access log để xác định ai đã đọc/export dữ liệu.
-8. Bảo toàn evidence cần thiết trong kho điều tra an toàn.
-9. Xóa bản sao không cần thiết theo incident/retention policy.
-10. Sửa cấu hình, test guardrail và ghi post-incident review.
+1. Identify affected services, instances, start time, and who enabled it.
+2. Disable debug or narrow its scope immediately.
+3. Determine which data categories were logged or exposed.
+4. Inspect logs, traces, dumps, endpoints, and support bundles.
+5. If credentials may have leaked, revoke/rotate affected credentials.
+6. Revoke diagnostic links or bundle access.
+7. Review access logs to identify who read or exported data.
+8. Preserve required evidence in a secure investigative store.
+9. Purge unneeded copies per incident/retention policy.
+10. Fix configuration, add guardrail tests, and document a post-incident review.
 
-Không chỉ tắt flag rồi kết thúc. Nếu debug đã ghi token hoặc secret, cần xử lý như một credential exposure incident.
+Do not simply flip the flag off and close the ticket. If debug captured tokens or secrets, handle it as a credential exposure incident.
 
-## 22. Java/Spring: cấu hình logging không lộ credential
+## 22. Java/Spring: configuring logging without leaking credentials
 
-Ví dụ dùng profile để kiểm soát log level:
+Example using profiles to control log levels:
 
 ~~~yaml
 logging:
@@ -499,9 +499,9 @@ logging:
     org.springframework.security: DEBUG
 ~~~
 
-Đây là minh họa cho local development. Production deployment phải bảo đảm profile local không được kích hoạt. Với Spring Security, debug log có thể tiết lộ chi tiết filter chain và request context; cần kiểm tra output thực tế của phiên bản framework và app.
+This illustrates local development configuration. Production deployments must guarantee the `local` profile is never activated. With Spring Security, `DEBUG` logs can expose filter chain internals and request context; verify actual output across your framework and application versions.
 
-Không bật DEBUG cho toàn bộ HTTP client/server wire logging trong production vì header/body có thể chứa token và cookie.
+Never enable `DEBUG` globally for HTTP client/server wire logging in production because headers and bodies can contain tokens and cookies.
 
 ### Sanitized diagnostic event
 
@@ -533,7 +533,7 @@ AuthenticationDiagnostic diagnostic(
 }
 ~~~
 
-DTO chỉ chứa metadata allowlisted. Không thêm password, OTP, token, cookie hoặc raw request vào event. Subject reference cần pseudonymous hoặc opaque nếu log không cần nhận diện trực tiếp user.
+This DTO holds only allowlisted metadata. Never add passwords, OTPs, tokens, cookies, or raw requests to events. Subject references should be pseudonymous or opaque when logs do not require direct user identification.
 
 ### Public error response
 
@@ -547,109 +547,109 @@ record ApiError(
 ApiError authenticationFailure(String requestId) {
     return new ApiError(
         "AUTHENTICATION_FAILED",
-        "Không thể xác minh thông tin đăng nhập.",
+        "Unable to verify sign-in credentials.",
         requestId
     );
 }
 ~~~
 
-Internal logs có thể giữ reason code cụ thể theo quyền truy cập; response công khai không phân biệt account tồn tại, password sai hay account bị khóa nếu điều đó tạo account enumeration risk.
+Internal logs retain specific reason codes under access controls; public responses avoid distinguishing existing accounts, wrong passwords, or locked accounts whenever doing so introduces an account enumeration risk.
 
-## 23. Ma trận kiểm thử debug mode
+## 23. Debug-mode test matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Production khởi động mặc định | Debug tắt |
-| Client gửi header yêu cầu debug | Không thay đổi debug configuration |
-| Client thêm query parameter debug | Không thay đổi log level hoặc response detail |
-| Operator không có quyền bật debug | Từ chối và audit |
-| Debug grant hết hạn | Tự động tắt |
-| Debug chỉ cho một request | Không lan sang request khác |
-| Password login thất bại | Không log password hoặc password hash |
-| TOTP thất bại | Không log OTP hoặc seed |
-| WebAuthn thất bại | Không log private material hoặc raw assertion không cần thiết |
-| OAuth callback lỗi | Không log code, state, nonce, token hoặc PKCE verifier |
-| JWT validation thất bại | Chỉ log reason code/metadata allowlisted |
-| TLS/mTLS handshake lỗi | Không export private key hoặc keystore password |
-| HTTP wire logging bật | Secret scanner phát hiện token/cookie; production guard chặn |
-| Exception chứa token trong message | Redaction ngăn token vào log/response |
-| Actuator env/config/heapdump được gọi từ public network | Không expose hoặc bị authorization/network policy chặn |
-| Health endpoint | Chỉ trả trạng thái tối thiểu |
-| Heap dump được yêu cầu | Cần approval, restricted storage, expiry và audit |
-| Diagnostic bundle export | Người tải được xác thực, quyền và mục đích được ghi |
-| Debug flag bị bật ngoài change window | Alert/incident được tạo |
-| Log sink unavailable | Không tự bật verbose mode hoặc âm thầm bỏ audit |
-| Diagnostic data quá hạn | Bị xóa/archive theo retention policy |
-| Debug mode được tắt | Không còn diagnostic scope tồn tại ngoài expiry |
-| Secret canary trong request fixture | Không xuất hiện trong log, trace, metric hoặc bundle |
-| Subject ID đưa vào metric label | Test phát hiện high-cardinality/PII label |
-| Local profile trên production | Deployment guard từ chối |
+| Default production startup | Debug disabled |
+| Client sends debug request header | Debug configuration unchanged |
+| Client adds debug query parameter | Log level and response detail unchanged |
+| Unauthorized operator attempts to enable debug | Denied and audited |
+| Debug grant expires | Automatically disabled |
+| Per-request debug enabled | Does not bleed into other requests |
+| Failed password login | Password and password hash not logged |
+| Failed TOTP | OTP and seed not logged |
+| Failed WebAuthn | Private material and unneeded raw assertions not logged |
+| OAuth callback error | Code, state, nonce, token, and PKCE verifier not logged |
+| Failed JWT validation | Only allowlisted reason codes/metadata logged |
+| TLS/mTLS handshake failure | Private keys and keystore passwords not exported |
+| HTTP wire logging enabled | Secret scanner flags tokens/cookies; production guard blocks |
+| Exception message contains token | Redaction keeps token out of logs/responses |
+| Actuator `env`/`config`/`heapdump` called publicly | Not exposed or blocked by auth/network policy |
+| Health endpoint | Returns minimal status only |
+| Heap dump requested | Requires approval, restricted storage, expiry, and audit |
+| Diagnostic bundle export | Downloader authenticated; permission and purpose audited |
+| Debug flag toggled outside change window | Alert/incident triggered |
+| Log sink unavailable | Never falls back to verbose mode or silently drops audits |
+| Diagnostic data past retention | Deleted/archived per retention policy |
+| Debug mode disabled | No active diagnostic scopes remain past expiry |
+| Secret canary in request fixture | Absent from logs, traces, metrics, and bundles |
+| Subject ID placed in metric label | Test flags high-cardinality/PII label |
+| Local profile in production | Deployment guard rejects |
 
-Kiểm thử cả cấu hình khởi động, runtime feature flag, endpoint management và nội dung telemetry thực tế. Đừng chỉ kiểm tra rằng application trả status 200/401; cần scan log, trace và bundle bằng secret canary giả.
+Test startup configurations, runtime feature flags, management endpoints, and actual telemetry outputs. Do not merely check HTTP 200/401 status codes; scan logs, traces, and bundles using synthetic secret canaries.
 
-## 24. Tình huống phân tích
+## 24. Scenario analysis
 
-### Tình huống A: bật Spring Security DEBUG trong production
+### Scenario A: enabling Spring Security DEBUG in production
 
-Một operator tăng log level để điều tra login failure. Log bắt đầu chứa request detail và thông tin filter chain rộng hơn dự kiến.
+An operator raises the log level to troubleshoot login failures. Logs begin capturing broader request details and filter chain internals than intended.
 
-**Phân tích:** DEBUG có thể tiết lộ context nhạy cảm. Thu hẹp theo component/request, kiểm tra output, redact trước sink, đặt expiry và audit người bật. Không bật HTTP wire logging toàn cục.
+**Analysis:** `DEBUG` exposes sensitive context. Narrow scope to specific components/requests, inspect outputs, redact prior to sinks, set an expiry, and audit the operator. Never enable global HTTP wire logging.
 
-### Tình huống B: stack trace tiết lộ account tồn tại
+### Scenario B: stack trace discloses account existence
 
-Endpoint recovery trả lỗi khác nhau khi email không tồn tại và khi account bị khóa.
+A recovery endpoint returns different errors when an email does not exist versus when the account is locked.
 
-**Phân tích:** Public response tạo account enumeration oracle. Dùng response chung; internal reason code được giữ trong log có kiểm soát.
+**Analysis:** Public responses create an account enumeration oracle. Use uniform generic responses and keep internal reason codes inside controlled logs.
 
-### Tình huống C: support bundle chứa refresh token
+### Scenario C: support bundle contains a refresh token
 
-Nhân viên support thu diagnostic bundle và tải lên ticket để đội khác phân tích. Bundle chứa header Authorization.
+Support staff collect a diagnostic bundle and attach it to a ticket for another team. The bundle contains an `Authorization` header.
 
-**Phân tích:** Xử lý như credential exposure. Thu hồi token/session liên quan, hạn chế quyền ticket, xóa bản sao không cần thiết và sửa allowlist/redaction tại source.
+**Analysis:** Treat as a credential exposure incident. Revoke affected tokens/sessions, restrict ticket access, delete unnecessary copies, and fix allowlists/redaction at the source.
 
-### Tình huống D: actuator env endpoint public
+### Scenario D: public Actuator env endpoint
 
-Ứng dụng expose endpoint env để tiện kiểm tra deployment. Endpoint trả một số biến cấu hình và secret reference.
+An application exposes the `env` endpoint to ease deployment verification, leaking configuration variables and secret references.
 
-**Phân tích:** Management endpoint đã vượt trust boundary. Tắt exposure, giới hạn management network, yêu cầu authorization, audit access và kiểm tra dữ liệu đã bị đọc.
+**Analysis:** The management endpoint crossed a trust boundary. Disable exposure, restrict management networks, enforce authorization, audit accesses, and verify what was read.
 
-### Tình huống E: debug flag được client tự bật
+### Scenario E: client-controlled debug flag
 
-Ứng dụng đọc header X-Debug và bật verbose logging cho request đó.
+An application reads an `X-Debug` header and enables verbose logging for that request.
 
-**Phân tích:** Client không phải authority để thay đổi diagnostic policy. Chỉ trusted control plane cấp debug grant có scope, approval và expiry; gateway xóa header do client gửi.
+**Analysis:** Clients have no authority over diagnostic policy. Only a trusted control plane issues scoped, approved, time-bounded debug grants; gateways must strip client-supplied debug headers.
 
-## 25. Quy trình thiết kế và vận hành
+## 25. Design and operations checklist
 
-Trước khi triển khai debug mode, hãy xác định:
+Before deploying debug capabilities, verify:
 
-1. Câu hỏi chẩn đoán cụ thể là gì và telemetry tối thiểu nào trả lời được?
-2. Debug mặc định có tắt ở production không?
-3. Ai có quyền bật, đọc và export diagnostic data?
-4. Feature flag có scope, owner, reason, approval và expiry không?
-5. Client có thể tác động debug qua header/query/body không?
-6. Error response có chống account enumeration và không lộ stack trace không?
-7. Log/trace có allowlist và redaction ở source không?
-8. Password, OTP, token, cookie, private key và recovery code có bị chặn khỏi telemetry không?
-9. Actuator/management endpoint có được giới hạn network và authorization không?
-10. Heap/thread dump và support bundle được bảo vệ, mã hóa, audit và xóa thế nào?
-11. Correlation ID có đủ cho điều tra mà không dùng raw credential không?
-12. Audit bật/tắt/export debug có nằm ngoài quyền operator không?
-13. Audit/log sink failure có semantics rõ và cảnh báo không?
-14. Có quy trình revoke/rotate credential nếu debug làm lộ secret không?
-15. Có kiểm thử secret canary trên log, trace, metric, dump và bundle không?
+1. What specific diagnostic question is being answered and what minimal telemetry answers it?
+2. Is debug disabled by default in production?
+3. Who is authorized to enable, read, and export diagnostic data?
+4. Do feature flags enforce scope, owner, reason, approval, and expiration?
+5. Can clients influence debug behavior via headers, queries, or request bodies?
+6. Do error responses prevent account enumeration and omit stack traces?
+7. Do logs and traces enforce allowlists and source-level redaction?
+8. Are passwords, OTPs, tokens, cookies, private keys, and recovery codes blocked from telemetry?
+9. Are Actuator/management endpoints protected by network isolation and authorization?
+10. How are heap/thread dumps and support bundles protected, encrypted, audited, and deleted?
+11. Do correlation IDs support investigation without relying on raw credentials?
+12. Are debug enable/disable/export audit logs isolated from operator tampering?
+13. Do audit/log sink failures have clear semantics and alerting?
+14. Is there a credential revocation/rotation playbook if debug exposes secrets?
+15. Are secret canaries tested across logs, traces, metrics, dumps, and bundles?
 
-## 26. Ghi nhớ trọng tâm
+## 26. Key takeaways
 
-- **Debug mode là một quyền nhạy cảm.** Mặc định tắt ở production và chỉ bật theo scope, approval, owner và expiry.
-- **Debug không phải quyền ghi mọi dữ liệu.** Thu thập theo allowlist và data minimization.
-- **Không ghi credential vào log.** Password, OTP, token, cookie, recovery code và private key phải được loại khỏi telemetry.
-- **Public error và internal reason phải tách biệt.** Không để error response trở thành công cụ dò account hoặc cấu hình nội bộ.
-- **Correlation ID thay raw token.** Điều tra qua request/trace/transaction reference an toàn.
-- **Actuator, heap dump và support bundle là bề mặt nhạy cảm.** Giới hạn network, authorization, export và retention.
-- **Debug flag không do client điều khiển.** Dùng trusted control plane và audit mọi thay đổi.
-- **Audit debug cũng cần bảo vệ integrity.** Người bật debug không nên tự xóa bằng chứng.
-- **Nếu secret có thể đã lộ, xử lý như credential incident.** Revoke/rotate và điều tra bản sao dữ liệu.
-- **Kiểm thử nội dung telemetry thực tế.** Secret canary giúp phát hiện dữ liệu nhạy cảm bị ghi ngoài dự kiến.
+- **Debug mode is a sensitive privilege.** Keep it disabled by default in production and enable it only with explicit scope, approval, owner, and expiration.
+- **Debugging is not permission to log everything.** Collect strictly via allowlists and data minimization.
+- **Never log credentials.** Passwords, OTPs, tokens, cookies, recovery codes, and private keys must be excluded from telemetry.
+- **Separate public errors from internal reasons.** Never turn error responses into account or configuration enumeration tools.
+- **Replace raw tokens with correlation IDs.** Investigate using safe request, trace, and transaction references.
+- **Actuators, heap dumps, and support bundles are sensitive surfaces.** Restrict network access, authorization, exports, and retention.
+- **Clients must never control debug flags.** Use a trusted control plane and audit every change.
+- **Protect debug audit integrity.** Operators enabling debug should not be able to erase evidence.
+- **If secrets may have leaked, treat it as a credential incident.** Revoke/rotate credentials and track down copied data.
+- **Test actual telemetry outputs.** Secret canaries catch unexpected sensitive data leakage.
 
-Debug mode an toàn cho phép đội vận hành hiểu lỗi xác thực mà không biến log, trace, endpoint quản trị hoặc support bundle thành đường rò credential. Giới hạn quyền bật, thu thập tối thiểu, redaction tại nguồn, audit độc lập và tự động tắt giúp cân bằng khả năng chẩn đoán với bảo vệ danh tính và quyền riêng tư.
+Safe debug mode lets operations teams diagnose authentication failures without turning logs, traces, management endpoints, or support bundles into credential leak paths. Restricted activation privileges, minimal collection, source redaction, independent auditing, and automatic expiration balance diagnosability with identity and privacy protection.

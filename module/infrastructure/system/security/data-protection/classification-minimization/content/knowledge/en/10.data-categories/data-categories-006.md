@@ -1,361 +1,361 @@
-# Location data: phân loại và tối thiểu hóa dữ liệu vị trí
+# Location data: Classifying and Minimizing Location Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện **location data** (dữ liệu vị trí) ở nhiều dạng: địa chỉ, tọa độ, ô lưới/khu vực, dấu hiệu mạng, vị trí suy ra và lịch sử di chuyển.
-2. Phân biệt **vị trí chính xác**, **vị trí gần đúng**, **vị trí ngữ nghĩa**, **dữ liệu vị trí theo thời gian** và **tập vị trí dẫn xuất**, thay vì coi mọi trường có tên latitude/longitude là như nhau.
-3. Giải thích tác động bảo mật và quyền riêng tư của dữ liệu vị trí, nhất là khả năng suy luận nơi ở, nơi làm việc, thói quen và tái nhận diện khi kết hợp nguồn.
-4. Xác định dữ liệu vị trí **thực sự cần thiết cho từng mục đích**, giới hạn độ chính xác, tần suất thu, khoảng thời gian, số bản ghi và bên nhận.
-5. Thiết kế **classification, labeling, quyền truy cập, masking/coarsening, sharing, retention, xóa** cho vị trí trong API, database, event, log, backup và môi trường kiểm thử.
-6. Kiểm thử các yêu cầu bảo vệ bằng tình huống giao hàng, tìm điểm nhận, báo cáo theo vùng và ứng dụng sử dụng vị trí trên thiết bị.
+1. Identify **location data** in many forms: addresses, coordinates, grid cells/areas, network signals, inferred locations, and movement histories.
+2. Distinguish **precise location**, **approximate location**, **semantic location**, **temporal location series**, and **derived location sets**, rather than treating every latitude/longitude field identically.
+3. Explain the security and privacy impact of location data, especially the ability to infer home, workplace, routines, and re-identify individuals by combining sources.
+4. Determine the location data **genuinely needed for each purpose**, limiting precision, collection frequency, timeframe, record volume, and recipients.
+5. Design **classification, labeling, access control, masking/coarsening, sharing, retention, and deletion** for location data across APIs, databases, events, logs, backups, and test environments.
+6. Test protection requirements using delivery, nearest-pickup-point lookup, regional reporting, and device-based location usage scenarios.
 
-> **Nguyên tắc:** Hệ thống không nên thu tọa độ GPS chính xác và lịch sử liên tục chỉ vì chức năng nào đó “cần biết vị trí”. Trước tiên phải xác định **đầu ra cần mức vị trí nào, vào thời điểm nào và cho ai**.
+> **Principle:** Systems should not collect precise GPS coordinates and continuous history simply because a feature "needs to know location." First define **what level of location the output needs, when, and for whom**.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, Location data thuộc nhóm **Nhóm dữ liệu**. Đây là loại dữ liệu cần đặc biệt chú ý khi kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng, chia sẻ, masking, giới hạn thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, Location data belongs to **Data Categories**. It requires careful attention during inventorying, sensitivity labeling, purpose definition, sharing, masking, collection limits, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle.
 
-## 1. Location data là gì?
+## 1. What is location data?
 
-**Location data** là thông tin mô tả hoặc cho phép suy ra **vị trí của người, thiết bị, phương tiện, đơn hàng, tài sản hoặc một sự kiện** trong không gian, thường đi kèm thời điểm và mức độ chính xác.
+**Location data** is information that describes or enables inferring **the spatial position of a person, device, vehicle, order, asset, or event**, typically accompanied by a timestamp and accuracy level.
 
-Dữ liệu vị trí không chỉ có kinh độ/vĩ độ. Địa chỉ giao hàng, mã vùng, kết quả tra cứu điểm nhận gần nhất, tín hiệu mạng hoặc chuỗi điểm theo thời gian đều có thể chứa hoặc cho phép suy ra vị trí.
+Location data is not limited to latitude and longitude. Delivery addresses, area codes, nearest-pickup lookup results, network signals, or timestamped point sequences can all contain or reveal location.
 
-### 1.1. Các dạng dữ liệu thường gặp
+### 1.1. Common Forms of Location Data
 
-| Dạng | Ví dụ | Độ chi tiết và rủi ro cần xem |
+| Form | Examples | Granularity and Risks to Evaluate |
 |---|---|---|
-| **Địa chỉ dạng văn bản** | Số nhà, đường, phường, thành phố | Có thể chỉ ra nơi ở hoặc nơi cần giao hàng |
-| **Tọa độ địa lý** | Latitude, longitude | Độ nhạy phụ thuộc độ chính xác, thời điểm và khả năng gắn với người |
-| **Khu vực hành chính** | Tỉnh, thành phố, quận/huyện | Ít chi tiết hơn, nhưng vùng hiếm vẫn có thể gợi ý người |
-| **Ô lưới/địa chỉ không gian** | Grid cell, geohash, mã vùng | Không mặc nhiên vô danh; độ phân giải và dữ liệu khác ảnh hưởng rủi ro |
-| **Vị trí dựa trên mạng** | IP, Wi-Fi, cell tower, tín hiệu Bluetooth | Vị trí suy ra có độ tin cậy khác nhau; có thể theo dõi thiết bị |
-| **Vị trí ngữ nghĩa** | “Nhà”, “nơi làm việc”, “điểm đón” | Có thể nhạy cảm dù không chứa tọa độ chính xác |
-| **Dấu vết di chuyển** | Các vị trí theo từng phút | Có thể hé lộ lịch trình, thói quen, mối liên hệ hoặc địa điểm nhạy cảm |
-| **Vị trí suy luận** | “Thường ở khu vực X vào ban đêm” | Là dữ liệu dẫn xuất, có thể rất nhạy cảm |
-| **Vị trí của tài sản/đơn** | Địa điểm giao kiện, xe đang ở đâu | Nếu liên kết với người nhận/nhân viên vẫn có tác động cá nhân |
-| **Báo cáo theo vùng** | Số đơn mỗi quận và tuần | Có thể ít rủi ro hơn, cần xem nhóm nhỏ và khả năng nối nguồn |
+| **Textual address** | Street number, street, ward, city | Can pinpoint residence or delivery destination |
+| **Geographic coordinates** | Latitude, longitude | Sensitivity depends on precision, timestamp, and linkage to a person |
+| **Administrative area** | Province, city, district | Less granular, though rare areas can still hint at individuals |
+| **Spatial grid/code** | Grid cell, geohash, zone code | Not inherently anonymous; resolution and auxiliary data affect risk |
+| **Network-based location** | IP, Wi-Fi, cell tower, Bluetooth signals | Inferred location varies in reliability; can track devices |
+| **Semantic location** | "Home," "workplace," "pickup point" | Can be sensitive even without exact coordinates |
+| **Movement trails** | Minute-by-minute locations | Can expose schedules, habits, relationships, or sensitive places |
+| **Inferred location** | "Usually in area X at night" | Derived data that can be highly sensitive |
+| **Asset/order location** | Delivery drop-off spot, current vehicle position | Still carries personal impact if linked to recipients or staff |
+| **Regional reports** | Order counts per district and week | Lower risk potential; examine small groups and source joins |
 
-Tên kỹ thuật không đủ để kết luận một dữ liệu có phải **dữ liệu cá nhân** theo quy định áp dụng hay không. Cần xét khả năng xác định hoặc liên kết tới cá nhân, bối cảnh và định nghĩa của khuôn khổ áp dụng.
+Technical field names alone cannot determine whether data is **personal data** under applicable rules. Evaluate identifiability or linkability to an individual, context, and definitions in the applicable framework.
 
-### 1.2. Một điểm vị trí không phải toàn bộ bối cảnh
+### 1.2. A Single Point Is Not the Whole Context
 
-Một bản ghi có thể gồm:
+A location record may contain:
 
-| Thành phần | Ví dụ kỹ thuật | Vai trò và lưu ý |
+| Component | Technical Example | Role and Considerations |
 |---|---|---|
-| Vị trí | latitude, longitude hoặc administrative_area | Mô tả không gian, có thể chính xác hoặc gần đúng |
-| Thời gian | observed_at | Gắn vị trí với một thời điểm, giúp suy ra di chuyển |
-| Độ chính xác | accuracy_meters | Sai số ước lượng của nguồn; không đồng nghĩa cam kết vị trí thực trong bán kính tuyệt đối |
-| Nguồn | GPS, network, user-entered, derived | Quyết định cách diễn giải và độ tin cậy |
-| Định danh liên kết | device_id, account_id, order_id | Có thể biến điểm vị trí thành lịch sử gắn với người |
-| Mục đích | delivery, nearby_search, analytics | Cơ sở để đánh giá tính cần thiết |
-| Thời hạn | expires_at, retention_policy_id | Kiểm soát dữ liệu còn tồn tại khi nào |
-| Quyền truy cập | purpose/recipient/operation | Hạn chế ai thấy và dùng đến mức nào |
+| Position | `latitude`, `longitude`, or `administrative_area` | Spatial description, either precise or approximate |
+| Time | `observed_at` | Binds location to a timestamp, enabling movement inference |
+| Accuracy | `accuracy_meters` | Estimated error from the source; does not guarantee true location falls strictly inside the radius |
+| Source | GPS, network, user-entered, derived | Determines interpretation and reliability |
+| Linkage identifier | `device_id`, `account_id`, `order_id` | Can turn isolated points into personal history |
+| Purpose | `delivery`, `nearby_search`, `analytics` | Basis for assessing necessity |
+| Lifespan | `expires_at`, `retention_policy_id` | Governs how long data persists |
+| Access rights | `purpose`/`recipient`/`operation` | Limits who sees it and at what granularity |
 
-**Độ chính xác kỹ thuật** và **độ nhạy riêng tư** không giống nhau. Một vị trí gần đúng có thể trở nên nhạy cảm nếu được thu hàng trăm lần mỗi ngày và liên kết với cùng một người.
+**Technical accuracy** and **privacy sensitivity** are not the same. An approximate location can become sensitive if collected hundreds of times per day and linked to the same person.
 
-## 2. Tại sao dữ liệu vị trí cần được đánh giá riêng?
+## 2. Why Does Location Data Require Separate Evaluation?
 
-Dữ liệu vị trí có thể tiết lộ nhiều hơn câu trả lời “ở đâu?”. Khi có thời điểm, chuỗi sự kiện và khả năng liên kết, nó có thể dẫn tới các suy luận ngoài mục đích đã đề xuất.
+Location data can reveal far more than the answer to "where?" Combined with timestamps, event sequences, and linkage paths, it enables inferences far beyond the stated purpose.
 
-### 2.1. Rủi ro từ vị trí đơn lẻ
+### 2.1. Risks from a Single Location
 
-Một tọa độ hoặc địa chỉ có thể gắn với nơi ở, điểm nhận hàng hoặc vị trí hiện tại. Nếu được đưa cho người không có nhiệm vụ, người nhận có thể:
+A coordinate or address can tie to a home, delivery point, or live presence. If given to someone without a business need, the recipient can:
 
-- Xác định nơi cư trú hoặc nơi đang có mặt.
-- Liên hệ thông tin đó với bản ghi khác để nhận diện người.
-- Tiếp cận dữ liệu về một địa điểm riêng tư mà người liên quan không dự kiến chia sẻ.
-- Sử dụng dữ liệu ngoài mục đích: quảng cáo, theo dõi, quấy rối hoặc hành động khác.
+- Identify where someone lives or currently is.
+- Correlate that information with other records to identify a person.
+- Access information about a private place the subject did not expect to share.
+- Use the data out of scope: advertising, tracking, harassment, or other actions.
 
-Không phải mọi tọa độ đều nhạy cảm như nhau: vị trí của một kho công khai có thể ít ảnh hưởng cá nhân hơn vị trí một người đang cần được bảo vệ. **Ngữ cảnh quyết định mức độ.**
+Not all coordinates share equal sensitivity: a public warehouse's coordinates carry far less personal impact than the location of someone needing special protection. **Context determines severity.**
 
-### 2.2. Rủi ro từ nhiều điểm theo thời gian
+### 2.2. Risks from Multiple Points Over Time
 
-Một chuỗi vị trí có thể cho thấy:
+A sequence of locations can reveal:
 
-1. Khu vực thường xuất hiện vào buổi tối, có thể gợi ý nơi ở.
-2. Địa điểm thường tới trong giờ làm việc, có thể gợi ý nơi làm.
-3. Lịch di chuyển, thói quen, khoảng thời gian vắng nhà.
-4. Các địa điểm ghé thăm và mối liên hệ có thể suy ra từ chúng.
-5. Khả năng đối chiếu với dữ liệu công khai hoặc dữ liệu của nhà cung cấp khác.
+1. Areas frequently visited at night, hinting at a home.
+2. Locations frequented during business hours, hinting at a workplace.
+3. Travel schedules, routines, and periods away from home.
+4. Visited venues and relationships inferable from them.
+5. Correlation potential against public records or external provider datasets.
 
-Điều này không có nghĩa mọi suy luận đều chính xác. **Sai lệch suy luận** cũng gây tác động: một hệ thống có thể đưa ra kết luận không đúng về một người và dùng kết luận đó để quyết định hoặc phân loại họ.
+This does not mean every inference is accurate. **Erroneous inferences** also cause impact: systems may draw false conclusions about a person and use them to make decisions or classify them.
 
-### 2.3. Kết hợp nguồn làm tăng khả năng tái nhận diện
+### 2.3. Combining Sources Increases Re-identification Risk
 
-Giả sử tập dữ liệu A chỉ chứa vị trí theo thời gian và một mã giả danh, trong khi tập B chứa sự kiện đơn hàng và thời gian giao. Khi ghép hai tập, tổ chức có thể liên kết mã giả danh với khách hàng cụ thể.
+Suppose dataset A contains only timestamped locations and a pseudonym, while dataset B holds order events and delivery times. Joining both allows the organization to link the pseudonym to a specific customer.
 
-Vì vậy:
+Therefore:
 
-- Bỏ tên và email **không tự khiến quỹ đạo di chuyển trở nên vô danh**.
-- Dùng mã thiết bị hoặc mã giả danh vẫn cần đánh giá khả năng liên kết.
-- Tọa độ đã làm tròn vẫn có thể tiết lộ khu vực riêng tư qua nhiều mẫu.
-- Thống kê nhóm nhỏ hoặc nhóm có mẫu di chuyển hiếm có thể làm lộ cá nhân.
+- Stripping names and emails **does not automatically make movement trajectories anonymous**.
+- Using device IDs or pseudonyms still requires evaluating linkability.
+- Rounded coordinates can still reveal private zones across multiple samples.
+- Small-group statistics or rare movement patterns can expose individuals.
 
-Các biện pháp giảm nhận diện phải được đánh giá trên **cả tập dữ liệu và bối cảnh người nhận**, không chỉ trên từng cột riêng lẻ.
+De-identification measures must be evaluated across **the entire dataset and recipient context**, not column by column in isolation.
 
-## 3. Phân loại Location data theo bối cảnh
+## 3. Contextual Classification of Location Data
 
-**Location data** là một **data category**. Nó không phải một mức phân loại thống nhất áp dụng cho mọi hệ thống.
+**Location data** is a **data category**. It is not a uniform classification level across all systems.
 
-Một tổ chức có thể dùng taxonomy minh họa như PUBLIC, INTERNAL, CONFIDENTIAL và HIGHLY_SENSITIVE/RESTRICTED. Tên và số mức do chính sách của tổ chức xác định; không phải chuẩn pháp lý bắt buộc.
+An organization may use an illustrative taxonomy such as PUBLIC, INTERNAL, CONFIDENTIAL, and HIGHLY_SENSITIVE/RESTRICTED. Names and tiers depend on organizational policy, not a mandatory legal standard.
 
-### 3.1. Ví dụ đánh giá mức độ
+### 3.1. Illustrative Assessment Examples
 
-| Tài sản dữ liệu | Phân loại cần cân nhắc | Căn cứ đánh giá |
+| Data Asset | Classification to Consider | Assessment Rationale |
 |---|---|---|
-| Tọa độ một địa điểm bán hàng đã công bố | Có thể PUBLIC sau phê duyệt | Địa điểm kinh doanh, không chứa dữ liệu cá nhân ngoài dự kiến |
-| Báo cáo số lượt giao theo thành phố | Có thể INTERNAL hoặc mức phù hợp | Có thể chứa thông tin kinh doanh; xem nhóm nhỏ |
-| Địa chỉ giao hàng gắn mã đơn và người nhận | Thường CONFIDENTIAL hoặc cao hơn theo bối cảnh | Có khả năng nhận diện nơi ở và kênh giao nhận |
-| Vị trí hiện tại của nhân viên đang làm nhiệm vụ | Cần đánh giá mức bảo vệ cao theo tác động | Có thể tạo khả năng theo dõi cá nhân, nhất là khi chia sẻ rộng |
-| Lịch sử GPS chi tiết của một người qua nhiều tháng | Có thể HIGHLY_SENSITIVE theo taxonomy và rủi ro | Cho phép suy luận thói quen và địa điểm riêng tư |
-| Vị trí người thuộc chương trình bảo vệ đặc thù | Có thể yêu cầu mức bảo vệ rất cao | Tiết lộ có thể dẫn tới hậu quả an toàn nghiêm trọng |
-| Mã vùng đơn hàng không có định danh trong một tập tổng hợp đủ lớn | Đánh giá lại theo dữ liệu dẫn xuất | Xem rủi ro liên kết với các nguồn khác |
-| Địa chỉ IP đơn lẻ trong log | Tùy bối cảnh, dữ liệu đi kèm và quy định áp dụng | Vị trí suy ra có thể không chính xác, nhưng có khả năng liên kết |
+| Coordinates of a published retail store | Can be PUBLIC after approval | Business venue; contains no unexpected personal data |
+| Report of delivery counts by city | Can be INTERNAL or appropriate tier | May contain business info; check small groups |
+| Delivery address tied to order ID and recipient | Typically CONFIDENTIAL or higher by context | Identifies residence and delivery channel |
+| Live location of on-duty staff | Assess high protection by impact | Enables individual tracking, especially if widely shared |
+| Detailed multi-month GPS history of a person | Can be HIGHLY_SENSITIVE per taxonomy and risk | Allows inferring habits and private places |
+| Location of person under special protection | May require very high protection | Disclosure could cause severe safety consequences |
+| Order zone codes without IDs in a large aggregate set | Re-evaluate for derived data | Check linkage risk against other sources |
+| Single IP address in logs | Depends on context, co-occurring data, and rules | Inferred location may be imprecise, yet remains linkable |
 
-Không dùng quy tắc **“GPS = RESTRICTED, thành phố = PUBLIC”** cho mọi trường hợp. Một cột thành phố vẫn có thể nhạy cảm nếu thuộc hồ sơ cá nhân đặc thù hoặc kết hợp với nhóm rất nhỏ.
+Avoid blanket rules like **"GPS = RESTRICTED, city = PUBLIC"** for every case. A city column can still be sensitive if tied to a special profile or combined with a tiny group.
 
-### 3.2. Classification khác data necessity
+### 3.2. Classification Differs from Data Necessity
 
-Giả sử báo cáo chỉ cần số đơn theo quận. Địa chỉ chính xác vẫn có thể được bảo vệ ở mức CONFIDENTIAL trong hệ thống giao hàng, nhưng đối với báo cáo:
+Suppose a report only needs order counts by district. Exact addresses remain protected as CONFIDENTIAL in the delivery system, whereas for the report:
 
-- Địa chỉ bản rõ: **NOT_NECESSARY** tại đầu ra.
-- Mã quận hoặc vùng suy ra: **REQUIRED/CONDITIONAL** tùy câu hỏi báo cáo.
-- Tập tổng hợp đã đánh giá: có thể có **classification riêng**, phụ thuộc rủi ro và nội dung.
+- Plaintext address: **NOT_NECESSARY** at the output.
+- District code or derived zone: **REQUIRED/CONDITIONAL** depending on reporting needs.
+- Evaluated aggregate set: may carry its **own classification**, depending on risk and content.
 
-Mức nhạy cảm cho biết **bảo vệ như thế nào**; necessity cho biết **có cần xử lý không**. Một trường ít nhạy cảm vẫn phải bị loại khỏi luồng nếu không cần.
+Sensitivity indicates **how to protect**; necessity indicates **whether processing is needed**. Even low-sensitivity fields must be excluded from a flow if unnecessary.
 
-### 3.3. Classification khi dữ liệu biến đổi
+### 3.3. Classification When Data Transforms
 
-Ví dụ pipeline: địa chỉ giao → mã vùng → số đơn theo vùng/tuần.
+Example pipeline: shipping address -> zone code -> weekly orders by zone.
 
-- **Địa chỉ nguồn:** giữ classification theo rủi ro định danh và mục đích giao.
-- **Mã vùng gắn từng order_id:** vẫn có khả năng nối về cá nhân, không tự trở thành PUBLIC.
-- **Số liệu tổng hợp theo vùng:** có thể giảm rủi ro nhưng cần xem kích thước nhóm, dữ liệu hiếm, khả năng ghép nguồn và điều kiện công bố.
+- **Source address:** retains classification based on identification risk and delivery purpose.
+- **Zone code tied to each `order_id`:** remains linkable back to an individual; does not automatically become PUBLIC.
+- **Regional aggregate metrics:** can reduce risk, yet requires checking group sizes, rare entries, external joins, and release rules.
 
-Nhãn của dữ liệu dẫn xuất phải có **review**, không tự động hạ vì đã chạy một hàm geohash, rounding hoặc aggregation.
+Labels on derived data require **review**, never automatic downgrading merely because a geohash, rounding, or aggregation function ran.
 
-## 4. Mục đích xử lý quyết định loại vị trí thực sự cần
+## 4. Processing Purpose Determines What Location Is Truly Needed
 
-Câu hỏi quan trọng nhất khi đề xuất thu vị trí là:
+The most important question when proposing location collection is:
 
-> **Tính năng cần trả lời câu hỏi “ở đâu” ở mức nào, cho ai, trong khoảng thời gian nào?**
+> **What granularity of "where" does the feature need to answer, for whom, and over what timeframe?**
 
-### 4.1. Ma trận necessity theo mục đích
+### 4.1. Purpose-Based Necessity Matrix
 
-| Mục đích | Đầu ra cần đạt | Dữ liệu vị trí có thể cần | Dữ liệu thường không cần |
+| Purpose | Desired Output | Location Data Potentially Needed | Data Typically Unnecessary |
 |---|---|---|---|
-| **Giao đơn vật lý** | Chuyển hàng tới địa điểm nhận được chọn | Địa chỉ nhận đủ chi tiết; có thể cần vị trí điểm giao theo lựa chọn | GPS liên tục của thiết bị khách, lịch sử di chuyển |
-| **Tìm điểm nhận hàng gần nhất** | Danh sách điểm nhận trong bán kính phù hợp | Vị trí hiện tại hoặc địa điểm do khách nhập, chỉ trong phiên tìm kiếm | Lưu lịch sử vị trí dài hạn, theo dõi nền |
-| **Tra cứu thời tiết khu vực** | Dự báo cho vùng người dùng chọn | Thành phố/khu vực hoặc vị trí gần đúng | Địa chỉ nhà và định danh người dùng nếu không cần |
-| **Đề xuất tuyến giao** | Tuyến hợp lý cho điểm giao của đơn đang xử lý | Các điểm giao và dữ liệu giao thông cần thiết | Theo dõi GPS khách hàng ngoài đơn |
-| **Theo dõi phương tiện đang giao** | Trạng thái di chuyển trong ca đã xác định | Vị trí xe/tác vụ trong khoảng thời gian giao | Vị trí cá nhân ngoài ca hoặc lịch sử vô thời hạn |
-| **Báo cáo số đơn theo vùng** | Số lượng theo vùng và kỳ | Mã vùng, kỳ, số đơn đã tổng hợp | Địa chỉ và quỹ đạo gắn từng người ở đầu ra |
-| **Chống gian lận** | Phát hiện dấu hiệu bất thường được xác định | Có thể cần chỉ báo vị trí/địa bàn trong một phạm vi và điều kiện cụ thể | Thu vị trí chính xác liên tục của mọi người theo mặc định |
-| **Tiếp thị dựa trên vị trí** | Tiếp cận đối tượng theo tiêu chí được xác định | Cần đánh giá mục đích, điều kiện xử lý và dữ liệu tối thiểu | Tự dùng dữ liệu giao hàng cho chiến dịch mà chưa đánh giá |
-| **Điều phối hỗ trợ khẩn cấp** | Tìm trường hợp cần hỗ trợ thuộc phạm vi nhiệm vụ | Có thể cần vị trí chính xác theo điều kiện được phép | Chia sẻ danh sách mọi vị trí với mọi người nhận |
+| **Physical delivery** | Deliver parcel to chosen destination | Detailed delivery address; pickup coordinates if chosen | Continuous customer device GPS, movement history |
+| **Find nearest pickup points** | List of pickup spots within radius | Current position or user-entered area, within search session only | Long-term location history, background tracking |
+| **Regional weather lookup** | Forecast for user's chosen area | City/region or approximate location | Home address and user identity if unneeded |
+| **Delivery route planning** | Optimal route for active order stops | Order stop locations and required traffic data | Tracking customer GPS outside orders |
+| **Active delivery vehicle tracking** | Movement status during assigned shift | Vehicle/task location during delivery window | Off-shift personal location or indefinite history |
+| **Regional order reporting** | Counts by zone and period | Zone code, period, aggregated counts | Per-person addresses and trajectories in output |
+| **Fraud prevention** | Detecting defined anomalous signals | May need location/region indicators within narrow scope and rules | Collecting exact continuous location from everyone by default |
+| **Location-based marketing** | Reaching audiences matching criteria | Must assess purpose, legal conditions, and minimal data | Reusing delivery addresses for campaigns without assessment |
+| **Emergency response coordination** | Locating individuals needing task-scoped help | May need exact location under permitted conditions | Sharing all location lists with all recipients |
 
-Bảng trình bày **hướng đánh giá**, không mặc định cho phép xử lý theo bất cứ khuôn khổ pháp lý nào. Một mục đích hợp lý về nghiệp vụ vẫn cần kiểm tra điều kiện được xử lý và bảo vệ tương ứng.
+This table shows **evaluation direction**, not blanket permission under any legal regime. Even a valid business purpose requires verifying processing conditions and protections.
 
-### 4.2. Vị trí chính xác là một yêu cầu cần chứng minh
+### 4.2. Precise Location Must Be Justified
 
-Nếu một ứng dụng chỉ cần hiển thị thời tiết của thành phố, việc yêu cầu tọa độ chính xác tới từng mét và duy trì theo dõi nền thường vượt nhu cầu đã nêu.
+If an app only displays city weather, requesting meter-level coordinates and background tracking typically exceeds stated needs.
 
-Giải pháp có thể là:
+Solutions include:
 
-- Cho người dùng **nhập tên thành phố**.
-- Chỉ xin **vị trí gần đúng** trong phiên, nếu cần hỗ trợ tìm nhanh.
-- Chuyển đổi tọa độ sang khu vực ở vùng xử lý được kiểm soát rồi giảm dữ liệu gốc.
-- Không lưu lịch sử nếu chức năng không cần.
+- Letting users **enter a city name**.
+- Requesting **approximate location** only during the session if quick lookup is helpful.
+- Translating coordinates into a region inside a controlled processing zone, then discarding the raw source.
+- Storing no history when the feature does not need it.
 
-Nếu một tính năng thực sự cần vị trí chính xác, vẫn phải giới hạn **khi nào được thu**, **ai được thấy**, **được truyền tới đâu** và **giữ đến khi nào**.
+If a feature genuinely needs precise location, restrict **when it is collected**, **who can see it**, **where it is sent**, and **how long it is kept**.
 
-## 5. Thu thập vị trí: chủ động, ngữ cảnh và chỉ khi cần
+## 5. Collecting Location: Intentional, Contextual, and Only When Needed
 
-### 5.1. Thu trực tiếp từ người dùng
+### 5.1. Direct User Input
 
-Địa chỉ do người dùng nhập có thể là nguồn phù hợp cho giao hàng. Nhưng cần:
+User-entered addresses can be appropriate for delivery. Still:
 
-- Chỉ yêu cầu địa chỉ khi **fulfillment_method** cần địa điểm giao.
-- Cho chọn điểm nhận hoặc cách thức khác khi nghiệp vụ cho phép.
-- Tránh tự gợi ý hoặc ghi giữ địa chỉ chi tiết ngoài mục đích đã nêu.
-- Hạn chế trường ghi chú tự do vì có thể chứa thông tin nhạy cảm không dự kiến.
-- Xem có cần lưu địa chỉ mặc định cho lần sau hay chỉ dùng trong đơn hiện tại.
+- Require an address only when `fulfillment_method` needs a delivery destination.
+- Offer pickup points or alternatives where business logic allows.
+- Avoid auto-suggesting or retaining detailed addresses beyond stated purposes.
+- Constrain free-text note fields that can hold unexpected sensitive details.
+- Evaluate whether a default address needs saving for reuse or only for the current order.
 
-Một người dùng chọn địa chỉ giao hàng **không mặc nhiên đồng ý** cho hệ thống thu vị trí thiết bị liên tục.
+A user entering a shipping address **does not imply consent** for continuous device location tracking.
 
-### 5.2. Thu từ cảm biến hoặc hệ điều hành
+### 5.2. Collecting from Sensors or OS APIs
 
-Một ứng dụng di động có thể lấy vị trí từ API của hệ điều hành theo quyền và cấu hình người dùng. Cần phân biệt:
+Mobile apps can read location from OS APIs per user permissions and settings. Distinguish:
 
-- **Permission của hệ điều hành/trình duyệt:** khả năng kỹ thuật để ứng dụng truy cập vị trí.
-- **Purpose/điều kiện xử lý:** cơ sở và phạm vi sử dụng dữ liệu sau khi ứng dụng có được nó.
-- **Policy của tổ chức:** ai được nhận, dùng, lưu, xuất và xóa dữ liệu.
+- **OS/browser permission:** technical capability for the app to access location.
+- **Purpose/processing conditions:** basis and scope for using data once obtained.
+- **Organizational policy:** who may receive, use, store, export, and delete data.
 
-**Cấp quyền location ở hệ điều hành không tự đồng nghĩa mọi mục đích xử lý đều được phép.** Ngược lại, có một căn cứ xử lý phù hợp cũng không có nghĩa ứng dụng có thể bỏ qua các quyền và cài đặt kỹ thuật của nền tảng.
+**Granting OS location permission does not automatically authorize every processing purpose.** Conversely, having a valid processing basis does not allow bypassing platform permissions and settings.
 
-### 5.3. Vị trí khi dùng ứng dụng và vị trí nền
+### 5.3. Foreground vs. Background Location
 
-| Cách thu | Tình huống có thể phù hợp | Cần kiểm tra |
+| Collection Mode | Potentially Suitable Scenario | Checks Required |
 |---|---|---|
-| Một lần khi người dùng bấm “Tìm gần tôi” | Tìm điểm nhận gần nhất | Có cần lưu không, mức chính xác, xử lý khi từ chối |
-| Khi một tác vụ vận chuyển đang diễn ra | Theo dõi phương tiện phục vụ giao nhận | Phạm vi ca/nhiệm vụ, quyền người xem, ngừng khi kết thúc |
-| Định kỳ trong thời gian tính năng bật | Tính năng cần cập nhật liên tục thực sự | Tần suất, hạn lưu, mục đích, bên nhận |
-| Thu nền dù người dùng không dùng tính năng | Hoạt động có tính giám sát rộng hơn | Yêu cầu đánh giá chặt tính cần thiết, quyền và tác động |
-| Nhập địa chỉ/khu vực thủ công | Người dùng không muốn cấp quyền vị trí | Tính năng có hoạt động với lựa chọn thay thế không? |
+| One-time on "Find near me" click | Nearest pickup lookup | Is storage needed, accuracy level, fallback on denial |
+| While an active transport task runs | Tracking delivery vehicle for fulfillment | Shift/task scope, viewer permissions, stop on completion |
+| Periodically while feature is open | Features genuinely needing continuous updates | Frequency, retention cap, purpose, recipients |
+| Background collection when feature is unused | Broad monitoring activities | Strict assessment of necessity, authority, and impact |
+| Manual area/address entry | Users declining location permissions | Does the feature work via the low-data alternative? |
 
-Không mặc định rằng nếu thiết bị cho phép chính xác cao thì backend phải lấy độ chính xác cao nhất.
+Never assume that because hardware supports high precision, the backend must fetch maximum precision.
 
-### 5.4. Xử lý từ chối hoặc thu hồi quyền
+### 5.4. Handling Denied or Revoked Permissions
 
-Luồng chức năng nên được thiết kế rõ:
+Design flows explicitly:
 
-1. Khi không có quyền, ứng dụng đưa ra **phương án ít dữ liệu hơn** nếu khả thi, ví dụ chọn khu vực thủ công.
-2. Không tạo vòng lặp yêu cầu quyền gây khó chịu hoặc không liên quan tới tính năng.
-3. Khi người dùng tắt quyền, dừng những lần **thu tiếp theo** theo cách phù hợp.
-4. Dữ liệu đã thu trước đó có thể cần xử lý theo các yêu cầu, căn cứ và chính sách retention/xóa riêng; **thu hồi permission không tự bảo đảm mọi bản sao đã bị xóa**.
-5. Đồng bộ trạng thái thay đổi với các pipeline có quyền thu vị trí, tránh job nền tiếp tục thu ngoài thiết kế.
+1. Without permission, offer a **lower-data alternative** if feasible, such as manual region selection.
+2. Avoid nagging permission loops or requests unrelated to active features.
+3. When a user revokes permission, halt **subsequent collection** appropriately.
+4. Previously collected data may require handling under separate rules, bases, and retention/deletion policies; **revoking an OS permission does not automatically erase existing copies**.
+5. Synchronize permission changes with collection pipelines so background jobs do not keep polling outside design.
 
-## 6. Accuracy, precision và dữ liệu vị trí dẫn xuất
+## 6. Accuracy, Precision, and Derived Location Data
 
-### 6.1. Các khái niệm dễ nhầm
+### 6.1. Easily Confused Concepts
 
-- **Accuracy (độ chính xác so với thực tế):** kết quả ước lượng gần vị trí thực tới mức nào.
-- **Precision/độ phân giải biểu diễn:** dữ liệu được biểu diễn chi tiết đến đâu.
-- **Uncertainty:** khoảng sai số hoặc độ không chắc chắn của phép đo/suy luận.
-- **Granularity:** đơn vị không gian/thời gian ở mức nào, ví dụ quận, ô lưới, điểm GPS hoặc từng phút.
-- **Freshness:** điểm vị trí được đo khi nào; vị trí cũ có thể không phản ánh nơi hiện tại.
+- **Accuracy:** how close an estimate is to true physical position.
+- **Precision / representational resolution:** how finely the value is expressed.
+- **Uncertainty:** margin of error or confidence interval of a measurement/inference.
+- **Granularity:** spatial/temporal unit size, e.g., district, grid cell, GPS point, or per-minute.
+- **Freshness:** when the position was measured; stale locations may not reflect current presence.
 
-Nhiều chữ số thập phân trong tọa độ **không bảo đảm phép đo thực sự chính xác cao**. Cũng không nên coi **accuracy_meters** là bán kính mà vị trí thực luôn nằm trong đó; cách diễn giải phụ thuộc API và phương pháp đo.
+Many decimal places in coordinates **do not guarantee high real-world accuracy**. Nor should `accuracy_meters` be assumed to be a hard boundary containing true position; interpretation depends on APIs and measurement methods.
 
-### 6.2. Giảm độ chính xác/coarsening
+### 6.2. Reducing Precision / Coarsening
 
-Các cách tiếp cận có thể gồm:
+Approaches may include:
 
-1. Chỉ dùng **tỉnh/thành** thay vì tọa độ.
-2. Chuyển sang **mã vùng** hoặc **ô lưới** với độ phân giải phù hợp.
-3. Làm tròn tọa độ theo chính sách; xem hệ quả tại vùng biên.
-4. Thay điểm vị trí bằng kết quả **có/không thuộc vùng dịch vụ**.
-5. Thay quỹ đạo chi tiết bằng **chỉ số tổng hợp**.
-6. Chỉ giữ **điểm cuối** phục vụ tác vụ nếu không cần lịch sử từng bước.
+1. Using **city/province** instead of coordinates.
+2. Converting to **zone codes** or **grid cells** at suitable resolution.
+3. Rounding coordinates per policy; examine boundary effects.
+4. Replacing coordinates with a **yes/no service-area flag**.
+5. Replacing detailed trajectories with **aggregate metrics**.
+6. Retaining only the **endpoint** for a task when step-by-step history is unneeded.
 
-**Cảnh báo:** rounding, geohash và ô lưới không tự bảo đảm ẩn danh. Với vùng ít người, lịch sử dày hoặc bên nhận có dữ liệu phụ trợ, một chuỗi ô lưới vẫn có thể tái nhận diện.
+**Warning:** rounding, geohashes, and grid cells do not guarantee anonymity. In sparsely populated areas, dense histories, or when recipients hold auxiliary data, sequences of grid cells can still re-identify people.
 
-### 6.3. Không làm giảm độ chi tiết đến mức sai mục đích
+### 6.3. Do Not Coarsen Beyond Purpose Integrity
 
-Nếu giao hàng cần cửa/số nhà cụ thể, chỉ lưu thành phố không đủ. Tối thiểu hóa không có nghĩa luôn làm thô dữ liệu nhiều nhất, mà là **chọn mức tối thiểu vẫn đáp ứng kết quả đúng, an toàn và phù hợp**.
+If delivery requires a specific street/door number, storing only the city fails the task. Minimization does not mean maximally coarsening everything; it means **choosing the minimal granularity that still delivers accurate, safe, and valid outcomes**.
 
-Nên có cơ chế đo:
+Measure:
 
-- Tỷ lệ tác vụ thất bại khi giảm độ chi tiết.
-- Mức sai lệch vị trí chấp nhận được cho từng chức năng.
-- Rủi ro tác động riêng tư giảm được.
-- Khả năng người nhận suy ra vị trí chi tiết từ dữ liệu được cung cấp.
+- Task failure rates when reducing granularity.
+- Acceptable positional tolerance per feature.
+- Privacy risk reduction achieved.
+- Likelihood recipients can infer precise positions from supplied outputs.
 
-## 7. Kiến trúc mẫu: từ thiết bị tới dịch vụ và bên nhận
+## 7. Reference Architecture: From Device to Services and Recipients
 
-Giả sử ứng dụng thương mại điện tử cho phép **tìm điểm nhận gần nhất** và **giao hàng tận nhà**. Hai tính năng có mục đích khác nhau và không nhất thiết cần chung dữ liệu vị trí.
+Suppose an e-commerce app supports **finding the nearest pickup point** and **home delivery**. These features serve distinct purposes and do not inherently require shared location data.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Chọn địa bàn hoặc cấp vị trí khi tìm"| APP["Web/Mobile App"]
-    subgraph PROD["Vùng ứng dụng được kiểm soát"]
+    U["User"] -->|"Choose area or grant search-time location"| APP["Web/Mobile App"]
+    subgraph PROD["Controlled application zone"]
         APP --> API["API Gateway"]
         API --> NEAR["Nearby Pickup Service"]
         API --> ORDER["Order Service"]
         ORDER --> DB[("Orders Database")]
         ORDER --> FUL["Fulfillment Integration"]
-        API --> LOG[("Log/Trace đã lọc")]
+        API --> LOG[("Filtered Logs/Traces")]
         ORDER --> AGG["Reporting Aggregator"]
     end
-    NEAR -->|"Chỉ kết quả điểm nhận phù hợp"| APP
-    FUL -->|"Địa chỉ đơn được giao"| SHIP["Đối tác giao hàng"]
-    AGG -->|"Báo cáo theo vùng được review"| BI[("Analytics/BI")]
-    DB -->|"Backup theo chính sách"| BACK[("Backup Storage")]
+    NEAR -->|"Only suitable pickup point results"| APP
+    FUL -->|"Assigned order address"| SHIP["Delivery Partner"]
+    AGG -->|"Reviewed regional reports"| BI[("Analytics/BI")]
+    DB -->|"Policy-based backup"| BACK[("Backup Storage")]
     GEN["Synthetic Test Generator"] --> TEST[("Non-production Test")]
 ~~~
 
-Sơ đồ là ví dụ kiến trúc, **không phải bằng chứng các kiểm soát đã được triển khai**. Khi xây system map thật, cần kiểm chứng API contract, schema event, truy cập database, chính sách log/backup và luồng bên nhận.
+This diagram is an architectural example, **not proof that controls are enforced**. When building a real system map, verify API contracts, event schemas, database access, log/backup policies, and recipient flows.
 
-### 7.1. Luồng tìm điểm nhận gần nhất
+### 7.1. Nearest Pickup Lookup Flow
 
-Mục đích: người dùng muốn xem địa điểm nhận hàng gần khu vực đã chọn.
+Purpose: user wants to view pickup locations near a selected area.
 
-- Có thể gửi **vị trí gần đúng trong một request** hoặc khu vực nhập thủ công.
-- Dịch vụ trả **danh sách điểm nhận** và kết quả cần hiển thị.
-- Không mặc định ghi GPS vào tài khoản người dùng hoặc gửi tới analytics.
-- Nếu cần log để chẩn đoán, tránh log tọa độ đầy đủ và định danh gắn kèm nếu không có lý do cụ thể.
-- Xem khả năng cache và thời gian sống của dữ liệu vị trí tạm.
+- May send **approximate session-only location** or a manually entered area.
+- Service returns a **list of pickup points** and display info.
+- Do not write GPS to the user profile or forward it to analytics by default.
+- If diagnostic logging is needed, avoid logging exact coordinates and linked IDs without specific justification.
+- Review caching and TTL for ephemeral location inputs.
 
-### 7.2. Luồng giao hàng
+### 7.2. Home Delivery Flow
 
-Mục đích: giao một đơn tới nơi nhận được người mua xác nhận.
+Purpose: deliver an order to the buyer-confirmed destination.
 
-- Dữ liệu có thể cần: mã đơn, địa điểm nhận, hướng dẫn giao phù hợp, kênh liên hệ khi cần.
-- Chỉ đối tác được giao đúng đơn mới nhận payload cần thiết.
-- Không chuyển lịch sử GPS thiết bị hoặc hồ sơ mua hàng đầy đủ vì tiện tái sử dụng DTO.
-- Giới hạn thời gian giữ và phạm vi bên nhận theo chính sách, hợp đồng và nghĩa vụ áp dụng.
-- Sau khi hoàn thành, đánh giá dữ liệu còn cần giữ cho mục đích khác đã được xác định hay không.
+- Potentially needed data: order ID, delivery address, relevant delivery instructions, contact channel when needed.
+- Only the partner assigned to that exact order receives the needed payload.
+- Do not forward device GPS history or full purchase history simply by reusing a broad DTO.
+- Restrict retention and recipient scope per policy, contract, and obligations.
+- After completion, evaluate whether data still needs retention for another defined purpose.
 
-### 7.3. Luồng báo cáo theo khu vực
+### 7.3. Regional Reporting Flow
 
-Mục đích: đếm số đơn theo quận/tuần.
+Purpose: count orders by district/week.
 
-- Có thể suy ra **delivery_zone** trong vùng xử lý có quyền.
-- Dịch vụ BI chỉ cần vùng, kỳ và số lượng đã tổng hợp.
-- Không đưa địa chỉ nguyên văn và định danh khách vào dataset chỉ để đếm.
-- Kiểm tra nhóm nhỏ và khả năng nối với nguồn khác trước khi chia sẻ.
+- Derive `delivery_zone` inside an authorized processing boundary.
+- BI receives only zone, period, and aggregated counts.
+- Exclude verbatim addresses and customer IDs from counting datasets.
+- Check small groups and external source join risks prior to sharing.
 
-## 8. Dùng data map và lineage để tìm dữ liệu vị trí ở mọi nơi
+## 8. Using Data Maps and Lineage to Find Location Data Everywhere
 
-Khi kiểm kê Location data, đừng chỉ tìm tên cột **latitude** hoặc **longitude**. Vị trí có thể nằm trong:
+When inventorying location data, do not search only for `latitude` or `longitude` columns. Location can appear in:
 
-- Address JSON của đơn hàng.
-- Trường hướng dẫn giao có mô tả nhà/cửa.
-- URL hoặc query parameter của API tìm địa điểm.
-- Event chứa điểm đón/trả.
-- Cell/network identifiers hoặc thông tin IP.
-- Payload bên thứ ba và webhook trả về.
-- Debug log, trace, exception và APM.
-- Bản xuất CSV, data warehouse, BI, notebook phân tích.
-- Cache, queue, dead-letter queue, retry storage.
-- Backup/snapshot, staging và dữ liệu kiểm thử.
-- Prompt/embedding/dataset trong pipeline phân tích hoặc AI.
+- Order address JSON objects.
+- Delivery instruction fields describing homes/doors.
+- URLs or query parameters on location-search APIs.
+- Events containing pickup/drop-off points.
+- Cell/network identifiers or IP data.
+- Third-party payloads and webhook responses.
+- Debug logs, traces, exceptions, and APM.
+- CSV exports, data warehouses, BI, and analyst notebooks.
+- Caches, queues, dead-letter queues, and retry storage.
+- Backups/snapshots, staging, and test data.
+- Prompts/embeddings/datasets in analytics or AI pipelines.
 
-### 8.1. Bảng luồng dữ liệu vị trí
+### 8.1. Location Data Flow Table
 
-| Flow ID | Nguồn → đích | Vị trí thực tế đi qua | Purpose | Kiểm soát chính |
+| Flow ID | Source -> Destination | Location Data Transmitted | Purpose | Key Controls |
 |---|---|---|---|---|
-| LOC-01 | App → Nearby Service | Khu vực nhập hoặc vị trí gần đúng | FIND_PICKUP_POINT | Không gắn lịch sử tài khoản khi không cần; TTL phù hợp |
-| LOC-02 | Checkout → Order DB | Địa chỉ nhận đủ cho đơn vật lý | PHYSICAL_DELIVERY | Thu theo điều kiện, nhãn cột, phân quyền |
-| LOC-03 | Order → Delivery Partner | Địa chỉ đúng đơn + liên hệ khi cần | DELIVER_ASSIGNED_ORDER | Field allowlist, recipient/record scope |
-| LOC-04 | Order DB → Aggregator | Nguồn địa chỉ hoặc vùng dẫn xuất trong boundary có quyền | DELIVERY_OPERATIONS_REPORT | Projection, không xuất bản rõ sang BI |
-| LOC-05 | Aggregator → BI | Vùng và số liệu tổng hợp | DELIVERY_OPERATIONS_REPORT | Review tái nhận diện và quyền xuất |
-| LOC-06 | Service → Log | Metadata kỹ thuật | INCIDENT_DIAGNOSTICS | Không ghi tọa độ/địa chỉ đầy đủ theo mặc định |
-| LOC-07 | DB → Backup | Bản sao dữ liệu vị trí theo nguồn | DISASTER_RECOVERY | Mã hóa, quyền restore, retention và reconcile |
-| LOC-08 | Synthetic Generator → Test | Vị trí giả phục vụ kịch bản | TEST_AUTOMATION | Không copy production mặc định |
+| LOC-01 | App -> Nearby Service | Entered area or approximate position | FIND_PICKUP_POINT | Avoid account history storage when unneeded; appropriate TTL |
+| LOC-02 | Checkout -> Order DB | Delivery address sufficient for physical order | PHYSICAL_DELIVERY | Conditional collection, column labels, authorization |
+| LOC-03 | Order -> Delivery Partner | Address for assigned order + contact if needed | DELIVER_ASSIGNED_ORDER | Field allowlist, recipient/record scope |
+| LOC-04 | Order DB -> Aggregator | Source address or derived zone inside authorized boundary | DELIVERY_OPERATIONS_REPORT | Projection; no plaintext export to BI |
+| LOC-05 | Aggregator -> BI | Zone and aggregated figures | DELIVERY_OPERATIONS_REPORT | Re-identification review and export permissions |
+| LOC-06 | Service -> Logs | Technical metadata | INCIDENT_DIAGNOSTICS | Do not log full coordinates/addresses by default |
+| LOC-07 | DB -> Backup | Copies of source location data | DISASTER_RECOVERY | Encryption, restore permissions, retention, and reconciliation |
+| LOC-08 | Synthetic Generator -> Test | Synthetic positions for test scenarios | TEST_AUTOMATION | No default production copies |
 
-**Data lineage** cần nối được từ địa chỉ nguồn tới mã vùng và báo cáo, để biết dữ liệu dẫn xuất nào phải được kiểm tra khi mục đích hoặc chính sách xóa thay đổi.
+**Data lineage** must connect source addresses to zone codes and reports so you know which derived artifacts require inspection if purposes or deletion policies change.
 
-### 8.2. Cần đánh dấu ranh giới tin cậy
+### 8.2. Marking Trust Boundaries
 
-Các ranh giới quan trọng là:
+Critical boundaries include:
 
-- Thiết bị người dùng → backend.
-- Hệ thống nghiệp vụ → hệ thống logging/observability.
-- Production → analytics hoặc test.
-- Tổ chức → đối tác giao nhận hoặc SaaS.
-- Database có địa chỉ bản rõ → dataset đã giảm độ chi tiết.
-- Online store → backup hoặc archive.
+- User device -> backend.
+- Business system -> logging/observability system.
+- Production -> analytics or test.
+- Organization -> delivery partners or SaaS.
+- Database holding plaintext addresses -> coarsened dataset.
+- Online store -> backup or archive.
 
-Một đường đi có mã hóa TLS vẫn có thể **gửi dữ liệu thừa** tới bên nhận. Mã hóa bảo vệ kênh truyền, không thay thế đánh giá necessity và phạm vi chia sẻ.
+A TLS-encrypted path can still **transmit excessive data** to a recipient. Encryption protects transit; it does not replace necessity and sharing-scope checks.
 
-## 9. Gắn nhãn Location data
+## 9. Labeling Location Data
 
-Metadata nên lưu **loại dữ liệu**, **mức bảo vệ**, **mục đích**, **độ chi tiết**, **nguồn**, **chính sách chia sẻ và lưu giữ** bằng các thuộc tính tách biệt.
+Metadata should track **data category**, **protection level**, **purpose**, **granularity**, **source**, **sharing policy, and retention** using distinct attributes.
 
-Ví dụ YAML minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 asset_id: sales.orders.shipping_location
@@ -389,43 +389,43 @@ review_triggers:
   - RETENTION_CHANGE
 ~~~
 
-Đây là **schema giả định cho bài học**, không phải chuẩn YAML bắt buộc. Các ID phải trỏ tới quyết định và chính sách có thật. Trạng thái **NEEDS_REVIEW** có nghĩa là không được tự xem các quy tắc này là đã phê duyệt hoặc đã triển khai.
+This is a **hypothetical educational schema**, not a mandatory YAML standard. IDs must point to real decisions and policies. `NEEDS_REVIEW` means these rules must not be assumed approved or enforced.
 
-### 9.1. Các thuộc tính riêng cho vị trí
+### 9.1. Location-Specific Attributes
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| location_subtype | Địa chỉ giao, điểm nhận, vị trí thiết bị, khu vực được suy ra, quỹ đạo... |
-| precision_class | ADDRESS_LEVEL, POINT_APPROXIMATE, ADMIN_AREA, GRID_CELL... |
-| temporal_granularity | Một điểm theo yêu cầu, theo phút, theo ca, theo ngày... |
-| source | Người dùng nhập, GPS, network, đối tác, suy luận |
-| linked_identifier | Có liên kết account, order, device hoặc người không? |
-| history_enabled | Có lưu nhiều điểm theo thời gian không? |
-| derived_from | Asset nguồn của vùng hoặc chỉ số |
-| purpose_id | Tại sao dữ liệu được thu và sử dụng? |
-| recipient_scope | Ai được nhận dữ liệu, ở độ chi tiết nào? |
-| retention_policy_id | Dữ liệu sẽ được giữ/xóa theo quy tắc nào? |
-| assessment_reference | Hồ sơ đánh giá classification/privacy impact nào hỗ trợ quyết định? |
+| `location_subtype` | Delivery address, pickup point, device position, inferred zone, trajectory, etc. |
+| `precision_class` | ADDRESS_LEVEL, POINT_APPROXIMATE, ADMIN_AREA, GRID_CELL, etc. |
+| `temporal_granularity` | Single on-demand point, per-minute, per-shift, daily, etc. |
+| `source` | User-entered, GPS, network, partner, inferred |
+| `linked_identifier` | Linked to account, order, device, or person? |
+| `history_enabled` | Stores multiple points over time? |
+| `derived_from` | Source asset for zones or metrics |
+| `purpose_id` | Why is the data collected and used? |
+| `recipient_scope` | Who receives the data, at what granularity? |
+| `retention_policy_id` | Under which rules is data retained/deleted? |
+| `assessment_reference` | Which classification/privacy impact assessment supports the decision? |
 
-Một nhãn như **LOCATION_DATA** chưa đủ để tự động chặn nhân viên xem địa chỉ hoặc ngăn pipeline tạo lịch sử di chuyển. Cần nối metadata với **policy enforcement** và kiểm thử thực tế.
+A label like **LOCATION_DATA** alone will not block staff from viewing addresses or prevent pipelines from storing movement histories. Metadata must connect to **policy enforcement** and real testing.
 
-### 9.2. Không đưa giá trị vị trí thật vào nhãn
+### 9.2. Keep Real Location Values Out of Labels
 
-Nên ghi:
+Record:
 
-- asset_id = orders.shipping_location
-- data_category = LOCATION_DATA
-- precision_class = ADDRESS_LEVEL
+- `asset_id = orders.shipping_location`
+- `data_category = LOCATION_DATA`
+- `precision_class = ADDRESS_LEVEL`
 
-Không nên đặt tên nhãn bằng một số nhà, tọa độ nhà ở hoặc mã định danh thiết bị của người dùng cụ thể. Hệ thống quản lý nhãn cũng cần giới hạn người sửa và ghi audit.
+Never name labels after specific street addresses, home coordinates, or individual device IDs. Label management systems also require write restrictions and audit trails.
 
-## 10. API và data contract cho Location data
+## 10. APIs and Data Contracts for Location Data
 
-Một API nên mô tả rõ khi nào nhận vị trí, mức chi tiết và bên nhận. Có thể tách endpoint tìm điểm nhận với endpoint tạo đơn thay vì truyền một object chứa toàn bộ dữ liệu thiết bị.
+APIs should specify when location is accepted, its granularity, and its recipients. Separate the pickup-lookup endpoint from order creation instead of passing an object containing full device telemetry.
 
-### 10.1. Ví dụ request ở mức gần đúng
+### 10.1. Approximate-Level Request Example
 
-Ví dụ JSON giả, không dùng vị trí thực của một người:
+Mock JSON example, using no real person's location:
 
 ~~~json
 {
@@ -438,9 +438,9 @@ Ví dụ JSON giả, không dùng vị trí thực của một người:
 }
 ~~~
 
-Dịch vụ không cần tọa độ chính xác nếu có thể tìm theo khu vực người dùng chọn. Trường **purpose** trong request chỉ mô tả ý định ở tầng contract; **không được tin nó là bằng chứng phê duyệt**. Backend phải kiểm tra workflow, danh tính và quyền truy cập.
+The service needs no exact coordinates when searching by user-selected region. The `purpose` field describes intent at the contract layer only; **never trust it as proof of approval**. The backend must verify workflow, identity, and permissions.
 
-### 10.2. Ví dụ khi cần tọa độ theo phiên
+### 10.2. Example When Session Coordinates Are Needed
 
 ~~~json
 {
@@ -455,9 +455,9 @@ Dịch vụ không cần tọa độ chính xác nếu có thể tìm theo khu v
 }
 ~~~
 
-Các giá trị trên **chỉ là dữ liệu thử minh họa**; không đại diện vị trí hiện tại của ai. API cần validation nguồn và thời điểm. Nó có thể xử lý một lần và loại vị trí nguồn sau khi tạo kết quả; **không tự động lưu vào hồ sơ tài khoản**.
+Values above are **purely illustrative test fixtures**; they represent no real person's location. The API must validate source and timestamp. It can process the location once and discard the raw coordinates after generating results; **never save them to the user profile automatically**.
 
-### 10.3. Ví dụ sai: chuyển nguyên hồ sơ người dùng
+### 10.3. Anti-Pattern: Passing the Entire User Profile
 
 ~~~json
 {
@@ -472,37 +472,37 @@ Các giá trị trên **chỉ là dữ liệu thử minh họa**; không đại 
 }
 ~~~
 
-Đây là ví dụ **anti-pattern** vì hệ thống tìm điểm nhận thường không cần email, địa chỉ nhà, lịch sử vị trí hoặc ghi chú hỗ trợ. Dù endpoint có xác thực và mã hóa, payload vẫn vi phạm nguyên tắc tối thiểu hóa nếu những trường đó không cần.
+This is an **anti-pattern** because pickup lookup typically needs no email, home address, location history, or support notes. Even with authentication and encryption, the payload violates minimization if those fields are unnecessary.
 
-### 10.4. Hợp đồng kỹ thuật nên quy định gì?
+### 10.4. What Technical Contracts Should Specify
 
-- Purpose ID và kết quả nghiệp vụ.
-- Input field allowlist, schema và điều kiện required.
-- Chế độ vị trí được chấp nhận: khu vực, điểm gần đúng, địa chỉ.
-- Giới hạn độ chính xác/tần suất theo chức năng.
-- Thời điểm hết hạn của một vị trí ngắn hạn.
-- Đầu ra và trường có thể gửi cho từng consumer.
-- Yêu cầu không lưu/log bản rõ khi không cần.
-- Xử lý thiếu quyền, dữ liệu cũ hoặc dữ liệu không chắc chắn.
-- Chính sách versioning và đánh giá lại khi thêm field/recipient.
+- Purpose ID and business outcome.
+- Input field allowlist, schema, and required conditions.
+- Accepted location modes: region, approximate point, address.
+- Accuracy/frequency limits per feature.
+- Expiration time for ephemeral locations.
+- Outputs and fields transmissible to each consumer.
+- Prohibition on storing/logging plaintext unnecessarily.
+- Handling missing permissions, stale data, or uncertain inputs.
+- Versioning policy and re-evaluation triggers when adding fields/recipients.
 
-## 11. Kiểm soát truy cập và chia sẻ Location data
+## 11. Access Control and Sharing for Location Data
 
-### 11.1. Quyền theo mục đích, người nhận và bản ghi
+### 11.1. Purpose-, Recipient-, and Record-Based Permissions
 
-Một nhân viên hỗ trợ đơn có thể cần xem địa chỉ của **đơn được phân công**, nhưng không nên tải lịch sử địa chỉ của toàn bộ khách hàng.
+An order support agent may need to view the address of an **assigned order**, yet should never download the address history of all customers.
 
-Cần kết hợp:
+Combine:
 
-1. Danh tính người dùng/workload được xác thực.
-2. Purpose đã được phê duyệt.
-3. Bản ghi hoặc khu vực thuộc phạm vi nhiệm vụ.
-4. Thao tác: xem phần thông tin, sửa, xuất, định tuyến, tổng hợp.
-5. Độ chi tiết được phép trả về.
-6. Thời điểm và trạng thái của đơn/tác vụ.
-7. Phê duyệt riêng cho export hoặc truy cập mở rộng khi phù hợp.
+1. Authenticated user/workload identity.
+2. Approved purpose.
+3. Record or region within duty scope.
+4. Operation: partial view, update, export, routing, aggregation.
+5. Permitted output granularity.
+6. Timestamp and order/task status.
+7. Separate approval for exports or expanded access when appropriate.
 
-Giả mã minh họa:
+Illustrative pseudocode:
 
 ~~~text
 function authorizeLocationUse(actor, asset, purpose, operation, context):
@@ -530,220 +530,220 @@ function authorizeLocationUse(actor, asset, purpose, operation, context):
     )
 ~~~
 
-Đây là pseudocode về **nguyên tắc kiểm soát**, không thể dùng nguyên văn như một hệ thống phân quyền hoàn chỉnh. Purpose, assignment và role phải được xác minh từ **nguồn đáng tin cậy phía server**, không chỉ lấy chuỗi tự khai từ client.
+This pseudocode illustrates **control principles**, not a complete production authorization system. Purpose, assignment, and roles must be verified from **trusted server-side sources**, never taken directly from client-supplied strings.
 
-### 11.2. Bên thứ ba
+### 11.2. Third Parties
 
-Với đối tác giao hàng, nhà cung cấp bản đồ hoặc SaaS analytics, phải xác định:
+For delivery partners, map providers, or analytics SaaS, define:
 
-- Dữ liệu vị trí nào được gửi và lý do cần.
-- Bên nhận có được dùng lại dữ liệu cho mục đích riêng không.
-- Có cần định danh khách hàng hay chỉ cần mã tham chiếu.
-- Có cần vị trí chính xác, lịch sử hay chỉ một điểm.
-- Địa bàn và phạm vi bản ghi được nhận.
-- Dữ liệu được lưu, sao chép, log, xóa hoặc trả lại thế nào.
-- Điều kiện pháp lý, hợp đồng và bảo vệ áp dụng cho hoạt động chia sẻ.
+- Which location data is sent and why it is needed.
+- Whether the recipient may reuse data for its own purposes.
+- Whether customer identifiers are needed or reference IDs suffice.
+- Whether exact locations, history, or just a single point is required.
+- Geographic and record scope received.
+- How data is stored, copied, logged, deleted, or returned.
+- Legal, contractual, and safeguard terms governing sharing.
 
-Không giả định **nằm trong cùng tổ chức** thì mọi bên đều có quyền truy cập như nhau; tương tự, dùng TLS không chứng minh bên nhận được phép dùng dữ liệu.
+Never assume **being inside the same organization** grants everyone equal access; similarly, using TLS does not prove the recipient is authorized to use the data.
 
-### 11.3. Export và truy vấn hàng loạt
+### 11.3. Bulk Exports and Queries
 
-Một API chỉ hiển thị địa chỉ của một đơn chưa chắc an toàn nếu BI hoặc admin SQL cho phép xuất **hàng triệu tọa độ**. Cần kiểm soát cả:
+An API showing only one order's address is not safe if BI or admin SQL permits exporting **millions of coordinates**. Control:
 
-- Query database và object storage.
-- Event, queue, DLQ, ETL.
-- BI, notebook, file CSV và dashboard.
-- Backoffice, báo cáo theo nhóm và batch export.
-- Tài khoản dịch vụ và khóa API của đối tác.
+- Database queries and object storage.
+- Events, queues, DLQs, and ETLs.
+- BI, notebooks, CSVs, and dashboards.
+- Backoffice tools, cohort reports, and batch exports.
+- Service accounts and partner API keys.
 
-Với dữ liệu vị trí chi tiết, export hàng loạt có thể cần quy trình đánh giá riêng, giới hạn số lượng/thời gian và audit phù hợp.
+For granular location data, bulk exports may require separate review workflows, row/time limits, and auditing.
 
-## 12. Masking và các phép biến đổi làm giảm rủi ro
+## 12. Masking and Risk-Reducing Transformations
 
-### 12.1. Khác biệt giữa masking và minimization
+### 12.1. Difference Between Masking and Minimization
 
-**Masking** giới hạn những gì một người hoặc hệ thống thấy. **Minimization** xác định phần dữ liệu nào nên được thu, xử lý hoặc giữ ngay từ đầu.
+**Masking** restricts what a person or system sees. **Minimization** decides which data should be collected, processed, or retained in the first place.
 
-Nếu báo cáo chỉ cần số đơn theo tỉnh, thay vì xuất địa chỉ đã che một phần, nên cân nhắc **không chuyển địa chỉ vào báo cáo** và chỉ xuất mã tỉnh cùng số liệu tổng hợp.
+If a report only needs order counts by province, instead of exporting partially masked addresses, **omit addresses from the report altogether** and export only province codes and aggregate counts.
 
-### 12.2. Các kỹ thuật và giới hạn
+### 12.2. Techniques and Limitations
 
-| Kỹ thuật | Mục đích sử dụng | Giới hạn |
+| Technique | Intended Use | Limitations |
 |---|---|---|
-| Loại trường | Không chuyển vị trí nếu không cần | Tính năng phải còn đạt đầu ra cần thiết |
-| Làm thô vị trí | Điểm → vùng; địa chỉ → quận | Ô lưới/vùng vẫn có thể nhận diện khi dữ liệu hiếm |
-| Làm thô thời gian | Từng phút → theo ngày/tuần | Kết hợp nhiều kỳ vẫn có thể suy luận |
-| Aggregation | Số lượng theo vùng và thời gian | Nhóm nhỏ, truy vấn lặp có thể làm lộ giá trị |
-| Redaction | Bỏ địa chỉ/tọa độ khỏi log và export | Phải bao phủ tất cả đường tạo đầu ra |
-| Tokenization | Thay ID gắn người bằng mã tham chiếu | Kho ánh xạ vẫn nhạy cảm |
-| Encryption | Bảo vệ dữ liệu khi lưu/truyền | Không giải quyết thu thập quá mức hay purpose creep |
-| Giới hạn TTL | Tự kết thúc dữ liệu vị trí tạm | Cần xử lý cả cache, queue, bản sao và lỗi job |
-| Biện pháp thống kê tăng cường | Giảm lộ dữ liệu cá nhân qua tổng hợp khi thiết kế đúng | Cần đánh giá tham số, quy mô, truy vấn và độ chính xác |
+| Field removal | Exclude location if unneeded | Feature must still achieve required output |
+| Spatial coarsening | Point -> zone; address -> district | Grid cells/zones can still identify rare cases |
+| Temporal coarsening | Per-minute -> daily/weekly | Combining multiple periods can still enable inference |
+| Aggregation | Counts by region and time | Small groups and repeated queries can leak values |
+| Redaction | Strip addresses/coordinates from logs and exports | Must cover all output generation paths |
+| Tokenization | Replace user-linked IDs with references | Mapping vault remains sensitive |
+| Encryption | Protect data at rest/in transit | Does not solve over-collection or purpose creep |
+| TTL limits | Expire ephemeral location data automatically | Must handle caches, queues, copies, and failed jobs |
+| Enhanced statistical methods | Reduce individual exposure in aggregates when properly designed | Requires tuning parameters, scale, queries, and utility trade-offs |
 
-### 12.3. Vì sao chỉ làm tròn tọa độ là chưa đủ?
+### 12.3. Why Rounding Coordinates Alone Is Insufficient
 
-Giả sử vị trí được làm tròn tới một ô lưới. Nếu người dùng thường xuyên di chuyển giữa ba ô cố định, tập ô lưới và thời điểm có thể vẫn tiết lộ lịch sinh hoạt.
+Suppose positions are rounded to a grid cell. If a user routinely travels between three fixed cells, the cell set and timestamps can still reveal daily routines.
 
-Cần xem đồng thời:
+Evaluate simultaneously:
 
-- Độ phân giải không gian.
-- Độ phân giải thời gian.
-- Mật độ người trong vùng.
-- Số lần quan sát và thời hạn lưu.
-- Định danh ổn định đi kèm.
-- Những dữ liệu khác mà bên nhận có thể dùng để đối chiếu.
+- Spatial resolution.
+- Temporal resolution.
+- Population density in the area.
+- Observation count and retention duration.
+- Accompanying persistent identifiers.
+- Other datasets recipients could cross-reference.
 
-Nếu cần bảo vệ thống kê trước các truy vấn lặp hoặc dữ liệu rất nhạy cảm, có thể xem phương pháp phù hợp như giới hạn truy vấn, kiểm soát ngưỡng nhóm, hoặc kỹ thuật bảo vệ riêng tư thống kê **được thiết kế và kiểm định đúng**. Không coi một phép làm tròn đơn giản là bảo đảm ẩn danh.
+If statistical protection against repeated queries or highly sensitive data is required, consider query limits, group-size thresholds, or **properly designed and validated** privacy-enhancing statistical methods. Never treat simple rounding as guaranteed anonymity.
 
-## 13. Retention và xóa dữ liệu vị trí
+## 13. Retention and Deletion of Location Data
 
-Đối với location data, **lịch sử theo thời gian** làm tác động tăng nhanh khi không có giới hạn mục đích và thời hạn lưu. Cần phân biệt dữ liệu phục vụ tác vụ tức thời với bản ghi lịch sử được giữ để làm mục đích khác.
+For location data, **history over time** rapidly escalates impact without purpose limits and retention caps. Distinguish ephemeral task data from historical records retained for another purpose.
 
-### 13.1. Vòng đời theo mục đích
+### 13.1. Purpose-Driven Lifecycle
 
-| Dữ liệu | Mục đích | Hướng retention cần đánh giá |
+| Data | Purpose | Retention Direction to Evaluate |
 |---|---|---|
-| Vị trí được gửi một lần để tìm điểm nhận | Trả danh sách gần vị trí | Chỉ trong phiên/request nếu không cần lưu |
-| Địa chỉ của đơn đang giao | Giao đơn vật lý | Trong thời gian cần xử lý và các mục đích/nghĩa vụ lưu có căn cứ |
-| Điểm vị trí của phương tiện trong ca | Điều phối ca đang chạy | Thời gian và độ chi tiết đúng nhu cầu ca |
-| Lịch sử GPS phục vụ phân tích mới | Phân tích hành vi hoặc tuyến đường | Đánh giá riêng purpose, necessity, độ chi tiết và thời hạn |
-| Báo cáo số đơn theo quận | Báo cáo vận hành | Retention riêng cho dataset tổng hợp sau khi đánh giá |
-| Dữ liệu vị trí trong log lỗi | Chẩn đoán sự cố | Tránh lưu bản rõ; nếu thật cần phải có giới hạn và quyền rõ |
+| One-time location sent for pickup search | Return nearby locations | Session/request-only unless storage is needed |
+| Address on an active delivery order | Physical delivery | Duration needed for fulfillment and justified retention obligations |
+| Vehicle positions during a shift | Coordinating active shift | Duration and granularity matching shift needs |
+| GPS history for new analytics | Route or behavior analysis | Separate review of purpose, necessity, granularity, and lifespan |
+| Order counts by district | Operational reporting | Separate retention for evaluated aggregate datasets |
+| Location data in error logs | Incident diagnostics | Avoid plaintext logging; if truly required, enforce strict limits and permissions |
 
-Không tự ấn định “7 ngày” hay “1 năm” cho mọi tình huống. Thời hạn chính xác phụ thuộc mục đích, nghĩa vụ áp dụng, tính cần thiết và quyết định được phê duyệt.
+Do not pick arbitrary rules like "7 days" or "1 year" for every scenario. Exact durations depend on purpose, applicable obligations, necessity, and approved decisions.
 
-### 13.2. Hết mục đích không có nghĩa mọi hệ thống tự xóa
+### 13.2. End of Purpose Does Not Mean Systems Auto-Delete
 
-Một địa chỉ có thể xuất hiện ở:
+An address can exist in:
 
-- Orders DB và bảng phụ.
-- Cache của API.
-- Event bus, queue hoặc dead-letter queue.
-- Kho log, APM, trace và file lỗi.
-- Data warehouse, report, export CSV.
-- Bản sao của đối tác vận chuyển.
-- Snapshot, backup, archive.
-- Staging/test hoặc dữ liệu AI nếu có.
+- Orders DB and auxiliary tables.
+- API caches.
+- Event buses, queues, or dead-letter queues.
+- Log stores, APM, traces, and error files.
+- Data warehouses, reports, and CSV exports.
+- Shipping partner copies.
+- Snapshots, backups, and archives.
+- Staging/test or AI datasets if any.
 
-Khi mục đích kết thúc, cần **dừng luồng sử dụng**, rà soát các lý do giữ hạn chế còn hiệu lực và xử lý dữ liệu/bản sao theo chính sách. Không kết luận “đã xóa toàn bộ” chỉ vì DELETE ở database nguồn thành công.
+When purpose ends, **stop active usage flows**, review valid retention holds, and handle data/copies per policy. Never conclude "everything is deleted" simply because a `DELETE` succeeded in the primary database.
 
-### 13.3. Backup và phục hồi
+### 13.3. Backups and Recovery
 
-Bản sao lưu có thể chứa địa chỉ và lịch sử vị trí. Cần:
+Backups may hold addresses and location histories. Ensure:
 
-1. Bảo vệ tương xứng dữ liệu nguồn bằng quyền, mã hóa và quản lý khóa.
-2. Ghi chu kỳ tạo và thời hạn của backup.
-3. Kiểm soát ai được restore và môi trường restore.
-4. Có cơ chế **reconcile quyết định xóa/hạn chế** sau restore, tránh tái sử dụng dữ liệu hết căn cứ.
-5. Đảm bảo dữ liệu phục hồi không tự mở lại quyền chia sẻ đã bị thu hồi.
+1. Protection commensurate with source data via permissions, encryption, and key management.
+2. Documented creation schedules and backup lifespans.
+3. Strict control over who can restore and into which environments.
+4. Mechanisms to **reconcile deletion/restriction decisions** post-restore, avoiding reuse of expired data.
+5. Restored data does not automatically reopen revoked sharing permissions.
 
-Cách xử lý xóa trong backup phải theo chính sách và khả năng kỹ thuật; không hứa xóa tức thì từng byte của mọi bản snapshot nếu không có khả năng xác minh.
+Backup deletion handling must align with policy and technical feasibility; never promise instant per-byte erasure across snapshots if unverifiable.
 
-## 14. Location data trong log, telemetry, test và AI
+## 14. Location Data in Logs, Telemetry, Tests, and AI
 
-### 14.1. Log và trace
+### 14.1. Logs and Traces
 
-Vị trí có thể lọt vào log qua query string, request body, exception, debug dump hoặc payload của bên thứ ba. Đặc biệt tránh lưu **tọa độ chính xác + timestamp + account ID** như một chuỗi nhật ký mặc định.
+Locations can leak into logs via query strings, request bodies, exceptions, debug dumps, or third-party payloads. Specifically avoid storing **exact coordinates + timestamp + account ID** as a default log line.
 
-Với API tìm điểm nhận, log có thể chỉ cần:
+For a pickup-lookup API, logs might need only:
 
-- Route chuẩn hóa.
-- Loại yêu cầu (tìm theo khu vực hay theo vị trí).
-- Trạng thái và mã lỗi.
-- Latency, trace ID được kiểm soát.
-- Kết quả kỹ thuật cần để chẩn đoán.
+- Normalized route.
+- Request type (area-based vs. coordinate-based).
+- Status and error code.
+- Latency and controlled trace ID.
+- Technical diagnostic outcomes.
 
-Nếu phải ghi thông tin không gian cho mục đích chẩn đoán đã được duyệt, cần đánh giá xem **mã khu vực hoặc mã lỗi** có đủ không, trước khi ghi điểm chính xác.
+If spatial info must be logged for an approved diagnostic purpose, evaluate whether an **area code or error code** suffices before logging exact points.
 
-### 14.2. Staging và test
+### 14.2. Staging and Tests
 
-Không nên sao chép mặc định toàn bộ lịch sử GPS hoặc địa chỉ khách hàng thật sang môi trường phát triển. Các bài kiểm thử định tuyến có thể sử dụng:
+Do not copy full GPS histories or real customer addresses to dev environments by default. Routing tests can use:
 
-- Bộ địa chỉ và tọa độ **giả**.
-- Các trường hợp biên của vùng dịch vụ.
-- Vị trí ngoài phạm vi hoặc thiếu thông tin.
-- Tọa độ không hợp lệ/không chắc chắn.
-- Dữ liệu chuyển vùng, thay đổi khu vực hành chính.
-- Tập đường giả định hoặc mạng địa điểm mẫu.
+- **Synthetic** addresses and coordinates.
+- Service-area boundary cases.
+- Out-of-range or missing locations.
+- Invalid/uncertain coordinates.
+- Roaming or administrative-boundary change data.
+- Mock street graphs or sample venue networks.
 
-Nếu một ngoại lệ thực sự cần dữ liệu production, phải có quyết định về mục đích, lượng dữ liệu, quyền, môi trường, thời hạn và cơ chế xóa.
+If an exception genuinely requires production data, document purpose, data volume, permissions, environment, lifespan, and cleanup mechanisms.
 
-### 14.3. Analytics và AI
+### 14.3. Analytics and AI
 
-Location data có thể đi vào feature store, prompt, embedding, tập huấn luyện, log đánh giá hoặc checkpoint. Cần hỏi:
+Location data can enter feature stores, prompts, embeddings, training sets, evaluation logs, or checkpoints. Ask:
 
-- Có cần tọa độ chính xác hay chỉ vùng, khoảng cách hoặc cờ thuộc khu vực?
-- Mục đích phân tích/huấn luyện mới đã được đánh giá chưa?
-- Có thể dùng synthetic hoặc dữ liệu tổng hợp không?
-- Đối tác/model provider nhận dữ liệu gì và có giữ/dùng lại không?
-- Tập dữ liệu dẫn xuất có suy ra nơi ở, công việc hoặc mẫu hành vi không?
-- Retention và xóa ở dữ liệu gốc, feature, embedding và log được quản lý thế nào?
+- Are exact coordinates needed, or do zones, distances, or in-area flags suffice?
+- Has the new analytics/training purpose been reviewed?
+- Can synthetic or aggregated data be used?
+- What data do vendors/model providers receive, and do they retain/reuse it?
+- Can derived datasets infer homes, workplaces, or behavioral patterns?
+- How are retention and deletion managed across raw data, features, embeddings, and logs?
 
-**Embedding hoặc dữ liệu đã bỏ tên không tự động là dữ liệu vô danh.** Cần đánh giá khả năng suy luận, liên kết, tái nhận diện và phạm vi bên nhận.
+**Embeddings or name-stripped datasets are not automatically anonymous.** Evaluate inference, linkage, re-identification, and recipient scope.
 
-## 15. Tình huống thực hành: ứng dụng giao hàng và bản đồ nhu cầu
+## 15. Practice Scenario: Delivery App and Demand Heatmap
 
-Giả định một nền tảng bán hàng có các chức năng:
+Suppose an e-commerce platform offers:
 
-- Người mua đặt sản phẩm vật lý và cung cấp địa chỉ giao.
-- Đối tác vận chuyển nhận danh sách đơn được phân công.
-- Ứng dụng có nút “Tìm điểm nhận gần tôi”.
-- Bộ phận báo cáo muốn biết số đơn theo quận/tuần.
-- Nhóm sản phẩm đề xuất bật GPS nền của khách hàng “để tăng độ chính xác địa bàn”.
-- Nhóm kỹ thuật muốn lưu mọi request location vào log và sao chép production database vào staging.
+- Buyers order physical products and provide a shipping address.
+- Delivery partners receive lists of assigned orders.
+- The app has a "Find pickup points near me" button.
+- Reporting wants order counts by district/week.
+- Product proposes enabling background customer GPS "to improve regional accuracy."
+- Engineering wants to log every location request and copy the production database into staging.
 
-### 15.1. Bước 1 — Chia mục đích
+### 15.1. Step 1 — Split Purposes
 
-| Purpose ID | Kết quả | Dữ liệu cần đánh giá |
+| Purpose ID | Outcome | Data to Evaluate |
 |---|---|---|
-| PHYSICAL_DELIVERY | Giao đúng đơn tới địa điểm đã chọn | Địa chỉ giao và liên hệ khi cần |
-| FIND_PICKUP_POINT | Trả danh sách điểm nhận gần một khu vực | Khu vực nhập hoặc vị trí gần đúng trong phiên |
-| OPERATIONS_REPORTING | Đếm đơn theo quận và tuần | Mã quận, kỳ và số lượng tổng hợp |
-| INCIDENT_DIAGNOSTICS | Xác định lỗi API và thời gian phản hồi | Metadata kỹ thuật, không mặc định cần tọa độ bản rõ |
-| TEST_AUTOMATION | Kiểm tra tính đúng của chức năng định tuyến | Bộ dữ liệu giả với tình huống biên |
+| PHYSICAL_DELIVERY | Deliver the right order to the specified place | Delivery address and contact when needed |
+| FIND_PICKUP_POINT | Return pickup points near an area | Entered region or session-scoped approximate position |
+| OPERATIONS_REPORTING | Count orders by district and week | District code, period, and aggregate counts |
+| INCIDENT_DIAGNOSTICS | Identify API errors and latency | Technical metadata; no default plaintext coordinates |
+| TEST_AUTOMATION | Validate routing logic accuracy | Synthetic dataset with boundary cases |
 
-“Thu GPS nền để tăng độ chính xác” chưa nêu đầu ra nào không thể đạt bằng dữ liệu ít xâm phạm hơn. Phải **đánh giá lại đề xuất** trước khi kích hoạt.
+"Collect background GPS to improve accuracy" states no output unattainable via less intrusive data. **Re-evaluate the proposal** before enabling it.
 
-### 15.2. Bước 2 — Bảng dữ liệu tối thiểu
+### 15.2. Step 2 — Minimal Data Table
 
-| Trường | Giao đơn | Tìm điểm nhận | Báo cáo theo quận/tuần |
+| Field | Order Delivery | Pickup Lookup | Weekly/District Report |
 |---|---|---|---|
-| order_id | Cần theo nhiệm vụ | Không cần nếu chỉ tìm địa điểm | Không cần trong kết quả tổng |
-| full_shipping_address | Có thể cần cho giao tận nhà | Không cần khi chỉ cần khu vực đang tìm | Không cần ở đầu ra |
-| device_gps_current | Không mặc định cần nếu có địa chỉ giao | Có điều kiện nếu người dùng chọn tìm gần vị trí | Không cần |
-| device_gps_history | Không cần theo yêu cầu đã nêu | Không cần | Không cần |
-| delivery_zone | Có thể dùng hỗ trợ phân tuyến | Có thể dùng vùng tìm | Cần cho thống kê |
-| delivery_timestamp | Cần cho trạng thái vận hành theo mục đích | Không cần | Chỉ cần độ chi tiết tuần |
-| customer_email | Có thể cần liên hệ theo kênh phù hợp | Không cần | Không cần |
-| status | Cần | Không cần | Cần để phân loại kết quả giao |
+| `order_id` | Needed per duty | Unneeded for simple lookup | Unneeded in aggregate output |
+| `full_shipping_address` | Needed for home delivery | Unneeded when searching an area | Unneeded at output |
+| `device_gps_current` | Not needed by default with delivery address | Conditional if user chooses near-me search | Unneeded |
+| `device_gps_history` | Unneeded per stated requirements | Unneeded | Unneeded |
+| `delivery_zone` | Useful for routing support | Useful for search area | Needed for stats |
+| `delivery_timestamp` | Needed for operational status per purpose | Unneeded | Weekly granularity only |
+| `customer_email` | Potentially needed for notifications per channel | Unneeded | Unneeded |
+| `status` | Needed | Unneeded | Needed to categorize delivery outcomes |
 
-Bảng là quyết định minh họa. Khi một tác vụ khác phát sinh, phải ghi rõ purpose và đánh giá lại, không âm thầm chuyển dữ liệu từ luồng này sang luồng kia.
+This table shows illustrative decisions. When new tasks emerge, document their purpose and re-evaluate rather than silently piping data from one flow to another.
 
-### 15.3. Bước 3 — Rủi ro và kiểm soát
+### 15.3. Step 3 — Risks and Controls
 
-| Rủi ro | Tác động | Cách giảm thiểu |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| GPS nền liên tục | Theo dõi hành vi không cần cho mục đích đã nêu | Không thu; chỉ một lần khi người dùng chọn tìm |
-| Đối tác nhận toàn bộ lịch sử địa chỉ | Lộ nơi ở và thông tin ngoài đơn được giao | Theo assignment, field allowlist, quyền và hợp đồng |
-| Báo cáo chứa tọa độ từng đơn | Có thể suy luận danh tính/khu vực cư trú | Tạo vùng và tổng hợp trong boundary được phép |
-| Log giữ vị trí và account ID | Tạo kho dữ liệu vị trí thứ cấp | Redact hoặc không log bản rõ, hạn lưu rõ |
-| Snapshot production sang staging | Nhân dữ liệu thật tới môi trường khác | Synthetic data; ngoại lệ có kiểm soát |
-| Backup phục hồi dữ liệu hết hạn | Tái sử dụng dữ liệu đã hết căn cứ | Reconcile trạng thái xóa sau restore |
-| Mã vùng được công bố theo nhóm hiếm | Có nguy cơ tái nhận diện | Review nhóm nhỏ, độ chi tiết và khả năng kết hợp |
+| Continuous background GPS | Behavioral tracking unnecessary for stated goals | Do not collect; one-time only when user initiates lookup |
+| Partner receives full address history | Exposes home addresses beyond assigned orders | Assignment scoping, field allowlists, permissions, contracts |
+| Reports contain per-order coordinates | Allows inferring identity/residence areas | Derive zones and aggregate inside authorized boundary |
+| Logs retain locations and account IDs | Creates secondary location database | Redact or omit plaintext logging; clear retention caps |
+| Production snapshots in staging | Spreads real data to broader environments | Synthetic data; controlled exceptions |
+| Backups resurrect expired data | Reuses data lacking valid basis | Reconcile deletion states post-restore |
+| Zone codes published for rare groups | Re-identification risk | Review small groups, granularity, and join risks |
 
-### 15.4. Bước 4 — Kết quả thiết kế mong muốn
+### 15.4. Step 4 — Target Design Outcomes
 
-- API tìm điểm nhận hoạt động với khu vực do người dùng chọn, không bắt buộc GPS.
-- Nếu người dùng chọn GPS, chỉ dùng dữ liệu cần trong phiên, tránh tạo lịch sử gắn tài khoản.
-- Dịch vụ giao hàng chỉ nhận đơn đã được giao cùng địa điểm cần thiết.
-- BI nhận vùng/tuần và số liệu tổng hợp đã được review.
-- Log không chứa tọa độ hoặc địa chỉ bản rõ nếu không có nhu cầu đã duyệt.
-- Test dùng dữ liệu giả; snapshot và backup có chính sách riêng.
-- Data map và policy registry liên kết được các luồng với owner, purpose, classification, retention và bằng chứng kiểm thử.
+- Pickup lookup API works with user-selected areas; GPS is optional.
+- If a user opts into GPS, use session-scoped data only without building account location histories.
+- Delivery services receive only assigned orders and needed destination details.
+- BI receives reviewed zone/week aggregates.
+- Logs contain no plaintext coordinates or addresses without approved justification.
+- Tests use synthetic data; snapshots and backups follow dedicated policies.
+- Data maps and policy registries link flows with owners, purposes, classifications, retention, and test evidence.
 
-## 16. Kiểm thử Location data trong hệ thống
+## 16. Testing Location Data in Systems
 
-### 16.1. Kiểm thử điều kiện thu
+### 16.1. Testing Collection Conditions
 
 ~~~text
 GIVEN user chooses pickup at a selected store
@@ -757,7 +757,7 @@ THEN  user can choose an area manually when supported
 AND   no background tracking is started
 ~~~
 
-### 16.2. Kiểm thử necessity và phân quyền
+### 16.2. Testing Necessity and Authorization
 
 ~~~text
 GIVEN purpose = OPERATIONS_REPORTING
@@ -771,7 +771,7 @@ THEN  access is denied
 AND   a safe audit event is recorded
 ~~~
 
-### 16.3. Kiểm thử không để rò vào log và test
+### 16.3. Testing Against Leakage in Logs and Tests
 
 ~~~text
 GIVEN a request contains controlled fake coordinates and address markers
@@ -784,9 +784,9 @@ WHEN  provenance checks are executed
 THEN  records are synthetic or have a documented approved exception
 ~~~
 
-Dùng dữ liệu giả có thể nhận diện trong môi trường thử được kiểm soát. Không đưa tọa độ nhà riêng hoặc thông tin khách production thật vào kiểm thử nhằm tìm dấu rò.
+Use identifiable fake markers in controlled test environments. Never inject real home coordinates or real production customer data into tests to probe for leaks.
 
-### 16.4. Kiểm thử retention và thay đổi mục đích
+### 16.4. Testing Retention and Purpose Changes
 
 ~~~text
 GIVEN an ephemeral nearby_search location has completed its purpose
@@ -804,91 +804,91 @@ WHEN  the application resumes processing
 THEN  current access restrictions and deletion decisions are reconciled
 ~~~
 
-Các ví dụ mô tả yêu cầu kiểm thử; **không suy ra quyền và chính sách đã tồn tại trong hệ thống thật** chỉ vì bài kiểm thử được viết ra.
+These examples describe test requirements; **do not infer that permissions and policies exist in the real system** simply because tests are written.
 
-### 16.5. Chỉ số theo dõi
+### 16.5. Monitoring Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ location field có purpose/necessity và owner | Có giải trình được vì sao thu dữ liệu? |
-| Số tính năng thu vị trí nền | Có chức năng theo dõi ngoài phiên cần đánh giá? |
-| Tỷ lệ luồng có precision phù hợp mục đích | Có gửi điểm chính xác khi chỉ cần vùng? |
-| Số location field xuất ngoài allowlist | Có over-sharing trong API/event/export? |
-| Số dấu hiệu vị trí chính xác trong log/test | Có tạo bản sao vị trí ngoài thiết kế? |
-| Số bên nhận có quyền đọc lịch sử chi tiết | Bề mặt khai thác và người nhận |
-| Tỷ lệ retention/xóa hoàn thành theo purpose | Có kết thúc vòng đời đúng chính sách? |
-| Số dataset dẫn xuất thiếu lineage/review | Có khả năng tái nhận diện chưa được đánh giá? |
-| Số lần thay đổi mục đích/recipient không có review | Chính sách có bị vượt qua khi tích hợp mới? |
+| % of location fields with purpose/necessity and owner | Can we justify why we collect the data? |
+| Count of features collecting background location | Are there off-session tracking features needing review? |
+| % of flows with purpose-appropriate precision | Are exact points sent when regions suffice? |
+| Count of location fields exported outside allowlist | Is over-sharing occurring in APIs/events/exports? |
+| Count of exact location markers in logs/tests | Are unintended location copies being created? |
+| Count of recipients authorized to read granular history | Exposure surface and recipient footprint |
+| % of retention/deletions completed per purpose | Are lifecycles closing per policy? |
+| Count of derived datasets lacking lineage/review | Is unassessed re-identification risk present? |
+| Count of purpose/recipient changes without review | Are policies being bypassed on new integrations? |
 
-## 17. Sai lầm phổ biến
+## 17. Common Pitfalls
 
-| Sai lầm | Vì sao gây rủi ro | Hướng xử lý |
+| Pitfall | Why It Poses Risk | Remediation |
 |---|---|---|
-| “Location chỉ là latitude/longitude” | Bỏ sót địa chỉ, dấu hiệu mạng, vùng và vị trí suy luận | Kiểm kê nhiều dạng nguồn/vị trí |
-| “Cấp permission là đủ căn cứ dùng dữ liệu” | Nhầm quyền kỹ thuật với điều kiện xử lý | Tách OS permission, purpose, legal review và policy |
-| “GPS chính xác hơn thì luôn tốt hơn” | Thu quá chi tiết, khó quản trị bản sao | Chọn độ chính xác đủ cho đầu ra |
-| “Đã làm tròn tọa độ thì vô danh” | Chuỗi vị trí vẫn có thể liên kết/tái nhận diện | Đánh giá không gian, thời gian và nguồn phụ |
-| “Chỉ lấy vị trí hiện tại thì không nhạy cảm” | Một điểm gắn người và thời điểm vẫn có thể gây hại | Phân loại theo bối cảnh |
-| “Chỉ giữ device ID, không giữ tên” | Device ID vẫn tạo liên kết nhiều bản ghi | Kiểm tra khả năng nhận diện và thời hạn |
-| “Địa chỉ giao cần cho tất cả bộ phận” | Mở quyền và bên nhận ngoài purpose | Assignment, view theo tác vụ, projection |
-| “Báo cáo theo vùng cần toàn bộ GPS” | Thường không cần dữ liệu thô ở đầu ra | Tổng hợp trong môi trường được kiểm soát |
-| “Ẩn địa chỉ trên UI là đã masking” | API, SQL và export vẫn có bản rõ | Kiểm soát tại server và data layer |
-| “TLS làm việc chia sẻ trở nên hợp lệ” | TLS không kiểm tra purpose/recipient | Xác minh phạm vi chia sẻ và field allowlist |
-| “Log chỉ là metadata kỹ thuật” | Log có thể chứa tọa độ, IP và ID | Redaction, TTL, hạn chế export |
-| “Staging không ảnh hưởng privacy” | Dữ liệu production có thể lan sang nơi quyền rộng | Synthetic data và ngoại lệ có kiểm soát |
-| “Xóa DB là xóa toàn bộ” | Còn cache, queue, BI, backup, đối tác | Data map và quy trình xóa nhiều nơi |
-| “Vị trí suy ra luôn ít nhạy cảm hơn tọa độ” | Nhãn nhà/nơi làm việc có thể rất nhạy cảm | Đánh giá cả dữ liệu dẫn xuất |
-| “Location data luôn có cùng classification” | Rủi ro khác theo nội dung, bối cảnh và tác động | Phân loại theo asset và luồng |
-| “Có thể giữ lịch sử để dùng sau” | Tăng nguy cơ purpose creep và tái nhận diện | Retention theo mục đích và minh chứng nhu cầu |
+| "Location is just latitude/longitude" | Misses addresses, network signals, regions, and inferred locations | Inventory multiple source/location formats |
+| "OS permission suffices as basis to use data" | Confuses technical capability with processing conditions | Separate OS permissions, purpose, legal review, and policy |
+| "More accurate GPS is always better" | Over-collects detail; complicates copy governance | Pick precision sufficient for the output |
+| "Rounded coordinates are anonymous" | Point sequences remain linkable/re-identifiable | Assess space, time, and auxiliary sources |
+| "Taking only current location isn't sensitive" | Even a single point tied to a person and time can cause harm | Classify by context |
+| "Keeping device IDs without names is safe" | Device IDs still link multiple records | Assess identifiability and lifespan |
+| "All departments need shipping addresses" | Opens access and recipients beyond purpose | Assignment scoping, task views, projections |
+| "Regional reports need raw GPS" | Raw data is rarely needed at output | Aggregate inside controlled boundaries |
+| "Hiding addresses in UI counts as masking" | APIs, SQL, and exports still carry plaintext | Enforce controls at server and data layers |
+| "TLS makes sharing valid" | TLS does not check purpose or recipient | Verify sharing scope and field allowlists |
+| "Logs are just technical metadata" | Logs can capture coordinates, IPs, and IDs | Redaction, TTL, export restrictions |
+| "Staging doesn't impact privacy" | Production data spreads to broader-access zones | Synthetic data and controlled exceptions |
+| "Deleting from DB deletes everything" | Caches, queues, BI, backups, and partners remain | Data maps and multi-target deletion |
+| "Inferred locations are less sensitive than coordinates" | Labels like home/workplace can be highly sensitive | Evaluate derived data too |
+| "Location data always shares one classification" | Risk varies by content, context, and impact | Classify per asset and flow |
+| "Keep history for potential future use" | Fuels purpose creep and re-identification | Purpose-based retention and proof of need |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Một ứng dụng cung cấp tính năng **tìm cửa hàng gần nhất**, **giao đơn** và **báo cáo nhu cầu theo khu vực**. Nhóm sản phẩm đề xuất thu vị trí thiết bị mỗi 30 giây khi ứng dụng mở, lưu 12 tháng và đưa toàn bộ tọa độ vào kho BI. Nhóm phát triển muốn dùng snapshot production để kiểm thử tìm đường. Đối tác giao hàng đề nghị nhận danh sách mọi địa chỉ từng dùng của khách để “xử lý nhanh”.
+An application offers **nearest store search**, **order delivery**, and **regional demand reporting**. Product proposes polling device location every 30 seconds while the app is open, retaining it for 12 months, and feeding all coordinates into the BI warehouse. Engineering wants a production snapshot to test routing. A delivery partner requests a list of all past addresses used by customers to "speed up handling."
 
-### Yêu cầu
+### Tasks
 
-1. Viết **ba purpose statement** cụ thể cho ba chức năng; phân biệt đầu ra và bên nhận.
-2. Với từng mục đích, chọn dữ liệu vị trí tối thiểu cần thiết: khu vực người dùng chọn, điểm vị trí theo phiên, địa chỉ giao, mã vùng hay lịch sử GPS.
-3. Đánh giá **rủi ro privacy/security** nếu thu vị trí mỗi 30 giây và giữ 12 tháng; không mặc định thời hạn này phù hợp.
-4. Xây ma trận classification cho địa chỉ giao, vị trí theo phiên, lịch sử thiết bị và số liệu tổng hợp.
-5. Đề xuất data map có ít nhất các nút: app, API, đơn hàng, đối tác, warehouse, log, backup và test.
-6. Thiết kế kiểm soát để đối tác chỉ xem đơn được phân công và BI không lấy bản rõ không cần.
-7. Viết ba kiểm thử cho permission, export, log và retention.
-8. Đề xuất bằng chứng để xác nhận hiệu quả giảm rủi ro sau triển khai.
+1. Write **three specific purpose statements** for the three features; distinguish outputs and recipients.
+2. For each purpose, choose minimal location data: user-entered area, session position, shipping address, zone code, or GPS history.
+3. Assess **privacy/security risks** of polling every 30 seconds and retaining for 12 months; do not assume this duration is appropriate.
+4. Build a classification matrix for shipping addresses, session positions, device histories, and aggregate figures.
+5. Propose a data map with at least these nodes: app, API, orders, partner, warehouse, logs, backups, and tests.
+6. Design controls so partners see only assigned orders and BI receives no unnecessary plaintext.
+7. Write three tests covering permissions, exports, logs, and retention.
+8. Propose evidence to confirm risk reduction post-deployment.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-| Chức năng | Mục đích | Thiết kế ít dữ liệu hơn |
+| Feature | Purpose | Lower-Data Design |
 |---|---|---|
-| Tìm cửa hàng | Trả danh sách cửa hàng gần địa bàn người dùng yêu cầu | Cho nhập khu vực; GPS theo phiên là lựa chọn có điều kiện, không tạo lịch sử |
-| Giao đơn | Đưa đúng kiện tới địa chỉ được chỉ định | Lưu địa chỉ cần cho đơn; đối tác chỉ đọc đúng đơn với quyền hạn chế |
-| Báo cáo nhu cầu | Tổng hợp số đơn theo vùng/kỳ | Mã vùng và số liệu tổng; không xuất tọa độ từng người sang BI |
+| Store lookup | Return stores near user's requested area | Let user pick region; session GPS is conditional, no history saved |
+| Order delivery | Deliver parcel to designated destination | Store order-required address; partners read assigned orders under strict permissions |
+| Demand reporting | Summarize orders by zone/period | Zone codes and aggregate counts; exclude per-person coordinates from BI |
 
-**Vị trí mỗi 30 giây trong 12 tháng** tạo lượng lớn lịch sử có khả năng suy luận thói quen và liên kết cá nhân. Yêu cầu phải được đánh giá dựa trên nhu cầu cụ thể và điều kiện xử lý; phương án ít dữ liệu hơn có thể là chỉ thu một lần theo thao tác hoặc không thu GPS.
+**Polling every 30 seconds for 12 months** builds a massive history capable of inferring routines and linking individuals. The proposal must be evaluated against specific needs and processing conditions; lower-data alternatives include one-time action-triggered lookups or omitting GPS entirely.
 
-**Đối tác** không được mặc nhiên nhận mọi địa chỉ lịch sử. Chỉ dữ liệu cần cho những đơn được giao và trong thời hạn được xác định mới có cơ sở để xem xét. Hệ thống phải thực thi kiểm tra assignment, purpose và field allowlist.
+**Partners** must never receive all historical addresses by default. Only data needed for assigned orders within defined lifespans has a basis for consideration. Systems must enforce assignment, purpose, and field allowlists.
 
-**Test** nên dùng địa chỉ/tọa độ giả có nhiều trường hợp biên. Nếu xuất production theo ngoại lệ, cần phạm vi, quyền, thời hạn, kiểm soát và phê duyệt riêng.
+**Tests** should use synthetic addresses/coordinates covering edge cases. If exporting production data under an exception, define scope, permissions, lifespan, controls, and separate approval.
 
-**Bằng chứng kiểm chứng** gồm schema API/event, kết quả kiểm thử quyền, dữ liệu mẫu đã giả, kiểm tra log, lineage dataset BI, cấu hình retention và kết quả tác vụ xóa.
+**Verification evidence** includes API/event schemas, authorization test results, synthetic test fixtures, log audits, BI dataset lineage, retention configs, and deletion job outcomes.
 
-## 19. Checklist cho Location data
+## 19. Checklist for Location Data
 
-- [ ] Đã nhận diện các dạng vị trí: địa chỉ, tọa độ, vùng, network-derived, vị trí suy luận và lịch sử.
-- [ ] Có mục đích xử lý cụ thể, owner và điều kiện được phép xử lý theo bối cảnh áp dụng.
-- [ ] Từng trường có necessity theo purpose, operation, recipient và thời điểm.
-- [ ] Đã xem phương án khu vực/người dùng nhập thay GPS chính xác khi đủ cho mục tiêu.
-- [ ] Độ chính xác, tần suất, thời gian và tính liên tục được giới hạn theo chức năng.
-- [ ] Có kiểm soát permission của nền tảng và phương án khi người dùng từ chối/thu hồi quyền phù hợp.
-- [ ] Classification được quyết định theo rủi ro dữ liệu và khả năng liên kết, không chỉ dựa tên cột.
-- [ ] Dữ liệu dẫn xuất sau ghép nguồn/coarsening/tổng hợp có đánh giá rủi ro riêng.
-- [ ] Metadata lưu data category, precision, source, purpose, owner, recipients, retention và review state.
-- [ ] Quyền truy cập theo bản ghi/nhiệm vụ; có masking/field projection và hạn chế export.
-- [ ] Đối tác chỉ nhận dữ liệu vị trí cần thiết trong phạm vi đã đánh giá.
-- [ ] API, event, BI, log, cache, queue, backup, test và dữ liệu AI được đưa vào data map.
-- [ ] Log và error response không lộ vị trí chính xác/định danh không cần thiết.
-- [ ] Có retention policy, xử lý xóa và kiểm soát phục hồi bản sao.
-- [ ] Có kiểm thử từ chối truy cập, over-sharing, dữ liệu thừa, bản sao và thay đổi mục đích.
-- [ ] Có cơ chế review khi tăng độ chính xác, thêm lịch sử, bên nhận, mục đích hoặc thời hạn.
+- [ ] Identified all location forms: addresses, coordinates, regions, network-derived, inferred locations, and histories.
+- [ ] Documented specific processing purposes, owners, and permissible conditions per context.
+- [ ] Verified per-field necessity by purpose, operation, recipient, and timing.
+- [ ] Considered area/user-entered alternatives instead of exact GPS when sufficient.
+- [ ] Bounded accuracy, frequency, timeframe, and continuity by feature.
+- [ ] Enforced platform permissions and appropriate fallback when users deny/revoke access.
+- [ ] Decided classification by data risk and linkability, not column names alone.
+- [ ] Conducted separate risk reviews for derived datasets after joins/coarsening/aggregation.
+- [ ] Stored metadata for data category, precision, source, purpose, owner, recipients, retention, and review state.
+- [ ] Enforced record/duty authorization, masking/field projections, and export restrictions.
+- [ ] Ensured partners receive only necessary location data within assessed scope.
+- [ ] Included APIs, events, BI, logs, caches, queues, backups, tests, and AI datasets in the data map.
+- [ ] Kept unnecessary exact locations/identifiers out of logs and error responses.
+- [ ] Implemented retention policies, deletion workflows, and post-restore reconciliation.
+- [ ] Built tests covering access denial, over-sharing, excess fields, copies, and purpose changes.
+- [ ] Established review triggers when increasing precision or adding history, recipients, purposes, or lifespans.
 
-**Ghi nhớ:** **Location data** không chỉ là một cặp tọa độ; **vị trí + thời gian + định danh + lịch sử** có thể tạo thông tin rất nhạy cảm. Phân loại đúng phải xét tác động và khả năng tái nhận diện; tối thiểu hóa đúng phải lựa chọn **mức vị trí, tần suất, phạm vi và thời hạn thực sự cần cho mục đích**. Chính sách chỉ hiệu quả khi được thực thi tại API, database, event, đối tác, log, backup, test và các tập dữ liệu dẫn xuất, rồi được xác minh bằng kiểm thử và bằng chứng vận hành.
+**Key Takeaways:** **Location data** is more than a coordinate pair; **location + time + identifier + history** can create highly sensitive information. Proper classification must evaluate impact and re-identification risk; effective minimization must choose **the location granularity, frequency, scope, and duration genuinely required for the purpose**. Policies succeed only when enforced across APIs, databases, events, partners, logs, backups, tests, and derived datasets, and verified with testing and operational evidence.

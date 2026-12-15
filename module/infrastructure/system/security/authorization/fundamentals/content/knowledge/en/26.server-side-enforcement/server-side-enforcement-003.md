@@ -1,153 +1,153 @@
-# Enforce tại gateway: thực thi phân quyền ở lớp biên API
+# Enforce at the Gateway: Enforcing Authorization at the API Edge
 
-Một hệ thống SaaS có API Gateway đứng trước các dịch vụ `report-service` và `billing-service`. Lan là thành viên tenant A, có quyền đọc báo cáo trong project P-10. Khi Lan gọi:
+A SaaS system has an API Gateway sitting in front of `report-service` and `billing-service`. Lan is a member of tenant A with permission to read reports in project P-10. When Lan calls:
 
 ```http
 GET /api/tenants/A/projects/P-10/reports/R-17
 Authorization: Bearer <access-token>
 ```
 
-Gateway xác minh token, nhận diện tuyến `GET /reports/:id`, ánh xạ thành action `report.read`, kiểm tra tenant membership và mới chuyển request đến dịch vụ phía sau. Nhưng nếu Lan thay `R-17` bằng ID báo cáo restricted thuộc P-20, việc Gateway đã cho qua **không chứng minh Lan được đọc tài nguyên đó**. Chỉ dịch vụ đã nạp R-17 và quyền cấp đối tượng thực mới biết đủ dữ kiện để đưa ra quyết định cuối cùng.
+The Gateway verifies the token, identifies route `GET /reports/:id`, maps it to action `report.read`, checks tenant membership, and only then forwards the request to the backend service. However, if Lan replaces `R-17` with the ID of a restricted report belonging to P-20, the fact that the Gateway let the request through **does not prove Lan is permitted to read that resource**. Only the service that loads R-17 and its actual object-level permissions has enough facts to make the final decision.
 
-Ở chiều ngược lại, nếu backend có policy tốt nhưng gateway bỏ qua kiểm tra trên tuyến `POST /admin/roles/grant`, attacker có thể tăng số request không hợp lệ, khai thác những nhánh backend cũ chưa gắn kiểm tra hoặc gọi API nội bộ không được bảo vệ đúng cách. Vì vậy **enforcement tại gateway** và **enforcement tại service** phải bổ trợ cho nhau.
+Conversely, if the backend has sound policies but the gateway skips checks on `POST /admin/roles/grant`, attackers can flood invalid requests, exploit older backend branches missing checks, or reach poorly protected internal APIs. Therefore, **gateway enforcement** and **service enforcement** must complement each other.
 
-**Enforce tại gateway** là việc đặt một **Policy Enforcement Point (PEP)** ở lớp tiếp nhận request, xác minh danh tính/kết nối và áp các quyết định quyền đủ tin cậy trước khi chuyển lưu lượng đến backend. Gateway có thể loại sớm request chưa xác thực, sai tenant, sai action hoặc thiếu điều kiện truy cập ở mức tuyến. Gateway **không được tự suy rằng Permit ở biên là Permit cho mọi đối tượng và trường dữ liệu**.
+**Enforcing at the gateway** means placing a **Policy Enforcement Point (PEP)** at the request ingress layer, verifying identity/connection and applying sufficiently trustworthy authorization decisions before forwarding traffic to the backend. The gateway can reject unauthenticated, wrong-tenant, wrong-action, or route-level condition-failing requests early. The gateway **must never assume an edge Permit is a Permit for every object and data field**.
 
-Bài thuộc chương **Server-side enforcement** trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`: học cách phân quyền theo **subject–action–resource–context**, phân biệt **authentication** và **authorization**, kết hợp **RBAC, ABAC, object-level, tenant isolation**, quản lý policy, kiểm toán và kiểm thử lỗ hổng truy cập. Các đoạn TypeScript, SQL và YAML trong bài là **mã minh họa**; muốn đưa lên production cần hiện thực với framework, gateway, IAM và policy engine thực tế.
+This lesson belongs to the **Server-side enforcement** chapter in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module: learn how to authorize by **subject–action–resource–context**, distinguish **authentication** from **authorization**, combine **RBAC, ABAC, object-level, and tenant isolation**, manage policies, audit, and test access-control vulnerabilities. The TypeScript, SQL, and YAML snippets here are **illustrative code**; production deployments require implementation with real frameworks, gateways, IAM, and policy engines.
 
-## 1. Gateway kiểm soát được gì và không kiểm soát được gì?
+## 1. What Can a Gateway Control and What Can It Not?
 
-**API Gateway** có thể là reverse proxy, ingress controller, API management gateway, thành phần edge trong service mesh hoặc một lớp middleware có chức năng tương tự. Vị trí triển khai khác nhau, nhưng cùng mục tiêu: quyết định liệu **request có được đi qua một ranh giới** hay không.
+An **API Gateway** can be a reverse proxy, ingress controller, API management gateway, an edge component in a service mesh, or a middleware layer with a similar role. Deployment locations vary, yet the goal is the same: decide whether **a request is allowed to cross a boundary**.
 
-| Kiểm soát | Gateway có thể làm tốt | Khi nào backend vẫn bắt buộc kiểm tra? |
+| Control | What the Gateway Does Well | When the Backend Must Still Check |
 | --- | --- | --- |
-| **Authentication** | Xác minh access token, session hoặc client identity | Dịch vụ cần biết principal được tin cậy bằng cách nào |
-| **Route/action** | Ánh xạ method + route thành permission thô | Action nghiệp vụ còn phụ thuộc resource/state |
-| **Tenant context** | Kiểm tra user có membership tenant được chọn | Resource thực có thuộc tenant/project đó không? |
-| **RBAC cấp tuyến** | Chặn user không có role để gọi endpoint admin | Role có hiệu lực trên đúng resource không? |
-| **ABAC sẵn có ở biên** | Thời gian, loại client, assurance/MFA được xác minh | Nhãn tài liệu, owner, trạng thái, classification ở DB |
-| **Quota/rate limiting** | Hạn chế tần suất request | Rate limit **không phải** quyết định cấp quyền |
-| **Transport security** | TLS, mTLS, routing, hạn chế service ingress | Backend vẫn phải kiểm tra action/record và trust context |
-| **Request validation** | Giới hạn kích thước, method, content type, route | Body field permissions, mass assignment, state machine |
-| **Object-level** | Có thể kiểm tra nếu Gateway có dữ liệu thật, mới và đầy đủ | Thường backend phải đọc resource, ACL và tenant thực |
-| **Field-level** | Có thể chặn endpoint chuyên biệt, thô | Phần lớn do service chọn field/DTO và chặn sort/filter/export |
-| **Workflow/SoD** | Có thể chặn action không có quyền chung | Maker-checker, approval revision, hạn mức, state ở service |
-| **Side effects** | Không forward request bị Deny | Service/worker kiểm tra trước commit và mỗi bước hậu kỳ |
+| **Authentication** | Verifies access tokens, sessions, or client identities | Services need to know how the principal is trusted |
+| **Route/action** | Maps method + route into coarse permissions | Business actions still depend on resource/state |
+| **Tenant context** | Checks whether user holds membership in selected tenant | Does the actual resource belong to that tenant/project? |
+| **Route-level RBAC** | Blocks users lacking a role from calling admin endpoints | Is the role effective on that exact resource? |
+| **Edge-available ABAC** | Time, client type, verified assurance/MFA | Document labels, owner, status, classification in DB |
+| **Quota/rate limiting** | Throttles request frequency | Rate limiting is **not** an authorization decision |
+| **Transport security** | TLS, mTLS, routing, restricting service ingress | Backend still must check actions/records and trust context |
+| **Request validation** | Size limits, methods, content types, routes | Body field permissions, mass assignment, state machine |
+| **Object-level** | Can check if Gateway has real, fresh, complete resource attributes | Usually the backend must read the resource, ACL, and real tenant |
+| **Field-level** | Can block specialized, coarse endpoints | Mostly handled by the service selecting fields/DTOs and guarding sort/filter/export |
+| **Workflow/SoD** | Can block broadly unauthorized actions | Maker-checker, approval revisions, limits, state in service |
+| **Side effects** | Does not forward Denied requests | Services/workers check before commit and at each downstream step |
 
-**Nguyên tắc:** Gateway Permit thường có nghĩa “request **được phép đi tiếp để kiểm tra và xử lý**”, không có nghĩa “backend **bắt buộc phải thực hiện** action”.
+**Principle:** A Gateway Permit generally means "the request **is permitted to proceed for further checking and processing**," not "the backend **must execute** the action."
 
-Có thể hình dung:
+Think of it as:
 
 ```text
-ALLOW cuối cùng =
-  authentication hợp lệ
-  AND gateway PEP cho qua
-  AND service PEP cho đúng subject–action–resource–context
-  AND các nghĩa vụ bắt buộc được thỏa
-  AND thao tác còn hợp lệ tại mốc commit
+Final ALLOW =
+  valid authentication
+  AND gateway PEP permits passage
+  AND service PEP permits exact subject–action–resource–context
+  AND mandatory obligations are satisfied
+  AND operation remains valid at commit time
 ```
 
-Không được dùng logic `gatewayPermit OR servicePermit` cho action nhạy cảm. Một service không nên tin header `X-Authorized: true` là căn cứ bỏ qua mọi kiểm tra nghiệp vụ.
+Never use `gatewayPermit OR servicePermit` logic for sensitive actions. A service must never trust an `X-Authorized: true` header as grounds to skip all business checks.
 
-## 2. Sơ đồ trust boundary: hai lớp PEP
+## 2. Trust Boundary Diagram: Two Layers of PEP
 
 ```mermaid
 flowchart TD
-    C["Client / Browser / Mobile"] --> G["API Gateway: PEP biên"]
+    C["Client / Browser / Mobile"] --> G["API Gateway: edge PEP"]
     G --> AUTH["AuthN: verify token, session, service identity"]
     AUTH --> ROUTE["Route registry: method + canonical path -> action"]
     ROUTE --> PDPG["Gateway PDP / external authz"]
-    PDPG -->|DENY / INDETERMINATE| STOP["Từ chối, không forward"]
-    PDPG -->|PERMIT| IDCTX["Gắn context đã xác minh; xóa header giả mạo"]
-    IDCTX -->|mTLS / internal channel| S["Report service: PEP nghiệp vụ"]
-    S --> DB["Nạp report, project, tenant, ACL thực"]
+    PDPG -->|DENY / INDETERMINATE| STOP["Reject, do not forward"]
+    PDPG -->|PERMIT| IDCTX["Attach verified context; strip spoofed headers"]
+    IDCTX -->|mTLS / internal channel| S["Report service: business PEP"]
+    S --> DB["Load actual report, project, tenant, ACL"]
     DB --> PDPS["Resource-aware policy decision"]
-    PDPS -->|DENY / lỗi| NO["Không trả dữ liệu / không commit"]
-    PDPS -->|PERMIT| ACT["Projection hoặc giao dịch được cấp quyền"]
-    ACT --> AUD["Audit / outbox nghĩa vụ"]
-    AUD --> RESP["Response an toàn"]
+    PDPS -->|DENY / error| NO["No data returned / no commit"]
+    PDPS -->|PERMIT| ACT["Authorized projection or transaction"]
+    ACT --> AUD["Audit / obligation outbox"]
+    AUD --> RESP["Safe response"]
 ```
 
-Các thành phần:
+Components:
 
-- **Authentication component** xác minh danh tính/chứng cứ. Xác thực thành công không tự cấp quyền tài nguyên.
-- **Gateway PEP** chặn request không được Permit tại ranh giới biên.
-- **Gateway PDP** tính quyết định dựa trên action/tuyến/membership/context tin cậy. Có thể là middleware nội bộ hoặc external authorization service.
-- **Service PEP** kiểm tra quyền tại điểm biết đối tượng thật và trước việc đọc/trả/ghi.
-- **Resource-aware PDP** xử lý RBAC, ABAC, ReBAC, quyền cấp đối tượng/field, trạng thái và tenant thực.
-- **Audit** ghi ai yêu cầu gì, kết quả Gateway và kết quả service, không nhập nhằng “gateway allowed” với “nghiệp vụ đã thành công”.
+- **Authentication component** verifies identity/credentials. Successful authentication does not automatically grant resource permissions.
+- **Gateway PEP** blocks requests lacking Permit at the edge boundary.
+- **Gateway PDP** evaluates decisions from trusted action/route/membership/context. It can be internal middleware or an external authorization service.
+- **Service PEP** checks permissions at the point where the real object is known and before reading/returning/writing.
+- **Resource-aware PDP** handles RBAC, ABAC, ReBAC, object/field-level permissions, state, and actual tenant.
+- **Audit** records who requested what, the Gateway outcome, and the service outcome without conflating "gateway allowed" with "business operation succeeded."
 
-Hai PDP có thể gọi **cùng policy engine**, nhưng input và mức độ chắc chắn về resource khác nhau. Gateway chỉ được đưa ra Permit cho phạm vi mình có thể chứng minh.
+Both PDPs can call **the same policy engine**, while their inputs and certainty about the resource differ. The Gateway may only issue a Permit for the scope it can prove.
 
-### Vì sao nhiều hệ thống vẫn đặt authz ngay tại backend?
+### Why Do Many Systems Still Enforce Authz Directly in the Backend?
 
-Gateway là một điểm chặn quan trọng, nhưng backend có thể được gọi từ background job, event consumer, service-to-service, job scheduler, GraphQL resolver hoặc công cụ quản trị. Bất kỳ đường nào **có thể thực hiện hành động nghiệp vụ** đều cần PEP phù hợp. Khi đường đi không qua Gateway, không được coi đó là “nội bộ nên tin tất cả”.
+The Gateway is a critical choke point, yet the backend can also be called by background jobs, event consumers, service-to-service calls, job schedulers, GraphQL resolvers, or admin tools. Any path **capable of performing a business action** needs an appropriate PEP. When a path bypasses the Gateway, never treat it as "internal so trust everything."
 
-**Gateway bảo vệ một đường vào; service bảo vệ bất biến của tài nguyên.**
+**The Gateway protects one entry point; the service protects resource invariants.**
 
-## 3. Xác thực tại Gateway: token hợp lệ vẫn chưa đủ quyền
+## 3. Authentication at the Gateway: A Valid Token Is Still Not Enough Permission
 
-Ví dụ:
+For example:
 
 ```http
 Authorization: Bearer eyJ...
 ```
 
-Gateway không nên tự parse payload Base64 của JWT rồi tin `sub` và `roles`. Với JWT phải dùng **thư viện và cấu hình xác minh đáng tin**, không tự viết thuật toán mật mã.
+The Gateway must not simply Base64-decode a JWT payload and trust `sub` and `roles`. For JWTs, use **trusted verification libraries and configurations**, never roll your own cryptography.
 
-Các kiểm tra cần thiết tùy hợp đồng hệ thống:
+Required checks depend on the system contract:
 
-1. **Chữ ký** hợp lệ; thuật toán được allowlist và key đúng issuer/kid.
-2. **Issuer (`iss`)** thuộc các nhà phát hành được chấp nhận cho API cụ thể.
-3. **Audience (`aud`)** dành cho Gateway/API này; không nhận token của dịch vụ khác.
-4. **Thời hạn `exp`, `nbf`**, và `iat` hoặc độ mới khi policy yêu cầu.
-5. **Kiểu token/mục đích**: access token, không dùng ID token hoặc refresh token thay access token.
-6. **Principal (`sub`)**, namespace danh tính và tenant claims được diễn giải đúng.
-7. **Scopes, roles, assurance, client identity** được lấy theo nguồn đã được xác minh; không tự tin token có mọi quyền hiện hành.
-8. **Revocation, disabled account, role changes** theo chiến lược hiệu lực của hệ thống.
+1. Valid **signature**; allowlisted algorithms and keys matching issuer/kid.
+2. **Issuer (`iss`)** belongs to accepted issuers for that specific API.
+3. **Audience (`aud`)** targets this Gateway/API; reject tokens meant for another service.
+4. **Validity times `exp`, `nbf`**, plus `iat` or freshness when policy requires.
+5. **Token type/purpose**: access token, never use an ID token or refresh token as an access token.
+6. **Principal (`sub`)**, identity namespace, and tenant claims interpreted accurately.
+7. **Scopes, roles, assurance, client identity** derived from verified sources; do not automatically assume the token holds all current permissions.
+8. **Revocation, disabled accounts, role changes** per the system's enforcement SLA.
 
-Với **opaque access token**, có thể dùng introspection tại authorization server hoặc cơ chế xác minh tương đương. Dù JWT hay opaque, Gateway vẫn cần xác định **token có được dùng cho request này** không.
+For **opaque access tokens**, use introspection at the authorization server or equivalent verification. Whether JWT or opaque, the Gateway still must determine **whether the token may be used for this request**.
 
-### Ví dụ ba kết luận khác nhau
+### Example of Three Different Conclusions
 
-| Tình huống | Authentication | Authorization |
+| Scenario | Authentication | Authorization |
 | --- | --- | --- |
-| Không có token hợp lệ | Thất bại | Không xét Permit; trả lỗi xác thực |
-| Token của Lan hợp lệ, Lan không thuộc tenant B | Thành công | DENY tenant B |
-| Token của Lan hợp lệ, thuộc A và có role viewer | Thành công | Gateway có thể cho tuyến đọc đi tiếp; backend vẫn kiểm tra R-17 cụ thể |
+| No valid token | Fails | Do not evaluate Permit; return auth error |
+| Lan's token is valid, Lan does not belong to tenant B | Succeeds | DENY tenant B |
+| Lan's token is valid, belongs to A with viewer role | Succeeds | Gateway may pass read route; backend still checks specific R-17 |
 
-**Token hợp lệ không chứng minh quyền hiện tại**. User có thể đã bị loại khỏi tenant hoặc thu hồi role từ lúc token được phát. Với action nhạy cảm, cần membership/entitlement freshness, epoch, introspection hoặc kiểm tra lại theo chính sách thu hồi.
+**A valid token does not prove current permissions**. The user may have been removed from the tenant or had a role revoked since issuance. For sensitive actions, check membership/entitlement freshness, epochs, introspection, or re-verify per revocation policy.
 
-### Không trộn end-user token và service token
+### Do Not Mix End-User Tokens and Service Tokens
 
-Một client-credentials token của `report-worker` đại diện cho **service actor**, không tự đại diện cho Lan. Nếu service thay người dùng, phải có cơ chế **delegation/on-behalf-of** được xác minh, giữ cả service actor và end-user subject. Không cho token service có role rộng tự thay thành `X-User-Id: lan` rồi thao tác thay Lan.
+A client-credentials token for `report-worker` represents a **service actor**, not Lan automatically. If a service acts on a user's behalf, there must be a verified **delegation/on-behalf-of** mechanism preserving both the service actor and the end-user subject. Never let a service token with broad roles swap in `X-User-Id: lan` and act as Lan.
 
-## 4. Route mapping: method và path phải được gắn action tường minh
+## 4. Route Mapping: Method and Path Must Bind Explicitly to an Action
 
-Gateway thường dùng registry gắn **HTTP method + route template** với action:
+Gateways commonly use a registry binding **HTTP method + route template** to an action:
 
-| Method + route | Action minh họa | Mức kiểm tra ở Gateway | Kiểm tra bắt buộc ở backend |
+| Method + Route | Illustrative Action | Gateway-Level Check | Mandatory Backend Check |
 | --- | --- | --- | --- |
-| `GET /tenants/:t/reports/:r` | `report.read` | AuthN, tenant active, scope read | Report/owner/field/classification |
-| `POST /tenants/:t/reports` | `report.create` | AuthN, membership, scope create | Project đích, quotas, field allowlist |
-| `POST /tenants/:t/reports/:r/export` | `report.export` | AuthN, scope export, MFA nếu cần | Report cụ thể, purpose, field, job/download |
-| `PATCH /tenants/:t/reports/:r` | `report.update` | AuthN, scope update | Ownership, state, field-level, version |
-| `DELETE /tenants/:t/reports/:r` | `report.delete` | AuthN, scope delete | Delete policy, retention, nested impact |
-| `POST /tenants/:t/admin/roles/grant` | `role.grant` | Scope và MFA quản trị | Target, grant scope, SoD/maker-checker |
-| `GET /health/live` | `health.live` | Ngoại lệ public được chỉ định rõ | Chỉ trạng thái tối thiểu, không lộ nội bộ |
-| Route không đăng ký | Không có action | **DENY mặc định** | Không forward |
+| `GET /tenants/:t/reports/:r` | `report.read` | AuthN, active tenant, read scope | Report/owner/field/classification |
+| `POST /tenants/:t/reports` | `report.create` | AuthN, membership, create scope | Target project, quotas, field allowlist |
+| `POST /tenants/:t/reports/:r/export` | `report.export` | AuthN, export scope, MFA if needed | Specific report, purpose, fields, job/download |
+| `PATCH /tenants/:t/reports/:r` | `report.update` | AuthN, update scope | Ownership, state, field-level, version |
+| `DELETE /tenants/:t/reports/:r` | `report.delete` | AuthN, delete scope | Delete policy, retention, nested impact |
+| `POST /tenants/:t/admin/roles/grant` | `role.grant` | Admin scope and MFA | Target, grant scope, SoD/maker-checker |
+| `GET /health/live` | `health.live` | Explicitly designated public exception | Minimal status only, no internal leaks |
+| Unregistered route | No action | **Default DENY** | Do not forward |
 
-Action phải được xác định bởi **route đã được hệ thống đăng ký**, không nhận từ `?action=report.read` hoặc JSON body.
+Actions must be determined by **system-registered routes**, never accepted from `?action=report.read` or JSON bodies.
 
-### Những bypass thường đến từ route khác
+### Common Bypasses from Alternate Routes
 
-Một hệ thống có thể bảo vệ:
+A system might protect:
 
 ```http
 POST /tenants/A/reports/R-17/export
 ```
 
-nhưng bỏ sót:
+while missing:
 
 ```http
 GET /tenants/A/reports/R-17/download
@@ -156,11 +156,11 @@ POST /graphql
 GET /legacy/reports/export?id=R-17
 ```
 
-Nếu các đường khác thực hiện **cùng thao tác export**, phải có kiểm tra quyền tương đương. Một alias/phiên bản API mới không được tự trở thành tuyến công khai.
+If other routes perform the **same export operation**, they must enforce equivalent permission checks. A new alias or API version must never silently become a public route.
 
-### Chuẩn hóa đường dẫn và method phải đồng nhất
+### Path and Method Normalization Must Be Consistent
 
-Các thành phần proxy/framework có thể diễn giải path khác nhau:
+Proxy/framework components may interpret paths differently:
 
 ```text
 /tenants/A/reports/R-17
@@ -170,42 +170,42 @@ Các thành phần proxy/framework có thể diễn giải path khác nhau:
 /tenants/A/reports/R-17%2Fdownload
 ```
 
-Không được dùng một regex policy trên **raw URL**, rồi để backend giải mã/chuẩn hóa sang route **khác**. Hãy áp một chiến lược canonicalization nhất quán; từ chối encoding không hợp lệ, decoded separator/path traversal/method override không được hỗ trợ; bảo đảm Gateway và backend hiểu cùng route/action.
+Never apply a regex policy on the **raw URL** and let the backend decode/normalize it into a **different** route. Enforce consistent canonicalization; reject invalid encodings, decoded separators, path traversals, and unsupported method overrides; guarantee the Gateway and backend agree on the exact route and action.
 
-`HEAD`, `OPTIONS`, CORS preflight, method override, case sensitivity, query/path parsing và trailing slash cần có contract rõ. **CORS không phải authorization**: browser CORS policy không bảo vệ API trước HTTP client khác. Ngoại lệ OPTIONS chỉ nên phục vụ preflight thích hợp, không cấp quyền cho action thực.
+`HEAD`, `OPTIONS`, CORS preflight, method overrides, case sensitivity, query/path parsing, and trailing slashes need explicit contracts. **CORS is not authorization**: browser CORS policies do not protect APIs from non-browser HTTP clients. `OPTIONS` exceptions should serve only appropriate preflight requests, never grant access to real actions.
 
-## 5. Tenant context ở Gateway: selector không phải bằng chứng
+## 5. Tenant Context at the Gateway: A Selector Is Not Proof
 
-URL `/tenants/A/...` cho biết client **muốn làm việc với A**, không chứng minh user thuộc A.
+The URL `/tenants/A/...` states that the client **wants to work with A**, not that the user belongs to A.
 
-Một quy trình:
+A workflow:
 
 ```text
-JWT/session đã xác thực: principal = user-lan
+Verified JWT/session: principal = user-lan
 URL: selectedTenantId = "A" (untrusted selector)
-Membership service: user-lan active trong A?
-  NO -> DENY, không tạo trusted tenant context
+Membership service: is user-lan active in A?
+  NO -> DENY, do not create trusted tenant context
   YES -> trustedContext.tenantId = A
-          + role/scope trong A, chưa bao gồm mọi resource
+          + role/scope in A, not yet covering all resources
 ```
 
-Nếu Lan thuộc cả A và B, Gateway có thể xác minh tenant được chọn theo từng request. Không dùng “tenant đầu tiên trong token” như quy tắc phổ quát, và không ghép role cao nhất của user ở nhiều tenant.
+If Lan belongs to both A and B, the Gateway can verify the selected tenant per request. Do not use "the first tenant in the token" as a universal rule, and never merge the user's highest roles across multiple tenants.
 
-| Thông tin | Nguồn đáng tin | Tuyệt đối không dùng làm căn cứ đơn độc |
+| Information | Trusted Source | Never Use as Sole Grounds |
 | --- | --- | --- |
-| Actor ID | Session/token được xác minh | `X-User-Id` client gửi |
-| Tenant được phép | Membership/entitlement có hiệu lực | `tenantId` trong URL, body, header |
-| Route/action | Registry server sau route canonicalization | `action` do client khai |
-| MFA state | Session assurance hoặc IAM verification | `X-MFA-Verified=true` |
-| Project role | Kho membership theo đúng tenant/project | Role toàn cục không có scope |
-| Resource owner | Database/relationship service | `ownerId` trong body |
-| Classification | Resource store/metadata được xác minh | `classification=public` do caller gửi |
+| Actor ID | Verified session/token | Client-sent `X-User-Id` |
+| Permitted tenant | Active membership/entitlement | `tenantId` in URL, body, or header |
+| Route/action | Server registry after route canonicalization | Client-declared `action` |
+| MFA state | Session assurance or IAM verification | `X-MFA-Verified=true` |
+| Project role | Membership store scoped to exact tenant/project | Unscoped global role |
+| Resource owner | Database/relationship service | `ownerId` in body |
+| Classification | Verified resource store/metadata | Caller-sent `classification=public` |
 
-Khi Gateway cấp context có thể chứa `tenantId=A`, service **phải kiểm tra resource thực là tenant A**. Nếu report thuộc B nhưng URL khai A, service không được dùng header đã xác minh A để “đổi tenant” của report B.
+When the Gateway issues context containing `tenantId=A`, the service **must verify that the actual resource belongs to tenant A**. If a report belongs to B while the URL claims A, the service must never use the verified A header to "re-assign" report B's tenant.
 
-## 6. Policy có thể thực thi ở biên và policy cần dữ liệu sâu
+## 6. Policies Enforceable at the Edge vs. Policies Needing Deep Data
 
-Một policy Gateway tốt **chỉ ra rõ giới hạn dữ liệu mình có**:
+A well-designed Gateway policy **explicitly states the limits of the data it holds**:
 
 ```text
 gatewayPermit(subject, route, selectedTenant):
@@ -222,25 +222,25 @@ servicePermit(subject, action, actualResource):
   AND required obligations are satisfied
 ```
 
-Ví dụ Lan có role `report_viewer` trong tenant A:
+For example, Lan has the `report_viewer` role in tenant A:
 
-- Gateway có thể Permit request `GET /tenants/A/reports/R-17` đi tiếp.
-- Service nạp R-17 thuộc A/P-10 và xác minh Lan được đọc: Permit.
-- Nếu R-18 thuộc A/P-20 nhưng Lan chỉ có quyền P-10, service phải Deny.
-- Nếu R-99 thuộc B, service phải Deny dù URL ghi A.
-- Nếu R-17 có field `salary` restricted, service phải omit/deny field theo policy.
+- The Gateway may Permit `GET /tenants/A/reports/R-17` to proceed.
+- The service loads R-17 in A/P-10 and verifies Lan can read it: Permit.
+- If R-18 belongs to A/P-20 and Lan only has P-10 access, the service must Deny.
+- If R-99 belongs to B, the service must Deny even if the URL says A.
+- If R-17 has a restricted `salary` field, the service must omit/deny that field per policy.
 
-**Không dùng kết luận “route report.read đã được Gateway cho” như một permission bearer áp dụng cho mọi report ID.**
+**Never treat "the `report.read` route passed the Gateway" as a bearer permission valid for every report ID.**
 
-### Gateway có thể thực hiện object-level authorization không?
+### Can a Gateway Perform Object-Level Authorization?
 
-**Có thể**, khi Gateway có **nguồn resource attributes đáng tin**, identity, quyền cấp đối tượng, thời điểm hiệu lực và khả năng đánh giá đúng action. Nhưng điều này có thể gây vấn đề độ trễ, phụ thuộc dữ liệu, cache stale và **TOCTOU** với bước commit trong service.
+**Yes**, when the Gateway has **trusted, authoritative resource attributes**, identity, object-level permissions, validity timestamps, and the ability to evaluate the exact action. However, this introduces latency, data dependencies, cache staleness, and **TOCTOU** against the service's commit step.
 
-Trong phần lớn ứng dụng, khuyến nghị **Gateway chặn coarse-grained + service chặn fine-grained**. Nếu Gateway gọi PDP trung tâm trả Permit object-level, backend vẫn cần bảo vệ bất biến dữ liệu và mốc ghi nhất quán, hoặc sử dụng cơ chế evidence có scope/version được thiết kế và xác minh chặt. Không mặc định bỏ service PEP.
+In most applications, **coarse-grained blocking at the Gateway + fine-grained blocking at the service** is recommended. If the Gateway calls a central PDP returning an object-level Permit, the backend still needs to protect data invariants and commit consistency, or use carefully designed and verified scoped/versioned evidence. Never skip the service PEP by default.
 
-## 7. External authorization: Gateway PEP gọi PDP
+## 7. External Authorization: Gateway PEP Calling PDP
 
-Nhiều gateway hỗ trợ gọi một **external authorization service**. Mô hình tổng quát:
+Many gateways support calling an **external authorization service**. General model:
 
 ```mermaid
 sequenceDiagram
@@ -256,19 +256,19 @@ sequenceDiagram
     G->>P: Subject, action, tenant, coarse context
     alt DENY / timeout / error
         P-->>G: Deny / unavailable
-        G-->>U: Không forward
+        G-->>U: Do not forward
     else PERMIT
         P-->>G: Permit + obligations
-        G->>G: Enforce obligations; tạo signed context
-        G->>S: Request qua authenticated channel
+        G->>G: Enforce obligations; create signed context
+        G->>S: Request over authenticated channel
         S->>S: Load actual resource + service PDP
-        S-->>U: Response hợp lệ hoặc Deny
+        S-->>U: Valid response or Deny
     end
 ```
 
-Ví dụ về công nghệ có thể dùng làm Gateway hoặc external PDP/PEP: Envoy với external authorization filter, một API management gateway có plugin authorization, hoặc một policy service như OPA. **Tên công nghệ không tự bảo đảm cấu hình an toàn**: cần kiểm tra thứ tự filter, hành vi khi lỗi, timeout, route matching và cơ chế chuyển context của triển khai thực.
+Examples of technologies usable as a Gateway or external PDP/PEP include Envoy with an external authorization filter, an API management gateway with an authorization plugin, or a policy service like OPA. **A technology name does not guarantee safe configuration**: verify filter ordering, error handling, timeouts, route matching, and context propagation in the actual deployment.
 
-### Hợp đồng quyết định cần rõ ràng
+### Decision Contract Must Be Explicit
 
 ```json
 {
@@ -282,28 +282,28 @@ Ví dụ về công nghệ có thể dùng làm Gateway hoặc external PDP/PEP:
 }
 ```
 
-Một thiết kế thường phân biệt:
+Designs typically distinguish:
 
-- **PERMIT**: tất cả điều kiện gateway biết và nghĩa vụ gateway đảm nhận đã thỏa.
-- **DENY**: đủ dữ kiện và policy từ chối.
-- **INDETERMINATE**: không thể quyết định do lỗi, thiếu thông tin, timeout.
-- **NOT_APPLICABLE**: không có policy áp dụng; với route bảo vệ, **không được mặc định cho qua**.
-- **STEP_UP_REQUIRED**: có thể tạo challenge MFA phù hợp, không được forward action nhạy cảm cho đến khi có evidence và đánh giá lại.
+- **PERMIT**: all conditions known to the gateway and gateway-handled obligations are satisfied.
+- **DENY**: sufficient facts exist and policy rejects.
+- **INDETERMINATE**: unable to decide due to error, missing info, or timeout.
+- **NOT_APPLICABLE**: no policy matches; for protected routes, **must not default to passing**.
+- **STEP_UP_REQUIRED**: may trigger an appropriate MFA challenge; must not forward sensitive actions until evidence is verified and re-evaluated.
 
-Chỉ **PERMIT hợp lệ** và nghĩa vụ đã xử lý mới được chuyển upstream. Khi PDP lỗi hoặc trả giá trị lạ, **fail closed**. Không chọn `on_error_allow=true` cho action cần bảo vệ chỉ vì muốn bảo đảm uptime.
+Only a **valid PERMIT** with processed obligations may be forwarded upstream. When the PDP errors or returns unexpected values, **fail closed**. Never configure `on_error_allow=true` for protected actions merely for uptime.
 
-## 8. TypeScript: mô hình policy Gateway độc lập framework
+## 8. TypeScript: Framework-Agnostic Gateway Policy Model
 
-Ví dụ ứng dụng báo cáo nhiều tenant:
+Multi-tenant reporting application example:
 
-- `GET /tenants/:t/reports/:r` cần `report.read`.
-- `POST /tenants/:t/reports/:r/export` cần `report.export` và MFA mới.
-- `POST /tenants/:t/admin/roles/grant` cần `role.grant`, role quản trị có scope tenant và MFA mới.
-- User phải là member active trong **tenant chọn**.
-- Gateway không tự Permit object-level; backend tiếp tục kiểm tra report/project/owner/classification.
-- Khi thiếu token, route/action hoặc dữ liệu quyền, Gateway không forward.
+- `GET /tenants/:t/reports/:r` requires `report.read`.
+- `POST /tenants/:t/reports/:r/export` requires `report.export` and fresh MFA.
+- `POST /tenants/:t/admin/roles/grant` requires `role.grant`, tenant-scoped admin role, and fresh MFA.
+- User must be an active member in the **selected tenant**.
+- The Gateway does not issue object-level Permits; the backend continues checking report/project/owner/classification.
+- When token, route/action, or permission data is missing, the Gateway does not forward.
 
-### 8.1. Kiểu dữ liệu trusted và registry tuyến
+### 8.1. Trusted Data Types and Route Registry
 
 ```ts
 type GatewayAction =
@@ -325,8 +325,8 @@ type VerifiedTenantMembership = {
 
 type MatchedRoute = {
   action: GatewayAction;
-  tenantSelector: string; // Selector từ URL, chưa được xác minh.
-  resourceSelector: string | null; // ID report, nếu có.
+  tenantSelector: string; // Selector from URL, not yet verified.
+  resourceSelector: string | null; // Report ID, if present.
   upstream: "report-service" | "admin-service";
 };
 
@@ -353,9 +353,9 @@ const deny = (reason: string): GatewayDecision => ({
 });
 ```
 
-Trong ví dụ, `ACTION_ROLES` chỉ là **chính sách coarse-grained ở Gateway**. Nếu tenant admin được gọi `role.grant`, backend vẫn phải kiểm tra **target user/role, approval, Separation of Duties, giới hạn đặc quyền**. Không gán ngầm `tenant_security_admin` quyền xem mọi field bí mật chỉ vì Gateway role cao.
+In this example, `ACTION_ROLES` is only a **coarse-grained Gateway policy**. Even if a tenant admin is allowed to call `role.grant`, the backend must still check **target user/role, approvals, Separation of Duties, and privilege ceilings**. Never implicitly grant `tenant_security_admin` permission to view every secret field just because their Gateway role is high.
 
-### 8.2. PDP: quyết định ở gateway
+### 8.2. PDP: Gateway Decision
 
 ```ts
 function authorizeAtGateway(input: {
@@ -396,16 +396,16 @@ function authorizeAtGateway(input: {
 }
 ```
 
-**Thứ tự kiểm tra quan trọng:** một `STEP_UP_REQUIRED` chỉ được dùng khi actor đã có **quyền cơ bản và tenant phù hợp**. Không phát challenge MFA cho request thiếu quyền, gây oracle về tài nguyên hoặc tăng tài nguyên vô ích.
+**Evaluation order matters:** `STEP_UP_REQUIRED` should only be returned once the actor already has **baseline permissions and a matching tenant**. Do not issue MFA challenges for unauthorized requests, which creates a resource oracle or wastes resources.
 
-Thời điểm `sessionMfaVerifiedAtMs` phải đến từ **session assurance service đáng tin**, ràng với đúng principal/session, phương thức và độ mới mà policy yêu cầu. Đừng chấp nhận `X-MFA-Verified: true` của client.
+`sessionMfaVerifiedAtMs` must come from a **trusted session assurance service**, bound to the exact principal/session, method, and freshness required by policy. Never accept `X-MFA-Verified: true` from the client.
 
-### 8.3. PEP: luồng request Gateway
+### 8.3. PEP: Gateway Request Flow
 
 ```ts
-// Pseudocode: interface và helper do nền tảng Gateway cung cấp.
+// Pseudocode: interfaces and helpers provided by the Gateway platform.
 async function gatewayHandle(request: GatewayRequest) {
-  // Chỉ chấp nhận URL/method mà Gateway và backend hiểu giống nhau.
+  // Accept only URLs/methods interpreted identically by Gateway and backend.
   const normalized = canonicalizeOrRejectRequestTarget({
     method: request.method,
     rawPath: request.rawPath,
@@ -413,25 +413,25 @@ async function gatewayHandle(request: GatewayRequest) {
   });
   if (!normalized) return badRequest();
 
-  // Chỉ exception public health khớp chính xác method + canonical path,
-  // tách biệt với registry action dành cho API có tài nguyên.
+  // Public health exception must match exact method + canonical path,
+  // separated from the action registry for resource APIs.
   if (isExactPublicHealthEndpoint(normalized.method, normalized.path)) {
     return respondMinimalHealthStatus();
   }
 
-  // Không forward một API route chưa có action trong registry.
+  // Never forward an API route lacking a registered action.
   const route = matchRegisteredRoute(
     normalized.method, normalized.path,
   );
   if (!route) return notFound();
 
   try {
-    // verifyAccessTokenStrict phải kiểm tra chữ ký/issuer/audience/
-    // token-type/expiry và các ràng buộc session của hệ thống.
+    // verifyAccessTokenStrict must check signature/issuer/audience/
+    // token-type/expiry and system session constraints.
     const principal = await verifyAccessTokenStrict(request);
     if (!principal) return unauthorized();
 
-    // Tenant từ route mới là selector, không phải trusted context.
+    // Tenant from route is only a selector, not trusted context yet.
     const membership = await membershipStore.findActive({
       userId: principal.id,
       tenantId: route.tenantSelector,
@@ -455,7 +455,7 @@ async function gatewayHandle(request: GatewayRequest) {
       return serviceUnavailable();
     }
     if (decision.effect === "STEP_UP_REQUIRED") {
-      // Chỉ phát challenge được bind vào principal/session/action.
+      // Only issue a challenge bound to principal/session/action.
       return createStepUpChallenge({
         principalId: principal.id,
         sessionId: principal.sessionId,
@@ -465,7 +465,7 @@ async function gatewayHandle(request: GatewayRequest) {
     }
     if (decision.effect !== "PERMIT") return forbidden();
 
-    // Chặn header giả mạo trước khi chuyển upstream.
+    // Strip spoofed headers before forwarding upstream.
     const sanitized = stripUntrustedIdentityHeaders(request);
     const gatewayContext = await issueShortLivedGatewayContext({
       audience: route.upstream,
@@ -477,7 +477,7 @@ async function gatewayHandle(request: GatewayRequest) {
       requestId: request.id,
     });
 
-    // Nếu audit tại biên là nghĩa vụ bắt buộc, lỗi audit => fail closed.
+    // If edge auditing is a mandatory obligation, audit failure => fail closed.
     await recordRequiredGatewayDecision({
       actorId: principal.id,
       tenantId: membership!.tenantId,
@@ -494,20 +494,20 @@ async function gatewayHandle(request: GatewayRequest) {
     });
   } catch (error) {
     await recordOperationalErrorSafely(error);
-    return serviceUnavailable(); // Không forward vì lỗi kiểm tra.
+    return serviceUnavailable(); // Do not forward due to verification error.
   }
 }
 ```
 
-**Đây là pseudocode, không phải middleware production có thể copy nguyên.** `matchRegisteredRoute` phải trả về action/tenant selector đúng registry; public health phải được định nghĩa **riêng và chính xác**. `issueShortLivedGatewayContext` cần tạo chứng cứ chống giả mạo (chẳng hạn chữ ký hoặc cơ chế context trên kênh tin cậy) gắn **audience, tenant, actor, action, thời hạn và request binding phù hợp**.
+**This is pseudocode, not copy-paste production middleware.** `matchRegisteredRoute` must return the exact action/tenant selector from the registry; public health endpoints must be defined **separately and strictly**. `issueShortLivedGatewayContext` must produce tamper-resistant evidence (such as a signature or context mechanism over a trusted channel) bound to **audience, tenant, actor, action, lifetime, and appropriate request binding**.
 
-Với `mfaAt`, code có thể tối ưu bằng cách chỉ gọi assuranceStore cho action nhạy cảm, nhưng không được bỏ kiểm tra nếu policy yêu cầu. Nếu không có membership, không được tạo Permit chỉ vì `roles` nằm trong token cũ.
+For `mfaAt`, code can optimize by calling `assuranceStore` only for sensitive actions, provided the check is never skipped when policy requires it. Without membership, never issue a Permit based on `roles` in an old token.
 
-**Quan trọng:** Dòng `membership!` trong ví dụ là TypeScript non-null assertion sau khi policy đã xác minh membership; không được xem assertion này như runtime security check độc lập. Production nên thiết kế type guard hoặc kết quả đã xác minh để tránh ép kiểu tại trust boundary.
+**Important:** `membership!` in the example is a TypeScript non-null assertion after policy has already verified membership; never treat this assertion as a standalone runtime security check. Production code should use type guards or verified result types to avoid unsafe casts across trust boundaries.
 
-## 9. Chống giả mạo identity header và bảo vệ đường tới service
+## 9. Preventing Spoofed Identity Headers and Protecting the Path to Services
 
-Một attacker có thể thử:
+An attacker might try:
 
 ```http
 GET /tenants/A/reports/R-17
@@ -517,20 +517,20 @@ X-User-Roles: tenant_security_admin
 X-Gateway-Authorized: true
 ```
 
-Nếu backend tin những header đó, kiểm tra JWT ở Gateway sẽ vô nghĩa. Cần:
+If the backend trusts those headers, JWT verification at the Gateway becomes pointless. You must:
 
-1. Gateway **xóa mọi header identity/role/context mà client có thể gửi**.
-2. Gateway chỉ tái tạo identity context từ token/session/membership đã xác minh.
-3. Backend **chỉ chấp nhận context từ Gateway đáng tin**, qua mTLS/identity của upstream peer, signed envelope có audience/expiry, hoặc cơ chế tương đương.
-4. Backend bác context thiếu, sai chữ ký, sai audience, hết hạn, replay trái chính sách hoặc có thông tin không nhất quán.
-5. Không cho client truy cập trực tiếp service qua Internet/VPC hoặc cổng debug không được bảo vệ.
-6. Không tin `X-Forwarded-For`, `Forwarded`, `X-Real-IP` từ client khi policy phụ thuộc IP; phải có trusted proxy chain chính xác.
+1. Have the Gateway **strip all identity/role/context headers that a client could send**.
+2. Have the Gateway reconstruct identity context solely from verified tokens/sessions/memberships.
+3. Have the backend **accept context only from a trusted Gateway**, via mTLS/upstream peer identity, signed envelopes with audience/expiry, or equivalent.
+4. Have the backend reject context that is missing, badly signed, wrong audience, expired, replayed against policy, or inconsistent.
+5. Prevent clients from reaching services directly over the Internet/VPC or unprotected debug ports.
+6. Never trust client-supplied `X-Forwarded-For`, `Forwarded`, or `X-Real-IP` when policy depends on IP; maintain a strict trusted proxy chain.
 
-**Cấm đường direct-to-service** bằng network policy, private ingress, firewall, mTLS và service authorization thích hợp. Tuy vậy, service vẫn phải có PEP vì các caller nội bộ hợp lệ cũng có thể gọi action ngoài phạm vi.
+**Block direct-to-service access** using network policy, private ingress, firewalls, mTLS, and service authorization. Even so, services still need their own PEP because legitimate internal callers can also invoke out-of-scope actions.
 
-### Context chứng minh gì?
+### What Does the Context Prove?
 
-Một context do Gateway phát chỉ nên chứng minh:
+A Gateway-issued context should only assert:
 
 ```json
 {
@@ -546,13 +546,13 @@ Một context do Gateway phát chỉ nên chứng minh:
 }
 ```
 
-Timestamp trong JSON chỉ để minh họa định dạng. Context phải được **ký hoặc bảo vệ qua kênh có xác thực** và chống reuse theo hợp đồng. Nó **không chứng minh R-17 thực thuộc tenant A**, vì `routeResourceSelector` đến từ URL. Backend cần nạp resource thật rồi kiểm tra.
+The timestamps in JSON only illustrate format. The context must be **signed or protected over an authenticated channel** and replay-protected per contract. It **does not prove R-17 actually belongs to tenant A**, because `routeResourceSelector` came from the URL. The backend must load the real resource and check.
 
-**Không forward original bearer token cho mọi service theo mặc định.** Nếu downstream cần token cho audience riêng, sử dụng token exchange hoặc cơ chế delegation được xác minh; hạn chế exposure và quyền thay vì tái sử dụng token quá rộng.
+**Do not forward original bearer tokens to every service by default.** If downstream services need tokens for their own audiences, use token exchange or verified delegation; minimize exposure and privileges rather than reusing overly broad tokens.
 
-## 10. Service PEP: Gateway Permit nhưng object-level vẫn có thể Deny
+## 10. Service PEP: Gateway Permitted, Yet Object-Level May Still Deny
 
-Backend nên đọc đúng resource bằng tenant scope:
+The backend should read the exact resource scoped to the tenant:
 
 ```sql
 SELECT r.id, r.tenant_id, r.project_id,
@@ -563,13 +563,13 @@ WHERE r.id = :reportId
   AND r.deleted_at IS NULL;
 ```
 
-Nếu một báo cáo thuộc tenant B, truy vấn với tenant A không trả row. Nhưng **có row khớp vẫn chưa đủ**: người gọi có thể thiếu quyền trên project hoặc classification của report.
+If a report belongs to tenant B, querying with tenant A returns zero rows. Yet **finding a matching row is still not enough**: the caller may lack permission on the report's project or classification.
 
-### TypeScript: service nhận context và kiểm tra quyền thật
+### TypeScript: Service Receives Context and Checks Real Permissions
 
 ```ts
 async function readReportServiceHandler(request: InternalRequest) {
-  // Verify gateway context với audience/service identity/mTLS.
+  // Verify gateway context with audience/service identity/mTLS.
   const ctx = await verifyIncomingGatewayContext(request, {
     expectedAudience: "report-service",
     expectedAction: "report.read",
@@ -583,7 +583,7 @@ async function readReportServiceHandler(request: InternalRequest) {
     });
     if (!report) return notFound();
 
-    // ID URL và signed context phải đồng nhất, không chỉ tenant.
+    // URL ID and signed context must match, not just tenant.
     if (ctx.routeResourceSelector !== report.id) return forbidden();
 
     const projectGrant = await accessStore.loadVerifiedProjectAccess({
@@ -601,7 +601,7 @@ async function readReportServiceHandler(request: InternalRequest) {
     });
     if (decision.effect !== "PERMIT") return forbidden();
 
-    // Project/owner/field-level/classification đã được quyết định.
+    // Project/owner/field-level/classification have been decided.
     const safeDto = await projectAuthorizedReportFields({
       report,
       subjectId: ctx.principalId,
@@ -621,13 +621,13 @@ async function readReportServiceHandler(request: InternalRequest) {
 }
 ```
 
-Backend phải từ chối những request **không đến từ đường xác thực phù hợp**, kể cả có header `X-Gateway-Authorized`. Tại service, `ctx.tenantId` là tenant đã được Gateway xác minh cho actor, không có nghĩa mọi resource có ID được yêu cầu đều thuộc tenant đó.
+The backend must reject requests **not arriving through the authenticated path**, even if they carry an `X-Gateway-Authorized` header. At the service, `ctx.tenantId` is the tenant the Gateway verified for the actor; it does not mean every requested resource ID belongs to that tenant.
 
-Trong thực tế, các lệnh update/approve/export còn cần **transaction**, version, lịch sử maker-checker, ACL, obligations và kiểm tra quyền tại mốc commit. Mã đọc ở trên không áp cho mọi action khác.
+In practice, update/approve/export commands also require **transactions**, versions, maker-checker history, ACLs, obligations, and commit-time permission checks. The read code above does not cover all other actions.
 
-## 11. Cấu hình policy Gateway: bắt buộc có default deny
+## 11. Gateway Policy Configuration: Default Deny Is Mandatory
 
-Ví dụ một registry **minh họa**, không phải cú pháp cấu hình thực của Envoy, OPA, Kong, NGINX hay framework cụ thể:
+An **illustrative** registry example—not the exact syntax of Envoy, OPA, Kong, NGINX, or a specific framework:
 
 ```yaml
 defaultDecision: DENY
@@ -666,43 +666,43 @@ errors:
   unknownRoute: DENY
 ```
 
-Tệp policy phải **được quản lý phiên bản**, review trước khi merge, có test với method/path thực và rollout an toàn. Một rule wildcard `/api/** -> ALLOW` ở cuối có thể vô hiệu hóa toàn bộ thiết kế deny-by-default.
+Policy files must be **version-controlled**, reviewed before merge, tested with real methods/paths, and rolled out safely. A trailing wildcard `/api/** -> ALLOW` rule can defeat the entire deny-by-default design.
 
-### Policy order và conflict
+### Policy Ordering and Conflicts
 
-Một route có thể khớp nhiều mẫu:
+A route might match multiple patterns:
 
 ```text
 GET /tenants/A/reports/R-17
 GET /tenants/A/reports/export
 ```
 
-Nếu `export` bị match thành `reportId=export`, Gateway và backend có thể hiểu khác action. Định nghĩa route specificity/priority, tránh các pattern mơ hồ, test các biến thể path và không dựa vào thứ tự ngẫu nhiên.
+If `export` matches as `reportId=export`, Gateway and backend can resolve different actions. Define route specificity/priority, avoid ambiguous patterns, test path variants, and never rely on accidental ordering.
 
-Khi nhiều policy áp dụng, cần định nghĩa rõ cách combine: **explicit deny** có được ưu tiên không, rule nào dành cho exception, rule nào cần mọi điều kiện? Nếu policy trả `NOT_APPLICABLE`, đừng tự rơi về một role mặc định có Permit.
+When multiple policies apply, define combining rules explicitly: does **explicit deny** win, which rules are exceptions, and which require all conditions? If a policy returns `NOT_APPLICABLE`, never fall back to a default role with Permit.
 
-## 12. Fail closed, timeout và khả năng sẵn sàng
+## 12. Fail Closed, Timeouts, and Availability
 
-Một số hệ thống đặt Gateway phải hoạt động liên tục, nhưng **availability không đồng nghĩa bỏ authorization khi có sự cố**.
+Some systems require the Gateway to stay up continuously, yet **availability never justifies dropping authorization during an outage**.
 
-| Sự cố | Hành vi an toàn |
+| Failure | Safe Behavior |
 | --- | --- |
-| Access token verifier lỗi | Không xác thực, không forward |
-| Membership store timeout | Không xác minh được tenant, không forward |
-| PDP trả `INDETERMINATE` | Không Permit |
-| Policy config thiếu action/route | Default deny |
-| External authz service không phản hồi | Timeout có giới hạn, fail closed |
-| MFA service không có dữ liệu | Không coi MFA mới |
-| Signed context service lỗi | Không tạo header fake, không forward |
-| Upstream service trả 403/404 | Không tự ghi đè thành 200 |
-| Audit nghĩa vụ bắt buộc không thể ghi | Từ chối thực thi theo contract |
-| Cache quyết định hỏng | Không fallback thành allow-all |
-| Gateway vừa rollout policy mới | Phải có cơ chế version/rollback an toàn |
+| Access token verifier error | Do not authenticate, do not forward |
+| Membership store timeout | Cannot verify tenant, do not forward |
+| PDP returns `INDETERMINATE` | No Permit |
+| Policy config missing action/route | Default deny |
+| External authz service unresponsive | Bounded timeout, fail closed |
+| MFA service unavailable | Do not treat MFA as fresh |
+| Signed context service fails | Do not forge headers, do not forward |
+| Upstream service returns 403/404 | Never override to 200 |
+| Mandatory audit cannot be written | Deny execution per contract |
+| Decision cache corrupted | Never fall back to allow-all |
+| Gateway just rolled out new policy | Have safe versioning/rollback mechanism |
 
-**Không làm**:
+**Do not do this**:
 
 ```ts
-// Nguy hiểm: sự cố policy biến thành Permit.
+// Dangerous: policy error turns into Permit.
 try {
   return await pdp.decide(input);
 } catch {
@@ -710,48 +710,48 @@ try {
 }
 ```
 
-Thay vào đó có thể dùng circuit breaker, retry có giới hạn, health check, mở rộng năng lực PDP, caching có hạn và bộ policy read-only cục bộ **nếu đã được phê duyệt về semantics, độ mới và rủi ro**. Không dùng cache Permit không thời hạn để chống downtime.
+Instead, use circuit breakers, bounded retries, health checks, PDP scaling, bounded caching, and local read-only policy bundles **only if approved for semantics, freshness, and risk**. Never use unbounded Permit caching to survive downtime.
 
-### Ngoại lệ công khai phải cực kỳ hẹp
+### Public Exceptions Must Be Extremely Narrow
 
-Health probe, tài liệu API công khai hoặc callback có cơ chế xác minh riêng có thể không yêu cầu user bearer token. Những route này vẫn cần **hợp đồng bảo vệ tường minh**, ví dụ webhook xác minh chữ ký và chống replay.
+Health probes, public API docs, or callbacks with their own verification mechanisms may omit user bearer tokens. These routes still require an **explicit protection contract**, such as webhook signature and anti-replay checks.
 
-Không suy rằng vì `/health/live` public nên toàn bộ `/internal/**`, `/metrics` hay `/admin/health` có thể public.
+Never infer that because `/health/live` is public, all `/internal/**`, `/metrics`, or `/admin/health` routes can be public too.
 
-## 13. Policy cache: độ mới của grant và tenant membership
+## 13. Policy Caching: Grant and Tenant Membership Freshness
 
-Gateway thường cache kết quả membership hoặc policy để giảm độ trễ. Nhưng khi user bị thu hồi role, cache cũ có thể tiếp tục cho qua tuyến `role.grant`.
+Gateways often cache membership or policy results to cut latency. Yet once a user's role is revoked, a stale cache can keep letting them through `role.grant`.
 
-Cache key và giá trị có thể phụ thuộc:
+Cache keys and values may depend on:
 
 ```text
 principal + tenant + action + route
 + session/assurance + policyVersion
 + membershipVersion/authorizationEpoch
-+ những thuộc tính context ảnh hưởng decision
++ context attributes affecting the decision
 ```
 
-Những cơ chế cần thiết tùy mức rủi ro:
+Necessary mechanisms depending on risk:
 
-- **TTL có giới hạn** và cam kết độ trễ thu hồi.
-- **Invalidation** khi membership/role/tenant state thay đổi.
-- **Version/epoch** cho policy và entitlement.
-- **Revalidation** trên action nhạy cảm như grant role, approve, export.
-- **Cache tách tenant và actor**, tránh response/data cross-tenant.
-- **Không cache ERROR thành PERMIT** hoặc dùng kết quả từ principal khác.
-- **Đối soát** gateway cache, service cache và graph/authorization service khi có nhiều tầng.
+- **Bounded TTL** matching revocation-latency commitments.
+- **Invalidation** when membership/role/tenant state changes.
+- **Version/epoch** for policies and entitlements.
+- **Revalidation** on sensitive actions such as role grants, approvals, exports.
+- **Tenant- and actor-isolated caches** to prevent cross-tenant response/data leakage.
+- **Never cache ERROR as PERMIT** or reuse another principal's result.
+- **Reconcile** gateway caches, service caches, and graph/authorization services across tiers.
 
-JWT còn hạn chưa chắc membership hiện hành còn hợp lệ. Với tình huống rủi ro cao, thiết kế kiểm tra lại thay vì chờ token hết hạn.
+An unexpired JWT does not mean current membership is still valid. For high-risk scenarios, design live re-checks instead of waiting for token expiry.
 
-### Response cache khác authorization decision cache
+### Response Cache Differs from Authorization Decision Cache
 
-Gateway có thể cache response `GET /reports/R-17`. Nếu response đó chứa field restricted cho user Mai, không được trả cùng payload cho Lan chỉ vì URL giống nhau.
+A Gateway may cache the response of `GET /reports/R-17`. If that response includes restricted fields for Mai, never serve the same payload to Lan solely because the URL matches.
 
-Cache response phải phân biệt principal/tenant/field projection hoặc sử dụng nội dung chỉ public thực sự; với dữ liệu nhạy cảm có thể cấm shared caching. **Cache Hit không được bỏ qua kiểm tra authorization** nếu response phụ thuộc quyền người gọi.
+Response caches must partition by principal/tenant/field projection or serve only truly public content; forbid shared caching for sensitive data. **A Cache Hit must never skip authorization checks** if the response depends on caller permissions.
 
-## 14. REST, GraphQL, gRPC, WebSocket và stream
+## 14. REST, GraphQL, gRPC, WebSockets, and Streams
 
-Một Gateway không thể chỉ bảo vệ GET/POST REST đơn giản rồi coi toàn hệ thống đã được phân quyền.
+A Gateway cannot protect only simple REST GET/POST calls and assume the entire system is authorized.
 
 ### GraphQL
 
@@ -763,18 +763,18 @@ mutation {
 }
 ```
 
-Gateway nhìn thấy `POST /graphql` nhưng **action thực nằm trong operation/field**, có thể nhiều operation trong một request. Nếu Gateway chỉ coi mọi `POST /graphql` là `graphql.call` cho mọi user, không kiểm soát được `exportReport` hay `grantRole`.
+The Gateway sees `POST /graphql`, whereas **the real action lies inside the operation/fields**, with potentially multiple operations per request. If the Gateway treats every `POST /graphql` as `graphql.call` for all users, it cannot govern `exportReport` or `grantRole`.
 
-Các lựa chọn:
+Options:
 
-- Gateway dùng bộ phân tích GraphQL có hiểu schema/operation, đưa action thật cho PDP.
-- Hoặc Gateway kiểm tra authentication và coarse route, còn GraphQL resolver/service **bắt buộc** thực thi authorization cho từng field/mutation và object.
-- Kiểm soát alias, batching, persisted queries, introspection/schema exposure và cache phù hợp.
-- Không tự cho introspection đồng nghĩa quyền đọc dữ liệu nghiệp vụ.
+- The Gateway uses a schema/operation-aware GraphQL parser and passes the real action to the PDP.
+- Or the Gateway checks authentication and coarse route access, while GraphQL resolvers/services **strictly** enforce field/mutation and object authorization.
+- Control aliases, batching, persisted queries, introspection/schema exposure, and caches properly.
+- Never equate introspection access with permission to read business data.
 
 ### gRPC / RPC
 
-Phân quyền cần gắn **service/method** thực:
+Authorization must bind to the exact **service/method**:
 
 ```text
 /report.ReportService/ReadReport   -> report.read
@@ -782,26 +782,26 @@ Phân quyền cần gắn **service/method** thực:
 /admin.RoleService/GrantRole      -> role.grant
 ```
 
-Đừng coi tất cả phương thức cùng service là một action. Với gRPC metadata, không tin identity do client tự gửi nếu không được xác minh.
+Do not treat all methods of the same service as a single action. In gRPC metadata, never trust client-supplied identity unless verified.
 
-### WebSocket và SSE
+### WebSockets and SSE
 
-Gateway có thể xác thực khi **handshake** nhưng kết nối duy trì lâu, còn subscription, channel và dữ liệu thay đổi theo thời gian.
+The Gateway may authenticate at the **handshake**, yet connections persist while subscriptions, channels, and data evolve over time.
 
-- Kiểm tra quyền **subscribe** cho đúng tenant/resource.
-- Kiểm tra action của từng message hoặc command nhạy cảm.
-- Quyết định cơ chế **reauthorize** khi session/role bị thu hồi.
-- Không để user đổi `channelId` trong message để nhận luồng tenant khác.
-- Khi push dữ liệu, service vẫn áp field/object-level policy.
-- Với SSE hoặc stream dài, quy định thời điểm kiểm tra lại và cách ngắt luồng.
+- Check **subscribe** permission for the exact tenant/resource.
+- Check the action of every sensitive message or command.
+- Define **reauthorization** mechanics when sessions/roles are revoked.
+- Never allow users to change `channelId` inside a message to receive another tenant's stream.
+- When pushing data, services must still apply field/object-level policies.
+- For SSE or long-lived streams, specify re-check intervals and stream-termination rules.
 
-### Upload, download, file và signed URL
+### Uploads, Downloads, Files, and Signed URLs
 
-Gateway Permit `GET /downloads/:id` không chứng minh file thuộc tenant người gọi hoặc được phép download. File service phải nạp metadata thật, kiểm tra classification/resource/scope và chỉ phát signed URL sau Permit. Link đã phát có TTL/revocation riêng; Gateway không thể thu hồi bản sao người dùng đã tải.
+A Gateway Permit on `GET /downloads/:id` does not prove the file belongs to the caller's tenant or may be downloaded. The file service must load real metadata, check classification/resource/scope, and issue a signed URL only after Permit. Issued links need their own TTL/revocation; the Gateway cannot recall copies a user already downloaded.
 
-## 15. Batch, asynchronous jobs và side effects
+## 15. Batches, Asynchronous Jobs, and Side Effects
 
-Một request:
+A request:
 
 ```http
 POST /tenants/A/reports/export-batch
@@ -809,31 +809,31 @@ POST /tenants/A/reports/export-batch
 { "reportIds": ["R-17", "R-18", "R-99"] }
 ```
 
-Gateway kiểm tra `report.export` và membership tenant A chỉ là bước đầu. Backend/worker phải đánh giá **mỗi report ID**, kiểm tra tenant/project/owner/field/purpose, và xác định contract toàn bộ lô thất bại hay chỉ xuất phần được cấp quyền.
+The Gateway checking `report.export` and tenant A membership is only the first step. The backend/worker must evaluate **every report ID**, check tenant/project/owner/fields/purpose, and enforce the contract on whether the entire batch fails or only authorized items export.
 
-**Không dùng Gateway Permit cho request bulk làm Permit cho mọi phần tử**.
+**Never treat a Gateway Permit on a bulk request as a Permit for every element.**
 
-### Worker chạy sau khi quyền bị thu hồi
+### Worker Running After Permissions Were Revoked
 
 ```text
-10:00 Gateway Permit report.export, tạo job.
-10:03 User bị thu hồi quyền export.
-10:05 Worker bắt đầu xuất file.
+10:00 Gateway Permits report.export, creates job.
+10:03 User's export permission is revoked.
+10:05 Worker starts exporting the file.
 ```
 
-Theo chính sách kiểm tra quyền tại lúc worker thực thi, worker phải **Deny hoặc dừng job**; nếu sản phẩm cho phép grant tác vụ tồn tại độc lập sau khi enqueue, grant đó cần scope/hạn dùng/action rõ và được audit.
+Under an execution-time authorization policy, the worker must **Deny or stop the job**; if the product permits an independent task grant after enqueueing, that grant needs explicit scope/expiry/action and auditing.
 
-Queue payload chứa `tenantId`, `userId` hay `gatewayPermit=true` **không phải bằng chứng quyền**. Worker phải xác minh nguồn job, actor/delegation và authorization theo hợp đồng trước khi đọc/trả dữ liệu.
+Queue payloads holding `tenantId`, `userId`, or `gatewayPermit=true` **are not proof of permission**. Workers must verify job provenance, actor/delegation, and authorization per contract before reading/returning data.
 
-### Thao tác ghi phải kiểm tra tại commit
+### Writes Must Check at Commit
 
-Gateway có thể Permit request `role.grant` lúc 10:00, nhưng admin bị revoke role trước khi backend commit. Backend cần đánh giá lại quyền theo yêu cầu nhất quán tại transaction hoặc dùng cơ chế version/lock/authorization epoch phù hợp.
+The Gateway may Permit `role.grant` at 10:00, yet the admin's role is revoked before the backend commits. The backend must re-evaluate permissions consistently within the transaction or use appropriate versioning/locking/authorization epochs.
 
-**Kiểm tra ở Gateway không thay thế TOCTOU protection** cho update/delete/approve/move/transfer-owner.
+**Gateway checks do not replace TOCTOU protection** for update/delete/approve/move/transfer-owner operations.
 
-## 16. Quan sát và kiểm toán quyết định tại hai tầng
+## 16. Observability and Auditing Decisions Across Both Tiers
 
-Một audit event ở Gateway có thể như sau:
+A Gateway audit event may look like:
 
 ```json
 {
@@ -850,9 +850,9 @@ Một audit event ở Gateway có thể như sau:
 }
 ```
 
-**Không ghi `selectedTenantId` như `verifiedTenantId` nếu membership chưa được xác minh.** Và `PERMIT_TO_FORWARD` là kết quả ở biên, không phải bằng chứng export đã hoàn tất.
+**Do not log `selectedTenantId` as `verifiedTenantId` before membership is verified.** Also, `PERMIT_TO_FORWARD` is an edge outcome, not proof that the export completed.
 
-Ở service:
+At the service:
 
 ```json
 {
@@ -869,162 +869,162 @@ Một audit event ở Gateway có thể như sau:
 }
 ```
 
-Hai event cùng `requestId` giúp hiểu vì sao Gateway cho qua nhưng backend từ chối. Đối với action ghi, cần event riêng cho **BUSINESS_ACTION_COMMITTED** hoặc **ROLLED_BACK**.
+Sharing `requestId` across both events clarifies why the Gateway forwarded while the backend denied. For write actions, emit separate events for **BUSINESS_ACTION_COMMITTED** or **ROLLED_BACK**.
 
-Audit/log nên lưu metadata tối thiểu:
+Audit logs should capture minimal metadata:
 
-- Actor/service actor, tenant selector và tenant đã xác minh theo nguồn dữ liệu tương ứng.
-- Action, route template, resource ID khi được phép ghi và có đủ xác minh.
-- Decision và reason code không chứa bí mật; policy version; correlation/request ID.
-- Thời gian xử lý PDP, lỗi timeout, cache hit/miss nếu cần điều tra.
-- Hậu quả nghiệp vụ được commit hay bị rollback, các nghĩa vụ bắt buộc.
+- Actor/service actor, tenant selector, and verified tenant per authoritative source.
+- Action, route template, resource ID when allowed and verified.
+- Secret-free decision and reason code; policy version; correlation/request ID.
+- PDP latency, timeouts, cache hit/miss when needed for investigation.
+- Whether business outcome committed or rolled back, and mandatory obligations.
 
-Không ghi raw bearer token, cookie, mã MFA, signed context, tài liệu restricted hay toàn bộ body có PII vào log. Audit/trace cũng phải có policy truy cập theo tenant/chức năng, retention và tính toàn vẹn.
+Never log raw bearer tokens, cookies, MFA codes, signed contexts, restricted documents, or full bodies containing PII. Audit/trace stores also need tenant/function access policies, retention, and integrity protection.
 
-### Metrics và detection
+### Metrics and Detection
 
-Một số tín hiệu đáng theo dõi:
+Key signals to monitor:
 
-- Số request bị Deny do route không đăng ký.
-- Tỉ lệ PDP timeout/Indeterminate và phản ứng fail closed.
-- Cố gắng gọi trực tiếp service không qua đường xác thực.
-- Header identity giả mạo xuất hiện thường xuyên.
-- Gateway Permit nhưng backend Deny tăng bất thường (có thể do scope, bug policy, dò ID).
-- Những request có URL/path encoding kỳ lạ, method override hoặc route ambiguity.
-- Cache Permit sau revocation; policy version giữa Gateway/backend không tương thích.
-- Role-grant/export/approve chạy mà không có audit kết quả tương ứng.
+- Requests Denied due to unregistered routes.
+- PDP timeout/Indeterminate rate and fail-closed responses.
+- Attempts to call services directly outside authenticated channels.
+- Frequent appearance of spoofed identity headers.
+- Unusual spikes in Gateway Permit followed by backend Deny (could indicate scope bugs, policy bugs, or ID probing).
+- Requests with suspicious URL/path encodings, method overrides, or route ambiguity.
+- Cache Permits surviving revocation; incompatible Gateway/backend policy versions.
+- Role-grant/export/approve executions lacking corresponding outcome audits.
 
-Các chỉ số là công cụ phát hiện và vận hành; **không thay thế kiểm tra quyền tại thời điểm request**.
+Metrics are detection and operational tools; **they never replace request-time authorization checks**.
 
-## 17. Các lỗi cấu hình và triển khai thường gặp
+## 17. Common Configuration and Implementation Mistakes
 
-| Sai sót | Hậu quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Gateway chỉ kiểm tra token có tồn tại | Token giả, sai audience hoặc hết hạn được dùng | Verify access token đầy đủ |
-| Role trong JWT cũ được tin vô thời hạn | User bị revoke vẫn gọi action nhạy cảm | Membership freshness/epoch/introspection |
-| Dùng `tenantId` client gửi làm trusted context | Cross-tenant access | Xác minh membership rồi bind tenant |
-| Một route không có policy được forward | Bypass authorization | Default deny, route registry |
-| Regex path khác cách backend normalize | Bypass bằng URL biến thể | Canonical route và contract thống nhất |
-| `POST /graphql` được allow chung | Mutations nhạy cảm không được kiểm tra | Resolver/operation-level enforcement |
-| Gateway Permit => backend bỏ kiểm tra | BOLA/IDOR, field leak, wrong state | Service PEP cho resource thật |
-| Client gửi `X-User-Id: admin` | Identity spoofing | Strip header, signed context/mTLS |
-| Service public ingress có thể gọi trực tiếp | Bypass Gateway | Network isolation và service authz |
-| Gateway lỗi PDP => allow | Fail-open | Timeout và fail closed |
-| Có route wildcard public | Mở cả API ngoài ý định | Ngoại lệ public cụ thể, kiểm thử |
-| Scope `report.read` được dùng cho export | Leo thang action | Exact route/action |
-| Gateway chỉ tin role global | Role ở A áp dụng cho B | Scoped membership tenant/project |
-| `X-MFA-Verified` từ client | Bypass step-up | Session assurance verified |
-| Rate limit thay authorization | Request chậm nhưng vẫn trái quyền | PDP/PEP độc lập |
-| Cache decision không phân biệt tenant/user | Quyền tenant A được tái dùng cho B | Cache key & invalidation đúng |
-| Gateway response cache dùng chung | Lộ payload quyền cao | Private/no-store hoặc projection theo actor |
-| Worker tin `gatewayPermit=true` | Quyền hết trước khi job chạy vẫn dùng | Worker authz theo thời điểm thực thi |
-| Service internal dùng superuser toàn quyền | Quyền người dùng không được bảo vệ | Least privilege, mTLS, service PEP |
-| Không áp authz trên WebSocket message | User gửi action khác sau handshake | Message/subscription checks |
-| Backend update trước khi PDP quyết định | Side effect khi Deny | Enforce trước commit/response |
-| Chỉ audit Gateway Permit | Không biết service Deny hoặc commit | Kết nối audit hai tầng |
-| CORS thay cho authz | Non-browser client vẫn gọi được | Authorization trên server |
+| Gateway only checks that a token exists | Forged, wrong-audience, or expired tokens accepted | Full access token verification |
+| Old JWT roles trusted indefinitely | Revoked user keeps invoking sensitive actions | Membership freshness/epoch/introspection |
+| Using client-sent `tenantId` as trusted context | Cross-tenant access | Verify membership before binding tenant |
+| Unpolicied route gets forwarded | Authorization bypass | Default deny, route registry |
+| Regex path differs from backend normalization | Bypass via URL variants | Canonical routes and unified contract |
+| `POST /graphql` broadly allowed | Sensitive mutations go unchecked | Resolver/operation-level enforcement |
+| Gateway Permit => backend skips checks | BOLA/IDOR, field leaks, wrong state | Service PEP for real resources |
+| Client sends `X-User-Id: admin` | Identity spoofing | Strip headers, signed context/mTLS |
+| Public service ingress reachable directly | Gateway bypass | Network isolation and service authz |
+| Gateway PDP error => allow | Fail-open | Bounded timeout and fail closed |
+| Public wildcard route | Accidentally exposes APIs | Narrow explicit public exceptions, testing |
+| `report.read` scope reused for export | Action escalation | Exact route/action mapping |
+| Gateway trusts global roles only | Role in A applied to B | Tenant/project-scoped membership |
+| `X-MFA-Verified` from client | Step-up bypass | Verified session assurance |
+| Rate limiting in place of authorization | Throttled yet still unauthorized | Independent PDP/PEP |
+| Decision cache ignores tenant/user | Tenant A permissions reused for B | Proper cache keys & invalidation |
+| Shared Gateway response cache | Leaks high-privilege payload | Private/no-store or per-actor projection |
+| Worker trusts `gatewayPermit=true` | Expired permissions still used at runtime | Execution-time worker authz |
+| Internal service uses full-privilege superuser | User permissions unprotected | Least privilege, mTLS, service PEP |
+| Missing authz on WebSocket messages | User sends other actions post-handshake | Per-message/subscription checks |
+| Backend updates before PDP decides | Side effect on Deny | Enforce before commit/response |
+| Auditing only Gateway Permit | Blind to service Deny or commit | Two-tier correlated audit |
+| CORS instead of authz | Non-browser clients still succeed | Server-side authorization |
 
-### 401, 403, 404, 409 và 503
+### 401, 403, 404, 409, and 503
 
-- `401` thường dành cho yêu cầu thiếu/không hợp lệ thông tin xác thực.
-- `403` khi principal đã xác thực nhưng không đủ quyền.
-- `404` có thể dùng với resource ngoài quyền để hạn chế tiết lộ tồn tại.
-- `409` dùng khi trạng thái/version không khớp.
-- `503` hoặc lỗi dịch vụ khi PDP/IAM không khả dụng.
+- `401` is typically for missing/invalid authentication credentials.
+- `403` when the principal is authenticated but lacks permission.
+- `404` may be used for out-of-scope resources to limit existence disclosure.
+- `409` when state/version no longer matches.
+- `503` or service error when PDP/IAM is unavailable.
 
-Không làm lộ resource bí mật qua sự khác nhau giữa response từ Gateway và backend, mã lỗi, body, thông báo hoặc thời gian xử lý nếu chính sách yêu cầu che giấu sự tồn tại.
+Do not reveal secret resources through differences between Gateway and backend responses, error codes, bodies, messages, or timing when policy requires hiding existence.
 
-## 18. Kiểm thử Gateway enforcement: không chỉ happy path
+## 18. Testing Gateway Enforcement: Beyond the Happy Path
 
-Để kiểm tra lỗ hổng thực tế, cần fixture có hai tenant, nhiều project, các endpoint khác phương thức và đường nội bộ.
+To catch real vulnerabilities, fixtures need two tenants, multiple projects, endpoints with different methods, and internal paths.
 
 ```text
 Tenant A:
-  Lan: viewer, member active, project P-10
-  Mai: report_exporter, member active, project P-10
-  Hạnh: tenant_security_admin A
+  Lan: viewer, active member, project P-10
+  Mai: report_exporter, active member, project P-10
+  Hanh: tenant_security_admin A
   R-17: tenant A/P-10, internal
   R-18: tenant A/P-20, restricted
 
 Tenant B:
-  Bình: viewer, member active
-  R-17: tenant B/P-30, internal (ID trùng A)
+  Binh: viewer, active member
+  R-17: tenant B/P-30, internal (colliding ID with A)
 
 Routes:
   GET    /tenants/:t/reports/:r -> report.read
   POST   /tenants/:t/reports/:r/export -> report.export
   POST   /tenants/:t/admin/roles/grant -> role.grant
 
-Mọi resource được nạp từ backend; Gateway chỉ áp coarse policy.
+All resources are loaded from the backend; the Gateway applies only coarse policy.
 ```
 
-| Ca | Yêu cầu | Kỳ vọng |
+| Case | Request | Expected |
 | --- | --- | --- |
-| 1 | Lan GET R-17/A với token hợp lệ | Gateway Permit; backend kiểm tra resource |
-| 2 | Lan GET R-17/B bằng token chỉ có membership A | Gateway Deny |
-| 3 | Token không có chữ ký hợp lệ | Không xác thực, không forward |
-| 4 | JWT issuer không được tin cậy | Không forward |
-| 5 | JWT audience dành cho API khác | Không forward |
-| 6 | ID token được đưa thay access token | Không chấp nhận |
-| 7 | Token hết hạn/không tới `nbf` | Không forward |
-| 8 | Token hợp lệ nhưng user A bị revoke membership | Không dùng quyền cũ vượt contract |
-| 9 | Lan POST export R-17 chỉ có viewer | Gateway Deny |
-| 10 | Mai POST export R-17, chưa MFA đủ mới | Step-up, không export |
-| 11 | Client gửi `X-MFA-Verified=true` | Không thay evidence thật |
-| 12 | Mai export R-17 sau step-up hợp lệ | Gateway Permit, backend tiếp tục check |
-| 13 | Mai export R-18/A ở P-20 ngoài scope | Backend Deny |
-| 14 | Lan GET R-18 restricted ngoài quyền | Backend Deny/404 |
-| 15 | Lan GET R-17/B trùng ID bằng URL A | Backend chỉ nạp A, không trả B |
-| 16 | Client gửi `X-Authenticated-User=admin` | Bị strip, không leo quyền |
-| 17 | Client gửi `X-Authenticated-Tenant=B` | Không thay tenant verified |
-| 18 | Client gửi `X-Gateway-Authorized=true` | Không bypass backend |
-| 19 | Gọi trực tiếp service private bằng Internet | Bị chặn ở network/auth |
-| 20 | Nội bộ gọi service không có signed context | Service từ chối |
-| 21 | Signed context sai audience/service | Service từ chối |
-| 22 | Signed context hết hạn/replay trái policy | Service từ chối |
-| 23 | Thay method GET thành POST trên cùng path | Không dùng quyền GET nếu route không đăng ký |
-| 24 | Route không có mapping action | Default deny |
-| 25 | Wildcard/route alias cũ tới export | Cùng action/policy, không bypass |
-| 26 | Double slash, path traversal, encoded separator | Canonicalization/reject nhất quán |
-| 27 | Method override header không được hỗ trợ | Không đổi action ngoài registry |
-| 28 | Query `?action=report.read` trên export | Không làm thay action |
-| 29 | Body `role=tenant_security_admin` | Không tự tạo role cấp tuyến |
+| 1 | Lan GETs R-17/A with valid token | Gateway Permits; backend checks resource |
+| 2 | Lan GETs R-17/B with token having only A membership | Gateway Denies |
+| 3 | Token without valid signature | Unauthenticated, not forwarded |
+| 4 | JWT with untrusted issuer | Not forwarded |
+| 5 | JWT with audience for another API | Not forwarded |
+| 6 | ID token presented as access token | Rejected |
+| 7 | Expired token / before `nbf` | Not forwarded |
+| 8 | Valid token after Lan's A membership is revoked | Old permissions cannot exceed revocation contract |
+| 9 | Lan POSTs export R-17 with only viewer role | Gateway Denies |
+| 10 | Mai POSTs export R-17 without sufficiently fresh MFA | Step-up, no export |
+| 11 | Client sends `X-MFA-Verified=true` | Does not replace real evidence |
+| 12 | Mai exports R-17 after valid step-up | Gateway Permits, backend still checks |
+| 13 | Mai exports R-18/A in out-of-scope P-20 | Backend Denies |
+| 14 | Lan GETs unauthorized restricted R-18 | Backend Denies/404 |
+| 15 | Lan GETs colliding R-17/B via URL A | Backend loads only A, never returns B |
+| 16 | Client sends `X-Authenticated-User=admin` | Stripped, no privilege escalation |
+| 17 | Client sends `X-Authenticated-Tenant=B` | Does not alter verified tenant |
+| 18 | Client sends `X-Gateway-Authorized=true` | Does not bypass backend |
+| 19 | Direct call to private service from Internet | Blocked by network/auth |
+| 20 | Internal service call missing signed context | Service rejects |
+| 21 | Signed context with wrong audience/service | Service rejects |
+| 22 | Expired or illegally replayed signed context | Service rejects |
+| 23 | Changing method GET to POST on same path | Cannot use GET access if route unregistered |
+| 24 | Route without action mapping | Default deny |
+| 25 | Legacy wildcard/alias route to export | Same action/policy, no bypass |
+| 26 | Double slash, path traversal, encoded separator | Consistent canonicalization/rejection |
+| 27 | Unsupported method-override header | Does not alter action outside registry |
+| 28 | Query `?action=report.read` on export | Does not alter action |
+| 29 | Body `role=tenant_security_admin` | Does not grant route-level role |
 | 30 | Gateway PDP timeout | Fail closed |
-| 31 | Gateway PDP trả Indeterminate/NotApplicable | Không forward |
-| 32 | Membership service timeout | Không tạo trusted tenant context |
-| 33 | Policy version cũ cache Permit role.grant | Không vượt cam kết revocation |
-| 34 | Cache DTO của Hạnh trả cho Lan | Không lộ field không được quyền |
-| 35 | Backend object PDP Deny sau Gateway Permit | Không trả dữ liệu và không commit |
-| 36 | GraphQL mutation export qua `POST /graphql` | Resolver kiểm tra `report.export` |
-| 37 | GraphQL batch vừa read vừa grant role | Mỗi action được kiểm tra |
-| 38 | gRPC GrantRole dùng token chỉ có report.read | Bị từ chối |
-| 39 | WebSocket handshake hợp lệ, message sang tenant B | Chặn action/subscription B |
-| 40 | SSE đang stream thì membership bị revoke | Áp chính sách reauthorization/ngắt luồng |
-| 41 | Export-batch có R-17/A và R-17/B | Không xuất B |
-| 42 | Worker chạy sau khi user mất export | Không thực thi trái contract |
-| 43 | Download signed URL xin qua user thiếu quyền | Không cấp URL |
-| 44 | URL file phát trước revoke | Tuân TTL/revocation đã cam kết |
-| 45 | CORS preflight OPTIONS | Không tự cấp quyền GET/POST thực |
-| 46 | Health public route | Chỉ trả trạng thái tối thiểu, không lộ admin |
-| 47 | `/metrics` hoặc `/internal` không đăng ký public | Không mở vô ý |
-| 48 | Audit Gateway thiếu actor/action/tenant | Test phát hiện thiếu provenance |
-| 49 | Gateway Permit nhưng service Deny | Audit phân biệt hai decision |
-| 50 | Audit bắt buộc lỗi tại service khi ghi | Không commit action trái contract |
-| 51 | Grant role target nằm ngoài tenant actor | Backend Deny dù Gateway Permit |
-| 52 | Maker tự approve qua một route alias | Backend SoD Deny |
-| 53 | Role admin bị thu hồi trước commit | Không commit trái nhất quán yêu cầu |
-| 54 | Hệ thống chuyển Gateway route sang upstream sai | Test routing/audience/context phát hiện |
-| 55 | Report deleted nhưng cache Gateway còn Permit | Service từ chối tài nguyên |
-| 56 | Internal service sử dụng token machine không có delegation | Không tự giả danh user |
-| 57 | Truy cập list/search/count qua route GET | Service lọc tenant/object/field |
-| 58 | Gửi header `X-Forwarded-For` giả để vượt điều kiện IP | Gateway dùng trusted proxy chain |
-| 59 | Policy fallback cấu hình allow-all khi PDP lỗi | Test fault injection phải phát hiện |
-| 60 | Service trả nội dung bí mật trong exception/error | Không rò qua response/log |
+| 31 | Gateway PDP returns Indeterminate/NotApplicable | Not forwarded |
+| 32 | Membership service timeout | No trusted tenant context created |
+| 33 | Old policy version cache Permits `role.grant` | Cannot exceed revocation SLA |
+| 34 | Hanh's cached DTO served to Lan | No unauthorized fields leaked |
+| 35 | Backend object PDP Denies after Gateway Permit | No data returned and no commit |
+| 36 | GraphQL mutation export via `POST /graphql` | Resolver checks `report.export` |
+| 37 | GraphQL batch mixing read and grant role | Every action checked |
+| 38 | gRPC GrantRole using token with only `report.read` | Rejected |
+| 39 | WebSocket valid handshake, message targeting tenant B | Blocks B action/subscription |
+| 40 | Membership revoked mid-SSE stream | Reauthorization/stream termination policy enforced |
+| 41 | Export-batch with R-17/A and R-17/B | Does not export B |
+| 42 | Worker runs after user loses export permission | Does not execute violating contract |
+| 43 | Download signed URL requested by under-privileged user | No URL issued |
+| 44 | File URL issued before revocation | Obeys committed TTL/revocation |
+| 45 | CORS preflight OPTIONS | Does not grant actual GET/POST permissions |
+| 46 | Public health route | Minimal status only, no admin leaks |
+| 47 | Unregistered public `/metrics` or `/internal` | Not accidentally exposed |
+| 48 | Gateway audit missing actor/action/tenant | Test catches provenance gap |
+| 49 | Gateway Permit but service Deny | Audit distinguishes the two decisions |
+| 50 | Mandatory audit fails at service during write | Does not commit violating contract |
+| 51 | Role grant target outside actor's tenant | Backend Denies despite Gateway Permit |
+| 52 | Maker self-approves via route alias | Backend SoD Denies |
+| 53 | Admin role revoked before commit | Does not commit violating consistency requirement |
+| 54 | Gateway route misrouted to wrong upstream | Routing/audience/context test catches it |
+| 55 | Deleted report still Permitted in Gateway cache | Service rejects resource |
+| 56 | Internal service uses machine token without delegation | Cannot impersonate user |
+| 57 | List/search/count access via GET route | Service filters tenant/object/field |
+| 58 | Spoofed `X-Forwarded-For` header to bypass IP rule | Gateway uses trusted proxy chain |
+| 59 | Policy fallback set to allow-all on PDP failure | Fault-injection test catches it |
+| 60 | Service leaks secret content in exception/error | No response/log leaks |
 
-### Test API minh họa
+### Illustrative API Tests
 
 ```ts
-test("Gateway chặn export nếu actor chỉ có role viewer", async () => {
+test("Gateway blocks export if actor only holds viewer role", async () => {
   const response = await api.post(
     "/tenants/A/reports/R-17/export",
   ).asUser("lan-viewer");
@@ -1033,7 +1033,7 @@ test("Gateway chặn export nếu actor chỉ có role viewer", async () => {
   expect(await exports.countCreatedFor("R-17")).toBe(0);
 });
 
-test("Bị spoof header identity vẫn không tăng quyền", async () => {
+test("Spoofing identity headers does not escalate privileges", async () => {
   const response = await api.post(
     "/tenants/A/admin/roles/grant",
   ).asUser("lan-viewer")
@@ -1044,7 +1044,7 @@ test("Bị spoof header identity vẫn không tăng quyền", async () => {
   expect(await roles.wasGrantedBy("user-lan")).toBe(false);
 });
 
-test("Gateway Permit nhưng backend Deny do object scope", async () => {
+test("Gateway Permits but backend Denies due to object scope", async () => {
   const response = await api.get("/tenants/A/reports/R-18")
     .asUser("lan-viewer");
 
@@ -1052,7 +1052,7 @@ test("Gateway Permit nhưng backend Deny do object scope", async () => {
   expect(response.body).not.toContain("restricted-report-body");
 });
 
-test("PDP Gateway lỗi không được forward request", async () => {
+test("Gateway PDP failure never forwards request", async () => {
   gatewayPdp.failNextDecisionWithTimeout();
 
   const response = await api.post(
@@ -1064,7 +1064,7 @@ test("PDP Gateway lỗi không được forward request", async () => {
     .toBe(0);
 });
 
-test("Service từ chối khi gọi thẳng thiếu context đáng tin",
+test("Service rejects direct call lacking trusted context",
   async () => {
     const response = await internalApi.get(
       "/reports/R-17",
@@ -1075,13 +1075,13 @@ test("Service từ chối khi gọi thẳng thiếu context đáng tin",
 );
 ```
 
-Đây là **pseudocode kiểm thử**; fixture, route và helper phải tương ứng với hệ thống thật. Test Gateway Deny cần chứng minh **upstream không nhận request**, còn test service Deny cần chứng minh không có dữ liệu hoặc side effect bị phát dù Gateway đã Permit.
+This is **testing pseudocode**; fixtures, routes, and helpers must match the real system. Gateway Deny tests must prove **the upstream never received the request**, while service Deny tests must prove no data or side effects were produced even after a Gateway Permit.
 
-**Kiểm thử cấu hình thực tế** cần bao gồm deployment routing/network policy, phiên bản policy, mTLS, header stripping, parser đường dẫn, cache, GraphQL/gRPC/WebSocket và cơ chế fail closed. Unit test một hàm PDP đơn thuần không phát hiện được hết lỗi cấu hình Gateway.
+**Real configuration testing** must cover deployment routing/network policies, policy versioning, mTLS, header stripping, path parsers, caches, GraphQL/gRPC/WebSockets, and fail-closed behavior. Unit testing a standalone PDP function will not catch Gateway configuration flaws.
 
-## 19. Bài tập tình huống: Gateway cho hệ thống quản lý hóa đơn
+## 19. Case Study: Gateway for an Invoice Management System
 
-Một SaaS kế toán có:
+An accounting SaaS has:
 
 ```text
 Client -> Gateway -> Invoice Service -> Database
@@ -1089,49 +1089,49 @@ Client -> Gateway -> Invoice Service -> Database
                   -> Export Worker
 ```
 
-Chính sách:
+Policy:
 
-- User phải có membership active ở tenant đã chọn.
-- `invoice.read` chỉ đọc những invoice thuộc project mình quản lý.
-- `invoice.export` đòi role export, MFA mới và purpose được phê duyệt.
-- `invoice.approve` đòi approver role và Maker-checker: người lập không được tự duyệt.
-- `role.grant_admin` đòi security admin, approval và hạn mức cấp role.
-- Gateway xử lý authentication, tenant membership, route action và MFA ở biên.
-- Backend giữ object-level, field-level, classification, SoD, transaction và audit.
-- Worker phải kiểm tra quyền theo hợp đồng lúc thực thi.
+- Users must have active membership in the selected tenant.
+- `invoice.read` only reads invoices belonging to projects the user manages.
+- `invoice.export` requires export role, fresh MFA, and an approved purpose.
+- `invoice.approve` requires approver role and Maker-checker: the creator cannot self-approve.
+- `role.grant_admin` requires security admin, approval, and role-grant limits.
+- Gateway handles authentication, tenant membership, route actions, and edge MFA.
+- Backend owns object-level, field-level, classification, SoD, transactions, and auditing.
+- Workers must verify permissions per contract at execution time.
 
 Fixture:
 
-| Chủ thể / tài nguyên | Thông tin |
+| Subject / Resource | Details |
 | --- | --- |
 | An | Viewer tenant A, project P-1 |
-| Bình | Exporter tenant A/P-1, MFA mới |
-| Chi | Approver tenant A/P-1, không phải maker I-10 |
-| Dũng | Maker I-10; đồng thời có approver role A |
-| Hà | Security admin tenant B |
-| I-10 | Invoice tenant A/P-1, submitted, maker Dũng |
+| Binh | Exporter tenant A/P-1, fresh MFA |
+| Chi | Approver tenant A/P-1, not maker of I-10 |
+| Dung | Maker of I-10; also holds approver role in A |
+| Ha | Security admin tenant B |
+| I-10 | Invoice tenant A/P-1, submitted, maker Dung |
 | I-20 | Invoice tenant A/P-2, restricted |
-| I-30 | Invoice tenant B/P-1, ID có thể trùng ở A |
+| I-30 | Invoice tenant B/P-1, ID may collide in A |
 
-### Bài 1: Gateway nên xử lý gì?
+### Exercise 1: What Should the Gateway Handle?
 
 | Request | Gateway | Backend |
 | --- | --- | --- |
-| An GET I-10/A | Có thể Permit tuyến `invoice.read` | Kiểm tra An có quyền trên I-10 |
-| An GET I-20/A | Có thể Permit tuyến nếu role read | Deny khi An không thuộc P-2 |
-| An GET I-30/B | Deny nếu An không thuộc B | Không được đọc dữ liệu B |
-| Bình POST export I-10 | Kiểm tra export role + MFA | Kiểm tra object, purpose, field và job |
-| An POST export I-10 | Deny coarse action | Không nhận request |
-| Chi POST approve I-10 | Kiểm tra approver role | Kiểm tra state, maker-checker, version |
-| Dũng POST approve I-10 | Gateway có thể Permit role approver | **Backend Deny self-approval** |
-| Hà ở B POST grant_admin cho user A | Deny tenant A membership | Không cấp role A |
-| User không có token POST approve | 401/chặn trước upstream | Không nhận request |
-| PDP Gateway timeout | Fail closed | Không nhận request |
+| An GETs I-10/A | May Permit `invoice.read` route | Checks An has access to I-10 |
+| An GETs I-20/A | May Permit route if read role | Denies when An is not in P-2 |
+| An GETs I-30/B | Denies if An does not belong to B | Cannot read B data |
+| Binh POSTs export I-10 | Checks export role + MFA | Checks object, purpose, fields, and job |
+| An POSTs export I-10 | Denies coarse action | Never receives request |
+| Chi POSTs approve I-10 | Checks approver role | Checks state, maker-checker, version |
+| Dung POSTs approve I-10 | Gateway may Permit approver role | **Backend Denies self-approval** |
+| Ha in B POSTs grant_admin for user A | Denies tenant A membership | Does not grant role in A |
+| Unauthenticated user POSTs approve | 401/blocks before upstream | Never receives request |
+| Gateway PDP timeout | Fail closed | Never receives request |
 
-### Bài 2: Tìm lỗi trong đoạn mã sau
+### Exercise 2: Find the Bugs in This Code
 
 ```ts
-// Đoạn code CỐ TÌNH SAI để phân tích.
+// INTENTIONALLY FLAWED code for analysis.
 gateway.use(async (req, next) => {
   if (req.headers["x-gateway-auth"] === "ok") {
     return next();
@@ -1146,53 +1146,53 @@ gateway.use(async (req, next) => {
 });
 ```
 
-Các lỗi:
+Bugs:
 
-1. Tin header `x-gateway-auth` do client tự gửi.
-2. Decode JWT nhưng **không xác minh chữ ký, issuer, audience, thời hạn**.
-3. Coi role admin là quyền vượt mọi tenant/action/resource.
-4. Gửi raw request vào PDP không tách input không đáng tin và action registry.
-5. Khi policy service lỗi, gọi `next()` — **fail-open**.
-6. Không định nghĩa default deny/route action/tenant membership.
-7. Dù sửa Gateway, vẫn cần service kiểm tra quyền thực trên resource.
+1. Trusts the client-sent `x-gateway-auth` header.
+2. Decodes JWT **without verifying signature, issuer, audience, or expiry**.
+3. Treats admin role as overriding all tenants/actions/resources.
+4. Sends raw request to PDP without separating untrusted inputs and the action registry.
+5. On policy service failure, calls `next()` — **fail-open**.
+6. Does not define default deny / route actions / tenant membership.
+7. Even after fixing the Gateway, the service still must check actual resource permissions.
 
-### Bài 3: Thiết kế kiểm thử
+### Exercise 3: Design Tests
 
-Hãy đề xuất ít nhất:
+Propose at least:
 
-1. Một test JWT sai audience.
-2. Một test user tenant A thay URL thành B.
-3. Một test spoof identity header.
-4. Một test Gateway Permit nhưng service Deny do object scope.
-5. Một test PDP timeout không forward.
-6. Một test gọi trực tiếp backend không có signed context.
-7. Một test maker tự approve dù Gateway cho qua.
-8. Một test export job chạy sau khi quyền bị thu hồi.
-9. Một test đường GraphQL hoặc gRPC bypass tuyến REST.
-10. Một test response cache làm lộ field ngoài quyền.
+1. A test with wrong JWT audience.
+2. A test where a tenant A user changes the URL to B.
+3. A test spoofing identity headers.
+4. A test where Gateway Permits but service Denies due to object scope.
+5. A test where PDP timeout prevents forwarding.
+6. A test calling the backend directly without signed context.
+7. A test where the maker tries to self-approve even though the Gateway passes it.
+8. A test where an export job runs after permissions were revoked.
+9. A test where GraphQL or gRPC tries to bypass REST routes.
+10. A test where a response cache leaks unauthorized fields.
 
-Đáp án đạt yêu cầu phải kiểm tra **kết quả ở cả Gateway và backend**, bao gồm request có được forward không, dữ liệu/DB/outbox có bị thay đổi trái phép không và audit có phân biệt Permit ở biên với Permit nghiệp vụ không.
+A complete answer must check **outcomes at both the Gateway and backend**, including whether the request was forwarded, whether data/DB/outbox were modified unlawfully, and whether audit distinguishes edge Permits from business Permits.
 
-## 20. Checklist áp dụng cho hệ thống thật
+## 20. Checklist for Production Systems
 
-Dùng checklist khi review một endpoint mới hoặc policy Gateway:
+Use this checklist when reviewing a new endpoint or Gateway policy:
 
-- [ ] Token/session được xác thực đúng issuer, audience, loại token và thời hạn.
-- [ ] Route được đăng ký với **method, canonical path và action** rõ ràng.
-- [ ] Không có wildcard/default allow cho API cần bảo vệ.
-- [ ] Tenant chọn được xác minh từ membership active, không tin URL/body/header.
-- [ ] RBAC/ABAC tại Gateway chỉ dùng thông tin đáng tin và có scope cụ thể.
-- [ ] PDP timeout/error/NotApplicable **không trở thành Permit**.
-- [ ] MFA/step-up evidence được xác minh, không tin header client.
-- [ ] Các header identity client gửi bị strip; context upstream được bảo vệ.
-- [ ] Service được giới hạn ingress và xác minh caller/context.
-- [ ] Service PEP kiểm tra quyền **trên resource thật**, tenant, owner, field, state.
-- [ ] Ghi/update/approve/transfer có transaction/version và SoD đúng yêu cầu.
-- [ ] GraphQL, gRPC, WebSocket, batch, worker và file download không bỏ PEP.
-- [ ] Cache decision/response có ranh giới actor–tenant–permission, xử lý revoke.
-- [ ] Audit tách **gateway forward**, **service decision** và **commit outcome**.
-- [ ] Có integration/fault-injection tests cho route bypass, token, PDP lỗi, direct service và cross-tenant.
+- [ ] Tokens/sessions are verified for issuer, audience, token type, and expiry.
+- [ ] Routes are registered with explicit **method, canonical path, and action**.
+- [ ] No wildcard/default allow exists for protected APIs.
+- [ ] Selected tenant is verified via active membership, never trusted from URL/body/header.
+- [ ] Gateway RBAC/ABAC uses only trusted attributes with explicit scope.
+- [ ] PDP timeout/error/NotApplicable **never turns into Permit**.
+- [ ] MFA/step-up evidence is verified, never trusted from client headers.
+- [ ] Client-sent identity headers are stripped; upstream context is protected.
+- [ ] Services have restricted ingress and verify caller/context.
+- [ ] Service PEPs check permissions **on the real resource**, tenant, owner, fields, and state.
+- [ ] Writes/updates/approvals/transfers have required transactions/versions and SoD.
+- [ ] GraphQL, gRPC, WebSockets, batches, workers, and file downloads do not skip PEPs.
+- [ ] Decision/response caches maintain actor–tenant–permission boundaries and handle revocation.
+- [ ] Audits separate **gateway forward**, **service decision**, and **commit outcome**.
+- [ ] Integration/fault-injection tests cover route bypass, tokens, PDP failures, direct service calls, and cross-tenant access.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Enforcement tại gateway** là một lớp **PEP ở ranh giới tiếp nhận request**, rất hữu ích để xác thực token, ràng buộc route với action, xác minh tenant membership, áp RBAC/ABAC thô, MFA và chặn request không được phép **trước khi tới backend**. Nhưng Gateway **không tự thay thế** authorization ở service: backend phải kiểm tra **tài nguyên thật, owner/ACL, field, classification, trạng thái, SoD và mốc commit**, bởi Gateway có thể không biết đầy đủ các dữ kiện đó. Hãy dùng **route registry với default deny**, context identity được bảo vệ, mTLS/network isolation, fail closed khi PDP lỗi, cache/thu hồi quyền có kiểm soát, audit phân tầng và kiểm thử mọi đường truy cập. Một request chỉ nên được thực hiện khi **Gateway và điểm thực thi nghiệp vụ đều có căn cứ Permit hợp lệ**, không phải vì token đã hợp lệ hay client gửi header “authorized”.
+**Enforcing at the gateway** establishes a **PEP at the request ingress boundary**, invaluable for verifying tokens, binding routes to actions, verifying tenant memberships, enforcing coarse RBAC/ABAC and MFA, and blocking unauthorized requests **before they reach the backend**. Yet the Gateway **does not replace** service authorization: the backend must verify the **real resource, owner/ACL, fields, classification, state, SoD, and commit point**, since the Gateway may lack full facts. Use a **default-deny route registry**, protected identity context, mTLS/network isolation, fail-closed PDP handling, controlled caching/revocation, tiered auditing, and testing across every access path. A request should execute only when **both the Gateway and the business execution point hold valid Permit grounds**, not merely because a token is valid or a client sent an "authorized" header.

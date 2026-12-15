@@ -1,441 +1,441 @@
-# Xác định control theo threat trong threat modeling mạng
+# Mapping Threats to Controls in Network Threat Modeling
 
-Trong chương **Threat modeling mạng** của module **SECURITY_NETWORK_SECURITY**, sau khi xác định tài sản, luồng dữ liệu, ranh giới tin cậy và các mối đe dọa, bước tiếp theo là lựa chọn **security control** (biện pháp kiểm soát an ninh) để giảm rủi ro. Đây là bước biến kết quả mô hình hóa mối đe dọa thành quyết định kiến trúc có thể triển khai, kiểm tra và vận hành.
+In the **Network Threat Modeling** chapter of the **SECURITY_NETWORK_SECURITY** module, after identifying assets, data flows, trust boundaries, and threats, the next step is selecting **security controls** to reduce risk. This step turns threat modeling outputs into architectural decisions that can be implemented, tested, and operated.
 
-Một bản threat model chỉ nêu “có nguy cơ truy cập trái phép” chưa đủ để đội kỹ thuật hành động. Cần chỉ rõ **ai có thể làm gì, đi qua đường nào, khai thác điều kiện nào, gây ảnh hưởng gì**, rồi liên kết với control có mục tiêu, chủ sở hữu và bằng chứng hiệu quả cụ thể.
+A threat model that merely states "risk of unauthorized access" is not actionable for engineering teams. It must specify **who can do what, through which path, exploiting which condition, causing what impact**, and then link to controls with clear objectives, owners, and effectiveness evidence.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt *threat*, *vulnerability*, *risk*, *control* và *residual risk* trong bối cảnh mạng.
-- Xây dựng kịch bản đe dọa gắn với một **attack path** và một **trust boundary** xác định.
-- Chọn và kết hợp control về phân đoạn mạng, firewall, VPN/ZTNA, xác thực kết nối, IDS/IPS, DNS, Wi-Fi và cloud.
-- Lập ma trận **threat → mục tiêu bảo vệ → control → bằng chứng kiểm chứng** để chuyển thành backlog triển khai.
-- Đánh giá phạm vi bảo vệ, hạn chế, chi phí vận hành, rủi ro còn lại và cách xác nhận control thực sự hoạt động.
+- Distinguish *threat*, *vulnerability*, *risk*, *control*, and *residual risk* in a network context.
+- Formulate threat scenarios tied to a specific **attack path** and **trust boundary**.
+- Select and combine controls across network segmentation, firewalls, VPN/ZTNA, connection authentication, IDS/IPS, DNS, Wi-Fi, and cloud.
+- Build a **threat → protection objective → control → verification evidence** matrix to feed implementation backlogs.
+- Evaluate protection scope, limitations, operational overhead, residual risk, and ways to confirm controls actually work.
 
-## 1. Hiểu đúng các khái niệm trước khi chọn control
+## 1. Getting Concepts Straight Before Choosing Controls
 
-| Thuật ngữ | Ý nghĩa | Ví dụ trong hệ thống mạng |
+| Term | Meaning | Example in a network system |
 | --- | --- | --- |
-| **Asset – tài sản** | Thành phần hoặc dữ liệu cần được bảo vệ | Cơ sở dữ liệu khách hàng, DNS resolver, máy chủ quản trị |
-| **Threat – mối đe dọa** | Tình huống có thể gây hại cho tài sản hoặc mục tiêu an ninh | Tài khoản VPN bị đánh cắp dẫn đến truy cập mạng nội bộ |
-| **Threat actor / nguồn đe dọa** | Chủ thể hoặc nguồn có khả năng tạo ra hành vi bất lợi | Kẻ tấn công Internet, người dùng nội bộ lạm quyền, thiết bị nhiễm mã độc |
-| **Vulnerability / weakness – điểm yếu** | Điều kiện có thể bị khai thác | Rule firewall quá rộng, quản trị thiếu MFA, DNS resolver bị cấu hình mở |
-| **Attack path – đường tấn công** | Chuỗi điểm vào, kết nối và ranh giới mà tác nhân có thể đi qua | Internet → VPN → subnet nội bộ → máy chủ dữ liệu |
-| **Risk – rủi ro** | Khả năng xảy ra kịch bản cùng mức thiệt hại nếu xảy ra | Lộ dữ liệu sau khi tài khoản quản trị bị chiếm |
-| **Control – biện pháp kiểm soát** | Cơ chế kỹ thuật, quy trình hoặc vận hành để ngăn ngừa, phát hiện, hạn chế hay phục hồi sau sự cố | MFA, microsegmentation, chính sách egress, cảnh báo từ IDS |
-| **Residual risk – rủi ro còn lại** | Rủi ro vẫn tồn tại sau khi áp dụng control, xét đến hiệu quả thực tế | Người có phiên VPN hợp lệ nhưng thiết bị đã bị xâm nhập |
+| **Asset** | Component or data needing protection | Customer database, DNS resolver, management server |
+| **Threat** | Situation that could harm an asset or security objective | Stolen VPN account leading to internal network access |
+| **Threat actor / threat source** | Entity or source capable of producing an adverse action | Internet attacker, privileged insider abusing rights, malware-infected device |
+| **Vulnerability / weakness** | Condition that can be exploited | Overly broad firewall rule, missing admin MFA, open DNS resolver |
+| **Attack path** | Chain of entry points, links, and boundaries an actor traverses | Internet → VPN → internal subnet → database server |
+| **Risk** | Likelihood of a scenario combined with damage if it occurs | Data exposure following compromise of an admin account |
+| **Control** | Technical, procedural, or operational safeguard to prevent, detect, limit, or recover | MFA, microsegmentation, egress policy, IDS alerts |
+| **Residual risk** | Risk remaining after applying controls, accounting for real effectiveness | Valid VPN session on an already-compromised device |
 
-**Control không phải tên của một sản phẩm.** “Mua firewall mới” không diễn đạt yêu cầu bảo vệ. “Chặn mọi kết nối trực tiếp từ vùng người dùng đến cơ sở dữ liệu, chỉ cho phép service ứng dụng qua TCP/5432 và cảnh báo khi có vi phạm” là một mục tiêu kiểm soát có thể kiểm chứng.
+**A control is not a product name.** "Buy a new firewall" does not express a security requirement. "Block all direct connections from user zones to the database, permit only the app service over TCP/5432, and alert on violations" is a verifiable control objective.
 
-Một control có thể xử lý nhiều threat, và một threat thường cần **nhiều control kết hợp**. Ví dụ, để ngăn truy cập trái phép qua tài khoản quản trị, MFA làm giảm nguy cơ chiếm tài khoản, ZTNA/VPN giới hạn điểm vào, phân quyền tối thiểu giảm khả năng di chuyển bên trong, còn giám sát đăng nhập bất thường giúp phát hiện khi các lớp trước thất bại.
+One control can address multiple threats, and one threat usually requires **multiple combined controls**. For instance, to stop unauthorized access via admin accounts, MFA lowers account-takeover likelihood, ZTNA/VPN restricts entry points, least privilege limits internal movement, and anomalous-login monitoring detects failures of earlier layers.
 
-## 2. Bắt đầu từ kiến trúc và trust boundary
+## 2. Starting from Architecture and Trust Boundaries
 
-Chọn control theo tên công nghệ thường dẫn đến hai vấn đề: triển khai thứ hệ thống không cần và bỏ sót đường đi nguy hiểm thực sự. Cần bắt đầu bằng sơ đồ phản ánh các luồng **đang được phép** cùng các luồng **không được phép nhưng có thể bị lợi dụng**.
+Picking controls by technology brand causes two failures: deploying unneeded tools while missing truly dangerous paths. Start with a diagram showing **currently permitted flows** alongside **unpermitted flows that could be abused**.
 
-Một mô hình tối thiểu nên thể hiện:
+A minimum model should show:
 
-1. **Tài sản và giá trị:** dữ liệu nhạy cảm, dịch vụ công khai, dịch vụ nội bộ, hệ thống điều khiển/giám sát, tài nguyên cloud.
-2. **Điểm vào:** Internet, kết nối đối tác, VPN/ZTNA, mạng Wi-Fi, API công khai, DNS và hệ thống quản trị cloud.
-3. **Vùng tin cậy:** Internet, DMZ/edge, application, database, management, thiết bị người dùng, workload cloud.
-4. **Luồng giao tiếp:** nguồn, đích, giao thức, cổng, chiều khởi tạo kết nối, danh tính dịch vụ và yêu cầu mã hóa.
-5. **Phụ thuộc:** DNS resolver, identity provider (IdP), PKI/certificate authority, NTP, thiết bị biên, nhà cung cấp chống DDoS.
-6. **Chủ sở hữu:** đội chịu trách nhiệm hệ thống, cấu hình, cảnh báo và xử lý sự cố.
+1. **Assets and value:** sensitive data, public services, internal services, control/monitoring systems, cloud resources.
+2. **Entry points:** Internet, partner links, VPN/ZTNA, Wi-Fi, public APIs, DNS, cloud management systems.
+3. **Trust zones:** Internet, DMZ/edge, application, database, management, user devices, cloud workloads.
+4. **Communication flows:** source, destination, protocol, port, connection initiation direction, service identity, encryption needs.
+5. **Dependencies:** DNS resolvers, identity provider (IdP), PKI/certificate authority, NTP, edge devices, DDoS mitigation providers.
+6. **Owners:** teams accountable for systems, configurations, alerts, and incident response.
 
-Ví dụ kiến trúc giả định cho một dịch vụ web có dữ liệu khách hàng:
+Hypothetical architecture example for a web service holding customer data:
 
 ```mermaid
 flowchart LR
-    U["Người dùng Internet"] --> E["Edge: CDN/WAF + Load Balancer"]
-    E --> A["Vùng ứng dụng: Web/API"]
-    A --> D[("Vùng dữ liệu: Database")]
-    A --> R["Resolver DNS được phê duyệt"]
-    M["Nhân sự quản trị"] --> Z["IdP + MFA + VPN/ZTNA"]
+    U["Internet users"] --> E["Edge: CDN/WAF + Load Balancer"]
+    E --> A["Application zone: Web/API"]
+    A --> D[("Data zone: Database")]
+    A --> R["Approved DNS resolver"]
+    M["Admin staff"] --> Z["IdP + MFA + VPN/ZTNA"]
     Z --> B["Bastion / Management"]
     B --> A
     B --> D
-    E -. "Log / telemetry" .-> S["SIEM / NDR"]
-    A -. "Log / telemetry" .-> S
-    Z -. "Log / telemetry" .-> S
+    E -. "Logs / telemetry" .-> S["SIEM / NDR"]
+    A -. "Logs / telemetry" .-> S
+    Z -. "Logs / telemetry" .-> S
 ```
 
-Sơ đồ này gợi ý ít nhất bốn **ranh giới tin cậy**: Internet → edge, edge → ứng dụng, ứng dụng → dữ liệu và thiết bị/người dùng quản trị → mặt phẳng quản trị. Mỗi lần vượt ranh giới cần trả lời:
+This diagram suggests at least four **trust boundaries**: Internet → edge, edge → application, application → data, and admin user/device → management plane. Each boundary crossing should answer:
 
-- Ai hoặc workload nào được **khởi tạo** kết nối?
-- Có cần định danh, xác thực và ủy quyền trước khi truy cập không?
-- Chỉ những **đích, cổng và phương thức** nào được phép?
-- Dữ liệu có cần mã hóa và xác thực đầu bên kia không?
-- Khi một vùng bị xâm nhập, điều gì cản kẻ tấn công đi sang vùng tiếp theo?
-- Nếu control thất bại, tín hiệu nào sẽ xuất hiện và ai xử lý?
+- Who or which workload is allowed to **initiate** connections?
+- Are identification, authentication, and authorization required before access?
+- Which exact **destinations, ports, and methods** are permitted?
+- Does data require encryption and peer authentication?
+- If one zone is compromised, what stops an attacker from advancing to the next?
+- If a control fails, which signal appears and who responds?
 
-**Không mặc định “bên trong mạng là đáng tin”.** Một máy thuộc subnet nội bộ có thể bị chiếm quyền, một workload cloud có thể bị cấu hình sai và một tài khoản VPN hợp lệ có thể bị lợi dụng. Mô hình phải xét cả kịch bản đã vượt qua lớp phòng vệ ban đầu.
+**Never assume "inside the network is trustworthy."** An internal-subnet host can be compromised, a cloud workload can be misconfigured, and a valid VPN account can be abused. Models must consider scenarios past the initial perimeter defense.
 
-## 3. Viết threat thành kịch bản có thể hành động
+## 3. Writing Threats as Actionable Scenarios
 
-### 3.1. Công thức mô tả threat
+### 3.1. Threat Statement Formula
 
-Một mô tả tốt có cấu trúc:
+A strong description follows this structure:
 
-> **Tác nhân / điều kiện khởi phát** → **điểm vào và attack path** → **điểm yếu / giả định bị phá vỡ** → **hành vi bất lợi** → **tài sản và tác động**.
+> **Actor / trigger condition** → **entry point and attack path** → **weakness / broken assumption** → **adverse behavior** → **asset and impact**.
 
-Ví dụ chưa đủ cụ thể: “Có thể bị tấn công lateral movement”.
+Insufficiently specific example: "Could suffer lateral movement attack."
 
-Ví dụ cụ thể hơn: “Khi một container trong vùng ứng dụng bị chiếm quyền, nếu mọi workload cùng subnet được kết nối tự do, kẻ tấn công có thể truy cập trực tiếp TCP/5432 trên máy chủ database khác và thử dùng thông tin xác thực lấy được từ môi trường ứng dụng, làm tăng nguy cơ truy cập dữ liệu khách hàng”.
+More specific example: "When a container in the application zone is compromised, if all workloads on the same subnet can connect freely, an attacker can reach TCP/5432 directly on another database host and try credentials extracted from the app environment, increasing risk of unauthorized customer data access."
 
-Với kịch bản cụ thể, có thể thiết kế control tại đúng chỗ:
+With a concrete scenario, controls can be placed precisely:
 
-- Hạn chế **đường đi** từ ứng dụng đến database theo danh tính workload và cổng cần thiết.
-- Cấp tài khoản database quyền tối thiểu, không chia sẻ secret giữa các dịch vụ.
-- Mã hóa và xác thực kết nối ứng dụng ↔ database khi phù hợp.
-- Theo dõi lưu lượng từ các workload không nằm trong danh sách được phép đến database và cảnh báo đăng nhập bất thường.
-- Có quy trình cô lập workload bị xâm nhập và thu hồi credential.
+- Restrict **paths** from applications to databases by workload identity and required port.
+- Issue least-privilege database credentials without sharing secrets across services.
+- Encrypt and authenticate app ↔ database links where appropriate.
+- Monitor traffic to the database from unlisted workloads and alert on unusual logins.
+- Maintain procedures to isolate compromised workloads and revoke credentials.
 
-**Điểm cần phân biệt:** phân đoạn mạng giới hạn ai có thể *kết nối* tới database; nó không tự giới hạn người đã được phép kết nối có thể *truy vấn dữ liệu gì*. Quyền database và bảo vệ ứng dụng là control bổ sung bắt buộc cho kịch bản này.
+**Crucial distinction:** network segmentation restricts who can *connect* to the database; it does not restrict what *queries* an already-permitted connection can run. Database privileges and application defenses are mandatory companion controls.
 
-### 3.2. Dùng STRIDE để tìm nhóm threat, rồi chuyển thành kịch bản
+### 3.2. Using STRIDE to Discover Threat Categories, Then Turning Them into Scenarios
 
-STRIDE là bộ gợi ý câu hỏi, không phải bản danh sách control bắt buộc:
+STRIDE is a question-prompting set, not a mandatory product checklist:
 
-| Nhóm STRIDE | Câu hỏi trong mạng | Threat điển hình |
+| STRIDE category | Network question | Typical threat |
 | --- | --- | --- |
-| **Spoofing** – giả mạo danh tính | Có thể mạo nhận người dùng, thiết bị, workload hoặc endpoint không? | Thiết bị giả danh trong Wi-Fi; chứng chỉ máy chủ không được xác minh |
-| **Tampering** – sửa đổi | Có thể sửa dữ liệu hoặc cấu hình trên đường truyền không? | Thay đổi DNS response hoặc cấu hình định tuyến trái phép |
-| **Repudiation** – chối bỏ | Có đủ dấu vết để quy trách nhiệm cho thao tác an ninh quan trọng không? | Thay đổi rule firewall không có audit log |
-| **Information disclosure** – lộ thông tin | Dữ liệu hoặc metadata nào bị lộ qua đường truyền hay cấu hình? | API nội bộ mở Internet; DNS query nhạy cảm bị quan sát |
-| **Denial of service** – gián đoạn dịch vụ | Điểm nghẽn nào có thể bị làm cạn tài nguyên? | SYN flood, UDP amplification, cạn bảng kết nối |
-| **Elevation of privilege** – leo thang quyền | Quyền truy cập ở một vùng có thể được dùng để giành quyền cao hơn không? | Tài khoản VPN thông thường truy cập thẳng mạng quản trị |
+| **Spoofing** | Can users, devices, workloads, or endpoints be impersonated? | Rogue Wi-Fi device; unverified server certificates |
+| **Tampering** | Can data or configurations be altered in transit? | Unauthorized alteration of DNS responses or routing config |
+| **Repudiation** | Is there enough trail to assign accountability for key security actions? | Firewall rule change lacking audit logs |
+| **Information disclosure** | What data or metadata leaks via transit or configuration? | Internal API exposed to Internet; sensitive DNS queries observed |
+| **Denial of service** | Which bottlenecks can be exhausted of resources? | SYN flood, UDP amplification, connection table exhaustion |
+| **Elevation of privilege** | Can access in one zone be leveraged for higher privileges? | Regular VPN account reaching management network directly |
 
-Có thể bổ sung thông tin từ lịch sử sự cố, nhật ký thực tế, kiểm thử được cấp phép và kỹ thuật tấn công đã biết. STRIDE giúp **gợi ý loại rủi ro**, nhưng quyết định vẫn phải dựa trên kiến trúc và điều kiện khai thác của hệ thống đang xét.
+Enrich with incident history, live logs, authorized tests, and known attack techniques. STRIDE helps **surface risk types**, while decisions must still rest on the target system's architecture and exploitation conditions.
 
-## 4. Quy trình xác định control theo threat
+## 4. Workflow for Mapping Threats to Controls
 
-Quy trình dưới đây có thể áp dụng lặp lại cho từng threat, từ hệ thống on-premises đến mạng cloud hoặc hybrid.
+The workflow below repeats cleanly for each threat, from on-premises systems to cloud or hybrid networks.
 
-### Bước 1 — Ghi nhận kịch bản và mức phơi nhiễm
+### Step 1 — Record Scenario and Exposure
 
-Tạo một bản ghi ngắn gồm: mã threat, tài sản bị ảnh hưởng, điểm vào, attack path, trust boundary, điều kiện tiền đề, hậu quả và những control đang tồn tại. Phân biệt **khả năng có thể về mặt kỹ thuật** với **khả năng có thể xảy ra trong bối cảnh vận hành**: một dịch vụ không được định tuyến từ Internet có mức phơi nhiễm khác với dịch vụ công khai.
+Create a short record covering: threat ID, affected asset, entry point, attack path, trust boundary, preconditions, impact, and existing controls. Distinguish **technical possibility** from **operational likelihood**: a service unrouted from the Internet has different exposure than a public service.
 
-Ví dụ:
+Example:
 
 ```yaml
 threat_id: T-NET-012
-scenario: "Workload ứng dụng bị chiếm quyền rồi dò tìm database nội bộ"
-asset: "Cơ sở dữ liệu khách hàng"
-entry_point: "API public"
+scenario: "Compromised application workload probes internal database"
+asset: "Customer database"
+entry_point: "Public API"
 trust_boundary: "Application zone -> Data zone"
 preconditions:
-  - "Một workload ứng dụng đã bị xâm nhập"
-  - "Mạng cho phép kết nối không cần thiết đến database"
+  - "An application workload is compromised"
+  - "Network permits unnecessary connections to database"
 impact:
-  - "Nguy cơ lộ hoặc sửa đổi dữ liệu"
-  - "Khả năng lan truyền sự cố sang vùng dữ liệu"
+  - "Risk of data exposure or tampering"
+  - "Potential incident spread to data zone"
 current_controls:
-  - "Firewall giữa hai subnet"
+  - "Firewall between two subnets"
 gaps:
-  - "Rule hiện tại cho phép toàn subnet ứng dụng đến cổng database"
+  - "Current rule allows entire application subnet to database port"
 ```
 
-Tên công cụ, cách tổ chức vùng và số cổng trong ví dụ là giả định minh họa; triển khai phải lấy từ inventory và kiến trúc thật.
+Tool names, zoning styles, and port numbers in examples are illustrative; real deployments must draw from live inventories and architectures.
 
-### Bước 2 — Xác định mục tiêu bảo vệ đo lường được
+### Step 2 — Define Measurable Protection Objectives
 
-Chuyển threat thành một hoặc nhiều **security requirements**. Ví dụ:
+Convert the threat into one or more **security requirements**. Example:
 
-**“Chỉ workload API đã được cấp quyền mới kết nối tới DB trên cổng dịch vụ; các workload khác bị chặn và tạo dấu vết đủ để điều tra.”**
+**"Only authorized API workloads may connect to the DB on its service port; other workloads are blocked and generate a trace sufficient for investigation."**
 
-Mục tiêu trên có ba phần kiểm chứng: luồng hợp lệ phải hoạt động, luồng trái phép phải bị chặn, và phải quan sát được sự kiện phù hợp. Đây là cơ sở đánh giá control, thay vì chỉ xác nhận thiết bị đã bật.
+This objective has three verifiable parts: legitimate flows work, unauthorized flows are blocked, and appropriate events are observable. This grounds control evaluation rather than merely checking whether an appliance is powered on.
 
-### Bước 3 — Chọn cách xử lý rủi ro
+### Step 3 — Select a Risk Treatment Strategy
 
-Không phải mọi threat đều buộc phải triển khai cùng một tập sản phẩm:
+Not every threat warrants deploying the same suite of products:
 
-- **Avoid – tránh:** loại bỏ kết nối hoặc chức năng không còn cần thiết, ví dụ gỡ API quản trị khỏi Internet.
-- **Mitigate – giảm thiểu:** áp dụng control để giảm xác suất thành công hoặc mức thiệt hại, ví dụ microsegmentation, MFA và logging.
-- **Transfer / share – chuyển giao hoặc chia sẻ một phần:** dùng dịch vụ chống DDoS upstream hay hợp đồng bảo hiểm có thể chuyển một phần tác động/vận hành, nhưng **trách nhiệm và rủi ro của tổ chức vẫn còn**.
-- **Accept – chấp nhận:** ghi nhận và phê duyệt rủi ro còn lại theo thẩm quyền, thời hạn và điều kiện giám sát phù hợp.
+- **Avoid:** eliminate unneeded connections or features, e.g., remove management APIs from the Internet.
+- **Mitigate:** apply controls reducing success likelihood or damage, e.g., microsegmentation, MFA, and logging.
+- **Transfer / share:** upstream DDoS mitigation services or insurance can shift part of operational impact, yet **organizational accountability and residual risk remain**.
+- **Accept:** formally document and approve residual risk per authority, timeframe, and monitoring conditions.
 
-Các yêu cầu bảo mật bắt buộc, nghĩa vụ pháp lý hoặc quy định nội bộ vẫn phải được đáp ứng dù điểm rủi ro ước tính thấp.
+Mandatory security baselines, legal duties, or internal regulations must still be met even when estimated risk scores are low.
 
-### Bước 4 — Chọn control ở nhiều điểm trên attack path
+### Step 4 — Select Controls at Multiple Points Along the Attack Path
 
-Xem xét khả năng **chặn đường vào**, **thu hẹp quyền sau xâm nhập**, **phát hiện** và **cô lập/khôi phục**. Phân loại theo mục đích:
+Look for ways to **block entry**, **narrow post-compromise privileges**, **detect**, and **isolate/recover**. Classify by purpose:
 
-| Loại control | Mục tiêu | Ví dụ trong network security |
+| Control type | Purpose | Examples in network security |
 | --- | --- | --- |
-| **Preventive – phòng ngừa** | Ngăn hành vi trái phép hoặc giảm bề mặt tiếp xúc | Default-deny ACL, segmentation, MFA, mutual TLS, xác thực Wi-Fi 802.1X |
-| **Detective – phát hiện** | Nhìn thấy dấu hiệu vượt chính sách hoặc khai thác | IDS/NDR, DNS query analytics, firewall flow log, cloud audit log |
-| **Responsive / corrective – ứng phó, khắc phục** | Chặn, cô lập và sửa sai khi xảy ra vi phạm | Quarantine thiết bị, thu hồi token/chứng chỉ, rollback rule lỗi |
-| **Recovery – phục hồi** | Khôi phục khả năng phục vụ an toàn | Khôi phục cấu hình từ phiên bản đã duyệt, failover, khôi phục dịch vụ đã kiểm chứng |
-| **Compensating – bù trừ** | Giảm rủi ro tạm thời khi control mong muốn chưa thể triển khai | Bastion có giám sát và allowlist chặt khi chưa áp dụng được xác thực từng workload |
+| **Preventive** | Stop unauthorized behavior or shrink attack surface | Default-deny ACLs, segmentation, MFA, mutual TLS, 802.1X Wi-Fi auth |
+| **Detective** | Surface policy violations or exploitation indicators | IDS/NDR, DNS query analytics, firewall flow logs, cloud audit logs |
+| **Responsive / corrective** | Block, contain, and fix active violations | Device quarantine, token/cert revocation, rollback of bad rules |
+| **Recovery** | Safely restore operational capability | Restoring approved config versions, failover, verified service recovery |
+| **Compensating** | Temporarily reduce risk when preferred control isn't yet feasible | Monitored bastion with tight allowlist while per-workload auth isn't ready |
 
-Một control như IPS có thể vừa phát hiện vừa chặn, nhưng phải được đo theo từng vai trò. Tương tự, ghi log không có quy trình xử lý cảnh báo chỉ đáp ứng một phần nhu cầu giám sát.
+A single control like IPS may both detect and block, yet must be measured separately for each role. Likewise, logging without an alert-triage workflow only partially fulfills monitoring needs.
 
-### Bước 5 — Kiểm tra độ phù hợp, điểm mù và tác động vận hành
+### Step 5 — Check Fit, Blind Spots, and Operational Impact
 
-Trước khi chọn control, đặt các câu hỏi:
+Before committing to controls, ask:
 
-- **Coverage:** control áp dụng được ở đúng trust boundary và cả IPv4/IPv6, ingress/egress, đường đi nội bộ, cloud và truy cập từ xa liên quan chưa?
-- **Enforcement:** nó thực sự chặn luồng trái phép hay chỉ quan sát? Có quyền truy cập nào cho phép bypass không?
-- **Identity:** rule có gắn với danh tính người dùng/workload được quản lý hay phụ thuộc hoàn toàn vào IP dễ thay đổi?
-- **Observability:** có log, metric, timestamp, định danh nguồn/đích và correlation ID phù hợp để điều tra không?
-- **Reliability:** mất thiết bị, lỗi cập nhật, hết hạn chứng chỉ hoặc lệch cấu hình sẽ ảnh hưởng thế nào đến tính sẵn sàng?
-- **Cost/operability:** đội ngũ có đủ khả năng duy trì rule, cập nhật danh sách quyền, xử lý false positive và phản ứng cảnh báo không?
-- **Dependencies:** control dựa vào DNS, IdP, PKI hay cloud API nào; khi phụ thuộc này lỗi sẽ fail-open hay fail-closed trong từng tình huống?
+- **Coverage:** does the control cover the exact trust boundary across IPv4/IPv6, ingress/egress, internal paths, cloud, and remote access?
+- **Enforcement:** does it genuinely block bad flows or only observe? Can any access path bypass it?
+- **Identity:** do rules bind to managed user/workload identities or rely solely on mutable IPs?
+- **Observability:** do logs, metrics, timestamps, source/dest IDs, and correlation IDs support investigation?
+- **Reliability:** how will appliance loss, bad updates, expired certs, or config drift impact availability?
+- **Cost/operability:** can the team maintain rules, update access lists, handle false positives, and respond to alerts?
+- **Dependencies:** does the control depend on DNS, IdP, PKI, or cloud APIs; if those fail, does it fail-open or fail-closed per scenario?
 
-Ví dụ, IDS không thể bảo đảm nhìn được toàn bộ payload bên trong TLS/QUIC mã hóa. Cần bổ sung tín hiệu ở endpoint, reverse proxy, ứng dụng hoặc metadata đã được phê duyệt, thay vì giả định hệ thống giám sát mạng đọc được mọi nội dung.
+For instance, IDS cannot reliably inspect payloads inside encrypted TLS/QUIC. Supplement with signals from endpoints, reverse proxies, applications, or approved metadata instead of assuming network sensors read everything.
 
-### Bước 6 — Thiết kế cách xác minh trước khi triển khai
+### Step 6 — Design Pre-Deployment Verification
 
-Định nghĩa test **cho phép** và test **từ chối** ở đúng vùng mạng, cùng cách ghi nhận bằng chứng. Ví dụ:
+Define **positive** and **negative** tests in the right network zones, along with evidence capture. Example:
 
-1. Workload API hợp lệ kết nối database thành công.
-2. Workload khác trong cùng vùng không thể kết nối trực tiếp database.
-3. Quy tắc giới hạn cổng và chiều kết nối vẫn đúng sau khi restart hoặc redeploy.
-4. Log ghi nhận kết nối bị chặn với thời gian, nguồn và đích đủ để điều tra.
-5. Khi thử cô lập workload bị xâm nhập trên môi trường kiểm thử, các luồng ngoài phạm vi cho phép ngừng hoạt động mà dịch vụ còn lại không bị gián đoạn ngoài dự kiến.
+1. Valid API workload connects to database successfully.
+2. Another workload in the same zone cannot connect directly to the database.
+3. Port and direction restrictions persist after restarts or redeployments.
+4. Logs capture blocked connections with timestamps, sources, and destinations sufficient for investigation.
+5. During a test isolation of a compromised workload, unapproved flows stop without unintended disruption to remaining services.
 
-Test cần chạy trên tài nguyên thuộc phạm vi được ủy quyền. Với control có nguy cơ gây gián đoạn, ưu tiên môi trường staging, triển khai theo đợt và chuẩn bị rollback.
+Run tests against authorized resources. For controls carrying outage risk, favor staging, phased rollouts, and rollback plans.
 
-### Bước 7 — Ghi nhận residual risk, owner và chu kỳ rà soát
+### Step 7 — Record Residual Risk, Owner, and Review Cadence
 
-Sau khi test, cập nhật rủi ro dựa trên bằng chứng thực tế. Lưu **control owner**, người duyệt rủi ro, ngày rà soát, cảnh báo phải xử lý và điều kiện mở lại threat model, chẳng hạn thay đổi kiến trúc, mở cổng mới, migration cloud hoặc xảy ra sự cố.
+After testing, update risk based on real evidence. Record **control owner**, risk approver, review date, alerts to act on, and triggers to reopen the threat model—such as architecture edits, new open ports, cloud migrations, or incidents.
 
-**Control chỉ được xem là có hiệu quả khi được cấu hình, kiểm chứng và vận hành đúng.** Một rule tồn tại trong tài liệu nhưng chưa áp vào môi trường, hoặc một IDS không ai xem cảnh báo, không nên được tính như lớp giảm thiểu đã hoàn chỉnh.
+**A control is effective only when properly configured, verified, and operated.** A rule written in docs yet unapplied, or an IDS whose alerts nobody reads, must not count as completed risk mitigation.
 
-## 5. Ma trận threat → control cho các lớp bảo vệ mạng
+## 5. Threat → Control Matrix Across Network Defense Layers
 
-Bảng sau minh họa cách chọn control theo **kịch bản**, không theo danh sách sản phẩm. “Phòng ngừa” và “phát hiện/ứng phó” thường cần kết hợp để xử lý rủi ro còn lại.
+The table below illustrates selecting controls by **scenario**, not product catalog. "Preventive" and "detective/responsive" controls usually combine to address residual risk.
 
-| ID / Threat và tác động | Control phòng ngừa trọng tâm | Phát hiện, ứng phó và giới hạn cần biết |
+| ID / Threat and impact | Primary preventive controls | Detection, response, and key limits |
 | --- | --- | --- |
-| **T01 – Dịch vụ Internet bị DDoS**, gây nghẽn băng thông hoặc cạn tài nguyên | Giảm bề mặt public; chống DDoS ở upstream/CDN; rate limit và thiết kế phân tải theo lớp lưu lượng | Theo dõi traffic, lỗi, độ trễ, saturation; có runbook kích hoạt bảo vệ. Firewall tại chỗ không cứu được đường truyền đã nghẽn trước khi lưu lượng tới nơi |
-| **T02 – Tấn công di chuyển ngang (lateral movement)** từ máy/workload đã bị chiếm đến vùng dữ liệu | Phân đoạn theo vai trò, default-deny east–west, allowlist theo nhu cầu giao tiếp, xác thực service-to-service và quyền DB tối thiểu | Flow log/NDR phát hiện kết nối bất thường; cô lập workload và thu hồi secret. Rule cho phép API thật vẫn có thể bị lạm dụng qua ứng dụng |
-| **T03 – Đánh cắp tài khoản truy cập từ xa** dẫn tới vào mạng quản trị | IdP + MFA chống phishing khi khả dụng, kiểm soát thiết bị, VPN/ZTNA giới hạn ứng dụng, bastion, quyền tối thiểu | Log đăng nhập, hành vi bất thường, review phiên; thu hồi session/token. VPN mã hóa đường truyền nhưng không tự chứng minh người dùng hoặc thiết bị an toàn |
-| **T04 – Giả mạo hoặc can thiệp DNS** làm đổi đích truy cập | Resolver quản lý tập trung; hạn chế ai được truy vấn/đổi cấu hình; DNSSEC validation khi hệ sinh thái hỗ trợ; bảo vệ kênh và quyền quản trị DNS | Theo dõi thay đổi record, phản hồi bất thường, lỗi xác thực; khôi phục record/khóa. DNSSEC giúp xác thực dữ liệu DNS được ký, **không tự mã hóa truy vấn** |
-| **T05 – Nghe lén hoặc giả mạo endpoint** trên đường truyền | TLS/mTLS hoặc giao thức mã hóa phù hợp; xác minh chứng chỉ và tên máy; cơ chế quản lý khóa | Giám sát lỗi handshake, chứng chỉ sắp hết hạn và sai cấu hình; thay khóa/thu hồi chứng chỉ. Mã hóa không ngăn tài khoản hợp lệ lạm quyền |
-| **T06 – Wi-Fi giả mạo (evil twin) / thiết bị không được cấp quyền** | WPA3-Enterprise hoặc cấu hình enterprise được phê duyệt, 802.1X/EAP-TLS, **xác minh chứng chỉ máy chủ xác thực**, tách mạng khách và nội bộ | WIDS/WIPS, log RADIUS, quản lý thiết bị; cô lập thiết bị lạ. Chỉ bật 802.1X mà client không kiểm tra chứng chỉ có thể còn nguy cơ giả mạo |
-| **T07 – Cấu hình cloud public ingress quá rộng** làm lộ dịch vụ quản trị/database | Private endpoint khi phù hợp, security group/NSG theo nhu cầu, chính sách IaC, giới hạn quyền sửa firewall và tài nguyên cloud | CSPM/config audit, cloud flow log, cảnh báo thay đổi, rollback IaC. Security group có trạng thái và network ACL có thể khác nhau tùy nhà cung cấp |
-| **T08 – Dữ liệu bị đưa ra ngoài qua kênh outbound** từ máy/workload nhiễm mã độc | Egress allowlist theo nhu cầu, proxy, kiểm soát DNS/DoH theo chính sách, phân quyền dữ liệu và secret | Giám sát lưu lượng, đích lạ, DNS analytics và log ứng dụng; cô lập host. Mã hóa và kênh hợp lệ có thể che lưu lượng xấu; cần kết hợp tín hiệu ở endpoint/ứng dụng |
-| **T09 – Quét cổng, dò dịch vụ hoặc khai thác giao thức** ở rìa mạng | Giảm cổng public, vá dịch vụ, giới hạn nguồn quản trị, IPS/WAF đúng mục tiêu và segmentation | IDS/IPS, inventory cổng và quản lý lỗ hổng, điều tra khi phát hiện. Phát hiện quét cổng không đồng nghĩa ngăn được khai thác tầng ứng dụng |
+| **T01 – Internet service DDoS**, saturating bandwidth or exhausting resources | Reduce public footprint; upstream/CDN DDoS scrubbing; rate limits and traffic-tier load distribution | Monitor traffic, errors, latency, saturation; runbooks to engage protection. On-prem firewalls cannot rescue links saturated upstream |
+| **T02 – Lateral movement** from compromised host/workload to data zone | Role-based segmentation, default-deny east–west, need-based allowlists, service-to-service auth, least-privilege DB rights | Flow logs/NDR catch anomalous links; isolate workload and revoke secrets. Rules allowing real APIs can still be abused via the app |
+| **T03 – Remote access credential theft** leading to management net | IdP + phishing-resistant MFA where available, device controls, app-scoped VPN/ZTNA, bastion, least privilege | Login logs, anomaly detection, session review; revoke sessions/tokens. VPN encrypts transit yet does not prove user or device safety |
+| **T04 – DNS spoofing or tampering** altering target destinations | Centrally managed resolvers; restrict query/config-edit rights; DNSSEC validation where ecosystem supports; protect DNS admin channel/rights | Monitor record changes, odd replies, validation errors; restore records/keys. DNSSEC authenticates signed DNS data, **does not encrypt queries** |
+| **T05 – On-path eavesdropping or endpoint impersonation** | TLS/mTLS or appropriate encryption; verify certs and hostnames; key management | Monitor handshake errors, expiring certs, misconfigs; rotate keys/revoke certs. Encryption does not stop authorized account abuse |
+| **T06 – Rogue Wi-Fi (evil twin) / unauthorized devices** | WPA3-Enterprise or approved enterprise config, 802.1X/EAP-TLS, **validate auth server certificate**, isolate guest and corporate nets | WIDS/WIPS, RADIUS logs, device management; isolate unknown gear. Enabling 802.1X without client cert validation leaves spoofing risk |
+| **T07 – Overly broad cloud public ingress** exposing admin/DB services | Private endpoints where fit, need-based security groups/NSGs, IaC policies, restrict firewall/cloud edit rights | CSPM/config audits, cloud flow logs, change alerts, IaC rollback. Stateful security groups and stateless NACLs differ by provider |
+| **T08 – Data exfiltration over outbound channels** from infected host/workload | Need-based egress allowlists, proxies, policy-governed DNS/DoH, data and secret scoping | Monitor egress volume, unfamiliar destinations, DNS analytics, app logs; isolate host. Encryption and valid channels can mask bad traffic; pair with endpoint/app signals |
+| **T09 – Port scans, service probing, or protocol exploits** at perimeter | Minimize public ports, patch services, restrict admin sources, targeted IPS/WAF, segmentation | IDS/IPS, port inventory, vulnerability management, triage findings. Detecting port scans does not stop app-layer exploits |
 
-Không nên sao chép toàn bộ bảng thành checklist áp dụng cho mọi hệ thống. Chỉ triển khai những control giải quyết threat hiện hữu hoặc đáp ứng baseline bắt buộc, sau khi xác minh tính tương thích với luồng nghiệp vụ.
+Do not copy the entire table as a universal checklist. Deploy only controls addressing active threats or mandatory baselines after verifying compatibility with business flows.
 
-## 6. Đi sâu vào các nhóm control và phạm vi tác dụng
+## 6. Deep Dive into Control Groups and Effective Scopes
 
-### 6.1. Network segmentation, firewall và microsegmentation
+### 6.1. Network Segmentation, Firewalls, and Microsegmentation
 
-**Network segmentation** chia hệ thống thành vùng với mức tin cậy và chức năng khác nhau. **Microsegmentation** áp chính sách chi tiết hơn giữa các workload, host hoặc service. Hai cách tiếp cận giúp giảm **blast radius** khi một điểm bị xâm nhập.
+**Network segmentation** divides systems into zones of differing trust and function. **Microsegmentation** applies finer policies across individual workloads, hosts, or services. Both reduce **blast radius** when one point is compromised.
 
-Với threat ứng dụng web bị chiếm rồi kết nối đến dữ liệu, có thể đặt yêu cầu:
+For the threat of a compromised web app connecting to data, express requirements such as:
 
 ```text
-Internet      -> Edge HTTPS                 : ALLOW TCP/443
-Edge           -> Web/API được chỉ định     : ALLOW cổng ứng dụng cần thiết
-Web/API hợp lệ -> Database                  : ALLOW TCP/5432 (ví dụ PostgreSQL)
-Workload khác  -> Database                  : DENY + LOG theo chính sách
-Vùng người dùng -> Database                 : DENY
-Vùng quản trị   -> Bastion/ZTNA             : ALLOW sau xác thực
-Mọi nguồn khác  -> Cổng quản trị            : DENY
+Internet       -> Edge HTTPS                 : ALLOW TCP/443
+Edge           -> Designated Web/API         : ALLOW required app port
+Valid Web/API  -> Database                   : ALLOW TCP/5432 (e.g., PostgreSQL)
+Other workload -> Database                   : DENY + LOG per policy
+User zone      -> Database                   : DENY
+Admin zone     -> Bastion/ZTNA               : ALLOW after authentication
+All other src  -> Management ports           : DENY
 ```
 
-Đây là **chính sách logic**, không phải cú pháp cấu hình cho một firewall cụ thể. Khi triển khai cần làm rõ IP/identity selectors, giao thức, chiều kết nối, cách xử lý stateful response, IPv6, DNS động và cơ chế cập nhật rule khi workload thay đổi.
+This is a **logical policy**, not syntax for a specific firewall. Implementation must specify IP/identity selectors, protocols, directionality, stateful return handling, IPv6, dynamic DNS, and rule updates as workloads scale.
 
-- **Deny by default** giảm số đường đi ngoài dự kiến, nhưng phải lập inventory đủ để tránh chặn nhầm phụ thuộc thiết yếu.
-- **Stateful inspection** có thể cho phép gói phản hồi của kết nối đã được chấp thuận, nhưng không thay thế xác thực ứng dụng.
-- **Security group, NACL, Kubernetes NetworkPolicy, host firewall** có phạm vi, thứ tự đánh giá và khả năng hỗ trợ khác nhau; không mặc định chúng tương đương.
-- **NAT không phải control xác thực**, và việc không có IP public chưa chắc đã chặn mọi đường truy cập qua peering, VPN, proxy hoặc tài khoản cloud.
+- **Deny by default** curbs unexpected paths, yet requires solid inventorying to avoid breaking essential dependencies.
+- **Stateful inspection** permits return packets for accepted connections, yet does not replace application authentication.
+- **Security groups, NACLs, Kubernetes NetworkPolicy, and host firewalls** differ in scope, evaluation order, and features; never treat them as interchangeable.
+- **NAT is not an authentication control**, and lacking a public IP does not block paths via peering, VPNs, proxies, or cloud accounts.
 
-### 6.2. VPN, ZTNA, xác thực thiết bị và service identity
+### 6.2. VPN, ZTNA, Device Authentication, and Service Identity
 
-Khi threat liên quan người dùng hoặc thiết bị không được phép đi vào mạng, một đường hầm mã hóa **chỉ là một phần của giải pháp**. Cần trả lời ai được kết nối, thiết bị có đáp ứng chính sách không, được truy cập ứng dụng nào và khi nào phải xác thực lại.
+When threats involve unauthorized users or devices entering the network, an encrypted tunnel **is only part of the solution**. Answer who may connect, whether devices meet posture policies, which apps are reachable, and when re-authentication is needed.
 
-- Với nhân sự quản trị: sử dụng IdP, MFA có khả năng chống phishing khi phù hợp, thiết bị quản lý, quyền theo vai trò, bastion và ghi log phiên nhạy cảm.
-- Với các service: ưu tiên danh tính workload, certificate rotation và mTLS khi yêu cầu xác thực hai chiều; vẫn phải có quyền ứng dụng/database tối thiểu.
-- Với đối tác: tạo vùng và chính sách giới hạn riêng; hợp đồng kết nối riêng không đủ để cấp quyền vào toàn mạng nội bộ.
+- For admins: use IdP, phishing-resistant MFA where fit, managed devices, role-based access, bastions, and sensitive session logging.
+- For services: prefer workload identities, certificate rotation, and mTLS when mutual authentication is needed; still enforce least-privilege app/DB rights.
+- For partners: carve out dedicated restricted zones and policies; a private interconnect alone does not justify full internal network access.
 
-**ZTNA** thường được dùng để cấp quyền theo ứng dụng, danh tính và ngữ cảnh; thuật ngữ này không bảo đảm mọi sản phẩm đều có cùng khả năng. Phải xác minh chính sách và đường bypass thực tế.
+**ZTNA** commonly grants access per application, identity, and context; the marketing term does not guarantee uniform capabilities across products. Verify actual policies and bypass paths.
 
-### 6.3. IDS/IPS, giám sát lưu lượng và xử lý cảnh báo
+### 6.3. IDS/IPS, Traffic Monitoring, and Alert Triage
 
-**IDS** chủ yếu phát hiện tín hiệu đáng ngờ, còn **IPS** có khả năng can thiệp/chặn tùy chế độ triển khai. **NDR**, **SIEM**, telemetry firewall, resolver và endpoint bổ trợ cho nhau vì mỗi nguồn chỉ nhìn thấy một phần bức tranh.
+**IDS** primarily detects suspicious signals, while **IPS** can intervene/block depending on deployment mode. **NDR**, **SIEM**, firewall telemetry, resolvers, and endpoints complement one another since each sees only part of the picture.
 
-Ví dụ với threat lateral movement, có thể kết hợp:
+For lateral movement threats, combine:
 
-1. Firewall mặc định chặn kết nối giữa các vùng không được phép.
-2. Flow log và NDR đánh dấu máy thuộc nhóm người dùng lần đầu liên hệ nhiều host ở vùng dữ liệu.
-3. Log identity và database cho biết tài khoản nào đã đăng nhập hoặc bị từ chối.
-4. Quy trình ứng phó đặt ngưỡng xác minh, cô lập host, lấy bằng chứng và phục hồi truy cập theo yêu cầu nghiệp vụ.
+1. Firewalls block unauthorized inter-zone connections by default.
+2. Flow logs and NDR flag a user-zone host contacting multiple data-zone hosts for the first time.
+3. Identity and database logs reveal which account logged in or was denied.
+4. Response playbooks define verification thresholds, host isolation, evidence capture, and business-aligned access recovery.
 
-Lưu ý **tín hiệu bất thường không tự chứng minh có tấn công**. Các hoạt động hợp lệ như triển khai phần mềm, quét inventory được ủy quyền và backup cũng có thể tạo lưu lượng khác thường. Control cần có quy trình triage, giảm false positive và xác định mức ưu tiên.
+Note that **anomalous signals do not prove an attack**. Legitimate software rollouts, authorized inventory scans, and backups also trigger unusual traffic. Controls need triage workflows to filter false positives and prioritize response.
 
-### 6.4. DNS, Wi-Fi và môi trường cloud
+### 6.4. DNS, Wi-Fi, and Cloud Environments
 
-Threat trong ba môi trường này thường bị bỏ qua nếu chỉ dùng sơ đồ “client–server” truyền thống:
+Threats in these three domains are often missed by traditional "client–server" diagrams:
 
-| Môi trường | Trust boundary hay bị bỏ sót | Control cần xem xét |
+| Environment | Commonly missed trust boundaries | Controls to evaluate |
 | --- | --- | --- |
-| **DNS** | Workload → resolver; resolver → authoritative service; quản trị → cấu hình zone | Resolver được kiểm soát, hạn chế recursion, DNSSEC validation nơi thích hợp, bảo vệ tài khoản/quyền thay đổi record, log theo chính sách dữ liệu |
-| **Wi-Fi** | Thiết bị lạ/khách → WLAN nội bộ; client → máy chủ RADIUS | Enterprise authentication, kiểm tra server certificate, cách ly client/guest, phân VLAN theo vai trò, giám sát rogue AP |
-| **Cloud/hybrid** | Internet → public endpoint; VPC/VNet → peering/transit; workload → managed service; người quản trị → control plane | Private connectivity khi cần, security group/NSG tối thiểu, IAM, cấu hình bằng IaC, audit trail, giám sát thay đổi, đánh giá route và policy nhiều tầng |
+| **DNS** | Workload → resolver; resolver → authoritative service; admin → zone config | Managed resolvers, recursion limits, DNSSEC validation where fit, protect zone-edit accounts/rights, policy-aligned logs |
+| **Wi-Fi** | Unknown/guest device → internal WLAN; client → RADIUS server | Enterprise auth, server cert validation, client/guest isolation, role-based VLANs, rogue AP monitoring |
+| **Cloud/hybrid** | Internet → public endpoint; VPC/VNet → peering/transit; workload → managed service; admin → control plane | Private connectivity where needed, minimal security groups/NSGs, IAM, IaC, audit trails, change monitoring, multi-layer route/policy checks |
 
-Ví dụ, threat “storage cloud lộ Internet” có thể xuất phát từ **quyền truy cập tài nguyên** chứ không chỉ firewall. Control chính phải bảo vệ IAM, resource policy và public access configuration; chặn network đơn thuần có thể không giải quyết đúng đường truy cập.
+For example, "cloud storage exposed to the Internet" may stem from **resource access permissions** rather than firewall rules. Primary controls must govern IAM, resource policies, and public access settings; network filtering alone may miss the actual access path.
 
-## 7. Ưu tiên control theo rủi ro và khả năng triển khai
+## 7. Prioritizing Controls by Risk and Feasibility
 
-Thời gian, ngân sách và năng lực vận hành luôn có giới hạn. Có thể dùng thang **Likelihood (L)** và **Impact (I)** từ 1 đến 5 để hỗ trợ thảo luận, với định nghĩa thống nhất trong nhóm:
+Time, budget, and operational capacity are always finite. Use a **Likelihood (L)** and **Impact (I)** scale from 1 to 5 to aid discussion, with team-wide definitions:
 
-- **Likelihood:** xét mức phơi nhiễm, điều kiện tiền đề, lịch sử sự cố, khả năng khai thác, cơ hội của tác nhân và các control hiện có.
-- **Impact:** xét ảnh hưởng tới bí mật/toàn vẹn/sẵn sàng dữ liệu, tính liên tục dịch vụ, khách hàng và nghĩa vụ tổ chức.
-- **Điểm sàng lọc:** `R = L × I` có thể dùng để xếp thứ tự thô; các giá trị là **thang đánh giá định tính**, không phải xác suất thống kê hay tổn thất tiền tệ.
+- **Likelihood:** exposure level, preconditions, incident history, exploitability, actor opportunity, and active controls.
+- **Impact:** harm to data confidentiality/integrity/availability, service continuity, customers, and organizational obligations.
+- **Screening score:** `R = L × I` gives rough ordering; values are **qualitative ratings**, not statistical probabilities or monetary losses.
 
-Ví dụ minh họa về **rủi ro trước và sau khi dự kiến kiểm soát**:
+Illustrative example of **risk before and after planned controls**:
 
-| Threat | Ban đầu (L × I) | Control ưu tiên | Ước tính sau triển khai và kiểm chứng | Điều cần lưu ý |
+| Threat | Initial (L × I) | Priority controls | Post-deployment & verified estimate | Notes |
 | --- | --- | --- | --- | --- |
-| T02 – lateral movement tới DB | 4 × 5 = **20** | Segmentation theo workload, xác thực service, audit kết nối | 2 × 5 = **10** | Nếu API hợp lệ bị chiếm và có quyền dữ liệu rộng, tác động vẫn cao |
-| T03 – tài khoản truy cập từ xa bị chiếm | 4 × 4 = **16** | MFA chống phishing, quản lý thiết bị, quyền theo ứng dụng | 2 × 4 = **8** | Phải theo dõi session hijacking và hoạt động sau khi đã đăng nhập |
-| T04 – can thiệp DNS | 3 × 4 = **12** | Bảo vệ quyền thay đổi zone, resolver và validation thích hợp | 2 × 4 = **8** | Không phải domain hay bản ghi nào cũng đã có DNSSEC |
+| T02 – lateral movement to DB | 4 × 5 = **20** | Workload segmentation, service auth, connection audit | 2 × 5 = **10** | If valid API is compromised with broad DB rights, impact stays high |
+| T03 – remote access account stolen | 4 × 4 = **16** | Phishing-resistant MFA, device control, per-app access | 2 × 4 = **8** | Monitor session hijacking and post-login behavior |
+| T04 – DNS tampering | 3 × 4 = **12** | Protect zone edit rights, resolvers, and appropriate validation | 2 × 4 = **8** | Not all domains or records deploy DNSSEC |
 
-Các điểm số trên **chỉ là ví dụ để diễn giải phương pháp**; không phải số đo thực tế của một hệ thống. Không tự động giảm điểm chỉ vì đã “mua” sản phẩm. Mỗi lần giảm rủi ro cần có bằng chứng kiểm thử, phạm vi coverage và một người chịu trách nhiệm xác nhận.
+These scores **illustrate the method only**; they are not measurements of a real system. Never lower scores simply because a tool was "purchased." Every risk reduction requires verification evidence, coverage scope, and an accountable approver.
 
-Ngoài điểm rủi ro, khi ưu tiên control nên xét:
+Beyond risk scores, prioritize controls considering:
 
-1. **Baseline bắt buộc:** yêu cầu bảo mật tối thiểu, kiểm toán, hợp đồng và pháp luật không được bỏ vì risk score thấp.
-2. **Giảm attack path lớn:** một control segmentation đúng ranh giới có thể giảm nhiều threat cùng lúc.
-3. **Khả năng khai thác nhanh:** tài sản public với khai thác đang xảy ra thường phải được xử lý trước vấn đề khó tiếp cận.
-4. **Thời gian triển khai và phụ thuộc:** có thể dùng biện pháp tạm thời được giám sát nếu kiến trúc chuẩn cần thêm thời gian.
-5. **Rủi ro gián đoạn:** thay rule firewall diện rộng, DNS hoặc IdP có thể làm gián đoạn hoạt động nếu thiếu kế hoạch kiểm chứng và rollback.
+1. **Mandatory baselines:** minimum security, audit, contractual, and legal obligations cannot be skipped over low risk scores.
+2. **Major attack-path cuts:** well-placed boundary segmentation can mitigate multiple threats simultaneously.
+3. **Rapid exploitability:** public assets under active exploitation usually outrank hard-to-reach issues.
+4. **Lead time and dependencies:** use monitored interim controls if target architecture takes longer.
+5. **Operational outage risk:** sweeping firewall, DNS, or IdP changes can break operations without validation and rollback plans.
 
-## 8. Từ threat model tới backlog có thể kiểm tra
+## 8. From Threat Model to Testable Backlog
 
-Không dừng ở bảng “đề xuất WAF, VPN, IDS”. Một backlog khả dụng phải ghi rõ **điều kiện thành công**, phạm vi, người triển khai, log cần có và rủi ro chưa xử lý.
+Do not stop at a table reading "deploy WAF, VPN, IDS." A usable backlog specifies **pass criteria**, scope, implementer, required logs, and open residual risks.
 
-### 8.1. Mẫu bản ghi control
+### 8.1. Control Record Template
 
 ```yaml
 control_id: C-SEG-012
 related_threats:
   - T-NET-012
-objective: "Chỉ API workload được phê duyệt có quyền mở kết nối đến DB"
-enforcement_point: "Firewall/security policy giữa application và data zone"
+objective: "Only approved API workloads are permitted to open connections to DB"
+enforcement_point: "Firewall/security policy between application and data zones"
 policy:
-  allowed_source: "Service identity / nhóm workload API đã được phê duyệt"
+  allowed_source: "Approved API workload service identity / group"
   allowed_destination: "Database service"
   allowed_protocol: "TCP"
   allowed_port: 5432
-  default_action: "Deny các nguồn khác"
-owner: "Nhóm network/platform"
+  default_action: "Deny all other sources"
+owner: "Network/platform team"
 dependencies:
-  - "Inventory workload và kết nối hợp lệ"
-  - "Quy trình quản lý cấu hình và thay đổi"
+  - "Inventory of workloads and valid connections"
+  - "Configuration and change management process"
 evidence:
-  - "Bản rule đã triển khai và lịch sử thay đổi"
-  - "Test kết nối hợp lệ thành công"
-  - "Test truy cập từ workload không được phép bị từ chối"
-  - "Log thể hiện các kết nối bị chặn"
-residual_risk: "Workload API hợp lệ bị chiếm vẫn có thể thử truy vấn DB"
-review_trigger: "Thay đổi service, DB, network hoặc sự cố liên quan"
+  - "Deployed rules and change history"
+  - "Positive connectivity test succeeds"
+  - "Access test from unauthorized workload is denied"
+  - "Logs showing blocked connections"
+residual_risk: "Compromised valid API workload can still attempt DB queries"
+review_trigger: "Changes to service, DB, network, or related incident"
 ```
 
-Trong hệ thống thực tế, còn cần **trạng thái triển khai**, ngày kiểm chứng, người phê duyệt và liên kết ticket/change request. Các trường trong ví dụ là mẫu quản lý control, không phải file cấu hình để áp trực tiếp lên thiết bị.
+In live systems, also track **deployment status**, verification date, approver, and ticket/change request links. Fields in the template manage control governance and are not device config files to apply directly.
 
-### 8.2. Kết quả bàn giao tối thiểu
+### 8.2. Minimum Deliverables
 
-| Artifact | Nội dung cần có | Người dùng artifact |
+| Artifact | Required content | Artifact consumer |
 | --- | --- | --- |
-| **Threat register** | Kịch bản, tài sản, attack path, mức rủi ro, giả định và evidence | Security architect, risk owner |
-| **Control matrix** | Threat ID ↔ control ID ↔ mục tiêu ↔ coverage ↔ chủ sở hữu | Security/network/platform team |
-| **Network policy specification** | Nguồn, đích, protocol/port, identity, chiều kết nối, hành động, lý do | Người triển khai firewall, cloud, Kubernetes |
-| **Validation evidence** | Positive/negative test, kết quả log/telemetry, ngày thực hiện | QA, SecOps, kiểm toán |
-| **Residual-risk decision** | Rủi ro còn lại, phương án xử lý, phê duyệt, hạn rà soát | Chủ sở hữu nghiệp vụ và bảo mật |
-| **Runbook** | Tiêu chí cảnh báo, người trực, cô lập, khôi phục, điều kiện rollback | SOC/SecOps và vận hành |
+| **Threat register** | Scenarios, assets, attack paths, risk levels, assumptions, evidence | Security architect, risk owner |
+| **Control matrix** | Threat ID ↔ control ID ↔ objective ↔ coverage ↔ owner | Security/network/platform teams |
+| **Network policy specification** | Source, destination, protocol/port, identity, direction, action, rationale | Firewall, cloud, Kubernetes implementers |
+| **Validation evidence** | Positive/negative tests, log/telemetry outputs, execution date | QA, SecOps, auditors |
+| **Residual-risk decision** | Remaining risk, handling plan, approval, review due date | Business and security owners |
+| **Runbook** | Alert criteria, on-call owner, isolation, recovery, rollback triggers | SOC/SecOps and operations |
 
-Mối liên hệ giữa các artifact là điều kiện để trace được **mỗi control được triển khai nhằm xử lý threat nào**, và threat nào còn chưa có biện pháp phù hợp.
+Cross-links among artifacts allow tracing **which threat each deployed control addresses** and which threats still lack adequate safeguards.
 
-## 9. Ví dụ hoàn chỉnh: bảo vệ database sau một sự cố xâm nhập ứng dụng
+## 9. Complete Example: Protecting a Database After an App Compromise
 
-### 9.1. Bối cảnh và threat
+### 9.1. Context and Threat
 
-Một nền tảng có reverse proxy public, nhóm API backend và PostgreSQL chứa dữ liệu khách hàng. API cần đọc/ghi dữ liệu, còn hệ thống báo cáo chỉ cần kết nối tới một service báo cáo riêng. Hiện tất cả ứng dụng thuộc một subnet đều có thể mở TCP/5432 đến database.
+A platform has a public reverse proxy, backend API pool, and PostgreSQL holding customer data. The API reads/writes data, while reporting needs to connect only to a dedicated reporting service. Currently, every app on the shared subnet can open TCP/5432 to the database.
 
-Threat cần giải quyết:
+Threat to address:
 
-> **T-NET-012:** Nếu một API container bị chiếm quyền, quyền kết nối rộng ở mạng nội bộ cho phép nó thăm dò hoặc kết nối tới database không thuộc phạm vi cần thiết. Khi kết hợp với credential bị lộ, điều này có thể dẫn đến truy cập dữ liệu vượt thẩm quyền.
+> **T-NET-012:** If an API container is compromised, broad internal network connectivity lets it probe or connect to databases outside its required scope. Combined with exposed credentials, this can lead to unauthorized data access.
 
-**Bất biến an ninh mong muốn:** chỉ API service được liệt kê mới có kết nối từ zone ứng dụng tới database; database không nhận kết nối trực tiếp từ Internet, user subnet hoặc các workload không có nhu cầu.
+**Desired security invariant:** only listed API services can connect from the application zone to the database; the database accepts no direct connections from the Internet, user subnets, or unneeded workloads.
 
-### 9.2. Ghép control theo từng điểm trên attack path
+### 9.2. Placing Controls Along the Attack Path
 
-| Điểm trong đường tấn công | Control lựa chọn | Vì sao cần |
+| Point on attack path | Selected control | Why needed |
 | --- | --- | --- |
-| Internet → reverse proxy/API | Chỉ expose endpoint cần thiết; TLS, xác thực/ủy quyền ứng dụng, WAF/rate limit theo threat | Giảm khả năng xâm nhập ban đầu |
-| API workload → database zone | Default-deny; allowlist **đúng workload**, đích DB, TCP/5432 | Ngăn workload không liên quan truy cập DB |
-| API hợp lệ → database | Credential riêng cho service, quyền DB tối thiểu, mã hóa/xác thực kết nối | Giảm thiệt hại ngay cả khi đường mạng hợp lệ bị lạm dụng |
-| Giao tiếp bất thường | Flow log, audit login DB, cảnh báo nguồn mới liên hệ DB hoặc lỗi xác thực bất thường | Nhận diện nỗ lực vượt hoặc lạm dụng chính sách |
-| Xác nhận xâm nhập | Cô lập workload, thu hồi secret, kiểm tra log/forensics, redeploy từ bản tin cậy | Giới hạn phạm vi thiệt hại và phục hồi an toàn |
+| Internet → reverse proxy/API | Expose only needed endpoints; TLS, app authn/authz, WAF/rate limits per threat | Reduces initial compromise likelihood |
+| API workload → database zone | Default-deny; allowlist **exact workloads**, DB target, TCP/5432 | Prevents unrelated workloads from reaching DB |
+| Valid API → database | Per-service credentials, least-privilege DB rights, encrypted/authenticated links | Limits damage even if valid network path is abused |
+| Anomalous communication | Flow logs, DB login audits, alert on new sources contacting DB or auth error spikes | Detects attempts to bypass or abuse policy |
+| Confirmed intrusion | Isolate workload, revoke secrets, inspect logs/forensics, redeploy from trusted image | Bounds blast radius and ensures clean recovery |
 
-**Chỉ chọn một rule firewall là chưa đủ:** rule đó không thể phân biệt truy vấn hợp lệ với truy vấn độc hại từ service được phép. Cần tiếp tục giới hạn danh tính và quyền dữ liệu.
+**Choosing one firewall rule alone is insufficient:** that rule cannot separate valid queries from malicious queries sent by an allowed service. Keep restricting identity and data privileges.
 
-### 9.3. Bộ kiểm chứng trước khi chấp nhận
+### 9.3. Pre-Acceptance Verification Suite
 
-Thực hiện trong staging hoặc môi trường kiểm thử được cấp quyền, rồi kiểm tra lại khi áp chính sách production:
+Execute in staging or an authorized test environment, then re-verify upon production rollout:
 
-| Test | Điều kiện đầu vào | Kết quả kỳ vọng |
+| Test | Input condition | Expected outcome |
 | --- | --- | --- |
-| **Positive A** | API service hợp lệ → DB qua cổng khai báo | Kết nối và tác vụ nghiệp vụ thành công |
-| **Negative B** | Workload không thuộc allowlist → DB TCP/5432 | Kết nối bị chặn và có dấu vết nếu log được bật |
-| **Negative C** | Host user subnet → DB TCP/5432 | Kết nối trực tiếp không được phép |
-| **Negative D** | API service → một cổng DB không nằm trong chính sách | Kết nối bị chặn |
-| **Detection E** | Một hành vi thử truy cập bị chặn trong cửa sổ kiểm thử | Log đúng nguồn/đích/thời gian; alert đến đúng người theo tiêu chí |
-| **Resilience F** | Deploy lại API hoặc thay đổi địa chỉ pod/IP | Rule vẫn gắn với selector/danh tính mong muốn, không vô tình mở rộng |
+| **Positive A** | Valid API service → DB on declared port | Connection and business operations succeed |
+| **Negative B** | Unlisted workload → DB TCP/5432 | Connection blocked and logged if logging is enabled |
+| **Negative C** | User-subnet host → DB TCP/5432 | Direct connection disallowed |
+| **Negative D** | API service → unlisted DB port | Connection blocked |
+| **Detection E** | Blocked access attempt during test window | Logs show exact source/dest/time; alert reaches right owner per criteria |
+| **Resilience F** | Redeploy API or rotate pod/IP addresses | Rules remain bound to intended selector/identity without accidentally widening |
 
-Có thể dùng công cụ kiểm tra kết nối sẵn có hoặc packet capture trên host được cấp quyền để xác nhận SYN/ACK, timeout hay từ chối ở từng điểm. **Một kết nối thất bại không đủ để chứng minh firewall chặn đúng:** ứng dụng đích có thể không lắng nghe, DNS có thể sai hoặc route có thể lỗi. Muốn có bằng chứng kiểm soát, cần đối chiếu rule/flow log và kết quả ở phía nhận.
+Use standard connectivity tools or authorized packet captures on permitted hosts to verify SYN/ACK, timeouts, or resets at each point. **A failed connection alone does not prove the firewall blocked properly:** the target app might be down, DNS wrong, or routes broken. To prove control enforcement, reconcile rules/flow logs with target-side behavior.
 
-Khi test thành công, threat T-NET-012 có thể chuyển từ “chưa kiểm soát đầy đủ” sang “đã giảm thiểu ở một số attack path”. Vẫn phải ghi rủi ro API hợp lệ bị chiếm hoặc thông tin xác thực bị lộ và yêu cầu bổ sung như giám sát truy vấn bất thường.
+When tests pass, threat T-NET-012 moves from "insufficiently controlled" to "mitigated on selected attack paths." Still document residual risk of valid API compromise or leaked credentials and track companion requirements like anomalous query monitoring.
 
-## 10. Sai lầm thường gặp khi mapping threat sang control
+## 10. Common Mistakes When Mapping Threats to Controls
 
-1. **Gán sản phẩm thay vì yêu cầu:** “IDS giải quyết tấn công” quá mơ hồ. Phải nêu tín hiệu cần phát hiện, nguồn dữ liệu, ngưỡng cảnh báo và người phản ứng.
-2. **Chọn control ở sai tầng:** TLS bảo vệ dữ liệu trên đường truyền nhưng không ngăn SQL injection; WAF không thay thế chính sách cổng giữa app và DB.
-3. **Chỉ phòng ngừa mà thiếu phát hiện:** một rule bị thay đổi trái phép có thể làm mất tác dụng; cần giám sát cấu hình và lưu lượng.
-4. **Chỉ xét lưu lượng từ Internet vào:** bỏ quên lưu lượng east–west, quản trị cloud, outbound, Wi-Fi khách và kết nối đối tác.
-5. **Nhầm “có VPN” với “được cấp quyền đúng”:** VPN tạo kênh truy cập; quyền tối thiểu, MFA và giám sát phiên vẫn cần được thiết kế.
-6. **Tin cậy tuyệt đối vào IP/port:** địa chỉ có thể thay đổi do NAT, autoscaling; giao thức ứng dụng có thể dùng các cổng khác với mặc định hoặc bị tunneling.
-7. **Đánh dấu hoàn thành khi chưa test:** rule có thể không áp vào đúng interface/subnet, thiếu hỗ trợ IPv6 hoặc bị rule khác ưu tiên hơn.
-8. **Bỏ qua rủi ro vận hành:** control cấu hình sai có thể khiến DNS, kết nối database hoặc hệ thống quản trị ngừng hoạt động.
-9. **Không ghi residual risk:** các lớp kiểm soát có điểm mù; cần người chấp nhận rủi ro và điều kiện mở lại đánh giá.
+1. **Naming products instead of requirements:** "IDS solves attacks" is too vague. Specify signals to detect, data sources, alert thresholds, and responders.
+2. **Picking controls at the wrong layer:** TLS protects data in transit yet does not stop SQL injection; WAF does not replace port policies between app and DB.
+3. **Preventing without detecting:** an unauthorized rule edit can disable prevention; monitor configs and traffic.
+4. **Checking only Internet inbound:** overlooks east–west traffic, cloud admin, outbound, guest Wi-Fi, and partner links.
+5. **Confusing "has VPN" with "properly authorized":** VPN creates a transport tunnel; least privilege, MFA, and session monitoring are still needed.
+6. **Relying blindly on IP/port:** addresses shift with NAT and autoscaling; app protocols may run on non-standard ports or inside tunnels.
+7. **Marking done without testing:** rules may attach to the wrong interface/subnet, omit IPv6, or be shadowed by higher-priority rules.
+8. **Ignoring operational outage risk:** misconfigured controls can break DNS, DB connections, or admin access.
+9. **Omitting residual risk:** controls have blind spots; require risk sign-off and re-assessment triggers.
 
-## 11. Bài tập tự áp dụng
+## 11. Self-Practice Exercise
 
-**Tình huống:** doanh nghiệp có mạng Wi-Fi cho nhân viên, mạng Wi-Fi khách, mạng quản trị camera/IoT, dịch vụ DNS nội bộ và một ứng dụng web chạy trên cloud. Hiện Wi-Fi khách có thể định tuyến đến một số subnet nội bộ; kỹ thuật viên dùng chung một tài khoản VPN để quản trị thiết bị. Đội SOC đang có firewall log nhưng chưa có cảnh báo tự động.
+**Scenario:** an enterprise operates employee Wi-Fi, guest Wi-Fi, a camera/IoT management network, internal DNS, and a cloud web application. Currently, guest Wi-Fi can route to some internal subnets; technicians share one VPN account to manage devices. The SOC collects firewall logs but has no automated alerts.
 
-Hãy thử lập ba bản ghi threat theo khuôn:
+Draft three threat records using this template:
 
 ```text
 Threat ID:
-Tài sản:
-Tác nhân + điều kiện:
-Điểm vào / attack path / trust boundary:
-Tác động:
-Control phòng ngừa:
-Control phát hiện:
-Control ứng phó / phục hồi:
+Asset:
+Actor + preconditions:
+Entry point / attack path / trust boundary:
+Impact:
+Preventive control:
+Detective control:
+Responsive / recovery control:
 Positive test:
 Negative test:
-Chủ sở hữu:
-Rủi ro còn lại:
+Owner:
+Residual risk:
 ```
 
-Gợi ý hướng giải cho ba threat có thể chọn:
+Suggested directions for three candidate threats:
 
-- **Khách Wi-Fi → vùng quản trị IoT:** tách VLAN/SSID và chặn route/firewall giữa guest và management; giám sát kết nối bị từ chối; kiểm tra thiết bị khách chỉ tới Internet/dịch vụ được phép.
-- **Tài khoản VPN dùng chung bị lạm dụng:** chuyển sang danh tính cá nhân, MFA, quyền theo vai trò và ghi nhận phiên; kiểm thử tài khoản thông thường không truy cập được vùng quản trị không thuộc trách nhiệm.
-- **Thay đổi cấu hình firewall làm lộ cloud service:** lưu rule qua IaC, phân quyền thay đổi, cảnh báo khi có public ingress mới và quy trình rollback; kiểm chứng thay đổi được phát hiện và cổng không cần thiết vẫn bị đóng.
+- **Guest Wi-Fi → IoT management zone:** separate VLANs/SSIDs and block routing/firewall paths between guest and management; monitor denied connections; verify guest devices reach only Internet/approved services.
+- **Shared VPN account abuse:** move to individual identities, MFA, role-based access, and session recording; test that standard accounts cannot reach out-of-scope admin zones.
+- **Firewall edit exposing cloud service:** manage rules via IaC, authorize changes, alert on new public ingress, and define rollback; verify changes trigger alerts and unneeded ports stay closed.
 
-Đối với mỗi threat, hãy giải thích vì sao control được chọn **đúng đường tấn công**, nó có thể thất bại như thế nào và bằng chứng nào đủ để chấp nhận rủi ro còn lại.
+For each threat, explain why the chosen controls sit **on the right attack path**, how they could fail, and what evidence suffices to accept residual risk.
 
-## 12. Tổng kết
+## 12. Summary
 
-**Xác định control theo threat** là quá trình chuyển một nguy cơ mạng thành **yêu cầu bảo vệ có thể đo**, rồi chọn các lớp kiểm soát tương ứng với từng điểm trong attack path. Kết quả tốt phải trả lời rõ: *bảo vệ tài sản nào, chống kịch bản gì, chặn ở đâu, phát hiện thế nào, ai vận hành, test ra sao và rủi ro còn lại là gì*.
+**Mapping threats to controls** converts network risks into **measurable protection requirements**, then selects layered controls matching points along the attack path. Strong outputs clearly answer: *which asset is protected, against which scenario, blocked where, detected how, operated by whom, tested how, and what residual risk remains*.
 
-Trong kiến trúc mạng an toàn, **segmentation/firewall** hạn chế đường truy cập, **VPN/ZTNA và identity control** xác thực chủ thể, **TLS/mTLS** bảo vệ kết nối, **DNS/Wi-Fi/cloud controls** xử lý ranh giới đặc thù, còn **IDS/IPS và giám sát** giúp phát hiện và ứng phó khi các lớp trước không đủ. Ma trận threat–control và bằng chứng kiểm chứng là cầu nối để threat modeling thực sự định hướng thiết kế, triển khai và vận hành bảo mật mạng.
+In secure network architecture, **segmentation/firewalls** constrain access paths, **VPN/ZTNA and identity controls** authenticate principals, **TLS/mTLS** protect connections, **DNS/Wi-Fi/cloud controls** address specialized boundaries, and **IDS/IPS plus monitoring** detect and respond when earlier layers fall short. The threat–control matrix and verification evidence bridge threat modeling into real network security design, implementation, and operations.

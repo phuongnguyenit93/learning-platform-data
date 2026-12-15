@@ -1,98 +1,98 @@
-# Capacity planning
+# Capacity Planning
 
-Password hashing là một công việc được thiết kế để **tốn tài nguyên có chủ đích**. Mỗi lần xác minh mật khẩu bằng Argon2id, bcrypt, scrypt hoặc PBKDF2 cần CPU và thời gian; Argon2id/scrypt còn dùng lượng RAM đáng kể. Khi lưu lượng tăng, một dịch vụ xác thực có thể hết RAM, bão hòa CPU hoặc hình thành hàng đợi dài dù database vẫn khỏe. Vì vậy, chọn work factor an toàn cần đi cùng **capacity planning**: dự báo tải, đo hiệu năng thực, giới hạn concurrency, dự phòng tăng trưởng và kiểm tra hành vi khi quá tải.
+Password hashing is designed to be **intentionally resource-intensive**. Every password verification using Argon2id, bcrypt, scrypt, or PBKDF2 consumes CPU and time; Argon2id/scrypt also consume substantial RAM. As traffic grows, an authentication service can run out of RAM, saturate CPU, or build long queues even while the database remains healthy. Therefore, picking a safe work factor must go hand in hand with **capacity planning**: forecasting load, measuring real performance, bounding concurrency, provisioning headroom for growth, and testing behavior under overload.
 
-Bài **“Capacity planning”** thuộc chương **Khả năng mở rộng** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Mục tiêu là xây dựng mô hình tài nguyên cho các luồng đăng ký, đăng nhập, đổi/reset mật khẩu và rehash-on-login; ước tính nhu cầu KDF theo workload mix; tính giới hạn RAM/CPU và throughput; thiết kế admission control, autoscaling và multi-region; sau đó xác minh bằng benchmark và load test.
+The lesson **"Capacity Planning"** belongs to the **Scalability** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The goal is building resource models for signup, login, password change/reset, and rehash-on-login flows; estimating KDF demand from workload mix; computing RAM/CPU limits and throughput; designing admission control, autoscaling, and multi-region setups; and verifying through benchmarking and load testing.
 
-> **Nguyên tắc:** Chọn thuật toán và work factor theo yêu cầu bảo mật, rồi thiết kế hạ tầng để phục vụ tải đó. Không hạ Argon2id memory/time cost hoặc chuyển sang SHA-256 thuần chỉ để làm biểu đồ latency đẹp hơn. Khi capacity không đủ, cần kiểm soát lưu lượng, giới hạn concurrency, mở rộng tài nguyên hoặc điều chỉnh kiến trúc trong phạm vi policy đã được phê duyệt.
+> **Principle:** Choose the algorithm and work factor based on security requirements, then architect infrastructure to serve that load. Never lower Argon2id memory/time cost or switch to plain SHA-256 just to make latency charts look nicer. When capacity falls short, regulate traffic, bound concurrency, scale resources, or adjust architecture within approved policy.
 
-## 1. Capacity planning giải quyết bài toán gì?
+## 1. What Problems Does Capacity Planning Solve?
 
-Capacity planning trả lời bốn câu hỏi:
+Capacity planning answers four questions:
 
-1. **Nhu cầu:** Có bao nhiêu phép hash/verify mỗi giây trong giờ cao điểm?
-2. **Tài nguyên:** Mỗi phép cần bao nhiêu RAM, CPU và thời gian trên phần cứng thực?
-3. **Giới hạn:** Một instance và toàn cluster có thể xử lý bao nhiêu phép đồng thời mà vẫn đạt SLO?
-4. **Dự phòng:** Nếu traffic tăng đột biến, một vùng mất khả năng phục vụ hoặc có đợt migration hash, hệ thống phản ứng thế nào?
+1. **Demand:** How many hash/verify operations occur per second during peak hours?
+2. **Resources:** How much RAM, CPU, and time does each operation take on real hardware?
+3. **Limits:** How many concurrent operations can one instance and the full cluster handle while meeting SLOs?
+4. **Resilience:** If traffic spikes, a zone/region goes down, or a hash migration wave hits, how does the system respond?
 
-Không thể suy ra capacity chỉ từ số user đã đăng ký. Một triệu tài khoản nhưng mỗi phút chỉ có vài login khác hoàn toàn với mười nghìn tài khoản đăng nhập đồng thời vào đầu giờ làm việc.
+You cannot derive capacity solely from registered user counts. One million accounts generating a few logins per minute differs completely from ten thousand accounts logging in simultaneously at the start of the workday.
 
-### 1.1. Các tài nguyên cần tính
+### 1.1. Resources to Account For
 
-| Tài nguyên | Vì sao password hashing sử dụng? | Dấu hiệu thiếu capacity |
+| Resource | Why Password Hashing Uses It | Signs of Insufficient Capacity |
 | --- | --- | --- |
-| **RAM** | Argon2id/scrypt cần memory working set theo tham số | OOM, swap, container bị kill, queue wait tăng |
-| **CPU** | Tất cả KDF đều cần tính toán; bcrypt/PBKDF2 thường thiên về CPU | CPU saturation, thời gian xử lý tăng |
-| **Worker/thread slots** | Mỗi phép KDF cần một execution slot hoặc tài nguyên tương đương | Request chờ semaphore/thread pool |
-| **Network** | Auth service gọi DB, limiter, MFA, session store | RTT/timeout và pool saturation |
-| **Database connections** | Lookup credential, CAS rehash, cập nhật token/session | Connection pool wait, lock contention |
-| **Storage** | Credential records, audit và session metadata | IOPS/latency tăng |
-| **Queue capacity** | Hấp thụ burst ngắn trong giới hạn | Backlog, timeout, memory tăng |
+| **RAM** | Argon2id/scrypt require parameter-driven memory working sets | OOM, swap, container kills, rising queue wait |
+| **CPU** | All KDFs compute; bcrypt/PBKDF2 lean heavily CPU-bound | CPU saturation, rising execution times |
+| **Worker/thread slots** | Each KDF needs an execution slot or equivalent resource | Requests waiting on semaphores/thread pools |
+| **Network** | Auth service calls DB, limiters, MFA, session store | RTT/timeouts and pool saturation |
+| **Database connections** | Credential lookup, CAS rehash, token/session updates | Connection pool waits, lock contention |
+| **Storage** | Credential records, audit logs, session metadata | Rising IOPS/latency |
+| **Queue capacity** | Absorbs brief bursts within bounds | Backlogs, timeouts, growing memory |
 
-Đối với KDF memory-hard, **RAM thường là giới hạn concurrency quan trọng**. Chỉ nhìn CPU utilization có thể bỏ lỡ việc Argon2id đã chiếm gần hết memory budget.
+For memory-hard KDFs, **RAM is often the decisive concurrency limit**. Watching CPU utilization alone can miss Argon2id nearly exhausting the memory budget.
 
-### 1.2. Không đồng nhất user, request và KDF operation
+### 1.2. Do Not Conflate Users, Requests, and KDF Operations
 
-Một login request thường tạo một lần verify, nhưng các luồng khác có thể tạo nhiều phép KDF:
+A login request typically produces one verify, whereas other flows can produce multiple KDF operations:
 
-- Đăng ký: một lần hash password mới.
-- Login: một lần verify; nếu account cần nâng cấp thì thêm một lần hash.
-- Đổi mật khẩu: verify mật khẩu hiện tại và hash mật khẩu mới.
-- Reset: verify reset token theo cơ chế riêng, sau đó hash password mới; không nhất thiết chạy password verify cũ.
-- Account không tồn tại: một số thiết kế chạy dummy verify để giảm timing enumeration.
-- Retry hoặc request song song: có thể làm phát sinh nhiều phép tính hơn dự kiến.
+- Signup: one new password hash.
+- Login: one verify; if the account needs upgrading, plus one hash.
+- Password change: verify current password and hash new password.
+- Reset: verify reset token via its own mechanism, then hash new password; does not necessarily verify old password.
+- Non-existent account: some designs run a dummy verify to reduce timing enumeration.
+- Retries or parallel requests: can generate more computations than expected.
 
-Do đó phải dự báo **KDF operations/second**, không chỉ HTTP requests/second.
+Therefore, forecast **KDF operations/second**, not just HTTP requests/second.
 
-## 2. Mô hình workload: chuyển request thành KDF operations
+## 2. Workload Modeling: Turning Requests Into KDF Operations
 
-Ký hiệu:
+Notation:
 
-- `λ_j`: tốc độ đến của loại request `j`, đơn vị request/giây.
-- `k_j`: số phép KDF trung bình do một request loại `j` tạo ra.
-- `λ_KDF`: tổng tốc độ đến của các phép KDF.
+- `λ_j`: arrival rate of request type `j`, in requests/second.
+- `k_j`: average number of KDF operations generated by one request of type `j`.
+- `λ_KDF`: total arrival rate of KDF operations.
 
-Ước lượng cơ bản:
+Baseline estimate:
 
 \[
 \lambda_{\mathrm{KDF}}=\sum_j \lambda_j k_j.
 \]
 
-Đây là mô hình trung bình. Khi capacity planning thực tế, cần tính thêm burst, phân bố thời gian xử lý, retries, account-not-found policy và tỷ lệ rehash.
+This is an average model. Real capacity planning must also account for bursts, service-time distributions, retries, account-not-found policies, and rehash ratios.
 
-### 2.1. Bảng workload
+### 2.1. Workload Table
 
-| Loại request | KDF operations thường gặp | Điều cần ghi nhận |
+| Request Type | Typical KDF Operations | What to Track |
 | --- | --- | --- |
-| Login, account tồn tại | 1 verify | Hash scheme/cost của account |
-| Login thành công cần rehash | 1 verify + 1 hash mới | Tỷ lệ record legacy cần nâng |
-| Login mismatch | 1 verify | Không được bỏ qua vì vẫn tốn KDF |
-| Account không tồn tại | 0 hoặc 1 dummy verify tùy thiết kế | Dummy KDF có chi phí thật |
-| Đăng ký | 1 hash | Traffic burst khi onboarding |
-| Đổi mật khẩu | Thường 1 verify + 1 hash | Re-auth và transaction |
-| Reset mật khẩu | 1 hash mới; token verification riêng | Burst khi có campaign/sự cố |
-| Admin reset/bulk onboarding | Có thể nhiều hash | Cần quota và admission riêng |
+| Login, existing account | 1 verify | Account's hash scheme/cost |
+| Successful login needing rehash | 1 verify + 1 new hash | Share of legacy records needing upgrade |
+| Login mismatch | 1 verify | Must not be ignored since it still consumes KDF |
+| Non-existent account | 0 or 1 dummy verify per design | Dummy KDF carries real cost |
+| Signup | 1 hash | Onboarding traffic bursts |
+| Password change | Usually 1 verify + 1 hash | Re-auth and transaction |
+| Password reset | 1 new hash; separate token verification | Campaign/incident spikes |
+| Admin reset/bulk onboarding | Potentially many hashes | Needs separate quotas and admission |
 
-`k_j` phải dựa trên code path thật. Không cộng mọi bước xác thực thành một KDF nếu chúng không chạy; cũng không bỏ qua rehash chỉ vì nó xảy ra sau khi login thành công.
+`k_j` must match actual code paths. Do not sum every auth step into one KDF if they do not execute; nor ignore rehash simply because it occurs after login succeeds.
 
-### 2.2. Ví dụ workload mix
+### 2.2. Workload Mix Example
 
-Giả sử hệ thống trong giờ cao điểm có lưu lượng giả định:
+Suppose a system has the following hypothetical peak traffic:
 
-| Loại request | Request/s | KDF/request | KDF/s |
+| Request Type | Requests/s | KDF/request | KDF/s |
 | --- | ---: | ---: | ---: |
-| Login thường | 80 | 1 | 80 |
-| Trong số login trên, 10% cần rehash | — | +0,1 trung bình | 8 |
-| Đăng ký | 5 | 1 | 5 |
-| Reset password | 2 | 1 | 2 |
-| Đổi password | 1 | 2 | 2 |
-| **Tổng** | | | **97 KDF/s** |
+| Regular login | 80 | 1 | 80 |
+| Of logins above, 10% need rehash | — | +0.1 average | 8 |
+| Signup | 5 | 1 | 5 |
+| Password reset | 2 | 1 | 2 |
+| Password change | 1 | 2 | 2 |
+| **Total** | | | **97 KDF/s** |
 
-Ví dụ này giả định 80 login/s đã bao gồm cả các login cần rehash; 8 KDF/s là phép hash thêm sau verify. Tổng nhu cầu trung bình là **97 KDF operations/second**. Đây chưa phải capacity cần cấp: còn phải đo service time, memory, concurrency và peak/burst.
+This example assumes 80 logins/s already includes logins needing rehash; 8 KDF/s represents the extra hash after verify. Average total demand is **97 KDF operations/second**. This is not yet provisioned capacity: service time, memory, concurrency, and peaks/bursts still need measuring.
 
-### 2.3. Tính riêng từng scheme
+### 2.3. Calculate Each Scheme Separately
 
-Một database có thể chứa nhiều thế hệ credential:
+A database may hold multiple generations of credentials:
 
 ```text
 KDF demand:
@@ -105,71 +105,71 @@ KDF demand:
 Total demand = λ_A + λ_L + λ_B + λ_S + λ_P
 ```
 
-Không dùng một con số “average KDF duration” nếu các scheme có profile chi phí khác nhau đáng kể. Nên đo và dự báo **theo scheme/profile** bằng nhãn hữu hạn, sau đó tổng hợp nhu cầu tài nguyên.
+Never use a single "average KDF duration" if schemes have markedly different cost profiles. Measure and forecast **by scheme/profile** using bounded labels, then aggregate resource demand.
 
-## 3. Tính memory budget cho Argon2id
+## 3. Calculating Memory Budgets for Argon2id
 
-Argon2id có tham số bộ nhớ `m`, thời gian `t` và song song `p`. Trong nhiều API, `memory_cost` được truyền theo KiB. Khi capacity planning, cần hiểu đúng đơn vị và semantics của thư viện đang dùng.
+Argon2id takes memory `m`, time `t`, and parallelism `p`. In many APIs, `memory_cost` is passed in KiB. During capacity planning, verify exact units and semantics of the library in use.
 
-### 3.1. Công thức working memory gần đúng
+### 3.1. Approximate Working Memory Formula
 
-Nếu mỗi phép KDF được cấu hình với `m` KiB, bộ nhớ working set theo tham số cho một phép là xấp xỉ:
+If each KDF operation is configured with `m` KiB, parameter-defined working set memory for one operation is roughly:
 
 \[
 M_{\mathrm{one}}\approx\frac{m}{1024}\ \text{MiB}.
 \]
 
-Với `C` phép chạy đồng thời:
+For `C` concurrent operations:
 
 \[
 M_{\mathrm{KDF}}\approx C\times M_{\mathrm{one}}.
 \]
 
-Đây là ước lượng ban đầu, không phải RSS chính xác của tiến trình. Cần cộng overhead thư viện, runtime, worker stacks, request buffers, database clients, allocator và phần mềm khác.
+This is an initial estimate, not exact process RSS. Add library overhead, runtime, worker stacks, request buffers, database clients, allocator overhead, and other software.
 
-### 3.2. Ví dụ 64 MiB
+### 3.2. 64 MiB Example
 
-Giả sử một profile Argon2id dùng `memory_cost=65536 KiB`:
+Suppose an Argon2id profile uses `memory_cost=65536 KiB`:
 
 \[
-65536/1024=64\ \text{MiB mỗi phép}.
+65536/1024=64\ \text{MiB per operation}.
 \]
 
-| KDF concurrency | Working memory theo tham số |
+| KDF Concurrency | Parameter-Defined Working Memory |
 | ---: | ---: |
 | 1 | 64 MiB |
 | 4 | 256 MiB |
 | 8 | 512 MiB |
-| 16 | 1.000 MiB (xấp xỉ 1 GiB) |
-| 20 | 1.280 MiB (xấp xỉ 1,25 GiB) |
-| 32 | 2.048 MiB (xấp xỉ 2 GiB) |
+| 16 | 1,000 MiB (approx. 1 GiB) |
+| 20 | 1,280 MiB (approx. 1.25 GiB) |
+| 32 | 2,048 MiB (approx. 2 GiB) |
 
-Nếu cho phép 32 phép KDF đồng thời chỉ vì CPU còn trống, container có thể hết RAM. **Giới hạn concurrency phải tính từ memory budget thực tế**, không lấy số thread CPU làm giới hạn duy nhất.
+Allowing 32 concurrent KDFs simply because CPU has headroom can exhaust container RAM. **Concurrency limits must derive from actual memory budgets**, never CPU thread counts alone.
 
-### 3.3. Tính KDF concurrency tối đa theo RAM
+### 3.3. Maximum RAM-Derived KDF Concurrency
 
-Ký hiệu:
+Notation:
 
-- `B_KDF`: RAM được phép dành cho các KDF đang chạy.
-- `M_one`: working memory dự kiến cho một phép KDF.
-- `C_mem`: concurrency tối đa theo giới hạn RAM.
+- `B_KDF`: RAM budget permitted for running KDFs.
+- `M_one`: expected working memory per KDF operation.
+- `C_mem`: maximum concurrency by RAM limit.
 
 \[
 C_{\mathrm{mem}}=
 \left\lfloor\frac{B_{\mathrm{KDF}}}{M_{\mathrm{one}}}\right\rfloor.
 \]
 
-Ví dụ minh họa: nếu ngân sách KDF là 1.024 MiB và mỗi phép dùng khoảng 64 MiB:
+Illustrative example: if the KDF budget is 1,024 MiB and each operation uses roughly 64 MiB:
 
 \[
 C_{\mathrm{mem}}=\lfloor1024/64\rfloor=16.
 \]
 
-Con số 16 là **trần lý thuyết theo ngân sách đã giả định**. Production cần chừa headroom, đo peak RSS và kiểm tra allocator/runtime. Không cấp toàn bộ RAM của node cho KDF.
+The number 16 is a **theoretical ceiling under assumed budgets**. Production must leave headroom, measure peak RSS, and inspect allocator/runtime behavior. Never dedicate all node RAM to KDFs.
 
-### 3.4. Dự trù RAM toàn instance
+### 3.4. Instance-Wide RAM Budgeting
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 B_{\mathrm{KDF}} =
@@ -180,252 +180,252 @@ M_{\mathrm{limit}}
 -M_{\mathrm{headroom}}.
 \]
 
-Trong container, cần xét memory limit/cgroup và mức RSS thực. Nếu database, cache hoặc sidecar chạy cùng node, phần RAM đó phải được trừ trước. Đừng tính theo RAM vật lý của host rồi bỏ qua container limit.
+In containers, account for cgroup memory limits and actual RSS. If databases, caches, or sidecars share the node, subtract their RAM first. Never size from host physical RAM while ignoring container limits.
 
-### 3.5. Tham số song song `p` không phải hệ số nhân RAM đơn giản
+### 3.5. Parallelism `p` Is Not a Simple RAM Multiplier
 
-Không nên lấy `m × p` như một công thức mặc định để ước lượng bộ nhớ Argon2id. `m` và `p` có semantics riêng; thư viện có thể triển khai worker/lane khác nhau. Đọc tài liệu của API cụ thể và **đo RSS khi chạy nhiều phép đồng thời**. `p` có thể ảnh hưởng CPU scheduling và throughput, nên vẫn cần benchmark.
+Do not blindly multiply `m × p` as a default formula to estimate Argon2id memory. `m` and `p` have distinct semantics; libraries may implement lanes/workers differently. Read your specific API docs and **measure RSS under multiple concurrent operations**. `p` can affect CPU scheduling and throughput, so benchmarking remains necessary.
 
-## 4. Memory planning cho scrypt và CPU planning cho bcrypt/PBKDF2
+## 4. Memory Planning for scrypt and CPU Planning for bcrypt/PBKDF2
 
 ### 4.1. Scrypt
 
-Scrypt có tham số `N`, `r`, `p`. Một ước lượng phổ biến cho memory working set chính của scrypt là tỷ lệ với:
+Scrypt takes `N`, `r`, `p`. A common estimate for scrypt's primary memory working set is proportional to:
 
 \[
 M_{\mathrm{scrypt}}\approx128\times N\times r\ \text{bytes}
 \]
 
-cho một phép tính, với các giới hạn và overhead phụ thuộc implementation. `p` ảnh hưởng lượng công việc/song song và cũng cần tính vào capacity thực tế. Không dùng công thức gần đúng này thay cho benchmark hoặc tài liệu thư viện.
+for one computation, with implementation-dependent limits and overhead. `p` affects total work/parallelism and must also factor into real capacity. Never substitute this approximation for benchmarks or library docs.
 
-Nếu `N` tăng gấp đôi và các tham số khác giữ nguyên, phần memory chính có xu hướng tăng theo; do đó một thay đổi policy có thể giảm concurrency an toàn đáng kể.
+If `N` doubles while other parameters stay constant, primary memory tends to scale accordingly; thus a policy change can substantially reduce safe concurrency.
 
 ### 4.2. Bcrypt
 
-Bcrypt thường thiên về CPU. Cost tăng làm lượng công việc tăng theo cấp số nhân theo định nghĩa cost của bcrypt. Một cost tăng một đơn vị thường làm công việc xấp xỉ gấp đôi trong cùng implementation, nhưng **throughput thực tế** vẫn phải benchmark theo CPU, thư viện, runtime và concurrency.
+Bcrypt is primarily CPU-bound. Increasing cost grows work exponentially by bcrypt's definition. Increasing cost by one unit roughly doubles work in the same implementation, yet **actual throughput** must still be benchmarked across CPU, library, runtime, and concurrency.
 
-Ngoài cost, capacity planning phải kiểm tra:
+Beyond cost, capacity planning must inspect:
 
-- Prefix/version của hash legacy.
-- Hành vi input dài, đặc biệt giới hạn khoảng 72 byte ở nhiều implementation.
-- Có pre-hash wrapper hoặc biến đổi password lịch sử hay không.
-- Tỷ lệ account còn dùng bcrypt và số request cần verify mỗi giây.
+- Legacy hash prefixes/versions.
+- Long-input behavior, especially the ~72-byte limit in many implementations.
+- Whether pre-hash wrappers or historical password transforms exist.
+- Fraction of accounts still on bcrypt and verify requests/second.
 
 ### 4.3. PBKDF2-HMAC
 
-PBKDF2 chủ yếu tăng CPU work theo số vòng lặp `iterations` và PRF. Nếu iterations tăng, thời gian mỗi phép thường tăng gần tuyến tính trong cùng môi trường, nhưng phải benchmark vì implementation, hardware acceleration và runtime có thể làm khác biệt.
+PBKDF2 primarily increases CPU work via `iterations` and PRF. Raising iterations typically scales per-operation time roughly linearly in the same environment, though benchmarks are required since implementations, hardware acceleration, and runtimes create differences.
 
-Theo dõi:
+Track:
 
-- PRF (ví dụ HMAC-SHA-256).
-- Iterations trong từng record.
-- Salt và output length.
-- Throughput verify/hash dưới tải.
-- Tỷ lệ record legacy cần nâng.
+- PRF (e.g., HMAC-SHA-256).
+- Iterations across records.
+- Salt and output lengths.
+- Verify/hash throughput under load.
+- Share of legacy records needing upgrades.
 
-### 4.4. Không so thuật toán bằng một phép đo duy nhất
+### 4.4. Do Not Compare Algorithms by a Single Measurement
 
-| Scheme | Resource chính cần quan sát | Capacity guardrail |
+| Scheme | Key Resource to Watch | Capacity Guardrail |
 | --- | --- | --- |
-| Argon2id | RAM + CPU + worker concurrency | Memory budget và KDF semaphore |
-| scrypt | RAM + CPU | Giới hạn `N/r/p`, RAM và concurrency |
-| bcrypt | CPU | CPU budget, worker slots và cost profile |
-| PBKDF2-HMAC | CPU | Iterations/PRF, CPU budget và worker slots |
+| Argon2id | RAM + CPU + worker concurrency | Memory budget and KDF semaphore |
+| scrypt | RAM + CPU | Bounds on `N/r/p`, RAM, and concurrency |
+| bcrypt | CPU | CPU budget, worker slots, and cost profile |
+| PBKDF2-HMAC | CPU | Iterations/PRF, CPU budget, and worker slots |
 
-Không kết luận một thuật toán “nhanh hơn và tốt hơn” chỉ vì một benchmark trên laptop. Cần cân nhắc threat model, yêu cầu tuân thủ, library maturity, cost profile và môi trường production.
+Never declare one algorithm "faster and better" from a single laptop benchmark. Weigh threat model, compliance needs, library maturity, cost profiles, and the production environment.
 
-## 5. Throughput, service time và concurrency
+## 5. Throughput, Service Time, and Concurrency
 
-Khi benchmark, cần biết một worker hoặc một execution slot xử lý một KDF mất bao lâu.
+When benchmarking, determine how long one worker or execution slot takes per KDF.
 
-Ký hiệu:
+Notation:
 
-- `S`: service time trung bình của một phép KDF, tính bằng giây.
-- `μ=1/S`: throughput lý thuyết của một slot, KDF/s.
-- `C`: số slot KDF đồng thời.
-- `X_max`: throughput lý thuyết khi có `C` slot.
+- `S`: average service time of one KDF operation, in seconds.
+- `μ=1/S`: theoretical single-slot throughput, KDF/s.
+- `C`: number of concurrent KDF slots.
+- `X_max`: theoretical throughput with `C` slots.
 
 \[
 \mu=\frac{1}{S},\qquad
 X_{\max}\approx\frac{C}{S}.
 \]
 
-Ví dụ giả định một phép KDF mất trung bình `0,2 giây`:
+Hypothetical example where one KDF takes `0.2 seconds` on average:
 
 \[
-\mu=1/0.2=5\ \text{KDF/s mỗi slot}.
+\mu=1/0.2=5\ \text{KDF/s per slot}.
 \]
 
-Với 8 slot độc lập:
+With 8 independent slots:
 
 \[
 X_{\max}\approx8\times5=40\ \text{KDF/s}.
 \]
 
-Đây là ước lượng lý tưởng. Trên thực tế, contention CPU/RAM, garbage collection, scheduler, native library và các request khác làm throughput không tuyến tính theo concurrency.
+This is an ideal estimate. In reality, CPU/RAM contention, garbage collection, scheduling, native libraries, and competing requests prevent throughput from scaling linearly with concurrency.
 
-### 5.1. Utilization và headroom
+### 5.1. Utilization and Headroom
 
-Với `C` slot và service time trung bình `S`, utilization gần đúng:
+With `C` slots and average service time `S`, approximate utilization is:
 
 \[
 \rho=\frac{\lambda S}{C}.
 \]
 
-Trong đó `λ` là tốc độ KDF đến. Khi `ρ` tiến gần 1, hàng đợi và tail latency thường tăng mạnh. Không nên thiết kế hệ thống chạy liên tục ở mức gần 100% utilization chỉ vì phép tính capacity lý thuyết cho phép.
+Where `λ` is KDF arrival rate. As `ρ` approaches 1, queues and tail latency usually spike sharply. Never design a system to run continuously near 100% utilization simply because theoretical capacity math permits it.
 
-Một hệ thống cần **headroom** cho:
+Systems need **headroom** for:
 
-- Traffic burst và biến động theo giờ/ngày.
-- Một phần node/zone mất khả năng phục vụ.
-- Rehash migration và password reset campaign.
-- Latency variance của các scheme/profile.
-- Maintenance, deployment, autoscaling delay.
-- Các tác vụ khác cùng chia sẻ CPU/RAM.
+- Traffic bursts and hourly/daily fluctuations.
+- Partial node/zone outages.
+- Rehash migrations and password reset campaigns.
+- Latency variance across schemes/profiles.
+- Maintenance, deployments, autoscaling delays.
+- Co-located tasks sharing CPU/RAM.
 
-Mục tiêu utilization cụ thể phải dựa trên load test và SLO; không có một tỷ lệ cố định đúng cho mọi hệ thống.
+Concrete utilization targets must come from load tests and SLOs; no single fixed percentage fits all systems.
 
-### 5.2. Little's law
+### 5.2. Little's Law
 
-Ở trạng thái ổn định:
+In steady state:
 
 \[
 L=\lambda W.
 \]
 
-`L` là số công việc trung bình trong hệ, `λ` là throughput/arrival rate trung bình và `W` là thời gian trung bình trong hệ. Ví dụ 40 KDF/s với thời gian trung bình 0,2 giây tương ứng khoảng:
+`L` is average work in the system, `λ` is average throughput/arrival rate, and `W` is average time in the system. For instance, 40 KDF/s with 0.2 s average time corresponds to roughly:
 
 \[
 L=40\times0.2=8
 \]
 
-phép KDF trung bình đang nằm trong phân đoạn đó. Đây không phải peak concurrency hoặc giới hạn an toàn; burst và tail có thể cao hơn đáng kể.
+KDF operations on average within that stage. This is not peak concurrency or a safety limit; bursts and tails can be much higher.
 
-## 6. Từ capacity lý thuyết tới ngân sách thực tế
+## 6. From Theoretical Capacity to Practical Budgets
 
-Capacity planning cần kết hợp ít nhất ba giới hạn:
+Capacity planning must combine at least three limits:
 
-1. **Memory concurrency:** không vượt RAM dành cho KDF.
-2. **CPU throughput:** không làm CPU bão hòa đến mức phá SLO của các service khác.
-3. **Execution capacity:** không vượt worker/semaphore/native thread và giới hạn vận hành.
+1. **Memory concurrency:** do not exceed RAM allocated for KDFs.
+2. **CPU throughput:** do not saturate CPU to the point of breaking other services' SLOs.
+3. **Execution capacity:** do not exceed worker/semaphore/native thread and operational limits.
 
-Một mô hình khái quát:
+A general model:
 
 \[
 C_{\mathrm{safe}}\leq
 \min(C_{\mathrm{memory}},C_{\mathrm{CPU}},C_{\mathrm{workers}}).
 \]
 
-Các giới hạn này phải được benchmark và kiểm chứng; không lấy con số từ một node rồi nhân số replica mà không tính overhead và phân bố traffic.
+These limits must be benchmarked and verified; never take numbers from one node and multiply by replica counts while ignoring overhead and traffic distribution.
 
-### 6.1. Ví dụ tính giới hạn một node
+### 6.1. Single-Node Limit Example
 
-Giả sử một node có memory limit 8 GiB. Sau khi trừ OS/runtime, sidecar, buffers và headroom, nhóm quyết định ngân sách KDF là 1,5 GiB. Mỗi phép Argon2id theo profile minh họa cần khoảng 64 MiB:
+Suppose a node has an 8 GiB memory limit. After subtracting OS/runtime, sidecars, buffers, and headroom, the team sets a 1.5 GiB KDF budget. Each Argon2id operation under the illustrative profile needs about 64 MiB:
 
 \[
 C_{\mathrm{memory}}=
 \lfloor1536/64\rfloor=24.
 \]
 
-Nếu CPU benchmark chỉ đạt SLO khi tối đa 12 phép chạy đồng thời và worker pool chỉ cấp 16 slot, thì:
+If CPU benchmarks only meet SLO up to 12 concurrent operations and the worker pool provides only 16 slots, then:
 
 \[
 C_{\mathrm{safe}}\leq\min(24,12,16)=12.
 \]
 
-**12 là trần ban đầu theo các giả định**, không phải cấu hình khuyến nghị phổ quát. Cần thử ở tải thực và có thể chọn concurrency thấp hơn để giữ headroom.
+**12 is an initial ceiling under these assumptions**, not a universal recommendation. Test under real load and consider picking lower concurrency to preserve headroom.
 
-### 6.2. Ví dụ throughput ước lượng
+### 6.2. Estimated Throughput Example
 
-Nếu benchmark dưới tải thực cho thấy mỗi phép verify có service time trung bình 180 ms và concurrency an toàn 12:
+If real-load benchmarks show each verify averages 180 ms service time at safe concurrency 12:
 
 \[
 X_{\mathrm{ideal}}\approx\frac{12}{0.18}
 \approx66.7\ \text{KDF/s}.
 \]
 
-Không dùng 66,7 KDF/s làm SLO capacity trực tiếp. Đo thực tế có thể thấp hơn vì contention và các request không đồng nhất. Chọn mức vận hành dưới vùng saturation bằng load test và tail latency.
+Never treat 66.7 KDF/s directly as SLO capacity. Real measurements may be lower due to contention and heterogeneous requests. Pick an operating level below saturation using load tests and tail latency.
 
-### 6.3. Tính theo nhiều node
+### 6.3. Scaling Across Multiple Nodes
 
-Với `N` node giống nhau, capacity lý thuyết tổng có thể xấp xỉ `N × X_node` nếu traffic phân phối đều và không có shared bottleneck. Nhưng thực tế còn phụ thuộc:
+With `N` identical nodes, total theoretical capacity approximates `N × X_node` if traffic distributes evenly and no shared bottleneck exists. In practice it also depends on:
 
-- Load balancer có phân phối đều không?
-- Một region/AZ có thể mất node mà phần còn lại vẫn đáp ứng tải không?
-- DB/Redis/KMS có chịu được số request tăng tương ứng không?
-- Có session affinity hoặc tenant hotspot không?
-- Autoscaling có kịp trước khi queue tăng không?
+- Does the load balancer distribute evenly?
+- Can one region/AZ lose nodes while remaining capacity serves the load?
+- Can DB/Redis/KMS handle the proportionally higher request rate?
+- Are there session affinities or tenant hotspots?
+- Does autoscaling react before queues build?
 
-Không coi tổng capacity danh nghĩa của cluster là capacity khi xảy ra failure. Phải tính **N-1 hoặc failure scenario** phù hợp với yêu cầu availability.
+Never treat nominal cluster capacity as failure-scenario capacity. Size for **N-1 or failure scenarios** matching availability requirements.
 
-## 7. Tính tải rehash-on-login và migration
+## 7. Accounting for Rehash-on-Login and Migration Load
 
-Rehash-on-login có thể làm tăng gấp đôi KDF work cho một nhóm login thành công:
+Rehash-on-login can double KDF work for a subset of successful logins:
 
 ```text
-Login không cần nâng:
+Login not needing upgrade:
   1 × verify(old hash)
 
-Login cần nâng:
+Login needing upgrade:
   1 × verify(old hash)
   1 × hash(new policy)
   1 × CAS(database)
 ```
 
-### 7.1. Tỷ lệ legacy ảnh hưởng tới tổng tải
+### 7.1. Legacy Ratio Impacts Total Load
 
-Ký hiệu:
+Notation:
 
 - `λ_login`: login requests/second.
-- `q`: tỷ lệ login thành công cần rehash.
-- `S_v`: service time verify.
-- `S_h`: service time hash mới.
+- `q`: fraction of successful logins needing rehash.
+- `S_v`: verify service time.
+- `S_h`: new hash service time.
 
-Tổng KDF operations/s gần đúng:
+Approximate total KDF operations/s:
 
 \[
 \lambda_{\mathrm{KDF}}=
 \lambda_{\mathrm{login}}(1+q)
 \]
 
-nếu mỗi login chỉ cần tối đa một verify và một tỷ lệ `q` cần thêm một hash. Công thức chưa tính signup/reset/change, dummy verify, retry hoặc khác biệt scheme.
+when each login needs at most one verify and fraction `q` adds one hash. This omits signup/reset/change, dummy verifies, retries, or scheme differences.
 
-### 7.2. Ví dụ migration
+### 7.2. Migration Example
 
-Giả sử 80 login/s và 10% account cần rehash:
+Suppose 80 logins/s with 10% of accounts needing rehash:
 
-- Verify: 80 KDF/s.
-- Hash bổ sung: `80 × 0,10 = 8` KDF/s.
-- Tổng: **88 KDF/s** từ login.
+- Verifies: 80 KDF/s.
+- Additional hashes: `80 × 0.10 = 8` KDF/s.
+- Total: **88 KDF/s** from logins.
 
-Nếu có thêm 5 signup/s, 2 reset/s và 1 password change/s (hai KDF), tổng ước lượng thành:
+Adding 5 signups/s, 2 resets/s, and 1 password change/s (two KDFs) brings the estimate to:
 
 \[
 88+5+2+2=97\ \text{KDF/s}.
 \]
 
-Nếu rehash mới đắt hơn verify cũ, phép cộng số lượng chưa đủ: cần tính **resource-weighted demand** theo từng profile/service time/memory.
+If the new rehash is costlier than old verification, counting operations alone is insufficient: compute **resource-weighted demand** by profile/service time/memory.
 
-### 7.3. Không đẩy plaintext password vào background queue
+### 7.3. Never Push Plaintext Passwords Into Background Queues
 
-Một cách “giải quyết” rehash load là đưa password vừa nhập vào message queue để hash sau. Điều này tạo bản sao plaintext trong broker, disk, retry/dead-letter queue và tooling.
+One "workaround" for rehash load is pushing the submitted password into a message queue to hash later. This creates plaintext copies in brokers, disks, retry/dead-letter queues, and tooling.
 
-Các lựa chọn an toàn hơn:
+Safer options:
 
-- Rehash trong request sau MATCH nếu còn ngân sách.
-- Giới hạn số rehash đồng thời bằng admission riêng.
-- Hoãn nâng một credential còn được phép verify theo policy, thử lại ở lần đăng nhập hợp lệ sau.
-- Yêu cầu reset/password change được xác minh nếu hash cũ không còn được chấp nhận.
+- Rehash inline after MATCH if budget permits.
+- Bound concurrent rehashes via separate admission.
+- Defer upgrading a still-allowed legacy credential and retry on a future valid login.
+- Require verified reset/password change if old hashes are no longer accepted.
 
-Không lưu plaintext password vào queue, log hoặc event để xử lý capacity.
+Never store plaintext passwords in queues, logs, or events to manage capacity.
 
-## 8. Admission control và thiết kế hàng đợi KDF
+## 8. Admission Control and KDF Queue Design
 
-KDF là tài nguyên đắt; không nên để mọi HTTP request tự tạo phép tính không giới hạn.
+KDFs are expensive resources; never let every HTTP request spawn unbounded computations.
 
-### 8.1. Semaphore / bounded worker pool
+### 8.1. Semaphore / Bounded Worker Pool
 
-Một thiết kế thường có:
+A typical design:
 
 ```text
 HTTP request
@@ -443,75 +443,75 @@ KDF admission controller
                  429 / 503 / retry guidance
 ```
 
-Admission controller cần giới hạn:
+The admission controller should bound:
 
-- Số phép KDF đang chạy.
-- Số request đang chờ.
-- Thời gian chờ tối đa.
-- Tổng memory budget.
-- Hạn mức theo tenant/operation nếu có nhiều nhóm dùng chung.
+- Running KDF operations.
+- Waiting requests.
+- Maximum wait time.
+- Total memory budget.
+- Per-tenant/operation quotas when shared across groups.
 
-### 8.2. Queue không được vô hạn
+### 8.2. Queues Must Never Be Unbounded
 
-Queue vô hạn chỉ chuyển quá tải từ KDF sang RAM của hàng đợi. Khi request đến nhanh hơn khả năng xử lý, backlog tăng liên tục, timeout và retry làm tải còn cao hơn.
+Unbounded queues merely shift overload from KDFs into queue RAM. When requests arrive faster than processing rate, backlogs grow nonstop, and timeouts plus retries drive load higher.
 
-Nên:
+Best practices:
 
-- Dùng bounded queue hoặc không queue nếu có thể.
-- Đặt deadline cho admission wait.
-- Reject sớm với status/response phù hợp.
-- Ghi metric queue wait, depth, timeout và rejection.
-- Không giữ HTTP worker bằng `sleep()` để backoff.
+- Use bounded queues or zero queueing where viable.
+- Enforce admission wait deadlines.
+- Reject early with appropriate status/responses.
+- Emit metrics for queue wait, depth, timeouts, and rejections.
+- Never hold HTTP workers with `sleep()` to back off.
 
-### 8.3. Tách ngân sách theo loại thao tác
+### 8.3. Separate Budgets by Operation Type
 
-Có thể dành quota riêng cho:
+Dedicated quotas can be assigned to:
 
-| Workload | Lý do |
+| Workload | Reason |
 | --- | --- |
-| Login verify | Đường đi tương tác quan trọng |
-| Registration | Có thể bị spam tạo account |
-| Password reset/change | Nhạy cảm và có thể bị abuse |
-| Rehash-on-login | Migration không nên làm nghẽn verify |
-| Admin/bulk onboarding | Có thể tạo burst lớn |
-| Dummy verify | Tốn tài nguyên dù account không tồn tại |
+| Login verify | Critical interactive path |
+| Registration | Vulnerable to account-creation spam |
+| Password reset/change | Sensitive and abusable |
+| Rehash-on-login | Migration must not choke verifies |
+| Admin/bulk onboarding | Can trigger large bursts |
+| Dummy verify | Consumes real resources despite missing accounts |
 
-Phân bổ quota không được tạo đường ưu tiên để bỏ qua security controls. Ví dụ admin bulk import cần hạn mức rõ ràng, audit và phê duyệt; không dùng chung hàng đợi login tương tác mà không có giới hạn.
+Quota allocations must never create fast lanes that bypass security controls. For example, bulk admin imports need explicit caps, audits, and approval; never share the interactive login queue without limits.
 
-### 8.4. Rate limit trước KDF
+### 8.4. Pre-KDF Rate Limiting
 
-Đặt rate limiting/admission trước phép KDF giúp hạn chế việc attacker buộc server thực hiện hàng nghìn phép Argon2id. Cần phối hợp:
+Placing rate limits/admission before KDF curbs attackers forcing the server to execute thousands of Argon2id runs. Combine:
 
-- Per-account hoặc account-key limit.
-- Per-source/network/device signal.
-- Tenant/global limit.
-- Phát hiện spraying/credential stuffing.
-- Backoff có trần để tránh attacker khóa account nạn nhân.
+- Per-account or account-key limits.
+- Per-source/network/device signals.
+- Tenant/global limits.
+- Spraying/credential-stuffing detection.
+- Capped backoffs to stop attackers from locking out victims' accounts.
 
-Rate limit không thay thế password KDF; KDF không thay thế rate limit. Một bên bảo vệ chi phí tấn công online và capacity, bên kia tăng chi phí đoán offline.
+Rate limits do not replace password KDFs; KDFs do not replace rate limits. One controls online attack cost and capacity, while the other raises offline guessing cost.
 
-## 9. Benchmark đúng cách
+## 9. Proper Benchmarking
 
-Một benchmark hữu ích phải đo trên **cùng runtime, thư viện, phần cứng, memory limit và mức concurrency** với production hoặc môi trường tương đương.
+A useful benchmark must measure on **the exact runtime, libraries, hardware, memory limits, and concurrency levels** of production or an equivalent environment.
 
-### 9.1. Benchmark từng scheme/profile
+### 9.1. Benchmark Every Scheme/Profile
 
-Đo tối thiểu:
+Measure at minimum:
 
-- Hash mới và verify existing.
-- Argon2id từng profile `m/t/p`.
-- bcrypt từng cost/prefix được hỗ trợ.
-- scrypt từng profile `N/r/p`.
-- PBKDF2 theo PRF/iterations.
-- Legacy mix và tỷ lệ rehash thực tế.
-- Thời gian queue wait tách khỏi KDF execution.
-- Peak RSS, CPU time, throughput và error rate.
+- New hashing and existing verification.
+- Each Argon2id `m/t/p` profile.
+- Each supported bcrypt cost/prefix.
+- Each scrypt `N/r/p` profile.
+- PBKDF2 by PRF/iterations.
+- Legacy mix and realistic rehash ratios.
+- Queue wait separated from KDF execution.
+- Peak RSS, CPU time, throughput, and error rates.
 
-Không chỉ đo một phép tuần tự. Khi chạy concurrency, contention có thể làm service time tăng và RAM thực tế khác phép tính lý thuyết.
+Do not measure only sequential single runs. Under concurrency, contention raises service times and real RAM diverges from theoretical math.
 
-### 9.2. Benchmark với input an toàn
+### 9.2. Safe Benchmark Inputs
 
-Dùng password giả, cố định theo test fixture và không dùng credential production. Không ghi plaintext hoặc encoded hash vào benchmark report. Báo cáo nên chứa:
+Use synthetic passwords, fixed test fixtures, and never production credentials. Never record plaintext or encoded hashes in benchmark reports. Reports should capture:
 
 ```text
 scheme=argon2id
@@ -528,268 +528,268 @@ cpu_utilization=...
 errors=...
 ```
 
-Các giá trị dấu ba chấm là chỗ điền kết quả thực đo, không phải số liệu mặc định.
+Ellipses mark placeholders for actual measured figures, not default values.
 
-### 9.3. Warm-up và sample size
+### 9.3. Warm-Up and Sample Size
 
-Benchmark cần có warm-up và đủ số mẫu để tail percentile có ý nghĩa. Chạy nhiều lần và ghi nhận:
+Benchmarks require warm-up and enough samples for meaningful tail percentiles. Repeat runs and note:
 
-- CPU frequency scaling và thermal throttling.
-- Container cold start/JIT/native library initialization.
-- Garbage collection và allocator behavior.
-- Co-tenancy/noisy neighbors.
-- Memory pressure/swap.
-- TLS/DB/Redis dependencies nếu đo end-to-end.
+- CPU frequency scaling and thermal throttling.
+- Container cold starts / JIT / native library initialization.
+- Garbage collection and allocator behavior.
+- Co-tenancy / noisy neighbors.
+- Memory pressure / swap.
+- TLS/DB/Redis dependencies if measuring end-to-end.
 
-Một phép đo 20 lần trên laptop không đủ để quyết định production capacity.
+20 runs on a laptop are insufficient to size production capacity.
 
-### 9.4. Closed-loop và coordinated omission
+### 9.4. Closed-Loop Testing and Coordinated Omission
 
-Load generator chỉ gửi request mới khi request trước hoàn tất sẽ tự giảm tốc khi hệ thống chậm. Điều này có thể che backlog và tail latency (coordinated omission).
+A load generator that waits for each request to finish before sending the next slows down automatically when the system stalls. That hides backlogs and tail latency (coordinated omission).
 
-Hãy test theo **arrival rate mục tiêu**, ghi nhận request timeout/dropped/rejected và quan sát queue. Đảm bảo load generator không trở thành bottleneck của chính bài test.
+Test against a **target arrival rate**, record timed-out/dropped/rejected requests, and monitor queues. Ensure the load generator itself does not bottleneck the test.
 
-### 9.5. Không benchmark bằng cách tắt bảo mật
+### 9.5. Never Benchmark by Disabling Security
 
-Không tạm thời đổi Argon2id thành SHA-256 hoặc bỏ rate limit trên môi trường có dữ liệu/người dùng thật để “đo baseline”. Dùng test environment và profile được phê duyệt; mọi thay đổi bảo mật cần có kiểm soát.
+Never temporarily swap Argon2id for SHA-256 or disable rate limits in environments with real user data to "measure baseline." Use test environments and approved profiles; all security changes require controls.
 
-## 10. Capacity model cho nhiều loại KDF
+## 10. Capacity Models Across Multiple KDF Types
 
-### 10.1. Resource-weighted demand
+### 10.1. Resource-Weighted Demand
 
-Khi workload có nhiều scheme, mỗi operation có thể tiêu thụ lượng tài nguyên khác nhau. Một mô hình khái quát cho tài nguyên `r`:
+When workloads mix multiple schemes, each operation consumes different resource amounts. A general model for resource `r`:
 
 \[
 D_r=\sum_i \lambda_i \times E[R_{i,r}]
 \]
 
-Trong đó:
+Where:
 
-- `λ_i`: số operation loại `i` mỗi giây.
-- `E[R_{i,r}]`: mức sử dụng trung bình tài nguyên `r` cho operation đó (ví dụ CPU-seconds hoặc MiB-seconds).
-- `D_r`: nhu cầu tài nguyên trung bình theo giây.
+- `λ_i`: operations of type `i` per second.
+- `E[R_{i,r}]`: average usage of resource `r` per operation (e.g., CPU-seconds or MiB-seconds).
+- `D_r`: average resource demand per second.
 
-Ví dụ, một verify Argon2id có memory working set cao và CPU duration khác một PBKDF2 record. Không thể cộng hai loại thành “một KDF giống nhau” rồi dùng cùng hệ số capacity.
+For instance, an Argon2id verify has high memory working set and different CPU duration than a PBKDF2 record. You cannot sum both as "identical KDFs" and apply one capacity factor.
 
-### 10.2. Tách profile cũ và mới
+### 10.2. Separating Old and New Profiles
 
-Trong migration, một phần account dùng Argon2id profile mới, một phần dùng bcrypt/scrypt/PBKDF2 legacy. Dashboard nên có:
+During migration, some accounts use the new Argon2id profile while others still use legacy bcrypt/scrypt/PBKDF2. Dashboards should track:
 
-- Request rate theo scheme/profile (label hữu hạn).
-- Verify duration p50/p95/p99 theo scheme.
-- Hash/rehash duration riêng.
-- Memory/CPU/in-flight theo worker pool.
-- Tỷ lệ record legacy còn lại (aggregate).
+- Request rate by scheme/profile (bounded labels).
+- Verify duration p50/p95/p99 by scheme.
+- Separate hash/rehash duration.
+- Memory/CPU/in-flight per worker pool.
+- Remaining legacy record share (aggregate).
 
-Không gắn username, email, account ID hoặc encoded hash làm label. Cần quan sát aggregate để dự báo migration, không cần tạo một chuỗi thời gian cho từng người dùng.
+Never attach usernames, emails, account IDs, or encoded hashes as labels. Observe aggregates to forecast migration without creating per-user time series.
 
-### 10.3. Không suy capacity từ mean duy nhất
+### 10.3. Never Derive Capacity From Mean Alone
 
-Hai profile có cùng service time trung bình nhưng phân bố khác nhau có thể tạo p99 rất khác. Một số account legacy có cost cao, request bị queue hoặc rehash thêm có thể tạo tail. Dùng histogram và workload mix thực tế.
+Two profiles with identical mean service times can have vastly different distributions and p99s. High-cost legacy accounts, queued requests, or extra rehashes create long tails. Use histograms and realistic workload mixes.
 
-## 11. Autoscaling và kiến trúc multi-instance
+## 11. Autoscaling and Multi-Instance Architecture
 
-### 11.1. Scale theo bottleneck thật
+### 11.1. Scale on the Real Bottleneck
 
-Autoscaling chỉ theo CPU có thể không phát hiện memory saturation của Argon2id. Cần xem:
+CPU-only autoscaling can miss Argon2id memory saturation. Watch:
 
-- RAM working set/RSS và memory limit.
-- KDF in-flight và queue wait.
-- CPU saturation và throttling.
-- Throughput hoàn tất và error/rejection rate.
-- DB connection pool, Redis latency và session store.
-- Per-node distribution, không chỉ aggregate cluster.
+- RAM working set/RSS and memory limits.
+- KDF in-flight and queue wait.
+- CPU saturation and throttling.
+- Completed throughput and error/rejection rates.
+- DB connection pools, Redis latency, and session stores.
+- Per-node distribution, not just cluster aggregates.
 
-### 11.2. Scale-out có giới hạn
+### 11.2. Bounded Scale-Out
 
-Thêm instance có thể tăng capacity KDF, nhưng chỉ khi:
+Adding instances increases KDF capacity only if:
 
-- Database và limiter chịu được thêm connection/request.
-- Autoscaler không khởi tạo quá chậm so với burst.
-- Load balancer phân phối đều.
-- Mỗi instance có memory limit và KDF semaphore đúng.
-- Không vượt quota KMS/secret manager hoặc dependency khác.
+- Databases and limiters handle the added connections/requests.
+- The autoscaler spins up fast enough relative to bursts.
+- Load balancers distribute evenly.
+- Every instance has proper memory limits and KDF semaphores.
+- KMS/secret manager or other dependency quotas are not breached.
 
-Không để autoscaling tạo ra hàng trăm instance cùng lúc gọi database và KMS khiến bottleneck chuyển sang dependency.
+Do not let autoscaling spin up hundreds of instances hitting the database and KMS simultaneously, shifting the bottleneck downstream.
 
-### 11.3. N-1 capacity
+### 11.3. N-1 Capacity
 
-Nếu cluster có `N` instance, hãy tính xem `N-1` instance còn lại có phục vụ được tải thiết yếu khi một node/zone lỗi không. Nếu không, cần:
+If a cluster has `N` instances, evaluate whether the remaining `N-1` instances can handle essential load when a node/zone fails. If not, you need:
 
-- Capacity headroom hoặc autoscaling nhanh hơn.
-- Admission control và graceful degradation theo policy.
-- Ưu tiên luồng xác thực quan trọng mà không bỏ kiểm soát bảo mật.
-- Kế hoạch failover region và load shedding.
+- Capacity headroom or faster autoscaling.
+- Policy-compliant admission control and graceful degradation.
+- Prioritizing critical authentication flows without dropping security controls.
+- Regional failover and load-shedding plans.
 
-### 11.4. Multi-region
+### 11.4. Multi-Region
 
-Mỗi region cần có memory/CPU budget độc lập và rate limiter phù hợp. Không chỉ dựa vào capacity tổng toàn cầu nếu traffic không thể chuyển ngay giữa region hoặc database credential có primary region.
+Each region needs an independent memory/CPU budget and proper rate limiters. Do not rely on global aggregate capacity if traffic cannot shift instantly across regions or if credential databases have a primary region.
 
-Khi failover:
+During failover:
 
-- Đảm bảo credential version/revocation state đủ mới.
-- Không verify bằng replica quá stale nếu có nguy cơ password đã bị reset/revoke.
-- Đo cross-region DB/KMS/session latency.
-- Không tăng KDF concurrency vô hạn khi traffic dồn về một region.
+- Ensure credential version/revocation state is sufficiently fresh.
+- Never verify against overly stale replicas if passwords might have been reset/revoked.
+- Measure cross-region DB/KMS/session latency.
+- Never raise KDF concurrency unboundedly when traffic concentrates into one region.
 
-## 12. Capacity planning và SLO
+## 12. Capacity Planning and SLOs
 
-Capacity không chỉ là số request tối đa. Cần đảm bảo hệ thống đạt latency/availability mục tiêu trong tải dự kiến.
+Capacity is not merely maximum request count. It means meeting target latency and availability under expected load.
 
-### 12.1. Các SLI nên theo dõi
+### 12.1. SLIs to Monitor
 
-| SLI | Mục tiêu quan sát |
+| SLI | What It Observes |
 | --- | --- |
-| End-to-end login latency | Người dùng chờ bao lâu |
-| KDF execution latency | Thời gian chạy verify/hash |
-| KDF queue wait | Thời gian chờ permit |
-| KDF throughput | Số phép hoàn tất mỗi giây |
-| KDF in-flight | Số phép đang chạy |
-| Memory/CPU saturation | Mức sử dụng tài nguyên |
-| Admission rejection | Số request bị từ chối vì quá tải |
-| Auth infrastructure error | DB/KDF/limiter/session lỗi |
-| Rehash success/conflict | Tác động migration |
+| End-to-end login latency | How long users wait |
+| KDF execution latency | Verify/hash runtime |
+| KDF queue wait | Time waiting for a permit |
+| KDF throughput | Operations completed per second |
+| KDF in-flight | Active executing operations |
+| Memory/CPU saturation | Resource utilization |
+| Admission rejections | Requests rejected for overload |
+| Auth infrastructure errors | DB/KDF/limiter/session errors |
+| Rehash success/conflict | Migration impact |
 
-### 12.2. p95/p99 và saturation
+### 12.2. p95/p99 and Saturation
 
-Khi utilization tiến gần saturation, queue wait và p99 thường tăng trước khi throughput giảm rõ rệt. Đừng đợi tới khi OOM mới scale. Cảnh báo nên xem kết hợp:
+As utilization approaches saturation, queue wait and p99 typically spike before throughput noticeably drops. Do not wait until OOM to scale. Alerts should combine:
 
 - p95/p99 KDF queue wait.
-- RAM còn lại và OOM/eviction.
-- KDF concurrency so với limit.
-- Throughput và error rate.
-- Login success rate và rate-limit reject.
+- Remaining RAM and OOMs/evictions.
+- KDF concurrency vs. limit.
+- Throughput and error rates.
+- Login success rates and rate-limit rejections.
 
-### 12.3. Không tối ưu latency bằng downgrade
+### 12.3. Never Optimize Latency via Downgrades
 
-Nếu p99 tăng, kiểm tra:
+If p99 climbs, check:
 
-1. Queue wait có tăng không?
-2. Memory pressure/CPU throttling có xảy ra không?
-3. Rehash rate có tăng sau migration không?
-4. DB/Redis/session store có trở thành bottleneck không?
-5. Traffic mix hoặc attack traffic có thay đổi không?
+1. Is queue wait rising?
+2. Is memory pressure/CPU throttling occurring?
+3. Did rehash rates spike after a migration?
+4. Did DB/Redis/session store become a bottleneck?
+5. Did traffic mix or attack traffic shift?
 
-Chỉ thay cost khi có **security review và benchmark**. Không dùng hash nhanh hơn nhưng không phù hợp cho password storage để che capacity problem.
+Only alter cost after **security review and benchmarking**. Never use faster hashes unsuitable for password storage to mask a capacity issue.
 
-## 13. Bảo vệ capacity trước tấn công DoS
+## 13. Protecting Capacity Against DoS Attacks
 
-Attacker có thể dùng endpoint login/signup/reset để buộc server chạy KDF tốn tài nguyên. Đây là một bề mặt DoS đặc thù của password hashing.
+Attackers can abuse login/signup/reset endpoints to force expensive KDF computations. This is a distinct DoS surface of password hashing.
 
-### 13.1. Các đường lạm dụng
+### 13.1. Abuse Vectors
 
-- Gửi nhiều login mismatch để buộc verify KDF.
-- Dùng nhiều username để né limiter theo account.
-- Spam registration/reset để tạo hash mới.
-- Gửi request account không tồn tại nếu hệ thống chạy dummy verify.
-- Khai thác record hash có metadata cost bất thường để làm verifier cấp phát quá nhiều RAM.
-- Tạo burst từ nhiều IP/region để vượt local limiter.
+- Sending many mismatching logins to force KDF verifies.
+- Rotating many usernames to evade per-account limiters.
+- Spamming registration/resets to force new hashes.
+- Sending non-existent accounts when the system runs dummy verifies.
+- Exploiting hash records with abnormal cost metadata to force oversized RAM allocations.
+- Generating bursts across many IPs/regions to bypass local limiters.
 
-### 13.2. Phòng vệ theo lớp
+### 13.2. Layered Defenses
 
-1. Kiểm tra method, content type, body size và schema trước KDF.
-2. Rate limit theo account/source/tenant và global budget.
-3. Admission control giới hạn KDF in-flight.
-4. Validate scheme và cost metadata bằng allowlist trước verify.
-5. Bounded queue và deadline.
-6. Theo dõi resource metrics và tự động cảnh báo.
-7. Không fallback sang thuật toán yếu khi quá tải.
+1. Check method, content type, body size, and schema before KDF.
+2. Rate limit by account/source/tenant and global budgets.
+3. Enforce admission control capping KDF in-flight.
+4. Validate scheme and cost metadata against allowlists before verify.
+5. Enforce bounded queues and deadlines.
+6. Monitor resource metrics and alert automatically.
+7. Never fall back to weak algorithms under overload.
 
-### 13.3. Dummy verify có chi phí
+### 13.3. Dummy Verify Costs Resources
 
-Dummy KDF cho account không tồn tại có thể giảm chênh lệch timing enumeration, nhưng mỗi request giả vẫn tiêu thụ CPU/RAM. Cần đánh giá threat model, rate limiting và admission. Không chạy dummy Argon2id vô hạn trước mọi limiter hoặc tạo đường DoS.
+Running dummy KDFs for non-existent accounts can reduce timing enumeration differences, yet every fake request consumes CPU/RAM. Assess your threat model, rate limiting, and admission. Never run unbounded dummy Argon2id ahead of limiters or create a DoS vector.
 
-### 13.4. Load shedding
+### 13.4. Load Shedding
 
-Khi quá tải, hệ thống có thể từ chối request mới sớm với phản hồi retry phù hợp thay vì xếp hàng vô hạn. Nhưng:
+When overloaded, reject new requests early with proper retry guidance instead of queueing indefinitely. However:
 
-- Không cấp session khi không verify được.
-- Không chấp nhận password mà bỏ KDF.
-- Không bỏ limiter một cách âm thầm.
-- Không ưu tiên request bằng cách bỏ MFA hoặc account checks.
-- Không log password/body khi báo lỗi.
+- Never issue sessions without successful verification.
+- Never accept passwords while skipping KDF.
+- Never silently drop limiters.
+- Never prioritize requests by skipping MFA or account checks.
+- Never log passwords/bodies on error.
 
-Load shedding bảo vệ tính sẵn sàng và tính đúng đắn; nó không phải lý do để hạ tiêu chuẩn xác thực.
+Load shedding protects availability and correctness; it is never an excuse to lower authentication standards.
 
-## 14. Capacity planning cho database và phụ thuộc khác
+## 14. Capacity Planning for Databases and Other Dependencies
 
-Password KDF có thể là bottleneck chính, nhưng auth service còn có các dependency.
+Password KDF may be the primary bottleneck, yet auth services rely on other dependencies.
 
-| Dependency | Tải do auth tạo ra | Rủi ro capacity |
+| Dependency | Load Created by Auth | Capacity Risk |
 | --- | --- | --- |
-| Credential DB | Lookup, update hash, CAS, account state | Connection pool/lock/replica lag |
-| Redis/rate limiter | Counter, backoff, device/source state | Hot key, network, cluster saturation |
-| KMS/secret manager | Lấy pepper/key material theo kiến trúc | Quota, latency, outage |
-| MFA/IdP | Challenge và verification | Rate/quota, cross-region latency |
+| Credential DB | Lookups, hash updates, CAS, account state | Connection pools/locks/replica lag |
+| Redis/rate limiter | Counters, backoff, device/source state | Hot keys, network, cluster saturation |
+| KMS/secret manager | Fetching pepper/key material per architecture | Quotas, latency, outages |
+| MFA/IdP | Challenges and verifications | Rates/quotas, cross-region latency |
 | Session store | Create/revoke/lookup | Write throughput, consistency |
-| Audit/event pipeline | Security events | Backpressure và retention |
+| Audit/event pipeline | Security events | Backpressure and retention |
 
-Không gọi KMS cho mỗi password candidate nếu kiến trúc có thể dùng key handle/secure client phù hợp và policy cho phép; nhưng cũng không cache pepper plaintext tùy tiện. Thiết kế key access cần cân bằng security, latency và khả năng rotation.
+Avoid calling KMS for every candidate password if the architecture supports an appropriate key handle/secure client within policy; equally, never cache plaintext peppers carelessly. Key access designs must balance security, latency, and rotation capability.
 
-### 14.1. DB connection pool
+### 14.1. DB Connection Pools
 
-Nếu mỗi request giữ một DB connection trong khi chờ KDF, số connection có thể bị chiếm lâu hơn cần thiết. Cân nhắc:
+If each request holds a DB connection while waiting for KDF, connections stay occupied far longer than needed. Consider:
 
-- Đọc credential và giải phóng connection trước khi chạy KDF nếu transaction semantics cho phép.
-- Chỉ mở transaction cập nhật CAS sau khi verify/rehash cần thiết.
-- Không giữ lock trong suốt phép KDF memory-hard.
-- Benchmark race và consistency khi credential đổi đồng thời.
+- Reading the credential and releasing the connection before running KDF if transaction semantics allow.
+- Opening a brief transaction for CAS updates only when verify/rehash requires it.
+- Never holding locks across a memory-hard KDF call.
+- Benchmarking races and consistency when credentials change concurrently.
 
-Không tối ưu bằng cách dùng stale cache khiến password vừa bị reset vẫn được chấp nhận.
+Never optimize using stale caches that let recently reset passwords keep working.
 
-### 14.2. KMS và pepper
+### 14.2. KMS and Pepper
 
-Nếu pepper được dùng, có thể kiến trúc dùng một client/secure key operation được quản lý thay vì đọc secret nhiều lần. Phải xem xét:
+If a pepper is used, the architecture may use a managed client/secure key operation rather than repeatedly fetching secrets. Evaluate:
 
-- KMS request quotas và latency.
-- Key rotation/version.
-- Cache/handle lifetime và quyền của process.
-- Fail behavior khi KMS unavailable.
-- Không ghi pepper hoặc key response vào log/core dump.
+- KMS request quotas and latency.
+- Key rotation/versions.
+- Cache/handle lifetimes and process permissions.
+- Fail behavior when KMS is unavailable.
+- Never writing peppers or key responses to logs/core dumps.
 
-Capacity planning không được làm mất ranh giới bí mật: không đưa pepper vào queue hoặc file cấu hình plaintext để tăng tốc.
+Capacity planning must preserve secret boundaries: never place peppers in queues or plaintext config files for speed.
 
-## 15. Rollout thay đổi work factor
+## 15. Rolling Out Work Factor Changes
 
-Thay đổi cost profile có thể ảnh hưởng lớn tới RAM/CPU và thời gian đăng nhập. Rollout theo giai đoạn giúp quan sát tác động.
+Changing a cost profile can significantly affect RAM/CPU and login latency. Phased rollouts let you observe impact safely.
 
-### 15.1. Quy trình
+### 15.1. Process
 
-1. Chọn target KDF profile theo policy bảo mật và threat model.
-2. Benchmark hash/verify trên hạ tầng gần production.
-3. Tính memory budget và concurrency an toàn.
-4. Deploy khả năng verify format mới tới tất cả instance trước.
-5. Bật writer mới ở canary hoặc tỷ lệ nhỏ.
-6. Theo dõi latency, RAM, queue, error và rehash rate.
-7. Tăng dần tỷ lệ nếu SLO và security checks đạt.
-8. Giữ verifier legacy trong thời gian migration được duyệt.
-9. Có rollback tương thích với các hash đã tạo.
-10. Đánh giá khi nào loại bỏ legacy verifier và xử lý account chưa đăng nhập.
+1. Pick target KDF profile per security policy and threat model.
+2. Benchmark hash/verify on production-like infrastructure.
+3. Compute safe memory budgets and concurrency.
+4. Deploy support for verifying the new format to all instances first.
+5. Enable the new writer in canary or a small percentage.
+6. Monitor latency, RAM, queues, errors, and rehash rate.
+7. Ramp percentage gradually if SLOs and security checks hold.
+8. Keep legacy verifiers during the approved migration window.
+9. Ensure rollbacks remain compatible with newly created hashes.
+10. Evaluate when to retire legacy verifiers and how to handle dormant accounts.
 
-### 15.2. Không dùng một đợt batch rehash không có password
+### 15.2. Never Batch-Rehash Without Passwords
 
-Database chỉ lưu hash một chiều. Không thể lấy Argon2id hash mới từ bcrypt/PBKDF2 hash cũ mà vẫn giữ đúng password gốc nếu không có plaintext. Rehash-on-login sau MATCH hoặc password reset là cách thường dùng.
+Databases store only one-way hashes. You cannot derive a new Argon2id hash from an old bcrypt/PBKDF2 hash and preserve the original password without the plaintext. Rehash-on-login after MATCH or password resets are the standard approaches.
 
-Không lưu password bản rõ trong queue để migration nền. Không rehash hash cũ bằng cách hash chuỗi encoded hash.
+Never store plaintext passwords in queues for background migration. Never rehash old hashes by hashing the encoded hash string.
 
 ### 15.3. Rollback
 
-Nếu bản code cũ không hiểu format Argon2id mới, rollback có thể làm những account vừa được rehash không đăng nhập được. Dùng chiến lược **expand-then-migrate**:
+If older code cannot read the new Argon2id format, rolling back can lock out recently rehashed accounts. Use an **expand-then-migrate** strategy:
 
-- Mở rộng khả năng đọc/verify format mới trước.
-- Sau đó bật đường ghi hash mới.
-- Chỉ rollback khi code quay lại vẫn đọc được các record đã tạo hoặc có kế hoạch recovery được phê duyệt.
+- Roll out capability to read/verify the new format first.
+- Enable the new hash-writing path afterward.
+- Roll back only to versions capable of reading generated records, or have an approved recovery plan.
 
-## 16. Ví dụ capacity worksheet
+## 16. Capacity Worksheet Example
 
-Bảng sau minh họa cách ghi giả định và kết quả. Mọi số liệu đều là **dữ liệu giả để học**, cần thay bằng benchmark thực tế.
+The tables below illustrate recording assumptions and outputs. All figures are **dummy learning data** that must be replaced with real benchmarks.
 
-### 16.1. Đầu vào
+### 16.1. Inputs
 
-| Biến | Giá trị giả định |
+| Variable | Assumed Value |
 | --- | ---: |
 | Peak login requests | 80/s |
-| Tỷ lệ login cần rehash | 10% |
+| Share of logins needing rehash | 10% |
 | Signup | 5/s |
 | Password reset | 2/s |
 | Password change | 1/s |
@@ -799,237 +799,237 @@ Bảng sau minh họa cách ghi giả định và kết quả. Mọi số liệu
 | KDF per reset | 1 |
 | KDF per password change | 2 |
 
-### 16.2. Tính operations
+### 16.2. Operations Calculation
 
 \[
 \lambda_{\mathrm{KDF}}=
 80+(80\times0.10)+5+2+(1\times2)=97\ \text{KDF/s}.
 \]
 
-### 16.3. RAM ví dụ
+### 16.3. RAM Example
 
-Giả sử Argon2id profile cần khoảng 64 MiB mỗi phép; một node có 1,5 GiB budget dành riêng cho KDF:
+Suppose the Argon2id profile needs ~64 MiB per operation; one node reserves 1.5 GiB dedicated to KDF:
 
 \[
 C_{\mathrm{mem}}=\lfloor1536/64\rfloor=24.
 \]
 
-Benchmark CPU và worker pool lần lượt giới hạn 12 và 16 slot:
+CPU benchmarks and the worker pool cap at 12 and 16 slots respectively:
 
 \[
 C_{\mathrm{safe}}=\min(24,12,16)=12.
 \]
 
-Giả sử service time thực đo dưới concurrency mục tiêu là 180 ms:
+Suppose measured service time at target concurrency is 180 ms:
 
 \[
 X_{\mathrm{node,ideal}}\approx12/0.18=66.7\ \text{KDF/s}.
 \]
 
-Nếu workload yêu cầu 97 KDF/s, một node không đủ theo giả định. Cần tính số node, headroom, N-1 capacity và dependency. Không kết luận chỉ bằng phép chia này; load test phải xác nhận throughput và p99.
+If workload demands 97 KDF/s, one node is insufficient under these assumptions. Calculate node count, headroom, N-1 capacity, and dependencies. Never conclude from division alone; load tests must confirm throughput and p99.
 
-### 16.4. Những điều worksheet chưa tính
+### 16.4. What the Worksheet Omits
 
-- Các profile bcrypt/scrypt/PBKDF2 legacy có resource khác.
-- Burst và peak ngắn vượt trung bình.
-- Dummy verify cho account không tồn tại.
-- Retry do client/gateway.
-- Autoscaling delay và node failure.
-- DB/Redis/KMS/session store bottleneck.
-- Rehash tỷ lệ cao ngay sau migration.
-- CPU throttling, GC, noisy neighbor và memory fragmentation.
+- Legacy bcrypt/scrypt/PBKDF2 profiles with differing resource footprints.
+- Short bursts and spikes above averages.
+- Dummy verifies for non-existent accounts.
+- Client/gateway retries.
+- Autoscaling delays and node failures.
+- DB/Redis/KMS/session store bottlenecks.
+- High rehash rates right after migration starts.
+- CPU throttling, GC, noisy neighbors, and memory fragmentation.
 
-Một worksheet tốt ghi rõ **assumption, measurement date, runtime, hardware, policy ID và owner** để có thể cập nhật khi hệ thống thay đổi.
+A good worksheet records **assumptions, measurement date, runtime, hardware, policy ID, and owner** so it can be updated as the system evolves.
 
-## 17. Monitoring và capacity alerts
+## 17. Monitoring and Capacity Alerts
 
-### 17.1. Metrics nên có
+### 17.1. Recommended Metrics
 
-| Metric | Dùng để |
+| Metric | Purpose |
 | --- | --- |
-| `auth_kdf_operations_total` | Tổng số KDF operation theo loại/scheme |
-| `auth_kdf_duration_seconds` | Histogram execution time |
-| `auth_kdf_queue_wait_seconds` | Histogram thời gian chờ permit |
-| `auth_kdf_inflight` | Gauge số phép đang chạy |
-| `auth_kdf_queue_depth` | Gauge số request chờ |
-| `auth_kdf_admission_rejected_total` | Request bị từ chối vì capacity |
+| `auth_kdf_operations_total` | Total KDF operations by type/scheme |
+| `auth_kdf_duration_seconds` | Histogram of execution time |
+| `auth_kdf_queue_wait_seconds` | Histogram of permit wait time |
+| `auth_kdf_inflight` | Gauge of active operations |
+| `auth_kdf_queue_depth` | Gauge of waiting requests |
+| `auth_kdf_admission_rejected_total` | Requests rejected for capacity |
 | `auth_kdf_resource_errors_total` | OOM/runtime/cost errors |
-| `process_resident_memory_bytes` | RSS thực tế |
-| `container_memory_working_set_bytes` | Memory working set trong container |
+| `process_resident_memory_bytes` | Actual RSS |
+| `container_memory_working_set_bytes` | Container memory working set |
 | `process_cpu_seconds_total` | CPU time |
 | `auth_rehash_total` | Rehash attempts/outcomes |
 | `auth_login_duration_seconds` | End-to-end login latency |
 
-Labels cần hữu hạn: `scheme`, `profile_id`, `operation`, `outcome`, `region`. Không gắn account ID, email, password, hash, salt hoặc token.
+Labels must stay bounded: `scheme`, `profile_id`, `operation`, `outcome`, `region`. Never attach account IDs, emails, passwords, hashes, salts, or tokens.
 
-### 17.2. Cảnh báo
+### 17.2. Alerts
 
-- RAM tiến gần memory limit hoặc có OOM kill.
-- KDF in-flight thường xuyên chạm admission limit.
-- Queue wait p95/p99 vượt ngân sách.
-- Rejection/timeout tăng đột biến.
-- CPU throttling kéo dài.
-- Throughput giảm trong khi arrival rate giữ nguyên.
-- Rehash rate tăng bất thường.
-- Một scheme/profile legacy chiếm tỷ trọng lớn hơn dự báo.
-- DB/Redis/KMS/session dependency bão hòa.
+- RAM approaching memory limit or OOM kills occurring.
+- In-flight KDFs frequently hitting the admission limit.
+- Queue wait p95/p99 breaching budget.
+- Sudden spikes in rejections/timeouts.
+- Prolonged CPU throttling.
+- Throughput dropping while arrival rate holds steady.
+- Abnormal rise in rehash rate.
+- Legacy scheme/profile taking a larger share than forecast.
+- DB/Redis/KMS/session dependencies saturating.
 
-Không cảnh báo chỉ dựa vào CPU. Memory-hard KDF có thể làm RAM trở thành bottleneck trước CPU.
+Never alert on CPU alone. Memory-hard KDFs can turn RAM into the bottleneck ahead of CPU.
 
-### 17.3. Dashboard nên có các panel
+### 17.3. Dashboard Panels to Include
 
-1. KDF operations/s theo scheme và operation.
-2. KDF duration p50/p95/p99 theo profile.
-3. Queue wait và queue depth.
-4. In-flight KDF so với admission limit.
-5. RSS/container memory và OOM events.
+1. KDF operations/s by scheme and operation.
+2. KDF duration p50/p95/p99 by profile.
+3. Queue wait and queue depth.
+4. In-flight KDFs vs. admission limit.
+5. RSS/container memory and OOM events.
 6. CPU utilization/throttling.
-7. Login end-to-end latency và availability.
-8. Rehash rate/success/conflict.
-9. Admission reject/429/503.
-10. Dependency latency DB/Redis/KMS/session.
+7. End-to-end login latency and availability.
+8. Rehash rate/success/conflicts.
+9. Admission rejections / 429 / 503.
+10. DB/Redis/KMS/session dependency latency.
 
-## 18. Những lỗi capacity planning thường gặp
+## 18. Common Capacity Planning Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dự báo từ số user thay vì request/KDF rate | Ước lượng sai peak load | Dùng workload mix và arrival rate |
-| Chỉ đếm login request | Bỏ qua rehash/signup/change/reset/dummy KDF | Tính KDF operations/request |
-| Chỉ đo CPU | Không thấy RAM exhaustion của Argon2id/scrypt | Đo RAM, in-flight và queue |
-| Nhân memory cost với `p` một cách máy móc | Ước lượng sai | Theo semantics thư viện và đo RSS |
-| Queue không giới hạn | Backlog và memory tăng vô hạn | Bounded queue, deadline, reject |
-| Dùng hash nhanh để xử lý quá tải | Làm yếu password storage | Scale/admission/load shedding |
-| Rehash tất cả account đồng thời | KDF burst và outage | Rehash-on-login có admission |
-| Gửi plaintext password vào queue | Tạo bản sao bí mật | Không queue password; xử lý trong request hoặc reset |
-| Autoscale theo CPU duy nhất | RAM có thể cạn trước | Memory/queue/KDF metrics |
-| Benchmark một request đơn lẻ | Bỏ qua contention và tail | Concurrency và arrival-rate tests |
-| Chỉ đo mean | Che p99 | Histogram và percentile |
-| Cộng mọi request thành một loại KDF | Sai resource model | Tách scheme/profile/operation |
-| Không tính N-1 | Mất node làm quá tải phần còn lại | Failure scenario capacity |
-| Đọc credential từ stale replica để nhanh | Có thể chấp nhận password đã reset | Freshness/version consistency |
-| Không tính dummy verify | Ước lượng thấp hơn thực tế | Đưa account-not-found path vào workload |
-| Rollback không hiểu hash mới | Account vừa rehash bị khóa | Expand-then-migrate |
+| Forecasting from user count instead of request/KDF rate | Misestimates peak load | Use workload mix and arrival rates |
+| Counting only login requests | Omits rehash/signup/change/reset/dummy KDF | Compute KDF operations/request |
+| Measuring only CPU | Misses Argon2id/scrypt RAM exhaustion | Measure RAM, in-flight, and queues |
+| Blindly multiplying memory cost by `p` | Wrong estimate | Follow library semantics and measure RSS |
+| Unbounded queues | Backlogs and memory grow without bound | Bounded queues, deadlines, rejections |
+| Using fast hashes to handle overload | Weakens password storage | Scale/admission/load shedding |
+| Rehashing all accounts at once | KDF bursts and outages | Admission-controlled rehash-on-login |
+| Pushing plaintext passwords into queues | Creates secret copies | Never queue passwords; process in-request or reset |
+| CPU-only autoscaling | RAM can exhaust first | Memory/queue/KDF metrics |
+| Benchmarking a single isolated request | Misses contention and tails | Concurrency and arrival-rate tests |
+| Measuring only means | Hides p99 | Histograms and percentiles |
+| Lumping all requests into one KDF type | Inaccurate resource model | Separate by scheme/profile/operation |
+| Ignoring N-1 | Losing a node overloads survivors | Failure-scenario capacity |
+| Reading credentials from stale replicas for speed | Can accept reset passwords | Freshness/version consistency |
+| Ignoring dummy verifies | Underestimates real load | Include account-not-found path in workload |
+| Rollback unable to read new hashes | Recently rehashed accounts locked out | Expand-then-migrate |
 
-## 19. Bài tập tình huống
+## 19. Case Study Exercises
 
-### Tình huống A: CPU chỉ 50% nhưng container OOM
+### Scenario A: CPU at Only 50% While Containers OOM
 
-Auth service dùng Argon2id. CPU không bão hòa nhưng nhiều request chạy đồng thời, container bị OOM kill.
+An auth service uses Argon2id. CPU is not saturated, yet many concurrent requests cause containers to get OOM-killed.
 
-**Phân tích:** Memory working set × concurrency đã vượt budget. Tính `C_mem`, giới hạn KDF in-flight, đo RSS và queue wait. Không tăng concurrency chỉ vì CPU còn rảnh.
+**Analysis:** memory working set × concurrency exceeded the budget. Compute `C_mem`, bound in-flight KDFs, measure RSS and queue wait. Never raise concurrency merely because CPU looks idle.
 
-### Tình huống B: login tăng gấp đôi sau rehash rollout
+### Scenario B: Login Load Doubles After Rehash Rollout
 
-Sau khi bật rehash-on-login, một phần lớn account legacy cần cả verify và hash mới.
+After enabling rehash-on-login, a large share of legacy accounts requires both verify and new hash.
 
-**Phân tích:** KDF operations/s tăng theo tỷ lệ legacy. Ước tính `λ_login(1+q)`, tách verify/rehash, giới hạn rehash concurrency và rollout theo giai đoạn.
+**Analysis:** KDF operations/s rises with the legacy ratio. Estimate `λ_login(1+q)`, separate verify/rehash, cap rehash concurrency, and roll out in stages.
 
-### Tình huống C: autoscaling không cứu được queue
+### Scenario C: Autoscaling Fails to Clear the Queue
 
-CPU-based autoscaler không tăng replica dù KDF queue wait cao và memory gần giới hạn.
+A CPU-based autoscaler fails to add replicas even though KDF queue wait is high and memory is near limits.
 
-**Phân tích:** Thêm metric RAM, KDF in-flight, queue wait và admission rejection. Kiểm tra autoscaler delay, node memory size và DB/Redis capacity trước khi scale-out.
+**Analysis:** add RAM, KDF in-flight, queue wait, and admission rejection metrics. Verify autoscaler lag, node memory sizing, and DB/Redis capacity before scaling out.
 
-### Tình huống D: queue dài làm latency tăng theo cấp số
+### Scenario D: Long Queue Drives Exponential Latency Growth
 
-Hệ thống có queue không giới hạn. Traffic vượt throughput trong vài phút, request chờ lâu và client retry.
+The system uses an unbounded queue. Traffic exceeds throughput for minutes; requests wait long and clients retry.
 
-**Phân tích:** Queue backlog tiếp tục tăng, retry amplification làm tình hình xấu hơn. Dùng bounded queue, deadline, load shedding, retry guidance và rate limiting.
+**Analysis:** queue backlog keeps growing, and retry amplification worsens overload. Enforce bounded queues, deadlines, load shedding, retry guidance, and rate limits.
 
-### Tình huống E: PBKDF2 legacy bị đánh giá thấp
+### Scenario E: Legacy PBKDF2 Underestimated
 
-Dashboard chỉ đo Argon2id mới, trong khi nhiều account vẫn dùng PBKDF2 iterations cao, khiến CPU tăng.
+Dashboards track only the new Argon2id profile while many accounts still use high-iteration PBKDF2, driving CPU up.
 
-**Phân tích:** Đo workload theo scheme/profile. Không gộp mọi KDF vào một average; benchmark PBKDF2 riêng và lập kế hoạch migration theo policy.
+**Analysis:** measure workloads by scheme/profile. Never collapse all KDFs into one average; benchmark PBKDF2 separately and plan policy-driven migration.
 
-### Tình huống F: một region bị mất
+### Scenario F: One Region Goes Down
 
-Cluster còn lại nhận toàn bộ traffic login. Tổng capacity toàn cầu ban đầu có vẻ dư, nhưng region sống bị OOM.
+The surviving cluster absorbs all login traffic. Global capacity initially looked ample, yet the live region OOMs.
 
-**Phân tích:** Capacity cần tính N-1/failover, không chỉ tổng node. Có headroom vùng, admission control và load shedding; kiểm tra DB/limiter/session consistency.
+**Analysis:** capacity must account for N-1/failover, not just total nodes. Maintain regional headroom, admission control, and load shedding; verify DB/limiter/session consistency.
 
-### Tình huống G: dummy verify gây DoS
+### Scenario G: Dummy Verify Triggers DoS
 
-Để tránh account enumeration, service chạy Argon2id dummy verify cho mọi username không tồn tại. Bot gửi hàng loạt username ngẫu nhiên.
+To mitigate account enumeration, the service runs an Argon2id dummy verify for every non-existent username. Bots send floods of random usernames.
 
-**Phân tích:** Dummy verify tiêu thụ tài nguyên thật. Đặt limiter/admission trước KDF, đánh giá threat model và không để account-not-found path trở thành KDF oracle gây DoS.
+**Analysis:** dummy verification consumes real resources. Put limiters/admission before KDF, evaluate the threat model, and never let the account-not-found path become a DoS-inducing KDF oracle.
 
-### Tình huống H: nâng memory cost làm giảm concurrency
+### Scenario H: Raising Memory Cost Shrinks Concurrency
 
-Nhóm tăng memory cost để tăng sức chống cracking, nhưng giữ nguyên semaphore cũ.
+A team raises memory cost to strengthen cracking resistance while keeping the old semaphore value.
 
-**Phân tích:** Cùng số slot × memory mỗi phép tạo working set lớn hơn. Tính lại `C_mem`, benchmark, điều chỉnh semaphore/instance size và rollout canary. Không sửa cost ngược lại chỉ để giữ nguyên slot mà chưa security review.
+**Analysis:** the same slots × larger per-op memory creates a larger working set. Recompute `C_mem`, benchmark, adjust semaphores/instance sizes, and canary roll out. Never revert cost just to keep the old slot count without security review.
 
-### Tình huống I: DB connection bị giữ trong lúc KDF
+### Scenario I: DB Connection Held During KDF
 
-Request mở transaction, đọc credential rồi giữ connection trong 200 ms verify Argon2id.
+Requests open a transaction, read the credential, and hold the connection across a 200 ms Argon2id verify.
 
-**Phân tích:** Connection pool có thể trở thành bottleneck dù DB query nhanh. Xem xét đọc credential, đóng connection, chạy KDF rồi mở transaction ngắn cho CAS; phải giữ consistency/version semantics.
+**Analysis:** connection pools can bottleneck despite fast DB queries. Consider reading credentials, closing the connection, running KDF, and opening a short transaction for CAS; preserve consistency/version semantics.
 
-### Tình huống J: bulk import password làm nghẽn login
+### Scenario J: Bulk Password Import Stalls Logins
 
-Admin import hàng nghìn account, mỗi account cần hash mới bằng Argon2id. Bulk job dùng chung worker pool với login.
+Admins import thousands of accounts, each needing a new Argon2id hash. The bulk job shares the login worker pool.
 
-**Phân tích:** Tách quota/queue, giới hạn tốc độ bulk, audit và ưu tiên tương tác theo policy. Không cho bulk job chiếm hết RAM; không hạ KDF cost của import.
+**Analysis:** separate quotas/queues, throttle bulk rates, audit, and prioritize interactive traffic per policy. Never let bulk jobs consume all RAM; never lower KDF cost for imports.
 
-## 20. Ma trận kiểm thử capacity
+## 20. Capacity Test Matrix
 
-| Test | Mục tiêu | Tiêu chí đạt |
+| Test | Objective | Pass Criteria |
 | --- | --- | --- |
-| KDF đơn lẻ | Baseline service time | Ghi profile, p50/p95/p99 và RSS |
-| Concurrency tăng dần | Xác định saturation | Không vượt RAM limit; queue được đo |
-| Arrival-rate load test | Xác định throughput bền vững | Không có coordinated omission; ghi timeout/reject |
-| Argon2id profile mới | Đánh giá memory/time cost | SLO và budget đạt |
-| Scrypt legacy | Đánh giá N/r/p mix | Resource cap và throughput đạt |
-| bcrypt/PBKDF2 legacy | Đo CPU workload | Không làm nghẽn worker pool |
-| Rehash migration | Tác động hai KDF trên login | Rehash rate và queue trong budget |
-| Signup/reset burst | Đo hash mới | Không chiếm hết login capacity |
-| Account-not-found dummy verify | Đánh giá enumeration/DoS tradeoff | Limiter/admission hoạt động |
-| PHC cost bất thường | Chặn metadata nguy hiểm | Reject trước KDF |
-| DB/Redis/KMS chậm | Dependency capacity | Timeout/fail closed, không fallback yếu |
-| Một node mất | N-1 capacity | Node còn lại phục vụ tải thiết yếu |
-| Một region mất | Failover capacity | Không vượt RAM/CPU và consistency policy |
-| Autoscaling delay | Burst handling | Queue/reject nằm trong ngân sách |
-| Rollback hash format | Backward compatibility | Instance cũ đọc được record mới hoặc rollback bị chặn |
-| OOM/native error | Error handling | Không cấp session, không log secrets |
-| Metrics/logging | Observability privacy | Không có password/hash/salt/pepper/token |
+| Single KDF | Baseline service time | Profile, p50/p95/p99, and RSS recorded |
+| Stepped concurrency | Identify saturation | Stays within RAM limit; queue measured |
+| Arrival-rate load test | Determine sustainable throughput | No coordinated omission; timeouts/rejections recorded |
+| New Argon2id profile | Evaluate memory/time cost | SLOs and budgets met |
+| Legacy scrypt | Evaluate N/r/p mix | Resource caps and throughput met |
+| Legacy bcrypt/PBKDF2 | Measure CPU workload | Does not stall worker pools |
+| Rehash migration | Two-KDF login impact | Rehash rate and queues within budget |
+| Signup/reset burst | Measure new hashing | Does not starve login capacity |
+| Account-not-found dummy verify | Evaluate enumeration/DoS trade-off | Limiters/admission operate properly |
+| Abnormal PHC cost | Block dangerous metadata | Rejected before KDF |
+| Slow DB/Redis/KMS | Dependency capacity | Timeouts/fail-closed, no weak fallbacks |
+| One node lost | N-1 capacity | Remaining nodes serve essential load |
+| One region lost | Failover capacity | Stays within RAM/CPU and consistency policy |
+| Autoscaling delay | Burst handling | Queues/rejections stay within budget |
+| Hash format rollback | Backward compatibility | Older instances verify new records or rollback blocked |
+| OOM/native errors | Error handling | No sessions issued, no secrets logged |
+| Metrics/logging | Observability privacy | No passwords/hashes/salts/peppers/tokens |
 
-### 20.1. Acceptance test dạng pseudocode
+### 20.1. Pseudocode Acceptance Test
 
 ```text
-GIVEN peak workload mix đã được xác định
-AND KDF profile/cost được phê duyệt
-WHEN chạy arrival-rate test ở tải mục tiêu và failure scenario N-1
-THEN KDF in-flight không vượt safe concurrency
-AND RAM/CPU giữ trong budget có headroom
-AND queue wait, p95/p99 và error rate đạt SLO
-AND request bị reject/timeout được tính vào kết quả
-AND không có password/hash/token trong telemetry
-AND không có fallback sang hash nhanh hoặc bỏ MFA
+GIVEN peak workload mix is defined
+AND KDF profile/cost is approved
+WHEN running arrival-rate tests at target load and N-1 failure scenario
+THEN in-flight KDFs never exceed safe concurrency
+AND RAM/CPU stay within budget with headroom
+AND queue wait, p95/p99, and error rates meet SLO
+AND rejected/timed-out requests are counted in results
+AND no passwords/hashes/tokens appear in telemetry
+AND no fallback to fast hashes or bypassing MFA occurs
 ```
 
-## 21. Checklist Capacity planning
+## 21. Capacity Planning Checklist
 
-- [ ] Định nghĩa peak/average/burst arrival rate theo login, signup, reset, change và admin operations.
-- [ ] Chuyển request thành **KDF operations/s**, bao gồm rehash và dummy verify nếu dùng.
-- [ ] Tách workload theo Argon2id/bcrypt/scrypt/PBKDF2 và cost profile.
-- [ ] Benchmark hash và verify trên runtime, thư viện, phần cứng và memory limit gần production.
-- [ ] Tính working memory Argon2id/scrypt và cộng overhead/headroom.
-- [ ] Tính concurrency theo **RAM, CPU và worker slots**, lấy giới hạn thấp nhất đã kiểm chứng.
-- [ ] Đo throughput thực tế dưới concurrency; không dùng throughput lý thuyết làm capacity cam kết.
-- [ ] Theo dõi utilization, queue wait, queue depth, p95/p99 và error/rejection.
-- [ ] Dùng bounded queue, deadline, admission control và load shedding.
-- [ ] Rate limit trước KDF; phối hợp account/source/tenant/global controls.
-- [ ] Không lưu plaintext password trong queue hoặc log để xử lý rehash sau.
-- [ ] Dành ngân sách riêng/giới hạn cho rehash, bulk import, signup và reset.
-- [ ] Tính capacity N-1 và failover region, bao gồm DB/Redis/KMS/session dependencies.
-- [ ] Kiểm tra autoscaling theo RAM/queue/KDF in-flight, không chỉ CPU.
-- [ ] Validate scheme/cost metadata trước verify để tránh resource-exhaustion attack.
-- [ ] Không hạ work factor hoặc fallback SHA-256 thuần để giải quyết quá tải.
-- [ ] Có SLO end-to-end cùng KDF latency, availability và admission rejection.
-- [ ] Load test theo arrival rate, bao gồm burst, timeout, drop và coordinated omission.
-- [ ] Rollout policy mới theo canary/expand-then-migrate và có rollback tương thích.
-- [ ] Theo dõi tỷ lệ legacy và dự báo tác động rehash-on-login.
-- [ ] Không dùng password/hash/account ID làm metric labels; bảo vệ telemetry.
+- [ ] Define peak/average/burst arrival rates across login, signup, reset, change, and admin operations.
+- [ ] Translate requests into **KDF operations/s**, including rehashes and dummy verifies if used.
+- [ ] Break down workloads by Argon2id/bcrypt/scrypt/PBKDF2 and cost profile.
+- [ ] Benchmark hashing and verification on production-like runtime, libraries, hardware, and memory limits.
+- [ ] Compute Argon2id/scrypt working memory and add overhead/headroom.
+- [ ] Size concurrency by **RAM, CPU, and worker slots**, taking the lowest verified bound.
+- [ ] Measure real throughput under concurrency; never treat theoretical throughput as committed capacity.
+- [ ] Monitor utilization, queue wait, queue depth, p95/p99, and errors/rejections.
+- [ ] Enforce bounded queues, deadlines, admission control, and load shedding.
+- [ ] Rate limit before KDF; combine account/source/tenant/global controls.
+- [ ] Never store plaintext passwords in queues or logs to process rehashes later.
+- [ ] Assign separate/bounded budgets for rehash, bulk imports, signups, and resets.
+- [ ] Plan N-1 and regional failover capacity, including DB/Redis/KMS/session dependencies.
+- [ ] Configure autoscaling on RAM/queues/KDF in-flight, not CPU alone.
+- [ ] Validate scheme/cost metadata before verification to prevent resource-exhaustion attacks.
+- [ ] Never lower work factors or fall back to plain SHA-256 to relieve overload.
+- [ ] Maintain end-to-end SLOs alongside KDF latency, availability, and admission rejections.
+- [ ] Load test by arrival rate, covering bursts, timeouts, drops, and coordinated omission.
+- [ ] Roll out new policies via canary/expand-then-migrate with compatible rollbacks.
+- [ ] Track legacy share and forecast rehash-on-login impact.
+- [ ] Never use passwords/hashes/account IDs as metric labels; protect telemetry.
 
-**Kết luận:** **Capacity planning** cho password hashing phải bắt đầu từ **workload thực tế và số phép KDF**, sau đó tính RAM, CPU, concurrency, throughput, queue và headroom. Argon2id/scrypt cần chú ý memory budget; bcrypt/PBKDF2 cần đo CPU cost; mọi scheme đều phải benchmark theo profile và tải đồng thời. Kết hợp **rate limiting, admission control, bounded queue, autoscaling có hiểu biết về RAM, capacity N-1 và rollout rehash có kiểm soát** giúp hệ thống duy trì SLO mà vẫn giữ work factor đủ mạnh trước dò đoán mật khẩu ngoại tuyến.
+**Conclusion:** **Capacity planning** for password hashing must begin with **realistic workloads and KDF operation counts**, then size RAM, CPU, concurrency, throughput, queues, and headroom. Argon2id/scrypt require careful memory budgeting; bcrypt/PBKDF2 require measuring CPU cost; every scheme must be benchmarked per profile under concurrent load. Combining **rate limiting, admission control, bounded queues, RAM-aware autoscaling, N-1 capacity, and controlled rehash rollouts** enables the system to meet SLOs while preserving work factors strong enough against offline password guessing.

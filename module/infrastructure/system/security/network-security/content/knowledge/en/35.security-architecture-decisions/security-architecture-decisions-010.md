@@ -1,159 +1,159 @@
-# Khi nào cần custom network control
+# When Are Custom Network Controls Needed?
 
-## 1. Vấn đề cốt lõi: có nên tự xây một lớp kiểm soát mạng?
+## 1. Core Question: Should You Build Your Own Network Control Layer?
 
-**Custom network control** là một cơ chế kiểm soát lưu lượng, quyền kết nối hoặc chính sách mạng được **thiết kế hay mở rộng riêng** để giải quyết yêu cầu mà các tính năng sẵn có không đáp ứng đầy đủ. Nó có thể đơn giản như một bộ điều khiển cập nhật chính sách từ danh mục workload đáng tin cậy, hoặc phức tạp như một plugin gateway, một policy decision service hay một thành phần thực thi trong data plane.
+A **custom network control** is a traffic-control, connectivity-privilege, or network-policy mechanism **bespoke-designed or extended** to solve requirements that built-in capabilities cannot adequately meet. It can be as simple as a controller syncing policies from a trusted workload inventory, or as complex as a gateway plugin, policy decision service, or custom data-plane enforcement component.
 
-Trong chương **Quyết định kiến trúc bảo mật mạng** của mô-đun **SECURITY_NETWORK_SECURITY**, câu hỏi không chỉ là "có viết được code không?", mà là:
+In the **Network Security Architecture Decisions** chapter of the **SECURITY_NETWORK_SECURITY** module, the question is not just “can we write the code?”, but:
 
-> **Rủi ro nào chưa được một kiểm soát đã được hỗ trợ đáp ứng, tại trust boundary nào, và liệu giá trị của việc tùy biến có lớn hơn toàn bộ chi phí, lỗi tiềm ẩn và nghĩa vụ vận hành mà nó tạo ra không?**
+> **Which risk remains unaddressed by a supported control, at which trust boundary, and does the value of customization outweigh all the costs, latent bugs, and operational obligations it introduces?**
 
-Chẳng hạn, một firewall đã hỗ trợ giới hạn kết nối theo subnet và port. Nếu yêu cầu là "vùng GUEST không được truy cập database", rất có thể chỉ cần chính sách phân đoạn chuẩn. Nhưng nếu yêu cầu là "chỉ workload đang có danh tính dịch vụ được xác minh, với quyền nghiệp vụ còn hiệu lực, mới được gọi một API nhạy cảm; chính sách thay đổi theo trạng thái giao dịch", một ACL L3/L4 có thể không đủ. Khi đó cần đánh giá **authorization tại ứng dụng/API gateway**, policy engine, service identity, hoặc mở rộng tính năng chuẩn trước khi quyết định viết một thành phần tùy biến.
+For instance, firewalls already support restricting connections by subnet and port. If the requirement is “GUEST zone cannot reach the database,” standard segmentation policies likely suffice. Yet if the requirement is “only workloads with verified service identities and active business authorization may invoke a sensitive API; policies shift with transaction state,” an L3/L4 ACL cannot express that. Then evaluate **application/API gateway authorization**, policy engines, service identities, or supported extensions before writing custom components.
 
-**Kết luận định hướng:** *mặc định dùng cơ chế chuẩn, được hỗ trợ và có thể kiểm chứng*. Chỉ custom khi có khoảng trống được chứng minh, có phương án triển khai an toàn và tổ chức đủ năng lực sở hữu nó lâu dài.
+**Guiding conclusion:** *default to standard, supported, verifiable mechanisms*. Customize only when a proven gap exists, safe rollout exists, and the organization can sustain long-term ownership.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-- Phân biệt cấu hình đặc thù, policy-as-code, extension/plugin và tự xây một enforcement component.
-- Xác định những tiêu chí cho thấy nên hoặc **không nên** custom.
-- Phân tích trust boundary, vị trí thực thi, identity, data/control/management plane và đường dự phòng.
-- Đánh giá bảo mật, hiệu năng, khả dụng, tính quan sát, phụ thuộc và chi phí vòng đời.
-- Thiết kế acceptance test, canary, rollback, xử lý thất bại và quy trình quản trị thay đổi.
-- Viết quyết định kiến trúc (ADR) có lý do, phương án thay thế và điều kiện xem xét lại.
+- Distinguish custom configs, policy-as-code, extensions/plugins, and building an enforcement component from scratch.
+- Identify criteria indicating when to—and when **not** to—customize.
+- Analyze trust boundaries, enforcement placement, identities, data/control/management planes, and backup paths.
+- Evaluate security, performance, availability, observability, dependencies, and lifecycle costs.
+- Design acceptance tests, canaries, rollbacks, failure handling, and change governance.
+- Write an Architecture Decision Record (ADR) with rationale, alternatives, and review triggers.
 
-## 2. Phân biệt "custom" ở các mức độ khác nhau
+## 2. Distinguishing “Custom” Across Different Tiers
 
-Không phải mọi policy riêng của doanh nghiệp đều là **custom network control** theo nghĩa cần phát triển phần mềm mới.
+Not every enterprise-specific policy constitutes a **custom network control** requiring new software development.
 
-| Mức độ | Cách làm | Ví dụ | Gánh nặng vận hành |
+| Tier | Approach | Example | Operational burden |
 | --- | --- | --- | --- |
-| **0 — Cấu hình chuẩn** | Dùng khả năng nhà cung cấp hỗ trợ | Firewall ACL, security group, NetworkPolicy, VPN policy | Thấp hơn nếu policy đơn giản và có quản trị tốt |
-| **1 — Policy-as-code** | Sinh, review và triển khai cấu hình chuẩn từ dữ liệu đáng tin | Terraform/IaC, GitOps, rule templates, kiểm thử cấu hình | Có logic tự động hóa nhưng vẫn dùng data plane được hỗ trợ |
-| **2 — Tích hợp với policy/identity có sẵn** | Dùng API/hook/authorization service được hỗ trợ | Gateway gọi external authorization, NAC lấy nhóm thiết bị từ IdP | Cần quản lý latency, availability, cache và version |
-| **3 — Plugin hoặc extension** | Viết module trong điểm thực thi có giao diện hỗ trợ | Proxy filter, WAF rule extension, service-mesh policy extension | Cần kiểm soát tương thích, cô lập lỗi và quy trình release |
-| **4 — Custom controller/orchestrator** | Tạo và phân phối policy đến các PEP chuẩn | Controller tổng hợp asset identity rồi cập nhật rule qua API | Có nguy cơ sai logic phân phối và cấp quá quyền |
-| **5 — Tự xây enforcement/data plane** | Tự viết proxy, packet filter, eBPF program hoặc gateway riêng | Lọc packet hoặc thực thi stateful policy tùy biến | Cao nhất: correctness, throughput, bypass, kernel/runtime, HA |
+| **0 — Standard config** | Use vendor-supported features | Firewall ACLs, security groups, NetworkPolicy, VPN policies | Lower if policies stay simple and governed |
+| **1 — Policy-as-code** | Generate, review, deploy standard configs from trusted data | Terraform/IaC, GitOps, rule templates, config validation | Automation logic needed, yet relies on supported data plane |
+| **2 — Integrate existing policy/identity** | Use supported APIs/hooks/authorization services | Gateway calling external authz, NAC pulling IdP groups | Must manage latency, availability, caching, and versions |
+| **3 — Plugin or extension** | Write a module inside an enforcement point's supported interface | Proxy filter, WAF rule extension, service-mesh extension | Must manage compatibility, fault isolation, release cycles |
+| **4 — Custom controller/orchestrator** | Generate and push policies to standard PEPs | Controller syncing asset identities into rules via API | Risk of distribution bugs and over-privileged controllers |
+| **5 — Custom enforcement/data plane** | Build custom proxy, packet filter, eBPF program, or gateway | Custom packet filtering or stateful policy enforcement | Highest: correctness, throughput, bypasses, kernel/runtime, HA |
 
-Mức càng cao càng đòi hỏi nhiều kỹ thuật kiểm chứng, đặc biệt với **parser mạng, connection state, concurrency, memory safety, policy conflicts, protocol changes và failover**. Không nên nhảy từ yêu cầu hơi khác chuẩn lên tự viết firewall hoặc proxy mới.
+Higher tiers demand exponentially stronger verification—especially around **network parsers, connection state, concurrency, memory safety, policy conflicts, protocol evolution, and failover**. Never leap from a slightly non-standard requirement straight to writing a new firewall or proxy.
 
-### 2.1. Ba đối tượng thường bị nhầm lẫn
+### 2.1. Three Frequently Confused Concepts
 
-1. **Custom policy:** quy tắc riêng chạy trên engine đã có; không thay cơ chế xử lý packet.
-2. **Custom policy controller:** phần mềm quyết định và phân phối quy tắc, nhưng enforcement vẫn do firewall/gateway/CNI chuẩn đảm nhận.
-3. **Custom enforcement:** phần mềm trực tiếp cho phép, từ chối, định tuyến hoặc biến đổi traffic. Đây là phạm vi cần đánh giá an toàn và vận hành nghiêm ngặt nhất.
+1. **Custom policy:** custom rules running on an existing engine; does not alter packet processing.
+2. **Custom policy controller:** software deciding and distributing rules while standard firewalls/gateways/CNIs enforce.
+3. **Custom enforcement:** software directly permitting, denying, routing, or transforming traffic. This demands the strictest safety and operational scrutiny.
 
-Ví dụ một controller đồng bộ danh mục máy được cấp quyền thành security group có thể là giải pháp tùy biến **control plane**, trong khi cơ chế lọc traffic vẫn là **cloud security group**. Nó không tương đương việc tự viết packet filter trong kernel.
+For example, a controller syncing authorized host inventories into security groups is **control-plane** customization while packet filtering remains **cloud security groups**. It is not equivalent to writing a kernel packet filter.
 
-## 3. Trước khi chọn công cụ, xác định trust boundary và yêu cầu
+## 3. Before Choosing Tools, Define Trust Boundaries and Requirements
 
-Giả sử kiến trúc gồm các vùng:
+Suppose an architecture spans these zones:
 
 ~~~mermaid
 flowchart LR
-    E[Internet / người dùng] --> G[WAF / API gateway]
+    E[Internet / users] --> G[WAF / API gateway]
     G --> A[Order service]
     A --> P[Payment service]
     P --> D[(Payment database)]
-    C[Contractor VPN] --> F[Firewall phân đoạn]
+    C[Contractor VPN] --> F[Segmentation firewall]
     F --> A
-    I[IdP / Workload identity] -. Cấp danh tính .-> G
-    I -. Cấp danh tính .-> A
-    I -. Cấp danh tính .-> P
-    M[Management plane] -. Quản lý policy .-> G
-    M -. Quản lý policy .-> F
+    I[IdP / Workload identity] -. Issue identity .-> G
+    I -. Issue identity .-> A
+    I -. Issue identity .-> P
+    M[Management plane] -. Manage policy .-> G
+    M -. Manage policy .-> F
 ~~~
 
-Các boundary cần mô tả trước khi quyết định custom:
+Boundaries to map before deciding on customization:
 
-| Ranh giới | Câu hỏi | Kiểm soát gốc nên xem xét |
+| Boundary | Question | Native controls to consider first |
 | --- | --- | --- |
-| Internet → Gateway | Ai gọi API, cần chặn loại request nào? | TLS, identity, WAF/gateway policy, rate limit |
-| Gateway → Application | Header/identity nào được tin, có thể bypass gateway không? | Backend auth, network allowlist, mTLS, trusted proxy |
-| Order → Payment | Workload nào được gọi hành động nào? | mTLS/workload identity và application authorization |
-| Payment → Database | Chỉ service nào có quyền đọc/ghi bảng dữ liệu nào? | Network segmentation và DB least privilege |
-| Contractor → APP | Người dùng VPN được vào subnet và port nào? | Identity-aware access, ACL, device posture |
-| Operator → Management | Ai được sửa rule, secret hoặc certificate? | PAM, MFA, scoped IAM, audit, approval |
+| Internet → Gateway | Who calls the API; which requests must be blocked? | TLS, identity, WAF/gateway policies, rate limits |
+| Gateway → Application | Which headers/identities are trusted; can the gateway be bypassed? | Backend auth, network allowlists, mTLS, trusted proxies |
+| Order → Payment | Which workload may invoke which actions? | mTLS/workload identity and application authorization |
+| Payment → Database | Which service holds read/write rights to which tables? | Network segmentation and DB least privilege |
+| Contractor → APP | Which subnets and ports may VPN users reach? | Identity-aware access, ACLs, device posture |
+| Operator → Management | Who may edit rules, secrets, or certificates? | PAM, MFA, scoped IAM, auditing, approvals |
 
-**Nếu yêu cầu có thể biểu đạt đủ bằng các điểm kiểm soát đã có, chưa có căn cứ để custom.** Ngược lại, nếu đang có một khoảng trống như policy theo quyền nghiệp vụ mà firewall L3/L4 không thể hiểu, hãy đặt enforcement đúng tại API/application hoặc một gateway có khả năng đọc và xác minh ngữ cảnh đó.
+**If existing control points express the requirement adequately, there is no justification to customize.** Conversely, if a gap exists—like business-privilege policies an L3/L4 firewall cannot comprehend—place enforcement at the API/application or a gateway capable of verifying that context.
 
-### 3.1. Cần xác định đúng loại quyết định
+### 3.1. Identify the Exact Decision Type
 
-- **L3/L4 reachability:** có được mở kết nối giữa zone/IP/port không?
-- **Identity-based access:** người dùng, workload hay thiết bị nào được gọi?
-- **L7 action authorization:** được gọi route/method và thao tác trên đối tượng nào?
-- **Content inspection:** request hoặc dữ liệu nào cần được phát hiện/giới hạn?
-- **Egress/data boundary:** dữ liệu nào được phép đi tới external service?
-- **Availability policy:** giới hạn tải, quota hoặc chống lạm dụng ở lớp nào?
+- **L3/L4 reachability:** can connections open between zones/IPs/ports?
+- **Identity-based access:** which user, workload, or device may call?
+- **L7 action authorization:** which route/method and object operation is permitted?
+- **Content inspection:** which requests or payloads must be detected/restricted?
+- **Egress/data boundary:** which data may travel to external services?
+- **Availability policy:** at which layer are load caps, quotas, or abuse limits enforced?
 
-Một policy cho phép TCP/443 không thể thay thế quyết định một user có được xem hóa đơn của người khác hay không. **Custom L3 firewall không giải quyết được lỗ hổng authorization ở tầng ứng dụng.**
+A policy allowing TCP/443 cannot decide whether a user may view someone else's invoice. **A custom L3 firewall cannot fix an application-layer authorization flaw.**
 
-## 4. Những điều kiện có thể biện minh cho custom network control
+## 4. Conditions That Can Justify a Custom Network Control
 
-Custom là lựa chọn đáng cân nhắc khi **nhiều điều kiện sau cùng đúng**, không chỉ vì một yêu cầu thuận tiện:
+Customization warrants consideration when **several of the following hold together**, not merely for convenience:
 
-| Điều kiện | Bằng chứng nên có | Ví dụ phù hợp |
+| Condition | Evidence needed | Valid example |
 | --- | --- | --- |
-| **Capability gap thật** | Đã khảo sát tính năng chuẩn, API và plugin hiện có; có thử nghiệm chứng minh thiếu | Engine chỉ kiểm soát IP trong khi yêu cầu policy theo workload identity đã xác minh |
-| **Rủi ro quan trọng** | Có threat model, tài sản nghiệp vụ và tác động nếu không kiểm soát | Kết nối tới hệ thống thanh toán có yêu cầu chi tiết hơn policy mặc định |
-| **Ngữ cảnh tại boundary đặc thù** | Nêu rõ PEP cần dữ liệu gì và nguồn dữ liệu có tin cậy không | Rule theo mTLS principal cùng trạng thái quyền do IdP cung cấp |
-| **Không thể giải quyết ở lớp phù hợp bằng cấu hình** | Đã kiểm tra ứng dụng, IAM, gateway, firewall, CNI và chính sách hỗ trợ | Luồng độc quyền của thiết bị không hỗ trợ policy cần thiết |
-| **Yêu cầu tuân thủ/kiểm toán rõ** | Đối chiếu kiểm soát với nghĩa vụ và test acceptance | Cần audit và deny theo thuộc tính đã xác minh |
-| **Tổ chức đủ năng lực xây và vận hành** | Có owner, reviewers, CI/CD, on-call, support/rollback | Đội platform chịu trách nhiệm 24/7 cho policy service |
-| **Có thể thử nghiệm an toàn** | Lab, staging, canary, traffic replay, fault injection và dữ liệu đại diện | Test quyền và mạng trước khi production |
-| **Lợi ích dài hạn có thể đo** | So tổng chi phí, rủi ro còn lại, thời gian đáp ứng và cải tiến | Một controller thay cấu hình thủ công dễ lỗi trên nhiều account |
+| **Genuine capability gap** | Surveyed standard features, APIs, and plugins; tested and proved missing | Engine enforces IP-only while policy requires verified workload identity |
+| **Significant risk** | Threat model, business assets, and impact if uncontrolled | Connections to payment systems needing finer granularity than default policies |
+| **Boundary-specific context** | Exact data PEP needs and whether sources are trustworthy | Rules combining mTLS principal with IdP-provided active authorization state |
+| **Unsolvable via configuration at proper layer** | Checked apps, IAM, gateways, firewalls, CNIs, and supported policies | Proprietary device protocol unsupported by required policy engines |
+| **Clear compliance/audit demand** | Mapped controls to obligations and acceptance tests | Mandatory auditing and denies based on verified attributes |
+| **Org capacity to build and operate** | Named owners, reviewers, CI/CD, on-call, support/rollback | Platform team supporting the policy service 24/7 |
+| **Testable safely** | Lab, staging, canary, traffic replay, fault injection, representative data | Pre-production testing of both privileges and networking |
+| **Measurable long-term benefit** | Compared total cost, residual risk, turnaround, and agility | Controller replacing error-prone manual configs across many accounts |
 
-**Ví dụ hợp lý:** một doanh nghiệp quản lý hàng nghìn workload ngắn hạn, có inventory được xác minh và cần sinh policy egress theo danh tính dịch vụ. Có thể xây controller cập nhật policy qua API nhà cung cấp, **nếu** engine chuẩn không cung cấp một cơ chế identity-based tương đương đáp ứng yêu cầu. Cần quản lý độ trễ cập nhật, lỗi đồng bộ và quyền của controller.
+**Reasonable example:** an enterprise runs thousands of ephemeral workloads with verified inventories and needs egress policies tied to service identity. Building a controller syncing policy via vendor APIs can make sense **if** native engines lack equivalent identity-based controls—while managing update lag, sync errors, and controller privileges.
 
-**Ví dụ không hợp lý:** tự viết packet filter để chỉ chặn inbound TCP/22 từ mạng GUEST trong khi firewall hiện tại đã có ACL hỗ trợ và kiểm thử được.
+**Unreasonable example:** writing a custom packet filter solely to block inbound TCP/22 from the GUEST network when the existing firewall already supports testable ACLs.
 
-## 5. Những trường hợp nên tránh tự phát triển
+## 5. When to Avoid Custom Development
 
-| Dấu hiệu | Vì sao là cảnh báo |
+| Red flag | Why it is a warning |
 | --- | --- |
-| “Chỉ cần thêm tính năng cho nhanh” nhưng không có threat model | Không biết rủi ro mới do code gây ra có lớn hơn lợi ích không |
-| Cơ chế chuẩn đã đáp ứng tốt | Tạo trùng lặp và thêm hệ thống phải vá/giám sát |
-| Muốn bỏ qua xác thực hoặc giám sát vì performance | Đánh đổi bảo mật cốt lõi để tối ưu một triệu chứng |
-| Không có người trực/owner sau phát hành | Lỗi data plane hoặc chứng chỉ hết hạn không có ai chịu trách nhiệm |
-| Không thể thử failure modes | Dễ gây outage diện rộng khi policy service/KMS/IdP mất |
-| Không xác định rõ traffic đi qua điểm thực thi | Có thể tạo security theater, traffic khác bypass control |
-| Chỉ hỗ trợ IPv4/TCP trong khi hệ thống có IPv6, UDP/QUIC hoặc tunnel | Tạo một đường bypass kiến trúc |
-| Phụ thuộc API/private hook không được hỗ trợ | Nâng cấp vendor có thể phá hoạt động bất ngờ |
-| Cần xử lý dữ liệu rất nhạy cảm mà chưa có mô hình privacy/key management | Control mới có thể thành nơi tập trung credential và payload |
-| Không có phương án migrate/rollback | Dễ bị khóa vào công nghệ nội bộ hoặc làm gián đoạn khôi phục |
+| “Just add a quick feature” with no threat model | Unknown whether code-introduced risk exceeds benefits |
+| Standard mechanisms already satisfy needs | Creates duplication and another system to patch/monitor |
+| Wants to skip auth or logging for performance | Trades away core security to optimize a symptom |
+| No post-release owner/on-call | Data-plane bugs or expired certs go unowned |
+| Cannot test failure modes | High risk of sweeping outages if policy/KMS/IdP drops |
+| Unclear whether traffic actually traverses the PEP | Produces security theater while traffic bypasses it |
+| Supports only IPv4/TCP while infra runs IPv6, UDP/QUIC, or tunnels | Leaves an architectural bypass |
+| Relies on unsupported APIs/private hooks | Vendor upgrades can break behavior unexpectedly |
+| Handles sensitive data without privacy/key models | New control concentrates credentials and payloads |
+| Lacks migration/rollback paths | Traps org in bespoke tech or breaks recovery |
 
-Chính sách “tất cả traffic đi qua một proxy do đội tự viết” thường đáng nghi nếu proxy thiếu HA, quan sát, kiểm thử TLS, protocol handling, capacity và xử lý incident. Có thể dùng gateway đã được hỗ trợ, chỉ mở rộng tại **hook cần thiết**, thay vì viết lại toàn bộ kết nối.
+A policy routing “all traffic through a homegrown proxy” is suspect if the proxy lacks HA, observability, TLS verification, protocol robustness, capacity, and incident runbooks. Use a supported gateway, extending only at **necessary hooks**, rather than rewriting connection handling from scratch.
 
-## 6. Cây quyết định: từ yêu cầu đến cách thực thi
+## 6. Decision Tree: From Requirements to Execution
 
 ~~~mermaid
 flowchart TD
-    A[Viết rõ trust boundary và policy cần bảo vệ] --> B{Có cơ chế chuẩn hỗ trợ?}
-    B -->|Có| C[Dùng cấu hình chuẩn / IaC và test]
-    B -->|Không hoặc chưa đủ| D{Có kiểm soát ở lớp khác phù hợp hơn?}
-    D -->|Có| E[Chuyển enforcement đến ứng dụng, IAM hoặc gateway]
-    D -->|Không| F{Có API/extension được hỗ trợ?}
-    F -->|Có| G[Tích hợp hoặc viết plugin nhỏ]
-    F -->|Không| H{Rủi ro quan trọng và tổ chức đủ năng lực?}
-    H -->|Không| I[Đổi thiết kế / nâng cấp sản phẩm / chấp nhận rủi ro có phê duyệt]
-    H -->|Có| J[Đánh giá custom controller hoặc enforcement]
-    J --> K{Có test, observability, HA và rollback?}
-    K -->|Không| I
-    K -->|Có| L[PoC cô lập, review và ADR trước production]
-    C --> M[Đo hiệu quả và rà soát lại]
+    A[State trust boundaries and required policy] --> B{Supported native mechanism exists?}
+    B -->|Yes| C[Use standard config / IaC and test]
+    B -->|No or insufficient| D{Control fits better at another layer?}
+    D -->|Yes| E[Shift enforcement to app, IAM, or gateway]
+    D -->|No| F{Supported API/extension available?}
+    F -->|Yes| G[Integrate or write a minimal plugin]
+    F -->|No| H{High risk and org has build/ops capacity?}
+    H -->|No| I[Redesign / upgrade product / formally accept risk]
+    H -->|Yes| J[Evaluate custom controller or enforcement]
+    J --> K{Tests, observability, HA, and rollback ready?}
+    K -->|No| I
+    K -->|Yes| L[Isolated PoC, review, and ADR before production]
+    C --> M[Measure effectiveness and revisit]
     E --> M
     G --> M
     L --> M
 ~~~
 
-Sơ đồ là hướng dẫn ra quyết định, không phải thuật toán tự động. Có trường hợp doanh nghiệp phải thay đổi yêu cầu hoặc chọn sản phẩm khác vì **custom quá rủi ro**; đây là kết quả kiến trúc hợp lệ.
+This diagram guides decisions, not an automated algorithm. Sometimes an enterprise rightly changes requirements or switches products because **customization is too risky**—a completely valid architectural outcome.
 
-## 7. Phân biệt policy decision với policy enforcement
+## 7. Separating Policy Decision from Policy Enforcement
 
-Một custom control nên làm rõ ba vai trò:
+A custom control should clearly separate three roles:
 
-1. **Policy administration point (PAP):** nơi định nghĩa, review, phê duyệt và xuất bản chính sách.
-2. **Policy decision point (PDP):** nơi đánh giá dữ kiện và quyết định allow/deny/limit theo policy.
-3. **Policy enforcement point (PEP):** nơi thực thi quyết định trên request/flow.
+1. **Policy Administration Point (PAP):** defines, reviews, approves, and publishes policies.
+2. **Policy Decision Point (PDP):** evaluates facts and decides allow/deny/limit per policy.
+3. **Policy Enforcement Point (PEP):** executes decisions on requests/flows.
 
 ~~~mermaid
 flowchart LR
@@ -163,118 +163,118 @@ flowchart LR
     S[Client / Workload] --> PEP[Gateway / Firewall / CNI]
     PEP -->|Decision request| PDP
     PDP -->|Allow / Deny + TTL| PEP
-    PEP --> D[Đích được bảo vệ]
+    PEP --> D[Protected target]
     PEP -. Decision audit .-> L[SIEM / Logs]
     PDP -. Policy + reason audit .-> L
 ~~~
 
-**Vấn đề phải trả lời:**
+**Questions to answer:**
 
-- PEP biết được **danh tính đáng tin** từ đâu? IP do caller tự khai hay thông tin đã được xác thực bằng mTLS/token/sidecar?
-- PDP có đủ dữ kiện để ra quyết định hay cần quyền truy cập tới dữ liệu nhạy cảm khác?
-- Policy nào được cache, trong bao lâu, và cache có bị stale khi thu hồi quyền không?
-- Ai có quyền đổi policy, source-of-truth và cách phân phối version là gì?
-- Nếu PDP, IdP, mạng quản trị hoặc đồng hồ gặp lỗi, PEP hành xử thế nào?
-- Có cách bypass PEP bằng direct-to-origin, alternate route, IPv6, internal service VIP hay failover không?
+- Where does the PEP obtain **trusted identity**? Self-asserted caller IPs/headers or verified mTLS/tokens/sidecars?
+- Does the PDP have sufficient context, or must it access other sensitive data stores?
+- Which policies cache, for how long, and can caches go stale upon revocation?
+- Who can modify policies, what is the source of truth, and how do versions distribute?
+- If the PDP, IdP, management network, or clocks fail, how does the PEP behave?
+- Can the PEP be bypassed via direct-to-origin, alternate routes, IPv6, internal service VIPs, or failover?
 
-**Không tin những header do client tự gửi** như identity khi proxy chưa xác thực và chuẩn hóa chúng. Nếu quyền truy cập phụ thuộc principal, bảo đảm đó là principal được xác minh tại enforcement point, không chỉ string xuất hiện trong request.
+**Never trust client-supplied headers** as identity unless a proxy verified and normalized them. When access depends on a principal, verify it at the enforcement point rather than trusting a raw string in a request.
 
-### 7.1. Đặt việc ra quyết định vào đúng lớp
+### 7.1. Place Decision Logic at the Right Layer
 
-Một firewall packet-level có thể nhìn IP/port, không mặc định nhìn thấy user, HTTP method hoặc token trong TLS. Một gateway giải mã HTTPS có thể nhìn request nhưng không có quyền định tuyến L3 trên toàn VPC. Một application có thể biết transaction owner nhưng không quan sát tất cả traffic không đi qua nó. **Không thiết kế policy dựa trên dữ liệu mà PEP thực tế không thể chứng minh.**
+A packet-level firewall sees IPs/ports, not users, HTTP methods, or tokens inside TLS. An HTTPS-terminating gateway sees requests yet lacks L3 routing control across the VPC. An application knows transaction owners yet sees no traffic bypassing it. **Never design policies relying on data the PEP cannot actually verify.**
 
-## 8. Lựa chọn chỗ đặt custom control
+## 8. Selecting Where to Place a Custom Control
 
-| Vị trí | Phù hợp cho | Giới hạn và nguy cơ |
+| Placement | Suited for | Limits and risks |
 | --- | --- | --- |
-| Firewall/ACL engine có plugin | L3/L4 reachability, NAT, một số policy stateful | Khó diễn giải nội dung ứng dụng mã hóa, compatibility với appliance |
-| Gateway / reverse proxy | HTTP route, request rate, token validation, external authz | Chỉ thấy traffic qua gateway; bypass direct origin |
-| Service mesh / sidecar | Workload identity, service-to-service policy | Sidecar coverage, certificate lifecycle, ambient/dataplane semantics |
-| CNI/eBPF/network policy | Pod/workload reachability, network identity ở một số nền tảng | Kernel/CNI compatibility, statefulness, verifier/runtime và debugging |
-| Application authorization | Permission theo đối tượng/đơn hàng, business action | Không thay được chặn traffic ngoài ứng dụng |
-| Cloud IAM/policy automation | Resource/config permissions và cập nhật policy theo inventory | Control plane lạm quyền, eventual consistency, IAM blast radius |
-| Egress proxy / DNS policy | Hạn chế đích ra ngoài, protocol-aware outbound khi phù hợp | Domain/IP biến đổi, DoH/DoT, TLS, bypass bằng đường khác |
-| NAC / Wi-Fi controller | Onboarding thiết bị, role/zone theo identity | Không thay thế per-request authz hoặc microsegmentation |
+| Firewall/ACL engine with plugin | L3/L4 reachability, NAT, select stateful policies | Hard to parse encrypted payloads; appliance compatibility |
+| Gateway / reverse proxy | HTTP routes, rate limits, token validation, external authz | Sees only gateway-routed traffic; direct-origin bypass |
+| Service mesh / sidecar | Workload identity, service-to-service policy | Sidecar coverage, cert lifecycle, ambient/dataplane semantics |
+| CNI/eBPF/network policy | Pod/workload reachability, platform-level network identity | Kernel/CNI compatibility, statefulness, verifier/runtime debugging |
+| Application authorization | Object/order permissions, business actions | Cannot replace blocking traffic outside the app |
+| Cloud IAM/policy automation | Resource/config rights and inventory-driven updates | Control-plane over-privilege, eventual consistency, IAM blast radius |
+| Egress proxy / DNS policy | Restricting outbound targets, protocol-aware egress | Dynamic CDN IPs, DoH/DoT, TLS, alternate-path bypass |
+| NAC / Wi-Fi controller | Device onboarding, identity-based roles/zones | Does not replace per-request authz or microsegmentation |
 
-Ở một số môi trường, **native feature đã bao phủ đúng điểm thực thi**; viết plugin mới chỉ làm tăng sự phức tạp. Ở môi trường khác, cùng một policy cần nhiều PEP (edge gateway và CNI), khi đó phải bảo đảm version, semantics và quyền thực thi nhất quán.
+In some environments, **native features already cover the enforcement point**; writing plugins only adds complexity. Elsewhere, one policy spans multiple PEPs (edge gateway and CNI), demanding synchronized versions, semantics, and enforcement authority.
 
-### 8.1. Không bỏ quên đường đi và đường về
+### 8.1. Do Not Forget Forward and Return Paths
 
-Request có thể qua CDN/WAF rồi đến reverse proxy, service mesh và backend; mỗi chặng có TLS/TCP session riêng. Return path có thể khác do ECMP, policy routing, NAT hoặc VPN failover. Một control stateful ở một interface có thể **không thấy cả hai chiều**. Thiết kế kiểm soát phải mô hình hóa:
+Requests may cross CDN/WAF, reverse proxies, service meshes, and backends—each holding separate TLS/TCP sessions. Return paths can diverge via ECMP, policy routing, NAT, or VPN failover. A stateful control on one interface might **miss one direction**. Model explicitly:
 
 ~~~text
-Nguồn → [Boundary/PEP A] → NAT/VPN → [PEP B] → Proxy → Dịch vụ
-Nguồn ← [Return PEP ? ] ← NAT/VPN ← [Return path] ← Dịch vụ
+Source → [Boundary/PEP A] → NAT/VPN → [PEP B] → Proxy → Service
+Source ← [Return PEP ? ] ← NAT/VPN ← [Return path] ← Service
 ~~~
 
-Một cơ chế áp rule ở edge chưa chắc bảo vệ kết nối nội bộ giữa các pod hoặc đường direct-to-origin. Kiểm tra route, bypass và những điểm kết thúc TLS trước khi tuyên bố control bao phủ toàn bộ luồng.
+Edge rules rarely protect pod-to-pod internal connections or direct-to-origin paths. Inspect routes, bypasses, and TLS termination points before claiming full flow coverage.
 
-## 9. Threat modeling riêng cho custom control
+## 9. Threat Modeling Custom Controls Specifically
 
-Viết một kiểm soát mới nghĩa là tổ chức đồng thời đưa thêm **một thành phần được tin cậy** và **một bề mặt tấn công** vào kiến trúc.
+Building a new control introduces both **a trusted component** and **a new attack surface** into the architecture.
 
-| Nhóm rủi ro | Tình huống | Biện pháp cần thiết |
+| Risk category | Scenario | Required mitigation |
 | --- | --- | --- |
-| **Identity spoofing** | Caller tự gửi header nói mình là admin | PEP lấy principal từ xác thực tin cậy, loại header không tin |
-| **Authorization bypass** | Rule dùng match quá rộng, thiếu deny cuối | Test negative cases, least privilege, deny semantics |
-| **Parser/protocol ambiguity** | Proxy và backend diễn giải request khác nhau | Dùng parser được hỗ trợ, kiểm tra normalization/canonicalization |
-| **Policy conflict** | Nhiều rule chồng lấn, precedence không rõ | Định nghĩa thứ tự/semantics, static checks, review |
-| **Policy tampering** | Controller hoặc CI/CD có quyền sửa policy không kiểm soát | Signed/approved policy, RBAC, audit, separation of duties |
-| **Stale identity/cache** | Quyền đã thu hồi nhưng quyết định allow còn hiệu lực | TTL, invalidation, revocation test, explicit expiry |
-| **DoS/resource exhaustion** | Mỗi request gọi PDP chậm hoặc log quá nhiều | Cache đúng chỗ, quota, backpressure, bounded resource |
-| **Availability failure** | PDP/IdP/KMS down, PEP bị kẹt | Documented fail mode, HA, circuit breaker, recovery drill |
-| **Protocol bypass** | Control chỉ kiểm tra IPv4/TCP, bỏ UDP/QUIC hoặc IPv6 | Coverage matrix và default policy ở đường không hỗ trợ |
-| **Observability gap** | Không biết rule nào cho phép/deny | Decision ID, policy version, principal, reason code |
-| **Sensitive data leakage** | PDP/log lưu token, payload, địa chỉ nội bộ | Data minimization, redact, encryption, retention |
-| **Update/rollback errors** | Partial rollout tạo policy khác nhau giữa nodes | Version pin, canary, staged rollout, consistency checks |
-| **Supply chain risk** | Plugin/dependency bị xâm nhập | SBOM, dependency review, signed artifacts, update process |
+| **Identity spoofing** | Caller injects a header claiming admin identity | PEP derives principal from trusted auth; strips untrusted headers |
+| **Authorization bypass** | Overbroad matching rules, missing final deny | Negative test cases, least privilege, explicit deny semantics |
+| **Parser/protocol ambiguity** | Proxy and backend parse requests differently | Use supported parsers; test normalization/canonicalization |
+| **Policy conflict** | Overlapping rules with unclear precedence | Define ordering/semantics, static checks, reviews |
+| **Policy tampering** | Controller or CI/CD edits policies unchecked | Signed/approved policies, RBAC, audit, separation of duties |
+| **Stale identity/cache** | Revoked privileges stay cached as allow | Bounded TTLs, invalidation, revocation tests, explicit expiry |
+| **DoS/resource exhaustion** | Slow per-request PDP lookups or log floods | Targeted caching, quotas, backpressure, bounded resources |
+| **Availability failure** | PDP/IdP/KMS drops and stalls PEPs | Documented fail modes, HA, circuit breakers, recovery drills |
+| **Protocol bypass** | Control inspects IPv4/TCP only, ignoring UDP/QUIC or IPv6 | Coverage matrix and default deny on unsupported paths |
+| **Observability gap** | Unclear which rule allowed or denied | Decision IDs, policy versions, principals, reason codes |
+| **Sensitive data leakage** | PDP/logs store tokens, payloads, internal IPs | Data minimization, redaction, encryption, retention caps |
+| **Update/rollback errors** | Partial rollouts leave nodes with mismatched policies | Version pinning, canaries, staged rollouts, consistency checks |
+| **Supply chain risk** | Compromised plugin or dependency | SBOM, dependency reviews, signed artifacts, update pipelines |
 
-Không nên viết data-plane code nếu đội không đủ năng lực kiểm soát **memory/resource safety, concurrency, malformed traffic và failover**. Lỗ hổng trong custom firewall/proxy có thể tạo rủi ro lớn hơn lỗ hổng mà nó được xây để chặn.
+Never write custom data-plane code without strong capability in **memory/resource safety, concurrency, malformed traffic, and failover**. A vulnerability inside a custom firewall/proxy can introduce greater risk than what it was built to stop.
 
-## 10. Yêu cầu kỹ thuật tối thiểu cho thiết kế
+## 10. Minimum Technical Requirements for Design
 
-Trước khi phát triển, tạo một đặc tả có thể kiểm thử:
+Before building, produce a testable specification:
 
-### 10.1. Functional requirements
+### 10.1. Functional Requirements
 
-- **Decision inputs:** nguồn dữ liệu danh tính, tài sản, zone, resource và context.
-- **Decision outputs:** allow/deny/limit và reason code; nếu có route/transform phải ghi rõ.
-- **Policy semantics:** default, precedence, expiry, override, conflict và exception.
-- **Scope:** IPv4/IPv6, TCP/UDP, TLS/QUIC, east-west/north-south, management traffic.
-- **Identity verification:** client principal, workload identity, token/cert validation và replay handling nếu phù hợp.
-- **Bypass protection:** không có đường truy cập không qua PEP hoặc có PEP tương đương.
-- **Audit:** mỗi quyết định nhạy cảm phải có reference truy vết và policy version.
+- **Decision inputs:** identity, asset, zone, resource, and context data sources.
+- **Decision outputs:** allow/deny/limit plus reason codes; document any routing/transforms.
+- **Policy semantics:** defaults, precedence, expiration, overrides, conflicts, and exceptions.
+- **Scope:** IPv4/IPv6, TCP/UDP, TLS/QUIC, east–west/north–south, management traffic.
+- **Identity verification:** client principal, workload identity, token/cert checks, replay defenses if needed.
+- **Bypass protection:** no traffic paths circumvent the PEP or equivalent PEPs.
+- **Audit:** every sensitive decision logs traceable references and policy versions.
 
-### 10.2. Non-functional requirements
+### 10.2. Non-Functional Requirements
 
-| Thuộc tính | Câu hỏi bắt buộc |
+| Attribute | Mandatory question |
 | --- | --- |
-| Latency | Cho phép thêm bao nhiêu p95/p99 ở request path? |
-| Throughput | Bao nhiêu request/giây, flow/giây, packet/giây và concurrent sessions? |
-| Availability | SLA/SLO, behavior khi dependency hỏng, HA/failover ra sao? |
-| Scalability | Khi workload tăng gấp nhiều lần, PEP/PDP có scale phù hợp không? |
-| Security | Ai được thay policy, đọc log, giải mã traffic, cấp token? |
-| Correctness | Policy mới/tổ hợp rule được kiểm thử bằng những case nào? |
-| Rollback | Có quay lại bản chính sách trước nhanh và an toàn không? |
-| Upgrade | Plugin có tương thích vendor/CNI/kernel/mesh version mới không? |
-| Maintainability | Có owner/on-call, runbook, observability, dependency lifecycle không? |
-| Compliance/privacy | Thu dữ liệu nào, retention, masking và audit thế nào? |
+| Latency | How much p95/p99 overhead is tolerable on request paths? |
+| Throughput | How many req/s, flows/s, packets/s, and concurrent sessions? |
+| Availability | SLA/SLO, dependency-outage behavior, HA/failover design? |
+| Scalability | When workloads scale manifold, do PEP/PDP scale cleanly? |
+| Security | Who edits policies, reads logs, decrypts traffic, issues tokens? |
+| Correctness | Which test cases validate new policies and rule combinations? |
+| Rollback | Can prior safe policies restore quickly and safely? |
+| Upgrade | Do plugins remain compatible across vendor/CNI/kernel/mesh updates? |
+| Maintainability | Are owners/on-call, runbooks, observability, and dependency lifecycles set? |
+| Compliance/privacy | What data is collected, and how are retention, masking, and audits handled? |
 
-Đặt **ngân sách latency và resource** dựa trên baseline thực tế, không đoán. Ví dụ quyết định external authz phải có timeout rõ: nếu đợi vô hạn sẽ làm nghẽn request path; nếu cache quá lâu có thể bỏ qua thu hồi quyền.
+Set **latency and resource budgets** from measured baselines, not guesses. For instance, external authz lookups need hard timeouts: unbounded waits stall request paths while overly long caches ignore revocations.
 
-## 11. Một ví dụ policy tùy biến nhưng không tự viết firewall
+## 11. Example: Customizing Policy Without Writing a Custom Firewall
 
-Giả sử doanh nghiệp muốn chỉ cho phép **workload có identity hợp lệ và trạng thái cấp quyền còn hạn** gọi một service thanh toán. Firewall L3/L4 không biết quyền nghiệp vụ, nhưng gateway hiện tại hỗ trợ external authorization.
+Suppose an enterprise wants only **workloads with valid identities and unexpired authorization status** to call a payment service. L3/L4 firewalls lack business-privilege awareness, yet the existing gateway supports external authorization.
 
-Thiết kế có thể:
+The design can layer:
 
-1. Ở **network boundary**, security group hoặc NetworkPolicy chỉ cho phép gateway → payment-service.
-2. Ở **identity boundary**, gateway xác thực mTLS principal hoặc token theo nguồn tin cậy.
-3. Ở **application boundary**, external authz service kiểm tra quyền gọi hành động dựa trên subject/resource/action.
-4. Payment-service **vẫn** xác minh authorization theo logic nghiệp vụ cần thiết, không tin một header tự khai.
-5. Decisions được ghi theo request ID, policy version và reason code.
+1. At the **network boundary**, security groups or NetworkPolicies permit only gateway → `payment-service`.
+2. At the **identity boundary**, the gateway verifies mTLS principals or tokens from trusted issuers.
+3. At the **application boundary**, an external authz service evaluates subject/resource/action permissions.
+4. `payment-service` **still** verifies business authorization independently rather than trusting a self-asserted header.
+5. Decisions log request ID, policy version, and reason code.
 
-Ví dụ định dạng policy **khái niệm, không phải cấu hình của một nhà cung cấp cụ thể**:
+Conceptual policy format (**not configuration for any specific vendor**):
 
 ~~~yaml
 policy_id: payment-api-authorize-v1
@@ -303,307 +303,307 @@ audit:
     - sensitive_payload
 ~~~
 
-**Điểm quan trọng:** ví dụ chỉ mô tả yêu cầu. Để triển khai thật phải xác định schema do PDP hỗ trợ, phương thức xác thực principal, cách xác minh trạng thái authorization, đồng hồ đáng tin, timeout, cache và điểm enforcement. Nếu **authorization_status** do client tự gửi mà gateway không kiểm chứng, rule này **không bảo vệ được gì**.
+**Crucial point:** this only specifies intent. Real deployment requires confirming PDP schemas, principal authentication, authorization state checks, trusted clocks, timeouts, caching, and enforcement points. If `authorization_status` comes straight from a client unverified by the gateway, this rule **protects nothing**.
 
-### 11.1. Vì sao không dùng một IP allowlist thay thế?
+### 11.1. Why Not Replace This with an IP Allowlist?
 
-Workload có thể thay pod/instance/IP trong quá trình autoscaling; nhiều workload có thể dùng chung NAT hoặc gateway. IP allowlist hữu ích để **giảm reachability**, nhưng không thay thế chứng thực danh tính và quyền thực hiện một hành động nghiệp vụ. Một thiết kế đúng thường kết hợp network policy chuẩn với authentication/authorization ở tầng thích hợp.
+Workloads change pod/instance IPs during autoscaling; many workloads share NATs or gateways. IP allowlists help **shrink reachability**, yet cannot replace identity verification and business-action authorization. Sound designs pair standard network policies with authentication/authorization at the proper layer.
 
-## 12. Policy lifecycle: không chỉ viết rule, mà còn quản trị thay đổi
+## 12. Policy Lifecycle: Not Just Writing Rules, Governing Changes
 
-Một custom control phải có vòng đời từ yêu cầu đến hết hạn:
+A custom control requires a lifecycle from request through expiration:
 
 ~~~mermaid
 flowchart TD
-    A[Business owner khai báo yêu cầu] --> B[Threat model + policy spec]
-    B --> C[Review bởi security và service owner]
-    C --> D[Static validation và unit tests]
-    D --> E[Integration test với PEP/PDP thật]
+    A[Business owner states requirement] --> B[Threat model + policy spec]
+    B --> C[Security and service owner review]
+    C --> D[Static validation and unit tests]
+    D --> E[Integration test with real PEP/PDP]
     E --> F[Canary + monitoring + stop conditions]
-    F --> G{Đạt acceptance và không tác động bất thường?}
-    G -->|Không| H[Rollback và điều tra]
-    G -->|Có| I[Rollout có kiểm soát]
+    F --> G{Meets acceptance without adverse impact?}
+    G -->|No| H[Rollback and investigate]
+    G -->|Yes| I[Controlled rollout]
     I --> J[Observability, drift detection, recertification]
-    J --> K[Thay đổi / thu hồi / hết hạn exception]
+    J --> K[Modify / revoke / expire exceptions]
     K --> B
 ~~~
 
-### 12.1. Source of truth và policy delivery
+### 12.1. Source of Truth and Policy Delivery
 
-Quy tắc nên có **version**, owner, mục đích, ngày review và link đến change/ADR. Nếu phân phối policy qua API tới firewall, cloud security group hoặc mesh, phải kiểm chứng **desired state** khớp **effective state**. Không cho rằng Git commit thành công nghĩa là tất cả PEP đã nhận và áp chính sách.
+Rules need **versions**, owners, rationale, review dates, and links to changes/ADRs. When pushing policies via APIs to firewalls, security groups, or meshes, confirm **desired state** matches **effective state**. Never equate a merged Git commit with all PEPs actively enforcing it.
 
-Cần kiểm tra version skew, eventual consistency, cache stale và một số node còn bản cũ. Với policy bảo vệ dữ liệu nhạy cảm, cân nhắc giữ quyền truy cập tối thiểu khi không thể chứng minh phiên bản policy an toàn đang hoạt động.
+Check version skew, eventual consistency, stale caches, and nodes stuck on older versions. For policies guarding sensitive data, consider defaulting to minimal access whenever safe policy activation cannot be verified.
 
-### 12.2. Exception có thời hạn
+### 12.2. Time-Bounded Exceptions
 
-Một ngoại lệ tạm thời như “cho phép service X gọi endpoint Y trong lúc migration” phải có:
+A temporary waiver such as “allow service X to call endpoint Y during migration” needs:
 
-- Owner chịu trách nhiệm.
-- Lý do nghiệp vụ, nguồn/đích/chức năng chính xác.
-- Mốc hết hạn và điều kiện tự thu hồi hoặc review.
-- Bằng chứng phê duyệt và theo dõi usage.
-- Kết quả kiểm chứng sau khi gỡ exception.
+- An accountable owner.
+- Business rationale, exact source/destination/function.
+- Expiration milestone and auto-revocation or review conditions.
+- Approval evidence and usage tracking.
+- Verification results after the exception is removed.
 
-Không dùng “any-to-any trong một tuần” để giải quyết thiếu inventory, vì cách này dễ trở thành policy thường trực ngoài ý muốn.
+Never use “any-to-any for one week” to cover missing inventories—it rapidly turns into permanent unintended policy.
 
-## 13. Fail-open, fail-closed và đường phục hồi
+## 13. Fail-Open, Fail-Closed, and Recovery Paths
 
-Khi custom policy service hoặc dependency bị lỗi, phải có hành vi **được quyết định trước**, khác nhau theo loại luồng và mức rủi ro.
+When a custom policy service or dependency fails, define **pre-approved behaviors** differentiated by flow class and risk.
 
-| Boundary | Ví dụ khi PDP không phản hồi | Hành vi cần cân nhắc |
+| Boundary | Example when PDP is unresponsive | Behavior to consider |
 | --- | --- | --- |
-| Giao dịch tài chính nhạy cảm | Authorization không xác minh được | Thường từ chối hành động nhạy cảm, có cơ chế xử lý nghiệp vụ lỗi |
-| Public static content | Rate-limit decision chậm | Có thể phục vụ từ cache/giới hạn an toàn tùy yêu cầu |
-| Quản trị đặc quyền | PAM/IdP không khả dụng | Không mở quyền tự do; dùng break-glass có kiểm soát, audit và review |
-| Telemetry-only detection | Sensor/SIEM mất kết nối | Không nhất thiết chặn traffic; cảnh báo mất khả năng quan sát |
-| Emergency connectivity | Control lỗi khi đang ứng cứu | Đường quản trị tách biệt, giới hạn và có quy trình phê duyệt |
+| Sensitive financial transactions | Authorization unverifiable | Generally deny sensitive actions, handle gracefully in business logic |
+| Public static content | Rate-limit lookup slow | Can serve from cache/safe limits per requirements |
+| Privileged administration | PAM/IdP unavailable | Never open freely; use controlled, audited, reviewed break-glass |
+| Telemetry-only detection | Sensor/SIEM disconnects | Do not necessarily block traffic; alert on lost visibility |
+| Emergency connectivity | Control breaks during response | Isolated, scoped, approved administrative recovery path |
 
-**Fail-closed** có thể tăng bảo vệ dữ liệu nhưng làm giảm availability; **fail-open** duy trì dịch vụ nhưng có thể bỏ qua kiểm soát. Không dùng một chính sách fail mode chung cho mọi route, mọi service và mọi dữ liệu.
+**Fail-closed** strengthens data protection at the expense of availability; **fail-open** preserves service yet risks bypassing controls. Never apply one fail mode uniformly across all routes, services, and data.
 
-### 13.1. Các bài test thất bại cần thực hiện
+### 13.1. Failure Tests to Run
 
-- PDP timeout hoặc trả HTTP lỗi.
-- IdP/KMS/certificate service mất kết nối, certificate hết hạn.
-- Policy repository có version sai, một node chưa nhận bản mới.
-- DNS thay đổi, route/VPN failover, network partition.
-- PEP restart giữa các connection đang mở.
-- Cache có quyết định allow đã hết hiệu lực.
-- Log collector unavailable nhưng PEP vẫn đang quyết định.
-- Rollback trong lúc traffic tăng cao.
+- PDP times out or returns HTTP errors.
+- IdP/KMS/certificate service disconnects or certs expire.
+- Policy repo holds a bad version or one node misses an update.
+- DNS changes, route/VPN failover, network partitions.
+- PEP restarts mid-flight on open connections.
+- Cache holds an expired allow decision.
+- Log collector goes unavailable while PEP continues deciding.
+- Rollback under heavy traffic spikes.
 
-Kiểm tra riêng **người dùng hợp lệ**, **request không được phép**, **request không rõ danh tính**, và tác động lên hệ thống lân cận. Không diễn tập phá vỡ production ngoài phạm vi được phê duyệt.
+Test **legitimate users**, **unauthorized requests**, **unidentified requests**, and side effects on neighboring systems. Never run destructive tests in production outside approved scopes.
 
-## 14. Kiểm thử correctness, bảo mật, hiệu năng và resilience
+## 14. Testing Correctness, Security, Performance, and Resilience
 
-| Loại kiểm thử | Câu hỏi xác minh | Ví dụ acceptance |
+| Test type | Verification question | Acceptance example |
 | --- | --- | --- |
-| **Policy unit test** | Rule allow/deny/conflict hoạt động theo specification? | Principal không thuộc allowlist luôn bị deny |
-| **Identity test** | Không thể dùng header/token tự khai để lấy quyền? | Spoofed identity không được chấp nhận |
-| **Boundary bypass test** | Có đường network/host/IPv6/alternate route ngoài PEP? | Không có direct access được phép tới protected origin |
-| **State/revocation test** | Thu hồi quyền có hiệu lực trong giới hạn định trước? | Cached allow hết hạn và không tự động gia hạn |
-| **Protocol compatibility** | TCP, UDP, IPv6, HTTP/2, QUIC, TLS được xử lý đúng? | Chỉ giao thức hỗ trợ mới có đường được phê duyệt |
-| **Input robustness** | Dữ liệu thiếu/malformed xử lý như thế nào? | Không crash, không cho phép mặc định |
-| **Performance** | p95/p99 latency và throughput đạt SLO? | Theo baseline dưới tải đại diện |
-| **Load and soak** | Memory/session state có ổn định trong thời gian dài? | Không tăng memory vô hạn, có backpressure |
-| **Failure injection** | Khi PDP, IdP, KMS down, fail mode đúng? | Không tạo bypass và hành vi đã tài liệu hóa |
-| **HA/failover** | Khi một PEP/node lỗi, chính sách còn nhất quán? | Failover không làm mở đường không phép |
-| **Policy rollout** | Canary và rollback có hoạt động? | Tác động ngoài dự kiến bị phát hiện và đảo phiên |
-| **Observability** | Có thể truy ra decision cùng policy version? | Audit đủ reason code, không lộ token |
-| **Upgrade compatibility** | Vendor/mesh/CNI/kernel update có làm thay đổi semantics? | Bộ test hồi quy đi qua trước upgrade |
+| **Policy unit test** | Do allow/deny/conflict rules match specification? | Unlisted principals always denied |
+| **Identity test** | Can spoofed headers/tokens gain privilege? | Spoofed identities rejected |
+| **Boundary bypass test** | Are there network/host/IPv6/alternate paths around PEP? | Zero direct access allowed to protected origins |
+| **State/revocation test** | Do revocations take effect within defined bounds? | Cached allows expire without auto-renewal |
+| **Protocol compatibility** | Are TCP, UDP, IPv6, HTTP/2, QUIC, TLS handled safely? | Only supported protocols traverse approved paths |
+| **Input robustness** | How are missing/malformed inputs handled? | No crashes, no default permits |
+| **Performance** | Do p95/p99 latency and throughput meet SLOs? | Meets baseline under representative load |
+| **Load and soak** | Do memory/session states stay stable over time? | No unbounded memory growth; clean backpressure |
+| **Failure injection** | When PDP, IdP, KMS fail, do fail modes match design? | Zero bypasses; behavior matches docs |
+| **HA/failover** | When one PEP/node fails, does policy stay consistent? | Failover opens no unauthorized paths |
+| **Policy rollout** | Do canaries and rollbacks work cleanly? | Unexpected impacts caught and reverted |
+| **Observability** | Can decisions trace back to policy versions? | Audits show reason codes without leaking tokens |
+| **Upgrade compatibility** | Do vendor/mesh/CNI/kernel updates alter semantics? | Regression suite passes prior to upgrades |
 
-### 14.1. Không kiểm thử mỗi happy path
+### 14.1. Never Test Only the Happy Path
 
-Một điều kiện allow đúng có thể che một lỗi nghiêm trọng trong negative path. Ví dụ:
+A passing allow rule can mask fatal negative-path flaws. Example:
 
-| Nguồn | Điều kiện | Kỳ vọng |
+| Source | Condition | Expected |
 | --- | --- | --- |
-| Order-service đúng identity | Token hợp lệ, action được phép | Allow |
-| Order-service đúng identity | Token hết hạn | Deny |
-| Workload khác | Tự gửi header nói mình là order-service | Deny |
-| Anonymous client | Gọi payment API nhạy cảm | Deny |
-| Order-service đúng identity | Action chưa được cấp quyền | Deny |
-| Order-service đúng identity | PDP unavailable | Hành vi fail mode theo ADR, không tự mở quyền |
-| Source IPv6 hoặc đường direct-to-origin | Không qua PEP đã thiết kế | Không có bypass |
-| PEP đang rollback | Đang có traffic hợp lệ và không hợp lệ | Đảm bảo policy version và kiểm soát phù hợp |
+| Valid `order-service` identity | Valid token, permitted action | Allow |
+| Valid `order-service` identity | Expired token | Deny |
+| Other workload | Spoofs `order-service` header | Deny |
+| Anonymous client | Calls sensitive payment API | Deny |
+| Valid `order-service` identity | Unpermitted action | Deny |
+| Valid `order-service` identity | PDP unavailable | Fail mode per ADR, no auto-grant |
+| IPv6 source or direct-to-origin | Skips designed PEP | No bypass |
+| PEP mid-rollback | Mixed valid and invalid traffic | Policy version and controls remain intact |
 
-Đừng đánh giá custom control bằng chỉ số “đa số request trả 200”. Cần đo **true/false allow và true/false deny** theo test set có nhãn đúng, đồng thời ghi rõ cái gì nằm ngoài phạm vi.
+Never judge a custom control by “most requests return 200.” Measure **true/false allows and true/false denies** across labeled test sets, documenting what lies out of scope.
 
-## 15. Observability và điều tra sự cố
+## 15. Observability and Incident Investigation
 
-Một custom control mà không giải thích được **vì sao nó cho phép hoặc từ chối** sẽ khó vận hành và khó kiểm toán.
+A custom control unable to explain **why it allowed or denied** a request is painful to operate and audit.
 
-### 15.1. Audit fields nên có
+### 15.1. Recommended Audit Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| event_time_utc | So timeline với firewall, app, SIEM |
-| request/flow/decision ID | Liên hệ log qua các lớp |
-| verified principal | Chủ thể được xác thực bằng nguồn tin cậy |
-| resource/action | Điều được yêu cầu, đã chuẩn hóa |
-| policy ID và version | Tìm đúng rule đã áp |
-| decision/reason code | Allow/deny/limit và lý do |
-| enforcement point | Gateway/node/zone đã ra quyết định |
-| dependency health | PDP/IdP/cache có hoạt động bình thường? |
-| latency và timeout | Phân biệt deny do policy với lỗi hệ thống |
-| deployment/config version | Đối chiếu kết quả trước/sau rollout |
+| `event_time_utc` | Align timelines across firewalls, apps, SIEM |
+| `request/flow/decision ID` | Correlate logs across layers |
+| `verified principal` | Subject authenticated via trusted source |
+| `resource/action` | Normalized requested target/operation |
+| `policy ID and version` | Pinpoint exact matching rule |
+| `decision/reason code` | Allow/deny/limit and justification |
+| `enforcement point` | Gateway/node/zone making the decision |
+| `dependency health` | Were PDP/IdP/caches healthy? |
+| `latency and timeout` | Separate policy denies from system errors |
+| `deployment/config version` | Compare pre/post-rollout behavior |
 
-**Không log raw bearer token, password, private key hay full sensitive payload** chỉ để debug. Cân bằng data minimization với khả năng audit; log cần phân quyền, retention và bảo vệ integrity.
+**Never log raw bearer tokens, passwords, private keys, or full sensitive payloads** solely for debugging. Balance data minimization with auditability; protect log access, retention, and integrity.
 
-### 15.2. Chỉ số vận hành
+### 15.2. Operational Metrics
 
-- Request rate, allow/deny rates theo policy và asset role.
-- PDP/PEP latency p50/p95/p99, timeout, fallback/fail mode counters.
-- Authentication failure và policy conflict counts.
+- Request rates, allow/deny rates by policy and asset role.
+- PDP/PEP latency p50/p95/p99, timeouts, fallback/fail-mode counters.
+- Authentication failures and policy conflict counts.
 - Cache hit/miss, cache age, revocation delay.
-- Policy version distribution và drift giữa nodes/regions.
-- CPU, memory, connection/session state, packet drops nếu ở data plane.
-- Mất event/telemetry và độ trễ ingest vào SIEM.
-- Tỷ lệ test positive/negative thành công sau mỗi release.
+- Policy version distribution and drift across nodes/regions.
+- CPU, memory, connection/session states, packet drops if in the data plane.
+- Dropped telemetry events and SIEM ingest lag.
+- Positive/negative test pass rates after each release.
 
-Cần giới hạn cardinality của metrics, tránh gắn raw user IDs, tokens hay request IDs làm label trong hệ thống quan sát. Chi tiết từng quyết định nên nằm ở log/traces có bảo vệ, không phải metric label không kiểm soát.
+Cap metric cardinality—avoid putting raw user IDs, tokens, or request IDs into metric labels. Keep per-decision details in secured logs/traces rather than unbounded metric tags.
 
-## 16. Case study: có nên tự viết egress control cho workload cloud?
+## 16. Case Study: Should You Build Custom Egress Controls for Cloud Workloads?
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Doanh nghiệp vận hành vài trăm microservices trải trên nhiều cloud account, mỗi service có danh tính workload riêng. Một nhóm cần bảo vệ dữ liệu khách hàng bằng quy tắc: **workload chỉ được kết nối các external service đã phê duyệt**. Danh sách destination thay đổi theo vòng đời sản phẩm và một số đích dùng CDN với IP động.
+An enterprise runs hundreds of microservices across multiple cloud accounts, each with its own workload identity. A team must protect customer data under the rule: **workloads may connect only to approved external services**. Destination lists change with product lifecycles, and several targets sit behind CDNs with shifting IPs.
 
-Yêu cầu:
+Requirements:
 
-1. Cho phép egress có chủ đích, hạn chế kết nối không rõ owner.
-2. Policy dựa trên **workload identity/service ownership**, không chỉ static pod IP.
-3. Có audit theo asset/service và policy version.
-4. Không chặn DNS, telemetry hoặc hoạt động khôi phục hợp lệ.
-5. Có HA, canary, rollback và đáp ứng latency/throughput mục tiêu.
+1. Permit intentional egress; block connections lacking clear owners.
+2. Base policies on **workload identity/service ownership**, not static pod IPs alone.
+3. Audit by asset/service and policy version.
+4. Never block valid DNS, telemetry, or recovery operations.
+5. Support HA, canary, rollback, and latency/throughput targets.
 
-### 16.2. So sánh phương án
+### 16.2. Comparing Options
 
-| Phương án | Lợi thế | Rủi ro/giới hạn | Kết luận sơ bộ |
+| Option | Advantages | Risks/limits | Preliminary verdict |
 | --- | --- | --- | --- |
-| **A. Native cloud egress firewall/security group** | Được hỗ trợ, tích hợp quản trị, ít code tùy biến | Có thể thiếu identity/hostname semantics cần thiết; phụ thuộc nền tảng | Thử nghiệm đầu tiên |
-| **B. Egress gateway/proxy có chính sách sẵn có** | Cho phép kiểm soát theo giao thức/host, tập trung logging | Phải tránh bypass và kiểm tra DNS/CDN, TLS/QUIC, HA | Ưu tiên nếu đáp ứng yêu cầu |
-| **C. Controller sinh rule từ inventory/identity** | Tự động hóa policy lifecycle nhưng giữ native enforcement | Mapping identity→network, eventual consistency, lạm quyền control plane | Chỉ cân nhắc nếu A/B thiếu yêu cầu cụ thể |
-| **D. Tự viết eBPF packet filter hoặc proxy mới** | Khả năng kiểm soát riêng tối đa | Correctness, protocol state, kernel/runtime, security review, support rất lớn | Chỉ cân nhắc cuối cùng sau bằng chứng rõ |
+| **A. Native cloud egress firewall/security groups** | Vendor-supported, integrated governance, minimal custom code | May lack needed identity/hostname semantics; platform-bound | Test first |
+| **B. Supported egress gateway/proxy with built-in policy** | Protocol/host controls, centralized logging | Must prevent bypasses and verify DNS/CDN, TLS/QUIC, HA | Prioritize if requirements met |
+| **C. Controller generating rules from inventory/identity** | Automates policy lifecycle while keeping native enforcement | Identity→network mapping, eventual consistency, control-plane privilege risk | Consider only if A/B miss concrete needs |
+| **D. Custom eBPF packet filter or custom proxy** | Maximum bespoke control | Correctness, protocol state, kernel/runtime, security review, support overhead | Last resort after clear evidence |
 
-### 16.3. Quyết định mẫu
+### 16.3. Sample Decision
 
-Qua PoC, giả sử proxy/gateway chuẩn hỗ trợ identity và policy egress cần thiết. Nhóm chọn **B kết hợp native segmentation ở A**, không tự viết data-plane component. Chỉ phát triển **controller nhỏ nếu thực sự cần** đồng bộ ownership/inventory vào policy API được hỗ trợ; controller phải tách quyền ghi policy, có review, audit và rollback.
+After PoC, suppose a standard proxy/gateway supports the required identities and egress policies. The team picks **B combined with native segmentation in A**, writing zero data-plane components. They build only a **small controller if genuinely needed** to sync ownership/inventory into supported policy APIs—isolating write privileges, reviews, audits, and rollback.
 
-**Điều kiện xem xét lại:** khi gateway không đáp ứng yêu cầu được kiểm chứng (ví dụ protocol đặc thù cần enforcement mà các API/extension được hỗ trợ không thể xử lý), nhóm mới viết ADR riêng cho custom component, phân tích toàn bộ rủi ro, đặc biệt đối với bypass, throughput, certificate lifecycle và failover.
+**Revisit condition:** if a verified capability gap emerges (e.g., specialized protocols needing enforcement unsupported by standard APIs/extensions), draft a dedicated ADR for the custom piece analyzing bypasses, throughput, cert lifecycles, and failover.
 
-### 16.4. Acceptance tests của ví dụ
+### 16.4. Example Acceptance Tests
 
-| Test | Luồng | Kết quả mong muốn |
+| Test | Flow | Expected outcome |
 | --- | --- | --- |
-| E01 | Workload hợp lệ → external API đã phê duyệt | Cho phép, audit đúng workload identity |
-| E02 | Workload hợp lệ → destination ngoài danh mục | Từ chối theo policy |
-| E03 | Workload khác mạo danh qua header tự khai | Không cấp quyền bằng header đó |
-| E04 | Pod restart, IP đổi nhưng identity giữ nguyên | Policy vẫn áp đúng workload |
-| E05 | CDN đổi địa chỉ theo DNS | Quy tắc không dựa trên mapping stale không kiểm soát |
-| E06 | Không có proxy path hoặc IPv6/UDP flow | Không tồn tại đường bypass được phép ngoài thiết kế |
-| E07 | Gateway/PDP outage | Fail mode và phục hồi theo ADR |
-| E08 | Rollout policy mới và rollback | Không vô tình mở đích ngoài danh mục |
-| E09 | Có traffic hợp lệ cần DNS/NTP/telemetry | Không bị chặn ngoài ý định |
+| E01 | Valid workload → approved external API | Allowed, audited with exact workload identity |
+| E02 | Valid workload → unlisted destination | Denied per policy |
+| E03 | Another workload spoofing identity header | Denied; spoofed header grants no privilege |
+| E04 | Pod restarts, IP changes, identity stays same | Policy still enforces accurately on workload |
+| E05 | CDN rotates IPs via DNS | Rules do not break on stale uncontrolled mappings |
+| E06 | Non-proxy path or IPv6/UDP flow | Zero unapproved bypass paths exist |
+| E07 | Gateway/PDP outage | Fail mode and recovery follow ADR |
+| E08 | New policy rollout and rollback | Never accidentally opens unlisted targets |
+| E09 | Legitimate DNS/NTP/telemetry traffic | Not unintentionally blocked |
 
-## 17. Architecture Decision Record: ghi lại quyết định custom hay không
+## 17. Architecture Decision Record: Recording the Custom vs. Native Decision
 
-Một ADR phải thể hiện **vì sao** custom được hoặc không được chọn, không chỉ nêu tên thư viện hay công cụ.
+An ADR must show **why** customization was or was not selected, not merely list libraries or tools.
 
 ~~~markdown
-# ADR-EXAMPLE-010: Kiểm soát egress theo workload identity
+# ADR-EXAMPLE-010: Workload-Identity-Based Egress Control
 
-Trạng thái: Proposed
+Status: Proposed
 Owner: Platform Security / Network Security
-Ngày: 2026-11-28
+Date: 2026-11-28
 
-## Bối cảnh
-- Workload đa môi trường có IP thay đổi động.
-- Cần giới hạn egress theo dịch vụ có owner và đích được phê duyệt.
+## Context
+- Multi-environment workloads have dynamically shifting IPs.
+- Must restrict egress by owned services and approved targets.
 - Data boundary: workload -> external destinations.
 
-## Yêu cầu
-- Policy thực thi tại nơi mọi egress liên quan đi qua.
-- Xác định được workload identity đáng tin.
-- Default deny ở đường nhạy cảm, có ngoại lệ thời hạn rõ ràng.
-- Audit theo decision, policy version; bảo vệ thông tin nhạy cảm.
-- Có HA, policy rollback, tests về IPv4/IPv6, TCP/UDP và DNS.
+## Requirements
+- Enforce policy where all relevant egress passes.
+- Verify trustworthy workload identities.
+- Default deny on sensitive paths with time-bounded exceptions.
+- Audit decisions and policy versions; protect sensitive data.
+- HA, policy rollback, tests for IPv4/IPv6, TCP/UDP, and DNS.
 
-## Các phương án
-- A: Native cloud firewall/security group.
-- B: Gateway/proxy được hỗ trợ.
-- C: Custom controller sinh native policy.
+## Options
+- A: Native cloud firewall/security groups.
+- B: Supported gateway/proxy.
+- C: Custom controller generating native policies.
 - D: Custom eBPF/packet-filter data plane.
 
-## Quyết định đề xuất
-- Dùng A + B vì PoC đáp ứng chức năng và test.
-- Chưa phát triển D; C chỉ mở rộng khi có khoảng trống automation rõ.
+## Proposed Decision
+- Use A + B since PoC satisfied functionality and tests.
+- Do not build D; expand C only if clear automation gaps emerge.
 
 ## Trade-offs
-- Phụ thuộc gateway, DNS và identity lifecycle.
-- Có chi phí vận hành và độ trễ bổ sung.
-- Cần giám sát bypass và policy drift.
+- Depends on gateway, DNS, and identity lifecycles.
+- Adds operational cost and latency.
+- Requires bypass and policy-drift monitoring.
 
-## Kiểm chứng
-- Test E01..E09.
-- So sánh latency/throughput với baseline có cùng traffic.
-- Kiểm tra rollback, failover và mất identity provider.
+## Verification
+- Tests E01..E09.
+- Compare latency/throughput against baseline under matching traffic.
+- Test rollback, failover, and identity-provider loss.
 
-## Rà soát lại
-- Khi có workload/protocol mới, cloud region mới hoặc đổi enforcement.
-- Khi PoC chứng minh gateway không đáp ứng yêu cầu.
+## Review Triggers
+- New workloads/protocols, new cloud regions, or enforcement shifts.
+- When PoC proves gateway cannot meet verified requirements.
 ~~~
 
-Tài liệu chỉ là **mẫu**, chưa phải quyết định được phê duyệt. Nếu chọn custom thật, ADR cần có người chịu trách nhiệm bảo trì, giới hạn tác động khi lỗi và kế hoạch thoát khỏi giải pháp.
+This document is a **template**, not an approved decision. If actually building custom controls, the ADR must name maintenance owners, fault blast-radius caps, and an exit strategy.
 
-## 18. Runbook triển khai và vận hành sau khi chọn custom
+## 18. Deployment and Operations Runbook After Choosing Custom
 
-### Giai đoạn 1 — Discovery
+### Phase 1 — Discovery
 
-Phân loại tài sản/luồng, xác định boundary, route, identity và data classification. Xây **expected allow/deny matrix**, ghi rõ ngoài phạm vi và owner. Lập baseline hiệu năng, sự cố và tần suất thay policy.
+Classify assets/flows, map boundaries, routes, identities, and data sensitivity. Build an **expected allow/deny matrix**, noting out-of-scope items and owners. Baseline performance, incidents, and policy change cadence.
 
-### Giai đoạn 2 — Design
+### Phase 2 — Design
 
-Tách policy administration/decision/enforcement; xác minh dữ liệu nào có thật tại PEP; thiết kế semantics, default, exception, revocation, fail mode, audit, quyền quản trị và kế hoạch phiên bản.
+Separate policy administration/decision/enforcement; verify which facts actually reach the PEP; design semantics, defaults, exceptions, revocation, fail modes, auditing, admin privileges, and versioning.
 
-### Giai đoạn 3 — Proof of Concept
+### Phase 3 — Proof of Concept
 
-Làm PoC trong lab/staging với cả traffic hợp lệ và trái phép. Kiểm tra IPv6, UDP/QUIC, NAT, proxy path, service identity, gateway outage, policy rollback, latency và logging. Không dùng dữ liệu khách hàng thật khi không cần.
+Run a PoC in lab/staging with both legitimate and unauthorized traffic. Test IPv6, UDP/QUIC, NAT, proxy paths, service identities, gateway outages, rollbacks, latency, and logging. Avoid real customer data unless strictly required.
 
-### Giai đoạn 4 — Review và hardening
+### Phase 4 — Review and Hardening
 
-Thực hiện threat modeling, code review, dependency/security review, kiểm thử parser/input, load, resilience và HA; bảo vệ secrets, build pipeline, artifacts, admin API và signed policy deployment.
+Conduct threat modeling, code reviews, dependency/security reviews, parser/input fuzzing, load, resilience, and HA tests; lock down secrets, build pipelines, artifacts, admin APIs, and signed policy deployments.
 
-### Giai đoạn 5 — Release an toàn
+### Phase 5 — Safe Release
 
-Chạy canary trên một nhóm tài sản được chọn; giám sát deny/allow anomalies, error rate, resource pressure và log integrity; có stop conditions rõ. Tăng phạm vi theo change approval và kiểm tra lại policy effective tại mọi điểm thực thi.
+Canary on a selected asset group; watch deny/allow anomalies, error rates, resource pressure, and log integrity under explicit stop conditions. Expand waves per change approval and re-verify effective policies across every enforcement point.
 
-### Giai đoạn 6 — Vận hành lâu dài
+### Phase 6 — Long-Term Operations
 
-Cập nhật runbook, on-call, SLO, certificate/secret rotation, vulnerability patching, policy recertification, backup và restore test. Rà soát exception hết hạn và drift định kỳ; lặp lại acceptance tests mỗi khi thay dependency hoặc topology.
+Maintain runbooks, on-call, SLOs, cert/secret rotations, vulnerability patching, policy recertification, backups, and restore tests. Audit expired exceptions and drift regularly; re-run acceptance tests whenever dependencies or topologies change.
 
-### Giai đoạn 7 — Thay thế hoặc loại bỏ
+### Phase 7 — Replace or Sunset
 
-Khi vendor/native feature đáp ứng tốt hơn, lập kế hoạch migrate và sunset custom. Đo nguy cơ “hai policy engines cùng thực thi” trong giai đoạn chuyển đổi, đảm bảo không có khoảng thời gian cả hai cùng cho phép ngoài dự kiến hoặc cùng chặn dịch vụ hợp lệ.
+Once vendor/native features catch up, plan migration and sunsetting. Assess the risk of “two policy engines enforcing concurrently” during cutover so neither unexpectedly allows nor breaks valid services.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chọn eBPF/custom proxy vì công nghệ mới hấp dẫn | Chi phí kỹ thuật và rủi ro vượt nhu cầu | Xác minh gap của native feature trước |
-| Đặt PEP không nằm trên tất cả các đường liên quan | Có thể bypass bằng đường khác | DFD, traffic map, IPv6, failover và direct-origin tests |
-| Dùng source IP hoặc X-Forwarded-For như identity được chứng minh | Spoofing, NAT/shared IP, truy cập sai quyền | Xác minh identity ở trust boundary và chuẩn hóa header |
-| Mặc định mTLS đủ authorization | Workload hợp lệ vẫn có thể lạm dụng API | Resource/action-level authz và least privilege |
-| Một policy engine giữ toàn bộ quyền admin cloud | Khi bị chiếm gây blast radius lớn | Tách role, scoped permissions và approval |
-| Cache allow vô hạn | Quyền đã thu hồi vẫn còn hiệu lực | TTL, invalidation và revocation tests |
-| Fail-open trên mọi route | Outage làm toàn bộ control mất tác dụng | Quyết định fail mode theo data/risk class |
-| Fail-closed mọi luồng không có recovery plan | Một IdP outage có thể cắt toàn bộ dịch vụ | HA, dependency resilience, break-glass có kiểm soát |
-| Không quản lý policy version giữa PEP nodes | Kết quả allow/deny bất nhất | Version pin, rollout status và drift alert |
-| Lẫn control plane với data plane | Đánh giá sai coverage hoặc quyền | Sơ đồ quyết định/chuyển tiếp riêng |
-| Chỉ test allow | Lỗ hổng bypass không được phát hiện | Negative tests và malicious input cases |
-| Không test IPv6/QUIC/UDP | Đường mới không đi qua filter TCP/IPv4 | Protocol/address-family coverage matrix |
-| Log token hoặc full request body | Tạo kho dữ liệu nhạy cảm mới | Data minimization, redact và restricted audit |
-| Không có owner/on-call | Sự cố production kéo dài | Runbook, SLO, rotation và support contract |
-| Không có tiêu chí sunset | Custom tồn tại vĩnh viễn và không được vá | ADR review và migration plan |
+| Picking eBPF/custom proxy for cool tech | Engineering cost and risk exceed need | Prove native feature gaps first |
+| Placing PEP off some relevant paths | Attackers bypass via alternate routes | DFD, traffic maps, IPv6, failover, direct-origin tests |
+| Treating source IP or X-Forwarded-For as proven identity | Spoofing, NAT/shared IPs, wrong permissions | Verify identity at trust boundaries, normalize headers |
+| Assuming mTLS equals authorization | Valid workloads can still abuse APIs | Resource/action-level authz and least privilege |
+| Giving one policy engine full cloud admin | Compromise causes huge blast radius | Separate roles, scoped permissions, approvals |
+| Caching allows indefinitely | Revoked permissions stay valid | TTLs, invalidation, and revocation tests |
+| Fail-open on every route | Outage disables all protection | Set fail modes by data/risk class |
+| Fail-closed everywhere with no recovery | One IdP outage takes down everything | HA, dependency resilience, controlled break-glass |
+| Not versioning policy across PEP nodes | Inconsistent allow/deny behavior | Version pinning, rollout status, drift alerts |
+| Confusing control plane with data plane | Misjudging coverage or permissions | Separate decision and forwarding diagrams |
+| Testing only allow cases | Bypass flaws go unnoticed | Negative tests and malicious input cases |
+| Skipping IPv6/QUIC/UDP tests | Traffic skips TCP/IPv4 filters | Protocol/address-family coverage matrix |
+| Logging tokens or full request bodies | Creates new sensitive-data risk | Data minimization, redaction, restricted audits |
+| Missing owner/on-call | Production incidents drag on | Runbooks, SLOs, rotations, support contracts |
+| No sunset criteria | Custom code lingers unpatched forever | ADR reviews and migration plans |
 
-## 20. Checklist quyết định có cần custom network control
+## 20. Checklist for Deciding Whether Custom Network Controls Are Needed
 
-- [ ] Đã xác định **rủi ro nghiệp vụ, tài sản, data classification và trust boundary**.
-- [ ] Đã viết chính sách bằng ngôn ngữ **ai – làm gì – với tài nguyên nào – điều kiện nào**.
-- [ ] Đã xác minh PEP cần xử lý L3/L4, identity, L7 action hay dữ liệu.
-- [ ] Đã kiểm tra cấu hình chuẩn, IAM/application authz, native cloud/CNI, policy-as-code và plugin được hỗ trợ.
-- [ ] Có **bằng chứng capability gap**, không dựa trên cảm giác công cụ hiện tại bất tiện.
-- [ ] Đã phân biệt custom policy, controller, plugin và tự viết data-plane enforcement.
-- [ ] Đã so chi phí dài hạn, support, performance, license/vendor constraints và chi phí chuyển đổi.
-- [ ] Đã vẽ forward, return, failover paths cùng NAT, proxy, TLS, VPN, IPv4/IPv6 và UDP/QUIC liên quan.
-- [ ] Identity và policy inputs được xác minh từ nguồn tin cậy, không dựa vào header tự khai.
-- [ ] Đã mô tả PAP/PDP/PEP, policy precedence, default, expiry và quyền đổi policy.
-- [ ] Đã threat-model spoofing, bypass, parser ambiguity, privilege escalation, stale cache, DoS và supply chain.
-- [ ] Đã có fail-open/fail-closed theo mức rủi ro, HA, rollback và emergency recovery.
-- [ ] Đã xác định SLO và đo latency p95/p99, throughput, resource budgets theo baseline.
-- [ ] Có positive, negative, revocation, protocol, outage và failover acceptance tests.
-- [ ] Có canary, stop conditions, change control, policy version, audit và telemetry coverage.
-- [ ] Có owner/on-call, code/security review, CI/CD, dependency updates và kế hoạch giữ bí mật.
-- [ ] Có ADR ghi lựa chọn, phương án bị loại, trade-offs, rủi ro còn lại và ngày review.
-- [ ] Có tiêu chí khi nào **quay lại native control hoặc sunset** giải pháp tùy biến.
+- [ ] Defined **business risks, assets, data classifications, and trust boundaries**.
+- [ ] Written policies in **who – does what – on which resource – under what conditions**.
+- [ ] Confirmed whether PEPs must handle L3/L4, identity, L7 actions, or payloads.
+- [ ] Checked standard configs, IAM/app authz, native cloud/CNI, policy-as-code, and supported plugins.
+- [ ] Possess **proven capability-gap evidence**, not just frustration with existing tools.
+- [ ] Distinguished custom policies, controllers, plugins, and writing data-plane enforcement.
+- [ ] Compared long-term costs, support, performance, license/vendor limits, and migration costs.
+- [ ] Mapped forward, return, and failover paths across NAT, proxies, TLS, VPNs, IPv4/IPv6, and UDP/QUIC.
+- [ ] Verified identities and policy inputs from trusted sources, never self-asserted headers.
+- [ ] Documented PAP/PDP/PEP, policy precedence, defaults, expiration, and change rights.
+- [ ] Threat-modeled spoofing, bypasses, parser ambiguity, privilege escalation, stale caches, DoS, and supply chain.
+- [ ] Defined risk-tiered fail-open/fail-closed behavior, HA, rollback, and emergency recovery.
+- [ ] Set SLOs and measured p95/p99 latency, throughput, and resource budgets against baselines.
+- [ ] Prepared positive, negative, revocation, protocol, outage, and failover acceptance tests.
+- [ ] Established canary, stop conditions, change control, policy versioning, auditing, and telemetry coverage.
+- [ ] Assigned owners/on-call, code/security reviews, CI/CD, dependency updates, and secret-management plans.
+- [ ] Written an ADR recording choices, rejected options, trade-offs, residual risks, and review dates.
+- [ ] Defined criteria for **returning to native controls or sunsetting** the custom solution.
 
-**Kết luận:** chỉ nên xây **custom network control** khi đã xác định rõ trust boundary và một khoảng trống bảo vệ có ý nghĩa mà cấu hình hoặc thành phần được hỗ trợ không giải quyết được, đồng thời có đủ năng lực kiểm thử, vận hành và khôi phục an toàn. Phương án tốt thường là **dùng enforcement đã được hỗ trợ với policy và tích hợp tối thiểu cần thiết**, thay vì tạo một data plane mới. Quyết định kiến trúc cần được chứng minh bằng test, audit và đo rủi ro thực, không bằng số lượng mã nguồn hoặc độ phức tạp công nghệ.
+**Conclusion:** build a **custom network control** only when trust boundaries are clear, a meaningful security gap exists that standard configurations or supported components cannot close, and the team can safely test, operate, and recover it. Often the strongest answer is **supported enforcement paired with minimal custom policies or integrations**, rather than inventing a new data plane. Architectural choices must be proven through testing, audits, and measured risk—not lines of code or technical complexity.

@@ -1,239 +1,239 @@
 # Notify owner
 
-## Bối cảnh
+## Context
 
-Khi giám sát phát hiện một tài sản bị phơi lộ, cấu hình sai, có dấu hiệu xâm nhập hoặc tạo đường tấn công mới, đội bảo mật cần thông báo cho người có khả năng đánh giá và khắc phục tài sản đó. Nếu cảnh báo chỉ nằm trong hàng đợi của SOC hoặc nhóm bảo mật, rủi ro có thể tiếp tục tồn tại vì nhóm nhận thông tin không có quyền thay đổi hệ thống.
+When monitoring detects an exposed asset, misconfiguration, signs of compromise, or a new attack path, the security team must notify someone capable of evaluating and remediating that asset. If alerts sit solely inside a SOC or security queue, risk can persist because the team receiving the alert lacks permission to modify the system.
 
-Notify owner là hoạt động xác định đúng chủ sở hữu và gửi thông tin sự cố hoặc phát hiện tới họ qua kênh phù hợp, với mức khẩn cấp, bằng chứng và hành động cần thiết. Chủ sở hữu tài sản thường hiểu mục đích vận hành và có quyền điều phối nhóm kỹ thuật. Trong một số tình huống, cần thông báo thêm cho chủ dịch vụ, chủ dữ liệu, quản trị danh tính, đội cloud, nhà cung cấp hoặc người chỉ huy sự cố.
+Notifying the owner is the activity of identifying the right accountable party and delivering incident or finding details to them via an appropriate channel, with the right urgency, evidence, and required actions. Asset owners typically understand operational intent and hold authority to coordinate engineering teams. In some situations, notifications must also reach service owners, data owners, identity administrators, cloud teams, vendors, or the incident commander.
 
-Thông báo đúng người và đúng thời điểm giúp rút ngắn thời gian xác nhận, giảm phơi lộ và tạo trách nhiệm xử lý rõ ràng. Nội dung phải đủ cụ thể để người nhận hành động, đồng thời bảo vệ dữ liệu nhạy cảm và tránh đưa ra kết luận chưa có bằng chứng. Việc thông báo là một phần của quy trình ứng phó; gửi thông báo không đồng nghĩa sự cố đã được xử lý.
+Notifying the right person at the right time shortens confirmation time, reduces exposure, and establishes clear ownership for remediation. Messages must be specific enough for recipients to act while protecting sensitive data and avoiding unproven conclusions. Notification is one step in the response workflow; sending a notice does not mean an incident is resolved.
 
-## Kết quả cần đạt
+## Target outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định chủ sở hữu tài sản và các bên liên quan theo loại sự cố.
-- Chuẩn bị thông báo có ngữ cảnh, mức độ khẩn cấp, bằng chứng và yêu cầu hành động.
-- Chọn kênh liên lạc an toàn, ghi nhận xác nhận và duy trì cập nhật.
-- Nâng cấp khi chủ sở hữu không phản hồi hoặc không có quyền xử lý.
-- Quản lý trường hợp thiếu chủ sở hữu, nhiều nhóm cùng chịu trách nhiệm hoặc có nhà cung cấp tham gia.
+- Identify asset owners and stakeholders by incident type.
+- Prepare notifications containing context, urgency, evidence, and action requests.
+- Select secure communication channels, log acknowledgments, and maintain updates.
+- Escalate when owners fail to respond or lack authority to remediate.
+- Handle cases with missing ownership, multi-team shared responsibility, or vendor involvement.
 
-## 1. Ai là owner cần được thông báo?
+## 1. Who is the owner to notify?
 
-Từ “owner” có thể chỉ nhiều vai trò khác nhau. Trước khi gửi thông báo, xác định ai chịu trách nhiệm cho quyết định và ai có thể thực hiện thay đổi.
+The word "owner" can refer to multiple distinct roles. Before sending a notification, determine who holds decision authority and who can execute changes.
 
-| Vai trò | Trách nhiệm thường gặp | Khi nào cần liên hệ |
+| Role | Common responsibilities | When to contact |
 |---|---|---|
-| Chủ sở hữu tài sản | Chịu trách nhiệm về vòng đời và mức chấp nhận rủi ro của tài sản | Tài sản không có inventory chính xác, bị phơi lộ hoặc cần ngừng dịch vụ |
-| Chủ sở hữu dịch vụ | Điều phối vận hành, tính sẵn sàng và thay đổi của dịch vụ | Sự cố ảnh hưởng người dùng, API hoặc quy trình kinh doanh |
-| Chủ sở hữu ứng dụng / kỹ thuật | Điều tra mã, cấu hình và triển khai bản sửa | Lỗ hổng ứng dụng, secret lộ, cấu hình sai hoặc hành vi bất thường |
-| Chủ sở hữu dữ liệu | Đánh giá loại dữ liệu, phạm vi và nghĩa vụ bảo vệ | Có khả năng truy cập, sửa đổi hoặc rò rỉ dữ liệu |
-| Quản trị danh tính / cloud / mạng | Thu hồi quyền, cô lập workload hoặc thay đổi chính sách nền tảng | Tài khoản bị xâm phạm, quyền quá rộng, rule mạng hoặc cấu hình cloud bất thường |
-| Incident commander | Điều phối mục tiêu, thứ tự ưu tiên và quyết định ứng phó | Sự cố nghiêm trọng hoặc nhiều nhóm cùng tham gia |
-| Nhà cung cấp / đối tác | Điều tra thành phần do họ vận hành theo hợp đồng | Điểm yếu hoặc sự cố nằm trong dịch vụ bên ngoài |
+| Asset owner | Accountable for asset lifecycle and risk acceptance | Asset lacks accurate inventory, is exposed, or needs decommissioning |
+| Service owner | Coordinates operations, availability, and service changes | Incident impacts users, APIs, or business workflows |
+| Application / technical owner | Investigates code, configuration, and deploys fixes | Application flaws, exposed secrets, misconfigurations, or anomalous behavior |
+| Data owner | Assesses data type, scope, and protection obligations | Potential data access, modification, or exfiltration |
+| Identity / cloud / network admin | Revokes permissions, isolates workloads, or changes platform policies | Compromised accounts, overly broad permissions, anomalous network rules or cloud configs |
+| Incident commander | Coordinates objectives, priorities, and response decisions | Severe incidents or multi-team involvement |
+| Vendor / partner | Investigates components they operate under contract | Weakness or incident lies within an external service |
 
-Một cá nhân có thể giữ nhiều vai trò, nhưng không nên giả định điều đó. CMDB, asset inventory, service catalog, hệ thống quản lý cloud và hồ sơ thay đổi là nguồn để tìm owner. Kiểm tra ngày cập nhật và độ tin cậy của thông tin liên hệ trước khi dùng.
+One individual may hold multiple roles, but never assume that. CMDB, asset inventory, service catalogs, cloud management systems, and change records are sources for locating owners. Verify update dates and contact reliability before use.
 
-## 2. Xác định thời điểm và mức khẩn cấp
+## 2. Determining timing and urgency
 
-Không phải mọi phát hiện đều cần gửi thông báo khẩn cấp. Hãy dựa trên mức độ ảnh hưởng, độ tin cậy, khả năng khai thác, mức phơi lộ và thời gian rủi ro có thể tiếp tục tồn tại.
+Not every finding warrants an emergency page. Base decisions on impact, confidence level, exploitability, exposure level, and how long risk may persist.
 
-Thông báo ngay qua kênh trực khi có dấu hiệu xâm nhập đang diễn ra, tài khoản đặc quyền bị chiếm dụng, dữ liệu trọng yếu có nguy cơ bị truy cập, dịch vụ quản trị công khai bất thường hoặc một điểm yếu có thể gây tác động lớn trong thời gian ngắn. Với phát hiện đã xác minh nhưng chưa có dấu hiệu khai thác, dùng quy trình cảnh báo và SLA tương ứng. Với dữ liệu chưa chắc chắn, nêu rõ mức tin cậy và yêu cầu owner hỗ trợ xác minh.
+Notify immediately via on-call channels when there are signs of ongoing compromise, privileged account takeover, critical data at risk of access, unexpectedly public admin services, or weaknesses capable of causing major harm quickly. For verified findings without exploitation signs, use standard alerting and corresponding SLAs. For uncertain data, clearly state confidence level and ask the owner to help verify.
 
-Quy tắc ưu tiên phải được định nghĩa trong playbook. Ví dụ, P1 có thể yêu cầu gọi người trực và gửi thông báo bằng kênh sự cố; P2 yêu cầu xác nhận trong ca làm việc; P3 được giao qua hệ thống ticket với hạn xử lý; P4 có thể nằm trong báo cáo định kỳ. Mốc cụ thể cần khớp với năng lực trực và cam kết nội bộ.
+Prioritization rules must be defined in playbooks. For example, P1 may require paging on-call personnel and messaging via the incident channel; P2 requires acknowledgment within the shift; P3 is assigned via ticketing with a due date; P4 may sit in periodic reports. Concrete milestones must align with on-call capacity and internal commitments.
 
-Nếu bằng chứng cho thấy có sự cố đang diễn ra, thông báo cho owner song song với việc kích hoạt quy trình ứng phó. Không chờ hoàn tất toàn bộ phân tích nguyên nhân mới cảnh báo người có thể giúp giảm thiểu. Hãy tách rõ điều đã xác nhận, điều đang nghi ngờ và thông tin còn thiếu.
+If evidence points to an active incident, notify the owner in parallel with activating the response workflow. Do not wait to finish full root cause analysis before alerting someone who can help mitigate. Clearly separate confirmed facts, suspected issues, and missing details.
 
-## 3. Chuẩn bị nội dung thông báo
+## 3. Preparing notification content
 
-Một thông báo có thể hành động cần trả lời các câu hỏi: điều gì đã xảy ra, tài sản nào liên quan, vì sao cần quan tâm, owner cần làm gì, khi nào cần phản hồi và nơi xem bằng chứng.
+An actionable notification must answer: what happened, which asset is involved, why it matters, what the owner needs to do, when a response is due, and where to view evidence.
 
-Thông tin nên có:
+Information to include:
 
-1. Mã cảnh báo hoặc sự cố và mức ưu tiên hiện tại.
-2. Tên tài sản, hostname, resource ID, ứng dụng hoặc dịch vụ bị ảnh hưởng.
-3. Thời điểm phát hiện, khoảng thời gian quan sát và nguồn dữ liệu.
-4. Mô tả ngắn về điều đã xác nhận, cùng mức độ tin cậy.
-5. Tác động tiềm tàng hoặc dấu hiệu ảnh hưởng đã quan sát.
-6. Hành động đầu tiên cần owner thực hiện hoặc điều phối.
-7. Thời hạn xác nhận và thời điểm cập nhật tiếp theo.
-8. Đầu mối của đội bảo mật hoặc incident commander.
-9. Liên kết tới ticket hoặc kho bằng chứng có phân quyền.
+1. Alert or incident ID and current priority.
+2. Affected asset name, hostname, resource ID, application, or service.
+3. Detection timestamp, observation window, and data source.
+4. Brief description of confirmed facts along with confidence level.
+5. Potential impact or observed impact indicators.
+6. First action the owner needs to perform or coordinate.
+7. Acknowledgment deadline and next update time.
+8. Security team or incident commander contact point.
+9. Link to the ticket or access-controlled evidence store.
 
-Đề xuất hành động phải cụ thể. Ví dụ: “xác nhận tiến trình thuộc dịch vụ nào và giới hạn truy cập từ Internet trong khi điều tra” hữu ích hơn “kiểm tra máy chủ”. Nếu cần cô lập hoặc thay đổi có thể ảnh hưởng tính sẵn sàng, hãy nêu rõ rủi ro và người có quyền quyết định. Trong sự cố khẩn cấp, playbook có thể cho phép hành động bảo vệ trước rồi thông báo ngay sau đó.
+Action requests must be specific. For example, "confirm which service owns the process and restrict Internet access while investigating" is more helpful than "check server." If isolation or changes may impact availability, clearly state the risk and decision authority. In emergencies, playbooks may permit protective action first followed immediately by notification.
 
-Không đưa mật khẩu, token, khóa riêng, mã khôi phục, dữ liệu cá nhân không cần thiết hoặc toàn bộ log nhạy cảm vào email hay kênh chat rộng. Dùng kho bằng chứng có kiểm soát truy cập và chia sẻ đúng phạm vi. Không gắn nhãn “đã bị xâm nhập” khi mới chỉ có cảnh báo chưa xác minh.
+Never put passwords, tokens, private keys, recovery codes, unnecessary personal data, or full sensitive logs into emails or broad chat channels. Use an access-controlled evidence store and share strictly within scope. Do not label an unverified alert as "compromised."
 
-## 4. Chọn kênh liên lạc
+## 4. Choosing communication channels
 
-Chọn kênh theo mức khẩn cấp, độ nhạy cảm và khả năng xác nhận người nhận:
+Select channels based on urgency, sensitivity, and recipient acknowledgment capability:
 
-- Kênh trực hoặc số điện thoại đã đăng ký cho sự cố P1/P2 cần phản hồi nhanh.
-- Hệ thống ticket hoặc incident management để lưu trạng thái, owner, thời hạn và lịch sử.
-- Email hoặc chat nội bộ cho thông báo có mức khẩn cấp thấp hơn, theo chính sách phân loại thông tin.
-- Kênh nhà cung cấp đã được phê duyệt khi sự cố liên quan dịch vụ bên ngoài.
+- On-call channels or registered phone numbers for P1/P2 incidents requiring rapid response.
+- Ticketing or incident management systems to track status, owner, deadlines, and history.
+- Internal email or chat for lower-urgency notices, per data classification policy.
+- Approved vendor channels when incidents involve external services.
 
-Với sự cố nhạy cảm, không dùng địa chỉ liên hệ lấy từ một nguồn không xác minh hoặc số điện thoại được cung cấp trong chính thông báo đáng ngờ. Đối chiếu danh bạ nội bộ hoặc quy trình gọi lại đã biết. Nếu nghi ngờ tài khoản email hoặc chat của owner bị chiếm, dùng kênh độc lập theo playbook.
+For sensitive incidents, never use contact addresses pulled from unverified sources or phone numbers provided inside the suspicious message itself. Cross-check internal directories or known callback procedures. If an owner's email or chat account is suspected compromised, use an independent channel per playbook.
 
-Kênh gửi phải hỗ trợ ghi nhận thời điểm gửi, người nhận, trạng thái giao nhận và phản hồi. Nếu hệ thống ticket không gửi thông báo trực tiếp, cần có bước xác nhận riêng để bảo đảm người nhận thực sự biết về việc được giao.
+Delivery channels must support recording send time, recipient, delivery status, and response. If a ticketing system does not push direct notifications, perform a separate confirmation step to ensure the recipient actually sees the assignment.
 
-## 5. Luồng thông báo và xác nhận
+## 5. Notification and acknowledgment flow
 
-Một quy trình chuẩn có thể gồm:
+A standard workflow may include:
 
-1. **Xác định tài sản:** đối chiếu hostname, resource ID, ứng dụng và môi trường.
-2. **Tra cứu owner:** kiểm tra inventory, service catalog và lịch sử thay đổi.
-3. **Xác định người nhận:** chọn owner chính, nhóm thực thi và bên liên quan cần thiết.
-4. **Đánh giá khẩn cấp:** áp dụng mức ưu tiên và điều kiện kích hoạt thông báo trực tiếp.
-5. **Soạn thông báo:** nêu sự kiện, bằng chứng, tác động, yêu cầu và hạn phản hồi.
-6. **Gửi và xác nhận:** dùng kênh phù hợp, ghi nhận thời điểm và phản hồi.
-7. **Điều phối hành động:** gắn ticket, cập nhật trạng thái và hỗ trợ owner giảm thiểu.
-8. **Cập nhật và đóng:** thông báo kết quả, xác minh khắc phục và lưu lịch sử.
+1. **Identify asset:** cross-check hostname, resource ID, application, and environment.
+2. **Look up owner:** check inventory, service catalog, and change history.
+3. **Determine recipients:** choose primary owner, execution team, and necessary stakeholders.
+4. **Assess urgency:** apply priority level and direct-page triggers.
+5. **Draft message:** state event, evidence, impact, request, and response deadline.
+6. **Send and confirm:** use appropriate channel, log timestamp and reply.
+7. **Coordinate action:** link ticket, update status, and support owner mitigation.
+8. **Update and close:** communicate outcome, verify remediation, and save history.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện cảnh báo hoặc sự cố] --> B[Xác minh tài sản và mức ưu tiên]
-    B --> C[Tra cứu owner và bên liên quan]
-    C --> D{Owner và kênh liên hệ hợp lệ?}
-    D -- Có --> E[Soạn thông báo có bằng chứng và yêu cầu]
-    D -- Không --> F[Tìm owner thay thế và kích hoạt escalation]
+    A[Detect alert or incident] --> B[Verify asset and priority]
+    B --> C[Look up owner and stakeholders]
+    C --> D{Valid owner and contact channel?}
+    D -- Yes --> E[Draft notice with evidence and requests]
+    D -- No --> F[Find backup owner and trigger escalation]
     F --> E
-    E --> G[Gửi qua kênh phù hợp]
-    G --> H{Đã xác nhận tiếp nhận?}
-    H -- Không --> I[Nhắc và nâng cấp theo playbook]
+    E --> G[Send via appropriate channel]
+    G --> H{Receipt acknowledged?}
+    H -- No --> I[Remind and escalate per playbook]
     I --> F
-    H -- Có --> J[Phối hợp giảm thiểu và điều tra]
-    J --> K[Cập nhật owner, xác minh và đóng]
+    H -- Yes --> J[Coordinate mitigation and investigation]
+    J --> K[Update owner, verify, and close]
 ```
 
-## 6. Mẫu thông báo
+## 6. Notification template
 
-Mẫu dưới đây dùng cho một phát hiện bảo mật đã được xác minh. Điều chỉnh trường thông tin theo mức phân loại và playbook của tổ chức.
+The template below applies to a verified security finding. Adjust fields to match organizational classification and playbooks.
 
-**Tiêu đề:** `[P2] Cần xác nhận và xử lý: dịch vụ quản trị công khai trên <tài sản>`
+**Subject:** `[P2] Action and confirmation needed: public admin service on <asset>`
 
-**Mã:** `<alert/incident ID>`  
-**Tài sản:** `<hostname / resource ID / môi trường>`  
-**Phát hiện:** `<mô tả ngắn, điều đã xác nhận>`  
-**Thời điểm:** `<thời điểm phát hiện và lần xác minh gần nhất>`  
-**Bằng chứng:** `<liên kết tới ticket hoặc kho bằng chứng có kiểm soát truy cập>`
+**ID:** `<alert/incident ID>`  
+**Asset:** `<hostname / resource ID / environment>`  
+**Finding:** `<brief description, confirmed facts>`  
+**Time:** `<detection time and latest verification>`  
+**Evidence:** `<link to ticket or access-controlled evidence store>`
 
-**Tác động:** Dịch vụ quản trị hiện có thể truy cập từ `<phạm vi đã xác minh>`. Nếu không được giới hạn, điểm truy cập này có thể làm tăng nguy cơ truy cập trái phép vào `<tài sản hoặc chức năng liên quan>`.
+**Impact:** The administrative service is currently reachable from `<verified scope>`. If left unrestricted, this access point can increase the risk of unauthorized access to `<related asset or function>`.
 
-**Đề nghị owner:**
+**Requested from owner:**
 
-1. Xác nhận dịch vụ và chủ sở hữu kỹ thuật.
-2. Kiểm tra thay đổi gần đây và xác minh có hoạt động hợp lệ hay không.
-3. Phối hợp giới hạn truy cập hoặc áp dụng biện pháp giảm thiểu đã được phê duyệt.
-4. Cập nhật trạng thái và thời gian dự kiến khắc phục trong ticket.
+1. Confirm the service and technical owner.
+2. Check recent changes and verify whether legitimate activity is expected.
+3. Coordinate restricting access or applying approved mitigations.
+4. Update status and estimated remediation time in the ticket.
 
-**Hạn xác nhận:** `<thời hạn theo mức ưu tiên>`  
-**Đầu mối bảo mật:** `<nhóm / người trực theo danh bạ nội bộ>`  
-**Cập nhật tiếp theo:** `<thời điểm dự kiến>`
+**Acknowledgment deadline:** `<SLA by priority>`  
+**Security contact:** `<team / on-call per internal directory>`  
+**Next update:** `<expected timestamp>`
 
-Nếu thông tin mới cho thấy phát hiện sai hoặc có tác động khác dự kiến, hãy phản hồi trong ticket kèm bằng chứng để nhóm bảo mật cập nhật đánh giá.
+If new information shows a false positive or different impact than expected, reply in the ticket with evidence so security can update its assessment.
 
-## 7. Xử lý khi owner không phản hồi
+## 7. Handling unresponsive owners
 
-Không coi việc gửi email hoặc tạo ticket là đã hoàn thành trách nhiệm thông báo. Cần có trạng thái xác nhận. Nếu không nhận phản hồi trong thời hạn:
+Do not treat sending an email or opening a ticket as fulfilling notification responsibility. Explicit acknowledgment status is required. If no response arrives by the deadline:
 
-- Gửi nhắc qua kênh đã đăng ký và kiểm tra trạng thái giao nhận.
-- Liên hệ người trực hoặc owner thay thế trong service catalog.
-- Nâng cấp tới quản lý dịch vụ hoặc incident commander theo mức ưu tiên.
-- Nếu rủi ro đang diễn ra, tiếp tục biện pháp bảo vệ được playbook cho phép trong khi tìm người có quyền quyết định.
-- Ghi lại thời điểm, kênh, người liên hệ và kết quả từng lần thử.
+- Send reminders via registered channels and check delivery status.
+- Contact on-call personnel or backup owners in the service catalog.
+- Escalate to service management or the incident commander per priority.
+- If risk is ongoing, continue playbook-authorized protective measures while locating decision authorities.
+- Log timestamp, channel, contacted person, and result of every attempt.
 
-Không gửi thông tin nhạy cảm tới danh sách rộng chỉ để tăng khả năng có người trả lời. Mở rộng người nhận theo vai trò và nguyên tắc cần biết. Nếu không tìm được owner, ghi nhận đây là khoảng trống quản trị tài sản và giao một nhóm có trách nhiệm xác định người chịu trách nhiệm cuối cùng.
+Do not send sensitive details to wide mailing lists just to get a faster reply. Expand recipients strictly by role and need-to-know. If no owner can be found, log this as an asset governance gap and task a team with assigning ultimate ownership.
 
-## 8. Nhiều owner và dịch vụ của nhà cung cấp
+## 8. Multiple owners and vendor services
 
-Một phát hiện có thể liên quan tới nhiều bên. Ví dụ, ứng dụng do một nhóm phát triển sở hữu nhưng chạy trên cloud do nhóm nền tảng vận hành, còn dữ liệu thuộc một đơn vị kinh doanh. Hãy phân tách trách nhiệm:
+A finding can involve multiple parties. For example, an application is owned by a dev team, runs on cloud operated by a platform team, while data belongs to a business unit. Separate responsibilities:
 
-- Owner dịch vụ quyết định tác động tới người dùng và lịch thay đổi.
-- Nhóm nền tảng thực hiện thay đổi hạ tầng hoặc mạng.
-- Nhóm ứng dụng sửa mã và cấu hình.
-- Owner dữ liệu đánh giá phạm vi dữ liệu và nghĩa vụ thông báo theo quy trình nội bộ.
-- Đội bảo mật duy trì đánh giá rủi ro, bằng chứng và điều phối ứng phó.
+- Service owner decides user impact and change schedules.
+- Platform team executes infrastructure or network changes.
+- Application team fixes code and configuration.
+- Data owner assesses data scope and notification obligations per internal process.
+- Security team maintains risk assessment, evidence, and response coordination.
 
-Với nhà cung cấp, dùng đầu mối và quy trình hỗ trợ đã được phê duyệt trong hợp đồng. Chỉ chia sẻ thông tin tối thiểu cần thiết, tránh gửi dữ liệu khách hàng hoặc bí mật nội bộ khi chưa có kênh phù hợp. Ghi lại mã ticket nhà cung cấp, thời điểm phản hồi, cam kết xử lý và phụ thuộc của tổ chức.
+For vendors, use contractually approved contacts and support processes. Share only the minimum needed information, avoiding customer data or internal secrets without proper channels. Record vendor ticket ID, response time, remediation commitments, and organizational dependencies.
 
-Nếu có khả năng ảnh hưởng tới dữ liệu cá nhân, nghĩa vụ pháp lý hoặc khách hàng, chuyển thông tin tới các vai trò pháp chế, quyền riêng tư và truyền thông theo playbook. Nhân viên kỹ thuật không tự suy đoán nghĩa vụ hoặc tự gửi thông báo ra bên ngoài khi chưa có người được ủy quyền.
+If personal data, legal obligations, or customers may be affected, escalate to legal, privacy, and communications roles per playbook. Technical staff must not speculate on obligations or send external notices without authorized approval.
 
-## 9. Cập nhật trong suốt quá trình xử lý
+## 9. Updates throughout handling
 
-Thông báo ban đầu chỉ là điểm bắt đầu. Owner cần biết khi mức ưu tiên thay đổi, phạm vi ảnh hưởng mở rộng, có bằng chứng mới, biện pháp giảm thiểu thất bại hoặc thời hạn khắc phục thay đổi.
+Initial notification is only the starting point. Owners need updates when priority shifts, impact scope widens, new evidence emerges, mitigations fail, or remediation deadlines change.
 
-Mỗi bản cập nhật nên nêu:
+Each update should state:
 
-- Thay đổi kể từ lần cập nhật trước.
-- Bằng chứng mới và mức độ tin cậy.
-- Trạng thái hiện tại: đang điều tra, đã giảm thiểu, đang khắc phục hay đã xác minh.
-- Quyết định hoặc hỗ trợ cần từ owner.
-- Thời điểm cập nhật tiếp theo.
+- Changes since the previous update.
+- New evidence and confidence level.
+- Current status: investigating, mitigated, remediating, or verified.
+- Decisions or support needed from the owner.
+- Next update timestamp.
 
-Tránh gửi nhiều thông báo không có thông tin mới. Với sự cố kéo dài, thống nhất nhịp cập nhật theo mức độ nghiêm trọng và chỉ định một đầu mối phát ngôn trong nhóm ứng phó. Lưu toàn bộ cập nhật trong hệ thống quản lý sự cố để các ca trực tiếp theo có thể tiếp tục công việc.
+Avoid sending noisy updates containing no new information. For prolonged incidents, agree on update cadence by severity and designate a single communications point within the response team. Store all updates in the incident management system so incoming shifts can pick up smoothly.
 
-## 10. Xác minh kết quả và đóng thông báo
+## 10. Verifying results and closing notifications
 
-Owner phản hồi “đã xử lý” chưa đủ để đóng phát hiện. Nhóm bảo mật cần kiểm tra bằng chứng phù hợp: quét lại, kiểm tra cấu hình, xác nhận cổng đã đóng, xác nhận token đã thu hồi, xác minh bản vá hoặc xem log sau thay đổi. Nếu phát hiện là sự cố, cần thêm tiêu chí đóng theo quy trình ứng phó như phạm vi đã được xác định, quyền truy cập bị kiểm soát và hoạt động giám sát tăng cường đã được thiết lập.
+An owner replying "fixed" is not enough to close a finding. Security must check appropriate evidence: rescan, inspect configuration, verify ports are closed, verify tokens are revoked, verify patches, or inspect post-change logs. If the finding was an incident, additional closure criteria apply per response procedures—such as defined scope, controlled access, and heightened monitoring established.
 
-Khi đóng, gửi cập nhật cho owner và các bên liên quan đã tham gia. Ghi lý do đóng, bằng chứng xác minh, hành động còn lại, ngoại lệ nếu có và người chấp nhận rủi ro. Nếu phát hiện chưa được xử lý hoàn toàn nhưng được chấp nhận có thời hạn, trạng thái phải thể hiện rõ trách nhiệm, biện pháp bù đắp và ngày xem xét lại.
+Upon closure, send an update to the owner and participating stakeholders. Record closure reason, verification evidence, remaining actions, exceptions if any, and risk acceptor. If a finding is not fully resolved yet time-bound accepted, status must clearly show accountability, compensating controls, and review date.
 
-## 11. Chỉ số vận hành
+## 11. Operational metrics
 
-Theo dõi các chỉ số sau để đánh giá chất lượng thông báo:
+Track these metrics to evaluate notification quality:
 
-- Thời gian từ phát hiện đến khi xác định được owner.
-- Thời gian từ gửi thông báo đến khi owner xác nhận.
-- Tỷ lệ thông báo gửi đúng owner ngay lần đầu.
-- Tỷ lệ ticket quá hạn hoặc phải nâng cấp do không phản hồi.
-- Tỷ lệ tài sản thiếu owner hoặc có thông tin liên hệ lỗi thời.
-- Thời gian từ xác nhận đến khi có biện pháp giảm thiểu.
-- Tỷ lệ đóng có bằng chứng xác minh và tỷ lệ tái mở.
-- Số trường hợp thông báo sai người hoặc chia sẻ vượt phạm vi cần biết.
+- Time from detection to identifying the owner.
+- Time from sending notification to owner acknowledgment.
+- Percentage of notifications reaching the right owner on the first attempt.
+- Percentage of tickets overdue or escalated due to non-response.
+- Percentage of assets lacking an owner or having stale contact details.
+- Time from acknowledgment to mitigation action.
+- Percentage of closures backed by verification evidence and reopen rate.
+- Number of incidents notified to wrong recipients or over-shared beyond need-to-know.
 
-Nếu thời gian tìm owner cao, cải thiện inventory và service catalog. Nếu owner thường xuyên không xác nhận, rà soát danh bạ trực, quy trình bàn giao và trách nhiệm quản lý. Nếu thông báo bị trả lại vì thiếu ngữ cảnh, chuẩn hóa mẫu và bổ sung dữ liệu tự động trước khi gửi.
+If owner lookup time is high, improve inventory and service catalogs. If owners frequently miss acknowledgments, review on-call rosters, handoff workflows, and management accountability. If notifications bounce back lacking context, standardize templates and enrich data automatically before sending.
 
-## 12. Sai lầm thường gặp
+## 12. Common mistakes
 
-**Chỉ gửi tới địa chỉ email trong inventory.** Địa chỉ có thể cũ hoặc không phải kênh trực. Cần xác nhận vai trò, kênh dự phòng và trạng thái giao nhận.
+**Sending only to an email address in inventory.** Addresses may be stale or not monitored on-call. Confirm roles, backup channels, and delivery status.
 
-**Gửi cảnh báo mà không có yêu cầu cụ thể.** Owner không biết cần làm gì hoặc khi nào phản hồi. Nêu hành động đầu tiên, thời hạn và người điều phối.
+**Sending alerts without concrete requests.** Owners do not know what to do or when to reply. State the first action, deadline, and coordinator.
 
-**Chia sẻ quá nhiều dữ liệu.** Log hoặc thông tin xác thực có thể bị lộ qua kênh chat rộng. Chia sẻ liên kết tới kho bằng chứng được phân quyền.
+**Over-sharing data.** Logs or credentials can leak through broad chat channels. Share links to an access-controlled evidence store.
 
-**Chờ đủ kết luận mới thông báo.** Khi rủi ro đang diễn ra, chậm thông báo có thể kéo dài thời gian phơi lộ. Gửi thông tin đã xác nhận và ghi rõ điều chưa chắc chắn.
+**Waiting for full conclusions before notifying.** During active risk, delayed notice prolongs exposure. Send confirmed facts and note uncertainties clearly.
 
-**Đóng ticket khi owner đã trả lời.** Phản hồi không chứng minh biện pháp đã có hiệu lực. Cần xác minh kỹ thuật và ghi bằng chứng.
+**Closing tickets upon owner reply.** A reply does not prove measures took effect. Perform technical verification and record evidence.
 
-## 13. Checklist thông báo owner
+## 13. Notify owner checklist
 
-- [ ] Tài sản và mức ưu tiên đã được xác minh đủ để thông báo.
-- [ ] Owner chính và nhóm thực thi đã được tra cứu từ nguồn đáng tin cậy.
-- [ ] Đã xác định người nhận dự phòng và đường nâng cấp.
-- [ ] Thông báo nêu điều đã xác nhận, mức độ không chắc chắn và tác động.
-- [ ] Có hành động cụ thể, thời hạn phản hồi và đầu mối điều phối.
-- [ ] Kênh gửi phù hợp với độ khẩn cấp và mức phân loại thông tin.
-- [ ] Bằng chứng nhạy cảm nằm trong kho có kiểm soát truy cập.
-- [ ] Đã ghi nhận gửi, giao nhận, xác nhận và các lần nâng cấp.
-- [ ] Owner được cập nhật khi phạm vi, mức ưu tiên hoặc trạng thái thay đổi.
-- [ ] Đóng thông báo dựa trên bằng chứng xác minh và cập nhật hồ sơ tài sản.
+- [ ] Asset and priority verified sufficiently to notify.
+- [ ] Primary owner and execution team looked up from trusted sources.
+- [ ] Backup recipients and escalation path identified.
+- [ ] Notice states confirmed facts, uncertainty level, and impact.
+- [ ] Concrete action, response deadline, and coordinator included.
+- [ ] Delivery channel matches urgency and information classification.
+- [ ] Sensitive evidence resides in an access-controlled store.
+- [ ] Send, delivery, acknowledgment, and escalations logged.
+- [ ] Owner updated when scope, priority, or status changes.
+- [ ] Notification closed based on verification evidence and updated asset records.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-SOC phát hiện một máy chủ cloud có cổng quản trị công khai bất thường. Inventory cho biết owner là một nhóm sản phẩm đã đổi tên; địa chỉ email trong hồ sơ bị trả lại. Máy chủ chạy dịch vụ xử lý dữ liệu khách hàng và thuộc tài khoản cloud do nhóm nền tảng quản lý. Chưa có bằng chứng đăng nhập trái phép, nhưng cấu hình mới xuất hiện sau một lần triển khai.
+SOC detects a cloud server with an unusually public administrative port. Inventory lists the owner as a product team that has since been renamed; the email address on file bounces. The server runs a service processing customer data and belongs to a cloud account managed by the platform team. There is no evidence yet of unauthorized logins, though the new configuration appeared after a deployment.
 
-Hãy xây dựng kế hoạch thông báo:
+Build a notification plan:
 
-1. Xác định các nguồn cần kiểm tra để tìm owner hiện tại và người có quyền thay đổi mạng.
-2. Phân biệt thông tin đã xác nhận với giả thuyết về thay đổi triển khai.
-3. Soạn thông báo P1/P2 phù hợp với bằng chứng và tác động, có hành động đầu tiên rõ ràng.
-4. Chọn kênh liên hệ, thời hạn xác nhận và người nhận dự phòng.
-5. Nêu cách nâng cấp nếu không có phản hồi và cách phối hợp giảm thiểu.
-6. Xác định bằng chứng cần có trước khi đóng và cách sửa inventory để tránh lặp lại.
+1. Identify sources to check to locate the current owner and who holds network change authority.
+2. Separate confirmed facts from hypotheses about the deployment change.
+3. Draft a P1/P2 notification matching evidence and impact, with a clear first action.
+4. Choose contact channels, acknowledgment deadline, and backup recipients.
+5. State how to escalate if there is no reply and how to coordinate mitigation.
+6. Identify evidence required before closure and how to fix inventory to prevent recurrence.
 
-Không khẳng định máy chủ đã bị xâm nhập khi chưa có bằng chứng. Tuy vậy, owner và nhóm nền tảng cần được thông báo kịp thời về điểm truy cập bất thường để xác minh và giảm phơi lộ.
+Do not assert the server is compromised without evidence. Nevertheless, the owner and platform team must be promptly notified of the anomalous access point to verify and reduce exposure.
 
-## Kết luận
+## Conclusion
 
-Thông báo owner biến một phát hiện bảo mật thành công việc có người chịu trách nhiệm. Xác định đúng vai trò, gửi bằng chứng vừa đủ qua kênh an toàn, nêu rõ hành động và thời hạn, theo dõi xác nhận, rồi nâng cấp khi cần. Cập nhật owner và kết quả xác minh vào hệ thống quản lý tài sản để các cảnh báo tiếp theo được chuyển tới đúng người ngay từ đầu.
+Notifying the owner turns a security finding into accountable work. Identify the right roles, send just enough evidence over secure channels, clearly state actions and deadlines, track acknowledgments, and escalate when needed. Update owners and verification outcomes in asset management systems so future alerts reach the right person immediately.

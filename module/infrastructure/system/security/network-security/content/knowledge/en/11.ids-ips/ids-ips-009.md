@@ -1,159 +1,159 @@
-# Blocked traffic và evidence trong IDS/IPS
+# Blocked Traffic and Evidence in IDS/IPS
 
-Trong chương **IDS và IPS** thuộc module **SECURITY_NETWORK_SECURITY**, chủ đề **Blocked traffic và evidence** tập trung vào hai câu hỏi thực tế: **lưu lượng nào đã bị ngăn chặn** và **cần những bằng chứng gì để xác nhận, giải thích, điều tra hành động đó?** Đây là kỹ năng quan trọng khi phân tích lưu lượng, giám sát xâm nhập, xử lý sự cố kết nối và đánh giá hiệu quả các lớp phòng vệ trong mạng doanh nghiệp, mạng không dây, VPN và hạ tầng đám mây.
+In the **IDS and IPS** chapter of the **SECURITY_NETWORK_SECURITY** module, the topic **Blocked Traffic and Evidence** centers on two practical questions: **what traffic was actually blocked**, and **what evidence is needed to confirm, explain, and investigate that action?** This is an essential skill for traffic analysis, intrusion monitoring, connectivity troubleshooting, and assessing defense effectiveness across enterprise networks, wireless networks, VPNs, and cloud infrastructure.
 
-Thông báo “blocked” trong bảng điều khiển thường chỉ là **kết luận của một thiết bị tại một thời điểm**. Để xác nhận kết quả end-to-end, cần xem vị trí thiết bị, chế độ IDS/IPS, rule đã khớp, gói hoặc phiên liên quan, đường truyền hai chiều, dấu vết phía đích và các cơ chế khác như firewall, NAT, TLS, load balancer hay chính ứng dụng.
+A "blocked" message in a dashboard is usually just **one device's claim at one point in time**. Confirming the end-to-end outcome requires examining device placement, IDS/IPS mode, matched rules, associated packets or sessions, bidirectional paths, destination-side traces, and other components like firewalls, NAT, TLS, load balancers, or the application itself.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **IDS alert**, **IPS prevention action**, **traffic bị drop/reject/reset** và kết quả kết nối thực tế.
-- Đọc và liên kết các trường trong alert, flow log, session log và packet capture để tái dựng sự kiện.
-- Xác định bằng chứng đủ mạnh để kết luận **một gói bị chặn**, **một luồng bị ngăn** hoặc **một hành vi tấn công đã bị vô hiệu hóa**.
-- Thiết kế quy trình thu thập, bảo quản, kiểm chứng và chia sẻ evidence có kiểm soát.
-- Phân loại true positive/false positive, xử lý luồng nghiệp vụ bị chặn nhầm và theo dõi hiệu quả IPS.
+- Distinguish an **IDS alert**, an **IPS prevention action**, **dropped/rejected/reset traffic**, and actual connection outcomes.
+- Read and link fields across alerts, flow logs, session logs, and packet captures to reconstruct an event.
+- Identify evidence strong enough to conclude **a packet was dropped**, **a flow was blocked**, or **an attack behavior was neutralized**.
+- Design workflows to collect, preserve, verify, and share evidence safely.
+- Classify true positives/false positives, handle mistakenly blocked business flows, and track IPS effectiveness.
 
-## 1. Hiểu đúng “blocked traffic”
+## 1. Understanding "Blocked Traffic" Properly
 
-### 1.1. IDS và IPS đóng vai trò khác nhau
+### 1.1. IDS and IPS Play Different Roles
 
-| Khái niệm | Vai trò | Điều có thể kết luận từ event |
+| Concept | Role | Valid Conclusion from an Event |
 | --- | --- | --- |
-| **IDS (Intrusion Detection System)** | Phân tích tín hiệu để **phát hiện** hoạt động đáng ngờ; thường quan sát traffic qua TAP/SPAN hoặc sensor trên host | “Một điều kiện phát hiện đã khớp”; bản thân IDS ở chế độ thụ động thường **không ngăn** gói tin |
-| **IPS (Intrusion Prevention System)** | Kiểm tra và có thể **can thiệp** vào lưu lượng qua đường xử lý, thường ở chế độ inline hoặc một điểm enforcement được tích hợp | “IPS đã ra quyết định phòng ngừa” nếu policy và chế độ vận hành thực sự cho phép block |
-| **Firewall** | Áp policy về nguồn/đích, cổng, giao thức, trạng thái và đôi khi danh tính/ứng dụng | “Luồng bị cho phép hoặc từ chối theo chính sách truy cập”, không nhất thiết do phát hiện tấn công |
-| **WAF** | Kiểm soát lưu lượng ứng dụng web/HTTP, có thể block, challenge hay rate-limit | “Một yêu cầu HTTP bị xử lý bởi rule ứng dụng”; cần phân biệt với packet drop ở L3/L4 |
+| **IDS (Intrusion Detection System)** | Analyzes signals to **detect** suspicious activity; typically watches traffic via TAP/SPAN or host sensors | "A detection condition matched"; a passive IDS by itself normally **does not block** packets |
+| **IPS (Intrusion Prevention System)** | Inspects and can **intervene** in traffic along the processing path, usually inline or at an integrated enforcement point | "The IPS issued a prevention decision" if policy and operating mode genuinely allow blocking |
+| **Firewall** | Enforces policy on source/destination, port, protocol, state, and sometimes identity/application | "Flow allowed or denied by access policy," not necessarily due to attack detection |
+| **WAF** | Controls web/HTTP app traffic; can block, challenge, or rate-limit | "An HTTP request was handled by an app rule"; distinguish from L3/L4 packet drops |
 
-Các sản phẩm có thể kết hợp nhiều vai trò trên cùng một appliance hoặc dịch vụ cloud. Khi đọc log, **đừng suy đoán hành động chỉ từ tên sản phẩm**: phải xem chế độ triển khai, action, rule, policy và trạng thái thực thi tại thời điểm sự kiện.
+Products often bundle multiple roles onto a single appliance or cloud service. When reading logs, **never infer actions solely from product names**: inspect deployment mode, action, rule, policy, and runtime enforcement state at event time.
 
-Một **IDS alert** có thể đúng nhưng không ngăn được traffic. Ngược lại, một **IPS drop** có thể đã loại gói theo rule dù đó là lưu lượng hợp lệ bị nhận nhầm. Sự tồn tại của event “blocked” **không đồng nghĩa đã có cuộc tấn công thành công hay đã bảo vệ hoàn toàn tài sản**.
+An **IDS alert** may be accurate yet fail to stop traffic. Conversely, an **IPS drop** may discard packets per rule even for misclassified legitimate traffic. Seeing a "blocked" event **neither proves an attack succeeded nor guarantees the asset is completely protected**.
 
-### 1.2. Các kiểu action thường gặp
+### 1.2. Common Action Types
 
-| Action / trạng thái | Diễn giải phổ biến | Điểm cần xác minh |
+| Action / Status | Common Interpretation | Points to Verify |
 | --- | --- | --- |
-| **Alert / detect / monitor** | Phát hiện và ghi sự kiện | Có thực sự gửi quyết định chặn sang enforcement point không? |
-| **Drop / block** | Loại gói hoặc từ chối lưu lượng theo policy | Có drop ở dataplane hay chỉ action được yêu cầu? Phạm vi một gói hay cả phiên? |
-| **Reject** | Từ chối và có thể gửi phản hồi lỗi | Phản hồi được gửi từ thiết bị nào, bằng TCP RST hay ICMP? |
-| **Reset / terminate session** | Cố gắng kết thúc một kết nối đang tồn tại | RST/đóng phiên có đến hai phía? Có gói khác tiếp tục đi qua không? |
-| **Quarantine / isolate** | Cách ly host, endpoint hoặc network segment | Cơ chế cách ly đã được đẩy xuống switch, NAC, EDR hay firewall chưa? |
-| **Rate limit / throttle** | Giảm tốc độ hoặc số lần xử lý | Giảm tải bao nhiêu? Có còn các request được cho qua không? |
-| **Pass / bypass / exception** | Cho phép, bỏ qua một loại inspection hoặc một rule | Có chỉ bỏ qua signature cụ thể hay bỏ qua toàn bộ policy? |
+| **Alert / detect / monitor** | Detects and logs event | Was a block instruction actually sent to an enforcement point? |
+| **Drop / block** | Discards packet or denies traffic per policy | Dropped in dataplane or merely requested? Scope one packet or full session? |
+| **Reject** | Denies and may send an error reply | Which device sent the reply—via TCP RST or ICMP? |
+| **Reset / terminate session** | Attempts to end an active connection | Did RST/close reach both sides? Did other packets keep flowing? |
+| **Quarantine / isolate** | Isolates host, endpoint, or network segment | Was isolation pushed down to switch, NAC, EDR, or firewall? |
+| **Rate limit / throttle** | Slows rate or request count | How much was throttled? Do some requests still pass? |
+| **Pass / bypass / exception** | Permits or skips specific inspection or rules | Skipped only one signature or bypassed the entire policy? |
 
-**Tên action và thứ tự áp dụng khác nhau tùy sản phẩm.** Ví dụ, một event mang action “blocked” có thể là action đã cấu hình cho signature, còn trạng thái áp dụng thực tế cần được xác nhận bằng policy/runtime log hoặc dấu vết dataplane.
+**Action names and evaluation order vary by product.** For example, an event showing action "blocked" might reflect the signature's configured action, whereas actual enforcement needs confirmation via policy/runtime logs or dataplane traces.
 
-### 1.3. Ba cấp độ kết luận cần tách riêng
+### 1.3. Three Distinct Levels of Conclusion
 
-1. **Phát hiện:** sensor thấy dữ liệu/metadata thỏa một điều kiện. Ví dụ: rule ID 4102 khớp với mẫu lưu lượng đã định nghĩa.
-2. **Enforcement:** IPS hoặc hệ thống liên kết đã thực hiện hành động. Ví dụ: gói được đánh dấu drop và bộ đếm drop tại dataplane tăng.
-3. **Kết quả end-to-end:** hành vi muốn ngăn có thực sự không đạt được đích? Ví dụ: request không đến ứng dụng, tài khoản không đăng nhập được, hoặc luồng dữ liệu bị cắt ở ranh giới đã xác định.
+1. **Detection:** the sensor observed data/metadata matching a condition. Example: rule ID 4102 matched a defined traffic pattern.
+2. **Enforcement:** the IPS or linked system executed an action. Example: the packet was marked drop and dataplane drop counters incremented.
+3. **End-to-end outcome:** did the blocked behavior actually fail to reach its target? Example: the request never hit the app, login failed, or data transfer ceased at the defined boundary.
 
-Kết luận “IPS đã drop một gói” **khác** kết luận “toàn bộ cuộc tấn công bị chặn”. Một tác nhân có thể có nhiều luồng song song, thử đường đi khác hoặc đã hoàn tất một phần hành vi trước khi bị phát hiện.
+Concluding "the IPS dropped a packet" **differs** from concluding "the entire attack was stopped." An adversary may open parallel flows, try alternate paths, or finish part of an action prior to detection.
 
-## 2. Vị trí sensor và đường đi quyết định ý nghĩa bằng chứng
+## 2. Sensor Placement and Path Determine Evidence Meaning
 
 ~~~mermaid
 flowchart LR
-    I["Internet / VPN / đối tác"] --> F["Firewall + NAT"]
-    F --> P["IPS inline"]
+    I["Internet / VPN / partner"] --> F["Firewall + NAT"]
+    F --> P["Inline IPS"]
     P --> L["Load balancer / Reverse proxy"]
-    L --> A["Ứng dụng"]
+    L --> A["Application"]
     A --> D[("Database")]
-    P -. "Event + counters" .-> S["SIEM / SOC"]
+    P -. "Events + counters" .-> S["SIEM / SOC"]
     L -. "Access logs" .-> S
     A -. "Application logs" .-> S
     F -. "Flow / NAT logs" .-> S
-    T["TAP / SPAN"] -. "Bản sao packets" .-> N["IDS thụ động"]
+    T["TAP / SPAN"] -. "Packet copies" .-> N["Passive IDS"]
     N -. "Alerts" .-> S
 ~~~
 
-Đây là sơ đồ minh họa, không áp đặt vị trí thiết bị cố định. Trong hệ thống thật, IPS có thể nằm trước NAT, sau NAT, tích hợp trong firewall, giữa các vùng nội bộ (*east–west*) hoặc ở điểm bảo vệ workload/cloud. Một sensor **SPAN/TAP** nhận bản sao gói; nó có thể tạo alert dù luồng chính vẫn được chuyển tiếp bình thường.
+This is an illustrative diagram, not a mandatory device order. In production, an IPS may sit pre-NAT, post-NAT, embedded in a firewall, between internal zones (*east–west*), or protecting cloud workloads. A **SPAN/TAP** sensor receives packet copies; it can fire alerts while live traffic continues uninterrupted.
 
-| Kiểu triển khai | Quan sát/kiểm soát | Hạn chế điển hình |
+| Deployment Model | Observation/Control | Typical Limitations |
 | --- | --- | --- |
-| **IDS qua SPAN/mirror** | Thấy bản sao traffic đi qua vị trí mirror | Không mặc định chặn được; mirror có thể thiếu packet khi quá tải hoặc cấu hình sai |
-| **IDS qua network TAP** | Quan sát lưu lượng được sao chép từ liên kết | Phụ thuộc vị trí TAP, chiều traffic, cấu hình capture; không mặc định có khả năng enforcement |
-| **IPS inline** | Nằm trên đường đi và có thể drop/reset traffic | Có thể ảnh hưởng độ trễ/khả dụng; cần xét lỗi thiết bị, bypass, HA và chế độ fail-open/fail-closed |
-| **Host IDS/IPS / EDR** | Thấy kết nối và tiến trình tại host, có thể can thiệp cục bộ | Phạm vi nằm trên host và phụ thuộc agent, quyền và sức khỏe endpoint |
-| **Cloud-native threat detection / firewall service** | Có thể tạo finding và/hoặc enforcement theo dịch vụ được bật | Finding và hành động block có thể nằm ở hai hệ thống khác nhau; cần đối chiếu ID và audit trail |
+| **IDS via SPAN/mirror** | Sees copies of traffic passing the mirror point | Cannot block by default; mirrors drop packets under overload or misconfig |
+| **IDS via network TAP** | Observes link-copied traffic | Depends on TAP placement, direction, capture config; lacks enforcement by default |
+| **Inline IPS** | Sits in-path and can drop/reset traffic | Impacts latency/availability; consider hardware faults, bypass, HA, fail-open/fail-closed |
+| **Host IDS/IPS / EDR** | Sees host connections and processes; can act locally | Scoped to host; depends on agent, privileges, endpoint health |
+| **Cloud-native threat detection / firewall service** | Emits findings and/or enforces per enabled service | Findings and block actions may live in separate systems; reconcile IDs and audit trails |
 
-**Một packet capture tại một điểm chỉ chứng minh packet được quan sát ở điểm đó.** Nếu sensor thấy request trước IPS, chưa thể kết luận request đã tới ứng dụng. Nếu capture phía sau IPS không thấy request, có nhiều khả năng: IPS drop, route khác, capture mất gói, filter sai hoặc điểm quan sát chưa đúng.
+**A packet capture at one point proves only what passed that point.** Seeing a request before the IPS does not prove it reached the application. Not seeing it behind the IPS has multiple causes: IPS drop, alternate route, capture drop, wrong filter, or misplaced probe.
 
-### Khi luồng đi qua nhiều lớp
+### When Flows Traverse Multiple Layers
 
-Ví dụ luồng HTTPS từ Internet tới API:
+Example HTTPS flow from Internet to API:
 
 ~~~text
 Client -> ISP -> DDoS edge -> Firewall -> IPS -> CDN/proxy -> API
           (1)       (2)        (3)      (4)          (5)
 ~~~
 
-Nếu IPS tại (4) báo block, SOC nên đối chiếu event ở (4) với packet/flow ở (3), log proxy tại (5) và log API. Nếu có CDN ngoài hệ thống, sơ đồ thực tế có thể khác; phải xác nhận vị trí TLS termination và đường đi traffic trước khi gán trách nhiệm.
+If the IPS at (4) reports a block, the SOC should correlate events at (4) with packets/flows at (3), proxy logs at (5), and API logs. With an external CDN, real paths differ; confirm TLS termination points and traffic routing before attributing responsibility.
 
-Trong VPN, IP nguồn mà IPS thấy có thể là **địa chỉ cấp trong tunnel**, không phải IP Internet của người dùng. Trong cloud, flow log thường cung cấp metadata ở mức interface/flow, có thể không lưu từng gói hay từng lần drop của IPS.
+In a VPN, the source IP seen by the IPS may be a **tunnel-assigned IP** rather than the user's Internet IP. In the cloud, flow logs record interface/flow metadata and often omit per-packet or per-IPS-drop granularity.
 
-## 3. Từ một alert đến quyết định block: chuỗi xử lý
+## 3. From Alert to Block Decision: The Processing Chain
 
-Một pipeline khái niệm:
+Conceptual pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Packet / stream vào vùng quan sát"] --> B["Parse, normalize, xác định session"]
-    B --> C["Áp policy và bộ kiểm tra: signature, anomaly, reputation..."]
-    C --> D{"Có match đáng chú ý?"}
-    D -- "Không" --> E["Xử lý theo policy bình thường"]
-    D -- "Có" --> F["Ghi alert: rule ID, severity, confidence, context"]
-    F --> G{"Mode + policy có thực thi block?"}
-    G -- "Detect-only" --> H["Ghi nhận, traffic có thể tiếp tục"]
-    G -- "Prevent" --> I["Drop / reset / quarantine / action khác"]
-    I --> J["Counter + dataplane/session log"]
-    J --> K["Kiểm tra phản hồi, downstream logs, business outcome"]
+    A["Packet / stream enters observation zone"] --> B["Parse, normalize, identify session"]
+    B --> C["Apply policy & checks: signature, anomaly, reputation..."]
+    C --> D{"Notable match?"}
+    D -- "No" --> E["Process under normal policy"]
+    D -- "Yes" --> F["Log alert: rule ID, severity, confidence, context"]
+    F --> G{"Mode + policy enforce block?"}
+    G -- "Detect-only" --> H["Record; traffic continues"]
+    G -- "Prevent" --> I["Drop / reset / quarantine / other action"]
+    I --> J["Counters + dataplane/session logs"]
+    J --> K["Check response, downstream logs, business outcome"]
     H --> K
 ~~~
 
-Pipeline chỉ thể hiện các quyết định cần phân tích. Engine thực tế có thể dùng **reassembly, stream state, flowbits, protocol decoder, threshold/suppression, policy group và exception**. Một số rule chỉ phát hiện trên chuỗi packet tái hợp nên không tương ứng một-một với một frame mạng.
+This pipeline highlights analytical decision points. Real engines use **reassembly, stream state, flowbits, protocol decoders, thresholds/suppressions, policy groups, and exceptions**. Some rules trigger on reassembled packet sequences and do not map 1:1 to a single network frame.
 
-### 3.1. Rule match không đồng nghĩa “malicious đã được xác nhận”
+### 3.1. A Rule Match Does Not Mean "Confirmed Malicious"
 
-IDS/IPS có thể phát hiện:
+IDS/IPS can detect:
 
-- **Signature:** một mẫu byte, protocol field hoặc chuỗi hành vi phù hợp điều kiện đã định nghĩa.
-- **Protocol anomaly:** vi phạm kỳ vọng về cấu trúc hoặc trạng thái giao thức.
-- **Behavior / statistical anomaly:** sự lệch đáng chú ý khỏi baseline, như tần suất kết nối đột biến.
-- **Reputation / threat intelligence:** địa chỉ hoặc thuộc tính kết nối khớp danh sách tín hiệu rủi ro.
-- **Policy violation:** traffic đi tới vùng/cổng hoặc sử dụng giao thức bị hạn chế.
+- **Signatures:** byte sequences, protocol fields, or behavior chains matching defined conditions.
+- **Protocol anomalies:** violations of expected protocol structure or state.
+- **Behavioral / statistical anomalies:** sharp deviations from baseline, such as connection rate bursts.
+- **Reputation / threat intelligence:** addresses or attributes matching risk feeds.
+- **Policy violations:** traffic entering restricted zones/ports or using forbidden protocols.
 
-Các loại tín hiệu này có độ chính xác và điểm mù khác nhau. **Severity** thường biểu diễn mức nghiêm trọng mà rule/vendor gán cho điều kiện, không phải xác suất chính xác có tấn công. **Confidence** cũng cần hiểu theo ngữ nghĩa của sản phẩm, thời gian cập nhật và nguồn tín hiệu.
+Each signal type has distinct accuracy and blind spots. **Severity** usually reflects the danger assigned by rule/vendor to that condition, not the exact probability of an attack. Interpret **confidence** according to product semantics, update age, and feed provenance.
 
-### 3.2. Drop, reset và phản hồi phía client
+### 3.2. Drop, Reset, and Client-Side Effects
 
-Đối với TCP, IPS có thể:
+For TCP, an IPS can:
 
-- **Drop packet:** client có thể retransmit hoặc timeout nếu không nhận được phản hồi mong đợi.
-- **Drop session:** ngăn các packet tiếp theo của một phiên theo chính sách và trạng thái.
-- **Inject TCP RST / reset:** cố gắng kết thúc phiên; hiệu quả phụ thuộc vị trí, số thứ tự và cách thiết bị xử lý.
+- **Drop packet:** client may retransmit or time out awaiting missing replies.
+- **Drop session:** discard subsequent packets in a session per policy and state.
+- **Inject TCP RST / reset:** attempt to tear down the session; success depends on placement, sequence numbers, and device handling.
 
-Đối với UDP, không có bắt tay TCP và không có RST tương đương; nguồn có thể không nhận phản hồi hoặc nhận ICMP trong một số trường hợp. **Không thấy phản hồi UDP** không tự chứng minh IPS đã drop.
+For UDP, there is no TCP handshake or equivalent RST; senders may receive silence or ICMP errors in some setups. **Absence of UDP replies** alone does not prove an IPS dropped the packets.
 
-Với HTTPS/QUIC, thất bại ở lớp ứng dụng có thể xảy ra **sau** khi thiết lập transport. Nếu IPS chỉ chặn một request sau TLS termination, TCP handshake có thể hoàn tất bình thường nhưng ứng dụng không nhận được request đó.
+With HTTPS/QUIC, application-layer failures can occur **after** transport setup. If an IPS blocks a request behind TLS termination, the TCP handshake completes normally while the app never receives that specific request.
 
-## 4. Cấu trúc bản ghi evidence đủ để điều tra
+## 4. Structuring Investigation-Ready Evidence Records
 
-Một event hữu ích cần hỗ trợ trả lời: **khi nào, ở đâu, ai kết nối tới đâu, rule nào, vì sao match, hành động gì, và có bằng chứng từ hệ thống nào khác?**
+A useful event helps answer: **when, where, who connected where, which rule, why it matched, what action occurred, and what corroborating systems saw.**
 
-| Nhóm trường | Ví dụ | Ý nghĩa điều tra |
+| Field Group | Examples | Investigative Value |
 | --- | --- | --- |
-| **Time** | Timestamp ISO 8601 có múi giờ, offset/NTP status | Ghép log từ các hệ thống khác nhau |
-| **Sensor và vị trí** | Device ID, interface/zone, deployment mode, policy ID | Biết điểm quan sát và khả năng enforcement |
-| **Flow identity** | Protocol, source/destination IP + port, flow/session ID | Liên kết packet, session và log |
-| **NAT / tunnel mapping** | Original/translated source-destination, VPN user/session ID | Tránh quy kết sai nguồn hoặc đích |
-| **Detection** | Signature/rule ID, revision, category, message, severity | Biết điều kiện phát hiện thực sự là gì |
-| **Action và outcome** | Alert, drop, reject, reset, enforcement result, drop counter | Tách yêu cầu block và bằng chứng áp dụng |
-| **Evidence pointers** | PCAP ID, packet ID, log event ID, SIEM link, hash | Tái kiểm tra sự kiện mà không phụ thuộc bản tóm tắt |
-| **Scope/context** | Asset, criticality, chủ sở hữu dịch vụ, change window | Đánh giá ảnh hưởng nghiệp vụ và mức ưu tiên |
+| **Time** | ISO 8601 timestamp with timezone, offset/NTP status | Align logs across distinct systems |
+| **Sensor and placement** | Device ID, interface/zone, deployment mode, policy ID | Clarify vantage point and enforcement authority |
+| **Flow identity** | Protocol, source/destination IP + port, flow/session ID | Link packets, sessions, and logs |
+| **NAT / tunnel mapping** | Original/translated src-dst, VPN user/session ID | Avoid misattributing source or destination |
+| **Detection** | Signature/rule ID, revision, category, message, severity | Reveal exact trigger condition |
+| **Action and outcome** | Alert, drop, reject, reset, enforcement verdict, drop counter | Separate block intent from applied proof |
+| **Evidence pointers** | PCAP ID, packet ID, log event ID, SIEM link, hash | Allow re-verification without relying on summaries |
+| **Scope/context** | Asset, criticality, service owner, change window | Gauge business impact and priority |
 
-### 4.1. Ví dụ event đã chuẩn hóa
+### 4.1. Normalized Event Example
 
-Giả sử một IPS tại biên ghi nhận traffic từ client tới VIP HTTPS. Event dưới đây là **minh họa dữ liệu đã chuẩn hóa**, không phải schema chính thức của một nhà cung cấp:
+Suppose a perimeter IPS observes client traffic to an HTTPS VIP. Below is **illustrative normalized data**, not an official vendor schema:
 
 ~~~json
 {
@@ -180,52 +180,52 @@ Giả sử một IPS tại biên ghi nhận traffic từ client tới VIP HTTPS.
 }
 ~~~
 
-Các địa chỉ **198.51.100.0/24** và **203.0.113.0/24** là dải dành cho tài liệu; địa chỉ private ở ví dụ cũng chỉ để minh họa. Trường “observed_enforcement” ở đây biểu thị thông tin do thiết bị cung cấp; muốn kết luận request không đến origin cần **đối chiếu thêm** dấu vết packet và log đích.
+Ranges **198.51.100.0/24** and **203.0.113.0/24** are documentation prefixes; private IPs are also illustrative. The "observed_enforcement" field represents device-reported telemetry; proving the request never reached origin requires **corroborating** packet traces and destination logs.
 
-Một trường “action=drop” **không đủ để xác định toàn bộ packet của session đã bị chặn**. Nó có thể nói đến một packet, một request, một signature hit, hoặc trạng thái phiên tùy cách nhà cung cấp định nghĩa.
+An `"action=drop"` field **cannot confirm all packets in a session were blocked**. Depending on vendor semantics, it may refer to a single packet, one HTTP request, one signature hit, or session state.
 
-### 4.2. Evidence là dữ liệu nguyên bản cộng ngữ cảnh
+### 4.2. Evidence Equals Raw Data Plus Context
 
-Để có kết luận có thể kiểm tra lại, lưu đồng thời:
+For auditable conclusions, retain simultaneously:
 
-1. **Raw event** từ thiết bị hoặc SIEM, tránh chỉ chụp bảng tổng hợp đã làm mất trường.
-2. **Policy/rule revision** có hiệu lực tại thời điểm event; rule hiện tại có thể đã thay đổi.
-3. **Bản đồ mạng/tunnel/NAT** cần thiết để giải thích địa chỉ, interface và vị trí sensor.
-4. **Packet/flow capture** thích hợp hoặc tham chiếu dữ liệu telemetry có độ chi tiết tương ứng.
-5. **Log downstream/upstream** (reverse proxy, application, firewall, endpoint, DNS) phù hợp với câu hỏi điều tra.
-6. **Kết quả phân tích** nêu rõ phần nào xác minh được, phần nào là giả thuyết và phần nào chưa có dữ liệu.
+1. **Raw events** from devices or SIEM—avoid relying solely on summarized tables that strip fields.
+2. **Policy/rule revisions** active at event time; current rules may have changed since.
+3. **Network/tunnel/NAT maps** needed to explain addresses, interfaces, and sensor positions.
+4. **Targeted packet/flow captures** or telemetry pointers with appropriate granularity.
+5. **Downstream/upstream logs** (reverse proxy, application, firewall, endpoint, DNS) matching the investigative questions.
+6. **Analytical notes** clearly separating verified facts, hypotheses, and uncollected gaps.
 
-## 5. Phân cấp bằng chứng: điều gì chứng minh được điều gì?
+## 5. Evidence Ladder: What Proves What?
 
-Để tránh phóng đại kết luận, có thể xây dựng **evidence ladder**:
+To prevent overclaiming, apply an **evidence ladder**:
 
-| Mức | Bằng chứng | Kết luận có cơ sở | Điều còn thiếu |
+| Level | Evidence | Supported Conclusion | What Is Still Missing |
 | --- | --- | --- | --- |
-| **E1 – Alert** | Signature/heuristic match ở IDS/IPS | Một điều kiện detection đã được kích hoạt | Chưa biết traffic có bị chặn hoặc nguy hiểm thật không |
-| **E2 – Enforcement log** | Action drop/reset và ID rule, session; device ở prevention mode | Thiết bị báo đã thực hiện hành động | Cần xác nhận hiệu quả dataplane và phạm vi action |
-| **E3 – Counter / trace** | Drop counter tăng, policy trace, packet decision | Củng cố việc gói/luồng đã bị xử lý tại điểm kiểm soát | Chưa xác định toàn bộ kết quả ở phía đích |
-| **E4 – So sánh nhiều điểm** | Capture trước/sau cùng luồng; firewall/NAT + app/server log | Củng cố vị trí packet biến mất hoặc luồng bị ngăn | Capture/filter/asymmetric path có thể tạo khoảng trống |
-| **E5 – Outcome + scope** | App không nhận request, trạng thái tài khoản/dữ liệu, log dịch vụ và điều tra các luồng liên quan | Có cơ sở kết luận hành vi mục tiêu không thành công trong **phạm vi đã kiểm tra** | Không chứng minh tác nhân không có đường tấn công khác |
+| **E1 – Alert** | Signature/heuristic match on IDS/IPS | A detection condition fired | Unknown whether traffic was blocked or genuinely malicious |
+| **E2 – Enforcement log** | Drop/reset action, rule/session ID; device in prevention mode | Device reports issuing a preventive action | Needs dataplane confirmation and action scope |
+| **E3 – Counter / trace** | Drop counter rose, policy trace, packet verdict | Strengthens proof that packet/flow was handled at checkpoint | Full destination-side outcome unconfirmed |
+| **E4 – Multi-point comparison** | Pre/post-checkpoint captures of same flow; firewall/NAT + app logs | Strongly locates where packet vanished or flow stopped | Capture/filter/asymmetric routing gaps possible |
+| **E5 – Outcome + scope** | App lacks request, account/data unchanged, service logs + related flows audited | Grounds to conclude target attempt failed **within inspected scope** | Does not prove attacker lacked alternate paths |
 
-Không phải điều tra nào cũng cần full packet capture. Ví dụ, để xác nhận một rule đang chặn lưu lượng DNS từ guest, chính sách hiện hành, counter đáng tin, test có kiểm soát và log tại resolver có thể đủ. Ngược lại, sự cố nghiêm trọng ảnh hưởng dữ liệu khách hàng thường cần nhiều nguồn evidence hơn.
+Not every investigation needs full PCAP. For example, proving a rule blocks guest DNS queries may require only active policy, reliable counters, a controlled test, and resolver logs. Conversely, severe incidents touching customer data require multi-source corroboration.
 
-### 5.1. “Không có log” là bằng chứng yếu nếu thiếu coverage
+### 5.1. "No Log Found" Is Weak Evidence Without Coverage Proof
 
-Ứng dụng không ghi nhận request **có thể** do IPS drop, nhưng cũng có thể do:
+An application missing a request **might** result from an IPS drop—or from:
 
-- Client không gửi request hoặc DNS/route tới sai đích.
-- Capture bỏ gói, SPAN bị quá tải hoặc filter chọn sai interface.
-- NAT, proxy, load balancer đưa request tới backend khác.
-- Log ứng dụng bị sampling, bị tắt, buffer chưa flush hoặc có lệch thời gian.
-- Request bị từ chối ở WAF/API gateway, chưa từng vào ứng dụng.
+- Client never sent the request, or DNS/routing went elsewhere.
+- Capture dropped packets, SPAN saturated, or filters watched the wrong interface.
+- NAT, proxy, or load balancer routed the request to a different backend.
+- App logging sampled, disabled, buffered, or clock-skewed.
+- Request denied upstream at WAF/API gateway, never reaching the app.
 
-Để sử dụng **sự vắng mặt** như evidence, phải chứng minh điểm quan sát được bao phủ đúng đường đi và đủ tin cậy trong khoảng thời gian đó.
+To use **absence** as evidence, prove the observation point covered the path reliably during that window.
 
-## 6. Liên kết alert, session và packet trong thực tế
+## 6. Linking Alerts, Sessions, and Packets in Practice
 
-### 6.1. Chuẩn hóa flow key và mốc thời gian
+### 6.1. Normalizing Flow Keys and Timestamps
 
-Một 5-tuple gồm:
+A 5-tuple consists of:
 
 ~~~text
 (source IP, source port, destination IP, destination port, protocol)
@@ -233,48 +233,48 @@ Một 5-tuple gồm:
 (198.51.100.35, 53120, 203.0.113.20, 443, TCP)
 ~~~
 
-Các trường **pre-NAT/post-NAT**, hướng kết nối và session ID phải được lưu khi có thể. Đối với firewall stateful, kết nối trả về đảo IP/cổng; có thể dùng session table để liên kết hai hướng.
+Store **pre-NAT/post-NAT** fields, direction, and session IDs whenever possible. Stateful firewalls invert IP/port on return traffic; use session tables to tie both directions together.
 
-Trong môi trường IPv6, địa chỉ đầy đủ và scope/interface phải được nhận diện chính xác. Với QUIC/HTTP/3 trên UDP, luồng có thể dùng **connection ID** và có hành vi thay đổi 5-tuple theo điều kiện; không nên suy luận dựa hoàn toàn vào IP/port.
+In IPv6, track full addresses and scope/interface IDs accurately. In QUIC/HTTP/3 over UDP, streams use **connection IDs** and may migrate across 5-tuples; do not rely solely on IP/port.
 
-Timestamp nên thống nhất **UTC hoặc offset rõ ràng**, đồng bộ NTP và ghi độ lệch nếu biết. Một log được tạo sau packet thật vài giây do buffer/pipeline không nhất thiết biểu thị sự kiện xảy ra sau. Khi truy vấn, dùng **khoảng thời gian có biên độ phù hợp**, không chỉ phép so sánh timestamp tuyệt đối.
+Standardize timestamps to **UTC or explicit offsets**, enforce NTP sync, and note known skew. Logs generated seconds after packets due to buffering/pipelines do not imply later occurrence. Query with **appropriate time tolerance windows**, not exact timestamp equality.
 
-### 6.2. Packet capture ở hai phía
+### 6.2. Two-Sided Packet Capture
 
-Với sự cố network, đặt điểm quan sát **trước** và **sau** enforcement point (nếu quyền truy cập và kiến trúc cho phép) thường giúp khoanh vùng:
+For network incidents, capturing **before** and **after** an enforcement point (where authorized and feasible) isolates drops:
 
 ~~~text
 Client  --->  [CAPTURE A] ---> [IPS inline] ---> [CAPTURE B] ---> Server
                packet X                         packet X ?
 ~~~
 
-Nếu capture A có packet X, IPS log/counter ghi drop đúng event, capture B không thấy X và capture đáng tin, giả thuyết “IPS đã chặn X” được củng cố mạnh. Nhưng cần kiểm tra:
+If Capture A shows packet X, IPS logs/counters show a matching drop, Capture B lacks X, and captures are verified lossless, the hypothesis "IPS blocked X" is strongly backed. Still verify:
 
-- Capture A/B có quan sát **cùng một path** và cùng khoảng thời gian không?
-- NAT/encapsulation làm header của packet X **biến đổi** thế nào giữa hai điểm?
-- Dùng gì để ghép packet khi một số trường bị sửa (timestamp, TCP seq, length, session ID)?
-- Packet bị mất do capture/mirror hay bị firewall/thiết bị khác loại bỏ?
-- Có bất đối xứng route, ECMP, failover, tunnel hoặc proxy dẫn packet qua đường khác không?
+- Do Capture A/B observe the **same path** and aligned timeframe?
+- How did NAT/encapsulation **transform** packet X's headers between A and B?
+- Which identifiers link packets across header rewrites (timestamps, TCP seq, lengths, session IDs)?
+- Was X lost in capture/mirroring or dropped by another firewall/device?
+- Could asymmetric routing, ECMP, failover, tunnels, or proxies carry packets elsewhere?
 
-### 6.3. Lệnh quan sát minh họa trên Linux
+### 6.3. Illustrative Observation Commands on Linux
 
-Chỉ sử dụng trên host/interface thuộc phạm vi được cho phép và với kế hoạch xử lý dữ liệu capture:
+Run only on authorized hosts/interfaces with a capture data-handling plan:
 
 ~~~bash
-# Quan sát tối đa 30 packet liên quan một IP dịch vụ và TCP/443.
+# Observe up to 30 packets involving a service IP and TCP/443.
 sudo tcpdump -ni any -c 30 'host 10.20.10.10 and tcp port 443'
 
-# Chỉ ghi 100 packet phục vụ phân tích offline tại điểm quan sát được phép.
+# Write only 100 packets for offline analysis at an authorized capture point.
 sudo tcpdump -ni eth0 -c 100 -w ips-evidence.pcap 'host 10.20.10.10 and tcp port 443'
 
-# Xem kích thước, timestamp và dấu vân tay của tệp chứng cứ trên Linux.
+# Check file size, timestamp, and cryptographic hash of evidence file on Linux.
 ls -l -- ips-evidence.pcap
 sha256sum ips-evidence.pcap
 ~~~
 
-Filter trên chỉ chọn lưu lượng theo IP/cổng; **không bảo đảm** capture gói thực sự bị IPS drop. Capture có thể chứa thông tin nhạy cảm, nên đặt quyền truy cập phù hợp, giới hạn thời lượng và chỉ giữ dữ liệu cần cho mục tiêu điều tra. Không gửi raw PCAP lên dịch vụ công cộng nếu chưa được phép.
+These filters select IP/port traffic only; they **do not guarantee** capturing IPS-dropped packets. Captures can contain sensitive info—restrict access, cap duration, and keep only needed data. Never upload raw PCAPs to public tools without authorization.
 
-Trong Wireshark, có thể dùng display filter để xem một phiên hoặc dấu hiệu transport:
+In Wireshark, display filters isolate sessions or transport events:
 
 ~~~text
 ip.addr == 10.20.10.10 && tcp.port == 443
@@ -284,183 +284,183 @@ tcp.analysis.retransmission
 udp.port == 443
 ~~~
 
-Các bộ lọc trên chỉ minh họa; chỉ số stream do Wireshark gán theo capture và không phải **session ID toàn cục**. TCP retransmission/RST có thể giúp phát hiện vấn đề truyền tải nhưng **không tự xác định IPS là nguyên nhân**.
+These filters are illustrative; Wireshark's stream index is local to that capture, not a **global session ID**. TCP retransmissions/RSTs reveal transport disruption but **do not prove IPS caused them**.
 
-### 6.4. Dữ liệu mã hóa và giới hạn packet evidence
+### 6.4. Encrypted Data and Packet Evidence Limits
 
-- Nếu sensor nhìn traffic **TLS/HTTPS chưa được giải mã**, thường chỉ quan sát được header, handshake/metadata được lộ và các mẫu hành vi; payload ứng dụng được mã hóa sẽ không hiển thị.
-- Nếu reverse proxy **kết thúc TLS** rồi gửi HTTP đến backend qua mạng tin cậy, sensor ở vị trí đó có thể thấy dữ liệu ứng dụng; cần bảo vệ đường truyền phía sau khi threat model yêu cầu.
-- Với **QUIC/HTTP/3**, IPS không nên mặc định có khả năng nhìn nội dung tương tự HTTP không mã hóa; việc nhận diện/giải mã phụ thuộc nơi termination và sản phẩm.
-- Một signature báo “HTTP attack” cần được kiểm chứng xem sensor **thật sự thấy nội dung HTTP** ở stage đã nêu hay chỉ suy ra từ metadata.
+- Sensors seeing **un-decrypted TLS/HTTPS** capture headers, exposed handshakes/metadata, and behavioral patterns; encrypted application payloads remain hidden.
+- If a reverse proxy **terminates TLS** and sends plaintext HTTP to a backend inside a trusted zone, a sensor there sees app payloads; protect that internal link if the threat model demands it.
+- With **QUIC/HTTP/3**, never assume IPS reads content like plaintext HTTP; inspection/decryption depends on termination and product capability.
+- Verify any signature claiming an "HTTP attack" actually **saw HTTP content** at the stated stage rather than guessing from metadata.
 
-Checksum hiển thị “bad” trong capture ngay tại host đôi khi liên quan **checksum offload** ở NIC; không kết luận packet trên dây bị lỗi trước khi xét vị trí capture.
+"Bad" checksums in host-based captures often reflect NIC **checksum offload**; do not claim wire corruption before checking capture point.
 
-## 7. Evidence phải được bảo quản có kiểm soát
+## 7. Evidence Must Be Preserved Under Control
 
-Mục đích không chỉ là “giữ log” mà còn là **đảm bảo người khác có thể tái kiểm tra dữ kiện** khi rule, thiết bị hoặc người phân tích đã thay đổi.
+The goal is not merely "keeping logs," but **allowing another analyst to re-verify facts** after rules, devices, or staff change.
 
-### 7.1. Thu thập tối thiểu đủ dùng
+### 7.1. Minimum Necessary Collection
 
-| Artifact | Nội dung cần giữ | Biện pháp bảo vệ |
+| Artifact | Required Contents | Safeguards |
 | --- | --- | --- |
-| IDS/IPS raw event | Event ID, signature/rule ID + revision, action, policy, packet/flow info | Export từ nguồn tin cậy, quyền chỉ đọc nếu khả thi |
-| Session/firewall/NAT log | Flow ID, pre-/post-NAT, zone, interface, verdict | Đồng bộ timestamp, kiểm soát truy cập |
-| PCAP hoặc packet metadata | Packet liên quan và vị trí/thời gian capture | Scope hẹp, mã hóa lưu trữ, hạn chế chia sẻ |
-| Policy snapshot | Rule, mode, exception, deployment version ở thời điểm sự kiện | Kiểm soát thay đổi, liên kết change ticket |
-| Endpoint/application log | Request/session/correlation ID và kết quả phía đích | Che token, cookie, thông tin định danh nhạy cảm |
-| Analyst notes | Giả thuyết, nguồn evidence, cách đối chiếu, mức chắc chắn và các bước xác minh | Phân biệt sự kiện đã chứng minh với nhận định |
+| IDS/IPS raw event | Event ID, signature/rule ID + revision, action, policy, packet/flow info | Export from trusted source, read-only permissions where feasible |
+| Session/firewall/NAT logs | Flow ID, pre-/post-NAT, zone, interface, verdict | Synced timestamps, access control |
+| PCAP or packet metadata | Relevant packets plus capture location/time | Narrow scope, encrypted storage, restricted sharing |
+| Policy snapshot | Rules, mode, exceptions, deployment version at event time | Change control, link to change ticket |
+| Endpoint/application logs | Request/session/correlation ID and target outcome | Mask tokens, cookies, sensitive identifiers |
+| Analyst notes | Hypotheses, evidence sources, correlation method, certainty, verification steps | Separate proven facts from interpretations |
 
-### 7.2. Chuỗi quản lý evidence
+### 7.2. Evidence Custody Workflow
 
-Một quy trình thực tế nên ghi rõ:
+A practical workflow records:
 
-1. **Case ID và mục đích**: sự kiện nào, phạm vi thời gian, tài sản, câu hỏi điều tra.
-2. **Nguồn thu thập**: sensor ID, host, interface, timezone, phương pháp export, người thực hiện.
-3. **Bảo đảm tính toàn vẹn**: tạo hash như SHA-256 cho bản gốc sau thu thập; giữ bản gốc hạn chế truy cập, phân tích trên bản sao khi có thể.
-4. **Lịch sử bàn giao**: ai đã truy cập/sao chép/chuyển evidence, thời điểm, lý do và nơi lưu.
-5. **Dữ liệu nhạy cảm**: phân loại, mã hóa, masking/redaction đối với bản chia sẻ; lưu bản gốc theo chính sách.
-6. **Retention và hủy**: áp dụng chính sách tổ chức, yêu cầu pháp lý/hợp đồng nếu liên quan; không lưu vô thời hạn theo thói quen.
+1. **Case ID and objective:** which event, timeframe, assets, and investigative questions.
+2. **Collection source:** sensor ID, host, interface, timezone, export method, collector operator.
+3. **Integrity protection:** compute hashes such as SHA-256 on originals upon collection; lock down originals and analyze copies when possible.
+4. **Transfer history:** who accessed/copied/moved evidence, when, why, and storage location.
+5. **Sensitive data:** classify, encrypt, mask/redact shared copies; retain originals per policy.
+6. **Retention and disposal:** follow organizational, legal, or contractual mandates; avoid indefinite hoarding by habit.
 
-Hash giúp phát hiện **thay đổi byte sau khi hash được tạo**; hash một mình không chứng minh dữ liệu ban đầu đầy đủ, thiết bị không bị xâm nhập hoặc người ghi nhận đã trung thực. Với điều tra có yêu cầu pháp lý, cần tuân theo quy trình forensic và chain of custody của tổ chức.
+Hashing detects **byte modifications after hashing**; a hash alone cannot prove the original capture was complete, the device was uncompromised, or the collector acted honestly. Legal investigations require formal forensic chain-of-custody procedures.
 
-### 7.3. Dữ liệu nào không nên đưa thẳng vào báo cáo?
+### 7.3. What Should Not Go Straight into Reports?
 
-Trong alert, payload và log có thể chứa **credential, access token, cookie, email, IP cá nhân, query string và nội dung nghiệp vụ**. Báo cáo kỹ thuật nên ưu tiên metadata, dấu vân tay, vùng dữ liệu được trích xuất có lý do và tham chiếu evidence. Nếu cần đưa mẫu payload, phải theo quyền truy cập và quy trình giảm lộ dữ liệu, không phát tán nội dung nhạy cảm cho mọi người nhận báo cáo.
+Alerts, payloads, and logs may contain **credentials, access tokens, cookies, emails, personal IPs, query strings, and business content**. Technical reports should favor metadata, hashes, justified excerpts, and evidence IDs. If payload samples are required, enforce access controls and data minimization rather than broadcasting raw secrets to every report recipient.
 
-## 8. Quy trình triage một blocked-traffic event
+## 8. Triage Workflow for a Blocked-Traffic Event
 
-### Bước 1 — Khẳng định câu hỏi cần trả lời
+### Step 1 — Clarify the Question to Answer
 
-Phân biệt yêu cầu vận hành và điều tra an ninh:
+Distinguish operational needs from security investigations:
 
-- **Sự cố dịch vụ:** Người dùng hợp lệ bị chặn nhầm? Bao nhiêu người bị ảnh hưởng? Cần khôi phục nhanh đến đâu?
-- **Sự kiện bảo mật:** Có hành vi độc hại? Đã bị ngăn ở mức nào? Có đường tấn công khác thành công không?
-- **Kiểm toán control:** Rule có thực sự được triển khai và chặn đúng threat đã thiết kế không?
+- **Service outage:** Are valid users mis-blocked? How many are impacted? How urgent is recovery?
+- **Security event:** Was activity malicious? How effectively was it stopped? Did alternate paths succeed?
+- **Control audit:** Is the rule properly deployed and blocking its target threat?
 
-Một event có thể phục vụ cả ba mục đích nhưng mức evidence và quyết định xử lý sẽ khác nhau.
+One event can serve all three, yet required evidence and decisions differ.
 
-### Bước 2 — Xác minh event và enforcement
+### Step 2 — Verify Event and Enforcement
 
-Ghi lại thời điểm, rule ID/revision, action, policy, sensor mode và counter. Kiểm tra các thay đổi gần thời điểm event: cập nhật signature, chuyển detect-only sang prevent, thay rule priority, thay cấu hình TLS hoặc thay đổi đường đi lưu lượng.
+Record timestamp, rule ID/revision, action, policy, sensor mode, and counters. Check recent changes near event time: signature updates, switches from detect-only to prevent, priority edits, TLS config edits, or routing shifts.
 
-### Bước 3 — Tái dựng luồng và đối chiếu các lớp
+### Step 3 — Reconstruct Flow and Correlate Layers
 
-Xác định 5-tuple, zone, NAT, VPN/session và điểm observation. Ghép:
+Determine 5-tuple, zone, NAT, VPN/session, and vantage point. Combine:
 
 ~~~text
 IPS alert / drop event
         +
 Firewall / NAT / flow logs
         +
-PCAP ở điểm phù hợp (nếu có)
+PCAP at appropriate points (if available)
         +
 Proxy / API gateway / application / endpoint logs
         +
-Change record và trạng thái dịch vụ
+Change records and service health
         =
-Timeline và phạm vi tác động có thể kiểm chứng
+Verifiable timeline and impact scope
 ~~~
 
-### Bước 4 — Đánh giá tính đúng của detection
+### Step 4 — Evaluate Detection Accuracy
 
-Không xem **rule label** là chứng cứ cuối cùng. Cần xét:
+Never treat a **rule label** as final proof. Check:
 
-- Signature khớp trên **payload**, protocol anomaly hay threat intelligence nào?
-- Nguồn và đích có thuộc luồng nghiệp vụ đã được phê duyệt không?
-- Pattern được kích hoạt bởi hành vi hợp lệ nào như backup, kiểm thử QA, đồng bộ ứng dụng hay vulnerability scan được ủy quyền?
-- Có dữ kiện từ server/endpoint cho thấy thử khai thác, truy cập trái phép hoặc hậu quả thật không?
-- Rule có lịch sử false positive hoặc thay đổi revision gần đây không?
+- Did the signature match on **payload**, protocol anomaly, or threat intelligence?
+- Do source and destination belong to an approved business flow?
+- Was the pattern triggered by valid jobs like backups, QA tests, app syncs, or authorized scans?
+- Do server/endpoint logs show exploitation attempts, unauthorized access, or real impact?
+- Does the rule have a history of FPs or recent revision edits?
 
-Nếu dữ liệu chưa đủ, dùng phân loại **inconclusive / needs investigation** thay vì ép thành benign hoặc malicious.
+If evidence is insufficient, classify as **inconclusive / needs investigation** rather than forcing benign or malicious.
 
-### Bước 5 — Quyết định xử lý theo rủi ro
+### Step 5 — Decide Risk-Based Action
 
-| Kết quả đánh giá | Hành động phù hợp |
+| Assessment Outcome | Appropriate Action |
 | --- | --- |
-| **True positive, prevention hiệu quả** | Giữ policy, điều tra phạm vi rộng hơn, tìm nguồn tương tự và xác nhận không có bypass |
-| **True positive, ngăn chặn chưa đầy đủ** | Cô lập tài sản, vá điểm yếu, điều chỉnh policy và bổ sung kiểm soát theo attack path |
-| **False positive ảnh hưởng nghiệp vụ** | Khoanh rule/luồng, kiểm thử có kiểm soát; sửa signature exception hoặc scope hẹp, có giám sát và rollback |
-| **Alert đúng về mặt kỹ thuật nhưng rủi ro thấp** | Điều chỉnh severity, ngữ cảnh, suppression hoặc lịch kiểm tra để giảm noise; không mặc định bỏ kiểm tra |
-| **Chưa xác định** | Bổ sung evidence, giữ phạm vi bảo vệ tương xứng; chỉ thay policy theo quy trình rủi ro và vận hành |
+| **True positive, effective prevention** | Maintain policy; investigate wider scope, related sources, and confirm no bypass |
+| **True positive, incomplete prevention** | Isolate assets, patch vulnerabilities, tighten policy, add controls along attack path |
+| **False positive impacting business** | Narrow rule/flow, run controlled tests; craft scoped exception/tuning with monitoring and rollback |
+| **Technically accurate alert, low risk** | Adjust severity, context, suppression, or review schedule to cut noise without blinding monitoring |
+| **Undetermined** | Gather more evidence; maintain proportional protection; alter policy only through risk/ops workflows |
 
-### Bước 6 — Kết luận và cập nhật control
+### Step 6 — Conclude and Update Controls
 
-Báo cáo cuối phải nêu:
+The final report must cover:
 
-1. **What happened:** sự kiện và timeline, nguồn/đích, rule/action.
-2. **What was proved:** evidence ID nào hỗ trợ kết luận nào.
-3. **What remains uncertain:** packet/capture/log thiếu ở đâu, tác động nào chưa được xác nhận.
-4. **Business impact:** số người dùng/service bị ảnh hưởng, độ trễ, request lỗi hoặc rủi ro dữ liệu.
-5. **Actions and follow-up:** owner, ticket, thay đổi rule, test, monitoring và ngày rà soát.
+1. **What happened:** event, timeline, source/destination, rule/action.
+2. **What was proved:** which evidence IDs support each claim.
+3. **What remains uncertain:** missing captures/logs and unverified impacts.
+4. **Business impact:** affected users/services, latency, error rates, or data exposure.
+5. **Actions and follow-up:** owner, ticket, rule edits, tests, monitoring, and review date.
 
-## 9. Phân biệt true positive, false positive và kết quả ngăn chặn
+## 9. Separating True Positives, False Positives, and Prevention Outcomes
 
-Hai trục **“phát hiện có đúng không?”** và **“ngăn chặn có hiệu quả không?”** cần đánh giá riêng:
+Evaluate **"was detection accurate?"** separately from **"was prevention effective?"**:
 
-| Detection | Enforcement | Ví dụ | Kết luận |
+| Detection | Enforcement | Example | Conclusion |
 | --- | --- | --- | --- |
-| Đúng (true positive) | Block hiệu quả | Signature hợp lệ, IPS drop, packet không tới server theo bằng chứng | Ngăn chặn thành công **trong luồng đã xem xét** |
-| Đúng | Không block | IDS thụ động phát alert và traffic vẫn đến server | Có phát hiện; cần xác định xử lý/phản ứng và hậu quả |
-| Đúng | Block chưa đủ | IPS drop một request nhưng tác nhân dùng luồng khác vẫn truy cập | Control chỉ xử lý một phần đường tấn công |
-| Sai (false positive) | Block | Lưu lượng API hợp lệ khớp signature và bị từ chối | Sự cố chất lượng detection/policy gây tác động nghiệp vụ |
-| Sai | Chỉ alert | IDS gắn cờ một tác vụ backup hợp lệ | Noise phân tích, cần tuning nhưng không gây drop trực tiếp |
-| Chưa rõ | Chưa rõ | Chỉ có ảnh chụp dashboard “blocked”, thiếu rule/action/flow | Không được khẳng định ngăn chặn thành công |
+| Accurate (true positive) | Effective block | Valid signature, IPS drops, evidence confirms packet missed server | Prevention succeeded **on the inspected flow** |
+| Accurate | No block | Passive IDS alerts while traffic reaches server | Detected; verify response actions and impact |
+| Accurate | Incomplete block | IPS drops one request while attacker uses an alternate flow | Control covered only part of the attack path |
+| Wrong (false positive) | Block | Valid API traffic matches signature and gets rejected | Detection/policy quality fault causing business impact |
+| Wrong | Alert only | IDS flags valid backup job | Analytical noise; needs tuning without direct traffic drops |
+| Unknown | Unknown | Only a "blocked" dashboard screenshot without rule/action/flow | Cannot claim prevention succeeded |
 
-**False negative** là trường hợp hoạt động có hại không được phát hiện bởi rule/kiểm soát kỳ vọng; việc không có alert trên một sensor không chứng minh hệ thống an toàn.
+**False negative** occurs when harmful activity goes undetected by expected rules/controls; zero alerts on a sensor never guarantees safety.
 
-### Tuning false positive không làm mất độ bao phủ
+### Tuning False Positives Without Losing Coverage
 
-Thay vì tắt cả nhóm signature hoặc whitelist toàn bộ mạng, ưu tiên:
+Instead of disabling entire signature packs or whitelisting whole networks:
 
-- Xác định **signature ID + revision** và điều kiện gây khớp sai.
-- Giới hạn ngoại lệ theo **nguồn, đích, service, protocol, hướng, đường dẫn hoặc danh tính** nếu nền tảng hỗ trợ.
-- Chỉ dùng ngoại lệ cho luồng đã được xác minh, có **người sở hữu, thời hạn và lý do**.
-- Kiểm tra rằng luồng hợp lệ hoạt động và luồng độc hại đại diện vẫn bị phát hiện/chặn trong môi trường được phép.
-- Theo dõi số hit, tín hiệu bất thường và tác động sau thay đổi; có rollback khi kết quả khác dự kiến.
+- Pinpoint **signature ID + revision** and the exact false-trigger condition.
+- Constrain exceptions by **source, destination, service, protocol, direction, path, or identity** where supported.
+- Allow exceptions only for verified flows with an **owner, expiration, and rationale**.
+- Verify valid flows work and representative malicious flows still trigger/block in authorized testing.
+- Monitor hits, anomalies, and post-change impact; keep rollback ready.
 
-Một ngoại lệ quá rộng có thể vô hiệu hóa control đúng ở ranh giới quan trọng. Nếu cần chuyển rule sang detect-only tạm thời vì khẩn cấp, phải ghi nhận rủi ro còn lại và đặt kế hoạch khôi phục prevention.
+An overly broad exception disables real protection at critical boundaries. If an emergency forces temporarily reverting a rule to detect-only, document residual risk and schedule re-enabling prevention.
 
-## 10. Case study: API hợp lệ bị IPS chặn sau cập nhật signature
+## 10. Case Study: Valid API Calls Blocked by IPS After Signature Update
 
-### 10.1. Bối cảnh giả định
+### 10.1. Hypothetical Context
 
-Một dịch vụ nội bộ có reverse proxy kết thúc TLS và gửi request HTTP đến API qua phân đoạn được kiểm soát. IPS inline giữa reverse proxy và API phân tích được request **trong phạm vi traffic đã giải mã tại proxy**. Sau khi cập nhật bộ signature, người dùng báo thao tác tạo đơn hàng lỗi trong khi các endpoint khác hoạt động.
+An internal service terminates TLS at a reverse proxy and forwards HTTP to an API across a controlled segment. An inline IPS between proxy and API inspects requests **within traffic decrypted by the proxy**. After a signature update, users report order-creation failures while other endpoints work fine.
 
 ~~~text
-Người dùng -> HTTPS -> Reverse proxy -> HTTP trong vùng kiểm soát -> IPS -> API
-                                          (CAPTURE A)             (CAPTURE B)
+Users -> HTTPS -> Reverse proxy -> Controlled internal HTTP -> IPS -> API
+                                    (CAPTURE A)              (CAPTURE B)
 ~~~
 
-Trong kiến trúc thực tế, kết nối proxy–API nên được bảo vệ phù hợp, ví dụ TLS/mTLS nếu threat model yêu cầu; ví dụ dùng HTTP nội bộ chỉ nhằm giải thích điểm IPS quan sát được nội dung và không ngụ ý nên bỏ mã hóa.
+In production, proxy–API links should be protected (e.g., TLS/mTLS if the threat model requires); internal plaintext HTTP here merely illustrates where the IPS observes content and does not advocate dropping encryption.
 
-### 10.2. Dấu vết minh họa
+### 10.2. Illustrative Trace
 
-| Thời điểm (UTC) | Nguồn | Quan sát |
+| Time (UTC) | Source | Observation |
 | --- | --- | --- |
-| 04:00 | Hệ thống quản lý cấu hình | IPS signature set được cập nhật từ revision 6 lên 7 |
-| 04:20:11 | Reverse proxy | Request ID req-184 khởi tạo đến endpoint tạo đơn hàng |
-| 04:20:11 | IPS | Rule SIG-4102 rev.7 match, policy inline-prevention, action drop |
-| 04:20:11 | IPS dataplane | Drop counter của rule tăng tương ứng sự kiện |
-| 04:20:11 | Capture A/B | A có packet liên quan; B không thấy packet tương ứng trong capture đã xác minh |
-| 04:20:12 | API | Không có request ID req-184 tại access log; các request khác vẫn có log |
+| 04:00 | Config management | IPS signature set updated from revision 6 to 7 |
+| 04:20:11 | Reverse proxy | Request ID req-184 initiated to order-creation endpoint |
+| 04:20:11 | IPS | Rule SIG-4102 rev.7 matched, inline-prevention policy, action drop |
+| 04:20:11 | IPS dataplane | Rule drop counter incremented accordingly |
+| 04:20:11 | Capture A/B | A contains matching packets; B lacks matching packets in verified capture |
+| 04:20:12 | API | No request ID req-184 in access logs; other requests logged normally |
 
-**Nhận định tạm thời:** có bằng chứng mạnh cho việc IPS ngăn request đi đến API tại ranh giới đang quan sát. **Chưa thể kết luận signature là false positive** chỉ từ việc người dùng báo lỗi; phải kiểm tra nội dung giao thức/điều kiện match và ngữ cảnh nghiệp vụ đã được phép.
+**Preliminary finding:** strong evidence shows the IPS stopped the request from reaching the API at the monitored boundary. **We cannot yet conclude the signature is a false positive** solely from user error reports; inspect protocol content, match conditions, and authorized business semantics first.
 
-### 10.3. Phân tích và xử lý
+### 10.3. Analysis and Resolution
 
-1. **Xác nhận đối tượng**: đối chiếu request ID, flow/session ID, đúng vị trí IPS và bản rule revision 7.
-2. **Kiểm tra thay đổi**: xem thay đổi signature có liên quan tới mẫu request hợp lệ; lưu cấu hình và timestamp trước/sau.
-3. **Kiểm chứng dữ liệu**: với quyền phù hợp, phân tích một mẫu request đã được loại bỏ trường nhạy cảm ở môi trường staging và kiểm tra khả năng tái hiện.
-4. **Tách hai loại test**: request hợp lệ phải hoạt động, còn mẫu biểu hiện threat mà SIG-4102 bảo vệ phải vẫn bị xử lý theo chính sách.
-5. **Tuning có giới hạn**: nếu xác nhận chặn nhầm, có thể tinh chỉnh signature hoặc ngoại lệ hẹp cho đúng luồng; không tự động vô hiệu hóa toàn bộ kiểm tra HTTP.
-6. **Triển khai có kiểm soát**: ghi ticket/change, owner, rollback, rồi theo dõi alert/drop rate và tỷ lệ tạo đơn thành công.
-7. **Đóng case**: ghi evidence IDs, quyết định false positive/true positive, tác động và điều kiện rà soát.
+1. **Confirm target:** match request ID, flow/session ID, exact IPS node, and rule revision 7.
+2. **Inspect change:** check if the signature diff overlaps valid request patterns; save before/after configs and timestamps.
+3. **Verify payload:** with proper authorization, inspect a sanitized sample request in staging and confirm reproducibility.
+4. **Separate two tests:** valid requests must succeed, while threat patterns covered by SIG-4102 must remain handled per policy.
+5. **Narrow tuning:** if confirmed false block, refine the signature or add a tight flow exception—never disable all HTTP inspection.
+6. **Controlled rollout:** log change ticket, owner, rollback, then monitor alert/drop rates and order success rates.
+7. **Close case:** record evidence IDs, FP/TP verdict, impact, and review date.
 
-### 10.4. Ví dụ mẫu báo cáo case
+### 10.4. Sample Case Report Template
 
 ~~~yaml
 case_id: INC-IDS-009
-title: "Request hợp lệ bị IPS drop sau cập nhật rule"
+title: "Valid requests dropped by IPS after rule update"
 scope:
   service: "Orders API"
   trust_boundary: "Reverse proxy -> API"
@@ -477,119 +477,119 @@ evidence:
     type: "Controlled pre/post-IPS packet capture"
   - id: "E-03"
     type: "Proxy and API request correlation"
-finding: "Request path bị gián đoạn tại IPS; phân loại detection phụ thuộc bước xác minh mẫu"
-business_impact: "Một thao tác tạo đơn hàng có dấu hiệu thất bại"
+finding: "Request path interrupted at IPS; detection classification pending sample verification"
+business_impact: "An order creation operation failed"
 open_questions:
-  - "Signature matched input có phải hành vi hợp lệ?"
-  - "Có request tương tự hoặc đường đi khác bị ảnh hưởng?"
+  - "Is the signature-matched input legitimate behavior?"
+  - "Are similar requests or alternate paths affected?"
 next_steps:
-  - "Tái hiện có kiểm soát và review signature"
-  - "Quyết định tuning/exception sau khi có evidence"
+  - "Reproduce under control and review signature"
+  - "Decide tuning/exception once evidence is gathered"
 owner: "Security Operations / API Platform"
 ~~~
 
-Đây là mẫu dữ liệu tổng hợp dành cho học tập, không phải chứng cứ thật hay kết luận của một sự cố đang diễn ra.
+This is synthetic learning data, not live evidence or an active incident finding.
 
-## 11. Blocked-traffic evidence trong các môi trường đặc biệt
+## 11. Blocked-Traffic Evidence in Special Environments
 
-### 11.1. VPN và truy cập từ xa
+### 11.1. VPN and Remote Access
 
-Một thiết bị kết nối VPN có thể có IP public ở Internet, IP được cấp trong tunnel và địa chỉ sau NAT. Khi IPS báo traffic từ IP tunnel bị chặn, muốn truy ngược chủ thể cần liên kết **VPN session ID, người dùng đã xác thực, thời điểm và IP mapping**. Một IP pool có thể được tái sử dụng sau khi phiên cũ kết thúc; không suy danh tính chỉ từ địa chỉ ở thời điểm khác.
+A VPN client can simultaneously hold a public Internet IP, an inner tunnel IP, and a post-NAT address. When an IPS logs a blocked tunnel IP, attribution requires linking **VPN session ID, authenticated user, timestamp, and IP mapping**. Address pools recycle once sessions close; never infer identity from an IP at a different time.
 
-### 11.2. Cloud và microsegmentation
+### 11.2. Cloud and Microsegmentation
 
-Trong cloud, một finding của detector có thể chỉ thông báo **nguy cơ**; hành động cách ly qua security group, firewall, workload policy hay automation cần được xác minh ở **control-plane log** và kết quả network. Flow log có thể bị tổng hợp theo cửa sổ thời gian, sampling hoặc giới hạn schema, nên không luôn cung cấp packet-level evidence.
+In the cloud, a detector finding may only indicate **risk**; isolation via security groups, firewalls, workload policies, or automation must be verified in **control-plane logs** and actual network results. Flow logs can aggregate over time windows, sample flows, or omit packet-level IPS verdicts.
 
-Các rule giữa workload (east–west) có thể phụ thuộc tag, namespace, service identity hoặc selector động. Khi một luồng bị chặn sau deployment, cần xem **policy revision, label/identity snapshot, địa chỉ workload và lộ trình kết nối**, không chỉ IP đích.
+East–west workload rules often bind to tags, namespaces, service identities, or dynamic selectors. When traffic stops after a deployment, examine **policy revision, label/identity snapshots, workload addresses, and routing paths**, not just target IPs.
 
-### 11.3. DNS và mạng không dây
+### 11.3. DNS and Wireless Networks
 
-Với DNS, lưu lượng UDP/53, TCP/53, DoT hoặc DoH có đường đi và khả năng inspection khác nhau. Một alert về DNS query bất thường có thể cần đối chiếu log resolver, policy egress và hoạt động endpoint để xác định truy vấn bị chặn ở đâu.
+For DNS, UDP/53, TCP/53, DoT, and DoH take different paths and permit different inspection depths. Anomalous DNS alerts often require correlating resolver logs, egress policies, and endpoint activity to pinpoint where queries were blocked.
 
-Trong Wi-Fi, việc client không truy cập được mạng có thể xảy ra ở **802.1X/RADIUS, WLAN policy, NAC, segmentation** hoặc IPS downstream. Không gán mọi “connection blocked” cho IPS; phải đặt evidence theo đúng lớp và ranh giới tin cậy.
+In Wi-Fi, client failure to reach the network can originate at **802.1X/RADIUS, WLAN policy, NAC, segmentation**, or downstream IPS. Never blame every "connection blocked" on the IPS; map evidence to the exact layer and trust boundary.
 
-### 11.4. TLS, CDN và proxy
+### 11.4. TLS, CDN, and Proxies
 
-Nếu WAF/CDN xử lý HTTP trước IPS, client có thể nhận HTTP 403/429 do WAF trong khi IPS không hề thấy request. Ngược lại, nếu IPS sau TLS termination, nó có thể phát hiện signature trên dữ liệu rõ dù client kết nối HTTPS. Tài liệu chứng cứ phải ghi rõ **điểm nào kết thúc TLS**, nơi nào có thể quan sát payload và điểm nào chỉ thấy metadata.
+If a WAF/CDN handles HTTP ahead of the IPS, clients can get HTTP 403/429 from the WAF while the IPS never sees the request. Conversely, an IPS behind TLS termination can match content signatures even though clients connect over HTTPS. Evidence records must state **where TLS terminates**, where payloads are visible, and where only metadata exists.
 
-## 12. Chỉ số đo hiệu quả prevention và chất lượng evidence
+## 12. Metrics for Prevention Effectiveness and Evidence Quality
 
-Không nên đánh giá IPS chỉ bằng **số alert** hoặc **số packet blocked**. Cần đo song song hiệu quả bảo vệ, tác động nghiệp vụ và độ tin cậy quan sát:
+Do not measure IPS performance merely by **alert counts** or **blocked packet counts**. Measure protection efficacy, business impact, and observation reliability together:
 
-| Nhóm | Chỉ số gợi ý | Cách diễn giải |
+| Group | Suggested Metric | Interpretation |
 | --- | --- | --- |
-| **Detection coverage** | Threat scenarios có rule và telemetry phù hợp / tổng threat scenarios trong phạm vi | Độ bao phủ theo threat model, không chỉ số lượng signature |
-| **Prevention outcome** | Số case có enforcement và outcome được xác minh | Phản ánh độ tin cậy của kết luận chặn |
-| **False positive** | Số alert sai hoặc request hợp lệ bị block trong tập đã điều tra | Cần nêu mẫu số, cách lấy mẫu và phạm vi đánh giá |
-| **Response time** | Thời gian từ event đến triage, containment và recovery | Đánh giá năng lực SOC/IR thay vì chỉ hiệu năng thiết bị |
-| **Business impact** | Lỗi API, kết nối gián đoạn, latency P95/P99, số người dùng ảnh hưởng | Phát hiện tác động ngoài ý muốn của prevention |
-| **Sensor health** | Packet drops ở sensor, mirror loss, resource saturation, failover/bypass events | Giúp biết coverage đang suy giảm |
-| **Evidence quality** | Tỷ lệ case có event ID, rule revision, time sync, flow identity, bằng chứng đối chiếu | Nâng khả năng kết luận và tái kiểm tra |
-| **Policy drift** | Rule mới/đổi, ngoại lệ quá hạn, khác biệt detect/prevent mode | Giám sát sự lệch giữa mục tiêu và cấu hình thực |
+| **Detection coverage** | Threat scenarios with fitting rules & telemetry / total scoped threat scenarios | Coverage relative to threat model, not raw signature count |
+| **Prevention outcome** | Cases with verified enforcement and destination outcome | Reflects confidence in block claims |
+| **False positives** | False alerts or valid requests blocked in investigated set | State denominator, sampling method, and scope |
+| **Response time** | Elapsed time from event to triage, containment, and recovery | Evaluates SOC/IR capability rather than hardware specs alone |
+| **Business impact** | API errors, dropped sessions, P95/P99 latency, impacted users | Surfaces unintended prevention side effects |
+| **Sensor health** | Sensor packet drops, mirror loss, resource saturation, failover/bypass events | Reveals degrading coverage |
+| **Evidence quality** | Share of cases with event ID, rule revision, synced time, flow ID, corroboration | Improves verifiability and auditability |
+| **Policy drift** | Added/modified rules, expired exceptions, detect vs. prevent mismatches | Tracks drift between intent and active config |
 
-Một công thức sàng lọc đơn giản trong một tập case **đã được phân loại đầy đủ**:
+A simple screening formula over a **fully classified** case set:
 
 ~~~text
-Precision (trong tập được đánh giá)
-  = số alert được xác nhận true positive
-    / (số true positive + số false positive)
+Precision (within evaluated set)
+  = confirmed true-positive alerts
+    / (true positives + false positives)
 ~~~
 
-Nếu chỉ điều tra các alert nghiêm trọng và bỏ qua phần còn lại, precision đo được **không đại diện chắc chắn** cho toàn hệ thống. Ngoài ra, precision của detection và “tỷ lệ block hiệu quả” là **hai phép đo khác nhau**. Chỉ số toàn hệ thống cần định nghĩa sự kiện trùng lặp, đa sensor, ngưỡng alert và cách kiểm chứng rõ ràng.
+If only high-severity alerts are investigated while the rest are ignored, measured precision **does not reliably represent** the whole system. Moreover, detection precision and "effective block rate" are **two distinct metrics**. System-wide metrics require explicit definitions for duplicate events, multi-sensor hits, alert thresholds, and verification standards.
 
-## 13. Checklist vận hành và báo cáo cho SOC
+## 13. SOC Operations and Reporting Checklist
 
-| Câu hỏi | Bằng chứng hoặc hành động cần có |
+| Question | Required Evidence or Action |
 | --- | --- |
-| Event đến từ thiết bị và mode nào? | Sensor ID, deployment topology, detect/prevent mode tại thời điểm đó |
-| Rule nào khớp và action gì? | Rule ID/revision, policy ID, raw event, counter/trace |
-| Nguồn/đích và kết nối thực tế là gì? | 5-tuple, NAT, VPN ID, zone/interface, session ID |
-| Gói/phiên thực sự bị ngăn ở đâu? | Dataplane evidence, capture ở điểm phù hợp, thông tin đường đi |
-| Ứng dụng/host có thấy request hoặc tác động không? | Proxy/access log, endpoint log, trạng thái backend và user-facing error |
-| Detection là benign, malicious hay chưa đủ dữ kiện? | Nguồn tín hiệu, business context, phân tích pattern và mức chắc chắn |
-| Có ảnh hưởng false positive không? | Service owner, lượng request/phiên bị gián đoạn, thời gian ảnh hưởng |
-| Có bypass hoặc đường đi khác không? | Coverage firewall/IPS/WAF, IPv4/IPv6, cloud/VPN, routes và nhiều sensor |
-| Evidence có tái kiểm tra được không? | Raw records, hash, timestamp, nguồn thu thập, quyền truy cập và chain of custody |
-| Cần thay đổi control hay playbook nào? | Ticket/owner, scope, risk decision, positive/negative tests, rollback |
+| Which device and mode produced the event? | Sensor ID, deployment topology, detect/prevent mode at that time |
+| Which rule matched and what action ran? | Rule ID/revision, policy ID, raw event, counters/traces |
+| What were the real source/destination and flow? | 5-tuple, NAT, VPN ID, zone/interface, session ID |
+| Where was the packet/session actually stopped? | Dataplane evidence, captures at matching points, routing info |
+| Did the app/host see the request or impact? | Proxy/access logs, endpoint logs, backend state, user-facing errors |
+| Is detection benign, malicious, or inconclusive? | Signal sources, business context, pattern analysis, confidence |
+| Was there false-positive business impact? | Service owner, impacted requests/sessions, outage duration |
+| Are there bypasses or alternate paths? | Firewall/IPS/WAF coverage, IPv4/IPv6, cloud/VPN, routes, other sensors |
+| Is evidence reproducible? | Raw records, hashes, timestamps, sources, access controls, chain of custody |
+| What control or playbook updates are needed? | Ticket/owner, scope, risk verdict, positive/negative tests, rollback |
 
-### Mẫu nhận định ngắn, có giới hạn bằng chứng
+### Concise, Evidence-Bounded Statement Example
 
-> Trong khoảng thời gian đã kiểm tra, IPS inline **IPS-APP-01** ghi nhận rule **SIG-4102 rev.7** khớp một luồng ứng dụng và báo hành động **drop**. Counter tương ứng tăng; capture phía trước có packet liên quan, capture phía sau không thấy packet tương ứng trong phạm vi đã đối chiếu. Log ứng dụng không ghi nhận request ID đang xét. **Kết luận:** có bằng chứng hỗ trợ việc IPS ngăn request này tại ranh giới đã kiểm tra. **Chưa kết luận:** bản thân request là độc hại hay hợp lệ cho tới khi hoàn tất phân tích rule match và nội dung đã được xử lý an toàn.
+> During the inspected window, inline IPS **IPS-APP-01** logged rule **SIG-4102 rev.7** matching an application flow and reported action **drop**. The corresponding counter incremented; pre-IPS capture showed the packet while post-IPS capture lacked it within the verified scope. Application logs show no record of the request ID. **Conclusion:** evidence supports that the IPS stopped this request at the inspected boundary. **Undetermined:** whether the request itself was malicious or benign until safe pattern and payload verification completes.
 
-Đây là cách viết giúp người đọc phân biệt **dữ kiện quan sát**, **kết luận có điều kiện** và **vấn đề cần xác minh**, tránh khẳng định quá mức chỉ từ một alert.
+This phrasing separates **observed facts**, **conditional conclusions**, and **open verification items**, preventing overclaiming from a single alert.
 
-## 14. Bài tập áp dụng
+## 14. Applied Exercises
 
-### Bài 1 — IDS có alert nhưng kết nối thành công
+### Exercise 1 — IDS Alerts While Connection Succeeds
 
-Một IDS qua SPAN phát alert “suspicious TCP traffic” tới máy chủ, trong khi ứng dụng đã xử lý request và trả HTTP 200. Có thể kết luận IPS đã chặn được request không?
+A SPAN-fed IDS fires a "suspicious TCP traffic" alert toward a server, yet the app processes the request and returns HTTP 200. Can you conclude the IPS blocked the request?
 
-**Gợi ý:** không. Sensor qua SPAN là nguồn **detection evidence**; cần xác minh có enforcement point khác không. HTTP 200 từ ứng dụng cho request đang xét cho thấy luồng đã tới ứng dụng; hãy đối chiếu request ID/time để tránh nhầm các request khác nhau.
+*Hint:* no. A SPAN sensor provides **detection evidence** only; check if any enforcement point exists. HTTP 200 from the app for that exact request confirms traffic arrived; reconcile request IDs/timestamps to ensure you aren't mixing separate requests.
 
-### Bài 2 — IPS báo drop, client timeout
+### Exercise 2 — IPS Reports Drop, Client Times Out
 
-IPS inline có event action drop và drop counter tăng. Client thấy timeout, nhưng không có PCAP hay log phía server. Kết luận nào hợp lý?
+An inline IPS logs action drop and increments its drop counter. The client observes a timeout, with no server PCAP or logs available. What is a sound conclusion?
 
-**Gợi ý:** có bằng chứng IPS báo thực thi drop và triệu chứng client phù hợp với việc chặn. Chưa thể khẳng định toàn bộ request/phiên không đến server hoặc không có đường bypass; cần đối chiếu thêm route và log đích nếu tác động quan trọng.
+*Hint:* evidence confirms the IPS reported executing a drop and client symptoms match blocking. We cannot definitively prove zero packets/sessions reached the server or that no bypass exists; check routing and target logs if impact is critical.
 
-### Bài 3 — Hai log có IP khác nhau
+### Exercise 3 — Two Logs Show Different IPs
 
-Firewall nhìn thấy client là **198.51.100.35**, còn IPS sau DNAT thấy đích là **10.20.10.10** thay cho VIP **203.0.113.20**. Hai event có chắc không liên quan nhau?
+The firewall sees client **198.51.100.35**, while an IPS behind DNAT sees destination **10.20.10.10** instead of VIP **203.0.113.20**. Are the two events definitely unrelated?
 
-**Gợi ý:** chưa thể loại trừ. Kiểm tra NAT translation, thời gian, source/destination port, protocol, interface và session ID; ghép địa chỉ trước/sau NAT theo đúng pipeline.
+*Hint:* cannot rule out correlation. Check NAT translations, timestamps, source/destination ports, protocols, interfaces, and session IDs; reconcile pre/post-NAT addresses along the pipeline.
 
-### Bài 4 — Cập nhật signature gây lỗi nghiệp vụ
+### Exercise 4 — Signature Update Breaks Business Operations
 
-Sau khi cập nhật rule, tỷ lệ lỗi API tăng và nhiều event drop xuất hiện. Đội vận hành yêu cầu whitelist toàn bộ subnet ứng dụng. Làm thế nào để khôi phục mà vẫn kiểm soát rủi ro?
+After a rule update, API errors spike alongside drop events. Ops asks to whitelist the entire application subnet. How do you restore service while managing risk?
 
-**Gợi ý:** xác minh rule và luồng gây lỗi, đánh giá tầm ảnh hưởng; nếu cần giảm tác động khẩn cấp, sử dụng thay đổi hẹp nhất có giám sát, owner và rollback. Tái hiện hợp lệ trong staging, kiểm thử cả luồng an toàn và mẫu threat đại diện trước khi chốt tuning.
+*Hint:* pinpoint the exact offending rule and failing flow, gauge impact; for urgent relief, apply the narrowest supervised change with owner and rollback. Reproduce safely in staging, testing both valid flows and representative threat patterns before finalizing tuning.
 
-### Bài 5 — Thiết kế bộ evidence
+### Exercise 5 — Designing an Evidence Package
 
-Với một IPS bảo vệ database trong cloud, hãy lập **case record** gồm: sensor/mode, timestamp UTC, flow ID, pre-/post-NAT, signature ID/revision, action và bộ đếm, nguồn packet/flow evidence, log database, người chịu trách nhiệm và các giới hạn suy luận. Giải thích vì sao **không có log database** chưa tự chứng minh packet đã bị IPS chặn.
+For an IPS protecting a cloud database, draft a **case record** covering: sensor/mode, UTC timestamp, flow ID, pre-/post-NAT, signature ID/revision, action and counters, packet/flow evidence source, DB logs, accountable owner, and inference limits. Explain why **absence of DB logs** alone does not prove the IPS dropped the packet.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Blocked traffic và evidence** không chỉ là việc nhìn dòng chữ “block” trên dashboard. Trong vận hành IDS/IPS, cần tách rõ **phát hiện**, **hành động phòng ngừa** và **kết quả quan sát được**; sau đó ghép đúng luồng, thời gian, trạng thái policy, NAT, đường đi mạng và telemetry nhiều lớp để đưa ra kết luận có cơ sở.
+**Blocked traffic and evidence** go far beyond reading the word "block" on a dashboard. In IDS/IPS operations, strictly separate **detection**, **preventive action**, and **observed outcome**; then join flows, timing, policy state, NAT, network paths, and multi-layer telemetry to draw defensible conclusions.
 
-Một kiến trúc mạng an toàn kết hợp **IPS/IDS**, firewall, phân đoạn, xác thực kết nối, VPN, bảo vệ DNS/Wi-Fi, WAF và cloud controls để giảm rủi ro ở nhiều ranh giới tin cậy. Evidence được thu thập có phạm vi, bảo vệ nguyên vẹn và gắn với người sở hữu giúp SOC phản ứng nhanh, giải thích false positive và cải thiện liên tục hiệu quả phòng vệ mà không làm gián đoạn lưu lượng hợp lệ ngoài dự kiến.
+A secure network combines **IPS/IDS**, firewalls, segmentation, connection authentication, VPNs, DNS/Wi-Fi protection, WAFs, and cloud controls to reduce risk across trust boundaries. Scoped, integrity-protected, owner-backed evidence lets the SOC respond swiftly, explain false positives, and continuously strengthen defense without unintentionally disrupting valid traffic.

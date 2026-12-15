@@ -1,91 +1,91 @@
-# Cookie và local storage
+# Cookies and local storage
 
-> **Chương:** Cookie, tracking và analytics  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — tìm hiểu bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến thông báo minh bạch, quyền của chủ thể dữ liệu, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư theo nguyên tắc Privacy by Design.
+> **Chapter:** Cookies, tracking, and analytics  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — learn privacy protection across the entire personal data lifecycle, from purpose specification and collection minimization to transparent notice, data subject rights, sharing, retention, deletion, and privacy impact assessment under Privacy by Design principles.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích cookie, `localStorage` và `sessionStorage` là gì, ai có thể đọc chúng, khi nào dữ liệu được gửi lên máy chủ và chúng tồn tại trong bao lâu.
-2. Phân biệt cookie phục vụ **phiên đăng nhập/chức năng cần thiết** với công nghệ dùng cho **đo lường, cá nhân hóa, theo dõi và quảng cáo**.
-3. Cấu hình các thuộc tính cookie quan trọng: `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, `Max-Age`/`Expires` và tiền tố `__Host-`.
-4. Chọn nơi lưu dữ liệu phù hợp với mục đích, đồng thời nhận diện rủi ro XSS, CSRF, rò rỉ mã định danh và theo dõi xuyên ngữ cảnh.
-5. Thiết kế quy trình thu thập tối thiểu, lựa chọn quyền riêng tư, ghi nhận/rút lại lựa chọn, giới hạn lưu giữ và xóa dữ liệu ở cả trình duyệt lẫn hệ thống phía máy chủ.
-6. Kiểm tra được hành vi lưu trữ và truyền dữ liệu bằng công cụ phát triển của trình duyệt, bao gồm trường hợp thay đổi quyền đồng ý.
+1. Explain what cookies, `localStorage`, and `sessionStorage` are, who can read them, when data is sent to the server, and how long they persist.
+2. Distinguish cookies used for **login sessions/essential functionality** from technologies used for **measurement, personalization, tracking, and advertising**.
+3. Configure important cookie attributes: `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, `Max-Age`/`Expires`, and the `__Host-` prefix.
+4. Choose an appropriate storage location for the purpose, while identifying risks of XSS, CSRF, identifier leakage, and cross-context tracking.
+5. Design workflows for minimal collection, privacy choices, recording/withdrawing choices, retention limits, and data deletion in both the browser and server-side systems.
+6. Inspect storage and data transmission behavior using browser developer tools, including cases where consent is changed.
 
-## 2. Cookie và web storage là gì?
+## 2. What are cookies and web storage?
 
-Trên web, một yêu cầu HTTP riêng lẻ không tự lưu trạng thái của yêu cầu trước. Trình duyệt cung cấp nhiều cơ chế lưu trạng thái, trong đó **cookie** và **Web Storage** được sử dụng phổ biến.
+On the web, a single HTTP request does not automatically retain the state of a previous request. Browsers provide multiple state storage mechanisms, among which **cookies** and **Web Storage** are commonly used.
 
-**Cookie** là một cặp tên–giá trị kèm thuộc tính phạm vi, thời hạn và chính sách gửi. Máy chủ thường đặt cookie qua header `Set-Cookie` của phản hồi HTTP; JavaScript cũng có thể đặt một số cookie qua `document.cookie`. Khi trình duyệt gửi yêu cầu phù hợp phạm vi, nó có thể tự động đính kèm các cookie hợp lệ vào header `Cookie`, tùy chính sách trình duyệt, ngữ cảnh và cấu hình.
+A **cookie** is a name–value pair accompanied by scope, expiration, and sending policy attributes. Servers typically set cookies via the `Set-Cookie` header of an HTTP response; JavaScript can also set certain cookies via `document.cookie`. When a browser sends a request matching the scope, it may automatically attach valid cookies to the `Cookie` header, depending on browser policy, context, and configuration.
 
-**`localStorage`** là kho lưu cặp khóa–giá trị dạng chuỗi, do JavaScript đọc/ghi trong phạm vi **origin** của trang. Dữ liệu của nó **không tự động được đính kèm vào các yêu cầu HTTP**. Nó thường còn tồn tại qua việc đóng/mở lại tab và trình duyệt, nhưng không bảo đảm tồn tại vĩnh viễn: người dùng, trình duyệt hoặc chính sách lưu trữ có thể xóa hay hạn chế dữ liệu.
+**`localStorage`** is a string-based key–value store read and written by JavaScript within the **origin** of a page. Its data is **not automatically attached to HTTP requests**. It generally persists across closing and reopening tabs and the browser, though persistence is not guaranteed permanently: users, browsers, or storage policies may delete or restrict the data.
 
-**`sessionStorage`** có giao diện lập trình tương tự `localStorage`, nhưng phạm vi gắn với **origin và phiên của tab/cửa sổ**. Dữ liệu thường còn khi tải lại trang trong cùng tab, và thường kết thúc khi phiên tab kết thúc; hành vi khôi phục phiên hoặc sao chép tab có thể có khác biệt theo trình duyệt.
+**`sessionStorage`** has a programming interface similar to `localStorage`, but its scope is tied to the **origin and the tab/window session**. Data generally persists across page reloads in the same tab and typically ends when the tab session ends; session restoration or tab duplication behavior may differ across browsers.
 
-**Điểm quan trọng:** cả cookie lẫn Web Storage đều là **công nghệ lưu dữ liệu ở phía trình duyệt**. Chúng không mặc định “chỉ là dữ liệu kỹ thuật”: mã định danh duy nhất, lịch sử lựa chọn hay giá trị liên kết với người dùng có thể là **dữ liệu cá nhân** trong bối cảnh sử dụng.
+**Key point:** both cookies and Web Storage are **browser-side data storage technologies**. They are not by default "merely technical data": unique identifiers, choice histories, or values linked to a user can be **personal data** in the context of use.
 
-### 2.1. Sơ đồ luồng hoạt động
+### 2.1. Activity flow diagram
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> B["Trình duyệt / website"]
-    S["Máy chủ ứng dụng"] -- "Set-Cookie ở phản hồi" --> B
-    B -- "Cookie tự gửi khi đủ điều kiện" --> S
-    B -- "JavaScript ghi/đọc" --> L["localStorage / sessionStorage"]
-    L -. "Không tự nằm trong HTTP request" .-> S
-    B -- "JavaScript chủ động gửi dữ liệu qua API" --> S
-    S --> A["Kho phiên, phân tích, dữ liệu phía máy chủ"]
+    U["User"] --> B["Browser / website"]
+    S["Application server"] -- "Set-Cookie in response" --> B
+    B -- "Cookies automatically sent when eligible" --> S
+    B -- "JavaScript writes/reads" --> L["localStorage / sessionStorage"]
+    L -. "Not automatically included in HTTP requests" .-> S
+    B -- "JavaScript actively sends data via API" --> S
+    S --> A["Session store, analytics, server-side data"]
 ```
 
-Sơ đồ phân biệt hai cơ chế:
+The diagram distinguishes two mechanisms:
 
-- Cookie được trình duyệt **tự xem xét gửi** theo URL, thuộc tính, chính sách và ngữ cảnh yêu cầu.
-- `localStorage`/**`sessionStorage`** không có cơ chế tự gửi lên máy chủ; mã JavaScript có thể **chủ động đọc rồi gửi**, bao gồm cả mã bên thứ ba được nhúng trực tiếp vào trang.
+- Cookies are **automatically considered for sending** by the browser based on URL, attributes, policies, and request context.
+- `localStorage`/**`sessionStorage`** have no mechanism to automatically send data to the server; JavaScript code can **actively read and send** them, including third-party code embedded directly into the page.
 
-### 2.2. Origin và site không giống nhau
+### 2.2. Origin and site are not the same
 
-**Origin** gồm bộ ba: **scheme + host + port**, ví dụ `https://app.example.com:443`. Hai trang khác origin không có quyền truy cập cùng `localStorage` theo API thông thường; `https://app.example.com` và `https://www.example.com` là hai origin khác nhau.
+An **origin** consists of the triple: **scheme + host + port**, for example `https://app.example.com:443`. Two pages with different origins do not have access to the same `localStorage` via standard APIs; `https://app.example.com` and `https://www.example.com` are two different origins.
 
-**Site** được dùng trong ngữ cảnh cookie và `SameSite`, thường xét scheme cùng miền đăng ký (*registrable domain*). Ví dụ `https://app.example.com` và `https://api.example.com` có thể là **cùng site** nhưng **khác origin**. Còn `https://shop.example.com` và `https://ads.other-example.net` là hai site khác nhau.
+**Site** is used in the context of cookies and `SameSite`, typically considering the scheme together with the *registrable domain*. For example, `https://app.example.com` and `https://api.example.com` can be **same-site** yet **cross-origin**. Meanwhile, `https://shop.example.com` and `https://ads.other-example.net` are two different sites.
 
-Không nên đồng nhất “same-origin” (giới hạn truy cập Web Storage) với “same-site” (một phần logic gửi cookie). Các tình huống iframe, chính sách trình duyệt, CORS và cơ chế phân vùng lưu trữ còn bổ sung các giới hạn khác.
+Do not equate "same-origin" (which restricts Web Storage access) with "same-site" (part of cookie-sending logic). Iframe scenarios, browser policies, CORS, and storage partitioning mechanisms add further restrictions.
 
-## 3. So sánh cookie, localStorage và sessionStorage
+## 3. Comparing cookies, localStorage, and sessionStorage
 
-| Tiêu chí | Cookie | `localStorage` | `sessionStorage` |
+| Criterion | Cookie | `localStorage` | `sessionStorage` |
 |---|---|---|---|
-| Phạm vi | Host/domain, path, chính sách same-site và các hạn chế của trình duyệt | Theo origin, có thể chịu cơ chế phân vùng tùy ngữ cảnh | Theo origin và phiên tab |
-| Tạo/đọc | Server qua HTTP header; JavaScript qua `document.cookie` nếu được phép | JavaScript qua `localStorage` | JavaScript qua `sessionStorage` |
-| Tự gửi trong HTTP request | **Có thể có**, khi yêu cầu đủ điều kiện | **Không** | **Không** |
-| Chống JavaScript đọc giá trị | `HttpOnly` đối với cookie có thuộc tính này | Không có cờ tương đương `HttpOnly` | Không có cờ tương đương `HttpOnly` |
-| Thời hạn | Theo phiên hoặc `Max-Age`/`Expires`; còn phụ thuộc trình duyệt | Không có TTL tích hợp; tồn tại tới khi bị xóa/thu hồi/hạn chế | Thường gắn với phiên tab |
-| Dung lượng thường gặp | Nhỏ, khoảng vài KB cho mỗi cookie; giới hạn thực tế khác nhau | Thường lớn hơn cookie; quota khác nhau theo trình duyệt | Tương tự, chịu quota và giới hạn trình duyệt |
-| Phù hợp | Phiên xác thực, một số lựa chọn cần máy chủ | Tùy chọn giao diện không nhạy cảm, cache nhỏ có thời hạn ứng dụng | Trạng thái giao diện tạm theo tab, không nhạy cảm |
-| Rủi ro nổi bật | Theo dõi, CSRF, gửi quá rộng, sai phạm vi/thuộc tính | XSS đọc dữ liệu, tồn tại lâu, script ngoài đọc/gửi | XSS, nhầm phạm vi tab, dữ liệu còn trong phiên |
+| Scope | Host/domain, path, same-site policy, and browser restrictions | By origin; may be subject to partitioning depending on context | By origin and tab session |
+| Creation/reading | Server via HTTP header; JavaScript via `document.cookie` if allowed | JavaScript via `localStorage` | JavaScript via `sessionStorage` |
+| Automatically sent in HTTP requests | **Possible**, when the request meets conditions | **No** | **No** |
+| Prevent JavaScript from reading value | `HttpOnly` for cookies with this attribute | No `HttpOnly`-equivalent flag | No `HttpOnly`-equivalent flag |
+| Lifetime | Session or `Max-Age`/`Expires`; also depends on browser | No built-in TTL; persists until deleted/revoked/restricted | Typically tied to tab session |
+| Typical capacity | Small, around a few KB per cookie; actual limits vary | Typically larger than cookies; quotas vary by browser | Similar, subject to quotas and browser limits |
+| Suitable for | Authentication sessions, certain preferences needed by the server | Non-sensitive UI preferences, small caches with application-level expiration | Temporary, non-sensitive per-tab UI state |
+| Notable risks | Tracking, CSRF, overly broad sending, misconfigured scope/attributes | XSS reading data, long persistence, external scripts reading/sending | XSS, tab-scope confusion, data persisting within session |
 
-**Dung lượng và tuổi thọ không phải cam kết cứng.** Quy tắc khoảng 4 KB cho cookie hay vài MB cho Web Storage chỉ là ước lượng phổ biến. Cần kiểm thử trên trình duyệt và môi trường đích, xử lý lỗi `QuotaExceededError` hoặc trường hợp API bị chặn. Không dùng các kho này để lưu dữ liệu lớn hoặc quan trọng mà không có phương án khôi phục.
+**Capacity and lifetime are not hard guarantees.** The rule of roughly 4 KB for cookies or a few MB for Web Storage is only a common estimate. You must test on target browsers and environments, and handle `QuotaExceededError` or cases where the API is blocked. Do not use these stores for large or critical data without a recovery plan.
 
-### 3.1. Những loại dữ liệu nên và không nên lưu
+### 3.1. Types of data that should and should not be stored
 
-| Nhu cầu | Lựa chọn có thể phù hợp | Lưu ý riêng tư và bảo mật |
+| Need | Potentially suitable option | Privacy and security notes |
 |---|---|---|
-| Duy trì phiên đăng nhập web | Cookie phiên `HttpOnly; Secure; SameSite` cấu hình phù hợp | Phân quyền server, CSRF, vòng đời phiên, logout và xoay mã phiên vẫn cần thiết |
-| Nhớ chế độ sáng/tối | `localStorage` hoặc cookie không nhạy cảm | Không cần gắn với định danh người dùng nếu chỉ lưu cục bộ |
-| Chọn tab lọc trong một lượt làm việc | `sessionStorage` hoặc state trong bộ nhớ | Không lưu dữ liệu nhạy cảm hay bí mật |
-| Số lượt truy cập dùng cho analytics | Chỉ dùng cơ chế được phê duyệt theo mục đích và cơ sở pháp lý | Giảm định danh, giới hạn thời gian, tôn trọng lựa chọn người dùng |
-| Lưu mật khẩu, OTP, private key | **Không lưu vào cả ba cơ chế** | Tránh đặt bí mật vào các kho client phổ thông |
-| Lưu access/refresh token của tài khoản | Tránh mặc định đặt vào Web Storage | Đánh giá kiến trúc xác thực; XSS có thể đọc Web Storage, còn cookie có CSRF và các rủi ro khác |
-| Lưu hồ sơ sức khỏe, thông tin tài chính chi tiết | Thường không phù hợp với storage client phổ thông | Cần mục đích, giới hạn, bảo mật, kiểm soát phía server và đánh giá rủi ro |
+| Maintain web login session | Session cookie with appropriately configured `HttpOnly; Secure; SameSite` | Server-side authorization, CSRF protection, session lifecycle, logout, and session ID rotation are still required |
+| Remember light/dark mode | `localStorage` or non-sensitive cookie | No need to tie to a user identifier if stored only locally |
+| Selected filter tab during a work session | `sessionStorage` or in-memory state | Do not store sensitive data or secrets |
+| Visit counts for analytics | Use only mechanisms approved for the purpose and legal basis | Minimize identification, limit duration, and respect user choices |
+| Store passwords, OTPs, private keys | **Do not store in any of the three mechanisms** | Avoid placing secrets in common client-side stores |
+| Store account access/refresh tokens | Avoid placing in Web Storage by default | Evaluate authentication architecture; XSS can read Web Storage, while cookies have CSRF and other risks |
+| Store health records, detailed financial information | Usually unsuitable for common client storage | Requires purpose, limits, security, server-side controls, and risk assessment |
 
-**Không phải cứ localStorage là “an toàn vì chỉ nằm ở máy người dùng”.** Mã JavaScript chạy trong origin của trang có thể đọc dữ liệu và gửi ra mạng nếu được phép; điều này bao gồm một số script bên thứ ba mà website nhúng trực tiếp.
+**`localStorage` is not "safe just because it stays on the user's machine."** JavaScript executing within the page's origin can read the data and send it over the network if permitted; this includes certain third-party scripts embedded directly by the website.
 
-## 4. Vòng đời cookie: từ tạo tới hết hạn
+## 4. Cookie lifecycle: from creation to expiration
 
-### 4.1. Tạo cookie qua HTTP
+### 4.1. Creating cookies via HTTP
 
-Ví dụ phản hồi HTTPS của máy chủ ứng dụng:
+Example HTTPS response from an application server:
 
 ```http
 HTTP/1.1 200 OK
@@ -93,64 +93,64 @@ Set-Cookie: __Host-session=opaque_random_session_id; Path=/; Secure; HttpOnly; S
 Content-Type: application/json
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `__Host-session` là tên cookie phiên. Giá trị thực cần là **mã phiên ngẫu nhiên khó đoán** do máy chủ cấp, không phải email, ID tuần tự hay mật khẩu.
-- `Secure` yêu cầu cookie được gửi qua kết nối HTTPS trong phạm vi áp dụng. Không thay thế TLS cho mọi luồng khác.
-- `HttpOnly` cấm JavaScript truy cập giá trị cookie qua `document.cookie`; trình duyệt vẫn có thể gửi cookie trong yêu cầu HTTP.
-- `SameSite=Lax` hạn chế một số trường hợp gửi cookie từ ngữ cảnh cross-site. Nó hỗ trợ giảm CSRF nhưng **không thay thế** biện pháp chống CSRF cho thao tác thay đổi trạng thái.
-- `Path=/` cho biết phạm vi đường dẫn; `Path` không phải một ranh giới phân quyền bảo mật.
-- `Max-Age=1800` đề nghị thời gian sống 1.800 giây (30 phút) trong trình duyệt. Thời hạn phía server cũng phải được quản lý.
-- Tiền tố `__Host-` yêu cầu cookie được tạo từ ngữ cảnh bảo mật, có `Secure`, `Path=/` và **không khai báo `Domain`**. Tiền tố giúp hạn chế mở rộng cookie ra các host khác trong các trình duyệt hỗ trợ.
+- `__Host-session` is the session cookie name. The actual value must be an **unpredictable random session ID** issued by the server, not an email, sequential ID, or password.
+- `Secure` requires the cookie to be sent over HTTPS connections within the applicable scope. It does not replace TLS for all other flows.
+- `HttpOnly` prevents JavaScript from accessing the cookie value via `document.cookie`; the browser can still send the cookie in HTTP requests.
+- `SameSite=Lax` restricts certain cases of sending cookies from cross-site contexts. It helps mitigate CSRF but **does not replace** CSRF protections for state-changing operations.
+- `Path=/` indicates the path scope; `Path` is not a security authorization boundary.
+- `Max-Age=1800` requests a lifetime of 1,800 seconds (30 minutes) in the browser. Server-side expiration must also be managed.
+- The `__Host-` prefix requires the cookie to be created from a secure context, have `Secure`, `Path=/`, and **not declare `Domain`**. This prefix helps prevent extending the cookie to other hosts in supporting browsers.
 
-Máy chủ thường trả thêm một bản ghi phiên gắn với mã phiên và quyền người dùng trong kho được quản lý. Cookie không nhất thiết tự mang toàn bộ hồ sơ người dùng; **mã phiên ngẫu nhiên** thường chỉ là tham chiếu đến trạng thái phía server.
+The server typically maintains an additional session record linked to the session ID and user permissions in a managed store. A cookie does not necessarily carry the entire user profile; an **opaque random session ID** is usually only a reference to server-side state.
 
-### 4.2. Cookie phiên và cookie có thời hạn
+### 4.2. Session cookies and persistent cookies
 
-- **Cookie phiên (*session cookie*):** không khai báo `Max-Age` hoặc `Expires`, thường được giữ đến khi phiên duyệt kết thúc; một số trình duyệt có thể khôi phục phiên sau khi khởi động lại.
-- **Cookie có thời hạn (*persistent cookie*):** có `Max-Age` hoặc `Expires`, có thể còn qua nhiều phiên trình duyệt cho tới khi hết hạn hoặc bị xóa/hạn chế.
-- **`Max-Age`** biểu diễn thời gian sống tương đối bằng giây, thường được ưu tiên hơn `Expires` khi cùng xuất hiện.
-- **`Expires`** dùng mốc thời gian; khác biệt đồng hồ và hành vi trình duyệt khiến không nên coi đây là phương án duy nhất để hết hạn phiên bảo mật.
+- **Session cookie:** does not declare `Max-Age` or `Expires`, and is typically kept until the browser session ends; some browsers may restore sessions after a restart.
+- **Persistent cookie:** has `Max-Age` or `Expires`, and may persist across multiple browser sessions until it expires or is deleted/restricted.
+- **`Max-Age`** expresses a relative lifetime in seconds and is generally preferred over `Expires` when both are present.
+- **`Expires`** uses a timestamp; clock skew and browser behavior mean it should not be treated as the sole mechanism for expiring a security session.
 
-**Thiết kế quyền riêng tư:** thời hạn cookie nên được xác định từ mục đích. Cookie dùng cho phiên ngắn không nên được giữ vô thời hạn; cookie phục vụ analytics phải có thời gian lưu phù hợp, chính sách gia hạn rõ ràng và quản lý dữ liệu liên quan phía server.
+**Privacy design:** cookie lifetimes should be determined by purpose. Cookies used for short sessions should not be kept indefinitely; cookies serving analytics must have an appropriate retention period, a clear renewal policy, and management of related server-side data.
 
-### 4.3. Cookie host-only, Domain và Path
+### 4.3. Host-only cookies, Domain, and Path
 
-Nếu không đặt `Domain`, cookie thường **host-only**, chỉ áp dụng cho host đã đặt nó.
+If `Domain` is not set, a cookie is typically **host-only**, applying only to the host that set it.
 
-Nếu đặt `Domain=example.com`, cookie có thể được gửi đến `example.com` và các host con đủ điều kiện như `app.example.com`. Việc mở rộng này có thể tạo thêm đường truy cập hoặc rủi ro nếu các subdomain do các nhóm khác nhau quản lý.
+If `Domain=example.com` is set, the cookie may be sent to `example.com` and eligible subdomains such as `app.example.com`. This expansion can create additional access paths or risks if subdomains are managed by different teams.
 
-`Path=/billing` khiến cookie chỉ được gửi với những URL khớp phạm vi đường dẫn; nhưng **không được dùng `Path` như biện pháp tách quyền giữa ứng dụng trên cùng host**. Cần tách origin/host và phân quyền server phù hợp khi có ranh giới tin cậy.
+`Path=/billing` causes the cookie to be sent only for URLs matching the path scope; however, **`Path` must not be used as a permission isolation mechanism between applications on the same host**. Separate origins/hosts and proper server-side authorization are required where trust boundaries exist.
 
-### 4.4. SameSite và cookie cross-site
+### 4.4. SameSite and cross-site cookies
 
-| Giá trị | Ý nghĩa khái quát | Ghi nhớ |
+| Value | General meaning | Note |
 |---|---|---|
-| `SameSite=Strict` | Hạn chế gửi cookie trong các yêu cầu bắt nguồn từ site khác | Có thể ảnh hưởng luồng điều hướng tới trang đã đăng nhập |
-| `SameSite=Lax` | Cho phép một số trường hợp điều hướng cấp cao cross-site theo phương thức an toàn, nhưng chặn nhiều trường hợp cross-site khác | Không xem là biện pháp CSRF duy nhất; không dùng GET để thực hiện thay đổi trạng thái |
-| `SameSite=None` | Cho phép cookie được xét gửi trong ngữ cảnh cross-site | Phải đi kèm `Secure`; việc gửi thực tế còn chịu chính sách chặn/partition của trình duyệt |
+| `SameSite=Strict` | Restricts sending cookies in requests originating from another site | May affect navigation flows into logged-in pages |
+| `SameSite=Lax` | Allows certain top-level cross-site navigations using safe methods, while blocking many other cross-site cases | Do not treat as the sole CSRF control; do not use GET for state-changing operations |
+| `SameSite=None` | Allows the cookie to be considered for sending in cross-site contexts | Must be accompanied by `Secure`; actual sending is still subject to browser blocking/partitioning policies |
 
-Cookie bên thứ ba từng được dùng phổ biến để theo dõi hoạt động giữa các website. Tuy nhiên, khả năng gửi/đọc cookie cross-site **thay đổi theo trình duyệt, thiết lập riêng tư, chế độ duyệt và công nghệ phân vùng**. Đừng xây hệ thống dựa trên giả định rằng mọi trình duyệt sẽ chấp nhận cookie bên thứ ba.
+Third-party cookies were historically widely used to track activity across websites. However, the ability to send/read cross-site cookies **varies by browser, privacy settings, browsing mode, and partitioning technologies**. Do not build systems on the assumption that every browser will accept third-party cookies.
 
-Một số trình duyệt hỗ trợ **cookie phân vùng (partitioned cookie)** cho mục đích nhúng có kiểm soát, với thuộc tính như `Partitioned`. Đây là cơ chế giới hạn phạm vi theo site cấp cao trong ngữ cảnh hỗ trợ, **không phải quyền được theo dõi người dùng mà không thông báo hoặc có cơ sở xử lý phù hợp**. Hãy kiểm tra khả năng hỗ trợ và hành vi thực tế thay vì dựa vào một giá trị header duy nhất.
+Some browsers support **partitioned cookies** for controlled embedding purposes, using attributes such as `Partitioned`. This is a mechanism that scopes cookies by top-level site in supporting contexts, **not a license to track users without notice or an appropriate legal basis for processing**. Verify actual support and behavior rather than relying on a single header value.
 
-### 4.5. Xóa cookie
+### 4.5. Deleting cookies
 
-Ví dụ máy chủ hết hạn cookie phiên:
+Example of a server expiring a session cookie:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0
 ```
 
-Việc xóa phải xác định đúng **tên, host/domain và path** đã dùng khi tạo; cookie với cùng tên nhưng khác `Path` hoặc `Domain` có thể vẫn tồn tại. Đồng thời, máy chủ phải **vô hiệu hóa phiên phía server**, vì xóa bản cookie trong một trình duyệt không thu hồi được mã phiên đã bị sao chép hoặc phiên đang tồn tại trên thiết bị khác.
+Deletion must specify the exact **name, host/domain, and path** used at creation; cookies with the same name but a different `Path` or `Domain` may still remain. At the same time, the server must **invalidate the session server-side**, because deleting a cookie copy in one browser does not revoke a session ID that has been copied or an active session on another device.
 
-Cookie `HttpOnly` thường cần được xóa qua phản hồi `Set-Cookie` của máy chủ; JavaScript không thể đọc/xử lý giá trị của nó như cookie thông thường.
+`HttpOnly` cookies typically must be deleted via a server `Set-Cookie` response; JavaScript cannot read or manipulate their values like ordinary cookies.
 
-## 5. Sử dụng localStorage đúng cách
+## 5. Using localStorage properly
 
-### 5.1. Giao diện JavaScript cơ bản
+### 5.1. Basic JavaScript interface
 
-Ví dụ lưu một tùy chọn giao diện **không nhạy cảm**:
+Example of storing a **non-sensitive** UI preference:
 
 ```javascript
 const KEY = "ui.theme";
@@ -162,8 +162,8 @@ function saveTheme(theme) {
   try {
     localStorage.setItem(KEY, theme);
   } catch {
-    // Storage có thể bị chặn hoặc đã đạt quota.
-    // Ứng dụng vẫn nên hoạt động với lựa chọn trong bộ nhớ.
+    // Storage may be blocked or quota may be exceeded.
+    // The application should still work using in-memory selection.
   }
 }
 
@@ -182,21 +182,21 @@ function clearTheme() {
   try {
     localStorage.removeItem(KEY);
   } catch {
-    // Tùy yêu cầu ứng dụng: ghi nhận lỗi không kèm thông tin nhạy cảm.
+    // Depending on app requirements: log error without sensitive details.
   }
 }
 ```
 
-Các phương thức chính:
+Key methods:
 
-- `setItem(key, value)`: lưu chuỗi; object cần serialize chủ động, ví dụ `JSON.stringify`.
-- `getItem(key)`: đọc chuỗi hoặc `null` nếu không có.
-- `removeItem(key)`: xóa đúng một khóa của ứng dụng.
-- `clear()`: xóa **mọi khóa** của origin trong kho tương ứng; cẩn trọng vì có thể xóa dữ liệu của chức năng khác cùng origin.
+- `setItem(key, value)`: stores a string; objects must be explicitly serialized, e.g., with `JSON.stringify`.
+- `getItem(key)`: reads a string or `null` if absent.
+- `removeItem(key)`: deletes a specific application key.
+- `clear()`: deletes **every key** for the origin in the corresponding store; use with caution as it can delete data belonging to other features on the same origin.
 
-Web Storage **không có thuộc tính TTL tích hợp**. Nếu dữ liệu chỉ nên sống bảy ngày, ứng dụng phải lưu mốc thời gian và kiểm tra mỗi khi đọc; đồng thời lưu ý dữ liệu có thể bị trình duyệt xóa sớm hơn.
+Web Storage **has no built-in TTL attribute**. If data should only live for seven days, the application must store a timestamp and check it on every read; also note that the browser may delete the data earlier.
 
-### 5.2. Ví dụ dữ liệu có hạn dùng do ứng dụng quy định
+### 5.2. Example of application-enforced expiration
 
 ```javascript
 const PREF_KEY = "dashboard.filters.v1";
@@ -210,7 +210,7 @@ function writeFilters(filters) {
   try {
     localStorage.setItem(PREF_KEY, JSON.stringify(record));
   } catch {
-    // Không phụ thuộc hoàn toàn vào storage để ứng dụng hoạt động.
+    // Do not depend entirely on storage for the application to function.
   }
 }
 
@@ -229,18 +229,18 @@ function readFilters() {
     }
     return record.value;
   } catch {
-    // Dữ liệu lỗi schema hoặc storage không khả dụng.
+    // Malformed schema data or storage unavailable.
     return null;
   }
 }
 ```
 
-Đây là **TTL logic ở lớp ứng dụng**, không bảo đảm trình duyệt sẽ tự xóa khóa đúng thời điểm hết hạn. Với dữ liệu cá nhân, cơ chế chỉ kiểm tra khi người dùng quay lại có thể chưa đáp ứng yêu cầu xóa theo lịch: cần chọn giải pháp lưu trữ thích hợp và quy trình xóa tương ứng.
+This is **application-layer TTL logic**, which does not guarantee the browser will delete the key at the exact expiration time. For personal data, checking only when the user returns may not satisfy scheduled deletion requirements: choose an appropriate storage solution and corresponding deletion workflow.
 
-### 5.3. sessionStorage dành cho điều gì?
+### 5.3. What is sessionStorage for?
 
 ```javascript
-// Trạng thái tạm của một bước giao diện, không chứa bí mật.
+// Temporary state for a UI step, containing no secrets.
 sessionStorage.setItem("wizard.step", "2");
 
 const step = sessionStorage.getItem("wizard.step") ?? "1";
@@ -248,129 +248,129 @@ const step = sessionStorage.getItem("wizard.step") ?? "1";
 sessionStorage.removeItem("wizard.step");
 ```
 
-`sessionStorage` có thể hỗ trợ giữ trạng thái trang nhiều bước khi tải lại. Nó **không tự biến mất sau thời gian đăng xuất** nếu tab vẫn tồn tại và ứng dụng không xóa. Cũng không nên dùng nó để cất mật khẩu hay token chỉ vì tên có chữ “session”.
+`sessionStorage` can help preserve multi-step page state across reloads. It **does not automatically disappear after logout time** if the tab remains open and the application does not clear it. Nor should it be used to store passwords or tokens just because its name contains the word "session."
 
-### 5.4. Khác biệt giữa cùng site và cùng origin
+### 5.4. Difference between same-site and same-origin
 
-Xét ba trang:
+Consider three URLs:
 
 - `https://app.example.com`
 - `https://api.example.com`
 - `https://app.example.com/settings`
 
-Hai trang đầu **khác origin**, nên không chia sẻ trực tiếp `localStorage` qua API thường. Trang đầu và trang thứ ba **cùng origin**, nên có thể dùng chung các khóa `localStorage` dù đường dẫn khác nhau. Không có thuộc tính tương tự `Path=/settings` để chia kho localStorage theo thư mục.
+The first two are **cross-origin**, so they do not directly share `localStorage` via standard APIs. The first and third are **same-origin**, so they can share `localStorage` keys despite different paths. There is no attribute like `Path=/settings` to partition `localStorage` by directory.
 
-Vì vậy, nếu nhiều ứng dụng không cùng ranh giới tin cậy đang chạy trên **cùng origin**, chúng có thể đụng tên khóa hoặc đọc dữ liệu mà ứng dụng khác lưu. Việc phân tách dịch vụ bằng đường dẫn URL **không tạo phân tách quyền đọc Web Storage**.
+Therefore, if multiple applications without a shared trust boundary run on the **same origin**, they can collide on key names or read data stored by another application. Separating services by URL path **does not create read isolation for Web Storage**.
 
-## 6. Các rủi ro bảo mật cần hiểu
+## 6. Security risks to understand
 
-### 6.1. XSS và Web Storage
+### 6.1. XSS and Web Storage
 
-**Cross-site scripting (XSS)** là trường hợp mã JavaScript không đáng tin cậy được thực thi trong ngữ cảnh trang. Nếu xảy ra, mã đó có thể đọc `localStorage`, `sessionStorage` và các cookie không có `HttpOnly` mà trang có quyền truy cập, sau đó gửi dữ liệu đi.
+**Cross-site scripting (XSS)** occurs when untrusted JavaScript code executes in the page's context. If it happens, that code can read `localStorage`, `sessionStorage`, and non-`HttpOnly` cookies accessible to the page, and exfiltrate the data.
 
-Ví dụ một website giữ access token trong `localStorage`: nếu có XSS, token có thể bị lấy và sử dụng ngoài trình duyệt. Cookie `HttpOnly` có thể **ngăn JavaScript đọc trực tiếp giá trị cookie**, nhưng **không chặn mọi tác động của XSS**: mã độc vẫn có thể thao tác trên trang hoặc gửi yêu cầu được trình duyệt đính kèm cookie.
+For example, if a website keeps an access token in `localStorage`: if XSS occurs, the token can be stolen and used outside the browser. An `HttpOnly` cookie can **prevent JavaScript from directly reading the cookie value**, but **does not block all impacts of XSS**: malicious code can still interact with the page or send requests to which the browser attaches the cookie.
 
-Các biện pháp phù hợp gồm: mã hóa đầu ra/escape theo ngữ cảnh, tránh chèn HTML không tin cậy, kiểm tra thư viện, dùng Content Security Policy như phòng vệ bổ sung, giảm quyền/tuổi thọ phiên và thiết kế cơ chế xác thực phù hợp. Không có một cờ cookie nào thay thế được bảo vệ trước XSS.
+Appropriate controls include: context-aware output encoding/escaping, avoiding injection of untrusted HTML, auditing dependencies, using Content Security Policy as defense in depth, reducing session privileges/lifetimes, and designing appropriate authentication mechanisms. No single cookie flag replaces XSS protection.
 
-### 6.2. CSRF và cookie tự gửi
+### 6.2. CSRF and automatically sent cookies
 
-**Cross-site request forgery (CSRF)** lợi dụng việc trình duyệt có thể tự gửi cookie xác thực trong yêu cầu đến website đích, khiến người dùng bị dụ kích hoạt một hành động không mong muốn.
+**Cross-site request forgery (CSRF)** exploits the fact that a browser may automatically send authentication cookies in requests to a target website, tricking a user into triggering an unintended action.
 
-Để giảm rủi ro:
+To reduce the risk:
 
-- Chọn `SameSite` hợp lý nhưng không phụ thuộc duy nhất vào thuộc tính này.
-- Dùng token chống CSRF hoặc cơ chế tương đương phù hợp với kiến trúc.
-- Kiểm tra `Origin`/`Referer` khi phù hợp; không coi đây là giải pháp độc lập cho mọi trường hợp.
-- Không dùng request GET cho thao tác cập nhật, xóa hoặc tạo giao dịch có tác dụng phụ.
-- Cấu hình CORS và chế độ gửi credentials có chủ đích.
+- Choose `SameSite` appropriately, but do not rely solely on this attribute.
+- Use anti-CSRF tokens or an equivalent mechanism appropriate to the architecture.
+- Validate `Origin`/`Referer` where appropriate; do not treat this as a standalone solution for all cases.
+- Do not use GET requests for updates, deletions, or transactions with side effects.
+- Configure CORS and credential-sending modes deliberately.
 
-**Đánh đổi:** lưu token trong Web Storage tránh hành vi cookie tự gửi, nhưng có nguy cơ đọc qua XSS; cookie `HttpOnly` giảm nguy cơ đọc giá trị từ JavaScript nhưng cần xử lý CSRF và quản lý phiên. Lựa chọn phải dựa trên kiến trúc xác thực, mô hình đe dọa và quy trình vận hành.
+**Trade-off:** storing tokens in Web Storage avoids automatic cookie sending, but carries the risk of being read via XSS; `HttpOnly` cookies reduce the risk of JavaScript reading the value, but require handling CSRF and session management. The choice must be based on authentication architecture, threat model, and operational processes.
 
-### 6.3. Cookie không nên chứa mật khẩu hoặc dữ liệu hồ sơ
+### 6.3. Cookies should not contain passwords or profile data
 
-Một cookie được mã hóa hoặc ký số vẫn có thể lộ **metadata**, được lặp lại nhiều lần khi gửi HTTP và tồn tại trên thiết bị. Nếu ứng dụng đặt dữ liệu cá nhân chi tiết ngay trong cookie, nó làm tăng diện tích rò rỉ qua log, proxy, trình duyệt và hệ thống bên thứ ba. Nên giảm giá trị cookie xuống mã phiên tối thiểu trong nhiều ứng dụng web.
+An encrypted or signed cookie can still expose **metadata**, is repeated on every HTTP request, and resides on the device. If an application puts detailed personal data directly in a cookie, it increases the surface area for leakage through logs, proxies, browsers, and third-party systems. Reduce cookie values to a minimal session ID in most web applications.
 
-**Đừng đưa token nhạy cảm vào URL.** URL có thể đi vào history, referrer, access log và công cụ phân tích. Nếu hệ thống có mã xác thực dùng một lần trong link, cần quản lý độ sống ngắn, mục đích, thu hồi và tránh ghi log/thu thập không cần thiết.
+**Do not put sensitive tokens in URLs.** URLs can enter browser history, referrers, access logs, and analytics tools. If a system uses one-time authentication codes in links, manage short lifetimes, purpose, revocation, and avoid unnecessary logging or collection.
 
-### 6.4. Third-party script có thể thấy gì?
+### 6.4. What can third-party scripts see?
 
-Một thư viện phân tích được nhúng qua thẻ `<script>` truyền thống thường chạy trong ngữ cảnh **origin của trang nhúng**. Nếu website cấp quyền chạy JavaScript cho mã đó, thư viện có thể đọc những khóa `localStorage` mà JavaScript của trang được đọc, trừ khi thiết kế và kiểm soát khác hạn chế hành vi này.
+An analytics library embedded via a traditional `<script>` tag typically runs in the **origin context of the embedding page**. If the website grants JavaScript execution permissions to that code, the library can read the `localStorage` keys that the page's JavaScript can read, unless other design and controls restrict this behavior.
 
-Ngược lại, nội dung chạy trong **iframe khác origin** có giới hạn truy cập khác và có thể chịu chính sách chặn/phân vùng riêng. Không nên suy luận “mã tải từ tên miền khác thì không thể đọc localStorage của website”; điều quan trọng là **mã thực thi trong ngữ cảnh nào**.
+Conversely, content running inside a **cross-origin iframe** has different access restrictions and may be subject to separate blocking/partitioning policies. Do not assume that "code loaded from another domain cannot read the website's localStorage"; what matters is **which context the code executes in**.
 
-## 7. Cookie, tracking và analytics
+## 7. Cookies, tracking, and analytics
 
-### 7.1. Các mục đích khác nhau
+### 7.1. Different purposes
 
-| Nhóm mục đích | Ví dụ | Câu hỏi quyền riêng tư |
+| Purpose group | Examples | Privacy questions |
 |---|---|---|
-| **Chức năng cần thiết** | Phiên đăng nhập, cân bằng tải, bảo mật, lưu lựa chọn bảo vệ quyền riêng tư | Có cần thiết thật sự và tối thiểu cho chức năng người dùng yêu cầu không? |
-| **Tùy chọn người dùng** | Ngôn ngữ, chế độ hiển thị, cấu hình giao diện | Lựa chọn có thể lưu cục bộ, không gắn định danh không? |
-| **Analytics/đo lường** | Số lượt xem, luồng thao tác, nguồn truy cập, đánh giá chuyển đổi | Có cần mã định danh dài hạn hoặc dữ liệu mức cá nhân không? |
-| **Cá nhân hóa** | Gợi ý nội dung, nhớ hành vi sử dụng | Đã minh bạch phạm vi dữ liệu và khả năng phản đối/rút lựa chọn chưa? |
-| **Quảng cáo/retargeting** | Đo hiệu quả chiến dịch, theo dõi giữa nhiều site | Có cơ sở xử lý phù hợp, kiểm soát bên nhận và khả năng hạn chế theo dõi không? |
+| **Essential functionality** | Login session, load balancing, security, storing privacy choices | Is it truly necessary and minimal for the functionality requested by the user? |
+| **User preferences** | Language, display mode, UI configuration | Can the choice be stored locally without attaching an identifier? |
+| **Analytics/measurement** | View counts, action flows, traffic sources, conversion evaluation | Are long-lived identifiers or individual-level data needed? |
+| **Personalization** | Content recommendations, remembering usage behavior | Have data scope and the ability to object/withdraw been transparently disclosed? |
+| **Advertising/retargeting** | Campaign effectiveness measurement, cross-site tracking | Is there an appropriate legal basis, recipient control, and ability to restrict tracking? |
 
-Tên cookie **không tự xác định mục đích**. Một cookie có thể chỉ lưu theme; cookie khác có thể chứa mã theo dõi tồn tại nhiều tháng. LocalStorage cũng có thể chứa một mã analytics độc nhất được script đọc và gửi ra mạng; việc không gửi tự động qua HTTP **không khiến theo dõi bằng localStorage trở nên ít nhạy cảm hơn về mặt mục đích**.
+A cookie's name **does not determine its purpose**. One cookie may only store a theme; another may contain a tracking ID that persists for months. `localStorage` can also hold a unique analytics ID read by a script and sent over the network; not being sent automatically via HTTP **does not make tracking via localStorage less sensitive in terms of purpose**.
 
-### 7.2. First-party và third-party
+### 7.2. First-party and third-party
 
-**First-party** mô tả ngữ cảnh website người dùng đang truy cập và công nghệ gắn với ngữ cảnh đó. **Third-party** thường chỉ công nghệ hoặc dịch vụ thuộc bên khác được nhúng và có thể tham gia xử lý dữ liệu.
+**First-party** describes the context of the website the user is visiting and technologies tied to that context. **Third-party** typically refers to embedded technologies or services belonging to another party that may participate in data processing.
 
-Tuy nhiên, **phân loại theo tên miền không đủ để kết luận quyền riêng tư**. Một mã định danh phân tích do chính website đặt (first-party) vẫn có thể dùng để theo dõi nhiều hành vi; một bên thứ ba có thể xử lý dữ liệu máy chủ thu thập ngay cả khi không đặt cookie third-party.
+However, **classification by domain name is not sufficient to draw privacy conclusions**. An analytics identifier set by the website itself (first-party) can still be used to track broad behavior; a third party can process server-collected data even without setting a third-party cookie.
 
-Các biện pháp bảo vệ trình duyệt đối với cookie bên thứ ba có thể thay đổi theo sản phẩm, phiên bản, chế độ riêng tư và chính sách của người dùng. Do đó, sản phẩm phân tích không nên dựa duy nhất vào cookie cross-site. Và không nên cố dùng kỹ thuật fingerprinting để vòng qua lựa chọn quyền riêng tư của người dùng.
+Browser protections against third-party cookies can vary by product, version, privacy mode, and user policy. Therefore, analytics products should not rely solely on cross-site cookies. And fingerprinting techniques must not be used to bypass user privacy choices.
 
-### 7.3. Tracking không chỉ nằm trong cookie
+### 7.3. Tracking does not live only in cookies
 
-Theo dõi có thể diễn ra qua:
+Tracking can occur via:
 
-- ID lưu trong `localStorage` hoặc IndexedDB.
-- SDK gửi sự kiện từ trang hoặc ứng dụng đến một máy chủ analytics.
-- Pixel theo dõi và URL có tham số chiến dịch.
-- Địa chỉ IP, user-agent và thông tin trình duyệt.
-- Kết hợp nhiều tín hiệu để nhận diện hoặc liên kết thiết bị (*fingerprinting*).
-- Phân tích phía máy chủ đối với hành vi đã thu thập ở phía client.
+- IDs stored in `localStorage` or IndexedDB.
+- SDKs sending events from a page or app to an analytics server.
+- Tracking pixels and URLs with campaign parameters.
+- IP addresses, user-agents, and browser information.
+- Combining multiple signals to identify or link a device (*fingerprinting*).
+- Server-side analysis of behavior collected on the client side.
 
-Vì thế, **xóa cookie không tự động dừng tracking** nếu mã analytics vẫn gửi sự kiện, server vẫn giữ mã định danh, hoặc các kênh khác còn thu thập. Quản lý quyền riêng tư phải bao phủ **toàn bộ cơ chế thu thập và luồng chia sẻ**.
+Therefore, **deleting cookies does not automatically stop tracking** if an analytics script still sends events, the server still retains identifiers, or other channels continue collecting. Privacy management must cover **all collection mechanisms and sharing flows**.
 
-## 8. Thiết kế quyền lựa chọn và sự đồng ý
+## 8. Designing choice and consent
 
-Việc xử lý dữ liệu cần có **mục đích cụ thể và cơ sở phù hợp theo pháp luật áp dụng**. Với một số loại công nghệ lưu/đọc thông tin thiết bị hoặc analytics/advertising, tổ chức có thể phải xin sự đồng ý trước khi sử dụng; các ngoại lệ cho chức năng thực sự cần thiết và chi tiết về tiêu chuẩn đồng ý phụ thuộc vào pháp luật từng nơi.
+Data processing requires a **specific purpose and an appropriate basis under applicable law**. For certain technologies that store or read information on a device, or for analytics/advertising, an organization may need to obtain prior consent; exemptions for strictly necessary functionality and details on consent standards depend on local law.
 
-Không có quy tắc pháp lý chung toàn cầu rằng mọi cookie đều cần banner, cũng không có quy tắc rằng thay cookie bằng `localStorage` sẽ tránh nghĩa vụ. Nghĩa vụ thường liên quan đến **mục đích, loại thông tin, hành vi truy cập thiết bị và hệ thống nhận dữ liệu**.
+There is no universal global legal rule that every cookie requires a banner, nor a rule that replacing cookies with `localStorage` avoids obligations. Obligations generally relate to **purpose, type of information, device access behavior, and receiving systems**.
 
-### 8.1. Luồng đề xuất theo Privacy by Design
+### 8.1. Recommended Privacy by Design flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng vào website"] --> B["Tải chức năng cần thiết, không bật tracking tùy chọn"]
-    B --> C["Đọc lựa chọn riêng tư còn hiệu lực nếu có"]
-    C --> D{"Đã có lựa chọn hợp lệ?"}
-    D -- "Chưa" --> E["Giải thích mục đích và cho phép chọn"]
-    E --> F["Lưu lựa chọn và phiên bản thông báo"]
-    D -- "Rồi" --> G["Áp dụng đúng lựa chọn"]
+    A["User visits website"] --> B["Load essential functions, do not enable optional tracking"]
+    B --> C["Read valid privacy choice if available"]
+    C --> D{"Valid choice already exists?"}
+    D -- "No" --> E["Explain purposes and allow selection"]
+    E --> F["Save choice and notice version"]
+    D -- "Yes" --> G["Apply the exact choice"]
     F --> G
-    G --> H{"Analytics được phép?"}
-    H -- "Có" --> I["Khởi tạo analytics đã phê duyệt"]
-    H -- "Không" --> J["Không khởi tạo hoặc gửi analytics tùy chọn"]
-    I --> K["Cho phép xem/sửa/rút lựa chọn"]
+    G --> H{"Is analytics permitted?"}
+    H -- "Yes" --> I["Initialize approved analytics"]
+    H -- "No" --> J["Do not initialize or send optional analytics"]
+    I --> K["Allow viewing/editing/withdrawing choice"]
     J --> K
-    K --> L["Khi thay đổi: dừng xử lý, dọn dữ liệu phù hợp, cập nhật máy chủ"]
+    K --> L["On change: stop processing, clean up data as appropriate, update server"]
 ```
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-1. **Minh bạch trước khi lựa chọn:** giải thích nhóm mục đích, loại dữ liệu, đối tác, thời gian lưu và cách thay đổi.
-2. **Tách theo mục đích:** chức năng thiết yếu khác analytics, marketing và cá nhân hóa. Không gộp mọi mục đích tùy chọn vào một lựa chọn không rõ nghĩa.
-3. **Không kích hoạt sớm:** nếu một hoạt động cần đồng ý trước, đừng tải SDK/ghi ID/gửi sự kiện trước khi có lựa chọn hợp lệ.
-4. **Cho phép từ chối/rút lại:** thiết kế truy cập lại cài đặt riêng tư dễ dàng, thực thi trên các nguồn thu thập liên quan.
-5. **Lưu trạng thái tối thiểu:** chỉ lưu thông tin đủ để áp dụng lựa chọn; không dùng bản ghi lựa chọn làm mã theo dõi mới.
-6. **Dọn dữ liệu có phạm vi:** xóa cookie/storage của mục đích đã ngừng nếu phù hợp và xử lý dữ liệu đã lưu ở server hoặc bên nhận theo chính sách, nghĩa vụ và yêu cầu của người dùng.
-7. **Kiểm tra theo phiên bản:** khi danh sách đối tác hoặc mục đích thay đổi đáng kể, xem xét cần hiển thị lại thông báo hoặc xin lựa chọn mới.
+1. **Transparency before choice:** explain purpose categories, data types, partners, retention periods, and how to change choices.
+2. **Separate by purpose:** essential functionality differs from analytics, marketing, and personalization. Do not bundle all optional purposes into an unclear single choice.
+3. **No early activation:** if an activity requires prior consent, do not load the SDK/write IDs/send events before a valid choice is made.
+4. **Allow refusal/withdrawal:** design easy re-access to privacy settings and enforce across relevant collection sources.
+5. **Minimal state storage:** store only enough information to apply the choice; do not turn the choice record into a new tracking ID.
+6. **Scoped data cleanup:** delete cookies/storage for stopped purposes where appropriate and handle data already stored on servers or with recipients according to policy, obligations, and user requests.
+7. **Version-based review:** when the list of partners or purposes changes significantly, evaluate whether to re-display notice or request a new choice.
 
-### 8.2. Ví dụ mã: chỉ khởi tạo analytics khi được cho phép
+### 8.2. Code example: initialize analytics only when permitted
 
-Đây là **mẫu kiến trúc minh họa**, dùng các hàm `startApprovedAnalytics` và `stopApprovedAnalytics` làm điểm tích hợp do sản phẩm triển khai. Việc lưu lựa chọn trong localStorage chỉ là một phần của quy trình; nếu có nghĩa vụ lưu bằng chứng, thông báo hoặc đồng bộ server, phải bổ sung phù hợp.
+This is an **illustrative architectural pattern**, using `startApprovedAnalytics` and `stopApprovedAnalytics` as product-implemented integration points. Storing choices in `localStorage` is only one part of the workflow; if there are obligations to store proof, notices, or sync with a server, those must be added appropriately.
 
 ```javascript
 const CONSENT_KEY = "privacy.choice.v1";
@@ -403,173 +403,173 @@ function saveChoice(analyticsAllowed) {
   try {
     localStorage.setItem(CONSENT_KEY, JSON.stringify(choice));
   } catch {
-    // Không tự suy ra "đồng ý" khi không lưu được lựa chọn.
-    // Cần fallback phù hợp để người dùng vẫn thực thi được lựa chọn.
+    // Do not infer "consent" when the choice cannot be saved.
+    // An appropriate fallback is needed so the user can still exercise their choice.
   }
   applyChoice(choice);
 }
 
 function applyChoice(choice) {
   if (choice && choice.analytics === true) {
-    startApprovedAnalytics(); // chỉ chạy SDK đã phê duyệt
+    startApprovedAnalytics(); // run only the approved SDK
   } else {
-    stopApprovedAnalytics();  // phải dừng gửi sự kiện thực sự
+    stopApprovedAnalytics();  // must genuinely stop sending events
   }
 }
 
-// Khi khởi tạo ứng dụng:
+// On application initialization:
 applyChoice(readChoice());
 
-// Khi người dùng chọn:
+// When the user chooses:
 document.querySelector("#allow-analytics")
   .addEventListener("click", () => saveChoice(true));
 document.querySelector("#reject-analytics")
   .addEventListener("click", () => saveChoice(false));
 ```
 
-**Lưu ý bắt buộc khi triển khai thật:**
+**Mandatory notes for real-world implementation:**
 
-- Mã SDK tùy chọn **không được thực thi hoặc thu thập trước** thời điểm kiểm tra lựa chọn, nếu hoạt động đòi hỏi đồng ý trước. Đoạn ví dụ giả định `startApprovedAnalytics` chỉ nạp SDK tại thời điểm cần.
-- Khi rút lựa chọn, `stopApprovedAnalytics` phải thực sự ngừng thu thập, xử lý cookie/ID analytics đang tồn tại và ngừng gửi dữ liệu từ những kênh khác (bao gồm cơ chế server nếu thuộc phạm vi). Không phải thư viện nào cũng hỗ trợ dừng/xóa, nên cần rà soát tính năng cụ thể.
-- Nếu lưu lựa chọn thất bại, **không mặc định kích hoạt analytics**. Phải có cơ chế fallback đủ để người dùng thực hiện và duy trì lựa chọn.
-- `NOTICE_VERSION` phải phản ánh phiên bản thông báo thực tế và trạng thái lựa chọn. Mốc ngày `2026-01` chỉ là ví dụ ký hiệu, không hàm ý yêu cầu pháp lý.
-- Nếu người dùng dùng nhiều thiết bị hoặc đã đăng nhập, có thể cần đồng bộ/cập nhật lựa chọn phía server theo quyền và chính sách. Một khóa localStorage trên một thiết bị không điều khiển mọi luồng xử lý toàn hệ thống.
-- “Không còn cookie” không đồng nghĩa “đã xóa dữ liệu lịch sử”. Cần xác định phạm vi yêu cầu rút đồng ý/xóa dữ liệu theo pháp luật, thỏa thuận xử lý và chính sách lưu giữ.
+- Optional SDK code **must not execute or collect before** the choice check, if the activity requires prior consent. The example assumes `startApprovedAnalytics` loads the SDK only when needed.
+- Upon withdrawal, `stopApprovedAnalytics` must genuinely stop collection, handle existing analytics cookies/IDs, and stop sending data from other channels (including server mechanisms if in scope). Not every library supports stopping/clearing, so specific capabilities must be reviewed.
+- If saving the choice fails, **do not enable analytics by default**. There must be a fallback sufficient for the user to make and maintain their choice.
+- `NOTICE_VERSION` must reflect the actual notice version and choice state. The date `2026-01` is only an example token, implying no legal requirement.
+- If the user uses multiple devices or is logged in, server-side synchronization/updating of choices may be needed according to permissions and policy. A `localStorage` key on one device does not control all system-wide processing flows.
+- "No more cookies" does not mean "historical data deleted." Determine the scope of consent withdrawal/data deletion requirements under applicable law, processing agreements, and retention policies.
 
-### 8.3. Các câu hỏi quản trị cần trả lời
+### 8.3. Governance questions to answer
 
-- Có thật sự cần lưu **ID ổn định** để đếm số lượt truy cập hay có thể dùng số liệu gộp, rút gọn thời gian hoặc phương pháp giảm dữ liệu?
-- Nếu thêm đối tác phân tích, luồng dữ liệu, quyền truy cập và trách nhiệm xóa có thay đổi không?
-- Có thể thực hiện **lựa chọn không tham gia** mà chức năng chính vẫn hoạt động không?
-- Lựa chọn được lưu ở đâu, ai truy cập, sau bao lâu được xem xét lại?
-- Người dùng có thể xem, thay đổi hoặc yêu cầu xóa dữ liệu được liên kết với mình bằng quy trình nào?
-- Tổ chức đã cân nhắc **đánh giá tác động quyền riêng tư** khi thu thập theo dõi quy mô lớn, nhạy cảm hoặc kết hợp nhiều nguồn chưa?
+- Is it truly necessary to store a **stable ID** to count visits, or can aggregated counts, shorter timeframes, or data-minimization methods be used?
+- If an analytics partner is added, do data flows, access rights, and deletion responsibilities change?
+- Can an **opt-out choice** be exercised while core functionality still works?
+- Where are choices stored, who has access, and after how long are they reviewed?
+- Through what process can users view, change, or request deletion of data linked to them?
+- Has the organization considered a **privacy impact assessment** for large-scale, sensitive, or multi-source tracking?
 
-## 9. Thiết kế thời hạn lưu giữ, xóa và đồng bộ
+## 9. Designing retention, deletion, and synchronization
 
-Dữ liệu phía trình duyệt có thể bị xóa chủ động, tự hết hạn hoặc không còn truy cập được. Nhưng những dữ liệu đã **gửi lên máy chủ** sống trong một vòng đời khác.
+Browser-side data can be actively deleted, expire automatically, or become inaccessible. However, data already **sent to the server** lives in a different lifecycle.
 
-| Thành phần | Hành động khi kết thúc mục đích | Giới hạn cần lưu ý |
+| Component | Action at end of purpose | Limitations to note |
 |---|---|---|
-| Cookie phiên | Hết hạn cookie và vô hiệu hóa phiên server | Xóa cookie ở một browser không thu hồi bản sao mã phiên đã lộ |
-| Cookie analytics | Dừng ghi/gửi và xóa đúng cookie thuộc mục đích | Có thể có cookie cùng tên khác path/domain hoặc thuộc đối tác |
-| `localStorage` | Xóa đúng khóa hoặc namespace của ứng dụng | Xóa trên một origin/trình duyệt không xóa dữ liệu ở origin/thiết bị khác |
-| `sessionStorage` | Xóa khi kết thúc luồng/đăng xuất nếu cần | Đóng tab không thay thế quản lý dữ liệu phía server |
-| Server-side event log | Giới hạn thời hạn, quyền truy cập và xóa/anonymize theo quy trình | Log, index, snapshot, backup, nhà cung cấp có lịch lưu khác nhau |
-| SDK/đối tác analytics | Dừng gửi, thu hồi định danh và phối hợp yêu cầu liên quan | Dữ liệu đã gửi đi không biến mất chỉ vì client đã xóa cookie |
+| Session cookie | Expire cookie and invalidate server session | Deleting the cookie in one browser does not revoke an exposed copy of the session ID |
+| Analytics cookie | Stop writing/sending and delete the exact purpose-specific cookie | Same-name cookies with different path/domain or belonging to partners may exist |
+| `localStorage` | Delete the exact application key or namespace | Deleting on one origin/browser does not delete data on other origins/devices |
+| `sessionStorage` | Clear on flow completion/logout if needed | Closing a tab does not replace server-side data management |
+| Server-side event log | Limit retention, access rights, and delete/anonymize per procedure | Logs, indexes, snapshots, backups, and vendors have different retention schedules |
+| Analytics SDK/partner | Stop sending, revoke identifiers, and coordinate related requests | Data already sent does not disappear just because the client deleted cookies |
 
-**Xóa đúng khóa.** Tránh gọi `localStorage.clear()` bừa bãi nếu các chức năng độc lập chia sẻ origin. Tương tự, không thể dùng JavaScript của một website để xóa mọi cookie HttpOnly hay mọi dữ liệu mà một đối tác đã lưu trên origin riêng của họ.
+**Delete the exact keys.** Avoid calling `localStorage.clear()` indiscriminately if independent features share an origin. Likewise, a website's JavaScript cannot delete all `HttpOnly` cookies or all data a partner has stored on its own origin.
 
-Cần có **data inventory** cho từng mục đích: tên cookie/khóa, origin hoặc domain, nơi gửi tiếp, thời hạn, chủ hệ thống, quyền truy cập, cách xóa và bản sao lưu. Bảng kiểm kê này giúp xử lý quyền chủ thể dữ liệu và thay đổi nền tảng analytics mà không bỏ sót dòng dữ liệu.
+Maintain a **data inventory** per purpose: cookie/key name, origin or domain, forwarding destination, retention period, system owner, access rights, deletion method, and backups. This inventory supports fulfilling data subject rights and changing analytics platforms without missing data streams.
 
-## 10. Kiểm tra thực tế bằng Developer Tools
+## 10. Practical verification with Developer Tools
 
-Một quy trình quan sát thủ công giúp phát hiện khác biệt giữa thiết kế và hành vi thật của website.
+A manual inspection workflow helps uncover discrepancies between design and actual website behavior.
 
-1. Mở website thử nghiệm trong phiên trình duyệt sạch; mở công cụ phát triển và phần **Storage/Application** (tên mục tùy trình duyệt).
-2. Kiểm tra **Cookies**: tên, domain, path, thời hạn và cờ `Secure`, `HttpOnly`, `SameSite`; lưu ý chỉ các cookie được phép mới hiển thị qua `document.cookie`.
-3. Kiểm tra **Local Storage** và **Session Storage** theo origin. Đảm bảo không có mật khẩu, access token hoặc dữ liệu nhạy cảm không cần thiết.
-4. Ở phần **Network**, quan sát header `Set-Cookie` trong phản hồi và `Cookie` trong yêu cầu; kiểm tra các request gửi đến hệ thống analytics và bên thứ ba.
-5. Khi chưa chấp thuận analytics tùy chọn, xác minh **không gửi sự kiện analytics** và không tạo mã định danh thuộc mục đích đó.
-6. Chọn cho phép analytics: kiểm tra đúng SDK, cookie/khóa, sự kiện, thời hạn và endpoint được dùng.
-7. Rút lựa chọn: kiểm tra dừng gửi, xóa đúng cookie/khóa và xử lý dữ liệu server/đối tác theo yêu cầu thiết kế.
-8. Tải lại trang, đóng/mở tab hoặc trình duyệt, đổi origin/subdomain và thử chế độ riêng tư để xem hành vi tồn tại thực tế.
-9. Xác minh logout thu hồi phiên phía server và các yêu cầu cũ không còn quyền truy cập, kể cả khi mã phiên đã được sao chép trong môi trường thử nghiệm.
-10. Lặp lại trên nhóm trình duyệt được hỗ trợ, gồm trường hợp hạn chế cookie third-party hoặc chặn storage.
+1. Open the test website in a clean browser session; open Developer Tools and go to **Storage/Application** (section name varies by browser).
+2. Inspect **Cookies**: name, domain, path, expiration, and `Secure`, `HttpOnly`, `SameSite` flags; note that only allowed cookies are visible via `document.cookie`.
+3. Inspect **Local Storage** and **Session Storage** by origin. Ensure there are no passwords, access tokens, or unnecessary sensitive data.
+4. In **Network**, observe `Set-Cookie` headers in responses and `Cookie` headers in requests; inspect requests sent to analytics and third-party systems.
+5. Before optional analytics is approved, verify **no analytics events are sent** and no identifiers for that purpose are created.
+6. Choose to allow analytics: verify the correct SDK, cookies/keys, events, retention/lifetimes, and endpoints are used.
+7. Withdraw the choice: verify sending stops, appropriate cookies/keys are deleted, and server/partner data is handled per design requirements.
+8. Reload the page, close/reopen tabs or browser, switch origins/subdomains, and test private mode to observe actual persistence behavior.
+9. Verify logout revokes the server-side session and old requests no longer have access, even if the session ID was copied in the test environment.
+10. Repeat across supported browsers, including cases where third-party cookies are restricted or storage is blocked.
 
-**Không sử dụng thông tin cá nhân thật hoặc token hoạt động trong bài kiểm thử.** Dùng tài khoản thử nghiệm, các giá trị giả và endpoint dành riêng cho môi trường kiểm tra.
+**Do not use real personal information or live tokens in tests.** Use test accounts, dummy values, and dedicated test endpoints.
 
-### 10.1. Ma trận ca kiểm thử đề xuất
+### 10.1. Suggested test case matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Lần đầu vào trang, chưa chọn tùy chọn | Chỉ chức năng thiết yếu hoạt động; không gửi analytics tùy chọn nếu cần đồng ý trước |
-| Chọn từ chối | Không tạo hoặc gửi ID analytics; có thể mở lại cài đặt |
-| Chọn đồng ý | Chỉ các mục đích đã chọn được bật; thời hạn, người nhận đúng |
-| Rút đồng ý sau khi đã có dữ liệu | Dừng gửi tiếp, xóa/điều chỉnh client và xử lý server/đối tác theo phạm vi |
-| Tải lại trang | Lựa chọn có hiệu lực được áp dụng lại, không kích hoạt SDK sớm |
-| Mở tab khác cùng origin | `localStorage` thường dùng chung; `sessionStorage` có phạm vi tab |
-| Mở subdomain khác | Không đọc trực tiếp localStorage của origin cũ |
-| Chặn cookie third-party | Chức năng chính vẫn có cách hoạt động phù hợp; không phụ thuộc tuyệt đối vào tracking cross-site |
-| Gây XSS trong môi trường kiểm thử có kiểm soát | Không có bí mật được lưu trong Web Storage; kiểm soát XSS và phiên bảo vệ phù hợp |
-| Logout | Phiên phía server bị vô hiệu; cookie hết hạn; không giữ dữ liệu cá nhân không cần thiết |
+| First visit to page, no choice made yet | Only essential functionality operates; no optional analytics sent if prior consent is required |
+| Select reject | No analytics ID created or sent; settings can be reopened |
+| Select consent | Only selected purposes are enabled; lifetimes and recipients are accurate |
+| Withdraw consent after data exists | Further sending stops, client is cleaned/adjusted, and server/partner data is handled per scope |
+| Reload page | Active choice is reapplied; SDK is not triggered early |
+| Open another tab on same origin | `localStorage` is typically shared; `sessionStorage` is tab-scoped |
+| Open another subdomain | Cannot directly read `localStorage` of the old origin |
+| Block third-party cookies | Core functionality still works appropriately; no hard dependency on cross-site tracking |
+| Simulate XSS in a controlled test environment | No secrets stored in Web Storage; appropriate XSS and session protections in place |
+| Logout | Server-side session invalidated; cookies expired; no unnecessary personal data retained |
 
-## 11. Tình huống thực hành: website thương mại điện tử
+## 11. Practical case study: e-commerce website
 
-Một website cần ba khả năng:
+A website needs three capabilities:
 
-1. Giữ phiên đăng nhập để xem đơn hàng.
-2. Nhớ người dùng chọn giao diện tối.
-3. Đo lượt xem sản phẩm và chiến dịch marketing.
+1. Maintain a login session to view orders.
+2. Remember the user's dark mode preference.
+3. Measure product views and marketing campaigns.
 
-**Thiết kế A — dùng localStorage cho tất cả:** website lưu access token, email, theme và mã theo dõi lâu dài trong `localStorage`. Cách này dễ viết nhưng làm tăng hậu quả nếu JavaScript bị chèn mã độc; mã theo dõi và email có thể liên kết hành vi lâu dài. Việc dùng localStorage thay cookie **không thay đổi bản chất mục đích theo dõi**.
+**Design A — use localStorage for everything:** the website stores the access token, email, theme, and long-lived tracking ID in `localStorage`. This is easy to code, but increases the impact if malicious JavaScript is injected; the tracking ID and email can link behavior long-term. Using `localStorage` instead of cookies **does not change the nature of the tracking purpose**.
 
-**Thiết kế B — tách theo mục đích và tối thiểu hóa:**
+**Design B — separate by purpose and minimize:**
 
-- Phiên đăng nhập dùng cookie phiên có `Secure`, `HttpOnly`, `SameSite` phù hợp, ID phiên ngẫu nhiên và cơ chế hết hạn/thu hồi server. Có phòng vệ XSS, CSRF và phân quyền server.
-- Chế độ tối dùng khóa `ui.theme=dark` trong `localStorage`, không cần gắn vào ID tài khoản nếu chưa có yêu cầu đồng bộ.
-- Analytics chỉ được bật khi đã xác định mục đích, cơ sở xử lý phù hợp và lựa chọn người dùng nếu cần. Ưu tiên chỉ số tổng hợp và hạn chế mã định danh kéo dài.
-- Marketing được điều khiển riêng với analytics nếu hai mục đích khác nhau, tránh đánh đồng đồng ý “đo lường” với đồng ý “quảng cáo”.
-- Quy trình rút lựa chọn dừng mọi luồng thu thập liên quan và xử lý ID/dữ liệu đã có, không chỉ gọi `document.cookie` để xóa một cookie.
-- Bộ phận sản phẩm duy trì danh sách công nghệ, đối tác nhận, thời hạn lưu giữ, kênh yêu cầu xóa và đánh giá rủi ro khi thay đổi SDK.
+- Login session uses a session cookie with appropriate `Secure`, `HttpOnly`, `SameSite`, a random session ID, and server-side expiration/revocation. XSS defenses, CSRF protection, and server-side authorization are in place.
+- Dark mode uses key `ui.theme=dark` in `localStorage`, without linking to an account ID unless synchronization is required.
+- Analytics is enabled only after defining purpose, appropriate processing basis, and user choice if required. Prioritize aggregate metrics and limit persistent identifiers.
+- Marketing is controlled separately from analytics if the two purposes differ, avoiding equating consent for "measurement" with consent for "advertising."
+- The withdrawal workflow stops all related collection flows and handles existing IDs/data, rather than just calling `document.cookie` to delete one cookie.
+- The product team maintains an inventory of technologies, receiving partners, retention periods, deletion channels, and risk assessments when changing SDKs.
 
-**Kết quả mong đợi:** hệ thống vẫn thực hiện được ba chức năng theo đúng mức dữ liệu cần thiết, đồng thời giảm nguy cơ rò rỉ bí mật và tạo điều kiện minh bạch, quản lý chia sẻ và thực hiện quyền riêng tư.
+**Expected outcome:** the system still delivers all three capabilities with only the necessary data, while reducing secret-leakage risks and enabling transparency, sharing control, and privacy rights.
 
-## 12. Ngộ nhận thường gặp
+## 12. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Cookie chỉ dành cho quảng cáo.” | Cookie cũng được dùng cho phiên, bảo mật, chức năng và lựa chọn người dùng. |
-| “localStorage không gửi HTTP nên không thể theo dõi.” | JavaScript hoặc SDK có thể đọc rồi gửi dữ liệu chủ động; việc theo dõi phụ thuộc mục đích và luồng xử lý. |
-| “sessionStorage an toàn để lưu token vì chỉ sống trong tab.” | Mã JavaScript có quyền trong origin vẫn đọc được; XSS vẫn là rủi ro. |
-| “Cookie HttpOnly làm trang miễn nhiễm XSS.” | HttpOnly cản đọc cookie qua JavaScript, nhưng XSS vẫn có thể tương tác với trang và gửi yêu cầu có cookie. |
-| “SameSite=Lax hoặc Strict là đủ chống CSRF.” | Cần thiết kế hành động an toàn, kiểm soát phía server và cơ chế chống CSRF thích hợp. |
-| “Xóa cookie đồng nghĩa xóa mọi dữ liệu cá nhân.” | Dữ liệu đã gửi lên máy chủ/đối tác, log và bản sao cần được xử lý riêng. |
-| “Cookie của website mình luôn được chấp nhận.” | Cơ chế chặn, phân vùng, lựa chọn người dùng và trình duyệt có thể thay đổi hành vi. |
-| “Đưa cookie vào banner là đủ tuân thủ.” | Cần mục đích, cơ sở xử lý, minh bạch, lựa chọn hợp lệ khi cần, giới hạn chia sẻ/lưu giữ và xử lý quyền chủ thể. |
-| “Đặt cookie thành mã băm là dữ liệu đã ẩn danh.” | Mã băm hoặc ID ổn định vẫn có thể bị đối chiếu, liên kết và sử dụng để nhận diện trong bối cảnh cụ thể. |
+| "Cookies are only for advertising." | Cookies are also used for sessions, security, functionality, and user preferences. |
+| "`localStorage` isn't sent over HTTP, so it can't track." | JavaScript or SDKs can read and actively send data; tracking depends on purpose and processing flows. |
+| "`sessionStorage` is safe for storing tokens because it only lives in the tab." | JavaScript executing within the origin can still read it; XSS remains a risk. |
+| "`HttpOnly` cookies make a page immune to XSS." | `HttpOnly` blocks reading cookies via JavaScript, but XSS can still interact with the page and send requests carrying the cookie. |
+| "`SameSite=Lax` or `Strict` is enough to stop CSRF." | Safe action design, server-side controls, and appropriate anti-CSRF mechanisms are still needed. |
+| "Deleting cookies means deleting all personal data." | Data already sent to servers/partners, logs, and copies must be handled separately. |
+| "Our website's cookies are always accepted." | Blocking, partitioning, user choices, and browsers can alter behavior. |
+| "Putting cookies in a banner is enough for compliance." | Requires purpose, legal basis, transparency, valid choice where needed, sharing/retention limits, and handling data subject rights. |
+| "Setting a cookie to a hash makes the data anonymous." | Hashes or stable IDs can still be matched, linked, and used for identification in specific contexts. |
 
-## 13. Checklist thiết kế Cookie và Web Storage
+## 13. Cookie and Web Storage design checklist
 
-- [ ] Đã xác định **mục đích** của từng cookie, khóa localStorage/sessionStorage và luồng SDK liên quan.
-- [ ] Đã phân biệt chức năng cần thiết với analytics, cá nhân hóa, marketing và các mục đích tùy chọn.
-- [ ] Đã **giảm thu thập**: không cất mật khẩu, token nhạy cảm, dữ liệu cá nhân không cần thiết trong Web Storage.
-- [ ] Cookie phiên có `Secure`, `HttpOnly`, `SameSite` phù hợp, phạm vi domain/path và thời hạn tối thiểu cần thiết.
-- [ ] Đã quản lý thu hồi phiên phía server, chống XSS/CSRF và phân quyền API.
-- [ ] Đã kiểm soát script bên thứ ba; hiểu khả năng đọc dữ liệu theo **ngữ cảnh thực thi**, không chỉ theo tên miền tải mã.
-- [ ] Đã đánh giá liệu một công nghệ theo dõi cần đồng ý hoặc cơ sở pháp lý nào khác theo bối cảnh áp dụng.
-- [ ] Các công nghệ tùy chọn không được bật trước khi đáp ứng yêu cầu lựa chọn/cơ sở xử lý.
-- [ ] Người dùng có thể xem và thay đổi lựa chọn; việc rút lại có hiệu lực trên các kênh thu thập liên quan.
-- [ ] Đã xác định TTL, cách xóa trên từng trình duyệt/origin và việc xử lý dữ liệu phía máy chủ, log, đối tác.
-- [ ] Đã kiểm thử bằng DevTools với thao tác từ chối, cho phép, rút lại, logout và các chế độ hạn chế lưu trữ.
-- [ ] Đã có tài liệu kiểm kê và xem xét đánh giá tác động quyền riêng tư khi tracking có rủi ro đáng kể.
+- [ ] Defined the **purpose** of every cookie, `localStorage`/`sessionStorage` key, and related SDK flow.
+- [ ] Distinguished essential functionality from analytics, personalization, marketing, and optional purposes.
+- [ ] **Minimized collection**: no passwords, sensitive tokens, or unnecessary personal data in Web Storage.
+- [ ] Session cookies have appropriate `Secure`, `HttpOnly`, `SameSite`, domain/path scope, and minimum required lifetime.
+- [ ] Managed server-side session revocation, XSS/CSRF protection, and API authorization.
+- [ ] Controlled third-party scripts; understood data read access by **execution context**, not just script source domain.
+- [ ] Assessed whether a tracking technology requires consent or another legal basis in the applicable context.
+- [ ] Optional technologies are not enabled before meeting choice/processing-basis requirements.
+- [ ] Users can view and change choices; withdrawal takes effect across relevant collection channels.
+- [ ] Defined TTLs, deletion methods across browsers/origins, and handling of data on servers, logs, and partners.
+- [ ] Tested with DevTools across reject, allow, withdraw, logout, and storage-restriction modes.
+- [ ] Maintained inventory documentation and considered a privacy impact assessment when tracking carries significant risk.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-**Câu 1.** Ứng dụng lưu mã phiên trong `localStorage` vì “trình duyệt không tự gửi lên server”. Điều này có loại bỏ mọi nguy cơ chiếm phiên không?
+**Q1.** An application stores the session ID in `localStorage` because "the browser doesn't automatically send it to the server." Does this eliminate all session hijacking risks?
 
-**Gợi ý:** Không. Nếu có XSS, JavaScript độc hại có thể đọc mã phiên và gửi đi. Cần thiết kế cơ chế phiên và kiểm soát XSS phù hợp.
+**Hint:** No. If XSS exists, malicious JavaScript can read the session ID and exfiltrate it. Appropriate session design and XSS controls are required.
 
-**Câu 2.** Vì sao `HttpOnly` hữu ích với cookie phiên nhưng vẫn cần bảo vệ CSRF?
+**Q2.** Why is `HttpOnly` useful for session cookies yet CSRF protection is still needed?
 
-**Gợi ý:** HttpOnly ngăn JavaScript đọc giá trị cookie, nhưng trình duyệt vẫn có thể tự gửi cookie trong các request phù hợp; CSRF khai thác cơ chế tự gửi này.
+**Hint:** `HttpOnly` prevents JavaScript from reading the cookie value, but the browser can still automatically send the cookie in eligible requests; CSRF exploits this automatic sending.
 
-**Câu 3.** Một SDK analytics ghi ID vào localStorage và gửi sự kiện khi trang mở. Tổ chức xóa toàn bộ cookie marketing khi người dùng từ chối. Hành vi tracking đã dừng chưa?
+**Q3.** An analytics SDK writes an ID to `localStorage` and sends events on page load. An organization deletes all marketing cookies when a user rejects. Has tracking stopped?
 
-**Gợi ý:** Chưa chắc. SDK có thể vẫn đọc ID localStorage và tiếp tục gửi sự kiện. Phải kiểm soát cả SDK, kho ID và dữ liệu đã xử lý phía server/đối tác.
+**Hint:** Not necessarily. The SDK may still read the `localStorage` ID and continue sending events. Both the SDK, ID stores, and data processed server-side/by partners must be controlled.
 
-**Câu 4.** `https://app.example.com` có thể đọc `localStorage` của `https://api.example.com` chỉ vì cùng “example.com” không?
+**Q4.** Can `https://app.example.com` read `localStorage` of `https://api.example.com` simply because both share "example.com"?
 
-**Gợi ý:** Không theo API Web Storage thông thường. Hai trang khác **origin** do host khác nhau. Phạm vi cookie theo domain và tiêu chí `SameSite` là khái niệm riêng.
+**Hint:** Not via standard Web Storage APIs. The two URLs are different **origins** due to different hosts. Cookie domain scoping and `SameSite` criteria are separate concepts.
 
-**Câu 5.** Khi người dùng logout, thao tác `document.cookie = "session=; Max-Age=0"` có bảo đảm xóa mọi phiên không?
+**Q5.** When a user logs out, does `document.cookie = "session=; Max-Age=0"` guarantee all sessions are cleared?
 
-**Gợi ý:** Không. Cookie có thể có path/domain khác hoặc `HttpOnly`; quan trọng hơn, server phải vô hiệu phiên và xử lý các mã phiên tồn tại trên thiết bị khác theo thiết kế.
+**Hint:** No. The cookie may have a different path/domain or `HttpOnly`; more importantly, the server must invalidate the session and handle session IDs existing on other devices by design.
 
-**Câu 6.** Có nên dùng một khóa `consent=true` duy nhất cho analytics và quảng cáo?
+**Q6.** Should a single `consent=true` key be used for both analytics and advertising?
 
-**Gợi ý:** Không nên nếu đây là các mục đích khác nhau có lựa chọn khác nhau. Cần phản ánh mục đích minh bạch, hiệu lực lựa chọn và phiên bản thông báo.
+**Hint:** No, if these are distinct purposes with separate choices. Transparent purpose, choice validity, and notice version must be reflected.
 
-### Ghi nhớ cốt lõi
+### Key takeaway
 
-**Cookie là cơ chế lưu trạng thái có thể tự đi theo yêu cầu HTTP; localStorage/sessionStorage là kho dữ liệu JavaScript theo origin và phạm vi phiên tương ứng.** Không cơ chế nào tự bảo đảm bảo mật, ẩn danh hoặc tuân thủ quyền riêng tư. Lựa chọn đúng bắt đầu từ **mục đích, dữ liệu tối thiểu, phạm vi người đọc/nhận, thời hạn và khả năng xóa**, rồi mới đến API lưu trữ. Với tracking và analytics, cần quản lý **luồng dữ liệu thực tế, công nghệ bên thứ ba và quyền lựa chọn của người dùng** trong toàn bộ vòng đời.
+**Cookies are a state storage mechanism that can automatically travel with HTTP requests; `localStorage`/`sessionStorage` are JavaScript data stores scoped by origin and corresponding session.** Neither mechanism automatically guarantees security, anonymity, or privacy compliance. The right choice starts with **purpose, minimal data, reader/recipient scope, lifetime, and deletability**, and only then the storage API. For tracking and analytics, manage **actual data flows, third-party technologies, and user choices** across the entire lifecycle.

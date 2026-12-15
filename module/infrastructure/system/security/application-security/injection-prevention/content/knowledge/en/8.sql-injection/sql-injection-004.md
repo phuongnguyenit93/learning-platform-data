@@ -1,31 +1,31 @@
-# Named parameter trong SQL injection: đặt tên cho giá trị được bind an toàn
+# Named Parameters in SQL Injection: Naming Safely Bound Values
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **named parameter** là gì và phân biệt nó với **positional parameter** trong truy vấn SQL.
-2. Viết truy vấn có các placeholder mang tên và truyền giá trị bằng binding API của driver, thư viện truy vấn hoặc ORM.
-3. Xác định giới hạn của named parameter: tham số đại diện cho **giá trị**, không tự động thay thế tên bảng, tên cột, toán tử hoặc đoạn SQL động.
-4. Xử lý trường hợp nhiều tham số, cùng tên xuất hiện nhiều lần, kiểu dữ liệu, giá trị `NULL`, `LIKE`, `IN` và điều kiện động.
-5. Kiểm thử để chứng minh dữ liệu bên ngoài không làm thay đổi cấu trúc truy vấn, kể cả dữ liệu đã lưu trong database hoặc dữ liệu được giải mã từ request.
+1. Explain what a **named parameter** is and distinguish it from a **positional parameter** in SQL queries.
+2. Write queries with named placeholders and pass values using the binding API of a driver, query library, or ORM.
+3. Identify the limitations of named parameters: parameters represent **values**, and do not automatically replace table names, column names, operators, or dynamic SQL fragments.
+4. Handle cases with multiple parameters, the same name appearing multiple times, data types, `NULL` values, `LIKE`, `IN`, and dynamic conditions.
+5. Test to prove external data does not alter query structure, including data already stored in the database or decoded from requests.
 
-Bài thuộc chương **SQL injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection cùng các biện pháp tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trọng tâm ở đây là cơ chế **named parameter** trong truy vấn SQL.
+This lesson belongs to the **SQL injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module studies injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax—covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection along with parameterization, output encoding, testing, and context-specific defenses. The focus here is the **named parameter** mechanism in SQL queries.
 
-## 1. Vấn đề: dữ liệu người dùng bị đưa vào cú pháp SQL
+## 1. The Problem: User Data Entering SQL Syntax
 
-Xét ứng dụng tìm kiếm tài khoản theo tên hiển thị. Nếu ứng dụng tự nối chuỗi đầu vào vào SQL:
+Consider an application searching accounts by display name. If the application concatenates input into SQL itself:
 
 ~~~python
-# Ví dụ sai: name đến từ form, API hoặc database.
+# Wrong example: name comes from a form, API, or database.
 name = request_data["name"]
 sql = "SELECT id, display_name FROM users WHERE display_name = '" + name + "'"
 cursor.execute(sql)
 ~~~
 
-Giá trị có dấu nháy đơn như `O'Neil` đã có thể làm câu SQL bị lỗi. Các chuỗi có cấu trúc giống cú pháp SQL cũng có thể tác động tới ý nghĩa của truy vấn tùy vị trí nối và cách database/driver thực thi. Nguyên nhân là ứng dụng yêu cầu SQL parser **diễn giải dữ liệu như một phần văn bản lệnh**.
+A value containing a single quote like `O'Neil` can already break the SQL statement. Strings structured like SQL syntax can also affect query meaning depending on the concatenation site and how the database/driver executes it. The cause is that the application asks the SQL parser to **interpret data as part of the command text**.
 
-Named parameter tách hai phần:
+Named parameters separate the two parts:
 
 ~~~sql
 SELECT id, display_name
@@ -33,25 +33,25 @@ FROM users
 WHERE display_name = :name
 ~~~
 
-Ở đây, `:name` là **vị trí dành cho một giá trị** trong cú pháp mà thư viện cụ thể hỗ trợ. Khi thực thi, ứng dụng truyền một mapping như `{"name": "O'Neil"}` cho driver, thay vì tự thay `:name` bằng chuỗi có dấu nháy. Bộ thực thi nhìn `O'Neil` là giá trị so sánh, không coi dấu nháy trong đó là ký tự sửa đổi câu SQL.
+Here, `:name` is a **slot reserved for a value** in syntax supported by the specific library. At execution time, the application passes a mapping such as `{"name": "O'Neil"}` to the driver, rather than replacing `:name` itself with a quoted string. The executor sees `O'Neil` as a comparison value, not treating the quote inside as a character modifying the SQL statement.
 
-**Điều kiện cốt lõi:** `:name` chỉ có ý nghĩa bind khi **driver hoặc thư viện nhận dạng cú pháp đó và API được gọi thực sự bind giá trị**. Bản thân việc viết ký tự `:` vào một chuỗi SQL không tạo bảo đảm chống injection.
+**Core requirement:** `:name` only carries binding semantics when **the driver or library recognizes that syntax and the called API actually binds the value**. Simply writing a `:` character inside a SQL string provides no protection against injection.
 
-## 2. Named parameter và positional parameter
+## 2. Named Parameters vs. Positional Parameters
 
-Hai dạng parameterization đều hướng tới mục tiêu như nhau: tách **cấu trúc truy vấn** khỏi **giá trị**.
+Both forms of parameterization aim at the same goal: separating **query structure** from **values**.
 
-| Khía cạnh | Named parameter | Positional parameter |
+| Aspect | Named Parameter | Positional Parameter |
 |---|---|---|
-| Ví dụ placeholder | `:username`, `:tenant_id` (tùy thư viện) | `?`, `$1`, `$2` (tùy driver) |
-| Cách truyền giá trị điển hình | Mapping/map theo tên | Mảng/sequence theo thứ tự |
-| Dễ đọc | Tên tham số nêu ý nghĩa nghiệp vụ | Gọn, phù hợp truy vấn đơn giản |
-| Thay đổi thứ tự điều kiện | Thường ít nguy cơ đảo nhầm giá trị | Phải khớp lại thứ tự placeholder |
-| Dùng cùng một giá trị nhiều chỗ | Có thư viện cho phép lặp cùng tên | Có thể cần lặp giá trị theo vị trí |
-| Khả năng hỗ trợ | Phụ thuộc driver/ORM/query builder | Cũng phụ thuộc driver/ORM/query builder |
-| Chống SQL injection | Có khi binding đúng | Có khi binding đúng |
+| Example placeholder | `:username`, `:tenant_id` (library-dependent) | `?`, `$1`, `$2` (driver-dependent) |
+| Typical value passing | Mapping/map by name | Array/sequence by position |
+| Readability | Parameter names convey business meaning | Concise, suited to simple queries |
+| Reordering conditions | Usually lower risk of swapping values | Must re-align placeholder order |
+| Reusing one value in multiple places | Some libraries allow repeating the same name | May require repeating the value by position |
+| Support availability | Depends on driver/ORM/query builder | Also depends on driver/ORM/query builder |
+| Prevents SQL injection | Yes when bound properly | Yes when bound properly |
 
-Ví dụ về mặt ý tưởng:
+Conceptual example:
 
 ~~~text
 Named:
@@ -63,39 +63,39 @@ Positional:
   Bind:   [42, "active"]
 ~~~
 
-**Không có một chuẩn placeholder mang tên duy nhất áp dụng cho tất cả hệ quản trị và driver.** Ví dụ, Python `sqlite3` hỗ trợ `:name`; SQLAlchemy hỗ trợ named bind trong biểu thức SQLAlchemy; Spring `NamedParameterJdbcTemplate` hỗ trợ `:name` và chuyển thành tham số JDBC phù hợp; thư viện `pg` cho PostgreSQL trong Node.js dùng `$1`, `$2` khi gọi API phổ biến của nó. Khi làm việc thực tế, phải kiểm tra tài liệu và API hiện hành của thư viện được dự án sử dụng.
+**There is no single standard named placeholder syntax across all DBMSs and drivers.** For instance, Python `sqlite3` supports `:name`; SQLAlchemy supports named binds in SQLAlchemy expressions; Spring `NamedParameterJdbcTemplate` supports `:name` and translates it into appropriate JDBC parameters; the `pg` library for PostgreSQL in Node.js uses `$1`, `$2` in its common API. In practice, always check the documentation and current API of the library your project uses.
 
-## 3. Cơ chế hoạt động: bind thay vì thay chuỗi thủ công
+## 3. How It Works: Binding Instead of Manual String Replacement
 
 ~~~mermaid
 sequenceDiagram
-    actor Client as Người dùng
-    participant App as Ứng dụng
+    actor Client as User
+    participant App as Application
     participant Library as Driver / Query Library
     participant DB as SQL engine
-    Client->>App: Gửi name = "O'Neil"
-    App->>Library: SQL có :name và mapping tham số
-    Library->>DB: Cấu trúc truy vấn và giá trị bind theo giao thức
-    DB-->>Library: Hàng kết quả
-    Library-->>App: Dữ liệu kết quả
-    App-->>Client: Phản hồi đã kiểm soát
+    Client->>App: Send name = "O'Neil"
+    App->>Library: SQL with :name and parameter mapping
+    Library->>DB: Query structure and bound values via protocol
+    DB-->>Library: Result rows
+    Library-->>App: Result data
+    App-->>Client: Controlled response
 ~~~
 
-Sơ đồ thể hiện nguyên tắc, không khẳng định mọi driver đều gửi cùng một số lượng gói tin hoặc lưu prepared statement lâu dài ở server. Thư viện có thể chuyển named placeholders thành positional placeholders, tạo statement chuẩn bị hoặc dùng cơ chế binding tương đương. Điều phải xác nhận là thư viện **không lấy giá trị người dùng để tạo lại cú pháp SQL bằng một phép nối chuỗi nguy hiểm**.
+The diagram shows the principle; it does not claim every driver sends the same number of packets or keeps long-lived prepared statements on the server. A library may convert named placeholders to positional placeholders, create a prepared statement, or use an equivalent binding mechanism. What must be verified is that the library **does not take user values to reconstruct SQL syntax via dangerous string concatenation**.
 
-Không nên viết hàm thay `:name` bằng cách `sql.replace(":name", userValue)`. Một cách làm như vậy sẽ làm mất ranh giới giữa dữ liệu và cú pháp, đồng thời dễ sai khi placeholder xuất hiện trong literal, comment hoặc khi có tên tham số giống nhau.
+Never write a function replacing `:name` via `sql.replace(":name", userValue)`. Doing so destroys the boundary between data and syntax and easily breaks when placeholders appear inside literals, comments, or when parameter names share prefixes.
 
-## 4. Ví dụ cơ bản với Python sqlite3
+## 4. Basic Example with Python sqlite3
 
-Module chuẩn `sqlite3` của Python hỗ trợ cú pháp named placeholder `:name`. Ví dụ truy vấn một người dùng theo tenant và username:
+Python's standard `sqlite3` module supports the `:name` named placeholder syntax. Example querying a user by tenant and username:
 
 ~~~python
 import sqlite3
 
 conn = sqlite3.connect("example.db")
 
-tenant_id = 42                       # Lấy từ ngữ cảnh đã xác thực.
-username = "O'Neil"                  # Giá trị người dùng nhập.
+tenant_id = 42                       # Obtained from authenticated context.
+username = "O'Neil"                  # User-entered value.
 
 rows = conn.execute(
     """
@@ -107,26 +107,26 @@ rows = conn.execute(
 ).fetchall()
 ~~~
 
-`username` có thể chứa dấu nháy, khoảng trắng hoặc chuỗi trông giống câu SQL. Chúng được truyền đến SQLite như dữ liệu. Việc để giá trị trong dictionary **không đủ**, nếu một đoạn code khác vẫn nội suy dictionary vào SQL trước khi gọi `execute`.
+`username` may contain quotes, spaces, or strings resembling SQL statements. They are passed to SQLite as data. Putting values in a dictionary **is not enough** if another piece of code still interpolates the dictionary into SQL before calling `execute`.
 
-### Mã so sánh an toàn và không an toàn
+### Safe vs. Unsafe Code Comparison
 
 ~~~python
 search = "O'Neil"
 
-# Sai: nội suy trực tiếp để tạo cú pháp SQL.
+# Wrong: direct interpolation to build SQL syntax.
 unsafe_query = f"SELECT id FROM users WHERE username = '{search}'"
 
-# Đúng: giữ text truy vấn cố định và truyền mapping tham số.
+# Right: keep query text fixed and pass parameter mapping.
 safe_query = "SELECT id FROM users WHERE username = :username"
 rows = conn.execute(safe_query, {"username": search}).fetchall()
 ~~~
 
-Đừng nhầm Python f-string, `str.format`, `%` formatting hoặc nối `+` với cơ chế binding của database driver. Chúng chỉ xử lý **chuỗi trong ngôn ngữ lập trình**, không tạo ranh giới SQL.
+Do not confuse Python f-strings, `str.format`, `%` formatting, or `+` concatenation with database driver binding mechanisms. They only manipulate **strings in the programming language**, not SQL boundaries.
 
-### Một tên tham số có thể xuất hiện nhiều lần
+### One Parameter Name Can Appear Multiple Times
 
-Trong SQLite, cùng named parameter có thể được sử dụng ở nhiều vị trí giá trị của một statement:
+In SQLite, the same named parameter can be used in multiple value positions within one statement:
 
 ~~~python
 rows = conn.execute(
@@ -140,11 +140,11 @@ rows = conn.execute(
 ).fetchall()
 ~~~
 
-Điều này giúp tránh phải lặp cùng giá trị trong danh sách positional parameters. Tuy nhiên, các thư viện khác có thể có quy tắc khác về tham số trùng tên, khả năng lặp placeholder hoặc cách mở rộng collection; hãy dựa vào hợp đồng của thư viện cụ thể.
+This avoids repeating the same value in a positional parameter list. However, other libraries may have different rules regarding duplicate parameter names, placeholder repetition, or collection expansion; rely on the contract of the specific library.
 
-### Thiếu, thừa hoặc sai tên tham số
+### Missing, Extra, or Mismatched Parameter Names
 
-Trong Python `sqlite3`, nếu dùng named placeholders với dictionary thì **thiếu key cần thiết** sẽ gây lỗi binding; dictionary có key thừa có thể bị bỏ qua theo API. Việc thư viện cho phép key thừa không có nghĩa endpoint nên chấp nhận các field lạ từ client. Schema validation và danh sách tham số mà ứng dụng tự tạo vẫn nên rõ ràng.
+In Python `sqlite3`, when using named placeholders with a dictionary, **missing a required key** raises a binding error; a dictionary with extra keys may be ignored depending on the API. Allowing extra keys in the library does not mean an endpoint should accept arbitrary fields from clients. Schema validation and the parameter list built by the application should remain explicit.
 
 ~~~python
 params = {
@@ -157,11 +157,11 @@ rows = conn.execute(
 ).fetchall()
 ~~~
 
-Tốt nhất nên tạo mapping từ **những trường đã được xác thực**, thay vì đưa nguyên `request.json` hoặc object nhận từ form vào mọi lời gọi database.
+It is best to construct the mapping from **validated fields**, rather than passing raw `request.json` or form objects straight into every database call.
 
-## 5. Ví dụ với SQLAlchemy: text() và named bind
+## 5. Example with SQLAlchemy: text() and Named Binds
 
-Trong SQLAlchemy, hàm `text()` xây một biểu thức SQL dạng text có thể sử dụng named bind parameters. Ví dụ Python:
+In SQLAlchemy, the `text()` function builds a textual SQL expression that can use named bind parameters. Python example:
 
 ~~~python
 from sqlalchemy import create_engine, text
@@ -185,32 +185,32 @@ with engine.connect() as conn:
     ).mappings().all()
 ~~~
 
-SQLAlchemy quản lý binding theo **dialect** và driver bên dưới. Cùng một biểu thức `text()` có thể được chuyển thành cách đặt placeholder phù hợp với backend, miễn API được dùng đúng. Không tự xử lý dấu nháy và nối chuỗi vào biểu thức trước khi gửi cho SQLAlchemy.
+SQLAlchemy manages binding according to the underlying **dialect** and driver. The same `text()` expression can be translated into backend-appropriate placeholders, provided the API is used properly. Never handle quotes manually or concatenate strings into the expression before passing it to SQLAlchemy.
 
-### Named parameter không tự biến đầu vào thành SQL an toàn nếu vẫn nối chuỗi
+### Named Parameters Do Not Make Input SQL-Safe If String Concatenation Remains
 
 ~~~python
 from sqlalchemy import text
 
 sort_by = request_data["sortBy"]
 
-# Sai: sort_by được nối vào vị trí định danh/cú pháp SQL.
+# Wrong: sort_by is concatenated at a SQL identifier/syntax position.
 stmt = text(
     "SELECT id, username FROM users ORDER BY " + sort_by
 )
 
-# Vẫn sai dù có named bind ở một điều kiện khác, vì ORDER BY bị nối:
+# Still wrong despite a named bind in another condition, because ORDER BY is concatenated:
 stmt = text(
     "SELECT id, username FROM users "
     "WHERE tenant_id = :tenant_id ORDER BY " + sort_by
 )
 ~~~
 
-Để hỗ trợ sắp xếp động, chọn identifier từ một allowlist của server (mục 8). Việc một phần câu SQL có parameterized query không bảo vệ những phần còn lại được nối từ dữ liệu tùy ý.
+To support dynamic sorting, select identifiers from a server-side allowlist (Section 8). Having a parameterized query in part of a SQL statement does not protect the remaining parts concatenated from arbitrary data.
 
-## 6. Ví dụ với Spring NamedParameterJdbcTemplate
+## 6. Example with Spring NamedParameterJdbcTemplate
 
-Trong JDBC thuần, `PreparedStatement` thường bind theo vị trí (`?`). Spring cung cấp `NamedParameterJdbcTemplate` để viết tham số theo tên và xử lý chuyển đổi sang binding tương ứng. Ví dụ:
+In plain JDBC, `PreparedStatement` usually binds by position (`?`). Spring provides `NamedParameterJdbcTemplate` to write parameters by name and handle translating them to the corresponding bindings. Example:
 
 ~~~java
 import java.util.List;
@@ -245,11 +245,11 @@ public class UserRepository {
 }
 ~~~
 
-Đây là ví dụ Java sử dụng text blocks (Java 15 trở lên). Tên `:tenantId`, `:username` đặt trong SQL phải trùng với tên trong `MapSqlParameterSource`. Giá trị do phương thức nhận vào được bind riêng; tên bảng, tên cột và biểu thức SQL vẫn do mã nguồn quyết định.
+This Java example uses text blocks (Java 15 and above). The names `:tenantId` and `:username` in SQL must match the names in `MapSqlParameterSource`. Method-received values are bound separately; table names, column names, and SQL expressions remain decided by source code.
 
-**Khác biệt quan trọng:** `NamedParameterJdbcTemplate` là API cụ thể của Spring. Không nên lấy SQL có named placeholder rồi mặc định đưa thẳng sang `java.sql.PreparedStatement` hoặc một driver khác với kỳ vọng mọi hệ thống đều hiểu cùng cú pháp `:name`.
+**Important distinction:** `NamedParameterJdbcTemplate` is a Spring-specific API. Do not take SQL containing named placeholders and pass it directly to `java.sql.PreparedStatement` or another driver expecting every system to understand the same `:name` syntax.
 
-### Tham số trùng tên trong Spring
+### Repeated Parameter Names in Spring
 
 ~~~java
 String sql = """
@@ -264,19 +264,19 @@ MapSqlParameterSource params = new MapSqlParameterSource()
     .addValue("term", keyword);
 ~~~
 
-Trong ví dụ này, `:term` xuất hiện hai lần nhưng chỉ có một giá trị logic được cung cấp. Thư viện sẽ xử lý các vị trí bind tương ứng.
+In this example, `:term` appears twice while only one logical value is supplied. The library handles binding the corresponding positions.
 
-## 7. Named parameter có phải một cơ chế của chính SQL?
+## 7. Are Named Parameters a Feature of SQL Itself?
 
-Không nhất thiết. Một số môi trường SQL hỗ trợ cú pháp tham số theo tên ở lớp SQL hoặc API riêng; các driver và ORM có thể thêm một **lớp đặt tên** rồi chuyển thành dạng tham số được backend hỗ trợ.
+Not necessarily. Some SQL environments support named parameter syntax at the SQL or proprietary API layer; drivers and ORMs can add a **naming layer** and translate it into parameter forms supported by the backend.
 
-Ví dụ trong Node.js với package `pg`:
+Example in Node.js with the `pg` package:
 
 ~~~javascript
 const tenantId = req.auth.tenantId;
 const username = req.body.username;
 
-// pg dùng vị trí $1, $2 trong API query phổ biến.
+// pg uses positional $1, $2 in its common query API.
 const result = await pool.query(
   "SELECT id, username FROM users " +
     "WHERE tenant_id = $1 AND username = $2",
@@ -284,41 +284,41 @@ const result = await pool.query(
 );
 ~~~
 
-Truy vấn này vẫn **được parameterize an toàn** dù không có named parameter. Không được tự viết mã chuyển `:username` thành chuỗi người dùng rồi coi đó là named binding. Nếu dự án cần named parameters, hãy chọn thư viện hỗ trợ chính thức và biết cách thư viện đó bind thực sự.
+This query is still **safely parameterized** even without named parameters. Never write custom code converting `:username` into a user string and call that named binding. If a project needs named parameters, pick a library that officially supports them and understand how it actually binds them.
 
-### Vì sao tên placeholder chỉ là một phần cú pháp của thư viện?
+### Why Placeholder Names Are Only Part of a Library's Syntax
 
-Các biến thể có thể thấy trong hệ sinh thái:
+Variations seen across ecosystems:
 
-| Hệ sinh thái | Ví dụ | Ghi chú |
+| Ecosystem | Example | Notes |
 |---|---|---|
-| Python `sqlite3` | `:name` | Truyền dictionary chứa `{"name": value}` |
-| SQLAlchemy `text()` | `:name` | Chuyển qua cơ chế bind phù hợp với dialect |
-| Spring `NamedParameterJdbcTemplate` | `:name` | Spring ánh xạ tên sang binding JDBC |
-| Node.js `pg` | `$1`, `$2` | API phổ biến sử dụng positional binding |
-| JDBC `PreparedStatement` | `?` | Bind bằng chỉ số tham số |
+| Python `sqlite3` | `:name` | Pass a dictionary containing `{"name": value}` |
+| SQLAlchemy `text()` | `:name` | Translated via dialect-appropriate binding mechanism |
+| Spring `NamedParameterJdbcTemplate` | `:name` | Spring maps names to JDBC bindings |
+| Node.js `pg` | `$1`, `$2` | Common API uses positional binding |
+| JDBC `PreparedStatement` | `?` | Binds by parameter index |
 
-Không nên xem bảng này là danh sách đầy đủ cho mọi phiên bản thư viện; luôn kiểm tra API chính xác đang được triển khai.
+Do not treat this table as an exhaustive list for every library version; always verify the exact API being deployed.
 
-## 8. Giới hạn chính: named parameter chỉ đại diện cho giá trị
+## 8. Key Limitation: Named Parameters Only Represent Values
 
-Named parameter **không thay thế tùy ý những phần sau** của câu SQL:
+Named parameters **do not arbitrarily replace the following parts** of a SQL statement:
 
-- Tên bảng hoặc tên schema.
-- Tên cột, danh sách cột hoặc alias.
-- Toán tử so sánh, từ khóa `ASC`/`DESC`, tên hàm.
-- Toàn bộ mệnh đề `WHERE`, `JOIN`, `ORDER BY` hoặc một đoạn SQL tự do.
+- Table names or schema names.
+- Column names, column lists, or aliases.
+- Comparison operators, `ASC`/`DESC` keywords, function names.
+- Entire `WHERE`, `JOIN`, `ORDER BY` clauses, or an arbitrary SQL snippet.
 
-Ví dụ ý định dưới đây không đúng:
+The following intended usage is incorrect:
 
 ~~~sql
--- Đây không phải cách chọn động tên cột trong đa số binding APIs:
+-- This is not a way to dynamically choose a column name in most binding APIs:
 SELECT id, username FROM users ORDER BY :sortColumn
 ~~~
 
-Nếu `:sortColumn` được bind bằng chuỗi `"created_at"`, nó thường được xử lý như một **giá trị biểu thức**, không phải identifier `created_at` của truy vấn. Trong một số driver hoặc hệ quản trị, câu này có thể không tạo thứ tự như mong đợi hoặc báo lỗi. Không dựa vào việc câu lệnh chạy được để kết luận nó sắp xếp đúng.
+If `:sortColumn` is bound with the string `"created_at"`, it is usually treated as an **expression value**, not the query identifier `created_at`. In some drivers or DBMSs, this may fail to sort as expected or raise an error. Do not rely on the fact that a statement executes without error to conclude it sorts correctly.
 
-### Cách an toàn: allowlist cú pháp do server kiểm soát
+### Safe Approach: Server-Controlled Syntax Allowlist
 
 ~~~python
 from sqlalchemy import text
@@ -338,7 +338,7 @@ direction = request_data["direction"]
 if sort_by not in SORT_COLUMNS or direction not in SORT_DIRECTIONS:
     raise ValueError("Unsupported sort option")
 
-# Các mảnh được nối đều là hằng số do server định nghĩa.
+# Concatenated fragments are all server-defined constants.
 order_column = SORT_COLUMNS[sort_by]
 order_direction = SORT_DIRECTIONS[direction]
 
@@ -354,13 +354,13 @@ with engine.connect() as conn:
     ).mappings().all()
 ~~~
 
-Phép dùng f-string ở đây chỉ nội suy **hai hằng số đã chọn từ mapping tĩnh**; `sort_by` và `direction` không xuất hiện nguyên văn trong SQL. Nếu thêm tên cột mới, cập nhật allowlist và kiểm tra quy tắc phân quyền của cột đó.
+The f-string here interpolates only **two constants chosen from static mappings**; `sort_by` and `direction` never appear verbatim in SQL. If a new column name is added, update the allowlist and verify authorization rules for that column.
 
-Nếu buộc phải làm việc với tên bảng hoặc identifier động theo một nguồn có kiểm soát, hãy sử dụng API quote identifier hoặc query builder của hệ sinh thái phù hợp. Tuy nhiên, **quote identifier không đồng nghĩa với cho phép người dùng chọn mọi identifier**; vẫn cần allowlist và authorization.
+If you must work with dynamic table names or identifiers from a controlled source, use the ecosystem's identifier-quoting API or query builder. However, **identifier quoting does not mean letting users pick any identifier**; allowlists and authorization remain mandatory.
 
-## 9. Kiểu dữ liệu, NULL và tham số mang tên
+## 9. Data Types, NULL, and Named Parameters
 
-Bind parameter không tự chứng minh giá trị có kiểu đúng nghiệp vụ. Một trường `user_id` phải là số nguyên dương hoặc UUID hợp lệ; một trường `status` phải thuộc enum do server định nghĩa. Validation theo schema nên diễn ra trước khi gọi query.
+Bind parameters do not prove a value has the right business type. A `user_id` field must be a positive integer or valid UUID; a `status` field must belong to a server-defined enum. Schema validation should run before executing the query.
 
 ~~~python
 status = request_data["status"]
@@ -376,11 +376,11 @@ rows = conn.execute(
 ).fetchall()
 ~~~
 
-### NULL không giống chuỗi `"NULL"`
+### NULL Is Not the Same as the String `"NULL"`
 
-Khi bind giá trị null (ví dụ `None` trong Python), hãy nhớ quy tắc ba giá trị của SQL: phép `column = NULL` hoặc `column = :param` với `:param` là SQL NULL không trở thành so sánh bằng đúng như hai giá trị thường. Câu truy vấn cần dùng `IS NULL` hoặc một cú pháp so sánh null-safe được database hỗ trợ.
+When binding a null value (such as `None` in Python), remember SQL's three-valued logic: `column = NULL` or `column = :param` where `:param` is SQL NULL does not evaluate as a true equality comparison like two ordinary values. The query must use `IS NULL` or a null-safe comparison syntax supported by the database.
 
-Ví dụ:
+Example:
 
 ~~~python
 if requested_category is None:
@@ -402,15 +402,15 @@ else:
 rows = conn.execute(sql, params).fetchall()
 ~~~
 
-Cả hai nhánh chọn câu SQL **tĩnh** và truyền giá trị bằng mapping. Không cần ghép giá trị đầu vào thành toán tử SQL. Nếu thư viện hỗ trợ biểu thức null-safe hoặc query builder, có thể dùng API tương ứng với dialect.
+Both branches choose a **static** SQL statement and pass values via a mapping. There is no need to concatenate input values into SQL operators. If the library supports null-safe expressions or a query builder, use the API corresponding to your dialect.
 
-### Định dạng ngày và số
+### Date and Number Formatting
 
-Không biến ngày hoặc số thành một chuỗi đã định dạng có nháy rồi ghép vào SQL. Hãy parse và validate kiểu theo hợp đồng API, sau đó bind theo kiểu mà driver hỗ trợ. Với số lượng tiền, cân nhắc kiểu decimal/integer minor units thay vì số thực dấu phẩy động nếu nghiệp vụ đòi độ chính xác. Với ngày giờ, xác định múi giờ và kiểu timestamp phù hợp.
+Never convert dates or numbers into formatted quoted strings and concatenate them into SQL. Parse and validate types against the API contract, then bind using the driver-supported type. For monetary amounts, consider decimal or integer minor-unit types rather than floating-point numbers when business logic requires precision. For dates and times, define timezones and appropriate timestamp types.
 
-## 10. LIKE: tham số an toàn vẫn có ý nghĩa wildcard
+## 10. LIKE: Safe Parameters Still Carry Wildcard Meaning
 
-Giả sử API tìm người dùng bằng một chuỗi con. Có thể bind mẫu tìm kiếm như sau:
+Suppose an API searches users by substring. The search pattern can be bound as follows:
 
 ~~~python
 keyword = request_data["keyword"]
@@ -430,13 +430,13 @@ rows = conn.execute(
 ).fetchall()
 ~~~
 
-Điều này ngăn `keyword` thay đổi cấu trúc SQL. Tuy nhiên, `%` và `_` có nghĩa là wildcard trong `LIKE`. Nếu người dùng nhập ký tự `%`, pattern có thể tìm được nhiều kết quả hơn mong muốn. Đây là vấn đề **ngữ nghĩa của toán tử** chứ không phải SQL injection.
+This prevents `keyword` from altering SQL structure. However, `%` and `_` act as wildcards in `LIKE`. If a user enters `%`, the pattern may match more results than intended. This is an **operator semantics** issue rather than SQL injection.
 
-Khi sản phẩm yêu cầu tìm ký tự `%` hoặc `_` theo nghĩa literal, hãy escape chúng trong **giá trị pattern** theo quy tắc của SQL dialect, rồi vẫn bind pattern:
+When the product requires matching `%` or `_` literally, escape them inside the **pattern value** according to the SQL dialect's rules, and still bind the pattern:
 
 ~~~python
 def escape_like_literal(value: str) -> str:
-    # Ví dụ dùng ! làm ký tự escape trong SQLite.
+    # Example using ! as the escape character in SQLite.
     return (
         value.replace("!", "!!")
              .replace("%", "!%")
@@ -455,15 +455,15 @@ rows = conn.execute(
 ).fetchall()
 ~~~
 
-Cần test lại chính xác dialect, collation và yêu cầu case sensitivity của ứng dụng. Hai lớp kiểm soát song song: **bind để bảo vệ cú pháp SQL** và **escape wildcard để bảo vệ ý nghĩa tìm kiếm nguyên văn**.
+Retest your application's exact dialect, collation, and case-sensitivity requirements. Two parallel controls work together: **binding to protect SQL syntax** and **escaping wildcards to protect literal search meaning**.
 
-## 11. Danh sách IN và named parameters
+## 11. IN Lists and Named Parameters
 
-Một danh sách ID là tình huống dễ khiến developer nối trực tiếp các giá trị thành `IN ('a','b',...)`. Không nên tự quote và join chuỗi người dùng.
+A list of IDs easily tempts developers to join values directly into `IN ('a','b',...)`. Do not quote and join user strings manually.
 
-### SQLAlchemy: expanding bind
+### SQLAlchemy: Expanding Binds
 
-SQLAlchemy hỗ trợ tham số mở rộng cho biểu thức `IN`:
+SQLAlchemy supports expanding parameters for `IN` expressions:
 
 ~~~python
 from sqlalchemy import (
@@ -502,11 +502,11 @@ with engine.connect() as conn:
     ).all()
 ~~~
 
-Hệ thống sẽ tạo các placeholders phù hợp và bind từng phần tử theo cơ chế của SQLAlchemy. Ví dụ dùng SQLAlchemy Core để trình bày API đúng; cú pháp hỗ trợ có thể khác nếu dự án sử dụng một ORM hoặc query builder khác.
+The system generates the appropriate placeholders and binds each element through SQLAlchemy's mechanism. The example uses SQLAlchemy Core to illustrate the proper API; supported syntax may differ if the project uses another ORM or query builder.
 
-### Spring: truyền collection cho IN
+### Spring: Passing a Collection for IN
 
-`NamedParameterJdbcTemplate` có thể mở rộng danh sách giá trị khi dùng với `IN (:statuses)` trong truy vấn phù hợp:
+`NamedParameterJdbcTemplate` can expand a list of values when used with `IN (:statuses)` in appropriate queries:
 
 ~~~java
 String sql = """
@@ -525,11 +525,11 @@ List<Long> ids = jdbc.query(
 );
 ~~~
 
-Không nên đưa vào một chuỗi dạng `"active','disabled"` và kỳ vọng driver tự xử lý nó như danh sách. Cần validate **kiểu collection, số phần tử, từng giá trị** và kiểm tra trường hợp array rỗng. Tùy driver/database, `IN ()` không hợp lệ hoặc thư viện có quy tắc riêng; hãy quyết định rõ có trả kết quả rỗng, bỏ qua điều kiện hay từ chối.
+Never pass a string like `"active','disabled"` expecting the driver to handle it as a list. Validate **collection type, element count, and each value**, and check the empty array case. Depending on driver/database, `IN ()` may be invalid or the library may have specific rules; decide explicitly whether to return an empty result, omit the condition, or reject.
 
-## 12. Query động: thay đổi cấu trúc bằng nhánh do code kiểm soát
+## 12. Dynamic Queries: Changing Structure via Code-Controlled Branches
 
-Nhiều báo cáo cho phép các bộ lọc tùy chọn. Một truy vấn an toàn vẫn có thể được xây động từ các **đoạn SQL tĩnh**, còn giá trị nằm trong mapping.
+Many reports allow optional filters. A safe query can still be built dynamically from **static SQL segments**, while values reside in the mapping.
 
 ~~~python
 from sqlalchemy import text
@@ -566,13 +566,13 @@ with engine.connect() as conn:
     rows = conn.execute(stmt, bound).mappings().all()
 ~~~
 
-Điều kiện `WHERE` được chọn từ danh sách câu SQL do code viết sẵn; tên và trạng thái từ request không xuất hiện trực tiếp trong text SQL. Nếu schema cho phép trường lạ, cần từ chối hoặc bỏ qua theo quy tắc rõ ràng ở tầng validation trước khi gọi builder.
+`WHERE` conditions are picked from a list of SQL clauses pre-written in code; names and statuses from the request never appear directly in SQL text. If the schema rejects unknown fields, reject or ignore them according to explicit rules at the validation layer before calling the builder.
 
-Đối với điều kiện phức tạp, query builder có kiểu mạnh hoặc DSL đã giới hạn sẽ dễ bảo trì hơn việc ghép chuỗi. Một API nhận cả một đoạn `whereSql` từ người dùng có mô hình quyền hạn khác và **không tự an toàn vì một số giá trị còn lại được bind**.
+For complex conditions, strongly typed query builders or restricted DSLs are easier to maintain than string joining. An API accepting an arbitrary `whereSql` snippet from users carries a different privilege model and **is not automatically safe just because some remaining values are bound**.
 
-## 13. Named parameter trong các thao tác INSERT, UPDATE, DELETE
+## 13. Named Parameters in INSERT, UPDATE, DELETE Operations
 
-Parameterization phải bao phủ cả các câu lệnh ghi dữ liệu. Ví dụ với Python sqlite3:
+Parameterization must cover write statements as well. Example with Python sqlite3:
 
 ~~~python
 conn.execute(
@@ -589,7 +589,7 @@ conn.execute(
 conn.commit()
 ~~~
 
-Với câu lệnh UPDATE:
+With an UPDATE statement:
 
 ~~~python
 conn.execute(
@@ -610,13 +610,13 @@ conn.execute(
 conn.commit()
 ~~~
 
-Bind parameter ngăn dữ liệu thành cú pháp SQL, nhưng **không kiểm tra hộ quyền**. Điều kiện tenant và author trong ví dụ là một phần của kiểm soát phạm vi tài nguyên; trong ứng dụng thực tế còn cần kiểm tra quyền nghiệp vụ, ràng buộc database và giao dịch tùy thao tác. Một câu DELETE được parameterize vẫn có thể xóa nhiều bản ghi nếu lập trình viên quên `WHERE` hoặc dùng sai quyền.
+Bind parameters stop data from becoming SQL syntax, yet **do not check permissions for you**. Tenant and author conditions in the example are part of resource-scope enforcement; real applications also require business authorization checks, database constraints, and transactions depending on the operation. A parameterized DELETE can still wipe out many records if the developer forgets `WHERE` or uses the wrong permission checks.
 
-Không lấy `author_id`, `tenant_id` hoặc trạng thái phê duyệt từ các form field ẩn rồi tin rằng vì đã bind nên chúng đáng tin cậy.
+Never take `author_id`, `tenant_id`, or approval states from hidden form fields assuming they are trustworthy just because they are bound.
 
-## 14. Named parameter và dữ liệu lưu trước: second-order SQL injection
+## 14. Named Parameters and Previously Stored Data: Second-Order SQL Injection
 
-Giả sử ứng dụng lưu tên nhãn bằng named parameters:
+Suppose an application saves label names using named parameters:
 
 ~~~python
 conn.execute(
@@ -629,18 +629,18 @@ conn.execute(
 conn.commit()
 ~~~
 
-Bản ghi có thể lưu những chuỗi hợp lệ chứa dấu nháy hoặc dấu chấm phẩy. Vào hôm sau, một job khác đọc `label` ra và sử dụng trong truy vấn mới. Nếu job nối label vào SQL, nó mở ra nguy cơ **second-order injection**, mặc dù thao tác lưu ban đầu hoàn toàn parameterized.
+Records can store valid strings containing quotes or semicolons. The next day, another job reads `label` and uses it in a new query. If the job concatenates `label` into SQL, it opens up **second-order injection**, even though the initial save operation was completely parameterized.
 
 ~~~python
 saved_label = row["label"]
 
-# Sai: dữ liệu từ DB vẫn có thể do người dùng kiểm soát.
+# Wrong: data from the DB can still be user-controlled.
 unsafe = (
     "SELECT id FROM products WHERE label = '" +
     saved_label + "'"
 )
 
-# Đúng: tham số hóa ở lần sử dụng mới.
+# Right: parameterize at the new usage point.
 rows = conn.execute(
     """
     SELECT id FROM products
@@ -650,103 +650,103 @@ rows = conn.execute(
 ).fetchall()
 ~~~
 
-**Database không tự biến mọi giá trị thành dữ liệu đáng tin để dựng lệnh SQL.** Mỗi khi một trường được đưa vào truy vấn mới, nó phải tiếp tục được truyền như giá trị hoặc chọn cú pháp từ allowlist.
+**The database does not automatically turn every stored value into trusted data for building SQL commands.** Whenever a field enters a new query, it must continue to be passed as a value or have syntax chosen from an allowlist.
 
-## 15. Canonicalization: không giải mã rồi tự nối vào SQL
+## 15. Canonicalization: Do Not Decode and Manually Concatenate into SQL
 
-Một chuỗi truy vấn URL như `name=O%27Neil` sau khi parser xử lý sẽ trở thành `O'Neil`. Nếu ứng dụng bind giá trị này, dấu nháy không làm đổi cú pháp SQL. Không nên kiểm tra chuỗi raw có dấu `'` hay không rồi sau đó giải mã và nối kết quả vào SQL.
+A URL query string such as `name=O%27Neil` becomes `O'Neil` after parser processing. If the application binds this value, the quote will not alter SQL syntax. Do not inspect the raw string for `'` and then decode and concatenate the result into SQL.
 
-Tương tự, JSON Unicode escape hoặc dữ liệu được lấy từ CSV có thể tạo ra các ký tự đặc biệt sau bước parse. Quy tắc tốt:
+Similarly, JSON Unicode escapes or CSV-extracted data can produce special characters after parsing. Good rules:
 
-1. Parse/giải mã theo **đúng giao thức** và giới hạn byte, kích thước, độ sâu.
-2. Validate kiểu, định dạng và phạm vi nghiệp vụ trên giá trị thực sự sẽ sử dụng.
-3. Chọn câu SQL hoặc fragment tĩnh từ mã nguồn; bind dữ liệu theo API của thư viện.
-4. Tránh một bước decode hoặc evaluate không được thiết kế ở phía sau validation.
+1. Parse/decode according to **the exact protocol** with byte, size, and depth limits.
+2. Validate type, format, and business range on the value that will actually be used.
+3. Choose static SQL statements or fragments from source code; bind data via the library's API.
+4. Avoid an unplanned decode or evaluation step downstream of validation.
 
-Tham số hóa và canonicalization giải quyết hai lớp khác nhau: canonicalization giúp các tầng hiểu cùng một biểu diễn; binding giữ giá trị không trở thành cú pháp của SQL parser.
+Parameterization and canonicalization solve two different layers: canonicalization ensures layers agree on the same representation; binding ensures values do not become syntax for the SQL parser.
 
-## 16. Named parameter không thay thế các lớp bảo mật khác
+## 16. Named Parameters Do Not Replace Other Security Layers
 
-| Vấn đề | Vì sao named parameter chưa đủ | Biện pháp bổ sung |
+| Issue | Why Named Parameters Alone Are Not Enough | Complementary Control |
 |---|---|---|
-| ID của tenant khác | ID đúng kiểu vẫn có thể chỉ tới dữ liệu không được phép | Authorization, lọc tenant ở backend |
-| Tên cột hoặc bảng động | Placeholder đại diện cho giá trị, không phải identifier | Allowlist, API query builder |
-| `LIKE` wildcard | Wildcard thay đổi ý nghĩa pattern | Escape `%`, `_` khi cần tìm literal |
-| Kiểu dữ liệu sai | Driver có thể chuyển kiểu, nhưng không hiểu nghiệp vụ | Schema validation, type binding |
-| Câu lệnh quá tốn tài nguyên | Query hợp lệ vẫn có thể chậm | Giới hạn array, kết quả, timeout, pagination |
-| Dữ liệu được render HTML | SQL binding không kiểm soát HTML parser | Output encoding, `textContent`, sanitizer khi phù hợp |
-| Query NoSQL | MongoDB dùng cấu trúc query khác SQL | Validate schema, chỉ tạo toán tử do server cho phép |
-| Shell command | SQL binding không chi phối shell | Executable cố định và argument array, `shell: false` |
-| LDAP/XPath | Mỗi ngữ pháp có cú pháp và API binding khác nhau | LDAP filter escaping/builder, XPath variable binding |
-| Template injection | Giá trị bị biên dịch thành template source | Template cố định, nội dung là biến dữ liệu |
-| Prompt injection | Nội dung RAG/form có thể chứa chỉ dẫn trái quyền | Tách dữ liệu khỏi chỉ dẫn, kiểm tra quyền công cụ tại backend |
+| Another tenant's ID | Properly typed ID can still point to unauthorized data | Authorization, backend tenant filtering |
+| Dynamic column or table name | Placeholders represent values, not identifiers | Allowlist, query builder API |
+| `LIKE` wildcards | Wildcards alter pattern semantics | Escape `%`, `_` when literal matching is needed |
+| Wrong data type | Driver may coerce types without understanding business rules | Schema validation, typed binding |
+| Overly expensive statements | Valid queries can still be slow | Limit arrays, results, timeouts, pagination |
+| Data rendered in HTML | SQL binding does not control HTML parsers | Output encoding, `textContent`, sanitizers where appropriate |
+| NoSQL queries | MongoDB uses a different query structure than SQL | Schema validation, construct only server-allowed operators |
+| Shell commands | SQL binding does not govern the shell | Fixed executable and argument array, `shell: false` |
+| LDAP/XPath | Each grammar has distinct syntax and binding APIs | LDAP filter escaping/builder, XPath variable binding |
+| Template injection | Values compiled into template source | Fixed templates, content passed as data variables |
+| Prompt injection | RAG/form content may carry unauthorized instructions | Separate data from instructions, enforce tool permissions on backend |
 
-Nguyên tắc chung của module là **dữ liệu không tin cậy không được thăng cấp thành cú pháp hoặc thẩm quyền**. Named parameter là cách triển khai rất hiệu quả trong SQL; các sink khác đòi hỏi cơ chế bảo vệ riêng theo ngữ cảnh.
+The overarching module principle is that **untrusted data must never be promoted to syntax or authority**. Named parameters are a very effective implementation in SQL; other sinks require context-appropriate protections.
 
-## 17. Những sai lầm thường gặp với named parameters
+## 17. Common Mistakes with Named Parameters
 
-### Sai lầm 1: tự nội suy placeholder bằng `replace`
+### Mistake 1: Manually Interpolating Placeholders via `replace`
 
 ~~~python
-# Sai: đây không phải parameter binding của driver.
+# Wrong: this is not driver parameter binding.
 sql = "SELECT id FROM users WHERE username = :username"
 sql = sql.replace(":username", request_data["username"])
 cursor.execute(sql)
 ~~~
 
-Ngoài nguy cơ injection, thay chuỗi đơn giản còn có thể xử lý sai các literal, comment, tên tham số có chung tiền tố hoặc ký tự escape. Hãy để driver/ORM quyết định binding.
+Beyond injection risk, naive string replacement can mishandle literals, comments, parameter names sharing prefixes, or escape characters. Let the driver/ORM handle binding.
 
-### Sai lầm 2: cho phép request quyết định tên tham số lẫn fragment SQL
+### Mistake 2: Letting the Request Decide Both Parameter Names and SQL Fragments
 
-Một mapping từ request có key tùy ý không nên trở thành cấu trúc `WHERE` hoặc danh sách cột tự động. Ví dụ việc nhận `{"column": "role", "operator": "=", "value": "admin"}` không an toàn chỉ vì `value` có thể được bind. Tên cột và operator cần mapping sang tập lựa chọn được server cấp quyền.
+A mapping from a request with arbitrary keys must never automatically become a `WHERE` structure or column list. For example, accepting `{"column": "role", "operator": "=", "value": "admin"}` is not safe merely because `value` can be bound. Column names and operators must map to a server-authorized set of choices.
 
-### Sai lầm 3: nghĩ rằng có một `:name` thì cả truy vấn đã an toàn
+### Mistake 3: Thinking One `:name` Makes the Whole Query Safe
 
 ~~~python
-# Sai: chỉ :tenant_id được bind, còn order_by vẫn bị chèn.
+# Wrong: only :tenant_id is bound, while order_by is still injected.
 query = (
     "SELECT id FROM users WHERE tenant_id = :tenant_id "
     "ORDER BY " + request_data["orderBy"]
 )
 ~~~
 
-Hãy lần theo **mọi phép nội suy và mọi điểm query được tạo**, không dừng ở sự xuất hiện của placeholder.
+Trace **every interpolation and every point where a query is constructed**, rather than stopping when you spot a placeholder.
 
-### Sai lầm 4: bỏ qua sự khác nhau của các thư viện
+### Mistake 4: Ignoring Library Differences
 
-Không thể sao chép cơ học SQL có `:name` từ SQLAlchemy sang `pg` của Node.js hoặc JDBC thuần và kỳ vọng API khác tự hiểu. Kiểm tra cú pháp placeholder, loại đối tượng tham số, xử lý `NULL`, collection, conversion và tên bind theo tài liệu của thư viện thật.
+You cannot mechanically copy SQL with `:name` from SQLAlchemy to Node.js `pg` or plain JDBC expecting another API to understand it automatically. Verify placeholder syntax, parameter object types, `NULL` handling, collections, conversions, and bind names against the documentation of the actual library.
 
-### Sai lầm 5: log nguyên dữ liệu bind
+### Mistake 5: Logging Raw Bound Data
 
-Ghi SQL text và các tham số chứa email, địa chỉ, token hoặc dữ liệu cá nhân vào log có thể làm lộ thông tin. Ưu tiên structured logging, thông tin kiểu tham số, số lượng tham số và correlation ID đã kiểm soát. Nếu công cụ quan sát hiển thị câu SQL sau khi ghép giá trị để debug, không thể dùng riêng chuỗi log đó để kết luận ứng dụng đã thực hiện nối chuỗi không an toàn.
+Logging SQL text alongside parameters containing emails, addresses, tokens, or personal data can leak sensitive information. Prefer structured logging, parameter type metadata, parameter counts, and controlled correlation IDs. If an observability tool renders interpolated SQL for debugging, that log string alone cannot be used to conclude the application performed unsafe string concatenation.
 
-### Sai lầm 6: tái sử dụng object chưa validate
+### Mistake 6: Reusing Unvalidated Objects
 
-`params = request.json` không tự bảo đảm mapping chỉ chứa giá trị hợp lệ hoặc đúng quyền. Hãy validate schema, dựng mapping mới, lấy tenant/user ID từ ngữ cảnh xác thực và giới hạn field cho phép. Tránh mass assignment vào entity và truy vấn phụ thuộc vào các key lạ.
+`params = request.json` does not guarantee the mapping contains only valid or authorized fields. Validate schemas, construct a fresh mapping, obtain tenant/user IDs from authenticated context, and restrict allowed fields. Avoid mass assignment into entities and queries depending on unexpected keys.
 
-## 18. Kiểm thử named parameter đúng cách
+## 18. Testing Named Parameters Properly
 
-Cần xác nhận cả **cấu trúc câu SQL**, **giá trị bind**, **kết quả truy vấn**, **phạm vi truy cập** và **hành vi khi dữ liệu đã được lưu rồi sử dụng lại**.
+You must verify **SQL statement structure**, **bound values**, **query results**, **access scope**, and **behavior when data is stored and later reused**.
 
-| Kịch bản | Giá trị hoặc cách thử | Kết quả mong đợi |
+| Scenario | Test Value or Method | Expected Result |
 |---|---|---|
-| Tên có dấu nháy đơn | `O'Neil` | Truy vấn thành công và so khớp đúng giá trị |
-| Chuỗi trông giống cú pháp SQL | `x' OR '1'='1` dưới dạng giá trị tìm kiếm | Xử lý nguyên chuỗi như dữ liệu, không thay đổi điều kiện `WHERE` |
-| Tên tham số khác nhau | `tenant_id`, `username` | Binding đúng key; không đảo nhầm giá trị |
-| Thiếu tham số | Không truyền `username` | Driver/library báo lỗi binding, không tạo query mới với giá trị tùy ý |
-| Cùng placeholder nhiều lần | `:term` trong hai điều kiện | Cả hai điều kiện nhận đúng một giá trị đã bind |
-| Sort field không hợp lệ | `sortBy` ngoài allowlist | Từ chối thay vì đưa chuỗi vào `ORDER BY` |
-| Wildcard `LIKE` | `%` hoặc `_` | Kết quả đúng chính sách tìm literal/pattern |
-| Danh sách ID | Array rỗng, quá dài, sai kiểu | Từ chối hoặc xử lý theo hợp đồng; không tự ghép chuỗi phần tử |
-| `NULL` | Giá trị `None`/null | Điều kiện SQL dùng `IS NULL` hoặc cơ chế phù hợp |
-| Dữ liệu tenant khác | ID tồn tại nhưng không thuộc tenant | Không trả dữ liệu ngoài quyền |
-| Second-order | Dữ liệu đã lưu chứa dấu nháy/ký tự SQL | Job sau vẫn bind khi truy vấn |
-| Dữ liệu sau URL parse | `O%27Neil` | Sử dụng giá trị đã parse và bind, không decode lặp |
-| ORM raw query | Truy vấn bằng API raw của ORM | Xác minh API vẫn bind giá trị và không nhận SQL fragment tùy ý |
+| Name with apostrophe | `O'Neil` | Query succeeds and matches the exact value |
+| String resembling SQL syntax | `x' OR '1'='1` as search value | Treated literally as data, does not change `WHERE` condition |
+| Different parameter names | `tenant_id`, `username` | Binds to the right keys; values are not swapped |
+| Missing parameter | Omit `username` | Driver/library raises binding error, does not build a query with arbitrary values |
+| Same placeholder multiple times | `:term` in two conditions | Both conditions receive the same bound value |
+| Invalid sort field | `sortBy` outside allowlist | Rejected instead of placing string into `ORDER BY` |
+| `LIKE` wildcards | `%` or `_` | Results match literal/pattern policy |
+| ID list | Empty array, oversized, mistyped | Rejected or handled per contract; elements are not manually joined |
+| `NULL` | `None`/null value | SQL condition uses `IS NULL` or appropriate mechanism |
+| Cross-tenant data | ID exists but belongs to another tenant | Does not return out-of-scope data |
+| Second-order | Stored data containing quotes/SQL chars | Subsequent job still binds when querying |
+| URL-parsed data | `O%27Neil` | Uses parsed value and binds it, no repeated decoding |
+| ORM raw query | Query via ORM raw API | Verify API still binds values and rejects arbitrary SQL fragments |
 
-### Ví dụ kiểm thử tích hợp an toàn bằng sqlite3
+### Safe Integration Test Example Using sqlite3
 
-Ví dụ dưới dùng database **trong bộ nhớ** để minh họa kết quả của named binding; không kết nối tới hệ thống thật:
+The example below uses an **in-memory** database to illustrate the behavior of named binding; it does not connect to live systems:
 
 ~~~python
 import sqlite3
@@ -802,30 +802,30 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Các test này cho thấy giá trị được xử lý như dữ liệu và điều kiện tenant được giữ trong truy vấn. Chúng **không tự chứng minh toàn bộ ứng dụng có authorization đúng**: trong API thật, `tenant_id` phải được lấy từ phiên đã xác thực; input từ client không được tự quyết định tenant. Cần chạy thêm kiểm thử tích hợp theo đường request, ORM/driver, quyền truy cập và luồng job.
+These tests show that values are handled as data and the tenant condition is preserved in the query. They **do not by themselves prove the entire application has proper authorization**: in a real API, `tenant_id` must come from an authenticated session; client input must never determine the tenant. Run additional integration tests covering the request path, ORM/driver, access permissions, and job flows.
 
-### Kiểm thử có ý nghĩa với query động
+### Meaningful Testing with Dynamic Queries
 
-Với danh sách nhiều filter, hãy so sánh text SQL sau khi builder tạo ra với mẫu mong đợi và kiểm tra mapping bind. Khi thêm hoặc bỏ filter, câu SQL chỉ thay đổi ở những nhánh được định nghĩa, còn giá trị `O'Neil` hoặc chuỗi bất thường phải xuất hiện **trong mapping**, không xuất hiện do nội suy trực tiếp trong SQL text.
+With multi-filter lists, compare the SQL text produced by the builder against the expected template and inspect the bind mapping. When adding or removing filters, the SQL statement should change only in defined branches, while `O'Neil` or unusual strings must appear **in the mapping**, never interpolated directly in SQL text.
 
-## 19. Checklist khi review code
+## 19. Code Review Checklist
 
-1. Mọi giá trị có nguồn gốc từ form/API, file, database, queue hoặc dịch vụ đối tác có được truyền qua binding API của driver không?
-2. Cú pháp named parameter đang dùng có đúng với **thư viện và phiên bản** của dự án không?
-3. Có hàm tự viết để `replace`, `format` hoặc nội suy tham số vào SQL text không?
-4. Có tên cột, tên bảng, toán tử, `ORDER BY`, `JOIN` hoặc SQL fragment nào được nhận trực tiếp từ client không?
-5. Tất cả dynamic identifiers có đi qua allowlist và kiểm tra quyền không?
-6. Mapping tham số có được dựng từ dữ liệu đã validate và ngữ cảnh xác thực không?
-7. Trường bị lặp tên, tham số thiếu, `NULL`, danh sách `IN` và wildcard `LIKE` có cách xử lý được xác định không?
-8. Những đường raw query trong ORM có dùng API hỗ trợ bind đúng cách không?
-9. Các câu `INSERT`, `UPDATE`, `DELETE` và background jobs có dùng parameterization như các câu `SELECT` không?
-10. Có giới hạn phạm vi tenant, quyền thao tác, kích thước input, timeout và số lượng kết quả không?
-11. Log và lỗi có tránh làm lộ bí mật, raw SQL và toàn bộ giá trị bind không?
-12. Có test dùng dữ liệu chứa dấu nháy, mã hóa khác nhau và dữ liệu được lưu trước rồi dùng lại không?
+1. Are all values originating from forms/APIs, files, databases, queues, or partner services passed through the driver's binding API?
+2. Does the named parameter syntax in use match the project's **library and version**?
+3. Are there any custom functions using `replace`, `format`, or string interpolation of parameters into SQL text?
+4. Are any column names, table names, operators, `ORDER BY`, `JOIN`, or SQL fragments accepted directly from the client?
+5. Do all dynamic identifiers pass through an allowlist and permission checks?
+6. Is the parameter mapping constructed from validated data and authenticated context?
+7. Are duplicate field names, missing parameters, `NULL`, `IN` lists, and `LIKE` wildcards explicitly handled?
+8. Do ORM raw query paths properly use binding-capable APIs?
+9. Do `INSERT`, `UPDATE`, `DELETE` statements and background jobs use parameterization just like `SELECT` statements?
+10. Are tenant scope, action permissions, input size, timeouts, and result limits enforced?
+11. Do logs and error responses avoid leaking secrets, raw SQL, and full bound values?
+12. Do tests cover inputs with quotes, alternate encodings, and data stored first then reused?
 
-## 20. Bài tập tình huống
+## 20. Case Study Exercise
 
-Một hệ thống đặt phòng cho phép nhân viên tìm đơn bằng ba trường:
+A reservation system lets staff search bookings using three fields:
 
 ~~~json
 {
@@ -840,16 +840,16 @@ Một hệ thống đặt phòng cho phép nhân viên tìm đơn bằng ba trư
 }
 ~~~
 
-API có yêu cầu chỉ trả về đơn thuộc `tenantId` của phiên đã xác thực. Hãy triển khai theo các bước:
+The API requires returning only bookings belonging to the authenticated session's `tenantId`. Implement following these steps:
 
-1. **Schema:** `search.guestName` là string tối đa 100 ký tự, `search.status` thuộc enum, `sort.field` và `sort.direction` thuộc các lựa chọn đã công bố.
-2. **Cấu trúc truy vấn:** dùng named parameters `:tenant_id`, `:guest_name` và `:status` trong các điều kiện giá trị.
-3. **ORDER BY:** dùng mapping tĩnh `newest → created_at`, `guest → guest_name`; chiều `asc/desc` ánh xạ thành `ASC/DESC`.
-4. **Quyền hạn:** lấy tenant ID từ phiên/backend, không lấy từ JSON hoặc hidden input.
-5. **Thực thi:** dùng driver/ORM hỗ trợ named binding; không tự thay giá trị vào SQL text.
-6. **Kiểm thử:** tên có dấu nháy đơn, giá trị `sort.field` ngoài danh sách, trường `status` sai kiểu, tài nguyên thuộc tenant khác, và bản ghi được lưu rồi truy vấn lại bởi job báo cáo.
+1. **Schema:** `search.guestName` is a string up to 100 characters, `search.status` belongs to an enum, `sort.field` and `sort.direction` belong to published choices.
+2. **Query structure:** use named parameters `:tenant_id`, `:guest_name`, and `:status` in value conditions.
+3. **ORDER BY:** use static mapping `newest → created_at`, `guest → guest_name`; `asc/desc` direction maps to `ASC/DESC`.
+4. **Authorization:** obtain tenant ID from session/backend, not from JSON or hidden inputs.
+5. **Execution:** use a driver/ORM supporting named binding; do not substitute values into SQL text manually.
+6. **Testing:** names with apostrophes, out-of-list `sort.field`, mistyped `status` field, resources belonging to another tenant, and records stored then queried back by a reporting job.
 
-Một truy vấn cấu trúc cố định có thể là:
+A fixed-structure query might look like:
 
 ~~~sql
 SELECT id, guest_name, status
@@ -857,26 +857,26 @@ FROM reservations
 WHERE tenant_id = :tenant_id
   AND guest_name = :guest_name
   AND status = :status
--- Mệnh đề ORDER BY được nối từ các hằng số trong allowlist của server.
+-- The ORDER BY clause is appended from constants in a server-side allowlist.
 ~~~
 
-Hãy mô tả rõ thư viện đang dùng sẽ nhận **mapping tham số** bằng API nào, và điều kiện gì khiến một trường không còn là dữ liệu bind được mà phải qua allowlist cú pháp.
+Describe clearly which API the chosen library uses to accept the **parameter mapping**, and what condition determines when a field is no longer bindable data and must go through a syntax allowlist.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Named parameter khác positional parameter ở điểm nào? Khả năng phòng SQL injection có khác về bản chất không?
-2. Vì sao `:username` được viết trong chuỗi SQL chưa đủ chứng minh ứng dụng đang bind?
-3. Trong Python `sqlite3`, cần truyền dữ liệu theo cách nào để `:username` thực sự có hiệu lực?
-4. Khi một named parameter được dùng hai lần trong cùng câu SQL, cần lưu ý gì về thư viện và mapping?
-5. Vì sao `ORDER BY :column` không phải cách chọn tên cột an toàn?
-6. Khi nào có thể dùng f-string trong quá trình tạo SQL mà vẫn kiểm soát được ranh giới cú pháp?
-7. Bind pattern cho `LIKE` có tự làm các ký tự `%` và `_` trở thành literal không?
-8. Có thể truyền một Python list vào `:ids` trong mọi thư viện để biểu diễn `IN` không? Vì sao?
-9. Với `NULL`, tại sao `column = :value` có thể không cho kết quả mong muốn?
-10. Tại sao `tenant_id` được bind vẫn cần xuất phát từ ngữ cảnh đã xác thực?
-11. Lưu tên người dùng bằng named parameters có ngăn được SQL injection trong job đọc lại sau này không?
-12. Những kiểu injection nào nằm ngoài phạm vi bảo vệ của SQL named parameters?
+1. How do named parameters differ from positional parameters? Does their ability to prevent SQL injection differ fundamentally?
+2. Why is writing `:username` in a SQL string insufficient to prove the application is binding?
+3. In Python `sqlite3`, how must data be passed so `:username` actually takes effect?
+4. When a named parameter is used twice in the same SQL statement, what must you check about the library and mapping?
+5. Why is `ORDER BY :column` not a safe way to select a column name?
+6. When can an f-string be used during SQL construction while still keeping the syntax boundary under control?
+7. Does binding a pattern for `LIKE` automatically turn `%` and `_` into literals?
+8. Can a Python list be passed into `:ids` in every library to represent `IN`? Why or why not?
+9. For `NULL`, why might `column = :value` not produce the expected results?
+10. Why must a bound `tenant_id` still originate from an authenticated context?
+11. Does saving a username using named parameters prevent SQL injection in a job that reads it back later?
+12. Which types of injection lie outside the protection scope of SQL named parameters?
 
-## Kết luận
+## Conclusion
 
-**Named parameter** là cách viết dễ đọc và dễ bảo trì của **parameterized SQL**, khi placeholder có tên được ràng buộc với giá trị qua driver/ORM/query library. Đúng API binding giúp dữ liệu từ form, API, database hoặc job không bị SQL parser diễn giải thành cú pháp. Tuy nhiên, tên bảng, tên cột, toán tử và các đoạn SQL động phải do mã nguồn đáng tin cậy lựa chọn; `LIKE`, `IN`, `NULL`, kiểu dữ liệu và quyền truy cập còn cần các quy tắc riêng. Hãy kiểm tra thư viện thực tế, dùng schema validation, bind tất cả giá trị có nguồn không tin cậy và kiểm thử cả lần lưu lẫn lần đọc sử dụng lại.
+**Named parameters** are a readable and maintainable way to write **parameterized SQL**, where named placeholders are bound to values via a driver/ORM/query library. Using the proper binding API ensures data from forms, APIs, databases, or jobs is not interpreted as syntax by the SQL parser. However, table names, column names, operators, and dynamic SQL segments must be selected by trusted source code; `LIKE`, `IN`, `NULL`, data types, and access permissions also require dedicated rules. Verify your actual library, use schema validation, bind every value from untrusted sources, and test both storage and subsequent retrieval/reuse.

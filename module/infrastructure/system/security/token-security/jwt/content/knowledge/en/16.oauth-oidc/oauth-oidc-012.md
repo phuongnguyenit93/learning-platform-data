@@ -1,104 +1,104 @@
-# Ranh giới giữa xác minh JWT và thực thi đầy đủ giao thức
+# Boundaries Between JWT Verification and Full Protocol Enforcement
 
-## 1. Vì sao xác minh JWT không đồng nghĩa với thực thi đúng OAuth/OIDC?
+## 1. Why Does Verifying a JWT Not Equal Enforcing OAuth/OIDC Properly?
 
-Một hệ thống có thể xác minh chữ ký JWT thành công nhưng vẫn triển khai sai giao thức OAuth 2.0 hoặc OpenID Connect (OIDC). Nguyên nhân là **JWT là định dạng token**, còn OAuth/OIDC là các giao thức quy định cách client yêu cầu quyền, cách authorization server xác thực và cấp token, cách client nhận phản hồi, cũng như cách resource server sử dụng token.
+A system can verify a JWT signature successfully yet still implement OAuth 2.0 or OpenID Connect (OIDC) incorrectly. The reason is that **JWT is a token format**, whereas OAuth/OIDC are protocols governing how clients request access, how authorization servers authenticate and issue tokens, how clients handle responses, and how resource servers consume tokens.
 
-Xác minh JWT thường tập trung vào một token đã được phát hành: cấu trúc, chữ ký hoặc mã hóa, khóa, issuer, audience, thời gian và claims. Thực thi OAuth/OIDC còn phải kiểm tra toàn bộ ngữ cảnh đã dẫn đến token đó:
+JWT verification typically focuses on a token that has already been issued: structure, signature or encryption, keys, issuer, audience, timing, and claims. Full OAuth/OIDC enforcement must also verify the entire context that led to that token:
 
-- Client nào gửi yêu cầu và đã được đăng ký như thế nào?
-- Người dùng đã xác thực và cấp consent theo đúng luồng chưa?
-- Redirect URI, response type, grant type và scope có hợp lệ không?
-- Authorization code có được ràng buộc với client, redirect URI và PKCE challenge không?
-- Token được cấp có đúng resource, audience, loại token và quyền đã được chấp thuận không?
-- Nếu là OIDC, ID Token có gắn với đúng phiên đăng nhập và authentication request của client không?
+- Which client sent the request and how was it registered?
+- Did the user authenticate and grant consent following the proper flow?
+- Are the redirect URI, response type, grant type, and scope valid?
+- Is the authorization code bound to the client, redirect URI, and PKCE challenge?
+- Does the issued token match the approved resource, audience, token type, and permissions?
+- If using OIDC, is the ID Token bound to the exact login session and authentication request of the client?
 
-Ví dụ, một ID Token có chữ ký hợp lệ, issuer đúng và chưa hết hạn vẫn không thể tự động được dùng làm access token để gọi API. Nó được phát hành cho client OIDC nhằm truyền đạt kết quả xác thực người dùng. API cần access token có đúng audience và profile của resource server.
+For example, an ID Token with a valid signature, correct issuer, and unexpired lifetime still cannot be automatically used as an access token to call an API. It was issued to an OIDC client to convey a user authentication result. An API requires an access token with the right audience and resource server profile.
 
-**Xác minh token trả lời token có đáng tin theo một profile hay không; thực thi giao thức trả lời toàn bộ request/response và việc sử dụng token có đúng quy tắc của OAuth/OIDC hay không.**
+**Token validation answers whether a token is trustworthy under a profile; protocol enforcement answers whether the entire request/response exchange and token usage obey OAuth/OIDC rules.**
 
-## 2. Phân biệt định dạng JWT với giao thức OAuth 2.0 và OIDC
+## 2. Distinguishing the JWT Format from OAuth 2.0 and OIDC Protocols
 
-### 2.1. JWT là định dạng biểu diễn thông tin
+### 2.1. JWT Is an Information Representation Format
 
-JWT định nghĩa cách biểu diễn một tập claims dưới dạng JSON, thường được truyền bằng Compact Serialization. JWT có thể được bảo vệ bằng:
+JWT defines how to represent a set of claims in JSON, typically transmitted via Compact Serialization. A JWT can be protected using:
 
-- JWS: cung cấp tính toàn vẹn và xác thực nguồn ký theo khóa.
-- JWE: cung cấp tính bí mật và bảo vệ nội dung theo cơ chế mã hóa.
-- Nested JWT: kết hợp nhiều lớp JWS/JWE theo cấu trúc được định nghĩa.
+- JWS: provides integrity and key-based signing origin authentication.
+- JWE: provides confidentiality and content protection via encryption.
+- Nested JWT: combines multiple JWS/JWE layers in a defined structure.
 
-JWT không tự định nghĩa cách người dùng đăng nhập, cách client xin quyền, cách authorization server xử lý consent, hay cách một API quyết định cấp quyền trên tài nguyên.
+JWT does not itself define how users log in, how clients request permissions, how authorization servers handle consent, or how an API makes resource authorization decisions.
 
-### 2.2. OAuth 2.0 là framework ủy quyền
+### 2.2. OAuth 2.0 Is an Authorization Framework
 
-OAuth 2.0 định nghĩa các vai trò và luồng ủy quyền chính:
+OAuth 2.0 defines core authorization roles and flows:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Resource Owner | Chủ thể có quyền cho phép truy cập tài nguyên; thường là người dùng |
-| Client | Ứng dụng yêu cầu quyền truy cập thay mặt resource owner hoặc chính nó |
-| Authorization Server | Xác thực/đánh giá yêu cầu và cấp authorization grant hoặc access token |
-| Resource Server | Bảo vệ tài nguyên và kiểm tra access token trước khi phục vụ yêu cầu |
+| Resource Owner | Entity capable of granting access to a resource; typically a user |
+| Client | Application requesting access on behalf of the resource owner or itself |
+| Authorization Server | Authenticates/evaluates requests and issues authorization grants or access tokens |
+| Resource Server | Protects resources and validates access tokens before serving requests |
 
-OAuth 2.0 không bắt buộc access token phải là JWT. Access token có thể là chuỗi opaque, JWT hoặc một định dạng khác theo thỏa thuận giữa authorization server và resource server. Resource server không được tự giả định mọi access token đều có thể Base64URL decode thành Claims Set.
+OAuth 2.0 does not require access tokens to be JWTs. An access token can be an opaque string, a JWT, or another format agreed upon by the authorization server and resource server. Resource servers must not assume every access token can be Base64URL-decoded into a Claims Set.
 
-### 2.3. OIDC bổ sung lớp xác thực danh tính
+### 2.3. OIDC Adds an Identity Authentication Layer
 
-OpenID Connect xây dựng trên OAuth 2.0 và bổ sung một giao thức xác thực người dùng. OIDC định nghĩa ID Token, UserInfo Endpoint, các scope/claims định danh, cách gắn kết kết quả xác thực với client và các quy tắc kiểm tra riêng.
+OpenID Connect builds on OAuth 2.0 and adds a user authentication protocol. OIDC defines the ID Token, UserInfo Endpoint, identity scopes/claims, how authentication results bind to the client, and dedicated validation rules.
 
-| Thành phần | Mục đích chính |
+| Component | Primary Purpose |
 | --- | --- |
-| OAuth access token | Cho phép client gọi resource server trong phạm vi được cấp |
-| OIDC ID Token | Truyền đạt kết quả xác thực và thông tin định danh người dùng cho client |
-| UserInfo response | Cung cấp claims về người dùng cho client có access token phù hợp |
+| OAuth access token | Enables the client to call a resource server within granted scope |
+| OIDC ID Token | Conveys authentication results and identity claims to the client |
+| UserInfo response | Provides claims about the user to a client holding an appropriate access token |
 
-OIDC ID Token là JWT theo OIDC Core. OAuth access token thì không nhất thiết là JWT. Hai loại token có mục đích, audience và quy tắc validation khác nhau.
+An OIDC ID Token is a JWT per OIDC Core. An OAuth access token is not necessarily a JWT. The two token types have distinct purposes, audiences, and validation rules.
 
-## 3. Một JWT có thể xuất hiện ở nhiều vị trí trong OAuth/OIDC
+## 3. A JWT Can Appear in Multiple Positions in OAuth/OIDC
 
-Không nên chỉ nhìn thấy một chuỗi JWT rồi suy ra nó là access token. JWT có thể được dùng ở nhiều vai trò:
+Do not assume a string is an access token merely because it looks like a JWT. JWTs can serve in multiple roles:
 
-| Vị trí | Ví dụ | Bên nhận/kiểm tra |
+| Position | Example | Recipient/Verifier |
 | --- | --- | --- |
-| OIDC ID Token | Kết quả xác thực người dùng | OIDC Client |
-| JWT Access Token | Access token theo một profile JWT | Resource Server |
-| Client Authentication | JWT client assertion tại token endpoint | Authorization Server |
-| Token Exchange | Subject token hoặc actor token theo RFC 8693 | Authorization Server |
-| Request Object | Tham số yêu cầu OIDC được ký hoặc mã hóa | OpenID Provider |
-| Logout Token | Token thông báo logout theo OIDC Back-Channel Logout | RP/client nhận thông báo |
+| OIDC ID Token | User authentication result | OIDC Client |
+| JWT Access Token | Access token following a JWT profile | Resource Server |
+| Client Authentication | JWT client assertion at the token endpoint | Authorization Server |
+| Token Exchange | Subject token or actor token per RFC 8693 | Authorization Server |
+| Request Object | Signed or encrypted OIDC request parameters | OpenID Provider |
+| Logout Token | Logout notification token per OIDC Back-Channel Logout | Receiving RP/client |
 
-Mỗi vị trí có profile và quy tắc kiểm tra riêng. Chữ ký hợp lệ của một JWT không cho phép đem token đó dùng ở vị trí khác. Ví dụ, client assertion được phát hành để xác thực client tại token endpoint không phải access token để gọi API.
+Each position has its own profile and validation rules. A valid signature on one JWT does not permit using that token in a different position. For instance, a client assertion issued to authenticate a client at the token endpoint is not an access token for calling APIs.
 
-## 4. Hai lớp validation cần được tách riêng
+## 4. Two Validation Layers That Must Be Kept Separate
 
-### 4.1. Lớp giao thức và giao dịch
+### 4.1. Protocol and Transaction Layer
 
-Lớp này kiểm tra yêu cầu/đáp ứng có tuân thủ OAuth/OIDC hay không:
+This layer checks whether requests/responses comply with OAuth/OIDC:
 
-- Client ID có hợp lệ và được phép dùng grant/response type không?
-- Redirect URI có khớp URI đã đăng ký theo quy tắc của giao thức không?
-- Scope, resource và authorization details có được phép không?
-- State, nonce và PKCE có gắn với đúng giao dịch không?
-- Authorization code có còn hiệu lực, dùng một lần và đúng client không?
-- Token endpoint có xác thực client theo phương thức đã đăng ký không?
-- Token response có đúng định dạng và chứa các trường cần thiết không?
+- Is the Client ID valid and permitted to use the grant/response type?
+- Does the Redirect URI match the registered URI per protocol rules?
+- Are scope, resource, and authorization details permitted?
+- Are `state`, `nonce`, and PKCE bound to the exact transaction?
+- Is the authorization code still valid, single-use, and bound to the right client?
+- Does the token endpoint authenticate the client per its registered method?
+- Is the token response properly formatted and containing required fields?
 
-### 4.2. Lớp token và claims
+### 4.2. Token and Claims Layer
 
-Lớp này kiểm tra token đã nhận:
+This layer validates the received token:
 
-- Định dạng, chữ ký/mã hóa và thuật toán.
-- Khóa xác minh gắn với issuer.
-- Issuer, audience, loại token và profile.
-- Thời hạn và các claims bắt buộc.
-- Kiểu dữ liệu, ngữ nghĩa và ràng buộc giữa claims.
-- Scope/entitlement cần thiết cho resource server.
+- Format, signature/encryption, and algorithm.
+- Verification key bound to the issuer.
+- Issuer, audience, token type, and profile.
+- Lifetime and mandatory claims.
+- Data types, semantics, and inter-claim constraints.
+- Scope/entitlements required by the resource server.
 
-Hai lớp liên quan nhưng không thay thế nhau. Một token có thể vượt qua token validation trong khi giao dịch cấp token đã sai. Ngược lại, một authorization flow hợp lệ không có nghĩa resource server được bỏ qua validation của access token.
+The two layers are related yet do not replace each other. A token can pass token validation while the transaction that issued it was flawed. Conversely, a valid authorization flow does not allow the resource server to skip access token validation.
 
-## 5. Authorization Code Flow: giao thức bảo vệ việc tạo token
+## 5. Authorization Code Flow: Protocol Protecting Token Issuance
 
-Authorization Code Flow là luồng phổ biến cho ứng dụng web và native app. Ở mức khái quát:
+The Authorization Code Flow is a standard flow for web and native apps. Conceptually:
 
 ~~~text
 Client
@@ -109,182 +109,182 @@ Client
   v
 Authorization Server
   |
-  | 2. Xác thực người dùng, consent và policy
+  | 2. User authentication, consent, and policy
   |
-  | 3. Redirect với authorization code + state
+  | 3. Redirect with authorization code + state
   v
 Client callback
   |
-  | 4. Kiểm tra state, gửi code + code_verifier
-  |    và client authentication nếu cần
+  | 4. Verify state, send code + code_verifier
+  |    and client authentication if required
   v
 Token Endpoint
   |
-  | 5. Xác minh code, client, redirect_uri, PKCE
-  |    và điều kiện cấp token
+  | 5. Verify code, client, redirect_uri, PKCE
+  |    and issuance conditions
   v
-Access Token (+ ID Token nếu là OIDC)
+Access Token (+ ID Token if OIDC)
 ~~~
 
-Chữ ký của JWT được cấp ở bước cuối không thể thay thế các kiểm tra ở những bước trước.
+The signature of the JWT issued in the final step cannot substitute for checks in earlier steps.
 
-### 5.1. Client và redirect URI
+### 5.1. Client and Redirect URI
 
-Authorization server phải xác định client dựa trên đăng ký và chính sách. Client ID là định danh công khai của client, không phải bằng chứng xác thực client bí mật.
+The authorization server must identify the client based on registration and policy. Client ID is a public identifier of the client, not proof of confidential client authentication.
 
-Redirect URI cần được kiểm tra theo quy tắc đăng ký của authorization server. Không dùng kiểm tra tiền tố, wildcard rộng hoặc so khớp lỏng lẻo khiến attacker điều hướng authorization response đến endpoint do họ kiểm soát. Với native app có một số ngoại lệ chuẩn hóa cho loopback redirect URI; phải áp dụng đúng quy tắc của loại client thay vì mở rộng wildcard chung.
+Redirect URIs must be validated per the authorization server's registration rules. Avoid prefix matching, broad wildcards, or loose matching that lets attackers divert authorization responses to endpoints they control. Native apps have standardized exceptions for loopback redirect URIs; enforce the rules specific to the client type rather than enabling broad wildcards globally.
 
-Client không được dùng redirect URI nhận tùy ý từ request làm đích callback mà không đối chiếu với cấu hình đăng ký.
+The client must not use an arbitrary redirect URI taken from an incoming request as a callback target without matching against registered configuration.
 
-### 5.2. State gắn kết authorization response
+### 5.2. `state` Binds the Authorization Response
 
-Client thường tạo giá trị state khó đoán, lưu gắn với giao dịch đăng nhập và gửi trong authorization request. Khi nhận callback, client phải so khớp state với giao dịch đang chờ trước khi xử lý authorization response.
+The client typically generates an unpredictable `state` value, stores it bound to the login transaction, and sends it in the authorization request. Upon receiving the callback, the client must match `state` against the pending transaction before processing the authorization response.
 
-State hỗ trợ tương quan request/response và phòng chống CSRF trong authorization flow. Không chấp nhận một state bất kỳ chỉ vì callback có chứa trường này. State cần được tạo, lưu, kiểm tra và hết hạn theo một giao dịch cụ thể.
+`state` enables request/response correlation and protects against CSRF in the authorization flow. Never accept an arbitrary `state` simply because the callback contains the field. `state` must be generated, stored, checked, and expired per specific transaction.
 
-Trong một số thiết kế, PKCE có thể cung cấp bảo vệ CSRF khi được triển khai đúng theo hướng dẫn bảo mật OAuth hiện hành. Tuy nhiên, state vẫn hữu ích cho tương quan giao dịch và các thông tin ứng dụng cần khôi phục. Vai trò của state và PKCE cần được định nghĩa rõ thay vì bỏ qua kiểm tra response correlation.
+In some designs, PKCE can provide CSRF protection when implemented according to current OAuth security guidance. Nevertheless, `state` remains useful for transaction correlation and application state restoration. The roles of `state` and PKCE must be clearly defined rather than skipping response correlation checks.
 
-### 5.3. PKCE ràng buộc authorization code với client khởi tạo
+### 5.3. PKCE Binds the Authorization Code to the Initiating Client
 
-Client tạo code_verifier ngẫu nhiên, tính code_challenge theo phương thức được hỗ trợ (thường là S256) và gửi challenge trong authorization request. Khi đổi code lấy token, client gửi verifier. Authorization server kiểm tra verifier có khớp challenge đã lưu với authorization code không.
+The client generates a random `code_verifier`, computes `code_challenge` using a supported method (typically `S256`), and sends the challenge in the authorization request. When exchanging the code for tokens, the client sends the verifier. The authorization server verifies whether the verifier matches the challenge stored with the authorization code.
 
-PKCE giảm nguy cơ kẻ tấn công chặn hoặc chèn authorization code rồi đổi code đó lấy token. Authorization server phải ràng buộc code với code challenge của đúng giao dịch và không chấp nhận verifier từ một giao dịch khác.
+PKCE mitigates the risk of an attacker intercepting or injecting an authorization code and redeeming it for tokens. The authorization server must bind the code to the exact transaction's code challenge and reject verifiers from other transactions.
 
-Không dùng plain khi có thể dùng S256. Không tái sử dụng verifier giữa các giao dịch. PKCE không phải chữ ký JWT; nó bảo vệ quá trình trao đổi authorization code.
+Do not use `plain` when `S256` can be used. Do not reuse verifiers across transactions. PKCE is not a JWT signature; it protects the authorization code exchange itself.
 
-### 5.4. Authorization code phải được ràng buộc và dùng một lần
+### 5.4. Authorization Codes Must Be Bound and Single-Use
 
-Authorization code cần:
+An authorization code must:
 
-- Có thời hạn ngắn.
-- Chỉ sử dụng một lần.
-- Được ràng buộc với client đã yêu cầu.
-- Được ràng buộc với redirect URI của giao dịch.
-- Được ràng buộc với PKCE challenge nếu PKCE được dùng/yêu cầu.
-- Không bị đổi cho client khác hoặc audience tùy ý.
+- Have a short lifetime.
+- Be used only once.
+- Be bound to the requesting client.
+- Be bound to the transaction's redirect URI.
+- Be bound to the PKCE challenge if PKCE is used/required.
+- Never be redeemable by another client or for an arbitrary audience.
 
-Nếu code đã được sử dụng, hết hạn hoặc không khớp client/redirect URI/verifier, token endpoint phải từ chối. Việc sau đó ký một access token đúng không thể sửa được lỗi đã xảy ra ở bước redeem code.
+If a code has already been used, expired, or mismatches client/redirect URI/verifier, the token endpoint must reject it. Signing a valid access token afterward cannot undo a flaw during code redemption.
 
-### 5.5. Phòng chống authorization-server mix-up
+### 5.5. Preventing Authorization-Server Mix-Up
 
-Một client có thể kết nối với nhiều authorization server. Nếu client không xác định response đến từ issuer nào, kẻ tấn công có thể tìm cách khiến client gửi authorization code hoặc token đến nhầm token endpoint. Chữ ký của token cuối cùng không bảo vệ được client khỏi việc xử lý nhầm máy chủ trong quá trình trao đổi.
+A client may integrate with multiple authorization servers. If the client does not identify which issuer produced a response, an attacker can trick the client into sending an authorization code or token to the wrong token endpoint. The final token's signature does not protect the client from talking to the wrong server during exchange.
 
-Khi hỗ trợ nhiều authorization server, client cần gắn mỗi giao dịch với issuer dự kiến và xác minh issuer trong authorization response. Có thể sử dụng tham số issuer identification trong authorization response theo RFC 9207; client phải so khớp giá trị đó với issuer đã chọn khi bắt đầu giao dịch. Một phương án khác theo hướng dẫn bảo mật là dùng redirect URI riêng biệt cho từng authorization server. Không suy ra issuer chỉ từ dữ liệu callback chưa được xác minh hoặc từ token được gửi đến sau đó.
+When supporting multiple authorization servers, the client must bind each transaction to its expected issuer and verify the issuer in the authorization response. The issuer identification parameter in the authorization response per RFC 9207 can be used; the client must match that value against the issuer selected when initiating the transaction. Another option per security guidance is using distinct redirect URIs per authorization server. Never infer the issuer solely from unverified callback data or from a token received later.
 
-## 6. Token Endpoint cũng có quy tắc riêng
+## 6. The Token Endpoint Also Has Dedicated Rules
 
-Token endpoint không chỉ là nơi tạo JWT. Nó phải xử lý đúng grant type và xác thực client theo cấu hình.
+The token endpoint is not just a JWT minting service. It must validate grant types and authenticate clients per configuration.
 
-### 6.1. Xác thực client
+### 6.1. Client Authentication
 
-Phương thức xác thực phụ thuộc loại client và đăng ký, có thể là client secret, private_key_jwt, mutual TLS hoặc phương thức khác được hỗ trợ. Public client không thể bảo vệ một client secret nhúng trong ứng dụng phân phối cho người dùng; không coi một giá trị client_id là bí mật.
+Authentication methods depend on client type and registration, such as client secret, `private_key_jwt`, mutual TLS, or other supported mechanisms. Public clients cannot protect a client secret embedded in distributed user applications; never treat a `client_id` value as a secret.
 
-Nếu dùng JWT client assertion, assertion có profile riêng. Authorization server cần kiểm tra issuer/subject gắn với client, audience của token endpoint, thời hạn ngắn, định danh assertion và cơ chế chống replay theo đặc tả. Không chấp nhận bất kỳ JWT có chữ ký hợp lệ nào làm client assertion.
+If using a JWT client assertion, the assertion has its own profile. The authorization server must verify issuer/subject bound to the client, token endpoint audience, short lifetime, assertion identifier, and replay protection per specification. Never accept any arbitrarily signed JWT as a client assertion.
 
-### 6.2. Grant type và quyền được cấp
+### 6.2. Grant Type and Granted Permissions
 
-Token endpoint phải xác minh grant hợp lệ và các điều kiện của grant:
+The token endpoint must validate the grant and its preconditions:
 
-- Authorization code có hợp lệ và chưa được dùng không?
-- Refresh token có thuộc client/session và còn được phép sử dụng không?
-- Client credentials có được cấp cho client đó không?
-- Device authorization hoặc các grant khác có hoàn tất đúng bước không?
-- Scope/resource được yêu cầu có nằm trong phạm vi được phép không?
+- Is the authorization code valid and unused?
+- Does the refresh token belong to the client/session and remain permitted?
+- Are client credentials authorized for that client?
+- Have device authorization or other grants completed properly?
+- Are requested scopes/resources within permitted bounds?
 
-Không sao chép nguyên scope client yêu cầu vào token. Authorization server phải tính tập quyền được cấp theo grant, consent và policy. Token phản ánh quyền đã cấp, không phản ánh đơn thuần điều client muốn.
+Do not blindly copy client-requested scopes into the token. The authorization server must compute granted permissions from the grant, consent, and policy. The token reflects granted permissions, not merely what the client asked for.
 
-### 6.3. Token response
+### 6.3. Token Response
 
-Client phải xử lý token response theo giao thức:
+The client must process the token response according to the protocol:
 
-- Kiểm tra HTTP status và lỗi OAuth.
-- Đọc access_token, token_type, expires_in và các trường được profile quy định.
-- Nếu OIDC, kiểm tra và xác minh ID Token theo OIDC Core.
-- Bảo vệ token trong bộ nhớ/lưu trữ và không đưa vào URL/log.
-- Không giả định access_token là JWT nếu authorization server không cam kết định dạng/profile đó.
+- Check HTTP status and OAuth errors.
+- Read `access_token`, `token_type`, `expires_in`, and profile-defined fields.
+- If OIDC, validate and verify the ID Token per OIDC Core.
+- Protect tokens in memory/storage and keep them out of URLs/logs.
+- Do not assume `access_token` is a JWT unless the authorization server commits to that format/profile.
 
-Một response HTTP thành công không có nghĩa client có thể bỏ qua kiểm tra ID Token. Tương tự, nếu response báo lỗi, client không được sử dụng token cũ hoặc dữ liệu callback chưa xác minh như thể giao dịch đã thành công.
+A successful HTTP response does not allow the client to skip ID Token checks. Likewise, if the response reports an error, the client must not fall back to old tokens or unverified callback data as if the transaction succeeded.
 
-## 7. OIDC: ID Token có quy tắc kiểm tra riêng
+## 7. OIDC: ID Tokens Have Specific Validation Rules
 
-OIDC ID Token là JWT mang các claims xác thực. Client cần xác minh nó theo OIDC Core, không chỉ gọi một hàm kiểm tra chữ ký chung.
+An OIDC ID Token is a JWT carrying authentication claims. The client must verify it per OIDC Core rather than calling a generic signature verifier.
 
-Các kiểm tra cốt lõi bao gồm:
+Core checks include:
 
-| Thành phần | Quy tắc kiểm tra |
+| Component | Validation Rule |
 | --- | --- |
-| Chữ ký | Xác minh theo thuật toán và khóa được cấu hình/metadata tin cậy của OpenID Provider |
-| iss | Phải khớp chính xác issuer đã được client tin cậy/discovery |
-| aud | Phải chứa client_id của client đang thực hiện authentication request |
-| azp | Nếu có, phải xác minh authorized party phù hợp; khi có nhiều audience, client nên kiểm tra azp theo OIDC Core |
-| exp | ID Token chưa hết hạn theo quy tắc thời gian |
-| iat | Thời điểm phát hành hợp lý theo chính sách |
-| nonce | Nếu request đã gửi nonce, ID Token phải chứa nonce tương ứng và client phải so khớp |
-| auth_time | Phải có và được kiểm tra khi request có max_age |
-| Hash claims | c_hash/at_hash được kiểm tra khi có và theo điều kiện flow/profile tương ứng |
+| Signature | Verify using the configured algorithm and trusted OpenID Provider keys/metadata |
+| `iss` | Must match the exact issuer trusted/discovered by the client |
+| `aud` | Must contain the `client_id` of the client performing the authentication request |
+| `azp` | If present, must verify appropriate authorized party; with multiple audiences, client should check `azp` per OIDC Core |
+| `exp` | ID Token has not expired per timing rules |
+| `iat` | Issued-at time is reasonable per policy |
+| `nonce` | If request sent a nonce, ID Token must contain matching nonce and client must compare |
+| `auth_time` | Must be present and checked when request includes `max_age` |
+| Hash claims | `c_hash`/`at_hash` checked when present and required by corresponding flow/profile conditions |
 
-OIDC Core quy định thêm các quy tắc tùy theo flow và cách yêu cầu. Bảng trên là các điểm quan trọng, không thay thế việc đọc đúng profile/flow đang triển khai.
+OIDC Core defines additional rules depending on the flow and request parameters. This table highlights key points and does not replace reading the exact deployed profile/flow specification.
 
-### 7.1. Issuer và discovery metadata
+### 7.1. Issuer and Discovery Metadata
 
-Client có thể dùng OpenID Provider Discovery để lấy metadata như issuer, authorization endpoint, token endpoint, UserInfo endpoint, JWKS URI và các phương thức được hỗ trợ. Metadata phải được lấy từ nguồn tin cậy và issuer trong metadata phải khớp issuer mà client dự định sử dụng.
+Clients can use OpenID Provider Discovery to retrieve metadata such as issuer, authorization endpoint, token endpoint, UserInfo endpoint, JWKS URI, and supported methods. Metadata must come from a trusted source, and `issuer` inside metadata must match the issuer the client intends to use.
 
-Không lấy discovery URL hoặc JWKS URI tùy ý từ một ID Token chưa xác minh. Không chấp nhận issuer chỉ vì token tự khai báo một URL trông hợp lệ. Discovery là cơ chế cấu hình/khám phá endpoint có kiểm soát, không phải cách tin dữ liệu do token cung cấp.
+Never extract an arbitrary discovery URL or JWKS URI from an unverified ID Token. Never trust an issuer merely because a token declares a plausible-looking URL. Discovery is a controlled endpoint configuration/discovery mechanism, not a way to trust token-supplied data.
 
-### 7.2. Audience của ID Token là client
+### 7.2. The Audience of an ID Token Is the Client
 
-Trong ID Token, aud xác định client hoặc các client mà ID Token được phát hành cho. Với access token, aud xác định resource server. Vì vậy cùng một claim aud nhưng ý nghĩa bên nhận phụ thuộc loại token và profile.
+In an ID Token, `aud` identifies the client or clients for which the ID Token was issued. In an access token, `aud` identifies the resource server. Thus, the same `aud` claim carries different recipient semantics depending on token type and profile.
 
-Nếu ID Token có audience không chứa client_id của client đang xử lý, client phải từ chối. Không dùng quy tắc audience của API để xác minh ID Token, và cũng không dùng quy tắc audience của ID Token cho access token.
+If an ID Token's audience does not contain the processing client's `client_id`, the client must reject it. Never use API audience rules to validate an ID Token, nor use ID Token audience rules for an access token.
 
-### 7.3. Nonce gắn ID Token với authentication request
+### 7.3. Nonce Binds the ID Token to the Authentication Request
 
-OIDC nonce giúp client gắn ID Token nhận được với authentication request đã gửi. Khi client gửi nonce, client phải xác minh giá trị trong ID Token khớp chính xác với nonce đã lưu cho giao dịch đó.
+OIDC `nonce` enables the client to bind a received ID Token to the authentication request it sent. When a client sends `nonce`, it must verify that the value in the ID Token exactly matches the nonce stored for that transaction.
 
-Nonce phải khó đoán, gắn với đúng phiên/giao dịch và được quản lý vòng đời. Chỉ kiểm tra chữ ký hoặc iss/aud mà bỏ nonce trong flow đã yêu cầu nonce có thể làm mất một lớp bảo vệ chống replay/response injection.
+Nonces must be unpredictable, bound to the right session/transaction, and lifecycle-managed. Checking only signature or `iss`/`aud` while skipping `nonce` in a flow requiring it forfeits a protection layer against replay/response injection.
 
-### 7.4. Không dùng ID Token làm bearer credential cho API
+### 7.4. Do Not Use ID Tokens as Bearer Credentials for APIs
 
-ID Token dành cho client OIDC để xác nhận kết quả đăng nhập và subject. Nó không mặc nhiên cấp quyền gọi resource server. API cần access token có audience phù hợp và scope/entitlement tương ứng.
+An ID Token is for the OIDC client to confirm login result and subject. It does not grant permission to call resource servers. APIs require an access token with the right audience and corresponding scope/entitlements.
 
-Nếu API chấp nhận ID Token như access token, nó có thể nhầm audience, loại token, mục đích và cách diễn giải claims. Đây là một dạng cross-JWT confusion.
+If an API accepts an ID Token as an access token, it conflates audience, token type, purpose, and claim interpretation. This is a form of cross-JWT confusion.
 
-## 8. Resource Server: xác minh access token theo hợp đồng
+## 8. Resource Server: Validating Access Tokens per Contract
 
-Resource server cần xác định access token được phát hành cho nó và được phép sử dụng theo chính sách OAuth.
+A resource server must verify that the access token was issued for it and is permitted under OAuth policy.
 
-Nếu access token là JWT theo RFC 9068, resource server phải áp dụng profile JWT access token, bao gồm loại token và các claim bắt buộc theo RFC/profile. Ví dụ, profile sử dụng typ là at+jwt, kiểm tra issuer, audience, thời gian và các claims như client_id, jti, iat, exp, cùng sub/scope theo quy tắc của profile.
+If the access token is a JWT per RFC 9068, the resource server must enforce the JWT access token profile, including token type and mandatory claims per the RFC/profile. For instance, the profile uses `typ` set to `at+jwt`, checks issuer, audience, lifetime, and claims such as `client_id`, `jti`, `iat`, `exp`, plus `sub`/`scope` per profile rules.
 
-Nếu authorization server phát hành opaque access token, resource server không được cố parse nó như JWT. Có thể dùng token introspection theo RFC 7662 hoặc cơ chế xác minh được hệ thống định nghĩa.
+If the authorization server issues opaque access tokens, the resource server must not try to parse them as JWTs. It can use token introspection per RFC 7662 or another system-defined validation mechanism.
 
-Dù token là JWT hay opaque, resource server cần:
+Whether the token is JWT or opaque, the resource server needs to:
 
-1. Xác định token type/profile được chấp nhận.
-2. Xác minh issuer/authorization server và trạng thái token theo kiến trúc.
-3. Xác minh audience/resource phù hợp.
-4. Kiểm tra thời hạn, scope và entitlement.
-5. Kiểm tra quyền trên tài nguyên cụ thể, ví dụ tenant và ownership.
-6. Áp dụng chính sách thu hồi hoặc trạng thái hiện hành khi cần.
+1. Identify accepted token types/profiles.
+2. Verify issuer/authorization server and token state per architecture.
+3. Verify matching audience/resource.
+4. Check lifetime, scope, and entitlements.
+5. Check permissions on the specific resource, such as tenant and ownership.
+6. Enforce revocation policy or current status when needed.
 
-## 9. Các tình huống JWT hợp lệ nhưng giao thức hoặc ngữ cảnh sai
+## 9. Scenarios Where the JWT Is Valid Yet Protocol or Context Is Wrong
 
-| Tình huống | Vì sao chữ ký chưa đủ? | Kiểm tra còn thiếu |
+| Scenario | Why Is Signature Not Enough? | Missing Check |
 | --- | --- | --- |
-| ID Token được gửi đến API | Token được phát hành cho OIDC client | Token type/profile và audience của resource server |
-| Access token dành cho API A được gửi đến API B | Issuer có thể đúng nhưng resource sai | aud và resource binding |
-| Client dùng redirect URI chưa đăng ký | JWT chưa liên quan đến tính hợp lệ của authorization response | Redirect URI validation |
-| Authorization response có state sai | Token sau đó có thể vẫn được ký đúng | Gắn kết response với request/phiên client |
-| Authorization code bị chặn và redeem lại | Token đầu ra có thể hợp lệ về chữ ký | Code one-time, client binding, redirect URI, PKCE |
-| PKCE verifier không khớp | Giao dịch redeem code không đúng client khởi tạo | Code challenge/verifier validation |
-| Scope client yêu cầu vượt quyền | Token có thể được ký đúng nếu issuer cấp sai | Grant, consent và authorization policy |
-| Client assertion JWT dùng sai audience | Chữ ký assertion có thể đúng | Assertion profile và token endpoint audience |
-| ID Token có nonce không khớp | Chữ ký hợp lệ nhưng không gắn với request hiện tại | Nonce validation |
-| Issuer đúng nhưng token đã hết hạn | Chữ ký không hết hiệu lực theo thời gian | exp, nbf, policy về token age |
-| UserInfo trả sub khác ID Token | Response có thể hợp lệ ở tầng HTTP | So khớp subject theo OIDC |
+| ID Token sent to an API | Token was issued for an OIDC client | Token type/profile and resource server audience |
+| Access token for API A sent to API B | Issuer may match, yet resource is wrong | `aud` and resource binding |
+| Client uses unregistered redirect URI | JWT has no bearing on authorization response validity | Redirect URI validation |
+| Authorization response has wrong `state` | Subsequent token may still be properly signed | Binding response to client request/session |
+| Authorization code intercepted and re-redeemed | Output token can have a valid signature | Single-use code, client binding, redirect URI, PKCE |
+| PKCE verifier mismatch | Code redemption is not from initiating client | Code challenge/verifier validation |
+| Client requests scope exceeding permissions | Token could be signed if issuer over-granted | Grant, consent, and authorization policy |
+| Client assertion JWT uses wrong audience | Assertion signature might be valid | Assertion profile and token endpoint audience |
+| ID Token has mismatched `nonce` | Signature valid yet unbound to current request | Nonce validation |
+| Valid issuer but expired token | Signatures do not expire automatically with time | `exp`, `nbf`, token age policy |
+| UserInfo returns different `sub` than ID Token | Response may be valid at HTTP layer | Subject matching per OIDC |
 
-## 10. Ví dụ: hai token ký đúng nhưng chỉ một token phù hợp với API
+## 10. Example: Two Properly Signed Tokens, Only One Fits the API
 
-Giả sử OpenID Provider phát hành ID Token cho client:
+Suppose an OpenID Provider issues an ID Token to a client:
 
 ~~~json
 {
@@ -297,7 +297,7 @@ Giả sử OpenID Provider phát hành ID Token cho client:
 }
 ~~~
 
-Và access token cho API đơn hàng:
+And an access token for the orders API:
 
 ~~~json
 {
@@ -310,172 +310,172 @@ Và access token cho API đơn hàng:
 }
 ~~~
 
-Giả sử cả hai đều được ký hợp lệ:
+Suppose both are validly signed:
 
 | Consumer | ID Token | Access Token |
 | --- | --- | --- |
-| OIDC Client | Có thể xác minh để hoàn tất đăng nhập nếu các kiểm tra OIDC đạt | Không thay thế ID Token trong giao thức đăng nhập |
-| API đơn hàng | Từ chối vì sai loại token/audience | Có thể chấp nhận nếu validation profile và authorization đạt |
+| OIDC Client | Can verify to complete login if OIDC checks pass | Does not replace ID Token in the login protocol |
+| Orders API | Rejects due to wrong token type/audience | Can accept if profile validation and authorization pass |
 
-API không được coi ID Token là access token chỉ vì cùng issuer và cùng subject. Client cũng không dùng access token làm bằng chứng thay cho ID Token để hoàn tất OIDC authentication.
+The API must not treat the ID Token as an access token merely because they share the same issuer and subject. Nor may the client use the access token as substitute proof for the ID Token to complete OIDC authentication.
 
-## 11. Luồng xác minh tổng thể theo từng vai trò
+## 11. End-to-End Validation Flow by Role
 
 ### 11.1. OIDC Client
 
 ~~~text
-Tạo authentication request
+Create authentication request
   |
   +--> client_id / redirect_uri / response_type
-  +--> scope có openid
-  +--> state / nonce (theo flow)
+  +--> scope includes openid
+  +--> state / nonce (per flow)
   +--> PKCE code_challenge
   |
   v
-Gửi người dùng đến Authorization Endpoint
+Send user to Authorization Endpoint
   |
   v
-Nhận callback
+Receive callback
   |
-  +--> So khớp state
-  +--> Xử lý authorization error hoặc code
-  |
-  v
-Gửi code + code_verifier đến Token Endpoint
+  +--> Match state
+  +--> Handle authorization error or code
   |
   v
-Nhận token response
-  |
-  +--> Xác minh ID Token theo OIDC Core
-  +--> Kiểm tra iss, aud, exp, iat, nonce, ...
-  +--> Lưu phiên ứng dụng an toàn
+Send code + code_verifier to Token Endpoint
   |
   v
-Đăng nhập hoàn tất
+Receive token response
+  |
+  +--> Validate ID Token per OIDC Core
+  +--> Check iss, aud, exp, iat, nonce, ...
+  +--> Store application session safely
+  |
+  v
+Login complete
 ~~~
 
 ### 11.2. Resource Server
 
 ~~~text
-Nhận API request + access token
+Receive API request + access token
   |
   v
-Xác định profile và issuer được tin cậy
+Identify accepted profile and trusted issuer
   |
   v
-Xác minh chữ ký hoặc introspection
+Verify signature or introspection
   |
   v
-Kiểm tra token type, iss, aud, exp, nbf
+Check token type, iss, aud, exp, nbf
   |
   v
-Kiểm tra claims, scope, client/subject
+Check claims, scope, client/subject
   |
   v
-Kiểm tra tenant, ownership và policy tài nguyên
+Check tenant, ownership, and resource policy
   |
   v
-Cho phép hoặc từ chối request
+Allow or deny request
 ~~~
 
-Client và resource server có trách nhiệm khác nhau. Client kiểm tra phản hồi đăng nhập và ID Token theo OIDC; resource server kiểm tra access token theo hợp đồng bảo vệ API. Không chuyển một bộ validation của bên này sang bên kia mà không xét profile.
+Client and resource server have distinct responsibilities. The client validates login responses and ID Tokens per OIDC; the resource server validates access tokens per the API protection contract. Do not transfer one party's validator directly to the other without accounting for the profile.
 
-## 12. Xử lý lỗi và phản hồi theo đúng lớp
+## 12. Handling Errors and Responses at the Right Layer
 
-Phân biệt lỗi giao thức với lỗi token và lỗi authorization giúp xử lý chính xác:
+Distinguishing protocol errors from token errors and authorization errors ensures proper handling:
 
-| Lớp lỗi | Ví dụ | Hướng xử lý |
+| Error Layer | Example | Handling Direction |
 | --- | --- | --- |
-| Authorization request | redirect_uri không hợp lệ, client không được phép dùng response type | Authorization Server từ chối request theo OAuth |
-| Authorization response | State không khớp, response không thuộc giao dịch đang chờ | Client không hoàn tất đăng nhập; kết thúc giao dịch an toàn |
-| Token endpoint | Code hết hạn/đã dùng, PKCE sai, client authentication thất bại | Trả lỗi OAuth phù hợp; không phát hành token |
-| ID Token validation | Issuer/audience/nonce/thời gian/chữ ký sai | OIDC Client từ chối kết quả authentication |
-| Access token validation | Chữ ký, issuer, audience, profile hoặc thời gian sai | Resource Server từ chối token |
-| Authorization | Token hợp lệ nhưng thiếu scope hoặc không có quyền trên tài nguyên | Từ chối thao tác theo chính sách |
-| Dependency failure | Introspection hoặc policy service không khả dụng | Xử lý theo fail-closed/fallback đã được phê duyệt |
+| Authorization request | Invalid `redirect_uri`, client not allowed to use response type | Authorization Server rejects request per OAuth |
+| Authorization response | `state` mismatch, response does not match pending transaction | Client does not complete login; terminates transaction safely |
+| Token endpoint | Expired/used code, bad PKCE, client authentication failure | Return standard OAuth error; do not issue token |
+| ID Token validation | Wrong issuer/audience/nonce/timing/signature | OIDC Client rejects authentication result |
+| Access token validation | Wrong signature, issuer, audience, profile, or timing | Resource Server rejects token |
+| Authorization | Valid token, but missing scope or no permission on resource | Deny operation per policy |
+| Dependency failure | Introspection or policy service unavailable | Handle per approved fail-closed/fallback behavior |
 
-Không trả cùng một lỗi cho mọi tình huống nếu giao thức yêu cầu phân biệt. Ví dụ OAuth token endpoint có các error code chuẩn; resource server dùng quy tắc Bearer Token trong RFC 6750; OIDC client xử lý authentication failure theo giao thức và chính sách ứng dụng.
+Do not return identical errors for every case when the protocol requires differentiation. For instance, the OAuth token endpoint has standard error codes; resource servers follow Bearer Token rules in RFC 6750; OIDC clients handle authentication failures per protocol and application policy.
 
-## 13. Những lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ xác minh chữ ký ID Token | Bỏ sót issuer, audience, nonce và ràng buộc authentication request | Áp dụng đầy đủ OIDC ID Token Validation |
-| Dùng ID Token gọi API | Nhầm mục đích và audience | API chỉ nhận access token theo profile |
-| Giả định access token luôn là JWT | Từ chối opaque token hợp lệ hoặc parse sai | Theo hợp đồng token; introspection khi cần |
-| Không xác minh redirect URI | Authorization code có thể bị chuyển hướng | Đăng ký và so khớp redirect URI chặt chẽ |
-| Không kiểm tra state | Có thể xử lý response không thuộc giao dịch hiện tại | Gắn state với phiên và request đang chờ |
-| Bỏ PKCE hoặc không kiểm tra verifier | Authorization code bị chặn/chèn có thể bị redeem | Dùng PKCE S256 và xác minh tại token endpoint |
-| Không ràng buộc code với client | Code có thể bị dùng ở client khác | Kiểm tra client binding và one-time use |
-| Chấp nhận mọi scope client yêu cầu | Cấp quyền vượt consent/policy | Tính granted scope tại authorization server |
-| Tin issuer/JWKS URL do token cung cấp | Có thể xác minh bằng khóa do attacker kiểm soát | Dùng issuer và metadata đã cấu hình tin cậy |
-| Bỏ qua token type | Cross-JWT confusion | Phân biệt access token, ID Token, assertion và token chuyên biệt |
-| Dùng chung validation cho client và resource server | Bỏ sót các điều kiện riêng của từng vai trò | Áp dụng profile tương ứng cho từng consumer |
-| Không kiểm tra UserInfo subject | Ghép nhầm thông tin người dùng | So khớp subject với ID Token đã xác minh |
+| Verifying only ID Token signature | Misses issuer, audience, nonce, and authentication request bindings | Apply full OIDC ID Token Validation |
+| Using ID Token to call APIs | Wrong purpose and audience | API accepts only profile-compliant access tokens |
+| Assuming access tokens are always JWTs | Rejects valid opaque tokens or mis-parses them | Follow token contract; use introspection when needed |
+| Not validating redirect URI | Authorization codes can be redirected | Strictly register and match redirect URIs |
+| Not checking `state` | Can process responses outside current transaction | Bind `state` to pending session and request |
+| Omitting PKCE or skipping verifier check | Intercepted/injected authorization codes can be redeemed | Use PKCE `S256` and validate at token endpoint |
+| Not binding code to client | Code can be redeemed by another client | Enforce client binding and single-use |
+| Accepting any scope requested by client | Grants permissions beyond consent/policy | Compute granted scope at authorization server |
+| Trusting token-supplied issuer/JWKS URLs | Verification could use attacker-controlled keys | Use configured, trusted issuers and metadata |
+| Ignoring token type | Cross-JWT confusion | Separate access tokens, ID Tokens, assertions, and specialized tokens |
+| Sharing one validator between client and resource server | Omits role-specific conditions | Apply the corresponding profile for each consumer |
+| Not verifying UserInfo subject | Merges wrong user's information | Match `sub` against verified ID Token |
 
-## 14. Checklist kiểm tra ranh giới giao thức và JWT
+## 14. Checklist for Checking Protocol and JWT Boundaries
 
 ### Authorization Server
 
-- Client đã đăng ký và grant/response type được phép.
-- Redirect URI được kiểm tra đúng quy tắc.
-- Người dùng, client, consent và policy được xác minh.
-- PKCE challenge được lưu và kiểm tra khi redeem code.
-- Authorization code ngắn hạn, dùng một lần và ràng buộc với client/redirect URI.
-- Scope/resource được yêu cầu được chuyển thành quyền thực sự được cấp.
-- Token được tạo theo đúng profile và audience.
-- Khóa ký, thuật toán và metadata được quản lý an toàn.
+- Client is registered and grant/response types are permitted.
+- Redirect URI is validated per rules.
+- User, client, consent, and policy are verified.
+- PKCE challenge is stored and verified during code redemption.
+- Authorization codes are short-lived, single-use, and bound to client/redirect URI.
+- Requested scope/resource is resolved into actual granted permissions.
+- Tokens are generated with the proper profile and audience.
+- Signing keys, algorithms, and metadata are managed securely.
 
 ### OIDC Client
 
-- Sử dụng đúng issuer và discovery metadata tin cậy.
-- Tạo và kiểm tra state theo từng giao dịch.
-- Dùng PKCE phù hợp với client/flow.
-- Xác minh chữ ký ID Token và toàn bộ điều kiện OIDC Core.
-- Kiểm tra issuer, audience, authorized party khi áp dụng, thời gian, nonce và auth_time khi được yêu cầu.
-- Không dùng ID Token làm access token.
-- Nếu gọi UserInfo, kiểm tra subject khớp với subject đã xác minh trong ID Token.
+- Uses trusted issuers and discovery metadata.
+- Generates and validates `state` per transaction.
+- Uses PKCE appropriate to client/flow.
+- Verifies ID Token signature and all OIDC Core conditions.
+- Checks issuer, audience, authorized party when applicable, timing, `nonce`, and `auth_time` when required.
+- Does not use ID Tokens as access tokens.
+- If calling UserInfo, verifies `sub` matches the `sub` verified in the ID Token.
 
 ### Resource Server
 
-- Xác định access token profile được chấp nhận.
-- Không giả định access token luôn là JWT.
-- Kiểm tra issuer, audience, token type, thời hạn và schema.
-- Dùng introspection hoặc trạng thái tập trung nếu kiến trúc yêu cầu.
-- Kiểm tra scope/entitlement và quyền trên tài nguyên.
-- Không chấp nhận ID Token, client assertion hoặc token của API khác làm access token.
+- Defines accepted access token profiles.
+- Does not assume access tokens are always JWTs.
+- Validates issuer, audience, token type, lifetime, and schema.
+- Uses introspection or central state if required by architecture.
+- Checks scope/entitlements and resource-level permissions.
+- Never accepts ID Tokens, client assertions, or tokens from other APIs as access tokens.
 
-## 15. Tình huống tự kiểm tra
+## 15. Self-Check Scenario
 
-Một ứng dụng web dùng OIDC Authorization Code Flow. Client nhận một ID Token có chữ ký hợp lệ, issuer đúng và exp còn hạn. Tuy nhiên, ID Token có audience là mobile-client-456, trong khi client hiện tại có client_id là web-client-123. Token cũng không chứa nonce đã gửi trong authorization request.
+A web application uses the OIDC Authorization Code Flow. The client receives an ID Token with a valid signature, correct issuer, and unexpired `exp`. However, the ID Token has audience `mobile-client-456`, whereas the current client has `client_id` `web-client-123`. The token also lacks the `nonce` sent in the authorization request.
 
-**Câu hỏi 1:** Client có được coi đăng nhập thành công chỉ vì chữ ký hợp lệ không?
+**Question 1:** Can the client consider login successful solely because the signature is valid?
 
-**Trả lời:** Không. Audience không chứa client hiện tại, nên ID Token không được phát hành cho client này. Nonce cũng không khớp với authentication request. Client phải từ chối ID Token và không tạo phiên đăng nhập từ nó.
+**Answer:** No. The audience does not include the current client, so the ID Token was not issued for this client. The nonce also does not match the authentication request. The client must reject the ID Token and not create a login session from it.
 
-**Câu hỏi 2:** Nếu client gửi ID Token đó đến API đơn hàng, API có thể xác minh chữ ký rồi chấp nhận không?
+**Question 2:** If the client sends that ID Token to the orders API, can the API verify the signature and accept it?
 
-**Trả lời:** Không. API cần access token được phát hành cho audience của API và có scope/entitlement phù hợp. ID Token dành cho client OIDC.
+**Answer:** No. The API needs an access token issued for the API's audience with appropriate scope/entitlements. An ID Token is intended for the OIDC client.
 
-**Câu hỏi 3:** Nếu access token là chuỗi opaque, resource server có thể từ chối vì không parse được JWT không?
+**Question 3:** If the access token is an opaque string, can the resource server reject it because it cannot parse a JWT?
 
-**Trả lời:** Không nếu hợp đồng cho phép opaque access token. Resource server cần dùng cơ chế validation được thiết kế, chẳng hạn introspection, thay vì giả định mọi access token đều là JWT.
+**Answer:** Not if the contract permits opaque access tokens. The resource server must use the designed validation mechanism, such as introspection, instead of assuming every access token is a JWT.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-JWT là định dạng token; OAuth 2.0 là framework ủy quyền; OIDC bổ sung giao thức xác thực danh tính. Mỗi vai trò và mỗi loại token có ranh giới kiểm tra riêng. Xác minh chữ ký chỉ là một phần của validation token, còn thực thi đúng giao thức đòi hỏi kiểm tra request, response, client, redirect URI, state, PKCE, grant, consent, scope, resource và các ràng buộc flow.
+JWT is a token format; OAuth 2.0 is an authorization framework; OIDC adds a user identity authentication protocol. Each role and each token type has its own validation boundaries. Signature verification is only one part of token validation, while proper protocol enforcement requires checking requests, responses, clients, redirect URIs, `state`, PKCE, grants, consent, scopes, resources, and flow constraints.
 
-OIDC Client phải xác minh ID Token theo OIDC Core; Resource Server phải xác minh access token theo profile dành cho API. Không tráo đổi hai loại token. **Một token chỉ được sử dụng khi vừa hợp lệ theo profile của nó, vừa xuất hiện trong đúng giao dịch, đúng vai trò và đúng ngữ cảnh mà giao thức cho phép.**
+OIDC Clients must validate ID Tokens per OIDC Core; Resource Servers must validate access tokens per the API profile. Never swap the two token types. **A token may only be used when it is both valid under its own profile and appears in the exact transaction, role, and context permitted by the protocol.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò, authorization endpoint, token endpoint và grant.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng access token bearer tại resource server.
-- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): code verifier và code challenge.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): discovery metadata của authorization server.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): resource server tra cứu trạng thái token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): trao đổi token và subject/actor context.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token JWT.
-- [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): nhận diện issuer trong authorization response và phòng ngừa mix-up.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth hiện hành.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): authentication request, ID Token và quy tắc xác minh OIDC.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, authorization endpoint, token endpoint, and grants.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer access token usage at resource servers.
+- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): code verifier and code challenge.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): authorization server discovery metadata.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): resource server token status lookup.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): token exchange and subject/actor context.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): issuer identification in authorization responses and mix-up prevention.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth security recommendations.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): authentication requests, ID Tokens, and OIDC validation rules.

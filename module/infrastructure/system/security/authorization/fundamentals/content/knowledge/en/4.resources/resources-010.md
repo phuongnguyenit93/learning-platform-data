@@ -1,92 +1,92 @@
-# Derived resource: tài nguyên dẫn xuất và cách kiểm soát quyền truy cập
+# Derived resources and access control
 
-Trong hệ thống thực tế, dữ liệu người dùng đọc thường không phải bản ghi gốc. Một tài liệu được tạo thành bản xem trước PDF; nhiều hóa đơn được xuất thành một file CSV; dữ liệu đơn hàng được tổng hợp thành biểu đồ; một bản ghi được lập chỉ mục tìm kiếm. Những sản phẩm tạo ra từ một hoặc nhiều tài nguyên nguồn như vậy có thể được xem là **derived resource** (tài nguyên dẫn xuất).
+In real-world systems, the data users read is often not the original record. A document is rendered into a PDF preview; multiple invoices are exported into a CSV file; order data is aggregated into a chart; a record is indexed for search. Outputs generated from one or more source resources like these can be considered **derived resources**.
 
-Vấn đề bảo mật là: **một người không được quyền xem dữ liệu gốc cũng không nên lấy được dữ liệu đó chỉ bằng cách truy cập bản dẫn xuất**. Nếu API kiểm tra quyền khi mở tài liệu nhưng bỏ qua quyền khi tải bản preview hoặc file export, toàn bộ cơ chế phân quyền có thể bị vượt qua.
+The security issue is: **someone who is not authorized to view the source data should not be able to obtain that data simply by accessing the derived copy**. If an API checks permissions when opening a document yet skips checks when downloading a preview or export file, the entire authorization mechanism can be bypassed.
 
-Bài học **Derived resource** thuộc chương **Resource (bổ sung 2)** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung kết nối mô hình **subject – action – resource – context** với RBAC, ABAC, quyền theo đối tượng và tenant, chính sách tại server, vòng đời dữ liệu, kiểm toán và kiểm thử các lỗ hổng truy cập.
+The **Derived resource** lesson belongs to the **Resource (Supplement 2)** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It connects the **subject – action – resource – context** model with RBAC, ABAC, object- and tenant-level permissions, server-side policies, data lifecycles, auditing, and testing for access vulnerabilities.
 
-> **Phạm vi thuật ngữ:** “Derived resource” ở đây là cách gọi trong thiết kế bảo mật ứng dụng cho một tài nguyên được tạo hoặc tính toán từ tài nguyên khác; không phải tên một loại đối tượng chuẩn hóa chung cho mọi framework. Chính sách áp dụng phụ thuộc sản phẩm, mức nhạy cảm của dữ liệu và loại phép biến đổi.
+> **Terminology scope:** “Derived resource” here is an application-security design term for a resource generated or computed from other resources; it is not a standardized object type common to all frameworks. Applicable policies depend on the product, data sensitivity, and transformation type.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện tài nguyên gốc và tài nguyên dẫn xuất trong API, storage, cache, tìm kiếm và báo cáo.
-2. Phân tích nguồn dữ liệu, owner, tenant, hành động và ngữ cảnh để xác định quyền truy cập trên kết quả dẫn xuất.
-3. Phân biệt **kế thừa phạm vi truy cập**, **kiểm tra tất cả nguồn**, **lọc theo người xem** và **công bố có chủ đích**.
-4. Thiết kế việc thực thi quyền ở server cho preview/export, kể cả khi chính sách hoặc dữ liệu nguồn thay đổi.
-5. Viết các ca kiểm thử chống IDOR/BOLA, rò rỉ qua URL tải xuống, cache, tìm kiếm và tổng hợp nhiều tenant.
+1. Identify source resources and derived resources across APIs, storage, caches, search, and reporting.
+2. Analyze data sources, owners, tenants, actions, and context to determine access rights on derived outputs.
+3. Distinguish **access scope inheritance**, **all-source checks**, **viewer-based filtering**, and **intentional publication**.
+4. Design server-side permission enforcement for previews/exports, including when policies or source data change.
+5. Write test cases guarding against IDOR/BOLA, leakage via download URLs, caching, search, and multi-tenant aggregation.
 
-## 2. Tài nguyên dẫn xuất là gì?
+## 2. What is a derived resource?
 
-**Resource** là đối tượng mà ứng dụng muốn bảo vệ: file, bản ghi, hóa đơn, hợp đồng, tập dữ liệu, kết quả truy vấn hoặc API response. **Derived resource** được tạo ra từ một hoặc nhiều tài nguyên khác thông qua biến đổi, trích xuất, biểu diễn lại, lọc, tổng hợp hoặc tính toán.
+A **resource** is an object the application wants to protect: a file, record, invoice, contract, dataset, query result, or API response. A **derived resource** is created from one or more other resources through transformation, extraction, re-representation, filtering, aggregation, or computation.
 
-| Tài nguyên nguồn | Phép biến đổi | Tài nguyên dẫn xuất |
+| Source resource | Transformation | Derived resource |
 | --- | --- | --- |
-| Tài liệu DOCX | Render | PDF preview, hình thumbnail |
-| Hóa đơn trong cơ sở dữ liệu | Kết xuất nhiều bản ghi | File CSV/XLSX export |
-| Hồ sơ khách hàng | Đánh chỉ mục | Search index, snippet kết quả |
-| Nhiều đơn hàng | Tổng hợp | Dashboard doanh thu, biểu đồ |
-| Video nội bộ | Chuyển mã | Các bản video chất lượng khác nhau |
-| Nhiều báo cáo | Tạo tài liệu | Báo cáo tổng hợp tự động |
-| Bản ghi được bảo vệ | Tạo biểu diễn tạm | Cache response hoặc file tải xuống trong object storage |
+| DOCX document | Render | PDF preview, thumbnail image |
+| Invoices in database | Export multiple records | CSV/XLSX export file |
+| Customer profiles | Index | Search index, result snippets |
+| Multiple orders | Aggregate | Revenue dashboard, charts |
+| Internal video | Transcode | Different video quality renditions |
+| Multiple reports | Document generation | Automated summary report |
+| Protected record | Temporary representation | Response cache or download file in object storage |
 
-Một derived resource có thể **được lưu lâu dài** (ví dụ PDF trong object storage), **được cache** hoặc **chỉ tồn tại trong thời gian xử lý request** (ví dụ JSON trả về từ một truy vấn tổng hợp). Việc không lưu xuống database **không làm mất yêu cầu phân quyền**: thông tin vẫn có thể bị lộ qua response, log, URL, cache hoặc mạng.
+A derived resource may be **stored long-term** (such as a PDF in object storage), **cached**, or **exist only for the duration of a request** (such as JSON returned by an aggregation query). Not persisting it to a database **does not remove the authorization requirement**: information can still leak via responses, logs, URLs, caches, or networks.
 
-### 2.1. Quan hệ nguồn và tài nguyên dẫn xuất
+### 2.1. Source and derived resource relationships
 
 ```mermaid
 flowchart LR
-    A[Hóa đơn A - tenant T1] --> E[Export CSV]
-    B[Hóa đơn B - tenant T1] --> E
-    C[Hợp đồng C - tenant T1] --> P[PDF preview]
-    C --> I[Search index và snippet]
-    E --> D[File tải xuống]
+    A[Invoice A - tenant T1] --> E[CSV Export]
+    B[Invoice B - tenant T1] --> E
+    C[Contract C - tenant T1] --> P[PDF preview]
+    C --> I[Search index and snippet]
+    E --> D[Download file]
     P --> S[Object storage / CDN]
-    I --> Q[API tìm kiếm]
+    I --> Q[Search API]
 ```
 
-Mũi tên thể hiện **dòng dữ liệu**. Mỗi đường đến người dùng cuối — API tải xuống, URL file, CDN, endpoint tìm kiếm — đều là đường truy cập cần chính sách tương ứng. Kiểm tra quyền ở thao tác tạo tài nguyên dẫn xuất chưa đủ nếu tài nguyên đó có thể được tải lại sau này bằng một đường riêng.
+Arrows represent **data flow**. Every path reaching an end user—download APIs, file URLs, CDNs, search endpoints—is an access path requiring corresponding policies. Checking permissions when creating a derived resource is insufficient if that resource can be downloaded later through a separate path.
 
-### 2.2. Một tài nguyên dẫn xuất có thể nhạy cảm ngang hoặc hơn nguồn
+### 2.2. A derived resource can be as sensitive as, or more sensitive than, its source
 
-- Bản preview có thể giữ toàn bộ nội dung của tài liệu gốc, kể cả trang bị ẩn trên giao diện.
-- File CSV có thể gom nhiều bản ghi riêng lẻ thành một tập dữ liệu có giá trị cao hơn.
-- Metadata như tên file, nhãn, tên khách hàng, số lượng kết quả và snippet cũng có thể tiết lộ dữ liệu hạn chế.
-- Thống kê tổng hợp có thể cho phép suy luận thông tin về một cá nhân nếu tập dữ liệu quá nhỏ hoặc có thể truy vấn lặp theo nhiều bộ lọc.
+- A preview may retain the full content of the source document, including pages hidden in the UI.
+- A CSV file may combine many individual records into a higher-value dataset.
+- Metadata such as file names, labels, customer names, result counts, and snippets can also disclose restricted data.
+- Aggregated statistics can allow inferring information about an individual if the dataset is too small or can be queried repeatedly across multiple filters.
 
-Vì vậy, **không được mặc định rằng “dữ liệu đã qua xử lý” là dữ liệu công khai**.
+Therefore, **never assume that “processed data” is public data**.
 
-## 3. Quyết định authorization cho derived resource
+## 3. Authorization decisions for derived resources
 
-Mô hình cơ bản vẫn là:
+The core model remains:
 
 ```text
 authorize(subject, action, resource, context, policy) → ALLOW | DENY
 ```
 
-Điểm khác biệt là `resource` lúc này có thể mang **quan hệ phụ thuộc vào tài nguyên nguồn**. Server cần biết đối tượng dẫn xuất được tạo từ đâu và chính sách truy cập áp dụng với mối quan hệ đó.
+The difference is that `resource` may now carry **dependency relationships on source resources**. The server needs to know where the derived object came from and which access policy applies to that relationship.
 
-Giả sử An thuộc tenant `T1`, có role `analyst` và permission `report:read`. An yêu cầu tải file báo cáo `R-12`, được tạo từ ba hóa đơn `I-1`, `I-2`, `I-3`.
+Suppose An belongs to tenant `T1`, has role `analyst`, and holds permission `report:read`. An requests to download report file `R-12`, generated from three invoices `I-1`, `I-2`, `I-3`.
 
-| Thành phần | Thông tin phải xét |
+| Component | Information to evaluate |
 | --- | --- |
-| **Subject** | An được xác thực; role/permission hiện hành trong `T1` |
-| **Action** | `report:download` (có thể khác `report:read` hoặc `report:create`) |
-| **Resource** | `R-12`, tenant sở hữu, kiểu file, nguồn `I-1..I-3`, trạng thái tạo file |
-| **Context / Environment** | Phiên còn hợp lệ, yêu cầu từ kênh được phép, thời điểm và trạng thái chia sẻ |
-| **Policy** | Điều kiện nào cho phép tải `R-12`? Có cần quyền đọc tất cả hóa đơn nguồn không? |
+| **Subject** | An is authenticated; current role/permissions in `T1` |
+| **Action** | `report:download` (may differ from `report:read` or `report:create`) |
+| **Resource** | `R-12`, owning tenant, file type, sources `I-1..I-3`, file generation state |
+| **Context / Environment** | Session still valid, request from allowed channel, timestamp, and sharing state |
+| **Policy** | What conditions allow downloading `R-12`? Is read access to all source invoices required? |
 
-**Có `report:read` không mặc nhiên có `report:download`**, và có quyền tải một báo cáo không mặc nhiên có quyền tải mọi báo cáo khác. Quyền còn phụ thuộc nguồn dữ liệu, tenant, chủ sở hữu, chính sách và mức độ nhạy cảm.
+**Having `report:read` does not implicitly grant `report:download`**, and permission to download one report does not implicitly grant permission to download every other report. Rights also depend on data sources, tenant, owner, policy, and sensitivity level.
 
-## 4. Bốn mô hình kiểm soát truy cập thường gặp
+## 4. Four common access control models
 
-Không có một công thức duy nhất cho mọi derived resource. Cần chọn và ghi rõ **quy tắc kế thừa/quy tắc công bố** tùy cách tài nguyên được tạo ra và sử dụng.
+There is no single formula for all derived resources. Choose and document **inheritance/publication rules** depending on how the resource is created and used.
 
-### 4.1. Kế thừa quyền từ một nguồn
+### 4.1. Single-source permission inheritance
 
-Với bản PDF preview, thumbnail hay bản video chuyển mã từ **một** tài liệu nguồn, quy tắc thông thường là: muốn đọc bản dẫn xuất, người dùng phải có quyền đọc tài liệu nguồn; nếu thao tác là tải file hoặc chia sẻ, có thể cần thêm permission riêng.
+For a PDF preview, thumbnail, or transcoded video from **a single** source document, the usual rule is: to read the derived copy, the user must be authorized to read the source document; if the operation is downloading or sharing, a separate permission may also be required.
 
 ```text
 ALLOW preview:read IF
@@ -94,11 +94,11 @@ ALLOW preview:read IF
     AND subject.canPerform(preview:read)
 ```
 
-Ví dụ `DOC-42` thuộc tenant `T1` và chỉ chủ sở hữu được đọc. Bản preview `PREVIEW-42` cũng chỉ được phục vụ cho những chủ thể có quyền đọc `DOC-42`, dù file preview nằm ở đường dẫn storage dễ đoán.
+For example, `DOC-42` belongs to tenant `T1` and only its owner may read it. Preview `PREVIEW-42` may likewise be served only to subjects permitted to read `DOC-42`, even if the preview file sits at a predictable storage path.
 
-### 4.2. Dẫn xuất từ nhiều nguồn: chính sách tất cả nguồn
+### 4.2. Multi-source derivation: all-sources policy
 
-Nếu file export chứa **nguyên vẹn** nhiều đối tượng, một chính sách an toàn là chỉ cho tải khi chủ thể được đọc **tất cả nguồn** (quy tắc giao, *intersection*), ngoài permission tải/xuất file:
+If an export file contains **complete** data from multiple objects, a safe policy is permitting download only when the subject can read **all sources** (*intersection* rule), in addition to the file download/export permission:
 
 ```text
 ALLOW export:download IF
@@ -106,51 +106,51 @@ ALLOW export:download IF
     AND every(source in export.sources, canRead(subject, source))
 ```
 
-Nếu trong năm hóa đơn có một hóa đơn không được xem, **không thể chỉ vì xem được bốn hóa đơn còn lại mà cho tải file chứa cả năm**. Quy tắc “chỉ cần đọc được ít nhất một nguồn” (*union*) thường gây rò rỉ trong trường hợp export giữ đầy đủ nội dung.
+If out of five invoices one is unreadable, **you cannot allow downloading a file containing all five merely because four are readable**. An “authorized if at least one source is readable” (*union*) rule typically causes leaks when exports retain full contents.
 
-Đây là **một chính sách minh họa** dành cho artifact chứa toàn bộ dữ liệu đầu vào. Có hệ thống tạo một bản dẫn xuất đã **lọc các phần không được phép** trước khi trả kết quả; khi đó phải có chính sách và cách xây dựng đầu ra phù hợp như mục tiếp theo.
+This is an **illustrative policy** for artifacts containing full input data. Some systems construct a derived output that **filters out unauthorized parts** before returning results; in that case, an appropriate policy and output-construction approach as in the next section is required.
 
-### 4.3. Derived resource được lọc theo chủ thể
+### 4.3. Viewer-filtered derived resources
 
-Kết quả tìm kiếm hoặc danh sách có thể được dựng **riêng cho người yêu cầu**: chỉ lấy bản ghi được phép rồi mới tạo snippet, tổng số và biểu diễn trả về.
+Search results or lists can be built **specifically for the requester**: select only permitted records first, then generate snippets, totals, and returned representations.
 
 ```text
-Các tài liệu tồn tại: A, B, C, D
-An được đọc:            A, C
-Kết quả cho An:         dữ liệu/snippet của A, C
+Existing documents:  A, B, C, D
+An can read:         A, C
+Results for An:      data/snippets of A, C
 ```
 
-Ở mô hình này, điều kiện là **mọi phần thực sự xuất hiện trong response phải được phép**; không cần An có quyền đọc cả B và D vì chúng không xuất hiện. Tuy nhiên, cần kiểm soát cả `totalCount`, facet, autocomplete, highlight và nội dung snippet, nếu không metadata vẫn có thể tiết lộ đối tượng bị cấm.
+In this model, the condition is that **every part actually appearing in the response must be permitted**; An does not need read access to B and D because they do not appear. However, `totalCount`, facets, autocomplete, highlights, and snippet contents must also be controlled, otherwise metadata can still disclose forbidden objects.
 
-Tránh cache response theo mỗi query chung cho mọi người dùng khi kết quả phụ thuộc vào quyền; cache key và chính sách tái sử dụng phải xét đủ tenant, chủ thể/nhóm quyền, phiên bản policy và mức độ nhạy cảm.
+Avoid caching responses per generic query across all users when results depend on permissions; cache keys and reuse policies must properly factor in tenant, subject/permission group, policy version, and sensitivity level.
 
-### 4.4. Dữ liệu được công bố có chủ đích
+### 4.4. Intentionally published data
 
-Đôi khi doanh nghiệp muốn công bố một báo cáo đã tổng hợp, biên tập hoặc khử nhận dạng với phạm vi rộng hơn tài nguyên nguồn. Đây là **quyết định công bố/declassification riêng**, cần chính sách, người chịu trách nhiệm, quy trình duyệt và kiểm tra nguy cơ suy luận; không phải thuộc tính tự phát của mọi phép tổng hợp.
+Sometimes an enterprise wants to publish an aggregated, redacted, or de-identified report to a broader audience than the source resources. This is a **separate publication/declassification decision**, requiring a policy, accountable owner, approval workflow, and inference-risk checks; it is not an automatic property of every aggregation.
 
-Ví dụ một báo cáo “tổng doanh thu tháng của toàn công ty” có thể chia sẻ cho hội đồng quản trị dù từng hóa đơn vẫn chỉ dành cho bộ phận kế toán. Việc mở rộng phạm vi cần được **ủy quyền rõ ràng** và kiểm soát số lượng mẫu, bộ lọc, độ chi tiết hoặc các quy tắc bảo vệ dữ liệu thích hợp.
+For example, a “company-wide monthly total revenue” report may be shared with the board even though individual invoices remain restricted to accounting. Broadening access must be **explicitly authorized** and governed by sample size thresholds, filters, granularity limits, or appropriate data-protection rules.
 
-| Loại đầu ra | Quy tắc tiếp cận ban đầu | Khi cần mở rộng quyền |
+| Output type | Baseline access rule | When broadening access |
 | --- | --- | --- |
-| Preview từ một tài liệu | Kế thừa quyền đọc nguồn | Chỉ theo chính sách chia sẻ riêng được phê duyệt |
-| Export gồm nhiều bản ghi nguyên vẹn | Quyền tải và quyền đọc tất cả nguồn | Lọc nguồn trước khi tạo hoặc dùng chính sách xuất dữ liệu rõ ràng |
-| Danh sách/search response theo người xem | Trả về chỉ các mục được phép | Không công bố count/snippet của mục bị cấm |
-| Báo cáo thống kê chia sẻ rộng | Chính sách báo cáo riêng, hạn chế suy luận | Quy trình duyệt công bố và xác định mức chi tiết được phép |
+| Single-document preview | Inherit source read permission | Only per an approved separate sharing policy |
+| Export of multiple intact records | Download permission and read access to all sources | Filter sources before generation or use an explicit data-export policy |
+| Viewer-scoped list/search response | Return only permitted items | Do not disclose counts/snippets of forbidden items |
+| Widely shared statistical report | Dedicated reporting policy, limit inference | Publication approval workflow and defined permitted granularity |
 
-## 5. Tenant, owner và quan hệ nguồn phải được giữ đúng
+## 5. Tenant, owner, and source relationships must be preserved
 
-Trong ứng dụng đa tenant, nguy cơ phổ biến là **cross-tenant data leak** khi hệ thống tạo báo cáo hoặc lập chỉ mục bằng truy vấn không giới hạn tenant.
+In multi-tenant applications, a common risk is **cross-tenant data leakage** when systems build reports or index data using queries that omit tenant constraints.
 
-Giả sử mỗi hóa đơn chứa `tenantId`. Nếu một job xuất dữ liệu nhận danh sách ID từ client:
+Suppose every invoice includes `tenantId`. If an export job receives an ID list from the client:
 
 ```text
 POST /exports
 { "invoiceIds": ["I-T1-100", "I-T2-200"] }
 ```
 
-Server **không** được tin rằng mọi ID client gửi đều thuộc tenant của người gọi. Với một export tenant-scoped, cần xác minh tất cả nguồn tồn tại và thuộc tenant được phép, rồi kiểm tra quyền trên từng nguồn. Tương tự, việc client khai `ownerId` hoặc `tenantId` cho file export không chứng minh quyền sở hữu.
+The server **must not** trust that all client-sent IDs belong to the caller's tenant. For a tenant-scoped export, verify all sources exist and belong to the permitted tenant, then check permissions on each source. Similarly, a client declaring `ownerId` or `tenantId` for an export file does not prove ownership.
 
-Một metadata hữu ích của derived resource có thể gồm:
+Useful metadata for a derived resource might include:
 
 ```json
 {
@@ -168,18 +168,18 @@ Một metadata hữu ích của derived resource có thể gồm:
 }
 ```
 
-Các trường trên là ví dụ thiết kế, không phải định dạng bắt buộc. `storageKey` là **địa chỉ lưu trữ nội bộ**, không phải bằng chứng authorization; đường dẫn chứa `T1` cũng không tự tạo ra ranh giới bảo mật nếu backend/storage cho phép truy cập sai.
+These fields are design examples, not a mandatory schema. `storageKey` is an **internal storage address**, not authorization proof; a path containing `T1` does not itself create a security boundary if the backend/storage allows improper access.
 
-> **Nguyên tắc:** Nguồn gốc (*lineage/provenance*) của dữ liệu dẫn xuất cần đủ để hệ thống áp dụng đúng policy, điều tra sự cố, xử lý khi nguồn bị xóa hoặc thay đổi quyền và xác định phạm vi tenant.
+> **Principle:** The *lineage/provenance* of derived data must be sufficient for the system to apply the right policy, investigate incidents, handle source deletions or permission changes, and enforce tenant scope.
 
-## 6. Ví dụ TypeScript: phân quyền tải file export từ nhiều nguồn
+## 6. TypeScript example: authorizing multi-source export download
 
-Hàm sau minh họa **quyết định quyền tại thời điểm tải**. Nó yêu cầu principal đã được server xác thực, role/permission được xác minh trong tenant, dữ liệu nguồn lấy từ repository tin cậy. Ở chính sách minh họa này, file chứa nguyên vẹn các hóa đơn nên phải đọc được **tất cả** hóa đơn nguồn; thêm một quyền `invoice:export` cho thao tác tải.
+The following function illustrates **an authorization decision at download time**. It requires a server-authenticated principal, tenant-verified roles/permissions, and source data fetched from a trusted repository. Under this illustrative policy, the file contains intact invoices so **all** source invoices must be readable, plus an `invoice:export` permission for the download operation.
 
 ```ts
 type Principal = Readonly<{
   userId: string;
-  tenantId: string; // Membership hiện hành của tenant đang xử lý
+  tenantId: string; // Active membership of the tenant being processed
   active: boolean;
   permissions: readonly string[];
 }>;
@@ -222,13 +222,13 @@ function authorizeExportDownload(
   if (!subject.permissions.includes("invoice:export")) return deny("NO_EXPORT_PERMISSION");
   if (exportFile.status !== "ready") return deny("EXPORT_NOT_READY");
 
-  // Export phải có ít nhất một nguồn và không chứa ID trùng lặp.
+  // Export must have at least one source and no duplicate IDs.
   const expectedIds = new Set(exportFile.sourceIds);
   if (expectedIds.size === 0 || expectedIds.size !== exportFile.sourceIds.length) {
     return deny("INVALID_SOURCE_LIST");
   }
 
-  // Nguồn phải được server lấy đủ, không được bỏ qua nguồn đang bị cấm.
+  // Sources must be completely fetched by the server; never skip a forbidden source.
   const byId = new Map(sourceInvoices.map(invoice => [invoice.id, invoice]));
   if (byId.size !== expectedIds.size || sourceInvoices.length !== expectedIds.size) {
     return deny("SOURCE_SET_MISMATCH");
@@ -239,7 +239,7 @@ function authorizeExportDownload(
     if (!invoice) return deny("SOURCE_NOT_FOUND");
     if (!canReadInvoice(subject, invoice)) return deny("SOURCE_ACCESS_DENIED");
 
-    // Chính sách mẫu không phục vụ bản xuất khi ACL nguồn đã thay đổi.
+    // Sample policy does not serve exports when source ACLs have changed.
     if (exportFile.sourceAclVersions[id] !== invoice.aclVersion) {
       return deny("EXPORT_POLICY_STALE");
     }
@@ -249,15 +249,15 @@ function authorizeExportDownload(
 }
 ```
 
-Ở ví dụ này, `invoice:export` mô tả **quyền thực hiện hành động**, `canReadInvoice` kiểm tra **quyền cấp đối tượng**, và `sourceAclVersions` là một điều kiện để phát hiện artifact không còn tương ứng với chính sách nguồn. Với ứng dụng thật, mỗi lần thay đổi quyền phải cập nhật phiên bản ACL một cách đáng tin cậy; nếu không bảo đảm điều đó, **không thể dựa vào `aclVersion` đơn lẻ**. Ngoài ACL, thay đổi nội dung, trạng thái xử lý hoặc danh sách nguồn cũng có thể khiến bản xuất cần hủy hay tạo lại.
+In this example, `invoice:export` represents **permission to perform the action**, `canReadInvoice` checks **object-level permission**, and `sourceAclVersions` is a condition detecting artifacts out of sync with source policy. In production applications, every permission change must reliably update the ACL version; otherwise, **you cannot rely on `aclVersion` alone**. Beyond ACLs, changes to content, processing status, or source lists may also require invalidating or regenerating exports.
 
-### 6.1. Gắn quyết định với API server
+### 6.1. Wiring the decision into the server API
 
-Mã giả dưới đây minh họa luồng xử lý; `request.principal`, `exportRepository`, `invoiceRepository` và `objectStorage` phải được triển khai bằng các thành phần của ứng dụng thật:
+The pseudocode below illustrates the processing flow; `request.principal`, `exportRepository`, `invoiceRepository`, and `objectStorage` must be implemented by real application components:
 
 ```ts
 app.get("/exports/:id/download", requireAuthentication, async (req, res) => {
-  // Principal và tenant đến từ phiên/membership đã được server xác minh.
+  // Principal and tenant come from server-verified session/membership.
   const subject: Principal = req.principal;
   const exportFile = await exportRepository.findById(req.params.id);
   if (!exportFile) return res.sendStatus(404);
@@ -276,50 +276,50 @@ app.get("/exports/:id/download", requireAuthentication, async (req, res) => {
 });
 ```
 
-**Lưu ý:** Đây là pseudocode cho cấu trúc API. Trong triển khai thật, `findById` và đọc nguồn nên có bộ lọc tenant ở tầng truy vấn khi phù hợp; `streamPrivateFile` phải dùng **khóa lưu trữ lấy từ metadata nội bộ đã kiểm chứng**, không dùng đường dẫn do client tự chỉ định. Phải xử lý `401` trước handler khi chưa được xác thực; `403` hoặc `404` khi không được phép tùy chính sách hạn chế tiết lộ sự tồn tại. Đối với action ghi/tạo export, kiểm tra quyền trước khi job chạy và trước khi xuất dữ liệu là cần thiết, đồng thời giải quyết thay đổi quyền giữa các bước.
+**Note:** This is pseudocode for API structure. In production, `findById` and source reads should apply tenant filters at the query layer where appropriate; `streamPrivateFile` must use a **storage key taken from verified internal metadata**, never a client-specified path. Handle `401` before the handler when unauthenticated; return `403` or `404` on denial per existence-disclosure policies. For export creation/write actions, check permissions before the job starts and before exporting data, while addressing permission changes across steps.
 
-### 6.2. Vì sao kiểm tra quyền lúc tạo chưa đủ?
+### 6.2. Why checking permissions at creation time is not enough
 
-Ví dụ: An tạo một file export vào thứ Hai khi còn là kế toán tenant `T1`. Thứ Ba, quyền truy cập hóa đơn của An bị thu hồi. Nếu URL `/exports/EXPORT-12/download` chỉ kiểm tra ai **đã tạo file**, An vẫn có thể tải dữ liệu cũ dù quyền hiện tại đã bị thu hồi.
+Example: An generates an export file on Monday while still an accountant in tenant `T1`. On Tuesday, An's invoice access is revoked. If `/exports/EXPORT-12/download` checks only who **created the file**, An can still download stale data despite current permissions being revoked.
 
-Một chính sách bảo vệ chặt yêu cầu **tái kiểm tra quyền ở thời điểm tải** và/hoặc **vô hiệu hóa/xóa artifact** khi quyền nguồn thay đổi. Nếu sản phẩm muốn cho phép người dùng sở hữu một “snapshot” được cấp quyền độc lập với dữ liệu nguồn, phải định nghĩa rõ chính sách snapshot, thời hạn, phạm vi tenant, quyền lưu giữ và việc thu hồi; không coi đó là hành vi mặc định.
+A strict protective policy requires **re-checking permissions at download time** and/or **invalidating/deleting artifacts** when source permissions change. If a product intends to allow users to own a “snapshot” authorized independently from source data, explicitly define snapshot policies, expiration, tenant scope, retention rights, and revocation; never treat that as default behavior.
 
-## 7. Các đường rò rỉ đặc thù của derived resource
+## 7. Leakage channels specific to derived resources
 
-### 7.1. URL trực tiếp, object storage và CDN
+### 7.1. Direct URLs, object storage, and CDNs
 
-Một bản preview được lưu trong bucket private có thể được truy cập qua API kiểm soát quyền, nhưng một link public vô thời hạn hoặc cấu hình bucket sai có thể bỏ qua hoàn toàn kiểm tra đó. Với **signed URL** có thời hạn, người cầm URL thường có khả năng sử dụng nó cho đến khi hết hạn theo cơ chế storage; đó là **bearer capability** có thể bị chuyển tiếp hoặc lộ.
+A preview stored in a private bucket may be accessed via an authorization-enforced API, yet a non-expiring public link or misconfigured bucket can bypass that check entirely. With time-limited **signed URLs**, anyone holding the URL can typically use it until expiration per storage mechanics; it is a **bearer capability** that can be forwarded or leaked.
 
-Biện pháp thực tế gồm: bucket private; signed URL hạn ngắn và phạm vi cụ thể; chỉ phát URL **sau khi** kiểm tra quyền; giới hạn cache phù hợp; quản lý khả năng thu hồi hoặc dùng proxy stream qua server khi yêu cầu thu hồi tức thì. Signed URL không tự phản ánh thay đổi membership/ACL sau khi được cấp, vì vậy thời hạn và kịch bản thu hồi phải được xem là quyết định bảo mật.
+Practical controls include: private buckets; short-lived, narrowly scoped signed URLs; issuing URLs **only after** authorization checks; appropriate cache limits; managing revocation or proxying streams through the server when immediate revocation is required. Signed URLs do not automatically reflect membership/ACL changes after issuance, so lifetimes and revocation scenarios must be treated as security decisions.
 
-### 7.2. Cache và nội dung theo người dùng
+### 7.2. Caching and per-user content
 
-Cache response đã lọc cho An có thể bị trả nhầm cho Bình nếu key chỉ chứa `/reports?month=11`. Chỉ cache theo **điều kiện đủ để xác định đầu ra và quyền**; với dữ liệu nhạy cảm nên có chính sách `Cache-Control` phù hợp, tách private/public cache và invalidate khi membership/ACL thay đổi. Cache ở client, CDN, reverse proxy và backend đều phải được xem xét.
+A response cache filtered for An can be served wrongly to Binh if the key contains only `/reports?month=11`. Cache only under **conditions sufficient to determine both output and permissions**; for sensitive data, configure proper `Cache-Control`, separate private/public caches, and invalidate when memberships/ACLs change. Caching across client, CDN, reverse proxy, and backend must all be reviewed.
 
-### 7.3. Search index, snippet và số lượng kết quả
+### 7.3. Search indexes, snippets, and result counts
 
-Lập chỉ mục dữ liệu private không làm chỉ mục trở thành public. Trước khi trả **title, snippet, autocomplete, highlight, facet, count** hoặc download từ search result, server phải bảo đảm chính sách của bản ghi nguồn đang được áp dụng. Nếu index phân mảnh theo tenant, vẫn cần kiểm tra object-level authorization bên trong tenant và xử lý khi quyền nguồn thay đổi trước khi index cập nhật.
+Indexing private data does not make the index public. Before returning **titles, snippets, autocomplete, highlights, facets, counts**, or downloads from search results, the server must ensure source record policies are enforced. Even if indexes are sharded per tenant, object-level authorization inside the tenant and handling source permission changes before the index updates remain necessary.
 
-### 7.4. Báo cáo tổng hợp và suy luận dữ liệu
+### 7.4. Aggregated reports and data inference
 
-Báo cáo “tổng giá trị hóa đơn của một khách hàng” có thể lộ giá trị hóa đơn đơn lẻ khi chỉ có một hóa đơn; hai truy vấn với bộ lọc gần giống nhau có thể suy ra giá trị của một cá nhân bằng phép trừ. Khi báo cáo được chia sẻ rộng hơn nguồn, phải có chính sách riêng cho **quyền truy vấn, mức chi tiết, nhóm tối thiểu, tốc độ truy vấn và phê duyệt dữ liệu**. Một con số tổng hợp không tự động là vô hại.
+A report of “total invoice amount for a customer” can reveal a single invoice's amount when only one invoice exists; two queries with nearly identical filters can infer an individual's value by subtraction. When reports are shared more broadly than sources, dedicated policies are needed for **query permissions, granularity, minimum group sizes, query rate limits, and data approvals**. An aggregated number is not automatically harmless.
 
-### 7.5. File cũ, bản sao và xóa nguồn
+### 7.5. Stale files, copies, and source deletion
 
-Xóa tài nguyên nguồn hoặc thu hồi quyền không luôn làm biến mất PDF, CSV, thumbnail, index, cache hay bản sao đã xuất. Hệ thống cần quyết định vòng đời: **hết hạn, xóa, tạo lại, revoke link, invalidation, retention**. Đặc biệt với xóa dữ liệu bắt buộc, danh sách derived resource theo lineage giúp tìm tất cả bản sao cần xử lý.
+Deleting a source resource or revoking permissions does not always remove generated PDFs, CSVs, thumbnails, indexes, caches, or exported copies. Systems must decide lifecycle rules: **expiration, deletion, regeneration, link revocation, invalidation, retention**. Especially for mandatory data deletion, a lineage list of derived resources helps locate all copies needing action.
 
-## 8. Quản lý chính sách và kiểm toán
+## 8. Policy governance and auditing
 
-Khi thiết kế derived resource, mỗi loại nên có **hợp đồng phân quyền** rõ ràng:
+When designing derived resources, each type should have a clear **authorization contract**:
 
-1. **Nguồn và dòng dữ liệu:** artifact được tạo từ đối tượng nào? Có thể chứa dữ liệu nhiều tenant không?
-2. **Hành động riêng:** `create`, `view`, `download`, `share`, `delete` có dùng cùng permission không?
-3. **Quy tắc truy cập:** kế thừa quyền nguồn, giao tất cả nguồn, lọc đầu ra hay chính sách công bố độc lập?
-4. **Thời điểm kiểm tra:** lúc tạo job, đọc nguồn, tạo file, cấp URL, tải lại, chia sẻ, truy vấn cache và khi nguồn bị thu hồi.
-5. **Nguồn dữ liệu đáng tin cậy:** membership, tenant, quyền nguồn, cấu hình public/private và metadata artifact lấy từ đâu?
-6. **Vòng đời và audit:** artifact hết hạn/xóa thế nào; policy version nào dùng để ra quyết định?
+1. **Sources and lineage:** from which objects is the artifact generated? Can it contain multi-tenant data?
+2. **Separate actions:** do `create`, `view`, `download`, `share`, and `delete` use the same permission?
+3. **Access rules:** source permission inheritance, intersection of all sources, filtered output, or independent publication policy?
+4. **Enforcement timing:** at job creation, source reading, file creation, URL issuance, re-download, sharing, cache lookup, and source revocation.
+5. **Trusted data sources:** where are memberships, tenants, source permissions, public/private flags, and artifact metadata retrieved from?
+6. **Lifecycle and audit:** how do artifacts expire/delete; which policy version drove the decision?
 
-Ví dụ event audit khi từ chối tải report:
+Example audit event when denying a report download:
 
 ```json
 {
@@ -335,45 +335,45 @@ Ví dụ event audit khi từ chối tải report:
 }
 ```
 
-Audit nên ghi thông tin đủ để tra cứu sự cố nhưng không ghi raw token, signed URL còn hiệu lực, nội dung tài liệu bí mật hoặc dữ liệu cá nhân không cần thiết. Đối với các hệ thống nhạy cảm, phải giới hạn ai có quyền xem log và xử lý mối quan hệ giữa dữ liệu gốc với dẫn xuất theo quy định lưu trữ.
+Audits should record enough detail for incident investigation without logging raw tokens, active signed URLs, confidential document contents, or unnecessary personal data. For sensitive systems, restrict who can view logs and manage retention links between source and derived data per compliance rules.
 
-## 9. Kiểm thử các lỗ hổng truy cập
+## 9. Testing access vulnerabilities
 
-Bên cạnh unit test cho hàm policy, cần có integration test đi qua **API, storage và cache** để xác nhận không có đường tải dữ liệu ngoài kiểm soát.
+Alongside unit tests for policy functions, write integration tests traversing **APIs, storage, and caches** to verify no uncontrolled data-download paths exist.
 
-| Trường hợp | Thao tác kiểm thử | Kỳ vọng |
+| Case | Test action | Expected |
 | --- | --- | --- |
-| Preview hợp lệ | Người có quyền đọc `DOC-42` mở preview tương ứng | `ALLOW` |
-| IDOR/BOLA qua preview | Đổi `previewId` sang tài liệu riêng tư của người khác | **DENY**; không trả nội dung |
-| Export đủ quyền | Có `invoice:export` và được đọc mọi nguồn cùng tenant | `ALLOW` |
-| Thiếu một quyền nguồn | Có quyền bốn trong năm hóa đơn trong CSV | **DENY** nếu file chứa cả năm |
-| Thiếu quyền export | Đọc được mọi nguồn nhưng không có `invoice:export` | **DENY** |
-| Nguồn khác tenant | Gửi kèm ID hóa đơn của tenant khác trong lệnh export | **DENY**; không đọc dữ liệu chéo tenant |
-| Thay metadata từ client | Body giả `tenantId`, `createdBy`, `sourceIds`, `visibility` | Không vượt qua policy server |
-| Nguồn biến mất | Một nguồn đã bị xóa nhưng export cũ còn file | **DENY** hoặc xử lý theo chính sách snapshot riêng đã duyệt |
-| ACL nguồn thay đổi | Role bị thu hồi hoặc `aclVersion` không khớp | Không phục vụ export theo chính sách kế thừa |
-| Signed URL cũ | Dùng link đã hết hạn hoặc bị thu hồi theo cơ chế hỗ trợ | Không tải được khi điều kiện revoke/expiry đã có hiệu lực |
-| Cache chéo user | An và Bình truy vấn cùng URL nhưng có quyền khác nhau | Không trả kết quả của An cho Bình |
-| Search leakage | Người dùng tìm bản ghi private của người khác | Không lộ title, snippet, count hoặc facet trái phép |
-| Trạng thái chưa sẵn sàng | Tải export đang tạo hoặc đã hết hạn | Không phục vụ nội dung |
-| Aggregate có nguy cơ suy luận | Truy vấn nhóm rất nhỏ hoặc phép trừ giữa hai bộ lọc | Giới hạn hoặc từ chối theo chính sách công bố |
-| Thu hồi quyền giữa tạo và tải | Tạo khi còn quyền, tải sau khi bị thu hồi | Tái kiểm tra; không được tải theo chính sách kế thừa |
+| Valid preview | User permitted to read `DOC-42` opens its preview | `ALLOW` |
+| IDOR/BOLA via preview | Swap `previewId` to someone else's private document | **DENY**; return no content |
+| Authorized export | Holds `invoice:export` and can read all same-tenant sources | `ALLOW` |
+| Missing one source permission | Permitted on four of five invoices in CSV | **DENY** if file contains all five |
+| Missing export permission | Can read all sources but lacks `invoice:export` | **DENY** |
+| Cross-tenant source | Include another tenant's invoice ID in export request | **DENY**; no cross-tenant data read |
+| Client-forged metadata | Body fakes `tenantId`, `createdBy`, `sourceIds`, `visibility` | Cannot bypass server policy |
+| Missing source | A source was deleted while old export file remains | **DENY** or handle per approved snapshot policy |
+| Source ACL changed | Role revoked or `aclVersion` mismatches | Do not serve export under inheritance policy |
+| Stale signed URL | Use expired link or link revoked under supported mechanism | Cannot download once revocation/expiry takes effect |
+| Cross-user cache | An and Binh query same URL with different permissions | Never serve An's results to Binh |
+| Search leakage | User searches for others' private records | No forbidden titles, snippets, counts, or facets leaked |
+| Unready state | Download export while generating or expired | Do not serve content |
+| Inference-risk aggregate | Query very small group or subtract between two filters | Restrict or deny per publication policy |
+| Revocation between create and download | Created while permitted, downloaded after revocation | Re-check; disallow download under inheritance policy |
 
-Đặc biệt, nên kiểm tra **mỗi đường truy cập tới cùng artifact**: endpoint download, đường dẫn CDN, signed URL, link chia sẻ, file đính kèm gửi từ job, API tìm kiếm và cache. Một endpoint đã kiểm tra quyền đúng **không chứng minh** mọi đường khác cũng an toàn.
+In particular, test **every access path to the same artifact**: download endpoints, CDN paths, signed URLs, shared links, job-sent attachments, search APIs, and caches. Correct checks on one endpoint **do not prove** all other paths are safe.
 
-### Bài tập tình huống
+### Scenario exercise
 
-Tenant `T1` có ba hóa đơn `I-10`, `I-11`, `I-12`. An có permission `invoice:read` và `invoice:export`, đọc được `I-10` và `I-11` nhưng không được đọc `I-12`. Một job tạo file `EXPORT-A` chứa **đủ cả ba hóa đơn**. Cùng lúc, trang tìm kiếm tạo danh sách riêng cho An chỉ hiển thị `I-10` và `I-11`.
+Tenant `T1` has three invoices `I-10`, `I-11`, `I-12`. An holds `invoice:read` and `invoice:export`, can read `I-10` and `I-11`, but cannot read `I-12`. A job creates file `EXPORT-A` containing **all three invoices**. Meanwhile, a search page builds a personalized list for An displaying only `I-10` and `I-11`.
 
-**Câu hỏi:** An có được tải `EXPORT-A` không? Có được xem danh sách tìm kiếm không? Nếu `I-12` được chia sẻ cho An một ngày sau, server cần quan tâm điều gì trước khi cho tải export?
+**Question:** May An download `EXPORT-A`? May An view the search list? If `I-12` is shared with An a day later, what must the server consider before allowing the export download?
 
-**Đáp án:** Theo chính sách *giao tất cả nguồn* trong bài, An **không được tải `EXPORT-A`** khi thiếu quyền đọc `I-12`. An **được xem** danh sách đã lọc chỉ chứa hai hóa đơn mình được đọc, miễn metadata như count và snippet không lộ hóa đơn bị cấm. Khi An được cấp quyền với `I-12`, server vẫn phải xác minh membership/tenant và quyền **hiện hành** đối với cả ba nguồn, trạng thái/phiên bản của artifact và permission export. Nếu artifact đã cũ hoặc chứa nội dung không còn hợp lệ, phải tạo lại theo chính sách.
+**Answer:** Under the *all-sources intersection* policy in this lesson, An **may not download `EXPORT-A`** while lacking read access to `I-12`. An **may view** the filtered list containing only the two readable invoices, provided metadata like counts and snippets do not expose the forbidden invoice. Once An is granted access to `I-12`, the server must still verify membership/tenant, **current** permissions on all three sources, artifact state/version, and export permission. If the artifact is stale or contains invalid content, regenerate it per policy.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- **Derived resource** là tài nguyên được tạo từ một hoặc nhiều nguồn: preview, export, báo cáo, search index, thumbnail, cache hoặc dữ liệu tính toán.
-- **Chính sách nguồn không tự được áp dụng** cho file, URL, cache và endpoint mới. Mọi đường đọc hoặc tải đều cần điểm thực thi authorization phù hợp ở server hoặc lớp lưu trữ tin cậy.
-- Với output chứa đầy đủ nhiều nguồn, quy tắc thông thường là phải có quyền đọc **tất cả nguồn**. Với danh sách theo người xem, chỉ trả **các phần được phép**. Công bố rộng hơn nguồn cần **chính sách công bố độc lập**.
-- Luôn kiểm tra **role/permission, object-level access, tenant, ngữ cảnh và vòng đời**; không tin `sourceIds`, owner hoặc tenant do client tự khai.
-- Kiểm tra **tại thời điểm tạo và sử dụng**, đặc biệt sau khi quyền bị thu hồi, dữ liệu nguồn đổi hoặc artifact/cache/signed URL hết hạn.
-- Lưu **lineage, phiên bản chính sách và audit** để điều tra sự cố, vô hiệu hóa artifact cũ và kiểm thử IDOR/BOLA, rò rỉ metadata, cache chéo user và truy cập chéo tenant.
+- A **derived resource** is a resource generated from one or more sources: preview, export, report, search index, thumbnail, cache, or computed data.
+- **Source policies do not automatically apply** to new files, URLs, caches, and endpoints. Every read or download path needs an appropriate authorization enforcement point on the server or trusted storage layer.
+- For outputs containing complete data from multiple sources, the standard rule requires read access to **all sources**. For viewer-scoped lists, return only **permitted items**. Broadening access beyond sources requires an **independent publication policy**.
+- Always verify **role/permission, object-level access, tenant, context, and lifecycle**; never trust client-asserted `sourceIds`, owners, or tenants.
+- Check **at both creation and usage time**, especially after permissions are revoked, source data changes, or artifacts/caches/signed URLs expire.
+- Maintain **lineage, policy versions, and audits** to investigate incidents, invalidate stale artifacts, and test against IDOR/BOLA, metadata leakage, cross-user caching, and cross-tenant access.

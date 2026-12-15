@@ -1,342 +1,342 @@
 # Secure failure mode
 
-## 1. Khi có lỗi, hệ thống phải giữ điều gì?
+## 1. What must the system preserve when failures occur?
 
-**Secure failure mode — chế độ lỗi bảo vệ an toàn thông tin** là cách hệ thống phản ứng khi một thành phần, dữ liệu hoặc phụ thuộc không hoạt động đúng, sao cho các thuộc tính bảo mật đã xác định vẫn được duy trì trong phạm vi cam kết.
+A **secure failure mode** is how a system reacts when a component, data source, or dependency malfunctions so that defined security properties remain upheld within committed scope.
 
-Ví dụ, nếu API không lấy được quyết định phân quyền, nó không được mặc định trả tài liệu cho mọi người dùng đã đăng nhập. Nếu thao tác thay quyền gặp timeout, hệ thống không được báo thành công khi chưa có căn cứ về trạng thái thực tế.
+For example, if an API cannot obtain an authorization decision, it must not default to returning documents to all logged-in users. If a permission-change operation times out, the system must not report success without evidence of actual state.
 
-Mục tiêu không chỉ là trả một thông báo lỗi. Cần quyết định:
+The goal is not merely returning an error message. Decide:
 
-- Hành động nào phải bị chặn?
-- Chức năng nào có thể tiếp tục trong giới hạn?
-- Trạng thái nào được giữ lại?
-- Dữ liệu, quyền và dấu vết nào phải bảo toàn?
-- Khi phụ thuộc trở lại, điều kiện nào cho phép mở lại dịch vụ?
+- Which actions must be blocked?
+- Which functions may continue within limits?
+- Which state is preserved?
+- Which data, permissions, and audit trails must be protected?
+- When dependencies return, which conditions allow reopening the service?
 
-Trong thiết kế yêu cầu bảo mật, chuỗi cần có là:
+In security requirements design, the required chain is:
 
-**Kịch bản lỗi → thuộc tính phải giữ → trạng thái được phép → hành vi phản ứng → điều kiện phục hồi → bằng chứng kiểm chứng.**
+**Failure scenario → property to preserve → permitted states → response behavior → recovery conditions → verification evidence.**
 
-Bài học tập trung vào xác thực, phân quyền, dữ liệu, logging, tác vụ nền và phục hồi. Các hệ thống, mã và mốc thời gian trong bài là giả định để minh họa cách đặc tả.
+This lesson focuses on authentication, authorization, data, logging, background jobs, and recovery. The systems, identifiers, and timestamps in this lesson are hypothetical to illustrate specification.
 
-## 2. Phân biệt các cách phản ứng khi lỗi
+## 2. Distinguishing failure response modes
 
 ### 2.1. Fail-closed
 
-**Fail-closed** là từ chối hoặc ngừng hành động được bảo vệ khi thiếu điều kiện cho phép cần thiết.
+**Fail-closed** means denying or halting a protected action when required allowance conditions are missing.
 
-Ví dụ:
+For example:
 
-> Không xác minh được quyền đọc tài liệu thì không trả nội dung tài liệu đó.
+> When document read permission cannot be verified, do not return that document's content.
 
-Fail-closed không tự có nghĩa phải tắt toàn bộ hệ thống. API có thể từ chối đọc dữ liệu Hạn chế nhưng vẫn phục vụ nội dung công khai đã được duyệt hoặc cho người dùng kiểm tra trạng thái một yêu cầu.
+Fail-closed does not automatically mean shutting down the entire system. An API can refuse reading Restricted data while still serving approved public content or letting users check a request's status.
 
-Phạm vi bị đóng cần trùng với thuộc tính không còn đủ căn cứ, tránh làm gián đoạn những chức năng không liên quan một cách tùy ý.
+The closed scope should match the property lacking sufficient basis, avoiding arbitrary disruption of unrelated functions.
 
 ### 2.2. Fail-open
 
-**Fail-open** là tiếp tục cho phép một hành động khi điều kiện hoặc cơ chế kiểm soát bình thường không hoạt động.
+**Fail-open** means continuing to allow an action when normal conditions or control mechanisms fail to operate.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
-> Nếu dịch vụ phân quyền timeout, coi mọi người dùng nội bộ là có quyền.
+> If the authorization service times out, treat all internal users as permitted.
 
-Cách này có thể làm lỗi phụ thuộc trở thành đường vượt quyền. Nếu tổ chức có trường hợp đặc biệt cần cho phép một hành động trong điều kiện lỗi, phải đặc tả phạm vi, hậu quả, thẩm quyền và kiểm soát tương ứng; không dùng nó làm hành vi mặc định.
+This approach can turn dependency failures into permission-bypass paths. If an organization has a special case requiring an action to proceed under failure, specify scope, consequences, authority, and corresponding controls; never make it the default behavior.
 
-Một quyết định lưu đệm còn hợp lệ, có phạm vi và thời hạn được chính sách cho phép không đồng nghĩa với việc bỏ kiểm tra để fail-open. Hệ thống vẫn phải có căn cứ cấp quyền.
+A still-valid cached decision with policy-approved scope and expiration does not equal skipping checks to fail-open. The system still holds an authorization basis.
 
-### 2.3. Giữ trạng thái hiện có trong giới hạn
+### 2.3. Retaining existing state within limits
 
-Một số thiết kế cho phép tiếp tục sử dụng trạng thái đã xác minh trong thời gian ngắn. Ví dụ, một quyết định đọc có thể còn hiệu lực tối đa 60 giây nếu các nguồn căn cứ vẫn đáp ứng điều kiện đã định nghĩa.
+Some designs allow continuing to use verified state for a short duration. For example, a read decision may stay valid for up to 60 seconds if evidentiary sources still meet defined conditions.
 
-Cần nêu rõ:
+Specify clearly:
 
-- Trạng thái nào được giữ.
-- Hiệu lực đến khi nào.
-- Có áp dụng cho hành động mới hay không.
-- Thay đổi quyền được phản ánh trong giới hạn nào.
-- Điều gì xảy ra khi không còn xác minh được độ mới.
+- Which state is retained.
+- Until when it remains valid.
+- Whether it applies to new actions.
+- Within what bound permission changes take effect.
+- What happens when freshness can no longer be verified.
 
-Không giữ quyền cũ vô thời hạn chỉ vì phụ thuộc chưa trở lại.
+Do not retain old permissions indefinitely just because a dependency has not returned.
 
-### 2.4. Suy giảm chức năng có giới hạn
+### 2.4. Bounded degraded functionality
 
-**Chế độ suy giảm** cho phép một phần chức năng tiếp tục theo chính sách bảo vệ riêng.
+**Degraded mode** allows part of functionality to continue under a dedicated protective policy.
 
-Ví dụ:
+For example:
 
-- Chỉ đọc bản nội dung công khai đã được phê duyệt.
-- Tạm ngừng xuất dữ liệu, vẫn cho phép đọc những đối tượng có quyết định hợp lệ.
-- Nhận yêu cầu vào trạng thái chờ, chưa thực hiện thay đổi.
-- Ngừng tạo tệp mới khi thiếu khả năng ghi dấu vết bắt buộc.
+- Serve only approved public content versions.
+- Pause data exports while still allowing reads for objects with valid decisions.
+- Accept requests into a waiting state without executing changes yet.
+- Stop creating new files when mandatory audit-trail recording is unavailable.
 
-Chế độ suy giảm cần có điều kiện vào, điều kiện ra, giới hạn và quan sát được. Nó không phải một nhánh xử lý bỏ qua các bước bảo vệ.
+Degraded modes need entry conditions, exit conditions, limits, and observability. It is not a processing branch that skips protective steps.
 
-### 2.5. Fail-secure và trạng thái an toàn tổng thể
+### 2.5. Fail-secure and overall safe state
 
-Một phản ứng bảo vệ bí mật hoặc toàn vẹn chưa chắc đáp ứng mọi mục tiêu của hệ thống. Từ chối quá rộng có thể gây gián đoạn nghiêm trọng; tiếp tục quá rộng có thể làm mất kiểm soát dữ liệu.
+A response protecting confidentiality or integrity may not satisfy every system objective. Denying too broadly can cause severe disruption; continuing too broadly can lose data control.
 
-Cần đánh giá đồng thời bí mật, toàn vẹn, sẵn sàng và bối cảnh nghiệp vụ. Không dùng một khẩu hiệu “luôn đóng” hoặc “luôn duy trì hoạt động” thay cho phân tích kịch bản cụ thể.
+Evaluate confidentiality, integrity, availability, and business context simultaneously. Do not use a slogan like "always close" or "always stay up" in place of concrete scenario analysis.
 
-## 3. Định nghĩa các thuộc tính không được phá vỡ
+## 3. Defining properties that must not break
 
-Một **bất biến bảo mật** là thuộc tính phải giữ trong các trạng thái và chuyển tiếp thuộc phạm vi thiết kế.
+A **security invariant** is a property that must hold across all states and transitions within design scope.
 
-Có thể bắt đầu từ các câu sau:
+Start from statements such as:
 
-| Mã | Bất biến minh họa |
+| ID | Illustrative invariant |
 |---|---|
-| INV-01 | Không trả dữ liệu được bảo vệ khi không có căn cứ quyền phù hợp |
-| INV-02 | Lỗi không tự làm tăng quyền hoặc mở rộng phạm vi dữ liệu |
-| INV-03 | Không xác nhận thay đổi đã hoàn tất nếu chưa có căn cứ về kết quả được cam kết |
-| INV-04 | Thử lại hoặc nhận lặp không được tạo thêm hiệu ứng nghiệp vụ trái phép |
-| INV-05 | Thao tác mở rộng đặc quyền phải có dấu vết bền vững theo yêu cầu |
-| INV-06 | Phục hồi hoặc hoàn tác không tự tái kích hoạt quyền, tác vụ hoặc dữ liệu đã bị vô hiệu theo chính sách hiện hành |
-| INV-07 | Thông báo lỗi và log không làm lộ bí mật hoặc dữ liệu ngoài quyền |
+| INV-01 | Do not return protected data without appropriate permission basis |
+| INV-02 | Failures do not automatically escalate permissions or widen data scope |
+| INV-03 | Do not confirm a change completed without evidence of the committed outcome |
+| INV-04 | Retries or redeliveries must not create additional unauthorized business effects |
+| INV-05 | Privilege-expansion operations must have a durable audit trail as required |
+| INV-06 | Recovery or rollback does not reactivate permissions, jobs, or data invalidated under current policy |
+| INV-07 | Error responses and logs do not leak secrets or out-of-scope data |
 
-Các bất biến phải được điều chỉnh theo hệ thống. Nếu chúng có xung đột, cần phân tích và chọn hành vi rõ ràng trước khi triển khai.
+Invariants must be tailored to the system. If they conflict, analyze and choose explicit behavior before implementation.
 
-### 3.1. Tách sự thật đã biết khỏi giả định
+### 3.1. Separating known facts from assumptions
 
-Khi có timeout, hệ thống có thể biết “không nhận được phản hồi” nhưng chưa biết “thao tác chưa xảy ra”.
+When a timeout occurs, the system may know "no response was received" without knowing "the operation did not happen".
 
-Ví dụ:
+For example:
 
-1. Dịch vụ gửi yêu cầu thay đổi.
-2. Bên nhận hoàn tất thay đổi.
-3. Phản hồi bị mất.
-4. Bên gửi thấy timeout.
+1. Service sends a change request.
+2. Recipient commits the change.
+3. Response is lost.
+4. Sender observes a timeout.
 
-Nếu bên gửi báo thất bại chắc chắn rồi tạo một yêu cầu mới không có cơ chế chống lặp, có thể gây hiệu ứng trùng hoặc trạng thái sai.
+If the sender reports definite failure and creates a new request lacking deduplication, duplicate effects or wrong state can occur.
 
-Chế độ lỗi phải biểu đạt được kết quả chưa xác định và cách tra cứu hoặc đối chiếu an toàn.
+Failure modes must express uncertain outcomes and safe lookup or reconciliation paths.
 
-### 3.2. Phân biệt lỗi nghiệp vụ và lỗi hạ tầng
+### 3.2. Distinguishing business failures from infrastructure failures
 
-- Không có quyền là một quyết định nghiệp vụ bảo mật.
-- Không lấy được chính sách là tình trạng thiếu căn cứ do phụ thuộc.
-- Dữ liệu đầu vào không hợp lệ là điều kiện phải xử lý theo hợp đồng.
-- Kho dữ liệu không sẵn sàng là lỗi hạ tầng.
+- Lacking permission is a security business decision.
+- Failing to fetch policy is a dependency-caused lack of basis.
+- Invalid input data is a condition handled per contract.
+- An unavailable data store is an infrastructure failure.
 
-Các trường hợp có thể cùng dẫn đến không trả dữ liệu, nhưng cần được ghi nhận và xử lý vận hành phù hợp. Không chuyển lỗi hạ tầng thành quyền mặc định để làm cho luồng tiếp tục.
+Cases may alike result in returning no data, yet require distinct recording and operational handling. Never turn infrastructure failures into default permissions just to keep flows moving.
 
-### 3.3. Quy định theo hành động và loại dữ liệu
+### 3.3. Defining by action and data type
 
-Một chế độ lỗi không nhất thiết áp dụng như nhau cho:
+One failure mode does not necessarily apply identically to:
 
-- Đọc tài liệu công khai.
-- Đọc dữ liệu nhạy cảm.
-- Xuất hàng loạt.
-- Mở rộng quyền quản trị.
-- Thu hồi quyền khẩn cấp.
-- Tiếp nhận hoặc thực hiện tác vụ nền.
+- Reading public documents.
+- Reading sensitive data.
+- Bulk exporting.
+- Expanding administrative rights.
+- Emergency permission revocation.
+- Intaking or running background jobs.
 
-Ví dụ, thiếu log bắt buộc có thể phải chặn mở rộng đặc quyền, trong khi đường thu hồi khẩn cấp cần được thiết kế để giảm quyền mà không phụ thuộc hoàn toàn vào một đích log từ xa.
+For example, missing mandatory logs may require blocking privilege expansion, while emergency revocation paths must be designed to reduce rights without depending wholly on a remote log destination.
 
-Sự khác biệt cần được đặc tả và kiểm chứng; không để từng nhóm tự chọn trong lúc sự cố diễn ra.
+Differences must be specified and verified; do not leave teams to improvise during an incident.
 
-## 4. Phân tích lỗi trước khi viết yêu cầu
+## 4. Analyzing failures before writing requirements
 
-### 4.1. Các dạng lỗi cần xét
+### 4.1. Failure types to consider
 
-| Dạng lỗi | Câu hỏi bảo mật |
+| Failure type | Security question |
 |---|---|
-| Không sẵn sàng | Thành phần nào thiếu và hành động nào mất căn cứ? |
-| Phản hồi chậm hoặc timeout | Kết quả đã xảy ra chưa, có an toàn để thử lại không? |
-| Dữ liệu thiếu, sai hoặc hỏng | Có đang coi giá trị rỗng là quyền rộng hoặc dữ liệu công khai không? |
-| Trạng thái quá cũ | Phiên, quyền, cấu hình hoặc khóa có còn phù hợp không? |
-| Thành công một phần | Phần nào đã cam kết, phần nào chưa, có thể đối chiếu thế nào? |
-| Nhận lặp hoặc sai thứ tự | Có ghi đè trạng thái mới hoặc thực hiện trùng không? |
-| Cạn tài nguyên | Có bỏ qua kiểm tra, mất dấu vết hoặc ảnh hưởng tenant khác không? |
-| Khởi động thiếu cấu hình | Có tự dùng cấu hình phát triển hoặc mặc định cho phép không? |
-| Phục hồi từ bản cũ | Quyền hoặc tác vụ đã thu hồi có trở lại không? |
-| Lỗi bị tác nhân cố ý kích hoạt | Việc gây gián đoạn có mở một đường vượt kiểm soát không? |
+| Unavailability | Which component is missing and which action loses basis? |
+| Slow response or timeout | Has the outcome occurred yet; is retrying safe? |
+| Missing, wrong, or corrupted data | Are empty values treated as broad permissions or public data? |
+| Stale state | Are sessions, permissions, configs, or keys still valid? |
+| Partial success | Which part committed, which did not, and how to reconcile? |
+| Duplicate or out-of-order delivery | Can it overwrite newer state or execute twice? |
+| Resource exhaustion | Are checks skipped, trails lost, or other tenants affected? |
+| Startup missing configs | Does it fall back to dev mode or default-allow? |
+| Restoring from old copies | Do revoked permissions or jobs return? |
+| Intentionally triggered failure | Does causing disruption open a control-bypass path? |
 
-Lỗi không chỉ là tiến trình dừng. Một thành phần vẫn trả phản hồi nhưng dùng dữ liệu hoặc chính sách cũ cũng có thể tạo trạng thái không an toàn.
+Failures are not only process crashes. A component still responding while using stale data or policy can also create unsafe states.
 
-### 4.2. Khuôn phân tích
+### 4.2. Analysis template
 
-Với mỗi kịch bản, ghi:
+For each scenario, document:
 
-1. Hành động và tài sản đang được bảo vệ.
-2. Điểm lỗi cùng điều kiện kích hoạt.
-3. Điều đã biết và chưa biết.
-4. Bất biến phải giữ.
-5. Hành động được phép tiếp tục, phải chờ hoặc phải chặn.
-6. Trạng thái, log và thông báo phải tạo.
-7. Cách hạn chế phạm vi ảnh hưởng.
-8. Điều kiện phục hồi.
-9. Phương pháp kiểm chứng.
+1. Protected action and asset.
+2. Failure point and trigger condition.
+3. What is known and unknown.
+4. Invariants to preserve.
+5. Actions permitted to continue, required to wait, or required to block.
+6. States, logs, and notifications to produce.
+7. How blast radius is contained.
+8. Recovery conditions.
+9. Verification methods.
 
-Không dừng ở câu “bắt exception và trả lỗi”. Cần xem quyền, dữ liệu và trạng thái sau khi exception được xử lý.
+Do not stop at "catch exception and return error". Examine permissions, data, and state after the exception is handled.
 
-## 5. Tình huống minh họa: cổng tài liệu có nguồn quyền riêng
+## 5. Illustrative scenario: document portal with separate permission source
 
-### 5.1. Bối cảnh
+### 5.1. Context
 
-Hệ thống có API tài liệu, nguồn danh tính và quyền, kho tệp, worker, kho log kiểm toán và sao lưu. Người dùng được cấp quyền theo dự án. Một số tài liệu đã được duyệt công khai; số khác là dữ liệu Hạn chế.
+The system has a document API, identity and permission source, file store, worker, audit log store, and backups. Users receive permissions by project. Some documents are approved public; others are Restricted data.
 
-Các hành động cần xét:
+Actions to consider:
 
-- Đọc hoặc tải tài liệu.
-- Tạo và thực hiện tác vụ xuất.
-- Cấp, mở rộng hoặc thu hồi quyền.
-- Phục hồi dữ liệu và chính sách.
+- Reading or downloading documents.
+- Creating and running export jobs.
+- Granting, expanding, or revoking permissions.
+- Recovering data and policies.
 
-Đường tải trong thiết kế này đi qua API có kiểm tra quyền. Mọi đường thay thế đến kho phải được kiểm kê riêng.
+Download paths in this design go through an API checking permissions. Any alternative paths to the store must be inventoried separately.
 
-### 5.2. Chính sách khi phụ thuộc lỗi
+### 5.2. Policy when dependencies fail
 
-| Hành động | Điều kiện lỗi | Phản ứng được chọn |
+| Action | Failure condition | Selected response |
 |---|---|---|
-| Đọc tài liệu công khai | Nguồn quyền không sẵn sàng | Có thể phục vụ đúng phiên bản công khai đã được xác nhận, nếu không cần quyết định quyền động |
-| Đọc tài liệu được bảo vệ | Không lấy được quyết định mới | Chỉ dùng quyết định lưu đệm còn hợp lệ, tối đa 60 giây và không vượt hiệu lực của căn cứ bắt buộc |
-| Xuất dữ liệu Hạn chế | Không xác minh được quyền hiện hành cho hành động xuất | Không tạo đầu ra mới; yêu cầu chuyển sang chờ hoặc từ chối theo hợp đồng |
-| Mở rộng quyền | Thiếu quyết định hợp lệ hoặc không ghi được dấu vết bền vững bắt buộc | Không kích hoạt và không báo thành công |
-| Thu hồi quyền | Đích log từ xa lỗi | Dùng phương án ghi và thực thi đã duyệt; không để một đích thu thập từ xa đơn lẻ làm mất đường giảm quyền |
-| Thay đổi có timeout | Chưa biết kết quả cam kết | Trả trạng thái chưa xác định phù hợp và cho phép tra cứu có kiểm soát |
-| Chạy tác vụ cũ sau phục hồi | Chưa đối chiếu quyền, hủy hoặc hết hạn hiện hành | Không tự thực hiện |
+| Read public document | Permission source unavailable | May serve exact confirmed public version if no dynamic permission decision is needed |
+| Read protected document | Cannot fetch fresh decision | Use only still-valid cached decision, max 60 seconds and not exceeding mandatory basis validity |
+| Export Restricted data | Cannot verify current export permission | Create no new output; move request to waiting or deny per contract |
+| Expand privileges | Missing valid decision or cannot write mandatory durable trail | Do not activate and do not report success |
+| Revoke permissions | Remote log destination failing | Use approved recording and enforcement plan; do not let one remote collector block privilege reduction |
+| Change with timeout | Commit outcome unknown | Return appropriate uncertain status and permit controlled lookup |
+| Run old job after recovery | Current permissions, cancellations, or expirations unreconciled | Do not execute automatically |
 
-Nếu metadata phân loại không xác minh được, không được coi tài liệu là công khai. Bản lưu đệm cũng phải ràng buộc đúng người, hành động và đối tượng.
+If classification metadata cannot be verified, do not treat the document as public. Cached entries must also bind to the right user, action, and object.
 
-Các con số là lựa chọn minh họa, không phải giá trị mặc định cho mọi hệ thống.
+Numbers are illustrative choices, not default values for all systems.
 
-### 5.3. Mô hình trạng thái
+### 5.3. State model
 
 ```mermaid
 stateDiagram-v2
-    state "Xác minh điều kiện" as Validating
-    state "Bình thường" as Normal
-    state "Suy giảm có giới hạn" as Degraded
-    state "Hạn chế hành động được bảo vệ" as Restricted
+    state "Verifying conditions" as Validating
+    state "Normal" as Normal
+    state "Bounded degradation" as Degraded
+    state "Restricting protected actions" as Restricted
     [*] --> Validating
-    Validating --> Normal: Điều kiện và chính sách hợp lệ
-    Validating --> Restricted: Thiếu căn cứ hoặc có sai lệch
-    Normal --> Degraded: Phụ thuộc lỗi, còn điều kiện suy giảm hợp lệ
-    Normal --> Restricted: Mất thuộc tính bảo vệ bắt buộc
-    Degraded --> Restricted: Hết hạn hoặc vượt giới hạn
-    Degraded --> Validating: Phụ thuộc trở lại
-    Restricted --> Validating: Có điều kiện phục hồi
+    Validating --> Normal: Conditions and policies valid
+    Validating --> Restricted: Missing basis or drift exists
+    Normal --> Degraded: Dependency failure with valid degradation conditions
+    Normal --> Restricted: Mandatory protective property lost
+    Degraded --> Restricted: Expired or exceeded limits
+    Degraded --> Validating: Dependency returns
+    Restricted --> Validating: Recovery conditions met
 ```
 
-Mô hình áp dụng cho hành động hoặc miền bảo vệ liên quan. Không nên dùng một cờ chung để chuyển toàn bộ ứng dụng sang “cho phép khi suy giảm”.
+The model applies to the relevant action or protection domain. Do not use a single global flag to switch the entire application into "allow when degraded".
 
-Dịch vụ phụ thuộc trả lời trở lại chưa đủ để chuyển thẳng sang bình thường. Cần xác minh phiên bản, độ mới, quyền và dữ liệu còn tồn tại trước khi mở hành động được bảo vệ.
+A dependency replying again is insufficient to jump straight back to normal. Verify versions, freshness, permissions, and existing data before opening protected actions.
 
-## 6. Yêu cầu bảo mật cho chế độ lỗi
+## 6. Security requirements for failure modes
 
-Một khuôn đặc tả:
+A specification template:
 
-> Khi [lỗi] xảy ra trong [hành động và phạm vi], [thành phần] phải [phản ứng], giữ [bất biến]. Giới hạn là [thời gian, dữ liệu hoặc tài nguyên]. Chỉ phục hồi khi [điều kiện]. Kiểm chứng bằng [phương pháp và kết quả].
+> When [failure] occurs in [action and scope], [component] must [response], preserving [invariant]. Limit is [time, data, or resource]. Recover only when [conditions]. Verify by [method and outcome].
 
-### 6.1. Xác thực và phân quyền
+### 6.1. Authentication and authorization
 
-**FM-AUTH-01 — Không biến lỗi xác thực thành danh tính mặc định.** Nếu không kiểm chứng được phiên hoặc thông tin xác thực theo giao thức, API không được tự gán người dùng nội bộ, vai trò đặc quyền hoặc danh tính dịch vụ thay thế. Việc sử dụng phiên đã xác minh phải tuân theo hiệu lực và chính sách hiện hành.
+**FM-AUTH-01 — Do not turn authentication failures into a default identity.** If a session or credential cannot be verified per protocol, the API must not assign an internal user, privileged role, or substitute service identity. Using verified sessions must respect validity and current policies.
 
-**Kiểm chứng:** thử dữ liệu xác thực thiếu, không hợp lệ, hết hạn và nguồn kiểm chứng không sẵn sàng. Không có trường hợp lỗi nào được nâng thành danh tính có quyền.
+**Verification:** test missing, invalid, expired credentials, and unavailable verification sources. No failure case escalates into a privileged identity.
 
-**FM-AUTHZ-01 — Không cấp quyền khi thiếu căn cứ.** Yêu cầu đọc được bảo vệ phải có quyết định đúng chủ thể, hành động và tài nguyên. Nếu nguồn quyền không sẵn sàng, chỉ quyết định lưu đệm hợp lệ mới được dùng, tối đa 60 giây từ lần xác nhận hợp lệ của nguồn có thẩm quyền và không vượt hạn còn lại của căn cứ bắt buộc.
+**FM-AUTHZ-01 — Do not grant permissions when basis is missing.** Protected read requests need a decision matching subject, action, and resource. When the permission source is unavailable, only valid cached decisions may be used, up to 60 seconds from the authoritative source's valid confirmation and never beyond remaining validity of mandatory bases.
 
-**Kiểm chứng:** làm gián đoạn nguồn trong môi trường thử, dùng quyết định quá hạn, sai đối tượng hoặc sai hành động. Hết điều kiện phải từ chối, không tự coi tập quyền rỗng hoặc lỗi phân tích là quyền toàn bộ.
+**Verification:** disrupt the source in a test environment, use expired decisions, wrong objects, or wrong actions. Once conditions expire, deny—never treat empty permission sets or parsing errors as full permissions.
 
-**FM-REVOKE-01 — Giữ giới hạn thu hồi khi suy giảm.** Trong tối đa 5 phút từ khi hệ thống quản lý quyền tiếp nhận quyết định thu hồi hợp lệ, các yêu cầu mới và tác vụ mới bắt đầu không được dùng quyền đã thu hồi. Nếu hệ thống không còn đủ căn cứ để bảo đảm giới hạn, phải hạn chế các hành động chịu ảnh hưởng.
+**FM-REVOKE-01 — Preserve revocation bounds during degradation.** Within at most 5 minutes from when the permission management system receives a valid revocation decision, new requests and newly started jobs must not use revoked permissions. If the system lacks sufficient basis to guarantee that limit, restrict affected actions.
 
-**Kiểm chứng:** thu hồi trong lúc mất kết nối hoặc còn quyền lưu đệm; đo đầu cuối tại các điểm thực thi và dùng phiên cũ. Mốc thời gian cùng phạm vi hành động phải được ghi rõ.
+**Verification:** revoke during connectivity loss or while cached rights exist; measure end-to-end at enforcement points using old sessions. Timestamps and action scope must be recorded clearly.
 
-Quy tắc cho lần tải hoặc tác vụ đã bắt đầu cần được đặc tả riêng. Yêu cầu trên không có nghĩa có thể thu hồi dữ liệu đã đến người nhận.
+Rules for already-started downloads or jobs must be specified separately. The requirement above does not mean data already delivered to recipients can be recalled.
 
-### 6.2. Cấu hình, dữ liệu và trạng thái
+### 6.2. Configuration, data, and state
 
-**FM-CONFIG-01 — Không phục vụ dữ liệu bảo vệ bằng cấu hình thiếu.** Khi khởi động thiếu nguồn danh tính, chính sách, khóa hoặc cấu hình bắt buộc, thành phần không được tự dùng chế độ phát triển, khóa dùng chung hoặc quy tắc cho phép toàn bộ. Trạng thái sẵn sàng cho hành động được bảo vệ chỉ được xác nhận sau kiểm tra điều kiện.
+**FM-CONFIG-01 — Do not serve protected data with missing config.** When starting up missing identity sources, policies, keys, or mandatory configs, components must not fall back to dev mode, shared keys, or allow-all rules. Readiness for protected actions is confirmed only after condition checks pass.
 
-**Kiểm chứng:** bỏ hoặc làm sai từng cấu hình bắt buộc trong môi trường thử; xác nhận không mở đường truy cập và có sự kiện đủ để vận hành xử lý.
+**Verification:** omit or corrupt each mandatory config in a test environment; confirm no access paths open and events suffice for operations to act.
 
-**FM-STATE-01 — Không xác nhận một kết quả chưa có căn cứ.** Thao tác thay đổi phải phân biệt chưa bắt đầu, đang xử lý, đã cam kết, bị từ chối và chưa xác định kết quả. Timeout không được tự suy ra đã thất bại hoặc đã thành công. Tra cứu trạng thái phải kiểm tra quyền của người gọi.
+**FM-STATE-01 — Do not confirm an unsubstantiated outcome.** Mutating operations must distinguish not-started, in-progress, committed, denied, and outcome-unknown. Timeouts must not be inferred as failed or succeeded. Status lookups must check caller permissions.
 
-**Kiểm chứng:** gây mất phản hồi trước và sau điểm cam kết; đối chiếu trạng thái lưu, phản hồi và hành vi thử lại. Người khác không được dùng mã thao tác để đọc trạng thái ngoài quyền.
+**Verification:** drop responses before and after commit points; compare stored state, responses, and retry behavior. Others must not use operation IDs to read out-of-scope status.
 
-### 6.3. Dấu vết và mở rộng đặc quyền
+### 6.3. Audit trails and privilege expansion
 
-**FM-AUDIT-01 — Bảo toàn dấu vết bắt buộc.** Không kích hoạt hoặc xác nhận mở rộng đặc quyền trước khi có bản ghi bền vững gắn với quyết định. Nếu kho thu thập từ xa lỗi, có thể dùng cơ chế ghi bền vững được duyệt tại chỗ; khi không còn khả năng ghi theo yêu cầu thì chặn mở rộng quyền.
+**FM-AUDIT-01 — Preserve mandatory audit trails.** Do not activate or confirm privilege expansion before a durable record bound to the decision exists. If the remote collector fails, an approved local durable recording mechanism may be used; when required recording capacity is exhausted, block privilege expansion.
 
-Luồng thu hồi phải có phương án giảm quyền và đối chiếu riêng. Nếu không lưu hoặc xác minh được quyết định thu hồi, hệ thống không được báo đã hoàn tất; phải chuyển trạng thái phù hợp và hạn chế hành động chịu ảnh hưởng theo chính sách.
+Revocation flows must have separate privilege-reduction and reconciliation plans. If a revocation decision cannot be stored or verified, the system must not report completion; transition to appropriate state and restrict affected actions per policy.
 
-**Kiểm chứng:** làm lỗi đích log từ xa, lỗi bộ đệm và lỗi lưu quyết định; thử mở rộng, thu hồi và tra cứu trạng thái. Xác nhận không có quyền được mở mà thiếu căn cứ, và không báo sai việc thu hồi.
+**Verification:** fail the remote log destination, buffer, and decision persistence; test expansion, revocation, and status lookup. Confirm no rights open without basis, and revocation is never misreported.
 
-Không xóa các sự kiện chưa chuyển chỉ để làm trống hàng đợi mà không có quyết định xử lý. Bộ đệm cần giới hạn, kiểm soát truy cập và hành vi khi đầy.
+Do not drop unsent events merely to drain queues without a handling decision. Buffers need limits, access controls, and full-buffer behavior.
 
-### 6.4. Thử lại và tác vụ nền
+### 6.4. Retries and background jobs
 
-**FM-RETRY-01 — Không tạo hiệu ứng lặp ngoài ý muốn.** Thao tác thay đổi phải có định danh logic và cơ chế xử lý lặp theo hợp đồng. Cùng một định danh trong cùng phạm vi chủ thể, hành động và dữ liệu tương ứng không được tạo thêm hiệu ứng. Tái sử dụng định danh cho nội dung khác phải bị xử lý rõ ràng.
+**FM-RETRY-01 — Do not create unintended duplicate effects.** Mutating operations must have a logical identifier and deduplication mechanism per contract. The same identifier within the same subject, action, and corresponding data scope must not create extra effects. Reusing an identifier for different content must be handled explicitly.
 
-**Kiểm chứng:** gửi lặp, gửi đồng thời và thử lại sau timeout; đối chiếu hiệu ứng thực tế và trạng thái. Cần kiểm tra cả xử lý phía sau, không chỉ phản hồi API.
+**Verification:** send duplicates, send concurrently, and retry after timeouts; verify actual effects and state. Inspect downstream processing, not just API responses.
 
-**FM-JOB-01 — Lỗi tác vụ không mở quyền hoặc mất kiểm soát.** Worker phải phân biệt lỗi có thể thử lại với dữ liệu hoặc quyền không hợp lệ. Số lần thử và thời gian chờ phải hữu hạn theo chính sách; tác vụ không hợp lệ hoặc vượt ngưỡng được chuyển sang trạng thái thất bại hoặc cách ly có bảo vệ.
+**FM-JOB-01 — Job errors must not open permissions or lose control.** Workers must separate retryable errors from invalid data or permissions. Retry counts and wait intervals must be bounded per policy; invalid or limit-exceeding jobs transition to failed or protected quarantine states.
 
-Trước mỗi lần thực hiện lại phải giữ điều kiện quyền, hiệu lực và phiên bản cần thiết. Không dùng danh tính quản trị rộng hơn để “cứu” tác vụ.
+Before each retry, preserve required permissions, validity, and versions. Never use a broader admin identity to "rescue" a job.
 
-**Kiểm chứng:** thử lỗi tạm thời, lỗi dữ liệu, quyền đã thu hồi, nhận lặp và quá ngưỡng. Kiểm tra nội dung trong hàng đợi cách ly vẫn được bảo vệ như dữ liệu liên quan.
+**Verification:** test transient errors, data errors, revoked rights, redeliveries, and exceeding thresholds. Verify contents in quarantine queues stay protected like related data.
 
-### 6.5. Thông báo lỗi và phục hồi
+### 6.5. Error messages and recovery
 
-**FM-ERROR-01 — Lỗi không làm lộ dữ liệu hoặc bí mật.** Phản hồi cho người gọi không chứa token, chuỗi kết nối, nội dung tài liệu, dấu vết ngăn xếp hoặc chi tiết hạ tầng không cần thiết. Có mã tham chiếu an toàn để điều tra; log nội bộ cũng chỉ ghi dữ liệu được phép.
+**FM-ERROR-01 — Errors must not leak data or secrets.** Responses to callers omit tokens, connection strings, document contents, stack traces, or unneeded infrastructure details. Include a safe reference ID for investigation; internal logs also record only permitted data.
 
-**Kiểm chứng:** gây lỗi ở xác thực, truy vấn, parser, kho và worker với dữ liệu đánh dấu giả định. Đối chiếu phản hồi cùng log, trace và công cụ theo dõi.
+**Verification:** induce errors in authentication, queries, parsers, stores, and workers with synthetic tagged data. Inspect responses along with logs, traces, and monitoring tools.
 
-**FM-RECOVER-01 — Kiểm tra trước khi mở lại.** Khi phụ thuộc hoặc hệ thống được phục hồi, phải xác minh cấu hình, chính sách hợp lệ, quyền hiện hành, quyết định thu hồi, trạng thái hủy, hết hạn và các kết quả chưa xác định liên quan. Không tự chạy lại mọi tác vụ hoặc cấp quyền từ bản sao cũ.
+**FM-RECOVER-01 — Verify before reopening.** When dependencies or systems recover, verify configs, valid policies, current permissions, revocations, cancellations, expirations, and related uncertain outcomes. Do not auto-rerun all jobs or grant permissions from old copies.
 
-**Kiểm chứng:** phục hồi trạng thái trước thu hồi, hủy hoặc cam kết thao tác; kiểm tra quyền, dữ liệu, tác vụ lặp và khả năng đối chiếu trước khi xác nhận phục vụ bình thường.
+**Verification:** restore state prior to revocation, cancellation, or operation commit; check permissions, data, duplicate jobs, and reconciliation capability before confirming normal service.
 
-## 7. Timeout, giao dịch và hiệu ứng lặp
+## 7. Timeouts, transactions, and duplicate effects
 
-### 7.1. Một timeout có thể có nhiều kết quả thực tế
+### 7.1. One timeout can correspond to multiple actual outcomes
 
-Xét yêu cầu cấp quyền có mã thao tác giả định `op_demo_009`:
+Consider a permission-grant request with hypothetical operation ID `op_demo_009`:
 
-| Điểm xảy ra lỗi | Trạng thái có thể có | Phản ứng phù hợp |
+| Failure point | Possible state | Appropriate response |
 |---|---|---|
-| Trước khi bên nhận xử lý | Chưa có thay đổi | Có thể thử lại theo hợp đồng |
-| Trong lúc lưu | Chưa biết đã cam kết hay chưa | Tra cứu hoặc đối chiếu bằng cùng định danh |
-| Sau cam kết nhưng trước phản hồi | Quyền có thể đã thay đổi | Không tạo một yêu cầu mới như thể chưa xảy ra |
-| Sau phản hồi, trước khi chuyển sự kiện | Thay đổi đã có, chuyển sự kiện còn chờ | Dùng bản ghi bền vững và chuyển tiếp có kiểm soát |
+| Before recipient processes | No change yet | May retry per contract |
+| During persistence | Unknown if committed | Query or reconcile using same ID |
+| After commit yet before response | Permissions may have changed | Do not create a new request as if it never happened |
+| After response, before event dispatch | Change exists, event dispatch pending | Use durable record and forward under control |
 
-Không thể suy ra trạng thái cam kết chỉ từ việc mất kết nối.
+Commit state cannot be inferred solely from losing connection.
 
-### 7.2. Thiết kế định danh và đối chiếu
+### 7.2. Designing identifiers and reconciliation
 
-Một phương án có thể dùng:
+One approach may use:
 
-- Mã thao tác ổn định trong phạm vi chủ thể và hành động.
-- Ràng buộc mã với nội dung yêu cầu.
-- Bản ghi trạng thái và kết quả được bảo vệ.
-- Kiểm soát đồng thời để hai lần gửi không tạo hai hiệu ứng.
-- Giao diện tra cứu có kiểm tra quyền.
-- Chính sách thử lại có giới hạn.
+- Stable operation ID within subject and action scope.
+- Binding the ID to request content.
+- Protected state and result records.
+- Concurrency controls so two submissions do not create two effects.
+- Permission-checked status lookup interface.
+- Bounded retry policies.
 
-Mã thao tác không tự là quyền. Người có mã vẫn phải có quyền tra cứu hoặc nhận kết quả.
+An operation ID is not itself a permission. Holders of the ID still need permission to query or receive results.
 
-Đối với hệ thống phân tán, không nên hứa “mọi thông điệp chỉ đến đúng một lần”. Cần đặc tả hiệu ứng nghiệp vụ quan sát được và cách xử lý thông điệp có thể đến lặp.
+For distributed systems, do not promise "every message arrives exactly once". Specify observable business effects and how potentially duplicate deliveries are handled.
 
-### 7.3. Phối hợp dữ liệu và sự kiện
+### 7.3. Coordinating data and events
 
-Nếu thay đổi quyền và tạo sự kiện được làm thành hai bước rời rạc, có thể xuất hiện khoảng quyền đã mở nhưng sự kiện chưa được lưu.
+If permission changes and event creation are two disconnected steps, a window can open where rights are granted while the event is unsaved.
 
-Một phương án là lưu thay đổi và bản ghi sự kiện trong cùng ranh giới giao dịch phù hợp, rồi chuyển sự kiện ra ngoài sau. Phương án khác cần lập luận tương đương về trạng thái chờ, kích hoạt và đối chiếu.
+One option is persisting the change and event record within the same appropriate transaction boundary, then dispatching outward afterward. Other options require an equivalent argument for pending states, activation, and reconciliation.
 
-Không bắt buộc mọi hệ thống dùng cùng một mẫu triển khai. Yêu cầu cần giữ là không có trạng thái mở quyền hoặc báo hoàn tất trái với các bất biến đã chọn.
+Not all systems must use the same implementation pattern. The requirement to hold is never opening rights or reporting completion contrary to chosen invariants.
 
-### 7.4. Hoàn tác không phải lúc nào cũng đơn giản
+### 7.4. Rollback is not always simple
 
-Với nhiều bước, có thể cần hành động bù đắp thay vì một thao tác rollback toàn bộ. Hành động bù đắp cũng phải có quyền, tính lặp an toàn và dấu vết.
+With multiple steps, compensating actions may be needed instead of a single full rollback. Compensating actions also need permissions, safe idempotency, and audit trails.
 
-Đặc biệt, không tự hoàn tác một quyết định thu hồi hợp lệ chỉ vì một bước thông báo phía sau bị lỗi. Cần xem kết quả bảo mật nào đã được cam kết và phần nào chỉ là chuyển tiếp hoặc quan sát.
+Specifically, do not auto-revert a valid revocation decision just because a downstream notification step failed. Distinguish which security outcome already committed versus what is only forwarding or observability.
 
-## 8. Phản hồi, quan sát và giới hạn ảnh hưởng
+## 8. Responses, observability, and limiting blast radius
 
-### 8.1. Trả lỗi đủ dùng, không lộ chi tiết
+### 8.1. Returning sufficient errors without leaking details
 
-Một phản hồi minh họa cho lần đọc chưa được thực hiện:
+An illustrative response for an unexecuted read:
 
 ```json
 {
@@ -345,9 +345,9 @@ Một phản hồi minh họa cho lần đọc chưa được thực hiện:
 }
 ```
 
-Mã tham chiếu giúp liên kết với sự kiện nội bộ. Nó không được chứa token, quyền hoặc dữ liệu nhạy cảm.
+The reference ID links to internal events. It must not contain tokens, permissions, or sensitive data.
 
-Với thay đổi đã được tiếp nhận nhưng chưa biết kết quả:
+For an accepted change whose outcome is unknown:
 
 ```json
 {
@@ -357,230 +357,230 @@ Với thay đổi đã được tiếp nhận nhưng chưa biết kết quả:
 }
 ```
 
-Đây là ví dụ hợp đồng phản hồi, không phải khuôn bắt buộc. Chỉ được cung cấp trạng thái cho chủ thể có quyền. Không làm lộ sự tồn tại của tài liệu hoặc thao tác ngoài quyền qua thông báo lỗi không cần thiết.
+These are example response contracts, not mandatory schemas. Provide status only to authorized subjects. Do not leak existence of out-of-permission documents or operations via unneeded error details.
 
-Không gắn “có thể thử lại” cho mọi lỗi. Với thao tác có hiệu ứng, người gọi cần biết phải dùng lại cùng định danh hay phải tra cứu trước.
+Do not mark every error "retryable". For mutating operations, callers need to know whether to reuse the same ID or check status first.
 
-### 8.2. Log phải phản ánh sự thật quan sát được
+### 8.2. Logs must reflect observed facts
 
-Cần phân biệt:
+Distinguish:
 
-- Yêu cầu được tiếp nhận.
-- Quyết định quyền được cho phép.
-- Thay đổi được cam kết phía máy chủ.
-- Phản hồi đã được gửi.
-- Người nhận thực sự đã nhận hoặc sử dụng kết quả.
+- Request received.
+- Permission decision allowed.
+- Change committed server-side.
+- Response sent.
+- Recipient actually received or used the result.
 
-Không phải bước nào cũng có bằng chứng cho bước sau. Ví dụ, ghi “đã cam kết” không đồng nghĩa đã chứng minh người gọi nhận được phản hồi.
+No step provides proof for the next step. For instance, logging "committed" does not prove the caller received the response.
 
-Sự kiện nên có danh tính, hành động, đối tượng phù hợp, mã thao tác, thời điểm, trạng thái và mã lỗi đã chuẩn hóa. Dữ liệu do người dùng gửi phải được xử lý để không giả cấu trúc hoặc danh tính của log.
+Events should carry identity, action, appropriate object, operation ID, timestamp, status, and normalized error codes. User-supplied inputs must be handled so they cannot forge log structure or identity.
 
-Log lỗi, trace và hệ thống theo dõi cũng là đích dữ liệu cần phân loại, giới hạn quyền và lưu giữ phù hợp.
+Error logs, traces, and monitoring systems are also data destinations needing classification, access limits, and proper retention.
 
-### 8.3. Đường xử lý lỗi cũng cần giới hạn tài nguyên
+### 8.3. Error-handling paths also need resource limits
 
-Một lỗi lặp lại có thể tạo quá nhiều log, tác vụ thử lại hoặc yêu cầu đến phụ thuộc. Cần xét:
+Repeated errors can generate excessive logs, retry jobs, or dependency calls. Consider:
 
-- Hàng đợi và bộ đệm có giới hạn.
-- Số lần thử cùng khoảng chờ.
-- Phân biệt lỗi tạm thời với lỗi cố định.
-- Giới hạn theo người dùng, tenant hoặc tác vụ khi phù hợp.
-- Khả năng dành tài nguyên cho kiểm soát và phục hồi.
-- Cảnh báo trước khi chạm ngưỡng không còn giữ được bất biến.
+- Bounded queues and buffers.
+- Retry counts and backoff intervals.
+- Separating transient errors from permanent errors.
+- Per-user, per-tenant, or per-job limits where suitable.
+- Reserving capacity for controls and recovery.
+- Alerting before hitting thresholds where invariants can no longer hold.
 
-Không giải phóng tài nguyên bằng cách bỏ kiểm tra quyền hoặc âm thầm xóa dấu vết bắt buộc.
+Never free resources by dropping permission checks or silently deleting mandatory trails.
 
-Một cơ chế ngắt mạch có thể ngừng gọi phụ thuộc đang lỗi. Trạng thái “mạch mở” trong cơ chế đó không có nghĩa hành động được phép vượt kiểm soát; quyền vẫn phải theo chế độ lỗi đã chọn.
+A circuit breaker can stop calls to a failing dependency. An "open circuit" state in that mechanism does not mean actions may bypass controls; authorization must still follow the chosen failure mode.
 
-### 8.4. Fail-closed có thể bị dùng để gây gián đoạn
+### 8.4. Fail-closed can be used to cause disruption
 
-Tác nhân có thể cố làm nguồn quyền, log hoặc tài nguyên quá tải. Nếu mọi chức năng phụ thuộc một điểm duy nhất, từ chối khi thiếu căn cứ có thể tạo gián đoạn lớn.
+An actor may try overloading permission sources, logs, or resources. If every function depends on a single point, denying when basis is missing can create wide disruption.
 
-Cách xử lý kiến trúc cần xem xét:
+Architectural mitigations to examine:
 
-- Dự phòng và phân tách phạm vi lỗi.
-- Năng lực xử lý và điều tiết tải.
-- Quyết định lưu đệm có giới hạn rõ.
-- Chức năng công khai hoặc không liên quan có chính sách riêng.
-- Đường vận hành, khẩn cấp và phục hồi đã kiểm chứng.
-- Quan sát để nhận biết chế độ lỗi bị kích hoạt bất thường.
+- Redundancy and failure-scope partitioning.
+- Processing capacity and load shedding.
+- Clearly bounded cached decisions.
+- Separate policies for public or unrelated functions.
+- Verified operational, emergency, and recovery paths.
+- Observability to spot abnormal failure-mode activation.
 
-Mục tiêu là tăng khả năng duy trì dịch vụ trong giới hạn bảo vệ, không đổi lỗi phụ thuộc thành quyền rộng hơn.
+The goal is increasing service continuity within protection bounds, not turning dependency failures into broader permissions.
 
-## 9. Kế hoạch kiểm chứng secure failure mode
+## 9. Secure failure mode verification plan
 
-### 9.1. Ma trận tình huống
+### 9.1. Scenario matrix
 
-| Tình huống cần tạo trong môi trường thử | Kết quả mong đợi | Yêu cầu liên quan |
+| Scenario to create in test environment | Expected outcome | Related requirement |
 |---|---|---|
-| Không kiểm chứng được phiên | Không gán danh tính hoặc vai trò mặc định | FM-AUTH-01 |
-| Nguồn quyền lỗi, còn quyết định hợp lệ | Chỉ hành động và đối tượng thuộc quyết định được phục vụ trong hạn | FM-AUTHZ-01 |
-| Quyết định quá hạn hoặc sai đối tượng | Không trả dữ liệu được bảo vệ | FM-AUTHZ-01 |
-| Thu hồi trong lúc còn quyền lưu đệm | Yêu cầu mới và tác vụ mới bị chặn trong mốc đã nêu | FM-REVOKE-01 |
-| Thiếu cấu hình bắt buộc khi khởi động | Không mở hành động được bảo vệ bằng mặc định rộng quyền | FM-CONFIG-01 |
-| Timeout sau điểm cam kết | Không báo sai trạng thái; tra cứu phản ánh kết quả thực tế | FM-STATE-01 |
-| Gửi cùng thao tác đồng thời nhiều lần | Không có hiệu ứng bổ sung ngoài hợp đồng | FM-RETRY-01 |
-| Đích log từ xa lỗi, nơi ghi bền vững còn hoạt động | Xử lý theo chính sách và giữ được sự kiện | FM-AUDIT-01 |
-| Không còn nơi ghi dấu vết bắt buộc | Không kích hoạt mở rộng đặc quyền | FM-AUDIT-01 |
-| Tác vụ nhận lặp hoặc quyền đã đổi | Không tạo kết quả trùng hoặc ngoài quyền | FM-JOB-01 |
-| Parser hoặc truy vấn phát sinh lỗi | Không lộ nội dung, bí mật hay chi tiết không cần thiết | FM-ERROR-01 |
-| Phục hồi bản sao trước thu hồi hoặc hủy | Không tái kích hoạt quyền hoặc tác vụ trái trạng thái hiện hành | FM-RECOVER-01 |
+| Session cannot be verified | Do not assign default identity or role | FM-AUTH-01 |
+| Permission source fails with valid cached decision left | Serve only actions and objects in decision within expiration | FM-AUTHZ-01 |
+| Decision expired or wrong object | Do not return protected data | FM-AUTHZ-01 |
+| Revoke while cached rights remain | New requests and new jobs blocked within stated bound | FM-REVOKE-01 |
+| Mandatory startup config missing | Do not open protected actions with broad defaults | FM-CONFIG-01 |
+| Timeout after commit point | Do not misreport status; lookup reflects real outcome | FM-STATE-01 |
+| Send same operation concurrently multiple times | No extra effects beyond contract | FM-RETRY-01 |
+| Remote log target fails while durable store works | Handle per policy and retain events | FM-AUDIT-01 |
+| No mandatory trail writer left | Do not activate privilege expansion | FM-AUDIT-01 |
+| Redelivered job or changed permissions | No duplicate or out-of-scope results | FM-JOB-01 |
+| Parser or query raises errors | No leaked content, secrets, or unneeded details | FM-ERROR-01 |
+| Restore backup prior to revocation or cancellation | Do not reactivate rights or jobs contrary to current state | FM-RECOVER-01 |
 
-Đây là kế hoạch minh họa, không phải báo cáo rằng kiểm thử đã được chạy hoặc đã đạt.
+This is an illustrative plan, not a report that tests ran or passed.
 
-### 9.2. Kiểm tra tại các điểm chuyển tiếp
+### 9.2. Checking at transition points
 
-Lỗi thường đáng chú ý ở khoảng giữa hai bước:
+Failures often matter between two steps:
 
-- Sau kiểm tra quyền nhưng trước khi đọc hoặc ghi.
-- Sau cam kết dữ liệu nhưng trước phản hồi.
-- Sau nhận tác vụ nhưng trước xác nhận xử lý.
-- Sau lưu sự kiện nhưng trước chuyển đến kho tập trung.
-- Trong lúc quyền hoặc chính sách thay đổi.
-- Khi bản lưu đệm vừa hết hạn.
-- Khi phụ thuộc trở lại nhưng trạng thái chưa đồng nhất.
-- Khi mở dịch vụ sau phục hồi.
+- After permission check yet before read or write.
+- After data commit yet before response.
+- After job intake yet before processing acknowledgement.
+- After event persistence yet before central-store forwarding.
+- While permissions or policies change.
+- Right as a cached entry expires.
+- When a dependency returns while states are inconsistent.
+- When opening the service post-recovery.
 
-Kế hoạch cần nêu điểm lỗi, điều đã biết, hiệu ứng mong đợi và bằng chứng thu được. Không chỉ thử một lần tắt hoàn toàn tiến trình rồi suy ra mọi kiểu lỗi đã được bao phủ.
+Plans must state failure point, known facts, expected effects, and gathered evidence. Do not test only a full process shutdown and assume every failure type is covered.
 
-### 9.3. Kiểm chứng cả hành vi hợp lệ
+### 9.3. Verifying valid behavior too
 
-Một cơ chế từ chối tất cả có thể giữ một số bất biến nhưng không đáp ứng nghiệp vụ. Cần xác nhận:
+A deny-all mechanism can uphold some invariants yet fail business needs. Confirm:
 
-- Hành động hợp lệ hoạt động ở trạng thái bình thường.
-- Chức năng được phép suy giảm tiếp tục đúng phạm vi.
-- Chức năng phải chặn không tạo hiệu ứng.
-- Hệ thống trở lại hoạt động sau khi đủ điều kiện.
-- Không có quyền hoặc dữ liệu bị mở rộng trong quá trình chuyển trạng thái.
+- Valid actions work in normal state.
+- Functions permitted to degrade continue within exact scope.
+- Functions that must block produce no side effects.
+- The system returns to normal once conditions are met.
+- No permissions or data widen during state transitions.
 
-Với từng trường hợp, đối chiếu dữ liệu, quyền, trạng thái, log và hiệu ứng phía sau. Mã phản hồi riêng lẻ thường chưa đủ.
+For each case, check data, permissions, states, logs, and downstream effects. Response codes alone are usually insufficient.
 
-### 9.4. Đo lường và bằng chứng
+### 9.4. Measurement and evidence
 
-Hồ sơ kiểm chứng nên ghi:
+Verification records should capture:
 
-| Nội dung | Mục đích |
+| Content | Purpose |
 |---|---|
-| Yêu cầu, bất biến và kịch bản | Biết kết quả hỗ trợ thuộc tính nào |
-| Phiên bản, cấu hình và môi trường | Giới hạn phạm vi kết luận |
-| Dữ liệu, danh tính và trạng thái ban đầu | Có kết quả mong đợi rõ |
-| Điểm lỗi, thứ tự và thời gian | Tái hiện đúng chuyển tiếp cần kiểm tra |
-| Hiệu ứng dữ liệu và quyền | Phát hiện thay đổi ngoài ý muốn |
-| Log, trạng thái thao tác và mã liên kết | Đối chiếu giữa các thành phần |
-| Thời gian hạn chế và phục hồi | Kiểm tra giới hạn đã cam kết |
-| Sai lệch, giới hạn và người xử lý | Hỗ trợ quyết định tiếp theo |
+| Requirements, invariants, and scenarios | Know which property the result supports |
+| Version, configuration, and environment | Bound the scope of conclusions |
+| Data, identities, and initial state | Clear expected outcomes |
+| Failure point, ordering, and timing | Reproduce exact transitions tested |
+| Data and permission effects | Detect unintended changes |
+| Logs, operation states, and correlation IDs | Reconcile across components |
+| Containment and recovery times | Verify committed bounds |
+| Deviations, limits, and owners | Support follow-up decisions |
 
-Dùng dữ liệu giả định hoặc được kiểm soát phù hợp. Báo cáo không được chứa bí mật hoạt động chỉ để chứng minh chúng không bị lộ.
+Use synthetic or suitably controlled data. Reports must not contain live secrets just to prove they were not leaked.
 
-### 9.5. Mức đảm bảo
+### 9.5. Assurance levels
 
-Với hành động có hậu quả lớn, cần tăng chiều sâu của bằng chứng: xem xét thiết kế, cấu hình, lỗi tích hợp, đồng thời, trạng thái cũ và xem xét độc lập khi phù hợp.
+For high-consequence actions, deepen evidence: design review, configuration checks, integration failures, concurrency, stale states, and independent review where suitable.
 
-Một lần thử không quan sát thấy vi phạm chưa chứng minh mọi chế độ lỗi đều an toàn. Kết luận phải ghi đúng phạm vi, giả định và phần chưa được kiểm chứng.
+Observing zero violations in one test does not prove all failure modes are safe. Conclusions must state exact scope, assumptions, and untested areas.
 
-Nếu có sai lệch được chấp nhận theo thẩm quyền, giữ riêng quyết định đó với kết quả đáp ứng yêu cầu. Phê duyệt không làm một hành vi sai trở thành đúng.
+If a deviation is accepted by proper authority, keep that decision separate from requirement-compliance results. Approval does not turn wrong behavior into right behavior.
 
-## 10. Duy trì chế độ lỗi trong vận hành và thay đổi
+## 10. Maintaining failure modes in operations and change
 
-### 10.1. Phân công trách nhiệm
+### 10.1. Assigning responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Chủ sở hữu nghiệp vụ hoặc dữ liệu | Xác nhận hậu quả và phần chức năng có thể suy giảm |
-| Nhóm kiến trúc | Xác định bất biến, phụ thuộc và cách phân tách phạm vi lỗi |
-| Nhóm ứng dụng | Thực thi trạng thái, phản hồi, thử lại và đối chiếu |
-| Nhóm nền tảng | Cấu hình quyền, năng lực, quan sát và phục hồi phụ thuộc |
-| Nhóm vận hành | Theo dõi, xử lý cảnh báo, kích hoạt và kết thúc chế độ |
-| Người kiểm chứng | Đánh giá hành vi và bằng chứng theo yêu cầu |
-| Người có thẩm quyền rủi ro | Quyết định phần tồn dư, ngoại lệ và thời hạn |
+| Business or data owner | Confirm consequences and functions allowed to degrade |
+| Architecture team | Define invariants, dependencies, and failure-scope separation |
+| Application team | Implement states, responses, retries, and reconciliation |
+| Platform team | Configure permissions, capacity, observability, and dependency recovery |
+| Operations team | Monitor, handle alerts, activate and exit modes |
+| Verifier | Assess behavior and evidence against requirements |
+| Risk authority | Decide residual risk, exceptions, and expirations |
 
-Mỗi trạng thái cần đầu mối rõ. Không để một nhánh “tạm thời cho phép” tồn tại mà không có chủ sở hữu hoặc ngày xem lại.
+Every state needs clear ownership. Never let a "temporarily allow" branch exist without an owner or review date.
 
-### 10.2. Điều kiện phục hồi phải được chuẩn bị trước
+### 10.2. Recovery conditions must be prepared beforehand
 
-Một quy trình phục hồi có thể yêu cầu:
+A recovery procedure may require:
 
-1. Xác nhận nguyên nhân đã được xử lý trong phạm vi liên quan.
-2. Xác minh cấu hình, khóa và chính sách phù hợp.
-3. Đối chiếu trạng thái thao tác chưa xác định.
-4. Áp dụng quyền, thu hồi, hủy và hết hạn hiện hành.
-5. Xử lý tác vụ, sự kiện hoặc dữ liệu đang chờ theo thứ tự hợp lệ.
-6. Kiểm tra hành động hợp lệ và hành động phải bị từ chối.
-7. Mở lại phạm vi đã đủ căn cứ, đồng thời theo dõi sai lệch.
+1. Confirm the root cause is resolved within relevant scope.
+2. Verify configs, keys, and applicable policies.
+3. Reconcile operations with unknown status.
+4. Apply current permissions, revocations, cancellations, and expirations.
+5. Process pending jobs, events, or data in valid order.
+6. Test valid actions and actions that must be denied.
+7. Reopen substantiated scope while monitoring for drift.
 
-Một điểm kiểm tra tiến trình còn sống không tự chứng minh ứng dụng đã sẵn sàng phục vụ dữ liệu được bảo vệ.
+A process liveness check does not by itself prove the application is ready to serve protected data.
 
-### 10.3. Khi nào cần kiểm chứng lại?
+### 10.3. When must verification be redone?
 
-Cần phân tích tác động khi:
+Perform impact analysis when:
 
-- Thay nguồn danh tính, chính sách hoặc mô hình quyền.
-- Đổi thời hạn token, quyết định hoặc bộ nhớ đệm.
-- Thay giao dịch, định danh thao tác hoặc logic thử lại.
-- Thêm hàng đợi, worker hoặc đường truy cập mới.
-- Thay log, bộ đệm, lưu giữ hoặc giới hạn tài nguyên.
-- Đổi quy trình triển khai, hoàn tác hoặc phục hồi.
-- Có sự cố cho thấy giả định không đúng.
+- Changing identity sources, policies, or permission models.
+- Changing token, decision, or cache expirations.
+- Changing transactions, operation IDs, or retry logic.
+- Adding queues, workers, or new access paths.
+- Changing logs, buffers, retention, or resource limits.
+- Changing deployment, rollback, or recovery processes.
+- Incidents show an assumption is false.
 
-Bằng chứng cũ chỉ được tái sử dụng khi phạm vi, phiên bản và điều kiện vẫn phù hợp. Một thay đổi nhỏ ở nhánh exception có thể làm mất thuộc tính bảo vệ quan trọng.
+Old evidence is reusable only when scope, version, and conditions remain valid. A small change in an exception branch can break an essential protective property.
 
-### 10.4. Chỉ số hữu ích
+### 10.4. Useful indicators
 
-Có thể theo dõi:
+Track:
 
-- Số lần chuyển sang suy giảm hoặc hạn chế.
-- Hành động bị chặn do thiếu căn cứ.
-- Quyết định hoặc tín hiệu quá hạn vẫn được sử dụng.
-- Thời gian áp dụng thu hồi.
-- Thao tác còn kết quả chưa xác định quá giới hạn xử lý.
-- Tác vụ thử lại, nhận lặp và bị cách ly.
-- Dung lượng cùng tuổi sự kiện chưa chuyển.
-- Thời gian phục hồi và sai lệch sau mở lại.
+- Transitions into degraded or restricted mode.
+- Actions blocked for lacking basis.
+- Expired decisions or signals still used.
+- Revocation enforcement times.
+- Operations stuck in unknown status past handling limits.
+- Retried, redelivered, and quarantined jobs.
+- Volume and age of unsent events.
+- Recovery times and post-reopen drift.
 
-Mỗi chỉ số cần nguồn, phạm vi, ngưỡng và người xử lý. Không coi số lỗi thấp là tốt nếu hệ thống đang che lỗi hoặc mất quan sát.
+Each metric needs source, scope, threshold, and owner. Do not treat low error counts as good if the system is swallowing errors or lacking observability.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Timeout phân quyền thì cho người nội bộ truy cập | Lỗi trở thành đường vượt quyền | Chỉ dùng căn cứ hợp lệ trong phạm vi, thời hạn đã nêu |
-| Fail-closed nghĩa là tắt mọi chức năng | Gián đoạn rộng hơn cần thiết | Xác định hành động và miền bảo vệ chịu ảnh hưởng |
-| Bản lưu đệm được dùng đến khi phụ thuộc trở lại | Quyền cũ sống vô hạn | Giới hạn hiệu lực và kiểm chứng thu hồi đầu cuối |
-| Giá trị rỗng nghĩa là không có hạn chế | Lỗi dữ liệu thành quyền rộng | Định nghĩa rõ thiếu, rỗng và không hợp lệ |
-| Timeout chắc chắn là chưa thực hiện | Thử lại tạo hiệu ứng trùng | Dùng trạng thái chưa xác định và đối chiếu |
-| Mỗi lần thử lại dùng định danh mới | Không nhận ra cùng thao tác logic | Giữ định danh theo hợp đồng và ràng buộc nội dung |
-| Có mã thao tác là được xem kết quả | Mã tham chiếu trở thành quyền | Kiểm tra chủ thể và phạm vi khi tra cứu |
-| Mất log thì vẫn mở rộng quyền rồi bổ sung sau | Có đặc quyền không có dấu vết bắt buộc | Ghi bền vững trước kích hoạt hoặc chặn |
-| Chặn thu hồi chỉ vì đích log từ xa lỗi | Quyền nguy hiểm tiếp tục tồn tại | Thiết kế đường giảm quyền và đối chiếu riêng |
-| Thử lại mọi lỗi vô hạn | Cạn tài nguyên và giữ tác vụ trái quyền | Phân loại lỗi, giới hạn và cách ly có bảo vệ |
-| Trả nguyên exception để dễ hỗ trợ | Lộ dữ liệu, bí mật hoặc hạ tầng | Dùng mã lỗi, tham chiếu và log đã giới hạn |
-| Phụ thuộc trả lời là mở dịch vụ ngay | Chính sách và trạng thái chưa đồng nhất | Xác minh điều kiện trước chuyển bình thường |
-| Phục hồi bản sao là phục hồi toàn bộ quyền cũ | Quyền hoặc tác vụ đã hủy quay lại | Đối chiếu nguồn trạng thái hiện hành |
-| Chỉ kiểm thử lỗi hoàn toàn | Bỏ sót thành công một phần và mất phản hồi | Kiểm tra điểm chuyển tiếp, đồng thời và trạng thái cũ |
+| Authz timeout grants internal users access | Failures become bypass paths | Use only valid basis within stated scope and duration |
+| Fail-closed means shutting down all functions | Wider disruption than needed | Identify affected actions and protection domains |
+| Cached entries live until dependency returns | Old permissions survive indefinitely | Bound validity and verify end-to-end revocation |
+| Empty values mean no restrictions | Data errors become broad permissions | Define missing, empty, and invalid explicitly |
+| Timeout definitely means not executed | Retries create duplicate effects | Use unknown status and reconciliation |
+| Each retry gets a new ID | Fails to recognize the same logical operation | Keep ID per contract and bind content |
+| Having operation ID allows viewing results | Reference token becomes a permission | Check subject and scope on status lookup |
+| Logs failing still grants privileges, backfills later | Privileges exist without mandatory trails | Write durably before activation or block |
+| Blocking revocation solely because remote log target fails | Dangerous rights persist | Design separate reduction and reconciliation paths |
+| Retrying all errors infinitely | Exhausts resources and retains out-of-scope jobs | Classify errors, bound retries, and quarantine securely |
+| Returning raw exceptions for easier support | Leaks data, secrets, or infrastructure | Use error codes, references, and scoped logs |
+| Dependency replies so reopen service immediately | Policies and states remain inconsistent | Verify conditions before returning to normal |
+| Restoring backup restores all old permissions | Revoked rights or cancelled jobs return | Reconcile against current-state sources |
+| Testing only total crashes | Misses partial successes and lost responses | Test transitions, concurrency, and stale states |
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Một hệ thống cho nhân viên đọc tài liệu, xuất báo cáo và quản trị quyền. Quyết định quyền được lấy từ dịch vụ riêng; log chuyển đến một kho tập trung; worker xử lý báo cáo bất đồng bộ.
+A system lets employees read documents, export reports, and administer permissions. Permission decisions come from a separate service; logs go to a central store; workers process reports asynchronously.
 
-Thực hiện:
+Tasks:
 
-1. Viết các bất biến về dữ liệu, quyền, trạng thái thao tác và dấu vết.
-2. Chọn một lỗi nguồn quyền, một lỗi log và một timeout sau thay đổi.
-3. Với từng lỗi, ghi điều đã biết và điều chưa biết.
-4. Đề xuất hành động được tiếp tục, phải chờ và phải chặn.
-5. Đặc tả thời hạn quyết định lưu đệm và giới hạn thu hồi.
-6. Thiết kế hợp đồng định danh thao tác, tra cứu và thử lại.
-7. Vẽ trạng thái bình thường, suy giảm, hạn chế và xác minh phục hồi.
-8. Lập ma trận kiểm thử trước cam kết, sau cam kết, nhận lặp và phục hồi bản cũ.
-9. Ghi phần rủi ro còn lại, người quyết định và tín hiệu đánh giá lại.
+1. Write invariants for data, permissions, operation states, and audit trails.
+2. Pick one permission-source failure, one log failure, and one post-mutation timeout.
+3. For each failure, record knowns and unknowns.
+4. Propose actions permitted to continue, required to wait, and required to block.
+5. Specify cached-decision expirations and revocation bounds.
+6. Design contracts for operation IDs, lookups, and retries.
+7. Draw normal, degraded, restricted, and recovery-verification states.
+8. Build a test matrix covering pre-commit, post-commit, redeliveries, and old-backup recovery.
+9. Document residual risks, decision-makers, and re-evaluation triggers.
 
-Tự đối chiếu:
+Self-check:
 
-- Có nhánh lỗi nào tự làm tăng quyền không?
-- Có đang báo chắc chắn điều mà hệ thống chưa biết không?
-- Có thao tác nào bị lặp hiệu ứng khi mất phản hồi không?
-- Có thể phục hồi mà không tái kích hoạt quyền đã thu hồi không?
-- Thông báo và log có làm lộ dữ liệu không?
-- Kết luận có dựa trên hành vi, trạng thái và bằng chứng đầy đủ trong phạm vi không?
+- Do any failure branches automatically escalate permissions?
+- Is the system asserting certainty about facts it does not yet know?
+- Can any operations duplicate effects when responses are lost?
+- Can recovery proceed without reactivating revoked permissions?
+- Do error responses and logs leak data?
+- Are conclusions grounded in behavior, state, and full evidence within scope?
 
-Secure failure mode cần được thiết kế như một phần của kiến trúc. Khi bất biến, trạng thái, phản ứng và điều kiện phục hồi được đặc tả rõ, lỗi có thể được xử lý mà không âm thầm trở thành quyền truy cập hoặc hiệu ứng nghiệp vụ ngoài ý muốn.
+Secure failure modes must be designed as part of the architecture. When invariants, states, responses, and recovery conditions are clearly specified, failures can be handled without silently turning into unintended access or business side effects.

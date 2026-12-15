@@ -1,10 +1,10 @@
-# `Mac.doFinal` trong Java JCA: kết thúc phép tính HMAC đúng cách
+# `Mac.doFinal` in Java JCA: Finalizing HMAC Computations Properly
 
-## 1. Vai trò của `Mac.doFinal`
+## 1. Role of `Mac.doFinal`
 
-Trong **Java Cryptography Architecture (JCA)**, lớp `javax.crypto.Mac` cung cấp giao diện tính **Message Authentication Code (MAC)**. Với `HmacSHA256`, ứng dụng cung cấp **shared secret** và **message bytes**; kết quả là một MAC dài 32 byte. Phương thức `Mac.doFinal` là bước **kết thúc việc tính MAC** cho message đang được đưa vào đối tượng `Mac`.
+In the **Java Cryptography Architecture (JCA)**, the `javax.crypto.Mac` class provides an interface for computing a **Message Authentication Code (MAC)**. With `HmacSHA256`, the application supplies a **shared secret** and **message bytes**; the output is a 32-byte MAC. The `Mac.doFinal` method is the step that **completes the MAC computation** for the message fed into the `Mac` object.
 
-Bài này thuộc chương **JCA Mac API** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module hướng đến xác thực HTTP request bằng HMAC: client và server cùng biết shared secret; hai phía tạo một **canonical request** từ method, URI, header và/hoặc body theo hợp đồng ký; server tính lại HMAC để xác minh, kiểm tra timestamp/nonce chống replay, hỗ trợ key rotation và kiểm thử khi request đi qua proxy/gateway. Đối với chủ đề **`Mac.doFinal`**, điểm mấu chốt là hiểu chính xác những byte nào đã được đưa vào phép tính, lúc nào phép tính hoàn tất và trạng thái `Mac` ra sao sau đó.
+This lesson belongs to the **JCA Mac API** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module targets HTTP request authentication using HMAC: client and server share a secret; both sides construct a **canonical request** from method, URI, headers, and/or body according to a signing contract; the server recomputes the HMAC to verify, checks timestamp/nonce against replay, supports key rotation, and tests requests passing through proxies/gateways. For **`Mac.doFinal`**, the core objective is knowing precisely which bytes were fed into the calculation, when the calculation finishes, and what state the `Mac` object is in afterward.
 
 ```text
 secretKeyBytes + canonicalRequestBytes
@@ -16,67 +16,67 @@ Mac.getInstance("HmacSHA256")
 mac.init(secretKey)
         |
         v
-mac.update(...)          [tùy chọn: đưa message vào theo từng phần]
+mac.update(...)          [optional: feed message incrementally]
         |
         v
-mac.doFinal(...)         [kết thúc và xuất MAC]
+mac.doFinal(...)         [finalize and output MAC]
         |
         v
-32 byte HMAC-SHA256  -->  hex hoặc Base64 để gửi qua HTTP
+32-byte HMAC-SHA256  -->  hex or Base64 for HTTP transmission
 ```
 
-**Phân biệt ngay từ đầu:** `doFinal` **không** mã hóa request, **không** tự kiểm tra timestamp/nonce, **không** xác định quyền truy cập và **không** quyết định dữ liệu HTTP nào cần ký. Nó chỉ tính MAC trên message bytes đã được cung cấp. Việc xác thực request phụ thuộc thêm vào hợp đồng canonical, cách chọn khóa, đối chiếu kết quả và chính sách server.
+**Distinguish from the start:** `doFinal` does **not** encrypt the request, does **not** check timestamps/nonces, does **not** determine access permissions, and does **not** decide which HTTP data to sign. It only computes a MAC over the message bytes provided. Request authentication further depends on the canonical contract, key selection, result comparison, and server policy.
 
-## 2. Vòng đời một đối tượng `Mac`
+## 2. Lifecycle of a `Mac` Object
 
-Các bước điển hình:
+Typical steps:
 
-1. **Chọn thuật toán:** `Mac.getInstance("HmacSHA256")` nhận một implementation từ JCA provider. Tên algorithm là lựa chọn đã được cả client/server thống nhất; không để request tự yêu cầu thuật toán yếu hơn.
-2. **Khởi tạo key:** `mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"))`. `secretBytes` phải là byte khóa thật, lấy từ secret manager/key store hoặc nguồn cấu hình được bảo vệ.
-3. **Nạp message:** gọi `update(...)` một hoặc nhiều lần, hoặc dùng overload `doFinal(byte[] input)` để nạp phần dữ liệu cuối và hoàn tất ngay.
-4. **Kết thúc:** `doFinal()` hoặc overload tương ứng tạo MAC và **tự reset đối tượng** về trạng thái sau lần `init` gần nhất.
-5. **Tái sử dụng hoặc giải phóng:** sau `doFinal`, cùng đối tượng vẫn giữ cấu hình **thuật toán và key đã init**; lần message tiếp theo bắt đầu từ trạng thái trống. Nếu đổi khóa, **phải gọi `init` với khóa mới**.
+1. **Select algorithm:** `Mac.getInstance("HmacSHA256")` obtains an implementation from a JCA provider. The algorithm name is agreed upon by both client and server; never let a request downgrade to a weaker algorithm.
+2. **Initialize key:** `mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"))`. `secretBytes` must be actual key bytes from a secret manager/key store or protected configuration source.
+3. **Feed message:** call `update(...)` one or more times, or use the `doFinal(byte[] input)` overload to supply the final data and finish immediately.
+4. **Finalize:** `doFinal()` or its overloads produce the MAC and **automatically reset the object** to the state immediately following the most recent `init`.
+5. **Reuse or release:** after `doFinal`, the same object retains its configured **algorithm and initialized key**; the next message starts from an empty message state. To switch keys, you **must call `init` with the new key**.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Uninitialized: getInstance
     Uninitialized --> Ready: init(key)
     Ready --> Accumulating: update(bytes)
-    Ready --> Ready: doFinal(input) / xuất MAC, tự reset
-    Ready --> Ready: doFinal() / HMAC thông điệp rỗng, tự reset
+    Ready --> Ready: doFinal(input) / output MAC, auto-reset
+    Ready --> Ready: doFinal() / HMAC of empty message, auto-reset
     Accumulating --> Accumulating: update(moreBytes)
-    Accumulating --> Ready: doFinal() / xuất MAC, tự reset
-    Accumulating --> Ready: doFinal(input) / nạp input rồi xuất MAC, tự reset
-    Ready --> Ready: init(newKey) / thay key
+    Accumulating --> Ready: doFinal() / output MAC, auto-reset
+    Accumulating --> Ready: doFinal(input) / feed input then output MAC, auto-reset
+    Ready --> Ready: init(newKey) / switch key
 ```
 
-**Lưu ý về reset:** theo hợp đồng API JCA, sau một lần `doFinal` thành công, `Mac` được reset về trạng thái đã khởi tạo bằng khóa. Do vậy:
+**Note on reset:** per the JCA API contract, after a successful `doFinal`, `Mac` resets to the key-initialized state. Therefore:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"));
 
 byte[] first = mac.doFinal(messageBytes);
-byte[] second = mac.doFinal(messageBytes); // cùng message, cùng key
-// first và second giống nhau.
+byte[] second = mac.doFinal(messageBytes); // same message, same key
+// first and second are identical.
 
-byte[] emptyMac = mac.doFinal(); // HMAC của thông điệp rỗng!
-// emptyMac không phải "chữ ký trước đó".
+byte[] emptyMac = mac.doFinal(); // HMAC of the empty message!
+// emptyMac is NOT the "previous signature".
 ```
 
-Không được hiểu `doFinal` là phương thức để “đọc lại kết quả gần nhất”. Sau khi hoàn tất, dữ liệu của message cũ đã được loại khỏi trạng thái tính MAC của đối tượng. Tương tự, việc gọi `reset()` giữa các phần dữ liệu sẽ bỏ trạng thái `update` trước đó.
+Do not think of `doFinal` as a method to “read back the most recent result.” Once finalized, the previous message's data has been cleared from the object's MAC state. Similarly, calling `reset()` between data chunks discards prior `update` state.
 
-## 3. Ba overload của `Mac.doFinal`
+## 3. Three Overloads of `Mac.doFinal`
 
-| API | Dữ liệu được ký | Kết quả và ứng dụng |
+| API | Data Signed | Result and Use Case |
 | --- | --- | --- |
-| `byte[] doFinal()` | Toàn bộ các byte đã nạp bằng `update` kể từ lần `init`/`reset`/`doFinal` trước. | Trả MAC mới dạng `byte[]`; phù hợp streaming message nhiều phần. |
-| `byte[] doFinal(byte[] input)` | Các byte `update` trước đó **nối với** toàn bộ `input` truyền vào. | Nạp thêm `input`, hoàn tất và trả MAC; tiện khi có sẵn toàn bộ message. |
-| `void doFinal(byte[] output, int outOffset)` | Các byte đã nạp qua `update`; **không nhận message input mới**. | Ghi MAC vào `output` bắt đầu tại `outOffset`, cần đủ chỗ từ offset trở đi. |
+| `byte[] doFinal()` | All bytes fed via `update` since the previous `init`/`reset`/`doFinal`. | Returns a new `byte[]` MAC; suitable for multi-part streaming messages. |
+| `byte[] doFinal(byte[] input)` | Previously `update`d bytes **concatenated with** all of `input`. | Appends `input`, finalizes, and returns MAC; convenient when the whole message is in hand. |
+| `void doFinal(byte[] output, int outOffset)` | Bytes already fed via `update`; **accepts no new message input**. | Writes MAC into `output` starting at `outOffset`; needs enough room from offset onward. |
 
-Cả ba overload đều kết thúc một phép tính MAC và tự reset sau khi thành công. Chữ ký đầu ra vẫn là **byte nhị phân**; muốn đưa lên header HTTP, cần mã hóa thành chuỗi theo hợp đồng (`hex` hoặc `Base64`), không dùng `new String(macBytes, UTF_8)`.
+All three overloads finish a MAC computation and auto-reset upon success. The output signature is still **raw binary bytes**; to send it in an HTTP header, encode it as a string per the contract (`hex` or `Base64`), never `new String(macBytes, UTF_8)`.
 
-### Cách 1: Toàn bộ message đã có sẵn
+### Option 1: Entire Message Already Available
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -84,9 +84,9 @@ mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"));
 byte[] signature = mac.doFinal(canonicalRequestBytes);
 ```
 
-Nếu **chưa từng gọi `update`** kể từ `init` hoặc lần `doFinal` trước, cách này tính MAC của chính `canonicalRequestBytes`. Đây là kiểu dễ hiểu và phù hợp cho nhiều HTTP request nhỏ.
+If **`update` was never called** since `init` or the previous `doFinal`, this computes the MAC of `canonicalRequestBytes` itself. This is easy to follow and fits many small HTTP requests.
 
-### Cách 2: Streaming với `update` rồi `doFinal()`
+### Option 2: Streaming with `update` then `doFinal()`
 
 ```java
 mac.update(part1);
@@ -94,35 +94,35 @@ mac.update(part2);
 byte[] signature = mac.doFinal();
 ```
 
-Message thực tế là phép nối byte `part1 || part2`, **không có dấu phân cách tự động**. Nếu dữ liệu ban đầu là `A || B` và cần tách `A`/`B`, ứng dụng phải đặt delimiter/length-prefix trong canonical format từ trước. `Mac.update` không “hiểu” cấu trúc HTTP.
+The actual message is the byte concatenation `part1 || part2`, **with no automatic delimiter**. If the input is `A || B` and `A`/`B` must remain distinct, the application must place delimiters or length prefixes into the canonical format beforehand. `Mac.update` does not “understand” HTTP structure.
 
-`update(byte[] input, int offset, int len)` phù hợp khi đã có một buffer lớn và muốn nạp từng vùng mà không tạo mảng con. `update(ByteBuffer)` cũng được hỗ trợ; nó tiêu thụ byte từ `position` hiện tại đến `limit`, nên cần chú ý vị trí con trỏ khi sử dụng lại `ByteBuffer`.
+`update(byte[] input, int offset, int len)` fits cases where you have a large buffer and want to feed slices without allocating sub-arrays. `update(ByteBuffer)` is also supported; it consumes bytes from `position` to `limit`, so watch cursor positions when reusing a `ByteBuffer`.
 
-### Cách 3: Ghi MAC vào output buffer
+### Option 3: Writing MAC into an Output Buffer
 
 ```java
 mac.update(canonicalRequestBytes);
 byte[] output = new byte[mac.getMacLength() + 4];
 mac.doFinal(output, 4);
-// MAC nằm trong output[4 .. 4 + mac.getMacLength() - 1].
+// The MAC resides in output[4 .. 4 + mac.getMacLength() - 1].
 ```
 
-`getMacLength()` trả độ dài MAC tính bằng byte (với `HmacSHA256` là 32). Nếu đoạn trống từ `outOffset` đến cuối `output` không đủ, `doFinal(output, outOffset)` có thể ném `ShortBufferException`. Offset âm/không hợp lệ cũng phải được kiểm tra; code không nên dựa vào buffer cấp phát “gần đúng”.
+`getMacLength()` returns the MAC length in bytes (32 for `HmacSHA256`). If the remaining space from `outOffset` to the end of `output` is insufficient, `doFinal(output, outOffset)` can throw `ShortBufferException`. Negative or invalid offsets must also be checked; do not allocate “roughly sized” buffers.
 
-### Trường hợp dễ nhầm nhất
+### Most Common Confusion
 
 ```java
 mac.update(prefixBytes);
 byte[] result = mac.doFinal(messageBytes);
 ```
 
-Lúc này MAC tính trên **`prefixBytes || messageBytes`**, **không chỉ** trên `messageBytes`. Nếu `prefixBytes` là dữ liệu sót lại vì đối tượng `Mac` bị chia sẻ sai giữa các request hoặc một hàm quên kết thúc, chữ ký sẽ sai. Trong code production, thiết kế vòng đời `Mac` rõ ràng và tránh chia sẻ cùng instance giữa các luồng.
+Here, the MAC is computed over **`prefixBytes || messageBytes`**, **not** `messageBytes` alone. If `prefixBytes` is leftover data from improperly sharing a `Mac` object across requests or forgetting to finalize in another method, the signature will be wrong. In production code, keep the `Mac` lifecycle explicit and avoid sharing instances across threads.
 
-## 4. Ví dụ Java 17+ có thể chạy độc lập
+## 4. Standalone Runnable Java 17+ Example
 
-Ví dụ sau xây một canonical request đơn giản nhưng xác định chính xác input bytes. Nó cho thấy `doFinal(byte[])`, `update(...)` + `doFinal()` và `doFinal(output, offset)` cho cùng kết quả khi **cùng key và cùng message**. Sau đó thay body để chứng minh chữ ký cũ không còn hợp lệ.
+The following example builds a simple canonical request with precisely defined input bytes. It demonstrates that `doFinal(byte[])`, `update(...)` + `doFinal()`, and `doFinal(output, offset)` yield the exact same result for the **same key and message**. It then alters the body to show the old signature is no longer valid.
 
-**Giả định hợp đồng ký minh họa** (đây không phải định dạng chuẩn chung cho mọi API): các dòng nối bằng byte LF (`0A`) qua UTF-8, không có LF cuối; raw target giữ nguyên thứ tự/percent-encoding của query; header ký chỉ nhận đúng một giá trị không chứa CR/LF; body digest là SHA-256 trên **body bytes thực gửi**; audience `https://api.example.test` được ràng buộc với route hợp lệ. Giá trị timestamp/nonce trong fixture được cố định để minh họa MAC, không phải mã kiểm tra replay.
+**Illustrative signing contract assumptions** (this is not a universal format for all APIs): lines joined by LF (`0A`) in UTF-8 with no trailing LF; raw target preserves query parameter order and percent-encoding; signed headers accept exactly one value containing no CR/LF; body digest is SHA-256 over the **actual transmitted body bytes**; audience `https://api.example.test` is bound to a valid route. Timestamp/nonce values in the fixture are fixed to demonstrate MAC behavior, not replay verification code.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -159,8 +159,8 @@ public final class MacDoFinalDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ là test key cố định; production dùng key ngẫu nhiên,
-        // đủ mạnh và được quản lý trong secret manager.
+        // Fixed test key only; production uses a random,
+        // strong key managed in a secret manager.
         byte[] secret = HEX.parseHex(
                 "000102030405060708090a0b0c0d0e0f"
               + "101112131415161718191a1b1c1d1e1f");
@@ -170,11 +170,11 @@ public final class MacDoFinalDemo {
 
         Mac mac = newMac(secret);
 
-        // Overload 1: input truyền trực tiếp tới doFinal(byte[]).
+        // Overload 1: input passed directly to doFinal(byte[]).
         byte[] oneShot = mac.doFinal(message);
 
-        // Sau doFinal, mac đã reset về trạng thái khởi tạo với cùng key.
-        // Overload 2: nạp message theo hai phần rồi doFinal().
+        // After doFinal, mac is reset to initialized state with the same key.
+        // Overload 2: feed message in two halves, then doFinal().
         int mid = message.length / 2;
         mac.update(message, 0, mid);
         mac.update(message, mid, message.length - mid);
@@ -182,7 +182,7 @@ public final class MacDoFinalDemo {
         System.out.println("same MAC: "
                 + MessageDigest.isEqual(oneShot, streamed)); // true
 
-        // Overload 3: nạp trước rồi ghi MAC vào output từ offset = 2.
+        // Overload 3: feed first, then write MAC into output starting at offset = 2.
         mac.update(message);
         byte[] output = new byte[mac.getMacLength() + 2];
         mac.doFinal(output, 2);
@@ -191,18 +191,18 @@ public final class MacDoFinalDemo {
         System.out.println("same buffer MAC: "
                 + MessageDigest.isEqual(oneShot, fromBuffer)); // true
 
-        // Truyền MAC qua header theo quy ước: lowercase hex.
+        // Transmit MAC in header per convention: lowercase hex.
         String signatureHex = HEX.formatHex(oneShot);
         System.out.println("signature = " + signatureHex);
 
-        // Server: tự dựng canonical bytes từ request thực nhận,
-        // chọn secret theo key ID từ kho khóa tin cậy rồi tính lại.
+        // Server: rebuild canonical bytes from actual received request,
+        // select secret by key ID from trusted key store, then recompute.
         byte[] received = HEX.parseHex(signatureHex);
         byte[] expected = newMac(secret).doFinal(canonicalBytes(body));
         System.out.println("valid = "
                 + MessageDigest.isEqual(expected, received)); // true
 
-        // Body đổi, digest đổi => MAC trên canonical request mới khác.
+        // Body changes, digest changes => HMAC over new canonical request differs.
         byte[] modifiedBody = "{\"account\":\"A123\",\"amount\":900000}"
                 .getBytes(StandardCharsets.UTF_8);
         byte[] modifiedExpected = newMac(secret)
@@ -213,23 +213,23 @@ public final class MacDoFinalDemo {
 }
 ```
 
-Phương thức `newMac` tạo instance mới để **tách trạng thái giữa các phép xác minh độc lập**. Ví dụ tái sử dụng một `Mac` trong cùng luồng để minh họa hành vi reset, nhưng request handler trong ứng dụng đa luồng không nên lưu một `Mac` dùng chung toàn hệ thống. Không cần gọi `reset()` ngay sau một `doFinal` thành công chỉ để bắt đầu message tiếp theo.
+The `newMac` method creates a fresh instance to **isolate state between independent verifications**. The example reuses one `Mac` on a single thread to illustrate reset behavior, but request handlers in multi-threaded applications should not store a single system-wide `Mac`. You do not need to call `reset()` right after a successful `doFinal` just to start the next message.
 
-Trong ví dụ này, thay `amount` đồng thời làm thay đổi body digest trong canonical message. Nếu server chỉ lấy `signatureHex` và đối chiếu với MAC tính từ **canonical string do client khai báo**, thay vì tự tái tạo từ HTTP request, kiểm tra integrity có thể trở nên vô nghĩa. Hãy giữ snapshot body được xác minh và chuyển chính dữ liệu đó cho nghiệp vụ.
+In this example, modifying `amount` also alters the body digest inside the canonical message. If the server simply took `signatureHex` and checked it against the MAC of a **client-supplied canonical string** rather than reconstructing it from the HTTP request, integrity verification would become meaningless. Retain the verified body snapshot and pass that exact data to the business layer.
 
-## 5. Kiểm tra `doFinal` bằng vector HMAC-SHA256 chuẩn
+## 5. Verifying `doFinal` Against a Standard HMAC-SHA256 Vector
 
-Trước khi kiểm tra canonical HTTP, nên xác nhận cách gọi JCA tạo đúng HMAC độc lập với HTTP. Theo **RFC 4231, test case 1**:
+Before testing HTTP canonicalization, confirm your JCA call produces the right HMAC independently of HTTP. Per **RFC 4231, test case 1**:
 
-- Key: 20 byte, mỗi byte có giá trị `0x0b`.
-- Message: ASCII `Hi There` (8 byte).
-- HMAC-SHA256 kỳ vọng:
+- Key: 20 bytes, each byte equal to `0x0b`.
+- Message: ASCII `Hi There` (8 bytes).
+- Expected HMAC-SHA256:
 
 ```text
 b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 ```
 
-Mẫu Java:
+Java snippet:
 
 ```java
 byte[] key = new byte[20];
@@ -246,33 +246,33 @@ String expectedHex =
 System.out.println(expectedHex.equals(actualHex)); // true
 ```
 
-Nếu vector đúng mà client và server vẫn `Invalid signature`, hãy kiểm tra **message bytes**, encoding, phiên bản hợp đồng ký, thứ tự dòng, raw URI, header và body digest trước khi nghi ngờ `Mac.doFinal`.
+If the test vector passes yet client and server still get `Invalid signature`, inspect the **message bytes**, encoding, signing contract version, line order, raw URI, headers, and body digest before suspecting `Mac.doFinal`.
 
-## 6. API liên quan, lỗi và trạng thái cần nắm
+## 6. Related APIs, Errors, and States to Know
 
-| API / lỗi | Khi nào gặp? | Cách xử lý phù hợp |
+| API / Error | When Does It Occur? | Appropriate Handling |
 | --- | --- | --- |
-| `Mac.getInstance("HmacSHA256")` | Chọn implementation từ provider; có thể ném `NoSuchAlgorithmException` nếu không hỗ trợ. | Chọn thuật toán cố định được kiểm tra khi khởi động; không downgrade âm thầm. |
-| `mac.init(key)` | Khởi tạo secret; có thể ném `InvalidKeyException` nếu key không hợp lệ. | Kiểm tra cấu hình và key material từ hệ thống quản lý khóa. |
-| `mac.update(...)` | Nạp message byte, theo thứ tự gọi; có thể ném `IllegalStateException` nếu chưa `init`. | Chỉ gọi sau khi khởi tạo; tránh tiếp tục trên state đã bị trộn. |
-| `mac.doFinal()` | Kết thúc message đã nạp; nếu không nạp gì, tạo MAC của message rỗng. | Hiểu reset tự động, không coi đó là đọc lại MAC cũ. |
-| `mac.doFinal(input)` | Nạp **thêm** `input` vào trạng thái đang có rồi kết thúc. | Dùng trên instance mới/đã reset nếu muốn ký chính `input`. |
-| `mac.doFinal(output, offset)` | Ghi vào buffer có sẵn; có thể ném `ShortBufferException` nếu không đủ dung lượng. | Cấp đủ `mac.getMacLength()` byte từ vị trí offset. |
-| `mac.reset()` | Bỏ toàn bộ byte đang tích lũy và trở lại trạng thái ngay sau `init`. | Chỉ dùng khi chủ động hủy message đang ký; không dùng để thay key. |
-| `mac.getMacLength()` | Lấy số byte MAC khi sử dụng provider/algorithm. | Với `HmacSHA256` dự kiến 32 byte; hex có 64 ký tự, Base64 có encoding khác. |
-| `MessageDigest.isEqual(a, b)` | So sánh expected MAC và supplied MAC sau khi đã kiểm tra format. | Ưu tiên so sánh byte bằng hàm phù hợp thay vì `Arrays.equals` cho chữ ký bảo mật. |
+| `Mac.getInstance("HmacSHA256")` | Selects implementation from provider; can throw `NoSuchAlgorithmException` if unsupported. | Choose a fixed algorithm checked at startup; never silently downgrade. |
+| `mac.init(key)` | Initializes secret; can throw `InvalidKeyException` if key is invalid. | Check configuration and key material from the key management system. |
+| `mac.update(...)` | Feeds message bytes in call order; can throw `IllegalStateException` if not initialized. | Call only after `init`; avoid continuing on corrupted state. |
+| `mac.doFinal()` | Completes fed message; if nothing was fed, produces MAC of empty message. | Understand auto-reset; do not treat it as reading the old MAC. |
+| `mac.doFinal(input)` | **Appends** `input` to current state then completes. | Use on a fresh/reset instance when signing `input` alone. |
+| `mac.doFinal(output, offset)` | Writes into existing buffer; can throw `ShortBufferException` if capacity is insufficient. | Allocate at least `mac.getMacLength()` bytes from `offset`. |
+| `mac.reset()` | Discards all accumulated bytes and returns to state right after `init`. | Only use when intentionally canceling the message being signed; does not change keys. |
+| `mac.getMacLength()` | Returns MAC byte count for active provider/algorithm. | Expect 32 bytes for `HmacSHA256`; hex is 64 chars, Base64 varies by padding. |
+| `MessageDigest.isEqual(a, b)` | Compares expected MAC and supplied MAC after format checks. | Prefer an appropriate byte-comparison function over `Arrays.equals` for security tags. |
 
-**`doFinal` không phải phép xác minh:** thư viện `Mac` chỉ trả kết quả MAC tính được. Server phải tự so sánh với chữ ký client gửi, quyết định accept/reject và tuyệt đối **không cho qua request khi lỗi provider, secret manager hoặc nonce store**. Hạn chế phân biệt chi tiết lỗi ra ngoài để tránh rò rỉ thông tin về key ID và danh tính.
+**`doFinal` is not verification:** the `Mac` library only returns the computed MAC. The server must compare it against the client's signature, decide accept/reject, and strictly **never let a request through when the provider, secret manager, or nonce store fails**. Limit error detail exposed externally to avoid leaking information about key IDs and identities.
 
-### Lưu ý concurrency và vòng đời key
+### Concurrency and Key Lifecycle Notes
 
-`Mac` có trạng thái nội bộ khi `update`; **không giả định nó thread-safe**. Hai luồng cùng gọi `update`/`doFinal` trên một instance có thể trộn bytes hoặc xuất MAC không xác định. Phương án đơn giản là **mỗi request dùng một instance `Mac` riêng**, hoặc quản lý pool/thread-local cực kỳ chặt chẽ nếu có benchmark chứng minh cần tối ưu.
+`Mac` holds internal state during `update`; **do not assume it is thread-safe**. Two threads calling `update`/`doFinal` concurrently on one instance can mix bytes or produce unpredictable MACs. The simple strategy is **one separate `Mac` instance per request**, or strictly controlled pooling/thread-local management if benchmarks prove an optimization is needed.
 
-Khi thực hiện **key rotation**, server tra `X-Key-Id` từ kho credential và khởi tạo `Mac` bằng key đang có hiệu lực tương ứng. `doFinal`/ `reset` chỉ reset dữ liệu message: nó **không** chọn key mới. Giai đoạn chuyển tiếp có thể chấp nhận key cũ và mới theo policy, nhưng key bị revoke phải bị từ chối. Không log secret hoặc lưu key trực tiếp trong mã nguồn.
+During **key rotation**, the server looks up `X-Key-Id` from the credential store and initializes `Mac` with the corresponding active key. `doFinal`/`reset` only resets message data: it does **not** select a new key. A transition period may accept both old and new keys per policy, but revoked keys must be rejected. Never log secrets or store keys directly in source code.
 
-## 7. Từ `doFinal` tới xác minh HTTP request
+## 7. From `doFinal` to HTTP Request Verification
 
-Một triển khai server điển hình:
+A typical server implementation:
 
 ```mermaid
 sequenceDiagram
@@ -284,115 +284,115 @@ sequenceDiagram
 
     Client->>Client: canonical bytes + Mac.doFinal
     Client->>Gateway: HTTPS request + keyId + timestamp + nonce + signature
-    Gateway->>Server: Forward request trên kết nối tin cậy
-    Server->>Server: Parse, validate header, raw target, body snapshot
-    Server->>KeyStore: Lookup keyId và key scope
+    Gateway->>Server: Forward request over trusted connection
+    Server->>Server: Parse, validate headers, raw target, body snapshot
+    Server->>KeyStore: Lookup keyId and key scope
     KeyStore-->>Server: Active secret
-    Server->>Server: Tự dựng canonical bytes
+    Server->>Server: Rebuild canonical bytes
     Server->>Server: Mac.init, doFinal, compare MAC
-    alt Chữ ký sai hoặc key không hợp lệ
-        Server-->>Client: 401 / từ chối
-    else Chữ ký hợp lệ
-        Server->>Nonce: Kiểm tra timestamp và claim nonce nguyên tử
-        alt Replay hoặc timestamp không hợp lệ
-            Server-->>Client: Từ chối
-        else Không replay
-            Server->>Server: Authorization + nghiệp vụ
-            Server-->>Client: Kết quả
+    alt Invalid signature or invalid key
+        Server-->>Client: 401 / reject
+    else Valid signature
+        Server->>Nonce: Check timestamp and atomically claim nonce
+        alt Replay or invalid timestamp
+            Server-->>Client: Reject
+        else Not a replay
+            Server->>Server: Authorization + business logic
+            Server-->>Client: Result
         end
     end
 ```
 
-Lưu ý trong flow trên:
+Notes on the flow above:
 
-1. **Method, URI, header, body:** phải được bao phủ theo hợp đồng canonical cụ thể. Nếu `Content-Type`, `Host`, `X-Forwarded-Host` hoặc route ảnh hưởng ngữ nghĩa nghiệp vụ, cần ký/kiểm tra ràng buộc phù hợp. `Mac.doFinal` không tự chọn field.
-2. **Timestamp và nonce:** phải nằm trong message được ký **và** được server kiểm tra. Chữ ký đúng không tự chặn replay nguyên request.
-3. **Replay store:** dùng insert-if-absent nguyên tử trên storage chung khi có nhiều server instance. Nên claim nonce **sau khi MAC hợp lệ** để request giả mạo không dễ chiếm nonce.
-4. **Proxy/gateway:** có thể rewrite path, sort query, chuẩn hóa header, decompress body. Client và verifier phải tính từ cùng một biểu diễn đã quy định; dữ liệu nghiệp vụ sử dụng phải khớp với dữ liệu được ký.
-5. **Key identity:** key ID là chỉ mục khóa chứ không phải bằng chứng phân quyền. Sau khi xác thực HMAC và chống replay phải kiểm tra **authorization** theo caller, action và resource.
-6. **Server identity và transport:** client cần kiểm tra chứng chỉ/hostname qua HTTPS; HMAC trên request chủ yếu xác thực caller với server, không thay thế TLS server authentication.
+1. **Method, URI, headers, body:** must be covered per the specific canonical contract. If `Content-Type`, `Host`, `X-Forwarded-Host`, or route affects business semantics, sign/bind them appropriately. `Mac.doFinal` does not select fields for you.
+2. **Timestamp and nonce:** must be inside the signed message **and** checked by the server. A valid signature does not automatically stop replaying the exact same request.
+3. **Replay store:** use atomic insert-if-absent on shared storage when running multiple server instances. Claim the nonce **after the HMAC validates** so forged requests cannot easily exhaust or occupy nonces.
+4. **Proxy/gateway:** can rewrite paths, sort queries, normalize headers, or decompress bodies. Client and verifier must compute from the same specified representation; the data used by business logic must match the signed data.
+5. **Key identity:** key ID is a key lookup index, not proof of authorization. After HMAC authentication and replay checks, enforce **authorization** by caller, action, and resource.
+6. **Server identity and transport:** the client must validate certificate/hostname over HTTPS; request HMAC primarily authenticates the caller to the server and does not replace TLS server authentication.
 
-Nếu request đi qua reverse proxy, đừng sửa lỗi mismatch bằng cách bỏ method, body hoặc path khỏi canonical message. Hãy xác định chính xác **điểm ký**, **điểm verify**, các biến đổi hợp lệ và cùng sử dụng dữ liệu sẽ được handler xử lý.
+If requests traverse a reverse proxy, never fix mismatches by dropping method, body, or path from the canonical message. Pin down the **signing point**, **verification point**, and allowed transformations, and ensure the handler consumes the same verified data.
 
-## 8. Các lỗi triển khai thường gặp
+## 8. Common Implementation Mistakes
 
-**Lỗi 1 — Tạo `Mac` nhưng quên `init`.**
+**Mistake 1 — Creating `Mac` but forgetting `init`.**
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
-mac.doFinal(messageBytes); // IllegalStateException: chưa init
+mac.doFinal(messageBytes); // IllegalStateException: not initialized
 ```
 
-**Lỗi 2 — Ký hai lần do dùng cả `update` và `doFinal(input)`.**
+**Mistake 2 — Signing twice by using both `update` and `doFinal(input)`.**
 
 ```java
 mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"));
 mac.update(messageBytes);
-byte[] wrong = mac.doFinal(messageBytes); // Ký message || message
+byte[] wrong = mac.doFinal(messageBytes); // Signs message || message
 ```
 
-Chọn **một trong hai** cách: `doFinal(messageBytes)` hoặc `update(messageBytes)` rồi `doFinal()`.
+Pick **one of the two**: `doFinal(messageBytes)` or `update(messageBytes)` followed by `doFinal()`.
 
-**Lỗi 3 — Dùng output buffer như input.**
+**Mistake 3 — Treating the output buffer as input.**
 
 ```java
 mac.update(messageBytes);
 byte[] output = new byte[mac.getMacLength()];
-mac.doFinal(output, 0); // output nhận MAC, không phải message
+mac.doFinal(output, 0); // output receives the MAC, not the message
 ```
 
-Đoạn này **đúng** nếu đã gọi `update(messageBytes)`, nhưng `output` không phải payload được đem ký. `doFinal(output, 0)` có tác dụng ghi kết quả vào buffer.
+This snippet is **valid** if `update(messageBytes)` was already called, but `output` is not the payload being signed. `doFinal(output, 0)` writes the result into the buffer.
 
-**Lỗi 4 — Dùng sai encoding.** `String.getBytes()` không chỉ rõ charset có thể phụ thuộc môi trường hoặc cấu hình; `new String(macBytes, UTF_8)` biến bytes MAC thành văn bản không hợp lệ. Dùng `UTF_8` rõ ràng để tạo message bytes, và `HexFormat`/`Base64` để truyền chữ ký. Secret được lưu dạng hex/Base64 phải **decode thành key bytes** trước khi `init`; đừng dùng bytes UTF-8 của chuỗi hex làm key trừ khi đó thực sự là chính sách khóa.
+**Mistake 4 — Using wrong encodings.** `String.getBytes()` without an explicit charset can depend on environment or configuration; `new String(macBytes, UTF_8)` turns MAC bytes into invalid text. Use `UTF_8` explicitly for message bytes, and `HexFormat`/`Base64` for transmitting signatures. Secrets stored as hex/Base64 must be **decoded into key bytes** before `init`; do not use UTF-8 bytes of a hex string as the key unless that is explicitly the key policy.
 
-**Lỗi 5 — Tin client gửi sẵn canonical string.** Server không được lấy chính canonical string chưa xác minh do client khai báo để kiểm tra rồi coi HTTP request hiện tại là an toàn. Phải dựng canonical từ method, target, signed headers và body **thực nhận**, đồng thời đảm bảo handler sử dụng cùng dữ liệu.
+**Mistake 5 — Trusting a client-supplied canonical string.** The server must never verify an untrusted canonical string declared by the client and assume the actual HTTP request is safe. It must reconstruct the canonical string from the **actual received** method, target, signed headers, and body, and ensure the handler operates on that same data.
 
-**Lỗi 6 — Tái dùng instance `Mac` đồng thời.** `update` từ request A có thể chen vào request B; kết quả sai và có thể tạo lỗi khó tái hiện. Dùng instance theo request và không lưu trạng thái tạm trong singleton chung.
+**Mistake 6 — Reusing a `Mac` instance concurrently.** `update` calls from request A can interleave with request B, yielding wrong results and hard-to-reproduce bugs. Use a per-request instance and do not hold transient state in a shared singleton.
 
-## 9. Kiểm thử kiến thức và hành vi `doFinal`
+## 9. Testing Knowledge and `doFinal` Behavior
 
-Nên có **golden test vectors** gồm secret bytes, message bytes, expected MAC bytes và canonical request text. Dùng cùng fixture ở client, gateway và server, không chỉ so sánh kết quả thành công của một instance Java với chính nó.
+Maintain **golden test vectors** containing secret bytes, message bytes, expected MAC bytes, and canonical request text. Share the same fixtures across client, gateway, and server rather than only testing a Java instance against itself.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| RFC 4231 case 1, `doFinal(message)`. | HMAC-SHA256 khớp 32 byte kỳ vọng. |
-| `doFinal(message)` so với `update(message); doFinal()`. | Bằng nhau nếu cùng key và message bytes. |
-| `update(part1); update(part2); doFinal()`. | Bằng MAC của `part1 || part2`. |
-| `update(part1); doFinal(part2)`. | Bằng MAC của `part1 || part2`, không phải chỉ `part2`. |
-| Hai lần `doFinal(message)` liên tiếp trên instance đã `init`. | Cùng MAC do có reset sau lần đầu. |
-| Gọi `doFinal()` ngay sau một `doFinal(message)`. | MAC của message **rỗng**, không phải MAC trước đó. |
-| `doFinal(output, offset)` với đủ dung lượng. | Ghi đúng `getMacLength()` byte ở offset chỉ định. |
-| Output buffer không đủ. | `ShortBufferException` theo hợp đồng API. |
-| `doFinal` trước `init`. | `IllegalStateException`. |
-| Sửa một byte body hoặc query đã ký. | MAC thay đổi, verify chữ ký cũ thất bại. |
-| Client và server dùng khác charset, LF, raw URI hoặc body sau proxy. | Phát hiện mismatch; chuẩn hóa hợp đồng và đường đi dữ liệu. |
-| Chữ ký đúng, request bị replay với cùng nonce. | HMAC vẫn hợp lệ nhưng tầng chống replay từ chối. |
-| Key ID đã bị revoke hoặc khác audience. | Từ chối theo quản lý khóa/scope dù thuật toán MAC hoạt động đúng. |
-| Caller xác thực HMAC đúng nhưng thiếu quyền. | Authorization từ chối. |
+| RFC 4231 case 1, `doFinal(message)`. | HMAC-SHA256 matches the 32 expected bytes. |
+| `doFinal(message)` vs. `update(message); doFinal()`. | Equal given the same key and message bytes. |
+| `update(part1); update(part2); doFinal()`. | Equals MAC of `part1 || part2`. |
+| `update(part1); doFinal(part2)`. | Equals MAC of `part1 || part2`, not just `part2`. |
+| Two consecutive `doFinal(message)` calls on an initialized instance. | Identical MACs due to reset after the first call. |
+| Calling `doFinal()` right after `doFinal(message)`. | MAC of the **empty** message, not the previous MAC. |
+| `doFinal(output, offset)` with sufficient capacity. | Writes exactly `getMacLength()` bytes at the specified offset. |
+| Output buffer too small. | `ShortBufferException` per the API contract. |
+| `doFinal` before `init`. | `IllegalStateException`. |
+| Modify one byte of signed body or query. | MAC changes; verification of old signature fails. |
+| Client and server differ on charset, LF, raw URI, or post-proxy body. | Detects mismatch; align contract and data flow. |
+| Valid signature, request replayed with same nonce. | HMAC still validates, but anti-replay layer rejects. |
+| Revoked key ID or wrong audience. | Rejected by key management/scope even though MAC math works. |
+| Caller authenticates via HMAC but lacks permission. | Authorization rejects. |
 
-### Bài tập thực hành
+### Practice Exercise
 
-Hãy lấy ví dụ `MacDoFinalDemo` và thực hiện theo trình tự:
+Take the `MacDoFinalDemo` example and follow these steps:
 
-1. In `canonicalBytes.length` và hex của toàn bộ canonical bytes. Xác nhận dấu phân tách `LF` được encode thành byte `0A`.
-2. Thay `mac.doFinal(message)` bằng `mac.update(message); mac.doFinal()`; quan sát chữ ký không đổi.
-3. Thử `mac.update(message); mac.doFinal(message)` và giải thích tại sao kết quả khác.
-4. Thử `doFinal(output, 1)` trên buffer đúng bằng `getMacLength()`; bắt `ShortBufferException`, sau đó cấp đủ `getMacLength() + 1`.
-5. Thay raw query `?currency=VND` bằng `?currency=USD`; server tính lại canonical từ request sửa đổi và kiểm tra chữ ký ban đầu.
-6. Sử dụng một test fixture cố định chạy qua proxy/gateway để phát hiện việc query, header hoặc body bị sửa trước khi tới verifier.
+1. Print `canonicalBytes.length` and the hex of all canonical bytes. Verify that the `LF` separator is encoded as byte `0A`.
+2. Replace `mac.doFinal(message)` with `mac.update(message); mac.doFinal()`; observe that the signature is unchanged.
+3. Try `mac.update(message); mac.doFinal(message)` and explain why the output differs.
+4. Try `doFinal(output, 1)` on a buffer sized exactly to `getMacLength()`; catch `ShortBufferException`, then allocate `getMacLength() + 1`.
+5. Change the raw query `?currency=VND` to `?currency=USD`; have the server recompute the canonical string from the modified request and verify against the original signature.
+6. Pass a fixed test fixture through a proxy/gateway to detect whether query, headers, or body were altered before reaching the verifier.
 
-Mỗi lần thử nên ghi rõ **bytes đầu vào**, phương thức `update`/`doFinal` đã dùng, MAC dạng hex, key ID và kết quả xác minh. Nếu chữ ký sai, kiểm tra canonical bytes trước khi thay đổi thuật toán.
+For each test, record the **input bytes**, the `update`/`doFinal` methods called, the hex MAC, the key ID, and the verification outcome. If a signature fails, check canonical bytes before altering the algorithm.
 
-## 10. Checklist khi dùng `Mac.doFinal` trong dịch vụ HTTP
+## 10. Checklist for Using `Mac.doFinal` in HTTP Services
 
-- [ ] Dùng thuật toán `HmacSHA256` đã thống nhất và khóa ngẫu nhiên đủ mạnh (thường tối thiểu 256 bit cho khóa HMAC-SHA256 mới).
-- [ ] `Mac` được `init` với key bytes thật; không dùng password yếu hoặc UTF-8 của chuỗi hex làm secret ngoài ý muốn.
-- [ ] Biết rõ `doFinal()`, `doFinal(input)`, `doFinal(output, offset)` lấy message từ đâu; không nạp trùng qua `update`.
-- [ ] Tin vào reset tự động **sau lần `doFinal` thành công**; không dùng instance `Mac` chung giữa nhiều request đồng thời.
-- [ ] Canonical request có version, field được ký, delimiter, encoding và quy tắc raw path/query/header/body rõ ràng.
-- [ ] Hash body bytes mà server xử lý; server dựng lại canonical message độc lập, không xác minh trên input chưa đáng tin.
-- [ ] Truyền MAC bằng hex/Base64 chuẩn hóa và so sánh MAC dạng byte với hàm phù hợp; không biến byte MAC trực tiếp thành chuỗi UTF-8.
-- [ ] Kiểm tra timestamp/nonce, key ID, key scope, rotation, gateway transforms và authorization tách khỏi bước `doFinal`.
-- [ ] Có vector RFC 4231, golden fixtures và negative tests cho overload, reset, replay và biến đổi canonical.
+- [ ] Use the agreed `HmacSHA256` algorithm and a sufficiently strong random key (typically at least 256 bits for new HMAC-SHA256 keys).
+- [ ] `Mac` is initialized via `init` with real key bytes; avoid weak passwords or accidental UTF-8 bytes of hex strings as secrets.
+- [ ] Know clearly where `doFinal()`, `doFinal(input)`, and `doFinal(output, offset)` draw message bytes from; do not double-feed via `update`.
+- [ ] Rely on automatic reset **after a successful `doFinal`**; never share one `Mac` instance across multiple concurrent requests.
+- [ ] Canonical request defines version, signed fields, delimiters, encoding, and rules for raw path/query/headers/body.
+- [ ] Hash the body bytes that the server actually processes; the server rebuilds the canonical message independently rather than verifying untrusted input.
+- [ ] Transmit the MAC using standardized hex/Base64 and compare MAC bytes with a suitable function; never convert MAC bytes directly to a UTF-8 string.
+- [ ] Check timestamp/nonce, key ID, key scope, rotation, gateway transforms, and authorization separately from `doFinal`.
+- [ ] Include RFC 4231 vectors, golden fixtures, and negative tests for overloads, reset, replay, and canonical mutations.
 
-**Điểm cần nhớ:** `Mac.doFinal` là ranh giới kết thúc một message trong JCA. Kết quả của nó phụ thuộc hoàn toàn vào **key đã khởi tạo** và **đúng dãy byte đã nạp**, còn đối tượng tự trở lại trạng thái sẵn sàng với cùng key sau khi hoàn tất. Với xác thực HTTP request, hãy thiết kế canonical message và vòng đời `Mac` tường minh, rồi xác minh chữ ký, replay và quyền truy cập ở các bước riêng.
+**Key takeaway:** `Mac.doFinal` is the boundary that finishes a message in JCA. Its result depends completely on the **initialized key** and the **exact byte sequence fed in**, and the object automatically returns to a ready state with that same key upon completion. For HTTP request authentication, design the canonical message and `Mac` lifecycle explicitly, and handle signature verification, replay protection, and access control in separate steps.

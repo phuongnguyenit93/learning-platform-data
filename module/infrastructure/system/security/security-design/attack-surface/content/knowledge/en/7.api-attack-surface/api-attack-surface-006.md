@@ -1,55 +1,55 @@
 # OpenAPI contract
 
-OpenAPI contract là bản mô tả có cấu trúc về giao diện HTTP của một API. Contract cho biết API có những endpoint nào, hỗ trợ phương thức nào, nhận tham số và dữ liệu gì, trả về response ra sao, sử dụng cơ chế xác thực nào và có những phiên bản nào. OpenAPI Specification (OAS) cung cấp định dạng chuẩn để mô tả các thông tin này, thường được lưu dưới dạng YAML hoặc JSON.
+An OpenAPI contract is a structured description of an API's HTTP interface. The contract specifies which endpoints the API exposes, which methods it supports, which parameters and payloads it accepts, what responses it returns, which authentication mechanisms it uses, and which versions exist. The OpenAPI Specification (OAS) provides a standard format for describing this information, typically stored as YAML or JSON.
 
-Trong quản trị API attack surface, OpenAPI giúp biến một API từ tập route rời rạc thành một danh mục có thể đọc, kiểm tra, so sánh và tự động hóa. Nhóm bảo mật có thể dùng contract để nhận diện điểm vào, phương thức có thể thay đổi dữ liệu, loại thông tin được trả về, cơ chế xác thực và các thay đổi có thể làm tăng bề mặt tấn công.
+In API attack surface management, OpenAPI turns an API from a scattered set of routes into a catalog that can be read, inspected, compared, and automated. Security teams can use the contract to identify entry points, data-modifying methods, returned information types, authentication mechanisms, and changes that could expand the attack surface.
 
-Một contract tốt giúp giảm khoảng cách giữa thiết kế, triển khai và kiểm thử. Tuy nhiên, tài liệu OpenAPI chỉ mô tả giao diện theo cách nhóm xây dựng nó khai báo. Nó không tự chứng minh hệ thống đang chạy đúng contract, không tự thực thi authorization và cũng không bảo đảm endpoint không được mô tả là không thể truy cập.
+A solid contract narrows the gap between design, implementation, and testing. However, an OpenAPI document only describes the interface as declared by the team building it. It does not by itself prove the running system adheres to the contract, does not enforce authorization, and does not guarantee that undescribed endpoints are unreachable.
 
-## 1. OpenAPI và vai trò trong API attack surface
+## 1. OpenAPI and its role in the API attack surface
 
-OpenAPI Specification là một chuẩn mô tả API HTTP độc lập với ngôn ngữ lập trình. Từ một contract, công cụ có thể tạo tài liệu developer, sinh client hoặc server stub, kiểm tra request/response, tạo mock và hỗ trợ kiểm thử.
+The OpenAPI Specification is a programming-language-agnostic standard for describing HTTP APIs. From a contract, tools can generate developer documentation, build client or server stubs, validate requests/responses, create mocks, and support testing.
 
-Trong inventory bảo mật, contract giúp trả lời:
+In a security inventory, a contract helps answer:
 
-- API được công bố trên server hoặc môi trường nào?
-- Có những path và HTTP method nào?
-- Endpoint nhận path, query, header hoặc cookie parameter nào?
-- Request body và response có cấu trúc gì?
-- Dữ liệu nào có thể được đọc, tạo, sửa hoặc xóa?
-- Cơ chế xác thực và scope nào được khai báo?
-- Endpoint có được đánh dấu deprecated hoặc có kế hoạch thay thế không?
-- Có callback, webhook hoặc luồng tích hợp nào được mô tả?
-- Thay đổi mới có tạo endpoint, mở rộng dữ liệu hoặc làm yếu yêu cầu bảo mật không?
+- Which servers or environments expose the API?
+- Which paths and HTTP methods exist?
+- Which path, query, header, or cookie parameters do endpoints accept?
+- What is the structure of request bodies and responses?
+- What data can be read, created, updated, or deleted?
+- Which authentication schemes and scopes are declared?
+- Are any endpoints marked deprecated or scheduled for replacement?
+- Are callbacks, webhooks, or integration flows described?
+- Does a new change introduce endpoints, expand data exposure, or weaken security requirements?
 
-Một API có thể có nhiều server, phiên bản hoặc nhóm consumer. Contract cần phân biệt môi trường và phạm vi triển khai khi chúng có khác biệt về exposure hoặc chính sách. Một tài liệu duy nhất cho tất cả môi trường có thể che giấu việc endpoint chỉ nên nội bộ nhưng lại được triển khai công khai.
+An API may have multiple servers, versions, or consumer groups. Contracts should distinguish environments and deployment scopes whenever exposure or policies differ. Using a single document for all environments can mask the fact that an intended internal endpoint is deployed publicly.
 
-OpenAPI đặc biệt hữu ích khi liên kết với service catalog, API gateway, mã nguồn, CI/CD và kết quả kiểm thử. Khi các nguồn này được đối chiếu, nhóm có thể phát hiện route thực tế không có trong contract, contract đã lỗi thời hoặc endpoint nhạy cảm thiếu mô tả kiểm soát.
+OpenAPI is especially effective when linked with service catalogs, API gateways, source code, CI/CD, and test results. Reconciling these sources reveals runtime routes missing from the contract, stale contracts, or sensitive endpoints lacking documented controls.
 
-## 2. Các thành phần chính của một OpenAPI document
+## 2. Core components of an OpenAPI document
 
-Một tài liệu OpenAPI thường có các phần:
+An OpenAPI document typically contains these sections:
 
-| Thành phần | Vai trò | Nội dung cần chú ý |
+| Component | Role | Points to Watch |
 |---|---|---|
-| openapi | Phiên bản OAS được sử dụng | Phiên bản parser và quy tắc schema tương ứng |
-| info | Metadata của API | Tên, mô tả, phiên bản contract, thông tin liên hệ |
-| servers | Địa chỉ server cơ sở | Môi trường, hostname và exposure |
-| tags | Nhóm operation | Phân nhóm theo chức năng hoặc miền nghiệp vụ |
-| paths | Các path và operation | Endpoint, method, parameter, request và response |
-| components | Thành phần tái sử dụng | Schema, parameter, response, header và security scheme |
-| security | Yêu cầu xác thực ở cấp document hoặc operation | Cơ chế và scope được yêu cầu |
-| externalDocs | Tài liệu tham chiếu | Vị trí tài liệu bổ sung, cần quản lý quyền truy cập |
+| openapi | OAS version used | Corresponding parser version and schema rules |
+| info | API metadata | Name, description, contract version, contact info |
+| servers | Base server addresses | Environments, hostnames, and exposure |
+| tags | Operation groupings | Grouping by function or business domain |
+| paths | Paths and operations | Endpoints, methods, parameters, requests, and responses |
+| components | Reusable components | Schemas, parameters, responses, headers, and security schemes |
+| security | Document- or operation-level auth requirements | Required mechanisms and scopes |
+| externalDocs | Reference documentation | Location of supplemental docs; manage access permissions |
 
-Một operation thường đại diện cho một tổ hợp path và HTTP method. Ví dụ, GET /orders và POST /orders là hai operation khác nhau, dù cùng path. Mỗi operation nên có operationId ổn định và duy nhất để hỗ trợ sinh mã, liên kết kiểm thử và theo dõi thay đổi.
+An operation typically represents a combination of a path and an HTTP method. For instance, `GET /orders` and `POST /orders` are two distinct operations despite sharing the same path. Every operation should have a stable, unique `operationId` to support code generation, test correlation, and change tracking.
 
-OpenAPI 3.1 sử dụng JSON Schema hiện đại cho phần Schema Object. Khi viết contract, cần chọn đúng phiên bản OAS và dùng cú pháp tương ứng. Không nên trộn tùy tiện các quy tắc của OpenAPI 3.0 với 3.1 vì cách biểu diễn một số kiểu dữ liệu và từ khóa schema khác nhau.
+OpenAPI 3.1 uses modern JSON Schema for Schema Objects. When authoring a contract, choose the right OAS version and follow its syntax consistently. Avoid arbitrarily mixing OpenAPI 3.0 and 3.1 rules because several data types and schema keywords are represented differently.
 
-## 3. Mô tả endpoint và phương thức HTTP
+## 3. Describing endpoints and HTTP methods
 
-Phần paths liệt kê các route mà API cung cấp. Với từng operation, cần khai báo mục đích, tham số, request body, response, security requirement và mã lỗi.
+The `paths` section lists the routes provided by the API. For each operation, declare its purpose, parameters, request body, responses, security requirements, and error codes.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 paths:
@@ -76,24 +76,24 @@ paths:
           description: Order not found
 ~~~
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Path parameter thường dùng để định danh tài nguyên hoặc phần của route; path parameter bắt buộc phải được đánh dấu required.
-- Query parameter thường dùng cho lọc, phân trang, sắp xếp hoặc tùy chọn.
-- Header parameter có thể truyền metadata hoặc thông tin theo hợp đồng; không nên khai báo thủ công các header chuẩn đã được OpenAPI xử lý riêng nếu không cần thiết.
-- Cookie parameter chỉ nên dùng khi API thực sự nhận giá trị theo cách này; cần mô tả rõ cơ chế bảo vệ session.
-- Mỗi operation cần khai báo response thành công và các lỗi có thể xảy ra.
-- Không nên dùng một response chung chung cho mọi endpoint nếu cấu trúc dữ liệu hoặc mã lỗi khác nhau.
+- Path parameters typically identify resources or route segments; path parameters must be marked `required`.
+- Query parameters typically handle filtering, pagination, sorting, or options.
+- Header parameters can carry metadata or contract headers; avoid manually declaring standard headers already handled specifically by OpenAPI unless needed.
+- Cookie parameters should only be declared when the API genuinely receives values this way; clearly describe session protection mechanisms.
+- Each operation should declare success responses and expected errors.
+- Avoid reusing one generic response across every endpoint if payload structures or error codes differ.
 
-Phương thức HTTP cũng cung cấp ngữ cảnh bảo mật. GET thường đọc dữ liệu; POST có thể tạo tài nguyên hoặc thực hiện hành động; PUT và PATCH thay đổi dữ liệu; DELETE xóa tài nguyên. Không nên suy luận quyền chỉ từ method. Endpoint GET vẫn có thể trả dữ liệu nhạy cảm, còn POST có thể chỉ thực hiện một truy vấn không thay đổi trạng thái.
+HTTP methods also convey security context. GET usually reads data; POST may create resources or trigger actions; PUT and PATCH modify data; DELETE removes resources. Do not infer permissions solely from the method. A GET endpoint can still return sensitive data, and a POST endpoint may merely execute a non-mutating query.
 
-Cần rà soát những method được triển khai thực tế và bảo đảm method không hỗ trợ bị từ chối nhất quán. Contract nên mô tả đúng hành vi, kể cả khi API có action endpoint hoặc method ít phổ biến.
+Review the methods actually implemented and ensure unsupported methods are consistently rejected. The contract should reflect real behavior, even when the API includes action endpoints or uncommon methods.
 
-## 4. Mô tả parameter và request body
+## 4. Describing parameters and request bodies
 
-Parameter cần chỉ rõ vị trí, kiểu dữ liệu, tính bắt buộc, giá trị mặc định, giới hạn và cách tuần tự hóa. Các vị trí thường gặp gồm path, query, header và cookie.
+Parameters must specify location, data type, whether required, default values, bounds, and serialization rules. Common locations include path, query, header, and cookie.
 
-Ví dụ parameter phân trang:
+Example pagination parameters:
 
 ~~~yaml
 parameters:
@@ -117,11 +117,11 @@ parameters:
       default: 20
 ~~~
 
-Với parameter có thể xuất hiện nhiều lần hoặc chứa mảng, cần khai báo cách serialization phù hợp, ví dụ style và explode. Nếu gateway, framework và ứng dụng hiểu khác nhau về tham số lặp hoặc encoding, có thể phát sinh parameter pollution hoặc bypass kiểm tra. Contract nên quy định cardinality rõ ràng và implementation phải xử lý nhất quán.
+For parameters that may appear multiple times or contain arrays, declare serialization behavior such as `style` and `explode`. If gateways, frameworks, and applications interpret repeated parameters or encoding differently, parameter pollution or validation bypasses can occur. The contract should specify clear cardinality and implementations must handle it consistently.
 
-Request body mô tả dữ liệu client gửi lên. Cần khai báo media type, schema, trường bắt buộc, giới hạn kích thước hoặc định dạng khi phù hợp. Không nên khai báo một object quá rộng rồi để server tự chấp nhận mọi trường không biết. Với dữ liệu nhạy cảm hoặc thao tác quan trọng, cần xác định trường nào client được phép cung cấp và trường nào do server tự sinh.
+The request body describes data sent by the client. Declare media types, schemas, required fields, size bounds, or formats where appropriate. Never declare an overly permissive object that allows the server to accept arbitrary unknown fields. For sensitive data or critical operations, specify which fields clients may supply and which are server-generated.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 requestBody:
@@ -158,24 +158,24 @@ requestBody:
                   maximum: 20
 ~~~
 
-Schema có thể giúp công cụ phát hiện request thiếu trường hoặc sai kiểu. Nhưng schema không thay thế kiểm tra quyền, kiểm tra trạng thái nghiệp vụ hoặc validation ở runtime. Ví dụ, customerId có định dạng UUID hợp lệ vẫn có thể thuộc tenant khác.
+Schemas help tools catch requests missing fields or having wrong types. However, schemas do not replace runtime authorization, business state checks, or validation. For example, a `customerId` with a valid UUID format can still belong to another tenant.
 
-## 5. Mô tả response và dữ liệu trả về
+## 5. Describing responses and returned data
 
-Response là một phần quan trọng của attack surface vì nó cho biết API có thể tiết lộ hoặc thay đổi dữ liệu nào. Contract nên mô tả response theo từng status code và media type.
+Responses are a critical part of the attack surface because they reveal what data the API can disclose or modify. The contract should describe responses by status code and media type.
 
-Cần ghi rõ:
+Specify clearly:
 
-- Schema của response thành công.
-- Các trường nhạy cảm có thể xuất hiện.
-- Mã lỗi xác thực, phân quyền, validation, giới hạn tốc độ và lỗi server.
-- Header có ý nghĩa bảo mật hoặc vận hành.
-- Nội dung có thể cache hay không nếu điều đó thuộc hợp đồng.
-- Response có chứa liên kết, URL hoặc dữ liệu do người dùng kiểm soát không.
+- Schema of success responses.
+- Sensitive fields that may appear.
+- Error codes for authentication, authorization, validation, rate limiting, and server errors.
+- Security- or operations-relevant headers.
+- Whether content is cacheable if part of the contract.
+- Whether responses include links, URLs, or user-controlled data.
 
-Không nên trả về toàn bộ object nội bộ rồi trông chờ client chỉ hiển thị một số trường. Schema response nên liệt kê rõ dữ liệu được phép công bố. Điều này giúp phát hiện trường nội bộ, thông tin cá nhân hoặc metadata nhạy cảm có thể bị trả ra ngoài.
+Never return an entire internal object expecting the client to display only select fields. Response schemas should explicitly list permitted fields. This helps catch internal fields, personal information, or sensitive metadata that might otherwise leak externally.
 
-Một schema response có thể sử dụng chung qua components:
+A shared response schema can be reused via `components`:
 
 ~~~yaml
 components:
@@ -202,22 +202,22 @@ components:
           minimum: 0
 ~~~
 
-Nếu response chứa dữ liệu tùy theo vai trò hoặc tenant, cần mô tả sự khác biệt có ý nghĩa và kiểm thử để bảo đảm không trả trường ngoài quyền. Một schema chung không thể thay thế logic lọc dữ liệu theo danh tính.
+If responses vary by role or tenant, document meaningful differences and test to verify unauthorized fields are never returned. A shared schema cannot substitute for identity-based data filtering logic.
 
-## 6. Khai báo authentication và security scheme
+## 6. Declaring authentication and security schemes
 
-OpenAPI cho phép mô tả nhiều loại security scheme trong components/securitySchemes. Những loại thường gặp:
+OpenAPI supports describing multiple security scheme types under `components/securitySchemes`. Common ones include:
 
-| Loại | Cách sử dụng | Điểm cần rà soát |
+| Type | Usage | Points to Review |
 |---|---|---|
-| HTTP bearer | Token trong Authorization header | Issuer, audience, chữ ký, thời hạn và scope |
-| OAuth 2.0 | Token theo flow OAuth | Flow được phép, scope, token endpoint và audience |
-| OpenID Connect | Xác thực dựa trên discovery document OIDC | Issuer, client, redirect URI và validation token |
-| API key | Key trong header, query hoặc cookie | Cách cấp, lưu, xoay vòng và thu hồi |
-| HTTP Basic | Username/password trong Authorization | Chỉ dùng qua TLS và có lý do tương thích rõ ràng |
-| Mutual TLS | Client certificate | Xác thực certificate, mapping identity và thu hồi |
+| HTTP bearer | Token in Authorization header | Issuer, audience, signature, expiration, and scopes |
+| OAuth 2.0 | Tokens via OAuth flows | Allowed flows, scopes, token endpoint, and audience |
+| OpenID Connect | Authentication via OIDC discovery document | Issuer, clients, redirect URIs, and token validation |
+| API key | Key in header, query, or cookie | Issuance, storage, rotation, and revocation |
+| HTTP Basic | Username/password in Authorization | Use only over TLS with clear compatibility rationale |
+| Mutual TLS | Client certificate | Certificate validation, identity mapping, and revocation |
 
-Ví dụ khai báo OAuth 2.0 client credentials:
+Example OAuth 2.0 client credentials declaration:
 
 ~~~yaml
 components:
@@ -232,7 +232,7 @@ components:
             orders:write: Create or update orders
 ~~~
 
-Sau đó operation có thể khai báo scope cụ thể:
+Operations can then declare specific scopes:
 
 ~~~yaml
 security:
@@ -240,53 +240,53 @@ security:
       - orders:read
 ~~~
 
-Security requirement có thể được đặt ở cấp document hoặc từng operation. Nếu đặt ở cấp document, operation có thể kế thừa yêu cầu đó. Một operation có thể ghi đè bằng security requirement riêng. Cấu hình security rỗng ở cấp operation có nghĩa operation không yêu cầu security theo mô hình OpenAPI; chỉ sử dụng khi endpoint thực sự được thiết kế công khai.
+Security requirements can be set at the document level or per operation. When set at the document level, operations inherit those requirements unless overridden with their own `security` block. An empty security requirement object on an operation means no security is required under the OpenAPI model; use this only when the endpoint is intentionally public.
 
-Trong một security requirement object, nhiều scheme cùng xuất hiện có nghĩa là cần đáp ứng đồng thời các scheme đó. Nhiều object trong danh sách security thể hiện các lựa chọn thay thế. Cần hiểu đúng ngữ nghĩa này để contract không vô tình mô tả yêu cầu yếu hơn thiết kế.
+Within a single security requirement object, listing multiple schemes means all listed schemes must be satisfied simultaneously. Multiple objects in the `security` array represent alternative options. Understand these semantics accurately so the contract does not inadvertently express weaker requirements than designed.
 
-OpenAPI mô tả cơ chế xác thực được yêu cầu, nhưng không chứng minh implementation kiểm tra token đúng. Cần kiểm thử issuer, audience, chữ ký, thời hạn, scope và hành vi khi token thiếu hoặc sai.
+OpenAPI describes required authentication mechanisms, but does not prove the implementation validates tokens correctly. Test issuer, audience, signature, expiration, scopes, and behavior when tokens are missing or invalid.
 
-## 7. Authorization không chỉ là authentication
+## 7. Authorization is not just authentication
 
-Authentication xác định caller là ai; authorization xác định caller được phép làm gì và trên tài nguyên nào. OpenAPI có thể mô tả security scheme và scope, nhưng không thể diễn đạt đầy đủ mọi chính sách quyền ở cấp đối tượng hoặc nghiệp vụ.
+Authentication identifies the caller; authorization determines what the caller can do and on which resources. OpenAPI can describe security schemes and scopes, but it cannot express all object-level or business authorization policies.
 
-Ví dụ, scope orders:read có thể cho phép đọc đơn hàng nói chung. Tuy nhiên, server vẫn phải xác minh người dùng chỉ đọc được đơn hàng thuộc tenant hoặc phạm vi được cấp. Nếu endpoint nhận orderId, kiểm tra đăng nhập và scope mà không kiểm tra quyền trên orderId vẫn có thể tạo IDOR hoặc broken object-level authorization.
+For instance, the scope `orders:read` may allow reading orders in general. Nevertheless, the server must still verify the user only reads orders belonging to their tenant or granted scope. If an endpoint takes `orderId`, checking login and scope without checking permissions on `orderId` still produces IDOR or broken object-level authorization.
 
-Contract nên cung cấp thông tin giúp kiểm thử authorization:
+Contracts should provide details that assist authorization testing:
 
-- Endpoint truy cập loại tài nguyên nào.
-- Tham số nào chọn đối tượng hoặc tenant.
-- Scope hoặc role tối thiểu được yêu cầu.
-- Các trường hợp 403 và 404 có ý nghĩa gì.
-- Quyền khác nhau giữa read, create, update, delete và export.
-- Dữ liệu nào bị giới hạn theo owner, tenant hoặc quan hệ nghiệp vụ.
+- Which resource types the endpoint accesses.
+- Which parameters select an object or tenant.
+- Minimum required scopes or roles.
+- What `403` and `404` cases mean.
+- How permissions differ across read, create, update, delete, and export.
+- Which data is scoped by owner, tenant, or business relationship.
 
-Mô tả trong contract cần nhất quán với chính sách thực tế. Những quy tắc chi tiết có thể được liên kết tới tài liệu authorization hoặc policy catalog, nhưng phải có owner và phiên bản rõ ràng.
+Contract descriptions must stay consistent with actual policies. Detailed rules can link to authorization documentation or policy catalogs, provided owners and versions are clear.
 
-## 8. Reuse schema và quản lý components
+## 8. Reusing schemas and managing components
 
-components giúp tái sử dụng schema, parameter, response, header, example, requestBody và security scheme. Tái sử dụng làm contract nhất quán hơn và giảm lỗi khi nhiều endpoint cùng dùng một cấu trúc.
+`components` allows reusing schemas, parameters, responses, headers, examples, request bodies, and security schemes. Reuse makes contracts more consistent and reduces errors when multiple endpoints share a structure.
 
-Có thể tổ chức contract theo các nhóm:
+Contracts can be organized into groups:
 
-- Schema dữ liệu nghiệp vụ.
-- Schema lỗi chung.
-- Parameter dùng chung.
-- Response chuẩn.
-- Header và correlation ID.
-- Security scheme.
-- Example đã làm sạch dữ liệu.
-- Request body và response có thể tái sử dụng.
+- Business data schemas.
+- Common error schemas.
+- Shared parameters.
+- Standard responses.
+- Headers and correlation IDs.
+- Security schemes.
+- Sanitized examples.
+- Reusable request bodies and responses.
 
-Sử dụng $ref giúp liên kết tới component đã định nghĩa. Cần quản lý ref nội bộ hoặc nguồn ngoài một cách có kiểm soát. Không tham chiếu tới tài liệu không rõ nguồn gốc hoặc có thể thay đổi mà không qua review, vì nội dung được tham chiếu có thể làm thay đổi contract và công cụ xử lý.
+Using `$ref` links to defined components. Manage internal and external references with strict control. Never reference unknown external documents or sources that can change without review, because referenced content can alter the contract and downstream tooling behavior.
 
-Tránh tạo schema dùng chung quá tổng quát khiến endpoint vô tình công bố nhiều trường hơn cần thiết. Có thể dùng schema riêng cho request và response để phân biệt trường client được phép gửi với trường server trả về.
+Avoid overly broad shared schemas that cause endpoints to accidentally expose more fields than needed. Maintain separate schemas for requests and responses to distinguish fields clients may submit from fields the server returns.
 
-## 9. Mô tả lỗi và hành vi thất bại
+## 9. Describing errors and failure behavior
 
-Contract cần mô tả lỗi theo cách nhất quán để client xử lý đúng và để nhóm bảo mật nhận biết các ranh giới kiểm soát.
+Contracts should describe errors consistently so clients handle them properly and security teams recognize control boundaries.
 
-Một ErrorResponse có thể có:
+An `ErrorResponse` might look like:
 
 ~~~yaml
 components:
@@ -307,79 +307,79 @@ components:
           description: Correlation identifier for support and investigation.
 ~~~
 
-Các status code thường cần xem xét:
+Status codes commonly requiring review:
 
-| Status | Ý nghĩa phổ biến | Điểm cần kiểm tra |
+| Status | Common Meaning | Points to Check |
 |---|---|---|
-| 400 | Request không hợp lệ | Không để parser lỗi làm lộ stack trace |
-| 401 | Thiếu hoặc không hợp lệ thông tin xác thực | Không trả chi tiết token hoặc credential |
-| 403 | Caller không được phép | Không để lộ thông tin tài nguyên không cần thiết |
-| 404 | Không tìm thấy tài nguyên | Xem xét chính sách tránh tiết lộ sự tồn tại của đối tượng |
-| 409 | Xung đột trạng thái | Không trả dữ liệu nội bộ ngoài nhu cầu |
-| 422 | Dữ liệu không thỏa quy tắc nghiệp vụ | Không phản hồi thông tin nhạy cảm trong validation error |
-| 429 | Vượt giới hạn request | Có thể mô tả Retry-After hoặc rate limit header |
-| 500 | Lỗi nội bộ | Trả thông báo an toàn và request ID để truy vết |
+| 400 | Invalid request | Ensure parser errors do not leak stack traces |
+| 401 | Missing or invalid credentials | Do not return token or credential details |
+| 403 | Caller unauthorized | Do not leak unnecessary resource information |
+| 404 | Resource not found | Review policy on hiding object existence |
+| 409 | State conflict | Do not return internal data unnecessarily |
+| 422 | Data violates business rules | Do not echo sensitive data in validation errors |
+| 429 | Request limit exceeded | Describe Retry-After or rate limit headers if used |
+| 500 | Internal error | Return safe message and request ID for tracing |
 
-Không nên trả SQL, stack trace, đường dẫn hệ thống, secret hoặc chi tiết cấu hình trong lỗi. Contract nên mô tả cấu trúc lỗi công khai, còn log nội bộ giữ chi tiết kỹ thuật với quyền truy cập phù hợp.
+Never return SQL statements, stack traces, system paths, secrets, or configuration details in errors. Contracts should specify the public error schema, while internal logs retain technical details behind appropriate access controls.
 
-## 10. Versioning, deprecation và thay đổi contract
+## 10. Versioning, deprecation, and contract changes
 
-Contract là một phần của vòng đời API. Khi endpoint, schema, security hoặc response thay đổi, cần xác định thay đổi có tương thích ngược hay không.
+Contracts belong to the API lifecycle. Whenever endpoints, schemas, security, or responses change, evaluate whether the change is backward-compatible.
 
-Ví dụ thay đổi thường có nguy cơ phá vỡ client:
+Changes that commonly risk breaking clients:
 
-- Xóa endpoint hoặc method.
-- Xóa parameter hoặc thay đổi tên.
-- Chuyển parameter từ optional thành required.
-- Thu hẹp enum hoặc giới hạn giá trị.
-- Thay đổi kiểu dữ liệu.
-- Xóa trường response mà client đang dùng.
-- Thay đổi authentication hoặc scope bắt buộc.
-- Thay đổi semantics của status code hoặc hành vi nghiệp vụ.
+- Removing an endpoint or method.
+- Removing or renaming a parameter.
+- Changing a parameter from optional to required.
+- Narrowing an enum or value bounds.
+- Changing data types.
+- Removing a response field clients rely on.
+- Changing required authentication or scopes.
+- Changing status code semantics or business behavior.
 
-Một số thay đổi có thể mở rộng attack surface dù không phá vỡ client, chẳng hạn thêm endpoint quản trị, thêm trường response nhạy cảm hoặc nới lỏng security requirement. Vì vậy, review cần xét cả compatibility lẫn security impact.
+Some changes expand the attack surface without breaking clients, such as adding an admin endpoint, adding a sensitive response field, or relaxing security requirements. Therefore, reviews must evaluate both compatibility and security impact.
 
-Có thể dùng trường deprecated để đánh dấu operation hoặc parameter không nên dùng cho tích hợp mới. Cần kèm kế hoạch sunset, thời hạn hỗ trợ, consumer bị ảnh hưởng và endpoint thay thế. Đánh dấu deprecated không tự tắt route; implementation và API gateway vẫn phải thực hiện kế hoạch ngừng.
+Use the `deprecated` field to mark operations or parameters that new integrations should avoid. Accompany this with a sunset plan, support deadline, affected consumers, and replacement endpoints. Marking something `deprecated` does not disable the route; implementation and API gateways still need to execute the retirement plan.
 
-Contract nên được version control cùng mã nguồn hoặc kho tài liệu được quản lý. Mỗi thay đổi cần có review, lịch sử diff, người phê duyệt và liên kết tới release tương ứng.
+Version-control contracts alongside source code or in a managed documentation repository. Every change requires review, diff history, approvers, and linkage to the corresponding release.
 
-## 11. Webhook, callback và luồng tích hợp
+## 11. Webhooks, callbacks, and integration flows
 
-Không phải mọi điểm vào đều là request đồng bộ do client gọi. API có thể gửi webhook tới đối tác hoặc nhận callback từ một hệ thống khác. OpenAPI 3.1 có thể mô tả webhook ở cấp document và callback gắn với operation.
+Not every entry point is a synchronous client-initiated request. APIs can send webhooks to partners or receive callbacks from another system. OpenAPI 3.1 supports describing document-level webhooks and operation-bound callbacks.
 
-Khi quản lý các luồng này, cần xác định:
+When managing these flows, specify:
 
-- Ai khởi tạo kết nối và hệ thống nào nhận request.
-- Hostname hoặc đích gửi đã được phê duyệt.
-- Cơ chế xác thực nguồn gửi, chẳng hạn chữ ký hoặc mTLS.
-- Cách chống replay và xác định event duy nhất.
-- Cách xử lý retry, timeout và duplicate delivery.
-- Payload, schema, dữ liệu nhạy cảm và retention.
-- Quy trình xoay vòng secret hoặc certificate.
-- Owner của hai phía và quy trình ngừng tích hợp.
+- Who initiates the connection and which system receives the request.
+- Approved hostnames or target destinations.
+- Sender authentication mechanisms, such as signatures or mTLS.
+- Anti-replay mechanisms and unique event identification.
+- Retry, timeout, and duplicate-delivery handling.
+- Payloads, schemas, sensitive data, and retention.
+- Secret or certificate rotation procedures.
+- Owners on both sides and integration retirement workflows.
 
-Webhook inbound là điểm vào cần được xác minh nguồn và kiểm tra payload. Webhook outbound có thể tạo SSRF hoặc rò rỉ dữ liệu nếu người dùng được tự chọn đích URL. Contract cần làm rõ đích được cấu hình bởi quản trị viên hay do caller cung cấp.
+Inbound webhooks are entry points requiring source verification and payload validation. Outbound webhooks can introduce SSRF or data leakage if users can pick arbitrary destination URLs. The contract should clarify whether destinations are admin-configured or caller-supplied.
 
-## 12. Kiểm tra chất lượng và bảo mật của OpenAPI contract
+## 12. Quality and security checks for OpenAPI contracts
 
-Contract nên được kiểm tra tự động trong CI/CD và được review như mã nguồn. Một quy trình có thể gồm:
+Contracts should be automatically checked in CI/CD and reviewed like source code. A pipeline may include:
 
-1. **Parse:** xác nhận YAML hoặc JSON hợp lệ và đúng phiên bản OAS.
-2. **Lint:** kiểm tra quy tắc đặt tên, operationId, mô tả, response và cấu trúc.
-3. **Reference check:** xác minh mọi $ref đều phân giải được và nguồn tham chiếu được kiểm soát.
-4. **Schema validation:** kiểm tra schema, kiểu dữ liệu, giới hạn và ví dụ.
-5. **Security review:** xác nhận endpoint nhạy cảm có security requirement và scope phù hợp.
-6. **Sensitive data review:** kiểm tra response schema, example, server URL và tài liệu không làm lộ dữ liệu hoặc hạ tầng nhạy cảm.
-7. **Breaking change detection:** so sánh với phiên bản trước và phân loại tác động.
-8. **Implementation parity:** đối chiếu route thực tế, gateway và contract.
-9. **Runtime validation:** kiểm tra request/response thực tế có tuân thủ contract.
-10. **Approval and release:** lưu kết quả review, owner và phiên bản được phát hành.
+1. **Parse:** confirm YAML or JSON is valid and conforms to the target OAS version.
+2. **Lint:** check naming conventions, `operationId` uniqueness, descriptions, responses, and structure.
+3. **Reference check:** verify all `$ref` targets resolve and referenced sources are controlled.
+4. **Schema validation:** validate schemas, data types, bounds, and examples.
+5. **Security review:** confirm sensitive endpoints declare appropriate security requirements and scopes.
+6. **Sensitive data review:** check response schemas, examples, server URLs, and docs do not leak sensitive data or infrastructure.
+7. **Breaking change detection:** compare against the prior version and classify impact.
+8. **Implementation parity:** reconcile actual routes, gateway configurations, and contract.
+9. **Runtime validation:** verify real requests/responses conform to the contract.
+10. **Approval and release:** record review results, owner, and released version.
 
-Các công cụ lint và diff có thể phát hiện nhiều vấn đề cấu trúc, nhưng không thay thế review ngữ cảnh. Một endpoint có security scheme vẫn có thể kiểm tra authorization sai; một response schema hợp lệ vẫn có thể tiết lộ dữ liệu không nên công bố.
+Linting and diff tools catch many structural issues, yet cannot replace contextual review. An endpoint with a declared security scheme can still enforce authorization poorly; a valid response schema can still expose data that should remain private.
 
-## 13. Ví dụ contract rút gọn cho Orders API
+## 13. Condensed contract example for an Orders API
 
-Ví dụ dưới đây thể hiện một contract OpenAPI 3.1 với endpoint liệt kê và đọc đơn hàng, schema tái sử dụng, OAuth 2.0 scope và response lỗi. Đây là ví dụ minh họa, không phải cấu hình production.
+The example below illustrates an OpenAPI 3.1 contract with endpoints for listing and reading orders, reusable schemas, OAuth 2.0 scopes, and error responses. This is an illustrative example, not a production configuration.
 
 ~~~yaml
 openapi: 3.1.0
@@ -500,41 +500,41 @@ components:
       description: Access denied
 ~~~
 
-Khi áp dụng vào hệ thống thực, cần thay server URL, identity provider, schema và scope theo kiến trúc đã được phê duyệt. Đặc biệt, scope orders:read không thay thế việc kiểm tra người gọi có quyền đọc orderId cụ thể hay không.
+When applying to a real system, replace server URLs, identity providers, schemas, and scopes according to the approved architecture. In particular, the `orders:read` scope does not replace verifying whether the caller has permission to read a specific `orderId`.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-- **Coi OpenAPI là bằng chứng runtime:** contract có thể không khớp route thực tế.
-- **Thiếu endpoint hoặc method:** inventory không nhìn thấy đầy đủ điểm vào.
-- **Mô tả schema quá rộng:** request nhận trường tùy ý hoặc response công bố dữ liệu không cần thiết.
-- **Chỉ khai báo authentication:** bỏ qua authorization theo đối tượng và tenant.
-- **Khai báo security không chính xác:** operation nhạy cảm vô tình không yêu cầu xác thực hoặc scope.
-- **Dùng example chứa dữ liệu thật:** tài liệu trở thành nơi rò rỉ secret hoặc thông tin cá nhân.
-- **Không kiểm tra $ref:** contract phụ thuộc tài liệu ngoài không ổn định hoặc không đáng tin cậy.
-- **Không quản lý breaking change:** client bị lỗi hoặc endpoint cũ tiếp tục tồn tại.
-- **Đánh dấu deprecated nhưng không sunset:** route cũ vẫn là một phần attack surface.
-- **Chỉ lint cú pháp:** bỏ qua rủi ro nghiệp vụ, dữ liệu, quyền và exposure.
-- **Công bố contract nội bộ rộng rãi:** làm lộ endpoint quản trị, server nội bộ hoặc quan hệ dịch vụ.
+- **Treating OpenAPI as runtime proof:** contracts may diverge from deployed routes.
+- **Missing endpoints or methods:** inventory loses visibility into full entry points.
+- **Overly broad schemas:** requests accept arbitrary fields or responses expose unnecessary data.
+- **Declaring authentication only:** overlooking object-level and tenant-level authorization.
+- **Inaccurate security declarations:** sensitive operations accidentally lack authentication or scope requirements.
+- **Using real data in examples:** documentation becomes a leak vector for secrets or personal data.
+- **Unchecked `$ref` targets:** contracts depend on unstable or untrusted external documents.
+- **Not managing breaking changes:** clients break or legacy endpoints linger.
+- **Marking `deprecated` without sunsetting:** old routes remain part of the attack surface.
+- **Linting syntax only:** ignoring business, data, permission, and exposure risks.
+- **Broadly publishing internal contracts:** exposes admin endpoints, internal servers, or service relationships.
 
-## 15. Checklist rà soát OpenAPI contract
+## 15. OpenAPI contract review checklist
 
-Khi tạo mới hoặc review một contract, hãy kiểm tra:
+When authoring or reviewing a contract, check:
 
-- [ ] Phiên bản OpenAPI được khai báo rõ và công cụ sử dụng tương thích không?
-- [ ] Servers, môi trường và hostname có phản ánh đúng phạm vi triển khai không?
-- [ ] Tất cả path và method thực tế đã được mô tả chưa?
-- [ ] Mỗi operation có operationId duy nhất, mục đích và owner rõ ràng không?
-- [ ] Path, query, header và cookie parameter có kiểu, cardinality và giới hạn phù hợp không?
-- [ ] Request body có schema, media type, trường bắt buộc và giới hạn không?
-- [ ] Response chỉ công bố dữ liệu được phép và có schema rõ ràng không?
-- [ ] Các status code lỗi quan trọng được mô tả nhất quán không?
-- [ ] Security scheme và scope có đúng với endpoint không?
-- [ ] Authorization theo đối tượng, tenant và nghiệp vụ có được mô tả hoặc liên kết tới policy không?
-- [ ] Webhook và callback có xác thực, chống replay và owner rõ ràng không?
-- [ ] Example không chứa secret, token hoặc dữ liệu cá nhân thực không?
-- [ ] Các $ref có nguồn đáng tin cậy và phân giải được không?
-- [ ] Contract có được lint, kiểm tra breaking change và đối chiếu với implementation không?
-- [ ] Thay đổi version, deprecated và sunset có owner cùng thời hạn không?
-- [ ] Tài liệu contract được lưu và chia sẻ theo quyền phù hợp không?
+- [ ] Is the OpenAPI version explicitly declared and compatible with tooling?
+- [ ] Do `servers`, environments, and hostnames accurately reflect deployment scope?
+- [ ] Are all actual paths and methods described?
+- [ ] Does each operation have a unique `operationId`, clear purpose, and clear owner?
+- [ ] Do path, query, header, and cookie parameters have appropriate types, cardinality, and bounds?
+- [ ] Do request bodies declare schemas, media types, required fields, and limits?
+- [ ] Do responses disclose only authorized data with explicit schemas?
+- [ ] Are important error status codes documented consistently?
+- [ ] Do security schemes and scopes match the endpoints?
+- [ ] Is object-, tenant-, and business-level authorization described or linked to policy?
+- [ ] Do webhooks and callbacks have clear authentication, replay protection, and owners?
+- [ ] Are examples free of real secrets, tokens, or personal data?
+- [ ] Do all `$ref` targets point to trusted sources and resolve cleanly?
+- [ ] Is the contract linted, checked for breaking changes, and reconciled with implementation?
+- [ ] Do version changes, deprecations, and sunsets have owners and deadlines?
+- [ ] Are contract documents stored and shared with appropriate access controls?
 
-OpenAPI contract là một nguồn dữ liệu quan trọng để hiểu API attack surface. Khi contract mô tả chính xác endpoint, phương thức, parameter, schema, response và security requirement, nhóm có thể kiểm kê điểm vào, phát hiện thay đổi và tự động hóa kiểm tra. Giá trị bảo mật chỉ được bảo đảm khi contract được đối chiếu với implementation, authorization thực tế, dữ liệu trả về và quy trình vận hành của API.
+An OpenAPI contract is a crucial data source for understanding the API attack surface. When the contract accurately describes endpoints, methods, parameters, schemas, responses, and security requirements, teams can inventory entry points, detect changes, and automate checks. Security value is realized only when the contract is reconciled with implementation, actual authorization, returned data, and API operational processes.

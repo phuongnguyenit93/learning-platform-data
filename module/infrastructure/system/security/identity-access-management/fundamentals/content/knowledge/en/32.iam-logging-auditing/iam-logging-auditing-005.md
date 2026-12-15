@@ -1,134 +1,134 @@
-# Password reset: ghi log và kiểm toán quá trình đặt lại mật khẩu
+# Password reset: logging and auditing the password reset process
 
-## 1. Vì sao đặt lại mật khẩu cần một dấu vết riêng?
+## 1. Why does password reset need a separate trail?
 
-**Password reset** là quá trình thiết lập mật khẩu mới thông qua một cơ chế khôi phục được chấp nhận, thường vì người dùng không còn sử dụng được mật khẩu hiện tại. Nó khác với đổi mật khẩu khi người dùng đã xác thực và đang chủ động cập nhật thông tin đăng nhập.
+**Password reset** is the process of establishing a new password through an accepted recovery mechanism, typically because the user can no longer use their current password. It differs from changing a password when the user is already authenticated and actively updating their login credentials.
 
-Luồng đặt lại mật khẩu có thể trở thành một đường tiếp quản tài khoản nếu bằng chứng khôi phục hoặc quyền hỗ trợ bị lạm dụng. Vì vậy, hệ thống IAM cần ghi nhận đủ sự kiện để trả lời:
+The password reset flow can become an account takeover path if recovery proofs or support permissions are abused. Therefore, an IAM system needs to record enough events to answer:
 
-- Ai hoặc nguồn nào bắt đầu yêu cầu?
-- Tài khoản nào được nhắm đến và khi nào hệ thống xác định được tài khoản đó?
-- Bằng chứng khôi phục nào đã được kiểm tra?
-- Mật khẩu có thực sự được cập nhật không?
-- Các phiên và token liên quan đã được xử lý đến đâu?
-- Có nhân viên hỗ trợ hoặc công cụ quản trị tham gia không?
+- Who or what source initiated the request?
+- Which account was targeted, and when did the system identify that account?
+- What recovery proof was verified?
+- Was the password actually updated?
+- How far along is the handling of related sessions and tokens?
+- Did support staff or an administrative tool participate?
 
-Ví dụ xuyên suốt: có một yêu cầu đặt lại mật khẩu cho tài khoản của Lan. Việc nhận được request không chứng minh Lan là người gửi. Việc gửi một email cũng không chứng minh mật khẩu đã đổi. Audit cần giữ được các khác biệt này thay vì ghi một dòng chung chung “Lan reset password thành công”.
+Running example: there is a password reset request for Lan's account. Receiving the request does not prove Lan sent it. Sending an email also does not prove the password changed. Auditing must preserve these distinctions instead of writing a generic line "Lan reset password successfully".
 
-Mục tiêu là truy vết quyết định và kết quả, không phải thu thập chính mật khẩu hoặc token khôi phục.
+The goal is tracing decisions and outcomes, not collecting the password itself or the recovery token.
 
-## 2. Phân biệt các hành động gần nhau
+## 2. Distinguishing closely related actions
 
-| Hành động | Ngữ cảnh thường gặp | Điều cần ghi rõ |
+| Action | Common context | What must be clearly recorded |
 | --- | --- | --- |
-| Đổi mật khẩu | Người dùng có một ngữ cảnh xác thực được chấp nhận | Chủ thể đã xác thực, điều kiện bổ sung và kết quả cập nhật |
-| Đặt lại mật khẩu tự phục vụ | Người dùng đi qua cơ chế khôi phục | Người yêu cầu ban đầu có thể chưa xác thực; cần ghi nhận bước xác minh |
-| Hỗ trợ đặt lại mật khẩu | Nhân viên hoặc công cụ được phép hỗ trợ | Người thực hiện thật, tài khoản đích và căn cứ thẩm quyền |
-| Bắt buộc đổi mật khẩu | Chính sách hoặc xử lý sự cố yêu cầu cập nhật | Ai áp dụng yêu cầu, lý do và khi nào người dùng hoàn tất |
-| Thu hồi phiên sau reset | Một bước bảo vệ liên quan | Phạm vi phiên hoặc token đã thu hồi và kết quả thực tế |
+| Password change | User has an accepted authentication context | Authenticated subject, additional conditions, and update outcome |
+| Self-service password reset | User goes through recovery mechanism | Initial requester may be unauthenticated; verification step must be recorded |
+| Assisted password reset | Authorized staff or tool assists | Actual executor, target account, and authority basis |
+| Forced password change | Policy or incident response requires update | Who applied the requirement, reason, and when user completed it |
+| Session revocation after reset | Related protective step | Scope of revoked sessions or tokens and actual outcome |
 
-Không dùng một sự kiện “password updated” để thay thế toàn bộ chuỗi trên.
+Do not use a single "password updated" event to replace the entire chain above.
 
-Nếu tài khoản đăng nhập qua một nhà cung cấp danh tính liên kết, ứng dụng có thể không quản lý mật khẩu của tài khoản đó. Khi đó, phải ghi đúng thành phần thực hiện reset. Việc ứng dụng nhận một sự kiện từ nhà cung cấp không có nghĩa ứng dụng đã trực tiếp thay mật khẩu.
+If an account signs in via a federated identity provider, the application might not manage that account's password. In that case, log the actual component performing the reset. The application receiving an event from the provider does not mean the application directly changed the password.
 
-## 3. Thiết kế chuỗi sự kiện theo các mốc có ý nghĩa
+## 3. Designing the event sequence around meaningful milestones
 
-Một luồng tự phục vụ có thể được mô tả như sau:
+A self-service flow can be described as follows:
 
 ```text
-Yêu cầu reset được tiếp nhận
-    -> áp dụng kiểm soát và quyết định xử lý
-    -> tạo cơ chế khôi phục theo chính sách
-    -> chuyển thông báo đến dịch vụ gửi
-    -> kiểm tra bằng chứng khi người nhận tiếp tục
-    -> cập nhật mật khẩu và kết thúc hiệu lực bằng chứng
-    -> xử lý phiên hoặc token theo chính sách
-    -> thông báo thay đổi và kết thúc
+Reset request received
+    -> apply controls and decide processing
+    -> create recovery mechanism per policy
+    -> pass notification to delivery service
+    -> verify proof when recipient proceeds
+    -> update password and end proof validity
+    -> handle sessions or tokens per policy
+    -> notify change and finish
 ```
 
-Tên sự kiện dưới đây là ví dụ thiết kế, không phải schema bắt buộc:
+Event names below are design examples, not a mandatory schema:
 
-| Sự kiện | Điều sự kiện xác nhận | Điều chưa được phép suy ra |
+| Event | What the event confirms | What must not be inferred yet |
 | --- | --- | --- |
-| `PASSWORD_RESET_REQUESTED` | Hệ thống nhận một yêu cầu | Người gửi là chủ tài khoản |
-| `PASSWORD_RESET_REQUEST_BLOCKED` | Một kiểm soát đã chặn xử lý yêu cầu | Đã xác định có tấn công hoặc tài khoản bị chiếm |
-| `PASSWORD_RESET_CHALLENGE_CREATED` | Cơ chế khôi phục được tạo cho một thao tác | Người dùng đã nhận được hoặc sử dụng |
-| `PASSWORD_RESET_NOTIFICATION_QUEUED` | Thông báo được đưa vào đường gửi | Email đã đến hộp thư |
-| `PASSWORD_RESET_PROOF_REJECTED` | Bằng chứng không được chấp nhận | Mật khẩu đã bị thay đổi |
-| `PASSWORD_RESET_PROOF_ACCEPTED` | Bằng chứng thỏa bước kiểm tra tương ứng | Giao dịch cập nhật mật khẩu đã thành công |
-| `PASSWORD_RESET_COMPLETED` | Mật khẩu đã được cập nhật theo trạng thái có thẩm quyền | Mọi phiên tại mọi ứng dụng đã bị thu hồi |
-| `PASSWORD_RESET_SESSION_REVOCATION_RESULT` | Kết quả xử lý một phạm vi phiên hoặc token | Các phạm vi khác cũng đã xử lý xong |
+| `PASSWORD_RESET_REQUESTED` | System received a request | Sender is the account owner |
+| `PASSWORD_RESET_REQUEST_BLOCKED` | A control blocked processing the request | Confirmed attack or compromised account |
+| `PASSWORD_RESET_CHALLENGE_CREATED` | Recovery mechanism created for an operation | User received or used it |
+| `PASSWORD_RESET_NOTIFICATION_QUEUED` | Notification placed on delivery path | Email reached inbox |
+| `PASSWORD_RESET_PROOF_REJECTED` | Proof was not accepted | Password was altered |
+| `PASSWORD_RESET_PROOF_ACCEPTED` | Proof satisfied corresponding check step | Password update transaction succeeded |
+| `PASSWORD_RESET_COMPLETED` | Password updated per authoritative state | All sessions across all apps revoked |
+| `PASSWORD_RESET_SESSION_REVOCATION_RESULT` | Outcome of handling one session or token scope | Other scopes finished handling too |
 
-Một số hệ thống gộp các mốc thành ít sự kiện hơn. Dù chọn cách nào, tên sự kiện và ý nghĩa cần chính xác, đặc biệt ở điểm quyết định “đã hoàn tất”.
+Some systems combine milestones into fewer events. Whichever approach is chosen, event names and semantics must be precise, especially at the point deciding "completed".
 
-## 4. Nhận diện đúng actor, tài khoản đích và mức bằng chứng
+## 4. Identifying the right actor, target account, and evidence level
 
-### 4.1. Request chưa xác thực
+### 4.1. Unauthenticated requests
 
-Ở bước đầu, người gửi thường chỉ nhập email hoặc tên đăng nhập. Đây là định danh được khai báo, chưa phải danh tính đã xác minh của người thao tác.
+At the initial step, the sender usually only enters an email or username. This is a declared identifier, not the verified identity of the operator.
 
-Một sự kiện có thể biểu diễn:
+An event can represent this as:
 
 ```text
 actor.type = anonymous
 actor.id = null
-target.userId = định danh nội bộ nếu đã được xác định hợp lệ
-identityEvidence = chưa xác thực người yêu cầu
+target.userId = internal identifier if validly determined
+identityEvidence = requester unauthenticated
 ```
 
-Không gán `actor.id = target.userId` chỉ vì request đề nghị reset tài khoản đó. Cách gán này làm audit trông như chính chủ tài khoản đã chủ động thực hiện mọi yêu cầu, kể cả request do người khác gửi.
+Do not set `actor.id = target.userId` merely because the request asked to reset that account. Doing so makes audits look as though the account owner proactively performed every request, including requests sent by others.
 
-### 4.2. Bằng chứng khôi phục đã được chấp nhận
+### 4.2. Recovery proof accepted
 
-Sau khi một bằng chứng khôi phục hợp lệ được sử dụng, hệ thống có thể ghi nhận mức bằng chứng tương ứng với cơ chế đó.
+After a valid recovery proof is used, the system can record the evidence level corresponding to that mechanism.
 
-Điều này vẫn không chứng minh tuyệt đối người sử dụng là Lan ngoài đời thực. Người khác có thể kiểm soát hộp thư, thiết bị hoặc bằng chứng khôi phục. Audit nên mô tả điều hệ thống đã xác minh, chẳng hạn “bằng chứng reset được chấp nhận”, thay vì khẳng định quá mức về danh tính con người.
+This still does not prove with certainty that the user is Lan in the physical world. Someone else could control the mailbox, device, or recovery proof. Audits should describe what the system verified, such as "reset proof accepted", rather than over-asserting human identity.
 
-### 4.3. Nhân viên hỗ trợ thao tác
+### 4.3. Support staff operating
 
-Nếu nhân viên hỗ trợ Minh thực hiện một bước quản trị cho Lan, cần phân biệt:
+If support staff Minh performs an administrative step for Lan, distinguish:
 
 ```text
 actor.id = support-minh
 target.userId = user-lan
 operation = administrative_password_reset
-approvalReference = tham chiếu yêu cầu hoặc phê duyệt nếu có
+approvalReference = request or approval reference if any
 ```
 
-Không ghi mọi hoạt động dưới tài khoản Lan. Nếu công cụ hỗ trợ dùng một danh tính workload để gọi API, có thể cần ghi cả người vận hành và dịch vụ thực hiện.
+Do not log all activity under Lan's account. If the support tool uses a workload identity to call an API, it may be necessary to record both the operator and the executing service.
 
-Quyền xem audit không mặc nhiên cho phép hỗ trợ reset. Quyền hỗ trợ reset cũng không nhất thiết cho phép đọc toàn bộ lịch sử đăng nhập của mọi người dùng.
+Permission to view audits does not implicitly allow assisting resets. Permission to assist resets also does not necessarily allow reading the entire login history of all users.
 
-## 5. Những trường nên có trong một sự kiện
+## 5. Fields to include in an event
 
-Một cấu trúc có thể gồm:
+A structure might include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `eventId` | Phân biệt và khử trùng một sự kiện |
-| `eventType`, `schemaVersion` | Xác định ý nghĩa và cấu trúc dữ liệu |
-| `occurredAt` | Thời điểm sự kiện được nguồn ghi nhận là xảy ra |
-| `recordedAt` | Thời điểm hệ thống thu thập tiếp nhận hoặc lưu |
-| `service`, `environment` | Xác định nguồn phát sinh |
-| `actor` | Chủ thể thực hiện thật và trạng thái xác thực |
-| `target` | Tài khoản hoặc đối tượng bị tác động |
-| `operationId` | Liên kết các mốc của một lần reset |
-| `requestId` hoặc `correlationId` | Liên kết các bước xử lý kỹ thuật |
-| `result`, `reasonCode` | Kết quả và lý do có cấu trúc |
-| `sourceContext` | Ngữ cảnh nguồn trong phạm vi cần thiết |
-| `policyReference` | Chính sách hoặc cấu hình quyết định khi cần |
+| `eventId` | Distinguish and deduplicate an event |
+| `eventType`, `schemaVersion` | Identify meaning and data structure |
+| `occurredAt` | Timestamp when the event was recorded as occurring by the source |
+| `recordedAt` | Timestamp when the collection system received or stored it |
+| `service`, `environment` | Identify emitting source |
+| `actor` | Actual executing subject and authentication state |
+| `target` | Affected account or object |
+| `operationId` | Link milestones of one reset attempt |
+| `requestId` or `correlationId` | Link technical processing steps |
+| `result`, `reasonCode` | Structured outcome and reason |
+| `sourceContext` | Source context within necessary scope |
+| `policyReference` | Deciding policy or configuration when needed |
 
-`operationId` phải là tham chiếu theo dõi riêng, không phải token bí mật hoặc một phần đủ để sử dụng thay token.
+`operationId` must be a separate tracking reference, not a secret token or a fragment usable in place of a token.
 
-Một correlation ID do client gửi không tự là dữ liệu tin cậy. Cần giới hạn định dạng, chiều dài và cách truyền; không dùng nó để xác định người sở hữu một thao tác hoặc cấp quyền xem trạng thái.
+A client-sent correlation ID is not trustworthy data by itself. Limit its format, length, and propagation; do not use it to identify ownership of an operation or grant status-viewing permission.
 
-Trong hệ thống phân tán, `occurredAt` và `recordedAt` giúp nhận biết sự kiện đến muộn. Không nên kết luận thứ tự nhân quả chỉ từ thứ tự xuất hiện trên dashboard khi đồng hồ hoặc độ trễ các nguồn khác nhau.
+In distributed systems, `occurredAt` and `recordedAt` help detect late-arriving events. Do not infer causal order solely from display order on a dashboard when clocks or latencies across sources differ.
 
-## 6. Ví dụ sự kiện có cấu trúc
+## 6. Examples of structured events
 
-### 6.1. Yêu cầu reset ban đầu
+### 6.1. Initial reset request
 
-Ví dụ minh họa, các ID là dữ liệu giả:
+Illustrative example, IDs are dummy data:
 
 ```json
 {
@@ -156,11 +156,11 @@ Ví dụ minh họa, các ID là dữ liệu giả:
 }
 ```
 
-Việc có `target.userId` trong ví dụ giả định nguồn phát đã xác định được tài khoản từ dữ liệu có thẩm quyền. Với đầu vào chưa được đối chiếu hoặc không tìm được tài khoản, không tự tạo một user ID hoặc gán tài khoản dựa trên dữ liệu không được xác minh.
+Having `target.userId` in the example assumes the emitter identified the account from authoritative data. For unmatched inputs or when no account is found, do not fabricate a user ID or assign an account based on unverified data.
 
-Địa chỉ IP là ngữ cảnh kỹ thuật, không phải định danh chắc chắn của người thực hiện. Nhiều người có thể dùng chung một địa chỉ; thông tin proxy cũng cần được xử lý theo đường tin cậy của hệ thống.
+The IP address is technical context, not a definitive identifier of the human actor. Many people may share an address; proxy metadata must also be handled along the system's trust path.
 
-### 6.2. Hoàn tất cập nhật mật khẩu
+### 6.2. Completing the password update
 
 ```json
 {
@@ -192,203 +192,203 @@ Việc có `target.userId` trong ví dụ giả định nguồn phát đã xác 
 }
 ```
 
-Ví dụ cố ý không đánh dấu toàn bộ quy trình bảo vệ đã xong. Mật khẩu đã cập nhật, nhưng việc thu hồi phiên còn chờ kết quả riêng.
+The example intentionally does not mark the entire protective process as finished. The password is updated, while session revocation awaits a separate result.
 
-Nếu bước reset không tự tạo phiên đăng nhập mới, audit cũng không được ngầm coi đây là một sự kiện đăng nhập thành công. Nếu có cấp phiên mới theo thiết kế, cần ghi nhận sự kiện cấp phiên riêng cùng căn cứ xác thực phù hợp.
+If the reset step does not automatically create a new login session, auditing must not implicitly treat this as a successful login event. If a new session is issued per design, log a separate session issuance event with appropriate authentication basis.
 
-## 7. Tuyệt đối tránh đưa bí mật vào log
+## 7. Strictly avoid putting secrets into logs
 
-Những dữ liệu không nên được đưa vào audit reset gồm:
+Data that should not be put into reset audits includes:
 
-- Mật khẩu mới hoặc mật khẩu xác nhận.
-- Giá trị băm mật khẩu và dữ liệu kiểm chứng không cần cho audit.
-- Token reset, mã dùng một lần hoặc mã khôi phục.
-- Giá trị kiểm chứng token được lưu trong kho xác thực.
-- URL đầy đủ chứa token trong query, path hoặc fragment.
-- Cookie phiên, access token, refresh token hoặc header xác thực.
-- Toàn bộ nội dung email khôi phục nếu chứa bí mật.
-- Request body hoặc response body chưa được chọn lọc.
+- New password or confirmation password.
+- Password hashes and verification data unnecessary for auditing.
+- Reset tokens, one-time codes, or recovery codes.
+- Token verification values stored in the authentication store.
+- Full URLs containing tokens in query, path, or fragment.
+- Session cookies, access tokens, refresh tokens, or authorization headers.
+- Entire recovery email bodies if containing secrets.
+- Unfiltered request or response bodies.
 
-Việc chỉ che một phần bí mật chưa chắc làm dữ liệu an toàn. Audit thường chỉ cần ID thao tác, ID thông tin xác thực hoặc định danh phiên bản không mang khả năng sử dụng credential.
+Partially masking a secret does not necessarily make data safe. Audits typically only need operation ID, credential ID, or a version identifier carrying no credential usability.
 
-Cần xét mọi lớp ghi log, không chỉ mã ứng dụng:
+Every logging layer must be considered, not just application code:
 
-- Gateway và reverse proxy.
-- Access log của máy chủ.
-- Tracing và công cụ theo dõi lỗi.
-- Log của client tích hợp.
-- Hệ thống gửi email.
-- Công cụ hỗ trợ hoặc ảnh chụp màn hình.
-- Bản ghi chẩn đoán khi có exception.
+- Gateways and reverse proxies.
+- Server access logs.
+- Tracing and error-tracking tools.
+- Integrating client logs.
+- Email delivery systems.
+- Support tools or screenshots.
+- Diagnostic dumps on exceptions.
 
-Nếu ứng dụng lọc token khỏi audit nhưng gateway vẫn ghi toàn bộ URL reset, bí mật vẫn bị thu thập.
+If the application strips tokens from audits yet the gateway still logs the full reset URL, the secret is still collected.
 
-Một hướng triển khai tốt là chọn các trường được phép ghi theo schema, thay vì ghi toàn bộ đối tượng request rồi cố xóa một vài trường được biết là nhạy cảm.
+A good implementation direction is selecting permitted fields per schema, rather than logging the entire request object and trying to delete a few known sensitive fields.
 
-## 8. Giữ riêng tư và tránh lộ sự tồn tại của tài khoản
+## 8. Preserving privacy and avoiding account existence leakage
 
-### 8.1. Phản hồi công khai và audit nội bộ có mục đích khác nhau
+### 8.1. Public responses and internal audits have different purposes
 
-Luồng reset thường cần tránh trở thành công cụ dò tài khoản. Nội dung phản hồi, luồng xử lý và các tín hiệu có thể quan sát cần được xem xét theo chính sách của sản phẩm.
+Reset flows generally need to avoid becoming account enumeration tools. Response content, processing paths, and observable signals must be reviewed against product policy.
 
-Một phản hồi chung cho client không có nghĩa mọi chi tiết nội bộ cũng phải bị xóa khỏi audit. Đội có thẩm quyền có thể cần phân biệt yêu cầu được xử lý, bị giới hạn hoặc không có tài khoản phù hợp.
+A generic response to the client does not mean all internal details must also be stripped from audits. Authorized teams may need to distinguish processed requests, rate-limited requests, or unmatched accounts.
 
-Nhưng thông tin phân biệt đó phải được bảo vệ, không xuất hiện qua endpoint trạng thái công khai, notification không phù hợp hoặc dashboard mà mọi người đều được xem.
+However, that distinguishing info must be protected, not exposed via public status endpoints, inappropriate notifications, or dashboards viewable by everyone.
 
-### 8.2. Hạn chế định danh cá nhân không cần thiết
+### 8.2. Minimize unnecessary personal identifiers
 
-Nếu đã có user ID nội bộ, audit có thể không cần ghi nguyên email hoặc số điện thoại ở mỗi sự kiện.
+If an internal user ID already exists, audits may not need to record raw email addresses or phone numbers in every event.
 
-Với yêu cầu chưa xác định được tài khoản, việc cần lưu định danh được nhập phải được đánh giá theo mục đích phát hiện lạm dụng và chính sách riêng tư.
+For requests where an account has not been identified, whether to store the entered identifier must be evaluated against abuse detection goals and privacy policies.
 
-Nếu dùng một giá trị đối chiếu giả danh, cần hiểu rằng băm email theo cách đơn giản không bảo đảm ẩn danh: miền giá trị có thể đoán được. Một cơ chế đối chiếu có khóa được quản lý có thể phù hợp hơn trong một số thiết kế, nhưng vẫn là dữ liệu cần kiểm soát và có vòng đời.
+If using a pseudonymous matching value, understand that simply hashing an email does not guarantee anonymity: the value domain can be guessed. A keyed matching mechanism under key management may be more suitable in some designs, yet remains controlled data with a lifecycle.
 
-Không thu thập nội dung đầu vào tùy ý để “phòng khi cần”. Dữ liệu reset có thể trở thành một nguồn thông tin cá nhân nhạy cảm nếu lưu quá rộng hoặc quá lâu.
+Do not collect arbitrary input content "just in case". Reset data can become a source of sensitive personal information if stored too broadly or too long.
 
-### 8.3. Chống chèn nội dung vào log
+### 8.3. Preventing log injection
 
-Tên tài khoản hoặc user agent là đầu vào không đáng tin cậy. Nó có thể chứa ký tự điều khiển, nội dung dài hoặc chuỗi cố tạo một dòng log giả.
+Account names or user agents are untrusted input. They may contain control characters, long strings, or payloads attempting to forge a fake log line.
 
-Cần dùng ghi log có cấu trúc, giới hạn độ dài, chuẩn hóa hoặc mã hóa thích hợp cho kênh hiển thị. Không nối trực tiếp đầu vào vào một thông điệp có hình thức như sự kiện quản trị chính thức.
+Use structured logging, length limits, and normalization or encoding suitable for the display channel. Do not concatenate input directly into a message formatted like an official administrative event.
 
-## 9. Ghi “hoàn tất” đúng thời điểm
+## 9. Recording "completed" at the right time
 
-### 9.1. Không ghi thành công trước khi cập nhật bền vững
+### 9.1. Do not log success before durable update
 
-Một luồng sai:
+An erroneous flow:
 
 ```text
-ghi audit PASSWORD_RESET_COMPLETED
-cập nhật mật khẩu
-giao dịch cập nhật thất bại
+log audit PASSWORD_RESET_COMPLETED
+update password
+update transaction fails
 ```
 
-Audit lúc này khẳng định một thay đổi chưa thực sự diễn ra.
+Audits then assert a change that did not actually happen.
 
-Kết quả hoàn tất phải dựa trên trạng thái có thẩm quyền của thao tác cập nhật. Việc kiểm tra token thành công hoặc vượt qua một bước trong giao diện chưa đủ.
+The completion result must rest on the authoritative state of the update operation. Token validation succeeding or passing a UI step is not enough.
 
-### 9.2. Phối hợp cập nhật, tiêu thụ bằng chứng và audit
+### 9.2. Coordinating update, proof consumption, and audit
 
-Nếu dữ liệu liên quan nằm trong cùng một cơ sở dữ liệu có giao dịch phù hợp, có thể phối hợp theo hướng:
+If related data resides in the same database with appropriate transactions, coordinate along the lines of:
 
 ```text
-bắt đầu giao dịch
-    xác nhận bằng chứng reset còn hợp lệ cho tài khoản đích
-    cập nhật giá trị kiểm chứng mật khẩu
-    kết thúc khả năng sử dụng bằng chứng theo chính sách
-    ghi sự kiện hoàn tất vào vùng lưu bền vững cho audit
+begin transaction
+    confirm reset proof is still valid for target account
+    update password verification value
+    end proof usability per policy
+    write completion event to durable storage for audit
 commit
 
-sau commit
-    chuyển sự kiện audit đến hệ thống thu thập
-    xử lý thu hồi phiên theo thiết kế
-    lên lịch thông báo thay đổi
+after commit
+    forward audit event to collection system
+    handle session revocation per design
+    schedule change notification
 ```
 
-Đây là mô hình minh họa. Nếu các thành phần nằm ở nhiều hệ thống, cần một quy trình có trạng thái bền vững và đối soát, không giả định có một giao dịch bao trùm mọi dịch vụ.
+This is an illustrative model. If components span multiple systems, a process with durable state and reconciliation is needed—do not assume one transaction spans all services.
 
-Một vùng lưu sự kiện bền vững cùng giao dịch có thể giúp tránh tình trạng mật khẩu đã đổi nhưng tiến trình dừng trước khi sự kiện được gửi. Bên thu thập cần chịu được việc nhận lại cùng sự kiện.
+Durable event storage alongside the transaction helps avoid situations where the password changed yet the process crashed before the event was sent. Collectors must tolerate receiving the same event again.
 
-### 9.3. Không đánh đồng audit với thông báo
+### 9.3. Do not equate auditing with notification
 
-Gửi email báo mật khẩu đã đổi là một tác vụ riêng. Nếu email gửi lỗi, mật khẩu có thể vẫn đã cập nhật thành công.
+Sending an email reporting the password changed is a separate task. If email delivery fails, the password may still have updated successfully.
 
-Ngược lại, một email được xếp hàng hoặc nhà cung cấp thông báo “đã chuyển” không chứng minh người dùng đã đọc hoặc kiểm soát địa chỉ nhận.
+Conversely, a queued email or a provider reporting "delivered" does not prove the user read it or controls the recipient address.
 
-Cần ghi đúng mốc: đã xếp hàng, đã chuyển cho nhà cung cấp, có kết quả chuyển phát hoặc gửi thất bại. Không gọi tất cả là “người dùng đã được xác minh”.
+Record accurate milestones: queued, handed off to provider, delivery outcome, or send failed. Do not call all of them "user verified".
 
-## 10. Phiên và token sau khi reset
+## 10. Sessions and tokens after a reset
 
-Đổi mật khẩu không mặc nhiên làm mọi phiên và token mất hiệu lực ngay lập tức. Hành vi phụ thuộc vào thiết kế của kho phiên, token, ứng dụng và nhà cung cấp danh tính.
+Changing a password does not automatically invalidate all sessions and tokens immediately. Behavior depends on the design of session stores, tokens, applications, and identity providers.
 
-Audit cần thể hiện phạm vi xử lý thực tế, chẳng hạn:
+Audits must reflect the actual processing scope, for example:
 
 ```text
 operationId = reset-op-251
 revocationScope = application-sessions
-requestedCount = số phiên xác định trong phạm vi
-result = COMPLETED hoặc PARTIAL hoặc FAILED
+requestedCount = number of sessions identified in scope
+result = COMPLETED or PARTIAL or FAILED
 ```
 
-Nếu hệ thống gửi yêu cầu thu hồi đến một ứng dụng khác, cần phân biệt “đã gửi yêu cầu” với “đã xác nhận thu hồi”.
+If the system sends a revocation request to another application, distinguish "request sent" from "revocation confirmed".
 
-Một token tự chứa hoặc một ứng dụng có phiên riêng có thể có khoảng trễ hoặc cơ chế thu hồi khác. Không ghi `all_access_revoked=true` khi mới chỉ xóa một phiên tại identity service.
+Self-contained tokens or applications with separate sessions may have lag or different revocation mechanisms. Do not log `all_access_revoked=true` when only deleting a single session at the identity service.
 
-Khi điều tra, cần liên kết:
+During investigation, link:
 
-- Sự kiện reset hoàn tất.
-- Sự kiện thu hồi phiên hoặc refresh token liên quan.
-- Các lần đăng nhập mới sau reset.
-- Các hoạt động đặc quyền hoặc truy cập nhạy cảm tiếp diễn.
+- Reset completion event.
+- Related session or refresh token revocation events.
+- New logins after reset.
+- Ongoing privileged activities or sensitive access.
 
-Những liên kết này giúp phát hiện trường hợp credential đã đổi nhưng một phiên bị chiếm đoạt vẫn hoạt động.
+These links help detect cases where credentials changed yet a hijacked session remains active.
 
-## 11. Tương quan sự kiện và phát hiện hành vi bất thường
+## 11. Event correlation and anomaly detection
 
-Các mẫu đáng xem xét có thể gồm:
+Patterns worth reviewing may include:
 
-| Mẫu quan sát | Câu hỏi điều tra |
+| Observed pattern | Investigative question |
 | --- | --- |
-| Nhiều yêu cầu nhắm đến một tài khoản | Có lạm dụng gửi thông báo, dò luồng hoặc người dùng gặp khó khăn không? |
-| Một nguồn gửi yêu cầu cho nhiều tài khoản | Có hoạt động tự động hóa bất thường không? |
-| Nhiều lần bằng chứng bị từ chối | Là token hết hạn, retry sai, lỗi client hay thử dùng trái phép? |
-| Bằng chứng đã kết thúc hiệu lực bị dùng lại | Có retry hợp lệ cần giải thích hay dấu hiệu bị sao chép? |
-| Reset hoàn tất rồi đăng nhập từ ngữ cảnh khác thường | Có cần kiểm tra việc tiếp quản tài khoản không? |
-| Reset tài khoản đặc quyền qua công cụ hỗ trợ | Ai thao tác, có đúng thẩm quyền và quy trình không? |
-| Thu hồi phiên thất bại sau reset | Còn đường truy cập nào cần xử lý? |
-| Có thay đổi mật khẩu nhưng không có sự kiện audit tương ứng | Có mất sự kiện, đường cập nhật bỏ qua audit hoặc nguồn khác không? |
+| Multiple requests targeting one account | Is there notification abuse, flow probing, or a user having difficulty? |
+| One source sending requests for many accounts | Is there unusual automated activity? |
+| Multiple rejected proofs | Expired tokens, wrong retries, client bugs, or unauthorized usage attempts? |
+| Invalidated proof reused | Explainable legitimate retry or sign of copying? |
+| Reset completed then login from unusual context | Needs check for account takeover? |
+| Privileged account reset via support tool | Who operated, with proper authority and process? |
+| Session revocation fails after reset | Which access paths remain to handle? |
+| Password change without corresponding audit event | Lost events, update path bypassing audit, or another source? |
 
-Một mẫu không tự chứng minh có tấn công. Ví dụ, nhiều người sau cùng một proxy có thể dùng chung địa chỉ IP; việc dùng lại một request có thể do retry sau khi mất response.
+A pattern does not prove an attack by itself. For instance, many people behind a proxy may share an IP address; repeating a request may result from a retry after a lost response.
 
-Cảnh báo nên đi cùng ngữ cảnh, khả năng đối chiếu và mức chắc chắn. Không tự khóa hàng loạt tài khoản chỉ vì một hệ thống gửi email hoặc dịch vụ xác minh bị lỗi.
+Alerts should include context, cross-reference capability, and confidence levels. Do not automatically lock accounts en masse just because an email delivery system or verification service failed.
 
-Khi ghi lý do từ chối nội bộ, có thể phân biệt `EXPIRED`, `ALREADY_USED`, `INVALID_PROOF` hoặc `DEPENDENCY_UNAVAILABLE` theo khả năng xác minh thật. Không đoán loại lỗi từ một exception chung rồi ghi sai nguyên nhân.
+When recording internal denial reasons, distinguish `EXPIRED`, `ALREADY_USED`, `INVALID_PROOF`, or `DEPENDENCY_UNAVAILABLE` according to actual verifiability. Do not guess error types from a generic exception and record the wrong cause.
 
-## 12. Bảo vệ chính hệ thống audit
+## 12. Protecting the audit system itself
 
-Audit reset có thể tiết lộ tài khoản, lịch sử khôi phục và hoạt động hỗ trợ. Cần bảo vệ nó như một nguồn dữ liệu nhạy cảm.
+Reset audits can reveal accounts, recovery history, and support operations. Protect them as a sensitive data source.
 
-Các kiểm soát cần xét:
+Controls to consider:
 
-- Tách quyền phát sinh sự kiện khỏi quyền sửa hoặc xóa dữ liệu audit.
-- Giới hạn quyền truy vấn theo trách nhiệm, tenant và mục đích.
-- Ghi nhận các lượt truy vấn hoặc xuất audit nhạy cảm khi cần.
-- Bảo vệ tính toàn vẹn và khả năng phát hiện thay đổi theo thiết kế.
-- Xác định thời gian lưu phù hợp với mục đích và chính sách áp dụng.
-- Kiểm soát quyền xem dữ liệu giả danh và khóa dùng để đối chiếu.
-- Có quy trình lưu giữ phục vụ điều tra và kết thúc lưu giữ theo thẩm quyền.
+- Separate event emission permissions from permission to modify or delete audit data.
+- Restrict query permissions by responsibility, tenant, and purpose.
+- Log sensitive audit queries or exports when needed.
+- Protect integrity and tamper-detection capability per design.
+- Define retention periods matching purpose and applicable policies.
+- Control read access to pseudonymous data and matching keys.
+- Maintain processes for investigative holds and authorized disposal.
 
-Không đặt ra một thời gian lưu duy nhất cho mọi tổ chức nếu chưa có yêu cầu cụ thể. Nhu cầu điều tra, hợp đồng, riêng tư và khả năng vận hành có thể khác nhau.
+Do not set a single retention period for all organizations without specific requirements. Investigative, contractual, privacy, and operational needs may vary.
 
-Một tài khoản hỗ trợ chỉ cần xem trạng thái gửi thông báo có thể không cần đọc toàn bộ nguồn IP hoặc lịch sử reset của mọi tenant.
+A support account needing only to view notification delivery status may not need to read full source IPs or reset history across all tenants.
 
-## 13. Kiểm thử chất lượng dấu vết reset
+## 13. Testing reset trail quality
 
-| Tình huống | Bằng chứng cần kiểm tra |
+| Scenario | Evidence to verify |
 | --- | --- |
-| Người chưa đăng nhập gửi yêu cầu | Actor không bị ghi thành chủ tài khoản đã xác thực |
-| Yêu cầu không đối chiếu được tài khoản | Không tạo user ID giả hoặc lộ thông tin qua giao diện công khai |
-| Token hết hạn, sai hoặc đã dùng | Lý do được ghi đúng mức có thể xác minh; mật khẩu không đổi |
-| Bằng chứng hợp lệ nhưng cập nhật giao dịch lỗi | Không xuất hiện kết quả hoàn tất sai |
-| Cập nhật thành công rồi tiến trình dừng | Có khả năng khôi phục việc phát audit từ trạng thái bền vững |
-| Một sự kiện được gửi lại | Không bị hiểu thành hai lần đổi mật khẩu độc lập |
-| Hai request dùng cùng bằng chứng chạy đồng thời | Dấu vết phản ánh kết quả xử lý thật và không có thành công ngoài chính sách |
-| Gửi thông báo thất bại | Không làm sai kết quả cập nhật mật khẩu |
-| Thu hồi phiên chỉ hoàn tất một phần | Không khẳng định mọi phiên đã bị kết thúc |
-| Nhân viên hỗ trợ đặt lại cho người dùng | Actor thật và tài khoản đích được giữ riêng |
-| Input chứa ký tự điều khiển hoặc chuỗi dài | Không tạo dòng log giả hoặc phá định dạng sự kiện |
-| Kiểm tra gateway, tracing và lỗi ứng dụng | Không có mật khẩu, token hay URL chứa bí mật |
-| Một tenant truy vấn audit của tenant khác | Không nhận dữ liệu ngoài phạm vi |
-| Sự kiện đến muộn hoặc sai thứ tự nhận | Có đủ ID và thông tin thời gian để đối soát |
+| Unauthenticated user sends request | Actor is not recorded as the authenticated account owner |
+| Request does not match an account | No fake user ID generated or info leaked via public interface |
+| Expired, wrong, or already-used token | Reason recorded at verifiable level; password unchanged |
+| Valid proof but update transaction fails | No false completion outcome appears |
+| Update succeeds then process crashes | Ability to recover audit emission from durable state |
+| Single event redelivered | Not interpreted as two independent password changes |
+| Two concurrent requests using same proof | Trail reflects actual processing outcome with no out-of-policy success |
+| Notification delivery fails | Does not distort password update outcome |
+| Session revocation only partially completes | Does not assert all sessions were terminated |
+| Support staff resets for user | Actual actor and target account kept distinct |
+| Input contains control characters or long strings | No forged log lines or broken event format |
+| Inspect gateway, tracing, and application errors | No passwords, tokens, or secret-bearing URLs |
+| One tenant queries another tenant's audit | Receives no out-of-scope data |
+| Events arrive late or out of receive order | Sufficient IDs and timestamps exist for reconciliation |
 
-Kiểm thử cần theo cả đường thành công lẫn đường lỗi. Một chuỗi audit đầy đủ trong điều kiện bình thường chưa chứng minh hệ thống vẫn ghi đúng khi giao dịch rollback, hệ thống gửi thư lỗi hoặc tiến trình bị ngắt.
+Testing must cover both happy paths and failure paths. A complete audit sequence under normal conditions does not prove the system still logs accurately when transactions roll back, mail systems fail, or processes are interrupted.
 
-## 14. Đọc lại tình huống của Lan
+## 14. Revisiting Lan's scenario
 
-Một yêu cầu reset cho Lan xuất hiện từ một nguồn chưa xác thực. Hệ thống ghi nhận yêu cầu với actor chưa xác minh và liên kết nó bằng `operationId` do server quản lý.
+A reset request for Lan arrives from an unauthenticated source. The system logs the request with an unverified actor and links it via a server-managed `operationId`.
 
-Khi bằng chứng khôi phục được sử dụng, hệ thống ghi nhận kết quả kiểm tra nhưng chỉ phát sự kiện hoàn tất khi việc cập nhật mật khẩu đã được xác nhận bền vững. Sự kiện không chứa mật khẩu hoặc token.
+When the recovery proof is used, the system records the check result but only emits the completion event once the password update is durably confirmed. Events contain no passwords or tokens.
 
-Các bước thu hồi phiên và gửi thông báo được ghi theo kết quả riêng. Nếu thu hồi một ứng dụng thất bại, audit vẫn cho thấy mật khẩu đã đổi và phạm vi truy cập nào còn cần xử lý.
+Session revocation and notification steps are logged with separate outcomes. If revoking one application fails, audits still show the password changed and which access scopes still need attention.
 
-Khi điều tra, người có thẩm quyền có thể nối chuỗi từ yêu cầu ban đầu đến các lần đăng nhập tiếp theo, đồng thời phân biệt điều hệ thống đã xác minh với điều chỉ được khai báo. Đó là giá trị của audit password reset: đủ chính xác để giải thích sự kiện mà không biến log thành kho bí mật khôi phục tài khoản.
+During investigation, authorized personnel can trace the chain from the initial request to subsequent logins while distinguishing what the system verified from what was merely declared. That is the value of password reset auditing: accurate enough to explain events without turning logs into an account recovery secret store.

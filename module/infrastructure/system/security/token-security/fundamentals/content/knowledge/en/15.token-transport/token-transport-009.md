@@ -1,6 +1,6 @@
-# CORS và token transport
+# CORS and token transport
 
-Một Single-Page Application (SPA) chạy tại `https://app.example.test` muốn gọi Invoice API tại `https://api.example.test`. Ứng dụng có access token hợp lệ và gửi:
+A Single-Page Application (SPA) running on `https://app.example.test` wants to call the Invoice API at `https://api.example.test`. The app holds a valid access token and sends:
 
 ~~~http
 GET /api/invoices/42 HTTP/1.1
@@ -9,31 +9,31 @@ Origin: https://app.example.test
 Authorization: Bearer <access-token-redacted>
 ~~~
 
-API có thể xác minh chữ ký JWT, issuer, audience, thời hạn và scope thành công, nhưng **trình duyệt vẫn báo lỗi CORS** nếu response không có header chia sẻ tài nguyên thích hợp. Ngược lại, **API bật CORS cho mọi origin không khiến access token bị lộ một cách tự động**, nhưng có thể mở đường cho trang không đáng tin đọc những response mà trình duyệt gửi kèm credential, đặc biệt khi ứng dụng dùng cookie.
+The API may successfully validate the JWT signature, issuer, audience, lifetime, and scope, yet **the browser still reports a CORS error** if the response lacks the appropriate resource-sharing headers. Conversely, **enabling CORS for all origins does not automatically leak an access token**, though it can allow untrusted pages to read responses where the browser attaches credentials automatically, especially when cookies are used.
 
-**CORS (Cross-Origin Resource Sharing) là chính sách trình duyệt kiểm soát JavaScript của origin này được phép truy cập response của origin khác đến đâu. CORS không phải giao thức xác thực token, không phải OAuth grant, không phải cơ chế phân quyền và không thể thay thế HTTPS.**
+**CORS (Cross-Origin Resource Sharing) is a browser policy controlling how far JavaScript from one origin may access responses from another origin. CORS is not a token authentication protocol, not an OAuth grant, not an authorization mechanism, and cannot replace HTTPS.**
 
-Trong chương **Token transport** của module **Security Token Security Fundamentals**, bài này tập trung vào cách bearer access token, refresh token và cookie/session được vận chuyển giữa browser, Authorization Server (AS), gateway và Resource Server (RS). Ta sẽ phân biệt CORS với CSRF/XSS, cấu hình preflight cho `Authorization` header, nhận diện lỗi chính sách origin, và thiết kế đường truyền phù hợp cho JWT, opaque token, OAuth 2.0/OIDC và token ràng buộc người gửi.
+In the **Token transport** chapter of the **Security Token Security Fundamentals** module, this lesson focuses on how bearer access tokens, refresh tokens, and cookies/sessions travel between browsers, Authorization Servers (AS), gateways, and Resource Servers (RS). We will distinguish CORS from CSRF/XSS, configure preflight for the `Authorization` header, identify origin-policy pitfalls, and design safe transport paths for JWTs, opaque tokens, OAuth 2.0/OIDC, and sender-constrained tokens.
 
-**Sau bài học, bạn cần trả lời được:** Khi nào trình duyệt gửi preflight? Vì sao bật CORS không thay thế kiểm `aud`/`scope`? Khi nào dùng `Access-Control-Allow-Credentials`? Vì sao cookie cần CSRF defense? Và token nào **không nên** xuất hiện trong URL, log hoặc request đến sai API?
+**By the end of this lesson, you should be able to answer:** When does a browser send a preflight? Why does enabling CORS not replace `aud`/`scope` checks? When is `Access-Control-Allow-Credentials` needed? Why do cookies still require CSRF defense? And which tokens **must never** appear in URLs, logs, or requests to the wrong API?
 
-## 1. Hiểu đúng origin, site và ranh giới CORS
+## 1. Understanding origins, sites, and CORS boundaries
 
-**Origin** gồm ba thành phần: **scheme + host + port**. Hai URL là cùng origin khi cả ba thành phần bằng nhau (với port mặc định được chuẩn hóa theo URL).
+An **Origin** consists of three parts: **scheme + host + port**. Two URLs share the same origin when all three match (with default ports normalized per URL).
 
-| Trang đang chạy | Đích request | Quan hệ origin |
+| Active Page | Request Target | Origin Relationship |
 |---|---|---|
-| `https://app.example.test` | `https://app.example.test/api` | **Cùng origin** |
-| `https://app.example.test` | `https://api.example.test` | **Khác origin**, dù có thể cùng site |
-| `https://app.example.test` | `http://app.example.test` | **Khác origin** vì khác scheme |
-| `https://app.example.test` | `https://app.example.test:8443` | **Khác origin** vì khác port |
-| `http://localhost:5173` | `http://localhost:8080` | **Khác origin** |
+| `https://app.example.test` | `https://app.example.test/api` | **Same-origin** |
+| `https://app.example.test` | `https://api.example.test` | **Cross-origin**, though potentially same-site |
+| `https://app.example.test` | `http://app.example.test` | **Cross-origin** due to different scheme |
+| `https://app.example.test` | `https://app.example.test:8443` | **Cross-origin** due to different port |
+| `http://localhost:5173` | `http://localhost:8080` | **Cross-origin** |
 
-**Same-origin** không giống **same-site**. Khái niệm site (dùng trong chính sách cookie như `SameSite`) thường dựa trên scheme và registrable domain; `app.example.test` và `api.example.test` có thể **khác origin nhưng cùng site**. Một request có thể cần CORS dù cookie `SameSite=Lax` không bị chặn bởi quan hệ same-site. Ngoài ra, việc cookie có thực sự được gửi còn phụ thuộc domain/path, `Secure`, phương thức request, chính sách trình duyệt và `fetch.credentials`.
+**Same-origin** is not the same as **same-site**. The concept of site (used in cookie policies like `SameSite`) typically depends on scheme and registrable domain; `app.example.test` and `api.example.test` may be **cross-origin yet same-site**. A request can require CORS even when a `SameSite=Lax` cookie is not blocked by same-site rules. Moreover, whether cookies are actually sent still depends on domain/path, `Secure`, request method, browser policy, and `fetch.credentials`.
 
-### Same-Origin Policy và CORS
+### Same-Origin Policy and CORS
 
-Trình duyệt áp dụng **Same-Origin Policy** để hạn chế một trang đọc dữ liệu từ origin khác. **CORS** cho phép server đích khai báo **những origin nào được phép đọc response trong ngữ cảnh web**, với một số quy tắc riêng cho request có credential.
+Browsers enforce the **Same-Origin Policy** to restrict pages from reading data from another origin. **CORS** lets a target server declare **which origins are permitted to read responses in a web context**, with specific rules for credentialed requests.
 
 ~~~text
 Browser tab:
@@ -46,26 +46,26 @@ API:
   Access-Control-Allow-Origin: https://app.example.test
 
 Browser:
-  cho phép JavaScript đọc response nếu các điều kiện CORS khác đạt
+  permits JavaScript to read the response if remaining CORS conditions hold
 ~~~
 
-Điểm dễ nhầm: **CORS không phải firewall phổ quát chặn mọi request**. Một số cross-origin request có thể **được gửi và làm thay đổi trạng thái server** dù JavaScript của trang gọi không được đọc response. Những request không thuộc loại CORS-safelisted thường phải được **preflight** trước và có thể không được gửi nếu preflight thất bại. Vì vậy không thể dùng CORS thay cho CSRF defense, token validation hoặc authorization tại API.
+Common misconception: **CORS is not a universal firewall blocking all requests.** Certain cross-origin requests can **be sent and mutate server state** even when the calling page's JavaScript is barred from reading the response. Requests that are not CORS-safelisted generally trigger a **preflight** first and may not be sent if preflight fails. Therefore, CORS cannot substitute for CSRF defenses, token validation, or API authorization.
 
-### CORS có tác dụng với ai?
+### Who is constrained by CORS?
 
-| Bên gọi | Có bị chính sách CORS của trình duyệt ràng buộc không? |
+| Caller | Constrained by Browser CORS Policy? |
 |---|---|
-| `fetch` / `XMLHttpRequest` trong trang web | **Có**, đối với request/response cross-origin |
-| Trình duyệt xử lý EventSource/SSE cross-origin | **Có**, theo cơ chế CORS của API đó |
-| `curl`, Postman, script Python, ứng dụng backend Java | **Không**: chúng không thực thi Same-Origin Policy của browser |
-| Native mobile app | Thông thường **không** chịu browser CORS như web page |
-| WebSocket API trong browser | **Không dùng quy trình CORS preflight HTTP thông thường**; server cần kiểm `Origin` và xác thực theo cơ chế riêng |
+| `fetch` / `XMLHttpRequest` inside a web page | **Yes**, for cross-origin requests/responses |
+| Cross-origin EventSource/SSE handled by a browser | **Yes**, per that API's CORS rules |
+| `curl`, Postman, Python scripts, Java backends | **No**: they do not enforce the browser's Same-Origin Policy |
+| Native mobile apps | Typically **not** governed by browser CORS like web pages |
+| Browser WebSocket API | **Does not use standard HTTP CORS preflight**; server must validate `Origin` and authenticate independently |
 
-Vì vậy, API **không được coi request “không có Origin” là đã xác thực**; ngược lại, `Origin` có thể bị client không phải browser tự khai. CORS là lớp phối hợp giữa browser và server, **không phải bằng chứng danh tính**.
+Consequently, an API **must never treat a request "without `Origin`" as authenticated**; conversely, non-browser clients can spoof `Origin` arbitrarily. CORS is a browser–server coordination layer, **not proof of identity**.
 
-## 2. Bearer token đi qua đâu trong một request?
+## 2. Where does a bearer token travel in a request?
 
-Trong OAuth 2.0, bearer access token thường được gửi bằng `Authorization` header theo RFC 6750:
+In OAuth 2.0, bearer access tokens are typically sent via the `Authorization` header per RFC 6750:
 
 ~~~http
 GET /api/invoices/42 HTTP/1.1
@@ -74,41 +74,41 @@ Authorization: Bearer <access-token-redacted>
 Accept: application/json
 ~~~
 
-Trình tự xử lý cần tách biệt:
+Separate the processing stages:
 
 ~~~mermaid
 flowchart TD
-    A["JavaScript ở app.example.test"] --> B{"Khác origin?"}
-    B -- "Có" --> C["Browser áp dụng CORS; có thể preflight"]
-    B -- "Không" --> D["Gửi request theo chính sách browser"]
-    C --> E{"CORS có cho phép request?"}
-    E -- "Không" --> X["Browser ngăn request tiếp hoặc chặn JS đọc response"]
-    E -- "Có" --> D
-    D --> F["API/Gateway nhận token"]
-    F --> G{"Token đúng issuer, aud, thời hạn, mục đích?"}
-    G -- "Không" --> H["401 / invalid_token"]
-    G -- "Có" --> I{"Scope và quyền trên tài nguyên hợp lệ?"}
-    I -- "Không" --> J["403/404 theo policy"]
-    I -- "Có" --> K["Xử lý nghiệp vụ và trả response"]
-    H --> L["Browser vẫn kiểm CORS của response"]
+    A["JavaScript on app.example.test"] --> B{"Cross-origin?"}
+    B -- "Yes" --> C["Browser applies CORS; may preflight"]
+    B -- "No" --> D["Send request per browser policy"]
+    C --> E{"Does CORS permit the request?"}
+    E -- "No" --> X["Browser blocks onward request or blocks JS reading response"]
+    E -- "Yes" --> D
+    D --> F["API/Gateway receives token"]
+    F --> G{"Valid issuer, aud, lifetime, purpose?"}
+    G -- "No" --> H["401 / invalid_token"]
+    G -- "Yes" --> I{"Valid scope and resource permissions?"}
+    I -- "No" --> J["403/404 per policy"]
+    I -- "Yes" --> K["Execute business logic and respond"]
+    H --> L["Browser still checks response CORS"]
     J --> L
     K --> L
 ~~~
 
-Sơ đồ rút gọn: quá trình preflight và kiểm response có những điều kiện chi tiết được trình bày bên dưới; API có thể thực thi kiểm token **chỉ trên request thực**, còn OPTIONS preflight không mang bearer token.
+Simplified diagram: preflight and response checks have detailed rules explained below; the API may enforce token validation **solely on the actual request**, since OPTIONS preflights do not carry bearer tokens.
 
-**Hai câu hỏi độc lập:**
+**Two independent questions:**
 
-1. **Browser:** JavaScript thuộc `app.example.test` có được đọc response từ `api.example.test` không?
-2. **Resource Server:** Access token này có đúng issuer, audience, token profile, expiry, scope và quyền đối tượng không?
+1. **Browser:** May JavaScript from `app.example.test` read the response from `api.example.test`?
+2. **Resource Server:** Does this access token have the right issuer, audience, token profile, expiry, scope, and object permissions?
 
-Trả lời **có** ở câu 1 không tự biến câu 2 thành có. Trả lời **có** ở câu 2 cũng không bảo đảm JavaScript được browser đọc response nếu server cấu hình CORS sai.
+Answering **yes** to question 1 does not turn question 2 into yes. Answering **yes** to question 2 does not guarantee the browser lets JavaScript read the response if the server misconfigured CORS.
 
-## 3. Vì sao `Authorization` header thường tạo CORS preflight?
+## 3. Why does the `Authorization` header usually trigger CORS preflight?
 
-Một cross-origin `fetch` sử dụng `Authorization` header **không thuộc nhóm request chỉ dùng CORS-safelisted headers**. Browser sẽ thực hiện **preflight** để hỏi server có cho phép method và headers của request hay không. Preflight thường là một request `OPTIONS`.
+A cross-origin `fetch` using the `Authorization` header **does not qualify as a request using only CORS-safelisted headers**. The browser performs a **preflight** to ask the server whether the request's method and headers are allowed. Preflight is typically an `OPTIONS` request.
 
-### Bước 1: browser gửi OPTIONS, chưa gửi bearer token của request thật
+### Step 1: Browser sends OPTIONS without the real request's bearer token
 
 ~~~http
 OPTIONS /api/invoices/42 HTTP/1.1
@@ -118,9 +118,9 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Headers: authorization
 ~~~
 
-Thông điệp nói rằng trang `app.example.test` muốn gửi request `GET` với header `Authorization` đến API. Theo mô hình CORS của Fetch, preflight được gửi **không kèm credentials của request thực**; đừng yêu cầu preflight phải có bearer token hoặc session cookie mới trả CORS headers. Một số đặc điểm trình duyệt/cấu hình mTLS có ngoại lệ triển khai, nên không dựa vào preflight như cơ chế xác thực người dùng.
+This message asks whether `app.example.test` may send a `GET` request with an `Authorization` header to the API. Under the Fetch CORS model, preflight is sent **without the actual request's credentials**; never require a bearer token or session cookie on preflight before returning CORS headers. Certain browser behaviors or mTLS setups have deployment caveats, so never rely on preflight as user authentication.
 
-### Bước 2: API/gateway chấp thuận preflight theo origin/method/header
+### Step 2: API/gateway approves preflight per origin/method/header
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -131,15 +131,15 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-- `Access-Control-Allow-Origin`: origin được phép đọc response, phải khớp chính sách.
-- `Access-Control-Allow-Methods`: các method mà chính sách CORS cho phép thực hiện theo request.
-- `Access-Control-Allow-Headers`: cho phép header `Authorization` và những header cần thiết. **Authorization cần được cho phép rõ ràng**, không dựa vào wildcard để thay nó.
-- `Access-Control-Max-Age`: thời gian browser có thể cache kết quả preflight theo quy tắc/giới hạn browser; **không phải TTL access token**.
-- `Vary`: giúp các cache HTTP xử lý response theo Origin và các thuộc tính preflight, tránh dùng nhầm kết quả giữa origin/header/method.
+- `Access-Control-Allow-Origin`: origin permitted to read responses under CORS policy.
+- `Access-Control-Allow-Methods`: HTTP methods permitted by CORS policy.
+- `Access-Control-Allow-Headers`: permits `Authorization` and other required headers. **`Authorization` must be explicitly allowed**, never assuming wildcards cover it.
+- `Access-Control-Max-Age`: duration the browser may cache the preflight result subject to browser caps; **not the access token TTL**.
+- `Vary`: instructs HTTP caches to key responses on `Origin` and preflight attributes, preventing cross-origin/method/header cache poisoning.
 
-**Quan trọng:** `Access-Control-Allow-Headers` do **server** trả, không phải header JavaScript tự thêm vào request để vượt chính sách. Nếu method hoặc header không được cho phép, browser sẽ chặn request thực; backend có thể không nhìn thấy `GET` đó.
+**Important:** `Access-Control-Allow-Headers` is returned by the **server**, not a header JavaScript adds to bypass policy. If the method or header is disallowed, the browser blocks the actual request; the backend may never see that `GET`.
 
-### Bước 3: browser gửi GET thật với access token
+### Step 3: Browser sends the actual GET with the access token
 
 ~~~http
 GET /api/invoices/42 HTTP/1.1
@@ -149,7 +149,7 @@ Authorization: Bearer <access-token-redacted>
 Accept: application/json
 ~~~
 
-Sau khi API xác minh token và quyền trên hóa đơn:
+After the API validates the token and invoice permissions:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -161,9 +161,9 @@ Content-Type: application/json
 {"id":"INV-42","total":125000}
 ~~~
 
-Response **của request thực** cũng phải có CORS headers phù hợp để trình duyệt cho JavaScript đọc. Chỉ gắn CORS headers trên `OPTIONS` mà quên gắn vào response `200`, `401` hoặc `403` sẽ làm frontend khó xử lý chính xác trạng thái.
+The **actual request's response** must also include appropriate CORS headers so the browser lets JavaScript read it. Putting CORS headers solely on `OPTIONS` while omitting them from `200`, `401`, or `403` responses breaks the frontend's ability to interpret statuses accurately.
 
-### Mã JavaScript phía SPA
+### SPA JavaScript code
 
 ~~~javascript
 async function loadInvoice(accessToken, invoiceId) {
@@ -181,50 +181,50 @@ async function loadInvoice(accessToken, invoiceId) {
   );
 
   if (response.status === 401) {
-    throw new Error("Access token không hợp lệ hoặc đã hết hạn");
+    throw new Error("Invalid or expired access token");
   }
   if (response.status === 403) {
-    throw new Error("Không đủ quyền truy cập tài nguyên");
+    throw new Error("Insufficient permissions for this resource");
   }
   if (!response.ok) {
-    throw new Error("Yêu cầu API thất bại");
+    throw new Error("API request failed");
   }
   return response.json();
 }
 ~~~
 
-Với `credentials: "same-origin"`, browser không tự gửi cookie tới **origin khác** trong ví dụ; header `Authorization` do ứng dụng đặt được xử lý riêng. Token phải được lấy qua một luồng OAuth hợp lệ và lưu an toàn; đoạn code **không minh họa** việc cấp phát hoặc nơi lưu token. Việc hiển thị lỗi 401/403 chỉ diễn ra khi response **vượt qua kiểm tra CORS**; nếu CORS thất bại, `fetch` thường reject với lỗi mạng/CORS và JavaScript không đọc được status HTTP thật.
+With `credentials: "same-origin"`, the browser does not automatically send cookies to a **different origin** here; the application-attached `Authorization` header is handled separately. The token must be obtained through a valid OAuth flow and stored securely; this snippet **does not illustrate** issuance or storage. Handling `401`/`403` statuses works only when the response **passes CORS checks**; if CORS fails, `fetch` rejects with a network/CORS error and JavaScript cannot read the real HTTP status.
 
-## 4. Các header CORS nào có ý nghĩa với token transport?
+## 4. Which CORS headers matter for token transport?
 
-| Header | Do bên nào gửi | Ý nghĩa thực tế |
+| Header | Sent By | Practical Meaning |
 |---|---|---|
-| `Origin` | Browser/request | Origin của trang khởi tạo request; **không phải bằng chứng người dùng** |
-| `Access-Control-Request-Method` | Browser preflight | Method dự định của request thật |
-| `Access-Control-Request-Headers` | Browser preflight | Danh sách non-safelisted headers muốn gửi, ví dụ `authorization,content-type` |
-| `Access-Control-Allow-Origin` | Server response | Origin được phép đọc response theo chính sách CORS |
-| `Access-Control-Allow-Methods` | Server preflight response | Những method được phép theo CORS |
-| `Access-Control-Allow-Headers` | Server preflight response | Những request headers được phép theo CORS |
-| `Access-Control-Allow-Credentials` | Server response | Cho phép browser expose response khi cross-origin request dùng credentials mode `include` và chính sách khác hợp lệ |
-| `Access-Control-Expose-Headers` | Server response | Những **response headers** không safelisted mà JavaScript được đọc |
-| `Access-Control-Max-Age` | Server preflight response | Cache kết quả preflight, không liên quan `exp`/`expires_in` |
-| `Vary: Origin` | Server/proxy response | Ngăn HTTP cache dùng nhầm response CORS cho origin khác |
+| `Origin` | Browser/request | Origin of the page initiating the request; **not proof of user identity** |
+| `Access-Control-Request-Method` | Browser preflight | Intended HTTP method of the actual request |
+| `Access-Control-Request-Headers` | Browser preflight | List of non-safelisted headers to send, e.g., `authorization,content-type` |
+| `Access-Control-Allow-Origin` | Server response | Origin allowed to read the response per CORS policy |
+| `Access-Control-Allow-Methods` | Server preflight response | Methods permitted by CORS |
+| `Access-Control-Allow-Headers` | Server preflight response | Request headers permitted by CORS |
+| `Access-Control-Allow-Credentials` | Server response | Permits browser to expose response when cross-origin request uses `credentials: "include"` and other policies pass |
+| `Access-Control-Expose-Headers` | Server response | Non-safelisted **response headers** JavaScript is allowed to read |
+| `Access-Control-Max-Age` | Server preflight response | Caches preflight results; unrelated to `exp`/`expires_in` |
+| `Vary: Origin` | Server/proxy response | Prevents HTTP caches from serving one origin's CORS response to another |
 
-### Có được đặt nhiều origin trong một header không?
+### Can multiple origins be listed in one header?
 
-Không dùng:
+Do not use:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test, https://admin.example.test
 ~~~
 
-Đó không phải cách biểu diễn danh sách origin hợp lệ của header này. Nếu có nhiều origin được phép, server cần **xác minh `Origin` chính xác với allowlist** rồi phản hồi **một** origin phù hợp cho từng request, đồng thời gửi `Vary: Origin` nếu response thay đổi theo Origin.
+That is not a valid multi-origin syntax for this header. When multiple origins are authorized, the server must **match `Origin` strictly against an allowlist**, return **the single** matching origin for that request, and include `Vary: Origin` whenever responses vary by `Origin`.
 
-Nếu không có Origin được phép, không phản chiếu origin đó. Đừng dùng `Access-Control-Allow-Origin: null` làm shortcut cho các trang có origin `null`, vì origin `null` có thể phát sinh trong nhiều ngữ cảnh không đáng tin (sandboxed iframe, file, data URL...).
+If `Origin` is not permitted, do not reflect it. Never use `Access-Control-Allow-Origin: null` as a shortcut for pages with a `null` origin, since `null` origins arise in untrusted contexts (sandboxed iframes, `file:`, `data:` URLs, etc.).
 
-### `Access-Control-Allow-Credentials` có phải luôn cần cho bearer?
+### Is `Access-Control-Allow-Credentials` always required for bearer tokens?
 
-**Không.** Với SPA **tự gắn bearer token vào `Authorization` header** nhưng không yêu cầu gửi cookie cross-origin, có thể thiết kế CORS **không bật credentials**. Ngược lại, nếu frontend phải gửi **session cookie cross-origin** bằng `fetch(..., { credentials: "include" })`, server cần các điều kiện CORS dành cho credentialed requests, bao gồm:
+**No.** For an SPA that **explicitly attaches a bearer token in `Authorization`** without sending cross-origin cookies, CORS can be designed **without enabling credentials**. Conversely, if the frontend must send a **cross-origin session cookie** using `fetch(..., { credentials: "include" })`, the server must meet credentialed CORS requirements, including:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -232,33 +232,33 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Khi dùng credentials mode `include`, **không thể** dùng `Access-Control-Allow-Origin: *` để trình duyệt expose response. Giá trị `*` không được phối hợp với credentialed CORS theo cách này. Ngoài CORS, cookie vẫn phải thỏa `Domain`/`Path`/`Secure`/`SameSite` và hạn chế của browser.
+When using `credentials: "include"`, you **cannot** use `Access-Control-Allow-Origin: *` to make the browser expose the response. `*` is incompatible with credentialed CORS in this mode. Beyond CORS, cookies must still satisfy `Domain`/`Path`/`Secure`/`SameSite` and browser restrictions.
 
-**Không gắn `Access-Control-Allow-Credentials: true` vào mọi endpoint theo thói quen.** Chỉ bật cho các API/origin thực sự cần credentialed cross-origin requests, kết hợp CSRF defense khi browser tự gắn cookie.
+**Never enable `Access-Control-Allow-Credentials: true` on every endpoint out of habit.** Enable it only for APIs and origins that genuinely require credentialed cross-origin requests, paired with CSRF defenses whenever browsers attach cookies automatically.
 
-### Nếu frontend cần đọc `WWW-Authenticate` hoặc `Retry-After`?
+### What if the frontend needs to read `WWW-Authenticate` or `Retry-After`?
 
-Một số response headers không được JavaScript đọc mặc định. Khi ứng dụng thực sự cần đọc `Retry-After` để backoff sau HTTP 429, hoặc `WWW-Authenticate` để xử lý challenge, API có thể cấu hình allowlist:
+Some response headers are hidden from JavaScript by default. When the app genuinely needs `Retry-After` to back off after HTTP 429, or `WWW-Authenticate` to handle challenges, the API can allowlist them:
 
 ~~~http
 Access-Control-Expose-Headers: Retry-After, WWW-Authenticate
 ~~~
 
-Chỉ expose những headers cần thiết; không nhầm **`Access-Control-Expose-Headers` (response headers)** với **`Access-Control-Allow-Headers` (request headers)**. Không dùng expose headers để vô tình đưa token/secret vào một response không đáng tin.
+Expose only strictly necessary headers; never confuse **`Access-Control-Expose-Headers` (response headers)** with **`Access-Control-Allow-Headers` (request headers)**. Never use exposed headers in a way that accidentally leaks tokens or secrets to untrusted responses.
 
-## 5. Bearer Authorization header, cookie session và BFF khác nhau thế nào?
+## 5. How do Bearer Authorization headers, cookie sessions, and BFFs differ?
 
-Ba kiến trúc đều có thể được browser gọi, nhưng **cách credential đi theo request** khác nhau.
+All three architectures can be called from a browser, yet **how credentials ride the request** differs.
 
-| Tiêu chí | SPA cầm bearer access token | SPA gọi API bằng cookie | SPA + Backend For Frontend (BFF) |
+| Criterion | SPA Holding Bearer Access Token | SPA Calling API with Cookies | SPA + Backend For Frontend (BFF) |
 |---|---|---|---|
-| Credential browser sử dụng | JavaScript chủ động đặt header `Authorization` | Cookie được browser đính kèm khi đủ điều kiện | Cookie phiên giữa browser và BFF |
-| Access token OAuth ở đâu? | Có trong runtime JavaScript | Tùy thiết kế; không nhất thiết lộ cho JavaScript | Thường giữ phía server/BFF |
-| Khi gọi cross-origin | `Authorization` thường tạo preflight | Tùy method/headers; credentialed CORS khi `credentials: include` | Nếu browser–BFF cùng origin thì không cần CORS; khác origin thì vẫn cần |
-| Rủi ro nổi bật | XSS đánh cắp token hoặc thao tác với quyền client | CSRF nếu cookie tự đính kèm và thiếu biện pháp phòng vệ; XSS vẫn gây hại | CSRF/session hijack, XSS có thể thao tác qua BFF dù không đọc được access token |
-| Phòng vệ bổ sung | XSS defense, token TTL/scope/audience, PKCE và storage policy | Cookie flags, Origin/CSRF token, CORS allowlist, session policy | Session cookie bảo vệ, CSRF defense, BFF giữ token server-side, quyền tại backend |
+| Credential used by browser | JavaScript explicitly sets `Authorization` header | Browser automatically attaches cookie when rules match | Session cookie between browser and BFF |
+| Where is the OAuth access token? | Present in JavaScript runtime | Design-dependent; not necessarily exposed to JavaScript | Normally kept server-side at the BFF |
+| Cross-origin calls | `Authorization` typically triggers preflight | Depends on method/headers; credentialed CORS for `credentials: "include"` | If browser–BFF are same-origin, no CORS needed; if cross-origin, still needed |
+| Primary risks | XSS steals token or acts with client privileges | CSRF if cookie attaches automatically without protection; XSS still dangerous | CSRF/session hijacking; XSS can still act via BFF even without reading access token |
+| Additional defenses | XSS defense, tight TTL/scope/audience, PKCE, storage policy | Cookie flags, Origin/CSRF tokens, CORS allowlist, session policy | Protected session cookie, CSRF defense, server-side token store, backend authz |
 
-### Mô hình A — SPA chủ động gửi Bearer token
+### Model A — SPA explicitly sends a Bearer token
 
 ~~~mermaid
 sequenceDiagram
@@ -266,22 +266,22 @@ sequenceDiagram
     participant AS as Authorization Server
     participant B as Browser CORS engine
     participant API as Invoice API
-    W->>AS: Authorization Code + PKCE (qua điều hướng phù hợp)
-    AS-->>W: Quy trình hoàn thành; access token theo flow
-    W->>B: fetch API với Authorization Bearer
-    B->>API: OPTIONS preflight (không mang bearer request)
-    API-->>B: Cho phép Origin + Authorization
-    B->>API: GET với access token
-    API->>API: Kiểm token, aud, scope, quyền đối tượng
+    W->>AS: Authorization Code + PKCE (via proper navigation)
+    AS-->>W: Flow completes; access token per flow
+    W->>B: fetch API with Authorization Bearer
+    B->>API: OPTIONS preflight (without real request bearer)
+    API-->>B: Allow Origin + Authorization
+    B->>API: GET with access token
+    API->>API: Check token, aud, scope, object permissions
     API-->>B: Response + CORS headers
-    B-->>W: Cho JS đọc response nếu CORS hợp lệ
+    B-->>W: Allow JS to read response if CORS valid
 ~~~
 
-Sơ đồ giản lược các bước tương tác của Authorization Code + PKCE, không phải sequence đầy đủ của OAuth. Access token thường được cấp từ **token endpoint** sau khi client đổi code; cách trao đổi cần tuân thủ browser-based app profile của AS. CORS dành cho request JavaScript đến endpoint phù hợp, **không thay thế việc browser điều hướng đến authorization endpoint để người dùng đăng nhập**.
+This diagram simplifies Authorization Code + PKCE interactions rather than depicting the full OAuth sequence. The access token is normally obtained from the **token endpoint** after exchanging the code in compliance with the AS's browser-based app profile. CORS applies to JavaScript requests to suitable endpoints and **does not replace browser navigation to the authorization endpoint for user login**.
 
-Nếu có XSS trong SPA, attacker có thể lấy bearer token mà JavaScript truy cập được, hoặc thực hiện request qua ứng dụng. **CORS không sửa XSS** vì script độc hại chạy trong chính một origin đã được allowlist.
+If XSS hits the SPA, an attacker can exfiltrate any bearer token accessible to JavaScript or issue requests through the app. **CORS cannot fix XSS** because malicious scripts execute within the allowlisted origin itself.
 
-### Mô hình B — Browser tự gửi session cookie
+### Model B — Browser automatically sends a session cookie
 
 ~~~javascript
 async function readProfileWithCookie() {
@@ -294,9 +294,9 @@ async function readProfileWithCookie() {
 }
 ~~~
 
-Browser chỉ gửi cookie nếu chính sách cookie và môi trường cho phép. Server phải cấu hình CORS cho origin đáng tin và credentialed request, nhưng **cần cả cơ chế chống CSRF**, đặc biệt với các method làm thay đổi trạng thái. CORS không bảo đảm kẻ tấn công không thể kích hoạt một request mà browser tự mang cookie.
+The browser attaches cookies only if cookie policies and the environment allow it. The server must configure CORS for trusted origins and credentialed requests, **while also enforcing CSRF protection**, especially on state-changing methods. CORS cannot prevent an attacker from triggering a request to which the browser automatically attaches cookies.
 
-### Mô hình C — BFF giữ access/refresh token ở server
+### Model C — BFF keeps access/refresh tokens server-side
 
 ~~~mermaid
 sequenceDiagram
@@ -304,54 +304,54 @@ sequenceDiagram
     participant F as BFF (session endpoint)
     participant AS as OAuth Authorization Server
     participant API as Invoice API
-    W->>F: Cookie phiên + thao tác ứng dụng
-    F->>AS: OAuth client flow/refresh khi cần
-    AS-->>F: Access token, refresh token nếu được cấp
-    Note over F: Token giữ server-side; không trả raw token cho JS
+    W->>F: Session cookie + app action
+    F->>AS: OAuth client flow/refresh when needed
+    AS-->>F: Access token, refresh token if issued
+    Note over F: Tokens kept server-side; raw tokens never sent to JS
     F->>API: Authorization: Bearer access token
-    API->>API: Xác minh token và quyền đối tượng
-    API-->>F: Kết quả
-    F-->>W: Dữ liệu cần thiết, không kèm raw token
+    API->>API: Verify token and object permissions
+    API-->>F: Result
+    F-->>W: Needed data without raw tokens
 ~~~
 
-Khi browser và BFF có cùng origin, browser không cần CORS để gọi BFF, giúp đơn giản hóa chính sách. BFF nên quản lý session bằng cookie `Secure`, `HttpOnly`, `SameSite` phù hợp, kết hợp CSRF token/kiểm Origin và bảo vệ XSS theo threat model. Dịch vụ BFF còn phải cất refresh token an toàn, triển khai rotation/single-flight và không forward bearer token sai audience xuống API.
+When browser and BFF share the same origin, the browser needs no CORS to call the BFF, simplifying policy. The BFF should manage sessions with `Secure`, `HttpOnly`, and appropriate `SameSite` cookies, paired with CSRF tokens/Origin checks and XSS defenses per threat model. The BFF must also secure refresh tokens, enforce rotation/single-flight refresh, and never forward wrong-audience bearer tokens to APIs.
 
-**HttpOnly** ngăn JavaScript đọc trực tiếp cookie, **không** ngăn hoàn toàn JavaScript độc hại thực hiện các yêu cầu có cookie qua chính trình duyệt. CORS cũng không tự bảo vệ session khỏi XSS.
+**`HttpOnly`** stops JavaScript from reading cookies directly, **not** malicious JavaScript from issuing cookie-carrying requests through the browser itself. Nor does CORS protect sessions from XSS.
 
-## 6. CORS khác CSRF và XSS thế nào?
+## 6. How does CORS differ from CSRF and XSS?
 
-| Vấn đề | Kẻ tấn công muốn gì? | CORS bảo vệ được đến đâu? | Phòng vệ chính |
+| Threat | What Does the Attacker Want? | How Far Does CORS Protect? | Primary Defense |
 |---|---|---|---|
-| **CORS đọc response trái phép** | Website khác đọc dữ liệu từ API trong trình duyệt | Có, khi origin policy được cấu hình đúng | CORS allowlist chính xác, credential policy |
-| **CSRF** | Khiến browser của nạn nhân gửi request tự mang cookie làm thay đổi trạng thái | **Không đủ**, vì nhiều request có thể được gửi dù response không đọc được | CSRF token, kiểm Origin, SameSite phù hợp, không có state-changing GET |
-| **XSS** | Chạy JavaScript độc hại trong origin của ứng dụng | **Không**, vì script chạy từ origin hợp lệ | Output encoding, tránh HTML injection, CSP lớp bổ trợ, review dependency |
-| **Bearer token theft** | Lấy token rồi gọi API từ công cụ/host khác | **Không**, vì `curl`/backend không chịu browser CORS | Chặn lộ token, TTL ngắn, scope/aud tối thiểu, DPoP/mTLS khi phù hợp |
-| **Broken object-level authorization** | Dùng token đúng nhưng xem dữ liệu tenant khác | **Không** | Kiểm ownership/tenant/role tại RS |
-| **Token substitution** | Dùng token dành cho API A tại API B | **Không** | Kiểm issuer, token type/profile, audience, scope |
+| **Unauthorized CORS response reading** | Another website reads API responses inside the browser | Yes, when origin policy is properly configured | Exact CORS allowlist, credential policy |
+| **CSRF** | Induce victim's browser to send cookie-bearing state-changing requests | **Insufficient**, as many requests can be sent even when responses are unreadable | CSRF tokens, Origin checks, proper `SameSite`, no state-changing GET |
+| **XSS** | Execute malicious JavaScript inside the app's origin | **No**, because scripts execute from the legitimate origin | Output encoding, preventing HTML injection, CSP defense-in-depth, dependency review |
+| **Bearer token theft** | Steal token and call APIs from another tool/host | **No**, since `curl`/backends ignore browser CORS | Prevent token leaks, short TTLs, minimal scope/`aud`, DPoP/mTLS where applicable |
+| **Broken object-level authorization** | Use a valid token to read another tenant's data | **No** | Enforce ownership/tenant/role checks at the RS |
+| **Token substitution** | Use a token meant for API A at API B | **No** | Validate issuer, token type/profile, audience, scope |
 
-### Vì sao “đã có CORS thì không cần CSRF” là sai?
+### Why is "we have CORS, so we don't need CSRF protection" false?
 
-Ví dụ một website ác ý chèn form tạo giao dịch đến API dùng session cookie. Một request gửi qua biểu mẫu HTML có thể được browser gửi **mà không cần CORS preflight kiểu `Authorization`**, dù website ác ý không được đọc response. Nếu server chỉ kiểm cookie và không có phòng vệ CSRF, hành động thay đổi trạng thái có thể thành công.
+Suppose a malicious site submits an HTML form targeting an API that uses session cookies. The browser can transmit an HTML form submission **without an `Authorization`-style CORS preflight**, even though the malicious site cannot read the response. If the server checks only the cookie without CSRF defenses, the state-changing action can succeed.
 
-Cookie `SameSite` giúp giảm một số đường CSRF cross-site nhưng không phải điều kiện đủ trong mọi hệ thống, đặc biệt khi có **subdomain cùng site nhưng không cùng mức tin cậy**. Cần kiểm Origin cho thao tác nhạy cảm, CSRF token/biện pháp tương đương, HTTP method semantics và xác thực phiên đúng cách.
+`SameSite` cookies mitigate some cross-site CSRF paths, yet are insufficient in all architectures—especially when **subdomains share the same site without sharing the same trust level**. Enforce Origin checks on sensitive actions, CSRF tokens or equivalents, proper HTTP method semantics, and proper session validation.
 
-### Vì sao “chỉ nhận Authorization header thì không cần lo gì thêm” cũng sai?
+### Why is "we only accept `Authorization`, so nothing else matters" also false?
 
-Một API thuần bearer do JavaScript chủ động thêm header thường **ít bị CSRF truyền thống bằng cookie tự gửi hơn**, nhưng vẫn chịu:
+A pure bearer API where JavaScript explicitly sets the header is **less prone to classic ambient-cookie CSRF**, yet still faces:
 
-- **XSS** trong SPA lấy token hoặc dùng token thực hiện thao tác.
-- **Bearer token bị log/đánh cắp** rồi sử dụng ngoài browser.
-- **CORS cấu hình sai** gây lỗi frontend hoặc lộ dữ liệu của những endpoint khác có cookie.
-- **Sai issuer/audience/scope/owner** nếu backend chỉ nhìn thấy header `Authorization` rồi mặc định tin.
-- **Cookie hoặc HTTP auth được thêm vào cùng API** về sau làm threat model CSRF thay đổi.
+- **XSS** in the SPA stealing tokens or invoking actions.
+- **Logged/stolen bearer tokens** replayed outside the browser.
+- **Misconfigured CORS** breaking the frontend or exposing other cookie-authenticated endpoints.
+- **Wrong issuer/audience/scope/owner** if the backend trusts `Authorization` headers blindly.
+- **Future addition of cookies or HTTP auth** to the same API silently shifting the CSRF threat model.
 
-Không tắt CSRF protection trên toàn hệ thống chỉ vì **một** endpoint dùng bearer; phải phân loại từng security filter chain và loại credential được trình duyệt tự gửi.
+Never disable CSRF protection system-wide just because **one** endpoint uses bearer tokens; classify each security filter chain and browser-attached credential explicitly.
 
-## 7. Cấu hình CORS sai nguy hiểm như thế nào?
+## 7. How dangerous are CORS misconfigurations?
 
-### Lỗi A — Phản chiếu `Origin` tùy ý và bật credentials
+### Mistake A — Reflecting arbitrary `Origin` with credentials enabled
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ~~~text
 request Origin = https://attacker.example
@@ -361,103 +361,103 @@ server response:
   Access-Control-Allow-Credentials: true
 ~~~
 
-Nếu API sử dụng cookie và browser thực sự đính kèm cookie hợp lệ, website ác ý có thể được phép **đọc response gắn với phiên của nạn nhân**. Rủi ro phụ thuộc `SameSite`, chính sách cookie và khả năng gửi credential cụ thể, nhưng việc phản chiếu Origin không kiểm soát là lỗi thiết kế nghiêm trọng.
+If the API uses cookies and the browser attaches valid cookies, the malicious site may be permitted to **read responses tied to the victim's session**. Exact impact depends on `SameSite`, cookie policies, and credential transmission, yet blindly reflecting `Origin` is a severe design flaw.
 
-**Sửa:** Dùng allowlist origin được kiểm soát, không lấy trực tiếp từ input chưa xác minh. Chỉ bật `Access-Control-Allow-Credentials: true` ở những endpoint/nguồn cần credentialed requests thực sự.
+**Fix:** Use a controlled origin allowlist rather than unvalidated input. Enable `Access-Control-Allow-Credentials: true` strictly on endpoints and origins genuinely requiring credentialed requests.
 
-### Lỗi B — Cho tất cả origin nhưng tưởng đó là authentication
+### Mistake B — Allowing all origins while mistaking it for authentication
 
 ~~~http
 Access-Control-Allow-Origin: *
 ~~~
 
-Wildcard `*` có thể có chỗ dùng ở **resource công khai không có credential**, nhưng **không** là cơ chế xác thực. Nó không cho phép cross-origin **credentialed response** theo quy tắc browser và cũng không tạo ra quyền sử dụng access token. Với API yêu cầu bearer, backend vẫn cần xác minh token như cũ. Không dùng wildcard như mẹo chữa lỗi CORS khi chưa xác định rõ token được truyền bằng cơ chế nào.
+Wildcard `*` has legitimate uses for **uncredentialed public resources**, yet **is not** an authentication mechanism. Browser rules bar it from exposing cross-origin **credentialed responses**, and it confers no permission to use access tokens. For bearer-protected APIs, the backend still has to validate tokens as usual. Never use `*` as a quick patch for CORS errors before clarifying how credentials travel.
 
-### Lỗi C — Allowlist origin bằng so khớp chuỗi yếu
+### Mistake C — Weak string-matching origin allowlists
 
 ~~~text
 ALLOWED = "https://app.example.test"
 
 BAD CHECK:
   origin.includes("app.example.test")
-  origin.endsWith("example.test")  // có thể nhận evil-example.test
+  origin.endsWith("example.test")  // may match evil-example.test
 
 BETTER:
-  parsed origin khớp chính xác allowlist đã định nghĩa
+  parsed origin exact-matches a defined allowlist
 ~~~
 
-Cũng cần cân nhắc subdomain takeover, DNS và các origin phát triển không được tin. Origin `https://app.example.test.evil.invalid` **không phải** `https://app.example.test`. Không thêm mọi `localhost` hoặc `*.example.test` vào allowlist production nếu không có chính sách rõ.
+Also account for subdomain takeovers, DNS hygiene, and untrusted dev origins. `https://app.example.test.evil.invalid` **is not** `https://app.example.test`. Never leave `localhost` or broad `*.example.test` wildcards in production allowlists without explicit justification.
 
-### Lỗi D — Preflight bị security middleware từ chối 401
+### Mistake D — Security middleware rejects preflight with 401
 
-Browser gửi `OPTIONS` không kèm bearer token request thật. Nếu middleware yêu cầu bearer trước khi xử lý CORS, preflight bị `401`, khiến `GET` thật không được gửi. **Sửa:** Cho CORS/preflight chạy đúng thứ tự trước các rule yêu cầu xác thực, nhưng **không** mở `GET/POST` nghiệp vụ cho anonymous chỉ để preflight đi qua.
+Browsers send `OPTIONS` without the real request's bearer token. If auth middleware demands a bearer token before CORS runs, preflight returns `401` and the real `GET` is never sent. **Fix:** Order the CORS/preflight handler ahead of authentication rules, **without** opening business `GET/POST` endpoints to anonymous access just to let preflight pass.
 
-### Lỗi E — Chỉ thêm CORS vào response 200
+### Mistake E — Adding CORS headers only to 200 responses
 
-API trả `401` khi token hết hạn nhưng quên `Access-Control-Allow-Origin` trên lỗi. Browser che status và response khiến frontend nhầm thành lỗi kết nối. **Sửa:** Bảo đảm CORS headers thích hợp cho cả phản hồi thành công và lỗi, kể cả ở gateway và reverse proxy chịu trách nhiệm trả lỗi.
+The API returns `401` when a token expires, yet omits `Access-Control-Allow-Origin` on error responses. The browser masks the HTTP status and body, leaving the frontend thinking a network failure occurred. **Fix:** Emit proper CORS headers on both success and error responses, including at gateways and reverse proxies generating errors.
 
-### Lỗi F — Cache phản hồi CORS qua origin
+### Mistake F — Caching CORS responses across origins
 
-CDN/proxy cache response có `Access-Control-Allow-Origin` động nhưng bỏ `Vary: Origin`. Kết quả có thể gây lỗi origin hoặc cấp sai quyền đọc phản hồi ở browser; riêng dữ liệu cá nhân còn cần `Cache-Control` theo chính sách. **Sửa:** cache key/Vary đúng, không cache response chứa token hoặc dữ liệu riêng tư một cách vô ý.
+A CDN/proxy caches a response with a dynamic `Access-Control-Allow-Origin` header without `Vary: Origin`. This can break valid origins or grant another origin improper read access; personal data also requires proper `Cache-Control`. **Fix:** Configure cache keys and `Vary` properly, and never accidentally cache token-bearing or private responses.
 
-## 8. OAuth 2.0/OIDC token endpoint có cần CORS?
+## 8. Does an OAuth 2.0/OIDC token endpoint need CORS?
 
-**Tùy loại client và cách gọi.** Cần phân biệt **authorization endpoint** (trình duyệt điều hướng để người dùng xác thực/đồng ý) với **token endpoint** (đổi authorization code hoặc refresh token để nhận token).
+**It depends on client type and invocation pattern.** Distinguish the **authorization endpoint** (where browsers navigate for user login/consent) from the **token endpoint** (where authorization codes or refresh tokens are exchanged for tokens).
 
-### SPA public client với Authorization Code + PKCE
+### SPA public client with Authorization Code + PKCE
 
-Một SPA hoạt động hoàn toàn trong browser có thể cần gửi `fetch` từ origin ứng dụng tới **token endpoint của AS**. Nếu token endpoint khác origin, AS phải **có chính sách CORS phù hợp với client browser được phép**. AS vẫn phải kiểm:
+An SPA running entirely in the browser may need to send `fetch` from the app's origin to the **AS token endpoint**. If the token endpoint is cross-origin, the AS must **enforce a CORS policy tailored to authorized browser clients**. The AS must still check:
 
-- Client ID và redirect URI theo registration.
-- Authorization code đã cấp, còn hạn, không dùng lại; PKCE `code_verifier` đúng.
-- Scope và resource/audience được phép theo grant/chính sách.
-- Token response đúng loại, thời hạn và cơ chế bảo vệ đối với refresh token nếu có.
+- Registered client ID and redirect URI.
+- Valid, unexpired, unused authorization code and matching PKCE `code_verifier`.
+- Permitted scope and resource/audience per grant and policy.
+- Proper token response types, lifetimes, and refresh token protections if issued.
 
-**CORS tại token endpoint không thay thế PKCE**, không cho SPA quyền giữ một confidential client secret an toàn, và không xác định client có được cấp refresh token hay không. Public browser client không có nơi tin cậy để giữ một secret dùng chung mà attacker không thể lấy từ mã.
+**CORS at the token endpoint does not replace PKCE**, does not let an SPA safely hold a confidential client secret, and does not decide whether a client may receive refresh tokens. Public browser clients have no trusted storage for a shared secret hidden from attackers.
 
-### Tại authorization endpoint
+### At the authorization endpoint
 
-Thông thường, browser **điều hướng** tới AS để người dùng đăng nhập, thay vì gọi `/authorize` bằng `fetch` rồi đọc HTML đăng nhập bằng JavaScript của một origin khác. Việc bật CORS cho authorization endpoint **không bắt buộc** để thực hiện redirect-based login và có thể làm lẫn lộn boundary đăng nhập. Phải dùng đúng flow AS hỗ trợ.
+Normally, the browser **navigates** to the AS for login, rather than calling `/authorize` via `fetch` to read login HTML from another origin's JavaScript. Enabling CORS on the authorization endpoint **is unnecessary** for redirect-based logins and can blur login boundaries. Follow the flow supported by the AS.
 
-### Với BFF/confidential backend
+### For a BFF/confidential backend
 
-BFF hoặc backend gọi token endpoint **server-to-server**. Lúc đó **browser CORS không áp dụng** cho cuộc gọi backend–AS; phải bảo vệ client authentication, TLS, PKCE khi flow đòi, secret/khóa và phạm vi grant. Không bật CORS ở AS chỉ để “cho server Java gọi được token endpoint”.
+A BFF or backend calls the token endpoint **server-to-server**. **Browser CORS does not apply** to backend–AS calls; protect client authentication, TLS, PKCE where required, secrets/keys, and grant scope instead. Never enable CORS on the AS just "so a Java server can call the token endpoint."
 
-### Trả token cho browser an toàn đến đâu?
+### How safely can tokens be returned to a browser?
 
-Phản hồi token thường chứa credential và cần `Cache-Control: no-store` (cùng header cache phù hợp theo profile). Không đặt access/refresh token trong:
+Token responses carry credentials and must include `Cache-Control: no-store` (plus profile-compliant cache headers). Never put access or refresh tokens in:
 
-- URL query hoặc fragment tự thiết kế để chuyển tiếp giữa các domain.
-- Redirect URL của ứng dụng nếu flow/profile không yêu cầu; tránh rò qua history, referrer, analytics, log.
-- `Access-Control-Expose-Headers` mở rộng một cách vô ý cho những response header chứa secret.
-- Log, tracing, error telemetry, crash dump hoặc HTML/console không cần thiết.
+- URL query strings or custom cross-domain fragments.
+- Application redirect URLs unless explicitly required by a legacy flow/profile; avoid leaks via history, referrers, analytics, and logs.
+- Overly broad `Access-Control-Expose-Headers` exposing secret-bearing response headers.
+- Unnecessary logs, traces, error telemetry, crash dumps, or HTML/console output.
 
-AS có quyền quyết định có hỗ trợ CORS tại token endpoint không; nếu không hỗ trợ browser calls, cần chọn **luồng/kiến trúc thích hợp**, ví dụ BFF, thay vì dùng proxy tùy tiện để che điều kiện bảo mật của AS.
+The AS decides whether to support CORS at its token endpoint; if it forbids direct browser calls, choose an **appropriate flow/architecture** such as a BFF rather than spinning up an ad-hoc proxy to bypass AS security controls.
 
-## 9. HTTPS, gateway, redirect và các điểm có thể làm lộ token
+## 9. HTTPS, gateways, redirects, and token exposure points
 
-CORS kiểm **origin của JavaScript**, còn TLS kiểm **bảo mật kênh truyền**. Một API CORS cấu hình hoàn hảo nhưng cho phép token qua HTTP plaintext vẫn có rủi ro bị nghe lén hoặc sửa đổi trên đường truyền.
+CORS governs **JavaScript origin access**, while TLS governs **channel security**. An API with spotless CORS configuration that accepts tokens over plaintext HTTP remains vulnerable to interception and tampering in transit.
 
-### Các lớp bảo vệ khi vận chuyển
+### Transport protection layers
 
-1. **Dùng HTTPS/TLS** từ browser/client tới endpoint đáng tin; bảo đảm chứng chỉ và hostname được kiểm đúng.
-2. **Bảo vệ gateway–backend** theo trust boundary: mTLS/service identity hoặc kênh mạng được thiết kế có bảo mật, không mặc định “mạng nội bộ là an toàn”.
-3. **Không đưa bearer/refresh token vào URL:** URL thường đi vào proxy/CDN log, browser history, bookmark, analytics hoặc referrer.
-4. **Che header `Authorization` và token response:** audit metadata như request ID/status/scope class khi cần, không ghi nguyên credential.
-5. **Không relay token sai audience:** proxy đổi host/path không làm claim `aud` của JWT thay đổi; downstream API phải kiểm token dành cho mình.
-6. **Hạn chế redirect qua origin khác:** không thiết kế gửi token đến endpoint có thể chuyển hướng sang host ngoài trust boundary và trông đợi mọi client giữ/loại bỏ `Authorization` giống nhau.
-7. **Cache an toàn:** dùng `Cache-Control: no-store` cho token response và dữ liệu nhạy cảm theo policy; xử lý `Vary: Origin` khi response CORS thay đổi.
-8. **Không tin `X-Forwarded-Host`/`Origin` từ nguồn lạ** để suy audience, xây redirect URI hoặc định nghĩa caller; chỉ dùng proxy metadata đã được thiết lập và kiểm nguồn.
+1. **Enforce HTTPS/TLS** from browser/client to trusted endpoints, verifying certificates and hostnames.
+2. **Secure gateway–backend hops** per trust boundaries: mTLS/service identity or hardened channels rather than assuming "internal networks are safe."
+3. **Keep bearer/refresh tokens out of URLs:** URLs enter proxy/CDN logs, browser history, bookmarks, analytics, and referers.
+4. **Redact `Authorization` headers and token responses:** log metadata like request ID/status/scope class when needed, never raw credentials.
+5. **Never relay tokens to the wrong audience:** proxy host/path rewrites do not alter a JWT's `aud` claim; downstream APIs must verify tokens belong to them.
+6. **Restrict cross-origin redirects:** never send tokens to endpoints that redirect across trust boundaries expecting all clients to strip/retain `Authorization` uniformly.
+7. **Safe caching:** set `Cache-Control: no-store` on token responses and sensitive data per policy; handle `Vary: Origin` when CORS responses differ.
+8. **Never trust arbitrary `X-Forwarded-Host`/`Origin` headers** to infer audiences, build redirect URIs, or identify callers; trust only authenticated proxy metadata.
 
-### Redirect cross-origin và header Authorization
+### Cross-origin redirects and the Authorization header
 
-Trong Fetch, request được redirect sang origin khác có các quy tắc bảo vệ `Authorization`; các client HTTP/proxy khác nhau có thể xử lý redirect khác. **Đừng dựa vào redirect để vận chuyển bearer token giữa các dịch vụ.** Client nên gọi đúng endpoint được cấu hình tin cậy và có chính sách redirect rõ ràng; AS/RS không nên chuyển token sang một origin không được tin.
+In Fetch, requests redirected to another origin follow specific rules protecting `Authorization`; different HTTP clients and proxies handle redirects inconsistently. **Never rely on redirects to shuttle bearer tokens between services.** Clients should call pinned trusted endpoints with explicit redirect policies; AS/RS should never redirect tokens to untrusted origins.
 
-**Chữ ký JWT bảo vệ tính toàn vẹn token, không mã hóa payload:** ai đọc được JWT dạng JWS vẫn có thể giải mã phần claims để xem dữ liệu không được mã hóa. Không nhét dữ liệu nhạy cảm không cần thiết vào payload chỉ vì request đi qua HTTPS.
+**A JWT signature protects integrity, not confidentiality:** anyone holding a JWS can decode its unencrypted claims. Never pack sensitive personal secrets into payloads just because traffic uses HTTPS.
 
-## 10. Spring Security: cấu hình CORS cho API dùng Bearer token
+## 10. Spring Security: configuring CORS for a Bearer-token API
 
-Ví dụ Java/Spring Security 6.x dưới đây dùng một allowlist origin **cố định** cho Invoice API. Giả định browser gắn access token vào `Authorization` và **không gửi cross-origin session cookie**; chính sách `allowCredentials=false` phù hợp với giả định đó.
+The Java/Spring Security 6.x example below sets a **pinned** origin allowlist for the Invoice API. It assumes browsers attach access tokens via `Authorization` and **do not send cross-origin session cookies**, matching `allowCredentials=false`.
 
 ~~~java
 @Configuration
@@ -495,27 +495,27 @@ public class InvoiceApiSecurityConfig {
 }
 ~~~
 
-Đây là **khung minh họa**, chưa phải cấu hình production đầy đủ. Các imports/dependencies và cấu hình `JwtDecoder` phải được bổ sung; API phải xác minh **issuer, chữ ký/khóa tin cậy, audience `invoice-api`, thời gian và token type/profile**, không chỉ scope. Dữ liệu hóa đơn cần kiểm owner/tenant riêng tại service. Một số header/behavior có thể do gateway đảm nhận; phải tránh nhiều lớp CORS trả header chồng chéo hoặc mâu thuẫn.
+This is an **illustrative skeleton**, not a complete production configuration. You must add imports, dependencies, and `JwtDecoder` config; the API must validate **issuer, trusted signatures/keys, `invoice-api` audience, timestamps, and token type/profile**—not just scope. Invoice records still need owner/tenant checks in the service layer. If a gateway also handles CORS, avoid duplicate or conflicting CORS headers across layers.
 
-**Điểm cần lưu ý:**
+**Key points to note:**
 
-- `http.cors(...)` giúp xử lý CORS theo cơ chế Spring trước những kiểm soát bảo mật khiến preflight thất bại; không cần mở endpoint nghiệp vụ cho mọi origin.
-- `setAllowedOrigins` nhận **origin chính xác**, không phải danh sách chuỗi con hay wildcard tùy ý.
-- `setAllowedHeaders` cần `Authorization` cho bearer request; thêm `DPoP` nếu endpoint thực sự dùng DPoP proof.
-- `setAllowCredentials(false)` dựa trên việc không dùng cookie cross-origin; nếu thiết kế thay đổi sang cookie, phải thay đổi cả **CORS, session và CSRF defense**, không chỉ đổi boolean.
-- Ví dụ chỉ cấp quyền **GET**. Với POST/PUT/PATCH/DELETE cần rule scope/CSRF/business policy tương ứng, không dùng `anyRequest().permitAll()` để chữa lỗi frontend.
-- Nếu cấu hình Spring Security còn xử lý CSRF cho endpoint state-changing, cần đánh giá security filter chain thực tế; **không blanket-disable CSRF** nếu có bất kỳ đường nào dùng cookie hoặc credential browser tự gửi.
-- Backend có thể được gọi bằng `curl` không có Origin; nó vẫn phải kiểm token. CORS không phải authorization layer cho client không phải browser.
+- `http.cors(...)` integrates Spring CORS handling ahead of security controls that would otherwise break preflight, without exposing business endpoints to every origin.
+- `setAllowedOrigins` expects **exact origins**, not substring patterns or arbitrary wildcards.
+- `setAllowedHeaders` requires `Authorization` for bearer requests; include `DPoP` if endpoints actually use DPoP proofs.
+- `setAllowCredentials(false)` assumes no cross-origin cookies; switching to cookies requires updating **CORS, sessions, and CSRF defenses** together, not flipping a single boolean.
+- The example authorizes only **GET**. For `POST`/`PUT`/`PATCH`/`DELETE`, enforce matching scope, CSRF, and business rules—never use `anyRequest().permitAll()` to fix frontend issues.
+- If Spring Security also handles state-changing cookie endpoints, evaluate the actual security filter chain; **never blanket-disable CSRF** when any path uses cookies or browser-attached credentials.
+- Non-browser callers like `curl` without `Origin` can still hit the backend; token validation must still execute. CORS is not an authorization layer for non-browser clients.
 
-### Nếu frontend chuyển sang session cookie cross-origin
+### If the frontend switches to cross-origin session cookies
 
-Cấu hình `allowCredentials=true` và origin cố định chỉ là **một phần**. Browser còn phải gọi với `credentials: "include"`, cookie phải có các thuộc tính thích hợp và API/BFF cần phòng chống **CSRF**. Không cho phép wildcard origin với credentialed responses. Khi có cả bearer và cookie trong cùng service, hãy phân loại filter chain/endpoints rõ ràng, tránh vô tình cho một loại credential đi vòng qua chính sách của loại kia.
+Setting `allowCredentials=true` with a fixed origin is only **part of the setup**. Browsers must also call with `credentials: "include"`, cookies need proper flags, and the API/BFF must enforce **CSRF protection**. Never combine wildcard origins with credentialed responses. If a service accepts both bearer tokens and cookies, isolate filter chains and endpoints cleanly so neither credential bypasses the other's policy.
 
-## 11. DPoP/mTLS và những API transport khác
+## 11. DPoP/mTLS and other API transports
 
-### DPoP: không chỉ là một header tùy ý
+### DPoP: not just an arbitrary header
 
-**DPoP (RFC 9449)** cho phép client tạo proof JWT ký bằng khóa riêng, ràng buộc việc sử dụng access token với phương thức/URI HTTP và thông tin token theo profile. Một request đến RS có thể có:
+**DPoP (RFC 9449)** lets clients generate a private-key-signed proof JWT binding access token usage to an HTTP method, URI, and token hash per profile. A request to an RS may include:
 
 ~~~http
 GET /api/invoices/42 HTTP/1.1
@@ -525,60 +525,60 @@ Authorization: DPoP <sender-bound-access-token-redacted>
 DPoP: <signed-proof-jwt-redacted>
 ~~~
 
-Với request từ browser cross-origin, header `DPoP` cũng cần được policy CORS cho phép:
+For cross-origin browser requests, the `DPoP` header must also be permitted by CORS policy:
 
 ~~~http
 Access-Control-Allow-Headers: Authorization, DPoP, Content-Type
 ~~~
 
-**Cho phép header DPoP trong CORS không có nghĩa RS đã xác minh proof.** RS còn phải kiểm chữ ký proof, public key/binding tới access token, `htm`, `htu`, `iat`, `ath`, và cơ chế chống replay/nonce theo chuẩn. Nếu proxy rewrite URL, phải thiết kế đúng **URI bên ngoài đã được xác thực**; không tin header forwarded do client tự khai.
+**Allowing the `DPoP` header in CORS does not mean the RS verified the proof.** The RS must verify the proof signature, public key/binding to the access token, `htm`, `htu`, `iat`, `ath`, and anti-replay/nonce per spec. If a proxy rewrites URLs, supply the **verified external URI** rather than trusting client-supplied forwarded headers.
 
-DPoP giảm rủi ro khi attacker **chỉ đánh cắp chuỗi token**; nếu attacker có thể dùng private key hoặc chạy code độc hại trong chính browser client, vẫn có nguy cơ. CORS không ngăn được XSS có quyền ký proof trong một origin hợp lệ.
+DPoP mitigates theft of **the token string alone**; if an attacker can invoke the private key or execute malicious scripts inside the browser client, risk remains. CORS cannot stop XSS from signing proofs inside an allowlisted origin.
 
-### mTLS: chứng chỉ ở hop nào?
+### mTLS: which hop owns the certificate?
 
-Với **certificate-bound access token** (RFC 8705), RS phải kiểm token ràng buộc với chứng chỉ client theo profile. Khi gateway kết thúc mTLS và mở kết nối mới đến backend bằng chứng chỉ của gateway, **certificate của kết nối backend không tự chứng minh chứng chỉ client ban đầu**. Phải xác định điểm thực hiện token binding check và cơ chế chuyển ngữ cảnh downstream đáng tin.
+With **certificate-bound access tokens** (RFC 8705), the RS must verify the token binds to the client certificate per profile. When a gateway terminates client mTLS and opens a new backend connection using the gateway's certificate, **the backend hop's certificate does not prove the original client certificate**. Define where token-binding validation happens and use a trusted mechanism to attest context downstream.
 
-**CORS và mTLS giải quyết hai vấn đề khác nhau:** CORS hạn chế việc JavaScript cross-origin đọc response; mTLS có thể xác thực kênh/khóa client và ràng buộc token ở tầng vận chuyển. Một cái không thay cái kia.
+**CORS and mTLS solve different problems:** CORS restricts cross-origin JavaScript from reading responses; mTLS authenticates transport channels/client keys and binds tokens at the transport layer. Neither replaces the other.
 
-### WebSocket: không kỳ vọng preflight CORS giống Fetch
+### WebSockets: do not expect Fetch-style CORS preflight
 
-Trình duyệt dùng `WebSocket` API có handshake HTTP và header `Origin`, nhưng **không theo cùng cơ chế CORS preflight `OPTIONS` của `fetch`**. Server WebSocket phải:
+Browsers using the `WebSocket` API perform an HTTP handshake with an `Origin` header, yet **do not run Fetch's `OPTIONS` CORS preflight**. WebSocket servers must:
 
-- Xác thực phiên/token theo thiết kế, kiểm origin cho browser clients như **lớp bảo vệ bổ sung**.
-- Không coi `Origin` là danh tính (client ngoài browser có thể tự đặt).
-- Tránh truyền access token dài hạn trong URL/query vì URL có thể bị ghi log.
-- Cân nhắc session cookie có CSRF/cross-site WebSocket hijacking defense, hoặc cơ chế ticket **ngắn hạn, một lần, ràng buộc ngữ cảnh** khi phù hợp.
-- Không giả định browser WebSocket constructor cho phép đặt `Authorization` header tùy ý như `fetch`; giao thức xác thực cần được thiết kế riêng.
+- Authenticate sessions/tokens per design and validate `Origin` for browser clients as an **additional defense layer**.
+- Never treat `Origin` as identity (non-browser clients can forge it).
+- Avoid placing long-lived access tokens in URLs/queries because URLs get logged.
+- Consider session cookies paired with CSRF/Cross-Site WebSocket Hijacking defenses, or **short-lived, single-use, context-bound** tickets when appropriate.
+- Never assume browser `WebSocket` constructors let you set arbitrary `Authorization` headers like `fetch`; design the authentication protocol explicitly.
 
 ### Server-Sent Events (SSE)
 
-API `EventSource` gốc của browser không cho JavaScript tự cấu hình tùy ý `Authorization` header như `fetch`. Với SSE cross-origin, cần CORS phù hợp; nếu dùng cookie thì cân nhắc `withCredentials`/`credentials` theo API và CSRF/session policy. Có thể dùng BFF cùng origin hoặc stream qua `fetch` nếu cần header, nhưng không nên đưa bearer token vào query URL chỉ để “đơn giản hóa” SSE.
+The browser's native `EventSource` API does not let JavaScript configure arbitrary `Authorization` headers like `fetch`. Cross-origin SSE requires matching CORS; if using cookies, configure `withCredentials`/`credentials` plus CSRF/session policies. Use a same-origin BFF or `fetch` streaming when headers are needed, rather than pushing bearer tokens into query URLs just to "simplify" SSE.
 
-## 12. Cách chẩn đoán lỗi CORS mà không phá bảo mật
+## 12. Diagnosing CORS errors without breaking security
 
-Khi frontend thấy `TypeError: Failed to fetch` hoặc thông báo CORS, không nên ngay lập tức thêm `Access-Control-Allow-Origin: *`. Hãy kiểm từng chặng:
+When the frontend hits `TypeError: Failed to fetch` or a CORS warning, resist adding `Access-Control-Allow-Origin: *`. Check systematically:
 
-1. **Xác định origin thật:** scheme, host, port của trang; không nhầm URL backend nội bộ với public origin.
-2. **Quan sát Network tab:** browser có gửi `OPTIONS` không, URL/method/header preflight là gì, có response không?
-3. **Kiểm preflight response:** `Access-Control-Allow-Origin` có khớp origin, `Allow-Methods` và `Allow-Headers` có cho phép `Authorization`/`Content-Type`/`DPoP` khi cần không?
-4. **Kiểm request thật:** nếu OPTIONS qua, API có nhận GET/POST với bearer/cookie đúng cấu hình không?
-5. **Kiểm response thật và lỗi:** response `200`, `401`, `403`, `429` và lỗi gateway có headers CORS phù hợp không?
-6. **Kiểm credential mode:** SPA gửi Bearer header hay dựa cookie? Nếu cookie, `credentials: include`, origin cụ thể, `ACAC: true` và cookie flags có phù hợp không?
-7. **Kiểm gateway/CDN/cache:** header CORS có bị mất/chồng lặp, `Vary: Origin` có đúng, redirect sang origin khác có làm request thay đổi không?
-8. **Tách lỗi token khỏi lỗi CORS:** Nếu API trả 401 vì `aud` sai, **không sửa bằng cách mở rộng CORS**; sửa token/profile/AS và giữ API fail closed.
-9. **Kiểm trình duyệt thật:** `curl` hoặc Postman có thể xem response nhưng **không mô phỏng cơ chế enforcement của browser**.
-10. **Giữ bí mật khi debug:** không paste access token/refresh token vào issue, ảnh chụp Network, console hay công cụ bên thứ ba.
+1. **Verify the real origin:** scheme, host, and port of the page; never confuse internal backend URLs with public origins.
+2. **Inspect the Network tab:** did the browser send `OPTIONS`, what URL/method/headers did preflight request, and what came back?
+3. **Check preflight response:** does `Access-Control-Allow-Origin` match the origin, and do `Allow-Methods` and `Allow-Headers` allow `Authorization`/`Content-Type`/`DPoP` as needed?
+4. **Check the actual request:** if OPTIONS succeeded, did the API receive GET/POST with the expected bearer/cookie?
+5. **Check actual and error responses:** do `200`, `401`, `403`, `429`, and gateway error responses carry matching CORS headers?
+6. **Check credential mode:** does the SPA send Bearer headers or rely on cookies? If cookies, verify `credentials: "include"`, exact origin, `ACAC: true`, and cookie flags.
+7. **Check gateway/CDN/cache:** were CORS headers stripped/duplicated, is `Vary: Origin` right, and did cross-origin redirects alter the request?
+8. **Separate token errors from CORS errors:** if the API returns 401 for wrong `aud`, **do not "fix" it by loosening CORS**; fix the token/profile/AS and keep the API failing closed.
+9. **Test in a real browser:** `curl` and Postman show raw headers yet **do not simulate browser CORS enforcement**.
+10. **Protect secrets while debugging:** never paste access or refresh tokens into issues, Network screenshots, console dumps, or third-party tools.
 
-### Ba tình huống dễ chẩn đoán nhầm
+### Three commonly misdiagnosed scenarios
 
-| Quan sát | Nguyên nhân có thể | Cách kiểm đúng |
+| Observation | Possible Cause | Right Check |
 |---|---|---|
-| `OPTIONS` trả 401, GET không xuất hiện | Middleware auth chặn preflight | Cho CORS filter xử lý preflight trước auth, không mở GET/POST |
-| GET có response 401 trong server logs, SPA chỉ thấy CORS error | Thiếu CORS headers trên error response | Sửa error/gateway CORS; **vẫn giữ 401** cho token sai |
-| GET 200 trong Postman, SPA fail CORS | Postman không thực thi browser CORS; Origin/header khác | Thử từ browser đúng origin, kiểm preflight và response |
+| `OPTIONS` returns 401; `GET` never fires | Auth middleware blocks preflight | Run CORS filter ahead of auth on preflight without opening `GET`/`POST` |
+| `GET` logs 401 on server; SPA sees only CORS error | Missing CORS headers on error response | Fix error/gateway CORS while **keeping 401** for bad tokens |
+| `GET` returns 200 in Postman; SPA fails CORS | Postman skips browser CORS; Origin/headers differ | Test from browser on actual origin; inspect preflight and response |
 
-Nếu muốn thử preflight bằng command-line trong môi trường phát triển:
+To inspect preflight from the command line in development:
 
 ~~~bash
 curl -i -X OPTIONS 'https://api.example.test/api/invoices/42' \
@@ -587,11 +587,11 @@ curl -i -X OPTIONS 'https://api.example.test/api/invoices/42' \
   -H 'Access-Control-Request-Headers: authorization'
 ~~~
 
-Lệnh này hữu ích để **xem các header server trả**, không chứng minh browser chắc chắn cho phép request: còn các quy tắc Fetch, credential mode, redirect, cache và chính sách trình duyệt thực tế. Không đưa bearer token thật vào lệnh dùng để chia sẻ log.
+This command inspects **the headers the server returns**, yet does not prove a browser will permit the request: Fetch rules, credential modes, redirects, caches, and live browser policies still apply. Never include real bearer tokens in commands whose output will be shared.
 
-## 13. Ma trận kiểm thử cho CORS và token transport
+## 13. Test matrix for CORS and token transport
 
-Giả sử hệ thống có:
+Assume the system uses:
 
 ~~~text
 SPA allowed:    https://app.example.test
@@ -602,33 +602,33 @@ JWT audience:   invoice-api
 Required scope: invoice:read
 ~~~
 
-| Kịch bản | Thiết lập | Kết quả mong đợi |
+| Scenario | Setup | Expected Outcome |
 |---|---|---|
-| **Bearer CORS đúng** | SPA allowed gửi GET với `Authorization` | Browser preflight được phép; API xác minh token, JS đọc dữ liệu nếu đúng quyền |
-| **Origin không tin cậy** | Script từ `attacker.invalid` gọi Invoice API | Browser không được đọc response nếu CORS không cho phép; API vẫn kiểm token độc lập |
-| **Thiếu `Authorization` trong Allow-Headers** | Preflight yêu cầu `authorization` | Browser chặn request thực; sửa policy header chứ không tắt auth |
-| **Preflight bị 401** | API auth filter bắt cả `OPTIONS` | Cấu hình thứ tự CORS/preflight đúng, GET vẫn đòi bearer |
-| **Error thiếu CORS** | Token hết hạn, API trả 401 nhưng thiếu ACAO | Bổ sung CORS trên response 401; không biến lỗi thành 200 |
-| **Token sai issuer** | Bearer JWT của AS lạ | Resource Server từ chối 401 dù CORS hợp lệ |
-| **Token sai audience** | `aud=profile-api` gọi Invoice API | 401, không dùng CORS để bỏ kiểm audience |
-| **Token thiếu scope** | `aud=invoice-api`, chỉ có `invoice:write` | 403 nếu endpoint yêu cầu `invoice:read` |
-| **Sai tenant/owner** | Token hợp lệ yêu cầu hóa đơn tenant khác | 403/404 theo chính sách, không rò dữ liệu |
-| **Credentialed cookie với wildcard origin** | `credentials: include` và ACAO `*` | Browser không expose credentialed response |
-| **Cookie + reflect origin tùy ý** | Request từ website ác ý, server trả đúng Origin và ACAC true | Test phải phát hiện cấu hình nguy hiểm, chặn origin không được phép |
-| **CSRF với cookie** | Cross-site form gây POST đổi trạng thái | API chống CSRF độc lập với việc browser đọc response |
-| **XSS trên SPA allowed** | Script độc hại chạy trong origin được phép | CORS không chặn XSS; các lớp XSS/token protection phải hoạt động |
-| **Backend/curl từ origin bất kỳ** | Non-browser gửi bearer token | Không được coi Origin/CORS là authentication; API kiểm token |
-| **CORS cache** | Response theo Origin được cache ở CDN | Cache key/Vary đúng, không lộ dữ liệu giữa người dùng/origin |
-| **Token response ở AS** | SPA public client đổi code bằng PKCE qua fetch cross-origin | AS CORS theo client origin và vẫn kiểm PKCE/grant; token response no-store |
-| **DPoP proof** | Header `DPoP` gửi qua browser cross-origin | CORS cho phép header đúng; RS **vẫn phải** kiểm proof và token binding |
-| **mTLS qua proxy** | Gateway kết thúc TLS client trước backend | Không coi certificate backend hop là bằng chứng client gốc nếu chưa có contract |
-| **WebSocket cookie session** | Trang không tin cậy thử mở socket | Server kiểm Origin, session và chống cross-site hijacking; không trông chờ OPTIONS CORS |
-| **SSE cross-origin** | Native EventSource cần auth | Có phương án session/BFF/stream phù hợp, không đẩy token dài hạn vào query |
-| **Token lộ trong log** | Kiểm proxy, APM, error report | Không có bearer/refresh token nguyên bản |
+| **Valid Bearer CORS** | Allowed SPA sends GET with `Authorization` | Browser preflight passes; API validates token; JS reads data if authorized |
+| **Untrusted origin** | Script on `attacker.invalid` calls Invoice API | Browser blocks JS from reading response if CORS disallows; API still checks token independently |
+| **Missing `Authorization` in Allow-Headers** | Preflight requests `authorization` | Browser blocks actual request; fix header policy rather than disabling auth |
+| **Preflight gets 401** | Auth filter intercepts `OPTIONS` | Order CORS/preflight properly; GET still demands bearer |
+| **Error missing CORS** | Expired token gets 401 without ACAO | Add CORS on 401 responses without turning errors into 200 |
+| **Token wrong issuer** | Bearer JWT from unknown AS | Resource Server rejects with 401 regardless of valid CORS |
+| **Token wrong audience** | `aud=profile-api` calls Invoice API | 401; never use CORS to skip audience checks |
+| **Token missing scope** | `aud=invoice-api`, only `invoice:write` | 403 when endpoint requires `invoice:read` |
+| **Wrong tenant/owner** | Valid token requests another tenant's invoice | 403/404 per policy; no data leakage |
+| **Credentialed cookie with wildcard origin** | `credentials: include` and ACAO `*` | Browser refuses to expose credentialed response |
+| **Cookie + arbitrary origin reflection** | Attacker site triggers request; server echoes Origin and `ACAC: true` | Test flags dangerous config; block unpermitted origins |
+| **CSRF with cookies** | Cross-site form triggers state-changing POST | API blocks CSRF regardless of browser response readability |
+| **XSS on allowed SPA** | Malicious script executes in permitted origin | CORS does not stop XSS; XSS/token protections must hold |
+| **Backend/`curl` from any origin** | Non-browser sends bearer token | Never treat Origin/CORS as auth; API validates token |
+| **CORS caching** | Origin-varying response cached at CDN | Proper cache keys/`Vary`; no cross-user/origin leaks |
+| **Token response at AS** | Public SPA exchanges code with PKCE via cross-origin fetch | AS enforces client-origin CORS while checking PKCE/grant; token response is `no-store` |
+| **DPoP proof** | `DPoP` header sent via cross-origin browser | CORS permits header cleanly; RS **still** verifies proof and token binding |
+| **mTLS through proxy** | Gateway terminates client TLS before backend | Never treat backend-hop cert as original client proof without an explicit contract |
+| **WebSocket cookie session** | Untrusted page opens socket | Server validates Origin, session, and CSWSH defense; does not rely on OPTIONS CORS |
+| **Cross-origin SSE** | Native EventSource needs auth | Use proper session/BFF/streaming rather than long-lived tokens in query strings |
+| **Tokens in logs** | Inspect proxies, APM, error reports | Zero raw bearer or refresh tokens |
 
-## 14. Bài tập tình huống: từ lỗi CORS đến thiết kế an toàn
+## 14. Case study: from CORS failure to secure design
 
-Đội phát triển có hệ thống:
+A team operates:
 
 ~~~text
 Frontend:  https://app.example.test
@@ -638,68 +638,68 @@ AS:        https://login.example.test
 API security:
   aud   = invoice-api
   scope = invoice:read
-  token = JWT Bearer, TTL 15 phút
+  token = JWT Bearer, 15-minute TTL
 ~~~
 
-Frontend gửi `fetch` với `Authorization: Bearer ...`. Chrome báo lỗi preflight; server log ghi `OPTIONS /api/invoices/42 -> 401`. Một developer đề xuất sửa bằng cách cho mọi origin, bật `Access-Control-Allow-Credentials: true` và tắt Spring Security trên `/api/**`.
+The frontend sends `fetch` with `Authorization: Bearer ...`. Chrome reports a preflight error; server logs show `OPTIONS /api/invoices/42 -> 401`. A developer proposes allowing all origins, enabling `Access-Control-Allow-Credentials: true`, and disabling Spring Security on `/api/**`.
 
-**Câu 1: Vấn đề gốc là gì?**
+**Q1: What is the root cause?**
 
-**Preflight `OPTIONS` bị lớp xác thực từ chối**, dù preflight không mang bearer token của request thật. CORS handler cần được chạy đúng vị trí, có allowlist origin, method và `Authorization` header. Không phải access token sai chỉ vì preflight bị 401.
+**The authentication layer rejected the `OPTIONS` preflight**, even though preflights do not carry the real request's bearer token. The CORS handler must run at the right order with an allowlist for origin, method, and `Authorization` header. A 401 on preflight does not mean the access token is bad.
 
-**Câu 2: Có nên tắt auth cho `/api/**` không?**
+**Q2: Should authentication be disabled on `/api/**`?**
 
-**Không.** Chỉ xử lý `OPTIONS` theo policy CORS; các request `GET/POST` thực vẫn cần JWT/opaque validation, audience, scope và quyền hóa đơn. Cho phép tất cả API anonymous sẽ tạo lỗ hổng lớn hơn lỗi frontend ban đầu.
+**No.** Handle `OPTIONS` under CORS policy only; actual `GET/POST` requests still require JWT/opaque validation, audience, scope, and invoice permissions. Making the entire API anonymous creates a far worse vulnerability than the original frontend error.
 
-**Câu 3: Có cần `Access-Control-Allow-Credentials: true` không?**
+**Q3: Is `Access-Control-Allow-Credentials: true` needed?**
 
-Nếu SPA chỉ **chủ động gửi bearer access token** bằng `Authorization` và không dùng cross-origin session cookie, thường **không cần**. Nếu thêm cookie, phải xem lại credentials mode, cookie policy và CSRF. Không bật ACAC chỉ vì có chữ “token”.
+If the SPA only **explicitly attaches bearer access tokens** in `Authorization` without cross-origin session cookies, it is usually **unnecessary**. If cookies are added, re-evaluate credentials mode, cookie policy, and CSRF. Never enable ACAC just because the word "token" is involved.
 
-**Câu 4: Vì sao không thể sửa bằng `Access-Control-Allow-Origin: *`?**
+**Q4: Why won't `Access-Control-Allow-Origin: *` solve it?**
 
-Wildcard không giải quyết đúng bài toán preflight thiếu `Authorization` hoặc auth middleware chặn `OPTIONS`, không xác thực token, và không hợp lệ cho credentialed CORS responses. Dùng allowlist origin đáng tin thay vì mở rộng vô điều kiện.
+A wildcard fixes neither `Authorization` missing from preflight headers nor auth middleware blocking `OPTIONS`, does not validate tokens, and is invalid for credentialed CORS responses. Use a trusted origin allowlist rather than opening access unconditionally.
 
-**Câu 5: Sau khi sửa CORS, API trả 401 cho token `aud=profile-api`. Có cần cho qua vì người dùng đã đăng nhập không?**
+**Q5: After fixing CORS, the API returns 401 for a token with `aud=profile-api`. Should it be allowed since the user is already signed in?**
 
-**Không.** Token không dành cho Invoice API; phải xin access token đúng resource/audience từ AS theo grant, không bỏ kiểm audience.
+**No.** That token is not meant for the Invoice API; obtain an access token with the right resource/audience from the AS per grant rather than dropping audience validation.
 
-**Câu 6: Một trang attacker gửi form POST với cookie của người dùng; CORS chặn nó đọc response. Tài khoản đã an toàn chưa?**
+**Q6: An attacker page submits a form POST carrying the user's cookie; CORS stops it from reading the response. Is the account safe?**
 
-**Chưa.** Nếu browser đính kèm cookie và API không kiểm CSRF, request có thể gây thay đổi trạng thái dù response không đọc được. Cần CSRF defense và kiểm nghiệp vụ.
+**No.** If the browser attaches cookies and the API lacks CSRF defenses, the request can still mutate state even though the response cannot be read. Enforce CSRF defenses and business checks.
 
-**Câu 7: Nếu access token bị lộ trong browser console, bật CORS chỉ cho app origin có chặn attacker dùng `curl` không?**
+**Q7: If an access token leaks in the browser console, does restricting CORS to the app origin stop an attacker using `curl`?**
 
-**Không.** `curl` không áp dụng CORS. Cần xử lý lộ token, thu hồi khi có thể, giới hạn TTL/scope/audience và bảo vệ API; cân nhắc DPoP/mTLS theo rủi ro.
+**No.** `curl` ignores CORS. Handle the token leak, revoke where possible, enforce tight TTL/scope/audience and API protections, and consider DPoP/mTLS based on risk.
 
-## 15. Checklist trước khi triển khai CORS và token transport
+## 15. Pre-deployment checklist for CORS and token transport
 
-1. **Xác định origin thật:** SPA, BFF, API, AS có scheme/host/port nào? Cái nào khác origin nhưng cùng site?
-2. **Chọn mô hình credential:** JavaScript chủ động gửi Bearer, browser tự gửi cookie, hay BFF giữ token server-side? Có trộn nhiều cơ chế trên cùng endpoint không?
-3. **Cấu hình preflight:** `OPTIONS`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` được xử lý **trước auth phù hợp**, không đòi bearer?
-4. **Giới hạn origin:** Có allowlist chính xác, không phản chiếu origin bừa bãi, không tin origin `null` hoặc wildcard ở endpoint nhạy cảm?
-5. **Đúng request/response headers:** `Authorization`, `Content-Type`, `DPoP` nếu cần; `Access-Control-Allow-Origin` trên cả thành công và lỗi; `Vary: Origin` đúng?
-6. **Credential policy rõ:** Có dùng `credentials: include` không? Nếu có, ACAC đúng, cookie `Secure`/`HttpOnly`/`SameSite` phù hợp và có chống CSRF?
-7. **Không nhầm CORS với authentication:** Resource Server vẫn kiểm `iss`, chữ ký/introspection, `aud`, `exp`, token type/profile, scope, tenant và owner?
-8. **Không nhầm CORS với XSS/CSRF:** Có output encoding, CSP lớp bổ trợ, Origin/CSRF-token policy và state-changing methods an toàn?
-9. **Chọn OAuth flow đúng:** SPA public client dùng Authorization Code + PKCE theo AS; token endpoint CORS nếu browser thực sự cần; không đặt client secret vào SPA?
-10. **Bảo vệ token trên đường đi:** HTTPS/TLS, trust boundary gateway–backend, không token trong URL/log/analytics/redirect không tin cậy?
-11. **Chăm sóc token vòng đời:** Access token TTL/scope/audience tối thiểu, refresh token bảo vệ/rotation/sender-constraining theo profile; revocation được RS thực thi khi cần?
-12. **Giao thức đặc biệt được xem xét:** DPoP/mTLS proxy, WebSocket, SSE có cơ chế xác thực riêng, không dựa vào OPTIONS preflight?
-13. **Vận hành và cache đúng:** CORS headers không bị gateway/CDN làm sai, `Vary` và `Cache-Control` phù hợp, log không chứa bí mật?
-14. **Kiểm thử âm tính:** Disallowed origin, thiếu ACAH Authorization, preflight 401, response 401 thiếu ACAO, sai audience/scope, cookie CSRF, XSS và token dùng từ công cụ ngoài browser?
+1. **Identify real origins:** What scheme/host/port do SPA, BFF, API, and AS use? Which pairs are cross-origin yet same-site?
+2. **Choose a credential model:** JS-attached Bearer, browser-attached cookie, or server-side BFF tokens? Are multiple mechanisms being mixed on one endpoint?
+3. **Configure preflight:** Are `OPTIONS`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers` handled **before authentication** without demanding bearer tokens?
+4. **Restrict origins:** Is there an exact allowlist without blind origin reflection, `null` trust, or wildcards on sensitive endpoints?
+5. **Exact request/response headers:** `Authorization`, `Content-Type`, `DPoP` if needed; `Access-Control-Allow-Origin` on both successes and errors; proper `Vary: Origin`?
+6. **Clear credential policy:** Is `credentials: "include"` used? If so, are ACAC, `Secure`/`HttpOnly`/`SameSite` cookies, and CSRF protections aligned?
+7. **Never confuse CORS with authentication:** Does the Resource Server still validate `iss`, signature/introspection, `aud`, `exp`, token type/profile, scope, tenant, and owner?
+8. **Never confuse CORS with XSS/CSRF:** Are output encoding, CSP defense-in-depth, Origin/CSRF-token policies, and safe state-changing methods enforced?
+9. **Choose the right OAuth flow:** Does the public SPA use Authorization Code + PKCE per AS, with token-endpoint CORS if required and zero client secrets in the SPA?
+10. **Protect tokens in transit:** HTTPS/TLS, gateway–backend trust boundaries, no tokens in URLs, logs, analytics, or untrusted redirects?
+11. **Manage token lifecycle:** Minimal access-token TTL/scope/audience, protected/rotated/sender-constrained refresh tokens per profile, and RS revocation enforcement where needed?
+12. **Account for special protocols:** Do DPoP/mTLS proxies, WebSockets, and SSE have dedicated auth designs rather than relying on OPTIONS preflight?
+13. **Correct operations and caching:** Are CORS headers intact across gateways/CDNs, `Vary` and `Cache-Control` accurate, and logs secret-free?
+14. **Negative testing:** Disallowed origins, missing `Authorization` in ACAH, 401 preflights, 401 responses missing ACAO, wrong audience/scope, cookie CSRF, XSS, and non-browser tool access?
 
-**Ghi nhớ:** **CORS trả lời câu hỏi “JavaScript từ origin nào được đọc response này trong browser?”**; **OAuth token validation trả lời “token có hợp lệ, dành cho API này và có phạm vi quyền nào?”**; **authorization trả lời “chủ thể/client được làm gì trên đối tượng cụ thể?”**; còn **TLS và cơ chế bảo vệ token** giảm rủi ro bị đánh cắp trên đường đi hoặc trong quá trình sử dụng. Để vận chuyển token an toàn, phải thiết kế **đúng cả bốn lớp**, không bật wildcard CORS hoặc tắt authentication chỉ để hết lỗi frontend.
+**Key takeaway:** **CORS answers "JavaScript from which origin may read this response in a browser?"**; **OAuth token validation answers "is this token valid, meant for this API, and what scopes does it grant?"**; **authorization answers "what may this principal/client do on this specific object?"**; while **TLS and token protections** reduce theft in transit or at rest. Safe token transport requires getting **all four layers right**, never slapping on wildcard CORS or turning off authentication to silence frontend errors.
 
-### Chuẩn và tài liệu tham khảo
+### Standards and references
 
-- **WHATWG Fetch Standard — CORS protocol:** Origin, preflight, credentials mode, response checks và các header CORS.
-- **RFC 6454 — The Web Origin Concept:** khái niệm origin và quy tắc same-origin.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** gửi access token bằng `Authorization` header và mối đe dọa bearer transport.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, access/refresh token và grant.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** bảo vệ authorization code exchange của public client.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** các kiểm soát bảo mật OAuth và token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** token profile, issuer, audience, scope và token type.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** trạng thái opaque/reference token.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained token và DPoP proof.
+- **WHATWG Fetch Standard — CORS protocol:** Origins, preflight, credentials mode, response checks, and CORS headers.
+- **RFC 6454 — The Web Origin Concept:** origin definition and same-origin rules.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sending access tokens via `Authorization` headers and bearer transport threats.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoints, access/refresh tokens, and grants.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** protecting public client authorization code exchanges.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** OAuth and token security controls.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** token profile, issuer, audience, scope, and token typing.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** opaque/reference token state.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained tokens and DPoP proofs.
 - **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client-certificate binding.
-- **OWASP Cross-Origin Resource Sharing (CORS) / Cross-Site Request Forgery / HTML5 Security Cheat Sheets:** cách cấu hình origin, cookie, CSRF và bảo vệ token trong ứng dụng web.
+- **OWASP Cross-Origin Resource Sharing (CORS) / Cross-Site Request Forgery / HTML5 Security Cheat Sheets:** configuring origins, cookies, CSRF, and web token protections.

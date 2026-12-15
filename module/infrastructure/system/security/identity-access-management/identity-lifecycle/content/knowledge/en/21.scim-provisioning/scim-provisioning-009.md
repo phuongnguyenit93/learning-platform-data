@@ -1,66 +1,66 @@
-# SCIM error: chẩn đoán lỗi provisioning và bảo đảm quyền truy cập được cập nhật đúng
+# SCIM Error: Diagnosing Provisioning Failures and Ensuring Accurate Access Updates
 
-Một nhân viên mới đã đăng nhập thành công tại Identity Provider (**IdP**) nhưng không có tài khoản trong ứng dụng SaaS. Một nhân viên chuyển bộ phận vẫn giữ nhóm quyền cũ dù hệ thống IAM đã gửi lệnh cập nhật. Nghiêm trọng hơn, nhân viên đã nghỉ việc vẫn dùng được tài khoản ứng dụng vì tác vụ vô hiệu hóa qua **SCIM** bị lỗi. Cả ba tình huống đều có thể được ghi nhận là **SCIM error**, nhưng nguyên nhân, mức độ rủi ro và cách khắc phục khác nhau.
+A new employee successfully signs into the Identity Provider (**IdP**) yet lacks an account in a SaaS application. An employee who transferred departments still retains old permission groups even though IAM dispatched an update command. Even worse, a departed employee can still use an application account because the **SCIM** deactivation task failed. All three incidents may be logged as a **SCIM error**, yet their root causes, risk levels, and fixes differ.
 
-**SCIM (System for Cross-domain Identity Management)** là tập tiêu chuẩn giúp các hệ thống trao đổi dữ liệu cấp phát danh tính, chủ yếu là tài nguyên **User** và **Group**, qua HTTP/JSON. Khi có lỗi, điều quan trọng không chỉ là đọc mã HTTP: đội IAM cần biết **sự kiện JML nào kích hoạt thay đổi, bản ghi/tài khoản nào bị ảnh hưởng, nhà cung cấp đã áp dụng được đến đâu và quyền thực tế còn tồn dư hay không**.
+**SCIM (System for Cross-domain Identity Management)** is a set of standards helping systems exchange identity provisioning data—primarily **User** and **Group** resources—over HTTP/JSON. When errors arise, reading the HTTP code alone is not enough: the IAM team needs to know **which JML event triggered the change, which record/account is affected, how far the provider applied it, and whether residual access remains**.
 
-Bài học thuộc chương **SCIM provisioning** trong mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, nghiên cứu quản lý vòng đời danh tính theo mô hình **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp quyền, rà soát và thu hồi khi thay đổi vai trò. Nội dung liên kết **HRIS, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và kiểm soát truy cập tồn dư.
+This lesson belongs to the **SCIM provisioning** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, studying identity lifecycle management under **Joiner–Mover–Leaver (JML)**: verification, account creation, entitlement assignment, review, and revocation on role changes. It links **HRIS, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and residual access control.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt lỗi **giao thức SCIM**, lỗi **schema/mapping**, lỗi **xác thực connector**, lỗi **nghiệp vụ JML** và trạng thái **quyền ở ứng dụng đích**.
-- Đọc phản hồi lỗi dạng SCIM theo **RFC 7643/7644**, hiểu mã HTTP, `scimType`, `detail` và những giới hạn do từng nhà cung cấp triển khai.
-- Chẩn đoán lỗi tạo User, trùng định danh, PATCH thuộc tính, quan hệ manager, Group membership và vô hiệu hóa Leaver.
-- Thiết kế retry, idempotency, đồng bộ theo phiên bản, đối soát và xử lý thất bại từng phần mà không vô tình mở lại quyền cũ.
-- Xây dựng runbook an toàn, bằng chứng kiểm toán và chỉ số theo dõi sự cố provisioning.
+- Distinguish **SCIM protocol errors**, **schema/mapping errors**, **connector auth errors**, **JML business errors**, and **target application permission states**.
+- Read SCIM error responses under **RFC 7643/7644**, understanding HTTP codes, `scimType`, `detail`, and provider implementation limits.
+- Diagnose errors in User creation, identifier collisions, attribute PATCHes, manager links, Group memberships, and Leaver deactivation.
+- Design retries, idempotency, version-based sync, reconciliation, and partial-failure handling without accidentally reopening old permissions.
+- Build safe runbooks, audit evidence, and operational monitoring metrics for provisioning incidents.
 
-## 1. SCIM provisioning nằm ở đâu trong IAM?
+## 1. Where Does SCIM Provisioning Sit in IAM?
 
-SCIM thường được sử dụng khi **một hệ thống điều phối danh tính muốn tạo, cập nhật, tra cứu hoặc vô hiệu hóa tài khoản ở hệ thống khác**.
+SCIM is typically used when **an identity orchestration system wants to create, update, look up, or disable accounts in another system**.
 
-- **SCIM client**: thành phần gửi yêu cầu provisioning, thường thuộc IdP, IGA hoặc connector.
-- **SCIM service provider**: ứng dụng đích tiếp nhận và quản lý các tài nguyên SCIM.
-- **User resource**: đại diện cho tài khoản/người dùng trong phạm vi provider.
-- **Group resource**: tập thành viên/nhóm mà provider hỗ trợ.
-- **Schema và capability**: mô tả thuộc tính, hành vi truy vấn, PATCH, filter và các khả năng tích hợp được hỗ trợ.
+- **SCIM client**: component sending provisioning requests, usually part of an IdP, IGA, or connector.
+- **SCIM service provider**: target application receiving and managing SCIM resources.
+- **User resource**: represents an account/user within the provider's scope.
+- **Group resource**: member set/group supported by the provider.
+- **Schemas and capabilities**: describe attributes, query behavior, PATCH, filtering, and supported integration features.
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / hợp đồng<br/>Joiner, Mover, Leaver"] --> IGA["IAM / IGA<br/>Identity mapping + policy"]
+    HR["HRIS / contracts<br/>Joiner, Mover, Leaver"] --> IGA["IAM / IGA<br/>Identity mapping + policy"]
     IGA --> CLIENT["SCIM client / connector"]
     CLIENT -->|"HTTP + JSON"| PROVIDER["SCIM service provider<br/>Users / Groups"]
     IGA --> IDP["IdP<br/>Authentication + SSO"]
-    IDP -->|"OIDC / SAML"| APP["Ứng dụng"]
+    IDP -->|"OIDC / SAML"| APP["Application"]
     PROVIDER --> APP
     CLIENT --> AUD["Audit / retry / reconciliation"]
     PROVIDER --> AUD
-    APP -->|"Xác minh quyền thực tế"| AUD
+    APP -->|"Verify effective access"| AUD
     AUD --> IGA
 ~~~
 
-Sơ đồ là mô hình khái niệm; có nền tảng dùng chính IdP làm SCIM client và có nền tảng không tách riêng service provider khỏi ứng dụng. **SCIM là cơ chế provisioning, không phải giao thức xác thực tương tác như OIDC/SAML.**
+This diagram is a conceptual model; some platforms embed the SCIM client inside the IdP, and some do not separate the service provider from the application. **SCIM is a provisioning mechanism, not an interactive authentication protocol like OIDC/SAML.**
 
-### 1.1. Phân biệt các lớp thành công
+### 1.1. Separating Layers of Success
 
-| Lớp | Kết quả có thể quan sát | Điều chưa chứng minh |
+| Layer | Observable Result | What Is Not Proven |
 | --- | --- | --- |
-| **HRIS/IAM** | Hồ sơ Employee/Contractor có trạng thái mới và IAM đã tính entitlement mong đợi. | Ứng dụng đã nhận thay đổi. |
-| **SCIM connector** | Một request đã được tạo hoặc gửi thành công. | Provider đã xử lý đúng tài nguyên. |
-| **SCIM API** | HTTP response cho biết provider chấp nhận hoặc từ chối một thao tác. | Mọi bước phụ thuộc như cập nhật Group đã hoàn tất. |
-| **Tài khoản ứng dụng** | Đọc lại cho thấy User/Group có giá trị mong đợi. | Mọi phiên hoặc token cũ đã mất hiệu lực. |
-| **Authorization tại API** | Tài nguyên đích thực thi đúng RBAC/ABAC, quyền không còn hợp lệ bị từ chối. | Không có đường truy cập khác ngoài phạm vi kiểm tra. |
+| **HRIS/IAM** | Employee/Contractor record has new status and IAM computed expected entitlements. | The application received the change. |
+| **SCIM connector** | A request was constructed or sent successfully. | The provider processed the right resource. |
+| **SCIM API** | HTTP response shows provider accepted or rejected one operation. | Dependent steps like Group updates completed. |
+| **Application account** | Readback shows User/Group holds expected values. | Old sessions or tokens have expired. |
+| **API authorization** | Target resources enforce RBAC/ABAC; obsolete rights are denied. | No other access paths exist outside the checked scope. |
 
-**SCIM request thành công là một phần của bằng chứng**, không phải kết luận cuối cùng rằng toàn bộ vòng đời danh tính đã hoàn tất.
+**A successful SCIM request is part of the evidence**, not the final conclusion that the entire identity lifecycle step is complete.
 
-## 2. Định dạng SCIM error theo chuẩn
+## 2. Standard SCIM Error Format
 
-Theo mô hình lỗi của **SCIM 2.0 (RFC 7644)**, service provider có thể trả về HTTP status lỗi cùng JSON có schema:
+Under the **SCIM 2.0 (RFC 7644)** error model, a service provider can return an HTTP error status with JSON matching the schema:
 
 ~~~text
 urn:ietf:params:scim:api:messages:2.0:Error
 ~~~
 
-Ví dụ khi tạo user nhưng giá trị định danh bị trùng:
+Example when creating a user collides on a unique identifier:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -76,71 +76,71 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **`schemas`** | Chỉ rõ đây là tài nguyên thông điệp lỗi SCIM. |
-| **`status`** | Mã HTTP dưới dạng chuỗi trong SCIM Error resource, ví dụ `"409"`. |
-| **`scimType`** | Loại lỗi SCIM chi tiết hơn, nếu provider cung cấp; ở đây là vi phạm tính duy nhất. |
-| **`detail`** | Mô tả lỗi để hỗ trợ xử lý; giá trị mang tính giải thích, không phải giao diện máy bắt buộc. |
+| **`schemas`** | Indicates this is a SCIM Error message resource. |
+| **`status`** | HTTP status code as a string inside the SCIM Error resource, e.g., `"409"`. |
+| **`scimType`** | More granular SCIM error type if supplied by the provider; here a uniqueness violation. |
+| **`detail`** | Human-readable explanation for troubleshooting; explanatory rather than a strict machine interface. |
 
-**Không phải mọi nhà cung cấp đều trả đủ `scimType` hoặc cùng một thông báo `detail`.** Có ứng dụng trả JSON theo định dạng riêng, cổng API trả HTML/plain text, hoặc lỗi mạng khiến không nhận được HTTP response. Bộ điều phối phải phân biệt **mã HTTP thực tế, kiểu phản hồi, body hợp lệ và trường hợp không có phản hồi**.
+**Not all providers return `scimType` or identical `detail` messages.** Some apps return custom JSON, API gateways return HTML/plain text, or network failures yield no HTTP response at all. Orchestrators must separate **actual HTTP code, response type, valid body, and missing response**.
 
-Không dựa vào so khớp nguyên văn `detail` để quyết định xóa hay tạo tài khoản. Thông báo có thể thay đổi theo bản phát hành và không nên chứa dữ liệu cá nhân hoặc credential.
+Never match verbatim on `detail` text to decide whether to delete or create accounts. Messages can change across releases and must not contain PII or credentials.
 
-## 3. Bảng tra cứu nhanh mã HTTP khi SCIM lỗi
+## 3. Quick-Reference HTTP Status Codes for SCIM Errors
 
-| HTTP status | Ý nghĩa điển hình | Cách điều tra đầu tiên |
+| HTTP Status | Typical Meaning | First Investigation Step |
 | --- | --- | --- |
-| **400 Bad Request** | Request JSON, schema, attribute, filter hoặc PATCH không hợp lệ. | Kiểm Content-Type, cấu trúc payload, đường dẫn thuộc tính, `scimType`. |
-| **401 Unauthorized** | Connector không được xác thực hoặc credential không còn được chấp nhận. | Kiểm bearer token/credential tại nguồn quản lý bí mật và cơ chế xác thực API. |
-| **403 Forbidden** | Connector được nhận biết nhưng thiếu quyền hoặc bị policy chặn. | Kiểm scope, vai trò, tenant và quyền trên đối tượng đích. |
-| **404 Not Found** | Endpoint hoặc resource ID không tồn tại/không nhìn thấy theo provider. | Phân biệt sai base URL với user/group đã xóa hoặc mapping ID cũ. |
-| **409 Conflict** | Xung đột, thường do thuộc tính unique đã tồn tại. | Tìm theo khóa định danh đáng tin cậy, tránh tạo duplicate hoặc ghi đè nhầm người. |
-| **412 Precondition Failed** | Điều kiện cập nhật như `If-Match` không còn đúng. | Đọc lại phiên bản/ETag hiện hành và tính lại thay đổi. |
-| **413 Content Too Large** | Payload vượt giới hạn provider/gateway. | Đánh giá số lượng thuộc tính/thành viên và giới hạn yêu cầu. |
-| **429 Too Many Requests** | Bị rate limit. | Tôn trọng `Retry-After` nếu có, backoff có jitter và điều phối hàng đợi. |
-| **500/502/503/504** | Lỗi server, proxy hoặc timeout từ nhà cung cấp. | Kiểm trạng thái hệ thống và **đọc lại đích trước khi retry** vì request cũ có thể đã được áp dụng. |
+| **400 Bad Request** | Invalid JSON request, schema, attribute, filter, or PATCH. | Check Content-Type, payload structure, attribute paths, `scimType`. |
+| **401 Unauthorized** | Connector unauthenticated or credential rejected. | Inspect bearer token/credential in secret store and API auth mechanism. |
+| **403 Forbidden** | Connector authenticated yet lacks permission or blocked by policy. | Check scopes, roles, tenant, and permissions on target object. |
+| **404 Not Found** | Endpoint or resource ID absent/invisible per provider. | Distinguish wrong base URL from deleted user/group or stale ID mapping. |
+| **409 Conflict** | Conflict, typically existing unique attribute. | Search via trusted identity keys; avoid creating duplicates or overwriting wrong person. |
+| **412 Precondition Failed** | Update condition such as `If-Match` no longer matches. | Re-read current version/ETag and recompute change. |
+| **413 Content Too Large** | Payload exceeds provider/gateway limit. | Inspect attribute/member count and request limits. |
+| **429 Too Many Requests** | Rate limited. | Honor `Retry-After` if present; back off with jitter and pace queues. |
+| **500/502/503/504** | Server, proxy, or timeout error from provider. | Check system health and **read back target before retrying** since prior request may have succeeded. |
 
-Không phải mọi mã trên đều được trả bởi tất cả triển khai SCIM. Một provider có thể trả **400 hoặc 409** cho dạng xung đột khác nhau, hoặc **404** khi cố tình che sự tồn tại của tài nguyên. Cần dùng **hợp đồng API và khả năng SCIM của provider** để diễn giải cụ thể.
+Not every code above is emitted by all SCIM implementations. A provider might return **400 or 409** for different conflict types, or **404** to deliberately hide resource existence. Consult the **provider's API contract and SCIM capabilities** for exact interpretation.
 
-### 3.1. Những giá trị `scimType` cần nhận diện
+### 3.1. `scimType` Values to Recognize
 
-| `scimType` | Tình huống khái niệm | Lớp cần kiểm |
+| `scimType` | Conceptual Situation | Layer to Check |
 | --- | --- | --- |
-| **`invalidSyntax`** | Cấu trúc request không phù hợp. | JSON, filter/operation syntax và encoding. |
-| **`invalidFilter`** | Biểu thức lọc SCIM không hợp lệ hoặc không được chấp nhận. | Cú pháp filter, phép toán, thuộc tính hỗ trợ tìm kiếm. |
-| **`invalidPath`** | Đường dẫn thuộc tính của PATCH/filter không hợp lệ. | Schema, extension URI, đường dẫn thuộc tính. |
-| **`invalidValue`** | Giá trị thuộc tính không đáp ứng quy tắc. | Kiểu dữ liệu, giá trị enum, cấu trúc phức hợp. |
-| **`mutability`** | Cố sửa trường chỉ đọc hoặc bất biến. | Quy tắc `readOnly`, `immutable`, `writeOnly`. |
-| **`uniqueness`** | Giá trị thuộc tính unique đã tồn tại. | ID mapping, tìm trùng và liên kết user. |
-| **`noTarget`** | Một thao tác không tìm được thuộc tính/đối tượng đích cần xử lý trong ngữ cảnh PATCH. | Path filter và trạng thái resource hiện hành. |
-| **`tooMany`** | Yêu cầu trả/nhắm tới quá nhiều giá trị cho ngữ cảnh hỗ trợ. | Filter, giới hạn cardinality và yêu cầu. |
-| **`invalidVers`** | Vấn đề về phiên bản tài nguyên hoặc tham chiếu phiên bản theo định nghĩa SCIM. | ETag/meta.version và điều kiện cập nhật nếu provider sử dụng. |
-| **`sensitive`** | Nội dung yêu cầu hoặc điều kiện liên quan dữ liệu nhạy cảm theo loại lỗi SCIM. | Quy tắc bảo vệ thuộc tính và cách provider diễn giải. |
+| **`invalidSyntax`** | Malformed request structure. | JSON, filter/operation syntax, and encoding. |
+| **`invalidFilter`** | Invalid or unsupported SCIM filter expression. | Filter syntax, operators, searchable attributes. |
+| **`invalidPath`** | Invalid PATCH/filter attribute path. | Schema, extension URI, attribute paths. |
+| **`invalidValue`** | Attribute value violates rules. | Data type, enum values, complex structures. |
+| **`mutability`** | Attempted edit of read-only or immutable field. | `readOnly`, `immutable`, `writeOnly` rules. |
+| **`uniqueness`** | Unique attribute value already exists. | ID mapping, duplicate lookup, user correlation. |
+| **`noTarget`** | Operation failed to match target attribute/object in PATCH context. | Filter path and current resource state. |
+| **`tooMany`** | Query returns/targets too many values for supported context. | Filter, cardinality limits, and request bounds. |
+| **`invalidVers`** | Resource version or version reference issue per SCIM definition. | ETag/meta.version and conditional update rules if used by provider. |
+| **`sensitive`** | Request content or condition touches sensitive data per SCIM error type. | Attribute protection rules and provider semantics. |
 
-Danh sách hỗ trợ đọc mã lỗi, **không phải cam kết một mã luôn đi với một HTTP status duy nhất**. Với lỗi phiên bản, thường cần xem rõ việc provider hỗ trợ cập nhật điều kiện bằng ETag và mã HTTP thực nhận.
+This list aids error reading; **it does not guarantee one code maps strictly to one HTTP status**. For version errors, verify how the provider handles ETag conditional updates and the actual HTTP code received.
 
-## 4. Điểm phân tách quan trọng: request, mapping hay quyền thực tế?
+## 4. Crucial Separation: Request, Mapping, or Effective Permissions?
 
-Khi xuất hiện lỗi, cần xác định **hệ thống nào sở hữu vấn đề** thay vì quy lỗi ngay cho SCIM:
+When an error occurs, pinpoint **which system owns the issue** instead of blaming SCIM immediately:
 
-1. **Nguồn HRIS sai/thiếu:** không có Employee ID, ngày hiệu lực sai hoặc manager chưa được xác minh.
-2. **IAM mapping sai:** ghép user theo email có thể thay đổi, không có bảng `subjectId → scimUserId`.
-3. **Connector tạo request sai:** filter không đúng cú pháp, dùng `PUT` thay `PATCH` hoặc thiếu header.
-4. **Connector thiếu quyền:** credential hết hạn, scope không đủ để sửa nhóm hoặc tắt User.
-5. **Provider từ chối:** validation schema, uniqueness, endpoint không hỗ trợ hoặc resource không tồn tại.
-6. **Đích áp dụng một phần:** tạo User xong nhưng không thêm được Group, sửa User xong nhưng phiên cũ còn.
-7. **Ứng dụng áp dụng quyền khác:** local role, RBAC/ABAC, token cache hoặc override thủ công không còn khớp SCIM.
+1. **Wrong/missing HRIS source:** missing Employee ID, wrong effective date, or unverified manager.
+2. **Wrong IAM mapping:** matching users by mutable email, lacking a `subjectId → scimUserId` table.
+3. **Malformed connector request:** invalid filter syntax, using `PUT` instead of `PATCH`, or missing headers.
+4. **Connector lacks permissions:** expired credentials, scopes insufficient to edit groups or disable Users.
+5. **Provider rejection:** schema validation, uniqueness, unsupported endpoint, or missing resource.
+6. **Partial target application:** User created yet Group failed; User updated yet old sessions remain.
+7. **App enforces different permissions:** local roles, RBAC/ABAC, token caches, or manual overrides diverge from SCIM.
 
-Đầu ra điều tra lý tưởng là một phát biểu có thể kiểm chứng, chẳng hạn: **“HRIS đã phát Leaver có hiệu lực; IAM gửi PATCH active=false tới đúng User ID; provider trả 429, chưa xác minh vô hiệu; ticket có owner và biện pháp hạn chế truy cập tạm thời.”**
+An ideal investigation output is a verifiable statement, e.g.: **“HRIS emitted an effective Leaver; IAM sent PATCH active=false to the exact User ID; provider returned 429, deactivation unverified; ticket has an owner and temporary access restriction.”**
 
-## 5. Lỗi tạo User: trùng, sai định danh và thiếu thuộc tính
+## 5. User Creation Errors: Collisions, Wrong Identifiers, and Missing Attributes
 
-### 5.1. `409 uniqueness` không có nghĩa nên xóa user hiện tại
+### 5.1. `409 uniqueness` Does Not Mean Delete the Existing User
 
-Ví dụ Joiner mới:
+Example new Joiner:
 
 ~~~http
 POST /scim/v2/Users
@@ -160,55 +160,55 @@ Authorization: Bearer [REDACTED]
 }
 ~~~
 
-Payload trên là ví dụ **không dùng credential thật**. Nếu provider trả 409, có nhiều khả năng:
+The payload above is illustrative **without real credentials**. If the provider returns 409, likely reasons include:
 
-- Người dùng đã được tạo từ một sự kiện trước hoặc thao tác thủ công.
-- `userName`/email xung đột theo chính sách unique của provider.
-- Connector dùng lại định danh được tái cấp cho một người khác.
-- Request tạo trước đó đã thành công nhưng response bị mất, sau đó được retry.
-- Dữ liệu tồn tại ở tenant/vùng khác hoặc tài khoản đã được đánh dấu xóa nhưng vẫn ràng buộc uniqueness.
+- The user was already created by an earlier event or manual admin action.
+- `userName`/email collides under the provider's uniqueness policy.
+- Connector reused an identifier reassigned from another person.
+- A prior create request succeeded while its response was lost, and this is a retry.
+- Data exists in another tenant/region, or a soft-deleted account still enforces uniqueness.
 
-**Cách khắc phục an toàn**:
+**Safe remediation**:
 
-1. Tra cứu tài nguyên có thể trùng theo những thuộc tính được phép, kiểm `externalId`, `id`, thuộc tính nguồn và bảng correlation.
-2. Đối chiếu **Person/Engagement ID** với nguồn có thẩm quyền; không tự gộp chỉ vì cùng email.
-3. Nếu đúng là **cùng một tài khoản đã tạo**, liên kết tới `scimUserId` hiện có, rồi thực hiện UPDATE theo trạng thái mong đợi.
-4. Nếu là **người khác**, dừng tác vụ và xử lý xung đột/tái cấp tên đăng nhập qua quy trình phê duyệt.
-5. Ghi chứng cứ quyết định linking; không xóa tài khoản chỉ để cho POST tiếp theo hết lỗi.
+1. Search potential duplicate resources via permitted attributes; inspect `externalId`, `id`, source attributes, and correlation tables.
+2. Cross-check **Person/Engagement ID** with the authoritative source; never auto-merge on email alone.
+3. If it truly is **the same pre-created account**, link to the existing `scimUserId`, then run UPDATE to reach desired state.
+4. If it belongs to **someone else**, halt the task and resolve the username collision/reassignment through an approval workflow.
+5. Record evidence for the linking decision; never delete an account merely to make the next POST succeed.
 
-### 5.2. Phân biệt `id`, `externalId` và `userName`
+### 5.2. Distinguishing `id`, `externalId`, and `userName`
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 | --- | --- |
-| **`id`** | ID tài nguyên do SCIM service provider cấp; dùng cho đường dẫn tài nguyên, ví dụ `/Users/{id}`. |
-| **`externalId`** | Giá trị do SCIM client quản lý nhằm hỗ trợ liên kết dữ liệu giữa các miền. |
-| **`userName`** | Tên dùng để nhận diện người dùng trong provider theo schema; có ràng buộc uniqueness trong phạm vi provider. |
-| **`subjectId` nội bộ** | ID canonical của IAM, không phải thuộc tính SCIM bắt buộc. |
+| **`id`** | Resource ID assigned by the SCIM service provider; used in resource paths like `/Users/{id}`. |
+| **`externalId`** | Value managed by the SCIM client to aid cross-domain data correlation. |
+| **`userName`** | Name used to identify the user in the provider per schema; carries uniqueness constraints within provider scope. |
+| Internal **`subjectId`** | Canonical IAM ID, not a mandatory SCIM attribute. |
 
-Đối với RFC 7643, `id` là thuộc tính tài nguyên do service provider cấp; `externalId` hỗ trợ correlation từ client. **Không giả định chuỗi `externalId` sẽ được provider dùng làm khóa chính hoặc tìm kiếm** nếu chưa xác minh hợp đồng tích hợp.
+Under RFC 7643, `id` is a service-provider-assigned resource attribute; `externalId` supports client correlation. **Never assume `externalId` is used by the provider as primary key or search key** without verifying the integration contract.
 
-### 5.3. Sai schema và thiếu trường
+### 5.3. Schema Errors and Missing Fields
 
-Một request có thể bị từ chối vì `userName` vắng mặt hoặc không hợp lệ, sai kiểu dữ liệu, giá trị bắt buộc theo schema mở rộng, hay không đáp ứng quy tắc riêng của ứng dụng. Cần kiểm:
+A request can be rejected due to missing or invalid `userName`, wrong data types, required extension fields, or app-specific rules. Check:
 
-- `/Schemas` để xem thuộc tính và extension mà provider công bố, nếu endpoint hỗ trợ/cho phép.
-- `/ResourceTypes` để hiểu schema gắn với tài nguyên User/Group.
-- `/ServiceProviderConfig` để biết các khả năng như PATCH, filtering, bulk và ETag theo công bố của provider.
-- Hợp đồng riêng của nhà cung cấp: trường bắt buộc thêm, giới hạn username và hành vi cập nhật.
+- `/Schemas` to view attributes and extensions advertised by the provider, if supported/accessible.
+- `/ResourceTypes` to understand schemas bound to User/Group resources.
+- `/ServiceProviderConfig` to learn PATCH, filtering, bulk, and ETag support as advertised.
+- Vendor-specific contract: extra required fields, username limits, and update behaviors.
 
-Các endpoint discovery là **khả năng theo chuẩn**, nhưng provider thực tế có thể hạn chế hoặc không triển khai đầy đủ. Không tự suy kết luận chỉ từ việc endpoint chưa truy vấn được.
+Discovery endpoints are **standard capabilities**, yet real providers may restrict or partially omit them. Never jump to conclusions solely because an endpoint cannot be queried.
 
-## 6. Lỗi PATCH/PUT: đường dẫn, kiểu dữ liệu và thuộc tính không được sửa
+## 6. PATCH/PUT Errors: Paths, Types, and Uneditable Attributes
 
-### 6.1. PATCH dùng để thay đổi có chọn lọc
+### 6.1. PATCH for Selective Updates
 
-SCIM PATCH theo RFC 7644 có schema:
+SCIM PATCH under RFC 7644 uses the schema:
 
 ~~~text
 urn:ietf:params:scim:api:messages:2.0:PatchOp
 ~~~
 
-Ví dụ vô hiệu hóa một tài khoản User trong quy trình Leaver:
+Example disabling a User account in a Leaver workflow:
 
 ~~~http
 PATCH /scim/v2/Users/scim-user-8802
@@ -229,32 +229,32 @@ Authorization: Bearer [REDACTED]
 }
 ~~~
 
-Đây là request minh họa, **chỉ thực hiện trong hệ thống được ủy quyền**. `active` là thuộc tính SCIM User mô tả trạng thái tài khoản; **provider quyết định chính xác nó tác động thế nào tới đăng nhập, session và dữ liệu**.
+This is an illustrative request, **execute only in authorized systems**. `active` is the SCIM User attribute describing account status; **the provider decides exactly how it affects logins, sessions, and data**.
 
-Những lỗi thường gặp:
+Common errors:
 
-| Lỗi | Tình huống | Điều tra |
+| Error | Scenario | Investigation |
 | --- | --- | --- |
-| **`invalidPath`** | `path` sai tên thuộc tính hoặc extension URI. | Xem schema và quy tắc SCIM PATCH path. |
-| **`invalidValue`** | Gửi `"false"` dạng chuỗi cho thuộc tính boolean hoặc giá trị không hợp lệ. | Kiểm JSON type và validation của provider. |
-| **`mutability`** | Cố PATCH `id`, `meta` hoặc thuộc tính read-only. | Xem `mutability`, ngừng ghi vào trường không được sửa. |
-| **`noTarget`** | Phép PATCH có filter/path cần đối tượng khớp nhưng không có. | Đọc lại tài nguyên và tính lại phép cập nhật. |
-| **404** | User ID không còn tại đích hoặc URL sai. | Kiểm mapping và tenant trước khi tạo lại. |
-| **412** | Dữ liệu đã đổi giữa lúc đọc và ghi. | Đọc ETag/version và tính lại delta. |
+| **`invalidPath`** | `path` has wrong attribute name or extension URI. | Inspect schema and SCIM PATCH path rules. |
+| **`invalidValue`** | Sending string `"false"` for boolean attribute or invalid value. | Check JSON types and provider validation. |
+| **`mutability`** | Trying to PATCH `id`, `meta`, or read-only attribute. | Inspect `mutability`; stop writing uneditable fields. |
+| **`noTarget`** | Filtered PATCH path expects matching target yet none exists. | Re-read resource and recompute update operation. |
+| **404** | User ID no longer at target or wrong URL. | Check mapping and tenant before recreating. |
+| **412** | Data changed between read and write. | Read ETag/version and recompute delta. |
 
-**Không nên khắc phục `invalidPath` bằng cách gửi lại cùng request nhiều lần**. Những lỗi xác định do request sai thường cần sửa schema/mapping, không phải retry mù quáng.
+**Never fix `invalidPath` by resending the exact same request repeatedly.** Deterministic errors from malformed requests require fixing schemas/mappings, not blind retries.
 
-### 6.2. PUT không phải PATCH
+### 6.2. PUT Is Not PATCH
 
-`PUT` dùng để **thay thế biểu diễn tài nguyên** theo quy tắc SCIM/provider, có thể tác động tới các thuộc tính client không gửi hoặc không được phép thay đổi. `PATCH` diễn đạt các thay đổi chọn lọc. Khi người dùng Mover và chỉ cần đổi phòng ban/nhóm, cần hiểu rõ thao tác mong muốn và hành vi provider để tránh vô tình làm mất các trường không định sửa.
+`PUT` **replaces the resource representation** per SCIM/provider rules, potentially affecting attributes omitted by the client or disallowed for edits. `PATCH` expresses selective changes. When a user moves and only needs department/group updates, understand the intended operation and provider behavior to avoid accidentally wiping fields you did not intend to touch.
 
-Đặc biệt phải xem cách xử lý **thuộc tính read-only, immutable, defaulted, multi-valued** và các extension. Không nên dùng `PUT` toàn bộ User từ một bản snapshot cũ để “sửa nhanh” lỗi PATCH.
+Pay special attention to **read-only, immutable, defaulted, multi-valued attributes**, and extensions. Never send a full-User `PUT` from a stale snapshot as a “quick fix” for a PATCH error.
 
-## 7. SCIM Group error: trùng thành viên, sai User ID và lỗi phân quyền
+## 7. SCIM Group Errors: Duplicate Members, Wrong User IDs, and Authorization Failures
 
-Thêm hoặc thu hồi thành viên Group thường tác động trực tiếp tới **RBAC** của ứng dụng. Dữ liệu `members.value` trong SCIM Group thường tham chiếu **ID tài nguyên thành viên tại chính service provider**, không phải mặc nhiên là employeeNumber, email hay ID nội bộ của IAM.
+Adding or removing Group members typically impacts application **RBAC** directly. `members.value` in a SCIM Group usually references **the member resource ID inside that service provider**, not automatically `employeeNumber`, email, or IAM's internal ID.
 
-### 7.1. Một thay đổi thành viên minh họa
+### 7.1. Illustrative Membership Change
 
 ~~~http
 PATCH /scim/v2/Groups/scim-group-finance-readers
@@ -279,30 +279,30 @@ Authorization: Bearer [REDACTED]
 }
 ~~~
 
-Ví dụ chỉ minh họa cú pháp; provider có thể có ràng buộc riêng về thành viên, loại Group và quyền connector.
+The example illustrates syntax only; providers may enforce custom constraints on members, Group types, and connector permissions.
 
-### 7.2. Các vấn đề thường gặp
+### 7.2. Common Issues
 
-| Tình huống | Rủi ro | Biện pháp |
+| Situation | Risk | Mitigation |
 | --- | --- | --- |
-| User chưa tồn tại nhưng connector thêm vào Group. | Sai tham chiếu, lỗi tạo membership. | Bảo đảm **User provisioned & verified** trước membership. |
-| Connector dùng email thay SCIM User `id`. | Membership không được chấp nhận hoặc gắn sai người. | Map `subjectId → scimUserId` theo provider. |
-| Hai worker cùng sửa Group. | Một cập nhật ghi đè cập nhật khác. | Điều phối, ETag nếu hỗ trợ, đọc lại và tính delta. |
-| Group được quản lý thủ công tại ứng dụng. | SCIM thiếu quyền ghi hoặc provider từ chối. | Xác định quyền sở hữu Group và cơ chế đồng bộ cho phép. |
-| Group membership được tính từ nested/dynamic groups. | Người dùng có quyền ngoài membership trực tiếp thấy trong SCIM. | Kiểm **effective entitlement** tại ứng dụng. |
-| Chỉ thêm nhóm mới, không xóa nhóm cũ khi Mover. | Tích lũy quyền, tăng rủi ro truy cập dữ liệu trái vai trò. | So sánh **expected vs actual membership** và xử lý cả thu hồi. |
+| User does not exist yet connector adds to Group. | Broken reference, membership error. | Ensure **User provisioned & verified** before membership. |
+| Connector passes email instead of SCIM User `id`. | Membership rejected or attached to wrong person. | Map `subjectId → scimUserId` per provider. |
+| Two workers edit Group concurrently. | One update overwrites the other. | Coordinate, use ETag if supported, read back and diff. |
+| Group managed manually inside app. | SCIM lacks write permission or provider rejects. | Clarify Group ownership and permitted sync mechanism. |
+| Membership computed from nested/dynamic groups. | User holds access outside direct SCIM membership. | Check **effective entitlements** in the application. |
+| Only adding new groups, not removing old ones on Mover. | Privilege creep, risking unauthorized data access. | Compare **expected vs actual membership** and handle revocations too. |
 
-Một lần `PATCH Group` trả thành công **không bảo đảm toàn bộ quyền trong ứng dụng đổi ngay** nếu ứng dụng dùng cache, vai trò cục bộ hoặc token phiên cũ.
+A `PATCH Group` returning success **does not guarantee all permissions in the app change immediately** if the app uses caches, local roles, or old session tokens.
 
-## 8. Manager và Enterprise User extension
+## 8. Manager and the Enterprise User Extension
 
-Một số SCIM provider hỗ trợ **Enterprise User extension**:
+Some SCIM providers support the **Enterprise User extension**:
 
 ~~~text
 urn:ietf:params:scim:schemas:extension:enterprise:2.0:User
 ~~~
 
-Ví dụ nội dung thuộc tính manager trong biểu diễn User:
+Example manager attribute inside a User representation:
 
 ~~~json
 {
@@ -322,262 +322,262 @@ Ví dụ nội dung thuộc tính manager trong biểu diễn User:
 }
 ~~~
 
-**`manager.value` là tham chiếu tới SCIM ID của manager trong provider đích**, không mặc định là ID HRIS hoặc subject ID nội bộ. Nếu manager chưa được provision vào SaaS hoặc provider không hỗ trợ extension, một request có thể lỗi dù hồ sơ HRIS đúng.
+**`manager.value` references the manager's SCIM ID in the target provider**, not automatically an HRIS ID or internal subject ID. If the manager has not been provisioned into the SaaS app yet or the provider lacks extension support, the request can fail even when the HRIS record is valid.
 
-Giải pháp:
+Solutions:
 
-1. Xác minh manager là người hợp lệ tại **thời điểm có hiệu lực**.
-2. Resolve đúng ID manager trong SCIM provider, không dùng displayName/email làm khóa.
-3. Kiểm schema/extension được hỗ trợ và thứ tự cấp phát User nếu có phụ thuộc.
-4. Nếu không thể cập nhật, tạo ngoại lệ có owner và xem các workflow phê duyệt đang phụ thuộc manager.
-5. Xác minh tuyến phê duyệt/quyền xem dữ liệu cấp dưới sau cập nhật, không chỉ trường manager.
+1. Verify the manager is valid at the **effective time**.
+2. Resolve the exact manager ID inside the SCIM provider; never key on displayName/email.
+3. Check supported schemas/extensions and User provisioning order when dependencies exist.
+4. If updating fails, open an owned exception and inspect approval workflows depending on manager.
+5. Verify approval chains / subordinate data access after the update, not just the manager field.
 
-## 9. Lỗi xác thực và kết nối SCIM client
+## 9. SCIM Client Authentication and Connection Errors
 
-SCIM client thường dùng một cơ chế xác thực API (ví dụ OAuth bearer token hoặc credential do provider quản lý). Đây **không phải phiên SSO tương tác của người dùng cuối**.
+SCIM clients normally use an API authentication mechanism (e.g., OAuth bearer token or provider-managed credential). This is **not an end-user interactive SSO session**.
 
-### 9.1. 401 và 403 không giống nhau
+### 9.1. 401 and 403 Are Not the Same
 
-- **401**: request không được xác thực theo cách provider chấp nhận; kiểm token hết hạn, cấu hình connector, audience/issuer nếu là OAuth token, header và thời gian.
-- **403**: request có thể đã được xác thực nhưng chưa được phép làm thao tác, ví dụ connector chỉ được đọc User mà không sửa Group hoặc tắt tài khoản.
-- **Timeout/TLS/DNS**: có thể không nhận được HTTP status; điều tra kết nối, hostname, chứng chỉ, proxy, outbound policy và tình trạng provider.
+- **401**: request not authenticated in a manner accepted by the provider; check expired tokens, connector config, audience/issuer if OAuth token, headers, and clock skew.
+- **403**: request may be authenticated yet lacks permission for the operation, e.g., connector can read Users but not edit Groups or disable accounts.
+- **Timeout/TLS/DNS**: may yield no HTTP status; investigate connectivity, hostname, certificates, proxies, outbound policies, and provider status.
 
-Không sửa lỗi bằng cách cấp quyền quản trị toàn tenant cho connector một cách mặc định, tắt kiểm chứng TLS hoặc in bearer token vào log. Cần dùng **quyền tối thiểu**, secret manager, rotation và quyền theo đúng tài nguyên cần provision.
+Never fix errors by granting tenant-wide admin rights to the connector by default, disabling TLS validation, or printing bearer tokens into logs. Use **least privilege**, secret managers, rotation, and permissions scoped strictly to provisioned resources.
 
-### 9.2. Tenant và URL
+### 9.2. Tenant and URL
 
-Một credential SCIM có thể đúng nhưng đang trỏ tới **tenant khác** hoặc base URL sai. Điều này đặc biệt nguy hiểm: một request cập nhật nhầm tenant có thể ảnh hưởng người dùng không liên quan.
+A SCIM credential may be valid yet point to the **wrong tenant** or wrong base URL. This is especially dangerous: a request updating the wrong tenant can affect unrelated users.
 
-Mỗi cấu hình connector nên ràng buộc:
+Each connector config should bind:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **connectorId / tenantId** | Phân biệt từng ứng dụng và miền dữ liệu. |
-| **baseUrl** | Endpoint SCIM được phê duyệt, dùng HTTPS và hostname tin cậy. |
-| **authCredentialRef** | Tham chiếu credential trong kho bí mật, không lưu raw token vào cấu hình công khai. |
-| **allowedOperations** | Phạm vi Create/Update/Disable/Group management được phép. |
-| **schemaMappingVersion** | Phiên bản ánh xạ thuộc tính đang áp dụng. |
-| **owner, changeRef** | Chủ chịu trách nhiệm và bằng chứng đổi cấu hình. |
-| **lastSuccessfulSync, lastVerifiedAt** | Thời điểm thành công/đối soát cuối, không chỉ lần gửi gần nhất. |
+| **connectorId / tenantId** | Distinguishes each application and data domain. |
+| **baseUrl** | Approved SCIM endpoint using HTTPS and trusted hostname. |
+| **authCredentialRef** | Credential reference in secret vault; never store raw tokens in public config. |
+| **allowedOperations** | Permitted Create/Update/Disable/Group management scope. |
+| **schemaMappingVersion** | Active attribute mapping version. |
+| **owner, changeRef** | Accountable owner and config-change evidence. |
+| **lastSuccessfulSync, lastVerifiedAt** | Last successful/reconciled timestamps, not just last send time. |
 
-## 10. Lỗi do filtering, paging và discovery
+## 10. Filtering, Paging, and Discovery Errors
 
-SCIM sử dụng cú pháp filter riêng. Một filter sai có thể trả `400` với `invalidFilter` hoặc mã khác tùy provider.
+SCIM uses a dedicated filter syntax. A bad filter can return `400` with `invalidFilter` or another provider-specific code.
 
-Một yêu cầu tra cứu logic:
+Logical lookup request:
 
 ~~~text
 GET /scim/v2/Users?filter=userName%20eq%20%22an.nguyen%40example.test%22
 ~~~
 
-Đây là ví dụ **filter đã được URL-encode**, không phải cách xây query bằng nối chuỗi đầu vào tùy ý. Hãy sử dụng thư viện encoding và filter builder phù hợp để ngăn filter injection, tránh nhầm dấu ngoặc kép và khoảng trắng.
+This illustrates a **URL-encoded filter**, not building queries by concatenating raw input. Use proper encoding libraries and filter builders to prevent filter injection and avoid quote/whitespace mistakes.
 
-### 10.1. Filter trả 0 kết quả có nghĩa gì?
+### 10.1. What Does a Filter Returning 0 Results Mean?
 
-Không nhất thiết là User chưa tồn tại:
+Not necessarily that the User does not exist:
 
-- Filter dùng trường provider không hỗ trợ tìm kiếm.
-- Trường bị chuẩn hóa khác nhau, ví dụ chữ hoa/thường hoặc email đổi.
-- Search bị giới hạn theo tenant, scope hoặc trạng thái tài khoản.
-- Connector truy vấn dữ liệu replica/cached có độ trễ.
-- Provider hỗ trợ lọc nhưng dữ liệu liên kết nằm trong extension không có khả năng filter.
+- Filter targeted a field the provider cannot search on.
+- Field was normalized differently, e.g., case differences or changed email.
+- Search was restricted by tenant, scope, or account state.
+- Connector queried stale replica/cached data.
+- Provider supports filtering, yet the link attribute lives in a non-filterable extension.
 
-Trước khi quyết định `POST /Users`, phải đối chiếu **ID nguồn, `externalId`, correlation store** và các cách tìm được provider cho phép. Tạo tài khoản mới dựa trên một lần filter rỗng có thể làm trùng người.
+Before deciding `POST /Users`, check **source ID, `externalId`, correlation store**, and provider-permitted searches. Creating a new account off a single empty filter can duplicate people.
 
-### 10.2. Phân trang
+### 10.2. Pagination
 
-Với các API hỗ trợ phân trang theo SCIM, **ListResponse** chứa `totalResults`, `Resources`, `startIndex` và `itemsPerPage` trong ngữ cảnh phù hợp; `startIndex` theo chuẩn dùng chỉ số bắt đầu từ 1.
+For APIs supporting SCIM pagination, **ListResponse** carries `totalResults`, `Resources`, `startIndex`, and `itemsPerPage` in the right context; `startIndex` is 1-based per standard.
 
-Nếu một lần GET chỉ lấy trang đầu mà connector coi là toàn bộ danh sách, nó có thể **bỏ sót người dùng hoặc nhóm** khi reconciliation. Cần phân trang theo giới hạn provider và tránh suy ra user đã bị xóa chỉ vì không xuất hiện trong một trang cụ thể.
+If a single GET fetches only the first page and the connector treats it as the full list, it can **miss users or groups** during reconciliation. Paginate per provider limits and never assume a user was deleted simply because they didn't appear on one specific page.
 
-## 11. Concurrency, ETag và sự kiện JML đến sai thứ tự
+## 11. Concurrency, ETag, and Out-of-Order JML Events
 
-SCIM có cơ chế kiểm soát phiên bản như `meta.version` và HTTP ETag khi provider hỗ trợ. Điều này giúp tránh **lost update**: một worker ghi đè dữ liệu do worker khác vừa cập nhật.
+SCIM provides version controls like `meta.version` and HTTP ETags when supported by the provider. This helps prevent **lost updates**: one worker overwriting data just updated by another.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00  Client A đọc User version = v10
-10:01  Client B cập nhật department; version = v11
-10:02  Client A gửi thay đổi dựa trên v10
-10:02  Provider từ chối điều kiện If-Match (nếu hỗ trợ)
-10:03  Client A đọc v11, tính lại delta và gửi cập nhật đúng
+10:00  Client A reads User version = v10
+10:01  Client B updates department; version = v11
+10:02  Client A sends change based on v10
+10:02  Provider rejects If-Match condition (if supported)
+10:03  Client A reads v11, recomputes delta, sends accurate update
 ~~~
 
-Khi nhận **412 Precondition Failed**, không nên bỏ `If-Match` rồi ép ghi đè. Phải đọc lại trạng thái, kiểm nguồn thay đổi, tính delta và xác định liệu tác vụ vẫn còn hợp lệ.
+Upon receiving **412 Precondition Failed**, do not drop `If-Match` to force an overwrite. Re-read state, inspect change source, compute delta, and verify the task remains valid.
 
-### 11.1. Tránh sự kiện cũ khôi phục tài khoản Leaver
+### 11.1. Preventing Stale Events from Restoring Leaver Accounts
 
-Giả sử sự kiện `MOVER` đến muộn sau khi `LEAVER` đã có hiệu lực. Nếu connector không kiểm thứ tự, nó có thể gửi `active=true` hoặc cập nhật vai trò cũ, khiến tài khoản đích được mở lại.
+Suppose a `MOVER` event arrives late after `LEAVER` took effect. Without order checks, the connector could send `active=true` or old role updates, reopening the target account.
 
-Một chiến lược phù hợp:
+Sound strategy:
 
-1. Ghi **source event ID, record version, effectiveAt** và loại quan hệ.
-2. Phân biệt **bản ghi nguồn đã nhận** với **trạng thái kỳ vọng có hiệu lực hiện tại**.
-3. Chống xử lý trùng theo event ID cùng khóa nghiệp vụ.
-4. Trước khi gửi thao tác có tác động quyền, đọc lại trạng thái authoritative mới nhất.
-5. Không cho retry cũ ghi đè kết quả Leaver/revocation mới hơn.
-6. Khi xảy ra xung đột, chuyển vào hàng đợi xác minh hoặc tính lại trạng thái từ nguồn.
+1. Record **source event ID, record version, effectiveAt**, and relationship type.
+2. Separate **received source record** from **currently effective expected state**.
+3. Deduplicate by event ID alongside business keys.
+4. Before sending access-impacting operations, re-read the latest authoritative state.
+5. Never let stale retries overwrite newer Leaver/revocation outcomes.
+6. On conflict, route to a verification queue or recompute state from source.
 
-**Dựa riêng vào timestamp nhận sự kiện là không đủ**; sự kiện có thể bị trễ trong hàng đợi hoặc lịch hiệu lực bị thay đổi.
+**Relying solely on event-arrival timestamps is insufficient**; events can be delayed in queues or effective dates can be revised.
 
-## 12. Retry an toàn, idempotency và phân loại lỗi
+## 12. Safe Retries, Idempotency, and Error Classification
 
-Một SCIM connector vận hành tốt **không retry mọi lỗi như nhau**.
+A well-run SCIM connector **does not retry all errors identically**.
 
-| Nhóm lỗi | Có nên retry tự động? | Cách xử lý |
+| Error Group | Auto-Retry? | Handling |
 | --- | --- | --- |
-| **400 schema/filter/PATCH sai** | Thường **không** cho tới khi sửa request. | Cô lập payload và mapping, mở case có owner. |
-| **401 credential hết hạn** | Chỉ sau khi credential được cấp/rotate hợp lệ. | Không in secret; kiểm scope và config. |
-| **403 policy thiếu quyền** | Không retry mù. | Yêu cầu owner kiểm phạm vi/role connector. |
-| **404 User ID cũ** | Không tự tạo lại khi chưa xác minh. | Resolve ID, đối chiếu authoritative event. |
-| **409 uniqueness** | Không lặp POST vô hạn. | Tìm và liên kết đúng bản ghi hoặc xử lý xung đột. |
-| **412 version mismatch** | Có thể retry **sau khi đọc lại và tính delta**. | Dùng version mới, chống lost update. |
-| **429 rate limit** | Có, nếu tác vụ vẫn hợp lệ. | Tôn trọng Retry-After; backoff + jitter. |
-| **5xx/timeout** | Có điều kiện. | Đọc lại đích vì thao tác có thể đã thành công trước timeout. |
+| **400 bad schema/filter/PATCH** | Usually **no** until request is fixed. | Quarantine payload and mapping; open owned case. |
+| **401 expired credential** | Only after credential is validly refreshed/rotated. | Never print secrets; check scopes and config. |
+| **403 policy lacks rights** | No blind retry. | Ask owner to verify connector scope/roles. |
+| **404 stale User ID** | Do not auto-recreate unverified. | Resolve ID; check authoritative event. |
+| **409 uniqueness** | Do not loop POST infinitely. | Locate and link exact record or resolve conflict. |
+| **412 version mismatch** | May retry **after re-reading and recomputing delta**. | Use new version; prevent lost update. |
+| **429 rate limit** | Yes, if task remains valid. | Honor Retry-After; backoff + jitter. |
+| **5xx/timeout** | Conditionally. | Re-read target because operation may have succeeded before timeout. |
 
-### 12.1. Idempotency của thao tác provisioning
+### 12.1. Idempotency of Provisioning Operations
 
-**Idempotent** nghĩa là chạy lại cùng ý định không làm trạng thái cuối bị lệch hoặc tạo thêm tài khoản/nhóm không mong muốn. Giao thức HTTP có một số ngữ nghĩa theo phương thức, nhưng một workflow SCIM đầy đủ **không tự nhiên idempotent** khi còn thao tác tạo User, thay đổi nhóm hoặc các tích hợp ngoài luồng.
+**Idempotent** means re-running the same intent neither skews final state nor creates unwanted extra accounts/groups. HTTP defines semantics for some methods, yet a full SCIM workflow **is not naturally idempotent** when creating Users, editing groups, or calling out-of-band integrations.
 
-Ví dụ, `POST /Users` đã thành công nhưng client bị timeout. Nếu retry `POST` ngay, có thể nhận 409 hoặc tạo duplicate tùy provider. Cần **tra cứu/correlation** trước khi gửi lại, không coi timeout là chắc chắn thất bại.
+For example, `POST /Users` succeeded yet the client timed out. Retrying `POST` immediately may yield 409 or create a duplicate depending on provider. Run **lookup/correlation** before resending—never assume timeout guarantees failure.
 
-Với Group, nên tính **membership mong đợi** và so sánh membership thực tế, thay vì cộng thêm cùng một thành viên theo từng event một cách không kiểm soát.
+For Groups, compute **expected membership** and compare against actual membership, rather than blindly appending the same member per event.
 
-### 12.2. Backoff và thứ tự ưu tiên
+### 12.2. Backoff and Prioritization
 
-Hàng đợi xử lý nên:
+Processing queues should:
 
-- Dùng retry có giới hạn, exponential backoff và jitter phù hợp.
-- Tôn trọng header **`Retry-After`** nếu provider cung cấp và chính sách cho phép.
-- Giới hạn song song theo tenant/provider để tránh gây quá tải.
-- Không để các request Mover cũ vượt qua tác vụ Leaver cần thu hồi khẩn.
-- Cảnh báo khi lỗi quá thời hạn, thiếu owner hoặc nhiều lần retry không đổi kết quả.
-- Có **dead-letter queue** hoặc cơ chế quản trị ngoại lệ với khả năng khôi phục theo trạng thái nguồn hiện tại.
+- Use bounded retries, exponential backoff, and appropriate jitter.
+- Honor **`Retry-After`** headers if supplied by provider and permitted by policy.
+- Bound concurrency per tenant/provider to avoid overload.
+- Prevent stale Mover requests from overtaking urgent Leaver revocations.
+- Alert when errors exceed SLAs, lack owners, or fail repeatedly without progress.
+- Maintain a **dead-letter queue** or exception governance with replay capability against current source state.
 
-Nếu thời hạn thu hồi truy cập của Leaver bị đe dọa do 429/5xx, cần áp dụng biện pháp hạn chế khác theo chính sách (chặn tại IdP, policy ứng dụng/API, cắt credential) và **không kết luận Leaver đã hoàn tất** khi SCIM chưa được xác minh.
+If a Leaver access cutoff SLA is threatened by 429/5xx, apply alternate controls per policy (IdP block, app/API policy, cut credentials) and **never mark Leaver complete** while SCIM remains unverified.
 
-## 13. SCIM error trong Joiner–Mover–Leaver
+## 13. SCIM Errors in Joiner–Mover–Leaver
 
-### 13.1. Joiner: tạo tài khoản nhưng không tạo quyền sai
+### 13.1. Joiner: Create Account Without Wrong Permissions
 
-**Tình huống:** ngày bắt đầu của An là 01/12; HRIS đã xác minh danh tính, IAM cần tạo user SaaS trước giờ làm việc. Provider trả 409 vì một local user dùng email tương tự đã tồn tại.
+**Scenario:** An starts 01/12; HRIS verified identity, and IAM needs a SaaS user before work hours. The provider returns 409 because a local user with a similar email already exists.
 
-Điều cần làm:
+Actions needed:
 
-1. Giữ thông tin **Person ID và Engagement ID** từ nguồn có thẩm quyền.
-2. Xác minh tài khoản có sẵn có thuộc **đúng An** không; tránh lấy email làm khóa duy nhất.
-3. Nếu cùng người, liên kết account và cập nhật đúng trạng thái/role; nếu người khác, mở case trùng định danh.
-4. Không mặc định bật `active=true` trước Start date hoặc cấp admin để “chữa lỗi”.
-5. Đối soát user, group và khả năng đăng nhập đúng thời điểm hiệu lực.
+1. Preserve **Person ID and Engagement ID** from the authoritative source.
+2. Verify whether the existing account belongs to **the exact An**; avoid email as sole key.
+3. If same person, link account and update proper status/roles; if different person, open an identity collision case.
+4. Never default to setting `active=true` before Start date or granting admin to “fix the error.”
+5. Reconcile user, groups, and login readiness at effective time.
 
-Một lỗi SCIM Joiner có thể làm nhân viên chưa sẵn sàng, nhưng **chữa bằng gộp sai tài khoản có thể gây lộ dữ liệu người khác**.
+A Joiner SCIM error may delay day-one readiness, yet **fixing it by merging the wrong account can expose someone else's data**.
 
-### 13.2. Mover: cập nhật quyền mới và thu hồi quyền cũ
+### 13.2. Mover: Grant New Permissions and Revoke Old Ones
 
-**Tình huống:** Bình chuyển từ Sales sang Finance. IAM gửi cập nhật `department` thành công nhưng PATCH Group bị 403. Nếu connector chỉ ghi “user updated”, Bình có thể vẫn có Sales access và thiếu Finance access.
+**Scenario:** Binh transfers from Sales to Finance. IAM updates `department` successfully, yet PATCH Group gets 403. If the connector simply logs “user updated,” Binh may keep Sales access and lack Finance access.
 
-Luồng đúng:
+Right flow:
 
-1. Tính **expected entitlements** theo role/ABAC và ngày Mover có hiệu lực.
-2. So sánh thành viên Group, quyền ứng dụng và mọi assignment trực tiếp.
-3. Điều tra 403 tại Group API: connector có quyền quản trị membership không?
-4. Khi quyền được sửa, áp dụng cả **thêm Finance** và **bỏ Sales** theo chính sách.
-5. Đọc lại Group và quyền thực tế; xem token/phiên còn chứa claim cũ.
-6. Đóng task chỉ khi chênh lệch thuộc phạm vi được xử lý hoặc còn ngoại lệ được phê duyệt.
+1. Compute **expected entitlements** per role/ABAC and Mover effective date.
+2. Compare Group members, app permissions, and any direct assignments.
+3. Investigate 403 at Group API: is the connector permitted to manage membership?
+4. Once permissions are fixed, apply both **add Finance** and **remove Sales** per policy.
+5. Re-read Group and effective permissions; check whether tokens/sessions still hold old claims.
+6. Close task only when in-scope drift is resolved or under an approved exception.
 
-Lỗi chỉ ở group membership vẫn có thể tạo ra **privilege creep**; không được coi là sự cố giao diện đơn thuần.
+Errors confined to group membership can still cause **privilege creep**; never dismiss them as minor UI glitches.
 
-### 13.3. Leaver: một lỗi SCIM có thể là sự cố an ninh
+### 13.3. Leaver: A SCIM Error Can Be a Security Incident
 
-**Tình huống:** Lan nghỉ lúc 17:00, IdP đã khóa đăng nhập mới. SCIM connector gửi `active=false` tới SaaS nhưng bị 503.
+**Scenario:** Lan leaves at 17:00, and IdP locks new logins. The SCIM connector sends `active=false` to SaaS and receives 503.
 
-Các bước ưu tiên:
+Priority steps:
 
-1. Xác minh `subjectId`, tài khoản SaaS và thời điểm Leaver từ HRIS.
-2. Ghi rõ SCIM action chưa được xác minh; không đánh dấu deprovision thành công.
-3. Đánh giá SaaS có **local password, phiên, API key, PAT, refresh token** hay không.
-4. Dùng cơ chế quản trị dự phòng đã được ủy quyền nếu cần chặn truy cập khẩn cấp.
-5. Retry có kiểm soát hoặc xử lý thủ công, tránh mở lại tài khoản bằng sự kiện cũ.
-6. Đọc lại tài khoản và xác minh các đường truy cập thực tế; giữ bằng chứng và phạm vi chưa kiểm chứng.
+1. Verify `subjectId`, SaaS account, and Leaver timestamp from HRIS.
+2. Explicitly mark SCIM action unverified; never mark deprovision successful.
+3. Check whether SaaS has **local passwords, sessions, API keys, PATs, or refresh tokens**.
+4. Use authorized backup administrative controls if emergency access blocking is needed.
+5. Execute controlled retries or manual remediation while blocking stale events from reopening the account.
+6. Re-read account and verify actual access paths; retain evidence and unverified scope.
 
-**Vô hiệu hóa SCIM User là một biện pháp**, không phải bằng chứng mặc nhiên về việc phiên/token/API credential đã ngừng hoạt động. Nếu ứng dụng không hỗ trợ thu hồi các vật mang quyền đã phát hành, phải ghi nhận cửa sổ truy cập tồn dư và biện pháp giảm thiểu.
+**Disabling a SCIM User is one measure**, not automatic proof that issued sessions/tokens/API credentials stopped working. If the app cannot revoke issued bearers, document the residual access window and mitigations.
 
-### 13.4. Rehire và chuyển Contractor sang Employee
+### 13.4. Rehire and Contractor-to-Employee Conversion
 
-Khi một người quay lại làm việc, **Person** có thể trùng lịch sử nhưng **Engagement** mới cần được xác minh. Không sử dụng một `POST` hoặc `PATCH active=true` chỉ dựa vào email để phục hồi mọi quyền cũ. Cần xác nhận mapping đúng người, cấp credential mới theo chính sách và tính lại RBAC/ABAC từ quan hệ hiện hành.
+When someone returns, **Person** may match history yet the new **Engagement** must be verified. Never use `POST` or `PATCH active=true` based solely on email to restore all old permissions. Verify exact person mapping, issue new credentials per policy, and recompute RBAC/ABAC from the active relationship.
 
-## 14. Phân biệt SCIM error với lỗi SSO/OIDC/SAML
+## 14. Distinguishing SCIM Errors from SSO/OIDC/SAML Errors
 
-Một nhân viên có thể thấy “SSO failed” vì **SCIM chưa tạo local user**, dù IdP đã xác thực thành công. Ngược lại, SCIM có thể cập nhật user thành công nhưng **SSO bị lỗi trust hoặc token validation**.
+An employee may see “SSO failed” because **SCIM hasn't created the local user yet**, even though the IdP authenticated them cleanly. Conversely, SCIM may update the user cleanly while **SSO fails trust or token validation**.
 
-| Quan sát | Lớp lỗi cần ưu tiên |
+| Observation | Error Layer to Prioritize |
 | --- | --- |
-| **IdP không xác thực được user/MFA** | Authentication và chính sách IdP. |
-| **OIDC issuer/audience/nonce/state không hợp lệ** | Federation/OIDC client validation. |
-| **SAML chữ ký/ACS/audience sai** | Federation/SAML trust và SP validation. |
-| **IdP success nhưng SaaS không có user** | SCIM/JIT provisioning và account mapping. |
-| **SSO success nhưng 403 ở ứng dụng** | RBAC/ABAC, Group membership, resource scope hoặc trạng thái account. |
-| **SCIM 200/204 nhưng local session vẫn truy cập được sau Leaver** | Deprovisioning/session/token thực tế tại app. |
-| **Job backend nhận `invalid_client`** | OAuth client credential hoặc workload identity; không mặc nhiên lỗi SSO người dùng. |
+| **IdP fails to authenticate user/MFA** | Authentication and IdP policy. |
+| **Invalid OIDC issuer/audience/nonce/state** | Federation/OIDC client validation. |
+| **Wrong SAML signature/ACS/audience** | Federation/SAML trust and SP validation. |
+| **IdP succeeds yet SaaS lacks user** | SCIM/JIT provisioning and account mapping. |
+| **SSO succeeds yet app returns 403** | RBAC/ABAC, Group membership, resource scope, or account state. |
+| **SCIM 200/204 yet local session still accesses after Leaver** | Actual deprovisioning/session/token handling at app. |
+| **Backend job receives `invalid_client`** | OAuth client credential or workload identity; not user SSO. |
 
-**Đừng sửa lỗi SCIM bằng cách tắt MFA hoặc bỏ validation SAML/OIDC.** Hai lớp phục vụ mục tiêu khác nhau và phải được quản trị độc lập.
+**Never fix SCIM errors by disabling MFA or skipping SAML/OIDC validation.** Both layers serve distinct goals and must be governed independently.
 
-## 15. Runbook chẩn đoán SCIM error theo thứ tự an toàn
+## 15. Safe Order Runbook for Diagnosing SCIM Errors
 
-### Bước 1. Xác định đối tượng và mức rủi ro
+### Step 1. Identify Subject and Risk Level
 
-Ghi lại `eventId`, `subjectId`, `engagementId`, tenant, ứng dụng, user/group đích, loại sự kiện JML và **effectiveAt**. Nếu là Leaver hoặc quyền đặc quyền, ưu tiên xử lý truy cập tồn dư.
+Record `eventId`, `subjectId`, `engagementId`, tenant, app, target user/group, JML event type, and **effectiveAt**. For Leavers or privileged access, prioritize containing residual access.
 
-### Bước 2. Kiểm request và response
+### Step 2. Inspect Request and Response
 
-Thu thập **HTTP method, resource path, status, SCIM error schema, scimType, requestId, thời gian, content type**. Che bearer token, dữ liệu nhân sự nhạy cảm và giá trị credential. Phân biệt HTTP response thật với lỗi mạng không có response.
+Collect **HTTP method, resource path, status, SCIM error schema, scimType, requestId, timestamp, content type**. Redact bearer tokens, sensitive HR data, and credentials. Separate genuine HTTP responses from network failures lacking responses.
 
-### Bước 3. Xác định trạng thái nguồn
+### Step 3. Verify Authoritative Source State
 
-Đối chiếu HRIS/IGA: account đang phải ACTIVE hay DISABLED? Manager hoặc department nào đang có hiệu lực? Quyền nào cần cấp hoặc thu hồi? Không sử dụng snapshot cũ làm nguồn quyết định.
+Cross-check HRIS/IGA: must the account currently be ACTIVE or DISABLED? Which manager or department is effective? Which permissions must be granted or revoked? Never rely on stale snapshots for decisions.
 
-### Bước 4. Kiểm tenant, xác thực và capability
+### Step 4. Verify Tenant, Auth, and Capabilities
 
-Xác minh base URL, credential reference, quyền connector, schema và khả năng PATCH/filter/ETag, theo hợp đồng provider. Không thử sửa bằng token admin hoặc bỏ TLS.
+Verify base URL, credential reference, connector scopes, schemas, and PATCH/filter/ETag capabilities per provider contract. Never troubleshoot by grabbing admin tokens or disabling TLS.
 
-### Bước 5. Resolve đúng resource ID
+### Step 5. Resolve Exact Resource ID
 
-Kiểm `subjectId → scimUserId` và `groupId` trong đúng tenant. Khi 404/409, đối chiếu với provider bằng truy vấn được phép; tránh tự tạo/xóa user dựa email.
+Check `subjectId → scimUserId` and `groupId` in the right tenant. On 404/409, query the provider via authorized lookups; avoid auto-creating/deleting users by email.
 
-### Bước 6. Phân loại lỗi có thể sửa bằng retry không
+### Step 6. Classify Whether Error Is Retryable
 
-- **Permanent/semantic**: request sai schema, filter không hợp lệ, thiếu quyền, uniqueness chưa xác minh → sửa mapping/quyền/định danh.
-- **Transient**: rate limit, 5xx, timeout, replica chưa hội tụ → retry có điều kiện, đọc lại trạng thái trước.
-- **Concurrency**: ETag/If-Match xung đột → đọc version mới và tính lại delta.
-- **Unknown/partial**: phản hồi mất, lệnh đã được áp dụng một phần → reconcile từng tài nguyên.
+- **Permanent/semantic**: bad request schema, invalid filter, missing rights, unverified uniqueness → fix mapping/permissions/identifiers.
+- **Transient**: rate limit, 5xx, timeout, un-converged replica → conditional retry after reading state first.
+- **Concurrency**: ETag/If-Match collision → read new version and recompute delta.
+- **Unknown/partial**: lost response, partially applied command → reconcile per resource.
 
-### Bước 7. Kiểm kết quả tại provider và ứng dụng
+### Step 7. Check Outcome at Provider and Application
 
-Đọc lại User, Group, thuộc tính, status, membership và **quyền thực tế** của ứng dụng. Kiểm ứng dụng có session/token hoặc local privilege độc lập không. Không đánh dấu VERIFIED chỉ vì connector đã gửi lệnh thành công.
+Read back User, Group, attributes, status, memberships, and **effective permissions** in the app. Check whether the app holds independent sessions/tokens or local privileges. Never mark VERIFIED just because the connector dispatched the command.
 
-### Bước 8. Khép lỗi và lưu bằng chứng
+### Step 8. Close Error and Retain Evidence
 
-Ghi nguyên nhân, tác vụ sửa, policy/version, trạng thái từng đích, người chịu trách nhiệm, thời hạn và rủi ro còn mở. Nếu chưa thể xác minh Leaver, giữ case ở trạng thái ngoại lệ, không đóng im lặng.
+Record root cause, remediation task, policy/version, per-target state, accountable owner, deadline, and remaining open risks. If a Leaver remains unverified, keep the case in exception status—never close silently.
 
 ~~~mermaid
 flowchart TD
-    A["Cảnh báo lỗi SCIM / JML drift"] --> B["Xác định subject, tenant,<br/>event và quyền ảnh hưởng"]
-    B --> C["Phân loại HTTP / SCIM Error<br/>và trạng thái nguồn"]
-    C --> D{"Lỗi semantic<br/>hay transient?"}
-    D -->|"Semantic"| E["Sửa schema/mapping/permission<br/>và kiểm định danh"]
-    D -->|"Transient"| F["Đọc lại provider<br/>retry có giới hạn"]
-    E --> G["Đối soát User/Group<br/>và quyền thực tế"]
+    A["SCIM error / JML drift alert"] --> B["Identify subject, tenant,<br/>event, and affected permissions"]
+    B --> C["Classify HTTP / SCIM Error<br/>and source state"]
+    C --> D{"Semantic<br/>or transient error?"}
+    D -->|"Semantic"| E["Fix schema/mapping/permissions<br/>and verify identity"]
+    D -->|"Transient"| F["Re-read provider<br/>bounded retry"]
+    E --> G["Reconcile User/Group<br/>and effective permissions"]
     F --> G
-    G --> H{"Trạng thái đã đúng?"}
-    H -->|"Chưa"| I["Exception có owner,<br/>hạn xử lý và biện pháp giảm thiểu"]
+    G --> H{"State accurate?"}
+    H -->|"Not yet"| I["Exception with owner,<br/>deadline, and mitigations"]
     I --> G
-    H -->|"Đúng"| J["Audit + verified<br/>đóng tác vụ"]
+    H -->|"Accurate"| J["Audit + verified<br/>close task"]
 ~~~
 
-## 16. Thiết kế orchestrator chịu lỗi
+## 16. Designing a Fault-Tolerant Orchestrator
 
-Một luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ~~~text
 onTrustedLifecycleEvent(event):
@@ -624,54 +624,54 @@ reconcileTarget(subject, target, expected, event):
     recordAuditWithNoRawCredentials()
 ~~~
 
-Giả mã **không phải triển khai runnable** và không mô tả tất cả thao tác bất đồng bộ. Hệ thống thật cần kiểm soát concurrency, retry budget, vòng đời secret, nguồn event, thời gian hiệu lực, quyền connector, giới hạn provider và việc một số tác vụ SCIM không hỗ trợ transaction nguyên tử.
+This pseudocode **is not a runnable implementation** and omits full async mechanics. Real systems must manage concurrency, retry budgets, secret lifecycles, event sources, effective timestamps, connector permissions, provider limits, and the fact that multi-step SCIM operations lack atomic transactions.
 
-### 16.1. Trạng thái theo từng mục tiêu
+### 16.1. Per-Target Status Tracking
 
-| Trạng thái đề xuất | Ý nghĩa |
+| Suggested Status | Meaning |
 | --- | --- |
-| **`DISCOVERED`** | Sự kiện/đích cần xử lý đã được xác định. |
-| **`VALIDATED`** | Identity mapping, schema và quyền thao tác đã được kiểm tra. |
-| **`QUEUED`** | Chờ tới thời điểm hiệu lực hoặc vào hàng đợi xử lý. |
-| **`SENT`** | Request đã gửi, chưa xác nhận trạng thái cuối. |
-| **`ACKNOWLEDGED`** | Provider đã phản hồi; chưa chắc quyền thực tế đã đúng. |
-| **`RECONCILING`** | Đang đọc lại User/Group/entitlement để xác minh. |
-| **`VERIFIED`** | Các trạng thái thuộc phạm vi đã khớp và bằng chứng đủ tin cậy. |
-| **`FAILED` / `UNKNOWN`** | Không thực hiện được hoặc không xác định kết quả. |
-| **`EXCEPTION_TRACKED`** | Chưa đúng nhưng đã có owner, giảm thiểu và hạn xử lý. |
+| **`DISCOVERED`** | Event/target requiring processing identified. |
+| **`VALIDATED`** | Identity mapping, schema, and operation rights verified. |
+| **`QUEUED`** | Waiting for effective time or queued for execution. |
+| **`SENT`** | Request sent; final state unconfirmed. |
+| **`ACKNOWLEDGED`** | Provider replied; actual permissions not yet certain. |
+| **`RECONCILING`** | Reading back User/Group/entitlements to verify. |
+| **`VERIFIED`** | In-scope states match with trustworthy evidence. |
+| **`FAILED` / `UNKNOWN`** | Could not execute or outcome indeterminate. |
+| **`EXCEPTION_TRACKED`** | Not yet accurate, but assigned owner, mitigation, and deadline. |
 
-Trạng thái là mô hình vận hành gợi ý, không phải state machine quy định trong RFC SCIM. Với **Leaver**, cần phân biệt `SCIM_VERIFIED` và `ACCESS_REVOKED_VERIFIED` nếu kiểm tra session/token ngoài SCIM còn là yêu cầu bắt buộc.
+These statuses are a suggested operational model, not a state machine mandated by the SCIM RFC. For **Leaver**, separate `SCIM_VERIFIED` from `ACCESS_REVOKED_VERIFIED` whenever checking non-SCIM sessions/tokens is mandatory.
 
-## 17. Bảo mật và kiểm toán khi có SCIM error
+## 17. Security and Auditing During SCIM Errors
 
-Một connector SCIM thường có quyền thay đổi tài khoản và nhóm ở hàng loạt ứng dụng, nên bản thân nó là **thành phần đặc quyền**.
+A SCIM connector often holds privileges to alter accounts and groups across numerous apps, making it a **privileged component**.
 
-### 17.1. Không làm lộ bí mật khi debug
+### 17.1. Never Leak Secrets While Debugging
 
-Tránh ghi vào log/ticket:
+Avoid putting into logs/tickets:
 
-- Raw `Authorization: Bearer ...`, refresh token, client secret, API key, password.
-- Nội dung đầy đủ của hồ sơ nhân sự không liên quan tới sự cố.
-- URL có token trong query string hoặc bản request/response không được che trường nhạy cảm.
-- Credential của service account hoặc khóa SSH/certificate private key.
+- Raw `Authorization: Bearer ...`, refresh tokens, client secrets, API keys, passwords.
+- Full HR records unrelated to the incident.
+- URLs containing tokens in query strings or unredacted request/response dumps.
+- Service account credentials or SSH/certificate private keys.
 
-Nên ghi **credential reference ID, connector ID, tenant, requestId, HTTP status, scimType, operation, resource ID, policy version và kết quả**. Nhật ký phải có quyền đọc hạn chế, thời hạn lưu, bảo vệ toàn vẹn và cơ chế kiểm soát xuất dữ liệu.
+Log **credential reference ID, connector ID, tenant, requestId, HTTP status, scimType, operation, resource ID, policy version, and outcome**. Logs require restricted read access, retention limits, integrity protection, and export controls.
 
-### 17.2. Bằng chứng cần thiết
+### 17.2. Required Evidence
 
-| Trường | Giúp trả lời |
+| Field | Helps Answer |
 | --- | --- |
-| **`traceId`, `eventId`** | Tác vụ SCIM bắt nguồn từ sự kiện IAM/JML nào? |
-| **`subjectId`, `engagementId`** | Ai bị tác động, trong giai đoạn làm việc nào? |
-| **`sourceSystem`, `sourceVersion`, `effectiveAt`** | Dữ liệu nào có thẩm quyền và có hiệu lực lúc nào? |
-| **`connectorId`, `targetTenant`, `resourceId`** | Provider và User/Group đích nào? |
-| **`operation`, `httpStatus`, `scimType`** | Thao tác nào bị lỗi và kiểu lỗi? |
-| **`mappingVersion`, `policyVersion`** | Quy tắc ánh xạ/cấp quyền nào được áp dụng? |
-| **`attemptCount`, `nextRetryAt`** | Lỗi đang được retry ra sao? |
-| **`expectedState`, `verifiedState`** | Trạng thái mong đợi đã được xác minh chưa? |
-| **`owner`, `exceptionId`, `evidenceRef`** | Ai chịu trách nhiệm và chứng cứ đóng lỗi ở đâu? |
+| **`traceId`, `eventId`** | Which IAM/JML event originated the SCIM task? |
+| **`subjectId`, `engagementId`** | Who is impacted, in which employment period? |
+| **`sourceSystem`, `sourceVersion`, `effectiveAt`** | Which data is authoritative and when does it take effect? |
+| **`connectorId`, `targetTenant`, `resourceId`** | Which provider and target User/Group? |
+| **`operation`, `httpStatus`, `scimType`** | Which operation failed and what error type? |
+| **`mappingVersion`, `policyVersion`** | Which mapping/authorization rules applied? |
+| **`attemptCount`, `nextRetryAt`** | How is the error being retried? |
+| **`expectedState`, `verifiedState`** | Was the expected state verified? |
+| **`owner`, `exceptionId`, `evidenceRef`** | Who is accountable and where is closure evidence? |
 
-Ví dụ log **đã loại bỏ bí mật**:
+Example **redacted** log:
 
 ~~~json
 {
@@ -695,90 +695,90 @@ Ví dụ log **đã loại bỏ bí mật**:
 }
 ~~~
 
-Đây là **schema nội bộ minh họa**, không phải SCIM Error response chuẩn. Phân biệt bản ghi lỗi của orchestrator với phản hồi do service provider gửi.
+This is an **illustrative internal schema**, not a standard SCIM Error response. Distinguish orchestrator error records from responses sent by the service provider.
 
-## 18. Tình huống tổng hợp: lỗi SCIM trong ngày Mover và Leaver
+## 18. Comprehensive Scenario: SCIM Errors on Mover Day and Leaver Day
 
-**Bối cảnh:** tổ chức sử dụng HRIS, IGA, IdP SSO và một SaaS quản lý dự án có SCIM User/Group.
+**Context:** An organization runs HRIS, IGA, IdP SSO, and a project management SaaS with SCIM User/Group.
 
 ### 18.1. Mover
 
-Ngày 01/12, An chuyển từ nhóm Sales sang Finance.
+On 01/12, An transfers from Sales to Finance.
 
-| Sự kiện | Lỗi/kết quả | Điều cần làm |
+| Event | Error / Result | Required Action |
 | --- | --- | --- |
-| HRIS xác nhận Mover lúc 08:00. | IAM đã có quyền mới mong đợi. | Lưu effectiveAt, source version. |
-| SCIM PATCH `department` thành công. | Thuộc tính User được cập nhật. | Chưa kết luận membership đúng. |
-| SCIM PATCH Group trả 403. | Connector không được phép chỉnh nhóm. | Xác minh scope/owner Group; xử lý phê duyệt đúng, không dùng admin toàn quyền tùy tiện. |
-| SaaS vẫn cho An truy cập dữ liệu Sales. | Quyền cũ còn tồn dư. | Giảm quyền theo policy, khắc phục membership, đối soát API và phiên. |
-| Sau sửa scope, Group update thành công. | SaaS báo trạng thái mới. | Đọc lại membership và quyền thực tế, xác nhận không còn Sales. |
+| HRIS confirms Mover at 08:00. | IAM holds new expected permissions. | Store effectiveAt, source version. |
+| SCIM PATCH `department` succeeds. | User attribute updated. | Do not yet conclude memberships are right. |
+| SCIM PATCH Group returns 403. | Connector not allowed to edit groups. | Verify Group scope/owner; process proper approval rather than grabbing full admin rights. |
+| SaaS still grants An Sales data access. | Old permissions remain. | Reduce access per policy, fix membership, reconcile APIs and sessions. |
+| After fixing scope, Group update succeeds. | SaaS reports new state. | Re-read membership and actual access; confirm Sales access is gone. |
 
 ### 18.2. Leaver
 
-Ngày 15/12, An nghỉ việc lúc 17:00.
+On 15/12, An leaves at 17:00.
 
-| Sự kiện | Lỗi/kết quả | Điều cần làm |
+| Event | Error / Result | Required Action |
 | --- | --- | --- |
-| HRIS phát Leaver. | IGA điều phối thu hồi. | Kiểm đúng subject/engagement, thời điểm. |
-| IdP khóa đăng nhập mới. | SSO không phát phiên mới. | Cần tiếp tục xử lý app local session và token. |
-| SCIM PATCH `active=false` timeout. | Không rõ provider đã áp dụng chưa. | Đọc lại User theo ID hiện hành trước khi retry. |
-| Provider trả `active=false` sau kiểm tra. | SCIM account state đã đúng. | Xác minh local account/session/API access theo chính sách. |
-| Một PAT vẫn dùng được ở API ngoài SCIM. | Quyền truy cập tồn dư. | Thu hồi PAT tại issuer; điều tra hoạt động và cải thiện inventory. |
+| HRIS emits Leaver. | IGA orchestrates revocation. | Check exact subject/engagement and timestamp. |
+| IdP locks new sign-ins. | SSO issues no new sessions. | Still handle app-local sessions and tokens. |
+| SCIM PATCH `active=false` times out. | Unclear if provider applied it. | Re-read User by current ID before retrying. |
+| Provider returns `active=false` on check. | SCIM account state accurate. | Verify local account/session/API access per policy. |
+| A PAT still works at a non-SCIM API. | Residual access. | Revoke PAT at issuer; audit usage and improve inventory. |
 
-**Bài học:** SCIM error cần được đánh giá **theo tác động truy cập**, không chỉ số lỗi API. Một lệnh sửa thuộc tính có thể thành công nhưng quyền cũ chưa mất; ngược lại, một timeout có thể xảy ra sau khi provider đã thực hiện thay đổi.
+**Lesson:** SCIM errors must be judged **by access impact**, not just API error counts. An attribute update can succeed while old permissions persist; conversely, a timeout may occur after the provider already applied the change.
 
-## 19. Chỉ số vận hành và phát hiện chênh lệch
+## 19. Operational Metrics and Drift Detection
 
-| Chỉ số | Cách đo gợi ý | Rủi ro được phát hiện |
+| Metric | Suggested Measurement | Risk Exposed |
 | --- | --- | --- |
-| **Tỷ lệ thao tác SCIM đã xác minh** | User/Group operations có trạng thái đích khớp ÷ số operation phải xử lý. | Chỉ gửi request nhưng chưa chắc áp dụng. |
-| **Lỗi SCIM theo HTTP và `scimType`** | Phân nhóm 400/401/403/404/409/412/429/5xx. | Nhìn ra mapping, auth, rate limit hay provider outage. |
-| **Độ trễ provisioning Joiner** | EffectiveAt → User/Group đúng tại SaaS. | Nhân viên thiếu khả năng truy cập đúng hạn. |
-| **Độ trễ đồng bộ Mover** | EffectiveAt → trạng thái thuộc tính + quyền mới/cũ đúng. | Privilege creep hoặc thiếu quyền. |
-| **Độ trễ thu hồi Leaver** | EffectiveAt → account và entitlement được xác minh vô hiệu. | Cửa sổ truy cập tồn dư. |
-| **Số tài khoản trùng hoặc mapping mơ hồ** | User không đối chiếu chắc chắn với nguồn có thẩm quyền. | Gắn nhầm người hoặc cấp quyền sai. |
-| **Tỷ lệ retry thành công sau reconciliation** | Retry giải quyết được trạng thái mà không tạo duplicate/lost update. | Chất lượng cơ chế idempotency. |
-| **Số ngoại lệ quá hạn** | Tác vụ chưa verified, thiếu owner hoặc vượt thời hạn. | Nợ an ninh tích lũy. |
-| **Bao phủ provider** | SaaS bắt buộc có SCIM/API và cơ chế verify ÷ tổng SaaS thuộc phạm vi. | “Thành công” trong báo cáo khi còn app chưa tích hợp. |
-| **Tỷ lệ drift sau đồng bộ** | Chênh lệch expected vs actual entitlements phát hiện ở kỳ đối soát. | Chỉnh sửa thủ công, cache hoặc đồng bộ thiếu. |
-| **Tỷ lệ sự kiện có audit trail** | JML event → SCIM request → provider result → verification. | Không giải trình được quyết định truy cập. |
+| **Verified SCIM operation rate** | User/Group ops with matching target state ÷ total ops required. | Requests dispatched without confirmed execution. |
+| **SCIM errors by HTTP and `scimType`** | Grouped across 400/401/403/404/409/412/429/5xx. | Spots mapping, auth, rate-limit, or provider outages. |
+| **Joiner provisioning latency** | EffectiveAt → accurate User/Group in SaaS. | Employees lacking timely access. |
+| **Mover sync latency** | EffectiveAt → accurate attributes + new/old permissions. | Privilege creep or missing access. |
+| **Leaver revocation latency** | EffectiveAt → account and entitlements verified disabled. | Residual access window. |
+| **Duplicate accounts or ambiguous mappings** | Users not reliably matched to authoritative source. | Mis-linking or wrong-person grants. |
+| **Post-reconciliation retry success rate** | Retries resolving state without duplicates/lost updates. | Idempotency quality. |
+| **Overdue exceptions count** | Unverified tasks lacking owners or past SLA. | Accumulating security debt. |
+| **Provider coverage** | Required SaaS with SCIM/API & verify mechanism ÷ total in-scope SaaS. | “Success” reports hiding unintegrated apps. |
+| **Post-sync drift rate** | Expected vs actual entitlement mismatches caught in reconciliation. | Manual edits, caches, or missed syncs. |
+| **Events with audit trail** | JML event → SCIM request → provider outcome → verification. | Unexplainable access decisions. |
 
-Mục tiêu và ngưỡng cần phù hợp từng provider, mức nhạy cảm và SLA. Một tỷ lệ HTTP success cao **không thay thế** chỉ số trạng thái quyền đã đối soát.
+Targets and thresholds should align with each provider, sensitivity, and SLA. High HTTP success rates **never replace** reconciled permission metrics.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Retry liên tục khi 409 uniqueness** mà không kiểm đúng user hiện có.
-2. **Tự tạo tài khoản mới sau một lần GET filter rỗng**, bỏ qua vấn đề paging, tenant và correlation.
-3. **Dùng email, DN hoặc HR employee number làm SCIM `id`**, dù provider có ID tài nguyên riêng.
-4. **Gửi PATCH sai schema/extension** và cho rằng mọi vendor đều hỗ trợ Enterprise User manager.
-5. **Xóa toàn bộ Group membership** để xử lý lỗi của một user mà chưa tính quyền của những người khác.
-6. **Tắt TLS verification hoặc cấp admin toàn quyền** chỉ để kết nối SCIM không trả 401/403.
-7. **Bỏ điều kiện ETag/If-Match** khi gặp 412, làm mất cập nhật từ tác vụ khác.
-8. **Nhận timeout và retry POST ngay**, tạo duplicate hoặc xung đột tài khoản.
-9. **Đánh dấu Leaver hoàn tất từ HTTP 200** mà chưa kiểm trạng thái account, session, API key và quyền đích.
-10. **Chỉ cấp quyền mới trong Mover** mà quên thu hồi role/Group cũ.
-11. **Cho retry sự kiện Joiner/Mover cũ chạy sau Leaver**, có thể mở lại quyền đã thu hồi.
-12. **Lưu bearer token, response chứa PII hoặc raw secret trong log** khi điều tra.
-13. **Chỉ giám sát SCIM**, bỏ qua ứng dụng không hỗ trợ SCIM hoặc tài khoản service/workload ngoài phạm vi.
+1. **Retrying endlessly on 409 uniqueness** without verifying the exact existing user.
+2. **Auto-creating a new account after an empty GET filter**, ignoring pagination, tenant, and correlation.
+3. **Using email, DN, or HR employee number as SCIM `id`**, despite provider-assigned resource IDs.
+4. **Sending PATCH with wrong schema/extension** assuming every vendor supports Enterprise User manager.
+5. **Deleting all Group membership** to fix one user's error without considering other members' access.
+6. **Disabling TLS verification or granting global admin** just to stop SCIM 401/403 errors.
+7. **Dropping ETag/If-Match conditions** after 412, losing concurrent updates from other tasks.
+8. **Receiving a timeout and retrying POST immediately**, creating duplicates or account conflicts.
+9. **Marking Leaver complete from HTTP 200** without checking target account, session, API keys, and permissions.
+10. **Adding new permissions only in Mover** while forgetting to revoke old roles/Groups.
+11. **Allowing stale Joiner/Mover retries to run after Leaver**, potentially reopening revoked access.
+12. **Logging bearer tokens, PII-heavy responses, or raw secrets** during debugging.
+13. **Monitoring SCIM alone**, overlooking apps without SCIM or out-of-scope service/workload accounts.
 
-## 21. Checklist chẩn đoán và thiết kế SCIM error
+## 21. SCIM Error Troubleshooting and Design Checklist
 
-1. Đã xác định **SCIM client, service provider, tenant, resourceType, User/Group ID và owner** chưa?
-2. Request có đúng **HTTP method, endpoint, Content-Type, schema, PATCH Operations và kiểu dữ liệu** không?
-3. Khi lỗi, đã ghi **HTTP status, SCIM Error schema, `scimType`, `detail` đã che và requestId** chưa?
-4. Có phân biệt 401/403 với lỗi TLS, timeout hoặc provider outage không?
-5. `id`, `externalId`, `userName` và `subjectId` có được ánh xạ đúng, không ghép chỉ bằng email không?
-6. Trước khi xử lý 404/409, đã **tra cứu và xác minh đúng người/engagement** chưa?
-7. PATCH có kiểm schema, mutability, extension và `active` boolean; PUT có được dùng đúng ngữ nghĩa không?
-8. Group membership có dùng **SCIM User ID tại provider**, xử lý đúng thứ tự tạo User và thu hồi nhóm cũ không?
-9. Enterprise User manager có resolve tới **ID manager tại provider đích** và kiểm workflow liên quan không?
-10. Có kiểm `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` và hành vi thực tế của nhà cung cấp khi cần không?
-11. Có xử lý ETag/If-Match, 412, stale events và concurrency bằng **đọc lại/tính delta** không?
-12. Retry có phân biệt lỗi **semantic, transient, timeout unknown**, tôn trọng Retry-After và chống duplicate không?
-13. **Joiner** có account đúng người/đúng ngày, **Mover** có thêm quyền mới và bỏ quyền cũ, **Leaver** có chặn các đường truy cập còn hoạt động không?
-14. Có phân biệt **SCIM provisioning** với **IdP authentication, SSO federation, RBAC/ABAC và API token/session** không?
-15. Sau khi provider phản hồi thành công, có **đối soát trạng thái User, Group, role và quyền thực tế** không?
-16. Các ngoại lệ chưa verified có **owner, hạn xử lý, biện pháp giảm thiểu, cảnh báo và audit trail** không?
-17. Log và ticket có che credential/PII, có thể truy từ HRIS event đến kết quả ứng dụng và không chứa raw secret không?
+1. Have **SCIM client, service provider, tenant, resourceType, User/Group ID, and owner** been identified?
+2. Does the request use the right **HTTP method, endpoint, Content-Type, schema, PATCH Operations, and data types**?
+3. On error, were **HTTP status, SCIM Error schema, `scimType`, redacted `detail`, and requestId** recorded?
+4. Are 401/403 errors distinguished from TLS failures, timeouts, or provider outages?
+5. Are `id`, `externalId`, `userName`, and `subjectId` properly mapped rather than matched solely by email?
+6. Before handling 404/409, was the **exact person/engagement queried and verified**?
+7. Does PATCH verify schema, mutability, extensions, and `active` boolean; is PUT used with proper semantics?
+8. Does Group membership use **provider SCIM User IDs**, handle User-before-Group ordering, and remove old groups?
+9. Does Enterprise User manager resolve to the **target provider's manager ID** and verify related workflows?
+10. Were `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`, and actual vendor behavior checked as needed?
+11. Are ETag/If-Match, 412, stale events, and concurrency handled via **re-read and delta recomputation**?
+12. Do retries distinguish **semantic, transient, and unknown-timeout** errors, honor Retry-After, and prevent duplicates?
+13. Does **Joiner** provision the right person/date, **Mover** add new and remove old permissions, and **Leaver** block active access paths?
+14. Is **SCIM provisioning** separated from **IdP authentication, SSO federation, RBAC/ABAC, and API tokens/sessions**?
+15. After provider success, are **User, Group, role, and effective permission states reconciled**?
+16. Do unverified exceptions carry **owners, deadlines, mitigations, alerts, and audit trails**?
+17. Are logs and tickets stripped of credentials/PII, traceable from HRIS event to app state, and free of raw secrets?
 
-**Ghi nhớ:** **SCIM error không chỉ là lỗi HTTP; đó là dấu hiệu một thay đổi danh tính hoặc quyền có thể chưa tới được hệ thống đích đúng cách.** Muốn xử lý an toàn, phải hiểu **mã HTTP và SCIM Error**, xác minh **đúng user/group và schema**, phân biệt lỗi cần sửa với lỗi có thể retry, bảo vệ thứ tự sự kiện **Joiner–Mover–Leaver** và đối soát **quyền thực tế**. Chỉ khi ứng dụng đã phản ánh đúng account, thuộc tính, nhóm và trạng thái truy cập – hoặc mọi ngoại lệ được theo dõi rõ ràng – IAM mới có cơ sở kết luận đã kiểm soát được provisioning và giảm quyền truy cập tồn dư.
+**Key Takeaway:** **A SCIM error is not merely an HTTP error; it is a signal that an identity or permission change may not have reached the target system accurately.** Safe handling requires understanding **HTTP codes and SCIM Errors**, verifying **exact users/groups and schemas**, separating fixable errors from retryable ones, protecting **Joiner–Mover–Leaver** event ordering, and reconciling **effective permissions**. Only when target applications accurately reflect accounts, attributes, groups, and access states—or every exception is explicitly tracked—can IAM conclude provisioning is controlled and residual access is reduced.

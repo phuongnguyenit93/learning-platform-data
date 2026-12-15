@@ -1,196 +1,196 @@
-# Cấu hình SMTP và kiểm tra gửi email
+# Configuring SMTP and Testing Email Delivery
 
-Keycloak cần gửi email cho những hành trình như xác minh địa chỉ và khôi phục mật khẩu. Một cấu hình SMTP sai có thể khiến người dùng đăng nhập được nhưng không hoàn tất đăng ký hoặc không phục hồi được tài khoản khi cần.
+Keycloak needs to send emails for journeys such as address verification and password recovery. A misconfigured SMTP setup can allow users to log in yet prevent them from completing registration or recovering accounts when needed.
 
-Bài học thuộc chương **Quản lý realm**, hướng dẫn cấu hình email theo từng realm, thử gửi bằng hộp thư sandbox và phân biệt các mức kiểm chứng từ kết nối SMTP đến hoàn tất một hành động tài khoản. Nội dung áp dụng cho hệ thống danh tính dùng chung, độc lập với ngôn ngữ hay framework của ứng dụng tích hợp.
+This lesson belongs to the **Realm Management** chapter, walking through per-realm email configuration, test delivery with a sandbox mailbox, and distinguishing verification levels from SMTP connection to completing an account action. The content applies to shared identity systems, independent of the language or framework of integrating applications.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định đúng SMTP host, port, cơ chế mã hóa và xác thực.
-- Phân biệt địa chỉ From, Reply-To và envelope sender.
-- Cấu hình SMTP trong đúng realm và kiểm tra gửi thử.
-- Tìm đúng người nhận của phép thử, không nhầm với một user bất kỳ.
-- Kiểm chứng email xác minh hoặc đặt lại mật khẩu bằng tài khoản tổng hợp.
-- Khoanh vùng lỗi mạng, TLS, credential, chính sách relay và URL trong email.
-- Bảo vệ password SMTP và link hành động khi ghi log hoặc chia sẻ kết quả.
+- Identify the correct SMTP host, port, encryption mechanism, and authentication.
+- Distinguish From, Reply-To, and envelope sender addresses.
+- Configure SMTP in the exact realm and run a connection test.
+- Locate the correct recipient of a test, without confusing it with an arbitrary user.
+- Verify verification or password reset emails using synthetic accounts.
+- Isolate network, TLS, credential, relay policy, and email URL errors.
+- Protect SMTP passwords and action links when logging or sharing results.
 
-Ví dụ chính dùng realm `acme-mail-lab` và SMTP sandbox. Không gửi mail đến người nhận thật ngoài phạm vi thử nghiệm đã thống nhất.
+The main example uses the `acme-mail-lab` realm and an SMTP sandbox. Do not send emails to real recipients outside the agreed testing scope.
 
-## 2. Đường đi của một email Keycloak
+## 2. Path of a Keycloak Email
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / quản trị viên
-    participant K as Keycloak realm
-    participant S as SMTP server / relay
-    participant M as Hộp thư hoặc sandbox
-    U->>K: Yêu cầu hành động cần email
-    K->>K: Xác định người nhận và dựng nội dung
-    K->>S: Kết nối, TLS và AUTH theo cấu hình
-    K->>S: Gửi envelope và nội dung thông điệp
-    S-->>K: Chấp nhận hoặc từ chối qua SMTP
-    S->>M: Lưu trong sandbox hoặc xử lý phát thư
-    U->>M: Mở thư
-    U->>K: Mở link hành động
-    K->>K: Kiểm tra link và điều kiện hành động
+    participant U as User / Administrator
+    participant K as Keycloak Realm
+    participant S as SMTP Server / Relay
+    participant M as Mailbox or Sandbox
+    U->>K: Request action requiring email
+    K->>K: Determine recipient and build content
+    K->>S: Connect, TLS, and AUTH per config
+    K->>S: Send envelope and message content
+    S-->>K: Accept or reject via SMTP
+    S->>M: Store in sandbox or process delivery
+    U->>M: Open email
+    U->>K: Open action link
+    K->>K: Validate link and action conditions
 ```
 
-Có ít nhất bốn mức thành công khác nhau:
+There are at least four distinct levels of success:
 
-1. Keycloak kết nối và xác thực được với SMTP server.
-2. SMTP server chấp nhận thông điệp.
-3. Thông điệp xuất hiện ở hộp thư mong đợi.
-4. Link và hành động trong thư hoạt động đúng.
+1. Keycloak connects and authenticates to the SMTP server.
+2. The SMTP server accepts the message.
+3. The message appears in the expected mailbox.
+4. The link and action in the email work properly.
 
-Không gộp bốn mức thành một câu “email hoạt động”. Relay chấp nhận thư chưa bảo đảm thư đã vào Inbox; thư nhìn đúng chưa bảo đảm URL trở về đúng realm.
+Do not collapse all four levels into a single claim that "email works". A relay accepting a message does not guarantee it reached the Inbox; a message looking right does not guarantee the URL points back to the right realm.
 
-Keycloak dùng SMTP được cấu hình ở realm để phục vụ các email như xác minh địa chỉ hoặc quên mật khẩu. [Hướng dẫn cấu hình email cho realm](https://www.keycloak.org/docs/latest/server_admin/#_email).
+Keycloak uses SMTP configured on the realm for emails such as address verification or forgot password. [Keycloak Realm Email Configuration Guide](https://www.keycloak.org/docs/latest/server_admin/#_email).
 
-## 3. SMTP được cấu hình theo realm
+## 3. SMTP Is Configured per Realm
 
-Trong Admin Console, chọn realm cần cấu hình rồi vào **Realm settings → Email** theo giao diện phiên bản đang dùng.
+In the Admin Console, select the target realm and open **Realm settings → Email** per your version's UI.
 
 ```text
-Realm acme-mail-lab → cấu hình SMTP của acme-mail-lab
-Realm partners     → cấu hình SMTP của partners
+Realm acme-mail-lab → SMTP settings of acme-mail-lab
+Realm partners      → SMTP settings of partners
 ```
 
-Không cho rằng cấu hình trong `master` sẽ tự động áp dụng cho mọi realm khác. Cùng một SMTP relay có thể được nhiều realm sử dụng, nhưng việc quản lý giá trị và quyền truy cập ở từng realm vẫn cần được xác định.
+Do not assume settings in `master` automatically apply to other realms. The same SMTP relay can be shared across realms, but value management and access permissions per realm must still be defined.
 
-Với nhiều tenant, cần quy định:
+With multiple tenants, establish:
 
-- Realm dùng sender và credential riêng hay chia sẻ relay.
-- Ai được thay SMTP host hoặc địa chỉ người gửi.
-- Giới hạn gửi và khả năng quan sát theo realm.
-- Quy trình thay secret mà không làm hỏng các bên dùng chung.
+- Whether each realm uses its own sender and credentials or shares a relay.
+- Who is allowed to change the SMTP host or sender address.
+- Sending limits and per-realm observability.
+- Procedures to rotate secrets without breaking sharing parties.
 
-Người có quyền đổi SMTP có thể ảnh hưởng đường nhận email hành động của người dùng. Cấp quyền và truy vết thay đổi tương xứng với tác động đó.
+Someone with permission to change SMTP can affect the delivery path of user action emails. Grant permissions and audit changes commensurate with that impact.
 
-## 4. Hiểu các trường trước khi điền
+## 4. Understanding Fields Before Filling Them In
 
-### 4.1. Danh tính người gửi
+### 4.1. Sender Identity
 
-| Trường | Mục đích | Ví dụ lab |
+| Field | Purpose | Lab Example |
 |---|---|---|
-| From | Địa chỉ hiển thị trong header người gửi | `no-reply@example.test` |
-| From display name | Tên dễ đọc đi kèm From | `Acme Identity Lab` |
-| Reply to | Địa chỉ nhận khi người dùng trả lời nếu được đặt | `support@example.test` |
-| Reply to display name | Tên hiển thị cho địa chỉ trả lời | `Acme Lab Support` |
-| Envelope from | Địa chỉ envelope phục vụ xử lý bounce theo cấu hình | Để trống nếu lab không cần |
+| From | Address displayed in the sender header | `no-reply@example.test` |
+| From display name | Human-readable name paired with From | `Acme Identity Lab` |
+| Reply to | Destination address when a user replies, if set | `support@example.test` |
+| Reply to display name | Display name for the reply address | `Acme Lab Support` |
+| Envelope from | Envelope address for bounce handling as configured | Leave blank if lab does not need it |
 
-From và SMTP username không phải lúc nào cũng là cùng một địa chỉ. Relay thật có thể chỉ cho credential gửi với sender đã được xác minh hoặc nằm trong phạm vi được phép.
+From and SMTP username are not always the same address. Real relays may only allow credentials to send from verified or permitted sender addresses.
 
-Reply-To điều khiển nơi thư trả lời được gửi đến, không cấp quyền gửi thư thay địa chỉ đó. Envelope sender thuộc lớp vận chuyển và có thể chịu quy tắc của nhà cung cấp; không dùng nó như một cách bỏ qua chính sách From.
+Reply-To controls where replies go; it does not grant permission to send mail on behalf of that address. Envelope sender operates at the transport layer and may be subject to provider rules; do not use it as a way to bypass From policies.
 
-Tài liệu Keycloak mô tả các trường người gửi và địa chỉ envelope trong phần cấu hình email. [Các trường email của realm](https://www.keycloak.org/docs/latest/server_admin/#_email).
+Keycloak documentation describes the sender and envelope address fields under realm email settings. [Realm Email Fields](https://www.keycloak.org/docs/latest/server_admin/#_email).
 
-### 4.2. Kết nối và xác thực
+### 4.2. Connection and Authentication
 
-| Thông tin | Cần lấy từ đâu? | Lỗi dễ gặp |
+| Information | Where to Get It | Common Mistake |
 |---|---|---|
-| Host | Cấu hình SMTP server/relay | Dùng URL có `https://` thay hostname |
-| Port | Hướng dẫn của server đang dùng | Chọn theo trí nhớ thay vì cơ chế thật |
-| TLS mode | Cơ chế server hỗ trợ và yêu cầu | Nhầm implicit TLS với STARTTLS |
-| Authentication | Chính sách relay | Tắt AUTH trên relay bắt buộc xác thực |
-| Username | Credential SMTP đã cấp | Nhầm với user Keycloak hoặc địa chỉ From |
-| Password/credential tương ứng | Kho secret hoặc quy trình cấp phát | Dùng lại password quản trị Keycloak |
+| Host | SMTP server/relay configuration | Entering a URL with `https://` instead of hostname |
+| Port | Guide for the server in use | Guessing from memory instead of actual mechanism |
+| TLS mode | Mechanism supported and required by server | Confusing implicit TLS with STARTTLS |
+| Authentication | Relay policy | Disabling AUTH on a relay requiring authentication |
+| Username | Issued SMTP credential | Confusing with Keycloak user or From address |
+| Password/credential | Secret store or provisioning process | Reusing Keycloak admin password |
 
-Host thường là hostname như `smtp.example.com` hoặc tên dịch vụ nội bộ; trường này không phải URL giao diện web của dịch vụ email.
+Host is usually a hostname like `smtp.example.com` or an internal service name; this field is not a webmail interface URL.
 
-Nếu provider yêu cầu cơ chế xác thực khác với password cơ bản, kiểm tra khả năng hỗ trợ của phiên bản Keycloak và chính sách provider. Không giả định mọi tài khoản email đều được phép dùng password đăng nhập web cho SMTP.
+If the provider requires an authentication mechanism other than basic password, check Keycloak version support and provider policy. Do not assume every email account allows using its web login password for SMTP.
 
-## 5. Chọn đúng TLS mode
+## 5. Choosing the Right TLS Mode
 
-Hai cơ chế cần phân biệt:
+Two mechanisms to distinguish:
 
-| Cơ chế | Khi bắt đầu mã hóa | Cổng thường gặp, không phải quy tắc tuyệt đối |
+| Mechanism | When Encryption Begins | Common Port (Not an Absolute Rule) |
 |---|---|---|
-| Implicit TLS | TLS bắt đầu ngay khi mở kết nối | `465` |
-| STARTTLS | Kết nối SMTP ban đầu rồi nâng cấp lên TLS | `587` |
-| SMTP không mã hóa trong sandbox cô lập | Không có TLS trong mô hình lab này | `1025` ở ví dụ Mailpit |
+| Implicit TLS | TLS starts immediately when opening connection | `465` |
+| STARTTLS | Plain SMTP connection first, then upgraded to TLS | `587` |
+| Unencrypted SMTP in isolated sandbox | No TLS in this lab model | `1025` in the Mailpit example |
 
-Các cổng và chế độ phải khớp cấu hình server. Không bật mọi công tắc SSL/STARTTLS để “càng nhiều càng tốt”. Ví dụ, nói chuyện implicit TLS với một cổng chờ SMTP thường có thể gây lỗi handshake hoặc timeout.
+Ports and modes must match server configuration. Do not enable every SSL/STARTTLS toggle thinking "more is better". For instance, speaking implicit TLS to a port expecting plain SMTP initiation can cause handshake failures or timeouts.
 
-Các chuẩn email mô tả implicit TLS trên cổng 465 và triển khai STARTTLS trên 587; mức bảo vệ phụ thuộc đàm phán TLS thành công và cấu hình xác minh đúng. [RFC 8314 về TLS cho email submission](https://www.rfc-editor.org/info/rfc8314/).
+Email standards describe implicit TLS on port 465 and STARTTLS deployment on 587; actual protection depends on successful TLS negotiation and proper verification settings. [RFC 8314 on TLS for Email Submission](https://www.rfc-editor.org/info/rfc8314/).
 
-Với relay thật, cần kiểm tra chứng thư, hostname và chuỗi tin cậy từ chính nơi Keycloak chạy. Không chữa lỗi chứng thư bằng cách tắt xác minh trên diện rộng.
+With real relays, verify certificates, hostnames, and trust chains from where Keycloak actually runs. Do not work around certificate errors by disabling verification broadly.
 
-Ví dụ sandbox không TLS ở phần sau chỉ dành cho mạng lab được giới hạn và dữ liệu tổng hợp. Nó không phải mẫu cấu hình credential SMTP qua mạng công cộng.
+The non-TLS sandbox example below is strictly for isolated lab networks and synthetic data. It is not a template for SMTP credentials over public networks.
 
-## 6. Chuẩn bị một SMTP sandbox
+## 6. Preparing an SMTP Sandbox
 
-Sandbox nhận và hiển thị thư trong môi trường thử nghiệm giúp kiểm tra nội dung mà không phát thư đến người dùng thật. Ví dụ dùng Mailpit; có thể thay bằng sandbox khác nếu giữ cùng mục tiêu và điều kiện kết nối.
+A test sandbox receives and displays emails in testing, letting you inspect content without sending mail to real users. The example uses Mailpit; you can substitute another sandbox if the same goals and connectivity conditions are met.
 
-Mailpit mặc định cung cấp SMTP ở cổng `1025` và giao diện web ở `8025`. SMTP mặc định không bật mã hóa hoặc xác thực; cấu hình thử nghiệm phải phản ánh đúng điều đó. [Cấu hình SMTP Mailpit](https://mailpit.axllent.org/docs/configuration/smtp/).
+By default, Mailpit provides SMTP on port `1025` and a web UI on `8025`. Default SMTP has neither encryption nor authentication enabled; test configuration must reflect this accurately. [Mailpit SMTP Configuration](https://mailpit.axllent.org/docs/configuration/smtp/).
 
-### 6.1. Ví dụ hai container cùng một mạng lab
+### 6.1. Example: Two Containers on One Lab Network
 
-Giả sử Keycloak lab đã có container `keycloak-lab`. Tạo một mạng riêng cho bài học nếu chưa có mạng tương ứng:
+Assume the Keycloak lab already has container `keycloak-lab`. Create a dedicated network for the lesson if none exists:
 
 ```powershell
 docker network create iam-mail-lab
 ```
 
-Khởi động sandbox, thay placeholder bằng tag hoặc digest đã chọn:
+Start the sandbox, replacing the placeholder with a verified tag or digest:
 
 ```powershell
 docker run --detach --name smtp-lab `
     --network iam-mail-lab `
     --publish 127.0.0.1:8025:8025 `
-    axllent/mailpit:<VERSION_DA_KIEM_THU>
+    axllent/mailpit:<VERIFIED_VERSION>
 ```
 
-Kết nối đúng container Keycloak lab vào mạng đó nếu chưa kết nối:
+Connect the Keycloak lab container to that network if not already connected:
 
 ```powershell
 docker network connect iam-mail-lab keycloak-lab
 ```
 
-Nếu tên mạng hoặc container đã tồn tại, kiểm tra quyền sở hữu và kết nối hiện có thay vì xóa chúng để chạy lại lệnh.
+If the network or container name already exists, check ownership and existing connections rather than deleting them just to rerun commands.
 
-Điểm quan trọng của mô hình:
+Key point of this topology:
 
 ```text
 Keycloak container → smtp-lab:1025
-Trình duyệt trên host → http://localhost:8025
+Browser on host    → http://localhost:8025
 ```
 
-Cổng SMTP không được publish ra host trong ví dụ này. Giao diện xem thư chỉ bind loopback. Không bật forwarding hoặc relay ra ngoài cho bài thực hành nếu không có mục đích thử nghiệm riêng.
+The SMTP port is not published to the host in this example. The web UI is bound to loopback only. Do not enable external forwarding or relaying for this lab unless there is a specific testing need.
 
-Mailpit hỗ trợ image Docker và có thể giao tiếp qua mạng container mà không cần công bố cổng SMTP ra toàn host. [Hướng dẫn Docker của Mailpit](https://mailpit.axllent.org/docs/install/docker/).
+Mailpit supports a Docker image and can communicate over a container network without exposing the SMTP port to the entire host. [Mailpit Docker Guide](https://mailpit.axllent.org/docs/install/docker/).
 
-### 6.2. Vì sao không đặt SMTP host là localhost?
+### 6.2. Why Not Set SMTP Host to localhost?
 
-Trong container Keycloak, `localhost` chỉ chính container Keycloak. SMTP sandbox đang ở container khác nên dùng tên `smtp-lab` trên mạng chung.
+Inside the Keycloak container, `localhost` refers to the Keycloak container itself. The SMTP sandbox is in another container, so use the name `smtp-lab` on the shared network.
 
-Nếu Keycloak chạy trực tiếp trên host hoặc ở Kubernetes, địa chỉ phù hợp sẽ khác. Kiểm tra đường mạng từ **tiến trình Keycloak**, không chỉ từ trình duyệt trên máy cá nhân.
+If Keycloak runs directly on the host or in Kubernetes, the appropriate address will differ. Test network reachability from the **Keycloak process**, not just from a browser on your local machine.
 
-Giao diện web mở được ở `localhost:8025` chỉ chứng minh đường trình duyệt đến UI sandbox hoạt động; chưa chứng minh Keycloak kết nối được SMTP.
+Being able to open the web UI at `localhost:8025` only proves browser-to-sandbox-UI connectivity works; it does not prove Keycloak can reach SMTP.
 
-## 7. Cấu hình realm cho sandbox
+## 7. Configuring the Realm for the Sandbox
 
-Trong realm `acme-mail-lab`, điền cấu hình minh họa:
+In the `acme-mail-lab` realm, enter the illustrative configuration:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | From | `no-reply@example.test` |
 | From display name | `Acme Identity Lab` |
-| Reply to | `support@example.test` nếu cần thử |
+| Reply to | `support@example.test` if needed for testing |
 | Host | `smtp-lab` |
 | Port | `1025` |
-| Enable SSL | Tắt trong mô hình sandbox mặc định này |
-| Enable StartTLS | Tắt trong mô hình sandbox mặc định này |
-| Authentication | Tắt trong mô hình sandbox mặc định này |
+| Enable SSL | Disabled in this default sandbox model |
+| Enable StartTLS | Disabled in this default sandbox model |
+| Authentication | Disabled in this default sandbox model |
 
-Không nhập SMTP password thật vào sandbox không yêu cầu xác thực. Nếu đã chủ động cấu hình Mailpit với TLS hoặc AUTH, phải dùng thông số tương ứng thay vì bảng trên.
+Do not enter real SMTP passwords into a sandbox that does not require authentication. If you intentionally configured Mailpit with TLS or AUTH, use matching parameters instead of the table above.
 
-Lưu cấu hình theo giao diện hỗ trợ. Đọc lại để xác nhận đúng realm và các giá trị không bị ghi đè bởi một nguồn cấu hình tự động.
+Save settings via the supported UI. Read them back to verify the right realm and ensure values are not overwritten by an automated configuration source.
 
-### 7.1. Biểu diễn cấu hình qua Admin REST API
+### 7.1. Configuration Representation via Admin REST API
 
-Trong `RealmRepresentation`, SMTP được biểu diễn bằng map `smtpServer`. Ví dụ chỉ chứa cấu hình sandbox không secret:
+In `RealmRepresentation`, SMTP is represented by the `smtpServer` map. Example containing only non-secret sandbox settings:
 
 ```json
 {
@@ -207,49 +207,49 @@ Trong `RealmRepresentation`, SMTP được biểu diễn bằng map `smtpServer`
 }
 ```
 
-Map SMTP thường dùng giá trị chuỗi như ví dụ. Khi tự động hóa, dùng cấu trúc được tài liệu hóa cho phiên bản đang chạy và kiểm tra rõ tập thuộc tính cần giữ; không giả định việc gửi một map rút gọn luôn giữ mọi trường SMTP đã có.
+The SMTP map typically uses string values as shown. When automating, use the structure documented for the running version and explicitly verify which attributes need to be preserved; do not assume sending a partial map preserves all existing SMTP fields.
 
-Nếu đọc API thấy password bị che hoặc không được trả đầy đủ, đừng lấy giá trị che làm secret thật rồi gửi lại. Chỉ cập nhật credential theo cơ chế và quy trình được hỗ trợ.
+If reading the API returns a masked or omitted password, do not take the masked placeholder as the real secret and send it back. Update credentials only through supported mechanisms and procedures.
 
-Việc cấp cấu hình email qua API vẫn cần quyền quản trị realm và HTTPS ở môi trường truy cập qua mạng. [Tham chiếu realm và SMTP test API](https://www.keycloak.org/docs-api/latest/rest-api/).
+Configuring email settings via API still requires realm admin permissions and HTTPS in networked environments. [Realm and SMTP Test API Reference](https://www.keycloak.org/docs-api/latest/rest-api/).
 
-## 8. Kiểm tra gửi thử từ Admin Console
+## 8. Testing Delivery from the Admin Console
 
-### 8.1. Chuẩn bị người nhận của phép thử
+### 8.1. Preparing the Test Recipient
 
-Trước khi bấm **Test connection**, kiểm tra user quản trị đang thao tác có địa chỉ email phù hợp với sandbox, ví dụ:
+Before clicking **Test connection**, verify the acting admin user has an email address suitable for the sandbox, for example:
 
 ```text
 admin-lab@example.test
 ```
 
-Keycloak có API SMTP test mô tả phép thử với người dùng đang đăng nhập. Vì vậy, thiếu email của chủ thể thực hiện có thể làm phép thử thất bại dù SMTP host và port đúng. [API `testSMTPConnection`](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+Keycloak's SMTP test API describes testing against the currently logged-in user. Therefore, if the acting principal lacks an email address, the test can fail even when SMTP host and port are correct. [`testSMTPConnection` API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-Nếu quản trị viên đăng nhập ở `master` rồi quản lý realm lab, phân biệt email của tài khoản quản trị đó với email của một user nghiệp vụ trong realm lab. Không sửa ngẫu nhiên email của user khác để chữa phép thử gửi đến người đang đăng nhập.
+If the administrator logs into `master` to manage the lab realm, distinguish that admin account's email from a business user's email inside the lab realm. Do not randomly modify another user's email just to fix a test sent to the logged-in principal.
 
-Với service account không có ngữ cảnh người nhận phù hợp, không giả định thao tác test có cùng hành vi với console của quản trị viên dạng user.
+With a service account lacking an appropriate recipient context, do not assume the test operation behaves identically to an interactive user admin console session.
 
-### 8.2. Thực hiện và đối chiếu hai phía
+### 8.2. Executing and Cross-Checking Both Sides
 
-1. Xác nhận đang ở `acme-mail-lab`.
-2. Kiểm tra các giá trị SMTP cần thử.
-3. Bấm Test connection theo giao diện.
-4. Ghi nhận thông báo thành công hoặc thất bại.
-5. Mở `http://localhost:8025` và tìm thư theo người nhận/thời điểm.
-6. Kiểm tra địa chỉ From, người nhận và nội dung thử.
+1. Confirm you are in `acme-mail-lab`.
+2. Review the SMTP values to test.
+3. Click Test connection in the UI.
+4. Record the success or failure message.
+5. Open `http://localhost:8025` and locate the message by recipient/timestamp.
+6. Verify the From address, recipient, and test content.
 
-Một thông báo thành công từ console và một thư nhìn thấy trong sandbox tạo bằng chứng rõ hơn chỉ một phía. Nếu GUI hỗ trợ thử giá trị chưa lưu, việc test thành công vẫn chưa chứng minh các giá trị đã được lưu; lưu và đọc lại cấu hình theo quy trình.
+A success notice in the console combined with a visible message in the sandbox provides stronger evidence than either side alone. If the GUI supports testing unsaved values, a successful test does not yet prove values are saved; save and read back settings per procedure.
 
-Không bấm gửi lặp nhanh nhiều lần. Một lỗi cần được khoanh vùng bằng log và phản hồi, không bằng cách tạo thêm nhiều thư giống nhau.
+Do not click send repeatedly in rapid succession. Diagnose an error using logs and responses rather than generating duplicate emails.
 
-### 8.3. Dạng request API để nhận diện
+### 8.3. API Request Shape for Recognition
 
-Ví dụ không có credential SMTP vì dùng sandbox:
+Example without SMTP credentials since the sandbox is used:
 
 ```http
 POST /admin/realms/acme-mail-lab/testSMTPConnection HTTP/1.1
 Host: sso-lab.example.com
-Authorization: Bearer <token-quan-tri-du-quyen>
+Authorization: Bearer <privileged-admin-token>
 Content-Type: application/json
 
 {
@@ -262,196 +262,196 @@ Content-Type: application/json
 }
 ```
 
-Đây là thao tác có phát sinh thư thử, không chỉ một request đọc cấu hình. Không dùng token thật hoặc password thật trong tài liệu mẫu và log chia sẻ.
+This operation triggers an actual test email, not merely a configuration read request. Never place real tokens or real passwords in sample documentation or shared logs.
 
-## 9. Kiểm tra một email hành động thật của realm
+## 9. Testing a Real Realm Action Email
 
-SMTP test chủ yếu kiểm tra đường gửi thử. Tiếp theo cần dùng một hành trình thực tế với user tổng hợp.
+The SMTP test mainly verifies the test-delivery path. Next, use a realistic journey with a synthetic user.
 
-### 9.1. Thử xác minh email
+### 9.1. Testing Email Verification
 
-Chuẩn bị user lab:
+Prepare a lab user:
 
 ```text
 Username: mail-lab-user
 Email: learner-lab@example.test
-Email verified: chưa xác minh theo trạng thái cần thử
+Email verified: unverified per the state to test
 ```
 
-Dùng chức năng gửi email xác minh được hỗ trợ trong trang user hoặc hành trình đã cấu hình. Sau đó:
+Use the supported send-verification-email function on the user page or configured journey. Then:
 
-1. Tìm thư gửi đến `learner-lab@example.test` trong sandbox.
-2. Kiểm tra subject và nội dung ở ngôn ngữ dự kiến.
-3. Đối chiếu link có đúng hostname, scheme, realm và base path không.
-4. Mở link trong ngữ cảnh trình duyệt phù hợp của user lab.
-5. Hoàn tất hành động nếu hệ thống yêu cầu bước bổ sung.
-6. Đọc lại trạng thái user để xác nhận kết quả.
+1. Locate the email sent to `learner-lab@example.test` in the sandbox.
+2. Check the subject and body in the expected language.
+3. Verify the link has the right hostname, scheme, realm, and base path.
+4. Open the link in an appropriate browser context for the lab user.
+5. Complete the action if the system requires additional steps.
+6. Read back the user status to confirm the outcome.
 
-Không đánh dấu thủ công `emailVerified=true` chỉ để báo bài kiểm thử xác minh email đã thành công. Điều đó bỏ qua chính hành trình cần kiểm chứng.
+Do not manually set `emailVerified=true` just to mark the email verification test as passed. That skips the exact journey under verification.
 
-### 9.2. Thử đặt lại mật khẩu nếu thuộc phạm vi lab
+### 9.2. Testing Password Reset If in Lab Scope
 
-Với user tổng hợp và chính sách cho phép, thử luồng quên mật khẩu hoặc hành động cập nhật password do quản trị viên gửi. Xác nhận thư, link và kết quả theo hành trình thực tế.
+With a synthetic user and permitting policy, test the forgot-password flow or an admin-sent update password action. Verify the email, link, and outcome through the actual journey.
 
-Một trang phản hồi chung có thể được thiết kế để hạn chế tiết lộ tài khoản tồn tại. Vì vậy, không dùng chỉ câu thông báo trên trang làm bằng chứng thư đã được gửi hoặc user chắc chắn tồn tại.
+A generic response page may be designed to limit account enumeration. Therefore, do not rely solely on an on-page message as proof that an email was sent or a user definitely exists.
 
-Không thử vào email của người dùng thật để kiểm tra luồng. Cũng không sử dụng lại link mật khẩu trong báo cáo; link có thể chứa thông tin cho phép thực hiện hành động nhạy cảm trong thời gian hiệu lực.
+Do not test against real users' email addresses. Also do not reuse password reset links in reports; links may contain tokens capable of performing sensitive actions while valid.
 
-### 9.3. Link sai URL là lớp lỗi khác SMTP
+### 9.3. Wrong Link URL Is a Different Error Layer from SMTP
 
-Ví dụ email đã có trong sandbox nhưng link trỏ đến:
+For example, the email arrived in the sandbox, but the link points to:
 
 ```text
 http://keycloak-internal:8080/realms/acme-mail-lab/...
 ```
 
-Trong khi người dùng phải truy cập:
+Whereas users must access:
 
 ```text
 https://sso.example.com/realms/acme-mail-lab/...
 ```
 
-Đường SMTP có thể hoạt động đúng, còn cấu hình hostname/proxy sai. Không đổi SMTP password để chữa URL trong nội dung.
+The SMTP path may be working fine while hostname/proxy settings are wrong. Do not change the SMTP password to fix URLs inside email bodies.
 
-Tương tự, hostname `localhost` chỉ dùng được ở máy có dịch vụ tương ứng. Khi người dùng mở thư trên điện thoại, `localhost` là điện thoại, không phải máy thực hành.
+Similarly, `localhost` only resolves to the machine running the corresponding service. When a user opens an email on their phone, `localhost` is the phone, not the lab machine.
 
-## 10. Chuyển sang relay có TLS và xác thực
+## 10. Transitioning to a Relay with TLS and Authentication
 
-Khi dùng hệ thống gửi thật hoặc môi trường staging có kiểm soát, thu thập thông tin từ chủ sở hữu relay:
+When using a real delivery system or controlled staging environment, gather details from the relay owner:
 
 ```text
-SMTP hostname và port
-Implicit TLS hay STARTTLS
-Cơ chế xác thực được cho phép
-Credential riêng cho dịch vụ Keycloak
-Địa chỉ/domain From được phép
-Chính sách envelope sender
-Giới hạn gửi, người nhận và kích thước thư
-Cách quan sát message ID, bounce hoặc từ chối
+SMTP hostname and port
+Implicit TLS vs. STARTTLS
+Permitted authentication mechanisms
+Dedicated credential for the Keycloak service
+Allowed From addresses/domains
+Envelope sender policies
+Sending, recipient, and message size limits
+How to observe message IDs, bounces, or rejections
 ```
 
-Ví dụ khái niệm cho một relay yêu cầu STARTTLS:
+Conceptual example for a relay requiring STARTTLS:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 |---|---|
 | Host | `smtp.example.com` |
-| Port | Theo relay, thường là `587` cho mô hình này |
-| SSL | Tắt khi cấu hình chọn STARTTLS đúng theo server |
-| StartTLS | Bật theo yêu cầu relay |
-| Authentication | Bật nếu relay yêu cầu |
-| Username/credential | Do quy trình cấp phát riêng cung cấp |
-| From | Địa chỉ đã được relay cho phép |
+| Port | Per relay, commonly `587` for this model |
+| SSL | Disabled when configured for STARTTLS per server |
+| StartTLS | Enabled per relay requirement |
+| Authentication | Enabled if relay requires |
+| Username/credential | Provided by separate provisioning process |
+| From | Address authorized by the relay |
 
-Không coi bảng là cấu hình của một nhà cung cấp cụ thể. Nếu provider yêu cầu implicit TLS, đổi sang mô hình tương ứng và kiểm tra lại.
+Do not treat the table as a configuration for a specific provider. If a provider requires implicit TLS, switch to the corresponding model and retest.
 
-Credential SMTP cần được bảo vệ như secret: không commit, không đưa vào image và không in toàn bộ cấu hình khi debug. Xoay credential theo quy trình có phối hợp nếu nhiều realm đang dùng chung.
+SMTP credentials must be protected as secrets: never commit them, bake them into images, or print full configurations when debugging. Rotate credentials in coordination if multiple realms share them.
 
-## 11. Phát thư đến hộp thư thật là một phép kiểm chứng khác
+## 11. Delivery to Real Mailboxes Is Another Verification Layer
 
-Khi SMTP relay đã chấp nhận thư nhưng người nhận không thấy, cần xem:
+When the SMTP relay accepts a message but the recipient does not see it, check:
 
-- Thư đang ở queue, bị trì hoãn hay đã có bounce.
-- Chính sách sandbox của nhà cung cấp có giới hạn người nhận không.
-- Sender/domain đã đáp ứng yêu cầu xác minh của relay chưa.
-- Thư nằm ở Spam/Junk hoặc bị quy tắc hộp thư xử lý không.
-- Chủ sở hữu email đã cấu hình các cơ chế xác thực domain theo hệ thống gửi chưa.
-- Có rate limit hoặc quota đang tác động không.
+- Whether the message is queued, delayed, or bounced.
+- Whether the provider's sandbox policy restricts recipients.
+- Whether the sender/domain meets the relay's verification requirements.
+- Whether the message landed in Spam/Junk or was filtered by mailbox rules.
+- Whether the email owner configured domain authentication mechanisms for the sending system.
+- Whether rate limits or quotas are taking effect.
 
-Không dùng sandbox nhận cục bộ để kết luận khả năng phát thư qua Internet đã được bảo đảm. Sandbox giúp kiểm tra tích hợp và nội dung; đường phát thật có các hệ thống trung gian và chính sách riêng.
+Do not use a local capture sandbox to conclude that Internet email deliverability is guaranteed. A sandbox validates integration and content; real delivery traverses intermediaries and separate policies.
 
-Nếu cần hỗ trợ vận hành, cung cấp thời điểm, realm, loại email và message ID phù hợp thay cho việc gửi toàn bộ nội dung chứa link hành động.
+If operational support is needed, provide the timestamp, realm, email type, and relevant message ID rather than forwarding full content containing action links.
 
-## 12. Chẩn đoán lỗi theo từng tầng
+## 12. Diagnosing Errors by Layer
 
-| Hiện tượng | Tầng cần kiểm tra trước | Điều nên đối chiếu |
+| Symptom | Layer to Check First | What to Inspect |
 |---|---|---|
-| Không resolve được host | DNS/mạng từ Keycloak | Hostname, network container hoặc service DNS |
-| Connection refused | TCP/listener | Server chạy chưa, port đúng chưa |
-| Timeout | Đường mạng hoặc chính sách truy cập | Firewall, route, egress và endpoint |
-| TLS handshake lỗi | Mã hóa và chứng thư | Mode, port, hostname và chuỗi tin cậy |
-| AUTH bị từ chối | Credential hoặc chính sách provider | Đúng user, secret, cơ chế và quyền SMTP chưa |
-| Relay từ chối sender | Chính sách gửi | From/envelope sender có được phép không |
-| Console test lỗi nhưng host/port đúng | Ngữ cảnh phép thử | Người đang đăng nhập có email hợp lệ không |
-| Test thành công nhưng không thấy thư | Phát thư/quan sát | Đúng người nhận, sandbox, queue và thời điểm chưa |
-| Mailpit có thư nhưng link không mở được | URL hành động | Hostname, scheme, realm, base path và thiết bị mở |
-| Reset password không có email | Hành trình tài khoản | User, policy, trạng thái và log gửi thư |
-| Chỉ một replica gửi được | Cấu hình/mạng theo instance | Secret, DNS, egress và cấu hình rollout có đồng nhất không |
+| Cannot resolve host | DNS/network from Keycloak | Hostname, container network, or service DNS |
+| Connection refused | TCP/listener | Is server running, is port right? |
+| Timeout | Network path or access policy | Firewall, routes, egress, and endpoints |
+| TLS handshake error | Encryption and certificates | Mode, port, hostname, and trust chain |
+| AUTH rejected | Credentials or provider policy | Correct user, secret, mechanism, and SMTP permissions? |
+| Relay rejects sender | Sending policy | Is From/envelope sender permitted? |
+| Console test fails though host/port are right | Test context | Does the logged-in user have a valid email? |
+| Test succeeds but email not visible | Delivery/observation | Right recipient, sandbox, queue, and timestamp? |
+| Mailpit has email but link fails to open | Action URL | Hostname, scheme, realm, base path, and client device |
+| Reset password sends no email | Account journey | User, policy, status, and mail logs |
+| Only one replica can send | Per-instance config/network | Are secrets, DNS, egress, and rollout config uniform? |
 
-Đọc log ở thời điểm đã ghi nhận. Không bật mức debug hoặc protocol trace rồi chia sẻ nguyên bản khi chưa xem dữ liệu nhạy cảm có xuất hiện không.
+Read logs at the recorded timestamp. Do not enable debug or protocol trace levels and share raw output without checking for sensitive data.
 
-Một phép thử TCP thành công chỉ chứng minh có kết nối đến cổng, chưa chứng minh TLS, AUTH hoặc quyền gửi. Một SMTP test thành công cũng chưa chứng minh link hành động và policy tài khoản đúng.
+A successful TCP test only proves port connectivity, not TLS, AUTH, or sending permissions. A successful SMTP test also does not prove action links and account policies are correct.
 
-## 13. Quan sát và vận hành sau cấu hình
+## 13. Monitoring and Operations After Configuration
 
-Các email danh tính là một phần trải nghiệm phục hồi tài khoản, cần được theo dõi như chức năng hệ thống:
+Identity emails are part of the account recovery experience and should be monitored as a system function:
 
-- Tỷ lệ gửi thất bại và nguyên nhân chính.
-- Thời gian hoàn tất gửi theo những chỉ số nền tảng hỗ trợ.
-- Quota hoặc giới hạn của relay.
-- Lỗi đồng loạt sau thay secret, chứng thư hoặc chính sách nhà cung cấp.
-- Sai lệch cấu hình giữa các môi trường hoặc instance.
+- Failure rates and primary causes.
+- Delivery completion time via platform-supported metrics.
+- Relay quotas or limits.
+- Widespread failures after rotating secrets, certificates, or provider policies.
+- Configuration drift across environments or instances.
 
-Không retry vô hạn trên mọi lỗi. Một cấu hình credential sai hoặc sender bị từ chối cần được sửa; gửi lại liên tục chỉ tăng lỗi và có thể chạm giới hạn provider.
+Do not retry indefinitely on every error. Invalid credentials or rejected senders must be fixed; retrying constantly only increases errors and may hit provider limits.
 
-Nếu công cụ cấu hình tự động quản lý realm, đưa thay đổi SMTP vào nguồn quản lý tương ứng theo quy trình. Chỉnh Console mà không cập nhật nguồn khai báo có thể bị ghi đè ở lần đồng bộ sau.
+If automated configuration tools manage the realm, bring SMTP changes into the corresponding management source per workflow. Editing the Console without updating the declarative source can be overwritten on the next sync.
 
-Không dùng password quản trị cá nhân làm password SMTP. Tách credential theo mục đích giúp thay thế và thu hồi mà không kéo theo các đường truy cập khác.
+Do not use personal admin passwords as SMTP passwords. Separating credentials by purpose allows rotation and revocation without disrupting other access paths.
 
-## 14. Dọn dữ liệu thử nghiệm
+## 14. Cleaning Up Test Data
 
-Email sandbox có thể chứa link xác minh hoặc reset password còn hiệu lực. Hộp thư lab cũng cần quyền truy cập và thời hạn giữ phù hợp.
+Sandbox emails may contain still-valid verification or password reset links. Lab mailboxes also require appropriate access controls and retention limits.
 
-Khi kết thúc:
+When finished:
 
-1. Xóa hoặc xử lý thư của đúng lần chạy trong sandbox.
-2. Dọn user tổng hợp và hành động/phiên liên quan theo phạm vi lab.
-3. Khôi phục cấu hình SMTP trước đó nếu bài thực hành chỉ tạm thay một realm được quản lý.
-4. Thu hồi credential relay riêng nếu không còn dùng.
-5. Dừng/xóa đúng sandbox và mạng riêng khi không còn phụ thuộc.
-6. Làm sạch log, ảnh chụp và artifact được giữ; không lưu link hành động nguyên vẹn.
+1. Delete or handle messages from that exact run in the sandbox.
+2. Clean up synthetic users and related actions/sessions within lab scope.
+3. Restore prior SMTP settings if the exercise temporarily modified a managed realm.
+4. Revoke dedicated relay credentials if no longer used.
+5. Stop/remove the dedicated sandbox and network when no dependencies remain.
+6. Scrub logs, screenshots, and retained artifacts; do not store intact action links.
 
-Không dừng sandbox dùng chung hoặc xóa cả hộp thư lab của nhóm khi chỉ cần dọn thư của cá nhân. Nếu volume hoặc DB của sandbox giữ thư qua restart, dừng container không tự giải quyết dữ liệu đó.
+Do not stop a shared sandbox or wipe an entire team lab mailbox when only personal test emails need cleanup. If sandbox volumes or DBs persist mail across restarts, stopping the container does not clear that data.
 
-## 15. Tiêu chí hoàn thành bài thực hành
+## 15. Lab Completion Criteria
 
-| Tiêu chí | Bằng chứng không chứa secret |
+| Criterion | Evidence Containing No Secrets |
 |---|---|
-| Đúng realm | Tên realm, môi trường và phiên bản Keycloak |
-| Đúng cấu hình mạng | SMTP host/port nhìn từ Keycloak |
-| Đúng mode | Ghi rõ sandbox không TLS hoặc TLS/AUTH theo relay |
-| Test connection | Kết quả và thời điểm, đúng email người nhận phép thử |
-| Nhìn thấy thông điệp | Người nhận, From và subject trong sandbox |
-| Email hành động | Hoàn tất xác minh hoặc luồng được chọn bằng user tổng hợp |
-| URL hợp lệ | Đúng scheme, hostname, realm và base path |
-| Secret được quản lý | Ghi cơ chế lưu/cấp phát, không ghi giá trị |
-| Dữ liệu được xử lý | Thư, user và tài nguyên lab có trạng thái rõ |
+| Correct realm | Realm name, environment, and Keycloak version |
+| Correct network config | SMTP host/port as seen from Keycloak |
+| Correct mode | Note non-TLS sandbox or relay TLS/AUTH |
+| Test connection | Result and timestamp, exact test recipient email |
+| Message observed | Recipient, From, and subject in sandbox |
+| Action email | Completed verification or chosen flow with synthetic user |
+| Valid URL | Correct scheme, hostname, realm, and base path |
+| Managed secrets | Record storage/provisioning mechanism, not values |
+| Data handled | Clear status of emails, users, and lab resources |
 
-Mẫu ghi kết quả:
+Result log template:
 
 ```text
-Realm và môi trường:
+Realm and environment:
 SMTP server/port:
-Mô hình mạng:
-TLS mode và cơ chế xác thực:
-From và người nhận phép thử:
-Kết quả SMTP test:
-Kết quả quan sát thư:
-Hành trình email tài khoản đã kiểm thử:
-Kết quả kiểm tra link:
-Phần chưa kiểm chứng, ví dụ phát thư Internet:
-Trạng thái dọn lab:
+Network topology:
+TLS mode and authentication mechanism:
+From and test recipient:
+SMTP test result:
+Email observation result:
+Account email journey tested:
+Link check result:
+Unverified parts (e.g., Internet delivery):
+Lab cleanup status:
 ```
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao cấu hình SMTP trong `master` không tự chứng minh realm khác gửi được thư?
-2. From, SMTP username và envelope sender có thể khác nhau ở đâu?
-3. STARTTLS khác implicit TLS ở thời điểm bắt đầu mã hóa như thế nào?
-4. Vì sao `localhost` thường là SMTP host sai khi Keycloak và sandbox ở hai container?
-5. SMTP test có thể thất bại vì email của người quản trị ở trường hợp nào?
-6. Relay chấp nhận thư còn khác việc người dùng nhận và hoàn tất hành động ở đâu?
-7. Nếu link trong thư trỏ về hostname nội bộ, cần kiểm tra lớp cấu hình nào?
-8. Vì sao email sandbox và HAR có thể là dữ liệu nhạy cảm dù không chứa password dạng rõ?
-9. Khi chuyển từ sandbox sang relay thật, những giả định nào phải được kiểm tra lại?
+1. Why does SMTP configuration in `master` not prove another realm can send mail?
+2. Where can From, SMTP username, and envelope sender differ?
+3. How does STARTTLS differ from implicit TLS in terms of when encryption starts?
+4. Why is `localhost` usually the wrong SMTP host when Keycloak and the sandbox run in separate containers?
+5. Under what circumstance can the SMTP test fail because of the administrator's email?
+6. How does relay acceptance differ from a user receiving the email and completing the action?
+7. If an email link points to an internal hostname, which configuration layer needs inspection?
+8. Why can sandbox emails and HAR files be sensitive data even without plaintext passwords?
+9. When moving from a sandbox to a real relay, which assumptions must be re-verified?
 
-Một cấu hình email hoàn chỉnh cần đúng kết nối, đúng quyền gửi và đúng hành trình người dùng. Thử từng tầng giúp tìm đúng nguyên nhân, đồng thời tránh nhầm một thông báo gửi thành công với khả năng khôi phục tài khoản đã được kiểm chứng.
+A complete email configuration requires valid connectivity, valid sending permissions, and valid user journeys. Testing layer by layer helps isolate root causes and avoids mistaking a send confirmation for a verified account recovery capability.

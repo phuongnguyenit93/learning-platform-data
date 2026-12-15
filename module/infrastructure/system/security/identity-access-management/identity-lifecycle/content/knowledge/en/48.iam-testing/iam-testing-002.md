@@ -1,55 +1,55 @@
-# Kiểm thử Joiner trong vòng đời danh tính IAM
+# Joiner Testing in IAM Identity Lifecycle
 
-## 1. Mục tiêu
+## 1. Objectives
 
-**Joiner** là giai đoạn một cá nhân bắt đầu có quan hệ hợp lệ với tổ chức: nhân viên mới, nhà thầu, thực tập sinh hoặc đối tác. Kiểm thử Joiner xác minh chuỗi **xác thực nguồn danh tính → tạo identity → phê duyệt → cấp tài khoản → gán quyền → kiểm tra truy cập → kiểm toán**. Mục tiêu là giúp đúng người có đủ quyền đúng thời điểm, đồng thời không mở đường truy cập ngoài phạm vi đã duyệt.
+**Joiner** is the phase when an individual begins a valid relationship with the organization: a new employee, contractor, intern, or partner. Joiner testing verifies the chain **identity source verification → identity creation → approval → account provisioning → entitlement assignment → access verification → auditing**. The goal is to ensure the right person receives sufficient permissions at the right time while opening no access paths beyond the approved scope.
 
-Trong quản lý vòng đời danh tính IAM, Joiner phải kết nối nguồn HRIS hoặc hệ thống quản lý nhà thầu, IAM, IdP, SSO, SCIM, RBAC/ABAC và các ứng dụng đích. Một phản hồi tạo tài khoản thành công tại IdP chưa đủ chứng minh người dùng có quyền phù hợp ở ứng dụng. Ngược lại, cấp thừa quyền dù đăng nhập hoạt động bình thường vẫn là lỗi bảo mật nghiêm trọng.
+In IAM identity lifecycle management, Joiner must integrate the HRIS or contractor management source, IAM, IdP, SSO, SCIM, RBAC/ABAC, and target applications. A successful account creation response at the IdP does not prove the user has appropriate permissions inside the application. Conversely, over-provisioning permissions even when login works normally remains a severe security flaw.
 
-Yêu cầu kiểm thử gồm:
+Testing requirements include:
 
-- **Identity integrity:** một cá nhân gắn với một định danh ổn định, tránh gắn nhầm người do trùng tên hoặc email.
-- **Eligibility:** chỉ cấp quyền khi điều kiện xác minh, trạng thái hợp đồng, thời điểm hiệu lực và phê duyệt thỏa mãn.
-- **Least privilege:** entitlement đúng vai trò và thuộc tính, không mở quyền mặc định ngoài chính sách.
-- **End-to-end provisioning:** IdP và mọi ứng dụng nhận trạng thái đúng, kể cả khi đồng bộ bất đồng bộ hoặc gặp lỗi.
-- **Auditability:** có chứng cứ cho yêu cầu, người duyệt, hành động, retry, kết quả và trạng thái thực tế.
+- **Identity integrity:** each individual maps to a single stable identifier, preventing misattribution due to duplicate names or emails.
+- **Eligibility:** grant permissions only when verification conditions, contract status, effective timestamp, and approvals are satisfied.
+- **Least privilege:** entitlements match roles and attributes, without granting default out-of-policy permissions.
+- **End-to-end provisioning:** the IdP and all applications receive accurate state, even during asynchronous synchronization or errors.
+- **Auditability:** evidence exists for requests, approvers, actions, retries, outcomes, and actual state.
 
-## 2. Luồng Joiner và các điểm kiểm tra
+## 2. Joiner Flow and Checkpoints
 
 ~~~mermaid
 flowchart TD
-    H[HRIS / nguồn danh tính] --> V[Xác minh và ngày hiệu lực]
-    V --> I[Tạo identity ID ổn định]
-    I --> P[Tính quyền RBAC / ABAC]
-    P --> A{Cần phê duyệt?}
-    A -->|Có| G[Chờ quyết định]
-    A -->|Không| D[Provision IdP]
-    G -->|Đồng ý| D
-    G -->|Từ chối| X[Không cấp quyền]
-    D --> S[SSO / SCIM / ứng dụng]
-    S --> R[Readback tài khoản và quyền]
-    R --> T[Thử ALLOW và DENY]
-    T --> L[Audit / reconciliation]
+    H[HRIS / Identity Source] --> V[Verification and Effective Date]
+    V --> I[Create Stable Identity ID]
+    I --> P[Compute RBAC / ABAC Entitlements]
+    P --> A{Approval Required?}
+    A -->|Yes| G[Await Decision]
+    A -->|No| D[Provision IdP]
+    G -->|Approved| D
+    G -->|Rejected| X[Do Not Grant Permissions]
+    D --> S[SSO / SCIM / Applications]
+    S --> R[Readback Account and Entitlements]
+    R --> T[Test ALLOW and DENY]
+    T --> L[Audit / Reconciliation]
 ~~~
 
-| Bước | Dữ liệu cần quan sát | Điều kiện đạt |
+| Step | Data to Observe | Pass Criteria |
 |---|---|---|
-| Nhận sự kiện | Person ID, event ID, version, effectiveAt | Sự kiện hợp lệ, đúng chủ thể |
-| Xác minh | Trạng thái HR/nhà thầu, danh tính | Người chưa đủ điều kiện không có quyền |
-| Tính entitlement | Bộ phận, vùng, nhiệm vụ, thời hạn | Kết quả đúng chính sách phiên bản hiện tại |
-| Phê duyệt | Approver, SoD, quyền nhạy cảm | Không cấp đặc quyền khi chưa được duyệt |
-| Provisioning | IdP user, SCIM externalId, nhóm | Một account logic đúng mapping |
-| Readback | Trạng thái tại từng hệ thống | Quyền thực tế khớp quyền được duyệt |
-| Enforcement | Đăng nhập SSO, gọi API | Cho phép đúng và từ chối đúng |
-| Audit | Correlation ID, thời điểm, actor, outcome | Truy vết được toàn bộ tiến trình |
+| Event ingestion | Person ID, event ID, version, effectiveAt | Valid event, accurate subject |
+| Verification | HR/contractor status, identity | Ineligible individuals receive no access |
+| Entitlement calculation | Department, region, role, duration | Output matches current policy version |
+| Approval | Approver, SoD, sensitive permissions | No privileges granted prior to approval |
+| Provisioning | IdP user, SCIM externalId, groups | One logical account with accurate mapping |
+| Readback | State across each system | Actual permissions match approved entitlements |
+| Enforcement | SSO login, API calls | Correctly permits and denies requests |
+| Audit | Correlation ID, timestamp, actor, outcome | Entire workflow is traceable |
 
-Phân biệt ba trạng thái: **đã nhận sự kiện**, **đã thực thi provisioning** và **đã xác minh quyền tại đích**. Một hàng đợi chấp nhận message hoặc API trả HTTP 200 không đồng nghĩa Joiner hoàn tất.
+Distinguish three states: **event ingested**, **provisioning executed**, and **target permissions verified**. A message accepted by a queue or an API returning HTTP 200 does not mean Joiner is complete.
 
-## 3. Chuẩn bị dữ liệu và oracle kiểm thử
+## 3. Test Data Preparation and Test Oracle
 
-Trong môi trường thử nghiệm tách biệt, tạo danh tính giả có person ID cố định, event ID duy nhất, ngày hiệu lực, trạng thái xác minh, loại hợp đồng, bộ phận, vùng và người quản lý. Nên có các nhóm nhân viên chính thức, contractor, nhân sự quyền cao, người trở lại làm việc và trường hợp tên/email trùng.
+In an isolated test environment, create synthetic identities with fixed person IDs, unique event IDs, effective dates, verification status, contract types, departments, regions, and managers. Include categories for full-time employees, contractors, privileged personnel, rehires, and colliding names/emails.
 
-Ví dụ một bản ghi sự kiện thử:
+Example test event record:
 
 ~~~yaml
 eventId: join-1042-v1
@@ -66,7 +66,7 @@ requestedRoles:
   - sales-reader-vn
 ~~~
 
-Đây là schema minh họa; hệ thống thực tế có thể dùng tên trường và trạng thái khác. Test oracle phải xuất phát từ **chính sách được phê duyệt**, ví dụ:
+This is an illustrative schema; production systems may use different field names and statuses. The test oracle must derive from **approved policy**, for example:
 
 ~~~text
 if not verified or not approved or now < effectiveAt:
@@ -77,66 +77,66 @@ else:
     forbiddenAccess ∩ effectiveAccess = {}
 ~~~
 
-Không chỉ kiểm tra danh sách role: phải xác minh quyền kế thừa qua nhóm, quyền gán trực tiếp, nhóm lồng nhau, quy tắc ABAC và claim SSO còn nằm trong token/cache. Với các hệ thống hỗ trợ eventual consistency, xác định SLA hội tụ trước khi viết điều kiện timeout.
+Do not inspect only role lists: verify group-inherited permissions, direct grants, nested groups, ABAC rules, and SSO claims retained in tokens/caches. For systems supporting eventual consistency, define convergence SLAs before writing timeout assertions.
 
-## 4. Ma trận test case Joiner
+## 4. Joiner Test Case Matrix
 
-| ID | Điều kiện kiểm thử | Kết quả kỳ vọng | Ưu tiên |
+| ID | Test Condition | Expected Outcome | Priority |
 |---|---|---|---|
-| J01 | Người hợp lệ, được duyệt, đến ngày bắt đầu | Tạo đúng tài khoản, quyền tối thiểu | Rất cao |
-| J02 | Chưa được xác minh từ nguồn | Không kích hoạt truy cập | Rất cao |
-| J03 | Ngày bắt đầu ở tương lai | Không được truy cập dữ liệu sớm | Cao |
-| J04 | Quyền đặc biệt chưa duyệt | Không có đặc quyền | Rất cao |
-| J05 | Phê duyệt bị từ chối | Không cấp quyền, có audit | Cao |
-| J06 | Cùng event ID gửi nhiều lần | Không tạo account/entitlement trùng | Rất cao |
-| J07 | Email trùng với một người khác | Không liên kết nhầm danh tính | Rất cao |
-| J08 | SCIM trả 429/5xx/timeout | Retry có kiểm soát, theo dõi trạng thái lỗi | Cao |
-| J09 | IdP thành công, ứng dụng đích lỗi | Không đánh dấu hoàn tất toàn bộ | Cao |
-| J10 | Claim SSO sai vùng hoặc bộ phận | Không mở truy cập ngoài chính sách | Rất cao |
-| J11 | Contractor có thời hạn | Thiết lập hiệu lực và ngày hết hạn đúng | Cao |
-| J12 | Role tạo xung đột SoD | Chặn hoặc yêu cầu ngoại lệ có duyệt | Rất cao |
-| J13 | Dữ liệu nguồn đổi trong khi xử lý | Trạng thái cuối theo phiên bản hợp lệ mới nhất | Cao |
-| J14 | Ứng dụng chỉ có tài khoản cục bộ | Có readback và kiểm thử quyền tương đương | Cao |
+| J01 | Valid, approved user on start date | Proper account created, least-privilege permissions | Very High |
+| J02 | Unverified by source system | Access not activated | Very High |
+| J03 | Start date in the future | Cannot access data prematurely | High |
+| J04 | Unapproved privileged permissions | No privileges granted | Very High |
+| J05 | Approval rejected | No permissions granted, audit recorded | High |
+| J06 | Same event ID submitted multiple times | No duplicate accounts/entitlements created | Very High |
+| J07 | Email collides with another person | Identities not misbound | Very High |
+| J08 | SCIM returns 429/5xx/timeout | Controlled retries, error state tracked | High |
+| J09 | IdP succeeds, target application fails | Not marked completely successful | High |
+| J10 | SSO claim has wrong region or department | No out-of-policy access opened | Very High |
+| J11 | Time-bound contractor | Effective and expiration dates set accurately | High |
+| J12 | Role creates SoD conflict | Blocked or requires approved exception | Very High |
+| J13 | Source data changes mid-processing | Final state matches latest valid version | High |
+| J14 | Application supports only local accounts | Readback and equivalent permission tests exist | High |
 
-Với từng test case, ghi trạng thái trước, dữ liệu sự kiện, hệ thống quan sát, hành động, quyền kỳ vọng, quyền thực tế, deadline và bằng chứng. Một test dương tính cần đi kèm test âm tính. Ví dụ: nhân viên Sales được xem khách hàng vùng VN nhưng không được xem khách hàng vùng khác hoặc xuất toàn bộ dữ liệu.
+For each test case, document pre-state, event payload, observed systems, actions, expected permissions, actual permissions, deadline, and evidence. Every positive test requires an accompanying negative test. For example, a Sales employee may view VN customer records but must be denied viewing other regions' customers or exporting the full dataset.
 
-## 5. Kiểm thử xác minh và chống gắn nhầm danh tính
+## 5. Verification Testing and Anti-Misattribution
 
-Không dùng duy nhất email hoặc tên hiển thị làm khóa danh tính vì có thể thay đổi hoặc được tái sử dụng. Nên liên kết theo ID bất biến từ nguồn tin cậy khi có sẵn. Các tình huống quan trọng:
+Never rely solely on email or display name as an identity key because they can change or be recycled. Bind identities using an immutable ID from an authoritative source whenever available. Key scenarios:
 
-1. Thiếu thông tin xác minh, mã bộ phận không hợp lệ, ngày hiệu lực sai, trạng thái HR không đủ điều kiện: hệ thống từ chối hoặc đưa vào hàng chờ có lý do.
-2. Cùng người đổi email trước khi hoàn tất Joiner: cập nhật identity đúng, không sinh account thứ hai.
-3. Hai người trùng tên hoặc email gần giống: không gộp nhầm quyền và credentials.
-4. Retry sau timeout mạng: tra cứu bằng stable external ID trước khi tạo mới, tránh duplicate.
-5. Event phiên bản cũ đến sau phiên bản mới: không ghi đè thuộc tính hiện tại bằng dữ liệu lỗi thời.
-6. Rehire sau một lần Leaver: chỉ kích hoạt quyền mới đã được xét duyệt; không phục hồi quyền cũ mặc định.
+1. Missing verification info, invalid department code, invalid effective date, ineligible HR status: system rejects or queues with a reason.
+2. Same person changes email before Joiner completes: update identity properly without spawning a second account.
+3. Two people with identical names or nearly identical emails: never merge permissions or credentials erroneously.
+4. Retry after network timeout: query by stable external ID before creating anew to avoid duplicates.
+5. Older event version arrives after newer version: never overwrite current attributes with stale data.
+6. Rehire after a previous Leaver: activate only newly reviewed and approved permissions; never restore legacy permissions by default.
 
-Nếu thông tin nguồn bất nhất, hành vi an toàn là dừng bước cấp quyền chịu ảnh hưởng và phát cảnh báo xử lý. Không tự suy đoán danh tính bằng tên/email.
+If source data is inconsistent, safe behavior is halting the affected entitlement step and raising an alert for resolution. Never guess identity by name/email.
 
-## 6. Kiểm thử least privilege với RBAC và ABAC
+## 6. Testing Least Privilege with RBAC and ABAC
 
-Giả sử role Sales Reader VN chỉ có quyền xem thông tin khách hàng vùng VN và dashboard doanh số. Các phép thử truy cập:
+Assume the role Sales Reader VN only permits viewing VN customer records and the sales dashboard. Access tests:
 
-| Yêu cầu | Quyết định kỳ vọng |
+| Request | Expected Decision |
 |---|---|
-| Đọc hồ sơ khách hàng thuộc VN | ALLOW |
-| Đọc khách hàng ngoài VN | DENY |
-| Xuất toàn bộ danh sách khách hàng | DENY |
-| Xem sales dashboard | ALLOW |
-| Phê duyệt thanh toán | DENY |
-| Quản trị người dùng IAM | DENY |
+| Read customer profile in VN | ALLOW |
+| Read customer outside VN | DENY |
+| Export full customer list | DENY |
+| View sales dashboard | ALLOW |
+| Approve payment | DENY |
+| Administer IAM users | DENY |
 
-Kiểm tra ba lớp: **policy decision** từ engine RBAC/ABAC, **provisioned entitlement** từ IdP/ứng dụng, và **effective authorization** từ API tài nguyên thật. Với ABAC, thử region thiếu, null, sai kiểu, giá trị không nằm trong danh mục và token có claim cũ. Trong chính sách deny-by-default, thiếu thuộc tính phải bị từ chối.
+Verify across three layers: **policy decision** from the RBAC/ABAC engine, **provisioned entitlement** from the IdP/application, and **effective authorization** from the real resource API. For ABAC, test missing, null, wrong-type, out-of-catalog attributes, and tokens carrying stale claims. Under a deny-by-default policy, missing attributes must result in denial.
 
-Với Separation of Duties (SoD), thử cấp hai vai trò xung đột, ví dụ tạo và duyệt cùng khoản thanh toán. Đảm bảo cả cơ chế tính quyền lẫn điểm thực thi chặn tổ hợp không hợp lệ. Nếu có quyền ngoại lệ, cần có người phê duyệt, mục đích, thời hạn và audit.
+For Separation of Duties (SoD), attempt to assign two conflicting roles, such as creating and approving the same payment. Ensure both the entitlement calculation engine and enforcement point block the invalid combination. If an exception is granted, it requires an approver, justification, expiration, and audit trail.
 
-## 7. Kiểm thử IdP, SSO và SCIM
+## 7. IdP, SSO, and SCIM Testing
 
-**IdP:** xác minh đúng directory/tenant, trạng thái account, group membership, yêu cầu MFA và chính sách đăng nhập. Trường hợp tài khoản được chuẩn bị trước ngày vào làm cần phân biệt account tồn tại với quyền đăng nhập và truy cập dữ liệu; chưa tới ngày hiệu lực thì không được vượt chính sách.
+**IdP:** verify correct directory/tenant, account status, group membership, MFA requirements, and sign-in policies. When accounts are pre-staged before start dates, distinguish account existence from login and data access rights; prior to the effective date, policy must not be bypassed.
 
-**SSO:** sau đăng nhập, kiểm tra subject ID, group, role và attribute claim; gọi các API được phép/bị cấm bằng phiên thực. Việc trang SSO hiện thành công không chứng minh authorization của ứng dụng đúng.
+**SSO:** after login, inspect subject ID, group, role, and attribute claims; invoke allowed/prohibited APIs using a real session. An SSO page displaying success does not prove application authorization is correct.
 
-**SCIM:** kiểm tra Create User, mapping externalId, active, thuộc tính, nhóm và khả năng readback:
+**SCIM:** test Create User, `externalId` mapping, `active`, attributes, groups, and readback capability:
 
 ~~~http
 POST /scim/v2/Users
@@ -151,11 +151,11 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Ví dụ này dùng cấu trúc SCIM 2.0 minh họa; các trường bắt buộc cụ thể và nhóm phụ thuộc triển khai. Sau phản hồi tạo thành công, GET/readback account và nhóm. Với lỗi 429, 5xx hoặc timeout, xác minh retry/backoff, lookup account đã tồn tại và ngăn tài khoản trùng. Nếu ứng dụng không hỗ trợ SCIM, cần test cơ chế API/ticket thay thế và kiểm tra quyền thực tế, không dừng ở trạng thái ticket đã đóng.
+This example uses an illustrative SCIM 2.0 structure; specific required fields and groups depend on the implementation. Following a successful creation response, perform GET/readback on the account and groups. For 429, 5xx, or timeout errors, verify retry/backoff, lookup of existing accounts, and duplicate prevention. If an application lacks SCIM support, test the alternative API/ticket mechanism and verify effective permissions, rather than stopping at a closed ticket status.
 
-## 8. Kiểm thử xử lý bất đồng bộ và lỗi từng phần
+## 8. Asynchronous Processing and Partial Failure Testing
 
-Joiner có thể đi qua HRIS, message broker, IAM, IdP, SCIM và nhiều SaaS. Cần đo thời điểm hội tụ của mỗi ứng dụng và so sánh với SLA. Không giả định các hệ thống cập nhật tức thì.
+Joiner may traverse the HRIS, message broker, IAM, IdP, SCIM, and multiple SaaS apps. Measure convergence time per application and compare against SLAs. Do not assume systems update instantaneously.
 
 ~~~mermaid
 sequenceDiagram
@@ -176,13 +176,13 @@ sequenceDiagram
     A-->>I: Expected permissions
 ~~~
 
-Tạo lỗi ở những ranh giới sau: server đã tạo account nhưng client mất response; consumer nhận message trùng; queue tắc nghẽn; sự kiện đến không theo thứ tự; đích không cập nhật nhóm; ứng dụng trả lỗi kéo dài; tiến trình restart giữa thao tác. Test cần xác minh idempotency, retry có giới hạn, dead-letter queue/cảnh báo và reconciliation. Lỗi ở một ứng dụng phải được báo là **partial failure**, không được đánh dấu toàn bộ Joiner thành công.
+Inject faults at these boundaries: server creates account while client loses response; consumer receives duplicate messages; queue congestion; out-of-order event delivery; target fails to update groups; application returns persistent errors; worker restarts mid-operation. Tests must verify idempotency, bounded retries, dead-letter queue/alerting, and reconciliation. Failure in one application must be reported as a **partial failure**, never marking the entire Joiner successful.
 
-Đặc biệt kiểm tra trường hợp sự kiện Joiner cũ đến sau Leaver: dữ liệu cũ không được phép kích hoạt lại quyền đã thu hồi. Khi xác minh hoặc phê duyệt bị từ chối, retry tự động không được tự ý bỏ qua điều kiện bảo mật.
+Specifically test cases where an outdated Joiner event arrives after a Leaver: stale data must never reactivate revoked permissions. When verification or approval is rejected, automated retries must never bypass security preconditions.
 
-## 9. Ví dụ mã kiểm thử tích hợp
+## 9. Integration Test Code Example
 
-Mã giả Python dưới đây mô tả cách kiểm tra một Joiner hợp lệ ở ứng dụng CRM. Các client, chính sách và hàm eventually là abstraction của test harness, không phải API tiêu chuẩn có sẵn:
+The Python pseudocode below illustrates testing a valid Joiner on a CRM application. The clients, policy, and `eventually` function are test harness abstractions, not built-in standard APIs:
 
 ~~~python
 def test_joiner_least_privilege(hris, idp, crm, iam, policy):
@@ -220,30 +220,30 @@ def test_joiner_least_privilege(hris, idp, crm, iam, policy):
     assert iam.audit_contains(event_id=event["eventId"])
 ~~~
 
-Trong triển khai thực, hàm authorize phải gọi đúng điểm thực thi hoặc API với phiên người dùng; chỉ xem policy mô phỏng không thay được test thực tế. Dùng polling có deadline thay cho sleep cố định khi đánh giá đồng bộ bất đồng bộ.
+In real implementations, the `authorize` function must hit the actual enforcement point or API with a user session; inspecting simulated policies alone cannot replace real testing. Use bounded polling rather than fixed sleeps when evaluating asynchronous synchronization.
 
-## 10. Kiểm thử tài khoản dịch vụ liên quan Joiner
+## 10. Testing Joiner-Related Service Accounts
 
-Một nhân viên mới có thể được giao quản lý tài khoản dịch vụ, bot triển khai hoặc application identity. Việc gia nhập tổ chức không có nghĩa phải cấp sẵn mọi secret hoặc quyền quản trị máy. Kiểm thử owner, business purpose, phạm vi quyền, phê duyệt, ngày rà soát, cơ chế rotation và quyền đọc credential.
+A new hire may be assigned management of a service account, deployment bot, or application identity. Joining the organization does not mean pre-granting all secrets or machine administration rights. Test owner, business purpose, permission scope, approval, review date, rotation mechanisms, and credential read permissions.
 
-Ví dụ nhân viên DevOps chịu trách nhiệm bot deploy một dịch vụ: chỉ nên nhận quyền triển khai và đọc secret trong môi trường được duyệt. Kiểm tra rằng danh tính người dùng và service principal có lifecycle tách biệt, để khi nhân viên chuyển vai trò hoặc rời tổ chức, quyền ownership và credential được xử lý mà không làm gián đoạn dịch vụ ngoài kế hoạch.
+For example, a DevOps engineer responsible for a service's deployment bot should receive only deployment rights and secret read access in approved environments. Verify that user identities and service principals have separate lifecycles, so that when the employee changes roles or leaves the organization, ownership and credentials are handled without unplanned service disruption.
 
-## 11. Audit, reconciliation và tiêu chí hoàn thành
+## 11. Auditing, Reconciliation, and Completion Criteria
 
-Mỗi testcase phải có bằng chứng từ ba nguồn: **intent** (sự kiện và quyền kỳ vọng), **execution** (log provisioning, phê duyệt, retry) và **observed state** (tài khoản, nhóm, quyền và API thực tế). Ghi correlation ID, actor, subject ID, timestamp, decision, trạng thái từng ứng dụng và phiên bản policy. Không đưa password, access token, private key hoặc thông tin cá nhân không cần thiết vào log.
+Every test case must capture evidence from three sources: **intent** (event and expected permissions), **execution** (provisioning logs, approvals, retries), and **observed state** (actual accounts, groups, permissions, and APIs). Record correlation ID, actor, subject ID, timestamp, decision, per-application status, and policy version. Do not write passwords, access tokens, private keys, or unnecessary personal data into logs.
 
-Đối soát quyền cuối cùng bằng cách lấy tập entitlement kỳ vọng theo chính sách rồi so với quyền thực tế từ IdP, application group, quyền trực tiếp và nested group. Sai lệch phải được ghi thành finding có chủ sở hữu xử lý, cảnh báo và readback sau khắc phục.
+Reconcile final entitlements by computing the expected entitlement set from policy and comparing it against actual permissions from the IdP, application groups, direct grants, and nested groups. Discrepancies must be recorded as findings with remediation owners, alerts, and post-fix readbacks.
 
-Các điều kiện PASS chủ yếu: xác minh người dùng hợp lệ; xử lý ngày hiệu lực; cấp đúng quyền tối thiểu; deny đối với quyền ngoài phạm vi; không tạo account trùng khi retry; không gắn nhầm người; xử lý lỗi từng phần; các ứng dụng trọng yếu hội tụ trong SLA; có dấu vết kiểm toán đủ để truy vết. Bài này tập trung vào Joiner nhưng phải thiết lập ownership, expiry và dữ liệu audit để những bước Mover–Leaver sau có thể thu hồi quyền tồn dư.
+Key PASS criteria include: valid user verification; effective date enforcement; accurate least-privilege grants; denial of out-of-scope permissions; no duplicate accounts on retry; no misattribution; partial failure handling; convergence of critical applications within SLA; and sufficient audit trails for traceability. While this topic focuses on Joiner, it must establish ownership, expiry, and audit data so subsequent Mover–Leaver steps can revoke residual access.
 
-## 12. Bài thực hành
+## 12. Hands-on Exercise
 
-Tạo một Joiner giả thuộc Sales VN, bắt đầu lúc 09:00 ngày 01/12/2026. Thiết lập cho phép xem CRM VN và sales dashboard, từ chối xuất dữ liệu CRM hoặc đọc dữ liệu vùng khác. Sau đó thực hiện:
+Create a synthetic Joiner in Sales VN, starting at 09:00 on 2026-12-01. Configure policy to allow viewing VN CRM and the sales dashboard, and deny exporting CRM data or reading other regions' data. Then execute:
 
-1. Thử truy cập trước ngày hiệu lực và khi HR chưa xác minh.
-2. Cho phép Joiner hợp lệ và kiểm tra cả hai nhóm quyền ALLOW/DENY tại API thực.
-3. Phát lại sự kiện ba lần, giả lập timeout sau khi ứng dụng đã tạo tài khoản, rồi xác minh không có account hoặc role dư.
-4. Đổi region trong lúc provisioning, phát sự kiện cũ sau sự kiện mới và đối soát tập quyền cuối.
-5. Thu thập event ID, correlation ID, chính sách, approval, readback và thời điểm hội tụ để kết luận từng case.
+1. Attempt access before the effective date and while HR verification is pending.
+2. Permit a valid Joiner and verify both ALLOW and DENY permission sets against real APIs.
+3. Replay the event three times, simulate a timeout after the application creates the account, and verify no duplicate accounts or extra roles exist.
+4. Change `region` during provisioning, dispatch an older event after a newer event, and reconcile the final entitlement set.
+5. Collect event ID, correlation ID, policy, approval, readback, and convergence timestamps to conclude each case.
 
-Tạo bảng kết quả với các cột caseId, precondition, expected, actual, observedAt, evidence, status và remediation. Giải thích ở lớp nào sai lệch xảy ra (nguồn danh tính, IAM, IdP hay ứng dụng) và chứng minh bằng readback sau khi sửa.
+Build a results table with columns `caseId`, `precondition`, `expected`, `actual`, `observedAt`, `evidence`, `status`, and `remediation`. Explain at which layer discrepancies occurred (identity source, IAM, IdP, or application) and prove resolution via post-fix readback.

@@ -1,121 +1,121 @@
 # Token issuance
 
-## 1. Audit việc cấp token để hiểu quyền đã được phát hành
+## 1. Auditing token issuance to understand granted permissions
 
-**Token issuance** là quá trình một thành phần có thẩm quyền cấp token sau khi các điều kiện của luồng tương ứng được đáp ứng. Trong IAM, đây là điểm chuyển từ việc kiểm tra danh tính, client và quyền sang phát hành một bằng chứng mà bên nhận có thể sử dụng theo mục đích đã định nghĩa.
+**Token issuance** is the process by which an authoritative component issues a token after conditions of the corresponding flow are satisfied. In IAM, this is the transition point from verifying identity, client, and permissions to issuing an artifact a recipient can use for a defined purpose.
 
-Audit token issuance cần giúp trả lời:
+Token issuance auditing must help answer:
 
-- Thành phần nào đã cấp token và dựa trên luồng nào?
-- Token được cấp cho client nào, đại diện cho chủ thể nào?
-- Token dành cho tài nguyên hoặc bên nhận nào, mang phạm vi quyền gì?
-- Quyết định dựa trên chính sách, phiên hoặc quan hệ cấp quyền nào?
-- Quá trình bị từ chối, gặp lỗi hay đã hoàn tất cấp phát?
-- Những lần cấp tiếp, gia hạn, thu hồi và sử dụng sau đó liên quan thế nào?
+- Which component issued the token and based on which flow?
+- Which client received the token, and on behalf of which subject?
+- Which resource or recipient is the token intended for, and what permission scope does it carry?
+- Which policy, session, or grant relationship formed the basis of the decision?
+- Was the process denied, errored, or successfully issued?
+- How do subsequent issuances, renewals, revocations, and usages relate?
 
-Mục tiêu không phải lưu token để có thể phát lại nó. Mục tiêu là lưu bằng chứng về quyết định cấp phát và phạm vi đã cấp mà không biến kho log thành nguồn thông tin xác thực.
+The goal is not to store the token so it can be replayed. The goal is to store evidence of the issuance decision and granted scope without turning the log store into an authentication credential source.
 
-Một sự kiện cấp token thành công cũng không chứng minh token đã được client nhận, đã được sử dụng hoặc đã được resource server chấp nhận. Những điều đó thuộc các giai đoạn khác của luồng truy cập.
+A successful token issuance event also does not prove the token was received by the client, used, or accepted by the resource server. Those belong to other stages of the access flow.
 
-## 2. Phân biệt loại token và ý nghĩa của chúng
+## 2. Distinguishing token types and their meanings
 
-| Loại | Mục đích khái quát | Nội dung audit cần phân biệt |
+| Type | General purpose | Audit details to distinguish |
 | --- | --- | --- |
-| Access token | Bằng chứng truy cập API hoặc tài nguyên theo mô hình cấp quyền | Client, chủ thể, tài nguyên/bên nhận dự kiến, quyền hoặc scope, thời hạn |
-| ID token | Truyền kết quả xác thực cho client trong luồng OIDC | Client nhận, chủ thể được xác thực, ngữ cảnh và thời điểm xác thực theo bằng chứng hợp lệ |
-| Refresh token | Cho phép client yêu cầu token mới theo điều kiện của grant | Client, grant hoặc family tham chiếu, vòng đời và trạng thái xoay vòng |
-| Token nội bộ hoặc phiên bản dành riêng cho hệ thống | Phục vụ một mục đích được tổ chức định nghĩa | Loại, phạm vi, bên phát và bên nhận theo chính sách riêng |
+| Access token | Evidence for accessing APIs or resources per authorization model | Client, subject, intended resource/audience, permissions or scopes, lifetime |
+| ID token | Convey authentication outcome to client in OIDC flows | Receiving client, authenticated subject, authentication context and time per valid proof |
+| Refresh token | Allow client to request new tokens per grant conditions | Client, grant or family reference, lifecycle, and rotation state |
+| Internal or system-specific token | Serve a purpose defined by the organization | Type, scope, issuer, and audience per specific policy |
 
-Không gộp mọi loại thành một sự kiện “đăng nhập thành công”. Một workload có thể nhận access token mà không có người dùng tương tác. Một phiên đã đăng nhập có thể tạo ra nhiều lần cấp token. Một lần cấp phát có thể trả về nhiều loại token.
+Do not lump all types into a single "login succeeded" event. A workload can receive an access token without an interactive user. One logged-in session can produce many token issuances. One issuance call can return multiple token types.
 
-Access token và ID token cũng không thể thay thế nhau chỉ vì cùng là chuỗi có chữ ký. Audit cần giữ đúng loại và mục đích để không khiến người điều tra hiểu nhầm quyền hoặc bằng chứng đã được cấp.
+Access tokens and ID tokens are not interchangeable simply because both are signed strings. Audits must preserve exact types and purposes so investigators do not misunderstand the granted permissions or evidence.
 
-Token có thể tự chứa thông tin hoặc là một giá trị opaque cần tra cứu. Việc thiết kế audit không được phụ thuộc vào khả năng giải mã chuỗi token để đọc toàn bộ nội dung; nguồn cấp phát đã có metadata đáng tin cậy cần thiết cho sự kiện.
+Tokens can be self-contained or opaque values requiring lookup. Audit design must not depend on decoding the token string to read all contents; the issuer already possesses the trustworthy metadata needed for the event.
 
-## 3. Những chủ thể cần được ghi nhận
+## 3. Subjects that must be recorded
 
-### 3.1. Issuer và service cấp phát
+### 3.1. Issuer and issuing service
 
-Issuer xác định nguồn phát hành trong mô hình tin cậy. Ngoài issuer, sự kiện có thể cần service, môi trường và tenant hoặc phạm vi chính sách tương ứng.
+The issuer identifies the issuing authority in the trust model. Beyond issuer, events may need service, environment, and corresponding tenant or policy scope.
 
-Một token cấp ở môi trường thử nghiệm không nên bị ghép với token production chỉ vì cùng tên client. Khi nhiều nguồn danh tính tham gia, định danh phải được diễn giải trong namespace của đúng nguồn.
+A token issued in a test environment should not be merged with production tokens merely because of identical client names. When multiple identity sources participate, identifiers must be interpreted within the right source's namespace.
 
-### 3.2. Client nhận token
+### 3.2. Client receiving the token
 
-Client là ứng dụng hoặc workload tham gia luồng cấp phát. Cần ghi định danh client đã được xác định qua cơ chế hợp lệ của luồng, cùng trạng thái xác minh liên quan nếu cần.
+The client is the application or workload participating in the issuance flow. Record the client identifier established through the flow's valid mechanism, along with relevant verification status if needed.
 
-Không mặc định mọi client đều có cùng cách xác thực. Một public client và một client có khả năng bảo vệ thông tin xác thực có mô hình khác nhau. Audit phải mô tả điều thực tế đã kiểm tra, thay vì luôn gắn một cờ “client đã xác thực bằng secret”.
+Do not assume every client authenticates identically. A public client and a client capable of protecting credentials have different models. Audits must describe what was actually checked, rather than always attaching a "client authenticated with secret" flag.
 
-Trong yêu cầu thất bại, client ID do người gọi khai báo có thể chưa được xác minh. Nếu lưu, cần thể hiện nó là thông tin được khai báo, không phải một danh tính client đã được chứng thực.
+In failed requests, a caller-declared client ID may be unverified. If stored, represent it as declared information, not an authenticated client identity.
 
-### 3.3. Chủ thể mà token đại diện
+### 3.3. Subject represented by the token
 
-Với truy cập thay người dùng, token có thể liên quan cả người dùng và client. Với truy cập máy, chủ thể có thể là chính workload. Không tự điền một user ID giả chỉ để mọi sự kiện có cùng hình thức.
+For user-delegated access, the token may involve both user and client. For machine access, the subject may be the workload itself. Do not populate a fake user ID just to make all events share the same shape.
 
-Với ủy quyền hoặc chuyển đổi token, cần giữ được quan hệ chủ thể gốc, client hoặc workload thực thi và phạm vi được cấp, theo mô hình mà hệ thống hỗ trợ. Điều này giúp phát hiện việc quyền rộng của một service bị sử dụng để thực hiện yêu cầu ngoài quyền của bên khởi tạo.
+For delegation or token exchange, preserve the relationship of original subject, executing client or workload, and granted scope per the system's supported model. This helps detect a service's broad permissions being used to execute requests beyond the initiator's rights.
 
-Thông tin chủ thể phải lấy từ ngữ cảnh đã kiểm tra. Không ghi tên do client tự gửi thành danh tính đã xác minh hoặc tự liên kết hai tài khoản chỉ vì trùng email.
+Subject info must come from verified context. Do not record a client-sent name as a verified identity or link two accounts solely due to matching email.
 
-## 4. Cấp token trải qua những giai đoạn nào?
+## 4. What stages does token issuance go through?
 
-Một luồng tổng quát có thể gồm:
+A general flow might include:
 
 ```text
-Nhận yêu cầu cấp token
+Receive token issuance request
           |
           v
-Xác định luồng, client và bằng chứng đầu vào
+Identify flow, client, and input evidence
           |
           v
-Kiểm tra bằng chứng, grant, trạng thái và chính sách
+Verify evidence, grant, status, and policy
           |
-          +------ Không đạt ------> Từ chối
-          |
-          v
-Xác định chủ thể, bên nhận, quyền và thời hạn được cấp
+          +------ Not met --------> Denied
           |
           v
-Hoàn tất cấp phát theo cơ chế của hệ thống
+Determine subject, audience, permissions, and granted lifetime
           |
           v
-Trả phản hồi cho client
+Complete issuance per system mechanism
           |
           v
-Client sử dụng token tại tài nguyên
+Return response to client
+          |
+          v
+Client uses token at resource
 ```
 
-Cần định nghĩa chính xác sự kiện thành công được ghi tại mốc nào. Ví dụ, “issuance completed” có thể có nghĩa thành phần cấp phát đã tạo token và hoàn tất trạng thái cấp phát bắt buộc; nó không có nghĩa chắc chắn client đã lưu được phản hồi.
+Define accurately at which milestone the success event is logged. For instance, "issuance completed" may mean the issuing component created the token and finished mandatory issuance state; it does not definitely mean the client persisted the response.
 
-Các trạng thái thường cần phân biệt là nhận yêu cầu, từ chối, lỗi xử lý, hoàn tất cấp phát và kết quả chưa xác định. Không ghi thành công ngay khi bắt đầu ký token hoặc ngay khi nhận yêu cầu hợp lệ về mặt cú pháp.
+States commonly needing distinction are request received, denied, processing error, issuance completed, and outcome undetermined. Do not log success when starting to sign the token or upon merely receiving a syntactically valid request.
 
-Mất phản hồi sau khi cấp phát có thể khiến client thử lại. Không mặc định hai lần yêu cầu là một lần cấp, cũng không mặc định mọi retry đã tạo một token mới; cần dựa vào định danh thao tác và kết quả thực tế của nguồn cấp phát.
+Lost responses after issuance may cause clients to retry. Do not assume two requests equal one issuance, nor assume every retry created a new token; rely on operation identifiers and actual outcomes at the issuer.
 
-Tên sự kiện, trạng thái và schema trong bài là ví dụ nội bộ, không phải định dạng bắt buộc của một giao thức.
+Event names, states, and schemas in this article are internal examples, not mandatory formats of any protocol.
 
-## 5. Metadata cần thiết cho một sự kiện cấp phát
+## 5. Necessary metadata for an issuance event
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative fields | Purpose |
 | --- | --- | --- |
-| Định danh | Event ID, schema version, issuance operation ID | Nhận diện sự kiện, thao tác và xử lý trùng |
-| Nguồn | Issuer, service, môi trường | Xác định thành phần có thẩm quyền đã ghi nhận |
-| Thời gian | Thời điểm cấp, ghi nhận, tiếp nhận vào kho log | Dựng chuỗi và đánh giá độ trễ |
-| Client | Client ID, loại client hoặc cách xác minh đã áp dụng | Biết bên nhận và ngữ cảnh của luồng |
-| Chủ thể | Principal ID, nguồn danh tính, loại chủ thể | Phân biệt người dùng và workload |
-| Phạm vi | Tenant, resource hoặc audience, quyền được cấp | Hiểu khả năng token được phép mang theo |
-| Luồng | Loại cấp phát hoặc grant theo hệ thống | Phân biệt cấp ban đầu, gia hạn và những biến thể khác |
-| Kết quả | Thành công, từ chối, lỗi và mã lý do có kiểm soát | Giải thích quyết định và phát hiện hành vi |
-| Bằng chứng | Policy ID/phiên bản, grant reference, audit session reference | Truy vết căn cứ mà không lưu bí mật |
-| Vòng đời | Loại token, thời hạn, tham chiếu thu hồi hoặc family nếu có | Liên kết cấp tiếp, thu hồi và kiểm chứng |
+| Identification | Event ID, schema version, issuance operation ID | Identify event, operation, and handle duplicates |
+| Source | Issuer, service, environment | Identify authoritative recording component |
+| Timestamps | Issuance time, recording time, log ingestion time | Reconstruct chain and evaluate latency |
+| Client | Client ID, client type, or applied verification method | Know recipient and flow context |
+| Subject | Principal ID, identity source, subject type | Distinguish users and workloads |
+| Scope | Tenant, resource or audience, granted permissions | Understand capabilities token is permitted to carry |
+| Flow | Issuance or grant type per system | Distinguish initial issuance, refresh, and variants |
+| Outcome | Success, denial, error, and controlled reason code | Explain decision and detect behavior |
+| Evidence | Policy ID/version, grant reference, audit session reference | Trace basis without storing secrets |
+| Lifecycle | Token type, lifetime, revocation or family reference if any | Link subsequent issuances, revocation, and verification |
 
-Phân biệt **scope được yêu cầu** với **scope thực sự được cấp**. Nếu client yêu cầu nhiều quyền nhưng chính sách chỉ cấp một phần, audit phải cho biết kết quả cấp thực tế. Việc lưu yêu cầu cũng cần giới hạn độ dài và lọc dữ liệu không cần thiết.
+Distinguish **requested scope** from **actually granted scope**. If a client requests many permissions yet policy grants only a subset, audits must show the actual grant outcome. Storing requests must also bound length and filter unnecessary data.
 
-OAuth scope có ý nghĩa theo API và chính sách của hệ thống. Không suy một scope là quyền quản trị toàn cục, cũng không kết luận nó đủ cho mọi điều kiện nghiệp vụ trên từng bản ghi.
+OAuth scopes carry meaning per API and system policy. Do not infer a scope is global admin authority, nor conclude it suffices for all business conditions on individual records.
 
-Audience hoặc resource được cấp cần gắn với namespace tương ứng. Một kết quả cấp cho service A không chứng minh quyền truy cập service B. Tương tự, vai trò trong tenant alpha không tự có hiệu lực ở tenant beta.
+Granted audience or resource must bind to the corresponding namespace. A grant for service A does not prove permission to access service B. Similarly, a role in tenant alpha does not automatically hold validity in tenant beta.
 
-Nếu ghi ngữ cảnh xác thực, phải phân biệt thời điểm người dùng thực sự được xác thực với thời điểm token được cấp. Cấp token qua refresh không tự chứng minh người dùng vừa thực hiện lại MFA.
+If recording authentication context, distinguish when the user actually authenticated from when the token was issued. Issuing a token via refresh does not by itself prove the user just re-performed MFA.
 
-## 6. Ví dụ sự kiện thành công không chứa token
+## 6. Example of a success event without tokens
 
 ```json
 {
@@ -163,21 +163,21 @@ Nếu ghi ngữ cảnh xác thực, phải phân biệt thời điểm người 
 }
 ```
 
-ID, scope, thời điểm và thời hạn trên chỉ minh họa; không phải giá trị cấu hình chung cho mọi hệ thống. Sự kiện chỉ liệt kê access token vì ví dụ chỉ mô tả artifact đó, không ngụ ý mọi luồng đều chỉ cấp một loại token.
+IDs, scopes, timestamps, and lifetimes above are illustrative; they are not universal configuration values for all systems. The event lists only access token because the example describes only that artifact, not implying every flow issues only one token type.
 
-`auditRef` là tham chiếu truy vết không có khả năng cấp quyền truy cập. Nó không phải access token được che một phần. Nếu hệ thống có thể liên kết tham chiếu này với sự kiện sử dụng hoặc thu hồi, cần bảo vệ cách ánh xạ đó.
+`auditRef` is a tracing reference with no access-granting capability. It is not a partially masked access token. If the system can link this reference to usage or revocation events, that mapping must be protected.
 
-Trong một lần cấp có nhiều artifact, có thể dùng một sự kiện tổng hợp với danh sách như trên hoặc các sự kiện con có cùng operation ID. Dù cách nào, cần tránh đếm ba artifact là ba lần đăng nhập của người dùng.
+In one issuance producing multiple artifacts, a summary event with a list as above or child events sharing an operation ID can be used. Either way, avoid counting three artifacts as three user logins.
 
-Thông tin về khóa ký, nếu cần cho điều tra, có thể được ghi dưới dạng định danh khóa đã được nguồn cấp phát lựa chọn. Không ghi khóa riêng hoặc coi một giá trị định danh khóa chưa xác minh trong dữ liệu đầu vào là metadata đáng tin cậy của token đã cấp.
+Signing key info, if needed for investigation, can be logged as the key identifier chosen by the issuer. Do not log private keys or treat an unverified key identifier in input data as trustworthy metadata of the issued token.
 
-## 7. Audit yêu cầu bị từ chối và lỗi xử lý
+## 7. Auditing denied requests and processing errors
 
-Các lý do có thể gồm bằng chứng không hợp lệ, client không được phép dùng luồng, grant đã hết hiệu lực, scope không được cấp, tài khoản không còn hoạt động hoặc yêu cầu nằm ngoài phạm vi tenant.
+Reasons may include invalid evidence, client not permitted to use the flow, expired grant, ungranted scope, inactive account, or out-of-tenant-scope request.
 
-Nên sử dụng mã lý do được kiểm soát, với ý nghĩa rõ cho người vận hành. Không đưa nguyên giá trị token, authorization code, mật khẩu hoặc nội dung assertion vào thông báo lỗi chỉ để dễ gỡ lỗi.
+Use controlled reason codes with clear meaning for operators. Do not put raw token values, authorization codes, passwords, or assertion contents into error messages merely for easy debugging.
 
-Một sự kiện từ chối có thể ghi:
+A denial event might record:
 
 ```text
 eventType: token.issuance.denied
@@ -186,117 +186,117 @@ claimedClientId: reporting-web
 clientIdentityVerified: false
 outcome: DENIED
 reasonCode: CLIENT_VALIDATION_FAILED
-subject: chưa xác lập
+subject: unestablished
 ```
 
-Ví dụ này không khẳng định `reporting-web` thực sự là bên gửi, vì danh tính client chưa được xác minh. Nếu ghép mọi yêu cầu sai mang tên một client vào thống kê hành vi đã xác thực của client đó, có thể tạo kết luận sai.
+This example does not assert `reporting-web` was actually the sender, as client identity was not verified. Lumping all bad requests bearing a client's name into verified behavior metrics for that client can produce false conclusions.
 
-Lỗi hạ tầng cũng cần tách khỏi từ chối do chính sách. Ví dụ, nguồn quyền không trả lời khác với việc chủ thể đã được xác minh là thiếu quyền. Mỗi trường hợp cần kết quả và hướng xử lý phù hợp với hệ thống.
+Infrastructure errors must also be separated from policy denials. For example, an unresponsive permission store differs from a verified subject lacking permission. Each case needs appropriate outcomes and system handling.
 
-Thông tin chi tiết phục vụ điều tra nội bộ không nhất thiết được trả nguyên vẹn cho client. Phản hồi giao thức và sự kiện audit có thể khác mức chi tiết, nhưng phải cùng mô tả đúng kết quả và không tiết lộ bí mật.
+Details for internal investigation need not be returned verbatim to the client. Protocol responses and audit events can differ in granularity, yet must both accurately describe the outcome and avoid leaking secrets.
 
-## 8. Những giá trị không được đưa vào log
+## 8. Values that must not be put into logs
 
-Không ghi các giá trị có thể dùng để lấy hoặc sử dụng quyền truy cập:
+Do not log values usable to obtain or exercise access:
 
-- Access token, refresh token và ID token nguyên văn.
-- Authorization code, secret của client hoặc assertion nhạy cảm.
-- Authorization header, cookie phiên, mật khẩu và OTP.
-- Khóa ký, khóa bí mật hoặc dữ liệu khôi phục thông tin xác thực.
-- Request/response toàn phần từ token endpoint nếu chứa các giá trị trên.
+- Verbatim access tokens, refresh tokens, and ID tokens.
+- Authorization codes, client secrets, or sensitive assertions.
+- Authorization headers, session cookies, passwords, and OTPs.
+- Signing keys, secret keys, or credential recovery data.
+- Full token endpoint requests/responses if containing the above values.
 
-Một JWT có thể đọc được nội dung không có nghĩa nó an toàn để ghi log. Token có chữ ký nhưng chưa hết hạn vẫn có thể là bằng chứng truy cập; các claim bên trong cũng có thể chứa dữ liệu danh tính nhạy cảm.
+A JWT having readable content does not mean it is safe to log. Signed, unexpired tokens remain access credentials; internal claims can also contain sensitive identity data.
 
-Không chỉ che vài ký tự rồi mặc định dữ liệu đã an toàn. Nên dùng metadata theo danh sách cho phép và tham chiếu audit được thiết kế riêng. Nếu dùng fingerprint hoặc định danh từ token để tương quan, cần đánh giá khả năng suy ngược, va chạm, phạm vi sử dụng và bảo vệ dữ liệu; nó không nên trở thành một bằng chứng có thể đem đổi lấy token thật.
+Do not merely mask a few characters and assume data is safe. Use allowlisted metadata and purpose-built audit references. If deriving fingerprints or identifiers from tokens for correlation, evaluate reversibility, collisions, usage scope, and data protection; it must not become an artifact exchangeable for a real token.
 
-Từ ID token hoặc access token, không sao chép toàn bộ claim vào log. Chỉ ghi các trường cần thiết mà nguồn cấp phát đã xác lập, với quyền truy cập và thời hạn lưu phù hợp.
+From ID tokens or access tokens, do not copy all claims into logs. Record only necessary fields established by the issuer, with appropriate access controls and retention.
 
-Việc lọc phải bao phủ cả ứng dụng, gateway, HTTP client, tracing, thông báo lỗi và công cụ theo dõi request. Một audit event an toàn vẫn không bảo vệ được hệ thống nếu lớp debug bên dưới ghi toàn bộ phản hồi cấp token.
+Filtering must cover the application, gateway, HTTP client, tracing, error messages, and request trackers. A safe audit event still fails to protect the system if an underlying debug layer logs the full issuance response.
 
-## 9. Liên kết cấp ban đầu, refresh và thu hồi
+## 9. Linking initial issuance, refresh, and revocation
 
-Một chuỗi có thể diễn ra như sau:
+A sequence might unfold as:
 
 ```text
-Grant được thiết lập hoặc chấp thuận
+Grant established or approved
                   |
                   v
-Lần cấp token ban đầu
+Initial token issuance
                   |
                   v
-Các lần sử dụng và đánh giá quyền tại tài nguyên
+Usages and permission evaluations at resources
                   |
                   v
-Yêu cầu refresh -> cấp token tiếp theo nếu còn đủ điều kiện
+Refresh request -> subsequent token issuance if still eligible
                   |
                   v
-Grant / phiên / token bị thu hồi hoặc hết hiệu lực
+Grant / session / token revoked or expired
 ```
 
-Grant reference, operation ID, audit session reference và token audit reference giúp nối các giai đoạn. Không dùng chính refresh token làm khóa tương quan trong kho log.
+Grant references, operation IDs, audit session references, and token audit references help connect stages. Do not use the refresh token itself as a correlation key in the log store.
 
-Nếu hệ thống xoay vòng refresh token, sự kiện cần mô tả đúng việc thay thế và liên kết family hoặc grant theo mô hình thực tế. Phát hiện sử dụng lại một bằng chứng đã vô hiệu hóa có thể có giá trị điều tra, nhưng cần hiểu cả khả năng retry đồng thời và hành vi client hợp lệ trước khi kết luận.
+If the system rotates refresh tokens, events must accurately describe replacement and link the family or grant per the actual model. Detecting reuse of an invalidated credential can hold investigative value, yet requires understanding concurrent retries and legitimate client behavior before concluding.
 
-Từ chối refresh không tự chứng minh access token trước đó đã bị chặn tại mọi resource server. Sự kiện thu hồi, trạng thái tại điểm thực thi và log sử dụng token phải được kiểm chứng riêng nếu yêu cầu bảo vệ cần điều đó.
+Denying refresh does not by itself prove prior access tokens were blocked at all resource servers. Revocation events, state at enforcement points, and token usage logs must be checked separately if protective requirements demand it.
 
-Tương tự, thời điểm cấp token mới không tự kéo dài mọi quyền cũ. Audit nên phản ánh tập quyền, phạm vi và thời hạn thực tế được đánh giá và cấp ở lần đó.
+Similarly, issuing a new token does not automatically extend all old permissions. Audits should reflect the actual permission set, scope, and lifetime evaluated and granted at that issuance.
 
-## 10. Độ bền, thứ tự và tính nhất quán của bằng chứng
+## 10. Durability, ordering, and consistency of evidence
 
-Thiết kế phải tránh hai kết quả sai: log thành công khi cấp phát chưa hoàn tất và đã cấp phát nhưng mất hoàn toàn bằng chứng liên quan.
+Design must avoid two wrong outcomes: logging success when issuance did not complete, and issuing while completely losing related evidence.
 
-Với luồng có trạng thái bền vững, chẳng hạn lưu grant hoặc xoay vòng refresh token, có thể liên kết việc cập nhật trạng thái với một bản ghi audit/outbox trong cùng giao dịch nếu kiến trúc hỗ trợ. Khi phát sự kiện ra hệ thống tập trung, cần xử lý gửi lại và quan sát tồn đọng.
+For flows with durable state, such as persisting grants or rotating refresh tokens, state updates can be tied to an audit/outbox record in the same transaction if architecture supports it. When shipping events to a central system, handle retries and monitor backlogs.
 
-Một thiết kế phát token tự chứa mà không lưu giao dịch cấp phát vẫn cần xác định cách bảo đảm audit theo yêu cầu. Không thể mặc định chỉ gọi logger sau khi ký token là đã có bằng chứng bền vững hoặc tính nguyên tử với phản hồi mạng.
+A self-contained token issuance design that does not persist issuance transactions still needs to define how to ensure required auditing. One cannot assume merely calling a logger after signing a token yields durable evidence or atomicity with network responses.
 
-Cần định nghĩa các mốc riêng: hoàn tất cấp phát, lưu sự kiện tại nguồn, phát đi, tiếp nhận tại kho log và phản hồi cho client. Kho log trung tâm đã nhận cũng không chứng minh client đã nhận token; hai đường này có thể có kết quả khác nhau.
+Define distinct milestones: issuance completed, event persisted at source, dispatched, ingested at log store, and responded to client. Receipt at the central log store also does not prove the client received the token; the two paths can have different outcomes.
 
-Về xử lý trùng, phải phân biệt:
+For deduplication, distinguish:
 
-- Một sự kiện được gửi lại nhiều lần: giữ cùng event ID và không đếm thành các lần cấp mới.
-- Một request tạo ra một lần cấp mới thật sự: có operation hoặc artifact reference tương ứng.
-- Một lần cấp nhiều artifact: liên kết được chúng trong cùng thao tác.
+- One event delivered multiple times: retain the same event ID and do not count as new issuances.
+- One request creating a genuinely new issuance: carries corresponding operation or artifact references.
+- One issuance producing multiple artifacts: link them within the same operation.
 
-Thời gian cấp và thời gian thu thập có thể khác nhau. Quản lý đồng hồ, lưu múi giờ rõ ràng và dùng liên kết thao tác để dựng diễn biến; không suy thứ tự nhân quả chỉ từ các timestamp gần nhau ở hai nguồn.
+Issuance time and collection time can differ. Manage clocks, store explicit timezones, and use operation links to reconstruct timelines; do not infer causal order solely from close timestamps across two sources.
 
-Khi audit không sẵn sàng, hành vi của nguồn cấp phát phải được thiết kế theo yêu cầu bảo vệ và khả năng vận hành: lưu đệm bền vững, giới hạn, hoãn hoặc từ chối theo phạm vi phù hợp. Không âm thầm bỏ toàn bộ bằng chứng mà vẫn tuyên bố pipeline audit đang đầy đủ.
+When auditing is unavailable, issuer behavior must be designed according to security requirements and operational capability: durable buffering, throttling, deferring, or denying within appropriate scope. Do not silently drop all evidence while claiming the audit pipeline is complete.
 
-## 11. Phân tích và phát hiện hành vi cần xem xét
+## 11. Analyzing and detecting behavior needing review
 
-Các mẫu có thể cần điều tra bao gồm:
+Patterns warranting investigation include:
 
-- Một client đột ngột nhận token cho tài nguyên hoặc tenant ngoài mô hình hoạt động đã biết.
-- Tập quyền được cấp tăng sau một lần sửa cấu hình client hoặc chính sách.
-- Nhiều lần từ chối do scope không hợp lệ hoặc sai bằng chứng, rồi có lần cấp thành công qua một luồng khác.
-- Workload nhận token đại diện cho người dùng trong tình huống không phù hợp với chức năng được giao.
-- Lần cấp tiếp xuất hiện sau sự kiện vô hiệu hóa tài khoản hoặc thu hồi grant, vượt độ trễ đã thiết kế.
-- Nguồn cấp phát vẫn hoạt động nhưng kho log không còn nhận sự kiện tương ứng.
+- A client suddenly receives tokens for resources or tenants outside known operational profiles.
+- Granted permission set expands following a client configuration or policy edit.
+- Multiple denials due to invalid scope or bad proof, followed by a successful issuance through another flow.
+- Workload receives tokens on behalf of users in situations mismatched with its assigned function.
+- Subsequent issuance appears after account disabling or grant revocation events, exceeding designed latency.
+- Issuer remains active while the log store stops receiving corresponding events.
 
-Lưu lượng token cao không tự là tấn công: workload và ứng dụng có chu kỳ gia hạn, retry và mô hình tải khác nhau. Cần xét theo client, loại luồng, phạm vi tài nguyên và trạng thái vận hành.
+High token traffic is not an attack by itself: workloads and apps have varying renewal cycles, retries, and load patterns. Evaluate by client, flow type, resource scope, and operational state.
 
-Một sự kiện issuance cũng không đủ để kết luận đã đọc hoặc xuất dữ liệu. Muốn xác định tác động thực tế cần ghép với log tại API, quyết định phân quyền và kết quả nghiệp vụ tương ứng.
+An issuance event alone is also insufficient to conclude data was read or exported. Determining actual impact requires joining with API logs, authorization decisions, and corresponding business outcomes.
 
-## 12. Bảo vệ kho log và kiểm chứng toàn luồng
+## 12. Protecting the log store and end-to-end verification
 
-Metadata cấp token có thể tiết lộ quan hệ người dùng, client, tenant và tài nguyên. Quyền ghi, đọc, xuất và xóa log cần được giới hạn. Tenant không nên đọc được audit của tenant khác chỉ vì cùng dùng một nền tảng.
+Token issuance metadata can reveal user, client, tenant, and resource relationships. Log write, read, export, and delete permissions must be restricted. One tenant should not read another tenant's audits merely because they share a platform.
 
-Cần tách quyền vận hành cấp phát khỏi khả năng tùy ý sửa dấu vết khi yêu cầu quản trị đặt ra ranh giới đó. Cơ chế chống sửa đổi, lưu trữ và thời gian giữ dữ liệu phải gắn với mục đích điều tra và yêu cầu áp dụng, không dựa vào việc giữ càng nhiều càng tốt.
+Separate issuance operations from the ability to arbitrarily modify trails when governance establishes that boundary. Tamper-resistance mechanisms, storage, and retention periods must align with investigative goals and applicable requirements, not "keep as much as possible".
 
-Các tình huống kiểm chứng:
+Verification scenarios:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What must be confirmed |
 | --- | --- |
-| Cấp access token thành công | Ghi đúng issuer, client, chủ thể, phạm vi và thời hạn thực tế |
-| Một thao tác cấp nhiều loại token | Phân biệt artifact và liên kết đúng thao tác |
-| Refresh tạo access token mới | Không ghi nhầm thành lần MFA hoặc đăng nhập tương tác mới |
-| Client khai tên hợp lệ nhưng xác minh thất bại | Không gán danh tính đã xác minh sai cho bên gửi |
-| Scope được cấp hẹp hơn scope yêu cầu | Audit thể hiện quyền cấp thực tế |
-| Token dành cho một tài nguyên hoặc tenant | Không bị phân tích thành quyền toàn cục |
-| Phản hồi cấp token bị mất | Không khẳng định client đã nhận; retry được nhận diện đúng |
-| Sự kiện được phát lại | Không đếm thành nhiều lần cấp phát |
-| Token endpoint trả lỗi có dữ liệu nhạy cảm nội bộ | Không rò bí mật qua exception, tracing hoặc log tự động |
-| Kho log trung tâm gián đoạn | Có trạng thái, phục hồi và quan sát khoảng thiếu/chậm dữ liệu |
-| Thu hồi grant nhưng còn access token đã cấp | Phân biệt kết quả cấp tiếp và hiệu lực tại tài nguyên |
-| Hai issuer có chủ thể cùng chuỗi ID | Giữ đúng namespace và nguồn danh tính |
+| Access token issued successfully | Accurately records issuer, client, subject, scope, and actual lifetime |
+| Single operation issues multiple token types | Artifacts distinguished and linked to exact operation |
+| Refresh creates new access token | Not mislogged as new MFA or interactive login |
+| Client claims valid name but verification fails | Verified identity not falsely attributed to sender |
+| Granted scope narrower than requested scope | Audit reflects actual granted permissions |
+| Token intended for one resource or tenant | Not analyzed as global authority |
+| Token issuance response lost | Does not assert client received it; retries recognized accurately |
+| Event redelivered | Not counted as multiple issuances |
+| Token endpoint returns error with sensitive internal data | No secret leakage via exceptions, tracing, or auto-logs |
+| Central log store disrupted | Status, recovery, and visibility into missing/delayed data exist |
+| Grant revoked while issued access tokens remain | Distinguishes subsequent issuance outcome from resource-side effectiveness |
+| Two issuers have subjects with identical ID strings | Preserves right namespace and identity source |
 
-Audit Token issuance có ích khi mô tả chính xác quyền đã được cấp và căn cứ cấp phát, đồng thời giữ bí mật của token ngoài kho log. Liên kết được sự kiện cấp với sử dụng, gia hạn và thu hồi mới giúp đánh giá đầy đủ vòng đời truy cập trong IAM.
+Token issuance auditing is useful when it accurately describes granted permissions and issuance grounds while keeping token secrets out of the log store. Only by linking issuance events with usage, renewal, and revocation can the full access lifecycle in IAM be evaluated.

@@ -1,428 +1,428 @@
-# BGP security
+# BGP Security
 
-**BGP security** (bảo mật Border Gateway Protocol) là tập hợp nguyên tắc, chính sách và cơ chế vận hành nhằm **giới hạn việc ai có thể thiết lập phiên BGP, những tuyến nào được chấp nhận hoặc quảng bá, và làm thế nào để phát hiện – ứng phó khi thông tin định tuyến bị sai lệch**. Mục tiêu quan trọng là giữ lưu lượng đi theo những đường đã được phê duyệt, giảm khả năng mất kết nối, chuyển hướng ngoài ý muốn hoặc rò rỉ thông tin định tuyến giữa các mạng.
+**BGP security** (securing Border Gateway Protocol) is the set of principles, policies, and operational mechanisms designed to **restrict who can establish BGP sessions, which routes are accepted or advertised, and how to detect and respond when routing information deviates**. A central goal is keeping traffic on approved paths while reducing the likelihood of outages, unintended traffic diversion, or routing information leaks across networks.
 
-**Border Gateway Protocol (BGP)** là giao thức định tuyến giữa các hệ tự trị (**Autonomous System – AS**) và cũng được sử dụng trong những hạ tầng lớn như trung tâm dữ liệu, mạng nhà cung cấp dịch vụ, kết nối cloud và mạng hybrid. Khác với firewall quyết định một kết nối cụ thể được phép đi qua hay không, BGP giúp xác định **đường đi để đưa gói tin tới một prefix**. Nếu đường định tuyến bị công bố hoặc lựa chọn sai, các lớp phòng vệ khác có thể quan sát lưu lượng ở vị trí không như thiết kế.
+**Border Gateway Protocol (BGP)** routes between Autonomous Systems (**AS**) and is also used across large infrastructures such as data centers, service-provider backbones, cloud interconnects, and hybrid networks. Unlike a firewall that decides whether a specific connection may pass, BGP determines **the path used to carry packets to a prefix**. If a route is announced or selected improperly, other defense layers may inspect traffic at unexpected locations—or miss it altogether.
 
-Trong module **SECURITY_NETWORK_SECURITY**, BGP security là một phần của kiến trúc phòng vệ mạng cùng với phân đoạn, firewall, VPN, IDS/IPS, kiểm soát kết nối, DNS, Wi-Fi và cloud. **BGP không tự xác thực quyền sở hữu prefix bằng mật mã và không mã hóa dữ liệu người dùng** chỉ vì hai router có phiên peering. Phòng vệ hiệu quả phải kết hợp chính sách tuyến, xác thực nguồn gốc định tuyến, bảo vệ phiên, giám sát và quản lý thay đổi.
+Within the **SECURITY_NETWORK_SECURITY** module, BGP security forms part of network defense alongside segmentation, firewalls, VPNs, IDS/IPS, access controls, DNS, Wi-Fi, and cloud. **BGP does not cryptographically authenticate prefix ownership nor encrypt user data** simply because two routers hold a peering session. Effective defense combines route policies, route origin validation, session protection, monitoring, and change management.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vai trò của ASN, IP prefix, BGP peer, UPDATE, AS_PATH, NEXT_HOP và các thuộc tính định tuyến quan trọng.
-2. Phân biệt **prefix hijack**, **more-specific hijack**, **route leak** và lỗi cấu hình BGP không cố ý.
-3. Thiết kế **import/export policy** theo quan hệ customer, provider, peer và nguyên tắc cấp quyền tối thiểu.
-4. Giải thích **RPKI**, **ROA**, **Route Origin Validation (ROV)** và ba kết quả Valid, Invalid, NotFound.
-5. Phân biệt ROV xác thực **origin AS** với các công nghệ hoặc cơ chế đánh giá **AS path**.
-6. Áp dụng kiểm soát phiên BGP: peer ACL, TCP authentication khi hỗ trợ, GTSM, bảo vệ control plane và prefix limit.
-7. Xây dựng monitoring cho BGP announcement/withdrawal, route churn, RPKI và các thay đổi tuyến bất thường.
-8. Viết runbook xử lý route leak/hijack, có kiểm thử và rollback an toàn trong lab.
+1. Explain the roles of ASN, IP prefix, BGP peer, UPDATE, AS_PATH, NEXT_HOP, and key routing attributes.
+2. Distinguish **prefix hijacks**, **more-specific hijacks**, **route leaks**, and accidental BGP misconfigurations.
+3. Design **import/export policies** aligned with customer, provider, and peer relationships under least privilege.
+4. Explain **RPKI**, **ROA**, **Route Origin Validation (ROV)**, and the three outcomes: Valid, Invalid, and NotFound.
+5. Distinguish ROV validating **origin AS** from technologies or mechanisms evaluating the **AS path**.
+6. Apply BGP session controls: peer ACLs, TCP authentication when supported, GTSM, control-plane protection, and prefix limits.
+7. Build monitoring for BGP announcements/withdrawals, route churn, RPKI state, and anomalous route changes.
+8. Author a runbook for handling route leaks/hijacks, including safe lab testing and rollback.
 
-## 2. BGP hoạt động ở mức khái niệm
+## 2. How BGP Works Conceptually
 
-### 2.1. Autonomous System và ASN
+### 2.1. Autonomous Systems and ASNs
 
-Một **Autonomous System** là tập hợp mạng IP thuộc một chính sách quản trị định tuyến chung trong ngữ cảnh BGP. **Autonomous System Number (ASN)** là số dùng để nhận diện AS trong quá trình trao đổi thông tin định tuyến. Có AS công cộng và ASN được dành cho mục đích riêng hoặc tài liệu.
+An **Autonomous System** is a collection of IP networks under a unified routing administration policy in the BGP context. An **Autonomous System Number (ASN)** identifies an AS during routing exchanges. Both public ASNs and ASNs reserved for private or documentation use exist.
 
-Ví dụ một doanh nghiệp vận hành AS riêng và kết nối hai ISP. Router biên trao đổi tuyến với các router của ISP; dựa vào thông tin nhận được và chính sách cục bộ, doanh nghiệp lựa chọn đường ra. Doanh nghiệp có thể quảng bá những prefix mà mình được phép quảng bá để đối tác biết đường đưa traffic đến dịch vụ.
+For example, an enterprise operates its own AS and connects to two ISPs. Edge routers exchange routes with ISP routers; based on received routes and local policy, the enterprise selects outbound paths. The enterprise advertises only the prefixes it is authorized to originate so partners know how to deliver traffic to its services.
 
-**BGP không phải bằng chứng mật mã rằng một AS được phép sử dụng một prefix.** Nếu không có cơ chế lọc và xác thực nguồn gốc, một peer có thể gửi thông tin định tuyến không đúng hoặc không được ủy quyền.
+**BGP is not cryptographic proof that an AS is permitted to announce a prefix.** Without filtering and origin validation, a peer can transmit inaccurate or unauthorized routing information.
 
-### 2.2. Những thành phần của một BGP route
+### 2.2. Components of a BGP Route
 
-| Thành phần | Ý nghĩa | Liên quan bảo mật |
+| Component | Meaning | Security Relevance |
 | --- | --- | --- |
-| **NLRI / IP prefix** | Dải địa chỉ được quảng bá, ví dụ 203.0.113.0/24 | Prefix nào có thể bị công bố sai hoặc quá chi tiết? |
-| **AS_PATH** | Chuỗi AS được truyền trong thông tin tuyến | Hỗ trợ phòng lặp và chính sách đường đi; không tự có chữ ký xác thực toàn chuỗi |
-| **NEXT_HOP** | Địa chỉ next hop để chuyển tiếp | Cần phù hợp topology, tránh next hop không thể đi tới hoặc không được phép |
-| **LOCAL_PREF** | Thuộc tính ưu tiên trong AS đối với lựa chọn đường | Chính sách cục bộ có thể làm traffic đổi hướng |
-| **MED** | Thuộc tính gợi ý lựa chọn điểm vào trong một số tình huống | Không phải cơ chế chứng minh tuyến an toàn |
-| **Communities** | Nhãn/chỉ thị chính sách được chuyển theo thỏa thuận | Có thể điều khiển export, ưu tiên hoặc hành động từ phía đối tác; cần lọc theo nguồn |
-| **ROUTE SOURCE / neighbor** | Peer và hướng học tuyến | Cần biết tuyến đến từ customer, provider hay peer |
-| **RPKI origin state** | Valid, Invalid, NotFound từ kiểm tra ROA | Giúp đánh giá AS origin có được chủ tài nguyên ủy quyền hay không |
+| **NLRI / IP prefix** | Advertised address range, e.g., 203.0.113.0/24 | Which prefixes could be announced falsely or too specifically? |
+| **AS_PATH** | Sequence of ASes carried in route info | Aids loop prevention and path policy; lacks default cryptographic signatures over the full chain |
+| **NEXT_HOP** | Next-hop address for forwarding | Must fit topology; avoid unreachable or unauthorized next hops |
+| **LOCAL_PREF** | Intra-AS preference attribute for path selection | Local policy errors can divert traffic |
+| **MED** | Hint for selecting an entry point in certain scenarios | Not a mechanism proving route safety |
+| **Communities** | Policy labels/directives passed by agreement | Can trigger export, preference, or blackhole actions remotely; filter by source |
+| **ROUTE SOURCE / neighbor** | Peer and learning direction | Must distinguish routes from customers, providers, or peers |
+| **RPKI origin state** | Valid, Invalid, NotFound from ROA checks | Helps assess whether the origin AS is authorized by the resource holder |
 
-**Phân biệt quan trọng:** thuộc tính BGP **ORIGIN** (IGP/EGP/INCOMPLETE) **không phải** khái niệm **origin AS** của RPKI Origin Validation. Khi nói ROV, “origin” là AS được xem là nguồn quảng bá prefix theo AS_PATH và quy tắc xác định origin của BGP, không phải giá trị ORIGIN attribute.
+**Important distinction:** the BGP **ORIGIN** attribute (IGP/EGP/INCOMPLETE) **is not** the **origin AS** concept in RPKI Origin Validation. In ROV, "origin" refers to the AS originating the prefix per AS_PATH and BGP origin determination rules, not the ORIGIN attribute value.
 
-### 2.3. Phiên BGP và trao đổi UPDATE
+### 2.3. BGP Sessions and UPDATE Exchanges
 
-BGP thông thường dùng **TCP cổng 179** để thiết lập phiên giữa các router. Sau khi phiên hình thành, các peer trao đổi thông tin khả năng, thuộc tính và các bản tin **UPDATE** để công bố hoặc rút các tuyến.
+BGP typically uses **TCP port 179** to establish sessions between routers. Once established, peers exchange capabilities, attributes, and **UPDATE** messages to advertise or withdraw routes.
 
-Một tuyến không nhất thiết được cài vào bảng chuyển tiếp chỉ vì peer đã gửi UPDATE. Router còn đánh giá **import policy**, tính hợp lệ thuộc tính, khả năng reachability của next hop, lựa chọn best path và các điều kiện triển khai khác.
+A route is not automatically installed in the forwarding table simply because a peer sent an UPDATE. The router also evaluates **import policy**, attribute validity, next-hop reachability, best-path selection, and other deployment conditions.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Router doanh nghiệp
-    participant B as Router ISP
-    A->>B: Kết nối TCP / thiết lập BGP session
-    B-->>A: OPEN và xác nhận phiên
-    Note over A,B: Trao đổi capabilities, tiến đến phiên hoạt động
+    participant A as Enterprise router
+    participant B as ISP router
+    A->>B: TCP connection / BGP session setup
+    B-->>A: OPEN and session confirmation
+    Note over A,B: Exchange capabilities, transition to active session
     B-->>A: UPDATE: prefix + path attributes
     Note over A: Import policy / RPKI / route selection
-    A-->>B: UPDATE / withdrawal theo export policy
-    Note over A,B: Route thay đổi theo thông tin và chính sách
+    A-->>B: UPDATE / withdrawal per export policy
+    Note over A,B: Routes adjust per updates and policy
 ~~~
 
-Sơ đồ là giản lược về mặt giáo dục: quá trình khởi tạo phiên thực tế có các trạng thái FSM, KEEPALIVE, notification và thương lượng capability. **Xác lập được TCP session không đồng nghĩa một peer được phép quảng bá mọi prefix**.
+This diagram is an educational simplification: real session setup involves FSM states, KEEPALIVEs, notifications, and capability negotiation. **Establishing a TCP session does not mean a peer is allowed to advertise any arbitrary prefix**.
 
-## 3. eBGP, iBGP và ranh giới tin cậy
+## 3. eBGP, iBGP, and Trust Boundaries
 
-- **eBGP (External BGP)**: trao đổi giữa các AS khác nhau. Đây là nơi chính sách theo quan hệ kinh doanh và phạm vi prefix cần được kiểm tra nghiêm ngặt.
-- **iBGP (Internal BGP)**: phân phối thông tin BGP giữa router thuộc cùng AS. Cần bảo vệ các phiên, route reflector, next hop, chính sách và quyền điều khiển nội bộ.
-- **BGP route reflector (RR)**: giúp giảm số phiên iBGP cần thiết trong mạng lớn. RR là thành phần control plane quan trọng: cấu hình sai hoặc tài khoản điều khiển bị chiếm có thể tác động diện rộng.
+- **eBGP (External BGP)**: exchanges routes across different ASes. Here, business-relationship policies and prefix scoping must be strictly enforced.
+- **iBGP (Internal BGP)**: distributes BGP info among routers within the same AS. Requires protecting sessions, route reflectors, next hops, policies, and internal control permissions.
+- **BGP route reflector (RR)**: reduces the number of iBGP sessions required in large networks. An RR is a critical control-plane component: misconfiguration or compromised admin access can cause wide-scale disruption.
 
-Điểm đáng chú ý là **mức tin cậy phụ thuộc nguồn thông tin và quan hệ mạng**, không chỉ tên giao thức. Một route học từ đối tác cloud, khách hàng transit, nhà cung cấp MPLS hoặc router nội bộ đều cần chính sách phù hợp với ranh giới đó.
+Notably, **trust depends on the information source and network relationship**, not merely the protocol name. Routes learned from a cloud partner, transit customer, MPLS provider, or internal router each need policies matched to that boundary.
 
-Nếu doanh nghiệp kết nối hai ISP, default route từ ISP có thể là điều mong muốn; nhưng nhận hoặc chuyển tiếp **mọi prefix không giới hạn** có thể vượt xa nhu cầu kinh doanh và năng lực thiết bị.
+If an enterprise connects to two ISPs, receiving a default route from each ISP may be desired; accepting or re-advertising **unbounded prefixes** can far exceed business needs and hardware capacity.
 
-## 4. Các rủi ro bảo mật chính của BGP
+## 4. Major BGP Security Risks
 
-### 4.1. Prefix hijacking
+### 4.1. Prefix Hijacking
 
-**Prefix hijacking** là tình huống một AS quảng bá một prefix mà nó không được phép quảng bá theo quyền và chính sách có hiệu lực. Điều này có thể xuất phát từ hành vi cố ý hoặc lỗi cấu hình. Khi những mạng khác chấp nhận tuyến sai, traffic tới prefix đó có thể bị:
+**Prefix hijacking** occurs when an AS advertises a prefix it is not authorized to originate under active authority and policy. It may stem from malicious intent or misconfiguration. When other networks accept the bad route, traffic to that prefix can suffer:
 
-- **Mất kết nối / blackhole**, nếu tuyến dẫn tới nơi không thể phục vụ.
-- **Chuyển hướng**, nếu traffic đi tới hạ tầng không mong muốn.
-- **Can thiệp hoặc giám sát trái phép** trong một số mô hình và điều kiện mạng cụ thể.
+- **Loss of connectivity / blackholing**, if the route leads somewhere unable to serve it.
+- **Diversion**, if traffic is routed through unintended infrastructure.
+- **Unauthorized interception or monitoring** under specific network models and conditions.
 
-Không phải mọi thay đổi origin AS đều là tấn công: **multi-origin AS (MOAS)** có thể hợp lệ trong mạng đa nhà cung cấp hoặc phương án dự phòng. Phải xác minh với quyền quản lý prefix và kế hoạch routing.
+Not every origin AS change is an attack: **multi-origin AS (MOAS)** can be legitimate in multi-homed networks or redundancy designs. Always verify against prefix ownership and routing plans.
 
-### 4.2. More-specific prefix hijack
+### 4.2. More-Specific Prefix Hijack
 
-Trong định tuyến IP, **longest-prefix match** khiến một route cụ thể hơn thường được sử dụng cho các địa chỉ mà nó bao phủ, miễn tuyến được cài vào bảng chuyển tiếp và chính sách cho phép. Vì vậy, một công bố sai **203.0.113.0/25** có thể ảnh hưởng đến một phần traffic của prefix **203.0.113.0/24** mà một AS khác đang công bố.
+In IP routing, **longest-prefix match** dictates that a more-specific route is generally preferred for covered addresses, provided it is installed in the forwarding table and permitted by policy. Thus, an unauthorized announcement of **203.0.113.0/25** can impact part of the traffic destined for **203.0.113.0/24** announced by another AS.
 
-**More-specific advertisement không tự là tấn công.** Traffic engineering hợp lệ có thể sử dụng các prefix cụ thể hơn trong phạm vi được phép. Điều cần xác minh là quyền công bố, origin, export policy và mức prefix length được mạng tiếp nhận chấp nhận.
+**A more-specific advertisement is not inherently an attack.** Legitimate traffic engineering may use more-specific prefixes within authorized limits. What requires verification is announcement authority, origin, export policy, and prefix lengths accepted by receiving networks.
 
-### 4.3. Route leak
+### 4.3. Route Leak
 
-**Route leak** xảy ra khi thông tin định tuyến được quảng bá vượt qua ranh giới chính sách hoặc quan hệ mạng mà tuyến đó đáng lẽ phải tuân theo. Ví dụ một AS học route từ provider A rồi quảng bá route đó sang provider B dù mình **không được phép làm transit** giữa hai nhà cung cấp.
+A **route leak** occurs when routing information is advertised past the policy boundaries or network relationships it is supposed to respect. For instance, an AS learns routes from provider A and advertises them to provider B even though it is **not authorized to act as transit** between the two providers.
 
-Một route leak có thể gây vòng chuyển tiếp, tắc nghẽn, mất kết nối hoặc thay đổi đường đi lưu lượng. **RPKI Origin Validation có thể đánh giá tuyến bị leak là Valid**, vì origin AS của prefix vẫn đúng; vấn đề nằm ở **đường lan truyền** chứ không chỉ origin.
+A route leak can cause forwarding loops, congestion, outages, or traffic path shifts. **RPKI Origin Validation can still score a leaked route as Valid**, because the prefix's origin AS remains right; the flaw lies in the **propagation path**, not solely the origin.
 
-### 4.4. Sai cấu hình và thao túng chính sách
+### 4.4. Misconfiguration and Policy Manipulation
 
-Các nguyên nhân thường gặp:
+Common root causes include:
 
-- Route map quá rộng, thiếu danh sách prefix được phép.
-- Nhầm địa chỉ peer, remote ASN hoặc chính sách customer/provider.
-- Lộ thông tin quản trị router, thay đổi BGP policy ngoài quy trình.
-- Quảng bá nhầm route nội bộ, route mặc định hoặc prefix chưa được phép.
-- Thay đổi cộng đồng BGP (*communities*) khiến tuyến lan rộng ngoài ý định.
-- Thay đổi next hop, LOCAL_PREF hoặc route reflector làm mất reachability.
-- Công bố ROA sai hoặc quản lý khóa RPKI không phù hợp, tạo kết quả Invalid ngoài ý muốn.
+- Overly broad route maps lacking prefix allowlists.
+- Mistyped peer addresses, remote ASNs, or customer/provider policies.
+- Exposed router credentials leading to out-of-process BGP policy edits.
+- Accidental advertisement of internal routes, default routes, or unapproved prefixes.
+- Altered BGP *communities* causing unintended route propagation.
+- Changes to next hop, LOCAL_PREF, or route reflectors breaking reachability.
+- Publishing faulty ROAs or mismanaging RPKI keys, causing unintended Invalid classifications.
 
-**BGP security phải bảo vệ cả lỗi vận hành** vì tác động của một thay đổi sai có thể tương tự tác động của một sự cố tấn công.
+**BGP security must defend against operational errors as well**, since an erroneous change can cause impacts similar to a security attack.
 
-## 5. Mô hình đe dọa: tài sản, điểm tin cậy và hậu quả
+## 5. Threat Model: Assets, Trust Points, and Consequences
 
-| Tài sản / thành phần | Đường có thể phát sinh rủi ro | Hậu quả tiềm năng | Kiểm soát ưu tiên |
+| Asset / Component | Risk Vector | Potential Consequence | Priority Controls |
 | --- | --- | --- | --- |
-| Public IP prefixes | Peer ngoài quảng bá không được ủy quyền | Hijack, mất traffic, đổi origin | ROA/ROV, prefix filtering, external monitoring |
-| eBGP customer edge | Customer gửi tuyến ngoài phạm vi | Route leak, table growth | Import filter theo nguồn, max-prefix, ROA/IRR |
-| eBGP provider/peer edge | Route nhận bị sai hoặc leak | Thay đổi đường đi, nghẽn | ROV, chính sách theo vai trò, route monitoring |
-| Router control plane | TCP session và lưu lượng tới CPU | Peer resets, DoS, phiên bất thường | Peer ACL, session auth khi phù hợp, CoPP, GTSM |
-| BGP route reflector | Lỗi cấu hình hoặc quyền quản trị | Suy giảm routing nội bộ trên diện rộng | IAM/AAA, change control, monitoring và redundancy |
-| RPKI validator/cache | Dữ liệu ROA stale hoặc mất kết nối | Chọn tuyến sai/ảnh hưởng ROV theo chính sách | HA, dữ liệu cập nhật, telemetry, fail-policy được phê duyệt |
-| Cloud/hybrid edge | Quảng bá prefix qua VPN/direct connect | Route leak giữa môi trường, thay đổi reachability | Import/export, route limits, phân đoạn, IAM, giám sát |
+| Public IP prefixes | External peer makes unauthorized announcement | Hijack, traffic loss, origin shift | ROA/ROV, prefix filtering, external monitoring |
+| eBGP customer edge | Customer sends out-of-scope routes | Route leak, table growth | Source-based import filters, max-prefix, ROA/IRR |
+| eBGP provider/peer edge | Received routes are wrong or leaked | Path shift, congestion | ROV, role-based policy, route monitoring |
+| Router control plane | TCP sessions and traffic hitting CPU | Peer resets, DoS, rogue sessions | Peer ACLs, session auth where suitable, CoPP, GTSM |
+| BGP route reflector | Misconfiguration or admin takeover | Widespread internal routing degradation | IAM/AAA, change control, monitoring, and redundancy |
+| RPKI validator/cache | Stale ROA data or lost connectivity | Bad route selection/ROV disruption per policy | HA, fresh data, telemetry, approved fail-policy |
+| Cloud/hybrid edge | Prefix advertisements via VPN/direct connect | Cross-environment route leak, reachability shift | Import/export, route limits, segmentation, IAM, monitoring |
 
-**BGP tác động đến control plane và đường đi của data plane.** Việc có tuyến đúng không thay thế firewall/IDS/IPS; việc có firewall đúng cũng không chứng minh route ngoài Internet đang đi theo đường dự kiến.
+**BGP governs the control plane and data-plane paths.** Having valid routes does not replace firewalls/IDS/IPS; having proper firewalls does not prove Internet routes follow the intended path.
 
-## 6. Import policy và export policy: tuyến nào được tin?
+## 6. Import Policy and Export Policy: Which Routes Are Trusted?
 
-### 6.1. Import policy
+### 6.1. Import Policy
 
-**Import policy** xét những tuyến nhận được từ peer trước khi chúng có thể ảnh hưởng đến bảng định tuyến. Một bộ lọc điển hình có thể kiểm tra:
+**Import policy** evaluates routes received from a peer before they can influence the routing table. A typical filter checks:
 
-- Prefix cụ thể hoặc tập prefix được chấp nhận từ peer.
-- Giới hạn prefix length để tránh công bố quá chi tiết không được phép.
-- Tính hợp lệ origin qua **RPKI ROV** khi dữ liệu hỗ trợ.
-- AS_PATH và các đặc điểm route không phù hợp quan hệ.
-- Số lượng prefix nhận vào, tốc độ thay đổi và những điều kiện bất thường.
-- Bogon/special-use prefixes theo ngữ cảnh, tránh vô tình công bố hoặc học những địa chỉ không nên đi trên Internet.
+- Specific prefixes or prefix sets acceptable from that peer.
+- Prefix-length bounds to block unauthorized overly specific announcements.
+- Origin validity via **RPKI ROV** when data supports it.
+- AS_PATH and route traits inconsistent with the relationship.
+- Received prefix counts, rate of change, and anomalous conditions.
+- Bogon/special-use prefixes in context, preventing accidental learning or announcement of addresses that do not belong on the Internet.
 
-**Không nên chỉ dựa vào IP ASN của một peer để tự động tin tất cả những prefix nó gửi.** Một peer bị cấu hình sai vẫn có thể phát thông tin định tuyến hợp lệ về cú pháp nhưng không thuộc quyền quảng bá của nó.
+**Never trust all prefixes sent by a peer based solely on its IP or ASN.** A misconfigured peer can still send syntactically valid routing updates for prefixes it has no right to advertise.
 
-### 6.2. Export policy
+### 6.2. Export Policy
 
-**Export policy** kiểm soát những tuyến router gửi cho peer. Đây là lớp phòng vệ quan trọng chống **route leak do chính mạng mình**.
+**Export policy** controls which routes a router sends to a peer. It is a critical defense against **self-inflicted route leaks**.
 
-Ví dụ:
+For example:
 
-- Doanh nghiệp không cung cấp transit không nên quảng bá route học từ ISP A sang ISP B.
-- Nhà cung cấp transit nên kiểm tra chính sách để không xuất các route private/infrastructure nội bộ ra Internet.
-- Một customer nên chỉ gửi những prefix của chính họ hoặc prefix mà họ thực sự được phép cung cấp cho provider.
+- An enterprise not providing transit should not advertise routes learned from ISP A to ISP B.
+- A transit provider should verify policies never export internal private/infrastructure routes to the Internet.
+- A customer should send only its own prefixes or prefixes it is explicitly authorized to pass to its provider.
 
-### 6.3. Quan hệ customer, provider, peer
+### 6.3. Customer, Provider, and Peer Relationships
 
-Trong mô hình kinh tế định tuyến Internet thường được dùng để giảng dạy:
+In the standard Internet routing economics model used in education:
 
-| Đích export | Những route thường được phép export | Lý do |
+| Export Target | Routes Typically Permitted to Export | Rationale |
 | --- | --- | --- |
-| **Customer** | Route của chính AS và route hợp lệ học từ customer, peer, provider theo thỏa thuận transit | Provider cung cấp dịch vụ chuyển tiếp cho customer |
-| **Provider** | Route của chính AS và các route từ customer được phép xuất | Không tự trở thành transit miễn phí giữa hai provider |
-| **Peer** | Route của chính AS và route từ customer được phép xuất | Peering thường không bao gồm chuyển tiếp route từ provider/peer khác |
+| **Customer** | Own AS routes and valid routes learned from customers, peers, and providers per transit agreement | Provider supplies forwarding service to the customer |
+| **Provider** | Own AS routes and authorized customer routes | Avoid becoming free transit between two providers |
+| **Peer** | Own AS routes and authorized customer routes | Peering generally excludes forwarding routes from other providers/peers |
 
-Đây là **nguyên tắc điển hình**, không phải luật bắt buộc cho mọi thỏa thuận. Có các mạng có quan hệ đặc thù, dịch vụ transit khác hoặc chính sách thương mại riêng; thực thi phải bám **hợp đồng và quyền được phê duyệt**.
+These are **typical principles**, not universal mandates for every agreement. Specialized relationships, distinct transit services, or bespoke commercial policies exist; enforcement must follow **actual contracts and approved rights**.
 
-### 6.4. Ví dụ route leak
+### 6.4. Route Leak Example
 
 ~~~mermaid
 flowchart LR
-    PA["Provider A"] -->|"Tuyến học từ A"| E["Enterprise AS: không cung cấp transit"]
-    E -. "Export sai, không được phép" .-> PB["Provider B"]
-    PB -->|"Lan truyền nếu không lọc"| T["Những AS khác"]
-    E -->|"Chỉ export prefix được phép"| OK["Route policy đúng"]
+    PA["Provider A"] -->|"Routes learned from A"| E["Enterprise AS: non-transit"]
+    E -. "Wrong export, unauthorized" .-> PB["Provider B"]
+    PB -->|"Propagates if unfiltered"| T["Other ASes"]
+    E -->|"Export only authorized prefixes"| OK["Correct route policy"]
 ~~~
 
-Nếu enterprise không được quyền transit, tuyến học từ A **không nên** được chuyển sang B. Vấn đề ở đây là **đường lan truyền**, ngay cả khi origin AS của prefix trong tuyến nhận từ A là hợp lệ.
+If the enterprise is not authorized for transit, routes learned from A **must not** be forwarded to B. The fault here is the **propagation path**, even if the prefix's origin AS in routes from A is completely legitimate.
 
-## 7. Prefix filtering, AS_PATH filtering và giới hạn bảng tuyến
+## 7. Prefix Filtering, AS_PATH Filtering, and Table Limits
 
-### 7.1. Prefix allowlist theo quan hệ
+### 7.1. Relationship-Based Prefix Allowlists
 
-Khi nhận prefix từ customer, nên có **danh sách prefix thực sự được ủy quyền** theo registry, IRR, RPKI, hợp đồng và quy trình quản trị của tổ chức. Không nên tự cấp quyền rộng chỉ dựa vào người gửi.
+When receiving prefixes from a customer, maintain a **list of truly authorized prefixes** based on registries, IRR, RPKI, contracts, and organizational governance. Never grant broad trust based solely on the sender.
 
-Đối với mạng không cung cấp transit, export policy có thể giới hạn chặt vào tập prefix của doanh nghiệp và những dịch vụ được phê duyệt. Khi đường uplink phục vụ nhiều sản phẩm, cần chính sách phân biệt theo peer và address family IPv4/IPv6.
+For non-transit networks, export policy should tightly restrict advertisements to enterprise prefixes and approved services. When uplinks serve multiple products, policies must distinguish peers and IPv4/IPv6 address families.
 
-### 7.2. Prefix length
+### 7.2. Prefix Length
 
-Một rule prefix filter có thể quyết định:
+A prefix-filter rule can specify:
 
-- Chỉ chấp nhận những prefix **chính xác** trong allowlist.
-- Hoặc cho phép các prefix cụ thể hơn **trong giới hạn** nếu nghiệp vụ thực sự cần traffic engineering.
-- Từ chối prefix quá ngắn/quá dài theo chính sách Internet transit và loại địa chỉ.
+- Accepting only **exact** prefixes in the allowlist.
+- Or allowing more-specifics **within bounds** if the business truly requires traffic engineering.
+- Rejecting overly short/long prefixes per Internet transit policy and address type.
 
-**Không có một quy tắc prefix length tuyệt đối đúng cho mọi mạng**. Các ngưỡng thường gặp ngoài Internet khác nhau giữa IPv4, IPv6, sản phẩm, mục đích peering và chính sách của upstream. Cần đối chiếu với yêu cầu vận hành thật, tránh chọn một ngưỡng rồi coi như bảo mật toàn diện.
+**There is no single absolute prefix-length rule right for every network.** Common Internet thresholds differ between IPv4, IPv6, products, peering purposes, and upstream policies. Align with real operational requirements rather than picking one threshold and treating it as complete security.
 
-### 7.3. AS_PATH filtering
+### 7.3. AS_PATH Filtering
 
-AS_PATH giúp router biết các AS đã xuất hiện trong đường BGP được quảng bá. Quy tắc có thể từ chối tuyến chứa ASN không được mong đợi, có cấu trúc đáng ngờ hoặc vi phạm thỏa thuận peering.
+AS_PATH informs a router which ASes appear in the advertised BGP path. Rules can reject routes containing unexpected ASNs, suspicious structures, or peering-agreement violations.
 
-Tuy nhiên, **AS_PATH thông thường không được xác thực mật mã end-to-end**. Một router có khả năng phát UPDATE không đáng tin có thể gửi thông tin AS_PATH sai lệch; dùng regex AS_PATH không phải bằng chứng tuyến an toàn.
+However, **standard AS_PATH is not cryptographically authenticated end-to-end**. A router capable of sending untrusted UPDATEs can fabricate AS_PATH data; AS_PATH regexes are not proof of a safe route.
 
-### 7.4. Maximum prefix limits
+### 7.4. Maximum Prefix Limits
 
-**Max-prefix** giới hạn số lượng route mà peer được phép gửi hoặc số route được tính theo phạm vi hỗ trợ. Khi vượt ngưỡng, thiết bị có thể cảnh báo, từ chối thêm tuyến, ngắt session hoặc xử lý khác.
+**Max-prefix** caps the number of routes a peer may send or the count tracked within supported scope. When exceeded, the device can warn, reject extra routes, tear down the session, or take other actions.
 
-Ưu điểm: giảm một số rủi ro tràn bảng hoặc lỗi quảng bá hàng loạt. Nhược điểm: ngưỡng quá thấp có thể **ngắt peering hợp lệ khi bảng Internet tăng hoặc dịch vụ mở rộng**.
+Pros: reduces table-overflow risks and mass-advertisement errors. Cons: overly low limits can **drop legitimate peering as the Internet table grows or services expand**.
 
-Trước khi cấu hình cần ghi rõ:
+Before configuring, document:
 
-1. Peer truyền **full table**, default route hay một tập prefix được lọc?
-2. Chỉ số max-prefix được đếm **trước hay sau chính sách** trên nền tảng đang dùng?
-3. Có ngưỡng cảnh báo trước giới hạn cứng không?
-4. Khi chạm giới hạn, session có bị reset, shutdown hay chỉ log?
-5. Cơ chế tự khôi phục và khả năng rollback ra sao?
+1. Does the peer deliver a **full table**, default route, or filtered prefix set?
+2. Is max-prefix counted **before or after policy** on the active platform?
+3. Is there a warning threshold before the hard limit?
+4. When hit, does the session reset, shut down, or only log?
+5. What are the auto-recovery mechanics and rollback steps?
 
-## 8. RPKI: xác thực quyền công bố origin AS
+## 8. RPKI: Validating Origin AS Announcement Authority
 
-**Resource Public Key Infrastructure (RPKI)** là hạ tầng khóa công khai liên kết tài nguyên số Internet (IP prefixes, ASN) với chứng thư tài nguyên và các đối tượng được ký. Một ứng dụng bảo mật định tuyến quan trọng của RPKI là **Route Origin Authorization (ROA)**.
+**Resource Public Key Infrastructure (RPKI)** is a public-key infrastructure linking Internet number resources (IP prefixes, ASNs) to resource certificates and signed objects. A key routing-security application of RPKI is the **Route Origin Authorization (ROA)**.
 
-Một **ROA** cho biết một tổ chức nắm quyền tài nguyên đã **ủy quyền một ASN được phép làm origin** cho một prefix, với độ dài prefix tối đa được khai báo (*maxLength*).
+A **ROA** states that a resource holder has **authorized an ASN to originate** a prefix, up to a declared maximum prefix length (*maxLength*).
 
-**Route Origin Validation (ROV)** sử dụng dữ liệu ROA đã được kiểm tra bởi RPKI validator để đánh giá tính hợp lệ origin của một route BGP.
+**Route Origin Validation (ROV)** uses ROA data verified by an RPKI validator to assess the origin validity of a BGP route.
 
 ~~~mermaid
 flowchart TD
-    H["Chủ quyền tài nguyên IP"] --> ROA["ROA: prefix, ASN, maxLength"]
-    ROA --> PKI["Kho đối tượng RPKI được ký"]
+    H["IP resource holder"] --> ROA["ROA: prefix, ASN, maxLength"]
+    ROA --> PKI["Signed RPKI object repository"]
     PKI --> V["RPKI validator/cache"]
-    V --> VP["Validated ROA Payloads / dữ liệu origin đã xác thực"]
-    VP --> RTR["Kênh truyền dữ liệu validator tới router"]
+    V --> VP["Validated ROA Payloads / verified origin data"]
+    VP --> RTR["Protocol delivering validator data to router"]
     RTR --> BR["BGP router: Route Origin Validation"]
     BR --> P{"ROV result"}
-    P -->|Valid| A["Chính sách có thể chấp nhận"]
-    P -->|Invalid| D["Chính sách có thể từ chối"]
-    P -->|NotFound| N["Áp dụng chính sách riêng cho unknown origin"]
+    P -->|Valid| A["Policy may accept"]
+    P -->|Invalid| D["Policy may reject"]
+    P -->|NotFound| N["Apply separate policy for unknown origin"]
 ~~~
 
-**Giới hạn quan trọng:** ROV chỉ kiểm tra **origin AS gắn với prefix**, không xác thực toàn bộ đường AS_PATH, NEXT_HOP, thỏa thuận peering hoặc quyền đọc dữ liệu ứng dụng. Một route leak vẫn có thể mang trạng thái **Valid**.
+**Key limitation:** ROV checks only the **origin AS tied to a prefix**; it does not validate the full AS_PATH, NEXT_HOP, peering agreements, or application data permissions. A route leak can still carry a **Valid** state.
 
-### 8.1. Ba trạng thái ROV
+### 8.1. Three ROV States
 
-| Trạng thái | Ý nghĩa | Diễn giải |
+| State | Meaning | Interpretation |
 | --- | --- | --- |
-| **Valid** | Có ít nhất một ROA bao phủ prefix và cho phép origin ASN với prefix length phù hợp | Origin được ủy quyền theo dữ liệu ROA hiện tại |
-| **Invalid** | Có ROA bao phủ prefix nhưng không ROA phù hợp nào cho phép đồng thời origin ASN và độ dài công bố | Có thể là hijack hoặc **ROA cấu hình sai** |
-| **NotFound** | Không có ROA đủ điều kiện bao phủ route cần kiểm tra | Không có chứng cứ origin qua ROA, **không tự là độc hại** |
+| **Valid** | At least one covering ROA exists and permits the origin ASN and prefix length | Origin is authorized under current ROA data |
+| **Invalid** | Covering ROA(s) exist, but none permits both the origin ASN and advertised length | Could be a hijack or **misconfigured ROA** |
+| **NotFound** | No eligible ROA covers the evaluated route | No ROA origin evidence; **not inherently malicious** |
 
-Một số triển khai dùng tên **NotFound**, **Unknown** hoặc thuật ngữ tương đương cho trạng thái thiếu ROA; phải đối chiếu cách đặt tên trên nền tảng thực tế.
+Some implementations use **NotFound**, **Unknown**, or equivalent labels for missing ROAs; verify exact terminology on the target platform.
 
-**Không đánh đồng Invalid với “chắc chắn kẻ tấn công”.** Chủ prefix có thể tạo sai maxLength, đổi nhà cung cấp hoặc chưa cập nhật ROA. Dù vậy, trong chính sách được kiểm chứng và triển khai đầy đủ, **reject Invalid** là một lựa chọn phòng vệ quan trọng của ROV.
+**Never equate Invalid with "definitely an attacker."** Prefix holders can mis-specify maxLength, switch providers, or forget ROA updates. Even so, in a thoroughly tested and deployed architecture, **rejecting Invalid** is an essential ROV defensive control.
 
-## 9. Ví dụ ROA, maxLength và kết quả ROV
+## 9. Examples of ROA, maxLength, and ROV Outcomes
 
-Sử dụng hai ASN dành cho tài liệu **AS64496** và **AS64497**, cùng các prefix thuộc dải IPv4 **TEST-NET** được dành cho ví dụ. Những thông tin này **chỉ để học cách so khớp**, không phải route hoặc ROA có thể dùng trên Internet công cộng.
+Using two documentation ASNs **AS64496** and **AS64497**, alongside IPv4 **TEST-NET** prefixes reserved for examples. These entries exist **solely to illustrate matching logic**, not as usable public Internet routes or ROAs.
 
-Giả sử RPKI validator trong bài học có một ROA như sau:
+Suppose the lesson's RPKI validator holds one ROA:
 
 ~~~yaml
 roaExample:
   prefix: 203.0.113.0/24
   authorizedOriginAsn: 64496
   maxLength: 24
-  note: "Dữ liệu giả lập trong bài học; không tạo ROA thật cho TEST-NET"
+  note: "Simulated lesson data; never create real ROAs for TEST-NET"
 ~~~
 
-Đánh giá các BGP announcement:
+Evaluating BGP announcements:
 
-| Prefix được quảng bá | Origin AS | Kết quả | Giải thích |
+| Advertised Prefix | Origin AS | Result | Explanation |
 | --- | --- | --- | --- |
-| 203.0.113.0/24 | AS64496 | **Valid** | Đúng origin và độ dài bằng /24 |
-| 203.0.113.0/24 | AS64497 | **Invalid** | Prefix có ROA bao phủ nhưng ASN không được phép |
-| 203.0.113.0/25 | AS64496 | **Invalid** | Prefix cụ thể hơn vượt giới hạn maxLength /24 |
-| 203.0.113.128/25 | AS64497 | **Invalid** | Sai cả origin và độ dài tối đa |
-| 198.51.100.0/24 | AS64496 | **NotFound** | Giả định không có ROA nào bao phủ prefix này |
+| 203.0.113.0/24 | AS64496 | **Valid** | Exact origin and length equals /24 |
+| 203.0.113.0/24 | AS64497 | **Invalid** | Prefix covered by ROA, but ASN is unauthorized |
+| 203.0.113.0/25 | AS64496 | **Invalid** | More-specific prefix exceeds maxLength /24 |
+| 203.0.113.128/25 | AS64497 | **Invalid** | Wrong origin and exceeds maxLength |
+| 198.51.100.0/24 | AS64496 | **NotFound** | Assumes no ROA covers this prefix |
 
-**maxLength không phải mặc định cho phép mọi more-specific prefix.** Nếu chủ tài nguyên chỉ muốn quảng bá /24, không nên đặt maxLength /25 hoặc /32 cho thuận tiện. Mở rộng maxLength làm nhiều công bố cụ thể hơn đủ điều kiện được gắn **Valid** theo ROV, dù công bố đó có được mong muốn hay không vẫn cần chính sách khác xác minh.
+**maxLength should not be set permissively by default to allow arbitrary more-specifics.** If a resource holder only intends to announce `/24`, avoid setting maxLength `/25` or `/32` for convenience. Widening maxLength allows more-specific announcements to evaluate as **Valid** under ROV, even if those announcements are unintended and still need other policies to catch them.
 
-### 9.1. Hai origin ASN cho cùng prefix
+### 9.1. Two Origin ASNs for the Same Prefix
 
-Một prefix có thể được quảng bá hợp lệ từ **nhiều AS** theo thiết kế multi-homing hoặc kiến trúc mạng của doanh nghiệp. Trong trường hợp được ủy quyền, chủ tài nguyên có thể cần **nhiều ROA** cho những origin AS thật sự được dùng.
+A prefix can legitimately originate from **multiple ASes** in multi-homing or specialized enterprise designs. When authorized, the resource holder may need **multiple ROAs** covering the genuinely used origin ASNs.
 
-Không tự động xem **MOAS** là chiếm đoạt tuyến, và cũng không tự cấp phép nhiều origin ASN nếu không có bằng chứng nghiệp vụ. Cần rà soát hợp đồng, routing plan, thay đổi dự kiến và quyền tạo ROA.
+Never automatically treat **MOAS** as a hijack, nor permit multiple origin ASNs without business justification. Review contracts, routing plans, scheduled changes, and ROA authority.
 
-### 9.2. Một tiền tố khác và giới hạn bao phủ
+### 9.2. A Different Prefix and Coverage Limits
 
-ROA dành cho **203.0.113.0/24** không xác thực được **198.51.100.0/24** vì không bao phủ dải thứ hai. **NotFound** không đồng nghĩa “ROA bị sai” nếu tài nguyên chưa ký; muốn chuyển sang trạng thái Valid cần chủ tài nguyên công bố ROA thích hợp theo quy trình.
+A ROA for **203.0.113.0/24** cannot validate **198.51.100.0/24** because it does not cover the second range. **NotFound** does not mean "broken ROA" if a resource is unsigned; moving to Valid requires the resource holder to publish an appropriate ROA through proper channels.
 
-## 10. Triển khai RPKI/ROV an toàn
+## 10. Safe RPKI/ROV Deployment
 
-Một mạng muốn triển khai ROV cần phân biệt hai trách nhiệm:
+A network deploying ROV must distinguish two responsibilities:
 
-- **ROA publication:** chủ tài nguyên IP tạo và quản lý quyền origin cho những prefix thuộc quyền họ.
-- **ROV enforcement:** router của mạng tiếp nhận sử dụng dữ liệu đã được RPKI validator xác minh để ra quyết định với route BGP đến từ peer.
+- **ROA publication:** the IP resource holder creates and manages origin authorizations for prefixes they hold.
+- **ROV enforcement:** the receiving network's routers use validator-verified data to make decisions on peer BGP routes.
 
-**ROA chỉ được tạo bởi bên thực sự có quyền đối với tài nguyên.** Một doanh nghiệp không nên tự tạo ROA cho prefix của ISP hoặc đối tác chỉ vì đang dùng tuyến đi qua họ.
+**ROAs must only be created by the party holding real authority over the resource.** An enterprise must never try to publish a ROA for an ISP's or partner's prefix just because traffic traverses them.
 
-### 10.1. Quy trình phía chủ prefix
+### 10.1. Prefix Holder Workflow
 
-1. Kiểm kê tất cả prefix công bố, nguồn gốc phân bổ tài nguyên và origin ASN hiện tại.
-2. Kiểm tra trạng thái multi-homing, các prefix cụ thể hơn có được phép và đã được thỏa thuận hay chưa.
-3. Tạo ROA với **ASN và maxLength tối thiểu phù hợp** từ hệ thống quản lý tài nguyên được ủy quyền.
-4. Xác minh dữ liệu ROA đã xuất hiện và validator nhìn thấy trạng thái đúng.
-5. Theo dõi origin changes, các Invalid có liên quan và vòng đời khóa/chứng thư.
-6. Khi đổi ISP, ASN, traffic engineering hoặc nhà cung cấp, cập nhật ROA theo kế hoạch **trước/sau** thay đổi phù hợp với thời gian lan truyền dữ liệu xác thực.
+1. Inventory all announced prefixes, resource allocations, and current origin ASNs.
+2. Verify multi-homing status and whether more-specifics are authorized and agreed upon.
+3. Publish ROAs with the **minimum appropriate ASN and maxLength** from the authorized resource portal.
+4. Confirm ROA publication appears and validators observe the expected state.
+5. Monitor origin changes, related Invalid entries, and key/certificate lifecycles.
+6. During ISP, ASN, traffic-engineering, or provider changes, update ROAs **before/after** the shift per schedule, accounting for validation propagation delay.
 
-### 10.2. Quy trình phía mạng nhận route
+### 10.2. Route Receiver Workflow
 
-1. Thiết lập RPKI validator/cache tin cậy, theo dõi độ mới và khả năng truy cập.
-2. Kết nối router với validator theo cơ chế được hỗ trợ (thường dùng giao thức **RPKI-to-Router** hoặc cách cung cấp validated payload tương đương).
-3. Bắt đầu **observe/monitor**: ghi tỷ lệ Valid/Invalid/NotFound mà chưa thay đổi lớn routing.
-4. Xác minh những Invalid trùng với tuyến kinh doanh quan trọng, phối hợp chủ prefix để sửa ROA sai.
-5. Chuyển sang **reject Invalid** theo chính sách mạng và change control đã phê duyệt.
-6. Kiểm tra các trường hợp validator mất kết nối, dữ liệu stale hoặc rollback khi sự cố.
+1. Stand up trusted RPKI validator/cache instances; monitor freshness and availability.
+2. Connect routers to validators via supported protocols (typically **RPKI-to-Router** or equivalent validated-payload delivery).
+3. Start in **observe/monitor** mode: track Valid/Invalid/NotFound ratios without altering live routing.
+4. Investigate Invalid routes overlapping critical business paths; coordinate with prefix holders to fix misconfigured ROAs.
+5. Transition to **reject Invalid** under network policy and approved change control.
+6. Test validator disconnect, stale-data handling, and rollback procedures for incidents.
 
-**Không nên mặc định drop NotFound trên Internet**: nhiều prefix chưa có ROA hợp lệ vẫn có thể là tuyến hoạt động bình thường. Chính sách chấp nhận NotFound nhưng theo dõi và áp dụng các bộ lọc khác thường được đánh giá riêng với chính sách reject Invalid.
+**Never drop NotFound by default on the Internet**: many prefixes lacking ROAs are legitimate operational routes. Policies accepting NotFound while monitoring and enforcing other filters are evaluated separately from rejecting Invalid.
 
-### 10.3. Validator mất kết nối hoặc dữ liệu cũ
+### 10.3. Validator Disconnects or Stale Data
 
-Router có thể còn giữ dữ liệu đã đồng bộ hoặc thay đổi cách đánh giá khi cache hết hạn, tùy implementation và chính sách. Nếu RPKI validator lỗi, **không suy rằng toàn bộ route lập tức trở thành Invalid**. Phải kiểm tra trạng thái RTR/validator, thời gian dữ liệu, fail mode và mức ảnh hưởng trước khi xử lý.
+Routers may retain synchronized data or change evaluation when caches expire, depending on implementation and policy. If an RPKI validator fails, **do not assume all routes instantly turn Invalid**. Inspect RTR/validator state, data timestamps, fail modes, and impact before acting.
 
-Một triển khai lớn nên có **khả năng dự phòng**, cảnh báo freshness và quy trình khôi phục. Sử dụng dữ liệu RPKI không đáng tin hoặc quá cũ có thể dẫn đến quyết định không phù hợp với trạng thái ROA hiện hành.
+Large deployments need **redundancy**, freshness alerts, and recovery runbooks. Relying on untrusted or stale RPKI data can cause decisions out of step with current ROA state.
 
-## 11. AS_PATH security, BGPsec, ASPA và route-leak prevention
+## 11. AS_PATH Security, BGPsec, ASPA, and Route-Leak Prevention
 
-### 11.1. ROV không xác thực toàn bộ AS_PATH
+### 11.1. ROV Does Not Validate the Entire AS_PATH
 
-Giả sử một tuyến đến với đúng origin AS được ROA cho phép, nhưng đi qua một chuỗi AS trái chính sách transit hoặc peering. **ROV vẫn có thể trả Valid**. BGP security phải bổ sung kiểm soát đường lan truyền, lọc peer và các cơ chế phát hiện route leak.
+Suppose a route arrives with the right origin AS allowed by a ROA, yet traverses an AS sequence violating transit or peering policy. **ROV can still return Valid**. BGP security must add path-propagation controls, peer filtering, and route-leak detection.
 
 ### 11.2. BGPsec
 
-**BGPsec** là cơ chế mở rộng nhằm cung cấp khả năng xác minh mật mã những thành phần đường AS nhất định trong BGP UPDATE với các điều kiện triển khai và tương tác phù hợp. Đây là hướng bảo vệ khác với ROV chỉ dựa trên origin.
+**BGPsec** is an extension aimed at cryptographically verifying certain AS-path components within BGP UPDATEs under suitable deployment and interoperability conditions. This protection differs from origin-only ROV.
 
-Trong thực tế, **khả năng hỗ trợ và mức triển khai BGPsec không đồng đều**, và việc dùng BGPsec không phải lời bảo đảm toàn bộ đường chuyển tiếp dữ liệu hoặc mọi chính sách kinh doanh được xác thực. Một mạng muốn đánh giá phải xác minh tính tương thích thiết bị/peer và chi phí vận hành, thay vì giả định có thể bật BGPsec trên tất cả peering.
+In practice, **BGPsec support and adoption are uneven**, and enabling BGPsec does not guarantee the entire data-forwarding path or all business policies are validated. Any network evaluating it must check device/peer compatibility and operational overhead rather than assuming BGPsec can simply be enabled everywhere.
 
 ### 11.3. ASPA
 
-**Autonomous System Provider Authorization (ASPA)** là một hướng dùng dữ liệu ủy quyền có ký trong hệ sinh thái RPKI để hỗ trợ đánh giá quan hệ provider của AS và phát hiện một số đường lan truyền bất thường, tùy trạng thái chuẩn hóa và mức hỗ trợ tại thời điểm triển khai.
+**Autonomous System Provider Authorization (ASPA)** uses signed authorization objects in the RPKI ecosystem to help verify AS provider relationships and detect certain anomalous propagation paths, depending on standardization and implementation support at deployment time.
 
-ASPA giải quyết nhóm vấn đề liên quan **đường AS/route leak**, khác trọng tâm ROV. Không nên ghi rằng một mạng đã chống được mọi route leak chỉ vì sử dụng ASPA hoặc coi tính năng là phổ biến ở mọi router. Cần kiểm tra tài liệu tiêu chuẩn và năng lực triển khai đang dùng.
+ASPA targets **AS-path/route-leak** problems rather than ROV's origin focus. Never claim a network prevents all route leaks solely by using ASPA or assume universal router support. Always verify current standards and platform capabilities.
 
-### 11.4. BGP Roles và OTC
+### 11.4. BGP Roles and OTC
 
-Một cơ chế hỗ trợ phòng route leak khác là **BGP Roles** và thuộc tính **Only-to-Customer (OTC)** theo các quy tắc giao thức có liên quan. Peers có thể thống nhất vai trò theo quan hệ customer/provider/peer; những điều kiện OTC được thiết kế để giúp phát hiện hoặc hạn chế việc route vượt qua quan hệ xuất tuyến không được phép.
+Another leak-prevention aid is **BGP Roles** and the **Only-to-Customer (OTC)** attribute per relevant protocol rules. Peers can agree on customer/provider/peer roles; OTC rules are designed to help detect or block routes crossing unauthorized export boundaries.
 
-Vai trò trong BGP **phải phản ánh quan hệ thật và được hai bên cấu hình phù hợp**. Cấu hình sai vai trò hoặc chỉ triển khai một phía có thể gây khác biệt vận hành; không nên tự giả định tính năng đã hoạt động vì thiết bị có hỗ trợ cú pháp.
+BGP roles **must mirror real relationships and be configured consistently on both sides**. Misconfigured roles or one-sided deployment can alter behavior; never assume the feature is active merely because CLI syntax exists.
 
-## 12. Bảo vệ chính phiên BGP
+## 12. Protecting the BGP Session Itself
 
-Ngay cả khi import/export policy tốt, phiên BGP cũng cần được bảo vệ để giảm rủi ro kết nối trái phép, giả mạo phiên, làm ngắt peering hoặc gây quá tải control plane.
+Even with sound import/export policies, BGP sessions need protection against unauthorized connections, session spoofing, peering disruption, and control-plane overload.
 
-### 12.1. Peer ACL và giới hạn quyền kết nối
+### 12.1. Peer ACLs and Connection Restrictions
 
-- Chỉ cho địa chỉ peer đã phê duyệt kết nối tới cổng **TCP 179** trên interface hoặc vùng phù hợp.
-- Không công bố giao diện quản trị router ra mạng không tin cậy nếu không có nhu cầu được chấp thuận.
-- Dùng chính sách chống spoofing tại điểm phù hợp, quản lý route tới peer loopback khi dùng eBGP multihop.
-- Đặt control plane vào vùng quản trị riêng, ghi log phiên mới, phiên rớt và các kết nối không phù hợp.
+- Allow only approved peer addresses to reach **TCP port 179** on appropriate interfaces or zones.
+- Do not expose router management interfaces to untrusted networks without approved need.
+- Apply anti-spoofing policies at suitable boundaries; protect routes to peer loopbacks when using multihop eBGP.
+- Isolate the control plane into a management zone; log new sessions, dropped sessions, and rejected connection attempts.
 
-Một ACL cho phép TCP 179 **không tự xác thực đúng router đối tác**. Cần kết hợp xác thực phiên khi có hỗ trợ và xác thực quản trị thiết bị.
+An ACL allowing TCP 179 **does not authenticate the partner router**. Combine with session authentication where supported and device admin authentication.
 
-### 12.2. TCP MD5 và TCP-AO
+### 12.2. TCP MD5 and TCP-AO
 
-Một số BGP deployment dùng **TCP MD5 Signature Option** hoặc **TCP Authentication Option (TCP-AO)** để giúp bảo vệ tính xác thực và toàn vẹn các TCP segment của phiên theo cơ chế giao thức.
+Some BGP deployments use the **TCP MD5 Signature Option** or **TCP Authentication Option (TCP-AO)** to help protect session TCP-segment authenticity and integrity per protocol mechanics.
 
-| Cơ chế | Ý nghĩa | Cần lưu ý |
+| Mechanism | Meaning | Considerations |
 | --- | --- | --- |
-| **TCP MD5** | Cơ chế xác thực dựa trên khóa chia sẻ được nhiều thiết bị BGP hỗ trợ | MD5 có những hạn chế mật mã và vận hành; cần đánh giá yêu cầu, khả năng thiết bị |
-| **TCP-AO** | Cơ chế xác thực TCP hiện đại hơn với khả năng quản lý khóa/phương pháp mật mã linh hoạt | Chỉ sử dụng khi **cả hai peer** và thiết bị thực sự hỗ trợ, đã kiểm thử tương tác |
+| **TCP MD5** | Shared-key authentication widely supported on BGP routers | MD5 carries cryptographic and operational limits; assess requirements and hardware support |
+| **TCP-AO** | Newer TCP authentication with flexible key management and cryptography | Use only when **both peers** and gear truly support it and interoperability is tested |
 
-Những cơ chế này bảo vệ **phiên TCP giữa peer**, không ký toàn bộ chuỗi thông tin định tuyến qua nhiều AS, cũng **không mã hóa dữ liệu người dùng**. Khóa chia sẻ phải được quản lý bí mật, xoay vòng, ghi chủ sở hữu và thay đổi theo quy trình của hai bên; cấu hình không đồng nhất có thể làm peering không lên.
+These mechanisms protect **the TCP session between peers**, not the full multi-AS routing chain, and they **do not encrypt user data**. Shared keys must be kept secret, rotated, assigned owners, and changed synchronously on both sides; mismatched configs prevent peering from coming up.
 
 ### 12.3. GTSM / TTL Security
 
-**Generalized TTL Security Mechanism (GTSM)** giúp giảm khả năng một số gói BGP giả mạo đến từ nơi cách xa peer bằng việc kiểm tra TTL/Hop Limit theo giả định topology.
+**Generalized TTL Security Mechanism (GTSM)** helps curb spoofed BGP packets arriving from distant sources by validating TTL/Hop Limit against topological assumptions.
 
-Với **eBGP trực tiếp**, các hệ thống có thể sử dụng cơ chế gửi TTL/Hop Limit cao (thường 255) và kiểm tra mức nhận theo quy tắc. Nếu eBGP **multihop**, không được dùng cấu hình TTL Security dành cho một hop mà chưa điều chỉnh theo đường đi thực tế và hỗ trợ nền tảng.
+For **direct eBGP**, systems can transmit high TTL/Hop Limit values (commonly 255) and validate received thresholds per rule. For **multihop** eBGP, never blindly apply single-hop TTL Security without adjusting for the actual path and platform support.
 
-**GTSM không phải xác thực mật mã**, không chống mọi tấn công từ thiết bị lân cận và không thay thế peer ACL hoặc quản lý khóa.
+**GTSM is not cryptographic authentication**, cannot stop attacks from adjacent devices, and does not replace peer ACLs or key management.
 
 ### 12.4. Control Plane Policing (CoPP)
 
-**CoPP** và các kiểm soát CPU của router giới hạn hoặc ưu tiên lưu lượng tới control plane theo chính sách, nhằm giảm nguy cơ các gói không mong muốn làm nghẽn CPU hoặc tài nguyên điều khiển.
+**CoPP** and router CPU controls rate-limit or prioritize traffic destined for the control plane by policy, reducing the risk of unwanted packets exhausting CPU or control resources.
 
-Cần tránh cấu hình quá chặt khiến **KEEPALIVE, BFD, TCP 179 hoặc giao thức quản trị hợp lệ** bị drop dẫn đến reset phiên. CoPP cũng không thay thế năng lực lọc ở upstream khi đường vào đã bị bão hòa.
+Avoid overly aggressive policing that drops legitimate **KEEPALIVE, BFD, TCP 179, or management traffic** and resets sessions. CoPP also cannot replace upstream filtering when an ingress link is already saturated.
 
-### 12.5. BFD và độ sẵn sàng
+### 12.5. BFD and Availability
 
-**Bidirectional Forwarding Detection (BFD)** có thể giúp phát hiện nhanh mất đường chuyển tiếp và hỗ trợ cơ chế hội tụ, nhưng **BFD không tự là chức năng bảo mật BGP**. Nếu dùng, phải đánh giá tính năng xác thực khi hỗ trợ, CoPP và ảnh hưởng false-positive link failure tới tính ổn định định tuyến.
+**Bidirectional Forwarding Detection (BFD)** enables rapid detection of forwarding-path loss to assist convergence, yet **BFD itself is not a BGP security feature**. When used, evaluate authentication support, CoPP interactions, and the impact of false-positive link failures on routing stability.
 
-## 13. Topology ví dụ: doanh nghiệp kết nối hai nhà cung cấp
+## 13. Example Topology: Dual-Homed Enterprise
 
-Giả sử doanh nghiệp vận hành AS64496 và quảng bá một prefix tài liệu **203.0.113.0/24** trong **lab mô phỏng**. Nó kết nối với **Provider A (AS64497)** và **Provider B (AS64498)**. Toàn bộ ASN, IP prefix đều là giá trị dành cho **tài liệu**, không đại diện peering trên Internet thật.
+Suppose an enterprise runs AS64496 and advertises a documentation prefix **203.0.113.0/24** inside an **isolated simulation lab**. It connects to **Provider A (AS64497)** and **Provider B (AS64498)**. All ASNs and IP prefixes are **documentation** values, not live Internet peering.
 
 ~~~mermaid
 flowchart TB
-    C["Enterprise AS64496<br/>Prefix minh họa 203.0.113.0/24"] -->|"eBGP, export theo allowlist"| A["Provider A AS64497"]
-    C -->|"eBGP, export theo allowlist"| B["Provider B AS64498"]
-    A --> X["Mạng ngoài / các AS khác"]
+    C["Enterprise AS64496<br/>Sample prefix 203.0.113.0/24"] -->|"eBGP, export per allowlist"| A["Provider A AS64497"]
+    C -->|"eBGP, export per allowlist"| B["Provider B AS64498"]
+    A --> X["External networks / other ASes"]
     B --> X
-    A -. "Route học từ A không export sang B nếu không được quyền transit" .-> C
-    B -. "Route học từ B không export sang A nếu không được quyền transit" .-> C
+    A -. "Routes learned from A must not export to B without transit rights" .-> C
+    B -. "Routes learned from B must not export to A without transit rights" .-> C
     C -. "Logs / RPKI / route events" .-> SOC["NOC / SOC monitoring"]
 ~~~
 
-### 13.1. Chính sách cần có
+### 13.1. Required Policies
 
-- **Inbound từ ISP A/B:** chấp nhận những route được thỏa thuận, kiểm tra RPKI ROV nếu dữ liệu sẵn có, xử lý full table/default route theo năng lực và chính sách thực.
-- **Outbound đến ISP A/B:** chỉ quảng bá đúng prefix thuộc quyền doanh nghiệp; không quảng bá những route học từ nhà cung cấp còn lại nếu không cung cấp transit.
-- **BGP session:** chỉ kết nối tới peer được phê duyệt, dùng cơ chế xác thực phiên nếu hỗ trợ và quản lý khóa đúng quy trình.
-- **Availability:** có monitoring session state, latency, route count, convergence, các tuyến dự phòng và phương án rollback.
-- **Data plane:** firewall và phân đoạn vẫn kiểm soát đường truy cập giữa DMZ, application, data và management, bất kể tuyến Internet chọn ISP nào.
+- **Inbound from ISP A/B:** accept agreed routes, check RPKI ROV if data is available, handle full table/default routes per hardware capacity and real policy.
+- **Outbound to ISP A/B:** advertise only enterprise-authorized prefixes; never re-advertise routes learned from the other provider without transit rights.
+- **BGP session:** connect only to approved peers, use session authentication where supported, and follow key-management procedures.
+- **Availability:** monitor session state, latency, route counts, convergence, backup paths, and rollback plans.
+- **Data plane:** firewalls and segmentation continue enforcing access paths across DMZ, application, data, and management zones regardless of which ISP is selected.
 
-### 13.2. Ma trận chính sách tuyến
+### 13.2. Route Policy Matrix
 
-| Nguồn | Đích | Đối tượng | Quyết định dự kiến |
+| Source | Destination | Subject | Expected Decision |
 | --- | --- | --- | --- |
-| Enterprise | ISP A | Prefix own/authorized | **Export** theo allowlist |
-| Enterprise | ISP B | Prefix own/authorized | **Export** theo allowlist |
-| Route học từ ISP A | ISP B | Provider-learned route | **Không export** nếu không có quyền transit |
-| Route học từ ISP B | ISP A | Provider-learned route | **Không export** nếu không có quyền transit |
-| Route origin Invalid | Router edge inbound | RPKI Invalid | Reject theo ROV policy được phê duyệt |
-| Route origin NotFound | Router edge inbound | RPKI NotFound | Xử lý theo chính sách; không tự xem là tấn công |
-| Route vượt giới hạn prefix | Router edge | Quá ngưỡng đã thiết kế | Cảnh báo và xử lý theo hành vi nền tảng |
+| Enterprise | ISP A | Own/authorized prefix | **Export** per allowlist |
+| Enterprise | ISP B | Own/authorized prefix | **Export** per allowlist |
+| Route learned from ISP A | ISP B | Provider-learned route | **Do not export** without transit rights |
+| Route learned from ISP B | ISP A | Provider-learned route | **Do not export** without transit rights |
+| Origin Invalid route | Edge router inbound | RPKI Invalid | Reject per approved ROV policy |
+| Origin NotFound route | Edge router inbound | RPKI NotFound | Handle per policy; do not assume attack |
+| Route exceeding prefix cap | Edge router | Over configured threshold | Alert and handle per platform behavior |
 
-### 13.3. Policy minh họa trung lập với sản phẩm
+### 13.3. Vendor-Neutral Illustrative Policy
 
 ~~~yaml
 bgpSecurityPolicy:
@@ -474,63 +474,63 @@ bgpSecurityPolicy:
     rollbackTestedInLab: true
 ~~~
 
-YAML này chỉ thể hiện **nguyên tắc**, không phải cấu hình thiết bị có thể dán trực tiếp vào router. Những giá trị như **baseline-with-alert-and-rollback** cần được chuyển thành ngưỡng cụ thể sau đo đạc; **monitor-then-reject-invalid** là kế hoạch triển khai có giai đoạn, không có nghĩa một rule đồng thời vừa monitor vừa reject.
+This YAML expresses **principles**, not device syntax ready to paste into a router. Placeholders like **baseline-with-alert-and-rollback** must be replaced with concrete measured thresholds; **monitor-then-reject-invalid** describes a phased rollout plan, not a rule simultaneously monitoring and rejecting.
 
-## 14. BGP security trong cloud, VPN và môi trường hybrid
+## 14. BGP Security in Cloud, VPN, and Hybrid Environments
 
-### 14.1. Kết nối cloud qua BGP
+### 14.1. Cloud Connectivity Over BGP
 
-Những mô hình như dedicated interconnect, private connectivity hoặc VPN site-to-site có thể sử dụng BGP để trao đổi tuyến giữa doanh nghiệp và cloud network.
+Dedicated interconnects, private connectivity, or site-to-site VPNs frequently use BGP to exchange routes between enterprise and cloud networks.
 
-Một rủi ro thường gặp là **quảng bá prefix quá rộng** hoặc nhập nhầm route giữa các VPC/VNet và trung tâm dữ liệu, khiến:
+A common risk is **advertising overly broad prefixes** or importing wrong routes across VPCs/VNets and datacenters, causing:
 
-- Mạng quản trị có đường đến những subnet không dự kiến.
-- Traffic đi nhầm từ môi trường test sang production.
-- Route mặc định chuyển hướng qua cloud/on-premises không mong muốn.
-- Đường kết nối dự phòng làm mất reachability hoặc phá mô hình phân đoạn.
+- Management networks gaining paths to unintended subnets.
+- Traffic straying from test environments into production.
+- Default routes unintentionally detouring through cloud or on-premises.
+- Backup links breaking reachability or violating segmentation.
 
-Cloud security group và firewall vẫn có thể chặn lưu lượng theo policy, nhưng chúng **không sửa được mọi sai lệch route**. Cần quản lý cả route advertisement, acceptance, IAM cho quyền thay đổi cấu hình và log của gateway.
+Cloud security groups and firewalls can still block policy-violating traffic, yet they **cannot fix every route deviation**. Manage route advertisements, acceptance, IAM permissions over config edits, and gateway logs together.
 
 ### 14.2. VPN
 
-VPN thường bảo vệ tính bí mật và toàn vẹn **trên đoạn tunnel** khi cấu hình đúng. Nếu BGP chạy bên trong VPN, điều này bảo vệ đường vận chuyển phù hợp với cơ chế tunnel nhưng **không tự xác thực mọi prefix được quảng bá**.
+VPNs typically protect confidentiality and integrity **across the tunnel** when properly configured. Running BGP inside a VPN protects transport per tunnel mechanics, but **does not automatically authorize every advertised prefix**.
 
-Do đó vẫn phải dùng **prefix filters, max-prefix, policy theo peer** và các cơ chế bảo vệ BGP tương ứng. Một phiên BGP lên được qua tunnel không có nghĩa peer được phép quảng bá route tới mọi VLAN hoặc subnet nội bộ.
+You must still apply **prefix filters, max-prefix, per-peer policies**, and relevant BGP controls. A BGP session coming up inside a tunnel never implies the peer may advertise routes to every internal VLAN or subnet.
 
-### 14.3. MPLS và kết nối của đối tác
+### 14.3. MPLS and Partner Connections
 
-Mạng MPLS hoặc kết nối riêng của nhà cung cấp có thể tạo đường liên thông giữa nhiều địa điểm. Trên những mạng này, BGP route targets, import/export và chính sách phân đoạn cũng cần quản trị chặt chẽ theo sản phẩm.
+MPLS networks or private carrier interconnects can link multiple sites. Across these networks, BGP route targets, import/export rules, and segmentation policies require strict product-specific governance.
 
-**Đường riêng không tương đương route an toàn mặc định.** Lỗi quảng bá từ CE/PE hoặc chính sách đối tác có thể làm route xuất hiện sai nơi; cần phân công trách nhiệm rõ ràng giữa enterprise và provider.
+**Private circuits do not equal inherently safe routes.** Advertisement mistakes at CE/PE or partner policy errors can surface routes in the wrong place; establish clear responsibility splits between enterprise and provider.
 
 ### 14.4. IPv6
 
-Doanh nghiệp dual stack cần kiểm soát **cả IPv4 và IPv6 BGP address families**. Prefix filters, ROAs, ROV, max-prefix và monitoring phải xét từng họ địa chỉ phù hợp.
+Dual-stack enterprises must enforce controls across **both IPv4 and IPv6 BGP address families**. Prefix filters, ROAs, ROV, max-prefix, and monitoring must cover each address family appropriately.
 
-Chỉ bảo vệ IPv4 nhưng quên IPv6 có thể để lại đường chuyển tiếp hoặc công bố tuyến ngoài ý muốn, nhất là khi dịch vụ có bản ghi DNS AAAA và ứng dụng ưu tiên IPv6.
+Securing only IPv4 while neglecting IPv6 can leave unintended forwarding paths or announcements open—especially when services publish DNS AAAA records and clients prefer IPv6.
 
-## 15. Giám sát BGP: quan sát cả control plane và trải nghiệm dịch vụ
+## 15. Monitoring BGP: Watching Both Control Plane and Service Experience
 
-**Một phiên BGP vẫn ở trạng thái Established không chứng minh route đang đúng.** Để phát hiện route hijack hoặc leak, cần xem cả route được chọn, origin, AS_PATH, thay đổi phạm vi quảng bá và tác động người dùng.
+**A BGP session remaining Established does not prove routes are accurate.** Detecting route hijacks or leaks requires inspecting selected routes, origins, AS_PATHs, advertisement scope changes, and user impact.
 
-| Nhóm chỉ số | Ví dụ cần quan sát | Ý nghĩa |
+| Metric Group | Examples to Observe | Meaning |
 | --- | --- | --- |
-| Session health | Peer Established/Idle, resets, uptime, notification | Phát hiện mất phiên và bất ổn transport/control plane |
-| Prefix counts | Nhận vào/quảng bá, accepted/rejected, max-prefix utilization | Cảnh báo route leak và tràn bảng |
-| RPKI | Valid/Invalid/NotFound, validator freshness, RTR state | Phát hiện mismatch hoặc sai trạng thái xác thực |
-| Origin monitoring | Origin ASN của prefix doanh nghiệp trên các điểm quan sát | Phát hiện quảng bá khác ASN dự kiến |
-| AS_PATH monitoring | Đường AS bất thường, thay đổi lan truyền, route leaks | Phát hiện sai lệch đường đi và export policy |
-| Routing churn | UPDATE/withdrawal rate, thay đổi best path | Phát hiện biến động bất thường hoặc flap |
-| Data plane | Loss/latency, traceroute có kiểm soát, reachability | Đối chiếu tác động thực tế trên kết nối |
-| Business services | DNS success, TLS handshake, API availability | Phân biệt sự cố routing và lỗi ứng dụng |
+| Session health | Peer Established/Idle, resets, uptime, notifications | Detects dropped sessions and transport/control-plane instability |
+| Prefix counts | Received/advertised, accepted/rejected, max-prefix utilization | Warns of route leaks and table overflows |
+| RPKI | Valid/Invalid/NotFound, validator freshness, RTR state | Flags mismatches or validation errors |
+| Origin monitoring | Enterprise prefix origin ASN across vantage points | Detects announcements from unexpected ASNs |
+| AS_PATH monitoring | Anomalous AS paths, propagation shifts, route leaks | Catches path deviations and export policy mistakes |
+| Routing churn | UPDATE/withdrawal rate, best-path changes | Flags abnormal instability or flapping |
+| Data plane | Loss/latency, controlled traceroute, reachability | Cross-checks real connectivity impact |
+| Business services | DNS success, TLS handshake, API availability | Separates routing faults from application bugs |
 
-### 15.1. Vì sao cần điểm quan sát ngoài mạng?
+### 15.1. Why Are External Vantage Points Necessary?
 
-Router nội bộ có thể chỉ biết những route mà peer trực tiếp gửi đến. Để biết prefix doanh nghiệp đang được các AS khác nhìn thấy như thế nào, có thể sử dụng **route collectors, looking glasses, public BGP monitoring hoặc dịch vụ quan sát ngoài mạng** phù hợp.
+Internal routers only see routes sent by direct peers. To observe how enterprise prefixes appear to external ASes, use **route collectors, looking glasses, public BGP monitors, or external observation services** as appropriate.
 
-Không nên kết luận toàn Internet đã thấy route sai chỉ vì một collector có tín hiệu khác thường; các vantage point khác nhau có thể quan sát những đường đi khác nhau. Cần so sánh nhiều nguồn và ghi rõ thời điểm đo.
+Never conclude the entire Internet sees a bad route based on a single collector anomaly; different vantage points see different paths. Compare multiple sources and log exact measurement times.
 
-### 15.2. Log mẫu giả lập
+### 15.2. Synthetic Sample Log
 
 ~~~json
 {
@@ -548,236 +548,236 @@ Không nên kết luận toàn Internet đã thấy route sai chỉ vì một co
 }
 ~~~
 
-Sự kiện trên chỉ là **tín hiệu cần điều tra**, không đủ kết luận AS nào cố ý tấn công. Cần xác minh chủ prefix, ROA, hợp đồng và thay đổi cấu hình có được cấp phép hay không. **Observed origin** là thông tin ở điểm quan sát cụ thể; cần đối chiếu với nhiều nguồn.
+This event is strictly a **signal to investigate**, insufficient to conclude any AS acted maliciously. Verify prefix ownership, ROAs, contracts, and whether configuration changes were authorized. **Observed origin** reflects only that specific observer; corroborate across multiple sources.
 
-### 15.3. Những cảnh báo ưu tiên
+### 15.3. Priority Alerts
 
-- Prefix của tổ chức đột ngột được nhìn thấy với **origin ASN khác** mà không có change ticket.
-- Một peer gửi lượng route vượt baseline hoặc xuất hiện nhiều more-specific prefixes ngoài dự kiến.
-- Tỷ lệ **RPKI Invalid** tăng bất thường sau thay đổi ROA/peer.
-- Export policy thay đổi khiến route học từ provider/peer xuất sang đối tác khác.
-- Số phiên BGP reset tăng, BGP notification bất thường hoặc router control plane gần quá tải.
-- Đường tới một dịch vụ thay đổi mạnh, đồng thời TLS/API availability suy giảm.
+- Organizational prefix suddenly seen with a **different origin ASN** without a change ticket.
+- A peer sends route volumes above baseline or unexpected more-specific prefixes appear.
+- Sudden spike in **RPKI Invalid** rates after ROA/peer edits.
+- Export policy change causing provider/peer-learned routes to be exported to another partner.
+- Rising BGP session resets, abnormal notifications, or router control plane nearing saturation.
+- Service path shifts sharply alongside TLS/API availability drops.
 
-## 16. Quy trình ứng phó khi nghi ngờ BGP hijack hoặc route leak
+## 16. Response Process for Suspected BGP Hijack or Route Leak
 
-Một **runbook** tốt cần phân biệt **phát hiện**, **xác thực quyền**, **khoanh vùng tác động**, **giảm thiểu** và **phục hồi**.
+A strong **runbook** separates **detection**, **authority verification**, **impact containment**, **mitigation**, and **recovery**.
 
-### Giai đoạn 1 – Thu thập bằng chứng
+### Phase 1 – Evidence Collection
 
-1. Ghi **prefix, ASN được dự kiến, origin đang quan sát, AS_PATH, thời điểm, điểm đo và khu vực ảnh hưởng**.
-2. Kiểm tra phiên BGP, thay đổi router config, policy, RPKI state và những phiên thay đổi gần đây.
-3. Đối chiếu thông tin tài nguyên IP và ROA với đơn vị chủ sở hữu có thẩm quyền.
-4. Kiểm tra các sự kiện bảo trì, chuyển ISP, cloud route update, traffic engineering hoặc MOAS đã được duyệt.
-5. Xác định người dùng/dịch vụ có bị mất kết nối hay chuyển đường hay không từ nhiều mạng.
+1. Record **prefix, expected ASN, observed origin, AS_PATH, timestamp, vantage point, and affected regions**.
+2. Inspect BGP sessions, router config diffs, policies, RPKI state, and recent changes.
+3. Cross-check IP resource records and ROAs with the authoritative holder.
+4. Check for approved maintenance, ISP migrations, cloud route updates, traffic engineering, or planned MOAS.
+5. Measure whether users/services experience outages or path diversion from multiple networks.
 
-### Giai đoạn 2 – Phân loại sơ bộ
+### Phase 2 – Initial Triage
 
-| Kết quả ban đầu | Hướng điều tra |
+| Initial Finding | Investigation Path |
 | --- | --- |
-| Origin khác dự kiến và RPKI Invalid | Kiểm tra quyền công bố, ROA sai hoặc hijack |
-| Origin đúng nhưng AS_PATH/đường lan truyền bất thường | Kiểm tra route leak và thỏa thuận export |
-| Phiên BGP reset nhiều nhưng prefix không đổi | Kiểm tra kết nối, session auth, GTSM, CoPP và sự cố thiết bị |
-| Route tới một subnet cloud không như kế hoạch | Kiểm tra BGP hybrid, import/export, route table và mạng liên kết |
-| Chỉ một collector thấy thay đổi, chưa có tác động | Tiếp tục xác minh vantage point và thời gian cache |
+| Unexpected origin and RPKI Invalid | Check announcement authority, misconfigured ROA, or hijack |
+| Valid origin but abnormal AS_PATH/propagation | Check for route leak and export agreements |
+| Frequent BGP session resets without prefix change | Check link, session auth, GTSM, CoPP, and hardware faults |
+| Unexpected route to a cloud subnet | Check hybrid BGP, import/export, route tables, and peering |
+| Only one collector shows shift, no impact | Continue checking vantage point and cache timing |
 
-### Giai đoạn 3 – Phối hợp giảm thiểu
+### Phase 3 – Coordinated Mitigation
 
-Những hành động có thể phù hợp **sau khi xác định nguồn và được phê duyệt**:
+Appropriate actions **once source is identified and approved**:
 
-- Chỉnh prefix filters hoặc export policy trên router do doanh nghiệp kiểm soát.
-- Liên hệ upstream/peer/NOC để yêu cầu kiểm tra, lọc hoặc rút route sai.
-- Sửa ROA khi thực sự sai, phối hợp thời gian dữ liệu RPKI được cập nhật.
-- Chuyển tuyến dự phòng theo kế hoạch và kiểm tra tác động tới những dịch vụ quan trọng.
-- Tăng giám sát và bảo vệ kênh quản trị nếu có dấu hiệu thay đổi trái phép.
+- Fix prefix filters or export policies on enterprise-controlled routers.
+- Contact upstream/peer/NOC with evidence to investigate, filter, or withdraw the bad route.
+- Fix truly misconfigured ROAs while accounting for RPKI propagation delay.
+- Shift to planned backup paths and verify impact on critical services.
+- Heighten monitoring and secure management channels if unauthorized edits are suspected.
 
-**Không nên đối phó bằng cách tùy tiện quảng bá một prefix cụ thể hơn lên Internet.** Việc này có thể bị nhiều mạng lọc, gây thêm mất ổn định, vượt quyền quảng bá và tác động tới các bên khác.
+**Do not counter by arbitrarily announcing a more-specific prefix onto the Internet.** It may be filtered by many networks, worsen instability, exceed announcement authority, and disrupt others.
 
-### Giai đoạn 4 – Xác minh phục hồi
+### Phase 4 – Recovery Verification
 
-1. Đối chiếu accepted/advertised routes ở từng peer.
-2. Kiểm tra origin và AS_PATH tại nhiều nguồn quan sát ngoài mạng.
-3. Xác minh trạng thái RPKI và cấu hình ROA/validator có nhất quán không.
-4. Kiểm tra reachability, DNS/TLS và dịch vụ ứng dụng từ nhiều mạng.
-5. Ghi timeline, ticket, quyết định và bài học cập nhật vào runbook.
+1. Verify accepted/advertised routes per peer.
+2. Check origin and AS_PATH across multiple external vantage points.
+3. Confirm RPKI state and ROA/validator consistency.
+4. Test reachability, DNS/TLS, and application services from multiple networks.
+5. Document timeline, tickets, decisions, and lessons learned in the runbook.
 
-**Không kết luận đã khắc phục chỉ vì một router thấy route đúng**: cần xem sự lan truyền ngoài mạng và kết quả thật của người dùng.
+**Never declare resolution just because one router sees the right route**: inspect external propagation and actual user outcomes.
 
-## 17. Triển khai BGP security theo từng giai đoạn
+## 17. Phased BGP Security Rollout
 
-### Bước 1 – Kiểm kê quyền và topology
+### Step 1 – Inventory Authority and Topology
 
-Liệt kê ASN, public prefixes, quyền đối với tài nguyên, peer, quan hệ customer/provider/peer, BGP route reflectors, kết nối VPN/cloud và IPAM. Xác định ai có quyền sửa route policy, ROA, peer session, prefix filters và những trạng thái cần phê duyệt.
+List ASNs, public prefixes, resource rights, peers, customer/provider/peer relationships, BGP route reflectors, VPN/cloud links, and IPAM. Identify who holds permission to edit route policies, ROAs, peer sessions, prefix filters, and approval gates.
 
-### Bước 2 – Thiết kế import/export policy
+### Step 2 – Design Import/Export Policies
 
-Tạo allowlist theo nguồn và đích, lọc prefix bất hợp lệ, kiểm tra AS_PATH, thiết kế max-prefix và xác định chính sách với full table/default route. Đặt xuất tuyến theo **vai trò và quyền transit thực tế**, không dùng policy allow-all như trạng thái cuối.
+Create source/destination allowlists, filter invalid prefixes, evaluate AS_PATH, set max-prefix limits, and define full-table/default policies. Restrict exports by **actual role and transit rights**, never leaving allow-all policies in place.
 
-### Bước 3 – Bảo vệ kết nối control plane
+### Step 3 – Protect Control-Plane Connections
 
-Giới hạn nguồn tới TCP 179, cơ chế xác thực phiên nếu khả thi, GTSM theo topology, CoPP và phân quyền quản trị router. Kiểm tra thay đổi khóa ở **cả hai phía peer** để tránh mất BGP session.
+Restrict sources reaching TCP 179, apply session auth where feasible, topology-appropriate GTSM, CoPP, and router RBAC. Coordinate key edits on **both peering ends** to prevent session drops.
 
-### Bước 4 – Triển khai ROA và ROV
+### Step 4 – Deploy ROAs and ROV
 
-Chủ prefix chuẩn bị ROA với maxLength phù hợp. NOC triển khai validator, quan sát Valid/Invalid/NotFound, kiểm tra các Invalid hợp lệ phát sinh do cấu hình và thực hiện reject Invalid theo kế hoạch. Cấu hình giám sát dữ liệu cache và đường rollback.
+Prefix holders prepare ROAs with proper maxLength. NOC deploys validators, observes Valid/Invalid/NotFound, fixes legitimate config-induced Invalids, and enforces Invalid rejection per plan. Set up cache monitoring and rollback paths.
 
-### Bước 5 – Kiểm thử với route mô phỏng
+### Step 5 – Test With Simulated Routes
 
-Thử tình huống đúng/sai prefix, sai origin, more-specific, route leak, vượt max-prefix và peer reset **trong lab cô lập**. Không thực hiện quảng bá giả lên public Internet để “kiểm tra”.
+Validate valid/invalid prefixes, wrong origins, more-specifics, route leaks, max-prefix breaches, and peer resets **in an isolated lab**. Never send fake announcements to the public Internet to "test."
 
-### Bước 6 – Triển khai sản xuất có giám sát
+### Step 6 – Monitored Production Rollout
 
-Thay đổi theo nhóm peer, có backup cấu hình, change window, người phê duyệt và giám sát tác động. Theo dõi cả route count và kết nối thật, không chỉ BGP Established.
+Deploy by peer group with config backups, change windows, approvers, and impact monitoring. Watch both route counts and live connectivity—not only BGP Established.
 
-### Bước 7 – Rà soát định kỳ
+### Step 7 – Periodic Review
 
-Cập nhật danh mục prefix, ROA, peer contract, phiên bản router, chính sách export, ký khóa, kiểm thử failover, monitoring ngoài mạng và quy trình incident response.
+Refresh prefix inventories, ROAs, peer contracts, router OS versions, export policies, key rotations, failover drills, external monitoring, and incident playbooks.
 
-## 18. Ma trận kiểm thử an toàn trong lab
+## 18. Safe Lab Test Matrix
 
-**Lab phải tách biệt khỏi hệ thống production và Internet routing thật.** Các ASN 64496–64511 và những dải TEST-NET được dùng trong bài để tránh nhầm với tài nguyên công cộng của tổ chức khác. Phép thử chỉ cần tạo **route updates mô phỏng trên router lab** hoặc dùng dữ liệu quan sát được cấp phép; không quảng bá các prefix tài liệu ra Internet.
+**Labs must be isolated from production and live Internet routing.** ASNs 64496–64511 and TEST-NET ranges are used here to avoid colliding with real public resources. Tests only require **simulated route updates on lab routers** or authorized observation datasets; never announce documentation prefixes to the Internet.
 
-| Mã | Tình huống kiểm thử | Kỳ vọng |
+| ID | Test Scenario | Expectation |
 | --- | --- | --- |
-| T-01 | Peer đúng ASN gửi prefix nằm trong allowlist | Được chấp nhận theo import policy |
-| T-02 | Peer customer gửi prefix nằm ngoài phạm vi được duyệt | Bị từ chối, có log hoặc counter |
-| T-03 | Route /24 có origin và maxLength đúng ROA giả lập | ROV trả Valid |
-| T-04 | Cùng /24 nhưng origin khác được ROA cho phép | ROV trả Invalid |
-| T-05 | /25 vượt maxLength /24, cùng origin | ROV trả Invalid |
-| T-06 | Prefix không được ROA nào bao phủ | ROV trả NotFound, xử lý theo policy đã định |
-| T-07 | Router học route từ provider A và thử export sang provider B | Export policy từ chối route leak |
-| T-08 | Peer giả lập vượt ngưỡng max-prefix đã thiết kế | Cảnh báo/điều khiển theo đúng hành vi nền tảng |
-| T-09 | Thay đổi khóa phiên ở một phía lab | Xác minh phản ứng phiên và runbook khôi phục |
-| T-10 | RPKI validator mất kết nối trong lab | Hành vi dữ liệu stale/fail policy đúng thiết kế |
-| T-11 | IPv6 prefix của lab có ROV và filter riêng | Chính sách IPv6 hoạt động như kỳ vọng |
-| T-12 | Đổi đường ISP dự phòng trong mô phỏng | Route và reachability đúng; không xuất nhầm transit |
+| T-01 | Peer with right ASN sends allowlisted prefix | Accepted per import policy |
+| T-02 | Customer peer sends out-of-scope prefix | Rejected with log or counter |
+| T-03 | /24 route matching simulated ROA origin and maxLength | ROV returns Valid |
+| T-04 | Same /24 with origin not allowed by ROA | ROV returns Invalid |
+| T-05 | /25 exceeding maxLength /24 with valid origin | ROV returns Invalid |
+| T-06 | Prefix covered by no ROA | ROV returns NotFound, handled per policy |
+| T-07 | Router learns route from provider A, tries exporting to provider B | Export policy denies route leak |
+| T-08 | Simulated peer exceeds configured max-prefix | Alerts/acts per platform behavior |
+| T-09 | Session key changed on one side in lab | Verifies session reaction and recovery runbook |
+| T-10 | RPKI validator disconnects in lab | Stale/fail policy behaves as designed |
+| T-11 | Lab IPv6 prefix with dedicated ROV and filter | IPv6 policy behaves as expected |
+| T-12 | Backup ISP path switch in simulation | Routes and reachability correct; no accidental transit export |
 
-### 18.1. Chứng cứ cho từng ca thử
+### 18.1. Evidence per Test Case
 
-Mỗi ca nên ghi lại:
+Each case should record:
 
-1. Mã ca thử, topology, phiên bản cấu hình và thời gian.
-2. Peer ASN, prefix, hướng import/export và quan hệ peer.
-3. ROA giả lập, trạng thái validator và kỳ vọng ROV.
-4. Route được chấp nhận/từ chối, lý do, policy/rule ID nếu hệ thống hỗ trợ.
-5. Best path, FIB/reachability và biểu hiện tại dịch vụ giả lập.
-6. Tác động tới các route khác và cách rollback đã được xác minh.
+1. Test ID, topology, config version, and timestamp.
+2. Peer ASN, prefix, import/export direction, and peer relationship.
+3. Simulated ROA, validator state, and expected ROV.
+4. Route accepted/rejected, reason, and policy/rule ID if supported.
+5. Best path, FIB/reachability, and behavior at simulated services.
+6. Impact on other routes and verified rollback steps.
 
-Không đánh giá thành công chỉ vì một lệnh show BGP chứa prefix: route có thể tồn tại trong bảng nhận nhưng đã bị lọc khỏi bảng tốt nhất, hoặc đã chọn nhưng next hop không reachable.
+Never score a test successful solely because a `show BGP` command prints the prefix: a route can sit in the received table while filtered from best-path, or be selected while its next hop is unreachable.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Rủi ro | Hướng xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Chỉ dùng TCP peer password và coi là chống hijack | Origin/prefix sai vẫn có thể được peer hợp lệ gửi | Import/export policy và RPKI ROV |
-| Tin mọi route từ peer có kết nối riêng | Route leak hoặc công bố sai lan truyền | Lọc theo quan hệ và quyền prefix |
-| Dùng ROV và cho rằng đã bảo vệ cả AS_PATH | Route leak có origin Valid vẫn có thể xảy ra | Policy, BGP Roles/OTC hoặc công nghệ hỗ trợ đường AS |
-| Chặn mọi NotFound | Có thể làm mất những route hợp lệ chưa có ROA | Xử lý NotFound theo chính sách và dữ liệu thực |
-| ROA maxLength mở quá rộng | Cho phép origin Valid cho nhiều more-specific ngoài nhu cầu | Cấp đúng phạm vi và giám sát |
-| ROA sai khi đổi ASN/ISP | Route hợp lệ trở thành Invalid | Phối hợp thay đổi tài nguyên và ROV |
-| Max-prefix đặt cứng không có cảnh báo | Peer hợp lệ có thể bị ngắt khi bảng tăng | Baseline, warning, kiểm tra behavior và rollback |
-| Không có export filter | Mạng vô tình trở thành transit/route leaker | Allowlist export theo quan hệ |
-| Chỉ kiểm tra Established | Không thấy đường đi bị đổi hoặc route sai | Theo dõi prefix, origin, path, service metrics |
-| Không kiểm thử IPv6 | Đường IPv6 có chính sách yếu hơn | ROV/filter/monitoring cho cả hai address families |
-| Đặt GTSM không xét eBGP multihop | BGP session bị từ chối ngoài ý muốn | Kiểm tra topology và cài đặt hai phía |
-| Lộ thông tin quản trị router | Có thể bị thay đổi BGP policy/ROA | AAA/MFA, quyền tối thiểu, audit và phân đoạn quản trị |
-| Giải quyết nghi hijack bằng route cụ thể hơn không được phép | Thêm bất ổn, ảnh hưởng mạng khác | Phối hợp upstream, lọc route theo thẩm quyền |
+| Relying on TCP peer passwords alone to stop hijacks | Valid peers can still send wrong origins/prefixes | Import/export policy and RPKI ROV |
+| Trusting all routes from private peers | Route leaks or bad announcements spread | Filter by relationship and prefix authority |
+| Assuming ROV protects the entire AS_PATH | Origin-Valid route leaks can still happen | Policies, BGP Roles/OTC, or AS-path defenses |
+| Blocking all NotFound routes | Drops valid routes lacking ROAs | Handle NotFound per policy and real data |
+| Setting ROA maxLength too wide | Marks unintended more-specifics Valid | Scope narrowly and monitor |
+| Wrong ROA during ASN/ISP changes | Valid routes become Invalid | Coordinate resource changes and ROV |
+| Hard max-prefix without warning | Valid peers drop during table growth | Baseline, warnings, test behavior, and rollback |
+| Missing export filters | Network turns into unintended transit/leaker | Relationship-based export allowlists |
+| Checking only Established state | Misses path shifts or bad routes | Monitor prefixes, origins, paths, service metrics |
+| Neglecting IPv6 testing | IPv6 paths remain weakly protected | ROV/filters/monitoring across both address families |
+| Enabling GTSM without checking multihop eBGP | Unintentionally rejects BGP sessions | Verify topology and both-end settings |
+| Exposed router admin credentials | Attackers alter BGP policies/ROAs | AAA/MFA, least privilege, audits, management isolation |
+| Countering suspected hijacks with unauthorized more-specifics | Worsens instability, affects other networks | Coordinate with upstream, filter per authority |
 
-## 20. Tình huống tổng hợp: route leak sau khi thay đổi kết nối cloud
+## 20. Integrated Scenario: Route Leak After Cloud Interconnect Change
 
-Một doanh nghiệp kết nối hai nhà cung cấp Internet và một cloud gateway có BGP. Sau khi bật một chính sách mới để đưa mạng ứng dụng từ cloud về trung tâm dữ liệu, SOC thấy số route xuất tuyến qua ISP B tăng mạnh. Đồng thời một số đường truy cập có độ trễ bất thường.
+An enterprise connects to two ISPs and a BGP-enabled cloud gateway. After enabling a new policy to bring cloud app networks back to the datacenter, the SOC sees exported route counts to ISP B jump sharply alongside abnormal latency on certain paths.
 
-**Giả thuyết 1 – Route leak:** router doanh nghiệp đã học các route từ ISP A hoặc cloud rồi xuất sang ISP B ngoài thỏa thuận. Kiểm tra export policy, communities và danh sách route advertised tại ISP B.
+**Hypothesis 1 – Route leak:** the enterprise router learned routes from ISP A or the cloud and exported them to ISP B outside agreement. Inspect export policies, communities, and advertised routes toward ISP B.
 
-**Giả thuyết 2 – Thay đổi được duyệt:** doanh nghiệp đang cung cấp transit hoặc quảng bá thêm prefix đúng quyền theo một kế hoạch đã được phê duyệt. Cần tìm change ticket, hợp đồng và thông tin từ chủ dịch vụ; không mặc định có tấn công.
+**Hypothesis 2 – Approved change:** the enterprise is authorized to provide transit or advertise extra prefixes per an approved plan. Look for change tickets, contracts, and service-owner confirmation; never assume malice by default.
 
-**Giả thuyết 3 – Route selection thay đổi:** LOCAL_PREF, next hop hoặc route policy làm lưu lượng của doanh nghiệp chọn đường không mong đợi, nhưng không có route leak ra ngoài. Cần kiểm tra best path và reachability từ điểm khác nhau.
+**Hypothesis 3 – Route selection shift:** LOCAL_PREF, next hop, or route policy caused enterprise traffic to pick an unexpected path without leaking routes externally. Inspect best paths and reachability from multiple points.
 
-**Giả thuyết 4 – RPKI hoặc prefix filtering:** một số route được đánh giá Invalid hoặc rơi ngoài allowlist, khiến traffic chọn đường dự phòng. Phải đối chiếu ROV state, ROA và change window.
+**Hypothesis 4 – RPKI or prefix filtering:** certain routes scored Invalid or missed allowlists, shifting traffic onto backup links. Correlate ROV state, ROAs, and change windows.
 
-### Cách xác minh
+### Verification Steps
 
-1. Ghi bản sao an toàn của route table và export/import policy ở các peer liên quan.
-2. Đối chiếu prefix mới, origin, AS_PATH và nguồn đã học với thỏa thuận route.
-3. So sánh thông tin từ hai ISP và các nguồn nhìn từ ngoài mạng khi có.
-4. Khoanh vùng route sai và đề xuất chỉnh **đúng policy** thay vì tắt toàn bộ BGP.
-5. Theo dõi đường kết nối tới API, DB và gateway cloud; xác nhận firewall/segmentation vẫn đúng.
-6. Sau thay đổi, xác minh advertised routes trở lại phạm vi được phép và chỉ số dịch vụ phục hồi.
+1. Capture safe snapshots of routing tables and export/import policies on relevant peers.
+2. Reconcile new prefixes, origins, AS_PATHs, and learned sources against route agreements.
+3. Compare observations from both ISPs and external vantage points if available.
+4. Isolate the bad routes and plan **exact policy fixes** instead of shutting down all of BGP.
+5. Monitor connectivity to APIs, DBs, and cloud gateways; confirm firewalls/segmentation remain enforced.
+6. Post-fix, confirm advertised routes return to authorized scope and service metrics recover.
 
-**Kết luận:** ROV Origin Valid là tín hiệu hữu ích nhưng không đủ để chứng minh route không bị leak. BGP security phải bắt đầu từ **quyền công bố và ranh giới export**, rồi kết hợp phát hiện, giám sát và kiểm soát phiên.
+**Conclusion:** ROV Origin Valid is a useful signal, yet insufficient to prove a route is leak-free. BGP security must begin with **announcement authority and export boundaries**, combined with detection, monitoring, and session controls.
 
-## 21. Câu hỏi và bài tập tự kiểm tra
+## 21. Self-Check Questions and Exercises
 
-### Câu hỏi 1
+### Question 1
 
-BGP security khác firewall packet filtering ở điều gì?
+How does BGP security differ from firewall packet filtering?
 
-**Gợi ý:** BGP policy ảnh hưởng đường định tuyến và việc công bố prefix giữa các router/AS; firewall quyết định lưu lượng nào được đi qua ranh giới mạng theo policy.
+**Hint:** BGP policy governs routing paths and prefix announcements across routers/ASes; firewalls decide which traffic crosses a network boundary per policy.
 
-### Câu hỏi 2
+### Question 2
 
-Route hijack và route leak khác nhau như thế nào? Vì sao RPKI ROV có thể không phát hiện một route leak?
+How do route hijacks and route leaks differ? Why might RPKI ROV miss a route leak?
 
-**Gợi ý:** hijack liên quan quyền origin/công bố prefix; leak là lan truyền tuyến trái chính sách. Origin vẫn có thể đúng dù đường export sai.
+**Hint:** hijacks involve prefix origin/announcement authority; leaks involve out-of-policy route propagation. Origin can remain valid even when export paths are wrong.
 
-### Câu hỏi 3
+### Question 3
 
-Một ROA 203.0.113.0/24, AS64496, maxLength 24. Kết quả ROV đối với route 203.0.113.0/25 origin AS64496 là gì?
+Given ROA 203.0.113.0/24, AS64496, maxLength 24, what is the ROV outcome for route 203.0.113.0/25 origin AS64496?
 
-**Gợi ý:** Invalid vì độ dài /25 vượt maxLength /24 trong ROA bao phủ.
+**Hint:** Invalid, because /25 exceeds maxLength /24 in the covering ROA.
 
-### Câu hỏi 4
+### Question 4
 
-NotFound có nên bị coi là Invalid hoặc bị chặn mặc định trong mọi mạng không?
+Should NotFound be treated as Invalid or blocked by default in every network?
 
-**Gợi ý:** Không. NotFound cho biết chưa có ROA bao phủ; nhiều tuyến hợp lệ chưa có ROA, nên cần policy có đánh giá tác động.
+**Hint:** No. NotFound means no covering ROA exists; many legitimate routes lack ROAs, requiring impact-assessed policies.
 
-### Câu hỏi 5
+### Question 5
 
-Vì sao cùng một prefix có thể xuất hiện từ nhiều origin ASN hợp lệ?
+Why can the same prefix legitimately appear from multiple origin ASNs?
 
-**Gợi ý:** MOAS có thể được ủy quyền trong multi-homing hoặc kiến trúc đặc thù; cần xác minh quyền và ROA tương ứng.
+**Hint:** MOAS can be authorized in multi-homing or specialized designs; verify ownership and corresponding ROAs.
 
-### Câu hỏi 6
+### Question 6
 
-TCP MD5/TCP-AO và GTSM bảo vệ khía cạnh nào? Chúng có xác thực chuỗi AS_PATH trên Internet không?
+What aspects do TCP MD5/TCP-AO and GTSM protect? Do they authenticate the Internet AS_PATH chain?
 
-**Gợi ý:** bảo vệ phiên TCP giữa các peer hoặc hạn chế một số nguồn gói từ xa; không ký mật mã toàn bộ đường AS như một thuộc tính BGP chuẩn thông thường.
+**Hint:** they protect the peer TCP session or curb certain remote spoofed packets; they do not cryptographically sign the full AS path in standard BGP.
 
-### Câu hỏi 7
+### Question 7
 
-Vì sao doanh nghiệp không cung cấp transit không nên export route học từ Provider A sang Provider B?
+Why shouldn't a non-transit enterprise export routes learned from Provider A to Provider B?
 
-**Gợi ý:** điều đó có thể làm mạng trở thành điểm trung chuyển trái thỏa thuận và tạo route leak.
+**Hint:** it can turn the network into an unauthorized transit point, creating a route leak.
 
-### Câu hỏi 8
+### Question 8
 
-Một BGP peer vẫn Established nhưng người dùng mất truy cập dịch vụ. Bạn sẽ xem những gì?
+A BGP peer stays Established, yet users lose service access. What should you check?
 
-**Gợi ý:** accepted routes, best path, NEXT_HOP, ROV, route table/FIB, điều khiển firewall và khả năng truy cập từ nhiều mạng.
+**Hint:** accepted routes, best path, NEXT_HOP, ROV, route table/FIB, firewall rules, and reachability from multiple networks.
 
-### Bài tập thiết kế trên giấy
+### Paper Design Exercise
 
-Doanh nghiệp **AS64496** có hai ISP, một cloud gateway qua BGP và cần công bố một prefix IPv4 cùng một prefix IPv6 **giả lập**. Hãy:
+Enterprise **AS64496** has two ISPs, one BGP cloud gateway, and needs to announce one **simulated** IPv4 prefix and one IPv6 prefix. Perform the following:
 
-1. Vẽ topology và ghi rõ quan hệ provider/peer/customer, các trust zone và đường quản trị.
-2. Lập bảng import/export cho từng peer, chỉ rõ những tuyến được phép gửi sang ISP khác.
-3. Tạo một ROA giả lập có maxLength phù hợp và ba BGP route để phân loại Valid, Invalid, NotFound.
-4. Chỉ ra một kịch bản prefix hijack và một kịch bản route leak, cùng log và điểm quan sát cần dùng.
-5. Đề xuất kiểm soát phiên TCP 179, bảo vệ control plane, max-prefix và trạng thái khi RPKI validator lỗi.
-6. Viết kế hoạch triển khai theo từng giai đoạn và kiểm thử không quảng bá route ra Internet.
-7. Đề xuất runbook xử lý sự cố có người chịu trách nhiệm, phương án rollback và cách xác minh tác động ở lớp dịch vụ.
+1. Draw the topology labeling provider/peer/customer relationships, trust zones, and management paths.
+2. Build an import/export matrix per peer, specifying which routes may be sent to the other ISP.
+3. Author a simulated ROA with proper maxLength and three BGP routes testing Valid, Invalid, and NotFound.
+4. Describe one prefix hijack scenario and one route leak scenario along with needed logs and vantage points.
+5. Propose TCP 179 session controls, control-plane protection, max-prefix, and RPKI validator failure behavior.
+6. Draft a phased rollout plan and lab testing without announcing routes to the Internet.
+7. Propose an incident runbook assigning owners, rollback steps, and service-layer impact checks.
 
-**Tiêu chí đạt:** chính sách tuyến phải mô tả được **ai có quyền công bố prefix, tuyến nào được nhập/xuất, hệ thống xác thực ra sao và làm thế nào để biết thay đổi đang ảnh hưởng người dùng thật**.
+**Passing criteria:** the route policy clearly states **who has authority to announce prefixes, which routes are imported/exported, how validation works, and how real user impact is measured**.
 
-## 22. Những điều cần ghi nhớ
+## 22. Key Takeaways
 
-- **BGP security bảo vệ việc thiết lập peering và trao đổi/quảng bá tuyến**, không chỉ bảo vệ một phiên TCP hoặc một địa chỉ IP.
-- **Prefix hijack** liên quan quyền công bố prefix; **route leak** liên quan lan truyền tuyến trái chính sách. Hai rủi ro cần những biện pháp bổ sung khác nhau.
-- **Import/export allowlists, prefix/AS_PATH filtering và max-prefix** là nền tảng bảo vệ định tuyến; phải thiết kế theo quan hệ customer, peer, provider và quyền transit thực tế.
-- **RPKI ROA/ROV xác thực origin AS** với trạng thái Valid, Invalid, NotFound; **không** xác thực toàn AS_PATH hoặc đảm bảo data plane không bị chuyển hướng.
-- **Chặn Invalid phải dựa trên dữ liệu ROA/validator đáng tin và triển khai có kiểm soát; NotFound không tự là tấn công.**
-- **TCP authentication, GTSM, peer ACL, CoPP và quản trị router** giúp bảo vệ control plane, nhưng không thay thế chính sách tuyến hay ROV.
-- **BGP Roles/OTC, BGPsec và ASPA** bổ sung hướng bảo vệ đường lan truyền tùy hỗ trợ, không nên coi chúng được triển khai ở mọi mạng.
-- **Luôn giám sát origin/path từ cả trong và ngoài mạng, IPv4/IPv6, route count, log và khả năng truy cập dịch vụ.** Một BGP session Established chưa đủ chứng minh routing an toàn.
-- **Thử nghiệm trong lab cô lập, quản lý thay đổi, xác minh và rollback** là yêu cầu thiết yếu vì cấu hình BGP sai có thể ảnh hưởng rất rộng.
+- **BGP security protects peering establishment and route exchange/advertisement**, not just one TCP session or IP address.
+- **Prefix hijacks** involve announcement authority; **route leaks** involve out-of-policy propagation. The two risks require complementary controls.
+- **Import/export allowlists, prefix/AS_PATH filtering, and max-prefix** form the bedrock of routing defense; design them around actual customer, peer, provider, and transit rights.
+- **RPKI ROA/ROV validates origin AS** as Valid, Invalid, or NotFound; it **does not** authenticate the full AS_PATH or ensure the data plane isn't diverted.
+- **Dropping Invalid must rely on trustworthy ROA/validator data and controlled rollout; NotFound is not inherently an attack.**
+- **TCP authentication, GTSM, peer ACLs, CoPP, and router governance** harden the control plane, but do not replace route policy or ROV.
+- **BGP Roles/OTC, BGPsec, and ASPA** add propagation defenses where supported, but should not be assumed universally deployed.
+- **Always monitor origins/paths internally and externally, IPv4/IPv6, route counts, logs, and service reachability.** An Established BGP session alone never proves secure routing.
+- **Isolated lab testing, change management, verification, and rollback** are mandatory because BGP mistakes carry broad blast radius.

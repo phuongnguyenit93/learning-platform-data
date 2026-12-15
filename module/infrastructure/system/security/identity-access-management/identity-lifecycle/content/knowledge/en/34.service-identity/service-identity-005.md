@@ -1,120 +1,120 @@
-# Gán quyền cho service trong quản lý vòng đời danh tính IAM
+# Assigning Permissions to Services in IAM Identity Lifecycle Management
 
-## 1. Gán quyền cho service là gì?
+## 1. What is assigning permissions to a service?
 
-**Gán quyền cho service** (*service authorization/entitlement assignment*) là quá trình xác định, phê duyệt, thiết lập và kiểm chứng **những hành động mà một danh tính dịch vụ hoặc workload được thực hiện trên tài nguyên cụ thể**, trong phạm vi, thời gian và điều kiện được phép. Đối tượng nhận quyền có thể là backend API, batch job, CI/CD pipeline, container, serverless function, tích hợp SaaS, bot hoặc controller tự động, thay vì một người dùng đăng nhập tương tác.
+**Assigning permissions to a service** (*service authorization/entitlement assignment*) is the process of defining, approving, provisioning, and verifying **which actions a service identity or workload may perform on specific resources**, within authorized scopes, durations, and conditions. Recipients can be backend APIs, batch jobs, CI/CD pipelines, containers, serverless functions, SaaS integrations, bots, or automated controllers, rather than an interactively signed-in human user.
 
-Ví dụ, service `invoice-sync` cần **đọc một queue hóa đơn** và **ghi kết quả đã xử lý** vào một bucket dự án. Nó không cần quyền xóa mọi bucket, thay IAM policy hoặc xem toàn bộ secrets của tổ chức. Nếu tiện tay gán `storage-admin` cho service này, một lỗi code hoặc credential bị chiếm có thể gây tác động vượt xa nhiệm vụ đồng bộ hóa đơn.
+For example, the `invoice-sync` service needs to **read an invoice queue** and **write processed results** to a project bucket. It does not need permission to delete all buckets, alter IAM policies, or view all organizational secrets. Conveniently assigning `storage-admin` to this service means a code bug or compromised credential can cause impact far beyond invoice synchronization.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, chủ đề thuộc chương **Service identity** và liên kết với quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh và đăng ký chủ thể, tạo account/workload identity, cấp quyền, rà soát khi chức năng hay owner thay đổi, và thu hồi quyền khi dịch vụ ngừng hoặc không còn đủ điều kiện. Các cơ chế liên quan gồm **IdP, SSO, SCIM, RBAC/ABAC, policy-based authorization, IAM/IGA, service account, kiểm toán và giảm quyền truy cập tồn dư**.
+Within the **`SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`** module, this topic belongs to the **Service identity** chapter and ties to **Joiner–Mover–Leaver (JML)** identity lifecycle management: verifying and registering subjects, creating accounts/workload identities, granting permissions, reviewing when functions or owners change, and revoking permissions when services stop or cease to qualify. Relevant mechanisms include **IdP, SSO, SCIM, RBAC/ABAC, policy-based authorization, IAM/IGA, service accounts, auditing, and reducing residual access**.
 
-Mục tiêu của bài này là giúp người học:
-- Phân biệt service identity, credential, role, permission và access token.
-- Thiết kế **quyền tối thiểu theo action–resource–scope–condition**, không theo tên account đơn thuần.
-- Chọn phương thức cấp quyền và xác thực phù hợp với máy–máy (*machine-to-machine, M2M*).
-- Tổ chức request/approval, ownership, SoD, provisioning và runtime enforcement.
-- Xử lý service onboarding, thay workload, đổi owner, ngừng dịch vụ, credential rotation và quyền còn tồn dư.
-- Kiểm chứng hiệu lực quyền bằng inventory, readback, negative tests và audit.
+The goals of this lesson are to enable learners to:
+- Distinguish service identity, credential, role, permission, and access token.
+- Design **least privilege by action–resource–scope–condition**, rather than by account name alone.
+- Select provisioning and authentication methods suitable for *machine-to-machine (M2M)* flows.
+- Organize request/approval, ownership, SoD, provisioning, and runtime enforcement.
+- Handle service onboarding, workload changes, owner transfers, service retirement, credential rotation, and residual access.
+- Verify effective permissions via inventory, readback, negative tests, and auditing.
 
-> **Nguyên tắc:** danh tính dịch vụ được xác thực thành công **chưa có nghĩa** được phép thực hiện bất kỳ thao tác nào. Muốn truy cập tài nguyên, service phải có **entitlement phù hợp**, được điểm thực thi quyền kiểm tra và còn hiệu lực tại thời điểm request.
+> **Principle:** a successfully authenticated service identity **does not automatically mean** it is allowed to perform any operation. To access a resource, the service must hold a **matching entitlement**, checked by a policy enforcement point and still valid at request time.
 
-## 2. Phân biệt identity, principal, credential, role và permission
+## 2. Distinguishing identity, principal, credential, role, and permission
 
-Những khái niệm thường xuất hiện chung trong cấu hình service nhưng có vai trò khác nhau.
+These concepts often appear together in service configurations, yet serve distinct roles.
 
-| Khái niệm | Ý nghĩa | Ví dụ | Nhầm lẫn cần tránh |
+| Concept | Meaning | Example | Confusion to avoid |
 | --- | --- | --- | --- |
-| **Service/workload identity** | Danh tính logic của ứng dụng hoặc tác vụ | `svc-invoice-sync` | Không phải một người dùng HRIS |
-| **Principal** | Chủ thể mà hệ thống đích dùng để xét quyền | Service principal, cloud workload principal | Có thể có ID riêng theo tenant/provider |
-| **Service account** | Account kỹ thuật đại diện cho service trong nền tảng | Kubernetes ServiceAccount, account SaaS | Không phải mọi workload dùng cùng loại account |
-| **Credential/authenticator** | Bằng chứng để xác thực principal | Certificate, signed token, client secret, managed identity | Có credential không có nghĩa có mọi permission |
-| **Permission/privilege** | Một hành động được phép trên tài nguyên/scope | `queue:consume`, `object:write` | Tên action phải khớp semantics của target |
-| **Role** | Tập permission được quản trị chung | `INVOICE_QUEUE_CONSUMER` | Role có thể quá rộng hoặc kế thừa quyền khác |
-| **Role assignment/binding** | Quan hệ giữa principal và role trên scope | `svc-a` được gán role trên queue X | Binding không tự xác minh token/session đã phát |
-| **Policy** | Quy tắc Permit/Deny và điều kiện | Chỉ cho workload từ production namespace ghi bucket A | Phải được thực thi, không chỉ được khai báo |
-| **Access token/session** | Bằng chứng hoặc capability sử dụng tại runtime theo giao thức | OAuth 2.0 access token, mTLS session | Token có hạn và audience, có thể còn sống sau revoke |
-| **Service owner** | Nhóm/người chịu trách nhiệm nghiệp vụ–vận hành | Đội Billing Platform | Owner không phải principal nhận quyền |
+| **Service/workload identity** | Logical identity of an app or task | `svc-invoice-sync` | Not an HRIS human user |
+| **Principal** | Subject evaluated by the target system for permissions | Service principal, cloud workload principal | May have provider/tenant-specific IDs |
+| **Service account** | Technical account representing a service on a platform | Kubernetes `ServiceAccount`, SaaS account | Not every workload uses the same account type |
+| **Credential/authenticator** | Evidence used to authenticate a principal | Certificate, signed token, client secret, managed identity | Having a credential does not mean having all permissions |
+| **Permission/privilege** | An allowed action on a resource/scope | `queue:consume`, `object:write` | Action names must match target semantics |
+| **Role** | Governed collection of permissions | `INVOICE_QUEUE_CONSUMER` | A role may be overly broad or inherit extra rights |
+| **Role assignment/binding** | Relationship between principal and role on a scope | `svc-a` assigned a role on queue X | Binding does not verify previously issued tokens/sessions |
+| **Policy** | Permit/Deny rules and conditions | Allow only workloads in production namespace to write bucket A | Must be enforced, not merely declared |
+| **Access token/session** | Proof or capability used at runtime per protocol | OAuth 2.0 access token, mTLS session | Tokens have expiry and audience; may stay alive after revocation |
+| **Service owner** | Team/person accountable for business and operations | Billing Platform team | Owner is not the principal receiving runtime permissions |
 
-Một identity logic có thể xuất hiện thành **nhiều principal kỹ thuật** ở cloud, Kubernetes và SaaS. Ví dụ `invoice-sync` ở Kubernetes dùng service account `billing/invoice-sync`, đồng thời được ánh xạ đến một principal của cloud storage. Phải lưu **identity binding** giữa các đối tượng; không giả định tên giống nhau thì là cùng danh tính.
+One logical identity may manifest as **multiple technical principals** across cloud, Kubernetes, and SaaS. For instance, `invoice-sync` in Kubernetes uses service account `billing/invoice-sync` while mapping to a cloud storage principal. Store **identity bindings** across objects; never assume identical names mean the same identity.
 
-### Authentication khác authorization
+### Authentication differs from authorization
 
-**Authentication** trả lời: bên gửi request có chứng minh được là workload/principal đang tuyên bố hay không? **Authorization** trả lời: principal đó được thực hiện `object:write` trên bucket của tenant nào, với điều kiện nào?
+**Authentication** answers: can the caller prove it is the claimed workload/principal? **Authorization** answers: may that principal execute `object:write` on which tenant's bucket, under what conditions?
 
-**Provisioning** thiết lập account/role/binding; **runtime authorization** ở API/PEP quyết định từng thao tác; **reconciliation** so quyền mong muốn với quyền thực tế. Ba bước này phải được thiết kế riêng.
+**Provisioning** sets up accounts/roles/bindings; **runtime authorization** at the API/PEP decides each operation; **reconciliation** compares desired vs. actual permissions. These three steps must be designed separately.
 
-## 3. Vì sao quyền service cần được quản trị như một vòng đời?
+## 3. Why must service permissions be governed as a lifecycle?
 
-Service thường chạy liên tục, tự động và có quyền truy cập vào API, database, secrets hoặc tài nguyên hạ tầng. Một quyền sai có thể bị sử dụng với tần suất cao mà không cần thao tác của người thật.
+Services run continuously, automatically, and often access APIs, databases, secrets, or infrastructure resources. A misassigned permission can be exercised at high frequency without any human interaction.
 
-Những nguy cơ thường gặp:
+Common risks:
 
-1. **Quyền được cấp ban đầu quá rộng** để tích hợp nhanh và không được thu hẹp khi đưa vào production.
-2. **Credential tồn tại dài hạn**, bị sao chép vào CI logs, config hoặc image.
-3. **Role tích lũy sau thay đổi chức năng**: thêm quyền mới nhưng không gỡ quyền cũ.
-4. **Service account mồ côi** khi người tạo nghỉ việc nhưng service vẫn hoạt động, hoặc service đã ngừng mà account vẫn active.
-5. **Phạm vi môi trường không tách biệt**: development workload có thể thao tác trên tài nguyên production.
-6. **Token hoặc trust policy quá rộng**: nhiều workload khác nhau cùng có thể nhận role.
-7. **Delegation/impersonation** cho phép service gián tiếp sử dụng đặc quyền lớn hơn role hiển thị.
-8. **Thiếu kiểm toán** vì nhiều ứng dụng dùng chung một account hoặc API key.
+1. **Overly broad initial permissions** granted for quick integration and never narrowed before production.
+2. **Long-lived credentials** copied into CI logs, configs, or container images.
+3. **Role accumulation after functional changes**: adding new permissions without removing old ones.
+4. **Orphan service accounts** when the creator resigns while the service still runs, or the service stops while the account remains active.
+5. **Unisolated environment scopes**: development workloads can act on production resources.
+6. **Overly broad tokens or trust policies**: multiple unrelated workloads can assume the role.
+7. **Delegation/impersonation** letting a service indirectly wield greater privileges than its visible role suggests.
+8. **Lack of auditability** because multiple applications share a single account or API key.
 
-Một chương trình gán quyền phải bảo đảm câu hỏi **“ai/ứng dụng nào có thể làm gì, ở đâu và khi nào?”** được trả lời ở cả **thiết kế**, **cấu hình đang lưu** và **hành vi runtime**.
+A permission-assignment program must ensure **"who/which app can do what, where, and when?"** is answerable across **design**, **stored configuration**, and **runtime behavior**.
 
-## 4. Vòng đời quyền của service và tương ứng Joiner–Mover–Leaver
+## 4. Service permission lifecycle and Joiner–Mover–Leaver mapping
 
-Mô hình **JML** thường nói về nhân viên, nhưng có thể dùng như cách tư duy cho **vòng đời workload** với nguồn thẩm quyền khác HRIS.
+The **JML** model typically describes employees, yet serves as a mental model for **workload lifecycles** using non-HRIS authoritative sources.
 
-| Giai đoạn của service | Tương ứng JML | Sự kiện có thẩm quyền | Hành động quyền |
+| Service stage | JML equivalent | Authoritative event | Permission action |
 | --- | --- | --- | --- |
-| Đăng ký service mới | Joiner | Service registry/deployment được duyệt | Tạo identity, role tối thiểu, scope, owner |
-| Đưa vào môi trường mới | Joiner hoặc Mover | Release/change record có hiệu lực | Cấp riêng quyền theo environment; kiểm tra trust |
-| Thay nhiệm vụ/API/tenant | Mover | Thay đổi kiến trúc, repo hoặc manifest được duyệt | Tính `toGrant/toRevoke/toKeep`, rà SoD |
-| Chuyển owner/team | Mover | Service catalog đổi ownership | Reassign owner, rà quyền và credential |
-| Tạm dừng hoặc cô lập workload | Suspension | Incident hoặc policy risk | Chặn authentication/authorization phù hợp |
-| Ngừng service/retire | Leaver | Service registry đánh dấu retired | Revoke roles, trust, credentials, sessions |
-| Khởi chạy lại service | Rejoin/restore | Phê duyệt workload mới | Tính quyền từ policy hiện hành, không phục hồi mọi grant cũ |
-| Nhân viên owner nghỉ việc | **Không mặc nhiên là service Leaver** | HRIS Leaver của người | Chuyển owner, rà credential, không xóa nhầm production |
+| Register new service | Joiner | Approved service registry/deployment | Create identity, minimal role, scope, owner |
+| Introduce to new environment | Joiner or Mover | Effective release/change record | Provision environment-specific rights; verify trust |
+| Change mission/API/tenant | Mover | Approved architecture, repo, or manifest change | Compute `toGrant/toRevoke/toKeep`, check SoD |
+| Transfer owner/team | Mover | Service catalog ownership change | Reassign owner, audit permissions and credentials |
+| Suspend or isolate workload | Suspension | Incident or policy risk | Block authentication/authorization as appropriate |
+| Retire service | Leaver | Service registry marks retired | Revoke roles, trust, credentials, sessions |
+| Relaunch service | Rejoin/restore | New workload approval | Recompute permissions from current policy; never restore all old grants |
+| Human owner resigns | **Not automatically a service Leaver** | Human HRIS Leaver | Transfer owner, audit credentials; never blindly delete production |
 
-**Nguồn sự thật của workload** có thể là CMDB/service registry, deployment catalog, GitOps/IaC repository được quản trị và application owner. **HRIS** có thẩm quyền xác nhận người chủ quản còn làm việc, nhưng **không trực tiếp quyết định** một batch job còn cần chạy hay không.
+**Sources of truth for workloads** can include a CMDB/service registry, deployment catalog, governed GitOps/IaC repositories, and the application owner. **HRIS** is authoritative for whether an accountable human still works here, but **does not directly decide** whether a batch job still needs to run.
 
-### Vòng đời của role cũng phải được quản lý
+### Role lifecycles must also be managed
 
-Không chỉ principal có lifecycle: **role definition**, **binding**, **policy**, **credential** và **federated trust** đều có version, owner, ngày hiệu lực và ngày hết hạn. Một role đang dùng có thể bị mở rộng permission mà không có binding mới; lúc ấy **blast radius của mọi service nhận role tăng**.
+Not only principals have lifecycles: **role definitions**, **bindings**, **policies**, **credentials**, and **federated trusts** all have versions, owners, effective dates, and expiration dates. An active role may have permissions added without creating a new binding; in that case, **the blast radius of every service holding that role expands**.
 
-## 5. Kiểm kê service trước khi cấp quyền
+## 5. Inventorying the service before granting permissions
 
-Không nên cấp `admin` cho một service chỉ dựa trên tên repository hoặc người gửi ticket. Trước hết phải xác định service **được vận hành bởi ai và làm nhiệm vụ gì**.
+Never grant `admin` to a service based solely on a repository name or ticket requester. First establish **who operates the service and what mission it performs**.
 
-Một service identity registry hữu ích có thể ghi:
+A useful service identity registry can record:
 
-| Trường | Ví dụ | Dùng để |
+| Field | Example | Used for |
 | --- | --- | --- |
-| `serviceId` | `svc-invoice-sync` | Khóa logic ổn định |
-| `ownerTeam`, `backupOwner` | `billing-platform` | Review, escalation, bàn giao |
-| `businessPurpose` | Đồng bộ hóa đơn từ queue vào báo cáo | Chứng minh lý do |
-| `applicationId` / `repoId` | `billing-sync-repo` | Liên kết source/deployment |
-| `environment` | `production` | Giới hạn quyền |
-| `workloadLocator` | Namespace/service account/job identity | Xác minh workload thật |
-| `cloudPrincipalId` / `clientId` | ID do provider cấp | Liên kết tới target account |
-| `trustIssuer`, `subjectPattern` | OIDC issuer và subject chính xác | Ngăn giả mạo hoặc trust rộng |
-| `dataClassification` | Internal/Confidential | Định mức kiểm soát |
-| `targetResources` | Queue và bucket được phép | Chuẩn hóa scope |
-| `riskTier` | Medium/High | Approval, review và thời hạn |
-| `sourceVersion` | Version của service registry | Chống event cũ |
-| `status` | Planned/Active/Suspended/Retired | Quyết định quyền theo lifecycle |
-| `reviewedAt`, `nextReviewAt` | Theo policy | Không để service vô chủ |
+| `serviceId` | `svc-invoice-sync` | Stable logical key |
+| `ownerTeam`, `backupOwner` | `billing-platform` | Reviews, escalation, handoff |
+| `businessPurpose` | Sync invoices from queue to reporting | Business justification |
+| `applicationId` / `repoId` | `billing-sync-repo` | Link to source/deployment |
+| `environment` | `production` | Scope confinement |
+| `workloadLocator` | Namespace/service account/job identity | Verify real workload |
+| `cloudPrincipalId` / `clientId` | Provider-assigned ID | Link to target account |
+| `trustIssuer`, `subjectPattern` | OIDC issuer and exact subject | Prevent spoofing or overly broad trust |
+| `dataClassification` | Internal/Confidential | Determine control level |
+| `targetResources` | Approved queue and bucket | Standardize scope |
+| `riskTier` | Medium/High | Approval, review, and lifetime |
+| `sourceVersion` | Version in service registry | Guard against stale events |
+| `status` | Planned/Active/Suspended/Retired | Gate permissions by lifecycle |
+| `reviewedAt`, `nextReviewAt` | Per policy | Prevent unowned services |
 
-Một service có thể có **nhiều bản triển khai** ở dev/staging/prod. Đừng dùng chung một principal mạnh cho mọi môi trường chỉ vì cùng codebase. Khi phù hợp, tách service identities để giảm blast radius và dễ audit.
+One service may have **multiple deployments** across dev/staging/prod. Never share one powerful principal across all environments merely because they share a codebase. Where appropriate, separate service identities to shrink blast radius and simplify auditing.
 
-### Identity ID và target IDs
+### Identity IDs vs. target IDs
 
-Dùng một khóa logic như `serviceId` để điều phối; tại target phải lưu **provider principal ID, account ID, role ID và resource ID**. Không tin tên hiển thị hoặc email giả cho service là khóa bất biến.
+Use a logical key like `serviceId` for orchestration; at targets, store **provider principal IDs, account IDs, role IDs, and resource IDs**. Never rely on display names or fake service emails as immutable keys.
 
-## 6. Quyền tối thiểu: action, resource, scope, condition và thời gian
+## 6. Least privilege: action, resource, scope, condition, and time
 
-**Least privilege** đối với service là việc chỉ cấp **tập thao tác cần thiết** trên **tài nguyên cụ thể**, dưới **những điều kiện phù hợp**, trong **khoảng thời gian cần thiết**.
+**Least privilege** for a service means granting only **the set of necessary operations** on **specific resources**, under **appropriate conditions**, for **the required duration**.
 
-Có thể biểu diễn một nhu cầu bằng:
+A requirement can be expressed as:
 
 ```text
 (subject, action, resource, scope, condition, validFrom, validUntil)
@@ -123,34 +123,34 @@ subject:    svc-invoice-sync@production
 action:     queue:consume
 resource:   invoice-events-prod
 scope:      tenant=VN / billing
-condition:  workload issuer/subject hợp lệ
-validFrom:  Khi triển khai release đã duyệt
-validUntil: Khi service hoặc nhiệm vụ bị retired
+condition:  valid workload issuer/subject
+validFrom:  When approved release is deployed
+validUntil: When service or mission is retired
 ```
 
-Mẫu này là **mô hình khái niệm**, không phải cú pháp API chuẩn của một cloud.
+This pattern is a **conceptual model**, not official API syntax for any specific cloud.
 
-| Service cần | Cách cấp quyền quá rộng | Hướng giảm đặc quyền |
+| Service needs to | Overly broad approach | Least-privilege approach |
 | --- | --- | --- |
-| Đọc một queue hóa đơn | Quản trị toàn bộ messaging service | Consume một queue, đúng project/tenant |
-| Ghi báo cáo vào bucket | `storage-admin` ở mọi bucket | PutObject vào prefix/kho chính xác; không delete nếu không cần |
-| Đọc một secret kết nối | Quyền đọc tất cả secrets | Read một secret ID, môi trường production |
-| Đọc dữ liệu khách hàng của tenant A | Quyền SELECT toàn DB | Chỉ schema/table/row của tenant A theo khả năng DB |
-| Triển khai một ứng dụng | Admin toàn tổ chức cloud | Deploy đúng namespace/project, không sửa IAM policy |
-| Đọc metrics | Quyền truy cập production shell | API metrics read-only với scope giới hạn |
-| Gửi email thông báo | Quyền cấu hình toàn mail domain | Chỉ API send từ sender/domain được duyệt |
+| Read an invoice queue | Administer entire messaging service | Consume one queue, exact project/tenant |
+| Write reports to a bucket | `storage-admin` across all buckets | `PutObject` on exact prefix/bucket; no delete unless needed |
+| Read a connection secret | Permission to read all secrets | Read one secret ID in production environment |
+| Read customer data for tenant A | `SELECT` across entire DB | Only tenant A schemas/tables/rows per DB capability |
+| Deploy one application | Cloud org-wide admin | Deploy to exact namespace/project; cannot edit IAM policy |
+| Read metrics | Production shell access | Read-only metrics API with restricted scope |
+| Send notification emails | Administer entire mail domain | Only send API from approved sender/domain |
 
-### Scope theo tài nguyên thật
+### Scoping to real resources
 
-Một policy cho phép `report:read` chưa đủ nếu không biết report thuộc tenant/pháp nhân nào. Khi quyền phụ thuộc resource, điểm thực thi phải lấy **resource ownership/tenant từ nguồn đáng tin phía server**, không chỉ từ query string do workload tự khai.
+A policy permitting `report:read` is insufficient if it ignores which tenant/legal entity owns the report. When permissions depend on resources, the enforcement point must fetch **resource ownership/tenant from trusted server-side sources**, never just a client-asserted query string.
 
-### Hạn và mục đích
+### Duration and purpose
 
-Một service chạy lâu dài có thể cần binding bền vững, nhưng không có nghĩa **mọi quyền nguy hiểm phải tồn tại vô hạn**. Quyền migration, data backfill hoặc deployment production nên có hạn hoặc chỉ có hiệu lực theo job/release khi khả năng nền tảng cho phép.
+A long-running service may need durable bindings, yet that does not mean **every dangerous permission must exist forever**. Migration, data backfill, or production deployment rights should carry expirations or be active only per job/release when supported by the platform.
 
-## 7. RBAC, ABAC và PBAC khi cấp quyền cho service
+## 7. RBAC, ABAC, and PBAC when assigning permissions to services
 
-**RBAC (Role-Based Access Control)** gom permission thành vai trò; **ABAC (Attribute-Based Access Control)** giới hạn theo thuộc tính của principal, resource và môi trường; **PBAC (Policy-Based Access Control)** tổ chức và đánh giá những quy tắc đó thành quyết định authorization có thể thực thi.
+**RBAC (Role-Based Access Control)** groups permissions into roles; **ABAC (Attribute-Based Access Control)** constrains access by principal, resource, and environment attributes; **PBAC (Policy-Based Access Control)** organizes and evaluates those rules into enforceable authorization decisions.
 
 ```mermaid
 flowchart LR
@@ -166,117 +166,117 @@ flowchart LR
     OBS --> IGA
 ```
 
-Ví dụ role `INVOICE_EVENT_CONSUMER` có `queue:read` và `queue:ack`. ABAC có thể yêu cầu `environment=production`, `tenant=VN`, đối tượng queue thuộc Billing và credential đến từ trust issuer đã duyệt.
+For example, the role `INVOICE_EVENT_CONSUMER` holds `queue:read` and `queue:ack`. ABAC can require `environment=production`, `tenant=VN`, the queue belonging to Billing, and credentials from an approved trust issuer.
 
-**Role binding và policy có thể nằm cùng hệ thống**, nhưng không thể chỉ ghi một file YAML “cho phép” rồi tin quyền được áp. Phải biết **PDP/PEP hoặc engine của target thực sự dùng rule nào**, default behavior ra sao và resource scope được kiểm tra ở đâu.
+**Role bindings and policies may live in the same system**, yet simply committing a YAML file saying "allow" does not guarantee enforcement. You must know **which rules the target's PDP/PEP or engine actually evaluates**, its default behavior, and where resource scope is checked.
 
-### Quan hệ deny, allow và kế thừa
+### Interaction of deny, allow, and inheritance
 
-Nền tảng có thể hỗ trợ **explicit deny**, permissions boundaries, inherited role hoặc resource policy. Quyền hiệu lực **không luôn là phép hợp đơn giản**. Khi review, phải đọc semantics thực của provider và kiểm tra vai trò kế thừa, direct grant, group membership cùng điều kiện phủ định.
+Platforms may support **explicit deny**, permissions boundaries, inherited roles, or resource policies. Effective access **is not always a simple union**. During reviews, read the provider's actual semantics and check inherited roles, direct grants, group memberships, and negative conditions.
 
-## 8. Thiết kế role catalog dành cho workload
+## 8. Designing a role catalog for workloads
 
-Một **role catalog** cho service nên được người sở hữu ứng dụng hoặc tài nguyên phê duyệt, không được tự tạo bằng cách sao chép role của môi trường production sang mọi service.
+A **role catalog** for services should be approved by application or resource owners, never constructed by cloning production admin roles onto every service.
 
-| Trường role | Mục đích |
+| Role field | Purpose |
 | --- | --- |
-| `roleId` / `version` | Khóa và version ổn định |
-| `businessPurpose` | Tác vụ nào đòi role |
-| `ownerId` | Ai kiểm soát role definition |
-| `permissions` | Action thực tế, không chỉ role display name |
+| `roleId` / `version` | Stable key and version |
+| `businessPurpose` | Which task requires the role |
+| `ownerId` | Who controls the role definition |
+| `permissions` | Actual actions, not just role display name |
 | `eligibleServiceTypes` | API, batch, CI/CD, system connector… |
 | `resourceScopes` | Project, tenant, namespace, prefix, schema |
-| `environmentRestrictions` | Dev/staging/prod và đường triển khai hợp lệ |
-| `trustRequirements` | Issuer/subject/audience, mTLS hoặc credential |
-| `riskTier` / `sodConstraints` | Mức rủi ro và xung đột |
-| `maxGrantDuration` | Giới hạn khi có quyền tạm |
-| `targetMappings` | Cloud role, Kubernetes Role, DB grants, SaaS scopes |
+| `environmentRestrictions` | Dev/staging/prod and valid deployment paths |
+| `trustRequirements` | Issuer/subject/audience, mTLS, or credential |
+| `riskTier` / `sodConstraints` | Risk level and conflicts |
+| `maxGrantDuration` | Limit when temporary access applies |
+| `targetMappings` | Cloud roles, Kubernetes Roles, DB grants, SaaS scopes |
 | `lifecycleStatus` | Draft/Active/Deprecated/Retired |
 
-### Tránh hai sai lầm thiết kế
+### Avoiding two design pitfalls
 
-**Role explosion:** tạo hàng nghìn role không phân biệt được nhiệm vụ, khiến reviewer chỉ duyệt theo tên. Có thể dùng role nghiệp vụ nhỏ kết hợp resource scope/ABAC thay vì mọi tổ hợp sinh ra một role mới, **nếu platform hỗ trợ**.
+**Role explosion:** creating thousands of indistinguishable roles so reviewers blindly approve by name. Use small business roles paired with resource scopes/ABAC instead of spawning a new role for every combination, **when supported by the platform**.
 
-**Role quá rộng:** gom `read-secret`, `delete-data` và `grant-admin` vào một role `SERVICE_OPERATOR` cho tiện. Nên tách role theo ranh giới trách nhiệm và quyền nguy hiểm, tránh cấp qua wildcard rộng.
+**Overly broad roles:** bundling `read-secret`, `delete-data`, and `grant-admin` into one `SERVICE_OPERATOR` role for convenience. Split roles along responsibility boundaries and dangerous capabilities, avoiding broad wildcards.
 
-## 9. Yêu cầu gán quyền: ai đề nghị, ai phê duyệt?
+## 9. Permission assignment requests: who requests, who approves?
 
-**Yêu cầu cấp quyền cho service** cần có người chịu trách nhiệm rõ ràng và những mục dữ liệu đủ để phân tích rủi ro. Không coi một pull request được merge là phê duyệt an ninh mặc định nếu quy trình không có kiểm soát tương ứng.
+**A service permission request** needs clear accountability and enough data for risk analysis. Never treat a merged pull request as default security approval unless the workflow enforces corresponding controls.
 
-Một yêu cầu tốt có thể gồm:
+A solid request includes:
 
-- `requestId`, `serviceId`, principal kỹ thuật, environment, tenant và target system.
-- Permission/role cụ thể, resource IDs, scope và thời hạn.
-- Mục đích nghiệp vụ, lý do không dùng role yếu hơn, ticket/change/release.
-- Service owner, application/data owner, người chịu trách nhiệm chi phí nếu liên quan.
-- Rủi ro dữ liệu/production, đường lan đặc quyền và SoD.
-- Loại credential dự kiến và trust policy nếu federation.
-- Điều kiện step-up/JIT với thao tác nhạy cảm, nếu nền tảng hỗ trợ.
-- Kế hoạch thu hồi khi job kết thúc/retire và phương pháp readback.
-- Policy/role catalog version, actor tạo request và chuỗi phê duyệt.
+- `requestId`, `serviceId`, technical principal, environment, tenant, and target system.
+- Specific permissions/roles, resource IDs, scope, and duration.
+- Business purpose, rationale for why weaker roles do not suffice, and ticket/change/release ref.
+- Service owner, application/data owner, and cost owner if relevant.
+- Data/production risk, privilege escalation paths, and SoD checks.
+- Intended credential type and trust policy if federated.
+- Step-up/JIT conditions for sensitive operations, if supported by the platform.
+- Revocation plan upon job termination/retirement and readback method.
+- Policy/role catalog version, requesting actor, and approval chain.
 
-### Phân quyền các bên
+### Separation of stakeholder authorities
 
-| Bên | Điều cần xác nhận |
+| Stakeholder | What they must confirm |
 | --- | --- |
-| **Service owner** | Workload còn hoạt động và thực sự cần chức năng |
-| **Application owner** | Tác vụ, API và cấu hình ứng dụng phù hợp |
-| **Data/resource owner** | Phạm vi dữ liệu, tenant, nhãn bảo mật phù hợp |
-| **Platform/IAM owner** | Permission, trust, giới hạn role, cách provision/revoke |
-| **Security/SoD authority** | Xung đột, đặc quyền cao, ngoại lệ hoặc rủi ro |
-| **Approver độc lập** | Với quyền nhạy cảm, tránh requester tự cấp admin |
-| **Connector operator** | Thực thi đúng target; không quyết định thay business owner |
+| **Service owner** | Workload is active and genuinely requires the capability |
+| **Application owner** | Task, API, and application configuration are appropriate |
+| **Data/resource owner** | Data scope, tenant, and security labels are appropriate |
+| **Platform/IAM owner** | Permissions, trust, role limits, provisioning/revocation mechanics |
+| **Security/SoD authority** | Conflicts, elevated privileges, exceptions, or risks |
+| **Independent approver** | For sensitive rights, prevents requester self-granting admin |
+| **Connector operator** | Executes accurately on target; does not decide on behalf of business owner |
 
-**Một kỹ sư có quyền sửa pipeline không nhất thiết có quyền tự duyệt cấp `cloud-admin` cho chính pipeline đó.** Nếu hệ thống hỗ trợ policy-as-code, cần review độc lập đối với phần mở rộng quyền nguy hiểm.
+**An engineer authorized to edit pipelines is not necessarily authorized to self-approve `cloud-admin` for that same pipeline.** Where systems support policy-as-code, require independent review for dangerous permission expansions.
 
-## 10. Segregation of Duties (SoD) và rủi ro tự nâng quyền
+## 10. Segregation of Duties (SoD) and self-escalation risks
 
-**SoD** áp dụng cả với service. Dù workload không có ý định như con người, một identity có thể được cấu hình để **tự cấp thêm quyền hoặc vô hiệu kiểm soát**, tạo hậu quả lớn khi code hoặc credential bị chiếm.
+**SoD** applies to services as well. Even though a workload lacks human intent, an identity can be configured to **grant itself extra privileges or disable controls**, causing severe impact if its code or credentials are compromised.
 
-| Quyền A | Quyền B | Xung đột tiềm ẩn |
+| Permission A | Permission B | Potential conflict |
 | --- | --- | --- |
-| Sửa chính sách IAM | Tự assume/gán role admin | Tự nâng đặc quyền |
-| Triển khai code vào production | Tự duyệt pipeline/release | Bỏ qua kiểm soát thay đổi |
-| Ghi dữ liệu thanh toán | Sửa audit log của giao dịch | Khó phát hiện thay đổi trái phép |
-| Đọc secrets mọi service | Thực thi code tùy ý ở nhiều workload | Dễ lan lateral movement |
-| Tạo service principal | Gán cho principal quyền rộng | Tạo danh tính “ẩn” có đặc quyền |
-| Thay trust policy | Tạo token theo issuer do mình kiểm soát | Giả mạo đường federation |
-| Xóa backup | Xóa audit và cảnh báo | Phá khả năng phục hồi/điều tra |
+| Edit IAM policies | Self-assume/assign admin role | Self-privilege escalation |
+| Deploy code to production | Self-approve pipeline/release | Bypasses change control |
+| Write payment records | Modify transaction audit logs | Hides unauthorized changes |
+| Read all service secrets | Execute arbitrary code across workloads | Easy lateral movement |
+| Create service principals | Assign broad permissions to principals | Creates privileged "shadow" identities |
+| Alter trust policies | Mint tokens from self-controlled issuer | Spoofs federation path |
+| Delete backups | Delete audit logs and alerts | Destroys recovery/forensics |
 
-**SoD không chỉ kiểm tra tên role.** Cần xét quyền có hiệu lực và **chuỗi chuyển quyền**: một service có quyền sửa CI config dẫn đến việc chạy deployment bằng principal mạnh hơn; dù role ban đầu không ghi `admin`, blast radius vẫn lớn.
+**SoD is not checked by role names alone.** Evaluate effective permissions and **privilege chains**: a service allowed to edit CI configs can end up running deployments under a stronger principal; even if the initial role isn't named `admin`, the blast radius is large.
 
-### Quyền impersonation và pass-role
+### Impersonation and pass-role permissions
 
-Những quyền cho phép workload **đóng vai principal khác, ký token thay identity, gán role cho job hoặc chuyển credential** phải được phân loại là quyền có thể gây **privilege escalation**. Kiểm tra đồng thời **ai được impersonate**, **principal đích có permission gì**, **ràng buộc resource/condition** và **ai có thể điều khiển mã được chạy**.
+Permissions letting a workload **act as another principal, sign tokens on an identity's behalf, assign roles to jobs, or pass credentials** must be classified as potential **privilege escalation** rights. Inspect **who can be impersonated**, **what permissions the target principal holds**, **resource/condition bounds**, and **who controls the executed code**.
 
-## 11. Chọn phương thức xác thực máy–máy trước khi cấp quyền
+## 11. Selecting M2M authentication before assigning permissions
 
-Cấp quyền và xác thực là hai trục độc lập, nhưng phải thiết kế cùng nhau. **Một role tối thiểu vẫn không an toàn nếu credential đại diện cho role bị phát tán quá rộng**.
+Authorization and authentication are two independent axes, yet must be designed together. **Even a minimal role is unsafe if the credential representing that role is scattered too broadly**.
 
-| Phương thức | Khi phù hợp | Rủi ro/kiểm soát |
+| Method | When suitable | Risks/controls |
 | --- | --- | --- |
-| **Managed identity** | Workload chạy trên nền tảng có identity tích hợp | Ràng buộc workload vào resource/environment; tránh share principal |
-| **Workload identity federation** | CI/CD, Kubernetes hoặc workload từ một trust domain sang cloud khác | Kiểm issuer, audience, subject và trust policy cụ thể |
-| **mTLS với certificate** | Service-to-service qua mesh/API hỗ trợ | Danh tính cert, rotation, revocation, trust chain |
-| **OAuth 2.0 client credentials** | Service gọi API qua authorization server | Client authentication, scope, audience, token TTL |
-| **Short-lived signed token** | Workload chứng minh provenance trong hệ thống hỗ trợ | Chữ ký, issuer, audience, hạn, replay protection |
-| **Client secret/API key** | Tích hợp legacy khi chưa có lựa chọn tốt hơn | Vault, hạn, rotation, giới hạn scope, audit |
-| **Static password** | Phụ thuộc sản phẩm cũ | Bảo vệ và thay thế dần nếu khả thi |
+| **Managed identity** | Workload runs on a platform with integrated identity | Bind workload to resource/environment; avoid shared principals |
+| **Workload identity federation** | CI/CD, Kubernetes, or workload crossing from one trust domain to another cloud | Check issuer, audience, subject, and specific trust policy |
+| **mTLS with certificates** | Service-to-service over supporting meshes/APIs | Certificate identity, rotation, revocation, trust chain |
+| **OAuth 2.0 client credentials** | Service calls APIs via an authorization server | Client authentication, scope, audience, token TTL |
+| **Short-lived signed token** | Workload proves provenance within supporting systems | Signature, issuer, audience, expiry, replay protection |
+| **Client secret/API key** | Legacy integrations lacking better alternatives | Vault, expiry, rotation, scoped permissions, auditing |
+| **Static password** | Legacy product dependency | Protect and phase out when feasible |
 
-Ưu tiên **credential không cần giữ bí mật dài hạn** khi nền tảng hỗ trợ: managed identity, federation hoặc token ngắn hạn. Tuy nhiên, **không tuyên bố federation tự an toàn** nếu trust policy cho phép mọi job trong một repo/organization assume role production.
+Prefer **credentials requiring no long-lived stored secrets** when supported by the platform: managed identities, federation, or short-lived tokens. However, **never claim federation is automatically safe** if the trust policy lets every job in a repo/org assume a production role.
 
-**SSO đăng nhập của con người** không phải mô hình bắt buộc của workload; service có thể không có browser session. **SCIM** có thể đồng bộ một số đối tượng identity, nhưng không tự thiết lập toàn bộ quyền M2M hoặc thay cơ chế token issuance.
+**Human SSO logins** are not mandatory for workloads; services may lack browser sessions. **SCIM** can sync certain identity objects, yet does not automatically configure all M2M permissions or replace token issuance mechanisms.
 
-## 12. OAuth 2.0 client credentials: scope và audience
+## 12. OAuth 2.0 client credentials: scope and audience
 
-Một service gọi API có thể dùng **OAuth 2.0 Client Credentials Grant** theo thiết kế authorization server. Client xác thực với authorization server và nhận **access token** cho tài nguyên được phép. Cần phân biệt:
-- **Client credential** giúp authorization server xác thực client.
-- **Scope** là yêu cầu/phạm vi quyền theo contract của server, không tự là bằng chứng được mọi API chấp nhận.
-- **Access token** được resource server kiểm tra và chỉ sử dụng cho audience/resource được chỉ định.
-- **API authorization** phải kiểm action/resource/tenant thực tế, không chỉ thấy một scope chung.
-- **OIDC ID token** phục vụ xác thực danh tính cho client theo giao thức phù hợp, **không được dùng thay access token tùy ý**.
+A service calling an API can use the **OAuth 2.0 Client Credentials Grant** as designed by the authorization server. The client authenticates with the authorization server and receives an **access token** for authorized resources. Distinguish:
+- **Client credential** lets the authorization server authenticate the client.
+- **Scope** is a requested/granted capability contract per the server, not automatic proof accepted by every API.
+- **Access token** is validated by the resource server and used only for the designated audience/resource.
+- **API authorization** must verify the actual action/resource/tenant, not just check for a generic scope string.
+- **OIDC ID token** conveys identity authentication to the client under the appropriate protocol and **must never be substituted arbitrarily for an access token**.
 
-Ví dụ HTTP **minh họa**, credential đều là placeholder:
+**Illustrative** HTTP example with placeholder credentials:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -286,19 +286,19 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=invoice.events.read
 ```
 
-Trong cấu hình thực tế, client còn phải **xác thực theo phương thức authorization server cho phép** (ví dụ private_key_jwt, mTLS hoặc client secret được bảo vệ). Request trên **không phải yêu cầu token chạy được hoàn chỉnh**; nó chỉ minh họa grant type và scope. Không hardcode client secret vào ví dụ, source control hoặc logs.
+In a real configuration, the client must also **authenticate using a method allowed by the authorization server** (e.g., `private_key_jwt`, mTLS, or a protected client secret). The request above **is not a complete runnable token request**; it merely illustrates grant type and scope. Never hardcode client secrets into examples, source control, or logs.
 
-Một resource server khi nhận access token cần xác minh theo dạng token và hợp đồng: **issuer, audience, thời hạn, chữ ký nếu token là JWT, scope/role cần thiết, client/principal identity và chính sách tài nguyên**. Với opaque token có thể cần introspection hoặc cơ chế xác minh do authorization server quy định.
+When a resource server receives an access token, it must validate according to token format and contract: **issuer, audience, lifetime, signature if JWT, required scopes/roles, client/principal identity, and resource policies**. Opaque tokens may require introspection or another validation method specified by the authorization server.
 
-### “Có scope” chưa chắc “có quyền tài nguyên”
+### "Having scope" does not guarantee "resource permission"
 
-Token chứa `invoice.events.read` vẫn không nên được phép đọc queue của tenant khác nếu quyền phụ thuộc tenant. PEP/API phải kiểm tra **resource ownership, tenant, environment và policy hiện hành**, thay vì coi scope là giấy phép toàn hệ thống.
+A token containing `invoice.events.read` must still be denied from reading another tenant's queue when access depends on tenant. The PEP/API must verify **resource ownership, tenant, environment, and current policy**, rather than treating scope as a system-wide pass.
 
-## 13. Workload identity federation: hai bước trust và authorization
+## 13. Workload identity federation: two steps of trust and authorization
 
-**Federation** cho phép một workload từ hệ thống nguồn trình bằng chứng danh tính được hệ thống đích chấp nhận để nhận credential/token phù hợp, thường giảm nhu cầu dùng key tĩnh.
+**Federation** lets a workload from a source system present identity evidence accepted by a target system to obtain an appropriate credential/token, often reducing static key usage.
 
-Một mô hình điển hình:
+A typical model:
 
 ```mermaid
 sequenceDiagram
@@ -308,54 +308,54 @@ sequenceDiagram
     participant T as Cloud STS / Federation
     participant A as Cloud API / PEP
     participant R as Target resource
-    W->>S: Nhận workload token theo job identity
-    S-->>W: Token có issuer, subject, audience, expiry
-    W->>T: Đề nghị exchange/assume scoped principal
-    T->>T: Xác minh issuer/audience/subject + trust policy
-    T-->>W: Short-lived cloud credential theo role binding
-    W->>A: Gọi action trên resource
-    A->>A: Authorization theo effective IAM/policy
-    alt Permit đúng scope
-        A->>R: Thực hiện thao tác
+    W->>S: Obtain workload token per job identity
+    S-->>W: Token with issuer, subject, audience, expiry
+    W->>T: Request exchange/assume scoped principal
+    T->>T: Verify issuer/audience/subject + trust policy
+    T-->>W: Short-lived cloud credential per role binding
+    W->>A: Call action on resource
+    A->>A: Authorization per effective IAM/policy
+    alt Permit matching scope
+        A->>R: Execute operation
     else Deny
-        A-->>W: Từ chối
+        A-->>W: Deny
     end
 ```
 
-**Trust policy** trả lời: workload nguồn **nào được phép nhận/assume principal đích**? **Permission policy** trả lời: principal đích **được làm gì**? Hai lớp đều phải đủ hẹp.
+**Trust policy** answers: **which source workloads are allowed to assume the target principal**? **Permission policy** answers: **what can the target principal do**? Both layers must be narrow enough.
 
-Ví dụ một trust policy cho pipeline production nên ràng buộc theo **issuer, audience, repository, branch/tag hoặc environment, subject và event type** tùy claim đáng tin mà issuer cung cấp. Tránh wildcard như “mọi repo/mọi branch đều được nhận role deploy production”.
+For example, a production pipeline trust policy should bind **issuer, audience, repository, branch/tag or environment, subject, and event type** depending on trusted claims supplied by the issuer. Avoid wildcards like "any repo/any branch may assume the production deploy role."
 
-### Những dữ liệu không nên tự tin
+### Data you should not trust blindly
 
-Đừng tin `branch=main` do workload tự gửi trong HTTP body. Điều kiện trust phải gắn vào **assertion có chữ ký từ issuer đáng tin** và được xác minh đúng contract. Một issuer có thể dùng cú pháp subject khác hệ thống khác; không tự sao chép một policy giữa hai vendor mà không kiểm tra semantics.
+Never trust `branch=main` sent by the workload in an HTTP body. Trust conditions must attach to **signed assertions from a trusted issuer** validated per contract. One issuer may format subjects differently from another; never copy a policy between vendors without checking semantics.
 
-## 14. Gán quyền cho service trong cloud IAM
+## 14. Assigning permissions to services in cloud IAM
 
-Các nền tảng cloud thường có principal, role, resource policy và điều kiện cấp quyền khác nhau. Tư duy chung:
+Cloud platforms vary in principals, roles, resource policies, and authorization conditions. General mindset:
 
-1. Xác định **workload identity thực tế** chạy trong môi trường nào.
-2. Chọn **resource/project/subscription/account** mà quyền được áp.
-3. Xác định **hành động tối thiểu** trên từng resource.
-4. Kiểm tra **role có quyền leo thang** hoặc phụ thuộc vào trust policy khác không.
-5. Thiết lập binding theo chính sách, qua IaC/API được duyệt.
-6. Test **Permit đúng scope** và **Deny ngoài scope**.
-7. Đọc lại role/policy/permission ở đích; ghi change và owner.
-8. Rà soát định kỳ và khi có sự kiện lifecycle.
+1. Identify which environment the **actual workload identity** runs in.
+2. Select the **resource/project/subscription/account** where permissions apply.
+3. Define **minimum actions** per resource.
+4. Check whether the **role allows escalation** or depends on another trust policy.
+5. Create bindings per policy via approved IaC/APIs.
+6. Test **Permit within scope** and **Deny outside scope**.
+7. Read back roles/policies/permissions at the target; log the change and owner.
+8. Review periodically and upon lifecycle events.
 
-### Scope theo môi trường
+### Scoping by environment
 
-Một pipeline dev có thể cần quyền deploy tới namespace dev, nhưng **không nên được thừa kế quyền production** do dùng cùng cloud principal. Cần tách ID, trust conditions và resource scope cho dev/staging/prod, hạn chế wildcard tenant hoặc subscription.
+A dev pipeline may need deploy access to a dev namespace, yet **must not inherit production permissions** by sharing a cloud principal. Separate IDs, trust conditions, and resource scopes for dev/staging/prod, avoiding tenant or subscription wildcards.
 
-### Resource policy và principal policy
+### Resource policies vs. principal policies
 
-Quyền có thể phát sinh ở **policy gắn principal** hoặc **policy gắn resource**. Một service đã bị gỡ role trực tiếp vẫn có thể được cấp quyền qua **resource share, group membership hoặc policy khác**. Reconciliation phải kiểm tra tất cả đường cấp được target hỗ trợ.
+Permissions can arise from **principal-attached policies** or **resource-attached policies**. A service stripped of its direct role may still retain access via **resource shares, group memberships, or other policies**. Reconciliation must inspect every permission path supported by the target.
 
-## 15. Gán quyền cho Kubernetes ServiceAccount: ví dụ có thể thực hành
+## 15. Assigning permissions to a Kubernetes ServiceAccount: practical example
 
-Trong Kubernetes, **ServiceAccount** là identity dành cho các process trong Pod. **Kubernetes RBAC** có các đối tượng Role/ClusterRole và RoleBinding/ClusterRoleBinding để phân quyền thao tác lên Kubernetes API.
+In Kubernetes, a **ServiceAccount** is an identity for processes in a Pod. **Kubernetes RBAC** provides `Role`/`ClusterRole` and `RoleBinding`/`ClusterRoleBinding` objects to authorize operations against the Kubernetes API.
 
-Ví dụ workload `invoice-sync` trong namespace `billing` **chỉ đọc ConfigMap** trong namespace đó. Cấu hình sau **minh họa cho Kubernetes RBAC**:
+Suppose the `invoice-sync` workload in the `billing` namespace **only reads ConfigMaps** in that namespace. The configuration below **illustrates Kubernetes RBAC**:
 
 ```yaml
 apiVersion: v1
@@ -389,47 +389,47 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Lưu ý:
-- **Role** ở namespace `billing` không tự cấp quyền cho namespace khác; ClusterRoleBinding có phạm vi khác và phải được review riêng.
-- `get/list` là **quyền đọc Kubernetes ConfigMap**, không phải quyền đọc queue hay bucket của cloud.
-- Khi cần dùng ServiceAccount trong Pod, workload phải tham chiếu đúng account; không dựa vào `default` account vì dễ tích lũy quyền khó kiểm soát.
-- Chỉ mount ServiceAccount token khi workload cần gọi API; đánh giá `automountServiceAccountToken` và token projected/short-lived theo khả năng phiên bản, nền tảng.
-- Kubernetes ServiceAccount dùng để gọi Kubernetes API **khác** với cloud principal dùng để truy cập storage. Cầu nối workload identity/federation cần trust và role binding riêng.
+Notes:
+- A **Role** in the `billing` namespace does not grant permissions in other namespaces; `ClusterRoleBinding` has broader scope and must be reviewed separately.
+- `get/list` here are **permissions to read Kubernetes ConfigMaps**, not cloud queues or buckets.
+- When using a `ServiceAccount` in a Pod, reference the exact account; avoid relying on the `default` account, which easily accumulates uncontrolled permissions.
+- Mount `ServiceAccount` tokens only when the workload needs to call the API; evaluate `automountServiceAccountToken` and projected/short-lived tokens based on platform version and capabilities.
+- A Kubernetes `ServiceAccount` for calling the Kubernetes API **differs** from a cloud principal used to access storage. Bridging via workload identity/federation requires separate trust and role bindings.
 
-**Không cho `ClusterRoleBinding` admin trên toàn cluster** chỉ để một Pod đọc ConfigMap. Ví dụ cũng không cấp quyền xem `secrets`; đó là tài nguyên nhạy cảm cần phê duyệt riêng.
+**Never grant a cluster-wide admin `ClusterRoleBinding`** just so a Pod can read a `ConfigMap`. The example also omits access to `secrets`; secrets are sensitive resources requiring separate approval.
 
-## 16. Gán quyền cho database, queue và object storage
+## 16. Assigning permissions for databases, queues, and object storage
 
-Một service thường cần nhiều target với mô hình authorization khác nhau. **Không gộp tất cả thành một credential có quyền quản trị**, vì một lỗ hổng tại API có thể dẫn tới mất dữ liệu hoặc thay hạ tầng.
+A single service often accesses multiple targets with differing authorization models. **Never merge everything into one administrative credential**, because a single API vulnerability could lead to data loss or infrastructure tampering.
 
-| Tài nguyên | Permission thích hợp | Kiểm tra thêm |
+| Resource | Suitable permissions | Additional checks |
 | --- | --- | --- |
-| Database | `SELECT` trên view/schema, `INSERT` vào bảng được phép | Row-level security, tenant isolation, tránh DDL/admin |
-| Message queue | Consume/ack trên queue cụ thể | Không publish/delete queue nếu không cần |
-| Object storage | Read/put một bucket/prefix | Không list toàn bộ hoặc delete không cần |
-| Secrets manager | Read đúng secret ID | Có thể secret chứa credential mạnh hơn; rotation |
-| KMS/encryption service | Decrypt/encrypt theo key/condition | Ngăn decrypt dữ liệu ngoài scope |
-| Metrics/logging | Publish metrics hoặc read logs được phép | Log có thể chứa PII/secret |
-| CI/CD artifacts | Read package/attestation đã duyệt | Ngăn ghi artifact/signature giả |
-| HTTP API | Scope endpoint/action/tenant | Token audience, PEP object-level authorization |
+| Database | `SELECT` on views/schemas, `INSERT` into allowed tables | Row-level security, tenant isolation, avoid DDL/admin |
+| Message queue | Consume/ack on specific queue | Disallow publish/delete queue if unnecessary |
+| Object storage | Read/put on one bucket/prefix | Avoid full list or unnecessary delete |
+| Secrets manager | Read exact secret ID | Secrets may hold stronger credentials; rotation |
+| KMS/encryption service | Decrypt/encrypt per key/condition | Block decrypting out-of-scope data |
+| Metrics/logging | Publish metrics or read approved logs | Logs may contain PII/secrets |
+| CI/CD artifacts | Read approved packages/attestations | Block writing forged artifacts/signatures |
+| HTTP API | Endpoint/action/tenant scope | Token audience, PEP object-level authorization |
 
-### Database: quyền SQL không phải toàn bộ kiểm soát
+### Database: SQL grants are not the entire control
 
-Một DB role chỉ có `SELECT` vẫn có thể đọc **mọi dòng chứa dữ liệu nhạy cảm** nếu không có giới hạn schema/table/row. Với multi-tenant database, cần **tenant isolation do server/DB thực thi**, không dựa vào `WHERE tenant_id = ?` do client tự chọn mà không ràng buộc với principal đáng tin.
+A DB role with only `SELECT` can still read **every row containing sensitive data** without schema/table/row restrictions. For multi-tenant databases, enforce **server/DB-level tenant isolation**, rather than trusting `WHERE tenant_id = ?` supplied by the client without binding to a trusted principal.
 
-### Queue: phân tách producer và consumer
+### Queue: separate producers and consumers
 
-Một service nhận sự kiện hóa đơn có thể chỉ cần consume; service phát sự kiện chỉ cần publish. Nếu cả hai có quyền tạo/xóa queue hoặc chỉnh ACL, blast radius tăng mạnh. Kiểm tra cả **dead-letter queue, retry topic và admin API**, không chỉ queue chính.
+A service receiving invoice events may only need consume rights; an emitting service only needs publish rights. If both hold permission to create/delete queues or edit ACLs, blast radius grows sharply. Check **dead-letter queues, retry topics, and admin APIs** too, not just the primary queue.
 
-### Object storage: phân biệt read, write, list và delete
+### Object storage: distinguish read, write, list, and delete
 
-Quyền `object:write` có thể không cần `object:list` hay `object:delete`. Prefix hoặc resource path phải được target IAM thực thi, đặc biệt khi nhiều tenant dùng chung bucket.
+`object:write` may not require `object:list` or `object:delete`. Prefix or resource path restrictions must be enforced by the target IAM, especially when multiple tenants share a bucket.
 
-## 17. Multi-tenant, môi trường và phân loại dữ liệu
+## 17. Multi-tenancy, environments, and data classification
 
-**Tenant isolation** là ranh giới quan trọng khi một service xử lý dữ liệu nhiều khách hàng. Một role cho phép `document:read` chưa xác nhận service được đọc tất cả documents.
+**Tenant isolation** is a vital boundary when a service handles multi-customer data. A role granting `document:read` does not mean the service may read every document.
 
-Ví dụ:
+Example:
 
 ```text
 serviceId: svc-report-generator
@@ -440,36 +440,36 @@ dataScope: legalEntity=VN
 deniedActions: user:grant-admin, report:delete
 ```
 
-Các trường là mô tả **khái niệm**; triển khai thực phải kiểm tra target hỗ trợ deny, tenant condition và resource metadata ra sao.
+These fields are a **conceptual description**; actual implementations must verify how targets support explicit deny, tenant conditions, and resource metadata.
 
-### Các nguồn thuộc tính cần đáng tin
+### Trusted sources for attributes
 
-- Tenant/resource ownership lấy từ **resource server hoặc data catalog**.
-- Workload environment lấy từ **runtime/platform identity**.
-- Service lifecycle/owner lấy từ **service registry**.
-- Role assignments lấy từ **IAM/IGA/target inventory**.
-- Client scope/audience lấy từ **token được xác minh**, không lấy từ header không đáng tin.
+- Tenant/resource ownership fetched from the **resource server or data catalog**.
+- Workload environment fetched from **runtime/platform identity**.
+- Service lifecycle/owner fetched from the **service registry**.
+- Role assignments fetched from **IAM/IGA/target inventory**.
+- Client scope/audience fetched from **verified tokens**, never untrusted headers.
 
-Một yêu cầu API có body `{"tenantId":"tenant-vn"}` không thể tự chứng minh rằng service có quyền tenant VN. **PEP** phải dùng identity và resource metadata đáng tin để đánh giá.
+An API request with body `{"tenantId":"tenant-vn"}` cannot self-prove the service holds tenant VN rights. The **PEP** must evaluate trusted identity and resource metadata.
 
-## 18. Cấp quyền qua IaC/GitOps và policy-as-code
+## 18. Provisioning permissions via IaC/GitOps and policy-as-code
 
-Với workload, **Infrastructure as Code (IaC)** hoặc **GitOps** giúp version hóa role bindings và hạn chế thao tác tay khó audit. Tuy nhiên, một commit vào repository **không tự đủ** để coi permission đã được phê duyệt hoặc thực thi.
+For workloads, **Infrastructure as Code (IaC)** or **GitOps** versions role bindings and curbs hard-to-audit manual changes. However, a commit to a repository **is not sufficient by itself** to consider a permission approved or enforced.
 
-Quy trình tốt:
+Sound workflow:
 
-1. Service owner mô tả thay đổi action/resource/scope và lý do.
-2. Pipeline kiểm tra cú pháp, policy lints, wildcard, quyền nâng quyền và SoD.
-3. Owner tài nguyên/Security review phần nhạy cảm theo policy.
-4. Apply qua identity triển khai có quyền tối thiểu, không dùng `global-admin` thường trực.
-5. Lưu commit/review/approval/change ID và policy version.
-6. Đọc lại quyền ở target, không suy từ `terraform plan` hay `kubectl apply` thành công là đủ.
-7. Cảnh báo **drift** nếu ai đó cấp direct grant thủ công ngoài IaC.
-8. Khi service ngừng, tạo **revoke/deprovision plan** an toàn, xác minh dependency và đóng ownership.
+1. Service owner describes the action/resource/scope change and justification.
+2. Pipeline checks syntax, policy lints, wildcards, escalation rights, and SoD.
+3. Resource owner/Security reviews sensitive changes per policy.
+4. Apply using a least-privilege deployment identity, never a standing `global-admin`.
+5. Store commit/review/approval/change ID and policy version.
+6. Read back permissions at the target; do not treat `terraform plan` or `kubectl apply` success alone as sufficient.
+7. Alert on **drift** if someone grants manual direct access outside IaC.
+8. When the service stops, produce a safe **revoke/deprovision plan**, verify dependencies, and close ownership.
 
-**Cấu hình Git “mong muốn” có thể khác quyền đang có** do manual changes, API lỗi hoặc eventual consistency. Phải có observed state và reconciliation.
+**"Desired" Git configuration can diverge from actual permissions** due to manual changes, failed APIs, or eventual consistency. Observed state and reconciliation are essential.
 
-### Ví dụ manifest quyền khái niệm
+### Illustrative conceptual permission manifest
 
 ```yaml
 serviceId: svc-invoice-sync
@@ -492,16 +492,16 @@ review:
   reviewPolicyRef: workload-entitlement-v4
 ```
 
-Đây **không phải cú pháp chính thức của một nhà cung cấp**, mà là **dạng dữ liệu đề xuất**. Trường `duration: service-lifecycle` chỉ có ý nghĩa nếu provisioning orchestrator biết xử lý service retirement và auto-revoke tương ứng.
+This is **not official syntax for any vendor**, rather a **proposed data model**. A field like `duration: service-lifecycle` is meaningful only if the provisioning orchestrator handles service retirement and triggers auto-revocation accordingly.
 
-## 19. Provisioning quyền: desired state và observed state
+## 19. Provisioning permissions: desired state vs. observed state
 
-Sau approval, hệ thống phải **tạo hoặc cập nhật role bindings tại đích**. Điều quan trọng là phân biệt:
+After approval, the system must **create or update role bindings at the target**. It is critical to distinguish:
 
-- **Desired entitlement:** quyền service **nên có** theo policy hiện hành.
-- **Declared configuration:** quyền đã được khai báo/submit qua IaC, IAM API hoặc ticket.
-- **Observed assignment:** role/binding đã tồn tại tại target.
-- **Effective access:** service có thực sự thực hiện được action/resource đó không, sau khi tính deny/conditions/tokens.
+- **Desired entitlement:** permissions the service **should have** under current policy.
+- **Declared configuration:** permissions declared/submitted via IaC, IAM API, or ticket.
+- **Observed assignment:** roles/bindings existing at the target.
+- **Effective access:** whether the service can actually perform that action/resource, factoring in denies, conditions, and tokens.
 
 ```mermaid
 flowchart TD
@@ -518,37 +518,37 @@ flowchart TD
     K --> C
 ```
 
-### Không chỉ xem response code
+### Look beyond HTTP status codes
 
-Một cloud API trả success có thể chỉ xác nhận **binding được ghi**, trong khi quyền chỉ cập nhật sau khi cache/replication hoàn tất. Nếu có quyền được cấp qua đường khác, kết quả effective còn thay đổi. Cần xác định **điểm quan sát có thẩm quyền và SLA nhất quán**.
+A cloud API returning success may only confirm **the binding was written**, while permissions update only after cache/replication finishes. If permissions are also granted via another path, effective results shift further. Identify **authoritative observation points and consistency SLAs**.
 
-### Không tạo role khi ID correlation còn mơ hồ
+### Do not create roles when ID correlation is ambiguous
 
-Nếu target có hai principal cùng display name, không chọn bản ghi đầu tiên. Cần xác minh provider principal ID, tenant, issuer và service binding trước khi grant hoặc revoke để tránh cấp nhầm.
+If a target has two principals sharing a display name, never pick the first record. Verify provider principal ID, tenant, issuer, and service binding before granting or revoking to prevent misassignment.
 
-## 20. Thời gian cấp quyền: quyền thường trực, tạm thời và JIT
+## 20. Permission duration: standing, time-bound, and JIT
 
-**Service chạy lâu dài** có thể cần quyền ổn định cho vòng đời nhiệm vụ; nhưng **job nhạy cảm** như migration, backfill hoặc deploy production chỉ cần một cửa sổ ngắn.
+**Long-running services** may need stable permissions for their mission lifecycle; however, **sensitive jobs** like migrations, backfills, or production deployments only need brief windows.
 
-| Cách cấp | Khi thích hợp | Rủi ro cần xử lý |
+| Grant model | When appropriate | Risks to manage |
 | --- | --- | --- |
-| **Long-lived binding** | Service nền vận hành thường xuyên | Review, owner, version, revoke khi đổi mục đích |
-| **Time-bound assignment** | Batch job hoặc dự án có hạn | Auto-expiry và đối soát sau expiry |
-| **JIT role activation** | Deployment hoặc thao tác sản xuất nhạy cảm | Approval/activation, audit, session/token còn tồn dư |
-| **Short-lived federated credentials** | CI/CD, container từ trusted issuer | Trust policy hẹp, audience, token TTL |
-| **Ephemeral service principal** | Job ngắn hạn được quản trị hoàn toàn | Cleanup, correlation và tránh tạo mồ côi |
+| **Long-lived binding** | Continuously running background services | Reviews, owner, versioning, revoke on mission change |
+| **Time-bound assignment** | Batch jobs or fixed-term projects | Auto-expiry and post-expiry reconciliation |
+| **JIT role activation** | Production deployments or sensitive operations | Approval/activation, audit, residual sessions/tokens |
+| **Short-lived federated credentials** | CI/CD, containers from trusted issuers | Narrow trust policy, audience, token TTL |
+| **Ephemeral service principal** | Fully governed short-lived jobs | Cleanup, correlation, preventing orphans |
 
-**Thời hạn của credential khác thời hạn role.** Token có thể ngắn 10 phút nhưng nếu bất kỳ workload nào trong một repo được phép đổi lấy token mới để assume admin role, thì quyền dài hạn nằm ở **trust policy**. Ngược lại, xóa role nhưng không chặn token đã phát có thể để lại cửa sổ truy cập.
+**Credential lifetime differs from role lifetime.** A token may expire in 10 minutes, yet if any workload in a repo can keep exchanging for new tokens to assume an admin role, the long-lived permission sits in the **trust policy**. Conversely, deleting a role without blocking issued tokens leaves a residual access window.
 
-### Không áp JIT máy móc
+### Do not apply JIT mechanically
 
-Một job cần xử lý sự kiện liên tục không nên phải chờ con người phê duyệt từng request. Có thể dùng policy tự động đã duyệt, token ngắn hạn và role tối thiểu. Với thao tác bất thường/nguy hiểm, cần cơ chế phê duyệt hoặc step-up phù hợp **đầu vào machine workflow**.
+A job processing continuous events should not wait for human approval on every request. Use pre-approved automated policies, short-lived tokens, and minimal roles. For abnormal/high-risk operations, require approvals or step-up controls suited to **machine workflow inputs**.
 
-## 21. Mover của service: thay API, quyền, environment hoặc owner
+## 21. Service Mover: changing APIs, permissions, environment, or owner
 
-**Mover** đối với workload gồm thay nhiệm vụ, tách service, chuyển tenant, đổi môi trường, thay repo/issuer/namespace hoặc chuyển ownership.
+**Mover** for a workload includes changing duties, splitting services, switching tenants, changing environments, changing repos/issuers/namespaces, or transferring ownership.
 
-Ví dụ:
+Example:
 
 ```text
 Before:
@@ -563,86 +563,86 @@ After migration to managed database:
   GRANT  database:write(invoice-processed-table, tenant=VN)
 ```
 
-Một thay đổi **không chỉ là cấp quyền mới**. Hệ thống phải tính `toRevoke`, `toGrant` và `toKeep` từ approved service catalog/version; nếu bỏ bước revoke, service tích lũy quyền theo thời gian.
+A change **is not just adding new permissions**. The system must compute `toRevoke`, `toGrant`, and `toKeep` from the approved service catalog/version; skipping revocation causes privilege creep over time.
 
-### Thay đổi identity source/trust
+### Changing identity source/trust
 
-Nếu CI/CD chuyển repo hoặc OIDC issuer, cần rà soát **trust conditions**. Không giữ trust cho issuer/repo cũ “để dự phòng” vô thời hạn. Nếu cần giai đoạn chuyển tiếp, ghi scope, owner, expiry và kiểm tra cả hai đường trust không làm mở quyền bất ngờ.
+If CI/CD moves repositories or OIDC issuers, audit **trust conditions**. Never leave trust for the old issuer/repo enabled "just in case" indefinitely. If a transition window is needed, record scope, owner, and expiry, and verify neither trust path opens unexpected access.
 
-### Chuyển owner
+### Transferring owner
 
-Kỹ sư tạo service nghỉ việc hoặc chuyển bộ phận: cập nhật owner/backup owner, quyền vận hành, credential custody và reviewer assignment. **Không tự dừng service production** chỉ vì người chủ quản cũ Leaver, nhưng cũng **không để workload không owner giữ đặc quyền**.
+When the engineer who created the service resigns or changes departments: update owner/backup owner, operational permissions, credential custody, and reviewer assignments. **Do not automatically shut down a production service** solely because the former owner hit Leaver, yet **never leave an unowned workload holding privileges**.
 
-## 22. Leaver/retirement của service: thu hồi quyền và trust
+## 22. Service Leaver/retirement: revoking permissions and trust
 
-Khi service thực sự ngừng chạy, mục tiêu không chỉ là xóa một account mà là **không còn đường truy cập hợp lệ từ danh tính đó tới tài nguyên**.
+When a service genuinely stops running, the goal is not merely deleting an account, but ensuring **no valid access path remains from that identity to resources**.
 
-Quy trình nên:
+The workflow should:
 
-1. Nhận sự kiện `SERVICE_RETIRED`/workload decommission từ **service registry** có thẩm quyền.
-2. Kiểm tra phụ thuộc: job, consumers, queue, dữ liệu, owner và nghĩa vụ retention.
-3. Ngừng phát hành credential/token mới: disable principal, gỡ trust hoặc chặn activation tùy nền tảng.
-4. Gỡ role/permission bindings ở cloud, SaaS, DB, Kubernetes, APIs và các resource policy.
-5. Thu hồi/rotate secrets, certificates, keys và refresh tokens phù hợp; xử lý token đã phát theo khả năng sản phẩm.
-6. Kết thúc session/JIT activation hoặc giảm TTL đối với những quyền rủi ro cao.
-7. Gỡ scheduled grants, pending access requests và IaC/GitOps bindings cũ để tránh **tái cấp** sau revoke.
-8. Đọc lại observed grants, kiểm tra denial ở runtime và ghi tình trạng `VERIFIED`/`PARTIAL`.
-9. Lưu audit/evidence, xử lý dữ liệu và account deletion theo retention/backup policy.
-10. Theo dõi một giai đoạn để phát hiện role/credential tái xuất hiện do controller cũ.
+1. Receive an authoritative `SERVICE_RETIRED`/workload decommission event from the **service registry**.
+2. Check dependencies: jobs, consumers, queues, data, owners, and retention obligations.
+3. Stop issuing new credentials/tokens: disable principal, remove trust, or block activation per platform.
+4. Remove role/permission bindings across cloud, SaaS, DB, Kubernetes, APIs, and resource policies.
+5. Revoke/rotate secrets, certificates, keys, and refresh tokens as appropriate; handle issued tokens per product capability.
+6. Terminate sessions/JIT activations or lower TTLs for high-risk permissions.
+7. Remove scheduled grants, pending access requests, and obsolete IaC/GitOps bindings to prevent **re-provisioning** after revocation.
+8. Read back observed grants, test runtime denial, and record `VERIFIED`/`PARTIAL`.
+9. Retain audit/evidence; handle data and account deletion per retention/backup policy.
+10. Monitor for a period to catch roles/credentials reappearing from stale controllers.
 
-**Không xóa ngay account khi chưa hiểu dependency**, vì một workload có thể dùng principal chung cho các tác vụ hợp lệ khác. Tuy nhiên, quyền chưa thể thu hồi cũng phải được **đánh dấu rủi ro, hạn khắc phục và biện pháp bù**, không để mãi `PENDING`.
+**Never delete an account immediately before understanding dependencies**, because another valid workload might share that principal. However, unrevoked permissions must be **flagged with risk, remediation deadline, and compensating controls**, never left `PENDING` forever.
 
-### Hai loại Leaver khác nhau
+### Two distinct types of Leaver
 
-- **Human owner Leaver:** cần chuyển trách nhiệm, đánh giá credential và review; service có thể vẫn Active.
-- **Service Leaver/retirement:** cần vô hiệu principal, trust và quyền của workload theo kế hoạch offboarding.
+- **Human owner Leaver:** requires transferring responsibility, evaluating credentials, and reviewing; the service may remain Active.
+- **Service Leaver/retirement:** requires disabling the workload's principal, trust, and permissions per offboarding plan.
 
-Đánh đồng hai trường hợp có thể gây outage hoặc để lại service account mồ côi.
+Conflating the two can cause outages or leave orphaned service accounts behind.
 
-## 23. Quyền tồn dư: access token, key, session và trust
+## 23. Residual access: access tokens, keys, sessions, and trust
 
-Một lần thay role không làm tất cả credential hoặc authorization decisions cũ tự biến mất.
+One role change does not make all old credentials or authorization decisions vanish automatically.
 
-| Đường còn tồn tại | Vì sao nguy hiểm? | Biện pháp cần cân nhắc |
+| Residual path | Why is it dangerous? | Controls to consider |
 | --- | --- | --- |
-| **JWT access token** | Có thể còn hiệu lực tới `exp` nếu resource server không kiểm tra trạng thái mới | Token ngắn hạn, introspection/revocation khi hỗ trợ, runtime policy check |
-| **API key/PAT** | Tồn tại độc lập với IdP/SSO | Inventory, revoke và rotate |
-| **mTLS certificate** | Cert đã phát vẫn có thể được trust tới hạn/cách revoke của hệ thống | PKI revocation/trust update, rotation |
-| **Cloud role session** | Temporary credentials đã cấp có thể còn trong TTL | Session revoke/deny policy theo platform |
-| **Kubernetes token** | Pod còn token hoặc service account còn bound role | Gỡ RBAC binding và kiểm tra API access |
-| **Direct resource policy** | Quyền không nằm ở principal role chính | Inventory resource-side permissions |
-| **Federation trust** | Workload cũ vẫn đổi lấy credential mới | Xóa trust binding/condition cũ |
-| **Cached Permit** | PEP/PDP cache authorization theo quyền cũ | Invalidate, giới hạn TTL, policy/entitlement version |
+| **JWT access token** | May remain valid until `exp` if resource server skips current-state checks | Short-lived tokens, introspection/revocation if supported, runtime policy checks |
+| **API key/PAT** | Exists independently of IdP/SSO | Inventory, revoke, and rotate |
+| **mTLS certificate** | Issued certs may stay trusted until expiry/revocation mechanics | PKI revocation/trust updates, rotation |
+| **Cloud role session** | Issued temporary credentials may persist within TTL | Session revoke/deny policies per platform |
+| **Kubernetes token** | Pod keeps token or service account keeps bound role | Remove RBAC bindings and verify API access |
+| **Direct resource policy** | Permissions sit outside primary principal roles | Inventory resource-side permissions |
+| **Federation trust** | Old workload can still exchange for new credentials | Delete obsolete trust bindings/conditions |
+| **Cached Permit** | PEP/PDP caches old authorization decisions | Invalidate, cap TTL, policy/entitlement versioning |
 
-### Phân biệt ba mốc thời gian
+### Distinguish three milestones
 
 ```text
-T0: IAM/IGA quyết định REVOKE role
-T1: Target đã xóa binding/trust và ghi observed state
-T2: Resource server thực sự không chấp nhận action cũ
-T3: Reconciliation xác nhận không còn đường cấp quyền liên quan
+T0: IAM/IGA decides to REVOKE role
+T1: Target deleted binding/trust and recorded observed state
+T2: Resource server actually rejects the old action
+T3: Reconciliation confirms no related grant path remains
 ```
 
-**T0 không đồng nghĩa T2/T3.** SLA thu hồi phải đo phù hợp với mức rủi ro và cơ chế token/runtime, không chỉ đo HTTP response của connector.
+**T0 does not equal T2/T3.** Revocation SLAs must measure what fits the risk and token/runtime mechanism, not merely connector HTTP responses.
 
-### Rotation không phải revocation toàn bộ quyền
+### Rotation is not full permission revocation
 
-Xoay một secret có thể làm credential cũ vô hiệu khi đúng phương thức, nhưng **principal vẫn có các role đã gán**. Nếu workload bị retired, cần gỡ **entitlement và trust**; chỉ rotation khóa không đủ.
+Rotating a secret may invalidate the old credential when implemented properly, yet **the principal still retains its assigned roles**. If the workload is retired, remove **entitlements and trust**; key rotation alone is insufficient.
 
-## 24. Chính sách runtime: PEP cần kiểm tra action–resource thực tế
+## 24. Runtime policy: PEP must enforce actual action–resource checks
 
-**Policy Enforcement Point (PEP)** là nơi API, cloud control plane, database hoặc proxy thực sự chặn request khi không có quyết định Permit hợp lệ. Một IAM policy trên giấy chưa đủ nếu endpoint có thể bị gọi qua đường bypass.
+**Policy Enforcement Point (PEP)** is where the API, cloud control plane, database, or proxy actually blocks requests lacking a valid Permit decision. A paper IAM policy is insufficient if endpoints can be reached via a bypass path.
 
-Các bước tổng quát:
+General steps:
 
-1. Xác minh workload identity từ mTLS/token/session được tin cậy.
-2. Kiểm issuer, audience, expiry, subject/client và các điều kiện được yêu cầu.
-3. Resolve principal thành service identity ổn định và lifecycle status hiện hành khi cần.
-4. Xác định action từ route/operation phía server.
-5. Tải resource ID/tenant/classification từ nguồn đáng tin.
-6. Đánh giá role, direct grants, deny, ABAC conditions, SoD và policy version.
-7. Chỉ Permit đúng scope; áp obligations như audit, masking hoặc giới hạn rate nếu thuộc policy.
-8. Ghi dấu vết quyết định và enforcement không chứa credential.
+1. Verify workload identity from trusted mTLS/token/session.
+2. Validate issuer, audience, expiry, subject/client, and required conditions.
+3. Resolve the principal to a stable service identity and current lifecycle status when needed.
+4. Determine the action from the server-side route/operation.
+5. Load resource ID/tenant/classification from a trusted source.
+6. Evaluate roles, direct grants, denies, ABAC conditions, SoD, and policy version.
+7. Permit only exact scope; apply obligations such as auditing, masking, or rate limits if required by policy.
+8. Log decision and enforcement trail without credentials.
 
 ```text
 authorizeServiceRequest(principal, action, resourceId):
@@ -673,42 +673,42 @@ authorizeServiceRequest(principal, action, resourceId):
     return ALLOW_WITHIN(decision.scope)
 ```
 
-Đoạn trên là **pseudocode**. Hệ thống thật phải định nghĩa fail-safe khi PDP/PIP không khả dụng, cache, TOCTOU và xử lý token/phiên.
+Above is **pseudocode**. Real systems must define fail-safe behavior when PDP/PIP is unavailable, caching, TOCTOU, and token/session handling.
 
-**Không dùng `if (token.valid) allowAll()`**: token hợp lệ chỉ là điều kiện xác thực; permission resource vẫn phải được đánh giá.
+**Never write `if (token.valid) allowAll()`**: a valid token satisfies authentication only; resource permissions must still be evaluated.
 
-## 25. Ủy quyền thay mặt người dùng và confused deputy
+## 25. Acting on behalf of users and confused deputy
 
-Service có thể làm việc **thay mặt người dùng** (delegated access) hoặc **bằng quyền riêng của ứng dụng** (application permissions). Hai trường hợp không được nhập nhằng.
+A service can operate **on behalf of a user** (delegated access) or **under the application's own privileges** (application permissions). Never blur the two.
 
-| Kiểu | Chủ thể và ngữ cảnh | Yêu cầu authorization |
+| Type | Subject and context | Authorization requirement |
 | --- | --- | --- |
-| **Application-only M2M** | Service gọi API bằng principal riêng | Chỉ các permission ứng dụng được cấp và scope tương ứng |
-| **User-delegated request** | Service gọi thay một user đã xác thực | Kiểm cả quyền người dùng/delegation và quyền của service/client theo policy |
-| **Service-to-service on-behalf-of** | API A gọi API B mang actor context | Audience, token exchange/delegation trust và actor binding phù hợp |
-| **Impersonation** | Service được phép đóng vai principal khác | Kiểm soát mạnh target, điều kiện, thời hạn, audit; tránh dùng bừa |
+| **Application-only M2M** | Service calls API using its own principal | Only granted application permissions and matching scopes |
+| **User-delegated request** | Service calls on behalf of an authenticated user | Verify both user/delegation rights and service/client rights per policy |
+| **Service-to-service on-behalf-of** | API A calls API B carrying actor context | Appropriate audience, token exchange/delegation trust, and actor binding |
+| **Impersonation** | Service permitted to act as another principal | Strict target, condition, lifetime, and audit controls; avoid casual use |
 
-**Confused deputy** xảy ra khi một service có quyền mạnh bị yêu cầu thực hiện tác vụ thay một actor không có quyền, nhưng backend chỉ kiểm tra quyền của service. Ví dụ user thường gọi API export qua backend có `data-export-admin`; nếu backend không kiểm tra user và tenant, nó có thể trở thành đường vượt quyền.
+**Confused deputy** happens when a privileged service is asked to act on behalf of an unauthorized actor, yet the backend only checks the service's own rights. For example, a regular user calls an export API via a backend holding `data-export-admin`; if the backend skips user and tenant checks, it becomes a privilege bypass.
 
-Khi cấp application permission, phải phân biệt **dịch vụ tự vận hành theo nhiệm vụ đã duyệt** với **dịch vụ làm thay từng người dùng**. Không dùng một access token ứng dụng có toàn quyền làm lý do bỏ qua kiểm tra user/resource tại downstream API.
+When granting application permissions, separate **services operating autonomously on approved missions** from **services acting per individual user**. Never use a full-privilege application access token as an excuse to skip user/resource checks at downstream APIs.
 
-## 26. Hủy, sửa và thu hồi grant khi nhiều nguồn cùng cấp
+## 26. Canceling, modifying, and revoking grants with multiple sources
 
-Một quyền có thể có **nhiều nguồn hợp lệ**: role cấp theo service type, một request tạm, resource policy hoặc một nhóm kỹ thuật. Nếu chỉ đảo ngược thao tác gần nhất, có thể:
+A single permission can have **multiple valid sources**: a baseline service-type role, a temporary request, a resource policy, or a technical group. Simply reversing the latest action can:
 
-- Gỡ quyền **vẫn cần** do một policy khác yêu cầu.
-- Giữ quyền **không còn hợp lệ** vì direct grant ngoài IAM bị bỏ sót.
-- Gây **drift** khi GitOps/controller tự gán lại role sau manual revoke.
+- Remove a permission **still required** by another policy.
+- Retain a **no-longer-valid** permission from an overlooked IAM-external direct grant.
+- Cause **drift** when GitOps/controllers re-assign roles after manual revocation.
 
-Do đó nên lưu `grantSource`, `grantRequestId`, `roleVersion` và target IDs. Hủy request mới không có nghĩa phải xóa account dùng chung; Leaver của service phải xử lý **mọi đường cấp quyền** thuộc workload, kể cả ngoài request.
+Store `grantSource`, `grantRequestId`, `roleVersion`, and target IDs. Canceling a recent request does not imply deleting a shared account; service Leaver must address **all permission paths** belonging to the workload, including out-of-band grants.
 
-### Mẫu desired-state diff
+### Desired-state diff pattern
 
 ```text
 desired = computeApprovedEntitlements(service, currentPolicy)
 observed = targetInventory.readAllRelevantGrants(service)
 
-toGrant  = desired - observed (theo semantics target)
+toGrant  = desired - observed (per target semantics)
 toRevoke = observed - desired
 toKeep   = desired ∩ observed
 
@@ -718,36 +718,36 @@ for each change:
   read back target and effective access
 ```
 
-Phép trừ/giao là **mô hình tư duy**. Quyền theo role hierarchy, explicit deny, policy conditions và resource scope không phải tập các chuỗi đơn giản; cần engine chuyên biệt để tính đúng effective access.
+Set difference/intersection is a **mental model**. Role hierarchies, explicit denies, policy conditions, and resource scopes are not simple string sets; specialized engines are needed to compute effective access accurately.
 
-## 27. Race condition, idempotency và eventual consistency
+## 27. Race conditions, idempotency, and eventual consistency
 
-Trong hệ thống phân tán, cấp/thu hồi quyền có thể đến qua message queue, GitOps, IaC hoặc API bất đồng bộ. Các tình huống cần xử lý:
+In distributed systems, permission grants/revocations arrive asynchronously via queues, GitOps, IaC, or APIs. Scenarios to handle:
 
-- Grant cũ được retry sau khi service đã Retired.
-- Mover event đến chậm sau Leaver event.
-- Connector timeout nhưng target đã thêm role thành công.
-- Hai controller cùng thay role binding.
-- Một pipeline tự apply lại manifest cũ, khôi phục quyền vừa bị Security gỡ.
-- Readback từ replica chưa thấy bản cập nhật.
-- Reuse display name làm gán quyền nhầm principal mới.
+- An old grant retries after the service was Retired.
+- A Mover event arrives late after a Leaver event.
+- Connector times out while the target already added the role.
+- Two controllers edit the same role binding concurrently.
+- A pipeline reapplies an old manifest, restoring permissions Security just removed.
+- Readback hits a stale replica before updates propagate.
+- Display name reuse assigns permissions to the wrong new principal.
 
-### Các kỹ thuật quan trọng
+### Essential techniques
 
-1. **Source event version và lifecycle generation:** xác định sự kiện mới nhất theo nguồn có thẩm quyền.
-2. **Idempotency:** cùng một operation có ID không tạo role/binding trùng khi retry.
-3. **Optimistic concurrency/ETag hoặc CAS:** hạn chế ghi đè cấu hình mới khi target hỗ trợ.
-4. **Execution ledger:** ghi request/operation ID, attempt, HTTP result, target outcome.
-5. **Readback trước retry không chắc chắn:** đặc biệt khi timeout sau commit.
-6. **Desired-state reconciliation:** phát hiện quyền không còn phù hợp sau eventual consistency.
-7. **Revocation priority:** ngăn grant stale tái cấp role của service Retired.
-8. **Owner và deadline cho PARTIAL:** không biến quyền chưa xác minh thành “đã xử lý”.
+1. **Source event versioning and lifecycle generation:** determine the latest event from the authoritative source.
+2. **Idempotency:** retrying an operation ID does not create duplicate roles/bindings.
+3. **Optimistic concurrency/ETag or CAS:** prevent overwriting newer configs when targets support it.
+4. **Execution ledger:** log request/operation ID, attempt, HTTP result, and target outcome.
+5. **Readback before uncertain retries:** especially after post-commit timeouts.
+6. **Desired-state reconciliation:** detect stale permissions remaining after eventual consistency.
+7. **Revocation priority:** block stale grants from re-assigning roles to Retired services.
+8. **Owner and deadline for `PARTIAL`:** never label unverified permissions as "completed."
 
-**Không có transaction toàn cục tự động giữa IAM DB, cloud IAM, Kubernetes và SaaS**. Phải thiết kế các trạng thái `REQUESTED`, `RUNNING`, `UNKNOWN`, `PARTIAL`, `VERIFIED` phù hợp và khả năng khắc phục theo target.
+**There is no automatic distributed transaction across IAM DB, cloud IAM, Kubernetes, and SaaS**. Design explicit `REQUESTED`, `RUNNING`, `UNKNOWN`, `PARTIAL`, `VERIFIED` states and target-specific remediation.
 
-## 28. Giả mã workflow gán quyền và đối soát service
+## 28. Pseudocode workflow for service permission assignment and reconciliation
 
-Đây là **giả mã khái niệm**, không phải API của một sản phẩm. Mục tiêu là phản ánh các cổng quyết định trước khi triển khai role.
+This is **conceptual pseudocode**, not any vendor's API. Its aim is to show decision gates before deploying roles.
 
 ```text
 reconcileServiceEntitlements(serviceEvent):
@@ -804,143 +804,143 @@ reconcileServiceEntitlements(serviceEvent):
     return PARTIAL
 ```
 
-Một triển khai thật phải xử lý **race giữa lần kiểm tra cuối và API grant**, dependency theo nhiều hệ thống, session/token đang sống, eventual consistency và những grant chưa có API quan sát. Với credential đã phát, `desired=NONE` **không tự là bằng chứng mọi token bị vô hiệu**.
+Real implementations must also handle **races between final checks and grant APIs**, multi-system dependencies, live sessions/tokens, eventual consistency, and grants lacking observation APIs. For already-issued credentials, `desired=NONE` **does not prove all tokens are invalidated**.
 
-### Không grant dựa vào approval cũ
+### Never grant based on stale approvals
 
-Nếu approval của service còn từ tháng trước nhưng workload vừa đổi tenant hoặc Retired, worker phải **đánh giá lại policy và lifecycle version**. Không dùng một approval cũ để vượt trạng thái hiện hành.
+If a service's approval is from last month while the workload just switched tenants or Retired, the worker must **re-evaluate policy and lifecycle version**. Never use an old approval to bypass current state.
 
-## 29. Audit, ownership và định kỳ rà soát quyền service
+## 29. Auditing, ownership, and periodic review of service permissions
 
-Một chương trình quản trị service identity cần lưu bằng chứng **ai đề nghị**, **ai phê duyệt**, **điều gì đã thay đổi**, **quyền đang có** và **khi nào thu hồi**.
+A service identity governance program must retain evidence of **who requested**, **who approved**, **what changed**, **current permissions**, and **when they were revoked**.
 
-Audit record nên chứa:
+Audit records should include:
 
-- `serviceId`, workload/principal ID, owner/backup owner và môi trường.
-- Role/permission/resource scope, grant source, risk tier, role/policy versions.
-- Request/approval IDs, actor và reason; SoD/risk assessment.
-- Credential type, trust issuer/subject/audience **dưới dạng metadata đã che thông tin nhạy cảm**.
-- Connector operation IDs, target role bindings, thời điểm grant/revoke.
-- Readback và runtime verification, trạng thái `VERIFIED`/`PARTIAL`/`UNKNOWN`.
-- JML-equivalent events: service onboarding, owner change, environment migration, retirement.
-- Incident/exception, hạn, owner và kiểm soát bù.
+- `serviceId`, workload/principal ID, owner/backup owner, and environment.
+- Role/permission/resource scope, grant source, risk tier, and role/policy versions.
+- Request/approval IDs, actor, reason, and SoD/risk assessment.
+- Credential type and trust issuer/subject/audience **in sanitized metadata form**.
+- Connector operation IDs, target role bindings, grant/revoke timestamps.
+- Readback and runtime verification results, status `VERIFIED`/`PARTIAL`/`UNKNOWN`.
+- JML-equivalent events: service onboarding, owner transfer, environment migration, retirement.
+- Incidents/exceptions, expiry, owner, and compensating controls.
 
-**Không log raw client secret, private key, access token, session cookie, certificate private material hoặc password**. Nếu cần tham chiếu secret, dùng secret manager ID/metadata được bảo vệ, có retention và phân quyền riêng.
+**Never log raw client secrets, private keys, access tokens, session cookies, certificate private material, or passwords**. When referencing secrets, use protected secret manager IDs/metadata with dedicated retention and access control.
 
-### Chỉ số hữu ích
+### Useful metrics
 
-| KPI | Giúp trả lời |
+| KPI | Helps answer |
 | --- | --- |
-| **Service identity ownership coverage** | Bao nhiêu principal có owner hợp lệ? |
-| **Over-privileged services** | Bao nhiêu service có wildcard/admin role không có căn cứ? |
-| **Standing privileged workload access** | Quyền cao thường trực có thể giảm qua JIT không? |
-| **Cross-environment grants** | Dev/staging principal có quyền production không? |
-| **Credential age/rotation coverage** | Secret tĩnh có quá hạn hoặc bị bỏ quên không? |
-| **Workload trust breadth** | Trust policy có wildcard repo/branch/namespace quá rộng không? |
-| **Mover privilege creep** | Service đổi chức năng nhưng quyền cũ còn bao nhiêu? |
-| **Retired service active access** | Service đã ngừng mà principal/role/token vẫn còn? |
-| **Revocation effective latency** | Từ quyết định revoke tới khi API thực sự Deny mất bao lâu? |
-| **Desired-vs-observed drift** | Quyền ngoài IaC/IGA hoặc role bị cấp lại? |
-| **Service review completion vs remediation** | Bao nhiêu item đã duyệt nhưng chưa gỡ quyền? |
-| **Unknown/partial operations** | Có bao nhiêu grant/revoke chưa xác minh? |
+| **Service identity ownership coverage** | How many principals have valid owners? |
+| **Over-privileged services** | How many services hold unjustified wildcards/admin roles? |
+| **Standing privileged workload access** | Which standing high privileges can be reduced via JIT? |
+| **Cross-environment grants** | Do dev/staging principals hold production rights? |
+| **Credential age/rotation coverage** | Are static secrets overdue or forgotten? |
+| **Workload trust breadth** | Do trust policies have overly broad repo/branch/namespace wildcards? |
+| **Mover privilege creep** | How many old permissions remain after service role changes? |
+| **Retired service active access** | Do stopped services still retain principals/roles/tokens? |
+| **Revocation effective latency** | How long from revoke decision until the API actually denies access? |
+| **Desired-vs-observed drift** | Are permissions granted outside IaC/IGA or resurrected? |
+| **Service review completion vs remediation** | How many approved revocations remain unexecuted? |
+| **Unknown/partial operations** | How many grants/revocations lack verification? |
 
-Review nên theo **risk tier và sự kiện**, không chọn một chu kỳ duy nhất cho mọi service. Quyền production admin, data export, KMS decrypt hoặc trust rộng cần kiểm soát và rà soát chặt hơn quyền publish metrics thường.
+Reviews should follow **risk tier and events**, rather than applying a single cadence to all services. Production admin, data export, KMS decrypt, or broad trust permissions demand tighter control and review than basic metrics publishing.
 
-## 30. Threat model: những lỗi phổ biến khi gán quyền cho service
+## 30. Threat model: common permission-assignment mistakes for services
 
-| Tình huống | Rủi ro | Cách phòng ngừa |
+| Scenario | Risk | Prevention |
 | --- | --- | --- |
-| **Một shared API key cho nhiều service** | Không truy nguyên service, khó revoke riêng | Principal/credential tách biệt, short-lived khi khả thi |
-| **Cloud admin thay cho quyền queue read** | Một bug gây thiệt hại lớn | Role theo action/resource tối thiểu |
-| **Wildcard trust subject** | Workload ngoài dự kiến assume quyền production | Ràng buộc issuer/audience/subject/environment |
-| **OIDC token sai audience** | Dùng credential phát cho API A ở API B | Verify audience và token purpose |
-| **Dùng ID token thay access token** | Sai ngữ nghĩa giao thức, bypass check | Dùng token đúng loại và kiểm contract |
-| **Dev principal dùng production role** | Test code tác động dữ liệu thật | Tách principal và scope theo môi trường |
-| **Client tự khai tenant** | Cross-tenant data leak | Resource-side authorization và trusted context |
-| **Quyền impersonation quá rộng** | Tăng đặc quyền gián tiếp | Giới hạn target identities/roles và SoD |
-| **Secret manager ReadAll** | Từ một service chiếm nhiều credential | Secret ID scope và bảo vệ đường dependency |
-| **Gỡ role mà giữ federation trust** | Workload cũ vẫn nhận credential có đường quyền khác | Revoke role và trust; inventory mọi path |
-| **Revoke bằng tay, GitOps cấp lại** | Quyền tồn dư sau remediation | Sửa desired source rồi đối soát target |
-| **Owner nghỉ việc không bàn giao** | Service account vô chủ, không ai review | Service registry/backup owner và alerts |
-| **Chỉ tin HTTP 200** | Target có thể còn direct grant hoặc session | Readback/effective access test |
-| **Authn tốt nhưng API không kiểm action** | Principal được phép làm mọi việc | PEP/PDP với default deny |
-| **Audit chứa access token** | Secret bị khai thác qua log | Redaction và access control |
-| **Retry grant sau Leaver** | Tái cấp role cho service Retired | Version/generation và idempotency |
+| **One shared API key across services** | No per-service attribution; hard to revoke selectively | Separate principals/credentials; short-lived where feasible |
+| **Cloud admin instead of queue read** | One bug causes massive damage | Action/resource-minimal roles |
+| **Wildcard trust subject** | Unexpected workloads assume production roles | Bind exact issuer/audience/subject/environment |
+| **OIDC token wrong audience** | Credential for API A used on API B | Verify audience and token purpose |
+| **Using ID token instead of access token** | Protocol semantics error; check bypass | Use the right token type and enforce contract |
+| **Dev principal holds production role** | Test code alters real data | Separate principals and scopes by environment |
+| **Client self-asserts tenant** | Cross-tenant data leak | Resource-side authorization and trusted context |
+| **Overly broad impersonation rights** | Indirect privilege escalation | Limit target identities/roles and enforce SoD |
+| **Secrets manager ReadAll** | Compromise of one service yields many credentials | Secret-ID scoping and dependency protection |
+| **Role removed while federation trust remains** | Old workload still mints credentials via another path | Revoke roles and trust; inventory all paths |
+| **Manual revoke, GitOps re-grants** | Residual access returns after remediation | Fix desired source then reconcile target |
+| **Owner leaves without handoff** | Unowned service account with no reviews | Service registry/backup owners and alerts |
+| **Trusting HTTP 200 blindly** | Target may retain direct grants or sessions | Readback/effective access tests |
+| **Strong AuthN, API skips action checks** | Authenticated principal can do anything | PEP/PDP with default deny |
+| **Audit logs contain access tokens** | Secrets harvested from logs | Redaction and log access control |
+| **Grant retry after Leaver** | Re-assigns roles to a Retired service | Versioning/generation and idempotency |
 
-### Quyền đặc quyền chuỗi (*transitive privilege*)
+### Transitive privileges
 
-Một service có `readSecret(A)`, secret A chứa credential của service B có `cloud-admin`. Effective blast radius thực tế của service A có thể bao gồm quyền của B. Tương tự quyền **gắn role cho workload khác** có thể cho phép tạo job dùng principal mạnh hơn. Phải xét **đường lan đặc quyền**, không chỉ bảng trực tiếp của principal A.
+Suppose service A has `readSecret(A)`, and secret A contains credentials for service B, which holds `cloud-admin`. Service A's actual blast radius includes B's permissions. Likewise, permission to **attach roles to other workloads** lets a service launch jobs using stronger principals. Evaluate **privilege propagation paths**, not only principal A's direct permission table.
 
-## 31. Ma trận kiểm thử gán quyền service
+## 31. Service permission-assignment test matrix
 
-Kiểm thử nên dùng sandbox, workloads và resources tổng hợp; không thử quyền phá hoại trên production chỉ để chứng minh một Deny.
+Testing should use sandboxes and synthetic workloads/resources; never run destructive tests on production merely to prove a Deny.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| SI-01 | Service active, role đúng scope, credential hợp lệ | Permit tác vụ được phê duyệt |
-| SI-02 | Service không có entitlement | Deny |
-| SI-03 | Scope chỉ queue A, thử queue B | Deny |
-| SI-04 | Scope tenant VN, thử resource tenant khác | Deny |
-| SI-05 | Token có signature hợp lệ nhưng sai audience | Deny |
-| SI-06 | Token hết hạn hoặc issuer không tin cậy | Deny |
-| SI-07 | OIDC federation subject sai branch/namespace | Không nhận cloud credential |
-| SI-08 | Workload dev cố assume role prod | Bị từ chối |
-| SI-09 | Client request scope cao hơn grant | Authorization server/PEP không mở quyền ngoài policy |
-| SI-10 | Service principal không có owner | Block high-risk grant/triage owner |
-| SI-11 | Owner Leaver nhưng workload còn chạy | Transfer ownership, không xóa workload mù quáng |
-| SI-12 | Service Retired | Revoke role, trust, credential và kiểm denial |
-| SI-13 | Mover đổi nhiệm vụ | Gỡ entitlement cũ, không privilege creep |
-| SI-14 | Grant qua role được mở rộng permission | Trigger impact review |
-| SI-15 | Direct grant ngoài role catalog | Reconciliation phát hiện |
-| SI-16 | Resource policy còn Permit sau gỡ principal role | Không coi remediation verified |
-| SI-17 | Kubernetes service account đọc ConfigMap đúng namespace | Permit theo RoleBinding |
-| SI-18 | Cùng SA thử đọc Secrets ngoài scope | Deny |
-| SI-19 | Worker bị cấp quyền impersonate admin | SoD/privilege review chặn hoặc escalate |
-| SI-20 | API key bị rotate, key cũ còn dùng | Bị từ chối theo rotation policy |
-| SI-21 | JWT cũ sau revoke | Bị chặn trong cửa sổ SLA theo runtime policy |
-| SI-22 | Cloud role session còn sau remove assignment | Phát hiện và xử lý residual access |
-| SI-23 | Connector timeout sau grant | Readback, không tạo principal/binding trùng |
-| SI-24 | Event grant cũ đến sau Retired | Version check ngăn tái cấp |
-| SI-25 | Hai controllers ghi policy cạnh tranh | Concurrency control hoặc reconcile có chứng cứ |
-| SI-26 | Policy engine không khả dụng | Không fail open trên thao tác được bảo vệ |
-| SI-27 | Người không có thẩm quyền duyệt role admin cho service | Từ chối và audit |
-| SI-28 | API gọi thay người dùng nhưng user không có quyền | Không bị confused deputy |
-| SI-29 | Credential dùng chung giữa hai environments | Phát hiện và chặn theo policy |
-| SI-30 | Review quyết định REVOKE nhưng target còn role | Remediation PARTIAL, không verified |
-| SI-31 | Audit có raw secret/token | Redaction/security check FAIL |
-| SI-32 | SCIM Group gỡ nhưng SaaS direct admin grant còn | Effective access đối soát phát hiện |
+| SI-01 | Active service, valid scoped role, valid credential | Permits approved task |
+| SI-02 | Service has no entitlement | Deny |
+| SI-03 | Scoped to queue A only; tries queue B | Deny |
+| SI-04 | Scoped to tenant VN; tries another tenant's resource | Deny |
+| SI-05 | Token with valid signature but wrong audience | Deny |
+| SI-06 | Expired token or untrusted issuer | Deny |
+| SI-07 | OIDC federation subject from wrong branch/namespace | Denied cloud credential |
+| SI-08 | Dev workload tries assuming prod role | Rejected |
+| SI-09 | Client requests broader scope than granted | Authorization server/PEP does not exceed policy |
+| SI-10 | Service principal has no owner | Block high-risk grants / triage owner |
+| SI-11 | Owner hits Leaver while workload still runs | Transfer ownership; do not blindly delete workload |
+| SI-12 | Service Retired | Revoke roles, trust, credentials, and verify denial |
+| SI-13 | Mover changes mission | Remove old entitlements; no privilege creep |
+| SI-14 | Role grant receives expanded permissions | Trigger impact review |
+| SI-15 | Direct grant outside role catalog | Detected by reconciliation |
+| SI-16 | Resource policy still Permits after removing principal role | Do not mark remediation verified |
+| SI-17 | Kubernetes service account reads `ConfigMap` in right namespace | Permit per `RoleBinding` |
+| SI-18 | Same SA tries reading out-of-scope Secrets | Deny |
+| SI-19 | Worker granted admin impersonation | SoD/privilege review blocks or escalates |
+| SI-20 | API key rotated; old key retried | Rejected per rotation policy |
+| SI-21 | Old JWT retried after revocation | Blocked within SLA window per runtime policy |
+| SI-22 | Cloud role session persists after assignment removal | Detect and address residual access |
+| SI-23 | Connector times out after granting | Read back; do not duplicate principals/bindings |
+| SI-24 | Stale grant event arrives after Retired | Version check blocks re-grant |
+| SI-25 | Two controllers write competing policies | Concurrency control or evidenced reconciliation |
+| SI-26 | Policy engine unavailable | Does not fail open on protected operations |
+| SI-27 | Unauthorized person approves admin role for service | Rejected and audited |
+| SI-28 | API calls on behalf of an unauthorized user | Confused deputy blocked |
+| SI-29 | Credential shared across two environments | Detected and blocked per policy |
+| SI-30 | Review decides `REVOKE` while target retains role | Remediation `PARTIAL`, not verified |
+| SI-31 | Audit contains raw secret/token | Redaction/security check `FAIL` |
+| SI-32 | SCIM Group removed while SaaS direct admin grant stays | Effective access reconciliation catches it |
 
-### Tách ba mức PASS
+### Three distinct PASS levels
 
-1. **Policy test:** thiết kế role và điều kiện cho phép/từ chối đúng.
-2. **Provisioning test:** target có binding/role đúng, không duplicate và xử lý lỗi tốt.
-3. **Runtime/JML test:** sau grant/revoke/Mover/retire, service thực sự có hoặc mất quyền như desired state.
+1. **Policy test:** role design and allow/deny conditions are accurate.
+2. **Provisioning test:** target receives exact bindings/roles without duplicates and handles errors cleanly.
+3. **Runtime/JML test:** after grant/revoke/Mover/retire, the service actually gains or loses access matching desired state.
 
-Một unit test PDP trả Deny chưa chứng minh backend không có **bypass path**. Với test không chạy được do vendor không hỗ trợ API hoặc môi trường thiếu điều kiện, ghi **SKIPPED/UNVERIFIED**, không biến thành PASS.
+A unit test showing the PDP returns `Deny` does not prove the backend lacks a **bypass path**. When a test cannot run due to missing vendor APIs or environment constraints, mark **`SKIPPED`/`UNVERIFIED`**, never `PASS`.
 
-## 32. Tình huống end-to-end: service xử lý hóa đơn thay đổi kho dữ liệu
+## 32. End-to-end scenario: invoice-processing service changing data stores
 
-Một doanh nghiệp có service `invoice-sync` chạy trong Kubernetes, đọc queue hóa đơn, xử lý metadata và ghi kết quả vào object storage. Ứng dụng dùng cloud workload federation, IAM/IGA và service registry; người vận hành đăng nhập console qua IdP SSO nhưng workload **không dùng phiên SSO của người** để gọi API.
+An enterprise has `invoice-sync` running in Kubernetes, reading an invoice queue, processing metadata, and writing results to object storage. The app uses cloud workload federation, IAM/IGA, and a service registry; human operators log into consoles via IdP SSO, while the workload **never uses human SSO sessions** to call APIs.
 
-### Giai đoạn A — Service Joiner
+### Phase A — Service Joiner
 
-Đội Billing đăng ký `serviceId=svc-invoice-sync`, owner và backup owner. Security phân loại tài nguyên hóa đơn là Confidential. Platform tạo Kubernetes ServiceAccount `billing/invoice-sync` và cấu hình trust với cloud principal chỉ cho **workload từ namespace/repo được duyệt**.
+The Billing team registers `serviceId=svc-invoice-sync`, an owner, and a backup owner. Security classifies invoice resources as Confidential. Platform creates Kubernetes `ServiceAccount` `billing/invoice-sync` and configures trust to a cloud principal **only for workloads from the approved namespace/repo**.
 
-Service yêu cầu:
+The service requests:
 
 ```text
 queue:consume  invoice-events-prod
 object:put     billing-reports/processed/*
-Không yêu cầu: iam:grant-admin, object:delete-all, secrets:read-all
+Not requested: iam:grant-admin, object:delete-all, secrets:read-all
 ```
 
-App/data owner xác nhận permission và scope, IAM kiểm tra SoD/privilege escalation. Role và trust được apply qua IaC, readback và test thành công `consume`/`put` đúng resource, đồng thời **deny** trên queue/bucket khác.
+The app/data owner confirms permissions and scope, and IAM checks SoD/privilege escalation. Roles and trust are applied via IaC, read back, and tested successfully for `consume`/`put` on exact resources, while returning **deny** on other queues/buckets.
 
-### Giai đoạn B — Mover kỹ thuật
+### Phase B — Technical Mover
 
-Dự án chuyển từ kết nối database legacy sang managed DB. Service cần `database:insert` vào bảng tổng hợp nhưng không còn cần đọc `legacy-db-password`.
+The project migrates from a legacy database connection to a managed DB. The service needs `database:insert` into a summary table and no longer needs to read `legacy-db-password`.
 
-IAM tính:
+IAM computes:
 
 ```text
 KEEP    queue:consume(invoice-events-prod)
@@ -949,87 +949,87 @@ GRANT   database:insert(invoice_processed, tenant=VN)
 REVOKE  secret:read(legacy-db-password)
 ```
 
-Một role `secret-reader` cũ vẫn hiện trong cloud IAM do cấp trực tiếp, dù IaC đã xóa mapping. Reconciliation phát hiện và tạo remediation cho application owner, không báo hoàn tất chỉ vì merge request đã được duyệt.
+An old `secret-reader` role still appears in cloud IAM due to a direct grant, even though IaC deleted the mapping. Reconciliation detects this and opens remediation for the application owner rather than marking completion merely because the merge request was approved.
 
-### Giai đoạn C — Owner Leaver
+### Phase C — Owner Leaver
 
-Kỹ sư ban đầu tạo workload nghỉ việc. HRIS phát **Leaver của người**, service registry chuyển owner sang Billing Platform. IAM thu hồi tài khoản/quyền của nhân viên, kiểm tra ownership và credential liên quan đến service; **không tắt queue consumer production** chỉ vì creator không còn làm việc.
+The engineer who originally created the workload resigns. HRIS emits a **human Leaver** event, and the service registry transfers ownership to Billing Platform. IAM revokes the employee's accounts/permissions and checks ownership and service-related credentials; **it does not shut down the production queue consumer** simply because the creator left.
 
-### Giai đoạn D — Retire service
+### Phase D — Service retirement
 
-Vài tháng sau hệ thống mới thay `invoice-sync`. Service registry xác nhận retirement. IAM ngừng trust để không cấp credential mới, gỡ cloud role, Kubernetes RoleBinding và database grants, xử lý các credential/session còn dùng, rồi readback. Ứng dụng thử an toàn các action cũ và thấy **Deny** trong scope kiểm chứng. Những thành phần không hỗ trợ kiểm runtime được ghi **giới hạn quan sát** cùng owner và deadline.
+Months later, a new system replaces `invoice-sync`. The service registry confirms retirement. IAM stops trust so new credentials cannot be minted, removes cloud roles, Kubernetes `RoleBinding`s, and database grants, handles remaining live credentials/sessions, and reads back state. Safe tests attempt old actions and confirm **Deny** within verified scope. Components lacking runtime verification support record **observability limitations** with an owner and deadline.
 
-### Giai đoạn E — Evidence và kết luận
+### Phase E — Evidence and closure
 
-Audit liên kết **service ID → owner → request/approval → role/trust version → target bindings → observed access → revocation result**. Kết luận chỉ là `VERIFIED` khi những quyền thuộc phạm vi retirement đã được xử lý và kiểm chứng theo chính sách. Nếu token cũ còn hợp lệ tới TTL, trạng thái phải phản ánh **cửa sổ quyền tồn dư** cho đến khi được xử lý.
+Auditing links **`service ID → owner → request/approval → role/trust version → target bindings → observed access → revocation result`**. Status becomes `VERIFIED` only once all retirement-scoped permissions are handled and verified per policy. If old tokens stay valid until TTL, status reflects the **residual access window** until resolved.
 
-**Bài học:** gán quyền cho service là một **vòng đời có chủ quản và có khả năng thu hồi**, không phải thao tác cấp một tài khoản “máy” có quyền rộng rồi để nguyên.
+**Lesson:** assigning permissions to services is an **owned, revocable lifecycle**, not a one-off setup of a broadly privileged "machine" account left untouched forever.
 
-## 33. Những hiểu lầm thường gặp
+## 33. Common misconceptions
 
-**1. “Service không phải người nên không cần owner.”** Chính vì không có manager HRIS, workload càng cần service owner, backup owner và lifecycle từ service registry.
+**1. "Services aren't human, so they don't need owners."** Precisely because they lack an HRIS manager, workloads need a service owner, backup owner, and lifecycle from the service registry.
 
-**2. “Token có chữ ký đúng là được gọi mọi API.”** Resource server phải kiểm audience, scope/action, principal và quyền đúng resource.
+**2. "A validly signed token can call any API."** Resource servers must check audience, scope/action, principal, and exact resource permissions.
 
-**3. “Role tên reader nghĩa là không nguy hiểm.”** Reader của tất cả secrets hoặc dữ liệu khách hàng có blast radius lớn.
+**3. "A role named `reader` is harmless."** A reader across all secrets or customer data has a massive blast radius.
 
-**4. “Một client secret cho tất cả integration dễ quản lý hơn.”** Share credential phá khả năng quy trách nhiệm, thu hồi riêng và cô lập rủi ro.
+**4. "One client secret for all integrations is easier to manage."** Sharing credentials ruins accountability, selective revocation, and risk isolation.
 
-**5. “Dùng workload federation là không cần IAM role.”** Federation chứng minh đường tin cậy; resource permission vẫn phải giới hạn riêng.
+**5. "Using workload federation means IAM roles aren't needed."** Federation proves the trust path; resource permissions still must be tightly bounded.
 
-**6. “Kubernetes ServiceAccount đồng nghĩa cloud service account.”** Chúng là các thực thể khác nhau; ánh xạ cần trust/role binding.
+**6. "A Kubernetes ServiceAccount equals a cloud service account."** They are different entities; mapping requires explicit trust/role bindings.
 
-**7. “SCIM đồng bộ User/Group thì chắc mọi service principal đã có quyền đúng.”** SCIM không bao phủ toàn bộ kiểu role/trust/credential M2M.
+**7. "SCIM syncing Users/Groups ensures all service principals have right permissions."** SCIM does not cover all M2M roles, trust policies, and credentials.
 
-**8. “Gỡ role trên IdP là chặn mọi token đang sống.”** Cần xử lý session/token và runtime authorization theo từng sản phẩm.
+**8. "Removing a role in the IdP blocks all live tokens."** Sessions/tokens and runtime authorization must be handled per product.
 
-**9. “Xoay API key nghĩa là xóa mọi permission.”** Rotation và entitlement revocation là hai bước khác nhau.
+**9. "Rotating an API key removes all permissions."** Credential rotation and entitlement revocation are two separate operations.
 
-**10. “Owner Leaver nghĩa là service phải Leaver.”** Workload vẫn có thể phục vụ nhiệm vụ hợp lệ; cần chuyển owner và rà soát.
+**10. "Owner Leaver means the service must Leaver."** The workload may still serve valid duties; transfer ownership and audit.
 
-**11. “Chỉ cần thêm quyền mới lúc đổi chức năng.”** Mover phải gỡ quyền cũ để tránh privilege creep.
+**11. "Just add new permissions when functionality changes."** Mover must remove obsolete permissions to prevent privilege creep.
 
-**12. “CI/CD apply thành công chứng minh quyền an toàn.”** Cần readback, kiểm effective access và negative tests.
+**12. "CI/CD apply success proves permissions are safe."** Readback, effective access checks, and negative tests are still required.
 
-**13. “Group không còn member là đủ để kết luận revoke.”** Direct grants, resource policies và session có thể vẫn Permit.
+**13. "An empty group is enough to conclude revocation."** Direct grants, resource policies, and live sessions may still permit access.
 
-**14. “Service-to-service trong mạng nội bộ không cần authorization.”** Workload bên trong cũng phải có identity và PEP ở tài nguyên.
+**14. "Internal service-to-service traffic needs no authorization."** Internal workloads must also carry identities and face PEPs at resources.
 
-**15. “Một timeout là API chưa làm gì.”** Target có thể đã áp thay đổi; cần readback trước khi retry.
+**15. "A timeout means the API did nothing."** The target may have applied the change; read back before retrying.
 
-**16. “Đã có IAM policy, không cần kiểm database row-level.”** Resource-level/tenant authorization vẫn bắt buộc khi quyền phụ thuộc dữ liệu.
+**16. "With IAM policies in place, database row-level checks aren't needed."** Resource/tenant-level authorization remains mandatory when permissions depend on data ownership.
 
-## 34. Checklist gán quyền cho service trong IAM lifecycle
+## 34. Checklist for assigning permissions to services in IAM lifecycle
 
-1. **Đăng ký service:** có `serviceId` ổn định, owner và backup owner, mục đích cùng môi trường vận hành không?
-2. **Identity mapping:** service account, cloud principal, OAuth client, Kubernetes SA và target account được liên kết rõ không?
-3. **Authentication:** chọn managed identity/federation/mTLS hoặc credential phù hợp, không hardcode secret?
-4. **Token validation:** issuer, audience, subject, TTL, client và scope được kiểm theo contract chưa?
-5. **Trust policy:** workload issuer, repo/branch/namespace/environment bị ràng buộc hẹp, không wildcard rộng?
-6. **Role catalog:** role có permissions, owner, scope, version và risk tier được phê duyệt không?
-7. **Least privilege:** action/resource/tenant/prefix/table được giới hạn đúng nhiệm vụ, tránh `*` và admin?
-8. **RBAC/ABAC/PBAC:** role hierarchy, resource policy, deny và conditions có được đánh giá đúng semantics?
-9. **Privilege chaining:** đã xét impersonation, pass-role, secrets access và khả năng cấp thêm quyền chưa?
-10. **SoD:** requester, approver, pipeline, IAM policy editor có độc lập phù hợp không?
-11. **Approval:** có lý do, role/resource owner, time window, ticket và phiên bản policy không?
-12. **Separation:** dev/staging/prod có principal, trust và resource scopes phù hợp, tránh cross-environment?
-13. **Kubernetes:** Role/RoleBinding ở namespace đúng, không dùng ClusterRoleBinding mạnh khi không cần?
-14. **Cloud/database/queue:** quyền được gán đúng target, row/tenant isolation và API object-level authorization?
-15. **Provisioning:** connector/IaC cấp quyền idempotent, có operation ledger và readback không?
-16. **Joiner:** account/binding chỉ active sau phê duyệt và thời điểm service bắt đầu hợp lệ?
-17. **Mover:** tính `toKeep/toGrant/toRevoke`, thu hồi quyền cũ, sửa trust, kiểm lại SoD?
-18. **Owner change:** khi nhân viên owner Leaver có chuyển giao và rà credential mà không xóa nhầm workload?
-19. **Service retirement:** đã chặn token mới, gỡ role/resource policies, trust, session/credential và quyền còn tồn dư?
-20. **Rejoin:** không khôi phục role lịch sử từ identity/username cũ mà không review lại?
-21. **Token/session:** có TTL/revocation strategy, đo được effective revocation latency?
-22. **Runtime PEP:** API kiểm principal, action, resource, tenant và source trạng thái đáng tin; không fail open?
-23. **Confused deputy:** service gọi thay user có kiểm thêm user/delegation scope, không chỉ app permission?
-24. **Concurrency:** event version, idempotency, retry sau timeout và chống grant stale sau Retired?
-25. **Reconciliation:** phát hiện direct grants, policy drift và GitOps tái cấp quyền ngoài desired state?
-26. **Evidence:** có request/approval, role version, target IDs, readback và verification rõ ràng?
-27. **Privacy/secrets:** audit không lưu client secret, token, private key, cookie hay dữ liệu nhạy cảm không cần?
-28. **Review:** owner xác nhận định kỳ theo risk và khi service đổi chức năng, đặc biệt quyền admin/production?
-29. **Monitoring:** có cảnh báo ownerless, over-privileged, cross-tenant grant, residual access và PARTIAL?
-30. **Testing:** có test cả Permit đúng scope và Deny ngoài scope, Mover/Retire/credential revoke?
+1. **Service registration:** Is there a stable `serviceId`, owner and backup owner, purpose, and environment?
+2. **Identity mapping:** Are service account, cloud principal, OAuth client, Kubernetes SA, and target accounts clearly linked?
+3. **Authentication:** Managed identity/federation/mTLS or suitable credential selected without hardcoded secrets?
+4. **Token validation:** Are issuer, audience, subject, TTL, client, and scope validated per contract?
+5. **Trust policy:** Are workload issuer, repo/branch/namespace/environment tightly bound without broad wildcards?
+6. **Role catalog:** Do roles have approved permissions, owners, scopes, versions, and risk tiers?
+7. **Least privilege:** Are actions/resources/tenants/prefixes/tables restricted to the task, avoiding `*` and admin?
+8. **RBAC/ABAC/PBAC:** Are role hierarchies, resource policies, explicit denies, and conditions evaluated with accurate semantics?
+9. **Privilege chaining:** Have impersonation, pass-role, secrets access, and permission-granting capabilities been reviewed?
+10. **SoD:** Are requester, approver, pipeline, and IAM policy editor appropriately independent?
+11. **Approval:** Are justification, role/resource owner, time window, ticket, and policy version captured?
+12. **Separation:** Do dev/staging/prod have distinct principals, trust, and resource scopes preventing crossover?
+13. **Kubernetes:** `Role`/`RoleBinding` in the right namespace, avoiding strong `ClusterRoleBinding`s unless necessary?
+14. **Cloud/database/queue:** Permissions scoped to exact targets, row/tenant isolation, and API object-level authorization?
+15. **Provisioning:** Are connectors/IaC idempotent, backed by an operation ledger and readback?
+16. **Joiner:** Do accounts/bindings become active only after approval and when the service legitimately starts?
+17. **Mover:** Computes `toKeep/toGrant/toRevoke`, revokes old rights, updates trust, and rechecks SoD?
+18. **Owner change:** On human owner Leaver, hands off ownership and audits credentials without mistakenly deleting the workload?
+19. **Service retirement:** Blocks new tokens, removes roles/resource policies, trust, sessions/credentials, and residual access?
+20. **Rejoin:** Never restores historical roles from old identities/usernames without fresh review?
+21. **Token/session:** Has a TTL/revocation strategy and measures effective revocation latency?
+22. **Runtime PEP:** API validates principal, action, resource, tenant, and trusted state sources without failing open?
+23. **Confused deputy:** Services acting for users check user/delegation scope as well, not just app permissions?
+24. **Concurrency:** Event versioning, idempotency, post-timeout readback, and protection against stale grants after Retired?
+25. **Reconciliation:** Detects direct grants, policy drift, and GitOps re-granting out-of-desired-state access?
+26. **Evidence:** Clear requests/approvals, role versions, target IDs, readback, and verification?
+27. **Privacy/secrets:** Audit excludes raw client secrets, tokens, private keys, cookies, and unnecessary sensitive data?
+28. **Review:** Periodic owner recertification by risk and upon service function changes, especially admin/production?
+29. **Monitoring:** Alerts on unowned, over-privileged, cross-tenant grants, residual access, and `PARTIAL` states?
+30. **Testing:** Tests both in-scope `Permit` and out-of-scope `Deny`, plus Mover/Retire/credential revocation?
 
-**Gán quyền cho service là kết hợp một danh tính máy có chủ quản với tập permission nhỏ nhất cần cho nhiệm vụ, trong phạm vi và thời gian được phép.** Hệ thống IAM phải kiểm soát **nguồn đăng ký dịch vụ, phê duyệt, RBAC/ABAC/PBAC, token/trust, provisioning, runtime authorization và reconciliation**. Khi workload thay chức năng hoặc ngừng hoạt động, quyền cũ, credential, federation trust và session phải được xử lý theo **vòng đời tương đương Joiner–Mover–Leaver**, có readback và audit. Mục tiêu cuối cùng không phải “service có tài khoản để chạy được”, mà là **service chỉ làm đúng việc cần thiết và không còn đường truy cập khi nhiệm vụ chấm dứt**.
+**Assigning permissions to a service combines a governed machine identity with the minimum permission set needed for its mission, within authorized scopes and lifetimes.** IAM systems must govern **service registration sources, approvals, RBAC/ABAC/PBAC, tokens/trust, provisioning, runtime authorization, and reconciliation**. When a workload changes functions or stops operating, obsolete permissions, credentials, federation trust, and sessions must be handled under a **Joiner–Mover–Leaver-equivalent lifecycle**, backed by readback and auditing. The ultimate goal is not "the service has an account so it runs," but rather **the service does only what is required and retains zero access paths once its mission ends**.

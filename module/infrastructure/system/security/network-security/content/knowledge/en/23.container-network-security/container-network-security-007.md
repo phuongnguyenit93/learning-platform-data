@@ -1,56 +1,56 @@
-# Bảo vệ Docker socket và control plane trong mạng container
+# Protecting the Docker Socket and Control Plane in Container Networking
 
-Một doanh nghiệp chạy ứng dụng trong container và triển khai công cụ quan sát hạ tầng bằng cách mount `/var/run/docker.sock` vào container giám sát. Công cụ cần đọc danh sách container, nhưng ngay sau đó một lỗ hổng trong dashboard giám sát khiến người lạ có thể điều khiển tiến trình bên trong. Liệu kẻ đó có thể tác động tới các container khác, máy chủ Docker hay thậm chí hệ thống điều phối? Câu trả lời phụ thuộc **quyền mà socket thực sự trao cho tiến trình**, không phụ thuộc riêng việc container có chạy bằng user non-root hoặc mount được đánh dấu `:ro`.
+An enterprise runs its applications in containers and deploys an infrastructure observability tool by mounting `/var/run/docker.sock` into a monitoring container. The tool only needs to read the container list, yet shortly afterward a vulnerability in the monitoring dashboard allows an outsider to control the process inside. Can that attacker affect other containers, the Docker host, or even the orchestration system? The answer depends on **the privileges the socket actually grants to the process**, not solely on whether the container runs as a non-root user or whether the mount is marked `:ro`.
 
-Docker socket và các giao diện quản trị container là **mặt phẳng điều khiển (control plane)**. Chúng cho phép tạo, xóa, thay đổi, kiểm tra tài nguyên chạy container; vì thế tác động tiềm tàng lớn hơn một cổng HTTP của ứng dụng bình thường. Bảo vệ chúng đòi hỏi kết hợp **phân quyền host, giới hạn bề mặt kết nối, xác thực quản trị, kiểm soát workload, audit và ứng cứu sự cố**.
+The Docker socket and container management interfaces form the **control plane**. They allow creating, deleting, modifying, and inspecting resources running containers; consequently, their potential impact is far greater than that of an ordinary application HTTP port. Protecting them requires combining **host permissions, connection surface restrictions, administrative authentication, workload controls, auditing, and incident response**.
 
-Bài thuộc chương **Bảo mật mạng container** của module **SECURITY_NETWORK_SECURITY**. Kiến thức liên quan tới phân đoạn mạng, firewall, TLS, VPN/ZTNA, NAC, mô hình hóa đe dọa, IDS/IPS, cloud IAM, DNS, kiểm soát luồng east–west và xây dựng kiến trúc mạng an toàn.
+This lesson belongs to the **Container Network Security** chapter of the **SECURITY_NETWORK_SECURITY** module. Its concepts connect to network segmentation, firewalls, TLS, VPN/ZTNA, NAC, threat modeling, IDS/IPS, cloud IAM, DNS, east–west flow control, and building secure network architectures.
 
-**Nguyên tắc trọng tâm:** ai có thể ra lệnh cho daemon/container orchestrator thường có thể gây ảnh hưởng sâu đến workload và host. **Không được coi Docker socket là “một file log để đọc”**, cũng không coi việc che API server khỏi Internet là đủ bảo vệ control plane.
+**Core principle:** anyone who can issue commands to a container daemon or orchestrator can usually exert deep impact on workloads and the host. **Never treat the Docker socket as "a log file to read"**, nor treat hiding the API server from the Internet as sufficient protection for the control plane.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Giải thích đường điều khiển từ **Docker CLI → Docker Engine API → daemon → container/runtime**, phân biệt nó với data plane ứng dụng.
-2. Phân tích vì sao quyền truy cập `/var/run/docker.sock` hoặc nhóm `docker` trong cài đặt Docker Engine Linux rootful thường **tương đương một quyền quản trị host rất mạnh**.
-3. Phân biệt **Unix socket, remote TCP API, TLS/mTLS, SSH context, rootless daemon và user namespace remapping**; hiểu giới hạn của từng biện pháp.
-4. Nhận biết rủi ro khi mount Docker socket vào container, công cụ CI/CD, dashboard hoặc Docker socket proxy.
-5. Giải thích các thành phần **Kubernetes API server, etcd, admission, RBAC, controller, scheduler, kubelet và CRI runtime socket**; không đánh đồng chúng với Docker socket.
-6. Thiết kế ranh giới mạng và quyền cho Docker host/Kubernetes control plane, bảo vệ chứng chỉ, service accounts, secrets và logs.
-7. Thực hiện kiểm tra cấu hình bằng lệnh **chỉ đọc**, lập ma trận kiểm thử phòng thủ và quy trình triển khai có rollback.
+1. Explain the control path from **Docker CLI → Docker Engine API → daemon → container/runtime**, and distinguish it from the application data plane.
+2. Analyze why access to `/var/run/docker.sock` or membership in the `docker` group on a rootful Linux Docker Engine installation is typically **equivalent to very powerful host administrative privilege**.
+3. Distinguish among **Unix socket, remote TCP API, TLS/mTLS, SSH context, rootless daemon, and user namespace remapping**; and understand the limitations of each measure.
+4. Identify the risks of mounting the Docker socket into containers, CI/CD tools, dashboards, or a Docker socket proxy.
+5. Explain the components **Kubernetes API server, etcd, admission, RBAC, controller, scheduler, kubelet, and CRI runtime socket**; and avoid conflating them with the Docker socket.
+6. Design network and permission boundaries for a Docker host / Kubernetes control plane, and protect certificates, service accounts, secrets, and logs.
+7. Perform configuration checks using **read-only** commands, build a defensive testing matrix, and establish a rollout process with rollback.
 
-## 2. Phân biệt data plane và control plane
+## 2. Distinguishing the Data Plane from the Control Plane
 
-**Data plane** vận chuyển request/response của ứng dụng và traffic giữa các workload. **Control plane** nhận quyết định quản trị, lập lịch, cập nhật trạng thái, phân phối cấu hình và điều phối tài nguyên.
+The **data plane** carries application requests/responses and traffic between workloads. The **control plane** receives management decisions, scheduling, state updates, configuration distribution, and resource orchestration.
 
-| Thành phần | Ví dụ nhiệm vụ | Nếu bị lạm dụng |
+| Component | Example Responsibilities | Impact if Abused |
 |---|---|---|
-| Ứng dụng/container data plane | API, database client, message broker, traffic nội bộ | Lộ dữ liệu hoặc lạm dụng quyền ứng dụng |
-| Docker Engine API / daemon | Tạo/chạy/dừng container, quản lý volumes, networks, images | Có thể ảnh hưởng tới nhiều container, dữ liệu và host |
-| Container runtime / CRI | Quản lý vòng đời container/pod theo yêu cầu của orchestrator | Có thể thay đổi hoặc truy cập workload trên node |
-| Kubernetes API server | Nhận/yêu cầu thay đổi API objects, xác thực và ủy quyền | Có thể đổi workloads, secrets, RBAC và toàn cluster tùy quyền |
-| Controller manager / scheduler | Đối chiếu desired state, lập lịch workload | Sai quyết định điều phối và phân phối tài nguyên |
-| Kubelet trên worker node | Quản lý pod/node cục bộ qua API server/runtime | Có thể ảnh hưởng workloads trên node |
-| etcd | Lưu trạng thái cluster và nhiều dữ liệu nhạy cảm | Lộ hoặc thay đổi thông tin điều khiển cluster |
-| CI/CD, GitOps controller | Tự động deploy, cập nhật images/manifests | Quyền triển khai có thể lan rộng nếu thiếu least privilege |
+| Application/container data plane | APIs, database clients, message brokers, internal traffic | Data exposure or abuse of application permissions |
+| Docker Engine API / daemon | Create/run/stop containers, manage volumes, networks, images | Can affect multiple containers, data, and the host |
+| Container runtime / CRI | Manage container/pod lifecycle per orchestrator requests | Can alter or access workloads on the node |
+| Kubernetes API server | Receive/process API object changes, authenticate and authorize | Can modify workloads, secrets, RBAC, and the entire cluster depending on permissions |
+| Controller manager / scheduler | Reconcile desired state, schedule workloads | Incorrect orchestration decisions and resource allocation |
+| Kubelet on worker node | Manage local pods/node via API server/runtime | Can affect workloads on the node |
+| etcd | Store cluster state and sensitive data | Disclosure or tampering with cluster control state |
+| CI/CD, GitOps controller | Automatically deploy, update images/manifests | Deployment privileges can spread broadly without least privilege |
 
-### 2.1. Docker Engine và Kubernetes không có cùng control plane
+### 2.1. Docker Engine and Kubernetes Do Not Share the Same Control Plane
 
-Một Docker host có **Docker daemon** và Docker Engine API. Kubernetes có **Kubernetes API server và các thành phần điều khiển riêng**; kubelet thường giao tiếp với runtime qua **Container Runtime Interface (CRI)**. Nhiều cluster hiện đại dùng `containerd` hoặc `CRI-O` thay vì Docker Engine trực tiếp.
+A Docker host has the **Docker daemon** and Docker Engine API. Kubernetes has the **Kubernetes API server and its own control components**; kubelet typically communicates with the runtime through the **Container Runtime Interface (CRI)**. Many modern clusters use `containerd` or `CRI-O` instead of Docker Engine directly.
 
-Không được suy ra “node chạy container” nghĩa là luôn có `/var/run/docker.sock`, hoặc “chặn Docker socket” là đã bảo vệ toàn bộ Kubernetes. Nếu runtime là containerd, socket như `/run/containerd/containerd.sock` cũng là giao diện đặc quyền cần quản lý theo threat model và cơ chế runtime.
+Do not assume that "a node runs containers" means `/var/run/docker.sock` is always present, or that "blocking the Docker socket" protects all of Kubernetes. If the runtime is containerd, a socket such as `/run/containerd/containerd.sock` is also a privileged interface that must be governed according to the threat model and runtime mechanisms.
 
-### 2.2. Sơ đồ các ranh giới điều khiển
+### 2.2. Control Boundary Diagram
 
 ~~~mermaid
 flowchart TD
-    subgraph CLIENT["Ranh giới 1: Identity / management access"]
+    subgraph CLIENT["Boundary 1: Identity / management access"]
       OP["Operator / automation"]
       CICD["CI/CD / GitOps"]
     end
-    subgraph DOCKER["Docker host riêng lẻ"]
-      API["Docker Engine API: Unix socket hoặc remote endpoint"]
+    subgraph DOCKER["Standalone Docker host"]
+      API["Docker Engine API: Unix socket or remote endpoint"]
       DAEMON["Docker daemon"]
       CONT["Containers / volumes / networks"]
     end
@@ -59,7 +59,7 @@ flowchart TD
       ADMISSION["AuthN, AuthZ, admission"]
       STORE[("etcd")]
       CTRL["Controllers / scheduler"]
-      KUBELET["Kubelet trên node"]
+      KUBELET["Kubelet on node"]
       CRI["CRI runtime: containerd / CRI-O"]
       POD["Pods / network / volumes"]
     end
@@ -73,60 +73,60 @@ flowchart TD
     KAPI --> KUBELET --> CRI --> POD
 ~~~
 
-Hình là **mô hình logic**, không biểu diễn chính xác toàn bộ giao thức và luồng nội bộ của từng sản phẩm. Đặc biệt, Kubernetes không cần Docker daemon ở node khi CRI sử dụng một runtime khác.
+This diagram is a **logical model** and does not depict the exact protocols and internal flows of every product. In particular, Kubernetes does not need a Docker daemon on a node when CRI uses another runtime.
 
-## 3. Docker socket là gì và vì sao nhạy cảm?
+## 3. What Is the Docker Socket and Why Is It Sensitive?
 
-Trên nhiều cài đặt Docker Engine Linux rootful, Docker daemon lắng nghe qua Unix domain socket `/var/run/docker.sock`. Docker CLI dùng socket đó để gửi **Docker Engine API** request; daemon sẽ thực thi các thao tác có quyền tương ứng với chính nó.
+On many rootful Linux Docker Engine installations, the Docker daemon listens on the Unix domain socket `/var/run/docker.sock`. The Docker CLI uses that socket to send **Docker Engine API** requests; the daemon then executes operations with the privileges it holds.
 
 ~~~text
 Docker CLI / SDK / automation
         |
-        |  HTTP API qua Unix domain socket
+        |  HTTP API over Unix domain socket
         v
 /var/run/docker.sock
         |
         v
 Docker daemon (dockerd)
         |
-        +-- Quản lý containers
-        +-- Quản lý volumes / bind mounts
-        +-- Quản lý images và networks
-        +-- Tương tác với host/runtime
+        +-- Manage containers
+        +-- Manage volumes / bind mounts
+        +-- Manage images and networks
+        +-- Interact with host/runtime
 ~~~
 
-Socket không chỉ trả về danh sách trạng thái. API còn có những thao tác **có tác dụng thay đổi** như tạo container với cấu hình nhạy cảm, mount đường dẫn host, quản lý volumes/networks và điều khiển vòng đời workload. Khi daemon chạy bằng quyền mạnh trên host, người điều khiển API có thể có khả năng vượt khỏi phạm vi của một container ứng dụng bình thường.
+The socket does not merely return status lists. The API also includes **mutating** operations such as creating containers with sensitive configurations, mounting host paths, managing volumes/networks, and controlling workload lifecycles. When the daemon runs with strong host privileges, anyone controlling the API may gain capabilities beyond the scope of an ordinary application container.
 
-### 3.1. Tại sao nhóm `docker` thường được coi là đặc quyền cao?
+### 3.1. Why Is the `docker` Group Considered High Privilege?
 
-Ở Docker Engine Linux rootful, quyền socket thường được phân cho `root` và nhóm `docker` hoặc một nhóm được cấu hình. Người được phép kết nối tới socket có thể yêu cầu daemon thực thi nhiều thao tác quản trị.
+On rootful Linux Docker Engine, socket permissions are usually assigned to `root` and the `docker` group (or a configured group). Anyone permitted to connect to the socket can ask the daemon to perform many administrative actions.
 
-**Hệ quả:** với cấu hình rootful phổ biến, **thêm một user vào nhóm `docker` gần tương đương trao quyền root ở góc độ khả năng kiểm soát host**. Việc user đó chạy lệnh Docker CLI bằng tài khoản không phải root **không** làm các thao tác daemon trở thành an toàn.
+**Consequence:** under common rootful configurations, **adding a user to the `docker` group is nearly equivalent to granting root privileges from a host-control standpoint**. Running Docker CLI commands from a non-root user account **does not** make daemon operations safe.
 
-Không nên:
+Do not:
 
-- Tự động thêm mọi developer, CI agent hoặc service account vào `docker` group.
-- Đặt quyền socket thành `0666` để sửa nhanh lỗi `permission denied`.
-- Đặt socket trong shared folder cho nhiều ứng dụng không đáng tin.
-- Dùng quyền truy cập socket làm bằng chứng “đã chỉ cấp read-only Docker monitoring”.
+- Automatically add every developer, CI agent, or service account to the `docker` group.
+- Set socket permissions to `0666` as a quick fix for `permission denied` errors.
+- Place the socket in a shared folder accessible to multiple untrusted applications.
+- Use socket access as evidence that "only read-only Docker monitoring was granted."
 
-### 3.2. Socket Unix không phải API public, nhưng vẫn là một điểm vào
+### 3.2. A Unix Socket Is Not a Public API, Yet It Remains an Entry Point
 
-Unix socket không tự có địa chỉ IP để client trên Internet gọi trực tiếp. Tuy nhiên:
+A Unix socket does not inherently have an IP address for clients on the Internet to call directly. However:
 
-- Một container **bind-mount socket** có thể gửi API request tới daemon.
-- Một tiến trình local bị chiếm quyền có thể dùng socket nếu OS permissions/ACL cho phép.
-- TCP proxy hoặc một dịch vụ gateway đặt trước socket có thể **biến khả năng quản trị local thành khả năng truy cập qua mạng**.
-- Quyền filesystem, mount namespace, SELinux/AppArmor/LSM và hardening host có thể tác động tới việc truy cập; phải kiểm chứng hiệu lực cụ thể.
+- A container with a **bind-mounted socket** can send API requests to the daemon.
+- A compromised local process can use the socket if OS permissions/ACLs allow it.
+- A TCP proxy or gateway service placed in front of the socket can **turn local administrative capability into network-accessible control**.
+- Filesystem permissions, mount namespaces, SELinux/AppArmor/LSM, and host hardening can affect access; actual effectiveness must be verified.
 
-**Có mount socket vào container** thường quan trọng hơn việc socket “nằm ở path nào”.
+**Whether the socket is mounted into a container** usually matters more than "what path" the socket resides at.
 
-## 4. Sai lầm: mount Docker socket với `:ro` là đủ
+## 4. Misconception: Mounting the Docker Socket with `:ro` Is Enough
 
-Ví dụ một cấu hình **không an toàn**:
+Example of an **insecure** configuration:
 
 ~~~yaml
-# ANTI-PATTERN — CHỈ ĐỌC, KHÔNG TRIỂN KHAI.
+# ANTI-PATTERN — READ ONLY, DO NOT DEPLOY.
 services:
   dashboard:
     image: registry.example.test/monitoring/dashboard:demo
@@ -134,147 +134,147 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 ~~~
 
-**Lý do:** hậu tố `:ro` chủ yếu liên quan tới cách mount filesystem trong container. Socket là **endpoint IPC**; nếu tiến trình vẫn được phép mở kết nối và gửi Docker Engine API requests thì nó có thể yêu cầu các thao tác **ghi/thay đổi** qua API. Nó **không biến daemon thành API read-only**.
+**Reason:** the `:ro` suffix mainly governs how the filesystem mount behaves inside the container. The socket is an **IPC endpoint**; if the process is still allowed to open a connection and send Docker Engine API requests, it can invoke **write/mutating** operations through the API. It **does not turn the daemon into a read-only API**.
 
-Do đó câu “dashboard chỉ cần đọc nên gắn Docker socket `:ro`” thường là một nhận định sai về security boundary.
+Therefore, claiming "the dashboard only needs to read, so we mounted the Docker socket `:ro`" is a common misconception about security boundaries.
 
-### 4.1. Khi container bị xâm nhập, blast radius có thể lớn tới đâu?
+### 4.1. When a Container Is Compromised, How Large Can the Blast Radius Be?
 
 ~~~mermaid
 flowchart TD
-    A["Dashboard / agent có lỗ hổng"] --> B["Attacker điều khiển tiến trình trong container"]
-    B --> C{"Container nhìn thấy Docker socket và có quyền kết nối?"}
-    C -->|"Không"| D["Phạm vi ảnh hưởng tiếp tục phụ thuộc quyền workload, network, volumes"]
-    C -->|"Có"| E["Có thể yêu cầu Docker daemon thực hiện các thao tác được API cho phép"]
-    E --> F["Nguy cơ ảnh hưởng containers khác, volumes, networks và host"]
-    F --> G["Tác động tới dữ liệu, thông tin xác thực và khả năng phục vụ"]
+    A["Dashboard / agent has a vulnerability"] --> B["Attacker controls process inside container"]
+    B --> C{"Can container see Docker socket and connect?"}
+    C -->|"No"| D["Blast radius still depends on workload, network, and volume permissions"]
+    C -->|"Yes"| E["Can instruct Docker daemon to run API-permitted operations"]
+    E --> F["Risk of impacting other containers, volumes, networks, and the host"]
+    F --> G["Impact to data, credentials, and service availability"]
 ~~~
 
-Đây là **chuỗi rủi ro khái niệm**, không phải hướng dẫn khai thác. Nó cho thấy một thành phần có quyền API quản trị có thể biến một lỗi ứng dụng thành **sự cố hạ tầng**.
+This is a **conceptual risk chain**, not an exploitation guide. It illustrates how a component with administrative API privileges can escalate an application bug into an **infrastructure incident**.
 
-### 4.2. “Chỉ có root trong container mới nguy hiểm” có đúng không?
+### 4.2. Is It True That "Only Root Inside the Container Is Dangerous"?
 
-Không. Một tiến trình không phải root trong container **vẫn có thể** truy cập socket khi OS permissions, group IDs/ACL hoặc cơ chế mount cho phép. Quyền của Docker daemon có thể khác rất xa quyền UID của tiến trình gọi.
+No. A non-root process inside a container **can still** access the socket if OS permissions, group IDs/ACLs, or mount mechanisms allow it. The Docker daemon's privileges can differ drastically from the calling process's UID.
 
-Biện pháp `USER non-root` có ích trong hardening workload, nhưng **không thay** việc cắt đường truy cập Docker Engine API.
+Setting `USER non-root` helps harden a workload, but it **does not replace** cutting off access to the Docker Engine API.
 
-## 5. Quản lý Docker daemon local: nguyên tắc nền tảng
+## 5. Managing a Local Docker Daemon: Foundational Principles
 
-| Biện pháp | Điều nó giảm thiểu | Giới hạn |
+| Measure | What It Mitigates | Limitations |
 |---|---|---|
-| Không mount Docker socket vào ứng dụng | Giảm đường truy cập daemon từ workload | Ứng dụng có thể còn kênh đặc quyền khác |
-| Giới hạn root và nhóm được phép dùng socket | Giảm số principal có quyền điều khiển Docker | Nhóm được phép vẫn có quyền lớn |
-| Hardening host, SSH, OS patches | Giảm đường chiếm quyền host trực tiếp | Không thay kiểm soát Engine API |
-| Rootless Docker khi phù hợp | Giảm quyền hệ thống của daemon và runtime dưới user riêng | Chiếm quyền user đó vẫn gây ảnh hưởng lớn; có giới hạn tính năng |
-| User namespace remapping | Ánh xạ UID/GID container sang host UID/GID khác | Không loại bỏ quyền mạnh của daemon rootful hoặc socket |
-| Không dùng `--privileged`/host namespaces nếu không cần | Thu hẹp khả năng của container | Một socket có toàn quyền vẫn là vấn đề riêng |
-| SELinux/AppArmor/seccomp/capabilities | Giảm quyền workload trong nhiều tình huống | Không đảm bảo ngăn Docker API quản trị đã được cấp |
-| Host firewall/mgmt segmentation | Giảm network reachability tới remote daemon | Không bảo vệ local socket nếu bị mount |
+| Do not mount Docker socket into applications | Cuts daemon access path from workloads | Applications may still have other privileged channels |
+| Restrict root and the group allowed to use the socket | Reduces principals permitted to control Docker | Allowed group still holds extensive privileges |
+| Host hardening, SSH, OS patches | Reduces direct host compromise paths | Does not replace Engine API controls |
+| Rootless Docker where appropriate | Reduces system privileges of daemon and runtime under a dedicated user | Compromising that user still causes major impact; has feature limitations |
+| User namespace remapping | Maps container UID/GID to different host UID/GID | Does not eliminate strong privileges of a rootful daemon or socket |
+| Avoid `--privileged` / host namespaces unless needed | Narrows container capabilities | A full-privilege socket remains a separate issue |
+| SELinux/AppArmor/seccomp/capabilities | Reduces workload privileges in many scenarios | Does not guarantee blocking authorized Docker API management calls |
+| Host firewall / management segmentation | Reduces network reachability to remote daemon | Does not protect a local socket if mounted |
 
-### 5.1. Rootful, rootless và user namespace remapping
+### 5.1. Rootful, Rootless, and User Namespace Remapping
 
-**Docker Engine rootful**: daemon thường có quyền hệ thống cao, cần đối xử với API như một giao diện quản trị host.
+**Rootful Docker Engine**: the daemon usually holds high system privileges, so its API must be treated as a host administration interface.
 
-**Rootless mode**: daemon và container runtime hoạt động dưới một tài khoản người dùng không đặc quyền với các cơ chế namespace hỗ trợ. Nó có thể giảm **tác động tới host root**, nhưng không làm socket rootless trở thành an toàn với ứng dụng không tin cậy. Ai điều khiển daemon rootless vẫn có thể tác động tới containers, images, volumes và dữ liệu thuộc phạm vi tài khoản đó.
+**Rootless mode**: the daemon and container runtime run under an unprivileged user account using supporting namespace mechanisms. It can reduce **impact on host root**, yet it does not make a rootless socket safe for untrusted applications. Anyone controlling the rootless daemon can still affect containers, images, volumes, and data owned by that account.
 
-**`userns-remap`**: ánh xạ người dùng bên trong container sang UID/GID khác ở host. Nó giảm một số rủi ro giữa container và host nhưng **khác rootless daemon**: Docker daemon vẫn có thể là rootful.
+**`userns-remap`**: maps users inside containers to different UIDs/GIDs on the host. It mitigates certain container-to-host risks, but **differs from a rootless daemon**: the Docker daemon itself can still be rootful.
 
-Khi đánh giá, phải biết chế độ được bật **thật sự**, các exceptions, volume permissions, network driver support và rủi ro tương thích ứng dụng.
+During assessment, determine which mode is **actually** enabled, along with exceptions, volume permissions, network driver support, and application compatibility risks.
 
-### 5.2. Docker Desktop khác Docker Engine Linux server
+### 5.2. Docker Desktop Differs from Linux Server Docker Engine
 
-Trên macOS/Windows, Docker Desktop thường dùng VM/lớp tích hợp riêng để cung cấp Docker Engine và kết nối với host. Đường socket và blast radius có thể khác với Docker Engine Linux trực tiếp.
+On macOS/Windows, Docker Desktop typically uses a VM/dedicated integration layer to provide Docker Engine and connect to the host. Socket paths and blast radius can differ from native Linux Docker Engine.
 
-Không áp một cách máy móc mô hình `/var/run/docker.sock` ở host Linux cho mọi platform, nhưng vẫn cần coi **quyền điều khiển Engine API** là đặc quyền cao trong môi trường tương ứng.
+Do not mechanically apply the Linux `/var/run/docker.sock` model to every platform, while still treating **Engine API control** as a high privilege in each environment.
 
-## 6. Remote Docker API: bảo vệ kênh quản trị
+## 6. Remote Docker API: Protecting the Management Channel
 
-Docker Engine có thể được cấu hình lắng nghe qua mạng thay vì chỉ Unix socket. Những cổng TCP **2375/2376** thường xuất hiện trong tài liệu/triển khai (2375 thường gắn với endpoint không TLS, 2376 thường gắn với TLS), nhưng **số cổng không tự chứng minh có mã hóa hoặc xác thực**.
+Docker Engine can be configured to listen over the network rather than only on a Unix socket. TCP ports **2375/2376** appear frequently in documentation and deployments (2375 is commonly associated with non-TLS endpoints, 2376 with TLS), yet **a port number alone does not prove encryption or authentication**.
 
-### 6.1. Rủi ro của unauthenticated TCP API
+### 6.1. Risks of an Unauthenticated TCP API
 
-Nếu Docker Engine API nghe trên địa chỉ mạng mà không có cơ chế xác thực/ủy quyền phù hợp, principal có reachability có thể điều khiển daemon ở phạm vi API hỗ trợ. Đây là **rủi ro nghiêm trọng**, kể cả khi port chỉ mở trong VPC/VPN; một workload nội bộ bị xâm nhập vẫn có thể tiếp cận.
+If the Docker Engine API listens on a network address without proper authentication/authorization, any principal with reachability can control the daemon within the API's scope. This is a **critical risk**, even if the port is open only inside a VPC/VPN; a compromised internal workload can still reach it.
 
-Không:
+Do not:
 
-- Public Docker Engine API trên `0.0.0.0` hoặc Internet như một endpoint quản trị thông thường.
-- Coi “đã ở sau VPN” là thay thế cho authentication của Engine API.
-- Bật remote TCP không TLS chỉ để dashboard/CI/CD hoạt động dễ hơn.
-- Đưa certificate private key, bearer token hoặc access credentials vào URL, container image hay log.
+- Expose the Docker Engine API on `0.0.0.0` or the Internet like an ordinary management endpoint.
+- Treat "being behind a VPN" as a substitute for Engine API authentication.
+- Enable unencrypted remote TCP just to make dashboards or CI/CD easier to connect.
+- Embed certificate private keys, bearer tokens, or access credentials in URLs, container images, or logs.
 
-### 6.2. SSH context hoặc TLS/mTLS
+### 6.2. SSH Context or TLS/mTLS
 
-Các phương án quản trị từ xa có thể bao gồm:
+Remote management options can include:
 
-- **Docker context qua SSH**, tận dụng xác thực SSH, quản lý host keys, quản trị user và chặn quyền ở host.
-- **Docker daemon qua TLS với client certificate authentication** khi cấu hình phù hợp, cộng với kiểm tra server certificate, vòng đời CA/certs và firewall.
-- **Management gateway/bastion** có MFA, phê duyệt phiên, ghi audit và đường kết nối hạn chế.
+- **Docker context over SSH**, leveraging SSH authentication, host key management, user administration, and host-level access restrictions.
+- **Docker daemon over TLS with client certificate authentication** when properly configured, along with server certificate verification, CA/certificate lifecycle management, and firewalls.
+- **Management gateway/bastion** with MFA, session approval, audit logging, and restricted network paths.
 
-Nhưng **TLS/mTLS xác nhận peer không tự tạo RBAC chi tiết theo từng Docker Engine API action**. Nếu mọi client certificate hợp lệ có thể gọi toàn bộ API, mTLS chỉ xác định ai có quyền rất lớn; vẫn cần thiết kế ít principal, kiểm soát endpoint và chủ sở hữu.
+However, **peer verification via TLS/mTLS does not automatically provide fine-grained RBAC per Docker Engine API action**. If every valid client certificate can invoke the entire API, mTLS only identifies who holds broad power; you still need few principals, endpoint controls, and clear ownership.
 
-### 6.3. Trust boundary cho remote management
+### 6.3. Trust Boundary for Remote Management
 
 ~~~mermaid
 flowchart LR
-    DEV["Operator được ủy quyền"] -->|"MFA / device compliance"| BASTION["Bastion / management zone"]
-    BASTION -->|"SSH hoặc mTLS được quản lý"| DAEMON["Docker Engine API"]
+    DEV["Authorized operator"] -->|"MFA / device compliance"| BASTION["Bastion / management zone"]
+    BASTION -->|"Managed SSH or mTLS"| DAEMON["Docker Engine API"]
     DAEMON --> WORK["Containers / volumes / networks"]
-    APP["Ứng dụng public/guest"] -.->|"DENY tới Engine API"| DAEMON
+    APP["Public/guest application"] -.->|"DENY to Engine API"| DAEMON
     AUDIT["Identity + host audit"] -.-> BASTION
     AUDIT -.-> DAEMON
 ~~~
 
-Mục tiêu là **giảm số đường tới daemon**, xác định principal thực, tránh exposed port và có bằng chứng về những thao tác quản trị. Nếu sử dụng proxy đặt trước socket, proxy trở thành một thành phần nhạy cảm phải được harden/audit độc lập.
+The goal is to **reduce paths to the daemon**, identify real principals, avoid exposed ports, and retain evidence of administrative actions. If a proxy is placed in front of the socket, the proxy itself becomes a sensitive component that must be independently hardened and audited.
 
-## 7. Docker socket proxy và cách hiểu “read-only”
+## 7. Docker Socket Proxy and What "Read-Only" Really Means
 
-Một số hệ thống sử dụng **Docker socket proxy** để agent gọi một tập API đã cho phép thay vì truy cập toàn daemon. Hướng tiếp cận này **có thể giảm quyền** nếu được thiết kế cẩn thận, nhưng không được đánh giá bằng tên sản phẩm hoặc một checkbox.
+Some systems deploy a **Docker socket proxy** so an agent calls an allowed subset of APIs rather than accessing the entire daemon. This approach **can reduce privilege** if carefully designed, but it must never be judged by product name or a checkbox.
 
-Những điều phải xác minh:
+Things to verify:
 
-1. Proxy có **allowlist endpoint + HTTP method** cụ thể hay chỉ chặn sơ sài theo prefix?
-2. Các endpoint chỉ dùng GET có thực sự **không đổi trạng thái** và không lộ dữ liệu nhạy cảm trong bối cảnh deployment không?
-3. Proxy có parse URL/method, encoding và HTTP semantics nhất quán không? Có đường bypass tới socket gốc không?
-4. Agent/proxy có thể xem **container environment, command, mount path, network topology, logs hoặc image metadata** chứa thông tin nhạy cảm không?
-5. Proxy được đặt trong network policy riêng, authenticated, audit và update như một critical component không?
-6. Có cơ chế **revocation và deny-by-default** khi proxy hoặc backend lỗi không?
+1. Does the proxy enforce a specific **endpoint + HTTP method allowlist**, or only naive prefix blocking?
+2. Are GET-only endpoints genuinely **non-state-changing** and free of sensitive data exposure in your deployment context?
+3. Does the proxy parse URL/method, encoding, and HTTP semantics consistently? Is there any bypass path directly to the underlying socket?
+4. Can the agent/proxy view **container environment variables, commands, mount paths, network topology, logs, or image metadata** containing sensitive details?
+5. Is the proxy placed in a dedicated network policy, authenticated, audited, and updated as a critical component?
+6. Are there **revocation and deny-by-default** controls when the proxy or backend fails?
 
-**API chỉ đọc không đồng nghĩa không nhạy cảm**: metadata về host, container, biến môi trường, image registry, đường mount hoặc application logs có thể giúp lộ secret hay cấu trúc mạng. Nếu một phần dữ liệu là bí mật, cần hạn chế **nội dung có thể đọc**, không chỉ chặn POST/DELETE.
+**A read-only API does not mean non-sensitive**: metadata about hosts, containers, environment variables, image registries, mount paths, or application logs can expose secrets or network architecture. If part of that data is confidential, you must restrict **what can be read**, not merely block POST/DELETE.
 
-### 7.1. Phương án thay socket mount vào workload
+### 7.1. Alternatives to Mounting the Socket into Workloads
 
-- Dùng **telemetry exporter/agent được quản trị** thu đúng chỉ số, ghi ra API quan sát ít quyền hoặc metrics sink.
-- Dùng **host-level monitoring do operator kiểm soát**, tránh truyền Docker API socket vào dashboard public.
-- Dùng hệ thống orchestration API có **RBAC và audit thực sự**, không tạo một proxy Docker API không có identity.
-- Dùng hệ thống build tách riêng khỏi production host/daemon, có credential ngắn hạn và giới hạn mạng.
-- Khi bắt buộc dùng socket, ghi rõ quyết định ngoại lệ, owner, threat model, blast radius, hardening và kế hoạch loại bỏ.
+- Use a **managed telemetry exporter/agent** that collects only the required metrics and writes to a low-privilege observability API or metrics sink.
+- Use **operator-controlled host-level monitoring** instead of passing the Docker API socket into a public dashboard.
+- Use an orchestration API with **real RBAC and auditing**, rather than creating an unauthenticated Docker API proxy.
+- Use build systems separated from production hosts/daemons, with short-lived credentials and network restrictions.
+- Whenever a socket is strictly unavoidable, document the exception decision, owner, threat model, blast radius, hardening, and deprecation plan.
 
-Không yêu cầu từng ứng dụng biết cấu trúc Docker daemon để tự giám sát các container khác nếu có thể lấy metrics từ lớp quan sát được hỗ trợ.
+Do not require every application to know Docker daemon internals just to monitor other containers when metrics can come from a supported observability layer.
 
-## 8. CI/CD, Docker-in-Docker và build containers
+## 8. CI/CD, Docker-in-Docker, and Build Containers
 
-Pipeline có thể cần build/push images nhưng **không nhất thiết cần socket của Docker daemon production**.
+Pipelines may need to build/push images, yet they **do not necessarily need the socket of a production Docker daemon**.
 
-| Mô hình | Nguy cơ thường gặp | Cách giảm rủi ro |
+| Model | Common Risks | Risk Mitigation |
 |---|---|---|
-| CI agent mount Docker socket của host | Pipeline có thể điều khiển daemon host | Tách build runner, không dùng production daemon, hạn chế repo/job được phép |
-| Docker-in-Docker (DinD) | Có thể cần privileges/network/volumes rộng tùy cấu hình | Đánh giá rootless/isolated runner, lifecycle ngắn, quota và network |
-| Remote builder | Client gửi build tới builder khác | mTLS/SSH, identity, network policy, registry controls |
-| Daemonless/rootless build tooling | Giảm phụ thuộc socket Docker rootful trong một số môi trường | Vẫn phải bảo vệ runner filesystem, registry credential và supply chain |
-| Shared multi-tenant runner | Job của nhiều nhóm dùng cùng host/daemon | Isolation cứng, không cho tenant dùng socket chung, ephemeral runners |
+| CI agent mounting host Docker socket | Pipeline can control the host daemon | Separate build runners, avoid production daemons, restrict allowed repos/jobs |
+| Docker-in-Docker (DinD) | May require broad privileges/network/volumes depending on setup | Evaluate rootless/isolated runners, short lifecycle, quotas, and network controls |
+| Remote builder | Clients send builds to another builder | mTLS/SSH, identity, network policy, registry controls |
+| Daemonless/rootless build tooling | Reduces reliance on rootful Docker socket in some environments | Still must protect runner filesystem, registry credentials, and supply chain |
+| Shared multi-tenant runner | Jobs from multiple teams share the same host/daemon | Hard isolation, forbid shared tenant socket access, ephemeral runners |
 
-**Build script từ repository không tin cậy** có thể chạy với quyền của CI agent. Nếu agent có quyền Docker daemon host, việc “chỉ được build image” có thể trở thành quyền điều khiển nhiều workload. Phải review **pull request từ fork, token scope, secrets injection, cache/shared volumes và registry pushes**.
+**Build scripts from untrusted repositories** can execute with the CI agent's privileges. If the agent has access to the host Docker daemon, "merely building an image" can become control over many workloads. Always review **pull requests from forks, token scopes, secret injection, shared caches/volumes, and registry pushes**.
 
-Một pipeline phát hành image không nên tự có quyền `cluster-admin` hoặc quyền tạo Pod đặc quyền nếu nhiệm vụ chỉ là push image và yêu cầu deploy được duyệt.
+An image release pipeline should not automatically hold `cluster-admin` or permission to create privileged Pods if its job is only to push images and submit approved deployment requests.
 
-## 9. Kubernetes control plane: ngoài Docker socket còn gì?
+## 9. Kubernetes Control Plane: What Else Exists Beyond the Docker Socket?
 
-Trong Kubernetes, thành phần trung tâm là **kube-apiserver**. Yêu cầu API thường trải qua:
+In Kubernetes, the central component is **kube-apiserver**. API requests typically pass through:
 
-1. **Authentication:** principal là ai (client cert, token, OIDC hoặc cơ chế khác)?
-2. **Authorization:** principal có quyền với verb/resource/namespace đó không (ví dụ RBAC, webhook, node authorization theo cấu hình)?
-3. **Admission:** các chính sách validate/mutate được áp sau khi đã authorize theo luồng API phù hợp.
-4. **Persistence:** desired state được lưu vào etcd và controller/node sẽ thực hiện theo kiến trúc Kubernetes.
+1. **Authentication:** who is the principal (client cert, token, OIDC, or other mechanism)?
+2. **Authorization:** does the principal have permission for that verb/resource/namespace (e.g., RBAC, webhook, node authorization per configuration)?
+3. **Admission:** validating/mutating policies applied after authorization along the appropriate API flow.
+4. **Persistence:** desired state is stored in etcd, and controllers/nodes carry it out per Kubernetes architecture.
 
 ~~~mermaid
 sequenceDiagram
@@ -285,212 +285,212 @@ sequenceDiagram
     participant DB as etcd
     participant NODE as Kubelet / runtime
     O->>API: Kubernetes API request
-    API->>AU: Xác thực và kiểm tra quyền
-    AU-->>API: Allow hoặc Deny
-    opt Request được cho phép và cần admission
-        API->>AD: Mutating/validating admission theo quy tắc
+    API->>AU: Authenticate and authorize
+    AU-->>API: Allow or Deny
+    opt Request allowed and admission applies
+        API->>AD: Mutating/validating admission per rules
         AD-->>API: Allowed/Denied/modified object
     end
-    API->>DB: Lưu/đọc trạng thái theo thao tác
-    DB-->>API: Kết quả
+    API->>DB: Store/read state per operation
+    DB-->>API: Result
     API-->>O: API response
-    Note over NODE: Controller và kubelet quan sát desired state, thực thi sau đó
+    Note over NODE: Controllers and kubelet observe desired state and reconcile later
 ~~~
 
-Sơ đồ rút gọn; không phải mọi request đều có admission webhooks, và quá trình điều khiển reconciliation không phải một RPC trực tiếp từ client tới node. **Kubernetes RBAC chỉ kiểm soát hành vi qua API server**, không tự ngăn người có quyền trực tiếp vào host/runtime socket.
+This diagram is simplified; not every request invokes admission webhooks, and reconciliation is not a direct client-to-node RPC. **Kubernetes RBAC only governs actions through the API server**; it does not by itself block someone with direct access to a host or runtime socket.
 
-### 9.1. Kubernetes API server là endpoint đặc quyền
+### 9.1. The Kubernetes API Server Is a Privileged Endpoint
 
-- Hạn chế network reachability tới API server theo môi trường quản trị (private endpoint, authorized networks, VPN/ZTNA hoặc firewall phù hợp).
-- Xác thực client identity và dùng MFA/conditional access qua IdP/bastion khi thiết kế hỗ trợ.
-- Không dùng tài khoản/credential admin chung cho toàn bộ automation.
-- Có audit policy, lưu nhật ký truy cập/chính sách phù hợp và giám sát các hành vi nhạy cảm.
-- Kiểm soát certificate, OIDC/JWKS, encryption và rotation của thành phần điều khiển.
-- Tách đường **operator management** khỏi đường **workload-to-API** theo threat model; không cho public web container quyền truy cập admin endpoint.
+- Restrict network reachability to the API server to administrative environments (private endpoints, authorized networks, VPN/ZTNA, or appropriate firewalls).
+- Authenticate client identity and use MFA/conditional access via IdP/bastion where architecture supports it.
+- Avoid sharing a single admin account/credential across all automation.
+- Maintain an audit policy, store access/policy logs securely, and monitor sensitive operations.
+- Manage certificates, OIDC/JWKS, encryption, and rotation for control components.
+- Separate **operator management** paths from **workload-to-API** paths per the threat model; never give a public web container access to an admin endpoint.
 
-Một API server chỉ reachable trong VPC vẫn có thể bị lạm dụng từ pod/VM nội bộ có credential hợp lệ nhưng bị đánh cắp. **Private control-plane endpoint là một lớp network boundary, không thay authentication/authorization**.
+An API server reachable only inside a VPC can still be abused from an internal pod/VM holding a valid stolen credential. **A private control-plane endpoint is a network boundary layer, not a replacement for authentication/authorization**.
 
-## 10. RBAC: một quyền nhỏ có thể có tác động lớn
+## 10. RBAC: A Small Permission Can Carry Large Impact
 
-RBAC liên kết **subjects** (user, group, ServiceAccount) với **Role/ClusterRole** và các **verbs** trên resources. Namespace scoping rất quan trọng nhưng không tự bảo đảm quyền là thấp nếu resource/verb có khả năng leo thang.
+RBAC binds **subjects** (users, groups, ServiceAccounts) to **Roles/ClusterRoles** and **verbs** on resources. Namespace scoping is important, yet it does not guarantee low privilege if the resource/verb enables escalation.
 
-| Quyền/trường hợp | Tác động cần xem xét | Giảm rủi ro |
+| Permission / Case | Impact to Assess | Risk Mitigation |
 |---|---|---|
-| `get/list/watch secrets` | Có thể đọc dữ liệu chứng thực nhạy cảm | Chỉ cấp cho thành phần bắt buộc, hạn chế namespace |
-| `create/update pods` | Có thể chạy workload trong namespace, dùng SA và capabilities được phép | Pod Security Admission/policy, SA controls, quota và RBAC |
-| `pods/exec` và `pods/attach` | Có thể thao tác phiên chạy của container | Cấp cực hẹp, audit phiên và approval |
-| `create serviceaccounts/token` | Có thể xin token cho service account theo scope quyền | Xem như quyền nhạy cảm, rà soát TokenRequest |
-| `bind`, `escalate` hoặc sửa RBAC | Có thể tăng quyền nếu không kiểm soát | Giới hạn quyền và kiểm tra role bindings |
-| `impersonate` | Có thể thực hiện thao tác dưới identity khác nếu được cấp | Chỉ dùng cho automation tin cậy và audit |
-| Sửa admission webhooks/policies | Có thể làm yếu kiểm soát tạo workload | Quyền control-plane rất hẹp, review hai người |
-| `cluster-admin` | Quyền cực rộng trên cluster | Không cấp làm mặc định cho developer/CI |
+| `get/list/watch secrets` | Can read sensitive authentication material | Grant only to required components, scope to namespace |
+| `create/update pods` | Can run workloads in namespace, using allowed SA and capabilities | Pod Security Admission/policy, SA controls, quotas, and RBAC |
+| `pods/exec` and `pods/attach` | Can interact with running container sessions | Grant very narrowly, audit sessions and require approval |
+| `create serviceaccounts/token` | Can request tokens for service accounts within permission scope | Treat as sensitive privilege, review TokenRequest usage |
+| `bind`, `escalate`, or edit RBAC | Can escalate privileges if uncontrolled | Restrict permissions and audit role bindings |
+| `impersonate` | Can perform actions under another identity if granted | Restrict to trusted automation and audit closely |
+| Edit admission webhooks/policies | Can weaken workload creation controls | Very narrow control-plane permission, two-person review |
+| `cluster-admin` | Extremely broad cluster-wide privileges | Never grant by default to developers or CI |
 
-Một principal có quyền **tạo Pod** trong namespace có ServiceAccount nhiều quyền, hoặc được phép tạo Pod với host access trong cluster không có admission phù hợp, có thể gián tiếp tăng khả năng thao tác. **RBAC phải được đánh giá cùng Pod Security Admission, ServiceAccount permissions và điều kiện runtime**, không chỉ xem tên Role.
+A principal allowed to **create Pods** in a namespace containing a high-privilege ServiceAccount, or allowed to create Pods with host access in a cluster lacking proper admission controls, can indirectly expand operational reach. **RBAC must be evaluated alongside Pod Security Admission, ServiceAccount permissions, and runtime conditions**, not merely by Role name.
 
-### 10.1. Namespace không tự là một ranh giới bảo mật hoàn chỉnh
+### 10.1. Namespaces Are Not Complete Security Boundaries by Themselves
 
-Namespace hỗ trợ phân nhóm tài nguyên và áp RBAC, quota, policies; nhưng:
+Namespaces help group resources and apply RBAC, quotas, and policies; however:
 
-- Một `ClusterRoleBinding` rộng có thể vượt phạm vi namespace.
-- Host-level containers, volumes hoặc sockets có thể mở đường vượt isolation nếu policy cho phép.
-- CNI/NetworkPolicy không mặc định cách ly mọi traffic giữa namespace.
-- Đối tượng cluster-scoped vẫn ảnh hưởng tới nhiều namespace.
-- Dữ liệu tenant cần **authorization riêng ở ứng dụng**.
+- A broad `ClusterRoleBinding` can cross namespace boundaries.
+- Host-level containers, volumes, or sockets can bypass isolation if policies allow them.
+- CNI/NetworkPolicy does not by default isolate all traffic between namespaces.
+- Cluster-scoped objects still affect multiple namespaces.
+- Tenant data still requires **separate application-level authorization**.
 
-Trong môi trường multi-tenant có đối thủ không tin cậy, một cluster dùng namespace riêng **không tự tương đương** các cluster/host cô lập hoàn toàn.
+In multi-tenant environments with untrusted adversaries, a single cluster with separate namespaces is **not automatically equivalent** to completely isolated clusters or hosts.
 
-## 11. Admission controls và Pod Security Admission
+## 11. Admission Controls and Pod Security Admission
 
-Kubernetes hỗ trợ **Pod Security Admission (PSA)** áp các mức chính sách như **Privileged, Baseline, Restricted** trong phạm vi namespace, với các mode **enforce, audit, warn**. Khả năng bảo vệ thực tế phụ thuộc version, exceptions và cách tổ chức bật cấu hình.
+Kubernetes provides **Pod Security Admission (PSA)** to apply policy levels such as **Privileged, Baseline, and Restricted** at the namespace scope, using **enforce, audit, and warn** modes. Actual protection depends on cluster version, exemptions, and how the organization enables configuration.
 
-Một số cấu hình cần đánh giá khi chặn workload rủi ro:
+Configurations to evaluate when blocking risky workloads:
 
-- `privileged: true` và `allowPrivilegeEscalation`.
-- `hostNetwork`, `hostPID`, `hostIPC` và host namespaces khác.
-- `hostPath` mount, đặc biệt các sockets/runtime paths.
-- Capabilities, seccomp profile và quyền chạy root.
-- Nhu cầu thiết bị đặc thù, CSI/storage drivers, DaemonSets hoặc system workloads cần exceptions có quản trị.
+- `privileged: true` and `allowPrivilegeEscalation`.
+- `hostNetwork`, `hostPID`, `hostIPC`, and other host namespaces.
+- `hostPath` mounts, especially runtime/socket paths.
+- Linux capabilities, seccomp profiles, and running as root.
+- Specialized device needs, CSI/storage drivers, DaemonSets, or system workloads requiring managed exemptions.
 
-**Restricted** thường là điểm xuất phát cho workload ít đặc quyền, nhưng không thể áp mù với tất cả hệ thống nếu sẽ phá CNI/CSI, node agents hoặc ứng dụng di sản. Dùng **audit/warn trước**, phân loại ngoại lệ rồi chuyển enforce có canary.
+**Restricted** is often the baseline target for low-privilege workloads, yet it cannot be applied blindly across every system if it would break CNI/CSI, node agents, or legacy apps. Start with **audit/warn**, classify exemptions, then transition to enforce with canary rollouts.
 
-### 11.1. Admission không thay kiểm soát host
+### 11.1. Admission Does Not Replace Host Controls
 
-Nếu một attacker đã có quyền Docker/containerd runtime socket **trực tiếp trên node**, yêu cầu có thể **không đi qua kube-apiserver** và do đó **không chịu RBAC/admission của API server**. Đây là lý do bảo vệ runtime socket và quyền node phải được xem là một lớp độc lập.
+If an attacker already has access to a Docker/containerd runtime socket **directly on a node**, requests can **bypass kube-apiserver** and therefore **avoid API server RBAC and admission controls**. That is why protecting runtime sockets and node access must be treated as an independent layer.
 
-Ngược lại, bảo vệ socket node cũng không thay được quyền Kubernetes API như `create clusterrolebindings`, `update validatingwebhookconfigurations` hoặc đọc secrets.
+Conversely, protecting node sockets does not mitigate Kubernetes API permissions such as `create clusterrolebindings`, `update validatingwebhookconfigurations`, or reading secrets.
 
-### 11.2. Admission webhook cũng là control-plane dependency
+### 11.2. Admission Webhooks Are Also Control-Plane Dependencies
 
-Mutating/validating admission webhooks cần được bảo vệ:
+Mutating/validating admission webhooks must be protected:
 
-- Service/endpoint được xác thực và phục vụ đúng TLS/CA bundle.
-- Webhook RBAC và config owner có quyền tối thiểu.
-- `failurePolicy`, timeout và HA được chọn theo mức độ rủi ro/availability.
-- Tránh một webhook có thể chặn toàn cluster khi nó không sẵn sàng, hoặc bị cấu hình fail-open cho resource nhạy cảm ngoài chính sách.
-- Theo dõi các deployment thay đổi webhook configs, selectors, namespaces và certificates.
+- Services/endpoints must be authenticated and served with proper TLS/CA bundles.
+- Webhook RBAC and config owners must have least privilege.
+- `failurePolicy`, timeouts, and HA must match risk and availability requirements.
+- Avoid webhooks that can halt the entire cluster when unavailable, or fail-open configurations on sensitive resources outside policy.
+- Monitor deployments modifying webhook configs, selectors, namespaces, and certificates.
 
-Admission policies có thể bổ sung bảo vệ chứ không phải phép bảo đảm không tồn tại đường bypass ở các thành phần khác.
+Admission policies add defense, yet they are not a guarantee against bypass paths in other components.
 
-## 12. Etcd: cơ sở dữ liệu của control plane
+## 12. Etcd: The Database of the Control Plane
 
-**etcd** lưu trạng thái Kubernetes, bao gồm cấu hình và những dữ liệu nhạy cảm. Không nên xem nó như một key-value store mà mọi node/namespace có thể truy cập trực tiếp.
+**etcd** stores Kubernetes cluster state, including configuration and sensitive data. It must never be treated as a key-value store directly reachable by arbitrary nodes or namespaces.
 
-### 12.1. Bảo vệ đường mạng và danh tính etcd
+### 12.1. Protecting etcd Network Paths and Identity
 
-- Giới hạn truy cập etcd chỉ cho control-plane principals và peers được phép theo topology.
-- Dùng **mutual TLS/client certificate authentication** với CA/certificates được quản lý, kiểm tra SAN/peer identity và rotation.
-- Hạn chế quyền truy cập host chứa etcd và đường backup/snapshot.
-- Tránh đưa các cổng etcd (thường gặp client 2379 và peer 2380 theo cấu hình) ra Internet hoặc workload network công cộng.
-- Giám sát membership changes, access errors, latency và disk pressure.
+- Restrict etcd access strictly to authorized control-plane principals and peers per topology.
+- Use **mutual TLS / client certificate authentication** with managed CA/certificates, SAN/peer identity checks, and rotation.
+- Restrict access to hosts running etcd and to backup/snapshot paths.
+- Avoid exposing etcd ports (commonly 2379 for clients and 2380 for peers depending on setup) to the Internet or general workload networks.
+- Monitor membership changes, access errors, latency, and disk pressure.
 
-### 12.2. Encryption at rest khác transport encryption
+### 12.2. Encryption at Rest Differs from Transport Encryption
 
-TLS bảo vệ đường truyền client ↔ etcd khi được bật đúng, nhưng **không tự mã hóa dữ liệu đã ghi trên đĩa**.
+TLS protects client ↔ etcd traffic in transit when properly enabled, yet **it does not encrypt data written to disk**.
 
-Kubernetes có thể được cấu hình **encryption at rest** cho những API resources như `Secrets` bằng encryption provider/KMS theo kiến trúc. Cần quản lý key lifecycle, encryption provider configuration và migration/re-encryption khi đổi khóa.
+Kubernetes can be configured for **encryption at rest** on API resources such as `Secrets` using an encryption provider/KMS according to architecture. Key lifecycle, encryption provider configuration, and key-rotation migration/re-encryption must be managed.
 
-Ngoài ra, backup/snapshots, log files và storage volume của etcd có thể chứa dữ liệu nhạy cảm; phải mã hóa, hạn chế truy cập, kiểm thử restore và kiểm soát retention. **Base64 encoding của Secret manifest không phải encryption**.
+Additionally, etcd backups/snapshots, log files, and storage volumes can hold sensitive data; encrypt them, restrict access, test restores, and govern retention. **Base64 encoding in a Secret manifest is not encryption**.
 
-## 13. Kubelet, node và CRI socket
+## 13. Kubelet, Nodes, and the CRI Socket
 
-Trong Kubernetes, kubelet điều khiển runtime ở node theo desired state. Runtime endpoint thường là một Unix socket của **containerd** hoặc **CRI-O**, không nhất thiết có Docker Engine.
+In Kubernetes, kubelet drives the node runtime toward desired state. The runtime endpoint is typically a Unix socket of **containerd** or **CRI-O**, not necessarily Docker Engine.
 
-| Điểm quản lý | Quyền cần kiểm soát | Rủi ro |
+| Management Point | Controls Needed | Risks |
 |---|---|---|
-| Kubelet API | Xác thực/ủy quyền, nguồn kết nối, TLS | Đọc/thao tác trạng thái node/pod theo quyền |
-| CRI runtime socket | Truy cập host-local IPC, UID/GID/ACL | Điều khiển containers/pods trên node |
-| Host filesystem/volumes | Root, mount points, device access | Đọc/ghi dữ liệu và credential node |
-| Node credentials | Node identity, kubelet client certificates/tokens | Giả danh hoặc sử dụng quyền node |
-| Container images/registry | Signed artifacts, provenance, pull secrets | Supply-chain compromise, credential leak |
-| CNI plugin | Network namespaces, routing, policies | Cô lập mạng không hiệu lực nếu plugin/policy sai |
+| Kubelet API | AuthN/AuthZ, allowed source networks, TLS | Reading/manipulating node/pod state within permissions |
+| CRI runtime socket | Host-local IPC access, UID/GID/ACL | Controlling containers/pods on the node |
+| Host filesystem/volumes | Root, mount points, device access | Reading/writing node data and credentials |
+| Node credentials | Node identity, kubelet client certificates/tokens | Impersonation or abuse of node privileges |
+| Container images/registry | Signed artifacts, provenance, pull secrets | Supply-chain compromise, credential leaks |
+| CNI plugin | Network namespaces, routing, policies | Ineffective network isolation if plugin/policy fails |
 
-### 13.1. Kubelet authorization và Node authorizer
+### 13.1. Kubelet Authorization and Node Authorizer
 
-Tùy cách cluster triển khai, kubelet có endpoint HTTPS quản trị (thường trên 10250) cần được bảo vệ bằng authentication/authorization và network access controls. Không mở các chế độ anonymous/unauthorized truy cập vì tiện chẩn đoán. Những read-only interfaces di sản (ví dụ 10255 trong một số cài đặt cũ) cần **bị tắt hoặc kiểm soát theo chính sách**, không mặc định còn tồn tại trên mọi phiên bản.
+Depending on cluster deployment, kubelet exposes a management HTTPS endpoint (commonly on 10250) that must be protected with authentication/authorization and network access controls. Never enable anonymous/unauthorized modes for diagnostic convenience. Legacy read-only interfaces (such as 10255 in older setups) should be **disabled or strictly controlled by policy**, and should not be assumed absent across versions.
 
-Kubernetes **Node authorizer** và **NodeRestriction admission** có thể giảm quyền của node identities trong mô hình hỗ trợ. Chúng **không cứu được một node/host đã bị chiếm quyền root** và cũng không thay segmentation.
+Kubernetes **Node authorizer** and **NodeRestriction admission** limit what node identities can do within supported models. They **cannot rescue a node/host whose root account is already compromised**, nor do they replace network segmentation.
 
-### 13.2. Vì sao CRI socket cần được đối xử tương tự Docker socket?
+### 13.2. Why Must CRI Sockets Be Treated Similarly to the Docker Socket?
 
-Một runtime socket host-local có thể cho phép thao tác mạnh trên node nếu principal được cấp quyền. Dù API/giao thức và quyền khác Docker Engine, nguyên tắc chung vẫn là:
+A host-local runtime socket can permit powerful node operations if a principal is granted access. Even though the API/protocol and permissions differ from Docker Engine, the core rule remains:
 
-**Không mount host runtime socket vào pod chỉ để “đọc trạng thái” nếu chưa có threat model, quyền giới hạn và phương án thay thế.**
+**Do not mount a host runtime socket into a pod merely to "read status" without a threat model, strict privilege limits, and review of alternatives.**
 
-Nếu một DaemonSet hệ thống bắt buộc cần quyền host/runtime, hãy cách ly riêng namespace/node pool, ghim hình ảnh được kiểm chứng, giới hạn egress, đánh giá privilege, patching, audit và quy trình phê duyệt.
+If a system DaemonSet genuinely requires host/runtime access, isolate it in a dedicated namespace/node pool, pin verified images, restrict egress, review privileges, maintain patching, audit actions, and enforce approval workflows.
 
-## 14. Network security của control plane
+## 14. Control-Plane Network Security
 
-### 14.1. NetworkPolicy không tự bảo vệ mọi host/control-plane traffic
+### 14.1. NetworkPolicy Does Not Automatically Protect All Host/Control-Plane Traffic
 
-Kubernetes `NetworkPolicy` phụ thuộc vào **CNI/network policy implementation**. Nó chủ yếu áp cho traffic của Pod ở những điều kiện được implementation hỗ trợ, không phải firewall host toàn diện.
+Kubernetes `NetworkPolicy` depends on the **CNI / network policy implementation**. It primarily applies to Pod traffic under supported conditions, not as a comprehensive host firewall.
 
-Đặc biệt cần thận trọng:
+Be especially cautious about:
 
-- Host-network Pods và traffic liên quan tới host/kubelet có thể có hành vi khác Pod networking thông thường.
-- API server/etcd có thể chạy ngoài pod network hoặc trên host/control-plane nodes riêng.
-- Traffic sau NAT, service VIP, egress gateway và node-local endpoints có thể cần kiểm thử thực tế.
-- Default-deny Pod policy có thể vô tình cắt DNS, service discovery, metrics hoặc controller connectivity.
+- Host-network Pods and traffic involving the host/kubelet may behave differently from standard Pod networking.
+- The API server/etcd may run outside the pod network or on dedicated host/control-plane nodes.
+- Traffic after NAT, service VIPs, egress gateways, and node-local endpoints may require practical testing.
+- Default-deny Pod policies can accidentally cut DNS, service discovery, metrics, or controller connectivity.
 
-**Không ghi “đã có Kubernetes NetworkPolicy nên Docker socket/etcd/kubelet an toàn”.** Những interface đó cần **OS file permissions, host/network firewall, management subnet và IAM/certificates** tương ứng.
+**Never state "we have Kubernetes NetworkPolicy so the Docker socket/etcd/kubelet is safe."** Those interfaces require appropriate **OS file permissions, host/network firewalls, management subnets, and IAM/certificates**.
 
-### 14.2. Ma trận kết nối tối thiểu
+### 14.2. Minimum Connectivity Matrix
 
-| Nguồn → đích | Mục đích | Quy tắc logic |
+| Source → Destination | Purpose | Logical Rule |
 |---|---|---|
-| Operator bastion → kube-apiserver | Quản trị được xác thực | ALLOW đúng nguồn/port, audit và MFA ở lớp identity |
-| Workload cần Kubernetes API → kube-apiserver | Chỉ API operations được phê duyệt | ALLOW có kiểm soát; RBAC ít quyền |
-| App thông thường → Docker/CRI socket | Không có nhu cầu | **Không mount/không cấp quyền** |
-| Public/guest network → Docker remote API/kubelet/etcd | Không có nhu cầu | DENY |
-| Kube-apiserver → etcd | Lưu/đọc cluster state | ALLOW đúng TLS identities và đường được phê duyệt |
-| Control-plane components ↔ kube-apiserver | Reconcile/scheduling | ALLOW theo deployment cụ thể |
-| Kube-apiserver → kubelet | Tác vụ quản lý node theo kiến trúc | ALLOW đúng nguồn, TLS/authZ |
-| CI runner → image registry | Push/pull artifact theo scope | ALLOW bằng identity ngắn hạn |
-| CI runner → cluster API | Deploy đúng namespace khi có phê duyệt | ALLOW hẹp, không mặc định cluster-admin |
-| Workload → ứng dụng/data service | Traffic nghiệp vụ | ALLOW theo service identity, network policy và AuthZ |
+| Operator bastion → kube-apiserver | Authenticated administration | ALLOW exact source/port, audit, and MFA at identity layer |
+| Workload requiring Kubernetes API → kube-apiserver | Approved API operations only | Controlled ALLOW; least-privilege RBAC |
+| Ordinary app → Docker/CRI socket | No business need | **Do not mount / do not grant access** |
+| Public/guest network → Docker remote API / kubelet / etcd | No business need | DENY |
+| Kube-apiserver → etcd | Store/read cluster state | ALLOW verified TLS identities and approved paths |
+| Control-plane components ↔ kube-apiserver | Reconcile/scheduling | ALLOW per specific deployment |
+| Kube-apiserver → kubelet | Node management tasks per architecture | ALLOW verified source, TLS/authZ |
+| CI runner → image registry | Scoped artifact push/pull | ALLOW using short-lived identity |
+| CI runner → cluster API | Deploy to approved namespace | Narrow ALLOW, never default `cluster-admin` |
+| Workload → application/data service | Business traffic | ALLOW by service identity, network policy, and AuthZ |
 
-Các giá trị port/IP, hướng luồng và thành phần không giống nhau giữa self-managed cluster, managed control plane và CNI khác nhau. Ma trận là **yêu cầu chính sách**, không phải cấu hình firewall áp dụng trực tiếp.
+Port/IP values, flow directions, and components differ across self-managed clusters, managed control planes, and CNI implementations. This matrix expresses **policy requirements**, not copy-paste firewall rules.
 
-### 14.3. Control plane tại cloud managed service
+### 14.3. Control Plane in Cloud Managed Services
 
-Với Kubernetes do nhà cung cấp quản lý, một số thành phần control plane có thể do cloud provider vận hành; người dùng không được truy cập host hoặc etcd trực tiếp. Tuy vậy vẫn cần:
+In provider-managed Kubernetes, some control-plane components are operated by the cloud provider; customers cannot access those hosts or etcd directly. Even so, you must still:
 
-1. Chọn **public/private API endpoint** và allowed source networks theo sản phẩm.
-2. Kết hợp cloud IAM/OIDC/SSO với Kubernetes RBAC và cơ chế liên kết quyền có hiệu lực.
-3. Kiểm tra node identity, workload identity, service accounts, admission và audit.
-4. Hạn chế quyền sửa cluster-level networking, logging và security policies.
-5. Đánh giá trách nhiệm chia sẻ: provider bảo vệ phần hạ tầng họ quản lý, **khách hàng vẫn chịu trách nhiệm về cấu hình, danh tính và workloads**.
+1. Select **public/private API endpoints** and authorized source networks per product capabilities.
+2. Integrate cloud IAM/OIDC/SSO with Kubernetes RBAC and verify effective bindings.
+3. Audit node identity, workload identity, service accounts, admission, and audit logs.
+4. Restrict permissions to modify cluster-level networking, logging, and security policies.
+5. Account for shared responsibility: the provider secures the infrastructure it manages, while **the customer remains responsible for configurations, identities, and workloads**.
 
-“Managed” không đồng nghĩa nhà cung cấp đã cấp least privilege cho mọi ServiceAccount hoặc tự loại bỏ Pod đặc quyền.
+"Managed" does not mean the provider automatically enforces least privilege on every ServiceAccount or blocks privileged Pods.
 
-## 15. Bảo vệ ServiceAccount tokens và secret trong control plane
+## 15. Protecting ServiceAccount Tokens and Control-Plane Secrets
 
-### 15.1. Token có thể là chìa khóa của Kubernetes API
+### 15.1. Tokens Can Be Keys to the Kubernetes API
 
-Một Pod có service account token có thể sử dụng token đó để xác thực với kube-apiserver theo phạm vi token và quyền RBAC. Bảo vệ token đòi hỏi:
+A Pod holding a service account token can use it to authenticate to kube-apiserver within that token's scope and RBAC permissions. Token protection requires:
 
-- Cấp **ServiceAccount riêng cho mỗi workload** khi cần truy cập API, thay vì dùng tài khoản chung quyền rộng.
-- Không tự động cấp API token cho ứng dụng **không cần** dùng Kubernetes API; cấu hình `automountServiceAccountToken: false` ở nơi phù hợp.
-- Ưu tiên **bound/projected, short-lived tokens** được cấp qua cơ chế hỗ trợ, xem audience/expiration và rotation.
-- Không lưu kubeconfig admin, static service-account token hoặc private key vào image/ConfigMap/logs.
-- Giám sát ServiceAccount/RBAC changes, quyền đọc Secret, TokenRequest và hành vi API bất thường.
+- Assigning a **dedicated ServiceAccount per workload** when API access is needed, instead of sharing one broad account.
+- Avoiding automatic API token provisioning for apps that **do not need** the Kubernetes API; set `automountServiceAccountToken: false` where appropriate.
+- Preferring **bound/projected, short-lived tokens** issued via supported mechanisms, reviewing audience, expiration, and rotation.
+- Never storing admin kubeconfigs, static service-account tokens, or private keys in images, ConfigMaps, or logs.
+- Monitoring ServiceAccount/RBAC modifications, Secret reads, TokenRequests, and anomalous API usage.
 
-### 15.2. Quyền lấy Secret là quyền đọc dữ liệu nhạy cảm
+### 15.2. Reading Secrets Means Reading Sensitive Data
 
-Kubernetes Secret có thể chứa registry credentials, DB passwords, TLS keys hoặc token. Chỉ các workload/controller thực sự cần mới được đọc. Với production:
+Kubernetes Secrets can contain registry credentials, DB passwords, TLS keys, or tokens. Only workloads/controllers that genuinely require them should have read access. In production:
 
-- Cân nhắc secret manager/KMS/CSI integration được quản lý, quyền truy cập theo workload identity.
-- Mã hóa at rest ở API server/etcd theo cấu hình được hỗ trợ.
-- Không đưa giá trị Secret vào pipeline log, kubectl output chia sẻ hoặc Git repository.
-- Quy trình rotate/revoke và kiểm tra tác động workload.
+- Consider managed secret managers / KMS / CSI integrations with workload-identity access control.
+- Enable encryption at rest at the API server/etcd per supported configuration.
+- Keep Secret values out of pipeline logs, shared `kubectl` output, and Git repositories.
+- Maintain rotate/revoke procedures and test workload impact.
 
-**RBAC `get secrets`** có thể ảnh hưởng trực tiếp đến nhiều dịch vụ ngoài Kubernetes. Không gọi nó là quyền đọc vô hại chỉ vì verb là GET.
+**RBAC `get secrets`** can directly compromise services outside Kubernetes. Never dismiss it as a harmless read just because the verb is GET.
 
-## 16. Cấu hình minh họa: container không có socket
+## 16. Illustrative Configuration: A Container Without a Socket
 
-Mẫu Docker Compose dưới đây chỉ minh họa **nguyên tắc không cấp quyền daemon** cho một tác vụ xử lý báo cáo nội bộ:
+The Docker Compose sample below only illustrates the **principle of granting zero daemon privileges** to an internal report-processing job:
 
 ~~~yaml
-# Ví dụ kiến trúc minh họa, cần có image và thư mục đầu vào hợp lệ.
+# Illustrative architecture example; requires valid image and input directory.
 services:
   report-reader:
     image: registry.example.test/monitoring/report-reader:1.0.0
@@ -512,22 +512,22 @@ networks:
     internal: true
 ~~~
 
-**Điểm cần quan sát:**
+**Points to note:**
 
-1. **Không có** mount `/var/run/docker.sock` hay bất kỳ runtime socket nào.
-2. Chạy bằng UID/GID không phải root và root filesystem read-only, thu hẹp bề mặt thay đổi.
-3. Thư mục dữ liệu được mount read-only; không cấp cả host filesystem.
-4. Network internal chỉ để minh họa một workload không cần egress; sản phẩm thực cần xác định DNS, metrics sink và proxy theo yêu cầu.
-5. Những tùy chọn hardening vẫn **không thay kiểm tra lỗ hổng image, supply chain, credentials và workload permissions**.
+1. **No** mount of `/var/run/docker.sock` or any runtime socket.
+2. Runs as non-root UID/GID with a read-only root filesystem, narrowing the modification surface.
+3. Data directory is mounted read-only; the entire host filesystem is not exposed.
+4. The `internal` network merely illustrates a workload needing no egress; real deployments must define DNS, metrics sinks, and proxies as required.
+5. Hardening flags still **do not replace image vulnerability scanning, supply-chain checks, credential protection, or workload authorization**.
 
-**Không triển khai nguyên mẫu mà chưa đánh giá tương thích ứng dụng.** Image và đường dữ liệu là placeholder; không có nghĩa hệ thống sẽ tự tạo file hoặc sinh báo cáo.
+**Do not deploy prototypes without testing application compatibility.** Image names and paths are placeholders; Compose will not automatically generate files or reports.
 
-### 16.1. Một bản đặc tả phòng thủ cho socket monitoring
+### 16.1. A Defensive Specification for Socket Monitoring
 
-Nếu một agent thực sự cần quan sát host:
+If an agent genuinely requires host observability:
 
 ~~~yaml
-# Pseudo-policy phục vụ kiến trúc, KHÔNG phải Docker/Compose schema.
+# Architectural pseudo-policy, NOT a Docker/Compose schema.
 daemonObservability:
   requiredCapabilities:
     - container-health-metrics
@@ -554,14 +554,14 @@ daemonObservability:
     rotateCredentials: true
 ~~~
 
-**Ý nghĩa:** trước khi cấp socket, phải hỏi agent cần **dữ liệu gì**, có cách nào lấy qua metrics/logging API ít quyền hơn không, và ai chịu trách nhiệm khi quyền cấp quá rộng. Không có YAML giả định nào tự biến Docker API thành read-only.
+**Takeaway:** before granting a socket, ask what **specific data** the agent needs, whether a lower-privilege metrics/logging API can supply it, and who owns the risk if privileges are too broad. No hypothetical YAML magically turns the Docker API read-only.
 
-## 17. Kubernetes mẫu: ServiceAccount và Role ít quyền
+## 17. Kubernetes Examples: Least-Privilege ServiceAccount and Role
 
-### 17.1. Workload không cần API token
+### 17.1. Workload Not Requiring an API Token
 
 ~~~yaml
-# Đặc tả Pod ví dụ; cần image và namespace tương ứng trong lab.
+# Example Pod spec; requires valid image and namespace in a lab.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -590,14 +590,14 @@ spec:
       emptyDir: {}
 ~~~
 
-**Mục đích:** minh họa không mount Docker/CRI socket, không cấp ServiceAccount token vào container theo cơ chế auto-mount, giảm quyền Linux và bảo vệ filesystem. `emptyDir` được mount read-only ở container nên bản mẫu **không tự có dữ liệu báo cáo**; cần nguồn dữ liệu/sidecar được thiết kế riêng để đưa dữ liệu vào volume trước khi thực sự dùng trong hệ thống.
+**Purpose:** demonstrates omitting Docker/CRI socket mounts, disabling automatic ServiceAccount token mounting, dropping Linux privileges, and protecting the filesystem. Because `emptyDir` is mounted read-only in the container, this sample **contains no report data on its own**; an actual system needs a dedicated data source or sidecar populating the volume.
 
-Tạo Pod còn phụ thuộc admission policy, image permissions, quota và runtime; đây **không phải manifest production hoàn chỉnh**. Không gọi “đã bật Restricted” chỉ vì có vài trường securityContext trong manifest.
+Pod creation also depends on admission policies, image permissions, quotas, and runtime; this is **not a complete production manifest**. Never claim "Restricted is enabled" solely because a few `securityContext` fields appear in a manifest.
 
-### 17.2. Role chỉ đọc một loại tài nguyên khi thật sự cần API
+### 17.2. Read-Only Role for One Resource Type When API Access Is Genuinely Needed
 
 ~~~yaml
-# RBAC ví dụ: chỉ đọc Deployment trong namespace observability.
+# Example RBAC: read-only access to Deployments in namespace observability.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -629,16 +629,16 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Bản này **không cấp `get secrets`, `create pods` hay `cluster-admin`**. Nó chỉ minh họa RBAC cho một principal cần đọc metadata Deployment trong một namespace. Nếu Pod thật cần gọi API, phải cấu hình ServiceAccount/token phù hợp theo cơ chế Kubernetes **khác với Pod `automountServiceAccountToken: false` ở ví dụ trước**; không nhét admin kubeconfig vào image để giải quyết.
+This snippet **does not grant `get secrets`, `create pods`, or `cluster-admin`**. It only illustrates RBAC for a principal reading Deployment metadata within a single namespace. If an actual Pod needs to call the API, configure its ServiceAccount/token via Kubernetes mechanisms **unlike the `automountServiceAccountToken: false` Pod above**; never bake an admin kubeconfig into an image as a shortcut.
 
-Ngay cả `get/list/watch deployments` có thể tiết lộ metadata hoặc thông tin vận hành nhạy cảm. Chỉ cấp khi nhiệm vụ cần; ghi lại danh tính, scope và thời hạn.
+Even `get/list/watch deployments` can expose sensitive metadata or operational details. Grant it only when required, and record identity, scope, and expiration.
 
-### 17.3. Pod Security Admission labels là policy, không phải phép chứng thực
+### 17.3. Pod Security Admission Labels Are Policy, Not Certification
 
-Trong một namespace, đội vận hành có thể áp Pod Security Admission `enforce`/`audit`/`warn` theo policy như `restricted` khi cluster hỗ trợ và phù hợp:
+Within a namespace, operators can apply Pod Security Admission `enforce`/`audit`/`warn` levels such as `restricted` when supported and appropriate:
 
 ~~~yaml
-# Ví dụ phần metadata namespace để REVIEW, KHÔNG áp mù lên production.
+# Example namespace metadata for REVIEW; DO NOT apply blindly to production.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -649,303 +649,303 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ~~~
 
-Áp các labels này lên namespace có sẵn **có thể làm Pod mới/update bị từ chối** và cần xử lý exception cho system agents. Trước production rollout, kiểm tra policy version, exemptions, admission configuration và chạy audit/warn/canary. Namespace labels không thay kubelet/host runtime hardening.
+Applying these labels to an existing namespace **can cause new or updated Pods to be rejected** and requires managing exemptions for system agents. Before production rollout, verify policy version, exemptions, and admission configuration, and run `audit`/`warn`/canary stages. Namespace labels do not replace kubelet or host runtime hardening.
 
-## 18. Quan sát chỉ đọc: Docker host
+## 18. Read-Only Observation: Docker Host
 
-Các lệnh dưới đây chỉ dành cho **host do bạn quản lý hoặc được ủy quyền**. Không tự thêm user vào nhóm docker, thay quyền socket, bật TCP API hay khởi tạo container mới trong bước quan sát.
+The commands below are strictly for **hosts you administer or are authorized to inspect**. Do not add users to the `docker` group, modify socket permissions, enable TCP APIs, or start new containers during observation.
 
-### 18.1. Xem Unix socket và quyền hiện tại
+### 18.1. Inspecting the Unix Socket and Current Permissions
 
 ~~~bash
-# Xem owner/group và mode của socket Docker nếu path tồn tại.
+# Check owner/group and mode of the Docker socket if the path exists.
 ls -l /var/run/docker.sock
 stat -c '%a %U %G %n' /var/run/docker.sock
 
-# Kiểm tra UID/GID/nhóm của user hiện tại.
+# Check UID/GID/groups of the current user.
 id
 
-# Chỉ đọc thông tin nhóm docker, nếu được cấu hình trên host.
+# Read-only check of the docker group if configured on the host.
 getent group docker
 ~~~
 
-**Diễn giải:** nếu socket thuộc nhóm docker và user có quyền kết nối, phải xem đây là **privileged access**. Trên rootless Docker, Unix socket có thể ở vị trí khác, ví dụ dưới `/run/user/<uid>/docker.sock`. Nếu file không tồn tại, đừng vội kết luận “host không chạy container”: có thể dùng containerd/CRI-O hoặc Docker Desktop/runtime khác.
+**Interpretation:** if the socket belongs to the `docker` group and a user can connect to it, treat that as **privileged access**. On rootless Docker, the Unix socket may live elsewhere, such as under `/run/user/<uid>/docker.sock`. If the file does not exist, do not assume "the host runs no containers": it may use containerd/CRI-O, Docker Desktop, or another runtime.
 
-### 18.2. Đọc Docker context và daemon security options
+### 18.2. Reading Docker Contexts and Daemon Security Options
 
 ~~~bash
-# Chỉ đọc context được CLI biết; kết quả có thể tiết lộ endpoint quản trị.
+# Read-only view of CLI contexts; output may reveal administrative endpoints.
 docker context ls
 docker context show
 
-# Chỉ chạy nếu account đã được cấp quyền truy cập daemon.
+# Run only if the account already has authorized daemon access.
 docker version
 docker info --format '{{json .SecurityOptions}}'
 
-# Danh sách container được phép nhìn thấy (không in environment/secrets).
+# List visible containers (without printing environment/secrets).
 docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
 ~~~
 
-**Không yêu cầu thêm quyền root/docker group chỉ để chạy những lệnh này** nếu tài khoản không có quyền. Một số thông tin daemon có thể nhạy cảm; không gửi output có hostname, image repository nội bộ hoặc admin endpoint vào nơi công khai.
+**Do not request root or `docker` group access merely to run these commands** if your account lacks permission. Some daemon details can be sensitive; never post output containing hostnames, internal image repositories, or admin endpoints publicly.
 
-Lệnh `docker context ls` có thể cho biết remote endpoint đang dùng SSH/TCP/Unix, nhưng **không tự xác minh rằng TLS client cert được kiểm tra đúng, firewall đã đóng mọi port khác hoặc daemon không còn listening socket phụ**.
+The output of `docker context ls` can indicate whether a remote endpoint uses SSH/TCP/Unix, yet it **does not by itself verify that TLS client certificates are properly enforced, that firewalls block all other ports, or that the daemon has no secondary listening socket**.
 
-### 18.3. Quan sát listening TCP ports
+### 18.3. Observing Listening TCP Ports
 
 ~~~bash
-# Quan sát socket listening của host được cấp quyền, không sửa cấu hình.
+# Observe listening sockets on an authorized host without modifying configuration.
 ss -lnt
 
-# Nếu có quyền xem metadata process, có thể đọc chi tiết hơn.
+# If permitted to view process metadata, inspect in more detail.
 ss -lntp
 ~~~
 
-Khi thấy cổng quản trị Docker/Kubernetes/runtime, xác minh **bind address, firewall, route/VPN và TLS/authN** theo inventory. Port `2376` không chứng minh TLS đã được kiểm tra đúng; port `2375` không được mở ra Internet vì tiện vận hành.
+When you spot a Docker/Kubernetes/runtime management port, verify **bind address, firewall rules, routing/VPN, and TLS/authN** against inventory. Port `2376` does not prove TLS is validated properly; port `2375` must never be exposed to the Internet for operational convenience.
 
-## 19. Quan sát chỉ đọc: Kubernetes control plane
+## 19. Read-Only Observation: Kubernetes Control Plane
 
-Các lệnh sau cũng cần **kubeconfig/context đã được cho phép** và có thể chỉ trả một phần dữ liệu do RBAC.
+These commands also require an **authorized kubeconfig/context** and may return partial results depending on RBAC.
 
 ~~~bash
-# Không đổi context; chỉ hiển thị đang thao tác với cluster nào.
+# Do not switch context; only display which cluster you are targeting.
 kubectl config current-context
 
-# Xem quyền của identity hiện tại trong một namespace.
+# Check permissions of the current identity in a namespace.
 kubectl auth can-i --list -n observability
 kubectl auth can-i get secrets -n observability
 kubectl auth can-i create pods -n observability
 kubectl auth can-i create clusterrolebindings
 
-# Liệt kê namespace và các nhãn Pod Security Admission.
+# List namespaces and Pod Security Admission labels.
 kubectl get namespaces --show-labels
 
-# Đọc các binding/Role được phép nhìn thấy.
+# Read visible role bindings.
 kubectl get rolebindings -A
 kubectl get clusterrolebindings
 
-# Đọc danh sách pod để đối chiếu owner; không dump Secret values.
+# List pods to check ownership; do not dump Secret values.
 kubectl get pods -A -o wide
 ~~~
 
-**Chú ý:** `kubectl auth can-i` chỉ đánh giá khả năng authorization của identity trong ngữ cảnh hiện tại; nó không chạy thao tác tương ứng. Nhưng danh sách quyền cho thấy **một phần quyền qua API server**, không đánh giá direct host/CRI socket, admission policy hoặc các đường IAM bên ngoài.
+**Note:** `kubectl auth can-i` only evaluates authorization of the current identity in context; it does not execute the action itself. However, the permission list only reflects **a portion of API-server permissions**, not direct host/CRI socket access, admission policies, or external IAM paths.
 
-Kết quả `get pods -o wide` có thể có node names, pod IP, namespace và metadata hạ tầng; **không chia sẻ thô** với người ngoài phạm vi.
+Output of `get pods -o wide` can contain node names, pod IPs, namespaces, and infrastructure metadata; **do not share raw output** outside authorized personnel.
 
-### 19.1. Tránh biến kiểm tra thành rủi ro
+### 19.1. Avoid Turning Verification into Risk
 
-Không cần đọc `kubectl get secrets -o yaml` hay in kubeconfig admin để xác minh quyền. Nếu nhiệm vụ là xác nhận “Role có đọc Secret không”, dùng **`kubectl auth can-i get secrets`**, xem RBAC bindings và logs, không thực hiện đọc Secret thật.
+You do not need to run `kubectl get secrets -o yaml` or print an admin kubeconfig to check permissions. If the task is to verify whether "a Role can read Secrets," use **`kubectl auth can-i get secrets`**, inspect RBAC bindings, and check audit logs without reading actual Secret data.
 
-Không thay đổi `kubelet` flags, socket permissions, RBAC hoặc admission rules trực tiếp trên production chỉ để “thử lý thuyết”. Phần triển khai phải qua change management riêng.
+Never alter `kubelet` flags, socket permissions, RBAC, or admission rules directly in production just to "test theory." Implementation belongs under separate change management.
 
-## 20. Threat modeling: 20 kịch bản rủi ro
+## 20. Threat Modeling: 20 Risk Scenarios
 
-| ID | Rủi ro | Boundary bị thử thách | Kiểm soát và bằng chứng |
+| ID | Risk | Challenged Boundary | Controls and Evidence |
 |---|---|---|---|
-| D01 | **Docker socket mount vào web container** | App → Engine API | Không mount; inventory volumes; review daemon access |
-| D02 | **Socket mount `:ro` bị hiểu nhầm** | Filesystem mount → IPC API | Xác minh daemon API permissions, không coi `:ro` là read-only API |
-| D03 | **User được thêm vào `docker` group tùy tiện** | OS user → rootful daemon | Privileged access review, group membership audit |
-| D04 | **Docker TCP API exposed không TLS** | Untrusted network → daemon | Firewall, tắt endpoint, SSH/mTLS và authN |
-| D05 | **TLS client key bị lộ** | Identity → remote daemon | Rotation/revoke, secret manager, network allowlist |
-| D06 | **Socket proxy whitelist quá rộng** | Agent → privileged API | Method/resource allowlist, data redaction, security review |
-| D07 | **CI runner dùng production Docker socket** | Build code → host | Ephemeral isolated builders, không dùng production daemon |
-| D08 | **Kubernetes ServiceAccount có quyền rộng** | Pod → API server | Namespace RBAC, token control, least privilege |
-| D09 | **`get secrets` cấp tràn lan** | API → confidential data | Rà soát bindings, audit secret access, KMS |
-| D10 | **Pod có hostPath/runtime socket** | Pod isolation → host | PSA/admission, node isolation, host permission |
-| D11 | **Privileged/hostNetwork Pod không kiểm soát** | Pod → host/control plane | Restricted policies, exceptions có owner |
-| D12 | **API server public không có nguồn giới hạn** | Internet → Kubernetes control plane | Authorized networks/private endpoint, strong auth |
-| D13 | **Kubelet API authZ thiếu** | Network → node | AuthN/AuthZ, TLS, host firewall, patching |
-| D14 | **Etcd không tách mạng/TLS** | Pod/VM → cluster state | Etcd peer/client mTLS, isolated network |
-| D15 | **Secrets at rest/backup lộ** | Storage → identity material | Encryption at rest, encrypted backups, retention |
-| D16 | **Admission webhook fail-open không chủ đích** | API write → workload policy | Failure policy review, availability, regression |
-| D17 | **Namespace giả định là tenant boundary tuyệt đối** | Tenant A → cluster resources/tenant B | RBAC, PSA, CNI, cluster isolation khi cần |
-| D18 | **NetworkPolicy không chặn host services** | Pod network → host runtime/kubelet | Host firewall/ACL, node policy, CNI-specific tests |
-| D19 | **Audit thiếu hoặc log chứa secret** | Incident response → evidence/PII | Structured audit, redaction, access control |
-| D20 | **Control-plane policy drift/compromise** | CI/IAM → cluster role/admission | IaC, approval, immutable audit, alert và rollback |
+| D01 | **Docker socket mounted into web container** | App → Engine API | Do not mount; inventory volumes; review daemon access |
+| D02 | **Socket mount `:ro` misunderstood** | Filesystem mount → IPC API | Verify daemon API permissions; never treat `:ro` as read-only API |
+| D03 | **User casually added to `docker` group** | OS user → rootful daemon | Privileged access review, group membership audit |
+| D04 | **Docker TCP API exposed without TLS** | Untrusted network → daemon | Firewall, disable endpoint, SSH/mTLS and authN |
+| D05 | **TLS client key leaked** | Identity → remote daemon | Rotation/revocation, secret manager, network allowlist |
+| D06 | **Socket proxy allowlist overly broad** | Agent → privileged API | Method/resource allowlist, data redaction, security review |
+| D07 | **CI runner uses production Docker socket** | Build code → host | Ephemeral isolated builders, never use production daemon |
+| D08 | **Over-privileged Kubernetes ServiceAccount** | Pod → API server | Namespace RBAC, token controls, least privilege |
+| D09 | **Widespread `get secrets` grants** | API → confidential data | Binding review, secret access audit, KMS |
+| D10 | **Pod mounts `hostPath`/runtime socket** | Pod isolation → host | PSA/admission, node isolation, host permissions |
+| D11 | **Uncontrolled `privileged`/`hostNetwork` Pod** | Pod → host/control plane | Restricted policies, owner-tracked exceptions |
+| D12 | **Public API server without source limits** | Internet → Kubernetes control plane | Authorized networks / private endpoint, strong auth |
+| D13 | **Missing Kubelet API authorization** | Network → node | AuthN/AuthZ, TLS, host firewall, patching |
+| D14 | **Etcd lacks network isolation/TLS** | Pod/VM → cluster state | Etcd peer/client mTLS, isolated network |
+| D15 | **Unprotected Secrets at rest or in backups** | Storage → identity material | Encryption at rest, encrypted backups, retention |
+| D16 | **Unintended fail-open admission webhook** | API write → workload policy | FailurePolicy review, availability, regression testing |
+| D17 | **Namespace assumed to be a hard tenant boundary** | Tenant A → cluster resources / tenant B | RBAC, PSA, CNI, cluster isolation when required |
+| D18 | **NetworkPolicy does not block host services** | Pod network → host runtime/kubelet | Host firewall/ACL, node policy, CNI-specific tests |
+| D19 | **Missing audit or secrets leaked in logs** | Incident response → evidence/PII | Structured audit, redaction, access control |
+| D20 | **Control-plane policy drift/compromise** | CI/IAM → cluster role/admission | IaC, approvals, immutable audit, alerts, and rollback |
 
-### 20.1. Đặt mức độ ưu tiên
+### 20.1. Prioritizing Risks
 
-Một host rootful có socket mount vào ứng dụng public và không có giám sát là **rủi ro cao** vì mức quyền rất lớn và boundary ở sát bề mặt Internet. Một API server private nhưng cho hàng trăm service accounts quyền cluster-admin cũng rủi ro cao vì credential của bất kỳ workload nào trong nhóm đó có thể bị lạm dụng.
+A rootful host with its socket mounted into an unmonitored Internet-facing app is **high risk** because the privilege level is immense and the boundary sits right at the Internet edge. A private API server granting `cluster-admin` to hundreds of service accounts is also high risk because credentials from any of those workloads can be abused.
 
-**Mức độ rủi ro không thể suy bằng tên công nghệ**; đánh giá xác suất bị chiếm quyền, privilege level, asset value, khả năng phát hiện, blast radius và đường khôi phục.
+**Risk severity cannot be deduced from technology names alone**; assess compromise likelihood, privilege level, asset value, detection capability, blast radius, and recovery path.
 
-## 21. Bằng chứng quan sát và giám sát
+## 21. Observational Evidence and Monitoring
 
-| Nguồn | Dữ liệu nên quan sát | Giới hạn |
+| Source | Data to Observe | Limitations |
 |---|---|---|
-| Docker host/service manager | Daemon listening endpoints, service configuration change, process identity | Không tự chỉ ra tất cả API actions nếu không có audit |
-| Host audit/eBPF/EDR khi được hỗ trợ | Truy cập Unix socket, process ancestry, quyền file, network egress | Cần test collector accuracy và policy riêng tư |
-| Docker daemon/API gateway logs | AuthN, request metadata, principal, decision theo cơ chế triển khai | Engine API không mặc định có RBAC/audit per-user đầy đủ |
-| CI/CD logs | Pipeline identity, branch/source, builder, artifact digest, approvals | Có thể lộ credential nếu logging kém |
-| Kubernetes audit | Principal, verb, resource, namespace, response code, source IP | Audit policy/level ảnh hưởng dung lượng và PII |
-| API server metrics | AuthN/AuthZ failures, admission denials, latency, errors | Cần phân biệt lỗi user và sự cố control plane |
-| Admission policy logs | Pod Security warnings/audit violations, webhook rejects | Không phải mọi bypass host-level đi qua admission |
-| Kubelet/runtime/OS logs | Runtime failures, service restart, privileged actions | Dữ liệu node và workload nhạy cảm |
-| etcd metrics/audit | Health, TLS errors, peer changes, backup events | Không thay application/control-plane audit |
-| Cloud IAM/control-plane audit | Cluster endpoint changes, IAM role binding, node pool changes | Shared responsibility, không đồng nhất Kubernetes RBAC |
-| Network flows | Source/destination/port, allow/deny, traffic tới management zones | Không tự xác nhận API action đã được phép |
+| Docker host / service manager | Daemon listening endpoints, service config changes, process identity | Does not automatically show every API action without auditing |
+| Host audit / eBPF / EDR where supported | Unix socket access, process ancestry, file permissions, network egress | Requires collector accuracy testing and privacy policy |
+| Docker daemon / API gateway logs | AuthN, request metadata, principal, decision per deployment | Engine API does not include full per-user RBAC/audit by default |
+| CI/CD logs | Pipeline identity, branch/source, builder, artifact digest, approvals | Can leak credentials if logging hygiene is poor |
+| Kubernetes audit | Principal, verb, resource, namespace, response code, source IP | Audit policy/level affects storage volume and PII |
+| API server metrics | AuthN/AuthZ failures, admission denials, latency, errors | Must distinguish user errors from control-plane outages |
+| Admission policy logs | Pod Security warnings/audit violations, webhook rejections | Host-level bypasses do not all pass through admission |
+| Kubelet / runtime / OS logs | Runtime failures, service restarts, privileged actions | Contains sensitive node and workload data |
+| etcd metrics/audit | Health, TLS errors, peer changes, backup events | Does not replace application/control-plane audit |
+| Cloud IAM / control-plane audit | Cluster endpoint changes, IAM role bindings, node pool changes | Shared responsibility; distinct from Kubernetes RBAC |
+| Network flows | Source/destination/port, allow/deny, traffic to management zones | Does not verify whether an API call was authorized |
 
-### 21.1. Những tín hiệu cần cảnh báo
+### 21.1. Signals Worth Alerting On
 
-- Container hoặc Pod mới được cấp mount tới Docker/CRI socket, `hostPath` nhạy cảm hoặc `privileged`.
-- Principal được thêm vào `docker` group, thay quyền socket hoặc mở mới listener TCP daemon.
-- Tạo bất thường các RoleBinding/ClusterRoleBinding cho quyền rộng, `cluster-admin` hoặc verbs nhạy cảm.
-- Tăng số lần `pods/exec`, đọc secrets, impersonation hoặc ServiceAccount TokenRequest ngoài baseline.
-- API server/kubelet/etcd reachable từ network không nằm trong allowlist.
-- Thay đổi admission webhook failure policies, exemptions, namespace PSA labels hoặc tắt audit.
-- Node audit/EDR mất telemetry đúng thời điểm một agent privileged được cập nhật.
+- New container or Pod created with a Docker/CRI socket mount, sensitive `hostPath`, or `privileged` mode.
+- Principal added to `docker` group, socket permissions altered, or new daemon TCP listener opened.
+- Anomalous RoleBindings/ClusterRoleBindings granting broad permissions, `cluster-admin`, or sensitive verbs.
+- Spike above baseline in `pods/exec`, Secret reads, impersonation, or ServiceAccount TokenRequests.
+- API server/kubelet/etcd reached from networks outside the allowlist.
+- Changes to admission webhook failure policies, exemptions, namespace PSA labels, or disabled auditing.
+- Loss of node audit/EDR telemetry coinciding with an update to a privileged agent.
 
-Không coi **mọi thay đổi privileged** là tấn công: CNI, CSI, monitoring hoặc cluster upgrade đôi khi cần quyền cao. Cảnh báo phải đối chiếu **change ticket, principal, image digest, owner, thời gian và kết quả kiểm thử**.
+Do not assume **every privileged change** is an attack: CNI, CSI, monitoring, or cluster upgrades sometimes require elevated rights. Alerts must correlate **change ticket, principal, image digest, owner, timing, and test results**.
 
-### 21.2. Bảo vệ dữ liệu audit
+### 21.2. Protecting Audit Data
 
-Kubernetes audit log có thể chứa metadata identity, API resource names và ở mức ghi sâu có thể chứa body request/response chứa thông tin nhạy cảm. Thiết kế audit policy chọn mức dữ liệu phù hợp, **không vô tình ghi Secret values, tokens hoặc private keys** vào logging pipeline. Có retention, encryption, RBAC và truy vết quyền đọc log.
+Kubernetes audit logs can hold identity metadata, API resource names, and—at deeper audit levels—request/response bodies containing sensitive data. Design the audit policy at the appropriate detail level so you **never accidentally write Secret values, tokens, or private keys** into the logging pipeline. Enforce retention, encryption, RBAC, and access auditing on logs.
 
-## 22. Ma trận kiểm thử bảo vệ Docker socket và control plane
+## 22. Test Matrix for Docker Socket and Control-Plane Protection
 
-Chỉ thực hiện **trong môi trường có quyền kiểm tra**; các ca liên quan quyền quản trị nên mô phỏng bằng account/thành phần lab, không khai thác endpoint thật hoặc gửi lệnh thay đổi host trái quy trình.
+Execute only **in environments authorized for testing**; administrative privilege scenarios should be simulated with lab accounts/components, without exploiting live endpoints or running unauthorized host changes.
 
-| ID | Phép kiểm tra | Kỳ vọng | Bằng chứng |
+| ID | Test Case | Expected Result | Evidence |
 |---|---|---|---|
-| P01 | Operator thuộc nhóm được phép kiểm tra Docker host | Xem được thông tin daemon cần thiết | Host identity và read-only command result |
-| N01 | User thường không thuộc nhóm được phép | Không truy cập Docker rootful socket | OS permissions và access decision |
-| N02 | Web container không cần Docker API | Không có Docker/CRI socket mount hoặc đường proxy tương đương | Deployment manifest/volume inventory |
-| N03 | File/socket mount `:ro` bị yêu cầu coi read-only API | Review xác nhận **không đủ**; không được chấp thuận | Design review và policy exception |
-| N04 | App/guest network tới Docker TCP API | Bị deny theo firewall, không exposed | Network policy/source-specific observation |
-| P02 | Operator qua SSH/mTLS management path | AuthN và route đúng, có audit | Host/identity/gateway logs |
-| N05 | TLS peer/client cert không hợp lệ | Remote management từ chối | TLS/auth failure |
-| N06 | CI runner không có production daemon permission | Không điều khiển host production | Identity/runner isolation evidence |
-| P03 | CI builder đúng quyền push artifact | Build/push thành công trong môi trường cô lập | Artifact digest, pipeline logs |
-| N07 | ServiceAccount không cần API | Không được mount token tự động | Pod spec và runtime verification |
-| P04 | ServiceAccount được cấp quyền đọc Deployment | Chỉ được get/list/watch trong scope | `kubectl auth can-i` và RoleBinding |
-| N08 | ServiceAccount thử quyền `get secrets` không được cấp | Authorization deny | RBAC policy test, API audit |
-| N09 | ServiceAccount thử tạo privileged Pod ngoài policy | Admission deny trong namespace enforce | PSA/admission logs |
-| N10 | Pod yêu cầu hostPath Docker/CRI socket | Bị chặn theo security policy được thiết kế | Admission policy và test object |
-| N11 | Principal không có cluster-admin quyền | Không thể tạo ClusterRoleBinding đặc quyền | `kubectl auth can-i` và audit |
-| P05 | Kubelet/etcd chỉ nhận kết nối hợp lệ từ management/control plane | TLS và allowlist pass theo topology | Network/PKI/config audit |
-| N12 | Source ngoài allowlist tới API/kubelet/etcd | Network deny hoặc AuthN/AuthZ deny như thiết kế | Firewall/TLS/API logs |
-| P06 | API server/admission components bình thường | Deploy workload hợp lệ thành công | API response, events, workload health |
-| N13 | Admission webhook không sẵn sàng trong lab | Failure behavior đúng thiết kế, không tạo bypass bất ngờ | Webhook `failurePolicy` và API logs |
-| P07 | Audit pipeline hoạt động | Ghi identity/verb/decision đủ, không lộ secrets | Sanitized audit sample |
-| N14 | Pod trong namespace tenant A có route sang tenant B | Application/network authz vẫn từ chối theo policy | CNI firewall + service AuthZ |
-| P08 | Thay policy theo canary | Workload được phép còn chạy, deny được thực thi | Admission events, SLO và config diff |
-| N15 | Tắt một control-plane route không được phép | Không có đường bypass khác sang host-level sockets | Host firewall/connector tests |
+| P01 | Operator in authorized group checks Docker host | Can view required daemon info | Host identity and read-only command output |
+| N01 | Regular unprivileged user accesses rootful Docker socket | Access denied | OS permissions and access decision |
+| N02 | Web container needing no Docker API | No Docker/CRI socket mount or equivalent proxy path | Deployment manifest / volume inventory |
+| N03 | Proposal treats `:ro` socket mount as read-only API | Review confirms **insufficient**; rejected | Design review and policy exception record |
+| N04 | App/guest network reaches Docker TCP API | Blocked by firewall, not exposed | Network policy / source-specific check |
+| P02 | Operator connects via SSH/mTLS management path | AuthN and routing succeed, audited | Host/identity/gateway logs |
+| N05 | Invalid TLS peer/client cert | Remote management rejects connection | TLS/auth failure log |
+| N06 | CI runner has no production daemon permission | Cannot control production host | Identity/runner isolation evidence |
+| P03 | Authorized CI builder pushes artifact | Build/push succeeds in isolated environment | Artifact digest, pipeline logs |
+| N07 | ServiceAccount needing no API access | No automatic token mount | Pod spec and runtime verification |
+| P04 | ServiceAccount granted Deployment read access | Can only get/list/watch within scope | `kubectl auth can-i` and RoleBinding |
+| N08 | ServiceAccount attempts ungranted `get secrets` | Authorization denied | RBAC policy test, API audit |
+| N09 | ServiceAccount tries creating out-of-policy privileged Pod | Admission denied in enforced namespace | PSA/admission logs |
+| N10 | Pod requests `hostPath` Docker/CRI socket | Blocked per designed security policy | Admission policy and test object |
+| N11 | Principal without `cluster-admin` tries binding privilege | Cannot create privileged ClusterRoleBinding | `kubectl auth can-i` and audit |
+| P05 | Kubelet/etcd accepts connections only from management/control plane | TLS and allowlist pass per topology | Network/PKI/config audit |
+| N12 | Source outside allowlist targets API/kubelet/etcd | Network deny or AuthN/AuthZ deny as designed | Firewall/TLS/API logs |
+| P06 | API server/admission components healthy | Valid workload deploys successfully | API response, events, workload health |
+| N13 | Admission webhook unavailable in lab | Failure behavior matches design without unexpected bypass | Webhook `failurePolicy` and API logs |
+| P07 | Audit pipeline operating | Captures identity/verb/decision without leaking secrets | Sanitized audit sample |
+| N14 | Pod in tenant A namespace routes toward tenant B | Application/network authZ denies per policy | CNI firewall + service AuthZ |
+| P08 | Canary policy change | Permitted workloads keep running; denied traffic blocked | Admission events, SLO, config diff |
+| N15 | Unauthorized control-plane route disabled | No alternate bypass path to host-level sockets | Host firewall/connectivity tests |
 
-**Các ca negative phải có đối chứng.** Một timeout tới API server đã dừng không chứng minh firewall chặn đúng; một Pod không chạy vì image không tồn tại không chứng minh Pod Security Admission hoạt động.
+**Negative tests require controls.** A timeout against a stopped API server does not prove the firewall blocked it; a Pod failing due to a missing image does not prove Pod Security Admission enforced the restriction.
 
-## 23. Troubleshooting theo trust boundary
+## 23. Troubleshooting by Trust Boundary
 
-| Triệu chứng | Giả thuyết | Cách kiểm tra an toàn |
+| Symptom | Hypothesis | Safe Inspection |
 |---|---|---|
-| Docker CLI báo permission denied | User không được phép vào socket, mode/group/ACL | `id`, `stat`, owner/permission review |
-| CLI không kết nối được daemon | Docker service dừng, context sai, socket path khác | `docker context ls`, service health và host logs |
-| Có Docker API port exposed | Daemon listening ngoài phạm vi | `ss -lnt`, firewall, service configuration review |
-| Agent cần socket nhưng security policy cấm | Kiến trúc monitoring phụ thuộc daemon quá rộng | Khảo sát telemetry API/metrics agent ít quyền |
-| CI build chạy mà deploy thất bại | Registry/IAM/namespace RBAC khác nhau | Pipeline identity, Role/RoleBinding, admission events |
-| Pod bị Pod Security Admission từ chối | hostPath, privilege, capabilities, seccomp hoặc policy version | Admission message, manifest review |
-| Pod được tạo nhưng không gọi được API | Token không mount, RBAC deny, DNS/TLS/network | `kubectl auth can-i`, API error, CNI/route logs |
-| Kubelet unreachable | Firewall, cert, authZ hoặc node/network lỗi | Control-plane/node logs, approved connectivity checks |
-| etcd chậm/không healthy | TLS, quorum, disk, network hoặc capacity | Etcd/cluster metrics; không đọc raw data trái quyền |
-| Secrets tồn tại nhưng service 403 | RBAC/API access không đồng nghĩa app credential hợp lệ | Application identity và permissions |
-| NetworkPolicy áp rồi vẫn tới host | HostNetwork/CNI/policy coverage không đúng kỳ vọng | CNI docs/config và source-specific tests |
-| Audit thiếu thao tác | Audit level/sink, bypass host socket, log pipeline | API/audit/EDR correlation |
-| Managed cluster API public | Private endpoint/authorized networks chưa cấu hình đúng | Cloud control-plane config và network allowlist |
+| Docker CLI reports permission denied | User unauthorized for socket, mode/group/ACL | `id`, `stat`, owner/permission review |
+| CLI cannot reach daemon | Docker service stopped, wrong context, different socket path | `docker context ls`, service health and host logs |
+| Docker API port found exposed | Daemon listening beyond intended scope | `ss -lnt`, firewall, service configuration review |
+| Agent needs socket but policy forbids it | Monitoring design depends on overly broad daemon API | Evaluate least-privilege telemetry API / metrics agent |
+| CI build passes but deploy fails | Different registry/IAM/namespace RBAC | Pipeline identity, Role/RoleBinding, admission events |
+| Pod rejected by Pod Security Admission | `hostPath`, privilege, capabilities, seccomp, or policy version | Admission message, manifest review |
+| Pod starts but fails API calls | Token unmounted, RBAC deny, DNS/TLS/network | `kubectl auth can-i`, API error, CNI/route logs |
+| Kubelet unreachable | Firewall, cert, authZ, or node/network fault | Control-plane/node logs, approved connectivity checks |
+| etcd slow or unhealthy | TLS, quorum, disk, network, or capacity | Etcd/cluster metrics; do not read raw data unauthorized |
+| Secret exists yet service returns 403 | RBAC/API access differs from app credential validity | Application identity and permissions |
+| NetworkPolicy applied yet host reachable | HostNetwork/CNI/policy coverage mismatch | CNI docs/config and source-specific tests |
+| Missing audit events | Audit level/sink, host socket bypass, log pipeline | API/audit/EDR correlation |
+| Managed cluster API is public | Private endpoint/authorized networks misconfigured | Cloud control-plane config and network allowlist |
 
-**Không sửa `permission denied` bằng `chmod 666 /var/run/docker.sock` hoặc thêm toàn bộ developer vào nhóm docker.** Lỗi quyền có thể là một policy đang hoạt động đúng. Hãy xác định nhu cầu và chọn con đường cấp quyền tối thiểu.
+**Never fix `permission denied` with `chmod 666 /var/run/docker.sock` or by adding every developer to the `docker` group.** A permission error may mean a policy is doing its job. Clarify the requirement and pick the least-privilege path.
 
-## 24. Quy trình hardening và rollout có kiểm soát
+## 24. Controlled Hardening and Rollout Process
 
-### Bước 1 — Kiểm kê surfaces và identity
+### Step 1 — Inventory Surfaces and Identities
 
-Lập danh sách Docker hosts, rootful/rootless mode, socket paths, TCP listeners, client contexts, CI runners, kube-apiserver, kubelet/CRI sockets, etcd, admission webhooks, namespace/cluster roles và cloud management endpoints. Gắn owner, mức nhạy cảm và người được phép.
+Catalog Docker hosts, rootful/rootless modes, socket paths, TCP listeners, client contexts, CI runners, kube-apiserver, kubelet/CRI sockets, etcd, admission webhooks, namespace/cluster roles, and cloud management endpoints. Assign owners, sensitivity levels, and authorized principals.
 
-### Bước 2 — Xóa quyền socket không cần thiết
+### Step 2 — Remove Unnecessary Socket Access
 
-Tìm workload/agent có mount Docker/CRI socket hoặc có quyền API remote. Đánh giá từng nhu cầu; ưu tiên thay bằng metrics/logging APIs ít quyền. Không xóa socket của hệ thống đang chạy mà chưa có kế hoạch tương thích và rollback.
+Identify workloads/agents mounting Docker/CRI sockets or holding remote API access. Evaluate each need; replace with low-privilege metrics/logging APIs wherever possible. Never remove a socket from a live system without compatibility testing and a rollback plan.
 
-### Bước 3 — Cô lập network management
+### Step 3 — Isolate Management Networks
 
-Giới hạn từ management subnet/bastion tới daemon, kube-apiserver/kubelet/etcd; dùng host firewall/cloud firewall, đúng endpoint policy, TLS/SSH và IAM. Tách application/guest traffic và quản trị container. Kiểm tra cả IPv6, route transit, node-private IP và VPN paths.
+Restrict access from management subnets/bastions to the daemon, kube-apiserver/kubelet/etcd using host/cloud firewalls, proper endpoint policies, TLS/SSH, and IAM. Separate application/guest traffic from container administration. Check IPv6, transit routes, node-private IPs, and VPN paths as well.
 
-### Bước 4 — Giảm quyền users, service accounts và workload
+### Step 4 — Reduce User, ServiceAccount, and Workload Privileges
 
-Rà soát `docker` group, admin SSH, Kubernetes RoleBindings, ServiceAccount tokens, CI secrets, cluster-admin, `pods/exec`, `get secrets`. Đặt quyền ít nhất cần thiết, ưu tiên identity ngắn hạn và audit. Hardening containers bằng security contexts, capabilities, seccomp và read-only root FS khi phù hợp.
+Review `docker` group membership, admin SSH, Kubernetes RoleBindings, ServiceAccount tokens, CI secrets, `cluster-admin`, `pods/exec`, and `get secrets`. Enforce least privilege, prefer short-lived identities, and enable auditing. Harden containers with security contexts, dropped capabilities, seccomp, and read-only root filesystems where appropriate.
 
-### Bước 5 — Bảo vệ API/admission/etcd
+### Step 5 — Protect APIs, Admission, and etcd
 
-Bật kiểm soát authentication/authorization đúng, giảm quyền admin và audit actions; cấu hình Pod Security Admission theo namespace với giai đoạn warn/audit/enforce, bảo vệ etcd mTLS/encryption at rest/backup. Quản lý certificates và khóa qua lifecycle rõ ràng.
+Enable proper authentication/authorization, reduce admin permissions, and audit actions; roll out Pod Security Admission per namespace using warn/audit/enforce stages; protect etcd with mTLS, encryption at rest, and encrypted backups. Manage certificates and keys through explicit lifecycles.
 
-### Bước 6 — Canary và kiểm thử negative
+### Step 6 — Canary and Negative Testing
 
-Đầu tiên áp trên môi trường lab hoặc một node pool/namespace canary. Chạy các test về socket access, remote API, ServiceAccount RBAC, admission, kubelet/etcd network, CI isolation, token và audit. Kiểm tra các agents hệ thống như CNI/CSI/monitoring không bị phá.
+Apply changes first in a lab or a canary node pool/namespace. Run tests covering socket access, remote APIs, ServiceAccount RBAC, admission, kubelet/etcd networking, CI isolation, tokens, and auditing. Verify that system agents such as CNI/CSI/monitoring are not broken.
 
-### Bước 7 — Rollout và giám sát
+### Step 7 — Rollout and Monitoring
 
-Version hóa IaC/admission/RBAC và chính sách network; có ticket và approval. Theo dõi denial, Pod scheduling, agent health, rollout errors, API latency và security alerts. Chuẩn bị đường rollback **không cấp trở lại quyền vượt quá nhu cầu**.
+Version IaC, admission, RBAC, and network policies with tickets and approvals. Monitor denials, Pod scheduling, agent health, rollout errors, API latency, and security alerts. Prepare a rollback path that **does not re-grant excessive privileges**.
 
-### Bước 8 — Rà soát định kỳ và incident readiness
+### Step 8 — Periodic Review and Incident Readiness
 
-Rà soát khi thêm CI runner, monitoring agent, Docker host, runtime version, Kubernetes add-on, namespace tenant hoặc cloud control-plane endpoint. Khi nghi compromise, ưu tiên **cô lập host/credential, thu thập evidence có kiểm soát, rotate/revoke và phục hồi từ trusted artifacts**, không chỉ restart container.
+Re-review whenever adding CI runners, monitoring agents, Docker hosts, runtime versions, Kubernetes add-ons, tenant namespaces, or cloud control-plane endpoints. If compromise is suspected, prioritize **host/credential isolation, controlled evidence collection, credential rotation/revocation, and recovery from trusted artifacts**, rather than merely restarting containers.
 
-## 25. Tình huống thực hành: dashboard quan sát kéo theo sự cố hạ tầng
+## 25. Practical Scenario: An Observability Dashboard Triggers an Infrastructure Incident
 
-**Bối cảnh giả định:** Công ty có ba Docker hosts và một Kubernetes cluster. Đội vận hành triển khai dashboard trong Docker container để hiển thị tên và trạng thái các container. Dashboard được xuất qua reverse proxy; file Compose mount `/var/run/docker.sock:/var/run/docker.sock:ro`. Một CI runner khác được thêm vào nhóm `docker` trên production host để tiện build. Trong Kubernetes, một ServiceAccount của agent giám sát có quyền `get/list secrets` và `create pods` ở nhiều namespace.
+**Hypothetical scenario:** A company operates three Docker hosts and one Kubernetes cluster. Operations deploys a dashboard inside a Docker container to display container names and statuses. The dashboard sits behind a reverse proxy, and its Compose file mounts `/var/run/docker.sock:/var/run/docker.sock:ro`. Separately, a CI runner is added to the `docker` group on a production host for build convenience. In Kubernetes, a monitoring agent's ServiceAccount holds `get/list secrets` and `create pods` across multiple namespaces.
 
-Trong một lần diễn tập, nhóm an ninh phát hiện:
+During an exercise, the security team flags:
 
-| Quan sát | Câu hỏi cần đặt |
+| Observation | Question to Ask |
 |---|---|
-| Dashboard container chạy bằng UID 10001 và socket mount `:ro` | Những điều này có giới hạn **Docker Engine API actions** được phép không? |
-| Web reverse proxy chỉ cho HTTPS vào dashboard | HTTPS bảo vệ kết nối tới dashboard có thay thế socket authorization không? |
-| CI runner build từ mã PR không tin cậy | Pipeline có đang sở hữu quyền trên host production không? |
-| Agent Kubernetes có `get secrets` nhiều namespace | Dữ liệu/tài khoản nào có thể bị lộ nếu agent bị chiếm? |
-| Namespace đã có default-deny NetworkPolicy | Docker socket và kubelet/CRI có nằm trong phạm vi enforcement đó không? |
-| Một managed cluster API server chỉ reachable trong VPC | IAM/RBAC/admission có cần kiểm tra độc lập không? |
+| Dashboard container runs as UID 10001 with `:ro` socket mount | Do these settings restrict allowed **Docker Engine API actions**? |
+| Web reverse proxy allows only HTTPS to the dashboard | Does HTTPS terminating in front of the dashboard replace socket authorization? |
+| CI runner builds from untrusted PR code | Does the pipeline currently possess privileges on a production host? |
+| Kubernetes agent holds `get secrets` across namespaces | What data/accounts could be exposed if the agent is compromised? |
+| Namespace already has a default-deny NetworkPolicy | Are the Docker socket and kubelet/CRI covered by that enforcement? |
+| Managed cluster API server is VPC-only | Do IAM/RBAC/admission still require independent verification? |
 
-### 25.1. Câu hỏi
+### 25.1. Questions
 
-1. Chỉ ra ít nhất **sáu trust boundaries** trong cả hai kiến trúc Docker và Kubernetes.
-2. Vì sao `:ro` và UID non-root **không đủ** để kết luận dashboard chỉ có quyền xem trạng thái?
-3. Đề xuất phương án quan sát **không cấp quyền điều khiển Docker daemon** cho dashboard.
-4. Đề xuất cách chuyển build jobs ra khỏi production host và quản lý quyền registry/deploy riêng.
-5. Viết ma trận quyền tối thiểu cho agent Kubernetes cần đọc tình trạng Deployment **nhưng không cần Secret**.
-6. Liệt kê tối thiểu bốn negative tests liên quan socket, RBAC, admission và network.
-7. Nếu đã phát hiện socket bị lạm dụng, nên ưu tiên cô lập, chứng cứ, rotation và phục hồi ra sao?
+1. Identify at least **six trust boundaries** across both the Docker and Kubernetes architectures.
+2. Why are `:ro` and a non-root UID **insufficient** to conclude the dashboard only has status-viewing privileges?
+3. Propose an observability design that **does not grant Docker daemon control** to the dashboard.
+4. Propose how to move build jobs off the production host and separate registry vs. deployment permissions.
+5. Sketch a least-privilege permission matrix for a Kubernetes agent that needs Deployment status **but not Secrets**.
+6. List at least four negative tests covering sockets, RBAC, admission, and networking.
+7. Once socket abuse is detected, how should isolation, evidence preservation, rotation, and recovery be prioritized?
 
-### 25.2. Gợi ý đối chiếu
+### 25.2. Reference Guidance
 
 - **Docker:** Internet/browser → dashboard, dashboard → Unix socket, socket → daemon, daemon → host/containers/volumes, CI code → runner/daemon, operator → SSH/management.
-- **Kubernetes:** Pod identity → ServiceAccount token, token → API server authentication, RBAC → admission, API → etcd/controller, kubelet → CRI runtime, node host → network/data.
-- `:ro` không chặn các request thay đổi trạng thái qua Unix socket; UID non-root không giúp nếu vẫn có quyền mở socket. Thay bằng agent độc lập thu chỉ số, exporter/metrics service được quản trị hoặc một endpoint quan sát hẹp có auth/audit.
-- CI runner nên dùng builder tách biệt/ngắn hạn; không chạy mã PR không tin cậy trên production daemon. Quyền push artifact và quyền deploy cluster phải là những scopes riêng với approval.
-- K8s Role chỉ đọc `deployments` trong namespace mục tiêu; không cấp `get secrets`, `create pods`, `cluster-admin` khi không cần. Pod không sử dụng API nên tắt automatic token mounting; nếu có sử dụng API, cấp token đúng audience/expiry.
-- Negative tests: user không quyền bị từ chối socket; app container không có runtime socket mount; SA không có quyền Secret; privileged Pod bị admission deny; nguồn ngoài allowlist không tới kubelet/etcd.
-- Khi compromise, xem host/cluster là **có nguy cơ bị thay đổi**, cô lập đường quản trị, lưu evidence theo quy trình, rotate credentials/secrets, xem xét rebuild từ image/host/cluster state tin cậy và kiểm tra persistence/automation.
+- **Kubernetes:** Pod identity → ServiceAccount token, token → API server authentication, RBAC → admission, API → etcd/controllers, kubelet → CRI runtime, node host → network/data.
+- `:ro` does not block state-changing requests over a Unix socket; a non-root UID does not prevent access if the process can open the socket. Replace with an independent metrics agent, managed exporter/metrics service, or narrow authenticated/audited observability endpoint.
+- CI runners should use isolated/ephemeral builders; never execute untrusted PR code on a production daemon. Artifact push and cluster deploy permissions must be separate scopes requiring approval.
+- A Kubernetes Role reading only `deployments` in the target namespace without `get secrets`, `create pods`, or `cluster-admin`. Pods not needing the API should disable automatic token mounting; those needing it should receive audience- and lifetime-scoped tokens.
+- Negative tests: unauthorized user denied socket access; app container lacks runtime socket mount; SA denied Secret reads; privileged Pod rejected by admission; non-allowlisted source blocked from kubelet/etcd.
+- Upon compromise, treat the host/cluster as **potentially altered**, isolate management paths, preserve evidence per procedure, rotate credentials/secrets, consider rebuilding from trusted images/hosts/cluster state, and inspect for persistence or rogue automation.
 
-## 26. Checklist bảo vệ Docker socket và control plane
+## 26. Checklist for Protecting the Docker Socket and Control Plane
 
-- [ ] Đã phân biệt application data plane, Docker Engine API, Kubernetes API server và CRI runtime socket.
-- [ ] Biết Docker Engine rootful socket thường là quyền quản trị host rất mạnh; nhóm `docker` không phải nhóm đọc vô hại.
-- [ ] Không dùng `chmod 666` hay mở remote Docker API thiếu xác thực để xử lý lỗi permission.
-- [ ] Không gắn `/var/run/docker.sock`/CRI socket vào ứng dụng/agent nếu không có nhu cầu được phê duyệt.
-- [ ] Hiểu socket bind mount `:ro` **không biến Engine API thành read-only**.
-- [ ] Đã đánh giá quyền UID/GID/ACL/SELinux/AppArmor, rootless và `userns-remap` theo hành vi thật.
-- [ ] Remote Docker management qua SSH hoặc mTLS có xác thực đúng và network allowlist; không coi số cổng là chứng cứ TLS.
-- [ ] Docker socket proxy nếu có được review API method/path/data exposure và không có đường bypass trực tiếp.
-- [ ] CI build/push chạy trên builder được cô lập; không dùng production daemon cho mã không tin cậy.
-- [ ] Kubernetes API access có AuthN/AuthZ/RBAC least privilege; không dùng cluster-admin mặc định cho automation.
-- [ ] ServiceAccounts chỉ nhận API token khi cần, ưu tiên token giới hạn audience/thời gian sống.
-- [ ] Quyền `get/list/watch secrets`, `pods/exec`, `create pods`, `impersonate` và `bind/escalate` được review.
-- [ ] Pod Security Admission hoặc admission phù hợp kiểm soát hostPath, privileged, host namespaces, security contexts.
-- [ ] Các ngoại lệ PSA/admission dành cho system agents có owner, scope, audit và thời hạn review.
-- [ ] Kubelet/CRI và etcd có network isolation, authentication, TLS và host permissions phù hợp.
-- [ ] Etcd secrets at rest, backup/snapshot và KMS/PKI keys được bảo vệ theo policy.
-- [ ] Không coi `NetworkPolicy` là firewall cho toàn bộ hostNetwork, runtime socket hay managed control plane.
-- [ ] Có ma trận allow/deny cho operator, workload, CI, kube-apiserver, kubelet và etcd.
-- [ ] Managed cluster public/private API endpoint và cloud IAM được kiểm tra ngoài Kubernetes RBAC.
-- [ ] Có audit các thao tác tạo Pods, đổi RBAC/admission, đọc Secrets, thay daemon socket/network.
-- [ ] Logs không lộ credential, Secret values, private keys hoặc token không cần thiết; có retention và access audit.
-- [ ] Có positive/negative tests cho socket, remote API, ServiceAccount, RBAC, admission và network.
-- [ ] Có quy trình canary rollout, change review, rollback và khôi phục sự cố host/cluster bị chiếm quyền.
-- [ ] Không tuyên bố “container non-root, Docker socket :ro, private API server” là đã an toàn nếu chưa chứng minh quyền thực tế.
+- [ ] Distinguished application data plane, Docker Engine API, Kubernetes API server, and CRI runtime sockets.
+- [ ] Understood that a rootful Docker Engine socket typically equates to high host admin privilege; the `docker` group is not a harmless read group.
+- [ ] Never use `chmod 666` or unauthenticated remote Docker APIs to resolve permission errors.
+- [ ] Do not mount `/var/run/docker.sock` or CRI sockets into apps/agents without an approved need.
+- [ ] Understood that a `:ro` socket bind mount **does not make the Engine API read-only**.
+- [ ] Evaluated UID/GID/ACL/SELinux/AppArmor permissions, rootless mode, and `userns-remap` based on actual behavior.
+- [ ] Remote Docker management uses SSH or mTLS with proper verification and network allowlists; port numbers are never treated as proof of TLS.
+- [ ] Any Docker socket proxy is reviewed for API method/path/data exposure and verified free of direct bypass paths.
+- [ ] CI builds/pushes run on isolated builders; untrusted code never uses a production daemon.
+- [ ] Kubernetes API access enforces least-privilege AuthN/AuthZ/RBAC; automation does not default to `cluster-admin`.
+- [ ] ServiceAccounts receive API tokens only when required, preferring audience- and lifetime-bound tokens.
+- [ ] Permissions for `get/list/watch secrets`, `pods/exec`, `create pods`, `impersonate`, and `bind/escalate` are reviewed.
+- [ ] Pod Security Admission or equivalent admission controls govern `hostPath`, `privileged`, host namespaces, and security contexts.
+- [ ] PSA/admission exemptions for system agents have owners, scopes, audits, and review expirations.
+- [ ] Kubelet/CRI and etcd have appropriate network isolation, authentication, TLS, and host permissions.
+- [ ] Etcd secrets at rest, backups/snapshots, and KMS/PKI keys are protected per policy.
+- [ ] `NetworkPolicy` is not treated as a firewall for all `hostNetwork` flows, runtime sockets, or managed control planes.
+- [ ] Allow/deny matrices cover operators, workloads, CI, kube-apiserver, kubelet, and etcd.
+- [ ] Managed cluster public/private API endpoints and cloud IAM are audited alongside Kubernetes RBAC.
+- [ ] Auditing captures Pod creation, RBAC/admission changes, Secret reads, and daemon socket/network modifications.
+- [ ] Logs exclude unnecessary credentials, Secret values, private keys, or tokens; retention and log access auditing exist.
+- [ ] Positive/negative tests exist for sockets, remote APIs, ServiceAccounts, RBAC, admission, and networking.
+- [ ] Canary rollouts, change reviews, rollback paths, and host/cluster compromise recovery procedures are in place.
+- [ ] Never declare "non-root container, `:ro` Docker socket, private API server" safe without verifying effective privileges.
 
-**Ghi nhớ:** **Docker socket là cổng điều khiển Docker daemon, không phải chỉ là một file quan sát**. Trong Kubernetes, **API server, etcd, kubelet và runtime sockets** là các ranh giới đặc quyền khác nhau. Bảo mật hiệu quả cần **giảm quyền truy cập API và socket từ gốc, ngăn đường quản trị không cần thiết, xác minh danh tính và RBAC, kiểm soát admission/node, bảo vệ secrets và audit end-to-end**. Không một lớp riêng lẻ — `:ro`, non-root, NetworkPolicy, VPN hay “private control plane” — có thể thay toàn bộ những lớp còn lại.
+**Key takeaway:** **The Docker socket is a control port into the Docker daemon, not merely an observation file**. In Kubernetes, **the API server, etcd, kubelet, and runtime sockets** are distinct privilege boundaries. Effective security requires **minimizing API and socket access at the root, removing unnecessary management paths, verifying identity and RBAC, enforcing admission/node controls, protecting secrets, and auditing end-to-end**. No single control—`:ro`, non-root, `NetworkPolicy`, VPN, or a "private control plane"—can substitute for all the others.

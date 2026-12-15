@@ -1,629 +1,629 @@
 # Mobile recovery
 
-**Mobile recovery** là quá trình khôi phục quyền truy cập và thiết lập lại trạng thái tin cậy khi người dùng mất thiết bị, đổi điện thoại, cài lại ứng dụng, mất authenticator, quên thông tin đăng nhập hoặc nghi ngờ credential trên thiết bị đã bị lộ. Một quy trình recovery an toàn phải xác minh đúng người yêu cầu, xác định account và thiết bị bị ảnh hưởng, cấp lại phương thức xác thực phù hợp, thu hồi credential cũ và khôi phục dữ liệu theo policy.
+**Mobile recovery** is the process of restoring access and re-establishing trust when a user loses a device, switches phones, reinstalls an app, loses an authenticator, forgets login details, or suspects credentials on a device were exposed. A secure recovery workflow must verify the requester accurately, identify affected accounts and devices, issue appropriate replacement authentication methods, revoke old credentials, and restore data per policy.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu nguyên lý xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, identity linking và account recovery. Mobile recovery là phần quan trọng của vòng đời đó vì thiết bị thường chứa refresh token, passkey hoặc key reference, dữ liệu local và session có thể tiếp tục hoạt động sau khi thiết bị rời khỏi quyền kiểm soát của chủ sở hữu.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners explore identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Mobile recovery is vital to that lifecycle because devices often retain refresh tokens, passkeys or key references, local data, and sessions that can remain active after the device leaves the owner's control.
 
-Điểm cốt lõi: **recovery là một luồng bảo mật có thể thay đổi hoặc cấp lại quyền kiểm soát account**. Nó không được trở thành đường tắt yếu hơn authentication thông thường. Việc nhận được SMS ở số điện thoại mới, biết một vài thông tin hồ sơ hoặc cầm được thiết bị đã mở khóa không tự chứng minh người yêu cầu là chủ account. Cần bằng chứng độc lập, policy theo rủi ro, thông báo qua kênh đã tin cậy và khả năng revoke credential/session bị ảnh hưởng.
+The core takeaway: **recovery is a security-critical flow that can alter or re-assign account control**. It must never become a weaker shortcut than ordinary authentication. Receiving an SMS on a new phone number, knowing a few profile details, or holding an unlocked device does not by itself prove the requester owns the account. Independent evidence, risk-based policies, notifications via trusted channels, and the ability to revoke affected credentials/sessions are essential.
 
-## 1. Mobile recovery là gì?
+## 1. What is mobile recovery?
 
-Mobile recovery bao gồm những quy trình giúp người dùng tiếp tục hoặc lấy lại quyền truy cập sau khi trạng thái thiết bị hoặc authenticator thay đổi. Tình huống thường gặp:
-- Điện thoại bị mất, bị đánh cắp hoặc hỏng.
-- Người dùng mua thiết bị mới và muốn chuyển account.
-- Ứng dụng bị gỡ rồi cài lại.
-- Thiết bị được reset hoặc phục hồi từ backup.
-- Người dùng mất passkey, security key, TOTP authenticator hoặc SIM.
-- Biometric enrollment thay đổi khiến key cục bộ không còn dùng được.
-- Refresh token bị revoke, hết hạn hoặc phát hiện reuse.
-- Thiết bị bị root/jailbreak, nhiễm malware hoặc không còn đáp ứng policy.
-- Nhân viên rời tổ chức và thiết bị công việc cần được thu hồi.
-- Account bị chiếm và attacker đã thêm authenticator hoặc recovery method.
+Mobile recovery encompasses workflows that help users regain or continue access after device or authenticator state changes. Common scenarios:
+- Phone lost, stolen, or broken.
+- User buys a new device and wants to transfer the account.
+- App uninstalled and reinstalled.
+- Device wiped or restored from backup.
+- User loses a passkey, security key, TOTP authenticator, or SIM.
+- Biometric enrollment changes, rendering local keys unusable.
+- Refresh token revoked, expired, or flagged for reuse.
+- Device rooted/jailbroken, infected with malware, or non-compliant with policy.
+- Employee leaves the organization and corporate devices require revocation.
+- Account compromised and an attacker added authenticators or recovery methods.
 
-Recovery có thể gồm nhiều hoạt động riêng:
-- Khôi phục quyền truy cập account.
-- Đăng ký authenticator mới.
-- Liên kết thiết bị mới.
-- Thu hồi session/token/device cũ.
-- Khôi phục dữ liệu local từ backup.
-- Khôi phục trust hoặc enrollment của thiết bị doanh nghiệp.
+Recovery may involve several distinct operations:
+- Restoring account access.
+- Enrolling new authenticators.
+- Linking a new device.
+- Revoking old sessions/tokens/devices.
+- Restoring local data from backup.
+- Re-establishing enterprise device trust or enrollment.
 
-Không nên gộp tất cả thành một thao tác “reset password”. Mỗi tài sản và credential có vòng đời, nguồn tin cậy và cách thu hồi riêng.
+Avoid collapsing all of these into a single "password reset" operation. Each asset and credential has its own lifecycle, source of trust, and revocation method.
 
-### 1.1. Phân biệt recovery với login, re-authentication và restore
+### 1.1. Distinguishing recovery from login, re-authentication, and restore
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Login/authentication** | Chứng minh quyền kiểm soát credential đang hoạt động. | Dùng passkey để đăng nhập trên điện thoại hiện tại. |
-| **Re-authentication** | Xác minh lại user trước hành động nhạy cảm. | Dùng passkey cũ trước khi đổi recovery email. |
-| **Recovery** | Khôi phục quyền truy cập khi phương thức tin cậy bị mất hoặc không dùng được. | Dùng recovery code hoặc proofing có thẩm quyền để enroll lại. |
-| **Device migration** | Chuyển cấu hình và dữ liệu được phép sang thiết bị mới. | Đăng nhập trên điện thoại mới và đăng ký passkey mới. |
-| **Backup restore** | Phục hồi dữ liệu đã backup. | Khôi phục preference và tài liệu offline. |
-| **Credential re-enrollment** | Tạo credential/authenticator mới sau khi xác minh. | Đăng ký TOTP seed hoặc device key mới. |
+| **Login/authentication** | Prove control over an active credential. | Using a passkey to sign in on the current phone. |
+| **Re-authentication** | Re-verify the user prior to a sensitive action. | Using an existing passkey before changing recovery email. |
+| **Recovery** | Restore access when trusted methods are lost or unusable. | Using a recovery code or authoritative proofing to re-enroll. |
+| **Device migration** | Transfer allowed configuration and data to a new device. | Signing in on a new phone and registering a new passkey. |
+| **Backup restore** | Recover backed-up data. | Restoring preferences and offline documents. |
+| **Credential re-enrollment** | Create new credentials/authenticators after verification. | Registering a new TOTP seed or device key. |
 
-Backup restore không tự khôi phục trust. Một bản backup có thể chứa dữ liệu cũ, token đã revoke hoặc cấu hình không còn phù hợp. Server phải đánh giá trạng thái hiện tại trước khi cho phép credential được dùng.
+Backup restore does not automatically restore trust. A backup can contain stale data, revoked tokens, or outdated configurations. The server must evaluate current state before permitting credentials to be used.
 
-## 2. Tài sản và trạng thái cần phục hồi
+## 2. Assets and states requiring recovery
 
-Trước khi thiết kế recovery, cần xác định những gì tồn tại trên thiết bị và ở backend.
+Before designing recovery, inventory what exists on the device and on the backend.
 
-### 2.1. Tài sản phía thiết bị
+### 2.1. Device-side assets
 
-- Access token, refresh token và session state.
-- Private key trong Keychain, Keystore hoặc hardware-backed storage.
-- Passkey hoặc reference tới platform credential.
-- TOTP seed, recovery code hoặc dữ liệu enrollment.
-- Device registration, attestation state và certificate.
-- Local database, file offline, cache và nội dung đã tải.
-- Pending OAuth/OIDC transaction, state, nonce và PKCE verifier.
-- Push notification registration token.
-- Account/tenant selection và dữ liệu ứng dụng khác.
+- Access tokens, refresh tokens, and session state.
+- Private keys in Keychain, Keystore, or hardware-backed storage.
+- Passkeys or references to platform credentials.
+- TOTP seeds, recovery codes, or enrollment data.
+- Device registration, attestation state, and certificates.
+- Local databases, offline files, caches, and downloaded content.
+- Pending OAuth/OIDC transactions, `state`, `nonce`, and PKCE verifiers.
+- Push notification registration tokens.
+- Account/tenant selections and other app data.
 
-Không phải mọi tài sản đều nên được backup hoặc chuyển sang thiết bị mới. Refresh token, private key và device-bound credential cần policy riêng.
+Not every asset should be backed up or migrated to a new device. Refresh tokens, private keys, and device-bound credentials require explicit policies.
 
-### 2.2. Trạng thái phía server
+### 2.2. Server-side state
 
-Backend có thể quản lý:
-- Account status và identity mapping.
-- Device inventory và trạng thái trusted/managed/lost/revoked.
-- Session và refresh token family.
+The backend may manage:
+- Account status and identity mapping.
+- Device inventory and `trusted`/`managed`/`lost`/`revoked` status.
+- Sessions and refresh token families.
 - Passkey/authenticator credential records.
-- Certificate serial/fingerprint và revocation state.
-- Recovery method và recovery code verifier.
-- Recovery request, challenge, approval và thời hạn.
-- Risk signals, incident flags và audit history.
-- Tenant membership, role và authorization epoch.
+- Certificate serial/fingerprints and revocation state.
+- Recovery methods and recovery code verifiers.
+- Recovery requests, challenges, approvals, and expirations.
+- Risk signals, incident flags, and audit history.
+- Tenant memberships, roles, and authorization epochs.
 
-Recovery phải cập nhật trạng thái server có thẩm quyền. Xóa token khỏi app không thu hồi token đã bị sao chép; xóa device record không nhất thiết revoke certificate hoặc refresh token liên quan.
+Recovery must update authoritative server state. Deleting tokens from the app does not revoke copied tokens; deleting a device record does not necessarily revoke associated certificates or refresh tokens.
 
-## 3. Phân loại tình huống recovery
+## 3. Classifying recovery scenarios
 
-Không phải mọi tình huống mất quyền kiểm soát đều có cùng mức rủi ro.
+Not every loss-of-control scenario carries the same risk.
 
-| Tình huống | Rủi ro chính | Hướng xử lý |
+| Scenario | Primary risk | Handling approach |
 | --- | --- | --- |
-| **Đổi điện thoại có kiểm soát** | Chuyển credential hoặc token ngoài policy. | Xác thực trên thiết bị cũ hoặc recovery factor độc lập, enroll thiết bị mới, revoke thiết bị cũ sau xác nhận. |
-| **Mất điện thoại** | Attacker có thể dùng session/refresh token còn active. | Báo mất, revoke session/token/device binding, kiểm tra hoạt động và recovery trên kênh khác. |
-| **Điện thoại bị đánh cắp khi đang mở khóa** | Attacker có thể truy cập app hoặc dùng local session. | Containment khẩn cấp, revoke server-side, đổi credential bị ảnh hưởng và đánh giá dữ liệu đã truy cập. |
-| **Cài lại ứng dụng** | Local key hoặc transaction bị mất; backend vẫn giữ session cũ. | Authentication lại, kiểm tra device registration và enroll lại nếu cần. |
-| **Mất SIM/số điện thoại** | Không nhận SMS OTP hoặc nguy cơ SIM swap. | Dùng recovery method độc lập; không tự chuyển recovery sang số mới chỉ qua SMS. |
-| **Mất passkey hoặc security key** | Mất một authenticator. | Dùng authenticator dự phòng/recovery proofing, revoke credential mất nếu có thể. |
-| **Biometric thay đổi** | Key access control có thể bị invalidated. | Re-authentication và tạo key/enrollment mới theo policy. |
-| **Account compromise** | Attacker có thể đã thay recovery method hoặc thêm authenticator. | Incident response, freeze thay đổi nhạy cảm, revoke session/grant/credential và proofing độc lập. |
-| **Nhân viên rời tổ chức** | Thiết bị và credential công việc còn hoạt động. | Offboarding, MDM action, disable account và revoke credential/token. |
+| **Controlled device switch** | Out-of-policy credential or token transfer. | Authenticate on old device or independent recovery factor, enroll new device, revoke old device after confirmation. |
+| **Lost phone** | Attacker may use still-active sessions/refresh tokens. | Report lost, revoke sessions/tokens/device binding, audit activity, and recover via another channel. |
+| **Phone stolen while unlocked** | Attacker may access app or use local session. | Emergency containment, server-side revocation, rotate affected credentials, and assess accessed data. |
+| **App reinstall** | Local keys or transactions lost; backend still holds old session. | Re-authenticate, inspect device registration, and re-enroll if needed. |
+| **Lost SIM/phone number** | Cannot receive SMS OTP or SIM swap risk. | Use independent recovery method; never switch recovery to a new number via SMS alone. |
+| **Lost passkey or security key** | Loss of one authenticator. | Use backup authenticator/recovery proofing, revoke lost credential if identifiable. |
+| **Biometric change** | Key access control may become invalidated. | Re-authenticate and create new key/enrollment per policy. |
+| **Account compromise** | Attacker may have altered recovery methods or added authenticators. | Incident response, freeze sensitive changes, revoke sessions/grants/credentials, and independent proofing. |
+| **Employee offboarding** | Corporate devices and credentials remain active. | Offboarding, MDM action, disable account, and revoke credentials/tokens. |
 
-Một thao tác có thể cần nhiều bước. Ví dụ đổi điện thoại có kiểm soát có thể dùng thiết bị cũ để approve thiết bị mới; nhưng khi thiết bị cũ đã mất, phải chuyển sang recovery path khác có mức proofing phù hợp.
+A single incident can require multiple steps. For example, a controlled device swap can use the old device to approve the new one; once the old device is lost, the flow must switch to a recovery path with suitable proofing.
 
-## 4. Mô hình bảo đảm cho recovery
+## 4. Assurance model for recovery
 
-Recovery là một lần thay đổi trust. Mức bằng chứng cần thiết phụ thuộc hậu quả nếu attacker chiếm được quy trình.
+Recovery is a change of trust. The required level of proof depends on the consequences if an attacker hijacks the process.
 
 ### 4.1. Recovery assurance
 
-Đánh giá tối thiểu:
-- Giá trị account và dữ liệu có thể truy cập.
-- Quyền đặc quyền hoặc quyền quản trị.
-- Credential đã mất có thể bị attacker sử dụng không.
-- Recovery channel còn lại có độc lập với channel bị mất không.
-- Có dấu hiệu phishing, SIM swap, malware hoặc account takeover không.
-- Có thiết bị đã đăng ký khác đang hoạt động không.
-- Thay đổi recovery có thể bị đảo ngược hoặc phát hiện không.
-- Tổ chức có nguồn identity proofing có thẩm quyền không.
+Evaluate at minimum:
+- Account value and accessible data.
+- Privileged or administrative permissions.
+- Whether lost credentials could be exploited by an attacker.
+- Whether remaining recovery channels are independent of the lost channel.
+- Signs of phishing, SIM swap, malware, or account takeover.
+- Whether another registered device remains active.
+- Whether recovery changes can be reversed or detected.
+- Whether the organization has an authoritative identity proofing source.
 
-Với account thông thường, recovery code đã cấp trước có thể là một phương thức hợp lệ nếu được bảo vệ tốt. Với admin hoặc account có dữ liệu nhạy cảm, có thể cần phishing-resistant authenticator khác, approval độc lập hoặc quy trình proofing của tổ chức.
+For standard accounts, a pre-issued recovery code can be valid if well protected. For admins or sensitive accounts, another phishing-resistant authenticator, independent approval, or organizational proofing workflow may be needed.
 
-### 4.2. Không dùng cùng một kênh để yêu cầu và xác minh
+### 4.2. Never use the same channel to request and verify
 
-Nếu người dùng mất SIM và yêu cầu chuyển số điện thoại recovery, gửi OTP tới chính số mới chỉ chứng minh họ kiểm soát số mới. Nó không chứng minh quyền sở hữu account hiện tại.
+If a user loses their SIM and asks to switch recovery phone numbers, sending an OTP to the new number proves only control of the new number. It does not prove ownership of the existing account.
 
-Tương tự:
-- Email mới không tự xác minh account.
-- Device ID do app mới tạo không chứng minh người dùng cũ.
-- Biometric trên điện thoại mới không chứng minh account backend thuộc người đang cầm máy.
-- Thông tin hồ sơ công khai không phải bằng chứng mạnh về identity.
+Similarly:
+- A new email address does not verify an account.
+- A device ID created by a new app install does not prove the returning user.
+- Biometrics on a new phone do not prove the backend account belongs to the person holding the phone.
+- Public profile details are not strong proof of identity.
 
-Ưu tiên recovery factor đã đăng ký trước, device đang tin cậy còn kiểm soát, passkey dự phòng, recovery code hoặc proofing độc lập có thẩm quyền.
+Prefer pre-registered recovery factors, still-controlled trusted devices, backup passkeys, recovery codes, or authoritative independent proofing.
 
 ### 4.3. Risk-based recovery
 
-Có thể kết hợp:
-- Step-up từ authenticator còn hoạt động.
-- Thiết bị đã đăng ký trước đó.
-- Recovery code một lần.
-- Email/phone đã xác minh từ trước.
-- Manager/helpdesk approval theo quy trình.
-- Identity proofing phù hợp với account type.
-- Thời gian chờ và thông báo tới kênh cũ.
-- Manual review khi có tín hiệu compromise.
+Combine as appropriate:
+- Step-up from an active authenticator.
+- A previously registered device.
+- Single-use recovery codes.
+- Previously verified email/phone.
+- Manager/helpdesk approval per procedure.
+- Identity proofing aligned with account type.
+- Waiting periods and notifications to old channels.
+- Manual review when compromise signals appear.
 
-Không cộng điểm cơ học cho nhiều bằng chứng yếu nếu chúng phụ thuộc cùng một nguồn. Ví dụ email và SMS đều có thể bị chiếm qua cùng một account telco hoặc mailbox. Độc lập về nguồn và khả năng kiểm soát quan trọng hơn số lượng yếu tố.
+Never mechanically sum multiple weak signals if they share the same root dependency. For example, email and SMS could both be compromised through a single telco or mailbox account. Source independence and control matter more than factor count.
 
-## 5. Recovery code và phương thức dự phòng
+## 5. Recovery codes and backup methods
 
-Recovery code là một credential dự phòng được cấp trước khi người dùng mất phương thức chính. Nó hữu ích khi không còn passkey hoặc MFA chính, nhưng phải được bảo vệ như một secret.
+A recovery code is a backup credential issued before the user loses their primary method. It helps when primary passkeys or MFA are gone, but must be guarded like a secret.
 
-### 5.1. Cấp recovery code
+### 5.1. Issuing recovery codes
 
-Một quy trình tốt:
-1. User xác thực bằng phương thức đủ mạnh.
-2. Server tạo code ngẫu nhiên với entropy phù hợp.
-3. Hiển thị code một lần và hướng dẫn lưu ở nơi an toàn.
-4. Lưu verifier/hash phù hợp ở server, không lưu plaintext.
-5. Ghi thời điểm cấp, account, batch/version và trạng thái.
-6. Thông báo đã tạo bộ recovery code qua kênh phù hợp.
-7. Khi cấp bộ mới, vô hiệu toàn bộ code cũ theo policy.
+A sound process:
+1. User authenticates with a sufficiently strong method.
+2. Server generates random codes with sufficient entropy.
+3. Display codes once and instruct the user to store them safely.
+4. Store a verifier/hash server-side, never plaintext.
+5. Record issuance timestamp, account, batch/version, and status.
+6. Notify about recovery code generation via an appropriate channel.
+7. When issuing a new batch, invalidate all prior codes per policy.
 
-Không gửi recovery code qua email hoặc push notification như một bản sao lâu dài. Không ghi code vào log, analytics, clipboard history hoặc screenshot nếu có thể tránh.
+Never send recovery codes via email or push notifications as a permanent copy. Avoid logging codes or capturing them in analytics, clipboard history, or screenshots whenever possible.
 
-### 5.2. Dùng recovery code
+### 5.2. Using recovery codes
 
-Khi người dùng sử dụng code:
-- Xác định account và recovery transaction.
-- Kiểm tra rate limit và attempt count.
-- So sánh verifier an toàn.
-- Đánh dấu code đã dùng atomically.
-- Không cho hai request đồng thời dùng cùng code.
-- Tạo recovery event và yêu cầu enroll phương thức mới.
-- Thu hồi code đã dùng; nếu có dấu hiệu lộ batch, revoke toàn bộ batch.
+When a user redeems a code:
+- Identify the account and recovery transaction.
+- Enforce rate limits and attempt counts.
+- Compare verifiers safely.
+- Mark the code consumed atomically.
+- Prevent two concurrent requests from consuming the same code.
+- Emit a recovery event and require enrolling a new method.
+- Revoke the consumed code; if batch exposure is suspected, revoke the entire batch.
 
-Một code đã dùng không được dùng lại, kể cả request đầu tiên bị timeout sau khi server đã consume. Client cần kiểm tra recovery status hoặc tạo transaction mới theo hướng dẫn server.
+A consumed code must never be accepted again, even if the first request timed out after the server consumed it. The client should query recovery status or start a new transaction per server guidance.
 
-### 5.3. Recovery code không phải recovery bypass vô hạn
+### 5.3. Recovery codes are not an unlimited recovery bypass
 
-Không cho phép dùng một code để bỏ qua mọi policy hoặc duy trì quyền admin vô hạn. Có thể giới hạn code vào một mục đích:
-- Bắt đầu recovery.
-- Đăng ký authenticator mới.
-- Xác nhận một lần đăng nhập.
-- Khôi phục một account cụ thể.
+Do not let a single code bypass all policies or maintain admin privileges indefinitely. Scope codes to a specific purpose:
+- Initiating recovery.
+- Enrolling a new authenticator.
+- Confirming a single sign-in.
+- Recovering a specific account.
 
-Sau recovery, yêu cầu người dùng tạo phương thức dự phòng mới và kiểm tra các session/device cũ.
+After recovery, require the user to generate fresh backup methods and review old sessions/devices.
 
-## 6. Passkey recovery và đồng bộ credential
+## 6. Passkey recovery and credential sync
 
-Passkey có thể được đồng bộ trong hệ sinh thái của platform hoặc gắn với authenticator/security key cụ thể. Recovery phụ thuộc loại credential và cơ chế khôi phục account của nhà cung cấp platform.
+Passkeys may sync within a platform ecosystem or remain tied to a specific authenticator/security key. Recovery depends on the credential type and the platform provider's account recovery mechanism.
 
 ### 6.1. Synced passkeys
 
-Một số passkey được đồng bộ qua account của platform và có thể xuất hiện trên thiết bị mới sau khi người dùng khôi phục account hệ sinh thái. RP có thể không biết chắc passkey đã được đồng bộ tới bao nhiêu thiết bị.
+Some passkeys sync via a platform account and can appear on a new device once the user recovers that ecosystem account. The RP may not know for sure how many devices hold the synced passkey.
 
-Cần:
-- Giải thích cho user rằng khả năng sync phụ thuộc platform/account settings.
-- Bảo vệ account dùng để đồng bộ passkey bằng phương thức mạnh.
-- Không coi việc passkey xuất hiện trên máy mới là bằng chứng duy nhất cho recovery account nhạy cảm.
-- Cho phép user xem danh sách credential RP đã đăng ký và revoke khi cần.
-- Yêu cầu step-up cho thao tác thay đổi recovery hoặc quyền.
+Requirements:
+- Explain to users that sync availability depends on platform/account settings.
+- Protect the platform account used to sync passkeys with strong authentication.
+- Never treat a passkey appearing on a new machine as sole proof for sensitive account recovery.
+- Let users view registered RP credentials and revoke them when needed.
+- Require step-up for actions modifying recovery settings or privileges.
 
-### 6.2. Device-bound passkeys và security keys
+### 6.2. Device-bound passkeys and security keys
 
-Credential gắn với một authenticator cụ thể có thể không chuyển được sang thiết bị mới. Nếu thiết bị/key mất:
-- Dùng passkey hoặc security key dự phòng đã đăng ký.
-- Dùng recovery code hoặc recovery proofing theo policy.
-- Revoke credential bị mất khi có thể xác định.
-- Đăng ký credential mới sau khi xác minh account.
-- Kiểm tra credential cuối cùng để tránh khóa account.
+Credentials bound to a specific authenticator may not migrate to a new device. If the device/key is lost:
+- Use a registered backup passkey or security key.
+- Use recovery codes or recovery proofing per policy.
+- Revoke the lost credential when identifiable.
+- Register a new credential after verifying the account.
+- Check for the last remaining credential to avoid locking out the account.
 
-Không giả định mọi passkey là exportable hoặc có thể backup. RP cần có recovery strategy độc lập với một thiết bị duy nhất.
+Never assume every passkey is exportable or backed up. RPs need a recovery strategy independent of any single device.
 
-### 6.3. Không link account chỉ dựa trên email
+### 6.3. Do not link accounts solely by email
 
-Khi khôi phục passkey qua platform account hoặc IdP, không tự động liên kết account nội bộ chỉ vì email giống nhau. Dùng issuer-subject đã xác minh và yêu cầu proof of control account đích. Nếu có account collision, giữ trạng thái pending và yêu cầu review thay vì tự merge.
+When recovering passkeys via a platform account or IdP, never auto-link internal accounts solely because emails match. Use verified `issuer`-`subject` pairs and require proof of control over the target account. On account collisions, hold pending and require review instead of silently merging.
 
-## 7. TOTP, push và recovery khi mất authenticator
+## 7. TOTP, push, and recovery when losing an authenticator
 
-Mất điện thoại có thể đồng nghĩa mất TOTP app hoặc push authenticator. Cần xử lý riêng từng loại.
+Losing a phone can mean losing the TOTP app or push authenticator. Handle each type specifically.
 
 ### 7.1. TOTP
 
-TOTP seed là bí mật dài hạn; mã OTP chỉ có hiệu lực trong một time step ngắn. Nếu thiết bị chứa seed bị mất:
-- Revoke seed/credential cũ theo account policy.
-- Không chỉ chờ mã OTP hiện tại hết hạn.
-- Recovery bằng phương thức dự phòng đã đăng ký hoặc proofing độc lập.
-- Enroll seed mới qua provisioning an toàn.
-- Xác minh một mã mới trước khi kích hoạt.
-- Thu hồi recovery code cũ nếu đã được dùng.
+A TOTP seed is a long-term secret; OTP codes are valid only for a short time step. If a device holding the seed is lost:
+- Revoke the old seed/credential per account policy.
+- Never simply wait for the current OTP code to expire.
+- Recover using pre-registered backup methods or independent proofing.
+- Enroll a new seed via secure provisioning.
+- Verify a fresh code before activating.
+- Revoke used recovery codes if redeemed.
 
-Không yêu cầu người dùng gửi QR enrollment secret hoặc TOTP seed cho helpdesk.
+Never ask users to send QR enrollment secrets or TOTP seeds to the helpdesk.
 
-### 7.2. Push authenticator
+### 7.2. Push authenticators
 
-Nếu mất thiết bị nhận push:
-- Hủy device registration/push binding cũ.
-- Thu hồi session/token liên quan.
-- Đăng ký thiết bị mới qua authentication/recovery đủ mạnh.
-- Kiểm tra push approval bất thường trước và sau thời điểm mất.
-- Không gửi challenge approval tới thiết bị mới trước khi hoàn tất enrollment.
+If a device receiving push approvals is lost:
+- Cancel old device registrations/push bindings.
+- Revoke associated sessions/tokens.
+- Enroll the new device through sufficiently strong authentication/recovery.
+- Audit unusual push approvals before and after the loss timestamp.
+- Never send approval challenges to a new device before enrollment finishes.
 
-Push token của dịch vụ notification không phải credential xác thực độc lập. Cần server-side challenge và xác minh user intent.
+Notification service push tokens are not standalone authentication credentials. Server-side challenges and user-intent verification remain required.
 
-### 7.3. SMS và SIM swap
+### 7.3. SMS and SIM swap
 
-Số điện thoại có thể được chuyển sang SIM/eSIM khác, tái cấp hoặc bị chiếm qua social engineering với nhà mạng. SMS OTP không nên là recovery proof duy nhất cho account có giá trị cao.
+Phone numbers can be ported to another SIM/eSIM, recycled, or hijacked via carrier social engineering. SMS OTP must not serve as the sole recovery proof for high-value accounts.
 
-Nếu nghi SIM swap:
-- Tạm ngừng recovery qua SMS.
-- Dùng kênh độc lập đã đăng ký.
-- Liên hệ nhà mạng qua kênh chính thức nếu phù hợp.
-- Kiểm tra thay đổi số điện thoại và recovery method.
-- Thu hồi session/token nếu có dấu hiệu takeover.
-- Không cập nhật số mới chỉ dựa trên OTP gửi tới số đó.
+If SIM swap is suspected:
+- Pause SMS-based recovery.
+- Use pre-registered independent channels.
+- Contact the carrier via official channels where appropriate.
+- Inspect recent phone number and recovery method changes.
+- Revoke sessions/tokens if takeover signs appear.
+- Never update to a new number solely based on an OTP sent to that number.
 
-## 8. Mất thiết bị: containment trước, recovery sau
+## 8. Lost devices: containment first, recovery second
 
-Khi thiết bị bị mất hoặc bị đánh cắp, ưu tiên hạn chế khả năng attacker tiếp tục sử dụng credential còn hoạt động. Recovery account và containment có thể diễn ra song song nhưng phải có trạng thái rõ.
+When a device is lost or stolen, prioritize cutting off an attacker's ability to keep using active credentials. Account recovery and containment can proceed in parallel, provided states remain clear.
 
-### 8.1. Các bước containment
+### 8.1. Containment steps
 
-1. Ghi nhận thời điểm mất, thiết bị, account và phạm vi dữ liệu.
-2. Đánh dấu device record là lost/suspected compromised.
-3. Revoke refresh token family, application session và device-bound credential theo policy.
-4. Thu hồi certificate hoặc key registration nếu có.
-5. Đánh giá access token đã phát hành; dùng introspection, state check hoặc lifetime giới hạn để thu hẹp cửa sổ.
-6. Chặn push approval tới thiết bị cũ.
-7. Kiểm tra login, token exchange, account modification và recovery events bất thường.
-8. Thông báo qua kênh độc lập đã xác minh.
-9. Nếu có dữ liệu công ty, kích hoạt MDM/incident response phù hợp.
+1. Record time of loss, device, account, and data scope.
+2. Flag the device record as `lost`/`suspected compromised`.
+3. Revoke refresh token families, app sessions, and device-bound credentials per policy.
+4. Revoke certificates or key registrations if present.
+5. Evaluate already-issued access tokens; use introspection, state checks, or bounded lifetimes to narrow exposure.
+6. Block push approvals to the old device.
+7. Audit anomalous logins, token exchanges, account modifications, and recovery events.
+8. Notify via an independent verified channel.
+9. If corporate data resides on the device, trigger appropriate MDM/incident response.
 
-Không dựa vào remote wipe là biện pháp duy nhất. Thiết bị có thể offline, bị tắt hoặc không nhận lệnh. Revoke server-side phải được thực hiện ngay khi có thẩm quyền.
+Never rely on remote wipe as the sole control. The device could be offline, powered down, or fail to receive commands. Server-side revocation must execute immediately once authorized.
 
-### 8.2. Access token đã phát hành
+### 8.2. Already-issued access tokens
 
-Revoke refresh token không nhất thiết làm mọi access token JWT đã phát hành mất hiệu lực tức thì. Resource server có thể tiếp tục xác minh offline tới exp nếu không có trạng thái bổ sung.
+Revoking a refresh token does not necessarily invalidate existing JWT access tokens immediately. Resource servers may keep validating them offline until `exp` without additional state checks.
 
-Cần biết:
+Know:
 - Access token lifetime.
-- Có introspection hoặc denylist không.
-- Có account/session version không.
-- Resource nào kiểm tra trạng thái online.
-- Thời gian propagation tới gateway và API.
-- Token có sender constraint không.
+- Whether introspection or a denylist exists.
+- Whether account/session versioning is enforced.
+- Which resources check status online.
+- Propagation time to gateways and APIs.
+- Whether tokens are sender-constrained.
 
-Với action nhạy cảm, dùng state check hoặc revocation mechanism phù hợp. Không hứa rằng mọi request sẽ bị chặn ngay nếu kiến trúc không bảo đảm điều đó.
+For sensitive actions, enforce online state checks or suitable revocation mechanisms. Never promise instant blocking of all requests if the architecture does not guarantee it.
 
-## 9. Đổi điện thoại có kiểm soát
+## 9. Controlled device switching
 
-Khi người dùng còn giữ thiết bị cũ, có thể dùng nó để xác nhận thiết bị mới. Đây thường là luồng thuận tiện hơn recovery sau mất thiết bị, nhưng vẫn cần ràng buộc transaction.
+When the user still holds the old device, it can confirm the new device. This is usually smoother than lost-device recovery, yet still requires transaction binding.
 
-### 9.1. Quy trình device migration
+### 9.1. Device migration workflow
 
-1. User đăng nhập trên thiết bị mới qua OIDC/native flow hoặc authentication hiện có.
-2. Server tạo pending device enrollment với challenge và transaction ID.
-3. Thiết bị cũ nhận thông báo hoặc yêu cầu approval.
-4. User xem thông tin thiết bị mới, thời điểm, vị trí khái quát và mục đích.
-5. Thiết bị cũ xác nhận bằng authenticator phù hợp.
-6. Thiết bị mới tạo key pair trong Keychain/Keystore hoặc enroll passkey.
-7. Server xác minh proof of possession/attestation theo policy.
-8. Thiết bị mới được đánh dấu active sau khi hoàn tất.
-9. User chọn giữ hoặc revoke thiết bị cũ; policy có thể tự revoke sau thời gian overlap.
-10. Ghi audit và thông báo tới kênh đã xác minh.
+1. User signs in on the new device via OIDC/native flow or existing authentication.
+2. Server creates a pending device enrollment with a challenge and transaction ID.
+3. Old device receives a notification or approval prompt.
+4. User reviews new device details, timestamp, approximate location, and purpose.
+5. Old device confirms using an appropriate authenticator.
+6. New device generates a key pair in Keychain/Keystore or enrolls a passkey.
+7. Server verifies proof of possession/attestation per policy.
+8. New device is marked `active` upon completion.
+9. User chooses to keep or revoke the old device; policy may auto-revoke after an overlap window.
+10. Log audit events and notify via verified channels.
 
-### 9.2. Không approve mù
+### 9.2. Never approve blindly
 
-Không hiển thị nút “Approve new device” mà không có context. Người dùng cần thấy:
-- Tên/loại thiết bị ở mức đáng tin.
-- App và account đang được liên kết.
-- Thời gian và transaction reference.
-- Thông tin môi trường hoặc vị trí khái quát nếu có.
-- Hành động sẽ cấp quyền gì.
-- Cách từ chối hoặc báo cáo yêu cầu không mong muốn.
+Never display a bare "Approve new device" button without context. Users need to see:
+- Device name/type at a trustworthy level of detail.
+- App and account being linked.
+- Timestamp and transaction reference.
+- Environment or approximate location if available.
+- Which permissions the action grants.
+- How to deny or report unwanted requests.
 
-Approval phải gắn với đúng challenge và thiết bị; không dùng một push approval chung có thể replay cho enrollment khác.
+Approval must bind to the exact challenge and device; never use a generic push approval that can be replayed for a different enrollment.
 
-### 9.3. Overlap và thu hồi thiết bị cũ
+### 9.3. Overlap and revoking the old device
 
-Có thể giữ hai thiết bị active trong khoảng chuyển đổi ngắn nếu policy cho phép. Cần giới hạn:
-- Thời điểm bắt đầu/kết thúc.
-- Quyền và resource được phép.
-- Credential nào được dùng.
-- Cách xử lý khi enrollment mới thất bại.
-- Điều kiện revoke thiết bị cũ.
-- Cảnh báo nếu thiết bị cũ tiếp tục hoạt động sau migration.
+Keeping two devices active during a brief transition can be allowed if policy permits. Define limits for:
+- Start/end timestamps.
+- Permitted rights and resources.
+- Which credentials are usable.
+- Handling when new enrollment fails.
+- Conditions for revoking the old device.
+- Alerts if the old device continues activity after migration.
 
-Với thiết bị bị mất hoặc compromise, không dùng overlap thông thường; containment cần revoke sớm.
+For lost or compromised devices, do not grant standard overlap; containment requires prompt revocation.
 
-## 10. Cài lại ứng dụng, backup và restore
+## 10. App reinstalls, backups, and restores
 
-Ứng dụng được cài lại có thể mất local storage, nhưng server có thể vẫn giữ session hoặc device registration. Backup có thể phục hồi dữ liệu không còn được tin cậy.
+Reinstalled apps may lose local storage while the server still holds sessions or device registrations. Backups can restore data that should no longer be trusted.
 
-### 10.1. Phân loại dữ liệu backup
+### 10.1. Classifying backup data
 
-| Dữ liệu | Hướng xử lý tham khảo |
+| Data | Reference handling |
 | --- | --- |
-| Theme, locale, preference | Có thể backup nếu không nhạy cảm. |
-| Cache nội dung công khai | Có thể backup theo policy. |
-| Dữ liệu offline cá nhân | Mã hóa, giới hạn retention và kiểm tra account sau restore. |
-| Access token | Thường không cần backup; có thể lấy mới sau authentication. |
-| Refresh token | Loại khỏi backup/migration trừ khi có thiết kế và platform protection rõ. |
-| Private key device-bound | Không export/backup nếu policy yêu cầu gắn với thiết bị. |
-| Pending PKCE verifier/state | Không khôi phục transaction cũ như một login mới; hết TTL thì hủy. |
-| TOTP seed/recovery code | Không đưa vào backup ứng dụng thông thường. |
+| Theme, locale, preferences | May back up if non-sensitive. |
+| Public content cache | May back up per policy. |
+| Personal offline data | Encrypt, enforce retention, and verify account post-restore. |
+| Access tokens | Usually unnecessary to back up; can be re-acquired after auth. |
+| Refresh tokens | Exclude from backup/migration unless explicit design and platform protection exist. |
+| Device-bound private keys | Do not export/back up if policy requires device binding. |
+| Pending PKCE verifier/`state` | Do not restore old transactions as new logins; discard past TTL. |
+| TOTP seeds/recovery codes | Exclude from standard app backups. |
 
-### 10.2. Restore không khôi phục session tự động
+### 10.2. Restore must not auto-resume sessions
 
-Sau restore:
-- Kiểm tra account status và device registration.
-- Xác định key có tồn tại và còn được OS bảo vệ không.
-- Xác minh token nếu có; không tin cache client.
-- Re-authenticate nếu device binding hoặc token không còn hợp lệ.
-- Enroll key/passkey mới nếu credential cũ không chuyển được.
-- Xóa pending transaction hết hạn.
-- Không khôi phục session đã revoke.
+After restore:
+- Check account status and device registration.
+- Verify keys exist and remain OS-protected.
+- Verify tokens if present; never trust client caches.
+- Re-authenticate if device binding or tokens are no longer valid.
+- Enroll new keys/passkeys if old credentials did not migrate.
+- Clear expired pending transactions.
+- Never resurrect revoked sessions.
 
-### 10.3. Mã hóa dữ liệu local
+### 10.3. Local data encryption
 
-Dữ liệu offline nhạy cảm nên được mã hóa bằng key được giữ trong secure storage. Cần tính đến:
-- Key invalidation khi biometric/passcode thay đổi.
-- Backup/restore và key availability.
-- Xóa account và xóa dữ liệu local.
-- File cache, thumbnail, database journal và temporary file.
-- Screenshot/app switcher snapshot.
-- Log và crash report.
+Sensitive offline data should be encrypted with a key kept in secure storage. Account for:
+- Key invalidation when biometrics/passcodes change.
+- Backup/restore and key availability.
+- Account deletion and wiping local data.
+- Cache files, thumbnails, database journals, and temporary files.
+- Screenshots/app-switcher snapshots.
+- Logs and crash reports.
 
-Xóa một record trong database không đảm bảo mọi bản sao trong cache, backup hoặc filesystem đã biến mất. Cần data lifecycle và retention policy rõ.
+Deleting a database record does not guarantee all copies in caches, backups, or filesystems are gone. Clear data lifecycles and retention policies are required.
 
-## 11. Recovery qua helpdesk và identity proofing
+## 11. Helpdesk recovery and identity proofing
 
-Khi người dùng mất mọi authenticator, có thể cần quy trình hỗ trợ. Đây là đường có rủi ro cao vì con người và quy trình vận hành có thể bị social engineering.
+When users lose every authenticator, support-assisted workflows may be required. This path carries high risk because people and operational processes are targets for social engineering.
 
-### 11.1. Helpdesk không nên dựa vào dữ liệu dễ biết
+### 11.1. Helpdesks must not rely on easily obtainable data
 
-Không dùng riêng:
-- Họ tên, ngày sinh hoặc địa chỉ.
-- Số nhân viên có thể tìm thấy.
-- Email/số điện thoại do requester vừa cung cấp.
-- Ảnh chụp màn hình app hoặc thiết bị.
-- Thông tin từ mạng xã hội.
-- Caller ID hoặc tên hiển thị cuộc gọi.
+Never rely solely on:
+- Full name, date of birth, or address.
+- Discoverable employee IDs.
+- Email/phone number just supplied by the requester.
+- Screenshots of the app or device.
+- Social media profile information.
+- Caller ID or call display names.
 
-Những dữ liệu này có thể bị lộ, giả mạo hoặc tái sử dụng. Cần proofing phù hợp với loại account và policy tổ chức.
+Such details can be leaked, spoofed, or reused. Proofing must match account tier and organizational policy.
 
-### 11.2. Quy trình hỗ trợ an toàn
+### 11.2. Secure support process
 
-- Xác định account và yêu cầu qua kênh hỗ trợ chính thức.
-- Kiểm tra trạng thái account, tenant, incident và recovery history.
-- Dùng phương thức proofing độc lập được phê duyệt.
-- Tách requester, verifier và approver cho account đặc quyền.
-- Ghi ticket, reason code và evidence reference; không ghi secret.
-- Đặt pending recovery với TTL và giới hạn hành động.
-- Thông báo tới kênh cũ đã xác minh nếu còn khả dụng.
-- Sau approval, cho phép enrollment authenticator mới theo transaction.
-- Revoke credential/session cũ và kiểm tra downstream token.
-- Audit mọi thao tác admin và cung cấp kênh khiếu nại.
+- Identify the account and intake the request via official support channels.
+- Check account status, tenant, active incidents, and recovery history.
+- Use approved independent proofing methods.
+- Separate requester, verifier, and approver for privileged accounts.
+- Log ticket, reason code, and evidence reference; never log secrets.
+- Create pending recovery with a TTL and bounded actions.
+- Notify the old verified channel if still reachable.
+- After approval, allow enrolling a new authenticator per transaction.
+- Revoke old credentials/sessions and inspect downstream tokens.
+- Audit every admin action and provide an appeal/dispute channel.
 
-Helpdesk không được yêu cầu user đọc password, OTP, recovery code hoặc private key. Không gửi temporary password qua email thường hoặc chat không xác thực.
+Helpdesk staff must never ask users to read passwords, OTPs, recovery codes, or private keys. Never send temporary passwords over plain email or unauthenticated chat.
 
-### 11.3. Dual control và delay
+### 11.3. Dual control and delays
 
-Với account admin, tài khoản tài chính hoặc dữ liệu nhạy cảm, có thể yêu cầu hai người độc lập phê duyệt. Delay có thể tạo thời gian để chủ account phát hiện recovery trái phép. Tuy nhiên delay không thay proofing và không phù hợp khi cần containment khẩn cấp.
+For admin, financial, or sensitive-data accounts, require two independent approvers. Time delays give legitimate owners a window to detect unauthorized recovery. However, delays do not replace proofing and are inappropriate during emergency containment.
 
-Policy cần định nghĩa:
-- Hành động nào cần dual control.
-- Approver nào có thẩm quyền.
-- Thời gian chờ và điều kiện hủy.
-- Cách xử lý khi có incident flag.
-- Thông báo và escalation.
-- Audit và review sau recovery.
+Policies should define:
+- Which actions require dual control.
+- Who has approval authority.
+- Delay durations and cancellation conditions.
+- Handling when incident flags are set.
+- Notifications and escalations.
+- Post-recovery audits and reviews.
 
 ## 12. Recovery state machine
 
-Recovery request nên có trạng thái tường minh. Client không được tự chuyển request sang trạng thái approved hoặc completed.
+Recovery requests should follow explicit states. Clients must never transition requests directly to `approved` or `completed`.
 
-| Trạng thái | Ý nghĩa | Chuyển tiếp hợp lệ |
+| State | Meaning | Valid transitions |
 | --- | --- | --- |
-| **initiated** | Người dùng bắt đầu recovery. | verifying hoặc cancelled. |
-| **verifying** | Kiểm tra account, evidence và risk. | pending_approval, approved hoặc rejected. |
-| **pending_approval** | Chờ approver có thẩm quyền. | approved, rejected hoặc expired. |
-| **approved** | Evidence và policy đạt yêu cầu. | enrollment_pending hoặc completed. |
-| **enrollment_pending** | User đang đăng ký authenticator mới. | completed, failed hoặc expired. |
-| **completed** | Credential mới đã kích hoạt, trạng thái cũ được xử lý. | Request mới nếu cần. |
-| **rejected** | Recovery không đạt policy. | Request mới với bằng chứng hợp lệ. |
-| **expired** | Challenge/approval hết TTL. | Tạo request mới. |
-| **cancelled** | Request được hủy trước khi hoàn tất. | Tạo request mới. |
-| **failed** | Lỗi kỹ thuật hoặc enrollment thất bại. | Retry có giới hạn hoặc request mới. |
+| **initiated** | User starts recovery. | `verifying` or `cancelled`. |
+| **verifying** | Checking account, evidence, and risk. | `pending_approval`, `approved`, or `rejected`. |
+| **pending_approval** | Awaiting authorized approver. | `approved`, `rejected`, or `expired`. |
+| **approved** | Evidence and policy requirements met. | `enrollment_pending` or `completed`. |
+| **enrollment_pending** | User enrolling new authenticator. | `completed`, `failed`, or `expired`. |
+| **completed** | New credential active, old state handled. | New request if needed. |
+| **rejected** | Recovery failed policy checks. | New request with valid evidence. |
+| **expired** | Challenge/approval exceeded TTL. | Create new request. |
+| **cancelled** | Request canceled prior to completion. | Create new request. |
+| **failed** | Technical error or enrollment failure. | Bounded retry or new request. |
 
-Mỗi transition cần actor, timestamp, reason, request ID và điều kiện. Challenge và approval nên dùng một lần, gắn với account/device/action cụ thể.
+Each transition requires actor, timestamp, reason, request ID, and preconditions. Challenges and approvals should be single-use and bound to specific accounts/devices/actions.
 
-### 12.1. Ràng buộc transaction
+### 12.1. Transaction binding
 
-Recovery challenge cần gắn với:
-- Account ID ổn định.
-- Request ID và trạng thái hiện tại.
-- Thiết bị mới hoặc credential mới.
-- Action được phép thực hiện.
-- TTL, nonce và one-time consumption.
-- Approval snapshot nếu có.
-- Policy version và risk result.
+Recovery challenges should bind to:
+- Stable account ID.
+- Request ID and current state.
+- Target new device or credential.
+- Permitted action.
+- TTL, nonce, and single-use consumption.
+- Approval snapshot if applicable.
+- Policy version and risk outcome.
 
-Nếu người dùng thay đổi target device hoặc credential sau approval, phải xác minh/duyệt lại. Không dùng approval cho một thiết bị để enroll thiết bị khác.
+If the user changes the target device or credential after approval, re-verification/re-approval is mandatory. Never reuse an approval for one device to enroll another.
 
-### 12.2. Idempotency và concurrency
+### 12.2. Idempotency and concurrency
 
-Nhiều request recovery có thể đến đồng thời do retry, nhiều tab hoặc helpdesk và user cùng thao tác. Dùng idempotency key, version/ETag và transaction để tránh:
-- Một recovery code được tiêu thụ hai lần.
-- Hai thiết bị cùng được thêm ngoài ý muốn.
-- Request cũ ghi đè trạng thái mới.
-- Approval được replay.
-- Refresh token được cấp lại sau khi revoke.
-- Account bị mở lại khi incident vẫn đang active.
+Concurrent recovery requests can arrive from retries, multiple tabs, or simultaneous user and helpdesk actions. Use idempotency keys, version/ETags, and transactions to prevent:
+- Consuming one recovery code twice.
+- Adding two devices unintentionally.
+- Stale requests overwriting newer state.
+- Replaying approvals.
+- Re-issuing refresh tokens after revocation.
+- Re-opening an account while an incident remains active.
 
-## 13. Sau recovery: rotate, revoke và kiểm tra account
+## 13. Post-recovery: rotating, revoking, and auditing the account
 
-Recovery hoàn tất không chỉ là “đăng nhập lại được”. Cần đánh giá credential và session cũ có còn đáng tin không.
+Completing recovery is more than just "being able to sign in again." Old credentials and sessions must be evaluated for trustworthiness.
 
 ### 13.1. Credential rotation
 
-Tùy sự cố:
-- Enroll passkey mới và revoke credential mất.
-- Cấp TOTP seed mới, revoke seed cũ.
-- Tạo recovery code batch mới và consume/revoke batch cũ.
-- Cấp device certificate mới và revoke certificate cũ.
-- Tạo device key mới và gỡ public key cũ.
-- Đổi password nếu có nguy cơ lộ.
-- Cập nhật push/device registration.
+Depending on the incident:
+- Enroll a new passkey and revoke the lost credential.
+- Issue a new TOTP seed and revoke the old seed.
+- Generate a new recovery code batch and consume/revoke the old batch.
+- Issue a new device certificate and revoke the old certificate.
+- Generate a new device key and remove the old public key.
+- Change the password if exposure is possible.
+- Update push/device registrations.
 
-Không rotate mọi credential một cách máy móc nếu không có rủi ro hoặc yêu cầu; nhưng phải xác định rõ credential nào bị ảnh hưởng và vì sao được giữ lại.
+Do not rotate every credential blindly without risk or policy justification, but explicitly document which credentials were affected and why others were kept.
 
-### 13.2. Session và token revocation
+### 13.2. Session and token revocation
 
-Thu hồi:
-- Browser/application sessions liên quan.
-- Refresh token family.
-- OAuth grants nếu có dấu hiệu bị cấp trái phép.
-- Device binding và certificate.
-- Access token theo cơ chế revoke/introspection/state check hoặc lifetime.
-- Session ở các service downstream khi policy yêu cầu.
+Revoke:
+- Related browser/application sessions.
+- Refresh token families.
+- OAuth grants if unauthorized issuance is suspected.
+- Device bindings and certificates.
+- Access tokens via revocation/introspection/state checks or bounded lifetimes.
+- Downstream service sessions where policy requires.
 
-Nếu API xác minh JWT offline, token đã phát hành có thể còn được chấp nhận đến expiry. Cần biết propagation và giới hạn của kiến trúc; không tuyên bố revoke tức thì nếu resource server chưa nhận trạng thái.
+If APIs verify JWTs offline, already-issued tokens may remain accepted until expiry. Understand propagation and architectural limits; never promise instant revocation unless resource servers enforce state checks.
 
-### 13.3. Kiểm tra thay đổi trái phép
+### 13.3. Checking for unauthorized changes
 
-Sau recovery, rà soát:
-- Email/phone/login identifier.
+Post-recovery, audit:
+- Email/phone/login identifiers.
 - Recovery methods.
-- Passkey, TOTP, security key và certificate.
-- OAuth app consent và linked IdP.
-- Role, group, tenant membership.
+- Passkeys, TOTP, security keys, and certificates.
+- OAuth app consents and linked IdPs.
+- Roles, groups, and tenant memberships.
 - Session/device inventory.
-- API key hoặc credential được tạo gần đây.
-- Login, token exchange và giao dịch sau thời điểm compromise.
+- Recently created API keys or credentials.
+- Logins, token exchanges, and transactions since the compromise window.
 
-Nếu phát hiện thay đổi trái phép, mở incident và xử lý cả dữ liệu đã truy cập, không chỉ reset credential.
+If unauthorized changes are found, open an incident and investigate accessed data rather than merely resetting credentials.
 
-## 14. Enterprise mobile recovery và MDM
+## 14. Enterprise mobile recovery and MDM
 
-Trong môi trường doanh nghiệp, thiết bị có thể được quản lý bởi Mobile Device Management (MDM) hoặc Enterprise Mobility Management (EMM). Recovery cần phối hợp identity lifecycle với device lifecycle.
+In enterprise environments, devices may be managed by Mobile Device Management (MDM) or Enterprise Mobility Management (EMM). Recovery must coordinate identity lifecycles with device lifecycles.
 
-### 14.1. Thiết bị công việc bị mất
+### 14.1. Lost corporate devices
 
-Tổ chức có thể:
-- Đánh dấu thiết bị lost trong MDM.
-- Khóa hoặc wipe thiết bị theo policy và quyền quản lý.
-- Revoke certificate/device identity.
-- Disable managed app hoặc work profile.
-- Thu hồi session/token và account access.
-- Kiểm tra dữ liệu doanh nghiệp đã đồng bộ.
-- Cấp thiết bị thay thế và enroll lại.
+Organizations can:
+- Mark the device lost in MDM.
+- Lock or wipe the device per policy and management authority.
+- Revoke certificates/device identities.
+- Disable managed apps or work profiles.
+- Revoke sessions/tokens and account access.
+- Audit synced corporate data.
+- Provision a replacement device and re-enroll.
 
-Remote wipe có thể xóa dữ liệu cá nhân ngoài ý muốn nếu thiết bị không được phân vùng đúng. Phải dùng cơ chế quản lý phù hợp ownership và policy.
+Remote wipe can erase personal data unintentionally if devices are not properly partitioned. Use management actions aligned with device ownership and policy.
 
-### 14.2. Work profile và BYOD
+### 14.2. Work profiles and BYOD
 
-Với Bring Your Own Device (BYOD), tổ chức có thể chỉ quản lý work profile/container. Recovery cần phân biệt dữ liệu cá nhân và dữ liệu doanh nghiệp:
-- Thu hồi work credential và app session.
-- Xóa hoặc retire dữ liệu doanh nghiệp theo policy.
-- Không tự ý xóa dữ liệu cá nhân ngoài phạm vi được phép.
-- Cấp lại device certificate và app configuration.
-- Kiểm tra consent, privacy notice và audit.
+For Bring Your Own Device (BYOD), organizations may manage only a work profile/container. Recovery must separate personal and corporate data:
+- Revoke work credentials and app sessions.
+- Delete or retire corporate data per policy.
+- Avoid wiping personal data outside authorized scope.
+- Re-issue device certificates and app configurations.
+- Verify consent, privacy notices, and audits.
 
 ### 14.3. Offboarding
 
-Khi nhân viên rời tổ chức:
-- Disable identity/account theo nguồn có thẩm quyền.
-- Revoke mobile sessions, refresh tokens, certificates và device bindings.
-- Xóa managed account/work profile theo policy.
-- Thu hồi quyền cloud/API và app grants.
-- Kiểm tra thiết bị đã trả lại hoặc được retire.
-- Giữ audit evidence theo retention.
-- Không chỉ dựa vào việc xóa ứng dụng khỏi điện thoại.
+When an employee leaves the organization:
+- Disable identity/account at the authoritative source.
+- Revoke mobile sessions, refresh tokens, certificates, and device bindings.
+- Remove managed accounts/work profiles per policy.
+- Revoke cloud/API permissions and app grants.
+- Verify devices are returned or retired.
+- Retain audit evidence per retention rules.
+- Never rely solely on removing the app from the phone.
 
-## 15. Threat model cho mobile recovery
+## 15. Threat model for mobile recovery
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How it occurs | Impact | Control |
 | --- | --- | --- | --- |
-| **Recovery channel takeover** | Attacker chiếm email/SIM rồi yêu cầu reset. | Chiếm account qua đường recovery. | Kênh độc lập, proofing, delay và notification tới channel cũ. |
-| **SIM swap** | Nhà mạng bị social engineering để chuyển số. | Attacker nhận SMS OTP/recovery. | Không dùng SMS làm proof duy nhất; xác minh độc lập. |
-| **Helpdesk social engineering** | Attacker giả danh nhân viên để yêu cầu reset MFA. | Bypass authenticator. | Proofing, ticket, dual control và audit. |
-| **Recovery code theft** | Code lưu trong ảnh, email hoặc cloud note bị lộ. | Attacker dùng code lấy account. | Hiển thị một lần, hash verifier, one-time consume và revoke batch. |
-| **Device loss with active token** | Thiết bị mất vẫn giữ refresh token/session. | Attacker duy trì truy cập. | Server-side revoke, device inventory và short lifetime. |
-| **Stale JWT after revoke** | API xác minh token offline. | Access token cũ còn hiệu lực. | Introspection/state check, version hoặc TTL phù hợp. |
-| **Passkey sync account compromise** | Account platform dùng để sync passkey bị chiếm. | Attacker có thể khôi phục credential đồng bộ. | Bảo vệ account platform, RP recovery controls và credential review. |
-| **Callback/recovery replay** | Challenge hoặc approval cũ được dùng lại. | Enroll credential không được duyệt. | TTL, nonce, one-time consume và transaction binding. |
-| **Device enrollment injection** | Thêm thiết bị mới mà không có approval đúng. | Attacker tạo đường truy cập bền vững. | Proof of control, device context, approval và audit. |
-| **Biometric fallback downgrade** | Recovery chuyển sang fallback yếu hơn. | Giảm assurance của account. | Minimum assurance policy và review. |
-| **Backup credential resurrection** | Restore đưa token/secret cũ trở lại. | Credential đã revoke được dùng lại. | Exclude secret, re-authentication và server state check. |
-| **Account linking confusion** | Tự link identity mới theo email trùng. | Link nhầm hoặc takeover. | Issuer-subject mapping và proof of control account đích. |
-| **Recovery race** | Nhiều transaction cùng thay đổi account. | Trạng thái credential/session không nhất quán. | State machine, version, idempotency và atomic update. |
-| **False device trust** | Tin device ID hoặc attestation boolean từ client. | Thiết bị giả được chấp nhận. | Server-side attestation verification và challenge freshness. |
+| **Recovery channel takeover** | Attacker compromises email/SIM and requests reset. | Account takeover via recovery path. | Independent channels, proofing, delays, notifications to old channel. |
+| **SIM swap** | Carrier social-engineered to port number. | Attacker receives SMS OTP/recovery. | Never use SMS as sole proof; independent verification. |
+| **Helpdesk social engineering** | Attacker impersonates employee to request MFA reset. | Authenticator bypass. | Proofing, tickets, dual control, and audit. |
+| **Recovery code theft** | Codes saved in photos, email, or cloud notes leak. | Attacker redeems code to seize account. | Display once, hashed verifiers, single-use consume, batch revocation. |
+| **Device loss with active token** | Lost device keeps active refresh token/session. | Attacker retains access. | Server-side revocation, device inventory, short lifetimes. |
+| **Stale JWT after revoke** | API validates tokens offline. | Old access token stays valid. | Introspection/state checks, versioning, or suitable TTLs. |
+| **Passkey sync account compromise** | Platform account syncing passkeys is breached. | Attacker restores synced credentials. | Protect platform account, RP recovery controls, credential review. |
+| **Callback/recovery replay** | Old challenge or approval reused. | Unapproved credential enrolled. | TTL, nonce, single-use consume, transaction binding. |
+| **Device enrollment injection** | New device added without proper approval. | Attacker establishes persistent access. | Proof of control, device context, approval, and audit. |
+| **Biometric fallback downgrade** | Recovery drops to weaker fallback. | Lowers account assurance. | Minimum assurance policy and review. |
+| **Backup credential resurrection** | Restore brings back old tokens/secrets. | Revoked credentials reused. | Exclude secrets, re-authentication, server state checks. |
+| **Account linking confusion** | Auto-linking new identity on matching email. | Mis-linking or takeover. | Issuer-subject mapping and proof of control of target account. |
+| **Recovery race** | Concurrent transactions modify account. | Inconsistent credential/session state. | State machine, versioning, idempotency, atomic updates. |
+| **False device trust** | Trusting client-sent device ID or attestation boolean. | Spoofed device accepted. | Server-side attestation verification and challenge freshness. |
 
-## 16. Tình huống thực hành: mất điện thoại và mất luôn SIM
+## 16. Practical scenario: losing both phone and SIM
 
-**Bối cảnh:** Nhân viên Huy dùng ứng dụng nội bộ trên điện thoại Android. App giữ refresh token trong Android Keystore-backed storage, push authenticator và một device key. Huy làm mất điện thoại cùng SIM. Một người lạ có thể cầm thiết bị khi màn hình chưa khóa. Huy vẫn truy cập được email công ty từ laptop đã đăng ký.
+**Context:** Employee Huy uses an internal app on an Android phone. The app stores a refresh token in Android Keystore-backed storage, a push authenticator, and a device key. Huy loses both the phone and SIM. A stranger could pick up the unlocked device. Huy can still access corporate email from a registered laptop.
 
-**Phân tích:**
+**Analysis:**
 
-1. Không thể dùng SMS tới số cũ làm recovery proof vì SIM đã mất và có thể bị chuyển sang thiết bị khác.
-2. Email công ty trên laptop có thể là một kênh, nhưng cần xác minh session/device đó vẫn đáng tin và không bị compromise.
-3. Refresh token có thể tiếp tục hoạt động dù app trên điện thoại không còn được chủ account kiểm soát.
-4. Local biometric/Keystore protection giảm một số rủi ro nhưng không bảo đảm thiết bị bị mất không thể sử dụng.
-5. Device ID không đủ để nhận diện chính xác credential cần revoke.
+1. SMS to the old number cannot be used as recovery proof because the SIM is lost and could be ported elsewhere.
+2. Corporate email on the laptop may serve as one channel, but that laptop session/device must still be verified trustworthy and uncompromised.
+3. The refresh token can keep working even though the owner no longer controls the app on the phone.
+4. Local biometric/Keystore protections reduce certain risks but do not guarantee a lost device cannot be used.
+5. Device ID alone is insufficient to identify exact credentials needing revocation.
 
-**Quy trình xử lý:**
+**Handling workflow:**
 
-- Huy báo mất qua cổng hỗ trợ chính thức từ laptop hoặc kênh đã xác minh.
-- Security team xác minh account và trạng thái thiết bị, đánh dấu thiết bị lost.
-- Backend revoke refresh token family, app session và device binding; thu hồi certificate/key registration nếu có.
-- Chặn push approval tới thiết bị cũ và tạm ngừng recovery qua SMS.
-- Kiểm tra login history, token exchange, recovery method và account modification từ thời điểm mất.
-- Huy hoàn tất proofing qua phương thức độc lập được tổ chức phê duyệt.
-- Thiết bị mới được enroll bằng key pair mới; app nhận token mới sau authentication.
-- Cấp lại SIM qua nhà mạng không tự động mở lại recovery; số mới phải được xác minh và cập nhật qua transaction riêng.
-- Gửi notification tới kênh đã tin cậy, giữ audit reference và kiểm tra token/access window còn lại.
+- Huy reports the loss through the official support portal from the laptop or a verified channel.
+- Security team verifies the account and device state, marking the device `lost`.
+- Backend revokes the refresh token family, app session, and device binding; revokes certificates/key registrations if present.
+- Block push approvals to the old device and suspend SMS recovery.
+- Audit login history, token exchanges, recovery methods, and account modifications since the time of loss.
+- Huy completes proofing via an organization-approved independent method.
+- The new device enrolls with a fresh key pair; the app receives new tokens after authentication.
+- Replacing the SIM via the carrier does not automatically reopen recovery; the new number must be verified and updated in a separate transaction.
+- Send notifications to trusted channels, retain audit references, and evaluate remaining token/access windows.
 
-**Câu hỏi:** Nếu Huy đăng nhập được trên laptop, có nên lập tức thêm số điện thoại mới và passkey mới không? Không tự động. Laptop session phải được đánh giá về freshness và trust; thao tác recovery cần step-up/approval phù hợp, xác minh giá trị mới và xử lý credential trên điện thoại bị mất.
+**Question:** If Huy can log in on the laptop, should we immediately add a new phone number and a new passkey? Not automatically. The laptop session must be evaluated for freshness and trust; recovery actions require appropriate step-up/approval, verification of the new values, and cleanup of the lost phone's credentials.
 
-## 17. Checklist thiết kế mobile recovery
+## 17. Mobile recovery design checklist
 
-- [ ] Phân loại tình huống: đổi thiết bị, mất thiết bị, reinstall, mất authenticator, compromise hay offboarding.
-- [ ] Inventory credential, session, device binding, certificate, recovery method và dữ liệu local.
-- [ ] Đánh giá recovery assurance theo giá trị account, quyền và dấu hiệu compromise.
-- [ ] Dùng recovery factor đã đăng ký trước hoặc proofing độc lập; không tự xác minh bằng kênh mới.
-- [ ] Không dùng SMS/SIM hoặc thông tin hồ sơ công khai làm proof duy nhất cho account nhạy cảm.
-- [ ] Cấp recovery code entropy cao, chỉ hiển thị một lần, lưu verifier và consume atomically.
-- [ ] Khi cấp batch recovery code mới, revoke batch cũ theo policy.
-- [ ] Có phương thức authenticator dự phòng và tránh khóa account khi xóa credential cuối cùng.
-- [ ] Hiểu khác biệt synced passkey và device-bound credential; không giả định mọi passkey chuyển được.
-- [ ] Ràng buộc device enrollment với challenge, transaction, account và approval cụ thể.
-- [ ] Khi mất thiết bị, ưu tiên containment: revoke session/token/device key/certificate và push binding.
-- [ ] Hiểu access token JWT có thể còn hiệu lực sau refresh token revoke; xác định state/revocation window.
-- [ ] Không backup refresh token, private key, TOTP seed hoặc pending transaction ngoài policy.
-- [ ] Sau restore, kiểm tra account/device state và re-authenticate hoặc re-enroll khi cần.
-- [ ] Helpdesk dùng proofing, ticket, separation of duties và dual control cho account rủi ro cao.
-- [ ] Có recovery state machine với TTL, one-time challenge, approval snapshot và idempotency.
-- [ ] Sau recovery, rà soát authenticator, recovery method, OAuth grants, role, session và hoạt động bất thường.
-- [ ] Phối hợp MDM/EMM cho thiết bị công việc, BYOD, wipe và offboarding.
-- [ ] Thông báo qua kênh cũ đã xác minh; cung cấp cách phản đối recovery không được yêu cầu.
-- [ ] Audit actor, target, evidence reference, policy, decision và kết quả; không log secret.
-- [ ] Kiểm thử SIM swap, helpdesk social engineering, recovery replay, token resurrection, race và device loss.
+- [ ] Classify scenarios: device switch, lost device, reinstall, lost authenticator, compromise, or offboarding.
+- [ ] Inventory credentials, sessions, device bindings, certificates, recovery methods, and local data.
+- [ ] Scale recovery assurance to account value, privileges, and compromise indicators.
+- [ ] Use pre-registered recovery factors or independent proofing; never self-verify with a new channel.
+- [ ] Never rely solely on SMS/SIM or public profile data as proof for sensitive accounts.
+- [ ] Issue high-entropy recovery codes, show once, store verifiers, and consume atomically.
+- [ ] When issuing a new recovery code batch, revoke the previous batch per policy.
+- [ ] Provide backup authenticators and prevent account lockout when deleting the last credential.
+- [ ] Understand synced passkeys vs. device-bound credentials; never assume all passkeys migrate.
+- [ ] Bind device enrollment to specific challenges, transactions, accounts, and approvals.
+- [ ] On device loss, prioritize containment: revoke sessions/tokens/device keys/certificates and push bindings.
+- [ ] Understand JWT access tokens may remain valid after refresh token revocation; define state/revocation windows.
+- [ ] Exclude refresh tokens, private keys, TOTP seeds, or pending transactions from backups outside policy.
+- [ ] Post-restore, check account/device state and require re-authentication or re-enrollment when needed.
+- [ ] Helpdesk uses proofing, tickets, separation of duties, and dual control for high-risk accounts.
+- [ ] Maintain a recovery state machine with TTLs, single-use challenges, approval snapshots, and idempotency.
+- [ ] Post-recovery, review authenticators, recovery methods, OAuth grants, roles, sessions, and anomalous activity.
+- [ ] Coordinate MDM/EMM for corporate devices, BYOD, wiping, and offboarding.
+- [ ] Notify via old verified channels; provide a way to contest unwanted recovery.
+- [ ] Audit actor, target, evidence reference, policy, decision, and outcome; never log secrets.
+- [ ] Test SIM swap, helpdesk social engineering, recovery replay, token resurrection, races, and device loss.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. Mobile recovery là gì?**  
-Là quy trình khôi phục quyền truy cập và trust khi người dùng mất thiết bị, authenticator, session hoặc nghi credential đã bị lộ.
+**1. What is mobile recovery?**  
+It is the process of restoring access and trust when a user loses a device, authenticator, or session, or suspects credentials were exposed.
 
-**2. Recovery khác login như thế nào?**  
-Login dùng credential đang hoạt động; recovery thay thế hoặc thiết lập lại đường xác thực khi phương thức cũ không còn dùng được, vì vậy cần proofing và kiểm soát riêng.
+**2. How does recovery differ from login?**  
+Login uses an active credential; recovery replaces or re-establishes authentication paths when old methods are unavailable, thus requiring separate proofing and controls.
 
-**3. Vì sao OTP gửi tới số điện thoại mới không đủ để khôi phục account?**  
-Nó chỉ chứng minh quyền truy cập số mới, không chứng minh quyền kiểm soát account hiện tại.
+**3. Why is an OTP sent to a new phone number insufficient to recover an account?**  
+It proves access only to the new number, not control over the existing account.
 
-**4. Recovery code cần có đặc tính gì?**  
-Entropy cao, cấp an toàn, hiển thị một lần, lưu verifier/hash, consume atomically và không dùng lại.
+**4. What properties must recovery codes have?**  
+High entropy, secure issuance, shown once, stored as verifiers/hashes, consumed atomically, and never reused.
 
-**5. Synced passkey có nghĩa RP biết mọi thiết bị đang chứa credential không?**  
-Không. RP thường không có cái nhìn đầy đủ về mọi thiết bị nhận passkey đồng bộ; cần credential management và recovery controls riêng.
+**5. Does a synced passkey mean the RP knows every device holding the credential?**  
+No. RPs generally lack visibility into every device receiving synced passkeys; dedicated credential management and recovery controls are needed.
 
-**6. Mất điện thoại có cần revoke refresh token không?**  
-Có, khi thiết bị/token có thể bị người khác sử dụng. Cần revoke token family và session/device binding theo phạm vi.
+**6. Does losing a phone require revoking refresh tokens?**  
+Yes, whenever the device/token could be used by someone else. Revoke token families and sessions/device bindings within scope.
 
-**7. Revoke refresh token có chắc access token JWT cũ mất hiệu lực ngay không?**  
-Không. Resource server có thể tiếp tục chấp nhận JWT tới exp nếu không có introspection, state check hoặc revocation mechanism.
+**7. Does revoking a refresh token guarantee old JWT access tokens expire immediately?**  
+No. Resource servers may keep accepting JWTs until `exp` unless introspection, state checks, or revocation mechanisms exist.
 
-**8. Biometric trên điện thoại mới có chứng minh chủ account không?**  
-Không. Nó xác minh user cục bộ trên thiết bị theo OS policy; account recovery vẫn cần bằng chứng độc lập.
+**8. Do biometrics on a new phone prove the account owner?**  
+No. They verify the local user on the device under OS policy; account recovery still requires independent evidence.
 
-**9. Vì sao helpdesk recovery cần dual control?**  
-Vì nhân viên hỗ trợ có thể bị social engineering; tách requester, verifier và approver giảm khả năng một người tự bypass quy trình.
+**9. Why does helpdesk recovery require dual control?**  
+Because support agents can be social-engineered; separating requester, verifier, and approver reduces the chance of one person bypassing controls.
 
-**10. Sau recovery cần kiểm tra gì?**  
-Credential/authenticator mới và cũ, session/token, device binding, recovery method, OAuth grants, role/tenant changes và hoạt động từ thời điểm compromise.
+**10. What should be checked after recovery?**  
+New and old credentials/authenticators, sessions/tokens, device bindings, recovery methods, OAuth grants, role/tenant changes, and activity since the compromise window.
 
-**Ghi nhớ:** Mobile recovery là một thay đổi trust có rủi ro cao. Hãy xác minh bằng chứng độc lập, không dùng kênh mới tự chứng minh chính nó, containment thiết bị mất bằng revoke server-side, cấp lại authenticator theo transaction có ràng buộc và kiểm tra token/session cũ. Backup hoặc biometric local không tự khôi phục quyền truy cập server; trạng thái account và policy phía backend mới quyết định recovery đã an toàn hay chưa.
+**Key takeaway:** Mobile recovery is a high-risk change of trust. Verify with independent evidence, never let a new channel prove itself, contain lost devices with server-side revocation, issue replacement authenticators via bound transactions, and audit old tokens/sessions. Backups or local biometrics do not automatically restore server access; backend account state and policy determine whether recovery is safe.

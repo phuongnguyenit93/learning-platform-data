@@ -1,627 +1,627 @@
-# Dependency patching
+# Dependency Patching
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích dependency patching và vai trò của nó trong hardening controls và software supply chain.
-- Inventory dependency trực tiếp, gián tiếp, OS package, runtime, base image, plugin, native library và firmware.
-- Thu thập và xác minh advisory từ vendor, maintainer và nguồn vulnerability intelligence.
-- Ưu tiên patch theo severity, exploit evidence, reachability, exposure, asset criticality và blast radius.
-- Phân biệt patch, minor/major upgrade, backport, replacement và temporary mitigation.
-- Quản lý lockfile, version pinning, package registry và dependency graph.
-- Kiểm thử compatibility, security regression và deployment impact trước khi rollout.
-- Thiết kế emergency patch process cho zero-day hoặc vulnerability đang bị khai thác.
-- Rollout theo canary/staged deployment, rollback có kiểm soát và verify runtime artifact.
-- Quản lý exception, residual risk, patch SLA và continuous monitoring.
+- Explain dependency patching and its role in hardening controls and the software supply chain.
+- Inventory direct and transitive dependencies, OS packages, runtimes, base images, plugins, native libraries, and firmware.
+- Collect and verify advisories from vendors, maintainers, and vulnerability intelligence sources.
+- Prioritize patches based on severity, exploit evidence, reachability, exposure, asset criticality, and blast radius.
+- Distinguish patches, minor/major upgrades, backports, replacements, and temporary mitigations.
+- Manage lockfiles, version pinning, package registries, and dependency graphs.
+- Test compatibility, security regressions, and deployment impacts prior to rollout.
+- Design emergency patch processes for zero-days or actively exploited vulnerabilities.
+- Execute canary/staged rollouts, controlled rollbacks, and runtime artifact verification.
+- Manage exceptions, residual risk, patch SLAs, and continuous monitoring.
 
-## 1. Dependency patching là gì?
+## 1. What Is Dependency Patching?
 
-**Dependency patching** là quá trình cập nhật hoặc thay thế thành phần phần mềm để sửa lỗ hổng, lỗi bảo mật hoặc lỗi nghiêm trọng trong dependency mà hệ thống đang sử dụng. Dependency có thể là thư viện ứng dụng, framework, runtime, package hệ điều hành, native library, plugin, container base image, build tool, agent hoặc firmware.
+**Dependency patching** is the process of updating or replacing software components to fix vulnerabilities, security flaws, or critical defects in dependencies used by a system. Dependencies include application libraries, frameworks, runtimes, OS packages, native libraries, plugins, container base images, build tools, agents, or firmware.
 
-Ứng dụng hiện đại phụ thuộc vào nhiều thành phần do bên ngoài phát triển. Một vulnerability trong dependency gián tiếp hoặc package hệ điều hành vẫn có thể ảnh hưởng ứng dụng dù đội phát triển không trực tiếp gọi API của thành phần đó. Vì vậy, patching cần dựa trên inventory thực tế của source, artifact và runtime.
+Modern applications rely on numerous externally developed components. A vulnerability in a transitive dependency or OS package can still affect an application even when developers never call that component's APIs directly. Therefore, patching must rely on actual inventories of source, artifacts, and runtime.
 
-Dependency patching là một phần của **hardening controls** vì nó loại bỏ hoặc giảm các weakness đã được xác định trong thành phần hệ thống. Quá trình không kết thúc khi merge pull request; cần build artifact mới, scan, ký, deploy và xác minh workload thực tế đang chạy phiên bản đã sửa.
+Dependency patching is part of **hardening controls** because it eliminates or mitigates known weaknesses in system components. The process does not end when a pull request is merged; new artifacts must be built, scanned, signed, deployed, and verified as running the fixed version in live workloads.
 
-### 1.1. Patch khác với rebuild
+### 1.1. Patching vs. rebuilding
 
-Rebuild tạo artifact mới từ input hiện có. Nếu dependency lockfile, base image và package source không thay đổi, rebuild có thể vẫn chứa vulnerability cũ. Patch phải thay đổi dependency hoặc áp dụng security fix đã xác minh.
+Rebuilding creates a new artifact from existing inputs. If dependency lockfiles, base images, and package sources remain unchanged, a rebuild may still contain the old vulnerability. Patching must update the dependency or apply a verified security fix.
 
-### 1.2. Patch khác với mitigation
+### 1.2. Patching vs. mitigation
 
-Patch sửa component hoặc chuyển sang bản đã sửa. Mitigation như disable feature, block route, isolate process hoặc WAF rule có thể giảm khả năng khai thác nhưng root cause vẫn tồn tại. Nếu chưa thể patch, cần ghi owner, expiry và residual risk.
+Patching fixes the component or moves to a fixed release. Mitigations—such as disabling a feature, blocking a route, isolating a process, or adding a WAF rule—reduce exploitability while the root cause remains. When patching is delayed, document an owner, expiration, and residual risk.
 
-### 1.3. Phạm vi dependency
+### 1.3. Dependency scope
 
-Dependency không chỉ nằm trong package manifest. Nó có thể được vendored, static-linked, cài từ OS repository, đóng gói trong image, tải động lúc runtime hoặc do platform/vendor quản lý. Inventory phải bao phủ đúng artifact và deployment.
+Dependencies do not reside solely in package manifests. They can be vendored, statically linked, installed from OS repositories, baked into images, loaded dynamically at runtime, or managed by platforms/vendors. Inventories must cover actual artifacts and deployments.
 
-## 2. Inventory dependency và asset bị ảnh hưởng
+## 2. Inventorying Dependencies and Affected Assets
 
-Patching chỉ hiệu quả khi biết component nào đang được sử dụng và ở đâu.
+Patching is effective only when you know which components are used and where.
 
-### 2.1. Nhóm dependency
+### 2.1. Dependency categories
 
-- Application package trực tiếp và gián tiếp.
-- Framework, plugin và extension.
-- Language runtime và application server.
-- OS package, shared library và native dependency.
-- Container base image và sidecar image.
-- Compiler, build tool và CI runner image.
-- Database engine, agent và appliance software.
-- Firmware và embedded component.
-- Vendor/managed service component theo shared responsibility.
+- Direct and transitive application packages.
+- Frameworks, plugins, and extensions.
+- Language runtimes and application servers.
+- OS packages, shared libraries, and native dependencies.
+- Container base images and sidecar images.
+- Compilers, build tools, and CI runner images.
+- Database engines, agents, and appliance software.
+- Firmware and embedded components.
+- Vendor/managed service components under shared responsibility.
 
 ### 2.2. Inventory fields
 
-Với mỗi component, ghi:
+For each component, record:
 
-- Name, version và package identifier.
-- Supplier/publisher và source registry.
+- Name, version, and package identifier.
+- Supplier/publisher and source registry.
 - Direct/transitive/vendored/native classification.
-- Repository, service, image digest và environment.
-- Dependency path và consumer.
+- Repository, service, image digest, and environment.
+- Dependency path and consumers.
 - Runtime/build/test usage.
-- Owner và business criticality.
+- Owner and business criticality.
 - EOL/support lifecycle.
-- SBOM, scan timestamp và advisory status.
-- Remediation target version và patch deadline.
+- SBOM, scan timestamp, and advisory status.
+- Remediation target version and patch deadline.
 
-### 2.3. Artifact và runtime inventory
+### 2.3. Artifact and runtime inventory
 
-Manifest cho biết dependency được khai báo hoặc resolve trong build. Image scan và binary analysis giúp phát hiện package được đóng gói. Runtime inventory xác nhận artifact nào thực sự đang chạy. Không coi việc sửa manifest là bằng chứng production đã được patch.
+Manifests show declared or build-resolved dependencies. Image scans and binary analyses uncover packaged components. Runtime inventories confirm which artifacts are actually running. Never treat updating a manifest as proof that production is patched.
 
-### 2.4. Nhiều version của cùng component
+### 2.4. Multiple versions of the same component
 
-Một hệ thống có thể chứa nhiều version trong bundle, plugin, sidecar hoặc dependency tree. Xác định từng version và consumer. Một package được cập nhật trong module chính không đảm bảo bản sao khác đã biến mất.
+One system may ship multiple versions inside bundles, plugins, sidecars, or dependency trees. Identify every version and consumer. Updating a package in the main module does not guarantee duplicate copies vanished.
 
-## 3. Advisory và vulnerability intelligence
+## 3. Advisories and Vulnerability Intelligence
 
-Thông tin patch thường đến từ nhiều nguồn và có thể được cập nhật theo thời gian.
+Patch information arrives from multiple sources and evolves over time.
 
-### 3.1. Nguồn advisory
+### 3.1. Advisory sources
 
-- Vendor security advisory.
-- Package maintainer và release notes.
-- Linux distribution security tracker.
-- CVE record và vulnerability database.
-- Known Exploited Vulnerabilities catalog.
-- Threat intelligence và exploit monitoring đáng tin cậy.
-- SBOM/SCA platform và registry scanner.
+- Vendor security advisories.
+- Package maintainers and release notes.
+- Linux distribution security trackers.
+- CVE records and vulnerability databases.
+- Known Exploited Vulnerabilities (KEV) catalogs.
+- Trusted threat intelligence and exploit monitoring.
+- SBOM/SCA platforms and registry scanners.
 
-### 3.2. Thông tin cần xác minh
+### 3.2. Information to verify
 
-- CVE/advisory ID và affected product.
+- CVE/advisory ID and affected product.
 - Affected version range.
-- Fixed version hoặc backport release.
-- Vulnerability class và điều kiện khai thác.
-- Exploit availability hoặc evidence of exploitation.
-- Workaround và mitigation do vendor xác nhận.
-- Support status và end-of-life.
-- Ngày phát hành, ngày cập nhật và nguồn.
+- Fixed version or backport release.
+- Vulnerability class and exploitation prerequisites.
+- Exploit availability or evidence of active exploitation.
+- Vendor-confirmed workarounds and mitigations.
+- Support status and end-of-life.
+- Publication date, update date, and source.
 
-### 3.3. Vendor backport
+### 3.3. Vendor backports
 
-Distribution có thể backport security fix vào package version có số upstream thấp hơn. So sánh version đơn giản có thể tạo false positive. Đối chiếu package release, changelog và advisory của distribution/vendor.
+Distributions may backport security fixes into package versions carrying lower upstream version numbers. Naive version comparisons produce false positives. Cross-check package releases, changelogs, and distribution/vendor advisories.
 
-### 3.4. Advisory thay đổi
+### 3.4. Evolving advisories
 
-Affected range, severity và exploit status có thể thay đổi khi nghiên cứu mới xuất hiện. Lưu timestamp và cập nhật finding; không coi kết quả scan cũ là trạng thái hiện tại.
+Affected ranges, severity, and exploit status can shift as new research emerges. Store timestamps and refresh findings; never treat stale scan results as current state.
 
-## 4. Ưu tiên patch theo rủi ro
+## 4. Risk-Based Patch Prioritization
 
-Không nên xử lý mọi dependency theo thứ tự version hoặc CVSS giảm dần.
+Do not process dependencies strictly in version order or descending CVSS order.
 
-### 4.1. Yếu tố ưu tiên
+### 4.1. Prioritization factors
 
-- CVSS severity và vector.
-- EPSS hoặc exploit probability signal.
-- KEV hoặc exploit đang hoạt động.
-- Public exposure và reachable code path.
-- Process privilege và data sensitivity.
-- Asset criticality và blast radius.
-- Availability của patch và compatibility.
-- Số lượng service/image/environment bị ảnh hưởng.
-- Khả năng mitigation và thời gian triển khai.
+- CVSS severity and vector.
+- EPSS or exploit probability signals.
+- KEV or active exploitation.
+- Public exposure and reachable code paths.
+- Process privileges and data sensitivity.
+- Asset criticality and blast radius.
+- Patch availability and compatibility.
+- Number of affected services/images/environments.
+- Mitigation feasibility and deployment lead time.
 
-### 4.2. Bảng ưu tiên tham khảo
+### 4.2. Reference priority table
 
-| Mức | Tình huống | Hướng xử lý |
+| Level | Scenario | Action |
 |---|---|---|
-| Khẩn cấp | KEV/exploit đang hoạt động, component public-facing hoặc quyền cao | Incident/change process, mitigate và patch ngay |
-| Cao | Severity cao, reachable, xử lý input không tin cậy | Patch ngắn hạn, owner và deadline rõ |
-| Trung bình | Có vulnerability nhưng exposure/reachability hạn chế | Lên lịch patch, test và theo dõi |
-| Theo dõi | Chưa xác nhận affected condition hoặc component không còn trong artifact | Thu thập evidence và recheck |
+| Emergency | KEV/active exploit, public-facing or high-privilege component | Incident/change process, mitigate and patch immediately |
+| High | High severity, reachable, processes untrusted input | Short-term patch, clear owner and deadline |
+| Medium | Vulnerability present yet exposure/reachability is limited | Schedule patch, test, and monitor |
+| Monitor | Affected conditions unconfirmed or component absent from artifacts | Gather evidence and recheck |
 
-SLA cụ thể cần theo policy tổ chức, legal requirement và incident evidence.
+Specific SLAs must align with organizational policy, legal requirements, and incident evidence.
 
-### 4.3. Không cộng điểm máy móc
+### 4.3. Avoid mechanical score addition
 
-CVSS, EPSS và KEV là tín hiệu khác nhau. Kết hợp chúng với exposure, reachability và business impact; không cộng điểm thành một con số giả định. Ghi rõ rationale và uncertainty.
+CVSS, EPSS, and KEV are distinct signals. Combine them with exposure, reachability, and business impact rather than summing them into an arbitrary composite score. Record rationale and uncertainty.
 
-### 4.4. Patch wave
+### 4.4. Patch waves
 
-Có thể chia patch wave theo criticality, environment, service family hoặc dependency owner. Ưu tiên các component dùng chung có thể ảnh hưởng nhiều sản phẩm, nhưng cần canary để tránh tạo outage diện rộng.
+Organize patch waves by criticality, environment, service family, or dependency owner. Prioritize shared components impacting multiple products, using canaries to avoid widespread outages.
 
-## 5. Xác minh patch source và artifact integrity
+## 5. Verifying Patch Sources and Artifact Integrity
 
-Patch từ nguồn không đáng tin có thể tạo thêm rủi ro supply chain.
+Patches from untrusted sources can introduce supply-chain risks.
 
-### 5.1. Trusted source
+### 5.1. Trusted sources
 
-Dùng vendor/maintainer hoặc package registry được tổ chức phê duyệt. Kiểm tra publisher, namespace, package identity và release channel. Tránh lấy binary từ mirror không rõ nguồn.
+Use vendor/maintainer channels or package registries approved by the organization. Verify publisher, namespace, package identity, and release channel. Avoid pulling binaries from unverified mirrors.
 
 ### 5.2. Integrity
 
-Xác minh checksum, signature hoặc package metadata theo cơ chế của ecosystem. Không dùng checksum lấy từ cùng một nguồn không đáng tin làm bằng chứng độc lập.
+Verify checksums, signatures, or package metadata per ecosystem mechanisms. Never rely on a checksum fetched from the same untrusted source as independent proof.
 
 ### 5.3. Provenance
 
-Ghi source repository, release version, build provenance, signer và artifact digest khi có. Với container, pin base image digest và promote cùng image digest đã được scan.
+Record source repository, release version, build provenance, signer, and artifact digest where available. For containers, pin base image digests and promote the exact scanned image digest.
 
 ### 5.4. Registry controls
 
-Giới hạn ai có thể publish, overwrite hoặc delete package. Dùng private proxy/mirror và audit thay đổi upstream khi phù hợp.
+Restrict who can publish, overwrite, or delete packages. Use private proxies/mirrors and audit upstream changes where appropriate.
 
-### 5.5. Không tự sửa version metadata
+### 5.5. Never tamper with version metadata
 
-Không thay package version hoặc metadata chỉ để scanner ngừng báo finding. Nếu vendor backport, dùng advisory và evidence đúng cách để chứng minh fixed state.
+Never alter package versions or metadata solely to silence scanner findings. For vendor backports, use proper advisories and evidence to demonstrate the fixed state.
 
-## 6. Chọn patch, upgrade, backport hay replacement
+## 6. Choosing Patch, Upgrade, Backport, or Replacement
 
-Không phải mọi lỗ hổng đều có cùng cách xử lý.
+Not every vulnerability has the same remediation path.
 
-### 6.1. Security patch
+### 6.1. Security patches
 
-Patch thường sửa một lỗi cụ thể trong cùng nhánh phiên bản. Kiểm tra release note, fixed version và dependency constraints.
+Patches typically fix a specific defect within the same release branch. Check release notes, fixed versions, and dependency constraints.
 
-### 6.2. Minor/major upgrade
+### 6.2. Minor/major upgrades
 
-Minor hoặc major upgrade có thể bao gồm nhiều thay đổi API/behavior. Đánh giá breaking change, runtime requirement, schema migration và deprecation.
+Minor or major upgrades may introduce API/behavior changes. Assess breaking changes, runtime requirements, schema migrations, and deprecations.
 
-### 6.3. Backport
+### 6.3. Backports
 
-Dùng bản vá được vendor xác nhận cho nhánh được hỗ trợ khi chưa thể nâng major version. Ghi package release cụ thể và nguồn xác nhận.
+Use vendor-verified backports for supported branches when major upgrades are not yet feasible. Document the exact package release and verification source.
 
-### 6.4. Replace hoặc remove
+### 6.4. Replace or remove
 
-Nếu component đã EOL, không có bản vá hoặc không còn cần, thay thế hoặc loại bỏ. Kiểm tra consumer, license, compatibility và migration path.
+If a component is EOL, unpatched, or unneeded, replace or remove it. Evaluate consumers, licenses, compatibility, and migration paths.
 
-### 6.5. Temporary mitigation
+### 6.5. Temporary mitigations
 
-Khi chưa thể patch, có thể tắt feature, giới hạn input, block route, isolate process hoặc hạn chế egress. Mitigation cần test, owner, expiry và kế hoạch patch.
+When patching cannot happen immediately, disable features, restrict inputs, block routes, isolate processes, or restrict egress. Mitigations require testing, an owner, an expiration, and a patching plan.
 
-## 7. Dependency graph và impact analysis
+## 7. Dependency Graphs and Impact Analysis
 
-Nâng cấp một dependency có thể ảnh hưởng nhiều consumer hoặc kéo theo thay đổi khác.
+Upgrading one dependency can affect multiple consumers or cascade other changes.
 
-### 7.1. Dependency path
+### 7.1. Dependency paths
 
-Ghi package trực tiếp kéo component vào, version được resolve và các service sử dụng. Xác định dependency cha cần update hoặc có thể override an toàn.
+Document the direct package pulling in the component, resolved versions, and consuming services. Identify parent dependencies needing updates or safe overrides.
 
-### 7.2. Multiple version
+### 7.2. Multiple versions
 
-Kiểm tra lockfile, resolved tree, bundled asset, native library và final artifact. Không kết luận patch hoàn tất khi một version dễ tổn thương vẫn còn được đóng gói hoặc load.
+Inspect lockfiles, resolved trees, bundled assets, native libraries, and final artifacts. Never mark patching complete while a vulnerable copy remains packaged or loaded.
 
-### 7.3. Shared dependency
+### 7.3. Shared dependencies
 
-Một thư viện phổ biến có thể xuất hiện trong nhiều service. Dùng SBOM và artifact inventory để xác định phạm vi, owner và rollout order.
+A common library may appear across numerous services. Use SBOMs and artifact inventories to determine scope, owners, and rollout order.
 
 ### 7.4. Compatibility constraints
 
-Kiểm tra runtime version, OS distribution, compiler, API contract, plugin và downstream consumer. Ghi dependency constraint khiến patch bị chặn.
+Check runtime versions, OS distributions, compilers, API contracts, plugins, and downstream consumers. Document dependency constraints blocking patches.
 
 ### 7.5. Change impact
 
-Đánh giá data migration, performance, configuration default, security behavior và rollback compatibility trước khi triển khai.
+Evaluate data migrations, performance, configuration defaults, security behaviors, and rollback compatibility before deploying.
 
-## 8. Lockfile, version pinning và package manager
+## 8. Lockfiles, Version Pinning, and Package Managers
 
-Lockfile giúp build resolve dependency nhất quán, nhưng cần được cập nhật có kiểm soát.
+Lockfiles ensure consistent dependency resolution yet require controlled updates.
 
-### 8.1. Lockfile
+### 8.1. Lockfiles
 
-Commit lockfile khi hệ sinh thái hỗ trợ. Sau patch, review diff để biết dependency tree và version gián tiếp thay đổi.
+Commit lockfiles where supported by the ecosystem. After patching, review diffs to see changes in the dependency tree and transitive versions.
 
 ### 8.2. Version pinning
 
-Pin version hoặc digest để reproducibility. Nhưng pin mà không có automated update sẽ giữ vulnerability lâu. Kết hợp pinning với advisory monitoring và patch cadence.
+Pin versions or digests for reproducibility. However, pinning without automated updates retains vulnerabilities long-term. Pair pinning with advisory monitoring and patch cadences.
 
-### 8.3. Automated update
+### 8.3. Automated updates
 
-Dependency bot có thể tạo pull request khi có bản vá. Review package source, changelog, lockfile diff, test và policy trước khi merge.
+Dependency bots can open pull requests when patches release. Review package sources, changelogs, lockfile diffs, tests, and policies before merging.
 
-### 8.4. Override/resolution
+### 8.4. Overrides/resolutions
 
-Override dependency gián tiếp có thể là giải pháp tạm thời nhưng cần test compatibility, owner, reason và expiry. Loại bỏ override khi dependency cha đã được cập nhật.
+Overriding transitive dependencies can be a temporary measure, requiring compatibility tests, an owner, justification, and expiration. Remove overrides once parent dependencies update.
 
-### 8.5. Private registry
+### 8.5. Private registries
 
-Dùng registry/mirror được quản lý. Kiểm soát namespace, upstream, publish permission và dependency confusion. Không để build resolve package từ nguồn không rõ.
+Use managed registries/mirrors. Control namespaces, upstreams, publish permissions, and dependency confusion. Prevent builds from resolving packages from unknown sources.
 
-## 9. OS package và container base image
+## 9. OS Packages and Container Base Images
 
-Container image có thể chứa vulnerability ngoài application dependency.
+Container images can harbor vulnerabilities beyond application dependencies.
 
-### 9.1. OS package
+### 9.1. OS packages
 
-Inventory package manager, OS release, libc, TLS library, shell, CA store và native library. Đối chiếu advisory của distribution vì có thể có backport.
+Inventory package managers, OS releases, libc, TLS libraries, shells, CA stores, and native libraries. Cross-reference distribution advisories because backports may apply.
 
 ### 9.2. Base image patching
 
-Chọn base image được hỗ trợ và pin digest. Theo dõi update, rebuild application image và scan lại. Việc host node được patch không tự động sửa package nằm trong image.
+Choose supported base images and pin digests. Track updates, rebuild application images, and rescan. Patching the host node does not automatically fix packages inside images.
 
-### 9.3. Multi-stage build
+### 9.3. Multi-stage builds
 
-Giữ compiler/build tool ở build stage nếu runtime không cần. Sau patch, kiểm tra final image không còn package dễ tổn thương hoặc secret trong layer.
+Keep compilers/build tools in build stages when runtime does not need them. After patching, verify final images contain neither vulnerable packages nor secrets in layers.
 
 ### 9.4. Image promotion
 
-Build một lần, scan/ký và promote cùng digest qua staging/production. Không rebuild riêng cho production bằng dependency hoặc base image khác.
+Build once, scan/sign, and promote the exact same digest across staging/production. Never rebuild separately for production with different dependencies or base images.
 
 ### 9.5. Runtime verification
 
-Đối chiếu image digest thực tế của workload với artifact đã patch. Kiểm tra old replica, sidecar, init container và rollback image còn tồn tại.
+Compare running workloads' actual image digests against patched artifacts. Inspect old replicas, sidecars, init containers, and lingering rollback images.
 
-## 10. Runtime, framework và native library
+## 10. Runtimes, Frameworks, and Native Libraries
 
-Runtime và framework thường nằm sâu trong process và có thể ảnh hưởng nhiều route.
+Runtimes and frameworks sit deep inside processes and can affect many routes.
 
-### 10.1. Language runtime
+### 10.1. Language runtimes
 
-Theo dõi support lifecycle, security release và compatibility. Lập kế hoạch nâng runtime trước khi hết hỗ trợ.
+Track support lifecycles, security releases, and compatibility. Plan runtime upgrades before support ends.
 
-### 10.2. Framework và application server
+### 10.2. Frameworks and application servers
 
-Kiểm tra affected feature, default configuration, plugin và extension. Patch có thể yêu cầu thay đổi config hoặc API usage.
+Check affected features, default configurations, plugins, and extensions. Patches may require configuration or API usage updates.
 
-### 10.3. Native library
+### 10.3. Native libraries
 
-Binary có thể link tĩnh hoặc động với thư viện native. Dùng SBOM, binary analysis và image scan để tìm component không xuất hiện trong manifest ngôn ngữ.
+Binaries can statically or dynamically link native libraries. Use SBOMs, binary analysis, and image scans to locate components absent from language manifests.
 
-### 10.4. Plugin và extension
+### 10.4. Plugins and extensions
 
-Inventory plugin, version, source và owner. Tắt hoặc thay plugin không còn duy trì. Kiểm tra plugin có được load ở runtime hay không.
+Inventory plugins, versions, sources, and owners. Disable or replace unmaintained plugins. Verify whether plugins are loaded at runtime.
 
-### 10.5. Static linking và vendoring
+### 10.5. Static linking and vendoring
 
-Nếu component được vendored hoặc static-linked, cập nhật source/binary tương ứng và rebuild. Chỉ update package manager manifest có thể không thay đổi binary cuối.
+If components are vendored or statically linked, update the corresponding source/binary and rebuild. Updating a package manager manifest alone may leave the final binary unchanged.
 
-## 11. Firmware, appliance và vendor dependency
+## 11. Firmware, Appliances, and Vendor Dependencies
 
-Không phải mọi component đều có thể patch qua package manager.
+Not every component is patched through a package manager.
 
-### 11.1. Firmware và embedded
+### 11.1. Firmware and embedded
 
-Ghi model, firmware version, vendor advisory, support lifecycle và maintenance window. Kiểm tra compatibility, recovery image và rollback capability.
+Record models, firmware versions, vendor advisories, support lifecycles, and maintenance windows. Verify compatibility, recovery images, and rollback capabilities.
 
-### 11.2. Appliance và self-hosted product
+### 11.2. Appliances and self-hosted products
 
-Theo dõi release train, maintenance pack và vendor support. Kiểm tra upgrade path và backup trước khi áp dụng.
+Monitor release trains, maintenance packs, and vendor support. Verify upgrade paths and backups before applying.
 
-### 11.3. Managed service
+### 11.3. Managed services
 
-Xác định phần nào do provider patch và phần nào customer quản lý như runtime config, client library, connector hoặc agent. Lấy evidence phù hợp từ provider.
+Determine which parts the provider patches versus what the customer manages—such as runtime configs, client libraries, connectors, or agents. Obtain appropriate evidence from providers.
 
 ### 11.4. Vendor patch evidence
 
-Ghi advisory, version, maintenance date và asset bị ảnh hưởng. Không giả định vendor đã patch chỉ dựa vào thông báo chung nếu chưa xác minh service/region.
+Record advisory, version, maintenance date, and affected assets. Never assume a vendor has patched solely from a generic announcement without verifying your specific service/region.
 
 ### 11.5. EOL
 
-Nếu vendor không còn patch, lập kế hoạch replacement hoặc isolation. Exception cần owner, compensating control và deadline.
+When vendors stop issuing patches, plan replacements or isolation. Exceptions require an owner, compensating controls, and a deadline.
 
-## 12. Patch automation trong CI/CD
+## 12. Patch Automation in CI/CD
 
-Tự động hóa giúp giảm thời gian từ advisory tới remediation nhưng cần guardrail.
+Automation shortens the time from advisory to remediation yet requires guardrails.
 
 ### 12.1. Pipeline stages
 
 - Detect dependency/advisory.
-- Resolve affected artifact và owner.
-- Generate update PR.
-- Run unit/integration/security test.
-- Scan SBOM/image.
-- Policy gate và approval.
-- Build/sign artifact.
+- Resolve affected artifacts and owners.
+- Generate update PRs.
+- Run unit/integration/security tests.
+- Scan SBOM/images.
+- Policy gates and approvals.
+- Build/sign artifacts.
 - Deploy canary/staged.
-- Verify runtime digest.
+- Verify runtime digests.
 
 ### 12.2. Permission separation
 
-Tách quyền bot update source, CI test, artifact publish, signing và production deploy. Pull request không tin cậy không nhận secret production.
+Separate permissions for source-updating bots, CI tests, artifact publishing, signing, and production deployment. Untrusted pull requests must never receive production secrets.
 
-### 12.3. Policy gate
+### 12.3. Policy gates
 
-Chặn release khi finding vượt policy, thiếu provenance hoặc artifact không được ký. Exception cần owner, scope và expiry.
+Block releases when findings violate policy, lack provenance, or artifacts are unsigned. Exceptions require an owner, scope, and expiry.
 
-### 12.4. Patch SLA
+### 12.4. Patch SLAs
 
-Đặt SLA theo severity, exploit evidence và asset criticality. Theo dõi time-to-triage, time-to-patch, time-to-deploy và overdue finding.
+Set SLAs by severity, exploit evidence, and asset criticality. Track time-to-triage, time-to-patch, time-to-deploy, and overdue findings.
 
-### 12.5. Automation failure
+### 12.5. Automation failures
 
-Nếu update bot, scanner hoặc registry unavailable, ghi rõ trạng thái và fallback. Không tự động đánh dấu patch complete khi pipeline chưa xác minh.
+When update bots, scanners, or registries fail, clearly log state and fallback procedures. Never mark a patch complete when the pipeline has not verified it.
 
-## 13. Compatibility và regression testing
+## 13. Compatibility and Regression Testing
 
-Patch có thể sửa vulnerability nhưng làm thay đổi behavior hoặc tạo outage.
+Patches can fix vulnerabilities yet alter behavior or cause outages.
 
 ### 13.1. Test scope
 
-- Unit và integration test.
-- API/contract test.
-- Data migration và schema compatibility.
-- Performance/load test phù hợp.
-- Authentication/authorization regression.
-- Parser/input edge case.
-- Startup, health check và rollback.
+- Unit and integration tests.
+- API/contract tests.
+- Data migrations and schema compatibility.
+- Appropriate performance/load tests.
+- Authentication/authorization regressions.
+- Parser/input edge cases.
+- Startup, health checks, and rollbacks.
 - Downstream compatibility.
 
-### 13.2. Security regression
+### 13.2. Security regressions
 
-Kiểm tra vulnerability đã được xử lý, secure default còn hiệu lực và không xuất hiện bypass mới. Dùng test fixture an toàn, không khai thác production.
+Verify the vulnerability is resolved, secure defaults remain active, and no new bypasses emerged. Use safe test fixtures; never exploit production.
 
-### 13.3. Test dependency consumer
+### 13.3. Testing dependency consumers
 
-Với dependency dùng chung, test các consumer quan trọng và version constraint. Không chỉ test package độc lập.
+For shared dependencies, test critical consumers and version constraints rather than testing the standalone package alone.
 
-### 13.4. Performance và memory
+### 13.4. Performance and memory
 
-Patch có thể thay đổi parser, crypto hoặc query performance. Theo dõi latency, CPU, memory, error rate và throughput.
+Patches can change parser, crypto, or query performance. Monitor latency, CPU, memory, error rates, and throughput.
 
 ### 13.5. Test evidence
 
-Gắn test result với package version, artifact digest, build ID và environment. Không dùng kết quả của một build cho artifact khác.
+Tie test results to package version, artifact digest, build ID, and environment. Never reuse results from one build for a different artifact.
 
-## 14. Emergency patch và zero-day response
+## 14. Emergency Patching and Zero-Day Response
 
-Một số vulnerability cần xử lý trước chu kỳ patch thông thường.
+Some vulnerabilities require handling ahead of normal patch cycles.
 
-### 14.1. Kích hoạt emergency process
+### 14.1. Activating the emergency process
 
-Kích hoạt khi có KEV, exploit hoạt động, vendor emergency advisory hoặc evidence exploitation trong môi trường. Xác định incident/change owner.
+Activate upon KEV listings, active exploits, vendor emergency advisories, or evidence of exploitation in the environment. Assign an incident/change owner.
 
-### 14.2. Xác định phạm vi nhanh
+### 14.2. Rapid scoping
 
-Dùng SBOM, image inventory, runtime inventory và dependency graph để tìm asset affected. Xác minh version và exposure.
+Use SBOMs, image inventories, runtime inventories, and dependency graphs to locate affected assets. Verify versions and exposure.
 
 ### 14.3. Immediate mitigation
 
-Nếu patch chưa sẵn sàng, giảm exposure, disable feature, block route, isolate component hoặc thu hẹp permission. Ghi residual risk và thời hạn.
+If patches are unavailable, reduce exposure, disable features, block routes, isolate components, or narrow permissions. Record residual risk and deadlines.
 
 ### 14.4. Emergency testing
 
-Dùng test tối thiểu nhưng đủ xác minh critical path, startup, authentication và data integrity. Có thể canary trong nhóm nhỏ trước khi mở rộng.
+Run minimal tests sufficient to verify critical paths, startup, authentication, and data integrity. Canary in a small group before expanding.
 
 ### 14.5. Communication
 
-Thông báo owner, operations, security và business stakeholder theo incident/change process. Ghi thời điểm, quyết định và exception.
+Notify owners, operations, security, and business stakeholders per incident/change processes. Record timestamps, decisions, and exceptions.
 
-## 15. Staged rollout và deployment strategy
+## 15. Staged Rollout and Deployment Strategy
 
-Triển khai theo giai đoạn giúp phát hiện regression sớm.
+Phased rollouts catch regressions early.
 
 ### 15.1. Rollout stages
 
 - Development/test.
-- Staging hoặc pre-production.
-- Canary production.
-- Nhóm workload/region đầu tiên.
-- Mở rộng theo wave.
-- Xác minh toàn bộ deployment.
+- Staging or pre-production.
+- Production canary.
+- Initial workload/region wave.
+- Subsequent expansion waves.
+- Full deployment verification.
 
 ### 15.2. Health signals
 
-Theo dõi error rate, latency, restart, queue backlog, authentication failure, database connection và business KPI. Đặt stop condition trước rollout.
+Monitor error rates, latency, restarts, queue backlogs, authentication failures, database connections, and business KPIs. Define stop conditions before rollout.
 
 ### 15.3. Deployment order
 
-Cập nhật service theo dependency order. Với protocol/schema change, bảo đảm producer và consumer tương thích trong giai đoạn chuyển tiếp.
+Update services in dependency order. For protocol/schema changes, ensure producers and consumers remain compatible during transitions.
 
 ### 15.4. Rollback
 
-Giữ artifact cũ có provenance và đánh giá rollback compatibility. Nếu rollback khôi phục vulnerability, cần compensating control và thời hạn rõ.
+Retain older artifacts with provenance and assess rollback compatibility. If rolling back reintroduces a vulnerability, apply compensating controls and an explicit deadline.
 
-### 15.5. No silent partial rollout
+### 15.5. No silent partial rollouts
 
-Ghi rõ instance/region/tenant chưa cập nhật. Không đóng finding khi chỉ một phần workload đã patch.
+Document unpatched instances/regions/tenants. Never close a finding when only a subset of workloads is patched.
 
-## 16. Rollback, recovery và data compatibility
+## 16. Rollback, Recovery, and Data Compatibility
 
-Rollback là một phần của patch plan, không phải quyết định phát sinh sau lỗi.
+Rollbacks belong inside the patch plan, not as improvised post-failure reactions.
 
-### 16.1. Pre-patch backup
+### 16.1. Pre-patch backups
 
-Backup cấu hình, database/schema và artifact theo nhu cầu. Xác minh restore path và quyền truy cập.
+Back up configurations, databases/schemas, and artifacts as needed. Verify restore paths and access permissions.
 
-### 16.2. Database migration
+### 16.2. Database migrations
 
-Patch có thể yêu cầu schema migration không tương thích ngược. Lập kế hoạch expand/contract hoặc migration theo giai đoạn.
+Patches may require backward-incompatible schema changes. Plan expand/contract or phased migrations.
 
-### 16.3. Rollback condition
+### 16.3. Rollback conditions
 
-Định nghĩa threshold như error rate, latency, data integrity failure hoặc critical business workflow bị gián đoạn.
+Define thresholds such as error rate, latency, data integrity failures, or broken critical business workflows.
 
-### 16.4. Recovery artifact
+### 16.4. Recovery artifacts
 
-Dùng image/package digest đã biết, có chữ ký/provenance. Không pull tag mutable không xác minh để rollback.
+Use known image/package digests with signatures/provenance. Never pull unverified mutable tags to roll back.
 
-### 16.5. Patch after rollback
+### 16.5. Patching after rollback
 
-Nếu rollback cần thiết, tạo kế hoạch sửa lỗi tương thích và deploy lại. Không để hệ thống chạy lâu dài trên vulnerable version chỉ vì rollout thất bại.
+If rollback is required, create a plan to fix compatibility issues and redeploy. Never leave systems indefinitely on a vulnerable version simply because a rollout failed.
 
-## 17. Verify patch ở runtime
+## 17. Verifying Patches at Runtime
 
-Patch chỉ hoàn tất khi workload thực tế sử dụng component đã sửa.
+Patching is complete only when live workloads run the fixed component.
 
 ### 17.1. Runtime inventory
 
-Thu thập package version, image digest, process runtime và deployment metadata. Đối chiếu với artifact đã scan.
+Collect package versions, image digests, process runtimes, and deployment metadata. Reconcile against scanned artifacts.
 
-### 17.2. Old replica và cache
+### 17.2. Old replicas and caches
 
-Kiểm tra pod/VM cũ, autoscaling group, warm pool, serverless version, CDN cache và rollback slot. Component cũ có thể còn chạy sau deploy.
+Check stale pods/VMs, autoscaling groups, warm pools, serverless versions, CDN caches, and rollback slots. Old components can linger post-deploy.
 
 ### 17.3. Restart/redeploy
 
-Một số runtime chỉ nạp library lúc startup. Cần restart/redeploy theo policy và xác minh process mới đã dùng version đã vá.
+Some runtimes load libraries only at startup. Restart/redeploy per policy and confirm new processes loaded the patched version.
 
-### 17.4. Rescan
+### 17.4. Rescanning
 
-Scan lại artifact và runtime sau rollout. Gắn result với digest/version và timestamp.
+Rescan artifacts and runtime after rollout. Bind results to digest/version and timestamp.
 
-### 17.5. Close finding
+### 17.5. Closing findings
 
-Đóng finding khi evidence cho thấy affected component đã được thay thế hoặc có vendor-confirmed fixed state; không chỉ dựa vào PR merge hoặc package manifest.
+Close findings when evidence shows the affected component was replaced or holds a vendor-confirmed fixed state—not solely from PR merges or package manifests.
 
-## 18. Exception và compensating control
+## 18. Exceptions and Compensating Controls
 
-Khi chưa thể patch, exception phải có scope và thời hạn.
+When patching cannot occur immediately, exceptions must be scoped and time-bound.
 
 ### 18.1. Exception fields
 
-- CVE/advisory và component/version.
-- Repository, artifact digest, service và environment.
-- Lý do chưa patch.
-- Risk owner và approver.
-- Evidence về reachability/exposure.
-- Compensating control.
-- Expiry, review date và remediation plan.
+- CVE/advisory and component/version.
+- Repository, artifact digest, service, and environment.
+- Reason patching is delayed.
+- Risk owner and approver.
+- Reachability/exposure evidence.
+- Compensating controls.
+- Expiration, review date, and remediation plan.
 
-### 18.2. Compensating control
+### 18.2. Compensating controls
 
-Có thể giới hạn input, disable feature, isolate process, chặn egress, thu hẹp IAM hoặc thêm monitoring. Control phải được test và không phụ thuộc cùng failure mode với weakness.
+Options include input restrictions, disabling features, process isolation, egress blocking, narrowing IAM, or added monitoring. Controls must be tested and must not share the same failure mode as the weakness.
 
-### 18.3. Expiry và revalidation
+### 18.3. Expiration and revalidation
 
-Tự động nhắc trước expiry và escalate khi quá hạn. Reassess khi exploit status, exposure hoặc patch availability thay đổi.
+Automate pre-expiry reminders and escalate overdue items. Reassess whenever exploit status, exposure, or patch availability changes.
 
-### 18.4. Không dùng exception để che scanner
+### 18.4. Never use exceptions to mask scanners
 
-Nếu component đã được backport hoặc không còn trong artifact, dùng vendor evidence/VEX phù hợp. Không chỉnh metadata giả để làm finding biến mất.
+If a component is backported or absent from artifacts, use proper vendor evidence/VEX. Never falsify metadata to make findings vanish.
 
-## 19. Monitoring và patch metrics
+## 19. Monitoring and Patch Metrics
 
-### 19.1. Sự kiện cần theo dõi
+### 19.1. Events to monitor
 
-- Advisory mới ảnh hưởng inventory.
-- CVSS/EPSS/KEV status thay đổi.
-- Patch release hoặc vendor backport.
-- Update PR và pipeline result.
-- Artifact digest và deployment version.
-- Exception sắp hết hạn.
-- EOL hoặc support lifecycle change.
-- Runtime workload còn version dễ tổn thương.
+- New advisories affecting inventory.
+- Changes in CVSS/EPSS/KEV status.
+- Patch releases or vendor backports.
+- Update PRs and pipeline results.
+- Artifact digests and deployment versions.
+- Approaching exception expirations.
+- EOL or support lifecycle changes.
+- Runtime workloads still carrying vulnerable versions.
 
 ### 19.2. Metrics
 
 - Time-to-triage.
 - Time-to-patch.
 - Time-to-deploy.
-- Patch coverage theo asset/environment.
-- Overdue critical/high finding.
-- Exception count và age.
-- Failed patch/rollback rate.
-- Percentage workload verified at runtime.
+- Patch coverage by asset/environment.
+- Overdue critical/high findings.
+- Exception counts and ages.
+- Failed patch/rollback rates.
+- Percentage of workloads verified at runtime.
 
-### 19.3. Alert và ownership
+### 19.3. Alerts and ownership
 
-Gửi finding tới service owner và risk owner. Gộp theo component/version/artifact nhưng không che exposure khác nhau giữa service.
+Route findings to service owners and risk owners. Group by component/version/artifact without obscuring differing exposure levels across services.
 
 ### 19.4. Continuous monitoring
 
-Một CVE mới có thể được công bố sau khi image đã release. Re-evaluate artifact cũ theo advisory mới và runtime inventory.
+New CVEs may be disclosed long after an image was released. Continuously re-evaluate existing artifacts against new advisories and runtime inventories.
 
-## 20. Governance và patch lifecycle
+## 20. Governance and Patch Lifecycle
 
 ### 20.1. Policy
 
-Xác định patch SLA, severity criteria, emergency process, exception approval và evidence requirement.
+Define patch SLAs, severity criteria, emergency processes, exception approvals, and evidence requirements.
 
 ### 20.2. Ownership
 
-Mỗi dependency/service có owner chịu trách nhiệm update và deploy. Security team cung cấp intelligence và policy; service owner chịu trách nhiệm remediation trong hệ thống của mình.
+Each dependency/service has an owner responsible for updating and deploying. Security teams supply intelligence and policies; service owners execute remediation in their systems.
 
-### 20.3. Maintenance window
+### 20.3. Maintenance windows
 
-Lập lịch patch thường xuyên cho OS, runtime, database, network appliance và firmware. Emergency patch có quy trình ngoài lịch.
+Schedule regular patching for OSes, runtimes, databases, network appliances, and firmware. Emergency patches follow out-of-band processes.
 
 ### 20.4. EOL planning
 
-Theo dõi support end date và replacement plan. Không để component hết hỗ trợ trở thành exception vĩnh viễn.
+Track support end dates and replacement plans. Never allow unsupported components to become permanent exceptions.
 
 ### 20.5. Audit evidence
 
-Lưu advisory, decision, PR/change, test result, artifact digest, approval, deployment và runtime verification.
+Retain advisories, decisions, PRs/changes, test results, artifact digests, approvals, deployments, and runtime verification.
 
-## 21. Kiểm thử dependency patching có phạm vi
+## 21. Scoped Testing of Dependency Patching
 
-Kiểm thử cần xác định repository, package, artifact, environment, owner và giới hạn tác động. Dùng test data và staging/canary được phê duyệt.
+Testing must define repository, package, artifact, environment, owner, and impact limits. Use test data and approved staging/canary environments.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Case to Verify | Expected Result |
 |---|---|---|
-| Inventory | Dependency gián tiếp bị ảnh hưởng | Tìm được dependency path và consumer |
-| Advisory | Vendor backport | Affected/fixed range được xác minh |
-| Source | Package registry không tin cậy | Build bị chặn hoặc nguồn được thay |
-| Lockfile | Update dependency | Diff và resolved tree được review |
-| Compatibility | Patch làm thay đổi API | Contract/regression test phát hiện |
-| OS | Base image package có CVE | Rebuild image đã vá |
-| Native | Static-linked library | Binary được rebuild |
-| CI/CD | Pull request không tin cậy | Không nhận secret/deploy permission |
-| SBOM | Artifact mới | SBOM gắn đúng digest |
-| Signing | Artifact chưa ký | Release bị chặn |
-| Rollout | Canary error tăng | Stop/rollback theo threshold |
-| Runtime | Một replica còn version cũ | Finding vẫn mở và được phát hiện |
-| EOL | Component hết hỗ trợ | Replacement/exception plan tồn tại |
-| Emergency | KEV mới | Priority/mitigation được kích hoạt |
-| Exception | Expiry tới hạn | Review/escalation hoạt động |
-| Monitoring | Advisory mới cho artifact cũ | Owner nhận alert |
-| Closure | PR đã merge nhưng deploy chưa xong | Finding không được đóng |
+| Inventory | Transitive dependency affected | Dependency path and consumers identified |
+| Advisory | Vendor backport | Affected/fixed ranges verified |
+| Source | Untrusted package registry | Build blocked or source replaced |
+| Lockfile | Dependency update | Diff and resolved tree reviewed |
+| Compatibility | Patch alters API | Contract/regression tests catch breakage |
+| OS | Base image package has CVE | Patched image rebuilt |
+| Native | Statically linked library | Binary rebuilt |
+| CI/CD | Untrusted pull request | Receives no secrets/deploy permissions |
+| SBOM | New artifact | SBOM binds to exact digest |
+| Signing | Unsigned artifact | Release blocked |
+| Rollout | Canary errors spike | Stops/rolls back per threshold |
+| Runtime | One replica keeps old version | Finding stays open and is detected |
+| EOL | Unsupported component | Replacement/exception plan exists |
+| Emergency | New KEV | Priority/mitigation triggered |
+| Exception | Expiration approaches | Review/escalation fires |
+| Monitoring | New advisory on old artifact | Owner receives alert |
+| Closure | PR merged but deploy unfinished | Finding not closed |
 
-### 21.1. Kiểm thử sau thay đổi
+### 21.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate whenever changing:
 
-- Thay package manager, lockfile hoặc registry.
-- Thay base image, OS distribution hoặc runtime.
-- Thay dependency version hoặc override.
-- Thay CI runner, build tool hoặc signing process.
-- Thay deployment strategy hoặc rollback artifact.
-- Có advisory mới hoặc affected range được cập nhật.
-- Component chuyển EOL hoặc vendor thay support policy.
-- Thay SCA/SBOM/scanner hoặc patch SLA.
+- Package managers, lockfiles, or registries.
+- Base images, OS distributions, or runtimes.
+- Dependency versions or overrides.
+- CI runners, build tools, or signing processes.
+- Deployment strategies or rollback artifacts.
+- New advisories or updated affected ranges.
+- Component EOL transitions or vendor support policies.
+- SCA/SBOM/scanners or patch SLAs.
 
-Mỗi finding cần gắn component, version, advisory, dependency path, artifact digest, service owner, test evidence và runtime verification.
+Every finding must bind to component, version, advisory, dependency path, artifact digest, service owner, test evidence, and runtime verification.
 
-## 22. Ví dụ: patch thư viện xử lý HTTP trong nhiều service
+## 22. Example: Patching an HTTP Client Library Across Multiple Services
 
-Một tổ chức dùng cùng HTTP client library trong API gateway, background worker và reporting service. Vendor công bố vulnerability ảnh hưởng một số version khi xử lý response header.
+An organization uses the same HTTP client library across its API gateway, background workers, and reporting service. The vendor discloses a vulnerability affecting certain versions when parsing response headers.
 
-### 22.1. Phân tích ảnh hưởng
+### 22.1. Impact analysis
 
-- Xác định affected version và fixed release từ vendor advisory.
-- Dùng lockfile/SBOM tìm service trực tiếp và gián tiếp sử dụng library.
-- Kiểm tra image digest và runtime deployment.
-- Xác định service nào xử lý response từ endpoint không tin cậy.
-- Đánh giá exposure, reachability và privilege.
-- Kiểm tra dependency constraint và compatibility.
+- Identify affected versions and fixed releases from the vendor advisory.
+- Use lockfiles/SBOMs to locate services directly and transitively using the library.
+- Inspect image digests and runtime deployments.
+- Determine which services parse responses from untrusted endpoints.
+- Evaluate exposure, reachability, and privileges.
+- Check dependency constraints and compatibility.
 
-### 22.2. Kế hoạch patch
+### 22.2. Patch plan
 
-1. Tạo inventory tất cả repository/image bị ảnh hưởng.
-2. Ưu tiên gateway và service public-facing.
-3. Update dependency và lockfile tới fixed release.
-4. Chạy unit, integration, contract và security regression test.
-5. Build image mới, tạo SBOM và scan.
-6. Ký artifact và promote qua staging.
-7. Canary gateway/worker theo wave.
-8. Theo dõi error rate, latency và request failure.
-9. Deploy toàn bộ workload và restart process cần thiết.
-10. Xác minh runtime digest/version đã cập nhật.
-11. Re-scan artifact và đóng finding theo evidence.
-12. Xử lý exception cho service chưa thể patch.
+1. Inventory all affected repositories/images.
+2. Prioritize the gateway and public-facing services.
+3. Update dependency and lockfile to the fixed release.
+4. Run unit, integration, contract, and security regression tests.
+5. Build new images, generate SBOMs, and scan.
+6. Sign artifacts and promote through staging.
+7. Canary gateway/workers in waves.
+8. Monitor error rates, latency, and request failures.
+9. Deploy remaining workloads and restart required processes.
+10. Verify updated runtime digests/versions.
+11. Rescan artifacts and close findings with evidence.
+12. Manage exceptions for services unable to patch immediately.
 
-### 22.3. Luồng tham khảo
+### 22.3. Reference flow
 
 ~~~text
 Vendor advisory
@@ -651,55 +651,54 @@ Runtime verification + rescan
 Finding closure / exception review
 ~~~
 
-### 22.4. Xác minh
+### 22.4. Verification
 
-Kiểm tra mọi service và replica sử dụng fixed version, không còn image cũ trong rollout/rollback slot, request hợp lệ vẫn hoạt động và vulnerability scanner không còn finding cho artifact digest mới.
+Verify all services and replicas run the fixed version, no old images remain in rollout/rollback slots, legitimate requests succeed, and vulnerability scanners report zero findings for the new artifact digests.
 
-## 23. Sai lầm thường gặp
+## 23. Common Mistakes
 
-- **Chỉ patch dependency trực tiếp:** bỏ sót dependency gián tiếp hoặc native package.
-- **Chỉ sửa manifest:** production vẫn chạy artifact cũ.
-- **Dùng latest không kiểm soát:** làm build khó tái lập và khó điều tra.
-- **Pin version nhưng không update:** giữ vulnerability lâu.
-- **Bỏ qua vendor backport:** tạo false positive hoặc chọn patch sai.
-- **Tin scanner pass duy nhất:** scanner có thể thiếu coverage hoặc database stale.
-- **Không test compatibility:** patch có thể gây outage hoặc data corruption.
-- **Chỉ patch staging:** production replica vẫn dễ tổn thương.
-- **Không rebuild container:** base image cũ còn trong final image.
-- **Không restart runtime:** process vẫn nạp library cũ.
-- **Không theo dõi exception:** vulnerability tồn tại vô thời hạn.
-- **Cộng CVSS để ưu tiên:** bỏ qua exposure và exploit evidence.
-- **Rollback không có kế hoạch:** khôi phục lại vulnerable version mà không có mitigation.
-- **Đóng finding khi PR merge:** chưa xác minh deployment và runtime.
-- **Không inventory firmware/vendor:** bỏ sót dependency ngoài package manager.
+- **Patching only direct dependencies:** misses transitive or native packages.
+- **Updating only manifests:** production still runs old artifacts.
+- **Using `latest` uncontrollably:** harms reproducibility and complicates investigations.
+- **Pinning versions without updating:** retains vulnerabilities indefinitely.
+- **Ignoring vendor backports:** generates false positives or wrong patches.
+- **Trusting a single scanner pass:** scanners may lack coverage or have stale databases.
+- **Skipping compatibility tests:** patches can cause outages or data corruption.
+- **Patching only staging:** production replicas remain vulnerable.
+- **Not rebuilding containers:** old base images remain inside final images.
+- **Not restarting runtimes:** running processes keep old libraries loaded.
+- **Not tracking exceptions:** vulnerabilities persist indefinitely.
+- **Summing CVSS scores to prioritize:** ignores exposure and exploit evidence.
+- **Unplanned rollbacks:** restores vulnerable versions without mitigations.
+- **Closing findings at PR merge:** skips deployment and runtime verification.
+- **Skipping firmware/vendor inventories:** misses dependencies outside package managers.
 
-## 24. Checklist rà soát Dependency patching
+## 24. Dependency Patching Review Checklist
 
-- [ ] Inventory bao gồm direct/transitive, vendored, native, OS, runtime, plugin, image và firmware.
-- [ ] Component có version, source, owner, consumer và artifact reference.
-- [ ] SBOM/lockfile phản ánh build thực tế.
-- [ ] Advisory được xác minh từ vendor/maintainer/distribution.
-- [ ] CVE, CVSS, EPSS, KEV, exposure và reachability được xem xét.
-- [ ] Affected/fixed version và backport được xác minh.
-- [ ] Patch source, signature/checksum và provenance được tin cậy.
-- [ ] Patch/upgrade/backport/replace được chọn theo compatibility.
-- [ ] Dependency graph và multiple version được kiểm tra.
-- [ ] Lockfile và override được review.
-- [ ] OS/base image/runtime/native library được patch và rebuild.
-- [ ] Firmware/appliance/vendor lifecycle có owner và plan.
-- [ ] CI/CD automation có permission separation và policy gate.
-- [ ] Test bao gồm compatibility, security regression và performance.
-- [ ] Emergency patch process có trigger và owner.
-- [ ] Rollout có canary, health metric, stop condition và rollback.
-- [ ] Runtime digest/version được xác minh sau deployment.
-- [ ] Old replica/image/cache/rollback slot được xử lý.
-- [ ] Exception có approver, compensating control và expiry.
-- [ ] Patch SLA, time-to-patch và overdue finding được theo dõi.
-- [ ] Advisory mới được đối chiếu với artifact đã phát hành.
-- [ ] Finding chỉ đóng khi artifact/runtime có evidence fixed.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Inventory covers direct/transitive, vendored, native, OS, runtime, plugin, image, and firmware components.
+- [ ] Components record version, source, owner, consumers, and artifact references.
+- [ ] SBOMs/lockfiles reflect actual builds.
+- [ ] Advisories are verified from vendors/maintainers/distributions.
+- [ ] CVE, CVSS, EPSS, KEV, exposure, and reachability are evaluated.
+- [ ] Affected/fixed versions and backports are verified.
+- [ ] Patch sources, signatures/checksums, and provenance are trusted.
+- [ ] Patch/upgrade/backport/replacement choices respect compatibility.
+- [ ] Dependency graphs and multiple versions are inspected.
+- [ ] Lockfiles and overrides are reviewed.
+- [ ] OS/base images/runtimes/native libraries are patched and rebuilt.
+- [ ] Firmware/appliance/vendor lifecycles have owners and plans.
+- [ ] CI/CD automation enforces permission separation and policy gates.
+- [ ] Tests cover compatibility, security regressions, and performance.
+- [ ] Emergency patch processes have triggers and owners.
+- [ ] Rollouts include canaries, health metrics, stop conditions, and rollbacks.
+- [ ] Runtime digests/versions are verified post-deployment.
+- [ ] Old replicas/images/caches/rollback slots are addressed.
+- [ ] Exceptions have an approver, compensating controls, and expiry.
+- [ ] Patch SLAs, time-to-patch, and overdue findings are tracked.
+- [ ] New advisories are reconciled against released artifacts.
+- [ ] Findings close only with artifact/runtime fixed evidence.
+- [ ] Testing runs within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Dependency patching là vòng đời liên tục từ inventory, advisory triage, chọn bản vá, kiểm thử, build, rollout tới runtime verification. Phạm vi phải bao gồm dependency gián tiếp, OS package, runtime, native library, container image, firmware và vendor component. Ưu tiên dựa trên exploit evidence, exposure, reachability, privilege và business impact; không chỉ dựa vào version hoặc CVSS. Patch cần có nguồn đáng tin, lockfile/provenance, test tương thích, canary, rollback và xác minh artifact thực tế đang chạy. Exception phải có owner, mitigation và expiry. Khi inventory, automation, monitoring và evidence được duy trì, tổ chức giảm thời gian phơi nhiễm và tránh đóng finding trước khi hệ thống thật sự được cập nhật.
-
+Dependency patching is a continuous lifecycle spanning inventory, advisory triage, patch selection, testing, building, rollout, and runtime verification. Scope must encompass transitive dependencies, OS packages, runtimes, native libraries, container images, firmware, and vendor components. Prioritization should rely on exploit evidence, exposure, reachability, privilege, and business impact—not version numbers or CVSS alone. Patching demands trusted sources, lockfiles/provenance, compatibility testing, canaries, rollbacks, and verification of actual running artifacts. Exceptions require owners, mitigations, and expirations. When inventories, automation, monitoring, and evidence are maintained, organizations shorten exposure windows and avoid closing findings before systems are genuinely updated.

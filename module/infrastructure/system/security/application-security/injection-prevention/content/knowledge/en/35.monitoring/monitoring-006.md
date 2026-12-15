@@ -1,103 +1,103 @@
-# XSS payload detection: Giám sát và phát hiện dấu hiệu Cross-Site Scripting theo ngữ cảnh
+# XSS payload detection: context-aware monitoring and detection of Cross-Site Scripting indicators
 
-## 1. XSS payload detection là gì?
+## 1. What is XSS payload detection?
 
-**XSS payload detection** là việc thu thập và phân tích tín hiệu để phát hiện **đầu vào, đầu ra hoặc hành vi trình duyệt có khả năng liên quan đến Cross-Site Scripting (XSS)**. Mục tiêu không chỉ là tìm một chuỗi trông giống thẻ HTML, mà là hỗ trợ trả lời những câu hỏi an ninh có thể kiểm chứng:
+**XSS payload detection** is the collection and analysis of signals to spot **inputs, outputs, or browser behaviors potentially tied to Cross-Site Scripting (XSS)**. The goal is not merely spotting strings that resemble HTML tags, but helping answer verifiable security questions:
 
-- Có dữ liệu ít tin cậy nào đang đi tới **HTML, JavaScript, URL, CSS hoặc DOM sink** có khả năng diễn giải như cú pháp không?
-- Một cơ chế như **WAF, application validation, CSP, Trusted Types hoặc sanitizer** đã từ chối thao tác nào?
-- Có dấu hiệu request đang thăm dò nhiều ngữ cảnh, hoặc một bản ghi stored content được phát tán tới nhiều người xem?
-- Tín hiệu đó là **attempt, policy violation, vulnerable code path hay XSS thành công**?
-- Có thể khoanh vùng route, component, template, tenant và phiên bản phần mềm liên quan **mà không lưu raw payload/PII** không?
+- Is low-trust data reaching an **HTML, JavaScript, URL, CSS, or DOM sink** capable of interpreting it as syntax?
+- Did a control such as a **WAF, application validation, CSP, Trusted Types, or sanitizer** reject an operation?
+- Are there signs a request is probing multiple contexts, or that stored content is spreading across many viewers?
+- Is the signal an **attempt, policy violation, vulnerable code path, or confirmed XSS execution**?
+- Can the affected route, component, template, tenant, and software version be isolated **without storing raw payloads/PII**?
 
-Trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, lỗ hổng injection xuất hiện khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi; phạm vi gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trong chương **Monitoring**, XSS payload detection là lớp **phát hiện/điều tra** bổ sung cho việc thiết kế **safe sinks, context-aware encoding, sanitization, CSP, Trusted Types và authorization**.
+Within the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, injection flaws occur when untrusted data is interpreted as commands, queries, or executable syntax; scope spans SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defense. In the **Monitoring** chapter, XSS payload detection acts as a **detective/investigative** layer complementing **safe sinks, context-aware encoding, sanitization, CSP, Trusted Types, and authorization**.
 
-> **Bất biến:** Không được coi “không thấy payload” là bằng chứng không có XSS, và cũng không được coi “thấy payload” là bằng chứng mã đã chạy. Detection phải mô tả **đã quan sát điều gì, ở đâu, với độ tin cậy nào**.
+> **Invariant:** Never treat “no payload observed” as proof of zero XSS, and never treat “payload observed” as proof code executed. Detection must report **what was observed, where, and at what confidence level**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **reflected, stored và DOM-based XSS**, cùng các tín hiệu đặc thù.
-2. Thiết kế pipeline phát hiện ở **edge, API, renderer, browser, CSP reporting và logging**.
-3. Nhận diện vì sao **regex trên raw strings** có nhiều false positives và false negatives.
-4. Giải thích **HTML/URL/Unicode parsing, decoding order, canonicalization và nested contexts**.
-5. Xây dựng **structured event schema** với request ID, route, field, sink, reason code và hạn chế dữ liệu nhạy cảm.
-6. Dùng **CSP violation reports** và **Trusted Types enforcement** đúng mức, không suy diễn quá khả năng.
-7. Viết detection rule an toàn, có kiểm thử, bounded, không phát tán executable payloads.
-8. Triage alert bằng bằng chứng dữ liệu thật đi vào sink, browser behavior và tác động theo user/tenant.
-9. Thiết kế response playbook, regression tests, metrics và cách xử lý tín hiệu khi scanner hoặc thư viện bị nâng cấp.
+1. Distinguish **reflected, stored, and DOM-based XSS**, along with their specific telemetry signals.
+2. Design a detection pipeline across **edge, API, renderer, browser, CSP reporting, and logging**.
+3. Explain why **regexes on raw strings** suffer high false positives and false negatives.
+4. Explain **HTML/URL/Unicode parsing, decoding order, canonicalization, and nested contexts**.
+5. Build a **structured event schema** carrying request ID, route, field, sink, and reason code while limiting sensitive data.
+6. Apply **CSP violation reports** and **Trusted Types enforcement** appropriately without overestimating their guarantees.
+7. Write safe, tested, bounded detection rules that never propagate executable payloads.
+8. Triage alerts using concrete evidence of data reaching sinks, browser behavior, and user/tenant impact.
+9. Design response playbooks, regression tests, metrics, and signal handling when scanners or libraries upgrade.
 
-## 2. Detection khác prevention và verification như thế nào?
+## 2. How detection differs from prevention and verification
 
-| Hoạt động | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Prevention** | Làm sao không cho text trở thành code/HTML? | Dùng `textContent` thay `innerHTML`, autoescape, URL allowlist. |
-| **Detection** | Có tín hiệu nào gợi ý đang bị thử hoặc có đường truyền dữ liệu nguy hiểm? | WAF rule match, CSP violation, unsafe-sink telemetry. |
-| **Verification** | Có chứng cứ dữ liệu chưa tin cậy thật sự tạo DOM/cú pháp/hành vi ngoài ý định? | Test trình duyệt xác nhận element bất ngờ hoặc policy violation ở sink. |
-| **Investigation** | Đầu vào từ đâu, đi qua code nào, ảnh hưởng ai? | Liên kết request ID, object ID, component, deployment. |
-| **Response** | Cô lập, sửa nguyên nhân và kiểm tác động ra sao? | Disable unsafe HTML path, sanitize/quarantine stored content. |
+| Activity | Question | Example |
+|---|---|---|
+| **Prevention** | How do we prevent text from becoming code/HTML? | Use `textContent` instead of `innerHTML`, autoescaping, URL allowlists. |
+| **Detection** | Are signals suggesting probing or risky data paths? | WAF rule match, CSP violation, unsafe-sink telemetry. |
+| **Verification** | Is there evidence untrusted data creates unintended DOM/syntax/behavior? | Browser test confirming unexpected elements or sink policy violations. |
+| **Investigation** | Where did input originate, what code processed it, and who is impacted? | Link request ID, object ID, component, and deployment. |
+| **Response** | How do we isolate, fix root cause, and check impact? | Disable unsafe HTML path, sanitize/quarantine stored content. |
 
-### 2.1. Một request đáng ngờ không đồng nghĩa XSS thành công
+### 2.1. A suspicious request does not equal successful XSS
 
 ~~~text
 POST /comments
 body.text = "<b>example</b>"
 ~~~
 
-Nội dung trên có thể là ví dụ kỹ thuật trong một bài viết hợp lệ. Nếu server lưu như text và browser hiển thị bằng `textContent`, nó **không phải XSS chỉ vì có ký tự `<` và `>`**.
+That string could be a technical example in a legitimate post. If the server stores it as text and the browser displays it via `textContent`, it is **not XSS just because it contains `<` and `>`**.
 
-Ngược lại, một XSS đã được tạo bởi **lỗi DOM logic hoặc template/helper** có thể không để lại một dấu hiệu raw request tương ứng trong WAF log.
+Conversely, XSS introduced by a **DOM logic or template/helper bug** might leave no corresponding raw request trace in WAF logs.
 
-### 2.2. CSP report không nhất thiết chứng minh khai thác
+### 2.2. CSP reports do not necessarily prove exploitation
 
-CSP violation có thể được tạo bởi browser extension, script của bên thứ ba, cấu hình deployment lỗi hoặc input ác ý. Nó là **tín hiệu về chính sách trình duyệt**, không phải bằng chứng tự động về malicious actor hay data exfiltration.
+CSP violations can be triggered by browser extensions, third-party scripts, misconfigured deployments, or malicious input. They are **browser policy signals**, not automatic proof of malicious actors or data exfiltration.
 
-### 2.3. Không lấy detection thay việc sửa sink
+### 2.3. Never substitute detection for fixing the sink
 
-Nếu code đang thực thi:
+If code runs:
 
 ~~~javascript
-// KHÔNG NÊN nếu value đến từ user.
+// DO NOT DO THIS if value comes from a user.
 panel.innerHTML = value;
 ~~~
 
-thì thêm WAF rule không chứng minh mọi biến thể XSS bị chặn. Sửa đúng là **dùng text sink hoặc HTML sanitizer theo chính sách**; detection giúp tìm đường bị ảnh hưởng và kiểm hồi quy.
+adding a WAF rule does not prove every XSS variant is blocked. The right fix is **using a text sink or policy-compliant HTML sanitizer**; detection helps locate affected paths and catch regressions.
 
-## 3. Threat model của monitoring XSS
+## 3. Threat model for XSS monitoring
 
-### 3.1. Nguồn dữ liệu ít tin cậy
+### 3.1. Low-trust data sources
 
-- URL query/hash, request form/JSON, HTTP headers được hiển thị về sau.
-- Comment, review, profile, chat message, CMS rich text và file metadata.
-- Partner APIs, imported CSV/JSON, webhook body và sự kiện trong queue.
-- Client storage, `postMessage`, browser referrer và dữ liệu từ extension.
-- Log/search events, error messages hoặc stack traces được đưa lên dashboard.
-- Template snippets, HTML-to-PDF input, Markdown và nội dung do AI sinh.
+- URL queries/hashes, request forms/JSON, HTTP headers rendered later.
+- Comments, reviews, profiles, chat messages, CMS rich text, and file metadata.
+- Partner APIs, imported CSV/JSON, webhook bodies, and queue events.
+- Client storage, `postMessage`, browser referrers, and extension data.
+- Log/search events, error messages, or stack traces displayed on dashboards.
+- Template snippets, HTML-to-PDF inputs, Markdown, and AI-generated content.
 
-**Stored data không tự là trusted.** Một string từ DB có thể ban đầu do user nhập; khi được đưa vào dashboard quản trị, phạm vi người bị ảnh hưởng có thể khác người gửi ban đầu.
+**Stored data is not automatically trusted.** A DB string may have originated from a user; when rendered inside an admin dashboard, the impacted audience shifts beyond the original author.
 
-### 3.2. Các sinks cần quan sát
+### 3.2. Sinks to observe
 
-| Sink | Vì sao quan trọng? | Cách phòng vệ ưu tiên |
-| --- | --- | --- |
-| `textContent`, text node | Hiển thị text, thường không parse HTML. | Giữ data-only; kiểm những consumer tiếp theo. |
-| `innerHTML`/`outerHTML` | HTML fragment parser có thể tạo markup mới. | Tránh hoặc dùng sanitizer/TrustedHTML được duyệt. |
-| `insertAdjacentHTML` | Chèn HTML source vào DOM. | Tránh raw user HTML. |
-| `document.write` | Đưa string vào HTML document parser. | Không dùng với input chưa tin cậy. |
-| JSX/raw template, `v-html` | Escape hatch của UI frameworks. | Render text hoặc sanitized rich HTML. |
-| `href`, `src`, `srcdoc` | URL navigation, tải resource, embedded document. | Scheme/origin/resource policy và sandbox. |
-| Inline handler/`eval` | Chuỗi được hiểu như JS source. | Handler/function cố định, không eval. |
-| `style.cssText`/CSS sources | Cho data đi vào CSS grammar. | Property/value allowlist. |
-| SSR/html email/PDF | Server render hoặc browser khác tiếp nhận HTML. | Autoescape/sanitize + renderer isolation. |
+| Sink | Why it matters | Preferred defense |
+|---|---|---|
+| `textContent`, text nodes | Renders text, typically without HTML parsing. | Keep data-only; inspect downstream consumers. |
+| `innerHTML`/`outerHTML` | HTML fragment parser can create new markup. | Avoid or use approved sanitizer/TrustedHTML. |
+| `insertAdjacentHTML` | Inserts HTML source into the DOM. | Avoid raw user HTML. |
+| `document.write` | Feeds strings to the HTML document parser. | Never use with untrusted input. |
+| JSX/raw templates, `v-html` | UI framework escape hatches. | Render text or sanitized rich HTML. |
+| `href`, `src`, `srcdoc` | URL navigation, resource loads, embedded documents. | Scheme/origin/resource policies and sandboxes. |
+| Inline handlers/`eval` | Strings interpreted as JS source. | Fixed handlers/functions; never `eval`. |
+| `style.cssText`/CSS sources | Lets data enter CSS grammar. | Property/value allowlists. |
+| SSR/HTML email/PDF | Server rendering or non-browser HTML consumers. | Autoescape/sanitize + renderer isolation. |
 
-Một detector thấy chuỗi `<svg` trong request **không biết** dữ liệu đó có được đưa tới bất kỳ sink nào trong bảng. Vì vậy cần correlation giữa nguồn, object và **đường render thực tế**.
+A detector spotting `<svg` in a request **does not know** whether that data ever reaches any sink in this table. Therefore, correlate source, object, and **actual rendering path**.
 
-### 3.3. Mục tiêu tấn công và tác động
+### 3.3. Attack goals and impact
 
-XSS có thể dẫn tới hành động dưới session của người xem, đọc hoặc sửa DOM, giả giao diện, điều khiển request đến những API mà page được phép gọi, hoặc tiếp cận dữ liệu hiển thị trên trang. Không phải XSS nào cũng có khả năng lấy cookie: `HttpOnly`, origin policy và CSP ảnh hưởng capabilities. Cần đánh giá **quyền của người xem, origin, dữ liệu trên trang và các browser controls** thay vì suy luận tác động chỉ từ một payload string.
+XSS can trigger actions under the viewer's session, read or alter the DOM, spoof UI, issue requests to APIs accessible to the page, or read on-screen data. Not every XSS can steal cookies: `HttpOnly`, origin policies, and CSP constrain capabilities. Assess **viewer privileges, origin, on-page data, and browser controls** rather than guessing impact solely from a payload string.
 
-## 4. Phân biệt reflected, stored và DOM-based XSS khi phát hiện
+## 4. Distinguishing reflected, stored, and DOM-based XSS in detection
 
 ### 4.1. Reflected XSS
 
@@ -107,7 +107,7 @@ User-supplied query parameter
   -> browser parses response
 ~~~
 
-Tín hiệu có thể là request parameters đáng ngờ, một route tạo `text/html` và output encoding sai. Nhưng **chỉ nhìn raw request không đủ**: cần kiểm kết quả server render và HTML context.
+Signals can include suspicious request parameters, a route returning `text/html`, and flawed output encoding. Still, **raw requests alone are insufficient**: verify server rendering and HTML context.
 
 ### 4.2. Stored XSS
 
@@ -116,7 +116,7 @@ Write request -> database/CMS/queue -> later read
   -> admin/customer page -> DOM/HTML sink
 ~~~
 
-Tín hiệu input có thể xuất hiện **nhiều giờ hoặc nhiều tháng trước** một browser violation. Cần kết nối **stored object ID/version, original write event, readership và consumer component** để tìm nguồn thật. Đừng tự suy rằng browser của người báo cáo là nguồn phát tán.
+Input signals may occur **hours or months before** a browser violation. Link **stored object ID/version, original write event, readership, and consumer component** to trace the true source. Never assume the reporting viewer's browser originated the payload.
 
 ### 4.3. DOM-based XSS
 
@@ -126,13 +126,13 @@ location.hash / postMessage / storage / API response
   -> unsafe DOM sink
 ~~~
 
-Server có thể trả HTML shell hoàn toàn bình thường; request body WAF không chứa chuỗi tấn công trong dạng mong đợi. DOM sink instrumentation, browser tests, Trusted Types violations và source-to-sink analysis thường có giá trị cao hơn regex gateway.
+The server may serve a completely normal HTML shell; WAF request logs may lack any attack string in expected positions. DOM sink instrumentation, browser tests, Trusted Types violations, and source-to-sink analysis carry higher value than gateway regexes.
 
-### 4.4. Cùng một source có thể ảnh hưởng nhiều consumer
+### 4.4. One source can reach multiple consumers
 
-Một tên sản phẩm có thể đi tới web SPA, SSR, email HTML, admin dashboard, mobile WebView và PDF renderer. Cần phát hiện theo **consumer context và phiên bản**: việc web SPA dùng `textContent` an toàn không chứng minh admin dashboard không dùng raw HTML.
+A product name may flow to a web SPA, SSR, HTML emails, admin dashboards, mobile WebViews, and PDF renderers. Detect per **consumer context and version**: the web SPA safely using `textContent` does not prove the admin dashboard avoids raw HTML.
 
-## 5. Pipeline tín hiệu: từ edge đến browser
+## 5. Signal pipeline: from edge to browser
 
 ~~~mermaid
 flowchart LR
@@ -151,124 +151,124 @@ flowchart LR
   T --> F["Fix source-to-sink boundary"]
 ~~~
 
-### 5.1. Tín hiệu từ edge/WAF
+### 5.1. Edge/WAF signals
 
-- Rule category hoặc rule ID liên quan XSS.
-- Request route/method và nguồn đã được bảo vệ quyền riêng tư.
-- Action `log`, `challenge`, `block` hoặc `allow`.
-- Count/tần suất, nhóm request IDs, bot-like repetition.
-- Không mặc định ghi full raw body vào centralized logs.
+- XSS-related rule category or rule ID.
+- Request route/method and privacy-protected source metadata.
+- Action: `log`, `challenge`, `block`, or `allow`.
+- Counts/frequency, grouped request IDs, bot-like repetition.
+- Avoid logging full raw bodies to centralized logs by default.
 
-**WAF nhìn thấy request**, nhưng có thể không biết template/DOM sink hay quyết định authorization ở backend. WAF block có thể là false positive; WAF allow không chứng minh safe output.
+**WAFs see requests**, yet lack visibility into template/DOM sinks or backend authorization decisions. WAF blocks can be false positives; WAF allows do not prove safe output.
 
-### 5.2. Tín hiệu từ ứng dụng
+### 5.2. Application signals
 
-- Validation reject vì field không đúng data contract.
-- Sanitizer loại bỏ markup/attribute theo policy đã định.
-- Attempt gọi raw HTML helper với source chưa trusted.
-- Template render lỗi khi xử lý field/object cụ thể.
-- Mã path route/component/DTO-field được server định nghĩa.
-- Bounded detection rule match theo **field classification**, không lặp raw payload.
+- Validation rejects when fields breach data contracts.
+- Sanitizer stripping markup/attributes per defined policy.
+- Attempts calling raw HTML helpers with untrusted sources.
+- Template render errors on specific fields/objects.
+- Server-defined route/component/DTO-field identifiers.
+- Bounded detection rules matching by **field classification** without echoing raw payloads.
 
-### 5.3. Tín hiệu từ trình duyệt
+### 5.3. Browser signals
 
-- CSP violation reports từ policy report-only hoặc enforced.
-- Trusted Types violation khi gán plain string vào protected sinks.
-- Runtime/client error gần một renderer hoặc markup parser.
-- Component-level telemetry **được phép thu thập** về unsafe sink call.
-- Security regression tests có DOM structure assertions.
+- CSP violation reports from report-only or enforced policies.
+- Trusted Types violations when assigning plain strings to protected sinks.
+- Runtime/client errors near renderers or markup parsers.
+- **Authorized** component-level telemetry on unsafe sink invocations.
+- Security regression tests asserting DOM structure.
 
-### 5.4. Tín hiệu từ hệ thống lưu trữ/worker
+### 5.4. Storage/worker signals
 
-Một nội dung stored có thể được sửa bởi editor ít quyền rồi phát tán qua notifications. Với nguồn này, nên ghi **content ID/version/hash hoặc record revision**, tenant/workflow đã được xác thực, sanitizer policy version và danh sách consumer class, không dump toàn bộ body.
+Stored content may be edited by low-privilege editors and distributed via notifications. For these sources, log **content ID/version/hash or record revision**, verified tenant/workflow, sanitizer policy version, and consumer class—never dumping entire bodies.
 
-### 5.5. Mỗi tầng có điểm mù
+### 5.5. Every layer has blind spots
 
-Nếu edge nhìn thấy text `&lt;...&gt;`, browser có thể chỉ hiển thị text; ngược lại một đoạn JS tự gọi `innerHTML` với data từ localStorage có thể không có WAF XSS match nào. Một hệ detection tốt dùng **nhiều loại tín hiệu có bổ sung cho nhau**, không cộng hết chúng như bằng chứng độc lập tuyệt đối.
+If the edge observes `&lt;...&gt;`, the browser may just render text; conversely, client JS passing `localStorage` data to `innerHTML` generates zero WAF XSS matches. Sound detection blends **complementary signal types** rather than treating any single layer as absolute proof.
 
-## 6. Nhận biết dấu hiệu cú pháp mà không đồng nhất với exploit
+## 6. Recognizing syntax cues without equating them to exploits
 
-### 6.1. Dấu hiệu tham khảo
+### 6.1. Reference cues
 
-Một số nhóm token đáng chú ý **khi xuất hiện trong field vốn chỉ được chứa plain text/ID**:
+Notable token patterns **when appearing in fields meant strictly for plain text/IDs**:
 
-- Tag-like markup như `<tag>` hoặc closing tags.
-- Attribute names có ý nghĩa hành vi, ví dụ bắt đầu bằng `on` trong **HTML attribute grammar**.
-- URL schemes khác danh sách cho phép ở **URL-bearing sink**.
-- Strings có khả năng đóng HTML comment, quoted attribute hoặc script element **trong parser context tương ứng**.
-- HTML entity/percent encoding bất thường hoặc nested encodings tại input không chấp nhận.
-- Hành vi chuyển dữ liệu sang **raw HTML sink hoặc code evaluation**.
+- Tag-like markup such as `<tag>` or closing tags.
+- Behavioral attribute names, e.g., starting with `on` in **HTML attribute grammar**.
+- URL schemes outside allowlists at **URL-bearing sinks**.
+- Strings capable of closing HTML comments, quoted attributes, or script elements **in the relevant parser context**.
+- Unusual HTML entity/percent encodings or nested encodings on inputs that forbid them.
+- Flows pushing data into **raw HTML sinks or code evaluation**.
 
-**Đây chỉ là hints**, không phải một bộ payload đầy đủ hay danh sách ký tự cấm chung. Một blog dạy HTML có thể chứa tất cả dấu hiệu trên một cách hợp lệ.
+**These are only hints**, not an exhaustive payload list or universal character ban. An HTML tutorial blog can legitimately contain every cue above.
 
-### 6.2. Vì sao chỉ tìm `<script>` là không đủ?
+### 6.2. Why searching only for `<script>` fails
 
-XSS không đòi hỏi một thẻ `script` nguyên văn trong HTTP request: có nhiều browser contexts, event handler attributes, URL behavior, transformation, encoding và DOM APIs. Tuy nhiên **không cần liệt kê payload phức tạp** để triển khai monitoring đúng; hãy đo **data có chạm unsafe sink, policy có bị vi phạm, và parser có tạo cấu trúc ngoài contract**.
+XSS does not require a literal `script` tag in an HTTP request: numerous browser contexts, event handler attributes, URL behaviors, transformations, encodings, and DOM APIs exist. Still, **you do not need complex payload lists** for effective monitoring; measure **whether data hits unsafe sinks, violates policies, or causes parsers to build out-of-contract structures**.
 
-### 6.3. Không dùng blacklist thay output encoding
+### 6.3. Never replace output encoding with blacklists
 
 ~~~javascript
-// KHÔNG NÊN: chỉ xóa một chuỗi rồi dùng raw HTML sink.
+// DO NOT DO THIS: stripping one substring then using a raw HTML sink.
 const filtered = userText.replaceAll("<script>", "");
 node.innerHTML = filtered;
 ~~~
 
-Đây không phải sanitizer. Với plain text, dùng:
+This is not a sanitizer. For plain text, use:
 
 ~~~javascript
 node.textContent = userText;
 ~~~
 
-Với rich text hợp lệ, dùng HTML sanitizer chuyên dụng theo **allowlist tags/attributes/URL scheme**, kiểm thư viện và integration.
+For legitimate rich text, use a dedicated HTML sanitizer enforcing **tag/attribute/URL-scheme allowlists**, tested alongside integration paths.
 
-### 6.4. Không coi input có ký tự lạ là hành vi ác ý
+### 6.4. Never treat unusual characters as malicious intent
 
-Tên người dùng có dấu ngoặc kép, bài code chứa HTML, trang tài liệu có JavaScript snippets hoặc nội dung toán học chứa `<`/`>`. **Alert severity phải phụ thuộc field contract, sink, policy violation và dấu hiệu hành vi**, không chỉ một ký tự.
+Usernames with quotes, coding posts containing HTML, docs pages with JavaScript snippets, or math content using `<`/`>` are normal. **Alert severity must depend on field contract, sink, policy violation, and behavioral indicators**, not single characters.
 
-## 7. Canonicalization: phải biết dữ liệu đang ở representation nào
+## 7. Canonicalization: knowing which representation data is in
 
-Một request có thể được biểu diễn qua nhiều lớp:
+A request traverses multiple representations:
 
 ~~~text
 Raw HTTP bytes
   -> HTTP content decoding
   -> UTF-8 decoding
-  -> URL/form decoding (nếu là form/query)
-  -> JSON string parsing (nếu là JSON)
+  -> URL/form decoding (if form/query)
+  -> JSON string parsing (if JSON)
   -> HTML/template rendering
   -> browser HTML entity parsing
   -> DOM insertion
 ~~~
 
-Một detector **không được tự decode tất cả cho tới khi "hết encoding"**. Mỗi interpreter có grammar, encoding và số lần decode riêng; nếu detector tự tạo một representation khác application, nó có thể báo sai hoặc bỏ sót.
+Detectors **must not blindly decode until nothing changes**. Each interpreter has distinct grammar, encoding, and decode count; if a detector produces a different representation than the application, it generates false positives or misses flaws.
 
-### 7.1. Ví dụ HTML entities không cùng nghĩa ở mọi nơi
+### 7.1. HTML entities mean different things in different places
 
 ~~~text
 Text sent as: "&lt;b&gt;hello&lt;/b&gt;"
 ~~~
 
-Khi được đặt qua `textContent`, người xem có thể thấy đúng chuỗi entity; khi đặt vào HTML source, browser có thể giải mã entity thành text theo vị trí; khi code tự gọi HTML decode rồi chuyển qua raw HTML sink, ranh giới thay đổi.
+Assigned via `textContent`, viewers see the literal entity string; placed into HTML source, browsers decode entities as text at that position; if code explicitly HTML-decodes and passes to a raw HTML sink, the trust boundary shifts.
 
-### 7.2. Percent-encoding là quy tắc URL component
+### 7.2. Percent-encoding is a URL component rule
 
-Một chuỗi có `%3C` không tự đồng nghĩa với tag HTML ở mọi context. Nếu framework đã URL-decode `q` rồi application URL-decode thêm, đó là **một phép diễn giải mới** và cần được review. Detector nên giữ metadata `representation=decoded_query_value` thay vì đoán.
+`%3C` does not mean an HTML tag in every context. If the framework already URL-decoded `q` and the app URL-decodes it again, that introduces **another interpretation step** requiring review. Detectors should record `representation=decoded_query_value` rather than guessing.
 
 ### 7.3. Unicode normalization
 
-NFC/NFKC có thể thay đổi representation của một số strings; normalization phù hợp cho domain identifiers ở những trường hợp nhất định nhưng **không phải XSS sanitizer tổng quát**. Đừng áp normalization không nhất quán giữa WAF, validation, storage và render.
+NFC/NFKC alters certain string representations; normalization suits domain identifiers in specific scenarios but is **not a general XSS sanitizer**. Avoid inconsistent normalization across WAF, validation, storage, and rendering.
 
-### 7.4. Đầu vào JSON có escapes
+### 7.4. JSON inputs with escapes
 
-Trong JSON source, `\u003c` có thể trở thành ký tự `<` sau parse; nhưng việc JSON parser giải mã escapes không tự tạo XSS nếu value được render như text. Detector cần nhận ra **đây là JSON-decoded string ở một field nhất định**, không chỉ grep raw body.
+In JSON source, `\u003c` decodes to `<` upon parsing; JSON escape decoding does not create XSS if the value renders as text. Detectors must recognize **this is a JSON-decoded string in a known field**, not just grep the raw body.
 
-### 7.5. Dữ liệu thu thập cho điều tra
+### 7.5. Evidence collection for investigation
 
-Nếu phải so sánh representation giữa các tầng, dùng **approved test fixtures hoặc một restricted evidence path**. Không bật logging toàn raw body để “quan sát mọi encoding” trên production. Với raw snippets thực sự cần điều tra, giới hạn kích thước, loại bỏ dữ liệu nhạy cảm, RBAC và retention riêng.
+To compare representations across layers, use **approved test fixtures or a restricted evidence path**. Never enable full raw-body logging in production “to see every encoding”. Where raw snippets are genuinely needed for investigation, cap size, scrub sensitive data, and enforce RBAC and separate retention.
 
-## 8. Một detection rule tốt có những thành phần nào?
+## 8. Components of a sound detection rule
 
-Có thể mô hình hóa một rule:
+A rule can be modeled as:
 
 ~~~text
 DetectionRule:
@@ -284,28 +284,28 @@ DetectionRule:
   regression fixtures
 ~~~
 
-### 8.1. Áp rule theo field contract
+### 8.1. Apply rules per field contract
 
-Một field `username` chỉ cho ký tự từ tập xác định có thể reject dữ liệu khác ngay ở validation. Một field `articleBody` cho phép Markdown/HTML snippets có contract khác. **Không áp cùng độ nhạy** cho mọi field rồi yêu cầu người viết tài liệu bỏ ký tự kỹ thuật.
+A `username` field restricted to a narrow character set rejects other input at validation. An `articleBody` field permitting Markdown/HTML snippets has a distinct contract. **Never enforce uniform sensitivity** across all fields and force technical writers to strip syntax characters.
 
-### 8.2. Tách rule match và hành động
+### 8.2. Separate rule match from action
 
-Một `rule matched` không nhất thiết dẫn tới `block`. Trong giai đoạn tuning, có thể ở chế độ `observe` và đánh giá tỷ lệ false positives, privacy impact và severity. Những rủi ro rõ ràng như **untrusted string tới active HTML sink** nên được **sửa code**, không chỉ đánh dấu request.
+A `rule matched` does not require `block`. During tuning, rules can run in `observe` mode to gauge false-positive rates, privacy impact, and severity. Clear defects like **untrusted strings reaching active HTML sinks** must be **fixed in code**, not merely flagged on requests.
 
-### 8.3. Chỉ đánh giá confidence từ bằng chứng có thực
+### 8.3. Base confidence on real evidence
 
-Ví dụ:
+Example:
 
-- **Low confidence:** ký tự markup xuất hiện trong một text field.
-- **Medium confidence:** cùng actor gửi nhiều request có thay đổi input gần một endpoint render HTML và bị validator/WAF cảnh báo.
-- **High confidence for unsafe path:** telemetry xác nhận raw user value đã vào `innerHTML` không qua sanitizer policy; hoặc Trusted Types enforcement đã ngăn thao tác.
-- **Confirmed impact:** môi trường test/điều tra được phép chứng minh dữ liệu tạo markup/behavior ngoài ý định tại sink.
+- **Low confidence:** markup-like characters inside a text field.
+- **Medium confidence:** one actor sending repeated input variations toward an HTML-rendering endpoint and tripping validator/WAF rules.
+- **High confidence for unsafe path:** telemetry confirms raw user values entered `innerHTML` without a sanitizer policy, or Trusted Types enforcement blocked the write.
+- **Confirmed impact:** authorized test/investigation confirms data created unintended markup/behavior at the sink.
 
-Các mức trên **là taxonomy minh họa**, không phải score số học phổ quát. CSP violation đơn lẻ không đủ để tuyên bố “confirmed compromise”.
+These levels are an **illustrative taxonomy**, not a universal numerical score. A standalone CSP violation never warrants declaring “confirmed compromise”.
 
-## 9. Thiết kế event schema cho XSS detection
+## 9. Event schema design for XSS detection
 
-Một event nên giúp điều tra **nơi dữ liệu có thể đi vào cú pháp** mà không phải thu quá nhiều nội dung.
+Events should help pinpoint **where data could enter syntax** without capturing excessive content.
 
 ~~~json
 {
@@ -328,71 +328,71 @@ Một event nên giúp điều tra **nơi dữ liệu có thể đi vào cú ph�
 }
 ~~~
 
-**Tất cả dữ liệu trên là minh họa**, không phải event bắt buộc. Các nhãn `operation`, `field`, `sinkClass` và `signal` nên là **allowlisted constants**, không lấy từ raw request body. Timestamp/sample IDs không đại diện một sự cố có thật.
+**All sample data above is illustrative**, not a mandatory schema. `operation`, `field`, `sinkClass`, and `signal` should be **allowlisted constants**, never copied from raw request bodies. Timestamps and sample IDs do not represent real incidents.
 
-### 9.1. Fields cốt lõi
+### 9.1. Core fields
 
-| Field | Mục đích | Privacy rule |
-| --- | --- | --- |
-| `eventId`, `requestId` | Liên kết log/trace có quyền. | Sinh từ trusted runtime, không mang PII. |
-| `operation` | Route/action ổn định. | Không dùng URL path với user IDs thô làm label. |
-| `sourceClass` | HTTP JSON, DB, queue, postMessage... | Enum; không ghi raw source text. |
-| `sinkClass` | HTML fragment, URL, JS source, CSS... | Enum; tránh raw code hoặc selector chứa PII. |
+| Field | Purpose | Privacy rule |
+|---|---|---|
+| `eventId`, `requestId` | Link access-controlled logs/traces. | Generated by trusted runtime, free of PII. |
+| `operation` | Stable route/action. | Never use raw URL paths with user IDs as labels. |
+| `sourceClass` | HTTP JSON, DB, queue, postMessage... | Enum; never record raw source text. |
+| `sinkClass` | HTML fragment, URL, JS source, CSS... | Enum; avoid raw code or PII-containing selectors. |
 | `signal` | Rule/violation/reason code. | Approved taxonomy. |
-| `decision` | Observe, sanitize, reject, block. | Không suy “block = exploit”. |
-| `policyVersion` | Gắn với sanitizer/CSP/feature version. | Metadata từ deployment. |
-| `actorScope`/`tenantScope` | Correlation và quota. | Hash/pseudonymize phù hợp, access-controlled. |
-| `contentLength` | Giới hạn công việc/risk score. | Quantity; không log body. |
-| `contentHash` | Nhóm repetition khi cần. | Hash có key/rotation để giảm guessing/linkability. |
+| `decision` | Observe, sanitize, reject, block. | Never equate “block = exploit”. |
+| `policyVersion` | Ties to sanitizer/CSP/feature version. | Deployment metadata. |
+| `actorScope`/`tenantScope` | Correlation and quotas. | Properly hashed/pseudonymized, access-controlled. |
+| `contentLength` | Work bounds/risk scoring. | Numeric quantity; never log body. |
+| `contentHash` | Group repetitions when needed. | Keyed hash with rotation to deter guessing/linkability. |
 
-### 9.2. Không log raw payload làm mặc định
+### 9.2. Do not log raw payloads by default
 
-Payload có thể chứa **PII, authorization tokens hoặc những đoạn HTML chứa thông tin cá nhân**. Central logs có nhiều người dùng và retention lâu; raw payload còn có thể gây **stored XSS trong log viewer** nếu UI hiển thị không escape.
+Payloads can hold **PII, authorization tokens, or HTML fragments with personal info**. Central logs have broad readership and long retention; raw payloads can also trigger **stored XSS inside log viewers** if UIs fail to escape them.
 
-### 9.3. Hash cũng có giới hạn quyền riêng tư
+### 9.3. Hashes have privacy limits too
 
-Một hash không key của chuỗi ngắn hoặc phổ biến có thể bị đoán bằng dictionary. Nếu cần liên kết repeated contents, cân nhắc **HMAC với key được bảo vệ**, rotation và scope/time window rõ; **không coi hash là dữ liệu đã hoàn toàn ẩn danh**.
+Unkeyed hashes of short or common strings fall to dictionary guessing. If linking repeated contents, consider **HMAC with a protected key**, rotation, and explicit scope/time windows; **never treat hashes as fully anonymized data**.
 
-### 9.4. Field names và route labels có thể nhạy cảm
+### 9.4. Field names and route labels can be sensitive
 
-Một event với `route=/admin/customer/12345` có thể lộ customer ID dù không có payload. Dùng route template `/admin/customer/:id` và một reference ID được quản lý riêng, không gắn raw identifier làm high-cardinality metric label.
+An event with `route=/admin/customer/12345` leaks a customer ID even without a payload. Use route template `/admin/customer/:id` and a separately governed reference ID, avoiding raw identifiers as high-cardinality metric labels.
 
-## 10. Privacy-by-design trong monitoring XSS
+## 10. Privacy-by-design in XSS monitoring
 
-### 10.1. Thu đúng mức cần thiết
+### 10.1. Collect only what is necessary
 
-Nếu mục tiêu là phát hiện việc một component dùng `innerHTML` sai chỗ, event có thể chỉ cần `componentCode`, `sinkClass`, `policyVersion` và `requestId`. **Không cần lưu text người dùng** để chứng minh phương thức DOM nào đã được gọi.
+If the goal is catching a component misusing `innerHTML`, the event needs only `componentCode`, `sinkClass`, `policyVersion`, and `requestId`. **You do not need user text** to prove which DOM method was invoked.
 
-### 10.2. Phân quyền kênh chẩn đoán
+### 10.2. Access control on diagnostic channels
 
-- Dashboard tổng hợp có thể hiển thị counts/ratios.
-- Security investigators xem event metadata với RBAC và audit.
-- Access đến original content phải qua application data authorization, không qua link từ log public.
-- Evidence tạm thời có **retention ngắn, mã hóa và quyền giới hạn**.
-- Không chuyển raw captured content tới bên thứ ba mà chưa có data-transfer policy.
+- Aggregate dashboards display counts/ratios.
+- Security investigators inspect event metadata under RBAC and auditing.
+- Original content access goes through application data authorization, never public log links.
+- Temporary evidence enforces **short retention, encryption, and restricted access**.
+- Never forward raw captured content to third parties without a data-transfer policy.
 
-### 10.3. Đừng biến error logger thành sink mới
+### 10.3. Do not turn error loggers into new sinks
 
 ~~~javascript
-// KHÔNG NÊN: raw user content được dựng thành HTML ở dashboard log.
+// DO NOT DO THIS: raw user content built into HTML on log dashboard.
 logDashboard.innerHTML = event.payload;
 ~~~
 
-Dùng `textContent` hoặc template escaped interpolation; đặc biệt không dùng “safe HTML” marker cho event message.
+Use `textContent` or escaped template interpolation; especially avoid “safe HTML” markers on event messages.
 
-### 10.4. Log forging và metric cardinality
+### 10.4. Log forging and metric cardinality
 
-Newlines/control chars trong input có thể gây giả log line nếu logger nối chuỗi. User-provided field names, URLs hoặc tags dùng làm metric labels có thể tạo **cardinality explosion**. Log structured **fixed labels** và giới hạn kích thước values nếu bắt buộc.
+Newlines/control chars in input forge log entries when loggers concatenate strings. User-supplied field names, URLs, or tags used as metric labels cause **cardinality explosions**. Emit structured **fixed labels** and cap value lengths where required.
 
-### 10.5. Giám sát cũng cần resource budgets
+### 10.5. Monitoring also needs resource budgets
 
-Detector hoặc WAF regex phức tạp có thể bị lạm dụng để gây CPU exhaustion (ReDoS); queue telemetry có thể đầy; CSP report endpoints có thể bị spam. Áp **byte caps, parser limits, rate limits, bounded queues và backpressure** cho chính pipeline phát hiện.
+Complex detector or WAF regexes can be abused for CPU exhaustion (ReDoS); telemetry queues can fill up; CSP report endpoints can be spammed. Enforce **byte caps, parser limits, rate limits, bounded queues, and backpressure** on the detection pipeline itself.
 
-## 11. Phát hiện ở HTTP/API boundary: biết field và contract
+## 11. Detecting at the HTTP/API boundary: know fields and contracts
 
-### 11.1. Quan sát sau khi framework đã parse đúng format
+### 11.1. Observe after the framework parses the exact format
 
-Một HTTP body có thể là JSON, form, multipart hoặc text. Detector nên làm việc trên **giá trị đã được parser và schema xác định**, có metadata `operation`/`field`. Nếu tự parse raw body lần nữa bằng một parser có cách xử lý duplicates/escapes khác backend, detector có thể nhìn một đối tượng khác với ứng dụng.
+An HTTP body may be JSON, form, multipart, or text. Detectors should inspect **values parsed and validated by schema**, tagged with `operation`/`field` metadata. Re-parsing the raw body with a different parser handling duplicates/escapes differently creates parser discrepancies against the app.
 
 ~~~text
 HTTP bytes / media type
@@ -414,9 +414,9 @@ Approved source-to-sink routing
     +-- signal about sink/policy violation
 ~~~
 
-Một rule chạy trên `username` cần khác rule trên `blogPostMarkdown`. **Không coi HTML syntax trong bài blog là bằng chứng tấn công**.
+Rules on `username` must differ from rules on `blogPostMarkdown`. **Never treat HTML syntax in a blog post as attack proof**.
 
-### 11.2. Ví dụ event khi schema từ chối input
+### 11.2. Example event when schema rejects input
 
 ~~~json
 {
@@ -428,32 +428,32 @@ Một rule chạy trên `username` cần khác rule trên `blogPostMarkdown`. **
 }
 ~~~
 
-Mã lỗi mô tả **validation failure**, không khẳng định input là XSS. Nếu input sai kiểu/độ dài, nên phân loại theo contract thay vì gán nhãn `XSS_EXPLOIT`.
+The error code describes a **validation failure**, without claiming the input is XSS. Mistyped or oversized inputs should be classified by contract violation rather than labeled `XSS_EXPLOIT`.
 
-### 11.3. Tránh detector tự thực thi hoặc tự render input
+### 11.3. Avoid letting detectors execute or render inputs
 
-Không thử chèn request data vào HTML để “xem có XSS không” trong production. Detector là một **data-processing component**, không phải browser sandbox có quyền tạo hiệu ứng. Nếu cần active verification, dùng **test harness cô lập, dữ liệu giả và có giới hạn**.
+Never test-insert request data into HTML “to see if XSS triggers” in production. A detector is a **data-processing component**, not a browser sandbox authorized to cause side effects. For active verification, use an **isolated test harness, synthetic data, and strict bounds**.
 
-### 11.4. Các quyết định cần nhất quán
+### 11.4. Keep decisions consistent
 
-Nếu validator reject duplicate JSON keys nhưng telemetry dùng map đã mất duplicates, event có thể không mô tả đúng input; nếu gateway percent-decode hai lần mà backend decode một lần, rule match không cùng representation. Ghi rõ **stage, parser version và contract** cho pipeline.
+If the validator rejects duplicate JSON keys while telemetry uses a map dropping duplicates, events misrepresent inputs; if the gateway percent-decodes twice while the backend decodes once, rule matches diverge from app reality. Explicitly track **stage, parser version, and contract** across the pipeline.
 
-## 12. WAF signals: hữu ích nhưng không phải sự thật cuối cùng
+## 12. WAF signals: helpful, not final truth
 
-### 12.1. WAF quan sát gì?
+### 12.1. What do WAFs observe?
 
-Web Application Firewall có thể nhận diện cú pháp HTML/JavaScript nghi ngờ, encoding patterns, request anomaly scores, reputation/rate patterns hoặc rule groups theo dữ liệu HTTP mà nó nhận. WAF có thể chặn trước khi request tới ứng dụng.
+Web Application Firewalls identify suspicious HTML/JavaScript syntax, encoding patterns, request anomaly scores, reputation/rate patterns, or rule groups within the HTTP data they receive. WAFs can block requests before reaching the app.
 
-### 12.2. Hạn chế cần tính
+### 12.2. Limitations to account for
 
-- **False positive:** tài liệu kỹ thuật, bài viết có HTML snippets, tên chứa ký tự đặc biệt.
-- **False negative:** DOM XSS xuất phát từ client-side state hoặc stored data không đi qua request hiện tại.
-- **Parser differential:** WAF và backend hiểu URL/JSON/encoding khác nhau.
-- **Context blindness:** WAF không biết string được đưa vào `textContent` hay `innerHTML`.
-- **Version drift:** rule updates thay detection behavior hoặc giá trị của anomaly score.
-- **TLS/topology:** WAF chỉ thấy nội dung được phép/được giải mã trong vị trí triển khai của nó.
+- **False positives:** technical documentation, posts with HTML snippets, names with special characters.
+- **False negatives:** DOM XSS originating from client-side state or stored data absent from the current request.
+- **Parser differentials:** WAF and backend interpret URL/JSON/encodings differently.
+- **Context blindness:** WAF cannot tell whether a string hits `textContent` or `innerHTML`.
+- **Version drift:** rule updates shift detection behavior or anomaly scores.
+- **TLS/topology:** WAF observes only traffic decrypted and routed through its deployment point.
 
-### 12.3. Mô hình sự kiện WAF nên có
+### 12.3. Recommended WAF event shape
 
 ~~~json
 {
@@ -467,34 +467,34 @@ Web Application Firewall có thể nhận diện cú pháp HTML/JavaScript nghi 
 }
 ~~~
 
-Đây là **schema minh họa**. Rule ID là identifier, không phải danh sách đầy đủ tất cả hành vi XSS. Đừng dùng raw `matchedData` làm metric label, vì có thể chứa dữ liệu nhạy cảm hoặc gây cardinality cao.
+This is an **illustrative schema**. Rule IDs identify matched rules, not an exhaustive catalog of XSS behaviors. Never use raw `matchedData` as a metric label, as it leaks sensitive data and inflates cardinality.
 
-### 12.4. Khi nào nên chặn?
+### 12.4. When to block
 
-Chặn request sai contract (ví dụ JSON type không hợp lệ) thường là quyết định application rõ hơn một blacklist chung. Với WAF rule, phải đánh giá **độ tin cậy, traffic nền, use case và chi phí false positives** trước khi chuyển từ log-only sang block/challenge. Đối với sink được xác định là unsafe, **sửa sink** là nhiệm vụ độc lập, không phụ thuộc rule block.
+Blocking out-of-contract requests (e.g., invalid JSON types) is usually a clearer application decision than generic blacklists. For WAF rules, weigh **confidence, baseline traffic, use cases, and false-positive cost** before switching from log-only to block/challenge. For sinks confirmed unsafe, **fixing the sink** is an independent duty regardless of blocking rules.
 
-## 13. CSP violation reporting: tín hiệu từ trình duyệt
+## 13. CSP violation reporting: browser-side signals
 
-**Content Security Policy (CSP)** cho phép server mô tả giới hạn với script, style, object, frame và các nguồn tài nguyên hoặc cách thực thi nhất định. Trình duyệt có thể tạo **violation report** khi một hành động vi phạm policy, nếu reporting được hỗ trợ và cấu hình.
+**Content Security Policy (CSP)** lets servers declare restrictions on scripts, styles, objects, frames, and resource/execution origins. Browsers can emit **violation reports** when actions violate policy, if reporting is supported and configured.
 
-### 13.1. Report-Only và enforced policy
+### 13.1. Report-Only vs enforced policies
 
-- `Content-Security-Policy`: browser cố gắng **enforce** những directive hỗ trợ.
-- `Content-Security-Policy-Report-Only`: browser **đánh giá và report**, nhưng không chặn chỉ vì policy report-only đó.
+- `Content-Security-Policy`: browser attempts to **enforce** supported directives.
+- `Content-Security-Policy-Report-Only`: browser **evaluates and reports**, without blocking solely for that report-only policy.
 
-**Report-Only là cách quan sát compatibility/tuning**, không phải cơ chế blocking. Một số directives có restrictions về Report-Only hoặc browser support; luôn test trên browser versions triển khai thật.
+**Report-Only is for observing compatibility/tuning**, not blocking. Some directives have Report-Only restrictions or varied browser support; always test on real target browser versions.
 
-### 13.2. Ví dụ chính sách thử nghiệm
+### 13.2. Sample experimental policy
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; report-uri /security/csp-reports
 ~~~
 
-Policy minh họa có thể report nhiều legitimate inline scripts nếu ứng dụng đang dùng chúng. `report-uri` là cơ chế legacy vẫn hữu ích cho tương thích; các triển khai hiện đại có thể sử dụng **Reporting API, Reporting-Endpoints và report-to** tùy browser. **Không giả định mọi browser sẽ gửi report hoặc hỗ trợ cả hai giống nhau.**
+This illustrative policy will generate many reports if the app currently uses legitimate inline scripts. `report-uri` is a legacy mechanism still helpful for compatibility; modern deployments may use **Reporting API, Reporting-Endpoints, and `report-to`** depending on browser support. **Never assume all browsers send reports or support both identically.**
 
-### 13.3. Violation report chứa gì?
+### 13.3. What does a violation report contain?
 
-Một report có thể bao gồm những thông tin như:
+A report may include fields like:
 
 ~~~json
 {
@@ -509,21 +509,21 @@ Một report có thể bao gồm những thông tin như:
 }
 ~~~
 
-Hình dạng/field availability thay đổi theo browser, CSP version và reporting mechanism. Đây là **ví dụ minh họa**, không phải format được cam kết cho mọi client.
+Shapes and field availability vary by browser, CSP version, and reporting mechanism. This is an **illustrative example**, not a guaranteed client format.
 
-### 13.4. CSP report không tự chứng minh payload độc hại
+### 13.4. CSP reports do not self-prove malicious payloads
 
-Một report `blocked-uri=inline` có thể do mã inline của chính ứng dụng, script injection, extension, third-party widget, hoặc policy sai. Cần correlation với **deployment, route, user action, code stack và DOM sink**.
+A `blocked-uri=inline` report could stem from the app's own inline script, script injection, extensions, third-party widgets, or policy mistakes. Correlate with **deployment, route, user action, code stack, and DOM sink**.
 
-### 13.5. Privacy lưu ý
+### 13.5. Privacy considerations
 
-`document-uri`, `source-file` và `sample` nếu được bật có thể chứa URLs/query params hoặc fragments có thông tin nhạy cảm. Không lưu full URLs/snippets mặc định; giảm về route template, origin class và reason code. Report endpoint nhận dữ liệu từ client nên **không tin các trường report là bằng chứng xác thực**.
+`document-uri`, `source-file`, and `sample` (if enabled) can contain URLs/query params or fragments with sensitive data. Do not store full URLs/snippets by default; normalize to route templates, origin classes, and reason codes. Report endpoints receive client data and must **never treat report fields as authenticated proof**.
 
-## 14. Thiết kế CSP report endpoint có giới hạn
+## 14. Designing a bounded CSP report endpoint
 
-CSP reporting endpoint có thể bị gửi trực tiếp từ bất kỳ client có network access, không chỉ browser thật. Đây là một **ingress nhận dữ liệu chưa tin cậy**, cần parse, rate và quota như API khác.
+CSP reporting endpoints can be called directly by any network client, not just real browsers. They are **untrusted-data ingress endpoints**, needing parsing, rate limits, and quotas like any API.
 
-### 14.1. Ví dụ Node/Express chỉ thu metadata tối thiểu
+### 14.1. Node/Express example capturing minimal metadata
 
 ~~~javascript
 import express from "express";
@@ -539,7 +539,7 @@ app.post(
     strict: true
   }),
   (req, res) => {
-    // Legacy report shape, hoặc một Reporting API array.
+    // Legacy report shape, or a Reporting API array.
     const payload = req.body;
     const legacy = (
       payload && typeof payload === "object" &&
@@ -566,14 +566,14 @@ app.post(
         "object-src", "trusted-types"
       ]);
 
-      // Không log raw URL, sample, request headers hay report body.
-      // Labels được allowlist để tránh metric cardinality bùng nổ.
+      // Do not log raw URLs, samples, request headers, or report bodies.
+      // Labels are allowlisted to prevent metric cardinality blow-up.
       if (typeof directive === "string") {
         const label = allowedDirectives.has(directive)
           ? directive
           : "other";
 
-        // Dùng bounded security telemetry client trong production.
+        // Use a bounded security telemetry client in production.
         console.info("csp_violation_received", {
           eventId: crypto.randomUUID(),
           directive: label,
@@ -583,95 +583,95 @@ app.post(
       }
     }
 
-    // Không trả echo của payload.
+    // Do not echo payload back.
     return res.status(204).end();
   }
 );
 ~~~
 
-### 14.2. Giới hạn của ví dụ
+### 14.2. Limitations of the example
 
-- Một số browsers gửi legacy `application/csp-report`, một số gửi Reporting API batch qua `application/reports+json`; shapes có thể thay đổi. Mã demo **chỉ xét một report đầu tiên** trong modern batch để minh họa data minimization, không phải production ingestion đầy đủ.
-- Middleware có `limit` nhưng vẫn cần **ingress byte cap, rate/abuse limit và queue/backpressure**.
-- Endpoint không nên yêu cầu cookie auth hoặc CSRF token để browser reporting hoạt động trong mọi trường hợp; thay vào đó **xem report là dữ liệu chưa xác thực**, không dùng nó thay authorization.
-- Browser có thể không gửi report nếu offline, network policy chặn hoặc implementation không hỗ trợ. **Absence of reports không chứng minh absence of XSS**.
-- Nếu dùng sampling hoặc sampling report-only trong production, ghi rõ sampling rate để metrics không bị diễn giải sai.
-- Không gửi raw `document-uri`/`blocked-uri` vào logs; nếu cần correlation, dùng privacy-reviewed fields và server-side join policy.
-- Parser vẫn cần error handler và không để report lỗi tự tạo stack leak.
+- Some browsers send legacy `application/csp-report`, others Reporting API batches via `application/reports+json`; shapes vary. Demo code **inspects only the first report** in a modern batch to show data minimization, not full production ingestion.
+- Middleware `limit` still requires **ingress byte caps, rate/abuse limits, and queues/backpressure**.
+- Endpoints should avoid requiring cookie auth or CSRF tokens so browser reporting works consistently; instead **treat reports as unauthenticated data** and never use them for authorization.
+- Browsers may omit reports when offline, blocked by network policies, or unsupported. **Absence of reports never proves absence of XSS**.
+- If sampling or report-only sampling is used in production, record sampling rates so metrics aren't misread.
+- Keep raw `document-uri`/`blocked-uri` out of logs; if correlation is needed, use privacy-reviewed fields and server-side join policies.
+- Parsers still need error handlers so malformed reports do not leak stack traces.
 
-### 14.3. Test endpoint chống spam
+### 14.3. Testing the endpoint against spam
 
-Thử invalid JSON, arrays lớn, nhiều reports, missing fields, wrong content types và high request rate trong staging có budgets. Không để một report giả do client gửi trở thành **security incident xác nhận** mà không có server-side bằng chứng độc lập.
+Test invalid JSON, large arrays, oversized batches, missing fields, wrong content types, and high request rates in staging with budgets. Never let a spoofed client report open a **confirmed security incident** without independent server-side evidence.
 
-## 15. CSP policy development là một quá trình, không phải một chuỗi header
+## 15. CSP policy development is a process, not a header string
 
-### 15.1. Triển khai tuần tự
+### 15.1. Sequential rollout
 
-1. Inventory các scripts, inline handlers, third-party dependencies và HTML sinks.
-2. Thiết kế policy phù hợp origin/nonce/hash và business need.
-3. Bật **Report-Only** để thu tín hiệu compatibility và baseline.
-4. Phân loại reports theo directive, route, browser, release và signal source.
-5. Sửa code phụ thuộc inline script/handler không cần thiết; tránh mở `'unsafe-inline'` chỉ để không có report.
-6. Bật enforce theo cohort/route có kiểm thử và rollback strategy.
-7. Tiếp tục kiểm reports, source-to-sink code và browser tests.
+1. Inventory scripts, inline handlers, third-party dependencies, and HTML sinks.
+2. Design policies matching origin/nonce/hash needs and business workflows.
+3. Enable **Report-Only** to collect compatibility and baseline signals.
+4. Classify reports by directive, route, browser, release, and signal source.
+5. Refactor unnecessary inline scripts/handlers; avoid adding `'unsafe-inline'` just to silence reports.
+6. Enable enforcement by cohort/route with tests and rollback plans.
+7. Continue monitoring reports, source-to-sink code, and browser tests.
 
-### 15.2. Nonce không thể là một constant trong production
+### 15.2. Nonces cannot be constants in production
 
-Một nonce cho script cần **giá trị khó đoán, mới theo response** và được gắn vào những script elements mà server thực sự cho phép. Caching/SSR phải được xem xét khi nonce khác nhau giữa responses. Một literal như `nonce-EXAMPLE` chỉ dành cho tài liệu mẫu.
+Script nonces must be **unpredictable, fresh per response**, and attached strictly to server-authorized script elements. Caching/SSR must account for per-response nonces. Literals like `nonce-EXAMPLE` are for documentation only.
 
-### 15.3. Không phụ thuộc CSP để che lỗi DOM
+### 15.3. Never rely on CSP to mask DOM bugs
 
-CSP có thể ngăn một số kiểu thực thi script, nhưng raw HTML còn có thể gây **phishing/UI redress, resource loads hoặc dữ liệu hiển thị ngoài ý định**. Vì vậy sửa `innerHTML` sai vẫn là việc chính, ngay cả khi browser báo script bị block.
+CSP can block certain script executions, yet raw HTML can still enable **phishing/UI redressing, unwanted resource loads, or unintended displayed content**. Fixing flawed `innerHTML` remains essential even when browsers report blocked scripts.
 
-### 15.4. Báo cáo không bằng 0 có thể là một cải tiến
+### 15.4. Non-zero reports can actually mean progress
 
-Sau khi bật CSP enforce mới, số reports có thể **tăng** vì nhiều hành vi cũ giờ bị phát hiện/chặn. Không diễn giải tăng report count như bằng chứng XSS risk tăng mà không xem **policy version, traffic và denominator**.
+After enabling a stricter CSP, reports may **increase** because previously unseen behaviors are now detected/blocked. Never interpret rising report counts as rising XSS risk without checking **policy version, traffic, and denominators**.
 
-## 16. Trusted Types: tín hiệu ở HTML/script injection sinks
+## 16. Trusted Types: signals at HTML/script injection sinks
 
-**Trusted Types** là tính năng được một số browsers hỗ trợ, cho phép policy kiểm soát việc đưa strings vào một số DOM injection sinks; khi enforce qua CSP, việc gán plain string vào protected sinks có thể bị từ chối.
+**Trusted Types** is a feature supported in certain browsers that controls assigning strings to specific DOM injection sinks; when enforced via CSP, passing plain strings to protected sinks is rejected.
 
-### 16.1. Ví dụ CSP
+### 16.1. CSP example
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Bộ directives trên là **ví dụ trên browsers có hỗ trợ**. `trusted-types app-html` hạn chế policy names được tạo, còn `require-trusted-types-for 'script'` yêu cầu typed values ở tập sinks được hỗ trợ. Đây không phải cơ chế phổ quát cho mọi CSS/URL/database sink.
+These directives are an **example on supporting browsers**. `trusted-types app-html` restricts which policy names can be created, while `require-trusted-types-for 'script'` enforces typed values on supported sinks. It is not a universal shield for all CSS/URL/database sinks.
 
-### 16.2. Một violation có giá trị chẩn đoán gì?
+### 16.2. Diagnostic value of a violation
 
-Nếu code thực hiện:
+If code executes:
 
 ~~~javascript
-// Có thể bị Trusted Types enforcement chặn trên browser hỗ trợ.
+// May be blocked by Trusted Types enforcement in supporting browsers.
 container.innerHTML = untrustedString;
 ~~~
 
-và browser ghi report, điều này hỗ trợ phát hiện **code path gán string vào protected sink**. Nó **không tự chứng minh string chứa XSS payload hoặc sẽ thực thi mã khi không bị chặn**; nhưng code path đó đáng review.
+and the browser sends a report, it exposes a **code path passing plain strings into a protected sink**. It **does not prove the string held an XSS payload or would execute unblocked**; nonetheless, that code path warrants review.
 
-### 16.3. Không tạo pass-through policy để bỏ cảnh báo
+### 16.3. Never create pass-through policies to silence alerts
 
 ~~~javascript
-// KHÔNG NÊN: policy không sanitize.
+// DO NOT DO THIS: policy performs no sanitization.
 const unsafePolicy = trustedTypes.createPolicy("unsafe", {
   createHTML: (value) => value
 });
 ~~~
 
-Dùng pass-through policy chỉ để giảm violations sẽ làm tín hiệu biến mất trong khi rủi ro có thể còn. Nếu cần render HTML do user cung cấp, policy phải chạy **HTML sanitizer có allowlist và URL policy thực sự**, được test theo version.
+Pass-through policies erase the signal while leaving the vulnerability intact. Where user-supplied rich HTML is genuinely required, policies must invoke a **version-tested HTML sanitizer enforcing allowlists and URL policies**.
 
-### 16.4. Phát hiện theo code path thay vì raw user string
+### 16.4. Detect by code path rather than raw user string
 
-Ưu tiên event có `componentCode`, `sinkClass=html_fragment`, `policyName`, `releaseVersion` và correlation ID. Không tự gửi nguyên HTML fragment vào telemetry vì một violation đã đủ nói đến **kiểu thao tác** bị chặn.
+Prefer events carrying `componentCode`, `sinkClass=html_fragment`, `policyName`, `releaseVersion`, and correlation ID. Never send full HTML fragments into telemetry; the violation alone identifies the **blocked operation type**.
 
-### 16.5. Browser support là một phần độ tin cậy
+### 16.5. Browser support affects reliability
 
-Nếu chỉ một phần clients hỗ trợ Trusted Types, số violations cần được **chuẩn hóa theo số sessions/client versions có enforcement**. Không lấy tỷ lệ trên tổng sessions rồi kết luận mọi client đều được bảo vệ như nhau.
+If only a subset of clients supports Trusted Types, **normalize violation counts by sessions/client versions enforcing TT**. Never divide by total sessions across all browsers and conclude uniform protection.
 
-## 17. Giám sát DOM sink trong ứng dụng
+## 17. Monitoring DOM sinks in the application
 
-### 17.1. Ưu tiên APIs có hợp đồng an toàn
+### 17.1. Prefer APIs with safe contracts
 
 ~~~javascript
 function renderDisplayName(node, value) {
@@ -682,9 +682,9 @@ function renderDisplayName(node, value) {
 }
 ~~~
 
-Nếu một function chỉ hiển thị text, **không nên có tùy chọn tự động chuyển sang raw HTML**. Một sink review rule có thể scan code để bảo đảm những components này không gọi `innerHTML`.
+If a function renders plain text, **never add an optional switch to raw HTML**. Lint/sink review rules can scan codebases to verify these components never invoke `innerHTML`.
 
-### 17.2. Với rich HTML, đo policy decision
+### 17.2. For rich HTML, measure policy decisions
 
 ~~~javascript
 function renderCommentHtml(node, rawHtml, sanitizer, report) {
@@ -693,14 +693,14 @@ function renderCommentHtml(node, rawHtml, sanitizer, report) {
     throw new TypeError("Invalid comment size");
   }
 
-  // Sanitizer phải do ứng dụng cấp và đã được kiểm chứng.
+  // Sanitizer must be app-supplied and verified.
   const sanitized = sanitizer(rawHtml);
 
   if (typeof sanitized !== "string") {
     throw new TypeError("Invalid sanitizer output");
   }
 
-  // Telemetry không thu rawHtml, chỉ event metadata.
+  // Telemetry captures event metadata, not rawHtml.
   if (sanitized !== rawHtml) {
     report({
       operation: "comments.render",
@@ -709,70 +709,70 @@ function renderCommentHtml(node, rawHtml, sanitizer, report) {
     });
   }
 
-  // Chỉ phù hợp khi sanitizer và sink policy được review,
-  // kể cả Trusted Types nếu browser yêu cầu TrustedHTML.
+  // Appropriate only when sanitizer and sink policy are reviewed,
+  // including Trusted Types returning TrustedHTML if enforced.
   node.innerHTML = sanitized;
 }
 ~~~
 
-**Cảnh báo:** Ví dụ minh họa một **boundary giàu markup**. Trong production có Trusted Types enforcement, `sanitizer` cần được tích hợp với policy trả `TrustedHTML` tương ứng, không tự đổi thành string. So sánh chuỗi khác nhau không phải bằng chứng exploit; sanitizer có thể thay whitespace/normalization hoặc attributes hợp lệ. Không coi function demo là sanitizer hoàn chỉnh.
+**Warning:** This illustrates a **rich-markup boundary**. Under Trusted Types enforcement, `sanitizer` must integrate with a policy returning `TrustedHTML`, not a raw string. String inequality does not prove exploitation: sanitizers also normalize whitespace or valid attributes. Never treat this demo function as a complete sanitizer.
 
-### 17.3. Monitoring không được làm thay đổi trình tự bảo mật
+### 17.3. Monitoring must never alter security ordering
 
-Đừng gọi một detector có side effects hoặc một HTML parser khác **trước sanitizer** chỉ để thu “matched payload”. Phải giữ đường an toàn: validate → sanitize → render, telemetry bất đồng bộ không ngăn cleanup hoặc làm chậm UI quá mức.
+Never run a side-effectful detector or second HTML parser **before the sanitizer** just to log “matched payload”. Preserve the safe sequence: validate → sanitize → render, with async telemetry that neither blocks cleanup nor stalls UI.
 
-### 17.4. Không monkey-patch mọi browser sink trong production một cách mù quáng
+### 17.4. Never blindly monkey-patch all browser sinks in production
 
-Override `Element.prototype.innerHTML` hoặc các global DOM APIs có thể phá framework/library, gây overhead, xung đột Trusted Types và thu quá nhiều dữ liệu. Ưu tiên **typed component interfaces, lint/taint checks, browser tests và targeted instrumentation** đã được đo.
+Overriding `Element.prototype.innerHTML` or global DOM APIs can break frameworks/libraries, add overhead, conflict with Trusted Types, and over-collect data. Prefer **typed component interfaces, lint/taint checks, browser tests, and measured targeted instrumentation**.
 
-## 18. Output-context monitoring: đúng vị trí mới đúng kết luận
+## 18. Output-context monitoring: right location yields right conclusion
 
-Một request có thể chứa string giống HTML/JS nhưng browser chỉ hiển thị nó dưới dạng text. Việc data được xem là XSS hay không phụ thuộc **ngữ cảnh**.
+A request may contain HTML/JS-like text that the browser displays purely as text. Whether data causes XSS depends on **context**.
 
 ### 18.1. HTML text
 
-- Safe sink: `textContent`, text node, auto-escaped template interpolation.
-- Monitoring: xác nhận DOM không xuất hiện element mới từ user string.
-- Không đưa entity-encoded text qua `innerHTML` để “giải mã” vì dễ mở parser boundary.
+- Safe sinks: `textContent`, text nodes, auto-escaped template interpolation.
+- Monitoring: assert DOM creates no new elements from user strings.
+- Never pass entity-encoded text into `innerHTML` to “decode” it, as that opens parser boundaries.
 
-### 18.2. HTML attribute
+### 18.2. HTML attributes
 
-- Fixed, quoted attribute hoặc DOM property tương ứng.
-- Event handler attributes như `onclick` là JS code contexts, **không phải text attr thường**.
-- Monitoring: code paths dùng dynamic attribute name, raw HTML attribute interpolation hoặc sanitizer removed attrs.
+- Fixed, quoted attributes or corresponding DOM properties.
+- Event handler attributes like `onclick` are JS code contexts, **not plain text attributes**.
+- Monitoring: code paths using dynamic attribute names, raw HTML attribute interpolation, or sanitizer-stripped attributes.
 
-### 18.3. URL
+### 18.3. URLs
 
-- `href`/`src` và server fetch URLs cần scheme/origin policy.
-- Một URL có HTML escaping vẫn có thể dùng scheme không được phép.
-- Monitoring: `URL_SCHEME_REJECTED`, blocked origin class, component code; không ghi full signed URLs/tokens.
+- `href`/`src` and server-fetched URLs need scheme/origin policies.
+- An HTML-escaped URL can still carry a disallowed scheme.
+- Monitoring: `URL_SCHEME_REJECTED`, blocked origin class, component code; never log full signed URLs/tokens.
 
-### 18.4. JavaScript và JSON-in-HTML
+### 18.4. JavaScript and JSON-in-HTML
 
-- Tránh JS source interpolation, string handlers và `eval`.
-- Khi server nhúng JSON vào `<script type="application/json">`, phải bảo vệ **HTML script termination**; JSON encoding đơn lẻ không đủ.
-- Monitoring: source-to-script-data path được tests xác nhận serialize đúng, không chỉ grep request `<script>`.
+- Avoid JS source interpolation, string handlers, and `eval`.
+- When embedding JSON inside `<script type="application/json">`, guard against **HTML script termination**; JSON encoding alone is insufficient.
+- Monitoring: confirm source-to-script-data paths serialize safely via tests, not by grepping requests for `<script>`.
 
-### 18.5. CSS, SVG và rich HTML
+### 18.5. CSS, SVG, and rich HTML
 
-- CSS value có thể dùng `url(...)` hoặc nhiều grammar properties.
-- SVG behavior phụ thuộc embedding mode và sanitizer/browser.
-- Với rich HTML, logs nên phản ánh **policy decisions** thay vì nhận xét một tag có ác ý hay không.
+- CSS values can accept `url(...)` or varied property grammars.
+- SVG behavior depends on embedding mode and sanitizer/browser handling.
+- For rich HTML, logs should record **policy decisions** rather than claiming whether a tag was malicious.
 
-## 19. Template/SSR diagnostics là tín hiệu nhưng có thể rò thông tin
+## 19. Template/SSR diagnostics are signals, yet can leak data
 
-Một template error có thể nêu path, source line, object attributes, stack và data trong render context. Cần **mapping sang public code** và log nội bộ đã hạn chế dữ liệu, đặc biệt với template có thể được user tạo.
+Template errors can expose paths, source lines, object attributes, stack traces, and render context data. **Map to public codes** and restrict internal logs, especially when templates can be user-authored.
 
-### 19.1. Không dùng raw template exception làm payload-detection log
+### 19.1. Never use raw template exceptions as payload-detection logs
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 console.error("Potential XSS", err.stack, templateContext);
 ~~~
 
-Context có thể chứa PII/secrets. Việc thu nhiều hơn không làm detector chính xác hơn nếu không biết sink nào đã được sử dụng.
+Contexts can hold PII/secrets. Collecting more data does not improve detector accuracy without knowing which sink was hit.
 
-### 19.2. Mã event an toàn hơn
+### 19.2. Safer event format
 
 ~~~json
 {
@@ -786,46 +786,46 @@ Context có thể chứa PII/secrets. Việc thu nhiều hơn không làm detect
 }
 ~~~
 
-Lỗi render chỉ là **error signal**. Không tự phân loại thành SSTI/XSS nếu không có dữ kiện input đã thành source code/HTML hoặc một policy violation liên quan.
+Render failures are strictly **error signals**. Do not label them SSTI/XSS without evidence input became source code/HTML or tripped a relevant policy violation.
 
 ### 19.3. Development overlays
 
-SSR/dev overlays có thể hiển thị code frame hoặc stack. Phải tắt public debug, không expose source maps server-side ngoài policy. Monitoring nên kiểm bằng integration test rằng **public response không chứa internal template details**.
+SSR/dev overlays can display code frames or stack traces. Disable public debug modes and avoid exposing server-side source maps out of policy. Monitoring should verify via integration tests that **public responses expose no internal template details**.
 
-## 20. Stored-XSS detection: cần xem cả đường ghi lẫn đường đọc
+## 20. Stored-XSS detection: inspect both write and read paths
 
-### 20.1. Kiểm tra lúc ghi
+### 20.1. Checks at write time
 
-Khi nhận comment hay CMS content:
+When accepting comments or CMS content:
 
-- Áp schema, maximum length và loại nội dung được phép.
-- Nếu plain text, lưu nguyên nghĩa và render như text.
-- Nếu rich HTML, sanitize theo policy phù hợp hoặc lưu structured document rồi sanitize khi render.
-- Nếu có signal, ghi **content reference/version, operation, sanitizer policy code**, không cần raw body.
+- Enforce schema, maximum length, and allowed content types.
+- For plain text, store verbatim and render as text.
+- For rich HTML, sanitize per policy or store structured documents and sanitize at render.
+- When emitting signals, record **content reference/version, operation, sanitizer policy code**, without raw bodies.
 
-### 20.2. Kiểm tra lúc đọc
+### 20.2. Checks at read time
 
-Nhiều stored-XSS cases xuất hiện khi **một consumer mới** dùng raw HTML nơi consumer cũ an toàn. Monitoring cần theo dõi:
+Many stored-XSS cases happen when **a new consumer** adopts raw HTML where older consumers were safe. Monitoring must track:
 
 - Consumer class: web product page, admin dashboard, email, PDF, WebView.
 - Template/component release version.
-- Sink class và sanitizer policy version.
-- Actor/tenant permissions và phạm vi dữ liệu được đọc.
-- CSP/Trusted Types violation từ browser hỗ trợ.
+- Sink class and sanitizer policy version.
+- Actor/tenant permissions and read data scope.
+- CSP/Trusted Types violations from supporting browsers.
 
-### 20.3. Không sửa dữ liệu lịch sử bằng regex “remove script”
+### 20.3. Never scrub historical data with regex “remove script”
 
-Nếu phát hiện stored content đáng ngờ, đừng chạy mass regex replace làm mất dữ liệu hợp lệ và bỏ sót browser grammar. Ưu tiên **tắt/đổi unsafe sink**, quarantine những records được xác minh, re-sanitize với allowlist và có audit/rollback.
+If suspicious stored content is found, avoid mass regex replacements that corrupt valid data and miss browser grammar edge cases. Instead, **disable/fix the unsafe sink**, quarantine verified records, re-sanitize via allowlists, and preserve audit/rollback trails.
 
-### 20.4. Không khẳng định input là payload trước khi xác minh
+### 20.4. Never label stored input a payload before verification
 
-Một stored field là bài hướng dẫn bảo mật có thể chứa HTML snippets hợp lệ. Tránh chặn tài khoản hoặc xóa dữ liệu chỉ vì detector thấy angle brackets; xác minh contract và **người xem có thể bị ảnh hưởng thế nào**.
+A stored field containing a security tutorial legitimately holds HTML snippets. Avoid locking accounts or deleting records just because detectors see angle brackets; verify the contract and **how viewers can actually be impacted**.
 
-## 21. Correlation: liên kết request, stored object, sink và browser event
+## 21. Correlation: linking request, stored object, sink, and browser event
 
-### 21.1. Vì sao một alert đơn lẻ thiếu ngữ cảnh?
+### 21.1. Why a single isolated alert lacks context
 
-Một WAF match ở `POST /comments` và một CSP violation ở `GET /admin/reviews` có thể liên quan cùng một comment, nhưng **không thể kết luận chỉ vì chúng cùng xuất hiện trong ngày**. Cần các khóa liên kết đáng tin, đúng quyền truy cập và đúng thời gian:
+A WAF match on `POST /comments` and a CSP violation on `GET /admin/reviews` might relate to the same comment, yet **you cannot conclude that simply because both occurred the same day**. Require trustworthy, access-controlled, time-bounded linkage keys:
 
 ~~~text
 comment.write
@@ -850,138 +850,138 @@ browser violation
 correlation: candidate incident
 ~~~
 
-Nếu các ID không được liên kết từ code đáng tin, một client có thể giả correlation ID để gây false attribution. **Không dùng các giá trị client tự khai làm khóa danh tính duy nhất.**
+If IDs are not generated/bound by trusted code, clients can spoof correlation IDs to trigger false attribution. **Never use client-declared values as sole identity keys.**
 
-### 21.2. Bằng chứng tăng dần
+### 21.2. Progressive evidence
 
-Một case có thể bắt đầu từ:
+A case may evolve through:
 
-1. **Input signal:** validation/WAF nghi vấn.
-2. **Stored record signal:** field đáng ngờ được lưu theo contract.
-3. **Sink signal:** consumer dùng raw HTML hoặc sanitizer báo thay đổi.
-4. **Browser signal:** CSP/Trusted Types violation có cùng route/release.
-5. **Verified defect:** code review hoặc test chứng minh untrusted data có thể thành cấu trúc/hành vi ngoài hợp đồng.
+1. **Input signal:** suspicious validation/WAF hit.
+2. **Stored record signal:** suspicious field persisted per contract.
+3. **Sink signal:** consumer uses raw HTML or sanitizer reports transformations.
+4. **Browser signal:** CSP/Trusted Types violation matching route/release.
+5. **Verified defect:** code review or tests confirm untrusted data can create out-of-contract structure/behavior.
 
-Cấp 5 có giá trị hơn một regex match; **không phải mọi case đều cần đủ năm bước**. Nếu code review phát hiện raw user input trực tiếp vào `innerHTML`, đã có bằng chứng defect đáng sửa dù không có traffic được gắn cờ.
+Level 5 outweighs a regex match; **not every case needs all five steps**. If code review spots raw user input entering `innerHTML`, you already have a defect worth fixing even with zero flagged traffic.
 
-### 21.3. Correlation không được xâm phạm tenant boundary
+### 21.3. Correlation must respect tenant boundaries
 
-Security analysts có thể cần điều tra xuyên hệ thống, nhưng dashboard cho tenant A không được hiển thị event metadata của tenant B. Event store, query APIs và exports phải có **RBAC/tenant segmentation**; event ID không tự cho quyền đọc raw content.
+Security analysts may investigate cross-system, yet dashboards for tenant A must never expose event metadata from tenant B. Event stores, query APIs, and exports require **RBAC/tenant segmentation**; an event ID never grants read access to raw content.
 
-### 21.4. Time window và clock skew
+### 21.4. Time windows and clock skew
 
-Server, browser và edge có thể dùng đồng hồ khác nhau, hoặc gửi CSP reports trễ. Correlation cần **event time + ingest time + tolerance window** phù hợp; đừng loại kết nối hợp lý chỉ vì browser report đến chậm, hoặc gom mọi sự kiện gần nhau thành một attempt.
+Servers, browsers, and edge nodes have clock differences, and browsers can delay CSP reports. Correlation needs **event time + ingest time + tolerance window**; never discard valid links simply because browser reports lag, nor merge every nearby event into one attempt.
 
-## 22. Phân loại tín hiệu theo độ chắc chắn và tác động
+## 22. Classifying signals by certainty and impact
 
 ### 22.1. Signal taxonomy
 
-| Cấp tín hiệu | Điều biết chắc | Điều chưa biết |
-| --- | --- | --- |
-| `INPUT_MARKUP_LIKE` | Một field có mẫu giống markup. | Nó có tới sink nào không, intent là gì. |
-| `VALIDATION_REJECTED` | Input sai data contract. | Có phải XSS attempt hay nhập nhầm. |
-| `WAF_RULE_MATCH` | WAF nhận diện mẫu theo rule hiện hành. | Browser có render/execute hay không. |
-| `SANITIZER_TRANSFORMED` | Nội dung đã bị sanitizer thay theo policy. | Thay đổi đó có ngăn exploit không. |
-| `TRUSTED_TYPES_VIOLATION` | Protected sink nhận value không đúng policy trên browser hỗ trợ. | Value có mang mã độc không. |
-| `CSP_VIOLATION` | Browser report policy violation. | Nguyên nhân là user input, extension hay app code. |
-| `UNTRUSTED_TO_HTML_SINK` | Code/telemetry chứng minh input tới raw HTML path. | Có bị policy khác chặn trước thực thi không. |
-| `VERIFIED_XSS_DEFECT` | Test/code review có bằng chứng browser/parser behavior ngoài contract. | Số nạn nhân/impact thực tế cần điều tra. |
+| Signal tier | What is known for sure | What remains unknown |
+|---|---|---|
+| `INPUT_MARKUP_LIKE` | Field contains markup-like pattern. | Whether it reaches a sink, or intent. |
+| `VALIDATION_REJECTED` | Input violated data contract. | Whether it was an XSS attempt or user typo. |
+| `WAF_RULE_MATCH` | WAF matched a pattern under active rules. | Whether a browser will render/execute it. |
+| `SANITIZER_TRANSFORMED` | Content was altered by sanitizer per policy. | Whether that edit stopped an exploit. |
+| `TRUSTED_TYPES_VIOLATION` | Protected sink received non-policy value on supporting browser. | Whether value held malicious code. |
+| `CSP_VIOLATION` | Browser reported a policy violation. | Whether cause was user input, extension, or app code. |
+| `UNTRUSTED_TO_HTML_SINK` | Code/telemetry proves input reaches raw HTML path. | Whether another control blocked execution. |
+| `VERIFIED_XSS_DEFECT` | Tests/code review prove out-of-contract browser/parser behavior. | Exact victim count/real impact needing investigation. |
 
-### 22.2. Đừng gọi tất cả tín hiệu là `XSS_ATTACK`
+### 22.2. Never name every signal `XSS_ATTACK`
 
-Khi event name đã là “attack”, analysts có thể vô thức suy luận intent và severity cao. Dùng **tên dựa trên observation**. Có thể thêm `assessmentStatus` do analyst cập nhật: `unreviewed`, `benign`, `defect-confirmed`, `incident-confirmed`.
+When event names say “attack”, analysts subconsciously infer malicious intent and high severity. Use **observation-based names**. Add an analyst-updated `assessmentStatus`: `unreviewed`, `benign`, `defect-confirmed`, `incident-confirmed`.
 
-### 22.3. Severity không chỉ là confidence
+### 22.3. Severity is more than confidence
 
-Một defect có confidence cao nhưng ảnh hưởng trang thử nghiệm ít quyền có thể khác một defect trên admin dashboard với nhiều thông tin nhạy cảm. Severity cần cân nhắc **viewer privileges, origin, reachable route, persistence, audience, exploit preconditions và protections**.
+A high-confidence defect on an unprivileged sandbox page differs from a defect on an admin dashboard holding sensitive records. Severity must weigh **viewer privileges, origin, reachable routes, persistence, audience, exploit preconditions, and active protections**.
 
-### 22.4. Mức độ ưu tiên
+### 22.4. Prioritization
 
-Một ưu tiên vận hành có thể gồm:
+An operational priority model might look like:
 
-- **Immediate investigation:** code path xử lý stored untrusted content qua raw HTML trên dashboard đặc quyền.
-- **High:** CSP/TT signals tăng đột biến sau deploy ở route nhạy cảm, kèm sink telemetry.
-- **Medium:** repeated validation/WAF signals trên route render HTML, chưa chứng minh sink.
-- **Low:** bài viết hợp lệ chứa HTML snippets và bị rule quá rộng ghi nhận.
+- **Immediate investigation:** code path rendering stored untrusted content via raw HTML on a privileged dashboard.
+- **High:** CSP/TT signals spike post-deploy on a sensitive route alongside sink telemetry.
+- **Medium:** repeated validation/WAF signals on an HTML-rendering route, sink unconfirmed.
+- **Low:** legitimate posts containing HTML snippets flagged by overly broad rules.
 
-Đây là **thí dụ triage**, phải hiệu chỉnh theo rủi ro và năng lực team.
+These are **triage examples**, calibrated to your team's risk model and capacity.
 
-## 23. Kỹ thuật giảm false positives
+## 23. Techniques to cut false positives
 
-### 23.1. Dựa trên data contract
+### 23.1. Anchor on data contracts
 
-Một rich-text editor cho phép `<strong>` có thể tạo nhiều tag-like inputs, nhưng đó không phải bất thường. Với rich content, monitoring nên chú ý **sanitizer policy violations, unapproved attributes/URL schemes và unsafe sinks**, không chỉ dấu `<`.
+A rich-text editor allowing `<strong>` naturally generates tag-like inputs—that is normal. For rich content, monitor **sanitizer policy violations, unapproved attributes/URL schemes, and unsafe sinks**, not `<` characters alone.
 
-### 23.2. Kiểm browser/extension baseline
+### 23.2. Check browser/extension baselines
 
-Một số CSP reports có thể đến từ browser extensions hoặc automated tools. Đừng block người dùng chỉ dựa trên source URL không quen thuộc. So sánh **browser family, deployment build, route, script baseline và report disposition**; giữ nguyên tắc privacy-by-design.
+Some CSP reports come from browser extensions or automated tools. Never block users solely over unfamiliar source URLs. Compare **browser family, deployment build, route, script baseline, and report disposition** while maintaining privacy-by-design.
 
-### 23.3. Phân biệt scanner đã được cho phép
+### 23.3. Distinguish authorized scanners
 
-Tổ chức có thể chạy DAST/pentest trên staging hoặc theo cửa sổ thay đổi. Những requests này có thể tạo rule matches/violation reports. Gắn **authorized test campaign ID** được hạ tầng cấp, không tin user query parameter `scanner=true` là chứng cứ hợp lệ.
+Organizations run DAST/pentests in staging or approved change windows, generating rule matches/violation reports. Tag traffic with an **infrastructure-issued authorized test campaign ID**, never trusting user query params like `scanner=true`.
 
-### 23.4. Dùng deduplication theo rule/route/time window
+### 23.4. Deduplicate by rule/route/time window
 
-Một input lặp nhiều lần trong một đợt có thể tạo hàng nghìn events; deduplicate theo **stable signature** như `policyVersion + operation + signal + sinkClass`. Không gộp mọi sự kiện chỉ vì cùng IP hoặc cùng ký tự raw—có thể che nhiều tenants hoặc vulnerabilities khác nhau.
+Repeated submissions can generate thousands of events; deduplicate by **stable signatures** such as `policyVersion + operation + signal + sinkClass`. Avoid collapsing events solely by IP or raw characters—that hides distinct tenants or vulnerabilities.
 
-### 23.5. Lý do false positive cần được lưu thành feedback
+### 23.5. Feed benign confirmations back into tuning
 
-Khi analyst xác nhận benign, lưu **rule version, field contract, root cause và regression fixture** (dữ liệu giả), để rule được cải thiện. Không chỉ tắt detection toàn cục hoặc thêm ngoại lệ `allow *` không có thời hạn.
+When analysts confirm benign traffic, record **rule version, field contract, root cause, and a synthetic regression fixture** to improve the rule. Never simply disable detection globally or add permanent `allow *` exceptions.
 
-## 24. Hiểu false negatives và điểm mù
+## 24. Understanding false negatives and blind spots
 
-### 24.1. Các trường hợp dễ bỏ sót
+### 24.1. Easy-to-miss scenarios
 
-- Stored input được render sau lâu ngày, ở một route ít truy cập.
-- DOM XSS từ `location.hash` hoặc `postMessage` không được WAF nhìn thấy.
-- Browser không hỗ trợ Trusted Types hoặc không gửi CSP reports.
-- HTML/JS ngữ cảnh thay đổi qua decode/serialization hoặc third-party renderer.
-- Ứng dụng nhận dữ liệu từ queue/partner không qua public ingress WAF.
-- User content đi vào HTML-to-PDF hoặc WebView khác browser baseline.
-- Payload không dùng literal `<script>` và bị rule regex đơn giản bỏ qua.
-- Tín hiệu bị drop vì sampling, network failures hoặc collector overload.
+- Stored input rendered much later on a rarely visited route.
+- DOM XSS from `location.hash` or `postMessage` invisible to the WAF.
+- Browsers lacking Trusted Types support or omitting CSP reports.
+- HTML/JS context shifting across decode/serialization steps or third-party renderers.
+- Data arriving via queues/partners bypassing public ingress WAFs.
+- User content entering HTML-to-PDF or non-standard WebViews.
+- Payloads omitting literal `<script>` and evading naive regex rules.
+- Signals dropped from sampling, network errors, or collector overload.
 
-### 24.2. Tăng coverage mà không thu mọi payload
+### 24.2. Expanding coverage without capturing all payloads
 
-- Static analysis/taint tracking cho raw sinks.
-- Security tests trên browser thật theo routes/components quan trọng.
-- Trusted Types enforcement ở clients hỗ trợ.
-- CSP policy chặt và reports đã hiệu chỉnh.
-- Sanitizer policy telemetry và versioning.
-- Kiểm stored object → consumer mapping.
-- Review HTML-to-PDF, mobile WebView và admin dashboards riêng.
+- Static analysis/taint tracking for raw sinks.
+- Real-browser security tests across critical routes/components.
+- Trusted Types enforcement on supporting clients.
+- Tight CSP policies with calibrated reporting.
+- Sanitizer policy telemetry and versioning.
+- Stored object → consumer mapping audits.
+- Separate reviews for HTML-to-PDF, mobile WebViews, and admin dashboards.
 
-### 24.3. “Không có alert trong 30 ngày” không là bằng chứng an toàn
+### 24.3. “Zero alerts in 30 days” is not proof of safety
 
-Nếu collector hỏng, traffic thay đổi hoặc report-only header bị mất, count có thể về zero. Cần **health metrics/coverage controls** để phân biệt “không có sự kiện” với “không nhận dữ liệu”.
+If collectors broke, traffic shifted, or report-only headers vanished, counts drop to zero. Maintain **health metrics/coverage controls** to tell “no events” apart from “no data received”.
 
-## 25. Phân tích xu hướng và baseline đúng cách
+## 25. Analyzing trends and baselines properly
 
-### 25.1. Denominator matters
+### 25.1. Denominators matter
 
-Đừng chỉ vẽ số WAF/CSP events mỗi ngày. Cần so với:
+Never graph raw daily WAF/CSP event counts alone. Normalize against:
 
-- Tổng số requests vào operation có policy.
-- Số sessions/browsers hỗ trợ CSP/Trusted Types.
-- Số render operations của relevant component.
-- Số stored records được tạo và số consumers đọc.
-- Tỷ lệ traffic có telemetry được thu thật.
+- Total requests reaching policy-covered operations.
+- Sessions/browsers supporting CSP/Trusted Types.
+- Render operations for the relevant component.
+- Created stored records and active consumer reads.
+- Share of traffic with telemetry actively collected.
 
-Một số report tăng có thể do rollout policy tới nhiều users, không phải tăng hoạt động tấn công.
+Report spikes may reflect policy rollout to more users rather than increased attacks.
 
-### 25.2. Quan sát trước/sau deployment
+### 25.2. Before/after deployment comparisons
 
-Đặt chiều thời gian theo `releaseVersion` và `policyVersion`. Ví dụ khi component chuyển từ `textContent` sang `innerHTML` vì thêm highlight, Trusted Types violations có thể tăng ngay sau deploy. Đó là **tín hiệu regression cần xem xét** dù WAF requests không thay đổi.
+Slice timelines by `releaseVersion` and `policyVersion`. If a component switches from `textContent` to `innerHTML` to add highlighting, Trusted Types violations can spike right after deploy. That is a **regression signal needing review** even when WAF traffic stays flat.
 
 ### 25.3. Seasonal/feature traffic
 
-Một sự kiện ra mắt Markdown editor có thể tăng số snippets giống HTML hợp lệ. Nếu alert tăng cùng adoption của feature, kiểm **data contract và sink behavior** trước khi gán intent xấu.
+Launching a Markdown editor naturally increases HTML-like snippets. When alerts track feature adoption, check **data contracts and sink behavior** before assuming malicious intent.
 
-### 25.4. Baseline không được tự biến thành allowlist
+### 25.4. Baselines must never become allowlists
 
-Nếu một raw HTML sink đã được dùng sai từ lâu, nó có thể tạo một “baseline ổn định”. Ổn định không đồng nghĩa an toàn; cần **code review và security invariants** bên cạnh anomaly detection.
+A long-standing misuse of a raw HTML sink can look like a “steady baseline”. Steady does not mean safe; pair anomaly detection with **code reviews and security invariants**.
 
-## 26. Thiết kế pipeline alert và SIEM có thể kiểm chứng
+## 26. Designing a verifiable alert and SIEM pipeline
 
 ~~~mermaid
 flowchart TD
@@ -996,7 +996,7 @@ flowchart TD
   I --> J["Fix code + regression test"]
 ~~~
 
-### 26.1. Rule: tăng đột biến CSP/TT violations
+### 26.1. Rule: sudden spike in CSP/TT violations
 
 ~~~text
 IF:
@@ -1009,9 +1009,9 @@ THEN:
   do not mark "compromised" automatically
 ~~~
 
-Threshold dựa trên traffic, sampling, browser support và health của collector, không chỉ count. Đây là **pseudocode**, không phải cú pháp một SIEM cụ thể.
+Thresholds depend on traffic, sampling, browser support, and collector health—not raw counts alone. This is **pseudocode**, not syntax for a specific SIEM.
 
-### 26.2. Rule: source tới raw HTML sink
+### 26.2. Rule: source reaching raw HTML sink
 
 ~~~text
 IF:
@@ -1021,9 +1021,9 @@ THEN:
   fail CI or require security review
 ~~~
 
-Rule này mạnh hơn grep payload vì **phát hiện defect ngay khi không có traffic**. Taint analysis vẫn cần xử lý false positives khi source đã được giới hạn đúng ngữ cảnh.
+This rule outperforms payload grepping by **catching defects even with zero traffic**. Taint analysis still needs tuning for false positives where sources are properly constrained in context.
 
-### 26.3. Rule: nhiều input-contract violations
+### 26.3. Rule: repeated input-contract violations
 
 ~~~text
 IF:
@@ -1034,51 +1034,51 @@ THEN:
   consider abuse controls under reviewed policy
 ~~~
 
-Không tự suy ra malicious intent: client bị lỗi hoặc phép thử được phê duyệt cũng có thể kích hoạt. Không nhận `scanner=true` do client khai làm chứng cứ miễn kiểm.
+Never auto-infer malicious intent: buggy clients or authorized tests can trigger this too. Never accept client-sent `scanner=true` as proof to skip inspection.
 
-### 26.4. Không để event do client gửi tự quyết severity
+### 26.4. Never let client-sent events dictate severity
 
-Một CSP report với `severity=critical` là **dữ liệu chưa xác thực**; SIEM phải xác định severity bằng bằng chứng và policy riêng. CSP reporting endpoint cần chống spam/rate/size abuse, không mở incident hoặc khóa tài khoản chỉ từ report chưa xác minh.
+A CSP report claiming `severity=critical` is **unverified data**; SIEMs must compute severity from trusted evidence and policies. CSP reporting endpoints must defend against spam/rate/size abuse and never open incidents or lock accounts solely on unverified reports.
 
-## 27. Triage một cảnh báo XSS: quy trình điều tra
+## 27. Triaging an XSS alert: investigation workflow
 
-### Bước 1 — Kiểm tra chất lượng tín hiệu
+### Step 1 — Check signal quality
 
-Event tới từ WAF, ứng dụng, CSP reporting, Trusted Types hay test automation? Collector có đang hoạt động? Có rollout policy, browser update, sampling hoặc clock skew gần đây không?
+Did the event originate from WAF, application, CSP reporting, Trusted Types, or test automation? Is the collector healthy? Any recent policy rollouts, browser updates, sampling shifts, or clock skew?
 
-### Bước 2 — Phân biệt observation và kết luận
+### Step 2 — Separate observation from conclusion
 
-Ghi rõ `sourceClass`, `sinkClass`, `operation`, `policyVersion`, `decision`, `disposition` và mức confidence; không dán nhãn “XSS thực thi thành công” khi chỉ thấy input giống HTML.
+Record `sourceClass`, `sinkClass`, `operation`, `policyVersion`, `decision`, `disposition`, and confidence; never label HTML-like input as “successful XSS execution”.
 
-### Bước 3 — Xác minh đường dữ liệu
+### Step 3 — Verify the data flow
 
-Tìm actor/producer có thể kiểm soát data, original stored revision nếu có, transforms/decoders, cùng consumer route và template/DOM component đã sử dụng value.
+Trace the controlling actor/producer, original stored revision if applicable, transforms/decoders, consumer routes, and exact template/DOM components reading the value.
 
-### Bước 4 — Xác minh sink
+### Step 4 — Verify the sink
 
-Code có dùng `textContent`, escaped interpolation, sanitizer, `innerHTML`, inline handler, URL navigation hay script source không? Theo dõi helper và widget library, không dừng ở controller.
+Does code use `textContent`, escaped interpolation, sanitizers, `innerHTML`, inline handlers, URL navigation, or script sources? Follow helpers and widget libraries rather than stopping at the controller.
 
-### Bước 5 — Kiểm control và coverage
+### Step 5 — Check controls and coverage
 
-CSP `Report-Only` không chặn; Trusted Types enforcement chỉ bảo vệ một tập sinks trên browsers hỗ trợ; WAF block không chứng minh mọi stored/DOM variants đã được xử lý.
+CSP `Report-Only` does not block; Trusted Types enforcement protects only supported sinks on supporting browsers; WAF blocks do not prove stored/DOM variants are covered.
 
-### Bước 6 — Đánh giá tác động
+### Step 6 — Assess impact
 
-Trang/người xem có những privileges gì? Input tồn tại bao lâu, có tới admin dashboard không? Có dữ liệu khách hàng/tenant khác trong DOM không? Có log/evidence đủ để ước lượng số users đã đọc nội dung?
+What privileges do the page and viewer hold? How long did the input persist, and did it reach an admin dashboard? What other customer/tenant data shares that DOM? Is telemetry sufficient to estimate how many users viewed it?
 
-### Bước 7 — Tái hiện an toàn
+### Step 7 — Reproduce safely
 
-Trong staging có quyền, dùng **sentinel markup và DOM assertions**; không dùng tài khoản admin thật hay cookies/tokens thật để thực hiện exploit chain. Thử cả browser/renderer thực tế khi có thể.
+In an authorized staging environment, use **sentinel markup and DOM assertions**; never test with live admin accounts or real cookies/tokens to execute exploit chains. Test in actual browsers/renderers where possible.
 
-### Bước 8 — Sửa và theo dõi
+### Step 8 — Fix and monitor
 
-Sửa source-to-sink boundary; cân nhắc tạm tắt raw HTML path hoặc quarantine dữ liệu theo chính sách. Thêm regression tests và theo dõi **cùng operation/policy/release** sau deploy; không lấy WAF count giảm làm bằng chứng duy nhất.
+Fix the source-to-sink boundary; consider disabling raw HTML paths or quarantining records per policy. Add regression tests and monitor **the same operation/policy/release** post-deploy; never treat dropping WAF counts as sole proof.
 
-## 28. Case study: comment có markup làm lộ raw HTML path trong admin dashboard
+## 28. Case study: markup comment exposes raw HTML path in admin dashboard
 
-### 28.1. Hệ thống
+### 28.1. System
 
-Một website nhận bình luận dạng plain text. Trang sản phẩm dùng text interpolation, còn admin dashboard dùng grid plugin ở chế độ raw HTML để tô sáng.
+A website accepts plain-text comments. Product pages use text interpolation, while the admin dashboard uses a grid plugin in raw HTML mode for highlighting.
 
 ~~~text
 POST /comments (plain text)
@@ -1088,18 +1088,18 @@ POST /comments (plain text)
     -> browser CSP violation report
 ~~~
 
-### 28.2. Tín hiệu
+### 28.2. Signals
 
-- API validation chấp nhận chuỗi dưới giới hạn độ dài.
-- WAF ghi nhận `INPUT_MARKUP_LIKE`, không có bằng chứng execution.
-- CSP report-only xuất hiện ở dashboard, có thể do nhiều nguyên nhân.
-- Code review xác nhận renderer đưa raw user comment vào HTML fragment sink.
+- API validation accepts strings under the length cap.
+- WAF logs `INPUT_MARKUP_LIKE`, no execution proof.
+- CSP report-only fires on the dashboard, with multiple potential causes.
+- Code review confirms the renderer passes raw user comments into an HTML fragment sink.
 
-**Chỉ bước cuối mới xác minh được defect data-to-sink**; chưa có bằng chứng XSS được khai thác trong production.
+**Only the final step verified the data-to-sink defect**; there was still no proof XSS was exploited in production.
 
-### 28.3. Khắc phục
+### 28.3. Remediation
 
-Nếu chỉ cần text, dùng text-node rendering. Nếu cần highlight, tạo `strong`/`mark` bằng DOM APIs **do code sở hữu** và chèn các đoạn text bằng `textContent`. Không sửa bằng regex chỉ chặn `<script>`. Kiểm các consumers khác như email HTML, PDF, WebView và search-result previews.
+Where only text is needed, render via text nodes. Where highlighting is required, create **code-owned** `strong`/`mark` elements via DOM APIs and insert text segments via `textContent`. Never patch with regexes removing `<script>`. Audit other consumers including HTML emails, PDFs, WebViews, and search previews.
 
 ### 28.4. Sentinel test
 
@@ -1113,31 +1113,31 @@ console.assert(row.textContent === sample);
 console.assert(row.querySelector("b") === null);
 ~~~
 
-Đây là unit-level demonstration; integration test với **grid component thật** phải chứng minh không có element/handler ngoài ý định. Sau deploy, dùng CSP/TT telemetry để quan sát, không coi zero reports là bằng chứng độc lập.
+This is a unit-level demonstration; integration tests with the **real grid component** must confirm zero unintended elements or handlers. Post-deploy, watch CSP/TT telemetry without treating zero reports as standalone proof.
 
-## 29. Email, PDF, WebView và dashboards cũng là consumers
+## 29. Email, PDF, WebViews, and dashboards are consumers too
 
 ### 29.1. HTML email
 
-Các email clients xử lý HTML khác nhau; việc một client chặn script không thay output encoding. Giám sát **template class, sanitizer policy và test output**, không chờ CSP report của browser người dùng.
+Email clients parse HTML inconsistently; one client stripping scripts does not replace output encoding. Monitor **template classes, sanitizer policies, and test outputs** rather than waiting for browser CSP reports.
 
-### 29.2. HTML-to-PDF/headless renderer
+### 29.2. HTML-to-PDF/headless renderers
 
-Renderer có thể tải file/URL và tiêu thụ CPU tùy config. Kết hợp **HTML sink checks, network/asset policy, SSRF controls, sandboxing và quotas**; không dựa chỉ vào browser CSP telemetry.
+Renderers can fetch files/URLs and consume heavy CPU depending on config. Pair **HTML sink checks, network/asset policies, SSRF controls, sandboxing, and quotas**; never rely solely on browser CSP telemetry.
 
-### 29.3. WebView và native bridge
+### 29.3. WebViews and native bridges
 
-WebView có origin policy, JS/native bridges và capabilities khác desktop browser. Review **app version, allowed navigation, bridge scope và content origin**; test runtime thực tế thay vì suy từ một WAF match.
+WebViews have origin policies, JS/native bridges, and capabilities distinct from desktop browsers. Review **app versions, allowed navigation, bridge scopes, and content origins**; test on real runtimes rather than inferring from WAF matches.
 
 ### 29.4. Log/SIEM dashboards
 
-Log text có thể do attacker kiểm soát. Nếu analyst UI hiển thị raw log bằng `innerHTML`, **monitoring tự tạo stored XSS surface**. Render event fields như text, phân quyền evidence, không mở untrusted HTML preview trong cùng origin dashboard đặc quyền.
+Log text can be attacker-controlled. If analyst UIs render raw logs via `innerHTML`, **monitoring introduces a stored XSS surface**. Render event fields as text, restrict evidence access, and never preview untrusted HTML inside privileged dashboard origins.
 
-## 30. Ví dụ Python: phát hiện sơ bộ markup-like input
+## 30. Python example: preliminary detection of markup-like input
 
-Trong một endpoint có **plain-text-only field**, ứng dụng có thể phát tín hiệu rằng value *trông giống markup*. Đây **không phải HTML parser, sanitizer hay XSS detector đầy đủ**.
+On endpoints with **plain-text-only fields**, applications can emit low-confidence hints when values *look like markup*. This is **not an HTML parser, sanitizer, or complete XSS detector**.
 
-### 30.1. Hàm đánh dấu độ tin cậy thấp
+### 30.1. Low-confidence flagging function
 
 ~~~python
 from dataclasses import dataclass
@@ -1176,40 +1176,40 @@ def observe_plain_text(value: str) -> DetectionEvent | None:
     return None
 ~~~
 
-### 30.2. Ý nghĩa bảo mật
+### 30.2. Security implications
 
-- Chỉ chạy trên **giá trị đã parse**, có length/bytes limit.
-- Không đưa string qua JS interpreter, template engine hoặc live browser.
-- Event dùng **operation/field constants**, không thu raw input.
-- Rule chỉ tạo **low-confidence hint**, không tự xóa bài hay khóa tài khoản.
-- Dữ liệu quá giới hạn được reject theo business contract, không bị cắt để detector xử lý một prefix rồi bỏ phần còn lại.
+- Runs only on **parsed values** with character/byte limits.
+- Never feeds strings to JS interpreters, template engines, or live browsers.
+- Events use **operation/field constants**, capturing no raw inputs.
+- Rules yield only **low-confidence hints**, never auto-deleting posts or locking accounts.
+- Oversized data is rejected per business contract, never truncated to inspect a prefix while letting the remainder pass.
 
-### 30.3. Không dùng kết quả này làm điều kiện an toàn
+### 30.3. Never treat this result as a safety condition
 
-Một input không khớp regex vẫn có thể gây XSS trong URL/DOM/template context hoặc sau nhiều bước decode. Ngược lại một bài hướng dẫn HTML hợp lệ có thể bị gắn cờ. **Không bao giờ viết `if (observe_plain_text(...) === null) innerHTML = ...`**.
+Inputs bypassing regexes can still cause XSS in URL/DOM/template contexts or across decode layers. Conversely, valid HTML tutorials get flagged. **Never write `if (observe_plain_text(...) === null) innerHTML = ...`**.
 
-### 30.4. Safe sink phải độc lập detector
+### 30.4. Safe sinks must stay independent of detectors
 
 ~~~javascript
 document.getElementById("bio").textContent = profile.bio;
 ~~~
 
-Plain-text renderer luôn dùng text sink. Nếu sản phẩm hỗ trợ rich HTML, phải chọn **schema/sanitizer có allowlist riêng**, không đổi sang raw HTML dựa vào việc detector không thấy pattern.
+Plain-text renderers always use text sinks. Where rich HTML is supported, enforce a dedicated **allowlist schema/sanitizer**, never switching to raw HTML just because a detector spotted no pattern.
 
-## 31. Unit test và browser regression
+## 31. Unit tests and browser regressions
 
-### 31.1. Unit tests Python
+### 31.1. Python unit tests
 
 ~~~python
 def test_markup_hint_not_exploit():
-    result = observe_plain_text("<b>Ví dụ</b>")
+    result = observe_plain_text("<b>Example</b>")
     assert result is not None
     assert result.signal == "INPUT_MARKUP_LIKE"
     assert result.confidence == "low"
     assert result.content_included is False
 
 def test_normal_text():
-    assert observe_plain_text("Xin chào!") is None
+    assert observe_plain_text("Hello!") is None
 
 def test_oversized_value():
     try:
@@ -1220,15 +1220,15 @@ def test_oversized_value():
         raise AssertionError("Expected rejection")
 
 def test_math_text_not_proof():
-    assert observe_plain_text("2 < 3 và 5 > 4") is None
+    assert observe_plain_text("2 < 3 and 5 > 4") is None
 ~~~
 
-Các tests trên xác minh **heuristic event contract**, không chứng minh output sink của ứng dụng an toàn.
+These tests verify the **heuristic event contract**, not that the application's output sinks are safe.
 
-### 31.2. Playwright minh họa DOM regression
+### 31.2. Playwright DOM regression illustration
 
 ~~~javascript
-// Test route/fixture giả định chỉ tồn tại ở staging/test env.
+// Hypothetical test route/fixture existing only in staging/test env.
 import { test, expect } from "@playwright/test";
 
 test("plain comment stays text", async ({ page }) => {
@@ -1240,90 +1240,90 @@ test("plain comment stays text", async ({ page }) => {
 });
 ~~~
 
-Khi component dùng `innerHTML` sai chỗ, DOM assertion phát hiện `b` element mới. Test với **component, route, framework và browser thực tế**, không chỉ một helper tự tạo trong test.
+When a component misuses `innerHTML`, the DOM assertion catches the newly created `b` element. Test against **real components, routes, frameworks, and browsers**, not synthetic helpers alone.
 
 ### 31.3. CSP/TT tests
 
-Trong browser hỗ trợ, tạo **một fixture synthetic được phép** khiến protected sink phát violation; kiểm report-only hay enforced mode, sự xuất hiện của event và rằng collector **không ghi raw user value**. Nếu không nhận report, kiểm policy headers, browser support, network và sampling trước khi kết luận.
+In a supporting browser, trigger an **authorized synthetic fixture** causing a protected sink violation; check report-only vs enforced mode, event arrival, and that collectors **do not store raw user values**. If reports vanish, inspect policy headers, browser support, network, and sampling before drawing conclusions.
 
-### 31.4. Không dùng một bộ payload cho mọi context
+### 31.4. Never use one payload set for every context
 
-Plain text, rich HTML, JS-in-HTML, URL, CSS, SVG, PDF và WebView có **parser semantics khác nhau**. Test đúng contract/sink, không dùng một regex hoặc vài literal strings làm chứng cứ tổng quát.
+Plain text, rich HTML, JS-in-HTML, URLs, CSS, SVG, PDFs, and WebViews have **distinct parser semantics**. Test each contract/sink directly rather than using one regex or literal string as universal proof.
 
-## 32. Ma trận kiểm thử XSS payload detection
+## 32. XSS payload detection testing matrix
 
-Dùng **synthetic fixtures nhỏ** trong môi trường được phép, không đưa live token hoặc PII vào payload/evidence.
+Use **small synthetic fixtures** in authorized environments; never inject live tokens or PII into payloads/evidence.
 
-| Trường hợp | Assertion/tín hiệu | Không được suy diễn |
-| --- | --- | --- |
-| Plain text bình thường | Không auto-alert. | Không alert ≠ mọi consumer an toàn. |
-| Bài HTML có `<b>` | Có thể low-confidence hint. | Không mặc định malicious. |
-| Text đi vào `textContent` | Browser DOM không tạo tag. | Không cần sanitizer nếu chỉ là text. |
-| Same text vào raw `innerHTML` | Static/DOM review xác định sink risk. | Không cần chờ exploit production. |
-| Rich HTML đúng policy | Cho phép approved markup. | Không cho phép mọi attributes. |
-| Rich HTML attr sai policy | Sanitizer loại bỏ attr, ghi reason. | Sanitizer changed không chứng minh exploit. |
-| URL scheme ngoài allowlist | URL validation từ chối. | HTML escaping không thay URL policy. |
-| Event handler interpolation | Static analysis xác định code sink. | Không thu code payload làm metric label. |
-| `srcdoc` từ input | Review HTML document sink. | Iframe sandbox không thay authz. |
-| JSON-in-HTML | Browser không kết thúc script sớm. | JSON serialization một mình chưa đủ. |
-| CSS enum | Fixed property/value mapping. | Không cho arbitrary CSS. |
-| Markdown renderer | Sanitized HTML + DOM checks. | Markdown không tự trusted. |
-| Stored content | Event nối content revision với consumer. | Không chỉ kiểm write path. |
-| Admin log viewer | Render event như text. | Logs không trusted HTML. |
-| DOM từ location.hash | Client-side tests/telemetry. | WAF có thể không nhìn thấy. |
-| postMessage sai origin | Origin/source/type checks. | CSP report không phải auth evidence. |
-| CSP Report-Only | Violation được ghi nhưng không block. | Không gọi đó là blocked execution. |
-| CSP enforce | Browser hỗ trợ chặn policy violation. | Không bảo vệ mọi HTML/UI abuse. |
-| Trusted Types supported | Protected sink bị kiểm kiểu. | Không áp trên mọi browser. |
-| Browser không hỗ trợ TT | Coverage được đánh dấu thiếu. | Không có report ≠ an toàn. |
-| CSP report giả | Bounded ingestion, không auto-confirm. | Client reports không tự xác thực. |
-| WAF false positive | Hợp lệ technical content được triage. | Không khóa account vì một match. |
-| JSON/URL decoding | Representation stage được ghi đúng. | Không decode lặp vô điều kiện. |
-| Unicode/HTML entities | Context-aware parser tests. | Normalization không là sanitizer. |
-| Payload quá dài | Giới hạn trước detection regex. | Detector không được tạo ReDoS. |
-| CSP report spam | Rate/queue limits và drop metrics. | Telemetry không được cạn storage. |
-| Unknown event label | Reject hoặc map thành `other`. | Không dùng user strings làm labels. |
-| Sensitive document URI | Route template, không full query. | Không lưu signed URLs. |
-| Stored comment khác tenant | AuthZ trước lấy event details. | Incident ID không cấp quyền đọc. |
-| Browser extension report | Baseline/cohort context. | Không tự kết luận attacker. |
-| Approved security test | Trusted campaign metadata. | Không tin `scanner=true` input. |
-| Upgraded sanitizer | Chạy lại policy fixtures. | Không coi version behavior bất biến. |
-| Lỗi template | Mask/error reason code. | Template error không chứng minh SSTI. |
-| No reports | Kiểm collector health và coverage. | Zero count ≠ zero risk. |
+| Case | Assertion/signal | Must not be inferred |
+|---|---|---|
+| Normal plain text | No auto-alert. | No alert ≠ every consumer is safe. |
+| HTML article with `<b>` | Possible low-confidence hint. | Not malicious by default. |
+| Text into `textContent` | Browser DOM creates zero tags. | No sanitizer needed for plain text. |
+| Same text into raw `innerHTML` | Static/DOM review spots sink risk. | Do not wait for production exploit. |
+| Policy-compliant rich HTML | Permits approved markup. | Does not allow all attributes. |
+| Out-of-policy rich HTML attr | Sanitizer strips attr, logs reason. | Sanitizer transform does not prove exploit. |
+| Disallowed URL scheme | URL validator rejects. | HTML escaping does not replace URL policy. |
+| Event handler interpolation | Static analysis spots code sink. | Never log code payload as metric label. |
+| Input into `srcdoc` | Review HTML document sink. | Iframe sandbox does not replace authz. |
+| JSON-in-HTML | Browser cannot terminate script early. | JSON serialization alone is insufficient. |
+| CSS enum | Fixed property/value mapping. | Never allow arbitrary CSS. |
+| Markdown renderer | Sanitized HTML + DOM checks. | Markdown is not inherently trusted. |
+| Stored content | Event links content revision to consumer. | Do not inspect only write paths. |
+| Admin log viewer | Renders events as text. | Logs are not trusted HTML. |
+| DOM from `location.hash` | Client-side tests/telemetry. | WAF may have zero visibility. |
+| `postMessage` wrong origin | Origin/source/type checks. | CSP reports are not auth evidence. |
+| CSP Report-Only | Violations logged without blocking. | Never label as blocked execution. |
+| CSP enforce | Supporting browsers block policy violations. | Does not cover all HTML/UI abuse. |
+| Trusted Types supported | Protected sinks enforce typed values. | Does not cover all browsers. |
+| Browser lacks TT support | Coverage gap explicitly noted. | Zero reports ≠ safe. |
+| Spoofed CSP report | Bounded ingestion, no auto-confirm. | Client reports do not self-authenticate. |
+| WAF false positive | Valid technical text triaged properly. | Never lock accounts on one match. |
+| JSON/URL decoding | Representation stage logged accurately. | Never decode repeatedly unconditionally. |
+| Unicode/HTML entities | Context-aware parser tests. | Normalization is not a sanitizer. |
+| Oversized payload | Capped prior to detection regex. | Detectors must not trigger ReDoS. |
+| CSP report spam | Rate/queue limits and drop metrics. | Telemetry must not exhaust storage. |
+| Unknown event label | Reject or map to `other`. | Never use user strings as labels. |
+| Sensitive document URI | Route template, not full query. | Never store signed URLs. |
+| Cross-tenant stored comment | AuthZ prior to reading event details. | Incident ID grants no read privilege. |
+| Browser extension report | Baseline/cohort context. | Do not infer malicious actor. |
+| Approved security test | Trusted campaign metadata. | Never trust client `scanner=true`. |
+| Upgraded sanitizer | Rerun policy fixtures. | Never assume version behavior stays static. |
+| Template error | Masked/error reason code. | Template error does not prove SSTI. |
+| Zero reports | Check collector health and coverage. | Zero count ≠ zero risk. |
 
-### 32.1. Negative và positive tests
+### 32.1. Negative and positive tests
 
-**Negative:** unsafe sink không được nhận untrusted string, disallowed URL/attribute bị chặn, report endpoint chịu được input lỗi, và lỗi không rò raw payload. **Positive:** bài kỹ thuật vẫn có thể hiển thị `<script>` như text, rich markup hợp lệ được giữ, approved links hoạt động.
+**Negative:** unsafe sinks must reject untrusted strings, disallowed URLs/attributes must be blocked, report endpoints must handle malformed inputs safely, and errors must not leak raw payloads. **Positive:** technical articles must still display `<script>` as text, valid rich markup stays intact, and approved links work.
 
-### 32.2. Assertions về privacy
+### 32.2. Privacy assertions
 
-Gửi fake marker vào test event, xác minh **public logs, SIEM labels, CSP event store và analyst UI** không tự chứa marker. Nếu cần giữ evidence, dùng restricted store, RBAC và retention riêng.
+Send fake markers through test events and assert **public logs, SIEM labels, CSP event stores, and analyst UIs** exclude them. Where evidence retention is genuinely needed, enforce restricted stores, RBAC, and separate TTLs.
 
-## 33. Dashboard, metrics và coverage
+## 33. Dashboards, metrics, and coverage
 
-### 33.1. Những chỉ số nên có
+### 33.1. Recommended metrics
 
-- WAF rule matches theo operation/action và rule version.
-- CSP/TT violations theo route, policy/release, browser support cohort.
-- Số đường `untrusted → raw HTML sink` còn trong static analysis.
-- Sanitizer transforms/rejects theo policy version.
-- Tỷ lệ ingest failures, dropped events, queue backlog và report latency.
-- Số cases confirmed defect vs false positive; thời gian triage/remediation.
-- Browser regression test coverage ở các components quan trọng.
+- WAF rule matches by operation/action and rule version.
+- CSP/TT violations by route, policy/release, and browser support cohort.
+- Count of remaining `untrusted → raw HTML sink` paths in static analysis.
+- Sanitizer transforms/rejects by policy version.
+- Ingest failures, dropped events, queue backlogs, and report latency.
+- Confirmed defects vs false positives; triage and remediation turnaround times.
+- Browser regression test coverage on critical components.
 
-### 33.2. Mẫu số quyết định ý nghĩa
+### 33.2. Denominators determine meaning
 
 ~~~text
 TT violation rate =
-  violations ở browsers có TT enforcement
-  / sessions hoặc protected sink opportunities của chính cohort đó
+  violations on browsers enforcing TT
+  / sessions or protected sink opportunities in that exact cohort
 ~~~
 
-Công thức là **khái niệm**; không phải mọi implementation đều đo được sink opportunities. Nếu chỉ 10% users có policy, không chia count cho 100% users rồi tuyên bố độ an toàn toàn hệ thống.
+This formula is **conceptual**; not all implementations measure sink opportunities directly. If only 10% of users have the policy active, never divide counts by 100% of users to boast system safety.
 
-### 33.3. Health là chỉ số độc lập
+### 33.3. Health is an independent metric
 
-Một dashboard có thể hiển thị:
+A dashboard can display:
 
 ~~~text
 Edge event ingestion: operational/degraded
@@ -1335,248 +1335,248 @@ Critical browser renderer tests: passed/failed
 Security event queue backlog/drop rate: monitored
 ~~~
 
-Nếu collector ngắt và event count về zero, phải hiện **telemetry gap**, không hiển thị trạng thái “không có XSS”.
+If collectors fail and event counts hit zero, display a **telemetry gap**, never “no XSS”.
 
-### 33.4. Không cho raw payload làm metrics labels
+### 33.4. Keep raw payloads out of metric labels
 
-User-provided URL, string hoặc field names có thể lộ PII và tạo cardinality explosion. Dùng **fixed enums, route templates, bounded sampling**; full evidence cần một kho riêng được phân quyền.
+User-supplied URLs, strings, or field names leak PII and cause cardinality explosions. Use **fixed enums, route templates, and bounded sampling**; put full evidence in an access-controlled store.
 
-## 34. Incident response khi nghi ngờ hoặc xác nhận XSS
+## 34. Incident response when XSS is suspected or confirmed
 
-### 34.1. Xác minh mức độ
+### 34.1. Verify severity and scope
 
-Xác định source/sink, route, policy/release, persistence, viewer roles và bằng chứng browser behavior. Đừng chờ chứng minh attacker khai thác thành công mới sửa một direct unsafe source-to-sink path.
+Identify source/sink, route, policy/release, persistence, viewer roles, and browser evidence. Never wait for proof of active exploitation before fixing an exposed unsafe source-to-sink path.
 
-### 34.2. Containment theo đúng ranh giới
+### 34.2. Boundary-targeted containment
 
-1. Chuyển plain text sang safe sink như `textContent`.
-2. Với rich HTML, dùng sanitizer allowlist đã kiểm chứng và versioned.
-3. Tạm ngừng raw preview, quarantine đúng records hoặc feature nếu cần.
-4. Kiểm các consumers: admin, email, PDF, WebView, caches.
-5. Giữ CSP/Trusted Types như defense in depth theo compatibility policy.
-6. Không chỉ tăng WAF score hoặc chạy regex xóa một vài tags.
+1. Switch plain text to safe sinks like `textContent`.
+2. For rich HTML, apply a verified, versioned allowlist sanitizer.
+3. Pause raw previews or quarantine affected records/features where necessary.
+4. Audit other consumers: admin UIs, emails, PDFs, WebViews, caches.
+5. Keep CSP/Trusted Types active as defense in depth per compatibility policies.
+6. Never rely solely on raising WAF scores or regex tag-stripping.
 
-### 34.3. Đánh giá tác động và xử lý thông tin nhạy cảm
+### 34.3. Assess impact and handle sensitive data
 
-Xác định những người xem có thể bị ảnh hưởng, dữ liệu/permissions trang và phạm vi đã render. Không khẳng định mọi cookie bị lấy: `HttpOnly` và browser controls có tác dụng khác nhau; cũng không bỏ qua khả năng request được gửi theo session. Nếu xác minh lộ tokens/sessions, thực hiện revocation/rotation, forensic và thông báo theo quy trình của tổ chức.
+Identify impacted viewers, page permissions/data, and rendered scope. Do not assume all cookies were stolen—`HttpOnly` and browser controls behave differently—nor ignore session-riding request risks. If session/token exposure is confirmed, execute revocation/rotation, forensics, and notifications per organizational policy.
 
-### 34.4. Evidence và recovery
+### 34.4. Evidence and recovery
 
-Ghi request/correlation IDs, content version, route, release, sanitizer/CSP policy. Nếu phải giữ raw content, dùng restricted evidence store. Sau khi sửa, **DOM tests, taint checks, URL/sanitizer regression** và telemetry theo release phải cùng cho thấy tình trạng cải thiện.
+Record request/correlation IDs, content versions, routes, releases, and sanitizer/CSP policies. Keep any needed raw content in restricted evidence stores. Post-fix, **DOM tests, taint checks, URL/sanitizer regressions**, and release-scoped telemetry must collectively verify improvement.
 
 ### 34.5. Postmortem
 
-Ghi root cause của trust boundary, controls có/không hoạt động, data impact đã xác minh, chi phí false positives/negatives và lý do monitoring không cảnh báo sớm. Thêm rules/tests để tránh tái diễn.
+Document trust-boundary root causes, which controls succeeded or failed, verified data impact, false-positive/negative costs, and why monitoring missed early signs. Add rules/tests to prevent recurrence.
 
-## 35. Quy trình đưa XSS detection vào vận hành
+## 35. Operationalizing XSS detection
 
-### Bước 1 — Lập danh mục routes, fields và sinks
+### Step 1 — Inventory routes, fields, and sinks
 
-Bắt đầu từ các workflows có nhiều người xem hoặc quyền cao: search result, comment, profile, chat, admin dashboard, log viewer, email templates, document preview. Ghi `sourceClass` và **sink implementation thực tế**, kể cả third-party components.
+Start with high-audience or privileged workflows: search results, comments, profiles, chat, admin dashboards, log viewers, email templates, and document previews. Document `sourceClass` and **actual sink implementations**, including third-party components.
 
-### Bước 2 — Phân loại data contract
+### Step 2 — Classify data contracts
 
-Đặt nhãn `plain_text`, `approved_rich_html`, `url`, `css_enum`, `json_data` hoặc loại thích hợp. Một rule có ý nghĩa khác nhau với mỗi class; không áp “phát hiện mọi thẻ HTML” rồi cấm viết bài hướng dẫn kỹ thuật.
+Label fields as `plain_text`, `approved_rich_html`, `url`, `css_enum`, `json_data`, etc. Rules carry distinct meanings per class; never apply “flag every HTML tag” and break technical documentation features.
 
-### Bước 3 — Sửa obvious unsafe sinks trước
+### Step 3 — Fix obvious unsafe sinks first
 
-Ưu tiên `textContent`/escaped interpolation cho plain text; URL scheme/origin allowlist cho links; sanitizer chuyên dụng cho rich HTML; bỏ `eval`, handler strings và arbitrary template compilation từ untrusted data. **Không đợi WAF/CSP reports xác nhận** một direct untrusted-to-code path đã nhìn thấy trong source.
+Use `textContent`/escaped interpolation for plain text; URL scheme/origin allowlists for links; dedicated sanitizers for rich HTML; and remove `eval`, string handlers, and arbitrary template compilation on untrusted data. **Never wait for WAF/CSP reports to confirm** an unsafe untrusted-to-code path already visible in source.
 
-### Bước 4 — Thiết kế event schema và privacy controls
+### Step 4 — Design event schemas and privacy controls
 
-Chốt `operation`, `field`, `sourceClass`, `sinkClass`, `signal`, `decision`, `policyVersion`, IDs và retention. Dùng cố định labels, hạn chế raw payload, xác định ai được xem event hay evidence.
+Lock down `operation`, `field`, `sourceClass`, `sinkClass`, `signal`, `decision`, `policyVersion`, IDs, and retention. Use fixed labels, minimize raw payloads, and define read permissions for events vs evidence.
 
-### Bước 5 — Bật tín hiệu từ nhiều tầng
+### Step 5 — Enable multi-layer signals
 
-Kết nối WAF/app validation, sanitizer decisions, CSP Report-Only và Trusted Types (nếu được hỗ trợ), cùng static analysis/DOM tests. Không coi cùng một event được báo từ nhiều tầng là **nhiều bằng chứng độc lập** nếu tất cả do một request đơn lẻ sinh ra.
+Connect WAF/app validation, sanitizer decisions, CSP Report-Only, Trusted Types (where supported), static analysis, and DOM tests. Never count the same single-request event reported across layers as **multiple independent proofs**.
 
-### Bước 6 — Kiểm CSP/report collector
+### Step 6 — Validate CSP/report collectors
 
-Kiểm headers ở route thực, browser support, report endpoint Content-Type/shape, rate/bytes limits, queue, drop metrics và spoofing threat. Bắt đầu với Report-Only khi cần kiểm compatibility, rồi triển khai enforce theo chính sách.
+Verify headers on real routes, browser support, report endpoint Content-Types/shapes, rate/byte caps, queues, drop metrics, and spoofing threats. Start in Report-Only for compatibility tuning before enforcing per policy.
 
-### Bước 7 — Tuning bằng dữ liệu hợp lệ và synthetic fixtures
+### Step 7 — Tune with valid data and synthetic fixtures
 
-Chạy regression cases: bài viết chứa HTML snippets, dấu so sánh toán, text có Unicode, URL hợp lệ/không hợp lệ và những HTML fragments được sanitizer cho phép. Ghi feedback cho false positives, không mở ngoại lệ vô thời hạn.
+Run regression suites: posts with HTML snippets, math comparisons, Unicode text, valid/invalid URLs, and sanitizer-permitted HTML fragments. Feed false positives into tuning rather than adding permanent exclusions.
 
-### Bước 8 — Xây triage queue có owner và evidence levels
+### Step 8 — Build an owned triage queue with evidence tiers
 
-Mỗi case phân biệt `candidate`, `policy_violation`, `confirmed_defect` và `incident_confirmed`. Không tự suy ra intent hay damage từ WAF signature. Cases phải có owner, SLA theo rủi ro và bước remediation kiểm chứng được.
+Distinguish `candidate`, `policy_violation`, `confirmed_defect`, and `incident_confirmed` per case. Never infer intent or damage from WAF signatures alone. Enforce owners, risk-tiered SLAs, and verifiable remediation steps.
 
-### Bước 9 — Canary và giám sát sau release
+### Step 9 — Canary and monitor post-release
 
-Rollout CSP/TT hoặc sanitizer changes theo phiên bản/cohort; quan sát legitimate content breakage, reports, render errors, queue backlog và client coverage. Chuẩn bị rollback rõ mà không mở lại raw HTML sinks như một “fix nhanh”.
+Roll out CSP/TT or sanitizer updates by version/cohort; track legitimate content breakage, reports, render errors, queue backlogs, and client coverage. Keep explicit rollback steps without reopening raw HTML sinks as a “quick fix”.
 
-### Bước 10 — Review định kỳ
+### Step 10 — Review periodically
 
-Khi thay framework, UI library, sanitizer, browser policy hoặc feature rich text, kiểm lại **sink ownership, library versions, CSP reporting và tests**. Monitoring là một lifecycle, không phải triển khai một lần rồi giữ nguyên rules mãi mãi.
+Whenever updating frameworks, UI libraries, sanitizers, browser policies, or rich-text features, re-verify **sink ownership, library versions, CSP reporting, and tests**. Monitoring is an ongoing lifecycle, not a one-time rule deployment.
 
-## 36. Những ngộ nhận phổ biến
+## 36. Common misconceptions
 
-**“Tìm thấy `<script>` nghĩa là XSS đã xảy ra.”** Không. Đó có thể chỉ là text trong một bài viết được render an toàn; phải biết sink và parser behavior.
+**“Finding `<script>` means XSS occurred.”** No. It may simply be safely rendered prose in an article; check the sink and parser behavior.
 
-**“Không có `<script>` nghĩa là không có XSS.”** Sai. XSS có nhiều context và có thể xuất hiện sau transformations hoặc ở DOM sink mà WAF không nhìn thấy.
+**“No `<script>` means no XSS.”** False. XSS spans many contexts and can emerge after transforms or inside DOM sinks unseen by the WAF.
 
-**“Regex tìm payload là một sanitizer.”** Không. Regex detection không thay HTML sanitizer, autoescaping hay safe DOM API.
+**“A payload-matching regex is a sanitizer.”** No. Regex detection never replaces HTML sanitizers, autoescaping, or safe DOM APIs.
 
-**“Input đã qua JSON parser nên không thể là XSS.”** Không. JSON value có thể được dùng trong `innerHTML`, event handler hoặc inline script context sau đó.
+**“Input passed a JSON parser, so it cannot be XSS.”** No. JSON values can still flow into `innerHTML`, event handlers, or inline script contexts later.
 
-**“WAF chặn được mọi reflected và stored XSS.”** Không. WAF có visibility hạn chế, parser differentials và không tự biết client-side DOM behavior.
+**“A WAF stops all reflected and stored XSS.”** No. WAFs suffer visibility limits, parser differentials, and blindness to client-side DOM execution.
 
-**“WAF rule match là bằng chứng malicious user.”** Không. Technical documentation, scanner hợp lệ và client bug có thể match.
+**“A WAF rule match proves a malicious user.”** No. Technical docs, authorized scanners, and client bugs trigger matches too.
 
-**“CSP Report-Only đang chặn script.”** Không. Nó chủ yếu báo vi phạm để quan sát, không enforce chính sách đó.
+**“CSP Report-Only blocks scripts.”** No. It primarily observes and reports violations without enforcing blocking for that policy.
 
-**“CSP violation chứng minh attacker chạy mã.”** Không. Violation có thể là blocked action, extension, app code hoặc policy conflict.
+**“A CSP violation proves an attacker ran code.”** No. Violations can represent blocked actions, browser extensions, app bugs, or policy conflicts.
 
-**“Trusted Types phát hiện mọi XSS.”** Không. Chỉ áp cho protected sink classes trong browsers hỗ trợ; không thay server rendering, URL policy hoặc business authorization.
+**“Trusted Types catches all XSS.”** No. It applies only to protected sink classes in supporting browsers; it does not replace server rendering, URL policies, or authorization.
 
-**“Trusted Types policy trả lại raw input là đủ an toàn.”** Không. Pass-through policy làm mất kiểm soát nội dung.
+**“A Trusted Types policy returning raw input is safe enough.”** No. Pass-through policies surrender content control.
 
-**“Sanitizer làm thay đổi HTML nghĩa là payload đang tấn công.”** Không. Sanitizer còn normalize markup và loại các thuộc tính không cần thiết từ dữ liệu hợp lệ.
+**“Sanitizer modifications mean the payload was an attack.”** No. Sanitizers also normalize markup and strip harmless unallowed attributes from normal content.
 
-**“Không có sanitizer transformation nghĩa là HTML an toàn cho mọi sink.”** Không. Output policy có phạm vi; HTML-safe fragment không tự là JS/CSS/SQL-safe.
+**“No sanitizer edits mean HTML is safe for any sink.”** No. Output policies are scoped; an HTML-safe fragment is not automatically JS/CSS/SQL-safe.
 
-**“Stored comment đã sạch từ lúc ghi thì mọi consumer đều sạch.”** Không. Consumer mới có thể dùng raw HTML path, hoặc sanitizer/version/context thay đổi.
+**“A stored comment cleaned at write time is safe for all consumers.”** No. New consumers may invoke raw HTML paths, or sanitizer versions/contexts may drift.
 
-**“Dữ liệu trong log là trusted.”** Không. Log line có thể chứa user input; analyst dashboard phải hiển thị như text.
+**“Data inside logs is trusted.”** No. Log entries can carry user input; analyst dashboards must render them strictly as text.
 
-**“URL percent-encoding chặn được mọi script URL.”** Không. URL scheme/origin và HTML/JS context policy là những lớp khác nhau.
+**“URL percent-encoding stops all script URLs.”** No. URL scheme/origin validation and HTML/JS context policies are distinct layers.
 
-**“Chạy detector decode đến khi không đổi là chắc chắn hơn.”** Không. Nó có thể hiểu khác ứng dụng và tạo false positives/negatives; mỗi parser stage cần contract rõ.
+**“Decoding repeatedly in detectors until unchanged is more accurate.”** No. It diverges from app behavior and induces false positives/negatives; bind each parser stage to its real contract.
 
-**“Một CSP report tới collector đã được xác thực.”** Không. Report endpoint nhận client data và có thể bị gửi giả/spam.
+**“CSP reports arriving at collectors are authenticated.”** No. Report endpoints receive raw client data vulnerable to spoofing and spam.
 
-**“Dùng `blocked-uri` nguyên văn làm metric label tốt hơn.”** Không. Nó có thể chứa data nhạy cảm hoặc gây high cardinality.
+**“Using raw `blocked-uri` as a metric label is more informative.”** No. It risks leaking sensitive data and exploding cardinality.
 
-**“Hash raw payload là hoàn toàn ẩn danh.”** Không. Hash chuỗi ngắn dễ bị đoán, và có thể liên kết hành vi; cân nhắc key/retention/scope.
+**“Hashing raw payloads guarantees anonymity.”** No. Short strings fall to dictionary guessing and remain linkable; evaluate keys, retention, and scope.
 
-**“Không nhận được báo cáo trong nhiều ngày chứng minh không có XSS.”** Không. Collector có thể hỏng hoặc browser không hỗ trợ policy.
+**“Zero reports over several days proves zero XSS.”** No. Collectors may be dead or browsers may not support the policy.
 
-**“Chỉ cần alert count là đo được risk.”** Không. Cần mẫu số, coverage, traffic, severity, confirmed defects và data impact.
+**“Alert count alone measures risk.”** No. Consider denominators, coverage, traffic, severity, confirmed defects, and data impact.
 
-**“Có cảnh báo thì phải khóa account ngay.”** Không. Cần triage, intent evidence và abuse policy để tránh gây hại người dùng hợp lệ.
+**“An alert requires locking the account immediately.”** No. Triage, intent evidence, and abuse policies are needed to avoid harming legitimate users.
 
-**“Test UI thấy ký tự `<` được hiển thị là đủ.”** Không. Test phải kiểm DOM structure, attributes, URLs và actual browser parser context.
+**“Seeing `<` rendered literally in UI tests is enough.”** No. Tests must check DOM structure, attributes, URLs, and real browser parser contexts.
 
-**“CSP/TT có thể thay sửa `innerHTML`.”** Không. Chúng là defense in depth; code nên dùng safe sink hoặc sanitizer phù hợp.
+**“CSP/TT can substitute for fixing `innerHTML`.”** No. They are defense in depth; code must use safe sinks or verified sanitizers.
 
-**“Payload detection đã bao phủ PDF và WebView.”** Không. Những renderers này có capabilities riêng và có thể không gửi browser CSP reports.
+**“Payload detection covers PDF and WebViews automatically.”** No. Those renderers possess unique capabilities and rarely send browser CSP reports.
 
-**“Tăng WAF threshold khi false positive là cách duy nhất.”** Không. Có thể sửa field classification, phân biệt content types, sửa app contract và tăng sink observability.
+**“Raising WAF thresholds is the only fix for false positives.”** No. Refine field classifications, separate content types, tighten app contracts, and instrument sinks.
 
-**“Nhìn thấy exception khi template render là bằng chứng SSTI.”** Không. Lỗi template có nhiều nguyên nhân; SSTI cần chứng cứ untrusted source được compile/interpreted.
+**“Template render exceptions prove SSTI.”** No. Template errors have many causes; SSTI requires proof untrusted source was compiled/interpreted.
 
-**“Một SIEM event tự khai severity=critical nghĩa là incident confirmed.”** Không. Event từ client hoặc service ít tin cậy có thể bị giả; severity phải do policy/evidence tính.
+**“A SIEM event claiming `severity=critical` means a confirmed incident.”** No. Client or low-trust events can be forged; compute severity from verified evidence and policy.
 
-## 37. Checklist trước khi merge và đưa monitoring vào production
+## 37. Pre-merge and production readiness checklist
 
-1. **Scope:** Đã liệt kê route, field, template và consumer quan trọng?
-2. **Data contracts:** Biết field nào là plain text, rich HTML, URL hay CSS data?
-3. **Sink mapping:** Đã xác định final HTML/JS/URL/CSS/DOM sinks?
-4. **Safe rendering:** Plain text luôn dùng text node/escaped template?
-5. **Rich HTML:** Có sanitizer allowlist, version, integration tests?
-6. **URL:** Scheme/origin/path/resource policy độc lập với HTML escaping?
-7. **Script:** Không nối user data vào `eval`, handler code, template source?
-8. **Stored flow:** Có mapping write revision → các consumer/renderers?
-9. **DOM flow:** Có tests cho `location`, storage, postMessage và wrappers?
-10. **WAF contract:** Hiểu WAF parsing/normalization khác backend chỗ nào?
-11. **WAF false positives:** Có test content kỹ thuật/Markdown hợp lệ?
-12. **CSP:** Report-Only/enforce được ghi rõ và test trên browser thật?
-13. **CSP reporting:** Endpoint chịu byte/rate limits và không echo input?
-14. **Report authenticity:** Không coi browser report là server-authenticated fact?
-15. **Trusted Types:** Có feature support matrix và bảo vệ sink classes đúng?
-16. **TT policies:** Không tạo pass-through để làm hết warning?
-17. **Source-to-sink rules:** Có static/taint review cho raw HTML helpers?
-18. **Representation:** Detector biết data đã URL/JSON/HTML-decode ở bước nào?
-19. **No re-decoding:** Không canonicalize lặp không theo application contract?
-20. **Rule versioning:** Rule IDs/versions/field policies được ghi trong events?
-21. **Semantic labels:** Không gọi mọi match là successful XSS?
-22. **Confidence:** Có phân biệt input hint, policy violation và verified defect?
-23. **Impact:** Severity xét role/origin/persistence/audience?
-24. **Telemetry schema:** Event fields dùng enums/route templates?
-25. **Privacy:** Không log raw payload/body/secret theo mặc định?
-26. **Hashing:** Pseudonymization có key, retention và threat model nếu cần?
-27. **Log UI:** Analyst dashboard render event text an toàn?
-28. **Metrics:** Labels không chứa full URL/user text/tenant IDs thô?
-29. **RBAC:** Event/evidence APIs có quyền và tenant isolation?
-30. **Collector limits:** Ingress, queue, size, CPU/rate và drop metrics bounded?
-31. **Health:** Có tín hiệu báo collector/reporter ngừng hoạt động?
-32. **Sampling:** Tỷ lệ và mẫu số đo được ghi rõ?
-33. **Coverage:** Có browser support denominator và route coverage?
-34. **Correlation:** IDs đến từ trusted sources, không do client tự khai?
-35. **Deduplication:** Không tạo duplicate incidents từ cùng request?
-36. **Triage:** Có owner, queue, evidence levels và review false positives?
-37. **Response:** Fix unsafe sink, không chỉ tăng WAF score?
-38. **Tests:** Có DOM, sanitizer, URL, CSP/TT và log privacy assertions?
-39. **Non-browser:** Email, PDF, WebView, SSR và admin dashboard được review?
-40. **Rollout:** Có canary, compatibility metrics và rollback policy an toàn?
-41. **Upgrade:** Framework/sanitizer/WAF/browser policy changes chạy regression?
-42. **Audit:** Có quy trình incident response và bằng chứng đã giảm thiểu?
-43. **Governance:** Các ngoại lệ rule/sink có owner, expiry và lý do?
-44. **Defense in depth:** Detection không được dùng thay output encoding và authorization?
+1. **Scope:** Are critical routes, fields, templates, and consumers inventoried?
+2. **Data contracts:** Is each field classified as plain text, rich HTML, URL, or CSS data?
+3. **Sink mapping:** Are final HTML/JS/URL/CSS/DOM sinks identified?
+4. **Safe rendering:** Does plain text always use text nodes or escaped templates?
+5. **Rich HTML:** Do sanitizers enforce allowlists, versioning, and integration tests?
+6. **URLs:** Are scheme/origin/path/resource policies independent of HTML escaping?
+7. **Scripts:** Is user data kept out of `eval`, handler strings, and template sources?
+8. **Stored flows:** Are write revisions mapped to all downstream consumers/renderers?
+9. **DOM flows:** Are `location`, storage, `postMessage`, and wrappers tested?
+10. **WAF contract:** Are WAF vs backend parsing/normalization differences understood?
+11. **WAF false positives:** Are technical content and valid Markdown tested?
+12. **CSP:** Are Report-Only/enforced policies documented and tested in real browsers?
+13. **CSP reporting:** Do endpoints enforce byte/rate limits without echoing input?
+14. **Report authenticity:** Are browser reports never treated as server-authenticated facts?
+15. **Trusted Types:** Is there a support matrix protecting appropriate sink classes?
+16. **TT policies:** Are pass-through policies barred from silencing warnings?
+17. **Source-to-sink rules:** Are static/taint checks enabled for raw HTML helpers?
+18. **Representation:** Do detectors track URL/JSON/HTML decode stages accurately?
+19. **No re-decoding:** Do detectors avoid arbitrary re-canonicalization outside app contracts?
+20. **Rule versioning:** Do events include rule IDs/versions/field policies?
+21. **Semantic labels:** Are matches prevented from automatically claiming successful XSS?
+22. **Confidence:** Are input hints, policy violations, and verified defects distinct?
+23. **Impact:** Does severity factor in role/origin/persistence/audience?
+24. **Telemetry schema:** Do event fields use bounded enums/route templates?
+25. **Privacy:** Are raw payloads/bodies/secrets excluded by default?
+26. **Hashing:** Do pseudonyms enforce keys, retention, and threat-model checks?
+27. **Log UI:** Do analyst dashboards render event text safely?
+28. **Metrics:** Do labels omit full URLs, user text, and raw tenant IDs?
+29. **RBAC:** Do event/evidence APIs enforce permissions and tenant isolation?
+30. **Collector limits:** Are ingress, queues, sizes, CPU/rates, and drop metrics bounded?
+31. **Health:** Are there alerts when collectors/reporters go silent?
+32. **Sampling:** Are sampling rates and denominators explicitly recorded?
+33. **Coverage:** Are browser support denominators and route coverage tracked?
+34. **Correlation:** Do IDs come from trusted sources rather than client claims?
+35. **Deduplication:** Are duplicate incidents prevented for a single request?
+36. **Triage:** Are owners, queues, evidence tiers, and false-positive reviews defined?
+37. **Response:** Do fixes target unsafe sinks rather than raising WAF scores alone?
+38. **Tests:** Are DOM, sanitizer, URL, CSP/TT, and log-privacy assertions in place?
+39. **Non-browser:** Are email, PDF, WebView, SSR, and admin dashboards reviewed?
+40. **Rollout:** Are canarying, compatibility metrics, and safe rollbacks configured?
+41. **Upgrades:** Do framework/sanitizer/WAF/browser policy upgrades trigger regressions?
+42. **Audit:** Are incident response workflows and mitigation proofs documented?
+43. **Governance:** Do rule/sink exceptions have owners, expirations, and rationales?
+44. **Defense in depth:** Is detection kept strictly complementary to output encoding and authz?
 
-## 38. Câu hỏi tự đánh giá
+## 38. Self-check questions
 
-**Câu 1.** XSS payload detection khác XSS prevention thế nào?
+**Q1.** How does XSS payload detection differ from XSS prevention?
 
-**Trả lời:** Detection tìm tín hiệu input/sink/policy liên quan XSS để điều tra; prevention ngăn untrusted data trở thành HTML/JS/URL syntax nguy hiểm. Detection không thay safe DOM sink hoặc sanitizer.
+**A:** Detection surfaces XSS-related input/sink/policy signals for investigation; prevention stops untrusted data from becoming dangerous HTML/JS/URL syntax. Detection does not replace safe DOM sinks or sanitizers.
 
-**Câu 2.** Vì sao một chuỗi `<b>hello</b>` không tự là XSS?
+**Q2.** Why isn't `<b>hello</b>` automatically XSS?
 
-**Trả lời:** Nó có thể là nội dung kỹ thuật hợp lệ. Nếu hiển thị bằng `textContent`, browser không tạo element từ string; phải biết dữ liệu đi đến sink nào.
+**A:** It may be valid technical content. When rendered via `textContent`, browsers create no elements from the string; the actual sink determines risk.
 
-**Câu 3.** WAF báo XSS rule matched có chứng minh browser đã chạy script không?
+**Q3.** Does a WAF XSS rule match prove a browser ran a script?
 
-**Trả lời:** Không. WAF nhìn request và rules của nó; không tự quan sát context cuối, khả năng render, execution hay tác động.
+**A:** No. WAFs inspect incoming requests against rules without observing final context, rendering, execution, or impact.
 
-**Câu 4.** CSP Report-Only khác CSP enforce ở đâu?
+**Q4.** How does CSP Report-Only differ from CSP enforce?
 
-**Trả lời:** Report-Only dùng để quan sát policy violations mà không chặn chỉ vì policy đó; enforce yêu cầu browser áp các directive được hỗ trợ. Cả hai đều cần test browser support và reporting transport.
+**A:** Report-Only observes policy violations without blocking solely for that policy; enforce instructs browsers to apply supported directives. Both require testing browser support and reporting transport.
 
-**Câu 5.** Một Trusted Types violation chứng minh điều gì?
+**Q5.** What does a Trusted Types violation prove?
 
-**Trả lời:** Trên browser có enforcement, một protected sink đã nhận value không đáp ứng typed policy. Nó chỉ ra code path cần review, không tự chứng minh input là exploit.
+**A:** On enforcing browsers, a protected sink received a value violating typed policies. It highlights a code path for review without proving the input was a working exploit.
 
-**Câu 6.** Vì sao raw CSP report không nên là bằng chứng duy nhất để xử phạt user?
+**Q6.** Why shouldn't raw CSP reports alone justify penalizing a user?
 
-**Trả lời:** Report endpoint nhận dữ liệu từ client, có thể bị gửi giả; report cũng có thể do extensions hoặc ứng dụng chính gây ra. Cần server/browser/code evidence tương quan.
+**A:** Report endpoints ingest client data that can be spoofed; reports can also stem from extensions or app code itself. Require correlated server/browser/code evidence.
 
-**Câu 7.** Bài viết học HTML có tags liên tục bị XSS detector đánh dấu; nên xử lý thế nào?
+**Q7.** An HTML tutorial keeps tripping XSS detectors; how should this be handled?
 
-**Trả lời:** Kiểm field contract là technical content/rich text, giảm độ nhạy của markup-like hint và tập trung vào sanitizer/URL/sink policy. Không cấm ký tự hợp lệ trên toàn hệ thống.
+**A:** Verify the field contract is technical/rich text, dial down markup-like heuristics, and focus on sanitizer/URL/sink policies rather than banning valid characters system-wide.
 
-**Câu 8.** Tại sao stored XSS detection phải liên kết write với read?
+**Q8.** Why must stored XSS detection link writes with reads?
 
-**Trả lời:** Nội dung có thể được lưu lâu trước khi admin hoặc user khác xem. Lỗi có thể nằm ở consumer mới, không phải bước ghi; cần content version và consumer/sink correlation.
+**A:** Content may sit stored long before an admin or another user views it. Flaws often enter via new consumers rather than writes, requiring content-version and consumer/sink correlation.
 
-**Câu 9.** Làm sao tránh SIEM trở thành nơi lưu dữ liệu nhạy cảm?
+**Q9.** How do you prevent SIEMs from becoming sensitive data stores?
 
-**Trả lời:** Dùng structured fixed labels, request/content references, redaction/minimization, RBAC và retention. Raw evidence nếu thật cần phải ở kho riêng có quyền.
+**A:** Use structured fixed labels, request/content references, redaction/minimization, RBAC, and retention. Keep any strictly necessary raw evidence in separate access-controlled stores.
 
-**Câu 10.** Zero CSP reports chứng minh điều gì?
+**Q10.** What do zero CSP reports prove?
 
-**Trả lời:** Chỉ chứng minh collector không ghi nhận events trong khoảng quan sát. Cần kiểm headers, browser support, traffic, network, sampling và health trước khi suy luận thêm.
+**A:** Only that collectors recorded no events in the window. Verify headers, browser support, traffic, network, sampling, and health before concluding anything else.
 
-**Câu 11.** Cách kiểm tra một component không diễn giải plain text thành HTML là gì?
+**Q11.** How do you verify a component does not interpret plain text as HTML?
 
-**Trả lời:** Dùng synthetic markup-like string trên browser test và assert `textContent` giữ nguyên, DOM không tạo element/handler ngoài ý định; review source-to-sink path.
+**A:** Pass synthetic markup-like strings in browser tests and assert `textContent` stays intact with zero unintended DOM elements/handlers; also review the source-to-sink path.
 
-**Câu 12.** Khi phát hiện một admin grid dùng `innerHTML` trực tiếp với comment, nên làm gì?
+**Q12.** Finding an admin grid passing comments directly to `innerHTML`, what should you do?
 
-**Trả lời:** Xác nhận data flow, sửa renderer dùng text nodes hoặc sanitizer chính sách nếu thật cần rich HTML; tìm các consumers khác, thêm tests và giám sát rollout. Không chỉ thêm regex/WAF rule.
+**A:** Confirm the data flow, switch the renderer to text nodes or a policy sanitizer if rich HTML is genuinely required, audit sibling consumers, add tests, and monitor rollout—not just add regexes/WAF rules.
 
-**Câu 13.** Vì sao need denominator khi vẽ biểu đồ violations?
+**Q13.** Why are denominators required when graphing violation counts?
 
-**Trả lời:** Số reports phụ thuộc traffic, policy rollout và browser support. So sánh counts thuần giữa hai ngày có thể tạo kết luận sai về mức độ rủi ro.
+**A:** Report counts depend on traffic, policy rollouts, and browser support. Comparing raw counts across days misrepresents actual risk.
 
-**Câu 14.** Monitoring XSS có thể bị DoS không?
+**Q14.** Can XSS monitoring itself suffer DoS?
 
-**Trả lời:** Có. Regex tốn CPU, spam report endpoint, raw payload logging và metric cardinality cao có thể cạn tài nguyên. Detector cần byte/rate/queue/retention limits.
+**A:** Yes. Expensive regexes, spammed report endpoints, raw payload logging, and high metric cardinality can exhaust resources. Enforce byte/rate/queue/retention caps.
 
-## 39. Ghi nhớ
+## 39. Remember
 
-**XSS payload detection là một hệ thống quan sát dựa trên nhiều tín hiệu chứ không phải một regex tìm từ khóa.** Nó liên kết source, field contract, transforms, output sink, browser policy và data-flow evidence để phân biệt: input trông giống markup; validator/sanitizer/WAF/Trusted Types/CSP phát hiện hoặc chặn hành vi; code path dùng unsafe sink; và lỗi XSS đã được xác minh trong môi trường được phép.
+**XSS payload detection is a multi-signal observation system, not a keyword-hunting regex.** It connects source, field contracts, transformations, output sinks, browser policies, and dataflow evidence to distinguish markup-like inputs; validator/sanitizer/WAF/Trusted Types/CSP blocks; code paths using unsafe sinks; and verified XSS defects in authorized environments.
 
-**Cách triển khai đáng tin cậy:** bảo vệ dữ liệu tại sink bằng text API/autoescape, sanitizer và URL policy → thu structured metadata từ edge, app, renderer và browser → giảm thiểu dữ liệu nhạy cảm → correlate bằng trusted IDs → triage theo confidence/impact → sửa đúng trust boundary → kiểm thử hồi quy và theo dõi policy version, coverage, collector health. CSP, Trusted Types, WAF, detection rules và SIEM là **defense in depth**, không thay thế source-to-sink security design.
+**Reliable implementation:** guard data at sinks via text APIs/autoescaping, sanitizers, and URL policies → collect structured metadata from edge, app, renderer, and browser → minimize sensitive data → correlate via trusted IDs → triage by confidence/impact → fix the exact trust boundary → regression-test and track policy versions, coverage, and collector health. CSP, Trusted Types, WAF, detection rules, and SIEM are **defense in depth**, never replacements for source-to-sink security design.
 
-Đây là ứng dụng của nguyên tắc trong **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **dữ liệu chưa tin cậy không được tự quyết định cú pháp hoặc khả năng thực thi của interpreter; hệ thống giám sát cũng không được tự biến dữ liệu đó thành một nguồn rò rỉ hay tấn công mới**. Một kết luận an ninh tốt luôn nêu **đã quan sát điều gì, tại ranh giới nào, với giới hạn bằng chứng ra sao**.
+This applies the principle from **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **untrusted data must never dictate interpreter syntax or execution capabilities; nor should monitoring turn that data into a new leakage or attack vector**. Sound security conclusions always state **what was observed, at which boundary, and within what evidence limits**.

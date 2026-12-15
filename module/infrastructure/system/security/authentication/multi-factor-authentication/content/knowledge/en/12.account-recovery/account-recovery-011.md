@@ -1,119 +1,119 @@
-# Ghi vết, giới hạn tần suất và chống lạm dụng gây khóa tài khoản
+# Logging, Rate Limiting, and Preventing Lockout Abuse
 
-## 1. Vì sao khôi phục tài khoản vừa cần bảo vệ vừa cần duy trì khả năng truy cập?
+## 1. Why Must Account Recovery Both Protect and Preserve Accessibility?
 
-Một người dùng mất điện thoại chứa ứng dụng MFA, nên mở chức năng **Khôi phục quyền truy cập**. Hệ thống gửi mã xác minh và cho phép người đó đăng ký authenticator mới. Đây là luồng thiết yếu; nếu bảo vệ yếu, kẻ gian có thể dùng nó để **đi vòng qua MFA**. Nếu bảo vệ quá cứng, chỉ cần người khác nhập sai mã hoặc yêu cầu gửi mã liên tục cho tài khoản nạn nhân là nạn nhân bị **khóa ngoài**.
+A user loses the phone holding their MFA app and opens **Access Recovery**. The system sends a verification code and lets them enroll a new authenticator. This flow is essential; if weakly protected, attackers can use it to **bypass MFA**. If overly rigid, an outsider merely typing wrong codes or spamming code requests against a victim's account leaves the victim **locked out**.
 
-Ba mục tiêu phải được đáp ứng **đồng thời**:
+Three goals must be met **simultaneously**:
 
-1. **Ghi vết (audit):** đủ bằng chứng để biết ai yêu cầu, chuyện gì xảy ra, các kiểm tra nào được thực hiện và ai phê duyệt thay yếu tố.
-2. **Giới hạn tần suất (rate limiting/throttling):** chống đoán recovery code, spam gửi mã, tự động hóa hàng loạt và lạm dụng hỗ trợ.
-3. **Chống lạm dụng gây khóa tài khoản (anti-lockout/anti-DoS):** không để hành động **chưa được xác minh của người ngoài** dễ dàng làm chủ tài khoản mất khả năng đăng nhập hoặc phải khôi phục thêm lần nữa.
+1. **Audit logging:** enough evidence to know who requested, what happened, which checks ran, and who approved factor changes.
+2. **Rate limiting / throttling:** preventing recovery code guessing, code-delivery spam, mass automation, and support abuse.
+3. **Anti-lockout / anti-DoS:** preventing **unverified actions by outsiders** from easily locking owners out or forcing repeated recoveries.
 
-Bài nằm trong chương **Khôi phục quyền truy cập**, thuộc module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Phạm vi là **bảo mật chung**, độc lập với ngôn ngữ lập trình và nhà cung cấp sản phẩm.
+This lesson belongs to the **Access Recovery** chapter within module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to **understand the nature of multi-factor authentication and related factors**. The scope is **general security**, independent of programming languages and product vendors.
 
-> **Nguyên tắc xuyên suốt:** “Chặn kẻ đoán mã” và “tránh kẻ gây khóa nạn nhân” không đối lập. Hạn chế phải được đặt **đúng đối tượng**: request, mã, authenticator, tài khoản, nguồn và quy trình hỗ trợ; không đánh đồng **yêu cầu khôi phục chưa chứng minh danh tính** với **hành động có quyền quản trị tài khoản**.
+> **Guiding principle:** “Stopping code guessers” and “preventing victim lockouts” are not opposites. Limits must target the **right objects**: requests, codes, authenticators, accounts, sources, and support workflows—never equating an **unverified recovery request** with an **administrative account-locking action**.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **recovery request**, **identity verification**, **recovery proof**, **authenticator re-binding**, **account lockout** và **session revocation**.
-- Nêu những sự kiện phải ghi vết ở từng giai đoạn và thiết kế log **không chứa bí mật**.
-- Xây dựng rate limiting nhiều lớp cho **gửi mã, nhập mã, thử recovery code, đổi kênh liên hệ và helpdesk**.
-- Phân tích việc đếm sai theo IP đơn lẻ, reset bộ đếm khi gửi mã mới hoặc giới hạn chỉ ở frontend.
-- Thiết kế phản ứng giảm bot nhưng không tạo cơ chế khóa vô hạn theo ý kẻ tấn công.
-- Giữ thông báo phản hồi trung tính để hạn chế **dò tài khoản tồn tại (account enumeration)**.
-- Phân biệt chống **account takeover** với chống **denial of service** trong chức năng recovery.
-- Kiểm tra tính nguyên tử, thời hạn và một lần dùng của recovery token/code.
-- Thiết kế cảnh báo độc lập, xử lý sự cố, thử nghiệm và tiêu chí nghiệm thu.
+- Distinguish **recovery requests**, **identity verification**, **recovery proofs**, **authenticator re-binding**, **account lockout**, and **session revocation**.
+- List events to log at each stage and design **secret-free** logs.
+- Build multi-layered rate limiting for **sending codes, entering codes, trying recovery codes, swapping contact channels, and helpdesk**.
+- Analyze counting failures solely by IP, resetting counters upon new code sends, or frontend-only limits.
+- Design bot mitigation that does not hand attackers an indefinite lockout lever.
+- Keep responses neutral to mitigate **account enumeration**.
+- Distinguish preventing **account takeover** from preventing **denial of service** in recovery features.
+- Verify atomicity, expiration, and single-use of recovery tokens/codes.
+- Design independent alerts, incident handling, tests, and acceptance criteria.
 
-## 3. Khái niệm và ranh giới của một luồng recovery
+## 3. Concepts and Boundaries of a Recovery Flow
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Account recovery** | Khôi phục khi người dùng mất quyền kiểm soát authenticator cần thiết để xác thực ở mức mong muốn | Mất cả điện thoại TOTP và khóa bảo mật dự phòng |
-| **Recovery request** | Một đề nghị khôi phục được khởi tạo | Nhập email và bấm “Không thể đăng nhập” |
-| **Recovery proof** | Bằng chứng theo quy trình đã định | Saved recovery code, issued code, recovery contact hoặc chứng minh lại danh tính |
-| **Rate limit** | Giới hạn số thao tác trong cửa sổ thời gian hoặc theo trạng thái | Chỉ gửi một số lượng mã nhất định theo tài khoản/kênh |
-| **Throttling/backoff** | Tăng thời gian chờ hoặc giảm tốc độ khi có rủi ro | Chờ lâu hơn sau nhiều lần xác minh thất bại |
-| **Lockout** | Tạm hoặc lâu dài không cho một loại truy cập/thao tác | Ngừng chấp nhận một authenticator do vượt ngưỡng |
-| **Audit log** | Dấu vết sự kiện phục vụ kiểm tra và điều tra | Sự kiện “recovery code invalid”, không lưu mã đã nhập |
-| **Authenticator binding** | Gắn yếu tố mới với đúng tài khoản sau khi phục hồi | Đăng ký passkey mới và xác nhận credential |
-| **Session revocation** | Thu hồi quyền sử dụng phiên/token hiện có | Đăng xuất phiên lạ sau nghi chiếm tài khoản |
+| **Account recovery** | Restoring access when users lose control of authenticators needed for desired assurance | Losing both TOTP phone and backup security key |
+| **Recovery request** | An initiated recovery proposal | Entering email and clicking “Unable to sign in” |
+| **Recovery proof** | Evidence per defined workflow | Saved recovery code, issued code, recovery contact, or identity re-proofing |
+| **Rate limit** | Limiting action count within a time window or by state | Sending only a fixed number of codes per account/channel |
+| **Throttling / backoff** | Increasing delays or slowing pace when risk rises | Longer waits after repeated failed verifications |
+| **Lockout** | Temporarily or permanently blocking an access/action type | Stopping acceptance of one authenticator after exceeding threshold |
+| **Audit log** | Event trail for inspection and investigation | Event “recovery code invalid,” omitting the entered code |
+| **Authenticator binding** | Attaching a new factor to the exact account post-recovery | Enrolling new passkey and confirming credential |
+| **Session revocation** | Revoking use of existing sessions/tokens | Signing out unfamiliar sessions after suspected takeover |
 
-**Không phải mọi thao tác “quên mật khẩu” là account recovery theo định nghĩa NIST.** Nếu người dùng vẫn có thể xác thực bằng authenticator khác và chỉ thay mật khẩu, đó có thể là **gắn authenticator mới**. Account recovery khi không còn các authenticator cần thiết có yêu cầu riêng về chứng cứ và thông báo.
+**Not every “forgot password” action is NIST-defined account recovery.** If the user can still authenticate via another authenticator and only swaps passwords, that may be **binding a new authenticator**. Account recovery when lacking needed authenticators carries dedicated evidence and notification mandates.
 
-**Đừng gộp mật khẩu, mã khôi phục, số điện thoại và recovery contact** vào một biến “đã xác minh” không rõ mức độ tin cậy: bằng chứng khác nhau có khả năng bị tấn công và mức bảo đảm khác nhau.
+**Never merge passwords, recovery codes, phone numbers, and recovery contacts** into a single murky “verified” boolean: distinct evidence carries distinct attack surfaces and assurance levels.
 
-## 4. Mô hình đe dọa theo từng điểm vào
+## 4. Threat Model by Entry Point
 
-| Đường bị lạm dụng | Mục tiêu của kẻ gian | Tác động có thể xảy ra | Điểm kiểm soát |
+| Abused path | Attacker goal | Potential impact | Control point |
 |---|---|---|---|
-| **Bắt đầu khôi phục** | Thử danh sách email hoặc gây spam thông báo | Lộ tài khoản có tồn tại; quấy rối | Phản hồi trung tính, giới hạn yêu cầu, chống bot |
-| **Gửi lại mã** | Làm tràn SMS/email hoặc cấp thêm lượt đoán | Tốn chi phí, nạn nhân bỏ lỡ mã thật | Hạn mức issuance, giữ bộ đếm verify |
-| **Nhập mã xác minh** | Đoán OTP ngắn hoặc token | Chiếm quyền đổi yếu tố | Giới hạn theo account + challenge + nguồn; tiêu thụ một lần |
-| **Thử saved recovery codes** | Dò mã dự phòng | Bypass MFA | Sinh mã đủ mạnh, lưu được bảo vệ, throttling và invalidation |
-| **Đổi địa chỉ nhận mã** | Gắn email/số của kẻ gian | Khôi phục tới kênh không đáng tin | Xác minh quyền đổi địa chỉ, xác minh kênh mới |
-| **Liên hệ helpdesk** | Giả mạo người dùng, yêu cầu hỗ trợ bỏ qua MFA | Gắn authenticator trái phép | Identity proofing, quyền nhân viên, phê duyệt, audit |
-| **Khai thác giới hạn sai** | Cố ý nhập sai mã để khóa chủ tài khoản | DoS tài khoản mục tiêu | Tách khóa challenge khỏi khóa tài khoản, backoff có giới hạn |
-| **Phát lại recovery token** | Dùng mã đã thành công lần nữa | Gắn nhiều thiết bị/phiên trái phép | Một lần dùng, cập nhật trạng thái nguyên tử |
-| **Lợi dụng phiên cũ** | Tiếp tục truy cập sau khi recovery | Giữ quyền truy cập dù yếu tố đã thay | Kiểm kê phiên, refresh/API tokens và chính sách thu hồi |
+| **Initiating recovery** | Probe email lists or flood alerts | Account existence leak; harassment | Neutral responses, request limits, anti-bot |
+| **Resending codes** | Flood SMS/email or gain extra guessing attempts | Costs money, victim misses real codes | Issuance caps, preserve verification counters |
+| **Entering verification codes** | Guess short OTPs or tokens | Seize factor-swap rights | Limits per account + challenge + source; single-use consumption |
+| **Trying saved recovery codes** | Brute-force backup codes | MFA bypass | Strong random generation, protected storage, throttling, invalidation |
+| **Changing delivery address** | Bind attacker's email/phone | Recover to untrusted channel | Verify authority to change address, verify new channel |
+| **Contacting helpdesk** | Impersonate user, ask support to bypass MFA | Unauthorized authenticator binding | Identity proofing, staff RBAC, approvals, audit |
+| **Exploiting failure limits** | Deliberately fail codes to lock owner out | Target account DoS | Separate challenge locks from account locks, bounded backoff |
+| **Replaying recovery tokens** | Reuse previously succeeded code | Attach multiple rogue devices/sessions | Single-use, atomic state updates |
+| **Exploiting old sessions** | Maintain access post-recovery | Retain access despite factor changes | Inventory sessions, refresh/API tokens, revocation policy |
 
-**Hai dạng rủi ro khác nhau:** *account takeover* là kẻ gian chiếm quyền; *account lockout DoS* là kẻ gian ngăn người hợp lệ truy cập. Một biện pháp chống takeover có thể tạo DoS nếu áp dụng không đúng đối tượng.
+**Two distinct risk classes:** *account takeover* means adversaries seizing control; *account lockout DoS* means adversaries blocking rightful access. An anti-takeover control can cause DoS if applied to the wrong scope.
 
-## 5. Luồng recovery đáng tin cậy và chỗ cần ghi vết
+## 5. Trustworthy Recovery Flow and Where to Log
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu khôi phục"] --> B["Tạo request ID + ghi sự kiện"]
-    B --> C["Giới hạn yêu cầu và kênh gửi mã"]
-    C --> D{"Có được tiếp tục?"}
-    D -- Không --> E["Thông báo trung tính / backoff<br/>ghi reason và trạng thái"]
-    D -- Có --> F["Yêu cầu bằng chứng recovery<br/>theo mức bảo đảm"]
-    F --> G{"Bằng chứng đúng, còn hạn,<br/>chưa dùng, đủ điều kiện?"}
-    G -- Không --> H["Ghi sai/throttled<br/>giới hạn đúng phạm vi"]
-    G -- Có --> I["Xác minh chủ tài khoản<br/>và quyền gắn factor mới"]
-    I --> J["Tạo authenticator mới pending"]
-    J --> K{"Chứng minh kiểm soát<br/>factor mới?"}
-    K -- Không --> L["Không kích hoạt; ghi thất bại"]
-    K -- Có --> M["Kích hoạt nguyên tử<br/>thu hồi yếu tố bị ảnh hưởng"]
-    M --> N["Kiểm tra phiên/token<br/>thông báo độc lập và audit"]
+    A["Receive recovery request"] --> B["Create request ID + log event"]
+    B --> C["Rate limit requests and code channels"]
+    C --> D{"Allowed to continue?"}
+    D -- No --> E["Neutral message / backoff<br/>log reason and state"]
+    D -- Yes --> F["Require recovery evidence<br/>per assurance level"]
+    F --> G{"Evidence valid, unexpired,<br/>unused, meets rules?"}
+    G -- No --> H["Log failure/throttled<br/>limit exact scope"]
+    G -- Yes --> I["Verify owner<br/>and factor-binding rights"]
+    I --> J["Create pending new authenticator"]
+    J --> K{"Proved control<br/>of new factor?"}
+    K -- No --> L["Do not activate; log failure"]
+    K -- Yes --> M["Atomic activation<br/>revoke affected factors"]
+    M --> N["Review sessions/tokens<br/>independent alert and audit"]
 ~~~
 
-Trong trường hợp nghi tài khoản đã bị chiếm, **cô lập/thu hồi phiên đáng ngờ có thể thực hiện ngay**, không nhất thiết phải chờ hoàn tất các bước trong sơ đồ.
+When account compromise is suspected, **isolating/revoking suspicious sessions can occur immediately**, without necessarily waiting for all steps in the diagram to finish.
 
-**Ranh giới tin cậy:** trình duyệt có thể gửi yêu cầu nhưng **không tự xác nhận danh tính**; nhà cung cấp email/SMS chỉ giao thông điệp; helpdesk có thể thực hiện bước được phân quyền nhưng **không tự tuyên bố kết quả đã đạt mức cao**; verifier/IdP quyết định kết quả sau khi kiểm tra bằng chứng và trạng thái tin cậy.
+**Trust boundaries:** browsers submit requests yet **do not confirm identity**; email/SMS vendors merely deliver messages; helpdesk executes authorized steps yet **cannot declare high assurance alone**; verifiers/IdPs decide outcomes after verifying trusted evidence and state.
 
-## 6. Ghi vết ở đâu: danh mục sự kiện tối thiểu
+## 6. Where to Log: Minimum Event Catalog
 
-Một cuộc điều tra cần dựng lại được **diễn tiến**, kể cả khi có thất bại hoặc bị giới hạn, chứ không chỉ ghi “reset thành công”.
+Investigations require reconstructing the **timeline**, including failures and throttles—not merely logging “reset succeeded.”
 
-| Sự kiện | Khi nào ghi? | Mục tiêu điều tra |
+| Event | When to log? | Investigation objective |
 |---|---|---|
-| `recovery.requested` | Nhận yêu cầu hợp lệ về cú pháp | Ai/nguồn nào khởi tạo, có dấu spam không? |
-| `recovery.delivery_scheduled` | Quyết định gửi mã/thông báo | Có vượt hạn mức hoặc chuyển kênh bất thường? |
-| `recovery.delivery_failed` | Kênh gửi gặp lỗi | Phân biệt lỗi hạ tầng với kẻ gian phá kênh |
-| `recovery.proof_failed` | Mã/bằng chứng không đạt | Đếm sai và phát hiện thử mã |
-| `recovery.throttled` | Một hạn mức bị kích hoạt | Phạm vi nào chặn, tới khi nào? |
-| `recovery.proof_verified` | Bằng chứng được kiểm tra thành công | Loại bằng chứng nào đã được chấp nhận? |
-| `recovery.manual_review` | Chuyển sang hỗ trợ/kiểm tra bổ sung | Ai tiếp nhận, kiểm tra gì, quyết định nào? |
-| `recovery.factor_pending` | Bắt đầu gắn yếu tố mới | Credential nào đang chờ, có đúng tài khoản? |
-| `recovery.completed` | Khôi phục hoàn tất | Yếu tố mới nào hoạt động, yếu tố cũ nào đã thu hồi? |
-| `recovery.cancelled_or_expired` | Yêu cầu không còn hợp lệ | Có callback/OTP đến sau không? |
-| `recovery.notification_sent` | Phát cảnh báo cho chủ tài khoản | Đã cảnh báo qua những kênh nào? |
-| `recovery.reported_fraud` | Chủ tài khoản phủ nhận thao tác | Có mở điều tra, cô lập và chặn thay đổi không? |
-| `recovery.session_review` | Kiểm tra thu hồi phiên/token | Các phiên nào còn rủi ro sau recovery? |
+| `recovery.requested` | Syntactically valid request received | Who/what source initiated; spam signs? |
+| `recovery.delivery_scheduled` | Decision to send code/alert | Limits exceeded or anomalous channel shifts? |
+| `recovery.delivery_failed` | Delivery channel erred | Separate infra bugs from adversary channel interference |
+| `recovery.proof_failed` | Code/evidence invalid | Count failures and spot guessing |
+| `recovery.throttled` | A limit triggered | Which scope blocked, until when? |
+| `recovery.proof_verified` | Evidence passed checks | Which proof category was accepted? |
+| `recovery.manual_review` | Escalated to support/extra checks | Who handled, what checked, which decision? |
+| `recovery.factor_pending` | Started binding new factor | Which credential pending, right account? |
+| `recovery.completed` | Recovery finished | Which new factor active, which old revoked? |
+| `recovery.cancelled_or_expired` | Request no longer valid | Did late callbacks/OTPs arrive? |
+| `recovery.notification_sent` | Alert dispatched to owner | Which channels received alerts? |
+| `recovery.reported_fraud` | Owner disavowed action | Were investigation, isolation, and edit blocks triggered? |
+| `recovery.session_review` | Session/token revocation review | Which sessions remain risky post-recovery? |
 
-**Phân biệt các mức sự kiện:** “yêu cầu đã gửi”, “mã đã gửi”, “bằng chứng đã xác minh”, “khôi phục đã hoàn tất” là **những sự kiện khác nhau**. Không báo recovery thành công vì SMS provider trả về trạng thái `delivered`.
+**Distinguish event levels:** “request submitted,” “code sent,” “proof verified,” and “recovery completed” are **distinct events**. Never log recovery succeeded merely because an SMS provider returned `delivered`.
 
-### Trường log hữu ích
+### Useful Log Fields
 
-Một bản ghi tối thiểu có thể gồm:
+A minimal record might include:
 
 ~~~text
 event_type: recovery.throttled
-event_time: 2026-12-01T08:42:00Z   # chỉ là ví dụ
+event_time: 2026-12-01T08:42:00Z   # illustrative only
 event_id: evt-...
 correlation_id: rec-...
 account_ref: pseudonymous-account-reference
@@ -127,419 +127,419 @@ retry_after_seconds: 120
 policy_version: recovery-policy-v3
 ~~~
 
-Các tham chiếu **không phải** token phục hồi hoặc bằng chứng cấp quyền. Thời gian minh họa không phản ánh một sự cố thật.
+References are **not** recovery tokens or authorization proofs. Illustrative timestamps do not reflect real incidents.
 
-**Ưu tiên log có cấu trúc**, mốc thời gian đồng bộ, mã sự kiện nhất quán và `correlation_id` để nối các bước trên IdP, ứng dụng, nhà cung cấp thông báo và hệ thống hỗ trợ. Mọi thành phần phải đồng thuận **định danh yêu cầu nào** đang được điều tra.
+**Prefer structured logs**, synchronized timestamps, consistent event codes, and `correlation_id` linking steps across IdP, apps, notification providers, and support systems. All components must agree **which request ID** is under investigation.
 
-## 7. Log cái gì không được ghi: tránh biến audit thành kho bí mật
+## 7. What Never to Log: Avoid Turning Audits into a Secret Vault
 
-Ghi vết quá mức có thể tạo một điểm rò rỉ nghiêm trọng hơn chính chức năng recovery.
+Over-logging can create leaks worse than the recovery feature itself.
 
-**Không đưa vào log hoặc hệ thống phân tích:**
+**Keep out of logs and analytics systems:**
 
-- OTP, saved/issued recovery code, link khôi phục chứa token, QR provisioning hay bí mật TOTP/HOTP.
-- Mật khẩu, PIN, khóa riêng FIDO2, khóa API, access/refresh token hoặc giá trị cookie phiên.
-- Ảnh giấy tờ định danh/sinh trắc thô không cần thiết, bản ghi cuộc gọi có dữ liệu nhạy cảm ngoài mục đích cho phép.
-- Toàn bộ nội dung email/SMS, URL có tham số token, header `Authorization`.
-- Bí mật xuất hiện trong exception trace, log URL, reverse proxy, APM, chatbot hỗ trợ hoặc ảnh chụp màn hình.
+- OTPs, saved/issued recovery codes, token-bearing recovery links, provisioning QRs, or TOTP/HOTP secrets.
+- Passwords, PINs, FIDO2 private keys, API keys, access/refresh tokens, or session cookie values.
+- Unnecessary raw ID document/biometric images, call recordings containing sensitive data outside authorized scope.
+- Full email/SMS bodies, URLs with token query parameters, `Authorization` headers.
+- Secrets inside exception traces, URL logs, reverse proxies, APMs, support chatbots, or screenshots.
 
-**Cách làm đúng:** lưu **tham chiếu và kết quả** (`recovery_request_id`, loại phương thức, event type, reason code, số lần thất bại, thời điểm), không lưu **giá trị chứng cứ** đã gửi hoặc đã nhập.
+**Proper practice:** log **references and outcomes** (`recovery_request_id`, method type, event type, reason code, failure count, timestamp)—never the **proof values** sent or entered.
 
-IP, địa chỉ email, số điện thoại và fingerprint thiết bị vẫn có thể là **dữ liệu cá nhân**. Cần đánh giá mục đích sử dụng, mức chi tiết, mã hóa/ẩn danh hóa thích hợp, quyền truy cập, thời gian lưu và quy định pháp lý sở tại.
+IPs, email addresses, phone numbers, and device fingerprints can still be **personal data**. Assess purpose, granularity, encryption/pseudonymization, access controls, retention periods, and local laws.
 
-### Chống sửa log và chèn dữ liệu độc hại
+### Defending Against Log Tampering and Injection
 
-Một thông tin do người yêu cầu nhập, chẳng hạn tên tài khoản, có thể chứa ký tự xuống dòng hoặc dấu phân cách nhằm **chèn sự kiện giả vào log**. Hệ thống nên chuẩn hóa và encode dữ liệu, không nối trực tiếp chuỗi người dùng vào log không cấu trúc.
+Requester inputs like account names can contain newlines or delimiters designed to **inject fake events into logs**. Sanitize and encode inputs, avoiding raw string concatenation into unstructured logs.
 
-Hệ thống ghi vết cần giới hạn quyền đọc/sửa/xóa, bảo vệ đường truyền, có khả năng phát hiện can thiệp, kiểm soát lưu giữ và cảnh báo khi mất nguồn log. Với **thao tác recovery nhạy cảm**, nếu không bảo đảm ghi vết tối thiểu và phê duyệt theo chính sách, có thể cần **tạm dừng hoàn tất** thay vì cho phép thay yếu tố không có bằng chứng kiểm toán.
+Logging systems need restricted read/edit/delete permissions, transport security, tamper detection, retention governance, and alerts on log-source drops. For **sensitive recovery operations**, if minimum audit trails and approvals cannot be guaranteed, **pause completion** rather than swapping factors unlogged.
 
-Tham khảo [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-## 8. Giới hạn tần suất phải chia theo thao tác
+## 8. Rate Limiting Must Split by Operation
 
-**Rate limiting** không phải một biến đếm `attempts` áp cho tất cả các bước.
+**Rate limiting** is not a single `attempts` counter shared across every step.
 
-| Điểm giới hạn | Đếm gì? | Vì sao cần lớp riêng? |
+| Limit point | What is counted? | Why is a separate layer needed? |
 |---|---|---|
-| **Khởi tạo recovery** | Số yêu cầu trên account identifier và nguồn | Chống quấy rối, enumeration, tự động tạo hồ sơ |
-| **Gửi mã/email/SMS** | Số lần phát thông điệp trên account, đích nhận, kênh | Chống spam, tốn chi phí và quá tải |
-| **Nhập mã một thử thách** | Số mã sai trên `challenge_id` | Ngăn đoán một mã cụ thể |
-| **Account + recovery method** | Tổng thất bại trên nhiều thử thách, phiên, IP | Chống làm mới mã để có thêm lượt đoán |
-| **Nguồn/IP/thiết bị/ASN** | Tốc độ yêu cầu và dấu hiệu bot | Bổ sung phát hiện lạm dụng phân tán |
-| **Tenant/hệ thống** | Tổng lưu lượng và chi phí kênh gửi | Bảo vệ năng lực phục vụ, chống chiến dịch lớn |
-| **Helpdesk và manual recovery** | Số hồ sơ/cấp lại cho một account hoặc nhân viên | Chặn social engineering và lạm dụng quyền hỗ trợ |
-| **Thay thông tin recovery** | Thay email/số/contact mới trong thời gian ngắn | Ngăn chuyển kênh và chiếm đường khôi phục |
+| **Initiate recovery** | Requests per account identifier and source | Stop harassment, enumeration, automated ticket flooding |
+| **Send code / email / SMS** | Outbound messages per account, destination, channel | Curb spam, carrier costs, and overload |
+| **Enter code for one challenge** | Wrong entries per `challenge_id` | Block guessing a specific code |
+| **Account + recovery method** | Total failures across challenges, sessions, IPs | Stop refreshing codes to buy fresh guesses |
+| **Source / IP / device / ASN** | Request velocity and bot signals | Supplement distributed abuse detection |
+| **Tenant / system** | Total traffic and delivery costs | Protect service capacity against large campaigns |
+| **Helpdesk and manual recovery** | Cases/re-issuances per account or staff agent | Block social engineering and support privilege abuse |
+| **Change recovery contact** | New email/phone/contact edits in a short window | Curb channel hijacking and recovery-path takeover |
 
-**Giới hạn theo IP chỉ là lớp phụ.** Một nạn nhân có thể bị thử mã từ hàng trăm IP; ngược lại nhiều người hợp lệ dùng chung mạng công ty hoặc NAT. Chỉ đếm theo IP vừa dễ né, vừa tạo từ chối dịch vụ cho người dùng hợp lệ.
+**IP-only limits are merely a secondary layer.** One victim can suffer guesses from hundreds of IPs; conversely, many legitimate users share corporate NATs. Counting strictly by IP is both easy to evade and triggers DoS on valid users.
 
-### Trạng thái phải được chia sẻ giữa các máy chủ
+### State Must Be Shared Across Servers
 
-Nếu mỗi node ứng dụng có bộ đếm riêng, kẻ tấn công phân phối các lần thử qua nhiều node có thể vượt tổng ngân sách. Bộ đếm quan trọng cần được lưu trong **kho trạng thái nhất quán** hoặc cơ chế tương đương; thao tác tăng bộ đếm/kiểm tra giới hạn phải xử lý được các yêu cầu đồng thời.
+If each app node keeps local counters, attackers spraying requests across nodes bypass total budgets. Critical counters belong in a **consistent state store** or equivalent; counter increments/checks must handle concurrent requests properly.
 
-Không dựa vào JavaScript giao diện, cookie phía client hoặc header `X-Forwarded-For` chưa xác minh để quyết định hạn mức chính.
+Never trust frontend JavaScript, client cookies, or unverified `X-Forwarded-For` headers to enforce primary limits.
 
-## 9. Phân biệt giới hạn gửi mã và giới hạn kiểm tra mã
+## 9. Separating Code-Send Limits from Code-Check Limits
 
-Một kiểu lỗi phổ biến là giới hạn **5 lần nhập mã sai trên mỗi mã được phát**, nhưng **mỗi lần gửi mã mới lại đặt lại mọi bộ đếm**. Kẻ gian có thể yêu cầu mã mới để có nhiều vòng đoán không giới hạn.
+A common bug limits **5 wrong entries per issued code**, yet **every resend resets all counters**. Attackers simply request fresh codes for endless guessing rounds.
 
-Cần có **hai ngân sách độc lập**:
+Enforce **two independent budgets**:
 
-1. **Issuance/resend budget:** giới hạn số thông điệp gửi ra, có thời gian chờ giữa các lần; bảo vệ người nhận và chi phí vận hành.
-2. **Verification budget:** giới hạn thử mã sai theo challenge **và** tổng thất bại liên quan tới tài khoản/phương thức trong khoảng thời gian phù hợp.
+1. **Issuance/resend budget:** caps outbound messages with inter-send cooldowns; protects recipients and operational costs.
+2. **Verification budget:** caps failed guesses per challenge **and** total account/method failures within an appropriate window.
 
 ~~~text
-Tình huống:
-  R1: gửi mã M1 -> 4 lần nhập sai
-  Người yêu cầu bấm "Gửi lại"
-  R2: gửi mã M2, M1 bị thu hồi theo policy
+Scenario:
+  R1: send code M1 -> 4 wrong entries
+  Requester clicks "Resend"
+  R2: send code M2, M1 revoked per policy
 
-Đúng:
-  - ngân sách thử trên R2 được quản lý riêng;
-  - tổng thất bại account/method vẫn ghi nhận 4 lần sai từ R1;
-  - ngân sách gửi mã cũng được tính;
-  - không thể dùng M1 đã bị thu hồi.
-Sai:
-  - phát M2 xóa hết lịch sử thất bại và cho thử vô hạn theo vòng.
+Right:
+  - attempt budget on R2 is tracked separately;
+  - total account/method failures still retain the 4 failures from R1;
+  - code-send budget also increments;
+  - revoked M1 cannot be used.
+Wrong:
+  - issuing M2 wipes all failure history, granting infinite guessing loops.
 ~~~
 
-Với mã gửi qua kênh như SMS/email, hãy bảo đảm **ngẫu nhiên mật mã**, **thời hạn**, **ràng buộc với mục đích/yêu cầu** và **dùng một lần**. Mã khôi phục đã tiêu thụ không được sống lại chỉ vì yêu cầu mới được tạo.
+For channel-delivered codes like SMS/email, enforce **cryptographic randomness**, **expiration**, **purpose/request binding**, and **single-use**. Consumed recovery codes must never revive simply because a new request opened.
 
-## 10. Chính sách mẫu nhiều lớp và cách chọn ngưỡng
+## 10. Multi-Layer Sample Policies and Threshold Selection
 
-Các giá trị sau chỉ là **ví dụ thảo luận kỹ thuật**, không phải một tiêu chuẩn bắt buộc:
+Values below are **technical discussion examples only**, not a mandatory standard:
 
-| Lớp | Ví dụ cấu hình thử nghiệm | Phản ứng |
+| Layer | Example test config | Response |
 |---|---|---|
-| Gửi lại mã | Không quá 1 lần/phút/đích và 5 lần/giờ/tài khoản | Trả thông điệp trung tính, trì hoãn gửi |
-| Nhập mã bằng tay | 10 lần sai trên một thử thách | Hủy thử thách, yêu cầu luồng được kiểm soát |
-| Tổng verify sai | 20 lần sai/giờ/account + phương thức | Backoff, đánh giá bot/nguồn, hạn chế riêng phương thức |
-| Nguồn bất thường | Tốc độ cao từ IP/thiết bị/ASN | Hạn chế nguồn, phát hiện phân tán |
-| Trường hợp rủi ro cao | Đổi MFA của quản trị viên, nhiều yếu tố cùng mất | Manual review có kiểm toán/phê duyệt |
-| Lạm dụng nhiều ngày | Tài khoản liên tục bị gây nhiễu | Điều tra, chặn nguồn, bảo vệ kênh và đường phục hồi |
+| Resend code | Max 1/min/destination and 5/hr/account | Return neutral message, delay sending |
+| Manual code entry | 10 wrong entries per challenge | Cancel challenge, require controlled flow |
+| Total verify failures | 20 failures/hr/account + method | Backoff, bot/source checks, restrict specific method |
+| Anomalous source | High rate from IP/device/ASN | Throttle source, detect distributed campaigns |
+| High-risk cases | Admin MFA swap, multiple lost factors | Audited/approved manual review |
+| Multi-day abuse | Account persistently targeted | Investigate, block sources, protect channels and recovery path |
 
-**Không sao chép các con số thành chính sách thật** nếu chưa thử hiệu quả chống đoán mã, độ trễ giao thông điệp, người dùng khuyết tật, lượng khách hợp lệ, chi phí kênh và khả năng bị cố tình gây khóa. Cần phân biệt **ngưỡng backoff mềm** với **ngưỡng vô hiệu authenticator** theo tiêu chuẩn áp dụng.
+**Never copy numbers straight into production policy** without testing guessing resistance, delivery latency, users with disabilities, legitimate traffic, channel costs, and intentional-lockout risks. Distinguish **soft backoff thresholds** from **authenticator-disable thresholds** per applicable standards.
 
-### NIST SP 800-63B-4 nói gì về thất bại liên tiếp?
+### What Does NIST SP 800-63B-4 Say About Consecutive Failures?
 
-Khi cơ chế throttling của loại authenticator yêu cầu, NIST quy định **không quá 100 lần xác thực thất bại liên tiếp bằng một authenticator cụ thể trên một tài khoản** trước khi vô hiệu authenticator đó, trừ trường hợp có quy định chuyên biệt. **100 là mức trần, không phải chỉ tiêu nên cho phép người dùng thử 100 lần trước khi hệ thống phản ứng.** Các kỹ thuật như tăng thời gian chờ, phát hiện bot và đánh giá rủi ro được đưa ra để giảm cả xác suất đoán đúng lẫn rủi ro kẻ gian cố tình gây khóa.
+When throttling applies for an authenticator type, NIST mandates **no more than 100 consecutive failed authentication attempts with a specific authenticator on an account** before disabling that authenticator, unless specialized rules apply. **100 is a ceiling, not a target recommending letting attackers try 100 times before reacting.** Techniques like increasing delays, bot detection, and risk scoring are encouraged to reduce both guessing odds and intentional-lockout risks.
 
-Các mã khôi phục saved/issued cũng chịu **throttling** theo hướng dẫn NIST. Xem [NIST SP 800-63B-4, mục Rate Limiting và Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html).
+Saved/issued recovery codes also require **throttling** per NIST guidance. See [NIST SP 800-63B-4, Rate Limiting and Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-## 11. Chống lạm dụng gây khóa tài khoản: đừng cho kẻ gian quyền “khóa hộ”
+## 11. Preventing Lockout Abuse: Never Let Attackers Lock Victims Out
 
-Đây là trọng tâm khác biệt so với chống brute force thông thường.
+This focus differs sharply from ordinary brute-force defense.
 
-**Thiết kế nguy hiểm:** chỉ cần nhập email của nạn nhân và gửi 3 mã sai, tài khoản lập tức bị khóa hoàn toàn 24 giờ; mỗi lần sai mới **kéo dài thời hạn khóa**. Kẻ gian không cần biết bất kỳ bí mật nào để giữ nạn nhân bị khóa mãi.
+**Dangerous design:** simply entering a victim's email and failing 3 codes locks the entire account for 24 hours; each new wrong attempt **extends the lock**. Attackers need zero secrets to keep victims locked out forever.
 
-**Thiết kế tốt hơn:**
+**Better design:**
 
-- **Không thay đổi trạng thái tài khoản chỉ vì một yêu cầu reset chưa được xác minh**. OWASP nhấn mạnh không khóa tài khoản hoặc thay thông tin đăng nhập trước khi người yêu cầu xuất trình token hợp lệ trong luồng quên mật khẩu.
-- **Phân biệt hạn chế request với hạn chế đăng nhập:** có thể tạm chặn một recovery challenge hoặc nguồn lạm dụng mà không vô hiệu toàn bộ các authenticator còn tin cậy.
-- **Backoff có giới hạn và có đường phục hồi:** dùng thời gian chờ tăng dần có trần; có cách cho chủ tài khoản chứng minh quyền kiểm soát bằng factor khác.
-- **Tránh “gia hạn khóa vô hạn”:** không để mỗi yêu cầu sai ẩn danh tự đặt lại thời điểm mở khóa về xa hơn vô hạn.
-- **Giữ chỗ cho người dùng hợp lệ:** ưu tiên xử lý khi có bằng chứng mạnh (ví dụ khóa bảo mật còn hoạt động hoặc kênh hỗ trợ đã xác minh).
-- **Chặn đầu nguồn khi có thể:** bảo vệ hạ tầng, kênh gửi, IP/bot bất thường thay vì chỉ phạt tài khoản đích.
-- **Phân biệt gian lận và lỗi hạ tầng:** SMS đến chậm không đồng nghĩa người dùng cố đoán mã.
+- **Never alter account state solely from an unverified reset request.** OWASP stresses not locking accounts or altering credentials before the requester presents a valid token in forgot-password flows.
+- **Separate request limits from login limits:** temporarily block one recovery challenge or abusive source without disabling all remaining trusted authenticators.
+- **Bounded backoff with recovery paths:** use capped progressive delays; let owners prove control via another factor or verified support channel.
+- **Avoid “infinite lock extension”:** never let anonymous failed requests keep pushing unlock times arbitrarily far out.
+- **Preserve room for legitimate users:** prioritize requests accompanied by strong proof (e.g., working security key or verified support channel).
+- **Block upstream where possible:** defend infra, sending channels, and abusive IPs/bots rather than punishing only the target account.
+- **Distinguish fraud from infra glitches:** slow SMS delivery does not mean the user is brute-forcing codes.
 
-**Giới hạn phải thực sự ngăn đoán mã**; không thể vì chống DoS mà bỏ toàn bộ rate limiting ở verifier. Hãy dùng **đánh giá nhiều lớp** và thiết kế quy trình khôi phục rõ ràng khi đã chạm ngưỡng cứng.
+**Limits must genuinely stop guessing**; never drop verifier rate limiting just to avoid DoS. Use **multi-layered evaluation** and clear recovery procedures once hard thresholds trip.
 
-## 12. Chống dò tài khoản: thông điệp công khai và hành vi tương đương
+## 12. Anti-Enumeration: Public Messages and Equivalent Behavior
 
-Một form recovery có thể vô tình tiết lộ tài khoản tồn tại:
+A recovery form can accidentally leak account existence:
 
-- `Email này chưa được đăng ký`, trong khi email có thật nhận `Đã gửi mã`.
-- Tài khoản có thật mất 2 giây do gửi email, tài khoản không tồn tại phản hồi tức thì.
-- Chỉ tài khoản có thật bị CAPTCHA hoặc thay mã trạng thái HTTP đặc thù.
-- Một endpoint “check recovery status” trả chi tiết danh sách authenticator khi chưa xác minh.
+- `This email is not registered` vs. existing emails getting `Code sent`.
+- Real accounts take 2 seconds due to sending email; nonexistent ones reply instantly.
+- Only real accounts trigger CAPTCHAs or distinct HTTP status codes.
+- An unauthenticated “check recovery status” endpoint exposes authenticator lists.
 
-**Mẫu thông điệp phù hợp:**
+**Appropriate message template:**
 
-> “Nếu thông tin khớp với tài khoản và đủ điều kiện, chúng tôi sẽ gửi hướng dẫn qua kênh đã đăng ký. Vui lòng kiểm tra kênh liên hệ của bạn.”
+> “If the details match an eligible account, we will send instructions through your registered channel. Please check your contact channel.”
 
-Trả thông điệp tương đương cho account tồn tại/không tồn tại và **giảm chênh lệch thời gian phản hồi có thể đo được**, chẳng hạn xử lý gửi mã bất đồng bộ. Không vì cố làm đồng nhất mà bắt hệ thống gửi email tới mọi địa chỉ tùy ý hoặc tiết lộ kết quả trong endpoint phụ.
+Return equivalent messages for existing/nonexistent accounts and **minimize measurable timing differences**, e.g., dispatching messages asynchronously. Never go so far for uniformity as to blindly email arbitrary non-registered addresses or leak results via side endpoints.
 
-**Lưu ý:** chống enumeration không đồng nghĩa không ghi log. Backend vẫn cần biết có yêu cầu bất thường để rate limit và điều tra, nhưng phản hồi cho người chưa xác minh **không được tiết lộ trạng thái bí mật**.
+**Note:** anti-enumeration does not mean zero logging. Backends still need to record anomalous requests for rate limiting and investigation, while public responses **never disclose secret state**.
 
-## 13. Recovery code và kênh khôi phục: điểm cần nhớ từ NIST
+## 13. Recovery Codes and Recovery Channels: Key NIST Points
 
-NIST SP 800-63B-4 phân biệt một số phương pháp khôi phục: **saved recovery code**, **issued recovery code**, **recovery contact** và **chứng minh lại danh tính** trong những điều kiện áp dụng.
+NIST SP 800-63B-4 distinguishes recovery methods: **saved recovery code**, **issued recovery code**, **recovery contact**, and **repeated identity proofing** under applicable conditions.
 
-| Phương pháp | Nguy cơ lạm dụng | Điểm kiểm soát liên quan bài học |
+| Method | Abuse risk | Controls tied to this lesson |
 |---|---|---|
-| **Saved recovery code** | Mã in/lưu bị sao chép hoặc bị đoán trực tuyến | Tạo đủ ngẫu nhiên, lưu bản băm được bảo vệ, throttling, dùng một lần, thu hồi sau sử dụng |
-| **Issued recovery code** | Spam gửi mã, đánh cắp kênh SMS/email, dò OTP ngắn | Rate limit gửi **và** nhập, hạn dùng theo kênh, tiêu thụ một lần |
-| **Recovery contact** | Giả mạo người quen, lộ mã ở bên thứ ba | Xác minh người liên hệ, quản lý danh sách, ghi các bước cấp mã |
-| **Repeated identity proofing** | Giấy tờ/nhân dạng bị giả mạo hoặc lạm dụng thủ tục | Phân quyền xét duyệt, audit, đối chiếu với danh tính đã xác lập |
+| **Saved recovery code** | Printed/stored code copied or guessed online | Sufficient randomness, protected hash storage, throttling, single-use, revoke post-use |
+| **Issued recovery code** | Send spam, SMS/email hijacking, short-OTP guessing | Rate limit sending **and** checking, channel expiry, single-use |
+| **Recovery contact** | Impersonating acquaintance, leaks at third party | Verify contacts, manage list, log code-issuance steps |
+| **Repeated identity proofing** | Forged IDs/identities or procedural abuse | Review RBAC, audit, match against established identity |
 
-Theo NIST SP 800-63B-4, **saved recovery codes** có tối thiểu **64 bit ngẫu nhiên**, lưu ở dạng băm phù hợp, phải được **vô hiệu sau khi dùng** và phát mã saved thay thế. **Issued recovery codes** có tối thiểu **6 chữ số hoặc tương đương**; thời hạn tối đa ví dụ là **10 phút cho SMS/thoại** và **24 giờ cho email** trong trường hợp tiêu chuẩn quy định. Các loại này đều yêu cầu throttling; quy định cụ thể còn tùy mức IAL/AAL và phương pháp.
+Per NIST SP 800-63B-4, **saved recovery codes** have at least **64 bits of randomness**, are stored suitably hashed, must be **invalidated after use** with a replacement saved code issued. **Issued recovery codes** have at least **6 digits or equivalent**; example max lifetimes are **10 minutes for SMS/voice** and **24 hours for email** where specified by the standard. Both demand throttling; exact rules depend on IAL/AAL and method.
 
-**Không suy luận** “nhập một mã email đúng là đủ khôi phục mọi tài khoản AAL2”. Ở mức bảo đảm cao hơn, NIST đưa ra tổ hợp nhiều bằng chứng hoặc chứng minh lại danh tính theo các điều kiện. **Email code cho recovery không phải mặc nhiên là OOB MFA**.
+**Do not infer** “entering one valid email code suffices to recover every AAL2 account.” At higher assurance, NIST specifies multi-proof combinations or identity re-proofing under defined conditions. **Recovery email codes are not OOB MFA by default.**
 
-Tham khảo [NIST SP 800-63B-4 – Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
+See [NIST SP 800-63B-4 – Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
 
-## 14. Trạng thái, hết hạn và tiêu thụ recovery token phải nguyên tử
+## 14. State, Expiration, and Recovery Token Consumption Must Be Atomic
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Requested: Tạo yêu cầu
-    Requested --> Pending: Phát thử thách
-    Pending --> Verified: Bằng chứng hợp lệ
-    Pending --> Throttled: Vượt ngân sách thử
-    Pending --> Expired: Hết hạn
-    Pending --> Cancelled: Bị hủy hoặc thay thế
-    Verified --> Completed: Gắn yếu tố mới có kiểm chứng
+    [*] --> Requested: Create request
+    Requested --> Pending: Issue challenge
+    Pending --> Verified: Valid proof
+    Pending --> Throttled: Attempt budget exceeded
+    Pending --> Expired: Expired
+    Pending --> Cancelled: Cancelled or superseded
+    Verified --> Completed: Verified new factor bound
     Completed --> [*]
-    Throttled --> Pending: Chỉ khi chính sách cho phép
+    Throttled --> Pending: Only when policy permits
     Expired --> [*]
     Cancelled --> [*]
 ~~~
 
-Máy trạng thái trên là **minh họa**; không phải mọi hệ thống đều có đúng các tên trạng thái.
+The state machine is **illustrative**; not every system shares identical state names.
 
-**Những bất biến bảo mật cần được thực thi:**
+**Security invariants to enforce:**
 
-1. Một recovery token/code đã dùng thành công **không có lần thành công thứ hai**.
-2. Bằng chứng thuộc **đúng tài khoản, request, mục đích và kênh** đã được phát.
-3. Không chấp nhận request đã hết hạn, đã hủy hoặc chưa qua bước kiểm chứng bắt buộc.
-4. Với nhiều request đồng thời, thao tác **pending → verified/completed** phải có điều kiện **nguyên tử** để tránh hai worker cùng cấp quyền.
-5. Việc **gửi lại mã** hoặc tải lại giao diện không được làm sống lại mã đã thu hồi hay xóa ngân sách thử sai liên quan.
-6. Yếu tố mới ở trạng thái `pending` không được dùng đăng nhập cho đến khi hoàn tất chứng minh quyền kiểm soát và binding.
-7. Nếu quy trình bị lỗi sau khi token đã tiêu thụ nhưng trước khi tạo factor, cần **khôi phục trạng thái nhất quán**, không cho phép một recovery proof mở vô hạn các lần đăng ký.
+1. A consumed recovery token/code **never has a second successful use**.
+2. Evidence belongs to the **exact account, request, purpose, and issued channel**.
+3. Reject expired, cancelled, or unverified requests.
+4. Under concurrent requests, **pending → verified/completed** transitions must be **atomic** so two workers never both grant access.
+5. **Resending codes** or refreshing UI must never revive revoked codes or wipe related failure budgets.
+6. New factors in `pending` state cannot authenticate logins until control verification and binding finish.
+7. If failures happen after consuming a token yet before creating a factor, **reconcile state consistently**, preventing one recovery proof from unlocking unlimited enrollment retries.
 
-### Giao dịch khái niệm
+### Conceptual Transaction
 
 ~~~text
-Khi người dùng gửi bằng chứng khôi phục:
-  - Xác minh account/request còn hợp lệ và không bị hạn chế.
-  - Kiểm tra bằng chứng, hạn dùng, ngữ cảnh và số lần thử.
-  - Ghi lỗi/throttle bằng thao tác nhất quán nếu không đạt.
-  - Nếu đạt, tiêu thụ proof một lần trong kho trạng thái tin cậy.
-  - Kiểm tra quyền và thiết lập authenticator mới qua enrollment riêng.
-  - Không cấp quyền trước khi thao tác binding hoàn tất.
-  - Ghi sự kiện kết quả, thông báo và xử lý phiên/token theo rủi ro.
+When user submits recovery proof:
+  - Verify account/request remains valid and unthrottled.
+  - Check proof, expiration, context, and attempt count.
+  - Consistently record error/throttle if checks fail.
+  - If passed, consume proof once inside trusted state store.
+  - Check permissions and configure new authenticator via separate enrollment.
+  - Grant no access before binding finishes.
+  - Log outcome events, alert, and handle sessions/tokens per risk.
 ~~~
 
-Không sử dụng tham số `recovered=true` do trình duyệt tự gửi hoặc chỉ kiểm tra một URL bí mật mà không quản lý trạng thái phía máy chủ.
+Never accept browser-sent `recovered=true` parameters or validate only a secret URL without server-side state management.
 
-## 15. Helpdesk và quy trình ngoại lệ: nguồn rủi ro khó thấy
+## 15. Helpdesk and Exception Workflows: Hard-to-Spot Risk Sources
 
-Một hệ thống có thể giới hạn thử mã rất tốt, nhưng nhân viên hỗ trợ có quyền **bỏ kiểm tra** rồi cấp MFA mới chỉ bằng vài thông tin cá nhân dễ tìm. Khi đó attacker chuyển sang **social engineering** thay vì đoán mã.
+A system may rate limit code guessing brilliantly, yet support staff hold rights to **waive checks** and issue fresh MFA using discoverable personal trivia. Attackers simply switch to **social engineering** instead of code guessing.
 
-Kiểm soát cần có:
+Required controls:
 
-- **Phân quyền tối thiểu:** nhân viên tiếp nhận không mặc nhiên có quyền gắn authenticator quyền cao.
-- **Kiểm chứng danh tính:** dựa trên quy trình đã phê duyệt, không chỉ hỏi ngày sinh, số nhân viên hoặc email mới do người gọi cung cấp.
-- **Phê duyệt nâng cao:** tài khoản quản trị hoặc recovery bất thường có thể cần kiểm tra độc lập/đồng thuận của người phê duyệt khác.
-- **Giới hạn tần suất hồ sơ hỗ trợ:** phát hiện nhiều lần yêu cầu phục hồi cùng tài khoản, nhiều tài khoản từ một nguồn hoặc một nhân viên xử lý bất thường.
-- **Audit rõ người thực hiện:** ai xem, ai phê duyệt, bằng chứng loại gì, factor nào được thu hồi/thêm, thời điểm và mã hồ sơ.
-- **Không yêu cầu người dùng đọc OTP/secret cho nhân viên** qua kênh hỗ trợ không phù hợp.
-- **Giảm quyền của phiên tạm:** tài khoản ở chế độ phục hồi có thể bị hạn chế thao tác nhạy cảm theo chính sách cho đến khi hoàn tất đủ kiểm tra.
+- **Least privilege:** intake staff do not hold high-privilege authenticator binding rights by default.
+- **Identity verification:** grounded in approved workflows, not just DOB, employee ID, or caller-provided new email.
+- **Elevated approvals:** admin accounts or anomalous recoveries may require independent checks/second-approver sign-off.
+- **Support case rate limits:** detect repeat recovery requests on one account, many accounts from one source, or one agent handling abnormal volumes.
+- **Clear actor audits:** who viewed, who approved, which proof type, which factor revoked/added, timestamps, and case IDs.
+- **Never ask users to read OTPs/secrets to staff** over improper support channels.
+- **Reduced temporary session privileges:** accounts in recovery mode may have sensitive actions restricted until checks finish.
 
-Một nhân viên được ủy quyền có thể **hỗ trợ thao tác**, nhưng không nên có khả năng **xóa dấu vết hoặc tự phê duyệt ngoại lệ của chính mình** khi chính sách yêu cầu người phê duyệt độc lập.
+Authorized staff may **assist steps**, yet must never **delete audit trails or self-approve their own exceptions** when policy mandates independent approvers.
 
-## 16. Thông báo, session và hậu kiểm sau recovery
+## 16. Notifications, Sessions, and Post-Recovery Checks
 
-**Khôi phục thành công** không đồng nghĩa sự cố chấm dứt.
+**Successful recovery** does not mean the incident is over.
 
-- Gửi **thông báo độc lập** về sự kiện recovery và thay yếu tố tới kênh liên hệ đã xác minh từ trước theo chính sách; không chỉ gửi tới email/số vừa được thêm.
-- Thông báo cần cho biết cách **báo “Tôi không thực hiện”** qua nguồn hỗ trợ chính thức; không chứa mã khôi phục, token hoặc liên kết đăng nhập nguy hiểm.
-- Kiểm tra những **authenticator mới** có được thêm trong thời gian nghi có chiếm tài khoản hay không.
-- **Thu hồi các recovery code** đã dùng hoặc nghi lộ; đảm bảo yếu tố cũ bị thu hồi nếu mất/không còn tin cậy.
-- Rà soát **phiên IdP, phiên RP, refresh token, API token, trusted devices**; thay yếu tố MFA không tự đăng xuất mọi ứng dụng.
-- Với tài khoản tài chính hoặc quyền cao, rà soát **giao dịch/hoạt động và phân quyền** trong khoảng thời gian trước/sau recovery.
-- Duy trì audit trail liên kết từ request ban đầu đến hoàn tất và phản hồi sự cố.
+- Send **independent alerts** of recovery and factor changes to pre-verified contact channels per policy; never solely to newly added emails/numbers.
+- Alerts must show how to **report “I did not do this”** via official support; omit recovery codes, tokens, or risky login links.
+- Check whether **new authenticators** were added during a suspected takeover window.
+- **Revoke used or suspected exposed recovery codes**; ensure old factors are revoked if lost/untrusted.
+- Audit **IdP sessions, RP sessions, refresh tokens, API tokens, trusted devices**; swapping MFA does not auto-logout every app.
+- For financial or high-privilege accounts, audit **transactions/activity and role grants** around the recovery window.
+- Maintain linked audit trails from initial request through completion and incident response.
 
-NIST yêu cầu sự kiện account recovery phải tạo **thông báo cho subscriber hoặc người được chỉ định** và quy định cụ thể về các địa chỉ thông báo. Khi triển khai theo NIST cần xem trực tiếp yêu cầu ở [mục Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html#account-notifications) theo loại tài khoản và mức bảo đảm. Không dùng một dòng “đã gửi email” để thay thế toàn bộ quy trình phát hiện gian lận.
+NIST requires account recovery events to emit **notifications to the subscriber or designated party** with specific notification address rules. When implementing NIST, consult [Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html#account-notifications) directly for account class and assurance level. Never use one “email sent” log line in place of real fraud detection.
 
-## 17. Ba tình huống thực tế
+## 17. Three Real-World Scenarios
 
-### Tình huống A — Kẻ xấu cố tình gây khóa tài khoản
+### Scenario A — Adversary Deliberately Triggers Account Lockout
 
-**Bối cảnh:** một người biết email của A, liên tục gửi mã sai ở chức năng khôi phục. Mỗi lần sai khiến A bị khóa đăng nhập thêm một giờ.
+**Context:** Someone knowing A's email repeatedly enters wrong recovery codes. Each error locks A out of logging in for another hour.
 
-**Lỗi thiết kế:** hệ thống dùng **thất bại từ người chưa xác minh** để khóa toàn bộ tài khoản và liên tục gia hạn thời hạn khóa.
+**Design flaw:** system uses **unauthenticated failures** to lock the whole account and continually extend lock timers.
 
-**Cách sửa:** giới hạn riêng challenge và nguồn, bổ sung tổng ngân sách account/method, áp dụng backoff có trần, tránh khóa mọi factor hợp lệ nếu không cần; cho phép chủ tài khoản dùng authenticator mạnh khác hoặc kênh recovery đã phê duyệt. Ghi log `recovery.throttled` nhưng thông báo công khai trung tính.
+**Fix:** limit challenges and sources separately, add an account/method total budget, use capped backoff, avoid locking valid remaining factors needlessly; let owners use other strong factors or approved recovery paths. Log `recovery.throttled` while keeping public messages neutral.
 
-### Tình huống B — Gửi mã mới liên tục để có thêm lượt đoán
+### Scenario B — Continuously Requesting New Codes to Buy More Guesses
 
-**Bối cảnh:** ứng dụng cho nhập mã SMS sáu chữ số. Sau mỗi năm lần sai, kẻ gian yêu cầu gửi lại và thử tiếp. Bộ đếm của tài khoản luôn quay về 0.
+**Context:** App validates six-digit SMS codes. After every five wrong tries, an attacker requests a resend and tries again. Account counters keep resetting to 0.
 
-**Lỗi thiết kế:** ngân sách xác minh chỉ nằm trên từng mã, không có giới hạn **xuyên các lần gửi lại**.
+**Design flaw:** verification budgets sit only on individual codes, lacking limits **across resends**.
 
-**Cách sửa:** giữ tổng thất bại trên account/recovery method, throttle đường phát mã, thu hồi mã cũ theo chính sách, tiêu thụ một lần. Nếu ngưỡng bị vượt, không cho gọi endpoint resend như một cách “reset hạn mức”.
+**Fix:** retain total failures per account/recovery method, throttle code issuance, revoke old codes per policy, and enforce single-use. Once threshold trips, block resend endpoints from acting as “quota resets.”
 
-### Tình huống C — Helpdesk phục hồi tài khoản đặc quyền
+### Scenario C — Helpdesk Recovering a Privileged Account
 
-**Bối cảnh:** quản trị viên C mất khóa bảo mật FIDO2. Một người lạ gọi hỗ trợ, biết nhiều thông tin cá nhân và đề nghị gửi mã tới số điện thoại mới. Nhân viên muốn giải quyết nhanh nên cấp một passkey thay thế.
+**Context:** Admin C lost their FIDO2 key. A stranger calls support knowing personal facts and asks to send a code to a new phone number. An agent wants to resolve quickly and issues a replacement passkey.
 
-**Rủi ro:** người gọi có thể kiểm soát **số mới** nhưng chưa chứng minh là C; nhân viên có thể bị lừa **gắn factor của kẻ gian**.
+**Risk:** caller may control the **new number** without proving they are C; staff could be tricked into **binding an attacker's factor**.
 
-**Cách sửa:** chuyển tới quy trình chứng minh danh tính đã phê duyệt cho tài khoản đặc quyền, có phê duyệt và nhật ký. Mã gửi tới số tự khai **không phải bằng chứng duy nhất**. Sau khi cấp passkey mới, xác nhận quyền kiểm soát, thu hồi yếu tố mất, xử lý session/token và thông báo qua kênh độc lập.
+**Fix:** route to approved privileged-account identity verification with approvals and logging. Codes sent to self-stated numbers are **not sole proof**. After issuing the new passkey, verify control, revoke the lost factor, handle sessions/tokens, and notify via independent channels.
 
-## 18. Phát hiện và phản ứng khi bị abuse kéo dài
+## 18. Detecting and Responding to Sustained Abuse
 
-Bảng tín hiệu dưới đây **không tự chứng minh tấn công**, nhưng hữu ích để điều chỉnh biện pháp.
+Signals below **do not prove attacks alone**, yet help tune controls.
 
-| Tín hiệu | Giả thuyết | Phản ứng cần cân nhắc |
+| Signal | Hypothesis | Response to consider |
 |---|---|---|
-| Nhiều yêu cầu recovery cho một tài khoản | Quấy rối hoặc chiếm tài khoản có chủ đích | Giới hạn gửi, cảnh báo, kiểm tra nguồn |
-| Nhiều tài khoản từ một IP/nhóm thiết bị | Bot hoặc thử danh sách tài khoản | Chống tự động hóa tại nguồn, kiểm tra false positive |
-| Một tài khoản bị nhập mã sai từ nhiều IP | Distributed guessing | Giữ bộ đếm account/method xuyên nguồn |
-| Nhiều lỗi “mã hết hạn” sau khi SMS đến muộn | Lỗi kênh truyền hoặc UX | Xem độ trễ, thời hạn hợp lý, không nới vô hạn |
-| Nhiều yêu cầu đổi email/số liên lạc | Chuẩn bị chuyển hướng recovery | Step-up, xác minh độc lập, audit |
-| Tăng số ca helpdesk override | Quy trình kiểm tra bị né hoặc mất khả năng dùng factor | Kiểm toán người phê duyệt, phân tích nguyên nhân |
-| Recovery thành công rồi ngay lập tức thêm factor và đổi quyền | Có thể là account takeover | Giám sát, xác thực lại/giới hạn thao tác nhạy cảm |
-| Hàng loạt người hợp lệ cùng bị chặn | Cấu hình rate limit/hạ tầng sai | Điều tra, giảm false positive mà không mở brute force |
+| Many recovery requests for one account | Targeted harassment or takeover attempt | Cap sends, alert, inspect sources |
+| Many accounts from one IP/device cluster | Bots or account-list probing | Source-level anti-automation, check false positives |
+| One account getting wrong codes from many IPs | Distributed guessing | Maintain cross-source account/method counters |
+| Many “expired code” errors after delayed SMS | Carrier lag or UX friction | Review latency, reasonable TTLs, never extend endlessly |
+| Spikes in contact email/number changes | Preparing recovery redirection | Step-up, independent checks, audit |
+| Surge in helpdesk overrides | Bypassing automated checks or unusable factors | Audit approvers, analyze root causes |
+| Successful recovery immediately adds factors and edits roles | Potential account takeover | Monitor, force reauth / restrict sensitive actions |
+| Mass legitimate users blocked together | Misconfigured rate limits/infra | Investigate, curb false positives without opening brute force |
 
-### Playbook xử lý sự cố
+### Incident Response Playbook
 
-1. **Triage:** phân biệt spam, brute-force, account lockout DoS, takeover hoặc lỗi nhà cung cấp.
-2. **Containment:** chặn nguồn/lưu lượng, bảo vệ kênh gửi, giới hạn phương thức/luồng bị lạm dụng; không vô hiệu mọi tài khoản theo mặc định.
-3. **Xác minh ảnh hưởng:** có tài khoản nào thực sự đổi authenticator, sinh phiên mới hoặc giao dịch trái phép không?
-4. **Khôi phục quyền hợp lệ:** cho người dùng đi qua yếu tố dự phòng hoặc quy trình chứng minh danh tính đủ tin cậy.
-5. **Thu hồi:** vô hiệu code/credential lộ và các phiên/token rủi ro; không chỉ thay trạng thái hiển thị.
-6. **Lưu bằng chứng:** correlation IDs, event timeline, quyết định throttle, actor/approver và kết quả hậu kiểm; không sao chép secret vào biên bản.
-7. **Cải tiến:** cập nhật hạn mức, phân quyền, thông báo, chống enumeration và đo tỉ lệ khóa nhầm.
+1. **Triage:** distinguish spam, brute-force, account-lockout DoS, takeover, or vendor outage.
+2. **Containment:** block abusive sources/traffic, protect sending channels, throttle abused methods/flows; avoid disabling all accounts by default.
+3. **Verify impact:** did any account actually swap authenticators, mint new sessions, or run unauthorized transactions?
+4. **Restore rightful access:** guide owners via backup factors or sufficiently trusted identity verification.
+5. **Revoke:** invalidate leaked codes/credentials and at-risk sessions/tokens; don't just flip UI states.
+6. **Preserve evidence:** correlation IDs, event timelines, throttle decisions, actors/approvers, and post-check outcomes; copy no secrets into reports.
+7. **Improve:** tune thresholds, RBAC, alerts, anti-enumeration, and track wrongful-lockout rates.
 
-## 19. Những thước đo cần theo dõi
+## 19. Metrics to Track
 
-| Chỉ số | Mục tiêu |
+| Metric | Objective |
 |---|---|
-| Tỷ lệ recovery thành công sau xác minh đúng | Khả năng sử dụng hợp pháp |
-| Số yêu cầu recovery bị throttle theo account/source | Theo dõi bot và ảnh hưởng chính sách |
-| Tỷ lệ người dùng hợp lệ bị khóa nhầm | Đánh giá rủi ro anti-DoS |
-| Số lần gửi SMS/email trên tài khoản và trên kênh | Chi phí và quấy rối |
-| Phần trăm mã hết hạn trước khi người dùng có thể nhập | Độ trễ kênh và UX |
-| Số saved recovery code bị thử sai/đã dùng | Nguy cơ đoán hoặc lộ bộ mã |
-| Số hồ sơ helpdesk override, phê duyệt ngoại lệ | Kiểm toán rủi ro nhân sự và quy trình |
-| Thời gian từ báo nghi lộ tới cô lập | Mức độ đáp ứng sự cố |
-| Số recovery hoàn tất **không có audit trail** | Nên bằng **0** |
-| Số mã đã dùng được chấp nhận lại | Phải bằng **0** |
-| Số lần yếu tố mới được gắn mà không có bằng chứng quyền thao tác | Phải bằng **0** |
-| Số phản hồi công khai tiết lộ tài khoản tồn tại | Phải được kiểm soát theo thiết kế |
+| Recovery success rate after valid verification | Legitimate usability |
+| Recovery requests throttled by account/source | Monitor bots and policy impact |
+| Rate of legitimate users wrongfully locked out | Assess anti-DoS risk |
+| SMS/email sends per account and channel | Cost and harassment |
+| Percentage of codes expiring before user entry | Channel lag and UX |
+| Saved recovery codes failed/consumed | Guessing or batch-leak risk |
+| Helpdesk override and exception-approval volume | Audit human and process risk |
+| Time from suspected compromise report to isolation | Incident responsiveness |
+| Completed recoveries **lacking audit trails** | Should equal **0** |
+| Consumed codes accepted again | Must equal **0** |
+| New factors bound without authorization proof | Must equal **0** |
+| Public responses leaking account existence | Must be controlled by design |
 
-Đừng tối ưu chỉ một chỉ số như **“giảm số yêu cầu bị chặn”**: có thể làm tăng thành công của kẻ đoán mã. Cũng không tối ưu chỉ **“không có takeover”** bằng cách khóa tất cả người dùng hợp lệ. Cần **đo song song an toàn và khả năng tiếp cận**.
+Never optimize solely one metric like **“fewer blocked requests”**: that can boost attacker guessing success. Also never optimize solely for **“zero takeovers”** by locking out all valid users. **Measure security and accessibility side-by-side.**
 
-## 20. Bộ kiểm thử nghiệm thu
+## 20. Acceptance Test Suite
 
-Chỉ kiểm thử trên **tài khoản và môi trường được cấp quyền**. Không chủ động gửi hàng loạt mã hoặc thử recovery trên tài khoản của người khác.
+Test strictly on **authorized accounts and environments**. Never proactively spam codes or test recovery against other people's accounts.
 
-| Ca thử | Kết quả phải đạt |
+| Test case | Passing result |
 |---|---|
-| Yêu cầu recovery cho tài khoản tồn tại/không tồn tại | Thông báo công khai và hành vi đủ tương đương để hạn chế enumeration |
-| Gửi yêu cầu mà chưa xuất trình proof | Không tự thay mật khẩu/MFA hoặc khóa toàn bộ tài khoản |
-| Gửi mã liên tục trong một khoảng ngắn | Rate limit issuance có hiệu lực |
-| Nhập mã sai nhiều lần trên cùng challenge | Rate limit verification có hiệu lực |
-| Sai trên R1, gửi lại R2 rồi tiếp tục sai | **Không xóa** bộ đếm account/method còn liên quan |
-| Thử sai từ nhiều IP/phiên vào một account | Vẫn chịu tổng giới hạn phù hợp |
-| Nhiều người hợp lệ cùng IP công ty | Không bị khóa hàng loạt chỉ vì IP chung |
-| Request đã expired/cancelled | Không cho sử dụng proof |
-| Recovery token đã được tiêu thụ | Không có lần thành công thứ hai |
-| Hai worker cùng tiêu thụ một token | Tối đa một hoàn tất |
-| Recovery proof của account A dùng cho account B | Từ chối |
-| Saved recovery code đã dùng | Từ chối và thay mã theo chính sách |
-| Issued code quá hạn theo kênh | Từ chối |
-| Recovery pending nhưng factor chưa kiểm chứng | Không cấp quyền đăng nhập bằng factor mới |
-| Request lạm dụng gây backoff | Không thể gia hạn khóa vô hạn bằng yêu cầu ẩn danh |
-| Tài khoản bị giới hạn recovery vẫn còn authenticator mạnh khác | Có đường sử dụng hợp lệ theo chính sách |
-| Helpdesk cấp factor mới không có phê duyệt bắt buộc | Từ chối và ghi audit |
-| Thông báo phục hồi chỉ gửi tới địa chỉ mới tự khai | Không được coi là thông báo độc lập đầy đủ |
-| Recovery thành công nhưng còn session RP lạ | Có biện pháp xem xét/thu hồi riêng |
-| Log chứa OTP, token, cookie hoặc recovery code | **Không đạt**, phải loại bỏ |
-| Cố chèn xuống dòng vào trường tên tài khoản | Log không bị tạo sự kiện giả |
-| Hệ thống không lưu được audit quan trọng lúc thao tác quyền cao | Không hoàn tất mà không có kiểm soát và xử lý sự cố phù hợp |
-| Đổi cấu hình hạn mức | Có version, phê duyệt và theo dõi ảnh hưởng |
-| Người dùng báo “Không phải tôi” | Có quy trình hạn chế truy cập và truy vết |
+| Recovery request for existing vs. nonexistent account | Public messages and behavior equivalent enough to curb enumeration |
+| Request submitted without proof | Never alters password/MFA or locks whole account |
+| Rapid repeated code requests | Issuance rate limit triggers |
+| Repeated wrong codes on same challenge | Verification rate limit triggers |
+| Failures on R1, resend R2, continued failures | **Does not wipe** relevant account/method counters |
+| Wrong guesses from multiple IPs/sessions on one account | Total budget limits still enforce |
+| Many valid users sharing corporate IP | Not mass-locked solely over shared IP |
+| Expired/cancelled request | Rejects proof use |
+| Consumed recovery token | No second success |
+| Two workers concurrently consume one token | At most one completes |
+| Account A's recovery proof used for Account B | Rejected |
+| Already used saved recovery code | Rejected and rotated per policy |
+| Issued code past channel expiration | Rejected |
+| Recovery pending while factor unverified | Denies login via new factor |
+| Abusive requests trigger backoff | Anonymous requests cannot extend locks forever |
+| Recovery-limited account retains other strong authenticator | Valid usage path remains per policy |
+| Helpdesk binds new factor lacking required approval | Rejected and audited |
+| Recovery alert sent solely to newly self-stated address | Not counted as full independent alert |
+| Recovery finishes while rogue RP session remains | Separate review/revocation measures exist |
+| Logs hold OTP, token, cookie, or recovery code | **Fails**, must purge |
+| Newline injection attempt in account name field | Logs do not emit forged events |
+| System fails to persist critical audit during privileged step | Does not finish silently without controls and incident handling |
+| Modifying rate-limit configs | Versioned, approved, impact-monitored |
+| User reports “Not me” | Access-restriction and investigation workflow exists |
 
-**Tiêu chí nghiệm thu tổng hợp:** kẻ lạ không có bằng chứng không được tự khóa vô hạn tài khoản hoặc đổi factor; mã không bị đoán vô hạn; người dùng hợp lệ có đường phục hồi được bảo vệ; các sự kiện quan trọng điều tra được **mà không lộ bí mật trong log**.
+**Overall acceptance criteria:** unauthenticated strangers cannot indefinitely lock accounts or swap factors; codes resist unlimited guessing; legitimate owners retain protected recovery paths; critical events remain investigable **without leaking secrets in logs**.
 
-## 21. Bài tập tình huống
+## 21. Scenario Exercises
 
-### Bài 1 — Giới hạn đúng phạm vi
+### Exercise 1 — Scoping Limits Properly
 
-Đội phát triển chỉ đặt 10 yêu cầu mỗi phút theo IP cho endpoint nhập recovery code. Hãy mô tả hai tình huống: (a) kẻ gian dùng nhiều IP để đoán cùng một tài khoản, (b) nhiều nhân viên dùng chung NAT. Thiết kế thêm các phạm vi giới hạn cần thiết.
+A dev team sets only 10 requests/minute per IP on the recovery code entry endpoint. Describe two scenarios: (a) attacker uses many IPs to guess one account, (b) many employees share one NAT. Design the missing limit scopes.
 
-### Bài 2 — Kẻ gian làm khóa hộ
+### Exercise 2 — Attacker-Induced Lockout
 
-Một người gửi mã sai liên tục và mỗi lần sai gia hạn khóa toàn bộ tài khoản thêm 24 giờ. Bạn thay đổi cơ chế backoff/lockout và đường hỗ trợ thế nào để vẫn ngăn đoán mã nhưng không tạo DoS vô hạn?
+Someone continuously submits wrong codes, extending a full-account lockout by 24 hours on every failure. How do you redesign backoff/lockout and support paths to stop guessing without enabling infinite DoS?
 
-### Bài 3 — Gửi lại mã thành đường vòng
+### Exercise 3 — Resending Codes as a Bypass
 
-Mỗi lần gửi OTP mới, bộ đếm sai trở về 0. Hãy xác định ngân sách nào có thể reset theo challenge và ngân sách nào phải giữ theo account/method xuyên request.
+Each new OTP send resets error counters to zero. Specify which budgets can reset per challenge and which must persist per account/method across requests.
 
-### Bài 4 — Log ghi quá nhiều
+### Exercise 4 — Over-Logging
 
-Hệ thống đang lưu `recovery_code_entered` và toàn bộ URL chứa token reset trong log truy cập. Thiết kế lại sự kiện, trường dữ liệu, quyền truy cập và cách xử lý log cũ có bí mật.
+The system logs `recovery_code_entered` and full reset-token URLs in access logs. Redesign events, fields, access controls, and remediation for legacy secret-bearing logs.
 
-### Bài 5 — Helpdesk cho đổi yếu tố
+### Exercise 5 — Helpdesk Swapping Factors
 
-Một tài khoản có khóa FIDO2 bị mất. Người gọi biết số nhân viên và ngày sinh, rồi đưa số điện thoại mới nhận OTP. Hãy thiết kế kiểm tra danh tính, phê duyệt, audit và thông báo độc lập.
+A FIDO2 key is lost. A caller knows employee ID and DOB, giving a new phone number for OTPs. Design identity verification, approvals, audits, and independent notifications.
 
-### Bài 6 — Kết quả recovery đúng nhưng phiên lạ còn sống
+### Exercise 6 — Clean Recovery Yet Rogue Session Survives
 
-Người dùng đã khôi phục account và thêm passkey mới. Hôm sau vẫn có hoạt động từ session RP trước sự cố. Hãy giải thích nguyên nhân và kế hoạch xử lý session/token.
+User recovered account and added a new passkey. Next day, activity appears from a pre-incident RP session. Explain why and plan session/token remediation.
 
-### Bài 7 — Báo động giả từ SMS chậm
+### Exercise 7 — False Alarms from Slow SMS
 
-SMS OTP đến trễ, người dùng nhấn gửi lại vài lần và bị throttle. Phân tích cách phân biệt lạm dụng với lỗi kênh; điều chỉnh UX và hạn mức thế nào mà không cho đoán mã vô hạn?
+SMS OTP arrives late; user clicks resend several times and gets throttled. Analyze distinguishing abuse from channel glitches, and how to tune UX and quotas without enabling infinite code guessing.
 
-## 22. Câu hỏi tự kiểm tra và đáp án
+## 22. Self-Check Questions and Answers
 
-1. **Tại sao recovery là đường tấn công quan trọng của MFA?** Vì có thể thay authenticator khi người dùng không còn yếu tố cũ.
-2. **Hai mục tiêu của throttling trong recovery?** Ngăn đoán mã và chống spam/lạm dụng kênh, đồng thời tránh gây khóa người hợp lệ.
-3. **Chỉ giới hạn theo IP có đủ không?** Không; cần xét account, method, challenge, nguồn và quy mô hệ thống.
-4. **Gửi mã mới có xóa tất cả thất bại trước đó không?** Không; tổng thất bại còn liên quan phải được giữ.
-5. **Khi nào nên ghi recovery event?** Khi yêu cầu, gửi, thất bại, throttle, xác minh, phê duyệt, hoàn tất, hủy và cảnh báo.
-6. **Có nên log recovery code nguyên văn không?** Không.
-7. **Mã recovery đúng nhưng đã dùng có chấp nhận lại được không?** Không.
-8. **Một yêu cầu khôi phục chưa xác minh có được tự khóa toàn bộ tài khoản không?** Không nên tạo tác động tài khoản kiểu đó; áp dụng giới hạn đúng phạm vi.
-9. **CAPTCHA có thay được rate limiting phía backend không?** Không.
-10. **Thông điệp “email không tồn tại” có nguy cơ gì?** Dò tài khoản tồn tại.
-11. **Saved recovery code theo NIST có yêu cầu bảo vệ gì?** Ít nhất 64 bit ngẫu nhiên, lưu băm, throttling, một lần dùng và thay mã sau sử dụng.
-12. **Mã SMS/email recovery có cùng thời hạn không?** Không; NIST quy định giới hạn theo kênh và bối cảnh.
-13. **Kẻ gian có thể gây khóa tài khoản bằng cách nào?** Liên tục nhập sai khiến hệ thống khóa/gia hạn khóa không có trần.
-14. **Vì sao helpdesk cần audit riêng?** Vì có thể bỏ qua đường tự động và gắn factor mới.
-15. **Bằng chứng kiểm soát số điện thoại mới có đủ khôi phục mọi tài khoản không?** Không; còn cần chứng minh quyền tài khoản theo mức rủi ro.
-16. **Recovery thành công có tự thu hồi phiên RP không?** Không.
-17. **Tại sao cần thông báo độc lập?** Để người thật phát hiện recovery trái phép.
-18. **Hai yêu cầu dùng cùng recovery token đồng thời phải xử lý ra sao?** Chỉ một được tiêu thụ thành công.
-19. **Log có thể chứa dữ liệu cá nhân không?** Có; cần giới hạn thu thập/quyền truy cập/lưu giữ.
-20. **Làm sao đánh giá chính sách recovery tốt?** Đo cả tỷ lệ tấn công bị chặn, khóa nhầm, khả năng phục hồi và độ đầy đủ của audit.
+1. **Why is recovery a critical MFA attack path?** Because it can swap authenticators when users lack old factors.
+2. **Two goals of recovery throttling?** Prevent code guessing and channel spam/abuse while avoiding locking out legitimate owners.
+3. **Are IP-only limits enough?** No; address account, method, challenge, source, and system scale.
+4. **Does sending a new code clear prior failures?** No; relevant cumulative failures must persist.
+5. **When should recovery events be logged?** On request, send, failure, throttle, verification, approval, completion, cancellation, and alerts.
+6. **Should plaintext recovery codes ever be logged?** No.
+7. **Can a valid yet already-used recovery code be accepted again?** No.
+8. **Should an unverified recovery request lock the entire account automatically?** Avoid such account-wide impact; limit the exact scope.
+9. **Can CAPTCHA replace backend rate limiting?** No.
+10. **What risk does “email does not exist” carry?** Account enumeration.
+11. **What protections does NIST specify for saved recovery codes?** At least 64 bits of randomness, hashed storage, throttling, single-use, and replacement post-use.
+12. **Do SMS and email recovery codes share identical lifetimes?** No; NIST defines bounds per channel and context.
+13. **How can attackers lock out accounts?** Repeatedly entering wrong codes when locks/extensions have no cap.
+14. **Why does helpdesk need dedicated auditing?** Because staff can bypass automated paths and bind new factors.
+15. **Does proving control of a new phone number suffice to recover any account?** No; account authority must match risk.
+16. **Does successful recovery auto-revoke RP sessions?** No.
+17. **Why are independent notifications needed?** So real owners spot unauthorized recovery.
+18. **How must two concurrent requests using one recovery token be handled?** At most one consumes it successfully.
+19. **Can logs contain personal data?** Yes; restrict collection, viewing rights, and retention.
+20. **How do you evaluate a strong recovery policy?** Measure blocked attacks, wrongful lockouts, recoverability, and audit completeness together.
 
-## 23. Checklist ngắn trước khi triển khai
+## 23. Short Pre-Deployment Checklist
 
-- [ ] Đã phân biệt account recovery, đổi mật khẩu có yếu tố cũ và gắn authenticator mới.
-- [ ] Endpoint recovery không tiết lộ tài khoản tồn tại qua nội dung hoặc thời gian phản hồi.
-- [ ] Không khóa/đổi tài khoản chỉ vì một yêu cầu chưa được xác minh.
-- [ ] Có ngân sách riêng cho **gửi mã** và **kiểm tra mã**.
-- [ ] Có giới hạn theo challenge **và** account/method xuyên nhiều request/IP.
-- [ ] Cơ chế backoff/lockout không bị kẻ lạ gia hạn vô hạn.
-- [ ] Recovery proof ngẫu nhiên đủ mạnh, còn hạn, đúng ngữ cảnh, chỉ dùng một lần.
-- [ ] Cập nhật trạng thái proof/binding có tính nguyên tử trên các node.
-- [ ] Các đường helpdesk, recovery contact và đổi kênh được kiểm soát như thao tác nhạy cảm.
-- [ ] Mọi thay yếu tố đều xác minh đúng chủ tài khoản, kiểm chứng yếu tố mới và audit.
-- [ ] Có thông báo độc lập và cách báo recovery không do mình yêu cầu.
-- [ ] Có đánh giá phiên/token sau recovery, không mặc định reset MFA đã thu hồi mọi quyền.
-- [ ] Log sự kiện đủ tương quan, **không chứa secret, OTP, recovery code hoặc token**.
-- [ ] Có dashboard theo dõi brute force, spam, account lockout DoS, false positive và thiếu audit.
-- [ ] Đã chạy negative tests, kiểm thử đồng thời, tình huống mạng chậm và ngoại lệ hỗ trợ.
+- [ ] Distinguished account recovery, password changes with old factors, and binding new authenticators.
+- [ ] Recovery endpoints leak no account existence via text or response timing.
+- [ ] Accounts never lock/change solely from an unverified request.
+- [ ] Separate budgets exist for **sending codes** and **verifying codes**.
+- [ ] Limits cover challenges **and** account/method across multiple requests/IPs.
+- [ ] Backoff/lockout mechanisms cannot be infinitely extended by strangers.
+- [ ] Recovery proofs are strongly random, unexpired, context-bound, single-use.
+- [ ] Proof/binding state updates atomically across nodes.
+- [ ] Helpdesk, recovery contacts, and channel swaps governed as sensitive actions.
+- [ ] All factor swaps verify owner, test new factor, and audit.
+- [ ] Independent notifications and “not me” reporting paths exist.
+- [ ] Sessions/tokens evaluated post-recovery, never assuming MFA reset revoked everything.
+- [ ] Event logs support correlation, **containing no secrets, OTPs, recovery codes, or tokens**.
+- [ ] Dashboards monitor brute force, spam, lockout DoS, false positives, and missing audits.
+- [ ] Ran negative tests, concurrency tests, slow-network tests, and support exceptions.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Một thiết kế **khôi phục quyền truy cập** chỉ đáng tin khi xử lý đồng thời ba bài toán:
+An **access recovery** design is trustworthy only when solving three problems together:
 
-- **Ghi vết đúng:** nhận diện được yêu cầu, chứng cứ, người phê duyệt, kết quả và phiên liên quan; bảo vệ log khỏi sửa/xóa và không biến log thành nguồn lộ bí mật.
-- **Giới hạn đúng:** ngăn spam gửi mã và đoán mã tại verifier bằng kiểm soát nhiều lớp; không cho phát mã mới, đổi IP hoặc tạo phiên khác xóa toàn bộ ngân sách thất bại.
-- **Chống khóa nhầm:** một người không có bằng chứng không được dễ dàng khóa vô hạn tài khoản nạn nhân; phải có backoff và quy trình phục hồi cho người hợp lệ, trong khi vẫn giữ ngưỡng cứng theo tiêu chuẩn và chính sách.
+- **Proper logging:** identifies requests, proofs, approvers, outcomes, and related sessions; protects logs from tampering and prevents logs from leaking secrets.
+- **Proper limiting:** curbs code-send spam and verifier guessing via multi-layered controls; prevents new sends, IP swaps, or new sessions from wiping failure budgets.
+- **Anti-wrongful-lockout:** unauthenticated outsiders cannot easily lock victims indefinitely; backoff and valid owner recovery paths exist alongside standard-compliant hard caps.
 
-Khôi phục thành công **không kết thúc ở nút “Reset MFA”**. Hãy xác minh authenticator mới thuộc đúng chủ tài khoản, thu hồi yếu tố và phiên rủi ro, gửi thông báo độc lập, rồi kiểm tra cả **khả năng sử dụng hợp lệ** lẫn **khả năng chống lạm dụng**.
+Successful recovery **does not end at the “Reset MFA” button**. Verify the new authenticator belongs to the rightful owner, revoke risky factors and sessions, notify independently, and test both **valid usability** and **abuse resistance**.
 
-## Tài liệu tham khảo
+## References
 
-1. [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): mục **Rate Limiting**, **Account Recovery** và **Account Notifications**; yêu cầu bảo vệ mã, throttling, phương pháp recovery, thông báo độc lập.
-2. [OWASP – Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): chống account enumeration, giới hạn yêu cầu, token một lần/hết hạn và không thay đổi tài khoản trước khi có proof hợp lệ.
-3. [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): xử lý mất factor, reset MFA, cảnh báo và bảo vệ đường dự phòng.
-4. [OWASP – Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): sự kiện bảo mật, bảo vệ log, dữ liệu cần loại khỏi log và quản lý lưu giữ.
-5. [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling, account lockout và nguy cơ từ chối dịch vụ.
-6. [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): quản lý vòng đời phiên và thu hồi session/token sau thay đổi tài khoản.
+1. [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): **Rate Limiting**, **Account Recovery**, and **Account Notifications** sections; code protection, throttling, recovery methods, independent alerts.
+2. [OWASP – Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): anti-account-enumeration, request limits, single-use/expiring tokens, and avoiding account edits prior to valid proof.
+3. [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): handling factor loss, MFA resets, alerts, and backup path protection.
+4. [OWASP – Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): security events, log protection, data to exclude from logs, and retention management.
+5. [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling, account lockout, and denial-of-service risks.
+6. [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle management and session/token revocation after account changes.

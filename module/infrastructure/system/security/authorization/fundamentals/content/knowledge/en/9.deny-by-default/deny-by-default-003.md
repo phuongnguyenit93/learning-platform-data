@@ -1,133 +1,133 @@
-# Không phụ thuộc default framework: thiết kế Deny by Default chủ động
+# Not Relying on Framework Defaults: Proactive Deny by Default Design
 
-Một hệ thống quản lý tài liệu dùng framework web với bộ lọc đăng nhập tại một số endpoint. Lập trình viên thêm API `GET /api/documents/:id/export`, nghĩ rằng framework sẽ tự áp dụng kiểm tra quyền giống API `GET /api/documents/:id`. Thực tế, tuyến mới không được gắn bộ lọc authorization; người dùng chỉ cần đăng nhập đã tải được tài liệu ngoài phạm vi mình quản lý.
+A document management system uses a web framework with a login filter on several endpoints. A developer adds the API `GET /api/documents/:id/export`, assuming the framework will automatically apply authorization checks like `GET /api/documents/:id`. In practice, the new route has no authorization filter attached; a user only needs to be logged in to download documents outside the scope they manage.
 
-Lỗi xảy ra vì hệ thống **ngầm tin hành vi mặc định của framework**. Cơ chế bảo mật có thể phụ thuộc cách khai báo route, thứ tự middleware, module được gắn, annotation, plugin hoặc cấu hình từng môi trường. Chỉ cần một đường gọi bỏ qua những cơ chế đó, nguyên tắc phân quyền có thể mất hiệu lực.
+The vulnerability occurs because the system **implicitly trusts the framework's default behavior**. Security mechanisms can depend on how routes are declared, middleware ordering, attached modules, annotations, plugins, or per-environment configuration. Simply having one call path bypass those mechanisms can invalidate the authorization principle.
 
-**Deny by default (mặc định từ chối)** yêu cầu hệ thống chỉ thực hiện hành động khi có **quyết định ALLOW hợp lệ và được thực thi**. Để bảo đảm nguyên tắc này, cần thiết kế quy tắc và điểm thực thi tường minh; không giả định rằng framework đang dùng sẽ tự động bảo vệ toàn bộ ứng dụng.
+**Deny by default** requires the system to execute an action only when there is a **valid and enforced ALLOW decision**. To uphold this principle, rules and enforcement points must be explicitly designed; do not assume the framework in use will automatically protect the entire application.
 
-Trong module authorization, cần phân biệt:
+In the authorization module, distinguish:
 
-- **Authentication:** xác thực người gọi là ai.
-- **Authorization:** người đó được làm *action* nào, trên *resource* nào, trong *context* nào.
-- **Enforcement:** server kiểm tra kết quả và ngăn hành động khi không có đủ căn cứ cho phép.
+- **Authentication:** verifying who the caller is.
+- **Authorization:** which *action* they may perform, on which *resource*, in which *context*.
+- **Enforcement:** the server checks the outcome and blocks the action when there is insufficient basis to allow.
 
-Một framework có cơ chế yêu cầu đăng nhập mặc định vẫn có thể **không tự kiểm tra quyền trên đối tượng hoặc tenant**. Người dùng đã đăng nhập vẫn có thể xem tài liệu của người khác nếu API chỉ kiểm tra session.
+Even a framework that requires login by default may **not automatically check object-level or tenant permissions**. A logged-in user can still view someone else's documents if the API only checks the session.
 
-## 1. “Default framework” là gì và vì sao không thể xem là chính sách bảo mật?
+## 1. What is a "framework default" and why can't it be treated as a security policy?
 
-Một framework có thể cung cấp nhiều thiết lập mặc định: cho phép truy cập route nếu không gắn middleware, yêu cầu đăng nhập cho một nhóm route, trả lỗi khi annotation thiếu, tự động đăng ký controller hoặc tạo endpoint từ cấu hình.
+A framework may provide many default settings: allowing access to a route if no middleware is attached, requiring login for a route group, returning an error when an annotation is missing, auto-registering controllers, or generating endpoints from configuration.
 
-Những hành vi đó **không đồng nghĩa với chính sách authorization của sản phẩm**.
+Those behaviors **are not synonymous with the product's authorization policy**.
 
-| Điều có thể thay đổi | Rủi ro nếu tin vào mặc định | Cách thiết kế chủ động |
+| What can change | Risk of trusting defaults | Proactive design |
 | --- | --- | --- |
-| Route không gắn security middleware | Endpoint mới được truy cập ngoài ý muốn | Mọi API nhạy cảm đi qua một điểm thực thi bắt buộc |
-| Thứ tự middleware/filter | Handler chạy trước hoặc nằm ngoài lớp kiểm tra | Quy định thứ tự, kiểm thử request thật và kiểm kê route |
-| Decorator/annotation kế thừa | Controller hoặc method mới không được áp quy tắc như dự kiến | Khai báo action cụ thể và kiểm thử cả nhánh thừa kế |
-| Framework/plugin tự đăng ký endpoint | Đường API mới không có policy | Kiểm kê endpoint; chỉ cho phép những route đã phân loại |
-| Thiếu policy cho action mới | Hệ thống tự suy diễn hoặc bỏ qua | **Không có chính sách ALLOW ⇒ DENY** |
-| Môi trường dev/test/prod khác nhau | Test pass vì security bị tắt hoặc dùng mock rộng quyền | Kiểm thử cấu hình triển khai thực tế |
-| Nâng cấp phiên bản framework/plugin | Semantics route hoặc middleware đổi | Kiểm tra thay đổi hành vi và chạy security regression test |
-| API ngoài HTTP truyền thống | GraphQL, WebSocket, job hoặc tải file bỏ qua bộ lọc REST | Kiểm soát trên **mọi điểm vào thực hiện action** |
+| Route missing security middleware | New endpoint becomes unintentionally accessible | Every sensitive API passes through a mandatory enforcement point |
+| Middleware/filter order | Handler runs before or outside the check layer | Enforce ordering, test real requests, and maintain route inventory |
+| Inherited decorators/annotations | New controller or method does not inherit rules as expected | Declare specific actions and test inheritance branches |
+| Framework/plugin auto-registers endpoints | New API path has no policy | Inventory endpoints; allow only classified routes |
+| Missing policy for new action | System infers or skips checks | **No ALLOW policy ⇒ DENY** |
+| Dev/test/prod environment differences | Tests pass because security is disabled or broadly mocked | Test the actual deployment configuration |
+| Framework/plugin version upgrade | Route or middleware semantics change | Review behavioral changes and run security regression tests |
+| Non-traditional HTTP APIs | GraphQL, WebSocket, jobs, or file downloads bypass REST filters | Enforce controls at **every entry point executing an action** |
 
-**Điều cần xác minh từ framework cụ thể** là cách route, filter và security được cấu hình; đừng tự khẳng định tất cả framework đều “allow by default” hoặc đều “deny by default”. Bài học này không phụ thuộc một framework hay phiên bản nào: **chính sách sản phẩm phải tường minh và tự chứng minh được bằng kiểm thử**.
+**What must be verified for a specific framework** is how routes, filters, and security are configured; do not assert that all frameworks are "allow by default" or "deny by default". This lesson does not depend on any single framework or version: **product policy must be explicit and provable by tests**.
 
-## 2. Deny by Default phải áp dụng ở nhiều tầng
+## 2. Deny by Default must be applied across multiple layers
 
-Xét một quyết định:
+Consider a decision:
 
 ```text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 ```
 
-Dù API chỉ có hai kết quả trả về cho bước thực thi, bộ máy policy có thể có trạng thái nội bộ khác như `NotApplicable` (không có quy tắc áp dụng) hoặc `Indeterminate` (không đánh giá được). Chỉ **ALLOW/PERMIT cuối cùng hợp lệ** mới được tiếp tục.
+Even if the API exposes only two outcomes to the execution step, a policy engine may have internal states such as `NotApplicable` (no rule applies) or `Indeterminate` (unable to evaluate). Only a **valid final ALLOW/PERMIT** may proceed.
 
-| Tầng | Câu hỏi | Nguyên tắc từ chối |
+| Layer | Question | Denial principle |
 | --- | --- | --- |
-| **Định tuyến** | Endpoint/method nào được công bố? | Không có route hoặc route chưa được đăng ký theo cơ chế bảo vệ ⇒ không chạy handler nhạy cảm |
-| **Xác thực** | Danh tính có đáng tin? | Không xác thực được ⇒ không coi người gọi là chủ thể có quyền |
-| **Quyết định policy** | Subject có action này không? | Không tìm thấy quyền ALLOW, thiếu rule hoặc policy từ chối ⇒ DENY |
-| **Quyền đối tượng** | Action được phép trên resource *cụ thể* không? | Sai ID, owner, sharing hoặc tenant ⇒ DENY |
-| **Điều kiện ngữ cảnh** | Trạng thái, thời điểm, độ nhạy cảm có hợp lệ? | Không đạt điều kiện bắt buộc ⇒ DENY |
-| **Thực thi** | PEP nhận và áp dụng được kết quả cùng nghĩa vụ không? | Chưa có ALLOW hoặc không thực hiện được nghĩa vụ bắt buộc ⇒ không thực thi |
-| **Dữ liệu đi ra** | Response, export, log hoặc cache có lộ dữ liệu ngoài quyền không? | Chỉ phát dữ liệu đã được cấp phép và lọc đúng phạm vi |
+| **Routing** | Which endpoint/method is exposed? | No route or route not registered via the protected mechanism ⇒ do not run sensitive handlers |
+| **Authentication** | Is the identity trustworthy? | Unauthenticated ⇒ do not treat caller as an authorized subject |
+| **Policy decision** | Does the subject have this action? | No ALLOW found, missing rule, or policy denies ⇒ DENY |
+| **Object permission** | Is the action allowed on the *specific* resource? | Wrong ID, owner, sharing, or tenant ⇒ DENY |
+| **Context conditions** | Are state, time, and sensitivity valid? | Required condition unmet ⇒ DENY |
+| **Enforcement** | Does the PEP receive and apply the result and obligations? | No ALLOW yet or mandatory obligation cannot be fulfilled ⇒ do not execute |
+| **Outbound data** | Do responses, exports, logs, or caches leak out-of-scope data? | Emit only authorized data and filter to the proper scope |
 
-Khái niệm **Policy Decision Point (PDP)** là nơi đưa ra quyết định. **Policy Enforcement Point (PEP)** là nơi buộc tuân thủ quyết định đó. Framework có thể hỗ trợ việc gắn PEP vào route nhưng **hệ thống phải đảm bảo PEP tồn tại tại đúng lối vào** và không có đường tắt đi vòng qua nó.
+The **Policy Decision Point (PDP)** is where decisions are made. The **Policy Enforcement Point (PEP)** is where those decisions are enforced. A framework can help attach the PEP to routes, but **the system must ensure the PEP exists at the right entry point** and has no shortcut bypassing it.
 
-### Ba tình huống khác nhau nhưng cùng không được cho phép
+### Three different scenarios that are equally disallowed
 
-1. **Explicit Deny:** chính sách cấm `document.export` cho tài liệu `restricted`.
-2. **Implicit Deny:** không có rule nào cho phép `viewer` thực hiện `document.update`.
-3. **Không thể đánh giá:** dịch vụ membership hoặc PDP không khả dụng, không biết người gọi có quyền hay không.
+1. **Explicit Deny:** policy forbids `document.export` for `restricted` documents.
+2. **Implicit Deny:** no rule allows `viewer` to execute `document.update`.
+3. **Unable to evaluate:** membership service or PDP is unavailable, so it is unknown whether the caller has permission.
 
-Trường hợp thứ ba cần **fail closed**: không thực hiện action. Có thể trả lỗi hệ thống phù hợp như `503`, thay vì luôn trả `403` và ghi nhầm rằng người dùng chắc chắn thiếu quyền. Điều quan trọng là **không chuyển lỗi thành ALLOW**.
+The third case requires **fail closed**: do not execute the action. An appropriate system error such as `503` may be returned instead of always returning `403` and mislogging that the user definitely lacked permission. The critical point is **never converting errors into ALLOW**.
 
-## 3. Phân loại đường truy cập: public là ngoại lệ được định nghĩa
+## 3. Classifying access paths: public is a defined exception
 
-Deny by default **không có nghĩa cấm mọi API công khai**. Trang đăng nhập, tài liệu công khai hoặc kiểm tra sức khỏe cơ bản có thể cần truy cập không đăng nhập. Nhưng trạng thái public phải được **quyết định có chủ đích**, với phạm vi và dữ liệu giới hạn.
+Deny by default **does not mean banning all public APIs**. Login pages, public documentation, or basic health checks may require unauthenticated access. However, public status must be **intentionally decided**, with bounded scope and data.
 
-Ví dụ bảng khai báo route:
+Example route declaration table:
 
-| Phương thức và đường dẫn | Phân loại | Policy |
+| Method and path | Classification | Policy |
 | --- | --- | --- |
-| `GET /public/help` | Public rõ ràng | Chỉ nội dung trợ giúp đã công bố |
-| `POST /auth/login` | Public entrypoint | Kiểm soát đầu vào, rate limit và cơ chế xác thực |
-| `GET /api/tenants/:tenantId/documents/:id` | Protected | `document.read` trên đúng ID và tenant |
-| `PATCH /api/tenants/:tenantId/documents/:id` | Protected | `document.update` trên đúng ID và tenant |
-| `POST /api/tenants/:tenantId/documents/:id/export` | Protected | `document.export` và chính sách dữ liệu |
-| `POST /api/tenants/:tenantId/members/:id/role` | Protected, nhạy cảm cao | `member.role.change`, không tự nâng quyền |
-| Route mới chưa phân loại | **Không được thực thi** | Yêu cầu khai báo public/protected trước khi mở |
+| `GET /public/help` | Explicitly public | Only published help content |
+| `POST /auth/login` | Public entrypoint | Input validation, rate limiting, and authentication mechanism |
+| `GET /api/tenants/:tenantId/documents/:id` | Protected | `document.read` on exact ID and tenant |
+| `PATCH /api/tenants/:tenantId/documents/:id` | Protected | `document.update` on exact ID and tenant |
+| `POST /api/tenants/:tenantId/documents/:id/export` | Protected | `document.export` and data policy |
+| `POST /api/tenants/:tenantId/members/:id/role` | Protected, high sensitivity | `member.role.change`, no self-escalation |
+| Unclassified new route | **Not executed** | Must declare public/protected before opening |
 
-Để tránh trường hợp “quên gắn guard” biến endpoint thành public, nên dùng **cơ chế đăng ký route có chủ đích**: nhóm public riêng, nhóm protected đăng ký qua helper bắt buộc khai báo action, và quy tắc kiểm tra inventory khi thêm API.
+To prevent "forgetting to attach a guard" from turning an endpoint public, use an **intentional route registration mechanism**: separate public groups, register protected groups through a helper requiring an action declaration, and run inventory checks when adding APIs.
 
-Một route không khớp có thể trả `404`. Nhưng **404 do không có route** khác với việc policy quyết định từ chối; nếu ai đó thêm route mới trước fallback mà không có PEP, chính fallback không còn bảo vệ được route ấy. Vì vậy cần kết hợp thiết kế đăng ký route với kiểm thử tất cả endpoint đã công bố.
+An unmatched route may return `404`. However, **404 due to no route** differs from a policy denial decision; if someone adds a new route before the fallback without a PEP, that fallback no longer protects that route. Therefore, combine route registration design with tests covering all exposed endpoints.
 
-### Không nhầm CORS, CSRF và authentication với authorization
+### Do not confuse CORS, CSRF, and authentication with authorization
 
-- **CORS** điều chỉnh việc trình duyệt cho JavaScript ở origin khác đọc response; nó **không chứng minh người gọi có quyền trên resource**. Client ngoài trình duyệt vẫn có thể gửi request.
-- **CSRF protection** ngăn một lớp request ngoài ý muốn dùng phiên của người dùng; nó **không quyết định** user đó được sửa tài liệu nào.
-- **Authentication middleware** xác thực token/session; nó không mặc nhiên biết user có `document.export` đối với D-20 hay không.
-- **Frontend route guard/ẩn nút** cải thiện trải nghiệm; request trực tiếp tới API vẫn phải được kiểm tra tại server.
+- **CORS** governs whether a browser lets JavaScript on another origin read a response; it **does not prove the caller has permission on the resource**. Non-browser clients can still send requests.
+- **CSRF protection** prevents a class of unintended requests from using a user's session; it **does not decide** which documents that user may edit.
+- **Authentication middleware** verifies a token/session; it does not inherently know whether the user has `document.export` on D-20.
+- **Frontend route guards / hidden buttons** improve user experience; direct API requests must still be checked on the server.
 
-Cả bốn cơ chế có thể cần thiết, nhưng chúng **không thay thế** kiểm tra authorization.
+All four mechanisms may be necessary, but they **do not replace** authorization checks.
 
-## 4. Ví dụ lỗi: tin route guard tự được áp dụng
+## 4. Bug example: trusting route guards to apply automatically
 
-Giả sử một framework cho phép khai báo route dưới dạng middleware:
+Suppose a framework lets routes be declared with middleware:
 
 ```ts
-// Ví dụ SAI về mặt thiết kế, tên hàm minh họa.
+// Design-level WRONG example, illustrative function names.
 router.get("/api/documents/:id", authenticate, readDocument);
 
-// Lập trình viên thêm route export nhưng quên guard.
-// Nếu framework cho đăng ký route không kèm guard, endpoint bị mở:
+// Developer adds export route but forgets the guard.
+// If the framework allows registering routes without a guard, the endpoint is open:
 router.post("/api/documents/:id/export", exportDocument);
 ```
 
-Ngay cả khi có `authenticate` trên route export, handler vẫn có thể sai nếu chỉ dựa vào role toàn cục:
+Even with `authenticate` on the export route, the handler can still be wrong if it relies only on a global role:
 
 ```ts
-// VẪN SAI: authenticated editor không đồng nghĩa được export mọi tài liệu.
+// STILL WRONG: an authenticated editor does not mean allowed to export every document.
 async function unsafeExport(req: Request) {
   const user = await authenticate(req);
   if (user.role !== "editor") return forbidden();
 
   const document = await documents.findById(req.params.id);
-  return download(document); // Chưa kiểm tra action export, tenant và ID.
+  return download(document); // Missing export action, tenant, and ID checks.
 }
 ```
 
-Hãy xét hai loại lỗi tách biệt:
+Consider two distinct bug categories:
 
-- **Lỗi gắn enforcement:** handler không hề chạy qua PEP.
-- **Lỗi chính sách:** PEP có chạy nhưng đánh giá chưa đủ subject/action/resource/context.
+- **Enforcement attachment bug:** the handler never ran through a PEP.
+- **Policy bug:** the PEP ran, but evaluation checked insufficient subject/action/resource/context conditions.
 
-Deny by default yêu cầu xử lý **cả hai**, không thể chỉ sửa cấu hình framework.
+Deny by default requires addressing **both**, not merely adjusting framework configuration.
 
-### Bảo vệ đăng ký route bằng hợp đồng bắt buộc
+### Protecting route registration with a mandatory contract
 
-Ví dụ dưới đây dùng **TypeScript pseudocode độc lập framework**. Ý tưởng chính là **tất cả protected route đều được đăng ký qua một API yêu cầu action hợp lệ**, thay vì mỗi handler tự nhớ thêm decorator.
+The example below uses **framework-independent TypeScript pseudocode**. The core idea is that **all protected routes are registered through an API that requires a valid action**, rather than each handler having to remember to add a decorator.
 
 ```ts
 type Action = "document.read" | "document.update" | "document.export";
@@ -156,20 +156,20 @@ const documentRoutes: readonly ProtectedRoute[] = [
   },
 ];
 
-// Pseudocode: SecureRouter và các helper là abstraction của ứng dụng.
+// Pseudocode: SecureRouter and helpers are application abstractions.
 for (const route of documentRoutes) {
   secureRouter.register(route.method, route.path, async (request) => {
     const principal = await authenticate(request);
     if (!principal) return unauthorized();
 
-    // Path tenantId chỉ là lựa chọn từ client.
+    // Path tenantId is only a client selection.
     const member = await loadVerifiedMembership(
       principal.id,
       request.params.tenantId,
     );
     if (!member || !member.active) return forbidden();
 
-    // Nạp tài nguyên theo tenant đã được xác minh.
+    // Load resource scoped to the verified tenant.
     const resource = await documents.findOne({
       id: request.params.id,
       tenantId: member.tenantId,
@@ -196,24 +196,24 @@ for (const route of documentRoutes) {
 
     if (decision !== "ALLOW") return forbidden();
 
-    // Handler theo action chỉ chạy SAU khi đã ALLOW.
+    // Action handler runs ONLY AFTER ALLOW.
     return performAuthorizedAction(request, route.action, resource, member);
   });
 }
 
-// Route ngoài danh mục không được chạy handler nhạy cảm.
+// Routes outside the catalog do not run sensitive handlers.
 secureRouter.fallback(() => notFound());
 ```
 
-Cần giữ **invariant kiến trúc**: các module API nhạy cảm chỉ được phép đăng ký qua `secureRouter`; phương thức đăng ký trực tiếp khác phải bị giới hạn bằng quy ước mã, review và kiểm tra tự động. `fallback()` chỉ giải quyết request **chưa khớp route**, không thể ngăn một lập trình viên vô tình thêm handler bypass ở router khác.
+Maintain an **architectural invariant**: sensitive API modules may only be registered via `secureRouter`; other direct registration methods must be restricted through coding conventions, reviews, and automated checks. `fallback()` only handles **unmatched** requests; it cannot prevent a developer from accidentally adding a bypass handler on another router.
 
-Trong hệ thống thật, `performAuthorizedAction` còn phải kiểm tra dữ liệu đầu vào, chỉ nhận các field được phép sửa, bảo vệ transaction/version khi ghi và thực hiện những nghĩa vụ bắt buộc như audit hoặc masking trước khi phát dữ liệu. Ví dụ pseudocode không thay thế triển khai cụ thể của một framework.
+In a real system, `performAuthorizedAction` must also validate inputs, accept only editable fields, protect transactions/versions on writes, and fulfill mandatory obligations such as auditing or masking before emitting data. Pseudocode examples do not replace concrete framework implementations.
 
-## 5. Policy tường minh: không có ALLOW thì DENY
+## 5. Explicit policy: without ALLOW, DENY
 
-Ngoài việc gắn PEP cho mọi route, bản thân bộ máy policy cũng phải có **quy tắc mặc định từ chối**.
+In addition to attaching a PEP to every route, the policy engine itself must have a **default deny rule**.
 
-Một ma trận quyền RBAC ví dụ:
+An example RBAC permission matrix:
 
 | Action | viewer | editor | manager |
 | --- | :---: | :---: | :---: |
@@ -222,17 +222,17 @@ Một ma trận quyền RBAC ví dụ:
 | `document.export` | — | — | ✓ |
 | `document.share` | — | — | ✓ |
 
-Đây là quyền cơ sở. Quyết định cuối cùng còn phải thỏa điều kiện:
+These are baseline permissions. The final decision must also satisfy:
 
-- Subject có membership hợp lệ **trong tenant của resource**.
-- Action là hành động **được nhận diện và đăng ký**.
-- Chủ thể có quyền theo role đối với action.
-- Subject có quyền **trên đối tượng cụ thể**, ví dụ ownership hoặc grant hợp lệ.
-- Trạng thái và thuộc tính nhạy cảm của resource đáp ứng chính sách ABAC.
-- Không tồn tại quy tắc cấm ưu tiên.
-- Nếu bắt buộc phải mask hoặc audit, PEP có khả năng thực thi nghĩa vụ đó.
+- Subject has a valid membership **in the resource's tenant**.
+- Action is **recognized and registered**.
+- Subject has role permission for the action.
+- Subject has permission **on the specific object**, such as ownership or a valid grant.
+- Resource state and sensitivity attributes meet ABAC policy.
+- No overriding deny rule exists.
+- If masking or auditing is mandatory, the PEP is able to execute that obligation.
 
-Đoạn TypeScript sau minh họa **chính sách thuần**, không dựa vào default của framework:
+The following TypeScript snippet illustrates a **pure policy**, independent of framework defaults:
 
 ```ts
 type Role = "viewer" | "editor" | "manager";
@@ -289,12 +289,12 @@ function decide(input: {
 }): Decision {
   const { member, action, resource, objectGrant } = input;
 
-  // Không được tự coi action lạ hoặc thiếu thông tin là ALLOW.
+  // Unknown actions or missing information must not default to ALLOW.
   if (!member || !member.active || !resource) return "DENY";
   if (!actions.has(action)) return "DENY";
   if (member.tenantId !== resource.tenantId) return "DENY";
 
-  // Kiểm tra quyền role ở runtime, không chỉ dựa vào TypeScript type.
+  // Check role permission at runtime, not solely via TypeScript types.
   const roleActions = roleGrants[member.role];
   if (!roleActions?.has(action as Action)) return "DENY";
 
@@ -318,22 +318,22 @@ function decide(input: {
 }
 ```
 
-Những điểm cần nhận ra:
+Key observations:
 
-1. Hàm trả `DENY` từ **nhánh không khớp mặc định**; không có câu lệnh `return "ALLOW"` cho action chưa biết.
-2. Role phù hợp vẫn **không vượt qua tenant** hay quyền theo đối tượng.
-3. Việc là owner không tự bỏ qua điều kiện trạng thái hoặc classification.
-4. Action mới phải được bổ sung tường minh vào **danh sách action, ma trận và các tuyến thực thi**.
-5. Các dữ liệu `member`, `resource` và `objectGrant` phải được xác minh từ server. Không nhận chúng trực tiếp từ JSON phía client.
+1. The function returns `DENY` from **default unmatched branches**; there is no `return "ALLOW"` for unknown actions.
+2. A matching role still **does not bypass tenant** or object-level permissions.
+3. Being the owner does not bypass state or classification conditions.
+4. New actions must be explicitly added to the **action list, matrix, and execution routes**.
+5. `member`, `resource`, and `objectGrant` must be server-verified. Never accept them directly from client JSON.
 
-Trong code minh họa, kiểu dữ liệu `string` cho `action` được dùng có chủ ý để cho thấy một giá trị lạ ở runtime vẫn bị DENY. Types của TypeScript **không xác thực dữ liệu ở runtime**.
+In the sample code, the `string` type for `action` is intentionally used to show that an unknown value at runtime is still DENIED. TypeScript types **do not validate data at runtime**.
 
-### Không che giấu lỗi hệ thống bằng một nhánh cho phép
+### Do not mask system errors with an allow branch
 
-Giả sử PDP hoặc database báo lỗi mạng. Đây không phải lý do “cho qua để hệ thống không gián đoạn”.
+Suppose the PDP or database reports a network error. That is not a reason to "let it through to avoid disrupting the system".
 
 ```ts
-// SAI: lỗi đánh giá quyền dẫn đến cấp quyền.
+// WRONG: permission evaluation error results in granting access.
 try {
   return await policy.evaluate(request);
 } catch {
@@ -341,7 +341,7 @@ try {
 }
 ```
 
-Cách phù hợp:
+Proper approach:
 
 ```ts
 try {
@@ -350,60 +350,60 @@ try {
   return executeProtectedAction();
 } catch (error) {
   await reportPolicyEvaluationFailure(error);
-  return serviceUnavailable(); // Không execute protected action.
+  return serviceUnavailable(); // Do not execute protected action.
 }
 ```
 
-Lỗi tải policy khác với việc policy trả `DENY` thực sự, vì vậy cần ghi nhận mã lý do và giám sát riêng. Nhưng cả hai đều không được dẫn đến thực thi hành động thiếu căn cứ cấp phép.
+A policy loading error differs from a real `DENY` returned by policy, so record distinct reason codes and monitoring. Neither, however, may lead to executing an action without a grant basis.
 
-## 6. Những nơi framework guard thường bị bỏ sót
+## 6. Where framework guards are commonly missed
 
-Hệ thống có thể bảo vệ tốt HTTP controller nhưng vẫn có nhiều đường khác để thực hiện cùng action.
+A system may protect HTTP controllers well yet still leave many other paths to execute the same action.
 
-| Đường vào | Ví dụ sai sót | Enforcement cần có |
+| Entry point | Example mistake | Required enforcement |
 | --- | --- | --- |
-| REST controller | Quên decorator `@Authorize` khi thêm route | Guard bắt buộc, action mapping và object-level check |
-| GraphQL resolver | Query đầu vào đã kiểm tra, nested resolver đọc thêm dữ liệu người khác | Đánh giá field/resource tại resolver hoặc lớp truy xuất |
-| WebSocket event | Chỉ xác thực kết nối ban đầu, cho gọi mọi event | Kiểm tra action và resource trên từng event nhạy cảm |
-| RPC/gRPC | Service nội bộ tin rằng “đã ở private network” là đủ | Xác thực actor và quyền action trên resource |
-| Bulk API | Chỉ kiểm tra một ID đại diện cho cả lô | Đánh giá từng đối tượng hoặc điều kiện truy vấn có ràng buộc quyền |
-| File/static storage | API chặn download nhưng object URL hoặc CDN còn công khai | Bảo vệ cấp URL và đường tải, giới hạn thời hạn và phạm vi |
-| Background job/cron | Worker dùng service account có toàn quyền | Gắn actor/subject, tenant, action và quyền đã ủy quyền |
-| Admin/support endpoint | Trang không hiển thị cho người thường nhưng API vẫn gọi được | Chính sách quản trị tường minh, scope, audit |
-| Search/list/autocomplete | API chi tiết an toàn nhưng danh sách trả mọi record | Lọc theo tenant và quyền đối tượng **trong truy vấn** |
-| Import/export/report | Dữ liệu được xuất qua luồng không gọi endpoint đọc thông thường | Policy riêng theo action export và tập resource thực |
-| Cache hoặc snapshot | Payload quyền cao được dùng lại cho người quyền thấp | Cache key và kiểm tra quyền/phạm vi trước khi trả |
-| Internal webhook | Tin header chứa `userId`, `role` hoặc `tenantId` tự khai | Xác thực nguồn, ràng buộc actor và quyền của tác vụ |
+| REST controller | Forgetting `@Authorize` decorator when adding a route | Mandatory guard, action mapping, and object-level check |
+| GraphQL resolver | Root query checked, nested resolver reads other users' data | Evaluate field/resource at resolver or data-access layer |
+| WebSocket event | Authenticating only initial connection, allowing all events | Check action and resource on each sensitive event |
+| RPC/gRPC | Internal service assumes "already on private network" suffices | Authenticate actor and check action permission on resource |
+| Bulk API | Checking only one representative ID for the entire batch | Evaluate every object or use permission-constrained query conditions |
+| File/static storage | API blocks download but object URL or CDN remains public | Protect URL issuance and download paths, bound lifetime and scope |
+| Background job/cron | Worker uses a service account with full privileges | Bind actor/subject, tenant, action, and delegated permissions |
+| Admin/support endpoint | Page hidden from regular users but API still callable | Explicit admin policy, scope, and audit |
+| Search/list/autocomplete | Detail API is safe but list returns every record | Filter by tenant and object permission **inside the query** |
+| Import/export/report | Data exported via a flow bypassing regular read endpoints | Separate policy by export action and actual resource set |
+| Cache or snapshot | High-privilege payload reused for lower-privilege user | Cache key and permission/scope check before returning |
+| Internal webhook | Trusting self-declared `userId`, `role`, or `tenantId` headers | Verify source, bind actor and task permissions |
 
-**Một action phải có chính sách nhất quán dù nó được kích hoạt từ trình duyệt, SDK, queue hay service khác.** Không được coi đường gọi nội bộ là phép miễn authorization chỉ vì nó không đi qua middleware của web framework.
+**An action must have a consistent policy whether triggered from a browser, SDK, queue, or another service.** Never treat internal call paths as exempt from authorization merely because they do not pass through the web framework's middleware.
 
-### API danh sách và dữ liệu dẫn xuất
+### List APIs and derived data
 
-Nếu một người có `document.read` trên D-10 nhưng không có quyền trên D-20, response của `GET /api/documents` phải chỉ chứa tập tài liệu người ấy được phép đọc. Không nên truy vấn tất cả rồi ẩn bằng frontend. Cần kiểm soát thêm số lượng, pagination, filter, tên file và metadata để tránh rò rỉ ngoài quyền.
+If someone has `document.read` on D-10 but not on D-20, the `GET /api/documents` response must contain only the documents they are permitted to read. Do not query everything and hide entries on the frontend. Also control counts, pagination, filters, filenames, and metadata to prevent unauthorized leakage.
 
-Tương tự, một service được phép xem một báo cáo không đương nhiên được xuất hàng nghìn bản ghi hoặc nhận link tải file lâu dài. `document.read` và `document.export` cần được đánh giá riêng.
+Similarly, a service allowed to view a report is not inherently allowed to export thousands of records or obtain long-lived file download links. `document.read` and `document.export` must be evaluated separately.
 
-## 7. Framework đổi phiên bản hoặc cấu hình: cách giữ nguyên ranh giới quyền
+## 7. Framework upgrades or configuration changes: preserving permission boundaries
 
-Một thay đổi framework có thể làm thay đổi cách middleware gắn vào route, precedence giữa annotation, cách controller được đăng ký, hoặc cách plugin bảo mật diễn giải endpoint.
+A framework change can alter how middleware attaches to routes, annotation precedence, how controllers are registered, or how security plugins interpret endpoints.
 
-Vì thế, nâng cấp phải đi kèm việc **chứng minh lại những bất biến bảo mật**, không chỉ kiểm tra các trang chính vẫn hoạt động.
+Therefore, upgrades must be accompanied by **re-proving security invariants**, not merely checking that main pages still work.
 
-**Các bất biến có thể kiểm thử:**
+**Testable invariants:**
 
-- Route protected không thể chạy tới handler nếu chưa xác thực.
-- Người đã xác thực nhưng thiếu policy ALLOW không thể chạy handler nhạy cảm.
-- Route mới thiếu action mapping hoặc khai báo public được chấp thuận không được mở quyền.
-- Mọi thao tác trên resource đều kiểm tra tenant và quyền đối tượng.
-- Lỗi policy, membership hoặc obligation bắt buộc làm request **không thực thi**.
-- Không một đường GraphQL, WebSocket, worker hoặc export nào làm lộ dữ liệu ngoài phạm vi.
-- Môi trường production không bật cấu hình mock hoặc bypass của development.
+- Protected routes cannot reach handlers if unauthenticated.
+- Authenticated users lacking an ALLOW policy cannot run sensitive handlers.
+- New routes lacking action mapping or approved public declaration do not open access.
+- Every resource operation checks tenant and object-level permissions.
+- Policy, membership, or mandatory obligation failures prevent the request from **executing**.
+- No GraphQL, WebSocket, worker, or export path leaks out-of-scope data.
+- Production environments do not enable development mocks or bypass configurations.
 
-**Không giả định** rằng một framework “secure by default” có thể thay thế kiểm thử đó. Một cơ chế bảo mật có thể bảo vệ rất tốt phần lớn route nhưng vẫn không tự hiểu quan hệ giữa tài khoản, dự án, tài liệu và tenant.
+**Never assume** that a "secure by default" framework replaces those tests. A security mechanism may protect most routes very well yet still not understand relationships among accounts, projects, documents, and tenants.
 
-### Đối chiếu route inventory với chính sách
+### Reconciling route inventory with policies
 
-Một cách hữu ích là tạo inventory các endpoint thực tế mà ứng dụng đăng ký (dựa trên framework router) và so sánh với danh sách phân loại public/protected cùng action mapping:
+A useful technique is generating an inventory of actual endpoints registered by the application (from the framework router) and comparing it against the public/protected classification list and action mapping:
 
 ```text
 Registered endpoint                Classification  Action
@@ -414,54 +414,54 @@ POST /api/documents/:id/export     PROTECTED       document.export
 POST /api/members/:id/role         MISSING         <-- FAIL CI
 ```
 
-Đối với endpoint mới bị thiếu phân loại, build hoặc kiểm tra CI nên **thất bại**, yêu cầu khai báo hành động và chính sách trước khi đưa vào vận hành. Chú ý method, wildcard, route alias, version prefix, route tạo động và route do plugin thêm để inventory không bỏ sót.
+For a new endpoint missing classification, the build or CI check should **fail**, requiring action and policy declaration before going live. Account for HTTP methods, wildcards, route aliases, version prefixes, dynamically generated routes, and plugin-added routes so the inventory misses nothing.
 
-Không biến `PUBLIC` thành giá trị mặc định của bảng ánh xạ. Mỗi ngoại lệ public phải được xác nhận rằng **không tiết lộ hoặc thay đổi tài nguyên nhạy cảm**, ngay cả khi cho truy cập trước đăng nhập.
+Do not make `PUBLIC` the default value of the mapping table. Every public exception must be confirmed to **neither disclose nor modify sensitive resources**, even when accessed unauthenticated.
 
-## 8. Kiểm thử khả năng từ chối: thay đổi một biến mỗi lần
+## 8. Testing denial capability: changing one variable at a time
 
-Các test thành công của vai trò admin **không đủ** để chứng minh deny by default. Cần có test âm tính (negative tests) và các tình huống cấu hình thiếu/sai.
+Passing tests for an admin role are **not enough** to prove deny by default. Negative tests and missing/invalid configuration scenarios are required.
 
-Giả sử An là `editor` ở tenant A, có quyền cập nhật D-10 nhưng chỉ đọc D-20. Bình có role `editor` trong tenant B và sở hữu D-30.
+Suppose An is an `editor` in tenant A, allowed to update D-10 but only read D-20. Binh has role `editor` in tenant B and owns D-30.
 
-| Ca kiểm thử | Yêu cầu hoặc thay đổi | Kết quả mong đợi |
+| Test case | Request or variation | Expected outcome |
 | --- | --- | --- |
-| 1 | An đọc D-10, đúng quyền | ALLOW nếu điều kiện khác hợp lệ |
-| 2 | An cập nhật D-20 chỉ được share quyền đọc | DENY |
-| 3 | An đọc D-30 của tenant B | DENY |
-| 4 | Viewer A gọi `document.update` | DENY |
-| 5 | Editor A gọi action mới `document.bulkDelete` chưa có policy | DENY |
-| 6 | Thêm protected endpoint mới nhưng không khai báo action | Registration/CI thất bại hoặc runtime không thực thi handler |
-| 7 | Người dùng không đăng nhập gọi protected route | Không chạy handler; thường là 401 |
-| 8 | PDP trả `NotApplicable` | Không thực thi |
-| 9 | PDP timeout hoặc thiếu dữ liệu membership | Không thực thi; phản hồi lỗi phù hợp |
-| 10 | Policy trả `PERMIT` kèm nghĩa vụ mask chưa hỗ trợ | Không phát dữ liệu nguyên bản |
-| 11 | An tự sửa `tenantId`, `role`, `ownerId` trong body/header | Không thay đổi quyền; kiểm tra server vẫn DENY khi cần |
-| 12 | An gọi export qua GraphQL, WebSocket hoặc worker | Phải có quyền export riêng trên đúng resource |
-| 13 | Batch có D-10 hợp lệ và D-20 trái quyền | Không cập nhật D-20, theo chính sách batch |
-| 14 | Cache chứa bản ghi do manager xem | Editor không nhận dữ liệu ngoài quyền |
-| 15 | Thay đổi thứ tự middleware trong môi trường test | Test an toàn phát hiện đường bypass |
-| 16 | Nâng cấp framework/plugin | Inventory và negative tests tiếp tục đạt |
-| 17 | Tắt mock bypass của test trong production | Request không được tự động ALLOW |
-| 18 | Quyền bị thu hồi hoặc tài liệu đổi tenant trong lúc thao tác | Không commit hành động trái chính sách nhất quán đã chọn |
+| 1 | An reads D-10, valid permissions | ALLOW if other conditions hold |
+| 2 | An updates D-20 (shared read-only) | DENY |
+| 3 | An reads D-30 in tenant B | DENY |
+| 4 | Viewer A calls `document.update` | DENY |
+| 5 | Editor A calls new action `document.bulkDelete` without policy | DENY |
+| 6 | Add new protected endpoint without declaring action | Registration/CI fails or runtime does not execute handler |
+| 7 | Unauthenticated user calls protected route | Handler does not run; typically 401 |
+| 8 | PDP returns `NotApplicable` | Do not execute |
+| 9 | PDP timeout or missing membership data | Do not execute; appropriate error response |
+| 10 | Policy returns `PERMIT` with unsupported mask obligation | Do not emit unmasked data |
+| 11 | An modifies `tenantId`, `role`, `ownerId` in body/header | Permissions unchanged; server still DENIES when appropriate |
+| 12 | An calls export via GraphQL, WebSocket, or worker | Requires separate export permission on exact resource |
+| 13 | Batch has valid D-10 and unauthorized D-20 | Do not update D-20, per batch policy |
+| 14 | Cache holds record viewed by manager | Editor receives no out-of-scope data |
+| 15 | Alter middleware ordering in test environment | Security tests catch the bypass path |
+| 16 | Upgrade framework/plugin | Inventory and negative tests continue to pass |
+| 17 | Disable test mock bypass in production | Requests are not automatically ALLOWED |
+| 18 | Permission revoked or document changes tenant mid-operation | Do not commit out-of-policy action per chosen consistency policy |
 
-Các kiểm thử nên gọi **endpoint thật**, kiểm tra response, dữ liệu database và các tác động phụ, thay vì chỉ unit test hàm `decide`. Một hàm policy đúng không bảo vệ endpoint **quên gọi** hàm đó.
+Tests should call **real endpoints**, inspecting responses, database state, and side effects, rather than unit-testing only the `decide` function. A correct policy function does not protect an endpoint that **forgot to call** it.
 
-### Test cho thao tác cập nhật đồng thời
+### Testing concurrent update operations
 
-Với action `document.update`, cần xét tình huống:
+For `document.update`, consider this scenario:
 
-1. Server xác minh An được sửa D-10.
-2. Quản lý thu hồi quyền của An hoặc chuyển D-10 sang tenant khác.
-3. Request của An cố cập nhật dựa trên dữ liệu cũ.
+1. Server verifies An can edit D-10.
+2. Manager revokes An's permission or moves D-10 to another tenant.
+3. An's request attempts to update based on stale data.
 
-Nếu hệ thống yêu cầu quyền được kiểm tra đến thời điểm commit, phải có chiến lược phù hợp: transaction, khóa hoặc phiên bản của dữ liệu quyền và resource, hoặc đánh giá lại trước khi ghi. Chỉ bảo vệ lúc mở request chưa chắc đủ.
+If the system requires permissions to remain valid up to commit time, an appropriate strategy is required: transactions, locks or versioning of permission and resource records, or re-evaluation prior to writing. Checking only when opening the request may not suffice.
 
-### Giám sát và audit
+### Monitoring and auditing
 
-Theo dõi các dấu hiệu liên quan mất enforcement: nhiều request tới endpoint không được mapping, tỉ lệ `DENY` bất thường, policy service timeout, actor dùng sai tenant, hoặc thao tác nhạy cảm được thực hiện nhưng không có quyết định policy tương ứng.
+Monitor signals related to lost enforcement: high request counts to unmapped endpoints, abnormal `DENY` rates, policy service timeouts, actors targeting wrong tenants, or sensitive operations executed without a corresponding policy decision.
 
-Một sự kiện audit có thể ghi:
+An audit event can record:
 
 ```json
 {
@@ -477,18 +477,18 @@ Một sự kiện audit có thể ghi:
 }
 ```
 
-Audit giúp điều tra nhưng **không thay thế chặn request**. Không ghi mật khẩu, token, toàn bộ nội dung tài liệu hoặc dữ liệu riêng tư không cần thiết. Trong chính sách nhạy cảm, có thể cần audit là nghĩa vụ bắt buộc; khi không hoàn thành nghĩa vụ đó, PEP phải xử lý theo hợp đồng fail closed.
+Auditing aids investigation but **does not replace blocking requests**. Do not log passwords, tokens, full document contents, or unnecessary private data. For sensitive policies, auditing may be a mandatory obligation; when that obligation fails, the PEP must handle it per the fail-closed contract.
 
-## 9. Bài tập tình huống: endpoint mới không đi qua guard
+## 9. Case study exercise: new endpoint bypassing the guard
 
-Ứng dụng quản lý khách hàng có ba role tại mỗi tenant:
+A customer management app has three roles per tenant:
 
-- `viewer` được `customer.read` trên khách hàng đã được phân công.
-- `sales` được `customer.read` và `customer.update` trên khách hàng đã được phân công.
-- `manager` có thêm `customer.export` trên tập khách hàng thuộc nhóm quản lý.
-- Mỗi tenant tách biệt. Không role nào ở tenant A tự có quyền trên tenant B.
+- `viewer` has `customer.read` on assigned customers.
+- `sales` has `customer.read` and `customer.update` on assigned customers.
+- `manager` additionally has `customer.export` on the set of customers belonging to their managed team.
+- Each tenant is isolated. No role in tenant A implicitly has rights in tenant B.
 
-Hai endpoint cũ được bảo vệ bằng middleware, trong đó `requireCustomerAction` là PEP nạp khách hàng, kiểm tra membership, tenant và quyền đối tượng từ server:
+Two existing endpoints are protected by middleware, where `requireCustomerAction` is a PEP loading the customer and checking membership, tenant, and object-level permissions on the server:
 
 ```ts
 router.get("/customers/:id", requireLogin,
@@ -497,36 +497,36 @@ router.patch("/customers/:id", requireLogin,
   requireCustomerAction("customer.update"), updateCustomer);
 ```
 
-Một lập trình viên thêm route:
+A developer adds a route:
 
 ```ts
 router.get("/exports/customers", exportAllCustomers);
 ```
 
-Trong `exportAllCustomers`, code truy vấn bảng khách hàng theo `tenantId` do client gửi và trả CSV.
+Inside `exportAllCustomers`, the code queries the customers table by a client-supplied `tenantId` and returns a CSV.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Chỉ ra **ít nhất ba lỗ hổng** trong luồng export mới.
-2. Nếu manager tenant A gọi export dữ liệu tenant B, server phải xử lý thế nào?
-3. Thiết kế một cơ chế buộc tất cả route mới phải khai báo `PUBLIC` hoặc `PROTECTED + action`.
-4. Đưa ra ba kiểm thử âm tính để ngăn lỗi xuất hiện trở lại.
+1. Point out **at least three vulnerabilities** in the new export flow.
+2. If a tenant A manager calls export for tenant B data, how must the server handle it?
+3. Design a mechanism forcing all new routes to declare `PUBLIC` or `PROTECTED + action`.
+4. Propose three negative tests to prevent regression.
 
-### Gợi ý đáp án
+### Answer hints
 
-**Ba lỗ hổng chính:** route export không gắn enforcement; không kiểm tra `customer.export` và phạm vi khách hàng theo nhóm; tin `tenantId` do client cung cấp. Nếu chỉ thêm `requireLogin` vẫn chưa đủ, vì người đã đăng nhập có thể export dữ liệu ngoài quyền.
+**Three main vulnerabilities:** the export route has no enforcement attached; it does not check `customer.export` and team-scoped customer permissions; it trusts client-supplied `tenantId`. Adding only `requireLogin` is still insufficient, because logged-in users could export data outside their authority.
 
-**Manager tenant A yêu cầu tenant B:** **DENY hoặc không tiết lộ tài nguyên** vì không có membership/phạm vi hợp lệ ở B. Không thực thi truy vấn export theo tenant chỉ do client tự chọn.
+**Tenant A manager requesting tenant B:** **DENY or conceal resource existence** because there is no valid membership/scope in B. Never execute an export query using a tenant chosen solely by the client.
 
-**Cơ chế thiết kế:** tách danh mục route public đã duyệt; buộc protected route đăng ký qua wrapper cần action; PEP nạp membership và resource từ server; inventory toàn bộ route phải khớp với danh mục trong CI; mọi action thiếu policy ALLOW phải bị chặn.
+**Design mechanism:** separate an approved public route catalog; force protected routes to register through a wrapper requiring an action; have the PEP load membership and resources from the server; verify full route inventory against the catalog in CI; block any action lacking an ALLOW policy.
 
-**Ba test gợi ý:**
-- Viewer A gọi export trên khách hàng của mình: **DENY** vì thiếu action export.
-- Manager A gửi `tenantId=B`: **DENY**, không có bản CSV hoặc metadata B.
-- Đăng ký route export khác mà không khai báo action/PEP: **CI hoặc route registration thất bại**, hoặc handler không được phép chạy.
+**Three suggested tests:**
+- Viewer A calls export on their own customer: **DENY** due to lacking the export action.
+- Manager A sends `tenantId=B`: **DENY**, no CSV rows or metadata from B returned.
+- Register another export route without declaring an action/PEP: **CI or route registration fails**, or the handler is disallowed from running.
 
-Có thể kiểm thử thêm policy timeout, request trực tiếp qua SDK, query danh sách và bản xuất gồm khách hàng ngoài nhóm.
+Additional tests can cover policy timeouts, direct SDK calls, list queries, and exports containing customers outside the team.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Không phụ thuộc default framework** nghĩa là ứng dụng **chủ động thiết kế và kiểm chứng Deny by Default** từ đăng ký route đến kiểm tra policy và thực thi trên tài nguyên cụ thể. Framework có thể hỗ trợ middleware, annotation hay filter, nhưng sản phẩm phải bảo đảm mọi action nhạy cảm đều có điểm thực thi, policy không khớp không tạo ALLOW, và sự cố đánh giá quyền không làm mở truy cập. Cần kiểm tra đầy đủ subject–action–resource–context, tenant và quyền đối tượng, bảo vệ mọi API/worker/export, kiểm kê route và chạy negative tests mỗi khi thêm tính năng hoặc nâng cấp framework.
+**Not relying on framework defaults** means the application **proactively designs and verifies Deny by Default** from route registration down to policy evaluation and enforcement on concrete resources. A framework can provide middleware, annotations, or filters, but the product must ensure every sensitive action has an enforcement point, unmatched policies yield no ALLOW, and authorization evaluation failures do not open access. Verify full subject–action–resource–context, tenant, and object-level permissions, protect all APIs/workers/exports, inventory routes, and run negative tests whenever adding features or upgrading frameworks.

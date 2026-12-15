@@ -1,341 +1,341 @@
-# Tách quyền quản trị và audit
+# Separating Administration and Audit Permissions
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-Trong chương **Least privilege**, tách quyền quản trị và audit là cách giới hạn khả năng một chủ thể vừa thực hiện thay đổi đặc quyền, vừa tự kiểm soát toàn bộ bằng chứng và việc đánh giá thay đổi đó.
+In the **Least privilege** chapter, separating administration and audit permissions limits the ability of one subject to both perform privileged changes and fully control all evidence and the evaluation of those changes.
 
-Trong PAM, nguyên tắc này áp dụng cho tài khoản quản trị, tài khoản dịch vụ, vault, cổng truy cập, hệ thống đích và nơi lưu bằng chứng. Nếu cùng một chủ thể có thể tự cấp quyền, dùng quyền, xóa log rồi xác nhận không có vấn đề, sự tồn tại của nhật ký chưa tạo ra khả năng kiểm toán đáng tin cậy.
+In PAM, this principle applies to administrative accounts, service accounts, vaults, access gateways, target systems, and evidence stores. If the same subject can self-grant permissions, use them, delete logs, and then confirm there were no issues, the mere existence of logs does not produce trustworthy auditability.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt quyền vận hành, thu thập log, quản lý bằng chứng và thực hiện audit.
-- Lập ma trận quyền theo nhiệm vụ thay vì chỉ tạo hai nhóm mang tên khác nhau.
-- Nhận diện đường gián tiếp làm mất tính độc lập, gồm quản lý vai trò, hạ tầng, khóa mã hóa và chính sách lưu giữ.
-- Kết hợp tách trách nhiệm với JIT/JEA, vault, luân chuyển credential và giám sát phiên.
-- Thiết kế chuỗi bằng chứng đủ để đối chiếu một lần sử dụng đặc quyền từ yêu cầu đến thu hồi.
+- Distinguish operational administration, log collection, evidence management, and performing audits.
+- Build a task-based permission matrix rather than merely creating two differently named groups.
+- Identify indirect paths that break independence, including role management, infrastructure, encryption keys, and retention policies.
+- Combine separation of duties with JIT/JEA, vault, credential rotation, and session monitoring.
+- Design an evidence chain sufficient to reconcile a privileged use from request to revocation.
 
-## 2. Hiểu đúng hai phía của việc tách quyền
+## 2. Understanding Both Sides of Permission Separation
 
-### 2.1. Quyền quản trị bao gồm những gì?
+### 2.1. What Do Administrative Permissions Include?
 
-**Quyền quản trị** là khả năng tạo hoặc thay đổi trạng thái của hệ thống trong phạm vi được giao. Ví dụ: thay cấu hình dịch vụ, cấp vai trò, sửa chính sách truy cập vault, quản lý credential hoặc thực hiện tác vụ vận hành nhạy cảm.
+**Administrative permissions** are the capability to create or change system state within an assigned scope. Examples: altering service configuration, granting roles, editing vault access policies, managing credentials, or executing sensitive operational tasks.
 
-Quản trị cũng có thể tác động đến cơ chế quan sát: thay mức ghi log, dừng agent thu thập, đổi nơi gửi sự kiện hoặc sửa cấu hình cảnh báo. Những khả năng này cần được kiểm kê riêng vì ảnh hưởng đến chất lượng bằng chứng.
+Administration can also affect observability mechanisms: changing log levels, stopping collection agents, redirecting event destinations, or altering alert rules. These capabilities must be inventoried separately because they affect evidence quality.
 
-### 2.2. Audit không đồng nghĩa với mọi công việc liên quan đến log
+### 2.2. Audit Is Not Synonymous with Everything Related to Logs
 
-**Audit** trong bài là hoạt động kiểm tra và đánh giá: quyền có được cấp đúng không, sử dụng có phù hợp mục đích không, thay đổi có được phê duyệt không và bằng chứng có đủ để đưa ra kết luận không.
+**Audit** in this lesson refers to inspection and evaluation activities: were permissions granted properly, was usage aligned with purpose, were changes approved, and is evidence sufficient to reach a conclusion.
 
-Có ít nhất bốn nhóm công việc liên quan nhưng khác nhau:
+There are at least four related yet distinct work groups:
 
-| Nhóm công việc | Mục tiêu | Quyền điển hình cần xem xét |
+| Work group | Goal | Typical permissions to examine |
 | --- | --- | --- |
-| Quản trị vận hành | Thực hiện thay đổi hoặc tác vụ được giao | Sửa cấu hình, dùng đặc quyền, quản lý tài nguyên |
-| Thu thập và chuyển tiếp | Đưa sự kiện từ nguồn đến nơi nhận | Đọc nguồn được giao, gửi sự kiện, quản lý trạng thái gửi cần thiết |
-| Quản lý kho bằng chứng | Duy trì nơi lưu, tính sẵn có và vòng đời dữ liệu | Cấu hình lưu trữ, bảo vệ dữ liệu, thực thi lưu giữ theo chính sách |
-| Audit hoặc rà soát | Đối chiếu bằng chứng với yêu cầu kiểm soát | Đọc, truy vấn, lập báo cáo và ghi nhận phát hiện |
+| Operational administration | Perform assigned changes or tasks | Edit config, use privileges, manage resources |
+| Collection and forwarding | Move events from sources to destinations | Read assigned sources, send events, manage needed delivery state |
+| Evidence store management | Maintain storage, availability, and data lifecycle | Configure storage, protect data, enforce retention per policy |
+| Audit or review | Reconcile evidence with control requirements | Read, query, generate reports, and record findings |
 
-Người quản trị kho log không tự động là kiểm toán viên. Người xem log cũng không nên mặc nhiên được thay chính sách lưu giữ hoặc sửa bản ghi nguồn.
+A log store administrator is not automatically an auditor. Someone viewing logs should not inherently be allowed to alter retention policies or edit source records.
 
-### 2.3. Tách quyền không có nghĩa cấm người vận hành đọc mọi log
+### 2.3. Separating Permissions Does Not Mean Banning Operators from Reading All Logs
 
-Người vận hành có thể cần log chẩn đoán để khôi phục dịch vụ. Nhu cầu đó nên được giới hạn theo tài nguyên, loại dữ liệu và mục đích, thay vì buộc phải cấp quyền đọc toàn bộ bằng chứng của tổ chức.
+Operators may need diagnostic logs to restore services. That need should be bounded by resource, data type, and purpose, rather than forcing full read access to all organizational evidence.
 
-Điểm cần bảo vệ là khả năng thay đổi hoặc loại bỏ bằng chứng và khả năng tự đưa ra xác nhận độc lập về chính hoạt động của mình. Cấp quyền đọc phục vụ xử lý sự cố không đồng nghĩa trao quyền audit hoặc quyền quản lý kho lưu trữ.
+What must be protected is the ability to alter or remove evidence and the ability to issue an independent confirmation of one's own activity. Granting read access for incident handling does not mean granting audit permissions or storage administration permissions.
 
-## 3. Least privilege và separation of duties hỗ trợ nhau
+## 3. Least Privilege and Separation of Duties Support Each Other
 
-**Least privilege** yêu cầu chỉ cấp khả năng cần cho nhiệm vụ. **Separation of duties**, hay tách trách nhiệm, xem xét những khả năng nào không nên do cùng một chủ thể kiểm soát trọn vẹn trong một quy trình.
+**Least privilege** requires granting only capabilities needed for the task. **Separation of duties** examines which capabilities should not be wholly controlled by a single subject within a process.
 
-Ví dụ, người vận hành cần khởi động lại dịch vụ A. Nhiệm vụ này không tự kéo theo nhu cầu xóa bằng chứng, sửa thời hạn lưu giữ hay tự duyệt quyền quản trị cho chính mình.
+For example, an operator needs to restart service A. That task does not inherently carry a need to delete evidence, change retention periods, or self-approve admin permissions.
 
-### 3.1. Hai tài khoản chưa chắc tạo thành hai phía độc lập
+### 3.1. Two Accounts Do Not Automatically Create Two Independent Parties
 
-Nếu một người có tài khoản quản trị và tài khoản audit, nhưng vẫn toàn quyền điều khiển cả hai, việc tách tài khoản có thể làm rõ ngữ cảnh sử dụng nhưng chưa tạo ra kiểm tra độc lập giữa hai người chịu trách nhiệm.
+If one person holds an admin account and an audit account while retaining full control over both, separating accounts may clarify usage context but does not create independent checking between two accountable individuals.
 
-Tương tự, hai nhóm khác tên vẫn không độc lập nếu:
+Similarly, two differently named groups are still not independent if:
 
-- Cùng một chủ thể có thể tùy ý thêm mình vào cả hai nhóm.
-- Một nhóm có thể đặt lại phương thức xác thực hoặc sử dụng credential của nhóm kia.
-- Một danh tính dịch vụ dùng chung nắm cả hai tập quyền.
-- Quyền kế thừa hoặc quyền tại lớp hạ tầng cho phép vượt qua ranh giới đã vẽ.
+- The same subject can arbitrarily add themselves to both groups.
+- One group can reset authentication methods or use credentials of the other group.
+- A shared service identity holds both permission sets.
+- Inherited or infrastructure-layer permissions allow bypassing the drawn boundary.
 
-Cần đánh giá theo người hoặc workload thực sự kiểm soát quyền, không chỉ theo số lượng tài khoản và tên nhóm.
+Evaluate by the human or workload actually controlling permissions, not just account count and group names.
 
-### 3.2. Tách ở mức cấp quyền và ở mức giao dịch
+### 3.2. Separating at Grant Level and at Transaction Level
 
-Có thể giới hạn một chủ thể không đồng thời giữ những vai trò xung đột. Cũng có thể cho phép một người đủ điều kiện làm nhiều nhiệm vụ nhưng không được vừa yêu cầu vừa phê duyệt cùng một giao dịch.
+A subject can be restricted from simultaneously holding conflicting roles. Alternatively, a person eligible for multiple tasks can be prohibited from both requesting and approving the same transaction.
 
-Hai cách này giải quyết những vấn đề khác nhau. Việc không cho kích hoạt đồng thời hai vai trò chưa chắc đủ nếu chủ thể có thể thực hiện thao tác quản trị trước, rồi chuyển vai trò để sửa bằng chứng sau. Cần xem cả khả năng nối tiếp theo thời gian và phạm vi của từng quyền.
+These two approaches solve different problems. Disallowing simultaneous activation of two roles may be insufficient if the subject can perform admin actions first, then switch roles to alter evidence afterward. Consider sequential capabilities over time and the scope of each permission.
 
-Không phải mọi hoạt động đều cần hai người. Mức độ tách phải phù hợp với tác động, quy mô tổ chức và khả năng kiểm soát thực tế. Những ngoại lệ cần có căn cứ, người chịu trách nhiệm và cơ chế rà soát phù hợp.
+Not every activity requires two people. The degree of separation must fit impact, organizational size, and real enforcement capabilities. Exceptions require justification, an accountable person, and appropriate review mechanisms.
 
-## 4. Các ranh giới cần bảo vệ trong một hệ thống PAM
+## 4. Boundaries to Protect in a PAM System
 
-### 4.1. Cấp quyền và sử dụng quyền
+### 4.1. Granting Permissions and Using Permissions
 
-Người dùng đặc quyền không nên mặc nhiên được tự mở rộng vai trò, sửa điều kiện kích hoạt hoặc tự duyệt mọi yêu cầu của chính mình.
+Privileged users should not by default be able to expand their own roles, alter activation conditions, or self-approve all their own requests.
 
-Nếu một quản trị viên IAM có khả năng thay thành viên nhóm audit, quyền đó phải được nhận diện như một khả năng ảnh hưởng đến tính độc lập. Chỉ giới hạn nhóm vận hành ở tài nguyên đích nhưng bỏ qua quyền quản lý thành viên nhóm sẽ để lại đường gián tiếp.
+If an IAM administrator can modify audit group membership, that permission must be recognized as affecting independence. Restricting only the operations group on target resources while ignoring group-membership admin leaves an indirect path.
 
-### 4.2. Hoạt động tại đích và bản sao bằng chứng
+### 4.2. Target Activity and Evidence Copies
 
-Một quản trị viên có thể cần quyền cao tại máy chủ, nhưng không nên vì thế tự động có quyền xóa bản sao log ở kho bằng chứng độc lập.
+An administrator may need high privileges on a server, but should not automatically have permission to delete log copies in an independent evidence store.
 
-Tuy nhiên, nguồn phát vẫn có thể chịu tác động. Người có quyền cao trên máy chủ có thể thay cấu hình hoặc ngừng việc phát sự kiện tùy nền tảng. Bản sao từ xa giúp bảo vệ dữ liệu đã nhận; nó không tự bảo đảm mọi sự kiện đáng lẽ phát sinh đều được ghi đầy đủ.
+However, the emitting source can still be impacted. Someone with high server privileges may alter config or stop event generation depending on the platform. A remote copy protects data already received; it does not by itself guarantee all events that should have occurred were fully recorded.
 
-Cần kết hợp nguồn đối chiếu, theo dõi tình trạng thu thập và kiểm soát thay đổi cấu hình. Khoảng trống log phải được đánh giá trong kết luận audit.
+Combine cross-check sources, collection health monitoring, and configuration change controls. Log gaps must be evaluated in audit conclusions.
 
-### 4.3. Quản lý kho bằng chứng và đánh giá nội dung
+### 4.3. Evidence Store Management and Content Evaluation
 
-Người quản lý kho cần duy trì dịch vụ lưu trữ, nhưng không nhất thiết cần đọc mọi dữ liệu nhạy cảm hoặc tự thay thời hạn lưu giữ không qua kiểm soát.
+Store administrators need to maintain the storage service, without necessarily reading all sensitive data or altering retention periods without control.
 
-Kiểm toán viên cần truy vấn và xuất phần bằng chứng được giao, nhưng không cần sửa bản ghi nguồn, thay cấu hình ingestion hoặc quản lý credential của người vận hành. Họ có thể ghi nhận phát hiện trong báo cáo hoặc hệ thống đánh giá riêng mà không thay nội dung gốc.
+Auditors need to query and export assigned evidence, without editing source records, changing ingestion configs, or managing operator credentials. They can record findings in separate reports or assessment systems without altering original content.
 
-### 4.4. Kho bằng chứng và hạ tầng bên dưới
+### 4.4. Evidence Store and Underlying Infrastructure
 
-Phải xem cả quyền quản trị máy chủ lưu log, bản sao lưu, khóa mã hóa, tài khoản dịch vụ và chính sách truy cập của nơi lưu. Chặn nút xóa trong giao diện chưa đủ nếu cùng chủ thể có thể xóa dữ liệu qua lớp lưu trữ hoặc làm mất khả năng giải mã bằng cách xử lý khóa không phù hợp.
+Account for admin permissions on log servers, backups, encryption keys, service accounts, and storage access policies. Blocking a delete button in the UI is insufficient if the same subject can delete data at the storage layer or render decryption impossible via improper key handling.
 
-Mức độc lập đạt được phụ thuộc vào kiến trúc và nền tảng. Cần xác định những chủ thể quyền cao vẫn có khả năng tác động, thay vì khẳng định bằng chứng không thể bị sửa chỉ từ một tên vai trò.
+Achievable independence depends on architecture and platform. Identify which high-privilege subjects retain impact capability, rather than claiming evidence cannot be altered based solely on a role name.
 
-## 5. Một ma trận quyền minh họa
+## 5. An Illustrative Permission Matrix
 
-Ma trận sau mô tả trách nhiệm mong muốn cho một môi trường giả định. Khi triển khai phải ánh xạ sang quyền thực tế và giới hạn của sản phẩm.
+The following matrix describes desired responsibilities for a hypothetical environment. Upon implementation, map to actual permissions and product limitations.
 
-| Khả năng | Người vận hành | Người phê duyệt | Danh tính thu thập | Người quản lý kho | Người audit |
+| Capability | Operator | Approver | Collection identity | Store manager | Auditor |
 | --- | --- | --- | --- | --- | --- |
-| Yêu cầu dùng đặc quyền | Theo nhiệm vụ | Không mặc nhiên cần | Không | Theo nhiệm vụ quản lý kho | Không mặc nhiên cần |
-| Duyệt yêu cầu của người vận hành | Không tự duyệt cùng giao dịch | Trong phạm vi được giao | Không | Không mặc nhiên cần | Không mặc nhiên cần |
-| Thực hiện thay đổi ở đích | Theo quyền đã kích hoạt | Không mặc nhiên cần | Không | Không, trừ đích thuộc nhiệm vụ quản lý kho riêng | Không |
-| Đọc log chẩn đoán | Phạm vi cần thiết | Khi cần cho quyết định | Đọc nguồn được giao để chuyển tiếp | Theo nhu cầu vận hành có kiểm soát | Theo phạm vi audit |
-| Gửi sự kiện vào kho | Qua cơ chế được xác thực | Không | Có, trong phạm vi nguồn | Không mặc nhiên thay danh tính nguồn | Không |
-| Sửa hoặc xóa bản ghi bằng chứng đã nhận | Không | Không | Không | Chỉ theo cơ chế vòng đời đã phê duyệt và được nền tảng cho phép | Không |
-| Thay chính sách lưu giữ | Không | Duyệt nếu được giao thẩm quyền | Không | Thực hiện thay đổi đã được kiểm soát | Chỉ đề xuất hoặc đánh giá |
-| Thay quyền truy cập kho | Không | Duyệt trong thẩm quyền | Không | Thực hiện theo quy trình và phạm vi được giao | Không tự mở rộng quyền |
-| Truy vấn, lập báo cáo audit | Không thay thế đánh giá độc lập | Khi cần cho nhiệm vụ | Không | Không mặc nhiên cần toàn bộ nội dung | Có, giới hạn theo phạm vi |
-| Sửa báo cáo hoặc ghi chú đánh giá | Theo vai trò phản hồi riêng nếu được cấp | Theo nhiệm vụ | Không | Không mặc nhiên cần | Có, không làm thay đổi bản ghi nguồn |
+| Request privilege use | Per task | Not needed by default | No | Per store management task | Not needed by default |
+| Approve operator request | No self-approval on same transaction | Within assigned scope | No | Not needed by default | Not needed by default |
+| Execute changes at target | Per activated permissions | Not needed by default | No | No, unless target belongs to separate store task | No |
+| Read diagnostic logs | Necessary scope | When needed for decision | Read assigned sources for forwarding | Per controlled operational need | Per audit scope |
+| Send events to store | Via authenticated mechanism | No | Yes, within source scope | Do not arbitrarily spoof source identity | No |
+| Modify or delete received evidence records | No | No | No | Only per approved lifecycle mechanism allowed by platform | No |
+| Change retention policy | No | Approve if granted authority | No | Execute controlled change | Propose or evaluate only |
+| Change store access permissions | No | Approve within authority | No | Execute per assigned process and scope | Cannot self-expand permissions |
+| Query, generate audit reports | Does not replace independent review | When needed for task | No | Does not need full content by default | Yes, restricted by scope |
+| Edit reports or evaluation notes | Via separate response role if granted | Per task | No | Not needed by default | Yes, without altering source records |
 
-Những ô “không mặc nhiên cần” nhấn mạnh rằng một nhiệm vụ không tự kéo theo nhiệm vụ khác. Nếu có nhu cầu kiêm nhiệm, phải cấp bổ sung có căn cứ và đánh giá xung đột.
+"Not needed by default" cells emphasize that one task does not automatically imply another. If dual-hatting is needed, grant explicitly with justification and conflict assessment.
 
-Cũng cần phân biệt **xóa theo vòng đời đã được duyệt** với **xóa tùy ý để làm mất bằng chứng**. Chính sách lưu giữ phải có người chịu trách nhiệm, thời hạn phù hợp với nhu cầu và cơ chế kiểm soát thay đổi. Không cần giữ mọi dữ liệu mãi mãi để đạt mục tiêu tách quyền.
+Also distinguish **approved lifecycle deletion** from **arbitrary deletion to destroy evidence**. Retention policies must have an owner, a period fitting requirements, and change-control mechanisms. It is not necessary to keep all data forever to achieve permission separation.
 
-## 6. Thiết kế luồng bằng chứng từ nguồn đến người đánh giá
+## 6. Designing the Evidence Flow from Source to Reviewer
 
-### 6.1. Liên kết nhiều lớp quan sát
+### 6.1. Linking Multiple Observation Layers
 
-Một lần dùng đặc quyền có thể tạo sự kiện ở nhiều nơi:
+One privileged usage can generate events in multiple places:
 
 ```text
-Yêu cầu và phê duyệt
-    -> PAM kích hoạt quyền hoặc mở phiên
-    -> vault cấp hoặc sử dụng credential
-    -> hệ thống đích thực hiện hành động
-    -> các nguồn gửi sự kiện vào kho bằng chứng
-    -> người audit đối chiếu nhu cầu, hành động và thu hồi
+Request and approval
+    -> PAM activates permission or opens session
+    -> vault issues or uses credential
+    -> target system performs action
+    -> sources send events to evidence store
+    -> auditor reconciles need, action, and revocation
 ```
 
-Mỗi nguồn trả lời một phần khác nhau. PAM biết ai xin quyền; vault biết credential nào được truy xuất; hệ thống đích biết hành động được xử lý thế nào. Một nguồn riêng lẻ có thể chưa đủ kết luận toàn bộ chuỗi.
+Each source answers a different part. PAM knows who requested access; vault knows which credential was accessed; the target knows how the action was processed. A single source alone may be insufficient to conclude the entire chain.
 
-### 6.2. Ràng buộc nguồn và chống gán nhầm
+### 6.2. Binding Sources and Preventing Spoofing
 
-Danh tính gửi log nên được ràng buộc với những nguồn được phép. Nếu một tác vụ có thể tự khai tùy ý rằng mình là bất kỳ máy chủ nào, việc gắn nhãn nguồn có thể không đáng tin.
+Log-sending identities should be bound to allowed sources. If a job can arbitrarily claim to be any server, source labeling becomes untrustworthy.
 
-Cần có mã liên kết yêu cầu, phiên, lần cấp quyền hoặc lần chạy khi phù hợp. Dấu thời gian cần đủ nhất quán để đối chiếu, và các giới hạn về chênh lệch đồng hồ phải được hiểu rõ.
+Include correlation IDs for requests, sessions, grants, or runs where appropriate. Timestamps must be consistent enough for correlation, and clock-skew limits must be understood.
 
-### 6.3. Theo dõi việc chuyển và nhận
+### 6.3. Tracking Delivery and Ingestion
 
-“Đã gửi” chưa chắc tương đương “đã được lưu”. Hệ thống phải hiểu xác nhận của nơi nhận có nghĩa gì: đã nhận qua mạng, đã ghi vào bộ đệm hay đã lưu theo cam kết của kho.
+"Sent" does not necessarily mean "stored." The system must understand what receiver acknowledgments mean: received over network, buffered, or committed to the store.
 
-Theo dõi hàng đợi, lỗi chuyển tiếp, tình trạng agent và khoảng gián đoạn giúp nhận diện dữ liệu có thể thiếu. Heartbeat cho thấy một thành phần vẫn liên lạc được, nhưng riêng nó không chứng minh mọi hành động đã được ghi đầy đủ.
+Monitoring queues, forwarding errors, agent status, and gaps helps identify potentially missing data. Heartbeats show a component is reachable, but alone do not prove all actions were fully logged.
 
-Nếu mất log trong một khoảng thời gian, cần giữ sự kiện mất quan sát và đối chiếu nguồn khác. Không nên biến “không có dữ liệu” thành kết luận “không có hoạt động”.
+If logs are lost during an interval, retain loss-of-visibility events and cross-check other sources. Do not turn "no data" into a conclusion of "no activity."
 
-## 7. Bảo vệ tính toàn vẹn, tính đầy đủ và tính sẵn có
+## 7. Protecting Integrity, Completeness, and Availability
 
-Ba thuộc tính này cần được xem riêng:
+These three properties must be examined separately:
 
-| Thuộc tính | Câu hỏi | Ví dụ biện pháp cần đánh giá |
+| Property | Question | Example controls to evaluate |
 | --- | --- | --- |
-| Toàn vẹn | Dữ liệu đã nhận có bị sửa hoặc thay thế không? | Quyền ghi hạn chế, cơ chế chỉ ghi thêm, bảo vệ thay đổi cấu hình |
-| Đầy đủ | Những sự kiện cần có đã được ghi và chuyển đủ chưa? | Theo dõi thu thập, đối chiếu nguồn, quản lý khoảng trống |
-| Sẵn có | Người được phép có đọc và phục hồi được bằng chứng khi cần không? | Dự phòng, kiểm tra khôi phục, bảo vệ khóa và quyền truy cập |
+| Integrity | Has received data been modified or replaced? | Restricted write rights, append-only mechanisms, config change protection |
+| Completeness | Were expected events recorded and delivered sufficiently? | Collection monitoring, source reconciliation, gap management |
+| Availability | Can authorized parties read and restore evidence when needed? | Redundancy, restore testing, key and access protection |
 
-### 7.1. Không nhầm mã hóa với chống sửa
+### 7.1. Do Not Confuse Encryption with Tamper Resistance
 
-Mã hóa giúp bảo vệ dữ liệu khỏi việc đọc không được phép. Nó không tự ngăn người có quyền hợp lệ xóa dữ liệu hoặc thay chính sách lưu giữ.
+Encryption protects data from unauthorized reading. It does not inherently prevent an authorized user from deleting data or changing retention policies.
 
-Tương tự, hàm băm hoặc chữ ký có thể hỗ trợ phát hiện thay đổi hay xác minh nguồn theo thiết kế, nhưng không tự chứng minh mọi sự kiện đáng lẽ có đều đã được phát sinh. Một nguồn bị kiểm soát vẫn có thể không gửi một sự kiện.
+Similarly, hashes or signatures can help detect alterations or verify origin per design, but do not prove all events that should have occurred were generated. A compromised source can still omit sending an event.
 
-### 7.2. Kiểm soát vòng đời của kho và khóa
+### 7.2. Controlling Store and Key Lifecycle
 
-Nếu nền tảng hỗ trợ khóa chính sách lưu giữ hoặc cơ chế ghi không sửa trong một khoảng thời gian, cần hiểu phạm vi bảo vệ và quyền ngoại lệ. Cũng cần kiểm soát ai có thể thay cấu hình, quản lý bản sao hoặc tác động đến khóa cần để đọc dữ liệu.
+If the platform supports retention locks or write-once mechanisms for a period, understand protection scope and exception rights. Also control who can alter configs, manage replicas, or affect keys required to read data.
 
-Bản sao lưu không tự thay thế tính toàn vẹn. Nếu cùng một chủ thể có thể xóa cả dữ liệu chính lẫn mọi bản sao, hoặc không ai kiểm tra việc khôi phục, khả năng lưu bằng chứng vẫn có điểm yếu.
+Backups do not replace integrity. If the same subject can delete both primary data and all backups, or nobody tests restores, evidence retention remains weak.
 
-### 7.3. Bảo vệ nội dung nhạy cảm
+### 7.3. Protecting Sensitive Content
 
-Người audit thường cần dữ liệu để đánh giá, nhưng không cần nhận mọi bí mật của hệ thống. Log, bản ghi phiên và kết quả lệnh có thể chứa thông tin cá nhân, dữ liệu nghiệp vụ hoặc credential nếu thu thập thiếu kiểm soát.
+Auditors often need data for evaluation, without needing all system secrets. Logs, session recordings, and command outputs can contain personal data, business data, or credentials if collected without control.
 
-Cần giảm việc ghi bí mật từ nguồn, giới hạn nội dung được xem và quản lý việc xuất dữ liệu. Có thể cung cấp bản nhìn đã giới hạn theo phạm vi đánh giá, đồng thời giữ quan hệ rõ với bằng chứng được bảo quản. Không được làm mất ý nghĩa hoặc che giấu khoảng trống bằng cách chỉnh sửa dữ liệu rồi coi đó là bản ghi gốc đầy đủ.
+Minimize logging secrets at the source, restrict viewed content, and manage data exports. Scope-limited views can be provided for evaluation while maintaining clear links to preserved evidence. Never distort meaning or hide gaps by editing data and treating it as the complete original record.
 
-## 8. Phối hợp với các cơ chế PAM khác
+## 8. Coordinating with Other PAM Mechanisms
 
-### 8.1. JIT cho quyền quản trị và quyền đọc bằng chứng
+### 8.1. JIT for Admin and Evidence-Read Permissions
 
-Quyền vận hành có thể được kích hoạt theo nhiệm vụ. Quyền đọc một tập bằng chứng nhạy cảm cũng có thể được cấp có thời hạn theo phạm vi audit.
+Operational permissions can be activated per task. Permission to read a sensitive evidence set can also be granted time-bounded by audit scope.
 
-Điểm khác nhau là quyền đọc bằng chứng không nên kéo theo quyền thay cấu hình thu thập hay xóa dữ liệu. Việc hết hạn cũng phải được xét theo cơ chế token, phiên và kết nối thực tế, không chỉ theo trạng thái trên cổng.
+The difference is that evidence-read permissions must not entail permissions to alter collection config or delete data. Expiration must also account for actual tokens, sessions, and connections, not just portal state.
 
-### 8.2. JEA giới hạn thao tác
+### 8.2. JEA Limiting Operations
 
-Một người chỉ cần khởi động lại dịch vụ không nên mặc nhiên có shell quản trị tùy ý nếu nền tảng có thể ủy quyền chức năng hẹp hơn. Giới hạn thao tác cũng giúp giảm khả năng người vận hành thay cơ chế ghi log tại nguồn.
+Someone needing only to restart a service should not by default have an arbitrary admin shell if the platform can delegate narrower functionality. Constraining operations also reduces the operator's ability to alter logging mechanisms at the source.
 
-Tuy nhiên, nếu vẫn cần quyền quản trị toàn máy, phải thừa nhận khả năng tác động tại nguồn và bổ sung lớp đối chiếu phù hợp. Không thể dùng một sơ đồ JEA để che đi quyền rộng còn tồn tại qua đường khác.
+However, if full-host admin rights are still needed, acknowledge potential source-side impact and add appropriate cross-checking layers. A JEA profile cannot mask broad permissions still existing through another path.
 
-### 8.3. Vault và credential
+### 8.3. Vault and Credentials
 
-Credential của người vận hành, agent thu thập và người quản lý kho cần được quản lý riêng theo nhiệm vụ. Không dùng chung một bí mật cho các vai trò cần độc lập.
+Credentials for operators, collection agents, and store managers should be managed separately per task. Do not share one secret across roles requiring independence.
 
-Quyền đọc bằng chứng không nên mặc nhiên cho phép lấy credential để đăng nhập hệ thống đích. Người quản trị vault cũng không nên tự động nhận quyền đọc mọi bí mật nếu nhu cầu chỉ là quản lý chính sách và sản phẩm có khả năng tách.
+Evidence-read permissions must not implicitly allow fetching credentials to log into target systems. Vault administrators should not automatically read all secrets if their need is only policy management and the product supports separation.
 
-Luân chuyển credential cần được phối hợp để không làm ngừng chuyển log ngoài dự kiến. Lỗi cập nhật giữa kho credential và đích phải được phát hiện, có người xử lý và có bằng chứng về khoảng gián đoạn nếu xảy ra.
+Credential rotation must be coordinated to avoid unexpectedly halting log delivery. Update failures between the credential store and target must be detected, assigned an owner, and produce evidence of any resulting gap.
 
-### 8.4. Giám sát phiên và API
+### 8.4. Session Monitoring and APIs
 
-Bản ghi phiên giúp hiểu hoạt động tương tác, nhưng một số thay đổi đi qua API, pipeline hoặc tác vụ nền. Cần kết hợp dữ liệu phiên với log hành động, danh tính workload và kết quả tại đích.
+Session recordings help understand interactive activity, yet some changes go through APIs, pipelines, or background tasks. Combine session data with action logs, workload identities, and target outcomes.
 
-Nếu người vận hành có thể xóa bản ghi phiên ở cùng nơi họ quản lý, cần xem xét lại ranh giới bảo quản. Việc bật ghi hình riêng lẻ chưa tạo ra tính độc lập.
+If operators can delete session recordings in the same place they administer, reconsider preservation boundaries. Turning on recording alone does not establish independence.
 
-## 9. Ví dụ xuyên suốt: khởi động lại dịch vụ qua PAM
+## 9. End-to-End Example: Restarting a Service via PAM
 
-### 9.1. Thiết kế ban đầu
+### 9.1. Initial Design
 
-Một tài khoản dùng chung có thể mở phiên quản trị máy chủ, quản lý PAM và xóa log trong kho trung tâm. Nhóm kiểm tra dùng chính credential đó để lấy báo cáo. Mỗi lần thay đổi chỉ được ghi nhận là do tài khoản dùng chung thực hiện.
+A shared account can open server admin sessions, manage PAM, and delete logs in the central store. The inspection team uses that very same credential to pull reports. Every change is logged merely as performed by the shared account.
 
-Ba vấn đề xuất hiện cùng lúc: khó xác định cá nhân, người thực hiện có thể tác động đến bằng chứng và người đánh giá dùng cùng quyền với người được đánh giá.
+Three issues arise simultaneously: hard to attribute individuals, the performer can tamper with evidence, and reviewers use the same permissions as those being reviewed.
 
-### 9.2. Thiết kế sau khi phân tách
+### 9.2. Design After Separation
 
-Nhiệm vụ hợp lệ là khởi động lại dịch vụ A. Một phương án phân tách gồm:
+The legitimate task is restarting service A. A separated approach includes:
 
-1. Kỹ sư yêu cầu bằng danh tính cá nhân, gắn với mã sự cố.
-2. Người hoặc chính sách có thẩm quyền cho phép đúng chức năng trên dịch vụ A.
-3. PAM mở quyền sử dụng có thời hạn; cơ chế thực thi chỉ chấp nhận thao tác được giao.
-4. Danh tính tác vụ và hệ thống đích ghi hành động, kết quả cùng mã liên kết.
-5. Dữ liệu được chuyển sang kho mà kỹ sư không có quyền xóa hoặc thay chính sách lưu giữ.
-6. Người audit dùng quyền đọc riêng để đối chiếu quyết định, hành động và kết quả thu hồi.
-7. Người quản lý kho thực hiện nhiệm vụ lưu trữ bằng quyền riêng, có kiểm soát thay đổi cấu hình.
+1. Engineer requests using a personal identity, linked to an incident ticket.
+2. Authorized person or policy permits the exact function on service A.
+3. PAM opens time-bounded access; the execution mechanism accepts only the assigned operation.
+4. Task identity and target system log action, result, and correlation ID.
+5. Data is forwarded to a store where the engineer cannot delete records or alter retention policies.
+6. Auditor uses separate read permissions to reconcile decision, action, and revocation result.
+7. Store manager performs storage tasks with separate permissions under controlled config changes.
 
-Các nhóm quyền ở đây phục vụ những việc khác nhau. Người phê duyệt không tự động được sửa máy chủ; người audit không được đọc giá trị credential trong vault; danh tính tác vụ không được quản lý kho bằng chứng.
+These permission sets serve different jobs. Approvers do not automatically edit servers; auditors cannot read credential values in the vault; task identities cannot administer the evidence store.
 
-### 9.3. Ràng buộc chính sách ở mức khái niệm
+### 9.3. Conceptual Policy Constraints
 
-Mã giả dưới đây minh họa các ranh giới, không phải cấu hình chạy trực tiếp:
+The pseudocode below illustrates boundaries, not directly executable configuration:
 
 ```text
-Người vận hành:
-  được yêu_cầu và thực_hiện chức_năng trong phạm_vi đã_duyệt
-  được đọc log_chẩn_đoán cần_thiết cho nhiệm_vụ
-  không được tự_duyệt cùng yêu_cầu
-  không được sửa hoặc xóa bằng_chứng đã_bảo_quản
+Operator:
+  may request and execute function within approved_scope
+  may read diagnostic_logs necessary for task
+  may not self_approve same request
+  may not modify or delete preserved evidence
 
-Danh tính thu thập:
-  được đọc nguồn được_giao và gửi sự_kiện theo nguồn đã_xác_thực
-  không được sửa hoặc xóa sự_kiện đã_nhận tại kho
-  không được tự_mở_rộng nguồn hoặc quyền_truy_cập
+Collection identity:
+  may read assigned sources and send events per authenticated_source
+  may not modify or delete events already_received at store
+  may not self_expand sources or access_permissions
 
-Người quản lý kho:
-  được vận_hành nơi_lưu theo phạm_vi được_giao
-  thay_đổi quyền và lưu_giữ theo quy_trình có_kiểm_soát
-  không mặc_nhiên được thực_hiện tác_vụ trên hệ_thống_đích
+Store manager:
+  may operate storage within assigned_scope
+  changes permissions and retention via controlled_process
+  does not implicitly perform tasks on target_systems
 
-Người audit:
-  được truy_vấn và xuất phần_bằng_chứng thuộc phạm_vi
-  được ghi nhận_xét trong hồ_sơ_đánh_giá riêng
-  không được thay bản_ghi_nguồn, chính_sách_lưu_giữ hoặc credential_đích
+Auditor:
+  may query and export evidence_subset within scope
+  may record observations in separate assessment_record
+  may not alter source_records, retention_policies, or target_credentials
 ```
 
-Chính sách mong muốn phải được kiểm tra qua quyền hiệu lực và các đường truy cập thực tế. Nếu cùng một người có thể sửa thành viên tất cả nhóm trên, ranh giới vẫn chưa có mức độc lập như dự kiến.
+Intended policies must be verified against effective permissions and real access paths. If the same person can edit membership of all groups above, the boundary still lacks intended independence.
 
-### 9.4. Nếu log tại đích bị gián đoạn
+### 9.4. If Target Logs Are Interrupted
 
-Giả sử PAM ghi có một phiên mở thành công nhưng log hành động tại đích thiếu trong một khoảng thời gian. Người audit cần ghi nhận thiếu bằng chứng và đối chiếu nguồn khác như dữ liệu phiên hoặc log dịch vụ phù hợp.
+Suppose PAM records a successful session start, yet target action logs are missing for an interval. The auditor must note missing evidence and cross-check other sources such as session data or relevant service logs.
 
-Không nên kết luận tác vụ đã đúng chỉ vì có phê duyệt, cũng không nên kết luận có hành vi sai chỉ từ khoảng trống. Cần đánh giá những gì quan sát được, những gì chưa xác minh và nguyên nhân của gián đoạn.
+Do not conclude the task was proper merely because approval existed, nor conclude misconduct solely from a gap. Evaluate what is observable, what remains unverified, and the cause of the interruption.
 
-## 10. Triển khai phân tách trong môi trường đang dùng chung quyền
+## 10. Implementing Separation in a Shared-Permission Environment
 
-### 10.1. Kiểm kê quyền và đường truy cập
+### 10.1. Inventory Permissions and Access Paths
 
-Lập danh sách người, workload và credential có thể quản trị đích, thay cấu hình thu thập, truy cập kho hoặc quản lý thành viên nhóm. Bao gồm quyền trực tiếp, kế thừa, khả năng đặt lại xác thực và quyền tại lớp hạ tầng.
+List humans, workloads, and credentials able to administer targets, alter collection configs, access the store, or manage group membership. Include direct permissions, inheritance, authentication-reset capabilities, and infrastructure-layer rights.
 
-Đừng chỉ kiểm tra giao diện sử dụng hằng ngày. API, tác vụ tự động, tài khoản dự phòng và cơ chế phục hồi có thể mang cùng quyền rộng.
+Do not inspect only daily UI consoles. APIs, automated tasks, backup accounts, and recovery mechanisms may carry the same broad permissions.
 
-### 10.2. Xác định nhiệm vụ và ma trận mong muốn
+### 10.2. Define Tasks and Desired Matrix
 
-Chủ sở hữu hệ thống, kho bằng chứng và hoạt động đánh giá cần xác nhận nhu cầu. Xác định nhóm nào cần thực hiện, nhóm nào cần xem, nhóm nào được thay chính sách và điểm nào cần phê duyệt độc lập.
+Owners of systems, evidence stores, and review activities must confirm needs. Identify which group executes, which views, which changes policies, and where independent approval is needed.
 
-Nếu công cụ không tách được một tập quyền, ghi nhận giới hạn thực tế và chọn kiểm soát bổ sung phù hợp, chẳng hạn quy trình thay đổi chặt hơn, giới hạn thời gian và nguồn đối chiếu riêng.
+If tools cannot separate a permission set, document the real limitation and select suitable compensating controls, such as tighter change procedures, time bounds, and independent cross-check sources.
 
-### 10.3. Chuyển credential và tích hợp
+### 10.3. Migrate Credentials and Integrations
 
-Tách danh tính của agent, pipeline, người quản trị và người đánh giá. Cập nhật nơi cấp credential, chính sách truy cập và các tích hợp liên quan.
+Separate identities for agents, pipelines, administrators, and reviewers. Update credential issuers, access policies, and related integrations.
 
-Cần kiểm tra luồng thu thập, công việc vận hành và khả năng đọc bằng chứng trước khi kết thúc đường cũ. Việc chuyển đổi không nên vô tình tạo một khoảng mất log mà không được nhận biết.
+Test collection flows, operational jobs, and evidence reading before terminating old paths. Transitions must not inadvertently create an unnoticed logging gap.
 
-### 10.4. Xác nhận bằng các thao tác có ý nghĩa
+### 10.4. Verify with Meaningful Operations
 
-Kiểm tra cả việc được phép và việc phải bị từ chối trong phạm vi kiểm soát: người vận hành hoàn thành nhiệm vụ nhưng không xóa được bản sao bằng chứng; người audit đọc đúng tập dữ liệu nhưng không sửa cấu hình; danh tính thu thập gửi được sự kiện nhưng không quản lý quyền của kho.
+Test both allowed and denied actions within controlled scope: operator completes task yet cannot delete evidence copies; auditor reads exact dataset yet cannot edit configs; collection identity sends events yet cannot administer store permissions.
 
-Kiểm tra quyền gián tiếp và quyền sau khi hết hạn. Chỉ quan sát nút bị ẩn trên giao diện chưa chứng minh API hoặc đường khác đã bị giới hạn.
+Check indirect permissions and permissions after expiration. Seeing a hidden button in the UI does not prove APIs or other paths are constrained.
 
-### 10.5. Thu hồi quyền cũ và rà soát tồn dư
+### 10.5. Revoke Old Permissions and Review Residuals
 
-Sau khi xác nhận đường mới, xử lý credential dùng chung, quyền kế thừa và phiên cũ theo cơ chế nền tảng. Giữ bằng chứng chuyển đổi và xác nhận những ngoại lệ còn tồn tại.
+After verifying new paths, handle shared credentials, inherited rights, and old sessions per platform mechanisms. Keep migration evidence and confirm remaining exceptions.
 
-Rà soát lại khi thay tổ chức nhóm, đổi công cụ, thay kho log hoặc thay cơ chế cấp quyền. Tính độc lập có thể suy giảm dần nếu các quyền mới được cấp mà không đánh giá cùng quyền đã có.
+Re-review upon team restructuring, tool changes, log-store changes, or provisioning updates. Independence can erode over time if new permissions are granted without evaluating existing ones.
 
-## 11. Nhóm nhỏ, ngoại lệ và truy cập khẩn cấp
+## 11. Small Teams, Exceptions, and Emergency Access
 
-Một nhóm nhỏ có thể không đủ người tách hoàn toàn mọi vai trò. Vẫn có thể giảm tập quyền thường trực, tách credential, dùng phê duyệt phù hợp và bố trí rà soát bởi một chủ thể khác cho những thao tác tác động lớn.
+A small team may lack enough people to completely separate every role. Permanent privileges can still be reduced, credentials separated, appropriate approvals used, and review by another subject arranged for high-impact operations.
 
-Cần mô tả chính xác mức độc lập đạt được. Hai tài khoản do một người nắm giữ có thể hữu ích cho phân tách mục đích nhưng không tương đương kiểm tra độc lập của hai người.
+Accurately describe the level of independence achieved. Two accounts held by one person can help separate purpose, but are not equivalent to independent verification by two people.
 
-Trong sự cố, có thể cần truy cập khẩn cấp để khôi phục cơ chế thu thập hoặc kho bằng chứng. Đường này phải có mục tiêu, thẩm quyền, cách ghi nhận thay thế và xử lý sau sử dụng. Không nên dùng nhãn khẩn cấp để bỏ qua việc rà soát những thay đổi đã thực hiện.
+During incidents, emergency access may be needed to restore collection mechanisms or evidence stores. This path must have purpose, authority, alternative logging, and post-use handling. Do not use an emergency label to skip reviewing executed changes.
 
-Nếu hệ thống giám sát chính không hoạt động, cần lưu các nguồn bằng chứng còn có thể thu thập và đối chiếu sau khôi phục. Khoảng thời gian không quan sát được phải được ghi rõ, cùng biện pháp khắc phục và giới hạn của kết luận.
+If primary monitoring fails, preserve remaining collectible evidence sources and reconcile after recovery. Unobservable intervals must be clearly documented along with remediation and conclusion limits.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Nhầm lẫn | Cách hiểu cần dùng |
+| Misconception | Proper understanding |
 | --- | --- |
-| Có nhóm Admin và Audit là đã tách | Cần kiểm tra quyền hiệu lực, người kiểm soát và đường gán quyền |
-| Hai tài khoản của cùng một người là hai phía độc lập | Chỉ tách ngữ cảnh; chưa tự tạo kiểm tra độc lập |
-| Người audit phải được xem mọi dữ liệu | Cấp theo phạm vi đánh giá và bảo vệ nội dung nhạy cảm |
-| Người quản lý kho log đương nhiên là kiểm toán viên | Quản lý dịch vụ lưu trữ và đánh giá bằng chứng là nhiệm vụ khác nhau |
-| Mã hóa log là đủ chống xóa | Mã hóa bảo vệ việc đọc; quyền xóa và quản lý khóa cần kiểm soát riêng |
-| Có chữ ký thì log chắc chắn đầy đủ | Xác minh nguồn hoặc thay đổi không tự chứng minh không thiếu sự kiện |
-| Log đã ở kho từ xa thì nguồn không thể che giấu gì | Kho bảo vệ phần đã nhận; nguồn vẫn có thể ngừng hoặc làm sai việc phát log |
-| Cấp toàn quyền vài phút sẽ không ảnh hưởng audit | Trong khoảng đó vẫn có thể thay bảo vệ hoặc bằng chứng nếu được phép |
-| Không có log nghĩa là không có hoạt động | Cần kiểm tra tình trạng quan sát và nguồn đối chiếu |
-| Đã ghi hình phiên thì không cần log API | Các đường truy cập khác cần bằng chứng tương ứng |
+| Having Admin and Audit groups means separation exists | Check effective permissions, who controls them, and assignment paths |
+| Two accounts of the same person are two independent parties | Only separates context; does not create independent check |
+| Auditors must be able to view all data | Grant by evaluation scope and protect sensitive content |
+| Log store admin is naturally an auditor | Managing storage service and evaluating evidence are distinct tasks |
+| Log encryption is enough to prevent deletion | Encryption protects reading; delete permissions and key management need separate controls |
+| Signatures mean logs are definitely complete | Source or tamper verification does not prove no events are missing |
+| Logs in remote store mean source cannot hide anything | Store protects received parts; source can still stop or falsify log emission |
+| Granting full privileges for a few minutes will not affect audit | During that window protections or evidence can still be altered if allowed |
+| No logs means no activity | Check observation health and cross-check sources |
+| Session recording removes need for API logs | Other access paths need corresponding evidence |
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercise
 
-Một nền tảng PAM có ba nhóm: người vận hành, người quản lý log và người audit. Trưởng nhóm vận hành có quyền sửa thành viên cả ba nhóm. Agent gửi log dùng cùng credential với tác vụ dọn dữ liệu. Người audit có thể xuất toàn bộ bản ghi phiên và thay chính sách lưu giữ. Kho log được mã hóa, nhưng cùng một tài khoản có thể xóa dữ liệu và xử lý khóa mã hóa.
+A PAM platform has three groups: operators, log managers, and auditors. The operations team lead can edit membership of all three groups. The log-forwarding agent shares a credential with a data-cleanup job. Auditors can export full session recordings and change retention policies. The log store is encrypted, yet the same account can delete data and handle encryption keys.
 
-Hãy phân tích:
+Analyze:
 
-1. Những ranh giới nào mới chỉ tồn tại ở tên nhóm?
-2. Quyền nào vượt nhu cầu của agent và người audit?
-3. Vì sao mã hóa chưa giải quyết được tính toàn vẹn và sẵn có của bằng chứng?
-4. Cần kiểm soát quyền quản lý thành viên nhóm như thế nào?
-5. Những thao tác xác nhận nào chứng minh mô hình mới vẫn vận hành và giới hạn quyền đúng?
+1. Which boundaries exist only in group names?
+2. Which permissions exceed the needs of the agent and auditors?
+3. Why has encryption not solved evidence integrity and availability?
+4. How must group-membership management permissions be controlled?
+5. Which verification steps prove the new model still operates and limits permissions properly?
 
-**Định hướng trả lời:** đánh giá quyền quản lý nhóm như một khả năng vượt ranh giới; tách credential thu thập khỏi quyền dọn dữ liệu; giới hạn người audit vào tập bằng chứng được giao và hồ sơ đánh giá riêng. Bảo vệ dữ liệu, cấu hình lưu giữ, bản sao và khóa theo ranh giới trách nhiệm phù hợp. Xác nhận cả luồng công việc hợp lệ lẫn các thao tác phải bị từ chối, đồng thời đối chiếu quyền tại lớp hạ tầng.
+**Guidance:** evaluate group management as a boundary-crossing capability; separate collection credentials from data-cleanup permissions; restrict auditors to assigned evidence sets and separate assessment records. Protect data, retention configs, replicas, and keys along appropriate responsibility boundaries. Verify both legitimate workflows and operations that must be denied, while checking permissions at the infrastructure layer.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Tách quyền quản trị và audit giúp tránh việc một chủ thể kiểm soát toàn bộ hành động, bằng chứng và kết luận về chính hành động đó. Muốn đạt mục tiêu, phải tách theo nhiệm vụ và quyền hiệu lực, bao gồm cả những đường gián tiếp qua IAM, credential, hạ tầng và khóa.
+Separating administration and audit permissions prevents a single subject from controlling actions, evidence, and conclusions about those same actions. To achieve this, separate by task and effective permissions, including indirect paths through IAM, credentials, infrastructure, and keys.
 
-Trong PAM, hãy nối yêu cầu, phê duyệt, sử dụng đặc quyền và thu hồi với nguồn bằng chứng được bảo vệ phù hợp. Least privilege, JIT/JEA, quản lý credential và giám sát chỉ phát huy đầy đủ khi người đánh giá hiểu được chất lượng, tính độc lập và khoảng trống của chuỗi bằng chứng.
+In PAM, link requests, approvals, privilege use, and revocation to appropriately protected evidence sources. Least privilege, JIT/JEA, credential management, and monitoring only reach full effectiveness when evaluators understand the quality, independence, and gaps of the evidence chain.

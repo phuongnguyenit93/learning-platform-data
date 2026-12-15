@@ -1,114 +1,114 @@
-# Link target policy: kiểm soát liên kết sẽ mở đi đâu, bằng cách nào và với quyền gì
+# Link Target Policy: Controlling Where, How, and with What Privileges Links Open
 
-## 1. Khái niệm và mục tiêu của link target policy
+## 1. Concept and Goals of a Link Target Policy
 
-**Link target policy** là tập quy tắc ứng dụng dùng để quyết định **một liên kết được điều hướng tới địa chỉ nào**, **mở trong browsing context nào** (tab hiện tại, tab mới hoặc một frame), **có giữ quan hệ với trang mở liên kết không**, và **thông tin nào được chia sẻ trong quá trình điều hướng**. Chính sách thường liên quan đến `href`, `target`, `rel`, `referrerpolicy`, `window.open`, route nội bộ và các đường redirect.
+A **link target policy** is the set of rules an application uses to decide **which address a link navigates to**, **which browsing context it opens in** (current tab, new tab, or a frame), **whether it retains a relationship with the opener page**, and **what information is shared during navigation**. The policy typically governs `href`, `target`, `rel`, `referrerpolicy`, `window.open`, internal routes, and redirect paths.
 
-Trong chương **CSS và URL** của module *Injection Prevention*, mục tiêu không phải cấm người dùng dùng liên kết. Mục tiêu là ngăn **dữ liệu không tin cậy trở thành chỉ thị điều hướng hoặc hành vi của browser** vượt quá quyền mà chức năng được thiết kế cho phép.
+Within the **CSS and URLs** chapter of the *Injection Prevention* module, the goal is not forbidding users from using links. The goal is preventing **untrusted data from becoming browser navigation directives or behaviors** exceeding what the feature was designed to permit.
 
-Xét một ứng dụng hiển thị link trong bình luận. Có nhiều câu hỏi độc lập:
+Consider an application displaying links in comments. Several independent questions apply:
 
-1. URL đó có thuộc **scheme, host, port và loại tài nguyên** được cho phép hay không?
-2. Người dùng có được phép đưa ra **liên kết ngoài**, hay chỉ được chọn một đường dẫn nội bộ?
-3. Link sẽ mở trong tab hiện tại (`_self`), tab mới (`_blank`), trang cha (`_parent`), trang trên cùng (`_top`) hay một browsing context có tên?
-4. Nếu mở tab mới, tab đích có thể tác động ngược lại trang nguồn thông qua `window.opener` không?
-5. Header `Referer` có nên tiết lộ đường dẫn hoặc metadata của trang nguồn không?
-6. Browser sẽ xử lý URL theo ý nghĩa **navigation**, **download**, **form submission** hay **script/HTML resource**?
+1. Does the URL match permitted **schemes, hosts, ports, and resource types**?
+2. Is the user allowed to submit **external links**, or only select an internal path?
+3. Should the link open in the current tab (`_self`), a new tab (`_blank`), parent (`_parent`), top-level (`_top`), or a named browsing context?
+4. If opening a new tab, can the target tab interact back with the source page via `window.opener`?
+5. Should the `Referer` header disclose the source page's path or metadata?
+6. Will the browser treat the URL as **navigation**, **download**, **form submission**, or **script/HTML resource**?
 
-Chỉ kiểm tra `target="_blank"` **không đủ**. Ngược lại, chỉ kiểm tra URL bắt đầu bằng `https://` cũng không xác định trang có thể mở tab khác, giữ `opener`, rò rỉ referrer hoặc chuyển hướng sang một đích ngoài chính sách.
+Checking only `target="_blank"` is **insufficient**. Conversely, checking only that a URL starts with `https://` does not decide whether a page can open another tab, keep `opener`, leak referrers, or redirect to an out-of-policy target.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **destination policy** (địa chỉ đích) với **browsing-context policy** (`target`), `rel` và chính sách referrer.
-- Giải thích rủi ro **reverse tabnabbing**, open redirect, URL-scheme injection, phishing và điều hướng ngoài ý định.
-- Dùng `URL` parser và allowlist rõ ràng thay cho kiểm tra chuỗi bằng `startsWith` hoặc `includes`.
-- Thiết kế component liên kết và redirect handler an toàn cho các loại link nội bộ, link tài liệu, link ngoài và nội dung rich text.
-- Hiểu giới hạn của CSP, iframe sandbox, `noopener` và sanitization HTML.
-- Viết unit/integration tests cho các URL khó, hành vi `target`, `rel`, `referrerpolicy` và các luồng từ dữ liệu lưu trữ.
+- Distinguish **destination policy** (target address) from **browsing-context policy** (`target`), `rel`, and referrer policies.
+- Explain risks of **reverse tabnabbing**, open redirects, URL-scheme injection, phishing, and unintended navigation.
+- Use the `URL` parser and explicit allowlists instead of `startsWith` or `includes` string checks.
+- Design safe link components and redirect handlers for internal links, documentation links, external links, and rich-text content.
+- Understand limits of CSP, iframe sandboxing, `noopener`, and HTML sanitization.
+- Write unit/integration tests covering tricky URLs, `target`, `rel`, `referrerpolicy`, and flows from stored data.
 
-## 2. Link là một trust boundary, không chỉ là một đoạn văn bản
+## 2. A Link Is a Trust Boundary, Not Just Plain Text
 
-Một chuỗi trong comment như `"https://docs.example.org/help"` chỉ là **dữ liệu** cho đến khi ứng dụng đặt nó vào một liên kết có thể click hoặc điều hướng:
+A string in a comment like `"https://docs.example.org/help"` is merely **data** until the application puts it into a clickable or navigable link:
 
 ```html
-<a href="https://docs.example.org/help">Tài liệu</a>
+<a href="https://docs.example.org/help">Documentation</a>
 ```
 
-Kể từ lúc đó, browser có thể **thực hiện một hành động** dựa trên giá trị `href`. Nếu input được đưa thẳng vào HTML source:
+From that point onward, the browser can **perform an action** based on `href`. If input goes straight into HTML source:
 
 ```js
-// KHÔNG AN TOÀN: dữ liệu chưa tin cậy được ghép vào cú pháp HTML.
+// UNSAFE: untrusted data concatenated into HTML syntax.
 container.innerHTML =
-  '<a href="' + userProvidedUrl + '" target="_blank">Mở</a>';
+  '<a href="' + userProvidedUrl + '" target="_blank">Open</a>';
 ```
 
-thì ngoài chính sách URL, còn có nguy cơ **HTML attribute injection** do dấu nháy và các ký tự điều khiển HTML. Cách tạo DOM có cấu trúc loại bỏ phần rủi ro ghép markup, nhưng **vẫn phải kiểm tra URL**:
+then beyond URL policy, **HTML attribute injection** risks arise from quotes and HTML control characters. Structured DOM creation eliminates markup concatenation risks, yet **still requires validating the URL**:
 
 ```js
 function addLink(container, allowedUrl, label) {
   const a = document.createElement("a");
-  a.href = allowedUrl;      // allowedUrl phải được kiểm tra trước.
-  a.textContent = label;   // Label luôn là text.
+  a.href = allowedUrl;      // allowedUrl must be validated beforehand.
+  a.textContent = label;   // Label is always plain text.
   a.target = "_blank";
   a.rel = "noopener noreferrer";
   container.replaceChildren(a);
 }
 ```
 
-Việc gán `a.href` qua DOM API giúp tránh lỗi *HTML string concatenation* trong ví dụ, nhưng **không tự loại bỏ URL scheme nguy hiểm**. Một URL hợp lệ về mặt parser vẫn có thể nằm ngoài chính sách của sản phẩm.
+Assigning `a.href` via DOM APIs avoids *HTML string concatenation* bugs in this example, yet **does not automatically eliminate dangerous URL schemes**. A parser-valid URL can still violate product policy.
 
 ```mermaid
 flowchart TD
-    A["User / API / DB / CMS / LLM cung cấp link"] --> B["Parse URL và phân loại nguồn"]
-    B --> C{"Đích có thuộc policy?"}
-    C -->|"Không"| D["Reject hoặc hiển thị như text"]
-    C -->|"Có"| E["Chọn target theo mục đích"]
-    E --> F["Gắn rel + referrerpolicy phù hợp"]
-    F --> G["Tạo a element / điều hướng qua API an toàn"]
-    G --> H["Browser áp dụng navigation, CSP, sandbox và SOP"]
-    C -.-> X["Không nối input thành HTML/JS source"]
+    A["User / API / DB / CMS / LLM supplies link"] --> B["Parse URL and classify source"]
+    B --> C{"Does destination match policy?"}
+    C -->|"No"| D["Reject or display as text"]
+    C -->|"Yes"| E["Select target per purpose"]
+    E --> F["Attach appropriate rel + referrerpolicy"]
+    F --> G["Create a element / navigate via safe API"]
+    G --> H["Browser applies navigation, CSP, sandbox, and SOP"]
+    C -.-> X["Never concatenate input into HTML/JS source"]
 ```
 
-**Các lớp bảo vệ có nhiệm vụ khác nhau:** parser giúp hiểu URL đúng; allowlist quyết định **được phép đi đâu**; `target` quyết định **mở ở đâu**; `noopener` giảm quan hệ cửa sổ; `noreferrer`/`referrerpolicy` kiểm soát **thông tin nguồn điều hướng**; output encoding bảo vệ HTML/DOM structure.
+**Defense layers have distinct jobs:** parsers interpret URLs accurately; allowlists govern **where links may go**; `target` decides **where they open**; `noopener` severs window relationships; `noreferrer`/`referrerpolicy` control **navigation origin information**; output encoding protects HTML/DOM structure.
 
-## 3. Hiểu đúng các giá trị của thuộc tính target
+## 3. Understanding Values of the `target` Attribute
 
-Thuộc tính `target` trong thẻ `<a>` chọn **browsing context** mà nội dung đích được mở. Nó không trực tiếp kiểm tra host, không mã hóa URL và không chứng minh người dùng được phép truy cập tài nguyên.
+The `target` attribute on `<a>` selects the **browsing context** where the target opens. It does not check hosts, encode URLs, or prove the user is authorized to access the resource.
 
-| Giá trị `target` | Hành vi thường gặp | Câu hỏi bảo mật cần đặt |
+| `target` value | Typical behavior | Security question to ask |
 | --- | --- | --- |
-| `_self` | Mở trong browsing context hiện tại | URL có dẫn người dùng khỏi app hoặc sang scheme nguy hiểm không? |
-| `_blank` | Tạo tab/cửa sổ mới | Có tách `window.opener` và kiểm soát referrer không? |
-| `_parent` | Mở trong context cha, khi có iframe | Nội dung nhúng có được phép điều hướng container cha không? |
-| `_top` | Hướng đến top-level browsing context | Có thể gây điều hướng ngoài ý muốn từ widget/iframe không? |
-| Tên như `reportWindow` | Dùng browsing context có tên, tùy điều kiện browser | Có vô tình tái sử dụng/điều khiển cửa sổ hoặc frame khác không? |
-| Không đặt `target` | Thường mặc định `_self`, có thể bị ảnh hưởng bởi `<base target>` | Có base element nào đặt default target ngoài dự kiến không? |
+| `_self` | Opens in current browsing context | Does the URL take users off-app or to a dangerous scheme? |
+| `_blank` | Creates a new tab/window | Are `window.opener` severed and referrer controlled? |
+| `_parent` | Opens in parent context when inside an iframe | Should embedded content be permitted to navigate its parent container? |
+| `_top` | Targets the top-level browsing context | Could a widget/iframe cause unintended top-level navigation? |
+| Named like `reportWindow` | Uses a named browsing context per browser rules | Could it inadvertently reuse/control another window or frame? |
+| Unset `target` | Normally defaults to `_self`; may be affected by `<base target>` | Could a `<base>` element set an unexpected default target? |
 
-Chi tiết về quyền điều hướng frame có thể bị giới hạn bởi **same-origin policy, iframe sandbox, browser configuration và user activation**. Không nên tuyên bố một frame bất kỳ luôn có thể điều hướng `_top` hoặc `_parent`. Nhưng với ứng dụng cho phép user cung cấp target, việc expose `_top`/`_parent`/named target vẫn làm **mở rộng ý nghĩa hành động** ngoài contract của một liên kết tài liệu thông thường.
+Exact frame navigation privileges can be constrained by the **same-origin policy, iframe sandboxing, browser configuration, and user activation**. Never claim an arbitrary frame can always navigate `_top` or `_parent`. Yet letting users supply `target` still **expands action capabilities** beyond the contract of a normal document link.
 
-### Chọn target dựa trên chức năng, không lấy raw từ request
+### Select `target` by Function, Never Raw from Requests
 
-Một bảng chính sách đơn giản:
+A simple policy table:
 
-| Loại link | Target mặc định được đề xuất | Lý do |
+| Link type | Recommended default `target` | Rationale |
 | --- | --- | --- |
-| Điều hướng nội bộ trong SPA | `_self` | Duy trì navigation/history có dự đoán được |
-| Tài liệu ngoài được cho phép | `_blank` hoặc `_self` theo quyết định UX | Nếu mở mới, dùng `noopener`; xem referrer privacy |
-| Link do người dùng đăng trong comment | Do component chọn từ policy, không lấy giá trị tùy ý | Giảm tabnabbing, phishing qua browsing context |
-| Widget nằm trong iframe | Chính sách navigation riêng của host/widget | Tránh cho nội dung chưa tin cậy tự chọn `_top` |
-| Link tải xuống | Chính sách download/navigation theo loại file và quyền | `target` không thay response headers/content policy |
+| Internal SPA navigation | `_self` | Maintains predictable navigation/history |
+| Permitted external documentation | `_blank` or `_self` per UX decision | If opening new tab, add `noopener`; review referrer privacy |
+| User-posted link in comments | Component selects per policy, never arbitrary | Reduces tabnabbing and browsing-context phishing |
+| Widget inside an iframe | Host/widget-specific navigation policy | Prevents untrusted content from choosing `_top` |
+| Download link | Download/navigation policy by file type and permissions | `target` does not replace response headers/content policy |
 
-Không có một lựa chọn UX bắt buộc phải dùng `_blank` cho mọi link ngoài. Có ứng dụng muốn mở cùng tab để hỗ trợ accessibility/navigation; có ứng dụng muốn mở tab mới để giữ workflow. **Chính sách quan trọng là việc lựa chọn có chủ đích và nhất quán, thay vì trao raw `target` cho user.**
+There is no mandatory UX rule requiring `_blank` on all external links. Some apps open in the same tab for accessibility/navigation flow; others open a new tab to preserve workflow. **The vital policy is making an intentional, consistent choice instead of exposing raw `target` to users.**
 
-## 4. Reverse tabnabbing: vì sao target=_blank cần chú ý opener
+## 4. Reverse Tabnabbing: Why `target="_blank"` Needs Attention to `opener`
 
-Khi trang A mở trang B trong tab/cửa sổ khác, một số cơ chế browser có thể tạo mối quan hệ `window.opener`. Nếu B là nội dung do bên ngoài kiểm soát và giữ quyền tương tác với opener, B có thể có khả năng **điều hướng trang A** sang một địa chỉ giả mạo hoặc một trang khác, dù same-origin policy hạn chế khả năng đọc dữ liệu của A.
+When page A opens page B in another tab/window, browser mechanisms can establish a `window.opener` reference. If B is externally controlled and retains access to `opener`, B may be able to **navigate page A** to a spoofed or unrelated URL, even though the same-origin policy blocks B from reading A's data.
 
-Đây là mô hình đe dọa **reverse tabnabbing**: người dùng mở liên kết tưởng là vô hại, sau đó tab ban đầu bị chuyển sang trang khác. Khi quay lại, họ có thể nhầm giao diện và nhập thông tin nhạy cảm.
+This is the **reverse tabnabbing** threat model: the user opens an apparently harmless link, and behind the scenes the original tab is navigated elsewhere. When the user switches back, they might mistake the spoofed UI and enter sensitive information.
 
-### Cách viết link khi chủ đích mở tab mới
+### Writing Links Intentionally Opening a New Tab
 
 ```html
 <a
@@ -116,77 +116,77 @@ Khi trang A mở trang B trong tab/cửa sổ khác, một số cơ chế browse
   target="_blank"
   rel="noopener noreferrer"
 >
-  Mở tài liệu
+  Open documentation
 </a>
 ```
 
-- `noopener` yêu cầu không cung cấp quan hệ `window.opener` hữu dụng cho tab được mở.
-- `noreferrer` yêu cầu không gửi referrer của trang nguồn khi điều hướng và theo ngữ nghĩa HTML hiện hành cũng ngụ ý `noopener`.
-- `target="_blank"` chỉ xác định nơi mở; nó **không tự là một URL allowlist**.
+- `noopener` requests not providing a usable `window.opener` reference to the opened tab.
+- `noreferrer` suppresses sending the source page's referrer on navigation and under current HTML semantics also implies `noopener`.
+- `target="_blank"` only chooses where to open; it **is not a URL allowlist**.
 
-Các browser hiện đại thường áp dụng **implicit noopener** cho nhiều trường hợp `target="_blank"`, nhưng **ghi rõ `rel="noopener"` vẫn hữu ích** để làm rõ chính sách, tăng khả năng kiểm tra và tương thích trong những môi trường/phiên bản cần hỗ trợ. Không dựa hoàn toàn vào mặc định browser khi xây một component bảo mật.
+Modern browsers typically enforce **implicit `noopener`** for many `target="_blank"` cases, yet **explicitly writing `rel="noopener"` remains valuable** to clarify intent, aid auditing, and cover legacy/varying environments. Never rely solely on browser defaults when building a security component.
 
-### Có cần luôn đặt noreferrer?
+### Should `noreferrer` Always Be Set?
 
-**Không nhất thiết.** `noopener` là lớp liên quan trực tiếp đến opener/tabnabbing; `noreferrer` còn thay đổi chính sách gửi `Referer` và có thể ảnh hưởng phân tích nguồn truy cập. Nếu nghiệp vụ cho phép referrer phù hợp, có thể dùng `rel="noopener"` kết hợp `referrerpolicy` cụ thể. Nếu trang nguồn chứa URL nhạy cảm hoặc cần riêng tư cao khi đi ra ngoài, `noreferrer` hoặc `referrerpolicy="no-referrer"` có thể phù hợp.
+**Not necessarily.** `noopener` directly addresses opener/tabnabbing; `noreferrer` also alters `Referer` transmission and can affect traffic analytics. If business needs permit sending appropriate referrers, `rel="noopener"` paired with a specific `referrerpolicy` works. If the source page URL contains sensitive paths or high privacy is desired when leaving, `noreferrer` or `referrerpolicy="no-referrer"` fits well.
 
-Đừng hiểu `noreferrer` là công cụ ẩn danh hay ngăn mọi lộ dữ liệu: URL đích vẫn có thể chứa token/tracking parameters do chính ứng dụng đưa vào, user agent vẫn trao đổi dữ liệu mạng, và các cơ chế phân tích khác có thể hoạt động.
+Do not mistake `noreferrer` for an anonymity tool or complete leak stopper: the target URL itself can contain app-added tokens/tracking parameters, the user agent still exchanges network metadata, and other tracking mechanisms may still operate.
 
-### Sơ đồ mối quan hệ opener
+### Opener Relationship Diagram
 
 ```mermaid
 flowchart LR
-    A["Tab A: ứng dụng"] -->|"target=_blank"| B["Tab B: đích bên ngoài"]
-    B -. "Khi opener còn khả dụng" .-> C["Có thể yêu cầu điều hướng Tab A"]
-    A -->|"rel=noopener"| D["Tab B không giữ opener hữu dụng"]
+    A["Tab A: application"] -->|"target=_blank"| B["Tab B: external target"]
+    B -. "When opener remains usable" .-> C["May request navigating Tab A"]
+    A -->|"rel=noopener"| D["Tab B holds no usable opener"]
 ```
 
-Ví dụ trên mô tả **một khả năng điều hướng trong các điều kiện browser cho phép**, không khẳng định B được đọc DOM hoặc session của A. Same-origin policy vẫn có tác dụng; tabnabbing không cần đọc dữ liệu A để gây giả mạo giao diện.
+This diagram shows **a navigation capability under permitting browser conditions**, not that B can read A's DOM or session. The same-origin policy still holds; tabnabbing does not require reading A's data to spoof the interface.
 
-## 5. href policy và target policy phải được kiểm tra độc lập
+## 5. `href` Policy and `target` Policy Must Be Checked Independently
 
-Một developer có thể đặt `rel="noopener noreferrer"` đúng nhưng vẫn cho `href` là mọi chuỗi từ API. Điều này **không chặn**:
+A developer might correctly set `rel="noopener noreferrer"` while still letting `href` accept arbitrary strings from an API. That **does not block**:
 
-- URL với scheme không phục vụ navigation hợp lệ, ví dụ `javascript:` trong một sink có thể thực thi script.
-- URL dẫn tới trang phishing hoặc một host ngoài allowlist.
-- URL đi qua một **open redirect** hợp lệ trên chính domain của ứng dụng.
-- Link tới trang quản trị hoặc tài nguyên của tenant khác mà caller không có quyền.
-- Link tới nội dung upload được browser diễn giải như HTML/script trên origin của ứng dụng.
+- URLs with schemes invalid for navigation, such as `javascript:` in a script-executing sink.
+- URLs leading to phishing sites or hosts outside the allowlist.
+- URLs passing through an **open redirect** on the application's own domain.
+- Links to admin pages or another tenant's resources that the caller lacks permission to access.
+- Links to uploaded content interpreted by the browser as HTML/script on the app's origin.
 
-Ngược lại, một URL `https:` đã được allowlist vẫn cần **chọn target/rel/referrerpolicy** theo ngữ cảnh. Hai kiểm tra bổ sung nhau:
+Conversely, an allowlisted `https:` URL still requires **choosing `target`/`rel`/`referrerpolicy`** per context. The two checks complement one another:
 
 ```text
 Raw link value
     ↓
 URL parser + scheme/host/port/path policy
     ↓
-Authorization + phân loại link nội bộ / bên ngoài
+Authorization + internal / external link classification
     ↓
-Target cố định theo loại link
+Fixed target per link type
     ↓
 rel + referrerpolicy + DOM output binding
     ↓
 Navigation
 ```
 
-**Không dùng HTML escaping để xác minh URL policy.** Escaping giúp giữ nguyên cú pháp của HTML attribute/text; nó không thay đổi việc một giá trị URL có bị browser coi là scheme nguy hiểm, dẫn đến host sai hoặc không được phép hay không.
+**Do not use HTML escaping to enforce URL policies.** Escaping preserves HTML attribute/text syntax; it does not affect whether a URL is treated by the browser as a dangerous scheme, wrong host, or unauthorized target.
 
-## 6. Xác minh URL bằng parser, không bằng kiểm tra tiền tố
+## 6. Validate URLs Using a Parser, Not Prefix Checks
 
-Một anti-pattern phổ biến là coi một URL an toàn nếu chuỗi của nó “trông như” đường dẫn tài liệu:
+A common anti-pattern treats a URL as safe if its string "looks like" a documentation path:
 
 ```js
-// KHÔNG AN TOÀN: một chuỗi có tiền tố này không nhất thiết thuộc host đó.
+// UNSAFE: a string with this prefix does not necessarily belong to that host.
 function looksLikeDocs(raw) {
   return raw.startsWith("https://docs.example.org");
 }
 ```
 
-Chuỗi `https://docs.example.org.attacker.example/path` cũng có tiền tố như trên nhưng **hostname khác**. Chuỗi `https://docs.example.org@attacker.example/` dùng phần trước dấu `@` làm userinfo; host thực là `attacker.example`. Quy tắc `includes("docs.example.org")` còn yếu hơn.
+`https://docs.example.org.attacker.example/path` shares the exact same prefix yet has a **different hostname**. `https://docs.example.org@attacker.example/` puts the portion before `@` in userinfo; the true host is `attacker.example`. Checking `includes("docs.example.org")` is even weaker.
 
-**Dùng URL parser chuẩn rồi kiểm tra các thành phần đã được phân tích**: `protocol`, `hostname`, `port`, `username`, `password`, `origin` và khi cần `pathname`. Không tự trích hostname bằng cách tách dấu `/`, `:` hoặc `@`.
+**Use a standard URL parser and inspect the parsed components**: `protocol`, `hostname`, `port`, `username`, `password`, `origin`, and `pathname` where required. Never extract hostnames manually by splitting on `/`, `:`, or `@`.
 
-### Ví dụ: link tài liệu HTTPS tới một số host được duyệt
+### Example: HTTPS Documentation Links to Approved Hosts
 
 ```ts
 const ALLOWED_DOC_HOSTS = new Set([
@@ -201,7 +201,7 @@ function validateExternalDocsUrl(value: unknown): string {
     throw new Error("INVALID_LINK");
   }
 
-  // API này chỉ chấp nhận URL tuyệt đối; không tự gắn base URL.
+  // This API accepts absolute URLs only; do not supply a base URL.
   let url: URL;
   try {
     url = new URL(value);
@@ -221,30 +221,30 @@ function validateExternalDocsUrl(value: unknown): string {
 }
 ```
 
-Ví dụ này chủ ý có policy **hẹp**: chỉ cho HTTPS tới hai hostname được cấu hình, cổng mặc định và không có userinfo. URL parser chuẩn hóa nhiều yếu tố như hostname và default port; `url.port === ""` với HTTPS bao gồm việc cổng mặc định có thể được normalize thành rỗng. Nếu sản phẩm cho phép cổng khác hoặc nhiều subdomain, phải định nghĩa policy có chủ đích.
+This example enforces an intentionally **narrow** policy: HTTPS only to two configured hostnames, default port, and no userinfo. URL parsers normalize elements such as hostname and default port; `url.port === ""` for HTTPS accounts for default ports normalizing to empty strings. If the product allows non-default ports or subdomains, define that policy explicitly.
 
-### Các ví dụ kiểm thử parser
+### Parser Test Cases
 
-| Chuỗi đầu vào | Kết luận theo policy minh họa |
+| Input string | Verdict under illustrative policy |
 | --- | --- |
-| `https://docs.example.org/guide` | Được phép nếu nội dung/đường dẫn đúng contract |
-| `https://support.example.org/help?q=link` | Được phép nếu chức năng có hỗ trợ query |
-| `http://docs.example.org/guide` | Từ chối vì không phải HTTPS |
-| `https://docs.example.org.attacker.example/` | Từ chối vì hostname không khớp |
-| `https://docs.example.org@attacker.example/` | Từ chối vì hostname thật không khớp |
-| `https://attacker.example/?to=docs.example.org` | Từ chối; tên host trong query không phải đích |
-| `javascript:alert(1)` | Từ chối vì scheme |
-| `data:text/html,...` | Từ chối vì scheme và mục đích không phù hợp |
-| `//attacker.example/path` | Không được chấp nhận như URL tuyệt đối khi dùng `new URL(value)` không có base |
-| `/help` | Không thuộc API **external absolute URL**; xử lý qua policy internal riêng |
-| `https://docs.example.org:8443/help` | Từ chối vì port không thuộc policy |
-| `https://user:pass@docs.example.org/help` | Từ chối vì có userinfo |
+| `https://docs.example.org/guide` | Permitted if content/path matches contract |
+| `https://support.example.org/help?q=link` | Permitted if feature supports queries |
+| `http://docs.example.org/guide` | Rejected because not HTTPS |
+| `https://docs.example.org.attacker.example/` | Rejected because hostname mismatches |
+| `https://docs.example.org@attacker.example/` | Rejected because true hostname mismatches |
+| `https://attacker.example/?to=docs.example.org` | Rejected; hostname inside query is not the destination |
+| `javascript:alert(1)` | Rejected due to scheme |
+| `data:text/html,...` | Rejected due to scheme and unsuitable purpose |
+| `//attacker.example/path` | Rejected as absolute URL when calling `new URL(value)` with no base |
+| `/help` | Not for **external absolute URL** API; handled by separate internal policy |
+| `https://docs.example.org:8443/help` | Rejected because port is outside policy |
+| `https://user:pass@docs.example.org/help` | Rejected because userinfo is present |
 
-Trong ví dụ, chỉ dùng các hostname `example.org` minh họa, không có ý coi chúng là host thật của hệ thống.
+The examples use illustrative `example.org` hostnames and do not designate real production hosts.
 
-### Vì sao suffix match cũng cần cẩn thận?
+### Why Suffix Matching Also Requires Care
 
-Nếu có yêu cầu cho phép **mọi subdomain** của `example.org`, việc `hostname.endsWith("example.org")` có thể chấp nhận cả `notexample.org`. Chính sách suffix an toàn hơn về mặt hình thức phải phân biệt ranh giới nhãn DNS:
+If a requirement permits **all subdomains** of `example.org`, `hostname.endsWith("example.org")` would wrongly accept `notexample.org`. A structurally safer suffix check must respect DNS label boundaries:
 
 ```js
 function isHostOrSubdomain(hostname, parent) {
@@ -253,21 +253,21 @@ function isHostOrSubdomain(hostname, parent) {
 }
 ```
 
-Tuy nhiên, **cú pháp match đúng chưa đồng nghĩa mọi subdomain đáng tin**. Một domain có thể cho người dùng tạo subdomain hoặc host nội dung không tin cậy. Chỉ cho suffix match nếu toàn bộ không gian subdomain thực sự thuộc cùng miền tin cậy được quản trị; ưu tiên **host allowlist cụ thể** cho liên kết nhạy cảm.
+However, **matching syntax does not mean every subdomain is trustworthy**. A domain might let users create subdomains or host untrusted content. Allow suffix matching only when the entire subdomain space sits under the same governed trust boundary; prefer **explicit host allowlists** for sensitive links.
 
-### Internationalized domains, dấu chấm cuối và canonicalization
+### Internationalized Domains, Trailing Dots, and Canonicalization
 
-Domain quốc tế có thể được chuẩn hóa sang dạng ASCII/Punycode, chữ hoa/thường không nhất thiết có ý nghĩa khi so sánh hostname, và một hostname có thể biểu diễn bằng dấu chấm kết thúc. Nên **so sánh các thành phần đã được URL parser chuẩn hóa với allowlist được cấu hình ở dạng canonical tương ứng**. Đừng tự decode nhiều lần, ép chuỗi theo regex riêng hoặc loại ký tự trước rồi dùng một phiên bản khác khi điều hướng.
+Internationalized domain names can normalize to ASCII/Punycode, casing may be normalized on hostnames, and hostnames can end with a trailing dot. Always **compare parser-normalized components against allowlists configured in matching canonical form**. Never manually decode repeatedly, alter strings with ad-hoc regexes, or strip characters and then navigate with a different version.
 
-Nếu policy cố ý không chấp nhận trailing-dot hostname hoặc những cách biểu diễn tương đương, việc dùng exact hostname allowlist có thể chủ động từ chối chúng. Điều quan trọng là **không có parser mismatch giữa lúc kiểm tra và lúc sử dụng**.
+If the policy deliberately disallows trailing-dot hostnames or equivalent representations, an exact hostname allowlist actively rejects them. What matters is **zero parser mismatch between validation time and use time**.
 
-## 7. Phân biệt link nội bộ, link bên ngoài và link từ nội dung tự do
+## 7. Distinguishing Internal Links, External Links, and Free-Form Content Links
 
-Một ứng dụng thường có **nhiều loại link** và không nên áp một rule quá rộng cho tất cả.
+An application often handles **multiple link categories** and should not apply one broad rule to all of them.
 
-### Link nội bộ: route/path do ứng dụng sở hữu
+### Internal Links: App-Owned Routes/Paths
 
-Nếu UI chỉ được mở trang tài liệu bên trong sản phẩm, có thể cho client chọn một **ID trang** hoặc một route key, rồi backend/frontend map tới đường dẫn tin cậy:
+If the UI only needs to open documentation pages inside the product, let clients pick a **page ID** or route key mapped by backend/frontend to a trusted path:
 
 ```ts
 const INTERNAL_ROUTES = {
@@ -287,32 +287,32 @@ function resolveInternalRoute(key: unknown): string {
 }
 ```
 
-Đây là mapping theo **business key**. User không quyết định scheme, hostname hay arbitrary pathname. Tuy nhiên, việc có thể đi tới `/settings` không đồng nghĩa user có quyền đọc hay sửa dữ liệu tại route đó; server phải tiếp tục áp dụng authentication và resource authorization.
+This maps by **business key**. Users never choose schemes, hostnames, or arbitrary pathnames. However, reaching `/settings` does not imply the user is authorized to read or modify data there; the server still must enforce authentication and resource authorization.
 
-Nếu nghiệp vụ cho phép *đường dẫn tương đối* đa dạng, có thể kiểm tra rằng input bắt đầu bằng một dấu `/`, không bắt đầu bằng `//`, không dùng backslash và URL đã parse vẫn giữ **origin và path scope được phép**. Nên tránh nhận những giá trị có cách diễn giải phức tạp nếu chỉ cần một enum route.
+If business logic permits varied *relative paths*, verify input starts with a single `/`, never `//`, contains no backslashes, and after parsing stays within the **permitted origin and path scope**. Avoid complex path parsing whenever a route enum suffices.
 
-### Link bên ngoài trong trang sản phẩm
+### External Links on Product Pages
 
-Nếu chỉ cho link tới tài liệu/đối tác đã được duyệt, dùng **allowlist host và scheme** như phần trước. Với link ra ngoài được phép, component quyết định mở tab mới hay cùng tab và gắn `rel` phù hợp.
+When permitting only approved partner/documentation links, enforce **host and scheme allowlists** as shown earlier. For permitted outbound links, the component selects same-tab vs. new-tab behavior and attaches appropriate `rel` attributes.
 
-### Link do người dùng chia sẻ trong bài viết/bình luận
+### User-Shared Links in Posts/Comments
 
-Một ứng dụng mạng xã hội hoặc diễn đàn có thể **cố ý cho phép nhiều địa chỉ HTTPS bên ngoài**. Với tính năng này, host allowlist hẹp có thể không phù hợp. Thay vào đó, policy có thể gồm:
+A social network or forum may **intentionally permit broad external HTTPS links**. For that feature, a narrow host allowlist won't fit. Instead, policy can include:
 
-- Chỉ scheme `https:` hoặc `http:` theo yêu cầu sản phẩm; từ chối những scheme có thể thực thi nội dung trong browser.
-- Parse và canonicalize URL bằng parser chuẩn.
-- Hiển thị **domain đích thực** khi link dẫn ra ngoài; cân nhắc cảnh báo và UX riêng tư.
-- Mở bằng `noopener` nếu tab mới; chọn referrer policy theo tính nhạy cảm.
-- Rate limit, abuse reporting và cơ chế chống link lừa đảo phù hợp sản phẩm.
-- Không cho dữ liệu user quyết định `target`, `rel` hoặc chèn thêm HTML attributes tùy ý.
+- Allow only `https:` or `http:` per product requirements; reject schemes executable in the browser.
+- Parse and canonicalize URLs with a standard parser.
+- Display the **true destination domain** for outbound links; consider warnings and privacy UX.
+- Open with `noopener` if using new tabs; pick referrer policy matching sensitivity.
+- Rate limits, abuse reporting, and anti-phishing controls suited to the product.
+- Never let user data control `target`, `rel`, or inject arbitrary HTML attributes.
 
-**Cho phép HTTPS trên Internet không có nghĩa trang đích đã được chứng nhận an toàn.** Một trang phishing vẫn có thể sử dụng HTTPS hợp lệ. UI và trust policy phải phản ánh đúng mô hình sản phẩm; đừng tạo ấn tượng “đã xác minh” chỉ vì URL parser chấp nhận.
+**Permitting HTTPS across the Internet does not certify destinations as safe.** Phishing sites routinely use valid HTTPS. UI and trust indicators must reflect the product's actual trust model; never imply "verified" just because a URL parser accepted the string.
 
-## 8. Xây link component với policy có thể review
+## 8. Building a Link Component with a Reviewable Policy
 
-Một component tốt không cần nhận tất cả thuộc tính của thẻ `a` từ dữ liệu chưa tin cậy. Nó nên nhận **loại liên kết và giá trị dữ liệu cần thiết**, rồi tự chọn destination, target và các thuộc tính bảo vệ.
+A well-designed component should not take raw `<a>` attributes from untrusted data. It should accept **link category and required data**, then determine destination, target, and protective attributes itself.
 
-Ví dụ TypeScript dùng DOM API:
+TypeScript example using DOM APIs:
 
 ```ts
 type LinkSpec =
@@ -343,13 +343,13 @@ function createPolicyLink(spec: LinkSpec, label: string): HTMLAnchorElement {
 }
 ```
 
-`validateExternalDocsUrl` là hàm đã định nghĩa ở phần trước. Vì dữ liệu runtime có thể đến từ JSON/queue, cần **validate cả `kind`, `route` và `url` ở runtime** trước khi gọi hàm. TypeScript union chỉ giúp compiler, không tự chặn JSON giả mạo.
+`validateExternalDocsUrl` is the function defined earlier. Since runtime data can arrive from JSON/queues, **validate `kind`, `route`, and `url` at runtime** before calling this function. TypeScript unions help at compile time only and do not block forged JSON.
 
-Với `kind="internal"`, route phải có trong bảng `ROUTES`; nếu chỉ truyền object ép kiểu qua `as LinkSpec` thì một route lạ có thể cho kết quả không mong muốn. **Không dựa riêng vào type annotation như lớp validation.**
+For `kind="internal"`, `route` must exist in `ROUTES`; casting an arbitrary object with `as LinkSpec` could feed an unknown route with unexpected results. **Never rely solely on type annotations as validation.**
 
-### Vì sao không nhận toàn bộ HTML attributes từ dữ liệu?
+### Why Not Accept Arbitrary HTML Attributes from Data?
 
-Ví dụ một CMS gửi:
+Suppose a CMS sends:
 
 ```json
 {
@@ -360,111 +360,111 @@ Ví dụ một CMS gửi:
 }
 ```
 
-Nếu component chép mọi thuộc tính lên `<a>`, người viết nội dung đã được cấp quyền điều khiển **browsing context, opener và event handler**, dù nhu cầu ban đầu chỉ là “tạo link tài liệu”. Thiết kế an toàn hơn là **chọn một link policy cố định**: content chỉ có `href` và `label`; code quyết định `target`, `rel`, `referrerpolicy`.
+If the component spreads all properties onto `<a>`, content authors gain control over **browsing context, opener, and event handlers**, even though the requirement was merely "create a documentation link." A safer design **enforces fixed link policies**: content provides only `href` and `label`; code chooses `target`, `rel`, and `referrerpolicy`.
 
-Với React, Vue hoặc framework khác, cùng tư duy áp dụng: truyền `href` đã kiểm tra, `target` được chọn từ logic ứng dụng, không tự chèn HTML strings và không lan truyền một object thuộc tính chưa tin cậy vào DOM mà không có allowlist.
+In React, Vue, or other frameworks, apply the same principle: pass validated `href`, select `target` in application logic, avoid raw HTML strings, and never spread untrusted attribute objects onto DOM elements without an allowlist.
 
-## 9. Referrer policy: giới hạn thông tin bị gửi đi
+## 9. Referrer Policy: Limiting Outbound Information
 
-Khi người dùng click một link, browser có thể gửi header `Referer` tới server đích, tùy chính sách và điều kiện. Địa chỉ trang nguồn có thể chứa đường dẫn liên quan đến tài khoản, tên tài nguyên hoặc query parameters nhạy cảm. Chính sách link target cần xác định **có chia sẻ thông tin nguồn điều hướng không**.
+When a user clicks a link, the browser may send a `Referer` header to the target server depending on policy and conditions. The source page address can reveal account paths, resource names, or sensitive query parameters. Link target policies should specify **whether navigation source information is shared**.
 
-Các cơ chế thường dùng:
+Common mechanisms:
 
 ```html
-<!-- Chặn gửi referrer cho riêng liên kết này. -->
+<!-- Suppress referrer for this specific link. -->
 <a
   href="https://docs.example.org/guide"
   target="_blank"
   rel="noopener"
   referrerpolicy="no-referrer"
->Xem tài liệu</a>
+>View documentation</a>
 
-<!-- noreferrer có tác dụng riêng tư tương ứng và ngụ ý noopener. -->
+<!-- noreferrer provides similar privacy and implies noopener. -->
 <a
   href="https://docs.example.org/guide"
   target="_blank"
   rel="noreferrer"
->Xem tài liệu</a>
+>View documentation</a>
 ```
 
-Ngoài thuộc tính trên link, ứng dụng có thể áp dụng HTTP header `Referrer-Policy` ở mức trang. Trình duyệt hiện đại thường có mặc định như `strict-origin-when-cross-origin`, nhưng **đừng suy mặc định này bảo đảm không có thông tin nguồn nào bị tiết lộ**. Chọn chính sách phù hợp với nội dung và nhu cầu phân tích của ứng dụng.
+Beyond link attributes, apps can set the HTTP `Referrer-Policy` header page-wide. Modern browsers commonly default to policies like `strict-origin-when-cross-origin`, yet **do not assume defaults prevent all source leaks**. Pick policies matching content sensitivity and analytics requirements.
 
-### Quy tắc phân biệt
+### Distinction Table
 
-| Cơ chế | Tác dụng | Không thay thế |
+| Mechanism | Effect | Does NOT replace |
 | --- | --- | --- |
-| `rel="noopener"` | Giảm quan hệ giữa trang mở và `window.opener` | Kiểm tra scheme/host của URL |
-| `rel="noreferrer"` | Không gửi referrer; theo HTML semantics cũng ngụ ý noopener | Chính sách điều hướng và quyền tài nguyên |
-| `referrerpolicy="no-referrer"` | Không gửi referrer cho navigation này | Ngăn reverse tabnabbing nếu opener còn có thể dùng |
-| Header `Referrer-Policy` | Đặt mặc định về referrer cho các request thích hợp | Tự sanitize URL hoặc link HTML |
-| Không nhúng token vào URL | Giảm lộ bí mật qua URL, logs, history và sharing | Xác thực/authorization trên server |
+| `rel="noopener"` | Severs usable relationship between opener and `window.opener` | URL scheme/host checks |
+| `rel="noreferrer"` | Omits referrer; per HTML semantics also implies `noopener` | Navigation policies and resource permissions |
+| `referrerpolicy="no-referrer"` | Suppresses referrer for this navigation | Preventing reverse tabnabbing if opener remains usable |
+| `Referrer-Policy` header | Sets default referrer behavior for covered requests | Sanitizing URLs or link HTML |
+| Keeping tokens out of URLs | Reduces secret leaks via URLs, logs, history, and sharing | Server-side authentication/authorization |
 
-Nếu một route chứa token hoặc mã khôi phục tài khoản trên URL, **đừng chỉ trông chờ `noreferrer`**. URL đó có thể bị ghi trong logs, browser history, screenshot, copy/paste và hệ thống theo dõi khác. Hãy thiết kế token ngắn hạn, một lần dùng khi thích hợp, tránh truyền tiếp qua link và có các header bảo vệ phù hợp.
+If a route carries tokens or account-recovery codes in the URL, **never rely on `noreferrer` alone**. Those URLs can still land in logs, browser history, screenshots, copy/paste, and tracking systems. Design short-lived, single-use tokens where suitable, avoid forwarding them across links, and apply protective headers.
 
-### `nofollow`, `ugc` và `sponsored` có ngăn tabnabbing không?
+### Do `nofollow`, `ugc`, and `sponsored` Prevent Tabnabbing?
 
-Không. Các giá trị `rel` này chủ yếu truyền thông tin về **mối quan hệ liên kết** cho trình duyệt/công cụ tìm kiếm hoặc hệ sinh thái liên quan, không phải thay thế `noopener`, sanitizer và URL policy. Một link có `rel="nofollow"` vẫn có thể mở trang ngoài; nó không chứng minh đích an toàn.
+No. Those `rel` values primarily communicate **link relationships** to browsers/search engines or ecosystems; they do not replace `noopener`, sanitizers, or URL policies. A link with `rel="nofollow"` can still open external pages and does not certify destination safety.
 
-## 10. window.open và navigation bằng JavaScript cũng cần cùng chính sách
+## 10. `window.open` and JavaScript Navigation Need the Same Policy
 
-Một trang có thể không chứa thẻ `<a>` nhưng vẫn cho user điều hướng qua nút bấm hoặc popup:
+A page might lack `<a>` tags yet still navigate via buttons or popups:
 
 ```js
-// KHÔNG AN TOÀN: lấy raw URL và raw target từ query string.
+// UNSAFE: reading raw URL and raw target from query string.
 const params = new URLSearchParams(location.search);
 window.open(params.get("next"), params.get("target"));
 ```
 
-Điều này trao cho input quyền chọn **đích và browsing context**. Cách phòng vệ không phải chặn một vài ký tự trong URL mà là: kiểm tra URL theo loại link, giữ target cố định và chỉ mở khi hành động đó được phép.
+This hands inputs control over **destination and browsing context**. The defense is not filtering a few URL characters, but validating URLs per link type, fixing targets, and opening only when authorized.
 
 ```ts
 function openApprovedDocumentation(rawUrl: unknown): void {
   const approvedUrl = validateExternalDocsUrl(rawUrl);
 
-  // Ưu tiên gọi từ một handler gắn với hành động người dùng hợp lệ.
-  // Các feature string được truyền rõ theo chính sách ứng dụng.
+  // Prefer calling from a handler bound to a valid user action.
+  // Feature string passed explicitly per application policy.
   window.open(approvedUrl, "_blank", "noopener,noreferrer");
 }
 ```
 
-Với feature `noopener` hoặc `noreferrer`, một số browser có thể trả `null` từ `window.open` dù đã mở tab, và popup blockers có thể chặn các popup không đến từ user activation. Không dùng giá trị trả về như bằng chứng chắc chắn rằng navigation thành công hoặc như cách kiểm tra authorization.
+With `noopener` or `noreferrer` features, browsers may return `null` from `window.open` even after opening a tab, and popup blockers may block opens lacking user activation. Never treat the return value as proof navigation succeeded or as an authorization check.
 
-### Tránh mở trước rồi mới kiểm tra URL
+### Avoid Opening First and Checking the URL Afterward
 
 Anti-pattern:
 
 ```js
-// KHÔNG AN TOÀN: một cửa sổ có thể đã được tạo trước khi kiểm tra đích.
+// UNSAFE: a window may already be created before validating destination.
 const tab = window.open("about:blank", "_blank");
 if (tab) tab.location = untrustedUrl;
 ```
 
-Trước hết phải validate destination và quyết định target. Không giữ `window.opener` chỉ vì cần “cập nhật tab mới”; nếu chức năng thật sự cần giao tiếp giữa các cửa sổ, hãy thiết kế kênh `postMessage` với origin/source/schema check và không đánh đổi bằng một mối quan hệ opener không giới hạn.
+Validate the destination and pick the target first. Never keep `window.opener` open merely to "update the new tab"; if cross-window communication is truly required, design a `postMessage` channel checking origin/source/schema rather than trading away opener isolation.
 
-### `location.assign` và SPA router cũng là điều hướng
+### `location.assign` and SPA Routers Are Also Navigation
 
 ```js
-// KHÔNG AN TOÀN nếu next do user quyết định và không có destination policy.
+// UNSAFE if next is user-controlled without a destination policy.
 location.assign(nextFromQuery);
 ```
 
-`location.assign` không liên quan trực tiếp đến `target="_blank"`, nhưng vẫn là sink cho **URL navigation**. Cần kiểm tra `nextFromQuery` là internal route cho phép hoặc external URL theo policy. Với SPA router, route name/parameters có thể được xác định bởi client, nhưng **API lấy dữ liệu của route vẫn phải kiểm tra quyền trên tài nguyên**.
+`location.assign` does not involve `target="_blank"`, yet remains a **URL navigation** sink. Verify `nextFromQuery` is a permitted internal route or policy-compliant external URL. With SPA routers, clients may pick route names/parameters, yet **data-fetching APIs behind those routes must still enforce resource authorization**.
 
-## 11. Open redirect: một URL có host được phép vẫn có thể dẫn ra ngoài
+## 11. Open Redirect: A Permitted-Host URL Can Still Lead Externally
 
-Giả sử website có endpoint:
+Suppose a website exposes:
 
 ```text
 https://app.example.org/redirect?next=https://attacker.example/
 ```
 
-Liên kết trông như thuộc `app.example.org` khi kiểm tra URL ban đầu, nhưng **endpoint redirect** có thể trả HTTP `Location` tới trang bên ngoài. Đây là mô hình thường gặp của **open redirect** nếu server không kiểm tra destination.
+The link looks like `app.example.org` when inspecting the initial URL, yet the **redirect endpoint** can emit an HTTP `Location` to an external site. This is a typical **open redirect** when the server fails to validate destinations.
 
-Open redirect có thể hỗ trợ phishing vì người dùng nhìn thấy domain ứng dụng trong URL đầu tiên; tùy tình huống nó còn có thể ảnh hưởng OAuth/callback flows hoặc các quy trình tin cậy khác. Không mặc định mọi open redirect tự động dẫn tới chiếm tài khoản, nhưng cần xử lý theo chính sách.
+Open redirects assist phishing because users see the application's domain in the initial URL; depending on context, they can also impact OAuth/callback flows or other trust workflows. Do not assume every open redirect automatically causes account takeover, yet address it per policy.
 
-### Ngăn open redirect trên server
+### Preventing Open Redirects on the Server
 
-Với chức năng quay lại trang trong app, đơn giản nhất là **không nhận arbitrary absolute URL**, chỉ nhận route key hoặc đường dẫn nội bộ có policy.
+For returning inside the app, the simplest approach is **never accepting arbitrary absolute URLs**—accept only route keys or policy-checked internal paths.
 
 ```ts
 const APP_ORIGIN = "https://app.example.org";
@@ -488,7 +488,7 @@ function validateReturnPath(value: unknown): string {
   return url.pathname + url.search + url.hash;
 }
 
-// Pseudocode Express route:
+// Express route pseudocode:
 app.get("/return", (req, res) => {
   try {
     const path = validateReturnPath(req.query.next);
@@ -499,83 +499,83 @@ app.get("/return", (req, res) => {
 });
 ```
 
-Đây là **policy minh họa cho những đường dẫn bên dưới `/account/`**. Trong triển khai thật, nên dùng route IDs đã biết hoặc mapping thay vì cho mọi pathname cùng prefix khi không cần. Redirect tới trang nội bộ không thay authorization của từng trang hoặc API.
+This is an **illustrative policy for paths under `/account/`**. In real deployments, prefer known route IDs or explicit mappings instead of permitting all pathnames under a prefix when unnecessary. Redirecting to an internal page does not replace per-page or per-API authorization.
 
-### Giới hạn cần hiểu
+### Limitations to Understand
 
-- `new URL(value, base)` cho phép resolve relative references; nếu chỉ muốn path bắt đầu bằng `/` thì phải kiểm tra trước như trên. `//host/path` có thể trở thành **protocol-relative URL**, vì thế cần xử lý riêng.
-- Kiểm tra path sau parser, không làm double decoding rồi dùng một chuỗi khác để redirect.
-- Nếu ứng dụng dùng reverse proxy, base path hoặc nhiều hostname, phải xác định **origin có thẩm quyền** từ cấu hình đáng tin, không tạo allowlist bằng raw `Host`/forwarded headers không được kiểm soát.
-- Một host đã allowlist có thể tự redirect ra host khác. **Kiểm tra URL ban đầu không thể bảo đảm mọi redirect trong tương lai đều nằm trong policy**; nếu chính sách bắt buộc đích cuối thuộc allowlist, phải kiểm soát redirect tại những hệ thống thuộc quyền quản lý, lựa chọn nhà cung cấp đáng tin hoặc thiết kế quy trình điều hướng riêng.
-- Không dùng một tham số `next` do người dùng điều khiển làm OAuth redirect URI trừ khi tuân thủ chính sách exact redirect URI và state/PKCE của flow tương ứng.
+- `new URL(value, base)` resolves relative references; if requiring paths starting with `/`, pre-check as shown above. `//host/path` can become a **protocol-relative URL**, requiring explicit rejection.
+- Validate the path after parsing; avoid double-decoding and redirecting to a different string.
+- Behind reverse proxies, base paths, or multiple hostnames, derive the **authoritative origin** from trusted configuration rather than raw, uncontrolled `Host`/forwarded headers.
+- An allowlisted host can itself redirect to another host. **Checking the initial URL cannot guarantee every future redirect remains in policy**; where final destinations must stay allowlisted, control redirects on managed systems, pick trusted providers, or design dedicated navigation steps.
+- Never use a user-controlled `next` parameter as an OAuth redirect URI unless it satisfies exact redirect-URI matching and state/PKCE rules for that flow.
 
-### Hiển thị đích thực cho người dùng
+### Displaying the True Destination to Users
 
-Nếu tính năng cho phép link ngoài, UI có thể hiển thị hostname được phân tích bằng URL parser, gắn dấu hiệu “liên kết ngoài” và đưa cảnh báo khi phù hợp. Dù vậy, **hostname ở link ban đầu không phải cam kết không có redirect tiếp**. Tránh lời nhắn “đích đã được bảo đảm an toàn” khi chỉ kiểm tra scheme/host ban đầu.
+When external links are allowed, the UI can display the URL-parser-extracted hostname, mark it as an "external link," and warn where appropriate. Even then, **the hostname in the initial link does not guarantee zero onward redirects**. Avoid reassuring messages like "destination verified safe" when only the initial scheme/host was checked.
 
-## 12. base target, base href và formtarget: những điểm điều hướng thường bị bỏ sót
+## 12. `base target`, `base href`, and `formtarget`: Often-Overlooked Navigation Points
 
-### `<base target>` thay đổi target mặc định
+### `<base target>` Changes the Default Target
 
-Trong một HTML document, phần tử `<base>` có thể định nghĩa base URL dùng để resolve các relative URLs và **target mặc định** cho một số liên kết/form không đặt target:
+In an HTML document, `<base>` can set the base URL for relative links and the **default target** for links/forms lacking an explicit target:
 
 ```html
 <head>
   <base href="https://app.example.org/help/" target="_blank" />
 </head>
 <body>
-  <!-- Hành vi có thể chịu ảnh hưởng của base href và base target. -->
-  <a href="start">Bắt đầu</a>
+  <!-- Behavior can be affected by base href and base target. -->
+  <a href="start">Start</a>
 </body>
 ```
 
-Nếu HTML fragment chưa được kiểm soát được phép chèn một `<base>` vào document ở vị trí có hiệu lực, các relative links hoặc target mặc định có thể hoạt động khác dự kiến. Không cho untrusted rich HTML tạo `base`, và giữ layout/DOM cấu trúc do ứng dụng sở hữu.
+If an unchecked HTML fragment is allowed to insert a `<base>` element into the document at an effective position, relative links or default targets can behave unexpectedly. Do not let untrusted rich HTML create `<base>`, and keep layout/DOM structure owned by the application.
 
-**CSP `base-uri`** có thể giới hạn URL mà `<base>` được phép khai báo trong những trình duyệt hỗ trợ; nó là lớp bổ sung, không thay sanitizer hoặc kiểm soát HTML source. `base-uri` liên quan đến base URL, còn **target policy vẫn cần được định nghĩa ở component**; đừng coi header này như bộ kiểm tra mọi giá trị `target`.
+**CSP `base-uri`** can restrict the URLs `<base>` is permitted to declare in supporting browsers; it is an extra layer, not a replacement for sanitizers or controlling HTML source. `base-uri` governs the base URL, while **target policies still must be defined on components**; never treat this header as a validator for every `target` value.
 
-### Form cũng có target
+### Forms Also Have `target`
 
 ```html
 <form action="/account/settings" method="post" target="_self">
   <input name="displayName" />
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ```
 
-Form có `target`, và một số submit buttons có thể dùng `formtarget` để **ghi đè target của form**. Nếu user input có thể đặt `action`, `formaction` hoặc `formtarget`, browser có thể gửi dữ liệu sang browsing context/URL không dự kiến.
+Forms have `target`, and submit buttons can use `formtarget` to **override the form's target**. If user input can set `action`, `formaction`, or `formtarget`, the browser can submit data to unexpected browsing contexts or URLs.
 
-**Không cho dữ liệu chưa tin cậy quyết định form action hoặc formtarget**; giá trị submission destination phải được tạo từ cấu hình ứng dụng có thẩm quyền. Dù form action là internal, server vẫn phải áp authentication, authorization, validation và CSRF defense thích hợp.
+**Never let untrusted data decide form `action` or `formtarget`**; submission destinations must come from authoritative application configuration. Even when form actions are internal, the server must enforce authentication, authorization, validation, and CSRF defenses.
 
-### Named targets và iframe embedding
+### Named Targets and Iframe Embedding
 
-Một target như `_top` hoặc tên frame có thể có ý nghĩa đặc biệt trong ứng dụng nhúng iframe, dashboard hoặc hệ thống widget. Chính sách nên mặc định **không nhận target tự do**. Nếu cần một trường hợp đặc biệt, dùng một enum có tên nghiệp vụ và mapping rõ ràng, rồi kiểm tra browser embedding/sandbox behavior ở các phiên bản được hỗ trợ.
+Targets like `_top` or frame names carry special significance in iframe-embedded apps, dashboards, or widget systems. Policies should **disallow arbitrary targets** by default. When a special case is needed, use a named business enum mapped explicitly, and test embedding/sandbox behavior across supported browser versions.
 
-## 13. iframe sandbox, CSP và Same-Origin Policy hỗ trợ thế nào?
+## 13. How Do `iframe sandbox`, CSP, and Same-Origin Policy Help?
 
-Link target policy có thể được tăng cường bằng các cơ chế bảo mật của browser, nhưng chúng giải quyết những vấn đề khác nhau:
+Link target policies can be reinforced with browser security mechanisms, though each addresses a different problem:
 
-| Cơ chế | Mục tiêu chính | Không tự thay thế |
+| Mechanism | Primary objective | Does NOT replace |
 | --- | --- | --- |
-| **Same-Origin Policy** | Giới hạn truy cập dữ liệu/script giữa các origins | Ngăn mọi yêu cầu điều hướng qua opener |
-| `rel="noopener"` | Không tạo quan hệ opener hữu dụng cho tab được mở | Xác minh URL destination |
-| **iframe sandbox** | Giới hạn năng lực của nội dung iframe, tùy flags | Chính sách host/URL khi user tạo link |
-| **CSP `base-uri`** | Giới hạn base URL được khai báo | Validation `href`, `target` |
-| **CSP `form-action`** | Giới hạn đích form submission phù hợp | Authentication/authorization của form |
-| **CSP `frame-src`** | Giới hạn những frame mà trang có thể tải | Link navigation policy nói chung |
-| **CSP `frame-ancestors`** | Kiểm soát trang nào có thể nhúng trang hiện tại | URL validation hoặc `noopener` |
-| **Referrer-Policy** | Kiểm soát truyền referrer | Ngăn URL-scheme injection |
+| **Same-Origin Policy** | Restricts cross-origin data/script access | Stopping navigation requests via `opener` |
+| `rel="noopener"` | Prevents exposing a usable opener to the opened tab | Validating URL destinations |
+| **iframe sandbox** | Restricts capabilities of iframe content per flags | Host/URL policies when users create links |
+| **CSP `base-uri`** | Restricts declared base URLs | `href` and `target` validation |
+| **CSP `form-action`** | Restricts valid form submission targets | Form authentication/authorization |
+| **CSP `frame-src`** | Restricts which frames a page may load | General link navigation policies |
+| **CSP `frame-ancestors`** | Controls which pages may embed the current page | URL validation or `noopener` |
+| **Referrer-Policy** | Controls referrer transmission | Preventing URL-scheme injection |
 
-Các sandbox flags như `allow-popups`, `allow-popups-to-escape-sandbox` và `allow-top-navigation-by-user-activation` có ảnh hưởng khác nhau tới popup và điều hướng trang trên cùng. **Không bật rộng các flags này chỉ vì một widget cần một link ngoài**. Chọn quyền tối thiểu dựa trên mô hình nhúng và test trên browser thực tế.
+Sandbox flags like `allow-popups`, `allow-popups-to-escape-sandbox`, and `allow-top-navigation-by-user-activation` alter popup and top-navigation permissions differently. **Never enable broad flags merely because one widget needs an external link**. Pick least-privilege flags matching the embedding model and test on real browsers.
 
-Một số tài liệu CSP có đề cập `navigate-to`, nhưng **mức hỗ trợ triển khai trong browser không đủ để coi đây là biện pháp phòng vệ phổ quát**. Không viết chính sách mà chỉ dựa vào `navigate-to` để lọc mọi link click hoặc `window.open`; destination validation và component policy vẫn phải thực thi trong ứng dụng.
+Some CSP references mention `navigate-to`, yet **browser deployment support is insufficient to treat it as a universal defense**. Never build a policy relying on `navigate-to` to filter link clicks or `window.open`; destination validation and component policies still must be enforced in application code.
 
-### CSP không làm mọi URL trở nên an toàn
+### CSP Does Not Make Every URL Safe
 
-CSP `script-src` giúp giảm một số khả năng thực thi script; `img-src`, `style-src`, `connect-src` giới hạn những loại fetch tương ứng khi được browser hỗ trợ/áp dụng. **Không có một directive CSP duy nhất bảo đảm tất cả links điều hướng đều thuộc allowlist nghiệp vụ**. Với link do user đưa vào, phải validate scheme/host/path và chọn target tại code.
+CSP `script-src` reduces script execution avenues; `img-src`, `style-src`, `connect-src` restrict respective fetches when supported/enforced by the browser. **No single CSP directive ensures all navigation links belong to a business allowlist**. For user-supplied links, validate scheme/host/path and pick targets in code.
 
-## 14. CSS url() và navigation target là hai loại sink khác nhau
+## 14. CSS `url()` and Navigation Targets Are Two Different Sinks
 
-Vì bài nằm trong chương **CSS và URL**, cần tránh nhầm các URL xuất hiện trong CSS với link navigation.
+Because this lesson belongs to the **CSS and URLs** chapter, avoid conflating URLs in CSS with link navigation.
 
 ```css
 .banner {
@@ -583,42 +583,42 @@ Vì bài nằm trong chương **CSS và URL**, cần tránh nhầm các URL xu�
 }
 ```
 
-Ở đây `url(...)` thường khiến browser **tải tài nguyên** dùng cho CSS, không phải mở tab như `<a href>`. Những URL khác còn xuất hiện ở `@import`, `font-face src`, `cursor` hoặc style attributes, với chính sách tải tài nguyên và hạn chế browser riêng.
+Here `url(...)` typically causes the browser to **load a resource** for CSS, not open a tab like `<a href>`. Other CSS URLs appear in `@import`, `font-face src`, `cursor`, or style attributes, each subject to distinct resource-loading policies and browser restrictions.
 
-**Một chuỗi URL an toàn để điều hướng không tự an toàn để đưa vào CSS source.** Nếu ứng dụng ghép raw user input vào `style` hoặc CSS text:
+**A URL safe for navigation is not automatically safe to place into CSS source.** If an application concatenates raw user input into `style` or CSS text:
 
 ```js
-// KHÔNG AN TOÀN: input được nối vào nguồn CSS.
+// UNSAFE: input concatenated into CSS source.
 const css = ".card { background-image: url(" + rawUserUrl + "); }";
 ```
 
-thì dữ liệu có thể ảnh hưởng **cú pháp CSS** và cách browser tải tài nguyên. Dù một số scheme có hành vi khác nhau giữa CSS và HTML, không nên dựa vào giả định rằng mọi `url(...)` đều có thể dùng payload JavaScript giống `href` trong browser hiện đại.
+data can affect **CSS syntax** and browser resource loading. Even though schemes behave differently between CSS and HTML, never assume modern browser `url(...)` works like `href` with JavaScript payloads.
 
-Phòng vệ theo ngữ cảnh:
+Context-appropriate defenses:
 
-- Nếu chỉ chọn một background trong vài mẫu, dùng **CSS class hoặc asset ID thuộc allowlist**.
-- Nếu người dùng được chọn URL ảnh, kiểm tra scheme, host, loại nội dung và quyền; gán giá trị qua API/style property phù hợp thay vì ghép raw stylesheet.
-- Áp dụng CSP resource directives phù hợp, egress/fetch policy nếu server xử lý URL.
-- Không nhận raw CSS source từ người dùng chỉ để chọn màu hoặc ảnh; nếu có custom CSS như một tính năng, cần sandbox/policy rất riêng.
+- When picking from a few backgrounds, use **allowlisted CSS classes or asset IDs**.
+- When users choose image URLs, check scheme, host, content type, and permissions; set values via suitable APIs/style properties instead of concatenating raw stylesheets.
+- Apply appropriate CSP resource directives, plus egress/fetch policies if the server processes URLs.
+- Never accept raw user CSS source just to choose a color or image; if custom CSS is an intentional feature, it needs dedicated sandboxing and policies.
 
-### Tránh gộp rủi ro CSS thành “javascript URL luôn chạy”
+### Avoid Lumping CSS Risks into "JavaScript URLs Always Execute"
 
-Browser hiện đại không áp dụng mọi sơ đồ thực thi của HTML anchor vào CSS `url()`. Tác động còn tùy thuộc property, resource type, browser và chính sách tải. **Hãy kiểm tra parser/sink thực tế**, không dùng một URL test duy nhất để tuyên bố mọi CSS injection tương đương DOM XSS.
+Modern browsers do not apply HTML anchor execution models to CSS `url()`. Impact depends on property, resource type, browser, and loading policy. **Verify against the real parser/sink**, rather than using one test URL to claim every CSS injection equals DOM XSS.
 
-## 15. Rich text, Markdown và CMS: sanitization chưa thay link policy
+## 15. Rich Text, Markdown, and CMS: Sanitization Does Not Replace Link Policies
 
-Một trình soạn thảo nội dung có thể cho người dùng viết Markdown hoặc HTML với liên kết. Khi chuyển Markdown sang HTML, hệ thống có thể tạo ra các thẻ `<a>` từ nội dung chưa tin cậy. **HTML sanitization và link target policy là hai bước có mục tiêu khác nhau**:
+Editors may let users write Markdown or HTML with links. Converting Markdown to HTML can emit `<a>` tags from untrusted content. **HTML sanitization and link target policies have distinct goals**:
 
-1. **HTML sanitization:** không cho các thẻ, thuộc tính và cấu trúc ngoài tập cho phép đi vào DOM.
-2. **URL/destination policy:** quyết định `href` thuộc scheme/host/path được phép hay không.
-3. **Target/rel/referrer policy:** quyết định cách link mở và quan hệ giữa các tab.
-4. **Authorization:** chỉ người có quyền mới được tạo, sửa, xem hoặc publish nội dung/tài nguyên liên quan.
+1. **HTML sanitization:** keeps disallowed tags, attributes, and structures out of the DOM.
+2. **URL/destination policy:** decides whether `href` matches permitted schemes/hosts/paths.
+3. **Target/rel/referrer policy:** decides how links open and tab relationships.
+4. **Authorization:** ensures only authorized actors create, edit, view, or publish content/resources.
 
-Không thể tuyên bố “Markdown đã được render thì HTML đáng tin”. Một Markdown parser có thể hỗ trợ raw HTML, image links hoặc extensions. Hơn nữa, một sanitizer có thể cho thẻ `a` và `href` nói chung nhưng **không tự áp chính sách domain tài liệu riêng của sản phẩm**.
+Never claim "Markdown was rendered, so the HTML is trusted." Markdown parsers may enable raw HTML, image links, or extensions. Furthermore, a sanitizer allowing `<a>` and `href` generally **does not enforce a product's specific documentation-domain policy**.
 
-### Ví dụ browser: xử lý HTML đã sanitize và áp lại chính sách cho links
+### Browser Example: Processing Sanitized HTML and Re-Applying Link Policy
 
-Ví dụ dưới minh họa một sản phẩm chỉ cho links trong bình luận trỏ tới **hai host tài liệu đã duyệt**. Đây không phải yêu cầu chung cho mọi diễn đàn.
+The example below illustrates a product permitting comment links only to **two approved documentation hosts**. This is not a universal requirement for every forum.
 
 ```ts
 import DOMPurify from "dompurify";
@@ -627,7 +627,7 @@ function renderCommentHtml(
   container: HTMLElement,
   rawHtml: string
 ): void {
-  // Trong browser test/runtime có DOM implementation được hỗ trợ.
+  // In a browser test/runtime with a supported DOM implementation.
   const cleanHtml = DOMPurify.sanitize(rawHtml, {
     ALLOWED_TAGS: ["p", "strong", "em", "ul", "li", "br", "a"],
     ALLOWED_ATTR: ["href", "title"],
@@ -644,7 +644,7 @@ function renderCommentHtml(
       link.rel = "noopener noreferrer";
       link.referrerPolicy = "no-referrer";
     } catch {
-      // Giữ text, không cho URL không thuộc policy tạo navigation.
+      // Keep text, prevent out-of-policy URLs from creating navigation.
       link.replaceWith(document.createTextNode(link.textContent || ""));
     }
   }
@@ -653,71 +653,71 @@ function renderCommentHtml(
 }
 ```
 
-Đây là một mô hình **sanitize trước, sau đó chỉ điều chỉnh DOM bằng các API có cấu trúc**. Không ghép lại HTML string với raw user input ở cuối pipeline. Trong ứng dụng có thực thi **Trusted Types enforcement**, cách đưa HTML đã sanitize vào `template.innerHTML` cần tích hợp một chính sách `TrustedHTML` được duyệt hoặc API tương ứng thay vì tắt enforcement. Khi chạy sanitizer trên server, phải dùng DOM implementation được hỗ trợ/cập nhật và kiểm tra output một cách riêng.
+This pattern **sanitizes first, then adjusts the DOM only via structured APIs**. Never concatenate HTML strings with raw user input at the end of the pipeline. In apps enforcing **Trusted Types**, assigning sanitized HTML to `template.innerHTML` must integrate with an approved `TrustedHTML` policy or equivalent API rather than disabling enforcement. When sanitizing on the server, use a supported, up-to-date DOM implementation and verify output independently.
 
-**Đánh giá giới hạn ví dụ:** Không xử lý ảnh, inline CSS, relative links hay mọi hình thức URL mà sản phẩm khác có thể cần; các tính năng đó cần policy riêng. Ngoài ra, output `textContent` của một link bị loại vẫn có thể chứa thông tin gây hiểu nhầm; UI có thể bổ sung dấu hiệu link bị từ chối nếu cần.
+**Assessing example limitations:** does not handle images, inline CSS, relative links, or other URL forms another product might require; those need dedicated policies. Also, the `textContent` of a stripped link can still carry misleading text; the UI can display an indicator for rejected links if needed.
 
-### Đừng tin thuộc tính target của HTML từ user
+### Never Trust User-Supplied HTML `target` Attributes
 
-Một bài viết có thể chứa:
-
-```html
-<a href="https://docs.example.org/help" target="_top">Đọc thêm</a>
-```
-
-Nếu chức năng chỉ cho liên kết tài liệu trong nội dung nhúng, người viết **không nên** tự chọn `_top`. HTML sanitizer cần loại bỏ những attributes không cần, và bước render cần **gán target theo policy của ứng dụng**. Không phải mọi sanitizer đều có chức năng tự động gắn `rel="noopener"` cho links `_blank`; hãy kiểm tra policy/renderer thực tế.
-
-### Link text cũng không phải HTML source
-
-`label` trong `<a>` thường chỉ là text. Nếu người dùng đặt label bằng raw HTML và code nối thẳng vào `innerHTML`, có thể tạo HTML injection **ngay cả khi href hợp lệ**. Dùng `textContent` hoặc interpolation của framework cho label, rồi xử lý URL như một giá trị riêng.
-
-## 16. Link target policy với download, upload và dữ liệu nhạy cảm
-
-Một link có thể dẫn đến **file được tải xuống**, **file được browser preview** hoặc **nội dung upload của người dùng**:
+A post might contain:
 
 ```html
-<a href="/files/receipt-123">Xem biên nhận</a>
+<a href="https://docs.example.org/help" target="_top">Read more</a>
 ```
 
-Server cần kiểm tra principal có quyền tải file `receipt-123`. Việc `href` là đường dẫn nội bộ và `target="_self"` **không tự cấp quyền**.
+If the feature only allows documentation links inside embedded content, authors **must not** pick `_top`. HTML sanitizers should strip unneeded attributes, and rendering should **assign `target` per application policy**. Not every sanitizer automatically adds `rel="noopener"` to `_blank` links; verify real policy/renderer behavior.
 
-### Download khác navigation
+### Link Text Is Not HTML Source Either
 
-- Thuộc tính `download` của `<a>` có các quy tắc và giới hạn theo origin/browser. Không coi nó là biện pháp bảo mật bảo đảm nội dung sẽ chỉ được tải xuống.
-- Header `Content-Disposition: attachment` có thể được dùng cho những loại file không nên render trực tiếp; kết hợp `Content-Type` phù hợp và `X-Content-Type-Options: nosniff` theo kiến trúc.
-- Với **HTML/SVG hoặc nội dung upload không tin cậy**, cân nhắc phân phối từ origin cách ly không có cookies/credentials nhạy cảm, thay vì để browser diễn giải trên chính origin của ứng dụng.
-- Tên file hiển thị hoặc tên được đề xuất khi download có thể do user tạo; phải xử lý theo contract và không dùng nó làm HTML source hoặc đường dẫn filesystem tùy ý.
-- Không dùng link `/download?path=...` để cho client đọc arbitrary server file; server phải lấy file từ ID được cấp quyền.
+The `label` inside `<a>` is normally plain text. If users place raw HTML into `label` and code concatenates it into `innerHTML`, HTML injection occurs **even when `href` is valid**. Use `textContent` or framework text interpolation for labels, and validate URLs separately.
 
-### Liên kết chứa token
+## 16. Link Target Policies for Downloads, Uploads, and Sensitive Data
 
-Ví dụ `https://app.example.org/invite?token=...` có thể phải được gửi trong một lời mời. **Link policy không thể tự giải quyết rủi ro token bị sao chép hoặc rò rỉ**. Khi nghiệp vụ dùng bearer token trong URL, cần vòng đời ngắn, scope hẹp, thu hồi/one-time use khi thích hợp, HTTPS, giảm logging và referrer policy phù hợp. Không đưa token sang link khác như query parameter chỉ để giữ trạng thái.
+A link may lead to a **downloaded file**, **browser-previewed file**, or **user-uploaded content**:
 
-### Link mở tài nguyên tenant khác
+```html
+<a href="/files/receipt-123">View receipt</a>
+```
 
-Ngay cả khi URL chỉ chứa một ID hợp lệ và thuộc cùng origin, **server phải xác minh quyền object** tại endpoint. Đừng suy rằng một link đã được render cho user thì user tự động được phép truy cập tài nguyên đích; quyền có thể thay đổi sau khi trang tải hoặc người dùng có thể sửa URL.
+The server must verify the principal is authorized to download `receipt-123`. Having an internal `href` and `target="_self"` **does not grant permission**.
 
-## 17. Xử lý lỗi và observability: URL bị từ chối không nên được mở bằng fallback
+### Downloads Differ from Navigation
 
-Một giá trị URL có thể không parse được, không thuộc allowlist, sai scheme, host/port không được duyệt, hoặc route không còn tồn tại. Những trường hợp này cần **fail closed** theo contract:
+- The `<a>` `download` attribute has origin/browser rules and limits. Never treat it as a security control guaranteeing content can only be downloaded.
+- `Content-Disposition: attachment` can be used for file types that should not render inline; pair with appropriate `Content-Type` and `X-Content-Type-Options: nosniff` per architecture.
+- For **HTML/SVG or untrusted user uploads**, consider serving from an isolated origin free of sensitive cookies/credentials rather than letting the browser interpret them on the main app origin.
+- Displayed or suggested download filenames can be user-supplied; handle per contract and never use them as HTML source or arbitrary filesystem paths.
+- Never use `/download?path=...` links allowing clients to read arbitrary server files; resolve files from authorized IDs on the server.
 
-| Tình huống | Hành vi đề xuất |
+### Links Containing Tokens
+
+For example, `https://app.example.org/invite?token=...` may need to be sent in an invitation. **Link policies cannot solve token copying or leakage by themselves**. When business logic puts bearer tokens in URLs, enforce short lifetimes, narrow scopes, revocation/one-time use where appropriate, HTTPS, minimized logging, and suitable referrer policies. Never forward tokens onto other links as query parameters merely to preserve state.
+
+### Links Opening Another Tenant's Resources
+
+Even when a URL contains only a valid ID on the same origin, **the server must enforce object-level authorization** at the endpoint. Never assume that because a link was rendered for a user, the user is authorized to access the target resource; permissions can change after page load or users can edit URLs.
+
+## 17. Error Handling and Observability: Rejected URLs Must Not Open via Fallbacks
+
+A URL value may fail parsing, miss the allowlist, use the wrong scheme, have an unapproved host/port, or name a nonexistent route. These cases must **fail closed** per contract:
+
+| Situation | Recommended behavior |
 | --- | --- |
-| URL không parse được | Reject, hoặc render link label thành text |
-| Scheme không được phép | Không tạo navigation tới scheme đó |
-| Host không thuộc allowlist của link tài liệu | Không mở; giải thích lỗi nếu UX phù hợp |
-| Raw target không thuộc policy | Không copy sang DOM; tự chọn target dựa trên loại link |
-| Sanitizer thất bại | Không render raw input như fallback |
-| Route nội bộ không có quyền | Server trả unauthorized/forbidden theo policy |
-| Redirect destination không hợp lệ | Điều hướng tới fallback nội bộ **cố định**, không tới raw input |
-| Popup bị chặn bởi browser | Thông báo/đưa link đã kiểm tra theo UX, không bỏ validation |
-| Dịch vụ tài liệu ngoài không truy cập được | Không tự chuyển sang host ngoài policy |
+| Unparseable URL | Reject, or render link label as plain text |
+| Disallowed scheme | Do not create navigation to that scheme |
+| Host outside docs link allowlist | Do not open; display error if UX permits |
+| Raw `target` outside policy | Never copy to DOM; pick target from link category |
+| Sanitizer failure | Never fall back to rendering raw input |
+| Unauthorized internal route | Server returns unauthorized/forbidden per policy |
+| Invalid redirect destination | Redirect to a **fixed** internal fallback, never raw input |
+| Browser blocked popup | Notify or surface the validated link per UX; never skip validation |
+| External docs service unreachable | Never auto-switch to an out-of-policy host |
 
-**Không nới URL allowlist hoặc tắt noopener sau khi navigation thất bại.** Popup bị chặn, một site trả lỗi, hoặc redirect không hợp lệ không phải lý do chạy lại `window.open` với một URL khác lấy nguyên từ request.
+**Never loosen URL allowlists or disable `noopener` after navigation fails.** Blocked popups, remote errors, or invalid redirects are never reasons to retry `window.open` with an unvalidated request URL.
 
-### Logging vừa đủ để kiểm tra chính sách
+### Logging Enough to Audit Policy
 
-Một event audit ở mức phù hợp có thể chứa:
+An appropriate audit event might contain:
 
 ```json
 {
@@ -730,67 +730,67 @@ Một event audit ở mức phù hợp có thể chứa:
 }
 ```
 
-Tránh ghi nguyên URL chứa token, query nhạy cảm, email hoặc thông tin người dùng vào logs phổ thông. URL parse lỗi có thể chứa ký tự xuống dòng và payload log forging; khi cần audit chi tiết, hạn chế dữ liệu, quyền xem và thời gian lưu. Với metric, dùng **loại policy/loại lỗi** làm nhãn thay vì raw hostname/url vô hạn tạo high cardinality.
+Avoid logging raw URLs containing tokens, sensitive queries, emails, or user PII in general logs. Malformed URLs can also carry newlines and log-forging payloads; when detailed auditing is required, restrict data, viewer access, and retention. For metrics, use **policy type/error category** as labels rather than unbounded raw hostnames/URLs causing high cardinality.
 
-### Chính sách phải có version
+### Policies Should Be Versioned
 
-Khi đổi tập host được phép, cách xử lý link ngoài hoặc quyền iframe, ghi rõ **policy version** và có regression tests. Nếu một phần nội dung đã lưu theo policy cũ, lúc render lại vẫn cần xác minh rằng links được tạo theo **policy hiện tại hoặc một version được chấp thuận rõ ràng**, không tự mang theo nhãn “trusted” vĩnh viễn.
+Whenever changing allowed hosts, external-link handling, or iframe permissions, record a **policy version** and maintain regression tests. When content saved under an older policy is re-rendered, still verify links against the **current policy or an explicitly approved version**, never carrying a permanent "trusted" tag forward.
 
-## 18. Ma trận kiểm thử link target policy
+## 18. Link Target Policy Test Matrix
 
-Bài test cần kiểm tra cả **URL parser**, **DOM cuối cùng**, **cách mở tab** và **quyền trên đích**. Một URL kiểm tra đúng hostname nhưng bị chèn bằng raw HTML source vẫn chưa an toàn.
+Tests must verify the **URL parser**, **final DOM**, **tab-opening behavior**, and **destination permissions**. A URL passing a hostname check yet inserted via raw HTML concatenation remains unsafe.
 
-| Trường hợp | Input/điều kiện | Kỳ vọng |
+| Case | Input/condition | Expectation |
 | --- | --- | --- |
-| Link tài liệu hợp lệ | `https://docs.example.org/help` | Chấp nhận; target/rel theo policy |
-| Host tiền tố giả | `https://docs.example.org.attacker.example/` | Từ chối |
-| Userinfo gây nhầm | `https://docs.example.org@attacker.example/` | Từ chối |
-| Host chỉ xuất hiện trong query | `https://attacker.example/?go=docs.example.org` | Từ chối |
-| Scheme HTTP khi yêu cầu HTTPS | `http://docs.example.org/` | Từ chối |
-| `javascript:` | `javascript:alert(1)` | Từ chối, không điều hướng/chạy script |
-| `data:` | `data:text/html,...` | Từ chối nếu link policy không cho |
-| Relative path đưa vào external validator | `/help` | Từ chối, dùng internal route policy riêng |
-| Protocol-relative URL | `//attacker.example` | Không được nâng thành external URL không kiểm soát |
-| Port lạ | `https://docs.example.org:8443/` | Từ chối theo policy chỉ dùng port mặc định |
-| Userinfo hợp lệ về parser | `https://user:pass@docs.example.org/` | Từ chối theo policy |
-| Unicode/IDN/trailing dot | Các biến thể hostname | Canonicalization và allowlist quyết định nhất quán |
-| Target từ user | `_top`, `_parent`, tên cửa sổ, `_blank` | Không dùng raw target; chọn từ link kind |
-| Link ngoài `_blank` | Host hợp lệ | Có `noopener` và referrer behavior theo policy |
-| Link nội bộ | Key `help` hoặc `settings` | Mở `_self`, route map cố định |
-| Route key lạ | `admin-debug` | Từ chối dù là chuỗi hợp lệ |
-| Open redirect | `/redirect?next=external-url` | Server không redirect ra ngoài policy |
-| HTML attribute injection | Link label/href có dấu quote/markup | DOM được tạo có cấu trúc, không phát sinh attributes lạ |
-| Rich HTML tự đặt `target=_top` | Comment chứa anchor | Sanitizer/renderer bỏ target không được phép |
-| Rich HTML có `a[href]` nguy hiểm | Script/data URLs | Bị sanitizer/URL policy loại bỏ |
-| Link do queue/DB lưu từ trước | Giá trị dưới policy cũ | Kiểm tra lại tại sink trước khi render |
-| Same-origin resource của tenant khác | URL nội bộ hợp lệ | Backend authorization deny |
-| Token trong query/source URL | Link tới trang riêng tư | Privacy/referrer policy đúng; không ghi secret vào log |
-| window.open với user URL | Click handler tạo tab | URL được validate trước, target/feature cố định |
-| Iframe thiếu quyền điều hướng top | Widget cố chọn `_top` | Bị policy/sandbox/browser giới hạn đúng thiết kế |
-| CSS url() có scheme/host lạ | Background image không thuộc allowlist | CSS resource policy xử lý riêng, không dùng link navigation policy |
+| Valid docs link | `https://docs.example.org/help` | Accepted; target/rel per policy |
+| Spoofed prefix host | `https://docs.example.org.attacker.example/` | Rejected |
+| Misleading userinfo | `https://docs.example.org@attacker.example/` | Rejected |
+| Host appearing only in query | `https://attacker.example/?go=docs.example.org` | Rejected |
+| HTTP scheme when HTTPS required | `http://docs.example.org/` | Rejected |
+| `javascript:` | `javascript:alert(1)` | Rejected; no navigation or script execution |
+| `data:` | `data:text/html,...` | Rejected if disallowed by link policy |
+| Relative path sent to external validator | `/help` | Rejected; handled by internal route policy |
+| Protocol-relative URL | `//attacker.example` | Not promoted to uncontrolled external URL |
+| Unexpected port | `https://docs.example.org:8443/` | Rejected under default-port policy |
+| Parser-valid userinfo | `https://user:pass@docs.example.org/` | Rejected per policy |
+| Unicode/IDN/trailing dot | Hostname variations | Canonicalization and allowlist decide consistently |
+| User-supplied `target` | `_top`, `_parent`, window name, `_blank` | Ignore raw target; choose from link kind |
+| External link `_blank` | Valid host | Has `noopener` and referrer behavior per policy |
+| Internal link | Key `help` or `settings` | Opens `_self`, fixed route map |
+| Unknown route key | `admin-debug` | Rejected despite valid string syntax |
+| Open redirect | `/redirect?next=external-url` | Server never redirects outside policy |
+| HTML attribute injection | Link label/href with quotes/markup | Structured DOM creation; no extra attributes |
+| Rich HTML sets `target=_top` | Comment containing anchor | Sanitizer/renderer strips unpermitted target |
+| Rich HTML with dangerous `a[href]` | Script/data URLs | Stripped by sanitizer/URL policy |
+| Link previously stored by queue/DB | Value under older policy | Re-validated at sink before rendering |
+| Another tenant's same-origin resource | Valid internal URL | Backend authorization denies |
+| Token in query/source URL | Link to private page | Proper privacy/referrer policy; no secrets logged |
+| `window.open` with user URL | Click handler opening tab | URL validated first; fixed target/features |
+| Iframe lacking top-navigation rights | Widget tries `_top` | Constrained by policy/sandbox/browser as designed |
+| CSS `url()` with odd scheme/host | Out-of-allowlist background image | Handled by CSS resource policy, not link navigation policy |
 
-### Phân biệt test “URL được chấp nhận” và “đích an toàn”
+### Distinguish Testing "URL Accepted" from "Destination Is Safe"
 
-Một URL `https://docs.example.org` qua allowlist có thể hợp lệ ở **thời điểm parse**, nhưng phía server đó có thể thay đổi nội dung hoặc redirect trong tương lai. Test link policy nên kết luận **“đích ban đầu thuộc tập được phép”**, không kết luận **“nội dung trang đích luôn an toàn”**. Mô hình tin cậy và quy trình quản lý host được phép nằm ngoài bản thân URL parser.
+An `https://docs.example.org` URL passing the allowlist is valid at **parse time**, yet that remote server could change content or redirect later. Link policy tests should assert **"initial target belongs to the permitted set,"** not **"remote page content is always safe."** Trust models and governance of permitted hosts sit outside the URL parser itself.
 
-## 19. Test tự động: bắt lỗi hostname, target và hành vi DOM
+## 19. Automated Tests: Catching Hostname, Target, and DOM Flaws
 
-### 19.1. Unit tests cho URL policy bằng Node.js
+### 19.1. Node.js Unit Tests for URL Policy
 
-Ví dụ sử dụng `node:test` và `node:assert/strict` để kiểm tra đúng hành vi của hàm `validateExternalDocsUrl` ở phần trước:
+Example using `node:test` and `node:assert/strict` verifying `validateExternalDocsUrl` from earlier:
 
 ```ts
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("chấp nhận đúng hostname và scheme được duyệt", () => {
+test("accepts approved hostname and scheme", () => {
   const normalized = validateExternalDocsUrl(
     "https://DOCS.EXAMPLE.ORG/help"
   );
   assert.equal(normalized, "https://docs.example.org/help");
 });
 
-test("không tin hostname chỉ vì chuỗi có tiền tố hợp lệ", () => {
+test("does not trust hostname merely for valid prefix", () => {
   assert.throws(
     () => validateExternalDocsUrl(
       "https://docs.example.org.attacker.example/"
@@ -799,7 +799,7 @@ test("không tin hostname chỉ vì chuỗi có tiền tố hợp lệ", () => {
   );
 });
 
-test("không nhầm userinfo với hostname", () => {
+test("does not confuse userinfo with hostname", () => {
   assert.throws(
     () => validateExternalDocsUrl(
       "https://docs.example.org@attacker.example/"
@@ -808,7 +808,7 @@ test("không nhầm userinfo với hostname", () => {
   );
 });
 
-test("từ chối scheme, port và URL không thuộc chính sách", () => {
+test("rejects disallowed schemes, ports, and URLs", () => {
   for (const url of [
     "javascript:alert(1)",
     "data:text/html,hello",
@@ -821,23 +821,23 @@ test("từ chối scheme, port và URL không thuộc chính sách", () => {
   }
 });
 
-test("từ chối loại dữ liệu sai và giá trị quá dài", () => {
+test("rejects wrong types and oversized values", () => {
   assert.throws(() => validateExternalDocsUrl(null));
   assert.throws(() => validateExternalDocsUrl({ href: "x" }));
   assert.throws(() => validateExternalDocsUrl("x".repeat(3000)));
 });
 ```
 
-Đây là ví dụ **test function**, không cần gửi request ra Internet. Khi đóng gói thành module thật, import `validateExternalDocsUrl` từ source code được kiểm thử. Test xác nhận điều kiện scheme/host, không chứng minh trang ngoài không chuyển hướng hoặc không có nội dung gây hại.
+This is a **function test** example requiring no live Internet requests. In a real codebase, import `validateExternalDocsUrl` from the tested source module. Tests verify scheme/host conditions, not whether external pages redirect or serve harmful content.
 
-### 19.2. Test target được quyết định bởi loại link
+### 19.2. Testing That `target` Is Chosen by Link Type
 
-Ở browser test, sau khi gọi `createPolicyLink`:
+In a browser test after calling `createPolicyLink`:
 
 ```ts
 const externalLink = createPolicyLink(
   { kind: "documentation", url: "https://docs.example.org/help" },
-  "Tài liệu"
+  "Documentation"
 );
 
 if (externalLink.target !== "_blank") {
@@ -853,141 +853,141 @@ if (externalLink.referrerPolicy !== "no-referrer") {
 
 const internalLink = createPolicyLink(
   { kind: "internal", route: "help" },
-  "Trợ giúp"
+  "Help"
 );
 if (internalLink.target !== "_self") {
   throw new Error("INCORRECT_INTERNAL_TARGET");
 }
 ```
 
-Test này xác minh **DOM properties do ứng dụng tạo ra**, không kết luận browser tab đã mở. Browser integration test có user activation hoặc test harness phù hợp mới đánh giá được popup behavior, opener và referrer network header.
+This checks **DOM properties created by the application**, not that a browser tab opened. Only browser integration tests with user activation or suitable harnesses can verify popup behavior, `opener`, and referrer network headers.
 
-### 19.3. Browser integration test: opener và referrer
+### 19.3. Browser Integration Tests: Opener and Referrer
 
-Để kiểm tra `noopener`, dùng **test page và test destination do nhóm sở hữu**, click thật một link `_blank` và quan sát rằng trang đích không có quan hệ opener hữu dụng theo policy. Với `noreferrer` hoặc `no-referrer`, quan sát request tại **test server đích** để xác nhận header referrer theo kỳ vọng. Không thử bằng một host của người khác hoặc đưa token thật vào URL.
+To test `noopener`, use **team-owned test pages and destinations**, actually click a `_blank` link, and observe that the target page holds no usable opener reference per policy. For `noreferrer` or `no-referrer`, inspect requests at the **target test server** to confirm expected referrer headers. Never test against third-party hosts or place real tokens in URLs.
 
-Một test browser cần có các assertions tối thiểu:
+A browser test should assert at minimum:
 
-1. Link external có URL cuối được **URL parser của code** xác nhận trước khi render.
-2. Link có `target`/`rel`/`referrerpolicy` theo loại link.
-3. Khi click trong bối cảnh được phép, tab mới không có quyền điều hướng tab nguồn qua opener.
-4. Link nội bộ mở cùng context nếu đó là chính sách đã đặt.
-5. Nội dung do user cung cấp không được tạo event handler attributes hoặc raw HTML ngoài policy.
-6. Dữ liệu rich text lưu trong DB và được mở sau đó vẫn qua sanitizer và link policy.
+1. External links have final URLs verified by the **code's URL parser** before rendering.
+2. Links carry `target`/`rel`/`referrerpolicy` matching their link category.
+3. When clicked in an allowed context, the new tab cannot navigate the source tab via opener.
+4. Internal links open in the same context if that is the configured policy.
+5. User-supplied content cannot introduce event handler attributes or out-of-policy raw HTML.
+6. Rich text saved in DB and reopened still passes through the sanitizer and link policy.
 
-### 19.4. Kiểm thử redirect và phân quyền server-side
+### 19.4. Testing Redirects and Server-Side Authorization
 
-Một bài test cho endpoint `/return?next=...` nên:
+Tests for `/return?next=...` should:
 
-- Gửi destination nội bộ hợp lệ và kiểm tra `Location` được tạo đúng.
-- Gửi `//attacker.example` hoặc URL absolute bên ngoài và xác minh server **không** trả `Location` tới đích đó.
-- Gửi query với path không nằm trong route scope và kiểm tra fallback cố định.
-- Gửi một URL có encoded characters để kiểm tra parser/canonicalization không bị bypass.
-- Kiểm tra người gọi không thể xem tài liệu/tenant khác chỉ bằng cách điều hướng qua một internal URL có hình thức hợp lệ.
-- Xác nhận response lỗi không đưa URL/token/stack trace nhạy cảm vào header hoặc log.
+- Send valid internal destinations and verify `Location` is constructed properly.
+- Send `//attacker.example` or external absolute URLs and verify the server **never** emits `Location` to those targets.
+- Send queries with paths outside route scope and verify the fixed fallback.
+- Send URLs with encoded characters to ensure parser/canonicalization checks are not bypassed.
+- Verify callers cannot access another tenant's documents simply by navigating via a well-formed internal URL.
+- Confirm error responses never leak sensitive URLs/tokens/stack traces into headers or logs.
 
-Test bằng HTTP test client trên server có giá trị hơn việc chỉ xem nút có bị vô hiệu hóa trên frontend hay không: **mọi caller có thể thử một redirect endpoint trực tiếp**.
+Testing via an HTTP test client on the server is far more valuable than only checking whether a frontend button is disabled: **any caller can hit a redirect endpoint directly**.
 
-### 19.5. Kiểm thử failure path
+### 19.5. Testing Failure Paths
 
-Không chỉ test input hợp lệ. Nếu sanitizer lỗi, URL parser ném exception, popup bị chặn hoặc browser từ chối navigation do sandbox, application phải có **phản hồi có kiểm soát**. Không mở lại link raw với `target="_self"` để “cứ cho người dùng đi tiếp”, vì hành vi fallback có thể bỏ qua chính sách cần bảo vệ.
+Do not test only happy paths. If a sanitizer fails, URL parsing throws, popups are blocked, or a sandbox blocks navigation, the application must provide a **controlled response**. Never reopen raw links with `target="_self"` just to "let the user proceed," as fallback behavior can bypass the policy being enforced.
 
-## 20. Những lỗi phổ biến và tình huống review
+## 20. Common Bugs and Review Scenarios
 
-### Tình huống A — Có noopener nhưng không kiểm tra href
+### Scenario A — `noopener` Present Without Checking `href`
 
-Ứng dụng tạo:
+Application generates:
 
 ```html
-<a href="USER_VALUE" target="_blank" rel="noopener">Mở</a>
+<a href="USER_VALUE" target="_blank" rel="noopener">Open</a>
 ```
 
-**Phân tích:** `noopener` giảm nguy cơ liên quan opener, nhưng `USER_VALUE` vẫn có thể chỉ định một scheme hoặc host ngoài policy. Nếu code ghép raw HTML string, còn có nguy cơ attribute injection. Cần URL parser/allowlist và DOM binding theo ngữ cảnh.
+**Analysis:** `noopener` mitigates opener risks, yet `USER_VALUE` can still specify an out-of-policy scheme or host. If built via raw HTML concatenation, attribute injection is also possible. Context-appropriate URL parsing/allowlisting and DOM binding are needed.
 
-### Tình huống B — Có HTTPS và bắt đầu bằng domain công ty
+### Scenario B — HTTPS Present and Starts with Company Domain
 
-Backend dùng `url.startsWith("https://docs.example.org")` để cho phép external docs link.
+Backend uses `url.startsWith("https://docs.example.org")` to allow external documentation links.
 
-**Phân tích:** Một hostname dài hơn như `docs.example.org.attacker.example` cũng có prefix hợp lệ. Cần parse URL rồi so sánh `hostname` và `protocol`, đồng thời kiểm tra port, userinfo và mục đích sử dụng đường dẫn.
+**Analysis:** A longer hostname like `docs.example.org.attacker.example` shares that prefix. Parse the URL, compare `hostname` and `protocol`, and check port, userinfo, and path intent.
 
-### Tình huống C — CMS cho người viết chọn target=_top
+### Scenario C — CMS Lets Authors Pick `target="_top"`
 
-Nội dung trong iframe cho phép user gửi HTML có `target="_top"`. Developer nói “HTML đã được sanitize nên không còn script”.
+Iframe-embedded content accepts user HTML with `target="_top"`. Developer says "the HTML was sanitized so there are no scripts."
 
-**Phân tích:** Sanitize script là một chuyện; **quyền điều hướng browsing context** là chuyện khác. Với rich text, chỉ cho người viết định nghĩa link URL/label trong phạm vi policy; target phải do renderer quyết định, còn iframe sandbox cần giới hạn phù hợp.
+**Analysis:** Stripping scripts is one concern; **browsing-context navigation rights** are another. In rich text, let authors supply only policy-compliant link URLs/labels; `target` must be assigned by the renderer, with appropriate iframe sandbox restrictions.
 
-### Tình huống D — Open redirect dùng làm link đáng tin
+### Scenario D — Open Redirect Used as a Trusted Link
 
-Một trang tạo link `https://app.example.org/redirect?next=https://attacker.example`. Browser nhìn thấy domain app, nên người dùng yên tâm click.
+A page creates `https://app.example.org/redirect?next=https://attacker.example`. Browsers show the app's domain, so users trust the click.
 
-**Phân tích:** Domain ban đầu không chứng minh destination cuối. Server redirect cần exact allowlist hoặc internal route policy và không lấy arbitrary next URL. Phải đánh giá chuỗi redirect thực sự; một host allowlist ngoài vẫn có thể tự redirect.
+**Analysis:** Initial domain does not prove final destination. Server redirects need exact allowlists or internal route policies without accepting arbitrary `next` URLs. Also evaluate actual redirect chains; an allowlisted external host might itself redirect onward.
 
-### Tình huống E — Ứng dụng chỉ dùng noreferrer cho mọi link
+### Scenario E — App Uses `noreferrer` on Every Link
 
-Một team muốn ngăn tabnabbing nên đặt `rel="noreferrer"` cho mọi link `_blank`. Analytics báo mất dữ liệu referrer.
+A team wants to stop tabnabbing and sets `rel="noreferrer"` on all `_blank` links. Analytics reports missing referrer data.
 
-**Phân tích:** `noreferrer` có tác dụng riêng tư ngoài việc giảm quan hệ opener. Nếu business policy cần giữ referrer trong giới hạn phù hợp, có thể dùng `noopener` và `referrerpolicy` thích hợp. Không bỏ `noopener` chỉ để giữ dữ liệu phân tích.
+**Analysis:** `noreferrer` adds privacy suppression beyond severing opener. If business policy permits bounded referrers, use `noopener` plus an appropriate `referrerpolicy`. Never drop `noopener` just to preserve analytics.
 
-### Tình huống F — HTML sanitizer giữ target do editor tự tạo
+### Scenario F — HTML Sanitizer Keeps Author-Set `target`
 
-Một comment đã qua sanitizer nhưng có `target="_blank"` và không có `rel`. Code render nguyên HTML.
+A comment passes the sanitizer with `target="_blank"` and no `rel`. Code renders the HTML verbatim.
 
-**Phân tích:** HTML sanitizer không nhất thiết áp một **link target policy** đầy đủ. Renderer nên kiểm tra lại `href`, gán target/rel/referrer theo quy định, và không để người viết tự quyết định attribute điều khiển navigation.
+**Analysis:** HTML sanitizers do not necessarily enforce a complete **link target policy**. Renderers should revalidate `href`, assign `target`/`rel`/referrer per rules, and prevent authors from dictating navigation attributes.
 
-### Tình huống G — CSS background URL được kiểm như external link
+### Scenario G — CSS Background URL Checked as an External Link
 
-User chọn URL background; developer áp validator link tài liệu rồi nối giá trị vào stylesheet.
+User selects a background URL; developer runs the documentation-link validator and concatenates the value into a stylesheet.
 
-**Phân tích:** Đây là **CSS resource sink**, không phải anchor navigation. Cần kiểm tra loại ảnh/host và tạo style qua API/allowlist phù hợp, không cho input thành CSS source. Quy tắc `target`/`noopener` không có ý nghĩa đối với `background-image`.
+**Analysis:** That is a **CSS resource sink**, not anchor navigation. Validate image type/host and apply styles via proper APIs/allowlists without letting input become CSS source. `target`/`noopener` rules have no meaning on `background-image`.
 
-### Tình huống H — Link hợp lệ nhưng user không được xem file
+### Scenario H — Valid Link Yet User Lacks File Access
 
-Một link nội bộ `/files/document-987` được tạo đúng route. User thay ID bằng ID của tenant khác.
+An internal link `/files/document-987` matches the route. User swaps the ID for another tenant's ID.
 
-**Phân tích:** URL syntax/target policy không thay **object-level authorization**. Backend vẫn phải xác minh principal có quyền đọc file 987 và đưa response/content headers theo loại tài nguyên phù hợp.
+**Analysis:** URL syntax/target policies do not replace **object-level authorization**. The backend still must verify the principal can read file 987 and set response/content headers suited to the resource type.
 
-### Tình huống I — Chatbot trả HTML anchor
+### Scenario I — Chatbot Returns an HTML Anchor
 
-Một LLM tạo chuỗi `<a href="...">Xem thêm</a>`. UI muốn đưa thẳng vào `innerHTML` vì đó là nội dung do công cụ nội bộ tạo.
+An LLM produces `<a href="...">Learn more</a>`. The UI wants to pass it straight to `innerHTML` because an internal tool generated it.
 
-**Phân tích:** Nội dung từ model có thể chịu ảnh hưởng của tài liệu bên ngoài. Không coi HTML model sinh là trusted source. Ưu tiên output có cấu trúc `{label, url, kind}`, parse và validate URL, dựng anchor bằng DOM API hoặc component an toàn, và chọn target/rel theo policy.
+**Analysis:** Model outputs can be influenced by external documents. Never treat model-generated HTML as trusted source. Prefer structured `{label, url, kind}` outputs, parse and validate URLs, construct anchors via DOM APIs or safe components, and apply `target`/`rel` per policy.
 
-## 21. Checklist triển khai link target policy
+## 21. Link Target Policy Implementation Checklist
 
-1. Mọi nguồn liên kết từ request, API, DB, CMS, file, queue và AI đã được xem là **untrusted data** tới khi qua policy chưa?
-2. Có phân biệt **internal route**, **approved external docs**, **general user links**, **download** và **CSS resource URL** không?
-3. Có dùng URL parser chuẩn thay vì `startsWith`/`includes` hoặc regex tự tách domain không?
-4. Scheme được phép có rõ ràng? Có loại bỏ `javascript:`, `data:` và các scheme không phục vụ chức năng không?
-5. Hostname có được so sánh chính xác theo dạng canonical và policy quản lý subdomain không?
-6. Port, userinfo, relative/path-relative và protocol-relative references có được xử lý theo contract không?
-7. Internal destinations có được map từ route keys hoặc đường dẫn thuộc phạm vi ứng dụng không?
-8. Có kiểm soát các endpoint redirect để không biến internal host thành cầu nối ra ngoài policy không?
-9. `target` có do component chọn theo loại link, không lấy raw từ user HTML hoặc API không?
-10. Với `_blank`, có thiết lập `noopener`/`noreferrer`/`referrerpolicy` theo mục đích và các browser cần hỗ trợ không?
-11. Với iframe, có giới hạn `_top`/`_parent`/named targets và sandbox flags theo đúng chức năng không?
-12. `<base target>`, `<base href>`, `formtarget` và `formaction` có được kiểm soát, không để HTML chưa tin cậy thay đổi không?
-13. Nếu link được dựng bằng JavaScript, có tránh `innerHTML` và chỉ gán các thuộc tính DOM đã validate không?
-14. Rich HTML/Markdown có sanitizer theo tag/attribute/URL policy và bước link normalization sau đó không?
-15. Label của link có được render như text, không ghép thành raw HTML source không?
-16. Có tránh đưa một URL đã validate cho navigation sang CSS `url()`, JavaScript, shell hoặc server-side fetch mà không kiểm tra thêm theo context không?
-17. Referrer policy có xét đường dẫn/query nhạy cảm và không đặt bearer token vào URL khi có thể không?
-18. Các tài nguyên nội bộ, file và route vẫn có server-side authentication/authorization không?
-19. Browser test có xác minh `target`, `rel`, opener, referrer và DOM output sau khi render không?
-20. Redirect/API tests có gửi những URLs lừa parser, raw targets và ID cross-tenant trực tiếp không?
-21. Các failure paths có fail closed, không tự mở raw link như fallback khi parser/sanitizer/popup gặp lỗi không?
-22. Policy host/target/referrer có version và được kiểm tra lại khi nội dung cũ được render ở context mới không?
+1. Are all link sources—requests, APIs, DBs, CMS, files, queues, and AI—treated as **untrusted data** until verified by policy?
+2. Are **internal routes**, **approved external docs**, **general user links**, **downloads**, and **CSS resource URLs** handled distinctly?
+3. Is a standard URL parser used instead of `startsWith`/`includes` or custom domain-splitting regexes?
+4. Are permitted schemes explicit, rejecting `javascript:`, `data:`, and schemes unneeded by the feature?
+5. Are hostnames matched exactly in canonical form alongside explicit subdomain governance policies?
+6. Are ports, userinfo, relative/path-relative, and protocol-relative references handled per contract?
+7. Are internal destinations mapped from route keys or app-scoped paths?
+8. Are redirect endpoints governed so internal hosts cannot bridge out of policy?
+9. Is `target` chosen by components according to link kind rather than taken raw from user HTML or APIs?
+10. For `_blank`, are `noopener`/`noreferrer`/`referrerpolicy` configured for the intended privacy and supported browsers?
+11. For iframes, are `_top`/`_parent`/named targets and sandbox flags minimized to feature needs?
+12. Are `<base target>`, `<base href>`, `formtarget`, and `formaction` protected against modification by untrusted HTML?
+13. When building links in JavaScript, is `innerHTML` avoided in favor of assigning validated DOM properties?
+14. Do rich HTML/Markdown pipelines sanitize tags/attributes/URLs and normalize links afterward?
+15. Are link labels rendered as plain text rather than concatenated into raw HTML source?
+16. Do we avoid passing a navigation-validated URL onward to CSS `url()`, JavaScript, shells, or server fetches without sink-specific checks?
+17. Does referrer policy account for sensitive paths/queries and avoid putting bearer tokens in URLs where possible?
+18. Do internal resources, files, and routes enforce server-side authentication/authorization?
+19. Do browser tests verify `target`, `rel`, opener, referrer, and rendered DOM output?
+20. Do redirect/API tests directly submit parser-tricking URLs, raw targets, and cross-tenant IDs?
+21. Do failure paths fail closed without opening raw links as fallbacks when parsers/sanitizers/popups fail?
+22. Are host/target/referrer policies versioned and re-checked when legacy content renders in new contexts?
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Link target policy không chỉ là đặt `target="_blank"` hoặc thêm `rel="noopener"`.** Một thiết kế an toàn phải trả lời cả **đích điều hướng**, **browsing context**, **quan hệ opener**, **referrer** và **quyền đối với tài nguyên được mở**.
+**A link target policy is more than adding `target="_blank"` or `rel="noopener"`.** A secure design addresses **navigation destination**, **browsing context**, **opener relationships**, **referrer sharing**, and **authorization for the opened resource**.
 
-Khi triển khai:
+During implementation:
 
-- **Parse URL rồi áp policy rõ ràng** cho scheme, hostname, port, path và loại link.
-- **Không cho dữ liệu chưa tin cậy điều khiển target**, `rel` hoặc attribute điều hướng khác; dùng component/DOM API có cấu trúc.
-- **Dùng `noopener` khi mở tab mới**, bổ sung `noreferrer`/`referrerpolicy` theo yêu cầu riêng tư và UX.
-- **Kiểm soát redirect, `<base>`, form target và iframe sandbox** thay vì chỉ xử lý thẻ `a` trong một trang.
-- **Giữ tách biệt navigation URL, CSS resource URL và server-side fetch URL**, vì chúng có interpreter và hậu quả khác nhau.
-- **Kiểm thử với URL lừa parser, raw HTML, link từ DB/AI và tài nguyên cross-tenant**, bao gồm hành vi browser và server-side authorization.
+- **Parse URLs and enforce explicit policies** on scheme, hostname, port, path, and link category.
+- **Never let untrusted data control `target`**, `rel`, or other navigation attributes; use structured components/DOM APIs.
+- **Apply `noopener` when opening new tabs**, adding `noreferrer`/`referrerpolicy` per privacy and UX requirements.
+- **Control redirects, `<base>`, form targets, and iframe sandboxes** rather than handling only `<a>` tags on a single page.
+- **Keep navigation URLs, CSS resource URLs, and server-side fetch URLs separate**, as they have different interpreters and consequences.
+- **Test with parser-tricking URLs, raw HTML, DB/AI-sourced links, and cross-tenant resources**, covering both browser behavior and server-side authorization.
 
-**Ghi nhớ:** *Một link an toàn là link có địa chỉ, cách mở và quyền sử dụng được ứng dụng xác minh tại đúng ranh giới.* URL có hình thức hợp lệ hoặc một thẻ anchor có `noopener` chưa đủ để kết luận mọi tác động của việc điều hướng đã nằm trong chính sách.
+**Takeaway:** *A safe link is one whose destination, opening behavior, and access rights are verified by the application at the exact boundary.* A well-formed URL or an anchor carrying `noopener` is not enough to prove navigation effects remain within policy.

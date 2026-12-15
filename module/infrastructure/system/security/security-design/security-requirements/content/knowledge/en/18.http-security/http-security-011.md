@@ -1,52 +1,52 @@
-# Clickjacking defense
+# Clickjacking Defense
 
-## 1. Clickjacking là làm lệch ý định của thao tác giao diện
+## 1. Clickjacking distorts the intent of UI interactions
 
-Clickjacking là một dạng UI redress: người dùng tưởng mình đang tương tác với nội dung của một trang, nhưng thao tác thực tế lại tác động lên giao diện khác bị đặt trong một ngữ cảnh gây hiểu lầm. Với hình thức dùng frame, một trang không đáng tin có thể nhúng trang hợp lệ rồi bố trí lớp hiển thị khiến người dùng không nhận ra nơi nhận cú nhấp.
+Clickjacking is a form of UI redress: users believe they are interacting with one page's content, while the actual interaction hits another interface placed in a misleading context. Using frames, an untrusted page can embed a legitimate page and layer visual elements so users do not realize where their click lands.
 
-Rủi ro không nhất thiết đòi hỏi đọc được DOM của trang mục tiêu hoặc chạy mã trong origin của ứng dụng. Nếu người dùng đã đăng nhập và trang thật xử lý thao tác hợp lệ từ chính giao diện đó, request có thể mang session và CSRF token đúng. Vấn đề là người dùng không hiểu đúng hành động mà mình vừa kích hoạt.
+The risk does not necessarily require reading the target page's DOM or running code inside the application's origin. If the user is already logged in and the real page processes a valid action from that exact UI, the request can carry valid session cookies and CSRF tokens. The problem is that the user does not understand the action they just triggered.
 
-Ví dụ trong nền tảng học tập: một giảng viên có quyền công bố khóa học, đổi người quản lý hoặc thu hồi chứng chỉ. Nếu màn hình nhạy cảm được nhúng tùy ý, một trang khác có thể đặt nó vào trải nghiệm đánh lừa người dùng. Authorization server vẫn có thể trả lời “giảng viên này có quyền”, nhưng chưa chứng minh thao tác thể hiện đúng ý định của họ.
+Example in a learning platform: an instructor has permission to publish courses, change managers, or revoke certificates. If sensitive screens can be embedded arbitrarily, another page can place them into an experience deceiving the user. The authorization server may still answer "this instructor has permission", yet fails to prove the action reflects their true intent.
 
-Trong module yêu cầu bảo mật, mục tiêu là xác định những trang nào được phép bị nhúng, bởi origin nào, và hành động nhạy cảm cần thêm điều kiện gì để người dùng nhận biết rõ. Chống clickjacking không thể chỉ đặc tả bằng câu “có token chống CSRF”.
+In the security requirements module, the goal is defining which pages are allowed to be embedded, by which origins, and what extra conditions sensitive actions need so users clearly recognize them. Clickjacking defense cannot be specified simply by saying "has anti-CSRF tokens".
 
-## 2. Phân biệt các lớp bảo vệ liên quan
+## 2. Distinguishing related protection layers
 
-| Cơ chế | Câu hỏi nó giải quyết | Vì sao chưa đủ một mình? |
+| Mechanism | Question it solves | Why insufficient alone? |
 | --- | --- | --- |
-| Authentication | Người gọi hoặc session là ai? | Người dùng thật vẫn có thể bị dẫn dắt tương tác sai ý định |
-| Authorization | Danh tính đó có quyền thực hiện thao tác không? | Một thao tác đúng quyền vẫn có thể do giao diện gây hiểu nhầm kích hoạt |
-| CSRF defense | Request có đáp ứng quy tắc chống giả mạo liên trang không? | Clickjacking có thể dùng chính form và token hợp lệ của trang thật |
-| Same-origin policy | Các origin có được đọc/tác động dữ liệu của nhau qua các API tương ứng không? | Nhúng và lừa tương tác không nhất thiết cần đọc DOM chéo origin |
-| Framing policy | Những ancestor nào được phép chứa tài liệu? | Một ancestor đã được cho phép vẫn cần được đánh giá mức tin cậy |
-| Xác nhận hành động có ngữ cảnh | Người dùng có thấy đúng đối tượng và tác động trước khi chấp thuận không? | Một hộp xác nhận generic nằm trong frame vẫn có thể bị đánh lừa |
+| Authentication | Who is the caller or session? | Real users can still be misled into unintended interactions |
+| Authorization | Does that identity have permission for the action? | A permitted action can still be triggered via misleading UI |
+| CSRF defense | Does the request obey cross-site anti-forgery rules? | Clickjacking can use the real page's own legitimate form and token |
+| Same-origin policy | Can origins read/manipulate each other's data via corresponding APIs? | Embedding and tricking interactions do not require cross-origin DOM reads |
+| Framing policy | Which ancestors are allowed to contain the document? | An already-permitted ancestor still needs trust evaluation |
+| Context-aware action confirmation | Does the user see the exact target and impact before approving? | A generic confirmation dialog inside a frame can still be deceived |
 
-Same-origin policy giới hạn nhiều tương tác giữa tài liệu khác origin, nhưng không nên suy từ đó rằng mọi cross-origin embedding tự bị cấm. Việc kiểm soát ai được nhúng trang cần policy riêng. [MDN: Same-origin policy](https://developer.mozilla.org/en-US/docs/Glossary/Same-origin_policy).
+Same-origin policy restricts many interactions between cross-origin documents, yet do not infer from it that all cross-origin embedding is automatically prohibited. Controlling who may embed a page requires a dedicated policy. [MDN: Same-origin policy](https://developer.mozilla.org/en-US/docs/Glossary/Same-origin_policy).
 
-Các kiểm soát trên bổ sung cho nhau. Đội thiết kế cần giữ authentication, authorization và CSRF, đồng thời thêm yêu cầu về framing và ngữ cảnh xác nhận đối với bề mặt có rủi ro.
+The controls above complement one another. Design teams need to keep authentication, authorization, and CSRF, while adding framing and confirmation-context requirements for risky surfaces.
 
-## 3. Lập inventory theo trang và hành động
+## 3. Inventorying by page and action
 
-Không phải mọi trang của nền tảng cần cùng một mức nhúng. Một ma trận mẫu có thể như sau:
+Not every platform page needs the same embedding level. A sample matrix can look like:
 
-| Nhóm trang | Nhu cầu nhúng của tình huống | Chính sách đề xuất |
+| Page group | Scenario embedding need | Recommended policy |
 | --- | --- | --- |
-| Bảo mật tài khoản, MFA, đổi thông tin xác thực | Không | Không cho nhúng |
-| Quản trị tổ chức, cấp role, đổi quyền sở hữu | Không | Không cho nhúng |
-| Xác nhận công bố hoặc thu hồi chứng chỉ | Không | Không cho nhúng; xác nhận rõ hành động |
-| Trang nội bộ chỉ cần frame cùng origin | Có nhu cầu đã xác minh | Chỉ cùng origin |
-| Thẻ giới thiệu khóa học cho LMS đối tác | Có | Route nhúng chuyên biệt, origin được duyệt, quyền tối thiểu |
-| Trang lỗi hoặc trạng thái phiên có giao diện | Cần xét theo luồng | Giữ policy của nhóm trang tương ứng |
+| Account security, MFA, changing credentials | None | Disallow embedding |
+| Organization admin, assigning roles, changing ownership | None | Disallow embedding |
+| Confirming certificate publish or revocation | None | Disallow embedding; clear action confirmation |
+| Internal pages needing same-origin frames only | Verified need | Same-origin only |
+| Course preview card for partner LMS | Yes | Dedicated embed route, approved origins, minimal permissions |
+| Error pages or session state pages with UI | Evaluate by flow | Retain corresponding page group's policy |
 
-“Nội bộ” không tự đồng nghĩa “cùng origin”. `https://learn.example.com` và `https://portal.example.com` là hai origin khác nhau. Cần ghi đúng scheme, host và port trong quyết định quyền nhúng.
+"Internal" does not automatically mean "same-origin". `https://learn.example.com` and `https://portal.example.com` are two distinct origins. Exact scheme, host, and port must be recorded in embedding permission decisions.
 
-Inventory cũng cần nêu trạng thái đăng nhập, các redirect, host được dùng, proxy/CDN và những đường hiển thị cùng chức năng qua route cũ hoặc giao diện mobile. Một màn hình được bảo vệ ở URL chính nhưng còn alias không có header vẫn là khoảng trống cần xử lý.
+Inventory must also note login states, redirects, used hosts, proxies/CDNs, and paths rendering the same feature via legacy routes or mobile UIs. A screen protected at its primary URL yet retaining an alias without headers remains a gap to address.
 
-Các policy trong bài là ví dụ thiết kế. Không có thao tác thay đổi server, gateway hay trình duyệt production nào được yêu cầu để đọc bài học này.
+Policies in this lesson are design examples. No changes to production servers, gateways, or browsers are required to read this lesson.
 
-## 4. CSP `frame-ancestors`: kiểm soát ai được nhúng tài liệu
+## 4. CSP `frame-ancestors`: controlling who may embed the document
 
-Ba policy cơ bản:
+Three basic policies:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
@@ -60,31 +60,31 @@ Content-Security-Policy: frame-ancestors 'self'
 Content-Security-Policy: frame-ancestors 'self' https://lms.partner.example
 ```
 
-`'none'` cấm các ancestor nhúng tài liệu; `'self'` giới hạn cùng origin; danh sách origin cấp quyền cho các nguồn đã chốt. Directive kiểm tra các ancestor trong chuỗi nhúng, không chỉ parent trực tiếp. Nó không fallback về `default-src` và không có hiệu lực nếu chỉ đặt qua CSP meta element. [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
+`'none'` forbids ancestors from embedding the document; `'self'` restricts to same-origin; an origin list grants permission to finalized sources. The directive checks all ancestors in the embedding chain, not just the immediate parent. It does not fall back to `default-src` and has no effect if placed only in a CSP meta element. [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
 
-### 4.1. Phải xét toàn bộ chuỗi ancestor
+### 4.1. Evaluate the entire ancestor chain
 
-Giả sử route nhúng chỉ cho `https://lms.partner.example` và origin của ứng dụng. Chuỗi sau không được coi là hợp lệ chỉ vì parent gần nhất là đối tác:
+Suppose an embed route allows only `https://lms.partner.example` and the application's origin. The following chain is not valid merely because the nearest parent is the partner:
 
 ```text
-https://outside.example       ← không được cho phép
+https://outside.example       ← not permitted
 └── https://lms.partner.example
     └── https://learn.example.com/embed/course-card
 ```
 
-Ancestor ngoài cùng vẫn phải đáp ứng policy của tài liệu con. Đây là một ca nghiệm thu quan trọng khi một đối tác nhúng giao diện bên trong một portal nhiều tầng.
+The outermost ancestor must still satisfy the child document's policy. This is an important acceptance case when a partner embeds UI inside a multi-tier portal.
 
-Nếu ứng dụng có thêm một origin wrapper hợp lệ, phải đánh giá và liệt kê origin đó có chủ đích. Không giải quyết lỗi chuỗi nhúng bằng wildcard rộng cho toàn bộ Internet hoặc toàn bộ hệ sinh thái đối tác chưa được quản lý.
+If the application has an additional valid wrapper origin, that origin must be evaluated and listed intentionally. Do not solve embedding-chain errors with a broad wildcard for the whole Internet or an unmanaged partner ecosystem.
 
-### 4.2. `frame-src` là hướng kiểm soát khác
+### 4.2. `frame-src` controls the opposite direction
 
-`frame-src` của trang A giới hạn tài liệu con mà A được tải vào frame. `frame-ancestors` trên trang B quyết định ancestor nào được chứa B. Vì vậy một policy như `frame-src 'none'` trên màn hình quản trị không thay yêu cầu `frame-ancestors 'none'` để ngăn website khác nhúng màn hình đó.
+`frame-src` on page A restricts which child documents A may load into frames. `frame-ancestors` on page B decides which ancestors may contain B. Hence a policy like `frame-src 'none'` on an admin screen does not replace `frame-ancestors 'none'` to stop other websites from embedding that screen.
 
-Tương tự, `default-src 'none'` không tự cung cấp một anti-framing policy. Cần directive riêng đúng mục tiêu thay vì chỉ tìm thấy một CSP header bất kỳ rồi chốt PASS.
+Similarly, `default-src 'none'` does not provide an anti-framing policy on its own. A dedicated directive matching the objective is needed rather than finding any CSP header and marking PASS.
 
-## 5. `X-Frame-Options` và ma trận tương thích
+## 5. `X-Frame-Options` and compatibility matrix
 
-Hai giá trị thường dùng là:
+Two commonly used values are:
 
 ```http
 X-Frame-Options: DENY
@@ -94,29 +94,29 @@ X-Frame-Options: DENY
 X-Frame-Options: SAMEORIGIN
 ```
 
-`DENY` cấm nhúng, còn `SAMEORIGIN` giới hạn theo same-origin. Không dùng `ALLOW-FROM` như một allowlist hiện đại: directive này đã lỗi thời và các trình duyệt hiện đại có thể bỏ qua header đó. Đặt X-Frame-Options trong meta element cũng không có tác dụng như response header. [MDN: X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options).
+`DENY` forbids embedding, while `SAMEORIGIN` restricts to same-origin. Do not use `ALLOW-FROM` as a modern allowlist: this directive is obsolete and modern browsers may ignore that header. Placing `X-Frame-Options` inside a meta element also has no effect like a response header. [MDN: X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options).
 
-### 5.1. Ghép policy có chủ đích
+### 5.1. Intentional policy pairing
 
-| Nhu cầu | CSP enforce | X-Frame-Options tương ứng |
+| Need | Enforcing CSP | Corresponding X-Frame-Options |
 | --- | --- | --- |
-| Không cho nhúng | `frame-ancestors 'none'` | `DENY` |
-| Chỉ cùng origin | `frame-ancestors 'self'` | `SAMEORIGIN` |
-| Một số đối tác khác origin | Origin allowlist cụ thể | Không có cách tương đương để biểu diễn danh sách đối tác bằng các giá trị hiện đại trên |
+| Disallow embedding | `frame-ancestors 'none'` | `DENY` |
+| Same-origin only | `frame-ancestors 'self'` | `SAMEORIGIN` |
+| Specific cross-origin partners | Explicit origin allowlist | No equivalent way to express a partner list with the modern values above |
 
-Theo cơ chế CSP, một `frame-ancestors` trong policy enforce được xử lý ưu tiên so với X-Frame-Options. Tuy vậy vẫn phải kiểm tra tập browser/version mà sản phẩm hỗ trợ, đặc biệt khi duy trì fallback. [W3C CSP: frame-ancestors và X-Frame-Options](https://www.w3.org/TR/CSP3/#directive-frame-ancestors).
+Under CSP mechanics, a `frame-ancestors` directive in an enforcing policy takes precedence over `X-Frame-Options`. Even so, the browser/version matrix supported by the product must be checked, especially when maintaining fallbacks. [W3C CSP: frame-ancestors and X-Frame-Options](https://www.w3.org/TR/CSP3/#directive-frame-ancestors).
 
-Với route cho đối tác, không phát một X-Frame-Options không hợp lệ để giả lập allowlist. Nếu giữ `DENY` hay `SAMEORIGIN` như fallback, các client áp dụng fallback đó có thể không nhúng được. Sản phẩm phải chốt rõ browser hỗ trợ và phương án xem top-level cho client không đáp ứng contract; không bỏ toàn bộ framing defense để cố hỗ trợ mọi trường hợp.
+For partner routes, do not emit an invalid `X-Frame-Options` to simulate an allowlist. Keeping `DENY` or `SAMEORIGIN` as fallback may prevent clients applying that fallback from embedding. The product must finalize supported browsers and a top-level viewing option for non-compliant clients; never strip all framing defenses just to support every case.
 
-### 5.2. Report-Only không phải bằng chứng đã chống nhúng
+### 5.2. Report-Only is not evidence against embedding
 
-`Content-Security-Policy-Report-Only` không cung cấp enforcement của policy đó. Nếu mục tiêu yêu cầu ngăn nhúng, cần một cơ chế enforce có hiệu lực. X-Frame-Options đang enforce có thể vẫn là một lớp độc lập, nhưng chỉ có Report-Only không được tính như đã chặn framing.
+`Content-Security-Policy-Report-Only` does not provide enforcement of that policy. If the objective requires preventing embedding, an active enforcing mechanism is required. An enforcing `X-Frame-Options` may remain an independent layer, yet Report-Only alone does not count as blocking framing.
 
-Các báo cáo trình duyệt giúp quan sát, không bảo đảm được giao đầy đủ. Một lần thử không thấy report hoặc không thấy session trong frame chưa đủ chứng minh header đã thực thi đúng; phải xác minh hành vi và nguyên nhân thực tế.
+Browser reports aid visibility, without guaranteeing full delivery. One test observing no reports or no session in a frame is insufficient to prove the header enforced properly; actual behavior and cause must be verified.
 
-## 6. Ví dụ Java: chọn header từ phân loại route tin cậy
+## 6. Java example: selecting headers from trusted route classification
 
-Ví dụ Java 17 dưới đây tách ba nhu cầu. Phân loại trang phải do router/metadata của server quyết định, không nhận từ query `embed=true`, header tự khai báo hoặc body của client.
+The Java 17 example below separates three needs. Page classification must be decided by server routers/metadata, not accepted from query `embed=true`, self-declared headers, or client bodies.
 
 ```java
 import java.util.Objects;
@@ -161,7 +161,7 @@ public final class FramingPolicy {
 }
 ```
 
-Một adapter có thể phát policy anti-framing như một CSP enforce bổ sung, để không ghi đè CSP khác bảo vệ script và tài nguyên của tài liệu:
+An adapter can emit the anti-framing policy as an additional enforcing CSP so it does not overwrite another CSP protecting scripts and document assets:
 
 ```java
 FramingPolicy.FramingHeaders headers = FramingPolicy.forPage(
@@ -174,239 +174,239 @@ headers.xFrameOptions().ifPresent(
 );
 ```
 
-`response` trong đoạn tích hợp là response của adapter web thực tế. Ví dụ không yêu cầu thay đổi cấu hình hay dependency của module học tập.
+`response` in the integration snippet is an actual web adapter response. The example does not require altering learning module configs or dependencies.
 
-Các CSP enforce đồng thời đều có hiệu lực; một policy mới không nới policy chặt hơn đã được proxy hoặc ứng dụng phát. Vì vậy route đối tác phải được đối soát để không còn một `frame-ancestors 'none'` xung đột từ tầng khác. Code trên không tự gỡ header của proxy và cũng không chứng minh route đã hoạt động đúng qua đường phân phối thật.
+Simultaneous enforcing CSPs all take effect; a new policy does not relax a stricter policy already emitted by a proxy or the application. Thus partner routes must be reconciled so no conflicting `frame-ancestors 'none'` remains from another layer. The code above does not automatically strip proxy headers and does not prove the route works properly through the live delivery path.
 
-`Optional.empty()` trong policy đối tác có nghĩa lớp policy này không phát X-Frame-Options. Nó không bảo đảm các tầng khác không thêm header đó. Tập header cuối cùng phải được kiểm tra theo route và browser contract đã chốt.
+`Optional.empty()` in the partner policy means this policy layer does not emit `X-Frame-Options`. It does not guarantee other layers do not add that header. The final header set must be inspected per finalized route and browser contract.
 
-## 7. SameSite là lớp bổ sung, không phải quyền nhúng
+## 7. SameSite is a supplementary layer, not embedding authorization
 
-Cookie session có `SameSite=Lax` hoặc `SameSite=Strict` có thể không được gửi trong iframe cross-site, qua đó giảm các tình huống cần session. Nhưng thuộc tính này không chặn tài liệu bị nhúng, không bảo vệ mọi hành vi không cần đăng nhập và không chặn cùng cách đối với request same-site. [OWASP: Clickjacking Defense](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html#defending-with-samesite-cookies).
+Session cookies with `SameSite=Lax` or `SameSite=Strict` may not be sent inside cross-site iframes, thereby reducing session-dependent scenarios. Yet this attribute does not block documents from being embedded, does not protect unauthenticated behaviors, and does not block same-site requests identically. [OWASP: Clickjacking Defense](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html#defending-with-samesite-cookies).
 
-### 7.1. Same-site khác same-origin
+### 7.1. Same-site differs from same-origin
 
-Hai trang `https://learn.example.com` và `https://promo.example.com` có thể same-site nhưng khác origin. Một subdomain cùng site bị kiểm soát không mặc định được quyền nhúng màn hình tài khoản chỉ vì cookie policy dùng SameSite. Khái niệm site thường xét scheme cùng registered domain, còn origin xét scheme, host và port. [MDN: Site](https://developer.mozilla.org/en-US/docs/Glossary/Site).
+`https://learn.example.com` and `https://promo.example.com` can be same-site yet different origins. A controlled same-site subdomain is not implicitly granted permission to embed account screens simply because cookie policy uses SameSite. Site typically evaluates scheme plus registrable domain, while origin evaluates scheme, host, and port. [MDN: Site](https://developer.mozilla.org/en-US/docs/Glossary/Site).
 
-Ca nghiệm thu cần bao phủ cả website khác site và sibling subdomain cùng site. Chỉ thử iframe từ một domain hoàn toàn khác rồi thấy trang chưa đăng nhập có thể bỏ sót trường hợp session vẫn tham gia trong ngữ cảnh same-site.
+Acceptance cases must cover both cross-site websites and same-site sibling subdomains. Testing an iframe solely from a completely different domain and observing an unauthenticated page may miss cases where sessions still participate in a same-site context.
 
-### 7.2. Không hạ cookie policy toàn hệ thống để một iframe chạy được
+### 7.2. Do not downgrade system-wide cookie policy to make an iframe work
 
-`SameSite=None` yêu cầu `Secure` trong cơ chế cookie hiện đại; khả năng gửi cookie còn phụ thuộc browser và policy third-party cookie. [MDN: Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+`SameSite=None` requires `Secure` in modern cookie mechanisms; cookie transmission also depends on browsers and third-party cookie policies. [MDN: Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-Nếu tích hợp đối tác cần xác thực trong iframe, cần thiết kế riêng scope dữ liệu, session/quyền và phương án khi cookie bị hạn chế. Không đổi cookie quản trị sang cross-site chỉ vì một thẻ giới thiệu khóa học chưa đăng nhập được.
+If a partner integration needs authentication inside an iframe, data scope, session/permissions, and fallback when cookies are restricted must be designed separately. Do not switch admin cookies to cross-site just because a course preview card could not log in.
 
-Việc cho phép origin đối tác nhúng và việc cấp dữ liệu cho người dùng trong iframe là hai quyết định khác nhau. Framing allowlist không phải chứng thư xác nhận actor của request có quyền xem một khóa học riêng tư.
+Allowing a partner origin to embed and granting data to users inside the iframe are two different decisions. A framing allowlist is not a certificate confirming the request actor has permission to view a private course.
 
-## 8. Ngoại lệ nhúng phải là một bề mặt được thiết kế riêng
+## 8. Embedding exceptions must be purpose-built surfaces
 
-### 8.1. Tách route nhúng khỏi màn hình có đặc quyền
+### 8.1. Separate embed routes from privileged screens
 
-Nếu LMS đối tác chỉ cần hiển thị thông tin khóa học, cung cấp một route chuyên biệt với dữ liệu và thao tác tối thiểu, chẳng hạn `/embed/course-card`. Không cho phép nhúng toàn bộ dashboard rồi dùng CSS để giấu các nút quản trị.
+If a partner LMS only needs to display course information, provide a dedicated route with minimal data and operations, such as `/embed/course-card`. Do not allow embedding the entire dashboard and then use CSS to hide admin buttons.
 
-Một contract mẫu cho route nhúng có thể quy định:
+A sample contract for an embed route can mandate:
 
-- Chỉ hiển thị thông tin khóa học mà người xem được phép truy cập.
-- Không chứa thao tác đổi role, đổi thông tin xác thực, chuyển quyền sở hữu hoặc công bố nội dung.
-- Không nhận origin được phép từ query hoặc body; policy lấy từ registry tích hợp đã duyệt.
-- Các hành động nhạy cảm cần mở một màn hình top-level có anti-framing policy của chính nó.
-- Mỗi tích hợp có owner, origin chính xác, mục đích dữ liệu và thời hạn xem xét lại.
+- Display only course info the viewer is authorized to access.
+- Contain no actions to change roles, credentials, transfer ownership, or publish content.
+- Never accept permitted origins from query or body; policies come from an approved integration registry.
+- Sensitive actions must open a top-level screen with its own anti-framing policy.
+- Each integration has an owner, exact origin, data purpose, and review date.
 
-Route nhúng không được làm thay đổi trạng thái chỉ qua một request GET. Một anti-framing response được trình duyệt kiểm tra không thay việc giữ ngữ nghĩa HTTP và kiểm soát thao tác ở server; request có thể đã tới server trước khi trình duyệt quyết định không hiển thị tài liệu trong frame.
+Embed routes must not alter state via a GET request alone. A browser-checked anti-framing response does not replace preserving HTTP semantics and server-side action controls; requests may reach the server before the browser decides not to display the document in a frame.
 
-### 8.2. Không phản chiếu origin thành quyền nhúng
+### 8.2. Do not reflect origin into embedding permission
 
-Header `Origin`, `Referer` hoặc query `parentOrigin` có thể phục vụ những kiểm tra được thiết kế riêng, nhưng không thay thế việc trình duyệt kiểm tra toàn bộ ancestor chain bằng framing policy. Không ghép trực tiếp một giá trị client khai báo vào `frame-ancestors` để tự động cho phép chính nó.
+`Origin`, `Referer`, or a `parentOrigin` query parameter can serve specifically designed checks, yet do not replace browsers checking the entire ancestor chain via framing policies. Do not concatenate a client-declared value directly into `frame-ancestors` to self-authorize it.
 
-Nếu tích hợp có registry động, origin phải được chuẩn hóa và kiểm tra theo quy tắc đã chốt trước khi được lưu thành cấu hình tin cậy. Chỉ chấp nhận cấu trúc cần thiết, bảo vệ quyền sửa registry và ghi nhận ai phê duyệt. Không cấp wildcard cho subdomain chưa có kiểm kê quyền sở hữu hoặc vòng đời.
+If an integration has a dynamic registry, origins must be normalized and validated against finalized rules before being saved as trusted config. Accept only the required structure, protect registry edit permissions, and log who approved. Never grant wildcards for subdomains lacking inventoried ownership or lifecycles.
 
-Một đối tác được allowlist là một bên được cấp quyền đặt tài liệu vào giao diện của họ. Nếu họ bị xâm nhập hoặc cố tình gây hiểu lầm, `frame-ancestors` không phát hiện ý định xấu của chính origin đã được cho phép. Vì vậy giới hạn quyền của bề mặt nhúng vẫn có giá trị ngay cả khi allowlist chính xác.
+An allowlisted partner is a party granted permission to place your document inside their UI. If they are compromised or intentionally misleading, `frame-ancestors` does not detect malicious intent by an already-permitted origin. Hence restricting the embed surface's capabilities retains value even when the allowlist is accurate.
 
-### 8.3. Kênh `postMessage` không được trở thành command tổng quát
+### 8.3. `postMessage` channels must not become generic command buses
 
-Nếu frame và parent cần trao đổi kích thước hoặc trạng thái, gửi message tới target origin cụ thể và kiểm tra origin, nguồn window cùng schema khi nhận. Không dùng `*` cho dữ liệu riêng và không coi mọi message từ một parent bất kỳ là lệnh đáng tin. [MDN: Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage).
+If frame and parent need to exchange dimensions or status, send messages to a specific target origin and verify origin, source window, and schema on receipt. Never use `*` for private data and never treat any message from an arbitrary parent as a trusted command. [MDN: Window.postMessage](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage).
 
-Một kênh chỉ cần báo chiều cao không nên nhận các lệnh như `deleteCourse` hoặc `changeOwner`. Ngay cả origin đối tác đúng cũng không thay authentication và authorization của thao tác ở server. Việc bổ sung message có tác dụng ghi là một thay đổi quyền cần được xét lại theo contract tích hợp.
+A channel meant only to report height should not accept commands like `deleteCourse` or `changeOwner`. Even the right partner origin does not replace server-side authentication and authorization for the action. Adding a state-changing message is a permission change requiring review under the integration contract.
 
-## 9. Hành động nhạy cảm cần ngữ cảnh xác nhận rõ
+## 9. Sensitive actions need clear confirmation context
 
-Anti-framing giúp giảm nguy cơ bị thao túng qua frame không được phép. Với thao tác có tác động lớn, thiết kế cần cho người dùng thấy đúng đối tượng và hậu quả trước khi xác nhận.
+Anti-framing helps reduce manipulation risks via unauthorized frames. For high-impact actions, design needs to show users the exact target and consequences before confirmation.
 
-Ví dụ chuyển quyền sở hữu khóa học có thể yêu cầu:
+For example, transferring course ownership may require:
 
 ```text
-Mở màn hình xác nhận top-level
-→ hiển thị tên và định danh khóa học
-→ hiển thị chủ sở hữu hiện tại và người nhận
-→ thực hiện xác thực bổ sung nếu policy yêu cầu
-→ server kiểm tra quyền và trạng thái hiện tại
-→ xác nhận đúng thao tác đã trình bày
+Open top-level confirmation screen
+→ display course name and identifier
+→ display current owner and recipient
+→ perform additional authentication if policy requires
+→ server checks permissions and current state
+→ confirm exact presented operation
 ```
 
-Một thông điệp “Bạn có chắc không?” nằm trong cùng iframe có thể vẫn bị đặt dưới lớp giao diện gây hiểu nhầm. Nếu dùng bước xác nhận, nó phải gắn với hành động cụ thể và được đặt trong ngữ cảnh mà sản phẩm đã đánh giá.
+An "Are you sure?" message inside the same iframe can still sit beneath a misleading UI layer. When using a confirmation step, it must bind to the specific action and sit in a context evaluated by the product.
 
-Với flow xác thực bổ sung, bằng chứng chấp thuận cần được ràng buộc với actor, tenant, đối tượng và loại thao tác cùng thời hạn theo policy. Không dùng một cờ `confirmed=true` do client tự gửi như bằng chứng đã hiển thị hoặc đã được người dùng hiểu đúng.
+With step-up authentication flows, approval evidence must bind to actor, tenant, target object, action type, and expiration per policy. Do not use a client-sent `confirmed=true` flag as proof of display or user understanding.
 
-User activation, một cú nhấp hay việc nút có focus không tự chứng minh ý định nghiệp vụ. Các thao tác nhạy cảm vẫn cần xác định quyền ở thời điểm ghi và xử lý thay đổi trạng thái giữa lúc xem và lúc xác nhận.
+User activation, a click, or a focused button does not prove business intent. Sensitive actions still require server-side permission checks at write time and handling state changes between view and confirmation.
 
-Những biện pháp cho frame-based clickjacking cũng không bao phủ mọi UI redress qua cửa sổ top-level, popup hoặc chuyển focus. Nếu mô hình đe dọa của thao tác bao gồm các hình thức đó, phải đánh giá flow xác nhận riêng thay vì công bố rằng anti-framing header đã ngăn mọi trường hợp đánh lừa tương tác.
+Measures for frame-based clickjacking also do not cover all UI redress via top-level windows, popups, or focus stealing. If an operation's threat model includes those forms, the confirmation flow must be evaluated separately rather than claiming anti-framing headers prevented all interaction-deception cases.
 
-## 10. Vì sao frame-busting JavaScript không nên là hàng rào chính?
+## 10. Why JavaScript frame-busting must not be the primary barrier
 
-Đoạn code kiểu sau thường được gọi là frame-buster:
+Code like the following is commonly called a frame-buster:
 
 ```javascript
-// Minh họa một cơ chế không nên dùng làm kiểm soát duy nhất.
+// Illustrates a mechanism that should not be used as the sole control.
 if (window.top !== window.self) {
   window.top.location = window.self.location;
 }
 ```
 
-Nó phụ thuộc JavaScript được chạy, quyền điều hướng và điều kiện của môi trường frame. Có thể gặp giới hạn browser, sandbox hoặc lỗi khác trước khi cơ chế hoạt động. Vì vậy không lấy đoạn JavaScript này thay cho CSP/X-Frame-Options có hiệu lực trên response.
+It depends on JavaScript executing, navigation permissions, and frame environment conditions. It can hit browser restrictions, sandboxes, or other failures before acting. Therefore, do not use this JavaScript snippet in place of effective CSP/`X-Frame-Options` on responses.
 
-Thuộc tính `sandbox` do một trang cha hợp lệ đặt cho iframe có thể giới hạn quyền của nội dung con, nhưng một trang cha không đáng tin không có nghĩa vụ giữ cấu hình sandbox mà ứng dụng mong muốn. Nó không tự giải quyết yêu cầu ai được nhúng tài liệu của server.
+A `sandbox` attribute placed by a legitimate parent on an iframe can restrict child content capabilities, yet an untrusted parent has no obligation to keep the sandbox configuration the application desires. It does not solve who is permitted to embed the server's document.
 
-Tương tự, yêu cầu parent cung cấp một giá trị nhận diện bằng JavaScript không chứng minh toàn bộ ancestor chain đều được phép. Cơ chế ứng dụng bổ sung phải có contract rõ và không xóa bỏ framing policy để tiện nhận message.
+Similarly, asking the parent to provide an identifier via JavaScript does not prove the entire ancestor chain is permitted. Supplementary application mechanisms need clear contracts and must not strip framing policies merely to ease messaging.
 
-Đối với client cũ trong phạm vi hỗ trợ, cần kiểm tra cơ chế thực sự được browser áp dụng. Nếu không thể giữ mức bảo vệ cần thiết cho một tính năng nhạy cảm ở chế độ nhúng, sản phẩm nên cung cấp đường sử dụng top-level phù hợp thay vì ngầm bỏ kiểm soát.
+For legacy clients within supported scope, verify the exact mechanism enforced by browsers. If required protection cannot be maintained for a sensitive feature in embedded mode, the product should offer an appropriate top-level usage path instead of silently dropping controls.
 
-## 11. Phân phối header, redirect và cache
+## 11. Header delivery, redirects, and caching
 
-### 11.1. Kiểm tra response cuối cùng được render
+### 11.1. Check the final rendered response
 
-Một URL quản trị có thể redirect tới đăng nhập khi session hết hạn. Kiểm tra chỉ response redirect không đủ; tài liệu cuối cùng trong từng trạng thái cũng cần policy phù hợp. Tương tự, trang lỗi do gateway sinh ra có thể mang các header khác trang thành công.
+An admin URL may redirect to login when sessions expire. Checking only the redirect response is insufficient; final documents in every state also need matching policies. Likewise, gateway-generated error pages may carry different headers than success pages.
 
-Nếu một frame chỉ hiển thị được trang đăng nhập chưa có session, điều đó chưa chứng minh trang quản trị sau đăng nhập đã được bảo vệ. Các ca kiểm thử phải bao phủ trạng thái session thực tế của mục tiêu.
+If a frame only manages to display the unauthenticated login page, that does not prove the post-login admin page is protected. Test cases must cover the target's actual session states.
 
-### 11.2. Chốt owner của framing policy
+### 11.2. Finalize the framing policy owner
 
-Ứng dụng, ingress và CDN có thể cùng thêm header. Cần quy định tầng sở hữu policy theo route và cách đọc lại tập header cuối cùng. Không phát hai giá trị X-Frame-Options trái nhau rồi mong browser tự chọn một kết quả an toàn và nhất quán.
+Applications, ingress, and CDNs may all add headers. Designate which layer owns policy per route and how the final header set is read back. Never emit two conflicting `X-Frame-Options` values and hope browsers pick a safe, consistent outcome.
 
-Với CSP nhiều policy, không cố mở ngoại lệ đối tác bằng cách thêm một policy rộng hơn trong khi một policy enforce khác vẫn cấm. Cần thay cấu hình của đúng owner cho route ngoại lệ, giữ các giới hạn khác của trang.
+With multiple CSPs, do not attempt to open a partner exception by adding a broader policy while another enforcing policy still blocks it. Edit the right owner's config for the exception route while keeping the page's other restrictions.
 
-Mọi thay đổi policy anti-framing cần có revision, kiểm tra hồi quy và đường phục hồi. Rollback không được vô tình làm mất header hoặc mở lại ngoại lệ origin đã hết hạn.
+Every anti-framing policy change needs revision tracking, regression checks, and a recovery path. Rollback must not accidentally drop headers or reopen expired origin exceptions.
 
-### 11.3. Không để cache phát policy của tenant khác
+### 11.3. Prevent caches from serving another tenant's policy
 
-Nếu policy nhúng thay theo tenant hoặc tích hợp, response không được dùng nhầm allowlist từ một bản cache khác. Cần cache key hoặc policy không lưu phù hợp với toàn bộ nội dung và cấu hình được chọn.
+If embedding policies vary by tenant or integration, responses must not mistakenly reuse allowlists from another cache entry. Cache keys or no-store policies must align with full content and selected config.
 
-Một giá trị `parentOrigin` trong request không được trở thành quyền thay cache policy hoặc quyền sửa header. Phân loại route, tenant context và registry đối tác phải xuất phát từ logic server đã kiểm tra.
+A `parentOrigin` value in a request must not become permission to alter cache policies or modify headers. Route classification, tenant context, and partner registries must originate from verified server logic.
 
-Đối với trang quản trị cá nhân hóa, policy cache có thể chọn không cho shared cache lưu response. Đối với thẻ khóa học công khai, vẫn cần đảm bảo policy framing của artifact được phát đúng cùng nội dung. Lựa chọn cụ thể phải nằm trong contract phân phối của sản phẩm.
+For personalized admin pages, cache policy may forbid shared caches from storing responses. For public course cards, still ensure artifact framing policies are served accurately alongside content. Concrete choices must belong to the product's delivery contract.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Testable security requirement set
 
-| ID | Yêu cầu mẫu | Bằng chứng nghiệm thu |
+| ID | Sample requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-CJ-01 | Mọi trang có thao tác nhạy cảm được phân loại về quyền nhúng trước khi phát hành | Inventory route–hành động–owner và policy được duyệt |
-| SR-CJ-02 | Trang bảo mật tài khoản và quản trị trong phạm vi không được render trong frame | Header enforce cùng ca browser từ origin khác và cùng origin |
-| SR-CJ-03 | Trang chỉ cho cùng origin dùng framing policy đúng origin, không dùng khái niệm same-site thay thế | Ca scheme/host/port và sibling subdomain |
-| SR-CJ-04 | Ngoại lệ đối tác chỉ áp dụng cho route nhúng chuyên biệt và origin được duyệt | Registry origin, kiểm tra route và các origin ngoài tập |
-| SR-CJ-05 | Toàn bộ ancestor chain phải đáp ứng policy; không chỉ kiểm tra parent gần nhất | Ca nested frame với ancestor ngoài cùng không được phép |
-| SR-CJ-06 | Header tới được mọi HTML response liên quan qua proxy/CDN, kể cả flow đăng nhập và lỗi | Readback response cuối của các luồng đã inventory |
-| SR-CJ-07 | Browser contract xác định rõ CSP/XFO fallback; không dùng ALLOW-FROM hoặc meta như hàng rào chính | Ma trận client và ca enforcement thực tế |
-| SR-CJ-08 | SameSite được đánh giá như lớp bổ sung; chức năng không phụ thuộc cookie vẫn có framing policy | Ca không session, same-site và cross-site |
-| SR-CJ-09 | Hành động nhạy cảm có xác nhận đúng đối tượng/tác động và kiểm tra quyền server theo policy | Ca thao tác trong ngữ cảnh nhúng và ca xác nhận top-level |
-| SR-CJ-10 | Request GET dùng hiển thị không gây thay đổi trạng thái nhạy cảm | Kiểm tra contract endpoint và trạng thái sau request |
-| SR-CJ-11 | Cache hoặc cấu hình theo tenant không làm lan allowlist sang trang/tenant khác | Ca cache hit/miss với hai tenant có policy khác nhau |
-| SR-CJ-12 | Mọi ngoại lệ nhúng có owner, mục đích, phạm vi dữ liệu và ngày xem xét lại | Hồ sơ phê duyệt và ca thu hồi ngoại lệ |
+| SR-CJ-01 | Every page with sensitive actions is classified for embedding rights prior to release | Route–action–owner inventory and approved policy |
+| SR-CJ-02 | In-scope account security and admin pages must not render inside frames | Enforcing headers plus cross-origin and same-origin browser cases |
+| SR-CJ-03 | Same-origin-only pages use exact-origin framing policies, not same-site concepts | Scheme/host/port and sibling subdomain cases |
+| SR-CJ-04 | Partner exceptions apply only to dedicated embed routes and approved origins | Origin registry, route inspection, and out-of-set origins |
+| SR-CJ-05 | Entire ancestor chain must satisfy policy; not only immediate parent checks | Nested frame cases with unpermitted outermost ancestor |
+| SR-CJ-06 | Headers reach all relevant HTML responses via proxy/CDN, including login and error flows | Final response readback across inventoried flows |
+| SR-CJ-07 | Browser contract defines CSP/XFO fallbacks; never use ALLOW-FROM or meta as primary barrier | Client matrix and actual enforcement cases |
+| SR-CJ-08 | SameSite is evaluated as supplementary; cookie-independent features still carry framing policies | Sessionless, same-site, and cross-site cases |
+| SR-CJ-09 | Sensitive actions have accurate target/impact confirmation and server permission checks per policy | Embedded-context operation cases and top-level confirmation cases |
+| SR-CJ-10 | Display GET requests cause no sensitive state changes | Endpoint contract inspection and post-request state |
+| SR-CJ-11 | Tenant-based caching or config does not leak allowlists across pages/tenants | Cache hit/miss cases with two tenants holding different policies |
+| SR-CJ-12 | Every embedding exception has owner, purpose, data scope, and review date | Approval records and exception revocation cases |
 
-SR-CJ-02 trong ví dụ bao gồm cấm nhúng cả từ cùng origin. Nếu sản phẩm thực sự có chức năng cần cùng-origin frame, phải phân loại đúng route đó và kiểm tra SR-CJ-03; không làm rộng policy cho toàn bộ nhóm quản trị chỉ để một trang hoạt động.
+SR-CJ-02 in the example includes forbidding embedding even from same-origin. If the product genuinely has features needing same-origin frames, classify those exact routes and verify SR-CJ-03; do not widen policy for the entire admin group just to make one page work.
 
-SR-CJ-09 cần mức kiểm soát phù hợp tác động nghiệp vụ. Không bắt mọi thao tác đọc phải có reauthentication; cũng không bỏ bước xác nhận có ngữ cảnh cho thay đổi quyền chỉ vì request đã có CSRF token.
+SR-CJ-09 requires controls commensurate with business impact. Do not force re-authentication for every read operation; nor omit contextual confirmation for permission changes merely because the request carries a CSRF token.
 
-## 13. Thiết kế ca nghiệm thu trên trình duyệt
+## 13. Designing browser acceptance cases
 
-Phần này mô tả cách xác minh một triển khai sản phẩm; không khẳng định các kiểm thử dưới đây đã được thực thi trong bài học.
+This section describes how to verify a product deployment; it does not claim the tests below were executed in this lesson.
 
-### 13.1. Môi trường và fixture phải tạo đúng ngữ cảnh
+### 13.1. Environment and fixtures must create the right context
 
-Chuẩn bị các origin kiểm thử do đội được phép kiểm soát: origin ứng dụng, một origin khác site, một sibling subdomain cùng site và origin đối tác được duyệt. Nếu có nhu cầu nested embedding, thêm một wrapper origin ngoài danh sách cho ca âm.
+Prepare test origins under team-authorized control: application origin, a cross-site origin, a same-site sibling subdomain, and an approved partner origin. If nested embedding needs exist, add an unlisted wrapper origin for negative cases.
 
-Trang harness đơn giản chỉ cần thử nhúng tài liệu, không cần overlay hay đánh lừa người dùng thật:
+A simple harness page only needs to attempt embedding the document, with no overlays or deceiving real users:
 
 ```html
 <!doctype html>
 <meta charset="utf-8">
 <title>Framing policy test</title>
-<h1>Kiểm tra tài liệu có được render trong frame không</h1>
+<h1>Check whether target document renders in frame</h1>
 <iframe
   src="https://learn.example.com/account/security"
-  title="Tài liệu mục tiêu trong môi trường kiểm thử"
+  title="Target document in test environment"
   width="800"
   height="500"></iframe>
 ```
 
-URL là minh họa; ca triển khai sử dụng host và tài khoản thử đã được cấp quyền. Harness cần được phục vụ qua origin có chủ đích, không mặc định dùng file local rồi coi opaque origin của nó tương đương đối tác hoặc sibling subdomain.
+The URL is illustrative; deployment tests use authorized hosts and test accounts. The harness must be served over an intentional origin, never using local files by default and treating their opaque origins as equivalent to partners or sibling subdomains.
 
-### 13.2. Ma trận hành vi
+### 13.2. Behavior matrix
 
-| Ca | Ngữ cảnh thử | Kỳ vọng theo policy mẫu |
+| Case | Test context | Expectation under sample policy |
 | --- | --- | --- |
-| J1 | Mở trang quản trị top-level | Trang hoạt động bình thường sau auth |
-| J2 | Nhúng trang quản trị từ origin khác | Không render tài liệu quản trị trong frame |
-| J3 | Nhúng trang quản trị từ cùng origin | Vẫn bị chặn vì policy của nhóm là none/DENY |
-| J4 | Nhúng trang bảo mật từ sibling subdomain same-site | Bị chặn dù cookie có thể tham gia request |
-| J5 | Nhúng trang same-origin-only từ đúng origin | Hoạt động nếu parent policy và các điều kiện khác cũng cho phép |
-| J6 | Nhúng trang same-origin-only từ khác host hoặc port | Không được coi là cùng origin |
-| J7 | Đối tác được duyệt nhúng route course-card | Chỉ bề mặt và dữ liệu được cấp hoạt động |
-| J8 | Origin không được duyệt nhúng course-card | Bị chặn theo frame-ancestors |
-| J9 | Ancestor ngoài cùng trái policy, parent trực tiếp được phép | Vẫn bị chặn |
-| J10 | Session hết hạn, redirect sang login | Tài liệu cuối tuân policy; không suy từ response redirect |
-| J11 | Hai tenant có allowlist khác nhau qua cache | Không nhận policy của tenant khác |
-| J12 | Thu hồi origin đối tác và phát cấu hình mới | Origin cũ không còn nhúng được trong phạm vi hiệu lực đã chốt |
+| J1 | Open admin page top-level | Page works normally after auth |
+| J2 | Embed admin page from cross-origin | Admin document does not render in frame |
+| J3 | Embed admin page from same-origin | Still blocked since group policy is none/DENY |
+| J4 | Embed security page from same-site sibling subdomain | Blocked even though cookies may participate in request |
+| J5 | Embed same-origin-only page from exact origin | Works if parent policy and other conditions also permit |
+| J6 | Embed same-origin-only page from different host or port | Not treated as same-origin |
+| J7 | Approved partner embeds course-card route | Only granted surface and data work |
+| J8 | Unapproved origin embeds course-card | Blocked per `frame-ancestors` |
+| J9 | Outermost ancestor violates policy, immediate parent allowed | Still blocked |
+| J10 | Session expired, redirects to login | Final document obeys policy; do not infer from redirect response |
+| J11 | Two tenants with distinct allowlists via cache | Never receive another tenant's policy |
+| J12 | Revoke partner origin and deploy new config | Old origin can no longer embed within finalized effective bounds |
 
-Với J7, cần kiểm tra cả một trường hợp thành công thật sự. Nếu mọi frame đều thất bại vì DNS, TLS hoặc parent có `frame-src 'none'`, chưa chứng minh policy của child đúng và ngoại lệ hợp lệ hoạt động.
+For J7, a genuinely successful case must also be tested. If all frames fail due to DNS, TLS, or parent having `frame-src 'none'`, you have not proven child policy is right and valid exceptions work.
 
-### 13.3. Tránh các kết luận PASS sai
+### 13.3. Avoiding false PASS conclusions
 
-Không dùng việc parent không đọc được DOM cross-origin làm bằng chứng tài liệu không được nhúng: đó có thể chỉ là same-origin policy đang hoạt động. Cũng không lấy riêng sự kiện `iframe.onload` làm kết luận, vì hành vi load/error của frame không trực tiếp chứng minh tài liệu nhạy cảm đã render hay bị framing policy chặn.
+Do not use the parent's inability to read cross-origin DOM as evidence the document was not embedded: that may simply be same-origin policy operating. Nor use `iframe.onload` events alone as conclusions, as frame load/error behaviors do not directly prove whether sensitive documents rendered or were blocked by framing policies.
 
-Cần kết hợp raw headers của tài liệu cuối, diagnostics của browser, kết quả render và trạng thái chức năng. Nếu browser chặn vì X-Frame-Options thì ghi đúng nguyên nhân; nếu ca muốn kiểm chứng CSP, phải xác định CSP enforce có hiệu lực theo browser contract chứ không suy từ một failure chung.
+Combine final document raw headers, browser diagnostics, render results, and functional state. If the browser blocked due to `X-Frame-Options`, record that exact cause; if the case intends to verify CSP, confirm active enforcing CSP per browser contract rather than inferring from a generic failure.
 
-Thử cả có và không có session phù hợp. Một trang trong frame trống vì cookie bị chặn không đồng nghĩa trang đó có anti-framing policy. Ngược lại, header đã chặn render không hứa rằng server hoàn toàn không nhận request, nên trạng thái nghiệp vụ vẫn phải giữ đúng theo contract GET và quyền của endpoint.
+Test both with and without appropriate sessions. An iframe appearing blank because cookies were blocked does not mean that page has an anti-framing policy. Conversely, headers blocking rendering do not guarantee the server received no request, so business state must still be preserved per GET contracts and endpoint permissions.
 
-### 13.4. Ca cho thao tác nhạy cảm và tích hợp
+### 13.4. Cases for sensitive actions and integrations
 
-Với route nhúng chuyên biệt, xác minh không có UI hoặc kênh message dùng để cấp quyền, đổi tài khoản hay thực hiện hành động ngoài phạm vi. Link sang màn hình nhạy cảm phải dẫn tới flow top-level có policy và quyền riêng phù hợp.
+For dedicated embed routes, verify no UI or message channel exists to grant permissions, alter accounts, or perform out-of-scope actions. Links to sensitive screens must lead to top-level flows with appropriate dedicated policies and permissions.
 
-Với bước xác nhận, kiểm tra đối tượng và hành động được server xác nhận có khớp nội dung đã trình bày không. Nếu quyền bị thu hồi hoặc trạng thái khóa học thay đổi giữa hai bước, không được ghi chỉ vì một cờ chấp thuận cũ còn tồn tại.
+For confirmation steps, verify server-confirmed objects and actions match presented content. If permissions were revoked or course state changed between steps, do not write simply because an old approval flag exists.
 
-Nếu dùng postMessage, thêm ca origin đúng nhưng source window không đúng, schema sai và loại message ngoài tập được cấp. Một message được chấp nhận về giao tiếp không tự là bằng chứng người gửi được quyền thực hiện mọi command nghiệp vụ.
+If using `postMessage`, add cases for right origin yet wrong source window, malformed schema, and message types outside the granted set. A message accepted at transport does not prove the sender is authorized to execute every business command.
 
-### 13.5. Quan sát và kiểm tra hồi quy
+### 13.5. Observability and regression checks
 
-Có thể dùng reporting của CSP hoặc telemetry browser theo cơ chế sản phẩm hỗ trợ để phát hiện framing bị chặn. Dữ liệu quan sát phải được giới hạn, xử lý như input không tin cậy và không trở thành nguồn tự động thêm origin vào allowlist.
+CSP reporting or browser telemetry supported by the product can help detect blocked framing. Observation data must be bounded, treated as untrusted input, and never become an automated source adding origins to allowlists.
 
-Regression cần chạy khi thay proxy, CDN, header middleware, trang đăng nhập, route nhúng hoặc browser support matrix. Một thay đổi không liên quan logic khóa học vẫn có thể xóa mất header trên error path hoặc phát thêm một policy xung đột.
+Regressions must run when changing proxies, CDNs, header middleware, login pages, embed routes, or the browser support matrix. A change unrelated to course logic can still strip headers on error paths or emit an extra conflicting policy.
 
-## 14. Những giả định dễ làm lệch yêu cầu
+## 14. Assumptions that easily skew requirements
 
-**“Có CSRF token là đủ.”** Trang thật có thể tự gửi token hợp lệ khi người dùng bị dẫn dắt bấm vào chính giao diện thật. Giữ CSRF defense và bổ sung framing policy.
+**"Having a CSRF token is enough."** The real page itself can send valid tokens when users are tricked into clicking inside the real UI. Retain CSRF defenses and add framing policies.
 
-**“Cùng site thì đều đáng tin.”** Một sibling subdomain có thể nằm dưới quyền kiểm soát khác hoặc bị xâm nhập. Hãy quyết định quyền nhúng theo origin cụ thể và phạm vi chức năng.
+**"Same-site means everything is trustworthy."** A sibling subdomain may sit under different control or be compromised. Decide embedding rights by specific origin and functional scope.
 
-**“Iframe không có cookie thì không còn rủi ro.”** Một số thao tác không cần session, same-site có hành vi khác cross-site và browser có thể áp cookie policy khác nhau. Cookie không thay quyết định ai được nhúng.
+**"Iframes without cookies carry no risk."** Some actions need no session, same-site behaves differently from cross-site, and browsers may apply varying cookie policies. Cookies do not replace deciding who may embed.
 
-**“Cho đối tác nhúng dashboard rồi giấu nút.”** Ẩn nút không giảm quyền server và không làm trang thành bề mặt tích hợp tối thiểu. Cần route, dữ liệu và thao tác dành riêng cho nhu cầu đã duyệt.
+**"Let partners embed the dashboard and hide buttons."** Hiding buttons does not reduce server permissions and does not make a page a minimal integration surface. Purpose-built routes, data, and actions for approved needs are required.
 
-**“Chỉ cần kiểm tra Referer.”** Nó không biểu diễn đáng tin cậy toàn bộ ancestor chain và có thể thiếu theo policy. Không thay cơ chế browser bằng việc phản chiếu header hoặc query thành allowlist.
+**"Only need to check Referer."** It does not reliably represent the entire ancestor chain and may be omitted per policy. Do not replace browser mechanisms with reflecting headers or queries into allowlists.
 
-**“CSP nào cũng ngăn clickjacking.”** Policy chỉ có script-src hoặc frame-src chưa chắc có frame-ancestors. Phải kiểm tra đúng directive và chế độ enforce.
+**"Any CSP prevents clickjacking."** A policy with only `script-src` or `frame-src` may lack `frame-ancestors`. Must verify exact directive and enforce mode.
 
-**“Header bảo vệ mọi kiểu đánh lừa giao diện.”** Frame-based defense có phạm vi cụ thể. Với popup, chuyển focus hoặc flow top-level nhạy cảm, cần đánh giá thiết kế tương tác riêng.
+**"Headers protect against all UI deception."** Frame-based defenses have concrete scope. For popups, focus stealing, or sensitive top-level flows, interaction design requires separate evaluation.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Một nền tảng có màn hình đổi MFA, trang quản trị khóa học và một thẻ khóa học mà hai LMS đối tác muốn nhúng. Đội sản phẩm đề xuất đặt `ALLOW-FROM` theo query `parentOrigin` cho toàn bộ ứng dụng để giảm công cấu hình.
+A platform has an MFA change screen, a course admin page, and a course card that two partner LMSs want to embed. The product team proposes setting `ALLOW-FROM` via query `parentOrigin` across the entire application to reduce configuration effort.
 
-Hãy thiết kế phương án thay thế với các đầu ra sau:
+Design an alternative approach with the following outputs:
 
-1. Ma trận route, hành động, quyền nhúng và owner cho ba bề mặt.
-2. CSP/XFO tương ứng và policy cho browser không đáp ứng contract nhúng đối tác.
-3. Registry origin đối tác có quyền sửa, ngày xem xét và cách thu hồi.
-4. Một ca nested ancestor, một ca sibling subdomain và một ca cache theo tenant.
-5. Flow xác nhận cho hành động đổi MFA hoặc chuyển quyền quản lý, có ngữ cảnh và kiểm tra server phù hợp.
-6. Tiêu chí PASS phân biệt framing policy chặn với lỗi cookie, mạng hoặc same-origin DOM access.
+1. Matrix of routes, actions, embedding rights, and owners for the three surfaces.
+2. Corresponding CSP/XFO and policy for browsers not satisfying the partner embedding contract.
+3. Partner origin registry with edit permissions, review date, and revocation process.
+4. One nested-ancestor case, one sibling-subdomain case, and one per-tenant cache case.
+5. Confirmation flow for changing MFA or transferring management rights, with appropriate context and server checks.
+6. PASS criteria distinguishing framing-policy blocking from cookie, network, or same-origin DOM access errors.
 
-Kết quả cần chỉ rõ ai được đặt tài liệu vào giao diện của mình, bề mặt đó được cấp những hành động nào và bằng chứng nào xác nhận browser thực thi đúng. Chống clickjacking là giữ sự nhất quán giữa quyền nhúng, quyền nghiệp vụ và ý định mà giao diện trình bày cho người dùng.
+Results must clarify who may place documents inside their UI, which actions that surface is granted, and what evidence confirms browsers enforce properly. Clickjacking defense means maintaining consistency among embedding permissions, business permissions, and the intent the UI presents to users.

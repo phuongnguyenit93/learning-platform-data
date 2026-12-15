@@ -1,145 +1,145 @@
-# Encryption at rest
+# Encryption at Rest
 
-## 1. Mã hóa dữ liệu lưu trữ cần bảo vệ trước ai?
+## 1. Who Does Storage Encryption Need to Protect Against?
 
-Một hệ thống có thể dùng HTTPS cho mọi API nhưng vẫn lưu hồ sơ, file đính kèm hoặc bản sao lưu dưới dạng đọc được nếu người khác lấy được vật mang dữ liệu. Bảo vệ đường truyền không tự bảo vệ những bản dữ liệu đã được ghi xuống nơi lưu trữ.
+A system may use HTTPS for every API yet still store records, attachments, or backups in a readable form if someone obtains the storage medium. Protecting transit paths does not automatically protect data copies already written to storage.
 
-**Encryption at rest** là việc mã hóa dữ liệu khi dữ liệu được lưu giữ. Mục tiêu là làm cho một bên không có quyền sử dụng khóa phù hợp không thể khôi phục nội dung từ bản lưu mà họ có được, trong phạm vi mô hình đe dọa đã xác định.
+**Encryption at rest** is encrypting data while it is stored. The objective is to prevent a party lacking permission to use the appropriate key from recovering content from the stored copy they obtained, within the defined threat model.
 
-Câu “dữ liệu phải được mã hóa at rest” chưa đủ để triển khai. Cần trả lời:
+Saying "data must be encrypted at rest" is insufficient for implementation. One must answer:
 
-1. Dữ liệu nào cần bảo vệ và nó có những bản sao nào?
-2. Bên tấn công có thể lấy ổ đĩa, snapshot, backup, quyền đọc database hay quyền chạy ứng dụng?
-3. Mã hóa diễn ra ở lớp nào, và ở đâu dữ liệu trở lại dạng rõ?
-4. Ai được sử dụng hoặc quản trị khóa?
-5. Nếu dịch vụ khóa lỗi, khóa bị thu hồi hoặc môi trường chính mất, hệ thống ứng xử ra sao?
-6. Bằng chứng nào xác nhận cả tính bí mật lẫn khả năng khôi phục đúng?
+1. Which data needs protection, and what copies of it exist?
+2. Can an attacker obtain disks, snapshots, backups, database read permissions, or application execution permissions?
+3. At which layer does encryption happen, and where does data return to plaintext?
+4. Who is allowed to use or administer keys?
+5. If the key service fails, a key is revoked, or the primary environment is lost, how does the system behave?
+6. What evidence confirms both confidentiality and proper recoverability?
 
-Trong module yêu cầu bảo mật, điểm xuất phát là rủi ro đối với dữ liệu và khả năng kiểm chứng. Tên một thuật toán hay một checkbox của dịch vụ lưu trữ chỉ là một phần của thiết kế.
+In the security requirements module, the starting point is data risk and verifiability. An algorithm name or a storage service checkbox is only one part of the design.
 
-## 2. Phân biệt những mục tiêu dễ bị gộp chung
+## 2. Distinguishing Objectives Often Conflated
 
-| Mục tiêu hoặc cơ chế | Điều nó giải quyết | Điều không được tự suy ra |
+| Objective or mechanism | What it solves | What must not be automatically inferred |
 | --- | --- | --- |
-| Mã hóa khi truyền | Bảo vệ một chặng truyền giữa các điểm kết thúc | Các bản sao lưu trên đĩa cũng đã được mã hóa |
-| Mã hóa khi lưu | Bảo vệ bản lưu theo cơ chế và quyền khóa đã chọn | Người có quyền đọc qua ứng dụng không thể nhận dữ liệu rõ |
-| Kiểm soát truy cập | Quyết định chủ thể được phép thực hiện thao tác nào | Bản dữ liệu bị lấy ra ngoài vẫn không đọc được |
-| Encoding, chẳng hạn Base64 | Chuyển biểu diễn dữ liệu | Nội dung được giữ bí mật |
-| Hashing | Tạo giá trị băm cho một mục đích cụ thể | Có thể giải mã để lấy lại dữ liệu gốc |
-| Giảm thiểu dữ liệu | Tránh lưu hoặc công khai dữ liệu không cần thiết | Mọi dữ liệu còn lại tự được bảo vệ |
+| Encryption in transit | Protects a transmission hop between endpoints | Stored copies on disk are also encrypted |
+| Encryption at rest | Protects stored copies per chosen mechanism and key permissions | Users authorized to read through the application cannot receive plaintext |
+| Access control | Decides which operations a principal is allowed to perform | Data copies extracted externally remain unreadable |
+| Encoding, such as Base64 | Converts data representation | Content is kept confidential |
+| Hashing | Produces hash values for a specific purpose | Can be decrypted to recover original data |
+| Data minimization | Avoids storing or exposing unnecessary data | All remaining data is automatically protected |
 
-Nếu ứng dụng cần đọc lại địa chỉ giao hàng, mã hóa có thể là một thành phần phù hợp. Nếu ứng dụng chỉ cần kiểm tra mật khẩu, yêu cầu thường thuộc cơ chế băm mật khẩu chuyên dụng thay vì lưu mật khẩu bằng mã hóa có thể đảo ngược. [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) nhấn mạnh việc bắt đầu từ threat model, giảm dữ liệu cần lưu và chọn đúng lớp bảo vệ.
+If an application needs to read back a shipping address, encryption can be an appropriate component. If an application only needs to check passwords, requirements usually belong to dedicated password hashing rather than storing passwords with reversible encryption. [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) emphasizes starting from a threat model, minimizing stored data, and choosing the right protection layer.
 
-Mỗi mục tiêu cần điều kiện hoàn thành riêng. Không dùng bằng chứng HTTPS hoặc một phép băm để thay cho bằng chứng mã hóa bản lưu cần khôi phục.
+Each objective requires its own completion criteria. Do not use HTTPS evidence or a hash operation as a substitute for encryption evidence on stored records that require recovery.
 
-## 3. Chọn lớp mã hóa theo ranh giới tấn công
+## 3. Choosing the Encryption Layer by Attack Boundary
 
-Mã hóa có thể được đặt ở nhiều lớp. Thiết kế cần nêu ai nhìn thấy dữ liệu rõ tại mỗi lớp và người tấn công đang được giả định có quyền gì.
+Encryption can be placed at multiple layers. The design must state who sees plaintext at each layer and what permissions the attacker is assumed to hold.
 
-| Lớp | Ví dụ kiến trúc | Ranh giới cần phân tích |
+| Layer | Architecture example | Boundary to analyze |
 | --- | --- | --- |
-| Thiết bị, volume hoặc filesystem | Ổ đĩa được mã hóa và mở khóa khi hệ thống chạy | Mất vật mang dữ liệu so với truy cập vào máy đã mở khóa |
-| Storage service | Object hoặc block được dịch vụ lưu dưới dạng mã hóa | Quyền lấy object qua API của dịch vụ và quyền dùng khóa |
-| Database | Mã hóa file/page/log theo cơ chế của sản phẩm | Bản file bị lấy ngoài hệ thống so với truy vấn hợp lệ qua database |
-| Ứng dụng | Trường hoặc tài liệu được mã hóa trước khi gửi tới nơi lưu | Database/storage có thể giữ ciphertext trong khi dịch vụ được phép mới giải mã |
-| Client phía người dùng | Client mã hóa trước khi server nhận | Phân phối khóa, phục hồi, chia sẻ và những xử lý server còn có thể thực hiện |
+| Device, volume, or filesystem | Disk encrypted and unlocked while the system runs | Loss of physical media versus access to an unlocked machine |
+| Storage service | Objects or blocks stored encrypted by the service | Permission to fetch objects via service API versus permission to use keys |
+| Database | File/page/log encryption per product mechanism | Files extracted outside the system versus valid queries through the database |
+| Application | Fields or documents encrypted before sending to storage | Database/storage can hold ciphertext while only authorized services decrypt |
+| User-side client | Client encrypts before the server receives it | Key distribution, recovery, sharing, and what processing the server can still perform |
 
-Ví dụ, tài liệu [Microsoft về TDE](https://learn.microsoft.com/en-us/sql/relational-databases/security/encryption/transparent-data-encryption) mô tả mã hóa/giải mã I/O của data file và log file, đồng thời có yêu cầu riêng với vật liệu bảo vệ khóa khi phục hồi. Đây là một cơ chế cụ thể của sản phẩm; không nên suy rộng rằng bật mã hóa database tự bao phủ mọi export hoặc file phụ của ứng dụng.
+For example, [Microsoft's documentation on TDE](https://learn.microsoft.com/en-us/sql/relational-databases/security/encryption/transparent-data-encryption) describes encrypting/decrypting data file and log file I/O, along with separate requirements for key-protecting materials during recovery. This is a product-specific mechanism; one should not generalize that enabling database encryption automatically covers every export or auxiliary application file.
 
-Một yêu cầu của dự án có thể là:
+A project requirement may be:
 
-> Snapshot lưu trữ bị sao chép ra ngoài, khi không kèm quyền khóa được cấp theo chính sách, không được cho phép khôi phục nội dung hồ sơ trong phạm vi đã xác định.
+> Storage snapshots copied externally, when unaccompanied by policy-granted key permissions, must not allow recovery of record contents within the defined scope.
 
-Một yêu cầu khác có thể mạnh hơn:
+Another requirement may be stronger:
 
-> Người chỉ có quyền đọc kho object không được nhận nội dung tài liệu rõ; việc giải mã phải đi qua danh tính dịch vụ và chính sách khóa tách biệt.
+> Principals with only object store read permission must not receive plaintext document contents; decryption must pass through a separate service identity and key policy.
 
-Hai yêu cầu không tương đương. Cơ chế đáp ứng yêu cầu thứ nhất có thể chưa đáp ứng yêu cầu thứ hai nếu API kho object tự giải mã cho người được quyền đọc.
+The two requirements are not equivalent. A mechanism satisfying the first requirement may fail the second if the object store API decrypts automatically for authorized readers.
 
-### Không coi nhãn “mã hóa mặc định” là toàn bộ hợp đồng
+### Do Not Treat the "Default Encryption" Label as the Entire Contract
 
-Các nền tảng có mô hình quản lý khóa và phạm vi mã hóa khác nhau. Ví dụ, [tài liệu default encryption của Google Cloud](https://cloud.google.com/docs/security/encryption/default-encryption) phân biệt khóa do nền tảng quản lý với các lựa chọn có mức kiểm soát khách hàng khác nhau.
+Platforms have different key management models and encryption scopes. For example, [Google Cloud's default encryption documentation](https://cloud.google.com/docs/security/encryption/default-encryption) distinguishes platform-managed keys from options with varying levels of customer control.
 
-Trong dự án, cần kiểm tra đúng dịch vụ, loại dữ liệu, quyền sử dụng khóa và cơ chế sao chép. Không suy từ một tuyên bố chung rằng tổ chức đã có quyền audit, luân chuyển hoặc hủy khóa theo mọi yêu cầu của mình.
+In a project, verify the exact service, data types, key usage permissions, and replication mechanisms. Do not infer from a generic statement that the organization already has the ability to audit, rotate, or destroy keys per all of its requirements.
 
-## 4. Inventory phải theo dữ liệu, không chỉ theo database chính
+## 4. Inventory Must Follow the Data, Not Just the Primary Database
 
-Một hồ sơ có thể đi qua nhiều nơi lưu trước khi hết vòng đời. Nếu chỉ mã hóa bảng chính, hệ thống vẫn có thể để lộ bản export hoặc một bản ghi trung gian.
+A record may pass through many storage locations before its lifecycle ends. Encrypting only the primary table can still expose exports or intermediate copies.
 
-Ví dụ một inventory cho chức năng lưu tài liệu:
+Example inventory for a document storage feature:
 
-| Nơi dữ liệu được giữ | Dữ liệu có thể tồn tại | Điều phải xác nhận |
+| Where data is held | Data that may exist | What must be confirmed |
 | --- | --- | --- |
-| Database chính | Metadata, trường nhạy cảm, tham chiếu tài liệu | Cơ chế, trạng thái mã hóa và quyền đọc |
-| Kho file/object | Nội dung tài liệu và phiên bản cũ | Chính sách object, khóa và các bản sao |
-| Replica hoặc vùng dự phòng | Bản phục vụ đọc, bản phục hồi | Cấu hình và khả năng dùng khóa tại đích |
-| Snapshot và backup | Dữ liệu ở thời điểm trước | Mã hóa, retention, khóa cần cho restore |
-| Export và báo cáo | CSV, PDF, archive hoặc file tải xuống | Thời gian tồn tại, nơi lưu, người được nhận |
-| Search index | Trích đoạn, trường tìm kiếm, dữ liệu dẫn xuất | Phạm vi thông tin lộ qua chỉ mục |
-| Hàng đợi bền vững và dead-letter | Payload công việc, sự kiện lỗi | Dữ liệu nào được ghi và trong bao lâu |
-| Cache có persistence | Snapshot hoặc log phục hồi của cache | Phân biệt dữ liệu trong bộ nhớ với bản được ghi xuống |
-| File tạm và thư mục xử lý | Nội dung sau upload, chuyển đổi hoặc giải nén | Lớp bảo vệ, cleanup và quyền truy cập |
-| Log, trace và bản chẩn đoán | Giá trị trường, request, lỗi hoặc dump | Giảm dữ liệu, quyền đọc và bảo vệ bản lưu |
+| Primary database | Metadata, sensitive fields, document references | Mechanism, encryption status, and read permissions |
+| File/object store | Document contents and old versions | Object policies, keys, and copies |
+| Replicas or standby regions | Read-serving copies, recovery copies | Configuration and key usability at destination |
+| Snapshots and backups | Point-in-time data | Encryption, retention, keys needed for restore |
+| Exports and reports | CSV, PDF, archives, or downloadable files | Lifetime, storage location, allowed recipients |
+| Search indexes | Snippets, searchable fields, derived data | Scope of information exposed through indexes |
+| Durable queues and dead-letter | Job payloads, error events | Which data is written and for how long |
+| Persistent caches | Cache snapshots or recovery logs | Distinguish in-memory data from copies written to disk |
+| Temp files and processing dirs | Content after upload, conversion, or extraction | Protection layer, cleanup, and access permissions |
+| Logs, traces, and diagnostics | Field values, requests, errors, or dumps | Data minimization, read permissions, and protection of stored logs |
 
-Danh mục này là ví dụ kiểm kê, không phải khẳng định mọi hệ thống đều có từng thành phần. Những nơi không dùng cần được ghi nhận rõ, thay vì bị bỏ qua vì chưa ai xác nhận.
+This catalog is an inventory example, not a claim that every system has each component. Unused locations should be documented explicitly rather than skipped because no one checked.
 
-Với mỗi mục, đặc tả nên có chủ sở hữu, phân loại dữ liệu, thời gian giữ, cơ chế mã hóa, nguồn khóa và bằng chứng trạng thái thực tế. Các trường dẫn xuất cũng cần được xét: một chỉ mục không có file gốc vẫn có thể chứa đủ nội dung để làm lộ thông tin.
+For each item, the specification should include owner, data classification, retention period, encryption mechanism, key source, and actual status evidence. Derived fields must also be examined: an index without the original file can still hold enough content to leak information.
 
-## 5. Mô hình đe dọa cho dữ liệu lưu trữ
+## 5. Threat Model for Data at Rest
 
-Giả sử hệ thống quản lý tài liệu nội bộ cho nhiều tenant. Nhóm thiết kế cần phân biệt các năng lực tấn công sau:
+Suppose a multi-tenant internal document management system. The design team needs to distinguish the following attacker capabilities:
 
-| Năng lực giả định của bên tấn công | Câu hỏi cần kiểm chứng |
+| Assumed attacker capability | Question to verify |
 | --- | --- |
-| Có bản sao ổ đĩa hoặc snapshot nhưng không có quyền khóa | Nội dung có thể được khôi phục ngoài hệ thống hay không? |
-| Có quyền đọc object lưu trữ nhưng không có quyền giải mã ứng dụng | Luồng đọc có tự trả plaintext hay giữ ciphertext? |
-| Có credential database có thể SELECT | Dữ liệu nào đã được database tự giải mã và dữ liệu nào còn được bảo vệ ở lớp khác? |
-| Chiếm quyền một dịch vụ được phép giải mã | Phạm vi tài liệu và tenant mà dịch vụ đó có thể truy cập là gì? |
-| Có quyền quản trị chính sách khóa | Có thể tự cấp quyền sử dụng khóa hoặc phá khả năng khôi phục không? |
-| Có bản backup cũ cùng vật liệu khóa cũ | Chính sách luân chuyển, giữ khóa và thu hồi ảnh hưởng thế nào? |
-| Có thể thay ciphertext hoặc metadata | Hệ thống có phát hiện sai lệch và từ chối xử lý không? |
+| Holds a disk copy or snapshot without key permissions | Can content be recovered outside the system? |
+| Holds object storage read permission without app decryption permission | Does the read path automatically return plaintext or retain ciphertext? |
+| Holds database credentials able to SELECT | Which data is auto-decrypted by the database and which remains protected at another layer? |
+| Compromises a service permitted to decrypt | What scope of documents and tenants can that service access? |
+| Holds key policy administration permissions | Can they grant themselves key usage or break recoverability? |
+| Holds old backups along with old key material | How do rotation, key retention, and revocation policies apply? |
+| Can alter ciphertext or metadata | Does the system detect tampering and reject processing? |
 
-Không đặt mục tiêu “bảo vệ trước mọi admin” nếu kiến trúc vẫn cho một admin tự cấp cả quyền lấy dữ liệu lẫn quyền giải mã mà không có kiểm soát khác. Cũng không khẳng định mã hóa giữ bí mật trước một tiến trình đã bị chiếm quyền và đang có đủ quyền đọc dữ liệu rõ.
+Do not set a goal of "protect against every admin" if the architecture still lets an admin grant themselves both data retrieval and decryption permissions without other controls. Nor claim encryption keeps data confidential against a compromised process already authorized to read plaintext.
 
-Một mô hình tốt ghi rõ những giả định còn lại. Ví dụ, mã hóa ở ứng dụng có thể giảm rủi ro từ quyền đọc storage, nhưng ứng dụng vẫn cần phân quyền và giới hạn khả năng giải mã theo nhiệm vụ.
+A sound model states remaining assumptions clearly. For instance, application-level encryption can reduce risks from storage read permissions, yet the application still needs authorization and least-privilege limits on decryption capability.
 
-## 6. Envelope encryption và vai trò của các loại khóa
+## 6. Envelope Encryption and the Roles of Key Types
 
-Envelope encryption tách khóa mã hóa dữ liệu khỏi khóa bảo vệ khóa đó. **DEK** là khóa dùng cho dữ liệu; **KEK** bảo vệ DEK. Bản DEK đã được bọc có thể đi cùng ciphertext, còn quyền khôi phục DEK được kiểm soát qua hệ thống khóa. Mô hình này được giải thích trong [tài liệu envelope encryption của Cloud KMS](https://cloud.google.com/kms/docs/envelope-encryption).
+Envelope encryption separates the data encryption key from the key protecting that key. The **DEK** is the key used for data; the **KEK** protects the DEK. The wrapped DEK can travel alongside the ciphertext, while DEK recovery permissions are controlled via the key system. This model is explained in [Cloud KMS envelope encryption documentation](https://cloud.google.com/kms/docs/envelope-encryption).
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
-Nội dung rõ ── dùng DEK ──> Nội dung mã hóa
-                              │
-DEK ── được bảo vệ bằng KEK ──> DEK đã bọc
-                              │
-                    Lưu envelope có phiên bản
+Plaintext content ── using DEK ──> Encrypted content
+                                     │
+DEK ── protected by KEK ───────────> Wrapped DEK
+                                     │
+                           Store versioned envelope
 
-Khi đọc:
-Quyền hợp lệ → hệ thống khóa khôi phục DEK
-            → xác minh và giải mã nội dung
-            → dùng dữ liệu rõ trong phạm vi được phép
+On read:
+Valid permissions → key system recovers DEK
+                  → verify and decrypt content
+                  → use plaintext within authorized scope
 ```
 
-Các câu hỏi của yêu cầu bảo mật không biến mất khi dùng mô hình này:
+Security requirement questions do not vanish when using this model:
 
-- Một DEK phục vụ tài liệu, nhóm dữ liệu hay đơn vị nào?
-- KEK được gắn với tenant hoặc môi trường theo quy tắc nào?
-- Danh tính nào được bọc khóa, tháo bọc và quản trị khóa?
-- DEK rõ có tồn tại trong tiến trình nào, trong bao lâu?
-- Những metadata nào cần để đọc lại và chúng được kiểm tra thế nào?
-- Khi một khóa không còn được dùng để ghi mới, dữ liệu cũ được xử lý ra sao?
+- Does one DEK serve a document, a data group, or which unit?
+- Under what rules is a KEK bound to a tenant or environment?
+- Which identities may wrap, unwrap, and administer keys?
+- In which process does plaintext DEK exist, and for how long?
+- What metadata is needed to read back, and how is it verified?
+- When a key is no longer used for new writes, how is old data handled?
 
-Trong profile minh họa của dự án, KEK có thể được giữ trong KMS/HSM theo cơ chế không xuất vật liệu khóa ra ứng dụng. DEK rõ vẫn có thể cần xuất hiện trong tiến trình thực hiện mã hóa dữ liệu. Vì vậy, không được kết luận rằng “dùng KMS” đồng nghĩa không có khóa nhạy cảm trong bộ nhớ ứng dụng.
+In the project's illustrative profile, KEKs may be held in a KMS/HSM under a mechanism that never exports key material to the application. Plaintext DEKs may still need to appear in the process performing data encryption. Therefore, never conclude that "using KMS" means no sensitive keys exist in application memory.
 
-## 7. Bí mật, tính toàn vẹn và ngữ cảnh dữ liệu
+## 7. Confidentiality, Integrity, and Data Context
 
-Nếu ứng dụng tự mã hóa tài liệu, thiết kế thường cần cả bảo mật nội dung lẫn phát hiện thay đổi trái phép. Primitive AEAD cung cấp mã hóa có xác thực; associated data được xác thực nhưng không được giữ bí mật. Những thuộc tính này được mô tả trong [tài liệu AEAD của Tink](https://developers.google.com/tink/aead).
+If the application encrypts documents itself, the design usually needs both content confidentiality and tamper detection. AEAD primitives provide authenticated encryption; associated data is authenticated but not kept confidential. These properties are described in [Tink AEAD documentation](https://developers.google.com/tink/aead).
 
-Ví dụ, dự án có thể muốn một ciphertext của tài liệu A không được chấp nhận như tài liệu B hoặc chuyển từ tenant này sang tenant khác. Thiết kế có thể ràng buộc ngữ cảnh mong đợi bằng cơ chế associated data của profile đã chọn.
+For example, a project may want ciphertext for document A not to be accepted as document B or moved from one tenant to another. The design can bind the expected context using the associated data mechanism of the chosen profile.
 
-Một tập ngữ cảnh minh họa:
+An illustrative context set:
 
 ```json
 {
@@ -150,33 +150,33 @@ Một tập ngữ cảnh minh họa:
 }
 ```
 
-Các giá trị phải được lựa chọn theo chính sách metadata. Không đưa mật khẩu, nội dung tài liệu hoặc thông tin cá nhân vào associated data chỉ vì nó nằm gần thao tác mã hóa.
+Values must be chosen according to metadata policy. Do not place passwords, document content, or personal information into associated data merely because it sits near the encryption operation.
 
-Với một dịch vụ cụ thể, ý nghĩa “context” cần được đọc đúng tài liệu. Chẳng hạn [AWS KMS encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html) không được mã hóa và có thể xuất hiện trong audit log. Không mặc định metadata mật mã là một kênh giữ bí mật.
+For a specific service, the meaning of "context" must be read from its exact documentation. For instance, [AWS KMS encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html) is not encrypted and may appear in audit logs. Do not assume cryptographic metadata is a confidentiality channel.
 
-### Ngữ cảnh mong đợi không chỉ lấy từ envelope không tin cậy
+### Expected Context Must Not Come Solely from an Untrusted Envelope
 
-Giả sử một request được phép đọc tài liệu của tenant A. Nếu ứng dụng lấy `tenantRef` trong envelope bị thay rồi tự dùng nó làm nguồn quyết định duy nhất, việc ràng buộc không phản ánh tài nguyên mà request thực sự được phép truy cập.
+Suppose a request is authorized to read tenant A's document. If the application reads a tampered `tenantRef` from the envelope and uses it as the sole source of truth, the binding fails to reflect the resource the request is actually permitted to access.
 
-Trong thiết kế minh họa, ngữ cảnh mong đợi phải được xây dựng từ danh tính, tài nguyên và metadata có thẩm quyền của luồng xử lý. Envelope cung cấp dữ liệu cần để giải mã, nhưng không tự cấp quyền cho tenant hoặc tài liệu được ghi trong nó.
+In the illustrative design, expected context must be constructed from the authoritative identity, resource, and metadata of the processing flow. The envelope provides the data needed for decryption, but does not by itself authorize the tenant or document recorded within it.
 
-### Nonce, IV và giới hạn sử dụng khóa
+### Nonce, IV, and Key Usage Limits
 
-Các bộ mã hóa có quy tắc khác nhau về nonce/IV, kích thước và số lần sử dụng dưới một khóa. Profile phải chọn bộ thuật toán cùng implementation được duyệt và nêu cách tuân thủ các giới hạn đó.
+Ciphers have different rules regarding nonces/IVs, sizes, and usage counts under a single key. The profile must choose approved algorithms and implementations and specify how those limits are respected.
 
-Không đặt một nonce cố định để dễ kiểm thử, không suy từ record ID sang nonce một cách tùy ý và không cho rằng retry thao tác ghi luôn được tái sử dụng mọi vật liệu trước đó. Cần dùng cơ chế quản lý nonce của thư viện hoặc thiết kế đã được kiểm chứng cho profile cụ thể.
+Do not set a fixed nonce for easy testing, derive a nonce arbitrarily from a record ID, or assume write retries can always reuse all prior material. Use library nonce management or a design verified for the specific profile.
 
-Đối với file lớn hoặc xử lý theo chunk, ranh giới chunk, thứ tự và xác thực toàn bộ luồng cần thuộc một định dạng được thiết kế phù hợp. Không tự chia file rồi lặp một tham số mật mã cho mọi phần.
+For large files or chunked processing, chunk boundaries, ordering, and whole-stream authentication must follow a properly designed format. Do not split a file yourself and repeat a cryptographic parameter across all parts.
 
-### Xác thực ciphertext không đồng nghĩa chống rollback nghiệp vụ
+### Ciphertext Authentication Does Not Equal Business Anti-Rollback
 
-Một bản ciphertext cũ nhưng hợp lệ có thể vẫn vượt qua kiểm tra mật mã. Nếu nghiệp vụ phải ngăn việc phục hồi một phiên bản cũ trái phép, hệ thống cần kiểm soát version hoặc trạng thái hiện hành phù hợp.
+An old yet valid ciphertext can still pass cryptographic checks. If the business must prevent unauthorized restoration of an older version, the system needs appropriate version or current-state controls.
 
-Không dùng một tag hợp lệ làm bằng chứng rằng dữ liệu là phiên bản mới nhất hoặc rằng người gọi được phép xem nó.
+Do not use a valid tag as proof that data is the latest version or that the caller is authorized to view it.
 
-## 8. Định dạng bản lưu phải có khả năng quản lý phiên bản
+## 8. Storage Formats Must Support Version Management
 
-Một envelope minh họa có thể gồm:
+An illustrative envelope may contain:
 
 ```json
 {
@@ -188,26 +188,26 @@ Một envelope minh họa có thể gồm:
 }
 ```
 
-Đây là mô hình minh họa, không phải định dạng bắt buộc của một nhà cung cấp. Tùy thư viện, nonce và tag có thể nằm trong payload hoặc được biểu diễn thành trường riêng. Các placeholder không chứa vật liệu thật.
+This is an illustrative model, not a mandatory vendor format. Depending on the library, nonce and tag may reside inside the payload or be represented as separate fields. Placeholders contain no real material.
 
-Yêu cầu của dự án cần xác định:
+Project requirements must define:
 
-1. Danh mục profile và phiên bản được phép đọc, ghi.
-2. Cách parse có giới hạn, kiểm tra kích thước và từ chối dữ liệu không được hỗ trợ.
-3. Cách chọn khóa từ danh mục được phép, không từ một URL hoặc đường dẫn tùy ý trong bản lưu.
-4. Những metadata nào được ràng buộc bằng cơ chế mật mã.
-5. Cách cập nhật envelope và metadata nghiệp vụ nhất quán khi ghi.
-6. Cách chuyển đổi dữ liệu mà không tạo một nhánh fallback plaintext ngoài kiểm soát.
+1. The catalog of profiles and versions allowed for reading and writing.
+2. Bounded parsing, size checks, and rejection of unsupported data.
+3. How keys are selected from the allowed catalog, not from an arbitrary URL or path in the stored record.
+4. Which metadata is cryptographically bound.
+5. How envelopes and business metadata are updated consistently on write.
+6. How data is transitioned without creating an uncontrolled plaintext fallback branch.
 
-Một tên key hoặc profile trong bản lưu không tự chứng minh rằng nó được phép dùng cho request hiện tại. Việc giải quyết key reference phải đi qua chính sách tin cậy và phạm vi tenant/môi trường.
+A key or profile name in a stored record does not prove it is permitted for the current request. Resolving a key reference must pass through trust policy and tenant/environment scoping.
 
-Không thử giải mã theo hàng loạt profile tùy ý rồi trả kết quả đầu tiên parse được. Cũng không coi một lỗi parse là dấu hiệu chắc chắn dữ liệu thuộc định dạng plaintext cũ.
+Do not try decrypting across a sequence of arbitrary profiles and return the first one that parses. Nor treat a parse failure as certain proof that data belongs to an old plaintext format.
 
-## 9. Luồng ghi và đọc có kiểm soát
+## 9. Controlled Write and Read Flows
 
-Mã giả dưới đây thể hiện trách nhiệm của một kiến trúc envelope ở ứng dụng, không phải implementation mật mã có thể sao chép thay cho thư viện.
+The pseudocode below expresses the responsibilities of an application-level envelope architecture, not a cryptographic implementation to copy instead of a library.
 
-### Luồng ghi
+### Write Flow
 
 ```text
 storeDocument(identity, documentRef, plaintext):
@@ -236,7 +236,7 @@ storeDocument(identity, documentRef, plaintext):
         releaseSensitiveMaterialAccordingToRuntimeCapabilities(keyMaterial)
 ```
 
-### Luồng đọc
+### Read Flow
 
 ```text
 readDocument(identity, documentRef):
@@ -257,268 +257,268 @@ readDocument(identity, documentRef):
         releaseSensitiveMaterialAccordingToRuntimeCapabilities(keyMaterial)
 ```
 
-Trong implementation thực, cần bảo đảm không sử dụng dữ liệu như đã hợp lệ trước khi bước xác minh tương ứng hoàn tất. Với streaming, hành vi này phải theo bảo đảm của primitive và định dạng luồng được chọn.
+In an actual implementation, ensure data is not used as valid before the corresponding verification step finishes. For streaming, this behavior must follow the guarantees of the chosen primitive and stream format.
 
-Tên hàm dọn vật liệu nhạy cảm không phải lời hứa rằng runtime đã xóa mọi bản sao trong bộ nhớ. Đặc biệt với Java, object, chuỗi và hoạt động của runtime có thể tạo các bản sao ngoài kiểm soát trực tiếp. Yêu cầu cần phản ánh khả năng thực tế, hạn chế lưu giữ và bảo vệ bản chẩn đoán thay vì cam kết xóa sạch tuyệt đối không có bằng chứng.
+The name of a sensitive-material cleanup function is not a promise that the runtime erased every copy in memory. Especially in Java, objects, strings, and runtime activity can create copies beyond direct control. Requirements should reflect practical capabilities, limit retention, and protect diagnostics rather than promising absolute erasure without evidence.
 
-## 10. Quyền dữ liệu và quyền khóa phải được xét cùng nhau
+## 10. Data Permissions and Key Permissions Must Be Evaluated Together
 
-Một principal có thể được phép lấy ciphertext nhưng không được phép giải mã. Một principal khác có quyền quản trị khóa nhưng không nên trực tiếp đọc nội dung nghiệp vụ. Thiết kế cần phân biệt rõ các quyền này.
+One principal may be permitted to retrieve ciphertext without being permitted to decrypt. Another principal may hold key administration permissions without needing to read business contents directly. The design must distinguish these permissions clearly.
 
-Ví dụ ma trận cho dự án tài liệu:
+Example matrix for the document project:
 
-| Chủ thể | Đọc bản lưu | Sử dụng khóa giải mã | Quản trị khóa | Mục đích |
+| Principal | Read stored data | Use decryption key | Administer keys | Purpose |
 | --- | --- | --- | --- | --- |
-| Dịch vụ tài liệu | Trong phạm vi được cấp | Theo profile và chính sách | Không mặc định | Phục vụ request đã phân quyền |
-| Dịch vụ sao lưu | Bản dữ liệu cần sao lưu | Chỉ khi thiết kế thật sự cần | Không mặc định | Tạo và kiểm tra backup |
-| Người quản trị storage | Theo nhiệm vụ vận hành | Không tự suy ra từ quyền storage | Không mặc định | Quản lý hạ tầng lưu trữ |
-| Người quản trị khóa | Theo nhiệm vụ được cấp | Có thể tách khỏi quyền dùng khóa | Theo quy trình thay đổi | Quản lý vòng đời khóa |
-| Tác vụ phục hồi | Theo phiên diễn tập/sự cố được cấp | Đúng khóa và phạm vi cần phục hồi | Không mặc định | Restore có kiểm soát |
+| Document service | Within granted scope | Per profile and policy | Not by default | Serve authorized requests |
+| Backup service | Data needed for backup | Only if genuinely required by design | Not by default | Create and verify backups |
+| Storage administrator | Per operational duties | Not inferred from storage permissions | Not by default | Manage storage infrastructure |
+| Key administrator | Per granted duties | Can be separated from key usage | Per change procedure | Manage key lifecycle |
+| Recovery job | Per granted drill/incident session | Exact keys and scope needed for recovery | Not by default | Controlled restore |
 
-Đây là ví dụ phân tách trách nhiệm, không phải mô hình IAM áp dụng sẵn cho mọi sản phẩm. Cần kiểm tra khả năng một chủ thể tự cấp thêm quyền hoặc đi qua một đường khác để kết hợp quyền dữ liệu và khóa.
+This is an example of separation of duties, not a ready-made IAM model for every product. Check whether a principal can grant itself additional permissions or take another path to combine data and key permissions.
 
-### Nhiều tenant không tự được cách ly chỉ vì có nhiều key ID
+### Multiple Tenants Are Not Automatically Isolated Just by Having Multiple Key IDs
 
-Một key cho mỗi tenant có thể hỗ trợ phân tách, nhưng nếu cùng dịch vụ được phép giải mã mọi key mà không kiểm tra tenant, tên khóa riêng không sửa được lỗi truy cập chéo.
+One key per tenant can aid separation, yet if the same service is allowed to decrypt every key without checking tenant, distinct key names will not fix cross-access bugs.
 
-Yêu cầu cần ràng buộc danh tính, tài nguyên, key reference và context có thẩm quyền. Việc client tự gửi tenant ID không được coi là quyết định cho phép chọn khóa tương ứng.
+Requirements must bind authoritative identity, resource, key reference, and context. A client sending a tenant ID must not be treated as authorizing selection of the corresponding key.
 
-Phạm vi môi trường cũng cần rõ: dữ liệu và khóa production không nên tự chảy sang môi trường phát triển chỉ vì một công cụ restore hỗ trợ điều đó.
+Environment scoping must also be clear: production data and keys should not automatically flow into development environments merely because a restore tool supports it.
 
-## 11. Luân chuyển, rewrap và mã hóa lại là các thao tác khác nhau
+## 11. Rotation, Rewrapping, and Re-Encryption Are Different Operations
 
-Trong một mô hình khóa nhiều lớp, “đã rotate” có thể nói về nhiều việc:
+In a multi-layer key model, "rotated" can refer to several things:
 
-| Thao tác | Điều thay đổi | Câu hỏi cần kiểm chứng |
+| Operation | What changes | Question to verify |
 | --- | --- | --- |
-| Chọn khóa hoặc phiên bản cho ghi mới | Chính sách của những lần mã hóa sau | Dữ liệu mới thực sự dùng lựa chọn đã duyệt chưa? |
-| Thay vật liệu khóa trong dịch vụ khóa | Vật liệu hiện hành theo cơ chế nhà cung cấp | Dữ liệu cũ được đọc bằng cơ chế nào? |
-| Rewrap DEK | Bản bọc của khóa dữ liệu | Ciphertext dữ liệu và metadata có còn nhất quán không? |
-| Mã hóa lại payload | Ciphertext và có thể DEK/profile | Có migration đầy đủ, xác minh và phục hồi lỗi từng phần không? |
+| Selecting a key or version for new writes | Policy for subsequent encryptions | Does new data actually use the approved choice? |
+| Replacing key material inside the key service | Current active material per provider mechanism | How is old data read? |
+| Rewrapping DEKs | The wrapped copy of the data key | Do data ciphertext and metadata remain consistent? |
+| Re-encrypting payloads | Ciphertext and possibly DEK/profile | Is there complete migration, verification, and partial-failure recovery? |
 
-Ví dụ, [AWS KMS mô tả rotation](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html) là thay vật liệu hiện hành, đồng thời vẫn sử dụng vật liệu tương ứng để giải mã ciphertext cũ. Vì vậy, không được coi một sự kiện rotation là bằng chứng mọi payload và mọi bản backup đã được mã hóa lại.
+For example, [AWS KMS describes rotation](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html) as changing the active material while continuing to use corresponding material to decrypt older ciphertexts. Therefore, a rotation event must not be treated as proof that every payload and every backup has been re-encrypted.
 
-Yêu cầu của dự án nên nêu trigger, thời hạn và phạm vi từng loại thay đổi. Những trigger có thể gồm lịch chính sách, nghi lộ khóa, đổi profile hoặc chuyển môi trường.
+Project requirements should state triggers, deadlines, and scope for each change type. Triggers may include policy schedules, suspected key exposure, profile changes, or environment moves.
 
-### Migration cần có trạng thái và khả năng kiểm tra
+### Migration Requires State and Verifiability
 
-Một kế hoạch có thể chia dữ liệu thành các nhóm phiên bản, ghi mới theo profile mục tiêu và chuyển dữ liệu cũ theo một tác vụ có theo dõi. Cần xử lý được lỗi giữa chừng, request đồng thời và việc một bản ghi đã được cập nhật trong lúc migration chạy.
+A plan may partition data into version groups, write new data under the target profile, and convert old data via a tracked job. Mid-flight failures, concurrent requests, and records updated while migration runs must all be handled.
 
-Không chỉ dùng tỷ lệ “đã đổi được đa số” để tuyên bố hoàn tất nếu yêu cầu bao phủ toàn bộ tập dữ liệu. Cần kiểm kê những mục còn lại, bản sao lịch sử và ngoại lệ có owner.
+Do not rely only on "majority converted" percentages to declare completion if requirements cover the entire dataset. Inventory remaining items, historical copies, and owned exceptions.
 
-Trong thời gian tương thích, việc hỗ trợ đọc dữ liệu cũ phải có ranh giới định dạng và thời hạn rõ. Không mở một nhánh tự đoán plaintext cho mọi lỗi giải mã.
+During compatibility windows, support for reading old data must have clear format boundaries and deadlines. Do not open a plaintext-guessing branch for every decryption failure.
 
-## 12. Backup và phục hồi phải bao gồm phụ thuộc khóa
+## 12. Backup and Recovery Must Include Key Dependencies
 
-Một file backup tồn tại chưa đủ chứng minh hệ thống có thể phục hồi. Ngoài dữ liệu, môi trường đích có thể cần đúng vật liệu khóa hoặc quyền sử dụng dịch vụ khóa, metadata, phiên bản định dạng và cấu hình liên quan.
+An existing backup file is insufficient to prove the system can recover. Besides data, the target environment may need the right key material or key service permissions, metadata, format versions, and related configuration.
 
-Với một sản phẩm cụ thể như SQL Server TDE, [Microsoft nêu yêu cầu bảo quản certificate và private key phù hợp để mở lại backup được bảo vệ](https://learn.microsoft.com/en-us/sql/relational-databases/security/encryption/transparent-data-encryption#tde-and-backups). Phụ thuộc thực tế của các nền tảng khác phải được xác nhận theo đúng cơ chế đang dùng.
+For a specific product like SQL Server TDE, [Microsoft states requirements to preserve certificates and private keys to reopen protected backups](https://learn.microsoft.com/en-us/sql/relational-databases/security/encryption/transparent-data-encryption#tde-and-backups). Actual dependencies of other platforms must be confirmed per the exact mechanism in use.
 
-Một yêu cầu phục hồi của dự án nên nêu:
+A project recovery requirement should state:
 
-1. Tập dữ liệu và thời điểm cần khôi phục.
-2. Khóa hoặc phiên bản nào vẫn cần cho các bản lưu còn retention.
-3. Ai được cấp quyền phục hồi và trong môi trường nào.
-4. Cách khôi phục quyền khóa mà không phát tán vật liệu rõ tùy tiện.
-5. Thời gian và mức mất dữ liệu chấp nhận được theo mục tiêu hệ thống.
-6. Cách xác minh dữ liệu đúng mà không đưa nội dung nhạy cảm vào báo cáo kiểm thử.
+1. The dataset and point in time to recover.
+2. Which keys or versions remain needed for backups within retention.
+3. Who is granted recovery permissions and in which environment.
+4. How key permissions are restored without arbitrarily distributing plaintext material.
+5. Acceptable recovery time and data loss objectives per system goals.
+6. How accurate data is verified without placing sensitive content into test reports.
 
-Diễn tập nên thực hiện trên môi trường được kiểm soát với dữ liệu phù hợp. Không coi việc ứng dụng vẫn đọc được database hiện tại là bằng chứng rằng backup tại một vùng khác có thể được mở sau sự cố mất môi trường chính.
+Drills should run in a controlled environment with appropriate data. Do not treat the application still reading the current database as proof that backups in another region can be opened after losing the primary environment.
 
-### Bản sao cũ vẫn thuộc phạm vi yêu cầu
+### Old Copies Remain Within Requirement Scope
 
-Nếu một bản export hoặc backup cũ còn lưu plaintext, bật mã hóa cho dữ liệu mới không làm bản cũ tự được bảo vệ. Kế hoạch cần xác định cách xử lý các bản lưu trước thay đổi theo retention và quyền thao tác được cấp.
+If an old export or backup still stores plaintext, enabling encryption for new data does not automatically protect old copies. Plans must determine how pre-change copies are handled under retention and granted operational permissions.
 
-Không xóa vật liệu khóa còn cần cho backup chỉ vì payload hoạt động đã được chuyển sang profile mới. Việc ngừng dùng để ghi và việc không còn cần để đọc là hai mốc khác nhau.
+Do not delete key material still needed for backups simply because active payloads moved to a new profile. Retiring a key for writes and no longer needing it for reads are two distinct milestones.
 
-## 13. Khi dịch vụ khóa hoặc thao tác giải mã thất bại
+## 13. When the Key Service or Decryption Operations Fail
 
-Các tình huống cần được đặc tả riêng gồm:
+Scenarios requiring explicit specification include:
 
-- Dịch vụ khóa không khả dụng hoặc timeout.
-- Danh tính dịch vụ không còn quyền dùng khóa.
-- Key reference không thuộc danh mục được phép.
-- Khóa hoặc phiên bản cần thiết không thể sử dụng theo trạng thái hiện tại.
-- Ciphertext, tag hoặc context không đáp ứng kiểm tra.
-- Bản lưu thiếu hoặc sai metadata.
+- Key service unavailable or timing out.
+- Service identity no longer permitted to use the key.
+- Key reference outside the allowed catalog.
+- Required key or version unusable in its current state.
+- Ciphertext, tag, or context failing checks.
+- Stored record missing or having invalid metadata.
 
-Thuộc tính bắt buộc trong thiết kế minh họa là **không rơi về lưu hoặc trả plaintext ngoài chính sách để giữ khả dụng**.
+A mandatory property in the illustrative design is **not falling back to storing or returning out-of-policy plaintext to preserve availability**.
 
-Nếu không thể mã hóa dữ liệu cần bảo vệ, luồng ghi phải thất bại theo hợp đồng hoặc dùng một đường đệm đã được bảo vệ và phê duyệt từ trước. Không ghi tạm nội dung rõ vào một thư mục không thuộc inventory rồi hứa sẽ mã hóa sau.
+If data requiring protection cannot be encrypted, the write path must fail per contract or use a pre-approved, protected buffering path. Do not temporarily write plaintext into an uninventoried directory while promising to encrypt it later.
 
-Nếu không thể xác minh và giải mã, không trả dữ liệu rỗng như thể thành công, không dùng một bản cũ tùy ý và không gửi chi tiết khóa hoặc nội dung bản lưu trong response lỗi.
+If verification and decryption fail, do not return empty data as if successful, do not substitute an arbitrary old copy, and do not send key details or stored contents in error responses.
 
-### Cache khóa làm thay đổi độ trễ thu hồi
+### Key Caching Changes Revocation Latency
 
-Nếu ứng dụng cache DEK hoặc vật liệu có thể dùng để giải mã, việc thay quyền ở dịch vụ khóa không nhất thiết chặn ngay mọi thao tác trong tiến trình đã có vật liệu đó. Cache plaintext sau giải mã còn tạo một phụ thuộc khác.
+If the application caches DEKs or material usable for decryption, changing permissions in the key service does not necessarily block operations immediately inside processes already holding that material. Caching decrypted plaintext creates another dependency.
 
-Chính sách phải quy định phạm vi, thời gian giữ và hành vi invalidation. Không cam kết “thu hồi khóa có hiệu lực tức thì ở mọi nơi” nếu thiết kế vẫn có các bản sao vật liệu hoặc dữ liệu rõ chưa được kiểm soát.
+Policies must specify scope, retention duration, and invalidation behavior. Do not promise "key revocation takes effect instantly everywhere" if the design still holds uncontrolled copies of key material or plaintext.
 
-Khả năng retry cũng cần gắn với tính nhất quán của thao tác. Timeout lúc lưu envelope không tự chứng minh dữ liệu chưa được ghi; cơ chế phục hồi phải tránh tạo bản trùng hoặc mất đồng bộ metadata.
+Retry capability must also tie to operation consistency. A timeout while saving an envelope does not prove data was not written; recovery mechanisms must avoid creating duplicates or desynchronizing metadata.
 
-## 14. Xóa khóa và xóa dữ liệu không thể đánh đồng
+## 14. Key Deletion and Data Deletion Cannot Be Equated
 
-Tổ chức có thể dùng việc loại bỏ khả năng giải mã như một phần của chiến lược kết thúc vòng đời dữ liệu. Để có ý nghĩa, cần biết những khóa nào thực sự bảo vệ tập dữ liệu, có bản sao vật liệu ở đâu và liệu plaintext đã tồn tại ngoài lớp đó hay chưa.
+Organizations may use removing decryption capability as part of a data end-of-lifecycle strategy. To be meaningful, one must know which keys actually protect the dataset, where copies of key material exist, and whether plaintext already exists outside that layer.
 
-Một khóa dùng chung cho nhiều tenant hoặc nhiều nhóm dữ liệu có thể không phù hợp để xóa riêng một hồ sơ. Ngược lại, chỉ xóa một bản wrapped DEK ở database hoạt động chưa giải quyết các bản sao lịch sử có thể còn giữ cùng thông tin.
+A key shared across multiple tenants or data groups may be unsuitable for deleting an individual record. Conversely, deleting only a wrapped DEK copy in the active database does not address historical copies that may still hold the same information.
 
-Yêu cầu cần xác định:
+Requirements must define:
 
-- Đơn vị dữ liệu được áp dụng chính sách xóa.
-- Quan hệ giữa đơn vị đó và hệ thống khóa.
-- Các bản backup, replica, export cùng cache liên quan.
-- Quy trình quyền hạn và kiểm tra phụ thuộc trước thao tác khó phục hồi.
-- Bằng chứng hoàn tất và giới hạn của kết luận.
+- The unit of data to which the deletion policy applies.
+- The relationship between that unit and the key system.
+- Related backups, replicas, exports, and caches.
+- Authorization workflow and dependency checks prior to hard-to-reverse operations.
+- Completion evidence and limitations of the conclusion.
 
-Không dùng bài thử hủy khóa production để chứng minh cơ chế. Những phép thử ảnh hưởng khả năng khôi phục phải dùng dữ liệu và khóa thử trong môi trường thích hợp, cùng mục tiêu kiểm chứng đã được xác định.
+Do not run production key-destruction tests to prove the mechanism. Tests impacting recoverability must use test data and test keys in an appropriate environment with defined verification goals.
 
-## 15. Dữ liệu rõ vẫn xuất hiện ở nơi sử dụng hợp lệ
+## 15. Plaintext Still Appears Where Legitimate Use Occurs
 
-Khi một dịch vụ được phép giải mã để xử lý, dữ liệu rõ có thể đi vào bộ nhớ, serializer, response, file xử lý hoặc thư viện bên ngoài. Mã hóa bản lưu không giảm trách nhiệm kiểm soát các đường này.
+When a service is permitted to decrypt for processing, plaintext can enter memory, serializers, responses, processing files, or external libraries. Storage encryption does not reduce responsibility for controlling these paths.
 
-Ví dụ, một pipeline giải mã tài liệu rồi ghi toàn bộ nội dung vào log để chẩn đoán đã tạo một bản lưu mới. Một công cụ chuyển đổi file có thể ghi file tạm ngoài volume được bảo vệ. Một search index có thể giữ trích đoạn quá rộng.
+For example, a pipeline decrypting a document and logging full content for diagnostics has created a new storage location. A file converter may write temporary files outside protected volumes. A search index may store overly broad snippets.
 
-Vì vậy, các yêu cầu bổ sung nên gồm:
+Therefore, additional requirements should include:
 
-- Chỉ giải mã phần dữ liệu cần cho tác vụ được phép.
-- Giới hạn thời gian giữ plaintext và quyền đọc kênh xử lý.
-- Không đưa key material hoặc nội dung nhạy cảm vào log/trace theo mặc định.
-- Quản lý file tạm, dump và bản chẩn đoán theo inventory.
-- Áp dụng phân quyền và giảm thiểu dữ liệu trước khi tạo response.
-- Bảo vệ đường truyền giữa các thành phần khi dữ liệu di chuyển.
+- Decrypt only the portion of data needed for the authorized task.
+- Limit plaintext retention time and read permissions on processing channels.
+- Do not put key material or sensitive content into logs/traces by default.
+- Manage temp files, dumps, and diagnostics under the inventory.
+- Apply authorization and data minimization before constructing responses.
+- Protect transit paths between components as data moves.
 
-Mã hóa cũng không nhất thiết che mọi metadata như kích thước, thời điểm, số bản ghi hoặc quan hệ truy cập. Nếu những thông tin đó nhạy cảm với mô hình đe dọa, cần yêu cầu riêng thay vì mặc định ciphertext đã giấu mọi thứ.
+Encryption also does not necessarily hide all metadata such as size, timestamps, record counts, or access patterns. If those details are sensitive under the threat model, separate requirements are needed rather than assuming ciphertext hides everything.
 
-### Nhu cầu tìm kiếm không phải lý do tự đổi cơ chế mật mã
+### Search Needs Are Not a Reason to Swap Cryptographic Mechanisms Arbitrarily
 
-Ứng dụng có thể cần tìm theo một trường đã được bảo vệ. Không tự chuyển sang một chế độ xác định hoặc tạo hash của dữ liệu dễ đoán chỉ để truy vấn hoạt động.
+An application may need to search by a protected field. Do not switch to a deterministic mode or create hashes of predictable data merely to make queries work.
 
-Thiết kế tìm kiếm trên dữ liệu được bảo vệ phải nêu khả năng rò rỉ mẫu, tập dữ liệu ứng viên và quyền truy vấn. Nếu chức năng không cần giữ toàn bộ nội dung, giảm dữ liệu hoặc đổi mô hình nghiệp vụ có thể là một phần của giải pháp.
+Designs for searching protected data must state pattern-leakage possibilities, candidate datasets, and query permissions. If a feature does not need to keep full content, data minimization or changing the business model can be part of the solution.
 
-## 16. Mẫu yêu cầu bảo mật có thể nghiệm thu
+## 16. Verifiable Security Requirements Template
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| REST-ENC-01 | Có inventory các nơi lưu dữ liệu thuộc phân loại cần bảo vệ, gồm bản sao và dữ liệu dẫn xuất | Đối chiếu luồng dữ liệu với database, file, backup, export và kênh trung gian |
-| REST-ENC-02 | Mỗi nhóm dữ liệu có threat model và lớp mã hóa phù hợp với quyền tấn công giả định | Tài liệu nêu rõ điểm plaintext xuất hiện và những quyền mã hóa không thay thế |
-| REST-ENC-03 | Profile thuật toán, thư viện và tham số được kiểm soát; không có cơ chế tự sáng tác | Danh mục profile và đường thực thi khớp cấu hình đang dùng |
-| REST-ENC-04 | Quyền dữ liệu, quyền sử dụng khóa và quyền quản trị khóa được phân định theo nhiệm vụ | Thử quyền với các danh tính khác nhau trong môi trường kiểm chứng |
-| REST-ENC-05 | Bản lưu ứng dụng có định dạng phiên bản và ràng buộc ngữ cảnh phù hợp | Thử metadata sai, context sai và chuyển bản lưu giữa tài nguyên/tenant |
-| REST-ENC-06 | Nonce và các giới hạn sử dụng được quản lý theo profile, bao gồm retry và xử lý file lớn | Đối chiếu cơ chế thư viện, quy tắc cấp vật liệu và các đường ghi |
-| REST-ENC-07 | Lỗi khóa hoặc xác minh không tạo fallback plaintext hay dữ liệu giả thành công | Gây lỗi có kiểm soát và kiểm tra cả storage lẫn output |
-| REST-ENC-08 | Rotation, rewrap và mã hóa lại có phạm vi cùng tiêu chí hoàn tất riêng | Báo cáo theo phiên bản, dữ liệu tồn đọng và bản sao liên quan |
-| REST-ENC-09 | Backup được bảo vệ và có thể restore với quyền, khóa, metadata cần thiết | Diễn tập phục hồi ở môi trường đích đã xác định |
-| REST-ENC-10 | Chính sách cache vật liệu khóa và dữ liệu rõ nêu giới hạn ảnh hưởng thu hồi | Đo hành vi khi thay quyền/khả năng dùng khóa trong điều kiện thử |
-| REST-ENC-11 | Log, file tạm, index và bản chẩn đoán không trở thành đường lưu rõ ngoài chính sách | Kiểm tra bằng dữ liệu tổng hợp có thể nhận diện và quyền truy cập phù hợp |
-| REST-ENC-12 | Ngừng hoặc hủy khóa có kiểm tra phụ thuộc dữ liệu/backup và quyền hạn riêng | Hồ sơ phụ thuộc cùng bằng chứng phép thử trên khóa, dữ liệu thử |
+| REST-ENC-01 | An inventory exists of storage locations for classified data requiring protection, including copies and derived data | Cross-check data flows against databases, files, backups, exports, and intermediate channels |
+| REST-ENC-02 | Each data group has a threat model and an encryption layer matching assumed attacker capabilities | Documentation explicitly noting where plaintext appears and permissions encryption does not replace |
+| REST-ENC-03 | Algorithm profiles, libraries, and parameters are controlled; no custom-invented mechanisms | Profile catalog and execution paths match active configuration |
+| REST-ENC-04 | Data permissions, key usage permissions, and key administration permissions are separated by duty | Permission testing across different identities in verification environment |
+| REST-ENC-05 | Application-stored records have versioned formats and appropriate context binding | Testing invalid metadata, wrong context, and moving stored records across resources/tenants |
+| REST-ENC-06 | Nonces and usage limits are managed per profile, including retries and large file handling | Cross-checking library mechanisms, allocation rules, and write paths |
+| REST-ENC-07 | Key or verification errors do not create plaintext fallbacks or false-success data | Controlled fault injection checking both storage and output |
+| REST-ENC-08 | Rotation, rewrapping, and re-encryption have separate scopes and completion criteria | Reporting by version, backlog, and related copies |
+| REST-ENC-09 | Backups are protected and restorable with required permissions, keys, and metadata | Recovery drill in defined target environment |
+| REST-ENC-10 | Caching policies for key material and plaintext state revocation impact limits | Measuring behavior when key permissions/usability change under test conditions |
+| REST-ENC-11 | Logs, temp files, indexes, and diagnostics do not become out-of-policy plaintext stores | Checks using identifiable synthetic data and appropriate access controls |
+| REST-ENC-12 | Retiring or destroying keys includes data/backup dependency checks and dedicated authorization | Dependency records and test evidence on test keys and test data |
 
-Đây là ví dụ đặc tả cho dự án, không phải chứng nhận đáp ứng một tiêu chuẩn pháp lý hoặc một sản phẩm cụ thể. Mỗi yêu cầu cần được gắn với dữ liệu, owner và môi trường kiểm chứng thật.
+These are project specification examples, not certifications of compliance with a legal standard or specific product. Each requirement must be bound to real data, owners, and verification environments.
 
-## 17. Kịch bản chấp nhận minh họa
+## 17. Illustrative Acceptance Scenarios
 
-### 17.1. Bản lưu bị sao chép nhưng không có quyền khóa
-
-```text
-Given:
-  Tài liệu kiểm thử thuộc phạm vi mã hóa đã xác định.
-  Có một bản lưu theo đúng lớp và định dạng đang được đánh giá.
-  Danh tính thử không có quyền khôi phục khóa cần thiết.
-
-When:
-  Thử truy cập bản lưu trong môi trường kiểm chứng được phép.
-
-Then:
-  Không khôi phục được nội dung rõ qua đường thuộc phạm vi yêu cầu.
-  Không có key material rõ đi kèm bản lưu ngoài chính sách.
-  Kết luận ghi rõ đang kiểm tra lớp lưu trữ nào và quyền nào.
-```
-
-### 17.2. Đọc hợp lệ và đọc chéo tenant
+### 17.1. Stored Copy Copied Without Key Permissions
 
 ```text
 Given:
-  Có tài liệu của tenant A và tenant B.
-  Request chỉ có quyền trên tài liệu của A.
+  A test document within the defined encryption scope.
+  A stored copy matching the layer and format under evaluation.
+  A test identity lacking permission to recover the required key.
 
 When:
-  Luồng xử lý gặp key reference hoặc envelope thuộc B.
+  Attempting to access the stored copy in an authorized verification environment.
 
 Then:
-  Chính sách không cho phép chọn khóa và giải mã chỉ vì metadata tự khai là B.
-  Không trả nội dung của B.
-  Luồng hợp lệ của A vẫn đọc đúng dữ liệu theo quyền được cấp.
+  Plaintext content cannot be recovered through paths within requirement scope.
+  No plaintext key material accompanies the stored copy outside policy.
+  Conclusions clearly record which storage layer and permissions were tested.
 ```
 
-### 17.3. Ciphertext hoặc ngữ cảnh bị thay đổi
+### 17.2. Authorized Read and Cross-Tenant Read
 
 ```text
 Given:
-  Profile tài liệu có xác thực ciphertext và ngữ cảnh.
-  Có một bản dữ liệu tổng hợp để thử thay đổi.
+  Documents belonging to tenant A and tenant B.
+  A request authorized only for A's document.
 
 When:
-  Sửa payload, vật liệu xác thực hoặc context theo kịch bản thử.
+  The processing flow encounters a key reference or envelope belonging to B.
 
 Then:
-  Không sử dụng nội dung như dữ liệu đã được xác minh.
-  Không fallback sang plaintext hoặc profile không được phép.
-  Response lỗi và log không chứa khóa hay nội dung tài liệu.
+  Policy prevents selecting the key and decrypting merely because metadata self-declares B.
+  B's content is not returned.
+  A's valid flow still reads the correct data per granted permissions.
 ```
 
-### 17.4. Dịch vụ khóa không khả dụng
+### 17.3. Ciphertext or Context Altered
 
 ```text
 Given:
-  Luồng ghi cần mã hóa dữ liệu thuộc phân loại được bảo vệ.
-  Không có vật liệu cache còn hợp lệ theo chính sách cho thao tác đó.
+  A document profile authenticating ciphertext and context.
+  A synthetic dataset for modification tests.
 
 When:
-  Dịch vụ khóa không đáp ứng yêu cầu.
+  Modifying payload, authentication material, or context per test scenario.
 
 Then:
-  Luồng xử lý không lưu plaintext ngoài một cơ chế đã được phê duyệt.
-  Client nhận kết quả lỗi theo hợp đồng khả dụng.
-  Không báo thành công khi chưa lưu được dữ liệu đúng yêu cầu.
+  Content is not used as verified data.
+  No fallback to plaintext or unapproved profiles.
+  Error responses and logs contain no keys or document content.
 ```
 
-### 17.5. Phục hồi backup sau thay đổi khóa
+### 17.4. Key Service Unavailable
 
 ```text
 Given:
-  Backup kiểm thử được tạo dưới một profile hoặc phiên bản khóa trước.
-  Hệ thống hiện đã có chính sách ghi mới khác.
+  A write path needing to encrypt data classified for protection.
+  No cached material still valid under policy for that operation.
 
 When:
-  Thực hiện restore trong môi trường được cấp quyền theo runbook.
+  The key service fails to satisfy the request.
 
 Then:
-  Có đủ phụ thuộc cần thiết để đọc đúng dữ liệu theo mục tiêu phục hồi.
-  Không cần sao chép plaintext sang nơi ngoài chính sách để hoàn thành phép thử.
-  Báo cáo chỉ ra dữ liệu/khóa cũ nào vẫn cần được giữ.
+  The processing path does not store plaintext outside an approved mechanism.
+  The client receives an error result per availability contract.
+  Success is not reported when data has not been stored as required.
 ```
 
-## 18. Bằng chứng kỹ thuật và giới hạn của kết luận
+### 17.5. Backup Recovery After Key Change
 
-| Bằng chứng | Điều có thể hỗ trợ | Điều chưa chứng minh một mình |
+```text
+Given:
+  A test backup created under a prior profile or key version.
+  The system now has a different policy for new writes.
+
+When:
+  Performing a restore in an authorized environment per runbook.
+
+Then:
+  All dependencies needed to accurately read data per recovery objective are present.
+  No need to copy plaintext to out-of-policy locations to complete the test.
+  Report identifies which old data/keys still need to be retained.
+```
+
+## 18. Technical Evidence and Limits of Conclusions
+
+| Evidence | What it can support | What it does not prove alone |
 | --- | --- | --- |
-| Cấu hình bật mã hóa | Chính sách được khai báo ở một tài nguyên | Mọi dữ liệu cũ và mọi bản sao đã được chuyển xong |
-| Trạng thái mã hóa từ nền tảng | Tiến trình/trạng thái của lớp tương ứng | Export hoặc nơi lưu khác cũng có cùng bảo vệ |
-| Đọc lại thành công | Có khả năng sử dụng dữ liệu theo luồng thử | Chủ thể không có quyền cũng bị chặn đúng |
-| Thử thiếu quyền khóa | Một ranh giới quyền hoạt động theo kịch bản | Mọi principal và mọi đường bypass đều đã được bao phủ |
-| Thử sửa dữ liệu | Profile phát hiện những sai lệch đã thử | Dữ liệu luôn mới nhất hoặc nghiệp vụ luôn đúng |
-| Restore thành công | Backup cùng phụ thuộc thử có thể khôi phục | Mọi thời điểm retention và mọi vùng đích đều được hỗ trợ |
-| Không tìm thấy chuỗi đánh dấu rõ | Một dấu hiệu hỗ trợ kiểm tra đường lưu | Một chứng minh mật mã đầy đủ chỉ từ quan sát byte |
+| Encryption-enabled config | Policy declared on a resource | All old data and all copies have finished migrating |
+| Platform encryption status | Progress/status of the corresponding layer | Exports or other storage locations share the same protection |
+| Successful read-back | Ability to use data along the test path | Unauthorized principals are also blocked properly |
+| Missing-key-permission test | One permission boundary works per scenario | All principals and all bypass paths are covered |
+| Data-tampering test | Profile detects tested deviations | Data is always latest or business logic is always correct |
+| Successful restore | Tested backup and dependencies can recover | All retention points and all target regions are supported |
+| No plaintext marker found | Supporting signal for storage-path checks | Complete cryptographic proof solely from byte observation |
 
-Không đánh giá chất lượng mã hóa bằng việc ciphertext “trông ngẫu nhiên” hoặc chỉ vì dữ liệu đã chuyển thành Base64. Bằng chứng phải kết hợp profile, cấu hình, quyền, hành vi và các đường dữ liệu thực tế.
+Do not judge encryption quality by whether ciphertext "looks random" or just because data was converted to Base64. Evidence must combine profiles, configurations, permissions, behaviors, and actual data paths.
 
-Khi lớp mã hóa trong suốt tự giải mã cho client hợp lệ, một logical export có thể phản ánh luồng đọc đã được cấp quyền thay vì trạng thái vật lý của bản lưu. Phép thử cần chọn đúng ranh giới muốn đánh giá, không dùng một đường đọc rồi suy kết luận cho lớp khác.
+When a transparent encryption layer decrypts automatically for valid clients, a logical export may reflect the authorized read path rather than the physical state of the stored copy. Tests must select the exact boundary to evaluate rather than using one read path to infer conclusions for another layer.
 
-Các thử nghiệm nên dùng dữ liệu tổng hợp và quyền được cấp cho môi trường kiểm chứng. Nội dung hồ sơ thật hoặc vật liệu khóa thật không nên được đưa vào báo cáo để làm minh chứng.
+Tests should use synthetic data and permissions granted for the verification environment. Real record contents or real key material should not be put into reports as evidence.
 
-## 19. Duy trì yêu cầu khi hệ thống thay đổi
+## 19. Maintaining Requirements as the System Changes
 
-Khi thêm một export, chỉ mục tìm kiếm, hàng đợi hoặc vùng dự phòng, nhóm cần cập nhật inventory dữ liệu và phụ thuộc khóa trước khi coi chức năng mới đã thừa hưởng đầy đủ bảo vệ. Khi thay provider hoặc thư viện, cần giữ khả năng đọc dữ liệu theo những phiên bản còn thuộc retention.
+When adding an export, search index, queue, or standby region, the team must update the data inventory and key dependencies before considering the new feature to have inherited full protection. When changing providers or libraries, maintain readability for data across versions still within retention.
 
-Khi quyền dịch vụ thay đổi, đánh giá cả quyền lấy bản lưu và quyền giải mã. Khi triển khai cache để giảm độ trễ, xem lại thời gian hiệu lực thu hồi. Khi lên kế hoạch xóa dữ liệu hoặc ngừng khóa, kiểm tra các bản sao lịch sử và nhu cầu phục hồi còn tồn tại.
+When service permissions change, evaluate both storage retrieval permissions and decryption permissions. When introducing caches to reduce latency, re-examine revocation effective times. When planning data deletion or key retirement, inspect historical copies and remaining recovery needs.
 
-Thiết kế mã hóa at rest đạt mục tiêu khi bản lưu được bảo vệ đúng trước năng lực tấn công đã xác định, quyền dùng khóa có thể kiểm soát và dữ liệu vẫn khôi phục được theo cam kết. Thuật toán phù hợp, phạm vi dữ liệu đầy đủ, quản lý khóa và bằng chứng phục hồi phải cùng tạo thành yêu cầu; không thành phần nào tự thay thế phần còn lại.
+Encryption at rest meets its goal when stored copies are properly protected against defined attacker capabilities, key usage permissions are controllable, and data remains recoverable as committed. Suitable algorithms, complete data scope, key management, and recovery evidence must form the requirement together; no single component replaces the rest.

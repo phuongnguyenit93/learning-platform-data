@@ -1,61 +1,61 @@
-# Thu hồi nhóm trong Leaver lifecycle
+# Group Membership Revocation in the Leaver Lifecycle
 
-## 1. Thu hồi nhóm là gì?
+## 1. What Is Group Membership Revocation?
 
-**Thu hồi nhóm (group membership revocation)** là quá trình loại một danh tính hoặc tài khoản khỏi các nhóm đã cấp cho nó quyền truy cập, đồng thời xác minh rằng những quyền do nhóm đó cung cấp **không còn hiệu lực**. Trong quản lý vòng đời danh tính **Identity and Access Management (IAM)** theo mô hình **Joiner–Mover–Leaver (JML)**, thao tác này đặc biệt quan trọng khi một nhân viên nghỉ việc, nhà thầu hết hạn hợp đồng hoặc một quan hệ truy cập bị chấm dứt.
+**Group membership revocation** is the process of removing an identity or account from groups that granted it access permissions, while verifying that the permissions provided by those groups are **no longer in effect**. In **Identity and Access Management (IAM)** lifecycle management under the **Joiner–Mover–Leaver (JML)** model, this operation is especially critical when an employee departs, a contractor's contract expires, or an access relationship is terminated.
 
-Nhóm thường được dùng để quản lý quyền tập trung. Thay vì cấp quyền trực tiếp cho từng người, tổ chức gán quyền vào nhóm rồi thêm người vào nhóm phù hợp:
+Groups are commonly used for centralized permission management. Instead of granting permissions directly to each person, organizations assign permissions to groups and add users to the appropriate groups:
 
-- `employees` có thể cho phép sử dụng cổng nội bộ.
-- `project-p1-readers` có thể cho phép đọc tài liệu dự án P1.
-- `finance-report-exporters` có thể cho phép xuất một loại báo cáo.
-- `production-admins` có thể ánh xạ tới quyền quản trị nhạy cảm.
+- `employees` may grant access to the internal portal.
+- `project-p1-readers` may allow reading Project P1 documents.
+- `finance-report-exporters` may allow exporting a certain report type.
+- `production-admins` may map to sensitive administrative privileges.
 
-Ví dụ, khi một nhân viên có tài khoản `user-1042` nghỉ việc, workflow Leaver phải xác định các nhóm mà tài khoản ấy đang thuộc về, thu hồi những quan hệ thành viên tương ứng và xác minh tại những hệ thống có liên quan. Nếu chỉ khóa đăng nhập ở IdP nhưng để lại nhóm, việc tái kích hoạt nhầm tài khoản hoặc một đường truy cập khác vẫn có thể làm quyền cũ phát sinh trở lại.
+For example, when an employee with account `user-1042` leaves, the Leaver workflow must identify the groups that account belongs to, revoke the corresponding memberships, and verify across relevant systems. If login at the IdP is locked while group memberships remain, accidental reactivation or an alternate access path can cause old permissions to resurface.
 
-**Thu hồi thành viên khỏi nhóm không giống xóa chính nhóm.** Khi một nhân viên nghỉ việc, thông thường cần loại **nhân viên đó** khỏi nhóm; xóa nhóm dùng chung có thể khiến nhiều người khác mất quyền hoặc gây gián đoạn vận hành.
+**Removing a member from a group is not the same as deleting the group itself.** When one employee leaves, typically only **that employee** should be removed from the group; deleting a shared group can strip access from many others or disrupt operations.
 
-### 1.1. Ba đối tượng cần phân biệt
+### 1.1. Three Objects to Distinguish
 
-| Đối tượng | Ví dụ | Thao tác phù hợp khi Leaver |
-|---|---|---|
-| **Danh tính** (*identity*) | Người có ID nhân sự `W-1042` | Xác nhận trạng thái quan hệ và chính sách kết thúc |
-| **Tài khoản** (*account*) | Tài khoản `user-1042` tại IdP hoặc SaaS | Disable/deprovision theo chính sách từng hệ thống |
-| **Quan hệ thành viên nhóm** (*membership*) | `user-1042 ∈ finance-readers` | Thu hồi membership, kiểm tra quyền hiệu lực |
+| Object | Example | Appropriate action during Leaver |
+| --- | --- | --- |
+| **Identity** | Person with HR ID `W-1042` | Confirm relationship status and termination policy |
+| **Account** | Account `user-1042` at IdP or SaaS | Disable/deprovision per each system's policy |
+| **Group membership** | `user-1042 ∈ finance-readers` | Revoke membership, verify effective permissions |
 
-Một danh tính có thể có nhiều tài khoản ở các hệ thống khác nhau; mỗi tài khoản lại có nhiều nguồn quyền. Vì vậy, việc xóa một membership chỉ bảo đảm xử lý **một quan hệ** tại **một nơi**, chưa chứng minh đã thu hồi toàn bộ quyền.
+One identity may have multiple accounts across different systems; each account may have multiple permission sources. Thus, deleting one membership guarantees handling only **one relationship** in **one place**, not proving all access has been revoked.
 
-## 2. Thu hồi nhóm nằm ở đâu trong Joiner–Mover–Leaver?
+## 2. Where Does Group Revocation Fit in Joiner–Mover–Leaver?
 
-Ở **Joiner**, nhóm được gán khi danh tính đã được xác minh, nguồn nhân sự/hợp đồng được chấp thuận và quyền cần thiết đáp ứng RBAC/ABAC. Ở **Mover**, nhóm được thêm hoặc gỡ khi người dùng đổi vai trò hoặc dự án. Đến **Leaver**, phần lớn quan hệ công việc không còn hợp lệ, nên các nhóm gắn với quan hệ đó cần được loại bỏ hoặc vô hiệu hóa theo chính sách.
+In **Joiner**, groups are assigned once the identity is verified, HR/contract source is approved, and needed permissions satisfy RBAC/ABAC. In **Mover**, groups are added or removed when the user changes roles or projects. By **Leaver**, most employment relationships are no longer valid, so groups tied to those relationships must be removed or disabled under policy.
 
-| Giai đoạn | Câu hỏi đối với membership | Ví dụ |
-|---|---|---|
-| **Joiner** | Người mới cần nhóm nào để thực hiện công việc? | Thêm `user-1042` vào `project-p1-readers` |
-| **Mover** | Nhóm nào còn cần, nhóm nào hết nhu cầu khi đổi vai trò? | Gỡ `sales-report`, thêm `finance-report` |
-| **Leaver** | Nhóm nào vẫn đang cấp quyền cho quan hệ đã kết thúc? | Gỡ các membership không còn căn cứ hợp lệ |
-| **Review/Reconciliation** | Có membership nào tồn dư so với dữ liệu nguồn và chính sách? | Phát hiện nhóm trực tiếp hoặc lồng nhau vẫn còn cấp quyền |
+| Stage | Question for membership | Example |
+| --- | --- | --- |
+| **Joiner** | Which groups does the newcomer need to do their job? | Add `user-1042` to `project-p1-readers` |
+| **Mover** | Which groups are still needed, and which are no longer needed after a role change? | Remove `sales-report`, add `finance-report` |
+| **Leaver** | Which groups are still granting access for a terminated relationship? | Remove memberships that no longer have a valid basis |
+| **Review / Reconciliation** | Are any memberships lingering compared to source data and policy? | Detect direct or nested groups still granting access |
 
-**Thời điểm Leaver** phải bắt nguồn từ nguồn có thẩm quyền như HRIS, hệ thống hợp đồng hoặc người bảo trợ đối tác. Trong trường hợp rủi ro cao, chính sách có thể yêu cầu chặn đăng nhập khẩn cấp ngay khi nhận sự kiện hợp lệ, trong khi các thao tác gỡ nhóm và đối soát được tiếp tục có theo dõi.
+**Leaver timing** must originate from an authoritative source such as HRIS, contract systems, or partner sponsors. In high-risk cases, policy may require immediate emergency login blocking upon receiving a valid event, while group removal and reconciliation continue under tracking.
 
-## 3. Các loại nhóm và những nguồn quyền liên quan
+## 3. Group Types and Related Permission Sources
 
-Không phải mọi nhóm trong hệ thống đều vận hành giống nhau. Khi lập kế hoạch thu hồi cần biết nhóm nằm ở đâu, ai quản lý membership và quyền thực tế được tính thế nào.
+Not all groups in a system operate identically. When planning revocation, you must know where the group resides, who manages membership, and how actual permissions are computed.
 
-| Loại nhóm | Cơ chế thường gặp | Rủi ro khi thu hồi |
-|---|---|---|
-| **Nhóm tĩnh ở IdP/directory** | Quản trị viên hoặc IAM thêm/xóa tài khoản khỏi danh sách thành viên | Xóa sai nhóm hoặc bỏ sót nhóm mà người dùng được gán trực tiếp |
-| **Nhóm động** (*dynamic group*) | Thành viên được tính tự động theo thuộc tính như phòng ban, loại hợp đồng, trạng thái | Chỉ gỡ trực tiếp có thể không bền; rule có thể thêm lại |
-| **Nhóm lồng nhau** (*nested group*) | Thành viên nhóm con hưởng quyền từ nhóm cha tùy nền tảng | Xóa một đường membership nhưng vẫn còn đường kế thừa khác |
-| **Nhóm tại ứng dụng SaaS** | Nhóm do ứng dụng lưu và quản trị riêng | Có thể không đồng bộ khi IdP thay đổi |
-| **Nhóm được provision qua SCIM** | IAM/IdP đồng bộ user/group membership đến ứng dụng hỗ trợ SCIM | Đồng bộ trễ, lỗi connector hoặc ứng dụng diễn giải mapping khác |
-| **Nhóm liên kết qua SSO claims** | Ứng dụng ánh xạ claim nhóm từ SAML/OIDC thành role | Phiên/token cũ có thể giữ claim trước khi thu hồi |
-| **Nhóm đặc quyền/PAM** | Cấp quyền quản trị hoặc mở phiên đặc quyền | Cần thu hồi session, credential và quyền ngoài nhóm nếu có |
-| **Nhóm dự án hoặc tenant** | Gắn với tài nguyên và phạm vi cộng tác | Có thể tồn tại ở nhiều tổ chức hoặc miền quản trị |
+| Group type | Common mechanism | Risk during revocation |
+| --- | --- | --- |
+| **Static group in IdP/directory** | Admins or IAM add/remove accounts from the member list | Removing the wrong group or missing groups assigned directly |
+| **Dynamic group** | Membership is computed automatically from attributes like department, contract type, status | Manual direct removal may not stick; rules may re-add the user |
+| **Nested group** | Child group members inherit permissions from parent groups depending on platform | Removing one membership path leaves another inheritance path intact |
+| **SaaS application group** | Group stored and governed separately by the application | May not sync when the IdP changes |
+| **SCIM-provisioned group** | IAM/IdP syncs user/group memberships to SCIM-capable apps | Sync lag, connector errors, or differing app mapping interpretation |
+| **SSO-claim-mapped group** | App maps group claims from SAML/OIDC into roles | Old sessions/tokens may retain pre-revocation claims |
+| **Privileged/PAM group** | Grants admin rights or opens privileged sessions | Requires revoking sessions, credentials, and non-group rights if any |
+| **Project or tenant group** | Bound to resources and collaboration scope | May exist across multiple organizations or admin domains |
 
-### 3.1. Membership trực tiếp và membership hiệu lực
+### 3.1. Direct Membership vs. Effective Membership
 
-Giả sử:
+Suppose:
 
 ```text
 user-1042
@@ -64,13 +64,13 @@ user-1042
   └── direct member: export-exception
 ```
 
-Trong hệ thống hỗ trợ nhóm lồng nhau, `user-1042` có thể hưởng quyền từ `corporate-report-readers` thông qua nhóm `finance-analysts`. Khi thu hồi `finance-analysts`, người dùng mất đường kế thừa đó **nếu không còn đường membership khác**. Nếu một nhóm khác cũng lồng trong `corporate-report-readers` và vẫn chứa người dùng, quyền đó có thể còn.
+In a system supporting nested groups, `user-1042` may inherit permissions from `corporate-report-readers` through `finance-analysts`. Revoking `finance-analysts` removes that inheritance path **if no other membership path exists**. If another group also nested in `corporate-report-readers` still contains the user, that permission may persist.
 
-Tính quyền cần dựa trên **toàn bộ đường cấp quyền mà hệ thống hỗ trợ**, đồng thời kiểm tra role hoặc grant trực tiếp. Cách xử lý nested groups khác nhau tùy IdP và ứng dụng: có nơi hỗ trợ, có nơi làm phẳng membership, có nơi không hỗ trợ lồng nhóm.
+Permission calculation must evaluate **every granting path supported by the system**, while also checking direct roles or grants. Nested group behavior varies by IdP and application: some support nesting, some flatten memberships, and some do not support nesting at all.
 
-### 3.2. Nhóm động và thuộc tính nguồn
+### 3.2. Dynamic Groups and Source Attributes
 
-Nhóm động có thể dùng quy tắc như:
+A dynamic group might use a rule such as:
 
 ```text
 include(user) when
@@ -78,154 +78,154 @@ include(user) when
     and user.department_id == "FIN"
 ```
 
-Nếu quy tắc đang tính từ dữ liệu cũ, thao tác gỡ membership thủ công có thể bị đồng bộ tự động **thêm lại**. Leaver phải cập nhật nguồn thuộc tính có thẩm quyền, xử lý rule nhóm, chặn đường truy cập khi cần và xác minh nhóm không còn chứa tài khoản sau khi bộ máy tính lại.
+If the rule evaluates stale data, manual membership removal may be undone when automated sync **re-adds** the user. Leaver must update the authoritative attribute source, handle group rules, block access paths where needed, and verify the account no longer appears in the group after rule recalculation.
 
-**Không nên sửa rule chung của nhóm chỉ vì một người nghỉ việc**, trừ khi phát hiện lỗi chính sách và đã đánh giá tác động với những thành viên khác.
+**Do not edit a shared group's rule just because one employee left**, unless a policy defect is discovered and impact on remaining members has been assessed.
 
-## 4. Mục tiêu và phạm vi thu hồi nhóm
+## 4. Objectives and Scope of Group Revocation
 
-Tại thời điểm offboarding, IAM cần xác định cả **membership mong muốn** và **membership đang có**.
+At offboarding time, IAM must determine both **desired memberships** and **actual memberships**.
 
-- **Membership mong muốn:** tập nhóm mà một tài khoản vẫn được phép thuộc về theo các quan hệ, chính sách và ngoại lệ còn hiệu lực.
-- **Membership thực tế:** tập nhóm trực tiếp hoặc hiệu lực mà hệ thống nguồn và ứng dụng đích đang áp dụng.
-- **Chênh lệch cần gỡ:** những membership thực tế không còn được phép.
-- **Quyền sau thu hồi:** những entitlement mà ứng dụng vẫn có thể cho phép thông qua các đường khác.
+- **Desired memberships:** the set of groups an account is still permitted to belong to based on valid relationships, policies, and active exceptions.
+- **Actual memberships:** the direct or effective groups currently enforced by the source system and target applications.
+- **Delta to remove:** actual memberships that are no longer permitted.
+- **Post-revocation access:** entitlements an application may still allow via other paths.
 
-Khi **toàn bộ quan hệ làm việc đã chấm dứt**, tập nhóm cấp quyền nghiệp vụ thường phải rỗng hoặc bị vô hiệu hóa theo chính sách. Nhưng một người có **nhiều quan hệ còn hiệu lực** là trường hợp cần xem xét riêng. Ví dụ, một assignment kết thúc không nhất thiết khiến mọi tài khoản và mọi nhóm của cá nhân phải bị gỡ nếu hợp đồng khác vẫn hợp lệ.
+When **all employment relationships have ended**, business-access groups should typically be empty or disabled per policy. However, someone holding **multiple valid relationships** requires separate evaluation. For instance, one assignment ending does not automatically require stripping every account and group if another contract remains valid.
 
-Điều cần đạt không chỉ là kết quả “membership đã bị xóa”, mà còn là **không còn quyền truy cập trái với trạng thái Leaver**.
+The outcome to achieve is not merely "membership deleted," but **no remaining access violating the Leaver state**.
 
-### 4.1. Không xóa quyền của người khác
+### 4.1. Avoiding Removal of Other People's Access
 
-Những hành động phải phân biệt rõ:
+Clearly distinguish these operations:
 
-| Thao tác | Tác động | Khi nào nên dùng |
-|---|---|---|
-| **Remove member from group** | Gỡ một hoặc một số membership của chủ thể | Offboarding một người hoặc tài khoản |
-| **Disable user account** | Ngăn tài khoản đăng nhập theo khả năng của hệ thống | Leaver cần khóa truy cập |
-| **Deprovision account** | Vô hiệu hóa/xóa tài khoản và tài nguyên liên quan theo chính sách | Hoàn tất xử lý tại ứng dụng đích |
-| **Delete group** | Xóa cấu trúc nhóm, có thể ảnh hưởng nhiều người | Chỉ khi chính nhóm không còn cần thiết và được phê duyệt |
-| **Remove role from group** | Thay đổi quyền của **mọi** thành viên nhóm | Thay đổi chính sách nhóm, không phải thu hồi cho một người |
+| Operation | Impact | When to use |
+| --- | --- | --- |
+| **Remove member from group** | Removes one or more memberships of a subject | Offboarding one person or account |
+| **Disable user account** | Prevents the account from logging in per system capabilities | Leaver requiring access blocking |
+| **Deprovision account** | Disables/deletes account and related resources per policy | Completing handling at target application |
+| **Delete group** | Deletes the group structure, potentially affecting many users | Only when the group itself is no longer needed and approved |
+| **Remove role from group** | Changes permissions for **all** members of the group | Changing group policy, not revoking for one person |
 
-## 5. Chuẩn bị trước khi gỡ nhóm
+## 5. Preparation Before Removing Group Memberships
 
-Trước khi gọi API xóa membership, hệ thống phải có đủ dữ kiện về danh tính, hệ thống đích và căn cứ thu hồi.
+Before calling membership-removal APIs, the system must have sufficient facts about identity, target systems, and revocation basis.
 
-### 5.1. Xác minh sự kiện Leaver
+### 5.1. Verify the Leaver Event
 
-Nguồn có thẩm quyền cần cung cấp hoặc cho phép xác minh:
+The authoritative source must supply or allow verifying:
 
-- Mã nhân sự/định danh ổn định và quan hệ làm việc tương ứng.
-- Loại sự kiện: nghỉ việc, hết hợp đồng, chấm dứt hợp tác hoặc đóng assignment.
-- Ngày/giờ hiệu lực; độ ưu tiên khi cần khóa khẩn cấp.
-- Trạng thái hiện hành, bao gồm sự kiện hủy hoặc thay đổi ngày nghỉ.
-- Nguồn sự kiện, phiên bản và mã giao dịch phục vụ kiểm toán.
+- Durable worker ID/identifier and corresponding work relationship.
+- Event type: resignation/termination, contract expiration, partnership end, or assignment closure.
+- Effective date/time; priority when emergency locking is required.
+- Current status, including cancellation or departure-date modification events.
+- Event source, version, and transaction ID for auditing.
 
-**Không dùng email hiển thị làm khóa duy nhất** để xóa thành viên. Email có thể trùng, đổi hoặc tái sử dụng. IAM phải ánh xạ từ identity ID/worker ID sang **tài khoản đích cụ thể**, rồi xác nhận tenant và user ID của ứng dụng đó.
+**Do not use display email as the sole key** to remove members. Emails can collide, change, or be reused. IAM must map from identity ID/worker ID to the **specific target account**, then confirm that application's tenant and user ID.
 
-### 5.2. Kiểm kê nhóm và đường cấp quyền
+### 5.2. Inventory Groups and Granting Paths
 
-Nên thu thập:
+Collect:
 
-1. **Nhóm gán trực tiếp** trong IdP hoặc directory.
-2. **Nhóm động** mà tài khoản hiện thỏa điều kiện.
-3. **Nhóm lồng nhau** và những quyền kế thừa cần kiểm tra.
-4. **Nhóm được đồng bộ** qua SCIM hoặc connector riêng.
-5. **Nhóm/role nội bộ ứng dụng** không do IdP trực tiếp quản lý.
-6. **Nhóm đặc quyền, nhóm dự án và nhóm tenant ngoài**.
-7. **Role hoặc grant trực tiếp** có thể duy trì quyền ngay cả sau khi đã gỡ nhóm.
-8. **Phiên, token hoặc credential** có thể còn mang quyền cũ.
+1. **Directly assigned groups** in the IdP or directory.
+2. **Dynamic groups** whose conditions the account currently satisfies.
+3. **Nested groups** and inherited permissions requiring inspection.
+4. **Synchronized groups** via SCIM or custom connectors.
+5. **App-internal groups/roles** not directly managed by the IdP.
+6. **Privileged groups, project groups, and external tenant groups**.
+7. **Direct roles or grants** that may preserve permissions even after group removal.
+8. **Sessions, tokens, or credentials** that may still carry old permissions.
 
-Đối với mỗi membership cần biết **nguồn cấp**, **mục đích**, **người sở hữu**, **thời hạn** và **đường thực thi** để thu hồi đúng mục tiêu.
+For each membership, know its **provisioning source**, **purpose**, **owner**, **expiration**, and **execution path** so revocation hits the exact target.
 
-### 5.3. Sắp xếp thứ tự theo mức rủi ro
+### 5.3. Prioritize by Risk Level
 
-Một kế hoạch offboarding có thể ưu tiên:
+An offboarding plan may prioritize:
 
-- Khóa đăng nhập và phiên đặc quyền khi cần phản ứng ngay.
-- Thu hồi membership cấp quyền quản trị hoặc truy cập dữ liệu nhạy cảm.
-- Thu hồi nhóm nghiệp vụ, dự án và các kết nối liên tổ chức.
-- Kiểm tra ứng dụng ít dùng, hệ thống cũ, token, tài khoản local.
-- Đối soát và lưu bằng chứng từng ứng dụng.
+- Locking login and privileged sessions when immediate response is needed.
+- Revoking memberships granting administrative rights or sensitive data access.
+- Revoking business, project, and cross-organization groups.
+- Checking low-usage apps, legacy systems, tokens, and local accounts.
+- Reconciling and storing per-application evidence.
 
-Thứ tự có thể khác nhau theo tổ chức. **Không đánh đổi việc thu hồi quyền nguy hiểm để chờ toàn bộ danh mục nhóm được đồng bộ hoàn chỉnh.**
+Ordering may vary by organization. **Do not delay revoking high-risk permissions just to wait for the entire group inventory to finish syncing.**
 
-## 6. Quy trình thu hồi nhóm từ đầu đến cuối
+## 6. End-to-End Group Revocation Workflow
 
-Quy trình có thể gồm những bước sau:
+A workflow may include the following steps:
 
-1. **Tiếp nhận Leaver:** nhận sự kiện từ HRIS, VMS hoặc sponsor; kiểm tra tính xác thực, thời điểm hiệu lực và danh tính.
-2. **Khóa truy cập khi cần:** chặn đăng nhập IdP và áp dụng biện pháp khẩn cấp cho quyền đặc quyền theo chính sách.
-3. **Lập danh sách membership:** lấy danh sách nhóm và mapping tới ứng dụng; phân biệt trực tiếp, động, lồng nhau và local.
-4. **Tính phạm vi thu hồi:** xác định các nhóm không còn căn cứ; kiểm tra hợp đồng hoặc assignment khác còn hợp lệ.
-5. **Thực thi tại nguồn quản trị:** gỡ membership tĩnh, cập nhật trạng thái/thuộc tính chi phối nhóm động, thu hồi các grant trực tiếp tương ứng.
-6. **Đồng bộ tới đích:** gửi SCIM/API hoặc workflow phù hợp để cập nhật user/group ở ứng dụng.
-7. **Xử lý phiên và token:** vô hiệu hóa các đường truy cập tiếp tục có hiệu lực nhờ phiên, token hay credential đã phát hành.
-8. **Đối soát:** kiểm tra lại membership và entitlement tại nguồn lẫn từng đích, tính quyền hiệu lực thay vì chỉ kiểm tra response API.
-9. **Theo dõi lỗi:** retry an toàn, tạo yêu cầu xử lý thủ công, cảnh báo khi quá SLA.
-10. **Lưu bằng chứng:** ghi sự kiện nguồn, thao tác, trạng thái và thời điểm xác minh.
+1. **Ingest Leaver:** receive event from HRIS, VMS, or sponsor; verify authenticity, effective timestamp, and identity.
+2. **Lock access as needed:** block IdP login and apply urgent measures for privileged access per policy.
+3. **List memberships:** gather group memberships and application mappings; distinguish static, dynamic, nested, and local.
+4. **Compute revocation scope:** identify groups lacking a valid basis; check other still-valid contracts or assignments.
+5. **Execute at governance source:** remove static memberships, update status/attributes driving dynamic groups, revoke corresponding direct grants.
+6. **Sync to targets:** send SCIM/API calls or run appropriate workflows to update user/group state in applications.
+7. **Handle sessions and tokens:** invalidate access paths remaining active via issued sessions, tokens, or credentials.
+8. **Reconcile:** re-check memberships and entitlements at both source and each target, computing effective permissions rather than checking only API responses.
+9. **Track failures:** retry safely, create manual remediation tasks, and alert on SLA breaches.
+10. **Store evidence:** record source event, actions, statuses, and verification timestamps.
 
 ```mermaid
 flowchart TD
-    HR["HRIS / hợp đồng: Leaver có hiệu lực"] --> IAM["IAM/IGA: xác minh danh tính và policy"]
-    IAM --> LOCK["Khóa đăng nhập / đặc quyền khẩn cấp"]
-    IAM --> INV["Kiểm kê nhóm và quyền hiệu lực"]
-    INV --> D{"Còn quan hệ hợp lệ khác?"}
-    D -->|Có| PART["Tính nhóm cần giữ / cần gỡ theo assignment"]
-    D -->|Không| FULL["Thu hồi nhóm cấp quyền nghiệp vụ"]
-    PART --> EXEC["Cập nhật IdP, directory và hệ thống đích"]
+    HR["HRIS / contract: Effective Leaver"] --> IAM["IAM/IGA: verify identity and policy"]
+    IAM --> LOCK["Lock login / urgent privileges"]
+    IAM --> INV["Inventory groups and effective permissions"]
+    INV --> D{"Other valid relationships exist?"}
+    D -->|Yes| PART["Compute groups to keep vs. remove per assignment"]
+    D -->|No| FULL["Revoke business-access groups"]
+    PART --> EXEC["Update IdP, directory, and target systems"]
     FULL --> EXEC
-    EXEC --> SCIM["SCIM/API / workflow local"]
-    EXEC --> TOK["Thu hồi session/token/credential liên quan"]
-    SCIM --> VERIFY["Đọc lại membership và entitlement"]
+    EXEC --> SCIM["SCIM/API / local workflow"]
+    EXEC --> TOK["Revoke related sessions/tokens/credentials"]
+    SCIM --> VERIFY["Read back memberships and entitlements"]
     TOK --> VERIFY
-    VERIFY --> OK{"Khớp trạng thái mong muốn?"}
-    OK -->|Có| AUD["Ghi VERIFIED và bằng chứng"]
-    OK -->|Không| ERR["Retry / cảnh báo / xử lý ngoại lệ"]
+    VERIFY --> OK{"Matches desired state?"}
+    OK -->|Yes| AUD["Record VERIFIED and evidence"]
+    OK -->|No| ERR["Retry / alert / handle exceptions"]
     ERR --> VERIFY
 ```
 
-Trong trường hợp người dùng đã được khóa nhưng gỡ nhóm chưa hoàn tất do hệ thống đích lỗi, workflow phải biểu thị **hoàn tất một phần**. Không dùng việc khóa IdP để che đi phần thu hồi chưa xác minh.
+Where a user is locked but group removal is incomplete due to a target system failure, the workflow must show **partially complete**. Never use the IdP lock to hide unverified revocations.
 
-## 7. Thu hồi membership tại IdP và directory
+## 7. Revoking Memberships in IdP and Directory
 
-Trong hệ thống dùng RBAC, người dùng thường thuộc các security group, role group hoặc nhóm ứng dụng. Leaver cần phân biệt **nguồn điều khiển membership**.
+In RBAC-based systems, users often belong to security groups, role groups, or application groups. Leaver must distinguish the **source controlling membership**.
 
-### 7.1. Nhóm tĩnh
+### 7.1. Static Groups
 
-Với nhóm có membership được quản lý trực tiếp, IAM có thể gọi API hoặc SDK để loại user ID khỏi group ID. Khi làm, nên:
+For directly managed groups, IAM can call APIs or SDKs to remove the user ID from the group ID. When doing so:
 
-- Sử dụng **ID nhóm ổn định**, thay vì chỉ tên hiển thị có thể bị đổi.
-- Xác minh tenant và account ID chính xác.
-- Chỉ xóa membership của chủ thể được giao; giữ nguyên các thành viên khác.
-- Không thực hiện thay đổi cấu trúc role/group không liên quan.
-- Ghi kết quả thực thi và đọc lại membership.
-- Xử lý idempotent: membership vốn không tồn tại có thể được xem là **trạng thái đích đã đạt**, sau khi xác minh đúng tài khoản/nhóm.
+- Use **stable group IDs**, rather than only display names that can be renamed.
+- Confirm exact tenant and account IDs.
+- Remove only the assigned subject's membership; leave all other members untouched.
+- Do not make unrelated role/group structural changes.
+- Log execution results and read back membership.
+- Handle idempotently: an already-absent membership can be treated as **target state achieved** after confirming the exact account/group.
 
-### 7.2. Nhóm động
+### 7.2. Dynamic Groups
 
-Với nhóm có membership được tính theo chính sách, phải kiểm tra **nguồn thuộc tính** và **logic membership**. Khi employment status đổi sang Leaver, một rule chỉ nhận `status=ACTIVE` có thể tự loại người dùng. Nhưng nếu rule không xét trạng thái hoặc dữ liệu HR đến chậm, quyền có thể còn tồn dư.
+For policy-calculated groups, inspect the **attribute source** and **membership logic**. When employment status changes to Leaver, a rule matching only `status=ACTIVE` can automatically drop the user. However, if the rule ignores status or HR data lags, residual access may remain.
 
-Có thể cần **khóa tài khoản ngay**, sửa trạng thái theo nguồn có thẩm quyền, kích hoạt đồng bộ và xác minh lại sau khi nhóm được tính lại. Không nên ghi đè tay trạng thái HR hoặc chỉnh rule chung nếu không được giao quyền.
+It may be necessary to **lock the account immediately**, fix status at the authoritative source, trigger synchronization, and re-verify after group recalculation. Do not manually override HR status or modify shared rules without authorization.
 
-### 7.3. Nhóm lồng nhau
+### 7.3. Nested Groups
 
-Việc loại khỏi nhóm con có thể làm mất một đường quyền kế thừa nhưng không chắc đã mất **mọi đường quyền**. Các bước kiểm tra gồm:
+Removing membership from a child group may eliminate one inheritance path without guaranteeing removal of **all permission paths**. Verification steps include:
 
-- Liệt kê nhóm trực tiếp và nhóm hiệu lực theo cách nền tảng hỗ trợ.
-- Kiểm tra user có thêm membership qua nhóm con khác không.
-- Xác định nhóm nào thực sự cấp quyền vào ứng dụng.
-- Kiểm tra quyền bằng danh sách entitlement hoặc một truy vấn phù hợp tại hệ thống đích.
+- List direct and effective groups per platform capabilities.
+- Check whether the user holds membership through another child group.
+- Identify which groups actually grant access into the application.
+- Verify permissions via an entitlement list or an appropriate query in the target system.
 
-Một số ứng dụng không hỗ trợ nested groups hoặc chỉ nhận danh sách nhóm được làm phẳng khi provisioning; phải xem **trạng thái thực tế của ứng dụng** thay vì suy đoán từ cây nhóm ở IdP.
+Some applications do not support nested groups or only receive flattened group lists during provisioning; always inspect **actual application state** rather than guessing from the IdP group tree.
 
-## 8. Thu hồi qua SCIM và ứng dụng SaaS
+## 8. Revocation via SCIM and SaaS Applications
 
-**SCIM (System for Cross-domain Identity Management)** thường dùng để quản lý user và group trên các ứng dụng đích. SCIM có thể hỗ trợ chỉnh membership, nhưng mỗi ứng dụng có giới hạn riêng: có nơi không đồng bộ group, có nơi chuyển group thành role, có nơi giữ thêm quyền gán thủ công.
+**SCIM (System for Cross-domain Identity Management)** is commonly used to manage users and groups across target applications. SCIM can support updating memberships, though each application has its own limits: some do not sync groups, some convert groups into roles, and some retain manually assigned permissions.
 
-### 8.1. Minh họa SCIM PATCH xóa một member
+### 8.1. Illustrative SCIM PATCH Removing a Member
 
-Một yêu cầu **minh họa** theo cấu trúc SCIM 2.0 để xóa user khỏi group:
+An **illustrative** SCIM 2.0-structured request to remove a user from a group:
 
 ```http
 PATCH /scim/v2/Groups/finance-readers-001 HTTP/1.1
@@ -246,63 +246,63 @@ Content-Type: application/scim+json
 }
 ```
 
-Ở đây, `finance-readers-001` và `user-1042` là **ID giả định**. Biểu thức lọc chọn một thành viên theo trường `members.value`. Tính khả dụng thực tế phụ thuộc connector và mức hỗ trợ của SCIM provider: có ứng dụng triển khai một tập tính năng giới hạn hoặc có yêu cầu bổ sung. Credential trong ví dụ chỉ là placeholder và **không được đưa token thật vào tài liệu hoặc log**.
+Here, `finance-readers-001` and `user-1042` are **hypothetical IDs**. The filter expression selects a member by `members.value`. Actual availability depends on the connector and SCIM provider's level of support: some apps implement a subset of features or impose extra requirements. The credential in the example is a placeholder only, and **real tokens must never be placed in documentation or logs**.
 
-Các bước xác minh quan trọng:
+Key verification steps:
 
-1. Kiểm tra request gửi tới đúng tenant, đúng Group ID và đúng User ID.
-2. Xử lý phản hồi API theo hợp đồng của provider.
-3. Đọc lại group hoặc danh sách membership ở ứng dụng sau khi hệ thống đã áp dụng.
-4. Kiểm tra role/entitlement thực tế, kể cả quyền local hoặc role gán trực tiếp.
-5. Nếu provider xử lý bất đồng bộ, giữ trạng thái chờ xác minh thay vì báo hoàn tất ngay.
+1. Verify the request targets the exact tenant, Group ID, and User ID.
+2. Handle API responses according to the provider's contract.
+3. Read back the group or membership list in the application after changes are applied.
+4. Check actual roles/entitlements, including local permissions or directly assigned roles.
+5. If the provider processes asynchronously, hold a pending-verification status rather than reporting immediate completion.
 
-### 8.2. Disable user và remove membership khác nhau
+### 8.2. Disabling Users vs. Removing Memberships
 
-Khi offboarding, SCIM có thể được dùng để đặt trạng thái tài khoản user không còn hoạt động (chẳng hạn một provider hỗ trợ thuộc tính `active=false`). Tuy nhiên:
+During offboarding, SCIM may be used to set a user account inactive (e.g., a provider supporting `active=false`). However:
 
-- **Disable user** nhằm chặn truy cập của tài khoản tại ứng dụng theo ngữ nghĩa provider.
-- **Remove membership** nhằm xóa những quan hệ nhóm không còn hợp lệ.
-- **Revoke sessions/tokens** xử lý các phiên và credential có thể tồn tại độc lập.
-- **Delete account** là bước quản lý dữ liệu và tài khoản có thể cần lưu giữ trước khi xóa.
+- **Disable user** blocks account access in the app per provider semantics.
+- **Remove membership** deletes group relationships that are no longer valid.
+- **Revoke sessions/tokens** addresses sessions and credentials that may exist independently.
+- **Delete account** is a data- and account-lifecycle step that may require retention beforehand.
 
-Một hệ thống có thể cần tất cả các bước này. Không được giả định chỉ một SCIM PATCH là đủ để chấm dứt mọi quyền.
+A system may require all of these steps. Never assume a single SCIM PATCH suffices to terminate all access.
 
-### 8.3. Không có SCIM thì làm gì?
+### 8.3. What If SCIM Is Unavailable?
 
-Với ứng dụng không hỗ trợ SCIM hoặc đồng bộ nhóm:
+For apps lacking SCIM or group sync:
 
-- Dùng API quản trị chính thức khác khi có.
-- Áp dụng quy trình quản trị thủ công có người sở hữu và xác nhận kết quả.
-- Ghi rõ ứng dụng thuộc phạm vi **chưa tự động hóa**.
-- Tạo tác vụ với thời hạn và mức ưu tiên theo rủi ro.
-- Xác minh trạng thái từ ứng dụng thay vì chỉ đánh dấu “đã gửi yêu cầu cho quản trị viên”.
+- Use other official administrative APIs where available.
+- Follow a manual admin workflow with an assigned owner and result confirmation.
+- Explicitly classify the application as **not automated**.
+- Create tasks with deadlines and risk-based priority.
+- Verify status in the application rather than marking "sent request to admin."
 
-## 9. SSO, SAML/OIDC và quyền tồn dư sau khi gỡ nhóm
+## 9. SSO, SAML/OIDC, and Residual Access After Group Removal
 
-**SSO** và **federated identity** thường dùng IdP để xác thực người dùng và truyền thông tin nhóm hoặc vai trò cho ứng dụng. Tuy nhiên, việc gỡ membership có thể **chưa tác động ngay** đến phiên đang hoạt động.
+**SSO** and **federated identity** commonly use the IdP to authenticate users and pass group or role claims to apps. However, removing membership may **not immediately affect** active sessions.
 
-### 9.1. Claim nhóm trong token hoặc assertion
+### 9.1. Group Claims in Tokens or Assertions
 
-- **OIDC:** ứng dụng có thể nhận ID token với thông tin định danh và claim nhóm tùy cấu hình; API có thể dựa vào access token theo hợp đồng của authorization server.
-- **SAML:** SP có thể nhận group/role attribute trong assertion tại thời điểm đăng nhập.
-- **Phiên ứng dụng:** sau đăng nhập, ứng dụng có thể giữ vai trò đã tính trong session cookie hoặc bộ nhớ đệm riêng.
+- **OIDC:** apps may receive an ID token with identity details and configurable group claims; APIs may rely on access tokens per authorization server contract.
+- **SAML:** SPs may receive group/role attributes in assertions at login time.
+- **Application sessions:** post-login, apps may store computed roles in session cookies or local caches.
 
-Sau khi group membership bị gỡ ở IdP, **token hoặc phiên đã phát hành không tự thay đổi nội dung**. Vì vậy một ứng dụng sử dụng thông tin cũ có thể tiếp tục cho phép truy cập đến khi phiên hết hạn hoặc được thu hồi theo khả năng hỗ trợ.
+Once group membership is removed in the IdP, **already-issued tokens or sessions do not mutate**. An app relying on cached data can continue allowing access until the session expires or is revoked as supported.
 
-### 9.2. Kiểm soát cần kết hợp
+### 9.2. Controls to Combine
 
-- Disable tài khoản ở IdP để ngăn phiên xác thực mới theo chính sách.
-- Thu hồi phiên SSO và phiên ứng dụng khi nền tảng có cơ chế hỗ trợ.
-- Thu hồi refresh token, hoặc credential mà người dùng vẫn có thể dùng.
-- Với quyền rủi ro cao, cân nhắc token thời hạn ngắn, token introspection hoặc kiểm tra quyền tại thời điểm truy cập theo kiến trúc.
-- Đảm bảo ứng dụng cập nhật role/quyền local sau khi membership thay đổi.
-- Ghi nhận hệ thống nào **không hỗ trợ thu hồi ngay token/phiên**, vì đây là rủi ro tồn dư cần xử lý bằng biện pháp khác.
+- Disable the account at the IdP to prevent new authentication sessions per policy.
+- Revoke SSO sessions and application sessions where platforms provide mechanisms.
+- Revoke refresh tokens or credentials the user can still use.
+- For high-risk permissions, consider short-lived tokens, token introspection, or access-time authorization checks depending on architecture.
+- Ensure applications refresh local roles/permissions after membership changes.
+- Document which systems **do not support immediate token/session revocation**, as this represents residual risk requiring compensating controls.
 
-**Gỡ nhóm không đồng nghĩa thu hồi token**. Hai tác vụ phải được xác minh riêng nếu cần bảo đảm ngăn truy cập thực tế.
+**Removing groups is not token revocation.** Both must be verified separately if actual access blocking must be guaranteed.
 
-## 10. Pseudocode cho quy trình thu hồi nhóm an toàn
+## 10. Pseudocode for a Safe Group Revocation Workflow
 
-Một bộ điều phối có thể dùng **desired-state reconciliation**: thay vì tin rằng gửi lệnh xóa là đủ, nó tính danh sách nhóm cần còn lại và lặp việc đối chiếu đến khi trạng thái thực tế khớp với chính sách.
+An orchestrator can use **desired-state reconciliation**: rather than assuming sending a delete command suffices, it computes which groups should remain and iterates reconciliation until actual state matches policy.
 
 ```text
 event = verify_authoritative_leaver_event(event_id)
@@ -341,143 +341,143 @@ record_results_per_target()
 escalate_any_unverified_or_failed_revocations()
 ```
 
-Đây là **mã giả để giải thích tư duy thiết kế**, không phải thuật toán sử dụng nguyên xi. Đặc biệt, việc lấy `actual_groups - desired_groups` phải biết **nguồn cấp** và **đơn vị sở hữu**: không được gọi API gỡ trực tiếp cho một nhóm động hoặc nhóm được quản lý bởi hệ thống khác nếu thao tác đó không được hỗ trợ. Phải kiểm tra cả entitlement không do nhóm cấp.
+This is **pseudocode to explain design thinking**, not a ready-to-use algorithm. In particular, computing `actual_groups - desired_groups` must account for **provisioning source** and **owning authority**: never invoke a direct removal API on a dynamic group or a group owned by another system if unsupported. Non-group entitlements must also be checked.
 
-### 10.1. Tính idempotent
+### 10.1. Idempotency
 
-Một sự kiện Leaver có thể được gửi lặp do retry. Với thao tác gỡ nhóm:
+A Leaver event may arrive multiple times due to retries. For group removal:
 
-- Gỡ thành viên đang có → mục tiêu là thành viên không còn trong nhóm.
-- Gỡ lại khi thành viên đã vắng mặt → sau kiểm tra đúng đối tượng, **được xem là đạt trạng thái mong muốn**.
-- Không nên xóa cả group, thay đổi membership của người khác hoặc cấp lại quyền chỉ vì retry.
-- Sử dụng event ID/operation ID và phiên bản nguồn để phân biệt sự kiện mới với sự kiện cũ.
+- Removing an existing member → goal is the member no longer belongs to the group.
+- Removing again when already absent → after confirming the right subject/group, **consider desired state reached**.
+- Never delete the whole group, alter other users' memberships, or re-grant permissions because of a retry.
+- Use event IDs/operation IDs and source versions to distinguish new events from stale ones.
 
-### 10.2. Trạng thái per-target
+### 10.2. Per-Target Status
 
-Không nên dùng một cờ `DONE` cho toàn bộ hệ thống khi vẫn còn lỗi ở một SaaS. Có thể theo dõi trạng thái riêng cho từng tài khoản hoặc nhóm:
+Avoid using a single global `DONE` flag while an error persists in one SaaS app. Track status per account or group:
 
-| Trạng thái minh họa | Diễn giải |
-|---|---|
-| `PLANNED` | Đã xác định membership cần thu hồi |
-| `SENT` | Đã gửi yêu cầu đến API/connector |
-| `APPLIED` | Hệ thống đích báo thao tác được áp dụng |
-| `VERIFIED` | Đã đối chiếu lại và xác minh quyền/membership theo phạm vi |
-| `RETRY_PENDING` | Cần thử lại do lỗi tạm thời |
-| `MANUAL_ACTION_REQUIRED` | Không thể tự động xử lý, cần owner can thiệp |
-| `BLOCKED` | Thiếu dữ liệu/quyền thực thi hoặc có xung đột phải giải quyết |
+| Illustrative status | Interpretation |
+| --- | --- |
+| `PLANNED` | Memberships to revoke have been identified |
+| `SENT` | Request dispatched to API/connector |
+| `APPLIED` | Target system reported the operation was applied |
+| `VERIFIED` | Read back and verified membership/permissions within scope |
+| `RETRY_PENDING` | Requires retry due to transient failure |
+| `MANUAL_ACTION_REQUIRED` | Cannot automate; requires owner intervention |
+| `BLOCKED` | Missing execution data/permissions or conflict requiring resolution |
 
-Không tự chuyển `SENT` thành `VERIFIED` nếu chưa có bằng chứng từ hệ thống đích.
+Never auto-transition `SENT` to `VERIFIED` without evidence from the target system.
 
-## 11. Xác minh thu hồi và chống quyền truy cập tồn dư
+## 11. Verifying Revocation and Preventing Residual Access
 
-Sau khi gỡ group membership, cần xác minh theo ba mức.
+After removing group memberships, verify across three levels.
 
-### 11.1. Mức 1 — Membership
+### 11.1. Level 1 — Membership
 
-- Tài khoản **không còn là thành viên trực tiếp** của nhóm cần gỡ.
-- Các nhóm động đã tính lại theo trạng thái mới.
-- Không còn đường membership gián tiếp vẫn cấp quyền bị cấm.
-- Nếu ứng dụng đồng bộ group, danh sách membership ở ứng dụng đích phù hợp với trạng thái mới.
+- Account is **no longer a direct member** of removed groups.
+- Dynamic groups have recalculated against the new state.
+- No indirect membership path continues granting prohibited permissions.
+- If the application syncs groups, target membership lists match the new state.
 
-### 11.2. Mức 2 — Entitlement
+### 11.2. Level 2 — Entitlement
 
-- Role hoặc policy được nhóm cấp không còn áp dụng.
-- Không có **grant trực tiếp** giữ lại quyền tương đương.
-- Những quyền đặc quyền, quyền ủy quyền hoặc ngoại lệ có hạn đã được xử lý.
-- Quyền mà các ứng dụng tính dựa trên ABAC không còn thỏa điều kiện khi trạng thái danh tính là Leaver.
+- Roles or policies granted by those groups no longer apply.
+- No **direct grant** preserves equivalent permissions.
+- Privileged rights, delegations, or time-bound exceptions are handled.
+- ABAC-evaluated application permissions no longer satisfy conditions once identity status is Leaver.
 
-### 11.3. Mức 3 — Truy cập thực tế
+### 11.3. Level 3 — Actual Access
 
-- Các đường đăng nhập mới bị chặn theo chính sách.
-- Phiên/refresh token/access token hoặc credential độc lập đã được thu hồi hoặc kiểm soát theo cơ chế hệ thống hỗ trợ.
-- Các kết nối VPN, SSH, ứng dụng local, tài khoản đặc quyền và tích hợp API đã được xem xét.
-- Kết quả được xác minh từ trạng thái hoặc cơ chế kiểm tra được cho phép, không tùy tiện dùng tài khoản đã offboard để thử truy cập.
+- New login paths are blocked per policy.
+- Sessions/refresh tokens/access tokens or independent credentials are revoked or controlled per system capabilities.
+- VPN, SSH, local apps, privileged accounts, and API integrations have been reviewed.
+- Results are verified via state readback or authorized checks—never arbitrarily logging in with an offboarded user's credentials to test access.
 
-| Mức xác minh | Điều xác nhận được | Điều **chưa** tự chứng minh |
-|---|---|---|
-| Xóa membership từ IdP thành công | Một quan hệ nhóm ở IdP đã đổi | Ứng dụng đích đã đồng bộ, token đã mất hiệu lực |
-| SCIM trả thành công | Provider đã nhận/áp dụng thao tác theo hợp đồng | Mọi role local và grant trực tiếp đã bị thu hồi |
-| Đọc lại membership ở ứng dụng | Group membership tại đích đã đúng | Không còn mọi quyền ngoài nhóm |
-| Đối chiếu entitlement và phiên | Phạm vi quyền thực tế được kiểm soát rộng hơn | Các hệ thống chưa tích hợp hoặc chưa quan sát được cũng đã an toàn |
+| Verification level | What it confirms | What it does **not** prove by itself |
+| --- | --- | --- |
+| IdP membership removal succeeded | One group relationship in IdP changed | Target app synced, tokens invalidated |
+| SCIM returned success | Provider accepted/applied action per contract | All local roles and direct grants are revoked |
+| Application membership readback | Target group membership is accurate | No non-group permissions remain |
+| Entitlement and session reconciliation | Broader actual access scope is controlled | Unintegrated or unobservable systems are also safe |
 
-**Không thể đánh dấu Leaver hoàn tất nếu còn một đường truy cập quan trọng chưa xác minh**, trừ khi quy trình ghi rõ phạm vi ngoài khả năng tự động hóa, người chịu trách nhiệm và biện pháp kiểm soát bù trừ đã được chấp thuận.
+**A Leaver cannot be marked complete while a critical access path remains unverified**, unless the workflow explicitly records out-of-automation scope, accountable owners, and approved compensating controls.
 
-## 12. Ví dụ thực tế: thu hồi nhóm của nhân viên nghỉ việc
+## 12. Practical Example: Revoking Groups for a Departing Employee
 
-Giả sử nhân viên **Minh** có mã `W-1042`, tài khoản IdP `user-1042` và làm việc ở bộ phận Tài chính. Trước khi nghỉ, Minh thuộc các nhóm:
+Suppose employee **Minh** has ID `W-1042`, IdP account `user-1042`, and works in Finance. Prior to departure, Minh belongs to:
 
-| Nhóm / quyền | Nguồn cấp | Tác động |
-|---|---|---|
-| `employees` | Nhóm mặc định của nhân viên | Truy cập cổng nội bộ |
-| `finance-readers` | RBAC theo phòng ban | Xem báo cáo tài chính |
-| `report-exporters` | Quyền ngoại lệ đã duyệt | Xuất báo cáo |
-| `project-p7-members` | Nhóm dự án | Xem tài liệu P7 |
-| `production-support` | Membership đặc quyền tạm thời | Truy cập công cụ hỗ trợ sản xuất |
+| Group / permission | Provisioning source | Impact |
+| --- | --- | --- |
+| `employees` | Default employee group | Internal portal access |
+| `finance-readers` | Department-based RBAC | View financial reports |
+| `report-exporters` | Approved exception permission | Export reports |
+| `project-p7-members` | Project group | View P7 documents |
+| `production-support` | Temporary privileged membership | Access production support tools |
 
-HRIS xác nhận ngày nghỉ việc có hiệu lực. IAM giải quyết đúng tài khoản, nhận diện các membership và bắt đầu offboarding.
+HRIS confirms the effective departure date. IAM resolves the exact account, identifies memberships, and starts offboarding.
 
-**Giai đoạn 1 — Khóa truy cập:** theo chính sách, IAM disable tài khoản tại IdP, xử lý phiên đặc quyền hiện có và ngăn tạo phiên đăng nhập mới.
+**Phase 1 — Lock access:** per policy, IAM disables the IdP account, handles active privileged sessions, and prevents new login sessions.
 
-**Giai đoạn 2 — Gỡ nhóm:** IAM loại Minh khỏi những nhóm tĩnh không còn được phép; trạng thái Leaver khiến membership nhóm động `employees` được tính lại, nếu quy tắc động đã được cấu hình. Các nhóm được đồng bộ qua SCIM tiếp tục được cập nhật tại ứng dụng đích.
+**Phase 2 — Remove groups:** IAM removes Minh from disallowed static groups; Leaver status causes dynamic group `employees` membership to recalculate if dynamic rules are configured. SCIM-synced groups are updated in target apps.
 
-**Giai đoạn 3 — Kiểm tra quyền ngoài nhóm:** quản trị viên phát hiện ứng dụng báo cáo còn quyền `exporter` gán **trực tiếp** cho tài khoản Minh. Vì đây không phải membership, IAM phải thu hồi grant đó riêng.
+**Phase 3 — Inspect non-group permissions:** an admin discovers the reporting app still has an `exporter` permission granted **directly** to Minh's account. Because it is not a group membership, IAM must revoke that grant separately.
 
-**Giai đoạn 4 — Xác minh phiên/token:** một ứng dụng từng phát hành access token có vòng đời riêng. IAM áp dụng cơ chế thu hồi, vô hiệu hóa hoặc hạn chế truy cập được hệ thống hỗ trợ; ghi rõ trường hợp chưa thể chấm dứt token ngay.
+**Phase 4 — Verify sessions/tokens:** an app previously issued an access token with an independent lifetime. IAM applies supported revocation, disabling, or access restriction mechanisms, documenting any tokens that cannot be terminated immediately.
 
-**Giai đoạn 5 — Đối soát:** các hệ thống đích lần lượt xác nhận membership và quyền sau thay đổi. Một SaaS bị lỗi API vẫn giữ `project-p7-members`; workflow ghi `RETRY_PENDING`, mở cảnh báo và chỉ chuyển `VERIFIED` khi đối soát thành công.
+**Phase 5 — Reconcile:** target systems confirm post-change memberships and permissions. One SaaS app hits an API error and retains `project-p7-members`; the workflow sets `RETRY_PENDING`, opens an alert, and transitions to `VERIFIED` only after successful reconciliation.
 
-Tình huống này cho thấy **xóa thành viên khỏi nhóm IdP là một phần quan trọng**, nhưng không thay thế xử lý quyền trực tiếp, token và hệ thống đích.
+This scenario shows that **removing members from IdP groups is vital**, but does not replace handling direct grants, tokens, and target systems.
 
-### 12.1. Nếu Minh còn một hợp đồng khác?
+### 12.1. What If Minh Still Holds Another Contract?
 
-Giả sử Minh nghỉ khỏi dự án P7 nhưng vẫn còn hợp đồng tại dự án P9. Đó có thể là **kết thúc assignment** thay vì Leaver toàn bộ danh tính. IAM phải xác định đúng nguồn sự thật và chỉ thu hồi quyền của P7 nếu các quyền nền khác vẫn có căn cứ. Không tự xóa mọi nhóm vì một sự kiện kết thúc dự án riêng lẻ.
+Suppose Minh leaves Project P7 while keeping an active contract on Project P9. This may be an **assignment termination** rather than a full-identity Leaver. IAM must verify the source of truth and revoke only P7 permissions if foundational permissions remain justified. Never wipe every group on a single project-end event.
 
-## 13. Các ngoại lệ và tình huống khó
+## 13. Exceptions and Difficult Edge Cases
 
-### 13.1. Người dùng còn là owner của group
+### 13.1. User Is Still a Group Owner
 
-Một tài khoản có thể là **người quản lý hoặc owner** của nhóm. Khi Leaver, ngoài xóa membership cần chuyển owner sang người được phê duyệt nếu nhóm vẫn phục vụ nghiệp vụ. Không được xóa group dùng chung chỉ vì owner nghỉ việc.
+An account may be a **manager or owner** of a group. During Leaver, beyond removing membership, transfer ownership to an approved successor if the group still serves business needs. Never delete a shared group just because its owner left.
 
-### 13.2. Nhóm cấp quyền cho tài khoản dịch vụ
+### 13.2. Groups Granting Permissions to Service Accounts
 
-Nếu một nhóm có service account, bot hoặc workload identity đang hoạt động, không tự gỡ các tài khoản đó vì nhân viên quản lý nhóm rời đi. Cần **chuyển ownership**, rà soát entitlement, kiểm soát credential và bảo đảm hệ thống không bị gián đoạn không cần thiết.
+If a group contains active service accounts, bots, or workload identities, do not automatically remove them when the human group manager leaves. **Transfer ownership**, review entitlements, control credentials, and prevent unnecessary service disruptions.
 
-Ngược lại, nếu chính workload ngừng hoạt động, vòng đời tài khoản dịch vụ có thể yêu cầu gỡ khỏi nhóm và thu hồi credential theo nguồn có thẩm quyền riêng như service catalog hoặc CMDB.
+Conversely, if the workload itself is decommissioned, the service account lifecycle may require group removal and credential revocation based on a separate authoritative source such as a service catalog or CMDB.
 
-### 13.3. Tài khoản khách/đối tác liên kết
+### 13.3. Federated Guest / Partner Accounts
 
-Một đối tác có thể dùng **federated identity** từ IdP bên ngoài. Tổ chức nhận truy cập phải thu hồi membership và quyền ở **hệ thống của mình**, dù IdP đối tác vẫn xác thực tài khoản. Cần kiểm tra guest account, nhóm tenant, quyền truy cập tài nguyên chia sẻ và các phiên ứng dụng.
+A partner may use a **federated identity** from an external IdP. The resource-owning organization must revoke memberships and permissions in **its own systems**, even though the partner IdP still authenticates that account. Inspect guest accounts, tenant groups, shared resource access, and app sessions.
 
-### 13.4. Nhóm dùng chung cho nhiều vai trò
+### 13.4. Groups Shared Across Multiple Roles
 
-Một nhóm có thể cấp quyền cho cả nhân sự Kinh doanh và Tài chính. Nếu một người thôi một assignment nhưng còn assignment khác hợp lệ, xóa group ngay có thể làm mất quyền vẫn cần. Nên tính **tập căn cứ đang còn hiệu lực** trước khi gỡ.
+One group might grant access for both Sales and Finance staff. If a person ends one assignment while keeping another valid one, removing the group immediately might break still-needed access. Compute the **set of remaining valid bases** before removal.
 
-### 13.5. Lỗi đồng bộ hoặc nhóm bị thêm trở lại
+### 13.5. Sync Errors or Re-Added Memberships
 
-Sau khi xóa, connector hoặc rule động có thể thêm tài khoản trở lại. Khi đó phải kiểm tra dữ liệu nguồn, chính sách nhóm, hệ thống quản lý membership và job đồng bộ liên quan; chỉ retry thao tác xóa có thể gây vòng lặp mà không sửa được nguyên nhân.
+After removal, a connector or dynamic rule might re-add the account. Inspect source data, group policies, membership-management systems, and related sync jobs; simply retrying deletion can loop without fixing the root cause.
 
-### 13.6. Sự kiện HR bị hủy hoặc được sửa
+### 13.6. HR Event Canceled or Modified
 
-Nếu thông báo nghỉ việc bị hủy, IAM phải đọc lại trạng thái có thẩm quyền và thực hiện workflow tái kích hoạt được phê duyệt. **Không tự thêm lại tất cả nhóm cũ** từ lịch sử, vì quyền và phê duyệt có thể đã thay đổi; cần tính lại quyền mong muốn theo vai trò đang có và chính sách hiện hành.
+If a departure notice is canceled, IAM must re-read authoritative state and run an approved reactivation workflow. **Do not automatically re-add all historical groups**, because permissions and approvals may have changed; recompute desired access from current roles and active policies.
 
-## 14. Kiểm toán và bằng chứng thu hồi
+## 14. Auditing and Revocation Evidence
 
-Với mỗi membership cần xử lý, nhật ký nên giải thích được: **ai bị gỡ, khỏi nhóm nào, vì sao, khi nào, hệ thống nào đã thực thi và ai xác nhận kết quả**.
+For each processed membership, logs should explain: **who was removed, from which group, why, when, which system executed it, and who verified the outcome**.
 
-| Dữ liệu | Ý nghĩa |
-|---|---|
-| `identity_id`, `worker_id` | Liên kết với danh tính có thẩm quyền |
-| `leaver_event_id`, `source_system` | Truy vết sự kiện nguồn và loại chấm dứt |
-| `effective_at` | Thời điểm quan hệ mất hiệu lực |
-| `target_account_id`, `target_tenant` | Xác định đúng tài khoản ở đích |
-| `group_id`, `membership_source` | Nhóm và nguồn quản lý membership |
-| `revocation_reason`, `policy_version` | Căn cứ và chính sách thu hồi |
-| `operation_id`, `attempted_at` | Theo dõi thao tác và retry |
-| `execution_result`, `observed_state` | Phân biệt đã gửi lệnh với trạng thái thực tế |
-| `verified_at`, `verifier` | Thời điểm và hệ thống/người xác minh |
-| `exception_id`, `owner`, `due_at` | Theo dõi thu hồi chưa hoàn tất |
+| Data | Meaning |
+| --- | --- |
+| `identity_id`, `worker_id` | Links to authoritative identity |
+| `leaver_event_id`, `source_system` | Traces source event and termination type |
+| `effective_at` | Timestamp when relationship became invalid |
+| `target_account_id`, `target_tenant` | Identifies exact account at target |
+| `group_id`, `membership_source` | Group and source managing membership |
+| `revocation_reason`, `policy_version` | Basis and revocation policy |
+| `operation_id`, `attempted_at` | Tracks operation and retries |
+| `execution_result`, `observed_state` | Distinguishes command sent from actual state |
+| `verified_at`, `verifier` | Timestamp and verifying system/person |
+| `exception_id`, `owner`, `due_at` | Tracks incomplete revocations |
 
-Ví dụ bản ghi audit **không chứa credential thật**:
+Illustrative audit record **containing no real credentials**:
 
 ```json
 {
@@ -496,70 +496,70 @@ Ví dụ bản ghi audit **không chứa credential thật**:
 }
 ```
 
-Log chỉ cần metadata và tham chiếu đủ kiểm toán; tránh lưu mật khẩu, access token, refresh token hoặc dữ liệu HR nhạy cảm không cần thiết.
+Logs need only metadata and audit-sufficient references; avoid storing passwords, access tokens, refresh tokens, or unnecessary sensitive HR data.
 
-### 14.1. Chỉ số theo dõi
+### 14.1. Tracking Metrics
 
-- **Group revocation latency:** thời gian từ lúc Leaver có hiệu lực đến lúc membership được xác minh đã thu hồi.
-- **Unverified membership count:** số membership đã gửi yêu cầu nhưng chưa đối soát.
-- **Residual entitlement count:** số quyền vẫn hiệu lực sau khi các nhóm liên quan đã gỡ.
-- **Provisioning failure rate:** tỷ lệ yêu cầu gỡ nhóm lỗi hoặc phải xử lý thủ công.
-- **Dynamic group re-add rate:** nhóm động hoặc đồng bộ đã vô tình thêm lại người dùng.
-- **Critical-group SLA compliance:** mức tuân thủ thời hạn thu hồi với nhóm có đặc quyền.
-- **Application coverage:** tỷ lệ ứng dụng có thể quan sát và thu hồi membership bằng cơ chế đáng tin.
+- **Group revocation latency:** time from Leaver effective timestamp until membership is verified revoked.
+- **Unverified membership count:** memberships requested for removal but not yet reconciled.
+- **Residual entitlement count:** permissions still effective after relevant groups were removed.
+- **Provisioning failure rate:** percentage of group-removal requests failing or needing manual handling.
+- **Dynamic group re-add rate:** dynamic groups or syncs that accidentally re-added users.
+- **Critical-group SLA compliance:** SLA adherence for revoking privileged groups.
+- **Application coverage:** percentage of applications whose memberships can be reliably observed and revoked.
 
-SLA cụ thể phụ thuộc vào chính sách và rủi ro; không có một khoảng thời gian thu hồi mặc định phù hợp mọi tổ chức.
+Specific SLAs depend on policy and risk; no single default revocation window suits all organizations.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Biện pháp |
-|---|---|---|
-| Xóa luôn group khi một nhân viên nghỉ | Gián đoạn quyền của mọi thành viên khác | Chỉ gỡ membership theo user ID |
-| Chỉ disable IdP và bỏ qua group | Membership cũ tồn tại, có thể phát sinh quyền khi tái kích hoạt | Thu hồi và đối soát nhóm/entitlement |
-| Chỉ gỡ nhóm tĩnh | Nhóm động hoặc nested vẫn cấp quyền | Kiểm tra rule, thuộc tính và quyền hiệu lực |
-| Chỉ gỡ nhóm tại IdP | SaaS có role local hoặc nhóm riêng vẫn giữ quyền | Đọc lại ứng dụng và thu hồi local grant |
-| Tin response API là đã hoàn tất | Đồng bộ bất đồng bộ hoặc lỗi ứng dụng bị bỏ sót | Phân biệt APPLIED và VERIFIED |
-| Không xử lý phiên/token cũ | Người đã gỡ nhóm vẫn có thể dùng phiên trước đó | Thu hồi phiên và credential theo khả năng hệ thống |
-| Gỡ mọi nhóm khi một assignment kết thúc | Mất quyền còn hợp lệ của assignment khác | Đánh giá tổng thể quan hệ đang hiệu lực |
-| Dùng email để tìm user | Nhầm tài khoản khi email đổi/trùng | Dùng identity ID và target account ID ổn định |
-| Không chống event replay hoặc stale event | Xóa nhầm quyền sau khi HR hủy/sửa sự kiện | Kiểm tra version, effective time và trạng thái hiện hành |
-| Không quản lý group owner | Nhóm còn hoạt động nhưng thiếu người chịu trách nhiệm | Bàn giao ownership được duyệt |
-| Không xử lý lỗi và đối soát định kỳ | Quyền tồn dư kéo dài không được phát hiện | Retry, cảnh báo và reconciliation |
+| Mistake | Consequence | Remedy |
+| --- | --- | --- |
+| Deleting the group when one employee leaves | Disrupts access for all other members | Remove only membership by user ID |
+| Only disabling IdP and skipping groups | Old memberships persist and can re-grant access upon reactivation | Revoke and reconcile groups/entitlements |
+| Removing only static groups | Dynamic or nested groups still grant access | Inspect rules, attributes, and effective access |
+| Removing groups only in the IdP | SaaS apps with local roles or internal groups keep access | Read back apps and revoke local grants |
+| Trusting API response as complete | Async sync or app errors go undetected | Separate APPLIED from VERIFIED |
+| Ignoring old sessions/tokens | Removed group member keeps using prior session | Revoke sessions and credentials per system capabilities |
+| Removing all groups when one assignment ends | Loses valid permissions from another assignment | Evaluate overall active relationships |
+| Finding users by email | Wrong account affected when email changes/collides | Use durable identity IDs and target account IDs |
+| Missing replay/stale-event protection | Wrongly removes access after HR cancels/updates event | Check version, effective time, and current state |
+| Neglecting group owners | Active group lacks accountable owner | Hand over approved ownership |
+| Skipping error handling and periodic reconciliation | Residual access persists undetected | Retry, alert, and reconcile regularly |
 
-## 16. Các tình huống kiểm thử cần có
+## 16. Essential Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
-|---|---|
-| Người dùng thuộc nhóm tĩnh và Leaver hợp lệ | Gỡ đúng một user khỏi đúng group; giữ các thành viên khác |
-| User không còn trong nhóm khi retry | Trạng thái mong muốn đạt, không báo lỗi nghiệp vụ hoặc tạo thay đổi thừa |
-| Người dùng thuộc nhóm động theo `status=ACTIVE` | Cập nhật nguồn và kiểm tra membership được tính lại |
-| Nhóm có cấp quyền qua nhóm lồng nhau | Không còn đường kế thừa quyền bị cấm |
-| User có hai đường membership đến cùng quyền | Gỡ nhóm liên quan nhưng vẫn phát hiện đường quyền còn lại |
-| App có role gán trực tiếp song song nhóm | Thu hồi role trực tiếp nếu không còn căn cứ |
-| API SCIM trả thành công nhưng app vẫn báo membership | Không đánh dấu VERIFIED, mở đối soát/lỗi |
-| App không hỗ trợ SCIM | Chuyển workflow thủ công có owner và xác nhận |
-| Token chứa claim nhóm cũ | Áp dụng kiểm soát phiên/token phù hợp và ghi rủi ro chưa xử lý |
-| Một hợp đồng kết thúc, hợp đồng khác còn hiệu lực | Chỉ thu hồi quyền không còn căn cứ hợp lệ |
-| HR hủy sự kiện Leaver | Đánh giá lại trạng thái; không tự khôi phục mọi nhóm cũ |
-| Contractor từ IdP đối tác hết hợp đồng | Thu hồi guest/local groups của tài nguyên doanh nghiệp |
-| Group có owner sắp nghỉ | Chuyển owner, không xóa group dùng chung |
-| Service account cũng thuộc nhóm | Không tác động nhầm workload còn hợp lệ |
-| Connector thêm lại membership sau khi gỡ | Phát hiện policy/source sai và sửa quy trình |
-| Một ứng dụng không thể truy cập để xác minh | Trạng thái còn ngoại lệ; không tuyên bố hoàn tất toàn phần |
+| Scenario | Expected result |
+| --- | --- |
+| User in static group with valid Leaver | Only that user removed from that group; other members preserved |
+| User already absent from group on retry | Desired state achieved without business errors or extra changes |
+| User in dynamic group keyed on `status=ACTIVE` | Source updated and membership verified recalculated |
+| Group grants access via nested groups | No inherited prohibited access paths remain |
+| User has two membership paths to same permission | Target group removed while remaining path is still detected |
+| App has directly assigned roles alongside groups | Direct roles revoked if no valid basis remains |
+| SCIM returns success but app still reports membership | Not marked VERIFIED; opens reconciliation/failure |
+| App lacks SCIM support | Routed to manual workflow with owner and verification |
+| Token carries stale group claims | Appropriate session/token controls applied and unresolved risk recorded |
+| One contract ends while another remains valid | Only permissions lacking valid basis are revoked |
+| HR cancels Leaver event | State re-evaluated; does not auto-restore all old groups |
+| Partner-IdP contractor expires | Guest/local groups on enterprise resources revoked |
+| Group has departing owner | Ownership transferred; shared group not deleted |
+| Service account also in group | Still-valid workloads remain unaffected |
+| Connector re-adds membership post-removal | Faulty policy/source detected and process fixed |
+| Target app unreachable for verification | Status remains exception; full completion not declared |
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Principles to Remember
 
-**Thu hồi nhóm là một phần quan trọng của Leaver lifecycle, nhưng mục tiêu cuối cùng là thu hồi quyền truy cập thực tế**. Khi thiết kế và vận hành, hãy duy trì các nguyên tắc sau:
+**Group revocation is a key part of the Leaver lifecycle, but the ultimate goal is revoking actual access.** When designing and operating it, maintain these principles:
 
-1. **Đúng danh tính và đúng nguồn:** chỉ xử lý sự kiện Leaver có thẩm quyền, dùng identity ID/target account ID ổn định.
-2. **Gỡ membership, bảo toàn nhóm dùng chung:** không xóa cấu trúc nhóm hoặc quyền của người khác.
-3. **Hiểu đầy đủ cách nhóm hoạt động:** nhóm tĩnh, động, lồng nhau, nhóm SaaS và nhóm qua SCIM có đặc tính khác nhau.
-4. **Tính quyền theo căn cứ hiện tại:** hợp đồng/assignment khác còn hiệu lực cần được xét trước khi thu hồi.
-5. **Phối hợp IdP, SSO, SCIM, RBAC/ABAC và ứng dụng đích:** thay đổi nhóm ở một nơi chưa chứng minh các nơi khác đã cập nhật.
-6. **Xử lý phiên, token và grant ngoài nhóm:** không để quyền được duy trì qua tài khoản local, role trực tiếp hoặc credential độc lập.
-7. **Thi hành an toàn và idempotent:** xử lý sự kiện lặp, lỗi API và nhóm bị thêm trở lại từ rule động.
-8. **Đọc lại trạng thái và lưu bằng chứng:** chỉ đánh dấu `VERIFIED` khi đã xác minh membership/quyền theo phạm vi kiểm soát.
-9. **Quản lý ngoại lệ và owner:** chuyển giao quản trị nhóm, tài khoản dịch vụ và công việc còn tồn tại khi người sở hữu nghỉ việc.
-10. **Theo dõi quyền truy cập tồn dư:** đối soát định kỳ để phát hiện sai lệch ngay cả khi workflow Leaver đã được chạy.
+1. **Right identity and right source:** process only authoritative Leaver events using durable identity IDs and target account IDs.
+2. **Remove memberships, preserve shared groups:** never delete group structures or other users' access.
+3. **Understand how every group works:** static, dynamic, nested, SaaS-local, and SCIM-managed groups behave differently.
+4. **Compute access from current valid bases:** evaluate remaining active contracts/assignments before revoking.
+5. **Coordinate IdP, SSO, SCIM, RBAC/ABAC, and target apps:** changing groups in one place does not prove others updated.
+6. **Handle sessions, tokens, and non-group grants:** never let access persist via local accounts, direct roles, or independent credentials.
+7. **Execute safely and idempotently:** handle duplicate events, API errors, and dynamic-rule re-additions.
+8. **Read back state and keep evidence:** mark `VERIFIED` only once memberships/permissions are confirmed within control scope.
+9. **Manage exceptions and owners:** transfer ownership of groups, service accounts, and ongoing work when owners depart.
+10. **Monitor residual access:** reconcile periodically to catch drift even after Leaver workflows have run.
 
-Khi được thực hiện có kiểm chứng, việc thu hồi nhóm giúp giảm nguy cơ người đã rời tổ chức vẫn còn quyền thông qua nhóm cũ, đồng thời tạo bằng chứng đáng tin cho **offboarding và kiểm toán IAM**.
+When executed with verification, group revocation reduces the risk that departed individuals retain access through stale groups while providing reliable evidence for **offboarding and IAM audits**.

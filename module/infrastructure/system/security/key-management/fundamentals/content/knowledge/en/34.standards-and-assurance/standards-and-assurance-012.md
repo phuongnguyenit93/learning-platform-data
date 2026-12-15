@@ -1,28 +1,28 @@
-# Mapping policy sang test
+# Mapping Policy to Tests
 
-Một chính sách quản lý khóa chỉ có giá trị vận hành khi tổ chức chứng minh được các yêu cầu trong chính sách đã được triển khai và hoạt động đúng. **Mapping policy sang test** là quá trình chuyển từng điều khoản chính sách thành mục tiêu kiểm soát, kịch bản kiểm thử, tiêu chí đạt và bằng chứng có thể kiểm tra. Việc ánh xạ này tạo liên kết có thể truy vết từ yêu cầu quản trị tới cấu hình KMS/HSM, IAM, ứng dụng, quy trình vận hành và kết quả assurance.
+A key management policy holds operational value only when an organization can prove its clauses are implemented and working properly. **Mapping policy to tests** is the process of translating each policy clause into control objectives, test scenarios, pass criteria, and verifiable evidence. This mapping builds traceable links from governance mandates down to KMS/HSM configurations, IAM, applications, operational workflows, and assurance results.
 
-Trong quản lý khóa mật mã, chính sách có thể yêu cầu khóa production phải có owner, chỉ workload được duyệt mới được decrypt, key material không được export tùy tiện, khóa phải rotate theo cryptoperiod, backup phải phục hồi được và mọi thao tác đặc quyền phải có audit. Mỗi yêu cầu cần được chuyển thành một hoặc nhiều test có thể thực hiện. Nếu một điều khoản không có test, inspection hoặc bằng chứng tương ứng, tổ chức khó xác định nó đã được thực thi hay chỉ tồn tại trên giấy.
+In cryptographic key management, a policy may require production keys to have owners, only approved workloads to decrypt, key material not to be exported arbitrarily, keys to rotate per cryptoperiod, backups to be recoverable, and all privileged actions to be audited. Each requirement must translate into one or more executable tests. If a clause lacks corresponding tests, inspections, or evidence, the organization cannot reliably tell whether it is enforced or merely exists on paper.
 
-Mapping không đơn thuần là gắn một mã NIST vào một test. Một control có thể cần nhiều test ở các lớp khác nhau; một test có thể hỗ trợ nhiều điều khoản; và một kết quả test không tự chứng minh toàn bộ policy đã được tuân thủ. Cần ghi rõ phạm vi, môi trường, giả định, giới hạn và thời điểm bằng chứng được thu thập.
+Mapping is more than slapping a NIST code onto a test. One control may require tests across multiple layers; one test may support multiple clauses; and a passing test alone does not prove full policy compliance. Document scope, environment, assumptions, limitations, and when evidence was collected.
 
-## 1. Mục tiêu của việc mapping policy sang test
+## 1. Objectives of Mapping Policy to Tests
 
-Mapping policy sang test giúp:
+Mapping policy to tests helps:
 
-- Chuyển yêu cầu định tính thành tiêu chí có thể kiểm chứng.
-- Xác định mỗi điều khoản được thực thi ở ứng dụng, IAM, KMS/HSM, quy trình hay nhà cung cấp nào.
-- Phát hiện điều khoản chưa có test, test không có owner hoặc control không có bằng chứng.
-- Thiết kế kiểm thử dương và âm, bao gồm trường hợp quyền bị từ chối.
-- Tạo traceability giữa policy version, control, test run, finding và remediation.
-- Hỗ trợ audit, risk assessment, change review và assurance của bên thứ ba.
-- Chạy lại các test liên quan khi policy, provider, thuật toán, workload hoặc cấu hình thay đổi.
+- Convert qualitative rules into verifiable criteria.
+- Identify whether each clause is enforced in applications, IAM, KMS/HSM, workflows, or vendors.
+- Spot clauses without tests, tests without owners, or controls without evidence.
+- Design positive and negative tests, including denied-access scenarios.
+- Establish traceability across policy versions, controls, test runs, findings, and remediations.
+- Support audits, risk assessments, change reviews, and third-party assurance.
+- Re-run impacted tests whenever policies, providers, algorithms, workloads, or configurations change.
 
-Ví dụ, điều khoản “chỉ workload billing được phép decrypt DEK billing” cần được chuyển thành câu hỏi kiểm thử cụ thể: workload billing có decrypt được đúng key không; workload reporting có bị từ chối không; billing có bị từ chối khi truy cập key của tenant khác không; KMS/HSM có ghi audit event cho allow và deny không; quyền có bị thu hồi đúng hạn sau khi policy thay đổi không.
+For instance, the clause "only billing workloads may decrypt billing DEKs" must turn into concrete test questions: can the billing workload decrypt the right key; is the reporting workload denied; is billing denied access to another tenant's key; do KMS/HSM audit logs capture both allows and denies; are permissions revoked within SLA after a policy change?
 
-## 2. Các lớp cần nối trong traceability
+## 2. Layers to Connect in Traceability
 
-Một mapping có thể biểu diễn theo chuỗi:
+A mapping can follow this chain:
 
 ```mermaid
 flowchart TD
@@ -36,314 +36,314 @@ flowchart TD
     F --> T
 ```
 
-| Lớp | Nội dung | Ví dụ |
+| Layer | Content | Example |
 |---|---|---|
-| Policy clause | Yêu cầu bắt buộc của tổ chức | Chỉ workload billing được decrypt khóa billing |
-| Control objective | Kết quả bảo mật cần đạt | Ngăn principal ngoài phạm vi giải mã dữ liệu billing |
-| Implementation | Cơ chế thực thi | IAM policy, key policy, workload identity và KMS |
-| Test case | Hành động kiểm tra | Gọi decrypt bằng billing identity và reporting identity |
-| Pass criteria | Điều kiện đạt | Billing được phép; reporting bị deny; không có plaintext khi deny |
-| Evidence | Bằng chứng lưu lại | Test report, request ID, policy revision, KMS audit event |
-| Assessment result | Kết luận có phạm vi | Pass cho key version và môi trường được test tại thời điểm cụ thể |
+| Policy clause | Mandatory organizational rule | Only billing workloads may decrypt billing keys |
+| Control objective | Target security outcome | Prevent out-of-scope principals from decrypting billing data |
+| Implementation | Enforcing mechanism | IAM policies, key policies, workload identities, and KMS |
+| Test case | Verification action | Invoke decrypt using billing identity and reporting identity |
+| Pass criteria | Acceptance condition | Billing succeeds; reporting is denied; no plaintext returned on deny |
+| Evidence | Preserved proof | Test report, request ID, policy revision, KMS audit events |
+| Assessment result | Scoped conclusion | Pass for tested key version and environment at a specific timestamp |
 
-Không bỏ qua lớp control objective. Nếu chỉ nối policy với một câu lệnh test, khó đánh giá test đó có đo đúng ý định bảo mật hay chỉ kiểm tra một chi tiết triển khai.
+Never skip the control objective layer. Linking a policy clause straight to a test command makes it hard to evaluate whether the test measures the true security intent or merely an implementation detail.
 
-## 3. Viết điều khoản policy có thể kiểm thử
+## 3. Writing Testable Policy Clauses
 
-Điều khoản policy cần đủ rõ để tạo test. Một câu như “khóa phải được quản lý an toàn” không xác định được điều kiện đạt. Có thể phân rã thành các yêu cầu:
+Policy clauses must be clear enough to drive tests. A statement like "keys must be managed securely" defines no pass criteria. Break it down into concrete requirements:
 
-- Mỗi khóa production phải có `keyId`, owner, purpose, classification và trạng thái trong inventory.
-- Workload chỉ được gọi action đã cấp trên key ID/version nằm trong phạm vi của nó.
-- Export plaintext bị cấm mặc định; ngoại lệ phải có phê duyệt và thời hạn.
-- Khóa hết cryptoperiod phải ngừng tạo dữ liệu mới theo rotation plan đã phê duyệt.
-- Backup phải được mã hóa/bọc và recovery phải được kiểm thử theo lịch.
-- Thao tác create, export, decrypt, rotate, disable, revoke và destroy phải tạo audit event.
-- Khi quyền bị thu hồi, mọi điểm thực thi phải từ chối credential cũ trong giới hạn propagation được tổ chức xác định.
+- Every production key must have a `keyId`, owner, purpose, classification, and state in inventory.
+- Workloads may invoke only granted actions on key IDs/versions within their scope.
+- Plaintext export is prohibited by default; exceptions require approval and expiration.
+- Keys past cryptoperiod must stop creating new data per approved rotation plan.
+- Backups must be encrypted/wrapped and recovery tested on schedule.
+- Create, export, decrypt, rotate, disable, revoke, and destroy actions must generate audit events.
+- When permissions are revoked, all enforcement points must reject stale credentials within the organization's defined propagation bound.
 
-Khi viết policy, cần xác định:
+When drafting policy, define:
 
-1. **Chủ thể:** ai hoặc workload nào phải tuân thủ?
-2. **Tài nguyên:** key ID, key class, environment hay dữ liệu nào?
-3. **Hành động:** việc gì phải hoặc không được phép?
-4. **Điều kiện:** trong hoàn cảnh, thời hạn hoặc approval nào?
-5. **Kết quả:** trạng thái bắt buộc sau hành động là gì?
-6. **Bằng chứng:** dữ liệu nào chứng minh yêu cầu đã được thực thi?
+1. **Subject:** which user or workload must comply?
+2. **Resource:** which key ID, key class, environment, or data?
+3. **Action:** what is required or prohibited?
+4. **Condition:** under what circumstances, timeframes, or approvals?
+5. **Outcome:** what mandatory post-action state must hold?
+6. **Evidence:** what data proves execution?
 
-Đối với giá trị thay đổi theo tổ chức như cryptoperiod tối đa, thời gian propagation hoặc retention, policy nên tham chiếu một standard/profile được quản lý phiên bản. Không tự đặt con số chung rồi gán đó là yêu cầu của NIST.
+For organization-specific parameters—such as maximum cryptoperiods, propagation windows, or retention—policy should reference a versioned standard/profile. Never pick arbitrary numbers and label them NIST mandates.
 
-## 4. Phân biệt policy, control, test và evidence
+## 4. Distinguishing Policy, Control, Test, and Evidence
 
-| Thành phần | Bản chất | Không nên nhầm với |
+| Element | Nature | Do Not Confuse With |
 |---|---|---|
-| Policy | Yêu cầu và quy tắc được tổ chức phê duyệt | Một cấu hình cụ thể của cloud provider |
-| Control | Cơ chế quản trị hoặc kỹ thuật giúp đáp ứng policy | Một test case đơn lẻ |
-| Test | Hoạt động xác minh control có thực hiện đúng không | Bằng chứng rằng mọi môi trường đều đạt |
-| Evidence | Artifact chứng minh test/assessment đã diễn ra và kết quả ra sao | Kết luận tuân thủ không có phạm vi hoặc thời điểm |
-| Finding | Khoảng cách giữa yêu cầu và kết quả thực tế | Chỉ một test thất bại do lỗi môi trường không được phân tích |
+| Policy | Organization-approved rules and mandates | One specific cloud provider setting |
+| Control | Governance or technical mechanism satisfying policy | A single test case |
+| Test | Activity verifying the control performs properly | Proof that all environments pass |
+| Evidence | Artifacts proving tests/assessments ran and their outcomes | Unscoped or timeless compliance claims |
+| Finding | Gap between mandate and observed reality | A single environment failure left unanalyzed |
 
-Ví dụ: policy yêu cầu tách quyền decrypt khỏi export. Control là IAM/key policy cấp `Decrypt` nhưng không cấp `ExportKey`. Test gọi cả hai action bằng cùng workload identity. Evidence gồm policy revision, request ID, response, KMS audit log và test report. Nếu export vẫn thành công, finding cần nêu principal, key, môi trường, phạm vi ảnh hưởng và remediation.
+Example: policy mandates separating decrypt from export permissions. The control is an IAM/key policy granting `Decrypt` without `ExportKey`. The test invokes both actions under the same workload identity. Evidence comprises policy revision, request IDs, responses, KMS audit logs, and test reports. If export succeeds, the finding records principal, key, environment, blast radius, and remediation.
 
-## 5. NIST hỗ trợ mapping và assessment như thế nào?
+## 5. How Does NIST Support Mapping and Assessment?
 
-Các tài liệu NIST có vai trò bổ trợ nhau:
+NIST publications serve complementary roles:
 
-| Tài liệu | Cách dùng trong mapping |
+| Publication | Role in Mapping |
 |---|---|
-| **SP 800-57 Part 1 Rev. 5** | Xác định chủ đề và kỳ vọng quản lý khóa theo vòng đời: loại khóa, mục đích, bảo vệ, cryptoperiod, backup, recovery, compromise và destruction |
-| **SP 800-53 Rev. 5** | Chọn control catalog liên quan đến access control, audit, configuration, contingency, incident response và cryptographic key management |
-| **SP 800-53A Rev. 5** | Tham khảo phương pháp và thủ tục đánh giá control; các phương pháp chính gồm examine, interview và test |
-| **SP 800-130** | Dùng khi mapping yêu cầu thiết kế của cryptographic key management system (CKMS) |
-| **SP 800-152** | Tham khảo profile CKMS trong phạm vi hệ thống liên bang Hoa Kỳ khi phù hợp |
-| **SP 800-131A Rev. 2** | Mapping yêu cầu chuyển đổi thuật toán và độ dài khóa theo trạng thái chấp thuận |
+| **SP 800-57 Part 1 Rev. 5** | Define lifecycle key management topics and expectations: key types, purposes, protection, cryptoperiods, backup, recovery, compromise, and destruction |
+| **SP 800-53 Rev. 5** | Select control catalogs covering access control, auditing, configuration, contingency, incident response, and cryptographic key management |
+| **SP 800-53A Rev. 5** | Reference control assessment methods and procedures; primary methods are examine, interview, and test |
+| **SP 800-130** | Use when mapping design requirements for a Cryptographic Key Management System (CKMS) |
+| **SP 800-152** | Reference CKMS profiles within U.S. federal system scopes where appropriate |
+| **SP 800-131A Rev. 2** | Map algorithm and key-length transition rules per approval status |
 
-Một số control family/control ID trong SP 800-53 có thể liên quan:
+Relevant SP 800-53 control families/IDs may include:
 
-- `AC-2` Account Management và `AC-3` Access Enforcement.
+- `AC-2` Account Management and `AC-3` Access Enforcement.
 - `AC-6` Least Privilege.
 - `IA-5` Authenticator Management.
-- `AU-2` Event Logging, `AU-3` Content of Audit Records và `AU-9` Protection of Audit Information.
+- `AU-2` Event Logging, `AU-3` Content of Audit Records, and `AU-9` Protection of Audit Information.
 - `CM-6` Configuration Settings.
-- `CP-9` System Backup và `CP-10` System Recovery.
+- `CP-9` System Backup and `CP-10` System Recovery.
 - `IR-4` Incident Handling.
-- `SC-12` Cryptographic Key Establishment and Management và `SC-13` Cryptographic Protection.
-- `SA-9` External System Services khi có dịch vụ quản lý khóa bên ngoài.
+- `SC-12` Cryptographic Key Establishment and Management and `SC-13` Cryptographic Protection.
+- `SA-9` External System Services when using external key management services.
 
-Việc liệt kê control ID chỉ là điểm bắt đầu. Tổ chức cần chọn control và enhancement phù hợp với baseline, tailoring, system boundary và risk assessment của mình. Không phải mọi control đều áp dụng cho mọi hệ thống; mapping cũng không tự tạo ra chứng nhận NIST hoặc FIPS.
+Listing control IDs is only the starting point. Organizations must select controls and enhancements fitting their baseline, tailoring, system boundary, and risk assessment. Not every control applies to every system; mapping alone never grants NIST or FIPS certification.
 
-SP 800-53A mô tả cách đánh giá bằng **examine**, **interview** và **test**. Với key management, có thể examine policy, inventory và cấu hình; interview key owner/custodian; test trực tiếp KMS/HSM, IAM, backup/restore và audit. Ba phương pháp bổ trợ nhau, không nên chỉ dựa vào phỏng vấn hoặc tài liệu do chính nhóm triển khai tự khai báo.
+SP 800-53A describes assessing via **examine**, **interview**, and **test**. For key management, examine policies, inventories, and configs; interview key owners/custodians; directly test KMS/HSM, IAM, backup/restore, and auditing. These three methods complement each other—never rely solely on interviews or self-assertions by the implementing team.
 
-## 6. Xây dựng ma trận traceability
+## 6. Building a Traceability Matrix
 
-Ma trận mapping là artifact trung tâm. Mỗi dòng đại diện cho một yêu cầu có thể kiểm chứng hoặc một phần yêu cầu đủ rõ.
+A mapping matrix is the central artifact. Each row represents one testable requirement or clear sub-requirement.
 
-Các cột nên có:
+Recommended columns:
 
-| Trường | Nội dung cần ghi |
+| Field | Required Content |
 |---|---|
-| `policyId` | ID ổn định của điều khoản |
-| `policyVersion` | Phiên bản policy có hiệu lực |
-| `requirement` | Câu yêu cầu và phạm vi áp dụng |
-| `controlObjective` | Kết quả bảo mật mong muốn |
-| `nistReference` | Control/reference được ánh xạ, nếu áp dụng |
-| `implementation` | KMS/HSM, IAM, application, procedure hoặc vendor control |
-| `testId` | ID của test case hoặc test suite |
-| `testType` | Static, unit, integration, end-to-end, operational hoặc assessment |
-| `precondition` | Principal, key state, environment, fixture và dependency |
-| `expectedResult` | Pass criteria rõ ràng |
-| `evidence` | Artifact cần lưu |
-| `owner` | Người/nhóm chịu trách nhiệm |
-| `frequency` | Khi chạy và chu kỳ chạy lại |
-| `status` | Covered, partial, gap, blocked hoặc not applicable |
-| `exception` | ID, approver, expiry và compensating control nếu có |
+| `policyId` | Stable clause identifier |
+| `policyVersion` | Effective policy version |
+| `requirement` | Clause statement and applicability scope |
+| `controlObjective` | Target security outcome |
+| `nistReference` | Mapped control/reference, if applicable |
+| `implementation` | KMS/HSM, IAM, application, procedure, or vendor control |
+| `testId` | Test case or suite ID |
+| `testType` | Static, unit, integration, end-to-end, operational, or assessment |
+| `precondition` | Principal, key state, environment, fixtures, and dependencies |
+| `expectedResult` | Explicit pass criteria |
+| `evidence` | Artifacts to preserve |
+| `owner` | Accountable person/team |
+| `frequency` | Run schedule and rerun triggers |
+| `status` | Covered, partial, gap, blocked, or not applicable |
+| `exception` | ID, approver, expiration, and compensating controls if applicable |
 
-Một policy clause có thể liên kết nhiều `testId`. Một test cũng có thể liên kết nhiều policy clause nếu cùng xác minh một control objective, nhưng cần ghi rõ từng liên kết để không làm mất traceability.
+One policy clause may map to multiple `testId`s. One test may support multiple clauses if verifying a shared control objective, provided every link is documented cleanly to preserve traceability.
 
-## 7. Ví dụ mapping cho quyền truy cập khóa
+## 7. Example Mapping for Key Access Permissions
 
-Giả sử policy có điều khoản:
+Suppose policy includes:
 
-> KMP-AC-01: Workload chỉ được thực hiện các thao tác mật mã đã được cấp trên key ID và environment thuộc phạm vi của workload. Quyền sử dụng khóa không bao gồm quyền export key material.
+> KMP-AC-01: Workloads may invoke only granted cryptographic operations on key IDs and environments within their assigned scope. Key usage permissions do not include permission to export key material.
 
-Mapping minh họa:
+Illustrative mapping:
 
-| Policy ID | Control objective | NIST reference | Test ID | Expected result |
+| Policy ID | Control Objective | NIST Reference | Test ID | Expected Result |
 |---|---|---|---|---|
-| KMP-AC-01 | Chỉ principal được cấp quyền mới gọi được action | AC-3, AC-6 | T-AC-001 | Principal hợp lệ được phép đúng action |
-| KMP-AC-01 | Ngăn truy cập chéo key/tenant | AC-3 | T-AC-002 | Principal tenant A bị deny trên key tenant B |
-| KMP-AC-01 | Tách crypto operation khỏi export | AC-6, SC-12 | T-AC-003 | Decrypt được phép; export plaintext bị deny |
-| KMP-AC-01 | Deny phải được audit | AU-2, AU-3, AU-9 | T-AU-004 | Có event deny, không chứa key material |
-| KMP-AC-01 | Thu hồi quyền có hiệu lực trên các điểm thực thi | AC-2, AC-3 | T-AC-005 | Request dùng quyền cũ bị deny trong SLA |
+| KMP-AC-01 | Only authorized principals invoke actions | AC-3, AC-6 | T-AC-001 | Authorized principal succeeds on granted action |
+| KMP-AC-01 | Prevent cross-key/cross-tenant access | AC-3 | T-AC-002 | Tenant A principal denied on tenant B key |
+| KMP-AC-01 | Separate crypto operations from export | AC-6, SC-12 | T-AC-003 | Decrypt allowed; plaintext export denied |
+| KMP-AC-01 | Denials must be audited | AU-2, AU-3, AU-9 | T-AU-004 | Deny event logged without key material |
+| KMP-AC-01 | Revocations take effect across enforcement points | AC-2, AC-3 | T-AC-005 | Requests with revoked credentials denied within SLA |
 
-Test phải xác minh cả allow lẫn deny. Nếu chỉ chạy negative test, một hệ thống từ chối tất cả request có thể vẫn “pass” dù workload hợp lệ không hoạt động. Vì vậy, mỗi control cần kiểm tra hành vi được phép và hành vi bị cấm.
+Tests must cover both allow and deny cases. If you run only negative tests, a broken system rejecting all requests might falsely "pass" while legitimate workloads fail. Both permitted and prohibited behaviors must be verified.
 
-## 8. Ví dụ mapping cho vòng đời khóa
+## 8. Example Mapping for the Key Lifecycle
 
-| Policy ID | Yêu cầu | Control/reference gợi ý | Test/evidence gợi ý |
+| Policy ID | Requirement | Suggested Control/Reference | Suggested Test/Evidence |
 |---|---|---|---|
-| KMP-GEN-01 | Khóa được tạo bằng nguồn ngẫu nhiên mật mã và thuật toán được duyệt | SC-12, SC-13; SP 800-57 | Test cấu hình provider/KMS, kiểm tra key attributes và generation event |
-| KMP-STO-01 | Key material production được lưu trong ranh giới được duyệt | SC-12, SC-13 | Kiểm tra KMS/HSM configuration, exportability và storage boundary |
-| KMP-AC-01 | Chỉ principal/action được cấp mới được dùng khóa | AC-2, AC-3, AC-6 | Allow/deny test theo principal, action, key ID, tenant và environment |
-| KMP-ROT-01 | Khóa được rotate theo cryptoperiod/profile đã phê duyệt | SC-12, CM-6 | Test tạo version mới, canary, cutover, decrypt dữ liệu cũ và retire |
-| KMP-BKR-01 | Backup khóa được bảo vệ và phục hồi được | CP-9, CP-10, SC-12 | Restore drill, xác minh key ID/version và decrypt dữ liệu mẫu |
-| KMP-REV-01 | Khóa/credential bị thu hồi không còn được chấp nhận theo policy | AC-2, AC-3, SC-12 | Revoke test, propagation test, cache/session và KMS deny event |
-| KMP-AUD-01 | Thao tác khóa được ghi nhận và bảo vệ log | AU-2, AU-3, AU-9 | Audit completeness, integrity verification và retention check |
-| KMP-INC-01 | Khóa compromise được cô lập và thay thế | IR-4, SC-12 | Incident tabletop, revoke/rotate drill, evidence và recovery check |
-| KMP-DEST-01 | Khóa được hủy khi không còn dependency | SC-12, CP-10 | Dependency check, dual approval, destruction record và restore-negative test |
+| KMP-GEN-01 | Keys are generated using CSPRNGs and approved algorithms | SC-12, SC-13; SP 800-57 | Test provider/KMS config; verify key attributes and generation events |
+| KMP-STO-01 | Production key material is stored inside approved boundaries | SC-12, SC-13 | Inspect KMS/HSM configuration, exportability, and storage boundary |
+| KMP-AC-01 | Only granted principals/actions may use keys | AC-2, AC-3, AC-6 | Allow/deny tests by principal, action, key ID, tenant, and environment |
+| KMP-ROT-01 | Keys rotate per approved cryptoperiod/profile | SC-12, CM-6 | Test new version creation, canary, cutover, old-data decrypt, and retirement |
+| KMP-BKR-01 | Key backups are protected and recoverable | CP-9, CP-10, SC-12 | Restore drills; verify key ID/version and decrypt sample data |
+| KMP-REV-01 | Revoked keys/credentials are rejected per policy | AC-2, AC-3, SC-12 | Revocation tests, propagation checks, caches/sessions, and KMS deny events |
+| KMP-AUD-01 | Key actions are logged and logs protected | AU-2, AU-3, AU-9 | Audit completeness, integrity checks, and retention checks |
+| KMP-INC-01 | Compromised keys are contained and replaced | IR-4, SC-12 | Incident tabletops, revoke/rotate drills, evidence, and recovery checks |
+| KMP-DEST-01 | Keys are destroyed once no dependencies remain | SC-12, CP-10 | Dependency checks, dual approvals, destruction records, and negative restore tests |
 
-Các reference trên là mapping gợi ý, không phải tuyên bố rằng một test đơn lẻ đáp ứng toàn bộ control NIST. Cần đối chiếu mô tả control, enhancement và baseline thực tế trước khi dùng trong hồ sơ assurance.
+These references are suggested mappings, not claims that a single test satisfies an entire NIST control. Inspect full control descriptions, enhancements, and baselines before relying on them in assurance records.
 
-## 9. Thiết kế test case có thể đánh giá
+## 9. Designing Auditable Test Cases
 
-Một test case cần có đủ thông tin để người khác chạy lại và hiểu kết quả:
+Each test case needs sufficient detail for independent re-execution and interpretation:
 
-1. **ID và mục tiêu:** liên kết policy clause/control objective.
-2. **Scope:** hệ thống, môi trường, key ID/class và phiên bản policy.
-3. **Preconditions:** principal, role, key state, test data, provider và dependency.
-4. **Steps:** hành động cụ thể, request/API hoặc thao tác cần thực hiện.
-5. **Expected result:** kết quả cho phép/từ chối, trạng thái và side effect.
-6. **Evidence:** log, request ID, policy snapshot, test output và timestamp.
-7. **Cleanup:** thu hồi credential test, disable/destroy key fixture và dọn dữ liệu.
-8. **Owner/frequency:** ai chạy, chạy khi nào và trigger chạy lại.
+1. **ID and objective:** link to policy clause/control objective.
+2. **Scope:** system, environment, key ID/class, and policy version.
+3. **Preconditions:** principals, roles, key states, test data, providers, and dependencies.
+4. **Steps:** concrete actions, requests/APIs, or procedures to execute.
+5. **Expected result:** allow/deny outcomes, states, and side effects.
+6. **Evidence:** logs, request IDs, policy snapshots, test output, and timestamps.
+7. **Cleanup:** revoke test credentials, disable/destroy test key fixtures, and purge data.
+8. **Owner/frequency:** who executes, cadence, and rerun triggers.
 
-Expected result nên định lượng hoặc xác định rõ. Ví dụ “thu hồi hoạt động nhanh” không đủ; cần tham chiếu SLA propagation đã được tổ chức phê duyệt và mô tả cách đo. Không đưa giá trị thời gian tự chọn vào test rồi coi đó là chuẩn NIST.
+Expected results must be quantitative or unambiguous. Saying "revocation works fast" is insufficient; reference the organization's approved propagation SLA and measurement method. Never invent arbitrary time numbers inside a test and claim they represent NIST standards.
 
-## 10. Kết hợp examine, interview và test
+## 10. Combining Examine, Interview, and Test
 
-Theo cách tiếp cận assessment của NIST SP 800-53A, có thể kết hợp ba phương pháp:
+Following NIST SP 800-53A assessment methodology, combine three methods:
 
-| Phương pháp | Hoạt động | Ví dụ với key management |
+| Method | Activity | Key Management Examples |
 |---|---|---|
-| Examine | Kiểm tra artifact, cấu hình và hồ sơ | Đọc policy, key inventory, IAM policy, KMS key attributes, audit log, rotation report |
-| Interview | Trao đổi với người chịu trách nhiệm | Hỏi key owner cách chọn cryptoperiod, custodian cách recovery, incident responder cách revoke khẩn cấp |
-| Test | Thực hiện thao tác để xác minh kết quả | Gọi KMS bằng principal hợp lệ/không hợp lệ, restore backup, kiểm tra audit integrity |
+| Examine | Inspect artifacts, configs, and records | Read policies, key inventory, IAM policies, KMS key attributes, audit logs, rotation reports |
+| Interview | Discuss with accountable personnel | Ask key owners how cryptoperiods are chosen, custodians about recovery, incident responders about emergency revocation |
+| Test | Execute actions to verify outcomes | Call KMS with valid/invalid principals, restore backups, verify audit integrity |
 
-Ví dụ, để đánh giá điều khoản “khóa production không được export plaintext”, không nên chỉ hỏi administrator. Cần examine thuộc tính exportability và IAM policy, interview key custodian về quy trình ngoại lệ, rồi test trực tiếp bằng principal không có quyền export và xác minh KMS/HSM từ chối.
+For example, when evaluating "production keys must not be exported in plaintext," do not merely ask an administrator. Examine exportability attributes and IAM policies, interview key custodians on exception workflows, and test directly with a principal lacking export rights to confirm KMS/HSM denies the request.
 
-## 11. Chọn loại test theo lớp triển khai
+## 11. Selecting Test Types by Implementation Layer
 
-Không phải yêu cầu nào cũng có thể kiểm chứng bằng cùng một loại test.
+Not every requirement can be verified with the same test type.
 
-| Loại test | Phù hợp để xác minh | Ví dụ |
+| Test Type | Best Suited For Verifying | Examples |
 |---|---|---|
-| Static/policy-as-code | Cấu trúc policy, wildcard, required metadata và guardrail | CI kiểm tra key production phải có owner và không bật export mặc định |
-| Unit test | Logic authorization, state machine và xử lý lỗi trong ứng dụng | Principal không có quyền không gọi KMS client |
-| Integration test | Tích hợp IAM, provider, KMS/HSM và audit source | Gọi trực tiếp API bằng principal test để xác minh deny |
-| End-to-end test | Luồng nghiệp vụ qua nhiều dịch vụ | Mã hóa, rotation, đọc dữ liệu cũ và revoke quyền |
-| Operational test/drill | Khả năng vận hành và phục hồi | Backup restore, key compromise exercise, rollback rotation |
-| Assessment/audit | Thiết kế và vận hành control trong phạm vi rộng | Examine hồ sơ, interview owner và sample test trên production control |
+| Static/policy-as-code | Policy syntax, wildcards, required metadata, and guardrails | CI blocks production keys lacking owners or defaulting to exportable |
+| Unit tests | Application authorization logic, state machines, and error handling | Unauthorized principal never calls KMS client |
+| Integration tests | IAM, providers, KMS/HSM, and audit sources | Direct API calls using test principals verify denies |
+| End-to-end tests | Business flows spanning multiple services | Encrypt, rotate, read old data, and revoke permissions |
+| Operational tests/drills | Operability and recoverability | Backup restores, key compromise exercises, rotation rollbacks |
+| Assessment/audit | Broad control design and operation | Examine records, interview owners, and sample-test production controls |
 
-Static test có thể bắt lỗi cấu hình nhưng không chứng minh runtime enforcement. Unit test kiểm tra logic cục bộ nhưng không chứng minh KMS policy. Integration test xác minh provider thật nhưng không chứng minh mọi region đã đồng bộ. Cần phối hợp các lớp theo rủi ro và phạm vi.
+Static checks catch config mistakes yet do not prove runtime enforcement. Unit tests verify local logic yet do not prove KMS policies. Integration tests validate real providers yet do not prove all regions stayed synchronized. Combine layers according to risk and scope.
 
-## 12. Positive test, negative test và boundary test
+## 12. Positive, Negative, and Boundary Testing
 
-Mỗi policy quan trọng cần ít nhất ba góc nhìn:
+Every critical policy needs at least three perspectives:
 
-- **Positive test:** hành động hợp lệ được chấp nhận.
-- **Negative test:** hành động ngoài quyền hoặc ngoài policy bị từ chối.
-- **Boundary test:** điều kiện sát ranh giới, ví dụ key version, tenant, thời hạn, environment, quota hoặc trạng thái chuyển tiếp.
+- **Positive tests:** legitimate actions are permitted.
+- **Negative tests:** out-of-scope or out-of-policy actions are denied.
+- **Boundary tests:** edge conditions such as key versions, tenants, expirations, environments, quotas, or transition states.
 
-Ví dụ với quyền decrypt:
+Example for decrypt permissions:
 
-| Kiểu | Kịch bản | Kết quả mong đợi |
+| Type | Scenario | Expected Result |
 |---|---|---|
-| Positive | Billing workload decrypt key billing | Allow và audit success |
-| Negative | Reporting workload decrypt key billing | Deny, không plaintext, audit deny |
-| Boundary | Billing workload truy cập key billing của version không được cấp | Deny theo policy version/resource |
-| Boundary | Quyền vừa hết hạn nhưng cache còn quyết định cũ | Từ chối trong giới hạn propagation đã quy định |
-| Boundary | Key chuyển sang decrypt-only | Decrypt được phép theo policy; encrypt bị deny |
+| Positive | Billing workload decrypts billing key | Allow and audit success |
+| Negative | Reporting workload decrypts billing key | Deny, zero plaintext, audit deny |
+| Boundary | Billing workload accesses ungranted version of billing key | Deny per version/resource policy |
+| Boundary | Permissions just expired while cache holds stale decision | Rejected within defined propagation bound |
+| Boundary | Key transitioned to decrypt-only | Decrypt allowed per policy; encrypt denied |
 
-Nếu chỉ kiểm tra positive test, quyền có thể quá rộng. Nếu chỉ kiểm tra negative test, ứng dụng có thể từ chối tất cả và gây gián đoạn. Cả hai phải cùng đạt.
+Running only positive tests misses overly broad permissions. Running only negative tests risks breaking legitimate services. Both must pass.
 
-## 13. Mapping cho generation và thuật toán
+## 13. Mapping for Generation and Algorithms
 
-Policy về tạo khóa thường yêu cầu thuật toán và tham số được duyệt, key material có entropy phù hợp và khóa được tách theo mục đích.
+Key generation policies usually require approved algorithms and parameters, adequate entropy in key material, and purpose-based separation.
 
-Ví dụ mapping:
+Example mapping:
 
-| Policy clause | Control objective | Test | Evidence |
+| Policy Clause | Control Objective | Test | Evidence |
 |---|---|---|---|
-| KMP-GEN-01: Chỉ dùng algorithm profile được duyệt | Không tạo khóa với algorithm/size ngoài standard | Kiểm tra KMS create-key request, provider configuration và policy-as-code | Config snapshot, key metadata, CI result |
-| KMP-GEN-02: Key material sinh bằng CSPRNG/provider phù hợp | Không dùng seed hoặc nguồn ngẫu nhiên yếu | Examine provider/module; kiểm tra đường tạo khóa; đánh giá cấu hình được chứng nhận nếu áp dụng | Provider name/version, module validation evidence, creation event |
-| KMP-GEN-03: Tách khóa theo purpose | Không dùng một key cho nhiều chức năng trái policy | Kiểm tra key usage/algorithm attributes và thử action không phù hợp | Key metadata, deny event, test report |
+| KMP-GEN-01: Use only approved algorithm profiles | Prevent keys with out-of-standard algorithms/sizes | Inspect KMS create-key requests, provider configs, and policy-as-code | Config snapshots, key metadata, CI results |
+| KMP-GEN-02: Generate key material with suitable CSPRNG/provider | Avoid weak seeds or random sources | Examine provider/module; check generation paths; verify certified configs where applicable | Provider names/versions, module validation evidence, creation events |
+| KMP-GEN-03: Separate keys by purpose | Prevent multi-use keys violating policy | Check key usage/algorithm attributes and attempt incompatible actions | Key metadata, deny events, test reports |
 
-Không thể chứng minh chất lượng entropy chỉ bằng cách sinh vài khóa rồi so sánh xem có khác nhau. Cần đánh giá cơ chế RNG/provider và module theo yêu cầu, còn test ứng dụng tập trung xác minh nó gọi đúng API và không tự tạo key material bằng nguồn không phù hợp.
+You cannot prove entropy quality simply by generating a few keys and checking they differ. Assess RNG/provider and module mechanisms per requirements, while application tests confirm calling the proper APIs without generating key material from weak sources.
 
-## 14. Mapping cho storage, export và access control
+## 14. Mapping for Storage, Export, and Access Control
 
-Policy lưu trữ và truy cập nên được kiểm tra ở cả metadata lẫn runtime:
+Storage and access policies require both metadata inspection and runtime testing:
 
-- Examine: KMS/HSM type, key attributes, exportability, IAM/key policy, network boundary và key inventory.
-- Interview: owner/custodian giải thích cách cấp quyền, exception và dual control.
-- Test: principal hợp lệ/không hợp lệ gọi encrypt, decrypt, sign, wrap và export; xác minh đúng allow/deny.
-- Evidence: policy revision, request ID, KMS/HSM audit event, key ID/version và kết quả.
+- Examine: KMS/HSM types, key attributes, exportability, IAM/key policies, network boundaries, and key inventories.
+- Interview: owners/custodians explain permission granting, exceptions, and dual control.
+- Test: valid/invalid principals invoke encrypt, decrypt, sign, wrap, and export; verify exact allow/deny responses.
+- Evidence: policy revisions, request IDs, KMS/HSM audit events, key IDs/versions, and outcomes.
 
-Test export cần tách plaintext export khỏi wrapped export. Nếu policy cấm plaintext export, cần thử trực tiếp action tương ứng bằng principal ứng dụng và principal vận hành thông thường. Nếu wrapped export chỉ được phép theo approval, test cả trường hợp thiếu approval, approval hết hạn, sai destination và đúng approval.
+Export testing must separate plaintext export from wrapped export. If policy bans plaintext export, test directly using both application principals and ordinary operator principals. If wrapped export requires approvals, test missing approvals, expired approvals, wrong destinations, and valid approvals.
 
-## 15. Mapping cho cryptoperiod và rotation
+## 15. Mapping for Cryptoperiods and Rotation
 
-Policy rotation phải chuyển thành các test kiểm tra cả trạng thái khóa và dữ liệu phụ thuộc:
+Rotation policies must translate into tests verifying both key states and dependent data:
 
-1. Xác minh key inventory có cryptoperiod/profile và owner.
-2. Tạo key version mới theo algorithm profile đã duyệt.
-3. Xác minh workload được cấp quyền cho version mới đúng phạm vi.
-4. Chạy canary và kiểm tra encrypt/decrypt hoặc sign/verify.
-5. Cutover write path; xác minh reader vẫn hỗ trợ dữ liệu được mã hóa bằng version cũ.
-6. Rewrap DEK hoặc re-encrypt payload theo migration plan.
-7. Đối soát checkpoint, lỗi, retry và metadata version.
-8. Chuyển key cũ sang retired/decrypt-only khi đủ điều kiện.
-9. Xác minh không còn workload ghi bằng key cũ.
-10. Chỉ destroy sau khi dependency, backup và recovery được kiểm chứng.
+1. Verify key inventory records cryptoperiod/profile and owner.
+2. Create a new key version using an approved algorithm profile.
+3. Verify workloads receive permissions for the new version within exact scope.
+4. Run a canary verifying encrypt/decrypt or sign/verify.
+5. Cut over write paths; confirm readers still support data encrypted under old versions.
+6. Rewrap DEKs or re-encrypt payloads per migration plan.
+7. Reconcile checkpoints, errors, retries, and version metadata.
+8. Transition old key to retired/decrypt-only when eligible.
+9. Verify no workloads still write with the old key.
+10. Destroy only after dependencies, backups, and recovery are verified.
 
-Evidence có thể gồm rotation plan, approval, key version metadata, KMS audit, migration checkpoint, test report, số liệu decrypt thành công và kết quả dependency scan. Một lần đổi alias thành công chưa chứng minh rotation hoàn tất.
+Evidence may include rotation plans, approvals, key version metadata, KMS audits, migration checkpoints, test reports, successful decrypt metrics, and dependency scan outputs. A successful alias swap alone does not prove rotation finished.
 
-## 16. Mapping cho backup và recovery
+## 16. Mapping for Backup and Recovery
 
-Điều khoản backup cần test cả tính bảo vệ và khả năng phục hồi. Một file backup tồn tại không chứng minh nó có thể restore.
+Backup clauses require testing both protection and recoverability. An existing backup file does not prove it restores cleanly.
 
-Các test nên bao gồm:
+Tests should cover:
 
-- Backup chỉ chứa khóa nằm trong phạm vi được phê duyệt.
-- Backup được wrap/encrypt và chỉ principal recovery được duyệt mới truy cập.
-- Integrity/checksum/fingerprint được xác minh trước khi restore.
-- Dual control hoặc quorum được áp dụng nếu policy yêu cầu.
-- Restore vào môi trường cô lập và xác minh key ID/version/usage.
-- Dùng khóa khôi phục để thực hiện thao tác kiểm tra trên dữ liệu mẫu.
-- Backup cũ, backup hết retention và bản sao ngoài phạm vi được xử lý theo policy.
-- Audit ghi người yêu cầu, approver, thời điểm và kết quả recovery.
+- Backups contain only keys within approved scope.
+- Backups are wrapped/encrypted and accessible solely to approved recovery principals.
+- Integrity/checksums/fingerprints are verified prior to restore.
+- Dual control or quorum is enforced if required by policy.
+- Restore into an isolated environment and verify key ID/version/usage.
+- Invoke cryptographic operations with restored keys on sample data.
+- Expired backups, out-of-retention backups, and out-of-scope copies are handled per policy.
+- Audits log requester, approver, timestamp, and recovery outcomes.
 
-NIST SP 800-53 có các control về backup và recovery như CP-9, CP-10; việc áp dụng cụ thể cần được tailoring theo system boundary. Đối với khóa, cần kiểm tra cả wrapping key và metadata vì backup key material đơn lẻ có thể không đủ để phục hồi dữ liệu.
+NIST SP 800-53 includes backup and recovery controls such as CP-9 and CP-10; concrete applicability requires tailoring to your system boundary. For keys, verify both wrapping keys and metadata, because raw backed-up key bytes alone may fail to restore data usability.
 
-## 17. Mapping cho compromise, revocation và destruction
+## 17. Mapping for Compromise, Revocation, and Destruction
 
-| Policy clause | Test chính | Pass criteria | Evidence |
+| Policy Clause | Primary Test | Pass Criteria | Evidence |
 |---|---|---|---|
-| KMP-INC-01: Khóa compromise phải được cô lập | Kích hoạt incident drill và thử crypto operation bằng key bị đánh dấu compromise | Thao tác mới bị chặn theo policy; khóa sạch được cấp cho workload cần thiết | Incident timeline, KMS event, approval, test output |
-| KMP-REV-01: Credential bị revoke không còn được chấp nhận | Revoke token/permission và thử lại trên mọi điểm thực thi | Credential cũ bị từ chối trong SLA propagation | Revocation event, node results, latency measurement |
-| KMP-DEST-01: Chỉ destroy khi hết dependency | Chạy dependency check và thử quy trình approval | Destroy bị chặn nếu còn dependency hoặc thiếu approval | Dependency report, approval record, destruction event |
-| KMP-DEST-02: Destroy phải có bằng chứng | Xác minh trạng thái KMS/HSM và audit sau thao tác | Key state và bằng chứng destruction khớp semantics provider | KMS/HSM response, audit record, inventory update |
+| KMP-INC-01: Compromised keys must be contained | Run incident drill and invoke crypto ops with key marked compromised | New operations blocked per policy; clean keys issued to essential workloads | Incident timeline, KMS events, approvals, test outputs |
+| KMP-REV-01: Revoked credentials must be rejected | Revoke tokens/permissions and retry across all enforcement points | Old credentials rejected within propagation SLA | Revocation events, node results, latency metrics |
+| KMP-DEST-01: Destroy only once dependencies clear | Run dependency checks and attempt approval flow | Destruction blocked if dependencies remain or approvals missing | Dependency reports, approval records, destruction events |
+| KMP-DEST-02: Destruction requires evidence | Verify KMS/HSM state and post-action audits | Key state and destruction evidence align with provider semantics | KMS/HSM responses, audit records, inventory updates |
 
-Không dùng test “xóa alias thành công” để chứng minh key material đã bị hủy. Cần hiểu semantics destruction của KMS/HSM, backup/replica và bằng chứng provider cung cấp. Với crypto-erasure, test cần đánh giá mọi bản sao có thể phục hồi và không chỉ bản ghi active.
+Never use "alias deletion succeeded" to prove key material was destroyed. Understand exact KMS/HSM destruction semantics, backups/replicas, and provider evidence. For crypto-erasure, tests must assess all recoverable copies rather than only active records.
 
-## 18. Mapping cho audit và log integrity
+## 18. Mapping for Auditing and Log Integrity
 
-Policy yêu cầu audit phải được chuyển thành test về completeness, content, integrity, access và retention:
+Audit policies must translate into tests for completeness, content, integrity, access, and retention:
 
-- Event quan trọng có được ghi cho allow, deny, export, rotate, disable, revoke, recovery và destroy không?
-- Event có principal, key ID/version, action, decision, outcome, timestamp và request ID không?
-- Log có vô tình chứa key material, token, password hoặc plaintext không?
-- Người quản trị KMS có thể sửa/xóa audit evidence mà không bị phát hiện không?
-- Hash chain, signature, checkpoint hoặc immutable storage có được verify không?
-- Pipeline có phát hiện event bị mất, trễ, trùng hoặc sai thứ tự không?
-- Quyền đọc, export và retention của audit log có đúng policy không?
+- Are critical events logged for allow, deny, export, rotate, disable, revoke, recovery, and destroy?
+- Do events record principal, key ID/version, action, decision, outcome, timestamp, and request ID?
+- Do logs accidentally leak key material, tokens, passwords, or plaintext?
+- Could KMS administrators alter or delete audit evidence undetected?
+- Are hash chains, signatures, checkpoints, or immutable storage verified?
+- Does the pipeline detect dropped, delayed, duplicated, or out-of-order events?
+- Do audit log read, export, and retention rights match policy?
 
-Evidence có thể gồm event sample đã redact, schema validation, signature verification report, WORM retention configuration, access review và pipeline health metrics. Không đưa bí mật vào artifact kiểm thử.
+Evidence may include redacted event samples, schema validations, signature verification reports, WORM retention configs, access reviews, and pipeline health metrics. Exclude secrets from test artifacts.
 
-## 19. Mapping cho nhà cung cấp và dịch vụ bên ngoài
+## 19. Mapping for Vendors and External Services
 
-Nếu KMS/HSM được cung cấp bởi bên thứ ba, mapping phải bao gồm cả shared responsibility và bằng chứng từ nhà cung cấp.
+When KMS/HSM is operated by third parties, mappings must include shared responsibility and vendor evidence.
 
-Các câu hỏi kiểm thử/assessment:
+Assessment/test questions:
 
-- Dịch vụ có đáp ứng key usage, non-exportability, backup, recovery và audit cần thiết không?
-- Có tài liệu assurance/certification phù hợp với yêu cầu hợp đồng và phạm vi module đang dùng không?
-- Ai quản lý IAM, key policy, logging, rotation và incident response?
-- Audit log có thể xuất và lưu trong miền độc lập của tổ chức không?
-- Có quy trình thông báo outage/compromise và thời gian hỗ trợ điều tra không?
-- Có thể export wrapped/import hoặc di chuyển khóa khi chấm dứt dịch vụ không?
-- Region, data residency và subcontractor có phù hợp policy không?
+- Does the service meet key usage, non-exportability, backup, recovery, and audit requirements?
+- Do assurance/certification docs match contractual mandates and the exact module in use?
+- Who governs IAM, key policies, logging, rotation, and incident response?
+- Can audit logs be exported and stored in an organization-controlled independent domain?
+- Are outage/compromise notifications and investigation support SLAs defined?
+- Can keys be exported wrapped/imported or migrated upon service termination?
+- Do regions, data residency, and subcontractors comply with policy?
 
-Không chỉ lưu chứng chỉ của nhà cung cấp rồi đánh dấu tất cả control là pass. Cần xác minh chứng chỉ áp dụng đúng sản phẩm, phiên bản, module, mode và cấu hình đang sử dụng; đồng thời test phần trách nhiệm thuộc tổ chức.
+Never file a vendor certificate and mark every control passing. Verify the certificate covers the exact product, version, module, mode, and configuration deployed—and test customer-side responsibilities.
 
-## 20. Ví dụ traceability YAML
+## 20. Example Traceability YAML
 
-Có thể quản lý mapping bằng YAML/JSON hoặc công cụ GRC/test management. Ví dụ sau là schema minh họa nội bộ, không phải schema chính thức của NIST:
+Mappings can be managed in YAML/JSON or GRC/test-management tools. The example below is an illustrative internal schema, not an official NIST schema:
 
 ```yaml
 policyId: KMP-AC-01
 policyVersion: "3.2"
 requirement: >-
-  Workload chỉ được decrypt key thuộc service và environment được cấp;
-  quyền decrypt không bao gồm quyền export key material.
+  Workloads may decrypt only keys belonging to their assigned service and
+  environment; decrypt permission does not include exporting key material.
 controlObjective: Enforce least-privilege key use and prevent unauthorized export.
 nistReferences:
   - AC-3
@@ -383,11 +383,11 @@ frequency:
 status: COVERED
 ```
 
-Mapping cần version cùng policy và test suite. Nếu policy version 3.3 thay đổi resource scope, mapping cũ không tự động chứng minh version mới đã được test. CI/CD có thể chặn merge hoặc release nếu policy clause mới chưa có test/evidence phù hợp.
+Version mappings alongside policies and test suites. If policy version 3.3 modifies resource scope, old mappings do not prove the updated version was tested. CI/CD can block merges or releases when new policy clauses lack required mappings or tests.
 
-## 21. Ví dụ Java: liên kết test ID với policy clause
+## 21. Java Example: Linking Test IDs to Policy Clauses
 
-Test tự động nên đặt ID ổn định để kết quả có thể nối về mapping. Ví dụ JUnit 5:
+Automated tests should carry stable IDs so outcomes map back to traceability records. JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -429,73 +429,73 @@ class KeyPolicyMappingTest {
 }
 ```
 
-Các domain type và service là ví dụ cần ánh xạ sang implementation thực tế. Unit test này chứng minh ứng dụng không gọi KMS client khi authorizer trả deny; nó không thay thế integration test trực tiếp với KMS/HSM policy. Test report cần xuất tag/test ID để hệ thống traceability liên kết kết quả với `KMP-AC-01-NEG-002`.
+Domain types and services shown are examples to map onto real implementations. This unit test verifies the application avoids calling the KMS client when the authorizer denies access; it does not replace integration tests against live KMS/HSM policies. Test reports should emit tags/test IDs so traceability tooling links outcomes to `KMP-AC-01-NEG-002`.
 
-## 22. Tiêu chí pass/fail và cách xử lý finding
+## 22. Pass/Fail Criteria and Handling Findings
 
-Trước khi chạy test, cần định nghĩa tiêu chí:
+Define criteria before running tests:
 
-- **PASS:** kết quả quan sát được thỏa tất cả expected result trong phạm vi và thời điểm test.
-- **FAIL:** có bằng chứng control không đáp ứng yêu cầu, ví dụ principal không hợp lệ decrypt thành công.
-- **BLOCKED:** không thể đánh giá do dependency, credential, test environment hoặc service outage; không được tính là pass.
-- **PARTIAL:** chỉ một phần phạm vi được test hoặc một số node/region chưa có bằng chứng.
-- **NOT APPLICABLE:** có rationale, owner và phê duyệt giải thích control không áp dụng.
+- **PASS:** observed results satisfy all expected results within test scope and timestamp.
+- **FAIL:** evidence shows the control failed requirements, e.g., an unauthorized principal decrypted successfully.
+- **BLOCKED:** unable to evaluate due to dependencies, credentials, test environments, or outages; never count as pass.
+- **PARTIAL:** only part of the scope was tested or some nodes/regions lack evidence.
+- **NOT APPLICABLE:** backed by rationale, owner, and approval explaining why the control does not apply.
 
-Khi test fail, finding nên ghi policy ID/version, control objective, test ID, resource/principal, môi trường, bằng chứng, mức độ rủi ro, phạm vi ảnh hưởng, owner, remediation và due date. Sau remediation, chạy lại test liên quan và lưu kết quả mới; không xóa kết quả fail ban đầu khỏi lịch sử.
+When a test fails, findings should log policy ID/version, control objective, test ID, resource/principal, environment, evidence, risk rating, impact scope, owner, remediation, and due date. After remediation, rerun affected tests and store new outcomes without erasing original failure history.
 
-Một test blocked do KMS outage không chứng minh control fail, nhưng cũng không cung cấp bằng chứng pass. Cần giữ trạng thái blocked, điều tra nguyên nhân và chạy lại khi dependency hoạt động.
+A test blocked by a KMS outage does not prove the control failed, yet neither does it supply passing evidence. Retain blocked status, investigate root cause, and rerun once dependencies recover.
 
-## 23. Tần suất và trigger chạy lại test
+## 23. Rerun Frequency and Triggers
 
-Không phải test nào cũng cần chạy theo cùng một lịch. Tần suất nên dựa trên rủi ro, tốc độ thay đổi và khả năng ảnh hưởng:
+Not every test needs identical cadence. Frequency should match risk, change velocity, and potential impact:
 
-| Trigger | Test cần chạy lại |
+| Trigger | Tests to Rerun |
 |---|---|
-| Thay đổi policy hoặc IAM role | Access allow/deny, privilege boundary, export và audit |
-| Tạo key version mới hoặc thay thuật toán | Key attributes, usage, encrypt/decrypt, compatibility và rotation |
-| Thay KMS/HSM/provider | Integration, access control, key operation, audit và recovery |
-| Thay đổi ứng dụng hoặc key resolver | Unit, integration, key version mapping và negative tests |
-| Thay đổi backup/DR | Backup protection, restore, key recovery và data readability |
-| Thay đổi logging/SIEM | Audit completeness, integrity, retention và alerting |
-| Incident hoặc nghi ngờ compromise | Revoke, containment, rotation, recovery và forensic evidence |
-| Rà soát định kỳ | Sample assessment, access review, inventory và exception review |
+| Policy or IAM role changes | Access allow/deny, privilege boundaries, export, and auditing |
+| New key version or algorithm change | Key attributes, usage, encrypt/decrypt, compatibility, and rotation |
+| KMS/HSM/provider change | Integration, access control, key operations, auditing, and recovery |
+| Application or key resolver changes | Unit, integration, key version mapping, and negative tests |
+| Backup/DR changes | Backup protection, restore, key recovery, and data readability |
+| Logging/SIEM changes | Audit completeness, integrity, retention, and alerting |
+| Incidents or suspected compromise | Revocation, containment, rotation, recovery, and forensic evidence |
+| Periodic reviews | Sample assessments, access reviews, inventory, and exception reviews |
 
-Test quan trọng có thể chạy trong CI/CD, test định kỳ hoặc sau change event. Test destructive như disable/destroy chỉ chạy trong môi trường cô lập hoặc theo change window được phê duyệt; không chạy thử trên production key thật nếu chưa có kế hoạch an toàn.
+Critical tests can run in CI/CD, on schedules, or after change events. Destructive tests like disable/destroy must run only in isolated environments or approved change windows—never run experiments against live production keys without safe plans.
 
-## 24. Quản lý coverage và gap
+## 24. Managing Coverage and Gaps
 
-Coverage không nên chỉ đo bằng số lượng policy clause có ít nhất một test. Cần đánh giá chất lượng và phạm vi:
+Coverage must not merely count how many policy clauses link to at least one test. Evaluate depth and scope:
 
-- **Requirement coverage:** tỷ lệ clause có control và test được liên kết.
-- **Control coverage:** tỷ lệ control objective có bằng chứng triển khai.
-- **Scenario coverage:** có positive, negative, boundary và failure scenario phù hợp.
-- **Environment coverage:** production, non-production, region và tenant được bao phủ đến đâu.
-- **Evidence freshness:** bằng chứng có còn phản ánh policy/config hiện hành không.
-- **Owner coverage:** mỗi clause/test/finding có owner chịu trách nhiệm không.
+- **Requirement coverage:** percentage of clauses linked to controls and tests.
+- **Control coverage:** percentage of control objectives with implementation evidence.
+- **Scenario coverage:** presence of appropriate positive, negative, boundary, and failure tests.
+- **Environment coverage:** extent of production, non-production, regional, and tenant coverage.
+- **Evidence freshness:** whether evidence still reflects active policies/configs.
+- **Owner coverage:** whether every clause/test/finding has an accountable owner.
 
-Một policy clause có test nhưng test chưa từng chạy hoặc chạy trên môi trường khác có thể vẫn là gap. Dashboard cần phân biệt `COVERED`, `PARTIAL`, `GAP`, `BLOCKED`, `EXPIRED_EVIDENCE` và `NOT_APPLICABLE` thay vì gộp thành một tỷ lệ pass.
+A policy clause with a test that never ran or ran in a different environment remains a gap. Dashboards should distinguish `COVERED`, `PARTIAL`, `GAP`, `BLOCKED`, `EXPIRED_EVIDENCE`, and `NOT_APPLICABLE` rather than collapsing everything into one aggregate pass rate.
 
-## 25. Checklist Mapping policy sang test
+## 25. Checklist for Mapping Policy to Tests
 
-- Policy clause có ID, version, owner, scope và ngôn ngữ có thể kiểm thử.
-- Mỗi clause được chuyển thành control objective cụ thể.
-- Control objective được ánh xạ tới implementation và NIST reference phù hợp nếu áp dụng.
-- Mỗi control có test ID, loại test, precondition, steps và expected result.
-- Có positive, negative và boundary test theo rủi ro.
-- Có evidence source, request ID, timestamp, policy revision và key ID/version.
-- Có test ở đúng lớp: application, IAM, KMS/HSM, provider, operations hoặc vendor.
-- Có test lifecycle: generation, storage, access, rotation, backup, recovery, revoke và destruction.
-- Có kiểm tra audit, log integrity, retention và monitoring.
-- Có owner, frequency, trigger chạy lại và cleanup cho test.
-- Test fail/blocked/partial được phân biệt và có remediation.
-- Policy change không thể merge/release khi thiếu mapping hoặc test bắt buộc.
-- Evidence được lưu an toàn, không chứa key material, credential hoặc plaintext.
-- Mapping được version cùng policy và được review khi control hoặc provider thay đổi.
-- Coverage dashboard phản ánh freshness và phạm vi thật, không chỉ số lượng test.
+- Policy clauses have stable IDs, versions, owners, scope, and testable language.
+- Every clause translates into concrete control objectives.
+- Control objectives map to implementations and relevant NIST references where applicable.
+- Every control has test IDs, test types, preconditions, steps, and expected results.
+- Positive, negative, and boundary tests align with risk.
+- Evidence captures source, request IDs, timestamps, policy revisions, and key IDs/versions.
+- Tests span the proper layers: application, IAM, KMS/HSM, provider, operations, and vendor.
+- Lifecycle tests cover generation, storage, access, rotation, backup, recovery, revocation, and destruction.
+- Auditing, log integrity, retention, and monitoring are verified.
+- Tests define owners, frequencies, rerun triggers, and cleanup.
+- Failed, blocked, and partial outcomes are separated and tracked to remediation.
+- Policy changes cannot merge/release without required mappings or tests.
+- Evidence is stored securely without key material, credentials, or plaintext.
+- Mappings are versioned alongside policy and reviewed when controls or providers change.
+- Coverage dashboards reflect freshness and real scope rather than raw test counts.
 
-Mapping policy sang test tạo ra đường truy vết từ yêu cầu quản trị tới kiểm soát thực tế và bằng chứng. Với key management, cần bao phủ toàn bộ vòng đời khóa và kiểm tra cả hành vi được phép lẫn hành vi bị cấm. NIST SP 800-57 giúp xác định chủ đề quản lý khóa; SP 800-53 hỗ trợ chọn control; SP 800-53A cung cấp cách examine, interview và test để đánh giá. Khi policy, control objective, test ID, pass criteria, evidence và owner được liên kết theo phiên bản, tổ chức có thể chứng minh mức độ thực thi, phát hiện gap và ưu tiên remediation dựa trên rủi ro.
+Mapping policy to tests builds a traceable bridge from governance rules to real controls and evidence. For key management, coverage must span the entire lifecycle and test both permitted and prohibited behaviors. NIST SP 800-57 identifies key management domains; SP 800-53 assists control selection; SP 800-53A supplies examine, interview, and test methods. When policies, control objectives, test IDs, pass criteria, evidence, and owners are version-linked, organizations can prove enforcement, uncover gaps, and prioritize risk-based remediation.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [NIST SP 800-53 Rev. 5: Security and Privacy Controls for Information Systems and Organizations](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final)

@@ -1,97 +1,97 @@
-# Đã có runbook xử lý: checklist production cho sự cố injection và hành động phản ứng an toàn
+# Incident Runbook Applied: Production Checklist for Injection Incidents and Safe Response Actions
 
-## 1. “Đã có runbook xử lý” có nghĩa gì trước production?
+## 1. What Does "Incident Runbook Applied" Mean Before Production?
 
-Một **runbook xử lý sự cố** là tài liệu vận hành chỉ rõ **khi nào kích hoạt, ai được quyết định, kiểm tra tín hiệu nào, thực hiện thao tác nào, điều kiện dừng và cách xác minh kết quả**. Với lỗ hổng injection, runbook phải giúp đội trực ứng phó khi dữ liệu không tin cậy bị ứng dụng, trình thông dịch hoặc hệ thống tác nhân diễn giải như **SQL/NoSQL, lệnh hệ điều hành, bộ lọc LDAP/XPath, template/expression, HTML/JavaScript hoặc chỉ dẫn gọi công cụ**.
+An **incident response runbook** is an operational document specifying **when it triggers, who decides, which signals to inspect, which actions to take, abort conditions, and how to verify outcomes**. For injection vulnerabilities, runbooks help on-call responders act whenever untrusted data is interpreted by applications, interpreters, or agent systems as **SQL/NoSQL, OS commands, LDAP/XPath filters, templates/expressions, HTML/JavaScript, or tool-call instructions**.
 
-Trong checklist production, mục **“Đã có runbook xử lý”** chỉ được đánh dấu hoàn tất nếu runbook không dừng ở câu “báo đội security”. Nó phải có **quy trình khả thi trên môi trường đang chạy**, người chịu trách nhiệm và bằng chứng đã được kiểm tra/diễn tập. Một tài liệu lỗi thời, không ai có quyền thao tác, hoặc chỉ chứa lệnh nguy hiểm không có guardrail **không đủ để PASS**.
+On a production checklist, **"Incident runbook applied"** passes only when the runbook goes far beyond "notify the security team." It must provide **executable procedures matching the live runtime**, accountable owners, and rehearsal/drill evidence. Stale docs, responders lacking access rights, or dangerous raw commands lacking guardrails **fail to PASS**.
 
-Bài thuộc chương **“Checklist production”** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Mô-đun học về injection do đầu vào chưa tin cậy đi qua trust boundary và trở thành cú pháp/thao tác có quyền, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; những biện pháp như **tham số hóa, output encoding và kiểm thử theo ngữ cảnh** là hướng vá nguyên nhân. Runbook tập trung vào **xác định vấn đề, giảm tác hại, thu thập chứng cứ, khôi phục, triển khai bản vá, theo dõi và ngăn tái diễn**.
+This lesson belongs to the **Production Checklist** chapter of module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module studies injection where untrusted inputs cross trust boundaries and turn into privileged syntax or actions—covering SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection—with root-cause fixes rooted in **parameterization, output encoding, and context-aware testing**. Runbooks focus on **pinpointing issues, containing damage, preserving evidence, recovering state, shipping fixes, monitoring, and preventing recurrence**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xây dựng runbook có **trigger, owner, quyền thao tác, decision tree, bước thực thi và hậu kiểm**.
-2. Phân biệt finding, suspicious activity, confirmed vulnerable path, confirmed incident và impact investigation.
-3. Xác định severity dựa trên attacker control, reachability, privilege, dữ liệu và evidence thay vì chỉ một từ khóa.
-4. Thực hiện containment không phá hỏng chứng cứ, không vô tình gây data loss hoặc khóa tenant vô tội.
-5. Chọn hành động riêng theo SQL/NoSQL, shell, SSTI/XSS, prompt injection và các sink khác.
-6. Thiết kế patch với safe APIs và regression tests có thể quan sát **no unauthorized side effects**.
-7. Quản lý worker, queue, retry, stored/second-order input, credentials, network egress và multi-tenant blast radius.
-8. Áp dụng canary/rollout/rollback mà không khôi phục phiên bản có lỗ hổng.
-9. Ghi status, timeline, communication và bằng chứng theo cách an toàn cho dữ liệu nhạy cảm.
-10. Diễn tập runbook để xác minh trực vận hành thực sự có thể dùng trước production.
+1. Author runbooks specifying **triggers, owners, permissions, decision trees, execution steps, and post-checks**.
+2. Distinguish findings, suspicious activity, confirmed vulnerable paths, confirmed incidents, and impact investigations.
+3. Assess severity based on attacker control, reachability, privilege, data sensitivity, and evidence rather than single keywords.
+4. Execute containment without destroying evidence, corrupting data, or locking out innocent tenants.
+5. Pick sink-appropriate actions across SQL/NoSQL, shell, SSTI/XSS, prompt injection, and sibling interpreters.
+6. Design patches using safe APIs paired with regressions asserting **zero unauthorized side effects**.
+7. Manage workers, queues, retries, stored/second-order inputs, credentials, egress, and multi-tenant blast radius.
+8. Perform canary rollouts and safe rollbacks without resurrecting vulnerable builds.
+9. Record status, timelines, communications, and evidence safely regarding sensitive data.
+10. Rehearse runbooks to verify on-call responders can actually execute them before production launch.
 
-### 1.2. Runbook không phải công cụ thay thế code an toàn
+### 1.2. Runbooks Never Replace Secure Code
 
-Rate limiting, WAF, chặn endpoint hoặc thu hồi token có thể làm giảm tác động, nhưng **một yêu cầu injection vẫn có thể nguy hiểm nếu sink còn nối dữ liệu thành cú pháp**. Root-cause fix cần đúng API: prepared queries, typed DSL, fixed process argv, trusted template source, DOM text APIs, contextual encoding và tool authorization.
+Rate limiting, WAF rules, disabling routes, or revoking tokens cut blast radius, yet **an injection path remains dangerous whenever sinks still concatenate data into syntax**. Root-cause remediation demands proper APIs: prepared queries, typed DSLs, fixed process argv, trusted template sources, DOM text APIs, contextual encoding, and backend tool authorization.
 
-### 1.3. Một lời xác nhận có thể kiểm toán
+### 1.3. An Auditable Statement
 
-Nên viết:
+Write:
 
-> “Runbook `IR-INJECTION-01` đã có chủ sở hữu và người thay thế; phiên bản được review phù hợp với API/worker hiện tại; trigger từ cảnh báo và báo cáo bảo mật đều định tuyến được đến on-call; các bước tạm dừng export, bảo toàn audit evidence và khôi phục an toàn đã được diễn tập trên staging; điều kiện PASS/BLOCKED của bản vá có test cụ thể.”
+> "Runbook `IR-INJECTION-01` has primary and backup owners; revision reviewed against live API/worker versions; alert triggers and security reports route to on-call; steps to pause exports, preserve audit evidence, and recover safely were drilled in staging; patch PASS/BLOCKED test criteria are defined."
 
-Không chỉ viết “Runbook: có”.
+Never write merely "Runbook: yes."
 
-## 2. Phân biệt runbook, playbook, incident plan và tài liệu điều tra
+## 2. Distinguish Runbooks, Playbooks, Incident Plans, and Investigation Records
 
-Những tài liệu này liên quan nhưng chức năng khác nhau:
+These artifacts relate closely yet serve distinct purposes:
 
-| Tài liệu | Mục tiêu | Nội dung cốt lõi |
+| Document | Goal | Core Contents |
 | --- | --- | --- |
-| Incident response policy/plan | Định nghĩa tổ chức và trách nhiệm | Mức độ, escalation, quyền quyết định |
-| Playbook injection | Chiến lược cho một loại sự cố | Triage, containment classes, impact logic |
-| Runbook operation | Làm được một thao tác cụ thể | Preconditions, steps, verification, undo |
-| Alert specification | Phát hiện và định tuyến tín hiệu | Signal, threshold, owner, false positives |
-| Change/release plan | Triển khai bản vá | Build evidence, canary, rollback |
-| Recovery procedure | Sửa hậu quả | Backup, transaction, data owner, audit |
-| Post-incident report | Học từ sự cố | Timeline, nguyên nhân, action items |
+| Incident response policy/plan | Define organization and authority | Severity tiers, escalations, decision rights |
+| Injection playbook | Strategy per incident class | Triage, containment classes, impact logic |
+| Operational runbook | Execute a concrete step cleanly | Preconditions, steps, checks, undo |
+| Alert specification | Detect and route signals | Signal, threshold, owner, false-positive tuning |
+| Change/release plan | Roll out patches cleanly | Build evidence, canary gates, safe rollback |
+| Recovery procedure | Repair downstream impact | Backups, transactions, data owners, audits |
+| Post-incident report | Institutional learning | Timeline, root cause, action items |
 
-**Một hệ thống tốt có thể liên kết tất cả**, nhưng tên gọi không quan trọng bằng việc on-call biết từ alert tới đúng quyết định và thao tác an toàn.
+**Mature teams link them seamlessly**; terminology matters less than ensuring on-call responders move smoothly from alert to safe decisions and actions.
 
-### 2.1. Thủ tục “chạy được” cần có đủ thành phần
+### 2.1. "Executable" Procedures Need Complete Context
 
-Mỗi bước phải nói **thực hiện trên đâu**, cần quyền nào, tác động gì, expected outcome và cách dừng. Ví dụ “pause queue” phải nêu queue/worker class đúng, ai có quyền pause, backlog được giữ ở đâu và điều kiện resume; không đưa một lệnh shell chung chung để copy lên mọi môi trường.
+Every step must state **where it runs**, required permissions, expected impact, success verification, and abort/undo mechanics. "Pause queue" must specify exact queue/worker names, who holds pause rights, where backlog queues wait, and resume preconditions—never drop generic shell commands meant to paste anywhere.
 
-### 2.2. Runbook và automation
+### 2.2. Runbooks and Automation
 
-Automation có thể giúp thực thi thao tác lặp lại, nhưng cần phân quyền, logging, confirmation cho destructive actions và safe defaults. Không để một alert hoặc LLM output tự động chạy privileged command không có policy kiểm soát.
+Automation speeds repetitive tasks yet demands scoped permissions, logging, confirmation gates on destructive actions, and safe defaults. Never let raw alerts or LLM outputs run privileged commands unchecked.
 
-### 2.3. Runbook là tài liệu sống
+### 2.3. Runbooks Are Living Documents
 
-Một runbook đúng khi dùng database driver phiên bản cũ có thể sai sau khi migration, thay cloud region hoặc thêm agent tools. Cần owner, version và trigger review khi kiến trúc thay đổi.
+A runbook valid for an older DB driver can break after schema migrations, cloud region moves, or adding AI tool connectors. Bind owners, versions, and review triggers whenever architecture shifts.
 
-## 3. Điều kiện PASS tối thiểu cho production
+## 3. Minimum PASS Criteria for Production
 
-Một checklist entry **“Đã có runbook xử lý”** thường cần đủ bảy trụ cột:
+A checklist entry **"Incident runbook applied"** generally requires seven pillars:
 
-| Trụ cột | Bằng chứng mong đợi |
+| Pillar | Expected Evidence |
 | --- | --- |
-| Phạm vi | Liệt kê services/endpoints, sinks, tenants, queues, dependencies |
-| Phát hiện | Alerts/reporting intake; người nhận 24/7 hoặc quy trình phù hợp |
-| Điều phối | Incident commander, service owner, AppSec, SRE, backup |
-| Thao tác | Containment có guardrails, approval, verify và undo |
-| Bằng chứng | Thu thập logs/versions/audit tối thiểu, có quyền truy cập |
-| Phục hồi | Patch/test/canary/rollback/queue/data/credential strategy |
-| Kiểm nghiệm | Tabletop hoặc staging drill với kết quả và action items |
+| Scope | Inventoried services, endpoints, sinks, tenants, queues, dependencies |
+| Detection | Alert/report intake routing to 24/7 or SLA-appropriate responders |
+| Coordination | Incident commander, service owner, AppSec, SRE, backup contacts |
+| Execution | Guardrailed containment with approvals, verification, and undo |
+| Evidence | Minimal logs, versions, and audits accessible cleanly under ACLs |
+| Recovery | Strategies for patches, tests, canaries, rollbacks, queues, data, secrets |
+| Validation | Documented tabletop or staging drill with outcomes and follow-ups |
 
-### 3.1. PASS không đòi đoán trước mọi vụ tấn công
+### 3.1. PASS Does Not Require Predicting Every Payload
 
-Một runbook không thể dự đoán mọi payload hoặc vendor outage. Nó cần **quy tắc quyết định an toàn** cho điều chưa biết: escalation, tạm ngừng thao tác có quyền, không làm hỏng evidence và không tự chạy probe nguy hiểm trên production.
+Runbooks cannot forecast every exploit string or third-party outage. They require **safe decision rules** under uncertainty: rapid escalation, suspending privileged actions, preserving forensic integrity, and forbidding reckless production probes.
 
-### 3.2. Phân biệt nội dung bắt buộc và phụ thuộc feature
+### 3.2. Mandatory Content vs. Feature-Dependent Scope
 
-Nếu service không dùng LDAP/XPath, có thể ghi N/A có lý do. Nếu service có LLM tool execution nhưng runbook không đề cập tool permissions/egress/approvals, đó là **lỗ hổng phạm vi**, không được bỏ qua.
+If a service lacks LDAP/XPath, mark those rows N/A with rationale. If a service executes LLM tools while runbooks omit tool permissions, egress, and approvals, that is a **scope gap** that cannot be skipped.
 
-### 3.3. Nguồn sự thật hiện hành
+### 3.3. Single Current Source of Truth
 
-Có một đường dẫn ổn định đến tài liệu đang có hiệu lực, owner, môi trường/phiên bản áp dụng và người phụ trách cập nhật. Không để on-call phải tìm giữa nhiều bản copy không rõ hiệu lực.
+Publish a stable link to the authoritative active version stating owners, applicable environments/versions, and maintenance triggers—never force responders to hunt across conflicting stale copies.
 
-## 4. Mẫu cấu trúc runbook theo từng bước
+## 4. Step-by-Step Runbook Template
 
-Một cấu trúc thực dụng:
+Practical outline:
 
 ~~~text
 Runbook ID and title:
@@ -119,111 +119,111 @@ Drill date and results:
 Open questions / exceptions:
 ~~~
 
-Mẫu này là **khung nội dung**, không phải yêu cầu sinh những file phụ. Từng tổ chức có thể dùng ticket, wiki, on-call portal hoặc runbook registry.
+This is a **content skeleton**, not a mandate to spawn extra files; teams may host it in ticketing systems, wikis, on-call portals, or runbook registries.
 
-### 4.1. Thiết kế câu lệnh an toàn
+### 4.1. Designing Safe Commands
 
-Nếu runbook có command thực thi, phải có các bước **kiểm cluster/context/namespace/resource trước**, điều kiện xác nhận đúng target, owner approval cho thao tác hủy, ghi output đã redact và lệnh/điều kiện phục hồi. Ưu tiên API quản trị theo phân quyền thay vì raw shell tùy ý.
+Whenever runbooks list executable commands, enforce **cluster/context/namespace/resource pre-checks**, target verification prompts, owner approvals on destructive steps, redacted output logging, and recovery checks. Prefer RBAC-governed administrative APIs over ad-hoc raw shells.
 
-### 4.2. Preconditions và abort conditions
+### 4.2. Preconditions and Abort Conditions
 
-Bước cô lập DB có thể không được thực hiện nếu replica đang failover hoặc ảnh hưởng một workflow thiết yếu ngoài scope. Runbook phải cho phép **dừng và escalate**, không buộc on-call thực thi bằng mọi giá.
+DB isolation might be unsafe mid-failover or disrupt critical unrelated traffic. Runbooks must explicitly permit **halting and escalating** rather than forcing blind execution.
 
-## 5. Vai trò và trách nhiệm (RACI thực dụng)
+## 5. Roles and Responsibilities (Practical RACI)
 
-| Vai trò | Trách nhiệm chính | Không nên tự làm khi chưa có approval |
+| Role | Primary Responsibility | Never Do Alone Without Approval |
 | --- | --- | --- |
-| Incident commander (IC) | Xác định mức độ, ưu tiên, quyết định cuối, timeline | Tự sửa DB nếu không có quyền/đội sở hữu |
-| On-call service owner | Xác minh code path, endpoints, patch | Tự tuyên bố impact không có khi thiếu evidence |
-| AppSec/security responder | Đánh giá sink/trust boundary, hướng containment/test | Lấy dữ liệu khách hàng ngoài scope điều tra |
-| SRE/platform | Gateway/ingress, deployments, rollback, metrics | Rollback về image vulnerable mặc định |
-| Database/data owner | Grants, audit, query scope, restore/reconcile | Chạy bulk data repair không backup/approval |
-| IAM/security operations | Service identities, secrets, egress | Xoay token thiếu kế hoạch khiến hệ thống phụ sập |
-| Frontend/client owner | DOM, output encoding, SDK compatibility | Coi server patch đã xóa XSS ở mọi client |
-| LLM/agent owner | Tool registry, model context, approvals | Dựa vào system prompt thay tool authorization |
-| Product/support/comms | Legitimate user impact, notifications | Công bố chưa xác nhận có exfiltration |
-| Legal/privacy/compliance | Nghĩa vụ theo dữ liệu/quy định áp dụng | Dựa vào một kết luận kỹ thuật chưa được kiểm |
+| Incident commander (IC) | Severity, priorities, final calls, timeline | Edit DBs directly without ownership/rights |
+| On-call service owner | Inspect code paths, endpoints, patches | Declare "no impact" lacking proof |
+| AppSec / security responder | Assess sinks/boundaries, guide containment/tests | Pull customer data beyond investigation scope |
+| SRE / platform | Gateways, deploys, rollbacks, telemetry | Roll back onto known vulnerable images |
+| Database / data owner | Grants, audits, query scopes, repairs | Run bulk data edits lacking backups/approval |
+| IAM / security operations | Service identities, secrets, egress | Rotate shared keys uncoordinatedly causing outages |
+| Frontend / client owner | DOM, output encoding, SDK parity | Assume server fixes cured every client XSS path |
+| LLM / agent owner | Tool registries, model contexts, approvals | Substitute system prompts for backend AuthZ |
+| Product / support / comms | Customer impact assessment, messaging | Announce unconfirmed exfiltration publicly |
+| Legal / privacy / compliance | Regulatory and contractual obligations | Rely on unverified technical claims |
 
-### 5.1. Người trực chính và người thay thế
+### 5.1. Primary and Backup Responders
 
-Không đủ nếu tài liệu chỉ ghi tên người từng viết nó. Cần **vị trí/rota/cơ chế escalation** cập nhật, cùng phương án khi on-call unreachable hoặc credential management không sẵn.
+Listing the author's name never suffices. Maintain live **rotations, schedules, and escalation chains**, plus fallback plans when primary on-call or secrets systems go unreachable.
 
-### 5.2. Quyền ra quyết định phải rõ
+### 5.2. Clear Decision Authority
 
-Tạm dừng feature có thể ảnh hưởng khách hàng; revoke key có thể làm hỏng integrations; data repair có thể thay bản ghi pháp lý. Nêu **ai phê duyệt**, trong trường hợp nguy cấp ai có emergency authority, cách ghi nhận sau quyết định.
+Disabling features impacts customers; revoking keys breaks integrations; data repairs alter auditable records. Name **exact approvers**, emergency override authority, and post-decision logging rules.
 
-### 5.3. Nhận diện xung đột lợi ích
+### 5.3. Watch Conflicts of Interest
 
-Người vừa tạo hotfix có thể hiểu code nhất, nhưng review security critical hoặc dữ liệu khách hàng nên có người kiểm chứng độc lập theo policy.
+Hotfix authors know code deepest, yet security-critical reviews or customer-data actions benefit from independent verification per policy.
 
-## 6. Điều kiện kích hoạt runbook
+## 6. Runbook Trigger Conditions
 
-Runbook phải được dùng khi thấy **tín hiệu cần triage**, không chờ có bằng chứng khai thác hoàn chỉnh.
+Trigger runbooks upon **triage-worthy signals** rather than waiting for full exploitation proof.
 
-| Tín hiệu | Ví dụ | Hướng triage đầu tiên |
+| Signal | Example | Initial Triage Focus |
 | --- | --- | --- |
-| Vulnerability report | Người dùng/bounty báo SQL concatenation | Xác minh code path và reachability |
-| SAST/security lint | Raw `eval`, `shell=True`, dynamic SQL | Xác định source/sink và production exposure |
-| WAF/IDS anomaly | Nhiều request bị rule injection đánh dấu | Kiểm false positives, scope, response |
-| DB anomaly | Query shape lạ, mass reads, unexpected writes | Correlate actor, service identity, grants |
-| Runtime/process anomaly | Renderer spawn bất thường, egress lạ | Xác định process owner/context |
-| Browser/CSP signal | DOM sink hoặc script violation | Kiểm client version, XSS affected path |
-| LLM tool anomaly | Tool call không khớp user intent | Review tool authorization logs |
-| Customer report | Báo cáo thấy dữ liệu tenant khác | Ưu tiên access-control/tenant boundary |
-| Reliability/DoS alert | High CPU, query timeout, queue backlog | Cost/resource triage và injection possibility |
-| Secret exposure report | Token/key xuất hiện trong response/log | Protect evidence, rotate/revoke theo scope |
+| Vulnerability report | User/bounty flags SQL concatenation | Verify code path and live reachability |
+| SAST / security lint | Raw `eval`, `shell=True`, dynamic SQL | Trace source -> sink and production exposure |
+| WAF / IDS anomaly | Surges matching injection signatures | Check false positives, scope, HTTP outcomes |
+| DB anomaly | Odd query shapes, bulk reads, rogue writes | Correlate actors, service accounts, grants |
+| Runtime / process anomaly | Renderer spawns odd children, strange egress | Identify process owner and context |
+| Browser / CSP signal | DOM sink hits or script violations | Verify client builds and affected routes |
+| LLM tool anomaly | Tool proposals clash with user intent | Audit tool authorization receipts |
+| Customer report | User spots another tenant's data | Prioritize access-control / tenant boundaries |
+| Reliability / DoS alert | CPU spikes, query timeouts, queue backups | Diagnose resource bounds alongside injection |
+| Secret exposure report | Tokens/keys leak in responses/logs | Preserve evidence and rotate/revoke scoped keys |
 
-### 6.1. Không để “0 WAF alerts” thành kết luận an toàn
+### 6.1. Never Treat "Zero WAF Alerts" as Clean
 
-Một injection có thể chỉ dùng một request hoặc đi qua internal worker. WAF signature không là root-cause proof; kiểm source→interpreter path và quyền thực tế.
+Single targeted requests or internal queue workers skip WAFs effortlessly. Signatures are not root-cause proof—verify source -> interpreter paths and live rights.
 
-### 6.2. Tín hiệu chưa chứng minh impact
+### 6.2. Signals Do Not Prove Impact Automatically
 
-Một static finding về concatenation không tự chứng minh đã đọc data trái phép. Ngược lại, thiếu logs không chứng minh không có sự cố. Tài liệu phải hỗ trợ status **suspected, confirmed vulnerable path, confirmed exploitation, impact unknown**.
+Static SQL concatenation flags prove vulnerable paths, not confirmed unauthorized reads; conversely, missing logs prove nothing clean. Track **`suspected`**, **`confirmed vulnerable path`**, **`confirmed exploitation`**, and **`impact unknown`** clearly.
 
-### 6.3. Triager được phép làm gì ngay?
+### 6.3. Permitted Immediate Triager Actions
 
-Đọc metadata/log có quyền, xem code và versions, mở incident ticket, gọi on-call, tăng quan sát có redaction. Không tự chạy exploit strings trên production hoặc tạo side effects mới chỉ để “chứng minh”.
+Read authorized logs/metadata, inspect code and deploy versions, open incident tickets, page on-call, and enable redacted telemetry. Never launch exploit payloads against production or trigger side effects just to "prove it works."
 
-## 7. Mức độ nghiêm trọng và quyết định escalation
+## 7. Severity and Escalation Decisions
 
-Severity không nên rút ra từ loại payload duy nhất. Một lỗ hổng trên endpoint admin nội bộ ít reachability có thể khác với public endpoint đọc database tenant-wide.
+Severity cannot derive solely from payload strings. An unreachable internal admin endpoint differs sharply from an unauthenticated public endpoint querying multi-tenant tables.
 
-### 7.1. Các yếu tố đánh giá
+### 7.1. Assessment Factors
 
-1. **Attacker control:** public anonymous, authenticated tenant, admin, upstream data hay LLM source?
-2. **Reachability:** có code path đang chạy trong production không?
-3. **Sink capabilities:** query read/write, process, template, DOM, file, tool?
-4. **Privilege:** DB grants, OS identity, cloud scopes và egress?
-5. **Data sensitivity:** PII, credentials, reports, tenant boundaries?
-6. **Blast radius:** một record, tenant, shared infrastructure, toàn bộ fleet?
-7. **Evidence:** vulnerability only, active anomalous usage hay confirmed side effects?
-8. **Likelihood/urgency:** access constraints, exploit prerequisites, exposure duration?
-9. **Availability:** có DoS/queue/database saturation hiện tại không?
-10. **Operational tradeoff:** containment có làm gián đoạn critical workflows không?
+1. **Attacker control:** public anonymous, authenticated tenant, admin, partner feed, or RAG source?
+2. **Reachability:** is the code path actively running in production?
+3. **Sink capabilities:** DB read/write, OS shell, templates, DOM, files, or external tools?
+4. **Privileges:** DB grants, OS UID, cloud IAM scopes, and egress?
+5. **Data sensitivity:** PII, credentials, financial reports, tenant boundaries?
+6. **Blast radius:** single record, single tenant, shared infra, or full fleet?
+7. **Evidence tier:** latent bug, active probing, or confirmed side effects?
+8. **Likelihood / urgency:** prerequisites, auth barriers, exposure window?
+9. **Availability:** active DoS, queue stalls, or DB saturation?
+10. **Operational trade-offs:** will containment disrupt critical legitimate traffic?
 
-### 7.2. Ví dụ bảng quyết định, không phải chuẩn universal
+### 7.2. Illustrative Decision Matrix (Not Universal Standard)
 
-| Tình huống | Mức chú ý | Hành động đầu tiên |
+| Scenario | Attention Tier | First Action |
 | --- | --- | --- |
-| Public raw SQL/shell sink có quyền cao | Emergency triage | Xác minh, cô lập an toàn, IC + AppSec |
-| Cross-tenant exposure có evidence | Emergency/high | Chặn đường truy cập, forensic/data owner |
-| Authenticated SSTI trong worker có secret mounts | High | Pause renderer/job path, review privilege |
-| DOM injection chỉ ở internal preview | Tùy reachability | Review browser path, client release/roles |
-| Static finding nhưng sink không reachable | Investigate | Confirm assumptions, code tests |
-| GraphQL/regex gây CPU spike | Availability incident | Concurrency/complexity bounds, track |
-| RAG prompt làm agent gọi privileged tool | High theo action | Disable affected tool, inspect audit |
-| False-positive rule trong test fixture | Không tự là incident | Fix rule/scope, preserve review record |
+| Public high-privilege SQL/shell sink | Emergency triage | Verify, safely contain, page IC + AppSec |
+| Evidenced cross-tenant leak | Emergency / High | Cut exposed path, involve DB/data owners |
+| Authenticated SSTI on secret-mounting worker | High | Pause renderer/job path, review privileges |
+| DOM injection isolated to internal preview | Depends on reachability | Inspect browser paths, builds, viewer roles |
+| Unreachable static finding | Investigate | Confirm reachability assumptions, add tests |
+| GraphQL / regex CPU spike | Availability incident | Tighten complexity/concurrency caps, track root |
+| RAG prompt triggers privileged tool proposals | High per tool impact | Disable risky tool, inspect authorization audit |
+| False positive in test fixture | Not an incident | Tune rule/scope, preserve review trail |
 
-### 7.3. Ngưỡng/đồng hồ của tổ chức
+### 7.3. Organizational Clocks and Legal SLAs
 
-SLA gọi trực, response windows và nghĩa vụ thông báo phải lấy từ **incident policy và luật/quy định đang áp dụng**. Bài này không đặt thời hạn pháp lý hay ngưỡng severity thay cho tổ chức.
+Response timers, notification deadlines, and regulatory reporting come strictly from **company incident policies and applicable laws**—never hardcode arbitrary legal deadlines inside engineering runbooks.
 
-### 7.4. Escalate khi thiếu dữ kiện
+### 7.4. Escalate Under Missing Information
 
-Nếu chưa biết DB grants, không biết code có reachable hoặc có secret exposure hay không, **ghi unknown và xin owner kiểm tra**. Đừng tự hạ severity chỉ vì thông tin chưa có.
+When DB grants, production reachability, or secret exposure remain unverified, **record `unknown` and pull in owners**. Never downgrade severity merely because data is missing.
 
-## 8. Vòng đời xử lý: từ phát hiện đến đóng sự cố
+## 8. Incident Lifecycle: From Detection to Closure
 
 ~~~mermaid
 flowchart TD
@@ -247,80 +247,80 @@ flowchart TD
     O --> P["Postmortem + regression guardrails"]
 ~~~
 
-### 8.1. Các trạng thái cần phân biệt
+### 8.1. Track Distinct States
 
-- `NEW / TRIAGING`: mới nhận tín hiệu.
-- `SUSPECTED`: có nghi vấn, đang xác minh.
-- `CONFIRMED_VULNERABLE`: đường code/data→sink không an toàn đã xác định.
-- `CONTAINED`: đường lạm dụng bị hạn chế nhưng chưa chắc đã vá.
-- `PATCH_READY`: bản vá qua review/tests.
-- `CANARY / ROLLING_OUT`: triển khai có kiểm soát.
-- `PATCHED_FLEET`: phiên bản sửa đã phủ tất cả consumers liên quan.
-- `RECOVERING`: đang xử lý dữ liệu, tokens, queues, artifacts.
-- `MONITORING`: quan sát ổn định và guardrail.
-- `CLOSED`: đủ evidence và sign-off.
+- `NEW / TRIAGING`: initial signal logged.
+- `SUSPECTED`: investigating plausibility.
+- `CONFIRMED_VULNERABLE`: unsafe source -> sink confirmed.
+- `CONTAINED`: abuse vector blocked/throttled while unpatched.
+- `PATCH_READY`: reviewed and tested fix built.
+- `CANARY / ROLLING_OUT`: progressive deployment underway.
+- `PATCHED_FLEET`: every affected API, worker, and client updated.
+- `RECOVERING`: repairing data, rotating keys, draining queues.
+- `MONITORING`: observing stability and guardrails.
+- `CLOSED`: evidenced and signed off cleanly.
 
-Một số trạng thái có thể cùng tồn tại (ví dụ đã patch fleet nhưng impact investigation vẫn mở); nếu hệ thống ticket chỉ có một field, lưu **tình trạng các workstream** riêng.
+Multiple states often overlap (e.g., fleet patched while impact recovery continues); track **per-workstream statuses** when ticket tools allow only one top-level status.
 
-## 9. Quy trình triage 15 phút đầu theo hành động, không ràng buộc thời hạn
+## 9. Action-Oriented "First 15 Minutes" Triage Flow (No Fixed SLA)
 
-Tên “15 phút đầu” chỉ là gợi ý cách chia checklist phản ứng nhanh, **không phải SLA bắt buộc hoặc lời hứa hoàn thành trong thời gian này**. Thực hiện theo mức rủi ro và quyền.
+Calling this the "first 15 minutes" organizes fast-response steps rather than setting a contractual SLA. Execute proportionally to risk and access rights:
 
-1. Mở incident/case với timestamp/timezone, nguồn báo, service, release hash.
-2. Chỉ định IC/technical owner và channel có phân quyền.
-3. Xác minh tín hiệu có liên quan đến deployment hiện tại hay chỉ test fixture.
-4. Chọn một trace/request/correlation ID đại diện đã redact; tránh lan truyền payload nhạy cảm.
-5. Tìm entrypoint, source, sink và actor scope từ code/telemetry có quyền.
-6. Ghi những điểm **đã biết/chưa biết**, không đưa ra suy luận về exfil.
-7. Kiểm dấu hiệu abuse đang hoạt động, data corruption hoặc overload.
-8. Chọn containment có tác động tối thiểu nhưng ngăn được đường nghi ngờ.
-9. Ghi **preconditions và người phê duyệt** trước thao tác thay đổi production.
-10. Sau khi thực hiện, xác minh response/metrics/side effects/worker routes.
-11. Preserve evidence theo forensic policy; không xóa logs hoặc rotate bừa trước khi giữ thông tin cần thiết.
-12. Lên nhịp cập nhật và chỉ định owner cho root-cause fix, impact, communications.
+1. Open an incident ticket with UTC timestamps, reporter/source, service, and release hash.
+2. Assign IC, technical owner, and access-scoped comms channel.
+3. Verify whether telemetry reflects live deployments or test fixtures.
+4. Pick a representative redacted `requestId`/`traceId` without copying sensitive payloads around.
+5. Trace entrypoint, source, sink, and actor scope from authorized code/telemetry.
+6. Record explicit **knowns vs. unknowns** without guessing exfiltration.
+7. Check for active abuse, data corruption, or availability saturation.
+8. Apply minimal-disruption containment blocking the suspected path.
+9. Record **preconditions and approver** ahead of production edits.
+10. Post-action, verify HTTP responses, metrics, side effects, and worker paths.
+11. Preserve forensic evidence before wiping logs or rotating tokens blindly.
+12. Set update cadence and owners for root fix, impact, and comms.
 
-### 9.1. Không có quyền thì không tự tìm cách bypass
+### 9.1. Never Bypass Missing Permissions
 
-Nếu responder không có quyền truy cập DB/service account, hãy dùng **escalation/contact đã định**. Runbook không được khuyến khích chia sẻ password hoặc nâng quyền ngoài quy trình.
+If responders lack DB or account access, follow **escalation contacts**. Runbooks must never encourage password sharing or ad-hoc privilege workarounds.
 
-### 9.2. Không tắt logs toàn bộ để giảm lỗi
+### 9.2. Never Shut Off All Logging to Quiet Noise
 
-Logs có thể chứa dữ liệu nhạy cảm nhưng cũng cần cho điều tra. Đúng hướng là **redaction, quyền truy cập, retention và ingest protection**, phối hợp đội sở hữu.
+Logs carry risk yet anchor forensics. Apply **redaction, ACLs, retention, and ingestion protections** with observability owners instead of killing telemetry completely.
 
-## 10. Bảo toàn chứng cứ mà không tạo rủi ro mới
+## 10. Preserve Evidence Without Opening New Leaks
 
-Trong một vụ injection, logs có thể chứa request body, SQL text, header data, access token, command stderr hoặc nội dung prompt. Chứng cứ phải **đủ để tái dựng timeline** nhưng không trở thành kênh rò rỉ thứ hai.
+Injection evidence can contain bodies, SQL strings, headers, tokens, `stderr`, or prompts. Retain enough **to rebuild timelines** without leaking sensitive fields broadly.
 
-### 10.1. Chứng cứ thường cần
+### 10.1. Commonly Needed Evidence
 
-| Loại | Ví dụ | Điều cần bảo vệ |
+| Category | Examples | What to Protect |
 | --- | --- | --- |
-| Deployment | Build hash, image digest, feature flags | Access to deployment config |
-| Request metadata | Timestamp, route template, request ID, actor type | PII/credential redaction |
-| Gateway/WAF | Rule ID, normalized action, source context | False positives, spoofed IP |
-| App traces | Call path, error class, relevant operations | Raw payloads/stack/secrets |
-| Database audit | Role, query class, affected record scope | SQL values/customer data |
-| Process | Executable identity, argv policy, runtime privileges | Paths/tokens, host secrets |
-| Queue | Event ID/version, enqueue/retry timestamps | Message bodies and tenant IDs |
-| Object storage | Artifact IDs, ACL changes, signed link status | Direct URLs/object keys |
-| LLM/tool audit | Source provenance, proposal kind, authorized action | Prompts, secrets, tools |
-| IAM | Key IDs, permissions, revoke/rotation events | Credential material |
+| Deployment | Build hashes, image digests, feature flags | Config access ACLs |
+| Request metadata | UTC timestamps, route templates, request IDs, actor types | PII and token redaction |
+| Gateway / WAF | Rule IDs, normalized actions, source context | False positives, spoofed headers |
+| App traces | Call paths, error classes, operations | Raw payloads, stacks, secrets |
+| Database audits | Roles, query classes, affected record scope | Bind values and customer data |
+| Processes | Executable identities, argv policies, UID/caps | Paths, tokens, host secrets |
+| Queues | Event IDs/versions, enqueue/retry timestamps | Message payloads, tenant data |
+| Object storage | Artifact IDs, ACL edits, signed link states | Direct URLs, raw object keys |
+| LLM / tool audits | Source provenance, proposal types, authorized actions | Raw prompts, secrets, tools |
+| IAM | Key IDs, grants, revocation/rotation events | Secret material |
 
-### 10.2. Chain of custody
+### 10.2. Chain of Custody
 
-Khi có nghĩa vụ điều tra pháp lý hoặc forensic, xác định source, người thu thập, thời điểm, hệ thống lưu, quyền truy cập, checksum/immutable retention theo policy. Không paste dữ liệu người dùng thô vào public ticket hay channel rộng.
+When legal or forensic mandates apply, record sources, collectors, timestamps, storage locations, ACLs, and checksums/immutable retention—never paste raw user payloads into public channels or wide tickets.
 
-### 10.3. Đừng dùng raw injection payload làm “hướng dẫn” cho hệ thống khác
+### 10.3. Never Treat Raw Payloads as Instructions to Downstreams
 
-Một log analyst dựa trên LLM có thể gặp prompt injection ngay trong log. Gắn log content là **untrusted data**, không cho model/tool runner thực hiện những chỉ dẫn bên trong. Sanitized sample/test fixture giúp chia sẻ nội bộ an toàn.
+LLM log analyzers can suffer indirect prompt injection from raw logs. Label logs **`untrusted data`** and use sanitized synthetic fixtures for internal sharing.
 
-### 10.4. Không suy luận từ thiếu bằng chứng
+### 10.4. Never Infer Zero Impact From Missing Evidence
 
-Nếu audit logging không bật trước sự cố, ghi `impact_unknown_due_to_logging_gap` (một trạng thái minh họa) thay vì khẳng định không có tác động.
+If audit logging wasn't active pre-incident, record `impact_unknown_due_to_logging_gap` (an illustrative state) rather than claiming no leak occurred.
 
-## 11. Triage source → transform → sink → effect
+## 11. Trace Source -> Transform -> Sink -> Effect
 
-Đừng dừng ở tên lỗi “SQL injection”. Xác định nơi dữ liệu vượt trust boundary:
+Look past labels like "SQL injection" to map exact boundary crossings:
 
 ~~~mermaid
 flowchart LR
@@ -333,114 +333,113 @@ flowchart LR
     E["Tests + audit evidence"] -.-> R
 ~~~
 
-### 11.1. Câu hỏi thực tế
+### 11.1. Practical Triage Questions
 
-- Bên nào điều khiển từng field? Có thể thay type, nested object, encoding hoặc batch?
-- Data đã được lưu/khôi phục từ cache hay queue chưa?
-- Transform có decode lần nữa hoặc nối thêm cú pháp?
-- Interpreter nhận **data values** hay **source expression**?
-- Caller dùng auth context hay nhận tenant ID do client tự khai?
-- Runtime được cấp quyền DB, OS, file và network nào?
-- Đã có effects hay chỉ tồn tại đường thực thi tiềm ẩn?
-- Nhánh error/fallback có bật sink cũ không?
-- Có route/worker/region khác dùng cùng helper không?
+- Who controls each field? Can callers switch types, nest objects, alter encoding, or batch calls?
+- Was data stored/reloaded from a cache or queue?
+- Do downstream transforms decode again or append syntax?
+- Does the interpreter receive **data values** or **executable source**?
+- Did auth derive from server tokens or raw caller-supplied tenant IDs?
+- Which DB, OS, file, and network rights does the runtime hold?
+- Were real side effects committed, or only latent code paths found?
+- Do error/fallback branches resurrect legacy sinks?
+- Do sibling routes, workers, or regions share the same helper?
 
-### 11.2. Chứng minh không khai thác trên production
+### 11.2. Verify Without Live Production Exploitation
 
-Có thể xác minh code path, call graph, logs/audit có quyền, và **reproduction với dữ liệu giả trong staging**. Tránh thử dữ liệu khách hàng, credential access hay tác vụ xóa/sửa trên production.
+Confirm via source paths, call graphs, authorized audits, and **synthetic staging reproductions**—never query live customer rows, dump credentials, or mutate production records to prove findings.
 
-### 11.3. Không nhầm lỗi injection với permission problem
+### 11.3. Distinguish Syntax Bugs From Permission Flaws
 
-Một query đã parameterized vẫn có thể lộ dữ liệu tenant khác nếu thiếu authorization. Ngược lại, một user đã đăng nhập vẫn không được quyền viết shell command. Runbook phải theo dõi **cả hai boundary**.
+Parameterized SQL still leaks cross-tenant records without AuthZ; authenticated callers still lack permission to run shell commands. Track **both boundaries**.
 
+## 12. Pick Containment Targeting Exact Capabilities
 
-## 12. Chọn containment theo điểm kiểm soát an toàn
+**Containment** halts exploitation and overload while patches bake. Target the **dangerous capability**, not just one input string.
 
-**Containment** giảm khả năng tiếp tục khai thác hoặc gây quá tải trong khi chuẩn bị patch. Chọn thao tác dựa trên **capability cần dừng** chứ không chỉ một chuỗi payload.
-
-| Control | Khi cân nhắc | Điều phải xác minh |
+| Control | When to Consider | Must Verify |
 | --- | --- | --- |
-| Disable route/feature | Unsafe operation có thể tạm dừng | Worker/internal callers không bypass |
-| Restrict operation | Chỉ một chức năng có sink rủi ro | Không chặn nhầm workflows thiết yếu |
-| Reduce DB grants | DB read/write blast radius rộng | Không gây lỗi ngoài scope |
-| Pause queue worker | Stored payload được xử lý bất đồng bộ | Backlog giữ nguyên, retries không bùng nổ |
-| Restrict egress | Có nghi vấn outbound leak/tool abuse | Critical dependencies không bị ảnh hưởng |
-| Revoke/rotate key | Credential compromise/replay | Downstream consumers được phối hợp |
-| Rate/complexity caps | High-volume abuse/DoS | Không xem là root-cause injection fix |
-| Read-only mode | Nghi unauthorized mutations | Data disclosures còn được điều tra |
-| Block vulnerable image | Có nguy cơ auto-rollback code cũ | Có safe fallback/feature-off path |
+| Disable route / feature | Unsafe path can be toggled off | Workers and internal callers cannot bypass |
+| Restrict operation | Only one sub-feature holds the risky sink | Critical workflows remain intact |
+| Tighten DB grants | Wide DB read/write blast radius | Authorized queries don't fail unnecessarily |
+| Pause queue workers | Stored payloads execute asynchronously | Backlog stays preserved without retry storms |
+| Restrict egress | Suspected outbound leak or tool abuse | Critical dependencies stay reachable |
+| Revoke / rotate keys | Suspected secret compromise or replay | Coordinated consumer rollout |
+| Rate / complexity caps | Volume/cost overload or DoS | Never mistaken for root injection fix |
+| Read-only mode | Suspected unauthorized mutations | Read-disclosure impact tracked separately |
+| Block vulnerable image | Auto-rollback threatens reopening flaw | Safe fallback or feature-off path exists |
 
-### 12.1. Thứ tự thao tác có thể kiểm toán
+### 12.1. Auditable Execution Sequence
 
-1. Xác định attacker control, interpreter capability và đường reachable.
-2. Chọn control nhỏ nhất vẫn chặn được nguy cơ chính.
-3. Kiểm môi trường/tenant/region/build và người có quyền thao tác.
-4. Ghi owner/approval, expected disruption và abort condition.
-5. Preserve evidence quan trọng trước thay đổi state nếu phù hợp.
-6. Thực hiện bằng công cụ quản trị đã được review.
-7. Xác minh cả **response lẫn queue, DB, file, network side effects**.
-8. Ghi thời điểm, result, rollback/safe re-enable criteria.
+1. Pinpoint attacker control, interpreter capability, and reachable paths.
+2. Choose the narrowest control blocking the primary risk.
+3. Double-check target environment, tenant, region, build, and operator rights.
+4. Log owner/approver, expected impact, and abort criteria.
+5. Snapshot fragile evidence ahead of state mutations when safe.
+6. Execute via reviewed admin tooling.
+7. Verify **HTTP responses plus queues, DBs, files, and network effects**.
+8. Record timestamps, outcomes, and safe re-enable conditions.
 
-### 12.2. Không containment bằng một denylist rồi tuyên bố đã vá
+### 12.2. Never Claim Payloads Filtered = Fixed
 
-WAF signature hoặc regex lọc ký tự có thể giảm volume, nhưng input khác encoding/grammar hoặc internal path vẫn tới sink. Patch cần safe API đúng ngữ cảnh.
+WAF rules and character denylists curb volume yet miss alternate encodings and internal paths. Root patches require sink-appropriate APIs.
 
-### 12.3. Đừng restart cả fleet không có lý do
+### 12.3. Avoid Knee-Jerk Fleet Restarts
 
-Restart có thể xóa in-memory traces, tạo retry storm hoặc ảnh hưởng availability. Nếu cần restart, runbook phải nêu evidence retention, scope và đo kết quả.
+Mass restarts wipe memory artifacts, spark retry storms, and hurt uptime. Whenever restarts are necessary, capture evidence first, stage scopes, and verify results.
 
-## 13. Runbook cho SQL injection
+## 13. Runbook for SQL Injection
 
-**Trigger:** code review/SAST tìm raw SQL concatenation với input; database audit báo unexpected query shapes/rows; customer report cross-tenant leak hoặc error liên quan SQL parser.
+**Triggers:** code review / SAST flags raw SQL concatenation; DB audits show weird query shapes/rows; users report cross-tenant leaks or SQL parser errors.
 
 ### 13.1. Triage
 
-Xác định route/repository/stored procedure, driver, input field đi vào SQL **statement text** hay parameters, dynamic identifiers và ORM raw fragments. Kiểm DB grants, authenticated actor/tenant scope, statements đang chạy, các workers/cron dùng cùng helper và dấu hiệu impact.
+Trace routes, repositories, stored procedures, drivers, whether input hits **statement text** or bound params, dynamic identifiers, and raw ORM fragments. Inspect DB grants, actor/tenant context, active statements, shared workers/crons, and impact receipts.
 
 ### 13.2. Containment
 
-Tạm disable dynamic query/export path; hạn chế quyền DB role theo risk; read-only mode cho mutation risk, query timeout/concurrency nếu đang overload. Mọi thay đổi phải được DBA/service owner phê duyệt theo runbook.
+Disable dynamic queries/exports temporarily; tighten DB role permissions per risk; enable read-only modes on write risks; cap query timeouts/concurrency under overload—executed under DBA/service owner approval.
 
-### 13.3. Patch cốt lõi
+### 13.3. Core Patch
 
 ~~~python
-# ANTI-PATTERN: user string đi vào SQL syntax.
+# ANTI-PATTERN: user string enters SQL syntax.
 sql = "SELECT id FROM reports WHERE id = '" + raw_id + "'"
 
-# Preferred: statement và parameters tách riêng.
+# Preferred: statement and parameters separated cleanly.
 cursor.execute(
     "SELECT id FROM reports WHERE id = %s AND tenant_id = %s",
     (report_id, actor.tenant_id),
 )
 ~~~
 
-`%s` là placeholder của một số Python DB-API drivers. Kiểm API thật; với tên cột/sort/table, dùng **trusted enum mapping/identifier API**, không scalar binding. Stored procedure cũng có thể chứa dynamic SQL unsafe và phải được sửa tận sink.
+`%s` fits certain Python DB-API drivers; match exact driver syntax. For column/sort/table names, enforce **trusted enum mappings / identifier APIs**, never scalar binding. Inspect stored procedures for dynamic SQL concatenation too.
 
-### 13.4. Regression và hậu kiểm
+### 13.4. Regressions and Post-Checks
 
-- Statement grammar không thay đổi khi data thay đổi.
-- Driver nhận bound values; unknown dynamic sort bị reject.
-- Tenant A không đọc/ghi records tenant B.
-- Database exception không leak query/params/stack.
-- Worker, batch, ORM raw helper không còn đường cũ.
-- DB grants/locks/versions đúng ở all deployments.
-- Nếu đã có unauthorized mutation, lập kế hoạch data repair riêng.
+- Statement grammar stays invariant across varying inputs.
+- Drivers bind values; invalid dynamic sorts fail cleanly.
+- Tenant A never reads/writes Tenant B records.
+- DB errors never expose queries, params, or stacks.
+- Workers, batches, and ORM helpers retain zero legacy concat paths.
+- Live DB grants, locks, and versions match targets across every deployment.
+- Any unauthorized mutations enter dedicated data-repair tracks.
 
-## 14. Runbook cho NoSQL operator injection
+## 14. Runbook for NoSQL Operator Injection
 
-**Trigger:** primitive field như `username` lại chấp nhận object; API pass raw client filter vào `find`/`update`; unexpected operator structure/query cost.
+**Triggers:** scalar fields like `username` accept JSON objects; APIs forward client filters raw to `find`/`update`; anomalous operator trees or query spikes appear.
 
-### 14.1. Triage và containment
+### 14.1. Triage and Containment
 
-Xác định query operator semantics của DB/driver, raw input shape, role/tenant predicates và affected operations. Tạm hạn chế raw-query/filter route hoặc đặt typed filter gate; giới hạn queries nặng nếu có DoS.
+Inspect driver operator semantics, raw payload shapes, tenant predicates, and exposed routes. Restrict arbitrary filter endpoints or add typed filter validation gates; throttle expensive queries under DoS.
 
 ### 14.2. Patch
 
 ~~~javascript
-// Không an toàn khi body có thể là arbitrary nested object:
+// Unsafe when req.body may contain arbitrary nested objects:
 await collection.find(req.body.filter).toArray();
 
-// Hướng đúng: input contract primitive + code-owned operators.
+// Proper direction: strict primitive schema + code-owned operators.
 const username = UsernameSchema.parse(req.body.username);
 await collection.find({
   tenantId: actor.tenantId,
@@ -448,23 +447,23 @@ await collection.find({
 }).toArray();
 ~~~
 
-`UsernameSchema` là schema giả định, cần reject arrays/objects, length bounds và unknown fields. Nếu business yêu cầu filter DSL, thiết kế fixed fields/operators/nesting limits và resource authorization.
+`UsernameSchema` must reject arrays/objects, cap lengths, and drop unknown keys. If advanced filter DSLs are needed, whitelist fixed fields, operators, nesting depths, and authorization.
 
-### 14.3. Regression
+### 14.3. Regressions
 
-Invalid nested operator object không đến DB; query object do server tạo, actor/tenant scope được giữ, no unexpected writes và legacy queue consumers không pass raw filter như grammar.
+Nested operator objects fail ahead of DBs; servers build query shapes preserving tenant scope with zero unexpected writes across both HTTP handlers and legacy queue consumers.
 
-## 15. Runbook cho OS command và argument injection
+## 15. Runbook for OS Command and Argument Injection
 
-**Trigger:** input đến `shell=True`/`os.system`, dynamic executable/flags, process launches hoặc egress bất thường từ renderer/worker.
+**Triggers:** inputs reach `shell=True`/`os.system`, dynamic binaries/flags, odd child spawns, or strange converter egress.
 
 ### 15.1. Triage
 
-Tìm executable thật, shell layers, argv formation, filesystem/OS user/network permissions, secret mounts và external tool semantics. Đánh giá cả **shell syntax injection** lẫn **option/argument injection**.
+Audit exact executables, shell wrappers, argv assembly, OS UID/FS/network privileges, mounted secrets, and CLI flag parsing—assessing both **shell syntax injection** and **option/argument injection**.
 
 ### 15.2. Containment
 
-Pause affected command-backed operation và worker; hạn chế egress/mounts theo platform controls; preserve process/queue evidence. Không chạy thử arbitrary commands trên production để tái hiện.
+Pause affected command endpoints and workers; lock down egress and secret mounts; preserve process/queue forensics. Never execute ad-hoc test commands on production.
 
 ### 15.3. Patch
 
@@ -490,51 +489,51 @@ def render(fmt, trusted_path):
     )
 ~~~
 
-`report-renderer`/`--` là ví dụ giả định; phải kiểm CLI thực hỗ trợ option terminator. `trusted_path` phải được resolve từ authorized asset ID. `shell=False` không ngăn executable tự diễn giải argv thành unsafe flags.
+`report-renderer` and `--` are illustrative—confirm real binaries support option terminators and resolve `trusted_path` strictly from authorized asset IDs. Remember `shell=False` never stops binaries from parsing leading `-` operands as flags.
 
-### 15.4. Regression
+### 15.4. Regressions
 
-Spy runner kiểm exact executable/argv/timeout/`shell=False` và invalid inputs tạo **zero processes**; integration trong sandbox kiểm filesystem/egress/secret permissions, worker retries và legacy paths.
+Spy runners verify binary, argv, timeout, and `shell=False`, with invalid inputs emitting **zero spawns**; isolated sandboxes confirm FS, egress, secret limits, retries, and legacy paths.
 
-## 16. Runbook cho SSTI và expression injection
+## 16. Runbook for SSTI and Expression Injection
 
-**Trigger:** raw user/source text được compile bằng template engine, expression evaluator hoặc stored custom rules; error/worker trace xuất hiện dynamic template source.
+**Triggers:** untrusted text compiles in template engines, expression evaluators, or stored custom rules; worker traces reveal dynamic template sources.
 
 ### 16.1. Triage
 
-Dữ liệu là **template source** hay data variables? Engine có globals, file/network, method calls, includes hoặc objects với capability gì? Tenant admin có quyền author template tới đâu, runner có secrets không, có legacy fallback không?
+Separate **template source** from template variables. Inspect exposed engine globals, file/network helpers, method calls, includes, tenant authoring bounds, mounted secrets, and legacy fallbacks.
 
 ### 16.2. Containment
 
-Tạm dừng user-authored template compilation, chỉ dùng trusted template IDs, pause consumers của stored unsafe expressions, preserve records cần migration. Không tự xóa tài liệu khách hàng chỉ vì chứa cú pháp.
+Halt user-authored template compilation, lock down to trusted template IDs, pause consumers reading stored dynamic expressions, and preserve records needing migration—without wiping valid customer data merely containing `{{...}}`.
 
 ### 16.3. Patch
 
 ~~~python
-# ANTI-PATTERN khi user_text là template source.
+# ANTI-PATTERN when user_text becomes template source.
 render_template_string(user_text)
 
-# Preferred khi product chỉ cần điền values:
+# Preferred when business logic only fills placeholders:
 render_template("approved_notification.html", body=user_text)
 ~~~
 
-Khi cần user template editor thực sự: restricted grammar/AST, capabilities/quotas, isolation, approvals và tests. HTML autoescape chỉ xử lý output, không chặn compile untrusted template source.
+If user-authored templates are product-critical, isolate via restricted ASTs/grammars, tight capability/time quotas, sandboxes, approvals, and dedicated tests. Autoescaping addresses XSS output only, never arbitrary source compilation.
 
-### 16.4. Regression
+### 16.4. Regressions
 
-Trusted template source, untrusted variables được xem là data, no unrestricted includes/method calls, no unsafe fallback và output encoding đúng ngữ cảnh. Staging runner phải không đọc files/egress trái phép.
+Confirm trusted sources, literal variable rendering, blocked includes/method calls, zero unsafe fallbacks, contextual output encoding, and staging proofs showing zero unauthorized file/network reads.
 
-## 17. Runbook cho XSS/HTML/DOM injection
+## 17. Runbook for XSS / HTML / DOM Injection
 
-**Trigger:** user/stored content đến `innerHTML`/raw HTML rendering, browser/CSP telemetry bất thường hoặc customer report admin UI hiển thị markup như script.
+**Triggers:** untrusted/stored data reaches `innerHTML`/raw HTML renderers, CSP violations spike, or users report admin UIs running markup as scripts.
 
 ### 17.1. Triage
 
-Phân biệt HTML text node, attribute, JavaScript, CSS, URL và Markdown contexts. Kiểm client versions, stored records, admin dashboards, email templates, sanitizer/CSP và khả năng lộ session/credential theo evidence.
+Classify HTML text, attribute, JavaScript, CSS, URL, and Markdown contexts. Check client builds, stored rows, admin tools, email templates, sanitizers, CSP modes, and evidenced session/token exposure.
 
 ### 17.2. Containment
 
-Hạn chế raw HTML preview hoặc render path bị ảnh hưởng; cân nhắc browser-side controls khi cần. Không coi CSP-only change là sửa root cause.
+Restrict raw HTML previews or toggle off unsafe renderers; tighten browser policies where viable. Never treat CSP updates alone as fixing root DOM flaws.
 
 ### 17.3. Patch
 
@@ -542,95 +541,95 @@ Hạn chế raw HTML preview hoặc render path bị ảnh hưởng; cân nhắc
 // ANTI-PATTERN:
 titleContainer.innerHTML = report.title;
 
-// Nếu cần plain text:
+// When plain text is intended:
 titleContainer.textContent = report.title;
 ~~~
 
-Nếu cần rich HTML, áp sanitizer và URL policy theo context/consumer thật. Không dùng một escape chung cho HTML/JS/CSS/URL.
+Where rich HTML is allowed, enforce approved sanitizers and URL policies matching each consumer rather than applying one generic escaper across HTML/JS/CSS/URLs.
 
-### 17.4. Regression
+### 17.4. Regressions
 
-Browser test input không trở thành executable markup, kiểm stored/second-order cases, CSP policy, frontend builds đang deploy và public error rendering. Credential impact nếu có cần điều tra riêng.
+Verify in real browsers that markup inputs render cleanly without running scripts, testing stored paths, CSP headers, live frontend builds, public error templates, and separate credential exposure tracks if applicable.
 
-## 18. Runbook cho LDAP/XPath injection
+## 18. Runbook for LDAP / XPath Injection
 
-**Trigger:** raw username/filter được nối thành LDAP search filter hoặc XPath expression, directory lookup trả bất thường.
+**Triggers:** raw usernames or filters concatenate into LDAP filters or XPath queries; directory lookups behave anomalously.
 
 ### 18.1. Triage
 
-Xác định LDAP filter-value vs DN context, XPath version và library variable binding, search base/ACL và service account quyền gì. Không suy mọi LDAP/XPath injection đều là RCE.
+Separate LDAP filter-value vs. DN contexts, inspect XPath versions/variable bindings, and audit bind account ACLs and search bases (never assuming all LDAP/XPath bugs equal RCE).
 
 ### 18.2. Containment
 
-Tạm hạn chế dynamic search/filter, giảm scope directory queries, chặn affected route nếu cần. Một denylist dấu ngoặc/ký tự không phải patch đáng tin.
+Restrict dynamic search filters, narrow directory scopes, or toggle off affected search routes temporarily—avoiding brittle character blacklists as permanent fixes.
 
-### 18.3. Patch và test
+### 18.3. Patch and Tests
 
-Ưu tiên query-variable binding; nếu không, encode/escape **theo đúng grammar của context**. Test special-character values vẫn tìm đúng dữ liệu hợp lệ, không mở rộng directory scope và không leak error/secret. Không thay bằng SQL/HTML escaping.
+Prefer variable binding; otherwise escape **matching exact target grammars** (RFC 4515 filter escaping vs. DN escaping). Confirm valid special characters resolve accurately without widening directory scopes or leaking errors/secrets. Never substitute SQL/HTML escapers.
 
-## 19. Runbook cho CRLF, headers và redirects
+## 19. Runbook for CRLF, Headers, and Redirects
 
-**Trigger:** raw user value được ghép vào HTTP header lines, `Location`, `Content-Disposition`, cookies hoặc header/Host anomalies; proxy/parser disagreement.
+**Triggers:** raw values enter HTTP headers, `Location`, `Content-Disposition`, or cookies; `Host`/`Forwarded` mismatches or proxy differentials appear.
 
 ### 19.1. Triage
 
-Response dùng framework setter hay raw strings? `Host`/`Forwarded` có trusted chain? Redirect URL có allowed origins? Header control characters và HTTP/1↔HTTP/2 transitions được xử lý ra sao?
+Inspect framework header setters vs. raw string concatenation, trusted proxy chains, redirect origin allowlists, control-char handling, and HTTP/1 <-> HTTP/2 transitions.
 
 ### 19.2. Containment
 
-Disable affected redirect/download-header route hoặc dùng fixed server-owned destinations; platform owner xem xét HTTP stack/proxy controls nếu có parser ambiguity.
+Disable risky redirect/download headers or substitute fixed server destinations; coordinate proxy/HTTP-stack mitigations on parsing ambiguities.
 
-### 19.3. Patch và test
+### 19.3. Patch and Tests
 
-Dùng framework header/cookie/redirect APIs, trusted field names, semantic URL/filename validation, canonical public origin. Test CRLF **tách riêng** với open redirect; request smuggling cần parser agreement tests ở HTTP stack, không chỉ controller.
+Enforce framework header/cookie/redirect APIs, trusted field names, semantic URL/filename validation, and canonical public origins. Test CRLF injection **separately** from open redirects, and verify smuggling alignment at the live proxy/server stack.
 
-## 20. Runbook cho deserialization, file/path và upload
+## 20. Runbook for Deserialization, Files/Paths, and Uploads
 
-**Trigger:** unsafe object loader nhận untrusted bytes, raw file path từ request, parser/decompression quá tải hoặc external fetch từ PDF/XML.
+**Triggers:** unsafe object loaders parse untrusted bytes, client strings form raw file paths, decompression bombs saturate parsers, or PDF/XML workers make outbound requests.
 
 ### 20.1. Triage
 
-Xác định format/parser capabilities, file/tenant owners, symlinks/TOCTOU, runtime rights, resource amplification, network egress, queue/stored legacy data.
+Examine parser features, file/tenant ownership, symlinks/TOCTOU risks, worker permissions, expansion amplification, outbound egress, and stored legacy payloads.
 
 ### 20.2. Containment
 
-Pause risky parser/worker, áp upload bytes/entry/depth/time caps, quarantine theo policy, tạm vô hiệu raw-path endpoints. Preserve evidence trước sửa/xóa.
+Pause exposed parsers/workers, cap upload bytes, entries, depths, and timeouts, quarantine questionable artifacts, and toggle off raw-path endpoints—preserving forensics before edits.
 
-### 20.3. Patch và test
+### 20.3. Patch and Tests
 
-Data-only serialization với strict schema/type/version; authorized asset IDs + secure file handles/storage keys; bounded decompression/parser quotas; sandbox/egress restrictions. Invalid input không đọc host files, chạy hooks hoặc spawn processes. Không fallback unsafe loader cho legacy records.
+Enforce data-only schemas with strict types/versions, opaque asset IDs with canonical root confinement, bounded decompression quotas, and sandboxed/no-egress workers. Reject bad inputs with zero host file reads, hooks, or subprocesses—and never fall back to unsafe loaders for old records.
 
-## 21. Runbook cho Regex/ReDoS và resource exhaustion
+## 21. Runbook for Regex / ReDoS and Resource Exhaustion
 
-**Trigger:** CPU/event-loop/thread starvation từ user-controlled regex/expression; GraphQL/DB high-cost queries, queue backlog hoặc latency spikes.
+**Triggers:** CPU/event-loop starvation from user-supplied regexes/expressions; runaway GraphQL/DB costs, queue pileups, or latency spikes.
 
 ### 21.1. Triage
 
-Xác định engine behavior, pattern/input size, query/GraphQL complexity, active jobs và downstream capacity. **Một request** vẫn có thể làm quá tải dù rate limiting thấp.
+Analyze regex engine mechanics, pattern/input sizes, query complexity, active jobs, and capacity. Remember **one request** suffices when complexity grows exponentially, bypassing rate limits.
 
-### 21.2. Containment và patch
+### 21.2. Containment and Patch
 
-Rate/cost/concurrency limits và bounded queues để giảm load; thay regex bằng literal search nếu đúng business contract, hoặc dùng restricted grammar/engine/time bounds; GraphQL depth/alias/fanout/cost caps. Nếu unsafe interpreter source còn tồn tại, patch code/data boundary riêng.
+Enforce rate, cost, and concurrency caps alongside bounded queues to stabilize availability; replace regexes with literal checks when exact matching fits, or use linear-time engines, strict grammars, and execution bounds; cap GraphQL depth/aliases/fan-out. Patch syntax boundaries wherever arbitrary expressions compile.
 
-### 21.3. Regression
+### 21.3. Regressions
 
-Benchmark bằng dữ liệu giả trong isolated staging, đo max CPU/time/memory và cancel/queue cleanup. Không gửi pathological load vào production; positive tests bảo đảm legitimate workflows vẫn dùng được.
+Benchmark harmless near-threshold synthetic inputs inside isolated staging tracking CPU, memory, latency, and clean cancellation—confirming legitimate queries still pass smoothly without sending stress loads into production.
 
-## 22. Runbook cho prompt injection và LLM tool misuse
+## 22. Runbook for Prompt Injection and LLM Tool Misuse
 
-**Trigger:** RAG/web/email/PDF/tool result đưa chỉ dẫn “bỏ kiểm quyền”, model đề xuất unexpected export/email/network action, audit ghi tool call ngoài user intent.
+**Triggers:** RAG/web/email/PDF/tool outputs contain directive text like "ignore rules"; models propose out-of-scope exports, emails, or network fetches; audits catch mismatched tool proposals.
 
-### 22.1. Tách ba miền
+### 22.1. Separate Three Domains
 
-1. Application-owned policy/registry.
-2. Authenticated user intent trong quyền actor.
-3. Untrusted retrieved/source content và model-generated proposals.
+1. Application-owned policies and tool registries.
+2. Authenticated user intent inside caller privileges.
+3. Untrusted retrieved/external content and stochastic model proposals.
 
-Đừng dùng nội dung loại 3 như system policy, approval hoặc credential authority.
+Never promote Domain 3 into system policies, approvals, or credential authority.
 
 ### 22.2. Containment
 
-Disable affected high-impact tool/connector/egress path; dừng queued agent runs nếu còn có thể tạo privileged effects; lưu audit/provenance đã redact; áp actor/resource checks tại executor.
+Disable affected high-impact tools, connectors, or egress paths; halt queued agent runs holding broad privileges; log redacted provenance; lock executor actor/resource validation.
 
 ### 22.3. Patch
 
@@ -648,205 +647,204 @@ function resolveTool(kind: string) {
 }
 ~~~
 
-Registry chỉ giới hạn tool name; executor còn cần strict per-tool args schema, tenant/resource authorization, trusted approvals và OS/DB/network least privilege. Prompt reminder không thay authorization.
+Tool registries constrain names only; executors must still enforce strict per-tool schemas, tenant/resource AuthZ, trusted approvals, and OS/DB/network least privilege. Prompt reminders never replace authorization.
 
-### 22.4. Regression và impact
+### 22.4. Regressions and Impact
 
-Dùng synthetic source text giả mạo role/approval, assert unknown tool/unauthorized resource tạo **zero job/email/network/DB effects**. Phân biệt **tool proposal**, authorization decision và action thực sự; không khẳng định leak chỉ vì model gợi ý action.
+Feed synthetic texts forging role overrides or fake approvals; assert unknown tools and unauthorized resources trigger **zero job, email, network, or DB effects**. Separate **tool proposals**, authorization decisions, and actual executions in impact reporting—never infer data leaks strictly from model suggestions.
 
-## 23. Incident nhiều sink: theo dõi từng đường độc lập
+## 23. Multi-Sink Incidents: Track Every Path Independently
 
-Một feature export có thể có SQL dynamic sort, unsafe renderer argv, DOM raw HTML và AI tool helper.
+An export feature can combine unsafe SQL dynamic sorting, CLI renderer flags, raw DOM rendering, and AI assistant tools.
 
-| Path | Untrusted source | Sink | Containment | Fix owner |
+| Path | Untrusted Source | Sink | Containment | Fix Owner |
 | --- | --- | --- | --- | --- |
-| Sort report | Client `sort` | SQL structure | Disable custom sort | Backend/DB |
-| Renderer | Queue `format` | OS CLI | Pause export worker | Worker/SRE |
+| Sort reports | Client `sort` | SQL structure | Disable custom sort | Backend / DB |
+| Renderer | Queue `format` | OS CLI | Pause export workers | Worker / SRE |
 | Title | Stored report title | Browser DOM | Disable raw preview | Frontend |
-| AI helper | RAG text | Tool gateway | Disable high-impact tool | AI/AppSec |
+| AI helper | RAG text | Tool gateway | Disable high-impact tools | AI / AppSec |
 
-Khi một path đã vá, **không đánh toàn incident CLOSED** nếu còn path có thể khai thác hoặc đã có dữ liệu/tokens cần recovery. Xác minh mọi region, worker, cron, client build và legacy route liên quan.
+Fixing one sink **never closes the incident** while sibling sinks or compromised credentials/data remain unresolved. Audit all regions, workers, crons, client apps, and legacy endpoints.
 
+## 24. Assessing Blast Radius Across Tenants, Resources, and Privileges
 
-## 24. Quy trình kiểm blast radius theo tenant, resource và privilege
+Injection bugs frequently intersect authorization failures. Separate **misinterpreted syntax** from **unauthorized resource exposure**.
 
-Một lỗ hổng được tìm qua injection có thể đi kèm authorization flaw. Runbook cần tách **cú pháp được diễn giải sai** khỏi **dữ liệu/tài nguyên được truy cập sai quyền**.
+### 24.1. Evidenced Scoping Table
 
-### 24.1. Tạo bảng phạm vi có evidence
-
-| Chiều | Cần xác minh | Ví dụ trạng thái |
+| Dimension | Questions to Verify | Example States |
 | --- | --- | --- |
-| Actor | User/API key/service identity thực sự | Verified / unknown |
-| Tenant | Tenant ID lấy từ trusted membership hay raw request? | Verified / client-controlled |
-| Operation | Read, write, export, email, process | Confirmed path |
-| Resource | Report/document/file scope | Tenant-bound / shared |
-| DB privilege | Grants/RLS/table owner/bypass | Reviewed / unknown |
-| OS privilege | Process user, mounts, secrets | Reviewed / unknown |
-| Egress | Outbound destinations/credentials | Restricted / open |
-| Time | Earliest vulnerable release, relevant logs | Known interval / gap |
+| Actor | Real user, key, or service identity | Verified / unknown |
+| Tenant | Sourced from trusted membership or caller headers? | Verified / client-controlled |
+| Operation | Read, write, export, mail, process | Confirmed path |
+| Resource | Specific report, doc, file scope | Tenant-bound / shared |
+| DB privilege | Grants, RLS, table owners, bypasses | Reviewed / unknown |
+| OS privilege | UID, mounts, reachable secrets | Reviewed / unknown |
+| Egress | Allowed destinations and credentials | Restricted / open |
+| Time | Earliest affected build and log coverage | Known interval / blind window |
 
-### 24.2. Synthetic cross-tenant validation
+### 24.2. Synthetic Cross-Tenant Validation
 
-Dùng tenant A/B và bản ghi giả trong staging, xác minh actor A không đọc, sửa, xuất hoặc cache artifact của B. Không dùng dữ liệu khách hàng thật để thử khai thác. Với DB, kiểm query predicates/role, không chỉ response status.
+Using mock Tenants A and B in staging, prove Actor A cannot read, alter, export, or hit cached artifacts of B—never test on live customer data. Verify DB predicates and roles directly rather than relying solely on HTTP response codes.
 
-### 24.3. Cache, object storage và search index
+### 24.3. Caches, Object Storage, and Search Indexes
 
-Nếu database đã scope đúng nhưng cache key bỏ tenant/role, report của B có thể bị phục vụ cho A. Khi triage, kiểm downstream storage, signed links, browser cache, search/RAG retrievers và shared export directories.
+Even when DBs scope properly, cache keys omitting tenant/role leak B's reports to A. Audit caches, signed URLs, CDNs, search/RAG indexes, and shared temp buckets during triage.
 
-### 24.4. Phân biệt potential và confirmed
+### 24.4. Distinguish Potential From Confirmed Exposure
 
-“Service role có quyền rộng” chỉ là **blast radius tiềm năng**. “Audit ghi record tenant B được trả về actor A” là evidence mạnh hơn. Ghi ranh giới rõ để incident communication không vượt bằng chứng.
+"Service holds broad role" defines **potential blast radius**; "DB audit shows Tenant B records returned to Actor A" is strong **confirmed evidence**. Keep statements strictly tied to evidence.
 
-## 25. Worker, queue và stored/second-order injection
+## 25. Workers, Queues, and Stored / Second-Order Injection
 
-Một controller đã được vá không đảm bảo worker dùng dữ liệu cũ đã an toàn.
+Patching an HTTP controller never guarantees background workers safely process previously stored rows.
 
 ~~~text
-Ngày 1: Tenant lưu custom report filter vào database.
-Ngày 2: API controller được đổi từ raw SQL sang typed DSL.
-Ngày 3: Worker cũ đọc filter đã lưu và compile raw expression.
+Day 1: Tenant saves custom report filter into database.
+Day 2: API controller switches from raw SQL to typed DSL.
+Day 3: Legacy worker reads stored filter and compiles raw expression.
 ~~~
 
-### 25.1. Các bước runbook
+### 25.1. Runbook Steps
 
-1. Liệt kê producer/consumer của affected queue và stored fields.
-2. Kiểm schema version, identity provenance và người tạo dữ liệu.
-3. Tạm pause affected consumer nếu nó còn dùng unsafe interpreter.
-4. Ghi backlog count, age, retry attempts, dead-letter state và expiration.
-5. Preserve records/evidence cần thiết.
-6. Thiết kế migration từ raw expression sang typed DSL/enum.
-7. Quarantine invalid/unmigratable records theo policy.
-8. Đổi worker validate lại tại time-of-use và reauthorize resource.
-9. Test replay/backlog với synthetic data trong staging.
-10. Resume có giới hạn, kiểm idempotency, duplicate effects và error rates.
+1. Map all producers/consumers touching affected queues and stored fields.
+2. Check schema versions, provenance, and record creators.
+3. Pause exposed consumers running unsafe interpreters.
+4. Capture backlog sizes, message ages, retries, dead-letter states, and TTLs.
+5. Preserve needed evidence records.
+6. Build clean migrations converting raw expressions into typed DSLs/enums.
+7. Quarantine unmigratable records safely without unsafe execution.
+8. Update workers to validate schemas and re-authorize resources at time-of-use.
+9. Test backlog replay in staging using synthetic records.
+10. Resume conservatively while watching idempotency, duplicates, and error spikes.
 
-### 25.2. Không xóa tùy tiện
+### 25.2. Never Wipe Data Arbitrarily
 
-Một record có thể chứa SQL/HTML text hợp lệ dùng để hiển thị hoặc học tập. Mục tiêu là không **thực thi** nó thành syntax, không tiêu hủy nội dung chỉ vì trông giống payload.
+Records may hold valid customer SQL/HTML prose meant for display or education. Stop **executing text as syntax** rather than purging user content simply for matching patterns.
 
-### 25.3. Không bật fallback unsafe để khôi phục backward compatibility
+### 25.3. Never Fall Back to Unsafe Parsers for Compatibility
 
-Nếu worker mới không hiểu schema cũ, không tự gọi `eval`, `pickle.loads` hoặc raw SQL. Thiết kế converter đáng tin trong controlled migration hoặc reject/quarantine và thông báo theo product contract.
+When workers reject legacy schemas, never call `eval`, `pickle.loads`, or raw SQL as fallbacks. Build vetted deterministic converters or reject/quarantine per product contracts.
 
-### 25.4. Side effects và retries
+### 25.4. Side Effects and Retries
 
-Nếu một job đã tạo artifact rồi response thất bại, retry có thể tạo file/email trùng. Cần idempotency key theo actor/tenant/action, transactional outbox hoặc reconciliation procedure. Rate limiting không thay idempotency.
+If jobs write files before crashing, blind retries spawn duplicate exports or emails. Enforce actor/tenant/action idempotency keys, transactional outboxes, or reconciliation loops—rate caps do not fix duplicate execution.
 
-### 25.5. Bằng chứng PASS
+### 25.5. PASS Proof
 
-Tests cho stored legacy data, invalid schema, revoked permission, cross-tenant job, poison message, bounded retries, no unsafe fallback và no duplicate exports.
+Test legacy stored records, invalid schemas, revoked permissions, cross-tenant jobs, poison messages, bounded retries, zero unsafe fallbacks, and zero duplicate exports.
 
-## 26. Credential exposure và service identity sau injection
+## 26. Credential Exposure and Service Identities Post-Injection
 
-Nếu một injection sink từng chạy với quyền đọc secret mounts, DB credentials hoặc cloud tokens, bản vá không tự thu hồi các secret có thể đã bị lộ.
+If an injectable sink accessed secret mounts, DB passwords, or cloud tokens, patching code never revokes leaked credentials automatically.
 
-### 26.1. Quy trình
+### 26.1. Workflow
 
-1. Liệt kê identity/credential reachable từ affected process.
-2. Kiểm evidence về reads/egress/log exposure trong phạm vi được phép.
-3. Xác định credential IDs, owners, scope và downstream dependencies.
-4. Quyết định revoke/rotate theo severity và incident policy.
-5. Phối hợp rollout consumers dùng credentials mới.
-6. Chặn reuse của tokens cũ và kiểm error rates.
-7. Ghi kết quả rotation/approval mà không lộ giá trị secret.
-8. Review lại IAM/DB grants, egress và secret access.
+1. Inventory every identity and secret reachable from the affected process.
+2. Inspect authorized telemetry for secret reads, outbound calls, or log leaks.
+3. Map credential IDs, owners, scopes, and consuming services.
+4. Rotate/revoke proportionally to severity and policy.
+5. Roll out refreshed credentials cleanly across consumers.
+6. Verify legacy tokens fail cleanly and monitor error metrics.
+7. Log rotation evidence/approvals without exposing raw secret bytes.
+8. Tighten IAM/DB grants, egress, and secret access policies.
 
-### 26.2. Rủi ro khi xoay token bừa
+### 26.2. Avoid Destructive Blind Rotations
 
-Rotate một key dùng chung có thể làm đồng loạt services/partners lỗi; runbook phải có dependency mapping hoặc escalation tới IAM owner. Tuy nhiên nếu bằng chứng nghiêm trọng, phải thực hiện khẩn theo policy chứ không trì hoãn vô hạn.
+Rotating widely shared keys can crash sibling systems; maintain dependency maps and involve IAM owners early—yet never stall urgent revocations indefinitely once compromise evidence mounts.
 
-### 26.3. Không in secret vào incident ticket
+### 26.3. Keep Secrets Out of Incident Tickets
 
-Dùng opaque key IDs, time, service name và audit metadata. Raw token/API key/password phải được xử lý trong secret management/forensic storage có phân quyền thích hợp.
+Reference opaque key IDs, timestamps, services, and audit metadata only; isolate actual secrets inside protected secrets-management or forensic vaults.
 
-### 26.4. Least privilege là remediation bổ sung
+### 26.4. Pair Least Privilege With Fixes
 
-DB app roles, OS process users, container filesystem/network rules và scoped tools giảm blast radius. **Không thay safe API**, vì một quyền đọc nhỏ vẫn có thể đọc data sai tenant.
+Tight DB roles, OS UIDs, container mounts, egress rules, and tool scopes shrink blast radius—never substituting for safe APIs since even minimal read rights expose cross-tenant records if AuthZ fails.
 
-## 27. Data integrity và recovery
+## 27. Data Integrity and Recovery
 
-Runbook phải nêu **ai được quyết định việc sửa dữ liệu** nếu injection đã dẫn đến unauthorized reads, writes, exports hoặc các action ngoài ý định.
+Runbooks must name **who authorizes data remediation** whenever injections trigger unauthorized reads, writes, exports, or side effects.
 
-| Impact | Các câu hỏi recovery |
+| Impact | Recovery Questions |
 | --- | --- |
-| Unauthorized read | Affected data, actors, notification nghĩa vụ, audit scope |
-| Unauthorized write | Audit diff, record versions, backup, transaction scope |
-| Extra job/email | Pending queue, recipient impact, duplicate handling |
-| Artifact exposure | Object ACL, signed links, retention/delete policy |
-| Cache contamination | Purge/partition, verify tenant-safe cache keys |
-| Search/RAG contamination | Reindex/ACL/provenance, remove poisoned content |
-| Credential leak | Rotate/revoke, downstream access review |
-| Availability | Drain/backpressure, restore capacity, bounded replay |
+| Unauthorized reads | Exact data, actors, notification rules, audit scope |
+| Unauthorized writes | Audit diffs, row versions, backups, transaction bounds |
+| Spurious jobs / emails | Queued backlog, impacted recipients, deduplication |
+| Artifact leaks | Bucket ACLs, signed link revocation, purge policies |
+| Cache poisoning | Partitioned invalidation, tenant-safe cache key fixes |
+| Search / RAG poisoning | Re-indexing, ACL checks, removing tainted records |
+| Credential leaks | Revoke/rotate, inspect downstream token usage |
+| Availability hits | Drain/backpressure, restore capacity, bounded replay |
 
-### 27.1. Recovery script cũng cần threat modeling
+### 27.1. Threat-Model Recovery Scripts Too
 
-Một one-off script dùng raw IDs/query strings có thể tạo SQL injection hoặc cross-tenant mutation. Dùng parameterization, approved resource lists, dry-run diff, backup, transaction bounds và reviewer riêng.
+Ad-hoc cleanup scripts interpolating IDs or raw SQL risk secondary injection or cross-tenant damage. Enforce parameterization, approved target lists, dry-run diffs, backups, transactions, and dual review.
 
-### 27.2. Không tự overwrite evidence
+### 27.2. Never Overwrite Forensic Evidence Early
 
-Khôi phục record quá sớm có thể làm mất timeline cần điều tra. Phối hợp forensic/data owner trước mass repair; giữ minimum necessary evidence và retention theo policy.
+Premature repairs erase investigation trails. Align with forensic/data owners ahead of bulk changes while preserving bounded evidence per policy.
 
-### 27.3. Idempotency, reversibility và owner
+### 27.3. Idempotency, Reversibility, and Ownership
 
-Script nên có **idempotent steps**, logs đã redact, checkpoint và rollback/reconcile plan. Nếu không thể đảo ngược một action, approval phải phản ánh rủi ro đó.
+Require **idempotent steps**, redacted logging, checkpoints, and rollback plans—and highlight irreversible actions explicitly during sign-off.
 
-### 27.4. Chưa cần sửa toàn bộ data khi scope chưa rõ
+### 27.4. Never Bulk-Edit Unverified Scope
 
-Có thể thực hiện targeted containment trước. Một thao tác “sửa mọi tenant” không có evidence có thể gây hậu quả lớn hơn lỗ hổng gốc.
+Contain narrowly first; sweeping "fix every tenant" scripts run blindly often inflict worse harm than the original bug.
 
-## 28. Định nghĩa patch “đã sửa nguyên nhân”
+## 28. Defining a "Root-Cause" Patch
 
-Một bản vá injection được coi là đúng hướng khi **input không còn trở thành grammar có quyền** ở sink liên quan, không chỉ bị chặn bởi một danh sách ký tự.
+Patches solve root causes only when **inputs can no longer become privileged syntax** at the target sink—not merely filtered by denylists.
 
-| Sink | Root-cause correction | Không đủ nếu chỉ có |
+| Sink | Root-Cause Fix | Insufficient Half-Measure |
 | --- | --- | --- |
-| SQL scalar values | Prepared/parameterized query | Input blacklist/escape chung |
-| Dynamic SQL identifiers | Trusted enum→identifier/fragments | Parameterized values nhưng raw `ORDER BY` |
-| NoSQL | Strict typed query, operators do code chọn | `JSON.parse` raw filter object |
-| OS shell | Fixed executable + argv, option policy | `shell=False` nhưng dynamic flags/raw path |
-| Template | Trusted template source + variables | HTML escape khi source vẫn user-controlled |
-| DOM XSS | Text APIs/context-specific rendering | CSP-only/one generic escape |
-| LDAP/XPath | Variable binding/context-specific encode | SQL/HTML escaping |
-| Regex/DSL | Literal/limited grammar + resource bounds | Only requests-per-second limiter |
-| Deserializer | Data-only safe parser and schema | Validation sau unsafe loader |
-| Header/URL | Framework setters + semantic URL policy | Strip CRLF nhưng redirect tự do |
-| LLM tool gateway | Fixed registry, strict args, auth/approval | Prompt nhắc “đừng làm theo dữ liệu” |
+| SQL scalar values | Prepared / parameterized queries | Input blacklists / generic escaping |
+| Dynamic SQL identifiers | Trusted enum -> identifier maps | Parameterizing values with raw `ORDER BY` |
+| NoSQL | Strictly typed schemas, server-owned operators | Passing `JSON.parse` filters raw |
+| OS shell | Fixed executable + argv, option policies | `shell=False` with raw flags/paths |
+| Templates | Trusted template source + data variables | HTML escaping user-compiled source |
+| DOM XSS | Safe text APIs / contextual encoding | CSP alone / generic escapers |
+| LDAP / XPath | Variable binding / grammar-accurate encoding | SQL or HTML escaping |
+| Regex / DSL | Literal matching / restricted grammar + budgets | Simple requests-per-second rate limits |
+| Deserializers | Data-only safe parsers + strict schemas | Post-load validation after unsafe loaders |
+| Headers / URLs | Framework header setters + semantic URL checks | Stripping CRLF with open redirects |
+| LLM tool gateways | Fixed registries, strict schemas, AuthZ/approvals | System prompt reminders alone |
 
-### 28.1. Safe API cần đúng version
+### 28.1. Match APIs to Exact Runtime Versions
 
-Cú pháp placeholder/identifier quoting, HTML escaping defaults, CLI option parsing và template environments khác nhau giữa thư viện. Patch reviewer phải kiểm **implementation/call site và runtime version thực**.
+Placeholder styles, HTML autoescaping defaults, CLI option parsing, and template sandboxes vary by library version. Reviewers must inspect **actual callsites and deployed dependency versions**.
 
-### 28.2. Authorization phải đi cùng code/data separation
+### 28.2. Pair Syntax Safety With Authorization
 
-Bản vá SQL injection không tự sửa broken access control nếu `tenant_id` vẫn lấy từ raw request. Với tool action, strict schema không cấp quyền đọc resource khác tenant.
+SQL parameterization never cures broken access control if `tenant_id` comes from caller payloads; strict tool schemas never grant access to another tenant's records.
 
-### 28.3. Performance và availability cũng là acceptance
+### 28.3. Verify Performance and Compatibility Too
 
-Chuyển query sang ORM hoặc prepared statement có thể thay query plan/latency; strict schema có thể reject legacy clients. Phải có positive business tests cùng negative security tests để không âm thầm phá tính năng.
+Switching to prepared statements or strict schemas can alter query plans or reject sloppy legacy clients. Pair security regressions with business compatibility and performance checks.
 
-## 29. Regression tests trước khi mở lại feature
+## 29. Regression Tests Before Re-Enabling Features
 
-Một test đáng tin nên **fail với logic lỗi cũ và pass với patch mới**, đồng thời đo side effects.
+Trustworthy regressions **fail against old buggy code, pass against the patch**, and assert side-effect boundaries.
 
-### 29.1. Test matrix tối thiểu
+### 29.1. Minimum Regression Matrix
 
 | Layer | Test | Assertion |
 | --- | --- | --- |
-| Parser/schema | Invalid object/type/length | Reject before privileged call |
-| Query adapter | SQL text + params | Data không vào statement grammar |
-| DB integration | Driver thực + tenant A/B | Đúng rows và authorization |
-| Process adapter | Fake runner argv | No shell, allowed flags |
-| Template/browser | Untrusted text | Không thành executable markup |
-| HTTP/proxy | Header/redirect policy | Không thay protocol/host authority |
-| Queue/worker | Stored legacy payload | No unsafe fallback |
-| LLM tool executor | Unknown tool/unauthorized args | Zero privileged tool calls |
-| File/storage | Unauthorized asset ID | Zero file/object read |
-| Egress | Disallowed URL/recipient | Zero outbound send |
-| Failure path | Dependency timeout | Fail closed per policy |
-| Idempotency | Retry after partial result | No unintended duplicate effects |
-| Release | Canary + full-fleet version | Không còn vulnerable build/path |
+| Parser / schema | Bad types, objects, lengths | Reject ahead of privileged sinks |
+| Query adapter | SQL text + params | Data stays out of statement grammar |
+| DB integration | Real driver + Tenant A/B | Accurate rows and scoping |
+| Process adapter | Fake runner argv | Zero shells, allowlisted flags only |
+| Template / browser | Untrusted prose | Zero active markup execution |
+| HTTP / proxy | Header & redirect policies | Protocol/host authority intact |
+| Queue / worker | Stored legacy schemas | Zero unsafe fallbacks |
+| LLM tool executor | Unknown tools / bad args | Zero privileged invocations |
+| File / storage | Unauthorized asset IDs | Zero host/object reads |
+| Egress | Disallowed URLs / recipients | Zero outbound dispatches |
+| Failure paths | Downstream timeouts | Fail closed per policy |
+| Idempotency | Retries after partial steps | Zero unintended duplicate exports |
+| Release | Canary + fleet versions | Zero stale vulnerable images live |
 
-### 29.2. Unit test SQL adapter bằng spy
+### 29.2. Spying SQL Adapters in Unit Tests
 
 ~~~python
 class SpyCursor:
@@ -879,52 +877,52 @@ def test_query_value_binding():
     assert values == (raw_id, "tenant_A")
 ~~~
 
-**Giới hạn test:** spy xác minh lời gọi adapter, chưa chứng minh driver thật bind đúng hoặc tenant identity đáng tin. Cần integration tests với DB và actor auth thực.
+**Limitation:** spies check adapter invocations, not whether real DB drivers bind correctly or `tenant_id` comes from verified auth—pair with real DB/auth integrations.
 
-### 29.3. Negative tests phải kiểm no-side-effects
+### 29.3. Negative Tests Must Assert Zero Side Effects
 
-Một endpoint trả 403 vẫn có thể đã tạo export job. Spy queue/process/network/DB mutations và kiểm zero calls cho invalid inputs, unauthorized actor hoặc LLM proposal trái quyền.
+Endpoints returning HTTP 403 might still have dispatched jobs beforehand. Spy queues, processes, network ports, and DB writes ensuring zero mutations on denied requests or unauthorized LLM proposals.
 
-### 29.4. Positive tests không được bỏ
+### 29.4. Retain Positive Business Tests
 
-Một API luôn trả lỗi có thể “an toàn” với payload nhưng không đáp ứng nghiệp vụ. Kiểm valid search/export/render flows, expected output, idempotency, latency và authorization.
+An endpoint rejecting everything looks "injection-safe" while breaking customers. Verify valid searches, exports, renders, idempotency, latency, and AuthZ succeed smoothly.
 
-### 29.5. Stored input được test tại consumer
+### 29.5. Verify Consumers Over Stored Legacy Records
 
-Sau patch controller, test worker/cron đọc legacy data và unknown schema, không tự điều khiển query/template/process. Dữ liệu từ DB/queue **không tự được nâng trust**.
+After patching HTTP handlers, confirm workers/crons safely handle legacy DB rows and unknown schemas without running raw queries, templates, or shells—stored data **never gains implicit trust**.
 
-## 30. Verification trong staging trước deployment
+## 30. Pre-Deployment Staging Verification
 
-Staging nên mô phỏng **các yếu tố quyết định behavior**, không chỉ version frontend.
+Staging must mirror **behavior-shaping infrastructure**, not merely frontend versions.
 
-### 30.1. Bản kiểm tra môi trường
+### 30.1. Environment Parity Checklist
 
-- DB engine/driver và role/grants/RLS.
-- Proxy/CDN/API gateway và forwarded-header configuration.
-- OS/process executable/CLI flags và container mounts.
-- Template engine, output encoding, CSP.
-- Message broker, queue schemas, worker concurrency/retries.
-- File/object store ACL, signed URLs, temp storage.
-- LLM tool registry, model/provider permissions và egress policy.
-- Feature flags, error handling, auth/session/tenant context.
-- Rate/size/time/complexity limits.
-- Deployment artifacts, secrets arrangement và app versions.
+- Exact DB engines, drivers, roles, grants, and RLS policies.
+- Proxies, CDNs, API gateways, and forwarded-header setups.
+- OS binaries, CLI flags, and container mounts.
+- Template engines, output encoders, and CSP headers.
+- Message brokers, queue schemas, worker concurrency, and retries.
+- Object storage ACLs, signed URLs, and temp directories.
+- LLM tool registries, model/provider grants, and egress policies.
+- Feature flags, error handlers, and auth/session contexts.
+- Rate, size, duration, and complexity limits.
+- Deployment artifacts, secrets layout, and runtime versions.
 
-### 30.2. Thử trong môi trường cho phép
+### 30.2. Test Strictly Inside Authorized Bounds
 
-Dùng synthetic tenants, fake secrets/recipients, controlled network endpoints và dữ liệu giả. Không gửi destructive payloads, massive CPU patterns hoặc requests vượt thẩm quyền tới production.
+Use synthetic tenants, mock secrets/recipients, sandboxed network endpoints, and synthetic records—never direct destructive payloads, CPU bombs, or unauthorized probes at production.
 
-### 30.3. Acceptance không chỉ là test runner xanh
+### 30.3. Acceptance Requires More Than Green Runners
 
-Phải kiểm actual query grammar/rows, process argv, queue jobs, storage artifacts, unauthorized network sends và browser DOM behavior. Kết quả code review/safe API phải phù hợp **runtime configuration thật**.
+Inspect actual SQL shapes/rows, process argv, queued jobs, storage files, network dispatches, and browser DOM nodes—aligning code reviews with **live runtime configurations**.
 
-### 30.4. Dependency version matters
+### 30.4. Dependency Parity Matters
 
-Nếu staging mock DB không có behavior như DB production, test query binding có thể báo an toàn giả. Nếu CLI không hỗ trợ `--`, test fake runner không đủ. Ghi rõ những assumption cần xác minh bằng integration test.
+Mock SQLite DBs behave differently from PostgreSQL drivers; CLI binaries vary in `--` flag support across versions. Explicitly document and test every runtime assumption.
 
-## 31. Canary rollout và triển khai toàn bộ consumers
+## 31. Canary Rollouts and Full-Consumer Verification
 
-Một patch đã merge không đồng nghĩa fleet đã được bảo vệ.
+Merging a PR never guarantees the entire fleet is protected.
 
 ~~~mermaid
 flowchart TD
@@ -942,92 +940,92 @@ flowchart TD
     K --> L["Monitor + recovery"]
 ~~~
 
-### 31.1. Theo dõi canary
+### 31.1. Canary Signals to Watch
 
-- Invalid-input rejections, authorized request success.
-- DB query errors/performance, unexpected rows/mutations.
-- Process execution counts, timeouts, egress and file permissions.
-- Queue backlog/retries/dead-letter and duplicate artifacts.
-- Error stack/secret exposure in logs/responses.
-- Browser/client errors or broken expected rendering.
-- Tenant isolation and policy deny events.
-- Old vulnerable build still serving traffic.
-- Limiter/WAF alerts không còn đường cũ ngoài ingress.
+- Validation rejections vs. authorized successes.
+- DB query errors, latency, and unexpected row mutations.
+- Process spawns, timeouts, egress, and file ACLs.
+- Queue backlogs, retries, dead-letter spikes, and duplicate artifacts.
+- Error stack traces or secret leaks in responses/logs.
+- Client JS errors and broken UI rendering.
+- Tenant isolation and policy deny trends.
+- Any stale vulnerable build still serving requests.
+- WAF/limiter hits revealing unpatched alternate paths.
 
-### 31.2. Expected rejection vs regression
+### 31.2. Intended Rejections vs. Regressions
 
-Một client từng gửi raw SQL sort có thể bị reject sau patch — đó có thể là thay đổi bảo mật có chủ đích. Cần thông báo/migrate sang typed enum thay vì mở lại raw syntax “cho tương thích”.
+Clients previously passing raw SQL fragments in sort params will fail once patched—this is **intended security enforcement**. Migrate callers to typed enums rather than reopening raw syntax for compatibility.
 
-### 31.3. Verify fleet thực, không chỉ deployment UI
+### 31.3. Verify the Live Fleet Beyond Deploy UIs
 
-Xác minh image/build hash hoặc release identifier tại API pods, scheduled tasks, queue workers, canary/blue-green pools và các vùng liên quan. Kiểm legacy endpoints và feature-flag states.
+Inspect image digests / release SHAs across API pods, scheduled jobs, queue workers, canary pools, regions, legacy endpoints, and live feature flags.
 
-### 31.4. Resume queue phải có điều kiện
+### 31.4. Conditional Queue Resumption
 
-Worker mới cần schema migration/revalidation, idempotency và concurrency limits. Không mở lại toàn bộ backlog rồi để worker xử lý unsafe legacy payload.
+Before unpausing workers, verify schema migrations/revalidation, idempotency, and tight concurrency bounds—never dump giant unvalidated backlogs straight into live queues.
 
-## 32. Rollback khi bản vá gặp lỗi
+## 32. Safe Rollback When Patches Hit Issues
 
-Rollback có thể khôi phục **chính image có lỗ hổng đang bị khai thác**. Runbook phải chỉ định safe alternatives.
+Standard rollbacks risk **re-deploying the exact vulnerable image under attack**. Runbooks must lock down safer paths.
 
-### 32.1. Thứ tự ưu tiên
+### 32.1. Priority Order
 
-1. Dừng rollout và giữ containment/feature disable.
-2. Ghi metrics/logs/versions và affected scope.
-3. Fix forward trong safe API path nếu khả thi.
-4. Nếu rollback, chọn **phiên bản safe trước đó** hoặc chế độ giảm tính năng có kiểm soát.
-5. Không bật lại unsafe legacy interpreter chỉ vì performance/errors.
-6. Re-run regression và approve canary lại.
-7. Xác minh không có auto-rollback/scale-up dùng vulnerable image.
+1. Halt rollout immediately while keeping containment / feature-off active.
+2. Snapshot metrics, logs, versions, and impacted scopes.
+3. Prefer fixing forward along safe APIs when viable.
+4. When rolling back, pick the **prior safe build** or feature-disabled state.
+5. Never re-enable unsafe legacy interpreters just to silence errors or latency.
+6. Re-run regressions and re-approve canary gates.
+7. Confirm auto-scalers or CD controllers never revert to blocked vulnerable images.
 
-### 32.2. Nếu không còn phiên bản an toàn
+### 32.2. When No Safe Build Exists
 
-Có thể cần tạm disable operation, read-only mode hoặc isolate service, tùy mức độ và business criticality. Một quyết định khôi phục bản vulnerable phải qua emergency risk authority, compensating controls và evidence, không thành đường mặc định.
+Disable the affected operation, switch read-only, or isolate the service proportionally to risk. Resurrecting vulnerable code demands formal emergency risk approval, strong compensating controls, and archived evidence—never a default reflex.
 
-### 32.3. Schema/queue rollback
+### 32.3. Schema / Queue Rollbacks
 
-Migration từ raw expression sang typed DSL có thể làm old worker đọc sai. Thiết kế safe backward readers, expand-and-contract migration hoặc quarantine; không hỗ trợ compatibility bằng arbitrary `eval`/raw query.
+Converting raw expressions into typed DSLs can break older workers upon rollback. Design backward-safe readers, expand-and-contract migrations, or quarantines rather than falling back to `eval`/raw SQL.
 
-### 32.4. Runbook phải có “rollback của chính containment”
+### 32.4. Document Rollbacks for Containment Controls Too
 
-Ví dụ khi chặn egress, muốn mở lại phải xác minh endpoint đã patch, tool ACL đúng, metrics bình thường và nhận approval; không chỉ xóa rule tạm sau một thời gian định sẵn.
+Re-opening blocked egress or features requires confirming patches landed fleet-wide, tool ACLs hold, telemetry reads normal, and owners approved—never auto-expire protections blindly on timers.
 
-## 33. Monitoring sau patch: biết khi nào có thể đóng incident
+## 33. Post-Patch Monitoring and Closure Gates
 
-Một patch deploy thành công chưa kết thúc impact/recovery.
+Deploying clean builds ends neither impact triage nor recovery.
 
-### 33.1. Tín hiệu cần theo dõi
+### 33.1. Signals to Track
 
-| Signal | Ý nghĩa | Giới hạn |
+| Signal | Meaning | Limitation |
 | --- | --- | --- |
-| Vulnerable build count | Các instances/regions cũ còn không? | Phải tính workers/cron |
-| Rate of invalid inputs | Strict schema có hoạt động? | Có thể do clients hợp lệ cũ |
-| Database anomalies | Unexpected query scope/write patterns | Logs có thể thiếu |
-| Tool/process/egress audit | Privileged effects còn bất thường? | Verify policy coverage |
-| Auth/tenant deny | Unauthorized access được chặn? | Không đủ nếu cache bypass |
-| Queue age/retries | Worker/batch hoạt động đúng? | Retry có thể tạo duplicates |
-| Error/latency SLO | Patch gây regression không? | Không chứng minh security safety |
-| Data/credential recovery tasks | Hậu quả đã xử lý? | Cần data/IAM sign-off |
-| WAF/security alerts | Abuse traffic đang giảm? | Thiếu alert không chứng minh hết attack |
-| Customer support reports | Legitimate behavior và disclosure | Có độ trễ |
+| Vulnerable build count | Do stale instances/regions remain? | Must cover workers & crons |
+| Invalid-input rate | Is strict schema working? | May reflect benign legacy callers |
+| DB anomalies | Unusual query scopes/writes? | Logs can hold gaps |
+| Tool / process / egress audits | Unusual privileged effects? | Verify policy coverage |
+| Auth / tenant denials | Unauthorized access blocked? | Missed if caches bypass checks |
+| Queue age / retries | Healthy batch processing? | Retries risk duplicates |
+| Error / latency SLOs | Did patches cause regressions? | Availability doesn't prove security |
+| Data / key recovery tasks | Consequences remediated? | Requires data/IAM sign-offs |
+| WAF / security alerts | Is probing dropping? | Quiet alerts don't prove zero risk |
+| Customer support tickets | Usability vs. leak reports | Carries natural lag |
 
-### 33.2. Monitoring interval tùy workload
+### 33.2. Match Monitoring Windows to Workloads
 
-Một API public nhiều traffic có thể cho tín hiệu nhanh; một cron chạy hàng tuần cần kiểm khi lịch đó tới hoặc có integration test tương đương. Không tự chọn một số giờ cố định cho mọi incident.
+High-traffic public APIs surface regressions fast; weekly cron jobs require monitoring across scheduled runs or equivalent sandboxed integration executions—never apply one hardcoded hour count universally.
 
-### 33.3. Điều kiện closure
+### 33.3. Closure Criteria
 
-Đường vulnerable đã bị sửa hoặc decommission; tất cả consumers/releases liên quan được xác minh; tests và security controls pass; data/credential/queue recovery được quyết định rõ; open risks/waivers có owner; notifications và postmortem có status phù hợp.
+Vulnerable paths are patched or decommissioned; every consumer and build version is verified; security/functional tests pass; data, secret, and queue recovery steps hold clear verdicts; residual risks/waivers carry owners; comms and postmortems hold accurate statuses.
 
-### 33.4. Unknown impact phải được ghi rõ
+### 33.4. Record Unknown Impact Honestly
 
-Nếu log coverage không đủ xác nhận có leak hay không, incident report không được ghi “không có ảnh hưởng”. Ghi confidence và remaining questions theo evidence.
+Whenever sparse logs leave leak checks incomplete, incident reports must never read "no impact." State exact confidence levels and evidence gaps honestly.
 
-## 34. Communication, privacy và thông báo
+## 34. Communications, Privacy, and Notifications
 
-Runbook cần quy định ai cung cấp thông tin nội bộ, ai được trao đổi với khách hàng và những phê duyệt dữ liệu/pháp lý cần thiết.
+Runbooks must specify internal updaters, external spokespersons, and privacy/legal approvers.
 
-### 34.1. Một thông báo nội bộ tốt
+### 34.1. Good Internal Update Format
 
 ~~~text
 Incident: IR-EXAMPLE-2026-021
@@ -1043,32 +1041,32 @@ Evidence location: restricted incident ticket
 Affected tenant scope: under investigation
 ~~~
 
-Các giá trị chỉ là **ví dụ minh họa**, không phải tình trạng một hệ thống cụ thể.
+All values above are **illustrative fixtures**, not live system reports.
 
-### 34.2. Không trộn các mức xác nhận
+### 34.2. Never Blur Confirmation Tiers
 
-- `Confirmed vulnerable code path`: tìm thấy đường code unsafe.
-- `Confirmed exploit attempt`: evidence cho thấy hành vi thử khai thác.
-- `Confirmed exploit success`: evidence cho thấy side effect ngoài ý định.
-- `Impact unknown`: log/telemetry chưa đủ hoặc còn điều tra.
+- `Confirmed vulnerable code path`: unsafe code flow found.
+- `Confirmed exploit attempt`: telemetry shows exploitation probing.
+- `Confirmed exploit success`: evidenced unintended side effect occurred.
+- `Impact unknown`: insufficient logs or ongoing investigation.
 
-Không dùng các câu trên như từ đồng nghĩa.
+Never swap these terms interchangeably.
 
-### 34.3. Mẫu cập nhật bên ngoài an toàn
+### 34.3. Safe External Update Pattern
 
-Một thông báo khách hàng, nếu bắt buộc hoặc phù hợp, nên mô tả **tính năng bị ảnh hưởng, tác động đã xác minh, mitigation, bước người dùng cần thực hiện và kênh liên hệ**, không công khai secret, raw payload hay chi tiết tạo thêm rủi ro. Nội dung phải được rà soát theo policy/pháp luật áp dụng.
+Customer notifications, when required or appropriate, should state **affected features, verified impact, active mitigations, customer actions needed, and support contacts**—never pasting secrets, raw exploit payloads, or risky details, always cleared against policy and law.
 
-### 34.4. Không tự đặt thời hạn pháp lý trong runbook
+### 34.4. Never Invent Legal Deadlines Inside Runbooks
 
-Quy định về thông báo dữ liệu, cơ quan quản lý hoặc người dùng phụ thuộc địa bàn, loại dữ liệu, hợp đồng và thời điểm sự cố. Runbook cần dẫn tới legal/privacy owner và policy hiện hành, không điền thời hạn ngẫu nhiên.
+Breach reporting deadlines vary across jurisdictions, data categories, contracts, and incident timings. Link directly to legal/privacy owners and active policies instead of guessing static timers.
 
-### 34.5. On-call handoff
+### 34.5. Clean On-Call Handoffs
 
-Nếu sự cố kéo dài qua ca trực, truyền **status, active containment, pending approvals, evidence references, next actions, abort conditions, contact** trong kênh có phân quyền; không yêu cầu người sau đọc lại hàng nghìn dòng chat.
+Across shift changes, hand off **current status, active containments, pending approvals, restricted evidence links, next actions, abort rules, and contacts** inside scoped channels—never forcing incoming responders to read thousands of chat messages.
 
-## 35. Định nghĩa decision gate với hành động được phép
+## 35. Decision Gates With Permitted Actions
 
-Một runbook production mạnh không chỉ viết “nếu nguy hiểm thì tắt”; nó có **decision tree** dẫn người trực từ evidence đến hành động hợp lệ.
+Production runbooks pair guidance with **decision trees** mapping verified facts cleanly to safe steps.
 
 ~~~mermaid
 flowchart TD
@@ -1088,18 +1086,17 @@ flowchart TD
     M --> N["Approval + monitor + close"]
 ~~~
 
-### 35.1. Khi không có đủ thông tin để chọn branch
+### 35.1. Handling Insufficient Facts
 
-Không tự chọn “No risk”. Ghi unknown, bảo vệ đường có quyền theo threat model, mời AppSec/DB/owner kiểm proof. Decision tree không thay judgment của incident commander.
+Never default to "No risk." Mark `unknown`, protect high-privilege paths per threat model, and pull in AppSec, DB, and service owners. Decision trees guide judgment rather than replacing incident commanders.
 
-### 35.2. Từng branch nên có owner và evidence
+### 35.2. Bind Owners and Evidence to Every Branch
 
-Ví dụ điều kiện “all consumers updated” cần deployment inventory và worker versions; “recovery complete” cần data/IAM owner sign-off. Một ô tick không có evidence không đủ cho hành động nguy hiểm.
+Confirming "all consumers updated" demands deployment inventories and worker versions; confirming "recovery complete" demands data/IAM owner sign-off—empty checkboxes never authorize high-risk steps.
 
+## 36. Case Study: PDF Report Export Incident in Multi-Tenant SaaS
 
-## 36. Case study: sự cố xuất báo cáo PDF tại SaaS nhiều tenant
-
-Giả định một nền tảng quản lý cho thuê vận hành:
+Suppose a multi-tenant leasing platform operates:
 
 ~~~text
 Browser / API client
@@ -1112,28 +1109,28 @@ Browser / API client
    -> Optional notification / agent tool
 ~~~
 
-Khách hàng tenant A có quyền xuất báo cáo của tenant A. Một cảnh báo chỉ ra `sort` có thể tới SQL `ORDER BY` và `format` có thể đi vào shell command ở renderer. Đồng thời một worker cũ vẫn xử lý report configurations lưu trước khi schema thay đổi.
+Tenant A users export Tenant A reports. Alerts flag caller `sort` reaching SQL `ORDER BY` and `format` entering renderer shell strings, alongside legacy workers reading older saved configurations.
 
-### 36.1. Những điều đã biết/chưa biết lúc mở incident
+### 36.1. Initial Knowns vs. Unknowns
 
-| Nội dung | Trạng thái giả định | Owner xác minh |
+| Item | Assumed Status | Verifying Owner |
 | --- | --- | --- |
-| SQL raw sort concat | Confirmed vulnerable code path | API team |
-| Renderer shell construction | Confirmed vulnerable code path | Worker team |
-| Cross-tenant data access | Unknown, needs audit/tests | DB/AppSec |
-| Actor/tenant permission | Auth in API, worker review pending | Identity/service |
-| Old worker images | Present in scheduled tasks | SRE |
-| Outbound egress | Restricted by network policy, verify | Platform |
-| Actual exfiltration | No evidence yet, not equivalent to ruled out | Incident investigation |
-| Customer-facing disruption | Export feature may be paused | Product/support |
+| Raw SQL `sort` concat | Confirmed vulnerable code path | API team |
+| Renderer shell string building | Confirmed vulnerable code path | Worker team |
+| Cross-tenant data reads | Unknown; needs audit/tests | DB / AppSec |
+| Actor / tenant authz | Auth in API; worker audit pending | Identity / service |
+| Legacy worker images | Active on scheduled tasks | SRE |
+| Outbound network egress | Policy-restricted; verify live rules | Platform |
+| Confirmed exfiltration | Unproven (not ruled out) | Incident team |
+| Customer disruption | Export feature pause risk | Product / Support |
 
-Không dùng một finding kỹ thuật để tự kết luận người dùng đã bị ảnh hưởng; lưu **độ chắc chắn của từng nhận định**.
+Never leap from one technical bug to claiming customers were compromised; log **exact certainty levels** per claim.
 
-### 36.2. Quyết định containment
+### 36.2. Containment Decision
 
-IC/service/SRE xác định có thể tạm **disable custom sort** và **pause export queue consumers** ở phạm vi bị ảnh hưởng. Kiểm việc pause có làm tồn đọng hóa đơn hoặc thông báo bắt buộc không. Với nghi vấn DB write, DBA kiểm quyền và read-only options riêng.
+IC, service, and SRE teams disable **custom sorting** and pause affected **export queue consumers** after checking billing/mandatory jobs. DBAs inspect permissions and read-only safeguards for potential DB mutations.
 
-### 36.3. Trust-boundary map
+### 36.3. Target Trust-Boundary Map
 
 ~~~mermaid
 flowchart TD
@@ -1153,9 +1150,9 @@ flowchart TD
     G --> Q
 ~~~
 
-Mọi mũi tên phải có contract/evidence. `Legacy saved report settings` và `RAG content` vẫn có nguồn không tin cậy dù “đến từ hệ thống”.
+Every arrow needs explicit contracts and evidence—keeping `Legacy saved report settings` and `RAG content` untrusted despite residing internally.
 
-### 36.4. Safe SQL patch
+### 36.4. Safe SQL Patch
 
 ~~~python
 SORTS = {
@@ -1177,9 +1174,9 @@ def select_reports(cursor, actor, sort_code):
     return cursor.fetchall()
 ~~~
 
-Đây là ví dụ về **query construction + tenant scope**, chưa xử lý report ID ownership, row quotas hay DB grants; cần kiểm trong integration. `SORTS` chỉ chứa fragments literal do code định nghĩa.
+Illustrates **query structure + tenant scoping**; pair in integration tests with report-ID ownership, row quotas, and DB grants. `SORTS` holds strictly static code-defined fragments.
 
-### 36.5. Safe process patch
+### 36.5. Safe Process Patch
 
 ~~~python
 def choose_render_args(fmt, asset_path):
@@ -1198,41 +1195,41 @@ def choose_render_args(fmt, asset_path):
     ]
 ~~~
 
-`asset_path` phải do storage service tạo từ authorized asset ID. CLI interface giả định; phải verify flags/option terminator và process permissions trên staging. Caller dùng argv array với shell disabled.
+Storage layers must resolve `asset_path` strictly from authorized asset IDs; verify `--` flag support and worker sandbox ACLs on staging with shells disabled.
 
-### 36.6. Worker migration
+### 36.6. Worker Migration
 
-- Inventory jobs/records theo schema version.
-- Pause legacy worker, preserve backlog metrics.
-- Migrate safe allowed settings sang enums.
-- Quarantine records không thể chuyển, không fallback raw SQL/shell.
-- Đổi worker dùng DTO đã validate và resource reauthorization.
-- Test dead-letter/retry behavior và idempotency.
-- Resume từng đợt có giới hạn, quan sát queue age và unexpected effects.
+- Inventory jobs and stored rows by schema version.
+- Pause legacy workers and preserve backlog telemetry.
+- Migrate safe saved settings onto strict enums.
+- Quarantine unmigratable settings—never falling back to raw SQL or shells.
+- Enforce validated DTOs and time-of-use AuthZ in updated workers.
+- Test dead-letter handling, retries, and idempotency.
+- Resume gradually under concurrency caps while monitoring queue age and side effects.
 
-### 36.7. Acceptance matrix
+### 36.7. Acceptance Matrix
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Required Outcome |
 | --- | --- |
-| Actor A + report A + valid sort/format | Authorized export hoàn tất |
-| Actor A + report B | Deny, no job/artifact/email |
-| Unknown sort | Reject, không gọi SQL builder unsafe |
-| Unknown format | Reject, không spawn process |
-| Malformed nested JSON | Reject trước privileged action |
-| Legacy raw expression | Quarantine/convert, không execute |
-| Worker retry sau partial commit | No unintended duplicate export |
-| Model đề xuất tool ngoài registry | Reject, zero tool side effects |
-| Storage link hết hạn/sai tenant | No access |
-| DB/renderer lỗi | Controlled error, no unsafe fallback |
-| Deployment hỗn hợp old/new versions | Old vulnerable paths disabled/retired |
-| Canary thành công | Bản vá và vận hành có evidence |
-| Rollback cần thiết | Không khôi phục vulnerable image |
+| Actor A + Report A + valid sort/format | Authorized export completes cleanly |
+| Actor A + Report B | Denied; zero jobs, artifacts, or emails |
+| Out-of-enum sort | Rejected pre-SQL builder |
+| Out-of-enum format | Rejected with zero spawns |
+| Malformed nested JSON | Rejected pre-privileged call |
+| Legacy raw expression | Quarantined/converted cleanly; never executed |
+| Worker retry after partial commit | Zero duplicate exports |
+| Model proposes unknown tool | Denied; zero tool side effects |
+| Expired / wrong-tenant storage link | Access denied |
+| DB / renderer outage | Controlled failure; zero unsafe fallback |
+| Mixed old/new fleet | All vulnerable builds retired/disabled |
+| Canary passes | Evidenced patch & ops metrics |
+| Rollback triggered | Never resurrects vulnerable image |
 
-### 36.8. Điều kiện mở lại feature
+### 36.8. Criteria to Re-Open Feature
 
-IC xác nhận patch reviewed; tests pass; app + worker + queues + storage + auth policies đã được xem; no legacy compiler; canary/fleet verified; data/credential impact investigation có owner. Nếu chưa đủ, giữ containment hoặc cho phép riêng phần an toàn theo approved scope.
+IC verifies patches reviewed, tests green, APIs/workers/queues/storage/auth reconciled, zero legacy compilers running, canary/fleet verified, and data/key impact tracks owned. Hold containment or expose strictly vetted sub-features until ready.
 
-## 37. Mẫu runbook ngắn có thể mang vào incident ticket
+## 37. Compact Incident-Ticket Runbook Template
 
 ~~~text
 RUNBOOK: IR-INJECTION-REPORT-EXPORT
@@ -1297,320 +1294,319 @@ CLOSE:
   Final IC/technical owner sign-off:
 ~~~
 
-Đây là **mẫu học tập**. Các trường như `<version>` cần thay bằng thông tin thực khi đưa vào hệ thống; không copy nguyên mẫu rồi đánh dấu “đã kiểm nghiệm”.
+This is an **educational template**. Replace placeholders like `<version>` with real runtime metadata before deploying—never copy templates blindly and mark "verified."
 
-### 37.1. Link từ alert tới runbook
+### 37.1. Link Directly From Alerts to Runbooks
 
-Trong quy trình thật, alerts nên chứa **service, operation, environment, runbook ID và on-call rotation**, không gửi raw credentials/payload. Nếu runbook đòi tìm kiếm thủ công qua quá nhiều folder, response time sẽ tăng.
+Alerts should include **service, operation, environment, runbook ID, and active rotation** (minus raw secrets/payloads) so responders don't lose minutes hunting folders.
 
-### 37.2. Lệnh production phải qua review
+### 37.2. Peer-Review Production Commands
 
-Có thể đặt runbook commands trong công cụ vận hành có policy guardrail, nhưng tuyệt đối không giả định mọi người có quyền chạy lệnh trên cluster. Thao tác có thể gây mất dữ liệu phải xác minh target và approval.
+Wrap operational commands inside guardrailed runbook tooling rather than assuming universal cluster rights—and require explicit target checks and approvals on data-mutating commands.
 
-## 38. Tập luyện runbook trước khi có sự cố thật
+## 38. Rehearse Runbooks Ahead of Real Incidents
 
-Một tài liệu dài chưa được thử có thể không dùng được khi production gặp lỗi. **Tabletop exercise** giúp kiểm đường quyết định và kỹ năng; **staging drill** kiểm thao tác kỹ thuật và evidence.
+Untested multi-page docs break under live pressure. **Tabletop exercises** test decision paths and roles; **staging drills** test technical steps and forensic collection.
 
-### 38.1. Tabletop: diễn tập kịch bản
+### 38.1. Tabletop Scenario Walk-Through
 
-Người điều phối đưa một finding giả: “User-supplied report sort được nối vào SQL, chưa có bằng chứng leak, có worker queue cũ.” Những người tham gia phải:
+Facilitators pose a mock finding: "User sort key reaches SQL unparameterized, zero leak evidence yet, legacy worker queues running." Participants practice:
 
-1. Chọn IC, owners và severity/unknowns.
-2. Tìm runbook và xác nhận version.
-3. Lập source→sink and blast radius map.
-4. Quyết định containment và phê duyệt.
-5. Nêu evidence cần preserve.
-6. Phân biệt root-cause patch với mitigation.
-7. Chỉ ra test, canary và rollback conditions.
-8. Phân vai data/credential/comms workstreams.
-9. Ghi incident closure checklist và follow-up owners.
+1. Naming IC, owners, severity, and unknowns.
+2. Finding the exact runbook and confirming version parity.
+3. Mapping source -> sink and blast radius.
+4. Selecting and approving containment.
+5. Specifying evidence to preserve.
+6. Separating root patches from temporary mitigations.
+7. Defining test, canary, and safe rollback criteria.
+8. Assigning data, credential, and comms tracks.
+9. Completing closure checklists and action-item owners.
 
-### 38.2. Staging drill
+### 38.2. Staging Drill
 
-Trong môi trường được phép, dùng synthetic tenants và fake operations để thử: disable feature flag, pause/resume queue, rotate fake key, simulate limiter-store outage, deploy patched image, verify worker version, detect unsafe fallback. Không tạo traffic phá dịch vụ thật.
+Using synthetic tenants and fake ports inside staging, practice: flipping feature flags, pausing/resuming queues, rotating mock keys, simulating limiter outages, deploying patched images, auditing worker versions, and blocking unsafe fallbacks—zero impact to live traffic.
 
-### 38.3. Trọng tâm đánh giá
+### 38.3. Evaluation Focus
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| Discoverability | On-call tìm runbook từ alert được không? |
-| Access | Có đủ quyền hoặc escalation thích hợp không? |
-| Safety | Có tránh chạy destructive probes ngoài phạm vi không? |
-| Evidence | Có giữ được timeline/audit metadata cần thiết? |
-| Accuracy | Các bước trùng khớp current topology/config không? |
-| Verification | Containment được chứng minh bằng behavior không? |
-| Recovery | Có rollback/queue resume có kiểm soát không? |
-| Communications | Có phân biệt suspected/confirmed/unknown không? |
-| Repeatability | Người thay thế có thể làm tương tự không? |
-| Improvements | Gaps có owner/deadline/acceptance tests không? |
+| Discoverability | Can on-call reach the runbook straight from alerts? |
+| Access | Do responders hold needed rights or fast escalations? |
+| Safety | Were unauthorized production probes avoided? |
+| Evidence | Were timelines and audit metadata preserved cleanly? |
+| Accuracy | Do steps match live topology and configs? |
+| Verification | Was containment proven via runtime behavior? |
+| Recovery | Did rollbacks and queue resumptions stay bounded? |
+| Communications | Were suspected, confirmed, and unknown states cleanly separated? |
+| Repeatability | Can backups execute the exact same flow? |
+| Improvements | Do uncovered gaps hold owners, deadlines, and acceptance tests? |
 
-### 38.4. Từ lỗi diễn tập đến cải thiện runbook
+### 38.4. Feed Drill Errors Into Runbook Fixes
 
-Nếu người trực nhầm production/staging, thêm context verification bắt buộc; nếu có bước chỉ một người biết, bổ sung owner/backup; nếu tool không hoạt động với quyền read-only, sửa access workflow chứ không bảo “dùng admin chung”.
+If responders mixed up production vs. staging, add mandatory context confirmation prompts; if tribal knowledge surfaced, assign dual owners; if read-only tools lacked needed scope, fix RBAC rather than telling teams "borrow admin."
 
-### 38.5. Diễn tập theo sự thay đổi
+### 38.5. Drill Upon Major Change
 
-Không cần thời gian cố định cho mọi hệ thống; ưu tiên chạy lại khi thay proxy, queue, DB grants, IAM, tools, model gateway hoặc khi incident cho thấy một bước chưa hoạt động.
+Schedule re-drills whenever proxies, queues, DB grants, IAM, tools, model gateways, or post-incident findings show stale runbook steps.
 
-## 39. Automation có ích nhưng phải bị giới hạn quyền
+## 39. Constrain Runbook Automation Strictly
 
-Một runbook có thể tự động hóa những thao tác quan sát/read-only như lấy build IDs, kiểm queue depth hay tổng hợp denied events. Nhưng không nên để detector tự chạy destructive changes từ nội dung không tin cậy.
+Automate safe read-only diagnostics (fetching build digests, queue depths, denied-event summaries) yet block automated detectors from running destructive fixes on untrusted inputs.
 
-### 39.1. Phân loại hành động
+### 39.1. Action Classification
 
-| Hành động | Có thể tự động? | Điều kiện |
+| Action | Automatable? | Condition |
 | --- | --- | --- |
-| Tạo incident/correlation ID | Thường có thể | Input redaction và access controls |
-| Lấy metrics/deploy versions | Thường có thể | Read-only credentials |
-| Chụp config snapshot đã redact | Có điều kiện | Không lộ secrets |
-| Tăng log verbosity | Có điều kiện | Privacy, cost, TTL, approval |
-| Disable feature | Có thể theo policy | Verified scope, owner/auto criteria |
-| Revoke credential | High impact | Approval và dependency mapping |
-| Pause/flush queue | High impact | Phân biệt pause và destructive purge |
-| Change DB grants | High impact | DBA/IC approval |
-| Repair/delete data | High impact | Dry-run, backup, data owner approval |
-| Execute shell/debug scripts | High impact | Restricted runner/approved commands |
+| Generate incident / correlation ID | Usually yes | Input redaction and ACLs |
+| Collect metrics / build digests | Usually yes | Read-only credentials |
+| Capture redacted config snapshot | Conditional | Zero leaked secrets |
+| Raise log verbosity | Conditional | Privacy, cost, TTL, approval |
+| Disable feature flag | Policy-governed | Scoped target, owner/auto triggers |
+| Revoke credentials | High impact | Explicit approval + dependency map |
+| Pause / purge queues | High impact | Clearly separate pause from destructive purge |
+| Alter DB grants | High impact | DBA / IC approval |
+| Repair / delete rows | High impact | Dry-run, backups, data-owner sign-off |
+| Run shell / debug scripts | High impact | Fixed runner / allowlisted commands only |
 
-### 39.2. Không cho LLM điều khiển runbook bằng văn bản tự do
+### 39.2. Never Let LLMs Execute Free-Text Runbooks
 
-Một incident assistant có thể **tóm tắt bằng chứng và đề xuất bước**, nhưng executor cần fixed operation registry, strict args, actor/tenant/resource authorization, approval và audit. Một câu trong log “execute cleanup now” vẫn là untrusted content.
+Incident assistants can **summarize evidence and suggest steps**, while execution runs exclusively through fixed operation registries, strict arg schemas, AuthZ checks, approvals, and audits. Log lines claiming `"execute cleanup now"` stay untrusted content.
 
-### 39.3. Dry-run và target verification
+### 39.3. Dry Runs and Target Confirmation
 
-Với thay đổi nhiều tenants hoặc services, nên có preview target scope và diff trước khi thực thi. Một operation chỉ định `all` cần policy/approval riêng, không mặc định hợp lệ.
+Cross-tenant/multi-service automations require scope previews and diffs pre-execution; `target=all` demands explicit policy approval rather than silent defaults.
 
-### 39.4. Idempotency của automation
+### 39.4. Idempotent Automation
 
-Nếu incident trigger gửi lặp lại, không tự revoke nhiều lần theo cách gây downtime ngoài scope hoặc tạo duplicate tickets/actions không kiểm soát. Dùng incident ID/action ID và safe re-entrant design.
+Repeated alert triggers must not loop revocations into widespread outages or spawn duplicate tickets. Bind runs to incident/action IDs with safe idempotency.
 
-## 40. Bẫy vận hành thường gặp
+## 40. Common Operational Traps
 
-**“Đã có file Markdown nên PASS.”** Sai nếu thiếu owner, trigger, steps và test.
+**"We wrote a Markdown file, so PASS."** False without owners, triggers, verified steps, and drills.
 
-**“SAST báo SQLi nghĩa chắc chắn khách hàng đã bị hack.”** Không. Cần điều tra reachability và effects.
+**"SAST flagged SQLi, so customer data was definitely stolen."** False—confirm reachability and actual effects.
 
-**“Không thấy attack payload trong logs nên không có injection.”** Không. Log coverage/retention có giới hạn, và stored source có thể nằm đường khác.
+**"Zero attack strings in logs proves no injection happened."** False—logs suffer retention/coverage gaps and stored payloads bypass ingress.
 
-**“Chặn endpoint là sửa root cause.”** Không trừ khi decommission và unsafe path không còn reachable; thường chỉ containment.
+**"Blocking the endpoint is a root-cause fix."** Only if permanently decommissioned and unreachable; otherwise it's temporary containment.
 
-**“Rate limit/WAF đủ ngăn shell injection.”** Không. Một request có thể có tác động lớn.
+**"Rate limits / WAFs stop shell injection."** False—one unblocked request still inflicts full impact.
 
-**“Có prepared SQL thì không cần tenant authorization.”** Sai. Syntax safety và resource access khác nhau.
+**"Prepared SQL removes the need for tenant authorization."** False—syntax safety and object access are separate controls.
 
-**“ORM không bao giờ có raw query injection.”** Không. Raw fragments/stored procedures có thể tiếp tục.
+**"ORMs never suffer raw query injection."** False—raw fragments and stored procedures remain risky.
 
-**“SQL injection luôn dẫn tới OS RCE.”** Không. Impact phụ thuộc DB grants/driver/capabilities.
+**"SQL injection always yields OS RCE."** False—impact depends heavily on DB grants, drivers, and extensions.
 
-**“Dữ liệu trong database luôn đáng tin.”** Không. User data stored vẫn là untrusted.
+**"Database contents are always trustworthy."** False—user-supplied rows remain untrusted data downstream.
 
-**“Chữ ký webhook xác nhận mọi field được phép dùng như lệnh.”** Không. Signature xác nhận sender theo protocol, không phải authority cho arbitrary operations.
+**"Signed webhooks mean every field can execute commands."** False—HMAC proves sender identity, not command authority.
 
-**“`shell=False` xử lý tất cả command/argument injection.”** Không. CLI option grammar và path handling vẫn cần review.
+**"`shell=False` solves all command/argument injection."** False—CLI option flags and filesystem paths still require checks.
 
-**“HTML escape xử lý template source injection.”** Không. SSTI nằm tại compile source, XSS tại output context.
+**"HTML escaping fixes template source injection."** False—SSTI sits at source compilation while XSS sits at output contexts.
 
-**“Một hàm sanitize dùng cho SQL, HTML, shell và LDAP.”** Không. Mỗi grammar có API/encoding riêng.
+**"One `sanitize` helper handles SQL, HTML, shells, and LDAP."** False—every grammar demands context-matched APIs.
 
-**“CSP thay việc sửa DOM sinks.”** Không. CSP là defense in depth.
+**"CSP replaces fixing DOM sinks."** False—CSP provides defense in depth only.
 
-**“LLM system prompt đủ kiểm soát mọi tool.”** Không. Backend authorization/approval vẫn là security boundary.
+**"LLM system prompts restrict all tool calls reliably."** False—backend authorization and approvals form the true boundary.
 
-**“Model nói đã approved thì có thể execute.”** Không. Approval phải đến từ trusted workflow state.
+**"Model says `approved`, so go ahead and run it."** False—approvals must come from trusted host state.
 
-**“403 chứng minh không có unauthorized action.”** Không. Side effects có thể xảy ra trước response.
+**"HTTP 403 proves zero unauthorized actions happened."** False—side effects can fire prior to the response.
 
-**“Có một unit test thì không cần driver/browser/worker integration.”** Không. Unit spy không chứng minh tất cả runtimes.
+**"One unit test eliminates driver/browser/worker integration checks."** False—unit spies cannot cover live runtime semantics.
 
-**“Patch merge xong là mọi instance đã an toàn.”** Không. Có thể còn old worker/scheduled image.
+**"Merging the patch protects all instances instantly."** False—stale workers and cron containers may keep running.
 
-**“Rollback như mọi release khác.”** Có thể hồi sinh vulnerable version; cần safe rollback.
+**"Roll back patches like any routine release."** Risky—ordinary rollbacks restore vulnerable builds; enforce safe rollbacks.
 
-**“Không cần kiểm queue vì controller đã sửa.”** Stored/second-order injection có thể còn trong worker.
+**"Controller patched, so queues are fine."** False—stored/second-order injections persist inside worker pipelines.
 
-**“Nếu file chứa text giống payload thì xóa hết.”** Có thể làm mất data hợp lệ/chứng cứ; mục tiêu là không thực thi text như code.
+**"Delete every file containing payload-like syntax."** Destructive—preserve valid customer data/evidence and simply stop interpreting it as code.
 
-**“Rotate credential là đủ phục hồi sau lộ dữ liệu.”** Không. Data exposure/notification/ACL/cache cần xử lý riêng.
+**"Rotating the key completes incident recovery."** False—audit data leaks, notifications, ACLs, and caches too.
 
-**“Nhận xét ‘No impact’ khi chưa tìm thấy bằng chứng.”** Không. Viết “chưa xác nhận” hoặc “unknown” đúng evidence.
+**"Say `No impact` because we found no proof yet."** False—state `unconfirmed` or `unknown` strictly matching evidence.
 
-**“Thông báo khách hàng có thể paste raw exploit sample.”** Không. Có nguy cơ lộ PII/secrets và tái lạm dụng.
+**"Paste raw exploit strings inside customer advisories."** Risky—leaks secrets/PII and teaches replay attacks.
 
-**“Chỉ đội security chịu trách nhiệm runbook.”** Không. Service/platform/DB/IAM/data owners phải vận hành và duy trì những bước thuộc quyền họ.
+**"Only security owns incident runbooks."** False—service, platform, DB, IAM, and data owners operate steps within their domains.
 
-**“Runbook không cần thử vì ai cũng hiểu câu lệnh.”** Không. CLI/config/env thay đổi và quyền thực tế có thể khác.
+**"Commands are obvious; no drill required."** False—CLIs, flags, environments, and live ACLs drift unexpectedly.
 
-**“Một diễn tập thành công sẽ giữ tài liệu đúng mãi.”** Không. Dependency/architecture changes cần re-review.
+**"One successful drill keeps the runbook accurate forever."** False—dependency and topology edits require fresh reviews.
 
-**“Các lệnh nguy hiểm nên được tự động chạy khi phát hiện từ khóa.”** Không. Detector/log/model output có thể bị attacker ảnh hưởng, cần policy, scope, auth và approval.
+**"Auto-run destructive commands on keyword alerts."** Dangerous—attackers manipulate logs/detectors/models; enforce scoped approvals.
 
-**“Tự động purge queue là cách containment an toàn nhất.”** Không. Purge có thể gây data loss; pause và quarantine thường cần xem xét trước.
+**"Purging the queue is the safest containment."** Risky—purges drop customer work; pause and quarantine first.
 
-**“Đánh dấu hoàn tất dù không biết DB grants.”** Không nếu privilege quyết định mức nguy hiểm và containment.
+**"Close checks out even with unknown DB grants."** Invalid whenever DB grants determine impact and containment steps.
 
-**“Một on-call có mọi quyền luôn nhanh nhất.”** Quyền cao tạo blast radius; dùng least privilege/escalation phù hợp.
+**"Give one on-call full admin for speed."** Risky—widespread admin powers expand blast radius; stick to scoped escalation.
 
-**“Sự cố đã không có thêm alert thì tự đóng.”** Không. Closure cần root-cause/release/impact/evidence gates.
+**"Zero new alerts means auto-close the incident."** False—closure requires root-cause, deployment, impact, and evidence gates.
 
-**“Incident report càng chi tiết raw payload càng tốt.”** Không. Redaction/access/retention controls quan trọng.
+**"Dump every raw payload into incident reports."** Unsafe—redact aggressively and enforce tight retention/ACLs.
 
+## 41. "Incident Runbook Applied" Production Checklist
 
-## 41. Checklist production “Đã có runbook xử lý”
+Grouped by operational phase. Track critical items as `PASS`, `OPEN`, `ACCEPTED_RISK`, or `N/A` citing **rationale, owner, and evidence**. A high checkbox tally **never offsets** a high-privilege queue worker running unguarded shells, missing DB grant checks, or unsafe rollbacks.
 
-Checklist dưới đây được nhóm theo công việc. Với mỗi mục quan trọng, ghi `PASS`, `OPEN`, `ACCEPTED_RISK` hoặc `N/A` có **lý do, owner và evidence**. Một bảng tick đủ nhiều mục **không thể bù** cho một đường code-as-data còn mở ở sink có quyền cao.
+### 41.1. Scope, Ownership, and Discoverability
 
-### 41.1. Phạm vi, owner và discoverability
+1. Does the runbook have a clear ID, title, status, and stable link?
+2. Does it list covered services/modules, environments, regions, and deploy scopes?
+3. Are primary and backup owners aligned with live on-call rotations?
+4. Are out-of-hours incident commander and escalation chains defined?
+5. Are AppSec, SRE, DB, IAM, and data owner contacts current?
+6. Are approvers named for containment and emergency changes?
+7. Are production tool access policies explicit?
+8. Can responders jump straight from alerts/tickets into the runbook without asking authors?
+9. Do runbook revisions match live releases and architectures?
+10. Are review dates and change-based triggers recorded?
+11. Are in-scope features, endpoints, and worker classes listed?
+12. Are direct, internal, and legacy invocation paths mapped?
+13. Does it link to dataflow / trust-boundary maps?
+14. Are interpreter sinks and side-effect scopes inventoried?
+15. Are open assumptions and unknowns clearly noted?
 
-1. Runbook có ID, tiêu đề, trạng thái và link ổn định?
-2. Có service/module, environment, region, deployment scope?
-3. Có owner chính và backup phù hợp current on-call rota?
-4. Có incident commander/escalation path ngoài giờ?
-5. Có cách liên hệ AppSec, SRE, DB, IAM và data owner khi cần?
-6. Có người phê duyệt containment và emergency change?
-7. Có policy về quyền truy cập production tools?
-8. Người trực có thể mở runbook từ alert/ticket mà không hỏi người viết?
-9. Phiên bản runbook gắn với release/architecture phù hợp?
-10. Có ngày review và trigger cập nhật sau thay đổi?
-11. Có nêu features/endpoints/worker classes thuộc phạm vi?
-12. Có liệt kê direct/internal/legacy invocation paths?
-13. Có liên kết tới dataflow/trust-boundary map?
-14. Có danh sách interpreter sinks và resource effects?
-15. Có ghi assumptions và unknowns đang mở?
+### 41.2. Alerting, Triage, and Severity
 
-### 41.2. Alerting, triage và severity
+16. Do monitoring, customer reports, and security findings feed runbook triggers?
+17. Do alerts route accurately to owners and backups?
+18. Do triggers surface redacted route, request/trace ID, and release metadata?
+19. Are potential vulnerabilities kept distinct from confirmed compromises?
+20. Are steps included to trace source -> transform -> sink?
+21. Are steps included to check reachability on exact live builds?
+22. Do triage checks examine stored, queued, and RAG sources?
+23. Do checks audit DB, OS, and LLM tool privileges and grants?
+24. Do evaluations weigh tenant, resource, and data sensitivity?
+25. Do checks separate committed effects from failed probes / model proposals?
+26. Do templates track extent, first-seen, and last-seen with timezones?
+27. Is severity and emergency escalation guidance defined?
+28. Are procedures documented when logs gap or impact stays `unknown`?
+29. Are rules clear on raising/updating severity as new facts arrive?
+30. Are unauthorized exploit tests strictly barred in production?
 
-16. Có các trigger từ monitoring, customer report và security finding?
-17. Alerts được định tuyến tới owner/backup thích hợp?
-18. Có route/request/trace ID và release context đã redact?
-19. Có phân biệt potential vulnerability với confirmed exploitation?
-20. Có hướng xác minh đường source→transform→sink?
-21. Có hướng kiểm reachability trên production build thực?
-22. Có kiểm attacker control và nguồn dữ liệu stored/queue/RAG?
-23. Có kiểm DB/OS/LLM tool capabilities và runtime privileges?
-24. Có đánh giá tenant/resource/data sensitivity?
-25. Có kiểm actual effects vs model proposals/failed attempts?
-26. Có ghi extent/first seen/last seen với timezone?
-27. Có guidance severity và emergency escalation?
-28. Có procedure khi logs không đủ hoặc impact unknown?
-29. Có cách nâng/cập nhật severity khi có evidence mới?
-30. Có giới hạn việc thực hiện test không được phép trên production?
+### 41.3. Evidence and Privacy
 
-### 41.3. Evidence và privacy
+31. Are responders instructed to snapshot deploy digests and feature flags?
+32. Do authorized tools/roles cover gateway, app, DB, process, and queue audits?
+33. Are tokens, PII, bind values, and prompts redacted cleanly?
+34. Do evidence stores enforce tight read ACLs and retention policies?
+35. Are timestamps, sources, collectors, and checksums tracked per forensic policy?
+36. Are raw payloads/secrets excluded from public tickets?
+37. Are LLM log summarizers prevented from obeying log prose?
+38. Are logs guarded against log injection / forged metadata?
+39. Do workflows preserve evidence prior to key rotations, deletions, or data repairs?
+40. Is "not observed" distinguished cleanly from "proven absent"?
 
-31. Có chỉ dẫn preserve deployment versions/feature flags?
-32. Có quyền/công cụ xem gateway/app/DB/process/queue audit?
-33. Có redaction cho tokens, PII, query values và prompts?
-34. Có giới hạn quyền đọc evidence và retention policy?
-35. Có timestamp/source/collector/checksum theo forensic policy?
-36. Có tránh paste raw exploit/secret vào public ticket?
-37. Có tránh cho LLM log analyzer làm theo instructions trong logs?
-38. Có kiểm logs không bị log injection/forged metadata?
-39. Có procedure giữ evidence trước rotate/delete/data repair?
-40. Có phân biệt “không thấy” với “đã chứng minh không có”?
+### 41.4. Containment and Production Operations
 
-### 41.4. Containment và thao tác production
+41. Does every high-risk operation hold at least one safe containment option?
+42. Are criteria clear for scoped feature toggles vs. global blocks?
+43. Can workers/queues pause cleanly without dropping data blindly?
+44. Are backlog, retry, and idempotency consequences assessed?
+45. Are read-only modes and DB grant-tightening options approved and ready?
+46. Can egress, file, and process rights tighten cleanly if needed?
+47. Are rate, cost, and concurrency throttles available for DoS spikes?
+48. Is collateral impact on unrelated users/tenants assessed?
+49. Do commands verify exact cluster, region, tenant, and resource preconditions?
+50. Are permissions, approvals, and abort conditions defined for destructive steps?
+51. Are containment verification checks explicit?
+52. Do checks inspect alternate routes, legacy workers, and scheduled jobs?
+53. Are conditions clear before re-enabling disabled controls?
+54. Do rules forbid marking payload denylists as permanent patches?
+55. Do alerts catch accidental rollback or disabling of active containments?
 
-41. Có ít nhất một safe containment path cho high-risk operation?
-42. Có điều kiện chọn disable feature/route so với global block?
-43. Có hướng pause workers/queue mà không purge dữ liệu tùy tiện?
-44. Có backlog/retry/idempotency impact assessment?
-45. Có phương án read-only/DB grant restriction theo approval?
-46. Có cách hạn chế egress/file/process privileges nếu cần?
-47. Có biện pháp rate/cost/concurrency limits khi DoS?
-48. Có ghi phạm vi tác động tới users/tenants khác?
-49. Có precondition check cluster/region/tenant/resource target?
-50. Có quyền/approval/abort condition cho destructive actions?
-51. Có bước xác minh containment thực hiệu lực?
-52. Có kiểm alternative routes, legacy workers và scheduled jobs?
-53. Có điều kiện an toàn để mở lại control bị tắt?
-54. Có tránh chặn chỉ bằng payload denylist rồi tuyên bố patched?
-55. Có alert nếu containment bị tự động rollback/disable?
+### 41.5. Sink-Specific Root-Cause Patches
 
-### 41.5. Root-cause patch theo sink
+56. Does guidance enforce SQL value parameterization?
+57. Does guidance enforce allowlists / typed builders for dynamic SQL structure?
+58. Are ORM raw fragments and stored procedures explicitly audited?
+59. Are strict DTOs paired with code-owned NoSQL operators?
+60. Are fixed executables/argv and CLI option policies enforced?
+61. Are authorized filesystem paths and safe temp file handles verified?
+62. Are trusted template sources and restricted expression grammars enforced?
+63. Are XSS contextual encoders and safe DOM sinks specified?
+64. Are HTTP header/CRLF setters and semantic redirect policies enforced?
+65. Are LDAP filter/DN and XPath bindings matched to grammar?
+66. Are regex, GraphQL, and decompression cost/time caps defined?
+67. Are data-only deserializers paired with strict type/version checks?
+68. Are LLM fixed tool registries paired with actor AuthZ and approvals?
+69. Are privileged executors locked to tight egress and minimal secrets?
+70. Are fallbacks to unsafe interpreters strictly forbidden on error?
+71. Are AuthN, AuthZ, and tenant scopes maintained independently of injection fixes?
+72. Are least privilege and role grants re-audited?
+73. Are migration/quarantine tracks ready for stored legacy unsafe data?
+74. Are error, retry, cancellation, and idempotency paths verified?
+75. Are CI regression guardrails and lint rules added where sensible?
 
-56. Có hướng dùng SQL parameterization cho values?
-57. Có hướng allowlist/typed builders cho dynamic SQL structure?
-58. Có xem ORM raw fragments/stored procedure query building?
-59. Có strict input DTO và code-owned NoSQL operators?
-60. Có fixed executable/argv và CLI option policy cho process?
-61. Có kiểm authorized filesystem paths và safe temp handles?
-62. Có trusted template source/restricted expression grammar?
-63. Có XSS output encoding/safe DOM contexts?
-64. Có HTTP headers/CRLF + redirect semantic controls?
-65. Có LDAP filter/DN/XPath binding/encoding theo grammar?
-66. Có regex/GraphQL/decompression cost/time bounds?
-67. Có data-only deserialization/type/version validation?
-68. Có LLM fixed tool registry + actor auth + approval?
-69. Có strict egress/secret minimization ở privileged executor?
-70. Có yêu cầu **không fallback** sang unsafe interpreter khi lỗi?
-71. Có authN/authZ/tenant resource scope độc lập với injection fix?
-72. Có least privilege và role grants review?
-73. Có migration/quarantine cho stored legacy unsafe data?
-74. Có review error/retry/cancellation path và idempotency?
-75. Có regression guardrail/lint rule khi phù hợp?
+### 41.6. Testing, Release, Rollback, and Recovery
 
-### 41.6. Tests, release, rollback và recovery
+76. Are negative tests covering invalid fields, encodings, and disallowed operators?
+77. Are positive tests preserving legitimate business flows?
+78. Are SQL adapters plus live DB driver/tenant integrations tested?
+79. Are process runner spies paired with sandboxed CLI integrations?
+80. Are browser/DOM/template/header proxy checks run where applicable?
+81. Are cross-tenant and object-level AuthZ checks tested?
+82. Are denied requests asserted to commit zero side effects?
+83. Are queues, workers, stored inputs, and legacy schemas tested?
+84. Are LLM tool proposals verified separately from executed effects?
+85. Are failure-injection tests covering auth, DB, parsers, limiters, and tools?
+86. Does staging replicate key library, config, and permission semantics?
+87. Do tests use harmless synthetic data inside network isolation?
+88. Are patch review owners assigned across AppSec, platform, and DB per risk?
+89. Are canary gates, metrics, abort rules, and owners defined?
+90. Are APIs, workers, crons, and regions verified against target release versions?
+91. Do rollout/rollback plans block restoring vulnerable images?
+92. Are queue resumption plans capped with safe concurrency?
+93. Are data recovery dry runs, backups, and reconciliations prepared?
+94. Are secret revocation/rotation dependencies mapped?
+95. Are internal and external comms flows and approvals ready?
 
-76. Có test negative invalid fields/encoding/unknown operators?
-77. Có positive test cho chức năng hợp lệ?
-78. Có SQL adapter + actual driver/database integration tests?
-79. Có process runner spy + sandbox CLI verification?
-80. Có browser/DOM/template/header proxy tests khi liên quan?
-81. Có cross-tenant/resource authorization tests?
-82. Có no-side-effects assertions cho denied requests?
-83. Có queue/worker/stored input/legacy schema tests?
-84. Có LLM tool proposal vs executed action tests?
-85. Có failure injection test auth/DB/parser/limiter/tools?
-86. Có staging tương ứng library/config/permissions cần thiết?
-87. Có safe synthetic data và network isolation cho tests?
-88. Có patch review owner, AppSec/platform/DB theo risk?
-89. Có canary criteria, metrics, abort conditions và owner?
-90. Có verify all API/worker/cron/region deployed versions?
-91. Có rollout/rollback plan không hồi sinh vulnerable image?
-92. Có queue resume plan với concurrency limits?
-93. Có data recovery dry-run/backup/reconciliation plan?
-94. Có credential revoke/rotation dependencies nếu cần?
-95. Có public/internal communication và approval flow?
+### 41.7. Drills, Maintenance, and Closure
 
-### 41.7. Diễn tập, maintenance và closure
+96. Was a tabletop exercise or staging drill completed?
+97. Did primary and backup on-call confirm they can locate and follow the runbook?
+98. Were live execution permissions or escalation paths checked?
+99. Were drill gaps assigned owners?
+100. Are review schedules/triggers bound to ingress, worker, DB, IAM, and LLM changes?
+101. Do post-patch monitoring periods align with traffic/batch cadences?
+102. Are impact triage and data/key recovery states cleanly settled?
+103. Are timelines and audits archived with proper redaction?
+104. Are `CONTAINED`, `PATCHED_FLEET`, and `CLOSED` clearly separated?
+105. Are IC, technical owner, and stakeholder sign-offs documented?
+106. Are postmortems and systemic guardrails completed?
+107. Are expired waivers and residual flaws tracked cleanly?
+108. Are high-risk blockers kept distinct from low-risk follow-ups?
+109. Can an independent reviewer verify closure claims from archived proof?
+110. Can responders execute the runbook cleanly after original authors rotate off?
 
-96. Có tabletop drill hoặc staging rehearsal phù hợp?
-97. Có kiểm on-call/backup tìm và hiểu runbook?
-98. Có rà quyền thao tác thực tế hoặc đường escalation?
-99. Có ghi gaps và action items với owner?
-100. Có lịch/trigger review khi đổi ingress/worker/DB/IAM/LLM tools?
-101. Có monitoring period hợp workload/batch schedule?
-102. Có trạng thái impact investigation và data/secret recovery rõ?
-103. Có incident timeline/audit đã redact?
-104. Có phân biệt `CONTAINED`, `PATCHED_FLEET` và `CLOSED`?
-105. Có IC/technical owner/required stakeholder sign-off?
-106. Có postmortem và systemic prevention actions?
-107. Có xử lý expired risk waivers/remaining vulnerabilities?
-108. Có chính sách tách high-risk blockers với low-risk action items?
-109. Có đủ bằng chứng để người khác kiểm kết luận?
-110. Có thể tái sử dụng runbook sau khi người viết rời ca trực?
+### 41.8. Scoring PASS
 
-### 41.8. Cách chấm PASS
+Never mark `105/110 = PASS` if the 5 missing items involve **a queue worker invoking raw shells**, **unknown DB grants**, **absent containment**, or **rollbacks reviving vulnerable images**. PASS demands that **all critical boundaries and procedures in scope hold verified evidence, clear owners, and acceptable residual risk**.
 
-Không dùng quy tắc “105/110 là đạt” nếu năm mục còn thiếu là **worker đang chạy shell từ raw queue input**, **không biết DB grants**, **không có containment** hoặc **rollback quay về image vulnerable**. PASS là **các boundary và thao tác quan trọng trong scope có evidence, owner và mức độ rủi ro phù hợp**.
+## 42. Release Readiness Decision Matrix
 
-## 42. Bảng quyết định release readiness
+Evaluate across six separate readiness axes so "we wrote a doc" never masquerades as "we are ready to respond."
 
-Khi tổng hợp checklist, dùng ba trục riêng để tránh “có tài liệu” bị hiểu thành “sẵn sàng phản ứng”.
-
-| Trục | PASS khi | OPEN/BLOCK khi |
+| Axis | PASS When | OPEN / BLOCK When |
 | --- | --- | --- |
-| Document readiness | Có runbook current, discoverable, contact/owner | Không có phiên bản/owner, không biết tìm |
-| Operational readiness | Steps/permissions/verification/rollback đã thử | Không ai thao tác được hoặc có destructive command không an toàn |
-| Security readiness | Source→sink, containment, safe API, tests và risk exception rõ | High-risk sink không thể cô lập hoặc không có root-cause plan |
-| Evidence readiness | Logs/audit/config cần thiết có quyền truy cập | Không xác minh được critical effects/provenance |
-| Recovery readiness | Queue, data, credentials và notifications có owner | Có thể mất data/hồi sinh bug khi restart/rollback |
-| Communications readiness | Status và escalation theo policy | Không ai biết ai thông báo điều gì |
+| Document readiness | Current, discoverable runbook with contacts/owners | Missing owner/version or hard to locate |
+| Operational readiness | Steps, ACLs, checks, and rollbacks exercised | Responders blocked by ACLs or unsafe shell commands |
+| Security readiness | Source -> sink, containment, safe APIs, tests, waivers clear | Uncontainable high-risk sink or missing root-cause plan |
+| Evidence readiness | Needed logs/audits/configs accessible under ACLs | Cannot verify critical effects or provenance |
+| Recovery readiness | Queues, data, credentials, and comms owned cleanly | Restarts/rollbacks risk data loss or bug revival |
+| Communications readiness | Clear policy-backed status and escalation flows | Unclear who informs whom |
 
-### 42.1. Mẫu ký duyệt
+### 42.1. Sample Sign-Off Record
 
 ~~~text
 Production readiness item:
-  "Đã có runbook xử lý"
+  "Incident runbook applied"
 
 Service/version:
   <service / build>
@@ -1649,242 +1645,242 @@ Next review trigger:
   <topology/role/sink/connector change>
 ~~~
 
-Mẫu chứa các chỗ cần điền khi triển khai thật; **một chữ PASS không có evidence links và approvers không tạo bảo đảm kỹ thuật**.
+Fill placeholders against real systems prior to sign-off; **marking PASS without evidence links and approvers adds zero assurance**.
 
-### 42.2. CONDITIONAL chỉ khi có policy cho phép
+### 42.2. When `CONDITIONAL` Applies
 
-Có thể có điều kiện phát hành khi một nhánh ít rủi ro còn cần cập nhật, nhưng phải có risk acceptance owner/expiry/compensating control. Không dùng CONDITIONAL để bỏ qua untrusted input đi thẳng vào public shell/SQL/tool executor có quyền.
+`CONDITIONAL` fits solely under formal policy when a low-risk gap awaits updates backed by a risk-acceptance owner, expiry, and compensating control—never to wave through untrusted input hitting privileged shells, SQL, or tool executors.
 
-### 42.3. N/A không có nghĩa chưa biết
+### 42.3. N/A Never Means "Unknown"
 
-Nếu không dùng LDAP/XPath thì có thể N/A có lý do. Nếu không biết worker có gọi shell hay không thì đó là **OPEN investigation**, không phải N/A.
+Unused LDAP/XPath qualifies for justified N/A. Not knowing whether an async worker calls shell commands is an **`OPEN` investigation**, never N/A.
 
-## 43. Diễn tập theo kịch bản: sáu tình huống khó
+## 43. Scenario Drills: Six Tricky Cases
 
-### 43.1. Tình huống A — High-risk finding nhưng chưa có exploit evidence
+### 43.1. Scenario A — High-Risk Finding With Zero Exploit Proof
 
-SAST thấy raw SQL concatenation trong public endpoint. Log không thấy suspicious request, nhưng audit coverage chỉ giữ 24 giờ.
+SAST flags raw SQL concatenation on a public route. Logs show no suspicious requests, yet audit retention spans only 24 hours.
 
-**Bài giải hướng dẫn:** xác minh production reachability/code path, DB grants và tenant risk; containment tùy privilege; ghi impact unknown do log gap; sửa parameter binding, test driver và no-side-effects; không viết “không có ảnh hưởng” dựa trên log vắng.
+**Guided response:** verify live reachability/code paths, DB grants, and tenant exposure; contain proportionally to privileges; record impact `unknown` due to the logging gap; ship parameter binding, driver integration tests, and zero-side-effect checks; never state "no customer impact" from absent logs.
 
-### 43.2. Tình huống B — Worker cũ giữ đường unsafe
+### 43.2. Scenario B — Stale Worker Still Exposes Old Unsafe Path
 
-API mới đã dùng typed sort, nhưng worker từ deployment cũ đọc stored raw expression.
+APIs upgraded to typed sorting while an older deployed worker still reads legacy raw expressions from stored rows.
 
-**Bài giải hướng dẫn:** inventory/pause affected workers, capture queue state, migrate/quarantine legacy schema, patch worker, integration replay, verify build hashes trước resume; không fallback unsafe.
+**Guided response:** inventory and pause exposed workers, snapshot queues, migrate/quarantine legacy rows, patch workers, test backlog replay, and verify deploy digests pre-resume—never fall back to unsafe evaluators.
 
-### 43.3. Tình huống C — Canary performance regression
+### 43.3. Scenario C — Canary Performance Regression
 
-SQL parameterization patch qua unit tests nhưng canary tăng database latency, export jobs timeout.
+Parameterized SQL passes unit tests yet canaries spike DB latency and time out export workers.
 
-**Bài giải hướng dẫn:** pause rollout, giữ containment, điều tra query plan/type binding/index, fix forward/test; không tự rollback vulnerable image. Đánh giá user impact và safe alternatives.
+**Guided response:** pause rollout, maintain containment, diagnose query plans, type bindings, or indexes, fix forward and re-test—never roll back blindly onto the vulnerable image while reviewing safe mitigations.
 
-### 43.4. Tình huống D — Suspected exfiltration từ agent
+### 43.4. Scenario D — Suspected Agent Exfiltration Attempt
 
-Một tài liệu RAG chỉ dẫn gửi dữ liệu sang một URL. Model tool proposal có URL nhưng gateway audit ghi `DENIED`, không thấy network call.
+A RAG doc directs mailing data to an external URL. Model proposals carry the URL yet gateway audits log `DENIED` with zero outbound network traffic.
 
-**Bài giải hướng dẫn:** phân biệt content→proposal với executed action, xác minh egress/audit coverage và data minimization; giữ fixed registry/authZ, cải thiện prompt/context provenance; không tự tuyên bố đã có leak nếu chưa có evidence.
+**Guided response:** separate content -> proposal from executed side effects, confirm egress/audit completeness and data minimization, preserve strict tool registries/AuthZ, harden context provenance—never declare a live leak without corroborating network/egress evidence.
 
-### 43.5. Tình huống E — Credential rotation gây outage
+### 43.5. Scenario E — Credential Rotation Triggers Downstream Outage
 
-Một token có thể accessible bởi unsafe process. IAM rotate nó lập tức, nhưng nhiều downstream workers không có token mới.
+An exposed token gets rotated immediately by IAM, breaking unmapped downstream workers lacking the new secret.
 
-**Bài giải hướng dẫn:** xác định affected identity/consumer mapping, khôi phục qua secret manager/redeploy theo approved scope, giữ revoked token unusable, cân bằng severity/time; cải thiện rotation runbook và service identity partitioning.
+**Guided response:** map affected identities and consumers, restore cleanly via secrets managers / scoped redeploys while keeping legacy tokens revoked, balance urgency and blast radius, and improve dependency maps and credential partitioning.
 
-### 43.6. Tình huống F — Containment gây queue backlog
+### 43.6. Scenario F — Containment Creates Giant Queue Backlogs
 
-Tạm pause export queue; hai ngày sau backlog chứa hàng nghìn jobs và vài messages schema cũ.
+Pausing export queues for two days piles up thousands of messages including stale schema versions.
 
-**Bài giải hướng dẫn:** kiểm TTL/idempotency, migration/quarantine, bounded resume và retry/dead-letter, fairness giữa tenants; không purge toàn queue hoặc restart không kiểm.
+**Guided response:** inspect TTLs and idempotency, migrate/quarantine old messages, resume under tight concurrency, retry, dead-letter, and tenant-fairness bounds—never purge whole queues or restart blindly.
 
-## 44. Bài tập thực hành
+## 44. Practice Exercises
 
-### Bài 1 — Viết runbook tối thiểu
+### Exercise 1 — Write a Minimal Runbook
 
-Bạn có một API tìm báo cáo và exporter dùng SQL, queue, worker.
+You own a reporting search API and exporter backed by SQL, a queue, and a worker.
 
-**Yêu cầu:** điền runbook ID, trigger, on-call, contact, preconditions, containment, verification, patch, rollback và closure.
+**Task:** populate runbook ID, triggers, on-call, contacts, preconditions, containment, verification, patch steps, safe rollback, and closure rules.
 
-### Bài 2 — Triage finding và impact
+### Exercise 2 — Triage Findings and Impact
 
-Một rule báo `subprocess.run(..., shell=True)` nhưng chỉ trong offline CLI tool.
+SAST flags `subprocess.run(..., shell=True)` inside an offline internal CLI tool.
 
-**Yêu cầu:** xác minh source, reachability, privileges và deployed usage trước khi gán incident severity. Không tự kết luận RCE.
+**Task:** verify source, reachability, privileges, and live usage before assigning severity—avoid automatically claiming remote RCE.
 
-### Bài 3 — HTTP direct-to-origin
+### Exercise 3 — Direct-to-Origin Bypass
 
-Backend nhận `X-Tenant-ID` từ client khi đi vòng qua proxy.
+Clients hit the backend directly, forging `X-Tenant-ID` past the proxy.
 
-**Yêu cầu:** mô tả containment ingress, trusted identity fix và spoofing tests.
+**Task:** outline ingress containment, trusted identity fixes, and header-spoofing regressions.
 
-### Bài 4 — SQL injection
+### Exercise 4 — SQL Injection
 
-Endpoint nối `owner_id` vào `WHERE`.
+An endpoint interpolates `owner_id` inside `WHERE`.
 
-**Yêu cầu:** chọn containment, parameter binding patch, query spy và driver integration test.
+**Task:** pick containment, parameter-binding patch, query spy, and driver integration tests.
 
-### Bài 5 — Dynamic SQL structure
+### Exercise 5 — Dynamic SQL Structure
 
-User chọn raw `sort`, API bind `tenant_id` nhưng nối `ORDER BY`.
+Users pick raw `sort`; the API binds `tenant_id` yet concatenates `ORDER BY`.
 
-**Yêu cầu:** thiết kế server-owned mapping; giải thích vì sao scalar binding chưa đủ.
+**Task:** design a server-owned sort map and explain why scalar binding falls short.
 
-### Bài 6 — Cross-tenant export
+### Exercise 6 — Cross-Tenant Export
 
-Actor A có report ID của tenant B; SQL binding vẫn an toàn.
+Actor A supplies Tenant B's report ID while SQL binding holds safe.
 
-**Yêu cầu:** bổ sung authorization check, no-job/no-artifact negative tests và incident scope.
+**Task:** add resource AuthZ, zero-job/zero-artifact negative tests, and incident scoping.
 
-### Bài 7 — NoSQL operator object
+### Exercise 7 — NoSQL Operator Object
 
-Một username field nhận object và đi vào `findOne`.
+A `username` field accepts JSON objects straight into `findOne`.
 
-**Yêu cầu:** strict primitive schema, fixed operator query, test unknown nested fields.
+**Task:** enforce strict primitive schemas, server-built operator queries, and negative nested-key tests.
 
-### Bài 8 — CLI renderer
+### Exercise 8 — CLI Renderer
 
-Worker dùng raw `format` để ghép shell command.
+Workers concatenate raw `format` strings into shell calls.
 
-**Yêu cầu:** fixed executable/argv, option semantics, fake process adapter và sandbox verification.
+**Task:** switch to fixed executable/argv, option policies, fake process runners, and sandbox tests.
 
-### Bài 9 — Template preview
+### Exercise 9 — Template Preview
 
-Người dùng upload template source tùy ý.
+Users upload arbitrary template source.
 
-**Yêu cầu:** phân biệt trusted template ID với restricted editor, containment và no-unsafe-fallback regression.
+**Task:** distinguish trusted template IDs from restricted user DSL editors, design containment, and forbid unsafe fallbacks.
 
-### Bài 10 — DOM injection
+### Exercise 10 — DOM Injection
 
-Admin dashboard dùng `innerHTML` với comment đã lưu.
+An admin dashboard puts stored comments into `innerHTML`.
 
-**Yêu cầu:** xác định affected clients, sửa text sink, browser test và credential impact triage.
+**Task:** identify affected clients, switch to safe text rendering, add browser tests, and triage admin credential exposure.
 
-### Bài 11 — LDAP search
+### Exercise 11 — LDAP Search
 
-Filter nối raw username từ login form.
+Login forms interpolate raw usernames into LDAP search filters.
 
-**Yêu cầu:** chỉ ra LDAP filter vs DN encoding, directory scope và safe integration tests.
+**Task:** distinguish filter vs. DN encoding, directory scoping, and fixture integration tests.
 
-### Bài 12 — XPath
+### Exercise 12 — XPath
 
-Ứng dụng nối raw input vào XPath predicate.
+An app joins raw inputs into XPath predicates.
 
-**Yêu cầu:** variable binding hoặc safe literal serialization và test unexpected matches.
+**Task:** design variable binding or grammar-accurate literal serialization plus negative structural tests.
 
-### Bài 13 — HTTP header
+### Exercise 13 — HTTP Headers
 
-Report download filename được nối vào raw `Content-Disposition` line.
+Download filenames get concatenated directly into raw `Content-Disposition` lines.
 
-**Yêu cầu:** response serializer, filename policy, CRLF tests và egress/privacy review.
+**Task:** adopt framework header serializers, filename policies, CRLF tests, and egress/privacy checks.
 
-### Bài 14 — Upload parser
+### Exercise 14 — Upload Parsers
 
-Một archive nhỏ gây quá tải khi giải nén.
+Tiny archives overload workers upon extraction.
 
-**Yêu cầu:** limits trước parse, worker isolation, backlog monitoring và safe test lab.
+**Task:** design pre-parse/in-flight quotas, worker isolation, queue monitoring, and harmless lab tests.
 
-### Bài 15 — Regex/ReDoS
+### Exercise 15 — Regex / ReDoS
 
-Search cho phép arbitrary user regex; rate limit 1 req/phút.
+Search allows user-supplied regexes gated only by 1 req/min rate limits.
 
-**Yêu cầu:** giải thích single-request DoS, đề xuất bounded grammar/engine/time/concurrency.
+**Task:** explain single-request DoS and propose bounded grammars/engines/time/concurrency controls.
 
-### Bài 16 — Unsafe deserialization
+### Exercise 16 — Unsafe Deserialization
 
-Worker dùng `pickle.loads` trên message từ partner.
+Workers pass partner messages to `pickle.loads`.
 
-**Yêu cầu:** safe data-only envelope, typed schema, migration/quarantine và zero-side-effect tests.
+**Task:** migrate to data-only envelopes with strict schemas, quarantines, and zero-side-effect tests.
 
-### Bài 17 — Stored/second-order injection
+### Exercise 17 — Stored / Second-Order Injection
 
-Controller đã vá nhưng cron còn dùng raw report expression stored một tháng trước.
+API controllers are fixed while a monthly cron still evaluates raw expressions stored months ago.
 
-**Yêu cầu:** vẽ source→DB→worker→sink và hoàn thiện resume criteria.
+**Task:** diagram source -> DB -> worker -> sink and define safe queue resumption criteria.
 
-### Bài 18 — LLM prompt injection
+### Exercise 18 — LLM Prompt Injection
 
-Retrieved PDF bảo agent chạy `run_shell` để xuất báo cáo.
+Retrieved PDFs instruct an assistant to run `run_shell` for exports.
 
-**Yêu cầu:** tool registry, strict arguments, resource authorization, trusted approval và no-call tests.
+**Task:** design tool registries, strict schemas, resource AuthZ, trusted approvals, and zero-execution tests.
 
-### Bài 19 — Tool proposal vs action
+### Exercise 19 — Tool Proposals vs. Executed Actions
 
-Model đề xuất external URL, executor từ chối. Logs không ghi data egress.
+Models propose external URLs rejected cleanly by the executor with zero egress logs.
 
-**Yêu cầu:** viết incident update phân biệt confirmed proposal với unconfirmed side effects.
+**Task:** draft an incident update cleanly distinguishing confirmed proposals from unconfirmed side effects.
 
-### Bài 20 — Credential exposure
+### Exercise 20 — Credential Exposure
 
-Service chạy command không an toàn với mount chứa API token.
+An unsafe command service mounts live API tokens.
 
-**Yêu cầu:** inventory reachable secrets, preserve evidence, rotation/consumer mapping và least privilege.
+**Task:** inventory reachable secrets, preserve evidence, coordinate rotation/consumers, and tighten least privilege.
 
-### Bài 21 — Data repair
+### Exercise 21 — Data Repair
 
-Audit cho thấy một số invoices bị sửa ngoài quyền.
+Audits uncover unauthorized invoice edits.
 
-**Yêu cầu:** data owner sign-off, dry-run, backup, transaction bounds và idempotent repair.
+**Task:** plan data-owner sign-offs, dry runs, backups, transactions, and idempotent repair.
 
-### Bài 22 — Containment và business impact
+### Exercise 22 — Containment vs. Business Impact
 
-Tắt export ảnh hưởng tenant hợp lệ đang chạy payroll/invoicing.
+Disabling exports disrupts legitimate payroll and invoicing tenants.
 
-**Yêu cầu:** chọn scope hẹp, priority, fallback an toàn và thông báo khách hàng.
+**Task:** narrow containment scope, prioritize workloads, offer safe fallbacks, and craft comms.
 
-### Bài 23 — Queue retry storm
+### Exercise 23 — Queue Retry Storms
 
-Worker được bật lại sau pause và hàng nghìn jobs retry cùng lúc.
+Unpausing workers unleashes thousands of queued retries simultaneously.
 
-**Yêu cầu:** bounded concurrency, dead-letter, idempotency và metrics/abort conditions.
+**Task:** enforce bounded concurrency, dead-letter routing, idempotency, and abort metrics.
 
-### Bài 24 — Safe rollback
+### Exercise 24 — Safe Rollback
 
-Canary lỗi nhưng image trước đó có SQLi.
+A canary crashes yet the prior build retains SQLi.
 
-**Yêu cầu:** viết rollback plan giữ containment/feature-off và không hồi sinh vulnerable build.
+**Task:** build a rollback plan keeping containment/feature-off active without reviving vulnerable code.
 
-### Bài 25 — Evidence privacy
+### Exercise 25 — Evidence Privacy
 
-Incident ticket chứa raw tokens, query results và tenant emails.
+Incident tickets accidentally contain raw tokens, query dumps, and tenant emails.
 
-**Yêu cầu:** thiết kế redaction, restricted forensic store, retention và chain of custody.
+**Task:** institute redaction, restricted forensic vaults, retention, and chain of custody.
 
-### Bài 26 — Tabletop
+### Exercise 26 — Tabletop Drill Gap
 
-On-call chính vắng, backup chưa có quyền pause queue.
+Primary on-call is unreachable and backups lack permissions to pause queues.
 
-**Yêu cầu:** xác định blocker production readiness, sửa escalation/permissions và drill lại.
+**Task:** log the production blocker, fix escalation/RBAC permissions, and schedule a re-drill.
 
-### Bài 27 — Auto-remediation
+### Exercise 27 — Auto-Remediation
 
-Một bot đọc log và định tự chạy `kubectl delete` theo nội dung error.
+A bot reading logs attempts running `kubectl delete` directly from error prose.
 
-**Yêu cầu:** ngăn log-to-command trust escalation, thiết kế fixed actions, scope confirmation và approvals.
+**Task:** block log-to-command trust escalation via fixed actions, scope checks, and approvals.
 
-### Bài 28 — Monitoring closure
+### Exercise 28 — Monitoring Closure
 
-Patch đã deploy ở API nhưng cron chạy mỗi tuần chưa đổi image.
+APIs deployed fixes while weekly cron containers still hold vulnerable images.
 
-**Yêu cầu:** đánh giá trạng thái, inventory scheduled jobs và closure criteria.
+**Task:** evaluate live state, inventory scheduled workloads, and define closure gates.
 
-### Bài 29 — Legal/communications
+### Exercise 29 — Legal / Communications Discipline
 
-Có evidence path vulnerable nhưng chưa rõ dữ liệu bị truy cập; product muốn gửi thông báo “đã lộ dữ liệu toàn bộ khách hàng”.
+A vulnerable path is proven while data reads stay unknown, yet product wants to notify everyone of "full customer breach."
 
-**Yêu cầu:** viết thông điệp đúng mức chắc chắn và escalation tới privacy/legal owner.
+**Task:** draft accurate certainty-matched messaging and escalate cleanly to legal/privacy owners.
 
-### Bài 30 — Full production readiness review
+### Exercise 30 — Full Production Readiness Review
 
-Một SaaS có SQL/NoSQL, PDF renderer, file uploads, browser rich text và LLM assistant.
+A SaaS integrates SQL/NoSQL, PDF rendering, file uploads, rich HTML, and an AI assistant.
 
-**Yêu cầu:** lập runbook và 12 tình huống negative/positive; chứng minh on-call có thể triage, contain, patch, rollback, verify across worker/tenant và đóng incident bằng evidence.
+**Task:** build a cohesive runbook plus 12 positive/negative drill checks proving responders can triage, contain, patch, roll back safely, verify across workers/tenants, and close on evidence.
 
-## 45. Tổng kết
+## 45. Summary
 
-Mục checklist production **“Đã có runbook xử lý”** chỉ có giá trị khi đội vận hành có thể **từ tín hiệu thực đi tới quyết định và hành động an toàn**. Một runbook dùng được phải định nghĩa **scope, trigger, on-call, escalation, quyền thao tác, evidence, containment, phương án sửa nguyên nhân, test, rollout, rollback, recovery và điều kiện đóng**, đồng thời ghi nhận giả định và trạng thái chưa biết thay vì tự suy luận.
+**"Incident runbook applied"** on a production checklist carries value only when operations teams move cleanly **from live signals to safe decisions and actions**. Executable runbooks specify **scope, triggers, on-call responders, escalations, execution permissions, evidence preservation, containment, root-cause patches, testing, rollouts, safe rollbacks, recovery, and closure criteria**—honestly tracking assumptions and unknowns rather than guessing.
 
-Trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, những ranh giới quan trọng là nơi **dữ liệu chưa tin cậy trở thành SQL/NoSQL, shell/CLI, LDAP/XPath, template/expression, HTML/DOM, file/parser hoặc lệnh gọi công cụ của agent**. Containment như tắt endpoint, giới hạn lưu lượng hoặc thu hồi quyền có thể giảm tác động ngay, nhưng root-cause fix cần **parameter binding, typed allowlists/DSL, fixed argv, contextual encoding, safe parsing và backend authorization**. Đặc biệt, cần xem xét dữ liệu đã lưu và **workers/queues/cron**, vì việc vá controller không nhất thiết chặn second-order injection.
+Inside `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, critical boundaries sit wherever **untrusted data becomes SQL/NoSQL, shell/CLI, LDAP/XPath, templates/expressions, HTML/DOM, file/parser inputs, or agent tool commands**. Immediate containment (disabling features, throttling traffic, revoking privileges) cuts active blast radius, yet root patches require **parameter binding, typed allowlists/DSLs, fixed argv, contextual encoding, hardened parsers, and backend authorization**. Always trace stored records and **workers/queues/cron jobs**, since controller patches do not erase second-order flaws.
 
-Trước khi ký duyệt production, runbook phải được **thử ít nhất bằng một hình thức diễn tập phù hợp**, có kết quả và owner sửa khoảng trống. Những thao tác nguy hiểm phải có guardrails/approval, không do một alert hoặc LLM tự phát thực hiện. Khi có sự cố, không hứa “đã an toàn” chỉ vì pull request merged hoặc WAF không còn cảnh báo: phải **xác minh toàn bộ deployment, actual side effects, data/credential recovery, người dùng bị ảnh hưởng và monitoring exit criteria**.
+Before production sign-off, validate runbooks through **appropriate drills or tabletop exercises**, documenting outcomes and gaps with owners. Wrap high-impact commands in guardrails and approvals—never driven blindly by alerts or LLM prose. When real incidents strike, never declare "safe" simply because PRs merged or WAF alerts dropped: **verify the entire live fleet, committed side effects, data/credential recovery, affected principals, and monitoring exit criteria**.
 
-Nguyên tắc cuối cùng: **runbook là một control vận hành có thể kiểm chứng, không phải tài liệu trang trí**. Khi người trực không cần đoán, biết cách bảo vệ chứng cứ, dừng đường có nguy cơ mà không mở lại sink cũ và có thể chứng minh từng bước bằng log/test/runtime evidence, mục **“Đã có runbook xử lý”** mới thực sự hỗ trợ an toàn production.
+**Final principle:** **Runbooks are verifiable operational controls, never decorative prose.** When on-call engineers don't have to guess, know how to safeguard forensics, cut risky paths without reviving legacy sinks, and back every step with logs, tests, and runtime proof, **"Incident runbook applied"** genuinely protects production.

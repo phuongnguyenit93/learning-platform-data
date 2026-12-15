@@ -1,166 +1,166 @@
-# Approve action: kiểm soát quyền phê duyệt
+# Approve action: controlling approval permissions
 
-Một nhân viên lập đề nghị thanh toán trị giá 80 triệu đồng và gửi để duyệt. Người này có quyền **tạo** và **sửa bản nháp**, nhưng không nên tự **phê duyệt** khoản chi của chính mình. Một quản lý có quyền xem và chỉnh sửa đề nghị cũng chưa chắc được phép phê duyệt số tiền vượt hạn mức. Vì thế, hệ thống cần coi **approve** là một *action nghiệp vụ độc lập* và bảo vệ nó bằng chính sách phân quyền riêng.
+An employee drafts a payment request worth 80 million VND and submits it for approval. This person has permission to **create** and **edit drafts**, but should not **approve** their own expense. A manager with permission to view and edit requests may still not be allowed to approve amounts exceeding a threshold. Therefore, the system must treat **approve** as an *independent business action* and protect it with its own authorization policy.
 
-Trong authorization (phân quyền), một quyết định luôn gắn với **subject, action, resource, context**. Authentication (xác thực) cho biết người gửi yêu cầu là ai; nó không chứng minh người đó có quyền phê duyệt.
+In authorization, a decision is always tied to **subject, action, resource, context**. Authentication tells who sent the request; it does not prove that person has permission to approve.
 
 ```text
 authorize(
-  subject = quản lý Mai,
+  subject = manager Mai,
   action  = "invoice.approve",
-  resource = hóa đơn INV-107,
+  resource = invoice INV-107,
   context = { tenant, amount, status, approvalStage, ... }
 ) -> ALLOW | DENY
 ```
 
-**Approve action** là hành động xác nhận một đối tượng đáp ứng điều kiện để đi tiếp trong quy trình nghiệp vụ, chẳng hạn phê duyệt hóa đơn, đơn nghỉ phép, yêu cầu cấp quyền, hợp đồng hoặc yêu cầu triển khai. Hành động này thường tạo hậu quả lớn hơn việc cập nhật một trường thông thường, nên phải kiểm tra **ai có quyền duyệt, được duyệt cái gì, ở giai đoạn nào và theo căn cứ nào**.
+**Approve action** is the operation of confirming that an object meets the criteria to advance in a business workflow—such as approving an invoice, leave request, access request, contract, or deployment request. Because this action typically carries greater impact than editing a normal field, the system must verify **who may approve, what can be approved, at which stage, and on what basis**.
 
-## 1. Phê duyệt khác cập nhật và khác xác thực
+## 1. Approval differs from updating and authentication
 
-Trong cơ sở dữ liệu, phê duyệt đôi khi chỉ là đổi `status` từ `submitted` sang `approved`. Nếu chỉ xem đó là một `UPDATE`, người có quyền sửa đối tượng có thể lợi dụng API để tự chuyển trạng thái.
+In a database, approving is sometimes just changing `status` from `submitted` to `approved`. If treated merely as an `UPDATE`, someone permitted to edit the object might abuse the API to flip the status themselves.
 
-| Hành động nghiệp vụ | Action gợi ý | Ý nghĩa và quyền nên tách |
+| Business operation | Suggested action | Meaning and permissions to separate |
 | --- | --- | --- |
-| Tạo bản nháp | `invoice.create` | Khởi tạo chứng từ |
-| Sửa nội dung bản nháp | `invoice.update` | Thay số tiền, mô tả, chứng từ kèm theo khi còn được phép sửa |
-| Gửi yêu cầu duyệt | `invoice.submit` | Đưa chứng từ vào quy trình, chốt phiên bản cần duyệt |
-| Xem nội dung để kiểm tra | `invoice.read` | Đọc dữ liệu được phép; không suy ra quyền duyệt |
-| **Phê duyệt** | **`invoice.approve`** | Xác nhận theo thẩm quyền, làm thay đổi trạng thái và trách nhiệm |
-| Từ chối | `invoice.reject` | Ghi lý do không chấp thuận; có chính sách riêng |
-| Rút yêu cầu | `invoice.withdraw` | Cho người gửi rút trước mốc quy định |
-| Hủy hiệu lực quyết định | `invoice.revoke_approval` | Thao tác hậu kiểm đặc biệt, không tương đương sửa bản nháp |
-| Ghi nhận chi tiền | `payment.execute` | Là hành động tiếp theo, cần quyền tài chính riêng |
+| Create draft | `invoice.create` | Initialize document |
+| Edit draft content | `invoice.update` | Change amount, description, attachments while still editable |
+| Submit for approval | `invoice.submit` | Enter workflow, lock revision to be approved |
+| View content for review | `invoice.read` | Read permitted data; does not imply approval permission |
+| **Approve** | **`invoice.approve`** | Confirm under authority, changing state and accountability |
+| Reject | `invoice.reject` | Record reason for disapproval; separate policy |
+| Withdraw request | `invoice.withdraw` | Allow requester to retract before cutoff |
+| Revoke approval decision | `invoice.revoke_approval` | Special post-review action, not equivalent to editing a draft |
+| Record disbursement | `payment.execute` | Subsequent action requiring separate financial authority |
 
-**Được duyệt không đồng nghĩa được thanh toán.** Một hệ thống có thể cho bộ phận quản lý duyệt đề nghị, nhưng chỉ bộ phận kế toán hoặc dịch vụ thanh toán có thẩm quyền mới được thực sự chuyển tiền. Việc phân biệt các action tránh tập trung quá nhiều quyền trong một chức năng “manage”.
+**Being approved does not mean being paid.** A system may allow management to approve a request, while only accounting or an authorized payment service can actually disburse funds. Separating actions prevents concentrating excessive authority in a single “manage” function.
 
-Tên action nên phản ánh **hậu quả nghiệp vụ**, không phụ thuộc URL hoặc HTTP method. `POST /invoices/INV-107/approve` và GraphQL mutation `approveInvoice` đều cần ánh xạ đến cùng policy cho `invoice.approve`.
+Action names should reflect **business consequences**, independent of URLs or HTTP methods. `POST /invoices/INV-107/approve` and the GraphQL mutation `approveInvoice` must both map to the same policy for `invoice.approve`.
 
-Cũng cần phân biệt **phê duyệt một yêu cầu cấp quyền** với **trực tiếp cấp quyền**. Ví dụ `access_request.approve` có thể cho phép người quản lý chấp thuận đề nghị, nhưng `permission.grant` thực hiện cấp quyền phải là một bước riêng được kiểm soát, có kiểm tra phạm vi và ghi nhận kết quả.
+Also distinguish **approving an access request** from **directly granting permissions**. For example, `access_request.approve` may allow a manager to endorse a request, whereas `permission.grant` performing the actual grant must be a separate controlled step that verifies scope and records the result.
 
-## 2. Subject, action, resource và context trong một quyết định duyệt
+## 2. Subject, action, resource, and context in an approval decision
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| **Subject** (chủ thể) | Người đang yêu cầu phê duyệt là ai? | Mai, thành viên còn hiệu lực của tenant A |
-| **Action** | Muốn thực hiện hành động gì? | `invoice.approve`, không phải `invoice.update` |
-| **Resource** | Đang phê duyệt đối tượng cụ thể nào? | INV-107 thuộc tenant A, do Lan gửi |
-| **Context** | Điều kiện hiện tại nào bắt buộc phải đúng? | Số tiền 80 triệu VND, trạng thái submitted, thời điểm, hạn mức, phiên bản chứng từ |
+| **Subject** | Who is requesting approval? | Mai, active member of tenant A |
+| **Action** | What action is intended? | `invoice.approve`, not `invoice.update` |
+| **Resource** | Which specific object is being approved? | INV-107 belonging to tenant A, submitted by Lan |
+| **Context** | Which current conditions must hold? | Amount 80 million VND, status submitted, timestamp, limit, document revision |
 
-Ngoài vai trò, đối tượng thường có những thuộc tính rất quan trọng:
+Beyond role, the object often has critical attributes:
 
-- **Tenant/organization:** INV-107 thuộc tổ chức nào? Người duyệt có membership hợp lệ **trong chính tenant đó** không?
-- **Creator/requester:** ai lập và gửi yêu cầu? Có quy tắc cấm tự duyệt không?
-- **Approval stage:** đang chờ quản lý, chờ tài chính hay đã hoàn tất?
-- **Amount, currency, classification:** quy định hạn mức hoặc loại tài liệu nhạy cảm có khác nhau không? Không so sánh các số tiền khác đơn vị tiền tệ một cách tùy ý.
-- **Content revision:** người duyệt đã xem phiên bản nào? Nội dung có thay đổi sau lần gửi hoặc lần duyệt trước không?
-- **Policy version:** áp dụng chính sách nào và có thay đổi trong lúc xử lý không?
-- **Delegation:** nếu người duyệt hành động thay người khác, ủy quyền có hợp lệ, còn hạn và đúng phạm vi không?
+- **Tenant/organization:** Which organization owns INV-107? Does the approver hold a valid membership **in that exact tenant**?
+- **Creator/requester:** Who drafted and submitted the request? Is there a rule forbidding self-approval?
+- **Approval stage:** Is it awaiting manager approval, finance approval, or already finalized?
+- **Amount, currency, classification:** Do approval limits or sensitive document classifications differ? Never compare amounts across different currencies arbitrarily.
+- **Content revision:** Which revision did the approver review? Did content change after submission or a prior approval?
+- **Policy version:** Which policy applies, and did it change during processing?
+- **Delegation:** If the approver acts on someone else's behalf, is the delegation valid, unexpired, and properly scoped?
 
-Với cùng một người quản lý Mai, INV-107 trị giá 5 triệu có thể được **ALLOW** ở giai đoạn đầu; INV-108 trị giá 80 triệu cần thêm người duyệt tài chính; INV-109 thuộc tenant B phải bị **DENY**. Vai trò là một điều kiện cần, không phải quyết định toàn bộ.
+For the same manager Mai, INV-107 worth 5 million may be **ALLOW**ed at the initial stage; INV-108 worth 80 million requires an additional finance approver; INV-109 belonging to tenant B must be **DENY**ed. Role is a necessary condition, not the entire decision.
 
-## 3. Approve action gắn với vòng đời và chuyển trạng thái
+## 3. Approve action tied to lifecycle and state transitions
 
-Phê duyệt thường là một **state transition** có điều kiện. Ví dụ quy trình đề nghị thanh toán:
+Approval is typically a conditional **state transition**. Example payment request workflow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> draft
     draft --> submitted: submit
     submitted --> rejected: reject
-    submitted --> approved: approve (trong hạn mức)
-    submitted --> pending_finance: manager approve (vượt hạn mức)
+    submitted --> approved: approve (within limit)
+    submitted --> pending_finance: manager approve (over limit)
     pending_finance --> approved: finance approve
     pending_finance --> rejected: finance reject
-    rejected --> draft: revise theo quy trình
+    rejected --> draft: revise per workflow
     approved --> [*]
 ```
 
-Sơ đồ là ví dụ, không phải quy trình bắt buộc của mọi doanh nghiệp. Một sản phẩm khác có thể yêu cầu hai người đồng duyệt, ba cấp duyệt, duyệt theo nhóm hoặc chữ ký điện tử.
+This diagram is an example, not a mandatory workflow for every enterprise. Another product might require two co-approvers, three tiers, group approvals, or digital signatures.
 
-Điều quan trọng là **chỉ một số chuyển trạng thái được cho phép**. Người có `invoice.approve` không vì vậy được duyệt lại hóa đơn đã `approved`, phê duyệt hóa đơn đã `cancelled` hay bỏ qua giai đoạn tài chính.
+What matters is that **only specific state transitions are permitted**. Holding `invoice.approve` does not permit re-approving an `approved` invoice, approving a `cancelled` invoice, or skipping the finance stage.
 
-| Trạng thái hiện tại | Ai có thể duyệt? | Điều kiện | Trạng thái sau |
+| Current state | Who can approve? | Conditions | Next state |
 | --- | --- | --- | --- |
-| `draft` | Không ai | Phải submit trước | Không cho approve |
-| `submitted`, số tiền ≤ 10 triệu VND | Manager hợp lệ | Đúng tenant, không tự duyệt, nội dung không đổi | `approved` |
-| `submitted`, số tiền > 10 triệu VND | Manager hợp lệ | Đúng tenant, không tự duyệt, nội dung không đổi | `pending_finance` |
-| `pending_finance` | Finance approver hợp lệ | Khác người đã duyệt cấp trước, đúng phiên bản | `approved` |
-| `approved` hoặc `rejected` | Không ai trong luồng thông thường | Cần action/quy trình khác nếu muốn xử lý lại | Không cho approve |
+| `draft` | Nobody | Must be submitted first | Approval disallowed |
+| `submitted`, amount ≤ 10M VND | Valid manager | Right tenant, no self-approval, content unchanged | `approved` |
+| `submitted`, amount > 10M VND | Valid manager | Right tenant, no self-approval, content unchanged | `pending_finance` |
+| `pending_finance` | Valid finance approver | Different from prior-tier approver, matching revision | `approved` |
+| `approved` or `rejected` | Nobody in standard flow | Needs separate action/workflow to reprocess | Approval disallowed |
 
-Mốc **10 triệu VND chỉ là quy tắc giả định để học**, không phải quy định pháp luật hay quy trình tài chính mặc định. Hạn mức thực tế phải lấy từ chính sách có thẩm quyền của tenant hoặc tổ chức, có phiên bản và thời điểm hiệu lực rõ ràng.
+The **10 million VND threshold is only an assumed rule for learning**, not a legal requirement or default financial process. Actual limits must come from the tenant's or organization's authoritative policy, with clear versioning and effective dates.
 
-### Tính bất biến của nội dung đã trình duyệt
+### Immutability of submitted content
 
-Một dạng tấn công nghiệp vụ:
+A business-logic attack pattern:
 
-1. Lan gửi đề nghị INV-107 trị giá 8 triệu VND.
-2. Mai xem và duyệt bản 8 triệu.
-3. Lan hoặc một request khác sửa giá trị lên 80 triệu.
-4. Hệ thống coi quyết định cũ là phê duyệt hợp lệ cho bản mới.
+1. Lan submits request INV-107 for 8 million VND.
+2. Mai reviews and approves the 8 million version.
+3. Lan or another request alters the amount to 80 million.
+4. The system treats the old decision as valid approval for the new version.
 
-Để tránh điều này, cần gắn quyết định duyệt với **phiên bản nội dung** (ví dụ `contentRevision` hoặc digest được tính đáng tin cậy) và vô hiệu hóa kết quả duyệt cũ khi những trường trọng yếu thay đổi. Kiểm tra “đã approved” mà không biết **approved nội dung nào** là không đủ.
+To prevent this, bind the approval decision to a **content version** (such as `contentRevision` or a reliably computed digest) and invalidate previous approvals when material fields change. Checking “already approved” without knowing **which content was approved** is insufficient.
 
-## 4. Phân quyền phê duyệt với RBAC, ABAC và quyền đối tượng
+## 4. Authorizing approvals with RBAC, ABAC, and object permissions
 
-**RBAC** xác định nhóm role nào *có thể* thực hiện action. **ABAC** bổ sung điều kiện dựa trên thuộc tính của chủ thể, tài nguyên và ngữ cảnh; quyền cấp đối tượng (object-level) kiểm tra phạm vi của chứng từ cụ thể.
+**RBAC** determines which role groups *may* perform the action. **ABAC** adds conditions based on subject, resource, and context attributes; object-level permissions check the scope of the specific document.
 
-Ví dụ ma trận RBAC:
+Example RBAC matrix:
 
 | Role | `invoice.read` | `invoice.submit` | `invoice.approve` | `payment.execute` |
 | --- | :---: | :---: | :---: | :---: |
 | Requester | ✓ | ✓ | — | — |
-| Manager | ✓ | — | ✓ (cấp quản lý) | — |
-| Finance approver | ✓ | — | ✓ (cấp tài chính) | — |
-| Payment operator | ✓ (theo phạm vi) | — | — | ✓ |
+| Manager | ✓ | — | ✓ (manager tier) | — |
+| Finance approver | ✓ | — | ✓ (finance tier) | — |
+| Payment operator | ✓ (scoped) | — | — | ✓ |
 
-Một manager có quyền `invoice.approve` vẫn **phải** đáp ứng các điều kiện khác, chẳng hạn:
+A manager holding `invoice.approve` **must** still satisfy other conditions, such as:
 
-- Membership còn hiệu lực và role lấy từ nguồn tin cậy tại **tenant chứa hóa đơn**.
-- Được phân công duyệt chứng từ đó hoặc thuộc đơn vị có thẩm quyền; không chỉ biết ID.
-- Không là người lập/gửi chứng từ nếu áp dụng **separation of duties** (SoD, phân tách trách nhiệm).
-- Trạng thái hiện tại phải phù hợp, ví dụ `submitted`.
-- Khoản tiền không vượt hạn mức của giai đoạn mà người đó có quyền xử lý.
-- Nội dung hiện tại khớp nội dung đã được gửi để duyệt.
-- Không có chính sách cấm theo mức độ nhạy cảm, xung đột lợi ích, trạng thái tài khoản hoặc khoảng thời gian.
+- Active membership and role retrieved from a trusted source in the **tenant containing the invoice**.
+- Assigned to approve that document or belonging to an authorized organizational unit; knowing the ID alone is not enough.
+- Not the creator/requester if **separation of duties** (SoD) applies.
+- Appropriate current state, e.g., `submitted`.
+- Amount does not exceed the threshold for the stage the person is authorized to handle.
+- Current content matches the content submitted for approval.
+- No forbidding policy based on sensitivity level, conflict of interest, account status, or time window.
 
-Mô tả chính sách:
+Policy expression:
 
 ```text
-ALLOW invoice.approve khi:
-  membership đúng tenant và còn active
-  AND role được phép duyệt giai đoạn hiện tại
-  AND resource nằm trong phạm vi được phân công
-  AND subject không phải requester (nếu áp dụng quy tắc maker-checker)
-  AND amount/currency thỏa ngưỡng và chính sách
-  AND trạng thái, phiên bản và các phê duyệt trước hợp lệ
-  AND không có quy tắc DENY bắt buộc
-Mọi trường hợp khác => DENY / không thực thi nếu không đánh giá được.
+ALLOW invoice.approve when:
+  membership matches tenant and is active
+  AND role is allowed to approve the current stage
+  AND resource is within assigned scope
+  AND subject is not requester (if maker-checker rule applies)
+  AND amount/currency meet threshold and policy
+  AND status, revision, and prior approvals are valid
+  AND no mandatory DENY rule applies
+All other cases => DENY / do not execute if unevaluated.
 ```
 
-### Maker-checker và separation of duties
+### Maker-checker and separation of duties
 
-**Maker-checker** yêu cầu người tạo một giao dịch và người kiểm tra/phê duyệt giao dịch phải khác nhau. Điều này chống tự duyệt, gian lận và lỗi vô ý.
+**Maker-checker** requires the person creating a transaction and the person reviewing/approving it to be different individuals. This guards against self-approval, fraud, and accidental errors.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Static SoD:** một người không đồng thời nắm hai vai trò xung đột theo chính sách.
-- **Dynamic SoD:** một người có thể có nhiều vai trò nhưng **không được thực hiện hai bước xung đột trên cùng đối tượng**.
+- **Static SoD:** one person cannot simultaneously hold two conflicting roles per policy.
+- **Dynamic SoD:** one person may hold multiple roles, yet **cannot perform two conflicting steps on the same object**.
 
-Ví dụ Mai có cả role manager và finance. Nếu doanh nghiệp yêu cầu *hai con người khác nhau* duyệt khoản chi vượt hạn mức, Mai không được duyệt cả cấp quản lý lẫn cấp tài chính trên **cùng hóa đơn**, dù sở hữu đủ hai role. Muốn kiểm tra, hệ thống phải lưu **định danh người thực hiện từng bước** và đối chiếu, không chỉ đếm số quyết định approve.
+For example, Mai holds both manager and finance roles. If the enterprise requires *two distinct human individuals* to approve an over-limit expense, Mai cannot approve both the manager tier and the finance tier on the **same invoice**, despite holding both roles. To enforce this, the system must record the **identity of the performer of each step** and compare them, rather than just counting approval records.
 
-Quy tắc “hai người” cũng phải xác định cách xử lý khi có tài khoản dịch vụ, ủy quyền hành động thay mặt hoặc thay đổi nhân sự. Ghi hai dòng audit không chứng minh có hai người độc lập.
+A “two-person” rule must also specify how service accounts, delegated approvals, or personnel changes are handled. Recording two audit lines does not prove two independent humans acted.
 
-## 5. Ví dụ policy bằng TypeScript
+## 5. TypeScript policy example
 
-Xét quy trình gồm hai giai đoạn:
+Consider a two-stage workflow:
 
-- Mọi hóa đơn bắt đầu ở `submitted` và phải được manager phê duyệt.
-- Nếu tổng tiền **không quá 10 triệu VND**, manager được hoàn tất; nếu vượt thì chuyển tiếp cho finance.
-- Finance phải là **người khác** với manager trước đó.
-- Người gửi không được tự duyệt.
-- Phiên bản nội dung không được thay đổi so với khi submit hoặc khi manager duyệt.
+- Every invoice starts at `submitted` and must be approved by a manager.
+- If the total amount is **at most 10 million VND**, the manager can finalize it; if higher, it routes to finance.
+- Finance must be a **different person** from the preceding manager.
+- The submitter must not self-approve.
+- Content revision must not have changed since submission or manager approval.
 
-Hàm bên dưới là **policy decision**, không thực hiện ghi database. Giả định dữ liệu invoice và membership đã được backend tải từ nguồn đáng tin cậy.
+The function below is a **policy decision** and performs no database writes. It assumes invoice and membership data were loaded by the backend from authoritative sources.
 
 ```ts
 type Role = "requester" | "manager" | "finance";
@@ -182,9 +182,9 @@ type Invoice = {
   id: string;
   tenantId: string;
   submittedByUserId: string;
-  amountVnd: number; // Số nguyên VND; validation thực hiện khi nhận dữ liệu
+  amountVnd: number; // Integer VND; validation happens at input parsing
   state: State;
-  version: number; // Phiên bản bản ghi cho cập nhật cạnh tranh
+  version: number; // Record version for optimistic concurrency
   contentRevision: number;
   submittedRevision: number;
   managerApprovedRevision: number | null;
@@ -209,13 +209,13 @@ function authorizeInvoiceApproval(
   if (!member || !member.active) return deny("INACTIVE_MEMBERSHIP");
   if (!invoice) return deny("RESOURCE_NOT_FOUND");
 
-  // Ranh giới tenant và quyền đối tượng phải đúng trước khi xét role.
+  // Tenant boundary and object permission must hold before checking role.
   if (member.tenantId !== invoice.tenantId) {
     return deny("TENANT_MISMATCH");
   }
   if (!isAssignedApprover) return deny("NOT_ASSIGNED_APPROVER");
 
-  // Không cho người gửi tự phê duyệt.
+  // Do not allow the submitter to self-approve.
   if (member.userId === invoice.submittedByUserId) {
     return deny("SELF_APPROVAL_FORBIDDEN");
   }
@@ -257,26 +257,26 @@ function authorizeInvoiceApproval(
 }
 ```
 
-Trong ví dụ, `isAssignedApprover` phải được **server tính toán** từ nhiệm vụ hoặc quan hệ tổ chức. Nếu nhận trực tiếp từ client dưới dạng `true` thì toàn bộ kiểm soát phạm vi đối tượng bị vô hiệu hóa. Tương tự, giá trị `role`, `tenantId`, `amountVnd`, `state` và revision không được coi là bằng chứng cấp quyền khi do người gọi tự khai.
+In the example, `isAssignedApprover` must be **computed by the server** from assignments or organizational relationships. Accepting it directly from the client as `true` nullifies all object-scope control. Likewise, `role`, `tenantId`, `amountVnd`, `state`, and revision values must never be treated as authorization evidence when self-declared by the caller.
 
-Ngoài ra, role `requester` và trạng thái `draft` chỉ mô tả một mô hình đơn giản. Hệ thống thực tế thường có nhiều membership, nhiều hạn mức theo tiền tệ, cấu hình chính sách theo tenant, người được ủy quyền duyệt và quy trình xử lý ngoại lệ. Các quy tắc ấy phải được bổ sung rõ ràng, không suy ra rằng đoạn mã minh họa đã bao phủ mọi trường hợp.
+Furthermore, the `requester` role and `draft` state depict a simplified model. Production systems often involve multiple memberships, multi-currency thresholds, per-tenant policy configs, delegated approvers, and exception workflows. Those rules must be added explicitly; never assume the illustrative code covers every edge case.
 
-### Kết quả minh họa
+### Illustrative outcomes
 
-| Subject và resource | Action | Kết quả |
+| Subject and resource | Action | Outcome |
 | --- | --- | --- |
-| Mai, manager A, được phân công, INV-11 của A trị giá 6 triệu và `submitted` | `invoice.approve` | ALLOW → `approved` |
-| Mai, manager A, được phân công, INV-12 của A trị giá 80 triệu và `submitted` | `invoice.approve` | ALLOW → `pending_finance` |
-| Bình, finance A, được phân công, INV-12 đã qua manager Mai | `invoice.approve` | ALLOW → `approved` nếu revision khớp |
-| Mai dùng thêm role finance để duyệt tiếp INV-12 do chính Mai duyệt bước trước | `invoice.approve` | DENY nếu policy yêu cầu hai người |
-| Lan, người gửi INV-11, cũng có role manager | `invoice.approve` | DENY do không được tự duyệt |
-| Manager tenant B duyệt hóa đơn của tenant A | `invoice.approve` | DENY do sai tenant |
-| Mai duyệt INV-13 đã `approved` | `invoice.approve` | DENY do trạng thái không hợp lệ |
-| Mai duyệt INV-11 đã bị sửa sau submit | `invoice.approve` | DENY do phiên bản nội dung không còn khớp |
+| Mai, manager A, assigned, INV-11 of A worth 6M and `submitted` | `invoice.approve` | ALLOW → `approved` |
+| Mai, manager A, assigned, INV-12 of A worth 80M and `submitted` | `invoice.approve` | ALLOW → `pending_finance` |
+| Binh, finance A, assigned, INV-12 passed manager Mai | `invoice.approve` | ALLOW → `approved` if revision matches |
+| Mai uses finance role to also approve INV-12 that Mai approved earlier | `invoice.approve` | DENY if policy requires two people |
+| Lan, submitter of INV-11, also holds manager role | `invoice.approve` | DENY because self-approval is forbidden |
+| Manager of tenant B approves invoice of tenant A | `invoice.approve` | DENY due to wrong tenant |
+| Mai approves INV-13 already `approved` | `invoice.approve` | DENY due to invalid state |
+| Mai approves INV-11 edited after submission | `invoice.approve` | DENY because content revision no longer matches |
 
-## 6. Thực thi approve tại server và phòng lỗi cạnh tranh
+## 6. Enforcing approve on the server and preventing race bugs
 
-Chỉ ẩn nút “Phê duyệt” trên giao diện không bảo vệ API. Người dùng có thể gọi trực tiếp endpoint hoặc gửi payload giả:
+Merely hiding the “Approve” button in the UI does not protect the API. Users can call the endpoint directly or send a forged payload:
 
 ```http
 POST /tenants/A/invoices/INV-107/approve
@@ -292,42 +292,42 @@ Content-Type: application/json
 }
 ```
 
-Đây là **dữ liệu minh họa một yêu cầu không đáng tin**: server phải dùng danh tính đã xác thực, membership từ database và hóa đơn hiện tại. Không lấy giá trị `role`, `approved` hay số tiền do client gửi làm căn cứ cấp quyền.
+This **illustrates an untrusted request**: the server must use the authenticated identity, membership from the database, and the current invoice. Never take client-sent `role`, `approved`, or amount values as authorization evidence.
 
-Luồng server điển hình:
+Typical server flow:
 
 ```mermaid
 flowchart TD
-    A["POST /invoices/:id/approve"] --> B["Xác thực người gọi"]
-    B --> C["Tải membership và resource theo tenant"]
-    C --> D{"Dữ liệu policy đầy đủ?"}
-    D -- "Không" --> Z["Không thực thi / lỗi phù hợp"]
-    D -- "Có" --> E["Kiểm tra role + assignment + SoD + amount + state + revision"]
+    A["POST /invoices/:id/approve"] --> B["Authenticate caller"]
+    B --> C["Load membership and resource by tenant"]
+    C --> D{"Policy data complete?"}
+    D -- "No" --> Z["Do not execute / appropriate error"]
+    D -- "Yes" --> E["Check role + assignment + SoD + amount + state + revision"]
     E --> F{"ALLOW?"}
-    F -- "Không" --> X["Từ chối"]
-    F -- "Có" --> G["Ghi chuyển trạng thái có điều kiện trong transaction"]
-    G --> H{"Ghi thành công đúng phiên bản?"}
-    H -- "Không" --> Y["Conflict / đánh giá lại"]
-    H -- "Có" --> I["Ghi audit / outbox cùng transaction"]
-    I --> J["Commit và trả kết quả"]
+    F -- "No" --> X["Deny"]
+    F -- "Yes" --> G["Write conditional state transition in transaction"]
+    G --> H{"Write succeeded for right version?"}
+    H -- "No" --> Y["Conflict / re-evaluate"]
+    H -- "Yes" --> I["Write audit / outbox in same transaction"]
+    I --> J["Commit and return result"]
 ```
 
-**Kiểm tra rồi mới cập nhật bằng câu lệnh ghi không ràng buộc là chưa đủ.** Hai người có thể duyệt cùng lúc, hoặc người dùng có thể thay đổi giá trị giữa lúc kiểm tra và ghi (*time-of-check/time-of-use*, TOCTOU). Cần bảo đảm đọc dữ liệu cấp quyền và ghi quyết định dựa trên trạng thái nhất quán.
+**Checking first and then updating with an unconstrained write is insufficient.** Two users might approve simultaneously, or someone might alter values between check and write (*time-of-check/time-of-use*, TOCTOU). Reading authorization facts and writing the decision must rely on consistent state.
 
-Pseudocode minh họa giao dịch và khóa dữ liệu:
+Pseudocode illustrating transaction and data locking:
 
 ```ts
 async function approveInvoice(request: Request) {
-  const actor = await authenticate(request); // Không hợp lệ => 401
+  const actor = await authenticate(request); // Invalid => 401
   const tenantId = request.params.tenantId;
   const invoiceId = request.params.invoiceId;
 
   return db.transaction(async (tx) => {
-    // Pseudocode: getForUpdate khóa bản ghi cho đến khi transaction kết thúc.
+    // Pseudocode: getForUpdate locks the record until the transaction ends.
     const invoice = await tx.invoices.getForUpdate(tenantId, invoiceId);
     if (!invoice) return notFound();
 
-    // Không sử dụng role hay tenant tự khai trong request body.
+    // Never use self-declared role or tenant from the request body.
     const membership = await tx.memberships.findActive(
       actor.id,
       invoice.tenantId,
@@ -345,7 +345,7 @@ async function approveInvoice(request: Request) {
     );
     if (decision.effect !== "ALLOW") return forbidden();
 
-    // Chỉ áp dụng thay đổi trạng thái do policy quyết định.
+    // Apply only the state change determined by policy.
     const updated = await tx.invoices.setApprovalState({
       id: invoice.id,
       tenantId: invoice.tenantId,
@@ -357,7 +357,7 @@ async function approveInvoice(request: Request) {
     });
     if (!updated) return conflict();
 
-    // Outbox được commit cùng dữ liệu; worker gửi sự kiện sau commit.
+    // Outbox is committed with data; workers dispatch events after commit.
     await tx.outbox.insert({
       kind: "invoice.approval_recorded",
       invoiceId: invoice.id,
@@ -369,79 +369,79 @@ async function approveInvoice(request: Request) {
 }
 ```
 
-Đoạn pseudocode cố ý rút gọn: `getForUpdate` và `setApprovalState` đại diện cho thao tác tương đương trong database, không phải API chuẩn của một ORM cụ thể. Trước khi áp dụng cần thiết kế nhất quán **khóa/giao dịch**, chống trùng request, lưu người duyệt từng giai đoạn, cách cập nhật revision và xử lý lỗi commit. Với cơ sở dữ liệu không hỗ trợ khóa hàng, có thể dùng **optimistic concurrency** bằng `version` cùng điều kiện cập nhật nguyên tử.
+This pseudocode is intentionally simplified: `getForUpdate` and `setApprovalState` represent equivalent database operations, not standard APIs of any specific ORM. Before adoption, design consistent **locking/transactions**, duplicate-request protection, per-stage approver storage, revision updates, and commit error handling. For databases without row locking, use **optimistic concurrency** via `version` with atomic conditional updates.
 
-Một điểm tinh tế: quyền của người duyệt hoặc chính sách hạn mức có thể **thay đổi trong khi transaction đang chạy**. Nếu hệ thống yêu cầu thu hồi quyền tức thời, cần chiến lược nhất quán (chẳng hạn khóa bản ghi membership phù hợp, phiên bản policy hoặc đánh giá lại trước khi commit), thay vì giả định membership đọc một lần luôn còn hiệu lực.
+A subtle point: an approver's permissions or limit policies can **change while the transaction is running**. If the system requires immediate permission revocation, a consistency strategy is needed (e.g., locking appropriate membership rows, policy versioning, or re-evaluating before commit), rather than assuming a single membership read stays valid.
 
-### Tránh phê duyệt hai lần và phát sự kiện hai lần
+### Preventing double approval and duplicate event emission
 
-Một client có thể retry khi mất mạng ngay sau khi server commit. Nếu mỗi lần gọi đều phát thêm email hoặc tạo lệnh thanh toán, hậu quả có thể rất lớn.
+A client may retry when the network drops right after the server commits. If each call emits another email or creates a payment order, consequences can be severe.
 
-Thiết kế nên cân nhắc **idempotency key** với phạm vi tenant, action, resource và actor; cùng một yêu cầu đã xử lý thành công sẽ trả lại kết quả tương ứng khi retry hợp lệ. Cần ràng buộc khóa idempotency và kết quả trong kho dữ liệu nhất quán. Sau phê duyệt, tác vụ thanh toán vẫn phải có cơ chế chống thực hiện trùng riêng.
+Design should consider an **idempotency key** scoped to tenant, action, resource, and actor; an already-processed request returns the corresponding result on valid retry. The idempotency key and result must be bound in a consistent data store. After approval, downstream payment tasks still need their own duplicate-execution protection.
 
-Không phát sự kiện `invoice.approved` hay gọi dịch vụ thanh toán **trước khi commit** cập nhật trạng thái. Mô hình **transactional outbox** hoặc cơ chế tương đương giúp giữ quyết định duyệt và sự kiện đi kèm nhất quán.
+Never emit an `invoice.approved` event or invoke a payment service **before committing** the state update. The **transactional outbox** pattern or an equivalent mechanism keeps the approval decision and accompanying event consistent.
 
-## 7. Quy trình duyệt nhiều cấp, ủy quyền và trường hợp nhạy cảm
+## 7. Multi-tier approvals, delegation, and sensitive cases
 
-### Duyệt nhiều cấp và quorum
+### Multi-tier approvals and quorum
 
-Một số quy trình yêu cầu:
-- một manager cho số tiền nhỏ;
-- manager **và** finance cho số tiền lớn;
-- ít nhất hai người trong hội đồng gồm năm thành viên;
-- hai bước tuần tự, hoặc hai ý kiến đồng thời có thời hạn.
+Some workflows require:
+- one manager for small amounts;
+- manager **and** finance for large amounts;
+- at least two members from a five-person committee;
+- two sequential steps, or two concurrent votes with a deadline.
 
-Nếu cần **quorum**, policy phải đếm **những quyết định hợp lệ của các danh tính độc lập** trên **cùng phiên bản nội dung**, không đếm số lần gọi API. Cần định nghĩa cách xử lý từ chối, rút phiếu, phê duyệt hết hạn, thay đổi người được phân công và kết quả hòa.
+When **quorum** is required, policy must count **valid decisions from independent identities** on the **same content revision**, not API call counts. Rules must define how rejections, vote withdrawals, expired approvals, assignee changes, and ties are handled.
 
 ### Delegated approval
 
-Mai có thể đi công tác và ủy quyền cho Bình duyệt thay. Việc Bình được xác thực thành công hoặc gửi header `onBehalfOf=Mai` **không đủ** để hợp thức hóa phê duyệt.
+Mai may travel and delegate approval to Binh. Binh authenticating successfully or sending `onBehalfOf=Mai` **is not enough** to validate an approval.
 
-Nếu nghiệp vụ cho phép delegated approval, cần xác minh **actor thực** (Bình), **người được đại diện** (Mai), bằng chứng ủy quyền còn hiệu lực, đúng action `invoice.approve`, đúng tenant, hạn mức và tài nguyên, đồng thời tuân thủ SoD. Một ủy quyền không được tự mở rộng thẩm quyền của Mai; cũng không được cho người gửi tự duyệt thông qua tài khoản được ủy quyền.
+If business rules allow delegated approval, verify the **actual actor** (Binh), the **represented principal** (Mai), active delegation evidence, exact `invoice.approve` action, right tenant, limits, and resource, while obeying SoD. A delegation must never expand Mai's authority; nor may a submitter self-approve through a delegated account.
 
-Audit phải lưu cả **actor thực hiện** và **chủ thể được đại diện** khi có delegation. Với quy tắc “hai người độc lập”, cần xác định rõ một phiếu được ký thay có được tính là người duyệt khác hay không dựa trên **danh tính người thực và quy định nghiệp vụ**, tránh lách maker-checker.
+Audits must store both the **acting actor** and the **represented subject** when delegation occurs. For a “two independent persons” rule, define clearly whether a proxy vote counts as a separate approver based on **real human identities and business rules**, preventing maker-checker bypass.
 
-### Ranh giới giữa approve, publish và execute
+### Boundaries between approve, publish, and execute
 
-Đối với hợp đồng, phê duyệt nội bộ (`contract.approve`) không nhất thiết đồng nghĩa ký kết (`contract.sign`) hay công bố (`contract.publish`). Đối với thanh toán, `invoice.approve` không tự tạo quyền `payment.execute`. Đối với yêu cầu cấp quyền, `access_request.approve` không đồng nghĩa `permission.grant`.
+For contracts, internal approval (`contract.approve`) does not automatically mean signing (`contract.sign`) or publishing (`contract.publish`). For payments, `invoice.approve` does not automatically grant `payment.execute`. For access requests, `access_request.approve` does not mean `permission.grant`.
 
-Tách action giúp áp dụng **least privilege** và kiểm toán rõ ai đã tạo, ai đã duyệt, ai đã thực thi hậu quả cuối cùng.
+Separating actions supports **least privilege** and clean auditing of who created, who approved, and who executed the final outcome.
 
-## 8. Các lỗi phân quyền phổ biến đối với approve action
+## 8. Common authorization mistakes for approve actions
 
-| Sai sót | Rủi ro | Cách phòng ngừa |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra đã đăng nhập | Bất kỳ tài khoản hợp lệ nào cũng duyệt được | Kiểm tra `invoice.approve` trên resource cụ thể |
-| Dùng quyền `invoice.update` cho approve | Người sửa bản nháp tự chuyển `status=approved` | Action riêng và allowlist các trường cập nhật |
-| Chỉ kiểm tra role | Manager A duyệt hóa đơn tenant B (IDOR/BOLA) | Membership theo tenant và quyền từng đối tượng |
-| Tự duyệt | Người tạo/chỉnh sửa chấp thuận giao dịch của chính mình | Maker-checker, SoD động theo ID người thực |
-| Một người duyệt cả hai cấp | Lách chính sách hai người độc lập | Lưu approverId và kiểm tra khác người |
-| Thiếu điều kiện số tiền/tiền tệ | Duyệt khoản vượt hạn mức hoặc sai đơn vị | Policy theo amount/currency chuẩn hóa |
-| Không kiểm tra trạng thái | Duyệt lại bản đã hủy, đã duyệt hoặc chưa submit | Máy trạng thái và transition hợp lệ |
-| Không gắn bản duyệt với revision | Nội dung bị sửa sau khi phê duyệt | Snapshot/version/digest và vô hiệu hóa duyệt cũ |
-| Check trước, ghi sau không nguyên tử | Race giữa sửa và duyệt hoặc hai lời gọi approve | Transaction, khóa hoặc cập nhật có điều kiện |
-| Tin header/client về actor | Giả mạo role, assignment hay delegated approver | Nạp danh tính và policy từ nguồn đáng tin |
-| Approve trong worker bỏ qua quyền | Tác vụ nền dùng service account toàn quyền | Quy định và thực thi ủy quyền của job |
-| Log chỉ ghi trạng thái mới | Không chứng minh ai duyệt, duyệt cái gì | Audit actor, tenant, resource, revision, policy |
-| Tái thử gây tác dụng phụ kép | Gửi email, phát lệnh hoặc thanh toán hai lần | Idempotency và transactional outbox |
+| Checking login only | Any valid account can approve | Check `invoice.approve` on the specific resource |
+| Using `invoice.update` for approve | Draft editors set `status=approved` themselves | Separate action and allowlist of updatable fields |
+| Checking role only | Manager A approves tenant B's invoice (IDOR/BOLA) | Tenant-scoped membership and object-level permission |
+| Self-approval | Creator/editor approves their own transaction | Maker-checker, dynamic SoD by real person ID |
+| One person approves both tiers | Bypassing two-person independent policy | Store `approverId` and enforce distinct individuals |
+| Missing amount/currency conditions | Approving over-limit amounts or wrong currency | Policy using normalized amount/currency |
+| Skipping state checks | Re-approving cancelled, already approved, or unsubmitted items | State machine and valid transitions |
+| Not binding approval to revision | Content altered after approval | Snapshot/version/digest and invalidate prior approvals |
+| Non-atomic check-then-write | Race between edit and approve or two approve calls | Transactions, locks, or conditional updates |
+| Trusting client/header for actor | Spoofing role, assignment, or delegated approver | Load identity and policy from trusted sources |
+| Worker approvals bypassing permissions | Background tasks use all-powerful service account | Define and enforce job delegation scope |
+| Logging only the new status | Cannot prove who approved or what was approved | Audit actor, tenant, resource, revision, policy |
+| Retries causing double side effects | Sending emails, orders, or payments twice | Idempotency and transactional outbox |
 
-**Deny by default:** nếu không khớp chính sách cấp phép thì Deny. Khi dịch vụ membership hoặc policy gặp lỗi và không đánh giá được điều kiện bắt buộc, cần **không thực thi** hành động (*fail closed*) và phản hồi lỗi vận hành phù hợp. Không tùy tiện coi lỗi hệ thống là bằng chứng rằng người dùng cố tình vi phạm.
+**Deny by default:** if no allow policy matches, Deny. When the membership or policy service errors and mandatory conditions cannot be evaluated, **do not execute** the action (*fail closed*) and return an appropriate operational error. Do not arbitrarily treat system errors as proof of malicious user intent.
 
-### Phản hồi API
+### API responses
 
-- `401 Unauthorized`: chưa xác thực hợp lệ.
-- `403 Forbidden`: đã xác thực nhưng thiếu quyền approve hoặc vi phạm điều kiện phân quyền.
-- `404 Not Found`: có thể dùng khi tài nguyên không tồn tại hoặc chính sách không muốn tiết lộ sự tồn tại của đối tượng ngoài quyền.
-- `409 Conflict`: trạng thái hoặc revision đã thay đổi, làm yêu cầu không còn phù hợp.
-- `503 Service Unavailable` hoặc mã lỗi dịch vụ tương đương: không thể đánh giá chính sách vì hạ tầng không sẵn sàng.
+- `401 Unauthorized`: not validly authenticated.
+- `403 Forbidden`: authenticated but lacks approve permission or violates authorization conditions.
+- `404 Not Found`: may be used when the resource does not exist or policy avoids revealing existence of out-of-scope objects.
+- `409 Conflict`: state or revision changed, making the request no longer applicable.
+- `503 Service Unavailable` or equivalent service error: unable to evaluate policy due to infrastructure unavailability.
 
-Mã HTTP chỉ diễn tả kết quả phản hồi; **quyết định approve có được phép hay không** phải được thực thi ở server. Không tiết lộ chi tiết dữ liệu nhạy cảm trong thông báo lỗi.
+HTTP codes describe the response; **whether approval is permitted** must be enforced on the server. Never leak sensitive details in error messages.
 
-## 9. Kiểm toán và kiểm thử approve action
+## 9. Auditing and testing approve actions
 
-Phê duyệt thường liên quan trách nhiệm tài chính, pháp lý hoặc an toàn vận hành. Nhật ký kiểm toán nên giúp trả lời **ai**, **khi nào**, **đã xem phiên bản nào**, **đã quyết định gì**, **theo chính sách nào** và **hậu quả trạng thái nào**.
+Approvals typically involve financial, legal, or operational accountability. Audit logs should answer **who**, **when**, **which revision was viewed**, **what was decided**, **under which policy**, and **which state outcome resulted**.
 
-Ví dụ audit metadata:
+Example audit metadata:
 
 ```json
 {
@@ -461,59 +461,59 @@ Ví dụ audit metadata:
 }
 ```
 
-Ghi thêm `delegatedSubjectId` và bằng chứng ủy quyền tham chiếu nếu phê duyệt thay mặt. Không ghi access token, mật khẩu, số tài khoản đầy đủ hoặc nội dung chứng từ nhạy cảm vào log. Audit log cần cơ chế bảo vệ, kiểm soát truy cập và chính sách lưu giữ riêng.
+Include `delegatedSubjectId` and delegation evidence reference if approving on behalf of another. Do not log access tokens, passwords, full account numbers, or sensitive document contents. Audit logs require protection, access control, and their own retention policy.
 
-Các ca kiểm thử tối thiểu:
+Minimum test cases:
 
-| Ca | Thiết lập | Kỳ vọng |
+| Case | Setup | Expected |
 | --- | --- | --- |
-| 1 | Manager đúng tenant, được phân công, hóa đơn submitted 6 triệu, revision khớp | ALLOW → approved |
-| 2 | Manager đúng tenant, hóa đơn submitted 80 triệu | ALLOW → pending_finance |
-| 3 | Finance khác manager duyệt đúng bước và revision | ALLOW → approved |
-| 4 | Requester cũng có role manager duyệt chính hóa đơn của mình | DENY |
-| 5 | User có role manager tenant B duyệt hóa đơn tenant A | DENY |
-| 6 | Manager không được phân công duyệt resource | DENY |
-| 7 | Người duyệt cấp manager muốn duyệt tiếp bước finance | DENY |
-| 8 | Finance là chính người đã duyệt bước manager | DENY theo SoD hai người |
-| 9 | Invoice đã approved/rejected/draft bị gọi approve | DENY/chuyển trạng thái không hợp lệ |
-| 10 | Nội dung bị sửa sau submit/duyệt bước trước | DENY, yêu cầu xét lại |
-| 11 | Hai request approve đồng thời cùng revision | Chỉ một chuyển trạng thái hợp lệ |
-| 12 | Retry cùng idempotency key sau commit thành công | Không tạo thêm tác dụng phụ |
-| 13 | Hạ tầng policy không sẵn sàng | Không thực thi action |
-| 14 | Client tự gửi role, tenantId, state, amount hoặc approverId giả | Không đổi quyền hoặc trạng thái |
-| 15 | Phê duyệt qua GraphQL, bulk API, worker hoặc mobile API | Tuân thủ cùng chính sách |
-| 16 | Cấp quyền duyệt bị thu hồi trước lúc commit | Không được thực thi trái với chính sách nhất quán đã chọn |
+| 1 | Right-tenant manager, assigned, submitted invoice 6M, matching revision | ALLOW → approved |
+| 2 | Right-tenant manager, submitted invoice 80M | ALLOW → pending_finance |
+| 3 | Finance distinct from manager approves at right stage and revision | ALLOW → approved |
+| 4 | Requester who also holds manager role approves own invoice | DENY |
+| 5 | User with manager role in tenant B approves invoice in tenant A | DENY |
+| 6 | Manager not assigned to approve the resource | DENY |
+| 7 | Manager-tier approver tries to approve finance step | DENY |
+| 8 | Finance is the same person who approved the manager step | DENY per two-person SoD |
+| 9 | Already approved/rejected/draft invoice receives approve call | DENY/invalid state transition |
+| 10 | Content edited after submission/prior step approval | DENY, requires re-review |
+| 11 | Two concurrent approve requests for same revision | Only one valid state transition |
+| 12 | Retry with same idempotency key after successful commit | No extra side effects created |
+| 13 | Policy infrastructure unavailable | Action does not execute |
+| 14 | Client sends forged role, tenantId, state, amount, or approverId | No change to permissions or state |
+| 15 | Approval via GraphQL, bulk API, worker, or mobile API | Complies with same policy |
+| 16 | Approval permission revoked before commit | Must not execute against chosen consistency policy |
 
-Cần chạy cả **unit test cho policy** và **integration test qua endpoint thực**, vì một endpoint có thể quên gọi `authorize` dù hàm policy đúng. Với test DENY, hãy xác minh database không đổi trạng thái, không lưu phiếu duyệt hợp lệ, không phát event và không tạo tác vụ thanh toán.
+Run both **unit tests for the policy** and **integration tests against real endpoints**, since an endpoint might forget to call `authorize` even when the policy function is right. For DENY tests, verify that the database state did not change, no valid approval record was saved, no events were emitted, and no payment tasks were created.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercise
 
-Một hệ thống duyệt yêu cầu mua sắm nhiều tenant có chính sách:
+A multi-tenant procurement approval system has this policy:
 
-1. Nhân viên được tạo và gửi yêu cầu mua sắm của mình.
-2. Quản lý được phê duyệt yêu cầu thuộc phòng ban được phân công, **trừ yêu cầu chính mình gửi**.
-3. Yêu cầu ≤ 20 triệu VND chỉ cần quản lý. Yêu cầu > 20 triệu cần quản lý rồi **một** người tài chính khác.
-4. Chỉ duyệt bản `submitted` hoặc `pending_finance` phù hợp; mọi chỉnh sửa giá trị mua sắm sau khi submit làm mất hiệu lực các phiếu duyệt trước.
-5. Người duyệt chỉ được thao tác trong tenant có membership hợp lệ.
+1. Employees can create and submit their own purchase requests.
+2. Managers can approve requests belonging to their assigned department, **except requests they submitted themselves**.
+3. Requests ≤ 20 million VND need only a manager. Requests > 20 million need a manager followed by **one** different finance person.
+4. Only eligible `submitted` or `pending_finance` records may be approved; any edits to purchase amount after submission invalidate prior approvals.
+5. Approvers may only act within tenants where they hold active membership.
 
-Giả sử Phương là manager của phòng Kinh doanh thuộc tenant A, được phân công duyệt yêu cầu PR-21 (12 triệu) và PR-22 (45 triệu). Hai yêu cầu do nhân viên khác gửi, đều là bản mới chưa bị sửa. An là finance tại tenant A và khác Phương.
+Suppose Phuong is the manager of the Sales department in tenant A, assigned to approve PR-21 (12 million) and PR-22 (45 million). Both requests were submitted by other employees and have not been edited. An is finance in tenant A and is a different person from Phuong.
 
-**Câu hỏi 1:** Điều gì xảy ra khi Phương duyệt PR-21 và PR-22?
+**Question 1:** What happens when Phuong approves PR-21 and PR-22?
 
-**Câu hỏi 2:** Sau khi Phương duyệt PR-22, An có thể duyệt tiếp không? Nếu PR-22 đã tăng từ 45 lên 60 triệu trước bước An thì sao?
+**Question 2:** After Phuong approves PR-22, can An approve next? What if PR-22 increased from 45 to 60 million before An's step?
 
-**Câu hỏi 3:** Nếu Phương có thêm role finance hoặc tự gửi PR-23, có được hoàn tất các bước duyệt không?
+**Question 3:** If Phuong also holds the finance role or submits PR-23 himself, can he complete the approval steps?
 
-**Câu hỏi 4:** Nếu quản lý tenant B đoán được ID PR-21 và gọi `POST /purchase-requests/PR-21/approve`, kết quả phải là gì?
+**Question 4:** If a manager in tenant B guesses ID PR-21 and calls `POST /purchase-requests/PR-21/approve`, what must the outcome be?
 
-### Gợi ý đáp án
+### Answer hints
 
-- PR-21: Phương được ALLOW nếu mọi điều kiện hợp lệ; yêu cầu đạt trạng thái `approved`.
-- PR-22: Phương được duyệt cấp manager, chuyển `pending_finance`. An có thể ALLOW ở cấp finance nếu khác người duyệt trước, đúng quyền đối tượng, đúng tenant và cùng phiên bản nội dung.
-- Nếu giá trị PR-22 đổi trước khi An duyệt, quyết định trước phải được đánh giá lại; không được cho An duyệt trên dữ liệu đã thay đổi mà không qua quy trình lại.
-- Phương không được tự duyệt PR-23; có role finance cũng không được trở thành hai người khác nhau trên PR-22.
-- Quản lý tenant B bị DENY cho PR-21 do ranh giới tenant, dù có role manager.
+- PR-21: Phuong is ALLOWed if all conditions hold; the request reaches `approved` status.
+- PR-22: Phuong approves the manager tier, transitioning to `pending_finance`. An can be ALLOWed at the finance tier if different from the previous approver, holding right object permission, right tenant, and same content revision.
+- If PR-22's amount changed before An's approval, the prior decision must be invalidated/re-evaluated; An must not approve altered data without going through the workflow again.
+- Phuong cannot self-approve PR-23; holding the finance role also does not allow him to act as two distinct people on PR-22.
+- Tenant B's manager is DENYed for PR-21 due to tenant boundaries, despite holding a manager role.
 
-## Ghi nhớ
+## Key takeaways
 
-**Approve action là quyền nghiệp vụ riêng**, có khả năng thay đổi trạng thái, tạo trách nhiệm và kích hoạt hậu quả tiếp theo. Thiết kế an toàn phải xét **subject, action, resource, context**, tách approve khỏi update và execute, xác minh role cùng điều kiện **RBAC/ABAC, tenant, quyền đối tượng, trạng thái, hạn mức, phân tách trách nhiệm và phiên bản dữ liệu**. Server phải kiểm soát mọi đường gọi, thực hiện chuyển trạng thái nhất quán khi có cạnh tranh và giữ dấu vết kiểm toán. Khi thiếu căn cứ ALLOW hoặc không đánh giá được chính sách, không thực thi phê duyệt.
+**Approve action is a distinct business permission** capable of changing state, establishing accountability, and triggering downstream consequences. Secure design must examine **subject, action, resource, context**, separate approve from update and execute, and verify roles alongside **RBAC/ABAC conditions, tenant, object permissions, state, limits, separation of duties, and data revisions**. The server must control all call paths, perform consistent state transitions under concurrency, and preserve audit trails. Whenever ALLOW grounds are missing or policy cannot be evaluated, do not execute the approval.

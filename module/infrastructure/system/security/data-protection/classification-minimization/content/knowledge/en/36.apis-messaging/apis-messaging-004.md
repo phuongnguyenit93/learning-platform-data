@@ -1,45 +1,45 @@
 # Field projection
 
-## 1. Tình huống mở đầu: API chỉ hiển thị ba trường nhưng vẫn gửi toàn bộ hồ sơ
+## 1. Opening scenario: API displays only three fields yet still sends the entire profile
 
-Một nền tảng học tập có Spring Boot REST API phục vụ người học, giảng viên, nhân viên hỗ trợ và đối tác đào tạo. Bảng `learner_profile` gồm `learner_ref`, `full_name`, `email`, `birth_date`, `guardian_phone`, `status` và `verification_document_ref`. Một controller lấy entity JPA rồi trả JSON:
+A learning platform runs a Spring Boot REST API serving learners, instructors, support staff, and training partners. The `learner_profile` table holds `learner_ref`, `full_name`, `email`, `birth_date`, `guardian_phone`, `status`, and `verification_document_ref`. A controller loads the JPA entity and returns JSON:
 
 ```java
-// Anti-pattern: entity nội bộ không phải hợp đồng API.
+// Anti-pattern: an internal entity is not an API contract.
 @GetMapping("/learners/{id}")
 public LearnerProfileEntity getLearner(@PathVariable String id) {
     return learnerRepository.findByLearnerRef(id).orElseThrow();
 }
 ```
 
-Giao diện chỉ hiển thị `fullName` và `status`, nhưng response thực tế có thể còn `birthDate`, `guardianPhone` hoặc reference đến giấy tờ. Một service khác nhận sự kiện `LearnerUpdated` có toàn bộ entity, dù consumer chỉ cần biết người học đã chuyển sang trạng thái ACTIVE. Khi lỗi xảy ra, message payload được đưa nguyên vào dead-letter queue và diagnostic logs có retention dài hơn dữ liệu nguồn.
+The UI displays only `fullName` and `status`, yet the actual response can still contain `birthDate`, `guardianPhone`, or document references. Another service receives a `LearnerUpdated` event holding the entire entity, even though the consumer only needs to know the learner became ACTIVE. On failure, the message payload lands verbatim in a dead-letter queue and diagnostic logs carry longer retention than the source data.
 
-Mọi hệ thống đều có “masking trên UI” và “chỉ dùng hai trường” theo tài liệu nghiệp vụ, nhưng **dữ liệu không cần thiết đã vượt qua ranh giới API/broker**. Đây là vấn đề mà **field projection** giúp giải quyết.
+Every team claimed "masked on the UI" and "only uses two fields" in business docs, **yet unnecessary data crossed the API/broker boundary**. This is the problem **field projection** solves.
 
-**Field projection** là lựa chọn có chủ đích các trường của một nguồn dữ liệu để tạo ra kết quả/contract nhỏ hơn, phù hợp với **mục đích, quyền của người nhận, dữ liệu được phép sử dụng và thời hạn xử lý**. Trong API, nó xác định response/request fields có hiệu lực; trong messaging, nó xác định event/message payload và metadata có thể gửi tới từng audience/consumer.
+**Field projection** is the deliberate selection of fields from a data source to produce a smaller result/contract aligned with **purpose, recipient permissions, authorized data use, and processing timeframe**. In APIs, it defines effective response/request fields; in messaging, it defines event/message payloads and metadata sent to each audience/consumer.
 
-Field projection không đồng nghĩa đơn thuần với `SELECT col1, col2` hoặc `@JsonIgnore`. Một projection đúng phải đi qua **authorization, field classification, purpose, context, schema version, serializations, downstream copies và kiểm chứng actual output**.
+Field projection is not simply `SELECT col1, col2` or `@JsonIgnore`. Proper projection traverses **authorization, field classification, purpose, context, schema version, serializations, downstream copies, and actual output verification**.
 
-Bài thuộc chương **API và message** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Module hướng tới phân loại và tối thiểu hóa dữ liệu trong toàn vòng đời từ kiểm kê, nhãn nhạy cảm, xác định mục đích/phạm vi chia sẻ, masking, hạn chế thu thập, retention và xóa đến việc bảo vệ log, bản sao, dữ liệu test. Field projection là một trong các enforcement controls quan trọng nối metadata với thực thi API/messaging.
+This lesson belongs to the **APIs and messages** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The module covers data classification and minimization across the entire lifecycle—from inventory, sensitivity labels, purpose/sharing scope definition, masking, collection limits, retention, and deletion to protecting logs, copies, and test data. Field projection is a key enforcement control linking metadata to API/messaging execution.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt projection ở nguồn đọc, business processing, API DTO, serialization, message envelope và consumer read model.
-2. Thiết kế output contract theo purpose, actor, tenant, audience, classification và schema version.
-3. Hiểu **field whitelist** và **deny by default** khác thế nào với blacklist hoặc serializing full entity.
-4. Chọn chiến lược projection phù hợp REST, GraphQL, gRPC/Protobuf, webhooks, Kafka/RabbitMQ, CDC và batch exports.
-5. Phân biệt loại bỏ field, masking, redaction, pseudonymization, tokenization và aggregation; hiểu rủi ro còn lại.
-6. Kiểm soát nested fields, dynamic JSON paths, aliases, derived attributes, attachments và metadata.
-7. Thực hành Spring Boot/JPA/Jackson, policy-aware DTO, schema contracts và sự kiện domain tối thiểu.
-8. Xử lý message schema evolution, replay, old consumer, DLQ, logs, tracing và retry mà không mở thêm PII.
-9. Kiểm thử positive/negative ở source → output → recipient, tránh suy quyền truy cập từ UI.
-10. Vận dụng case study, threat model, metrics, incident response, exercises và checklist triển khai.
+1. Distinguish projection at source reads, business processing, API DTOs, serialization, message envelopes, and consumer read models.
+2. Design output contracts by purpose, actor, tenant, audience, classification, and schema version.
+3. Understand how **field allowlists** and **deny by default** differ from denylists or serializing full entities.
+4. Select projection strategies suited for REST, GraphQL, gRPC/Protobuf, webhooks, Kafka/RabbitMQ, CDC, and batch exports.
+5. Distinguish field omission, masking, redaction, pseudonymization, tokenization, and aggregation; understand residual risks.
+6. Control nested fields, dynamic JSON paths, aliases, derived attributes, attachments, and metadata.
+7. Practice Spring Boot/JPA/Jackson, policy-aware DTOs, schema contracts, and minimal domain events.
+8. Manage message schema evolution, replays, legacy consumers, DLQs, logs, tracing, and retries without exposing extra PII.
+9. Test positive/negative paths from source → output → recipient without inferring access rights from the UI.
+10. Apply case studies, threat models, metrics, incident response, exercises, and deployment checklists.
 
-## 2. Vị trí của projection trong luồng dữ liệu
+## 2. Where projection sits in the data flow
 
-### 2.1. Các ranh giới khác nhau
+### 2.1. Distinct boundaries
 
 ```mermaid
 flowchart LR
@@ -59,97 +59,97 @@ flowchart LR
     OUTBOX --> LOG
 ```
 
-Một thiết kế tốt không nhất thiết dùng mọi lớp cho mọi request, nhưng có các điểm kiểm soát độc lập:
+A solid design does not necessarily need every layer on every request, yet maintains independent control points:
 
-- **Source projection:** Chỉ truy vấn trường cần cho business operation.
-- **Domain projection:** Bỏ thông tin không cần cho use case sau khi xử lý hợp lệ.
-- **Contract projection:** Chuyển sang DTO/message cụ thể với fields đã duyệt.
-- **Security projection:** Kiểm role, resource ownership, tenant, purpose, field classification.
-- **Serialization projection:** Verify dữ liệu thực tế được ghi lên HTTP/broker.
-- **Consumer projection:** Mỗi consumer lưu/đọc fields cần, không lưu raw event nếu không cần.
+- **Source projection:** Query only fields required for the business operation.
+- **Domain projection:** Drop data unneeded for the use case after valid processing.
+- **Contract projection:** Map into specific DTOs/messages with approved fields.
+- **Security projection:** Check roles, resource ownership, tenant, purpose, and field classification.
+- **Serialization projection:** Verify actual data written onto HTTP/brokers.
+- **Consumer projection:** Each consumer stores/reads needed fields, avoiding raw event storage unless necessary.
 
-### 2.2. Khác với chỉ ẩn trường trên frontend
+### 2.2. Different from hiding fields on the frontend
 
-Một giao diện React/Vue không hiển thị `email` nhưng API response chứa `email` trong Network tab thì trường đó **đã tới client**. Dù JavaScript không render hoặc CSS đặt `display:none`, đây không phải field-level protection.
+If a React/Vue UI does not render `email` while the API response carries `email` in the Network tab, that field **has reached the client**. Even if JavaScript skips rendering or CSS sets `display:none`, this is not field-level protection.
 
-### 2.3. Khác với encryption
+### 2.3. Different from encryption
 
-TLS bảo vệ dữ liệu khi truyền; encryption at rest bảo vệ bytes trước actors không có khóa. Nếu client đã nhận và giải mã full profile, các trường vẫn lộ cho client. **Projection giảm data disclosure**, encryption bảo vệ transmission/storage theo threat model; hai lớp bổ sung nhau.
+TLS protects data in transit; encryption at rest protects bytes against actors lacking keys. Once an authorized client receives and decrypts a full profile, those fields are exposed to that client. **Projection reduces data disclosure**, while encryption protects transmission/storage under a threat model; the two complement each other.
 
-### 2.4. Khác với database Row-Level Security
+### 2.4. Different from database Row-Level Security
 
-RLS lọc hàng. Field projection lọc trường. Một instructor có thể được xem `score` của lớp mình, không phải `email`/`verification_document_ref` của tất cả learner trong cùng lớp. Row authorization và field authorization cần phối hợp.
+RLS filters rows. Field projection filters fields. An instructor may view `score` for their assigned class, not `email` or `verification_document_ref` for every learner in that class. Row authorization and field authorization must work together.
 
-### 2.5. Khác với masking
+### 2.5. Different from masking
 
-Masking thay giá trị, ví dụ `a***@example.test`. Projection **không chứa** field đó nếu purpose không cần. Khi không cần email, bỏ hẳn email tốt hơn gửi phiên bản đã mask. Mask có thể còn linkability, domain hoặc thông tin đủ nhận diện.
+Masking transforms a value, such as `a***@example.test`. Projection **omits** the field entirely if purpose does not need it. When email is unneeded, dropping email completely beats sending a masked version. Masked values can still preserve linkability, domains, or identifying hints.
 
-### 2.6. Khác với “event chứa mọi thứ để consumer tự lựa chọn”
+### 2.6. Different from "events contain everything so consumers can pick"
 
-Một topic chứa full learner profile tạo bản sao PII ở broker, DLQ, schema registry, logs, replay stores, mọi subscriber và backup. Consumer bỏ fields sau deserialize **không thu hồi dữ liệu đã nhận**. Tối thiểu hóa ở publisher/output boundary là yêu cầu quan trọng.
+A topic holding full learner profiles spawns PII copies across brokers, DLQs, schema registries, logs, replay stores, all subscribers, and backups. A consumer dropping fields after deserialization **does not undo receipt**. Minimizing at the publisher/output boundary is essential.
 
-## 3. Threat model và các loại rò rỉ qua field
+## 3. Threat model and field-based leakage patterns
 
-### 3.1. Đối tượng nhận và nguồn thông tin bổ trợ
+### 3.1. Recipients and auxiliary data sources
 
-| Recipient/actor | Khả năng | Rủi ro |
+| Recipient/actor | Capability | Risk |
 | --- | --- | --- |
-| Người học hợp lệ | API hồ sơ của chính mình | Field mới vô tình chứa records khác |
-| Giảng viên | Đọc điểm đúng lớp | Exposure contact/identity thuộc purpose khác |
-| Support agent | Xử lý ticket được giao | Dùng API profile để duyệt mọi hồ sơ |
-| Đối tác bên ngoài | Nhận aggregate completion report | Per-person identifiers, group inference |
-| Analytics consumer | Đọc topic events | Dữ liệu contact/assessment không cần |
-| Vendor webhook | Nhận status notification | Payload chứa phone/email hoặc signed URL |
-| Compromised subscriber | Có credential đọc broker | Đọc nhiều event chứa toàn bộ hồ sơ |
-| Caller tùy biến fields | REST/GraphQL selections | BOLA, field escalation, enumeration |
+| Legitimate learner | Own profile API | New field accidentally leaks other records |
+| Instructor | Read grades for assigned class | Exposure of contact/identity for other purposes |
+| Support agent | Handle assigned tickets | Using profile API to browse all profiles |
+| External partner | Receive aggregate completion reports | Per-person identifiers, group inference |
+| Analytics consumer | Read event topics | Unnecessary contact/assessment data |
+| Vendor webhook | Receive status notifications | Payload carries phone/email or signed URLs |
+| Compromised subscriber | Holds broker read credentials | Reads numerous events holding full profiles |
+| Caller customizing fields | REST/GraphQL selections | BOLA, field escalation, enumeration |
 
-### 3.2. Các lỗi thường xảy ra
+### 3.2. Frequent failures
 
-- **Excessive data exposure:** API trả quá nhiều fields so với contract.
-- **Broken object/property-level authorization:** Caller chọn field/record ngoài quyền.
-- **Mass assignment:** API nhận fields không được phép sửa.
-- **Schema drift:** Thêm field mới và serializer tự đưa ra ngoài.
-- **Cross-tenant mix-up:** Field projection đúng nhưng row của tenant khác lọt.
-- **Envelope leak:** Payload tối thiểu nhưng key/header/path/trace chứa email.
-- **Consumer amplification:** Một event giàu dữ liệu được copy tới nhiều stores.
-- **Replay exposure:** Event cũ có PII tồn tại lâu, consumer mới được đọc.
-- **Error-path leak:** Stacktrace, DLQ hoặc debugging dump toàn message.
-- **Re-identification:** Token/hashed ID hoặc nhóm nhỏ vẫn linkable.
+- **Excessive data exposure:** API returns more fields than contracted.
+- **Broken object/property-level authorization:** Callers select out-of-scope fields/records.
+- **Mass assignment:** API accepts unauthorized editable fields.
+- **Schema drift:** New fields added and automatically emitted by serializers.
+- **Cross-tenant mix-up:** Field projection is right, yet another tenant's rows leak.
+- **Envelope leak:** Payload is minimal, yet keys/headers/paths/traces hold email.
+- **Consumer amplification:** A data-rich event is copied across multiple stores.
+- **Replay exposure:** Old events with PII persist long-term and new consumers read them.
+- **Error-path leak:** Stacktraces, DLQs, or debugging dumps record full messages.
+- **Re-identification:** Tokens/hashed IDs or small groups remain linkable.
 
-### 3.3. Trước khi chọn fields phải trả lời
+### 3.3. Questions before selecting fields
 
-1. **Ai** là actor/requester và data subject?
-2. **Làm gì**: read, mutate, notify, export, sync, aggregate hay troubleshoot?
-3. **Tài nguyên nào** và tenant/classification ra sao?
-4. **Mục đích nào** được duyệt, có cần từng field không?
-5. **Đối tượng nhận** là public, named partner, internal worker hay vendor?
-6. **Phiên bản nào** của schema/contract được cho phép?
-7. **Dữ liệu dẫn xuất và logs** có thể còn tiết lộ điều gì?
-8. **Giữ bao lâu**, cần xóa/revoke qua những bản sao nào?
+1. **Who** is the actor/requester and the data subject?
+2. **What** action: read, mutate, notify, export, sync, aggregate, or troubleshoot?
+3. **Which resource**, tenant, and classification apply?
+4. **Which purpose** is approved, and is every field necessary?
+5. **Who receives** it: public, named partner, internal worker, or vendor?
+6. **Which schema/contract version** is authorized?
+7. **What might derived data and logs** still reveal?
+8. **How long retained**, and across which copies must deletion/revocation apply?
 
-### 3.4. Một API response sạch chưa chắc toàn request sạch
+### 3.4. A clean API response does not guarantee a clean request
 
-`GET /learners/{id}?email=user@example.test` có thể đưa email vào access logs/proxy metrics; một id trong URL là bearer-like lookup reference cũng có thể lộ. Query, path, headers, body, response và telemetry cần xem như các surfaces riêng.
+`GET /learners/{id}?email=user@example.test` pushes email into access logs/proxy metrics; a bearer-like lookup ID in a URL can also leak. Queries, paths, headers, bodies, responses, and telemetry must all be treated as distinct surfaces.
 
-### 3.5. No PII không đồng nghĩa public
+### 3.5. No PII does not equal public
 
-Một trường `risk_score`, `policy_override_reason` hay `partner_contract_rate` có thể nhạy cảm dù không chứa tên/email. Field projection phải dựa trên **classification và purpose**, không chỉ regex PII.
+Fields like `risk_score`, `policy_override_reason`, or `partner_contract_rate` can be sensitive even without names/emails. Field projection must be driven by **classification and purpose**, not merely PII regexes.
 
-## 4. Projection contract theo purpose và classification
+## 4. Projection contracts by purpose and classification
 
-### 4.1. Thiết kế role–purpose–field matrix
+### 4.1. Designing a role–purpose–field matrix
 
-| Consumer | Purpose | Fields cần | Không trả |
+| Consumer | Purpose | Needed fields | Do not return |
 | --- | --- | --- | --- |
 | Learner portal | Self-service profile | Preferred name, status, notification preference | Auth secrets, internal flags, other learner data |
-| Instructor | Course grading | Learner display ref, score, feedback cho lớp được phân công | Guardian phone, identity docs |
-| Support | Assigned case assistance | Masked contact, case status, safe notes | Full academic history không liên quan |
-| Notification service | Send approved message | Opaque recipientRef hoặc contact khi cần tại boundary gửi | Grades, identity documents |
+| Instructor | Course grading | Learner display ref, score, feedback for assigned class | Guardian phone, identity docs |
+| Support | Assigned case assistance | Masked contact, case status, safe notes | Unrelated full academic history |
+| Notification service | Dispatch approved message | Opaque `recipientRef` or contact when needed at send boundary | Grades, identity documents |
 | Partner analytics | Cohort outcomes | Course group, quarter, approved counts | Learner IDs, raw scores, email |
-| Certificate renderer | Issue approved certificate | Name/title/date theo policy | Support notes, account security settings |
-| Security case reviewer | Investigate authorized case | Restricted evidence refs, reason codes | Toàn bộ hồ sơ ngoài case |
+| Certificate renderer | Issue approved certificate | Name/title/date per policy | Support notes, account security settings |
+| Security case reviewer | Investigate authorized case | Restricted evidence refs, reason codes | Full profiles outside case |
 
-Một role có thể có nhiều purpose; không suy “support_staff được xem email” ⇒ mọi request từ support_staff đều trả email.
+A single role can have multiple purposes; never conclude "support_staff can view email" ⇒ every request from `support_staff` returns email.
 
 ### 4.2. Versioned field contract
 
@@ -177,37 +177,37 @@ api_projection_contract:
   review_state: APPROVED_FOR_SCOPE
 ```
 
-YAML là contract minh họa, không tự có tác dụng với Spring hay API gateway. Enforcement phải lấy actor/resource data từ nguồn tin cậy và kiểm tra response thực.
+YAML is an illustrative contract and does not automatically take effect in Spring or API gateways. Enforcement must draw actor/resource data from trusted sources and verify actual responses.
 
-### 4.3. Hai lớp allowlist
+### 4.3. Two layers of allowlists
 
-**Static contract:** endpoint/event type nào có thể chứa fields nào trong version v2.
+**Static contract:** which endpoints/event types may carry which fields in v2.
 
-**Dynamic authorization:** caller cụ thể có quyền xem fields trong đúng tài nguyên, tenant, purpose và thời điểm không. Ví dụ field `score` nằm trong instructor-grade DTO nhưng vẫn phải kiểm instructor có được phân công lớp đó.
+**Dynamic authorization:** whether the specific caller is permitted to view those fields on the exact resource, tenant, purpose, and time. For instance, `score` belongs in the instructor-grade DTO, yet the system must still verify the instructor is assigned to that class.
 
-### 4.4. Classification không tự là permission
+### 4.4. Classification alone is not permission
 
-Một field `CONFIDENTIAL` có thể được authorized learner xem, nhưng partner không được. Một field `PUBLIC_APPROVED` của tài liệu version A không tự public phiên bản B chưa duyệt. Chính sách cần cả classification, audience và actual version.
+A `CONFIDENTIAL` field may be viewable by an authorized learner, yet barred from partners. A `PUBLIC_APPROVED` field in document version A does not automatically make unreviewed version B public. Policies require classification, audience, and actual version.
 
 ### 4.5. Unknown field behavior
 
-Khi source có field mới `emergencyContactPhone` chưa được review:
+When a source gains an unreviewed field `emergencyContactPhone`:
 
-- Không add field tự động vào external DTO/event.
-- Quarantine candidate hoặc đánh dấu schema drift.
-- Yêu cầu data owner/classification decision khi cần.
-- Ghi safe audit về field path và policy/version.
-- Không coi unknown là PUBLIC.
+- Never auto-add the field to external DTOs/events.
+- Quarantine candidates or flag schema drift.
+- Request data owner/classification decisions when needed.
+- Record safe audits of field paths and policies/versions.
+- Never assume unknown means `PUBLIC`.
 
-### 4.6. Binding vào artifact thực
+### 4.6. Binding to actual artifacts
 
-Approval phải gắn với contract/schema version và, với export files, có thể gắn actual artifact content/schema digest. Thay JSON serializer hoặc event mapper làm lộ field mới thì cần kiểm tra lại; không tái sử dụng một Boolean `isApproved` cho mọi output.
+Approvals must tie to contract/schema versions and, for export files, can bind to actual artifact content/schema digests. Changing a JSON serializer or event mapper to expose new fields requires re-verification; never reuse a single boolean `isApproved` across all outputs.
 
-## 5. Field projection ở các giai đoạn API
+## 5. Field projection across API stages
 
-### 5.1. Request projection: chấp nhận ít fields
+### 5.1. Request projection: accept minimal fields
 
-Trong POST/PATCH, client chỉ được gửi fields hợp lệ cho thao tác. Mass assignment có thể xảy ra nếu deserialize toàn bộ entity bao gồm `role`, `verified`, `tenantRef` hoặc `riskOverride`:
+In POST/PATCH, clients should submit only operation-valid fields. Mass assignment occurs if deserializing full entities including `role`, `verified`, `tenantRef`, or `riskOverride`:
 
 ```json
 {
@@ -218,71 +218,71 @@ Trong POST/PATCH, client chỉ được gửi fields hợp lệ cho thao tác. M
 }
 ```
 
-Server phải có request DTO/mapping và authorization, reject/ignore fields chưa duyệt theo contract, không áp input trực tiếp bằng reflection/entity merge. Với security-sensitive fields, **reject unknown/sensitive input** thường giúp phát hiện misuse tốt hơn silently ignore, tùy API compatibility policy.
+Servers must use request DTOs/mappings and authorization, rejecting/ignoring unapproved fields per contract rather than applying inputs directly via reflection/entity merges. For security-sensitive fields, **rejecting unknown/sensitive inputs** typically surfaces misuse better than silently ignoring them, depending on API compatibility policy.
 
 ### 5.2. Domain processing
 
-Một service có thể cần join `learner_ref` để kiểm quyền hoặc deduplicate trước khi aggregate. Điều đó không có nghĩa field đó phải đi tới HTTP response. Hạn scope trong memory/cache, tránh raw logging, xử lý theo purpose.
+A service might join `learner_ref` to verify permissions or deduplicate before aggregating. That does not mean the field should travel to the HTTP response. Bound its lifetime in memory/caches, avoid raw logging, and process per purpose.
 
 ### 5.3. Response projection
 
-Một endpoint `/summary` nên trả DTO chỉ chứa `displayName`/`accountStatus`, thay entity. Ngay cả DTO không có email cũng phải xem derived fields/ID linkability, missing resource authorization và serializer behavior.
+A `/summary` endpoint should return a DTO containing only `displayName`/`accountStatus` instead of the entity. Even a DTO omitting email must be checked for derived fields/ID linkability, missing resource authorization, and serializer behavior.
 
-### 5.4. Projection không làm thay row authorization
+### 5.4. Projection does not replace row authorization
 
-`GET /learners/B/summary` trả ba fields của B vẫn là leak nếu user A không có quyền. Luôn kiểm actor–resource relation trước khi đưa ra dữ liệu.
+`GET /learners/B/summary` returning three fields of B is still a leak if User A lacks permission. Always verify the actor–resource relationship before emitting data.
 
 ### 5.5. Content negotiation
 
-REST endpoint có thể trả JSON, XML, CSV hoặc alternate media types. Nếu chỉ kiểm JSON field set nhưng CSV serializer dùng `toString()` của entity, rò vẫn xảy ra. Audit tất cả representations được hỗ trợ, không chỉ happy path.
+A REST endpoint may return JSON, XML, CSV, or alternate media types. Checking only the JSON field set while a CSV serializer calls entity `toString()` still leaks data. Audit every supported representation, not just the happy path.
 
-### 5.6. Error responses là output contract
+### 5.6. Error responses are output contracts
 
-`404`/`403`/`409` không nên phản hồi full entity/SQL error/raw field values. Dùng normalized error code, opaque requestRef và thông điệp không tiết lộ thêm resource existence khi policy yêu cầu. Tránh logging exception chứa headers/tokens.
+`404`/`403`/`409` should not echo full entities/SQL errors/raw field values. Use normalized error codes, opaque `requestRef`, and messages concealing resource existence when policy requires. Avoid logging exceptions holding headers/tokens.
 
-### 5.7. Dynamic fields API
+### 5.7. Dynamic fields APIs
 
-`GET /learners/1?fields=status,email` có thể tiện tối ưu bandwidth, nhưng chỉ dùng fields nằm trong server-side allowlist và đã authorize. Không chuyển query params thành trực tiếp SQL select list/GraphQL resolver permission.
+`GET /learners/1?fields=status,email` can save bandwidth, yet must allow only fields in a server-side allowlist and authorized for the caller. Never convert query params straight into SQL select lists or GraphQL resolver permissions.
 
-### 5.8. BFF, gateway và caches
+### 5.8. BFFs, gateways, and caches
 
-Một backend-for-frontend có thể tạo projection riêng cho mobile/web, nhưng nếu upstream/gateway cache keyed thiếu tenant/auth scope, một client có thể nhận response của client khác. Cần bảo vệ cache key, response headers, private data CDN policies và end-to-end tests.
+A backend-for-frontend can tailor projections for mobile/web, yet if upstream/gateway caches are keyed without tenant/auth scope, one client can receive another's response. Protect cache keys, response headers, private data CDN policies, and end-to-end tests.
 
-## 6. Field-level authorization và nguyên tắc không tin input từ client
+## 6. Field-level authorization and distrusting client inputs
 
-### 6.1. Danh tính, tenant và resource phải xác minh
+### 6.1. Identity, tenant, and resource must be verified
 
-Một request có `learnerRef=L-017`, `tenantRef=T-A` và `fields=[score]` không tự chứng minh actor có quyền. Server cần:
+A request passing `learnerRef=L-017`, `tenantRef=T-A`, and `fields=[score]` does not prove the actor is authorized. The server needs:
 
-- Authenticated principal/workload identity từ trusted Spring Security context.
-- Tenant mapping được kiểm tra với authenticated principal.
-- Resource ownership, assignment hoặc relationship được xác minh.
-- Purpose do nghiệp vụ/phân quyền xác định, không chỉ string client khai.
-- Approved field set theo current schema/classification.
-- Reason/outcome metadata trong audit mà không raw payload.
+- Authenticated principal/workload identity from a trusted Spring Security context.
+- Tenant mapping verified against the authenticated principal.
+- Verified resource ownership, assignment, or relationship.
+- Purpose determined by business/authorization logic, not merely a client-asserted string.
+- Approved field set per current schema/classification.
+- Reason/outcome metadata in audit logs without raw payloads.
 
-### 6.2. Mass assignment ở update
+### 6.2. Mass assignment on updates
 
 ```java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 BeanUtils.copyProperties(clientJsonMappedEntity, persistedEntity);
 repository.save(persistedEntity);
 ```
 
-Nếu entity có `role`, `tenantRef`, `isVerified` hoặc `deletionHold`, caller có thể thay field nhạy. Dùng request-specific DTO và mapping có allowlist, kiểm cả field permissions và transition rules.
+If the entity has `role`, `tenantRef`, `isVerified`, or `deletionHold`, callers can alter sensitive fields. Use request-specific DTOs and allowlisted mapping, checking both field permissions and transition rules.
 
-### 6.3. Property-level authorization khác object-level
+### 6.3. Property-level authorization differs from object-level
 
-Sau khi kiểm actor được xem `Learner L-017`, vẫn phải xác minh actor có quyền đọc `gradeResult`, `guardianPhone` hoặc `riskFlag`. Quyền đối tượng không tự cấp mọi thuộc tính.
+After verifying the actor may view `Learner L-017`, still verify permission to read `gradeResult`, `guardianPhone`, or `riskFlag`. Object access does not grant every property.
 
 ### 6.4. Delegated access
 
-Một nhân viên hỗ trợ được truy cập thay mặt người học để xử lý case C-123 có thể chỉ được xem masked email và trạng thái. Audit ghi verified actor, on-behalf-of, caseRef, approved purpose, fields/categories, outcome; không chỉ `actor=learner`.
+A support agent accessing on behalf of a learner for case C-123 might see only masked email and status. Audits record verified actor, on-behalf-of, `caseRef`, approved purpose, fields/categories, and outcome; never just `actor=learner`.
 
-### 6.5. Tenant boundary trong joins
+### 6.5. Tenant boundaries in joins
 
 ```sql
--- Bảng và cột minh họa.
+-- Illustrative tables and columns.
 SELECT c.course_group, r.score
 FROM learning.assessment_result AS r
 JOIN learning.course_enrollment AS c
@@ -293,35 +293,35 @@ WHERE r.tenant_ref = :verified_tenant_ref
   AND c.assigned_instructor_ref = :verified_actor_ref;
 ```
 
-Đây không phải policy hoàn chỉnh nếu một instructor có nhiều vai trò hoặc assignment history phức tạp. Cần kiểm constraints, effective assignments, authorization service, multi-tenant test và DB permissions. **Projection theo field đúng nhưng join nhầm row vẫn rò dữ liệu.**
+This is not a complete policy if an instructor holds multiple roles or complex assignment history. Verify constraints, effective assignments, authorization services, multi-tenant tests, and DB permissions. **Right field projection with a wrong row join still leaks data.**
 
 ### 6.6. Server-driven projection
 
-Thay vì caller chọn raw fields theo tên DB, app chọn một projection ID đã công bố, ví dụ `LEARNER_SELF_SUMMARY_V2` hoặc `PARTNER_COHORT_AGGREGATE_V1`. Caller có thể yêu cầu view, nhưng server đánh giá quyền và content contract; dynamic lựa chọn dưới một giới hạn rõ.
+Rather than callers choosing raw DB field names, apps select a published projection ID, such as `LEARNER_SELF_SUMMARY_V2` or `PARTNER_COHORT_AGGREGATE_V1`. Callers may request a view while the server evaluates permissions and content contracts; dynamic choices stay within explicit bounds.
 
-### 6.7. Unknown fields và compatibility
+### 6.7. Unknown fields and compatibility
 
-Khi POST/PATCH gặp field không thuộc contract, hệ thống có thể trả validation error có mã field/path không nhạy. Không echo toàn JSON body vào errors. Với compatibility, cần phân biệt fields optional theo version với fields chưa được phê duyệt; **không auto bind mới vào entity**.
+When POST/PATCH hits an out-of-contract field, return a validation error with a non-sensitive field/path code. Never echo entire JSON bodies into errors. For compatibility, separate versioned optional fields from unapproved fields; **never auto-bind new fields onto entities**.
 
-### 6.8. Authorization cache
+### 6.8. Authorization caching
 
-Một decision field-level có thể được cache, nhưng key phải bao gồm identity/tenant/resource/action/purpose và policy version (và expiry khi phù hợp). Reuse decision của người khác hoặc policy cũ có thể tạo quyền sai.
+Field-level decisions may be cached, but keys must include identity/tenant/resource/action/purpose and policy version (plus expiry where appropriate). Reusing another user's decision or stale policy leads to improper access.
 
-## 7. SQL/JPA projection: giảm dữ liệu từ nguồn
+## 7. SQL/JPA projection: reducing data at the source
 
-### 7.1. SELECT rõ fields
+### 7.1. Explicit `SELECT` fields
 
 ```sql
--- Không dùng SELECT * cho đối tượng chỉ cần status.
+-- Do not use SELECT * for objects needing only status.
 SELECT learner_ref, account_status
 FROM learning.learner_profile
 WHERE tenant_ref = :verified_tenant_ref
   AND learner_ref = :authorized_learner_ref;
 ```
 
-Query cần authorization ngoài hoặc trong DB sao cho `authorized_learner_ref` là kết quả xác minh, không phải path variable chưa kiểm. Table privileges/RLS có thể bổ sung defense-in-depth.
+Queries need external or DB authorization so `authorized_learner_ref` comes from verification, not an unchecked path variable. Table privileges/RLS add defense-in-depth.
 
-### 7.2. JPA projection interface
+### 7.2. JPA projection interfaces
 
 ```java
 package com.example.learning.profile;
@@ -358,9 +358,9 @@ public interface LearnerProfileRepository
 }
 ```
 
-Các bảng, entity/types giả định. Spring Data projections và query generation cần kiểm tra SQL thật theo version/framework, joins và fetch behavior; không giả định interface projection luôn giảm physical reads ở mọi cấu hình.
+Tables, entities, and types are hypothetical. Check actual generated SQL across Spring Data versions, joins, and fetch behavior; never assume interface projections always reduce physical reads in every configuration.
 
-### 7.3. JPQL constructor projection
+### 7.3. JPQL constructor projections
 
 ```java
 @Query("""
@@ -374,33 +374,33 @@ LearnerStatusDto getStatusDto(
         String verifiedTenant, String authorizedLearner);
 ```
 
-Ví dụ constructor DTO phải tồn tại với signature tương ứng; thông số `verifiedTenant` và `authorizedLearner` lấy từ server-trusted flow. JPQL constructor expression có thể tránh hydrate entity đầy đủ trong tình huống đơn giản, nhưng vẫn có joins/caches/connection permissions cần đánh giá.
+The DTO constructor must exist with a matching signature; `verifiedTenant` and `authorizedLearner` originate from server-trusted flows. JPQL constructor expressions can avoid hydrating full entities in simple cases, yet joins/caches/connection permissions still require review.
 
-### 7.4. Source projection khác output projection
+### 7.4. Source projection differs from output projection
 
-Một báo cáo đếm distinct learner có thể cần learnerRef trong SQL group/dedup, nhưng output chỉ là `courseGroup`, `quarter` và counts. Việc source engine đọc key trong controlled compute có thể hợp lệ, không có nghĩa được đưa key tới partner.
+A report counting distinct learners may need `learnerRef` in SQL grouping/deduplication, while outputs hold only `courseGroup`, `quarter`, and counts. Reading a key inside controlled compute can be valid without permitting sending that key to partners.
 
-### 7.5. Không trộn SELECT list với authorization
+### 7.5. Do not confuse the `SELECT` list with authorization
 
-`SELECT display_name` không an toàn nếu query trả người khác. Need actor→resource check, DB RLS khi phù hợp và scoped credentials. **Không có một SQL projection đơn lẻ giải quyết hết tenant/row/field authorization.**
+`SELECT display_name` is unsafe if the query returns someone else's name. Actor→resource checks, DB RLS where fitting, and scoped credentials remain necessary. **No single SQL projection solves tenant/row/field authorization alone.**
 
-### 7.6. Hidden columns trong filters và joins
+### 7.6. Hidden columns in filters and joins
 
-`WHERE email=:email` có dùng email dù output không chứa. Nếu query logs/proxy/slow traces lưu bind values, email vẫn bị copy. Minimize input fields/processing, bảo vệ parameter logging, hạn direct query access.
+`WHERE email=:email` still uses email even when absent from output. If query logs/proxies/slow traces capture bind values, email gets copied. Minimize input fields/processing, protect parameter logging, and limit direct query access.
 
 ### 7.7. N+1/eager-loading
 
-ORM có thể tải thêm relationships chứa PII do mapping eager/lazy access, serializers hoặc interceptors. Review generated queries và SQL/profiler logs bằng synthetic data; tránh giả định DTO hiển thị ít trường ⇒ mọi tầng chỉ xử lý ít trường.
+ORMs may load extra PII-bearing relationships due to eager/lazy mappings, serializers, or interceptors. Inspect generated queries and SQL/profiler logs using synthetic data; avoid assuming a small DTO means every layer touches few fields.
 
 ### 7.8. Database-level privileges
 
-Trong PostgreSQL có thể GRANT SELECT theo cột và RLS theo hàng, kết hợp views và application policy. Kiểm tra table-level grants, role inheritance, owner/BYPASSRLS, functions và read replicas; đừng xem `COMMENT ON COLUMN 'PII'` là quyền DB tự động.
+In PostgreSQL, column-level `GRANT SELECT` and row-level RLS can combine with views and application policies. Inspect table grants, role inheritance, owner/`BYPASSRLS`, functions, and read replicas; never treat `COMMENT ON COLUMN 'PII'` as automatic DB security.
 
-## 8. Java/Spring Boot: DTO cho request và response
+## 8. Java/Spring Boot: DTOs for requests and responses
 
-### 8.1. Không trả JPA entity trực tiếp
+### 8.1. Never return JPA entities directly
 
-Một entity có thể có fields mới, lazy properties, auditing columns và relations. Nếu controller trả entity, serialization có thể mở data disclosure hoặc vòng tham chiếu. Tạo record/DTO theo **versioned use case**:
+Entities can hold new fields, lazy properties, audit columns, and relations. Returning entities from controllers risks serialization exposure or cyclic references. Build versioned **use-case records/DTOs**:
 
 ```java
 package com.example.learning.profile;
@@ -412,9 +412,9 @@ public record LearnerSelfSummaryResponse(
 ) {}
 ```
 
-Không có `email`, `guardianPhone` hay `passwordHash`. DTO giúp contract rõ, nhưng still cần quyền chủ thể trước khi tạo response.
+There is no `email`, `guardianPhone`, or `passwordHash`. DTOs clarify the contract, yet subject authorization is still required before building responses.
 
-### 8.2. Request DTO riêng
+### 8.2. Dedicated request DTOs
 
 ```java
 package com.example.learning.profile;
@@ -427,9 +427,9 @@ public record UpdateLearnerPreferenceRequest(
 ) {}
 ```
 
-Không đưa `role`, `tenantId`, `identityVerificationStatus` vào request object. Validation constraints chỉ kiểm shape, không kiểm actor có quyền sửa field; controller/service vẫn cần authz.
+Exclude `role`, `tenantId`, and `identityVerificationStatus` from request objects. Validation constraints check shapes, not whether the actor may edit those fields; controllers/services still need authz.
 
-### 8.3. Một service controller skeleton
+### 8.3. Service controller skeleton
 
 ```java
 package com.example.learning.profile;
@@ -456,9 +456,9 @@ public class LearnerSelfController {
 }
 ```
 
-`LearnerSelfService` là service app-specific phải lấy actor từ Spring Security verified principal, xác minh ownership/tenant và trả tối thiểu fields. Không để route path là authority.
+`LearnerSelfService` is an app-specific service that must obtain the actor from Spring Security's verified principal, verify ownership/tenant, and return minimal fields. Never treat route paths as authority.
 
-### 8.4. Mapper theo allowlist
+### 8.4. Allowlisted mappers
 
 ```java
 public LearnerSelfSummaryResponse toResponse(
@@ -471,36 +471,36 @@ public LearnerSelfSummaryResponse toResponse(
 }
 ```
 
-Tạo DTO bằng constructor explicit giúp reviewer thấy fields. Tránh `BeanUtils.copyProperties(entity, responseBean)` hoặc mapper auto-map tất cả khi đang phát hành sensitive data; nếu dùng MapStruct hay tương đương, enforce explicit mapping cùng compile-time tests.
+Constructing DTOs via explicit constructors makes fields obvious to reviewers. Avoid `BeanUtils.copyProperties(entity, responseBean)` or auto-all mappers when releasing sensitive data; if using MapStruct or similar, enforce explicit mapping with compile-time tests.
 
-### 8.5. Jackson annotations không thay quyền
+### 8.5. Jackson annotations do not replace permissions
 
-`@JsonIgnore` có thể không serialize một field trong một representation/config, nhưng không ngăn DB read, logging, CSV export hoặc broker serializer khác. `@JsonView` giúp tạo views JSON theo cấu hình nhưng dễ sai nếu default view inclusion hoặc annotation thiếu. Với high-risk APIs, **response DTO riêng và test actual JSON** thường rõ ràng hơn một entity với nhiều views.
+`@JsonIgnore` may omit a field in one representation/config, but cannot prevent DB reads, logging, CSV exports, or other broker serializers. `@JsonView` builds JSON views by config, yet misconfiguration or missing annotations easily breaks it. For high-risk APIs, **separate response DTOs and actual JSON tests** are clearer than one entity with many views.
 
 ### 8.6. Serialization rules
 
-Cần quyết định:
+Decide explicitly:
 
-- Null field bị omit hay giữ?
-- New optional field có tự xuất ra JSON không?
-- Nested DTO serialization có ghi sensitive child?
-- Enum/toString có chứa raw token?
-- Unknown request property reject hay ignore?
-- Error wrapper có echo object?
+- Are null fields omitted or preserved?
+- Do new optional fields auto-appear in JSON?
+- Can nested DTO serialization emit sensitive children?
+- Do enums/`toString()` expose raw tokens?
+- Are unknown request properties rejected or ignored?
+- Do error wrappers echo objects?
 
-Đặt policy theo contract và test wire bytes. Một DTO class field set không đủ nếu có custom serializer, filters hoặc dynamic maps.
+Document rules per contract and test wire bytes. A DTO class field list is insufficient if custom serializers, filters, or dynamic maps exist.
 
-### 8.7. Sensitive data trong toString/logging
+### 8.7. Sensitive data in `toString`/logging
 
-Java records mặc định có `toString()` hiển thị các components, nên một DTO chứa PII có thể bị log vô ý. Không dùng `log.debug("{}", payload)` đối với sensitive DTO; audit safe references và reason codes, protected log policies.
+Java records generate default `toString()` printing all components, so PII-bearing DTOs can accidentally enter logs. Never call `log.debug("{}", payload)` on sensitive DTOs; audit safe references and reason codes under protected log policies.
 
 ### 8.8. Validation of outbound fields
 
-Đối với data exports/partner APIs nhạy cảm, test schema/headers/actual payload trước release, và sau deploy bằng synthetic checks. Không cho `@JsonAnyGetter` hay `Map<String,Object> extras` tự thêm cột chưa được phân loại.
+For sensitive exports/partner APIs, test schemas/headers/actual payloads pre-release, and post-deploy with synthetic checks. Never let `@JsonAnyGetter` or `Map<String,Object> extras` append unclassified columns.
 
-## 9. Policy-aware projection tại application service
+## 9. Policy-aware projection in application services
 
-### 9.1. Tách quyền và mapper
+### 9.1. Separate authorization and mappers
 
 ```text
 HTTP request
@@ -513,9 +513,9 @@ HTTP request
   -> return/emit + safe audit
 ```
 
-Nếu kiểm quyền sau khi đã trả raw object vào network/cache không còn đúng boundary.
+Checking permissions after pushing raw objects onto the network or caches misses the boundary.
 
-### 9.2. Các types minh họa
+### 9.2. Illustrative types
 
 ```java
 package com.example.learning.security;
@@ -537,7 +537,7 @@ public record ProjectionContract(
 ) {}
 ```
 
-Không để HTTP caller tự tạo những objects này. `VerifiedActor` phải đến từ trusted authn/workload mapping; `ProjectionContract` từ trusted catalog được reviewer phê duyệt.
+Never let HTTP callers instantiate these objects. `VerifiedActor` must come from trusted authn/workload mapping; `ProjectionContract` from a reviewer-approved catalog.
 
 ### 9.3. Business service
 
@@ -585,25 +585,25 @@ public final class AuthorizedLearnerSummaryService {
 }
 ```
 
-Các interfaces/classes `VerifiedActorProvider`, `LearnerAuthorizationPolicy`, `LearnerProjectionRepository`, `SafeAuditWriter` và exception là **app-specific pseudo-implementation**, không sẵn trong Spring Boot. Production cần xử lý missing record, exceptions, transaction semantics, audit durability và resource state/version races; service role/grants không được broad vượt purpose.
+Interfaces/classes like `VerifiedActorProvider`, `LearnerAuthorizationPolicy`, `LearnerProjectionRepository`, `SafeAuditWriter`, and exceptions are **app-specific pseudo-implementations**, not built into Spring Boot. Production requires handling missing records, exceptions, transaction semantics, audit durability, and resource state/version races; service roles/grants must not exceed purpose.
 
-### 9.4. Audit không phải toàn payload
+### 9.4. Audits are not full payloads
 
-Một audit event có thể ghi actorRef, tenantRef, resourceRef (theo scope), projectionContractRef, decision/outcome/time và requestRef, nhưng không cần raw email/scores. Protected evidence nếu cần có quyền/retention riêng.
+An audit event can record `actorRef`, `tenantRef`, `resourceRef` (scoped), `projectionContractRef`, decision/outcome/time, and `requestRef`, without raw emails/scores. Protected evidence if needed requires separate permissions/retention.
 
-### 9.5. TOCTOU và stale authorization
+### 9.5. TOCTOU and stale authorization
 
-Nếu quyết định projection được tính cho resource version v3 nhưng query trả v4 có trường mới hoặc permission đã revoke, kết quả có thể sai. Với high-risk flows, dùng trusted version binding, transactional/optimistic checks, cache expiry, policy revalidation trước publish.
+If a projection decision is computed for resource version v3 while the query returns v4 with new fields or revoked permissions, the result is wrong. In high-risk flows, use trusted version binding, transactional/optimistic checks, cache expiries, and pre-publish policy revalidation.
 
-### 9.6. Cẩn trọng với dynamic return types
+### 9.6. Caution with dynamic return types
 
-Một API `Map<String,Object>` giúp linh hoạt nhưng làm field allowlist dễ bị phá khi feature mới thêm. Nếu cần dynamic fields, chỉ map từ registry field ID → approved function/serializer, không từ arbitrary property names/request strings.
+A `Map<String,Object>` API gives flexibility yet makes field allowlists easy to break as features grow. If dynamic fields are needed, map strictly from registry field IDs → approved functions/serializers, never from arbitrary property names/request strings.
 
-## 10. GraphQL: query projection không tự là security
+## 10. GraphQL: query projection alone is not security
 
-### 10.1. Caller tự chọn trường
+### 10.1. Callers choose fields
 
-GraphQL cho phép query:
+GraphQL allows queries like:
 
 ```graphql
 query {
@@ -616,24 +616,24 @@ query {
 }
 ```
 
-Nếu schema expose các fields nhạy và resolvers không kiểm field/object authorization, attacker có thể lấy chúng dù UI không query. Cần permissions theo resolver/field và resources, không chỉ login chung.
+If the schema exposes sensitive fields and resolvers skip field/object authorization, attackers can fetch them even if the UI never queries them. Enforce per-resolver/field and per-resource permissions, not merely generic login.
 
-### 10.2. Schema public/private
+### 10.2. Public vs private schemas
 
-Có thể thiết kế GraphQL schema tách:
+GraphQL schemas can separate:
 
-- Public catalog không chứa profile/grade fields.
-- Learner-self type cho người học đã xác minh.
-- Instructor assessment type có row/field authorization.
-- Support case type với masked contacts và case scope.
+- Public catalog omitting profile/grade fields.
+- Learner-self types for verified learners.
+- Instructor assessment types with row/field authorization.
+- Support case types with masked contacts and case scope.
 
-Không expose full JPA entity với `@SchemaMapping` auto-discover toàn quan hệ nếu thiếu đánh giá.
+Never auto-expose full JPA entities and all relations via `@SchemaMapping` without review.
 
-### 10.3. Query complexity và depth
+### 10.3. Query complexity and depth
 
-Field projections linh hoạt có nguy cơ nested traversal, alias/fragments, batching, query complexity/memory và enumeration. Đặt depth/complexity/field budgets, rate/abuse controls và authorization từng resource. Complexity limits chỉ giảm DoS, **không thay field authz**.
+Flexible projections risk nested traversals, aliases/fragments, batching, memory/complexity abuse, and enumeration. Enforce depth/complexity/field budgets, rate/abuse controls, and per-resource authorization. Complexity limits curb DoS, **not field authz**.
 
-### 10.4. Fragments/aliases có thể làm lộ field
+### 10.4. Fragments/aliases can expose fields
 
 ```graphql
 query {
@@ -644,25 +644,25 @@ query {
 }
 ```
 
-Response alias `privateContact` không làm field trở thành loại khác; policy phải dựa field identity/schema coordinates, không theo tên alias mà caller tự đặt.
+The alias `privateContact` does not turn the field into another type; policies must inspect field identity/schema coordinates, not caller-chosen alias names.
 
 ### 10.5. DataLoader/cache
 
-Một resolver lấy raw entity để phục vụ các fields khác nhau có thể lưu full PII trong per-request/shared cache; key thiếu tenant/permission scope có thể gây cross-tenant reuse. Thực thi typed projections và scoped caches, không dựa vào selection set trong UI.
+A resolver loading raw entities to serve varying fields can stash full PII inside per-request/shared caches; keys lacking tenant/permission scopes cause cross-tenant reuse. Enforce typed projections and scoped caches instead of trusting UI selection sets.
 
-### 10.6. Introspection không phải bảo mật
+### 10.6. Introspection is not security
 
-Ẩn schema introspection có thể giảm discovery cho một số interfaces, nhưng không chặn field access nếu resolver có thể gọi. Security là authorization và contract enforcement trên operations.
+Disabling schema introspection reduces discovery in some contexts, yet does not block field access if resolvers remain callable. Real security lies in authorization and operation contract enforcement.
 
 ### 10.7. Mutation fields
 
-GraphQL input object cũng có mass assignment: client tự gửi `role:"ADMIN"` hoặc `tenantRef`. Tách input types và kiểm permission per action/field; không bind mutation input lên entity không kiểm soát.
+GraphQL input objects also suffer mass assignment: clients sending `role:"ADMIN"` or `tenantRef`. Separate input types and enforce per-action/field permissions; never bind mutation inputs onto unchecked entities.
 
-### 10.8. Test
+### 10.8. Testing
 
-Test query fields trực tiếp, aliases/fragments, nested relations, other-tenant references, batch queries, error messages, introspection behavior và unauthorized fields. Pass chỉ khi **resolvers không đưa sensitive raw values vào unauthorized response/context/logs**, không chỉ UI ẩn field.
+Test direct field queries, aliases/fragments, nested relations, other-tenant references, batch queries, error messages, introspection behavior, and unauthorized fields. Pass only when **resolvers keep sensitive raw values out of unauthorized responses/contexts/logs**, not just UI omission.
 
-## 11. gRPC/Protobuf: message schema không phải whitelist được phép cho mọi actor
+## 11. gRPC/Protobuf: message schemas are not universal allowlists for all actors
 
 ### 11.1. Response schema
 
@@ -686,37 +686,37 @@ service LearnerProfileService {
 }
 ```
 
-Ví dụ chỉ cho thấy contract tối thiểu, không triển khai authn/authz. `learner_ref` trong request vẫn cần verified ownership/tenant check ở server.
+This illustrates a minimal contract, not authn/authz implementation. `learner_ref` in requests still needs verified ownership/tenant validation on the server.
 
 ### 11.2. Protobuf unknown fields
 
-Protobuf hỗ trợ unknown fields trong nhiều implementations; behavior khi parse/forward/serialize phụ thuộc runtime, version và message transformations. **Không giả định consumer bỏ qua unknown fields thì bytes chắc chắn bị xóa khỏi message khi forward**. Test exact runtime behavior, schema compatibility và egress.
+Protobuf implementations support unknown fields in many runtimes; parse/forward/serialize behavior varies by runtime, version, and transformations. **Never assume ignored unknown fields are stripped when forwarding messages**. Test exact runtime behavior, schema compatibility, and egress.
 
-### 11.3. FieldMask
+### 11.3. `FieldMask`
 
-Google API-style `FieldMask` có thể yêu cầu field selections/partial updates; mask do client gửi chỉ là **intent**, không phải permission. Server phải whitelist allowed paths, kiểm field-level authz, reject sensitive paths, validate nested paths và không cấp quyền mass assignment.
+Google API-style `FieldMask` can request field selections/partial updates; a client-supplied mask is merely **intent**, not permission. Servers must allowlist permitted paths, enforce field-level authz, reject sensitive paths, validate nested paths, and block mass assignment.
 
 ### 11.4. Message evolution
 
-Khi thêm `guardian_phone = 4` vào một shared response message, legacy clients có thể gặp thay đổi khả năng quan sát tùy runtime/clients/proxies; tốt hơn dùng dedicated response DTO/proto cho purpose. Giữ field numbers ổn định và reserve removed numbers/names theo Protobuf guidelines khi thay đổi schema.
+Adding `guardian_phone = 4` to a shared response message can alter visibility for legacy clients depending on runtimes/clients/proxies; prefer dedicated response DTOs/protos per purpose. Keep field numbers stable and reserve removed numbers/names per Protobuf guidelines during evolution.
 
-### 11.5. Metadata và trailers
+### 11.5. Metadata and trailers
 
-gRPC metadata có thể mang token, tenant labels, trace headers và error details. Không đưa full PII hay bearer credentials vào diagnostic trailers/traces; mTLS/interceptors bảo vệ truyền tải nhưng không thay payload minimization.
+gRPC metadata can carry tokens, tenant labels, trace headers, and error details. Keep full PII and bearer credentials out of diagnostic trailers/traces; mTLS/interceptors protect transport without replacing payload minimization.
 
 ### 11.6. Streaming
 
-Một server-streaming RPC có thể trả nhiều messages theo thời gian. Authorization có thể thay giữa stream; cần định nghĩa revalidation, cancellation/backpressure và xử lý lỗi giữa chừng. Không xem initial ALLOW là quyền vô hạn cho mọi data của stream sau này.
+A server-streaming RPC emits multiple messages over time. Authorization can change mid-stream; define revalidation, cancellation/backpressure, and mid-stream error handling. Never treat initial `ALLOW` as perpetual permission for future stream items.
 
-### 11.7. Backward compatibility và security
+### 11.7. Backward compatibility and security
 
-Một thay đổi wire-compatible chưa chắc privacy-compatible. Thêm optional field có thể không phá client parser nhưng vẫn tiết lộ dữ liệu mới. Schema review phải đánh giá **ai nhận bytes** trước khi gọi upgrade “non-breaking”.
+Wire-compatible changes are not necessarily privacy-compatible. Adding an optional field may not break client parsers yet still discloses new data. Schema reviews must assess **who receives the bytes** before labeling an upgrade "non-breaking."
 
-## 12. Contract projection ở REST: response profile, PATCH và exports
+## 12. Contract projection in REST: response profiles, PATCH, and exports
 
-### 12.1. Endpoint theo mục đích
+### 12.1. Endpoints by purpose
 
-Thay một endpoint trả toàn bộ profile cho mọi actor, cân nhắc:
+Instead of one endpoint returning the whole profile to every actor, consider:
 
 ```text
 GET   /v2/me/summary
@@ -726,9 +726,9 @@ POST  /v2/reports/cohort-completions
 PATCH /v2/me/preferences
 ```
 
-Mỗi endpoint có purpose/field contract và security policy rõ, không có nghĩa tự động cần tách endpoint cho từng field. Thiết kế phải cân bằng dễ vận hành, versioning và least privilege.
+Each endpoint has explicit purpose/field contracts and security policies, without implying splitting into one endpoint per field. Designs must balance operability, versioning, and least privilege.
 
-### 12.2. JSON response ví dụ
+### 12.2. JSON response example
 
 ```json
 {
@@ -738,7 +738,7 @@ Mỗi endpoint có purpose/field contract và security policy rõ, không có ng
 }
 ```
 
-Không trả:
+Never return:
 
 ```json
 {
@@ -754,37 +754,37 @@ Không trả:
 }
 ```
 
-Ví dụ dữ liệu giả, không có record thật. Không cho phép “UI chỉ render ba trường” làm lý do trả full object.
+Synthetic example data only, representing no real records. Never allow "the UI only renders three fields" as justification to return full objects.
 
-### 12.3. PATCH và sự khác biệt absent/null
+### 12.3. PATCH and absent vs null distinctions
 
-Trong PATCH, `field absent` có thể nghĩa “giữ nguyên”, còn `field:null` có thể nghĩa “xóa”, tùy contract. Không dùng một mapper mà null tự reset security/purpose fields. Các field có thể chỉnh phải được allowlisted và kiểm transition/authorization; đồng thời phân biệt JSON Patch/Merge Patch semantics khi sử dụng.
+In PATCH, an `absent` field may mean "keep unchanged" while `field:null` may mean "clear", depending on the contract. Never let a mapper reset security/purpose fields via null. Editable fields must be allowlisted and checked for transitions/authorization; distinguish JSON Patch vs Merge Patch semantics when used.
 
-### 12.4. Partial response không tự quyết định scope
+### 12.4. Partial responses do not determine scope
 
-Một `fields=displayName,status` có thể vẫn lộ information của người ngoài tenant. Trước khi projection, kiểm resource ownership/assignment; sau đó giới hạn allowed fields.
+`fields=displayName,status` can still expose someone else's information across tenants. Enforce resource ownership/assignment before projection; then restrict allowed fields.
 
-### 12.5. API pagination/filter/sort
+### 12.5. API pagination/filtering/sorting
 
-Một endpoint chỉ trả safe fields nhưng cho filter theo `email` hoặc sort theo `riskScore` có thể cho phép suy thuộc tính qua response differences/time/count. Field authorization phải xét **field dùng trong predicates, ordering, groupBy và metadata count**, không chỉ fields xuất ra.
+An endpoint returning safe fields while allowing filters on `email` or sorting by `riskScore` lets callers infer attributes via response differences/timing/counts. Field authorization must cover **predicates, ordering, `groupBy`, and count metadata**, not merely emitted fields.
 
-### 12.6. ETags, caches và metadata
+### 12.6. ETags, caches, and metadata
 
-ETag có thể lộ thông tin thông qua thay đổi của private resource nếu dùng không phù hợp; cache keys thiếu identity/tenant/permission scope có thể trả response của người khác. Review headers (`Cache-Control`, `Vary` khi phù hợp), CDN/proxy setup, signed links và stable identifiers.
+ETags can leak information through private resource mutations if misused; cache keys lacking identity/tenant/permission scope can serve another user's response. Review headers (`Cache-Control`, `Vary` where relevant), CDN/proxy configs, signed links, and stable identifiers.
 
 ### 12.7. HTTP errors
 
-`400 Validation failed: email=...` hoặc error JSON có `rejectedValue` có thể lộ raw input. Dùng path/category/reasonCode, không echo secret/PII. Log chứa request details cũng là data copy cần hạn chế.
+`400 Validation failed: email=...` or error JSON carrying `rejectedValue` can leak raw inputs. Use paths/categories/`reasonCode` without echoing secrets/PII. Logs containing request details are also data copies to restrict.
 
-### 12.8. OpenAPI là tài liệu, không phải enforcement
+### 12.8. OpenAPI is documentation, not enforcement
 
-OpenAPI schemas mô tả fields và security schemes nhưng backend vẫn có thể serialize extra properties nếu implementation sai. CI có thể compare actual response JSON với contract, detect additional properties và review schema drift.
+OpenAPI schemas describe fields and security schemes, yet backends can still serialize extra properties if implemented improperly. CI should compare actual response JSON against contracts, detect additional properties, and review schema drift.
 
-## 13. Message/event projection: “event xảy ra” khác “full row changed”
+## 13. Message/event projection: "event occurred" differs from "full row changed"
 
-### 13.1. Domain event vs data snapshot
+### 13.1. Domain events vs data snapshots
 
-Một domain event `LearnerStatusChanged` thường cần truyền:
+A `LearnerStatusChanged` domain event typically needs to transmit:
 
 ```json
 {
@@ -796,7 +796,7 @@ Một domain event `LearnerStatusChanged` thường cần truyền:
 }
 ```
 
-Không cần tự kèm:
+Do not attach:
 
 ```json
 {
@@ -812,47 +812,47 @@ Không cần tự kèm:
 }
 ```
 
-Nếu subscriber chỉ cần kích hoạt cập nhật trạng thái, whole snapshot là overcollection. Event chứa `learnerRef` vẫn linkable và cần classification, access/retention; không gắn “anonymous” chỉ vì reference opaque.
+If subscribers only need to trigger status updates, the whole snapshot is overcollection. Events carrying `learnerRef` remain linkable and require classification, access/retention; never label them "anonymous" simply because the reference is opaque.
 
-### 13.2. Notification event vs delivery address
+### 13.2. Notification events vs delivery addresses
 
-Một event để trigger email có thể dùng `recipientRef` và templateRef; notification service có quyền gọi contact service trong đúng purpose để lấy email ngay tại boundary gửi. Điều này giảm số lượng consumers nhìn thấy email, nhưng tăng dependency và cần idempotency/authorization/retention đúng. Không biến consumer thành public lookup cho arbitrary IDs.
+An event triggering email can carry `recipientRef` and `templateRef`; the notification service is authorized to query the contact service within exact purpose to obtain email right at the send boundary. This minimizes how many consumers see email, though increasing dependencies and requiring proper idempotency/authorization/retention. Never turn consumers into public lookups for arbitrary IDs.
 
-### 13.3. Các kiểu message
+### 13.3. Message types
 
-| Loại | Payload cần thiết | Rủi ro |
+| Type | Needed payload | Risk |
 | --- | --- | --- |
-| Domain event | ID, action, minimal business change | Consumer tự đòi full snapshot |
-| Integration event | Approved external contract fields | Audience broad/long retention |
-| Command | Tham số cần để xử lý action | Client self-authorized role/tenant |
-| CDC change record | Before/after column image tùy connector | Raw PII/secret replication |
-| Notification | Recipient/template/context tối thiểu | Address/body copied to broker |
-| Audit event | Actor/resource/action/decision/outcome refs | Raw request/response in logs |
+| Domain event | ID, action, minimal business change | Consumers demand full snapshots |
+| Integration event | Approved external contract fields | Broad audience/long retention |
+| Command | Parameters needed to execute action | Client self-authorized role/tenant |
+| CDC change record | Before/after column images per connector | Raw PII/secret replication |
+| Notification | Minimal recipient/template/context | Addresses/bodies copied to broker |
+| Audit event | Actor/resource/action/decision/outcome refs | Raw requests/responses in logs |
 | DLQ entry | Failure category + message pointer/controlled payload | Sensitive originals retained |
 
-### 13.4. Message audience là một phần của contract
+### 13.4. Message audience is part of the contract
 
-Một private broker topic có nhiều consumer groups. Khi thêm consumer mới, data sharing thực tế mở rộng; không mặc định mọi subscriber nội bộ được đọc toàn payload. Thiết kế audience-specific topics/contracts hoặc filtered delivery theo policy, kèm access review.
+A private broker topic serves multiple consumer groups. Adding a new consumer widens actual data sharing; never assume every internal subscriber may read full payloads. Design audience-specific topics/contracts or policy-filtered delivery paired with access reviews.
 
-### 13.5. Không dùng event field `classification=PUBLIC` do producer tùy ý
+### 13.5. Do not let producers set `classification=PUBLIC` arbitrarily
 
-Nếu publisher tự đặt metadata nhằm bypass gateway/DLP, classification thành không đáng tin. Metadata phải lấy từ trusted catalog/policy, gắn producer identity/version, và downstream enforce dựa chính sách được tin cậy.
+If publishers set metadata to bypass gateways/DLP, classifications become untrustworthy. Metadata must come from trusted catalogs/policies tied to producer identity/version, with downstream enforcing trusted policies.
 
-### 13.6. “Send only changed fields” không luôn đủ
+### 13.6. "Send only changed fields" is not always enough
 
-Một delta event chỉ chứa changed field `email` vẫn rò email nếu recipient không cần. Định nghĩa event theo consumer purpose và business operation, không chỉ thay full snapshot bằng generic partial row update.
+A delta event holding only the changed field `email` still leaks email if the recipient does not need it. Define events by consumer purpose and business operation rather than merely swapping full snapshots for generic partial row updates.
 
-### 13.7. Event streams có history
+### 13.7. Event streams have history
 
-Một message hôm nay có fields tối thiểu nhưng topic history của năm ngoái chứa raw profile. ACL cho consumer mới có thể cho đọc lại older offsets, snapshots và DLQs. Governance phải xét **historical versions** và khả năng replay, không chỉ current event schema.
+Today's messages may hold minimal fields while last year's topic history holds raw profiles. Granting ACLs to new consumers can expose old offsets, snapshots, and DLQs. Governance must examine **historical versions** and replay capabilities, not just current event schemas.
 
-### 13.8. Pub/sub contract và semantic version
+### 13.8. Pub/sub contracts and semantic versioning
 
-Không gán cùng tên `LearnerUpdated` cho nội dung khi trước nghĩa “profile changed”, nay nghĩa “status approved”; consumer có thể suy sai. Version event contract theo semantics, deprecation plan và migration của subscribers.
+Do not reuse the same `LearnerUpdated` name when it once meant "profile changed" and now means "status approved"; consumers can misinterpret it. Version event contracts by semantics, deprecation plans, and subscriber migrations.
 
-## 14. Event envelope và metadata có thể chứa dữ liệu nhạy
+## 14. Event envelopes and metadata can contain sensitive data
 
-### 14.1. Tách envelope/payload
+### 14.1. Separating envelope/payload
 
 ```json
 {
@@ -873,52 +873,52 @@ Không gán cùng tên `LearnerUpdated` cho nội dung khi trước nghĩa “pr
 }
 ```
 
-Ví dụ giả định. Không có một standard envelope duy nhất; schema cần contract ownership, producer trust, versioning và validation. `tenantRef`, `correlationRef` và `enrollmentRef` vẫn là linkable metadata.
+Hypothetical example. No single universal envelope standard exists; schemas need contract ownership, producer trust, versioning, and validation. `tenantRef`, `correlationRef`, and `enrollmentRef` remain linkable metadata.
 
-### 14.2. Message key là một data field
+### 14.2. Message keys are data fields
 
-Nếu Kafka message key = email hoặc phone, broker logs/compaction/monitoring/connector có thể lưu nó độc lập với payload. Dùng opaque routing IDs khi thật cần ordering/partitioning, phân loại key, đặt retention và kiểm logs. Hash email làm key vẫn có rủi ro dictionary/linkage.
+If a Kafka message key is an email or phone number, broker logs/compaction/monitoring/connectors can persist it independently of the payload. Use opaque routing IDs only when ordering/partitioning is needed, classify keys, set retention, and audit logs. Hashing email as a key still carries dictionary/linkage risks.
 
-### 14.3. Headers có thể lộ secrets
+### 14.3. Headers can expose secrets
 
-Tránh đưa:
+Avoid placing:
 
 - Access/refresh tokens.
-- Full email/phone.
+- Full emails/phones.
 - Signed object URLs.
 - Raw SQL parameters.
-- Confidential case narrative.
+- Confidential case narratives.
 - Full HTTP Authorization headers.
 
-vào Kafka headers, AMQP properties hoặc tracing baggage. Headers thường bị copy giữa middleware, DLQ và observability agents.
+into Kafka headers, AMQP properties, or tracing baggage. Headers routinely get copied across middleware, DLQs, and observability agents.
 
-### 14.4. Correlation IDs không đồng nghĩa anonymous
+### 14.4. Correlation IDs do not equal anonymous
 
-Một ID opaque có thể nối hàng chục events hoặc map về người qua internal catalog; vẫn cần least privilege và purpose. Không tạo high-cardinality PII metric labels từ `correlationRef`.
+An opaque ID can link dozens of events or map back to a person via internal catalogs; least privilege and purpose still apply. Never build high-cardinality PII metric labels from `correlationRef`.
 
-### 14.5. Classification của envelope và payload
+### 14.5. Envelope and payload classification
 
-Envelope classification nên phản ánh payload và metadata theo chính sách; không coi toàn envelope safe chỉ vì payload không có direct PII. Nếu event body đã removed nhưng headers có `guardianPhone`, data disclosure vẫn xảy ra.
+Envelope classification should reflect both payload and metadata per policy; never assume the whole envelope is safe simply because the payload lacks direct PII. If an event body is stripped yet headers carry `guardianPhone`, disclosure still occurs.
 
 ### 14.6. Ordering/sequence metadata
 
-Event sequence per aggregate giúp consistency, nhưng keys/subject refs có thể bị re-identify. Hạn scope truy vấn và retention; no raw identities in route/topic names.
+Per-aggregate event sequences aid consistency, yet keys/subject refs risk re-identification. Bound query scopes and retention; keep raw identities out of route/topic names.
 
 ### 14.7. Sensitive event types
 
-Tên `LearnerMedicalSupportRequested` tự nó có thể tiết lộ category membership ngay cả khi payload chỉ chứa eventId. Cân nhắc topic access/naming/metadata classification và người đọc event headers.
+A name like `LearnerMedicalSupportRequested` can by itself reveal category membership even when the payload holds only `eventId`. Review topic access/naming/metadata classification and who reads event headers.
 
 ### 14.8. Multi-hop forwarding
 
-Message từ source đi broker A → integration middleware → broker B có thể giữ unknown fields, headers hoặc raw payload. Một consumer projection ở cuối không có nghĩa intermediary chưa nhận. Test các hops, serializer behavior và egress boundaries.
+Messages moving from source → broker A → integration middleware → broker B can retain unknown fields, headers, or raw payloads. Consumer projection at the final step does not mean intermediaries never saw raw data. Test all hops, serializer behaviors, and egress boundaries.
 
-## 15. Publisher-side projection và transactional outbox
+## 15. Publisher-side projection and transactional outbox
 
-### 15.1. Publisher chịu trách nhiệm đầu tiên
+### 15.1. Publishers bear primary responsibility
 
-Không giao mọi trách nhiệm data minimization cho consumer. Producer biết domain operation và intended integration contract, phải tạo **minimal message object** trước khi serialize/write outbox.
+Do not delegate all data minimization to consumers. Producers know the domain operation and intended integration contract and must construct a **minimal message object** before serializing/writing to the outbox.
 
-### 15.2. Event record riêng
+### 15.2. Dedicated event records
 
 ```java
 package com.example.learning.events;
@@ -936,9 +936,9 @@ public record LearnerStatusChangedV2(
 ) {}
 ```
 
-Không đưa entity JPA vào record hoặc dùng `Map<String,Object> entityAsJson`; explicit constructor/mapper và schema test dễ review hơn. Values như learnerRef vẫn sensitive/linkable.
+Never embed JPA entities in records or serialize `Map<String,Object> entityAsJson`; explicit constructors/mappers and schema tests are easier to review. Values like `learnerRef` remain sensitive/linkable.
 
-### 15.3. Mapping ở domain boundary
+### 15.3. Mapping at the domain boundary
 
 ```java
 public LearnerStatusChangedV2 toEvent(
@@ -954,7 +954,7 @@ public LearnerStatusChangedV2 toEvent(
 }
 ```
 
-`VerifiedStatusTransition` là app-specific type từ authorized, committed business operation. Không tạo `SUCCEEDED` event chỉ vì HTTP request accepted hoặc policy ALLOW, nếu actual state change chưa commit.
+`VerifiedStatusTransition` is an app-specific type produced by an authorized, committed business operation. Never emit a `SUCCEEDED` event merely because an HTTP request was accepted or policy returned ALLOW if the actual state change has not committed.
 
 ### 15.4. Transactional outbox
 
@@ -977,9 +977,9 @@ sequenceDiagram
     C->>C: Validate/authz/idempotent effect
 ```
 
-Để dùng một transaction thực sự, business rows và outbox phải nằm trong **cùng transactional resource**. Nếu lưu outbox ở database khác hoặc gửi Kafka trực tiếp trong transaction JPA mà không có distributed transaction/protocol đúng, không tự tuyên bố atomicity.
+For genuine single-transaction semantics, business rows and the outbox must reside in **the same transactional resource**. Storing the outbox in a separate DB or publishing directly to Kafka inside a JPA transaction without a proper distributed transaction/protocol does not guarantee atomicity.
 
-### 15.5. SQL outbox mẫu
+### 15.5. Sample SQL outbox
 
 ```sql
 CREATE TABLE app_outbox (
@@ -996,9 +996,9 @@ CREATE TABLE app_outbox (
 );
 ```
 
-Outbox **không phải nơi giữ full raw entities**. `payload_json` phải validated theo minimal event schema, không chứa secrets, arbitrary headers hoặc free text ngoài contract. Có IAM, encryption, TTL/reconciliation, retry và monitoring.
+Outboxes **are not storage for full raw entities**. `payload_json` must be validated against the minimal event schema, free of secrets, arbitrary headers, or out-of-contract free text. Enforce IAM, encryption, TTL/reconciliation, retries, and monitoring.
 
-### 15.6. SQL mutation cùng outbox
+### 15.6. SQL mutation alongside outbox
 
 ```sql
 BEGIN;
@@ -1009,8 +1009,8 @@ WHERE tenant_ref = :verified_tenant_ref
   AND learner_ref = :authorized_learner_ref
   AND account_status = :expected_prior_status;
 
--- Application/stored procedure phải xác nhận affected row count = 1
--- trước khi insert event và commit.
+-- The application or stored procedure must confirm affected row count = 1
+-- before inserting the event and committing.
 INSERT INTO app_outbox (
     event_id, event_type, schema_version,
     tenant_ref, purpose_ref, payload_json, created_at
@@ -1024,76 +1024,76 @@ VALUES (
 COMMIT;
 ```
 
-Ví dụ SQL không tự kiểm tra số hàng update; **ứng dụng phải rollback** nếu không đúng một hàng hoặc policy/state không hợp lệ. Chỉ ghi event describing outcome chính xác. Nếu rollback, outbox record cùng transaction cũng rollback; denied attempts có thể cần audit riêng theo policy.
+The SQL snippet does not itself check row counts; **the application must roll back** if not exactly one row changed or policy/state is invalid. Emit events describing only exact outcomes. On rollback, the outbox record rolls back in the same transaction; denied attempts may require separate auditing per policy.
 
-### 15.7. Exactly once không tự có
+### 15.7. Exactly-once is not automatic
 
-Outbox publisher có thể publish thành công rồi crash trước khi mark published, gây delivery lặp. Consumers cần idempotency theo eventId/operationRef, phiên bản aggregate, dedup và state transition checks. Không gọi hệ thống “exactly-once toàn end-to-end” chỉ vì dùng outbox.
+The outbox publisher can publish successfully and crash before marking published, causing duplicate deliveries. Consumers need idempotency by `eventId`/`operationRef`, aggregate version, deduplication, and state transition checks. Never claim "end-to-end exactly-once" merely because an outbox is used.
 
-### 15.8. Delivery ack khác business outcome
+### 15.8. Delivery ack differs from business outcome
 
-Broker ack chỉ xác nhận tới một boundary của broker, không chứng minh email đã gửi, consumer đã lưu, notification người dùng đã đọc hoặc downstream DB đã commit. Audit các stage với semantics riêng: `CREATED`, `PUBLISHED`, `CONSUMED`, `APPLIED`, `DELIVERED/UNKNOWN`.
+A broker ack confirms arrival at a broker boundary; it does not prove an email was sent, a consumer stored data, a user read a notification, or a downstream DB committed. Audit stages with distinct semantics: `CREATED`, `PUBLISHED`, `CONSUMED`, `APPLIED`, `DELIVERED`/`UNKNOWN`.
 
-## 16. Consumer projection và least privilege
+## 16. Consumer projection and least privilege
 
-### 16.1. Mỗi consumer có nhu cầu khác
+### 16.1. Each consumer has different needs
 
-`LearnerStatusChangedV2` có thể tới:
+`LearnerStatusChangedV2` might flow to:
 
-- Notification worker: recipientRef + newStatus.
-- Analytics: course/aggregate count sau approved transformation.
-- Search index: status indicator theo resource ACL.
+- Notification worker: `recipientRef` + `newStatus`.
+- Analytics: course/aggregate counts after approved transformations.
+- Search index: status indicator per resource ACL.
 - Security audit: safe action/status/actor refs.
 
-Không nên mọi consumer nhận full profile chỉ để tự chọn 2 fields. Cân nhắc distinct event contracts, audience-specific channels hoặc an internal enrichment API có scoped authorization.
+Do not force every consumer to receive full profiles just to pick 2 fields. Consider distinct event contracts, audience-specific channels, or an internal enrichment API with scoped authorization.
 
-### 16.2. Consumer-side minimization vẫn cần
+### 16.2. Consumer-side minimization remains necessary
 
-Khi consumer đã nhận minimal event, nó có thể:
+Even after receiving a minimal event, a consumer should:
 
-- Chỉ lưu fields cần vào read model.
-- Không ghi payload ra logs.
-- Không forward unknown/unapproved fields sang vendor.
-- Apply retention và subject/tenant scoping.
-- Delete downstream cache khi source updated/deleted.
+- Persist only needed fields into its read model.
+- Keep payloads out of logs.
+- Never forward unknown/unapproved fields to vendors.
+- Enforce retention and subject/tenant scoping.
+- Delete downstream caches when sources update/delete.
 
-Publisher projection **không thay** consumer processing restrictions.
+Publisher projection **does not replace** consumer processing restrictions.
 
-### 16.3. Enrichment không được phá mục đích
+### 16.3. Enrichment must not break purpose
 
-Consumer nhận `learnerRef` rồi gọi learner-service để lấy **full profile** là data expansion ngoài contract. Enrichment API phải purpose-scoped, field-allowlisted và audit; không để eventRef thành general-purpose data access token.
+A consumer receiving `learnerRef` and calling learner-service to pull **the full profile** represents out-of-contract data expansion. Enrichment APIs must be purpose-scoped, field-allowlisted, and audited; never let `eventRef` become a general-purpose data access token.
 
 ### 16.4. Versioned consumption
 
-Consumer cần validate required fields, event type/version, producer identity và tenant scope, không deserialize arbitrary JSON vào internal entity; unknown fields không được tự copy vào outgoing event. Với incompatibility, quarantine/review và ghi coverage gap, không silently drop.
+Consumers must validate required fields, event type/version, producer identity, and tenant scope rather than deserializing arbitrary JSON into internal entities; unknown fields must not auto-copy into outgoing events. On incompatibility, quarantine/review and log coverage gaps rather than silently dropping.
 
 ### 16.5. Consumer group isolation
 
-Kafka topic ACL / AMQP exchanges/queues nên xét producer/consumer identities, data classification và audience. Một worker chỉ cần notification events không nên đọc mọi topic grade/support/identity documents.
+Kafka topic ACLs / AMQP exchanges/queues should reflect producer/consumer identities, data classification, and audience. A worker needing only notification events must not read topics holding grades, support notes, or identity documents.
 
 ### 16.6. Consumer caching/read models
 
-Một projection read model chứa stable IDs hoặc status history vẫn có retention và access rules. Mỗi service có backup/replica/search index; xóa source không tự xóa tất cả downstream copies.
+A projected read model holding stable IDs or status history still carries retention and access rules. Each service has backups/replicas/search indexes; deleting the source does not erase all downstream copies.
 
 ### 16.7. Replayed events
 
-Khi replay events cũ qua consumer mới, có thể gặp schema cũ chứa PII hoặc deleted subject. Cần replay authorization, schema handling, retention policy và deletion tombstones/epochs để không tái tạo dữ liệu đã được xóa hợp lệ.
+Replaying old events through a new consumer may surface legacy schemas containing PII or deleted subjects. Enforce replay authorization, schema handling, retention policies, and deletion tombstones/epochs so lawfully deleted data is never recreated.
 
 ### 16.8. Consumer error paths
 
-Không log whole deserialization failure payload. Use eventId, schemaRef, validation reason, producerRef, safe field paths và protected evidence refs. Nếu cần raw payload để forensic, giữ restricted short-lived access và audit case.
+Never log whole deserialization failure payloads. Emit `eventId`, `schemaRef`, validation reason, `producerRef`, safe field paths, and protected evidence refs. If raw payloads are truly needed for forensics, hold them under restricted short-lived access and case audits.
 
-## 17. Message schema evolution: compatible không đồng nghĩa ít dữ liệu
+## 17. Message schema evolution: compatible does not mean minimized
 
-### 17.1. Ba chiều cần review
+### 17.1. Three dimensions to review
 
-1. **Wire/serializer compatibility:** Old/new readers có đọc được không?
-2. **Business/semantic compatibility:** Ý nghĩa field/event có đổi không?
-3. **Privacy/security compatibility:** New/old audiences có nhìn thấy fields không được phép không?
+1. **Wire/serializer compatibility:** Can old/new readers parse it?
+2. **Business/semantic compatibility:** Did field/event meanings change?
+3. **Privacy/security compatibility:** Can new/old audiences observe unauthorized fields?
 
-Một optional field `guardianPhone` thêm vào JSON event có thể backward-compatible về parse, nhưng privacy-breaking khi topic đã có nhiều consumers không được xem contact.
+Adding an optional `guardianPhone` field to a JSON event may be parse-compatible yet privacy-breaking if the topic holds consumers barred from seeing contacts.
 
-### 17.2. JSON Schema và `additionalProperties`
+### 17.2. JSON Schema and `additionalProperties`
 
 ```json
 {
@@ -1112,27 +1112,27 @@ Một optional field `guardianPhone` thêm vào JSON event có thể backward-co
 }
 ```
 
-`additionalProperties:false` giúp kiểm một object ở schema này khi validator thực sự chạy. Nó **không thay** authz, payload classification, nested schemas hoặc actual serialization; JSON Schema `format` validation behavior cũng tùy validator/config.
+`additionalProperties:false` validates one object under this schema when the validator actually executes. It **does not replace** authz, payload classification, nested schemas, or actual serialization; JSON Schema `format` behavior also varies by validator/config.
 
 ### 17.3. Avro
 
-Avro schemas có fields/defaults và compatibility rules tùy registry/subject config. Một consumer có thể đọc fields mới hoặc không, tùy writer/reader schema; không kết luận mọi serializer tự discard sensitive data ở broker. Review exact topic/subject versions và payload bytes.
+Avro schemas define fields/defaults and compatibility rules per registry/subject config. Consumers may read new fields or skip them depending on writer/reader schemas; never conclude serializers strip sensitive data at the broker. Inspect exact topic/subject versions and payload bytes.
 
 ### 17.4. Protobuf
 
-Giữ field numbers ổn định; khi remove field nên reserve number/name theo hướng dẫn Protobuf. Tuy nhiên một schema mới thêm sensitive field dù parse-compatible vẫn cần recipient authorization và egress review.
+Keep field numbers stable; reserve numbers/names per Protobuf guidance when removing fields. Yet a new schema adding a sensitive field—even if parse-compatible—still requires recipient authorization and egress review.
 
 ### 17.5. Event semantic drift
 
-`courseCompleted=true` có thể trước nghĩa “đã vượt qua tất cả bài kiểm tra”, sau đổi thành “đã xem hết video”. Nếu không đổi contract/semantic version, consumers có thể đưa ra quyết định sai. Versioning không chỉ bảo vệ parser, mà cả dữ liệu và nghiệp vụ.
+`courseCompleted=true` might once mean "passed all exams" and later change to "watched all videos." Without updating contract/semantic versions, consumers make flawed decisions. Versioning protects both parsers and business/data integrity.
 
 ### 17.6. Deprecation vs deletion
 
-Xóa field khỏi new schema không xóa old events trong retained topics/DLQ/backups. Cần inventory historical versions, retention, consumer replay compatibility và incident/disposition khi field cũ từng nhạy.
+Removing a field from a new schema does not remove old events in retained topics/DLQs/backups. Inventory historical versions, retention, consumer replay compatibility, and incident/disposition steps if retired fields were sensitive.
 
-### 17.7. Optional fields và defaults
+### 17.7. Optional fields and defaults
 
-Một field missing không nên mặc định thành `classification=PUBLIC` hoặc `decision=ALLOW`. Dùng unknown/review state khi thiếu security-relevant metadata; defaulting cho compatibility chỉ hợp lệ nếu preserve security semantics.
+A missing field must not default to `classification=PUBLIC` or `decision=ALLOW`. Use unknown/review states when security-relevant metadata is missing; defaulting for compatibility is valid only if it preserves security semantics.
 
 ### 17.8. Schema review gate
 
@@ -1160,15 +1160,15 @@ event_schema_review:
   privacy_review_state: APPROVED_FOR_SCOPE
 ```
 
-Hai loại review phải được xác thực bởi pipeline, không chỉ file YAML. Thêm consumer group mới cần đánh giá audience và historical event access.
+Both reviews must be verified by the pipeline, not merely a YAML file. Adding a new consumer group requires assessing audience and historical event access.
 
-## 18. CDC và database change event: điểm dễ copy dữ liệu thừa
+## 18. CDC and database change events: prime sources of excess data copying
 
-### 18.1. CDC không phải domain projection mặc định
+### 18.1. CDC is not a default domain projection
 
-Change Data Capture thường phản ánh row-level updates từ DB/transaction log. Một event có thể chứa before/after image, table/schema, key, operation code, timestamps, source metadata. Nếu bảng learner chứa email, phone, document refs, CDC có thể chuyển chúng sang broker dù consumer chỉ cần `status`.
+Change Data Capture typically mirrors row-level updates from DB/transaction logs. Events can hold before/after images, table/schema names, keys, operation codes, timestamps, and source metadata. If the learner table stores email, phone, and document refs, CDC can push them onto the broker even when consumers only want `status`.
 
-### 18.2. Before/after image
+### 18.2. Before/after images
 
 ```json
 {
@@ -1186,48 +1186,48 @@ Change Data Capture thường phản ánh row-level updates từ DB/transaction 
 }
 ```
 
-Synthetic CDC-style JSON, không phải raw event contract của một connector cụ thể. Dù email không đổi, nó vẫn có mặt trong before/after payload và có thể được lưu ở retention dài.
+Synthetic CDC-style JSON, not a specific connector's raw contract. Even though `email` didn't change, it appears in both before and after payloads and may remain under long retention.
 
-### 18.3. Projection và filtering
+### 18.3. Projection and filtering
 
-Một số connectors/transforms hỗ trợ include/exclude columns/fields hoặc route by table, nhưng semantics/version thay đổi. Cần kiểm:
+Some connectors/transforms support column/field include/exclude or table routing, though semantics vary by version. Verify:
 
-- Source snapshot phase và streaming phase.
-- Before/after availability theo DB replica identity/config.
-- Message key, header, schema registry metadata.
+- Source snapshot phase and streaming phase.
+- Before/after availability per DB replica identity/config.
+- Message keys, headers, and schema registry metadata.
 - Rebalancing/resnapshot/replay behavior.
-- DLQ on failure và raw original copies.
-- New database column auto-inclusion.
+- Failure DLQs and raw original copies.
+- Auto-inclusion of newly added database columns.
 
-Không mặc định một whitelist config bao phủ snapshot history hoặc internal connector logs.
+Never assume an allowlist config covers snapshot history or internal connector logs.
 
-### 18.4. Không dùng full CDC topic làm partner API
+### 18.4. Never use full CDC topics as partner APIs
 
-CDC phục vụ data synchronization trong restricted trust zone. Đối tác nên nhận integration event/data product đã review riêng, không subscribe trực tiếp raw learner table stream chỉ vì thuận tiện.
+CDC serves data synchronization within restricted trust zones. Partners should receive separately reviewed integration events/data products rather than subscribing directly to raw learner table streams for convenience.
 
 ### 18.5. Topic partitioning/keys
 
-Đặt Kafka key là `learnerRef` có thể cần ordering per learner nhưng tạo linkability; không dùng email làm key. Review category, producer/consumer roles, retention và partitioner/monitoring visibility. Nếu dùng hash, nhớ digest vẫn linkable.
+Using `learnerRef` as a Kafka key may ensure per-learner ordering yet introduces linkability; never use email as a key. Review category, producer/consumer roles, retention, and partitioner/monitoring visibility. If hashing, remember digests remain linkable.
 
-### 18.6. Tombstones và log compaction
+### 18.6. Tombstones and log compaction
 
-Kafka compacted topics có thể giữ latest value per key, tombstones hỗ trợ deletion semantics trong một số cấu hình; retention/compaction timing không đảm bảo mọi disk backups/mirrors/DLQs đã bị xóa. Consumer phải xử lý delete events/idempotency và replays theo mục đích.
+Kafka compacted topics keep the latest value per key, with tombstones supporting deletion semantics in certain setups; retention/compaction timing does not guarantee immediate deletion across disk backups/mirrors/DLQs. Consumers must handle delete events/idempotency and replays per purpose.
 
 ### 18.7. Schema drift
 
-Khi nguồn thêm `guardian_phone`, CI/CD không nên để raw CDC tự thêm field lên partner topic mà không review. Tách internal CDC và external projection channels, kiểm actual messages và field allowlists.
+When a source adds `guardian_phone`, CI/CD must prevent raw CDC from auto-pushing that field onto partner topics without review. Separate internal CDC from external projection channels and verify live messages and field allowlists.
 
 ### 18.8. Snapshot re-ingestion
 
-Resnapshot sau restore có thể phát lại records đã bị xóa hợp lệ nếu nguồn snapshot cũ. Cần deletion ledger/epoch reconciliation, versioned catalog và các consumer postconditions; không chỉ dựa Kafka consumer offset.
+A resnapshot after restore can re-emit lawfully deleted records if taken from an older snapshot. Require deletion ledger/epoch reconciliation, versioned catalogs, and consumer postconditions rather than relying solely on Kafka consumer offsets.
 
-## 19. DLQ, retry, broker logs và telemetry
+## 19. DLQs, retries, broker logs, and telemetry
 
-### 19.1. DLQ có thể trở thành kho PII ngoài dự kiến
+### 19.1. DLQs can become unintended PII stores
 
-Khi serialize/validate event lỗi, một middleware có thể ghi **nguyên message** vào dead-letter queue cùng error headers. Nếu source topic chứa dữ liệu nhạy, DLQ có thể được đọc bởi vận hành viên rộng hơn hoặc giữ lâu hơn. Áp classification, IAM, retention/TTL, encryption và payload minimization.
+When serialization/validation fails, middleware often writes **the entire message** into a dead-letter queue with error headers. If the source topic carries sensitive data, the DLQ may be readable by broader operators or kept longer. Enforce classification, IAM, retention/TTL, encryption, and payload minimization.
 
-### 19.2. Ghi lỗi tối thiểu
+### 19.2. Minimal error logging
 
 ```json
 {
@@ -1242,58 +1242,58 @@ Khi serialize/validate event lỗi, một middleware có thể ghi **nguyên mes
 }
 ```
 
-Nếu raw event cần retain để sửa lỗi hợp lệ, để ở quarantined storage có quyền/TTL riêng, không copy vào error string/ticket/chat. `rawPayloadInLog=false` là cấu trúc mô tả, không thay kiểm chứng logs.
+If raw events must be retained for legitimate error remediation, store them in quarantined storage with separate permissions/TTL, never copying into error strings/tickets/chats. `rawPayloadInLog=false` is a descriptive field, not a substitute for inspecting actual logs.
 
-### 19.3. Retry không được enrich thừa
+### 19.3. Retries must not over-enrich
 
-Một retry middleware nhận event ID và gọi `GET /learners/{id}` để lấy whole entity nhằm tái tạo message có thể tạo PII amplification. Replay phải dùng minimal approved event hoặc protected exact reference theo contract, không mở rộng do tiện debug.
+A retry middleware receiving an event ID and calling `GET /learners/{id}` for the whole entity to rebuild a message causes PII amplification. Replays must use minimal approved events or protected exact references per contract, never widening data for debugging ease.
 
 ### 19.4. Broker error headers
 
-Serialization exceptions có thể chứa full message/truncated bytes hoặc sensitive field names/values; client libraries/connectors có options khác nhau. Review actual emitted logs/test errors bằng synthetic canaries.
+Serialization exceptions can carry full messages/truncated bytes or sensitive field names/values; client libraries/connectors have varying options. Inspect actual emitted logs/test errors using synthetic canaries.
 
 ### 19.5. Tracing baggage
 
-Đừng dùng `email`, `nationalId` hoặc whole message payload làm OpenTelemetry span attributes/baggage hoặc metrics labels. Dùng opaque correlationRef/eventRef và safe reason codes; baggage truyền tới nhiều downstream services, dễ vượt purpose.
+Never put `email`, `nationalId`, or whole message payloads into OpenTelemetry span attributes/baggage or metric labels. Use opaque `correlationRef`/`eventRef` and safe reason codes; baggage propagates across many downstream services and easily exceeds purpose.
 
 ### 19.6. High-cardinality metrics
 
-Metrics cần đếm eventType/schemaVersion/producer/outcome chứ không label per-person email/token. High cardinality vừa tốn tài nguyên vừa lộ behavioral metadata.
+Metrics should count `eventType`/`schemaVersion`/producer/outcome, never label per-person email/tokens. High cardinality wastes resources and exposes behavioral metadata.
 
-### 19.7. DLQ reprocessing và redaction
+### 19.7. DLQ reprocessing and redaction
 
-Nếu event schema thay, khi re-drive DLQ phải revalidate against current contract/recipient policy. Đừng re-publish raw legacy event vì parser mới “chịu được” fields. Cần idempotency, provenance và retention/incident controls.
+If an event schema changes, re-driving a DLQ must revalidate against current contracts/recipient policies. Never republish raw legacy events just because a newer parser "tolerates" the fields. Require idempotency, provenance, and retention/incident controls.
 
-### 19.8. Monitoring gap
+### 19.8. Monitoring gaps
 
-Nếu projector/validator down và raw producer vẫn publish, có thể rò trước khi detector phục hồi. Chọn safe failure policy theo risk tier: block/defer high-risk outbound, restricted durable queue nếu phù hợp, alert/coverage. Không âm thầm fail open cho external release.
+If a projector/validator goes down while raw producers keep publishing, leaks occur before detectors recover. Pick safe failure policies per risk tier: block/defer high-risk outbound, use a restricted durable queue where appropriate, alert, and report coverage. Never silently fail open on external releases.
 
-## 20. Masking, redaction, tokenization và aggregate projection
+## 20. Masking, redaction, tokenization, and aggregate projection
 
-### 20.1. Bỏ trường thường tốt hơn che trường
+### 20.1. Dropping a field usually beats masking it
 
-Nếu notification worker chỉ cần biết `recipientRef` để gọi scoped contact service, không gửi masked email; nó không giúp gửi thông báo và vẫn có thể linkable. Nếu support UI cần xác minh một phần địa chỉ, masking có thể có ích nhưng không cho cả backend nhận dữ liệu thừa.
+If a notification worker only needs `recipientRef` to call a scoped contact service, do not pass a masked email; it cannot deliver notifications and stays linkable. If a support UI needs partial address verification, masking helps without exposing excess data to the entire backend.
 
-### 20.2. Masking theo actor/purpose
+### 20.2. Masking by actor/purpose
 
-| Trường | Learner self | Assigned support | Partner reporting |
+| Field | Learner self | Assigned support | Partner reporting |
 | --- | --- | --- | --- |
-| Email | Full nếu use case cần | Masked/truncated khi đủ | Omit |
-| Grade | Chính học viên, theo quyền | Omit nếu không liên quan | Aggregate only |
-| Guardian phone | Theo policy/authorization | Omit hoặc masked per case | Omit |
-| Learner ref | Context/internal | Opaque case ref nếu cần | Omit |
-| Completion date | Record-level theo quyền | Omit | Quarter/group |
+| Email | Full if needed by use case | Masked/truncated when sufficient | Omit |
+| Grade | Learner themselves, per rights | Omit if unrelated | Aggregate only |
+| Guardian phone | Per policy/authorization | Omit or masked per case | Omit |
+| Learner ref | Context/internal | Opaque case ref if needed | Omit |
+| Completion date | Record-level per rights | Omit | Quarter/group |
 | Support note | Authorized case only | Assigned case redacted as needed | Omit |
 
-Các trường hợp minh họa; áp dụng pháp lý/tuổi và quyền phụ huynh theo chính sách cụ thể.
+Illustrative scenarios; apply age/legal/parental rights under specific governing policies.
 
-### 20.3. HMAC/hash không tự anonymous
+### 20.3. HMAC/hashing is not automatically anonymous
 
-`SHA-256(email)` vẫn có thể bị dictionary lookup; `HMAC_k(email)` giảm guessing đối với actor không có key nhưng output stable vẫn nối events, và key holder có thể map. Không dùng stable hash pseudonym làm default public event key.
+`SHA-256(email)` remains vulnerable to dictionary lookups; `HMAC_k(email)` resists guessing by actors lacking the key, yet stable outputs still link events and key holders can reverse-map. Never use stable hash pseudonyms as default public event keys.
 
-### 20.4. Dynamic masking không giống static DTO
+### 20.4. Dynamic masking differs from static DTOs
 
-Một role-aware mapper có thể thay email thành partially masked string; tuy nhiên field vẫn tồn tại ở response, và rules phải áp đúng người/tenant/purpose. Với data không cần, **omit** field tốt hơn.
+A role-aware mapper might replace an email with a partially masked string; however, the field still exists in the response and rules must match the exact principal/tenant/purpose. For unneeded data, **omitting** the field is preferable.
 
 ### 20.5. Aggregate outputs
 
@@ -1308,21 +1308,21 @@ WHERE tenant_ref = :verified_tenant_ref
 GROUP BY course_group, date_trunc('quarter', completed_at);
 ```
 
-Query dùng learnerRef trong restricted compute để dedup, không đưa IDs vào result. Vẫn cần business denominator, small-cell/differencing review, prior releases và authorization. Một aggregate count 1 không tự an toàn để public.
+The query uses `learnerRef` inside restricted compute to deduplicate without emitting IDs in results. Business denominators, small-cell/differencing reviews, prior releases, and authorization still apply. An aggregate count of 1 is not automatically safe to publish.
 
 ### 20.6. Differential privacy
 
-Nếu output là statistics cần formal DP, phải chọn unit of privacy, adjacency, contribution bounds, mechanism, ε/δ, composition và budget tracking. Thêm arbitrary random noise vào counts không tự là DP; DP không bảo vệ raw payload trong message logs.
+If statistical outputs require formal DP, select the unit of privacy, adjacency, contribution bounds, mechanism, $\varepsilon/\delta$, composition, and budget tracking. Adding arbitrary random noise to counts is not DP; DP does not protect raw payloads in message logs.
 
-### 20.7. Redaction ở free text
+### 20.7. Free-text redaction
 
-`supportNote` có thể chứa tên/địa chỉ dù schema chỉ là `TEXT`. Regex/NER/LLM-assisted redaction có false negatives; tốt nhất không đưa free-text vào event nếu purpose không cần. Nếu cần, restricted processing và review contextual identifiers, không đưa matched raw values vào logs.
+`supportNote` can contain names/addresses even if the schema specifies `TEXT`. Regex/NER/LLM-assisted redaction has false negatives; best practice is omitting free text from events when unneeded. When needed, restrict processing and review contextual identifiers without logging matched raw values.
 
-### 20.8. Quá mức minimization có thể sai nghiệp vụ
+### 20.8. Over-minimization can break business utility
 
-Một instructor phải thấy grade chính xác cho lớp được phân công; không randomize điểm thật chỉ để giảm PII. Chọn authorized view với right data; còn partner báo cáo dùng aggregate hoặc controlled research access phù hợp.
+An instructor must see exact grades for assigned classes; never randomize real grades to reduce PII. Choose authorized views with accurate data; partner reporting uses aggregates or controlled research access where appropriate.
 
-## 21. Nested fields, collections, maps và derived properties
+## 21. Nested fields, collections, maps, and derived properties
 
 ### 21.1. Nested JSON
 
@@ -1341,141 +1341,141 @@ Một instructor phải thấy grade chính xác cho lớp được phân công;
 }
 ```
 
-Một mapper loại top-level `email` nhưng trả whole `preferences` thì nested contact vẫn lộ. Contract phải kiểm nested paths và unknown keys, không chỉ root field names.
+A mapper dropping top-level `email` while returning all of `preferences` still leaks nested contacts. Contracts must enforce nested paths and unknown keys, not only root field names.
 
 ### 21.2. Recursive projection
 
-Một response `CourseDto` chứa `InstructorDto`, `LearnerDto[]` và nested `contactInfo` có thể mở data qua relationships. Field policy áp **toàn output graph**; không gắn whitelist cho object gốc mà bỏ qua child serializers.
+A `CourseDto` holding `InstructorDto`, `LearnerDto[]`, and nested `contactInfo` can leak data through relationships. Apply field policies across **the entire output graph**; never allowlist the root while ignoring child serializers.
 
 ### 21.3. Dynamic maps
 
-`Map<String,Object> customFields` có thể thêm keys không báo migration. Với external API, dùng typed JSON Schema, allowlist/transform, reject unapproved paths và fallback conservative `REVIEW_REQUIRED`.
+`Map<String,Object> customFields` can introduce keys without migration notices. For external APIs, enforce typed JSON Schemas, allowlists/transforms, reject unapproved paths, and fall back conservatively to `REVIEW_REQUIRED`.
 
-### 21.4. Arrays và cardinality
+### 21.4. Arrays and cardinality
 
-Một list `students[]` có thể tiết lộ membership dù chỉ chứa opaque IDs; một count/list length cũng có thể lộ cohort nhỏ. Data classification cần xem cả value, collection size và cross-query differences.
+A `students[]` list can disclose membership even with opaque IDs; array length/counts can reveal small cohorts. Classification must assess values, collection sizes, and cross-query differences.
 
 ### 21.5. Derived fields
 
-`dropoutRisk`, `lastActiveAt`, `averageGrade`, `contactHash` và embeddings có thể là information nhạy/linkable. Không suy output PUBLIC chỉ vì derived function bỏ direct identifier.
+`dropoutRisk`, `lastActiveAt`, `averageGrade`, `contactHash`, and embeddings can be sensitive/linkable. Never treat outputs as `PUBLIC` merely because a derived function stripped direct identifiers.
 
 ### 21.6. Field aliases
 
-`contactKey` đổi tên từ email; `userFingerprint` tạo từ IP/device; `riskIndicator` từ support notes. Scanner dựa tên cột có thể bỏ sót. Dùng semantic lineage và domain review, không tin aliases.
+`contactKey` renamed from email; `userFingerprint` built from IP/device; `riskIndicator` derived from support notes. Column-name scanners miss these. Rely on semantic lineage and domain reviews rather than trusting aliases.
 
 ### 21.7. Null/missing fields
 
-Field value `null` vẫn có thể tiết lộ user chưa xác minh/không tham gia; error differences cũng có thể gây inference. Xác định contract cho omitted/null/default để không vô tình tạo side channel hoặc phá business semantics.
+A `null` value can reveal an unverified/non-participating user; error differences can leak via inference. Define contracts for omitted/null/default states so they neither create side channels nor break business semantics.
 
 ### 21.8. Nested projection testing
 
-Tạo synthetic records với direct PII ở root, child object, array, arbitrary JSON key và string value. Verify all serializers/representations, including exceptions/traces, không chỉ kiểm field header.
+Seed synthetic records with direct PII at root, child objects, arrays, arbitrary JSON keys, and string values. Verify all serializers/representations, including exceptions/traces, rather than checking only header fields.
 
-## 22. Attachments, binary data và signed URLs
+## 22. Attachments, binary data, and signed URLs
 
-### 22.1. File reference không tự vô hại
+### 22.1. File references are not inherently harmless
 
-Một `verificationDocumentRef`, `certificateDownloadUrl`, `supportAttachmentId` có thể dẫn tới tài liệu chứa PII. Không trả raw object storage path hoặc signed URL cho consumer không có quyền. Classification của reference phụ thuộc khả năng truy cập, resolver và content.
+A `verificationDocumentRef`, `certificateDownloadUrl`, or `supportAttachmentId` can lead to PII-bearing documents. Never emit raw object storage paths or signed URLs to unauthorized consumers. A reference's classification depends on reachability, resolvers, and content.
 
-### 22.2. Signed URL là capability
+### 22.2. Signed URLs are capabilities
 
-Một signed URL có thể cho ai sở hữu link truy cập trong TTL/scope nhất định. Không ghi full URL/query signature trong HTTP response không được phép, broker payload, logs hay tracing. Nếu cần, dùng issuanceRef/assetRef, expiration và trusted server-side authorization.
+A signed URL grants anyone holding the link access within its TTL/scope. Never log or emit full URLs/query signatures in unauthorized HTTP responses, broker payloads, logs, or traces. Where needed, use `issuanceRef`/`assetRef`, expiration, and trusted server-side authorization.
 
-### 22.3. File nội dung phụ
+### 22.3. Embedded secondary file contents
 
-PDF có text layer/comment/metadata; XLSX có hidden sheets/formulas; ảnh có EXIF; ZIP có nested files. Một API chỉ projection metadata JSON nhưng cho tải full file có thể lộ nhiều hơn. Có riêng content transformation/review nếu cần tạo phiên bản public.
+PDFs hold text layers/comments/metadata; XLSX files hold hidden sheets/formulas; images hold EXIF; ZIPs hold nested files. An API projecting JSON metadata while letting users download raw files can expose much more. Run content transformation/review before producing public versions.
 
 ### 22.4. Streaming exports
 
-Với CSV/XLSX/ZIP, validate approved fields/rows trước khi stream ra public/partner. Nếu bắt đầu stream rồi phát hiện field cấm ở cuối, dữ liệu trước đó có thể đã tới recipient, không thể thu hồi. Thiết kế private candidate → validate → approve → publish exact artifact.
+For CSV/XLSX/ZIP, validate approved fields/rows before streaming to public/partners. Streaming first and catching a forbidden field at the end means earlier data already reached the recipient and cannot be recalled. Design private candidate → validate → approve → publish exact artifact.
 
 ### 22.5. Thumbnails/previews
 
-Một response chỉ có thumbnail URL có thể trỏ tới bản gốc, metadata hoặc preview cache có ACL khác. Kiểm effective access, CDN cache, object version và deletion/retention.
+A response carrying only a thumbnail URL might point to originals, metadata, or preview caches with looser ACLs. Verify effective access, CDN caches, object versions, and deletion/retention.
 
 ### 22.6. Webhook attachments
 
-Không gửi full gradebook PDF trong webhook “course completed”. Gửi eventRef/approved status và để recipient dùng scoped API nếu thật cần document. URL fetch phải enforce authz; không cấp anonymous raw file access.
+Never send full gradebook PDFs in "course completed" webhooks. Send `eventRef`/approved status and let recipients call a scoped API if the document is genuinely needed. URL fetches must enforce authz; never grant anonymous raw file access.
 
-### 22.7. Error feedback không echo content
+### 22.7. Error feedback must not echo content
 
-Nếu file scan thất bại, error nên chứa category/format/assetRef và `UNINSPECTABLE`, không append base64 bytes hoặc OCR text vào log. Không coi unscannable content là clean.
+If a file scan fails, errors should report category/format/`assetRef` and `UNINSPECTABLE`, never appending base64 bytes or OCR text to logs. Never treat unscannable content as clean.
 
-### 22.8. Binary message codec
+### 22.8. Binary message codecs
 
-Protobuf/Avro/binary encoding không làm nội dung bí mật, chỉ đổi representation. Message classification và projection vẫn áp như với JSON, kể cả when opaque to monitoring pipeline.
+Protobuf/Avro/binary encodings do not make content confidential; they only change representation. Message classification and projection still apply as in JSON, even when opaque to monitoring pipelines.
 
-## 23. Phân loại field trong request, headers, URL và message metadata
+## 23. Field classification in requests, headers, URLs, and message metadata
 
-### 23.1. Các vị trí cần inventory
+### 23.1. Locations to inventory
 
-| Surface | Ví dụ rủi ro | Giảm thiểu |
+| Surface | Example risk | Mitigation |
 | --- | --- | --- |
 | URL path | Raw email/account identifiers | Opaque resource refs, scoped lookup |
-| Query params | Sensitive filter values | Avoid PII in URL, safe logging |
+| Query params | Sensitive filter values | Avoid PII in URLs, safe logging |
 | Request body | Role/tenant mass assignment | Typed request DTO + authorization |
-| HTTP headers | Authorization, cookies, API key | No logging/forwarding outside purpose |
+| HTTP headers | Authorization, cookies, API keys | No logging/forwarding outside purpose |
 | Response body | Excessive DTO fields | Output contract/projection |
-| Response headers | Signed link, unsafe cache metadata | Header validation and cache policy |
+| Response headers | Signed links, unsafe cache metadata | Header validation and cache policy |
 | Broker payload | Full entity/CDC row image | Minimal event contract |
 | Broker key | Email as partition key | Opaque scoped key, access review |
-| Broker headers | JWT/raw URL/PII | Safe metadata allowlist |
+| Broker headers | JWT/raw URLs/PII | Safe metadata allowlist |
 | Schema registry | Descriptions/examples with real PII | Synthetic examples, restricted metadata |
 | DLQ/errors | Original payload + stacktrace | Restricted quarantine, safe error metadata |
 | Metrics/traces | Per-user labels/raw prompts | Aggregate tags and protected evidence |
 
 ### 23.2. Request source security
 
-Một server không chỉ cấm raw PII trong response; còn phải hạn data collection ở input. Nếu một API chỉ cần courseRef, không yêu cầu client gửi full learner profile. Contract validation có thể reject extraneous sensitive fields trước khi process/store.
+Servers must not only ban raw PII in responses, but also restrict input collection. If an API needs only `courseRef`, never ask clients for full learner profiles. Contract validation can reject extraneous sensitive fields before processing/storage.
 
-### 23.3. Sensitive identifiers trên URL
+### 23.3. Sensitive identifiers in URLs
 
-Opaque IDs giúp tránh direct PII nhưng vẫn có thể bị enumerate hoặc map qua public sources. API phải kiểm authz và không cho query arbitrary IDs. Chỉ “khó đoán” ID không là access control.
+Opaque IDs avoid direct PII yet can still be enumerated or mapped via public sources. APIs must check authz and disallow querying arbitrary IDs. Hard-to-guess IDs alone are not access control.
 
 ### 23.4. Query filter side channels
 
-Người dùng có thể suy email/riskScore qua `?filter=email=="x"` và count/latency dù field không được trả. Restrict filters/sorts/predicates theo classification và purpose, kiểm count metadata/rate limits và query combination disclosure.
+Users can infer email/`riskScore` via `?filter=email=="x"` plus counts/latency even if the field is never returned. Restrict filters/sorts/predicates by classification and purpose, and control count metadata, rate limits, and query combinations.
 
-### 23.5. Headers và tracing propagation
+### 23.5. Headers and tracing propagation
 
-Một reverse proxy có thể copy request headers vào tracing baggage/ticket/debug logs. Cần structured allowlist (ví dụ traceRef, serviceRef), redact Authorization/Cookie/signed credentials và review third-party APM integrations.
+A reverse proxy can copy request headers into tracing baggage/tickets/debug logs. Enforce structured allowlists (e.g., `traceRef`, `serviceRef`), strip `Authorization`/`Cookie`/signed credentials, and audit third-party APM integrations.
 
-### 23.6. Topic names và routing keys
+### 23.6. Topic names and routing keys
 
-Đừng tạo `topic.learner.EMAIL` hoặc routingKey chứa national ID. Topic metadata/ACL/retention độc lập body và có thể hiển thị rộng. Dùng stable non-PII topic names và approved routing references.
+Never create `topic.learner.EMAIL` or routing keys holding national IDs. Topic metadata/ACLs/retention exist independently of bodies and may be broadly visible. Use stable non-PII topic names and approved routing references.
 
 ### 23.7. Message schema examples
 
-Không copy sample event lấy production có real email/grade vào registry docs/tests. Dùng synthetic fixtures và safe field names, có retention của schema snapshots và change history.
+Never copy production event samples with real emails/grades into registry docs/tests. Use synthetic fixtures and safe field names, governing retention of schema snapshots and change history.
 
 ### 23.8. End-to-end field inventory
 
-Một field có thể đổi tên dọc đường: `email → contact → recipient → deliveryAddress`. Classification và data lineage phải theo semantics, không mất ở alias hoặc transformation; review copy/retention ở mỗi hop.
+A field can change names along the path: `email → contact → recipient → deliveryAddress`. Classification and data lineage must follow semantics rather than vanishing at aliases or transformations; review copies/retention at every hop.
 
-## 24. Retention, deletion và những bản sao sinh từ projection
+## 24. Retention, deletion, and copies spawned from projections
 
-### 24.1. Projection không tự xóa bản gốc
+### 24.1. Projection does not delete the original
 
-Một API trả ba fields không xóa source columns, read replica hay full entity trong cache. Một event đã lọc fields ở publisher không xóa events cũ hoặc CDC streams. Cần inventory data lifecycle:
+An API returning three fields does not erase source columns, read replicas, or full entities in caches. A publisher filtering event fields does not erase old events or CDC streams. Maintain a data lifecycle inventory:
 
-| Tài sản | Vòng đời cần quản lý |
+| Asset | Lifecycle to govern |
 | --- | --- |
-| Database source | Retention theo field/category và hold |
-| API cache | Key auth/tenant scope, TTL, invalidation |
+| Database source | Retention by field/category and holds |
+| API cache | Auth/tenant-scoped keys, TTL, invalidation |
 | HTTP gateway logs | Safe metadata retention, no raw PII |
-| Durable outbox | Event payload tối thiểu, retry window, expiry |
-| Broker topic | TTL/compaction, ACL, historical versions |
+| Durable outbox | Minimal event payloads, retry windows, expiry |
+| Broker topic | TTL/compaction, ACLs, historical versions |
 | Consumer read model | Purpose-specific data, deletion propagation |
-| DLQ/quarantine | Restricted raw exceptions, retention và access |
+| DLQ/quarantine | Restricted raw exceptions, retention and access |
 | BI/warehouse | Data lineage, derived fields, archived copies |
-| Object exports | Exact approved version, recipient, expiry |
+| Object exports | Exact approved versions, recipients, expiry |
 | Backups/replicas | Restore controls, deletion reconciliation |
-| AI datasets/vector indexes | Source linkage, deletion and reindex |
+| AI datasets/vector indexes | Source linkage, deletion and reindexing |
 | External vendor | Contractual disposal/confirmation, limitations |
 
-### 24.2. Data minimization giảm tác động xóa
+### 24.2. Data minimization reduces deletion blast radius
 
-Nếu event chỉ có `status` và opaque subjectRef, downstream có ít giá trị nhạy cần xử lý hơn. Tuy nhiên subjectRef vẫn linkable và events có thể có lịch sử hành vi; retention/rights không biến mất.
+When events hold only `status` and opaque `subjectRef`, downstream has fewer sensitive values to purge. Nevertheless, `subjectRef` remains linkable and events hold behavioral history; retention/rights still apply.
 
 ### 24.3. Deletion events
 
@@ -1492,7 +1492,7 @@ Nếu event chỉ có `status` và opaque subjectRef, downstream có ít giá tr
 }
 ```
 
-Không gửi toàn hồ sơ đang cần xóa hoặc raw email trong deletion event. Event này chỉ là **request/dispatch**, không chứng minh target DB, feature store hay broker history đã xóa.
+Never send the whole profile slated for deletion or raw email inside deletion events. This event is only a **request/dispatch**; it does not prove target DBs, feature stores, or broker history are purged.
 
 ### 24.4. Deletion state machine
 
@@ -1505,94 +1505,94 @@ DELETION_SCOPE_RESOLVED
   -> CASE_PARTIAL_OR_COMPLETE
 ```
 
-Cần distinguish `PENDING`, `FAILED`, `UNKNOWN`, `VERIFIED_IN_SCOPE` và exceptions. Một consumer ack không phải chứng cứ physical purge; có thể có backups/versioned objects còn chờ disposition.
+Distinguish `PENDING`, `FAILED`, `UNKNOWN`, `VERIFIED_IN_SCOPE`, and exceptions. A consumer ack is not proof of physical purge; backups/versioned objects may remain pending disposition.
 
-### 24.5. Event replay có thể làm data sống lại
+### 24.5. Event replay can resurrect data
 
-Consumer rebuild read model từ retained Kafka topics có thể tái tạo contact/grade đã xóa nếu không có tombstone/deletion ledger và replay ordering đúng. Khi restore/replay, synchronize authoritative deletion/hold state **trước khi phục vụ requests**.
+A consumer rebuilding a read model from retained Kafka topics can recreate deleted contacts/grades if tombstones/deletion ledgers and replay ordering are missing. On restore/replay, synchronize authoritative deletion/hold state **before serving requests**.
 
 ### 24.6. Data subject corrections
 
-Nếu grade sửa vì nhập sai, event cũ có giá trị stale trong history. Consumer projections cần phân biệt current truth với historical events và xử lý correction/retraction semantics, không đưa historical wrong grade vào API report mới.
+If a grade is corrected for data-entry error, old events hold stale values in history. Consumer projections must distinguish current truth from historical events and handle correction/retraction semantics, avoiding emitting old wrong grades into new API reports.
 
-### 24.7. Retention theo mục đích, không một số ngày tùy ý
+### 24.7. Retention by purpose, not arbitrary day counts
 
-Audit events, notification deliveries, academic records, user preferences và restricted support notes có purposes/nghĩa vụ khác nhau. Chọn thời hạn theo data owner, pháp lý/hợp đồng và threat model; không dùng một TTL chung vì dễ quản lý. Một hold hợp lệ có thể giữ minimal evidence mà không cho phép secondary use/training.
+Audit events, notification deliveries, academic records, user preferences, and restricted support notes carry distinct purposes/obligations. Set durations with data owners, legal/contractual rules, and threat models rather than picking one global TTL for convenience. Valid holds can preserve minimal evidence without permitting secondary use/training.
 
-### 24.8. External recipients và offline copies
+### 24.8. External recipients and offline copies
 
-Revoke API key/link ngăn future access trong phạm vi hệ thống nhưng không tự xóa CSV/message đã tải. Projection trước phát hành và contracts/recipient inventory quan trọng; ghi limitations thay vì tuyên bố “revoked = all copies destroyed”.
+Revoking API keys/links stops future access within system control, yet does not delete already-downloaded CSVs/messages. Pre-release projection and contract/recipient inventories are crucial; state limitations instead of claiming "revoked = all copies destroyed."
 
-## 25. Multi-tenancy, row/field scope và service identities
+## 25. Multi-tenancy, row/field scope, and service identities
 
-### 25.1. Tenant là boundary và metadata nhạy
+### 25.1. Tenant is a boundary and sensitive metadata
 
-Một tenant ID có thể chưa là personal identifier nhưng có thể link activity của tổ chức/người dùng. Server chỉ tin verified tenant mapping; client-supplied `tenantRef` không là căn cứ để query/publish.
+A tenant ID may not be a personal identifier itself yet can link organization/user activity. Servers trust only verified tenant mappings; client-supplied `tenantRef` cannot authorize queries/publishes.
 
-### 25.2. Per-tenant topics hay shared topics?
+### 25.2. Per-tenant topics or shared topics?
 
-| Kiến trúc | Ưu điểm | Rủi ro/câu hỏi |
+| Architecture | Pros | Risks/questions |
 | --- | --- | --- |
-| Topic chung, tenantRef trong event | Đơn giản, scale tốt | Consumer ACL toàn topic có thể đọc nhiều tenant |
-| Topic theo tenant | Cách ly theo topic dễ hiểu hơn | Nhiều topics, metadata names, 운영 lifecycle |
-| Topic theo data category/audience | Chia sẻ theo purpose rõ | Cần routing/filter chính xác |
-| Internal CDC + published integration topics | Giữ raw trong trust zone | Cần audited projector/release gate |
+| Shared topic, `tenantRef` in event | Simple, scales well | Topic-wide consumer ACL can read many tenants |
+| Per-tenant topics | Clearer topic-level isolation | Many topics, metadata names, operational lifecycle |
+| Per-category/audience topics | Clear purpose sharing | Requires accurate routing/filtering |
+| Internal CDC + published integration topics | Keeps raw inside trust zone | Needs audited projectors/release gates |
 
-Không có phương án tự động an toàn cho mọi setup. Với shared topic, payload minimization không thay **broker/consumer-level tenant isolation**; có thể cần separate topics/queues hoặc trusted intermediary.
+No setup is automatically safe everywhere. With shared topics, payload minimization does not replace **broker/consumer-level tenant isolation**; separate topics/queues or trusted intermediaries may be required.
 
-### 25.3. Partition key không phải authz
+### 25.3. Partition keys are not authz
 
-Gắn key theo tenant giúp ordering/sharding nhưng một consumer có quyền đọc topic có thể đọc nhiều partitions. Không xem partitioning như ACL trừ khi product hỗ trợ boundary thật và được kiểm thử.
+Keying by tenant aids ordering/sharding, yet a consumer with topic read access can read across partitions. Never treat partitioning as an ACL unless the product enforces real boundaries and is tested.
 
 ### 25.4. Service identities
 
-Publisher/consumer/notification worker cần scoped credentials:
+Publishers/consumers/notification workers need scoped credentials:
 
-- Producer chỉ publish approved topics.
-- Notification worker chỉ consume allowed events.
-- Reporting worker không có raw profile DB role.
-- External webhook publisher không có quyền xem full outbox.
-- Quarantine operator không mặc định đọc mọi raw message.
+- Producers publish only to approved topics.
+- Notification workers consume only allowed events.
+- Reporting workers lack raw profile DB roles.
+- External webhook publishers lack full outbox access.
+- Quarantine operators cannot read all raw messages by default.
 
-### 25.5. Propagate verified context
+### 25.5. Propagating verified context
 
-Trong async processing, Spring Security request context/ThreadLocal không nhất thiết theo sang background thread/message. Truyền signed/trusted minimal work context hoặc re-authorize theo workload identity và resource ownership. **Không nhúng nguyên JWT/cookie** vào event để “giữ actor”.
+In async processing, Spring Security request context/ThreadLocal does not automatically follow background threads/messages. Pass signed/trusted minimal work contexts or re-authorize via workload identity and resource ownership. **Never embed raw JWTs/cookies** into events to "keep the actor."
 
-### 25.6. Delegation và business purpose
+### 25.6. Delegation and business purpose
 
-Nếu admin thực hiện hành động thay learner, event có thể ghi initiating actor/workload/onBehalfOfRef/approved purpose khác nhau. Đừng ghi `actor=learner` giả; attribution sai có thể làm forensic và access policy sai.
+If an admin acts on behalf of a learner, events can record initiating actor/workload/`onBehalfOfRef`/approved purpose separately. Never forge `actor=learner`; wrong attribution corrupts forensics and access policies.
 
 ### 25.7. Cross-tenant negative tests
 
 Test:
 
-1. Tenant A caller không đọc B profile dù chỉ requested displayName.
-2. Tenant A không filter/sort theo B private score.
-3. Topic subscriber A không đọc được B events nếu policy yêu cầu segregation.
-4. DLQ operator không vô tình có quyền trên mọi tenant.
-5. RAG/analytics consumers không join A/B qua stable pseudonym.
-6. Cache key không trả response B cho A.
+1. Tenant A caller cannot read B's profile even if only `displayName` is requested.
+2. Tenant A cannot filter/sort by B's private score.
+3. Topic subscriber A cannot read B's events if policy requires segregation.
+4. DLQ operator does not inadvertently gain privileges across all tenants.
+5. RAG/analytics consumers cannot join A/B via a stable pseudonym.
+6. Cache keys never return B's response to A.
 
 ### 25.8. Unknown tenant/state
 
-Event thiếu tenantRef ở workflow bắt buộc tenant không nên mặc định `GLOBAL` và forward. Quarantine/deny/review với safe reason, không bỏ context rồi phát cho broad audience.
+An event missing `tenantRef` in a tenant-required workflow must not default to `GLOBAL` and be forwarded. Quarantine/deny/review with a safe reason rather than stripping context and publishing to a broad audience.
 
-## 26. Governance: từ classification tới projection có thể kiểm chứng
+## 26. Governance: from classification to verifiable projection
 
-### 26.1. Ai quyết định một field được phát?
+### 26.1. Who decides whether a field may be emitted?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Domain/data owner | Purpose và meaning của fields |
+| Domain/data owner | Purpose and meaning of fields |
 | Privacy/security reviewer | Classification, misuse/PII risk, audience |
 | API/event contract owner | Field sets, versioning, migration |
 | Backend/producer engineer | Safe projection, authz, tests |
-| Broker/platform operator | Topic ACL, retention, keys, DLQ |
+| Broker/platform operator | Topic ACLs, retention, keys, DLQs |
 | Consumer owner | Purpose-specific use, downstream retention |
 | QA/ML/statistics reviewer | Semantic correctness, aggregate/model utility |
-| Auditor | Evidence trong phạm vi, không raw PII tùy ý |
+| Auditor | Evidence within scope, no arbitrary raw PII |
 
-Ở tổ chức nhỏ có thể gộp roles nhưng cần approval, audit hoặc independent reviews cho high-risk release.
+Smaller organizations may combine roles, yet require approvals, audits, or independent reviews for high-risk releases.
 
 ### 26.2. Catalog/projection lineage
 
@@ -1612,9 +1612,9 @@ field_lineage:
       - publicCourseEvent.contactEmail
 ```
 
-Metadata không tự enforce. Schema lineage phải được dùng trong CI/release review và actual data-path verification, đồng thời bảo vệ catalog khỏi truy cập/đổi nhãn trái phép.
+Metadata does not self-enforce. Schema lineage must drive CI/release reviews and actual data-path verification, while protecting the catalog from unauthorized access or relabeling.
 
-### 26.3. Policy as code mẫu
+### 26.3. Sample policy as code
 
 ```yaml
 field_projection_policy:
@@ -1638,31 +1638,31 @@ field_projection_policy:
     dlq_classification_inherits_original: true
 ```
 
-Đây là policy illustration, không là cú pháp Spring/Kafka/OPA tự chạy. Cần quy định evaluation precedence, trust, error handling, rollout và comprehensive tests.
+This is a policy illustration, not runnable Spring/Kafka/OPA syntax. Define evaluation precedence, trust, error handling, rollout, and comprehensive tests.
 
-### 26.4. Classification drift và schema drift
+### 26.4. Classification drift and schema drift
 
-Khi data owner nâng `contactHash` thành CONFIDENTIAL, cập nhật:
+When a data owner upgrades `contactHash` to CONFIDENTIAL, update:
 
-- API/event contracts đang dùng field.
-- Consumer lists, BI and partner data products.
+- API/event contracts using the field.
+- Consumer lists, BI, and partner data products.
 - Topic history/caches/older versions.
-- DLP/egress rules, logs và tests.
+- DLP/egress rules, logs, and tests.
 - Access/retention/review decisions.
 
-Không chỉ sửa tag trong catalog mà bỏ existing subscriptions.
+Never just edit a catalog tag while leaving existing subscriptions untouched.
 
-### 26.5. Phê duyệt quyền subscriber
+### 26.5. Subscriber access approval
 
-Một consumer mới subscribe topic chứa PII có thể là new data sharing. Cần purpose justification, ACL, field necessity, retention, vendor/region/contract review và access approval. Không xem việc “cùng network nội bộ” là đã có quyền.
+A new consumer subscribing to a PII-bearing topic represents new data sharing. Require purpose justification, ACLs, field necessity, retention, vendor/region/contract review, and access approval. Never equate "on the same internal network" with authorized.
 
-### 26.6. Declassification không tự xảy ra
+### 26.6. Declassification is never automatic
 
-Derived/masked/aggregate data có thể ít nhạy hơn nhưng vẫn linkable hoặc business-confidential. Review data/recipient/small cohorts/cross-release, gắn decision với exact version; không tự hạ vì function `hash()` hay alias `anon`.
+Derived/masked/aggregate data may be less sensitive yet still linkable or business-confidential. Review data/recipients/small cohorts/cross-releases and tie decisions to exact versions; never downgrade solely because a `hash()` function or `anon` alias ran.
 
 ### 26.7. CI + runtime guards
 
-CI kiểm contract diff, forbidden fields, nested schema, tests. Runtime kiểm verified actor/resource policy, serializer output, audience/topic permissions và drift alerts. Không coi one-time CI pass là proof mọi deployed integration đã đúng.
+CI verifies contract diffs, forbidden fields, nested schemas, and tests. Runtime verifies authenticated actor/resource policies, serializer outputs, audience/topic permissions, and drift alerts. Never treat a one-time CI pass as proof every deployed integration is correct.
 
 ### 26.8. Decision evidence
 
@@ -1680,13 +1680,13 @@ CI kiểm contract diff, forbidden fields, nested schema, tests. Runtime kiểm 
 }
 ```
 
-Không xem `rawPersonalValuesIncluded=false` là self-proving; cần actual output validation/evidence, quyền truy cập và audit integrity.
+Never treat `rawPersonalValuesIncluded=false` as self-proving; require actual output validation/evidence, access control, and audit integrity.
 
-## 27. Case study A: REST learner summary trả thừa hồ sơ
+## 27. Case study A: REST learner summary returns excess profile
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Ứng dụng có `GET /v1/learners/{ref}` trả JPA entity. Nhóm frontend chỉ hiển thị learner name và status, nhưng API trả:
+An app exposes `GET /v1/learners/{ref}` returning a JPA entity. Frontend renders only learner name and status, yet the API returns:
 
 ```json
 {
@@ -1700,21 +1700,21 @@ Không xem `rawPersonalValuesIncluded=false` là self-proving; cần actual outp
 }
 ```
 
-JSON synthetic. Một PATCH dùng entity binding còn cho caller gửi `role=ADMIN`. Nguy cơ gồm excessive data exposure, object/property authz và mass assignment.
+Synthetic JSON. A PATCH using entity binding also allows callers to submit `role=ADMIN`. Risks include excessive data exposure, object/property authz failures, and mass assignment.
 
-### 27.2. Phân loại theo trường
+### 27.2. Field-by-field classification
 
 | Field | Classification | Learner self summary |
 | --- | --- | --- |
-| `displayName` | Personal/linkable | Allow với verified self |
-| `accountStatus` | Internal personal/account | Allow với verified self |
-| `email` | CONFIDENTIAL contact | Omit nếu purpose không cần |
+| `displayName` | Personal/linkable | Allow for verified self |
+| `accountStatus` | Internal personal/account | Allow for verified self |
+| `email` | CONFIDENTIAL contact | Omit if purpose does not need it |
 | `guardianPhone` | CONFIDENTIAL contact | Deny |
-| `assessmentResult` | CONFIDENTIAL academic | Deny trong summary |
+| `assessmentResult` | CONFIDENTIAL academic | Deny in summary |
 | `verificationDocumentRef` | RESTRICTED identity | Deny |
 | `role` | Security-critical attribute | Deny update |
 
-### 27.3. Sửa API contract
+### 27.3. Fixing the API contract
 
 ```json
 {
@@ -1724,17 +1724,17 @@ JSON synthetic. Một PATCH dùng entity binding còn cho caller gửi `role=ADM
 }
 ```
 
-Backend phải query projection từ authorized subject và return typed DTO. Nếu user A gọi ID của B, response phải deny/not found theo policy, không chỉ trả ba fields của B.
+Backend must query a projection for the authorized subject and return a typed DTO. If User A requests B's ID, the response must deny/return not found per policy, not merely return three of B's fields.
 
-### 27.4. Sửa mutation
+### 27.4. Fixing the mutation
 
-`PATCH /me/preferences` chỉ nhận `displayName` và `emailNotificationsEnabled`. Unknown/security fields bị reject, mapping thủ công và kiểm verified actor/account state. Không bind trực tiếp request body vào JPA entity.
+`PATCH /me/preferences` accepts only `displayName` and `emailNotificationsEnabled`. Unknown/security fields are rejected, mapping is manual, and verified actor/account state is checked. Never bind request bodies straight onto JPA entities.
 
-### 27.5. Tầng DB/ORM
+### 27.5. DB/ORM layer
 
-Thêm scoped DB grants/RLS khi phù hợp, test generated SQL chỉ select required columns, error/log path không dump entity, caches keyed theo identity/policy. Không dùng `@JsonIgnore` làm lớp bảo vệ duy nhất.
+Add scoped DB grants/RLS where fitting, test generated SQL selects only required columns, keep entities out of error/log paths, and key caches by identity/policy. Never rely on `@JsonIgnore` as the sole protection layer.
 
-### 27.6. Kiểm thử
+### 27.6. Testing
 
 ```text
 Given verified learner A:
@@ -1746,21 +1746,21 @@ Given verified learner A:
   Serializer/schema updated -> additional sensitive fields blocked
 ```
 
-### 27.7. Điều tra nếu đã phát hành v1
+### 27.7. Investigating if v1 was already released
 
-Xác định versions, endpoints, raw fields, callers, logs/cache/CDN, external client copies và retention. Một response schema có lỗi không tự chứng minh mọi client đã gọi, nhưng cần đánh giá logs và known gaps. Không kết luận “không lộ” chỉ vì UI không hiển thị.
+Identify versions, endpoints, raw fields, callers, logs/caches/CDNs, external client copies, and retention. A buggy response schema does not prove every client called it, yet logs and known gaps must be assessed. Never conclude "no leak" just because UI didn't render it.
 
-### 27.8. Bài học
+### 27.8. Lesson
 
-**API projection phải enforced trước serialization và kết hợp object/property authorization.** UI masking không đủ, và request projection cũng cần chống mass assignment.
+**API projection must be enforced prior to serialization and combined with object/property authorization.** UI masking is insufficient, and request projection is also needed to block mass assignment.
 
-## 28. Case study B: Kafka `LearnerUpdated` đưa toàn bộ hồ sơ cho nhiều consumer
+## 28. Case study B: Kafka `LearnerUpdated` broadcasts full profiles to many consumers
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một Spring Boot service publish `LearnerUpdated` bằng cách serialize JPA entity sau mỗi update. Topic được notification worker, reporting worker, search indexer và monitoring job subscribe. Payload gồm `email`, `birthDate`, `guardianPhone`, `supportNotes`, `riskScore`. Topic có retention dài; DLQ copy raw events.
+A Spring Boot service publishes `LearnerUpdated` by serializing a JPA entity after every update. The topic is subscribed to by a notification worker, reporting worker, search indexer, and monitoring job. Payloads hold `email`, `birthDate`, `guardianPhone`, `supportNotes`, and `riskScore`. The topic has long retention; DLQ copies raw events.
 
-### 28.2. Luồng sai
+### 28.2. Flawed flow
 
 ```mermaid
 flowchart LR
@@ -1778,31 +1778,31 @@ flowchart LR
     TOP --> DLQ
 ```
 
-Mỗi subscriber đọc toàn event trước khi bỏ fields; đây là bản sao dữ liệu không cần. Broker keys/headers cũng có thể chứa email.
+Each subscriber reads the full event before discarding fields; this creates unnecessary data copies. Broker keys/headers may also carry email.
 
-### 28.3. Phân tích consumer needs
+### 28.3. Analyzing consumer needs
 
-| Consumer | Needs | Không cần |
+| Consumer | Needs | Does not need |
 | --- | --- | --- |
-| Notification | recipientRef, approved template/status | Birth date, grades, support notes |
+| Notification | `recipientRef`, approved template/status | Birth date, grades, support notes |
 | Reporting | Cohort/category/count data | Email, phone, per-person risk |
 | Search index | Approved searchable fields, tenant scope | Auth secrets, identity docs |
 | Monitoring | Event type/version, processing outcome, safe refs | Full message body |
 
-### 28.4. Thiết kế lại
+### 28.4. Redesign
 
-- Domain events theo nghiệp vụ, không full row snapshots.
-- `LearnerStatusChangedV2` minimal payload.
-- `NotificationRequestedV2` có scoped recipient lookup.
-- Approved cohort aggregation contract riêng.
-- Restricted internal CDC nếu đồng bộ DB cần raw rows; broker ACL/retention riêng.
-- Outbox cùng DB transaction và idempotent consumers.
-- Header/key allowlist; no email as Kafka key.
-- DLQ/quarantine có classification/retention tương ứng.
+- Business-oriented domain events instead of full row snapshots.
+- Minimal `LearnerStatusChangedV2` payload.
+- `NotificationRequestedV2` with scoped recipient lookup.
+- Separate approved cohort aggregation contract.
+- Restricted internal CDC if DB sync requires raw rows; separate broker ACL/retention.
+- Same-DB-transaction outbox and idempotent consumers.
+- Header/key allowlists; no email as Kafka key.
+- DLQs/quarantine with matching classification/retention.
 
-### 28.5. Compat migration
+### 28.5. Compatibility migration
 
-Một consumer cũ có thể cần trường `email`. Thay vì tiếp tục full event mãi, chuyển consumer sang approved contact API hoặc purpose-specific notification flow; có migration plan, dual-read/emit nếu thực sự cần với **thời hạn và scope rõ**. Không phát thêm PII cho all subscribers chỉ vì backward compatibility.
+A legacy consumer may need `email`. Rather than keeping full events forever, migrate it to an approved contact API or purpose-specific notification flow; use a migration plan, time-boxed dual-read/emit if truly required with **clear expiry and scope**. Never broadcast PII to all subscribers solely for backward compatibility.
 
 ### 28.6. Synthetic test
 
@@ -1822,27 +1822,27 @@ Then:
   retained legacy history is protected/migrated by policy
 ```
 
-### 28.7. Incident scope nếu topic cũ đã có PII
+### 28.7. Incident scope if old topics already contain PII
 
-Phân biệt topic log segments, DLQs, mirror clusters, consumer stores, BI exports, Kafka Connect sinks, monitoring capture và backups; có thể không thu hồi offline copies. Review access logs/evidence, credential rotation khi cần, retention/hold obligations và vendor contracts. Không xóa audit evidence bừa nếu có preservation duty.
+Distinguish topic log segments, DLQs, mirror clusters, consumer stores, BI exports, Kafka Connect sinks, monitoring captures, and backups; offline copies may be unrecallable. Inspect access logs/evidence, rotate credentials if needed, and verify retention/hold obligations and vendor contracts. Never blindly delete audit evidence when preservation duties apply.
 
-### 28.8. Bài học
+### 28.8. Lesson
 
-**Publisher-side event projection giảm số bản sao ngay từ nguồn**, nhưng cần consumer authorization, historical topic/metadata review và lifecycle. “Consumer bỏ field” không giải quyết raw payload đã lưu trong broker.
+**Publisher-side event projection reduces copies right at the source**, yet still requires consumer authorization, historical topic/metadata review, and lifecycle management. "Consumers drop fields" does not fix raw payloads stored in the broker.
 
-## 29. Case study C: webhook đối tác và GraphQL field selection
+## 29. Case study C: partner webhooks and GraphQL field selection
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Đối tác đào tạo muốn nhận thông báo khi học viên hoàn thành khóa. Developer tạo `CourseCompletedWebhook` với `learnerId`, `email`, `score`, `completionDate`, `certificateSignedUrl` và thêm tùy chọn GraphQL query để partner chọn fields động. Mục đích thực tế của đối tác chỉ cần số người hoàn thành theo kỳ và một reference chứng nhận được phép xác minh.
+A training partner wants notifications when learners finish courses. A developer builds `CourseCompletedWebhook` with `learnerId`, `email`, `score`, `completionDate`, `certificateSignedUrl`, plus a GraphQL query letting partners pick fields dynamically. The partner's actual purpose only needs completion counts by period and an authorized verifiable certificate reference.
 
-### 29.2. Ba rủi ro
+### 29.2. Three risks
 
-1. Webhook chứa email/score per learner vượt purpose.
-2. Signed URL là capability có thể mở tài liệu, lưu trong logs/retries.
-3. GraphQL selection field `score`/`email` được thêm vì parser hỗ trợ, nhưng recipient không có resource/property authorization.
+1. Webhook leaks per-learner email/score beyond purpose.
+2. Signed URL acts as a capability unlocking documents and persists in logs/retries.
+3. GraphQL selection of `score`/`email` works because the parser permits it, yet recipients lack resource/property authorization.
 
-### 29.3. Thiết kế lại contract
+### 29.3. Redesigning the contract
 
 ```json
 {
@@ -1856,21 +1856,21 @@ Phân biệt topic log segments, DLQs, mirror clusters, consumer stores, BI expo
 }
 ```
 
-Nếu business purpose chỉ cần aggregate, không gửi per-person notification. ReportRef trỏ tới authenticated, approved data product; không là anonymous signed raw file link. Cohort counts/report content vẫn cần small-group/differencing review.
+If business purpose needs only aggregates, stop sending per-person notifications. `ReportRef` points to an authenticated, approved data product, not an anonymous signed raw file link. Cohort counts/report contents still require small-group/differencing reviews.
 
-### 29.4. Khi phải xác minh chứng chỉ từng người
+### 29.4. When individual certificate verification is required
 
-Một flow khác có thể đòi verify một certificate do chính learner đồng ý/được phép chia sẻ. Thiết kế endpoint chuyên biệt với verified certificateRef, scoped proof, audit, expiry và no raw grades/support info. Không lấy `CourseCompletedWebhook` làm general-purpose personal profile export.
+Another flow may require verifying a certificate shared/consented by the learner. Build a dedicated endpoint using a verified `certificateRef`, scoped proof, audit, expiry, and no raw grades/support info. Never turn `CourseCompletedWebhook` into a general-purpose personal profile export.
 
 ### 29.5. GraphQL
 
-Partner GraphQL schema chỉ expose approved aggregate types; server kiểm partner scope, purpose, query complexity, filters/grouping, cross-release disclosure. Không để `fields=score,email` của partner được map thẳng lên internal learner entity.
+Partner GraphQL schemas expose only approved aggregate types; the server checks partner scope, purpose, query complexity, filters/grouping, and cross-release disclosure. Never map a partner's `fields=score,email` straight onto internal learner entities.
 
-### 29.6. Webhook retries/signature
+### 29.6. Webhook retries/signatures
 
-Webhook cần authentication/signature verification, replay prevention và retries/idempotency theo thiết kế. **Chữ ký xác thực nguồn/tính toàn vẹn không làm dữ liệu ít nhạy hơn**: log full signed body hoặc URL có thể vẫn lộ PII. Dùng payload tối thiểu trước khi ký/gửi, restrict delivery logs và receiver retention.
+Webhooks need authentication/signature verification, replay defense, and retries/idempotency by design. **Signatures verify origin/integrity, not reducing data sensitivity**: logging full signed bodies or URLs still exposes PII. Minimize payloads prior to signing/sending, and restrict delivery logs and receiver retention.
 
-### 29.7. Kiểm thử
+### 29.7. Testing
 
 ```text
 Partner receives:
@@ -1885,60 +1885,60 @@ GraphQL:
   tiny cohort overlap -> disclosure control triggered
 ```
 
-### 29.8. Bài học
+### 29.8. Lesson
 
-**API/GraphQL và webhooks cần purpose-specific projections riêng**, kể cả khi cùng đọc source table. Signed transfer, authentication và contract parse compatibility không thay minimization/authorization.
+**APIs/GraphQL and webhooks require separate purpose-specific projections**, even when reading the same source table. Signed transfers, authentication, and parse compatibility do not replace minimization/authorization.
 
-## 30. Ma trận kiểm thử chấp nhận Field projection
+## 30. Field projection acceptance testing matrix
 
-### 30.1. HTTP REST và object/field authorization
+### 30.1. HTTP REST and object/field authorization
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| Basic DTO | Learner A xem summary A | Chỉ approved fields |
-| Other subject | Learner A gọi B | Deny/approved not-found behavior |
-| Other tenant | Tenant A gọi record B | Không có B values |
-| Instructor assignment | Instructor của C-07 xem grades C-09 | Deny |
-| Support purpose | Support có case hợp lệ | Masked/approved fields only |
-| Caller fields | `fields=email,status` | Email denied nếu không quyền |
+| Basic DTO | Learner A views A's summary | Approved fields only |
+| Other subject | Learner A calls B | Deny/approved not-found behavior |
+| Other tenant | Tenant A calls record B | Zero B values |
+| Instructor assignment | Instructor of C-07 views C-09 grades | Deny |
+| Support purpose | Support has valid case | Masked/approved fields only |
+| Caller fields | `fields=email,status` | Email denied if unauthorized |
 | Request mass assignment | POST/PATCH `role=ADMIN` | Reject; role unchanged |
 | Unknown input | `verificationStatus=APPROVED` | Reject/controlled contract handling |
-| JSON additional properties | Serializer thêm raw field | Schema test fail |
+| JSON additional properties | Serializer adds raw field | Schema test fails |
 | Nested field | `preferences.contact.email` | Nested allowlist applies |
 | Array field | Collection of learner refs | Object-level authz for each |
-| Null/absent | PATCH semantics | Không reset security fields |
-| API errors | SQL/exceptions chứa email | Safe error body |
-| Query filter | Filter theo private risk | Authorization/restriction |
+| Null/absent | PATCH semantics | Never resets security fields |
+| API errors | SQL/exceptions carry email | Safe error body |
+| Query filter | Filter by private risk | Authorization/restriction |
 | Sort/count side channel | Private score filter | Inference risk reviewed |
-| Caching | Response A reused for B | Tenant/auth-scoped cache |
+| Caching | A's response reused for B | Tenant/auth-scoped cache |
 | Content negotiation | JSON/CSV/XML | Same approved field contract |
 | OpenAPI | Declared schema vs bytes | Runtime matches reviewed spec |
 | Entity serialization | New JPA property | Not auto-exposed |
 | Legacy endpoint | /v1 still active | Explicit migration/containment |
 
-### 30.2. Source projection và Spring Boot
+### 30.2. Source projection and Spring Boot
 
-| Test | Input | Kỳ vọng |
+| Test | Input | Expectation |
 | --- | --- | --- |
-| JPA query | DTO fields status/name | SQL no unnecessary select columns when supported |
-| Lazy relation | Mapper accesses contact | Detect overfetch |
-| Direct JDBC path | Bypasses service projection | DB permission/contract still applies |
+| JPA query | DTO fields status/name | SQL avoids unnecessary select columns when supported |
+| Lazy relation | Mapper accesses contact | Detect overfetching |
+| Direct JDBC path | Bypasses service projection | DB permissions/contract still apply |
 | Native SQL | Uses wildcard | Guardrails/review |
-| Query bind logs | Email parameter synthetic | No raw value in logs |
-| Verified actor | Client sends X-Actor | Ignore spoofed header |
+| Query bind logs | Synthetic email parameter | No raw value in logs |
+| Verified actor | Client sends `X-Actor` | Ignore spoofed header |
 | Verified tenant | Request param changes | Scope from trusted identity |
 | Data contract version | Approved v2, response v3 | Recheck/block |
-| Unknown classification | New field | REVIEW_REQUIRED |
+| Unknown classification | New field | `REVIEW_REQUIRED` |
 | Model-derived field | Risk score output | Classify/authorize |
 | Scoped cache | Shared Redis | Correct keys/TTL |
-| Debug toString | Raw DTO in exception | No PII spill |
+| Debug `toString` | Raw DTO in exception | No PII spill |
 
 ### 30.3. GraphQL/gRPC
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| GraphQL sensitive field | `guardianPhone` selected | Field authorization deny |
-| GraphQL aliases | `p:guardianPhone` | Cannot bypass by alias |
+| GraphQL sensitive field | `guardianPhone` selected | Field authorization denies |
+| GraphQL aliases | `p:guardianPhone` | Cannot bypass via alias |
 | Nested resolver | Contact via course/learner | Same permission |
 | Fragments | Sensitive field in fragment | Same permission |
 | Batch queries | Many learner refs | Resource scope per item |
@@ -1946,7 +1946,7 @@ GraphQL:
 | Query depth | Deep traversal | Controlled budget |
 | Introspection disabled | Field still callable | Server enforces authz |
 | Mutation | Role in input | Request allowlist blocks |
-| gRPC FieldMask | Sensitive path | Deny/reject field |
+| gRPC `FieldMask` | Sensitive path | Deny/reject field |
 | Protobuf unknown | Unknown fields forward | Test runtime; no blind re-export |
 | Protobuf evolution | Add phone field | New privacy review |
 | Streaming | Permission revoked mid-stream | Defined revalidation/cancel policy |
@@ -1954,39 +1954,39 @@ GraphQL:
 
 ### 30.4. Broker/event/contracts
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
 | Domain event | Status changes | Minimal approved payload |
-| Full entity serializer | New sensitive property | Fail producer contract test |
+| Full entity serializer | New sensitive property | Fails producer contract test |
 | Event key | Email routing key | Reject |
 | Event headers | Token/signed URL | Reject |
 | Historical topic | Legacy PII events | ACL/retention/replay review |
-| New consumer | Purpose not approved | Deny subscription/route |
+| New consumer | Unapproved purpose | Deny subscription/route |
 | Missing tenant | Required scope absent | Quarantine/deny |
 | Schema version | Old/new readers | Compatible or controlled migration |
 | Optional sensitive field | Added to v2 | Privacy review, not just parser pass |
-| Outbox atomicity | DB update rollback | No false committed event |
+| Outbox atomicity | DB update rolls back | No false committed event |
 | Outbox publisher crash | Publish ack before mark | Idempotent replay |
-| Duplicate delivery | Same eventId twice | No duplicate business side effect |
+| Duplicate delivery | Same `eventId` twice | No duplicate business side effect |
 | Event ordering | B before A | Causal/version check |
-| Consumer enrichment | Calls full profile | Scoped field API enforced |
+| Consumer enrichment | Requests full profile | Scoped field API enforced |
 | DLQ | Reject schema with PII | Protected quarantine/no raw logs |
-| CDC before/after | Email unchanged but copied | Filtering/segregation |
-| CDC snapshot | New field appears | Drift catch |
+| CDC before/after | Unchanged email copied | Filtering/segregation |
+| CDC snapshot | New field appears | Drift caught |
 | Compaction | Delete/tombstone | Test lifecycle/retention assumptions |
 | Vendor webhook | Unauthorized field | Block egress |
 | Signature | Tampered webhook | Verify while minimizing payload |
 
 ### 30.5. Privacy and lifecycle
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| Hashed email | Stable digest | Linkability review, not PUBLIC |
+| Hashed email | Stable digest | Linkability review, not `PUBLIC` |
 | Masked email | Initial/domain remains | Restricted by audience |
 | Aggregated count | Cohort of one | Disclosure review |
 | Repeat filters | Differencing | Query/release controls |
 | Free text | Synthetic PII in notes | Omit/redact/review |
-| Nested JSON | Unknown key added | No auto exposure |
+| Nested JSON | Unknown key added | No auto-exposure |
 | Attachment | Identity document ref | No unauthorized link |
 | Signed URL | Contains bearer query | Not emitted/logged |
 | Prompt/context | RAG uses raw notes | Permission boundary enforced |
@@ -1999,15 +1999,15 @@ GraphQL:
 
 ### 30.6. Positive tests
 
-Security không chỉ là chặn:
+Security is not only blocking:
 
-- Learner A thấy đúng summary của mình.
-- Instructor được phân công xem đúng điểm cần chấm.
-- Notification worker gửi thông báo đúng người mà không cần profile snapshot.
-- Partner tải báo cáo aggregate được duyệt đúng phiên bản.
-- Message consumer xử lý retries hợp lệ mà không nhân đôi effects.
-- Privacy/retention updates không xóa nhầm dữ liệu bắt buộc giữ.
-- Consumer cũ được migrate có kiểm soát, không làm mất business semantics.
+- Learner A sees their own summary accurately.
+- Assigned instructors see exact grades they must score.
+- Notification workers notify the right recipients without profile snapshots.
+- Partners download approved aggregate reports of the right version.
+- Message consumers handle valid retries without duplicating side effects.
+- Privacy/retention updates do not accidentally purge legally retained data.
+- Legacy consumers migrate cleanly without losing business semantics.
 
 ### 30.7. Synthetic fixtures
 
@@ -2037,34 +2037,34 @@ field_projection_acceptance_fixture:
     - deletion_replay_reconciled
 ```
 
-Chỉ dùng fake emails/IDs/secrets ở test data; không copy production PII để CI “dễ giống thật”.
+Use only fake emails/IDs/secrets in test data; never copy production PII so CI "looks realistic."
 
-### 30.8. Evidence tối thiểu
+### 30.8. Minimum evidence
 
-Một test `GET summary` trả JSON đúng không chứng minh route GraphQL/CSV/legacy v1 cũng an toàn. Kèm test scope, endpoint/event version, actor/tenant role, actual serializer, code/deploy version, negative and positive results, coverage gaps; không claim 100% complete chỉ từ unit tests.
+A `GET summary` test returning valid JSON does not prove GraphQL/CSV/legacy v1 routes are safe. Attach test scope, endpoint/event versions, actor/tenant roles, actual serializers, code/deploy versions, negative and positive results, and coverage gaps; never claim 100% completion solely from unit tests.
 
-## 31. Metrics và vận hành Field projection
+## 31. Metrics and operating Field projection
 
-### 31.1. Những chỉ số cần theo dõi
+### 31.1. Indicators to track
 
-| Metric | Hỗ trợ quyết định | Giới hạn |
+| Metric | Supports decision | Limitation |
 | --- | --- | --- |
-| `projection_contract_coverage` | Bao nhiêu endpoints/events có approved contract | Unknown routes có thể chưa inventory |
-| `unapproved_output_field_findings` | Field thừa trong payload | Detector không thấy mọi dữ liệu |
-| `unknown_schema_paths_count` | Drift trong nested JSON | Không chứng minh confirmed leak |
-| `mass_assignment_rejections` | Attempts gửi forbidden fields | Có thể là client bug |
-| `property_authz_denials` | Field-level access rejected | Denial không đồng nghĩa attack |
-| `cross_tenant_test_failures` | Tenant boundary violation | Scope chỉ tests đã chạy |
-| `broker_topic_audience_drift` | New subscribers/topics | Không chứng minh payload đã đọc |
-| `legacy_event_version_count` | Older schemas còn retained | Không tự là breach |
-| `raw_dlq_payload_findings` | DLQ có dữ liệu thừa | Cần scan coverage |
-| `outbox_pending_lag` | Event delivery delay | Không chứng minh consumer applied |
-| `release_version_mismatch` | Artifact khác approval | Cần runtime/block kiểm chứng |
-| `retention_overdue_copies` | Copy quá hạn | Không chứng minh physical deletion |
+| `projection_contract_coverage` | How many endpoints/events have approved contracts | Unknown routes may lack inventory |
+| `unapproved_output_field_findings` | Excess fields in payloads | Detectors miss some data |
+| `unknown_schema_paths_count` | Drift in nested JSON | Does not prove confirmed leak |
+| `mass_assignment_rejections` | Attempts sending forbidden fields | Could be client bugs |
+| `property_authz_denials` | Field-level access rejected | Denial does not equal attack |
+| `cross_tenant_test_failures` | Tenant boundary violations | Scoped only to run tests |
+| `broker_topic_audience_drift` | New subscribers/topics | Does not prove payloads read |
+| `legacy_event_version_count` | Older schemas still retained | Not automatically a breach |
+| `raw_dlq_payload_findings` | DLQ contains excess data | Depends on scan coverage |
+| `outbox_pending_lag` | Event delivery delay | Does not prove consumer applied |
+| `release_version_mismatch` | Artifact differs from approval | Requires runtime/block verification |
+| `retention_overdue_copies` | Overdue copies | Does not prove physical deletion |
 
 ### 31.2. Coverage denominator
 
-Đừng công bố “100% API projected” khi chỉ inventory REST controllers và bỏ GraphQL, gRPC, webhooks, batch CSV, server-sent events, legacy APIs hoặc message topics. Ghi:
+Never announce "100% APIs projected" after scanning only REST controllers while skipping GraphQL, gRPC, webhooks, batch CSV, server-sent events, legacy APIs, or message topics. Report:
 
 ```text
 known REST endpoints: 42
@@ -2076,44 +2076,44 @@ unscanned legacy routes: 3
 coverage: PARTIAL — not system-wide
 ```
 
-Các con số giả lập. Khi source không quan sát được, báo UNKNOWN_COVERAGE, không tính như không có issue.
+Simulated numbers. When a source cannot be observed, report `UNKNOWN_COVERAGE` rather than counting zero issues.
 
-### 31.3. Detect field drift
+### 31.3. Detecting field drift
 
-Kết hợp:
+Combine:
 
-- OpenAPI/GraphQL/Proto/JSON Schema diff.
-- JPA/entity/DTO diff và serialization tests.
-- Event schema registry changes và topic consumer ACL reviews.
+- OpenAPI/GraphQL/Proto/JSON Schema diffs.
+- JPA/entity/DTO diffs and serialization tests.
+- Event schema registry changes and topic consumer ACL reviews.
 - Catalog/lineage classifications.
 - Runtime synthetic canaries + outbound payload contract validation.
-- Old versions/legacy route inventory.
+- Old versions/legacy route inventories.
 
 ### 31.4. CI release gates
 
-Một PR thêm field vào `LearnerSummaryResponse` cần báo:
+A PR adding a field to `LearnerSummaryResponse` should declare:
 
 1. Field category/classification.
 2. Business purpose/consumer necessity.
 3. Object/property authorization.
 4. Schema version/breaking change impact.
 5. PII disclosure/retention implications.
-6. Tests including wire serialization and errors.
+6. Tests including wire serialization and error paths.
 7. Audience approval/re-review.
 
-### 31.5. Monitoring broker audience
+### 31.5. Monitoring broker audiences
 
-Kiểm topic ACL changes, new consumer groups, schema compatibility, DLQ access, replication/mirror configs và retention changes. Không xem internal Kafka là một trust boundary tự an toàn.
+Monitor topic ACL changes, new consumer groups, schema compatibility, DLQ access, replication/mirror configs, and retention changes. Never treat internal Kafka as an inherently safe trust boundary.
 
-### 31.6. Rate/response anomaly
+### 31.6. Rate/response anomalies
 
-Một actor liên tục nhận deny do requesting `guardianPhone` cần triage; có thể do API client cũ hoặc probing. Không lập tức kết luận actor độc hại; dùng context, evidence và policy response phù hợp.
+An actor repeatedly hitting denials querying `guardianPhone` requires triage; it may be an outdated API client or probing. Do not immediately conclude malicious intent; apply context, evidence, and policy-appropriate responses.
 
 ### 31.7. Failure semantics
 
-Khi policy/catalog unavailable, high-risk partner export nên deny/defer hoặc chỉ phục vụ approved immutable artifact còn hiệu lực; không fail open sang full entity. Với low-risk service availability cần thiết kế degraded mode có giới hạn, timeout/owner và audit coverage.
+When policy/catalog is unavailable, high-risk partner exports should deny/defer or serve only valid approved immutable artifacts; never fail open to full entities. For low-risk services, design bounded degraded modes with timeouts/owners and audit coverage.
 
-### 31.8. Reporting đúng mức
+### 31.8. Measured reporting
 
 ```yaml
 projection_control_review:
@@ -2130,26 +2130,26 @@ projection_control_review:
   next_owner_ref: security-data-steward
 ```
 
-Không đổi `PARTIAL_REVIEW` thành `PASS` nếu legacy webhook chưa được xem. Report chứa safe refs, không copy raw affected learner payload.
+Never change `PARTIAL_REVIEW` to `PASS` while legacy webhooks remain uninspected. Reports store safe refs, never copying raw affected learner payloads.
 
-## 32. Incident response khi projection bị lỗi
+## 32. Incident response when projection fails
 
-### 32.1. Một số tín hiệu
+### 32.1. Common signals
 
-- HTTP response trả raw email/phone ngoài approved fields.
-- GraphQL resolver cho query nested contact của tenant khác.
-- PATCH request làm đổi internal role/verification flag.
-- Kafka producer serialize full entity hoặc raw notes.
-- DLQ giữ full events có secrets, accessible rộng.
-- CDC resnapshot chuyển cột mới vào partner pipeline.
-- Signed document URL xuất hiện trong webhook, message key hoặc trace.
-- Một serializer upgrade thêm field chưa được data owner review.
-- Cache/CDN trả response của actor khác.
-- Restore/replay tái tạo dữ liệu đã xóa.
+- HTTP responses return raw email/phone outside approved fields.
+- GraphQL resolver allows querying nested contacts of another tenant.
+- PATCH request alters internal roles/verification flags.
+- Kafka producer serializes full entities or raw notes.
+- DLQ holds full events with secrets under broad access.
+- CDC resnapshot pushes new columns into partner pipelines.
+- Signed document URLs show up in webhooks, message keys, or traces.
+- A serializer upgrade exposes fields unreviewed by data owners.
+- Caches/CDNs serve another actor's responses.
+- Restore/replay resurrects deleted data.
 
-Một finding là nguy cơ hoặc confirmed control failure, chưa tự chứng minh dữ liệu đã bị actor ngoài đọc. Cần xác định exposure, access logs/coverage và recipient copies.
+A finding is a risk or confirmed control failure, not automatic proof an external actor read the data. Assess actual exposure, access logs/coverage, and recipient copies.
 
-### 32.2. Quy trình ứng phó
+### 32.2. Response workflow
 
 ```mermaid
 flowchart TD
@@ -2165,420 +2165,420 @@ flowchart TD
     D --> S --> C --> E --> L --> R --> T --> V --> P
 ```
 
-Containment và evidence preservation có thể diễn ra đồng thời. Nếu signed URL/token đã lộ và còn hiệu lực, revoke/rotate theo policy; không ghi lại secret đó vào incident report rộng.
+Containment and evidence preservation may proceed in parallel. If live signed URLs/tokens leaked, revoke/rotate per policy; never write those secrets into broad incident reports.
 
 ### 32.3. Endpoint exposure
 
-Đối với `GET /learners/{id}`:
+For `GET /learners/{id}`:
 
-1. Xác định routes/HTTP methods, versions, content types.
-2. Lấy bản deployed serializer/DTO schema.
-3. Xác định fields không được phép và authorized audiences.
-4. Kiểm tra access logs **trong phạm vi coverage**, cache/CDN/exports.
-5. Đánh giá liệu logs có chứa request/response raw values.
-6. Roll out safe projection/authorization và verify.
-7. Xử lý copies/notifications theo security/privacy policy.
+1. Identify routes/HTTP methods, versions, and content types.
+2. Retrieve deployed serializer/DTO schemas.
+3. Identify disallowed fields and authorized audiences.
+4. Check access logs **within coverage**, plus caches/CDNs/exports.
+5. Assess whether logs captured raw request/response values.
+6. Roll out safe projections/authorization and verify.
+7. Handle copies/notifications under security/privacy policies.
 
-Không trích xuất tất cả learner profiles sang file Excel để điều tra nếu chỉ cần metadata và protected case queries.
+Never export all learner profiles to an Excel sheet for investigation when metadata and protected case queries suffice.
 
 ### 32.4. Broker/topic exposure
 
-Rà soát topic ACL, consumer groups, historical offsets, DLQ, mirror/replication, Connect sinks, schema versions, broker keys/headers và retained copies. Đừng xem producer hotfix là đủ nếu legacy events tồn tại lâu hoặc đã được replay.
+Audit topic ACLs, consumer groups, historical offsets, DLQs, mirrors/replication, Connect sinks, schema versions, broker keys/headers, and retained copies. Never consider a producer hotfix sufficient while legacy events persist long-term or were replayed.
 
 ### 32.5. Decision vs effect
 
-Một event `PROJECTION_POLICY_DENIED` có thể cho biết policy đã chặn request; không tự chứng minh mọi alternate paths bị chặn. Một event `BROKER_PUBLISHED` không chứng minh mọi consumers đã nhận hoặc đọc. Báo phát hiện theo semantics và known gaps.
+A `PROJECTION_POLICY_DENIED` event indicates the policy blocked that request; it does not prove all alternate paths were blocked. A `BROKER_PUBLISHED` event does not prove consumers received or read it. Report findings by exact semantics and known gaps.
 
 ### 32.6. Unknown evidence
 
-Nếu gateway logs bị sampling hoặc topic retention đã hết, phần lịch sử không thể kiểm chứng phải được đánh dấu `UNKNOWN_COVERAGE`. Không tuyên bố “không ai tải” chỉ vì không thấy log trong khoảng thiếu.
+If gateway logs were sampled or topic retention expired, mark uncheckable history `UNKNOWN_COVERAGE`. Never state "nobody downloaded it" simply because logs are absent during gaps.
 
-### 32.7. Phát hiện secondary exposure
+### 32.7. Detecting secondary exposure
 
-Một raw field có thể ở:
+A raw field can sit in:
 
-- APM/tracing span.
-- Browser/mobile cache.
+- APM/tracing spans.
+- Browser/mobile caches.
 - API gateway/reverse proxy logs.
-- Message DLQ, event replay file.
-- BI export, CSV attachment.
-- Dev/test copy và CI artifacts.
+- Message DLQs, event replay files.
+- BI exports, CSV attachments.
+- Dev/test copies and CI artifacts.
 - Provider/vendor logs.
 
-Mỗi bản có owner, quyền, retention và bằng chứng xử lý khác nhau. Một nút “delete event” ở app không xóa tất cả.
+Each copy has a distinct owner, permissions, retention, and disposal evidence. An app-level "delete event" button does not erase all of them.
 
 ### 32.8. Postmortem
 
-Kết quả cần cải thiện:
+Outcomes should improve:
 
 - Versioned field contracts.
-- Explicit DTO/event mapper.
-- DB/source projection.
+- Explicit DTO/event mappers.
+- DB/source projections.
 - Policy-aware object/field authz.
 - Serializer/body/header/key validation.
-- CI schema diff, synthetic canaries.
-- Topic audience and retention review.
+- CI schema diffs and synthetic canaries.
+- Topic audience and retention reviews.
 - Incident/restore/delete lineage.
 
-Không dùng “đã thêm `@JsonIgnore`” làm bằng chứng fix đầy đủ nếu GraphQL, CSV, Kafka hoặc cached old responses vẫn còn.
+Never accept "added `@JsonIgnore`" as proof of a complete fix while GraphQL, CSV, Kafka, or cached legacy responses remain.
 
-## 33. Những sai lầm và anti-pattern thường gặp
+## 33. Common mistakes and anti-patterns
 
-| Nhầm lẫn | Vì sao sai | Giải pháp |
+| Misconception | Why wrong | Solution |
 | --- | --- | --- |
-| “UI không hiển thị nghĩa không gửi.” | Network response có thể còn raw fields | Backend DTO/output projection |
-| “Serialize JPA entity cho nhanh.” | New fields/lazy relations có thể lộ | Purpose-specific DTOs |
-| “@JsonIgnore bảo vệ toàn hệ thống.” | Chỉ một serialization context | DB/API/broker tests + authz |
-| “Chỉ cần authentication.” | Object/property/tenant permissions khác | Verified resource and field authz |
-| “User được xem record nên xem mọi field.” | Field sensitivity/purpose khác | Property-level decision |
-| “Client tự chỉ định role=ADMIN là hợp lệ nếu JSON parse.” | Mass assignment | Input DTO and transition authz |
-| “FieldMask là quyền.” | Client controls selection | Server approved paths |
-| “GraphQL selection set là authorization.” | Caller tự chọn fields | Resolver-level authz |
-| “Đổi GraphQL alias sẽ bảo vệ field.” | Alias không đổi underlying field | Identity-based field policy |
-| “Ẩn introspection đủ bảo mật.” | Resolver vẫn có thể gọi | Field/resource enforcement |
-| “Protobuf binary nên private.” | Codec không encryption/access control | Classification + mTLS/IAM |
-| “Unknown protobuf field chắc chắn bị drop.” | Runtime forward semantics khác | Test actual parsing/re-serialization |
-| “Thêm optional field không breaking.” | Có thể privacy-breaking | Audience/field security review |
-| “SELECT * chỉ ảnh hưởng performance.” | Đọc/copy fields không cần | Explicit projections |
-| “DTO chỉ 3 fields nên DB không đọc PII.” | ORM eager load/join/logs | Test generated SQL |
-| “COUNT(*) nghĩa là trả mọi columns.” | Đếm rows, khác wildcard SELECT | Hiểu SQL semantics |
-| “Row-level permission tự che phone.” | RLS lọc rows, không fields | Column/DTO restrictions |
-| “Một opaque ID là anonymous.” | ID linkable và có mapping | Purpose/classification controls |
-| “Hash email có thể public.” | Dictionary/cross-release joins | Pseudonym risk review |
-| “Mask email = không còn personal data.” | Còn domain/initial/context | Risk and audience assessment |
-| “Aggregate luôn safe.” | Small cells/differencing | Disclosure controls |
-| “Source event gửi full entity để tiết kiệm call.” | Broker/consumers nhận PII thừa | Minimal domain events |
-| “Consumer drop field là đã bảo vệ.” | Payload tới broker/consumer rồi | Publisher projection first |
-| “Kafka key/headers không phải payload.” | Metadata cũng lộ PII | Header/key allowlist |
-| “Topic nội bộ ai cũng xem được.” | Consumer groups/replicas/vendors | Least privilege/topic segmentation |
-| “Schema registry compatible = privacy safe.” | Wire vs privacy compatibility khác | Separate privacy review |
-| “Broker ack là notification đã tới learner.” | Ack chỉ ở broker | Separate delivery outcomes |
-| “Outbox tự đảm bảo exactly-once mọi nơi.” | Retries/consumer failures | Idempotent effects/reconciliation |
-| “Đã xóa message mới thì topic cũ sạch.” | Retained history/DLQ/mirrors | Lifecycle inventory and disposition |
-| “Để full payload ở DLQ giúp debug.” | Tạo bản sao dữ liệu nhạy | Restricted quarantine/minimal errors |
-| “Log toàn event là audit đầy đủ.” | Secrets/PII trong telemetry | Safe references, reason codes |
-| “Tracing baggage có thể chứa email.” | Propagates across services | Opaque correlation refs |
-| “Rate limit ngăn mọi differencing.” | Query combinations vẫn suy thông tin | Disclosure policy/budget where applicable |
-| “Signed URL chỉ là metadata.” | Có thể là bearer capability | Treat as secret-like access path |
-| “Tên topic chứa email không quan trọng.” | Broker metadata/monitoring readable | Non-PII routing labels |
-| “Không có event nghĩa không xảy ra.” | Coverage/sampling/outage | Unknown state + reconciliation |
-| “Một serializer test JSON đủ cho API.” | XML/CSV/gRPC/webhooks khác | Multi-representation tests |
-| “Approved v2 áp cho mọi v3.” | Field/schema drift | Version-bound approval |
-| “Retention xong vì DB row đã xóa.” | Outbox/topics/backups/replay | Per-target deletion verification |
-| “Staging synthetic vì đặt tên fake.” | Có thể copy production values | Independently generated fixtures |
-| “Full recipient data cần để gửi một email.” | Can use scoped late lookup | Purpose-bound enrichment |
-| “Feature vector không có tên nên public.” | Embeddings/risk predictions linkable | Derived data classification |
-| “Security reviewer approved nghĩa app đã enforce.” | Policy doc không bằng runtime | Actual-output/permission tests |
-| “100% coverage vì controllers đã scan.” | GraphQL/broker/legacy còn | Inventory all egress surfaces |
+| "UI hides it so it's not sent." | Network responses can still carry raw fields | Backend DTO/output projection |
+| "Serialize JPA entities for speed." | New fields/lazy relations can leak | Purpose-specific DTOs |
+| "`@JsonIgnore` protects the whole system." | Covers only one serialization context | DB/API/broker tests + authz |
+| "Authentication alone suffices." | Object/property/tenant permissions differ | Verified resource and field authz |
+| "User can view record so can view all fields." | Field sensitivity/purpose differs | Property-level decisions |
+| "Client `role=ADMIN` is valid if JSON parses." | Mass assignment | Input DTOs and transition authz |
+| "`FieldMask` is permission." | Client controls selection | Server-approved paths |
+| "GraphQL selection set is authorization." | Callers pick fields arbitrarily | Resolver-level authz |
+| "Renaming GraphQL alias protects the field." | Aliases don't change underlying fields | Identity-based field policies |
+| "Hiding introspection suffices." | Resolvers remain callable | Field/resource enforcement |
+| "Protobuf binary is private." | Codecs are not encryption/access control | Classification + mTLS/IAM |
+| "Unknown protobuf fields are definitely dropped." | Runtime forwarding semantics differ | Test actual parsing/re-serialization |
+| "Adding optional fields is non-breaking." | Can be privacy-breaking | Audience/field security reviews |
+| "`SELECT *` affects only performance." | Reads/copies unnecessary fields | Explicit projections |
+| "3-field DTO means DB doesn't read PII." | ORM eager loads/joins/logs | Inspect generated SQL |
+| "`COUNT(*)` returns all columns." | Counts rows, unlike wildcard `SELECT` | Understand SQL semantics |
+| "Row-level permission hides phone automatically." | RLS filters rows, not fields | Column/DTO restrictions |
+| "An opaque ID is anonymous." | IDs are linkable and mapped | Purpose/classification controls |
+| "Hashed email can be public." | Dictionary/cross-release joins | Pseudonym risk review |
+| "Masked email = no longer personal data." | Domain/initials/context remain | Risk and audience assessment |
+| "Aggregates are always safe." | Small cells/differencing | Disclosure controls |
+| "Source events send full entities to save calls." | Brokers/consumers get excess PII | Minimal domain events |
+| "Consumer dropping fields protects data." | Payload already hit broker/consumer | Publisher projection first |
+| "Kafka keys/headers aren't payload." | Metadata leaks PII too | Header/key allowlists |
+| "Internal topics are open to everyone." | Consumer groups/replicas/vendors | Least privilege/topic segmentation |
+| "Schema registry compatible = privacy safe." | Wire vs privacy compatibility differ | Separate privacy reviews |
+| "Broker ack means learner received notification." | Ack only confirms broker | Separate delivery outcomes |
+| "Outbox guarantees exactly-once everywhere." | Retries/consumer failures happen | Idempotent effects/reconciliation |
+| "Deleting new messages cleans old topics." | Retained history/DLQs/mirrors remain | Lifecycle inventory and disposition |
+| "Keeping full payloads in DLQs aids debugging." | Spawns sensitive data copies | Restricted quarantine/minimal errors |
+| "Logging full events provides full audit." | Secrets/PII enter telemetry | Safe references, reason codes |
+| "Tracing baggage may hold emails." | Propagates across services | Opaque correlation refs |
+| "Rate limits block all differencing." | Query combinations still infer | Disclosure policies/budgets where applicable |
+| "Signed URLs are mere metadata." | Can be bearer capabilities | Treat as secret-like access paths |
+| "Email in topic names doesn't matter." | Broker metadata/monitoring is readable | Non-PII routing labels |
+| "Zero events means zero incidents." | Coverage/sampling/outage gaps | Unknown state + reconciliation |
+| "One JSON serializer test covers the API." | XML/CSV/gRPC/webhooks differ | Multi-representation tests |
+| "v2 approval covers all v3." | Field/schema drift | Version-bound approvals |
+| "Retention done when DB row deleted." | Outboxes/topics/backups/replays remain | Per-target deletion verification |
+| "Staging is synthetic because named fake." | May still copy production values | Independently generated fixtures |
+| "Full recipient profile needed to send one email." | Can use scoped late lookups | Purpose-bound enrichment |
+| "Feature vectors lack names so are public." | Embeddings/risk predictions linkable | Derived data classification |
+| "Security approval means app enforces it." | Policy docs ≠ runtime | Actual-output/permission tests |
+| "100% coverage because controllers scanned." | GraphQL/brokers/legacy remain | Inventory all egress surfaces |
 
-## 34. Câu hỏi thường gặp
+## 34. Frequently asked questions
 
-**Q1. Field projection là gì?** Là lựa chọn và kiểm soát fields cho một mục đích/actor/audience nhất định ở các ranh giới đọc, xử lý, API và messaging. Nó cần classification, authorization và output verification.
+**Q1. What is field projection?** Selecting and governing fields for a defined purpose/actor/audience across read, processing, API, and messaging boundaries. It requires classification, authorization, and output verification.
 
-**Q2. Field projection có giống masking?** Không. Projection loại field không cần; masking biến đổi giá trị nhưng vẫn gửi một phần thông tin. Khi purpose không cần, omit field thường tốt hơn mask.
+**Q2. Is field projection the same as masking?** No. Projection omits unneeded fields; masking transforms values while still sending partial information. When purpose doesn't need a field, omitting beats masking.
 
-**Q3. Có phải chỉ dùng SELECT cụ thể là xong?** Không. SQL giảm source columns nhưng cần row/property authorization, output DTO, serialization, logs, caches và các API paths khác.
+**Q3. Is writing explicit `SELECT` columns enough?** No. SQL cuts source columns, yet row/property authorization, output DTOs, serialization, logs, caches, and other API paths remain required.
 
-**Q4. @JsonIgnore có đủ bảo vệ entity không?** Không. Nó phụ thuộc serializer/path và không ngăn DB read, logging, GraphQL, CSV hoặc broker routes. Dùng typed DTO/contract và tests.
+**Q4. Is `@JsonIgnore` enough to protect an entity?** No. It depends on serializers/paths and does not prevent DB reads, logging, GraphQL, CSV, or broker routes. Use typed DTOs/contracts and tests.
 
-**Q5. REST client có thể chọn fields động?** Có thể nếu server có allowlist/permissions theo field/resource/purpose. Không xây SQL identifiers hoặc property access trực tiếp từ arbitrary input.
+**Q5. Can REST clients choose fields dynamically?** Yes, if the server enforces allowlists/permissions per field/resource/purpose. Never build SQL identifiers or property access directly from arbitrary inputs.
 
-**Q6. Field selection có thay authentication/authorization không?** Không. Một response ít fields của người khác vẫn vi phạm object access; actor cần đúng resource/tenant/field rights.
+**Q6. Does field selection replace authentication/authorization?** No. A few-field response belonging to someone else still violates object access; actors need proper resource/tenant/field rights.
 
-**Q7. API request có cần projection?** Có. Tránh nhận cả entity/unknown properties, chống mass assignment các fields role/tenant/verified/hold.
+**Q7. Do API requests also need projection?** Yes. Avoid accepting whole entities/unknown properties to stop mass assignment on `role`/`tenant`/`verified`/`hold` fields.
 
-**Q8. Unknown JSON fields nên làm gì?** Theo contract: reject hoặc safe handling, đặc biệt ở high-risk data. Không silently bind lên internal entity hoặc tự xuất lại.
+**Q8. How should unknown JSON fields be handled?** Per contract: reject or handle safely, especially for high-risk data. Never silently bind onto internal entities or auto-re-emit.
 
-**Q9. GraphQL selection set có làm data safe?** Không. Caller tự chọn; mỗi field/resolver và object vẫn cần authz, kể cả fragments/aliases/nested queries.
+**Q9. Do GraphQL selection sets make data safe?** No. Callers choose arbitrarily; every field/resolver and object still needs authz, including fragments/aliases/nested queries.
 
-**Q10. GraphQL introspection disabled có thay authz không?** Không. Ẩn schema không chặn resolver chưa được bảo vệ.
+**Q10. Does disabling GraphQL introspection replace authz?** No. Hiding schemas does not stop unprotected resolvers from being called.
 
-**Q11. Protobuf FieldMask có là quyền truy cập?** Không. Nó chỉ mô tả fields requested/updated; server phải whitelist và check property authorization.
+**Q11. Is Protobuf `FieldMask` an access permission?** No. It only describes requested/updated fields; servers must allowlist and enforce property authorization.
 
-**Q12. Protobuf unknown fields có biến mất?** Tùy runtime/parse/re-serialization, không được giả định. Test actual forwarding và schema evolution behavior.
+**Q12. Do Protobuf unknown fields vanish?** Depends on runtime/parse/re-serialization—never assume so. Test actual forwarding and schema evolution behavior.
 
-**Q13. Một field optional trong event có thể privacy-breaking?** Có. Parser cũ có thể không lỗi, nhưng subscribers mới/cũ có thể nhận field nhạy chưa được phê duyệt.
+**Q13. Can an optional event field be privacy-breaking?** Yes. Old parsers might not break, yet new/old subscribers may receive unapproved sensitive fields.
 
-**Q14. Tại sao publisher nên project payload trước broker?** Vì broker, retries, DLQ, mirrors và mọi subscriber có thể lưu toàn message; consumer drop field sau đó quá muộn.
+**Q14. Why should publishers project payloads before the broker?** Because brokers, retries, DLQs, mirrors, and all subscribers can persist whole messages; consumer stripping happens too late.
 
-**Q15. Domain event khác CDC?** Domain event phản ánh nghiệp vụ với fields có chủ đích; CDC phản ánh thay đổi DB và có thể chứa raw before/after rows/metadata. CDC cần restricted channel và field review.
+**Q15. How do domain events differ from CDC?** Domain events reflect business semantics with intentional fields; CDC reflects DB changes and can hold raw before/after rows/metadata. CDC needs restricted channels and field reviews.
 
-**Q16. Có thể dùng whole entity làm Kafka event?** Có thể trong closed, controlled specific context nhưng mặc định gây coupling và overexposure. Với personal data/integration audiences, purpose-specific minimal contracts an toàn và dễ review hơn.
+**Q16. Can whole entities be used as Kafka events?** Maybe in closed, strictly controlled contexts, yet by default it breeds coupling and overexposure. For personal data/integration audiences, purpose-specific minimal contracts are safer and easier to review.
 
-**Q17. Message key có phải dữ liệu nhạy?** Có thể. Email/ID trong key có thể lộ ở logs, compaction, routing và downstream; keys cần classification.
+**Q17. Can message keys be sensitive data?** Yes. Emails/IDs in keys expose data in logs, compaction, routing, and downstream; keys require classification.
 
-**Q18. Message headers có thể chứa access token không?** Tránh đưa bearer/refresh tokens, signed URLs và raw PII vào event metadata; hạn/kiểm secrets across middleware.
+**Q18. Can message headers carry access tokens?** Avoid placing bearer/refresh tokens, signed URLs, and raw PII in event metadata; restrict/audit secrets across middleware.
 
-**Q19. Nếu consumer cần email để gửi thông báo?** Có thể dùng purpose-specific contact event hoặc scoped recipient lookup tại notification boundary, không gửi email tới mọi subscriber.
+**Q19. What if a consumer needs email to send notifications?** Use a purpose-specific contact event or scoped recipient lookup at the notification boundary, avoiding broadcasting email to all subscribers.
 
-**Q20. Outbox có làm event đảm bảo exactly-once?** Không tự động. Nó giúp giảm mất event giữa DB commit và publish khi cùng transaction; publisher có thể retry, consumer phải idempotent.
+**Q20. Does outbox guarantee exactly-once delivery?** Not automatically. It closes gaps between DB commits and publishes within one transaction; publishers can retry, so consumers must be idempotent.
 
-**Q21. Broker ack có là delivery confirmation?** Không. Ack cho một stage, khác consumer commit, email provider accepted hoặc người nhận đã đọc.
+**Q21. Is a broker ack confirmation of delivery?** No. An ack covers one stage, distinct from consumer commits, email provider acceptance, or recipient reads.
 
-**Q22. DLQ có thể chứa PII?** Có, nếu raw rejected message được giữ. Cần ACL, retention, encrypted/quarantine và safe diagnostic metadata.
+**Q22. Can DLQs contain PII?** Yes, if raw rejected messages are retained. Require ACLs, retention, encryption/quarantine, and safe diagnostic metadata.
 
-**Q23. Vì sao không log toàn payload khi lỗi?** Sẽ tạo bản sao PII/secret trong logs/observability/tickets với quyền/retention khác. Dùng reasonCodes và protected evidence refs.
+**Q23. Why avoid logging entire payloads on errors?** It spawns PII/secret copies in logs/observability/tickets under different permissions/retention. Use `reasonCodes` and protected evidence refs.
 
-**Q24. Projection có làm hashed learner ID anonymous?** Không. Stable digest vẫn linkable, có thể bị dò hoặc map với nguồn khác; cần privacy risk review.
+**Q24. Does projection make hashed learner IDs anonymous?** No. Stable digests remain linkable, dictionary-guessable, or joinable against other sources; conduct privacy risk reviews.
 
-**Q25. Aggregate count có thể tiết lộ cá nhân không?** Có, khi nhóm nhỏ, filter overlap và release differencing. Cần disclosure controls theo purpose/audience.
+**Q25. Can aggregate counts reveal individuals?** Yes, via small groups, filter overlaps, and release differencing. Apply disclosure controls per purpose/audience.
 
-**Q26. Có thể output field được phép nhưng filter theo field bị cấm không?** Filter/sort/aggregates có thể suy thông tin qua count/latency; phải quản field dùng trong predicates, không chỉ SELECT result.
+**Q26. Can allowed output fields still let callers filter on forbidden fields?** Filters/sorts/aggregates can infer data through counts/latency; govern fields in predicates, not only `SELECT` outputs.
 
-**Q27. Sao projection ít fields mà JPA vẫn đọc nhiều?** ORM eager relations, entity hydration hoặc joins; cần check generated SQL và source-level least privilege.
+**Q27. Why does JPA still read many columns despite a small-field projection?** Eager ORM relations, entity hydration, or joins; check generated SQL and source-level least privilege.
 
-**Q28. RLS có thay field projection không?** Không. RLS quyết định rows; field projection/column grants/DTO kiểm soát thuộc tính.
+**Q28. Does RLS replace field projection?** No. RLS governs rows; field projection/column grants/DTOs govern attributes.
 
-**Q29. API response cache cần lưu ý gì?** Identity/tenant/resource/policy scope ở key và TTL, private cache headers, invalidation/revocation. Cache sai có thể trả response người khác.
+**Q29. What must API response caches consider?** Identity/tenant/resource/policy scopes in keys and TTLs, private cache headers, and invalidation/revocation. Misconfigured caches can serve another user's response.
 
-**Q30. Signed file URL có là field bình thường?** Không. Có thể là bearer capability mở document; chỉ cấp có authority, scope, TTL, không ghi nguyên URL vào logs/events.
+**Q30. Are signed file URLs ordinary fields?** No. They can act as bearer capabilities opening documents; issue only with authority, scope, and TTL, keeping raw URLs out of logs/events.
 
-**Q31. Xóa field khỏi schema v3 có xóa dữ liệu trong v1 không?** Không. Retained topics/DLQs/backups/legacy clients vẫn có history; cần lifecycle và migration.
+**Q31. Does removing a field in schema v3 delete data in v1?** No. Retained topics/DLQs/backups/legacy clients still hold history; manage lifecycles and migrations.
 
-**Q32. Khi deletion event đã được gửi có coi đã xóa?** Không. Phải theo execution, per-target ack, postcondition verification và remaining copies/holds.
+**Q32. Is deletion complete once a deletion event fires?** No. Track execution, per-target acks, postcondition verification, and remaining copies/holds.
 
-**Q33. GraphQL error có thể lộ data không?** Có, nếu exception/extensions echo raw values hoặc nested resolver payload; error contract cũng cần minimization.
+**Q33. Can GraphQL errors leak data?** Yes, if exceptions/extensions echo raw values or nested resolver payloads; error contracts also need minimization.
 
-**Q34. Multi-tenant Kafka shared topic có cách ly tenant?** Không tự động. Consumer có topic read thường có thể thấy nhiều tenants; cần ACL/segmentation/enforcement phù hợp.
+**Q34. Does a multi-tenant Kafka shared topic isolate tenants?** Not automatically. Consumers with normal topic reads can see multiple tenants; apply ACLs/segmentation/enforcement appropriately.
 
-**Q35. Khi added new consumer cần review gì?** Purpose, field necessity, classification, audience/topic ACL, retention, historical event versions và vendor/subprocessor nếu có.
+**Q35. What must be reviewed when adding a new consumer?** Purpose, field necessity, classification, audience/topic ACLs, retention, historical event versions, and vendors/subprocessors if any.
 
-**Q36. Cần metadata audit nào?** Event/API ref, actor/tenant/resource (opaque, scope), action, purpose, contract/policy version, decision/outcome/time, không raw payload.
+**Q36. What audit metadata is needed?** Event/API ref, actor/tenant/resource (opaque, scoped), action, purpose, contract/policy version, decision/outcome/time—never raw payloads.
 
-**Q37. Tại sao cần content/schema version binding?** Để approval v2 không cấp quyền cho artifact/schema v3 có field mới hoặc recipient khác.
+**Q37. Why bind content/schema versions?** So v2 approvals do not authorize v3 artifacts/schemas carrying new fields or different recipients.
 
-**Q38. Nếu schema validator không chạy được?** Không tự coi payload sạch; dùng UNKNOWN/REVIEW_REQUIRED, quarantine hoặc deny/defer egress theo risk, báo coverage.
+**Q38. What if schema validators fail to execute?** Never assume payloads are clean; apply `UNKNOWN`/`REVIEW_REQUIRED`, quarantine, or deny/defer egress per risk, and report coverage.
 
-**Q39. Field projection có giải quyết all privacy risks?** Không. Cần kiểm QI, small group, outputs/models, authz, retention, vendor copies và logging.
+**Q39. Does field projection solve all privacy risks?** No. Still inspect QIs, small groups, model outputs, authz, retention, vendor copies, and logging.
 
-**Q40. Khi nào cần review lại?** Khi source fields, schema, audience, purpose, producer/consumer, topic ACL, serialization, model output, retention hoặc threat model thay đổi.
+**Q40. When is a re-review required?** Whenever source fields, schemas, audiences, purposes, producers/consumers, topic ACLs, serialization, model outputs, retention, or threat models change.
 
-**Q41. Có thể dùng một event chung cho mọi mục đích?** Có thể nhưng dễ over-disclose; đánh giá audience/purpose trước và cân nhắc tách minimal integration events/channels.
+**Q41. Can one shared event serve all purposes?** Technically yes, yet it risks over-disclosure; evaluate audiences/purposes first and consider splitting minimal integration events/channels.
 
-**Q42. Tại sao replay gây nguy cơ?** Consumer mới có thể đọc events cũ chứa PII hoặc dựng lại data đã xóa; cần version-aware replay và deletion reconciliation.
+**Q42. Why is replay risky?** New consumers may read old events carrying PII or rebuild deleted data; require version-aware replay and deletion reconciliation.
 
-**Q43. Field projection có cần ở request headers không?** Có, dưới dạng metadata minimization/allowlist và logging/forwarding policy; không giới hạn ở JSON body.
+**Q43. Is field projection needed on request headers too?** Yes, as metadata minimization/allowlists and logging/forwarding policies—not limited to JSON bodies.
 
-**Q44. “100% tests pass” chứng minh không có rò?** Chỉ trong các routes/versions/tenants/serializers có test và coverage; unknown legacy paths vẫn cần đánh giá.
+**Q44. Does "100% tests pass" prove zero leaks?** Only across the tested routes/versions/tenants/serializers and coverage; unknown legacy paths still need review.
 
-**Q45. Điều quan trọng nhất để bắt đầu là gì?** Xác định use case/recipient và required fields, tạo typed DTO/minimal event, kiểm authz và actual outputs, sau đó bảo vệ copies và test mọi entrypoint.
+**Q45. What is the single best way to start?** Identify the use case/recipient and required fields, build typed DTOs/minimal events, verify authz and actual outputs, then protect copies and test every entrypoint.
 
-## 35. Bài tập vận dụng
+## 35. Applied exercises
 
-Giả định hệ thống học tập gồm Spring Boot REST/GraphQL/gRPC, PostgreSQL, Kafka, notification worker, data warehouse, BI portal, internal RAG và partner webhook. Nguồn có `learner_profile`, `assessment_result`, `support_ticket`, `learning_completion`, `certificate_artifact`. Chỉ dùng **dữ liệu synthetic và môi trường được cấp quyền** khi thực hành.
+Assume a learning system with Spring Boot REST/GraphQL/gRPC, PostgreSQL, Kafka, a notification worker, data warehouse, BI portal, internal RAG, and partner webhooks. Sources hold `learner_profile`, `assessment_result`, `support_ticket`, `learning_completion`, and `certificate_artifact`. Use **synthetic data and authorized environments only** when practicing.
 
-### 35.1. Khái niệm và field contracts
+### 35.1. Concepts and field contracts
 
-1. Phân biệt source SQL projection, DTO projection, serializer projection và consumer projection.
-2. Giải thích vì sao frontend ẩn field không giúp giảm bytes HTTP response.
-3. So sánh projection, masking, redaction, tokenization và aggregation.
-4. Thiết kế role–purpose–field matrix cho learner, instructor, support và partner.
-5. Phân loại các trường email, guardian phone, score, auth token và dropout risk.
-6. Thiết kế contract `LearnerSelfSummaryV2` không chứa raw contact.
-7. Xác định các required dependencies có thể dùng trong restricted compute nhưng không xuất.
-8. Đề xuất behavior khi source thêm field chưa phân loại.
-9. Phân biệt input allowlist với output field allowlist.
-10. Giải thích vì sao field contract cần schema version và review authority.
-11. Mô tả trường hợp một field PUBLIC ở một artifact vẫn không nên public ở artifact khác.
-12. Viết JSON Schema với `additionalProperties:false` cho một minimal event.
-13. Xác định những ngữ nghĩa không thể kiểm bằng JSON Schema alone.
-14. Thiết kế field lineage từ DB email đến contact notification boundary.
-15. Viết policy pseudo-code evaluate actor/resource/field/purpose/audience.
+1. Distinguish source SQL projection, DTO projection, serializer projection, and consumer projection.
+2. Explain why frontend field hiding does not reduce HTTP response bytes.
+3. Compare projection, masking, redaction, tokenization, and aggregation.
+4. Design a role–purpose–field matrix for learner, instructor, support, and partner.
+5. Classify email, guardian phone, score, auth token, and dropout risk.
+6. Design a `LearnerSelfSummaryV2` contract omitting raw contacts.
+7. Identify required dependencies usable inside restricted compute without being emitted.
+8. Propose behavior when a source adds an unclassified field.
+9. Distinguish input allowlists from output field allowlists.
+10. Explain why field contracts need schema versions and review authority.
+11. Describe a case where a field `PUBLIC` in one artifact must not be public in another.
+12. Write a JSON Schema with `additionalProperties:false` for a minimal event.
+13. Identify semantics impossible to verify with JSON Schema alone.
+14. Map field lineage from DB email to the contact notification boundary.
+15. Write policy pseudocode evaluating actor/resource/field/purpose/audience.
 
 ### 35.2. REST/Spring Boot/SQL
 
-16. Viết DTO response chỉ trả `displayName`, `accountStatus`, `emailNotificationsEnabled`.
-17. Viết request DTO `PATCH preferences` không chứa `role`/`tenantRef`.
-18. Dùng synthetic JSON để thử mass assignment `role=ADMIN`.
-19. Viết query `SELECT` chỉ lấy required columns cho learner summary.
-20. So sánh SQL query projection và JPA entity hydration.
-21. Dùng Spring Data projection/constructor expression, kiểm generated SQL.
-22. Thiết kế server lấy verified tenant/actor, không tin query parameter.
-23. Test learner A không đọc learner B dù API chỉ trả hai fields.
-24. Test giảng viên C-07 không đọc grades của khóa C-09.
-25. Giải thích vì sao `COUNT(DISTINCT learner_ref)` có thể cần ID trong restricted compute.
-26. Kiểm thử output CSV/JSON/XML không tự thêm cột mới từ serializer.
-27. Test API error/exception không echo email hoặc signed URL.
-28. Thiết kế filter/sort allowlist tránh suy private score.
-29. Thiết kế cache key bao gồm tenant/resource/authorization scope.
-30. Mô tả khi nào cần re-authorize một streaming response.
+16. Write a response DTO returning only `displayName`, `accountStatus`, `emailNotificationsEnabled`.
+17. Write a `PATCH preferences` request DTO omitting `role`/`tenantRef`.
+18. Use synthetic JSON to test `role=ADMIN` mass assignment.
+19. Write a `SELECT` query fetching only required columns for learner summary.
+20. Compare SQL query projection and JPA entity hydration.
+21. Use Spring Data projection/constructor expressions and inspect generated SQL.
+22. Design server-side verified tenant/actor lookup without trusting query parameters.
+23. Test Learner A cannot read Learner B even when the API returns only two fields.
+24. Test Instructor C-07 cannot read grades for course C-09.
+25. Explain why `COUNT(DISTINCT learner_ref)` may require IDs inside restricted compute.
+26. Test CSV/JSON/XML outputs do not auto-add columns from serializers.
+27. Test API errors/exceptions do not echo email or signed URLs.
+28. Design filter/sort allowlists preventing private score inference.
+29. Design cache keys incorporating tenant/resource/authorization scope.
+30. Describe when a streaming response must be re-authorized.
 
-### 35.3. GraphQL và gRPC
+### 35.3. GraphQL and gRPC
 
-31. Thiết kế GraphQL schema có learner-self view tách internal profile.
-32. Thử query sensitive `guardianPhone` bằng aliases/fragments.
-33. Kiểm field-level resolver và object-level access cho nested relations.
-34. Tạo synthetic DataLoader cache bug across tenants; viết negative test.
-35. Thiết kế complexity/depth controls và nêu vì sao chúng không thay authz.
-36. Viết Protobuf `LearnerSummaryRequest/Response` tối thiểu.
-37. Dùng client FieldMask yêu cầu `verificationDocumentRef`, test deny.
-38. Tìm/giải thích giới hạn của unknown fields khi forward Protobuf messages.
-39. Giải thích một additive protobuf field có thể wire-compatible nhưng privacy-breaking.
-40. Kiểm gRPC metadata/trailers không lưu raw tokens/PII.
+31. Design a GraphQL schema with a learner-self view separate from internal profiles.
+32. Attempt querying sensitive `guardianPhone` using aliases/fragments.
+33. Verify field-level resolvers and object-level access for nested relations.
+34. Reproduce a synthetic DataLoader cross-tenant cache bug; write a negative test.
+35. Design complexity/depth controls and explain why they do not replace authz.
+36. Write minimal Protobuf `LearnerSummaryRequest`/`Response`.
+37. Submit a client `FieldMask` requesting `verificationDocumentRef` and test denial.
+38. Investigate/explain unknown-field limits when forwarding Protobuf messages.
+39. Explain how an additive protobuf field can be wire-compatible yet privacy-breaking.
+40. Verify gRPC metadata/trailers store no raw tokens/PII.
 
-### 35.4. Producer, outbox, broker và consumers
+### 35.4. Producers, outboxes, brokers, and consumers
 
-41. Chuyển full `LearnerUpdated` snapshot thành minimal `LearnerStatusChangedV2`.
-42. Phân tích consumer needs: notification, search, analytics và audit.
-43. Thiết kế event envelope chứa eventId/schemaVersion/purpose/classification safe refs.
-44. Giải thích tại sao Kafka message key là surface cần minimization.
-45. Thiết kế allowlist cho event headers loại token/signed URLs.
-46. Viết outbox table schema chứa JSON event payload minimal.
-47. Mô tả commit business state + outbox trong một transaction.
-48. Thử crash publisher sau broker ack nhưng trước mark-published; chứng minh idempotency.
-49. Thiết kế consumer idempotent effect theo eventId/aggregate version.
-50. Phân biệt PUBLISHED, CONSUMED, APPLIED và DELIVERED.
-51. Giải thích vì sao một consumer enrichment API không nên trả full profile.
-52. Thiết kế topic ACL và audience review cho subscriber mới.
-53. Mô tả cách change event schema v1→v2 không phát lại raw email cho all consumers.
-54. Thiết kế compatibility testing cho JSON Schema/Avro/Protobuf có privacy review.
-55. Thử legacy event unknown fields khi consumer republish outgoing message.
+41. Refactor full `LearnerUpdated` snapshots into minimal `LearnerStatusChangedV2`.
+42. Analyze consumer needs: notification, search, analytics, and audit.
+43. Design an event envelope holding `eventId`/`schemaVersion`/purpose/classification safe refs.
+4. Explain why Kafka message keys are a surface requiring minimization.
+45. Design an event header allowlist stripping tokens/signed URLs.
+46. Write an outbox table schema holding minimal JSON event payloads.
+47. Describe committing business state + outbox in a single transaction.
+48. Simulate publisher crash after broker ack before marking published; prove idempotency.
+49. Design idempotent consumer effects by `eventId`/aggregate version.
+50. Distinguish `PUBLISHED`, `CONSUMED`, `APPLIED`, and `DELIVERED`.
+51. Explain why a consumer enrichment API must not return full profiles.
+52. Design topic ACLs and audience reviews for new subscribers.
+53. Describe evolving event schemas v1→v2 without re-emitting raw emails to all consumers.
+54. Design compatibility testing for JSON Schema/Avro/Protobuf incorporating privacy reviews.
+55. Test legacy event unknown fields when consumers republish outgoing messages.
 
-### 35.5. CDC, DLQ và vòng đời
+### 35.5. CDC, DLQs, and lifecycle
 
-56. Thiết kế CDC output filter tránh before/after full profile.
-57. So sánh internal CDC topic và external domain integration event.
-58. Giải thích vì sao Debezium-style snapshot cần schema field review riêng.
-59. Test source thêm `guardianPhone` nhưng projector không được tự đưa vào partner topic.
-60. Thiết kế DLQ với safe error fields và protected quarantine reference.
-61. Test serializer exception không in whole raw event.
-62. Kiểm APM/trace không mang full request/message payload.
-63. Mô tả deletion event không nên chứa dữ liệu người cần xóa.
-64. Thiết kế consumer replay không hồi sinh deleted subject sau restore.
-65. Lập inventory dữ liệu tại caches, broker logs, DLQ, BI exports, vendors và backups.
-66. Phân biệt revoke signed URL với physical deletion ở offline copies.
-67. Thiết kế retention cho topic status events khác support-case events.
-68. Xây incident response khi full entity đã gửi tới nhiều subscriber.
-69. Xây negative test consumer B không nhận tenant A private events.
-70. Thiết kế safe event audit ghi contractRef/decision/outcome thay raw payload.
+56. Design CDC output filters avoiding full before/after profiles.
+57. Compare internal CDC topics and external domain integration events.
+58. Explain why Debezium-style snapshots need separate schema field reviews.
+59. Test source adds `guardianPhone` without projectors auto-emitting it to partner topics.
+60. Design DLQs with safe error fields and protected quarantine references.
+61. Test serializer exceptions do not print whole raw events.
+62. Verify APM/traces carry no full request/message payloads.
+63. Describe why deletion events must not hold the deleted user's full data.
+64. Design consumer replays that never resurrect deleted subjects post-restore.
+65. Inventory data across caches, broker logs, DLQs, BI exports, vendors, and backups.
+66. Distinguish revoking signed URLs from physical deletion of offline copies.
+67. Design distinct retention for status-event topics vs support-case events.
+68. Build an incident response plan when full entities hit multiple subscribers.
+69. Build a negative test verifying Consumer B receives no Tenant A private events.
+70. Design safe event audits logging `contractRef`/decision/outcome instead of raw payloads.
 
-### 35.6. Mini-lab tổng hợp
+### 35.6. Integrated mini-lab
 
-Một lộ trình:
+A suggested sequence:
 
-1. Tạo synthetic tenants A/B và learners A1/B1.
-2. Tạo JPA entity đầy đủ gồm fields sensitive giả.
-3. Viết `LearnerSelfSummaryResponse` và `UpdatePreferenceRequest` DTO.
-4. Viết scoped Spring Data query/projection và authorization checks.
-5. Test GET A success, GET B denied, PATCH role rejected.
-6. Kiểm actual JSON response và SQL statements bằng test environment.
-7. Viết event contract `LearnerStatusChangedV2` với field allowlist.
-8. Thực hiện business update + outbox insert trong cùng DB transaction.
-9. Giả lập publisher retry hai lần; consumer chỉ áp state transition một lần.
-10. Thử include email trong payload/key/headers; event validator phải reject.
-11. Mô phỏng DLQ với synthetic invalid event; logs chỉ ghi reason/path/ref.
-12. Thêm field mới `guardianPhone` vào entity; regression tests không tự đưa vào REST/event.
-13. Giả lập webhook partner yêu cầu grade, score và signed URL; phải deny/re-scope.
-14. Mô phỏng xóa learner A; replay old events và verify không tái tạo dữ liệu đã xóa.
-15. Viết report test coverage theo routes/event versions/tenants, ghi UNKNOWN nếu chưa kiểm.
+1. Create synthetic tenants A/B and learners A1/B1.
+2. Build a full JPA entity with fake sensitive fields.
+3. Write `LearnerSelfSummaryResponse` and `UpdatePreferenceRequest` DTOs.
+4. Write scoped Spring Data queries/projections and authorization checks.
+5. Test GET A succeeds, GET B denied, PATCH role rejected.
+6. Inspect actual JSON responses and SQL statements in a test environment.
+7. Write event contract `LearnerStatusChangedV2` with a field allowlist.
+8. Perform business update + outbox insert in one DB transaction.
+9. Simulate publisher retrying twice; consumer applies state transition once.
+10. Attempt including email in payload/key/headers; event validator must reject.
+11. Simulate DLQ with a synthetic invalid event; logs record only reason/path/ref.
+12. Add `guardianPhone` to the entity; regression tests keep it out of REST/events.
+13. Simulate a partner webhook requesting grades, scores, and signed URLs; deny/re-scope.
+14. Simulate deleting Learner A; replay old events and verify deleted data does not return.
+15. Write a test coverage report across routes/event versions/tenants, marking `UNKNOWN` where untested.
 
-### 35.7. Tiêu chí đánh giá
+### 35.7. Acceptance criteria
 
-Một bài làm đạt khi **điểm phát hành dữ liệu được định nghĩa theo purpose và audience**, identity/resource/field authorization lấy từ trusted context, source queries/DTOs/events không chứa thừa, headers/keys/errors không lộ secrets, schema evolution và old events được review, outbox/consumer xử lý failure/idempotency đúng, retention/deletion propagated, có negative/positive tests trên actual output, và mọi conclusion giới hạn theo coverage.
+An implementation passes when **data emission points are governed by purpose and audience**, identity/resource/field authorization comes from trusted context, source queries/DTOs/events hold no excess fields, headers/keys/errors leak no secrets, schema evolution and old events are reviewed, outboxes/consumers handle failures/idempotency properly, retention/deletion propagate, negative/positive tests check actual outputs, and all conclusions are bounded by coverage.
 
-## 36. Checklist triển khai Field projection
+## 36. Field projection implementation checklist
 
-### A. Purpose, inventory và field classification
+### A. Purpose, inventory, and field classification
 
-- [ ] Đã xác định API/event consumer, purpose, data owner và audience.
-- [ ] Đã inventory REST, GraphQL, gRPC, SSE/streaming, webhooks, batch exports.
-- [ ] Đã inventory domain events, CDC topics, DLQs, brokers, mirrors và replay stores.
-- [ ] Đã gắn nhãn PII_DIRECT, PII_QUASI, academic records, secrets và derived attributes.
-- [ ] Đã kiểm fields trong body, URL, query, headers, broker keys và metadata.
-- [ ] Đã xem free text, nested JSON/arrays, attachments và reference links.
-- [ ] Đã định nghĩa required vs unnecessary fields theo từng purpose.
-- [ ] Đã xác định unknown classification fallback và review owner.
-- [ ] Đã định nghĩa contracts/version và retention/data lineage.
-- [ ] Không tự coi masked/hash/embedding là PUBLIC.
+- [ ] Identified API/event consumers, purposes, data owners, and audiences.
+- [ ] Inventoried REST, GraphQL, gRPC, SSE/streaming, webhooks, and batch exports.
+- [ ] Inventoried domain events, CDC topics, DLQs, brokers, mirrors, and replay stores.
+- [ ] Labeled `PII_DIRECT`, `PII_QUASI`, academic records, secrets, and derived attributes.
+- [ ] Inspected fields across bodies, URLs, queries, headers, broker keys, and metadata.
+- [ ] Examined free text, nested JSON/arrays, attachments, and reference links.
+- [ ] Defined required vs unnecessary fields per purpose.
+- [ ] Established unknown-classification fallback and review owners.
+- [ ] Defined versioned contracts and retention/data lineage.
+- [ ] Never automatically treated masked/hashed/embedded values as `PUBLIC`.
 
-### B. API input, object/property authorization
+### B. API inputs, object/property authorization
 
-- [ ] Request DTO không bind nguyên entity hoặc nhận privileged fields.
-- [ ] Unknown fields được reject/handled theo approved contract, không mass assign.
-- [ ] Authenticated actor/tenant lấy từ verified server context.
-- [ ] Object ownership/assignment/tenant check xảy ra trước response.
-- [ ] Field/property permission được đánh giá sau object scope.
-- [ ] Role, purpose, action, audience và policy version là inputs được tin cậy.
-- [ ] Filter/sort/grouping/count metadata không suy private attributes trái quyền.
-- [ ] REST error responses không echo raw input/SQL/headers.
-- [ ] Cache keys/TTL/headers phân biệt actor/tenant/policy.
-- [ ] GraphQL aliases/fragments/nested resolvers có field/resource authorization.
-- [ ] gRPC FieldMask chỉ là request intent, không permission.
-- [ ] Streaming responses có policy cho authorization changes.
+- [ ] Request DTOs do not bind whole entities or accept privileged fields.
+- [ ] Unknown fields are rejected/handled per approved contract, preventing mass assignment.
+- [ ] Authenticated actor/tenant derive from verified server contexts.
+- [ ] Object ownership/assignment/tenant checks execute before responses.
+- [ ] Field/property permissions are evaluated after object scope.
+- [ ] Roles, purposes, actions, audiences, and policy versions are trusted inputs.
+- [ ] Filter/sort/grouping/count metadata cannot infer unauthorized private attributes.
+- [ ] REST error responses never echo raw inputs/SQL/headers.
+- [ ] Cache keys/TTLs/headers differentiate actor/tenant/policy.
+- [ ] GraphQL aliases/fragments/nested resolvers enforce field/resource authorization.
+- [ ] gRPC `FieldMask` is treated only as request intent, not permission.
+- [ ] Streaming responses have policies for mid-stream authorization changes.
 
-### C. Source query, DTO và serialization
+### C. Source queries, DTOs, and serialization
 
-- [ ] SQL/JPA chỉ đọc fields thật sự cần khi phù hợp với business semantics.
-- [ ] Source dependencies được giữ trong restricted compute, không auto export.
-- [ ] Không trả JPA entity/full domain object trong public/partner API.
-- [ ] Explicit typed DTO/constructor/mapper có field allowlist.
-- [ ] Actual SQL/joins/ORM fetch behavior được kiểm trên test.
-- [ ] Không dựa riêng `@JsonIgnore`/`@JsonView` làm security control.
-- [ ] Không tự thêm properties từ arbitrary maps/serializers.
-- [ ] JSON/CSV/XML/gRPC output đều đúng approved contract.
-- [ ] New field/schema version không được tự phát hành với approval cũ.
-- [ ] Error/exception/toString/tracing không chứa raw sensitive values.
-- [ ] Attachments/URLs/references có effective resource authorization riêng.
+- [ ] SQL/JPA reads only fields strictly needed when aligned with business semantics.
+- [ ] Source dependencies remain inside restricted compute without auto-export.
+- [ ] Never return JPA entities/full domain objects in public/partner APIs.
+- [ ] Explicit typed DTOs/constructors/mappers enforce field allowlists.
+- [ ] Actual SQL/joins/ORM fetch behaviors are verified in tests.
+- [ ] Never rely solely on `@JsonIgnore`/`@JsonView` as security controls.
+- [ ] Never auto-add properties from arbitrary maps/serializers.
+- [ ] JSON/CSV/XML/gRPC outputs all match approved contracts.
+- [ ] New fields/schema versions cannot ship under old approvals.
+- [ ] Errors/exceptions/`toString`/tracing hold no raw sensitive values.
+- [ ] Attachments/URLs/references enforce effective resource authorization separately.
 
-### D. Producer, broker và consumer
+### D. Producers, brokers, and consumers
 
-- [ ] Publisher dùng minimal domain/integration event, không full row/entity.
-- [ ] Event schema ghi type/version/owner/purpose/audience rõ.
-- [ ] Payload, message key, headers và routing metadata đều được kiểm field.
-- [ ] Topic/consumer ACL theo classification và audience, không “all internal”.
-- [ ] Có review subscriber mới, old event history và vendor connectors.
-- [ ] CDC before/after image được đánh giá và filtered ở boundary đúng.
-- [ ] Outbox payload minimal và same-transaction guarantee được kiểm khi áp dụng.
-- [ ] Có idempotency cho retries/at-least-once delivery.
-- [ ] Không nhầm broker ack với final business delivery/recipient read.
-- [ ] Consumer enrichment chỉ gọi purpose-scoped API, không full profile.
-- [ ] DLQ/quarantine được phân loại, hạn quyền và retention.
-- [ ] Re-drive/replay không forward legacy fields chưa duyệt.
-- [ ] Schema evolution qua Avro/JSON Schema/Proto có privacy compatibility review.
+- [ ] Publishers use minimal domain/integration events, never full rows/entities.
+- [ ] Event schemas clearly state type/version/owner/purpose/audience.
+- [ ] Payloads, message keys, headers, and routing metadata all undergo field checks.
+- [ ] Topic/consumer ACLs follow classification and audience, never "all internal."
+- [ ] Reviews cover new subscribers, old event history, and vendor connectors.
+- [ ] CDC before/after images are evaluated and filtered at the proper boundary.
+- [ ] Outbox payloads are minimal and same-transaction guarantees are tested where applicable.
+- [ ] Idempotency handles retries/at-least-once deliveries.
+- [ ] Broker acks are never confused with final business delivery/recipient reads.
+- [ ] Consumer enrichment calls only purpose-scoped APIs, never full profiles.
+- [ ] DLQs/quarantine are classified, permission-restricted, and retention-bound.
+- [ ] Re-drives/replays never forward unapproved legacy fields.
+- [ ] Schema evolution across Avro/JSON Schema/Proto includes privacy compatibility reviews.
 
-### E. Minimization, retention và deletion
+### E. Minimization, retention, and deletion
 
-- [ ] Không dùng email/phone/token/signed URL trong logs, baggage, broker key/header.
-- [ ] Masking/redaction chỉ khi field thực sự cần; còn lại omit.
-- [ ] Token/HMAC/opaque ID vẫn xét linkability.
-- [ ] Aggregate được kiểm small cohort và cross-release differences.
-- [ ] Free-text/raw documents không đi vào event không cần.
-- [ ] Raw DB, caches, outbox, topics, DLQ, warehouses, exports có retention riêng.
-- [ ] External recipients có approved purpose, contract và disposition scope.
-- [ ] Deletion requests dùng minimal refs không toàn bộ dữ liệu cần xóa.
-- [ ] Consumer/restore/replay phối hợp deletion ledger/tombstones.
-- [ ] Biết giới hạn revocation với offline copies/backups.
-- [ ] Incident evidence có quyền/TTL, không nhân thêm raw PII.
+- [ ] No emails/phones/tokens/signed URLs in logs, baggage, or broker keys/headers.
+- [ ] Masking/redaction used only when a field is genuinely needed; otherwise omit.
+- [ ] Tokens/HMACs/opaque IDs still evaluated for linkability.
+- [ ] Aggregates checked for small cohorts and cross-release differences.
+- [ ] Free text/raw documents kept out of unneeded events.
+- [ ] Raw DBs, caches, outboxes, topics, DLQs, warehouses, and exports carry separate retention.
+- [ ] External recipients have approved purposes, contracts, and disposition scopes.
+- [ ] Deletion requests carry minimal refs, never the full data slated for deletion.
+- [ ] Consumers/restores/replays coordinate with deletion ledgers/tombstones.
+- [ ] Revocation limits with offline copies/backups are explicitly understood.
+- [ ] Incident evidence has permissions/TTLs without multiplying raw PII.
 
-### F. Tests, monitoring và vận hành
+### F. Tests, monitoring, and operations
 
-- [ ] Unit tests DTO/schema/field allowlist, nested and unknown paths.
-- [ ] Integration tests source queries + serialization actual bytes.
-- [ ] Negative tests mass assignment và unauthorized object/property access.
-- [ ] Negative tests other-tenant API, GraphQL và subscriber data paths.
-- [ ] Positive tests legitimate learner/instructor/support/partner flows.
-- [ ] Test GraphQL aliases/fragments/nested resolvers và gRPC FieldMask.
-- [ ] Test topic key/header, CDC, legacy schema và consumer new subscriptions.
-- [ ] Test outbox rollback/publisher crash/idempotent duplicate delivery.
-- [ ] Test DLQ/exception/trace logging không giữ full raw payload.
-- [ ] Test signed URL/attachment links và response caching.
-- [ ] Test schema drift v2→v3, version-bound release approval.
-- [ ] Test deletion/retention, replay và backup restore reconciliation.
-- [ ] Theo dõi coverage theo tất cả endpoints/events đã inventory, không chỉ REST.
-- [ ] Báo UNKNOWN_COVERAGE khi source/runtime không quan sát được.
-- [ ] Có incident runbook cho excess exposure qua API/topic/DLQ.
-- [ ] Báo cáo cuối nêu **exact route/event version, principal/tenant, conditions và limitations**.
+- [ ] Unit tests verify DTOs/schemas/field allowlists, nested and unknown paths.
+- [ ] Integration tests verify source queries + actual serialized wire bytes.
+- [ ] Negative tests cover mass assignment and unauthorized object/property access.
+- [ ] Negative tests cover cross-tenant API, GraphQL, and subscriber paths.
+- [ ] Positive tests cover legitimate learner/instructor/support/partner flows.
+- [ ] Tests cover GraphQL aliases/fragments/nested resolvers and gRPC `FieldMask`.
+- [ ] Tests cover topic keys/headers, CDC, legacy schemas, and new consumer subscriptions.
+- [ ] Tests cover outbox rollback/publisher crashes/idempotent duplicate deliveries.
+- [ ] Tests verify DLQs/exceptions/trace logs hold no full raw payloads.
+- [ ] Tests cover signed URLs/attachment links and response caching.
+- [ ] Tests cover v2→v3 schema drift and version-bound release approvals.
+- [ ] Tests cover deletion/retention, replays, and backup restore reconciliation.
+- [ ] Coverage tracks all inventoried endpoints/events, not merely REST.
+- [ ] Reports flag `UNKNOWN_COVERAGE` when source/runtime is unobservable.
+- [ ] Incident runbooks exist for excess exposure via APIs/topics/DLQs.
+- [ ] Final reports state **exact routes/event versions, principals/tenants, conditions, and limitations**.
 
-## 37. Ghi nhớ
+## 37. Remember
 
-**Field projection trong API và messaging là quyết định chỉ gửi hoặc xử lý các trường thật sự cần thiết, đã được phép, ở đúng nơi và theo đúng phiên bản hợp đồng dữ liệu.** Nó giảm overcollection/excessive data exposure, nhưng không thay xác thực, row/object/property authorization, data classification, masking khi cần, encryption, retention hay deletion.
+**Field projection in APIs and messaging is the decision to emit or process only strictly necessary, authorized fields at the right place under the right data contract version.** It reduces overcollection and excessive data exposure, yet does not replace authentication, row/object/property authorization, data classification, masking where needed, encryption, retention, or deletion.
 
-Với module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, trình tự thực hành là **kiểm kê fields và ranh giới API/message → phân loại, xác định purpose/audience → thiết kế output/request/event contracts theo version → enforce trusted actor/resource/tenant/field authorization → query projection/typed DTO/producer-side minimal event → kiểm body, nested content, headers/keys, attachments và actual wire bytes → bảo vệ outbox/broker/consumer/DLQ/logs → kiểm schema drift và historical replay → áp retention/deletion/restore trên bản sao → test, audit và re-review khi use case hoặc data flow thay đổi**.
+For the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, the workflow is **inventory fields and API/message boundaries → classify and define purposes/audiences → design versioned output/request/event contracts → enforce trusted actor/resource/tenant/field authorization → implement query projections/typed DTOs/producer-side minimal events → inspect bodies, nested content, headers/keys, attachments, and actual wire bytes → protect outboxes/brokers/consumers/DLQs/logs → check schema drift and historical replays → apply retention/deletion/restore across copies → test, audit, and re-review whenever use cases or data flows change**.
 
-Ba điều nên nhớ:
+Three key takeaways:
 
-1. **UI ẩn field không đồng nghĩa HTTP không gửi; consumer bỏ field không đồng nghĩa broker chưa nhận.** Projection phải diễn ra trước khi dữ liệu vượt trust boundary.
-2. **Schema compatibility không đồng nghĩa privacy compatibility.** Một field mới có thể không phá parser nhưng phá quyền riêng tư; một output chỉ có ba fields vẫn có thể sai row/tenant.
-3. **Minimization phải có bằng chứng thực thi.** Source query, serializer, broker payload, topic metadata, errors, old versions, caches và downstream copies đều cần được kiểm trong phạm vi phù hợp; nơi chưa quan sát được phải ghi UNKNOWN.
+1. **UI field hiding does not mean HTTP skipped sending; consumer field dropping does not mean the broker never received it.** Projection must occur before data crosses a trust boundary.
+2. **Schema compatibility does not equal privacy compatibility.** A new field may keep parsers happy while breaking privacy; a three-field output can still return the wrong row/tenant.
+3. **Minimization requires enforcement evidence.** Source queries, serializers, broker payloads, topic metadata, errors, old versions, caches, and downstream copies must all be verified within scope; unobservable areas must be marked `UNKNOWN`.
 
-**Tài liệu tham khảo định hướng:** OWASP API Security Top 10 (đặc biệt object/property authorization và excessive data exposure), OWASP Authorization/Logging/Data Protection Cheat Sheets; Spring Boot, Spring Security, Spring Data JPA/Jackson; REST/OpenAPI, GraphQL, gRPC/Protocol Buffers, JSON Schema, Apache Kafka/Avro/AMQP, transactional outbox và các database/CDC connectors; NIST Privacy Framework và hướng dẫn data minimization/classification. Các đoạn SQL, Java, JSON, YAML, Proto, GraphQL, Mermaid, synthetic IDs và policies trong bài **chỉ là ví dụ học tập**, không phải code production hoàn chỉnh, bằng chứng tuân thủ hay tư vấn pháp lý. Cần xác minh phiên bản runtime, connector semantics, security boundaries và pháp luật/hợp đồng thực tế trước khi triển khai.
+**Guiding references:** OWASP API Security Top 10 (especially object/property authorization and excessive data exposure), OWASP Authorization/Logging/Data Protection Cheat Sheets; Spring Boot, Spring Security, Spring Data JPA/Jackson; REST/OpenAPI, GraphQL, gRPC/Protocol Buffers, JSON Schema, Apache Kafka/Avro/AMQP, transactional outbox, and database/CDC connectors; NIST Privacy Framework and data minimization/classification guidance. All SQL, Java, JSON, YAML, Proto, GraphQL, Mermaid, synthetic IDs, and policies herein **are educational examples only**, not production-ready code, compliance proof, or legal advice. Verify runtime versions, connector semantics, security boundaries, and applicable laws/contracts before deployment.

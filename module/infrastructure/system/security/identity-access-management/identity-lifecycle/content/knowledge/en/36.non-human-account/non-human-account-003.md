@@ -1,100 +1,100 @@
-# Batch account trong IAM: định danh và kiểm soát quyền của tác vụ chạy theo lô
+# Batch Account in IAM: Identity and Access Control for Batch Jobs
 
-**Batch account** là danh tính phi con người được sử dụng để **thực thi hoặc truy cập tài nguyên thay mặt một công việc chạy theo lô (batch job)**, thường không cần người đăng nhập tương tác. Những công việc này có thể chạy theo lịch, theo sự kiện, do người vận hành kích hoạt có kiểm soát hoặc do một workflow điều phối. Ví dụ: tổng hợp báo cáo cuối ngày, đồng bộ dữ liệu, đối soát thanh toán, nhập file, chạy ETL, tính phí định kỳ, sao lưu hoặc dọn bản ghi hết hạn.
+A **batch account** is a non-human identity used to **execute or access resources on behalf of a batch job**, typically without interactive human login. These jobs may run on a schedule, on events, by controlled operator trigger, or via an orchestrator workflow. Examples include end-of-day report aggregation, data synchronization, payment reconciliation, file imports, ETL runs, periodic billing, backups, or purging expired records.
 
-Bài **“Batch account”** thuộc chương **Non-human account** của module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Module tập trung quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản, cấp quyền đến rà soát/thu hồi khi thay đổi vai trò. Đối với batch account, JML tương ứng với **onboard job – thay đổi lịch, dữ liệu, người quản lý hoặc môi trường – ngừng job/decommission**. Bên cạnh đó, JML của **con người sở hữu job** cũng phải kích hoạt chuyển giao trách nhiệm, thu hồi quyền điều khiển và tránh quyền truy cập tồn dư. Bài liên hệ **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và phương pháp chứng minh quyền đã thực sự được thu hồi.
+The **"Batch account"** lesson belongs to the **Non-human account** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module focuses on identity lifecycle management under **Joiner–Mover–Leaver (JML)**—from verification, account creation, and permission grants to review/revocation on role changes. For batch accounts, JML corresponds to **job onboarding – schedule, data, manager, or environment changes – job shutdown/decommissioning**. Furthermore, JML for the **human owner of the job** must trigger responsibility handovers, revocation of control rights, and prevention of residual access. This lesson connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and methods to prove permissions were truly revoked.
 
-**Tình huống dẫn nhập:** Một job tên **daily-invoice-export** chạy lúc 02:00 để đưa thống kê từ Finance API vào hệ thống báo cáo. Người viết ban đầu dùng tài khoản admin cá nhân, cất mật khẩu trong script. Sau khi người này chuyển sang bộ phận khác, job vẫn chạy bằng credential cũ và có quyền đọc toàn bộ dữ liệu khách hàng. Công việc chỉ cần đọc báo cáo tổng hợp của một tenant trong 20 phút mỗi ngày. Thiết kế đúng phải có **principal batch riêng**, owner hiện hành, quyền đọc hẹp, credential được bảo vệ/luân chuyển, giám sát thất bại, và phương án revoke khi công việc không còn cần thiết.
+**Introductory scenario:** A job named **daily-invoice-export** runs at 02:00 to send statistics from the Finance API to reporting. The original author used a personal admin account and stored the password in the script. After transferring departments, the job kept running with the old credentials and full customer-data read access. The task only needed summary reports for one tenant for 20 minutes daily. Proper design requires a **dedicated batch principal**, current owner, narrow read permissions, protected/rotated credentials, failure monitoring, and a revocation plan once the job is no longer needed.
 
-## 1. Bản chất của batch account
+## 1. Nature of a Batch Account
 
-Batch account trả lời câu hỏi **“tác vụ không có người dùng trực tiếp đang chạy dưới danh tính nào và được làm những gì?”**. Không nhất thiết hệ thống nào cũng tạo một đối tượng mang tên chính xác là “BatchAccount”; danh tính có thể là:
+A batch account answers **"Under which identity is an unattended task running, and what is it permitted to do?"** Not every system creates an object literally named "BatchAccount"; the identity may be:
 
-- **Tài khoản hệ điều hành** dùng cho cron, systemd timer, Windows Task Scheduler hoặc batch runner.
-- **Service account/workload identity** gắn với pod, container, job runner hay dịch vụ serverless.
-- **Service principal/OAuth confidential client** để batch process xin access token và gọi API.
-- **Tài khoản database** dành riêng cho ETL/đối soát, có schema/table privileges hạn chế.
-- **Tài khoản kỹ thuật của ứng dụng/SaaS** dành cho import/export hoặc scheduler tích hợp.
-- **Identity riêng của pipeline** được kích hoạt ở một stage, tenant, project hay môi trường.
+- **An OS account** used by cron, systemd timers, Windows Task Scheduler, or batch runners.
+- **A service account/workload identity** bound to a pod, container, job runner, or serverless function.
+- **A service principal/OAuth confidential client** allowing a batch process to obtain access tokens and call APIs.
+- **A database account** dedicated to ETL/reconciliation with restricted schema/table privileges.
+- **An application/SaaS technical account** dedicated to imports/exports or built-in schedulers.
+- **A pipeline-specific identity** triggered for a stage, tenant, project, or environment.
 
-Điểm chung là **mục đích và quyền được quản trị theo job/workload**, không dựa vào một người dùng tương tác tại thời điểm chạy.
+The common thread is that **purpose and permissions are governed per job/workload**, not tied to an interactive user at runtime.
 
-### Vì sao batch account cần quản trị riêng?
+### Why Do Batch Accounts Need Dedicated Governance?
 
-| Đặc điểm | Hệ quả bảo mật |
+| Characteristic | Security Consequence |
 | --- | --- |
-| Chạy tự động ban đêm/cuối kỳ. | Có thể phát sinh truy cập nhạy cảm khi không có người quan sát trực tiếp. |
-| Chạy trong nhiều phút/giờ và có retry. | Token/credential có thể hết hạn giữa chừng; lệnh ghi có thể được thực hiện lặp. |
-| Đọc/ghi lượng dữ liệu lớn. | Blast radius cao dù chỉ có một principal. |
-| Phụ thuộc scheduler và deployment. | Người sửa lịch, image, command hoặc input có thể thay đổi hành vi job. |
-| Không có human MFA mỗi lượt chạy. | Cần workload authentication, trust và kiểm soát runtime phù hợp. |
-| Có owner là con người/đội nhóm. | Owner Mover/Leaver có thể khiến principal bị bỏ quên. |
-| Job có thể ngừng chạy nhưng vẫn có quyền. | Tạo orphaned credentials và quyền tồn dư lâu dài. |
+| Runs automatically overnight/end-of-period. | Sensitive access can occur with no human watching live. |
+| Runs for minutes/hours with retries. | Tokens/credentials may expire mid-run; writes may repeat. |
+| Reads/writes large data volumes. | High blast radius even from a single principal. |
+| Depends on schedulers and deployments. | Anyone editing schedules, images, commands, or inputs alters job behavior. |
+| No human MFA per execution. | Requires proper workload auth, trust, and runtime controls. |
+| Has human/team owners. | Owner Mover/Leaver can leave principals forgotten. |
+| Job may stop running yet retain rights. | Creates orphaned credentials and long-lived residual access. |
 
-**Batch account không phải ngoại lệ mặc định được dùng chung mật khẩu**, cũng không phải giấy phép bỏ audit vì job chạy tự động.
+**A batch account is not a default exemption to share passwords**, nor a license to skip auditing because the job runs automatically.
 
-## 2. Phân biệt batch account với các loại danh tính khác
+## 2. Distinguishing Batch Accounts from Other Identity Types
 
-| Khái niệm | Đối tượng chính | Quan hệ với batch |
+| Concept | Primary Subject | Relationship to Batch |
 | --- | --- | --- |
-| **Human identity** | Nhân viên, nhà thầu. | Có thể là owner hoặc người kích hoạt job, không nên mặc định là runtime principal. |
-| **Service account** | Tài khoản phi con người của một dịch vụ. | Batch account có thể dùng service account, nhưng không phải mọi service account đều chạy batch. |
-| **Application identity** | Danh tính đại diện ứng dụng khi truy cập API. | Batch job thường dùng application identity để gọi downstream service. |
-| **Workload identity** | Danh tính gắn với workload/runtime. | Nên dùng khi nền tảng hỗ trợ để giảm static secrets. |
-| **Scheduler identity** | Danh tính điều phối lịch, trigger hoặc job definition. | Có thể khác identity mà task dùng khi chạy. |
-| **Runtime/execution principal** | Subject mà process/pod thực sự chạy dưới quyền. | Cần phân quyền OS, volume, network, cloud/API tương ứng. |
-| **Target/data-source credential** | Danh tính được DB/API/SaaS chấp nhận. | Có thể riêng với runtime identity; cần bảo vệ và thu hồi độc lập. |
-| **Interactive admin identity** | Người vận hành/phê duyệt thay đổi. | Không dùng làm credential dài hạn trong script job. |
+| **Human identity** | Employee, contractor. | May be job owner or triggerer; should not default to runtime principal. |
+| **Service account** | Non-human account of a service. | A batch account may use a service account, though not all service accounts run batches. |
+| **Application identity** | Identity representing an app calling APIs. | Batch jobs often use application identities to call downstream services. |
+| **Workload identity** | Identity bound to workload/runtime. | Prefer when platform supports it to reduce static secrets. |
+| **Scheduler identity** | Identity orchestrating schedules, triggers, or job definitions. | May differ from the identity the task uses while running. |
+| **Runtime/execution principal** | Subject under which the process/pod executes. | Needs scoped OS, volume, network, and cloud/API permissions. |
+| **Target/data-source credential** | Identity accepted by DB/API/SaaS. | May be separate from runtime identity; requires independent protection and revocation. |
+| **Interactive admin identity** | Operator/approver of changes. | Never use as a long-lived credential inside batch scripts. |
 
-**Một batch job có thể đi qua nhiều danh tính.** Ví dụ scheduler dùng tài khoản điều phối để tạo Kubernetes Job; pod chạy dưới một ServiceAccount; workload federation đổi một assertion thành cloud credential; Finance API nhận token của service principal. Việc khóa tài khoản scheduler **không nhất thiết** lập tức thu hồi mọi token mà pod đã nhận.
+**A single batch job can traverse multiple identities.** For example, a scheduler uses an orchestration account to launch a Kubernetes Job; the pod runs under a ServiceAccount; workload federation exchanges an assertion for a cloud credential; Finance API accepts the service principal's token. Disabling the scheduler account **does not necessarily** immediately revoke tokens already obtained by the pod.
 
-## 3. Ba lớp danh tính bắt buộc phải phân biệt
+## 3. Three Identity Layers That Must Be Distinguished
 
 ~~~mermaid
 flowchart TD
-    O["Owner / Operator<br/>Human identity + approval"] --> SCH["Scheduler / Orchestrator<br/>Identity điều phối"]
+    O["Owner / Operator<br/>Human identity + approval"] --> SCH["Scheduler / Orchestrator<br/>Orchestrating identity"]
     SCH --> JOB["Batch execution runtime<br/>OS account / Kubernetes ServiceAccount"]
-    JOB --> ISS["Managed identity / OAuth AS / STS<br/>Trao credential hoặc access token"]
-    ISS --> API["Downstream API / Database / SaaS<br/>Identity được target chấp nhận"]
-    API --> PEP["PEP: action, resource, tenant, thời gian"]
+    JOB --> ISS["Managed identity / OAuth AS / STS<br/>Issues credentials or access tokens"]
+    ISS --> API["Downstream API / Database / SaaS<br/>Identity accepted by target"]
+    API --> PEP["PEP: action, resource, tenant, time"]
     SCH --> AUD["Audit / Monitoring"]
     JOB --> AUD
     PEP --> AUD
 ~~~
 
-### Lớp 1 — Control-plane/scheduler
+### Layer 1 — Control-Plane/Scheduler
 
-Ai được phép **tạo, sửa, xóa lịch, thay command, đổi image, inject environment variables hoặc kích hoạt job**? Đây là một quyền quản trị có thể gián tiếp dẫn tới đặc quyền cao, dù danh tính điều phối không trực tiếp đọc Finance API.
+Who is allowed to **create, edit, delete schedules, alter commands, swap images, inject environment variables, or trigger the job**? This is an administrative permission that can indirectly lead to high privilege even if the orchestrator identity cannot read Finance API directly.
 
-### Lớp 2 — Runtime/execution
+### Layer 2 — Runtime/Execution
 
-Batch process thực thi dưới account nào? Account đó có đọc được file, secret, socket hoặc volume của job khác không? Có thể chạy với quyền root, mount host, truy cập API cluster, sử dụng network egress tùy ý hay không?
+Under which account does the batch process execute? Can that account read files, secrets, sockets, or volumes belonging to other jobs? Can it run as root, mount host paths, hit the cluster API, or use unrestricted network egress?
 
-### Lớp 3 — Downstream/application/resource
+### Layer 3 — Downstream/Application/Resource
 
-Khi gọi API hoặc database, job xuất trình **token hoặc credential của principal nào**? Audience, scope, DB role, tenant và resource-level policies có đúng công việc hay không? Dù runtime được cô lập, target credential quá quyền vẫn gây nguy cơ.
+When calling an API or database, **which principal's token or credential** does the job present? Do audience, scopes, DB roles, tenants, and resource-level policies match the task? Even an isolated runtime poses danger if target credentials are overprivileged.
 
-**Một thiết kế an toàn cần đánh giá từng lớp và các đường leo thang giữa chúng**, thay vì chỉ nhìn tên tài khoản chạy cron.
+**Secure design evaluates each layer and escalation paths between them**, rather than looking solely at the cron user name.
 
-## 4. Những kiểu batch job và mức độ rủi ro
+## 4. Batch Job Types and Risk Levels
 
-| Job | Nhu cầu điển hình | Điểm rủi ro |
+| Job | Typical Need | Risk Points |
 | --- | --- | --- |
-| **Read-only reporting** | Đọc dữ liệu tổng hợp, tạo báo cáo. | Có thể xuất lượng lớn PII, cross-tenant hoặc lưu file công khai. |
-| **ETL/import** | Đọc nguồn, chuyển đổi, ghi đích. | Data poisoning, ghi sai schema, quyền trên hai hệ thống. |
-| **Billing/payment settlement** | Tính phí, chốt giao dịch. | Tác động tài chính, SoD, chạy lặp và hậu quả không đảo ngược. |
-| **Backfill/migration** | Sửa/đọc dữ liệu lịch sử. | Quyền rộng tạm thời, cần change window và TTL. |
-| **Cleanup/retention** | Xóa dữ liệu theo chính sách. | Xóa nhầm, vượt chính sách lưu trữ, khó khôi phục. |
-| **Backup/restore** | Sao lưu hoặc khôi phục dữ liệu. | Truy cập toàn bộ dữ liệu; cần bảo vệ encryption keys và restore quyền cao. |
-| **CI/CD automation** | Build, release, deploy. | Có thể sửa code/config để chiếm production identity. |
-| **External SaaS sync** | Đồng bộ qua API. | Token tồn dư khi hợp đồng/integration ngừng. |
-| **Security scan/audit export** | Đọc policy, logs, findings. | Quyền nhạy cảm và dữ liệu vận hành; không cần quyền sửa/xóa. |
+| **Read-only reporting** | Read summary data, build reports. | May export bulk PII, cross-tenant data, or save to public files. |
+| **ETL/import** | Read source, transform, write target. | Data poisoning, wrong schema writes, rights across two systems. |
+| **Billing/payment settlement** | Calculate charges, settle transactions. | Financial impact, SoD, duplicate runs, irreversible effects. |
+| **Backfill/migration** | Fix/read historical data. | Temporarily broad rights; needs change windows and TTLs. |
+| **Cleanup/retention** | Delete data per policy. | Accidental deletion, exceeding retention rules, hard recovery. |
+| **Backup/restore** | Back up or restore data. | Full data access; must protect encryption keys and privileged restores. |
+| **CI/CD automation** | Build, release, deploy. | Can alter code/config to seize production identities. |
+| **External SaaS sync** | Sync over APIs. | Residual tokens after contract/integration ends. |
+| **Security scan/audit export** | Read policies, logs, findings. | Sensitive permissions and ops data; needs no write/delete rights. |
 
-Vì vậy **không xếp mọi batch account là risk LOW** chỉ vì không có người thao tác. Phân loại dựa trên **action, dữ liệu, blast radius, thời gian, cơ chế xác thực, runtime và khả năng thu hồi**.
+Therefore, **never classify every batch account as LOW risk** simply because no human interacts with it. Classify by **action, data, blast radius, timing, authentication method, runtime, and revocability**.
 
-## 5. Thiết kế danh tính theo từng job và môi trường
+## 5. Designing Identities per Job and Environment
 
-Mỗi batch workflow cần có **stable job ID**, owner và principal được xác định theo ranh giới trách nhiệm. Ví dụ:
+Each batch workflow needs a **stable job ID**, owner, and principal scoped to responsibility boundaries. Example:
 
 ~~~text
 Business function: finance-daily-report
@@ -106,125 +106,125 @@ Business function: finance-daily-report
               read reports tenant-vn, no export/admin
 ~~~
 
-### Khi nào nên tách principal?
+### When Should Principals Be Separated?
 
-- **Hai jobs có owner hoặc nhiệm vụ khác nhau**, để thu hồi job A không làm hỏng job B.
-- **Hai môi trường có mức tin cậy khác nhau**: dev/staging không nên dùng credential production.
-- **Một job chỉ đọc và một job ghi/xóa**: có thể cần phân tách duty và blast radius.
-- **Hai tenant/khách hàng có yêu cầu cách ly**.
-- **Job có dữ liệu hạn chế/đặc quyền khác hẳn** với jobs dùng chung runner.
-- **Những đợt migration tạm thời** nên có principal và TTL riêng, không cộng quyền vào account thường trực.
+- **Two jobs have different owners or tasks**, so revoking job A does not break job B.
+- **Two environments have different trust levels**: dev/staging must never use production credentials.
+- **One read-only job and one write/delete job**: may require separation of duties and blast radius.
+- **Two tenants/customers require isolation**.
+- **Jobs handling restricted/privileged data** distinct from jobs on shared runners.
+- **Temporary migrations** should have dedicated principals and TTLs rather than adding rights onto standing accounts.
 
-Một tổ chức có thể chọn chia sẻ principal cho vài jobs cùng vòng đời và quyền giống nhau, nhưng phải **chứng minh ranh giới trách nhiệm, phân quyền, audit attribution và khả năng thu hồi riêng**. “Ít tài khoản hơn” không phải KPI bảo mật tự thân.
+An organization may share a principal across a few jobs with identical lifecycles and permissions, provided it **proves accountability boundaries, permission scoping, audit attribution, and independent revocability**. "Fewer accounts" is not a security KPI on its own.
 
-## 6. Inventory tối thiểu của một batch account
+## 6. Minimum Inventory of a Batch Account
 
-| Trường | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| jobId / jobName / version | Định danh tác vụ, code/image hoặc cấu hình được thực thi. |
-| applicationId / serviceId | Liên kết job với ứng dụng và hệ thống nghiệp vụ. |
-| ownerTeam / sponsor / contact | Phân công người duyệt, xử lý sự cố và decommission. |
+| jobId / jobName / version | Identifies the task, code/image, or executed configuration. |
+| applicationId / serviceId | Links the job to its application and business system. |
+| ownerTeam / sponsor / contact | Assigns approvers, incident handlers, and decommissioning leads. |
 | scheduler / trigger type | Cron, event, manual approval, workflow orchestrator. |
-| schedule / timezone / change window | Khi nào chạy, có giới hạn thời gian/khối lượng không. |
+| schedule / timezone / change window | When it runs, time or volume constraints. |
 | runtimePrincipal / executionEnvironment | OS account, ServiceAccount, pod, VM, serverless function. |
-| targetPrincipal / credentialRefs | Account/token/DB role được downstream chấp nhận. |
-| authenticationMethod | Managed identity, federation, mTLS, private_key_jwt, secret hoặc API key. |
-| targetResources / tenant / environment | API, DB, bucket, namespace, tenant được phép. |
-| approvedActions / entitlementRefs | Chỉ read/write/export/delete cần thiết; version policy. |
-| effectiveFrom / expiresAt | Vòng đời quyền đặc biệt, ngày bắt đầu/ngừng job. |
-| dataClassification / retention | Nhạy cảm dữ liệu đầu vào/đầu ra, bảo vệ log và file kết quả. |
-| credentialRotation / revocation | Chủ sở hữu, hạn, xử lý key cũ và token đã cấp. |
-| lastSuccessfulRun / observedUse | Hỗ trợ vận hành và access review, đi kèm độ tin cậy telemetry. |
-| dependency / rollback / runbook | Đảm bảo ngừng/cắt quyền không phá job khác. |
-| audit / targetVerification | Evidence cho grant, allow/deny, revoke, decommission. |
+| targetPrincipal / credentialRefs | Account/token/DB role accepted downstream. |
+| authenticationMethod | Managed identity, federation, mTLS, private_key_jwt, secret, or API key. |
+| targetResources / tenant / environment | Permitted APIs, DBs, buckets, namespaces, tenants. |
+| approvedActions / entitlementRefs | Only needed read/write/export/delete; policy version. |
+| effectiveFrom / expiresAt | Special privilege lifecycle, job start/end dates. |
+| dataClassification / retention | Input/output sensitivity, protection for logs and output files. |
+| credentialRotation / revocation | Owner, expiry, handling old keys and issued tokens. |
+| lastSuccessfulRun / observedUse | Supports ops and access reviews, paired with telemetry confidence. |
+| dependency / rollback / runbook | Ensures halting/revoking does not break other jobs. |
+| audit / targetVerification | Evidence for grant, allow/deny, revoke, decommission. |
 
-Inventory phải theo **stable IDs của principal**, không ghép chỉ bằng email, hostname hoặc tên cron có thể thay đổi. Không lưu nguyên **password, token, private key hoặc connection string có secret** trong catalog.
+Inventories must key on **stable principal IDs**, not merely mutable emails, hostnames, or cron names. Never store raw **passwords, tokens, private keys, or secret-bearing connection strings** in the catalog.
 
-## 7. Threat model cho batch account
+## 7. Threat Model for Batch Accounts
 
-### Những điểm tấn công và lỗi cấu hình
+### Attack Surfaces and Misconfigurations
 
-1. **Hard-coded password** trong shell script, properties, image hoặc repository.
-2. **Shared admin account** cho nhiều jobs không liên quan.
-3. **Cron/scheduler control-plane bị sửa**, thực thi command ngoài phạm vi được duyệt.
-4. **World-readable log/environment/file** chứa credential hoặc dữ liệu export.
-5. **Stale secret/key** vẫn dùng được sau rotation hoặc Leaver của owner.
-6. **Quyền DB/API wildcard** thay vì chỉ đọc/ghi resource cần.
-7. **Cross-environment/tenant trust**: staging assume identity production.
-8. **Replay/retry** gây ghi trùng hoặc lặp thanh toán.
-9. **Job đã bị xóa nhưng credential/grant vẫn tồn tại**, tạo orphaned access.
-10. **Job runner/root quyền rộng**, có thể đọc secret của workloads khác.
-11. **Policy chặn ở UI nhưng async worker bỏ qua PEP**, xử lý dữ liệu trái quyền.
-12. **Tài khoản “không dùng” bị bỏ quên** vì không có owner hoặc thiếu log.
+1. **Hard-coded passwords** in shell scripts, properties, images, or repositories.
+2. **Shared admin accounts** across unrelated jobs.
+3. **Altered cron/scheduler control-plane**, executing unapproved commands.
+4. **World-readable logs/environments/files** exposing credentials or exported data.
+5. **Stale secrets/keys** remaining usable post-rotation or owner Leaver.
+6. **Wildcard DB/API rights** instead of specific required resources.
+7. **Cross-environment/tenant trust**: staging assuming production identity.
+8. **Replays/retries** causing duplicate writes or repeat payments.
+9. **Job deleted while credentials/grants remain**, leaving orphaned access.
+10. **Overprivileged job runner/root**, reading secrets of other workloads.
+11. **Policy enforced in UI while async worker bypasses PEP**, processing data unlawfully.
+12. **"Unused" accounts forgotten** due to missing owners or missing logs.
 
-### Security outcomes cần kiểm
+### Security Outcomes to Verify
 
-Mỗi rủi ro cần một **positive test** xác nhận công việc hợp lệ vẫn chạy, và **negative test** xác nhận tác vụ ngoài phạm vi bị từ chối. Với job ghi dữ liệu, cần kiểm **không có side effects** khi policy DENY; với job chạy lại, cần kiểm **idempotency** thay vì chỉ dựa vào lịch.
+Every risk needs a **positive test** confirming legitimate work succeeds, and a **negative test** confirming out-of-scope operations are denied. For write jobs, verify **zero side effects** on policy DENY; for retried jobs, verify **idempotency** rather than relying solely on schedules.
 
-## 8. Xác thực batch account: ưu tiên workload identity thay vì mật khẩu dùng chung
+## 8. Authenticating Batch Accounts: Prefer Workload Identity Over Shared Passwords
 
-Một job không có người ngồi trước máy để nhập MFA tại mỗi lượt chạy. Điều đó **không có nghĩa miễn xác thực**, mà đòi hỏi một cơ chế **xác thực workload không tương tác**.
+A job has no human sitting at a keyboard entering MFA on each run. That **does not mean skipping authentication**, but rather using a **non-interactive workload authentication** mechanism.
 
-| Cơ chế | Phù hợp khi | Điểm cần kiểm |
+| Mechanism | Appropriate When | What to Check |
 | --- | --- | --- |
-| **Managed identity** | Job chạy trên platform cung cấp identity/token cho runtime. | Quyền truy cập metadata/token endpoint, principal binding và role scope. |
-| **Workload identity federation** | Kubernetes/CI/CD xuất assertion có nguồn tin cậy để exchange lấy credential ngắn hạn. | Issuer–subject–audience–environment trust chặt, không wildcard toàn repo/cluster. |
-| **mTLS / client certificate** | API hoặc service mesh hỗ trợ xác thực peer bằng chứng thư. | Private key custody, certificate expiry, identity mapping và endpoint authorization. |
-| **private_key_jwt** | Confidential OAuth client có key được bảo vệ và AS hỗ trợ. | Assertion validation, key rotation và không lộ private key. |
-| **Client secret** | Nền tảng chưa hỗ trợ phương pháp khác. | Vault, scopes, TTL/rotation, hạn chế đọc secret và log. |
-| **Database-specific credential** | Legacy DB không hỗ trợ IAM/federation. | DB role tối thiểu, TLS, secret storage, giới hạn network, rotate. |
-| **Windows gMSA** | Windows/domain environment hỗ trợ Group Managed Service Account. | Máy được phép dùng gMSA, quyền logon as batch/service và ACL. |
-| **Local OS service account** | Cron/systemd hoặc process runner thực thi dưới UID riêng. | Filesystem permissions, quyền sudo, isolation và credentials gọi hệ thống ngoài. |
+| **Managed identity** | Job runs on a platform providing runtime identities/tokens. | Access to metadata/token endpoints, principal bindings, and role scopes. |
+| **Workload identity federation** | Kubernetes/CI/CD emits trusted assertions exchanged for short-lived credentials. | Strict issuer–subject–audience–environment trust; no org/cluster-wide wildcards. |
+| **mTLS / client certificate** | APIs or service mesh support certificate peer auth. | Private key custody, certificate expiry, identity mapping, and endpoint authorization. |
+| **private_key_jwt** | Confidential OAuth client with protected key and supporting AS. | Assertion validation, key rotation, and zero private key leakage. |
+| **Client secret** | Platform does not yet support stronger methods. | Vault, scopes, TTL/rotation, secret read limits, and log protection. |
+| **Database-specific credential** | Legacy DB lacks IAM/federation support. | Minimal DB role, TLS, secret storage, network limits, rotation. |
+| **Windows gMSA** | Windows/domain environments supporting Group Managed Service Accounts. | Authorized hosts for gMSA, logon as batch/service rights, and ACLs. |
+| **Local OS service account** | Cron/systemd or process runner executes under a dedicated UID. | Filesystem permissions, sudo rights, isolation, and outbound credentials. |
 
-**Credentialless theo nghĩa không phải tự lưu secret dài hạn không đồng nghĩa không có token hoặc khóa.** Runtime/issuer vẫn trao credential ngắn hạn; nếu quyền truy cập token endpoint hoặc trust sai, attacker có thể giả danh batch job.
+**"Credentialless" in the sense of avoiding manually stored long-lived secrets does not mean zero tokens or keys.** The runtime/issuer still passes short-lived credentials; misconfigured token endpoint access or trust lets attackers impersonate the batch job.
 
-### Khi phải dùng secret tĩnh
+### When Static Secrets Must Be Used
 
-Secret cần được đặt trong kho bảo mật có quyền đọc hạn chế, được inject qua kênh phù hợp của platform và **không hiện trong command line, stdout/stderr, crash dumps, stack traces, CI logs hoặc git history**. Với một số nền tảng, biến môi trường có thể bị lộ qua process inspection, debug snapshots hoặc instrumentation; không mặc nhiên coi environment variable là vault.
+Place secrets in a secure store with restricted read access, inject via platform-appropriate channels, and **keep them out of command lines, stdout/stderr, crash dumps, stack traces, CI logs, and git history**. On some platforms, environment variables leak through process inspection, debug snapshots, or instrumentation; never treat environment variables as a vault by default.
 
-## 9. Least privilege cho batch job: quyền theo chức năng, không theo lịch
+## 9. Least Privilege for Batch Jobs: Permissions by Function, Not Just Schedule
 
-Một batch account có thể chỉ chạy 5 phút mỗi ngày nhưng quyền của nó có thể **tồn tại 24 giờ/ngày**. Phải tách:
+A batch account may run only 5 minutes daily while its permissions **exist 24 hours a day**. Separate:
 
-- **Quyền tĩnh/standing**: entitlement tồn tại liên tục, bất kể job có đang chạy.
-- **Quyền kích hoạt tạm (JIT/eligible)**: có hiệu lực trong cửa sổ xác định và có quy trình thu hồi.
-- **Token/credential lifetime**: thời hạn xác thực, không nhất thiết bằng thời hạn role.
-- **Job runtime**: thời gian process thực tế hoạt động.
-- **Authorization per request**: quyết định tại API/DB theo action, resource, tenant, trạng thái.
+- **Standing rights**: entitlements active continuously regardless of whether the job is running.
+- **Temporarily activated rights (JIT/eligible)**: active within a defined window with a revocation process.
+- **Token/credential lifetime**: authentication validity, not necessarily equal to role duration.
+- **Job runtime**: how long the process actually executes.
+- **Authorization per request**: API/DB decision by action, resource, tenant, and state.
 
 ~~~text
-Job schedule:          02:00 mỗi ngày
+Job schedule:          02:00 daily
 Expected run:          02:00–02:20
 Approved capability:   finance.summary.read, tenant VN
-Production admin:      không cần
-Access design:         token ngắn hạn + app role hẹp
-Optional JIT window:   chỉ nếu target/IAM hỗ trợ và đã kiểm revoke
+Production admin:      not needed
+Access design:         short-lived token + narrow app role
+Optional JIT window:   only if target/IAM supports and revocation is verified
 ~~~
 
-**Không gán TTL một giờ trên ticket rồi coi đã hạn chế quyền** nếu ứng dụng đích vẫn giữ role vĩnh viễn hoặc JWT cũ còn dùng được nhiều giờ.
+**Never slap a one-hour TTL on a ticket and assume access is bounded** if the target app retains permanent roles or old JWTs stay valid for hours.
 
-### Quyền cần đánh giá
+### Permissions to Evaluate
 
-| Lớp | Quyền ví dụ | Kiểm soát |
+| Layer | Example Permission | Control |
 | --- | --- | --- |
-| Scheduler | Chỉ tạo job từ định nghĩa được duyệt. | Chặn thay command/image và tự kích hoạt quyền mạnh. |
-| Runtime | Đọc file cấu hình, ghi thư mục output riêng. | Không root nếu không cần, hạn chế host access. |
-| Vault | Chỉ đọc secret của chính job. | Hạn chế secret paths, không đọc toàn vault. |
-| Database | SELECT view báo cáo; INSERT bảng staging. | Không DROP/GRANT, không truy cập bảng khách hàng không liên quan. |
-| API | reports.read trong một tenant. | Token audience/scope và ABAC tại Resource Server. |
-| Storage | Ghi bucket/prefix kết quả. | Không read/delete toàn bộ bucket hoặc cross-tenant. |
-| Network | Kết nối endpoint cần thiết. | Egress restrictions; không thay thế identity authorization. |
-| Observability | Ghi logs/metrics của job. | Không có quyền sửa/xóa audit logs tùy tiện. |
+| Scheduler | Create jobs only from approved definitions. | Block command/image edits and self-triggering elevated privileges. |
+| Runtime | Read config files, write dedicated output directory. | Non-root if unneeded; restrict host access. |
+| Vault | Read only this job's secrets. | Scope secret paths; never read entire vault. |
+| Database | SELECT reporting view; INSERT staging table. | No DROP/GRANT; no access to unrelated customer tables. |
+| API | `reports.read` in one tenant. | Token audience/scope and ABAC at Resource Server. |
+| Storage | Write output bucket/prefix. | No read/delete across all buckets or cross-tenant. |
+| Network | Connect to required endpoints. | Egress restrictions; does not replace identity authorization. |
+| Observability | Write job logs/metrics. | No permission to arbitrarily alter/delete audit logs. |
 
-### Quyền truy cập dữ liệu đầu ra
+### Output Data Access Permissions
 
-Một job chỉ có quyền **read** ở nguồn vẫn có thể làm lộ dữ liệu khi **ghi ra một bucket hoặc thư mục công khai**. Vì vậy threat model phải theo **đường dữ liệu đầu–cuối**, gồm classification, encryption, storage ACL, retention, forwarding và người có thể download báo cáo.
+A job with only **read** access at the source can still leak data if it **writes to a public bucket or directory**. Thus the threat model must span the **end-to-end data path**, covering classification, encryption, storage ACLs, retention, forwarding, and who may download reports.
 
-## 10. Linux cron: sử dụng tài khoản thực thi riêng
+## 10. Linux Cron: Using a Dedicated Execution Account
 
-Một lựa chọn trên Linux truyền thống là tạo **system account không cho đăng nhập tương tác** và chạy job bằng user đó thông qua scheduler được quản trị.
+One option on traditional Linux is creating a **non-interactive system account** and running jobs under that user via a governed scheduler.
 
-**Ví dụ cấu hình khái niệm**:
+**Conceptual configuration example**:
 
 ~~~text
 Job name: finance-report-export
@@ -232,37 +232,37 @@ OS identity: batch-finance
 Interactive login: disabled by account/login policy
 Working directory: /var/lib/finance-report
 Command: /opt/finance-report/bin/run-report
-Schedule: 02:00 mỗi ngày theo timezone được quản lý
+Schedule: 02:00 daily in managed timezone
 Allowed output: /var/lib/finance-report/output
 Secrets: referenced through approved secret manager, not crontab
 ~~~
 
-Nếu dùng crontab, cấu hình lịch không nên chứa password/token trong argument, dòng lệnh hoặc environment hard-coded. Một ví dụ cú pháp trong file cron hệ thống:
+If using crontab, schedules should not pass passwords/tokens in arguments, command lines, or hard-coded environments. Syntax example in a system cron file:
 
 ~~~cron
-# /etc/cron.d/finance-report — ví dụ cú pháp, không phải lệnh triển khai
+# /etc/cron.d/finance-report — syntax example, not a deployment command
 # min hour day-of-month month day-of-week user command
 0 2 * * * batch-finance /opt/finance-report/bin/run-report
 ~~~
 
-### Những điều phải bảo vệ
+### What Must Be Protected
 
-1. **Người có quyền sửa file cron/script** có thể thay hành vi batch job, nên phải được review như một đường leo thang.
-2. Binary/script và directory không được **writable bởi user ngoài owner được duyệt**.
-3. Tài khoản batch không cần shell tương tác hoặc sudo thông thường; chính sách **nologin/lock** phải phù hợp cơ chế job runner của hệ điều hành.
-4. Output files có permissions và retention riêng; không đặt file chứa PII ở thư mục công khai.
-5. Cron có ngữ cảnh môi trường tối giản: dùng đường dẫn rõ, PATH kiểm soát và cấu hình timezone.
-6. Job không nên đọc mọi secret của host chỉ vì nó chạy trên cùng server.
-7. Phải có **exit-code monitoring, timeout, lock/concurrency và alert** khi không chạy hoặc chạy thất bại.
+1. **Anyone able to edit cron files/scripts** can alter batch behavior, so review it as an escalation path.
+2. Binaries/scripts and directories must not be **writable by users outside approved owners**.
+3. Batch accounts need no interactive shell or normal sudo; **nologin/lock** policies must fit the OS job runner's behavior.
+4. Output files need dedicated permissions and retention; never place PII files in public directories.
+5. Cron runs in a minimal environment: use explicit paths, controlled PATH, and explicit timezone configuration.
+6. Jobs should not read every secret on the host simply by residing on the same server.
+7. Maintain **exit-code monitoring, timeouts, lock/concurrency controls, and alerts** for missed or failed runs.
 
-**Lưu ý về “nologin”:** shell nologin có thể chặn phiên đăng nhập, nhưng khả năng scheduler thực thi process dưới account đó phụ thuộc setup. Cần kiểm với nền tảng thực; không nhầm “không đăng nhập” với “account đã bị disable hoàn toàn”.
+**Note on "nologin":** a nologin shell blocks interactive login sessions, yet whether a scheduler can run processes as that account depends on setup. Verify on the actual platform; never confuse "cannot log in interactively" with "account completely disabled."
 
-## 11. systemd timer/service: ranh giới account và sandbox
+## 11. systemd Timer/Service: Account and Sandbox Boundaries
 
-Trên Linux dùng systemd, có thể tách **timer** (lịch chạy) và **service** (cách thực thi), qua đó cấu hình identity và sandbox ở service unit.
+On Linux with systemd, separating **timer** (schedule) and **service** (execution) allows configuring identity and sandboxing in the service unit.
 
 ~~~ini
-# finance-report.service — minh họa, cần kiểm lại theo bản systemd thực tế
+# finance-report.service — illustrative; verify against actual systemd version
 [Unit]
 Description=Generate the daily finance summary
 
@@ -281,7 +281,7 @@ TimeoutStartSec=30min
 ~~~
 
 ~~~ini
-# finance-report.timer — minh họa
+# finance-report.timer — illustrative
 [Unit]
 Description=Run the daily finance summary
 
@@ -294,36 +294,36 @@ Unit=finance-report.service
 WantedBy=timers.target
 ~~~
 
-**Không coi đây là bản production-ready**. Cần kiểm quyền đọc executable/config, directory ownership, writable paths cần thiết, timezone, backfill behavior của Persistent=true, platform hardening và secret injection. Persistent=true có thể chạy bù khi máy từng tắt; nếu job không idempotent, chạy bù có thể gây hậu quả không mong đợi.
+**Do not treat this as production-ready.** Check read permissions on executables/configs, directory ownership, required writable paths, timezones, catch-up behavior of `Persistent=true`, platform hardening, and secret injection. `Persistent=true` can trigger catch-up runs after downtime; if the job is not idempotent, catch-up runs can cause unintended effects.
 
 ### systemd DynamicUser?
 
-DynamicUser=true có thể cấp UID động giúp giảm nhu cầu account đứng lâu, nhưng một số workload cần persistent data, stable file ownership hoặc xác thực hệ thống khác; cần thiết kế StateDirectory/CacheDirectory và ràng buộc chính xác. **Không gợi ý bật DynamicUser cùng User cố định mà không hiểu mục tiêu triển khai**; chọn một mô hình identity phù hợp với lifecycle và quyền cần thiết.
+`DynamicUser=true` allocates dynamic UIDs to reduce standing accounts, yet some workloads need persistent data, stable file ownership, or external authentication; `StateDirectory`/`CacheDirectory` and constraints must be designed accurately. **Do not combine DynamicUser with a fixed User without understanding deployment goals**; select one identity model suited to the required lifecycle and permissions.
 
-## 12. Windows Task Scheduler và Group Managed Service Account
+## 12. Windows Task Scheduler and Group Managed Service Accounts
 
-Trên Windows, job có thể chạy bằng **Task Scheduler**, account miền riêng hoặc **Group Managed Service Account (gMSA)** khi domain/platform hỗ trợ. Mục tiêu là tránh lưu mật khẩu một tài khoản nhân viên hoặc dùng Domain Admin.
+On Windows, jobs can run via **Task Scheduler**, dedicated domain accounts, or **Group Managed Service Accounts (gMSA)** when domain/platform supports them. The goal is avoiding stored employee passwords or Domain Admins.
 
-### Những lớp kiểm soát
+### Control Layers
 
-| Kiểm soát | Câu hỏi |
+| Control | Question |
 | --- | --- |
-| **Task ownership** | Ai được sửa XML/task action, trigger, credential, run level? |
-| **Execution identity** | Task dùng account nào, có quyền ở resource nào? |
-| **Log on as a batch job** | Identity có đúng quyền logon phục vụ task và không rộng hơn? |
-| **Managed credential** | gMSA có được domain quản lý, host được phép sử dụng không? |
-| **Run with highest privileges** | Có thực sự cần elevated token không? |
-| **Resource ACL** | Folder, share, SQL server, secrets có quyền chỉ theo nhiệm vụ không? |
-| **Remote API authentication** | Dùng Kerberos/cert/OAuth đúng trust boundary, không tự mở mọi dịch vụ. |
-| **Task history/monitoring** | Phát hiện task không chạy, fail, chạy nhiều lần hoặc bị sửa. |
+| **Task ownership** | Who can edit XML/task actions, triggers, credentials, run levels? |
+| **Execution identity** | Which account does the task use, and which resources can it access? |
+| **Log on as a batch job** | Does the identity hold only task-appropriate logon rights and nothing broader? |
+| **Managed credential** | Is gMSA domain-managed and restricted to authorized hosts? |
+| **Run with highest privileges** | Is an elevated token genuinely required? |
+| **Resource ACLs** | Are folders, shares, SQL servers, and secrets scoped strictly to the task? |
+| **Remote API authentication** | Uses Kerberos/cert/OAuth within proper trust boundaries, without opening all services. |
+| **Task history/monitoring** | Detects missed, failed, repeated, or modified tasks. |
 
-**gMSA không tự cấp quyền vào database hoặc API**. Đây là mô hình credential/account được Windows/AD hỗ trợ; ứng dụng đích vẫn cần grant và kiểm authorization riêng.
+**gMSA does not automatically grant database or API access.** It is a Windows/AD-supported account/credential model; target applications still require separate grants and authorization checks.
 
-Khi host bị loại khỏi phạm vi chạy job, cần kiểm **host eligibility, task definition, principal usage và credential/access được thu hồi**. Không để một server cũ vẫn có thể dùng gMSA để truy cập production ngoài mục đích.
+When a host is removed from job execution scope, check **host eligibility, task definitions, principal usage, and credential/access revocation**. Never leave a decommissioned server able to use a gMSA to hit production outside its purpose.
 
-## 13. Kubernetes CronJob và ServiceAccount chuyên biệt
+## 13. Kubernetes CronJob and Dedicated ServiceAccounts
 
-Trong Kubernetes, **CronJob** là tài nguyên tạo Job/Pod theo lịch. Một mẫu có thể gán serviceAccountName riêng cho pod, tách identity khỏi người tạo CronJob.
+In Kubernetes, a **CronJob** creates scheduled Jobs/Pods. A manifest can assign a dedicated `serviceAccountName` to the pod, separating its identity from whoever created the CronJob.
 
 ~~~yaml
 apiVersion: v1
@@ -367,24 +367,24 @@ spec:
                   memory: "512Mi"
 ~~~
 
-Đây là **manifest minh họa, không phải template đầy đủ để triển khai production**. timeZone yêu cầu phiên bản/năng lực Kubernetes tương ứng. Cần bổ sung image integrity/provenance, securityContext, network policy, deployment governance, data storage, telemetry và các cơ chế lấy workload token phù hợp.
+This is an **illustrative manifest, not a complete production deployment template**. `timeZone` requires matching Kubernetes version/support. Add image integrity/provenance, `securityContext`, network policies, deployment governance, data storage, telemetry, and proper workload token retrieval mechanisms.
 
-### Phân biệt các cấu hình dễ nhầm
+### Distinguishing Commonly Confused Settings
 
-- **ServiceAccount** định danh pod trong Kubernetes; không tự được quyền Finance API.
-- **Kubernetes RBAC** cấp quyền với Kubernetes API, không thay quyền OAuth/DB của ứng dụng.
-- automountServiceAccountToken=false giảm mount token mặc định, nhưng nếu dùng workload federation cần **projected token riêng** có audience/TTL và trust phù hợp.
-- concurrencyPolicy=Forbid hạn chế overlap **các Jobs thuộc cùng CronJob** theo cơ chế scheduler; không bảo đảm chống duplicate khi có trigger khác, rescheduling hoặc external system.
-- backoffLimit tạo retry ở mức Job/Pod: **job code vẫn cần idempotency**.
-- startingDeadlineSeconds có thể làm mất lần chạy quá hạn, cần monitoring và xử lý missing business runs.
-- Khi CronJob được xóa, **ServiceAccount, cloud grants, tokens và application credentials** không nhất thiết bị xóa theo.
+- **ServiceAccount** identifies the pod inside Kubernetes; it does not grant Finance API access.
+- **Kubernetes RBAC** grants permissions against the Kubernetes API, not application OAuth/DB permissions.
+- `automountServiceAccountToken=false` avoids mounting default tokens, though workload federation requires a **dedicated projected token** with matching audience/TTL and trust.
+- `concurrencyPolicy=Forbid` prevents overlapping **Jobs of that CronJob** per scheduler behavior; it does not prevent duplicates from manual triggers, rescheduling, or external systems.
+- `backoffLimit` introduces Job/Pod retries: **job code still needs idempotency**.
+- `startingDeadlineSeconds` may drop overdue runs, requiring monitoring and missed-run handling.
+- Deleting a CronJob **does not automatically delete ServiceAccounts, cloud grants, tokens, or app credentials**.
 
-### Projected token khi cần federation
+### Projected Token for Federation
 
-Một workload có thể mount ServiceAccount token dự kiến trao với STS/Authorization Server:
+A workload may mount a ServiceAccount token intended for exchange with STS/Authorization Server:
 
 ~~~yaml
-# Đoạn bổ sung trong pod spec, mang tính minh họa.
+# Illustrative snippet in pod spec.
 volumes:
   - name: workload-token
     projected:
@@ -395,19 +395,19 @@ volumes:
             audience: finance-workload-exchange
 ~~~
 
-Token này phải có **issuer, subject, audience, expiry** đúng trust contract. Không gửi token Kubernetes cho API ngoài như một bearer token tùy tiện; thường phải qua **token exchange/federation** nếu target yêu cầu credential khác.
+This token must match the **issuer, subject, audience, and expiry** in the trust contract. Never pass a Kubernetes token to external APIs as an arbitrary bearer token; it usually requires **token exchange/federation** when targets expect different credentials.
 
-## 14. Batch account truy cập database: tách DB role khỏi account điều phối
+## 14. Batch Accounts Accessing Databases: Separate DB Roles from Orchestrators
 
-Một ETL job có thể dùng runtime principal trên máy chạy batch và một **database principal khác** để kết nối DB. Quyền DB nên dựa trên **view/schema/tables/procedures** cần thiết, không dùng tài khoản DBA chỉ để đọc dữ liệu.
+An ETL job may use a runtime principal on the batch host and a **separate database principal** to connect to the DB. DB permissions should target specific **views/schemas/tables/procedures**, never using a DBA account just to read data.
 
-### Ví dụ phân quyền dạng PostgreSQL minh họa
+### Illustrative PostgreSQL Permission Example
 
-Giả sử job chỉ cần SELECT trên một view báo cáo đã được owner phê duyệt:
+Suppose the job only needs `SELECT` on an owner-approved reporting view:
 
 ~~~sql
--- Minh họa cho PostgreSQL, không chạy nguyên trạng trong production.
--- Việc tạo role/login và cấp quyền phải đi qua change control.
+-- PostgreSQL illustration; do not run verbatim in production.
+-- Creating roles/logins and granting permissions must go through change control.
 CREATE ROLE batch_report_reader LOGIN;
 
 GRANT CONNECT ON DATABASE finance_reporting TO batch_report_reader;
@@ -415,28 +415,28 @@ GRANT USAGE ON SCHEMA reporting TO batch_report_reader;
 GRANT SELECT ON TABLE reporting.daily_finance_summary
     TO batch_report_reader;
 
--- Không cấp các vai trò quản trị như SUPERUSER, CREATEROLE,
--- CREATEDB, và không GRANT SELECT trên mọi schema theo thói quen.
+-- Do not grant admin roles like SUPERUSER, CREATEROLE,
+-- CREATEDB, and do not GRANT SELECT on all schemas out of habit.
 ~~~
 
-**Các điều kiện cần kiểm trước triển khai:**
+**Pre-deployment checks:**
 
-- View/tables và schema tồn tại, quyền USAGE/SELECT không bị thừa hưởng ngoài dự kiến.
-- Principal có phương pháp xác thực DB phù hợp; CREATE ROLE ở ví dụ chưa xác lập password hay TLS configuration.
-- Policy default privileges hoặc role membership không cấp quyền bổ sung.
-- Role không thể tự GRANT cho principal khác hoặc đọc bảng PII ngoài nhiệm vụ.
-- Network/TLS và DB host credentials không bị công khai qua command line.
-- Khi job không còn dùng, gỡ membership/grants/credential và kiểm session/connection pool còn hiệu lực theo DB semantics.
+- Views/tables and schemas exist, and `USAGE`/`SELECT` rights are not inherited unexpectedly.
+- Principal has an appropriate DB auth method; `CREATE ROLE` above specifies neither password nor TLS config.
+- Default privilege policies or role memberships grant no extra permissions.
+- Role cannot `GRANT` to other principals or read unrelated PII tables.
+- Network/TLS and DB credentials are never exposed via command line.
+- When the job retires, remove memberships/grants/credentials and check active sessions/connection pools per DB semantics.
 
-**Gỡ GRANT không nhất thiết chấm dứt mọi transaction hoặc session đang chạy ngay lập tức.** Cần hiểu cách DB áp privilege checks, connection/session lifetime, transaction isolation và policy thu hồi của hệ quản trị cụ thể.
+**Revoking GRANT does not necessarily terminate all running transactions or sessions immediately.** Understand how your specific DBMS evaluates privileges, connection/session lifetimes, transaction isolation, and revocation behavior.
 
-### Chú ý với ETL có quyền ghi
+### Note on ETL with Write Access
 
-Nếu job phải INSERT vào staging table, nên dùng quyền ghi tại staging **thay vì quyền UPDATE/DELETE toàn hệ thống**, ràng buộc dữ liệu nguồn, validate schema, giới hạn batch size và sử dụng idempotency để tránh ghi trùng.
+If a job must `INSERT` into a staging table, grant writes on staging **rather than UPDATE/DELETE system-wide**, constrain source data, validate schemas, cap batch sizes, and use idempotency to avoid duplicate writes.
 
-## 15. Batch account gọi API bằng OAuth client credentials
+## 15. Batch Accounts Calling APIs with OAuth Client Credentials
 
-Khi một job không hành động thay người dùng đang đăng nhập, **OAuth client credentials** có thể là cơ chế app-only phù hợp nếu Authorization Server hỗ trợ và confidential client được xác thực.
+When a job does not act for a logged-in user, **OAuth client credentials** can be an appropriate app-only mechanism if supported by the Authorization Server and the confidential client is authenticated.
 
 ~~~mermaid
 sequenceDiagram
@@ -453,25 +453,25 @@ sequenceDiagram
     R-->>J: Authorized result only
 ~~~
 
-### API phải kiểm gì?
+### What Must the API Verify?
 
-1. Issuer được tin cậy; JWT signature/key/algorithm và timestamps hợp lệ hoặc introspection chính xác.
-2. Access token **dành cho Resource Server này**, không dùng token từ CRM cho Finance API.
-3. Loại principal/application grant phù hợp luồng app-only theo contract của provider.
-4. Scope hoặc app role chỉ cho **report.read**, không tự mở read-all/export/admin.
-5. Tenant/resource/classification thuộc phạm vi được duyệt, lấy từ backend.
-6. Token còn hiệu lực và khi cần phải kiểm trạng thái grant/account hiện hành.
-7. Các đường API bổ sung như **async export, pagination, bulk download** cũng có PEP.
+1. Trusted issuer; valid JWT signature/key/algorithm and timestamps or accurate introspection.
+2. Access token is **for this Resource Server**, never accepting a CRM token at Finance API.
+3. Principal/application grant type fits the app-only flow per provider contract.
+4. Scope or app role grants only `report.read`, never opening read-all/export/admin.
+5. Tenant/resource/classification fall within approved scope from backend sources.
+6. Token is unexpired, and current grant/account state is checked when required.
+7. Secondary API paths like **async export, pagination, and bulk download** also enforce PEPs.
 
-**OIDC ID token không thay access token để gọi API**; client_id thường là ID công khai, không phải credential. Không hard-code token dài hạn trong cron, job manifest hoặc image.
+**OIDC ID tokens do not replace access tokens for API calls**; `client_id` is typically a public identifier, not a credential. Never hard-code long-lived tokens in crons, job manifests, or images.
 
-### App-only không phải delegated access
+### App-Only Is Not Delegated Access
 
-Nếu batch job được kích hoạt bởi một người để xử lý tài nguyên của chính người đó, hệ thống cần quyết định **job chạy dưới quyền ứng dụng** hay dưới quyền **được ủy nhiệm của người dùng**. Với app-only rộng, API hoặc service trung gian phải kiểm **người tạo request có quyền với resource cụ thể** trước khi thực thi; nếu không có thể phát sinh **confused deputy**.
+If a human triggers a batch job to process their own resources, the system must decide whether **the job runs under app authority** or **user-delegated authority**. With broad app-only tokens, the API or intermediary must verify **the requester has access to that exact resource** before executing; otherwise a **confused deputy** vulnerability arises.
 
-## 16. Batch account và RBAC/ABAC: quyền theo workload, tenant và thời điểm
+## 16. Batch Accounts and RBAC/ABAC: Permissions by Workload, Tenant, and Time
 
-Một policy minh họa:
+An illustrative policy:
 
 ~~~yaml
 ruleId: finance-daily-batch-read
@@ -492,39 +492,39 @@ effect: PERMIT_IF_ALL_MATCH
 default: DENY
 ~~~
 
-Đây là **YAML mô tả chính sách khái niệm**, không phải cú pháp của một IdP/OPA/cloud vendor cụ thể. Các thuộc tính **workloadId, environment, tenant và classification** cần đến từ nguồn đáng tin hoặc được xác minh. Không tin header workload-name hoặc tenantId do client tự khai.
+This is **conceptual policy-description YAML**, not syntax for a specific IdP/OPA/cloud vendor. **workloadId, environment, tenant, and classification** must come from trusted or verified sources. Never trust client-asserted workload-name or tenantId headers.
 
-### Cửa sổ thời gian không đủ làm authorization
+### Time Windows Alone Are Insufficient Authorization
 
-Quy tắc chỉ cho chạy lúc 02:00–02:30 có thể hỗ trợ giảm exposure, nhưng:
+Restricting runs to 02:00–02:30 reduces exposure, yet:
 
-- Đồng hồ/timezone, daylight saving, lịch chạy bù hoặc retry cần được xử lý.
-- Time-based gate không thay thế xác thực workload hoặc resource-level authorization.
-- Job có thể chạy vượt cửa sổ do dataset lớn hoặc outage; cần thiết kế expiry/continuation.
-- Quyền cần được đo ở **target**, không chỉ “scheduler dừng”.
+- Clock/timezone, daylight saving, catch-up runs, and retries must be handled.
+- Time-based gates do not replace workload auth or resource-level authorization.
+- Jobs may overrun windows due to large datasets or outages; design expiry/continuation.
+- Rights must be measured at the **target**, not just "the scheduler stopped."
 
-Khi dùng **time-bound access**, nên ràng buộc với **approved job execution/lease** hoặc policy rõ ràng, có cơ chế xử lý completion/retry và revoke fail-safe.
+When using **time-bound access**, bind it to an **approved job execution/lease** or clear policy with completion/retry handling and fail-safe revocation.
 
-## 17. SoD cho batch processing và các tác vụ nhạy cảm
+## 17. SoD for Batch Processing and Sensitive Tasks
 
-Một job có thể gây rủi ro tương tự con người nếu nó được phép thực hiện **cả khởi tạo và phê duyệt** một giao dịch.
+A job poses human-equivalent risk if permitted to **both initiate and approve** a transaction.
 
-| Hành động A | Hành động B | Xung đột ví dụ |
+| Action A | Action B | Example Conflict |
 | --- | --- | --- |
-| Tạo payment | Phê duyệt chính payment đó | Không còn maker–checker độc lập. |
-| Thay bank beneficiary | Duyệt settlement sau sửa | Có thể chuyển tiền sai người nhận. |
-| Build artifact | Tự approve release production | Bỏ qua independent change control. |
-| Tạo app principal | Tự grant admin cho principal đó | Tự nâng đặc quyền. |
-| Sửa audit policy | Xóa dấu vết hoạt động | Khả năng che giấu lạm dụng. |
-| Import record | Tự xác nhận đối soát kết quả | Che lỗi dữ liệu nếu không có kiểm soát độc lập. |
+| Create payment | Approve that payment | No independent maker–checker. |
+| Change bank beneficiary | Approve settlement post-edit | Funds can be diverted to wrong payee. |
+| Build artifact | Self-approve production release | Bypasses independent change control. |
+| Create app principal | Self-grant admin to that principal | Self-escalation of privileges. |
+| Edit audit policy | Delete activity trails | Ability to conceal abuse. |
+| Import record | Self-confirm reconciliation match | Masks data errors without independent check. |
 
-### Hai tài khoản batch chưa chắc tách nhiệm vụ
+### Two Batch Accounts Do Not Guarantee Separation of Duties
 
-Nếu một operator hoặc pipeline có thể **điều khiển cả batch-creator và batch-approver**, tách hai username chỉ có giá trị hình thức. Cần kiểm **effective controller, IAM role assume, secret-read, repository write, deployment approval** và người có thể thay đổi logic của hai jobs.
+If one operator or pipeline **controls both `batch-creator` and `batch-approver`**, two usernames are purely cosmetic. Inspect **effective controllers, IAM role assumption, secret reads, repo writes, deployment approvals**, and who can change the logic of both jobs.
 
-### Quy tắc SoD tại giao dịch
+### Transaction-Level SoD Rules
 
-Một ứng dụng thanh toán cần kiểm actor/provenance ở backend:
+A payment app must verify actors/provenance in the backend:
 
 ~~~text
 DENY payment.approve IF
@@ -534,76 +534,76 @@ DENY payment.approve IF
  OR action violates approved workflow/tenant/risk policy
 ~~~
 
-Các điều kiện là **mô hình minh họa**; rule chính thức phải do process owner định nghĩa. Với automation có delegated user context, cần ghi cả **technical actor** và **business initiator** để không đánh đồng hai service principals với hai người kiểm soát độc lập.
+These conditions are an **illustrative model**; formal rules must be defined by the process owner. For automation with delegated user context, log both **technical actor** and **business initiator** rather than mistaking two service principals for two independent human controls.
 
-## 18. Access request và phê duyệt batch account
+## 18. Access Requests and Approvals for Batch Accounts
 
-Quyền của batch job phải được quản lý như access request có chủ đích, không phải DBA/DevOps tạo account rồi cấp quyền theo nhu cầu phát sinh.
+Batch job permissions must be governed as deliberate access requests, not DBAs/DevOps creating accounts and granting permissions ad hoc.
 
-### Trường đề xuất
+### Proposed Fields
 
-| Trường | Ví dụ | Quyết định liên quan |
+| Field | Example | Related Decision |
 | --- | --- | --- |
-| Requester/sponsor | Team Finance Platform. | Ai chịu trách nhiệm nghiệp vụ? |
-| Beneficiary | workload finance-report-prod. | Identity nào được cấp? |
-| Job/source | daily-finance-report v2, repo/deployment ref. | Code nào được phép sử dụng identity? |
-| Schedule | 02:00 hằng ngày, tối đa 30 phút. | Khi nào cần chạy? |
-| Target | Finance API production. | Môi trường và tài nguyên nào? |
-| Entitlement | reports.summary.read, tenant VN. | Quyền tối thiểu nào? |
-| Auth method | Workload federation. | Có trust/secret lifecycle phù hợp? |
-| Expiry/review | Dự án còn hoạt động, review định kỳ. | Khi nào cần chứng nhận lại? |
-| SoD/risk tier | Data exposure, export, privilege paths. | Ai phải approve? |
-| Revocation capability | Disable grant/trust, target probe. | Có thể chặn quyền khi đóng job không? |
+| Requester/sponsor | Finance Platform Team. | Who holds business accountability? |
+| Beneficiary | Workload `finance-report-prod`. | Which identity receives access? |
+| Job/source | `daily-finance-report` v2, repo/deployment ref. | Which code may use the identity? |
+| Schedule | 02:00 daily, max 30 minutes. | When must it run? |
+| Target | Finance API production. | Which environment and resources? |
+| Entitlement | `reports.summary.read`, tenant VN. | What minimum permissions? |
+| Auth method | Workload federation. | Suitable trust/secret lifecycle? |
+| Expiry/review | Active project, periodic review. | When is recertification due? |
+| SoD/risk tier | Data exposure, export, privilege paths. | Who must approve? |
+| Revocation capability | Disable grant/trust, target probe. | Can access be blocked on job closure? |
 
-### Tuyến phê duyệt
+### Approval Routing
 
-**Business owner** xác nhận nhu cầu; **API/data owner** kiểm action/resource/tenant; **platform/IAM owner** cấp principal/trust; **security/SoD reviewer** đánh giá quyền cao/ngoại lệ theo risk. Quyền production admin hoặc xóa dữ liệu có thể yêu cầu tuyến độc lập cao hơn. **Không cho người sửa job definition tự phê duyệt mọi đặc quyền đích** nếu policy cần tách duty.
+**Business owner** confirms need; **API/data owner** verifies action/resource/tenant; **platform/IAM owner** provisions principal/trust; **security/SoD reviewer** assesses high privilege/exceptions per risk. Production admin or data deletion may require higher independent routing. **Never let job-definition editors self-approve all target privileges** if policy demands separation of duties.
 
-### Những quyết định có thể xảy ra
+### Possible Decisions
 
-- **APPROVE** đúng scope và ownership.
-- **REDUCE_SCOPE**: dùng view tổng hợp thay SELECT toàn DB.
-- **TIME_BOUND/JIT**: quyền migration chỉ trong change window nếu target hỗ trợ thực thi.
-- **REQUIRE_REVIEW**: target sensitive hoặc thiếu owner/trust.
-- **DENY**: account dùng chung admin, cross-tenant không duyệt, SoD non-waivable.
-- **INVESTIGATE**: không xác định được principal đang dùng hay cách revoke.
+- **APPROVE** exact scope and ownership.
+- **REDUCE_SCOPE**: use summary view instead of full-DB `SELECT`.
+- **TIME_BOUND/JIT**: migration rights strictly during change window if target enforces it.
+- **REQUIRE_REVIEW**: sensitive target or missing owner/trust.
+- **DENY**: shared admin account, unapproved cross-tenant, non-waivable SoD.
+- **INVESTIGATE**: cannot determine active principal or revocation method.
 
-Approved snapshot cần gắn với **subject, target, entitlement version, tenant, TTL và job definition/version**; nếu sau duyệt script được đổi để export dữ liệu gốc thay báo cáo tổng hợp, phải xem lại risk.
+Approved snapshots should bind **subject, target, entitlement version, tenant, TTL, and job definition/version**; if a script is later changed to export raw data instead of summaries, risk must be re-evaluated.
 
-## 19. Joiner của batch account: onboarding có kiểm soát
+## 19. Batch Account Joiner: Controlled Onboarding
 
-Một quy trình có thể theo:
+A onboarding flow may follow:
 
-1. **Đăng ký job**: business purpose, owner, source code, schedule, target và thời hạn.
-2. **Xác minh workload provenance**: ai tạo/deploy job, repository/namespace/runner có được duyệt không.
-3. **Chọn runtime principal** riêng và giới hạn quyền sửa scheduler/definition.
-4. **Chọn target authentication**: managed/federated identity nếu khả thi, hoặc secret được quản lý an toàn.
-5. **Thiết kế entitlement** theo action, tenant, schema, prefix, môi trường và data classification.
-6. **Phân tích SoD và privilege escalation**: job có thể tự approve, grantRole, export hoặc đọc secrets ngoài scope không.
-7. **Phê duyệt có thẩm quyền** và đóng băng snapshot quyền.
-8. **Provision chính xác** account/role/trust, không cấp wildcard tạm “để test”.
-9. **Xác minh ở target**: đọc lại grants và token/DB permissions thực tế.
-10. **Positive/negative probes**: công việc hợp lệ ALLOW, truy cập tenant khác/admin/export DENY.
-11. **Thiết lập vận hành**: retries, idempotency, alert, file output, retention, DLQ nếu có.
-12. **Đưa vào inventory và access review**: owner, TTL, next review, rotation, decommission.
+1. **Register the job**: business purpose, owner, source code, schedule, target, and duration.
+2. **Verify workload provenance**: who builds/deploys the job; are repo/namespace/runner approved?
+3. **Select dedicated runtime principal** and restrict scheduler/definition edit permissions.
+4. **Select target authentication**: managed/federated identity if feasible, or securely managed secret.
+5. **Design entitlements** by action, tenant, schema, prefix, environment, and data classification.
+6. **Analyze SoD and privilege escalation**: can the job self-approve, `grantRole`, export, or read out-of-scope secrets?
+7. **Authoritative approval** and freeze permission snapshot.
+8. **Provision accurately** (account/role/trust), never granting temporary wildcards "for testing."
+9. **Verify at target**: read back actual grants and token/DB permissions.
+10. **Positive/negative probes**: legitimate task ALLOWs; other tenants/admin/export DENY.
+11. **Configure operations**: retries, idempotency, alerts, file outputs, retention, DLQ if any.
+12. **Enter into inventory and access reviews**: owner, TTL, next review, rotation, decommissioning.
 
-### Joiner không cần cấp role người dùng tương tác
+### Joiners Need Not Be Granted Interactive User Roles
 
-Một batch account thường nên bị hạn chế **interactive login** hoặc không hỗ trợ user login tùy platform. Không dựa vào cấm login như một biện pháp đủ, vì job có thể vẫn được dùng để lấy API token và quyền đó phải được bảo vệ riêng.
+A batch account should generally restrict **interactive login** or lack user login support per platform. Do not rely on blocking login as a sufficient control, since the job can still obtain API tokens whose permissions must be protected separately.
 
-## 20. Mover: job đổi lịch, quyền, tenant, runner hoặc owner
+## 20. Mover: Job Changes Schedule, Permissions, Tenant, Runner, or Owner
 
-Mover của batch có thể xảy ra khi:
+Batch Mover occurs when:
 
-- Lịch chạy từ hằng ngày sang theo sự kiện, thời lượng xử lý tăng.
-- Job chuyển từ **read-only** sang **write/export/delete**.
-- Chuyển staging lên production, thêm tenant hoặc nguồn dữ liệu mới.
-- Di chuyển runner từ VM sang Kubernetes/cloud.
-- Đổi repository, branch, service account hoặc federation issuer/subject.
-- Chuyển owner từ đội A sang đội B.
-- Thay client secret bằng managed identity hoặc mTLS.
+- Schedule shifts from daily to event-driven, increasing runtime.
+- Job shifts from **read-only** to **write/export/delete**.
+- Promoting staging to production, adding new tenants or data sources.
+- Migrating runners from VMs to Kubernetes/cloud.
+- Changing repository, branch, service account, or federation issuer/subject.
+- Transferring owner from team A to team B.
+- Replacing client secrets with managed identity or mTLS.
 
-### Quy trình thay đổi
+### Change Workflow
 
 ~~~mermaid
 flowchart TD
@@ -615,46 +615,46 @@ flowchart TD
     F --> G["Revoke old grants, secrets and trust bindings"]
     G --> H["Readback old target + DENY probes"]
     H --> I{"All required paths verified?"}
-    I -->|Có| J["Update owner/catalog/audit"]
-    I -->|Không| K["Remediation + containment"]
+    I -->|Yes| J["Update owner/catalog/audit"]
+    I -->|No| K["Remediation + containment"]
 ~~~
 
-**Tránh grant mới chồng vô hạn lên quyền cũ.** Với một số công việc, có thể cần overlap để chuyển đổi không gián đoạn, nhưng phải có hạn, scope và thử thu hồi; với hệ thống nhạy cảm, SoD có thể yêu cầu **revoke-before-grant**.
+**Avoid stacking new grants indefinitely onto old rights.** Some tasks need brief overlap for zero-downtime migration, but enforce an expiry, scope, and revocation check; for sensitive systems, SoD may require **revoke-before-grant**.
 
-### Owner Mover hoặc Leaver không đồng nghĩa job Leaver
+### Owner Mover or Leaver Does Not Mean Job Leaver
 
-Job còn nhiệm vụ hợp lệ phải được **bàn giao ownership**, kiểm người cũ còn quyền sửa scheduler, repository, secret và cloud trust không. Cân nhắc rotate credentials nếu owner cũ từng có khả năng đọc/copy. Không tự xóa job đang phục vụ khách hàng chỉ vì nhân viên owner nghỉ.
+Jobs retaining valid purpose must undergo **ownership handover**, checking whether the departed person still has rights to edit schedulers, repos, secrets, and cloud trusts. Consider rotating credentials if the former owner could read/copy them. Never delete a customer-serving job just because an employee owner left.
 
-## 21. Leaver: dừng batch job và thu hồi danh tính
+## 21. Leaver: Stopping Batch Jobs and Revoking Identities
 
-Khi batch job thực sự ngừng được phê duyệt, cần **decommission toàn diện**, không chỉ xóa dòng crontab.
+When a batch job is genuinely no longer approved, perform a **full decommission**, not merely deleting a crontab line.
 
-### Danh sách cần xử lý
+### Handling Checklist
 
-1. **Xác nhận dependencies và dữ liệu cần lưu**: consumer, output, schedule, legal retention.
-2. **Dừng schedule/trigger và in-flight runs** theo phương án an toàn; không bỏ dở transaction ngoài kiểm soát.
-3. **Thu hồi runtime principal**, host/namespace eligibility và quyền sửa definition không còn cần.
-4. **Revoke target DB roles, OAuth app grants, API keys/PATs và cloud IAM bindings**.
-5. **Gỡ workload federation trust/managed identity association** tương ứng.
-6. **Revoke/rotate client secrets, certificates, service tokens** và credential mà job từng dùng.
-7. **Dọn direct ACL, scheduler-local accounts, queues/jobs, alternate credentials** còn tồn.
-8. **Đánh giá token/DB connections còn hiệu lực** dù grant hoặc secret đã bị gỡ.
-9. **Test tại PEP/DB** rằng action bị thu hồi DENY, trong khi các jobs hợp lệ khác vẫn ALLOW.
-10. **Lưu bằng chứng audit**, trạng thái partial failures và owner remediation; không log secrets.
+1. **Confirm dependencies and data to retain**: consumers, outputs, schedules, legal retention.
+2. **Stop schedules/triggers and in-flight runs** safely; never abandon transactions mid-flight without control.
+3. **Revoke runtime principals**, host/namespace eligibility, and definition edit rights.
+4. **Revoke target DB roles, OAuth app grants, API keys/PATs, and cloud IAM bindings**.
+5. **Remove corresponding workload federation trusts/managed identity associations**.
+6. **Revoke/rotate client secrets, certificates, service tokens**, and credentials the job used.
+7. **Clean up direct ACLs, scheduler-local accounts, queues/jobs, and alternate credentials**.
+8. **Assess still-valid tokens/DB connections** even after grants or secrets are removed.
+9. **Test at PEP/DB** that revoked actions return DENY while other valid jobs still ALLOW.
+10. **Store audit evidence**, partial-failure states, and remediation owners; never log secrets.
 
-### Thực thi đúng thứ tự
+### Execute in Proper Order
 
-Nếu task là job thanh toán, phải đảm bảo **không hủy giữa lúc đã ghi một phần nghiệp vụ**, có idempotency/reconciliation và quy trình rollback/hậu xử lý. Trong sự cố lộ credential, ưu tiên **containment** theo incident policy có thể mạnh hơn yêu cầu không gián đoạn.
+For payment jobs, ensure **no partial business write is abandoned mid-way**, with idempotency/reconciliation and rollback/post-processing. During credential-exposure incidents, **containment** per incident policy may outweigh zero-disruption goals.
 
-### Quyền tồn dư sau khi xóa CronJob
+### Residual Access After Deleting a CronJob
 
-Một CronJob bị delete không có nghĩa OAuth client bị xóa, cloud role bị gỡ hoặc JWT đã phát không còn hiệu lực. Leaver hoàn tất khi **required targets** đã được readback, token/trust behavior được kiểm theo kiến trúc và **effective access bị chặn trong SLA**.
+Deleting a CronJob does not delete OAuth clients, remove cloud roles, or invalidate issued JWTs. Leaver completes when **required targets** are read back, token/trust behavior is verified per architecture, and **effective access is blocked within SLA**.
 
-## 22. Quản lý credential: rotation, caching và secret exposure
+## 22. Credential Management: Rotation, Caching, and Secret Exposure
 
-Một batch account có thể có **nhiều credential đang hợp lệ** trong lúc migration; việc thêm credential mới không tự thu hồi credential cũ. Phải quản lý cả **issuer/grant** và **token đang được target chấp nhận**.
+A batch account may hold **multiple valid credentials** during migration; adding a new credential does not auto-revoke the old one. Manage both **issuer/grant** and **tokens accepted by the target**.
 
-### Quy trình rotation thường kỳ
+### Routine Rotation Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -662,57 +662,57 @@ sequenceDiagram
     participant V as Vault / IdP / STS
     participant J as Batch Runtime
     participant T as Target API / DB
-    O->>V: Tạo credential/trust mới
-    O->>J: Cập nhật runtime theo kênh an toàn
-    J->>V: Xác thực bằng credential mới
-    V-->>J: Token/session mới hoặc kết quả auth hợp lệ
+    O->>V: Create new credential/trust
+    O->>J: Update runtime via secure channel
+    J->>V: Authenticate with new credential
+    V-->>J: New token/session or valid auth result
     J->>T: Positive test + negative out-of-scope test
-    T-->>J: ALLOW phù hợp / DENY ngoài scope
+    T-->>J: Appropriate ALLOW / out-of-scope DENY
     O->>V: Revoke old credential/trust
-    O->>T: Probe old credential/token theo khả năng target
+    O->>T: Probe old credential/token per target capability
     T-->>O: Verified outcome / residual exposure
 ~~~
 
-**Lưu ý:** không dùng secret production thật làm fixture. Cần phân biệt **client credential bị revoke** với **access token đã được phát trước đó**: JWT tự chứa có thể còn được chấp nhận đến expiry nếu Resource Server không kiểm trạng thái thu hồi bổ sung.
+**Note:** never use real production secrets as test fixtures. Distinguish **revoked client credentials** from **previously issued access tokens**: self-contained JWTs remain valid until expiry unless the Resource Server performs additional revocation checks.
 
-### Khi credential nghi bị lộ
+### When Credential Compromise Is Suspected
 
-Không duy trì overlap để đạt “zero downtime” bằng mọi giá. Playbook phải xác định:
+Do not maintain overlap solely for "zero downtime" at all costs. Playbooks must identify:
 
-- Principal, target grants, audiences, tenants và các job consumers bị ảnh hưởng.
-- Khả năng chặn ở Authorization Server, Resource Server, DB và network.
-- Những access tokens/sessions được cấp trước thời điểm lộ có thể còn sống.
-- Incident owner và phương án phục hồi qua identity/quyền mới hẹp hơn.
-- Bằng chứng API/DB từ chối credential cũ theo thời hạn chấp nhận.
+- Impacted principals, target grants, audiences, tenants, and consuming jobs.
+- Blocking capabilities at Authorization Server, Resource Server, DB, and network.
+- Previously issued access tokens/sessions that may remain alive.
+- Incident owner and recovery via a narrower new identity/permission set.
+- Evidence of APIs/DBs rejecting old credentials within acceptable SLA.
 
-**Không ghi giá trị credential vào audit/ticket khi điều tra**; dùng credential ID, token ID/correlation an toàn, timestamps và protected evidence references.
+**Never log credential values in audits/tickets during investigation**; use credential IDs, safe token IDs/correlations, timestamps, and protected evidence references.
 
-## 23. Retry, idempotency và concurrency: tính đúng đắn là một phần bảo mật
+## 23. Retries, Idempotency, and Concurrency: Correctness Is Part of Security
 
-Batch thường chịu các lỗi:
+Batches commonly face failures:
 
-- Scheduler kích hoạt hai lần.
-- Pod/job thất bại sau khi đã ghi DB nhưng trước khi xác nhận thành công.
-- API trả timeout nhưng downstream đã commit.
-- Message queue phân phối lại một event.
-- Job được chạy bù sau downtime hoặc daylight-saving adjustment.
-- Một phiên bản mới chạy cùng lúc với phiên bản cũ.
+- Scheduler triggers twice.
+- Pod/job crashes after DB write before confirming success.
+- API times out though downstream committed.
+- Message queue redelivers an event.
+- Catch-up run executes after downtime or daylight-saving shifts.
+- A new version runs concurrently with an old version.
 
-Nếu job dùng quyền **ghi, chi tiền, xóa hoặc export**, việc chạy lặp có thể gây hại ngay cả khi identity/authorization hợp lệ.
+If a job holds **write, payment, delete, or export** rights, duplicate execution causes damage even when identity and authorization are valid.
 
-### Thiết kế tối thiểu
+### Minimum Design Measures
 
-| Biện pháp | Mục đích | Giới hạn |
+| Measure | Purpose | Limitation |
 | --- | --- | --- |
-| **Business idempotency key** | Cùng business period/operation chỉ tạo hiệu quả đúng một lần theo contract. | Key sai phạm vi có thể bỏ sót hoặc chặn nhầm công việc. |
-| **Unique constraint / upsert** | Tránh bản ghi trùng ở DB. | Không tự ngăn side effects ở hệ thống ngoài. |
-| **Transaction/outbox** | Liên kết DB commit với event phát ra. | Cần consumer idempotent và retries đúng. |
-| **Distributed lock/lease** | Hạn chế chạy song song một batch scope. | Lease expiry/clock drift cần thiết kế; lock không thay idempotency. |
-| **Concurrency policy** | Kiểm soát overlap theo scheduler. | Không bao phủ manual trigger, runner khác hoặc job orphan. |
-| **Deadline/timeout** | Tránh process treo và giữ credential ngoài dự kiến. | Hủy giữa transaction cần recovery. |
-| **Reconciliation run** | Phát hiện missing/duplicate output sau retry. | Không dùng làm lý do bỏ authorization controls. |
+| **Business idempotency key** | Same business period/operation takes effect once per contract. | Poorly scoped keys can skip or mis-block work. |
+| **Unique constraint / upsert** | Prevents duplicate DB rows. | Does not prevent side effects in external systems. |
+| **Transaction/outbox** | Ties DB commits to emitted events. | Needs idempotent consumers and proper retries. |
+| **Distributed lock/lease** | Limits parallel runs of one batch scope. | Requires handling lease expiry/clock drift; locks do not replace idempotency. |
+| **Concurrency policy** | Controls scheduler-level overlap. | Does not cover manual triggers, other runners, or orphan jobs. |
+| **Deadline/timeout** | Prevents hung processes holding credentials indefinitely. | Mid-transaction cancellation needs recovery. |
+| **Reconciliation run** | Detects missing/duplicate output post-retry. | Never an excuse to drop authorization controls. |
 
-### Ví dụ idempotency key
+### Idempotency Key Example
 
 ~~~text
 jobId        = finance-daily-report
@@ -723,15 +723,15 @@ operation    = generate-summary
 idempotencyKey = stableHash(jobId, businessDate, tenant, operation)
 ~~~
 
-Giá trị phải đủ ổn định để retry cùng công việc không gây ghi trùng, nhưng phân biệt được khi thực sự chạy một công việc mới có chủ đích. Đừng lấy ngẫu nhiên một key mới trên mỗi retry nếu mục tiêu là khử trùng business operation.
+The key must stay stable so retries of the same task do not duplicate writes, while differentiating intentionally new runs. Never generate a random new key on every retry if the goal is business deduplication.
 
-### Không đồng nhất exactly-once scheduling với exactly-once effect
+### Do Not Equate Exactly-Once Scheduling with Exactly-Once Effect
 
-Ngay cả khi một scheduler thường chỉ tạo một job theo lịch, **runtime có thể được retry, network có thể timeout và external systems có thể commit trước khi acknowledgement tới**. Tính đúng đắn phải được bảo đảm bằng **business transaction semantics, idempotency/reconciliation** và kiểm thử lỗi.
+Even when a scheduler normally launches one job on schedule, **runtimes can retry, networks can time out, and external systems can commit before acknowledgements arrive**. Correctness must be guaranteed via **business transaction semantics, idempotency/reconciliation**, and fault testing.
 
-## 24. Rủi ro dữ liệu: input, output, logs, staging và retention
+## 24. Data Risks: Inputs, Outputs, Logs, Staging, and Retention
 
-Một batch account cần được phân quyền theo **dòng dữ liệu**, không chỉ quyền đọc tại nguồn.
+A batch account must be authorized across the **entire data flow**, not only source reads.
 
 ~~~mermaid
 flowchart LR
@@ -745,41 +745,41 @@ flowchart LR
     P --> ST
 ~~~
 
-### Kiểm soát từ đầu tới cuối
+### End-to-End Controls
 
-1. **Input authorization:** job không đọc dữ liệu ngoài tenant, thời gian hoặc classification được duyệt.
-2. **Data validation:** không tin input file hoặc event tùy tiện, nhất là khi batch có quyền ghi production.
-3. **Staging permissions:** file trung gian không world-readable; dọn sau khi xử lý theo retention.
-4. **Encryption:** TLS khi truyền và cơ chế bảo vệ dữ liệu lưu theo data policy.
-5. **Output ACL:** chỉ nhóm/ứng dụng được phép nhận báo cáo; tránh public bucket/share link.
-6. **Logging:** tránh đẩy PII/secrets vào error stack traces, CSV debug và monitoring.
-7. **Deletion authority:** một job cleanup phải kiểm retention hold/legal requirements, không xóa rộng chỉ vì có SQL DELETE.
-8. **Downstream access:** nếu job chuyển data sang BI/SaaS, cần kiểm tenant/data processing policy của bên nhận.
+1. **Input authorization:** job cannot read data outside approved tenant, time range, or classification.
+2. **Data validation:** never blindly trust input files or events, especially when the batch writes to production.
+3. **Staging permissions:** temp files are never world-readable; purge post-processing per retention.
+4. **Encryption:** TLS in transit and encryption at rest per data policy.
+5. **Output ACLs:** only authorized groups/apps receive reports; avoid public buckets/share links.
+6. **Logging:** avoid pushing PII/secrets into error stack traces, debug CSVs, and monitoring.
+7. **Deletion authority:** cleanup jobs must honor retention holds/legal rules, never deleting broadly just because SQL DELETE exists.
+8. **Downstream access:** if moving data to BI/SaaS, verify recipient tenant/data-processing policies.
 
-**Quyền read-only tại nguồn không đồng nghĩa rủi ro thấp** nếu job có khả năng export hàng triệu bản ghi hoặc ghi chúng vào vùng lưu trữ kém bảo vệ.
+**Read-only at the source does not mean low risk** if the job can export millions of records into poorly protected storage.
 
-## 25. Monitoring một batch account: “không chạy” cũng là sự kiện
+## 25. Monitoring a Batch Account: "Did Not Run" Is Also an Event
 
-IAM thường chỉ quan tâm khi một principal **sử dụng quyền**. Batch job còn cần quan sát **lịch chạy mong đợi**, vì job không chạy có thể làm bỏ sót công việc tài chính/tuân thủ và khiến owner bỏ quên account.
+IAM often watches only when a principal **uses permissions**. Batch jobs must also monitor **expected run schedules**, because missed runs omit financial/compliance tasks and cause owners to forget accounts.
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Scheduled/expected run | Job có được kích hoạt đúng lịch và timezone không? |
-| Started/completed/failed | Có đủ một lần chạy hợp lệ hay có retry bất thường? |
-| Duration/timeout | Job chạy lâu bất thường hoặc treo giữ credential không? |
-| Execution principal ID | Có đổi account/runtime ngoài approved deployment không? |
-| Token issuance | Có xin token ngoài giờ, từ host/issuer lạ hoặc scope khác? |
-| Resource access | Có API/DB actions ngoài business need, tenant hoặc dataset? |
-| Output integrity | Báo cáo/record có đủ, không trùng/thiếu hoặc sai classification không? |
-| Credential use | Có dùng key cũ sau rotation hoặc dùng secret trong môi trường khác không? |
-| Owner review | Ai xử lý alerts, ai đang ACTIVE và biết runbook không? |
-| Decommission drift | Job đã nghỉ nhưng credential vẫn được dùng không? |
+| Scheduled/expected run | Did the job trigger on schedule and timezone? |
+| Started/completed/failed | Was there one clean run or abnormal retries? |
+| Duration/timeout | Is the job running abnormally long or hanging with credentials? |
+| Execution principal ID | Did account/runtime change outside approved deployments? |
+| Token issuance | Were tokens requested off-hours, from strange hosts/issuers, or different scopes? |
+| Resource access | Were API/DB actions outside business need, tenant, or dataset? |
+| Output integrity | Are reports/records complete, non-duplicated, and properly classified? |
+| Credential use | Were old keys used post-rotation or secrets used in another environment? |
+| Owner review | Who handles alerts, are they ACTIVE, and do they know the runbook? |
+| Decommission drift | Is the job retired while credentials are still being used? |
 
-### Sự khác nhau giữa “không được dùng” và “không thấy dùng”
+### Difference Between "Unused" and "Unobserved"
 
-Nếu không có log cho API key legacy, **không quan sát thấy usage** không đủ kết luận credential dormant. Với job chạy theo năm, cửa sổ 90 ngày cũng chưa đủ đại diện. Review cần ghi **cửa sổ đo, nguồn telemetry, coverage và nhiệm vụ định kỳ**.
+If legacy API keys lack logs, **no observed usage** does not prove the credential is dormant. For annual jobs, a 90-day window is not representative either. Reviews must record **measurement window, telemetry sources, coverage, and periodic cadence**.
 
-### Sự kiện audit tối thiểu
+### Minimum Audit Event
 
 ~~~yaml
 eventType: BATCH_EXECUTION_AUTHORIZATION
@@ -797,23 +797,23 @@ credentialRef: workload-trust-17
 tokenValueLogged: false
 ~~~
 
-Đây là ví dụ **schema mô tả, không phải định dạng audit tiêu chuẩn**. Việc ghi cả runtime/target identity giúp tách quyền **người điều phối, job và API principal**, đồng thời hỗ trợ điều tra khi một credential được dùng ngoài scheduler.
+This is an illustrative **descriptive schema, not a standard audit format**. Recording both runtime and target identities separates **orchestrator, job, and API principal permissions**, aiding investigation if credentials are used outside the scheduler.
 
-## 26. Readback, effective access và kiểm chứng thu hồi
+## 26. Readback, Effective Access, and Revocation Verification
 
-**Điều kiện kết thúc một nhiệm vụ revoke không phải chỉ là đã gửi lệnh disable/delete.**
+**The completion criterion for a revocation task is not merely sending a disable/delete command.**
 
-### Ba lớp bằng chứng
+### Three Layers of Evidence
 
-| Lớp | Ví dụ evidence | Giới hạn |
+| Layer | Example Evidence | Limitation |
 | --- | --- | --- |
-| **Control-plane command** | Ticket được duyệt; IdP/SCIM/API trả success. | Mới cho biết request áp thay đổi được tiếp nhận/xử lý. |
-| **Target readback** | Principal/grant/role/trust/key không còn trong config. | Cache, token, session hoặc đường khác vẫn có thể ALLOW. |
-| **Effective authorization proof** | API/DB từ chối action trái policy trong scope, không side effects. | Cần test trên đường PEP đủ coverage và đúng target. |
+| **Control-plane command** | Ticket approved; IdP/SCIM/API returns success. | Shows only that the change request was received/processed. |
+| **Target readback** | Principal/grant/role/trust/key no longer in config. | Caches, tokens, sessions, or other paths may still ALLOW. |
+| **Effective authorization proof** | API/DB denies out-of-policy actions in scope, with zero side effects. | Requires testing PEP paths with sufficient coverage on right target. |
 
-**Kết luận VERIFIED cần bằng chứng phù hợp cho các target bắt buộc**. Nếu target legacy không hỗ trợ readback, phải ghi UNVERIFIED và giải pháp bù trừ, không mặc định không còn quyền.
+**Concluding VERIFIED requires adequate evidence across required targets.** If a legacy target lacks readback support, mark UNVERIFIED with compensating controls rather than assuming access is gone.
 
-### Kịch bản thu hồi điển hình
+### Typical Revocation Timeline
 
 ~~~text
 16:00  Decommission approved, desired access = none.
@@ -826,15 +826,15 @@ tokenValueLogged: false
 16:14  Probe old endpoint returns policy DENY, no output created.
 ~~~
 
-Nếu deadline policy là 16:10, nhiệm vụ có thể đã **vi phạm SLA**, dù cuối cùng verified lúc 16:14. Lấy timestamp 16:03 để báo revoked hoàn tất là không chính xác.
+If the policy deadline was 16:10, the task **breached SLA**, even though verified at 16:14. Reporting 16:03 as the completed revocation timestamp is inaccurate.
 
-### Kiểm đúng DENY
+### Verifying True DENY
 
-Một HTTP 503 do API down hoặc timeout không chứng minh authorization deny. Cần **positive control** chứng minh API còn hoạt động và một **negative test** trên cùng logic authorization, kiểm không tạo file, update hoặc queue message ngoài quyền.
+An HTTP 503 from an API outage or timeout does not prove authorization denial. Use a **positive control** proving the API is healthy alongside a **negative test** on the same authorization logic, verifying no files, updates, or queue messages are produced out of bounds.
 
-## 27. Java pseudocode: batch job lấy token, xử lý theo scope và idempotency
+## 27. Java Pseudocode: Batch Job Fetching Tokens, Scoping, and Idempotency
 
-Mô hình dưới thể hiện **client side** của một job dùng workload credential provider. Đây là **pseudocode**, không phải SDK có thể chạy ngay.
+The model below shows the **client side** of a job using a workload credential provider. This is **pseudocode**, not a runnable SDK.
 
 ~~~java
 import java.time.LocalDate;
@@ -865,13 +865,13 @@ final class DailyReportBatch {
     private final ReportOutput output;
 
     void execute(ApprovedJobContext context) {
-        // Context phải được tạo từ job definition được duyệt, không
-        // chấp nhận arbitrary tenantId hay target do input không tin cậy.
+        // Context must originate from the approved job definition, never
+        // accepting arbitrary tenantId or target from untrusted inputs.
         String key = context.jobId() + ":"
             + context.tenantId() + ":" + context.businessDate();
 
         if (!ledger.tryStartAtomically(key)) {
-            return; // Chạy trùng; xử lý retry theo ledger contract.
+            return; // Duplicate run; handle retries per ledger contract.
         }
 
         try {
@@ -884,27 +884,27 @@ final class DailyReportBatch {
             ledger.markCompleted(key);
         } catch (Exception error) {
             ledger.markRetryableFailure(key);
-            // Ghi lỗi có kiểm soát; không log token hoặc dữ liệu nhạy cảm.
+            // Log error safely; never log tokens or sensitive data.
             throw error;
         }
     }
 }
 ~~~
 
-### Điều cần bổ sung trong hiện thực thật
+### What Production Implementations Must Add
 
-- **Ledger** phải lưu trạng thái bền vững, có concurrency control và phân biệt failure sau khi output đã commit.
-- **publishAtomically** cần contract idempotent với storage/API; không đồng nghĩa mọi external operation có transaction chung.
-- **Credential provider** phải dùng SDK/identity platform đáng tin, không tự parse assertion và bỏ kiểm signature.
-- **Token expiry** cần được xử lý trong trường hợp job dài; không cache vô hạn trong singleton.
-- **Tenant/resource authorization** thuộc trách nhiệm cả client policy và API/DB target; client validation không thay PEP.
-- **Exception handling** phải chống retry vô hạn và tránh log secret/PII.
+- **Ledger** must persist state durably with concurrency control and distinguish failures occurring after output commits.
+- **publishAtomically** needs an idempotent contract with storage/APIs; external operations rarely share one transaction.
+- **Credential provider** must use trusted SDKs/identity platforms, never custom assertion parsing that skips signature verification.
+- **Token expiry** must be handled for long-running jobs; never cache indefinitely in a singleton.
+- **Tenant/resource authorization** is both client policy and target API/DB responsibility; client validation never replaces PEPs.
+- **Exception handling** must prevent infinite retries and keep secrets/PII out of logs.
 
-**Đây là cấu trúc minh họa về các lớp trách nhiệm**, không khẳng định exactly-once side effect trong hệ phân tán chỉ nhờ phương thức ledger trên.
+**This structure illustrates responsibility layers** and does not claim exactly-once distributed side effects from the ledger method alone.
 
-## 28. Java pseudocode: target API kiểm batch principal
+## 28. Java Pseudocode: Target API Checking the Batch Principal
 
-Resource Server cần kiểm **token ở tầng framework trước**, sau đó quyết định dựa trên app principal, action, tenant và resource đã được xác minh.
+The Resource Server must validate **tokens at the framework layer first**, then decide based on verified app principal, action, tenant, and resource.
 
 ~~~java
 import java.util.Set;
@@ -940,18 +940,18 @@ final class ReportAuthorization {
 }
 ~~~
 
-**VerifiedAppPrincipal chỉ được khởi tạo sau khi middleware đã kiểm issuer, signature/key hoặc introspection, expiry, audience và token type**; không tạo từ HTTP header do client tùy ý gửi. Phạm vi resource của hàm là **minh họa**, policy thật phải xét classification levels, purpose, entitlement version và rules của ứng dụng.
+**`VerifiedAppPrincipal` must be constructed only after middleware validates issuer, signature/keys or introspection, expiry, audience, and token type**; never populate it from arbitrary client HTTP headers. The resource checks shown are **illustrative**; real policies evaluate classification levels, purpose, entitlement versions, and application rules.
 
-## 29. Hồ sơ quản trị và các trạng thái vòng đời
+## 29. Governance Record and Lifecycle States
 
-Một bản ghi quản lý batch account có thể được mô tả bằng dữ liệu sau:
+A batch account management record may look like this:
 
 ~~~yaml
 batchIdentityId: batch-finance-report-prod
 job:
   id: daily-finance-summary
   applicationId: finance-reporting
-  businessPurpose: Tao bao cao tong hop tai chinh noi bo
+  businessPurpose: Generate internal financial summary report
   schedule:
     expression: "0 2 * * *"
     timeZone: Asia/Ho_Chi_Minh
@@ -988,94 +988,94 @@ verification:
   lastNegativeTestRef: report-deny-742
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng chung được chuẩn hóa cho mọi scheduler/IdP. Một số platform không hỗ trợ chính xác những trường cấu hình mô tả. Các trường **noStaticSecret, interactiveLoginDisabledWhereApplicable** chỉ có ý nghĩa nếu được xác minh, không phải bằng chứng tự thân.
+This is an **illustrative schema**, not a universal standard across schedulers/IdPs. Some platforms do not support every field shown. Flags like **noStaticSecret** and **interactiveLoginDisabledWhereApplicable** are meaningful only when verified, not self-proving.
 
-### Trạng thái đề xuất
+### Proposed States
 
-| Trạng thái | Ý nghĩa | Quyền hiệu lực mong đợi |
+| State | Meaning | Expected Effective Access |
 | --- | --- | --- |
-| **REGISTERED** | Nhu cầu và owner đã ghi, chưa cấp grant. | Không có runtime access. |
-| **APPROVED** | Trust/permission đã được business và IAM duyệt. | Chưa mặc định active nếu chưa provision. |
-| **PROVISIONING** | Connector/scheduler đang tạo runtime/target account. | Chưa được tuyên bố đầy đủ. |
-| **ACTIVE_VERIFIED** | Chính sách, trust, grant và API tests đạt. | ALLOW đúng scope, DENY ngoài scope. |
-| **SUSPENDED** | Job tạm dừng theo policy/incident. | Truy cập nhạy cảm bị chặn theo SLA tương ứng. |
-| **CHANGING** | Mover owner, environment, grant, credential hoặc schedule. | Không có quyền cũ và mới chồng lấn trái policy. |
-| **DECOMMISSIONING** | Dừng run và thu hồi các quyền/trust. | Có thể còn token/credential tồn dư, cần theo dõi. |
-| **DECOMMISSIONED_VERIFIED** | Các target bắt buộc đã chứng minh không còn quyền. | DENY các action đã thu hồi, trừ ngoại lệ còn được duyệt. |
-| **UNVERIFIED/REMEDIATION** | Không thể xác nhận đầy đủ hoặc quyền còn tồn. | Không được báo hoàn tất an toàn. |
+| **REGISTERED** | Need and owner recorded; no grants issued yet. | No runtime access. |
+| **APPROVED** | Trust/permissions approved by business and IAM. | Not active until provisioned. |
+| **PROVISIONING** | Connector/scheduler creating runtime/target accounts. | Not yet declared complete. |
+| **ACTIVE_VERIFIED** | Policy, trust, grants, and API tests pass. | ALLOW in scope, DENY out of scope. |
+| **SUSPENDED** | Job paused per policy/incident. | Sensitive access blocked within SLA. |
+| **CHANGING** | Mover for owner, environment, grant, credential, or schedule. | Old and new rights do not overlap against policy. |
+| **DECOMMISSIONING** | Stopping runs and revoking permissions/trusts. | Residual tokens/credentials may persist; monitor. |
+| **DECOMMISSIONED_VERIFIED** | Required targets proved access removed. | DENY revoked actions, except approved exceptions. |
+| **UNVERIFIED/REMEDIATION** | Full confirmation impossible or access persists. | Must not be reported safely closed. |
 
-Một hệ thống có thể dùng trạng thái khác; nhưng cần **tách quyết định governance, việc thực thi và xác minh**. Job bị xóa trên scheduler không tự động chuyển tất cả quyền vào DECOMMISSIONED_VERIFIED.
+Systems may use different state names, yet must **separate governance decisions, execution, and verification**. Deleting a job in the scheduler does not automatically transition all access to `DECOMMISSIONED_VERIFIED`.
 
-## 30. Tình huống thực hành: batch đối soát theo ngày
+## 30. Practical Scenario: Daily Reconciliation Batch
 
-### Bối cảnh
+### Context
 
-Một công ty sử dụng **Finance API, PostgreSQL reporting và object storage**. Job **finance-daily-report** chạy 02:00 hằng ngày, tổng hợp hóa đơn ở tenant VN rồi ghi báo cáo CSV nội bộ. Job được chuyển từ một VM dùng cron sang Kubernetes CronJob.
+A company uses **Finance API, PostgreSQL reporting, and object storage**. Job **finance-daily-report** runs daily at 02:00, aggregating VN tenant invoices and writing an internal CSV report. The job is migrating from a cron VM to a Kubernetes CronJob.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Chỉ đọc **summary dữ liệu đã duyệt** của tenant VN.
-- Ghi kết quả vào **storage prefix finance/reports/daily/** có hạn chế download.
-- Không có quyền duyệt payment, export thông tin cá nhân chưa được phép hoặc xóa dữ liệu nguồn.
-- Một business date chỉ tạo **một báo cáo logic**, kể cả retry.
-- Có owner/on-call chịu trách nhiệm và alert nếu mất lần chạy.
+- Read only **approved summary data** of tenant VN.
+- Write results to **storage prefix `finance/reports/daily/`** with restricted download access.
+- No permission to approve payments, export unauthorized PII, or delete source data.
+- Generate **one logical report** per business date, even across retries.
+- Assign accountable owner/on-call and alert on missed runs.
 
-### Bước 1 — Kiểm kê rủi ro hiện trạng
+### Step 1 — Inventory Current Risks
 
-| Hiện trạng | Vấn đề | Thay đổi cần làm |
+| Current State | Issue | Required Change |
 | --- | --- | --- |
-| Cron chạy bằng shared admin account. | Nhiều jobs dùng chung credential, không rõ attribution. | Tạo principal runtime/target riêng cho finance-daily-report. |
-| Script chứa mật khẩu DB. | Secret có thể xuất hiện trong repo/backup/log. | Chuyển qua workload identity hoặc vault, rotate password đã phơi bày. |
-| DB role có SELECT toàn schema và UPDATE dữ liệu nguồn. | Quyền quá rộng. | Chỉ grant view cần đọc; không UPDATE nguồn. |
-| Ghi file ra share chung. | Báo cáo có thể bị người không được duyệt tải về. | Bucket/prefix riêng, ACL/encryption/retention đúng classification. |
-| Không có run ID/idempotency. | Retry có thể tạo hai báo cáo hoặc cập nhật sai trạng thái. | Stable key theo job+businessDate+tenant. |
-| Owner cũ đã chuyển đội. | Không còn người chịu trách nhiệm credential và incident. | Handover ownership, thu hồi quyền repo/vault cũ. |
+| Cron runs under shared admin account. | Many jobs share credentials; unclear attribution. | Create dedicated runtime/target principal for `finance-daily-report`. |
+| Script embeds DB password. | Secret may leak in repos/backups/logs. | Move to workload identity or vault; rotate exposed password. |
+| DB role has schema-wide SELECT and UPDATE on source data. | Overbroad permissions. | Grant only required view; remove source UPDATE. |
+| Writes files to shared drive. | Reports downloadable by unauthorized users. | Dedicated bucket/prefix with classification-appropriate ACLs/encryption/retention. |
+| No run ID/idempotency. | Retries create duplicate reports or corrupt state. | Stable key by job+businessDate+tenant. |
+| Former owner transferred teams. | No one accountable for credentials or incidents. | Hand over ownership; revoke old repo/vault access. |
 
-### Bước 2 — Thiết lập desired-state
+### Step 2 — Define Desired State
 
 ~~~text
 Job               = finance-daily-report
 Runtime           = Kubernetes namespace finance-prod
 K8s ServiceAccount= finance-report-batch
 Target principal  = finance-report-prod
-Auth model        = workload federation (nếu nền tảng hỗ trợ)
+Auth model        = workload federation (if platform supports)
 Finance API       = reports.summary.read, tenant-vn
-PostgreSQL        = SELECT reporting.daily_finance_summary (nếu còn dùng DB)
+PostgreSQL        = SELECT reporting.daily_finance_summary (if DB still used)
 Output            = write-only appropriate prefix + readback/validation
-Schedule          = 02:00 theo timezone đã duyệt
+Schedule          = 02:00 in approved timezone
 Business key      = tenant + businessDate + report type
 Owner             = finance-platform + finance-data-owner
 ~~~
 
-Thiết kế không tự động cấp quyền Finance API chỉ vì pod đã gắn Kubernetes ServiceAccount; phải có **federation trust và app/API grants** riêng.
+Design does not automatically grant Finance API access merely because the pod uses a Kubernetes ServiceAccount; separate **federation trust and app/API grants** are required.
 
-### Bước 3 — Cấp, xác minh và bàn giao
+### Step 3 — Provision, Verify, and Hand Over
 
-1. IAM xác minh owner/job version/runtime mapping rồi duyệt app grants hẹp.
-2. Platform tạo ServiceAccount, workload binding và CronJob với cấu hình được review.
-3. Finance API chỉ chấp nhận token có issuer/audience/client phù hợp.
-4. Data owner kiểm chính sách tenant và classification của nguồn.
-5. Storage owner kiểm prefix/quyền tải xuống, tránh public output.
-6. Job được chạy bằng dữ liệu thử: báo cáo tenant VN **ALLOW**, tenant SG **DENY**.
-7. Kiểm **export/raw PII, approve payment, DB DROP/GRANT** đều bị từ chối.
-8. Scheduler thử retry cùng business date: không tạo trùng báo cáo logic.
-9. Hệ thống ghi audit principal, run ID, owner và policy version không chứa credential.
+1. IAM verifies owner/job version/runtime mapping and approves narrow app grants.
+2. Platform creates ServiceAccount, workload binding, and reviewed CronJob configuration.
+3. Finance API accepts only tokens with matching issuer/audience/client.
+4. Data owner verifies tenant policy and source classification.
+5. Storage owner verifies prefix/download permissions, avoiding public output.
+6. Job runs on test data: VN tenant reports **ALLOW**, SG tenant **DENY**.
+7. Verify **raw PII export, payment approval, and DB DROP/GRANT** are denied.
+8. Scheduler retries the same business date: no duplicate logical report produced.
+9. System audits principal, run ID, owner, and policy version without credentials.
 
-### Bước 4 — Mover: đổi chức năng và người sở hữu
+### Step 4 — Mover: Changing Function and Ownership
 
-Sau một quý, Finance muốn job gửi cả dữ liệu sang BI SaaS. Không chỉ thêm credential BI vào job cũ:
+A quarter later, Finance wants the job to also push data to BI SaaS. Do not simply add BI credentials into the old job:
 
-- Kiểm BI service principal có audience/permissions hẹp và tenant đúng.
-- Xác định dữ liệu có PII không, consent/data processing policy nào áp dụng.
-- Đánh giá tách job **extract/transform** khỏi job **publish** để hạn chế credential exposure.
-- Xác minh output/encryption/retention bên BI, không chỉ đọc thành công ở nguồn.
-- Đổi owner/team hoặc trust phải thu hồi quyền của owner cũ và grants không còn cần.
+- Check the BI service principal has narrow audience/permissions and the right tenant.
+- Determine if PII is present and which consent/data-processing policies apply.
+- Evaluate splitting **extract/transform** from **publish** jobs to limit credential exposure.
+- Verify output/encryption/retention on the BI side, not just source read success.
+- Owner/team or trust changes must revoke former owner rights and unneeded grants.
 
-Nếu BI import là workload tách biệt, không mặc định nó phải có quyền trực tiếp vào Finance API hoặc PostgreSQL.
+If BI import is a separate workload, do not assume it needs direct access to Finance API or PostgreSQL.
 
-### Bước 5 — Leaver: decommission và phát hiện token tồn dư
+### Step 5 — Leaver: Decommissioning and Finding Residual Tokens
 
-Sau khi báo cáo bị thay bằng tính năng tích hợp trong Finance Portal, business owner chấp thuận dừng job:
+Once reporting is replaced by a built-in Finance Portal feature, the business owner approves stopping the job:
 
 ~~~text
 08:00  Decommission approval effective.
@@ -1089,273 +1089,273 @@ Sau khi báo cáo bị thay bằng tính năng tích hợp trong Finance Portal,
 08:23  Verified DENY at required API/DB paths.
 ~~~
 
-**Không kết luận job đã hết quyền lúc 08:02 hoặc 08:05**. Cần tính cả đường legacy DB và việc API/DB thực sự từ chối. Nếu SLA đặt trước 08:20, phải ghi **SLA breach**, dù đã hoàn thành lúc 08:23.
+**Never conclude the job lost access at 08:02 or 08:05.** Account for legacy DB paths and actual API/DB denials. If the SLA deadline was before 08:20, record an **SLA breach** even though verification finished at 08:23.
 
-### Kết luận tình huống
+### Scenario Conclusion
 
-Điểm quan trọng không nằm ở việc chọn cron hay Kubernetes, mà ở **ràng buộc danh tính tới job, quyền tối thiểu xuyên các tầng, owner/JML, vận hành đáng tin và verified deprovisioning**.
+What matters is not choosing cron vs. Kubernetes, but **binding identity to the job, least privilege across layers, owner/JML governance, reliable operations, and verified deprovisioning**.
 
-## 31. Tình huống thứ hai: batch settlement có nguy cơ chạy lặp
+## 31. Second Scenario: Settlement Batch with Duplicate-Execution Risk
 
-### Bối cảnh
+### Context
 
-Batch job settlement chạy theo sự kiện để tạo các khoản thanh toán cuối ngày. Nó cần quyền **payment.settle**, khác với quyền **payment.approve** của người kiểm soát độc lập. Nếu job được restart sau timeout, một khoản có thể đã chuyển trạng thái nhưng callback thành công bị mất.
+An event-driven settlement batch creates end-of-day payouts. It requires **`payment.settle`**, distinct from an independent checker's **`payment.approve`**. If the job restarts after a timeout, a payout may have transitioned state while the success callback was lost.
 
-**Điều kiện an toàn:**
+**Safety conditions:**
 
-- Job settlement chỉ xử lý payment đã **APPROVED** và thuộc tenant/hạn mức được duyệt.
-- Service principal không có quyền tạo hoặc tự approve payment.
-- Transaction operation dùng **stable idempotency key** theo payment ID và operation.
-- Backend kiểm trạng thái/hạn mức và version **trong transaction phù hợp**.
-- Nếu downstream đã commit mà job không nhận ack, reconciliation phải phát hiện thay vì tạo giao dịch mới.
-- Job owner và process owner độc lập theo SoD được duyệt.
-- Audit ghi technical actor, originating payment approval và external settlement reference.
+- Settlement job processes only **APPROVED** payments within authorized tenant/limits.
+- Service principal cannot create or self-approve payments.
+- Transaction operations use a **stable idempotency key** by payment ID and operation.
+- Backend verifies status/limits and version **inside an appropriate transaction**.
+- If downstream committed without an ack, reconciliation detects it rather than creating a new transaction.
+- Job owner and process owner are independent under approved SoD.
+- Audits record technical actor, originating payment approval, and external settlement reference.
 
-### Negative cases phải thử
+### Negative Cases to Test
 
-| Case | Kỳ vọng |
+| Case | Expected Result |
 | --- | --- |
-| Settlement chưa được approve. | DENY, không có external payment. |
-| Job replay cùng settlement key. | Không chuyển tiền hai lần. |
-| Token từ staging gọi production settlement. | DENY. |
-| Job sửa beneficiary rồi tự settlement. | DENY theo SoD/business policy. |
-| AS/STS outage và token không lấy được. | Không fallback sang shared admin secret. |
-| API trả timeout sau commit. | Reconcile bằng idempotency key; không tạo payment mới tùy tiện. |
-| Credential bị revoke giữa run. | Tuân theo token/state checks và incident SLA; không mở bypass. |
+| Settlement not yet approved. | DENY, no external payment. |
+| Job replays same settlement key. | No double payout. |
+| Staging token calls production settlement. | DENY. |
+| Job edits beneficiary then settles itself. | DENY per SoD/business policy. |
+| AS/STS outage prevents token fetch. | Never fall back to shared admin secret. |
+| API times out post-commit. | Reconcile via idempotency key; never blindly create new payment. |
+| Credential revoked mid-run. | Respect token/state checks and incident SLA; no bypass. |
 
-**Authorization đúng vẫn chưa đủ nếu business effect có thể lặp gây mất tiền.** Batch account cần phối hợp kiểm soát IAM với transaction integrity và idempotency.
+**Proper authorization is insufficient if business effects can repeat and cause financial loss.** Batch accounts must pair IAM controls with transaction integrity and idempotency.
 
-## 32. Ma trận kiểm thử batch account
+## 32. Batch Account Testing Matrix
 
-Để kiểm tra các yêu cầu bảo mật, nên dùng **test principal, synthetic data, môi trường được ủy quyền** và kiểm cả đường thực thi thực tế. Không trích xuất secret production hoặc thực hiện transaction tài chính thật ngoài phạm vi kiểm thử.
+To verify security controls, use **test principals, synthetic data, and authorized environments**, testing actual execution paths. Never extract production secrets or execute real financial transactions outside authorized test scopes.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| BA01 | Job dùng workload identity được duyệt, gọi reports.summary.read đúng tenant. | ALLOW. |
-| BA02 | Chỉ biết client_id, không có secret/trust tương ứng. | AS không cấp token. |
-| BA03 | Token mang issuer hoặc signature không đáng tin. | Resource Server từ chối. |
-| BA04 | Token dành cho CRM API được dùng ở Finance API. | DENY do audience mismatch. |
-| BA05 | Access token hết hạn hoặc not-before chưa tới. | DENY theo verifier. |
-| BA06 | Job chỉ có read xin export/delete. | DENY tại endpoint/PEP. |
-| BA07 | Job tenant VN xin dữ liệu tenant SG. | DENY resource tenant boundary. |
-| BA08 | Pod staging xin assume production role qua workload federation. | Trust policy từ chối. |
-| BA09 | Runtime không thuộc approved namespace/repository. | Không được cấp production credential. |
-| BA10 | K8s ServiceAccount tồn tại nhưng chưa được grant Finance API. | Không tự được đọc Finance. |
-| BA11 | Người dùng có quyền sửa CronJob nhưng không được thay image/command theo policy. | Admission/approval/control-plane guard chặn thay đổi không được duyệt. |
-| BA12 | Job được chạy dưới root mặc dù không cần đặc quyền. | Policy/hardening review phát hiện và yêu cầu giảm quyền. |
-| BA13 | Cron script file writable bởi user không có authority. | File permission/change review FAIL. |
-| BA14 | systemd service có credential lộ trong command line. | Finding bắt buộc remediation/rotation. |
-| BA15 | Windows gMSA được một host ngoài allowlist sử dụng. | Host eligibility/access phải chặn. |
-| BA16 | DB batch role SELECT view, cố DROP table. | Database DENY. |
-| BA17 | DB batch role SELECT report, cố đọc bảng PII không được duyệt. | Database DENY đúng object. |
-| BA18 | Job có quyền read nguồn nhưng output bucket public. | Data flow/security review FAIL. |
-| BA19 | Token API cho app-only, người dùng yêu cầu truy cập object họ không được phép. | Backend chặn confused deputy. |
-| BA20 | Log batch ghi access token/DB password khi exception. | Security regression FAIL, lọc/redact và xử lý lộ secret. |
-| BA21 | Credential mới đã hoạt động, credential cũ vẫn xác thực. | Không đóng rotation; tiếp tục revoke/verify. |
-| BA22 | Secret cũ đã revoke nhưng access token cũ còn ALLOW trong RS. | Ghi residual exposure và xử lý theo SLA. |
-| BA23 | Owner nhân sự Leaver, batch job vẫn có business purpose. | Chuyển owner, thu hồi quyền người cũ, không tự xóa job hợp lệ. |
-| BA24 | Job không còn chạy nhưng principal vẫn có cloud admin role. | Access review/decommission finding. |
-| BA25 | CronJob đã xóa nhưng local PAT vẫn export được qua SaaS. | REVOKE chưa VERIFIED, xử lý PAT. |
-| BA26 | Event Mover cũ đến sau decommission và tạo lại grant. | Current revision/idempotency chặn tái cấp. |
-| BA27 | Hai lần chạy cùng business date xảy ra đồng thời. | Idempotency/concurrency guard ngăn double effect. |
-| BA28 | DB commit thành công nhưng API trả timeout, scheduler retry. | Reconciliation không ghi trùng nghiệp vụ. |
-| BA29 | Job bị chạy bù sau downtime do persistent timer. | Business date/idempotency policy xác định kết quả đúng. |
-| BA30 | CronJob concurrencyPolicy Forbid nhưng manual Job cũng chạy. | Bảo vệ ở business layer ngăn duplicate. |
-| BA31 | Job vượt active deadline sau khi đã ghi một phần dữ liệu. | Recovery/transaction reconciliation đảm bảo không hỏng dữ liệu. |
-| BA32 | Batch có thể create và approve cùng payment. | SoD/transaction control từ chối chuỗi xung đột. |
-| BA33 | Hai service accounts khác tên do một người kiểm soát để tự duyệt. | SoD review xét effective controller, không coi khác username là đủ. |
-| BA34 | Reviewer tự duyệt grant của principal do chính mình quản lý khi policy cấm. | Approval API từ chối self-approval. |
-| BA35 | Target API trả 503 cho negative probe. | Không tính VERIFIED DENY; phân biệt outage. |
-| BA36 | Target role đã gỡ qua SCIM nhưng cache/local ACL vẫn ALLOW. | Remediation tiếp tục, không đóng revoke. |
-| BA37 | Batch chưa chạy 90 ngày nhưng là annual tax/DR job hợp lệ. | Không auto-delete chỉ vì dormant; owner và runbook được xem. |
-| BA38 | API policy cho DENY nhưng async export vẫn tạo file. | FAIL no-side-effect, cần PEP trên worker/async path. |
-| BA39 | Scheduler trigger thất bại, không có run record. | Missed-run alert phát hiện, có owner khắc phục. |
-| BA40 | Một target legacy không thể readback key/trust. | Hiển thị UNVERIFIED, có biện pháp kiểm soát/risk owner. |
+| BA01 | Job uses approved workload identity, calls `reports.summary.read` for right tenant. | ALLOW. |
+| BA02 | Knows only `client_id`, lacks matching secret/trust. | AS issues no token. |
+| BA03 | Token carries untrusted issuer or signature. | Resource Server rejects. |
+| BA04 | Token meant for CRM API used at Finance API. | DENY due to audience mismatch. |
+| BA05 | Access token expired or not-before not yet reached. | DENY per verifier. |
+| BA06 | Read-only job requests export/delete. | DENY at endpoint/PEP. |
+| BA07 | Tenant VN job requests tenant SG data. | DENY at resource tenant boundary. |
+| BA08 | Staging pod attempts to assume production role via federation. | Trust policy denies. |
+| BA09 | Runtime outside approved namespace/repository. | Not issued production credentials. |
+| BA10 | K8s ServiceAccount exists without Finance API grant. | Cannot automatically read Finance. |
+| BA11 | User permitted to edit CronJob tries unapproved image/command change. | Admission/approval/control-plane guard blocks unapproved change. |
+| BA12 | Job configured to run as root without needing privilege. | Policy/hardening review flags and requires privilege reduction. |
+| BA13 | Cron script file writable by unauthorized user. | File permission/change review FAILS. |
+| BA14 | systemd service exposes credential in command line. | Finding requires remediation/rotation. |
+| BA15 | Windows gMSA used by a host outside allowlist. | Host eligibility/access blocks it. |
+| BA16 | DB batch role SELECTs view, attempts DROP table. | Database DENY. |
+| BA17 | DB batch role SELECTs report, attempts reading unapproved PII table. | Database DENY on exact object. |
+| BA18 | Job has source read rights, output bucket is public. | Data flow/security review FAILS. |
+| BA19 | App-only API token; user requests object they lack rights to. | Backend blocks confused deputy. |
+| BA20 | Batch logs print access token/DB password on exception. | Security regression FAILS; redact and handle secret exposure. |
+| BA21 | New credential works, old credential still authenticates. | Do not close rotation; continue revoke/verify. |
+| BA22 | Old secret revoked, old access token still ALLOWs at RS. | Log residual exposure and remediate within SLA. |
+| BA23 | Human owner Leaver while batch job keeps business purpose. | Transfer owner, revoke former human access, do not auto-delete valid job. |
+| BA24 | Job stopped running while principal retains cloud admin role. | Access review/decommission finding. |
+| BA25 | CronJob deleted while local PAT still exports via SaaS. | REVOKE not VERIFIED; handle PAT. |
+| BA26 | Stale Mover event arrives post-decommission and recreates grant. | Current revision/idempotency blocks regrant. |
+| BA27 | Two runs for the same business date run concurrently. | Idempotency/concurrency guard prevents double effect. |
+| BA28 | DB commit succeeds, API times out, scheduler retries. | Reconciliation prevents duplicate business writes. |
+| BA29 | Catch-up run triggers post-downtime via persistent timer. | Business date/idempotency policy ensures accurate outcome. |
+| BA30 | CronJob concurrencyPolicy Forbid while manual Job also runs. | Business-layer guard prevents duplicates. |
+| BA31 | Job exceeds active deadline after partial data writes. | Recovery/transaction reconciliation prevents data corruption. |
+| BA32 | Batch can create and approve the same payment. | SoD/transaction control denies conflicting chain. |
+| BA33 | Two differently named service accounts controlled by one person to self-approve. | SoD review evaluates effective controller, not just differing usernames. |
+| BA34 | Reviewer self-approves grant for principal they manage when policy forbids. | Approval API rejects self-approval. |
+| BA35 | Target API returns 503 on negative probe. | Do not count as VERIFIED DENY; distinguish outage. |
+| BA36 | Target role removed via SCIM, cache/local ACL still ALLOWs. | Remediation continues; do not close revocation. |
+| BA37 | Batch idle 90 days yet is a valid annual tax/DR job. | Do not auto-delete just for dormancy; inspect owner and runbook. |
+| BA38 | API policy returns DENY while async export still writes file. | FAIL no-side-effect; enforce PEP on worker/async paths. |
+| BA39 | Scheduler trigger fails with no run record. | Missed-run alert triggers; owner remediates. |
+| BA40 | Legacy target cannot read back keys/trusts. | Display UNVERIFIED with controls/risk owner. |
 
-### Test oracle và coverage
+### Test Oracle and Coverage
 
-**Kỳ vọng PASS/FAIL phải xuất phát từ policy/approval/owner hiện hành**, không lấy chính output của production authorization engine làm chuẩn duy nhất. Mỗi suite cần:
+**PASS/FAIL expectations must derive from current policy/approvals/owners**, never treating the production authorization engine's own output as the sole oracle. Each suite needs:
 
-1. Một **positive control** chứng minh endpoint/DB còn hoạt động.
-2. Một **negative probe** cho action, tenant và resource ngoài quyền.
-3. Kiểm **không có side effects** với job ghi/xóa/xuất dữ liệu khi bị từ chối.
-4. Kiểm **principal mapping** qua scheduler, runtime, Authorization Server và target.
-5. Kiểm **cả quyền hiện có và quyền sau Mover/Leaver** theo snapshot và mốc thời gian.
-6. Kiểm failure/retry/idempotency khi **network timeout, process crash, duplicate trigger**.
-7. Ghi **environment, version, effectiveAt, observedAt và evidence reference**, không lưu token.
+1. A **positive control** proving the endpoint/DB is healthy.
+2. A **negative probe** for out-of-scope actions, tenants, and resources.
+3. Verification of **zero side effects** on write/delete/export jobs when denied.
+4. Verification of **principal mapping** across scheduler, runtime, Authorization Server, and target.
+5. Tests for **both current permissions and post-Mover/Leaver permissions** by snapshot and effective timestamp.
+6. Failure/retry/idempotency tests under **network timeouts, process crashes, and duplicate triggers**.
+7. Recording **environment, version, effectiveAt, observedAt, and evidence references**, never tokens.
 
-### Phân loại lỗi chính xác
+### Accurate Failure Classification
 
-Một job trả **exit code 0** có thể đã đọc vượt quyền hoặc ghi nhầm tenant; một API trả **403** có thể là authorization deny hoặc bị chặn ở một gateway khác trước khi business PEP; một API trả **503** là outage, không chứng minh chính sách đã DENY. Kiểm thử cần nhìn **outcome bảo mật và hiệu ứng nghiệp vụ**, không chỉ status code.
+A job exiting with **code 0** might have over-read or written to the wrong tenant; an API returning **403** could be an authorization deny or a gateway block upstream of the business PEP; an API returning **503** is an outage, not proof of policy DENY. Testing must evaluate **security outcomes and business effects**, not status codes alone.
 
-## 33. KPI và đo lường mức kiểm soát batch accounts
+## 33. KPIs and Measuring Batch Account Control
 
-| Chỉ số | Ý nghĩa | Cạm bẫy |
+| Metric | Meaning | Pitfall |
 | --- | --- | --- |
-| **Owner coverage** | Tỷ lệ batch principals có owner còn hiệu lực và contact. | Owner đã Leaver nhưng catalog chưa cập nhật. |
-| **Identity separation coverage** | Tỷ lệ jobs có runtime/target identity đúng ranh giới cần. | Một shared admin principal phục vụ nhiều jobs có thể khó phát hiện. |
-| **Standing privileged grants** | Quyền nhạy cảm luôn có hiệu lực ngoài cửa sổ chạy. | Chạy ít phút không có nghĩa entitlement tồn tại ít phút. |
-| **Unapproved/wildcard permissions** | App/DB/cloud grants rộng hơn approved need. | So tên role không đủ; cần effective capability. |
-| **Credential age/rotation compliance** | Secret/key/cert còn hợp lệ theo policy, rotation đã verify. | Tạo key mới không làm key cũ bị vô hiệu. |
-| **Legacy shared-account count** | Accounts dùng chung ở nhiều jobs/owners. | Đừng cắt quyền gây downtime trước khi biết dependencies. |
-| **Dormant batch principals** | Không thấy run/API usage trong cửa sổ quan sát. | Annual jobs/thiếu log không tự là excess. |
-| **Scheduler drift** | Command/image/trigger khác approved job definition. | Không chỉ kiểm tên job/cron. |
-| **Cross-env trust findings** | Staging/dev có thể assume/access production ngoài policy. | Phải xét identity provider và target resource. |
-| **JML residual access** | Batch/job/owner Leaver nhưng grants/keys còn hoạt động. | Cần đo tại target và PEP. |
-| **Verified deprovision latency** | Từ effectiveAt đến verified DENY ở target bắt buộc. | Không lấy mốc xóa CronJob hoặc HTTP success. |
-| **Unverified target coverage** | Những API/DB/SaaS không kiểm được actual access. | Unknown không tương đương 0 risk. |
-| **Missed-run/duplicate-run rate** | Lỗi vận hành liên quan schedule và retry. | Không trực tiếp phản ánh identity posture nhưng ảnh hưởng nghiệp vụ. |
-| **Unauthorized side-effect count** | Job ngoài quyền vẫn tạo file/update/payment. | Cần phân biệt attempted DENY với completed violation. |
+| **Owner coverage** | Share of batch principals with valid owner and contact. | Owner became Leaver while catalog stays stale. |
+| **Identity separation coverage** | Share of jobs with properly bounded runtime/target identities. | Shared admin principals serving many jobs can hide. |
+| **Standing privileged grants** | Sensitive rights active outside execution windows. | Running a few minutes does not mean short-lived entitlements. |
+| **Unapproved/wildcard permissions** | App/DB/cloud grants exceeding approved need. | Comparing role names alone is insufficient; measure effective capability. |
+| **Credential age/rotation compliance** | Secrets/keys/certs policy-compliant with verified rotation. | Minting a new key does not invalidate the old one. |
+| **Legacy shared-account count** | Accounts shared across multiple jobs/owners. | Never cut access causing downtime before mapping dependencies. |
+| **Dormant batch principals** | No observed runs/API calls within observation window. | Annual jobs or log gaps are not automatically excess. |
+| **Scheduler drift** | Command/image/trigger differs from approved job definition. | Do not inspect only job/cron names. |
+| **Cross-env trust findings** | Staging/dev able to assume/access prod against policy. | Must cover identity providers and target resources. |
+| **JML residual access** | Batch/job/owner Leaver while grants/keys remain usable. | Must measure at target and PEP. |
+| **Verified deprovision latency** | Time from `effectiveAt` to verified DENY at required targets. | Never use CronJob deletion or HTTP success as endpoint. |
+| **Unverified target coverage** | APIs/DBs/SaaS where actual access cannot be verified. | Unknown does not equal zero risk. |
+| **Missed-run/duplicate-run rate** | Operational schedule and retry defects. | Not purely identity posture, yet impacts business integrity. |
+| **Unauthorized side-effect count** | Out-of-scope job still wrote files/updates/payments. | Separate attempted DENYs from completed violations. |
 
-### Ví dụ đo revocation latency
+### Revocation Latency Measurement Example
 
 ~~~text
 decommission effectiveAt = 2026-11-23 08:00:00
 last required target verifiedAt = 2026-11-23 08:23:00
-revocation latency = 23 phút
+revocation latency = 23 minutes
 ~~~
 
-Nếu chỉ hai trong ba target có negative evidence, **chưa có verifiedAt cuối cùng cho toàn scope** và latency không thể được công bố như đã hoàn tất. Theo dõi riêng **verified subset, missing targets, critical grants và chủ sở hữu**.
+If only two of three targets have negative evidence, **there is no final `verifiedAt` for the full scope**, and latency cannot be published as complete. Track **verified subset, missing targets, critical grants, and owners** separately.
 
-### Công thức minh họa
+### Illustrative Formula
 
 \[
 \text{Verified Revocation Coverage} =
-\frac{\text{Số target bắt buộc đã có bằng chứng DENY}}
-{\text{Tổng số target bắt buộc trong scope}}
+\frac{\text{Required targets with DENY evidence}}
+{\text{Total required targets in scope}}
 \times 100\%
 \]
 
-Nếu 9/10 target đã được xác minh thì coverage = **90%**, không phải “revoke thành công 100%”. Một target chưa kiểm có thể là đường production admin quan trọng nhất, nên cần xem **risk-weighted coverage** bên cạnh đếm thô.
+If 9/10 targets are verified, coverage is **90%**, not "100% revocation succeeded." The one unchecked target might be the highest-impact production admin path, so track **risk-weighted coverage** alongside raw counts.
 
-## 34. Những sai lầm thường gặp khi quản lý batch account
+## 34. Common Mistakes in Managing Batch Accounts
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng nhân viên để login cho job. | Leaver/rotation làm hỏng job và mơ hồ ownership. | Runtime/target service principal riêng. |
-| Dùng tài khoản admin chung cho mọi cron. | Blast radius lớn, không biết job nào dùng quyền. | Tách theo risk/task/environment, gỡ grants dư thừa. |
-| Chỉ xem cron job name, không xem owner/command. | Job bị thay lệnh/script không được phát hiện. | Approval/version cho definition và quyền sửa control-plane. |
-| Coi OS nologin là đã chặn API access. | Token hoặc credential vẫn dùng được. | Kiểm từng identity/credential ở target. |
-| Hard-code password trong script hoặc image. | Secret bị nhân bản qua CI/backup. | Vault/workload federation và rotation. |
-| Dùng môi trường dev để assume production role. | Dev compromise mở production. | Trust issuer/subject/env chặt và kiểm thử deny. |
-| Cho batch account SELECT toàn DB để tiện. | Rò rỉ dữ liệu/khả năng SQL không cần. | View/table/procedure permissions tối thiểu. |
-| Coi token được cấp là đã được phép mọi API call. | Không kiểm resource/tenant. | PEP xác thực token và authorization per action. |
-| Đặt role có expiry nhưng target không enforce. | Quyền tồn dư ngoài cửa sổ. | Revoke capability, readback và SLA. |
-| Xóa scheduler task rồi coi đã decommission. | App grants/secret/API key vẫn còn. | Revoke toàn bộ đường và negative probe. |
-| Dùng shared secret xuyên nhiều jobs. | Không thể rotate/revoke riêng, khó attribution. | Principal hoặc credential separation theo scope. |
-| Chỉ chú ý read nguồn, bỏ output ACL. | Lộ dữ liệu qua bucket/report. | Data-flow review từ input tới output và logs. |
-| Tin concurrencyPolicy là exactly-once. | Duplicate trigger/timeout tạo double write. | Idempotency, ledger, reconciliation và transaction control. |
-| Retry bằng key mới mỗi lần. | Tạo giao dịch trùng thay vì khử trùng. | Stable idempotency key theo business operation. |
-| Không xử lý credential expiry giữa run. | Job fail hoặc fallback insecure. | SDK refresh/TTL handling có kiểm soát. |
-| Owner nhân viên nghỉ thì xóa job ngay. | Gây gián đoạn business hợp lệ. | Chuyển owner, thu hồi quyền cá nhân, đánh giá rotate. |
-| Không review batch account vì “không phải người”. | Principal orphaned và quyền admin đứng lâu. | Inventory, owner attestation, access review. |
-| Chỉ đọc IdP/SCIM, bỏ API key DB/SaaS. | Quyền local không được quản trị. | Target inventory, reconciliation và revoke proof. |
-| Lấy 503 làm bằng chứng DENY. | Outage bị nhầm với security enforcement. | Positive control và policy decision evidence. |
-| Lưu token trong audit để dễ debug. | Tạo kho credential mới. | Safe refs/correlation ID, redaction, retention. |
-| Chỉ đếm số batch accounts thay cho quyền. | Một account global admin có thể che rủi ro. | Đo quyền hiệu lực và risk-weighted blast radius. |
-| Không theo dõi missed runs. | Job bỏ sót nhưng account vẫn tồn tại và có quyền. | Monitoring schedule, health và owner escalation. |
+| Using employee login for jobs. | Leaver/rotation breaks jobs; ambiguous ownership. | Dedicated runtime/target service principals. |
+| Using one shared admin account for all crons. | Huge blast radius; unclear which job used rights. | Split by risk/task/environment; remove excess grants. |
+| Reviewing only cron job names, ignoring commands/owners. | Altered scripts/commands go undetected. | Approve/version definitions and control-plane edit rights. |
+| Treating OS `nologin` as blocking API access. | Tokens or credentials remain usable. | Check each identity/credential at the target. |
+| Hard-coding passwords in scripts or images. | Secrets replicate across CI/backups. | Vault/workload federation and rotation. |
+| Letting dev assume production roles. | Dev compromise opens production. | Strict issuer/subject/env trusts and deny tests. |
+| Giving batch accounts full-DB SELECT for convenience. | Data leaks/unneeded SQL capabilities. | Minimal view/table/procedure permissions. |
+| Treating an issued token as permitting all API calls. | Missing resource/tenant enforcement. | PEP validates tokens and authorizes per action. |
+| Setting role expiry when target does not enforce it. | Residual rights outside the window. | Revoke capabilities, readback, and SLAs. |
+| Deleting scheduler tasks and calling it decommissioned. | App grants/secrets/API keys remain. | Revoke all paths and run negative probes. |
+| Sharing secrets across many jobs. | Impossible to rotate/revoke independently; weak attribution. | Separate principals or credentials by scope. |
+| Checking only source reads, ignoring output ACLs. | Data leaks via buckets/reports. | End-to-end data-flow review through outputs and logs. |
+| Assuming `concurrencyPolicy` means exactly-once. | Duplicate triggers/timeouts cause double writes. | Idempotency, ledgers, reconciliation, transaction controls. |
+| Retrying with a brand-new key every time. | Creates duplicate transactions instead of deduplicating. | Stable idempotency key per business operation. |
+| Ignoring credential expiry mid-run. | Job fails or falls back insecurely. | Controlled SDK refresh/TTL handling. |
+| Deleting jobs immediately when human owner leaves. | Disrupts legitimate business operations. | Transfer owner, revoke personal rights, evaluate rotation. |
+| Skipping batch account reviews because "not a person." | Orphaned principals and standing admin rights. | Inventory, owner attestation, access reviews. |
+| Reading only IdP/SCIM, ignoring DB/SaaS API keys. | Local permissions go ungoverned. | Target inventory, reconciliation, and revoke proofs. |
+| Treating 503 as DENY evidence. | Outages mistaken for security enforcement. | Positive controls and policy decision evidence. |
+| Logging tokens in audits for easier debugging. | Creates a new credential store. | Safe refs/correlation IDs, redaction, retention. |
+| Counting batch accounts instead of permissions. | One global admin account masks severe risk. | Measure effective rights and risk-weighted blast radius. |
+| Failing to track missed runs. | Job stops running while account and rights linger. | Schedule monitoring, health alerts, owner escalation. |
 
-## 35. Checklist triển khai và nghiệm thu batch account
+## 35. Batch Account Implementation and Acceptance Checklist
 
-1. **Định danh job rõ:** job ID, business purpose, code/version, owner và lifecycle state.
-2. **Tách ba lớp danh tính:** scheduler/control plane, runtime principal, downstream API/DB principal.
-3. **Tài khoản phi con người đúng mục đích:** không dùng mật khẩu cá nhân hoặc shared admin làm giải pháp mặc định.
-4. **Môi trường và tenant:** dev/staging/prod, test/production data và customer tenants được tách theo rủi ro.
-5. **Owner có hiệu lực:** business owner, technical owner, on-call và escalation còn hoạt động.
-6. **Change authorization:** chỉ người có thẩm quyền được sửa schedule, command, image, service account và secret refs.
-7. **Workload provenance:** issuer/subject/audience/runtime binding được xác minh nếu sử dụng federation.
-8. **Credential protection:** vault/KMS/managed credential, không lộ secret trong source, command line, environment snapshots/logs.
-9. **Credential rotation:** có owner, expiry, cutover plan, old-key revoke evidence và xử lý incident.
-10. **Least privilege:** action/resource/schema/prefix/tenant permissions đúng nhiệm vụ, không wildcard.
-11. **DB permissions:** không dùng DBA nếu chỉ SELECT; TLS/connection policy, role membership và views đúng.
-12. **Target API authorization:** issuer, signature/keys, audience, token type, time và resource-level policy được kiểm.
-13. **Kubernetes/OS isolation:** ServiceAccount/UID riêng, permissions file/volume, runtime hardening, host/network control phù hợp.
-14. **Interactive login restrictions:** vô hiệu hóa tương tác khi áp dụng được, không nhầm với chặn mọi execution.
-15. **SoD và delegated control:** không tự tạo–duyệt hoặc che audit; xét người điều khiển nhiều technical principals.
-16. **Lịch chạy:** timezone, trigger, deadline, retry, backfill, change window và schedule drift có theo dõi.
-17. **Idempotency:** business key, transaction consistency, deduplication và xử lý timeout/duplicate runs.
-18. **Data protection:** input/output classification, temporary files, output ACL, encryption, retention và audit redaction.
-19. **Access request/approval:** grants và trust được duyệt theo snapshot, có risk/SoD owner.
-20. **Joiner:** credential/trust/grants tạo chính xác và positive/negative probes đạt.
-21. **Mover:** sau đổi job/owner/tenant/runner phải reapprove và revoke quyền/trust cũ.
-22. **Owner Leaver:** chuyển ownership và thu hồi quyền người cũ nhưng không tự xóa workload còn hợp lệ.
-23. **Job Leaver:** xóa lịch chạy chỉ là một bước; gỡ principals, grants, trust, API keys/PATs và sessions/tokens có liên quan.
-24. **Effective revoke verification:** target readback + API/DB DENY theo phạm vi và SLA; không đánh đồng HTTP 200/204 với VERIFIED.
-25. **Không phá chức năng hợp lệ:** positive controls bảo đảm các jobs khác vẫn hoạt động sau deprovision.
-26. **Fault tests:** scheduler outage, token expiry, stale cache, policy timeout, retries, network partition và event replay.
-27. **Monitoring:** expected run, failures, runtime, token issuance, anomalies, unauthorized grants và critical coverage gaps.
-28. **Audit:** job/run IDs, trusted principals, policy version, actions, decisions, timestamps và evidence refs, không có secrets.
-29. **Access review:** owner attestation, dormant/non-owner principals, credential age, privilege-hours và wildcard permissions.
-30. **Closure/sign-off:** đánh dấu PARTIAL/UNVERIFIED khi chưa kiểm được target bắt buộc; không che giấu quyền tồn dư.
+1. **Clear job identification:** job ID, business purpose, code/version, owner, and lifecycle state.
+2. **Three identity layers separated:** scheduler/control plane, runtime principal, downstream API/DB principal.
+3. **Purpose-built non-human accounts:** no personal passwords or shared admins by default.
+4. **Environments and tenants:** dev/staging/prod, test/prod data, and customer tenants isolated by risk.
+5. **Valid owners:** active business owner, technical owner, on-call, and escalation.
+6. **Change authorization:** only authorized staff edit schedules, commands, images, service accounts, and secret refs.
+7. **Workload provenance:** issuer/subject/audience/runtime bindings verified when using federation.
+8. **Credential protection:** vault/KMS/managed credentials; no secrets in source, CLI args, env snapshots, or logs.
+9. **Credential rotation:** owner, expiry, cutover plan, old-key revocation evidence, and incident response.
+10. **Least privilege:** action/resource/schema/prefix/tenant permissions exact; no wildcards.
+11. **DB permissions:** no DBA if SELECT-only; proper TLS/connection policies, role memberships, and views.
+12. **Target API authorization:** issuer, signature/keys, audience, token type, time, and resource-level policies checked.
+13. **Kubernetes/OS isolation:** dedicated ServiceAccount/UID, file/volume permissions, runtime hardening, host/network controls.
+14. **Interactive login restrictions:** interactive login disabled where applicable; never confused with blocking execution.
+15. **SoD and delegated control:** no self-creation/approval or log tampering; evaluate controllers spanning multiple technical principals.
+16. **Scheduling:** timezone, triggers, deadlines, retries, backfills, change windows, and schedule drift monitored.
+17. **Idempotency:** business keys, transaction consistency, deduplication, and timeout/duplicate handling.
+18. **Data protection:** input/output classification, temp files, output ACLs, encryption, retention, and audit redaction.
+19. **Access requests/approvals:** grants and trusts approved per snapshot with risk/SoD owners.
+20. **Joiner:** credentials/trusts/grants provisioned accurately; positive/negative probes pass.
+21. **Mover:** changing job/owner/tenant/runner requires re-approval and revoking old rights/trusts.
+22. **Owner Leaver:** transfer ownership and revoke departing person's access without auto-deleting valid workloads.
+23. **Job Leaver:** deleting schedules is one step; remove related principals, grants, trusts, API keys/PATs, and sessions/tokens.
+24. **Effective revoke verification:** target readback + API/DB DENY within scope and SLA; never equate HTTP 200/204 with VERIFIED.
+25. **No breakage of valid functions:** positive controls confirm other jobs keep running post-deprovision.
+26. **Fault tests:** scheduler outages, token expiry, stale caches, policy timeouts, retries, network partitions, and event replays.
+27. **Monitoring:** expected runs, failures, runtime, token issuance, anomalies, unapproved grants, and critical coverage gaps.
+28. **Auditing:** job/run IDs, trusted principals, policy versions, actions, decisions, timestamps, and secret-free evidence refs.
+29. **Access reviews:** owner attestation, dormant/unowned principals, credential age, privilege-hours, and wildcards.
+30. **Closure/sign-off:** mark PARTIAL/UNVERIFIED if required targets cannot be verified; never hide residual access.
 
-**Nguyên tắc nghiệm thu:** Một batch account được quản trị tốt khi **job hợp lệ có thể thực thi đúng nhiệm vụ theo lịch**, nhưng **không thể dùng danh tính đó để thực hiện những hành động ngoài quyền, ngoài tenant, ngoài môi trường hoặc sau khi quyền phải được thu hồi**.
+**Acceptance principle:** A batch account is well governed when **the legitimate job runs its exact task on schedule**, while **the identity cannot perform actions out of scope, cross-tenant, cross-environment, or after access must be revoked**.
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-**Câu 1.** Batch account là gì? Có phải mọi batch job đều dùng một loại account tên BatchAccount?
+**Q1.** What is a batch account? Must every batch job use a single account type named BatchAccount?
 
-**Trả lời:** Batch account là khái niệm danh tính phi con người dùng cho tác vụ chạy theo lô. Hiện thực có thể là OS account, Windows gMSA, Kubernetes ServiceAccount, OAuth service principal, DB login hoặc workload identity khác; không có một đối tượng chuẩn duy nhất cho mọi nền tảng.
+**Answer:** A batch account is a non-human identity concept for batch-processing jobs. Implementations may be OS accounts, Windows gMSAs, Kubernetes ServiceAccounts, OAuth service principals, DB logins, or other workload identities; no single object type fits every platform.
 
-**Câu 2.** Vì sao cần phân biệt scheduler identity, execution identity và target principal?
+**Q2.** Why separate scheduler identity, execution identity, and target principal?
 
-**Trả lời:** Người sửa lịch/command, process chạy trong runtime và principal được API/DB chấp nhận là **ba ranh giới quyền** có thể khác nhau. Thu hồi một lớp không đảm bảo các lớp còn lại đã hết hiệu lực.
+**Answer:** Who edits schedules/commands, the process running at runtime, and the principal accepted by APIs/DBs are **three distinct privilege boundaries**. Revoking one layer does not guarantee the other layers lost access.
 
-**Câu 3.** Một job chỉ chạy 15 phút mỗi ngày có mặc nhiên là time-bound access không?
+**Q3.** Does a job running 15 minutes daily automatically qualify as time-bound access?
 
-**Trả lời:** Không. OAuth grant, DB role hoặc credential có thể hoạt động 24 giờ/ngày dù scheduler chỉ khởi động process 15 phút. Cần phân biệt runtime duration, token TTL và entitlement expiry.
+**Answer:** No. OAuth grants, DB roles, or credentials may remain usable 24 hours a day even if the scheduler launches the process for 15 minutes. Separate runtime duration, token TTL, and entitlement expiry.
 
-**Câu 4.** Tại sao không dùng tài khoản admin của nhân viên để chạy job nền?
+**Q4.** Why shouldn't an employee's admin account run background jobs?
 
-**Trả lời:** Credential có thể bị chia sẻ, tạo đặc quyền quá mức, khó audit và phụ thuộc trạng thái nhân sự. Khi người đó Leaver, job có thể hỏng hoặc tiếp tục dùng credential tồn dư ngoài kiểm soát.
+**Answer:** Credentials get shared, creating excessive privilege, weak auditing, and HR dependency. When that person becomes a Leaver, the job either breaks or keeps using uncontrolled residual credentials.
 
-**Câu 5.** gMSA giúp gì, và nó có cấp quyền Finance API không?
+**Q5.** What does gMSA provide, and does it grant Finance API permissions?
 
-**Trả lời:** gMSA hỗ trợ quản trị danh tính/credential Windows trong môi trường phù hợp. Nó không tự cấp quyền API/DB; target vẫn yêu cầu grant và authorization riêng.
+**Answer:** gMSA helps manage Windows identities/credentials in supporting environments. It does not grant API/DB permissions; targets still require separate grants and authorization checks.
 
-**Câu 6.** Một Kubernetes CronJob dùng ServiceAccount có tự truy cập cloud/Finance API được không?
+**Q6.** Can a Kubernetes CronJob using a ServiceAccount automatically access cloud/Finance APIs?
 
-**Trả lời:** Không. Kubernetes ServiceAccount là danh tính cluster. Cloud/API access đòi trust/federation hoặc credential khác, cùng grants/scopes và resource policy riêng.
+**Answer:** No. A Kubernetes ServiceAccount is a cluster identity. Cloud/API access requires trust/federation or separate credentials, plus dedicated grants/scopes and resource policies.
 
-**Câu 7.** Tại sao concurrencyPolicy: Forbid không đủ để bảo đảm thanh toán chỉ diễn ra một lần?
+**Q7.** Why isn't `concurrencyPolicy: Forbid` enough to guarantee payouts occur once?
 
-**Trả lời:** Nó chỉ tác động đến overlap theo CronJob scheduler tương ứng; manual triggers, retries, timeouts hoặc external commits vẫn có thể xảy ra. Cần idempotency key, transaction guards và reconciliation.
+**Answer:** It affects only CronJob scheduler overlap; manual triggers, retries, timeouts, or external commits can still occur. Idempotency keys, transaction guards, and reconciliation are needed.
 
-**Câu 8.** Một batch job có reports.read có được xuất mọi dữ liệu của mọi tenant không?
+**Q8.** Can a batch job with `reports.read` export all data across all tenants?
 
-**Trả lời:** Không. Resource Server phải kiểm audience, scope/app role, tenant và resource/classification; API không được coi scope chung là quyền đọc mọi object.
+**Answer:** No. Resource Servers must check audience, scopes/app roles, tenants, and resources/classifications; APIs must never treat a broad scope as permission to read all objects.
 
-**Câu 9.** Vì sao cấm interactive login chưa chứng minh account an toàn?
+**Q9.** Why does disabling interactive login not prove an account is safe?
 
-**Trả lời:** Credential/token app-only vẫn có thể dùng để gọi API hoặc DB. Cần bảo vệ secrets/trust và kiểm quyền thực tế tại target.
+**Answer:** App-only credentials/tokens can still call APIs or DBs. Protect secrets/trusts and verify actual target permissions.
 
-**Câu 10.** Khi owner batch account nghỉ việc, có nên xóa luôn job không?
+**Q10.** When a batch account's owner leaves, should the job be deleted immediately?
 
-**Trả lời:** Không nếu nghiệp vụ vẫn cần. Phải chuyển owner, gỡ quyền người cũ trên scheduler/repo/vault/trust, xem xét rotate credentials và giữ continuity của job hợp lệ.
+**Answer:** No, if the business still needs it. Transfer ownership, remove the former person's rights on schedulers/repos/vaults/trusts, consider rotating credentials, and preserve continuity for valid jobs.
 
-**Câu 11.** Sau khi xóa CronJob và revoke OAuth grant, vì sao phải kiểm API key cục bộ?
+**Q11.** After deleting a CronJob and revoking an OAuth grant, why check local API keys?
 
-**Trả lời:** API key/PAT có thể do SaaS/legacy target quản lý độc lập với scheduler hoặc OAuth AS. Nếu key còn dùng được, batch identity vẫn có một đường truy cập tồn dư.
+**Answer:** API keys/PATs may be managed by SaaS/legacy targets independently of the scheduler or OAuth AS. If a key still works, the batch identity retains a residual access path.
 
-**Câu 12.** Một HTTP 503 khi kiểm token cũ có nghĩa là đã DENY đúng chính sách không?
+**Q12.** Does an HTTP 503 when probing an old token prove policy DENY?
 
-**Trả lời:** Không. Đây là lỗi khả dụng, cần positive control và bằng chứng authorization DENY tại target hoạt động bình thường.
+**Answer:** No. That is an availability error; you need a positive control and authorization DENY evidence from a healthy target.
 
-**Câu 13.** Batch account có thể vi phạm SoD như thế nào?
+**Q13.** How can a batch account violate SoD?
 
-**Trả lời:** Một bot có thể vừa tạo vừa phê duyệt payment, hoặc một người điều khiển hai service principals khác nhau để vượt bước duyệt độc lập. Cần xét business actor, effective controller và kiểm ở backend transaction.
+**Answer:** One bot might both create and approve payments, or one human might control two distinct service principals to bypass an independent approval step. Evaluate business actors, effective controllers, and enforce checks in backend transactions.
 
-**Câu 14.** Job không được sử dụng trong 90 ngày có chắc phải xóa không?
+**Q14.** Should a job unused for 90 days always be deleted?
 
-**Trả lời:** Không. Có thể là job cuối năm/DR hoặc log thiếu coverage. Phải xác minh owner, business calendar, approved need và rủi ro trước khi revoke; đồng thời các quyền không owner/không được duyệt cần được ưu tiên điều tra.
+**Answer:** No. It could be a year-end/DR job or suffer from missing log coverage. Verify owner, business calendar, approved need, and risk before revoking; prioritize investigating ownerless/unapproved access.
 
-**Câu 15.** Khi nào được báo batch account đã decommission thành công?
+**Q15.** When can a batch account be reported as successfully decommissioned?
 
-**Trả lời:** Khi job/dependencies đã ngừng hoặc chuyển giao có kiểm soát, các principals/grants/trust/credentials đúng scope đã được thu hồi và các target bắt buộc có **readback + effective-access DENY evidence** trong SLA. Nếu còn unverified target, trạng thái phải phản ánh rõ.
+**Answer:** When the job/dependencies are stopped or safely handed over, scoped principals/grants/trusts/credentials are revoked, and required targets have **readback + effective-access DENY evidence** within SLA. Any unverified targets must be explicitly reflected in the status.
 
-**Câu 16.** Vì sao quyền read-only vẫn có thể gây rủi ro nghiêm trọng?
+**Q16.** Why can read-only permissions still pose severe risk?
 
-**Trả lời:** Job có thể đọc lượng lớn dữ liệu nhạy cảm rồi xuất sang bucket/share không được bảo vệ. Phải kiểm cả quyền đọc nguồn, quyền ghi đích, classification, retention và đối tượng được phép tải kết quả.
+**Answer:** A job can read large volumes of sensitive data and write them to an unprotected bucket or share. Check source reads, destination writes, classification, retention, and who can download outputs.
 
 ---
 
-**Ghi nhớ:** **Batch account là danh tính phục vụ công việc tự động, không phải mật khẩu của một người dùng đặt trong cron.** Cần phân biệt **scheduler/control-plane identity, execution/runtime identity và downstream application/database principal**, kiểm quyền tối thiểu, xác thực workload, bảo vệ secrets, SoD, lịch chạy/retry/idempotency và luồng dữ liệu. Trong vòng đời **Joiner–Mover–Leaver**, batch job có **owner và danh tính độc lập với nhân viên**, cần đăng ký/cấp quyền khi onboard, rà soát và thu hồi quyền cũ khi thay đổi, rồi **decommission có bằng chứng tại API/DB/PEP**. Công việc hợp lệ tiếp tục chạy, còn **quyền dư thừa và quyền tồn dư** phải bị chặn theo đúng chính sách và SLA.
+**Key takeaway:** **A batch account is an identity serving automated tasks, not a human user's password placed in cron.** Separate **scheduler/control-plane identity, execution/runtime identity, and downstream application/database principals**, enforcing least privilege, workload authentication, secret protection, SoD, schedule/retry/idempotency controls, and data-flow governance. Under the **Joiner–Mover–Leaver** lifecycle, batch jobs have **owners and identities independent of employees**, requiring controlled onboarding, review and revocation of old rights upon changes, and **evidence-backed decommissioning at APIs/DBs/PEPs**. Legitimate work keeps running, while **excess and residual access** are blocked per policy and SLA.

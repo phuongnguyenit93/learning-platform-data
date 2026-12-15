@@ -1,12 +1,12 @@
-# Key ID và tenant trong xác thực HTTP request bằng HMAC
+# Key ID and Tenants in HTTP Request Authentication with HMAC
 
-> **Chương:** Key identifier  
-> **Bài học:** Key ID và tenant — xác định chính xác shared secret nào được phép xác minh request khi một hệ thống phục vụ nhiều tenant, nhiều client và nhiều thế hệ khóa.  
-> **Phạm vi:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Xác thực HTTP request bằng HMAC trên canonical request gồm method, URI, signed headers và body; chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và giữ ranh giới giữa **authentication** và **authorization**.
+> **Chapter:** Key identifier  
+> **Lesson:** Key ID and tenant — accurately determining which shared secret is permitted to verify a request when a system serves multiple tenants, multiple clients, and multiple key generations.  
+> **Scope:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Authenticating HTTP requests with HMAC over a canonical request containing method, URI, signed headers, and body; preventing replay via timestamp/nonce, managing key rotation, testing proxies/gateways, and maintaining the boundary between **authentication** and **authorization**.
 
-## 1. Vấn đề: cùng một Key ID có thể tồn tại ở hai tenant
+## 1. The Problem: The Same Key ID Can Exist Across Two Tenants
 
-Giả sử API thanh toán phục vụ hai doanh nghiệp độc lập:
+Suppose a payment API serves two independent businesses:
 
 ```text
 tenant-a
@@ -18,18 +18,18 @@ tenant-b
     key ID: shared-kid -> secret B
 ```
 
-Cả hai dùng cùng chuỗi `shared-kid`. Điều này **không có gì sai** nếu hợp đồng định danh key là duy nhất **trong phạm vi tenant/client**, không phải trên toàn hệ thống.
+Both use the exact same string `shared-kid`. There is **nothing wrong with this** if the key identifier contract is unique **within a tenant/client scope** rather than globally across the entire system.
 
-Nhưng nếu verifier tra secret như sau:
+However, if the verifier looks up the secret like this:
 
 ```java
-// SAI nếu Key ID không duy nhất toàn cục:
+// WRONG if Key ID is not globally unique:
 SecretKey secret = globalKeys.get(request.header("X-Key-Id"));
 ```
 
-thì `shared-kid` có thể trả về secret của tenant khác. Hệ quả có thể là lỗi xác thực ngẫu nhiên, lẫn key cache, từ chối request hợp lệ hoặc nghiêm trọng hơn là **xác thực nhầm danh tính/tenant** nếu các bước sau dùng trường tenant chưa được chứng thực.
+then `shared-kid` could return the other tenant's secret. Consequences include sporadic authentication failures, polluted key caches, rejected legitimate requests, or—far worse—**misauthenticating the wrong identity/tenant** if downstream steps rely on unverified tenant fields.
 
-Một request minh họa:
+An illustrative request:
 
 ```http
 POST /v1/tenants/tenant-a/transfers?mode=commit HTTP/1.1
@@ -46,68 +46,68 @@ Authorization: HMAC-SHA256 Credential="tenant-a/client-01/shared-kid", SignedHea
 {"transferId":"transfer-101","amountMinorUnits":100000}
 ```
 
-Ở đây:
+Here:
 
-- `tenant-a` là phạm vi thuê bao/tổ chức mà request **khai báo**.
-- `client-01` là client/service principal **khai báo** trong tenant đó.
-- `shared-kid` là định danh bản ghi khóa **khai báo**.
-- `Credential` lặp bộ ba trên trong tham số Authorization của profile minh họa.
-- HMAC mới là phép kiểm tra bên gửi thực sự có secret tương ứng.
-- Quyền chuyển tiền từ tài khoản nào là **một quyết định authorization riêng**.
+- `tenant-a` is the subscriber/organization scope the request **claims**.
+- `client-01` is the **claimed** client/service principal within that tenant.
+- `shared-kid` is the **claimed** key record identifier.
+- `Credential` repeats the triple above in the illustrative profile's Authorization parameter.
+- HMAC is what tests whether the sender genuinely holds the corresponding secret.
+- Which account can transfer funds is **a separate authorization decision**.
 
-**Định lý vận hành:** `Key ID` là *selector/hint* để tìm **candidate key**, không phải secret, không phải bằng chứng xác thực và không phải bằng chứng quyền truy cập tenant.
+**Operational theorem:** `Key ID` is a *selector/hint* to locate a **candidate key**—not a secret, not proof of authentication, and not proof of tenant access rights.
 
-### 1.1 Kết quả học tập
+### 1.1 Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tenant ID, client ID, key ID, authenticated principal và resource owner.
-2. Thiết kế **composite key reference** thay vì tra `kid` đơn lẻ.
-3. Ràng buộc tenant/client/key ID/audience/profile vào canonical HMAC request.
-4. Ngăn tenant confusion khi path, host, header và Authorization Credential không nhất quán.
-5. Thiết kế cache, rotation, revoke, migration và audit trail theo đúng tenant scope.
-6. Viết Java 17 signer/verifier với tenant-aware key resolver, MAC validation, timestamp/nonce và authorization.
-7. Kiểm thử cross-tenant attacks, key ID collision, proxy rewrite và replay across tenants.
+1. Distinguish tenant ID, client ID, key ID, authenticated principal, and resource owner.
+2. Design **composite key references** instead of looking up `kid` alone.
+3. Bind tenant/client/key ID/audience/profile into the canonical HMAC request.
+4. Prevent tenant confusion when path, host, headers, and Authorization Credential disagree.
+5. Design caches, rotation, revocation, migrations, and audit trails scoped to the right tenant.
+6. Write a Java 17 signer/verifier with a tenant-aware key resolver, MAC validation, timestamp/nonce, and authorization.
+7. Test cross-tenant attacks, key ID collisions, proxy rewrites, and cross-tenant replay.
 
-## 2. Bốn loại định danh không được nhầm lẫn
+## 2. Four Identifiers That Must Never Be Conflated
 
-| Tên | Ví dụ | Từ đâu đến? | Độ tin cậy trước HMAC |
+| Name | Example | Where does it come from? | Trustworthiness before HMAC |
 | --- | --- | --- | --- |
-| **Tenant ID** | `tenant-a` | Host/path/header hoặc dữ liệu nội bộ | Chỉ là lời khai/route hint nếu lấy từ request |
-| **Client ID** | `client-01` | Header/Credential của bên ký | Chỉ là lời khai |
-| **Key ID (kid)** | `shared-kid` | Header/Credential để chọn key | Chỉ là selector |
-| **Authenticated principal** | `tenant-a/client-01` | Kết quả MAC đúng + key policy | Đáng tin trong phạm vi xác thực và key policy |
-| **Resource owner/tenant** | `tenant-a` | Route + database ownership/policy | Cần xác minh ở tầng authorization |
+| **Tenant ID** | `tenant-a` | Host/path/header or internal data | Merely an assertion/routing hint if taken from request |
+| **Client ID** | `client-01` | Signer's header/Credential | Merely an assertion |
+| **Key ID (kid)** | `shared-kid` | Header/Credential to select key | Merely a selector |
+| **Authenticated principal** | `tenant-a/client-01` | Result of valid MAC + key policy | Trusted within authentication and key policy scope |
+| **Resource owner/tenant** | `tenant-a` | Route + database ownership/policy | Must be verified at authorization layer |
 
-Lưu ý: cùng một client ID có thể được cấp ở nhiều tenant, và một client có thể có nhiều key IDs trong giai đoạn rotation. Ngược lại, một tenant chứa nhiều service principals. Không mặc định quan hệ một-một.
+Note: the same client ID can be issued across multiple tenants, and one client can hold multiple key IDs during rotation. Conversely, one tenant holds many service principals. Never assume a one-to-one relationship.
 
-### 2.1 Tenant ID không tự trở thành principal
+### 2.1 Tenant ID Does Not Automatically Become the Principal
 
-Request có thể chứa:
+A request may contain:
 
 ```http
 X-Tenant-Id: tenant-b
 ```
 
-Attacker có quyền gửi tùy ý chuỗi này. **Kể cả request được HMAC ký hợp lệ bằng key của tenant-a**, chữ ký đó chỉ xác nhận tenant-a/client đã phát ra request, không tự cấp cho client quyền hành động trên tenant-b.
+An attacker can send any arbitrary string here. **Even if the request is validly HMAC-signed with tenant-a's key**, that signature only confirms tenant-a/client emitted the request; it does not grant that client authority to act on tenant-b.
 
-Nếu hệ thống dùng tenant từ path hoặc host, phải đối chiếu với **tenant được chứng thực sau MAC** và chính sách resource access. Một số sản phẩm có delegation/cross-tenant access chính thức; đó là quyền cấp phát riêng, không phải kết quả tự động của việc thay header.
+If the system takes the tenant from the path or host, it must cross-check against the **tenant authenticated after MAC** and resource access policies. Some products support formal delegation/cross-tenant access; that is an explicitly granted permission, not an automatic result of swapping a header.
 
-### 2.2 Key ID không cần là secret
+### 2.2 Key ID Does Not Need to Be a Secret
 
-Một Key ID như `key-2026-11` hoặc `shared-kid` có thể xuất hiện trong HTTP request/log đã kiểm soát. **Đừng xây bảo mật trên việc giấu kid.** HMAC dựa trên shared secret có entropy mạnh; biết kid không cho phép tính tag hợp lệ.
+A Key ID like `key-2026-11` or `shared-kid` can appear in controlled HTTP requests and logs. **Never build security around hiding `kid`.** HMAC relies on a high-entropy shared secret; knowing `kid` does not enable computing a valid tag.
 
-Tuy vậy, key ID có thể làm lộ thông tin vận hành nếu chứa tên tenant nhạy cảm, đường dẫn secret vault, tên người hoặc cấu trúc hạ tầng. Chọn **opaque identifier**, giới hạn cú pháp và không log kèm dữ liệu nhạy cảm khi không cần.
+Even so, key IDs can leak operational details if they contain sensitive tenant names, vault secret paths, personal names, or infrastructure topology. Prefer **opaque identifiers**, restrict syntax, and avoid logging unnecessary sensitive metadata.
 
-### 2.3 Audience và signing profile cũng thuộc định danh key
+### 2.3 Audience and Signing Profile Also Belong to Key Identity
 
-Không nên chỉ xác định key bằng:
+Do not identify a key solely by:
 
 ```text
 tenantId + keyId
 ```
 
-nếu cùng tenant có nhiều clients, nhiều môi trường hoặc nhiều signing profiles. Một tham chiếu an toàn hơn:
+if the same tenant has multiple clients, environments, or signing profiles. A safer reference:
 
 ```text
 KeyRef {
@@ -119,41 +119,41 @@ KeyRef {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```text
 (payments-api-prod, tenant-a, client-01, shared-kid, hmac-tenant-key-v1)
 (payments-api-prod, tenant-b, client-01, shared-kid, hmac-tenant-key-v1)
 ```
 
-Đây là **hai tham chiếu khác nhau**, dù `clientId` và `keyId` giống nhau. `audience` phải lấy từ server policy/trust boundary; không để client chỉ cần sửa một header audience mà được kiểm tra ở một hệ thống khác.
+These are **two distinct references**, even though `clientId` and `keyId` look identical. `audience` must come from server policy/trust boundary; never let a client alter an audience header to verify against a different system.
 
-## 3. Cách nhìn đúng về tính duy nhất của Key ID
+## 3. Proper Perspective on Key ID Uniqueness
 
-Có ba lựa chọn thường gặp:
+There are three common choices:
 
-| Chính sách | Ưu điểm | Rủi ro cần quản lý |
+| Policy | Advantage | Risk to manage |
 | --- | --- | --- |
-| Kid duy nhất trên toàn hệ thống | Lookup đơn giản hơn | Vẫn phải ràng buộc tenant; ID toàn cục không thay authorization |
-| Kid duy nhất trong tenant | Cho phép mỗi tenant dùng `primary` hoặc `v1` | Phải resolve bằng tenant + kid, thêm client nếu cần |
-| Kid duy nhất trong client của tenant | Phù hợp nhiều service principals với rotation độc lập | Bắt buộc composite tenant + client + kid |
+| Globally unique `kid` across entire system | Simpler lookup | Must still bind tenant; global ID does not replace authorization |
+| Unique `kid` within each tenant | Lets each tenant use `primary` or `v1` | Must resolve by tenant + kid, plus client if needed |
+| Unique `kid` within each client of a tenant | Fits multiple service principals with independent rotation | Requires composite tenant + client + kid |
 
-Bài học chọn **kid duy nhất trong một client thuộc tenant**, có thêm audience và signing profile để tránh key confusion xuyên giao thức.
+This lesson chooses **`kid` unique within a client belonging to a tenant**, adding audience and signing profile to prevent cross-protocol key confusion.
 
-Điều này không có nghĩa mọi hệ thống bắt buộc dùng chính sách đó. Nếu tổ chức dùng UUID key ID toàn cục, vẫn nên lưu ownership tenant/client và **kiểm tra đúng ownership** mỗi khi xác minh.
+This does not mandate every system follow that exact policy. If an organization uses globally unique UUID key IDs, it should still record tenant/client ownership and **verify exact ownership** on every verification.
 
-### 3.1 Ví dụ bug “trùng kid” trong cache
+### 3.1 Example "Duplicate `kid`" Bug in Caching
 
 ```java
-// Nguy hiểm:
+// Dangerous:
 Map<String, byte[]> cacheByKid;
 
-// Tenant A nạp cacheByKid["shared-kid"] = secretA.
-// Tenant B nạp cacheByKid["shared-kid"] = secretB.
-// Request tiếp theo của A có thể được đối chiếu bằng secretB.
+// Tenant A loads cacheByKid["shared-kid"] = secretA.
+// Tenant B loads cacheByKid["shared-kid"] = secretB.
+// A's next request could be checked against secretB.
 ```
 
-Đổi thành:
+Change to:
 
 ```java
 record KeyRef(
@@ -166,110 +166,110 @@ record KeyRef(
 Map<KeyRef, KeyMaterial> cacheByKeyRef;
 ```
 
-Dùng typed composite key hoặc một encoding prefix-free/length-prefixed có quy tắc rõ; không nối chuỗi tự do nếu các thành phần có thể chứa ký tự phân cách.
+Use a typed composite key or an unambiguous prefix-free/length-prefixed encoding; never concatenate arbitrary strings if components could contain delimiters.
 
-### 3.2 Cache negative result cũng phải theo tenant
+### 3.2 Negative Result Caching Must Also Be Tenant-Scoped
 
-Một cache “không tìm thấy kid” dạng `missing["shared-kid"]` có thể khiến tenant B bị ảnh hưởng do tenant A thiếu kid. Negative cache cũng phải:
+A "key not found" cache structured as `missing["shared-kid"]` can cause tenant B to suffer because tenant A lacked the kid. Negative caches must also:
 
-- Được key bằng composite reference.
-- Có TTL hữu hạn và invalidation khi cấp key mới.
-- Không che key mới sau rotation.
-- Không lưu response chứa secret hoặc metadata tenant khác.
+- Be keyed by the full composite reference.
+- Have bounded TTLs and invalidate upon new key issuance.
+- Never mask newly provisioned keys after rotation.
+- Never store responses carrying secrets or another tenant's metadata.
 
-Không fallback từ `tenant-a/client-01/shared-kid` sang `default/shared-kid` chỉ để “giúp request chạy”. Mỗi fallback phải là policy explicit; trong profile này **không có fallback**.
+Never fall back from `tenant-a/client-01/shared-kid` to `default/shared-kid` just to "make the request work." Any fallback must be an explicit policy; in this profile **there is zero fallback**.
 
-## 4. Threat model: lẫn tenant nguy hiểm ở đâu?
+## 4. Threat Model: Where Is Tenant Confusion Dangerous?
 
-Một request HMAC đi qua nhiều lớp:
+An HMAC request passes through multiple layers:
 
 ```mermaid
 flowchart TD
     A["External HTTP request"] --> B["Ingress / gateway parse path, host, signed fields"]
-    B --> C["Candidate KeyRef từ tenant + client + kid + audience + profile"]
+    B --> C["Candidate KeyRef from tenant + client + kid + audience + profile"]
     C --> D["Tenant-scoped key resolver"]
-    D --> E{"Key active, thuộc đúng owner?"}
-    E -->|Không| R["Reject"]
-    E -->|Có| F["Canonical bytes chứa tenant/client/kid/path/headers/body"]
-    F --> G["HMAC-SHA256 và constant-time compare"]
+    D --> E{"Key active, belongs to exact owner?"}
+    E -->|No| R["Reject"]
+    E -->|Yes| F["Canonical bytes include tenant/client/kid/path/headers/body"]
+    F --> G["HMAC-SHA256 and constant-time compare"]
     G --> H{"MAC valid?"}
-    H -->|Không| R
-    H -->|Có| I["Authenticated principal = owner của KeyRef"]
+    H -->|No| R
+    H -->|Yes| I["Authenticated principal = owner of KeyRef"]
     I --> J["Cross-check route tenant + signed tenant"]
-    J --> K["Timestamp, nonce; authorization resource/tenant"]
+    J --> K["Timestamp, nonce; resource/tenant authorization"]
     K --> L["Idempotency + business operation"]
 ```
 
-Một số lỗ hổng thường gặp:
+Common vulnerabilities:
 
-1. **Cross-tenant key lookup:** Cache keyed only by kid.
-2. **Unsigned tenant:** Key resolver dùng tenant header nhưng canonical message không ký tenant, cho phép sửa tenant sau ký.
-3. **Confused deputy:** Gateway xác thực bằng key tenant A, backend lại chọn database/schema tenant B từ header khác.
-4. **Host/path confusion:** Ký `X-Tenant-Id` nhưng không ký/kiểm tra path hoặc authority chứa tenant.
-5. **Client ID collision:** Hệ thống coi `client-01` là principal toàn cục trong khi hai tenants cùng có client ID đó.
-6. **Key ID enumeration:** Phản hồi cho key tồn tại/không tồn tại khác nhau quá cụ thể, tạo kênh dò danh sách.
-7. **Revocation lag:** Một node đã revoke key của tenant A, node khác vẫn còn cache stale.
-8. **Tenant migration:** Chuyển tenant giữa regions hoặc domains nhưng vẫn cho phép request ký audience cũ chạy ở nơi mới.
-9. **Replay namespace confusion:** Dùng `kid+nonce` hoặc chỉ `nonce` sai scope, dẫn đến false positives hoặc bỏ lọt reuse.
-10. **Business idempotency leak:** Cache result theo idempotency key mà thiếu tenant/client ownership, trả receipt tenant A cho tenant B.
+1. **Cross-tenant key lookup:** cache keyed only by `kid`.
+2. **Unsigned tenant:** key resolver reads tenant header, yet canonical message omits tenant, allowing post-sign tenant tampering.
+3. **Confused deputy:** gateway authenticates with tenant A's key while backend picks tenant B's database/schema from another header.
+4. **Host/path confusion:** signing `X-Tenant-Id` without signing/checking the path or authority containing the tenant.
+5. **Client ID collision:** system treats `client-01` as a global principal while two tenants both have that client ID.
+6. **Key ID enumeration:** overly specific error differences for existing vs. non-existent keys create a probing oracle.
+7. **Revocation lag:** one node revokes tenant A's key while another still holds a stale cache.
+8. **Tenant migration:** moving a tenant across regions or domains while still honoring requests signed for the old audience.
+9. **Replay namespace confusion:** using `kid+nonce` or bare `nonce` with the wrong scope, causing false positives or missed reuse.
+10. **Business idempotency leak:** caching results by idempotency key without tenant/client ownership, returning tenant A's receipt to tenant B.
 
-### 4.1 Không dùng tenant do client khai làm bằng chứng quyền
+### 4.1 Never Use Client-Claimed Tenant as Proof of Access
 
-Một verifier có thể dùng `X-Tenant-Id` **trước MAC** làm input để **tìm candidate secret**. Điều này hợp lý nếu có giới hạn tài nguyên và key ownership policy.
+A verifier may use `X-Tenant-Id` **pre-MAC** as input to **locate a candidate secret**. That is reasonable when resource limits and key ownership policies are enforced.
 
-Nhưng trước khi MAC đúng, input đó vẫn là untrusted. Không được:
+Prior to valid MAC, however, that input remains untrusted. Never:
 
-- Cấp quyền tenant.
-- Chọn database để đọc dữ liệu nhạy cảm theo quyền tenant.
-- Ghi replay nonce như thể nó đã được chứng thực.
-- Tạo idempotency record có quyền sở hữu tenant.
-- Ghi audit event “tenant A đã xác thực” chỉ vì header nói thế.
+- Grant tenant privileges.
+- Select a database to read sensitive tenant-scoped data.
+- Record a replay nonce as though it were verified.
+- Create a tenant-owned idempotency record.
+- Emit an audit event stating "tenant A authenticated" simply because the header said so.
 
-Sau khi MAC đúng, danh tính thực là **key owner** mà resolver trả về; phải so nó với tenant/client/kid trong message và context thực.
+Once the MAC passes, the true identity is the **key owner** returned by the resolver; verify it against the tenant/client/kid in the message and actual context.
 
-### 4.2 Source of truth cho tenant
+### 4.2 Source of Truth for Tenant
 
-Tùy kiến trúc, resource tenant có thể được xác định từ:
+Depending on architecture, the resource tenant may come from:
 
 - Route `/v1/tenants/{tenantId}/...`.
-- Domain/authority đã xác minh qua gateway đáng tin.
-- Quan hệ ownership trong database (`accountId → tenantId`).
-- Một delegated principal có quyền trên tenant khác.
+- Verified domain/authority via a trusted gateway.
+- Database ownership mapping (`accountId → tenantId`).
+- A formally delegated principal authorized on another tenant.
 
-**Không tồn tại một header chung luôn là nguồn chân lý.** Trong ví dụ, path tenant là context phải khớp authenticated tenant, còn database authorization vẫn phải kiểm tra ownership của tài nguyên thật.
+**There is no universal header that is always the source of truth.** In this example, the path tenant is the context that must match the authenticated tenant, while database authorization still verifies ownership of the actual resource.
 
-## 5. Chọn credential và tránh parser ambiguity
+## 5. Selecting Credentials and Avoiding Parser Ambiguity
 
-Profile minh họa:
+Illustrative profile:
 
 ```text
 Authorization: HMAC-SHA256 Credential="<tenant>/<client>/<kid>", SignedHeaders="<list>", Signature="<tag>"
 ```
 
-Ví dụ:
+Example:
 
 ```text
 Credential="tenant-a/client-01/shared-kid"
 ```
 
-Các trường `X-Tenant-Id`, `X-Client-Id`, `X-Key-Id` cũng xuất hiện để dễ tương thích với HTTP filters. Vì có **hai nơi khai cùng một thông tin**, profile yêu cầu:
+Headers `X-Tenant-Id`, `X-Client-Id`, and `X-Key-Id` also appear for compatibility with HTTP filters. Because **two places declare the same information**, the profile requires:
 
 \[
 \text{Credential tenant/client/kid} =
 \text{X-Tenant-Id/X-Client-Id/X-Key-Id}.
 \]
 
-Nếu không khớp **phải từ chối**, không âm thầm chọn Credential hoặc header theo độ ưu tiên.
+If they disagree, **reject** rather than silently preferring Credential or headers by precedence.
 
-### 5.1 Một nguồn duy nhất sẽ đơn giản hơn
+### 5.1 A Single Source Would Be Simpler
 
-Trong một API thực tế, có thể chọn **chỉ có Credential** chứa tenant/client/kid rồi đưa credential vào canonical message, không lặp ở các `X-*` headers. Hoặc chỉ dùng ba signed headers và một signature header có format khác.
+In a real API, you can choose **Credential alone** carrying tenant/client/kid and put Credential in the canonical message without duplicating `X-*` headers. Or use only the three signed headers alongside a differently formatted signature header.
 
-Điều quan trọng không phải số trường, mà là **một hợp đồng không nhập nhằng**, ràng buộc đầy đủ identity selectors trong HMAC và có server policy.
+What matters is not the number of fields, but **an unambiguous contract** that binds all identity selectors into the HMAC under server policy.
 
-### 5.2 Grammar nên hẹp và được version hóa
+### 5.2 Grammar Should Be Narrow and Versioned
 
-Profile ví dụ:
+Example profile:
 
 ```text
 tenant-id: [a-z0-9][a-z0-9-]{0,47}
@@ -279,34 +279,34 @@ key-id:    [a-z0-9][a-z0-9-]{0,47}
 Credential = tenant-id "/" client-id "/" key-id
 ```
 
-Các chuỗi đều là ASCII lowercase, không chứa `/`, `:`, whitespace, CR/LF hoặc Unicode. Đây là **policy minh họa**, không phải ràng buộc chung của mọi hệ thống đa tenant.
+All strings are lowercase ASCII without `/`, `:`, whitespace, CR/LF, or Unicode. This is an **illustrative policy**, not a universal constraint for all multi-tenant systems.
 
-Hệ thống đang có tenant ID Unicode hoặc chuỗi path khác cần một bước ánh xạ/IDNA/escaping được đặc tả, không đưa nguyên dữ liệu chưa chuẩn hóa vào key resolver hoặc cache rồi trông chờ các layers tự hiểu giống nhau.
+Systems with Unicode tenant IDs or different path formats need a specified mapping/IDNA/escaping step rather than feeding unnormalized data into key resolvers or caches and hoping layers agree.
 
-### 5.3 Duplicate headers và credential parameter
+### 5.3 Duplicate Headers and Credential Parameters
 
-Phải từ chối nếu có:
+Reject if present:
 
 ```http
 X-Tenant-Id: tenant-a
 x-tenant-id: tenant-b
 ```
 
-Tên HTTP header không phân biệt hoa/thường. Nếu proxy hoặc framework gộp hai giá trị thành một comma-separated value, phải từ chối các values không qua grammar; lý tưởng **chặn duplicate ở hop còn quan sát được các header lines**.
+HTTP header names are case-insensitive. If a proxy or framework merges two values into a comma-separated list, reject values failing the grammar; ideally **block duplicates at the hop that still sees raw header lines**.
 
-Tương tự, `Authorization` không được có nhiều giá trị cùng scheme, nhiều `Credential` params hoặc nhiều key IDs khác nhau mà parser tự chọn cái đầu/cuối. Không viết parser bằng `split(",")` thiếu quy tắc quoted-string khi scheme rộng; profile hẹp có thể dùng parser strict đã anchor toàn bộ chuỗi.
+Likewise, `Authorization` must not have multiple values for the scheme, multiple `Credential` params, or differing key IDs where a parser picks first or last. Never parse broad schemes with `split(",")` lacking quoted-string rules; narrow profiles can use a strict, fully anchored parser.
 
-## 6. Canonical request phải ràng buộc tenant và Key ID
+## 6. Canonical Request Must Bind Tenant and Key ID
 
-Một thiết kế chỉ ký:
+A design signing only:
 
 ```text
 method + LF + rawTarget + LF + bodyHash
 ```
 
-bỏ mất tenant và key ID, tạo nguy cơ **credential swapping** hoặc cross-context confusion khi key resolver và backend tin các trường không được ký.
+omits tenant and key ID, creating **credential swapping** or cross-context confusion risks whenever the key resolver and backend trust unsigned fields.
 
-Profile `hmac-tenant-key-v1` yêu cầu:
+Profile `hmac-tenant-key-v1` requires:
 
 ```text
 hmac-tenant-key-v1
@@ -329,35 +329,34 @@ x-timestamp:1795800000
 <sha256-lowercase-hex-of-raw-body>
 ```
 
-Ở đây:
+Here:
 
-| Phần canonical | Vì sao ràng buộc? |
+| Canonical part | Why bind it? |
 | --- | --- |
-| `hmac-tenant-key-v1` | Chống nhầm signing profile/version |
-| `payments-api-prod` | Chống dùng request ở audience khác |
-| `tenant-a` | Liên kết tag với tenant được khai/được policy chọn |
-| `client-01` | Liên kết tag với client identity |
-| `shared-kid` | Liên kết tag với key selector |
-| `tenant-a/client-01/shared-kid` | Ràng buộc nguyên Credential của Authorization |
-| `POST` | Hành động HTTP |
-| Raw target có `tenant-a` | Tránh đổi route/resource tenant |
-| `SignedHeaders` canonical | Chống bỏ một signed field khỏi chính sách |
-| Từng `name:value` | Bảo vệ values của signed HTTP headers |
-| Body digest | Bảo vệ payload bytes |
+| `hmac-tenant-key-v1` | Prevents signing profile/version confusion |
+| `payments-api-prod` | Prevents replaying requests against another audience |
+| `tenant-a` | Binds tag to asserted/policy-selected tenant |
+| `client-01` | Binds tag to client identity |
+| `shared-kid` | Binds tag to key selector |
+| `tenant-a/client-01/shared-kid` | Binds the exact Authorization Credential |
+| `POST` | HTTP action |
+| Raw target containing `tenant-a` | Prevents tampering with route/resource tenant |
+| Canonical `SignedHeaders` | Prevents dropping a signed field from policy |
+| Each `name:value` | Protects signed HTTP header values |
+| Body digest | Protects payload bytes |
 
-Một vài thông tin được đưa **lặp hai lần** (tenant/client/kid riêng và trong Credential/header) để làm rõ binding cho bài thực hành. Một profile production có thể loại bớt sự lặp nếu vẫn unambiguous và mọi phía dùng đúng định dạng đã version hóa.
+Some information appears **twice** (standalone tenant/client/kid and inside Credential/headers) to make binding explicit for practice. A production profile can eliminate duplication if it remains unambiguous and all parties follow the exact versioned format.
 
-### 6.1 Quy tắc bytes chính xác
+### 6.1 Exact Byte-Level Rules
 
-- Encoding: UTF-8, toàn bộ metadata minh họa chỉ gồm ASCII.
-- Phân cách các dòng: một byte LF `0x0A`.
-- Không có CRLF và không LF cuối.
-- Header names: ASCII lowercase, sorted ordinal.
-- Required SignedHeaders cố định:
-  `content-type;host;x-client-id;x-idempotency-key;x-key-id;x-nonce;x-tenant-id;x-timestamp`.
-- Values: chỉ ASCII printable không có whitespace/CR/LF ở profile này; mỗi field một giá trị hợp lệ.
-- Body digest: SHA-256 của **raw body bytes**, hex lowercase 64 ký tự.
-- Signature: HMAC-SHA256 đầy đủ 32 bytes, Base64URL không padding (43 ký tự).
+- Encoding: UTF-8; all illustrative metadata is ASCII-only.
+- Line separator: single LF byte `0x0A`.
+- No CRLF and no trailing LF.
+- Header names: lowercase ASCII, ordinal sorted.
+- Fixed required `SignedHeaders`: `content-type;host;x-client-id;x-idempotency-key;x-key-id;x-nonce;x-tenant-id;x-timestamp`.
+- Values: printable ASCII with no whitespace/CR/LF in this profile; each field has one valid value.
+- Body digest: SHA-256 of **raw body bytes**, 64 lowercase hex chars.
+- Signature: full 32-byte HMAC-SHA256, unpadded Base64URL (43 chars).
 
 ```text
 bodyHash = lowercase_hex(SHA256(rawBodyBytes))
@@ -370,43 +369,43 @@ tag = HMAC_SHA256(resolvedTenantScopedSecret, canonicalBytes)
 signature = BASE64URL_NO_PADDING(tag)
 ```
 
-Không lấy một canonical request string do client gửi làm nguồn xác minh. Server phải dựng lại từ **request thực ở trust boundary**, với method/path/host/header/body đúng phép xử lý nghiệp vụ.
+Never use a client-supplied canonical request string as the source of verification. The server must reconstruct it from the **actual request at the trust boundary**, using the exact method/path/host/headers/body processed by business logic.
 
-### 6.2 Vì sao có cả tenant trong URI và signed header?
+### 6.2 Why Have Tenant in Both the URI and a Signed Header?
 
-Hai chỗ đó có **vai trò khác nhau**:
+Those two locations play **different roles**:
 
-- URI thể hiện tài nguyên/tenant mà HTTP request nhắm đến.
-- `X-Tenant-Id` thể hiện tenant mà client khai như một phần credential.
-- HMAC bảo vệ **cả hai** khỏi bị sửa riêng lẻ.
-- Sau MAC, server phải kiểm tra chúng **khớp hoặc có delegation hợp lệ theo policy**.
+- The URI denotes the resource/tenant targeted by the HTTP request.
+- `X-Tenant-Id` denotes the tenant the client asserts as part of its credential.
+- HMAC protects **both** from independent alteration.
+- Post-MAC, the server verifies they **match or satisfy an explicit delegation policy**.
 
-HMAC đúng cho một request chứa `tenant-b` trong route nhưng `tenant-a` ở credential **không làm hai tenant trở thành cùng danh tính**.
+A valid HMAC for a request with `tenant-b` in the route and `tenant-a` in the credential **does not merge the two tenants into one identity**.
 
-### 6.3 Không đưa Signature vào chính message được ký
+### 6.3 Exclude Signature from the Signed Message Itself
 
-`Authorization` chứa `Signature` (tag HMAC), nên không thể đưa toàn bộ Authorization vào canonical message theo nghĩa tự tham chiếu. Ví dụ chỉ bind `Credential` và `SignedHeaders`, sau đó mới tính/tag và xây `Authorization`. Không có vòng lặp tính chữ ký.
+`Authorization` carries `Signature` (the HMAC tag), so the entire Authorization header cannot go into the canonical message without circular self-reference. The example binds `Credential` and `SignedHeaders` only, then computes the tag and formats `Authorization`. No circular signing occurs.
 
-## 7. Phân biệt lỗi authentication, tenant mismatch và authorization
+## 7. Distinguishing Authentication Errors, Tenant Mismatch, and Authorization
 
-Một verifier tốt có nhiều cổng kiểm tra:
+A solid verifier enforces multiple gates:
 
-| Trường hợp | Kết quả nội bộ đề xuất | Lý do |
+| Case | Suggested internal outcome | Reason |
 | --- | --- | --- |
-| Tenant/client/kid không đúng grammar | `BAD_FORMAT` | Input chưa hợp lệ |
-| Key reference không tồn tại | `AUTH_FAILED` | Không có candidate key thuộc đúng scope |
-| Key đã revoke/hết hạn | `AUTH_FAILED` | Key policy không cho phép |
-| HMAC sai | `BAD_SIGNATURE` nội bộ | Secret/canonical bytes không khớp |
-| HMAC đúng nhưng route tenant khác principal tenant | `TENANT_MISMATCH` | Không cho truy cập cross-tenant ngoài policy |
-| HMAC đúng và tenant khớp nhưng thiếu quyền resource | `FORBIDDEN` | Phân quyền độc lập |
-| MAC/time/rights đúng nhưng nonce đã dùng | `REPLAY` | Phòng phát lại |
-| Replay store không sẵn sàng | `STORE_UNAVAILABLE` | Không thể xác nhận nonce mới |
+| Tenant/client/kid fails grammar | `BAD_FORMAT` | Malformed input |
+| Key reference does not exist | `AUTH_FAILED` | No candidate key in the right scope |
+| Key revoked/expired | `AUTH_FAILED` | Disallowed by key policy |
+| Wrong HMAC | `BAD_SIGNATURE` internally | Secret/canonical bytes mismatch |
+| Valid HMAC, route tenant differs from principal tenant | `TENANT_MISMATCH` | Disallow cross-tenant access outside policy |
+| Valid HMAC and matching tenant, missing resource permission | `FORBIDDEN` | Independent authorization |
+| Valid MAC/time/rights, nonce already used | `REPLAY` | Replay defense |
+| Replay store unavailable | `STORE_UNAVAILABLE` | Cannot confirm nonce is fresh |
 
-**Không nhất thiết trả những mã nội bộ này cho client.** API công khai có thể gộp các lỗi authentication thành response chung để hạn chế account/key enumeration; các diagnostics có giới hạn truy cập mới giữ category chi tiết.
+**Do not necessarily expose these internal codes to clients.** Public APIs can collapse authentication failures into a generic response to curb account/key enumeration; access-restricted diagnostics preserve detailed categories.
 
-### 7.1 MAC đúng không đồng nghĩa có quyền trong tenant
+### 7.1 Valid MAC Does Not Imply Permissions Within the Tenant
 
-Một service principal có thể có key hợp lệ để gọi endpoint **đọc trạng thái**, nhưng không có quyền `transfer.create`. Trong trường hợp này:
+A service principal may hold a valid key to call a **status-read** endpoint yet lack `transfer.create` permission. In that case:
 
 ```text
 key owner = tenant-a/client-01
@@ -417,37 +416,37 @@ requested action = transfer.create
 authorization = DENY
 ```
 
-Server phải từ chối ở authorization. Việc có shared secret không tự cho phép thao tác mọi account trong tenant đó, càng không cho quyền truy cập tài nguyên tenant khác.
+The server must reject at authorization. Holding a shared secret does not authorize acting on every account within that tenant, let alone accessing another tenant's resources.
 
-### 7.2 Cross-tenant delegation phải rõ ràng
+### 7.2 Cross-Tenant Delegation Must Be Explicit
 
-Một số kiến trúc cho phép service bên thứ ba thao tác trên tenant khác theo consent hoặc delegated scope. Khi đó:
+Some architectures allow a third-party service to act on another tenant via consent or delegated scope. In that case:
 
-- Authenticated principal vẫn đến từ key owner.
-- Target tenant đến từ resource/route đáng tin.
-- Policy phải kiểm tra rõ `principal -> action -> targetTenant/resource`.
-- Audit phải ghi cả **actor tenant** và **target tenant**.
-- Canonical signature vẫn bảo vệ route và selector.
+- The authenticated principal still comes from the key owner.
+- The target tenant comes from the trusted resource/route.
+- Policy explicitly checks `principal -> action -> targetTenant/resource`.
+- Audits record both **actor tenant** and **target tenant**.
+- Canonical signature still protects route and selector.
 
-Không triển khai delegation bằng cách bỏ kiểm tra tenant equality một cách vô điều kiện.
+Never implement delegation by unconditionally skipping tenant equality checks.
 
-## 8. Java 17: Tenant-aware Key ID resolver và HMAC verifier
+## 8. Java 17: Tenant-Aware Key ID Resolver and HMAC Verifier
 
-Ví dụ Java 17 dưới đây chỉ dùng JDK, **không gửi HTTP thật**. Nó có một signing profile cố định để phơi bày các ràng buộc:
+The Java 17 example below uses only the JDK and **sends no real HTTP traffic**. It fixes a single signing profile to highlight the constraints:
 
-1. Hai tenants cùng có `client-01` và `shared-kid`, nhưng **secret khác nhau**.
-2. Key resolver dùng composite `KeyRef(audience, tenant, client, kid, profile)`.
-3. Thông tin tenant/client/kid xuất hiện cả trong Credential và signed headers; verifier yêu cầu chúng khớp.
-4. Canonical bytes chứa tenant/client/kid, credential, method, raw target, required SignedHeaders và raw body digest.
-5. Tag được so bằng `MessageDigest.isEqual` sau khi strict decode Base64URL.
-6. Key có trạng thái active/revoked và khoảng hiệu lực theo server clock.
-7. Verifier phân biệt MAC hợp lệ với quyền truy cập route tenant và action.
-8. Signed timestamp/nonce được kiểm tra; demo replay store dùng typed `ReplayKey` và atomic in-memory insert.
-9. Có negative tests cross-tenant route, sai secret, revoked key, duplicate headers, replay và store unavailable.
+1. Two tenants share `client-01` and `shared-kid`, yet have **different secrets**.
+2. The key resolver uses composite `KeyRef(audience, tenant, client, kid, profile)`.
+3. Tenant/client/kid appear in both Credential and signed headers; the verifier enforces agreement.
+4. Canonical bytes bind tenant/client/kid, credential, method, raw target, required `SignedHeaders`, and raw body digest.
+5. Tags are compared with `MessageDigest.isEqual` after strict Base64URL decoding.
+6. Keys carry active/revoked status and validity intervals evaluated against the server clock.
+7. The verifier separates valid MAC from route tenant access and action permissions.
+8. Signed timestamp/nonce are checked; the demo replay store uses typed `ReplayKey` and atomic in-memory insertion.
+9. Negative tests cover cross-tenant routes, wrong secrets, revoked keys, duplicate headers, replay, and store unavailability.
 
-**Giới hạn:** `SignedRequest` mô phỏng đầu vào sau khi HTTP adapter đã parse và tách Authorization params. Code không triển khai HTTP/2 parser, TLS, secret vault, Redis TTL, database authorization hay business transaction. Nó không được dùng nguyên trạng như bộ xác thực thanh toán production.
+**Limitations:** `SignedRequest` simulates inputs already parsed and split from Authorization params by an HTTP adapter. The code does not implement HTTP/2 parsing, TLS, a secret vault, Redis TTLs, database authorization, or business transactions. It must not be used verbatim as a production payment authenticator.
 
-Lưu thành `TenantKeyIdentifierDemo.java`:
+Save as `TenantKeyIdentifierDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -579,7 +578,7 @@ public final class TenantKeyIdentifierDemo {
         boolean claimOnce(ReplayKey key) throws StoreUnavailable;
     }
 
-    // Demo một JVM: atomic insert, không có TTL, không bền vững.
+    // Single-JVM demo: atomic insert, no TTL, not durable.
     static final class MemoryReplayStore implements ReplayStore {
         private final Set<ReplayKey> used =
             ConcurrentHashMap.newKeySet();
@@ -621,7 +620,7 @@ public final class TenantKeyIdentifierDemo {
             String name = header.name().toLowerCase(Locale.ROOT);
             if (!REQUIRED.contains(name)
                     || fields.containsKey(name)) {
-                // Duplicate dù khác casing, hoặc field ngoài profile.
+                // Duplicate regardless of casing, or field outside profile.
                 throw new IllegalArgumentException(
                     "Unexpected or duplicate header");
             }
@@ -629,7 +628,7 @@ public final class TenantKeyIdentifierDemo {
             for (int i = 0; i < header.value().length(); i++) {
                 char c = header.value().charAt(i);
                 if (c < 0x21 || c > 0x7E) {
-                    // Không có whitespace/CRLF/Unicode trong profile.
+                    // No whitespace/CRLF/Unicode in this profile.
                     throw new IllegalArgumentException(
                         "Unsupported value character");
                 }
@@ -697,7 +696,7 @@ public final class TenantKeyIdentifierDemo {
                 "Invalid method/profile/body");
         }
 
-        // Path syntax phải có cấu trúc hợp đồng.
+        // Path syntax must satisfy contract structure.
         targetTenant(request.rawTarget());
 
         String tenant = fields.get("x-tenant-id");
@@ -822,8 +821,8 @@ public final class TenantKeyIdentifierDemo {
         KeyRef candidate = new KeyRef(
             AUDIENCE, tenant, client, kid, PROFILE);
 
-        // Chỉ dùng tenant chưa xác thực để chọn CANDIDATE KEY.
-        // Không coi đó là principal cho đến khi MAC khớp.
+        // Use unverified tenant ONLY to pick a CANDIDATE KEY.
+        // Never treat it as principal until MAC matches.
         Instant now = serverClock.instant();
         KeyMaterial material =
             directory.findActive(candidate, now);
@@ -876,12 +875,12 @@ public final class TenantKeyIdentifierDemo {
             return Verdict.FUTURE_TIMESTAMP;
         }
 
-        // Có bằng chứng MAC hợp lệ cho candidate -> principal.
+        // Valid MAC evidence established for candidate -> principal.
         if (!candidate.tenant().equals(target)) {
             return Verdict.TENANT_MISMATCH;
         }
 
-        // Authorization là lớp RIÊNG sau xác thực.
+        // Authorization is a SEPARATE layer post-authentication.
         if (!policy.allowTransfer(candidate, target)) {
             return Verdict.FORBIDDEN;
         }
@@ -957,8 +956,8 @@ public final class TenantKeyIdentifierDemo {
                 principal.tenant().equals(target);
         AuthorizationPolicy denyAll = (principal, target) -> false;
 
-        // Tenant A và B cùng dùng kid="shared-kid".
-        // Cố ý dùng cùng NONCE ở hai tenants: scope tách biệt.
+        // Tenant A and B both use kid="shared-kid".
+        // Intentionally reuse the same NONCE across two tenants: separate scopes.
         String sameNonce = randomNonce(rng);
         SignedRequest firstA = signForDemo(
             refA, secretA, "tenant-a", sameNonce,
@@ -977,7 +976,7 @@ public final class TenantKeyIdentifierDemo {
             firstB, directory, sharedReplay,
             allowWithinTenant, clock));
 
-        // Claimed tenant A nhưng tag tạo bằng secret của B.
+        // Claimed tenant A yet tag computed with B's secret.
         SignedRequest wrongSecret = signForDemo(
             refA, secretB, "tenant-a", randomNonce(rng),
             "transfer-102", body, clock);
@@ -985,7 +984,7 @@ public final class TenantKeyIdentifierDemo {
             wrongSecret, directory, sharedReplay,
             allowWithinTenant, clock));
 
-        // B ký THẬT request đến path tenant A.
+        // B validly signs a request targeting tenant A's path.
         SignedRequest crossTenant = signForDemo(
             refB, secretB, "tenant-a", randomNonce(rng),
             "transfer-103", body, clock);
@@ -993,14 +992,14 @@ public final class TenantKeyIdentifierDemo {
             crossTenant, directory, sharedReplay,
             allowWithinTenant, clock));
 
-        // Sửa claimed tenant sau ký; credential không còn khớp.
+        // Alter claimed tenant after signing; credential no longer matches.
         SignedRequest tampered = replaceHeader(
             firstA, "X-Tenant-Id", "tenant-b");
         System.out.println("Tampered tenant header: " + verify(
             tampered, directory, sharedReplay,
             allowWithinTenant, clock));
 
-        // Key đã thu hồi: HMAC được ký bằng secret cũ vẫn bị từ chối.
+        // Revoked key: HMAC signed with old secret is still rejected.
         SignedRequest revoked = signForDemo(
             refOld, secretOld, "tenant-a", randomNonce(rng),
             "transfer-104", body, clock);
@@ -1008,7 +1007,7 @@ public final class TenantKeyIdentifierDemo {
             revoked, directory, sharedReplay,
             allowWithinTenant, clock));
 
-        // Signed request mới với key active khác trong rotation.
+        // New signed request with another active key during rotation.
         SignedRequest rotated = signForDemo(
             refNew, secretNew, "tenant-a", randomNonce(rng),
             "transfer-105", body, clock);
@@ -1016,7 +1015,7 @@ public final class TenantKeyIdentifierDemo {
             rotated, directory, sharedReplay,
             allowWithinTenant, clock));
 
-        // Key thật, MAC thật, tenant đúng nhưng thiếu quyền.
+        // Real key, real MAC, right tenant, yet lacking permission.
         SignedRequest noPermission = signForDemo(
             refB, secretB, "tenant-b", randomNonce(rng),
             "transfer-106", body, clock);
@@ -1035,7 +1034,7 @@ public final class TenantKeyIdentifierDemo {
             duplicateTenant, directory, sharedReplay,
             allowWithinTenant, clock));
 
-        // Ký thật một timestamp hết hạn.
+        // Validly signed expired timestamp.
         SignedRequest expired = signForDemo(
             refA, secretA, "tenant-a", randomNonce(rng),
             "transfer-107", body,
@@ -1057,14 +1056,14 @@ public final class TenantKeyIdentifierDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 TenantKeyIdentifierDemo.java
 java TenantKeyIdentifierDemo
 ```
 
-Kết quả **trạng thái dự kiến**:
+**Expected verdict output**:
 
 ```text
 Tenant A: ACCEPTED
@@ -1081,34 +1080,34 @@ Expired signed timestamp: EXPIRED
 Replay store unavailable: STORE_UNAVAILABLE
 ```
 
-### 8.1 Diễn giải những trường hợp đáng chú ý
+### 8.1 Interpreting Notable Cases
 
-- **Tenant A và B cùng `shared-kid`:** resolver chọn đúng secret bằng composite `KeyRef`; không cần đổi kid thành global unique để tránh nhầm.
-- **Cùng nonce ở A và B:** replay namespace của ví dụ tách theo authenticated tenant/client. Lần đầu của mỗi tenant đều được phép; gửi lại chính request A vẫn bị chặn.
-- **Sai secret:** Request khai tenant A nhưng ký bằng secret B → MAC không khớp với secret của A. Chỉ biết kid không thể giả mạo tenant A.
-- **Cross-tenant route:** B ký đúng bằng key của B nhưng yêu cầu path tenant A → MAC hợp lệ, route/actor tenant mismatch → từ chối.
-- **Tampered tenant header:** Sửa header tenant nhưng giữ Credential và tag cũ → cấu trúc credential/header không khớp, bị từ chối trước MAC.
-- **Key revoked:** Không vì tag có thể tính đúng bằng key cũ mà cho qua policy revocation.
-- **Key active sau rotation:** Key mới của A được resolve và xác minh trong scope A; client identity không tự thay đổi.
-- **FORBIDDEN:** Authentication thành công không có nghĩa client được phép tạo chuyển tiền.
-- **Replay store outage:** Không chắc nonce mới → fail closed.
+- **Tenant A and B sharing `shared-kid`:** the resolver picks the right secret via composite `KeyRef`; no need to force `kid` globally unique just to avoid confusion.
+- **Same nonce across A and B:** the example's replay namespace isolates by authenticated tenant/client. The first call for each tenant succeeds; replaying A's request is still blocked.
+- **Wrong secret:** Request claims tenant A yet signs with B's secret → MAC mismatches A's secret. Knowing `kid` alone cannot impersonate tenant A.
+- **Cross-tenant route:** B signs validly with B's key targeting tenant A's path → valid MAC, route vs. actor tenant mismatch → rejected.
+- **Tampered tenant header:** Changing the tenant header while keeping the old Credential and tag → credential/header mismatch rejected before MAC.
+- **Revoked key:** Never override revocation policy just because a tag computes validly with an old key.
+- **Active key post-rotation:** A's new key resolves and verifies within A's scope; client identity does not change.
+- **FORBIDDEN:** Successful authentication does not grant permission to create a transfer.
+- **Replay store outage:** Unsure if nonce is fresh → fail closed.
 
-### 8.2 Giới hạn cụ thể của ví dụ
+### 8.2 Specific Limitations of the Example
 
-**Không dùng nguyên demo làm production verifier.**
+**Never use the demo verbatim as a production verifier.**
 
-1. `SignedRequest` là DTO mô phỏng; không phải HTTP message đã được parser/framework/gateway xử lý chính xác.
-2. Demo tách sẵn `Credential`/`SignedHeaders`/`Signature`; production phải parse `Authorization` theo grammar, reject duplicate, quote/escape ambiguity và khác biệt HTTP/2.
-3. `KeyDirectory` là Map bất biến với test secrets; không có vault, KMS, database, propagation cache, audit hoặc secret zeroization.
-4. `MemoryReplayStore` không có TTL, durability, consistency giữa nodes hoặc failover; production dùng atomic shared store phù hợp.
-5. `AuthorizationPolicy` trong demo chỉ là một interface nhận decision giả lập; production cần quyền theo tenant, resource ownership, action và delegated scopes.
-6. Demo chỉ chấp nhận tập signed headers cố định và raw target theo regex hẹp; production phải định nghĩa toàn bộ request parsing/canonicalization và trust boundary.
-7. Code chưa triển khai idempotency store hay transaction side effects. Kết quả `ACCEPTED` chỉ cho biết đã qua **các bước trong demo**, chưa ghi một giao dịch tài chính.
-8. Console demo in verdict nội bộ; API public nên không để các lỗi key existence/tenant status trở thành enumeration oracle.
+1. `SignedRequest` is a simulated DTO, not an HTTP message properly handled by a parser, framework, and gateway.
+2. The demo pre-splits `Credential`/`SignedHeaders`/`Signature`; production must parse `Authorization` by grammar and reject duplicates, quote/escape ambiguity, and HTTP/2 discrepancies.
+3. `KeyDirectory` is an immutable Map holding test secrets; it lacks a vault, KMS, database, cache propagation, auditing, or secret zeroization.
+4. `MemoryReplayStore` lacks TTLs, durability, cross-node consistency, and failover; production requires an appropriate atomic shared store.
+5. `AuthorizationPolicy` in the demo is a stubbed decision interface; production needs permissions by tenant, resource ownership, action, and delegated scopes.
+6. The demo accepts only a fixed set of signed headers and a narrow target regex; production must specify full request parsing/canonicalization and trust boundaries.
+7. The code implements neither an idempotency store nor transactional side effects. `ACCEPTED` only means it passed **the demo's gates**, not that a financial transaction was recorded.
+8. The console demo prints internal verdicts; public APIs must never turn key-existence or tenant-status errors into enumeration oracles.
 
-## 9. Key rotation: tenant A rotate không ảnh hưởng tenant B
+## 9. Key Rotation: Tenant A Rotating Does Not Affect Tenant B
 
-Giai đoạn rotation:
+Rotation phase:
 
 ```text
 tenant-a/client-01:
@@ -1116,100 +1115,100 @@ tenant-a/client-01:
   new-kid -> secret A-new (active)
 
 tenant-b/client-01:
-  shared-kid -> secret B (active, độc lập)
+  shared-kid -> secret B (active, independent)
 ```
 
-Một số tình huống cần phân biệt:
+Scenarios to distinguish:
 
-| Tình huống | Kết quả đúng |
+| Scenario | Right outcome |
 | --- | --- |
-| Tenant A bổ sung `new-kid` | Bất kỳ key nào của B không bị thay đổi |
-| Hai key A đang active trong overlap | Request chỉ định key ID nào thì resolve đúng key đó |
-| A revoke `old-kid` | Không fallback sang secret B hoặc key mặc định |
-| B có `old-kid` cùng tên | Revocation của A không tự revoke key độc lập của B |
-| Client A đổi key ID khi retry | Signed key ID + tag phải cập nhật; vẫn cùng principal/business operation |
-| A đổi signing profile version | Verifier chỉ chấp nhận profile đang được policy cho phép |
-| Shared secret bị lộ | Thu hồi đúng key/owner; đánh giá toàn bộ scope ảnh hưởng |
+| Tenant A adds `new-kid` | None of B's keys are altered |
+| Both A keys active during overlap | Whichever key ID the request specifies resolves to that exact key |
+| A revokes `old-kid` | Never fall back to secret B or a default key |
+| B has an `old-kid` with the same name | A's revocation never revokes B's independent key |
+| Client A changes key ID on retry | Signed key ID + tag must update; still same principal/business operation |
+| A changes signing profile version | Verifier accepts only policy-permitted profiles |
+| Shared secret compromised | Revoke the exact key/owner; assess full blast radius |
 
-### 9.1 Active window theo clock và timestamp
+### 9.1 Active Window by Clock and Timestamp
 
-Có hai loại kiểm tra:
+There are two distinct time checks:
 
-1. **Request freshness:** signed timestamp nằm trong khoảng ví dụ `now-300 ≤ signedAt ≤ now+60`.
-2. **Key validity:** key được phép ở thời điểm xác minh theo policy; `notBefore/notAfter/revoked`.
+1. **Request freshness:** signed timestamp falls within e.g. `now-300 ≤ signedAt ≤ now+60`.
+2. **Key validity:** key is eligible at verification time per policy (`notBefore/notAfter/revoked`).
 
-Một số tổ chức còn yêu cầu timestamp ký thuộc khoảng hiệu lực của key. Nếu vậy cần đặc tả cách xử lý clock skew, grace period và signedAt; không tự suy rằng “request ký trước khi key revoke thì luôn hợp lệ” hoặc “key vừa active hôm nay thì được ký từ ngày hôm qua”.
+Some organizations also require the signing timestamp to fall inside the key's lifetime. If so, specify clock skew, grace periods, and `signedAt` handling explicitly; never assume "a request signed before key revocation is always valid" or "a key activated today may sign timestamps from yesterday."
 
-Demo kiểm tra **key active tại server now** và freshness của request; chưa thêm một chính sách signedAt-in-key-lifetime. Đó là quyết định cần explicit trong production.
+The demo checks **key active at server `now`** alongside request freshness, without adding a `signedAt`-in-key-lifetime rule. That decision must be explicit in production.
 
-### 9.2 Rotation và cache invalidation
+### 9.2 Rotation and Cache Invalidation
 
-Key resolver cache phải đánh dấu theo composite reference, không theo kid. Khi revoke/rotate:
+Key resolver caches must key by the full composite reference, never by `kid` alone. When revoking/rotating:
 
-- Propagate event theo `KeyRef` chính xác.
-- Không để stale cache tiếp tục nhận revoked key ngoài thời gian cho phép.
-- Ràng buộc cache TTL với revocation SLA.
-- Không giữ secret trong log, error hoặc error-trace.
-- Có kiểm thử nhiều API instances và regions trong giai đoạn overlap.
-- Không thử mọi secret theo thứ tự cho đến khi MAC khớp; request phải chỉ định key selector rõ.
+- Propagate events by exact `KeyRef`.
+- Never let stale caches keep honoring revoked keys past the allowed window.
+- Align cache TTLs with the revocation SLA.
+- Never retain secrets in logs, errors, or stack traces.
+- Test across multiple API instances and regions during overlap.
+- Never try all secrets sequentially until a MAC matches; requests must declare an explicit key selector.
 
-### 9.3 Không tự tách nonce namespace theo key ID
+### 9.3 Do Not Split the Nonce Namespace by Key ID Arbitrarily
 
-Nếu tenant A/client-01 dùng nonce N để ký bằng old key rồi ký lại một request khác bằng new key **vẫn dùng nonce N**, policy chống replay có thể yêu cầu từ chối lần thứ hai.
+If tenant A/client-01 uses nonce N to sign with the old key and then re-signs another request with the new key **still reusing nonce N**, anti-replay policy may require rejecting the second request.
 
-Ví dụ namespace:
+Example namespace:
 
 ```text
 hmac-replay:v1:<audience>:<authenticated-tenant>:<authenticated-client>:<nonce>
 ```
 
-**Không có key ID** trong namespace này vì profile quy định nonce một lần trên toàn client/tenant/audience xuyên rotation.
+**There is no key ID** in this namespace because the profile mandates one-time nonces across client/tenant/audience throughout rotation.
 
-Đây là policy minh họa; nếu hệ thống chủ đích chia scope theo key ID, cần chứng minh và version hóa rõ ảnh hưởng chống replay.
+This is an illustrative policy; if a system intentionally scopes by key ID, document and version the anti-replay impact clearly.
 
-## 10. Replay protection: đừng dùng tenant giả mạo làm namespace đã tin
+## 10. Replay Protection: Never Use an Unverified Tenant as a Trusted Namespace
 
-Nonce phải được HMAC bảo vệ cùng tenant/client/kid. Server kiểm tra:
+Nonces must be HMAC-protected alongside tenant/client/kid. The server checks:
 
-1. Field names/values, Credential, SignedHeaders đúng grammar; không trùng.
-2. Candidate key qua `audience + tenant + client + kid + profile`.
-3. Key active theo policy.
-4. Canonical bytes có tenant/selector, method, target, signed timestamp, nonce và body digest.
-5. MAC đúng bằng `MessageDigest.isEqual`.
-6. Signed timestamp nằm trong cửa sổ.
-7. Cross-check tenant trong route/resource với authenticated key owner; authorization phù hợp.
-8. Claim nonce nguyên tử trong **scope của principal đã được chứng thực**.
-9. Chỉ khi các cổng đều pass mới chuyển nghiệp vụ cho idempotency/transaction layer.
+1. Field names/values, Credential, and SignedHeaders satisfy grammar with no duplicates.
+2. Candidate key via `audience + tenant + client + kid + profile`.
+3. Key active per policy.
+4. Canonical bytes contain tenant/selector, method, target, signed timestamp, nonce, and body digest.
+5. MAC matches via `MessageDigest.isEqual`.
+6. Signed timestamp falls within the window.
+7. Cross-check route/resource tenant against authenticated key owner; enforce authorization.
+8. Atomically claim nonce within the **verified principal's scope**.
+9. Only after all gates pass, hand off to the business idempotency/transaction layer.
 
 ### 10.1 Replay TTL
 
-Với past allowance 300 giây và future allowance 60 giây, thời gian tối đa từ lần nhận sớm nhất tới hạn cuối của signed timestamp là:
+With a 300-second past allowance and 60-second future allowance, the maximum span from earliest receipt to the end of a signed timestamp's validity is:
 
 \[
-TTL_{\text{min}} \approx PAST + FUTURE = 360 \text{ giây}.
+TTL_{\text{min}} \approx PAST + FUTURE = 360 \text{ seconds}.
 \]
 
-TTL cố định nên thêm margin phù hợp cho clock skew, TTL precision, cross-instance variation và vận hành; ví dụ **420 giây** chỉ là số minh họa khi margin 60 giây đã được đánh giá.
+Fixed TTLs should add an appropriate margin for clock skew, TTL granularity, cross-instance variance, and operations; for example, **420 seconds** is an illustrative figure assuming a 60-second evaluated margin.
 
-Trên Redis một-primary:
+On single-primary Redis:
 
 ```redis
 SET hmac-replay:v1:payments-api-prod:tenant-a:client-01:<nonce> 1 NX EX 420
 ```
 
-`NX` cung cấp atomic insert-if-absent trên primary, nhưng không tự đảm bảo durability khi replication bất đồng bộ/failover hoặc global uniqueness trên nhiều active primaries. Nếu store timeout/không chắc trạng thái, **fail closed** và không xử lý side effect.
+`NX` provides atomic insert-if-absent on the primary, though it does not by itself guarantee durability under asynchronous replication/failover or global uniqueness across multiple active primaries. If the store times out or state is uncertain, **fail closed** and execute no side effects.
 
-### 10.2 Nonce trùng ở tenant khác có phải replay?
+### 10.2 Is a Same-Nonce Request in Another Tenant a Replay?
 
-Theo scope minh họa, cùng nonce giữa **tenant A và tenant B đã xác thực riêng** không làm hai requests trùng replay key. Một lần claim nonce của A không chiếm nonce B.
+Under the illustrative scope, the same nonce between **separately authenticated tenant A and tenant B** does not collide on the replay key. Claiming a nonce for A never consumes B's nonce.
 
-Ngược lại, cùng client A chuyển `old-kid` sang `new-kid` nhưng dùng lại nonce thì có thể bị coi là replay, vì uniqueness scope không chứa key ID.
+Conversely, client A switching from `old-kid` to `new-kid` while reusing a nonce counts as a replay, since the uniqueness scope omits key ID.
 
-Đây là lý do namespace phải được thiết kế **theo authenticated principal**, không theo mỗi nonce toàn cục hoặc key ID riêng lẻ.
+This is why namespaces must be designed **around the authenticated principal**, never bare global nonces or individual key IDs.
 
-## 11. Idempotency key và tenant trong retries
+## 11. Idempotency Keys and Tenants Across Retries
 
-Một HTTP request đã được ký có thể được gửi lại vì client mất response. Quy tắc:
+A signed HTTP request may be retried if the client misses the response. Rules:
 
 ```text
 Attempt 1:
@@ -1218,92 +1217,92 @@ Attempt 1:
   nonce=N1, timestamp=T1, signature=M1
   idempotencyKey=transfer-101
 
-Attempt 2 (retry cùng nghiệp vụ):
+Attempt 2 (retry of same business intent):
   tenant=tenant-a, client=client-01
-  keyId=new-kid (nếu rotation hợp lệ)
-  nonce=N2 (MỚI), timestamp=T2, signature=M2 (MỚI)
-  idempotencyKey=transfer-101 (GIỮ NGUYÊN)
+  keyId=new-kid (if rotation valid)
+  nonce=N2 (NEW), timestamp=T2, signature=M2 (NEW)
+  idempotencyKey=transfer-101 (UNCHANGED)
 ```
 
-Idempotency scope nên gắn:
+Idempotency scope should bind:
 
 ```text
 (audience, authenticatedTenant, authenticatedClient,
  operationType, idempotencyKey)
 ```
 
-**Không tự thêm key ID và nonce** vào business idempotency key. Thay chúng khi retry không biến một transfer thành giao dịch mới.
+**Never fold key ID and nonce** into the business idempotency key. Changing them on retry does not turn one transfer into a new transaction.
 
-### 11.1 Tránh cross-tenant response leak
+### 11.1 Avoiding Cross-Tenant Response Leaks
 
-Hai tenants có thể đều dùng `X-Idempotency-Key: transfer-101`. Nếu server dùng map toàn cục keyed only by key text, tenant B có thể nhận cached receipt của tenant A.
+Two tenants might both send `X-Idempotency-Key: transfer-101`. If the server uses a global map keyed solely by key text, tenant B could receive tenant A's cached receipt.
 
-Phải:
+You must:
 
-- Xác thực đúng tenant/client bằng key policy và MAC.
-- Kiểm tra authorization đối với target/resource.
-- Scope idempotency row theo authenticated tenant/client/operation.
-- Ràng buộc stable business fingerprint; cùng key nhưng amount/currency/account khác phải conflict.
-- Chỉ trả cached result thuộc quyền principal đang gọi.
+- Authenticate the exact tenant/client via key policy and MAC.
+- Verify authorization for the target/resource.
+- Scope idempotency rows by authenticated tenant/client/operation.
+- Bind a stable business fingerprint; reusing the same key with a different amount/currency/account must conflict.
+- Return cached results only if permitted for the calling principal.
 
-Idempotency retention thường lâu hơn nonce replay TTL và phải đáp ứng contract retry/side effect, nhất là thanh toán.
+Idempotency retention usually lasts much longer than nonce replay TTLs and must align with retry/side-effect contracts, especially in payments.
 
-## 12. Proxy/gateway: nơi tenant confusion thường xuất hiện
+## 12. Proxies/Gateways: Where Tenant Confusion Commonly Occurs
 
-Một request có thể đi qua:
+A request may traverse:
 
 ```text
 Client -> CDN -> Gateway -> HMAC Filter -> Service -> DB
 ```
 
-| Ranh giới | Lỗi thường gặp | Cách xử lý |
+| Boundary | Common failure | Mitigation |
 | --- | --- | --- |
-| HTTP/1.1 `Host` | Host có thể bị client giả mạo | Verify allowlist, ràng buộc authority/audience |
-| HTTP/2 `:authority` | Không đồng nhất với Host backend | Adapter theo profile, reject conflict |
-| Gateway path rewrite | `/tenants/A` biến thành `/internal/B` | Bảo toàn original verified target/tenant context |
-| `X-Forwarded-Host` | Header do client gửi bị tin là gateway assertion | Gateway strip/recreate qua trust boundary |
-| `X-Tenant-Id` trùng | Proxy chọn first, backend chọn last | Reject duplicate ở hop có raw field lines |
-| Credential parser | Header list/quote/escape mơ hồ | Parse scheme strict, một Credential |
-| Key resolver cache | Cache keyed only by kid | Composite KeyRef với tenant/client/audience |
-| Secret vault | Sai secret path khi tenant move | Ownership check, không fallback default |
-| Multi-region | Revocation/key cache không nhất quán | Versioned invalidation và test failover |
-| Replay cache | Separate local state | Atomic shared store, rõ uniqueness scope |
-| DB routing | Dùng unsigned tenant header | Dùng authenticated principal + authorization |
-| Observability | Log full secret/canonical response | Redaction, low-cardinality metric labels |
+| HTTP/1.1 `Host` | Host can be spoofed by client | Verify allowlist, bind authority/audience |
+| HTTP/2 `:authority` | Disagrees with backend `Host` | Normalize per profile adapter, reject conflicts |
+| Gateway path rewrite | `/tenants/A` becomes `/internal/B` | Preserve original verified target/tenant context |
+| `X-Forwarded-Host` | Client-sent header trusted as gateway assertion | Gateway strips/recreates across trust boundary |
+| Duplicate `X-Tenant-Id` | Proxy picks first, backend picks last | Reject duplicates at hop seeing raw field lines |
+| Credential parser | Ambiguous list/quote/escape handling | Parse scheme strictly, single Credential |
+| Key resolver cache | Cache keyed only by `kid` | Composite `KeyRef` with tenant/client/audience |
+| Secret vault | Wrong secret path when tenant moves | Ownership check, no default fallback |
+| Multi-region | Inconsistent revocation/key caches | Versioned invalidation and failover tests |
+| Replay cache | Separate local states | Shared atomic store, explicit uniqueness scope |
+| DB routing | Uses unsigned tenant header | Use authenticated principal + authorization |
+| Observability | Logs full secret/canonical response | Redaction, low-cardinality metric labels |
 
-### 12.1 Host và tenant subdomain
+### 12.1 Host and Tenant Subdomains
 
-Nếu hệ thống dùng:
+If a system uses:
 
 ```text
 tenant-a.api.example.test
 tenant-b.api.example.test
 ```
 
-thì authority có thể mang tenant context. Với HTTP/2, gateway có `:authority`; với HTTP/1.1 có `Host`. Phải có quy tắc duy nhất xác định tenant, normalize IDNA/default port nếu cần, và bảo đảm route/tenant từ authority khớp key owner và authorization.
+then authority can carry tenant context. HTTP/2 has `:authority` while HTTP/1.1 has `Host`. Define a single rule to determine tenant, normalize IDNA/default ports if needed, and verify the authority-derived tenant matches the key owner and authorization.
 
-Không để `Host: tenant-a...` nhưng `X-Forwarded-Host: tenant-b...` điều khiển DB routing ngoài hợp đồng. Đây là một biến thể **confused deputy**: verifier tin một context, backend thực thi context khác.
+Never allow `Host: tenant-a...` alongside `X-Forwarded-Host: tenant-b...` to steer DB routing out of contract. That is a **confused deputy** variant: the verifier trusts one context while the backend executes against another.
 
-### 12.2 Test xuyên giao thức
+### 12.2 Cross-Protocol Testing
 
-Kiểm thử một request cùng ý nghĩa khi đi:
+Test requests with the same meaning traveling across:
 
-- Client HTTP/1.1 → backend trực tiếp.
-- Client HTTP/2 → gateway → HTTP/1.1 backend.
-- Gateway preserve original target trước/ sau rewrite.
-- Gateway thay authority nội bộ.
-- Header names khác casing hoặc order.
+- HTTP/1.1 client → backend directly.
+- HTTP/2 client → gateway → HTTP/1.1 backend.
+- Gateway preserving original target before/after rewrites.
+- Gateway altering internal authority.
+- Header names with varied casing or ordering.
 - Duplicate tenant/client/key headers.
-- Proxy retry cùng signed nonce.
-- Failover sang node có key cache/clock khác.
+- Proxy retries re-sending the same signed nonce.
+- Failover to a node with a different key cache or clock.
 
-Chốt **trust boundary** trước khi triển khai. Không ép so chữ ký trên bytes wire transport khác nhau nếu canonicalization profile ký semantics đã thống nhất thay vì raw HTTP framing.
+Lock down the **trust boundary** before implementation. Never try to match signatures over differing wire framing bytes if the canonicalization profile signs agreed semantics rather than raw transport framing.
 
-## 13. Ẩn thông tin key và tenant trong public errors
+## 13. Hiding Key and Tenant Details in Public Errors
 
-Cần phân biệt chẩn đoán nội bộ và dữ liệu cho client.
+Separate internal diagnostics from client-facing data.
 
-**Không nên trả:**
+**Do not return:**
 
 ```json
 {
@@ -1313,9 +1312,9 @@ Cần phân biệt chẩn đoán nội bộ và dữ liệu cho client.
 }
 ```
 
-Phản hồi này tiết lộ thông tin cấu trúc hệ thống, chính sách key và có thể hỗ trợ dò tenant/key IDs.
+This response leaks system topology, key policies, and aids tenant/key ID enumeration.
 
-**Nên cân nhắc** một lỗi authentication công khai dạng generic theo API contract, ví dụ:
+**Consider** a generic public authentication error per API contract, e.g.:
 
 ```json
 {
@@ -1324,60 +1323,60 @@ Phản hồi này tiết lộ thông tin cấu trúc hệ thống, chính sách 
 }
 ```
 
-Trong observability nội bộ, phân loại `unknown-key`, `key-revoked`, `bad-signature`, `tenant-mismatch` theo quyền truy cập và retention; không log raw secret hoặc expected MAC. Key existence vẫn có thể rò qua timing key lookup/cache; cần threat-model, rate limits, caching policy và giám sát các patterns dò đoán.
+In internal observability, classify `unknown-key`, `key-revoked`, `bad-signature`, and `tenant-mismatch` under access control and retention policies; never log raw secrets or expected MACs. Key existence can still leak via lookup/cache timing; apply threat modeling, rate limits, caching policies, and probing-pattern alerts.
 
-### 13.1 Không đánh đồng `403` và `401`
+### 13.1 Do Not Conflate `403` and `401`
 
-Một API có thể trả:
+An API can return:
 
-- `401`/mã lỗi authentication cho key không tồn tại hoặc MAC sai.
-- `403` cho principal đã xác thực nhưng không đủ quyền.
-- `400` cho input format sai.
+- `401`/authentication error code for missing keys or bad MACs.
+- `403` for an authenticated principal lacking permissions.
+- `400` for malformed input syntax.
 
-Tuy nhiên cách nhóm lỗi/timing phải dựa trên contract và nhu cầu giảm enumeration oracle. Không gắn mã HTTP cố định khi chưa xác định API policy. Điều bắt buộc là **không thực thi nghiệp vụ** khi kiểm tra key, MAC, tenant hoặc quyền thất bại.
+Still, error grouping and timing must align with the contract and anti-enumeration needs. Never hardcode fixed HTTP status codes before establishing API policy. What is mandatory is **never executing business logic** when key, MAC, tenant, or permission checks fail.
 
-## 14. Kiểm thử âm tính và ma trận bảo vệ tenant
+## 14. Negative Testing and Tenant Protection Matrix
 
-| Test | Dữ liệu/thao tác | Kỳ vọng |
+| Test | Input / Action | Expectation |
 | --- | --- | --- |
-| Hai tenants cùng kid | A và B cùng `shared-kid`, secret khác nhau | Mỗi request hợp lệ khi resolve composite đúng |
-| Hai tenants cùng client ID | Cùng `client-01` | Không nhập principal |
-| Lookup keyed only kid | Cache chứa cả A/B | Test phát hiện secret collision/misrouting |
-| B ký request cho path B | HMAC B đúng | Thành công nếu B có quyền |
-| B ký request cho path A | HMAC B đúng | TENANT_MISMATCH hoặc delegation policy reject |
-| A khai tenant A nhưng dùng secret B | HMAC tính với secret B | BAD_SIGNATURE |
-| Đổi tenant header sau ký | Giữ Credential/tag cũ | BAD_FORMAT/BAD_SIGNATURE, không chạy nghiệp vụ |
-| Đổi Credential tenant sau ký | Header/tag cũ | Từ chối mismatch/MAC |
-| Đổi kid sang key của tenant khác | Giữ tag | Từ chối key owner/MAC |
-| Kid không tồn tại | Random kid | Generic authentication failure |
-| Key revoked | MAC đúng bằng old secret | Key policy từ chối |
-| Key chưa active | Key có notBefore tương lai | Từ chối |
-| Key expired | Server time ngoài active interval | Từ chối |
-| Overlap rotation | A có hai active key IDs | Chọn đúng key ID; không thử tất cả |
-| Negative cache theo kid | A không có kid, B có kid | Không chặn nhầm B |
-| Cache stale sau revoke | Node chưa invalidation | Test propagation và revocation SLA |
-| Duplicate `X-Tenant-Id` | Khác casing | Từ chối parse |
-| Duplicate `X-Key-Id` | Hai key IDs | Từ chối |
-| Unicode/whitespace trong key ID | Ngoài grammar | Từ chối |
-| Host khác expected audience | Ký/sửa host | Từ chối |
-| URI target tenant bị sửa | Giữ tag cũ | MAC mismatch |
-| Signed timestamp quá cũ | Ký thật time `now-301` | EXPIRED |
-| Signed timestamp tương lai | Ký thật time `now+61` | FUTURE_TIMESTAMP |
-| Exact replay trong A | Cùng nonce/tag | REPLAY |
-| Cùng nonce ở B | Scope B, HMAC B đúng | Không va replay A theo policy |
-| Cùng nonce qua rotation ở A | Old/new key | Bị coi là reuse theo namespace A |
-| Store timeout | Không chắc trạng thái claim | Fail closed |
-| Same idempotency text ở A/B | Hai operations khác tenant | Cached result không lộ chéo |
-| HMAC valid nhưng không đủ quyền | Đúng tenant, thiếu action | FORBIDDEN |
-| External delegation chính thức | Actor A trên resource B | Chỉ chấp nhận theo policy/consent |
-| Gateway đổi `Host` | Proxy rewrite | Adapter trusted hoặc MAC reject |
-| HTTP/2 → HTTP/1.1 | `:authority` mapping | Không nhầm tenant |
-| JSON raw bytes bị reformat | Body digest khác | MAC mismatch |
-| Split-brain multi-region | Hai replay/idempotency owners | Consistency/fencing phù hợp |
+| Two tenants sharing `kid` | A and B both have `shared-kid`, different secrets | Each valid request passes when composite lookup resolves accurately |
+| Two tenants sharing client ID | Both use `client-01` | Principals never merged |
+| Lookup keyed only by `kid` | Cache holds both A and B | Test catches secret collision/misrouting |
+| B signs request for B's path | Valid B HMAC | Succeeds if B is authorized |
+| B signs request for A's path | Valid B HMAC | `TENANT_MISMATCH` or delegation policy rejection |
+| A claims tenant A using B's secret | HMAC computed with secret B | `BAD_SIGNATURE` |
+| Tamper tenant header post-sign | Keep old Credential/tag | `BAD_FORMAT`/`BAD_SIGNATURE`, no business execution |
+| Tamper Credential tenant post-sign | Keep old header/tag | Reject mismatch/MAC |
+| Swap `kid` to another tenant's key | Keep old tag | Reject key owner/MAC |
+| Non-existent `kid` | Random `kid` | Generic authentication failure |
+| Revoked key | Valid MAC using old secret | Key policy rejects |
+| Not-yet-active key | Future `notBefore` | Reject |
+| Expired key | Server time outside active interval | Reject |
+| Overlapping rotation | A has two active key IDs | Select exact key ID; never try all |
+| Negative cache keyed by `kid` | A lacks `kid`, B has `kid` | Never falsely blocks B |
+| Stale cache post-revocation | Node missing invalidation | Test propagation and revocation SLA |
+| Duplicate `X-Tenant-Id` | Differing case | Parse rejects |
+| Duplicate `X-Key-Id` | Two key IDs | Reject |
+| Unicode/whitespace in key ID | Outside grammar | Reject |
+| Host disagrees with expected audience | Signed/altered host | Reject |
+| URI target tenant altered | Keep old tag | MAC mismatch |
+| Expired signed timestamp | Signed at `now-301` | `EXPIRED` |
+| Future signed timestamp | Signed at `now+61` | `FUTURE_TIMESTAMP` |
+| Exact replay in A | Same nonce/tag | `REPLAY` |
+| Same nonce in B | Scope B, valid B HMAC | No collision with A's replay per policy |
+| Same nonce across A's rotation | Old/new key | Rejected as reuse under A's namespace |
+| Store timeout | Claim status uncertain | Fail closed |
+| Same idempotency text in A/B | Two cross-tenant operations | Cached results never leak across |
+| Valid HMAC, missing permissions | Right tenant, missing action | `FORBIDDEN` |
+| Explicit external delegation | Actor A on B's resource | Accepted only per policy/consent |
+| Gateway rewrites `Host` | Proxy rewrite | Adapter trusted or MAC rejects |
+| HTTP/2 → HTTP/1.1 | `:authority` mapping | No tenant confusion |
+| Raw JSON bytes reformatted | Body digest differs | MAC mismatch |
+| Multi-region split-brain | Two replay/idempotency owners | Proper consistency/fencing enforced |
 
-### 14.1 Golden test vectors cho Key ID/tenant binding
+### 14.1 Golden Test Vectors for Key ID/Tenant Binding
 
-Một bộ vector liên ngôn ngữ nên có:
+A cross-language vector set should include:
 
 ```text
 profile: hmac-tenant-key-v1
@@ -1403,120 +1402,120 @@ hmac_tag_hex: <64-lowercase-hex>
 signature_base64url: <43-char-tag>
 ```
 
-Dấu `<...>` là **placeholder**, không phải một vector đã tính. Khi tạo vector thật phải dùng test secret cố định, bytes/tags được kiểm tra với implementation độc lập, và thêm vector B có **kid/client ID giống A nhưng secret và tenant khác**.
+`<...>` are **placeholders**, not computed vectors. When producing real vectors, use fixed test secrets, validate bytes/tags against an independent implementation, and add a vector B having **identical `kid`/client ID as A yet different secret and tenant**.
 
-### 14.2 Test cache và rotation có yếu tố thời gian
+### 14.2 Testing Time-Dependent Caching and Rotation
 
-Với `Clock.fixed`, thử:
+With `Clock.fixed`, test:
 
-- Trước `activeFrom`.
-- Chính xác `activeFrom`.
-- Ngay trước `expiresAt`.
-- Chính xác `expiresAt`.
-- Revocation khi key còn trong validity interval.
-- Rotating A key mà không ảnh hưởng B key trùng kid.
-- Cache refresh/invalidation và negative caching.
-- Client ký attempt mới với key mới và cùng idempotency key.
+- Before `activeFrom`.
+- Exactly at `activeFrom`.
+- Just before `expiresAt`.
+- Exactly at `expiresAt`.
+- Revocation while the key is inside its validity interval.
+- Rotating A's key without disturbing B's key sharing the same `kid`.
+- Cache refresh/invalidation and negative caching.
+- Client signing a fresh attempt with the new key and the same idempotency key.
 
-Các ranh giới key lifetime phải được kiểm tra riêng với signed timestamp window. Đừng chỉ test “kid tồn tại”, vì key còn bị giới hạn bởi audience/client/tenant/active status.
+Key lifetime boundaries must be tested separately from the signed timestamp window. Never test only whether "`kid` exists," since keys are also constrained by audience, client, tenant, and active status.
 
-## 15. Các lỗi triển khai dễ mắc
+## 15. Common Implementation Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `keys.get(kid)` toàn cục | Lẫn key tenant/client | Composite `KeyRef` |
-| Cache keyed only by tenant/kid | Hai clients cùng kid bị lẫn | Thêm client/audience/profile |
-| Không MAC-bind tenant/client/kid | Credential swapping/context confusion | Canonical chứa các selectors |
-| Tin `X-Tenant-Id` trước MAC | Giả mạo tenant hoặc poisoning | Chỉ dùng làm lookup hint trước xác thực |
-| Suy tenant chỉ từ Host chưa trusted | Host header spoofing | Gateway policy + authority validation |
-| Ký header A, backend tin header B | Confused deputy | Một request context đáng tin |
-| Trả cached result theo idempotency key toàn cục | Cross-tenant data leak | Scope và authorization |
-| Replay key chứa kid một cách tùy tiện | Reuse nonce khi rotation | Scope theo principal/audience policy |
-| Revocation chỉ ở một node | Stale secrets còn được dùng | Propagation/invalidation |
-| Negative cache không có tenant | Chặn nhầm key tenant khác | Composite cache key |
-| Fallback sang default tenant/key | Cross-tenant authentication confusion | Fail closed |
-| Trả “tenant/key exists” công khai | Enumeration oracle | Generic public errors |
-| Tự normalize Unicode IDs | Parser mismatch | Grammar/version rõ |
-| Duplicate tenant/kid headers | Verifier/backend chọn khác | Reject duplicates |
-| MAC đúng ⇒ mặc nhiên có quyền | Vượt tài nguyên/tenant | Resource authorization |
-| Tenant move nhưng giữ audience cũ không kiểm soát | Cross-environment replay | Audience/version/migration policy |
-| Dùng in-memory replay map production | Phát lại qua instance khác | Shared atomic state |
-| Dùng một ID thay cả key/nonce/idempotency | Lẫn ba lifecycle khác nhau | Tách distinct responsibilities |
+| Global `keys.get(kid)` | Mixes tenant/client keys | Composite `KeyRef` |
+| Cache keyed only by tenant/kid | Two clients sharing `kid` collide | Add client/audience/profile |
+| Failing to MAC-bind tenant/client/kid | Credential swapping/context confusion | Include selectors in canonical string |
+| Trusting `X-Tenant-Id` pre-MAC | Tenant spoofing or poisoning | Use solely as lookup hint pre-auth |
+| Inferring tenant only from untrusted `Host` | Host header spoofing | Gateway policy + authority validation |
+| Signing header A while backend reads header B | Confused deputy | Single trusted request context |
+| Returning cached results by global idempotency key | Cross-tenant data leak | Scope and authorization |
+| Including `kid` in replay keys arbitrarily | Nonce reuse during rotation | Scope per principal/audience policy |
+| Revoking on one node only | Stale secrets still accepted | Propagation/invalidation |
+| Negative cache missing tenant | Blocks other tenants' keys | Composite cache key |
+| Falling back to default tenant/key | Cross-tenant auth confusion | Fail closed |
+| Returning "tenant/key exists" publicly | Enumeration oracle | Generic public errors |
+| Auto-normalizing Unicode IDs | Parser mismatch | Explicit grammar/version |
+| Duplicate tenant/kid headers | Verifier/backend pick differently | Reject duplicates |
+| Valid MAC ⇒ automatically authorized | Cross-resource/tenant breach | Resource authorization |
+| Moving tenant while keeping old audience unchecked | Cross-environment replay | Audience/version/migration policy |
+| Using in-memory replay map in production | Replays across instances | Shared atomic state |
+| Using one ID for key/nonce/idempotency | Conflates three distinct lifecycles | Separate distinct responsibilities |
 
-## 16. Checklist code review cho HMAC multi-tenant
+## 16. Code Review Checklist for Multi-Tenant HMAC
 
-1. **Phạm vi key ID:** Kid được định nghĩa unique toàn cục, trong tenant hay trong client? Có văn bản rõ?
-2. **Key resolver:** Map bằng `audience + tenant + client + kid + profile` hay khóa tương đương không nhập nhằng?
-3. **Key ownership:** Record từ vault/DB có owner tenant/client chính xác không?
-4. **Cache:** Cache positive/negative/refresh/revoke có composite key và isolation không?
-5. **Signed selectors:** Tenant, client, key ID, Credential và signed-header list có được MAC bảo vệ không?
-6. **Audience/version:** Không ký thông điệp có thể dùng lại ở API/môi trường khác?
-7. **Authority:** Host/HTTP2 :authority và original request target có trust boundary rõ?
-8. **Route tenant:** Sau MAC có đối chiếu tenant target với authenticated principal và delegated policy?
-9. **Header validation:** Có reject duplicates, CRLF, percent-encoding ambiguity và invalid ID grammar?
-10. **Tag comparison:** Có strict Base64URL decode và `MessageDigest.isEqual`?
-11. **Key status:** Active from/until, revoked, grace/overlap được xử lý đúng policy?
-12. **Clock skew:** Timestamp đã ký được kiểm tra theo server clock, không dùng thời gian từ client làm now?
-13. **Replay:** Atomic claim sau MAC/time với namespace theo authenticated tenant/client; TTL phù hợp?
-14. **Permissions:** Actor, action và resource ownership được kiểm tra độc lập với việc giữ secret?
-15. **Retry:** Nonce/timestamp/tag mới; business idempotency key giữ nguyên, scope theo tenant?
-16. **Gateway:** Rewrite, forwarded headers, HTTP/1.1↔HTTP/2, auto retry được kiểm thử?
-17. **Observability:** Không log secret, full tag, raw body; public error không enumeration?
-18. **Incident recovery:** Có thể revoke một tenant/key độc lập, không ảnh hưởng tenant khác có cùng kid?
-19. **Golden vectors:** Có cross-language tests và negative vectors đổi tenant/client/kid/path?
-20. **Operational fail-closed:** Key store/replay store lỗi thì không chạy nghiệp vụ?
+1. **Key ID scope:** Is `kid` defined as unique globally, per tenant, or per client? Is it clearly documented?
+2. **Key resolver:** Does it look up by `audience + tenant + client + kid + profile` or an equally unambiguous key?
+3. **Key ownership:** Do vault/DB records enforce exact tenant/client ownership?
+4. **Caching:** Do positive, negative, refresh, and revoke caches use composite keys and proper isolation?
+5. **Signed selectors:** Are tenant, client, key ID, Credential, and signed-header list all protected by MAC?
+6. **Audience/version:** Can messages ever be replayed against another API or environment?
+7. **Authority:** Do `Host`/HTTP2 `:authority` and original request target enforce clear trust boundaries?
+8. **Route tenant:** Post-MAC, is the target tenant checked against the authenticated principal and delegation policy?
+9. **Header validation:** Are duplicates, CRLF, percent-encoding ambiguity, and invalid ID grammars rejected?
+10. **Tag comparison:** Is strict Base64URL decoding paired with `MessageDigest.isEqual`?
+11. **Key status:** Are active-from/until, revocation, and grace/overlap windows enforced per policy?
+12. **Clock skew:** Is the signed timestamp evaluated against the server clock rather than treating client time as `now`?
+13. **Replay:** Is atomic claim executed post-MAC/time in an authenticated tenant/client namespace with adequate TTL?
+14. **Permissions:** Are actor, action, and resource ownership evaluated independently of possessing the secret?
+15. **Retries:** Are nonce/timestamp/tag refreshed while keeping business idempotency key unchanged and tenant-scoped?
+16. **Gateway:** Are rewrites, forwarded headers, HTTP/1.1↔HTTP/2 translations, and auto-retries tested?
+17. **Observability:** Are secrets, full tags, and raw bodies excluded from logs, and public errors free of enumeration?
+18. **Incident recovery:** Can one tenant/key be revoked independently without breaking another tenant sharing the same `kid`?
+19. **Golden vectors:** Do cross-language tests and negative vectors cover mutated tenant/client/kid/path?
+20. **Operational fail-closed:** Do key-store or replay-store failures halt business execution?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — Composite key:** Từ tập `tenant-a/client-01/shared-kid` và `tenant-b/client-01/shared-kid`, hãy vẽ lookup key cho database/cache. Giải thích vì sao `kid` không thể là key duy nhất.
+**Exercise 1 — Composite key:** Given `tenant-a/client-01/shared-kid` and `tenant-b/client-01/shared-kid`, sketch the lookup key for databases and caches. Explain why `kid` cannot be the sole key.
 
-**Bài 2 — Client ID collision:** Hai service khác tenant đều là `client-01`. Bổ sung `client` vào KeyRef và test cache mapping không lẫn owner.
+**Exercise 2 — Client ID collision:** Two services in different tenants are both named `client-01`. Add `client` to `KeyRef` and test that cache mapping never mixes owners.
 
-**Bài 3 — MAC binding:** Ký request có tenant A, rồi sửa `X-Tenant-Id` thành tenant B mà giữ tag. Phân biệt reject do Credential/header mismatch và reject do MAC mismatch.
+**Exercise 3 — MAC binding:** Sign a request for tenant A, then edit `X-Tenant-Id` to tenant B while keeping the tag. Distinguish rejections caused by Credential/header mismatch vs. MAC mismatch.
 
-**Bài 4 — Valid signature, wrong route:** Dùng key B ký thật request nhắm `/tenants/tenant-a/...`. Vì sao verifier không được coi “MAC valid” là bằng chứng B có quyền thao tác A?
+**Exercise 4 — Valid signature, wrong route:** Use key B to validly sign a request targeting `/tenants/tenant-a/...`. Why must the verifier never treat "valid MAC" as proof B may act on A?
 
-**Bài 5 — Rotation độc lập:** Revoke `old-kid` trong tenant A, giữ tenant B có kid cùng chuỗi đang active. Test thay đổi không ảnh hưởng B.
+**Exercise 5 — Independent rotation:** Revoke `old-kid` in tenant A while keeping tenant B's identically named `kid` active. Verify the change does not affect B.
 
-**Bài 6 — Key lifetime:** Kiểm tra các biên `activeFrom` và `expiresAt`, signed timestamp window và key policy. Thử request hợp lệ về MAC nhưng key đã bị thu hồi.
+**Exercise 6 — Key lifetime:** Test `activeFrom` and `expiresAt` boundaries, the signed timestamp window, and key policy. Send a request with a valid MAC whose key has been revoked.
 
-**Bài 7 — Replay namespace:** Sinh hai requests A/B cùng nonce nhưng secret khác và đều HMAC hợp lệ. Cho replay scope theo authenticated tenant/client, giải thích vì sao chúng không va nhau; cùng nonce trong A qua rotation phải ra sao?
+**Exercise 7 — Replay namespace:** Generate two requests A and B with identical nonces, distinct secrets, and valid HMACs. With replay scoped by authenticated tenant/client, explain why they do not collide, and what happens to the same nonce inside A across rotation.
 
-**Bài 8 — Authorization:** Cho client A quyền đọc mà không có quyền tạo transfer. Tạo HMAC đúng và nonce mới; triển khai authorization policy từ chối `transfer.create`.
+**Exercise 8 — Authorization:** Grant client A read permission without transfer-creation permission. Produce a valid HMAC and fresh nonce; enforce an authorization policy denying `transfer.create`.
 
-**Bài 9 — Idempotency:** Client A ký retry với nonce/key ID mới sau key rotation nhưng giữ operation ID; backend chỉ thực hiện một transfer. Tenant B trùng text key không được đọc cached receipt A.
+**Exercise 9 — Idempotency:** Client A signs a retry with a new nonce/key ID after key rotation while keeping the operation ID; the backend executes only one transfer. Tenant B sending the same text key must never read A's cached receipt.
 
-**Bài 10 — Proxy:** Thử `Host` hoặc `:authority` khác nhau, forwarded host bị giả mạo và gateway rewrite tenant path. Chốt context nào làm source of truth.
+**Exercise 10 — Proxy:** Test differing `Host` or `:authority`, spoofed forwarded hosts, and gateway tenant path rewrites. Establish which context serves as the source of truth.
 
-**Bài 11 — Negative cache:** Tạo tình huống tenant A thiếu `shared-kid` còn tenant B có. Chứng minh cache negative keyed only by kid dẫn đến false rejection.
+**Exercise 11 — Negative cache:** Construct a scenario where tenant A lacks `shared-kid` while tenant B has it. Demonstrate that a negative cache keyed only by `kid` causes false rejections.
 
-**Bài 12 — Fuzz input:** Sinh tenant ID chứa `:`, `/`, Unicode, whitespace, CRLF, duplicate header names khác casing, và authorization parameters trùng. Tất cả phải fail-closed theo profile.
+**Exercise 12 — Fuzz inputs:** Generate tenant IDs containing `:`, `/`, Unicode, whitespace, CRLF, duplicate header names with mixed casing, and duplicate authorization parameters. All must fail closed per profile.
 
-**Bài 13 — Key enumeration:** Thiết kế public errors chung cho unknown tenant/key và bad MAC; vẫn giữ diagnostic nội bộ có quyền truy cập. Đánh giá rate limiting/timing.
+**Exercise 13 — Key enumeration:** Design uniform public errors for unknown tenant/key and bad MAC while retaining restricted internal diagnostics. Evaluate rate limiting and timing.
 
-**Bài 14 — Cross-language:** Tạo golden vectors Java/Go/Node/Python với kid giống nhau ở hai tenants, verify canonical bytes từng dòng và tag HMAC chính xác.
+**Exercise 14 — Cross-language:** Build Java/Go/Node/Python golden vectors sharing identical `kid` across two tenants; verify canonical bytes line by line and exact HMAC tags.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Key ID là secret, authenticated identity hay selector?
-2. Cùng Key ID ở hai tenants có bắt buộc là lỗi thiết kế không?
-3. Vì sao lookup và cache keyed only by `kid` nguy hiểm?
-4. Ngoài tenant ID và kid, một KeyRef nên ràng buộc những yếu tố gì?
-5. Trước MAC, giá trị `X-Tenant-Id` có thể dùng để làm gì và **không được** dùng để làm gì?
-6. Vì sao cần MAC-bind tenant/client/kid cùng method/URI/body?
-7. Nếu Credential tenant khác với `X-Tenant-Id` thì xử lý thế nào?
-8. HMAC đúng với secret tenant B có cấp quyền tài nguyên tenant A không?
-9. Trong kiến trúc có delegation, actor tenant và target tenant được xử lý ra sao?
-10. Vì sao public error không nên tiết lộ “kid tồn tại ở tenant X”?
-11. Negative cache và positive cache nên cùng dùng key format nào?
-12. Rotation key của A có nên tự ảnh hưởng B có cùng kid không?
-13. Vì sao replay namespace theo authenticated tenant/client thường không chứa kid?
-14. Same nonce ở hai tenants có tự động là replay không?
-15. Server clock và key validity interval có giống timestamp freshness window không?
-16. HTTP/2 `:authority` và HTTP/1.1 `Host` ảnh hưởng tenant routing thế nào?
-17. Vì sao một unsigned `X-Forwarded-Host` có thể tạo confused deputy?
-18. Retry sau key rotation cần đổi gì và giữ nguyên gì?
-19. Cùng text `X-Idempotency-Key` ở hai tenant có được share cached response không?
-20. Tại sao một verifier HMAC multi-tenant còn phải kiểm tra authorization/idempotency trước khi xử lý nghiệp vụ?
+1. Is Key ID a secret, an authenticated identity, or a selector?
+2. Is having the same Key ID in two tenants necessarily a design bug?
+3. Why are lookups and caches keyed solely by `kid` dangerous?
+4. Besides tenant ID and `kid`, what else should a `KeyRef` bind?
+5. Pre-MAC, what may `X-Tenant-Id` be used for and what must it **never** be used for?
+6. Why must tenant/client/kid be MAC-bound alongside method/URI/body?
+7. How should the verifier handle a Credential tenant differing from `X-Tenant-Id`?
+8. Does a valid HMAC using tenant B's secret grant permission on tenant A's resources?
+9. In delegated architectures, how should actor tenant and target tenant be handled?
+10. Why must public errors never reveal "`kid` exists in tenant X"?
+11. What key format should both negative caches and positive caches share?
+12. Should A's key rotation automatically affect B when both share a `kid`?
+13. Why does a replay namespace scoped by authenticated tenant/client typically omit `kid`?
+14. Is using the same nonce across two tenants automatically a replay?
+15. Are server clocks and key validity intervals identical to the timestamp freshness window?
+16. How do HTTP/2 `:authority` and HTTP/1.1 `Host` affect tenant routing?
+17. Why can an unsigned `X-Forwarded-Host` create a confused deputy?
+18. What changes and what stays constant on a retry after key rotation?
+19. May two tenants sharing the same `X-Idempotency-Key` text share a cached response?
+20. Why must a multi-tenant HMAC verifier still check authorization and idempotency before executing business logic?
 
-**Ghi nhớ:** **Key ID chỉ là một phần của khóa tra cứu có phạm vi**, không phải chứng chỉ danh tính hoặc quyền tenant. Trong hệ thống HMAC multi-tenant, resolver phải tìm secret theo **audience + tenant + client + key ID + signing profile**, kiểm tra owner và lifecycle, rồi dựng canonical request ký **các định danh này cùng HTTP method/target/headers/body, timestamp và nonce**. Sau MAC, mới gán authenticated principal, đối chiếu route/resource tenant và thực hiện authorization. Replay store và idempotency cần namespace dựa trên principal đã được chứng thực, không lẫn với kid; gateway/HTTP2, key rotation, cache invalidation và public error policy đều phải được kiểm thử để tránh cross-tenant confusion.
+**Takeaway:** **Key ID is merely one component of a scoped lookup key**, not a certificate of identity or tenant authority. In multi-tenant HMAC systems, the resolver must look up secrets by **audience + tenant + client + key ID + signing profile**, check owner and lifecycle, and construct a canonical request signing **these identifiers alongside HTTP method/target/headers/body, timestamp, and nonce**. Only post-MAC should the system bind the authenticated principal, cross-check the route/resource tenant, and evaluate authorization. Replay stores and idempotency must namespace by the authenticated principal rather than conflating with `kid`; gateways/HTTP2, key rotation, cache invalidation, and public error policies must all be tested to prevent cross-tenant confusion.

@@ -1,244 +1,244 @@
-# Cây quyết định cho hành trình khôi phục tài khoản
+# Decision Trees for the Account Recovery Journey
 
-Trong chương **Recovery Journey** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, **recovery journey decision tree** là cây quyết định giúp hệ thống chọn đường khôi phục dựa trên tình huống mất quyền truy cập, bằng chứng còn sử dụng được và chính sách áp dụng cho hành động cần thực hiện.
+In the **Recovery Journey** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, a **recovery journey decision tree** is a decision tree that helps the system select a recovery path based on the access-loss scenario, usable remaining evidence, and the policy governing the requested action.
 
-Người dùng có thể quên mật khẩu, mất điện thoại chứa TOTP, không còn truy cập passkey hoặc nghi thiết bị đã bị chiếm. Những tình huống này không nên cùng dẫn đến một nút “bỏ MFA và đặt mật khẩu mới”. Mỗi đường phải có điều kiện vào, bước xác minh, phạm vi quyền và kết quả kết thúc rõ ràng.
+Users may forget their password, lose a phone containing TOTP, lose access to a passkey, or suspect device compromise. These situations should not all lead to a single "drop MFA and set a new password" button. Each path must have clear entry conditions, verification steps, permission scopes, and terminal outcomes.
 
-Một cây quyết định tốt giúp chủ tài khoản tìm được đường khả thi, đồng thời ngăn đối thủ chọn nhánh ít kiểm tra nhất để tạo quyền truy cập mới.
+A good decision tree helps the account owner find a viable path while preventing an adversary from choosing the least-checked branch to establish new access.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thông tin người dùng khai báo với bằng chứng đã được máy chủ xác minh.
-- Thiết kế cây quyết định cho việc mất mật khẩu, MFA, passkey hoặc thiết bị.
-- Tách nhánh đăng nhập bằng phương thức còn lại khỏi nhánh khôi phục khi không còn khả năng đăng nhập.
-- Xác định điểm chuyển sang xử lý nghi bị chiếm, xem xét thủ công hoặc kết thúc chưa đủ bằng chứng.
-- Gắn mỗi nhánh với quyền cụ thể thay vì cấp một phiên toàn quyền cho mọi trường hợp.
-- Chuyển cây quyết định thành trạng thái giao dịch có thể tiếp tục, hết hạn, hủy và hoàn tất an toàn.
+- Distinguish user-declared information from server-verified evidence.
+- Design decision trees for lost passwords, MFA, passkeys, or devices.
+- Separate signing in with a remaining method from recovery branches when no sign-in capability remains.
+- Identify transition points to suspected-compromise handling, manual review, or insufficient-evidence termination.
+- Bind each branch to specific permissions instead of granting an all-powerful session in every case.
+- Translate the decision tree into transaction states that can safely resume, expire, cancel, and complete.
 
-## 2. Cây quyết định giải quyết vấn đề gì?
+## 2. What Problem Does the Decision Tree Solve?
 
-Hãy xét ba người dùng:
+Consider three users:
 
-- An quên mật khẩu nhưng vẫn dùng được email và TOTP.
-- Bình mất điện thoại chứa TOTP nhưng còn passkey trên một khóa bảo mật khác.
-- Chi mất toàn bộ authenticator và nghi email đã bị chiếm.
+- An forgot her password but can still use her email and TOTP.
+- Binh lost his phone containing TOTP but still has a passkey on another security key.
+- Chi lost all authenticators and suspects her email has been compromised.
 
-Nếu cả ba chỉ được đưa đến biểu mẫu “nhận mã email để tắt MFA”, hệ thống vừa gây phiền cho Bình, vừa có thể tạo đường chiếm tài khoản của Chi. Nếu cả ba bị yêu cầu cung cấp TOTP, An và Bình còn có thể tìm cách xử lý nhưng Chi sẽ bị đưa vào ngõ cụt.
+If all three are only routed to a "get an email code to turn off MFA" form, the system both inconveniences Binh and may create a takeover path against Chi's account. If all three are required to provide TOTP, An and Binh can still find a way forward, whereas Chi is driven into a dead end.
 
-Cây quyết định cần phân biệt hai câu hỏi:
+The decision tree needs to distinguish two questions:
 
-1. **Người dùng muốn sửa vấn đề nào?** Đây là thông tin giúp định tuyến.
-2. **Người yêu cầu chứng minh được quyền gì?** Đây là căn cứ để cấp quyền.
+1. **Which problem does the user want to fix?** This information helps with routing.
+2. **What rights has the requester proven?** This is the basis for granting permissions.
 
-Câu trả lời “tôi mất điện thoại” chỉ hỗ trợ câu hỏi thứ nhất. Nó không tự chứng minh người yêu cầu là chủ tài khoản và không tự cho phép gỡ yếu tố thứ hai.
+The answer "I lost my phone" only helps with the first question. It does not by itself prove the requester is the account owner, and it does not authorize removing the second factor.
 
-### Cây quyết định và máy trạng thái có vai trò khác nhau
+### Decision Trees and State Machines Have Different Roles
 
-| Thành phần | Câu hỏi chính | Ví dụ |
+| Component | Primary question | Example |
 | --- | --- | --- |
-| Cây quyết định | Tiếp theo nên đi theo đường nào? | Còn authenticator sử dụng được thì thử xác minh theo đường đó |
-| Máy trạng thái | Giao dịch hiện ở đâu và được chuyển sang đâu? | Đã gửi mã nhưng chưa xác minh thì không được đặt lại credential |
-| Chính sách khôi phục | Bằng chứng nào đủ cho hành động nào? | Mã email có thể chỉ cho phép đổi mật khẩu, không cho phép gỡ MFA |
-| Giao diện hành trình | Người dùng thấy và thực hiện điều gì? | Hướng dẫn dùng phương thức khác hoặc quay lại khi đã chuẩn bị bằng chứng |
+| Decision tree | Which path should be taken next? | If a usable authenticator remains, try verifying via that path |
+| State machine | Where is the transaction now, and where may it transition? | Code sent but not verified means credentials cannot be reset |
+| Recovery policy | Which evidence suffices for which action? | An email code may only allow password change, not removing MFA |
+| Journey UI | What does the user see and do? | Guide them to use another method or return once evidence is ready |
 
-Cây đẹp trên giao diện không thay thế được chính sách và trạng thái phía máy chủ. Một nhánh chỉ an toàn khi API cũng từ chối mọi đường tắt vượt qua điều kiện của nhánh đó.
+A neat tree in the UI does not replace server-side policy and state. A branch is safe only when the API also rejects any shortcut bypassing that branch's conditions.
 
-## 3. Các đầu vào cần có trước khi phân nhánh
+## 3. Inputs Needed Before Branching
 
-Không cần thu thập mọi thông tin ngay từ đầu. Chỉ lấy dữ liệu cần cho bước hiện tại và phân biệt rõ dữ liệu do người yêu cầu gửi với dữ liệu đã kiểm chứng.
+There is no need to collect everything upfront. Gather only the data needed for the current step and clearly separate requester-submitted data from verified data.
 
-| Đầu vào | Nguồn | Vai trò | Giới hạn |
+| Input | Source | Role | Limitation |
 | --- | --- | --- | --- |
-| Vấn đề đang gặp | Người dùng lựa chọn | Chọn hướng giải thích và phương thức thử trước | Không phải bằng chứng sở hữu |
-| Định danh tài khoản | Người dùng nhập hoặc phiên đã xác thực | Liên kết nội bộ giao dịch với tài khoản nếu có | Không được dùng để công khai xác nhận tài khoản tồn tại |
-| Authenticator đang được thử | Lựa chọn của người dùng và dữ liệu đăng ký phía máy chủ | Xác định bước xác minh phù hợp | Chỉ được chấp nhận sau khi giao thức xác minh thành công |
-| Kênh khôi phục có trước | Hồ sơ đã được xác minh của tài khoản | Chọn nơi gửi bằng chứng nếu chính sách cho phép | Kênh vừa được nhập vào không tự trở thành kênh đáng tin |
-| Bối cảnh nghi bị chiếm | Khai báo và các tín hiệu được hệ thống thu thập hợp lệ | Điều chỉnh đường khôi phục và phạm vi xử lý | Khai báo không tự đủ để khóa hoặc thay đổi tài khoản của người khác |
-| Loại tài khoản, hành động yêu cầu | Dữ liệu máy chủ và giao dịch | Áp dụng chính sách phù hợp | Không tin giá trị client tự nhận là tài khoản có quyền thấp |
-| Bằng chứng đã xác minh | Kết quả kiểm tra phía máy chủ | Cho phép chuyển sang bước có quyền cao hơn | Phải còn hiệu lực, đúng tài khoản, giao dịch và phạm vi |
+| Problem encountered | User selection | Choose explanatory path and method to try first | Not proof of ownership |
+| Account identifier | User input or authenticated session | Internally link the transaction to an account if one exists | Must not be used to publicly confirm account existence |
+| Authenticator being tried | User selection and server enrollment data | Determine the appropriate verification step | Accepted only after the verification protocol succeeds |
+| Prior recovery channel | Verified account profile | Choose where to send evidence if policy allows | A newly entered channel does not automatically become trusted |
+| Suspected-compromise context | Declarations and legitimately collected system signals | Adjust recovery path and handling scope | Declaration alone is not enough to lock or alter someone else's account |
+| Account type, requested action | Server and transaction data | Apply appropriate policy | Do not trust a client-supplied value claiming a low-privilege account |
+| Verified evidence | Server-side check result | Allow transitioning to a higher-privilege step | Must still be valid, matching account, transaction, and scope |
 
-Ví dụ, người dùng chọn “tôi còn mã dự phòng” thì giao diện được phép mở bước nhập mã. Chỉ khi máy chủ xác minh mã hợp lệ, chưa dùng và đủ điều kiện cho hành động, giao dịch mới được chuyển tiếp.
+For example, if a user chooses "I still have a backup code," the UI is allowed to open the code entry step. Only once the server verifies the code is valid, unused, and eligible for the action does the transaction move forward.
 
-## 4. Cây quyết định tổng quát
+## 4. General Decision Tree
 
-Sơ đồ dưới đây mô tả một thiết kế minh họa. Mỗi sản phẩm cần lựa chọn đường được phép theo chính sách và những phương thức thực sự hỗ trợ.
+The diagram below depicts an illustrative design. Each product needs to select allowed paths according to policy and the methods it actually supports.
 
 ~~~mermaid
 flowchart TD
-    A[Bắt đầu từ điểm khôi phục chính thức] --> B[Xác định vấn đề và tạo ngữ cảnh giao dịch]
-    B --> C{Có khai báo hoặc tín hiệu nghi bị chiếm?}
-    C -- Có --> D[Đánh giá sự cố và tránh phụ thuộc duy nhất vào kênh bị nghi chiếm]
-    C -- Chưa ghi nhận --> E{Còn đường đăng nhập được chính sách chấp nhận?}
+    A[Start from official recovery point] --> B[Identify problem and create transaction context]
+    B --> C{Compromise report or signal?}
+    C -- Yes --> D[Assess incident and avoid sole reliance on suspected channel]
+    C -- None recorded --> E{Policy-accepted sign-in path remains?}
     D --> E
-    E -- Có --> F[Xác minh thực tế bằng phương thức còn lại]
-    F --> G{Đủ quyền cho thay đổi cần làm?}
-    G -- Có --> H[Cấp quyền giới hạn cho đúng thay đổi]
-    G -- Chưa đủ --> I{Còn bằng chứng khôi phục phù hợp?}
-    E -- Không --> I
-    F -- Không xác minh được --> I
-    I -- Có --> J[Xác minh bằng chứng trong giao dịch khôi phục]
-    J --> K{Đạt điều kiện của đường khôi phục?}
-    K -- Có --> H
-    K -- Chưa đủ --> L{Có quy trình xem xét được hỗ trợ?}
-    I -- Không --> L
-    L -- Có --> M[Chờ xem xét theo quy trình có kiểm soát]
-    M --> N{Yêu cầu được duyệt cho phạm vi cụ thể?}
-    N -- Có --> H
-    N -- Không --> O[Kết thúc hoặc bổ sung bằng chứng theo chính sách]
-    L -- Không --> O
-    H --> P[Thực hiện thay đổi và xử lý credential, session liên quan]
-    P --> Q[Thông báo kết quả và hướng dẫn truy cập tiếp theo]
+    E -- Yes --> F[Actually verify using remaining method]
+    F --> G{Sufficient authority for needed change?}
+    G -- Yes --> H[Grant scoped permission for exact change]
+    G -- Insufficient --> I{Suitable recovery evidence remains?}
+    E -- No --> I
+    F -- Verification failed --> I
+    I -- Yes --> J[Verify evidence within recovery transaction]
+    J --> K{Meets recovery path conditions?}
+    K -- Yes --> H
+    K -- Insufficient --> L{Supported review process exists?}
+    I -- No --> L
+    L -- Yes --> M[Await controlled review]
+    M --> N{Request approved for specific scope?}
+    N -- Yes --> H
+    N -->|No| O[Terminate or supplement evidence per policy]
+    L -- No --> O
+    H --> P[Apply change and handle related credentials, sessions]
+    P --> Q[Notify result and next access guidance]
 ~~~
 
-Sơ đồ không có cạnh “người dùng nói không còn gì nên cho phép bỏ kiểm tra”. Không có bằng chứng đủ điều kiện có thể dẫn đến xem xét, bổ sung bằng chứng hoặc kết thúc chưa khôi phục được.
+The diagram has no edge saying "user says nothing remains so skip checks." Having insufficient qualifying evidence can lead to review, providing additional evidence, or terminating without recovery.
 
-Cạnh “còn đường đăng nhập” cũng không có nghĩa chỉ cần một lần nhập mật khẩu đúng. Đường đó phải đáp ứng những yêu cầu xác thực hiện đang áp dụng cho tài khoản. Nếu thiếu MFA bắt buộc, việc biết mật khẩu chưa hoàn thành đường đăng nhập đó.
+Nor does the edge "sign-in path remains" mean a single correct password entry suffices. That path must meet the authentication requirements currently applied to the account. If mandatory MFA is missing, knowing the password does not complete that sign-in path.
 
-## 5. Các nhánh mất quyền truy cập thường gặp
+## 5. Common Access-Loss Branches
 
-### 5.1. Quên mật khẩu nhưng vẫn còn yếu tố khác
+### 5.1. Forgot Password While Retaining Another Factor
 
-Nếu dịch vụ hỗ trợ đặt lại mật khẩu, người dùng có thể đi qua kênh khôi phục được chính sách chấp nhận. Kết quả nên được mô tả đúng phạm vi: **được đặt lại mật khẩu**.
+If the service supports password resets, the user can proceed through a policy-accepted recovery channel. The outcome should be described with accurate scope: **password reset granted**.
 
-Nếu tài khoản vẫn yêu cầu TOTP sau khi đặt lại mật khẩu, hành trình cần nói rõ điều này. Không nên để người dùng hiểu rằng bước đặt lại đã giải quyết cả việc mất TOTP.
+If the account still requires TOTP after resetting the password, the journey must state this clearly. Users should not be led to believe the reset step also resolved losing TOTP.
 
-Một đường minh họa:
+An illustrative path:
 
-1. Người dùng chọn quên mật khẩu.
-2. Hệ thống xử lý yêu cầu với phản hồi công khai không làm lộ tài khoản tồn tại.
-3. Với tài khoản phù hợp, hệ thống gửi liên kết hoặc mã đến kênh đã xác minh theo chính sách.
-4. Máy chủ xác minh bằng chứng và cho đặt mật khẩu mới.
-5. Người dùng tiếp tục đăng nhập với các yêu cầu xác thực còn áp dụng.
+1. The user selects forgot password.
+2. The system processes the request with a public response that does not disclose account existence.
+3. For an eligible account, the system sends a link or code to a verified channel per policy.
+4. The server verifies the evidence and allows setting a new password.
+5. The user proceeds to sign in under remaining applicable authentication requirements.
 
-Nếu người dùng báo cũng mất yếu tố thứ hai, cần chuyển sang đường phù hợp cho cả hai vấn đề. Không tự bỏ MFA chỉ vì mật khẩu đã đổi thành công.
+If the user reports having also lost the second factor, transition to the path appropriate for both issues. Do not automatically drop MFA just because the password was changed successfully.
 
-### 5.2. Mất MFA nhưng còn phương thức đăng nhập khác
+### 5.2. Lost MFA While Retaining Another Sign-In Method
 
-Người dùng có thể mất TOTP trên điện thoại nhưng vẫn giữ một phương thức khác mà chính sách cho phép đăng nhập. Hành trình nên ưu tiên cho họ thử phương thức còn lại trước khi đẩy sang quy trình mất toàn bộ yếu tố.
+A user may lose TOTP on their phone but keep another method permitted by policy for sign-in. The journey should prioritize letting them try the remaining method before pushing them into an all-factors-lost workflow.
 
-Sau xác thực, hành động thay MFA vẫn cần đáp ứng chính sách của thay đổi nhạy cảm. Một phiên đăng nhập cũ không nhất thiết đủ; hệ thống có thể cần xác minh lại và kiểm tra bối cảnh sự cố.
+After authentication, the action of replacing MFA must still satisfy sensitive-change policy. An old sign-in session is not necessarily enough; the system may need re-verification and incident-context checks.
 
-Quyền được cấp có thể là “thay TOTP bị mất”, thay vì “được đổi email, thêm passkey và gỡ mọi yếu tố”. Phần thu hồi phiên hoặc vô hiệu hóa phương thức bị mất phải được xác định rõ theo chính sách.
+The granted permission might be "replace lost TOTP," rather than "allowed to change email, add passkey, and remove all factors." Session revocation or disabling of the lost factor must be clearly defined per policy.
 
-### 5.3. Không dùng được passkey trên thiết bị hiện tại
+### 5.3. Unable to Use Passkey on the Current Device
 
-Không sử dụng được một passkey trên thiết bị hiện tại chưa chứng minh người dùng mất mọi passkey. Hành trình có thể cho người dùng thử:
+Being unable to use a passkey on the current device does not prove the user lost every passkey. The journey can let the user try:
 
-- Authenticator khác đã đăng ký và còn sử dụng được.
-- Khóa bảo mật hoặc thiết bị khác mà dịch vụ hỗ trợ sử dụng để xác thực.
-- Passkey khả dụng qua cơ chế đồng bộ của hệ sinh thái, nếu người dùng vẫn truy cập được và dịch vụ hỗ trợ.
+- Another enrolled and still usable authenticator.
+- A security key or other device supported by the service for authentication.
+- A passkey available via ecosystem syncing, if the user still has access and the service supports it.
 
-Dịch vụ chỉ nên chấp nhận kết quả xác thực đúng giao thức. Câu nói “tôi đã khôi phục tài khoản đồng bộ” không tự là bằng chứng cho ứng dụng; người dùng vẫn phải thực hiện xác thực bằng credential được ứng dụng chấp nhận.
+The service should only accept protocol-compliant authentication results. Saying "I recovered my sync account" is not by itself evidence to the application; the user must still authenticate using a credential accepted by the application.
 
-Không hướng dẫn gửi khóa riêng của passkey qua email hoặc coi một tệp người dùng tải lên là bản thay thế mặc nhiên cho xác thực passkey.
+Do not instruct users to email passkey private keys or treat an uploaded user file as a default substitute for passkey authentication.
 
-Với tài khoản không dùng mật khẩu, hành trình không nên tự chuyển sang “đặt mật khẩu mới” nếu sản phẩm không có đường đó. Khôi phục có thể nhằm cho phép đăng ký authenticator mới sau khi đạt điều kiện, thay vì tạo thêm một phương thức ngoài thiết kế.
+For passwordless accounts, the journey should not automatically switch to "set a new password" if the product has no such path. Recovery may aim to allow enrolling a new authenticator once conditions are met, rather than creating an off-design authentication method.
 
-### 5.4. Mất thiết bị xác thực
+### 5.4. Lost Authenticator Device
 
-Một thiết bị có thể chứa nhiều thành phần: passkey, TOTP, email đang đăng nhập, mã dự phòng và phiên ứng dụng. Vì vậy, nhãn “mất thiết bị” phải được phân tích thành những quyền và bằng chứng thực sự bị ảnh hưởng.
+A single device can hold multiple items: passkeys, TOTP, signed-in email, backup codes, and app sessions. Therefore, the label "lost device" must be broken down into which rights and evidence are actually affected.
 
-Cần giúp người dùng xác định:
+Users should be helped to determine:
 
-- Có phương thức nào trên một môi trường khác còn sử dụng được không?
-- Kênh nhận thông báo hoặc bằng chứng có nằm trên chính thiết bị đã mất không?
-- Mã dự phòng có được lưu riêng hay cũng chỉ nằm trên thiết bị đó?
-- Có cần xử lý những phiên còn hoạt động trên thiết bị bị mất không?
+- Is there any method on another environment that still works?
+- Is the channel receiving notifications or evidence located on the lost device itself?
+- Are backup codes stored separately, or only on that device?
+- Do active sessions on the lost device need to be handled?
 
-Không nên yêu cầu người dùng nhận mã trên một thiết bị họ vừa khai báo không còn kiểm soát, rồi không cung cấp lựa chọn khác.
+Users should not be asked to receive a code on a device they just declared they no longer control without offering another option.
 
-Thiết bị mới là một tín hiệu bối cảnh cần đánh giá. Nó không tự chứng minh gian lận vì chủ tài khoản hợp lệ thường phải dùng thiết bị khác để khôi phục.
+A new device is a contextual signal to evaluate. It does not automatically prove fraud because legitimate account owners often have to use another device to recover.
 
-### 5.5. Còn mã dự phòng hoặc kênh khôi phục
+### 5.5. Retaining Backup Codes or a Recovery Channel
 
-Mã dự phòng, email hoặc số điện thoại có thể là các đường được chính sách hỗ trợ. Hành trình cần công bố điều kiện sử dụng theo cách dễ hiểu, nhưng máy chủ phải kiểm tra tính hợp lệ và phạm vi thật sự.
+Backup codes, email, or phone numbers can be policy-supported paths. The journey should clearly state usage conditions in understandable terms, while the server must verify real validity and scope.
 
-Đối với mã dự phòng, cần xử lý mã đã dùng, mã không hợp lệ, thử sai và việc hai yêu cầu cùng sử dụng một mã. Đối với liên kết khôi phục, cần kiểm tra hạn dùng, giao dịch, mục đích và trạng thái đã tiêu thụ.
+For backup codes, handle already-used codes, invalid codes, wrong guesses, and two requests attempting to use the same code. For recovery links, check expiration, transaction, purpose, and consumed state.
 
-Một email mới do người yêu cầu nhập có thể là nơi nhận thông tin liên lạc trong quy trình phù hợp, nhưng không tự chứng minh quyền với tài khoản cũ. Không được dùng quy trình vòng tròn: nhập email mới, nhận mã ở email đó, rồi coi mã là đủ để thay kênh khôi phục của tài khoản.
+A new email entered by the requester can serve as a communication contact in an appropriate process, but it does not by itself prove rights to the old account. Circular flows must not be used: entering a new email, receiving a code at that email, and treating that code as sufficient to change the account's recovery channel.
 
-### 5.6. Không còn đường tự phục vụ đủ điều kiện
+### 5.6. No Eligible Self-Service Path Remains
 
-Khi không còn authenticator, mã dự phòng hoặc kênh được chính sách chấp nhận, cần nói rõ lựa chọn thực tế:
+When no authenticator, backup code, or policy-accepted channel remains, state the realistic options clearly:
 
-- Bổ sung bằng chứng theo một đường khác đã được thiết kế.
-- Chuyển sang quy trình xem xét nếu sản phẩm có hỗ trợ.
-- Kết thúc với thông báo chưa đủ căn cứ khôi phục nếu không có đường phù hợp.
+- Provide supplementary evidence through another designed path.
+- Transition to a review process if supported by the product.
+- Terminate with a notice of insufficient grounds for recovery if no suitable path exists.
 
-Không nên hứa “hỗ trợ chắc chắn sẽ lấy lại tài khoản”. Một quy trình thủ công cũng cần bằng chứng và có thể không xác minh được người yêu cầu.
+Do not promise "support will definitely get your account back." A manual process also requires evidence and might fail to verify the requester.
 
-Đối với tài khoản không có căn cứ danh tính phù hợp để đối chiếu, việc yêu cầu giấy tờ có thể không giải quyết được quyền sở hữu. Sản phẩm cần xác định trước những đường được hỗ trợ thay vì thu thập thêm dữ liệu nhạy cảm mà không có mục đích xác minh rõ ràng.
+For accounts without a suitable identity basis for matching, asking for identity documents may not resolve ownership. The product needs to pre-define supported paths instead of collecting more sensitive data without a clear verification purpose.
 
-## 6. Nhánh nghi tài khoản hoặc thiết bị bị chiếm
+## 6. Suspected Account or Device Compromise Branch
 
-Nghi bị chiếm làm thay đổi mức tin cậy của bằng chứng. Nếu email bị chiếm, gửi mã đến email đó có thể tiếp tục trao quyền cho đối thủ. Nếu thiết bị bị xâm nhập, tạo bí mật mới trên thiết bị đó có thể khiến bí mật mới tiếp tục bị lộ.
+Suspected compromise changes the trust level of evidence. If email is compromised, sending a code to that email can continue empowering the adversary. If a device is compromised, creating a new secret on that device can lead to the new secret being exposed as well.
 
-Nhánh này nên xác định phạm vi sự cố và chọn bằng chứng không chỉ dựa vào môi trường bị nghi ảnh hưởng. Khi phù hợp, có thể hướng dẫn người dùng tiếp tục từ môi trường khác và dùng phương thức còn an toàn theo chính sách.
+This branch should scope the incident and choose evidence that does not rely solely on the environment suspected of being affected. When appropriate, users can be guided to continue from another environment and use a method still considered safe per policy.
 
-Tuy nhiên, dịch vụ thường không thể tự bảo đảm một thiết bị là sạch chỉ từ dữ liệu của một yêu cầu web. Cây quyết định cần làm việc với những gì có thể xác minh, không tạo một nhãn “thiết bị an toàn” chỉ vì người dùng bấm xác nhận.
+However, a service typically cannot guarantee a device is clean solely from web request data. The decision tree must work with what is verifiable, without creating a "safe device" label merely because the user clicked a confirmation.
 
-Một nguyên tắc khác là tránh tạo công cụ gây từ chối dịch vụ. Người bất kỳ nhập email và chọn “tài khoản bị chiếm” không nên tự động có quyền khóa vĩnh viễn tài khoản hoặc thu hồi mọi credential của người khác.
+Another principle is avoiding creating a denial-of-service tool. Anyone entering an email and choosing "account compromised" should not automatically gain permission to permanently lock someone else's account or revoke all their credentials.
 
-Những hành động có tác động lớn cần bằng chứng, điều kiện hoặc cơ chế kiểm soát tương ứng. Hệ thống vẫn có thể ghi nhận báo cáo, áp dụng biện pháp chống lạm dụng và cung cấp hướng dẫn phù hợp trước khi cấp quyền thay đổi.
+High-impact actions require matching evidence, conditions, or control mechanisms. The system can still log the report, apply anti-abuse measures, and provide appropriate guidance before granting change permissions.
 
-## 7. Thiết kế giao diện không làm lộ thông tin tài khoản
+## 7. Designing UI Without Leaking Account Information
 
-Cây quyết định thường bắt đầu khi người dùng chưa đăng nhập. Nếu nhập một email rồi giao diện hiển thị “tài khoản này có hai passkey, một TOTP và số điện thoại đuôi 1234”, hành trình có thể trở thành công cụ dò thông tin.
+Decision trees often start before the user is signed in. If entering an email causes the UI to display "this account has two passkeys, one TOTP, and a phone number ending in 1234," the journey can become an information disclosure tool.
 
-Ở phần công khai, có thể hỏi theo khả năng người dùng tự nhận biết, chẳng hạn:
+On the public side, questions can be framed around what the user knows themselves, such as:
 
-- “Bạn có thể thử phương thức đăng nhập khác không?”
-- “Bạn còn giữ mã khôi phục dự phòng không?”
-- “Bạn có nghi một kênh hoặc thiết bị đã bị chiếm không?”
+- "Can you try another sign-in method?"
+- "Do you still have your backup recovery codes?"
+- "Do you suspect a channel or device has been compromised?"
 
-Không cần xác nhận phương thức đó thực sự có trong tài khoản trước khi người yêu cầu đạt điều kiện được phép xem thông tin tương ứng.
+There is no need to confirm that such a method actually exists on the account before the requester meets the conditions to view the corresponding information.
 
-| Điểm trong hành trình | Cách diễn đạt hoặc xử lý minh họa |
+| Point in the journey | Illustrative phrasing or handling |
 | --- | --- |
-| Sau khi gửi yêu cầu qua định danh | “Nếu thông tin phù hợp với một tài khoản có thể khôi phục theo cách này, hướng dẫn sẽ được gửi.” |
-| Không dùng được phương thức hiện tại | Cho phép quay lại lựa chọn đường khác mà không xác nhận cấu hình riêng của tài khoản |
-| Mã hoặc liên kết không được chấp nhận | Thông báo không thể tiếp tục bằng bằng chứng này; hướng dẫn yêu cầu mới hoặc thử đường phù hợp |
-| Yêu cầu đang chờ xem xét | Hiển thị trạng thái qua cơ chế truy cập được phép, không qua mã hồ sơ dễ đoán công khai |
-| Hoàn tất đặt lại mật khẩu | Nêu rõ mật khẩu đã đổi và những bước đăng nhập tiếp theo còn cần thực hiện |
+| After submitting request via identifier | "If the information matches an account eligible for recovery this way, instructions will be sent." |
+| Cannot use current method | Allow returning to choose another path without confirming the account's specific configuration |
+| Code or link rejected | Inform that continuation with this evidence is not possible; guide to request a new one or try an appropriate path |
+| Request pending review | Display status via an authorized access mechanism, not a publicly guessable case ID |
+| Password reset completed | Clearly state the password changed and which remaining sign-in steps are still needed |
 
-Câu chữ chung không đủ nếu khác biệt mã phản hồi, thời gian xử lý, giới hạn thử hoặc các API phụ vẫn tiết lộ tài khoản tồn tại. Cần đánh giá toàn bộ hành vi quan sát được của phần công khai.
+Generic wording is not enough if differences in response codes, processing times, retry limits, or auxiliary APIs still reveal account existence. The entire observable behavior of the public surface must be evaluated.
 
-Chỉ hiển thị thông tin tài khoản theo quyền đã được xác minh và nhu cầu của bước hiện tại. Việc che một phần email hoặc số điện thoại không mặc nhiên làm cho thông tin đó an toàn để công khai.
+Display account information only according to verified permissions and the needs of the current step. Masking part of an email or phone number does not implicitly make that information safe for public exposure.
 
-## 8. Gắn cây quyết định với trạng thái giao dịch
+## 8. Binding the Decision Tree to Transaction States
 
-Mỗi giao dịch khôi phục nên có tài khoản đích, hành động, thời điểm tạo, thời hạn, phiên bản chính sách và trạng thái do máy chủ quản lý. Các trạng thái dưới đây chỉ là mô hình minh họa cho ứng dụng.
+Each recovery transaction should have a target account, action, creation time, expiration, policy version, and server-managed state. The states below are only an illustrative application model.
 
-| Trạng thái | Ý nghĩa | Chuyển tiếp hợp lệ minh họa |
+| State | Meaning | Illustrative valid transitions |
 | --- | --- | --- |
-| Đã khởi tạo | Giao dịch có ngữ cảnh nhưng chưa có quyền thay credential | Chờ bằng chứng, hết hạn hoặc hủy theo quyền |
-| Chờ bằng chứng | Đang chờ hoàn tất một bước xác minh | Chờ xem xét hoặc được cấp quyền nếu đạt điều kiện |
-| Chờ xem xét | Đã chuyển tới quy trình được hỗ trợ | Bổ sung bằng chứng, được duyệt, bị từ chối hoặc hết hạn |
-| Được cấp quyền giới hạn | Đủ điều kiện cho một hành động cụ thể trong thời hạn | Hoàn tất hành động, bị hủy, bị thu hồi quyền hoặc hết hạn |
-| Đã hoàn tất | Thay đổi đã được ghi nhận theo phạm vi được cấp | Không thực hiện lại thay đổi bằng cùng quyền đã dùng |
-| Đã hủy, hết hạn hoặc bị từ chối | Không còn được dùng giao dịch này để thay credential | Có thể khởi tạo yêu cầu khác theo chính sách |
+| Initialized | Transaction has context but no permission to change credentials | Await evidence, expire, or cancel per permission |
+| Awaiting evidence | Waiting to complete a verification step | Await review or grant permission if conditions are met |
+| Pending review | Transferred to a supported review process | Supplement evidence, approved, rejected, or expired |
+| Scoped permission granted | Eligible for a specific action within a time window | Complete action, cancelled, permission revoked, or expired |
+| Completed | Change recorded within the granted scope | Do not re-apply change using the same consumed grant |
+| Cancelled, expired, or rejected | Transaction can no longer be used to change credentials | Another request may be initiated per policy |
 
-Một số sự kiện phải được phân biệt:
+Certain events must be kept distinct:
 
-- Gửi email thành công không đồng nghĩa xác minh email thành công.
-- Nhập mã đúng không đồng nghĩa mã đủ để gỡ MFA.
-- Được duyệt thay một yếu tố không đồng nghĩa được thay mọi kênh.
-- Đổi credential thành công không đồng nghĩa mọi phiên cũ đã bị thu hồi.
-- Đăng ký authenticator mới không chứng minh quyết định chấp nhận người đăng ký ban đầu là đúng.
+- Successfully sending an email does not mean successfully verifying email ownership.
+- Entering a correct code does not mean the code is sufficient to remove MFA.
+- Approval to replace one factor does not mean permission to change all channels.
+- Changing a credential successfully does not mean all old sessions have been revoked.
+- Enrolling a new authenticator does not prove the initial decision to accept the registrant was right.
 
-### Các kiểm tra phải lặp lại ở thời điểm thực hiện thay đổi
+### Checks That Must Repeat at Change Execution Time
 
-Trước khi ghi thay đổi, máy chủ cần kiểm tra giao dịch vẫn còn hiệu lực, quyền chưa bị tiêu thụ hoặc thu hồi, hành động khớp phạm vi và các điều kiện cần thiết vẫn được đáp ứng.
+Before writing the change, the server needs to verify the transaction is still valid, the permission has not been consumed or revoked, the action matches scope, and required conditions remain satisfied.
 
-Việc tiêu thụ quyền và thay đổi credential phải được xử lý nhất quán để hai yêu cầu đồng thời không cùng dùng một quyền một lần. Không chỉ đánh dấu “đã xác minh” trong trình duyệt rồi cho API thay đổi chạy mà không kiểm tra.
+Grant consumption and credential modification must be handled consistently so two concurrent requests cannot use the same one-time permission. Never merely mark "verified" in the browser and let the modification API run unchecked.
 
-Các tác vụ liên quan như thu hồi phiên và gửi thông báo cần có trạng thái xử lý rõ ràng. Giao diện không nên tuyên bố “mọi thiết bị khác đã đăng xuất” nếu hệ thống chưa thực thi hoặc chưa có cơ chế bảo đảm điều đó.
+Related tasks such as session revocation and sending notifications need clear processing states. The UI should not claim "all other devices signed out" if the system has not executed or guaranteed it.
 
-## 9. Mã giả định tuyến phía máy chủ
+## 9. Server-Side Routing Pseudocode
 
-Mã giả sau minh họa việc phân nhánh từ trạng thái đã kiểm chứng. Nó không quy định một chính sách dùng chung cho mọi sản phẩm.
+The following pseudocode illustrates branching from verified state. It does not prescribe a universal policy for all products.
 
 ~~~text
 chooseRecoveryStep(transaction, verifiedState, policy):
@@ -279,125 +279,125 @@ chooseRecoveryStep(transaction, verifiedState, policy):
     return END_WITH_INSUFFICIENT_EVIDENCE
 ~~~
 
-Ở đây, **verifiedState** là dữ liệu do máy chủ hình thành sau kiểm tra, không phải tập cờ do client gửi lên. Một giá trị như “hasBackupCode=true” từ trình duyệt chỉ có thể là lựa chọn giao diện, không phải bằng chứng đã được chấp nhận.
+Here, **verifiedState** is data constructed by the server after validation, not a set of flags sent by the client. A value like "hasBackupCode=true" from the browser can only be a UI choice, not accepted evidence.
 
-Khi người dùng muốn đổi từ “đặt lại mật khẩu” sang “thay email khôi phục”, phải tạo hoặc đánh giá lại phạm vi theo chính sách. Không tái sử dụng quyền của hành động trước một cách tự động.
+When a user wants to switch from "reset password" to "change recovery email," scope must be re-created or re-evaluated against policy. Do not automatically reuse authority from the previous action.
 
-Các nhánh có thể áp dụng giới hạn thử, thời gian chờ và thông báo. Các kiểm soát này giảm lạm dụng hoặc tạo cơ hội phát hiện; chúng không thay thế bằng chứng còn thiếu.
+Branches can apply retry limits, waiting periods, and notifications. These controls reduce abuse or create detection opportunities; they do not substitute for missing evidence.
 
-## 10. Xử lý các đoạn hành trình dễ gây vòng lặp
+## 10. Handling Journey Segments Prone to Loops
 
-### 10.1. Người dùng không nhận được mã
+### 10.1. User Does Not Receive the Code
 
-Cần có lựa chọn kiểm tra hướng dẫn, gửi lại theo giới hạn hoặc thử đường khác nếu chính sách cho phép. Không yêu cầu người dùng xác nhận thông tin bí mật qua một kênh hỗ trợ tùy tiện.
+There should be options to check instructions, rate-limited resend, or try another path if policy permits. Do not ask users to confirm secret information via an arbitrary support channel.
 
-Hệ thống cần quy tắc rõ cho mã cũ và mã mới: mã nào còn hiệu lực, thời hạn nào áp dụng và mã nào bị vô hiệu hóa. Hướng dẫn phải nhất quán với quy tắc thực tế để tránh người dùng thử một mã đã mất hiệu lực mà không biết.
+The system needs clear rules for old versus new codes: which code remains valid, which deadline applies, and which code is invalidated. Instructions must stay consistent with actual rules to prevent users from unknowingly trying an invalidated code.
 
-Đường gửi lại cần chống quấy rối kênh liên hệ và không tự làm mất một giao dịch hợp lệ chỉ vì người ngoài liên tục gửi yêu cầu mới.
+The resend path must guard against harassing the contact channel and must not automatically invalidate a valid transaction just because an outsider keeps sending new requests.
 
-### 10.2. Người dùng mở liên kết trên thiết bị khác
+### 10.2. User Opens the Link on Another Device
 
-Không nên coi trường hợp này mặc nhiên là gian lận; việc chuyển thiết bị có thể là chủ đích để tránh thiết bị bị mất hoặc bị nghi chiếm.
+This case should not be treated as fraud by default; switching devices may be intentional to avoid a lost or suspected-compromised device.
 
-Tuy nhiên, phải tuân theo thiết kế ràng buộc của đường khôi phục. Nếu giao dịch yêu cầu một ngữ cảnh cụ thể, cần hướng dẫn cách tiếp tục hoặc khởi tạo lại theo chính sách. Không âm thầm bỏ ràng buộc chỉ để liên kết luôn hoạt động.
+However, the binding design of the recovery path must be respected. If the transaction requires a specific context, guide the user on how to continue or re-initiate per policy. Never silently drop bindings just so links always work.
 
-### 10.3. Người dùng mở nhiều tab hoặc bấm hoàn tất nhiều lần
+### 10.3. User Opens Multiple Tabs or Clicks Complete Multiple Times
 
-Mọi tab phải dựa trên cùng trạng thái máy chủ. Khi một quyền đã được dùng, tab còn lại không được thay credential thêm lần nữa bằng quyền đó.
+All tabs must rely on the same server state. Once a grant has been consumed, the other tab must not modify credentials a second time using that grant.
 
-Một lần gửi lại cùng yêu cầu đã hoàn tất có thể trả về kết quả hiện có nếu thiết kế cho phép, nhưng không được lặp lại tác động. Việc nhận được phản hồi mạng chậm không có nghĩa thay đổi chưa xảy ra.
+Resubmitting an already-completed request can return the existing result if the design allows, but it must not repeat the side effect. Receiving a slow network response does not mean the change has not occurred.
 
-### 10.4. Người dùng quay lại sau một khoảng thời gian
+### 10.4. User Returns After Some Time
 
-Giao dịch có thể hết hạn, bằng chứng không còn đủ mới hoặc bối cảnh rủi ro đã thay đổi. Cần nói rõ bước nào phải làm lại và giữ đúng những gì vẫn được phép sử dụng.
+The transaction may have expired, evidence may no longer be fresh enough, or the risk context may have changed. State clearly which steps must be redone and preserve only what is still permitted to use.
 
-Nếu cho phép tiếp tục giao dịch, thông tin tiếp tục phải được bảo vệ và có phạm vi phù hợp. Một mã hồ sơ dễ đoán không được trở thành quyền thay đổi tài khoản.
+If transaction continuation is allowed, continuation credentials must be protected and properly scoped. A guessable case ID must not become permission to modify an account.
 
-### 10.5. Người dùng muốn hủy
+### 10.5. User Wants to Cancel
 
-Hủy phải là một chuyển trạng thái được kiểm soát. Một thao tác công khai không có bằng chứng không nên có quyền hủy mọi giao dịch hợp lệ của một tài khoản khác.
+Cancellation must be a controlled state transition. An unauthenticated public action should not be allowed to cancel every valid transaction of another account.
 
-Sau khi hủy, các quyền của giao dịch đó không còn được dùng. Nếu thay đổi đã hoàn tất, nút “hủy” không tự đảo ngược credential; cần xử lý theo đường sự cố hoặc thay đổi tiếp theo phù hợp.
+After cancellation, that transaction's grants can no longer be used. If the change has already completed, a "cancel" button does not automatically revert credentials; handle it through incident response or an appropriate subsequent change.
 
-## 11. Điểm chuyển sang hỗ trợ hoặc xem xét
+## 11. Handoff Points to Support or Review
 
-“Liên hệ hỗ trợ” phải là một nhánh có quy trình, không phải lối thoát khỏi chính sách.
+"Contact support" must be a process-governed branch, not an escape hatch from policy.
 
-Một điểm chuyển giao rõ ràng cần xác định:
+A clear handoff point needs to specify:
 
-- Những loại tài khoản và tình huống được hỗ trợ.
-- Bằng chứng nào cần bổ sung và mục đích của từng loại.
-- Nhân viên được xem dữ liệu gì, được quyết định gì và hành động nào cần phê duyệt khác.
-- Cách người dùng theo dõi trạng thái mà không làm lộ dữ liệu cho người khác.
-- Điều kiện duyệt, từ chối, hết hạn hoặc yêu cầu bổ sung.
-- Phạm vi quyền được cấp sau khi duyệt và cách ghi nhận quyết định.
+- Which account types and scenarios are supported.
+- Which supplementary evidence is needed and the purpose of each item.
+- What data agents may view, what they may decide, and which actions require other approvals.
+- How users track status without exposing data to others.
+- Conditions for approval, rejection, expiration, or requesting more information.
+- The scope of permissions granted after approval and how decisions are recorded.
 
-Không yêu cầu người dùng gửi mật khẩu, OTP đang dùng hoặc mã khôi phục dự phòng cho nhân viên qua chat để “kiểm tra hộ”. Nếu một bằng chứng cần được sử dụng, nên sử dụng đúng bước xác minh được thiết kế cho nó.
+Do not ask users to send passwords, active OTPs, or backup recovery codes to agents over chat to "check for them." If evidence needs to be used, use the verification step designed for it.
 
-Nhân viên biết nhiều thông tin hồ sơ của người yêu cầu cũng chưa tự chứng minh quyền sở hữu. Đối thủ có thể biết các thông tin đó từ dữ liệu bị lộ hoặc phiên đã bị chiếm.
+An agent knowing plenty of profile details about the requester also does not by itself prove ownership. An adversary may know those details from leaked data or a compromised session.
 
-Thời gian chờ và thông báo tới kênh cũ có thể hỗ trợ phát hiện, nhưng không có phản đối không đồng nghĩa yêu cầu hợp lệ. Chủ tài khoản bị mất quyền có thể không còn nhận được thông báo.
+Waiting periods and notifications to old channels can assist detection, but lack of objection does not mean the request is legitimate. An account owner who has lost access may no longer be receiving notifications.
 
-## 12. Bốn hành trình minh họa
+## 12. Four Illustrative Journeys
 
-### Trường hợp A: Quên mật khẩu, vẫn giữ TOTP
+### Case A: Forgot Password, Still Has TOTP
 
-An chọn quên mật khẩu. Theo chính sách minh họa của dịch vụ, An nhận liên kết qua email đã xác minh, đặt mật khẩu mới và quay lại đăng nhập với TOTP.
+An selects forgot password. Under the service's illustrative policy, An receives a link via verified email, sets a new password, and returns to sign in with TOTP.
 
-**Điểm kết thúc:** mật khẩu được thay; yêu cầu TOTP vẫn còn. Nếu An không dùng được TOTP, hành trình tiếp tục sang đường mất MFA, không tự gỡ yếu tố đó.
+**Endpoint:** the password is changed; the TOTP requirement remains. If An cannot use TOTP, the journey proceeds to the lost-MFA path rather than automatically removing that factor.
 
-### Trường hợp B: Mất điện thoại, còn khóa bảo mật
+### Case B: Lost Phone, Still Has Security Key
 
-Bình không nhận được TOTP trên điện thoại đã mất nhưng còn passkey trên khóa bảo mật khác. Bình dùng phương thức đó để xác thực theo yêu cầu, rồi thực hiện giao dịch thay TOTP bị mất.
+Binh cannot receive TOTP on his lost phone but still has a passkey on another security key. Binh uses that method to authenticate as required, then executes a transaction to replace the lost TOTP.
 
-**Điểm kết thúc:** phương thức bị mất được xử lý theo chính sách; quyền thay email không được cấp kèm một cách tự động. Các phiên trên thiết bị mất được xử lý theo phạm vi sự cố.
+**Endpoint:** the lost factor is handled per policy; permission to change email is not automatically bundled with it. Sessions on the lost device are handled per incident scope.
 
-### Trường hợp C: Tài khoản không dùng mật khẩu, mất mọi passkey
+### Case C: Passwordless Account, Lost All Passkeys
 
-Chi không còn passkey nào sử dụng được và không có mã dự phòng. Chi chỉ còn email liên hệ.
+Chi has no usable passkey remaining and no backup codes. Chi only has a contact email.
 
-Nếu chính sách không chấp nhận email đơn lẻ để đăng ký authenticator mới, giao dịch phải chuyển sang đường xem xét được hỗ trợ hoặc kết thúc chưa đủ bằng chứng. Không tự tạo đường đặt mật khẩu chỉ vì biểu mẫu quên mật khẩu đã có sẵn trong sản phẩm.
+If policy does not accept email alone to enroll a new authenticator, the transaction must move to a supported review path or terminate with insufficient evidence. Do not create a password-setting path simply because a forgot-password form already exists in the product.
 
-**Điểm kết thúc:** chưa có quyền truy cập mới cho tới khi đạt điều kiện. Hành trình mô tả đúng giới hạn thay vì hứa sẽ lấy lại tài khoản bằng mọi giá.
+**Endpoint:** no new access is granted until conditions are met. The journey accurately describes limits instead of promising to recover the account at all costs.
 
-### Trường hợp D: Nghi email và thiết bị cùng bị chiếm
+### Case D: Suspected Compromise of Both Email and Device
 
-Dung báo trình duyệt có dấu hiệu bị kiểm soát, email cũng có thể bị truy cập trái phép. Dung còn một mã dự phòng được lưu riêng trước sự cố.
+Dung reports signs of browser control and that email may also have been accessed without authorization. Dung still has a backup code stored separately before the incident.
 
-Hệ thống cho phép thử đường dùng mã dự phòng nếu chính sách hỗ trợ, kiểm tra mã trong giao dịch và cân nhắc những điều kiện liên quan. Nó không coi mã email gửi đến cùng môi trường bị nghi chiếm là lớp xác minh độc lập.
+The system allows trying the backup-code path if policy supports it, validates the code within the transaction, and weighs relevant conditions. It does not treat an email code sent to the same suspected-compromised environment as an independent verification layer.
 
-**Điểm kết thúc:** nếu đủ điều kiện, chỉ cấp quyền đã được duyệt và xử lý credential, session liên quan. Nếu chưa đủ, yêu cầu được giữ lại hoặc chuyển xem xét; việc Dung đã thử nhiều phương thức không tự nâng mức tin cậy.
+**Endpoint:** if eligible, grant only the approved permission and handle related credentials and sessions. If insufficient, hold or escalate the request for review; the fact that Dung tried multiple methods does not automatically raise trust.
 
-## 13. Đánh giá chất lượng hành trình
+## 13. Evaluating Journey Quality
 
-Một hành trình có thể trông thuận tiện nhưng vẫn sai nếu một nhánh dự phòng cấp quyền quá rộng. Ngược lại, một hành trình có nhiều kiểm tra nhưng không có đường thực tế cho người mất thiết bị cũng có thể khiến chủ tài khoản bị mắc kẹt.
+A journey can look convenient yet still be wrong if a fallback branch grants overly broad permissions. Conversely, a journey with many checks but no realistic path for someone who lost a device can leave legitimate account owners stranded.
 
-| Góc nhìn | Điều cần quan sát | Cách diễn giải |
+| Perspective | What to observe | How to interpret |
 | --- | --- | --- |
-| Khả năng hoàn tất | Tỷ lệ hoàn tất theo từng đường và tình huống mất quyền | Giúp tìm các đường gây ngõ cụt hoặc hướng dẫn khó hiểu |
-| Bỏ dở | Bước người dùng thường dừng lại | Có thể do không còn bằng chứng, lỗi gửi hoặc giao diện; cần phân biệt nguyên nhân |
-| An toàn | Dấu hiệu khôi phục trái phép, thêm authenticator lạ hoặc yêu cầu vượt phạm vi | Giúp phát hiện nhánh dự phòng làm yếu chính sách |
-| Hỗ trợ | Số lần chuyển xem xét, thời gian chờ và lý do từ chối | Phản ánh chất lượng đường tự phục vụ và quy trình xử lý |
-| Vận hành | Lỗi gửi, bằng chứng hết hạn, xung đột trạng thái và tác vụ thu hồi chưa hoàn tất | Giúp phân biệt lỗi hệ thống với quyết định chính sách |
-| Khả năng tiếp cận | Người dùng có thực hiện được bước cần thiết khi mất thiết bị hoặc có hạn chế thao tác không? | Cần lựa chọn khả thi mà vẫn giữ các điều kiện cấp quyền |
+| Completion capability | Completion rates by path and access-loss scenario | Helps spot dead-end paths or confusing instructions |
+| Abandonment | Steps where users frequently stop | Could be due to missing evidence, delivery failures, or UI; distinguish causes |
+| Safety | Signs of unauthorized recovery, unfamiliar authenticators added, or out-of-scope requests | Helps detect fallback branches that weaken policy |
+| Support | Escalations to review, wait times, and rejection reasons | Reflects quality of self-service paths and review procedures |
+| Operations | Delivery errors, expired evidence, state conflicts, and incomplete revocation jobs | Helps distinguish system errors from policy decisions |
+| Accessibility | Can users complete required steps when missing a device or facing interaction constraints? | Viable options are needed while preserving grant conditions |
 
-Việc đo lường phải tránh ghi token, OTP, mã dự phòng, cookie và tài liệu nhạy cảm vào log phân tích. Dữ liệu sự kiện nên đủ giải thích đường đi và quyết định, theo quyền truy cập và thời hạn lưu phù hợp.
+Measurement must avoid writing tokens, OTPs, backup codes, cookies, and sensitive documents to analytics logs. Event data should be enough to explain paths and decisions under appropriate access controls and retention periods.
 
-Không tối ưu riêng số lần bấm hoặc tỷ lệ hoàn tất. Nếu tăng hoàn tất bằng cách cho mọi yêu cầu qua email đều gỡ được MFA, cây đã thay đổi mức bảo vệ của tài khoản.
+Do not optimize solely for click counts or completion rate. If completion rises by letting any email request remove MFA, the tree has altered the account's protection level.
 
-## 14. Danh sách kiểm tra khi thiết kế cây
+## 14. Tree Design Checklist
 
-Một cây quyết định đủ rõ để triển khai cần trả lời được các câu hỏi sau:
+A decision tree clear enough for implementation needs to answer the following questions:
 
-- Tình huống người dùng chọn là dữ liệu định tuyến hay bằng chứng cấp quyền?
-- Còn đường đăng nhập hợp lệ nào trước khi cần khôi phục đầy đủ không?
-- Mỗi cạnh chuyển tiếp yêu cầu điều kiện nào được máy chủ xác minh?
-- Bằng chứng có phụ thuộc vào chính thiết bị hoặc kênh đang bị nghi chiếm không?
-- Phần công khai có làm lộ tài khoản, danh sách authenticator hoặc kênh liên hệ không?
-- Mỗi đường cấp đúng hành động nào, trong thời hạn nào và tiêu thụ quyền ra sao?
-- Có đường xử lý khi không nhận mã, hết hạn, mở nhiều tab, đổi thiết bị hoặc muốn hủy không?
-- Khi không đủ bằng chứng, hệ thống chuyển xem xét hay kết thúc thế nào?
-- Sau thay đổi, credential, session, thông báo và quyền còn lại được xử lý ra sao?
-- Người dùng có hiểu rõ vấn đề nào đã giải quyết và bước đăng nhập nào vẫn còn không?
+- Is the user-selected scenario treated as routing data or grant-authorizing evidence?
+- Does any valid sign-in path remain before full recovery is needed?
+- What server-verified conditions does each transition edge require?
+- Does the evidence depend on the very device or channel suspected of compromise?
+- Does the public surface leak account existence, authenticator lists, or contact channels?
+- Exactly which action does each path grant, for how long, and how is the grant consumed?
+- Is there handling for undelivered codes, expiration, multiple tabs, device switches, or cancellation?
+- When evidence is insufficient, how does the system escalate to review or terminate?
+- After the change, how are credentials, sessions, notifications, and remaining rights handled?
+- Does the user clearly understand which issue was resolved and which sign-in steps remain?
 
-Giá trị của recovery journey decision tree nằm ở việc nối tình huống mất quyền với bằng chứng có thể xác minh và hành động được cho phép. Mỗi nhánh phải đưa người dùng đến một kết quả rõ ràng: tiếp tục với bằng chứng phù hợp, được thực hiện đúng thay đổi, chờ xử lý hoặc chưa đủ căn cứ để khôi phục.
+The value of a recovery journey decision tree lies in connecting an access-loss scenario with verifiable evidence and permitted actions. Every branch must lead the user to a clear outcome: proceed with appropriate evidence, perform the exact change, await processing, or conclude there are insufficient grounds for recovery.

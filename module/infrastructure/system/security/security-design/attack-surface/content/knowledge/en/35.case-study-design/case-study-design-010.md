@@ -1,84 +1,84 @@
-# Thiết kế monitoring
+# Designing Monitoring
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Thiết kế case study**. Bài học hướng dẫn cách thiết kế monitoring để phát hiện thay đổi và hành vi bất thường trên bề mặt tấn công của ứng dụng, API, cloud, danh tính, mạng và chuỗi cung ứng. Một thiết kế tốt liên kết tài sản quan trọng với tín hiệu có thể quan sát, quy tắc phát hiện, người chịu trách nhiệm và hành động phản hồi; đồng thời xác định khoảng trống telemetry để tránh nhầm lẫn giữa “không có cảnh báo” và “không có rủi ro”.
+In module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, this lesson belongs to the **Case Study Design** chapter. It guides how to design monitoring to detect changes and anomalous behavior across the attack surface of applications, APIs, cloud, identities, networks, and the supply chain. A solid design links critical assets to observable signals, detection rules, accountable owners, and response actions, while identifying telemetry gaps to avoid confusing "no alerts" with "no risk."
 
-## 1. Monitoring attack surface là gì?
+## 1. What Is Attack-Surface Monitoring?
 
-**Attack-surface monitoring** là hoạt động thu thập, phân tích và cảnh báo về trạng thái phơi bày, thay đổi cấu hình, luồng kết nối và hành vi liên quan đến các điểm vào của hệ thống. Monitoring giúp nhận biết khi tài sản mới xuất hiện, endpoint mở rộng quyền truy cập, credential được sử dụng bất thường hoặc một kiểm soát bảo mật ngừng hoạt động.
+**Attack-surface monitoring** is the activity of collecting, analyzing, and alerting on exposure state, configuration changes, connection flows, and behaviors related to system entry points. Monitoring helps detect when new assets appear, endpoints widen access permissions, credentials are used abnormally, or a security control stops working.
 
-Monitoring không chỉ theo dõi uptime hoặc CPU. Nó cần quan sát cả:
+Monitoring is not limited to tracking uptime or CPU. It must also observe:
 
-- **Asset exposure:** domain, IP, listener, API route, storage, cloud resource và dịch vụ public.
-- **Identity:** đăng nhập, cấp quyền, thay đổi role, token, service account và trust relationship.
-- **Network and traffic:** ingress, egress, east-west connection, DNS, firewall decision và data transfer.
-- **Application and API:** request pattern, authentication failure, authorization denial, error, abuse và thay đổi schema.
-- **Data access:** truy cập, export, download, thay đổi quyền và hành vi bất thường trên kho dữ liệu.
-- **Configuration and lifecycle:** drift, resource creation/deletion, policy change, certificate và decommission.
-- **Supply chain:** repository, build runner, artifact, dependency, signing và deployment event.
-- **Security control health:** agent, audit source, log forwarding, alert pipeline và policy enforcement.
+- **Asset exposure:** domains, IPs, listeners, API routes, storage, cloud resources, and public services.
+- **Identity:** logins, privilege grants, role changes, tokens, service accounts, and trust relationships.
+- **Network and traffic:** ingress, egress, east-west connections, DNS, firewall decisions, and data transfers.
+- **Application and API:** request patterns, authentication failures, authorization denials, errors, abuse, and schema changes.
+- **Data access:** reads, exports, downloads, permission changes, and anomalous behavior on data stores.
+- **Configuration and lifecycle:** drift, resource creation/deletion, policy changes, certificates, and decommissions.
+- **Supply chain:** repositories, build runners, artifacts, dependencies, signing, and deployment events.
+- **Security control health:** agents, audit sources, log forwarding, alert pipelines, and policy enforcement.
 
-## 2. Bắt đầu từ mục tiêu và rủi ro
+## 2. Starting from Objectives and Risks
 
-Không nên tạo alert chỉ vì một log field có sẵn. Trước tiên, xác định mục tiêu phát hiện và rủi ro cần giảm:
+Do not create alerts simply because a log field exists. First define detection objectives and risks to reduce:
 
-1. Tài sản hoặc attack path nào cần được bảo vệ?
-2. Sự kiện nào cho thấy exposure hoặc quyền đã thay đổi?
-3. Hành vi nào có thể là dấu hiệu dò quét, khai thác, di chuyển ngang hoặc exfiltration?
-4. Kiểm soát nào có thể bị tắt hoặc bị bypass?
-5. Ai cần nhận cảnh báo và hành động nào cần thực hiện?
-6. Tín hiệu nào đủ để phân biệt hoạt động bình thường với sự kiện đáng điều tra?
+1. Which assets or attack paths must be protected?
+2. Which events indicate exposure or privileges have changed?
+3. Which behaviors could signal scanning, exploitation, lateral movement, or exfiltration?
+4. Which controls could be disabled or bypassed?
+5. Who must receive alerts and what actions must be taken?
+6. Which signals suffice to distinguish normal operations from events worth investigating?
 
-Ví dụ mục tiêu: phát hiện security group mở cổng quản trị ra Internet; phát hiện service account được cấp quyền wildcard; phát hiện API có tỷ lệ authorization denial tăng bất thường; phát hiện workload mới truy cập database ngoài baseline; phát hiện audit log của cloud account quan trọng ngừng gửi.
+Example objectives: detect a security group opening a management port to the Internet; detect a service account granted wildcard permissions; detect an API experiencing an abnormal spike in authorization denials; detect a new workload accessing a database outside baseline; detect audit logs from a critical cloud account stopping transmission.
 
-Mỗi mục tiêu nên gắn với tài sản, threat scenario, mức ưu tiên, nguồn dữ liệu và tiêu chí phát hiện. Điều này giúp review xem monitoring có thực sự bao phủ rủi ro hay chỉ thu thập log chung chung.
+Each objective should tie to assets, threat scenarios, priority, data sources, and detection criteria. This helps review whether monitoring truly covers risks rather than merely collecting generic logs.
 
-## 3. Xác định tài sản và phạm vi monitoring
+## 3. Defining Assets and Monitoring Scope
 
-Tài sản cần được theo dõi theo mức quan trọng và exposure. Một inventory tối thiểu nên có:
+Assets must be monitored according to criticality and exposure. A minimal inventory should include:
 
-| Nhóm tài sản | Thuộc tính cần theo dõi |
+| Asset Group | Attributes to Monitor |
 |---|---|
-| Public endpoint | Hostname, IP, port, route, certificate, DNS và nguồn truy cập |
-| API/application | Service, version, route, auth mode, error, rate và owner |
-| Cloud resource | Account/project, region, resource ID, public access và policy |
-| Identity | Principal, role, group, scope, credential, federation và session |
-| Network | Security group, firewall, route, ingress/egress và flow |
-| Data store | Database, bucket, key, access policy, export và backup |
-| Workload | VM, container, pod, serverless function, service identity và image |
-| Supply chain | Repository, branch, runner, registry, artifact và deploy pipeline |
-| Security control | Agent, audit log, policy engine, alert route và telemetry heartbeat |
+| Public endpoint | Hostname, IP, port, route, certificate, DNS, and access sources |
+| API/application | Service, version, route, auth mode, errors, rate, and owner |
+| Cloud resource | Account/project, region, resource ID, public access, and policies |
+| Identity | Principal, role, group, scope, credentials, federation, and sessions |
+| Network | Security groups, firewalls, routes, ingress/egress, and flows |
+| Data store | Databases, buckets, keys, access policies, exports, and backups |
+| Workload | VMs, containers, pods, serverless functions, service identities, and images |
+| Supply chain | Repositories, branches, runners, registries, artifacts, and deploy pipelines |
+| Security control | Agents, audit logs, policy engines, alert routes, and telemetry heartbeats |
 
-Mỗi tài sản cần owner, môi trường, criticality, data classification, lifecycle và quan hệ phụ thuộc. Nếu inventory không có owner hoặc định danh ổn định, cảnh báo sẽ khó được phân công và xử lý chính xác.
+Every asset needs an owner, environment, criticality, data classification, lifecycle, and dependencies. If the inventory lacks owners or stable identifiers, alerts are hard to route and resolve accurately.
 
-Phân biệt production, staging, development và sandbox. Không áp dụng cùng ngưỡng cho mọi môi trường nếu mức traffic, exposure và hậu quả khác nhau. Tài sản dùng chung hoặc thuộc nhà cung cấp cần được đánh dấu để xác định quyền quan sát và giới hạn dữ liệu.
+Distinguish production, staging, development, and sandbox. Do not apply identical thresholds across all environments when traffic levels, exposure, and consequences differ. Shared or vendor-operated assets must be flagged to clarify visibility permissions and data limits.
 
-## 4. Xây dựng monitoring coverage matrix
+## 4. Building a Monitoring Coverage Matrix
 
-Coverage matrix liên kết rủi ro với tín hiệu và hành động. Ví dụ:
+A coverage matrix links risks to signals and actions. Example:
 
-| Rủi ro / use case | Nguồn telemetry | Tín hiệu phát hiện | Hành động ban đầu |
+| Risk / Use Case | Telemetry Source | Detection Signal | Initial Action |
 |---|---|---|---|
-| Public exposure mới | Cloud audit, resource inventory, DNS | Public IP, listener hoặc storage policy mới | Xác minh change record và owner; hạn chế exposure nếu trái phép |
-| Quyền IAM tăng bất thường | IAM audit, identity provider | Role mới, wildcard action, trust policy thay đổi | Kiểm tra actor, approval và phạm vi quyền |
-| API abuse | API gateway, WAF, application log | Request burst, auth failure, route probing | Rate limit, xác minh nguồn và bảo vệ account |
-| Cross-tenant access | Application audit, authorization log | Denial/allow pattern bất thường, object access ngoài tenant | Điều tra principal, resource và query scope |
-| Data exfiltration | Storage audit, flow log, DLP | Export lớn, download bất thường, egress mới | Giới hạn luồng, bảo toàn log và đánh giá dữ liệu |
-| Lateral movement | Network flow, EDR, workload identity | Kết nối east-west mới hoặc admin protocol bất thường | Cô lập workload và kiểm tra credential |
-| Config drift | IaC state, cloud config, audit event | Observed state khác desired state | Xác minh thay đổi và khôi phục theo quy trình |
-| Audit source mất tín hiệu | Agent heartbeat, log pipeline metrics | Không có event hoặc heartbeat trong ngưỡng | Kiểm tra pipeline và xử lý như coverage gap |
+| New public exposure | Cloud audit, resource inventory, DNS | New public IP, listener, or storage policy | Verify change record and owner; restrict exposure if unauthorized |
+| Abnormal IAM privilege increase | IAM audit, identity provider | New role, wildcard action, trust policy change | Inspect actor, approval, and permission scope |
+| API abuse | API gateway, WAF, application logs | Request bursts, auth failures, route probing | Rate limit, verify source, and protect accounts |
+| Cross-tenant access | Application audit, authorization logs | Anomalous denial/allow patterns, out-of-tenant object access | Investigate principal, resource, and query scope |
+| Data exfiltration | Storage audit, flow logs, DLP | Large exports, unusual downloads, new egress | Constrain flow, preserve logs, and assess data |
+| Lateral movement | Network flows, EDR, workload identity | New east-west connections or unusual admin protocols | Isolate workload and check credentials |
+| Config drift | IaC state, cloud config, audit events | Observed state differs from desired state | Verify change and restore per procedure |
+| Audit source signal loss | Agent heartbeats, log pipeline metrics | Missing events or heartbeats past threshold | Inspect pipeline and handle as coverage gap |
 
-Ma trận cần có thêm owner, severity, thời gian phát hiện mục tiêu, retention và test case. Một use case không có nguồn dữ liệu hoặc người xử lý chưa thể coi là monitoring hoàn chỉnh.
+The matrix should also add owner, severity, target detection latency, retention, and test cases. A use case lacking a data source or assignee cannot yet be considered complete monitoring.
 
-## 5. Thiết kế kiến trúc telemetry
+## 5. Designing Telemetry Architecture
 
-Một kiến trúc phổ biến có các lớp:
+A common architecture consists of these layers:
 
-1. **Sources:** cloud audit, API gateway, WAF, application, identity provider, firewall, DNS, host/EDR, database, storage, CI/CD và control plane.
-2. **Collectors/forwarders:** agent, API integration, event subscription, syslog, OpenTelemetry collector hoặc cloud-native export.
-3. **Transport and buffering:** message bus, queue hoặc forwarder có retry và backpressure.
-4. **Normalization and enrichment:** chuẩn hóa timestamp, asset ID, principal, environment, region, request ID và threat context.
-5. **Storage and analytics:** log store, SIEM, data lake, detection engine và dashboard.
-6. **Alert and response:** routing, on-call, ticket, SOAR/playbook và incident management.
+1. **Sources:** cloud audit, API gateway, WAF, applications, identity providers, firewalls, DNS, hosts/EDR, databases, storage, CI/CD, and control plane.
+2. **Collectors/forwarders:** agents, API integrations, event subscriptions, syslog, OpenTelemetry collectors, or cloud-native exports.
+3. **Transport and buffering:** message buses, queues, or forwarders with retry and backpressure.
+4. **Normalization and enrichment:** standardizing timestamps, asset IDs, principals, environments, regions, request IDs, and threat context.
+5. **Storage and analytics:** log stores, SIEM, data lakes, detection engines, and dashboards.
+6. **Alert and response:** routing, on-call, ticketing, SOAR/playbooks, and incident management.
 
 ```mermaid
 flowchart LR
@@ -98,41 +98,41 @@ flowchart LR
     D --> R[Alert routing / incident response]
 ```
 
-Các lớp cần có authentication giữa collector và backend, mã hóa khi truyền, quyền truy cập tối thiểu và audit đối với thao tác truy vấn hoặc xóa log. Dữ liệu telemetry có thể chứa hostname, IP, account ID và thông tin người dùng; cần phân loại và bảo vệ tương ứng.
+Layers require authentication between collectors and backends, encryption in transit, least-privilege access, and auditing on log query or deletion operations. Telemetry data can contain hostnames, IPs, account IDs, and user details; classify and protect it accordingly.
 
-## 6. Chuẩn hóa và liên kết sự kiện
+## 6. Normalizing and Correlating Events
 
-Các nguồn log thường dùng tên trường, định dạng timestamp và định danh khác nhau. Chuẩn hóa giúp tương quan sự kiện từ nhiều lớp.
+Log sources often use different field names, timestamp formats, and identifiers. Normalization enables correlating events across layers.
 
-Trường hữu ích có thể gồm:
+Useful fields can include:
 
-- `event_time` và `ingest_time` để phân biệt thời điểm xảy ra với thời điểm nhận.
-- `event_id`, `source`, `event_type` và `action`.
-- `asset_id`, `service`, `environment`, `account`, `region` và `resource_id`.
-- `principal_id`, `role`, `session_id` và `authentication_result`.
-- `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol` và `hostname`.
-- `request_id`, `trace_id`, `tenant_id` và `route` khi phù hợp.
-- `policy_decision`, `severity`, `change_id` và `owner`.
+- `event_time` and `ingest_time` to distinguish occurrence time from receipt time.
+- `event_id`, `source`, `event_type`, and `action`.
+- `asset_id`, `service`, `environment`, `account`, `region`, and `resource_id`.
+- `principal_id`, `role`, `session_id`, and `authentication_result`.
+- `src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`, and `hostname`.
+- `request_id`, `trace_id`, `tenant_id`, and `route` where applicable.
+- `policy_decision`, `severity`, `change_id`, and `owner`.
 
-Đồng bộ thời gian giữa hệ thống và giữ cả event time lẫn ingest time để phát hiện trễ hoặc mất event. Không dùng địa chỉ IP làm định danh duy nhất cho asset vì IP có thể thay đổi, dùng chung hoặc được tái cấp phát. Kết hợp resource ID, identity và inventory để enrich.
+Synchronize time across systems and retain both event time and ingest time to detect delayed or dropped events. Never use IP addresses as the sole identifier for assets because IPs can change, be shared, or be reassigned. Combine resource IDs, identities, and the inventory for enrichment.
 
-Không ghi access token, password, private key, session cookie hoặc payload nhạy cảm đầy đủ vào log. Nếu cần tương quan, dùng ID hoặc fingerprint an toàn và giới hạn quyền truy cập dữ liệu gốc.
+Never log access tokens, passwords, private keys, session cookies, or full sensitive payloads. If correlation is needed, use safe IDs or fingerprints and restrict access to raw data.
 
-## 7. Thiết kế detection use case
+## 7. Designing Detection Use Cases
 
-Một detection use case nên mô tả:
+A detection use case should describe:
 
-1. **Threat scenario:** hành vi hoặc thay đổi nào cần phát hiện.
-2. **Scope:** tài sản, môi trường, principal và nhóm được áp dụng.
-3. **Data source:** log/event bắt buộc và điều kiện chất lượng dữ liệu.
-4. **Logic:** điều kiện, ngưỡng, cửa sổ thời gian, baseline hoặc tương quan.
-5. **Severity:** mức ưu tiên và lý do.
-6. **Triage context:** thông tin cần hiển thị cho analyst.
-7. **Response:** hành động an toàn ban đầu và người chịu trách nhiệm.
-8. **Test:** cách mô phỏng sự kiện và xác minh alert.
-9. **Limitations:** false positive, false negative và khoảng trống telemetry.
+1. **Threat scenario:** what behavior or change must be detected.
+2. **Scope:** applicable assets, environments, principals, and groups.
+3. **Data source:** required logs/events and data quality conditions.
+4. **Logic:** conditions, thresholds, time windows, baselines, or correlations.
+5. **Severity:** priority level and rationale.
+6. **Triage context:** information to display to the analyst.
+7. **Response:** safe initial actions and accountable owner.
+8. **Test:** how to simulate events and verify alerts.
+9. **Limitations:** false positives, false negatives, and telemetry gaps.
 
-Ví dụ detection logic dạng mô tả:
+Example descriptive detection logic:
 
 ```text
 Use case: New public management listener
@@ -152,130 +152,130 @@ Response:
   - restrict rule if unauthorized under incident playbook
 ```
 
-Logic phải tính đến policy kế thừa, IPv6, rule ở host, load balancer và thay đổi hợp lệ. Chỉ dựa trên một event tạo rule có thể tạo false positive nếu rule được tạo rồi xóa ngay; cần đọc lại effective state hoặc tương quan chuỗi event.
+Logic must account for inherited policies, IPv6, host-level rules, load balancers, and valid changes. Relying solely on a rule-creation event can cause false positives if a rule is created and immediately deleted; re-read effective state or correlate event sequences.
 
-## 8. Theo dõi thay đổi attack surface
+## 8. Tracking Attack Surface Changes
 
-Các sự kiện thay đổi thường cần giám sát:
+Change events commonly requiring monitoring:
 
-- Domain, DNS record, certificate, public IP, listener hoặc route mới.
-- Thay đổi security group, firewall, network ACL, ingress, egress và peering.
-- Public access bật trên bucket, database, dashboard hoặc control plane.
-- Thêm API route, debug endpoint, webhook hoặc integration.
-- IAM role, trust relationship, OAuth app, service account hoặc permission thay đổi.
-- Tạo, xóa hoặc thay đổi workload, image, serverless trigger và deployment.
-- Agent, audit source, logging, encryption hoặc backup bị tắt.
-- Tài nguyên mới không có owner hoặc không có trong inventory.
+- New domains, DNS records, certificates, public IPs, listeners, or routes.
+- Changes to security groups, firewalls, network ACLs, ingress, egress, and peering.
+- Public access enabled on buckets, databases, dashboards, or the control plane.
+- Added API routes, debug endpoints, webhooks, or integrations.
+- Modified IAM roles, trust relationships, OAuth apps, service accounts, or permissions.
+- Created, deleted, or modified workloads, images, serverless triggers, and deployments.
+- Agents, audit sources, logging, encryption, or backups disabled.
+- New resources lacking an owner or absent from the inventory.
 
-Đối chiếu event với desired state, change record và owner. Một thay đổi được phê duyệt vẫn cần được ghi nhận; thay đổi trái phép cần escalation. Không tự động coi mọi thay đổi ngoài giờ là độc hại, cũng không tự động chấp nhận thay đổi chỉ vì actor có quyền quản trị.
+Compare events against desired state, change records, and owners. An approved change must still be recorded; unauthorized changes require escalation. Do not automatically treat every after-hours change as malicious, nor automatically accept a change merely because the actor holds administrative privileges.
 
-## 9. Phát hiện hành vi bất thường và attack path
+## 9. Detecting Anomalous Behavior and Attack Paths
 
-Monitoring có thể kết hợp nhiều tín hiệu để nhận diện chuỗi hành vi:
+Monitoring can combine multiple signals to spot behavioral sequences:
 
-- Dò endpoint hoặc route, sau đó tăng authentication failure.
-- Đăng nhập thành công từ principal hoặc nguồn khác thường, tiếp theo là privilege change.
-- Workload mới kết nối đến database, metadata endpoint hoặc control plane.
-- Service account đọc dữ liệu vượt baseline rồi tạo egress đến đích mới.
-- CI runner tải dependency bất thường, tạo artifact mới và triển khai vào production.
-- Thay đổi firewall hoặc audit policy trước khi có hành vi truy cập dữ liệu.
+- Endpoint or route probing followed by rising authentication failures.
+- Successful login from an unusual principal or source followed by a privilege change.
+- New workload connecting to a database, metadata endpoint, or control plane.
+- Service account reading data above baseline then opening egress to a new destination.
+- CI runner pulling unusual dependencies, producing new artifacts, and deploying to production.
+- Firewall or audit policy change preceding data access activity.
 
-Khi tương quan, giữ mối liên hệ giữa principal, asset, request ID, session, trace và change ID. Một sự kiện riêng lẻ có thể bình thường; chuỗi theo thời gian và quan hệ tài sản có thể cho thấy một attack path đang hình thành.
+When correlating, preserve links among principals, assets, request IDs, sessions, traces, and change IDs. A single event may look normal; a timeline and asset relationship sequence can reveal an emerging attack path.
 
-Không dựa hoàn toàn vào anomaly score. Kết hợp rule dựa trên policy, allowlist có thời hạn, baseline hành vi và điều tra của analyst. Với hệ thống có traffic thay đổi theo mùa hoặc chu kỳ nghiệp vụ, baseline cần được điều chỉnh theo ngữ cảnh.
+Do not rely solely on anomaly scores. Combine policy-based rules, time-bound allowlists, behavioral baselines, and analyst investigation. For systems with seasonal or business-cycle traffic variations, baselines must be tuned contextually.
 
-## 10. Thiết kế alert có thể hành động
+## 10. Designing Actionable Alerts
 
-Một alert tốt phải giúp người nhận biết cần làm gì. Nội dung alert nên có:
+A good alert tells recipients what to do. Alert contents should include:
 
-- Tên use case, severity và lý do kích hoạt.
-- Thời điểm, tài sản, môi trường, account/tenant và owner.
-- Principal, nguồn, đích, route hoặc resource liên quan.
-- Sự kiện gốc, chuỗi tương quan và link đến evidence.
-- Change record hoặc exception liên quan nếu tìm thấy.
-- Tác động tiềm năng và bước triage đầu tiên.
-- Người/on-call nhận trách nhiệm và thời hạn phản hồi.
+- Use case name, severity, and trigger reason.
+- Timestamp, asset, environment, account/tenant, and owner.
+- Involved principal, source, destination, route, or resource.
+- Raw event, correlation chain, and link to evidence.
+- Related change record or exception if found.
+- Potential impact and first triage step.
+- Accountable assignee/on-call and response SLA.
 
-Tránh alert chỉ ghi “suspicious activity detected” mà không có asset hoặc context. Gộp các sự kiện lặp theo incident key khi phù hợp, nhưng không gộp đến mức che khuất nhiều tài sản hoặc principal khác nhau.
+Avoid alerts saying only "suspicious activity detected" without asset or context. Group repeated events by incident key when appropriate, yet never aggregate so aggressively that distinct assets or principals are obscured.
 
-Định nghĩa severity dựa trên exposure, criticality, hành động, dữ liệu và bằng chứng khai thác. Có thể dùng mức critical/high/medium/low nhưng phải có tiêu chí cụ thể, SLA phản hồi và escalation.
+Define severity based on exposure, criticality, action, data, and exploitation evidence. Levels like critical/high/medium/low can be used, provided each has concrete criteria, response SLAs, and escalation rules.
 
-## 11. Đo chất lượng monitoring
+## 11. Measuring Monitoring Quality
 
-Không chỉ đo số lượng alert. Các chỉ số hữu ích:
+Do not measure alert volume alone. Useful metrics:
 
-- **Coverage:** tỷ lệ tài sản quan trọng có telemetry và use case phù hợp.
-- **Detection latency:** thời gian từ sự kiện đến khi phát hiện.
-- **Ingestion latency:** thời gian từ event time đến ingest time.
-- **MTTA:** thời gian trung bình từ alert đến khi có người xác nhận.
-- **MTTR/containment time:** thời gian từ phát hiện đến containment hoặc khôi phục.
-- **False positive rate:** tỷ lệ cảnh báo không cần hành động sau triage.
-- **False negative:** sự kiện mô phỏng hoặc đã biết không được phát hiện.
-- **Telemetry health:** tỷ lệ nguồn hoạt động, heartbeat và log pipeline thành công.
-- **Alert actionability:** tỷ lệ alert có owner, context và response rõ ràng.
-- **Exception age:** tuổi và số lượng ngoại lệ hoặc allowlist quá hạn.
+- **Coverage:** percentage of critical assets with appropriate telemetry and use cases.
+- **Detection latency:** time from event occurrence to detection.
+- **Ingestion latency:** time from event time to ingest time.
+- **MTTA:** mean time from alert to human acknowledgment.
+- **MTTR/containment time:** time from detection to containment or recovery.
+- **False positive rate:** percentage of alerts requiring no action after triage.
+- **False negatives:** simulated or known events missed by detection.
+- **Telemetry health:** percentage of active sources, heartbeats, and log pipeline successes.
+- **Alert actionability:** percentage of alerts with clear owners, context, and responses.
+- **Exception age:** age and count of overdue exceptions or allowlists.
 
-Phân tách chỉ số theo asset criticality, môi trường và use case. Một tỷ lệ coverage tổng thể cao có thể che khuất việc thiếu telemetry ở identity provider hoặc control plane quan trọng.
+Break down metrics by asset criticality, environment, and use case. A high overall coverage rate can mask missing telemetry on a critical identity provider or control plane.
 
-## 12. Quản lý false positive và khoảng trống telemetry
+## 12. Managing False Positives and Telemetry Gaps
 
-False positive thường xuất hiện khi:
+False positives commonly arise when:
 
-- Tài nguyên được tạo bởi deployment hợp lệ nhưng chưa đồng bộ change record.
-- IP hoặc hostname thay đổi do autoscaling hoặc CDN.
-- Hoạt động định kỳ tạo traffic khác baseline.
-- Một event bị gửi trùng hoặc đến muộn.
-- Rule không xét policy kế thừa hoặc exception có thời hạn.
+- Resources are created by valid deployments before change records sync.
+- IPs or hostnames shift due to autoscaling or CDNs.
+- Scheduled activities generate traffic differing from baseline.
+- An event is delivered in duplicate or arrives late.
+- Rules ignore inherited policies or time-bound exceptions.
 
-Giảm false positive bằng cách enrich asset/owner, chuẩn hóa event, xác nhận effective state, tương quan change record và điều chỉnh cửa sổ thời gian. Không tạo suppression vô thời hạn cho một alert chỉ vì nó thường xuyên xuất hiện.
+Reduce false positives by enriching assets/owners, normalizing events, confirming effective state, correlating change records, and tuning time windows. Never create indefinite suppressions for an alert simply because it fires frequently.
 
-Khoảng trống telemetry cũng là một finding. Nếu audit log bị tắt, agent mất heartbeat hoặc collector không nhận event, monitoring phải tạo cảnh báo riêng. Không diễn giải việc không có log thành bằng chứng rằng không có hoạt động.
+Telemetry gaps are themselves findings. If audit logs are turned off, agents lose heartbeats, or collectors stop receiving events, monitoring must generate a dedicated alert. Never interpret the absence of logs as proof of no activity.
 
-## 13. Bảo vệ telemetry và quyền riêng tư
+## 13. Protecting Telemetry and Privacy
 
-Log có thể tiết lộ topology, account, hostname, IP, hành vi người dùng và dữ liệu cá nhân. Cần:
+Logs can expose topology, accounts, hostnames, IPs, user behavior, and personal data. You must:
 
-- Mã hóa log khi truyền và lưu trữ.
-- Phân quyền truy vấn theo vai trò và mục đích.
-- Audit thao tác đọc, export, xóa và thay đổi retention.
-- Giới hạn dữ liệu được thu thập và che secret/payload nhạy cảm.
-- Xác định retention theo yêu cầu pháp lý, hợp đồng và điều tra.
-- Bảo vệ tính toàn vẹn, chống sửa/xóa trái phép và có bản sao phù hợp.
-- Tách quyền quản trị workload khỏi quyền xóa audit evidence.
-- Kiểm tra vùng lưu trữ và chuyển dữ liệu telemetry qua biên giới khi áp dụng.
+- Encrypt logs in transit and at rest.
+- Enforce role- and purpose-based query permissions.
+- Audit reads, exports, deletions, and retention changes.
+- Minimize collected data and mask secrets/sensitive payloads.
+- Set retention per legal, contractual, and investigative requirements.
+- Protect integrity against unauthorized tampering/deletion and maintain proper backups.
+- Separate workload administration privileges from audit evidence deletion privileges.
+- Check storage regions and cross-border telemetry transfers where applicable.
 
-Không thu thập toàn bộ payload chỉ để tăng khả năng tìm kiếm nếu metadata đủ để phát hiện. Khi cần payload để điều tra, giới hạn nguồn, thời gian, quyền truy cập và cách lưu.
+Do not collect full payloads merely to ease searchability when metadata suffices for detection. When payloads are required for investigation, restrict sources, duration, access rights, and storage methods.
 
-## 14. Quy trình vận hành và tích hợp incident response
+## 14. Operational Workflow and Incident Response Integration
 
-Monitoring chỉ có giá trị khi alert dẫn đến hành động. Quy trình vận hành cần quy định:
+Monitoring has value only when alerts trigger action. Operational procedures should specify:
 
-1. Ai nhận alert và trong thời gian nào phải xác nhận?
-2. Analyst cần kiểm tra asset, principal, change, evidence và attack path nào?
-3. Khi nào cần gọi incident commander, service owner hoặc cloud/security on-call?
-4. Ai có quyền containment: disable route, revoke credential, restrict network hoặc isolate workload?
-5. Bằng chứng nào phải bảo toàn trước khi thay đổi?
-6. Khi nào chuyển finding sang vulnerability management hoặc change lifecycle?
-7. Điều kiện khôi phục và đóng incident là gì?
+1. Who receives alerts and within what SLA they must acknowledge?
+2. Which assets, principals, changes, evidence, and attack paths must the analyst check?
+3. When should the incident commander, service owner, or cloud/security on-call be paged?
+4. Who holds containment authority: disable routes, revoke credentials, restrict networks, or isolate workloads?
+5. Which evidence must be preserved before making changes?
+6. When does a finding transition into vulnerability management or the change lifecycle?
+7. What are the recovery and incident closure criteria?
 
-Playbook nên có hành động an toàn theo từng loại cảnh báo. Ví dụ public storage exposure có thể cần xác minh policy hiệu lực, hạn chế public access, bảo toàn audit log và đánh giá dữ liệu đã truy cập. Alert IAM privilege change có thể cần kiểm tra actor, approval, session và quyền mới.
+Playbooks should prescribe safe actions per alert type. For example, public storage exposure may require verifying effective policy, restricting public access, preserving audit logs, and assessing accessed data. An IAM privilege change alert may require checking actor, approval, sessions, and new permissions.
 
-## 15. Ví dụ case study: monitoring cho nền tảng SaaS nhiều tenant
+## 15. Case Study Example: Monitoring for a Multi-Tenant SaaS Platform
 
-Một nền tảng SaaS có public API gateway, identity provider, profile service, database dùng chung, object storage và CI/CD pipeline. Các rủi ro trọng tâm là public exposure, cross-tenant access, credential compromise, data exfiltration và thay đổi trái phép trên production.
+A SaaS platform has a public API gateway, identity provider, profile service, shared database, object storage, and CI/CD pipeline. Core risks are public exposure, cross-tenant access, credential compromise, data exfiltration, and unauthorized production changes.
 
-Thiết kế use case:
+Use case design:
 
-| Use case | Nguồn | Logic chính | Người xử lý |
+| Use Case | Sources | Core Logic | Assignee |
 |---|---|---|---|
-| Public endpoint changed | Cloud audit, DNS, gateway inventory | Host/port/public policy mới không có change record | Cloud security on-call |
-| Cross-tenant access anomaly | Application authorization log | Principal truy cập object ngoài tenant hoặc pattern denial/allow bất thường | Application security |
-| Privilege escalation | Identity audit | Role/scope tăng hoặc trust policy thay đổi | IAM on-call |
-| Unusual data export | Storage audit, application log, egress flow | Volume hoặc destination lệch baseline | Data security / incident response |
-| Build-to-production anomaly | SCM, CI/CD, registry, deployment audit | Runner hoặc artifact không có provenance hợp lệ | Platform security |
-| Telemetry interruption | Agent heartbeat, collector metrics | Nguồn quan trọng ngừng gửi log vượt ngưỡng | Monitoring operations |
+| Public endpoint changed | Cloud audit, DNS, gateway inventory | New host/port/public policy lacking a change record | Cloud security on-call |
+| Cross-tenant access anomaly | Application authorization logs | Principal accesses out-of-tenant objects or anomalous denial/allow pattern | Application security |
+| Privilege escalation | Identity audit | Role/scope expansion or trust policy modification | IAM on-call |
+| Unusual data export | Storage audit, application logs, egress flows | Volume or destination deviates from baseline | Data security / incident response |
+| Build-to-production anomaly | SCM, CI/CD, registry, deployment audit | Runner or artifact lacking valid provenance | Platform security |
+| Telemetry interruption | Agent heartbeats, collector metrics | Critical source stops sending logs past threshold | Monitoring operations |
 
-Ví dụ detection record:
+Example detection record:
 
 ```yaml
 use_case_id: AS-DET-007
@@ -302,40 +302,40 @@ response:
   - assess_data_exposure
 ```
 
-Đây là ví dụ thiết kế. Ngưỡng, tên event và response phải khớp nền tảng thực tế, quyền được phê duyệt và playbook của tổ chức.
+This is a design example. Thresholds, event names, and responses must match the actual platform, approved permissions, and organizational playbooks.
 
-## 16. Kiểm thử monitoring trước khi đưa vào vận hành
+## 16. Testing Monitoring Before Production Rollout
 
-Kiểm thử cả logic detection và toàn bộ đường đi của alert:
+Test both detection logic and the entire alert pipeline:
 
-1. Tạo thay đổi public exposure trong môi trường thử; xác nhận event được thu thập và alert đến đúng owner.
-2. Thêm quyền IAM ngoài baseline; xác nhận detection nêu principal, resource và permission thay đổi.
-3. Tạo request API bất thường bằng tài khoản thử; xác nhận rule phát hiện mà không ghi token hoặc payload nhạy cảm.
-4. Mô phỏng workload truy cập đích east-west ngoài baseline; kiểm tra network telemetry và alert.
-5. Tắt một audit source hoặc collector trong lab; xác nhận telemetry-health alert được kích hoạt.
-6. Gửi event trùng, trễ hoặc thiếu trường; xác nhận pipeline xử lý và đánh dấu chất lượng dữ liệu.
-7. Thực hiện change hợp lệ có record; xác nhận alert có context hoặc được phân loại đúng.
-8. Kiểm tra escalation, on-call acknowledgment và ticket creation.
-9. Chạy tabletop cho public exposure, credential compromise và data exfiltration.
-10. Retest sau khi chỉnh rule để đo false positive và detection latency.
+1. Trigger a public exposure change in a test environment; confirm the event is collected and the alert reaches the right owner.
+2. Add out-of-baseline IAM permissions; confirm detection identifies the principal, resource, and modified permissions.
+3. Generate anomalous API requests with a test account; confirm the rule fires without logging tokens or sensitive payloads.
+4. Simulate a workload connecting to an out-of-baseline east-west target; verify network telemetry and alerts.
+5. Disable an audit source or collector in the lab; confirm the telemetry-health alert triggers.
+6. Inject duplicate, delayed, or incomplete events; verify pipeline handling and data-quality flagging.
+7. Perform a valid change with a change record; confirm the alert carries context or classifies properly.
+8. Test escalation, on-call acknowledgment, and ticket creation.
+9. Run tabletop exercises for public exposure, credential compromise, and data exfiltration.
+10. Retest after rule tuning to measure false positives and detection latency.
 
-Mỗi lần kiểm thử ghi use case version, nguồn event, thời điểm, kết quả mong đợi, kết quả thực tế và giới hạn. Không dùng hoạt động gây tác động production nếu chưa có scope và approval riêng.
+For each test, record use case version, event source, timestamp, expected result, actual result, and limitations. Never perform production-impacting activities without dedicated scope and approval.
 
-## 17. Checklist thiết kế monitoring
+## 17. Monitoring Design Checklist
 
-- [ ] Mục tiêu phát hiện gắn với tài sản, threat scenario và risk owner.
-- [ ] Inventory có owner, criticality, environment và lifecycle.
-- [ ] Coverage matrix liên kết use case, telemetry, logic, severity và response.
-- [ ] Nguồn log bao phủ cloud, identity, network, API, workload, data và supply chain.
-- [ ] Timestamp, asset ID, principal và correlation field được chuẩn hóa.
-- [ ] Detection logic có scope, điều kiện, ngưỡng, enrichment và limitation.
-- [ ] Alert có owner, triage context, severity và escalation.
-- [ ] Mất telemetry hoặc agent được phát hiện riêng.
-- [ ] Log được bảo vệ về confidentiality, integrity, access và retention.
-- [ ] Playbook tích hợp containment, evidence preservation và incident response.
-- [ ] Coverage, latency, false positive và alert actionability được đo lường.
-- [ ] Detection được kiểm thử, review và cập nhật khi attack surface thay đổi.
+- [ ] Detection objectives tie to assets, threat scenarios, and risk owners.
+- [ ] Inventory includes owners, criticality, environments, and lifecycle.
+- [ ] Coverage matrix links use cases, telemetry, logic, severity, and responses.
+- [ ] Log sources span cloud, identity, network, API, workloads, data, and supply chain.
+- [ ] Timestamps, asset IDs, principals, and correlation fields are normalized.
+- [ ] Detection logic specifies scope, conditions, thresholds, enrichment, and limitations.
+- [ ] Alerts include owners, triage context, severity, and escalation.
+- [ ] Loss of telemetry or agents is detected separately.
+- [ ] Logs are protected for confidentiality, integrity, access, and retention.
+- [ ] Playbooks integrate containment, evidence preservation, and incident response.
+- [ ] Coverage, latency, false positives, and alert actionability are measured.
+- [ ] Detections are tested, reviewed, and updated when the attack surface changes.
 
-## Kết luận
+## Conclusion
 
-Thiết kế monitoring cần bắt đầu từ tài sản và threat scenario, sau đó liên kết từng rủi ro với telemetry, detection logic, owner và hành động phản hồi. Coverage phải bao gồm exposure, identity, network, API, dữ liệu, cloud, supply chain và sức khỏe của chính hệ thống giám sát. Kiểm thử end-to-end, bảo vệ log và theo dõi khoảng trống telemetry giúp cảnh báo có thể hành động và hỗ trợ giảm bề mặt tấn công trong suốt vòng đời hệ thống.
+Monitoring design must start from assets and threat scenarios, then connect each risk to telemetry, detection logic, owners, and response actions. Coverage must encompass exposure, identity, networks, APIs, data, cloud, supply chain, and the health of the monitoring system itself. End-to-end testing, log protection, and tracking telemetry gaps ensure alerts remain actionable and support attack-surface reduction throughout the system lifecycle.

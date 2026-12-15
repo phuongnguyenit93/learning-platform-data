@@ -1,12 +1,12 @@
-# Dấu hiệu replay trong xác thực HTTP request bằng HMAC
+# Replay signals in HMAC HTTP request authentication
 
-> **Chương:** Replay protection  
-> **Bài học:** Dấu hiệu replay — nhận diện, kiểm chứng và điều tra những biểu hiện của việc một HTTP request đã ký bị gửi lại, kể cả trường hợp retry hợp lệ, proxy tự phát lại hoặc lỗi sinh nonce.  
-> **Bối cảnh:** Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` thiết kế xác thực request bằng HMAC với shared secret và canonical request chứa method, URI, các header hoặc body theo hợp đồng ký. Replay protection phải phối hợp với timestamp/nonce, key rotation, proxy/gateway, phân quyền và idempotency.
+> **Chapter:** Replay protection  
+> **Lesson:** Replay signals — identifying, verifying, and investigating signs that a signed HTTP request has been re-sent, including legitimate retries, proxy auto-replays, or nonce-generation bugs.  
+> **Context:** Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` designs request authentication with HMAC using shared secrets and canonical requests containing method, URI, headers, or body under a signing contract. Replay protection must coordinate with timestamps/nonces, key rotation, proxies/gateways, authorization, and idempotency.
 
-## 1. Điều gì được xem là dấu hiệu replay?
+## 1. What counts as a replay signal?
 
-Giả sử client hợp lệ ký một request chuyển tiền:
+Suppose a legitimate client signs a money transfer request:
 
 ```http
 POST /v1/transfers?mode=commit HTTP/1.1
@@ -22,225 +22,225 @@ X-Signature: <base64url-hmac-sha256>
 {"transferId":"transfer-101","amountMinorUnits":100000}
 ```
 
-Client gửi request, server xác minh HMAC và xử lý nghiệp vụ. Vài giây sau, có một request khác với **cùng timestamp, nonce, method, target, body và chữ ký**. Phép HMAC trên hai request cho kết quả giống nhau, vì HMAC **không ghi nhớ** request nào đã đi qua.
+The client sends the request, the server verifies the HMAC, and executes the business operation. A few seconds later, another request arrives with **the exact same timestamp, nonce, method, target, body, and signature**. Computing HMAC on both requests yields the exact same result, because HMAC **has no memory** of prior requests.
 
-Tình huống này có **dấu hiệu replay rất mạnh**, nhưng nguyên nhân có thể khác nhau:
+This situation is a **very strong replay signal**, though the underlying cause can vary:
 
-- Attacker đã ghi lại request và cố phát lại.
-- HTTP client hoặc proxy tự động retry **nguyên request đã ký** sau lỗi kết nối.
-- Một worker queue gửi lại cùng payload và signature sau khi restart.
-- Một test/load generator vô tình dùng lại request fixture.
-- Hai client instance sinh trùng nonce do nguồn random bị lỗi hoặc seed bị lặp.
+- An attacker captured the request and attempted to replay it.
+- An HTTP client or proxy automatically retried the **verbatim signed request** after a connection error.
+- A queue worker re-sent the same payload and signature after restarting.
+- A test/load generator accidentally reused a request fixture.
+- Two client instances generated identical nonces due to a broken random source or duplicated seed.
 
-**Dấu hiệu replay không đồng nghĩa đã chứng minh có attacker.** Tầng bảo mật phải **từ chối việc dùng lại nonce đã được claim** theo hợp đồng, còn tầng quan sát/điều tra mới tìm nguyên nhân.
+**A replay signal is not proof of an attacker.** The security layer must **reject reuse of an already claimed nonce** per contract, while the observability/investigation layer determines the root cause.
 
-### 1.1 HMAC đúng không có nghĩa request mới
+### 1.1 Valid HMAC does not mean a fresh request
 
-Ba phép kiểm tra khác nhau:
+Three distinct checks:
 
-| Kiểm tra | Câu hỏi | Điều chưa chứng minh |
+| Check | Question | What it does not prove |
 | --- | --- | --- |
-| HMAC | Bytes canonical có khớp tag của shared secret được phép không? | Request chưa từng đến trước đó |
-| Signed timestamp | Thời điểm ký có còn trong khoảng chấp nhận không? | Nonce chưa từng được sử dụng trong khoảng đó |
-| Atomic nonce claim | Nonce của danh tính/audience này đã được dùng chưa? | Bên gửi cố ý tấn công hay chỉ retry |
+| HMAC | Do canonical bytes match the tag of an allowed shared secret? | That the request has never arrived before |
+| Signed timestamp | Is the signing time still within the accepted window? | That the nonce has not already been used in that window |
+| Atomic nonce claim | Has this identity/audience's nonce already been used? | Whether the sender is attacking or merely retrying |
 
-Vì vậy, một **replay đã được xác thực bằng MAC** vẫn có thể xảy ra trong cửa sổ thời gian. Nếu replay store hoạt động đúng, request thứ hai phải bị từ chối trước khi nghiệp vụ phát sinh side effect.
+Therefore, a **MAC-authenticated replay** can still occur within the time window. If the replay store works properly, the second request must be rejected before business logic creates side effects.
 
-### 1.2 Mục tiêu bài học
+### 1.2 Lesson objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại tín hiệu replay **mạnh**, **gợi ý** và **không đủ kết luận**.
-2. Phân biệt replay cùng signed attempt với retry được ký lại bằng nonce mới.
-3. Thiết kế detector dựa trên **HMAC hợp lệ + timestamp hợp lệ + atomic nonce claim**, thay vì đoán từ IP hoặc body.
-4. Phân tích sự trùng lặp nonce, signature, canonical fingerprint và idempotency key.
-5. Thu thập telemetry an toàn, đánh giá false positives, concurrency, proxy retry, cache eviction và failover.
-6. Dùng Java 17 mô phỏng các tình huống replay và phân loại kết quả.
-7. Đề xuất quy trình phản ứng vận hành mà không nhầm xác thực với phân quyền.
+1. Classify **strong**, **suggestive**, and **inconclusive** replay signals.
+2. Distinguish replay of the same signed attempt from a retry re-signed with a fresh nonce.
+3. Design a detector based on **valid HMAC + valid timestamp + atomic nonce claim**, rather than guessing from IP or body.
+4. Analyze collisions of nonces, signatures, canonical fingerprints, and idempotency keys.
+5. Collect telemetry safely and evaluate false positives, concurrency, proxy retries, cache eviction, and failover.
+6. Use Java 17 to simulate replay scenarios and classify outcomes.
+7. Propose operational response workflows without confusing authentication with authorization.
 
-## 2. Replay là gì, và những trường hợp nào không phải replay?
+## 2. What is a replay, and which cases are not replays?
 
-Trong phạm vi profile của bài, **một HTTP attempt** gồm các giá trị đã ký: client ID, key ID, audience, method, target, signed headers, timestamp, nonce và body digest. Request được coi là một attempt cụ thể khi các giá trị này tạo thành cùng canonical bytes và tag.
+Within this lesson's profile, **an HTTP attempt** consists of signed values: client ID, key ID, audience, method, target, signed headers, timestamp, nonce, and body digest. A request represents a specific attempt when these values produce the same canonical bytes and tag.
 
-### 2.1 Exact replay: gửi lại nguyên request đã ký
+### 2.1 Exact replay: re-sending a verbatim signed request
 
 ```text
-Lần 1:
+Attempt 1:
   client=partner-01, audience=payments-api-prod
   timestamp=T, nonce=N, bodyHash=H, MAC=M
   HMAC=valid, timestamp=in-window
-  atomic claim(N)=CLAIMED                 -> được tiếp tục
+  atomic claim(N)=CLAIMED                 -> proceed
 
-Lần 2:
+Attempt 2:
   client=partner-01, audience=payments-api-prod
   timestamp=T, nonce=N, bodyHash=H, MAC=M
   HMAC=valid, timestamp=in-window
   atomic claim(N)=ALREADY_USED            -> REJECT
 ```
 
-Đây là dấu hiệu **mạnh nhất** của request đã được gửi lại. Tuy vậy, không thể chỉ từ việc trùng nonce mà kết luận “attacker”: retry tự động có thể tạo cùng biểu hiện.
+This is the **strongest** signal that a request was re-sent. Even so, nonce reuse alone cannot prove an "attacker": automated retries can produce the exact same appearance.
 
-### 2.2 Retry được ký mới: không phải replay cùng attempt
+### 2.2 Re-signed retry: not a replay of the same attempt
 
-Một client không nhận được response có thể retry cùng thao tác:
+A client that did not receive a response may retry the same operation:
 
 ```text
 Attempt A: timestamp=T1, nonce=N1, MAC=M1
 Attempt B: timestamp=T2, nonce=N2, MAC=M2
-Cả hai: idempotencyKey=transfer-101, businessPayload giống nhau
+Both: idempotencyKey=transfer-101, same businessPayload
 ```
 
-Nếu client tạo nonce **mới**, timestamp đúng và tính lại chữ ký, attempt B là một **request mới hợp lệ về xác thực**. Đây không phải replay **của cùng signed attempt**, nhưng vẫn có nguy cơ làm lặp giao dịch. Tầng **idempotency** phải liên kết cả hai attempts với một operation.
+If the client generates a **new** nonce, valid timestamp, and recomputes the signature, attempt B is a **new valid request at the authentication layer**. This is not a replay **of the same signed attempt**, though it still risks duplicating the transaction. The **idempotency** layer must link both attempts to a single operation.
 
-Đừng đặt logic “cùng JSON body” hoặc “cùng idempotency key” vào replay detector rồi từ chối mọi attempt mới; nó có thể làm hỏng retry hợp lệ.
+Do not place "same JSON body" or "same idempotency key" logic into the replay detector and reject all new attempts; doing so can break legitimate retries.
 
-### 2.3 Re-sign cùng nonce: MAC khác nhưng vẫn bị từ chối
+### 2.3 Re-signing with the same nonce: different MAC, still rejected
 
-Nếu bên giữ secret ký hai request khác nội dung với **cùng nonce** trong một scope replay:
+If a secret holder signs two requests with different contents using **the same nonce** within one replay scope:
 
 ```text
 Request A: nonce=N, bodyHash=H1, MAC=M1 (valid)
 Request B: nonce=N, bodyHash=H2, MAC=M2 (valid)
 ```
 
-Request B phải bị từ chối nếu nonce N đã được claim, dù MAC khác. Điều này có thể do client bug, seed lặp hoặc hành vi cố ý của bên có key.
+Request B must be rejected if nonce N has already been claimed, even though its MAC differs. This may stem from a client bug, duplicated RNG seed, or intentional reuse by the key holder.
 
-**Nonce uniqueness là ràng buộc của signed attempt trong scope đã quy định**, không phải so sánh nguyên chuỗi signature.
+**Nonce uniqueness is a constraint on signed attempts within the defined scope**, not a raw string comparison of signatures.
 
-### 2.4 Timestamp cũ chưa đủ kết luận là replay
+### 2.4 Expired timestamp alone is not enough to conclude replay
 
-Một request có timestamp hết hạn là **stale request**, có thể là:
+A request with an expired timestamp is a **stale request**, which could be:
 
-- Replay sau thời hạn;
-- Request nằm trong queue quá lâu;
-- Client/server bị clock skew;
-- SDK ký quá sớm, gửi quá muộn;
-- Timestamp bị điền sai đơn vị seconds/milliseconds.
+- An expired replay;
+- A request stuck in a queue too long;
+- Client/server clock skew;
+- An SDK signing too early and sending too late;
+- A timestamp filled in the wrong units (seconds vs. milliseconds).
 
-Bất kể nguyên nhân, signed timestamp ngoài cửa sổ phải bị từ chối. Nhưng chỉ riêng lỗi “quá cũ” **không chứng minh** request đã được xử lý trước đó.
+Regardless of cause, a signed timestamp outside the window must be rejected. However, a "too old" error alone **does not prove** the request was processed previously.
 
-## 3. Phân cấp các dấu hiệu replay
+## 3. Hierarchy of replay signals
 
-Để phân tích chính xác, phân loại dựa trên **evidence đã được xác thực**, thay vì một mẫu quan sát đơn lẻ.
+For accurate analysis, classify based on **verified evidence** rather than a single observed pattern.
 
-| Dấu hiệu | Độ mạnh của evidence | Diễn giải đúng |
+| Signal | Strength of evidence | Correct interpretation |
 | --- | --- | --- |
-| Nonce đã claim, MAC hợp lệ, timestamp còn hạn | **Rất mạnh** | Một signed nonce đang được dùng lại; từ chối |
-| Cùng nonce và cùng canonical fingerprint đã xác minh | **Rất mạnh** | Có khả năng exact signed-attempt retransmission |
-| Cùng nonce nhưng canonical fingerprint khác, cả hai MAC hợp lệ | **Rất mạnh** | Vi phạm uniqueness; có thể bug hoặc signer cố ý tái sử dụng |
-| Cùng signature text trên nhiều request | Gợi ý | Có thể exact replay, nhưng phải xét profile, key, body, phạm vi và validation |
-| Cùng timestamp trên nhiều request | **Yếu** | Nhiều requests có thể được ký trong cùng một giây |
-| Cùng body hash hoặc path | **Yếu** | Nhiều lần đọc/ghi giống nhau có thể hoàn toàn hợp lệ |
-| Cùng idempotency key, nonce khác | Thường là retry nghiệp vụ | Không phải exact replay; cần business deduplication |
-| Cùng IP hoặc User-Agent | **Rất yếu** | NAT, proxy, load balancer có thể dùng chung |
-| Timestamp quá cũ | Dấu hiệu request không còn hợp lệ | Chưa chứng minh nonce đã được dùng |
-| Duplicate `X-Nonce` header | Input nhập nhằng | Lỗi HTTP parsing/format, không tự suy là replay |
-| Replay store báo lỗi hoặc mất dữ liệu | **Không xác định** | Không được biến thành kết luận “chưa dùng” |
+| Claimed nonce, valid MAC, timestamp within window | **Very strong** | A signed nonce is being reused; reject |
+| Same nonce and same verified canonical fingerprint | **Very strong** | Likely an exact signed-attempt retransmission |
+| Same nonce but different canonical fingerprint, both MACs valid | **Very strong** | Uniqueness violation; likely bug or intentional signer reuse |
+| Same signature text across multiple requests | Suggestive | May be exact replay, but check profile, key, body, scope, and validation |
+| Same timestamp across multiple requests | **Weak** | Many requests can be signed within the same second |
+| Same body hash or path | **Weak** | Multiple identical reads/writes can be completely legitimate |
+| Same idempotency key, different nonce | Usually a business retry | Not an exact replay; requires business deduplication |
+| Same IP or User-Agent | **Very weak** | NAT, proxy, load balancer can be shared |
+| Expired timestamp | Signal that request is no longer valid | Does not prove the nonce was previously used |
+| Duplicate `X-Nonce` header | Ambiguous input | HTTP parsing/format error, do not infer replay |
+| Replay store error or data loss | **Indeterminate** | Must never be turned into an "unused" conclusion |
 
-### 3.1 Sự khác nhau giữa “evidence” và “verdict”
+### 3.1 Difference between "evidence" and "verdict"
 
-**Evidence** là thông tin hỗ trợ điều tra: nonce có bị trùng không, fingerprint có giống không, response trước ra sao, gateway có retry hay không.
+**Evidence** is information supporting investigation: whether the nonce collided, whether fingerprints match, what the previous response was, or whether a gateway retried.
 
-**Verdict** là quyết định bảo mật trong đường xử lý request:
+**Verdict** is the security decision on the request path:
 
-- `ACCEPTED`: các kiểm tra bắt buộc thành công, nonce mới được claim.
-- `BAD_SIGNATURE`: tag không khớp canonical bytes.
-- `EXPIRED` hoặc `FUTURE`: timestamp đã ký ngoài cửa sổ.
-- `REPLAY`: nonce hợp lệ đã được claim trước đó trong scope.
-- `STORE_UNAVAILABLE`: không thể xác định chắc chắn trạng thái nonce.
+- `ACCEPTED`: required checks pass, new nonce is claimed.
+- `BAD_SIGNATURE`: tag does not match canonical bytes.
+- `EXPIRED` or `FUTURE`: signed timestamp is outside the window.
+- `REPLAY`: valid nonce was already claimed within scope.
+- `STORE_UNAVAILABLE`: cannot deterministically verify nonce state.
 
-Đối với request đã có `REPLAY`, không được “chấp nhận lại vì có thể chỉ là retry hợp lệ”. Cách phục hồi retry hợp lệ là client tạo **attempt mới** với nonce/tag mới và dùng **idempotency key ổn định**.
+For requests resulting in `REPLAY`, never "accept again because it might just be a legitimate retry." The proper recovery for legitimate retries is for the client to create a **new attempt** with a fresh nonce/tag and a **stable idempotency key**.
 
-### 3.2 Dấu hiệu phía client và phía server
+### 3.2 Client-side vs. server-side signals
 
-Ở **client**, có thể phát hiện:
+On the **client**, you may detect:
 
-- Hai attempts được ký với cùng nonce do generator bug;
-- Một `HttpRequest` đã ký bị gửi lại mà không re-sign;
-- Clock khác thường hoặc request chờ trong queue quá lâu;
-- Nhiều worker cùng dùng signing request fixture.
+- Two attempts signed with the same nonce due to a generator bug;
+- A signed `HttpRequest` object being re-sent without re-signing;
+- Abnormal clock skew or requests sitting in a queue too long;
+- Multiple workers sharing a static signed request fixture.
 
-Ở **server**, có thể phát hiện:
+On the **server**, you may detect:
 
-- Hai lần claim cùng replay key;
-- Nonce đã claim nhưng đến từ gateway route hoặc instance khác;
-- Hai MAC hợp lệ dùng cùng nonce với fingerprint khác nhau;
-- Replay attempts tăng sau mất kết nối, redeploy hoặc key rotation.
+- Two claims for the same replay key;
+- An already claimed nonce arriving from a different gateway route or instance;
+- Two valid MACs using the same nonce with different fingerprints;
+- Replay attempts spiking after disconnects, redeploys, or key rotations.
 
-Hai phía có cái nhìn khác nhau. Client **không có toàn bộ lịch sử claim của server**; server **không biết chắc ý định của client**. Cần correlation ID và telemetry được thiết kế cho việc đối chiếu.
+Both sides have partial visibility. The client **lacks the server's complete claim history**; the server **cannot be certain of the client's intent**. Correlation IDs and properly designed telemetry are needed for reconciliation.
 
-## 4. Phạm vi nhận diện replay: client, audience và nonce
+## 4. Scope of replay detection: client, audience, and nonce
 
-Một nonce không phải global ID cho toàn bộ Internet. Cần chọn **phạm vi một lần sử dụng** trong signing profile.
+A nonce is not a global ID for the entire Internet. You must select a **single-use scope** in the signing profile.
 
-Ví dụ namespace:
+Example namespace:
 
 ```text
 hmac-replay:v1:<audience>:<authenticated-client-id>:<nonce>
 ```
 
-Ở đây:
+Here:
 
-- `audience` được server cấu hình/ràng buộc qua chữ ký.
-- `authenticated-client-id` chỉ được coi là đã xác thực **sau khi MAC hợp lệ** và key policy cho phép.
-- `nonce` đã qua strict format validation và nằm trong canonical bytes.
-- `v1` là version của replay namespace, không nhất thiết đồng nghĩa key ID.
+- `audience` is server-configured and signature-bound.
+- `authenticated-client-id` is treated as authenticated **only after valid MAC** and key policy checks.
+- `nonce` has passed strict format validation and is included in canonical bytes.
+- `v1` is the replay namespace version, not necessarily the key ID.
 
-Một request HMAC hợp lệ của client A không nên chiếm nonce của client B nếu profile định nghĩa uniqueness theo client. Ngược lại, đừng tách theo `keyId` nếu policy yêu cầu nonce được dùng **một lần xuyên giai đoạn key rotation** của cùng client/audience.
+A valid HMAC request from client A should not occupy client B's nonce if the profile defines per-client uniqueness. Conversely, do not partition by `keyId` if policy requires a nonce to be used **once across key rotation** for the same client/audience.
 
-### 4.1 Khi cùng nonce xuất hiện ở hai endpoints
+### 4.1 When the same nonce appears on two endpoints
 
-Giả sử signer dùng nonce N cho:
+Suppose a signer uses nonce N for:
 
 ```text
 POST /v1/orders?mode=commit
 POST /v1/refunds?mode=commit
 ```
 
-Nếu cùng client và audience, theo profile bảo vệ của bài, nonce N **không được tái sử dụng**, dù target khác. Nếu muốn uniqueness theo endpoint, phải ghi rõ và đánh giá việc client được phép dùng lại nonce ở các endpoints; không tự đưa path vào Redis key để “giảm va chạm” khi điều đó nới lỏng chính sách.
+For the same client and audience, under this lesson's protection profile, nonce N **must not be reused**, even though the targets differ. If per-endpoint uniqueness is desired, it must be explicitly specified and evaluated for allowing clients to reuse nonces across endpoints; never slip the path into the Redis key just to "reduce collisions" when doing so relaxes policy.
 
-### 4.2 Nếu nhiều khóa cùng hoạt động
+### 4.2 When multiple keys are active simultaneously
 
-Trong key rotation, server có thể tạm chấp nhận hai key ID riêng. Hai request được ký bằng hai key hợp lệ nhưng mang cùng nonce:
+During key rotation, the server may temporarily accept two distinct key IDs. Two requests signed with two valid keys carry the same nonce:
 
 ```text
-Key A: client=partner-01, nonce=N, MAC_A hợp lệ
-Key B: client=partner-01, nonce=N, MAC_B hợp lệ
+Key A: client=partner-01, nonce=N, MAC_A valid
+Key B: client=partner-01, nonce=N, MAC_B valid
 ```
 
-Nếu profile định nghĩa nonce theo `client + audience`, lần thứ hai vẫn bị từ chối. Không ngầm coi đổi key ID là “reset nonce namespace”.
+If the profile scopes nonces by `client + audience`, the second one must still be rejected. Do not implicitly treat changing key ID as a "nonce namespace reset."
 
-## 5. Phải xác minh HMAC trước khi kết luận nonce trùng
+## 5. Verify HMAC before concluding a nonce is duplicated
 
-Một header `X-Nonce` do người ngoài gửi **không tự đáng tin**. Attacker có thể thử hàng triệu chuỗi nonce ngẫu nhiên hoặc cố ý trùng. Nếu server ghi nonce trước khi xác thực HMAC, attacker có thể gây **nonce poisoning**: đánh dấu nonce là “đã dùng” dù request không được ký hợp lệ.
+An `X-Nonce` header sent by an external party is **not inherently trustworthy**. An attacker can try millions of random or deliberately colliding nonce strings. If the server records the nonce before authenticating the HMAC, the attacker can cause **nonce poisoning**: marking a nonce "used" even though the request was not validly signed.
 
-Thứ tự khuyến nghị:
+Recommended order:
 
 ```mermaid
 flowchart TD
-    A["Request tại trust boundary"] --> B{"HTTP framing/header/size/format hợp lệ?"}
-    B -->|Không| X["Từ chối"]
-    B -->|Có| C["Resolve active key theo client/key/audience/profile"]
-    C --> D{"Key hợp lệ?"}
-    D -->|Không| X
-    D -->|Có| E["Dựng canonical bytes từ method/URI/headers/raw body"]
-    E --> F["HMAC-SHA256 và so sánh tag bytes"]
-    F --> G{"HMAC khớp?"}
-    G -->|Không| X
-    G -->|Có| H{"Timestamp đã ký còn hạn?"}
-    H -->|Không| X
-    H -->|Có| I["Atomic claim nonce trong shared replay store"]
-    I --> J{"Claim kết quả?"}
+    A["Request at trust boundary"] --> B{"HTTP framing/headers/size/format valid?"}
+    B -->|No| X["Reject"]
+    B -->|Yes| C["Resolve active key by client/key/audience/profile"]
+    C --> D{"Key valid?"}
+    D -->|No| X
+    D -->|Yes| E["Build canonical bytes from method/URI/headers/raw body"]
+    E --> F["HMAC-SHA256 and compare tag bytes"]
+    F --> G{"HMAC matches?"}
+    G -->|No| X
+    G -->|Yes| H{"Signed timestamp fresh?"}
+    H -->|No| X
+    H -->|Yes| I["Atomic claim nonce in shared replay store"]
+    I --> J{"Claim result?"}
     J -->|NEW| K["Authorization + idempotency"]
     J -->|ALREADY_USED| X
     J -->|UNKNOWN / FAILED| X
 ```
 
-**Không suy ra “đã có replay hợp lệ” từ một nonce trùng trên request có MAC sai.** Một request chưa xác thực có thể copy nonce từ request thật mà không biết secret, hoặc chỉ tình cờ có cùng chuỗi.
+**Do not infer "a valid replay occurred" from a duplicate nonce on a request with a bad MAC.** An unauthenticated request may copy a nonce from a real request without knowing the secret, or match by coincidence.
 
-### 5.1 Canonical bytes phải có nonce
+### 5.1 Canonical bytes must include the nonce
 
-Ví dụ hợp đồng tự thiết kế `hmac-replay-signals-v1`:
+Example self-designed contract `hmac-replay-signals-v1`:
 
 ```text
 hmac-replay-signals-v1
@@ -256,14 +256,14 @@ transfer-101
 <sha256-lowercase-hex-of-raw-body>
 ```
 
-Định dạng:
+Format:
 
-1. Phiên bản và audience được ràng buộc trong chữ ký.
-2. Method/target là giá trị HTTP thực tại trust boundary đã thống nhất.
-3. Content-Type, client/key ID, signed timestamp, signed nonce và idempotency key được validate theo grammar.
-4. Body digest là SHA-256 của **raw body bytes** theo hợp đồng.
-5. Ghép từng dòng bằng LF `0x0A`, encode UTF-8, không có LF cuối.
-6. Tag là HMAC-SHA256 32 bytes, gửi bằng Base64URL không padding (43 ký tự).
+1. Version and audience are bound in the signature.
+2. Method/target are the actual HTTP values agreed upon at the trust boundary.
+3. Content-Type, client/key ID, signed timestamp, signed nonce, and idempotency key are grammar-validated.
+4. Body digest is SHA-256 of **raw body bytes** per contract.
+5. Join lines with LF `0x0A`, encode UTF-8, no trailing LF.
+6. Tag is 32-byte HMAC-SHA256, sent as unpadded Base64URL (43 characters).
 
 ```text
 bodyHashHex = lower_hex(SHA256(rawBodyBytes))
@@ -275,59 +275,59 @@ receivedTag = BASE64URL_DECODE(signatureHeader)
 macValid = constant_time_compare(expectedTag, receivedTag)
 ```
 
-Không nhận “canonical request text” do client tự cung cấp làm sự thật. Server phải dựng lại từ request thực, xử lý duplicate signed headers, URI encoding và header/body canonicalization đúng profile.
+Do not accept client-supplied "canonical request text" as truth. The server must rebuild it from the actual request, handling duplicate signed headers, URI encoding, and header/body canonicalization per profile.
 
-### 5.2 Từ chối header trùng trước khi so MAC
+### 5.2 Reject duplicate headers before MAC comparison
 
 ```http
 X-Nonce: 3NHKKNy74FG5cgv7QEYFjQ
 x-nonce: AAAAAAAAAAAAAAAAAAAAAA
 ```
 
-HTTP header names không phân biệt hoa/thường. Nếu proxy lấy giá trị đầu, verifier lấy giá trị cuối và backend chọn một giá trị khác, replay store có thể claim một nonce trong khi nghiệp vụ xử lý request khác.
+HTTP header names are case-insensitive. If a proxy picks the first value, the verifier picks the last value, and the backend picks another, the replay store may claim one nonce while business logic processes a different request.
 
-Từ chối duplicate signed headers tại tầng vẫn có thể quan sát cấu trúc thực của chúng. Nếu proxy đã merge trước khi verifier thấy, cấu hình gateway phải được kiểm thử và từ chối input nhập nhằng ở nơi phù hợp.
+Reject duplicate signed headers at the layer that can still observe their raw structure. If a proxy already merges them before the verifier sees them, the gateway configuration must be tested and must reject ambiguous input at the appropriate point.
 
-## 6. Fingerprint: dấu vân tay request hỗ trợ điều tra
+## 6. Fingerprint: request fingerprint for investigation
 
-Để phân biệt **exact replay** và **tái sử dụng nonce với nội dung khác**, có thể tính một request fingerprint từ **canonical bytes đã được xác thực**.
+To distinguish **exact replay** from **nonce reuse with different content**, you can compute a request fingerprint from the **authenticated canonical bytes**.
 
 ```text
 fingerprint = lowercase_hex(SHA256(canonicalRequestBytes))
 ```
 
-Vì canonical bytes chứa method, target, signed timestamp, nonce, idempotency key và body digest, fingerprint khác nếu bất kỳ trường đã ký nào khác theo profile.
+Because canonical bytes contain method, target, signed timestamp, nonce, idempotency key, and body digest, the fingerprint changes if any signed field under the profile differs.
 
-| Hai lần nhận | Nonce | Fingerprint | Diễn giải nội bộ |
+| Two receipts | Nonce | Fingerprint | Internal interpretation |
 | --- | --- | --- | --- |
-| A rồi A | Giống | Giống | Một signed attempt bị gửi lại |
-| A rồi B, B có body khác nhưng ký hợp lệ | Giống | Khác | Tái sử dụng nonce với một signed request khác |
-| A rồi B, B có nonce mới | Khác | Khác | Hai attempts khác nhau, cần xét idempotency |
-| A rồi request giả chưa có MAC hợp lệ | Có thể giống | Không nên tính/so như evidence đáng tin | Chặn ở HMAC trước |
+| A then A | Same | Same | The same signed attempt was re-sent |
+| A then B, B has a different body but valid signature | Same | Different | Nonce reused on a different signed request |
+| A then B, B has a fresh nonce | Different | Different | Two distinct attempts, check idempotency |
+| A then forged request without valid MAC | Possibly same | Should not compute/compare as reliable evidence | Blocked at HMAC first |
 
-**Đây là thông tin điều tra, không thay thế replay key.** Một triển khai có thể đơn giản lưu `nonce -> đã dùng` và từ chối mọi lần claim trùng, không cần fingerprint.
+**This is investigative data, not a replacement for the replay key.** An implementation can simply store `nonce -> used` and reject all duplicate claims without fingerprints.
 
-### 6.1 Fingerprint không phải định danh nghiệp vụ
+### 6.1 A fingerprint is not a business identifier
 
-Nếu client gửi hai signed requests giống hệt JSON body nhưng nonce khác, canonical fingerprint của chúng **khác** vì nonce được ký. Đó là hành vi đúng của fingerprint cho **HTTP attempt**, nhưng không chứng minh có hai nghiệp vụ khác nhau.
+If a client sends two signed requests with identical JSON bodies but different nonces, their canonical fingerprints **differ** because the nonce is signed. That is correct fingerprint behavior for an **HTTP attempt**, yet does not prove two separate business actions were intended.
 
-Muốn nhận diện một transaction, cần business operation ID/idempotency key được xác thực và kiểm tra bằng chính sách nghiệp vụ riêng.
+To identify a transaction, you need an authenticated business operation ID/idempotency key checked under separate business policy.
 
-### 6.2 Không công bố fingerprint tùy tiện
+### 6.2 Do not expose fingerprints arbitrarily
 
-SHA-256 không phải cơ chế che giấu thông tin. Nếu canonical bytes có những trường dễ đoán, digest có thể tiết lộ mối liên hệ hoặc hỗ trợ dò từ điển trong một số tình huống. Hãy:
+SHA-256 is not an obfuscation mechanism. If canonical bytes contain predictable fields, the digest can reveal relationships or allow dictionary guessing in certain scenarios. Do the following:
 
-- Chỉ lưu fingerprint phục vụ debug trong phạm vi đã được đánh giá.
-- Không log shared secret, expected HMAC, raw body nhạy cảm hoặc full canonical request.
-- Xem xét fingerprint bằng **HMAC với diagnostic key riêng** nếu cần hạn chế khả năng đoán dữ liệu từ log.
-- Đặt TTL, kiểm soát quyền truy cập và retention cho telemetry.
-- Không biến nonce, signature hay fingerprint thành **metric label** có cardinality cực cao.
+- Store fingerprints only for debugging within an evaluated scope.
+- Do not log shared secrets, expected HMACs, sensitive raw bodies, or full canonical requests.
+- Consider computing fingerprints via **HMAC with a separate diagnostic key** if you need to limit data guessing from logs.
+- Enforce TTL, access control, and retention on telemetry.
+- Never turn nonces, signatures, or fingerprints into ultra-high-cardinality **metric labels**.
 
-Thông tin “same fingerprint” / “different fingerprint” nên là **mã phân loại nội bộ**, không cần trả chi tiết cho client có request bị từ chối.
+Whether fingerprints are "same" or "different" should be an **internal classification code**; there is no need to return those details to rejected callers.
 
-## 7. Atomic replay claim: tín hiệu quyết định
+## 7. Atomic replay claim: the decisive signal
 
-Không dùng đoạn logic:
+Do not use logic like:
 
 ```text
 if NOT EXISTS(replayKey):
@@ -335,74 +335,74 @@ if NOT EXISTS(replayKey):
     accept
 ```
 
-Hai request đến song song có thể đều thấy key chưa tồn tại, rồi cùng xử lý nghiệp vụ. Phải có **một thao tác atomic insert-if-absent**.
+Two concurrent requests can both observe the key absent and both execute business logic. You must use **an atomic insert-if-absent operation**.
 
-Ví dụ Redis trên một primary:
+Redis example on a single primary:
 
 ```redis
 SET hmac-replay:v1:payments-api-prod:partner-01:<nonce> 1 NX EX 420
 ```
 
-Diễn giải:
+Interpretation:
 
-| Kết quả | Ý nghĩa | Quyết định |
+| Result | Meaning | Decision |
 | --- | --- | --- |
-| `OK` | Nonce mới được claim nguyên tử | Tiếp tục authorization |
-| Nil / không ghi vì key tồn tại | Nonce đã được claim | Từ chối replay |
-| Timeout, failover, connection error | Kết quả không chắc chắn | **Fail closed**, không chạy nghiệp vụ |
+| `OK` | Fresh nonce atomically claimed | Proceed to authorization |
+| Nil / not written because key exists | Nonce already claimed | Reject replay |
+| Timeout, failover, connection error | Indeterminate outcome | **Fail closed**, do not run business logic |
 
-Nếu lưu fingerprint để phân loại duplicate, có thể đặt **giá trị** của replay key là fingerprint ở lần claim đầu. Khi `SET NX EX` trả “đã tồn tại”, một thao tác đọc bổ sung có thể hỗ trợ điều tra sự trùng hay khác fingerprint. **Đừng dùng `GET` sau đó `SET` để quyết định chấp nhận.** Đọc chẩn đoán có thể race với expiration; nếu dữ liệu không còn hoặc trạng thái không rõ, hệ thống vẫn phải từ chối theo kết quả claim ban đầu.
+If storing fingerprints to classify duplicates, you can set the replay key's **value** to the fingerprint on initial claim. When `SET NX EX` returns "already exists," an additional read can help investigate whether the fingerprint matches or differs. **Never use `GET` then `SET` to decide acceptance.** Diagnostic reads can race with expiration; if data is gone or status is unclear, the system must still reject based on the original claim outcome.
 
-### 7.1 Cửa sổ timestamp và TTL
+### 7.1 Timestamp window and TTL
 
-Giả sử profile chấp nhận:
+Suppose the profile accepts:
 
-- `PAST=300` giây quá khứ;
-- `FUTURE=60` giây tương lai.
+- `PAST=300` seconds in the past;
+- `FUTURE=60` seconds in the future.
 
-Timestamp `t` hợp lệ khi:
+Timestamp `t` is valid when:
 
 \[
 now - PAST \le t \le now + FUTURE.
 \]
 
-Request có thể được chấp nhận sớm nhất khi `now=t-FUTURE`, và muộn nhất khi `now=t+PAST`. Khoảng thời gian tối đa từ lần claim sớm nhất tới hạn cuối:
+A request can be accepted earliest at `now=t-FUTURE`, and latest at `now=t+PAST`. Maximum duration from earliest claim to final deadline:
 
 \[
-TTL_{\text{min, ideal}} = PAST + FUTURE = 360\ \text{giây}.
+TTL_{\text{min, ideal}} = PAST + FUTURE = 360\ \text{seconds}.
 \]
 
-Một TTL ví dụ `420 giây` cộng 60 giây dự phòng cho sai lệch vận hành đã phân tích. Trong hệ thống thực, cần tính margin theo clock skew giữa instances, độ trễ, độ chính xác TTL và yêu cầu consistency. Nếu cửa sổ đối xứng ±300 giây thì khoảng bảo vệ tối đa là **600 giây**, không phải 300 giây.
+An example TTL of `420 seconds` adds 60 seconds of buffer for operational variance analyzed above. In real systems, calculate margin based on cross-instance clock skew, latency, TTL precision, and consistency requirements. With a symmetric ±300-second window, the maximum protection span is **600 seconds**, not 300 seconds.
 
-**Dấu hiệu replay có thể biến mất nếu TTL đặt quá ngắn hoặc store bị mất bản ghi**, dù nonce từng được claim. Vì vậy, một kết quả “store chưa thấy nonce” không phải bằng chứng toàn cục rằng request chưa từng xuất hiện trong lịch sử.
+**Replay signals can vanish if TTL is set too short or the store loses records**, even if the nonce was once claimed. Therefore, a store reporting "nonce not seen" is not global proof that the request never appeared historically.
 
-### 7.2 Multi-region và failover
+### 7.2 Multi-region and failover
 
-Redis `SET NX EX` atomic trên một primary, nhưng replication bất đồng bộ có thể làm mất bản ghi được ACK trước khi failover. Nếu hai vùng có primary độc lập, cùng nonce có thể được claim đồng thời ở cả hai vùng.
+Redis `SET NX EX` is atomic on a single primary, but asynchronous replication can lose acknowledged records before failover. If two regions have independent primaries, the same nonce can be claimed concurrently in both regions.
 
-Đối với giao dịch có rủi ro cao:
+For high-risk transactions:
 
-- Chọn một scope uniqueness có backend nhất quán phù hợp;
-- Định tuyến/đồng bộ để tránh double claim giữa regions;
-- Theo dõi failover, eviction, replication lag và cache flush;
-- Cân nhắc unique constraint bền vững trong database hoặc hệ thống claim có consistency mạnh hơn;
-- **Không coi replay cache là cơ chế exactly-once cho chuyển tiền**; cần idempotency và transaction ở tầng nghiệp vụ.
+- Choose a uniqueness scope backed by suitable consistency;
+- Route or synchronize to prevent double claims across regions;
+- Monitor failover, eviction, replication lag, and cache flushes;
+- Consider a durable database unique constraint or a stronger-consistency claim system;
+- **Do not treat a replay cache as exactly-once guarantees for money transfers**; business-layer idempotency and transactions are required.
 
-## 8. Java 17: phân loại dấu hiệu replay sau khi xác minh HMAC
+## 8. Java 17: classifying replay signals after HMAC verification
 
-Ví dụ sau chạy bằng JDK 17 không cần dependency ngoài. Mục tiêu là mô phỏng:
+The following example runs on JDK 17 with no external dependencies. Its goal is to simulate:
 
-- Request có MAC đúng và nonce mới được nhận;
-- Exact signed attempt bị replay;
-- Hai request **đều có HMAC đúng** nhưng tái sử dụng cùng nonce với body khác;
-- Retry với nonce mới và idempotency key cũ;
-- Nonce bị sửa sau khi ký dẫn đến MAC sai;
-- Timestamp hết hạn và replay store không sẵn sàng;
-- Hai luồng cùng claim một nonce, chỉ một luồng được chấp nhận.
+- A request with valid MAC and fresh nonce being accepted;
+- Exact signed attempt replay;
+- Two requests **both with valid HMACs** reusing the same nonce with different bodies;
+- Retry with a new nonce and the old idempotency key;
+- Nonce modified after signing causing a bad MAC;
+- Expired timestamp and unavailable replay store;
+- Two threads racing to claim one nonce, with only one accepted.
 
-**Lưu ý về mô hình:** Đoạn mã dùng một `ConcurrentHashMap` trong JVM để minh họa atomic claim. Nó **không có TTL, durability, replication hoặc shared state giữa các instances**, nên **không được dùng nguyên dạng trong production**. Để tập trung vào replay, method, target, Content-Type, client ID, key ID và audience được cố định; HTTP adapter thật phải đọc/kiểm tra các trường này từ request thực.
+**Modeling note:** The code uses an in-JVM `ConcurrentHashMap` to illustrate atomic claims. It **lacks TTL, durability, replication, or cross-instance shared state**, so it **must not be used as-is in production**. To focus on replay, method, target, Content-Type, client ID, key ID, and audience are hardcoded; a real HTTP adapter must read/validate these fields from actual requests.
 
-Lưu thành `ReplaySignalsDemo.java`:
+Save as `ReplaySignalsDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -462,7 +462,7 @@ public final class ReplaySignalsDemo {
                 throws StoreFailure;
     }
 
-    // Chỉ để minh họa atomicity trong một JVM. Không có TTL.
+    // Only illustrates atomicity within one JVM. No TTL.
     static final class DemoStore implements ReplayStore {
         private final ConcurrentHashMap<String, String> used =
                 new ConcurrentHashMap<>();
@@ -644,12 +644,12 @@ public final class ReplaySignalsDemo {
         if (signedAt < earliest) return Verdict.EXPIRED;
         if (signedAt > latest) return Verdict.FUTURE_TIMESTAMP;
 
-        // Chỉ lập fingerprint SAU khi MAC và timestamp hợp lệ.
+        // Fingerprint ONLY AFTER MAC and timestamp pass.
         String fingerprint = HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-256")
                         .digest(canonical));
 
-        // Namespace không chứa key ID: nonce một lần theo client+audience.
+        // Namespace excludes key ID: nonce is one-time per client+audience.
         String replayKey = "hmac-replay:v1:" + AUDIENCE
                 + ":" + CLIENT + ":" + request.nonce();
 
@@ -697,20 +697,20 @@ public final class ReplaySignalsDemo {
         System.out.println("Exact replay: "
                 + verify(secret, first, clock, store));
 
-        // Cùng nonce, body khác nhưng có HMAC mới hợp lệ.
+        // Same nonce, different body, but new valid HMAC.
         SignedRequest changedBody = signForDemo(
                 secret, request(now, nonce, "transfer-101", body2));
         System.out.println("Valid MAC, reused nonce, changed body: "
                 + verify(secret, changedBody, clock, store));
 
-        // Cùng nghiệp vụ nhưng attempt mới có nonce khác.
+        // Same business intent, but new attempt with different nonce.
         SignedRequest retry = signForDemo(
                 secret, request(now, freshNonce(rng),
                         "transfer-101", body1));
         System.out.println("New nonce retry: "
                 + verify(secret, retry, clock, store));
 
-        // Sửa nonce sau khi ký, giữ signature cũ.
+        // Modify nonce after signing, keep old signature.
         SignedRequest forged = new SignedRequest(
                 first.timestamp(), freshNonce(rng),
                 first.idempotencyKey(), first.rawBody(),
@@ -718,7 +718,7 @@ public final class ReplaySignalsDemo {
         System.out.println("Tampered nonce: "
                 + verify(secret, forged, clock, store));
 
-        // Ký THẬT một request đã quá hạn.
+        // Sign a genuinely expired request.
         SignedRequest expired = signForDemo(
                 secret, request(now - 301, freshNonce(rng),
                         "transfer-101", body1));
@@ -734,7 +734,7 @@ public final class ReplaySignalsDemo {
         System.out.println("Store unavailable: "
                 + verify(secret, fresh, clock, unavailable));
 
-        // Hai luồng đua claim cùng signed request qua store chung.
+        // Two threads race to claim the same signed request via shared store.
         DemoStore concurrentStore = new DemoStore();
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -760,14 +760,14 @@ public final class ReplaySignalsDemo {
 }
 ```
 
-Chạy bằng Java 17:
+Run with Java 17:
 
 ```bash
 javac -encoding UTF-8 ReplaySignalsDemo.java
 java ReplaySignalsDemo
 ```
 
-Kết quả kỳ vọng về **trạng thái**:
+Expected **status** output:
 
 ```text
 First: ACCEPTED
@@ -780,33 +780,33 @@ Store unavailable: STORE_UNAVAILABLE
 Concurrent exactly one accepted: true
 ```
 
-### 8.1 Cách đọc kết quả
+### 8.1 How to read the output
 
-- `First`: MAC hợp lệ, timestamp trong cửa sổ, nonce được claim lần đầu.
-- `Exact replay`: cùng canonical fingerprint và nonce → dấu hiệu retransmission mạnh.
-- `Valid MAC, reused nonce, changed body`: một signer đã tạo request khác với nonce đã dùng. Có thể là bug trong SDK, môi trường clone RNG hoặc signer cố ý vi phạm profile. **Vẫn từ chối.**
-- `New nonce retry`: attempt mới qua xác thực, nhưng nghiệp vụ phải kiểm tra idempotency key để không chuyển tiền hai lần.
-- `Tampered nonce`: sửa nonce mà không ký lại làm MAC sai. Server **không claim nonce này**.
-- `Signed expired request`: HMAC hợp lệ nhưng timestamp quá cũ.
-- `Store unavailable`: fail closed, không xử lý.
-- `Concurrent exactly one accepted`: `putIfAbsent` giúp minh họa chỉ một claim thành công khi các threads dùng chung store.
+- `First`: valid MAC, timestamp in window, nonce claimed for the first time.
+- `Exact replay`: same canonical fingerprint and nonce → strong signal of retransmission.
+- `Valid MAC, reused nonce, changed body`: a signer created a different request with an already used nonce. Could be an SDK bug, cloned RNG environment, or a signer intentionally violating the profile. **Still rejected.**
+- `New nonce retry`: new attempt passes authentication, but business logic must check the idempotency key to avoid transferring money twice.
+- `Tampered nonce`: modifying the nonce without re-signing breaks the MAC. The server **does not claim this nonce**.
+- `Signed expired request`: valid HMAC, but timestamp is too old.
+- `Store unavailable`: fail closed, no processing.
+- `Concurrent exactly one accepted`: `putIfAbsent` demonstrates that only one claim succeeds when threads share a store.
 
-### 8.2 Giới hạn cực kỳ quan trọng
+### 8.2 Crucial limitations
 
-Ví dụ **không phải verifier production**:
+This example **is not a production verifier**:
 
-- Không có HTTP parser thực, TLS, gateway, duplicate-header handling hoặc request framing validation.
-- Method, target, client/key ID và audience được cố định trong bài; server thật phải tái dựng từ HTTP request thật và key resolver đáng tin.
-- Không parse JSON nghiêm ngặt, không kiểm tra duplicate object keys và schema; handler phải dùng đúng payload đã được xác minh.
-- `DemoStore` **không hỗ trợ TTL, multi-process, multi-region, durability, restart hoặc failover**.
-- Nhãn `REPLAY_SAME_REQUEST` và `REPLAY_DIFFERENT_REQUEST` chỉ dành cho **chẩn đoán nội bộ**; API công khai không bắt buộc phân biệt chúng.
-- Chương trình không triển khai authorization/idempotency transaction và chưa đo thời gian so MAC end-to-end.
+- No real HTTP parser, TLS, gateway, duplicate-header handling, or request framing validation.
+- Method, target, client/key ID, and audience are hardcoded; a real server must reconstruct them from actual HTTP requests and a trusted key resolver.
+- No strict JSON parsing, no duplicate object key or schema checks; handlers must consume the exact verified payload.
+- `DemoStore` **does not support TTL, multi-process, multi-region, durability, restart, or failover**.
+- Labels `REPLAY_SAME_REQUEST` and `REPLAY_DIFFERENT_REQUEST` are for **internal diagnostics** only; public APIs need not distinguish them.
+- The program does not implement authorization/idempotency transactions and does not measure end-to-end MAC timing.
 
-**Ý tưởng cần giữ lại khi triển khai thực** là thứ tự xác thực và phép claim nguyên tử, không phải dùng nguyên đoạn `ConcurrentHashMap` như một security control trong cluster.
+**The takeaway for real deployments** is the verification order and atomic claim, not using `ConcurrentHashMap` as a cluster security control.
 
-## 9. Dấu hiệu replay qua proxy và gateway
+## 9. Replay signals through proxies and gateways
 
-Khi đường đi gồm client → CDN → API gateway → service Java, việc phát lại có thể xuất hiện ở nhiều hop.
+When the path is client → CDN → API gateway → Java service, replay can occur at multiple hops.
 
 ```mermaid
 sequenceDiagram
@@ -816,95 +816,95 @@ sequenceDiagram
     participant S as Replay store
     participant B as Business service
     C->>G: Signed request, nonce N
-    G->>V: Lần gửi đầu với nonce N
-    V->>V: MAC và timestamp hợp lệ
+    G->>V: First send with nonce N
+    V->>V: Valid MAC and timestamp
     V->>S: Atomic claim N
     S-->>V: NEW
-    V->>B: Authorization và idempotency
-    Note over G,V: Kết nối lỗi, gateway có thể tự retry
-    G->>V: Gửi lại cùng signed request, nonce N
-    V->>V: MAC và timestamp có thể vẫn hợp lệ
+    V->>B: Authorization and idempotency
+    Note over G,V: Connection fails, gateway may auto-retry
+    G->>V: Re-sends same signed request, nonce N
+    V->>V: MAC and timestamp may still be valid
     V->>S: Atomic claim N
     S-->>V: ALREADY_USED
-    V-->>G: Từ chối replay
+    V-->>G: Reject replay
 ```
 
-### 9.1 Gateway retry khác client re-sign
+### 9.1 Gateway retry vs. client re-sign
 
-Nếu gateway không có shared secret và không phải một signing principal, nó **không thể sửa nonce/timestamp rồi tạo MAC hợp lệ**. Vì thế auto-retry tại gateway thường gửi lại cùng signed request và có nguy cơ bị nonce store chặn.
+If a gateway does not hold the shared secret and is not a signing principal, it **cannot alter the nonce/timestamp and produce a valid MAC**. Therefore, gateway auto-retries typically re-send the same signed request and risk being blocked by the nonce store.
 
-Client hoặc thành phần được ủy quyền ký mới có thể tạo một **attempt mới** với nonce, timestamp và MAC mới. Điều này phải đi kèm chính sách retry/idempotency rõ ràng. Không bypass replay detector chỉ để giữ tính năng auto-retry của gateway.
+The client or an authorized re-signing component can create a **new attempt** with a new nonce, timestamp, and MAC. This must be paired with explicit retry/idempotency policies. Never bypass the replay detector just to preserve gateway auto-retry.
 
-### 9.2 Chênh lệch parser có thể che giấu dấu hiệu
+### 9.2 Parser differentials can mask signals
 
-Một vài lỗi thường gặp:
+Common pitfalls:
 
-| Vấn đề | Tác động | Hành động |
+| Issue | Impact | Action |
 | --- | --- | --- |
-| Gateway gộp hai `X-Nonce` | Verifier không biết đầu vào gốc nhập nhằng | Reject duplicate tại hop còn quan sát được |
-| Gateway rewrite URI | Client ký một target, backend xử lý target khác | Xác định trust boundary và canonicalization rõ |
-| HTTP/2 `:path` chuyển sang HTTP/1.1 request-target | Khác wire representation | Ký biểu diễn ngữ nghĩa đã định, test xuyên giao thức |
-| Proxy tự giải nén/re-serialize JSON | Body bytes sau gateway khác bytes đã ký | Ràng buộc Content-Encoding và hash đúng payload theo hợp đồng |
-| Header `X-Forwarded-*` do client khai | Có thể giả mạo nguồn/hop | Gateway xóa, tái tạo theo trust policy |
-| Client/gateway cùng retry | Cùng signed attempt phát lại nhiều lần | Telemetry giúp tìm hop phát lại |
-| Load balancer đổi instance | Nonce store local không thấy claim cũ | Dùng store chia sẻ nhất quán |
+| Gateway merges two `X-Nonce` headers | Verifier cannot see the ambiguous original input | Reject duplicates at a hop that can still observe them |
+| Gateway rewrites URI | Client signed one target, backend processes another | Define clear trust boundaries and canonicalization |
+| HTTP/2 `:path` translated to HTTP/1.1 request-target | Different wire representation | Sign defined semantic representation, test across protocols |
+| Proxy auto-decompresses or re-serializes JSON | Body bytes after gateway differ from signed bytes | Constrain Content-Encoding and hash exact payload per contract |
+| Client-supplied `X-Forwarded-*` headers | Can spoof origin/hops | Gateway strips and regenerates per trust policy |
+| Both client and gateway retry | Same signed attempt replayed repeatedly | Telemetry helps pinpoint the retrying hop |
+| Load balancer switches instances | Local nonce store misses prior claim | Use a shared consistent store |
 
-HMAC và replay store chỉ bảo vệ **đúng request đã được verifier hiểu**. Nếu proxy/backend không thống nhất framing, method, URI hoặc headers, phải sửa trust boundary/parser differential, không chỉ tăng TTL.
+HMAC and the replay store only protect **the exact request understood by the verifier**. If proxy and backend disagree on framing, method, URI, or headers, fix the trust boundary/parser differential rather than merely increasing TTL.
 
-## 10. Phân biệt false positive và tấn công thật
+## 10. Distinguishing false positives from real attacks
 
-**Replay detector không nên cố suy đoán ý định ngay trong đường request.** Luồng bảo mật chỉ cần bảo đảm đã claim nonce rồi thì không xử lý lần hai. Luồng điều tra có thể xét các dấu hiệu bổ sung.
+**The replay detector should not try to guess intent on the request path.** The security path only needs to ensure that once a nonce is claimed, it is not processed a second time. The investigation path can examine additional signals.
 
-### 10.1 Những nguyên nhân vô hại thường gặp
+### 10.1 Common benign causes
 
-| Hiện tượng | Gợi ý nguyên nhân | Cách kiểm chứng |
+| Symptom | Likely cause | How to verify |
 | --- | --- | --- |
-| Exact replay ngay sau connection reset | HTTP client/proxy retry cùng signature | Correlation ID của client, retry logs ở gateway |
-| Dấu replay tăng sau deploy | SDK tái sử dụng signed request object | Kiểm tra signer tạo nonce trên mỗi network attempt |
-| Nonce trùng trên nhiều pods | Seed hoặc snapshot RNG lặp | Kiểm tra lifecycle `SecureRandom`, restore/restart |
-| Timestamp stale, không có duplicate claim | Queue hoặc clock skew | Đo queue delay và clock drift |
-| Cùng idempotency key nhưng nonce khác | Retry đúng thiết kế | Kiểm tra business idempotency store |
-| Duplicate header nonce | Proxy/HTTP SDK merge behavior | Capture test traffic ở ingress được phép |
-| Claim state mất sau failover | Replay store durability kém | Failover logs, replication lag, eviction |
-| Cùng body nhiều lần | Polling hoặc action nghiệp vụ giống nhau | Đối chiếu operation ID, không quy kết replay |
+| Exact replay right after connection reset | HTTP client/proxy retried same signature | Client correlation ID, gateway retry logs |
+| Replay signals spike after deploy | SDK reusing a signed request object | Check that signer creates a nonce per network attempt |
+| Nonce collisions across multiple pods | Duplicated RNG seed or snapshot | Check `SecureRandom` lifecycle, restore/restart |
+| Stale timestamps without duplicate claims | Queueing or clock skew | Measure queue delay and clock drift |
+| Same idempotency key with different nonces | Retry working as designed | Check business idempotency store |
+| Duplicate nonce headers | Proxy/HTTP SDK merge behavior | Capture permitted test traffic at ingress |
+| Claim state lost after failover | Weak replay store durability | Failover logs, replication lag, eviction |
+| Same body multiple times | Polling or identical legitimate business actions | Compare operation IDs, do not blame replay |
 
-Một client bug gây nonce trùng có thể làm request hợp lệ bị từ chối. Không giải quyết bằng cách cho phép cùng nonce dùng lại: điều đó phá tính chất chống replay. Thay vào đó sửa signer, tạo attempt mới và dùng idempotency.
+A client bug causing duplicate nonces can cause legitimate requests to be rejected. Never solve this by allowing nonce reuse: that destroys replay protection. Instead, fix the signer, create new attempts, and use idempotency.
 
-### 10.2 Tín hiệu tăng nghi ngờ hành vi đối kháng
+### 10.2 Signals raising suspicion of adversarial behavior
 
-- Nhiều exact replays xuất hiện từ đường mạng/ASN hoặc thiết bị khác hẳn sau lần dùng đầu, trong khi credential hợp lệ.
-- Cố phát lại request vào nhiều regions gần đồng thời để khai thác replication race.
-- Request cũ lặp liên tục gần ngưỡng timestamp expiry.
-- Lưu lượng khai thác sau một giai đoạn có nghi vấn lộ traffic capture, token hoặc logging.
-- Nhiều nonce khác nhau bị gửi cùng signature cũ (chỉ làm MAC sai), gợi ý thử né store.
-- HMAC hợp lệ trên những signed requests khác nội dung nhưng tái sử dụng nonce thường xuyên, cần kiểm tra signer/credential compromise.
+- Multiple exact replays originating from completely different networks/ASNs or devices after initial use, while credentials are valid.
+- Attempts to replay the same request into multiple regions near-simultaneously to exploit replication races.
+- Old requests repeatedly replayed near the timestamp expiration boundary.
+- Exploiting traffic after a period of suspected traffic capture, token, or logging exposure.
+- Different nonces sent with the same old signature (producing bad MACs), suggesting attempts to probe or evade the store.
+- Valid HMACs across signed requests with different payloads yet frequent nonce reuse, warranting signer/credential compromise checks.
 
-Những tín hiệu này **không chứng minh có tấn công** nếu thiếu bối cảnh. Không suy ra danh tính cá nhân hoặc mức độ ác ý từ IP, vùng địa lý hay một dấu hiệu duy nhất.
+These signals **do not prove an attack** without context. Do not infer individual identity or malicious intent from an IP, geographic region, or single indicator alone.
 
-## 11. Quan sát và telemetry cho replay protection
+## 11. Observability and telemetry for replay protection
 
-Mục đích telemetry là phát hiện sự cố, điều tra false positives và xác nhận các bảo đảm chống replay hoạt động. Không log toàn bộ bí mật để tìm replay.
+Telemetry aims to detect incidents, investigate false positives, and confirm replay-protection guarantees are working. Never log full secrets just to hunt replays.
 
-### 11.1 Mã sự kiện khuyến nghị
+### 11.1 Recommended event codes
 
-| Mã nội bộ | Điều kiện | Ghi chú |
+| Internal code | Condition | Notes |
 | --- | --- | --- |
-| `hmac.signature_invalid` | MAC không khớp | Chưa gọi là replay có xác thực |
-| `hmac.timestamp_expired` | Signed timestamp quá cũ | Có thể là stale queue/clock |
-| `hmac.timestamp_future` | Signed timestamp quá xa tương lai | Có thể là clock skew |
-| `hmac.nonce_claimed` | Atomic claim trả NEW | Chưa đồng nghĩa được authorization |
-| `hmac.nonce_duplicate_same` | Nonce trùng và fingerprint trùng | Dấu hiệu exact signed-attempt retry |
-| `hmac.nonce_duplicate_different` | Nonce trùng nhưng signed fingerprint khác | Dấu hiệu reuse nonce bất thường |
-| `hmac.replay_store_unavailable` | Không xác định trạng thái claim | Fail closed |
-| `hmac.key_inactive` | Key chưa/không còn được policy cho phép | Không xem như replay |
-| `business.idempotency_hit` | Attempt mới nhưng operation đã có kết quả | Phân biệt với nonce replay |
-| `business.authorization_denied` | MAC/nonce hợp lệ nhưng thiếu quyền | Lỗi phân quyền độc lập |
+| `hmac.signature_invalid` | MAC mismatch | Not yet classified as an authenticated replay |
+| `hmac.timestamp_expired` | Signed timestamp too old | May indicate stale queue/clock |
+| `hmac.timestamp_future` | Signed timestamp too far in future | May indicate clock skew |
+| `hmac.nonce_claimed` | Atomic claim returned NEW | Does not yet imply authorization |
+| `hmac.nonce_duplicate_same` | Duplicate nonce and matching fingerprint | Signal of exact signed-attempt retry |
+| `hmac.nonce_duplicate_different` | Duplicate nonce with differing signed fingerprint | Signal of anomalous nonce reuse |
+| `hmac.replay_store_unavailable` | Indeterminate claim status | Fail closed |
+| `hmac.key_inactive` | Key not/no longer allowed by policy | Do not treat as replay |
+| `business.idempotency_hit` | Fresh attempt, operation already has a result | Distinguish from nonce replay |
+| `business.authorization_denied` | Valid MAC/nonce, insufficient permissions | Independent authorization failure |
 
-Đường response công khai không nhất thiết trả toàn bộ mã chi tiết. Ví dụ, `nonce_duplicate_same` và `nonce_duplicate_different` đều có thể trả một lỗi chung “request cannot be accepted”. Hạn chế việc public error trở thành oracle về replay state hoặc lịch sử giao dịch.
+Public response paths do not need to return all detailed internal codes. For instance, `nonce_duplicate_same` and `nonce_duplicate_different` can both return a generic "request cannot be accepted" error. Avoid letting public errors act as an oracle for replay state or transaction history.
 
-### 11.2 Metric nên có cardinality thấp
+### 11.2 Metrics should have low cardinality
 
-Ví dụ:
+Example:
 
 ```text
 hmac_verify_total{result="bad_signature",profile="v1"}
@@ -916,11 +916,11 @@ hmac_replay_store_latency_seconds{operation="claim"}
 hmac_gateway_retries_total{route="transfers"}
 ```
 
-Không thêm `nonce`, `signature`, raw user ID, body digest hoặc full path chứa PII làm metric labels. Với lượng request lớn, cardinality sẽ bùng nổ và có thể làm hỏng hệ thống giám sát.
+Do not attach `nonce`, `signature`, raw user ID, body digest, or full paths containing PII as metric labels. At high request volumes, cardinality will explode and can crash the monitoring system.
 
-### 11.3 Structured log an toàn
+### 11.3 Safe structured logging
 
-Một sự kiện điều tra có thể gồm:
+An investigative event might include:
 
 ```json
 {
@@ -939,97 +939,97 @@ Một sự kiện điều tra có thể gồm:
 }
 ```
 
-Đây là cấu trúc **minh họa**, không yêu cầu log đúng những field đó. Cần đánh giá thông tin nào có thể được lưu, ai có quyền đọc và thời hạn lưu. Hạn chế raw nonce, signature, secret, body và canonical request trong log production.
+This is an **illustrative** structure, not a mandate to log these exact fields. Evaluate what information can be retained, who can read it, and retention limits. Restrict raw nonces, signatures, secrets, bodies, and canonical requests in production logs.
 
-Nếu cần liên kết các events cùng nonce mà không lộ nonce thô, có thể tạo reference bằng **HMAC của nonce với một diagnostic key riêng**, namespace theo client/audience, rồi giới hạn retention. Diagnostic key không được dùng thay cho signing key, và mục đích sử dụng phải được kiểm soát.
+If you need to correlate events sharing the same nonce without exposing the raw nonce, you can compute a reference via **HMAC of the nonce using a separate diagnostic key**, namespaced by client/audience, with limited retention. The diagnostic key must never replace signing keys, and its usage must be controlled.
 
-## 12. Quy trình điều tra khi replay tăng bất thường
+## 12. Investigation workflow when replays spike abnormally
 
-Khi thấy tỷ lệ `nonce_duplicate` tăng, đừng ngay lập tức kết luận credential bị đánh cắp. Quy trình có thể gồm:
+When seeing a spike in `nonce_duplicate` rates, do not immediately jump to credential theft. A workflow may include:
 
-1. **Xác nhận hệ thống chặn an toàn:** kết quả claim duplicate phải khiến nghiệp vụ không chạy; store unavailable phải fail closed.
-2. **Phân loại lỗi:** MAC sai, timestamp ngoài cửa sổ, nonce duplicate hay idempotency hit? Chúng là những hiện tượng khác nhau.
-3. **Xác định phạm vi:** profile, audience, client reference, route template, region và thời điểm xảy ra, dùng telemetry đã được phép lưu.
-4. **Đối chiếu retries:** HTTP SDK, gateway, load balancer và queue có tự gửi lại cùng signed attempt không?
-5. **Kiểm tra nonce generator:** thay đổi SDK, deterministic test source, seed cố định, nhiều pods, VM snapshot/restore, clock hoặc lifecycle.
-6. **Kiểm tra replay store:** eviction, failover, replication lag, key namespace, TTL, clock skew, multi-region routing.
-7. **Kiểm tra key policy:** key rotation, key ID và client identity có thay đổi không? Có key đã bị thu hồi nhưng được một node tiếp tục chấp nhận?
-8. **Đối chiếu idempotency:** nếu đã có operation thành công, retry mới có trả kết quả cũ thay vì chạy side effect lần hai?
-9. **Đánh giá nguy cơ đối kháng:** dấu hiệu cross-region, khác hop bất thường, lộ logs/traffic, signer compromise; không phỏng đoán nguyên nhân khi thiếu evidence.
-10. **Khắc phục và bổ sung test:** cập nhật gateway retry policy, signer, replay store hoặc key rotation; thêm regression tests ở tầng phát sinh lỗi.
+1. **Confirm safe blocking:** duplicate claim outcomes must stop business logic; unavailable stores must fail closed.
+2. **Classify errors:** bad MAC, out-of-window timestamp, duplicate nonce, or idempotency hit? These are distinct phenomena.
+3. **Scope the incident:** profile, audience, client reference, route template, region, and time window using permitted telemetry.
+4. **Correlate retries:** are HTTP SDKs, gateways, load balancers, or queues re-sending the same signed attempt?
+5. **Check nonce generator:** SDK changes, deterministic test sources, static seeds, multiple pods, VM snapshot/restore, clocks, or lifecycle.
+6. **Check replay store:** eviction, failover, replication lag, key namespace, TTL, clock skew, multi-region routing.
+7. **Check key policy:** did key rotation, key ID, or client identity change? Is a revoked key still accepted by some node?
+8. **Check idempotency:** if an operation already succeeded, do fresh retries return the old result rather than running a second side effect?
+9. **Assess adversarial risk:** cross-region patterns, unusual hops, leaked logs/traffic, signer compromise; do not speculate on causes without evidence.
+10. **Remediate and add tests:** update gateway retry policy, signer, replay store, or key rotation; add regression tests at the layer where the failure occurred.
 
-Khi kết quả store không chắc chắn, **không chạy nghiệp vụ để “không mất request”**. Có thể phản hồi lỗi tạm thời và hướng dẫn client sử dụng một attempt được ký mới theo chính sách idempotency, thay vì cho qua nonce cũ.
+When store outcomes are uncertain, **never execute business logic to "avoid dropping requests."** Return a temporary error and instruct clients to send a newly signed attempt under idempotency rules rather than letting an old nonce pass.
 
-### 12.1 Phân biệt ba kịch bản có cùng dấu hiệu “lặp”
+### 12.1 Distinguishing three scenarios with similar "repeat" symptoms
 
-**Kịch bản A — attacker replay một request đã ký:** HMAC đúng, nonce bị claim lần trước. Detector từ chối. Bước vận hành có thể cần điều tra nguồn traffic capture hoặc credential.
+**Scenario A — attacker replays a signed request:** valid HMAC, nonce was claimed previously. Detector rejects it. Operations may need to investigate traffic capture leaks or credential exposure.
 
-**Kịch bản B — SDK auto-retry:** Request đầu đã được server nhận, response mất. SDK phát lại cùng headers/signature, nonce trùng. Detector **cũng từ chối**. Sửa SDK để re-sign attempt mới, giữ idempotency key, bổ sung API tra cứu trạng thái.
+**Scenario B — SDK auto-retry:** first request was received by the server, response lost. SDK replays identical headers/signature, causing nonce collision. Detector **also rejects it**. Fix the SDK to re-sign a new attempt keeping the idempotency key, and provide a status-lookup API.
 
-**Kịch bản C — hai request nghiệp vụ hợp lệ giống nhau:** Cùng body hoặc cùng customer/amount nhưng nonce khác, signature mới và có thể idempotency key khác. Detector chống replay không được tự coi đây là exact replay. Nếu nghiệp vụ yêu cầu ngăn duplicate payments, chính sách nằm ở business idempotency/fraud controls.
+**Scenario C — two legitimate identical business requests:** same body or same customer/amount, yet different nonces, new signatures, and possibly different idempotency keys. The replay detector must not classify this as an exact replay. If the business requires blocking duplicate payments, that policy belongs to business idempotency/fraud controls.
 
-## 13. Key rotation, replay signals và credential compromise
+## 13. Key rotation, replay signals, and credential compromise
 
-Trong giai đoạn rotation, nhiều key ID có thể cùng được cho phép theo client policy. Các yêu cầu sau vẫn giữ nguyên:
+During rotation, multiple key IDs may be permitted concurrently per client policy. These requirements still hold:
 
-- Tra secret duy nhất theo `clientId + keyId + audience + signingProfile`.
-- Key bị thu hồi/expired phải bị từ chối ngay cả khi tag đúng và nonce chưa được dùng.
-- Không thử toàn bộ key/thuật toán/canonicalization biến thể cho tới khi MAC khớp.
-- Claim nonce trong scope đã được định nghĩa **xuyên giai đoạn rotation** nếu policy dùng uniqueness theo client/audience.
-- Các events `key_inactive`, `signature_invalid` và `nonce_duplicate` được phân biệt.
+- Look up a single secret by `clientId + keyId + audience + signingProfile`.
+- Revoked/expired keys must be rejected even when the tag is valid and the nonce is unused.
+- Never try every key/algorithm/canonicalization variant until the MAC matches.
+- Claim nonces within the defined scope **across rotation** if policy enforces per-client/audience uniqueness.
+- Keep `key_inactive`, `signature_invalid`, and `nonce_duplicate` events distinct.
 
-**Một key bị lộ cho phép attacker tạo signed requests mới với nonce mới.** Replay detector chỉ chặn việc dùng lại nonce, không chặn mọi request mới được ký bằng key bị đánh cắp. Do đó cần secret protection, revocation, least privilege, TLS, giám sát bất thường và authorization.
+**A compromised key lets an attacker create new signed requests with new nonces.** The replay detector only blocks nonce reuse; it cannot block fresh requests signed with a stolen key. Hence secret protection, revocation, least privilege, TLS, anomaly monitoring, and authorization are essential.
 
-### 13.1 Replay và phân quyền là hai tầng khác nhau
+### 13.1 Replay and authorization are separate layers
 
-Ví dụ client có secret hợp lệ gửi một signed request mới để thao tác với tài nguyên của tenant khác. HMAC đúng, timestamp còn hạn và nonce mới; kết quả của replay detector là **NEW**, nhưng authorization phải từ chối vì client không có quyền.
+For example, a client holding a valid secret sends a fresh signed request to modify another tenant's resource. The HMAC is valid, the timestamp is fresh, and the nonce is new; the replay detector returns **NEW**, yet authorization must reject because the client lacks permission.
 
-Không dùng trạng thái `nonce_claimed` làm bằng chứng đủ để cấp quyền; nó chỉ nói nonce vừa được ghi một lần trong replay store. Một người ký hợp lệ không được tự động trở thành admin.
+Never treat `nonce_claimed` as sufficient proof to grant access; it merely means a nonce was recorded once in the replay store. A valid signer does not automatically become an admin.
 
-### 13.2 Replay và exactly-once khác nhau
+### 13.2 Replay differs from exactly-once
 
-Cùng business operation có thể sinh nhiều signed attempts với nonce khác nhau:
+The same business operation can produce multiple signed attempts with distinct nonces:
 
 ```text
 Attempt 1: N1, signature1, idempotencyKey=transfer-101
 Attempt 2: N2, signature2, idempotencyKey=transfer-101
 ```
 
-Cả hai đều có thể là `NEW` ở replay store. Tầng idempotency phải dùng operation ID/body hash/client context và transaction bền vững để quyết định trả kết quả đã lưu hay tạo tác vụ mới. Nonce là kiểm tra anti-replay ở tầng xác thực; idempotency là bảo vệ side effects ở tầng nghiệp vụ.
+Both may yield `NEW` at the replay store. The idempotency layer must use operation ID/body hash/client context and durable transactions to decide whether to return the stored result or create a new execution. Nonces are anti-replay checks at the authentication layer; idempotency protects side effects at the business layer.
 
-## 14. Ma trận kiểm thử các dấu hiệu replay
+## 14. Replay signal test matrix
 
-### 14.1 Ca thử chức năng
+### 14.1 Functional test cases
 
-| Ca | Điều kiện | Kỳ vọng |
+| Case | Condition | Expectation |
 | --- | --- | --- |
-| Request đầu tiên | HMAC đúng, timestamp hợp lệ, nonce mới | Claim NEW |
-| Exact replay còn trong cửa sổ | Cùng signed request/tag/nonce | REPLAY, nghiệp vụ không chạy |
-| Reuse nonce, body khác nhưng MAC ký lại đúng | Cùng client/audience/nonce | REPLAY, có thể phân loại fingerprint khác |
-| Thay nonce, giữ tag cũ | Canonical bytes thay đổi | BAD_SIGNATURE, không claim |
-| Same body, nonce mới, MAC mới | Attempt mới | Qua anti-replay, xét idempotency |
-| Same idempotency key, nonce mới | Retry đúng | Không tự coi là replay, business dedupe |
-| Same timestamp, nonce khác | Ký trong cùng giây | Không tự coi là replay |
-| Request quá cũ với MAC hợp lệ | Signed timestamp ngoài cửa sổ | EXPIRED trước claim |
-| Request quá xa tương lai | Timestamp signed ngoài policy | FUTURE trước claim |
-| Nonce duplicate với MAC sai | Attacker copy nonce | BAD_SIGNATURE trước claim |
-| Duplicate `X-Nonce` header | HTTP input nhập nhằng | Từ chối parse/format |
-| Duplicate signature header | Hai giá trị signature | Từ chối, không chọn tùy ý |
-| Client khác cùng nonce | Scope theo client/audience | Không đụng replay key nếu cả hai được xác thực riêng |
-| Key rotation, cùng client/nonce | Hai key hợp lệ | Lần sau bị chặn theo scope đã định |
-| Store unavailable | Timeout/failover không chắc | Fail closed |
-| Eviction trước TTL | Dấu claim mất khi request còn hợp lệ | Test phát hiện rủi ro chấp nhận replay |
-| Concurrent duplicate | Hai threads/nodes, cùng nonce | Chỉ một claim thành công |
-| Multi-region | Hai vùng nhận cùng nonce | Phải bảo đảm uniqueness theo kiến trúc |
-| Gateway auto-retry | Gửi lại cùng signed request | Nonce store từ chối |
-| JSON body reformat | Payload bytes khác signed body | MAC mismatch theo raw-body profile |
-| HTTP/2 → HTTP/1.1 | Biểu diễn wire khác | Canonical semantics đúng hoặc reject |
-| HMAC/nonce đúng, sai quyền | Resource tenant khác | Authorization từ chối |
-| Replay được chặn nhưng client cần retry | Re-sign nonce mới, giữ operation ID | Không tạo side effect lặp |
+| First request | Valid HMAC, valid timestamp, fresh nonce | Claim NEW |
+| Exact replay within window | Same signed request/tag/nonce | REPLAY, business logic does not run |
+| Reused nonce, different body, validly re-signed MAC | Same client/audience/nonce | REPLAY, can classify different fingerprint |
+| Modified nonce, old tag kept | Canonical bytes change | BAD_SIGNATURE, no claim |
+| Same body, new nonce, new MAC | Fresh attempt | Passes anti-replay, checked by idempotency |
+| Same idempotency key, different nonce | Proper retry | Not treated as replay, business deduplication |
+| Same timestamp, different nonce | Signed in the same second | Not treated as replay |
+| Expired request with valid MAC | Signed timestamp outside window | EXPIRED before claim |
+| Far-future request | Signed timestamp beyond policy | FUTURE before claim |
+| Duplicate nonce with bad MAC | Attacker copied nonce | BAD_SIGNATURE before claim |
+| Duplicate `X-Nonce` header | Ambiguous HTTP input | Parsing/format rejection |
+| Duplicate signature header | Two signature values | Reject, do not pick arbitrarily |
+| Different client, same nonce | Per-client/audience scope | No replay key collision if independently authenticated |
+| Key rotation, same client/nonce | Two valid keys | Subsequent attempt blocked per defined scope |
+| Store unavailable | Uncertain timeout/failover | Fail closed |
+| Eviction before TTL | Claim record lost while request still valid | Test exposes risk of accepting replay |
+| Concurrent duplicate | Two threads/nodes, same nonce | Only one claim succeeds |
+| Multi-region | Two regions receive same nonce | Architecture must enforce uniqueness |
+| Gateway auto-retry | Re-sends same signed request | Nonce store rejects |
+| JSON body reformat | Payload bytes differ from signed body | MAC mismatch under raw-body profile |
+| HTTP/2 → HTTP/1.1 | Different wire representations | Canonical semantics match or reject |
+| Valid HMAC/nonce, unauthorized | Another tenant's resource | Authorization rejects |
+| Replay blocked when client must retry | Re-sign new nonce, keep operation ID | No duplicate side effects |
 
 ### 14.2 Golden test vectors
 
-Dùng một tập dữ liệu test cố định:
+Use a fixed test dataset:
 
 ```text
 profile: hmac-replay-signals-v1
@@ -1053,11 +1053,11 @@ first_claim: NEW
 second_claim_same_nonce: ALREADY_USED
 ```
 
-Các `<...>` là placeholders, **không phải** values đã được tính. Trong test thực, điền dữ liệu test được kiểm tra độc lập. Tách vector về HMAC/canonical bytes khỏi các integration tests cho TTL, concurrency, failover và gateway.
+The `<...>` tokens are placeholders, **not** precomputed values. In actual tests, populate independently verified test data. Separate HMAC/canonical byte vectors from integration tests for TTL, concurrency, failover, and gateways.
 
-### 14.3 Test cạnh tranh giữa hai request
+### 14.3 Two-request concurrency test
 
-Sử dụng `CountDownLatch` trong bài Java để hai luồng gửi cùng signed request gần như đồng thời. Kiểm tra:
+Use `CountDownLatch` in the Java sample so two threads send the same signed request near-simultaneously. Assert:
 
 ```text
 acceptedCount == 1
@@ -1065,70 +1065,70 @@ duplicateCount == 1
 businessSideEffects <= 1
 ```
 
-Phép thử chỉ minh họa atomicity trong cùng JVM. Production cần test qua nhiều API instances/regions với shared store thật và cả tình huống failover/eviction. Một test thành công không tự chứng minh tính bền vững của replay store dưới mọi sự cố.
+This test only illustrates atomicity within a single JVM. Production requires testing across multiple API instances/regions against a real shared store, including failover and eviction scenarios. Passing this test does not by itself prove replay store durability under all failures.
 
-## 15. Những sai lầm thường gặp khi nhận diện replay
+## 15. Common mistakes when identifying replay
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dựa vào signature text trùng | Nhầm retry/định dạng, bỏ qua nonce reuse với MAC khác | Claim nonce sau HMAC/time |
-| Chỉ dựa vào timestamp | Nhiều request cùng giây bị phân loại sai | Ký timestamp và nonce riêng |
-| Dùng body hash làm replay key | Request nghiệp vụ hợp lệ cùng body bị từ chối | Nonce key cho anti-replay, business key cho idempotency |
-| Claim nonce trước MAC | Attacker poisoning store | HMAC trước claim |
-| Tin client ID từ header trước xác thực | Giả mạo namespace và metrics | Resolve identity/key policy rồi MAC |
-| Dùng `GET` rồi `SET` | Race condition | Atomic insert-if-absent |
-| Chỉ dùng local in-memory map trong cluster | Node khác không thấy nonce đã dùng | Shared consistent replay store |
-| TTL bằng quá khứ cho phép nhưng bỏ tương lai | Dấu nonce hết trước hạn | Tính `PAST + FUTURE + margin` |
-| Store timeout thì chấp nhận | Bypass replay protection | Fail closed |
-| Mất cache state sau failover | Request cũ có thể được chấp nhận | Đánh giá durability/eviction |
-| Tách replay namespace theo key ID tự phát | Có thể dùng lại nonce sau rotation | Scope theo chính sách client/audience |
-| Trả chi tiết fingerprint cho người gọi | Tăng oracle thông tin | Lỗi công khai chung, telemetry nội bộ |
-| Gắn raw nonce vào metric label | Cardinality bùng nổ | Dùng result/route/profile/region |
-| Coi duplicate nonce chắc chắn là attacker | Phân tích sai nguyên nhân | Xét retry, RNG, gateway, logs |
-| Thấy nonce mới thì bỏ idempotency | Double payment/side effect | Transaction/idempotency store |
-| HMAC hợp lệ thì bỏ authorization | Vượt quyền resource/tenant | Authorization độc lập |
+| Relying solely on duplicate signature text | Confuses retries/formatting, misses nonce reuse with a different MAC | Claim nonce after HMAC/time |
+| Relying solely on timestamp | Multiple requests in the same second misclassified | Sign timestamp and nonce separately |
+| Using body hash as replay key | Legitimate business requests with same body get rejected | Nonce key for anti-replay, business key for idempotency |
+| Claiming nonce before MAC | Attacker poisons the store | HMAC before claim |
+| Trusting client ID header before auth | Spoofed namespaces and metrics | Resolve identity/key policy then MAC |
+| Using `GET` then `SET` | Race condition | Atomic insert-if-absent |
+| Using only local in-memory map in cluster | Other nodes miss already used nonces | Shared consistent replay store |
+| Setting TTL equal to past allowance without future | Nonce expires early | Calculate `PAST + FUTURE + margin` |
+| Accepting when store times out | Replay protection bypass | Fail closed |
+| Losing cache state after failover | Old requests can be accepted | Evaluate durability/eviction |
+| Splitting replay namespace arbitrarily by key ID | Nonce reuse possible after rotation | Scope by client/audience policy |
+| Returning fingerprint details to callers | Increases information oracle | Generic public error, internal telemetry |
+| Attaching raw nonce as a metric label | Cardinality explosion | Use result/route/profile/region |
+| Treating every duplicate nonce as an attacker | Misdiagnosed root cause | Check retries, RNG, gateway, logs |
+| Skipping idempotency when nonce is fresh | Double payment/side effect | Transaction/idempotency store |
+| Skipping authorization when HMAC is valid | Cross-resource/tenant privilege escalation | Independent authorization |
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-**Bài 1 — Phân loại evidence:** Một hệ thống ghi lại hai request có cùng timestamp và body nhưng nonce khác. Có đủ để kết luận replay không? Hãy nêu thêm những thông tin cần kiểm tra và phạm vi nào có thể là retry nghiệp vụ.
+**Exercise 1 — Classifying evidence:** A system records two requests with the same timestamp and body but different nonces. Is that enough to conclude a replay? List what additional details to check and when this could be a business retry.
 
-**Bài 2 — Exact replay:** Dùng `ReplaySignalsDemo` gửi request đã ký hai lần tới cùng `DemoStore`. Xác định điều kiện làm kết quả chuyển từ `ACCEPTED` sang `REPLAY_SAME_REQUEST` và giải thích vì sao MAC vẫn đúng.
+**Exercise 2 — Exact replay:** Use `ReplaySignalsDemo` to submit a signed request twice to the same `DemoStore`. Identify the condition that shifts the outcome from `ACCEPTED` to `REPLAY_SAME_REQUEST` and explain why the MAC remains valid.
 
-**Bài 3 — Same nonce, changed body:** Dùng cùng nonce để ký lại một body khác bằng secret test. Chứng minh cả hai HMAC hợp lệ nhưng claim thứ hai bị từ chối; phân biệt dấu hiệu bug signer với kết luận attacker.
+**Exercise 3 — Same nonce, changed body:** Reuse the same nonce to re-sign a different body with a test secret. Demonstrate that both HMACs are valid yet the second claim is rejected; distinguish a signer bug signal from concluding an attacker.
 
-**Bài 4 — Retry/idempotency:** Giả lập client đã được server xử lý nhưng response bị mất. Thiết kế retry bằng timestamp/nonce/signature mới, idempotency key không đổi, và bảo đảm một giao dịch chỉ có một side effect.
+**Exercise 4 — Retry/idempotency:** Simulate a client whose request was processed by the server, with the response lost. Design a retry using a new timestamp/nonce/signature and unchanged idempotency key, ensuring only one side effect occurs per transaction.
 
-**Bài 5 — Atomicity:** Thay `putIfAbsent` bằng đoạn kiểm tra `containsKey` rồi `put`. Chạy test concurrency đủ nhiều để tìm race và giải thích tại sao một lần test không phát hiện race chưa chứng minh an toàn.
+**Exercise 5 — Atomicity:** Replace `putIfAbsent` with `containsKey` followed by `put`. Run enough concurrency tests to expose the race and explain why a single test run finding no race does not prove safety.
 
-**Bài 6 — Redis TTL:** Với `PAST=300`, `FUTURE=60`, tính quãng thời gian nonce phải được giữ kể từ lúc claim sớm nhất. Lặp lại với policy ±300 giây. Liệt kê margin cần đánh giá trong cluster.
+**Exercise 6 — Redis TTL:** Given `PAST=300` and `FUTURE=60`, compute how long the nonce must be kept from the earliest possible claim. Repeat for a ±300-second policy. List margins that must be evaluated in a cluster.
 
-**Bài 7 — Failover:** Mô phỏng Redis ACK claim rồi failover trước replication. Làm rõ vì sao `SET NX EX` trên primary không tự chứng minh durable exactly-once. Đề xuất lưu trữ/tầng idempotency bền vững cho thanh toán.
+**Exercise 7 — Failover:** Simulate Redis acknowledging a claim and failing over before replication. Clarify why `SET NX EX` on a primary does not by itself guarantee durable exactly-once behavior. Propose durable storage/idempotency layers for payments.
 
-**Bài 8 — Telemetry:** Thiết kế counter và structured event cho `REPLAY_SAME_REQUEST`, `REPLAY_DIFFERENT_REQUEST` và `STORE_UNAVAILABLE`. Đảm bảo không log shared secret, full signature, raw body hoặc metric label có cardinality cao.
+**Exercise 8 — Telemetry:** Design counters and structured events for `REPLAY_SAME_REQUEST`, `REPLAY_DIFFERENT_REQUEST`, and `STORE_UNAVAILABLE`. Ensure no shared secrets, full signatures, raw bodies, or high-cardinality metric labels are logged.
 
-**Bài 9 — Proxy:** Với gateway auto-retry request đã ký, xác định hop nào có thể tạo lại nonce/signature hợp lệ và giải thích vì sao backend phải từ chối lần gửi lại cùng nonce dù gateway có thiện chí.
+**Exercise 9 — Proxy:** When a gateway auto-retries a signed request, identify which hop can legitimately regenerate a valid nonce/signature and explain why the backend must reject re-sends of the same nonce despite the gateway's benign intent.
 
-**Bài 10 — Incident response:** Replay events tăng sau deploy SDK mới. Liệt kê thứ tự kiểm tra client retry, replay store, clock drift, key rotation, duplicate headers và khả năng credential compromise mà không quy kết tấn công khi thiếu evidence.
+**Exercise 10 — Incident response:** Replay events spike after deploying a new SDK. List the order of checks across client retries, replay store, clock drift, key rotation, duplicate headers, and potential credential compromise without attributing an attack prematurely.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao HMAC-SHA256 khớp không chứng minh request chưa từng được gửi?
-2. Dấu hiệu replay mạnh nhất khi có replay store nguyên tử là gì?
-3. Trùng timestamp trong cùng một giây có đủ để kết luận replay không?
-4. Trùng nonce nhưng canonical fingerprint khác và cả hai MAC hợp lệ có phải được chấp nhận không?
-5. Vì sao phải xác minh HMAC trước khi claim nonce?
-6. Fingerprint từ canonical bytes giúp điều tra điều gì? Nó có thay thế replay key không?
-7. Tại sao cùng idempotency key với nonce khác thường là retry hợp lệ, không phải exact replay?
-8. Nếu client sửa nonce nhưng giữ chữ ký cũ, bước nào phải từ chối trước?
-9. TTL của replay key liên quan ra sao đến cửa sổ timestamp quá khứ/tương lai?
-10. Vì sao `GET` rồi `SET` dễ tạo race condition?
-11. Redis `SET NX EX` có tự bảo đảm dữ liệu không mất sau failover bất đồng bộ không?
-12. Gateway retry nguyên request đã ký nên được xử lý thế nào ở verifier?
-13. Tại sao nonce duplicate có thể là lỗi SDK/VM snapshot chứ chưa chắc là attacker?
-14. Những fields nào nên và không nên xuất hiện trong metrics/logs về replay?
-15. Tại sao key rotation không nên tự làm thay đổi uniqueness scope của nonce?
-16. Nếu có shared secret bị lộ, replay detector có chặn hết request mới do attacker ký không?
-17. Replay store cho kết quả không xác định thì hệ thống có được chạy nghiệp vụ không?
-18. HMAC, timestamp và nonce đều hợp lệ đã chứng minh client có quyền đối với mọi tenant chưa?
+1. Why does a matching HMAC-SHA256 not prove a request was never sent before?
+2. What is the strongest replay signal when an atomic replay store is present?
+3. Is a timestamp collision within the same second enough to conclude a replay?
+4. Should duplicate nonces with different canonical fingerprints and valid MACs both be accepted?
+5. Why must HMAC be verified before claiming the nonce?
+6. What does a canonical-byte fingerprint help investigate? Does it replace the replay key?
+7. Why is the same idempotency key with a different nonce usually a legitimate retry rather than an exact replay?
+8. If a client alters the nonce while keeping the old signature, which step must reject first?
+9. How does the replay key TTL relate to past/future timestamp windows?
+10. Why does `GET` followed by `SET` easily cause a race condition?
+11. Does Redis `SET NX EX` guarantee zero data loss after asynchronous failover?
+12. How should a verifier handle a gateway retrying a verbatim signed request?
+13. Why can duplicate nonces stem from an SDK/VM snapshot bug rather than necessarily an attacker?
+14. Which fields should and should not appear in replay metrics/logs?
+15. Why should key rotation not automatically alter the nonce uniqueness scope?
+16. If a shared secret is compromised, will the replay detector block all new requests signed by the attacker?
+17. When the replay store returns an indeterminate result, may the system execute business logic?
+18. Do valid HMAC, timestamp, and nonce prove a client has authorization across all tenants?
 
-**Ghi nhớ:** *Dấu hiệu replay* là những quan sát về việc signed request hoặc nonce xuất hiện lặp lại, **không phải bằng chứng tự động về ý định tấn công**. Tín hiệu quyết định trong profile của bài là **nonce đã được HMAC bảo vệ, timestamp còn hạn và atomic replay claim báo đã sử dụng**. Exact fingerprint giúp chẩn đoán retransmission, nhưng HMAC sai, timestamp cũ, cùng body hoặc cùng idempotency key phải được phân biệt. Verifier phải **fail closed** khi store không chắc chắn; retry đúng tạo nonce/signature mới, còn phân quyền và idempotency nghiệp vụ vẫn là hai lớp kiểm soát độc lập.
+**Remember:** *Replay signals* are observations of repeated signed requests or nonces, **not automatic proof of malicious intent**. The decisive signal in this lesson's profile is an **HMAC-protected nonce, valid timestamp, and an atomic replay claim reporting prior use**. Exact fingerprints help diagnose retransmissions, yet invalid HMAC, expired timestamps, identical bodies, or identical idempotency keys must be kept distinct. Verifiers must **fail closed** when the store is uncertain; proper retries generate new nonces/signatures, while authorization and business idempotency remain two independent control layers.

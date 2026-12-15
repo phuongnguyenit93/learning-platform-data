@@ -1,40 +1,40 @@
-# Kiểm kê credential trong IAM và vòng đời danh tính Joiner–Mover–Leaver
+# Credential Inventory in IAM and the Joiner–Mover–Leaver Identity Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **kiểm kê credential (credential inventory)** là gì, vì sao tổ chức cần biết credential đang tồn tại ở **issuer, nơi lưu giữ và hệ thống đích**, không chỉ ở IAM catalog.
-2. Phân biệt **identity, account/principal, credential, token, authentication grant, authorization entitlement, phiên truy cập** để tránh kiểm kê nhầm đối tượng.
-3. Nhận diện các loại cần bao phủ: **mật khẩu service, API key, OAuth client secret, refresh token, access token metadata, certificate, private key reference, SSH key, database login, cloud access key, PAM secret, workload federation trust**.
-4. Xây dựng **credential registry** có stable ID, owner, purpose, issuer, target, environment, creation/expiry, rotation, revocation, usage, provenance, evidence và risk class mà **không lưu raw secrets**.
-5. Thiết kế pipeline **discovery → normalization → correlation → risk classification → attestation → remediation → readback** trên nhiều hệ thống.
-6. Phát hiện credential **orphan, stale, shared, long-lived, unrotated, overprivileged, cross-environment** và credential còn hoạt động sau Mover/Leaver/decommission.
-7. Liên kết inventory với **IdP, SSO, SCIM, RBAC/ABAC, PAM, KMS/HSM, PKI và secrets manager**, phân biệt metadata với quyền hiệu lực thực tế.
-8. Xây dựng policy, pseudocode, checklist, KPI, audit và tình huống thực hành để giảm **quyền truy cập tồn dư**.
+1. Explain what **credential inventory** is and why organizations must know which credentials exist across **issuers, storage locations, and target systems**, not solely inside IAM catalogs.
+2. Distinguish **identities, accounts/principals, credentials, tokens, authentication grants, authorization entitlements, and access sessions** to avoid inventorying the wrong artifacts.
+3. Identify types requiring coverage: **service passwords, API keys, OAuth client secrets, refresh tokens, access token metadata, certificates, private key references, SSH keys, database logins, cloud access keys, PAM secrets, and workload federation trusts**.
+4. Build a **credential registry** featuring stable IDs, owners, purposes, issuers, targets, environments, creation/expiry, rotation, revocation, usage, provenance, evidence, and risk classes **without storing raw secrets**.
+5. Design a pipeline of **discovery → normalization → correlation → risk classification → attestation → remediation → readback** across multiple systems.
+6. Detect **orphan, stale, shared, long-lived, unrotated, overprivileged, and cross-environment** credentials as well as credentials surviving Mover/Leaver/decommission.
+7. Integrate inventory with **IdP, SSO, SCIM, RBAC/ABAC, PAM, KMS/HSM, PKI, and secrets managers**, separating metadata from actual effective privileges.
+8. Build policies, pseudocode, checklists, KPIs, audits, and practical scenarios to reduce **residual access**.
 
-## 1. Credential inventory là gì?
+## 1. What Is Credential Inventory?
 
-**Credential inventory** là quá trình **tìm ra, định danh, phân loại, liên kết trách nhiệm và duy trì trạng thái** của những vật chứng xác thực hoặc truy cập đang được tổ chức phát hành, tin cậy, lưu giữ hay sử dụng.
+**Credential inventory** is the process of **discovering, identifying, classifying, linking accountability, and maintaining state** for authentication or access artifacts issued, trusted, stored, or used by an organization.
 
-Một inventory có ích trả lời được:
+A useful inventory can answer:
 
-- **Có credential nào?** API key, client secret, SSH key, certificate, password, token grant, signing key...
-- **Ai hoặc cái gì sử dụng?** Nhân viên, service principal, workload, thiết bị, bot, tích hợp SaaS...
-- **Credential đó chứng minh danh tính nào?** Identity/principal và target account tương ứng.
-- **Ai chịu trách nhiệm?** Business sponsor, technical owner, application owner.
-- **Được cấp khi nào, vì sao, còn hạn đến bao giờ?** Issuance, purpose, approval, rotation, expiry.
-- **Credential được chấp nhận ở đâu?** Issuer, audience, verifier, cloud account, tenant, API, database.
-- **Nó cho phép đến đâu?** Grant/entitlement, RBAC role, ABAC scope, policy hiện hành.
-- **Đã từng sử dụng gần đây không?** Nguồn và độ tin cậy của usage evidence.
-- **Có thể rotate/revoke thế nào?** Procedure, owner, dependent consumers và target readback.
-- **Khi workload hoặc người sở hữu nghỉ/đổi vai trò, những credential nào cần xử lý?**
+- **Which credentials exist?** API keys, client secrets, SSH keys, certificates, passwords, token grants, signing keys...
+- **Who or what uses them?** Employees, service principals, workloads, devices, bots, SaaS integrations...
+- **Which identity does each credential prove?** Corresponding identity/principal and target account.
+- **Who is accountable?** Business sponsor, technical owner, application owner.
+- **When was it issued, why, and when does it expire?** Issuance, purpose, approval, rotation, expiry.
+- **Where is the credential accepted?** Issuer, audience, verifier, cloud account, tenant, API, database.
+- **How far does it reach?** Grants/entitlements, RBAC roles, ABAC scopes, active policies.
+- **Was it used recently?** Source and confidence of usage evidence.
+- **How is it rotated/revoked?** Procedures, owners, dependent consumers, target readbacks.
+- **When a workload or owner leaves/changes roles, which credentials must be handled?**
 
-Một danh sách tên secret trong vault **chưa phải kiểm kê hoàn chỉnh** nếu không biết credential đó được issuer/target nào chấp nhận, gắn với principal nào và có thể còn bản sao ở đâu.
+A list of secret names inside a vault **is not a complete inventory** unless you know which issuers/targets accept each credential, which principal it binds to, and where copies may sit.
 
-### 1.1. Mục tiêu: khả năng trả lời và hành động
+### 1.1. Goal: Ability to Answer and Act
 
-Giả sử có alert một client secret bị lộ trong CI log. Nếu inventory đầy đủ, security team có thể tìm ngay:
+Suppose an alert flags a client secret leaked in a CI log. With a complete inventory, security immediately locates:
 
 ```text
 Credential ID: CRED-20319
@@ -54,14 +54,14 @@ Risk: HIGH
 Runbook: REVOKE-CLIENT-SECRET-V2
 ```
 
-Họ có thể tìm các grants, thực thi rotation, ngăn token mới, kiểm tra token đã phát và đối soát target. Nếu inventory chỉ ghi `invoice-secret` mà không có liên kết này, xử lý sự cố chậm và dễ bỏ sót quyền tồn dư.
+They can locate grants, execute rotation, block new tokens, inspect issued tokens, and reconcile targets. If the inventory says only `invoice-secret` lacking these links, incident response stalls and residual access easily slips through.
 
-### 1.2. Inventory là control vận hành, không phải bảng Excel “có một lần”
+### 1.2. Inventory Is an Operational Control, Not a “One-Off” Spreadsheet
 
-Credential có thể được tạo mới, rotate, copy sang nơi khác, bị xóa ở vault nhưng còn hiệu lực ở issuer, hoặc bị gắn thêm quyền khi workload đổi mục đích. Do đó inventory cần **liên tục cập nhật bằng quan sát nguồn thực tế**, không chỉ nhập thủ công lúc cấp.
+Credentials can be newly minted, rotated, copied elsewhere, deleted in a vault while staying valid at the issuer, or accumulate extra rights as workloads evolve. Thus inventories must **continuously refresh from actual source observations**, not just manual entry at issuance.
 
 ```text
-Khai báo mong muốn / approvals
+Desired declarations / approvals
               │
               ▼
         Credential Registry
@@ -80,36 +80,36 @@ Issuer + PKI + KMS + Vault + Cloud + DB + SaaS + CI/CD
    Rotate / Revoke / Attest / Remediate
 ```
 
-## 2. Phân biệt credential với các đối tượng IAM liên quan
+## 2. Distinguishing Credentials from Related IAM Entities
 
-### 2.1. Sáu lớp không được trộn lẫn
+### 2.1. Six Layers Not to Mix
 
-| Lớp | Câu hỏi | Ví dụ | Điều inventory cần giữ |
+| Layer | Question | Example | What Inventory Must Keep |
 |---|---|---|---|
-| **Identity** | Người/workload/thiết bị nào? | `NHI-EXPORT-01` | Stable identity ID, type, lifecycle |
-| **Account/principal** | Issuer/target biết chủ thể bằng ID nào? | OAuth client ID, cloud principal | Principal/tenant/issuer ID |
-| **Credential** | Chủ thể chứng minh mình bằng gì? | API key, secret, private key | Credential ID/type/status/metadata |
-| **Authentication grant/trust** | Issuer tin credential theo điều kiện gì? | OIDC trust binding, client key registration | Trust policy, issuer, subject, audience |
-| **Authorization entitlement** | Chủ thể được làm gì? | `invoice.export` role | Grant/role/action/resource/provenance |
-| **Token/session** | Vật chứng ngắn hạn nào dùng ở runtime? | OAuth access token, app session | Issuance/revocation/expiry metadata theo nhu cầu |
+| **Identity** | Which human/workload/device? | `NHI-EXPORT-01` | Stable identity ID, type, lifecycle |
+| **Account/principal** | By what ID does issuer/target know the subject? | OAuth client ID, cloud principal | Principal/tenant/issuer ID |
+| **Credential** | With what proof does the subject authenticate? | API key, secret, private key | Credential ID/type/status/metadata |
+| **Authentication grant/trust** | Under what conditions does issuer trust credential? | OIDC trust binding, client key registration | Trust policy, issuer, subject, audience |
+| **Authorization entitlement** | What can the subject do? | `invoice.export` role | Grant/role/action/resource/provenance |
+| **Token/session** | Which short-lived artifacts run at runtime? | OAuth access token, app session | Issuance/revocation/expiry metadata as needed |
 
-Một credential hợp lệ có thể xác thực principal nhưng **không tạo ra quyền đọc dữ liệu** nếu target thiếu entitlement. Ngược lại, một account có role rộng có thể còn được truy cập bằng **credential thứ hai** khi credential thứ nhất đã revoke.
+A valid credential may authenticate a principal yet **grant zero data read rights** if the target lacks entitlements. Conversely, a broadly privileged account might remain reachable via a **second credential** after the first is revoked.
 
-### 2.2. Inventory không phải “thu gom mọi token”
+### 2.2. Inventory Does Not Mean “Hoarding Every Token”
 
-Đối với bearer access token thời hạn ngắn, lưu toàn bộ giá trị token vào inventory sẽ tạo thêm bề mặt đánh cắp rất lớn. Thay vào đó thường cần:
+For short-lived bearer access tokens, storing raw token values in inventory creates a massive theft target. Instead, capture:
 
-- Metadata issuance theo `clientId`, `subjectId`, `audience`, `scope`, `issuedAt`, `expiresAt`.
-- Token family hoặc grant/session identifier được bảo vệ khi cần.
-- Key ID/issuer version và revocation evidence.
-- Tổng hợp metrics, không bắt buộc một row chứa **raw token** cho mỗi API request.
-- Audit tham chiếu token bằng định danh an toàn (không cho phép trình token để truy cập).
+- Issuance metadata by `clientId`, `subjectId`, `audience`, `scope`, `issuedAt`, `expiresAt`.
+- Protected token family or grant/session identifiers when needed.
+- Key IDs/issuer versions and revocation evidence.
+- Aggregated metrics, avoiding one row containing a **raw token** per API request.
+- Audits referencing tokens via safe identifiers (unusable to authenticate).
 
-**Refresh token** là credential nhạy cảm và thường có vòng đời dài hơn access token, nên cần inventory **grant/family/client/session metadata** và trạng thái revoke, không ghi plaintext refresh token để dễ tìm kiếm.
+**Refresh tokens** are sensitive credentials typically outliving access tokens, so inventory **grant/family/client/session metadata** and revocation state without recording plaintext refresh tokens for easy search.
 
-### 2.3. Credential rotation khác deprovision account
+### 2.3. Credential Rotation Differs from Account Deprovisioning
 
-Rotate certificate hoặc OAuth client secret có thể giữ nguyên principal/role và thay **chỉ vật chứng xác thực**. Deprovision account thường phải xem toàn bộ:
+Rotating a certificate or OAuth client secret may keep principal/roles intact while replacing **only the authentication proof**. Deprovisioning an account typically requires inspecting the full chain:
 
 ```text
 Identity / workload lifecycle
@@ -121,66 +121,66 @@ Identity / workload lifecycle
   → Actual target enforcement
 ```
 
-Inventory phải giúp người vận hành biết **cần chặn lớp nào** để quyền thật sự mất đi.
+Inventories must show operators **which layer to block** so access truly ends.
 
-## 3. Phạm vi kiểm kê những loại credential
+## 3. Scope of Credential Types to Inventory
 
-### 3.1. Bảng phân loại
+### 3.1. Classification Table
 
-| Nhóm | Ví dụ | Inventory nên biết | Không nên lưu |
+| Group | Example | What Inventory Should Know | Never Store |
 |---|---|---|---|
-| **User password** | Password của account cá nhân | Principal, policy, last changed, credential status nếu nguồn cho phép | Password, password hash lấy từ IdP |
-| **Service password** | OS/database service login | Account, owner, vault reference, rotation, usage | Plain password |
-| **API key** | SaaS integration key, gateway key | Key ID/prefix an toàn, issuer, scopes, expiry, owner | Raw API key |
-| **OAuth client secret** | Confidential client secret | Client ID, credential ID, expiry, issuer, version | Secret value |
-| **OAuth access token** | JWT/opaque token | Issuance/revocation/usage metadata, audience, grant family khi cần | Bearer token string |
-| **OAuth refresh token** | Refresh-token family | Client, subject, device/session, family, expiry, rotation/reuse state | Raw refresh token |
-| **Private key** | Client signing key, TLS key | Public-key fingerprint, key handle, owner, key use | Exported private key |
-| **X.509 certificate** | TLS server/client, mTLS | Serial, issuer, SAN, thumbprint, validity, deployment | Private key |
-| **SSH key** | Human automation, host keys | Key fingerprint, principal, allowed hosts, owner | SSH private key |
-| **Cloud access key** | Static machine key | Key ID, role/principal, age, last-use signal | Secret access key |
+| **User password** | Personal account password | Principal, policy, last changed, credential status if source permits | Passwords, password hashes pulled from IdP |
+| **Service password** | OS/database service login | Account, owner, vault reference, rotation, usage | Plain passwords |
+| **API key** | SaaS integration key, gateway key | Key ID/safe prefix if policy allows, issuer, scopes, expiry, owner | Raw API keys |
+| **OAuth client secret** | Confidential client secret | Client ID, credential ID, expiry, issuer, version | Secret values |
+| **OAuth access token** | JWT/opaque token | Issuance/revocation/usage metadata, audience, grant family if needed | Bearer token strings |
+| **OAuth refresh token** | Refresh-token family | Client, subject, device/session, family, expiry, rotation/reuse state | Raw refresh tokens |
+| **Private key** | Client signing key, TLS key | Public-key fingerprint, key handle, owner, key use | Exported private keys |
+| **X.509 certificate** | TLS server/client, mTLS | Serial, issuer, SAN, thumbprint, validity, deployment | Private keys |
+| **SSH key** | Human automation, host keys | Key fingerprint, principal, allowed hosts, owner | SSH private keys |
+| **Cloud access key** | Static machine key | Key ID, role/principal, age, last-use signal | Secret access keys |
 | **KMS/HSM key** | Signing/encryption key handle | Key ID, state, aliases, key-use policy, owner | Raw key material |
-| **Vault dynamic credential** | Leased DB login | Lease ID/status, target, lifetime, role mapping | Dynamic password |
-| **Kubernetes token** | Projected ServiceAccount token | SA, namespace, issuer, audience, TTL, trust mapping | Raw projected token |
-| **Workload federation binding** | CI OIDC subject-to-cloud role | Issuer, subject pattern, audience, role, version | Bearer subject token |
-| **Device credential** | TPM/mTLS certificate, IoT credential | Device ID, cert/key handle, owner, attestation state | Device private key |
-| **Recovery/bootstrap credential** | One-time bootstrap token | Purpose, issuer, consumed/expiry, custody | Token value |
-| **PAM credential** | Privileged secret/checkout | Account, vault item, rotation, checkout/audit status | Raw administrator password |
+| **Vault dynamic credential** | Leased DB login | Lease ID/status, target, lifetime, role mapping | Dynamic passwords |
+| **Kubernetes token** | Projected ServiceAccount token | SA, namespace, issuer, audience, TTL, trust mapping | Raw projected tokens |
+| **Workload federation binding** | CI OIDC subject-to-cloud role | Issuer, subject pattern, audience, role, version | Bearer subject tokens |
+| **Device credential** | TPM/mTLS certificate, IoT credential | Device ID, cert/key handle, owner, attestation state | Device private keys |
+| **Recovery/bootstrap credential** | One-time bootstrap token | Purpose, issuer, consumed/expiry, custody | Token values |
+| **PAM credential** | Privileged secret/checkout | Account, vault item, rotation, checkout/audit status | Raw administrator passwords |
 
-Không phải loại nào cũng có thể được **liệt kê** bằng API. Cần ghi **coverage limitation** thay vì tự kết luận “không có credential” khi nguồn không hỗ trợ inventory.
+Not every type can be **enumerated** via API. Record **coverage limitations** instead of concluding “zero credentials exist” when a source lacks inventory support.
 
-### 3.2. Các đối tượng liên quan nhưng không phải credential
+### 3.2. Related Artifacts That Are Not Credentials
 
-- **Public key và certificate công khai:** metadata/trust artifact; private key tương ứng mới là bí mật.
-- **Key fingerprint:** định danh/nhận diện key, không thay private key.
-- **RBAC role hoặc directory group:** là entitlement/assignment, không phải credential xác thực.
-- **Account username hoặc client ID:** identifier, không phải proof bí mật.
-- **SSO assertion và ID token:** token dùng theo protocol; không mặc định là bearer access token cho API khác.
-- **PAM checkout request:** thao tác governance/custody, không tự chứng minh secret đã revoke.
-- **Session cookie:** credential dạng bearer cho application session; inventory thường quản lý session metadata/trạng thái, tránh thu raw cookie.
+- **Public keys and public certificates:** metadata/trust artifacts; the matching private key is the secret.
+- **Key fingerprints:** key identifiers, never replacing private keys.
+- **RBAC roles or directory groups:** entitlements/assignments, not authentication credentials.
+- **Account usernames or client IDs:** identifiers, not secret proofs.
+- **SSO assertions and ID tokens:** protocol tokens; not default bearer access tokens for other APIs.
+- **PAM checkout requests:** governance/custody actions, never proving secret revocation.
+- **Session cookies:** bearer credentials for app sessions; inventories usually track session metadata/state while avoiding raw cookies.
 
-### 3.3. Theo dõi cả credential không cấp từ IAM
+### 3.3. Track Credentials Not Issued by IAM
 
-Có thể phát sinh:
+Unmanaged sources arise frequently:
 
-1. API key tạo trực tiếp trong SaaS portal.
-2. SSH key được thêm thủ công vào `authorized_keys`.
-3. Certificate cấp bởi PKI khác với CA doanh nghiệp.
-4. Local database user và password chưa đăng ký.
-5. Cloud service account key do developer download.
-6. CI secret biến môi trường do team tự tạo.
-7. Personal access token của người dùng được job tự động sử dụng.
-8. Credential của đối tác qua federation.
-9. Legacy script có tài khoản hard-code.
-10. Emergency credential được tạo khi incident.
+1. API keys generated directly inside SaaS portals.
+2. SSH keys added manually to `authorized_keys`.
+3. Certificates issued by PKIs outside the enterprise CA.
+4. Unregistered local database users and passwords.
+5. Cloud service account keys downloaded by developers.
+6. CI environment secret variables created ad hoc by teams.
+7. User personal access tokens reused by automated jobs.
+8. Partner credentials via federation.
+9. Legacy scripts with hardcoded accounts.
+10. Emergency credentials created during incidents.
 
-**Shadow credentials** là một lý do quan trọng cần discovery từ hệ thống đích và nguồn runtime, không chỉ từ approval workflow.
+**Shadow credentials** are a major reason discovery must pull from target systems and runtimes, not solely approval workflows.
 
-## 4. Kiến trúc dữ liệu credential inventory
+## 4. Credential Inventory Data Architecture
 
-Một inventory tốt nên thiết kế **quan hệ** thay vì một bảng cố gắng chứa tất cả bí mật và tất cả quyền.
+A solid inventory uses a **relational design** rather than cramming all secrets and all permissions into one flat table.
 
-### 4.1. Sơ đồ thực thể logic
+### 4.1. Logical Entity Diagram
 
 ```mermaid
 erDiagram
@@ -196,18 +196,18 @@ erDiagram
     CREDENTIAL }o--|| ISSUER : issued_or_validated_by
 ```
 
-Các quan hệ là mô hình học tập. Có thể **nhiều workload dùng một principal** trong các trường hợp được thiết kế và phê duyệt, nhưng đó cần là quyết định có kiểm soát vì rủi ro blast radius.
+Relationships represent a learning model. **Multiple workloads can share one principal** when explicitly designed and approved, though that must be a controlled decision due to blast-radius risk.
 
-### 4.2. Record chính của một credential
+### 4.2. Core Credential Record Fields
 
-| Nhóm trường | Metadata cần thiết |
+| Field Group | Required Metadata |
 |---|---|
 | Identity | `credentialId`, `credentialType`, `credentialVersion` |
 | Principal | `identityId`, `principalId`, `principalType`, `tenantId` |
 | Ownership | `ownerTeamId`, `businessSponsorId`, `backupOwner` |
 | Business | `workloadId`, `purpose`, `environment`, `riskClass` |
 | Trust | `issuerId`, `trustPolicyId`, `audiences`, `publicKeyId` |
-| Storage | `vaultItemReference`, `kmsKeyHandle` hoặc `managedIdentityReference` |
+| Storage | `vaultItemReference`, `kmsKeyHandle`, or `managedIdentityReference` |
 | Target | `targetSystemIds`, `resourceScopeRefs` |
 | Timeline | `createdAt`, `notBefore`, `expiresAt`, `lastRotationAt`, `nextRotationDueAt` |
 | Status | `issuerState`, `inventoryState`, `revokedAt`, `decommissionedAt` |
@@ -215,9 +215,9 @@ Các quan hệ là mô hình học tập. Có thể **nhiều workload dùng m�
 | Governance | `requestId`, `approvalId`, `policyVersion`, `exceptionId` |
 | Evidence | `discoverySource`, `observedAt`, `sourceRevision`, `readbackEvidenceRef` |
 
-Một credential có nhiều versions do rotation cần xác định **version nào active**, version nào trong cutover window và version nào đã được target chứng minh không còn dùng được.
+A credential spanning multiple rotation versions must track **which version is active**, which sits in a cutover window, and which has been proven unusable at the target.
 
-### 4.3. JSON record minh họa
+### 4.3. Illustrative JSON Record
 
 ```json
 {
@@ -253,132 +253,132 @@ Một credential có nhiều versions do rotation cần xác định **version n
 }
 ```
 
-Đây là **schema nội bộ minh họa**, không phải SCIM resource hay OAuth response chuẩn. Không để một trường `vaultItemReference` tự được giải tham chiếu thành secret cho mọi người xem inventory.
+This is an **illustrative internal schema**, not a standard SCIM resource or OAuth response. Never allow `vaultItemReference` to auto-dereference secrets to every inventory viewer.
 
-### 4.4. Các mối quan hệ 1–n cần hỗ trợ
+### 4.4. 1–n Relationships to Support
 
-- Một **service identity** có nhiều principals (cloud/DB/SaaS).
-- Một **principal** có nhiều credential active trong rotation overlap.
-- Một **credential** có thể được sao chép tới nhiều consumers — cần phát hiện và giảm.
-- Một **principal** nhận nhiều grants với provenance khác nhau.
-- Một **workload** triển khai nhiều environments với trust riêng.
-- Một **token grant** có nhiều access tokens phát theo thời gian.
-- Một **certificate** có thể được deploy trên nhiều hosts; cùng cert/key copy rộng là risk cần đánh giá.
+- One **service identity** has multiple principals (cloud/DB/SaaS).
+- One **principal** has multiple active credentials during rotation overlaps.
+- One **credential** may be copied across multiple consumers—detect and eliminate this.
+- One **principal** receives multiple grants with varying provenance.
+- One **workload** deploys across multiple environments with distinct trusts.
+- One **token grant** spawns many access tokens over time.
+- One **certificate** may deploy across multiple hosts; broad cert/key sharing requires risk assessment.
 
-Không dùng display name hoặc email làm khóa join duy nhất; nên dùng **issuer + tenant + stable identifier**.
+Never use display names or emails as sole join keys; use **`issuer + tenant + stable identifier`**.
 
-## 5. Từ “declared” đến “actual”: các lớp trạng thái
+## 5. From “Declared” to “Actual”: State Layers
 
-### 5.1. Năm trạng thái cần so sánh
+### 5.1. Five States to Compare
 
 ```text
 DECLARED:
-  Service registry và người quản lý khẳng định cần credential này.
+  Service registry and managers declare this credential is needed.
 
 APPROVED:
-  Request/approval/exception cho phép cấp hoặc duy trì credential.
+  Request/approval/exception permits issuing or retaining the credential.
 
 ISSUED:
-  Issuer/CA/AS đã tạo và tin credential.
+  Issuer/CA/AS created and trusts the credential.
 
 DEPLOYED_OR_USED:
-  Credential có trong runtime/vault hoặc có authentication event.
+  Credential sits in runtime/vault or shows authentication events.
 
 EFFECTIVE:
-  Credential + current grant + target policy cho phép action.
+  Credential + current grant + target policy permit actions.
 ```
 
-Một credential có record `DECLARED` nhưng chưa issued không phải một secret đã tồn tại. Một credential được ghi `REVOKED` trong inventory nhưng issuer vẫn nhận nó là **state drift**.
+A credential marked `DECLARED` yet never issued is not an existing secret. A credential marked `REVOKED` in inventory while the issuer still accepts it is **state drift**.
 
-### 5.2. Desired vs actual state
+### 5.2. Desired vs. Actual State
 
-| Inventory/desired | Issuer/target actual | Phân loại |
+| Inventory / Desired | Issuer / Target Actual | Classification |
 |---|---|---|
-| Credential phải ACTIVE | Issuer ACTIVE, đúng scope | Phù hợp trong phạm vi kiểm chứng |
-| Credential đã RETIRED | Issuer ACTIVE | **Orphan/Residual credential** |
-| Cần một active key | Issuer còn ba active keys ngoài rotation window | **Excess credentials** |
-| Role read-only | API key gắn admin role | **Overprivileged grant** |
-| Dev-only | Issuer tin token ở prod | **Cross-environment trust drift** |
-| Không dùng password nhân viên | Batch dùng personal token | **Shadow/human credential misuse** |
-| Cert hết hạn | Target vẫn cho xác thực | **Verifier/rotation failure** |
-| Secret đã rotate | Credential cũ vẫn được sử dụng | **Residual key acceptance** |
-| Cred có owner team | Owner đã giải thể hoặc contractor hết hạn | **Unowned/invalid ownership** |
-| Credential từ nguồn A | App còn direct credential B | **Coverage gap** |
+| Credential must be ACTIVE | Issuer ACTIVE, right scope | Compliant within verified scope |
+| Credential RETIRED | Issuer ACTIVE | **Orphan/Residual credential** |
+| One active key required | Issuer retains three active keys past rotation window | **Excess credentials** |
+| Read-only role | API key bound to admin role | **Overprivileged grant** |
+| Dev-only | Issuer trusts token in prod | **Cross-environment trust drift** |
+| No employee passwords | Batch job uses personal token | **Shadow/human credential misuse** |
+| Cert expired | Target still permits authentication | **Verifier/rotation failure** |
+| Secret rotated | Old credential still used | **Residual key acceptance** |
+| Cred has owner team | Team dissolved or contractor expired | **Unowned/invalid ownership** |
+| Credential from source A | App keeps direct credential B | **Coverage gap** |
 
-**Reconciliation** phải nêu rõ nguồn actual và thời gian quan sát; nếu issuer không cho đọc trạng thái active keys, không được kết luận đã verified.
+**Reconciliation** must cite actual sources and observation timestamps; if an issuer blocks listing active keys, never claim verification passed.
 
-## 6. Nguồn dữ liệu kiểm kê và độ tin cậy
+## 6. Inventory Data Sources and Reliability
 
-### 6.1. Ma trận nguồn
+### 6.1. Source Matrix
 
-| Nguồn | Có thể cung cấp | Giới hạn cần ghi |
+| Source | Can Provide | Limitations to Document |
 |---|---|---|
-| **IAM/IGA catalog** | Identity, owner, approvals, grants | Không luôn thấy credential tạo thủ công |
-| **HRIS/contractor system** | Human owner, start/move/end dates | Không là source of truth mọi workload |
-| **Service catalog/CMDB** | Workload purpose, environment, owner team | Có thể stale nếu deploy ngoài quy trình |
-| **IdP/Authorization Server** | OAuth clients, secrets metadata, keys, grants, token-family state | Không luôn cho đọc token strings/target sessions |
-| **PKI/CA** | Certificate issuance, serial, validity, revocation | Không biết mọi nơi cert được triển khai |
-| **KMS/HSM** | Key handles, key state, key usage audit | Không luôn biết mọi client verifier |
-| **Vault/secrets manager** | Secret item, versions, rotation, ACL | Không biết bản copy ngoài vault |
-| **Cloud IAM** | Access key IDs, principals, roles, last-use signal | Last-used telemetry có delay/giới hạn |
-| **Kubernetes** | ServiceAccount, secrets, trust bindings | Không tự liệt kê token runtime đã phát trong mọi triển khai |
-| **CI/CD** | Pipeline connections, secret references, OIDC trust configuration | Có thể có biến bí mật không quản trị tập trung |
-| **Database** | Users, auth methods, privileges, activity | DB có thể dùng tài khoản chung |
-| **SaaS API** | API keys, personal tokens, role assignments | Phụ thuộc provider và scopes của connector |
-| **SSH host inventory** | Authorized keys, SSH CA policies | Có thể thiếu offline hosts |
-| **PAM** | Managed credentials, checkout, rotation | Credential ngoài PAM vẫn tồn tại |
-| **SIEM/API audit** | Credential usage, anomalous access | Không phải mỗi lần không thấy log là không sử dụng |
+| **IAM/IGA catalog** | Identities, owners, approvals, grants | Often blind to manually created credentials |
+| **HRIS/contractor system** | Human owners, start/move/end dates | Not the source of truth for all workloads |
+| **Service catalog/CMDB** | Workload purpose, environment, owner team | Can go stale on out-of-process deployments |
+| **IdP/Authorization Server** | OAuth clients, secret metadata, keys, grants, token-family state | Rarely exposes raw token strings/target sessions |
+| **PKI/CA** | Certificate issuance, serials, validity, revocation | Doesn't know everywhere certs are deployed |
+| **KMS/HSM** | Key handles, key states, key-usage audits | Often unaware of every client verifier |
+| **Vault/secrets manager** | Secret items, versions, rotation, ACLs | Blind to copies outside the vault |
+| **Cloud IAM** | Access key IDs, principals, roles, last-use signals | Last-used telemetry has delays/gaps |
+| **Kubernetes** | ServiceAccounts, secrets, trust bindings | Does not list runtime-minted tokens in all setups |
+| **CI/CD** | Pipeline connections, secret references, OIDC trust configs | May hide unmanaged secret variables |
+| **Database** | Users, auth methods, privileges, activity | DBs may share generic accounts |
+| **SaaS APIs** | API keys, personal tokens, role assignments | Depends on provider APIs and connector scopes |
+| **SSH host inventory** | Authorized keys, SSH CA policies | May miss offline hosts |
+| **PAM** | Managed credentials, checkouts, rotations | Non-PAM credentials still exist |
+| **SIEM/API audits** | Credential usage, anomalous access | Missing logs do not prove zero usage |
 
-### 6.2. Source of truth theo thuộc tính
+### 6.2. Source of Truth by Attribute
 
-Không có một hệ thống luôn là nguồn đúng cho mọi trường:
+No single system is authoritative for every field:
 
-- **HRIS:** trạng thái hợp lệ của nhân viên/chủ sở hữu con người.
-- **Service catalog:** workload còn tồn tại, business purpose và technical owner.
-- **Issuer/CA/AS:** credential được phát và được issuer chấp nhận.
-- **Target:** credential/account/role có được target thực tế chấp nhận hay không.
-- **IGA:** approval/grant provenance và policy.
-- **PAM/vault:** custody, rotation, checkout theo phạm vi quản lý.
+- **HRIS:** valid status of employees/human owners.
+- **Service catalog:** workload existence, business purpose, and technical owner.
+- **Issuer/CA/AS:** whether a credential was issued and stays accepted by the issuer.
+- **Target:** whether the credential/account/role is genuinely accepted at the target.
+- **IGA:** approval/grant provenance and policy.
+- **PAM/vault:** custody, rotation, checkouts within managed scope.
 
-Nếu dữ liệu mâu thuẫn, cần **quy tắc ưu tiên và exception**, không tự chọn nguồn thuận tiện nhất để báo xanh.
+When sources conflict, enforce **precedence rules and exceptions**, never picking whichever source happens to report green.
 
-### 6.3. Thu thập với quyền tối thiểu
+### 6.3. Collect with Least Privilege
 
-Collector inventory thường chỉ cần **read/list metadata**, không nên có quyền export private keys, đọc plaintext secrets hoặc tự tạo credentials mới.
+Inventory collectors typically need only **read/list metadata**, never permissions to export private keys, read plaintext secrets, or mint new credentials.
 
-Ví dụ collector cloud cần liệt kê access key IDs/status/last-use nhưng không cần quyền tạo user/admin role. Collector certificate có thể đọc public cert metadata nhưng không cần export private key.
+For example, a cloud collector lists access key IDs/statuses/last-use without creating users or admin roles. A certificate collector reads public cert metadata without exporting private keys.
 
-## 7. Quy trình kiểm kê end-to-end
+## 7. End-to-End Inventory Workflow
 
 ```mermaid
 flowchart TD
-    A["Định nghĩa phạm vi: identities, apps, tenants, issuers"]
-    B["Discover metadata từ issuer, vault, cloud, SaaS, DB, PKI"]
-    C["Normalize và đánh dấu source/freshness"]
-    D{"Đủ coverage và collection integrity?"}
-    E["Correlate credential với principal/workload/owner"]
-    F{"Mapping chắc chắn?"}
+    A["Define scope: identities, apps, tenants, issuers"]
+    B["Discover metadata from issuers, vaults, cloud, SaaS, DB, PKI"]
+    C["Normalize and tag source/freshness"]
+    D{"Sufficient coverage and collection integrity?"}
+    E["Correlate credentials to principals/workloads/owners"]
+    F{"Mapping certain?"}
     G["Classify type, risk, expiry, sharing, grants"]
-    H["Đối chiếu desired, issued, deployed và actual"]
-    I{"Có drift/orphan/expired/risk?"}
-    J["Review owner/attestation; plan remediation"]
-    K["Rotate/revoke/reduce grant/decommission"]
-    L["Readback issuer và target, runtime verify"]
-    M["Ghi audit/KPI, cập nhật inventory"]
-    X["Data quality exception, bổ sung connector"]
-    Y["Manual owner investigation, không auto-merge"]
+    H["Reconcile desired, issued, deployed, and actual"]
+    I{"Drift/orphan/expired/risk found?"}
+    J["Owner review/attestation; plan remediation"]
+    K["Rotate/revoke/reduce grants/decommission"]
+    L["Read back issuer and target, verify runtime"]
+    M["Record audit/KPIs, update inventory"]
+    X["Data quality exception, add connector"]
+    Y["Manual owner investigation, no auto-merge"]
     A --> B
     B --> C
     C --> D
-    D -->|"Không"| X
-    D -->|"Có"| E
+    D -->|"No"| X
+    D -->|"Yes"| E
     E --> F
-    F -->|"Không"| Y
-    F -->|"Có"| G
+    F -->|"No"| Y
+    F -->|"Yes"| G
     G --> H
     H --> I
-    I -->|"Không"| M
-    I -->|"Có"| J
+    I -->|"No"| M
+    I -->|"Yes"| J
     J --> K
     K --> L
     L --> M
@@ -386,25 +386,25 @@ flowchart TD
 
 ### 7.1. Stage 1: Scoping
 
-Xác định:
+Define:
 
-1. Những environment/tenant/cloud accounts cần bao phủ.
-2. Human/service/workload/device identities nào thuộc phạm vi.
-3. Issuer/target nào có API inventory.
-4. Credential types nào cần quản trị chặt theo risk.
-5. Các nguồn chỉ có dữ liệu on-premises hoặc offline.
-6. Những hệ thống chưa có connector hoặc chưa biết credential source.
-7. SLA collection, alert và response theo risk.
+1. Which environments/tenants/cloud accounts are in scope.
+2. Which human/service/workload/device identities belong in scope.
+3. Which issuers/targets expose inventory APIs.
+4. Which credential types require tight governance by risk.
+5. Which sources hold only on-premises or offline data.
+6. Which systems lack connectors or known credential sources.
+7. Collection, alerting, and response SLAs by risk tier.
 
-Mẫu số của coverage phải dựa trên **phạm vi tài sản/hệ thống đáng tin**, không chỉ số API trả về.
+Coverage denominators must rest on **reliable asset/system inventories**, not just API-returned counts.
 
 ### 7.2. Stage 2: Discovery
 
-Thu metadata bằng API read-only có pagination, filter, tenant và quyền giới hạn; lưu timestamp/source version. Có thể bổ sung **secret scanning** trên source code, image, artifacts, ticket hoặc CI logs theo quy định và quyền truy cập phù hợp. Kết quả scan thường chỉ là **dấu hiệu credential exposure**, không phải bằng chứng issuer còn chấp nhận.
+Fetch metadata via read-only APIs with pagination, filtering, tenant context, and tight permissions; record timestamps/source versions. Supplement with **secret scanning** across source code, images, artifacts, tickets, or CI logs under proper authorization. Scan hits are usually **exposure indicators**, not proof an issuer still accepts them.
 
 ### 7.3. Stage 3: Normalize
 
-Chuyển các record khác nhau về schema chung:
+Map disparate source schemas into a common schema:
 
 ```text
 CloudAccessKey.KeyId → credential.externalId
@@ -417,11 +417,11 @@ Always attach:
   sourceSystemId + sourceTenantId + observedAt + collectorVersion
 ```
 
-Không ép mọi loại credential phải có field `expiresAt`. Một số key không có expiry và chính điều đó cần được ghi `NO_EXPIRY_SUPPORTED/NOT_CONFIGURED`, không đoán ngày.
+Never force every credential type to hold `expiresAt`. Some keys have no expiry—record `NO_EXPIRY_SUPPORTED/NOT_CONFIGURED` honestly rather than guessing dates.
 
 ### 7.4. Stage 4: Correlation
 
-Liên kết:
+Link:
 
 ```text
 Credential
@@ -433,103 +433,103 @@ Credential
   → Actual target usage
 ```
 
-Correlation mơ hồ phải tạo **case**. Không tự gán một API key cho người duy nhất có tên email giống khi nhiều tenants hoặc aliases cùng tồn tại.
+Ambiguous correlations must open a **case**. Never bind an API key to whoever happens to share an email prefix across multiple tenants or aliases.
 
-### 7.5. Stage 5: Review và remediation
+### 7.5. Stage 5: Review and Remediation
 
-Credential thiếu owner, hết hạn, không dùng, shared, admin hoặc ngoài scope cần review. Có thể:
+Ownerless, expired, unused, shared, admin, or out-of-scope credentials require review. Actions include:
 
-- Gỡ credential thừa.
-- Rotate secret/certificate.
-- Chuyển sang federation/managed identity.
-- Đổi owner và giới hạn ACL.
-- Giảm role/scope.
-- Chặn personal token dùng cho automation.
-- Thu hồi quyền sau Leaver/retire.
-- Mở incident nếu nghi compromise.
+- Removing redundant credentials.
+- Rotating secrets/certificates.
+- Migrating to federation/managed identities.
+- Assigning owners and tightening ACLs.
+- Narrowing roles/scopes.
+- Blocking personal tokens in automation.
+- Revoking privileges after Leaver/retirement.
+- Opening incidents on suspected compromise.
 
-Không tự xóa credential production chỉ vì “last used” trống; cần phân biệt **không dùng** với **không có telemetry** và dependency rủi ro cao.
+Never auto-delete production credentials solely because “last used” is blank; distinguish **unused** from **missing telemetry** and high-impact dependencies.
 
-### 7.6. Stage 6: Readback và closure
+### 7.6. Stage 6: Readback and Closure
 
-Một lệnh revoke thành công phải được kiểm tra theo capability:
+A successful revoke command must be verified per capability:
 
-1. Issuer báo credential disabled/revoked.
-2. Target hoặc AS không phát token mới qua credential đó.
-3. Role/grant không còn theo desired policy.
-4. Existing tokens/sessions được xử lý.
-5. Negative authorization test hoặc telemetry phù hợp.
-6. Record evidence và exception nếu không thể chứng minh.
+1. Issuer reports credential disabled/revoked.
+2. Target or AS refuses new tokens from that credential.
+3. Roles/grants no longer violate desired policy.
+4. Existing tokens/sessions handled.
+5. Appropriate negative authorization tests or telemetry.
+6. Record evidence and exceptions where verification is impossible.
 
-**Một HTTP 2xx từ connector không tự chứng minh quyền không còn dùng được.**
+**An HTTP 2xx from a connector never proves access is gone.**
 
-## 8. Discovery: phát hiện credential từ nhiều nguồn
+## 8. Discovery: Finding Credentials Across Sources
 
-### 8.1. API-based inventory
+### 8.1. API-Based Inventory
 
-Thu thập từ API quản trị hoặc SDK của:
+Gather from admin APIs or SDKs of:
 
-- OAuth clients/credential registrations tại AS.
-- Cloud IAM access key listing.
-- CA certificate issuance/revocation.
-- Vault metadata và secret versions.
+- OAuth client/credential registrations at AS.
+- Cloud IAM access key listings.
+- CA certificate issuance/revocation records.
+- Vault metadata and secret versions.
 - PAM managed account references.
 - SaaS API tokens/app integrations.
-- DB login/catalog và auth methods.
-- Kubernetes ServiceAccounts và projected-token trust configuration.
+- DB logins/catalogs and auth methods.
+- Kubernetes ServiceAccounts and projected-token trust configurations.
 
-Nên có **pagination, rate-limit handling, retry có giới hạn, checkpoint và snapshot version**. Nếu connector thiếu permission hoặc API phân trang bị bỏ dở, đánh dấu `PARTIAL` chứ không diễn giải 0 records là 0 credentials.
+Implement **pagination, rate-limit handling, bounded retries, checkpoints, and snapshot versions**. If a connector lacks permissions or pagination aborts mid-way, mark `PARTIAL`—never interpret 0 records as zero credentials.
 
-### 8.2. Secret scanning
+### 8.2. Secret Scanning
 
-Secret scanning có thể phát hiện chuỗi giống credential ở nơi không nên chứa:
+Secret scanning detects credential-like strings in forbidden places:
 
-- Source repository và lịch sử commit theo phạm vi được cấp phép.
+- Source repositories and commit history within authorized scope.
 - Container images/build artifacts.
 - CI/CD variables/logs.
-- Infrastructure-as-code và config files.
-- Ticket/chat nội bộ nếu được policy cho phép.
-- Lưu trữ backup hoặc file share theo quyền hợp lệ.
+- Infrastructure-as-code and config files.
+- Internal tickets/chats if permitted by policy.
+- Backups or file shares under authorized access.
 
-Kết quả cần phân loại:
+Classify findings carefully:
 
-| Kết quả scan | Diễn giải |
+| Scan Finding | Interpretation |
 |---|---|
-| Pattern match | Chưa chắc là credential thật |
-| Entropy signal | Có thể là secret, chưa biết issuer |
-| Known issuer format + context | Tăng độ tin cậy |
-| Match credential ID/key prefix an toàn | Có thể correlation |
-| Issuer metadata cho biết key active | Bằng chứng tồn tại mạnh hơn |
-| Target authn success được ghi | Bằng chứng đã có tác động ở runtime |
-| Issuer không hỗ trợ verify | Phải để `UNKNOWN`, không thử bruteforce |
+| Pattern match | Not guaranteed to be a real credential |
+| Entropy signal | Potentially a secret; issuer unknown |
+| Known issuer format + context | Higher confidence |
+| Matches credential ID/safe key prefix | Correlation feasible |
+| Issuer metadata confirms key active | Strong proof of existence |
+| Target authn success logged | Proof of runtime impact |
+| Issuer lacks verification support | Leave `UNKNOWN`; never brute-force |
 
-**Scanner không nên đăng/đẩy raw secret sang inventory, log hoặc hệ thống bên thứ ba không được phê duyệt.** Xử lý exposure cần quy trình incident và data minimization.
+**Scanners must never push raw secrets into inventories, logs, or unapproved third-party tools.** Handle exposures under incident workflows and data minimization.
 
-### 8.3. Không tự xác thực bằng secret tìm thấy
+### 8.3. Never Self-Authenticate with Discovered Secrets
 
-Một credential bị phát hiện trong file không nên được “kiểm tra” bằng cách tự động đem thử vào production endpoint không có quy trình phê duyệt: có thể làm phát sinh sử dụng trái phép, rate-limit lockout, audit noise hoặc rủi ro dữ liệu.
+A discovered file credential must never be “tested” by calling production endpoints outside approved workflows: doing so risks unauthorized access, rate-limit lockouts, audit noise, or data harm.
 
-Ưu tiên **issuer status APIs và metadata**; nếu cần xác minh hiệu lực, phải dùng một quy trình test an toàn có thẩm quyền, account/target rõ và tránh thao tác gây thay đổi dữ liệu.
+Prefer **issuer status APIs and metadata**; if live validity checks are strictly required, use authorized safe test flows with clear accounts/targets and zero data mutations.
 
-### 8.4. Thu thập certificate
+### 8.4. Collecting Certificates
 
-Certificate thường là dữ liệu công khai nên có thể thu từ:
+Certificates are generally public data and can be gathered from:
 
-- CA issuance database.
-- TLS endpoints và service inventory.
+- CA issuance databases.
+- TLS endpoints and service inventories.
 - Reverse proxies/load balancers.
 - Service mesh identity management.
 - Cloud certificate managers.
-- Ingress/gateway configuration.
-- Device enrollment system.
+- Ingress/gateway configurations.
+- Device enrollment systems.
 
-Một certificate public đang lộ ở TLS endpoint **không chứng minh private key còn ở đúng nơi**, cũng không tự chứng minh certificate đó đang được dùng ở tất cả instances.
+A public certificate exposed on a TLS endpoint **does not prove its private key sits in the right place**, nor that every instance serves that exact certificate.
 
-## 9. Identity correlation và deduplication
+## 9. Identity Correlation and Deduplication
 
-### 9.1. Stable identifiers
+### 9.1. Stable Identifiers
 
-Một record nên ưu tiên khóa:
+Records should key on:
 
 ```text
 Credential:
@@ -548,18 +548,18 @@ Workload:
   + deployment boundary
 ```
 
-Tên như `svc-finance` có thể trùng ở nhiều tenant. Email của human owner có thể thay khi Mover hoặc rehire. Không tự hợp nhất bằng display name đơn lẻ.
+Names like `svc-finance` collide across tenants. Human owner emails change on Mover or rehire. Never auto-merge solely on display names.
 
-### 9.2. Public-key fingerprint và secret fingerprint
+### 9.2. Public-Key Fingerprints and Secret Fingerprints
 
-- **Public key/certificate fingerprint** hỗ trợ tìm certificate/key reuse, với đủ issuer/serial/identity context.
-- **Secret fingerprint** nếu cần phát hiện reuse phải được thiết kế **không tiết lộ bí mật**. Hash thuần của secret entropy thấp (đặc biệt password) có thể tạo điều kiện suy đoán ngoại tuyến.
-- Có thể dùng cơ chế keyed fingerprint/HMAC trong vùng tin cậy với kiểm soát khóa và retention khi đã đánh giá rủi ro; không lưu raw secret để tính lại tùy ý.
-- Không xem fingerprint match là bằng chứng owner chính xác khi credential đã copy ra nhiều nơi.
+- **Public key/certificate fingerprints** help spot cert/key reuse given sufficient issuer/serial/identity context.
+- **Secret fingerprints**, if used to spot reuse, must be designed **never to expose secrets**. Raw hashes of low-entropy secrets (especially passwords) invite offline guessing.
+- Keyed fingerprints/HMACs inside trusted zones with key controls and retention may be evaluated post-risk-assessment; never retain raw secrets to recompute arbitrarily.
+- Never treat fingerprint matches as proof of exact ownership when credentials were copied widely.
 
-### 9.3. Nhiều bản sao của một credential
+### 9.3. Multiple Copies of One Credential
 
-Một OAuth client secret có thể xuất hiện ở ba CI pipelines. Inventory nên lưu **một credential gốc** và các **consumer/deployment references**, để thấy sharing ngoài trust boundary.
+One OAuth client secret may sit across three CI pipelines. Inventory should store **one root credential** plus **consumer/deployment references**, exposing sharing across trust boundaries.
 
 ```text
 CRED-20319
@@ -571,11 +571,11 @@ CRED-20319
    +-- copied into retired job config      <-- remediation needed
 ```
 
-Khi rotate, phải xử lý mọi consumer đã biết; với bản copy không kiểm kê được, **revoke tại issuer** là lớp chặn quan trọng.
+During rotation, migrate all known consumers; for uninventoried copies, **revoking at the issuer** provides the critical backstop.
 
-### 9.4. Trường hợp correlation không chắc chắn
+### 9.4. Uncertain Correlation Cases
 
-Nếu một credential xuất hiện ở ứng dụng nhưng không có record owner:
+When a credential appears in an app without a known owner record:
 
 ```text
 credential.ownerStatus = UNKNOWN
@@ -584,118 +584,118 @@ credential.riskClass = based on issuer/privileges/exposure
 nextAction = owner investigation or controlled remediation
 ```
 
-Không gán owner giả để đạt KPI đầy đủ, hoặc tự xóa credential của hệ thống quan trọng mà không có risk assessment.
+Never assign fake owners just to hit green KPIs, nor delete critical system credentials without a risk assessment.
 
-## 10. Không lưu bí mật thô trong inventory
+## 10. Never Store Raw Secrets in Inventory
 
-### 10.1. Điều tuyệt đối cần tránh
+### 10.1. Strictly Avoid
 
-Credential inventory thường có quyền xem của audit, security, app owner và vận hành. Nếu nó lưu raw secret, inventory có thể trở thành **kho credential tập trung nguy hiểm**.
+Credential inventories are viewed by auditors, security, app owners, and operations. Storing raw secrets turns inventory into a **dangerous centralized credential honeypot**.
 
-Không lưu:
+Never store:
 
-- Plaintext password hoặc secret.
+- Plaintext passwords or secrets.
 - Raw OAuth access/refresh tokens.
-- Authorization/Cookie headers.
-- Private keys hoặc SSH private keys.
+- `Authorization`/`Cookie` headers.
+- Private keys or SSH private keys.
 - OTP/recovery codes.
-- Full database connection strings chứa password.
-- Signed JWT bearer token nguyên vẹn khi không cần thiết.
-- Credential values thu từ Git/CI logs để “đối chiếu cho tiện”.
+- Full database connection strings containing passwords.
+- Intact signed JWT bearer tokens unnecessarily.
+- Raw credentials scraped from Git/CI logs “for easy cross-checking.”
 
-### 10.2. Thay thế bằng metadata không thể dùng để đăng nhập
+### 10.2. Replace with Non-Authenticating Metadata
 
-| Không nên lưu | Nên lưu |
+| Never Store | Store Instead |
 |---|---|
-| `apiKeyValue` | Provider key ID, an toàn prefix nếu policy cho phép |
-| `clientSecret` | Credential registration ID, expiry và issuer |
+| `apiKeyValue` | Provider key ID, safe prefix if policy allows |
+| `clientSecret` | Credential registration ID, expiry, and issuer |
 | `privateKeyPem` | KMS handle, public fingerprint, key ID |
-| `refreshToken` | Grant/family ID an toàn, lifecycle status |
-| `sessionCookie` | Opaque/hardened session reference và revoke epoch |
-| `passwordHashFromIdP` | Password policy/last rotation event khi được cung cấp |
-| `fullCertificatePrivateKeyBundle` | Public cert serial, issuer, SAN, notAfter |
+| `refreshToken` | Safe grant/family ID, lifecycle status |
+| `sessionCookie` | Opaque/hardened session reference and revoke epoch |
+| `passwordHashFromIdP` | Password policy/last rotation event where provided |
+| `fullCertificatePrivateKeyBundle` | Public cert serial, issuer, SAN, `notAfter` |
 | `sshPrivateKey` | Public key fingerprint, authorized host/role |
-| `vaultSecretPlaintext` | Vault path/reference và version |
+| `vaultSecretPlaintext` | Vault path/reference and version |
 | `accessTokenJwtString` | Issuance metadata, audience, scope, expiry |
 
-### 10.3. Public metadata cũng cần phân quyền
+### 10.3. Public Metadata Still Needs Access Control
 
-Certificate SAN, service names, cloud account IDs, key IDs và vault paths có thể tiết lộ topology, role owners, dữ liệu nghiệp vụ hoặc tài khoản mục tiêu. Không nên công khai inventory cho mọi người chỉ vì không chứa raw secret.
+Certificate SANs, service names, cloud account IDs, key IDs, and vault paths reveal topology, role owners, business data, and target accounts. Never open inventory to everyone simply because raw secrets are absent.
 
-Cần least-privilege **read permissions**, row-level tenancy, audit export và cơ chế che dữ liệu nhạy cảm theo role.
+Enforce least-privilege **read permissions**, row-level tenancy, audited exports, and role-based masking of sensitive metadata.
 
-### 10.4. Tại sao không “mã hóa toàn bộ secret trong cùng DB inventory”?
+### 10.4. Why Not “Encrypt All Secrets in the Same Inventory DB”?
 
-Mã hóa dữ liệu at rest hữu ích nhưng **không tạo ranh giới chức năng** nếu inventory service cũng có khóa giải mã và nhiều người được truy cập. Nếu cần custody của secret, dùng vault/KMS được quản trị riêng, còn inventory chỉ lưu **reference và trạng thái**.
+Encryption at rest helps yet **creates no functional boundary** if the inventory service holds decryption keys and broad user audiences query it. Keep secret custody inside a dedicated vault/KMS, while inventory holds only **references and states**.
 
-## 11. Ownership và trách nhiệm kiểm kê
+## 11. Ownership and Inventory Accountability
 
-### 11.1. Owner không đơn giản là người tạo key
+### 11.1. Owners Are Not Simply Whoever Created the Key
 
-Developer tạo API key rồi chuyển team không còn là người chịu trách nhiệm hợp lệ. Một record cần phân biệt:
+A developer who generated an API key and switched teams is no longer a valid owner. Records must distinguish:
 
-| Vai trò | Chịu trách nhiệm |
+| Role | Accountable For |
 |---|---|
-| **Business sponsor** | Nhu cầu kinh doanh và mục đích |
-| **Technical owner/team** | Runtime, deploy, rotation, incident |
-| **Application/data owner** | Permission và data scope |
-| **Credential issuer owner** | Phát hành/revoke/trust policy |
-| **Risk/security owner** | Ngoại lệ, credential nhạy cảm, SoD |
-| **Inventory/IGA owner** | Correlation, evidence và reconciliation |
-| **Auditor** | Kiểm tra độc lập control, không giữ raw secrets |
-| **Backup/on-call owner** | Xử lý khi owner chính vắng mặt |
+| **Business sponsor** | Business need and purpose |
+| **Technical owner/team** | Runtime, deploys, rotation, incidents |
+| **Application/data owner** | Permissions and data scope |
+| **Credential issuer owner** | Issuance/revocation/trust policies |
+| **Risk/security owner** | Exceptions, sensitive credentials, SoD |
+| **Inventory/IGA owner** | Correlation, evidence, and reconciliation |
+| **Auditor** | Independent control checks, holding zero raw secrets |
+| **Backup/on-call owner** | Coverage when primary owner is unavailable |
 
-Account không đại diện một người vẫn phải có **team ownership** và escalation route.
+Accounts not representing individuals must still carry **team ownership** and escalation routes.
 
-### 11.2. Trạng thái ownership
+### 11.2. Ownership States
 
 ```text
 OWNED:
-  Có owner team và business sponsor còn hợp lệ.
+  Valid owner team and business sponsor confirmed.
 
 OWNER_TRANSFER_PENDING:
-  Owner thay đổi, đang chuyển giao và kiểm tra exposure.
+  Owner changed; transfer and exposure review underway.
 
 UNOWNED:
-  Không có owner được xác nhận.
+  No confirmed owner.
 
 OWNER_CONFLICT:
-  Nhiều nguồn khai báo owner khác nhau.
+  Multiple sources declare conflicting owners.
 
 RETIRED_WORKLOAD:
-  Service không còn nhưng credential vẫn được issuer chấp nhận.
+  Service gone yet credential still accepted by issuer.
 ```
 
-Các trạng thái thuộc mô hình nội bộ, không phải tiêu chuẩn IAM bắt buộc.
+These states are an internal model, not a mandatory IAM standard.
 
-### 11.3. Review người sở hữu theo mức rủi ro
+### 11.3. Risk-Based Owner Reviews
 
-Privileged credential, CA signing key, admin API key hoặc credential production có thể cần owner review thường xuyên hơn một certificate test. Nhưng **không có chu kỳ chuẩn duy nhất** cho mọi tổ chức; phải theo policy, risk và yêu cầu tuân thủ áp dụng.
+Privileged credentials, CA signing keys, admin API keys, and production credentials require more frequent owner reviews than lab test certificates. Yet **no single cadence fits every organization**; base intervals on policy, risk, and compliance obligations.
 
-## 12. Joiner–Mover–Leaver và credential inventory
+## 12. Joiner–Mover–Leaver and Credential Inventory
 
 ### 12.1. Joiner
 
-Khi người mới nhận công việc, IAM có thể cấp account, MFA credential và quyền vận hành workloads. Inventory cần:
+When someone starts, IAM may provision accounts, MFA credentials, and workload operations rights. Inventory must:
 
-- Gắn tài khoản/credential cá nhân đúng identity đã proofed.
-- Không cấp credential trước eligibility/start date nếu policy cấm.
-- Không tự trao raw service secrets cho người mới.
-- Phân biệt credential cá nhân và quyền được phép **quản trị credential của service**.
-- Kiểm tra SoD nếu người đó vừa tạo secret vừa có thể tự cấp admin grants.
+- Bind personal accounts/credentials to the verified proofed identity.
+- Block issuing credentials prior to eligibility/start dates if forbidden by policy.
+- Never automatically hand raw service secrets to new hires.
+- Separate personal credentials from permission to **administer service credentials**.
+- Enforce SoD if someone can both create secrets and self-approve admin grants.
 
-### 12.2. Mover: rủi ro credential tồn dư
+### 12.2. Mover: Residual Credential Risks
 
-Một engineer rời team Payments sang CRM có thể không còn entitlement Payments nhưng vẫn:
+An engineer transferring from Payments to CRM may lose Payments entitlements while still retaining:
 
-- Có copy của client secret cũ.
-- Có SSH key trong jump host.
-- Được phép đọc Vault path cũ.
-- Sở hữu personal access token tích hợp CI.
-- Có client certificate chưa revoke.
-- Có local database login không thuộc IdP.
+- Copies of old client secrets.
+- SSH keys on jump hosts.
+- Old Vault path read rights.
+- Personal access tokens wired into CI.
+- Unrevoked client certificates.
+- Local database logins outside the IdP.
 
-Inventory phải liên kết người và workload/target mà họ từng quản trị:
+Inventory must link people to every workload/target they previously administered:
 
 ```text
 HR Mover event
@@ -706,47 +706,47 @@ HR Mover event
    → Reconcile issuer, target and runtime access
 ```
 
-**Không nhất thiết xóa credential của workload vẫn cần**; có thể cần chuyển owner và rotate secrets, đồng thời giữ dịch vụ hoạt động.
+**Do not automatically delete credentials of workloads still needed**; transfer ownership and rotate secrets while keeping services running.
 
 ### 12.3. Leaver
 
-Khi Leaver có hiệu lực:
+Once Leaver takes effect:
 
 1. Disable human accounts/SSO/PAM access.
-2. Revoke personal tokens, SSH keys, local accounts và admin sessions.
-3. Tra inventory credential do người đó tạo, quản trị, checkout hoặc có thể biết.
-4. Xác nhận owner của các workloads còn phục vụ nghiệp vụ.
-5. Rotate/revoke shared/exportable credentials theo risk và exposure.
-6. Chặn cơ chế nhận credential mới từ identity Leaver.
-7. Đối soát app-local API keys/DB users/certificates.
-8. Kiểm tra token/session tồn dư ở target.
-9. Ghi exception nếu nguồn không hỗ trợ readback/revocation sớm.
+2. Revoke personal tokens, SSH keys, local accounts, and admin sessions.
+3. Query inventory for credentials created, administered, checked out, or readable by that person.
+4. Confirm owners for workloads still serving business needs.
+5. Rotate/revoke shared/exportable credentials per risk and exposure.
+6. Block paths re-issuing new credentials under the Leaver identity.
+7. Reconcile app-local API keys/DB users/certificates.
+8. Verify residual tokens/sessions at targets.
+9. Log exceptions where sources lack early readback/revocation.
 
-Một Leaver event **không tự làm machine credential của service principal độc lập hết hạn**. Mặt khác, giữ credential cá nhân của Leaver vì automation “còn chạy” là anti-pattern; cần chuyển sang service identity phù hợp.
+A Leaver event **never automatically expires independent service principal machine credentials**. Conversely, keeping a Leaver's personal credential alive because automation “needs it” is an anti-pattern; migrate to proper service identities.
 
 ### 12.4. Rehire
 
-Người được tuyển lại có thể có cùng email hoặc stable identity ID nhưng **engagement epoch** mới. Không khôi phục mù old access keys, refresh-token grants, SSH keys hoặc PAM checkouts của giai đoạn công việc cũ.
+Rehired staff may share old emails or stable identity IDs, yet carry a new **engagement epoch**. Never blindly restore old access keys, refresh-token grants, SSH keys, or PAM checkouts from prior employment.
 
-### 12.5. Contractor và guest
+### 12.5. Contractors and Guests
 
-Một contractor có credential để truy cập tài nguyên theo hợp đồng. Inventory cần `sponsor`, `contractValidUntil`/engagement state và target grants. Khi hợp đồng hết, không được để credential tiếp tục active chỉ vì token hoặc certificate còn hạn dài hơn.
+Contractors hold credentials for contract-scoped access. Inventory needs `sponsor`, `contractValidUntil`/engagement state, and target grants. When contracts end, never let credentials stay active simply because tokens or certificates carry longer expiries.
 
-## 13. Kiểm kê credential cho service/workload identities
+## 13. Inventorying Credentials for Service/Workload Identities
 
-### 13.1. Non-human identity có lifecycle riêng
+### 13.1. Non-Human Identities Have Distinct Lifecycles
 
-Một service principal không có HR employee lifecycle theo nghĩa con người. Nguồn điều kiện phù hợp có thể là:
+Service principals lack employee HR records. Authoritative sources include:
 
 - Service catalog/CMDB.
-- Deployment inventory/namespace/cloud resource.
-- Owner team, business sponsor, on-call.
-- Dependency của hệ thống.
-- Credential method/trust issuer.
+- Deployment inventories/namespaces/cloud resources.
+- Owner teams, business sponsors, on-call rotations.
+- System dependencies.
+- Credential methods/trust issuers.
 - Application/data grants.
-- Scheduled review và decommission plan.
+- Scheduled reviews and decommission plans.
 
-### 13.2. Một workload có nhiều đường truy cập
+### 13.2. One Workload Can Hold Many Access Paths
 
 ```text
 invoice-export-prod
@@ -757,20 +757,20 @@ invoice-export-prod
    └─ Legacy SaaS API key: FIN-KEY-19
 ```
 
-Disable OAuth client không tự revoke database login hay legacy SaaS API key. Inventory phải hỗ trợ **nhiều principal/credential/issuer cho cùng workload**.
+Disabling the OAuth client does not revoke the database login or legacy SaaS API key. Inventories must support **many principals/credentials/issuers per workload**.
 
-### 13.3. Owner Leaver nhưng workload còn chạy
+### 13.3. Owner Leaver While Workload Keeps Running
 
-Nếu người từng tạo `nightly-backup` nghỉ việc:
+If the creator of `nightly-backup` resigns:
 
-- Không tự xóa backup job trước khi đánh giá business continuity.
-- Revoke người đó khỏi CI/vault/PAM.
-- Xác định secret nào họ đã export/có thể biết.
-- Rotate theo risk và chuyển technical owner.
-- Thu hẹp backup grants; ví dụ tách create-backup khỏi delete-backup.
-- Đối soát các key cũ tại issuer/target.
+- Do not delete the backup job before assessing business continuity.
+- Revoke that person from CI/vault/PAM.
+- Identify which secrets they exported or could view.
+- Rotate per risk and transfer technical owner.
+- Narrow backup grants; e.g., separate `create-backup` from `delete-backup`.
+- Reconcile old keys at issuers/targets.
 
-### 13.4. Workload retired
+### 13.4. Retired Workloads
 
 ```text
 Service catalog: RETIRED
@@ -781,28 +781,28 @@ Secret in vault: ACTIVE
 SaaS API key: ACTIVE
 ```
 
-Đây là **credential orphan** rõ ràng. Cần xác định dependency còn sót, lên kế hoạch revoke và chứng minh ở target. Không coi “không thấy workload chạy” là đủ để xác nhận mọi credential đã vô hiệu.
+This is a textbook **orphan credential**. Trace lingering dependencies, schedule revocation, and verify at targets. Never treat “no pods running” as proof all credentials are invalid.
 
-## 14. IdP, SSO, OAuth và token inventory
+## 14. IdP, SSO, OAuth, and Token Inventories
 
-### 14.1. IdP và Authorization Server
+### 14.1. IdPs and Authorization Servers
 
-IdP/AS có thể nắm:
+IdPs/ASs typically track:
 
-- Client registrations, client IDs và service principals.
+- Client registrations, client IDs, and service principals.
 - Client secrets/key bindings.
-- Token endpoint authentication method.
+- Token endpoint authentication methods.
 - OAuth grants/consent.
 - Refresh-token family/session metadata.
 - Trusted issuers/federation mappings.
-- Keys signing tokens và rotation schedule.
+- Token signing keys and rotation schedules.
 - Authentication/issuance logs.
 
-Không giả định IdP cung cấp API đọc **mọi active access token**, nhất là JWT tự chứa đã phát. Thiết kế inventory cần phù hợp capability thực tế và có coverage notes.
+Never assume an IdP exposes APIs listing **every active access token**, especially issued self-contained JWTs. Tailor inventory design to real capabilities with explicit coverage notes.
 
-### 14.2. OIDC và SSO
+### 14.2. OIDC and SSO
 
-Phiên đăng nhập SSO là một loại **authentication session**; OIDC ID token không tự là access token cho API bất kỳ. Inventory cần phân biệt:
+SSO login sessions are **authentication sessions**; OIDC ID tokens are never API access tokens. Inventory must separate:
 
 ```text
 IdP user/session metadata
@@ -813,11 +813,11 @@ IdP user/session metadata
   ≠ RBAC entitlement
 ```
 
-Nếu IdP user bị disable, ứng dụng có thể vẫn còn app-local session/JWT. Credential inventory hỗ trợ phát hiện các **grants và tokens/session families** liên quan, nhưng không thay khả năng session revocation ở RP/API.
+When an IdP user is disabled, apps may retain local sessions/JWTs. Credential inventories surface linked **grants and token/session families**, yet do not replace RP/API session revocation.
 
-### 14.3. Access token: metadata chứ không phải bản sao bearer
+### 14.3. Access Tokens: Metadata Rather Than Bearer Copies
 
-Với token issuance, inventory/telemetry có thể thống kê:
+For token issuance, inventory/telemetry can track:
 
 ```json
 {
@@ -833,71 +833,71 @@ Với token issuance, inventory/telemetry có thể thống kê:
 }
 ```
 
-Tùy provider, không nhất thiết lấy được mọi trường. Không nên lưu raw token để audit hoặc đối soát.
+Available fields vary by provider. Never store raw tokens for auditing or reconciliation.
 
-### 14.4. Refresh token inventory
+### 14.4. Refresh Token Inventory
 
-Trường hữu ích:
+Useful fields:
 
 - Client/principal/subject.
 - Grant/family reference.
-- Device/session context khi phù hợp.
-- Issued/last rotation/absolute expiry.
-- Status active/revoked/expired.
+- Device/session context where applicable.
+- Issued/last rotation/absolute expiry timestamps.
+- Status: active/revoked/expired.
 - Reuse detections/alerts.
 - Consent/grant/policy references.
 - Last refresh metadata.
 - Revocation evidence.
 
-Nếu người dùng Leaver hoặc grant bị revoke, refresh-token family cần xử lý theo AS capability. Chặn refresh token mới không tự khiến mọi access JWT cũ bị verifier offline từ chối ngay.
+On user Leaver or grant revocation, process refresh-token families per AS capability. Blocking new refreshes does not make offline RSs reject old access JWTs instantly.
 
-### 14.5. Federation không phải “không có credential”
+### 14.5. Federation Is Not “Credential-Less”
 
-Workload federation giảm static secret nhưng vẫn có:
+Workload federation eliminates static secrets yet still relies on:
 
-- Trusted issuer và keyset/trust bundle.
-- Subject/audience/tenant binding.
-- Identity token hoặc assertion ngắn hạn.
-- Target IAM role/grant.
-- Revocation/disable trust policy.
+- Trusted issuers and keysets/trust bundles.
+- Subject/audience/tenant bindings.
+- Short-lived identity tokens or assertions.
+- Target IAM roles/grants.
+- Trust-policy revocation/disabling.
 - Runtime identity ownership.
 
-Inventory cần kiểm kê **trust bindings và principal/grant metadata**, không gán nhãn `NO_CREDENTIAL` rồi bỏ qua rủi ro.
+Inventories must track **trust bindings and principal/grant metadata**, never labeling them `NO_CREDENTIAL` and ignoring risk.
 
-## 15. SCIM, Directory, RBAC/ABAC và credential inventory
+## 15. SCIM, Directories, RBAC/ABAC, and Credential Inventories
 
-### 15.1. SCIM 2.0 giải quyết bài toán khác
+### 15.1. SCIM 2.0 Solves a Different Problem
 
-SCIM có thể quản lý `User` và `Group` ở target hỗ trợ, phục vụ provisioning/deprovisioning. SCIM không cung cấp một **schema inventory chung cho mọi API key, OAuth client secret, private key, cloud access key hoặc certificate**.
+SCIM manages `User` and `Group` resources at supporting targets for provisioning/deprovisioning. SCIM provides no **universal inventory schema for all API keys, OAuth client secrets, private keys, cloud access keys, or certificates**.
 
-Một SCIM `User.active=false` có thể disable account ở target, nhưng không tự chứng minh local token/session, app API key hoặc trust binding đã mất. Cần dùng API/collector chuyên biệt khi cần.
+A SCIM `User.active=false` disables a target account yet does not prove local tokens/sessions, app API keys, or trust bindings vanished. Dedicated collectors/APIs are needed where warranted.
 
-### 15.2. Directory và máy chủ
+### 15.2. Directories and Hosts
 
-Directory có thể chứa:
+Directories often hold:
 
-- Human/service account.
-- Group membership.
-- Account state/password metadata (trong phạm vi được phép).
-- Service principal names/delegation configuration.
-- Machine/computer accounts và certificate mappings.
+- Human/service accounts.
+- Group memberships.
+- Account statuses/password metadata (within permitted limits).
+- Service principal names/delegation configs.
+- Machine/computer accounts and certificate mappings.
 
-Nhưng SSH keys trên host, database credentials hoặc SaaS personal tokens có thể ngoài directory. Không chỉ dùng một LDAP query rồi kết luận inventory đầy đủ.
+Yet SSH keys on hosts, database credentials, or SaaS personal tokens live outside directories. Never run a single LDAP query and assume full inventory.
 
-### 15.3. Authorization phải được nối với credential
+### 15.3. Authorization Must Link to Credentials
 
-Một credential có thể chỉ dùng để **xác thực**, nhưng quyền hiệu lực do:
+Credentials may only **authenticate**, while effective privileges stem from:
 
-- RBAC roles và role hierarchy.
+- RBAC roles and role hierarchies.
 - Nested directory groups.
 - Direct target entitlements.
 - ABAC conditions (tenant, project, data classification).
 - PAM/JIT privileged elevation.
-- Delegated approvals hoặc temporary grants.
+- Delegated approvals or temporary grants.
 - App-local ACLs.
-- Current identity lifecycle.
+- Current identity lifecycle status.
 
-Ví dụ:
+Example:
 
 ```text
 OAuth client secret CRED-20319
@@ -908,44 +908,44 @@ OAuth client secret CRED-20319
   → No permission payment.approve
 ```
 
-Nếu role sau này được mở thêm `payment.approve`, credential không đổi nhưng **blast radius tăng**. Inventory/risk analysis phải cập nhật từ grant source và role definition version.
+If that role later gains `payment.approve`, the credential hasn't changed yet **blast radius grew**. Inventory/risk analysis must update from grant sources and role definition versions.
 
-### 15.4. SoD và credential administration
+### 15.4. SoD and Credential Administration
 
-Một operator có quyền:
+An operator permitted to:
 
-1. Tạo OAuth client secret.
-2. Thay grant của principal thành global admin.
-3. Xóa audit log.
+1. Create OAuth client secrets.
+2. Elevate the principal's grant to global admin.
+3. Delete audit logs.
 
-có khả năng bypass governance. Cần tách nhiệm vụ, independent approval, PAM/JIT, policy change control và audit sink độc lập theo risk.
+can bypass governance entirely. Enforce separation of duties, independent approvals, PAM/JIT, policy change controls, and independent audit sinks per risk.
 
-### 15.5. Credential inventory không thay enforcement
+### 15.5. Credential Inventories Do Not Replace Enforcement
 
-Dù credential record có `owner=Team A` và `risk=LOW`, API vẫn phải xác minh token/certificate, principal và resource authorization. Một trường inventory không được client tự khai rồi biến thành `PERMIT`.
+Even if an inventory record states `owner=Team A` and `risk=LOW`, APIs must still validate tokens/certificates, principals, and resource authorization. Client-asserted inventory fields never grant `PERMIT`.
 
-## 16. Kiểm kê certificate, PKI và private-key references
+## 16. Inventorying Certificates, PKI, and Private-Key References
 
-### 16.1. Certificate inventory khác secret inventory
+### 16.1. Certificate Inventory Differs from Secret Inventory
 
-X.509 certificate chứa public key và metadata được CA ký. **Certificate không phải private key**, vì vậy có thể thu metadata về certificate từ CA/endpoint mà không thu private key. Inventory nên hỗ trợ:
+X.509 certificates hold public keys and CA-signed metadata. **Certificates are not private keys**, letting collectors gather cert metadata from CAs/endpoints without touching private keys. Inventory should track:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `certificateId`/thumbprint | Định danh public certificate |
-| `serialNumber` và `issuer` | Định danh trong ngữ cảnh CA |
-| `subject` và `subjectAltNames` | Identity/host/service được gắn |
-| `notBefore`/`notAfter` | Cửa sổ hiệu lực |
-| `keyUsage`/`extendedKeyUsage` | Mục đích dùng (client/server auth, v.v.) |
-| `publicKeyAlgorithm` | Thuật toán khóa công khai |
-| `privateKeyHandle` | Tham chiếu KMS/HSM/vault, không phải key value |
+| `certificateId`/thumbprint | Public certificate identifier |
+| `serialNumber` and `issuer` | Unique ID within CA context |
+| `subject` and `subjectAltNames` | Bound identity/host/service |
+| `notBefore`/`notAfter` | Validity window |
+| `keyUsage`/`extendedKeyUsage` | Intended usage (client/server auth, etc.) |
+| `publicKeyAlgorithm` | Public key algorithm |
+| `privateKeyHandle` | KMS/HSM/vault reference, never key value |
 | `certificateAuthorityId` | CA/trust anchor |
-| `revocationState` | Trạng thái và thời điểm kiểm tra |
+| `revocationState` | Status and check timestamp |
 | `deploymentTargets` | Hosts, ingress, service mesh, clients |
-| `ownerTeam`/`businessPurpose` | Trách nhiệm và nhu cầu |
-| `renewalDueAt`/`lastObservedUseAt` | Lịch renewal và telemetry |
+| `ownerTeam`/`businessPurpose` | Accountability and business need |
+| `renewalDueAt`/`lastObservedUseAt` | Renewal schedule and telemetry |
 
-### 16.2. Certificate được phát không đồng nghĩa đã triển khai
+### 16.2. Issued Certificates Are Not Automatically Deployed
 
 ```text
 CA:
@@ -961,35 +961,35 @@ Monitoring:
   Client handshake still observes old cert
 ```
 
-Tổ chức **chưa hoàn tất renewal**, dù CA đã phát certificate mới. Cần đối soát issuer, nơi deploy và certificate thực tế được server trình.
+**Renewal is incomplete** even after the CA mints a new cert. Reconcile issuers, deployment stores, and live endpoint handshakes.
 
-### 16.3. Private key và certificate có lifecycle riêng
+### 16.3. Private Keys and Certificates Have Distinct Lifecycles
 
-Một private key có thể được tái sử dụng với nhiều certificate kế tiếp. Nếu policy yêu cầu **đổi key material**, chỉ renew certificate nhưng giữ private key không đáp ứng mục tiêu. Inventory cần lưu public-key fingerprint/key handle để chứng minh key đã thay, không xuất private key.
+One private key can be reused across successive certificates. If policy mandates **fresh key material**, renewing the certificate while keeping the old private key fails compliance. Inventories should track public-key fingerprints/key handles to verify keys rotated, without exporting private keys.
 
-Rotation **leaf certificate**, rotation **key pair** và rotation **CA/trust anchor** là ba công việc khác nhau, có kế hoạch deployment và risk khác nhau.
+Rotating **leaf certificates**, rotating **key pairs**, and rotating **CA/trust anchors** are three distinct operations with different rollout plans and risks.
 
-### 16.4. Những lớp revocation cần quan sát
+### 16.4. Revocation Layers to Observe
 
-- **CA:** Certificate có bị revoke/hết hạn không?
-- **Verifier:** Có kiểm tra trust chain, intended usage, SAN, revocation đúng không?
-- **Deployment:** Endpoint đang trình certificate nào?
-- **Runtime:** TLS session hoặc access token dựa cert cũ còn khả dụng không?
-- **Authorization:** Principal còn grants/roles nào sau khi xác thực?
+- **CA:** Is the certificate revoked/expired?
+- **Verifier:** Does it enforce trust chains, intended usage, SANs, and revocation?
+- **Deployment:** Which certificate is the endpoint actually presenting?
+- **Runtime:** Do open TLS sessions or cert-bound access tokens stay usable?
+- **Authorization:** Which grants/roles does the principal still hold post-authn?
 
-Không giả rằng certificate được CA đánh dấu revoked làm mọi verifier lập tức ngắt kết nối. CRL/OCSP, cache, offline clients và phiên đang tồn tại có thể tạo cửa sổ còn hiệu lực.
+Never assume marking a cert revoked at the CA makes every verifier drop connections instantly. CRL/OCSP lag, caching, offline clients, and live sessions extend usability.
 
-### 16.5. SSH credentials
+### 16.5. SSH Credentials
 
-Với SSH, cần phân biệt **SSH client public keys**, **SSH host keys** và **SSH certificates**. Inventory nên biết fingerprint, principal, các host/authorized principals, key validity, owner và điểm tin cậy.
+For SSH, distinguish **SSH client public keys**, **SSH host keys**, and **SSH certificates**. Inventory fingerprints, principals, hosts/authorized principals, key validity, owners, and trust points.
 
-Một human key còn trong `authorized_keys` ở nhiều máy sau Leaver là **residual access**, dù IdP account đã disable. Không chỉ tìm keys trong thư mục home của một host mà bỏ qua bastion, Git server, deployment bots và SSH CA policies.
+A human key left in `authorized_keys` across servers post-Leaver is **residual access**, even after IdP disablement. Scan beyond single home directories to include bastions, Git servers, deploy bots, and SSH CA policies.
 
-## 17. Vault, KMS/HSM và federation bindings
+## 17. Vaults, KMS/HSM, and Federation Bindings
 
-### 17.1. Secrets manager là nguồn metadata, không phải bằng chứng đầy đủ
+### 17.1. Secrets Managers Supply Metadata, Not Complete Proof
 
-Vault cung cấp item path, secret versions, ACL, rotation schedule và audit events. Nhưng bản secret có thể đã bị **copy ra môi trường ngoài vault**.
+Vaults provide item paths, secret versions, ACLs, rotation schedules, and audits. Yet secrets may have been **copied outside the vault**.
 
 ```text
 Vault secret version
@@ -999,24 +999,24 @@ Vault secret version
   → Current grants / effective permissions
 ```
 
-Nếu vault báo deleted nhưng Authorization Server vẫn chấp nhận old client secret, inventory phải báo **drift** chứ không chuyển thành revoked verified.
+If a vault shows deleted while the Authorization Server still accepts the old client secret, inventory must flag **drift**, not `revoked verified`.
 
-### 17.2. Key management inventory
+### 17.2. Key Management Inventory
 
-KMS/HSM có thể cung cấp:
+KMS/HSM can supply:
 
-- Key handle, owner, purpose (sign/decrypt/encrypt).
-- Key creation/rotation state, aliases và versions.
-- Key-use policy và principal được phép gọi `Sign`/`Decrypt`.
-- Key-use audit/telemetry.
-- Trust mapping giữa public key, certificate và verifier.
-- Key disabled/revoked evidence.
+- Key handles, owners, purposes (sign/decrypt/encrypt).
+- Creation/rotation states, aliases, and versions.
+- Key-use policies and principals allowed to call `Sign`/`Decrypt`.
+- Key-usage audit/telemetry.
+- Trust mappings across public keys, certificates, and verifiers.
+- Disabled/revoked key evidence.
 
-Một private key **non-exportable** không làm signing service miễn nhiễm: attacker có quyền gọi signer vẫn có thể lạm dụng khóa dù không đọc được key material.
+**Non-exportable private keys** do not make signing services invulnerable: an attacker permitted to call the signer abuses the key without ever reading raw key material.
 
-### 17.3. Federation cũng có credential-like trust assets
+### 17.3. Federation Also Carries Credential-Like Trust Assets
 
-Workload dùng OIDC federation thay static secret vẫn có:
+Workloads using OIDC federation instead of static secrets still rely on:
 
 ```text
 Issuer:
@@ -1032,43 +1032,43 @@ Mapped role:
   invoice-export-prod-reader
 ```
 
-Nếu issuer/subject wildcard rộng, workload khác có thể xin access token/role production. Vì vậy cần kiểm kê **trust policy, allowed audiences/subjects, issuer keys, role mappings, owner và policy versions**.
+Overbroad issuer/subject wildcards let unrelated workloads mint production tokens/roles. Inventory **trust policies, allowed audiences/subjects, issuer keys, role mappings, owners, and policy versions**.
 
-### 17.4. Không coi vault path là credential ID duy nhất
+### 17.4. Never Use Vault Paths as Sole Credential IDs
 
-Một secret có thể bị rename/move, và một path có thể chứa nhiều versions. Nên dùng stable credential ID và source version, tránh coi rename là revoke hoặc một secret mới cùng tên là cùng credential cũ.
+Paths get renamed/moved and hold multiple versions. Use stable credential IDs and source versions so renames aren't mistaken for revocations or newly written secrets at old paths mistaken for original credentials.
 
-## 18. Privileged credentials và PAM
+## 18. Privileged Credentials and PAM
 
-### 18.1. Quyền cao cần độ sâu kiểm kê khác
+### 18.1. High Privileges Demand Deeper Inventory
 
-Các credentials rủi ro cao có thể gồm:
+High-risk credentials include:
 
 - Domain/cloud administrators.
 - Database superusers.
-- CA signing keys và certificate issuer accounts.
+- CA signing keys and cert issuer accounts.
 - Secrets vault root/privileged operators.
 - Backup deletion/restore credentials.
-- CI/CD production deploy principals.
-- IAM role management APIs.
-- Break-glass credentials và emergency accounts.
+- Production CI/CD deploy principals.
+- IAM role-management APIs.
+- Break-glass credentials and emergency accounts.
 
-Risk classification phải dựa trên **effective privileges**, không chỉ chuỗi `admin` trong tên credential.
+Classify risk by **effective privileges**, not just whether `admin` appears in the credential name.
 
-### 18.2. PAM-managed không đồng nghĩa mọi đường truy cập đã được quản lý
+### 18.2. PAM-Managed Does Not Mean Every Access Path Is Governed
 
-PAM có thể onboard một account và rotate password, trong khi account đó vẫn còn:
+PAM may onboard an account and rotate its password while the same account retains:
 
-- SSH key riêng ngoài PAM.
-- Local/API credential do team khác tạo.
-- Personal access token.
-- Cloud access key đã download.
-- Active session/token có TTL khác.
-- Emergency credentials không có trong vault.
+- Separate SSH keys outside PAM.
+- Local/API credentials created by another team.
+- Personal access tokens.
+- Downloaded cloud access keys.
+- Active sessions/tokens with independent TTLs.
+- Unvaulted emergency credentials.
 
-Inventory phải đối soát PAM-managed account với actual keys/roles ở target, không lấy danh sách PAM làm toàn bộ thực tế.
+Inventory must reconcile PAM-managed accounts against actual keys/roles at targets rather than mistaking PAM's list for full reality.
 
-### 18.3. Evidence riêng của PAM
+### 18.3. PAM-Specific Evidence
 
 ```text
 Credential ID
@@ -1077,56 +1077,56 @@ Credential ID
   ├─ Checkout requester and approval
   ├─ Checkout time and expiration
   ├─ Rotation event / post-use controls
-  ├─ Privileged session reference (nếu có)
+  ├─ Privileged session reference (if any)
   └─ Target/issuer readback
 ```
 
-Không sao chép password hoặc session recording nguyên vẹn vào credential inventory; chỉ lưu references tới evidence được bảo vệ.
+Never copy raw passwords or full session recordings into credential inventory; keep references to protected evidence stores.
 
-### 18.4. JIT/JEA vẫn cần inventory
+### 18.4. JIT/JEA Still Needs Inventory
 
-Just-in-Time (JIT) và Just-Enough-Access (JEA) giảm duration/scope, nhưng cần biết:
+Just-in-Time (JIT) and Just-Enough-Access (JEA) shrink duration/scope, yet you must track:
 
-- Principal nào eligible kích hoạt?
-- Ai approve?
-- Token/lease nào được phát?
-- Quyền expire lúc nào?
-- Phiên đặc quyền còn chạy sau expiry không?
-- Có kiểm tra SoD và audit thực tế không?
+- Which principals are eligible to activate?
+- Who approves?
+- Which tokens/leases are issued?
+- When do privileges expire?
+- Do privileged sessions keep running past expiry?
+- Are SoD and actual auditing enforced?
 
-Một PAM lease hết hạn không tự bảo đảm mọi API key ngoài PAM bị revoke.
+An expired PAM lease never guarantees API keys created outside PAM were revoked.
 
-## 19. Rotation: từ credential inventory tới hành động
+## 19. Rotation: From Credential Inventory to Action
 
-### 19.1. Mỗi credential phải có runbook
+### 19.1. Every Credential Needs a Runbook
 
-Một record thực sự có ích phải trả lời:
+Actionable records must answer:
 
-1. Issuer nào chấp nhận credential và có API revoke?
-2. Có bao nhiêu consumers?
-3. Có chạy old/new song song được không?
-4. Ai approval/owner?
-5. Có giới hạn cutover window?
-6. Dùng credential mới sẽ được kiểm tra như thế nào?
-7. Cách xác minh old credential không còn được issuer chấp nhận?
-8. Phản ứng nào áp dụng khi compromise, khác scheduled rotation?
+1. Which issuer accepts it and exposes revocation APIs?
+2. How many consumers use it?
+3. Can old/new run concurrently?
+4. Who approves/owns it?
+5. What is the cutover window limit?
+6. How is the new credential tested?
+7. How is the old credential verified rejected by the issuer?
+8. How does compromise response differ from scheduled rotation?
 
-### 19.2. End-to-end rotation
+### 19.2. End-to-End Rotation
 
 ```mermaid
 flowchart TD
-    A["Inventory phát hiện đến hạn / incident"]
-    B["Xác nhận issuer, owner, consumers và grants"]
-    C["Normal hay emergency rotation?"]
-    D["Issue credential mới qua nguồn tin cậy"]
+    A["Inventory detects due / incident"]
+    B["Confirm issuer, owner, consumers, and grants"]
+    C["Normal or emergency rotation?"]
+    D["Issue new credential from trusted source"]
     E["Update consumers + canary/cutover"]
-    F["Verify authn + authorization bằng credential mới"]
+    F["Verify authn + authorization with new credential"]
     G{"New credential PASS?"}
-    H["Revoke old credential tại issuer"]
-    I["Readback old state + monitor residual usage"]
-    J{"Old credential không còn usable?"}
+    H["Revoke old credential at issuer"]
+    I["Read back old state + monitor residual usage"]
+    J{"Old credential unusable?"}
     K["Update registry/version/evidence; close"]
-    X["Rollback an toàn / incident / exception"]
+    X["Safe rollback / incident / exception"]
     A --> B
     B --> C
     C --> D
@@ -1141,11 +1141,11 @@ flowchart TD
     J -->|"No/Unknown"| X
 ```
 
-Khi secret bị lộ, tổ chức có thể cần revoke ngay thay vì chờ chuyển đổi êm, theo quyết định có thẩm quyền và mức độ ảnh hưởng.
+On confirmed leaks, organizations may revoke immediately instead of waiting for graceful cutover, per authorized incident decisions.
 
-### 19.3. Overlap window
+### 19.3. Overlap Windows
 
-Một OAuth client trong quá trình cutover có thể có hai credential versions:
+During cutover, an OAuth client may temporarily hold two credential versions:
 
 ```text
 Credential family: INVOICE-EXPORT-CLIENT
@@ -1166,35 +1166,35 @@ Closure:
   V3 unexpected usage = none (per observation coverage)
 ```
 
-Hai active keys không mặc nhiên là lỗi trong overlap được phê duyệt; nhưng không được để old key sống mãi và ghi rotation complete.
+Two active keys during an approved overlap are not automatically an error; leaving the old key alive forever while marking rotation complete is.
 
-### 19.4. Credential expiry khác authorization expiry
+### 19.4. Credential Expiry Differs from Authorization Expiry
 
-Một OAuth client secret có thể còn hiệu lực nhiều tháng trong khi role JIT chỉ có 30 phút. Token có lifetime riêng. Inventory phải giữ **nhiều hạn riêng** và không gia hạn privilege chỉ vì credential được rotate thành công.
+An OAuth client secret may stay valid for months while a JIT role lasts 30 minutes. Tokens hold their own lifetimes. Inventories must track **separate expirations** and never extend privileges simply because a credential rotated cleanly.
 
-### 19.5. Rotation không sửa role quá rộng
+### 19.5. Rotation Does Not Fix Overbroad Roles
 
-Rotate secret làm giảm rủi ro secret cũ nhưng không xóa `*:*` permissions. Phải liên kết credential với RBAC/ABAC grants và có least-privilege review riêng.
+Rotating a secret mitigates old-secret leaks yet never removes `*:*` permissions. Link credentials to RBAC/ABAC grants and run dedicated least-privilege reviews.
 
-## 20. Revocation và readback: thế nào là xong?
+## 20. Revocation and Readback: When Is It Done?
 
-### 20.1. Các trạng thái không được gộp
+### 20.1. States Never to Collapse
 
-| Status | Điều đã xảy ra |
+| Status | What Happened |
 |---|---|
-| `REVOCATION_REQUESTED` | Có yêu cầu thu hồi |
-| `ISSUER_APPLIED` | Issuer đã nhận và xử lý lệnh |
-| `ISSUER_STATE_VERIFIED` | Issuer báo credential không active |
-| `TOKEN_ISSUANCE_BLOCKED` | Credential cũ không còn xin được token mới |
-| `TARGET_GRANTS_UPDATED` | Entitlement/role đích đã đổi |
-| `TARGET_READBACK_VERIFIED` | State ở target đã được đọc lại |
-| `ISSUED_TOKENS_HANDLED` | Token đã phát được xử lý theo policy |
-| `EFFECTIVE_ACCESS_DENIED` | Hành động nhạy cảm không còn Permit trong phạm vi test |
-| `EXCEPTION_OPEN` | Một hoặc nhiều bước chưa thể xác minh |
+| `REVOCATION_REQUESTED` | Revocation requested |
+| `ISSUER_APPLIED` | Issuer received and processed command |
+| `ISSUER_STATE_VERIFIED` | Issuer reports credential inactive |
+| `TOKEN_ISSUANCE_BLOCKED` | Old credential can no longer mint new tokens |
+| `TARGET_GRANTS_UPDATED` | Target entitlements/roles updated |
+| `TARGET_READBACK_VERIFIED` | Target state read back |
+| `ISSUED_TOKENS_HANDLED` | Already-issued tokens addressed per policy |
+| `EFFECTIVE_ACCESS_DENIED` | Sensitive actions no longer Permit in test scope |
+| `EXCEPTION_OPEN` | One or more steps could not be verified |
 
-Một số provider không cho test old credential một cách an toàn. Khi đó ghi **evidence và limitation thật**, không tạo event verified giả.
+Some providers prohibit safely probing old credentials. Document **actual evidence and limitations** rather than fabricating verified events.
 
-### 20.2. Xóa secret ở vault không thu hồi secret ở issuer
+### 20.2. Deleting a Secret in Vault Does Not Revoke at the Issuer
 
 ```text
 Vault:
@@ -1207,84 +1207,84 @@ Attacker:
   Has copy from old CI log
 
 Result:
-  AS can potentially issue access token.
+  AS can potentially issue access tokens.
 ```
 
-Cần revoke client authentication credential tại issuer, quản lý role/grants và tokens đã phát theo risk. Xóa CI log hoặc Git history không làm bản sao attacker giữ biến mất.
+Revoke client auth credentials at the issuer, and handle roles/grants and issued tokens per risk. Deleting CI logs or Git history never erases copies already held by attackers.
 
-### 20.3. JWT và phiên tồn dư
+### 20.3. Surviving JWTs and Sessions
 
-Disable OAuth client hoặc thu hồi refresh token có thể chặn token mới, nhưng **access JWT đã phát** vẫn có thể được resource server xác thực offline tới `exp` nếu không có cơ chế kiểm tra hiện hành.
+Disabling an OAuth client or revoking refresh tokens blocks new tokens, yet **issued access JWTs** may keep passing offline resource server validation until `exp` without live checks.
 
-Tùy kiến trúc, có thể cần:
+Depending on architecture, use:
 
-- Token TTL ngắn.
+- Short token TTLs.
 - Introspection/current-state authorization.
-- Revocation epoch/denylist.
-- Sender-constrained token.
-- API risk-based check cho role/tenant/lifecycle.
-- Invalidate application/PAM sessions.
+- Revocation epochs/denylists.
+- Sender-constrained tokens.
+- Risk-based API checks on roles/tenants/lifecycles.
+- Invalidating app/PAM sessions.
 
-Inventory nên nối credential revocation với **token/session family và target enforcement** mà không lưu raw bearer token.
+Inventories should tie credential revocation to **token/session families and target enforcement** without storing raw bearer tokens.
 
-### 20.4. Certificate/SSH revocation
+### 20.4. Certificate/SSH Revocation
 
-PKI revoke một cert nhưng verifier chưa cập nhật CRL/OCSP hoặc connection đã thiết lập có thể còn hiệu lực. SSH key gỡ khỏi một host không chắc đã gỡ ở các hosts khác.
+PKI revoking a cert doesn't mean verifiers updated CRL/OCSP or closed open connections. Removing an SSH key on one host doesn't remove it from other hosts.
 
-Cần inventory deployment/verifier scope để biết **ở đâu phải readback**; không kết luận mọi nơi từ một API response.
+Inventory deployment/verifier scopes to know **where to read back**; never extrapolate across an entire fleet from one API response.
 
-### 20.5. Một principal có nhiều credentials
+### 20.5. One Principal Holding Multiple Credentials
 
-Thu hồi một key V3 không đồng nghĩa account không còn dùng được nếu key V2/V4 hoặc certificate khác vẫn active. Phải xác định mục tiêu:
+Revoking key V3 leaves the account usable if V2/V4 or another certificate stays active. Distinguish scope clearly:
 
-- **Credential rotation:** chỉ đổi một đường xác thực.
-- **Principal suspension:** chặn tất cả credential của principal theo policy.
-- **Account deprovision:** gỡ account/grants và sessions tại target.
-- **Workload retirement:** xử lý mọi principal/issuer/target liên quan.
+- **Credential rotation:** swaps one authentication path.
+- **Principal suspension:** blocks all credentials of that principal per policy.
+- **Account deprovision:** removes account/grants and sessions at target.
+- **Workload retirement:** cleans up all linked principals/issuers/targets.
 
-## 21. Orphan, dormant, shadow và shared credentials
+## 21. Orphan, Dormant, Shadow, and Shared Credentials
 
-### 21.1. Orphan credential
+### 21.1. Orphan Credentials
 
-Một credential orphan khi không có owner/workload hợp lệ hoặc workload đã retired mà issuer vẫn chấp nhận. Ví dụ:
+Credentials become orphaned when no valid owner/workload exists or the workload retired while the issuer still accepts them. Examples:
 
-- API key của project đã đóng.
-- SSH public key thuộc người Leaver.
-- OAuth client của service đã xóa deployment.
-- DB login không có sponsor.
-- Certificate của máy chủ đã decommission.
-- Cloud access key không có principal registry correlation.
+- API keys from closed projects.
+- SSH public keys of departed Leavers.
+- OAuth clients of deleted deployments.
+- Sponsorless DB logins.
+- Certificates of decommissioned servers.
+- Cloud access keys lacking principal registry correlation.
 
-### 21.2. Dormant không đồng nghĩa orphan
+### 21.2. Dormant Does Not Mean Orphan
 
-“Không có usage 90 ngày” có thể là credential DR, hệ thống test không ghi log, hoặc key thực sự không dùng nữa. **Last-used evidence có source và giới hạn**; không xóa mù credential production chỉ vì telemetry thiếu.
+“Zero usage in 90 days” might be a DR credential, an unlogged test system, or genuinely unused. **Last-used evidence carries sources and blind spots**; never blindly delete production credentials due to missing telemetry.
 
-### 21.3. Quy trình xử lý account không owner
+### 21.3. Handling Ownerless Accounts
 
-1. Xác minh issuer key vẫn active.
-2. Tìm correlation từ service catalog, app, CI refs và target logs.
-3. Đánh giá rủi ro privilege/scope/data.
-4. Chọn reviewer/risk owner có thẩm quyền.
-5. Đánh giá dependency và outage nếu revoke.
-6. Áp mitigation tạm thời, owner và deadline.
-7. Transfer owner hoặc revoke/decommission.
-8. Readback và lưu evidence.
+1. Verify issuer still accepts the key.
+2. Hunt correlation in service catalogs, apps, CI refs, and target logs.
+3. Assess privilege/scope/data risk.
+4. Assign an authorized reviewer/risk owner.
+5. Assess dependencies and outage impact of revoking.
+6. Apply temporary mitigations, owner, and deadline.
+7. Transfer ownership or revoke/decommission.
+8. Read back and archive evidence.
 
-### 21.4. Shared secret tạo blast radius
+### 21.4. Shared Secrets Multiply Blast Radius
 
-Một credential dùng chung ba workloads khiến:
+Sharing one credential across three workloads makes it hard to:
 
-- Khó xác định workload thật đã dùng key.
-- Một compromise ảnh hưởng nhiều target.
-- Owner và approval mơ hồ.
-- Rotation bị trì hoãn vì sợ outage.
-- Leaver của một người có thể khiến cả hệ thống phải rotate.
+- Attribute which workload actually used the key.
+- Contain compromises to a single target.
+- Clarify ownership and approvals.
+- Rotate without risking multi-team outages.
+- Avoid cascading rotations when one person leaves.
 
-Nên tách principals/credentials theo workload hoặc trust boundary khi phù hợp, đồng thời ghi ngoại lệ có thời hạn và compensating controls nếu còn phải dùng chung.
+Separate principals/credentials per workload or trust boundary where suitable, documenting time-bound exceptions and compensating controls while sharing persists.
 
-## 22. Kiến trúc thu thập credential metadata
+## 22. Architecture for Collecting Credential Metadata
 
-### 22.1. Các thành phần
+### 22.1. Components
 
 ```mermaid
 flowchart LR
@@ -1304,41 +1304,41 @@ flowchart LR
     DB --> AUD["Audit / coverage / KPI"]
 ```
 
-Collectors nên read-only; một **action executor riêng** được kiểm soát mới được revoke/rotate, tránh một lỗi phân tích inventory tự xóa tài khoản production.
+Collectors should be read-only; a separate **controlled action executor** handles revocations/rotations so inventory analysis bugs never wipe production accounts.
 
-### 22.2. Những yêu cầu với collector
+### 22.2. Collector Requirements
 
-- API pagination đầy đủ, không silently skip pages.
-- Per-source/tenant permissions theo least privilege.
-- Retry có backoff/giới hạn với 429/5xx.
-- Checkpoint khi job bị gián đoạn.
-- Idempotent upsert theo stable source ID.
-- Event ordering và source revision.
-- Snapshot start/end times.
-- Data minimization/field allowlist trước khi ingest.
-- Không log request/response chứa raw secret.
-- Monitoring source freshness/collection failures.
-- Dead-letter/error cases có owner.
-- Tenant isolation và audit of inventory access.
+- Complete API pagination; never silently drop pages.
+- Least-privilege per-source/tenant permissions.
+- Bounded retries with backoff on 429/5xx.
+- Checkpointing for interrupted runs.
+- Idempotent upserts keyed by stable source IDs.
+- Event ordering and source revisions.
+- Snapshot start/end timestamps.
+- Pre-ingestion data minimization/field allowlists.
+- Zero logging of raw-secret request/response payloads.
+- Monitoring source freshness and collection failures.
+- Owned dead-letter/error queues.
+- Tenant isolation and audited inventory reads.
 
-### 22.3. Event-driven + periodic reconciliation
+### 22.3. Event-Driven + Periodic Reconciliation
 
 ```text
 Event stream:
-  Fast signal khi client secret được tạo/revoke.
+  Fast signal when client secret is created/revoked.
 
 Periodic inventory snapshot:
-  Phát hiện event bị mất hoặc credential tạo ngoài workflow.
+  Catches missed events or out-of-band credential creation.
 
 Target readback:
-  Kiểm chứng remediation thực sự có hiệu lực.
+  Verifies remediation genuinely took effect.
 ```
 
-Event stream giúp tốc độ; periodic snapshot giúp coverage. Không nên chỉ dùng một trong hai khi yêu cầu quan sát đầy đủ credential rủi ro cao.
+Event streams give speed; periodic snapshots ensure coverage. Neither alone suffices for high-risk credential visibility.
 
-### 22.4. Không biến lỗi collector thành inventory rỗng
+### 22.4. Never Turn Collector Errors into Empty Inventories
 
-Nếu API timeout, ghi:
+On API timeout, record:
 
 ```json
 {
@@ -1350,11 +1350,11 @@ Nếu API timeout, ghi:
 }
 ```
 
-Đừng xóa 100 key records vì lần quét mới thất bại rồi báo “0 active API keys”.
+Never delete 100 existing key records after a failed scan and report “0 active API keys.”
 
-## 23. Pseudocode normalize, correlation và risk
+## 23. Pseudocode: Normalization, Correlation, and Risk
 
-### 23.1. Thu metadata có bảo vệ
+### 23.1. Protected Metadata Collection
 
 ```text
 function collectCredentials(source, tenant):
@@ -1392,9 +1392,9 @@ function collectCredentials(source, tenant):
     return COMPLETE
 ```
 
-Pseudocode, không phải API cụ thể của một cloud hoặc vault. **Field allowlist** ngăn ingest raw secret ngay từ nguồn, thay vì thu hết về rồi mới cố xóa dữ liệu nhạy cảm.
+Pseudocode, not a specific cloud or vault API. **Field allowlists** block raw secrets from entering at the source rather than ingesting everything and scrubbing later.
 
-### 23.2. Identity correlation
+### 23.2. Identity Correlation
 
 ```text
 function correlate(record):
@@ -1421,9 +1421,9 @@ function correlate(record):
     return CORRELATED
 ```
 
-Không đoán ownership chỉ từ email giống display name hoặc người cuối cùng sửa file cấu hình.
+Never guess ownership from similar email display names or the last editor of a config file.
 
-### 23.3. Risk classification có thể giải thích
+### 23.3. Explainable Risk Classification
 
 ```text
 function classifyCredentialRisk(credential):
@@ -1456,11 +1456,11 @@ function classifyCredentialRisk(credential):
     return riskPolicyWithVersion(signals)
 ```
 
-Không có một công thức chấm điểm rủi ro chung bắt buộc. Policy cần owner, version, threshold và escalation path.
+No single mandatory risk scoring formula applies everywhere. Policies need owners, versions, thresholds, and escalation paths.
 
-### 23.4. Lưu lịch sử, không tự xóa
+### 23.4. Retain History Rather Than Auto-Deleting
 
-Nếu một credential từng được quan sát nhưng không có trong lần quét mới:
+When a previously observed credential disappears from a fresh scan:
 
 ```text
 previouslyObserved = true
@@ -1470,54 +1470,54 @@ inventoryState = PENDING_REMOVAL_CONFIRMATION
 lastSeenAt = previous timestamp
 ```
 
-Phải xét semantics nguồn và consistency. Nếu snapshot thất bại, **không** chuyển mọi record cũ thành removed. Lưu lịch sử cho incident/audit.
+Account for source semantics and consistency. If a snapshot failed, **never** mark existing records removed. Retain history for incidents/audits.
 
-## 24. Data quality, coverage và freshness
+## 24. Data Quality, Coverage, and Freshness
 
-### 24.1. Tập chỉ số dữ liệu cần giữ
+### 24.1. Data Quality Dimensions to Maintain
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 |---|---|
-| **Completeness** | Đã thu đủ issuer/target theo phạm vi chưa? |
-| **Freshness** | Dữ liệu được quan sát lúc nào? |
-| **Accuracy** | Principal, key ID, owner, tenant có đúng không? |
-| **Uniqueness** | Có duplicate record do rename hay path không? |
-| **Consistency** | Registry, issuer và target có mâu thuẫn? |
-| **Traceability** | Có source/version/timestamp/evidence cho field không? |
-| **Credential-type coverage** | API keys, certs, SSH, OAuth, DB được bao phủ? |
-| **Environment coverage** | Dev, staging, production, DR có đủ không? |
-| **Human/NHI coverage** | Human personal tokens và machine keys có được thấy? |
-| **Actionability** | Có người đủ quyền/đúng runbook để revoke? |
+| **Completeness** | Collected all in-scope issuers/targets? |
+| **Freshness** | When was data observed? |
+| **Accuracy** | Are principals, key IDs, owners, tenants right? |
+| **Uniqueness** | Any duplicate records from renames or path shifts? |
+| **Consistency** | Do registry, issuer, and target agree? |
+| **Traceability** | Source/version/timestamp/evidence tracked per field? |
+| **Credential-type coverage** | API keys, certs, SSH, OAuth, DB covered? |
+| **Environment coverage** | Dev, staging, production, DR covered? |
+| **Human/NHI coverage** | Both personal tokens and machine keys visible? |
+| **Actionability** | Right authorized people/runbooks available to revoke? |
 
-### 24.2. “100% có owner” chưa chắc toàn bộ đã được kiểm kê
+### 24.2. “100% Owned” Does Not Mean Full Enterprise Inventory
 
-Ví dụ collector thấy 800 credentials, 790 có owner. Owner coverage trong **tập đã thấy** là 98,75%. Nhưng nếu còn 200 API keys tại SaaS chưa có connector, tổ chức không thể nói owner coverage toàn bộ là 98,75%.
+Suppose collectors find 800 credentials and 790 have owners. Owner coverage across **observed records** is 98.75%. Yet if 200 SaaS API keys sit outside any connector, the organization cannot claim 98.75% enterprise owner coverage.
 
-Báo cáo phải tách:
+Reports must separate:
 
 ```text
 Source coverage:
-  Issuers and targets đã thu đầy đủ.
+  Issuers and targets fully collected.
 
 Observed credential owner coverage:
-  Record đã thu và có owner hợp lệ.
+  Collected records with valid owners.
 
 Unknown/unobservable sources:
-  Hệ thống chưa có API/scanner/đủ quyền.
+  Systems lacking APIs/scanners/permissions.
 
 Remediation verified:
-  Findings đã xử lý với target readback.
+  Findings resolved with target readback.
 ```
 
-### 24.3. Freshness theo risk
+### 24.3. Risk-Based Freshness
 
-Một production signing key hoặc global-admin API key có thể cần near-real-time event signal và kiểm tra metadata thường xuyên hơn certificate public của môi trường lab. Không có một cadence chung cho mọi tổ chức; phải dựa trên risk, capability của nguồn và SLA thu hồi.
+A production signing key or global-admin API key needs near-real-time event signals and frequent metadata checks compared to a lab environment public certificate. No universal cadence applies everywhere; tune to risk, source capability, and revocation SLAs.
 
-### 24.4. Owner mapping là khả năng hành động
+### 24.4. Owner Mapping Must Be Actionable
 
-Một trường `owner=team-old` dù không rỗng nhưng team đã giải thể và không ai nhận alert thì vẫn là **ownership failure**. Kiểm tra escalation route, backup owner, business sponsor và khả năng chuyển giao.
+A non-empty `owner=team-old` where the team disbanded and nobody receives alerts is still an **ownership failure**. Verify escalation paths, backup owners, business sponsors, and transferability.
 
-### 24.5. UNKNOWN không được tô xanh
+### 24.5. Never Paint `UNKNOWN` Green
 
 ```text
 VERIFIED_ACTIVE
@@ -1530,60 +1530,60 @@ CORRELATION_AMBIGUOUS
 UNOWNED_NEEDS_REVIEW
 ```
 
-Các nhãn là ví dụ nội bộ. Điều quan trọng là **UNKNOWN không được tự động quy thành an toàn**, và trạng thái không được vượt quá evidence nguồn.
+These labels are internal examples. Crucially, **`UNKNOWN` must never default to safe**, and reported statuses must never overclaim beyond source evidence.
 
-## 25. Bảo vệ chính hệ thống credential inventory
+## 25. Protecting the Credential Inventory System Itself
 
-### 25.1. Inventory cũng là tài sản nhạy cảm
+### 25.1. Inventory Is Also a Sensitive Asset
 
-Dù không chứa raw secrets, inventory có thể bộc lộ:
+Even without raw secrets, inventories reveal:
 
-- Tên services, cloud tenants, API topology.
-- Danh sách privileged principals.
-- Key IDs và rotation schedule.
+- Service names, cloud tenants, API topologies.
+- Lists of privileged principals.
+- Key IDs and rotation schedules.
 - Owner/on-call/emergency contacts.
-- Những hệ thống thiếu kiểm soát.
-- Resource scopes và đường kết nối dữ liệu.
+- Systems lacking controls.
+- Resource scopes and data connectivity paths.
 
-Cần xem inventory là **sensitive operational metadata**, bảo vệ bằng RBAC/ABAC, tenant isolation, log truy cập, retention và export controls.
+Treat inventories as **sensitive operational metadata**, guarded by RBAC/ABAC, tenant isolation, access logging, retention, and export controls.
 
-### 25.2. Phân quyền thành phần
+### 25.2. Component Permission Separation
 
-| Thành phần | Có thể làm | Không nên có |
+| Component | May Do | Should Not Do |
 |---|---|---|
-| Collector | List/read metadata ở nguồn được cấp | Đọc plaintext secrets, revoke, cấp role admin |
-| Correlation worker | Map identity và owner | Tạo target credentials |
-| Inventory viewer | Xem metadata theo role/tenant | Đọc toàn bộ vault secret values |
-| Risk reviewer | Attest owner/justification và issue | Tự sửa issuer state |
-| Remediation executor | Revoke/rotate theo approval và scope | Tự thay approval/evidence |
-| Auditor | Xem evidence phù hợp | Sửa/xóa lịch sử kiểm kê |
-| Platform admin | Vận hành pipeline | Vô hiệu audit hoặc tự hạ risk rating vô điều kiện |
+| Collector | List/read metadata on authorized sources | Read plaintext secrets, revoke, grant admin roles |
+| Correlation worker | Map identities and owners | Create target credentials |
+| Inventory viewer | View metadata per role/tenant | Read all vault secret values |
+| Risk reviewer | Attest owners/justifications and issues | Mutate issuer state directly |
+| Remediation executor | Revoke/rotate per approval and scope | Alter approvals/evidence itself |
+| Auditor | View appropriate evidence | Edit/delete inventory history |
+| Platform admin | Operate pipelines | Disable auditing or unconditionally downgrade risk ratings |
 
-### 25.3. Chống confused deputy ở collector
+### 25.3. Preventing Confused Deputy in Collectors
 
-Nếu collector có quyền đọc nhiều tenants, user không được thay `tenantId` trên API request để yêu cầu metadata của tenant khác. Backend inventory phải **authorize requester theo tenant và purpose**, không chỉ ẩn dropdown ở giao diện.
+If a collector reads multiple tenants, users must not swap `tenantId` in API calls to inspect another tenant's metadata. Inventory backends must **authorize requesters by tenant and purpose**, not merely hide UI dropdowns.
 
-### 25.4. Không biến registry thành credential-testing endpoint
+### 25.4. Do Not Turn Registry into a Credential-Testing Endpoint
 
-Endpoint “Check if this API key works” rất dễ bị dùng để dò secret hoặc hợp thức hóa credential đánh cắp. Nên dùng **issuer status APIs**, metadata và negative tests trong sandbox được cấp phép; không tự mang raw secrets phát hiện trong repo tới production endpoint.
+An endpoint saying “Check if this API key works” easily turns into an oracle for guessing or validating stolen secrets. Use **issuer status APIs**, metadata, and sandboxed negative tests; never send repo-discovered raw secrets against production endpoints.
 
-### 25.5. Integrity và change control
+### 25.5. Integrity and Change Control
 
-Việc sửa owner, giảm risk class hoặc đánh dấu `REVOKED_VERIFIED` phải có:
+Editing owners, lowering risk classes, or marking `REVOKED_VERIFIED` requires:
 
-1. Actor có authority.
-2. Reason, approval/policy version.
-3. Timestamp tin cậy.
-4. Dữ liệu observation gốc không bị ghi đè.
-5. Append-only audit hoặc integrity control phù hợp.
-6. Bằng chứng readback khi thay trạng thái hiệu lực.
-7. Alert hoặc independent review cho privileged credentials.
+1. Authorized actor.
+2. Reason and approval/policy version.
+3. Trusted timestamp.
+4. Unaltered original observation records.
+5. Append-only auditing or suitable integrity controls.
+6. Readback evidence when updating effective states.
+7. Alerts or independent reviews for privileged credentials.
 
-Không để người đang sở hữu secret không kiểm soát tự chọn `approved=true` và hạ risk mà không có reviewer.
+Never allow the custodian of an unreviewed secret to set `approved=true` and lower risk without an independent reviewer.
 
-## 26. Audit evidence và điều tra
+## 26. Audit Evidence and Investigations
 
-### 26.1. Các event có ích
+### 26.1. Useful Events
 
 ```text
 CREDENTIAL_DISCOVERED
@@ -1608,7 +1608,7 @@ CREDENTIAL_EXCEPTION_OPENED
 CREDENTIAL_EXCEPTION_CLOSED
 ```
 
-### 26.2. JSON audit minh họa
+### 26.2. Illustrative Audit JSON
 
 ```json
 {
@@ -1631,50 +1631,50 @@ CREDENTIAL_EXCEPTION_CLOSED
 }
 ```
 
-Schema chỉ để học, không phải chuẩn SCIM/OAuth/OIDC hay sản phẩm SIEM. Thời điểm và ID là ví dụ giả định.
+Educational schema only, not a SCIM/OAuth/OIDC standard or specific SIEM schema. Timestamps and IDs are hypothetical examples.
 
-### 26.3. Bằng chứng mạnh hơn lời khai “revoked”
+### 26.3. Evidence Stronger Than a “Revoked” Label
 
-Một trường do user sửa thành `credential.status=REVOKED` chỉ thể hiện khai báo. Bằng chứng mạnh hơn nối:
+A user setting `credential.status=REVOKED` is merely a claim. Stronger evidence links:
 
 - Request/approval.
 - Issuer revoke action/response.
 - Issuer state readback.
 - Target role/grant readback.
 - Token/session mitigation.
-- Kiểm tra hành động trái chính sách bị từ chối, khi test an toàn khả thi.
-- Closure exception với owner.
+- Safe negative verification that out-of-policy actions fail, where feasible.
+- Exception closures with owners.
 
-### 26.4. Retention và privacy
+### 26.4. Retention and Privacy
 
-Không có thời hạn retention duy nhất cho mọi ngành và loại credential. Theo chính sách bảo mật, dữ liệu cá nhân, yêu cầu pháp lý, incident và legal hold. **Không giữ raw token/secret** vì muốn auditor có thể “đối chiếu lại”.
+No single retention period fits every industry and credential type. Follow security policies, personal data rules, legal obligations, incidents, and legal holds. **Never retain raw tokens/secrets** just so auditors can “re-check them.”
 
-## 27. KPI và cảnh báo
+## 27. KPIs and Alerting
 
-### 27.1. Dashboard gắn với mục tiêu kiểm soát
+### 27.1. Dashboard Aligned with Control Objectives
 
-| KPI | Ý nghĩa |
+| KPI | Meaning |
 |---|---|
-| **Source coverage** | Tỷ lệ issuer/target được thu đầy đủ |
-| **Credential count by type** | Tổng credential theo key/password/cert/token grant |
-| **Unowned active credentials** | Active records thiếu owner hợp lệ |
-| **Orphan active credentials** | Workload retired nhưng key còn active |
-| **Long-lived without exception** | Credential vượt age/expiry policy |
-| **Rotation due/overdue** | Credential cần hoặc chậm rotate |
-| **Old-key residual usage** | Key cũ còn authenticate sau cutover |
-| **Expired-but-accepted** | Credential quá hạn nhưng verifier nhận |
-| **Privileged credential count** | Credentials liên kết quyền cao |
-| **Shared across trust boundaries** | Secrets dùng chung giữa team/tenant/environment |
-| **Personal tokens in automation** | Human PAT dùng cho job/service |
-| **Cross-environment trust grants** | Dev/staging có đường vào production |
-| **Discovery freshness** | Tuổi source observation |
-| **Correlation success rate** | Principal→workload→owner được xác minh |
-| **Unverified revocation cases** | Thu hồi chưa đủ readback |
-| **Incident revoke latency** | Từ alert tới issuer/target deny |
-| **Post-Leaver credentials** | Credential liên quan người Leaver chưa xử lý |
-| **Evidence completeness** | Có đủ issuer, principal, owner, grants, status và timestamps |
+| **Source coverage** | Share of issuers/targets fully collected |
+| **Credential count by type** | Total credentials across keys/passwords/certs/token grants |
+| **Unowned active credentials** | Active records lacking valid owners |
+| **Orphan active credentials** | Retired workloads whose keys stay active |
+| **Long-lived without exception** | Credentials violating age/expiry policies |
+| **Rotation due/overdue** | Credentials needing or past rotation deadlines |
+| **Old-key residual usage** | Old keys still authenticating post-cutover |
+| **Expired-but-accepted** | Expired credentials still accepted by verifiers |
+| **Privileged credential count** | Credentials tied to elevated rights |
+| **Shared across trust boundaries** | Secrets shared across teams/tenants/environments |
+| **Personal tokens in automation** | Human PATs driving jobs/services |
+| **Cross-environment trust grants** | Dev/staging paths reaching production |
+| **Discovery freshness** | Age of source observations |
+| **Correlation success rate** | Share cleanly linked principal → workload → owner |
+| **Unverified revocation cases** | Revocations lacking target readback |
+| **Incident revoke latency** | From alert to issuer/target deny |
+| **Post-Leaver credentials** | Unresolved credentials tied to Leavers |
+| **Evidence completeness** | Records carrying issuer, principal, owner, grants, status, timestamps |
 
-### 27.2. Cảnh báo giàu ngữ cảnh
+### 27.2. Context-Rich Alerting
 
 ```text
 Alert:
@@ -1702,240 +1702,238 @@ Action:
   Verify runtime denied or document residual risk
 ```
 
-Đừng gửi giá trị credential trong alert hoặc ticket để “cho team dễ kiểm tra”.
+Never put raw credential values in alerts or tickets to “make checking easier for teams.”
 
-### 27.3. Finding, exception, incident và outage risk
+### 27.3. Findings, Exceptions, Incidents, and Outage Risks
 
-- **Policy finding:** key quá tuổi nhưng chưa biết bị lộ.
-- **Governance exception:** thiếu owner/approval.
-- **Security incident:** có dấu hiệu credential compromise hoặc sử dụng trái phép.
-- **Operational risk:** certificate hết hạn gây outage.
-- **Coverage failure:** collector không thể quét source.
+- **Policy finding:** overdue key with no signs of exposure.
+- **Governance exception:** missing owner/approval.
+- **Security incident:** signs of credential compromise or illicit use.
+- **Operational risk:** expiring certificate risking an outage.
+- **Coverage failure:** collector unable to scan source.
 
-Tách loại tình huống để xử lý tương xứng. Một credential không có last-used log không tự chứng minh compromise; một key high-risk có owner và audit đầy đủ cũng không tự chứng minh an toàn nếu đã bị lộ.
+Separate categories to respond proportionally. Missing last-used logs do not prove compromise; a high-risk key with an owner and clean audit is still unsafe if leaked.
 
-### 27.4. Báo cáo không được vượt độ bao phủ
+### 27.4. Never Report Beyond Coverage
 
-Nếu chỉ 80% nguồn được quan sát, việc 100% records trong 80% đó có owner **không có nghĩa 100% credentials toàn tổ chức đã được kiểm kê**.
+If only 80% of sources are observed, having 100% owner coverage across that 80% **does not mean 100% of organization credentials are inventoried**.
 
-## 28. Runbook sự cố và ngoại lệ
+## 28. Incident and Exception Runbooks
 
-### 28.1. Khi secret lộ trong Git/CI log
+### 28.1. Secret Leaked in Git/CI Logs
 
-1. Không copy raw secret sang chat/ticket hoặc inventory.
-2. Xác định loại/issuer/credential ID từ nguồn đáng tin.
+1. Never copy raw secrets to chat/tickets or inventory.
+2. Identify type/issuer/credential ID from trusted sources.
 3. Correlate principal/workload/owner/target.
-4. Kiểm tra issuer state qua metadata API.
-5. Xác định grants, privilege, token sessions, exposure timeline.
-6. Revoke/rotate credential tại issuer theo severity.
-7. Chặn token mới; xử lý token/session hiện hành theo risk.
-8. Điều tra target actions, thay đổi grants và credential khác.
-9. Xóa/sửa các bản copy được phép xử lý, không xem đây là bước revoke.
-10. Readback issuer/target; kiểm thử an toàn khi khả thi.
-11. Ghi residual risk và exception có owner.
-12. Cập nhật inventory, controls và evidence.
+4. Check issuer state via metadata API.
+5. Assess grants, privileges, token sessions, and exposure timeline.
+6. Revoke/rotate credentials at issuer per severity.
+7. Block new tokens; handle live tokens/sessions per risk.
+8. Audit target actions, grant edits, and sibling credentials.
+9. Clean/purge authorized copies without mistaking cleanup for revocation.
+10. Read back issuer/target; run safe verification tests where feasible.
+11. Record residual risk and owned exceptions.
+12. Update inventory, controls, and evidence.
 
-**Xóa secret khỏi commit không thu hồi bản copy đã bị đánh cắp.**
+**Deleting secrets from commits never revokes stolen copies.**
 
-### 28.2. Khi credential mồ côi
+### 28.2. Orphaned Credentials
 
-1. Xác minh issuer vẫn chấp nhận key.
-2. Tìm owner/workload từ catalog, CI, audit và target.
-3. Phân loại privilege và blast radius.
-4. Đánh giá dependency/recovery nếu revoke.
-5. Escalate tới application/data/risk owner.
-6. Giới hạn quyền hoặc tăng giám sát nếu cần.
-7. Chuyển owner có thẩm quyền hoặc revoke/decommission.
-8. Readback và đóng có evidence.
+1. Verify issuer still accepts the key.
+2. Trace owner/workload via catalogs, CI, audits, and targets.
+3. Classify privileges and blast radius.
+4. Assess dependencies/outage impact if revoked.
+5. Escalate to app/data/risk owners.
+6. Constrain rights or tighten monitoring if needed.
+7. Transfer authorized ownership or revoke/decommission.
+8. Read back and close with evidence.
 
-### 28.3. Khi rotation ảnh hưởng production
+### 28.3. When Rotation Impacts Production
 
-- Kiểm tra old/new credential versions.
-- Xác minh mọi consumer cần thiết đã chuyển.
-- Không tự kéo dài old-key overlap vô hạn.
-- Dùng rollback/canary có risk approval khi phù hợp.
-- Đối soát issuer actual state, session và grants.
-- Nếu compromise, ưu tiên chặn key cũ theo incident policy dù có thể gián đoạn.
+- Check old/new credential versions.
+- Confirm all needed consumers migrated.
+- Never extend old-key overlap indefinitely.
+- Use risk-approved canary/rollback plans where suitable.
+- Reconcile actual issuer state, sessions, and grants.
+- On compromises, prioritize blocking old keys per incident policy despite disruption.
 
-### 28.4. Khi issuer bị lỗi hoặc không hỗ trợ readback
+### 28.4. When Issuers Fail or Lack Readback
 
-Inventory phải ghi `UNKNOWN/EXCEPTION`, giữ source timestamp, đánh giá mitigation bổ sung. Không tự “close” chỉ vì revoke request được gửi hoặc mất kết nối.
+Inventory must record `UNKNOWN/EXCEPTION`, keep source timestamps, and evaluate extra mitigations. Never auto-“close” just because a revoke request fired or timed out.
 
-## 29. Tình huống thực hành: Credential inventory xanh nhưng vẫn có key tồn dư
+## 29. Practical Scenario: Credential Inventory Is Green Yet Residual Keys Survive
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Doanh nghiệp sử dụng HRIS, IdP/SSO, IGA, vault, Kubernetes, OAuth AS, cloud IAM, CRM SaaS, database và CI/CD. Team IAM chỉ kiểm kê secrets trong vault, thấy 120 records có owner và báo 100% compliance.
+An enterprise uses HRIS, IdP/SSO, IGA, vault, Kubernetes, OAuth AS, cloud IAM, CRM SaaS, databases, and CI/CD. The IAM team inventories only vault secrets, counts 120 owned records, and reports 100% compliance.
 
-Tuy nhiên có ba workloads: `invoice-export`, `crm-sync`, `backup-job`. Một phần credentials được tạo ngoài workflow chung.
+However, three workloads exist: `invoice-export`, `crm-sync`, `backup-job`. Several credentials were created outside central workflows.
 
 ### 29.2. Timeline
 
 ```text
-01/11  Inventory từ vault:
-       120 records, 100% có owner field.
-       Không có báo cáo source coverage.
+Nov 01  Vault inventory:
+        120 records, 100% have owner fields.
+        No source coverage report.
 
-05/11  Developer An tạo CRM API key trực tiếp tại SaaS.
-       Key có quyền export contacts, ngoài vault.
+Nov 05  Developer An creates a CRM API key directly inside SaaS.
+        Key holds contacts-export rights, outside vault.
 
-07/11  CI invoice-export dùng chung OAuth client secret
-       với backup-job để giảm công cấu hình.
+Nov 07  invoice-export CI shares an OAuth client secret
+        with backup-job to save setup effort.
 
-09/11  Vault rotate client secret cũ và cập nhật invoice-export.
-       Backup-job giữ bản cũ trong environment config.
+Nov 09  Vault rotates old client secret and updates invoice-export.
+        backup-job keeps the old secret in env config.
 
-10/11  Inventory báo "rotation complete".
-       Old secret vẫn ACTIVE tại OAuth AS.
+Nov 10  Inventory marks "rotation complete".
+        Old secret stays ACTIVE at OAuth AS.
 
-12/11  HR Mover: An chuyển từ Sales sang Finance.
-       Quyền vault của An được gỡ, CRM key SaaS còn active.
+Nov 12  HR Mover: An transfers from Sales to Finance.
+        An's vault access is removed; SaaS CRM key stays active.
 
-15/11  Backup project đóng; Kubernetes job bị xóa.
-       Cloud principal và DB login vẫn tồn tại.
+Nov 15  Backup project closes; Kubernetes job deleted.
+        Cloud principal and DB login survive.
 
-17/11  Secret scanning thấy client secret cũ trong CI artifact.
+Nov 17  Secret scanning spots old client secret in CI artifact.
 
-18/11  OAuth AS vẫn cấp access token bằng secret cũ.
-       API còn role vượt scope job invoice-export.
+Nov 18  OAuth AS still issues access tokens using old secret.
+        API still carries role exceeding invoice-export's scope.
 
-19/11  Auditor yêu cầu bằng chứng credential đã thu hồi
-       sau Mover và backup decommission.
+Nov 19  Auditor asks for proof credentials were revoked
+        post-Mover and backup decommission.
 
-20/11  Dashboard vẫn xanh vì chỉ đếm 120 secrets từ vault.
+Nov 20  Dashboard stays green because it only counts 120 vault secrets.
 ```
 
-### 29.3. Câu hỏi phân tích
+### 29.3. Analysis Questions
 
-1. Vì sao 100% owner coverage chưa chứng minh source coverage đầy đủ?
-2. Còn những issuer/target nào chưa được kiểm kê?
-3. CRM API key trực tiếp của An là vấn đề gì?
-4. Vì sao vault rotation không tự revoke secret tại AS?
-5. Cần biểu diễn credential gốc và các consumers ra sao?
-6. Khi backup job bị xóa, những credential/principal nào vẫn có thể hoạt động?
-7. Mover của An yêu cầu thay đổi quyền và credential gì?
-8. Scanner có nên lưu raw secret trong inventory không?
-9. Cần kiểm chứng khả năng xin token mới bằng old secret ra sao cho an toàn?
-10. Disable OAuth client có tự làm mọi JWT access token hết hiệu lực không?
-11. Những roles/grants nào ảnh hưởng blast radius của secret?
-12. Bằng chứng nào cho phép đóng case đúng sự thật?
+1. Why doesn't 100% owner coverage prove complete source coverage?
+2. Which issuers/targets remain uninventoried?
+3. What problem does An's direct CRM API key pose?
+4. Why didn't vault rotation revoke the secret at the AS?
+5. How must root credentials and consumers be modeled?
+6. When the backup job is deleted, which credentials/principals can still operate?
+7. What privilege and credential updates does An's Mover require?
+8. Should scanners store raw secrets in inventory?
+9. How can old-secret token-minting ability be verified safely?
+10. Does disabling the OAuth client invalidate all JWT access tokens?
+11. Which roles/grants govern the secret's blast radius?
+12. Which evidence allows truthful case closure?
 
-### 29.4. Hướng giải
+### 29.4. Resolution Path
 
-**Bước 1 — Sửa coverage.** Thêm metadata collectors hoặc điều tra có kiểm soát tại OAuth AS, SaaS API keys, cloud IAM, DB, CI secret references, Kubernetes, PKI/SSH khi thuộc phạm vi. Báo **source coverage, observed owner coverage và unknown sources** riêng.
+**Step 1 — Fix coverage.** Add metadata collectors or controlled discovery across OAuth AS, SaaS API keys, cloud IAM, DBs, CI secret references, Kubernetes, and PKI/SSH in scope. Report **source coverage, observed owner coverage, and unknown sources** separately.
 
-**Bước 2 — Xử lý shadow API key.** Correlate CRM key với target principal, An và CRM business owner. Vì An Mover, quyền cá nhân phải được đánh giá và API key có thể cần revoke. Không coi việc gỡ vault group là đã thu hồi credential SaaS.
+**Step 2 — Handle shadow API key.** Correlate the CRM key to its target principal, An, and the CRM business owner. Due to An's Mover event, evaluate personal rights and likely revoke the API key. Never equate vault group removal with SaaS credential revocation.
 
-**Bước 3 — Tách shared client secret.** Invoice-export và backup-job nên có principal/binding riêng phù hợp trust boundary. Định danh mọi consumers trước cutover. Một leak ở backup không nên ảnh hưởng toàn bộ quyền invoice.
+**Step 3 — Split shared client secrets.** Give `invoice-export` and `backup-job` separate principals/bindings per trust boundary. Map every consumer before cutover. A leak in backup must not endanger invoice privileges.
 
-**Bước 4 — Revoke tại issuer.** Sau khi migration hợp lệ, revoke old client secret ở OAuth AS, đánh giá access tokens đã phát và readback trạng thái. Khi credential đã bị lộ, có thể cần emergency revoke, không kéo dài overlap vì thuận tiện.
+**Step 4 — Revoke at issuer.** After valid migration, revoke the old client secret at the OAuth AS, review issued access tokens, and read back state. Since the secret leaked, emergency revocation may override convenient overlap.
 
-**Bước 5 — Decommission backup.** Xóa deployment Kubernetes không gỡ cloud principal, database login, vault secret hay grants. Inventory nối workload với mọi target để revoke và readback theo từng hệ thống.
+**Step 5 — Decommission backup.** Deleting the Kubernetes deployment didn't touch cloud principals, DB logins, vault secrets, or grants. Inventory ties workloads to every target to revoke and read back per system.
 
-**Bước 6 — Evidence.** Ghi credential IDs/versions, issuer status, owner decisions, HR Mover, workload retirement, OAuth issuance metadata, app role readback, token/session handling và exceptions. Không đưa secret vào audit.
+**Step 6 — Evidence.** Log credential IDs/versions, issuer status, owner decisions, HR Mover, workload retirement, OAuth issuance metadata, app role readbacks, token/session actions, and exceptions. Never store secrets in audits.
 
-**Bước 7 — Cải tiến báo cáo.** Dashboard đo orphan count, old-key residual usage, rotation overdue, source coverage, issuer/target readback và post-Leaver exposure thay vì chỉ đếm tên secret có owner.
+**Step 7 — Improve reporting.** Dashboards should track orphan counts, old-key residual usage, overdue rotations, source coverage, issuer/target readbacks, and post-Leaver exposure instead of merely counting named vault entries.
 
-### 29.5. Bài tập đúng/sai
+### 29.5. True/False Practice
 
-1. “Credential inventory cần biết credential thuộc principal nào và issuer nào chấp nhận.”
-2. “Một list secret paths trong vault chứng minh mọi API key đã được quản trị.”
-3. “Identity, account, credential, grant và token/session có semantics khác nhau.”
-4. “Một principal có thể có nhiều active credential versions.”
-5. “Nên lưu raw refresh token để audit thuận tiện.”
-6. “Có thể theo dõi access-token issuance metadata mà không lưu bearer token string.”
-7. “Certificate public và private key phải được bảo vệ như nhau.”
-8. “CA cấp certificate mới tự chứng minh endpoint đã triển khai certificate đó.”
-9. “Vault xóa secret nhưng AS vẫn có thể chấp nhận bản copy.”
-10. “SCIM chuẩn hóa tất cả OAuth client secrets/API keys của mọi SaaS.”
-11. “Leaver có thể để lại SSH key, personal token ở target ngoài IdP.”
-12. “Mover của owner có thể làm cần rotate secret đã biết.”
-13. “Workload retired nhưng client secret còn active là dấu hiệu orphan.”
-14. “Không có last-used record chứng minh key không bao giờ được dùng.”
-15. “Key fingerprint hỗ trợ correlation nhưng không là bằng chứng owner hợp lệ.”
-16. “Source collection failure nên ghi như có 0 keys.”
-17. “Rotation chỉ hoàn tất sau khi old credential được xử lý và xác minh.”
-18. “Access JWT offline có thể còn được API chấp nhận sau khi client secret revoke.”
-19. “Credential risk phụ thuộc grants/roles và resource scope.”
-20. “HSM key không export được vẫn có nguy cơ bị lạm dụng qua ký trái phép.”
-21. “PAM onboard một account không tự quản lý mọi SSH/API key của account.”
-22. “Data quality UNKNOWN không nên xem là healthy.”
-23. “Secret scanner có thể có false positives và không tự chứng minh issuer active.”
-24. “Một secret dùng chung giữa workloads tăng blast radius.”
-25. “Owner coverage cần được báo cùng source coverage.”
-26. “Inventory nên tách read-only collectors khỏi remediation action executor.”
-27. “Xóa raw secret khỏi Git history tự revoke key ở issuer.”
-28. “Một HTTP 2xx có thể cần readback để xác nhận trạng thái target.”
-29. “Credential được phê duyệt không tự chứng minh API runtime quyền còn phù hợp.”
-30. “Bản ghi owner phải có escalation route có thể hành động.”
+1. “Credential inventory must know which principal owns a credential and which issuer accepts it.”
+2. “A list of vault secret paths proves all API keys are governed.”
+3. “Identity, account, credential, grant, and token/session carry distinct semantics.”
+4. “One principal can hold multiple active credential versions.”
+5. “Raw refresh tokens should be stored for easier auditing.”
+6. “Access-token issuance metadata can be tracked without storing bearer token strings.”
+7. “Public certificates and private keys must be protected identically.”
+8. “A CA issuing a new certificate proves endpoints deployed that certificate.”
+9. “Vault deletes a secret yet the AS can still accept a copied secret.”
+10. “SCIM standardizes all OAuth client secrets/API keys across every SaaS.”
+11. “Leavers may leave behind SSH keys and personal tokens outside the IdP.”
+12. “Owner Mover may necessitate rotating secrets they knew.”
+13. “A retired workload whose client secret stays active signals an orphan.”
+14. “Zero last-used records prove a key was never used.”
+15. “Key fingerprints aid correlation yet do not prove valid ownership.”
+16. “Failed source collection should be recorded as zero keys.”
+17. “Rotation completes only after old credentials are handled and verified.”
+18. “Offline access JWTs may remain accepted by APIs after client secret revocation.”
+19. “Credential risk depends on grants/roles and resource scopes.”
+20. “Non-exportable HSM keys still risk abuse via unauthorized signing calls.”
+21. “Onboarding an account into PAM does not automatically govern all SSH/API keys of that account.”
+22. “`UNKNOWN` data quality should never be treated as healthy.”
+23. “Secret scanners can produce false positives and do not prove active issuer state.”
+24. “Sharing one secret across workloads expands blast radius.”
+25. “Owner coverage must be reported alongside source coverage.”
+26. “Inventory should separate read-only collectors from remediation action executors.”
+27. “Removing raw secrets from Git history automatically revokes keys at issuers.”
+28. “An HTTP 2xx response may require readback to confirm target state.”
+29. “An approved credential does not prove API runtime privileges remain appropriate.”
+30. “Owner records must carry actionable escalation routes.”
 
-**Đáp án:** 1 Đúng; 2 Sai; 3 Đúng; 4 Đúng; 5 Sai; 6 Đúng; 7 Sai; 8 Sai; 9 Đúng; 10 Sai; 11 Đúng; 12 Đúng; 13 Đúng; 14 Sai; 15 Đúng; 16 Sai; 17 Đúng; 18 Đúng; 19 Đúng; 20 Đúng; 21 Đúng; 22 Đúng; 23 Đúng; 24 Đúng; 25 Đúng; 26 Đúng; 27 Sai; 28 Đúng; 29 Đúng; 30 Đúng.
+**Answers:** 1 True; 2 False; 3 True; 4 True; 5 False; 6 True; 7 False; 8 False; 9 True; 10 False; 11 True; 12 True; 13 True; 14 False; 15 True; 16 False; 17 True; 18 True; 19 True; 20 True; 21 True; 22 True; 23 True; 24 True; 25 True; 26 True; 27 False; 28 True; 29 True; 30 True.
 
-## 30. Checklist triển khai credential inventory
+## 30. Credential Inventory Implementation Checklist
 
-### Trước khi xây dựng
+### Before Building
 
-- [ ] Scope issuer, target, tenant, environment, credential types rõ ràng.
-- [ ] Phân biệt identity/principal/credential/grant/token/session.
-- [ ] Có human lifecycle source và service/workload catalog.
-- [ ] Có schema metadata, source provenance và stable identifiers.
-- [ ] Read-only collectors, approved field allowlist.
-- [ ] Không đưa raw password/token/private key vào inventory.
-- [ ] Định nghĩa source-of-truth theo thuộc tính.
-- [ ] Có owner, backup owner, sponsor và escalation.
-- [ ] Có risk classification và SoD/approval policy.
-- [ ] Có kế hoạch rotate/revoke/readback cho từng loại.
-- [ ] Có quy trình bảo mật và audit riêng cho registry.
+- [ ] Clear scope across issuers, targets, tenants, environments, and credential types.
+- [ ] Separated identities/principals/credentials/grants/tokens/sessions.
+- [ ] Human lifecycle sources and service/workload catalogs established.
+- [ ] Metadata schemas, source provenance, and stable identifiers defined.
+- [ ] Read-only collectors with approved field allowlists.
+- [ ] Zero raw passwords/tokens/private keys stored in inventory.
+- [ ] Sources of truth defined per attribute.
+- [ ] Owners, backup owners, sponsors, and escalation paths established.
+- [ ] Risk classification and SoD/approval policies defined.
+- [ ] Rotate/revoke/readback plans created per credential type.
+- [ ] Dedicated security controls and audits governing the registry itself.
 
-### Khi thu thập và đối soát
+### During Collection and Reconciliation
 
-- [ ] API pagination hoàn chỉnh, retry/backoff có giới hạn.
-- [ ] Source observations có `observedAt` và status.
-- [ ] Không xóa record vì connector timeout.
-- [ ] Correlation đúng issuer/tenant/stable principal ID.
-- [ ] Phát hiện orphan/unowned/shared/long-lived credentials.
-- [ ] So desired grant với issuer/target actual state.
-- [ ] Nhiều versions và consumers được liên kết.
-- [ ] Không coi last-used trống là chắc chắn không dùng.
-- [ ] Có alert credential bị lộ hoặc vẫn active sau retire.
-- [ ] Coverage unknown được hiển thị minh bạch.
+- [ ] Complete API pagination with bounded retries/backoff.
+- [ ] Source observations carry `observedAt` and collection status.
+- [ ] Records never wiped due to connector timeouts.
+- [ ] Correlation keyed by issuer/tenant/stable principal ID.
+- [ ] Detects orphan/unowned/shared/long-lived credentials.
+- [ ] Compares desired grants against actual issuer/target states.
+- [ ] Links multiple versions and consumers.
+- [ ] Never assumes blank last-used means genuinely unused.
+- [ ] Alerts on exposed credentials or active keys post-retirement.
+- [ ] Unknown coverage surfaced transparently.
 
-### Khi Mover, Leaver, rotate hoặc decommission
+### During Mover, Leaver, Rotation, or Decommission
 
-- [ ] Thu hồi quyền cá nhân vào vault/CI/PAM.
-- [ ] Chuyển ownership cho người/team đủ trách nhiệm.
-- [ ] Đánh giá key có thể đã bị export/lộ.
-- [ ] Rotate/revoke credential tại issuer theo risk.
-- [ ] Ngăn token issuance mới từ old credential.
-- [ ] Xử lý active token/session còn hiệu lực.
-- [ ] Gỡ grants/roles/direct target access không còn cần.
-- [ ] Readback issuer và target.
-- [ ] Không regrant bằng callback/job cũ.
-- [ ] Không xóa mù workload thiết yếu chưa có plan.
-- [ ] Ghi exception nếu không xác minh được runtime deny.
-- [ ] Lưu evidence và không log raw credential.
+- [ ] Personal access to vault/CI/PAM revoked.
+- [ ] Ownership transferred to accountable people/teams.
+- [ ] Keys potentially exported/exposed evaluated.
+- [ ] Credentials rotated/revoked at issuers per risk.
+- [ ] New token issuance blocked from old credentials.
+- [ ] Surviving active tokens/sessions handled.
+- [ ] Unneeded grants/roles/direct target access removed.
+- [ ] Issuers and targets read back.
+- [ ] Old callbacks/jobs blocked from re-granting.
+- [ ] Critical workloads never deleted blindly without plans.
+- [ ] Exceptions logged whenever runtime denials cannot be verified.
+- [ ] Evidence retained without logging raw credentials.
 
-## 31. Những nguyên tắc cần nhớ
+## 31. Principles to Remember
 
-1. **Credential inventory là năng lực biết credential nào tồn tại, của ai, ở đâu và còn hiệu lực hay không**, không đơn giản là list secret names.
-2. **Identity, account/principal, credential, token/session và authorization grant là các lớp khác nhau**, cần correlation đúng.
-3. **Không lưu raw secrets, password, refresh/access token, cookie hoặc private key**; chỉ lưu metadata/key IDs/issuer/vault references.
-4. **Source coverage và owner coverage không đồng nghĩa**; phải báo phần chưa quan sát được.
-5. **Một credential có thể có nhiều versions và consumers**, nên quản lý overlap, sharing và bản copy ngoài vault.
-6. **IdP/AS, PKI/CA, KMS/HSM, vault, cloud IAM, DB, SaaS, CI/CD và PAM là những nguồn riêng**, không có một connector mặc nhiên đủ.
-7. **SCIM và directory provisioning không thay thế kiểm kê mọi OAuth client secrets, API keys, SSH keys hay app-local sessions**.
-8. **RBAC/ABAC/SoD và resource scope quyết định blast radius**, nên credential risk không thể tính chỉ từ tuổi key.
-9. **Joiner–Mover–Leaver và lifecycle workload cần phối hợp nhưng không đánh đồng**; Leaver của owner không tự chứng minh workload cần xóa.
-10. **Shadow credentials, shared secrets, unowned/retired workloads, stale keys và direct grants là findings cần xử lý**.
-11. **Certificate công khai và private key khác nhau**; issuance, deployment, trust và custody phải được đối soát.
-12. **Xóa secret ở vault hoặc repository không revoke secret ở issuer**, kể cả khi raw value đã bị copy ra ngoài.
-13. **Rotation xong khi credential mới hoạt động và credential cũ không còn usable trong phạm vi kiểm chứng**, không chỉ khi key mới được tạo.
-14. **JWT/token/session đã phát có thể tiếp tục được nhận sau credential revoke**; cần runtime mitigation và ghi residual window.
-15. **Collectors nên chỉ đọc metadata, remediation phải có approval, version guard, audit và readback**.
-16. **UNKNOWN/FAILED COLLECTION không được báo thành healthy**; evidence phải hỗ trợ kết luận.
-17. **Audit cần nối credential ID, principal, issuer, owner, grants, lifecycle và target state** nhưng không chứa raw secrets.
-18. **Mục tiêu cuối là quyền không còn được sử dụng trái chính sách**, thay vì chỉ làm dashboard inventory xanh.
+1. **Credential inventory is knowing which credentials exist, whose they are, where they live, and whether they remain valid**, never just listing secret names.
+2. **Identities, accounts/principals, credentials, tokens/sessions, and authorization grants are distinct layers** requiring accurate correlation.
+3. **Never store raw secrets, passwords, refresh/access tokens, cookies, or private keys**; store metadata/key IDs/issuer/vault references only.
+4. **Source coverage and owner coverage are not identical**; report unobservable gaps explicitly.
+5. **One credential can have multiple versions and consumers**, so govern overlap, sharing, and off-vault copies.
+6. **IdP/AS, PKI/CA, KMS/HSM, vault, cloud IAM, DB, SaaS, CI/CD, and PAM are distinct sources**; no single connector covers everything.
+7. **SCIM and directory provisioning never replace inventorying all OAuth client secrets, API keys, SSH keys, or app-local sessions.**
+8. **RBAC/ABAC/SoD and resource scopes drive blast radius**, so credential risk cannot be computed from key age alone.
+9. **Joiner–Mover–Leaver and workload lifecycles must coordinate without conflation**; owner Leaver does not automatically mean deleting the workload.
+10. **Shadow credentials, shared secrets, unowned/retired workloads, stale keys, and direct grants are actionable findings.**
+11. **Public certificates and private keys differ**; issuance, deployment, trust, and custody must all be reconciled.
+12. **Deleting secrets in vaults or repos never revokes secrets at issuers**, especially once raw values escaped.
+13. **Rotation finishes only when new credentials work and old credentials are verified unusable across scope**, not just when a new key is generated.
+14. **Issued JWTs/tokens/sessions can remain accepted after credential revocation**; apply runtime mitigations and log residual windows.
+15. **Collectors should read metadata only, while remediation enforces approvals, version guards, audits, and readbacks.**
+16. **`UNKNOWN`/`FAILED COLLECTION` must never report healthy**; evidence must substantiate conclusions.
+17. **Audits must link credential IDs, principals, issuers, owners, grants, lifecycles, and target states** without storing raw secrets.
+18. **The ultimate goal is zero out-of-policy access**, not merely turning an inventory dashboard green.
 
-Một chương trình **Kiểm kê credential** trong phần **Token và credential** giúp doanh nghiệp phát hiện những đường xác thực của con người hoặc workload nằm ngoài hệ thống IAM trung tâm, truy được owner và xử lý key tồn dư sau đổi vai trò. Kết hợp với **Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, PAM, PKI/KMS, kiểm toán và service identities**, inventory góp phần giảm **đặc quyền tích lũy, thông tin xác thực mồ côi và quyền truy cập tồn dư**.
-
-
+A **Credential Inventory** program within **Tokens and Credentials** enables enterprises to uncover human and workload authentication paths sitting outside central IAM, trace owners, and clean up residual keys after role changes. Combined with **Joiner–Mover–Leaver, IdP/SSO, SCIM, RBAC/ABAC, PAM, PKI/KMS, auditing, and service identities**, inventory directly curbs **privilege creep, orphaned credentials, and residual access**.

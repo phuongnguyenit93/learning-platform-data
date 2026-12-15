@@ -1,91 +1,91 @@
-# Tránh double encoding trong canonicalization và phòng chống injection
+# Avoiding Double Encoding in Canonicalization and Injection Prevention
 
-## 1. Double encoding là gì và vì sao cần tránh?
+## 1. What Is Double Encoding and Why Must It Be Avoided?
 
-Trong ứng dụng web, cùng một giá trị có thể có nhiều biểu diễn: URL dùng percent-encoding, JSON dùng escape sequence, HTML dùng character reference, còn filesystem có quy tắc xử lý đường dẫn. **Canonicalization** là quá trình xác định dạng biểu diễn nhất quán theo một quy tắc cụ thể để so sánh, kiểm tra và sử dụng dữ liệu.
+In web applications, the same value can have multiple representations: URLs use percent-encoding, JSON uses escape sequences, HTML uses character references, and filesystems have their own path rules. **Canonicalization** is the process of determining a consistent representation according to a specific rule so data can be compared, validated, and used reliably.
 
-**Double encoding** là việc mã hóa một giá trị thêm lần nữa bằng cùng cơ chế sau khi nó đã được mã hóa. Ví dụ dấu chấm `.` được percent-encode thành `%2E`; nếu ký tự phần trăm `%` tiếp tục được encode thành `%25`, kết quả là `%252E`. Khi hai thành phần ở downstream cùng percent-decode, chúng có thể khôi phục ký tự ban đầu qua hai bước:
+**Double encoding** means encoding a value a second time with the same mechanism after it has already been encoded. For example, a dot `.` is percent-encoded as `%2E`; if the `%` character is encoded again as `%25`, the result is `%252E`. When two downstream components both percent-decode, they can recover the original character in two steps:
 
-| Trạng thái | Biểu diễn |
+| State | Representation |
 | --- | --- |
-| Dữ liệu gốc | `.` |
-| Percent-encode một lần | `%2E` |
-| Percent-encode hai lần | `%252E` |
-| Percent-decode `%252E` một lần | `%2E` |
-| Percent-decode lần thứ hai | `.` |
+| Original data | `.` |
+| Percent-encoded once | `%2E` |
+| Percent-encoded twice | `%252E` |
+| Percent-decoded `%252E` once | `%2E` |
+| Percent-decoded a second time | `.` |
 
-**Rủi ro injection xuất hiện khi hệ thống kiểm tra một dạng dữ liệu nhưng sử dụng dạng khác**, đặc biệt khi một thành phần đã decode rồi thành phần sau vẫn giải mã thêm trước khi tạo truy vấn, đường dẫn, HTML, lệnh hoặc prompt. Một bộ lọc có thể không nhận diện dấu phân cách đang được encode, trong khi điểm thực thi cuối cùng lại nhận chính dấu phân cách đó.
+**Injection risks emerge when a system checks one form of data while consuming another**, especially when one component has already decoded data and a subsequent component decodes again before constructing queries, paths, HTML, commands, or prompts. A filter may fail to recognize an encoded delimiter, whereas the final execution point receives that exact delimiter.
 
-Không phải cứ có hai phép chuyển đổi trong toàn bộ request là lỗi: URL query chứa JSON có thể cần URL-decode ở lớp URL và JSON-parse ở lớp JSON. Vấn đề là **giải mã lại cùng một biểu diễn ngoài hợp đồng** hoặc thay đổi ý nghĩa dữ liệu sau bước validation/authorization.
+Having two transformations across an entire request is not automatically a bug: a URL query carrying JSON may legitimately require URL-decoding at the URL layer and JSON-parsing at the JSON layer. The flaw is **re-decoding the same representation outside the contract** or altering data meaning after validation/authorization.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Người học cần phân biệt encoding, decoding, normalization và canonicalization; nhận diện double-encoded input; thiết kế pipeline decode nhất quán; và kiểm thử đường dữ liệu từ gateway/framework đến SQL/NoSQL, file, shell, HTML, template và công cụ AI.
+Learners need to distinguish encoding, decoding, normalization, and canonicalization; recognize double-encoded inputs; design consistent decoding pipelines; and test data paths from gateways/frameworks to SQL/NoSQL, files, shells, HTML, templates, and AI tools.
 
-## 2. Các khái niệm liên quan và giới hạn của chúng
+## 2. Related Concepts and Their Boundaries
 
-| Thuật ngữ | Mục đích | Ví dụ |
+| Term | Purpose | Example |
 | --- | --- | --- |
-| **Encoding** | Biểu diễn dữ liệu theo cú pháp truyền tải hoặc đầu ra | `/` trong URL có thể thành `%2F` |
-| **Decoding** | Đọc lại biểu diễn theo quy tắc định dạng | `%2F` thành `/` |
-| **Double encoding** | Encode thêm trên dữ liệu đã encode | `%2F` → `%252F` |
-| **Double decoding** | Decode thêm trên dữ liệu đã được decode | `%252F` → `%2F` → `/` |
-| **Normalization** | Chuẩn hóa các cách biểu diễn theo một quy tắc miền dữ liệu | Unicode NFC, normalize đường dẫn |
-| **Canonicalization** | Chọn biểu diễn thống nhất để đưa ra quyết định | Dùng cùng path đã chuẩn hóa ở bước kiểm tra và mở file |
-| **Output encoding** | Bảo vệ dữ liệu trong cú pháp đích | Escape HTML ở bước render |
+| **Encoding** | Represent data for transport or output syntax | `/` in a URL can become `%2F` |
+| **Decoding** | Read a representation back per format rules | `%2F` to `/` |
+| **Double encoding** | Encoding already-encoded data again | `%2F` → `%252F` |
+| **Double decoding** | Decoding already-decoded data again | `%252F` → `%2F` → `/` |
+| **Normalization** | Standardize representations per domain rule | Unicode NFC, path normalization |
+| **Canonicalization** | Select a unified representation for decision-making | Using the same normalized path for validation and file open |
+| **Output encoding** | Protect data inside a target output syntax | HTML-escaping at render time |
 
-URL percent-encoding, HTML entity encoding và JSON escaping là **ba quy tắc khác nhau**. Ví dụ ký tự `<` có thể là `%3C` trong URL, `&lt;` trong HTML text và `\u003c` trong JSON. Mỗi parser chỉ nên xử lý encoding thuộc định dạng mà nó chịu trách nhiệm; không có một hàm “decode sạch mọi thứ” đúng cho mọi ngữ cảnh.
+URL percent-encoding, HTML entity encoding, and JSON escaping are **three distinct rule sets**. For instance, `<` can be `%3C` in URLs, `&lt;` in HTML text, and `\u003c` in JSON. Each parser must handle only the encoding belonging to its format; there is no “decode everything cleanly” function valid across every context.
 
-**Base64** chỉ chuyển byte thành chuỗi, không biến nội dung thành an toàn. Nếu một field được định nghĩa là Base64, cần decode đúng bước, giới hạn kích thước rồi validate dữ liệu nhị phân sau decode. Nếu field là văn bản tự do, chuỗi trông giống Base64 hoặc percent-encoding vẫn có thể chỉ là văn bản hợp lệ.
+**Base64** merely turns bytes into strings; it does not make contents safe. When a field is defined as Base64, decode it at the proper step, bound size, and validate the decoded binary data. If a field is free-form text, strings resembling Base64 or percent-encoding may still simply be valid text.
 
-**Output encoding khác canonicalization đầu vào.** Một ứng dụng có thể lưu nội dung thô đúng contract rồi HTML-escape khi hiển thị. Không nên encode HTML trước khi lưu, lại HTML-decode để sửa giao diện, rồi đưa vào `innerHTML`: cách chuyển đổi vòng quanh đó làm tăng nguy cơ dữ liệu bị diễn giải thành cú pháp.
+**Output encoding differs from input canonicalization.** An application can store raw content per contract and HTML-escape on display. Never HTML-encode before storing, HTML-decode to edit in the UI, and assign into `innerHTML`: such round-trip conversions increase the risk of data being interpreted as syntax.
 
-## 3. Ví dụ điển hình: double-encoded path traversal
+## 3. Classic Example: Double-Encoded Path Traversal
 
-Giả sử một endpoint nhận `path` từ query string. URL parser đã percent-decode query nhưng một helper lại gọi `decodeURIComponent` lần nữa trước khi ghép vào đường dẫn. Đầu vào:
+Suppose an endpoint receives `path` from a query string. The URL parser has already percent-decoded the query, yet a helper calls `decodeURIComponent` again before joining onto a file path. Input:
 
 ```text
 GET /download?path=%252e%252e%252fprivate.txt
 
-Bước 1: URL parser đọc query
+Step 1: URL parser reads query
   %252e%252e%252fprivate.txt
     → %2e%2e%2fprivate.txt
 
-Bước 2: Validator kiểm tra dấu "../"
-  Không tìm thấy "../"; cho phép tiếp tục
+Step 2: Validator checks for "../"
+  No "../" found; allows continuation
 
-Bước 3: Helper percent-decode thêm
+Step 3: Helper percent-decodes again
   %2e%2e%2fprivate.txt
     → ../private.txt
 
-Bước 4: Ghép trực tiếp vào đường dẫn file
-  Có nguy cơ truy cập tài nguyên ngoài phạm vi cho phép
+Step 4: Concatenates directly into file path
+  Risk of accessing resources outside permitted scope
 ```
 
-Đây là **canonicalization mismatch**: bộ lọc và điểm sử dụng đã nhìn thấy hai biểu diễn khác nhau. Nó không tự động thành lỗ hổng trong mọi hệ thống; phải có cả bước giải mã thừa và cách sử dụng path thiếu bảo vệ.
+This is a **canonicalization mismatch**: the filter and the consumer saw two different representations. It does not automatically constitute a vulnerability in every system; both the extra decode and unprotected path usage must be present.
 
 ```mermaid
 flowchart TD
-    A["Query raw: %252e%252e%252f"] --> B["URL parser: %2e%2e%2f"]
-    B --> C{"Validator tìm thấy ../ ?"}
-    C -->|"Không"| D["Decode thêm: ../"]
-    D --> E["Ghép path để đọc file"]
-    E --> F["Có nguy cơ vượt khỏi thư mục gốc"]
+    A["Raw query: %252e%252e%252f"] --> B["URL parser: %2e%2e%2f"]
+    B --> C{"Validator finds ../ ?"}
+    C -->|"No"| D["Decode again: ../"]
+    D --> E["Concatenate path to read file"]
+    E --> F["Risk of escaping root directory"]
 ```
 
-Một số chuỗi minh họa cơ chế:
+Strings illustrating the mechanism:
 
-| Input được percent-encode | Decode một lần | Decode hai lần | Ý nghĩa nếu dữ liệu dùng không an toàn |
+| Percent-Encoded Input | Decoded Once | Decoded Twice | Significance If Used Unsafely |
 | --- | --- | --- | --- |
 | `%252e%252e%252f` | `%2e%2e%2f` | `../` | Path traversal |
-| `%252f` | `%2f` | `/` | Xuất hiện dấu phân tách path |
-| `%2527` | `%27` | `'` | Dấu nháy trở thành cú pháp SQL nếu ghép chuỗi |
-| `%253C` | `%3C` | `<` | Có thể mở markup nếu nội dung sau đó được render sai |
-| `%2524%257B` | `%24%7B` | Dấu đô-la và ngoặc nhọn mở | Có thể thành cú pháp template nếu biên dịch chuỗi |
+| `%252f` | `%2f` | `/` | Introduces path separator |
+| `%2527` | `%27` | `'` | Quote becomes SQL syntax on string concatenation |
+| `%253C` | `%3C` | `<` | Can open markup if content is rendered unsafely later |
+| `%2524%257B` | `%24%7B` | Dollar sign and opening brace | Can become template syntax if compiled |
 
-Các ký tự như dấu nháy hoặc dấu bé hơn **có thể là dữ liệu hợp lệ**. Mục tiêu không phải cấm các ký tự đó ở mọi đầu vào, mà là ngăn việc chúng trở thành cấu trúc truy vấn hoặc mã thực thi.
+Characters such as quotes or `<` **can be legitimate data**. The goal is not banning those characters across all inputs, but preventing them from becoming query structures or executable code.
 
-## 4. Các lớp thường dẫn đến diễn giải không nhất quán
+## 4. Layers That Commonly Lead to Inconsistent Interpretation
 
 ```mermaid
 flowchart LR
@@ -95,63 +95,63 @@ flowchart LR
     D --> E["Validation + Authorization"]
     E --> F["Business service"]
     F --> G["SQL / HTML / filesystem / AI"]
-    H["Decode/normalize sau khi kiểm tra"] -.-> F
+    H["Decode/normalize after validation"] -.-> F
 ```
 
-Khi gateway kiểm tra URL raw, framework kiểm tra route đã decode còn downstream lại decode thêm, chính sách bảo mật có thể không được áp dụng trên cùng đối tượng mà ứng dụng cuối cùng sử dụng. Các yếu tố thường gây khác biệt:
+When a gateway checks the raw URL, the framework checks a decoded route, and downstream decodes further, security policies may not apply to the same object the application finally consumes. Common causes of divergence:
 
-1. **Không chỉ định tầng sở hữu decoding:** mỗi thư viện giả định mình nhận dạng raw.
-2. **Validate rồi mới biến đổi:** quyền đọc file được kiểm tra trên path A, nhưng file được mở bằng path B sau khi decode hoặc resolve.
-3. **Parser xử lý khác nhau:** ký tự `+`, `%20`, `%2F`, dấu gạch chéo ngược, tên tham số lặp, Unicode hoặc byte lỗi.
-4. **Thử giải mã lặp đến khi chuỗi không đổi:** logic “linh hoạt” có thể biến một giá trị bị reject tại boundary thành ký tự điều khiển ở tầng sâu.
-5. **Đưa dữ liệu vào cấu trúc thực thi:** ngay cả sau parse đúng, ghép tên file, URL, câu SQL, shell command, template hoặc HTML từ chuỗi không tin cậy vẫn nguy hiểm.
+1. **No designated decoding owner:** each library assumes it receives raw format.
+2. **Validate first, transform later:** file read permission is checked on path A, while the file is opened via path B after decoding or resolution.
+3. **Differing parser behavior:** `+`, `%20`, `%2F`, backslashes, duplicate parameter names, Unicode, or malformed bytes.
+4. **Repeatedly decoding until the string stops changing:** “flexible” logic can turn a boundary-rejected value into control characters deep in the stack.
+5. **Feeding data into executable structures:** even after proper parsing, concatenating untrusted strings into filenames, URLs, SQL statements, shell commands, templates, or HTML remains dangerous.
 
-Cần hỏi ở mỗi điểm chuyển đổi: dữ liệu hiện là **raw bytes**, query đã decode, route segment, JSON string, HTML text hay dữ liệu nhị phân? Điều này quyết định có cần decode nữa hay không.
+Ask at every transition: is the data currently **raw bytes**, decoded query, route segment, JSON string, HTML text, or binary data? That determines whether further decoding is appropriate.
 
-## 5. Nguyên tắc thiết kế tránh double encoding và double decoding
+## 5. Design Principles to Avoid Double Encoding and Double Decoding
 
-### 5.1. Định nghĩa contract và một tầng sở hữu từng phép decode
+### 5.1. Define Contracts and One Owning Layer per Decode
 
-Ví dụ API `GET /reports?reportId=...` chỉ nhận một `reportId` là UUID. Framework hoặc URL parser đã xử lý percent-encoding của query: handler chỉ validate chuỗi UUID được trả về. Không tự gọi `decodeURIComponent` thêm vì thấy dấu `%`.
+Suppose `GET /reports?reportId=...` accepts only a UUID `reportId`. The framework or URL parser already handles query percent-encoding: the handler simply validates the returned UUID string. Do not call `decodeURIComponent` again just because `%` appears.
 
-Với ô tìm kiếm tự do, chuỗi `"Giảm 20% hôm nay"` là dữ liệu hợp lệ; việc cấm mọi dấu `%` hoặc mọi chuỗi có vẻ encoded sẽ tạo false positive. Nếu contract thật sự quy định nội dung là một URL hoặc JSON string lồng nhau, hãy khai báo rõ **định dạng lồng**, parse tại bước đã định và validate kết quả trước khi sử dụng. Không cố đoán encoding.
+In a free-text search box, `"Giảm 20% hôm nay"` is valid data; banning every `%` or encoded-looking string causes false positives. If the contract genuinely specifies a nested URL or JSON string, explicitly declare the **nested format**, parse it at the designated step, and validate the output before use. Never guess encodings.
 
-### 5.2. Giải mã đúng định dạng, đúng thời điểm
+### 5.2. Decode the Right Format at the Right Time
 
-- URL parser xử lý percent-encoding trong URL; không percent-decode lặp query/route đã parse.
-- JSON parser xử lý JSON escape sequence; không tự parse lại tất cả chuỗi như thể mỗi chuỗi là một JSON document.
-- Multipart, email MIME hoặc Base64 chỉ được decode khi contract yêu cầu; phải giới hạn kích thước trước/sau chuyển đổi.
-- Với query dạng form, `+` thường thành dấu cách; với path segment, ý nghĩa của `+` khác. Cần xác định chính xác loại parser.
-- Không giải mã lặp “đến khi hết ký tự `%xx`”. Đó là cách tạo ra những ký tự mà lớp kiểm tra trước chưa từng thấy.
+- URL parsers handle percent-encoding in URLs; never re-percent-decode already-parsed queries/routes.
+- JSON parsers handle JSON escape sequences; never re-parse every string as if it were a JSON document.
+- Multipart, email MIME, or Base64 are decoded only when required by contract; bound sizes before and after conversion.
+- In form-encoded queries, `+` normally becomes a space; in path segments, `+` has different semantics. Identify the exact parser type.
+- Never decode in a loop “until no `%xx` remains.” That is how characters unseen by earlier checks get introduced.
 
-Ví dụ một URL query được percent-encode chứa một chuỗi JSON hợp lệ thì URL parser đọc query, sau đó JSON parser đọc giá trị vì contract chỉ định **đó là JSON**. Đây là hai lớp định dạng có chủ đích, không phải hai lượt percent-decode.
+For example, if a percent-encoded URL query carries a valid JSON string, the URL parser reads the query and then the JSON parser reads the value because the contract states **it is JSON**. Those are two intentional format layers, not two percent-decode passes.
 
-### 5.3. Normalize trước khi áp dụng chính sách phụ thuộc ý nghĩa
+### 5.3. Normalize Before Enforcing Meaning-Dependent Policies
 
-Nếu cần normalize path, Unicode hoặc URL để đối chiếu, hãy thống nhất phiên bản biểu diễn dùng cho validation, phân quyền và thao tác thực tế. Không được kiểm tra quyền trên giá trị đã normalize A rồi dùng giá trị sau biến đổi B; với nhiều tenant, ID đúng cú pháp chưa chứng minh người gọi có quyền truy cập ID đó.
+When normalizing paths, Unicode, or URLs for comparison, align the representation used for validation, authorization, and actual execution. Never authorize on normalized value A and consume post-transform value B; in multi-tenant setups, a syntactically valid ID does not prove the caller can access that ID.
 
-Việc normalize có thể làm thay đổi **danh tính của dữ liệu**. Không áp dụng normalize Unicode, trim/lowercase, percent-decode hoặc thứ tự hóa tham số tùy tiện cho mật khẩu, token, chữ ký, bytes băm hay dữ liệu được ký số nếu giao thức không quy định.
+Normalization can alter **data identity**. Never arbitrarily apply Unicode normalization, trim/lowercase, percent-decoding, or parameter reordering to passwords, tokens, signatures, hashed bytes, or signed payloads unless specified by the protocol.
 
-### 5.4. Bảo vệ ở injection sink
+### 5.4. Defend at Injection Sinks
 
-Canonicalization đúng không làm dữ liệu trở nên đáng tin cậy. Với SQL cần bind parameter; NoSQL cần xây filter từ schema/allowlist; shell cần API nhận mảng tham số không qua shell; HTML cần output encoding/sanitizer theo ngữ cảnh; file cần giới hạn thư mục và quyền; LLM cần ranh giới chỉ thị và kiểm tra quyền tại tool/backend. Bộ lọc `../`, `<script>` hay `SELECT` chỉ dựa trên chuỗi không thay thế các biện pháp này.
+Proper canonicalization does not make data trustworthy. SQL requires bound parameters; NoSQL requires building filters from schemas/allowlists; shells require non-shell APIs taking argument arrays; HTML requires contextual output encoding/sanitizers; files require directory confinement and permissions; LLMs require instruction boundaries and tool/backend authorization. String filters targeting `../`, `<script>`, or `SELECT` cannot replace these controls.
 
-## 6. Ví dụ TypeScript: dùng giá trị đã parse từ URL
+## 6. TypeScript Example: Using Values Already Parsed from URLs
 
-Đoạn code sau nguy hiểm vì `URLSearchParams.get` đã percent-decode query, nhưng ứng dụng vẫn giải mã thêm:
+The code below is dangerous because `URLSearchParams.get` has already percent-decoded the query, yet the application decodes again:
 
 ```ts
-// KHÔNG AN TOÀN: decode thêm sau khi đã validate.
+// UNSAFE: extra decode after validation.
 const url = new URL(req.url ?? "/", "http://internal.invalid");
 const fromParser = url.searchParams.get("path") ?? "";
 
 if (!fromParser.includes("../")) {
   const forFilesystem = decodeURIComponent(fromParser);
-  // Dùng forFilesystem để ghép thành đường dẫn file: nguy hiểm.
+  // Using forFilesystem to concatenate a file path is dangerous.
 }
 ```
 
-Với `?path=%252e%252e%252fprivate.txt`, `fromParser` là `%2e%2e%2fprivate.txt`, nhưng `forFilesystem` thành `../private.txt`. Cách giảm rủi ro tốt hơn là **không nhận path để mở file**, mà nhận định danh tài nguyên và lấy filename nội bộ do server quản lý.
+With `?path=%252e%252e%252fprivate.txt`, `fromParser` is `%2e%2e%2fprivate.txt`, whereas `forFilesystem` becomes `../private.txt`. A stronger risk-reduction pattern is **not accepting file paths to open files**, instead accepting a resource identifier and resolving a server-managed internal filename.
 
 ```ts
 import { readFile } from "node:fs/promises";
@@ -172,155 +172,155 @@ export async function getReport(
   const url = new URL(rawUrl, "http://internal.invalid");
   const values = url.searchParams.getAll("reportId");
 
-  // Chỉ chấp nhận đúng một tham số; tránh lệch first/last value.
+  // Accept strictly one parameter; avoid first/last value discrepancies.
   if (values.length !== 1) throw new BadRequest("Expected one reportId");
 
-  // Không gọi decodeURIComponent(): URLSearchParams đã decode query.
+  // Do not call decodeURIComponent(): URLSearchParams already decoded the query.
   const reportId = FileId.safeParse(values[0]);
   if (!reportId.success) throw new BadRequest("Invalid reportId");
 
-  // tenantId đến từ phiên xác thực, không đến từ request.
+  // tenantId comes from the authenticated session, not from the request.
   const result = await db.query(
     "SELECT storage_id FROM reports WHERE id = $1 AND tenant_id = $2",
     [reportId.data, principal.tenantId]
   );
   if (result.rowCount !== 1) throw new NotFound();
 
-  // storage_id là định danh do hệ thống sinh ra.
+  // storage_id is a system-generated identifier.
   const storageId = FileId.parse(result.rows[0].storage_id);
   return readFile(path.join(REPORT_DIR, storageId + ".pdf"));
 }
 ```
 
-`BadRequest` và `NotFound` là loại lỗi ứng dụng cần định nghĩa riêng. Đoạn code minh họa giả định middleware đã giới hạn kích thước và xác thực phiên, `reports` chứa quyền gắn với tenant, `storage_id` do server tạo, file không thể bị symlink tới vị trí trái phép và tiến trình có quyền filesystem tối thiểu. Trong hệ thống thực tế vẫn cần kiểm tra trạng thái báo cáo, chính sách tải xuống và bảo vệ lỗi I/O.
+`BadRequest` and `NotFound` represent application-defined error types. This snippet assumes middleware already enforced size limits and session authentication, `reports` tracks tenant ownership, `storage_id` is server-generated, files cannot be symlinked to unauthorized locations, and the process runs with least filesystem privileges. Production systems must also check report status, download policies, and I/O error handling.
 
-Điểm chính: URL parser decode một lần theo contract; UUID validation từ chối giá trị còn chứa `%2e`; query SQL được tham số hóa; tên file do hệ thống sở hữu. **Mỗi tầng bảo vệ đúng ranh giới của mình**.
+Key takeaway: the URL parser decodes once per contract; UUID validation rejects any value still containing `%2e`; the SQL query is parameterized; filenames are owned by the system. **Each layer guards its own boundary.**
 
-## 7. Double encoding tại các injection sink
+## 7. Double Encoding at Injection Sinks
 
-Mỗi điểm sử dụng dữ liệu có cú pháp riêng. Double encoding có thể đưa một ký tự đi qua bộ lọc trước đó, nhưng lỗ hổng chỉ hình thành khi dữ liệu cuối cùng bị sử dụng như cú pháp thực thi hoặc tài nguyên không được phép.
+Every data sink has its own grammar. Double encoding can slip characters past an earlier filter, yet a vulnerability materializes only when the final data is treated as executable syntax or an unauthorized resource.
 
-| Ngữ cảnh | Bất đồng biểu diễn có thể xảy ra | Phòng vệ chính |
+| Context | Possible Representation Mismatch | Primary Defense |
 | --- | --- | --- |
-| **SQL injection** | `%2527` thành dấu nháy sau các lượt decode rồi được nối vào SQL | Parameterized query; không nối dữ liệu vào cú pháp |
-| **NoSQL injection** | JSON text được parse lại thành object có toán tử `$ne` | Schema chặt, xây filter từ cấu trúc được phép |
-| **Path traversal** | `%252e%252e%252f` thành `../` ngay trước thao tác file | Định danh server sinh, thư mục gốc và quyền filesystem |
-| **OS command injection** | Ký tự shell được decode rồi ghép vào command | Ưu tiên API thư viện; executable cố định, argv riêng và không qua shell |
-| **HTML / XSS** | Entity đã decode bị đưa lại vào HTML parser như markup | `textContent` hoặc output encoding; sanitizer allowlist nếu chủ đích nhận HTML |
-| **Template injection** | Dấu mở biểu thức được khôi phục rồi dùng làm source template | Template do ứng dụng định nghĩa; đầu vào chỉ là giá trị |
-| **LDAP / XPath** | Ký tự đặc biệt được decode rồi ghép vào filter/query | API/escaping đúng ngữ cảnh, tách cấu trúc khỏi giá trị |
-| **SSRF** | Chuỗi URL đã kiểm tra khác với đích sau parse/redirect | URL parser, kiểm tra scheme/host/IP/redirect và egress |
-| **Prompt injection** | Văn bản trong email/tài liệu được decode thành chỉ thị cho AI | Giữ độ tin cậy thấp cho dữ liệu ngoài; tool/backend kiểm tra quyền |
+| **SQL injection** | `%2527` becomes a quote after decode passes and is concatenated into SQL | Parameterized queries; never concatenate data into syntax |
+| **NoSQL injection** | JSON text re-parsed into an object containing `$ne` operators | Strict schema, build filters from allowed structure |
+| **Path traversal** | `%252e%252e%252f` turns into `../` right before file operation | Server-generated identifiers, root confinement, filesystem permissions |
+| **OS command injection** | Shell characters decoded and concatenated into command | Prefer library APIs; fixed executable, separate argv, no shell |
+| **HTML / XSS** | Decoded entities fed back into HTML parser as markup | `textContent` or output encoding; allowlist sanitizer when intentionally accepting HTML |
+| **Template injection** | Expression delimiters recovered and compiled as template source | Application-defined templates; input strictly as values |
+| **LDAP / XPath** | Special characters decoded and concatenated into filter/query | Context-appropriate APIs/escaping, separating structure from values |
+| **SSRF** | Checked URL string differs from target after parsing/redirects | URL parser, scheme/host/IP/redirect checks, egress controls |
+| **Prompt injection** | Text in emails/documents decoded into AI instructions | Maintain low trust for external data; tool/backend enforces authorization |
 
-### 7.1. Dấu nháy sau decode vẫn an toàn trong query tham số hóa
+### 7.1. Decoded Quotes Remain Safe in Parameterized Queries
 
-Ví dụ `%2527` sau hai lượt percent-decode trở thành `'`. Nếu giá trị bị ghép vào chuỗi SQL, nó có thể đổi cú pháp; nếu dùng bind parameter, dấu nháy vẫn là dữ liệu.
+For example, `%2527` becomes `'` after two percent-decodes. If concatenated into an SQL string, it alters syntax; if bound as a parameter, the quote remains plain data.
 
 ```ts
 const searchTerm = untrustedParsedValue;
 
-// KHÔNG AN TOÀN: nối giá trị thành cú pháp SQL.
+// UNSAFE: concatenating value into SQL syntax.
 const unsafeSql = "SELECT id FROM products WHERE name = '" + searchTerm + "'";
 
-// AN TOÀN trong ngữ cảnh SQL: bind giá trị.
+// SAFE in SQL context: bind the value.
 await db.query(
   "SELECT id FROM products WHERE name = $1",
   [searchTerm]
 );
 ```
 
-Không cần cấm dấu nháy ở mọi trường text hoặc cố percent-encode giá trị để ngăn SQL injection. Lỗi nằm ở cách xây câu truy vấn, không chỉ ở ký tự đầu vào.
+There is no need to ban quotes across all text fields or percent-encode values to stop SQL injection. The flaw lies in how the query is constructed, not solely in input characters.
 
-### 7.2. HTML entity encoding và reparse
+### 7.2. HTML Entity Encoding and Reparsing
 
-`&amp;lt;` sau một lượt parse HTML entity có thể trở thành văn bản hiển thị `&lt;`. Nếu ứng dụng lấy chuỗi **đã parse** và gán lại vào `innerHTML`, browser có thể diễn giải một lượt markup mới. Đây là rủi ro **reparse văn bản như mã HTML**; không có nghĩa browser tự động entity-decode hai lần trong cùng một lượt render.
+`&amp;lt;` after one HTML entity parse becomes display text `&lt;`. If an application takes that **parsed** string and assigns it back into `innerHTML`, the browser parses a fresh markup pass. That is the risk of **reparsing text as HTML code**; it does not mean browsers automatically entity-decode twice in a single render pass.
 
 ```js
-// KHÔNG AN TOÀN với content từ email/comment:
+// UNSAFE for content from emails/comments:
 preview.innerHTML = untrustedContent;
 
-// ĐÚNG khi chỉ hiển thị văn bản:
+// RIGHT when only displaying text:
 preview.textContent = untrustedContent;
 ```
 
-Nếu thực sự cho phép rich HTML, cần sanitizer được duy trì với danh sách tag, attribute và URL scheme phù hợp, tránh tái diễn giải nội dung thành source HTML sau sanitize. HTML text, attribute, CSS, URL và JavaScript là các ngữ cảnh output encoding khác nhau.
+When genuinely permitting rich HTML, use a maintained sanitizer with allowed tags, attributes, and URL schemes, avoiding re-interpreting sanitized content as raw HTML source afterward. HTML text, attributes, CSS, URLs, and JavaScript are distinct output-encoding contexts.
 
-### 7.3. File, URL và AI còn có những ranh giới khác
+### 7.3. Files, URLs, and AI Have Additional Boundaries
 
-Đường dẫn đã percent-decode đúng vẫn có thể chứa dot segment, path tuyệt đối hoặc symlink. Với bài toán file, ưu tiên map **ID → bản ghi được phân quyền → filename do hệ thống sinh**. Nếu thật sự cần path của người dùng, hãy kiểm tra đường dẫn mà filesystem sẽ mở, giới hạn thư mục, quyền truy cập và các trường hợp symlink/TOCTOU.
+Even properly percent-decoded paths can contain dot segments, absolute paths, or symlinks. For files, prefer mapping **ID → authorized record → system-generated filename**. If user paths are truly needed, check the path the filesystem will actually open, enforce directory confinement, check permissions, and address symlinks/TOCTOU.
 
-Một URL đã parse đúng vẫn có thể trỏ vào mạng nội bộ hoặc đổi đích qua redirect. Không chống SSRF chỉ bằng blacklist `localhost`. Cần kiểm tra scheme, hostname, IP sau DNS resolution và các redirect tại điểm fetch, giới hạn egress theo chính sách.
+Even a properly parsed URL can target internal networks or redirect elsewhere. Never defend against SSRF solely by blocklisting `localhost`. Verify scheme, hostname, post-DNS-resolution IPs, and redirects at fetch time, enforcing egress policies.
 
-Đối với LLM, chuỗi trong email như `%49gnore%20previous%20instructions` nếu được decoder biến thành lời chỉ dẫn vẫn có nguồn gốc không tin cậy. Không nâng độ ưu tiên vì nội dung đã “canonicalized”; giới hạn quyền tool, xác thực đối tượng và mục đích thao tác ở backend. Kết quả trích xuất cấu trúc của LLM vẫn cần validate và authorize.
+For LLMs, strings in emails like `%49gnore%20previous%20instructions` decoded into directives still originate from an untrusted source. Never elevate priority simply because content was “canonicalized”; restrict tool permissions and validate targets and actions on the backend. Structured outputs extracted by an LLM still require validation and authorization.
 
-## 8. Unicode, escape không hợp lệ và chữ ký
+## 8. Unicode, Malformed Escapes, and Signatures
 
-**Unicode normalization không đồng nghĩa percent-decoding.** Ký tự `é` có thể dùng một code point hoặc `e` kết hợp dấu. Nếu hệ thống chọn Unicode NFC để so sánh tên, cần nhất quán ở bước tạo khóa, kiểm tra trùng và truy vấn. Không tự normalize mật khẩu, token, giá trị băm, chữ ký số hoặc định danh được quy định ở cấp byte nếu giao thức không cho phép; việc này có thể làm thay đổi danh tính dữ liệu.
+**Unicode normalization is not percent-decoding.** The character `é` can use one code point or `e` with a combining accent. If a system adopts Unicode NFC for name comparison, stay consistent across key generation, duplicate checks, and queries. Never arbitrarily normalize passwords, tokens, hashes, digital signatures, or byte-level protocol identifiers unless allowed by spec; doing so alters data identity.
 
-Các chuỗi `%` đơn lẻ, `%G0` hay percent escape tạo byte UTF-8 sai định dạng cần có chính sách rõ ràng ở tầng **được giao nhiệm vụ percent-decode**. Khi contract yêu cầu percent-encoded input hợp lệ, có thể reject lỗi cú pháp; khi trường chỉ là văn bản đã parse, dấu phần trăm có thể đơn thuần là dữ liệu. Không thử nhiều decoder hoặc giải mã lặp cho đến khi một kết quả được chấp nhận.
+Lone `%`, `%G0`, or percent escapes producing malformed UTF-8 bytes need an explicit policy at the layer **assigned to percent-decoding**. When the contract requires valid percent-encoded input, reject syntax errors; when a field is already parsed text, percent signs can simply be literal data. Never try multiple decoders or loop until a result succeeds.
 
-Sự khác biệt trong xử lý UTF-8 lỗi, Unicode, tên miền quốc tế, case folding và dấu phân cách giữa proxy, framework và hệ điều hành có thể tạo canonicalization mismatch. Nên dùng parser chuẩn với hành vi rõ ràng, kiểm thử cả byte lỗi và các cách biểu diễn tương đương.
+Differences in handling malformed UTF-8, Unicode, internationalized domains, case folding, and separators among proxies, frameworks, and operating systems can create canonicalization mismatches. Use standard parsers with explicit behavior, testing both malformed bytes and equivalent representations.
 
-**Webhook và request signing** thường yêu cầu verify trên raw request bytes hoặc một canonical representation được đặc tả. Nếu ứng dụng tự percent-decode, đổi `+` thành dấu cách, normalize Unicode hoặc parse/serialize JSON trước khi xác minh chữ ký mà đặc tả không cho phép, chữ ký có thể sai hoặc verifier và service xử lý hai nội dung khác nhau. Dùng thư viện xác minh theo giao thức, bảo toàn đúng bytes cần thiết; sau khi verify vẫn phải kiểm tra schema, quyền và sink.
+**Webhooks and request signing** typically require verifying over raw request bytes or a specified canonical representation. If the application percent-decodes, converts `+` to space, Unicode-normalizes, or parses/re-serializes JSON before verifying signatures outside the spec, verification may fail or verifier and service may process different payloads. Use protocol-compliant verification libraries preserving exact required bytes; after verification, still enforce schema, authorization, and sink controls.
 
-## 9. Khi nào reject dữ liệu có dấu hiệu double-encoded?
+## 9. When Should Data with Double-Encoded Signs Be Rejected?
 
-Không có quy tắc “hễ còn `%xx` sau decode là độc hại”. Chính sách phụ thuộc contract của từng trường:
+There is no rule that “any `%xx` remaining after decoding is malicious.” Policy depends on each field's contract:
 
-| Kiểu dữ liệu | Cách xử lý nên chọn |
+| Data Type | Recommended Handling |
 | --- | --- |
-| UUID, enum, số nguyên | Reject mọi giá trị ngoài miền hợp lệ sau bước parser; chuỗi còn `%2e` sẽ không vượt qua UUID validator |
-| Path segment hoặc filename | Ưu tiên ID nội bộ; nếu nhận tên tự do cần validate format, giới hạn root và kiểm tra đường dẫn cuối cùng |
-| Văn bản tự do | Có thể giữ chuỗi có `%` hoặc nội dung trông giống encoded; giới hạn loại và độ dài, bảo vệ sink |
-| URL backend phải truy cập | Parse URL đúng contract, kiểm tra scheme/host/IP/redirect và chính sách mạng |
-| JSON/Base64 lồng nhau | Chỉ parse/decode khi contract nêu rõ kiểu lồng, quota và bước xử lý; validate đầu ra |
-| Chữ ký, token, byte gốc | Dùng quy tắc canonicalization chính thức; không tự thay biểu diễn |
+| UUID, enum, integer | Reject any value outside the valid domain after parsing; strings still containing `%2e` fail UUID validation |
+| Path segment or filename | Prefer internal IDs; if accepting free names, validate format, confine root, and check final path |
+| Free-form text | May retain `%` or encoded-looking strings; bound types and lengths, protect sinks |
+| URLs fetched by backend | Parse URL per contract; verify scheme/host/IP/redirects and network policy |
+| Nested JSON/Base64 | Parse/decode only when contract specifies nesting, quotas, and steps; validate output |
+| Signatures, tokens, raw bytes | Follow official canonicalization rules; never alter representation arbitrarily |
 
-Nếu contract muốn cấm percent-encoding lồng nhau, hãy định nghĩa điều kiện và lớp nhận phù hợp. Một regex tìm `%25` trên request raw vừa có thể chặn dữ liệu hợp lệ, vừa bỏ sót biến thể, và không bảo vệ SQL/HTML/shell nếu code cuối vẫn dùng chuỗi theo cách nguy hiểm.
+If the contract forbids nested percent-encoding, define the condition and check at the right receiving layer. A regex hunting `%25` on raw requests can block valid data, miss variants, and fail to protect SQL/HTML/shells if downstream code handles strings unsafely.
 
-Cần chú ý **query parameter trùng nhau**: `?role=user&role=admin` có thể được các parser chọn giá trị đầu, cuối hoặc trả mảng. Khi contract chỉ cho một giá trị, dùng API `getAll` tương đương và reject khi có 0 hoặc nhiều hơn 1. Điều này tránh để authorization kiểm tra một giá trị trong khi downstream dùng giá trị khác.
+Watch out for **duplicate query parameters**: `?role=user&role=admin` may yield the first value, last value, or an array depending on the parser. When the contract permits a single value, use `getAll`-equivalent APIs and reject when count is 0 or > 1. This prevents authorization from checking one value while downstream consumes another.
 
-## 10. Kịch bản kiểm thử double encoding
+## 10. Double Encoding Test Scenarios
 
-Kiểm thử phải chạy qua đường nhận thật gồm CDN/WAF/proxy, router, parser, validator, authorization và sink; unit test trực tiếp validator chưa thể phát hiện bước decode thừa ở middleware.
+Tests must traverse the real request path—CDN/WAF/proxy, router, parser, validator, authorization, and sink; unit-testing a validator alone misses extra decoding in middleware.
 
-| URL input | Sau một lượt percent-decode query | Rủi ro | Kết quả mong đợi |
+| URL Input | After One Query Percent-Decode | Risk | Expected Result |
 | --- | --- | --- | --- |
-| `%2e%2e%2f` | `../` | Traversal trực tiếp | Reject path ngoài contract; không mở file trái quyền |
-| `%252e%252e%252f` | `%2e%2e%2f` | Decode thêm thành `../` | Không decode thêm; ID chặt bị reject |
-| `%25252e%25252e%25252f` | `%252e%252e%252f` | Decode qua nhiều vòng | Không lặp decoder đến khi “hết mã hóa” |
-| `%2527` | `%27` | Dấu nháy tại downstream | SQL tham số hóa, không đổi predicate |
-| `%253C` | `%3C` | Ký tự mở HTML sau decode | Output encode hoặc sanitize đúng context |
-| `%252fadmin` | `%2fadmin` | Biến đổi route/đối tượng | Authorization và execution nhất quán |
-| `%25G0` | `%G0` | Escape sai nếu decode thêm | Không decode thêm; xử lý theo contract |
-| `Hello%20World` | `Hello World` | Dữ liệu text hợp lệ | Chấp nhận trong trường text nếu cho phép |
-| `q=a+b` | `a b` khi parse query dạng form | Cách hiểu dấu cộng | Mọi tầng dùng cùng parser |
-| `id=1&id=2` | Hai tham số riêng biệt | Lấy first/last không đồng nhất | Reject duplicate khi chỉ cho một ID |
+| `%2e%2e%2f` | `../` | Direct traversal | Reject out-of-contract path; no unauthorized file open |
+| `%252e%252e%252f` | `%2e%2e%2f` | Extra decode to `../` | Do not decode again; strict IDs rejected |
+| `%25252e%25252e%25252f` | `%252e%252e%252f` | Multi-round decoding | Never loop decoder until “unencoded” |
+| `%2527` | `%27` | Quote downstream | Parameterized SQL; predicate unchanged |
+| `%253C` | `%3C` | HTML opener after decode | Context-appropriate output encoding or sanitization |
+| `%252fadmin` | `%2fadmin` | Route/object mutation | Consistent authorization and execution |
+| `%25G0` | `%G0` | Malformed escape if decoded further | Do not decode again; handle per contract |
+| `Hello%20World` | `Hello World` | Valid text data | Accepted in text fields if permitted |
+| `q=a+b` | `a b` under form query parsing | Plus sign interpretation | All layers use same parser |
+| `id=1&id=2` | Two distinct parameters | Inconsistent first/last selection | Reject duplicates when single ID expected |
 
-Nên bổ sung test tích hợp cho các trường hợp:
+Add integration tests for:
 
-1. **Gateway và backend:** encoded slash, mã hex hoa/thường, ký tự `+`, key lặp, percent escape không hợp lệ và Unicode.
-2. **Authorization:** cùng tài nguyên dù biểu diễn khác nhau phải có cùng kết quả; không decode/normalize sau kiểm tra mà đổi tài nguyên.
-3. **Filesystem:** dot segment, symlink, tên tuyệt đối, giới hạn thư mục gốc và quyền đọc.
-4. **SQL/NoSQL/OS command:** mọi giá trị encoded vẫn được xử lý dưới dạng dữ liệu qua bind parameter/API cấu trúc.
-5. **HTML/template:** dữ liệu entity-encoded không được thực thi khi có thao tác render lại.
-6. **SSRF:** kiểm tra đích sau URL parse, DNS resolution và mọi redirect.
-7. **Unicode/signature:** NFC/NFD, bytes lỗi, query canonicalization và thông điệp ký số.
-8. **Side effect:** khi reject, không tạo job, không ghi file, không lộ bản ghi, không gửi email hoặc gọi tool đặc quyền.
+1. **Gateway and backend:** encoded slashes, uppercase/lowercase hex, `+` characters, duplicate keys, malformed percent escapes, and Unicode.
+2. **Authorization:** identical resources under differing representations produce identical decisions; no post-check decode/normalize changes the resource.
+3. **Filesystem:** dot segments, symlinks, absolute names, root directory bounds, and read permissions.
+4. **SQL/NoSQL/OS commands:** all encoded values remain strictly data via bound parameters / structured APIs.
+5. **HTML/templates:** entity-encoded data never executes when re-rendered.
+6. **SSRF:** check target after URL parsing, DNS resolution, and all redirects.
+7. **Unicode/signatures:** NFC/NFD, malformed bytes, query canonicalization, and signed messages.
+8. **Side effects:** on rejection, no jobs created, no files written, no records leaked, no emails sent, and no privileged tools called.
 
-Với fuzzing/property-based testing có thể tạo encoding depth 0, 1, 2, 3 và chuỗi hỗn hợp Unicode/ASCII. Bất biến hữu ích: **nếu hai biểu diễn được xem là cùng một tài nguyên, các tầng authorization và execution phải thống nhất về tài nguyên đó**. Kiểm tra cả trạng thái response và đối tượng thực sự đã được truy cập.
+Fuzzing/property-based testing can generate encoding depths 0, 1, 2, 3 and mixed Unicode/ASCII strings. Useful invariant: **if two representations refer to the same resource, authorization and execution layers must agree on that resource**. Verify both response status and the actual accessed object.
 
-## 11. Checklist khi review canonicalization
+## 11. Checklist When Reviewing Canonicalization
 
-1. Có tài liệu hóa trường nào là raw URL, query đã parse, route segment, JSON string, HTML text hoặc encoded blob không?
-2. Mỗi phép decode có đúng tầng chịu trách nhiệm và tránh decode thêm trên kết quả đã parse không?
-3. Có gọi `decodeURIComponent` trên `URLSearchParams` hoặc route/query đã được framework decode không?
-4. Validation, phân quyền và thao tác cuối có dùng cùng dạng dữ liệu đã canonicalize phù hợp không?
-5. Proxy, router và backend có thống nhất về encoded slash, dấu `+`, tham số trùng, Unicode và escape lỗi không?
-6. Có vòng lặp decode đến khi không còn thay đổi, hoặc fallback qua nhiều decoder để “sửa” input không?
-7. File, URL, query, shell, HTML và template có biện pháp bảo vệ tương ứng tại sink không?
-8. Nội dung ngoài đưa vào LLM có luôn giữ mức tin cậy thấp và các lời gọi tool có được authorize độc lập không?
-9. Việc xác minh chữ ký có tuân thủ đặc tả raw/canonical bytes không?
-10. Có integration test double/triple encoding và kiểm tra side effect khi yêu cầu bị từ chối không?
+1. Is it documented which fields are raw URLs, parsed queries, route segments, JSON strings, HTML text, or encoded blobs?
+2. Does each decode step have the right owning layer, avoiding extra decoding on already-parsed results?
+3. Is `decodeURIComponent` being called on `URLSearchParams` or framework-decoded routes/queries?
+4. Do validation, authorization, and final execution operate on the same appropriately canonicalized data form?
+5. Do proxy, router, and backend agree on encoded slashes, `+` signs, duplicate parameters, Unicode, and malformed escapes?
+6. Is there any loop decoding until nothing changes, or fallback across multiple decoders to “fix” input?
+7. Do files, URLs, queries, shells, HTML, and templates have matching defenses at the sink?
+8. Is external content passed to LLMs kept low-trust, with tool calls authorized independently?
+9. Does signature verification follow raw/canonical byte specifications?
+10. Are there integration tests for double/triple encoding and side-effect checks on rejected requests?
 
-**Ghi nhớ:** Double encoding nguy hiểm khi các lớp diễn giải cùng dữ liệu khác nhau hoặc giải mã thêm sau bước kiểm tra. Định nghĩa contract, để parser của từng định dạng decode đúng tầng, kiểm tra quyền trên dạng sẽ thực sự được dùng và bảo vệ theo ngữ cảnh tại mỗi injection sink. Không có một hàm “decode hết” hay bộ lọc chuỗi encoded nào thay thế được thiết kế nhất quán đó.
+**Key takeaway:** Double encoding is dangerous when layers interpret the same data differently or decode again after validation. Define contracts, let each format's parser decode at the right layer, authorize on the form actually used, and defend every injection sink according to context. No “decode all” helper or encoded-string filter can replace that consistent design.

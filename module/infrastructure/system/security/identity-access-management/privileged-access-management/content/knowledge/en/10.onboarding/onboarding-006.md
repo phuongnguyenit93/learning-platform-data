@@ -1,338 +1,338 @@
-# Onboard service account vào PAM
+# Onboarding Service Accounts into PAM
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Service account là danh tính được ứng dụng, dịch vụ, tác vụ nền hoặc công cụ tự động hóa sử dụng để xác thực và thực hiện công việc. Tài khoản này có thể nằm trên hệ điều hành, cơ sở dữ liệu, thư mục danh tính hoặc nền tảng cloud; cơ chế xác thực có thể là mật khẩu, khóa, chứng thư, token hoặc danh tính workload do nền tảng cấp.
+A service account is an identity used by an application, service, background job, or automation tool to authenticate and perform work. This account may reside on an operating system, database, identity directory, or cloud platform; authentication mechanisms may include passwords, keys, certificates, tokens, or platform-issued workload identities.
 
-Trong bối cảnh quản lý truy cập đặc quyền (Privileged Access Management — PAM), onboard service account là đưa danh tính, quyền và vòng đời credential của nó vào một quy trình kiểm soát có chủ sở hữu, có bằng chứng và không làm gián đoạn các workload đang phụ thuộc.
+In the context of Privileged Access Management (PAM), onboarding a service account means bringing its identity, privileges, and credential lifecycle into a controlled workflow with ownership, evidence, and without disrupting dependent workloads.
 
-Không phải mọi service account đều có quyền quản trị. Cần kiểm kê và phân loại theo quyền thực tế; những tài khoản có thể quản trị hạ tầng, đọc dữ liệu nhạy cảm, cấp quyền cho danh tính khác hoặc điều khiển pipeline cần được đánh giá theo tác động tương ứng. Việc tài khoản được gọi là “service” không làm giảm mức rủi ro.
+Not every service account has administrative privileges. Inventory and classify by effective privileges; accounts that can administer infrastructure, read sensitive data, grant privileges to other identities, or control pipelines must be assessed according to their corresponding impact. Calling an account "service" does not reduce its risk level.
 
-Onboarding đạt yêu cầu khi có thể trả lời và kiểm chứng được các câu hỏi:
+Onboarding meets requirements when the following questions can be answered and verified:
 
-- Danh tính phục vụ công việc nào, ai chịu trách nhiệm và những workload nào đang dùng nó?
-- Quyền tối thiểu cần thiết là gì, trên tài nguyên nào và có đường truy cập nào ngoài kiểm soát không?
-- Workload xác thực với PAM hoặc dịch vụ secret bằng cách nào?
-- Credential được cấp, lấy, làm mới, luân chuyển và thu hồi ra sao?
-- Khi chuyển đổi hoặc luân chuyển thất bại, hệ thống phát hiện, khôi phục và xác minh trạng thái thế nào?
-- Bằng chứng nào chứng minh ứng dụng đã hoạt động với cơ chế mới và quyền cũ không còn tồn tại ngoài kế hoạch?
+- Which task does the identity serve, who is accountable, and which workloads use it?
+- What are the minimum required privileges, on which resources, and are there any uncontrolled access paths?
+- How does the workload authenticate to PAM or the secret service?
+- How are credentials issued, retrieved, refreshed, rotated, and revoked?
+- When transition or rotation fails, how does the system detect, recover, and verify state?
+- What evidence proves the application works with the new mechanism and old privileges no longer exist outside the plan?
 
-Chỉ lưu một mật khẩu vào vault chưa hoàn thành những mục tiêu này. Credential có thể vẫn còn trong cấu hình cũ, tài khoản có thể còn quyền quá rộng và không thành phần nào biết cách cập nhật ứng dụng khi mật khẩu thay đổi.
+Merely saving a password in the vault does not achieve these goals. The credential may still sit in old configurations, the account may still retain overly broad privileges, and no component knows how to update the application when the password changes.
 
-## 2. Phân biệt các thành phần cần quản lý
+## 2. Distinguishing Components to Manage
 
-| Khái niệm | Ví dụ | Điều cần ghi nhận |
+| Concept | Example | What Needs to Be Recorded |
 |---|---|---|
-| Service account | Tài khoản cơ sở dữ liệu cho tác vụ đối soát | Định danh ổn định, nơi tồn tại, quyền, trạng thái và chủ sở hữu |
-| Workload sử dụng tài khoản | Một dịch vụ, worker, job định kỳ hoặc pipeline | Môi trường, phiên bản triển khai, số instance và cách lấy credential |
-| Credential | Password, private key, chứng thư hoặc token | Cơ chế cấp, hạn dùng, vị trí lưu và cách thay đổi |
-| Tài nguyên đích | Cụm cơ sở dữ liệu hoặc API quản trị | Phạm vi truy cập, chủ sở hữu và mức nhạy cảm |
-| Danh tính lấy secret | Danh tính workload được PAM xác minh | Điều kiện được dùng secret hoặc mở kết nối |
-| Danh tính luân chuyển | Connector hoặc dịch vụ có quyền đổi credential | Phạm vi được đổi và cách bảo vệ quyền đó |
+| Service account | Database account for reconciliation jobs | Stable identifier, location, privileges, status, and owner |
+| Workload using the account | A service, worker, scheduled job, or pipeline | Environment, deployment version, replica count, and credential retrieval method |
+| Credential | Password, private key, certificate, or token | Issuance mechanism, lifetime, storage location, and replacement method |
+| Target resource | Database cluster or management API | Access scope, owner, and sensitivity level |
+| Secret-retrieval identity | Workload identity verified by PAM | Conditions to use the secret or open connections |
+| Rotation identity | Connector or service permitted to change credentials | Change scope and how that privilege is protected |
 
-Một service account có thể được nhiều workload sử dụng; một workload cũng có thể dùng nhiều tài khoản. Quan hệ này phải được lập thành danh mục thay vì suy đoán từ tên tài khoản. Sự phân biệt còn giúp tránh cấp quyền đổi credential cho chính ứng dụng chỉ cần quyền sử dụng credential.
+One service account may be used by multiple workloads; one workload may also use multiple accounts. This relationship must be cataloged rather than guessed from account names. This distinction also prevents granting credential-change rights to an application that only needs credential-usage rights.
 
-Việc đổi tên tài khoản hoặc chuyển vị trí lưu secret không tự loại bỏ quyền hiện hữu. Cần đối chiếu trạng thái tại hệ thống đích, nơi workload chạy và những đường truy cập liên quan.
+Renaming an account or moving secret storage locations does not automatically remove existing privileges. Reconcile state at the target system, where workloads run, and across related access paths.
 
-## 3. Chốt chủ sở hữu, trách nhiệm và phạm vi thay đổi
+## 3. Finalizing Ownership, Responsibilities, and Change Scope
 
-Trước khi sửa cơ chế xác thực, cần chỉ định một chủ sở hữu chịu trách nhiệm về mục đích sử dụng và vòng đời tài khoản. Một địa chỉ nhóm không có người trực hoặc quyền quyết định rõ ràng thường không đủ cho việc xử lý sự cố.
+Before modifying authentication mechanisms, designate an owner accountable for usage purpose and account lifecycle. A group email without on-call personnel or clear decision authority is typically insufficient for incident handling.
 
-| Vai trò | Trách nhiệm trong onboarding |
+| Role | Responsibility in Onboarding |
 |---|---|
-| Chủ ứng dụng hoặc dịch vụ | Xác nhận nhu cầu nghiệp vụ, dependency, cách kiểm tra chức năng và phương án khôi phục |
-| Chủ tài nguyên đích | Phê duyệt quyền, hỗ trợ thay đổi credential và xác minh quyền tại đích |
-| Đội PAM | Cấu hình đối tượng quản lý, policy, connector, quyền lấy secret và theo dõi rotation |
-| Đội vận hành triển khai | Thay cấu hình workload, rollout, kiểm tra instance/job và xử lý lỗi ứng dụng |
-| Đội an toàn thông tin | Rà soát đặc quyền, ngoại lệ, bằng chứng và yêu cầu ứng phó sự cố theo phạm vi |
+| Application or service owner | Confirms business need, dependencies, functional test methods, and recovery plans |
+| Target resource owner | Approves privileges, assists with credential changes, and verifies target-side privileges |
+| PAM team | Configures managed objects, policies, connectors, secret-retrieval permissions, and monitors rotation |
+| Deployment operations team | Updates workload configs, rolls out changes, verifies instances/jobs, and handles app errors |
+| Information security team | Reviews privileges, exceptions, evidence, and incident response requirements per scope |
 
-Quyền gửi yêu cầu, phê duyệt và thực thi thay đổi cần được phân định theo mức rủi ro. Người có quyền dùng tài khoản dịch vụ không mặc nhiên có quyền xem plaintext secret, sửa policy hoặc tự cấp thêm quyền cho tài khoản.
+Request submission, approval, and change execution permissions must be separated by risk level. Someone permitted to use a service account does not automatically have permission to view plaintext secrets, modify policies, or grant additional privileges to the account.
 
-Phạm vi thay đổi cần nêu rõ môi trường, tài khoản, workload, tài nguyên đích, lịch thực hiện, điều kiện dừng và người quyết định khi phải khôi phục. Các ngoại lệ như ứng dụng chưa hỗ trợ hot reload phải có chủ sở hữu, thời hạn xử lý và biện pháp kiểm soát trong thời gian chờ.
+Change scope must clearly state environment, accounts, workloads, target resources, execution schedule, stop conditions, and the decision-maker when recovery is required. Exceptions such as applications not yet supporting hot reload must have an owner, resolution deadline, and interim compensating controls.
 
-## 4. Kiểm kê dependency trước khi chạm vào credential
+## 4. Inventorying Dependencies Before Touching Credentials
 
-Rủi ro lớn của onboarding là thay credential ở đích trong khi một workload chưa được nhận diện vẫn dùng giá trị cũ. Một tác vụ chỉ chạy cuối tháng có thể không xuất hiện trong quan sát của một ngày.
+A major onboarding risk is changing credentials at the target while an unidentified workload still uses the old value. A job that only runs at month-end may not appear during a single day's observation.
 
-Cần kết hợp thông tin từ chủ ứng dụng, cấu hình triển khai được phép kiểm tra, danh mục tài nguyên và dấu vết xác thực trong khoảng quan sát phù hợp. Log giúp phát hiện sử dụng thực tế nhưng không chứng minh tuyệt đối rằng không còn dependency, nhất là với job ít chạy hoặc hệ thống dự phòng.
+Combine input from application owners, authorized deployment configurations, resource catalogs, and authentication trails over an appropriate observation window. Logs help detect actual usage but do not provide absolute proof no dependencies remain, especially for infrequently run jobs or standby systems.
 
-Những vị trí thường phải đối chiếu gồm:
+Locations commonly needing cross-checking include:
 
-- Dịch vụ hệ điều hành, application pool, container và các replica.
-- Scheduled task, batch, cron, job cuối kỳ và tác vụ khôi phục.
-- Connection pool, tiến trình giữ kết nối lâu và bộ nhớ đệm credential.
-- Pipeline CI/CD, công cụ triển khai, tích hợp với đối tác và script vận hành.
-- Hệ thống dự phòng, vùng khôi phục thảm họa và cấu hình khởi động lại.
-- Secret được truyền qua biến môi trường, tệp cấu hình, mount, agent hoặc cơ chế native của nền tảng.
+- OS services, application pools, containers, and replicas.
+- Scheduled tasks, batches, cron jobs, period-end jobs, and recovery tasks.
+- Connection pools, long-lived connection processes, and credential caches.
+- CI/CD pipelines, deployment tools, partner integrations, and operational scripts.
+- Standby systems, disaster recovery regions, and restart configurations.
+- Secrets passed via environment variables, config files, mounts, agents, or platform-native mechanisms.
 
-Ví dụ một bảng dependency:
+Example of a dependency table:
 
-| Consumer | Thời điểm sử dụng | Cách nhận credential hiện tại | Cách cập nhật cần xác minh |
+| Consumer | Usage Timing | Current Credential Retrieval Method | Update Mechanism to Verify |
 |---|---|---|---|
-| Dịch vụ đối soát, 3 replica | Liên tục | Cấu hình khi khởi động | Reload có hỗ trợ không, hay phải rolling restart? |
-| Job tổng hợp cuối ngày | Theo lịch | Secret được inject khi tạo job | Job mới có lấy phiên bản mới không? |
-| Job cuối tháng | Ít chạy | Cấu hình riêng | Có môi trường kiểm tra hoặc lần chạy kiểm chứng phù hợp không? |
-| Hệ thống dự phòng | Khi chuyển vùng | Bản cấu hình được đồng bộ | Quyền lấy secret và cơ chế nhận bản mới đã được triển khai chưa? |
+| Reconciliation service, 3 replicas | Continuous | Config at startup | Is reload supported, or is a rolling restart required? |
+| End-of-day aggregation job | Scheduled | Secret injected at job creation | Does a new job pick up the new version? |
+| Month-end job | Infrequent | Separate configuration | Is there a suitable test environment or verification run? |
+| Standby system | During failover | Synchronized config copy | Have secret-retrieval permissions and update mechanisms been deployed? |
 
-Trong bảng làm việc, chỉ ghi định danh hoặc tham chiếu secret; không ghi giá trị credential. Nếu phát hiện secret trong source code, log hoặc artifact cũ, cần xử lý việc lộ credential theo quy trình phù hợp. Chỉ xóa chuỗi khỏi phiên bản hiện tại không làm các bản sao đã lộ mất hiệu lực.
+In working tables, record only secret identifiers or references; do not record credential values. If secrets are discovered in source code, logs, or old artifacts, handle credential exposure per appropriate workflow. Merely deleting the string from the current version does not invalidate already exposed copies.
 
-### Hồ sơ tài khoản tối thiểu
+### Minimum Account Profile
 
-Một hồ sơ onboarding nên có ID tài khoản, loại danh tính, môi trường, chủ sở hữu, mức nhạy cảm, quyền thực tế, danh sách consumer, tham chiếu credential, cơ chế xác thực workload, cách rotation và cách thu hồi. Hồ sơ cũng cần ngày rà soát, trạng thái ngoại lệ và bằng chứng nghiệm thu.
+An onboarding profile should include account ID, identity type, environment, owner, sensitivity level, effective privileges, consumer list, credential reference, workload authentication mechanism, rotation method, and revocation method. The profile also needs a review date, exception status, and acceptance evidence.
 
-Không nên giữ một tài khoản dùng chung cho production và development chỉ vì tiện tích hợp. Tách theo môi trường, ứng dụng hoặc phạm vi quyền giúp giảm ảnh hưởng khi credential bị lộ và cho phép luân chuyển độc lập. Việc tách cần được kiểm tra tại đích, không chỉ bằng cách tạo hai bản ghi secret cùng trỏ đến một tài khoản toàn quyền.
+Do not keep a shared account for both production and development merely for integration convenience. Separating by environment, application, or privilege scope limits impact if a credential is compromised and allows independent rotation. Separation must be verified at the target, not merely by creating two secret records pointing to the same full-privilege account.
 
-## 5. Chọn mô hình cấp và sử dụng credential
+## 5. Selecting a Credential Issuance and Usage Model
 
-Không phải tài khoản nào cũng nên được onboard theo cùng một cách. Cần xem khả năng của nền tảng, ứng dụng và tài nguyên đích trước khi quyết định.
+Not every account should be onboarded the same way. Assess platform, application, and target resource capabilities before deciding.
 
-| Mô hình | Khi phù hợp | Điều phải kiểm chứng |
+| Model | When Appropriate | What Must Be Verified |
 |---|---|---|
-| Danh tính workload hoặc danh tính dịch vụ do nền tảng quản lý | Nền tảng và đích hỗ trợ, quan hệ tin cậy kiểm soát được | Ràng buộc workload, audience, phạm vi và vòng đời token |
-| Credential động, thời hạn ngắn | Đích và dịch vụ cấp phát hỗ trợ | Tạo quyền, TTL, gia hạn, thu hồi, tác động đến kết nối và quyền tồn dư |
-| Credential tĩnh được vault quản lý và luân chuyển | Ứng dụng hoặc đích cần một tài khoản/password hay khóa tồn tại lâu hơn | Phân phối bản mới, khả năng reload và đồng bộ trạng thái hai phía |
-| Broker hoặc proxy kết nối thay | Giao thức và ứng dụng cho phép | Không cần trả secret cho consumer, nhưng vẫn phải ràng buộc danh tính và quyền tại đích |
-| Cơ chế tương thích cho ứng dụng cũ | Chưa thể tích hợp theo mô hình khác | Tệp/agent/sidecar được bảo vệ, quyền đọc giới hạn, cập nhật và khởi động lại có kiểm soát |
+| Platform-managed workload or service identity | Supported by platform and target, with controllable trust | Workload binding, audience, scope, and token lifecycle |
+| Dynamic, short-lived credentials | Supported by target and issuing service | Privilege creation, TTL, renewal, revocation, impact on connections and residual rights |
+| Vault-managed and rotated static credentials | Application or target requires a longer-lived account/password or key | Distributing new versions, reload capability, and two-way state sync |
+| Broker or connection-proxying intermediary | Allowed by protocol and application | No need to return secrets to consumers, yet must bind identity and target privileges |
+| Compatibility mechanism for legacy apps | Cannot yet integrate via other models | Protected file/agent/sidecar, restricted read permissions, controlled updates and restarts |
 
-Danh tính workload có thể giảm nhu cầu lưu secret khởi tạo lâu dài. Tuy nhiên, nó vẫn cần chính sách tin cậy, giới hạn tài nguyên và kiểm soát vòng đời. Một token ngắn hạn cấp quyền quá rộng vẫn có thể gây tác động lớn trong thời gian còn hiệu lực.
+Workload identities can reduce the need to store long-lived bootstrap secrets. However, they still require trust policies, resource boundaries, and lifecycle controls. A short-lived token granting overly broad privileges can still cause major impact while valid.
 
-Nếu phải dùng một secret để lấy secret khác, cần quản lý cả secret khởi tạo: ai nhận, lưu ở đâu, hạn dùng, rotation và thu hồi. Không nên chuyển mật khẩu cơ sở dữ liệu vào vault rồi để credential truy cập vault có quyền đọc toàn bộ kho nằm cố định trong image ứng dụng.
+If a secret must be used to retrieve another secret, manage the bootstrap secret too: who receives it, where it is stored, lifetime, rotation, and revocation. Do not move a database password into the vault only to leave a credential with full vault-read privileges hardcoded in the application image.
 
-## 6. Thiết kế quyền tối thiểu cho cả ứng dụng và cơ chế PAM
+## 6. Designing Least Privilege for Both Applications and PAM Mechanisms
 
-Phải phân quyền ở hai lớp: **quyền của workload đối với PAM/secret** và **quyền của service account tại tài nguyên đích**. Thu hẹp một lớp không bù cho lớp còn lại quá rộng.
+Permissions must be enforced at two layers: **workload permissions toward PAM/secrets** and **service account privileges at the target resource**. Narrowing one layer does not compensate for the other being overly broad.
 
-Ví dụ, workload chỉ được đọc đúng một secret nhưng secret đó thuộc tài khoản quản trị toàn bộ cơ sở dữ liệu thì phạm vi tác động vẫn rất lớn. Ngược lại, tài khoản tại đích chỉ có quyền đọc một bảng nhưng workload có thể lấy secret của nhiều tài khoản khác cũng không đáp ứng least privilege.
+For example, if a workload can read only one secret yet that secret belongs to an administrator account for the entire database, the blast radius remains huge. Conversely, if the target account only has read access to one table yet the workload can retrieve secrets for many other accounts, that also fails least privilege.
 
-Thiết kế quyền nên xác định:
+Privilege design should specify:
 
-- Workload nào được dùng credential nào, trong môi trường nào và để kết nối đến đâu.
-- Có thực sự cần trả plaintext secret hay broker có thể thực hiện kết nối thay.
-- Hành động tại đích: đọc, ghi, gọi thủ tục, quản trị schema hoặc thao tác hạ tầng nào.
-- Có cho đăng nhập tương tác, mở shell hoặc dùng tài khoản từ nguồn mạng khác không.
-- Danh tính nào được thay credential và danh tính nào được sửa policy hoặc xóa đối tượng quản lý.
-- Cách cấp quyền tạm JIT hoặc giới hạn tác vụ tương đương JEA khi công việc và nền tảng hỗ trợ.
+- Which workload may use which credential, in which environment, and to connect where.
+- Whether returning a plaintext secret is genuinely needed or a broker can proxy connections instead.
+- Actions at the target: which reads, writes, stored procedure calls, schema admin, or infrastructure operations.
+- Whether interactive login, shell access, or using the account from other network sources is permitted.
+- Which identity may rotate credentials and which identity may edit policies or delete managed objects.
+- How temporary JIT privileges or JEA-equivalent task restrictions are granted when supported by the task and platform.
 
-Service account chạy nền thường không thể thực hiện MFA tương tác cho mỗi lần truy cập. Thay vì tạo ngoại lệ chung, cần dùng cơ chế xác thực máy phù hợp, ràng buộc workload và quyền tối thiểu. Người quản trị thao tác onboarding, sửa policy hoặc dùng đường khẩn cấp vẫn chịu kiểm soát xác thực dành cho con người.
+Background service accounts typically cannot perform interactive MFA per access. Instead of creating a blanket exception, use appropriate machine authentication, workload binding, and minimum privileges. Administrators performing onboarding, editing policies, or using emergency paths remain subject to human authentication controls.
 
-Không nên cấm đăng nhập hoặc gỡ quyền trước khi biết ứng dụng phụ thuộc gì. Trước hết xác định nhu cầu thật, kiểm tra quyền cần thiết, sau đó triển khai thay đổi có kiểm chứng. Nếu còn một quyền rộng chưa thể bỏ, ghi rõ lý do, tác động, người chịu trách nhiệm và kế hoạch giảm quyền.
+Do not block logins or strip privileges before knowing what the application depends on. First determine real needs, test required privileges, then roll out verified changes. If a broad privilege cannot yet be removed, document the reason, impact, owner, and privilege-reduction plan.
 
-## 7. Thiết kế đường tích hợp và chính sách vận hành
+## 7. Designing the Integration Path and Operational Policies
 
 ```mermaid
 flowchart LR
-    W[Workload] -->|Danh tính workload được kiểm chứng| P[Policy / broker]
-    P -->|Chỉ cho dùng secret đúng phạm vi| V[Vault / dịch vụ credential]
-    V -->|Credential hoặc kết nối theo mô hình| W
-    W -->|Quyền tối thiểu| T[Tài nguyên đích]
-    R[Dịch vụ rotation] --> V
-    R -->|Đổi credential qua connector| T
-    P --> A[Bằng chứng truy cập]
+    W[Workload] -->|Verified workload identity| P[Policy / broker]
+    P -->|Allows using only scoped secret| V[Vault / credential service]
+    V -->|Credential or connection per model| W
+    W -->|Least privilege| T[Target resource]
+    R[Rotation service] --> V
+    R -->|Changes credential via connector| T
+    P --> A[Access evidence]
     R --> A
     T --> A
 ```
 
-Sơ đồ minh họa mô hình workload nhận credential. Với mô hình broker kết nối thay, broker nằm trên đường đến đích và workload không nhất thiết nhận giá trị secret.
+The diagram illustrates the model where the workload receives credentials. In a connection-proxying broker model, the broker sits on the path to the target and the workload does not necessarily receive secret values.
 
-Trước khi chuyển đổi, cần quyết định các hành vi sau:
+Before cutover, decide the following behaviors:
 
-| Tình huống | Câu hỏi thiết kế |
+| Scenario | Design Question |
 |---|---|
-| Khởi động ứng dụng | Lấy credential trước khi sẵn sàng hay lấy theo nhu cầu? Lỗi thì báo trạng thái gì? |
-| Secret hết hạn hoặc thay đổi | Có reload được không, ai kích hoạt và kết nối cũ xử lý thế nào? |
-| Vault tạm thời không sẵn sàng | Có cho dùng bản đệm không, trong bao lâu và điều kiện nào phải dừng? |
-| Nhiều replica cùng làm mới | Có tránh đồng loạt gọi lại gây quá tải và dùng sai phiên bản không? |
-| Lỗi xác thực ở đích | Có giới hạn retry để tránh khóa tài khoản và có cảnh báo phân biệt nguyên nhân không? |
-| Thu hồi khẩn cấp | Chặn cấp mới, xử lý bản đệm, token, phiên và kết nối đang hoạt động ra sao? |
+| Application startup | Fetch credential before readiness or on demand? What status is reported on failure? |
+| Secret expires or changes | Is reload possible, who triggers it, and how are existing connections handled? |
+| Vault temporarily unavailable | Is a cache allowed, for how long, and under what conditions must it stop? |
+| Multiple replicas refresh together | How to avoid simultaneous refetching causing overload and using mismatched versions? |
+| Target authentication failure | Are retries bounded to prevent lockout and do alerts distinguish causes? |
+| Emergency revocation | How are new issuances blocked, and how are caches, tokens, sessions, and active connections handled? |
 
-Không coi lỗi lấy secret là lý do chuyển sang một mật khẩu mặc định hoặc tài khoản dự phòng toàn quyền. Nếu dùng cache, phải xác định quyền bảo vệ cache, thời hạn sử dụng, cách nhận thay đổi và hành vi khi credential đã bị thu hồi. Bản đệm còn dùng được tại đích cũng có thể kéo dài thời gian truy cập ngoài mong muốn.
+Do not treat a secret-retrieval error as a reason to fall back to a default password or full-privilege backup account. If caching is used, define cache protection permissions, TTL, update reception mechanism, and behavior when a credential is revoked. A cache still accepted at the target can also prolong access unexpectedly.
 
-Credential không nên được đưa vào tham số dòng lệnh, log chẩn đoán hoặc thông báo lỗi. Biến môi trường cũng không mặc nhiên là nơi lưu bí mật an toàn; cần xem khả năng lộ qua quyền kiểm tra tiến trình, crash dump, công cụ vận hành và cách triển khai thực tế.
+Credentials should not be placed in command-line arguments, diagnostic logs, or error messages. Environment variables are also not automatically a safe place to store secrets; consider exposure via process inspection permissions, crash dumps, operational tools, and actual deployment methods.
 
-## 8. Quy trình onboarding theo các cổng kiểm tra
+## 8. Onboarding Workflow by Checkpoints
 
-Để tránh coi một bước cấu hình thành công là hoàn thành toàn bộ công việc, có thể dùng những cổng kiểm tra dưới đây. Tên trạng thái là gợi ý quản trị quy trình, không phải schema bắt buộc của một sản phẩm PAM.
+To avoid treating a single configuration step succeeding as completing all work, use the checkpoints below. State names are process governance suggestions, not a mandatory schema of any PAM product.
 
-| Cổng | Công việc | Điều kiện đi tiếp |
+| Checkpoint | Work | Condition to Proceed |
 |---|---|---|
-| Kiểm kê | Nhận diện tài khoản, quyền, consumer và chủ sở hữu | Phạm vi được xác nhận; dependency chưa rõ được xử lý hoặc ghi thành rủi ro cụ thể |
-| Thiết kế | Chọn mô hình xác thực, policy, rotation và khôi phục | Đội ứng dụng, tài nguyên và PAM thống nhất trách nhiệm, điểm dừng |
-| Tích hợp thử | Kiểm tra trong môi trường đại diện phù hợp | Workload xác thực được, quyền đúng và các lỗi chính có hành vi dự kiến |
-| Chuẩn bị chuyển đổi | Tạo cấu hình PAM, quyền workload và kế hoạch rollout | Đủ điều kiện kết nối, giám sát, khôi phục và cửa sổ thay đổi |
-| Chuyển đổi | Chuyển consumer sang cơ chế đã chọn | Từng consumer được xác minh; không báo thành công chỉ dựa vào portal PAM |
-| Xác minh vòng đời | Thử rotation hoặc cơ chế làm mới phù hợp | Credential mới hoạt động, consumer đã cập nhật và credential cũ bị xử lý theo kế hoạch |
-| Bàn giao | Lưu bằng chứng, runbook và lịch rà soát | Có người vận hành chịu trách nhiệm, cảnh báo và ngoại lệ rõ ràng |
+| Inventory | Identify account, privileges, consumers, and owner | Scope confirmed; unclear dependencies resolved or logged as specific risks |
+| Design | Choose authentication model, policies, rotation, and recovery | Application, resource, and PAM teams agree on responsibilities and stop points |
+| Pilot integration | Test in an appropriate representative environment | Workload authenticates, privileges are right, and key failures behave as expected |
+| Cutover prep | Create PAM config, workload permissions, and rollout plan | Connectivity, monitoring, recovery, and change window conditions met |
+| Cutover | Migrate consumers to chosen mechanism | Each consumer verified; do not report success based solely on PAM portal |
+| Lifecycle verification | Test rotation or appropriate refresh mechanism | New credential works, consumers updated, and old credential handled per plan |
+| Handover | Retain evidence, runbooks, and review schedule | Accountable operations contact, alerts, and clear exceptions exist |
 
-### Chuẩn bị đối tượng quản lý
+### Preparing Managed Objects
 
-Khi đưa tài khoản hiện hữu vào vault, cần xác minh đúng danh tính tại đích và khả năng xác thực/đổi credential trước khi kích hoạt tác vụ tự động. Sai ánh xạ hostname, tenant, database hoặc tài khoản có thể khiến một thay đổi tác động nhầm tài nguyên.
+When bringing an existing account into the vault, verify the exact identity at the target and authentication/credential-change capabilities before enabling automated jobs. Mismapped hostnames, tenants, databases, or accounts can cause a change to affect the wrong resource.
 
-Chỉ truyền credential ban đầu bằng kênh được phép, hạn chế người xem và xóa các bản sao tạm theo quy trình. Không đặt giá trị credential vào ticket hoặc tài liệu bàn giao. Những nơi có thể vẫn còn bản sao phải được xử lý như một phần của chuyển đổi.
+Only transmit initial credentials through approved channels, restrict viewers, and delete temporary copies per workflow. Do not put credential values in tickets or handover documents. Locations where copies might remain must be addressed as part of cutover.
 
-### Chuyển đổi consumer
+### Migrating Consumers
 
-Ứng dụng cần dùng tham chiếu và cơ chế lấy secret mới theo thiết kế. Kiểm tra cả đường khởi động mới lẫn đường xử lý đang chạy. Một tiến trình còn giữ kết nối cũ có thể tiếp tục thành công dù cấu hình mới sai; do đó không thể chỉ nhìn tỷ lệ lỗi hiện tại để kết luận đã chuyển đổi đúng.
+Applications must use the designed secret reference and retrieval mechanism. Test both fresh startup paths and running processing paths. A process still holding old connections may continue succeeding even if the new config is wrong; thus current error rates alone cannot conclude proper transition.
 
-Với nhiều replica, có thể rollout theo từng nhóm nếu ứng dụng và mô hình credential hỗ trợ. Nếu chỉ có một mật khẩu hợp lệ tại một thời điểm và ứng dụng không hỗ trợ cập nhật linh hoạt, cần cửa sổ thay đổi hoặc phương án khác đã được kiểm chứng. Không nên hứa chuyển đổi không gián đoạn chỉ vì có vault.
+With multiple replicas, roll out in batches if the application and credential model support it. If only one password is valid at a time and the application does not support flexible updates, a maintenance window or other verified method is required. Do not promise zero-disruption cutover merely because a vault exists.
 
-## 9. Luân chuyển credential mà không làm mất đồng bộ
+## 9. Rotating Credentials Without Losing Synchronization
 
-Rotation là một giao dịch phân tán giữa nơi lưu credential, tài nguyên đích và các consumer. Không nên giả định ba phía thay đổi cùng lúc hoặc có thể rollback nguyên tử.
+Rotation is a distributed transaction across the credential store, target resource, and consumers. Do not assume all three sides change simultaneously or can be atomically rolled back.
 
-Ví dụ một luồng minh họa cho password của tài khoản cơ sở dữ liệu:
+Example of an illustrative flow for a database account password:
 
 ```text
-Xác minh dependency và điều kiện thay đổi
-    -> Ghi nhận tác vụ rotation và trạng thái ban đầu
-    -> Chuẩn bị credential mới trong vùng bảo vệ
-    -> Đổi credential tại đích theo giao thức được hỗ trợ
-    -> Xác minh trạng thái xác thực tại đích
-    -> Cập nhật phiên bản credential được cấp cho consumer
-    -> Consumer reload / nhận phiên bản mới / tái tạo kết nối
-    -> Kiểm tra chức năng và từng nhóm consumer
-    -> Vô hiệu hóa credential cũ nếu còn hiệu lực và theo kế hoạch
-    -> Đối soát, lưu bằng chứng và đóng tác vụ
+Verify dependencies and change conditions
+    -> Record rotation task and initial state
+    -> Prepare new credential in protected area
+    -> Change credential at target via supported protocol
+    -> Verify authentication state at target
+    -> Update credential version issued to consumers
+    -> Consumers reload / receive new version / recreate connections
+    -> Verify functionality and each consumer group
+    -> Invalidate old credential if still valid and per plan
+    -> Reconcile, retain evidence, and close task
 ```
 
-Đây là trình tự tư duy, không phải thứ tự thực hiện bắt buộc cho mọi connector. Một sản phẩm có thể cập nhật các phía theo thứ tự khác. Thiết kế phải chỉ rõ credential nào đang có hiệu lực trong mỗi trạng thái, điều gì xảy ra khi timeout và cách xác minh trước khi thử lại.
+This is a conceptual sequence, not a mandatory execution order for every connector. A product may update sides in a different order. Design must specify which credential is valid in each state, what happens on timeout, and how to verify before retrying.
 
-| Điểm lỗi | Nguy cơ | Hành động cần có trong runbook |
+| Failure Point | Risk | Action Required in Runbook |
 |---|---|---|
-| Đích từ chối đổi credential | Vault hoặc tác vụ có thể giữ bản mới chưa dùng được | Xác minh bản đang hợp lệ; không công bố bản chưa được kiểm chứng |
-| Đích đã đổi nhưng phản hồi bị mất | Không biết thao tác thành công hay chưa | Đối soát theo cơ chế hỗ trợ; tránh đổi tiếp một cách mù quáng |
-| Đích đã đổi, kho secret chưa cập nhật | Consumer nhận bản cũ và bị lỗi | Hạn chế vòng lỗi, khôi phục nhất quán bằng quyền được bảo vệ và xác minh lại |
-| Một replica chưa reload | Một phần ứng dụng tiếp tục dùng bản cũ | Xác định consumer lệch phiên bản, sửa/restart có kiểm soát và theo dõi tác động |
-| Job ít chạy chưa kiểm chứng | Lỗi chỉ xuất hiện sau khi đã đóng thay đổi | Tổ chức kiểm tra đại diện hoặc giữ điều kiện nghiệm thu chưa hoàn tất |
-| Rotation lặp do retry | Thay đổi nhiều lần, consumer không theo kịp | ID tác vụ, khóa/lease phù hợp và xử lý lặp an toàn theo khả năng nền tảng |
+| Target rejects credential change | Vault or task may hold an unusable new copy | Verify currently valid copy; do not publish unverified copy |
+| Target changed but response lost | Unknown whether operation succeeded | Reconcile per supported mechanism; avoid blindly changing again |
+| Target changed, secret store un-updated | Consumers receive old copy and fail | Bound error loops, restore consistency with protected privileges, and re-verify |
+| One replica did not reload | Part of application keeps using old copy | Identify out-of-sync consumer, fix/restart under control, and monitor impact |
+| Infrequent job unverified | Failures appear only after change closed | Organize representative check or keep acceptance condition open |
+| Repeated rotation from retries | Changes multiple times, consumers cannot keep up | Task ID, proper lock/lease, and idempotent handling per platform capability |
 
-Không log giá trị cũ/mới để phục vụ đối soát. Có thể dùng ID phiên bản và trạng thái xác minh, kèm thông tin đủ để người được ủy quyền thực hiện khôi phục qua kênh được bảo vệ.
+Do not log old/new values for reconciliation. Use version IDs and verification status, along with info sufficient for authorized personnel to execute recovery via protected channels.
 
-### Hai credential hoặc hai tài khoản luân phiên
+### Two Credentials or Two Alternating Accounts
 
-Nếu đích hỗ trợ nhiều khóa hoặc credential đồng thời, có thể cấp bản mới, chuyển consumer, kiểm chứng rồi vô hiệu bản cũ. Nếu dùng hai tài khoản luân phiên, phải kiểm soát quyền tương đương và phạm vi truy cập của cả hai. Khoảng chồng lấp làm tăng số credential có thể sử dụng nên cần thời hạn và bằng chứng dọn dẹp.
+If the target supports multiple concurrent keys or credentials, issue the new copy, migrate consumers, verify, then invalidate the old copy. If using two alternating accounts, enforce equivalent privileges and access scopes on both. Overlap windows increase the number of usable credentials, so they need time limits and cleanup evidence.
 
-Không được giả định mọi database, dịch vụ hay giao thức đều hỗ trợ hai password song song. Phương án hai tài khoản cũng có thể làm thay đổi chủ sở hữu đối tượng, dấu vết audit hoặc quota; cần kiểm tra trước khi áp dụng.
+Do not assume every database, service, or protocol supports two parallel passwords. A two-account approach may also alter object ownership, audit trails, or quotas; check before applying.
 
-### Rotation và thu hồi phiên là hai việc khác nhau
+### Rotation and Session Revocation Are Two Different Things
 
-Đổi password hoặc key không bảo đảm đóng mọi kết nối hoặc vô hiệu mọi token đã phát hành. Một connection pool có thể vẫn hoạt động, khiến kiểm tra chức năng chưa phản ánh khả năng đăng nhập bằng credential mới.
+Changing a password or key does not guarantee closing all connections or invalidating all issued tokens. A connection pool may remain operational, causing functional tests to not reflect the ability to log in with the new credential.
 
-Việc kiểm chứng cần bao gồm một kết nối mới được tạo bằng cơ chế mới, với thao tác chức năng tối thiểu phù hợp. Khi cần thu hồi khẩn cấp, phải xử lý riêng phiên, token, quyền và các kết nối đang mở theo khả năng của đích.
+Verification must include a fresh connection established via the new mechanism, with an appropriate minimal functional operation. When emergency revocation is needed, separately handle sessions, tokens, privileges, and open connections per target capabilities.
 
-## 10. Kế hoạch khôi phục và xử lý mất kết nối
+## 10. Recovery Plan and Outage Handling
 
-Runbook cần nêu rõ điều kiện dừng, người có quyền quyết định, cách xác định credential đang có hiệu lực và cách khôi phục dịch vụ. Không nên chờ rotation thất bại mới tìm người giữ quyền thay đổi ở đích.
+Runbooks must specify stop conditions, authorized decision-makers, how to determine the currently valid credential, and how to restore service. Do not wait until rotation fails to locate who holds target-side change permissions.
 
-Cần phân biệt ba tình huống:
+Distinguish three situations:
 
-1. **Chưa thay đổi tại đích:** có thể dừng rollout và tiếp tục cơ chế cũ nếu cơ chế đó còn an toàn, hợp lệ và nằm trong kế hoạch.
-2. **Đã thay đổi tại đích:** quay lại cấu hình ứng dụng cũ có thể vẫn thất bại vì credential cũ không còn hiệu lực. Cần đồng bộ credential hoặc thực hiện thao tác khôi phục được phép tại đích.
-3. **Không xác định kết quả:** giữ trạng thái chưa xác minh, giới hạn retry và đối soát trước. Không báo rollback thành công chỉ vì đã gửi lệnh.
+1. **Not yet changed at target:** can stop rollout and continue the legacy mechanism if it remains safe, valid, and within plan.
+2. **Already changed at target:** reverting to old application configuration may still fail because the old credential is no longer valid. Synchronize credentials or execute an authorized recovery operation at the target.
+3. **Indeterminate outcome:** keep unverified state, limit retries, and reconcile first. Do not report rollback succeeded merely because a command was sent.
 
-Khôi phục không nhất thiết là dùng lại credential cũ. Đích có thể không cho dùng lại, credential có thể đã bị lộ hoặc không còn đáp ứng chính sách. Tùy tình huống, cần cấp một credential mới khác và đưa các consumer về trạng thái nhất quán.
+Recovery is not necessarily reusing the old credential. The target may disallow reuse, the credential may be compromised, or it may no longer meet policy. Depending on the case, issue a different new credential and bring consumers to a consistent state.
 
-Đối với tài khoản phục vụ ứng phó sự cố, đường break-glass phải được thiết kế trước với quyền tối thiểu khả thi, người được ủy quyền, cách bảo vệ credential và bằng chứng sử dụng. Không để mọi workload tự động chuyển sang tài khoản quản trị dự phòng khi PAM không phản hồi.
+For incident response accounts, break-glass paths must be designed upfront with least feasible privilege, authorized personnel, credential protection, and usage evidence. Do not let every workload automatically fail over to a backup admin account when PAM is unresponsive.
 
-Hành vi khi vault hoặc mạng lỗi cũng cần thử trong phạm vi được phép: consumer đang chạy có thể còn dùng kết nối hiện hữu, trong khi một replica khởi động mới không lấy được secret. Giám sát cần phân biệt hai trạng thái để tránh kết luận toàn bộ dịch vụ vẫn sẵn sàng chỉ từ các instance cũ.
+Behavior when the vault or network fails must also be tested within permitted scope: running consumers may continue using existing connections, whereas a newly starting replica cannot fetch secrets. Monitoring must distinguish the two states to avoid concluding the entire service is ready based solely on old instances.
 
-## 11. Kiểm tra trước khi nghiệm thu
+## 11. Pre-Acceptance Checks
 
-Các kiểm tra dưới đây là hướng dẫn cho đội triển khai khi onboard thật; chúng cần được thực hiện trong môi trường và cửa sổ được cho phép. Không cần một bộ lệnh chung cho mọi nền tảng, vì chính cách xác thực và thu hồi phụ thuộc tài nguyên cụ thể.
+The checks below guide deployment teams during real onboarding; they must run in approved environments and windows. A single generic command set is not needed for every platform, because authentication and revocation depend on specific resources.
 
-| Nhóm kiểm tra | Tình huống | Bằng chứng mong đợi |
+| Check Group | Scenario | Expected Evidence |
 |---|---|---|
-| Chức năng | Workload hợp lệ lấy/dùng credential và thực hiện nghiệp vụ cần thiết | Kết quả tại ứng dụng và audit ở đích gắn đúng danh tính |
-| Phân quyền âm | Workload khác hoặc môi trường khác yêu cầu cùng secret | Bị từ chối, không lộ giá trị secret |
-| Quyền tại đích | Thử tác vụ ngoài nhu cầu bằng cách phù hợp | Đích từ chối; việc lấy đúng secret không mở quyền quản trị rộng hơn |
-| Khởi động | Một instance mới khởi động với cấu hình mới | Nhận đúng phiên bản credential và chuyển trạng thái sẵn sàng đúng |
-| Rotation/làm mới | Đổi credential hoặc hết hạn theo mô hình đã chọn | Consumer tạo được kết nối mới; trạng thái các phía nhất quán |
-| Dependency | Replica, job định kỳ và hệ thống dự phòng được kiểm chứng | Có danh sách kết quả cho từng consumer, không chỉ kiểm tra một instance |
-| Lỗi phụ thuộc | Không lấy được secret hoặc không đến được đích | Retry có giới hạn, cảnh báo rõ, không dùng credential mặc định |
-| Thu hồi | Chặn danh tính workload hoặc vô hiệu credential trong tình huống thử phù hợp | Chặn cấp mới và xử lý quyền/phiên còn sống theo thiết kế |
-| Bằng chứng | Truy từ sự kiện sử dụng đến đối tượng PAM và chủ sở hữu | Có định danh liên kết, mốc thời gian và trạng thái thực thi |
+| Functionality | Valid workload retrieves/uses credential and performs needed business logic | Application outcome and target audit tied to right identity |
+| Negative authorization | Another workload or environment requests the same secret | Denied, without exposing secret value |
+| Target privileges | Attempt out-of-scope task appropriately | Target denies; retrieving right secret does not grant broader admin rights |
+| Startup | A new instance starts with new configuration | Receives right credential version and transitions to ready properly |
+| Rotation/refresh | Change credential or expire per chosen model | Consumers create new connections; states across sides are consistent |
+| Dependencies | Replicas, scheduled jobs, and standby systems verified | Checklist of results for each consumer, not just testing one instance |
+| Dependency failure | Unable to fetch secret or reach target | Bounded retries, clear alerts, no fallback to default credentials |
+| Revocation | Block workload identity or invalidate credential in appropriate test | Blocks new issuances and handles live privileges/sessions per design |
+| Evidence | Trace from usage event to PAM object and owner | Correlation IDs, timestamps, and execution status exist |
 
-Không thực hiện hành động phá hủy dữ liệu để chứng minh quyền mạnh đã bị gỡ. Chọn kiểm tra quyền hoặc thao tác vô hại phù hợp với nền tảng và môi trường thử nghiệm. Các bài kiểm tra cần phản ánh nguy cơ thật như consumer giữ credential cũ hoặc workload truy cập sai môi trường.
+Do not execute destructive data operations to prove powerful rights were removed. Choose privilege checks or harmless operations appropriate to the platform and test environment. Tests should reflect real risks such as consumers retaining old credentials or workloads accessing wrong environments.
 
-### Điều kiện hoàn thành
+### Completion Conditions
 
-Onboarding chỉ nên được nghiệm thu khi:
+Onboarding should only be accepted when:
 
-- Đúng tài khoản, đúng môi trường, có chủ sở hữu và danh sách consumer đã xác nhận.
-- Quyền PAM và quyền tại đích khớp nhu cầu; quyền rộng còn tồn tại được ghi thành ngoại lệ cụ thể.
-- Workload dùng cơ chế xác thực đã chọn và không phụ thuộc một secret khởi tạo ngoài kiểm soát.
-- Các consumer có thể khởi động/tạo kết nối mới theo cơ chế mới.
-- Rotation, làm mới hoặc vòng đời credential phù hợp đã được kiểm chứng; khả năng khôi phục có runbook và người chịu trách nhiệm.
-- Credential cũ và các bản sao được xử lý theo kế hoạch; quyền, phiên hoặc token tồn dư được xác minh hoặc ghi rõ việc còn phải làm.
-- Có bằng chứng, cảnh báo, đầu mối vận hành và lịch rà soát.
+- Right account, right environment, confirmed owner, and confirmed consumer list.
+- PAM privileges and target privileges match needs; remaining broad privileges are recorded as specific exceptions.
+- Workloads use the chosen authentication mechanism and do not depend on an uncontrolled bootstrap secret.
+- Consumers can start up and open new connections under the new mechanism.
+- Rotation, refresh, or appropriate credential lifecycle is verified; recoverability has a runbook and accountable person.
+- Old credentials and copies are handled per plan; residual privileges, sessions, or tokens are verified or clearly listed as pending work.
+- Evidence, alerts, operational contacts, and review schedules exist.
 
-Nếu còn consumer chưa rõ hoặc rotation chưa được kiểm chứng, nên giữ trạng thái tương ứng như “đã tích hợp, chưa nghiệm thu vòng đời” thay vì báo onboarding hoàn tất. Tên trạng thái tùy tổ chức nhưng phải phản ánh phần kiểm soát còn thiếu.
+If unclear consumers remain or rotation is unverified, retain an appropriate status such as "integrated, lifecycle not yet accepted" rather than reporting onboarding complete. Status names depend on the organization but must reflect missing controls.
 
-## 12. Bằng chứng và giám sát sau bàn giao
+## 12. Evidence and Post-Handover Monitoring
 
-Thông tin phục vụ kiểm toán cần liên kết danh tính workload, service account, tài nguyên, tham chiếu secret, policy và kết quả thao tác. Với credential tĩnh, phiên bản secret hoặc ID rotation giúp phân biệt consumer đang dùng cấu hình nào mà không cần ghi giá trị.
+Audit information must connect workload identity, service account, resource, secret reference, policy, and operation outcomes. For static credentials, secret versions or rotation IDs help distinguish which config consumers are using without recording values.
 
-| Loại sự kiện | Nội dung nên ghi theo nhu cầu |
+| Event Type | Content to Record as Needed |
 |---|---|
-| Onboarding và thay đổi policy | Người thực hiện/phê duyệt, phạm vi, thời điểm, phiên bản cấu hình, tham chiếu thay đổi |
-| Lấy hoặc dùng secret | Danh tính workload, đối tượng được phép, kết quả, lý do từ chối và mốc thời gian |
-| Rotation | ID tác vụ, tài khoản đích, các bước đã xác minh, phiên bản credential và lỗi |
-| Cập nhật consumer | Consumer nào đã nhận/reload bản mới, kết quả kết nối mới và lỗi chưa xử lý |
-| Thu hồi | Quyết định, hành động tại đích, kết quả xác nhận và quyền/phiên còn tồn dư |
-| Truy cập khẩn cấp | Chủ thể, lý do, phạm vi, hoạt động, thời điểm kết thúc và đối soát |
+| Onboarding and policy changes | Executor/approver, scope, timestamp, config version, change reference |
+| Secret retrieval or usage | Workload identity, permitted object, result, denial reason, and timestamp |
+| Rotation | Task ID, target account, verified steps, credential version, and errors |
+| Consumer updates | Which consumer received/reloaded new copy, fresh connection results, and unhandled errors |
+| Revocation | Decision, target-side actions, confirmation results, and residual privileges/sessions |
+| Emergency access | Subject, justification, scope, activity, end time, and reconciliation |
 
-Không nhất thiết ghi nội dung mọi truy vấn hoặc toàn bộ dữ liệu ứng dụng. Cần thu thập phù hợp mức nhạy cảm, mục đích kiểm toán và yêu cầu lưu giữ; bảo vệ quyền đọc và tính toàn vẹn của bằng chứng.
+Recording every query content or full application data is unnecessary. Collect appropriately for sensitivity level, audit purpose, and retention requirements; protect read access and evidence integrity.
 
-Các tín hiệu cần giám sát sau bàn giao gồm lỗi xác thực tăng, consumer lệch phiên bản credential, rotation quá hạn, credential gần hết hạn, truy cập từ nguồn mới, yêu cầu secret ngoài phạm vi và tài khoản không còn chủ sở hữu. Cũng cần theo dõi tác vụ thu hồi hoặc đồng bộ chưa xác minh để tránh bỏ sót trạng thái không nhất quán.
+Signals to monitor after handover include rising auth errors, consumers with mismatched credential versions, overdue rotations, near-expiring credentials, access from new sources, out-of-scope secret requests, and ownerless accounts. Also track unverified revocation or synchronization jobs to avoid missing inconsistent states.
 
-Với phiên quản trị của con người dùng để thay cấu hình service account, có thể áp dụng proxy và ghi phiên theo policy PAM. Với workload tự động, cần bằng chứng API, nhận diện workload và audit ở tài nguyên phù hợp; không nên giả định mọi kiểu tài khoản dịch vụ đều có thể hoặc cần được ghi màn hình như RDP.
+For human administrative sessions used to modify service account configurations, proxying and session recording may apply per PAM policy. For automated workloads, API evidence, workload identification, and resource-level audits are needed; do not assume every type of service account can or should be screen-recorded like RDP.
 
-## 13. Tình huống minh họa: tác vụ đối soát production
+## 13. Illustrative Scenario: Production Reconciliation Job
 
-Một hệ thống có tài khoản `svc_reconcile_prod` dùng để gọi thủ tục đối soát tại cơ sở dữ liệu. Có ba replica xử lý thường xuyên, một job cuối ngày và một job cuối tháng. Mật khẩu hiện được cấu hình trong cơ chế triển khai cũ.
+A system has account `svc_reconcile_prod` used to call reconciliation stored procedures in a database. There are three regular processing replicas, an end-of-day job, and a month-end job. The password is currently configured in a legacy deployment mechanism.
 
-### Phát hiện trước chuyển đổi
+### Findings Before Cutover
 
-Kiểm kê cho thấy tài khoản có quyền quản trị rộng hơn nhu cầu, các replica chỉ nạp cấu hình khi khởi động và job cuối tháng có cấu hình riêng. Chủ ứng dụng xác nhận nhu cầu thật là gọi một nhóm thủ tục và đọc một tập dữ liệu xác định.
+Inventory reveals the account has broader administrative privileges than needed, replicas only load config on startup, and the month-end job has a separate configuration. The application owner confirms actual needs are calling a group of stored procedures and reading a defined dataset.
 
-Nhóm triển khai thống nhất:
+The deployment team agrees to:
 
-1. Tạo hoặc điều chỉnh vai trò tại đích theo đúng tác vụ; kiểm tra các quyền ngầm và tác động chức năng trước khi gỡ quyền rộng.
-2. Dùng danh tính workload riêng cho production, chỉ cho dùng credential của `svc_reconcile_prod`.
-3. Tích hợp cơ chế phân phối credential và rollout phù hợp khả năng khởi động lại của ứng dụng.
-4. Bổ sung job cuối tháng, hệ thống dự phòng và quyền lấy secret tương ứng vào kế hoạch kiểm chứng.
-5. Xây dựng rotation có trạng thái và runbook đối soát khi đích đã đổi mà consumer chưa cập nhật.
+1. Create or adjust the target-side role to exact tasks; check implicit rights and functional impact before removing broad privileges.
+2. Use a dedicated workload identity for production, allowed to use only `svc_reconcile_prod`'s credential.
+3. Integrate a credential distribution mechanism and rollout suited to the application's restart capabilities.
+4. Add the month-end job, standby system, and corresponding secret-retrieval permissions to the verification plan.
+5. Build stateful rotation and a reconciliation runbook when target has changed while consumers have not updated.
 
-### Chuyển đổi và kiểm chứng
+### Cutover and Verification
 
-Đội triển khai kiểm tra trước ở môi trường đại diện, sau đó thực hiện thay đổi production trong cửa sổ đã duyệt. Từng nhóm consumer được xác nhận tạo kết nối mới thành công và thực hiện đúng nghiệp vụ. Một workload development thử yêu cầu secret production bị từ chối.
+The deployment team tests first in a representative environment, then applies production changes in an approved window. Each consumer group is confirmed to create fresh connections successfully and execute business logic properly. A development workload attempting to request the production secret is denied.
 
-Khi thử rotation có kiểm soát, hai replica hoạt động nhưng replica thứ ba lỗi xác thực sau khi tạo lại kết nối. Hệ thống không báo thành công toàn bộ. Đội vận hành phát hiện replica đó chưa nhận cấu hình mới, đưa nó về cùng phiên bản, xác minh kết nối mới rồi mới tiếp tục nghiệm thu.
+During controlled rotation testing, two replicas work while the third replica fails authentication after recreating connections. The system does not report overall success. The operations team discovers that replica did not receive the new config, brings it to the same version, verifies fresh connections, and only then proceeds with acceptance.
 
-Job cuối tháng chưa đến lịch chạy được xử lý bằng một phép kiểm chứng đại diện đã được chủ ứng dụng chấp nhận hoặc giữ là một hạng mục nghiệm thu còn mở. Không được bỏ qua chỉ vì các replica thường trực đang hoạt động.
+The month-end job not yet due to run is handled via a representative test accepted by the application owner or retained as an open acceptance item. Do not skip it merely because continuous replicas are working.
 
-Hồ sơ bàn giao ghi tham chiếu secret, quyền đã gỡ, consumer đã kiểm chứng, ID rotation, ngoại lệ còn lại và cách thu hồi khi workload bị xâm nhập. Không chứa mật khẩu cũ hoặc mới.
+The handover record captures the secret reference, removed privileges, verified consumers, rotation ID, remaining exceptions, and how to revoke if the workload is compromised. It contains neither old nor new passwords.
 
-## 14. Lỗi thường gặp và câu hỏi tự kiểm tra
+## 14. Common Mistakes and Self-Check Questions
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Đổi mật khẩu trước khi biết consumer | Gián đoạn job hoặc hệ thống dự phòng | Kiểm kê dependency, xác nhận với chủ ứng dụng và thử theo lịch phù hợp |
-| Chỉ đưa secret vào vault | Quyền rộng và bản sao cũ vẫn tồn tại | Kiểm tra quyền, đường lấy secret, vòng đời và dọn cấu hình cũ |
-| Dùng một danh tính lấy mọi secret | Một workload bị xâm nhập ảnh hưởng nhiều hệ thống | Danh tính riêng và policy giới hạn theo tài nguyên/môi trường |
-| Dùng tài khoản người thật cho tác vụ nền | Phụ thuộc vòng đời nhân sự và khó truy vết | Danh tính máy chuyên dụng với chủ sở hữu rõ |
-| Rotation chỉ báo tác vụ đã gửi | Không biết đích và consumer có đồng bộ không | Xác minh từng mốc, giữ trạng thái chưa xác nhận khi cần |
-| Chỉ nhìn kết nối đang sống | Không phát hiện credential mới sai | Kiểm tra khả năng tạo kết nối mới theo cơ chế mới |
-| Rollback chỉ bằng cấu hình ứng dụng | Credential cũ có thể đã vô hiệu | Runbook dựa trên trạng thái thực tế ở đích và kho secret |
-| Coi đổi mật khẩu là thu hồi mọi quyền | Token hoặc phiên đã có còn dùng được | Xử lý credential, quyền và phiên/token theo từng cơ chế |
-| Không rà soát sau bàn giao | Tài khoản mồ côi, quyền và dependency trôi khỏi danh mục | Rà soát chủ sở hữu, sử dụng, quyền và trạng thái rotation theo định kỳ phù hợp |
+| Changing password before knowing consumers | Disrupts jobs or standby systems | Inventory dependencies, confirm with app owner, and test per suitable schedule |
+| Only placing secret in vault | Broad privileges and old copies persist | Check privileges, secret retrieval paths, lifecycle, and clean up old configs |
+| Using one identity to fetch all secrets | One compromised workload impacts multiple systems | Dedicated identities and policies restricted by resource/environment |
+| Using human accounts for background jobs | Depends on personnel lifecycle and hard to trace | Dedicated machine identities with clear owners |
+| Rotation only reports task sent | Unknown whether target and consumers are synced | Verify each milestone; hold unconfirmed state when needed |
+| Checking only live connections | Fails to catch wrong new credential | Test ability to create fresh connections with the new mechanism |
+| Rolling back only via app config | Old credential may already be invalid | Runbook based on actual state at target and secret store |
+| Treating password change as revoking all rights | Existing tokens or sessions remain usable | Handle credentials, privileges, and sessions/tokens per mechanism |
+| No post-handover reviews | Orphaned accounts, privilege and dependency drift | Periodically review owners, usage, privileges, and rotation status |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-check your design, answer:
 
-1. Nếu workload bị xâm nhập, nó có thể lấy thêm secret nào ngoài nhu cầu hiện tại?
-2. Nếu tài khoản tại đích đổi credential thành công nhưng vault timeout, ai xác minh và sửa trạng thái?
-3. Nếu một job chỉ chạy mỗi quý, bằng chứng nào cho thấy nó sẵn sàng với cơ chế mới?
-4. Nếu vault lỗi khi một replica khởi động lại, ứng dụng retry và báo trạng thái ra sao?
-5. Khi thu hồi tài khoản, kết nối, token và quyền nào có thể còn sống sau khi password đổi?
-6. Ai có quyền quyết định dừng thay đổi, ai giữ trách nhiệm khôi phục và bằng chứng được lưu ở đâu?
+1. If the workload is compromised, what extra secrets beyond current needs could it retrieve?
+2. If the target account changes its credential successfully yet the vault times out, who verifies and fixes state?
+3. If a job only runs quarterly, what evidence shows it is ready for the new mechanism?
+4. If the vault fails when a replica restarts, how does the application retry and report status?
+5. When revoking the account, which connections, tokens, and privileges might stay alive after the password changes?
+6. Who has authority to halt changes, who holds recovery responsibility, and where is evidence stored?
 
-Onboard service account là một phần của quản lý vòng đời đặc quyền. Danh tính có chủ sở hữu, quyền được giới hạn tại cả PAM và tài nguyên, consumer được kiểm kê, credential có vòng đời đã kiểm chứng và trạng thái thực thi có bằng chứng là những điều kiện để tài khoản tiếp tục được vận hành an toàn sau ngày chuyển đổi.
+Service account onboarding is part of privileged lifecycle management. An identity with an owner, privileges restricted at both PAM and resource layers, inventoried consumers, a verified credential lifecycle, and evidenced execution states are the conditions for the account to continue operating safely after cutover day.

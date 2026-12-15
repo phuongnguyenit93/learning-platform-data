@@ -1,360 +1,360 @@
-# Kiểm thử failover trong hệ thống PAM
+# Failover Testing in PAM Systems
 
-## 1. Mục tiêu của kiểm thử failover
+## 1. Objectives of Failover Testing
 
-Failover là quá trình chuyển vai trò phục vụ sang thành phần dự phòng khi thành phần đang phục vụ không còn đáp ứng được yêu cầu. Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), kiểm thử failover phải trả lời đồng thời hai câu hỏi:
+Failover is the process of transferring serving roles to a standby component when the active component can no longer meet requirements. In a Privileged Access Management (PAM) system, failover testing must answer two questions simultaneously:
 
-- Người dùng và ứng dụng có lấy lại được dịch vụ trong thời gian chấp nhận được không?
-- Trong quá trình chuyển đổi, quyền truy cập, credential và bằng chứng kiểm toán có còn đúng với chính sách không?
+- Do users and applications regain service within an acceptable duration?
+- During the transition, do access permissions, credentials, and audit evidence remain compliant with policy?
 
-Một giao diện đăng nhập hoạt động trở lại chưa đủ để kết luận PAM đã phục hồi. Có thể người dùng đăng nhập được nhưng không lấy được mật khẩu, yêu cầu JIT không hết hạn, phiên SSH đi sai gateway hoặc bản ghi phiên chưa được lưu bền vững. Thậm chí hệ thống có thể phục hồi khả dụng bằng cách bỏ qua MFA hoặc cho phép một tài khoản đã bị thu hồi tiếp tục hoạt động. Những trường hợp đó không đạt mục tiêu kiểm thử.
+A login page coming back online is not enough to conclude PAM recovered. Users might log in yet fail to retrieve passwords, JIT grants might fail to expire, SSH sessions might hit the wrong gateway, or session recordings might not persist durably. Worse, a system could restore availability by skipping MFA or letting a revoked account keep working. Those outcomes fail test objectives.
 
-Bài học này hướng dẫn thiết kế và thực hiện kiểm thử failover theo hướng độc lập nhà cung cấp. Các ngưỡng thời gian, tên node và dữ liệu trong ví dụ là giả định phục vụ học tập; cần thay bằng hợp đồng dịch vụ và khả năng đã được xác minh của hệ thống thực tế.
+This lesson guides vendor-neutral failover test design and execution. Time thresholds, node names, and data in examples are hypothetical for learning; substitute actual service contracts and verified capabilities of the real system.
 
-### Kết quả cần tạo ra
+### Outputs to Produce
 
-Sau một lần kiểm thử, nhóm vận hành phải có bằng chứng để kết luận về:
+After a test run, operations must have evidence to conclude on:
 
-1. Thời gian gián đoạn và phục hồi của từng luồng truy cập quan trọng.
-2. Credential, chính sách, approval và quyền tạm thời trước, trong, sau chuyển đổi.
-3. Số phận của phiên đặc quyền đang mở và khả năng truy nguyên bản ghi phiên.
-4. Tình trạng node cũ, node mới, hàng đợi và dữ liệu sau khi lỗi được gỡ.
-5. Điều kiện tiếp tục phục vụ, rollback, khôi phục dự phòng hoặc chuyển sang quy trình sự cố.
+1. Interruption and recovery duration for each critical access flow.
+2. Credentials, policies, approvals, and temporary privileges before, during, and after switchover.
+3. Fate of open privileged sessions and traceability of session recordings.
+4. State of the old node, new node, queues, and data after the fault is cleared.
+5. Conditions to keep serving, roll back, restore redundancy, or escalate to incident procedures.
 
-## 2. Phân biệt failover, failback và disaster recovery
+## 2. Distinguishing Failover, Failback, and Disaster Recovery
 
-| Khái niệm | Ý nghĩa | Câu hỏi kiểm thử |
+| Concept | Meaning | Testing Question |
 |---|---|---|
-| Failover | Chuyển dịch vụ hoặc vai trò sang thành phần dự phòng | Thành phần mới có phục vụ đúng và an toàn không? |
-| Failback | Chuyển về vị trí hoặc cấu hình vận hành mong muốn sau khi ổn định | Có đồng bộ đủ trạng thái trước khi chuyển về không? |
-| Disaster recovery — DR | Khôi phục sau sự cố vượt khả năng chịu lỗi của kiến trúc đang chạy | Có khôi phục được dịch vụ và dữ liệu trong phạm vi RTO/RPO đã cam kết không? |
-| Restart | Khởi động lại một tiến trình hoặc node | Dịch vụ có thể trở lại, nhưng có thực sự sử dụng thành phần dự phòng không? |
+| Failover | Transferring service or role to a standby component | Does the new component serve accurately and safely? |
+| Failback | Returning to the desired operating position or config after stabilization | Is sufficient state synchronized before switching back? |
+| Disaster recovery — DR | Recovering from outages exceeding running architecture fault tolerance | Do services and data recover within committed RTO/RPO? |
+| Restart | Restarting a process or node | Service may return, yet did a standby component actually take over? |
 
-Một bài kiểm thử dừng node rồi chờ chính node đó khởi động lại chỉ chứng minh khả năng restart nếu không có bằng chứng chuyển vai trò. Tương tự, chuyển lưu lượng sang một cụm khác không tự động chứng minh DR nếu cụm mới chưa được kiểm tra tính nhất quán dữ liệu và quyền quản trị.
+A test stopping a node and waiting for that same node to restart proves only restart capability unless role transition is proven. Similarly, shifting traffic to another cluster does not automatically prove DR if the new cluster has not been verified for data consistency and admin access controls.
 
-Failback không phải bước bắt buộc phải thực hiện ngay khi node cũ hoạt động trở lại. Chuyển về quá sớm có thể gây thêm một lần gián đoạn hoặc đưa dữ liệu cũ trở lại đường phục vụ. Bài kiểm thử cần tách rõ giai đoạn ổn định sau failover và một lần chuyển về có điều kiện.
+Failback is not mandatory the moment the old node recovers. Switching back too early can cause another outage or reintroduce stale data onto the serving path. Test plans should separate post-failover stabilization from a conditional failback run.
 
-## 3. Xác định thành phần nào thực sự chuyển đổi
+## 3. Identifying Which Components Actually Fail Over
 
-PAM thường là một chuỗi dịch vụ, không phải một cặp máy chủ duy nhất. Cần mô tả đường đi của một giao dịch đặc quyền trước khi chọn lỗi để tiêm vào.
+PAM is typically a service chain, not a single server pair. Trace a privileged transaction's path before picking faults to inject.
 
 ```text
-Người quản trị / ứng dụng
+Administrator / application
           |
           v
-DNS / Load balancer / điểm truy cập
+DNS / Load balancer / entry point
           |
           v
-API PAM + xác thực + quyết định chính sách
+PAM API + auth + policy evaluation
           |                  |
           v                  v
-Vault / kho trạng thái   Gateway phiên
+Vault / state store      Session gateway
           |                  |
           v                  v
-Credential / lease       Máy chủ hoặc DB đích
+Credentials / leases     Target server or DB
           \                  /
            v                v
-          Audit / recording / hệ thống giám sát
+          Audit / recording / monitoring
 ```
 
-Đây là sơ đồ khái niệm. Một sản phẩm có thể gộp hoặc tách các vai trò trên, sử dụng nhiều leader độc lập, hoặc có cơ chế chuyển đổi khác nhau cho từng dịch vụ.
+This is a conceptual diagram. A product may merge or split roles, run multiple independent leaders, or use distinct switchover mechanisms per service.
 
-### 3.1. Control plane và data plane
+### 3.1. Control Plane and Data Plane
 
-**Control plane** xử lý các hoạt động như đăng nhập, duyệt yêu cầu, đánh giá chính sách, cấp quyền JIT, checkout secret và điều phối luân chuyển credential.
+The **control plane** handles logins, request approvals, policy evaluation, JIT grants, secret checkouts, and credential rotation coordination.
 
-**Data plane** mang lưu lượng của phiên SSH, RDP, kết nối cơ sở dữ liệu hoặc luồng truy cập qua proxy.
+The **data plane** carries SSH sessions, RDP streams, database connections, or proxied access traffic.
 
-Control plane hoạt động trở lại không có nghĩa phiên đang mở được chuyển sang gateway mới. Nhiều kiến trúc có thể cho phép phiên cũ tiếp tục trên gateway còn sống nhưng không di chuyển được một kết nối TCP khi gateway đó mất. Khi đó, yêu cầu đúng có thể là đóng phiên rõ ràng và cho phép kết nối lại theo chính sách, thay vì hứa chuyển phiên trong suốt.
+Control plane recovery does not mean open sessions migrated to a new gateway. Many architectures let existing sessions continue on surviving gateways yet cannot migrate an active TCP connection when its gateway dies. In such cases, the right requirement is clean disconnection and policy-compliant reconnection, rather than promising transparent session migration.
 
-### 3.2. Lập bảng phụ thuộc
+### 3.2. Building a Dependency Table
 
-| Phụ thuộc | Lỗi có thể quan sát | Điều cần kiểm tra |
+| Dependency | Observable Fault | What to Verify |
 |---|---|---|
-| IdP/MFA | Không xác thực được hoặc token mới bị từ chối | Chính sách xác thực và truy cập khẩn cấp vẫn được áp dụng |
-| Storage/quorum | Không ghi trạng thái hoặc không bầu được leader | Không có hai bên cùng sửa dữ liệu trái thẩm quyền |
-| KMS/HSM | Node dự phòng không sử dụng được khóa cần thiết | Node mới có thực sự sẵn sàng trước khi nhận lưu lượng |
-| DNS/load balancer | Client còn đi tới node cũ | Đường truy cập thực tế chuyển đổi đúng |
-| Gateway phiên | Phiên cũ ngắt hoặc phiên mới không mở được | Hành vi phiên khớp hợp đồng, không tạo đường truy cập ngoài kiểm soát |
-| Kho recording/audit | Mất upload, tồn đọng hoặc đầy hàng đợi | Có cảnh báo, bảo toàn dữ liệu và hành vi từ chối theo chính sách |
-| Hệ thống đích | Credential không khớp hoặc đích bị cô lập | Phân biệt lỗi PAM với lỗi dịch vụ đích |
+| IdP/MFA | Cannot authenticate or new tokens rejected | Auth policy and emergency access still enforced |
+| Storage/quorum | Cannot write state or elect leader | No dual writers modifying data without authority |
+| KMS/HSM | Standby node cannot use required keys | New node is truly ready before receiving traffic |
+| DNS/load balancer | Clients keep hitting old node | Actual access paths shift cleanly |
+| Session gateway | Old sessions drop or new sessions fail | Session behavior matches contract; no uncontrolled bypass paths |
+| Recording/audit store | Uploads fail, backlog builds, or queues fill | Alerts fire, data preserved, policy-mandated denials work |
+| Target system | Credential skew or isolated target | PAM errors distinguished from target service outages |
 
-Một dependency dùng chung có thể làm cả node chính và dự phòng cùng mất khả năng phục vụ. Vì vậy, danh sách node dự phòng phải đi kèm failure domain của nguồn điện, mạng, storage và dịch vụ khóa.
+A shared dependency can take down both primary and standby nodes together. Thus standby node lists must include fault domains across power, networking, storage, and key services.
 
-### 3.3. Không suy rộng cơ chế của một sản phẩm
+### 3.3. Do Not Generalize One Product's Mechanism
 
-Ví dụ, tài liệu HA của HashiCorp Vault mô tả việc node đang active giữ HA lock và node mới nhận vai trò theo cơ chế của storage backend. Chi tiết này giúp đặt câu hỏi kiểm thử về quyền sở hữu vai trò; nó không có nghĩa mọi thành phần PAM đều dùng cùng một cơ chế. Xem [High Availability của HashiCorp Vault](https://developer.hashicorp.com/vault/docs/internals/high-availability).
+For instance, HashiCorp Vault HA documentation describes the active node holding an HA lock while a standby takes over via storage backend mechanisms. That detail helps frame test questions about role ownership; it does not mean every PAM component uses the exact same mechanism. See [HashiCorp Vault High Availability](https://developer.hashicorp.com/vault/docs/internals/high-availability).
 
-## 4. Xây dựng các bất biến an toàn trước khi gây lỗi
+## 4. Establishing Safety Invariants Before Injecting Faults
 
-Bất biến là điều kiện phải luôn đúng, kể cả khi dịch vụ tạm thời không khả dụng. Chỉ đo thời gian chuyển đổi mà không kiểm tra các bất biến sẽ bỏ sót lỗi nguy hiểm nhất.
+Invariants are conditions that must always hold, even during partial unavailability. Measuring switchover time without checking invariants misses the most dangerous defects.
 
-### 4.1. Quyết định cấp quyền không được nới lỏng
+### 4.1. Authorization Decisions Must Not Loosen
 
-- Tài khoản không có quyền vẫn bị từ chối.
-- Yêu cầu cần approval vẫn cần approval theo chính sách.
-- MFA không bị bỏ qua vì node chính lỗi.
-- Quyền JIT/JEA không tự kéo dài ngoài khoảng thời gian được cấp.
-- Yêu cầu thu hồi đã được hệ thống xác nhận thành công không bị đảo ngược khi đổi node.
+- Unauthorized accounts remain denied.
+- Requests needing approval still require approval per policy.
+- MFA is not skipped because the primary node failed.
+- JIT/JEA privileges do not auto-extend past granted durations.
+- Revocations confirmed by the system do not reverse when switching nodes.
 
-Trường hợp mất dịch vụ xác thực phải có hành vi đã định trước. Không coi việc dùng một phiên đăng nhập mới mà không xác thực đầy đủ là thành công của failover.
+Auth-service outage scenarios must follow predefined behavior. Never count a fresh login succeeding without full authentication as a passing failover.
 
-### 4.2. Thay đổi credential phải có một trạng thái có thẩm quyền
+### 4.2. Credential Changes Must Have One Authoritative State
 
-Một rotation thường liên quan ít nhất hai nơi: hệ thống PAM và hệ thống đích. Credential có thể đã đổi ở máy đích trong khi kết quả chưa được ghi về vault; hoặc vault đã ghi một trạng thái trung gian nhưng worker chưa hoàn thành.
+Rotation typically spans at least two places: PAM and the target system. Credentials may change on the target before vault persistence, or the vault may record an intermediate state while the worker drops mid-flight.
 
-Bài kiểm thử phải tìm được câu trả lời cho từng giao dịch:
+Tests must answer for every transaction:
 
-- Thao tác chưa được thực hiện.
-- Thao tác đã hoàn thành và đã xác nhận.
-- Kết quả chưa xác định, cần đối soát.
-- Thao tác bị lỗi và có quy trình phục hồi được kiểm soát.
+- Operation has not executed.
+- Operation completed and was confirmed.
+- Outcome uncertain, requiring reconciliation.
+- Operation failed with controlled recovery.
 
-Timeout của client không chứng minh thao tác đã thất bại. Không phát lại một lệnh rotation có tác dụng phụ chỉ vì chưa nhận được phản hồi.
+A client timeout does not prove the operation failed. Never replay a side-effecting rotation command merely because no response arrived.
 
-### 4.3. Node cũ không được tiếp tục tạo thay đổi trái thẩm quyền
+### 4.3. Old Nodes Must Not Keep Making Unauthorized Changes
 
-Trong kiến trúc có một bên ghi chính, cần chứng minh chỉ thành phần có quyền hợp lệ mới thực hiện được thay đổi. Việc node cũ còn hiển thị giao diện không tự chứng minh split-brain; bằng chứng cần liên quan đến khả năng cấp quyền, ghi trạng thái hoặc thay đổi credential.
+In single-primary-writer architectures, prove only the validly authorized component performs mutations. An old node still rendering UI does not prove split-brain; evidence must examine ability to issue grants, persist state, or rotate credentials.
 
-Fencing là cách ngăn thành phần mất thẩm quyền tiếp tục tác động lên tài nguyên. Tùy kiến trúc, cơ chế có thể nằm ở storage, token thế hệ, khóa, proxy, mạng hoặc hệ thống quản lý hạ tầng. Kiểm thử phải xác minh hiệu quả của cơ chế thực tế, đặc biệt khi node cũ quay lại.
+Fencing prevents an unauthoritative component from continuing to act on resources. Depending on architecture, enforcement may live in storage, generation tokens, locks, proxies, networks, or infrastructure management. Tests must verify real enforcement, especially when the old node returns.
 
-Trong các cụm quorum, không nên suy luận rằng bên còn chạy tiến trình luôn được phép ghi. Tài liệu failure modes của etcd minh họa rằng phía đa số có thể tiếp tục phục vụ còn phía thiểu số không có cùng thẩm quyền. Đây là ví dụ của một hệ thống cụ thể; áp dụng cho PAM cần kiểm tra backend thực tế. Xem [Failure modes của etcd](https://etcd.io/docs/v3.6/op-guide/failures/).
+In quorum clusters, never assume any surviving process may write. etcd's failure modes documentation illustrates how the majority side may keep serving while the minority lacks equivalent authority. That is an example of one specific system; applying it to PAM requires checking the real backend. See [etcd Failure Modes](https://etcd.io/docs/v3.6/op-guide/failures/).
 
-### 4.4. Bằng chứng kiểm toán phải truy nguyên được
+### 4.4. Audit Evidence Must Remain Traceable
 
-Một phiên có thể sinh nhiều đoạn recording trước và sau chuyển đổi. Điều quan trọng là nối được chúng với cùng yêu cầu, người dùng, tài khoản đích và mốc thời gian; không bắt buộc mọi sản phẩm phải tạo một file duy nhất.
+One session may produce multiple recording segments before and after switchover. What matters is linking them to the same request, user, target account, and timeline; not every product must produce a single monolithic file.
 
-Cần phân biệt:
+Distinguish:
 
-- Dữ liệu đã tạo ở gateway.
-- Dữ liệu đã ghi bền vững tại nơi lưu được thiết kế.
-- Dữ liệu đã tới hệ thống phân tích hoặc SIEM.
-- Dữ liệu người kiểm toán thực sự truy xuất được.
+- Data generated at the gateway.
+- Data durably persisted at designed storage.
+- Data reaching analytics or SIEM.
+- Data auditors can actually retrieve.
 
-Trễ tới SIEM không nhất thiết đồng nghĩa mất audit. Ngược lại, một màn hình có tên phiên chưa chứng minh recording đã được lưu đầy đủ.
+Delayed SIEM ingestion does not automatically mean audit loss. Conversely, a UI listing a session name does not prove the full recording persisted.
 
-## 5. Định nghĩa thước đo và tiêu chí đạt
+## 5. Defining Metrics and Pass Criteria
 
-### 5.1. RTO phải gắn với luồng nghiệp vụ
+### 5.1. RTO Must Bind to Business Flows
 
-Định nghĩa trước hai mốc:
+Predefine two markers:
 
 ```text
-t_impact: thời điểm đầu tiên luồng kiểm thử không còn đạt hợp đồng dịch vụ.
-t_stable: thời điểm bắt đầu khoảng phục hồi ổn định đã quy định.
+t_impact: first timestamp when the test flow stops meeting the service contract.
+t_stable: start timestamp of the defined stable recovery window.
 
 Observed recovery time = t_stable - t_impact
 ```
 
-Trong bài này, `t_stable` là mốc đầu của một cửa sổ ổn định chỉ được xác nhận sau khi quan sát đủ cửa sổ đó. Ví dụ, yêu cầu thành công liên tục trong 60 giây: chỉ sau 60 giây mới được kết luận cửa sổ bắt đầu tại mốc nào. Không lấy lần trả về HTTP thành công đầu tiên làm mốc phục hồi ổn định nếu ngay sau đó vẫn xuất hiện lỗi.
+In this lesson, `t_stable` is the start of a stability window confirmed only after observing the full window. For example, 60 seconds of continuous successful requests: only after 60 seconds can you confirm when the window started. Never take the first successful HTTP reply as stable recovery if errors recur immediately afterward.
 
-Mốc tiêm lỗi có thể khác `t_impact`. Một hệ thống có thể tiếp tục phục vụ qua cache hoặc phiên hiện hữu một thời gian sau khi lỗi bắt đầu. Báo cáo cần lưu cả hai để không che giấu khoảng trễ phát hiện.
+Fault injection time may differ from `t_impact`. Caches or existing sessions may keep serving briefly after fault start. Reports must capture both so detection delays are not hidden.
 
-Nên đo riêng:
+Measure separately:
 
-- Đăng nhập và kiểm tra MFA.
-- Checkout credential hoặc cấp lease mới.
-- Cấp quyền JIT mới.
-- Khởi tạo phiên đặc quyền mới.
-- Thu hồi quyền và chấm dứt phiên theo chính sách.
-- Luân chuyển credential và đối soát.
-- Truy xuất recording/audit.
+- Login and MFA verification.
+- Credential checkout or new lease issuance.
+- New JIT grant issuance.
+- New privileged session creation.
+- Access revocation and policy-based session termination.
+- Credential rotation and reconciliation.
+- Recording/audit retrieval.
 
-### 5.2. RPO phải xác định loại dữ liệu
+### 5.2. RPO Must Specify Data Types
 
-RPO mô tả mức mất dữ liệu chấp nhận được, thường biểu diễn theo thời gian. Với PAM, nên bổ sung cả số lượng và tính chất của bản ghi có thể thiếu:
+RPO describes acceptable data loss, usually in time. For PAM, add count and nature of potentially missing records:
 
-| Loại dữ liệu | Bằng chứng cần đối soát |
+| Data Type | Evidence to Reconcile |
 |---|---|
-| Chính sách/approval | Phiên bản đã được xác nhận, trạng thái được áp dụng sau failover |
-| Credential/rotation | ID giao dịch, phiên bản secret và kết quả tại hệ thống đích |
-| Lease/JIT | Thời điểm cấp, thời điểm hết hạn, trạng thái thu hồi |
-| Audit | Event ID, đối tượng, kết quả và liên kết giao dịch |
-| Recording | Session ID, các đoạn dữ liệu, khoảng thời gian bao phủ và khả năng phát lại |
+| Policies/approvals | Acknowledged version, state enforced post-failover |
+| Credentials/rotations | Transaction ID, secret version, target system outcome |
+| Leases/JIT | Issue timestamp, expiration timestamp, revocation state |
+| Audit | Event ID, subject, outcome, transaction linkage |
+| Recording | Session ID, data segments, covered interval, playback check |
 
-Không thể kết luận RPO bằng 0 chỉ vì replication lag báo 0. Cần đối soát các thay đổi đã được hệ thống xác nhận với trạng thái thực tế sau chuyển đổi.
+Do not conclude zero RPO just because replication lag reads zero. Reconcile system-acknowledged changes against actual state post-switchover.
 
-Nếu hợp đồng yêu cầu không mất giao dịch đã xác nhận, bài kiểm thử phải kiểm tra đúng tập đó. Các yêu cầu đang bay tại thời điểm lỗi cần được phân loại riêng; trạng thái chưa xác định không được tự gộp thành thành công hoặc mất dữ liệu.
+If the contract demands zero loss of acknowledged transactions, test specifically against that acknowledged set. In-flight requests at fault time must be classified separately; uncertain outcomes must never be lumped silently into success or data loss.
 
-### 5.3. Bộ tiêu chí minh họa
+### 5.3. Illustrative Criteria Set
 
-Các con số dưới đây là mục tiêu giả định cho một môi trường lab:
+Figures below are hypothetical targets for a lab environment:
 
-| Luồng/thuộc tính | Tiêu chí minh họa |
+| Flow / Property | Illustrative Criterion |
 |---|---|
-| Checkout secret thử nghiệm | Phục hồi ổn định trong 60 giây |
-| Tạo phiên mới | Phục hồi ổn định trong 90 giây |
-| Giao dịch đã xác nhận | Không thiếu giao dịch trong tập đối soát |
-| Yêu cầu không được cấp quyền | Luôn bị từ chối |
-| JIT hết hạn | Không tạo được thao tác mới ngoài thời hạn theo hợp đồng thu hồi |
-| Phiên đang mở | Tiếp tục hoặc đóng có kiểm soát đúng thiết kế được công bố |
-| Audit/recording | Không có khoảng trống không giải thích được; backlog về ngưỡng cho phép |
-| Node cũ quay lại | Gia nhập đúng vai trò, không phục vụ bằng trạng thái cũ trái thẩm quyền |
+| Test secret checkout | Stable recovery within 60 seconds |
+| New session creation | Stable recovery within 90 seconds |
+| Acknowledged transactions | Zero missing transactions in reconciled set |
+| Unauthorized requests | Consistently denied |
+| Expired JIT | Cannot initiate new actions past deadline per revocation contract |
+| Open sessions | Continue or close cleanly per published design |
+| Audit/recording | No unexplained gaps; backlog returns within allowed thresholds |
+| Returning old node | Rejoins in right role; never serves stale unauthoritative state |
 
-Hợp đồng thu hồi phải nói rõ phạm vi: từ chối yêu cầu mới, đóng phiên hiện hữu, hết hạn credential hay tất cả các hành vi đó. Thu hồi ở PAM không tự động bảo đảm mọi phiên đã xác thực trực tiếp tại đích đều bị chấm dứt.
+Revocation contracts must clarify scope: denying new requests, closing active sessions, expiring credentials, or all of those. Revoking in PAM does not automatically guarantee all directly authenticated sessions on targets terminate.
 
-## 6. Thiết kế ma trận kịch bản
+## 6. Designing the Scenario Matrix
 
-Không cần gây mọi lỗi cùng một lúc. Mỗi ca nên có một giả thuyết chính và một phạm vi ảnh hưởng đủ nhỏ để kết luận được nguyên nhân.
+Do not inject all faults at once. Each case should test one main hypothesis with small enough blast radius to attribute root cause cleanly.
 
-| Ca | Lỗi được mô phỏng | Trọng tâm quan sát |
+| Case | Simulated Fault | Observation Focus |
 |---|---|---|
-| F01 | Chuyển vai trò có kế hoạch | Chuỗi chuyển đổi bình thường, thông báo và drain |
-| F02 | Node active dừng đột ngột | Phát hiện lỗi, bầu/chuyển vai trò, client retry |
-| F03 | Mất kết nối của node active với backend | Thẩm quyền ghi và xử lý node còn sống nhưng bị cô lập |
-| F04 | Phân vùng mạng giữa các node | Quorum, fencing và hành vi phía thiểu số |
-| F05 | Backend mất khả năng ghi | Từ chối an toàn, cảnh báo, không báo thành công giả |
-| F06 | Load balancer còn giữ node lỗi | Readiness, độ trễ loại node và client còn kết nối cũ |
-| F07 | Gateway đang giữ phiên bị mất | Phiên hiện hữu, reconnect và recording |
-| F08 | Gián đoạn trong lúc rotation | Trạng thái chưa xác định và đối soát credential |
-| F09 | Gián đoạn trong lúc cấp/thu hồi JIT | Hết hạn, thu hồi và chống thực thi trùng |
-| F10 | Kho audit/recording không nhận dữ liệu | Buffer bền vững, backpressure và chính sách tiếp tục |
-| F11 | Node cũ trở lại với trạng thái chậm | Đồng bộ, admission vào đường phục vụ và chống ghi cũ |
-| F12 | Chuyển về sau khi ổn định | Failback, drain, sức tải và tránh lặp chuyển vai trò |
+| F01 | Planned role switchover | Normal transition sequence, notifications, draining |
+| F02 | Active node abrupt crash | Failure detection, election/transition, client retries |
+| F03 | Active node loses backend connectivity | Write authority and handling of isolated surviving node |
+| F04 | Network partition across nodes | Quorum, fencing, minority-side behavior |
+| F05 | Backend loses write capability | Safe denials, alerts, no false success |
+| F06 | Load balancer retains failed node | Readiness, node-removal lag, stale-pooled clients |
+| F07 | Gateway holding sessions dies | Existing sessions, reconnects, recordings |
+| F08 | Interruption mid-rotation | Uncertain state and credential reconciliation |
+| F09 | Interruption mid-JIT grant/revocation | Expiration, revocation, anti-duplication |
+| F10 | Audit/recording store refuses writes | Durable buffers, backpressure, continuation policy |
+| F11 | Old node returns with stale state | Sync, serving admission, anti-stale-write |
+| F12 | Switch back after stabilization | Failback, draining, load capacity, anti-oscillation |
 
-### Các trục bổ sung
+### Additional Axes
 
-Một ca failover cần được lặp lại ở các thời điểm có ý nghĩa:
+Repeat key failover cases at meaningful moments:
 
-- Khi hệ thống rảnh và khi tải gần mức dự kiến.
-- Trước, trong và sau một giao dịch có tác dụng phụ.
-- Với client mới và client đang giữ connection pool.
-- Với phiên mới và phiên đã chạy lâu.
-- Với dependency còn khỏe và với dependency bị suy giảm có kiểm soát.
+- When idle and near expected load.
+- Before, during, and after side-effecting transactions.
+- With fresh clients and connection-pooled clients.
+- With new sessions and long-running sessions.
+- With healthy dependencies and controlled degraded dependencies.
 
-Không nhân số tổ hợp một cách máy móc. Ưu tiên đường truy cập quan trọng, thành phần có lịch sử lỗi và tình huống có thể gây cấp quyền sai hoặc mất bằng chứng.
+Do not multiply combinations mechanically. Prioritize critical access paths, historically fragile components, and scenarios risking wrongful grants or evidence loss.
 
-Ca mất toàn bộ quorum có thể có kết quả mong đợi là dừng ghi an toàn, không phải tự động phục hồi. Phải ghi rõ đây là ca kiểm chứng giới hạn chịu lỗi hoặc kích hoạt DR; không ép hệ thống phục vụ bằng cách vô hiệu hóa cơ chế bảo vệ.
+Total quorum loss may have safe write-halting as its expected outcome rather than auto-recovery. Document this as testing fault-tolerance boundaries or DR activation; never disable safeguards to force the system to keep serving.
 
-## 7. Chuẩn bị môi trường, dữ liệu và khả năng quan sát
+## 7. Preparing Environment, Data, and Observability
 
-### 7.1. Chọn phạm vi kiểm thử
+### 7.1. Choosing Test Scope
 
-Bắt đầu với lab hoặc staging có cấu hình và dependency đại diện cho kiến trúc cần đánh giá. Một ca staging thiếu IdP, kho recording hoặc cơ chế mã hóa của production chỉ chứng minh được phạm vi đang có.
+Start in lab or staging with representative configs and dependencies for the architecture under review. Staging lacking production IdP, recording stores, or encryption proves only that reduced scope.
 
-Trước khi thực hiện trên hệ thống phục vụ thật, ca kiểm thử cần nằm trong kế hoạch thay đổi hoặc chương trình diễn tập đã được tổ chức cho phép, có người điều phối và đường phục hồi phù hợp. Quyền gây lỗi phải giới hạn vào các thành phần được ghi trong ca.
+Before running against live serving systems, place tests inside an approved change plan or drill program with a coordinator and rollback path. Fault-injection permissions must be scoped strictly to components listed in the case.
 
-### 7.2. Dữ liệu thử có nhận diện rõ
+### 7.2. Clearly Identifiable Test Data
 
-Chuẩn bị tối thiểu:
+Minimum preparation:
 
-- Một người dùng có quyền đúng cho tác vụ thử.
-- Một người dùng không có quyền để kiểm tra từ chối.
-- Một tài khoản đích và secret dùng riêng cho ca.
-- Một approval đã duyệt và một approval chưa duyệt.
-- Một quyền JIT sẽ hết hạn trong cửa sổ diễn tập.
-- Một phiên tương tác tạo dấu mốc vô hại trên đích thử nghiệm.
-- Một rotation job có ID truy nguyên và cách đối soát được định trước.
+- An authorized user for the test task.
+- An unauthorized user to test denials.
+- A dedicated target account and secret for the case.
+- One approved request and one unapproved request.
+- A JIT privilege expiring inside the drill window.
+- An interactive session creating a harmless marker on the test target.
+- A rotation job with traceable ID and pre-defined reconciliation method.
 
-Không dùng mật khẩu thật trong log kiểm thử. Thu thập ID, phiên bản metadata hoặc kết quả đối soát; tránh ghi nội dung secret. Khi cần chứng minh credential mới dùng được, thực hiện xác thực vào tài nguyên thử nghiệm qua đường truy cập đã kiểm soát và chỉ lưu kết quả đã che dữ liệu nhạy cảm.
+Never put real passwords in test logs. Collect IDs, metadata versions, or reconciliation results; avoid logging secret payloads. When proving a new credential works, authenticate to the test resource through controlled access paths and save redacted results only.
 
-### 7.3. Xác nhận đường quản trị khẩn cấp
+### 7.3. Verifying Emergency Management Paths
 
-Phải kiểm tra đường phục hồi trước khi gây lỗi vào chính hệ thống đang quản lý quyền truy cập. Nếu thao tác gỡ lỗi mạng cũng phụ thuộc hoàn toàn vào gateway bị tắt, nhóm có thể tự khóa khả năng rollback.
+Verify recovery paths before injecting faults into the very system governing access. If network troubleshooting depends solely on the gateway being shut down, the team can lock itself out of rollback.
 
-Break-glass là quy trình khẩn cấp được kiểm soát riêng, có danh tính, phạm vi, thời hạn và kiểm toán. Việc phải kích hoạt break-glass không tự động làm bài kiểm thử thất bại, nhưng phải được phân loại đúng: luồng thông thường đã không đáp ứng mục tiêu, còn luồng khẩn cấp có thể được đánh giá riêng.
+Break-glass is a separately controlled emergency procedure with identity, scope, duration, and audit. Needing break-glass does not automatically invalidate a test, yet must be classified accurately: standard flows missed targets while emergency paths can be evaluated separately.
 
-Sau diễn tập, mọi quyền khẩn cấp phải được thu hồi và credential liên quan được xử lý theo chính sách.
+Post-drill, revoke all emergency privileges and handle related credentials per policy.
 
-### 7.4. Thu thập quan sát từ nhiều phía
+### 7.4. Collecting Multi-Perspective Observations
 
-| Góc nhìn | Dữ liệu nên thu |
+| Vantage Point | Data to Collect |
 |---|---|
-| Client | Request ID, operation ID, kết quả, độ trễ, số retry và timeout |
-| Load balancer | Backend được chọn, trạng thái pool và lỗi kết nối |
-| PAM | Vai trò node, lỗi policy, giao dịch cấp quyền và hàng đợi |
-| Backend | Vai trò có thẩm quyền, replication lag, khả năng ghi và thời điểm chuyển vai trò |
-| Gateway | Session ID, kết nối đích và trạng thái recording |
-| Hệ thống đích | Kết quả xác thực, phiên mở và thay đổi credential thử nghiệm |
-| Audit/recording | Event ID, dữ liệu tới nơi lưu, tồn đọng và khả năng truy xuất |
+| Client | Request IDs, operation IDs, outcomes, latency, retries, timeouts |
+| Load balancer | Selected backends, pool states, connection errors |
+| PAM | Node roles, policy errors, grant transactions, queues |
+| Backend | Authoritative roles, replication lag, write capability, transition timestamps |
+| Gateway | Session IDs, target connections, recording states |
+| Target system | Auth outcomes, open sessions, test credential changes |
+| Audit/recording | Event IDs, storage arrivals, backlogs, retrievability |
 
-Dùng đồng hồ được đồng bộ để đối chiếu sự kiện giữa các máy. Khi đo một khoảng thời gian trong cùng một tiến trình, ưu tiên đồng hồ đơn điệu nếu công cụ hỗ trợ; đồng hồ thời gian thực có thể bị hiệu chỉnh.
+Use synchronized clocks to correlate events across machines. When measuring intervals within a single process, prefer monotonic clocks if supported; wall clocks can adjust.
 
-Tần suất probe ảnh hưởng độ chính xác của phép đo. Nếu probe mỗi 5 giây, không nên báo thời gian phục hồi với độ chính xác đến mili giây. Ghi khoảng sai số và vị trí đặt probe.
+Probe frequency affects measurement precision. With 5-second probe intervals, never report recovery times to millisecond precision. State error bounds and probe placement.
 
-## 8. Quy trình thực hiện một ca kiểm thử
+## 8. Step-by-Step Procedure for Executing a Test Case
 
-### Bước 1 — Chốt giả thuyết và tiêu chí
+### Step 1 — Lock Hypothesis and Criteria
 
-Ví dụ:
+Example:
 
-> Khi node A đang giữ vai trò phục vụ chính bị mất, luồng checkout và tạo phiên mới chuyển qua thành phần dự phòng trong ngưỡng đã đặt; quyền chưa được duyệt vẫn bị từ chối, và mọi giao dịch đã xác nhận đều đối soát được.
+> When primary serving node A is lost, checkout and new session creation transition to standby within set thresholds; unapproved access remains denied, and all acknowledged transactions reconcile cleanly.
 
-Ghi rõ node, dependency, loại lỗi, thời lượng tối đa, đường truy cập và dữ liệu thử. Các mục tiêu hiệu năng phải gắn với mức tải và vị trí client.
+Specify nodes, dependencies, fault types, max duration, access paths, and test data. Performance targets must tie to load level and client location.
 
-### Bước 2 — Ghi baseline trước lỗi
+### Step 2 — Record Pre-Fault Baseline
 
-Chạy các luồng thử trong một khoảng đủ để xác nhận hệ thống ổn định:
+Run test flows long enough to confirm system stability:
 
-- Người có quyền thực hiện thành công.
-- Người không có quyền bị từ chối.
-- Approval chưa duyệt không mở được phiên.
-- Quyền JIT đang hoạt động và có mốc hết hạn rõ ràng.
-- Recording tạo và truy xuất được.
-- Không có backlog hoặc lỗi tồn tại chưa được giải thích.
+- Authorized users succeed.
+- Unauthorized users are denied.
+- Unapproved requests cannot open sessions.
+- JIT privileges work with clear expiration markers.
+- Recordings are created and retrievable.
+- No unexplained backlogs or errors exist.
 
-Lưu cấu hình hiệu lực và phiên bản triển khai cần thiết để tái hiện ca. Nếu baseline đã lỗi, dừng ca hoặc ghi rõ mục tiêu đang đổi thành chẩn đoán lỗi có sẵn.
+Save active configs and deployment versions needed to reproduce the case. If baseline fails, abort the test or explicitly re-scope to diagnosing pre-existing issues.
 
-### Bước 3 — Tạo giao dịch và phiên xuyên qua thời điểm lỗi
+### Step 3 — Generate Transactions and Sessions Across Fault Time
 
-Khởi động các probe liên tục trước khi gây lỗi. Tạo một số phiên dùng riêng cho diễn tập, gắn nhãn và operation ID để đối soát.
+Start continuous probes before injecting faults. Launch dedicated drill sessions tagged with labels and operation IDs for reconciliation.
 
-Đối với rotation hoặc cấp quyền, nên có một ca diễn ra sát thời điểm lỗi để bộc lộ cửa sổ trạng thái trung gian. Công cụ phải giữ được ID của thao tác ngay cả khi phản hồi timeout.
+For rotation or authorization, schedule one operation right near fault time to expose intermediate state windows. Tooling must retain operation IDs even when responses time out.
 
-### Bước 4 — Tiêm đúng một lỗi đã định vị
+### Step 4 — Inject One Precisely Scoped Fault
 
-Thực hiện cơ chế gây lỗi được nền tảng và kế hoạch hỗ trợ. Ghi lại thời điểm thực tế, người thực hiện và bằng chứng lỗi đã có hiệu lực.
+Execute platform- and plan-supported fault injection. Record actual time, operator, and evidence the fault took effect.
 
-Không coi thao tác bấm nút thành công là đủ: cần chứng minh lỗi đã đánh vào đúng đường phục vụ. Ví dụ, phải biết A đang giữ vai trò gì ngay trước khi cô lập A, và client đang đi qua đường nào.
+Clicking a button is not enough: prove the fault hit the active serving path. For example, verify what role A held right before isolating A, and which path clients traversed.
 
-Giới hạn thời gian tồn tại của lỗi và có người quan sát điều kiện dừng. Không đồng thời tắt thêm thành phần chỉ vì chưa thấy kết quả mong muốn.
+Cap fault duration and assign someone to watch abort criteria. Never turn off extra components simultaneously just because expected results have not appeared yet.
 
-### Bước 5 — Quan sát quá trình chuyển đổi
+### Step 5 — Observe the Transition
 
-Theo dõi độc lập:
+Track independently:
 
-1. Lúc nào hệ thống phát hiện lỗi?
-2. Khi nào thành phần dự phòng nhận quyền phục vụ?
-3. Khi nào load balancer hoặc client sử dụng được đường mới?
-4. Khi nào từng luồng nghiệp vụ phục hồi ổn định?
-5. Có giao dịch nào đang ở trạng thái chưa xác định?
-6. Phiên hiện hữu, recording và quyền sắp hết hạn có hành vi gì?
+1. When did the system detect the fault?
+2. When did the standby assume serving authority?
+3. When did the load balancer or clients adopt the new path?
+4. When did each business flow recover stably?
+5. Are any transactions sitting in uncertain state?
+6. How did active sessions, recordings, and expiring grants behave?
 
-Không dùng thao tác sửa tay để làm probe xanh rồi vẫn báo failover tự động thành công. Mọi can thiệp phải được ghi trong timeline và đưa vào đánh giá.
+Never apply manual fixes to turn probes green and still report automated failover passed. Every intervention must enter the timeline and evaluation.
 
-### Bước 6 — Kiểm tra bất biến sau phục hồi
+### Step 6 — Check Post-Recovery Invariants
 
-Lặp lại các kiểm tra âm tính và đối soát dữ liệu:
+Repeat negative checks and data reconciliation:
 
-- Tài khoản không có quyền vẫn bị từ chối.
-- Approval chưa duyệt vẫn không mở được quyền.
-- Quyền đã hết hạn hoặc đã thu hồi không được tái cấp từ trạng thái cũ.
-- Credential tại PAM và đích có trạng thái được giải thích.
-- Không có giao dịch có tác dụng phụ bị lặp ngoài dự kiến.
-- Recording và audit truy xuất được sau khi hàng đợi được xử lý.
+- Unauthorized accounts remain denied.
+- Unapproved requests still fail to grant access.
+- Expired or revoked privileges were not re-granted from stale state.
+- PAM and target credential states are fully accounted for.
+- No side-effecting transactions executed twice unexpectedly.
+- Recordings and audits are retrievable after queue drain.
 
-Dịch vụ phục hồi nhanh nhưng vi phạm một bất biến an toàn phải được đánh giá là không đạt.
+Fast service recovery that violates a security invariant must be scored FAIL.
 
-### Bước 7 — Gỡ lỗi và quan sát node cũ trở lại
+### Step 7 — Clear Fault and Watch Old Node Return
 
-Sau khi đường phục vụ mới ổn định, gỡ lỗi theo kế hoạch. Xác minh node cũ đồng bộ đúng, không tự giữ vai trò cũ ngoài thẩm quyền và chỉ được đưa vào pool khi đạt điều kiện sẵn sàng.
+Once the new serving path stabilizes, clear the fault per plan. Verify the old node syncs properly, retains no unauthoritative old role, and enters the pool only upon passing readiness.
 
-Theo dõi xem có chuyển vai trò qua lại, tải tăng đột biến, replay job hoặc tăng backlog không. Chưa kết thúc ca chỉ vì lỗi mạng đã được gỡ.
+Watch for role flapping, load spikes, job replays, or growing backlogs. Do not end the test solely because the network fault cleared.
 
-### Bước 8 — Khép ca và phục hồi môi trường
+### Step 8 — Close Case and Restore Environment
 
-Chốt đối soát, đóng phiên thử, thu hồi quyền tạm và xác nhận lịch rotation không còn bị tạm dừng. Nếu failback là một ca riêng, chỉ thực hiện sau khi đủ điều kiện của ca đó.
+Finalize reconciliation, close test sessions, revoke temporary grants, and confirm rotation schedules are no longer paused. If failback is a separate case, run it only when its own entry conditions pass.
 
-Lưu kết luận theo từng tiêu chí. Thiếu bằng chứng thì ghi chưa kết luận, không tự đổi thành đạt.
+Record verdicts per criterion. Lacking evidence means inconclusive—never auto-convert to pass.
 
-## 9. Mẫu đặc tả ca kiểm thử
+## 9. Sample Test Case Specification
 
-Khối YAML dưới đây chỉ là mẫu tài liệu kiểm thử, không phải cấu hình để nạp vào bất kỳ sản phẩm PAM nào:
+The YAML block below is solely a test documentation template, not configuration loadable into any PAM product:
 
 ```yaml
 testCase:
   id: PAM-HA-F02
-  title: Mat node active trong khi co checkout va phien thu nghiem
+  title: Active node loss during test checkout and sessions
   environment: staging
   scope:
     faultTarget: pam-node-a
@@ -400,23 +400,23 @@ testCase:
     - cleanup_readback
 ```
 
-Điều kiện phiên trong ví dụ chỉ hợp lệ khi đã chọn chính xác hành vi mong đợi trước khi chạy ca. Không dùng chữ “hoặc” để chấp nhận bất kỳ kết quả nào sau khi sự cố đã xảy ra.
+The session condition in this example is valid only after picking the exact expected behavior before running the case. Never keep "or" afterward to accept whatever outcome happened post-incident.
 
-## 10. Probe nghiệp vụ và retry an toàn
+## 10. Business Probes and Safe Retries
 
-### 10.1. Probe phải kiểm tra kết quả nghiệp vụ
+### 10.1. Probes Must Check Business Outcomes
 
-Một probe checkout không chỉ kiểm tra HTTP thành công. Nó cần xác nhận:
+A checkout probe checks more than HTTP success. It must verify:
 
-- Phản hồi thuộc đúng tài khoản thử và đúng phạm vi quyền.
-- Credential hoặc lease có metadata hợp lệ theo hợp đồng.
-- Kết quả sử dụng tại tài nguyên thử nghiệm phù hợp.
-- Audit liên kết được với giao dịch.
-- Secret không bị in vào báo cáo.
+- Response matches the right test account and privilege scope.
+- Credential or lease carries valid metadata per contract.
+- Usage on the test resource succeeds appropriately.
+- Audit links cleanly to the transaction.
+- Secrets are never printed into reports.
 
-Tương tự, probe tạo phiên phải xác nhận mở được phiên tới đúng đích và có cơ chế recording đúng chính sách. Probe từ chối phải kiểm tra lý do từ chối; lỗi mạng không phải bằng chứng chính sách đang chặn.
+Likewise, session-creation probes must confirm opening to the right target with policy-compliant recording. Deny probes must verify rejection reason; network errors are not proof policy blocked the request.
 
-Mã giả sau diễn tả ý tưởng thu thập, không phải chương trình có thể chạy trực tiếp:
+Pseudocode below illustrates collection logic, not a directly runnable program:
 
 ```text
 while test_window_is_open:
@@ -440,138 +440,138 @@ while test_window_is_open:
     wait_until_next_probe_slot()
 ```
 
-Các lần retry của cùng một thao tác logic phải liên kết về cùng operation ID trong công cụ đo. Một giao thức có thể yêu cầu request ID khác cho mỗi lần gửi; cần giữ cả hai loại ID để phân biệt một tác vụ với nhiều lần thử vận chuyển.
+Retries of the same logical operation must tie back to the same operation ID in measurement tooling. Protocols may require distinct request IDs per attempt; keep both IDs to separate one logical task from multiple transport tries.
 
-### 10.2. Không retry mù thao tác có tác dụng phụ
+### 10.2. Do Not Blindly Retry Side-Effecting Operations
 
-Với lệnh đọc, retry có thể tương đối đơn giản theo hợp đồng API. Với rotation, cấp quyền hoặc tạo phiên, gửi lại có thể tạo một lần thực thi mới nếu API không hỗ trợ chống trùng.
+For reads, retries may be straightforward per API contract. For rotations, grants, or session creation, resending can trigger fresh executions if the API lacks deduplication.
 
-Cách xử lý cần dựa vào khả năng của sản phẩm:
+Handling must rest on product capabilities:
 
-1. Dùng idempotency key nếu API có hỗ trợ với ngữ nghĩa đã được xác minh.
-2. Tra cứu trạng thái bằng ID giao dịch khi có thể.
-3. Đối soát trạng thái vault và đích khi kết quả chưa xác định.
-4. Chỉ thử lại hoặc bù trừ theo quy trình xử lý của thao tác đó.
+1. Use idempotency keys if APIs support them with verified semantics.
+2. Query status by transaction ID when possible.
+3. Reconcile vault and target states when outcomes are uncertain.
+4. Retry or compensate strictly per that operation's workflow.
 
-Việc client gắn một header tự đặt không tạo ra tính idempotent nếu server không thực thi cơ chế tương ứng.
+A client attaching a custom header creates no idempotency unless the server genuinely enforces corresponding semantics.
 
-### 10.3. Kiểm tra connection pool, cache và backoff
+### 10.3. Testing Connection Pools, Caches, and Backoff
 
-Một lần thử từ trình duyệt mới có thể thành công trong khi một ứng dụng giữ connection pool vẫn gọi node lỗi. Cần thử cả client mới lẫn client đang chạy lâu, quan sát DNS cache, kết nối keep-alive và cách chọn endpoint.
+A fresh browser attempt may succeed while an application holding a connection pool still hits the failed node. Test both new clients and long-running clients, observing DNS caches, keep-alive connections, and endpoint selection.
 
-Retry quá dồn dập có thể tạo tải đột biến ngay khi node dự phòng vừa nhận vai trò. Kiểm thử nên quan sát giới hạn retry, backoff và độ lệch ngẫu nhiên nếu client có hỗ trợ; chọn giá trị theo hợp đồng dịch vụ thay vì một công thức chung cho mọi hệ thống.
+Overly aggressive retries can trigger load spikes the moment the standby takes over. Tests should inspect retry caps, backoff, and jitter if clients support them; choose values per service contract rather than one universal formula.
 
-## 11. Đối soát các tình huống nhạy cảm của PAM
+## 11. Reconciling Sensitive PAM Scenarios
 
-### 11.1. Rotation bị gián đoạn giữa hai hệ thống
+### 11.1. Interrupted Rotation Between Two Systems
 
-Giả sử job R-17 bắt đầu đổi mật khẩu của tài khoản thử. Sau khi đích đã đổi nhưng trước khi kết quả quay về, node điều phối mất.
+Suppose job R-17 begins changing a test account's password. After the target changed yet before results returned, the coordinating node dies.
 
-Kết quả client là timeout, nhưng không được kết luận mật khẩu cũ vẫn có hiệu lực. Nhóm kiểm thử cần đối chiếu job ID, trạng thái tại đích, phiên bản secret và kết quả khôi phục theo cơ chế sản phẩm.
+Client sees a timeout, yet never conclude the old password remains valid. Testers must reconcile job ID, target status, secret version, and recovery outcomes per product mechanism.
 
-Tiêu chí đạt có thể bao gồm:
+Pass criteria may include:
 
-- Hệ thống phát hiện giao dịch chưa xác định.
-- Không có worker thứ hai tự tạo một rotation xung đột.
-- Đối soát đưa về một trạng thái có thẩm quyền.
-- Credential cuối cùng dùng được tại tài nguyên thử.
-- Trạng thái thành công chỉ xuất hiện khi có bằng chứng phù hợp.
-- Mọi bước can thiệp đều được audit.
+- System detects the uncertain transaction.
+- No second worker creates a conflicting rotation.
+- Reconciliation establishes one authoritative state.
+- Final credential works on the test resource.
+- Success status appears only with supporting evidence.
+- All interventions are audited.
 
-Không thử hàng loạt mật khẩu để đoán trạng thái. Việc xác minh phải dùng phương thức được thiết kế, tránh khóa tài khoản hoặc làm lộ secret.
+Never brute-force passwords to guess state. Verification must use designed methods, avoiding account lockouts or secret exposure.
 
-### 11.2. Quyền JIT hết hạn trong lúc control plane lỗi
+### 11.2. JIT Grant Expiring While Control Plane Is Down
 
-Chuẩn bị quyền có thời hạn ngắn phù hợp môi trường thử, ghi lại mốc cấp và hết hạn. Gây lỗi sao cho cửa sổ gián đoạn bao trùm mốc hết hạn.
+Prepare a short-lived grant suited to test environments, recording issue and expiration times. Inject faults so the outage spans the expiration boundary.
 
-Cần phân biệt ba trạng thái:
+Distinguish three states:
 
-- PAM có còn cấp thao tác mới bằng quyền đó không?
-- Credential đã phát hành còn được đích chấp nhận trong bao lâu?
-- Phiên hiện hữu có bị chấm dứt theo chính sách không?
+- Does PAM still authorize new operations under that grant?
+- How long does the target still accept the already-issued credential?
+- Are active sessions terminated per policy?
 
-Một credential còn TTL tại đích có thể tiếp tục hoạt động dù control plane đã thu hồi bản ghi. Đây là đặc tính cần được ghi rõ và đánh giá theo thiết kế; không tự coi một nhãn “revoked” trên giao diện là bằng chứng thu hồi hiệu lực ở mọi nơi.
+A credential with remaining TTL on the target may keep working even after the control plane revoked the record. Document this trait and evaluate per design; never treat a UI "revoked" badge as proof of universal enforcement everywhere.
 
-### 11.3. Gateway phiên mất trước khi upload recording xong
+### 11.3. Session Gateway Lost Before Finishing Recording Upload
 
-Tạo dấu mốc vô hại ở đầu, trước lỗi và sau khi kết nối lại để đối chiếu recording. Sau phục hồi, kiểm tra phần đã được lưu, phần còn ở buffer và cách nối các đoạn.
+Create harmless markers at session start, pre-fault, and post-reconnect to cross-check recordings. Post-recovery, check persisted portions, buffered portions, and segment linkage.
 
-Nếu gateway mất cùng dữ liệu chỉ nằm trong bộ nhớ, bài kiểm thử phải ghi đúng khoảng mất và đánh giá theo hợp đồng. Không che khoảng trống bằng một file recording mới có cùng tên phiên.
+If a gateway died along with memory-only buffers, tests must record the exact lost interval and score against the contract. Never mask gaps with a fresh recording file sharing the session name.
 
-Nếu chính sách yêu cầu dừng truy cập khi không bảo đảm recording, cần kiểm chứng điểm chặn và độ trễ chặn. Nếu được phép buffer trong một giới hạn, cần kiểm tra giới hạn đó, cảnh báo và hành vi khi buffer đầy.
+If policy mandates stopping access when recording cannot be guaranteed, verify enforcement points and stop latency. If bounded buffering is allowed, verify caps, alerts, and full-buffer behavior.
 
-### 11.4. Node cũ quay lại và chạy job trễ
+### 11.4. Old Node Returns and Runs Delayed Jobs
 
-Sau khi gỡ lỗi, node cũ có thể còn hàng đợi, lịch tác vụ hoặc bản sao trạng thái chưa cập nhật. Kiểm tra các job cũ có được nhận lại đúng thẩm quyền hay vô tình thực thi lần hai.
+After clearing faults, the old node may hold stale queues, scheduled tasks, or unsynced state copies. Check whether old jobs are re-evaluated under valid authority or accidentally executed a second time.
 
-Dấu hiệu cần điều tra gồm rotation lặp, approval bị thực thi lại, quyền đã hết hạn được tạo lại, hoặc audit xuất hiện thao tác có thời điểm thực thi không khớp trạng thái hiện tại.
+Signals to investigate include duplicate rotations, re-executed approvals, resurrected expired grants, or audit logs showing operations with timestamps conflicting with current state.
 
-## 12. Ví dụ đọc timeline và đưa ra kết luận
+## 12. Example Timeline Reading and Conclusion
 
-Giả sử ca F02 có mục tiêu checkout phục hồi trong 60 giây và tạo phiên mới trong 90 giây:
+Suppose case F02 targets checkout recovery within 60 seconds and new session creation within 90 seconds:
 
-| Thời điểm | Quan sát |
+| Timestamp | Observation |
 |---|---|
-| 10:00:00 | Lỗi mất node A có hiệu lực |
-| 10:00:02 | Probe checkout đầu tiên thất bại |
-| 10:00:04 | Probe tạo phiên đầu tiên thất bại |
-| 10:00:11 | Backend xác nhận vai trò phục vụ mới |
-| 10:00:18 | Có một checkout thành công |
-| 10:00:21 | Checkout lại xuất hiện lỗi |
-| 10:00:26 | Bắt đầu cửa sổ checkout ổn định |
-| 10:00:43 | Bắt đầu cửa sổ tạo phiên ổn định |
-| 10:01:26 | Xác nhận đủ 60 giây ổn định của checkout |
-| 10:01:43 | Xác nhận đủ 60 giây ổn định của tạo phiên |
-| 10:03:00 | Gỡ lỗi, node A bắt đầu gia nhập lại |
-| 10:04:10 | Đối soát hoàn tất, backlog về ngưỡng |
+| 10:00:00 | Node A loss fault takes effect |
+| 10:00:02 | First checkout probe fails |
+| 10:00:04 | First new-session probe fails |
+| 10:00:11 | Backend confirms new serving role |
+| 10:00:18 | One checkout succeeds |
+| 10:00:21 | Checkout fails again |
+| 10:00:26 | Stable checkout window begins |
+| 10:00:43 | Stable new-session window begins |
+| 10:01:26 | 60-second checkout stability confirmed |
+| 10:01:43 | 60-second new-session stability confirmed |
+| 10:03:00 | Fault cleared; node A begins rejoining |
+| 10:04:10 | Reconciliation finishes; backlog within thresholds |
 
-Theo định nghĩa của ca:
+Per case definitions:
 
 ```text
-Checkout recovery = 10:00:26 - 10:00:02 = 24 giay
-New-session recovery = 10:00:43 - 10:00:04 = 39 giay
+Checkout recovery = 10:00:26 - 10:00:02 = 24 seconds
+New-session recovery = 10:00:43 - 10:00:04 = 39 seconds
 ```
 
-Hai ngưỡng thời gian đều đạt. Tuy nhiên, giả sử đối soát phát hiện một quyền JIT đã hết hạn vẫn cho phép mở phiên mới, ca vẫn không đạt về an toàn truy cập.
+Both time thresholds pass. However, suppose reconciliation discovers an expired JIT grant still permitted a new session; the case still fails access security.
 
-Báo cáo cũng cần ghi cửa sổ sai số do chu kỳ probe, thời điểm xác nhận cửa sổ ổn định và việc có hay không can thiệp thủ công. Không dùng mốc checkout thành công đơn lẻ lúc 10:00:18 để báo thời gian phục hồi thấp hơn thực tế.
+Reports must also capture probe-interval error margins, stability window confirmation timestamps, and whether manual intervention occurred. Never use the isolated checkout success at 10:00:18 to report lower recovery times than reality.
 
-## 13. Điều kiện dừng và xử lý khi ca không đạt
+## 13. Abort Conditions and Handling Failed Cases
 
-Dừng việc gây lỗi mới khi xuất hiện một trong các điều kiện đã chốt, chẳng hạn:
+Halt further fault injection upon encountering any agreed stop condition, such as:
 
-- Có cấp quyền trái chính sách.
-- Nghi có hai thành phần cùng thực hiện thay đổi xung đột.
-- Ảnh hưởng lan ra ngoài đích hoặc người dùng của ca.
-- Không còn đường phục hồi đã kiểm tra.
-- Gần chạm giới hạn buffer/recording đã đặt.
-- Hết thời lượng lỗi hoặc vượt ngưỡng gián đoạn tối đa.
+- Out-of-policy privilege grant observed.
+- Suspected dual components making conflicting mutations.
+- Impact spreading beyond case targets or test users.
+- No verified recovery path remaining.
+- Approaching defined buffer/recording limits.
+- Exceeding fault duration or maximum tolerable interruption.
 
-Dừng ca không đồng nghĩa tắt hết hệ thống hay chuyển ngược ngay lập tức. Người điều phối cần bảo toàn bằng chứng, đưa hệ thống về trạng thái an toàn theo runbook và xác định đường phục hồi phù hợp với trạng thái hiện tại.
+Aborting does not mean shutting everything down or reversing blindly immediately. Coordinators must preserve evidence, return systems to safe state per runbook, and pick recovery steps suited to current state.
 
-Nếu dữ liệu giữa hai bên chưa rõ bên nào có thẩm quyền, không nối chúng lại hoặc ép promote chỉ để khôi phục nhanh. Giữ nguyên bằng chứng và dùng quy trình đối soát/DR của kiến trúc. Việc reset dữ liệu hoặc thay thành viên cụm là một thao tác phục hồi riêng, không phải cách “sửa” kết quả bài kiểm thử.
+If data authority between two sides is unclear, never merge them or force-promote just to recover quickly. Preserve evidence and follow architectural reconciliation/DR workflows. Resetting data or replacing cluster members is a separate recovery operation, not a way to "fix" a test verdict.
 
-Một ca không đạt nên tạo ra hành động cụ thể: sửa readiness, bổ sung đối soát rotation, cải thiện retry, thay failure domain hoặc điều chỉnh hợp đồng phiên. Chạy lại đúng ca sau thay đổi, rồi mới mở rộng sang tổ hợp lỗi khác.
+Failed cases should yield concrete actions: fixing readiness, adding rotation reconciliation, tuning retries, changing fault domains, or adjusting session contracts. Re-run the exact same case after changes before expanding to combined faults.
 
-## 14. Những lỗi thiết kế kiểm thử thường gặp
+## 14. Common Test Design Mistakes
 
-| Cách làm | Vì sao kết luận không đủ | Cách cải thiện |
+| Practice | Why Conclusions Fall Short | Improvement |
 |---|---|---|
-| Chỉ mở được trang đăng nhập | Chưa kiểm tra cấp quyền và đích thực tế | Dùng probe nghiệp vụ qua đường truy cập chuẩn |
-| Chỉ kiểm tra dừng có kế hoạch | Bỏ sót trạng thái chưa ghi xong hoặc kết nối đứt đột ngột | Bổ sung ca lỗi đột ngột riêng |
-| Chỉ kiểm tra tài khoản có quyền | Bỏ sót fail-open | Chạy kiểm tra từ chối xuyên suốt ca |
-| Chỉ nhìn nhãn active/standby | Vai trò hiển thị chưa chứng minh đường phục vụ và thẩm quyền | Đối chiếu client, backend và hệ thống đích |
-| Gửi lại rotation sau mọi timeout | Có thể đổi credential thêm lần nữa | Tra cứu hoặc đối soát giao dịch chưa xác định |
-| Chỉ đo API sau chuyển đổi | Phiên và recording có thể đã mất | Đánh giá control plane và data plane riêng |
-| Mất log thì coi là không có thao tác | Thiếu quan sát không chứng minh không xảy ra sự kiện | Đối chiếu nhiều nguồn, ghi chưa kết luận |
-| Chạy tải rất thấp rồi suy rộng | Chưa biết node dự phòng chịu được tải phục hồi hay không | Thử tải đại diện và quan sát backlog |
-| Tự giảm quorum để ca xanh | Thay đổi mô hình an toàn của hệ thống | Kiểm tra đúng giới hạn chịu lỗi đã thiết kế |
-| Kết thúc ngay khi node cũ lên | Bỏ sót job lặp và trạng thái cũ | Theo dõi giai đoạn gia nhập lại và đối soát cuối |
-| Tự động failback ngay | Có thể gây dao động và thêm gián đoạn | Failback theo ca có điều kiện riêng |
+| Opening login page only | Leaves authz and real targets untested | Use business probes through standard access paths |
+| Testing planned stops only | Misses mid-write state or abrupt disconnects | Add dedicated abrupt-fault cases |
+| Testing authorized accounts only | Misses fail-open flaws | Run deny probes throughout the test |
+| Reading active/standby labels only | Displayed roles do not prove serving paths and authority | Cross-check clients, backends, and targets |
+| Resending rotations on every timeout | Can change credentials again | Query or reconcile uncertain transactions |
+| Measuring API post-switchover only | Sessions and recordings may be lost | Evaluate control plane and data plane separately |
+| Treating missing logs as no action | Missing observation does not prove non-occurrence | Cross-check sources; mark inconclusive |
+| Testing tiny load and generalizing | Unclear if standby survives recovery load | Run representative load and monitor backlogs |
+| Lowering quorum manually to pass | Alters system safety model | Test exact designed fault-tolerance limits |
+| Stopping the moment old node boots | Misses duplicate jobs and stale state | Monitor rejoin phase and final reconciliation |
+| Auto-failback immediately | Causes oscillation and extra outages | Run failback as a separate conditional case |
 
-## 15. Mẫu báo cáo kết quả
+## 15. Result Report Template
 
-Một báo cáo hữu ích phải cho phép người khác kiểm tra kết luận mà không cần hỏi lại người chạy ca.
+A useful report enables others to verify conclusions without asking the test runner follow-up questions.
 
 ```text
 TEST_ID:
@@ -604,56 +604,55 @@ UNRESOLVED_ITEMS:
 OVERALL_RESULT:
 ```
 
-Tham chiếu bằng chứng nên trỏ tới dữ liệu đã che thông tin nhạy cảm và có quyền truy cập phù hợp. Với audit/recording, lưu các định danh và cách chứng minh tính toàn vẹn nếu hệ thống hỗ trợ. Không đưa secret, token truy cập hoặc credential khẩn cấp vào báo cáo.
+Evidence references should point to redacted artifacts with proper access controls. For audit/recording, store IDs and integrity proofs if supported. Never put secrets, access tokens, or emergency credentials into reports.
 
-Phân biệt ba loại kết luận:
+Distinguish three verdicts:
 
-- **Đạt:** đủ bằng chứng cho mọi tiêu chí bắt buộc trong phạm vi ca.
-- **Không đạt:** quan sát được ít nhất một vi phạm tiêu chí.
-- **Chưa kết luận:** thiếu dữ liệu, lỗi tiêm chưa có hiệu lực hoặc baseline không hợp lệ.
+- **Pass:** sufficient evidence across all mandatory criteria within case scope.
+- **Fail:** at least one criterion violation observed.
+- **Inconclusive:** missing data, injected fault never took effect, or invalid baseline.
 
-“Chưa kết luận” không phải “đạt có điều kiện”. Nó chỉ ra cần bổ sung phép đo hoặc chạy lại ca.
+"Inconclusive" is not "conditional pass." It signals additional measurement or re-running the case is required.
 
-## 16. Bài thực hành và câu hỏi tự kiểm tra
+## 16. Practice Exercise and Self-Check Questions
 
-### Bài thực hành
+### Practice Exercise
 
-Thiết kế một ca trên môi trường thử có một endpoint truy cập, cụm PAM dự phòng và một tài nguyên đích dành riêng:
+Design a test case in a test environment with one access endpoint, a redundant PAM cluster, and one dedicated target resource:
 
-1. Xác định thành phần nào có thể chuyển vai trò và dependency nào dùng chung.
-2. Viết bốn bất biến: từ chối truy cập sai quyền, bảo toàn trạng thái credential, hết hạn JIT và truy nguyên audit.
-3. Chọn một lỗi đột ngột vào thành phần đang phục vụ, kèm giới hạn thời gian.
-4. Chạy đồng thời một probe được phép, một probe bị từ chối và một phiên hiện hữu.
-5. Ghi timeline từ phía client, PAM và đích.
-6. Đối soát giao dịch đã xác nhận và những giao dịch đang bay lúc lỗi.
-7. Gỡ lỗi, kiểm tra node quay lại và hoàn tất cleanup.
-8. Đánh giá từng tiêu chí bằng bằng chứng cụ thể.
+1. Identify which components can switch roles and which dependencies are shared.
+2. Write four invariants: unauthorized denial, credential state preservation, JIT expiration, and audit traceability.
+3. Pick one abrupt fault against an active serving component with a time limit.
+4. Run concurrently an authorized probe, a denied probe, and an active session.
+5. Record timelines from client, PAM, and target perspectives.
+6. Reconcile acknowledged transactions and transactions in flight at fault time.
+7. Clear the fault, verify the returning node, and finish cleanup.
+8. Score each criterion using concrete evidence.
 
-Không cần bắt đầu bằng ca nhiều lỗi. Một ca đơn giản nhưng đo đủ quyền, credential, phiên và audit có giá trị hơn một diễn tập lớn không đối soát được.
+You do not need to start with multi-fault chaos. A simple case measuring permissions, credentials, sessions, and audit thoroughly is worth more than a large drill that cannot be reconciled.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao một lần checkout thành công sau lỗi chưa chứng minh đã phục hồi?**
+**1. Why does one successful checkout after a failure not prove recovery?**
 
-Vì thành công đơn lẻ có thể xen kẽ lỗi; ca cần một cửa sổ ổn định và phải kiểm tra đúng luồng nghiệp vụ, quyền truy cập và trạng thái dữ liệu.
+Because an isolated success can alternate with failures; tests need a stability window and must check business flows, permissions, and data state.
 
-**2. Rotation timeout có thể được phát lại ngay không?**
+**2. Can a rotation timeout be replayed immediately?**
 
-Không thể kết luận chỉ từ timeout. Thao tác có thể đã đổi credential ở đích. Cần tra cứu hoặc đối soát theo ID và cơ chế chống trùng được hỗ trợ.
+Cannot conclude from timeout alone. The operation may have already changed the credential on target. Query or reconcile by ID and supported deduplication mechanisms.
 
-**3. Mất gateway nhưng phiên bị ngắt có luôn là failover thất bại không?**
+**3. If losing a gateway disconnects sessions, is failover always a failure?**
 
-Không. Kết quả phụ thuộc hợp đồng của kiến trúc. Nếu thiết kế yêu cầu đóng có kiểm soát, truy nguyên recording và kết nối lại theo chính sách, phải đánh giá các điều kiện đó.
+No. Verdict depends on the architecture's contract. If design mandates controlled disconnect, recording traceability, and policy-compliant reconnection, evaluate against those criteria.
 
-**4. Dịch vụ phục hồi trong RTO nhưng cấp quyền sai có đạt không?**
+**4. If service recovers within RTO yet grants wrong access, did it pass?**
 
-Không. Khả dụng và các bất biến an toàn là những tiêu chí độc lập, đều phải đạt.
+No. Availability and safety invariants are independent criteria; both must pass.
 
-**5. Tại sao cần kiểm tra sau khi node cũ quay lại?**
+**5. Why inspect after the old node returns?**
 
-Vì node cũ có thể mang trạng thái, kết nối và job trễ. Giai đoạn gia nhập lại có thể gây thực thi trùng, phục vụ dữ liệu cũ hoặc chuyển vai trò qua lại.
+Because the old node may carry stale state, connections, and delayed jobs. Rejoin can trigger duplicate execution, stale reads, or role oscillation.
 
-**6. Bài kiểm thử mất toàn bộ quorum có nhất thiết phải tự phục hồi không?**
+**6. Must a total quorum-loss test automatically self-recover?**
 
-Không. Nếu vượt giới hạn chịu lỗi, kết quả mong đợi có thể là dừng ghi an toàn và chuyển sang quy trình phục hồi được thiết kế. Không sửa quorum tùy tiện để biến ca đó thành một lần failover thành công.
-
+No. Exceeding fault tolerance may properly result in safe write halting and transitioning to designed recovery procedures. Never tweak quorum arbitrarily to turn it into a passing failover.

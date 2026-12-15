@@ -1,68 +1,68 @@
-# Chứng minh sở hữu thiết bị và nguy cơ sao chép bí mật dùng chung
+# Proving Device Possession and the Risk of Shared Secret Cloning
 
-Một ứng dụng yêu cầu người dùng nhập mật khẩu và mã sáu chữ số trên điện thoại. Người vận hành thường diễn giải rằng mã đúng chứng minh người đăng nhập **đang cầm đúng chiếc điện thoại đã đăng ký**. Kết luận đó có thể sai: nếu bí mật tạo mã đã bị sao chép, một thiết bị khác cũng có thể sinh mã hợp lệ. Ngược lại, một khóa mật mã được giữ trong bộ xác thực có bảo vệ tốt có thể chứng minh quyền kiểm soát khóa mà không cần gửi khóa bí mật cho máy chủ.
+An application requires users to enter a password and a six-digit code on their phone. Operators often interpret a valid code as proof that the person signing in **is holding the exact registered phone**. That conclusion can be wrong: if the secret generating the code was copied, another device can generate valid codes too. Conversely, a cryptographic key held inside a well-protected authenticator can prove control of the key without sending the private key to the server.
 
-Trong xác thực đa yếu tố (*multi-factor authentication – MFA*), **yếu tố sở hữu** (*possession factor*) không đơn giản là “người dùng có điện thoại”. Cần xem **bằng chứng nào được tạo**, **bên xác minh kiểm tra gì**, **bí mật hoặc khóa có thể sao chép đến đâu**, và **đường đăng ký, đồng bộ, khôi phục có làm suy yếu sự độc lập giữa các yếu tố hay không**.
+In multi-factor authentication (MFA), a **possession factor** is not simply "the user has a phone." You must examine **what evidence is generated**, **what the verifier checks**, **to what extent the secret or key can be copied**, and **whether enrollment, sync, or recovery paths weaken independence between factors**.
 
-Bài thuộc chương **Tính độc lập và mức bảo đảm xác thực**. Nội dung trình bày các nguyên lý bảo mật chung, không phụ thuộc ngôn ngữ lập trình, hệ điều hành hoặc nhà cung cấp cụ thể.
+This lesson belongs to the **Factor Independence and Assurance** chapter. It presents general security principles independent of any specific programming language, operating system, or vendor.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **sở hữu vật lý một thiết bị**, **kiểm soát một bộ xác thực**, **kiểm soát một bí mật** và **chứng minh quyền kiểm soát một khóa mật mã**.
-2. Giải thích cơ chế **bí mật dùng chung** (*shared secret*) của HOTP/TOTP và tại sao bản sao của seed có thể tạo mã hợp lệ như bản gốc.
-3. Đọc được sự khác nhau giữa **mã OTP**, **HMAC challenge–response** và **chữ ký bất đối xứng** theo khả năng bị sao chép, chống phát lại và ràng buộc dịch vụ.
-4. Đánh giá thận trọng **khóa bảo mật, passkey gắn thiết bị, passkey có đồng bộ**, tính năng **user verification** và cơ chế xác thực bằng thông báo đẩy.
-5. Nhận diện những điểm phụ thuộc chung giữa mật khẩu, thiết bị, kho bí mật, tài khoản đồng bộ và cơ chế khôi phục.
-6. Thiết kế yêu cầu đăng ký, lưu trữ, thay thế, thu hồi và kiểm thử bộ xác thực phù hợp với mức rủi ro của tài khoản.
+1. Distinguish **physical possession of a device**, **control of an authenticator**, **control of a secret**, and **proving control of a cryptographic key**.
+2. Explain the **shared secret** mechanism of HOTP/TOTP and why copies of the seed can generate codes identical to the original.
+3. Read the differences among **OTP codes**, **HMAC challenge–response**, and **asymmetric signatures** in terms of clonability, replay resistance, and service binding.
+4. Carefully evaluate **security keys, device-bound passkeys, syncable passkeys**, **user verification**, and push-notification authentication.
+5. Identify shared dependencies across passwords, devices, secret vaults, sync accounts, and recovery mechanisms.
+6. Design enrollment, storage, replacement, revocation, and testing requirements for authenticators aligned with account risk.
 
-## 2. Điều gì thực sự được chứng minh?
+## 2. What Is Actually Proven?
 
-Trong một phiên xác thực, cần phân biệt bốn phát biểu sau:
+In an authentication session, distinguish the following four statements:
 
-| Phát biểu | Bằng chứng cần có | Điều **chưa** chắc được chứng minh |
+| Statement | Evidence Required | What Is **Not** Yet Proven |
 | --- | --- | --- |
-| “Người này có điện thoại” | Quan sát vật lý hoặc quy trình kiểm tra tương ứng | Điện thoại chứa đúng khóa đã đăng ký |
-| “Người này nhận được SMS ở số X” | Mã gửi tới số X được trình lại | Đang sở hữu đúng chiếc điện thoại ban đầu |
-| “Bên này biết seed OTP K” | Mã OTP được tính đúng từ K | Chỉ có duy nhất một bản K; bản K chưa bị sao chép |
-| “Bên này có thể sử dụng private key tương ứng khóa công khai đã đăng ký” | Chữ ký hợp lệ trên thử thách mới | Khóa nằm trên một thiết bị duy nhất hoặc người chủ hợp pháp vừa thao tác |
+| "This person has a phone" | Physical observation or corresponding check | That the phone holds the genuine registered key |
+| "This person received SMS at number X" | Code sent to number X is submitted back | Possession of the exact original physical phone |
+| "This party knows OTP seed K" | Valid OTP code computed from K | That only one copy of K exists; that K was never copied |
+| "This party can use the private key matching the registered public key" | Valid signature over a fresh challenge | That the key lives on a single device or that the legitimate owner just acted |
 
-**Bằng chứng mật mã chứng minh khả năng sử dụng một bí mật hoặc khóa trong thời điểm xác thực; tự nó không chứng minh tính duy nhất vật lý của thiết bị.** Nếu khóa bị nhân bản, được đồng bộ hoặc bị phần mềm độc hại sử dụng trái phép, bên xác minh có thể thấy một phản hồi hợp lệ mà không biết có bao nhiêu bản khóa tồn tại.
+**Cryptographic evidence proves the ability to use a secret or key at authentication time; by itself, it does not prove physical uniqueness of a device.** If a key was cloned, synced, or used without authorization by malware, the verifier may see a valid response without knowing how many copies of the key exist.
 
-### 2.1. Những khái niệm phải tách riêng
+### 2.1. Concepts to Keep Separate
 
-- **Thiết bị:** điện thoại, máy tính, thẻ thông minh, khóa bảo mật hoặc thiết bị khác.
-- **Bộ xác thực (*authenticator*):** cơ chế lưu giữ và dùng bí mật/khóa để tạo bằng chứng xác thực.
-- **Bí mật/khóa:** dữ liệu cần được bảo vệ; có thể là seed đối xứng hoặc private key.
-- **Bên xác minh (*verifier*):** dịch vụ kiểm tra bằng chứng và quyết định xác thực.
-- **Người dùng đã đăng ký:** chủ thể được liên kết với bộ xác thực trong quy trình enrollment/binding.
-- **Bước kích hoạt:** PIN, sinh trắc hoặc thao tác tương tác để cho phép authenticator sử dụng khóa.
+- **Device:** phone, computer, smart card, security key, or other hardware.
+- **Authenticator:** mechanism that stores and uses a secret/key to produce authentication evidence.
+- **Secret/Key:** data requiring protection; may be a symmetric seed or a private key.
+- **Verifier:** service that checks evidence and makes the authentication decision.
+- **Registered user:** subject linked to the authenticator during enrollment/binding.
+- **Activation step:** PIN, biometrics, or interaction permitting the authenticator to use the key.
 
-Một điện thoại có thể chứa nhiều authenticator; một authenticator có thể được khôi phục trên nhiều thiết bị tùy thiết kế. Vì thế **“mỗi thiết bị là một yếu tố”** và **“mỗi mã là một thiết bị”** đều là suy luận thiếu cơ sở.
+One phone can hold multiple authenticators; one authenticator may be recoverable on multiple devices depending on design. Therefore, **"each device is one factor"** and **"each code is one device"** are both unfounded inferences.
 
-## 3. Bốn cơ chế chứng minh thường gặp
+## 3. Four Common Proof Mechanisms
 
-| Cơ chế | Bí mật/khóa ở phía người dùng | Phía verifier cần gì? | Bằng chứng phiên | Điểm cần cảnh giác |
+| Mechanism | Client-Side Secret/Key | What Verifier Needs | Session Evidence | Watch-Outs |
 | --- | --- | --- | --- | --- |
-| **HOTP/TOTP** | Seed đối xứng K | K hoặc cách xác minh dẫn xuất từ K | Mã ngắn đúng cho bộ đếm/thời gian | Sao chép seed tạo bộ sinh mã tương đương |
-| **HMAC challenge–response** | Khóa đối xứng K | Thường phải bảo vệ K hoặc năng lực xác minh tương đương | MAC trên challenge | Sao chép K; rò rỉ khóa ở phía verifier |
-| **Chữ ký bất đối xứng** | Private key | Public key đã đăng ký | Chữ ký trên challenge/ngữ cảnh | Private key có thể bị xuất, đồng bộ hoặc sử dụng trái phép tùy authenticator |
-| **SMS/đẩy thông báo** | Quyền nhận tin hoặc credential ứng dụng | Hạ tầng gửi tin/push và trạng thái đăng ký | Mã hoặc approval được kiểm tra | SIM swap, chiếm phiên, push fatigue, yếu tố đích không được ràng buộc |
+| **HOTP/TOTP** | Symmetric seed K | K or verification capability derived from K | Short code matching counter/time | Copying seed creates an equivalent code generator |
+| **HMAC challenge–response** | Symmetric key K | Usually must protect K or equivalent verification capability | MAC over challenge | Key cloning; server-side key exposure |
+| **Asymmetric signature** | Private key | Registered public key | Signature over challenge/context | Private key may be exportable, synced, or misused depending on authenticator |
+| **SMS / push notification** | Message-reception rights or app credential | Messaging/push infrastructure and registration state | Submitted code or approval | SIM swap, session takeover, push fatigue, target factor unbound |
 
-Không phải mọi “push” đều là một giao thức chứng minh sở hữu như nhau: có hệ thống dùng một phản hồi ứng dụng đã được ký, có hệ thống chủ yếu dựa trên trạng thái phiên và API. Phải xem thiết kế cụ thể thay vì chỉ dựa vào tên chức năng.
+Not all "push" implementations are identical possession-proof protocols: some systems use a signed app response, while others rely mainly on session state and APIs. Inspect the specific design rather than relying on the feature name.
 
-### 3.1. Ba câu hỏi khi đọc giao thức
+### 3.1. Three Questions When Reading a Protocol
 
-1. **Tươi mới (*freshness*):** phản hồi có liên kết với thử thách, thời gian hoặc bộ đếm mới để chống dùng lại không?
-2. **Ràng buộc (*binding*):** phản hồi có liên kết với đúng tài khoản, dịch vụ, phiên hoặc giao dịch cần xác thực không?
-3. **Bảo vệ khóa:** cần đánh cắp hoặc điều khiển điều gì để tạo được phản hồi hợp lệ?
+1. **Freshness:** is the response bound to a new challenge, timestamp, or counter to prevent replay?
+2. **Binding:** is the response tied to the right account, service, session, or transaction being authenticated?
+3. **Key protection:** what must be stolen or controlled to forge a valid response?
 
-Ba câu hỏi này giúp phân biệt một mã OTP ngắn với một chữ ký xác thực bị ràng buộc chặt vào dịch vụ và thử thách mới.
+These three questions separate a short OTP code from an authentication signature tightly bound to the service and a fresh challenge.
 
-## 4. TOTP/HOTP: mã đúng không chứng minh thiết bị duy nhất
+## 4. TOTP/HOTP: A Valid Code Does Not Prove a Unique Device
 
-**HOTP** là cơ chế mã dùng một lần dựa trên HMAC và bộ đếm; **TOTP** phát triển từ nguyên lý tương tự nhưng dùng giá trị thời gian chia bước. Về mặt khái niệm:
+**HOTP** is an HMAC- and counter-based one-time code mechanism; **TOTP** builds on the same principle using stepped time intervals. Conceptually:
 
 \[
 \operatorname{HOTP}(K,C)=\operatorname{Truncate}(\operatorname{HMAC}(K,C))
@@ -72,541 +72,541 @@ Ba câu hỏi này giúp phân biệt một mã OTP ngắn với một chữ ký
 \operatorname{TOTP}(K,t)=\operatorname{HOTP}\left(K,\left\lfloor\frac{t-T_0}{X}\right\rfloor\right)
 \]
 
-Trong đó, \(K\) là **bí mật gốc dùng chung**, \(C\) là bộ đếm, \(X\) là độ dài bước thời gian và \(T_0\) là mốc bắt đầu. Trước khi hiển thị mã ngắn, thuật toán còn thực hiện các bước định dạng/giảm số chữ số theo đặc tả. Công thức trên dùng để hiểu mô hình, **không phải mã triển khai hoàn chỉnh**.
+Here, \(K\) is the **shared secret seed**, \(C\) is the counter, \(X\) is the time-step duration, and \(T_0\) is the epoch start. Before displaying a short code, the algorithm also performs formatting/digit-truncation steps per specification. These formulas explain the model, **not complete implementation code**.
 
-Sơ đồ:
-
-~~~text
-           Enrollment: cấp seed K
-                    |
-           +--------+--------+
-           |                 |
-           v                 v
-      Authenticator      Verifier
-         giữ K             giữ K
-           |                 |
-           v                 v
-    Tính TOTP(K,t)     Tính/kiểm tra theo K,t
-           |                 |
-           +---- mã OTP ---->|
-                             |
-                    So khớp + giới hạn thử
-~~~
-
-Ở trạng thái bình thường, người có authenticator đã đăng ký trình mã phù hợp. Tuy nhiên, nếu seed \(K\) từng bị sao chép trong khi đăng ký, sao lưu hoặc sau đó, **mọi bản sao có cùng seed và thời gian tương ứng đều có thể sinh mã hợp lệ**.
-
-### 4.1. Ví dụ hai điện thoại cùng sinh mã
+Diagram:
 
 ~~~text
-Điện thoại A: seed K ──> TOTP = 482731
-                            ^
-                            |  cùng seed, cùng bước thời gian
-                            v
-Điện thoại B: seed K ──> TOTP = 482731
-
-Verifier: biết K, kiểm tra mã 482731
-          -> không thể chỉ nhờ mã mà xác định A hay B
+           Enrollment: provision seed K
+                       |
+            +----------+----------+
+            |                     |
+            v                     v
+      Authenticator            Verifier
+         holds K               holds K
+            |                     |
+            v                     v
+    Compute TOTP(K,t)     Compute/verify by K,t
+            |                     |
+            +----- OTP code ----->|
+                                  |
+                         Match + rate limit
 ~~~
 
-**Số 482731** chỉ là ví dụ minh họa, không phải mã đang hoạt động.
+Normally, someone holding the registered authenticator presents a matching code. However, if seed \(K\) was ever copied during enrollment, backup, or afterward, **every copy with the same seed and matching time can generate valid codes**.
 
-Do đó, việc app hiển thị một mã đúng không chứng minh **“chính chiếc điện thoại A đã đăng ký”** đang ở trong tay người dùng. Nó chủ yếu chứng minh bên trình mã đang có **khả năng tạo hoặc nhận được mã hợp lệ**; seed có thể vẫn chỉ nằm trên A, hoặc đã bị sao chép.
+### 4.1. Example: Two Phones Generating the Same Code
 
-### 4.2. Những nơi seed TOTP có thể bị sao chép
+~~~text
+Phone A: seed K ──> TOTP = 482731
+                       ^
+                       |  same seed, same time step
+                       v
+Phone B: seed K ──> TOTP = 482731
 
-- **Mã QR và chuỗi thiết lập** trong lúc enrollment bị chụp ảnh, lưu log hoặc chia sẻ ngoài ý muốn.
-- **Bản sao lưu/đồng bộ authenticator** được bảo vệ chưa đủ tốt.
-- **Thiết bị đã bị xâm nhập** làm lộ seed nếu phần mềm lưu trữ cho phép đọc/xuất.
-- **Kho lưu phía verifier** bị lộ hoặc nhân viên/dịch vụ có quyền truy cập không cần thiết.
-- **Quy trình chuyển thiết bị** tái sử dụng seed cũ thay vì quản lý đăng ký thiết bị mới theo chính sách.
-- **Tài liệu/hồ sơ hỗ trợ** vô tình lưu lại QR, URI đăng ký hoặc seed ở dạng có thể đọc.
+Verifier: knows K, checks code 482731
+          -> cannot tell A from B using the code alone
+~~~
 
-Một bản sao seed **không nhất thiết phải đánh cắp điện thoại gốc**. Đây là khác biệt quan trọng giữa *chiếm quyền sở hữu thiết bị vật lý* và *chiếm năng lực tạo bằng chứng*.
+**482731** is merely an illustrative number, not an active code.
 
-### 4.3. HOTP có được miễn rủi ro sao chép?
+Thus, an app showing a valid code does not prove **"the exact registered Phone A"** is in the user's hand. It primarily proves the party submitting the code has **the ability to generate or obtain a valid code**; the seed may still reside solely on A, or may have been copied.
 
-Không. HOTP dùng bộ đếm thay vì thời gian, nhưng vẫn dựa vào cùng một seed \(K\). Việc sao chép seed cho phép bên khác tạo mã phù hợp; sự chênh lệch bộ đếm có thể làm một số mã bị verifier từ chối hoặc cần đồng bộ lại, **không tạo bảo đảm seed không thể bị nhân bản**.
+### 4.2. Where TOTP Seeds Can Be Copied
 
-## 5. Bí mật dùng chung: rủi ro ở cả hai phía
+- **QR codes and setup strings** during enrollment are screenshotted, logged, or unintentionally shared.
+- **Authenticator backups/syncs** are inadequately protected.
+- **Compromised devices** expose the seed if storage software allows reading or exporting it.
+- **Verifier storage** is breached or staff/services hold unnecessary access.
+- **Device-transfer workflows** reuse the old seed instead of managing new device enrollment per policy.
+- **Support tickets/docs** accidentally retain readable QR codes, enrollment URIs, or seeds.
 
-Trong mô hình đối xứng, **cả authenticator và verifier** (hoặc hệ thống xác minh được ủy quyền) thường phải giữ bí mật đủ để tạo hoặc kiểm tra đáp ứng. Điều này tạo hai miền bảo vệ.
+Cloning a seed **does not require stealing the original physical phone**. This is the key difference between *physically taking a device* and *acquiring the ability to produce evidence*.
 
-| Nơi chứa bí mật | Tình huống rủi ro | Hậu quả |
+### 4.3. Is HOTP Immune to Cloning Risk?
+
+No. HOTP uses a counter instead of time, yet still relies on the same seed \(K\). Copying the seed allows another party to generate matching codes; counter drift may cause some codes to be rejected or require resynchronization, **without guaranteeing the seed cannot be cloned**.
+
+## 5. Shared Secrets: Risk on Both Sides
+
+In a symmetric model, **both the authenticator and the verifier** (or authorized verification service) typically must hold sufficient secret material to produce or validate responses. This creates two protection domains.
+
+| Secret Storage Location | Risk Scenario | Consequence |
 | --- | --- | --- |
-| Thiết bị người dùng | Mất máy, malware, sao lưu/đồng bộ không an toàn | Bên khác có thể tạo mã nếu lấy được K |
-| Máy chủ verifier | Cơ sở dữ liệu seed bị lộ, quyền quản trị quá rộng | Có thể ảnh hưởng nhiều tài khoản cùng lúc |
-| Luồng enrollment | QR/URI bị chụp hoặc truyền sai nơi | Secret lộ trước cả lần xác thực đầu tiên |
-| Hệ thống hỗ trợ/khôi phục | Tiết lộ seed hoặc tái dùng seed trong ticket | Mất tính bảo mật dù luồng đăng nhập bình thường an toàn |
+| User device | Lost device, malware, insecure backup/sync | Another party can generate codes if K is obtained |
+| Verifier server | Seed database breach, overly broad admin privileges | Can impact many accounts simultaneously |
+| Enrollment flow | QR/URI captured or transmitted insecurely | Secret exposed before the first authentication |
+| Support/recovery system | Seed disclosed or reused in tickets | Confidentiality lost even if normal login is secure |
 
-**Mã OTP hiển thị không phải bí mật gốc**, nhưng vẫn là bằng chứng nhạy cảm trong thời gian nó còn hợp lệ và không được lưu/in công khai. Quan trọng hơn, bảo vệ mã OTP không thay thế bảo vệ seed: seed bị lộ cho phép tính nhiều mã tương lai.
+**The displayed OTP is not the root secret**, yet remains sensitive evidence while valid and must not be logged or exposed publicly. More importantly, protecting the OTP code does not replace protecting the seed: an exposed seed enables computing many future codes.
 
-### 5.1. Kiểm soát phù hợp cho verifier
+### 5.1. Appropriate Verifier Controls
 
-- Mã hóa dữ liệu nhạy cảm khi lưu và truyền, tách quyền truy cập, theo dõi hoạt động truy xuất seed.
-- Dùng cơ chế quản lý khóa/HSM hoặc dịch vụ chuyên trách phù hợp kiến trúc và mức bảo đảm.
-- Không đưa seed vào **log, telemetry, crash report, ticket, analytics** hoặc môi trường kiểm thử kém bảo vệ.
-- Giới hạn số lần thử mã, độ lệch thời gian hợp lý và xử lý tái sử dụng mã theo chính sách.
-- Khi nghi ngờ seed bị lộ, **thu hồi đăng ký cũ và tạo seed mới** sau khi xác minh người dùng đủ mạnh; chỉ đổi mật khẩu không sửa được seed bị sao chép.
-- Tách biệt môi trường và quyền của người vận hành để hạn chế ảnh hưởng hàng loạt.
+- Encrypt sensitive data in transit and at rest, segregate access privileges, and monitor seed retrieval.
+- Use key management / HSM or dedicated services appropriate to the architecture and assurance level.
+- Never write seeds into **logs, telemetry, crash reports, tickets, analytics**, or poorly protected test environments.
+- Limit code guess attempts, enforce reasonable clock-skew windows, and handle code reuse per policy.
+- When seed compromise is suspected, **revoke the old enrollment and issue a new seed** after strong user verification; changing the password alone does not fix a copied seed.
+- Isolate environments and operator privileges to contain blast radius.
 
-Không nên suy rằng “seed đã được mã hóa trong database” là đủ: nếu ứng dụng hoặc tài khoản vận hành có thể giải mã hàng loạt, đó vẫn là một đường xâm nhập cần bảo vệ.
+Do not assume "the seed is encrypted in the database" is sufficient: if the application or operator accounts can bulk-decrypt seeds, that remains an attack vector to protect.
 
-## 6. Challenge–response với khóa đối xứng
+## 6. Symmetric Challenge–Response
 
-Không phải mọi bằng chứng sở hữu dùng chung bí mật đều là OTP thời gian. Một bộ xác thực có thể nhận **challenge mới** và trả **mã xác thực thông điệp** (*MAC*) dựa trên khóa đối xứng.
+Not every shared-secret possession proof is a time-based OTP. An authenticator can receive a **fresh challenge** and return a **message authentication code** (*MAC*) using a symmetric key.
 
 ~~~text
 Verifier                               Authenticator
    |                                        |
-   |------ challenge ngẫu nhiên ---------->|
+   |--------- random challenge ------------>|
    |                                        |
    |                               R = MAC(K, challenge,
-   |                                      ngữ cảnh được ràng buộc)
+   |                                      bound context)
    |                                        |
-   |<------------- R ----------------------|
+   |<---------------- R --------------------|
    |                                        |
-   |-- Kiểm tra K, challenge, ngữ cảnh ---->|
+   |-- Verify K, challenge, context ------->|
 ~~~
 
-Nếu được thiết kế đúng, challenge mới giúp chống **phát lại một phản hồi cũ**. Nhưng nếu khóa \(K\) bị sao chép, bản sao vẫn có thể tạo phản hồi hợp lệ cho những challenge mới. Một challenge ngẫu nhiên **không tự tạo tính không thể nhân bản của bí mật**.
+When designed properly, a fresh challenge defends against **replaying an old response**. Yet if key \(K\) is copied, the copy can still produce valid responses to new challenges. A random challenge **does not automatically make a secret non-clonable**.
 
-Để có giá trị bảo vệ, cần:
+To provide meaningful protection, you need:
 
-1. Challenge đủ khó đoán, còn hiệu lực trong một khoảng phù hợp và **không tái dùng**.
-2. Phản hồi ràng buộc với đúng tài khoản, mục đích và bối cảnh phiên/giao dịch khi cần.
-3. Verifier kiểm tra đúng thuật toán, khóa, challenge, freshness và chống replay.
-4. Bí mật được bảo vệ ở cả nơi tạo phản hồi lẫn nơi xác minh.
+1. Unpredictable challenges, valid within an appropriate window, and **never reused**.
+2. Responses bound to the right account, purpose, and session/transaction context where needed.
+3. Verifier checks for algorithm, key, challenge, freshness, and replay prevention.
+4. Secret protection on both the response-generating and verifying sides.
 
-Nếu chỉ ký/MAC một chuỗi challenge nhưng bỏ qua loại giao dịch hoặc dịch vụ, một phản hồi có thể bị dùng sai ngữ cảnh trong thiết kế không an toàn. Vì thế cần xem **giao thức hoàn chỉnh**, không chỉ có phép tính mật mã.
+If only a challenge string is signed/MACed while omitting transaction type or service identity, a response might be misused out of context in an insecure design. Always evaluate the **complete protocol**, not only the cryptographic primitive.
 
-## 7. Chữ ký bất đối xứng: verifier không cần giữ private key
+## 7. Asymmetric Signatures: Verifier Needs No Private Key
 
-Trong mô hình bất đối xứng, authenticator tạo cặp khóa:
+In an asymmetric model, the authenticator generates a key pair:
 
-- **Private key:** dùng ký, cần được bảo vệ ở phía authenticator.
-- **Public key:** đăng ký tại verifier, dùng kiểm tra chữ ký và không cần giữ bí mật.
+- **Private key:** used for signing, must be protected on the authenticator side.
+- **Public key:** registered at the verifier, used to check signatures and needs no secrecy.
 
 ~~~text
-        Khi đăng ký
+          At Enrollment
 Authenticator                               Verifier
- Tạo private/public key ---- public key ----> Lưu khóa công khai
- Giữ private key
+ Generates private/public -- public key --> Stores public key
+ Keeps private key
 
-        Khi xác thực
-Verifier --- challenge mới, ngữ cảnh -------> Authenticator
-Verifier <---------- chữ ký --------------- Authenticator
-         Kiểm tra public key, challenge,
-         tài khoản, ngữ cảnh và chính sách
+         At Authentication
+Verifier --- fresh challenge, context ----> Authenticator
+Verifier <---------- signature ------------ Authenticator
+          Checks public key, challenge,
+          account, context, and policy
 ~~~
 
-**Ưu điểm quan trọng:** một vụ lộ cơ sở dữ liệu chỉ chứa **public keys** không trực tiếp cung cấp private keys cho kẻ tấn công như vụ lộ các seed TOTP. Đây là một lợi ích kiến trúc đáng kể, mặc dù verifier vẫn phải chống sửa binding tài khoản, xâm nhập phiên và các đường cấp credential mới.
+**Crucial advantage:** a database breach containing only **public keys** does not directly hand attackers private keys the way a TOTP seed breach does. This is a major architectural benefit, though the verifier must still guard against tampering with account bindings, session hijacking, and unauthorized credential issuance.
 
-**Giới hạn:** chữ ký hợp lệ chứng minh bên tạo chữ ký có thể sử dụng private key tương ứng. Nếu private key bị xuất, đồng bộ, sao chép hoặc một tiến trình trên thiết bị bị chiếm có thể yêu cầu ký, một chữ ký hợp lệ **không tự xác nhận** người dùng thật đã chủ động thao tác hay chỉ có một thiết bị chứa khóa.
+**Limitation:** a valid signature proves the signer could use the matching private key. If the private key is exportable, synced, copied, or a compromised process on the device can invoke signing, a valid signature **does not automatically prove** the legitimate user acted intentionally or that only one device holds the key.
 
-### 7.1. Giữ khóa trong phần cứng có ích thế nào?
+### 7.1. How Does Hardware Key Storage Help?
 
-Một bộ xác thực có **khóa không cho xuất trực tiếp**, cơ chế chống thử PIN hàng loạt và yêu cầu kích hoạt tại chỗ có thể làm việc nhân bản khóa khó hơn đáng kể.
+An authenticator with **non-exportable keys**, brute-force PIN throttling, and local activation requirements makes key cloning substantially harder.
 
-Tuy nhiên:
+However:
 
-- “Hardware-backed” là đặc điểm cần được **chứng minh hoặc bảo đảm bằng thiết kế/attestation và chính sách phù hợp**, không chỉ tin vào tên sản phẩm.
-- Không cho xuất khóa không đồng nghĩa hoàn toàn không thể dùng khóa trái phép: malware hoặc thiết bị đã mở khóa có thể lợi dụng đường gọi ký tùy biện pháp bảo vệ.
-- Thuộc tính **không xuất được** khác với **không thể bị xâm nhập bằng mọi cách**.
-- Attestation có thể hỗ trợ nhận biết loại hoặc đặc tính authenticator trong bối cảnh phù hợp, nhưng không tự bảo đảm từng phiên là do chủ tài khoản thực hiện; cũng cần cân nhắc quyền riêng tư và chính sách tin cậy.
+- "Hardware-backed" is a property that must be **proven or ensured through design/attestation and proper policy**, not trusted from a product name alone.
+- Non-exportable keys do not mean unauthorized key use is impossible: malware or an unlocked device may abuse signing APIs depending on protections.
+- Being **non-exportable** differs from **impervious to all compromise**.
+- Attestation can help identify authenticator model or characteristics where appropriate, but does not by itself guarantee each session was initiated by the account owner; privacy and trust policies must also be weighed.
 
-## 8. FIDO2/WebAuthn: chứng minh khóa và ràng buộc dịch vụ
+## 8. FIDO2/WebAuthn: Proving Key Control and Service Binding
 
-WebAuthn/FIDO2 là ví dụ nổi bật của xác thực mật mã với **challenge mới** và ràng buộc với **relying party (RP)**. Ở mức ý tưởng, khi kiểm tra assertion đăng nhập, verifier cần xác thực:
+WebAuthn/FIDO2 is a prime example of cryptographic authentication with a **fresh challenge** and binding to the **relying party (RP)**. Conceptually, when verifying a login assertion, the verifier checks:
 
 ~~~text
-Tài khoản / credential đã đăng ký?
+Registered account / credential?
              |
              v
-Challenge có đúng lượt yêu cầu, chưa hết hạn?
+Does challenge match active request and remain unexpired?
              |
              v
-Chữ ký hợp lệ với public key của credential?
+Is signature valid under credential's public key?
              |
              v
-RP ID hash, origin và các ràng buộc giao thức đúng?
+Are RP ID hash, origin, and protocol bindings correct?
              |
              v
-User Presence / User Verification có đạt policy?
+Do User Presence / User Verification satisfy policy?
              |
              v
-Chấp nhận hoặc từ chối theo chính sách phiên
+Accept or reject per session policy
 ~~~
 
-Đây là **sơ đồ kiểm tra khái niệm**, không phải danh sách thay thế đầy đủ quy trình xác minh WebAuthn theo đặc tả. Triển khai thực tế phải sử dụng thư viện/giao thức được kiểm thử và chính sách tương ứng.
+This is a **conceptual verification flow**, not a complete substitute for specification-compliant WebAuthn validation. Production deployments must use vetted protocol libraries and corresponding policies.
 
-### 8.1. Vì sao cơ chế này giúp chống phishing?
+### 8.1. Why Does This Help Resist Phishing?
 
-Trong một triển khai WebAuthn đúng, bằng chứng chữ ký được ràng buộc với **RP ID/origin và challenge** của dịch vụ thật. Trang giả mạo ở origin khác thường không thể khiến authenticator tạo một assertion hợp lệ cho dịch vụ thật theo cách mã TOTP nhập tay có thể bị chuyển tiếp.
+In a proper WebAuthn deployment, signature evidence is bound to the genuine service's **RP ID/origin and challenge**. A phishing site on a different origin generally cannot trick the authenticator into producing a valid assertion for the genuine service the way typed TOTP codes can be relayed.
 
-Nhưng **phishing resistance không đồng nghĩa miễn nhiễm mọi tấn công**:
+Yet **phishing resistance does not mean immunity to all attacks**:
 
-- Thiết bị/phiên sau khi đăng nhập có thể bị chiếm.
-- Verifier có thể có cấu hình origin hoặc recovery yếu.
-- Người dùng có thể bị dẫn sang một **phương thức fallback** không chống phishing.
-- Một ứng dụng độc hại có thể lợi dụng quyền truy cập hoặc thao tác đã được người dùng chấp nhận.
+- The device/session can be compromised after sign-in.
+- The verifier may have weak origin or recovery configurations.
+- The user may be steered toward a non-phishing-resistant **fallback method**.
+- A malicious app can abuse permissions or user-approved operations.
 
-Vì thế, phải đánh giá **cả phương thức đăng nhập và đường đi vòng còn được cho phép**.
+Therefore, assess **both the primary login method and any still-permitted bypass paths**.
 
-### 8.2. User Presence và User Verification
+### 8.2. User Presence and User Verification
 
-Hai thuộc tính cần tách rõ:
+Two properties to keep distinct:
 
-| Thuộc tính | Ý nghĩa | Không tự chứng minh |
+| Property | Meaning | What It Does Not Prove |
 | --- | --- | --- |
-| **UP – User Presence** | Có sự hiện diện/tương tác theo cơ chế authenticator, ví dụ chạm khóa | Đã kiểm tra PIN hoặc sinh trắc |
-| **UV – User Verification** | Authenticator kiểm tra người dùng cục bộ theo cơ chế được hỗ trợ | Khóa không thể sao chép, người dùng không thể bị lừa hoặc thiết bị không bị chiếm |
+| **UP – User Presence** | Indicates presence/interaction per authenticator mechanism, e.g., touching the key | That PIN or biometrics were checked |
+| **UV – User Verification** | Authenticator checked the user locally via a supported mechanism | That the key is non-clonable, the user cannot be tricked, or the device is uncompromised |
 
-Một khóa có **UP nhưng không UV** có thể cung cấp yếu tố sở hữu được bảo vệ tốt; điều này **không tự biến** nó thành một authenticator đa yếu tố. Khi chính sách yêu cầu xác minh người dùng cục bộ, verifier cần yêu cầu và kiểm tra UV phù hợp. PIN hoặc sinh trắc tại thiết bị là **cơ chế kích hoạt/kiểm tra tại authenticator**, không phải một chuỗi bí mật nhất thiết phải gửi cho ứng dụng.
+A key with **UP but no UV** can provide well-protected possession; this **does not automatically make** it a multi-factor authenticator. When policy requires local user verification, the verifier must request and check UV properly. Device PIN or biometrics serve as an **activation/check mechanism at the authenticator**, not a secret string that must be sent to the application.
 
-## 9. Passkey gắn thiết bị và passkey được đồng bộ
+## 9. Device-Bound Passkeys vs. Synced Passkeys
 
-Không phải mọi passkey có cùng đặc tính về khả năng sao chép hoặc khôi phục.
+Not all passkeys share the same properties regarding clonability or recoverability.
 
-| Đặc tính | Credential gắn thiết bị (*device-bound*) | Credential có thể đồng bộ (*syncable*) |
+| Property | Device-Bound Credential | Syncable Credential |
 | --- | --- | --- |
-| Mục tiêu lưu trữ | Private key được ràng buộc/bảo vệ tại authenticator cụ thể | Credential có cơ chế đồng bộ/khôi phục qua hệ sinh thái |
-| Dùng trên thiết bị khác | Thường cần đăng ký thêm authenticator | Có thể có bản dùng được sau đồng bộ |
-| Khả năng phục hồi khi mất máy | Phụ thuộc bộ xác thực dự phòng và recovery | Có thể thuận tiện hơn khi đổi máy |
-| Rủi ro phải đánh giá | Mất máy, kích hoạt trái phép, thiết bị bị chiếm | Bảo vệ tài khoản đồng bộ, thiết bị tham gia, khôi phục và quyền truy cập khóa |
-| Điều **không được suy ra** | “Không thể bị tấn công” | “Không còn MFA” hoặc “mọi bản đồng bộ đều yếu” |
+| Storage goal | Private key bound/protected within a specific authenticator | Credential has an ecosystem sync/recovery mechanism |
+| Use on another device | Typically requires enrolling an additional authenticator | Copies may be usable after syncing |
+| Recoverability on device loss | Depends on backup authenticators and recovery | Can be more convenient when switching devices |
+| Risks to evaluate | Device loss, unauthorized activation, compromised device | Protection of sync account, participating devices, recovery, and key access |
+| What **must not be inferred** | "Impossible to attack" | "Not MFA anymore" or "all synced copies are weak" |
 
-**Một passkey được đồng bộ vẫn có thể cho xác thực chống phishing và yêu cầu UV.** Tuy nhiên, chứng minh quyền sử dụng **credential đã đăng ký** không phải chứng minh **đúng một chiếc điện thoại vật lý duy nhất** đang tồn tại. Nếu tổ chức cần một khóa được giữ trên thiết bị/loại phần cứng được quản lý, phải có chính sách, loại authenticator và kiểm chứng thuộc tính phù hợp.
+**A synced passkey can still provide phishing-resistant authentication and require UV.** However, proving use of a **registered credential** is not the same as proving **exactly one unique physical phone** exists. If an organization requires a key kept on a managed device/hardware type, it must enforce matching policies, authenticator types, and attribute verification.
 
-WebAuthn có những tín hiệu về khả năng backup/trạng thái backup đối với credential trong các trường hợp hỗ trợ; chúng **không thay thế toàn bộ xác minh cấu hình thiết bị hoặc attestation**, và việc diễn giải cần theo đặc tả, phần mềm phía verifier và chính sách áp dụng.
+WebAuthn exposes signals regarding backup eligibility/backup state for credentials where supported; these **do not replace full device configuration checks or attestation**, and interpreting them depends on the specification, verifier software, and governing policy.
 
-### 9.1. “Có thể đồng bộ” khác “bị lộ”
+### 9.1. "Syncable" Differs from "Exposed"
 
-Đồng bộ được bảo vệ bằng mật mã không mặc nhiên có nghĩa private key đang bị kẻ tấn công đọc được. Đánh giá đúng phải hỏi:
+Cryptographically protected sync does not automatically mean private keys are readable by attackers. A proper assessment asks:
 
-- Ai có thể thêm thiết bị vào tài khoản đồng bộ?
-- Khóa được mã hóa và quản lý khôi phục ra sao?
-- Có yêu cầu xác minh người dùng tại mỗi lần dùng credential không?
-- Nếu tài khoản đồng bộ bị chiếm, những bước nào còn ngăn tạo thêm bản sử dụng được?
-- Có thể phát hiện, quản lý và thu hồi những credential/thiết bị không còn tin cậy không?
+- Who can add a device to the sync account?
+- How are keys encrypted and how is recovery managed?
+- Is user verification required each time the credential is used?
+- If the sync account is compromised, what still prevents creating another usable copy?
+- Can untrusted credentials/devices be detected, managed, and revoked?
 
-Đó là đánh giá **mô hình đe dọa**, không phải phép đếm thiết bị.
+That is a **threat model assessment**, not a device count.
 
-## 10. Sinh trắc học và PIN có vai trò gì trong chứng minh sở hữu?
+## 10. What Role Do Biometrics and PIN Play in Proving Possession?
 
-Một thiết bị có thể yêu cầu PIN, dấu vân tay hoặc nhận diện khuôn mặt **trước khi dùng khóa riêng**. Cần phân biệt:
+A device may require a PIN, fingerprint, or facial recognition **before using a private key**. Distinguish:
 
-1. **Mở khóa giao diện thiết bị:** có thể cho truy cập màn hình chính, nhưng chưa chắc được yêu cầu lại khi dùng authenticator.
-2. **Kích hoạt authenticator:** một bước cụ thể để cho phép dùng khóa hoặc seed.
-3. **User verification được báo và kiểm tra:** giao thức cho bên xác minh biết authenticator đã thực hiện kiểm tra cục bộ theo chính sách.
+1. **Device UI unlock:** grants home-screen access, yet may not be re-prompted when using the authenticator.
+2. **Authenticator activation:** a specific step permitting use of a key or seed.
+3. **Reported and verified user verification:** the protocol informs the verifier that the authenticator performed local checking per policy.
 
-Một ứng dụng hiển thị “Đã xác minh khuôn mặt” không tự là bằng chứng mật mã cho máy chủ nếu bước đó chỉ xảy ra trên giao diện ứng dụng mà không có cơ chế ràng buộc với assertion.
+An app displaying "Face verified" is not cryptographic proof for the server if that check occurs only in the app UI without binding to an assertion.
 
-**PIN dự phòng và sinh trắc** có thể là **hai lựa chọn thay thế** để kích hoạt cùng một khóa. Không cộng cả hai thành ba yếu tố trong một phiên nếu chỉ một lựa chọn được thực hiện.
+**Backup PIN and biometrics** can be **two alternative ways** to activate the same key. Do not add both together into three factors in a single session when only one option is executed.
 
-## 11. SMS và thông báo đẩy: chứng minh cái gì?
+## 11. SMS and Push Notifications: What Do They Prove?
 
-### 11.1. Mã qua SMS
+### 11.1. Codes via SMS
 
-Mã SMS được gửi tới **số điện thoại**. Người trình đúng mã chứng minh có khả năng nhận hoặc truy cập mã đó tại thời điểm xác minh; nó **không chứng minh độc quyền sở hữu chiếc điện thoại ban đầu**.
+An SMS code is delivered to a **phone number**. Someone submitting the right code proves the ability to receive or access that code at verification time; it **does not prove exclusive possession of the original phone**.
 
-Những đường mất quyền kiểm soát cần xem xét:
+Loss-of-control paths to review:
 
-- Chuyển SIM/chiếm số (*SIM swap*, port-out).
-- Chuyển tiếp SMS, thông báo hiện trên thiết bị khác hoặc hệ sinh thái đồng bộ.
-- Lừa người dùng đọc/nhập mã trên trang giả.
-- Thay số qua quy trình hỗ trợ hoặc khôi phục yếu.
+- SIM swapping / number hijacking (port-out).
+- SMS forwarding, messages appearing on other devices, or ecosystem sync.
+- Tricking users into reading/typing the code on a fake site.
+- Changing phone numbers via weak support or recovery flows.
 
-SMS có thể đem lại giá trị bổ sung ở một số bối cảnh, nhưng thường không được xếp tương đương phương thức mật mã chống phishing, và nhiều tiêu chuẩn xem mạng điện thoại là kênh có giới hạn.
+SMS can add value in certain contexts, yet is generally not ranked equal to phishing-resistant cryptographic methods, and many standards treat the telecom network as a restricted channel.
 
-### 11.2. Push approval
+### 11.2. Push Approval
 
-Một thông báo “Approve / Deny” có thể an toàn hơn hoặc yếu hơn tùy thiết kế:
+An "Approve / Deny" prompt can be stronger or weaker depending on design:
 
-- Thiết bị/app được đăng ký bằng khóa hoặc thông tin xác thực nào?
-- Phản hồi có được ràng buộc mật mã với **challenge, tài khoản và yêu cầu cụ thể** không?
-- Có yêu cầu xác minh người dùng/khóa màn hình thích hợp không?
-- Có hiển thị **tên dịch vụ, vị trí ước lượng, hành động đang được duyệt** cho người dùng không?
-- Có bảo vệ trước **push fatigue**, bấm đồng ý nhầm và lặp yêu cầu không?
+- What key or credential registered the device/app?
+- Is the response cryptographically bound to the **challenge, account, and specific request**?
+- Is appropriate user verification / screen lock required?
+- Are **service name, approximate location, and action being approved** shown to the user?
+- Are **push fatigue**, accidental taps, and repeated prompt floods mitigated?
 
-Number matching hoặc hiển thị thông tin giao dịch có thể giảm **chấp thuận nhầm**, nhưng **không tự biến** mọi push thành giao thức chống phishing mạnh như WebAuthn. Bấm “Có” nhiều lần không tạo thêm nhiều yếu tố.
+Number matching or displaying transaction details reduces **accidental approvals**, yet **does not automatically turn** every push into a strong phishing-resistant protocol like WebAuthn. Tapping "Yes" multiple times does not create multiple factors.
 
-## 12. Tính độc lập: khác nhóm yếu tố chưa đủ
+## 12. Independence: Different Factor Categories Are Not Enough
 
-Giả sử tài khoản yêu cầu mật khẩu và TOTP:
+Suppose an account requires a password and TOTP:
 
 ~~~text
-                       Tài khoản đăng nhập
+                        Login Account
                               |
                   +-----------+-----------+
                   |                       |
-              Mật khẩu                 TOTP seed
+              Password                TOTP seed
                   |                       |
                   +-----------+-----------+
                               |
-                 Cùng kho bí mật / cùng
-                 tài khoản đồng bộ / cùng
-                   thiết bị đã bị chiếm?
+                 Same secret vault / same
+                 sync account / same
+                    compromised device?
                               |
                               v
-                    Nguy cơ chiếm đồng thời
+                 Simultaneous compromise risk
 ~~~
 
-Mật khẩu thuộc **kiến thức**, bộ xác thực TOTP thường thuộc **sở hữu/kiểm soát authenticator**. Việc hai nhóm khác nhau có thể đáp ứng định nghĩa MFA, **nhưng không có nghĩa hai đường tấn công độc lập về thống kê hoặc tổ chức**.
+The password is **knowledge**; the TOTP authenticator typically represents **possession/control of an authenticator**. Belonging to two different categories can satisfy the definition of MFA, **yet does not mean the two attack paths are statistically or organizationally independent**.
 
-Những phụ thuộc cần phân tích:
+Dependencies to analyze:
 
-| Phụ thuộc chung | Câu hỏi kiểm tra | Nguy cơ |
+| Shared Dependency | Inspection Question | Risk |
 | --- | --- | --- |
-| Kho mật khẩu chứa cả seed OTP | Ai có thể mở/đồng bộ kho? | Một lần chiếm kho có thể cung cấp cả hai |
-| Một tài khoản cloud đồng bộ nhiều credential | Quy trình thêm thiết bị mới mạnh đến đâu? | Lạm dụng quyền tài khoản đồng bộ |
-| Điện thoại đã mở khóa | Có yêu cầu xác minh lại trước mỗi hành động nhạy cảm? | Lợi dụng phiên/thiết bị đang hoạt động |
-| Email khôi phục | Có thể reset cả password và MFA qua email? | Bỏ qua hai yếu tố đăng nhập |
-| Helpdesk | Có thể tắt MFA chỉ bằng thông tin dễ tra cứu? | Leo thang qua quy trình hỗ trợ |
-| Verifier giữ nhiều seed đối xứng | Ai có thể truy xuất giải mã hàng loạt? | Rò rỉ nhiều tài khoản từ một điểm |
+| Password manager also stores OTP seeds | Who can unlock/sync the vault? | A single vault breach can yield both |
+| One cloud account syncs multiple credentials | How strong is adding a new device? | Abuse of sync-account privileges |
+| Unlocked phone | Is re-verification required before sensitive actions? | Exploitation of active device/session |
+| Recovery email | Can both password and MFA be reset via email? | Bypassing both login factors |
+| Helpdesk | Can MFA be removed using easily looked-up details? | Escalation through support workflows |
+| Verifier stores many symmetric seeds | Who can perform bulk decryption? | Mass account exposure from a single point |
 
-### 12.1. Khác biệt giữa phân loại và mức bảo đảm
+### 12.1. Difference Between Classification and Assurance
 
-Một đánh giá có trách nhiệm nên ghi riêng:
+A responsible assessment records separately:
 
-- **Phân loại:** có bao nhiêu nhóm yếu tố thực sự được xác minh?
-- **Khả năng nhân bản:** có thể sao chép seed/khóa ở những vị trí nào?
-- **Ràng buộc ngữ cảnh:** bằng chứng có ràng buộc challenge, RP/origin hoặc giao dịch không?
-- **Khôi phục:** có thể tạo một authenticator mới dễ hơn dùng authenticator cũ không?
-- **Mức bảo đảm tổng thể:** có đáp ứng yêu cầu chính sách/tiêu chuẩn được chọn không?
+- **Classification:** how many factor categories are genuinely verified?
+- **Clonability:** where can the seed/key be copied?
+- **Context binding:** is evidence bound to challenge, RP/origin, or transaction?
+- **Recovery:** can a new authenticator be created more easily than using the old one?
+- **Overall assurance:** does it meet the target policy/standard requirements?
 
-Không có quy tắc đúng cho mọi tổ chức rằng “hai thiết bị luôn an toàn hơn một thiết bị” hoặc “bất kỳ OTP nào đều tương đương một khóa bảo mật”.
+No universal rule says "two devices are always safer than one" or "any OTP equals a security key."
 
-## 13. Enrollment: chỗ dễ tạo bản sao đầu tiên
+## 13. Enrollment: Where the First Copy Is Easily Created
 
-Khi hệ thống đăng ký một authenticator mới, thường có một **bí mật hoặc khóa gắn với tài khoản**. Đây là thời điểm nhạy cảm vì người dùng có thể chụp QR, lưu ảnh thiết lập hoặc chuyển thông tin sang một thiết bị khác.
+When a system registers a new authenticator, a **secret or key is bound to the account**. This is a sensitive moment because a user might photograph a QR code, save setup images, or transfer details to another device.
 
-### 13.1. Đăng ký TOTP
+### 13.1. TOTP Enrollment
 
-Luồng đúng về nguyên tắc:
+Principled flow:
 
 ~~~text
-Xác minh người dùng đủ mạnh
+Sufficiently strong user verification
             |
             v
-Tạo seed mới, ngẫu nhiên, riêng cho đăng ký này
+Generate new, random seed unique to this enrollment
             |
             v
-Chuyển seed qua kênh được bảo vệ
+Deliver seed over a protected channel
             |
             v
-Người dùng thiết lập authenticator
+User configures authenticator
             |
             v
-Xác minh mã chứng minh cài đặt thành công
+Verify code proving successful setup
             |
             v
-Kích hoạt binding + ghi audit/cảnh báo
+Activate binding + log audit/alert
 ~~~
 
-**Không được coi QR còn hiển thị sau đăng ký là thông tin vô hại**: nếu nó chứa seed, ai có bản sao có thể tạo cùng mã. Nên giới hạn thời gian hiển thị, tránh lưu vào lịch sử ảnh/log và kiểm soát quy trình đổi thiết bị.
+**Do not treat a QR code left visible after enrollment as harmless**: if it contains the seed, anyone with a copy can generate the same codes. Limit display duration, avoid saving to photo history/logs, and control device-transfer workflows.
 
-### 13.2. Đăng ký authenticator bất đối xứng
+### 13.2. Asymmetric Authenticator Enrollment
 
-Mô hình chủ yếu là tạo/lưu private key trong authenticator và chuyển **public key, credential metadata hợp lệ** cho verifier, gắn với đúng tài khoản và ngữ cảnh đăng ký.
+The core pattern is generating/storing the private key in the authenticator and sending the **public key and valid credential metadata** to the verifier, bound to the right account and registration context.
 
-Lúc này cần kiểm tra:
+Checks needed at this stage:
 
-- Ai cho phép **thêm authenticator**?
-- Tài khoản đã được xác minh và có yêu cầu step-up hay không?
-- Có kiểm tra **attestation** hoặc thuộc tính thiết bị nếu chính sách yêu cầu không?
-- Có phát hiện những thay đổi bất thường khi thêm nhiều authenticator không?
-- Có lưu đủ dữ liệu để **thu hồi credential** bị nghi xâm nhập không?
+- Who is permitted to **add an authenticator**?
+- Has the account been verified and is step-up required?
+- Is **attestation** or device-property checking enforced if policy requires it?
+- Are anomalies detected when multiple authenticators are added?
+- Is enough metadata stored to **revoke credentials** suspected of compromise?
 
-Lợi ích “verifier không giữ private key” chỉ có ý nghĩa nếu quyền **đăng ký public key mới** và sửa binding tài khoản cũng được bảo vệ.
+The benefit that "the verifier holds no private keys" only matters if permissions to **enroll new public keys** and modify account bindings are also protected.
 
-## 14. Backup, đổi máy và khôi phục: tính độc lập không dừng ở login
+## 14. Backup, Device Switching, and Recovery: Independence Does Not Stop at Login
 
-Một hệ thống có hai nhóm yếu tố mạnh khi đăng nhập vẫn có thể bị vượt qua qua tính năng **“Tôi mất điện thoại”**.
+A system with two strong factor categories at sign-in can still be defeated via **"I lost my phone."**
 
-### 14.1. Những đường bypass thường gặp
+### 14.1. Common Bypass Paths
 
-- Reset authenticator bằng email chưa được xác minh đủ mạnh.
-- Cấp lại seed hoặc cho đăng ký token mới chỉ qua một mật khẩu đã lộ.
-- Nhân viên hỗ trợ xóa MFA dựa trên vài câu hỏi cá nhân dễ thu thập.
-- Recovery code được lưu chung với mật khẩu.
-- Phiên đăng nhập cũ cho phép thêm thiết bị mới mà không xác thực lại.
+- Resetting the authenticator via an inadequately verified email.
+- Re-issuing a seed or allowing new token enrollment using only a leaked password.
+- Support agents stripping MFA based on a few easily gathered personal questions.
+- Backup recovery codes stored alongside the password.
+- An older login session permitting new device enrollment without re-authentication.
 
-### 14.2. Yêu cầu tối thiểu của quy trình recovery
+### 14.2. Minimum Requirements for Recovery Workflows
 
-1. Xác định **mức độ nhạy cảm của tài khoản** và ngưỡng bằng chứng cần để phục hồi.
-2. Có **phương thức dự phòng được đăng ký trước** khi có thể, thay vì tạo lỗ hổng hỗ trợ khẩn cấp.
-3. Khi thêm hoặc thay authenticator, yêu cầu **xác thực lại/step-up** tương xứng.
-4. Thông báo tới kênh đã đăng ký, lưu audit và có cơ chế phản hồi khi phát hiện thay đổi trái phép.
-5. Thu hồi seed/credential cũ bị nghi lộ và tạo khóa/seed mới phù hợp.
-6. Với tài khoản đặc quyền, cân nhắc **phê duyệt độc lập và kiểm soát nhiều người** cho recovery rủi ro cao.
-7. Không tiết lộ trực tiếp seed, private key hoặc recovery code trong ticket/log.
+1. Define **account sensitivity** and the evidence threshold required for recovery.
+2. Provide **pre-registered backup methods** where possible, rather than creating emergency support loopholes.
+3. When adding or replacing an authenticator, require commensurate **re-authentication/step-up**.
+4. Notify registered channels, write audit logs, and provide mechanisms to respond to unauthorized changes.
+5. Revoke suspected-compromised seeds/credentials and issue fresh keys/seeds appropriately.
+6. For privileged accounts, consider **independent approval and multi-party controls** for high-risk recovery.
+7. Never expose seeds, private keys, or recovery codes directly in tickets/logs.
 
-Khôi phục có thể cần giải pháp riêng để đáp ứng khả năng tiếp cận và tình huống mất thiết bị. Mục tiêu là **không biến recovery thành con đường dễ nhất cho kẻ tấn công**.
+Recovery may need dedicated solutions for accessibility and device loss. The goal is **not to turn recovery into the easiest path for an attacker**.
 
-## 15. Thiết kế chống phát lại và chống lừa đảo
+## 15. Designing Against Replay and Phishing
 
-**Replay** là sử dụng lại bằng chứng đã có; **phishing** có thể thu bằng chứng hoặc điều khiển người dùng cấp bằng chứng cho phiên của kẻ tấn công. Hai vấn đề có liên quan nhưng không giống nhau.
+**Replay** is reusing existing evidence; **phishing** can capture evidence or manipulate the user into providing evidence for an attacker's session. The two issues are related but distinct.
 
-| Biện pháp | Giúp đối phó | Giới hạn |
+| Control | Helps Counter | Limitations |
 | --- | --- | --- |
-| Thử thách ngẫu nhiên, mới cho từng phiên | Replay chữ ký/MAC cũ | Không ngăn kẻ tấn công có private key/seed tạo phản hồi mới |
-| TOTP bước thời gian ngắn | Giảm thời gian mã có hiệu lực | Không ngăn chuyển tiếp mã theo thời gian thực |
-| Rate limiting và kiểm soát dùng lại OTP | Đoán mã và dùng lại cùng OTP | Không giải quyết seed bị sao chép |
-| Ràng buộc RP/origin đúng trong WebAuthn | Nhiều kiểu phishing/replay giữa dịch vụ | Không ngăn chiếm phiên sau xác thực |
-| Transaction binding/phê duyệt có ngữ cảnh | Xác nhận nhầm một giao dịch khác | Chỉ hiệu quả khi nội dung xác minh được ràng buộc và bảo vệ |
-| Yêu cầu UV hoặc PIN kích hoạt tại authenticator | Dùng khóa trái phép khi thiếu bước kích hoạt | Phụ thuộc chất lượng authenticator và chính sách |
+| Fresh random challenge per session | Replaying old signatures/MACs | Does not stop an attacker holding the private key/seed from signing new ones |
+| Short TOTP time steps | Reduces code validity window | Does not stop real-time code relay |
+| Rate limiting and OTP reuse prevention | Code guessing and reusing the same OTP | Does not solve a copied seed |
+| Proper RP/origin binding in WebAuthn | Many cross-service phishing/replay attacks | Does not stop post-auth session hijacking |
+| Transaction binding / contextual approval | Mistakenly approving a different transaction | Effective only if verified details are bound and protected |
+| Requiring UV or activation PIN at authenticator | Unauthorized key use when activation is missing | Depends on authenticator quality and policy |
 
-**Đừng nhầm “mã chỉ dùng một lần” với “mã không thể bị lừa lấy”.** Một mã chưa từng dùng vẫn có thể bị nhập vào trang giả và được kẻ tấn công chuyển tiếp ngay.
+**Do not confuse "single-use code" with "unphishable code."** An unused code can still be entered on a fake site and relayed immediately by an attacker.
 
-## 16. Đánh giá mức bảo đảm: không suy từ biểu tượng điện thoại
+## 16. Evaluating Assurance: Do Not Infer from a Phone Icon
 
-Các hệ thống xác thực có thể được đánh giá theo khung **Authentication Assurance Level (AAL)** hoặc chính sách doanh nghiệp khác. Chỉ nhìn vào việc “có một thiết bị” hoặc “có hai bước” là chưa đủ để gán mức bảo đảm.
+Authentication systems can be evaluated under an **Authentication Assurance Level (AAL)** framework or other enterprise policies. Merely seeing "there is a device" or "there are two steps" is not enough to assign an assurance level.
 
-Đánh giá ít nhất:
+Assess at least:
 
-| Khía cạnh | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| **Nguồn bí mật/khóa** | Khóa được tạo ở đâu và ai có quyền truy cập? |
-| **Khả năng sao chép** | Seed/private key có thể xuất, backup hoặc đồng bộ không? |
-| **Bảo vệ bộ xác thực** | Có khóa bảo vệ, secure hardware, chống đoán PIN và kiểm soát thao tác ký không? |
-| **Phishing resistance** | Bằng chứng có được ràng buộc với dịch vụ/origin không? |
-| **Xác minh người dùng** | Có yêu cầu UV và verifier có kiểm tra kết quả không? |
-| **Enrollment/recovery** | Ai có thể thêm hoặc thay authenticator và bằng chứng cần gì? |
-| **Bảo vệ verifier** | Có giữ seed đối xứng? Làm sao bảo vệ và giám sát? |
-| **Session management** | Session có thể bị chiếm hoặc kéo dài khi không xác thực lại không? |
-| **Độc lập trước tấn công** | Một kho/tài khoản/thiết bị bị chiếm có làm lộ mọi yếu tố không? |
+| **Secret/key origin** | Where is the key generated and who has access? |
+| **Clonability** | Can the seed/private key be exported, backed up, or synced? |
+| **Authenticator protection** | Are there key locks, secure hardware, PIN guessing limits, and signing controls? |
+| **Phishing resistance** | Is evidence bound to the service/origin? |
+| **User verification** | Is UV required and does the verifier check the result? |
+| **Enrollment/recovery** | Who can add or replace authenticators and what evidence is required? |
+| **Verifier protection** | Does it hold symmetric seeds? How are they protected and monitored? |
+| **Session management** | Can sessions be hijacked or extended without re-authentication? |
+| **Independence against attack** | Does compromising one vault/account/device expose every factor? |
 
-Khi cần tuyên bố đáp ứng một mức AAL hoặc chuẩn cụ thể, phải đối chiếu **đúng phiên bản tài liệu quy phạm và loại authenticator thực tế**. Bài học này không thay thế kiểm thử/chứng nhận chính thức.
+When claiming compliance with a specific AAL or standard, cross-check against the **exact version of the normative document and the actual authenticator type**. This lesson does not replace formal testing or certification.
 
-## 17. Ma trận rủi ro theo tình huống
+## 17. Scenario-Based Risk Matrix
 
-| Tình huống | Điều xảy ra | Bằng chứng “sở hữu” còn nói lên điều gì? | Xử lý ưu tiên |
+| Scenario | What Happens | What Does "Possession" Evidence Still Tell Us? | Priority Action |
 | --- | --- | --- | --- |
-| Điện thoại thất lạc, seed chỉ nằm trong app có bảo vệ | Người khác cầm được máy | Chưa biết họ tạo được OTP hay không | Khóa/thu hồi authenticator theo chính sách, bảo vệ tài khoản |
-| Seed TOTP bị sao chép từ ảnh QR | Bản sao tạo được mã | Không xác định được thiết bị gốc | Revoke seed và enroll lại qua xác minh đủ mạnh |
-| Verifier bị lộ kho seed | Nhiều tài khoản có thể bị nhân bản OTP | Mã hợp lệ không chứng minh quyền kiểm soát thiết bị gốc | Ứng cứu rò rỉ, tái đăng ký và bảo vệ phía server |
-| Khóa FIDO gắn thiết bị bị mất | Người khác có vật lý thiết bị | Phải xét bước UV/PIN và trạng thái khóa | Thu hồi credential, kiểm tra hoạt động bất thường |
-| Tài khoản sync passkey bị chiếm | Có nguy cơ thêm/khôi phục bản credential | Số thiết bị có thể khác dự kiến | Bảo vệ account sync, revoke, kiểm tra binding và policy |
-| Người dùng bị lừa nhập OTP trên trang giả | Mã hợp lệ được chuyển tiếp | OTP chứng minh mã đúng, không chứng minh đúng origin | Ưu tiên phương thức kháng phishing, giám sát phiên |
-| Helpdesk cho reset MFA quá dễ | Kẻ tấn công đăng ký thiết bị mới | Không cần vượt qua authenticator ban đầu | Siết recovery, audit và thông báo |
+| Phone misplaced; seed only inside protected app | Someone else holds the device | Unknown whether they can generate OTPs | Lock/revoke authenticator per policy, protect account |
+| TOTP seed copied from QR photo | Copy can generate codes | Cannot identify the original device | Revoke seed and re-enroll via strong verification |
+| Verifier's seed store breached | Many accounts can have OTPs cloned | Valid code does not prove control of original device | Breach response, re-enrollment, and server hardening |
+| Device-bound FIDO key lost | Someone else physically holds it | Must evaluate UV/PIN step and lock state | Revoke credential, check for anomalous activity |
+| Passkey sync account compromised | Risk of adding/restoring credential copies | Device count may differ from expectation | Protect sync account, revoke, check binding and policy |
+| User tricked into typing OTP on fake site | Valid code is relayed | OTP proves code matched, not correct origin | Prioritize phishing-resistant methods, monitor sessions |
+| Helpdesk resets MFA too easily | Attacker enrolls a new device | Never needed to bypass original authenticator | Tighten recovery, audit, and notify |
 
-Ma trận dùng để thiết kế kiểm soát, không phải hướng dẫn chiếm quyền hoặc thử tấn công trên tài khoản không được cấp phép.
+This matrix is for designing controls, not a guide to compromising or testing unauthorized accounts.
 
-## 18. Ba tình huống thực tế để phân tích
+## 18. Three Practical Cases to Analyze
 
-### 18.1. Một QR TOTP, hai bộ sinh mã
+### 18.1. One TOTP QR Code, Two Code Generators
 
-Một nhân viên đăng ký TOTP cho tài khoản công việc. Trong lúc thiết lập, họ vô tình lưu ảnh QR vào một thư mục ảnh đồng bộ cho nhiều người. Sau đó, hệ thống nhận một mã đúng. Verifier **không thể chỉ dựa vào mã đó** để biết mã được tạo từ điện thoại nhân viên hay một thiết bị khác đã đọc ảnh QR.
+An employee enrolls TOTP for a work account. During setup, they accidentally save the QR screenshot into a shared synced photo folder. Later, the system receives a valid code. The verifier **cannot tell from that code alone** whether it came from the employee's phone or another device that read the QR image.
 
-**Bài học:** cần bảo vệ QR/seed từ lúc phát hành; nếu nghi ảnh bị truy cập ngoài ý muốn, **thu hồi seed cũ và đăng ký lại**. Việc người dùng đổi mật khẩu không xóa được những bản sao seed đã tồn tại.
+**Lesson:** protect QR/seeds from issuance; if unintended access to the image is suspected, **revoke the old seed and re-enroll**. Changing the user's password does not erase existing copies of the seed.
 
-### 18.2. Cùng một thiết bị, nhưng dùng khóa riêng có UV
+### 18.2. Same Device, Yet Private Key with UV
 
-Một người dùng xác thực bằng passkey trong điện thoại. Authenticator giữ private key và yêu cầu PIN hoặc sinh trắc cục bộ để tạo assertion. Dịch vụ kiểm tra chữ ký, challenge, RP/origin và yêu cầu UV theo chính sách.
+A user authenticates with a passkey on their phone. The authenticator holds the private key and requires a local PIN or biometrics to generate an assertion. The service checks the signature, challenge, RP/origin, and UV requirement per policy.
 
-Trong kiến trúc phù hợp, đây có thể là một **bộ xác thực mật mã đa yếu tố** dù chỉ có một thiết bị vật lý và một luồng tương tác. Tuy nhiên, bên đánh giá vẫn cần xác định credential có thể được đồng bộ không, khóa được bảo vệ thế nào và recovery có cho phép người lạ cấp lại credential dễ dàng không.
+In an appropriate architecture, this can be a **multi-factor cryptographic authenticator** despite using a single physical device and interaction flow. Nevertheless, evaluators must still verify whether the credential can be synced, how the key is protected, and whether recovery lets strangers easily re-issue credentials.
 
-**Bài học:** số thiết bị không quyết định trực tiếp số yếu tố; bằng chứng giao thức và chính sách mới là cơ sở.
+**Lesson:** device count does not directly dictate factor count; protocol evidence and policy are the basis.
 
-### 18.3. MFA mạnh ở login, yếu ở khôi phục
+### 18.3. Strong Login MFA, Weak Recovery
 
-Một tổ chức yêu cầu khóa bảo mật khi đăng nhập quản trị, nhưng cho phép nhân viên hỗ trợ xóa khóa bằng một email yêu cầu không có bước xác minh độc lập. Kẻ tấn công không cần sử dụng khóa ban đầu nếu có thể kích hoạt đường thay thiết bị yếu.
+An organization requires security keys for admin login, yet lets support agents remove the key upon an email request lacking independent verification. An attacker never needs the original key if they can trigger the weak device-replacement path.
 
-**Bài học:** kiểm soát sở hữu phải bao gồm **đăng ký, thu hồi và khôi phục**, không chỉ một lần ký challenge thành công.
+**Lesson:** possession controls must span **enrollment, revocation, and recovery**, not just one successful challenge signature.
 
-## 19. Checklist thiết kế và kiểm thử an toàn
+## 19. Secure Design and Testing Checklist
 
-### 19.1. Dành cho người thiết kế hệ thống
+### 19.1. For System Designers
 
-- [ ] Ghi rõ **bằng chứng verifier kiểm tra** và loại authenticator, thay vì chỉ ghi “OTP” hay “phone”.
-- [ ] Xác định seed/khóa có thể sao chép, backup, đồng bộ hoặc xuất ở những đâu.
-- [ ] Cấp seed/khóa riêng cho từng đăng ký phù hợp; bảo vệ enrollment QR/URI.
-- [ ] Kiểm tra challenge/freshness, chống replay, rate limit và ràng buộc ngữ cảnh thích hợp.
-- [ ] Nếu dùng WebAuthn, kiểm tra challenge, chữ ký, RP ID/origin và cờ UP/UV theo yêu cầu.
-- [ ] Bảo vệ secret phía verifier; hạn chế quyền truy cập hàng loạt và ghi audit.
-- [ ] Kiểm soát thêm/xóa authenticator, thay số, chuyển máy và recovery.
-- [ ] Có phương thức dự phòng an toàn và khả năng thu hồi khi mất thiết bị.
-- [ ] Không để fallback yếu âm thầm hạ mức bảo đảm của tài khoản nhạy cảm.
-- [ ] Có giám sát, cảnh báo và quy trình ứng cứu khi nghi secret bị lộ.
+- [ ] Specify **the exact evidence the verifier checks** and authenticator type, rather than just writing "OTP" or "phone."
+- [ ] Identify everywhere seeds/keys can be copied, backed up, synced, or exported.
+- [ ] Issue unique seeds/keys per enrollment as appropriate; protect enrollment QR/URIs.
+- [ ] Verify challenge/freshness, replay protection, rate limits, and proper context binding.
+- [ ] If using WebAuthn, verify challenge, signature, RP ID/origin, and UP/UV flags as required.
+- [ ] Protect verifier-side secrets; restrict bulk access and log audit events.
+- [ ] Control adding/removing authenticators, number changes, device transfers, and recovery.
+- [ ] Provide secure backup methods and revocation capabilities upon device loss.
+- [ ] Never let weak fallbacks silently downgrade assurance for sensitive accounts.
+- [ ] Establish monitoring, alerts, and incident response when secret exposure is suspected.
 
-### 19.2. Các phép kiểm thử được phép trong lab
+### 19.2. Authorized Lab Tests
 
-| ID | Phép thử | Kết quả cần xác nhận |
+| ID | Test | Outcome to Confirm |
 | --- | --- | --- |
-| **T1** | Cùng một seed TOTP cấu hình trên hai bộ giả lập trong lab | Cùng thời điểm có thể sinh mã tương ứng; không kết luận thiết bị duy nhất |
-| **T2** | Dùng lại OTP đã chấp nhận | Verifier xử lý theo chính sách chống replay và rate limit |
-| **T3** | Thử mã sai quá số lần cho phép trên tài khoản test | Có rate limit/chống đoán phù hợp |
-| **T4** | Đổi thiết bị theo quy trình đã phê duyệt | Yêu cầu xác thực bổ sung, ghi audit và thông báo |
-| **T5** | Thu hồi authenticator test | Credential/seed cũ không còn được chấp nhận |
-| **T6** | WebAuthn assertion có challenge hoặc origin không hợp lệ trong môi trường test | Verifier từ chối |
-| **T7** | Chính sách yêu cầu UV nhưng assertion không đáp ứng UV | Verifier từ chối |
-| **T8** | Dùng đường recovery đã định nghĩa trong lab | Không thể bỏ qua kiểm soát tương đương mức rủi ro |
+| **T1** | Configure same TOTP seed on two lab emulators | Both generate matching codes at the same time; cannot conclude unique device |
+| **T2** | Reuse an already accepted OTP | Verifier handles per replay-prevention and rate-limit policy |
+| **T3** | Submit wrong codes beyond allowed threshold on test account | Appropriate rate limit / guessing protection enforced |
+| **T4** | Replace device via approved workflow | Requires additional verification, logs audit, and alerts |
+| **T5** | Revoke test authenticator | Old credential/seed is no longer accepted |
+| **T6** | WebAuthn assertion with invalid challenge or origin in test environment | Verifier rejects |
+| **T7** | Policy requires UV yet assertion lacks UV | Verifier rejects |
+| **T8** | Use lab-defined recovery path | Cannot bypass risk-commensurate controls |
 
-Các phép thử phải dùng **tài khoản, thiết bị và hệ thống lab có quyền sử dụng**, không tìm cách đọc secret hoặc chiếm tài khoản của người khác. Với WebAuthn, nên dùng bộ kiểm thử giao thức và thư viện xác minh đáng tin cậy, tránh tự viết lại thuật toán mật mã để “thử nhanh”.
+Tests must use **authorized lab accounts, devices, and systems**, never attempting to read others' secrets or compromise real accounts. For WebAuthn, use trusted protocol test suites and verification libraries rather than rolling custom cryptography for "quick tests."
 
-## 20. Bài tập vận dụng
+## 20. Applied Exercises
 
-**Bài 1 – Đánh giá tuyên bố sở hữu.** Một nhà cung cấp viết: “Người nhập đúng TOTP chứng minh đang cầm chiếc điện thoại được đăng ký.” Hãy viết lại phát biểu cho chính xác và nêu hai điều kiện có thể khiến nó sai.
+**Exercise 1 – Assessing a Possession Claim.** A vendor writes: "Entering a valid TOTP proves the user is holding the registered phone." Rewrite the statement accurately and list two conditions that can make it false.
 
-**Gợi ý:** mã đúng chỉ chứng minh có khả năng tạo/nhận mã; seed có thể đã bị sao chép hoặc người dùng bị lừa chuyển tiếp mã.
+**Hint:** a valid code only proves ability to generate/receive a code; the seed could be copied or the user tricked into relaying the code.
 
-**Bài 2 – Thiết kế threat model.** Xét một tài khoản dùng mật khẩu và TOTP, trong đó cả mật khẩu và seed được đồng bộ trong một kho bí mật. Vẽ sơ đồ tài nguyên, đường chiếm chung và tối thiểu ba biện pháp giảm rủi ro.
+**Exercise 2 – Designing a Threat Model.** Consider an account using password and TOTP, where both password and seed are synced in one secret vault. Draw the assets, shared compromise path, and at least three risk-mitigation measures.
 
-**Bài 3 – So sánh giao thức.** Điền bảng:
+**Exercise 3 – Comparing Protocols.** Fill in the table:
 
-| Tiêu chí | TOTP | HMAC challenge–response | WebAuthn |
+| Criterion | TOTP | HMAC Challenge–Response | WebAuthn |
 | --- | --- | --- | --- |
-| Verifier cần giữ loại dữ liệu nào? | ? | ? | ? |
-| Phản hồi có gắn challenge mới? | ? | ? | ? |
-| Rủi ro khi secret bị sao chép | ? | ? | ? |
-| Có ràng buộc đúng RP/origin theo mặc định? | ? | ? | ? |
+| What data must the verifier retain? | ? | ? | ? |
+| Is response bound to a fresh challenge? | ? | ? | ? |
+| Risk when secret is copied | ? | ? | ? |
+| Bound to genuine RP/origin by default? | ? | ? | ? |
 
-**Bài 4 – Đọc tín hiệu UP/UV.** Một khóa bảo mật chỉ cần chạm, còn một passkey trên thiết bị yêu cầu UV. Hãy giải thích vì sao không thể suy số yếu tố chỉ từ số lần chạm hoặc số màn hình, và verifier cần kiểm tra gì.
+**Exercise 4 – Reading UP/UV Signals.** A touch-only security key versus an on-device passkey requiring UV. Explain why factor count cannot be inferred solely from touch count or screen count, and what the verifier must check.
 
-**Bài 5 – Xem xét quy trình khôi phục.** Tài khoản đặc quyền dùng khóa phần cứng nhưng có thể thêm khóa mới bằng email xác nhận. Hãy đề xuất các bước xác minh lại, phê duyệt, thông báo và thu hồi nhằm tránh hạ mức bảo đảm.
+**Exercise 5 – Reviewing Recovery.** A privileged account uses a hardware key yet allows adding a new key via confirmation email. Propose re-authentication, approval, alerting, and revocation steps to avoid lowering assurance.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Hỏi:** Nhập đúng mã TOTP có chứng minh người dùng đang cầm chiếc điện thoại ban đầu không?
+**Q:** Does entering a valid TOTP code prove the user is holding the original phone?
 
-**Đáp:** Không chắc. Nó chứng minh khả năng cung cấp mã hợp lệ; nếu seed được sao chép hoặc mã bị chuyển tiếp, thiết bị ban đầu không cần hiện diện.
+**A:** Not necessarily. It proves the ability to supply a valid code; if the seed was copied or the code relayed, the original device need not be present.
 
-**Hỏi:** Vì sao việc dùng HMAC với challenge mới vẫn không chứng minh một thiết bị duy nhất?
+**Q:** Why does using HMAC with a fresh challenge still not prove a unique device?
 
-**Đáp:** Vì challenge mới chống sử dụng lại phản hồi cũ, nhưng bản sao của cùng khóa \(K\) vẫn có thể tạo phản hồi đúng cho challenge mới.
+**A:** Because a fresh challenge prevents replaying old responses, yet a copy of the same key \(K\) can still generate valid responses to new challenges.
 
-**Hỏi:** Chữ ký bất đối xứng có ưu điểm gì so với verifier giữ seed OTP?
+**Q:** What advantage do asymmetric signatures have over verifiers storing OTP seeds?
 
-**Đáp:** Verifier có thể kiểm tra chữ ký bằng **public key**, không cần giữ private key. Lộ kho public keys không trực tiếp cung cấp khóa ký tương ứng, dù vẫn cần bảo vệ binding tài khoản và server.
+**A:** The verifier can verify signatures using a **public key** without storing private keys. Leaking a public-key store does not directly give attackers signing keys, though account bindings and servers must still be protected.
 
-**Hỏi:** Passkey được đồng bộ có mặc nhiên không phải MFA hoặc không kháng phishing không?
+**Q:** Is a synced passkey automatically non-MFA or non-phishing-resistant?
 
-**Đáp:** Không. Cần đánh giá giao thức, UV, cách bảo vệ/đồng bộ khóa và recovery. Đồng bộ ảnh hưởng threat model và mức bảo đảm, không tự xóa khả năng ràng buộc origin của WebAuthn.
+**A:** No. Evaluate the protocol, UV, key protection/sync, and recovery. Syncing affects the threat model and assurance level, without automatically erasing WebAuthn's origin-binding capability.
 
-**Hỏi:** User Presence và User Verification có giống nhau không?
+**Q:** Are User Presence and User Verification the same?
 
-**Đáp:** Không. UP phản ánh tương tác/hiện diện; UV phản ánh việc authenticator xác minh người dùng cục bộ. Bên xác minh phải kiểm tra tín hiệu tương ứng với chính sách.
+**A:** No. UP reflects interaction/presence; UV reflects the authenticator locally verifying the user. The verifier must check the signal matching its policy.
 
-**Hỏi:** Tại sao cùng lưu mật khẩu và seed TOTP trong một kho có thể làm suy yếu tính độc lập?
+**Q:** Why can storing password and TOTP seed in the same vault weaken independence?
 
-**Đáp:** Một lần xâm nhập kho có thể cung cấp cả bí mật kiến thức lẫn bí mật dùng để tạo mã sở hữu. Hai nhóm yếu tố khác loại vẫn có thể cùng bị phá qua một đường tấn công.
+**A:** One vault compromise can yield both the knowledge secret and the secret used to generate possession codes. Two factors from different categories can still be broken via one attack path.
 
-**Hỏi:** Đổi mật khẩu có xử lý được seed TOTP đã bị lộ không?
+**Q:** Does changing the password remediate an exposed TOTP seed?
 
-**Đáp:** Không. Phải **thu hồi seed/đăng ký cũ** và tạo seed mới qua quy trình binding an toàn; đồng thời điều tra nguồn rò rỉ.
+**A:** No. You must **revoke the old seed/enrollment** and issue a new seed via a secure binding workflow while investigating the leak source.
 
-**Hỏi:** Vì sao cần kiểm tra quy trình khôi phục trước khi tuyên bố MFA mạnh?
+**Q:** Why must recovery workflows be audited before claiming strong MFA?
 
-**Đáp:** Nếu kẻ tấn công có thể đăng ký một authenticator mới bằng đường khôi phục yếu, họ không cần chiếm authenticator ban đầu. Mức bảo đảm của tài khoản phụ thuộc cả vòng đời xác thực.
+**A:** If an attacker can enroll a new authenticator through a weak recovery path, they never need to compromise the original authenticator. Account assurance depends on the entire authentication lifecycle.
 
-## 22. Tổng kết
+## 22. Summary
 
-Để đánh giá **chứng minh sở hữu thiết bị**, đừng bắt đầu bằng câu hỏi “Người dùng có mấy điện thoại?”. Hãy xác định:
+To evaluate **proving device possession**, do not start by asking "How many phones does the user have?" Determine:
 
-1. **Bằng chứng nào?** Mã OTP, MAC, chữ ký, thông báo được xác nhận hay quyền nhận SMS?
-2. **Nó chứng minh điều gì?** Kiểm soát một seed/khóa, có khả năng nhận mã, hay sử dụng một authenticator đã đăng ký?
-3. **Có thể sao chép không?** Seed, private key hoặc quyền đồng bộ/khôi phục có thể xuất hiện ở những nơi nào?
-4. **Được ràng buộc và bảo vệ thế nào?** Challenge mới, RP/origin, UV, hạn chế thử sai, chống replay và lưu khóa?
-5. **Có đường đi vòng không?** Enrollment, thay thiết bị, recovery, fallback và session có hạ mức bảo đảm không?
+1. **What evidence?** OTP code, MAC, signature, confirmed push notification, or SMS reception?
+2. **What does it prove?** Control of a seed/key, ability to receive a code, or use of a registered authenticator?
+3. **Can it be copied?** Where could seeds, private keys, or sync/recovery privileges exist?
+4. **How is it bound and protected?** Fresh challenge, RP/origin, UV, guessing limits, replay resistance, and key storage?
+5. **Are there bypass paths?** Do enrollment, device replacement, recovery, fallback, or sessions lower assurance?
 
-**Ghi nhớ:** **Một mã đúng chứng minh năng lực tạo hoặc nhận bằng chứng hợp lệ, không tự chứng minh một thiết bị vật lý duy nhất.** Bí mật TOTP/HOTP dùng chung có thể bị sao chép; chữ ký bất đối xứng giảm nhu cầu lưu private key ở verifier nhưng vẫn phụ thuộc bảo vệ khóa và quy trình binding. MFA đáng tin cậy đòi hỏi đồng thời **yếu tố phù hợp, tính độc lập trước các đường chiếm quyền chung, giao thức xác minh đúng và vòng đời authenticator an toàn**.
+**Remember:** **A valid code proves the capability to produce or receive valid evidence, not by itself a unique physical device.** Shared TOTP/HOTP secrets can be cloned; asymmetric signatures reduce the need for verifiers to hold private keys yet still depend on key protection and binding workflows. Reliable MFA simultaneously requires **appropriate factors, independence against shared compromise paths, sound verification protocols, and a secure authenticator lifecycle**.

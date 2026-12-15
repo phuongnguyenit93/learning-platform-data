@@ -1,23 +1,23 @@
-# Gateway ký lại request trong xác thực HMAC
+# Gateway Re-Signing of Requests in HMAC Authentication
 
-## 1. Mục tiêu và ngữ cảnh
+## 1. Goal and Context
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client chứng minh quyền sử dụng một shared secret bằng chữ ký HMAC trên **canonical request**: phương thức HTTP, URI, header và/hoặc body theo hợp đồng ký. Gateway/proxy có thể thay đổi request trước khi chuyển tiếp tới backend. Khi đó chữ ký của client có thể không còn tương ứng với những byte và trường mà backend thực sự nhận được.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, a client proves possession of a shared secret with an HMAC signature over a **canonical request**: HTTP method, URI, headers, and/or body as defined by the signing contract. A gateway/proxy may modify the request before forwarding it to the backend. When that happens, the client's signature may no longer match the bytes and fields that the backend actually receives.
 
-Bài học thuộc chương **Gateway và proxy** tập trung vào kỹ thuật **gateway ký lại request** (*gateway re-signing*): sau khi xác thực nguồn gửi và hoàn tất các biến đổi được phép, gateway tạo một chữ ký HMAC mới cho request gửi tới backend bằng **credential riêng của gateway**. Backend xác minh chữ ký mới, kiểm tra chống replay và sử dụng danh tính mà gateway đã xác nhận để phân quyền.
+This lesson in the **Gateways and Proxies** chapter focuses on **gateway re-signing**: after authenticating the sender and completing permitted transformations, the gateway generates a new HMAC signature for the outbound request sent to the backend using the **gateway's own credential**. The backend verifies the new signature, enforces replay protection, and uses the identity attested by the gateway for authorization.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích vì sao chữ ký client hợp lệ ở gateway có thể không hợp lệ tại backend khi rewrite path/query, đổi body hoặc bổ sung header.
-- Thiết kế hai hợp đồng ký và hai ranh giới tin cậy: **client → gateway** và **gateway → backend**.
-- Đưa danh tính client/tenant đã xác thực vào các trường **được ký** ở hop nội bộ; chống giả mạo các header này từ Internet.
-- Xây dựng hàm ký HMAC-SHA256 cho request sau biến đổi; xác minh ở backend với kiểm tra byte body, timestamp, nonce và audience.
-- Xử lý retry, key rotation, đa instance, stream body và kiểm thử end-to-end qua gateway.
-- Phân biệt việc gateway chứng thực danh tính với quyết định **authorization** đối với tài nguyên nghiệp vụ.
+- Explain why a client signature valid at the gateway can become invalid at the backend after path/query rewrites, body modifications, or added headers.
+- Design two signing contracts and two trust boundaries: **client → gateway** and **gateway → backend**.
+- Include the authenticated client/tenant identity inside **signed** fields on the internal hop, and prevent spoofing of these headers from the Internet.
+- Implement an HMAC-SHA256 signing function for post-transformation requests, and verify it at the backend with body bytes, timestamp, nonce, and audience checks.
+- Handle retries, key rotation, multi-instance deployments, body streaming, and end-to-end testing through the gateway.
+- Distinguish gateway identity attestation from **authorization** decisions on business resources.
 
-## 2. Vì sao phải ký lại?
+## 2. Why Is Re-Signing Needed?
 
-Giả sử đối tác gửi:
+Suppose a partner sends:
 
 ```http
 POST /api/v1/orders?dryRun=false HTTP/1.1
@@ -31,71 +31,71 @@ Content-Type: application/json
 {"sku":"A7","quantity":1}
 ```
 
-Gateway xác minh chữ ký client dựa trên `POST`, raw path `/api/v1/orders`, raw query `dryRun=false` và digest của body. Sau đó gateway đổi path thành `/internal/orders` và thêm một header định tuyến. Nếu backend dùng raw path mà nó nhận được để xác minh **chữ ký client ban đầu**, canonical request đã khác; chữ ký phải bị từ chối.
+The gateway verifies the client signature using `POST`, raw path `/api/v1/orders`, raw query `dryRun=false`, and the body digest. Next, the gateway rewrites the path to `/internal/orders` and adds a routing header. If the backend uses the raw path it receives to verify the **original client signature**, the canonical request differs and the signature must be rejected.
 
-Trường hợp body bị gateway chuyển từ `{"sku":"A7","quantity":1}` thành `{"quantity":1,"sku":"A7"}` cũng tương tự: JSON có thể cùng ý nghĩa nhưng SHA-256 của hai chuỗi byte khác nhau. Chữ ký của client không thể mặc nhiên chứng minh tính toàn vẹn của request đã được biến đổi.
+The same applies if the gateway transforms the body from `{"sku":"A7","quantity":1}` to `{"quantity":1,"sku":"A7"}`: the JSON has equivalent meaning, yet the SHA-256 digests of the two byte sequences differ. The client's signature cannot implicitly prove the integrity of a transformed request.
 
-Có hai hướng kiến trúc hợp lệ:
+There are two valid architectural approaches:
 
-| Hướng | Cách xử lý | Khi phù hợp |
+| Approach | How it works | When appropriate |
 |---|---|---|
-| **Giữ nguyên end-to-end** | Gateway không thay đổi bất kỳ thành phần nào thuộc hợp đồng ký; backend tự xác minh chữ ký client. | Cần backend tự kiểm tra bằng chứng từ client; có thể bảo toàn nguyên request. |
-| **Xác thực tại gateway rồi ký lại** | Gateway xác minh request gốc, thực hiện biến đổi có kiểm soát và ký request **đầu ra** bằng khóa gateway–backend. | Gateway chịu trách nhiệm chuẩn hóa/routing và backend tin cậy gateway như một thực thể xác thực nội bộ. |
+| **End-to-end preservation** | The gateway does not modify any component covered by the signing contract; the backend verifies the client signature itself. | When the backend must inspect client proof directly and the original request can be preserved intact. |
+| **Verify at gateway then re-sign** | The gateway verifies the original request, applies controlled transformations, and signs the **outbound** request with a gateway–backend key. | When the gateway is responsible for normalization/routing and the backend trusts the gateway as an internal authentication authority. |
 
-Bài này triển khai hướng thứ hai. Việc ký lại **không nối tiếp tính chất toán học của chữ ký cũ**: nó tạo bằng chứng mới rằng một gateway được tin cậy đã gửi đúng request đầu ra. Việc gateway thật sự kiểm tra chữ ký client trước đó là một thuộc tính của **quy trình và ranh giới tin cậy**; backend phải dựa vào credential, chính sách và các claim đã được gateway ký, không suy ra từ chữ ký mới rằng backend đã tự xác thực byte request gốc.
+This lesson implements the second approach. Re-signing **does not mathematically chain the old signature**: it creates fresh proof that a trusted gateway sent that exact outbound request. That the gateway actually verified the client signature beforehand is a property of the **workflow and trust boundary**; the backend must rely on the gateway's credential, policies, and signed claims rather than inferring from the new signature that the backend itself verified the original client request bytes.
 
-## 3. Luồng hai chặng và ranh giới tin cậy
+## 3. Two-Hop Flow and Trust Boundaries
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant G as Gateway
-    participant R as Kho credential/nonce
+    participant R as Credential/Nonce Store
     participant B as Backend
-    C->>G: Request gốc + HMAC(client)
-    G->>R: Lookup client key; kiểm tra timestamp/nonce
-    R-->>G: Credential hợp lệ; claim nonce nguyên tử
-    G->>G: Xác minh HMAC client + chính sách ingress
-    G->>G: Rewrite route/header/body theo cấu hình
-    G->>G: Xóa header gateway do client đưa vào
-    G->>G: Ký request cuối cùng bằng secret nội bộ
-    G->>B: Request đã biến đổi + HMAC(gateway)
+    C->>G: Original request + HMAC(client)
+    G->>R: Lookup client key; check timestamp/nonce
+    R-->>G: Valid credential; atomic nonce claim
+    G->>G: Verify client HMAC + ingress policy
+    G->>G: Rewrite route/headers/body per config
+    G->>G: Strip gateway headers injected by client
+    G->>G: Sign final request with internal secret
+    G->>B: Transformed request + HMAC(gateway)
     B->>B: Verify body/MAC/audience/timestamp/nonce
-    B->>B: Tạo principal + kiểm tra scope/tenant/resource
-    B-->>C: Response qua gateway
+    B->>B: Build principal + check scope/tenant/resource
+    B-->>C: Response via gateway
 ```
 
-Bốn nguyên tắc thiết kế:
+Four design principles:
 
-1. **Ingress phải xác thực trước khi ký nội bộ.** Nếu gateway ký hộ bất kỳ request Internet nào mà chưa xác thực/áp dụng policy, backend sẽ thấy request giả mạo như đến từ một gateway hợp lệ.
-2. **Hai hop dùng key độc lập.** Secret đối tác gửi đến gateway không được sao chép làm secret gateway → backend. Một gateway có thể có nhiều key dành riêng cho từng backend/audience.
-3. **Claim về client phải được gateway xác nhận và đưa vào HMAC mới.** Header client tự khai như `X-Tenant-Id` hoặc `X-Verified-Client-Id` không phải bằng chứng xác thực.
-4. **Backend xác thực gateway và phân quyền riêng.** Khóa gateway chứng minh thực thể gateway; danh tính client/tenant trong chữ ký là claim do gateway xác nhận. Backend vẫn kiểm tra client có được thao tác trên resource cụ thể hay không.
+1. **Ingress must authenticate before internally signing.** If the gateway signs arbitrary Internet requests without verifying credentials and ingress policies, the backend will treat spoofed requests as coming from a valid gateway.
+2. **The two hops use independent keys.** Partner secrets sent to the gateway must never be copied as gateway → backend secrets. A gateway can hold separate keys per backend/audience.
+3. **Claims about the client must be attested by the gateway and covered by the new HMAC.** Self-declared client headers such as `X-Tenant-Id` or `X-Verified-Client-Id` are not authentication proof.
+4. **The backend authenticates the gateway and authorizes separately.** The gateway key proves the gateway entity; the client/tenant identity inside the signature is a gateway-attested claim. The backend must still check whether the client is allowed to act on the specific resource.
 
-Ranh giới tin cậy cần được kiểm soát cả ở mạng: chỉ chấp nhận traffic từ các ingress tin cậy (ví dụ mTLS, network policy, private listener), kiểm soát quyền truy cập secret và các route. HMAC không thay thế TLS.
+The trust boundary must also be enforced at the network layer: accept traffic only from trusted ingresses (e.g., mTLS, network policy, private listener), and restrict access to secrets and routes. HMAC does not replace TLS.
 
-## 4. Hợp đồng ký của hop gateway → backend
+## 4. Signing Contract for the Gateway → Backend Hop
 
-Để tránh hai hệ thống diễn giải khác nhau, cần đặt **phiên bản hợp đồng** và công bố chính xác byte nào được ký. Ví dụ dưới đây là hợp đồng **minh họa tự thiết kế**, tên `HMAC-GW-V1`. Không mặc định đây là chuẩn được Spring Cloud Gateway hoặc Spring Security cung cấp sẵn.
+To prevent two systems from interpreting fields differently, define a **contract version** and publish the exact bytes that are signed. The contract below is an **illustrative custom design** named `HMAC-GW-V1`. Do not assume this is a built-in standard provided by Spring Cloud Gateway or Spring Security.
 
-### 4.1. Header gateway tự sinh
+### 4.1. Gateway-Generated Headers
 
-| Header gửi tới backend | Ý nghĩa | Kiểm soát |
+| Header sent to backend | Meaning | Control |
 |---|---|---|
-| `X-Gw-Key-Id` | ID credential gateway, dùng để tra secret tương ứng | Gateway sinh; backend chỉ chấp nhận key active và được phép gọi dịch vụ đích |
-| `X-Gw-Timestamp` | Unix epoch giây UTC | Lệch giờ theo cửa sổ, ví dụ ±300 giây |
-| `X-Gw-Nonce` | 16 byte ngẫu nhiên, Base64URL không padding | Chỉ dùng một lần theo key ID; backend lưu trong kho replay dùng chung |
-| `X-Gw-Audience` | Định danh dịch vụ đích logic, ví dụ `orders-service` | Backend phải so bằng giá trị được cấu hình **cục bộ** |
-| `X-Verified-Client-Id` | Client mà gateway đã xác thực ở ingress | Lấy từ credential đã xác minh, không lấy từ header tự khai |
-| `X-Verified-Tenant-Id` | Tenant đã ràng buộc với credential được xác minh | Kiểm tra quyền truy cập tài nguyên theo tenant |
-| `X-Gw-Body-SHA256` | SHA-256 dạng hex chữ thường của **body byte gửi đi** | Backend tính lại từ bytes thực nhận |
-| `X-Gw-Signature` | Base64URL không padding của HMAC-SHA256 | So sánh MAC bằng hàm so sánh an toàn |
+| `X-Gw-Key-Id` | Gateway credential ID used to look up the corresponding secret | Generated by gateway; backend accepts only active keys authorized for the target service |
+| `X-Gw-Timestamp` | Unix epoch seconds in UTC | Clock skew within window, e.g., ±300 seconds |
+| `X-Gw-Nonce` | 16 random bytes, unpadded Base64URL | Single-use per key ID; backend records in a shared replay store |
+| `X-Gw-Audience` | Logical target service identifier, e.g., `orders-service` | Backend must compare against a **locally** configured value |
+| `X-Verified-Client-Id` | Client authenticated by the gateway at ingress | Derived from the verified credential, never from self-declared headers |
+| `X-Verified-Tenant-Id` | Tenant bound to the verified credential | Used to check tenant-scoped resource access |
+| `X-Gw-Body-SHA256` | Lowercase hex SHA-256 of the **outbound body bytes** | Backend recomputes from actual received bytes |
+| `X-Gw-Signature` | Unpadded Base64URL of HMAC-SHA256 | Compare MAC using a constant-time comparison function |
 
-Mọi header trên phải được **xóa khỏi request đến từ client** trước khi gateway thiết lập giá trị mới. Khi đọc header tại backend, từ chối trường hợp thiếu, trùng giá trị, định dạng bất thường hoặc bị nối nhiều giá trị không theo hợp đồng. Các field tham gia canonical cần ràng buộc cú pháp (ví dụ client/tenant/audience/key ID chỉ chứa `[A-Za-z0-9._-]`) để tránh chèn ký tự xuống dòng và nhầm ranh giới trường.
+All headers above must be **stripped from incoming client requests** before the gateway sets new values. When reading headers at the backend, reject missing, duplicate, malformed, or unexpectedly concatenated multi-value headers. Fields included in the canonical string must enforce syntactic constraints (e.g., client/tenant/audience/key ID restricted to `[A-Za-z0-9._-]`) to prevent newline injection and field-boundary confusion.
 
-### 4.2. Canonical request V1
+### 4.2. Canonical Request V1
 
-Sử dụng **UTF-8**, mỗi dòng kết thúc bằng **LF** (`\n`), **không có LF cuối**. Các field lần lượt:
+Use **UTF-8**, each line terminated by **LF** (`\n`), **with no trailing LF**. Fields in exact order:
 
 ```text
 HMAC-GW-V1
@@ -111,7 +111,7 @@ HMAC-GW-V1
 <LOWERCASE_HEX_SHA256_OF_FINAL_BODY_BYTES>
 ```
 
-Công thức:
+Formula:
 
 ```text
 bodyDigest = lowercaseHex(SHA256(finalOutboundBodyBytes))
@@ -120,21 +120,21 @@ signature  = Base64URL_NoPadding(
              )
 ```
 
-**Ý nghĩa từng thành phần:**
+**Meaning of each component:**
 
-- **Method:** byte tương ứng với phương thức HTTP thực gửi; `POST` và `GET` khác nhau.
-- **Raw path:** path **sau khi rewrite**, trước khi backend nhận, giữ nguyên dạng percent-encoding theo hợp đồng; `/orders/%2F` khác `/orders//`.
-- **Raw query:** chuỗi query đúng thứ tự và encoding như truyền đi. Phân biệt `a=1&b=2` với `b=2&a=1`; phân biệt query trống với query có giá trị nếu hệ thống có yêu cầu đó. V1 ở đây quy ước `null` và query rỗng đều thành chuỗi rỗng; phải kiểm thử proxy tuân theo quy ước.
-- **Audience:** chống chuyển chữ ký của dịch vụ A sang dịch vụ B nếu nhiều backend chia sẻ một secret hoặc cấu hình route lỗi. Không lấy audience làm quyết định định tuyến từ header client.
-- **Client/tenant:** identity claim do gateway xác nhận; bắt buộc đưa vào MAC. Không cho phép backend mặc nhiên tin header chưa ký.
-- **Key ID, timestamp, nonce:** giúp tra key, chống phát lại và quản lý thời hạn hợp lệ.
-- **Body hash:** gắn chữ ký với byte cuối cùng sau mọi bước sửa body. Body rỗng có SHA-256 bằng `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+- **Method:** bytes corresponding to the actual HTTP method sent; `POST` and `GET` differ.
+- **Raw path:** the path **after rewrite**, as received by the backend, preserving percent-encoding per contract; `/orders/%2F` differs from `/orders//`.
+- **Raw query:** the query string in the exact order and encoding transmitted. Distinguishes `a=1&b=2` from `b=2&a=1`, and an empty query from a populated one if required by the system. V1 here normalizes both `null` and an empty query to the empty string; proxies must be tested to comply with this rule.
+- **Audience:** prevents replaying a signature meant for service A against service B if multiple backends share a secret or a route is misconfigured. Never derive audience for routing from client headers.
+- **Client/tenant:** gateway-attested identity claims; must be covered by the MAC. Never allow the backend to implicitly trust unsigned headers.
+- **Key ID, timestamp, nonce:** support key lookup, replay protection, and validity windows.
+- **Body hash:** binds the signature to the final bytes after all body transformations. An empty body has SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
 
-Nếu API phụ thuộc `Content-Type`, `Content-Encoding`, tenant scope, idempotency key hoặc một header khác, **phải ký thêm các header đó theo hợp đồng phiên bản mới** hoặc cố định giá trị/kiểm tra nghiêm ngặt tại backend. V1 ở đây chỉ gắn các trường đã liệt kê: thay đổi một header nằm ngoài hợp đồng có thể ảnh hưởng cách backend diễn giải body dù MAC vẫn đúng. Với ví dụ thực hành JSON, yêu cầu gateway gửi `Content-Type: application/json` và backend từ chối định dạng không khớp.
+If the API depends on `Content-Type`, `Content-Encoding`, tenant scope, an idempotency key, or another header, **add those headers to a new versioned signing contract** or enforce fixed/strictly validated values at the backend. V1 here binds only the listed fields: altering an uncovered header could change how the backend interprets the body even while the MAC remains valid. For the JSON lab example, require the gateway to send `Content-Type: application/json` and have the backend reject mismatched formats.
 
-### 4.3. Ví dụ trước và sau rewrite
+### 4.3. Example Before and After Rewrite
 
-Client gọi:
+Client calls:
 
 ```text
 GET /public/v1/orders?status=ready%2Fhold HTTP/1.1
@@ -142,7 +142,7 @@ X-Client-Key-Id: partner-42-k2
 ...
 ```
 
-Gateway xác minh chữ ký client trên request gốc, sau đó định tuyến tới `orders-service` và chuẩn bị request:
+The gateway verifies the client signature on the original request, routes to `orders-service`, and prepares the outbound request:
 
 ```text
 GET /internal/orders?status=ready%2Fhold HTTP/1.1
@@ -153,10 +153,10 @@ X-Gw-Key-Id: edge-orders-k3
 X-Gw-Timestamp: 1795800000
 X-Gw-Nonce: AbCdEfGhIjKlMnOpQrStUv
 X-Gw-Body-SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-X-Gw-Signature: <base64url của MAC>
+X-Gw-Signature: <base64url of MAC>
 ```
 
-Canonical mới là:
+The new canonical request is:
 
 ```text
 HMAC-GW-V1
@@ -172,11 +172,11 @@ AbCdEfGhIjKlMnOpQrStUv
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Dấu `<...>` trong ví dụ là placeholder, không phải chữ ký thật. Timestamp cố định dùng để trình bày; trong request thực tế phải lấy giờ hiện tại. Nếu một bộ lọc phía sau thay `/internal/orders` thành `/v2/internal/orders`, chữ ký ở trên không còn khớp và backend phải trả lỗi xác thực.
+Values in `<...>` are placeholders, not real signatures. The fixed timestamp is for illustration; real requests must use the current time. If a downstream filter changes `/internal/orders` to `/v2/internal/orders`, the signature above no longer matches and the backend must reject authentication.
 
-## 5. Cài đặt hàm ký bằng Java
+## 5. Implementing the Signing Function in Java
 
-Có thể tách logic ký thành một lớp Java thuần, dễ kiểm thử độc lập với Spring Cloud Gateway, Envoy hay NGINX. Đầu vào phải là **ảnh chụp request outbound đã được quyết định cuối cùng**: method, raw path/query, body bytes và audience. Dữ liệu `Caller` phải lấy từ kết quả xác minh của ingress.
+Signing logic can be isolated into a pure Java class that is easy to test independently of Spring Cloud Gateway, Envoy, or NGINX. Its input must be a **snapshot of the finalized outbound request**: method, raw path/query, body bytes, and audience. `Caller` data must come from ingress verification results.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -240,7 +240,7 @@ final class GatewayHmacV1Signer {
             throw new IllegalArgumentException("Invalid method");
         }
 
-        // Snapshot byte body cuối cùng để tránh bị mutate trước khi gửi.
+        // Snapshot final body bytes to prevent mutation before transmission.
         byte[] body = request.finalBody().clone();
 
         byte[] nonceBytes = new byte[16];
@@ -293,7 +293,7 @@ final class GatewayHmacV1Signer {
 
     private static void requireRaw(String text) {
         if (text == null) {
-            return; // Chỉ raw query được phép null; raw path được kiểm tra riêng.
+            return; // Only raw query may be null; raw path is checked separately.
         }
         if (text.indexOf('\r') >= 0 || text.indexOf('\n') >= 0) {
             throw new IllegalArgumentException("CR/LF in request target");
@@ -302,49 +302,49 @@ final class GatewayHmacV1Signer {
 }
 ```
 
-Trong dự án thật, kiểm tra thêm giới hạn raw URI, yêu cầu canonical request-target chính xác (kể cả percent-encoding), số lượng và độ dài header, và các ký tự điều khiển khác. Không dùng secret hard-code trong mã nguồn; lấy key từ key manager/vault, cấp riêng cho audience và có lịch rotation. Một secret tối thiểu 32 byte ngẫu nhiên là lựa chọn phù hợp cho HMAC-SHA256.
+In production projects, also enforce raw URI length limits, exact canonical request-target rules (including percent-encoding), header counts and lengths, and other control characters. Never hard-code secrets in source code; fetch keys from a key manager/vault, provision them per audience, and follow a rotation schedule. A secret of at least 32 random bytes is a sound choice for HMAC-SHA256.
 
-**Cách gọi tại gateway:** sau khi đã có `VerifiedCaller` hợp lệ và đã xác định `OutboundRequest`, gọi `sign` để tạo `GatewayProof`; đặt chính xác tám header trong record lên request outbound; bảo đảm request phát đi sử dụng **cùng method, raw path/query và body bytes** đã truyền vào hàm ký. Đặc biệt, các HTTP client có thể tự re-encode URI hoặc thêm lớp nén/chuyển mã; hãy đối chiếu chữ ký với request thật tới backend.
+**Calling from the gateway:** once you have a valid `VerifiedCaller` and finalized `OutboundRequest`, call `sign` to produce `GatewayProof`; set all eight headers from the record on the outbound request; and ensure the transmitted request uses the **exact same method, raw path/query, and body bytes** passed to the signing function. In particular, HTTP clients may re-encode URIs or add compression/transcoding layers; verify signatures against the actual request arriving at the backend.
 
-Trong Spring Cloud Gateway WebFlux, request body là stream reactive có thể chỉ tiêu thụ một lần. Nếu sửa body, cần cơ chế lưu/biến đổi body có giới hạn, quản lý `DataBuffer` đúng lifecycle và cung cấp lại bytes cho luồng forwarding. Không dùng `block()` trong event loop để ký; các thao tác crypto trên byte đã có là đồng bộ ngắn, nhưng truy xuất secret/nonce từ dịch vụ ngoài cần API bất đồng bộ hoặc scheduler phù hợp. Với body lớn hoặc streaming, thiết kế streaming signature/chunk signing riêng thay vì gom toàn bộ vào RAM.
+In Spring Cloud Gateway WebFlux, the request body is a reactive stream that may be consumable only once. If modifying the body, use bounded body buffering/transformation, manage `DataBuffer` lifecycles properly, and provide the bytes back to the forwarding pipeline. Do not call `block()` on the event loop to sign; crypto operations over bytes already in memory are brief and synchronous, whereas retrieving secrets or nonces from external services requires async APIs or a suitable scheduler. For large bodies or streaming, design dedicated streaming/chunk signing rather than buffering everything in RAM.
 
-Một ví dụ điều phối ở mức **pseudocode** (vị trí thực tế phụ thuộc cách gateway route và gửi HTTP):
+An orchestration example in **pseudocode** (exact placement depends on how the gateway routes and dispatches HTTP):
 
 ```text
 ingress:
-  strip mọi X-Gw-*, X-Verified-* do phía ngoài gửi
+  strip all externally supplied X-Gw-*, X-Verified-*
   verify client HMAC + timestamp + nonce
-  resolve clientId, tenantId, scopes từ credential đã xác minh
-  kiểm tra route policy và quyền được vào backend
-  lưu VerifiedCaller trong context nội bộ đáng tin
+  resolve clientId, tenantId, scopes from verified credential
+  check route policy and backend authorization
+  store VerifiedCaller in trusted internal context
 
-outbound, mỗi lần thực sự gửi:
-  áp dụng xong path/query rewrite và các thay đổi body/header
-  lấy raw request-target cuối cùng và immutable body bytes
-  resolve audience, gateway keyId và secret theo route tin cậy
-  tạo timestamp và nonce mới cho lần gửi này
+outbound, on each actual send attempt:
+  apply all path/query rewrites and body/header changes
+  capture final raw request-target and immutable body bytes
+  resolve audience, gateway keyId, and secret from trusted route
+  generate fresh timestamp and nonce for this attempt
   sign(finalRequest, verifiedCaller, keyId, secret)
-  set header gateway do hệ thống sinh
-  gửi đúng bytes/path/query đã ký tới backend
+  set system-generated gateway headers
+  send exact signed bytes/path/query to backend
 ```
 
-Một lỗi triển khai thường gặp là đặt bước ký trong `GlobalFilter` **trước** các route filter có khả năng thay đổi request. Thứ tự filter đơn thuần chưa đảm bảo byte thực phát đi; cần kiểm tra cả lớp HTTP client, đặc biệt khi có rewrite, filter nén body hoặc retry. Vị trí đúng về mặt ngữ nghĩa là sau biến đổi cuối cùng và trước khi request rời gateway.
+A common implementation bug is placing the signing step in a `GlobalFilter` **before** route filters that can still alter the request. Filter order alone does not guarantee what bytes actually leave on the wire; inspect the HTTP client layer as well, especially with rewrites, body compression filters, or retries. Semantically, the right place is after the final transformation and immediately before the request leaves the gateway.
 
-## 6. Xác minh tại backend: tin gateway có điều kiện
+## 6. Backend Verification: Conditional Trust in the Gateway
 
-Backend cần xác minh **tất cả** điều kiện trước khi tạo authentication:
+The backend must verify **all** conditions before creating an authentication object:
 
-1. Request đến đúng listener/route dành cho gateway tin cậy; có thể yêu cầu mTLS và network policy để hạn chế kẻ khác bắn request trực tiếp.
-2. Đọc **một** giá trị hợp lệ cho mỗi header cần ký; giới hạn số byte/độ dài, từ chối trùng và ký tự không hợp lệ; từ chối thiếu dữ liệu.
-3. `X-Gw-Audience` phải bằng service ID cấu hình tại backend; không chọn audience theo ý client.
-4. `X-Gw-Key-Id` tra được credential gateway **active**, có quyền gọi đúng backend/audience, chưa quá hạn/đã revoke.
-5. Timestamp là epoch giây hợp lệ và nằm trong cửa sổ cho phép; nonce có định dạng chính xác, không trùng ở các node.
-6. Đọc body có giới hạn; tính lại SHA-256 trên byte nhận được; so sánh với digest đã khai báo.
-7. Dựng đúng canonical V1 từ **method/raw URI nhận được** và claim/header đã giới hạn; tính lại HMAC-SHA256 bằng secret đã tra; giải mã Base64URL và so sánh MAC bằng `MessageDigest.isEqual` (không dùng `String.equals` để so chữ ký).
-8. Chỉ **sau khi MAC hợp lệ** mới chiếm nonce bằng thao tác atomic. Nonce đã dùng: từ chối replay. Replay store lỗi: fail-closed; không lách kiểm tra.
-9. Tạo principal nội bộ có cả gateway identity và verified client/tenant, nguồn gốc `gateway-attested`, rồi thực hiện authorization riêng theo scope, tenant và tài nguyên.
+1. The request arrives on the listener/route dedicated to trusted gateways; mTLS and network policies may be required to block direct calls from other callers.
+2. Read **exactly one** valid value for each required signed header; bound byte/character lengths, reject duplicates and invalid characters, and reject missing data.
+3. `X-Gw-Audience` must equal the service ID configured at the backend; never select the audience based on client input.
+4. `X-Gw-Key-Id` must resolve to an **active** gateway credential authorized for that backend/audience, neither expired nor revoked.
+5. The timestamp is a valid UTC epoch second within the allowed skew window; the nonce matches the required format and has not been seen across nodes.
+6. Read the body with a size limit; recompute SHA-256 over the received bytes; compare against the declared digest.
+7. Build the V1 canonical string from the **received method/raw URI** and bounded claims/headers; recompute HMAC-SHA256 using the resolved secret; decode Base64URL and compare MACs with `MessageDigest.isEqual` (never use `String.equals` to compare signatures).
+8. Only **after the MAC is valid**, claim the nonce atomically. Previously used nonce: reject as replay. Replay store failure: fail closed; never bypass the check.
+9. Build an internal principal containing both the gateway identity and the verified client/tenant with `gateway-attested` provenance, then perform separate authorization checks by scope, tenant, and resource.
 
-Ví dụ kiểm tra phía backend dưới dạng pseudocode:
+Backend verification pseudocode:
 
 ```text
 function verifyGatewayRequest(httpRequest):
@@ -385,38 +385,38 @@ function verifyGatewayRequest(httpRequest):
   )
 ```
 
-Lưu ý: xác minh trên dữ liệu từ `httpRequest.actualRawPath` đòi hỏi server HTTP/proxy nội bộ có thống nhất cách biểu diễn URI. Không parse rồi serialize lại JSON hoặc tự sắp xếp query vì sẽ tạo canonical khác. Nếu backend áp dụng additional proxy rewrite **sau** nơi gateway ký, cần đưa điểm xác minh về trước phép rewrite, hoặc điều chỉnh hợp đồng ký/kiến trúc phù hợp.
+Note: verifying against `httpRequest.actualRawPath` requires internal HTTP servers/proxies to agree on URI representation. Do not parse and re-serialize JSON or auto-sort query parameters, as that changes the canonical string. If the backend applies additional proxy rewrites **after** the gateway signs, move verification before that rewrite or adjust the signing contract/architecture accordingly.
 
-Trong Spring WebFlux, có thể tích hợp bước verify trong `WebFilter` hoặc `AuthenticationWebFilter` / `ReactiveAuthenticationManager` của Spring Security. Khi xác thực thành công, đưa security context qua Reactor Context, sau đó để policy `authorizeExchange`, method security hoặc tầng nghiệp vụ kiểm tra quyền. Header client/tenant được HMAC bảo vệ chứng minh **gateway đã khẳng định** giá trị đó, nhưng không có nghĩa tenant được toàn quyền.
+In Spring WebFlux, verification can be integrated into a `WebFilter` or Spring Security's `AuthenticationWebFilter` / `ReactiveAuthenticationManager`. On success, store the security context in the Reactor Context, then let `authorizeExchange` policies, method security, or the business layer check permissions. HMAC-protected client/tenant headers prove **the gateway asserted** those values, not that the tenant is authorized for everything.
 
-### 6.1. Chống replay tại backend
+### 6.1. Replay Prevention at the Backend
 
-Một thao tác atomic điển hình trên Redis:
+A typical atomic Redis operation:
 
 ```text
 SET gw:edge-orders-k3:AbCdEfGhIjKlMnOpQrStUv 1 NX EX 660
 ```
 
-Với skew ±300 giây, TTL 660 giây cho nonce là một lựa chọn bảo thủ có khoảng đệm. Tất cả backend instance phải dùng chung replay store. Kiểm tra `GET` rồi `SET` riêng rẽ là **không an toàn khi chạy đồng thời**. Key replay nên có namespace theo phiên bản/hop/key ID; chính sách revoke credential vẫn phải được áp dụng trong lookup.
+With ±300-second skew, a 660-second nonce TTL provides a conservative buffer. All backend instances must share the same replay store. Separate `GET` then `SET` checks are **unsafe under concurrency**. Replay keys should be namespaced by version/hop/key ID; credential revocation policies must still apply during lookup.
 
-Nếu gateway tự động retry request vì timeout, mỗi **lần gửi mới** phải có timestamp/nonce/signature mới. Việc gửi lại cùng bộ header HMAC sẽ bị backend coi là replay nếu request đầu tiên đã được chấp nhận. Chữ ký mới không thay thế idempotency nghiệp vụ: hai request hợp lệ khác nonce vẫn có thể tạo hai đơn hàng, vì vậy cần cơ chế idempotency riêng cho thao tác không an toàn khi lặp.
+If the gateway automatically retries a request on timeout, each **new send attempt** must carry a fresh timestamp, nonce, and signature. Re-sending the exact same HMAC header set will be treated as a replay by the backend if the first request was already accepted. A new signature does not replace business idempotency: two valid requests with different nonces could still create two orders, so dedicated idempotency is required for non-idempotent operations.
 
-## 7. Route rewrite, header forwarding và body transformation
+## 7. Route Rewrites, Header Forwarding, and Body Transformations
 
-| Biến đổi ở gateway/proxy | Chữ ký client ban đầu | Điều gateway phải ký cho backend |
+| Gateway/proxy transformation | Original client signature | What gateway must sign for backend |
 |---|---|---|
-| Rewrite `/api/v1` → `/internal` | Có thể mất hiệu lực vì raw path thay đổi | **Raw path cuối cùng** mà backend nhận |
-| Thay đổi thứ tự query, encode khoảng trắng `+`/`%20` | Có thể mất hiệu lực dù tham số logic giống nhau | Chuỗi raw query đúng thứ tự/encoding gửi đi |
-| Thêm hoặc xóa `Content-Type`, `Content-Encoding` | Chỉ được bảo vệ nếu nằm trong canonical/policy ingress | Thống nhất policy backend; đưa các header quan trọng vào hợp đồng ký |
-| Nén/giải nén, sửa JSON, normalize newline | Digest body cũ không còn đúng | Hash **byte body cuối cùng** |
-| Thêm `X-Verified-Client-Id` | Dữ liệu mới không có trong chữ ký client | Claim từ credential đã xác minh, nằm trong MAC gateway |
-| Load balancing sang backend khác | Chữ ký không nhất thiết gắn dịch vụ đích | Audience buộc chữ ký vào dịch vụ; key có quyền gọi đúng service |
-| HTTP retry bởi gateway | Có thể khiến nonce cũ bị xem là replay | Ký lại từng attempt với nonce mới; giữ idempotency key nghiệp vụ |
-| Route từ gateway qua proxy nội bộ thứ hai | Phụ thuộc proxy có đổi request hay không | Bảo đảm proxy thứ hai giữ nguyên các thành phần đã ký, hoặc xác minh/ký lại theo ranh giới tin cậy mới |
+| Rewrite `/api/v1` → `/internal` | Invalidated because raw path changed | **Final raw path** received by the backend |
+| Reorder query params, encode spaces `+`/`%20` | Invalidated even if logical params are equivalent | Exact raw query order and encoding transmitted |
+| Add or remove `Content-Type`, `Content-Encoding` | Protected only if covered by ingress canonical/policy | Align with backend policy; include critical headers in signing contract |
+| Compress/decompress, edit JSON, normalize newlines | Old body digest no longer matches | Hash of **final body bytes** |
+| Add `X-Verified-Client-Id` | New data absent from client signature | Claim from verified credential, covered by gateway MAC |
+| Load balance to another backend | Client signature not necessarily bound to target service | Audience binds signature to service; key authorized for that service |
+| HTTP retry by gateway | Old nonce may be flagged as replay | Re-sign each attempt with a new nonce; keep business idempotency key |
+| Route from gateway through a second internal proxy | Depends on whether the second proxy alters the request | Ensure the second proxy preserves signed components, or verify/re-sign at the new trust boundary |
 
-### 7.1. Không dựa vào header client tự khai
+### 7.1. Never Rely on Self-Declared Client Headers
 
-Một request từ Internet có thể cố tình thêm:
+An Internet request can deliberately inject:
 
 ```http
 X-Verified-Client-Id: admin
@@ -425,86 +425,86 @@ X-Gw-Audience: billing-service
 X-Gw-Key-Id: trusted-gateway
 ```
 
-Gateway phải xóa toàn bộ các header **thuộc namespace nội bộ** trước khi thực hiện xác thực và tạo header mới. Không dựa vào `X-Forwarded-For`, `X-Forwarded-Host`, `Forwarded` hoặc một header `X-Original-URI` tùy ý do client gửi để tạo canonical, trừ khi có cấu hình proxy đáng tin và chính sách xóa/ghi đè chuẩn. Tại backend, không nhận yêu cầu thông thường trực tiếp từ Internet kèm các header ký nội bộ.
+The gateway must strip all **internal-namespace headers** before authenticating and generating fresh headers. Do not rely on `X-Forwarded-For`, `X-Forwarded-Host`, `Forwarded`, or an arbitrary client-supplied `X-Original-URI` to construct canonical inputs unless trusted proxy settings and standard strip/overwrite policies are in place. At the backend, reject ordinary Internet-originated requests carrying internal signing headers.
 
-Khi cần chuyển tiếp địa chỉ IP gốc để audit hay rate limit, coi đó là một claim riêng do gateway xác nhận; nếu backend sử dụng claim để ra quyết định bảo mật, phải đưa vào nội dung được ký hoặc dùng kênh metadata đã xác thực tương đương.
+When forwarding the original client IP for audit or rate limiting, treat it as a separate gateway-attested claim; if the backend uses that claim for security decisions, include it in the signed content or use an equivalently authenticated metadata channel.
 
-### 7.2. Ai chịu trách nhiệm sửa lỗi canonical mismatch?
+### 7.2. Who Is Responsible for Fixing Canonical Mismatches?
 
-Nếu test gateway trực tiếp thành công nhưng qua proxy thất bại, đối chiếu có kiểm soát tại **hai điểm**:
+If direct gateway tests pass but proxied tests fail, compare controlled diagnostics at **two points**:
 
-- Canonical ingress do gateway dùng để verify chữ ký client.
-- Canonical outbound do gateway dùng để ký và canonical actual ingress do backend dùng để verify.
+- The ingress canonical input used by the gateway to verify the client signature.
+- The outbound canonical input signed by the gateway and the actual ingress canonical input verified by the backend.
 
-Ghi lại method, raw path/query, digest body, audience, key ID và các claim có thể công bố **trong môi trường test kiểm soát**. Tránh ghi secret, raw body nhạy cảm, MAC đầy đủ hoặc canonical chứa thông tin cá nhân vào log production. Lưu signature truncation hoặc request ID nếu cần tương quan sự cố; không tiết lộ thông tin dùng tái phát request.
+Record method, raw path/query, body digest, audience, key ID, and non-sensitive claims **in a controlled test environment**. Avoid logging secrets, sensitive raw bodies, full MACs, or canonical strings containing PII in production logs. Store truncated signatures or request IDs if correlation is needed; never expose information that enables request replay.
 
-## 8. Key rotation và quản lý credential qua hai hop
+## 8. Key Rotation and Credential Management Across Both Hops
 
-Client key và gateway key có **vòng đời độc lập**. Khi đổi khóa, thao tác nên được quản lý theo `keyId` để hai phiên bản tồn tại đồng thời trong khoảng chuyển tiếp:
+Client keys and gateway keys have **independent lifecycles**. During rotation, manage keys by `keyId` so two versions coexist throughout the transition window:
 
-1. Cấp gateway key ID mới (`edge-orders-k4`) và shared secret mới, giới hạn audience `orders-service` và phạm vi gọi được phép.
-2. Backend chấp nhận đồng thời key cũ/mới theo thời hạn đã định. Gateway ký request mới bằng key mới.
-3. Theo dõi tỷ lệ request bằng key cũ; kiểm tra retry/canary instance và kho replay trên nhiều node.
-4. Revoke key cũ khi chuyển đổi hoàn tất; mọi request dùng key cũ phải bị từ chối kể cả chữ ký MAC đúng.
+1. Provision a new gateway key ID (`edge-orders-k4`) and new shared secret, scoped to audience `orders-service` and permitted routes.
+2. The backend accepts both old and new keys for the defined overlap window. The gateway signs new requests with the new key.
+3. Monitor traffic volume using the old key; verify retry/canary instances and the multi-node replay store.
+4. Revoke the old key once migration is complete; all requests using the old key must be rejected even if the MAC is valid.
 
-Nếu client key bị lộ thì rotate/revoke phía ingress. Nếu gateway key bị lộ, **backend** cần revoke ngay key đó và xem xét tác động lên tất cả client/tenant mà gateway được phép đại diện. Không chia sẻ một key cho quá nhiều audience nếu có thể tách riêng.
+If a client key is compromised, rotate/revoke at ingress. If a gateway key is compromised, the **backend** must revoke that key immediately and assess impact across all clients/tenants the gateway was authorized to represent. Avoid sharing one key across too many audiences when isolation is feasible.
 
-Secret không được đặt trong URL, log, metrics label, repository hoặc error message. Kho credential cần quy định version, trạng thái active, owner, audience, hạn dùng, quyền truy xuất và chính sách audit. Quản trị rotation phải tính đến instance chưa nhận cập nhật; không thử mọi key trong kho khi `keyId` không hợp lệ.
+Secrets must never appear in URLs, logs, metric labels, repositories, or error messages. The credential store must enforce versioning, active status, owner, audience, expiration, access controls, and audit policies. Rotation management must account for instances that have not yet received updates; never iterate over every key in the store when `keyId` is invalid.
 
-## 9. Lỗi và quan sát vận hành
+## 9. Errors and Operational Observability
 
-| Điểm phát hiện | Tình huống | Hành vi nên có |
+| Detection point | Scenario | Expected behavior |
 |---|---|---|
-| Gateway ingress | Chữ ký client sai, timestamp quá hạn, nonce trùng | HTTP 401 chung; không chuyển tiếp backend |
-| Gateway policy | Client xác thực hợp lệ nhưng route/service bị cấm | HTTP 403; không ký hộ request bị từ chối |
-| Gateway outbound | Không tìm thấy key gateway hoặc key management lỗi | Không phát request chưa được ký; trả lỗi hạ tầng phù hợp |
-| Backend verification | Thiếu header, sai audience/MAC/body digest, replay | HTTP 401 hoặc lỗi xác thực theo contract nội bộ; không chạy handler |
-| Backend authorization | Gateway/MAC hợp lệ nhưng client không có quyền trên resource | HTTP 403 |
-| Gateway/backend | Body vượt giới hạn xử lý an toàn | HTTP 413, không cố gom body vô hạn |
-| Backend dependency | Nonce store/credential store lỗi | Fail-closed; phản ánh lỗi hạ tầng (ví dụ 503) và phát cảnh báo |
+| Gateway ingress | Wrong client signature, expired timestamp, duplicate nonce | Generic HTTP 401; do not forward to backend |
+| Gateway policy | Client authenticated validly but route/service forbidden | HTTP 403; do not re-sign a rejected request |
+| Gateway outbound | Gateway key missing or key management failure | Do not emit an unsigned request; return appropriate infrastructure error |
+| Backend verification | Missing headers, wrong audience/MAC/body digest, replay | HTTP 401 or authentication error per internal contract; do not run handler |
+| Backend authorization | Valid gateway/MAC but client lacks resource permission | HTTP 403 |
+| Gateway/backend | Body exceeds safe processing limit | HTTP 413; do not buffer unbounded bodies |
+| Backend dependency | Nonce store/credential store failure | Fail closed; surface infrastructure error (e.g., 503) and alert |
 
-Cần quan sát: `hmac.client.verify.success/failure`, `hmac.gateway.sign.success/failure`, `hmac.backend.verify.success/failure`, replay rate, mismatched audience, latency của secret store, số request sử dụng key cũ, tỷ lệ 401 theo route và dấu hiệu thay đổi raw path sau deploy proxy. Giới hạn cardinality của metrics: không đưa clientId/nonce/URI tự do làm label không kiểm soát.
+Monitor: `hmac.client.verify.success/failure`, `hmac.gateway.sign.success/failure`, `hmac.backend.verify.success/failure`, replay rate, mismatched audience, secret store latency, requests using old keys, 401 rate by route, and raw path drift after proxy deployments. Bound metric cardinality: never use arbitrary clientId, nonce, or URI values as unbounded labels.
 
-## 10. Ma trận kiểm thử end-to-end
+## 10. End-to-End Test Matrix
 
-Kiểm thử riêng signer/verifier bằng test vector byte chính xác, sau đó chạy qua gateway thực với routing/rewrite. Với bài tập, có thể dùng một client signer độc lập và một mock backend ghi nhận request-target thực tế.
+Test the signer/verifier independently with byte-exact test vectors, then run through a real gateway with routing and rewrites. For exercises, an independent client signer and a mock backend capturing the actual request-target can be used.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Client HMAC hợp lệ; gateway rewrite path; ký lại đúng body/route | Backend verify thành công; nhận đúng principal client và tenant |
-| Gateway chỉ forward chữ ký client sau rewrite | Backend từ chối vì canonical không khớp hoặc thiếu chữ ký gateway |
-| Request Internet tự gắn `X-Verified-Tenant-Id: admin` | Gateway xóa/ghi đè; backend chỉ nhận tenant đã xác minh |
-| Đổi một byte body hoặc percent-encoding trên đường tới backend | Backend từ chối chữ ký/digest |
-| Thay audience từ `orders-service` sang `billing-service` | Backend từ chối; không lấy service ID từ header để tự route |
-| Thay clientId/tenantId nhưng giữ signature gateway | Backend từ chối MAC |
-| Ký đúng nhưng client không có quyền truy cập resource tenant khác | Backend trả 403 |
-| Hai bản sao cùng key+nonce tới hai backend instance | Tối đa một claim nonce thành công |
-| Gateway retry cùng signature sau khi request đầu đã được nhận | Bị xem là replay; retry cần ký mới |
-| Retry tạo nonce mới nhưng cùng idempotency key | Auth có thể thành công; nghiệp vụ phải chống thực thi trùng |
-| Rotate gateway key theo keyId, revoke key cũ | Key mới thành công, key cũ bị từ chối sau revoke |
-| Replay store lỗi hoặc gateway không lấy được secret | Request không được xác thực thành công; đo được lỗi hạ tầng |
-| Body rỗng, JSON có whitespace, payload UTF-8 và binary | Chữ ký gắn với byte body thật, không gắn JSON đã parse |
-| Gateway nén lại body, thêm proxy nội bộ hoặc normalize URI | Phải ký/verify theo bytes cuối cùng hoặc bị từ chối rõ ràng |
+| Valid client HMAC; gateway rewrites path; re-signs exact body/route | Backend verifies successfully; receives correct client principal and tenant |
+| Gateway merely forwards client signature after rewrite | Backend rejects due to canonical mismatch or missing gateway signature |
+| Internet request injects `X-Verified-Tenant-Id: admin` | Gateway strips/overwrites; backend sees only verified tenant |
+| One byte of body or percent-encoding altered en route to backend | Backend rejects signature/digest |
+| Audience changed from `orders-service` to `billing-service` | Backend rejects; does not use header to self-route |
+| ClientId/tenantId altered while keeping gateway signature | Backend rejects MAC |
+| Valid signature but client lacks access to another tenant's resource | Backend returns 403 |
+| Two copies with same key+nonce sent to two backend instances | At most one nonce claim succeeds |
+| Gateway retries same signature after first request was accepted | Treated as replay; retry must re-sign |
+| Retry uses fresh nonce with same idempotency key | Auth succeeds; business logic prevents duplicate execution |
+| Rotate gateway key by keyId, revoke old key | New key succeeds; old key rejected after revocation |
+| Replay store fails or gateway cannot fetch secret | Request fails authentication; infrastructure error recorded |
+| Empty body, JSON with whitespace, UTF-8 and binary payloads | Signature binds to actual body bytes, not parsed JSON |
+| Gateway re-compresses body, adds internal proxy, or normalizes URI | Must sign/verify over final bytes or explicitly reject |
 
-Khi kiểm thử với Spring WebFlux, xác nhận body được đọc/lưu/phát lại đúng một lần về mặt xử lý, `DataBuffer` không bị rò rỉ và không có `block()` trên event loop. Kiểm tra giới hạn kích thước body và concurrency. Đừng chỉ kiểm tra status 200; cần xác nhận handler thực nhận danh tính/tenant đúng và không nhận request khi signature sai.
+When testing with Spring WebFlux, confirm the body is read/buffered/replayed effectively once, no `DataBuffer` leaks occur, and `block()` is never called on the event loop. Test body size limits and concurrency. Do not assert only HTTP 200; verify that the handler receives the exact identity/tenant and never executes when the signature is invalid.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercise
 
-Hãy thiết kế luồng `POST /api/v1/payments` từ client đến gateway rồi đến backend `payments-service` tại `POST /internal/payments`:
+Design the flow for `POST /api/v1/payments` from client through gateway to `payments-service` at `POST /internal/payments`:
 
-1. Client ký request gốc bằng key của chính client, đưa vào method/path/raw query và SHA-256 body. Gateway xác minh và lấy `VerifiedCaller(clientId, tenantId)` từ credential.
-2. Gateway rewrite path, giữ nguyên hoặc biến đổi body theo chính sách, xóa các header nội bộ do client gửi, rồi ký outbound theo `HMAC-GW-V1` với key riêng của `payments-service`.
-3. Backend xác minh đủ `audience`, digest body, MAC, timestamp, nonce và key active; tạo principal gateway-attested. Policy chỉ cho phép tenant sở hữu payment được xem/sửa payment tương ứng.
-4. Thực hiện ba phép thử đối kháng: client thêm `X-Verified-Tenant-Id` giả; proxy đổi `/internal/payments`; gateway gửi lại request cũ đúng nonce. Mỗi trường hợp phải bị chặn tại bước thích hợp.
-5. Thử timeout sau khi backend đã xử lý payment: retry bằng nonce mới không được tạo giao dịch thứ hai nếu nghiệp vụ dùng idempotency key được kiểm tra đúng.
+1. The client signs the original request with its own key, covering method, path/raw query, and body SHA-256. The gateway verifies and resolves `VerifiedCaller(clientId, tenantId)` from the credential.
+2. The gateway rewrites the path, preserves or transforms the body per policy, strips internal headers sent by the client, and signs outbound using `HMAC-GW-V1` with a key dedicated to `payments-service`.
+3. The backend verifies `audience`, body digest, MAC, timestamp, nonce, and active key status, then creates the gateway-attested principal. Policy allows only the tenant owning a payment to view or modify that payment.
+4. Execute three adversarial tests: client injects a fake `X-Verified-Tenant-Id`; proxy changes `/internal/payments`; gateway replays an old request with the same nonce. Each case must be blocked at the appropriate step.
+5. Simulate a timeout after the backend has processed the payment: a retry with a new nonce must not create a second transaction when business logic properly checks the idempotency key.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tại sao backend không thể lấy chữ ký gateway làm bằng chứng trực tiếp rằng nó đã thấy nguyên byte request được client ký?
-- Vì sao ký lại phải diễn ra **sau** tất cả bước rewrite/body transformation?
-- Vì sao gateway phải loại bỏ `X-Gw-*` và `X-Verified-*` từ request Internet?
-- Nếu một gateway key bị lộ, những audience và tenant nào có thể bị ảnh hưởng?
-- Khi retry, khác biệt giữa **replay prevention** bằng nonce và **business idempotency** là gì?
-- Nếu chữ ký HMAC đúng nhưng client thuộc tenant khác tài nguyên đang truy cập, backend trả gì và tại sao?
+- Why cannot the backend take the gateway signature as direct proof that it saw the exact original bytes signed by the client?
+- Why must re-signing occur **after** all rewrite and body transformation steps?
+- Why must the gateway strip `X-Gw-*` and `X-Verified-*` from Internet requests?
+- If a gateway key is compromised, which audiences and tenants can be affected?
+- During retries, what is the difference between **replay prevention** via nonce and **business idempotency**?
+- If the HMAC signature is valid but the client belongs to a different tenant than the accessed resource, what does the backend return and why?
 
-**Kết quả mong đợi:** người học triển khai được hai chặng xác thực với khóa riêng biệt; gateway chỉ ký lại request của client đã xác minh và sau khi biến đổi cuối; backend kiểm tra chữ ký, chống replay, ràng buộc audience/identity và thực hiện phân quyền cho từng thao tác. 
+**Expected outcome:** learners implement two-hop authentication with separate keys; the gateway re-signs only verified client requests after final transformations; and the backend verifies signatures, prevents replays, binds audience/identity, and enforces authorization per operation.

@@ -1,35 +1,35 @@
-# Giới hạn kích thước header, cookie và hành vi của hạ tầng trung gian
+# Header Size Limits, Cookie Limits, and Intermediary Infrastructure Behavior
 
-## 1. Vì sao kích thước JWT có thể làm request thất bại?
+## 1. Why Can JWT Size Cause Requests to Fail?
 
-JWT thường được gửi trong HTTP request bằng một trong hai cách:
+JWTs are typically sent in HTTP requests in one of two ways:
 
-- Header `Authorization`, thường có dạng `Bearer <token>`.
-- Cookie, nếu ứng dụng chọn lưu credential trong cookie và gửi cookie theo quy tắc của trình duyệt.
+- The `Authorization` header, usually in the form `Bearer <token>`.
+- A cookie, if the application stores credentials in cookies and sends them per browser rules.
 
-JWT có thể hợp lệ về chữ ký, issuer, audience và thời hạn nhưng request vẫn bị từ chối trước khi tới logic xác minh token. Nguyên nhân có thể là header quá lớn, cookie vượt giới hạn lưu trữ của trình duyệt hoặc một thành phần trung gian không chấp nhận kích thước request headers.
+A JWT may have a valid signature, issuer, audience, and expiration yet still be rejected before reaching token verification logic. Causes include oversized headers, cookies exceeding browser storage limits, or an intermediary component rejecting request header sizes.
 
-Một request đi qua nhiều lớp: trình duyệt hoặc client, CDN, Web Application Firewall (WAF), load balancer, reverse proxy, API gateway, máy chủ HTTP và ứng dụng. Mỗi lớp có thể áp dụng giới hạn riêng cho:
+A request traverses multiple layers: browser or client, CDN, Web Application Firewall (WAF), load balancer, reverse proxy, API gateway, HTTP server, and application. Each layer can enforce independent limits on:
 
-- Tổng kích thước header của request.
-- Kích thước một header field, ví dụ `Authorization` hoặc `Cookie`.
-- Số lượng header fields.
-- Kích thước header của response, trong đó có `Set-Cookie`.
-- Request target/URL và body, vốn có giới hạn riêng.
+- Total request header size.
+- Size of a single header field, such as `Authorization` or `Cookie`.
+- Number of header fields.
+- Response header size, including `Set-Cookie`.
+- Request target/URL and body, which have separate limits.
 
-**Giới hạn thực tế của một request là giới hạn chặt nhất trên toàn bộ đường đi.** Tăng giới hạn ở ứng dụng không giúp ích nếu CDN hoặc reverse proxy đã từ chối request trước đó.
+**The effective limit of a request is the strictest limit along the entire path.** Raising limits in the application does not help if the CDN or reverse proxy already rejected the request earlier.
 
-Bài này tập trung vào kích thước HTTP header và cookie khi truyền JWT. Cần phân biệt chúng với **JOSE Protected Header** bên trong JWT: Protected Header là JSON được mã hóa Base64url thành một segment của token; `Authorization`, `Cookie` và `Set-Cookie` là các HTTP header fields mang token hoặc cookie qua mạng.
+This lesson focuses on HTTP header and cookie sizes when transmitting JWTs. Distinguish them from the **JOSE Protected Header** inside a JWT: the Protected Header is JSON Base64url-encoded into one segment of the token; `Authorization`, `Cookie`, and `Set-Cookie` are HTTP header fields carrying tokens or cookies over the network.
 
-## 2. JWT được đặt trong HTTP header có kích thước ra sao?
+## 2. How Large Is a JWT Placed in an HTTP Header?
 
-Với JWS Compact, token có ba segment:
+With JWS Compact, a token has three segments:
 
 ~~~text
 base64url(protected-header).base64url(payload).base64url(signature)
 ~~~
 
-Với JWE Compact, token có năm segment:
+With JWE Compact, a token has five segments:
 
 ~~~text
 base64url(protected-header).
@@ -39,135 +39,135 @@ base64url(ciphertext).
 base64url(authentication-tag)
 ~~~
 
-Các segment Base64url dùng ký tự ASCII. Base64url làm dữ liệu dài hơn so với byte ban đầu. Với một đầu vào có `N` byte, độ dài Base64url không padding xấp xỉ:
+Base64url segments use ASCII characters. Base64url expands data relative to the original bytes. For an `N`-byte input, unpadded Base64url length is approximately:
 
 ~~~text
 encodedLength = ceil(4 * N / 3)
 ~~~
 
-Vì vậy, payload có nhiều claim, mảng quyền dài, danh sách nhóm hoặc dữ liệu hồ sơ nhúng có thể làm token tăng nhanh. JWE thường còn có thêm segment quản lý khóa, IV và authentication tag; JWT lồng nhau có thể tăng kích thước đáng kể.
+Consequently, payloads with many claims, long permission arrays, group lists, or embedded profile data can grow tokens rapidly. JWE also adds key management segments, IVs, and authentication tags; nested JWTs can increase size substantially.
 
-Khi đặt JWT vào header:
+When placed in a header:
 
 ~~~http
 Authorization: Bearer <jwt>
 ~~~
 
-kích thước thực tế còn bao gồm tên field, dấu phân cách, tiền tố `Bearer ` và các header khác. Khi đặt vào cookie, còn có tên cookie, dấu bằng, các cookie khác và thuộc tính cookie ở response.
+the actual size also includes the field name, delimiters, the `Bearer ` prefix, and other headers. When placed in a cookie, it also includes the cookie name, equals sign, other cookies, and cookie attributes in responses.
 
-### Ví dụ cách tính sơ bộ
+### Rough Calculation Example
 
-Giả sử JWT Compact có độ dài 3.200 ký tự ASCII. Giá trị của header `Authorization` là:
+Suppose a Compact JWT is 3,200 ASCII characters long. The `Authorization` header value is:
 
 ~~~text
 Bearer <3200-character-token>
 ~~~
 
-Độ dài giá trị header là 7 + 3.200 = 3.207 byte vì tiền tố `Bearer ` có 7 ký tự ASCII. Phần này chưa tính tên header, các field khác, framing HTTP/1.1 hoặc overhead được dùng trong cách tính header-list của HTTP/2 và HTTP/3.
+The header value length is 7 + 3,200 = 3,207 bytes because the `Bearer ` prefix is 7 ASCII characters. This excludes the header name, other fields, HTTP/1.1 framing, or overhead used in HTTP/2 and HTTP/3 header-list accounting.
 
-Đây chỉ là phép tính cho riêng field Authorization. Một request còn có Cookie, User-Agent, Accept, tracing headers và nhiều field khác. Không nên lấy độ dài JWT làm tổng kích thước request headers.
+This calculation covers only the `Authorization` field. A request also carries `Cookie`, `User-Agent`, `Accept`, tracing headers, and other fields. Never equate JWT length with total request header size.
 
-## 3. HTTP có một giới hạn header chung cho mọi hệ thống không?
+## 3. Does HTTP Have One Universal Header Limit Across All Systems?
 
-**Không có một con số tối đa duy nhất áp dụng cho mọi HTTP server, proxy và trình duyệt.** Các triển khai có thể đặt giới hạn khác nhau và còn có thể đặt nhiều giới hạn đồng thời.
+**There is no single maximum number applying to every HTTP server, proxy, and browser.** Implementations can configure different limits and enforce multiple limits simultaneously.
 
-Ví dụ, một hạ tầng có thể kiểm tra riêng:
+For example, infrastructure may check separately:
 
-| Loại giới hạn | Nội dung |
+| Limit Type | Scope |
 | --- | --- |
-| Tổng header section | Tổng kích thước các header fields trong request |
-| Một header field | Kích thước riêng của `Authorization`, `Cookie` hoặc field khác |
-| Số lượng fields | Tổng số header fields được phép |
-| Request target | Độ dài đường dẫn và query string |
-| Response headers | Kích thước headers trả về, bao gồm `Set-Cookie` |
-| Body | Kích thước nội dung request; đây là giới hạn khác với header |
+| Total header section | Combined size of all header fields in the request |
+| Single header field | Individual size of `Authorization`, `Cookie`, or another field |
+| Field count | Total number of permitted header fields |
+| Request target | Length of path and query string |
+| Response headers | Size of returned headers, including `Set-Cookie` |
+| Body | Size of request payload; distinct from header limits |
 
-Giới hạn có thể được cấu hình theo byte, không nhất thiết theo số ký tự hiển thị. Với ASCII, số byte thường bằng số ký tự; với dữ liệu Unicode hoặc encoding/escaping, số byte có thể lớn hơn số ký tự mà người dùng nhìn thấy.
+Limits may be configured in bytes rather than visible character counts. For ASCII, byte count usually equals character count; for Unicode or encoded/escaped data, byte count can exceed the visible character count.
 
-### Các mã trạng thái thường gặp
+### Common Status Codes
 
-| Mã HTTP | Ý nghĩa | Liên hệ với JWT/header |
+| HTTP Code | Meaning | Relation to JWT/Headers |
 | --- | --- | --- |
-| **400 Bad Request** | Request không hợp lệ | Một số server/proxy dùng mã này khi header vượt giới hạn hoặc sai định dạng |
-| **431 Request Header Fields Too Large** | Server từ chối vì header fields quá lớn | Mã trạng thái được định nghĩa cho trường hợp header quá lớn |
-| **414 URI Too Long** | Request target/URI quá dài | Thường liên quan URL hoặc query string, không phải trực tiếp kích thước `Authorization` |
-| **413 Content Too Large** | Nội dung request quá lớn | Liên quan body, không nên nhầm với header quá lớn |
-| **502 Bad Gateway** | Gateway nhận phản hồi không hợp lệ từ upstream | Có thể xuất hiện trong một số lỗi proxy/upstream, nhưng không phải mã chuyên biệt cho JWT quá lớn |
+| **400 Bad Request** | Invalid request | Some servers/proxies return this when headers exceed limits or are malformed |
+| **431 Request Header Fields Too Large** | Server rejects because header fields are too large | Status code specifically defined for oversized headers |
+| **414 URI Too Long** | Request target/URI is too long | Usually relates to URL or query string, not directly `Authorization` size |
+| **413 Content Too Large** | Request payload is too large | Relates to body size; do not confuse with oversized headers |
+| **502 Bad Gateway** | Gateway received an invalid response from upstream | May appear in some proxy/upstream failures, though not specific to oversized JWTs |
 
-RFC 6585 định nghĩa `431 Request Header Fields Too Large`. Tuy nhiên, không phải mọi thành phần đều trả 431. Một số triển khai có thể trả 400, đóng kết nối hoặc ghi lỗi riêng trong log. Vì vậy cần xem log tại từng hop thay vì kết luận chỉ dựa vào mã trạng thái phía client nhìn thấy.
+RFC 6585 defines `431 Request Header Fields Too Large`. However, not every component returns 431. Some implementations return 400, close the connection, or record proprietary log errors. Therefore, inspect logs at each hop rather than concluding solely from the client-visible status code.
 
-### Request target và header là hai giới hạn khác nhau
+### Request Target and Headers Are Distinct Limits
 
-Không nên chuyển JWT sang query string để tránh giới hạn header. URL có thể bị giới hạn riêng, thường dễ xuất hiện trong lịch sử trình duyệt, access log, analytics và header `Referer`. Bearer token trong URL còn làm tăng nguy cơ rò rỉ credential.
+Do not move JWTs into query strings to bypass header limits. URLs have separate limits and commonly appear in browser history, access logs, analytics, and `Referer` headers. Bearer tokens in URLs also heighten credential leakage risk.
 
-Nếu lỗi là 414, hãy kiểm tra request target. Nếu lỗi là 431 hoặc lỗi header-size ở proxy, hãy kiểm tra tổng header fields và các field lớn như Cookie/Authorization.
+If the error is 414, inspect the request target. If the error is 431 or a proxy header-size error, inspect total header fields and large fields such as `Cookie`/`Authorization`.
 
-## 4. Giới hạn cookie của trình duyệt
+## 4. Browser Cookie Limits
 
-Cookie có giới hạn lưu trữ riêng ở phía user agent. RFC 6265, mục 6.1, đưa ra các mức tối thiểu mà user agent được khuyến nghị hỗ trợ, bao gồm:
+Cookies have their own storage limits on the user agent. RFC 6265, Section 6.1, specifies recommended minimum support levels for user agents, including:
 
-- Ít nhất **4.096 byte cho một cookie**, đo trên tổng độ dài tên, giá trị và thuộc tính cookie.
-- Ít nhất **50 cookie cho mỗi domain**.
-- Ít nhất **3.000 cookie tổng cộng**.
+- At least **4,096 bytes per cookie**, measured across the combined length of cookie name, value, and attributes.
+- At least **50 cookies per domain**.
+- At least **3,000 cookies total**.
 
-Đây là các mức hỗ trợ tối thiểu được RFC nêu, **không phải cam kết rằng mọi trình duyệt, phiên bản, nền tảng hoặc ngữ cảnh đều chấp nhận chính xác cùng một giới hạn**. Trình duyệt có thể áp dụng giới hạn khác, chính sách eviction và giới hạn tổng theo domain/site.
+These are minimum support baselines noted in the RFC, **not a guarantee that every browser, version, platform, or context enforces the exact same limit**. Browsers may apply different limits, eviction policies, and total per-domain/site caps.
 
-### 4 KB không phải ngân sách riêng cho JWT
+### 4 KB Is Not a Dedicated Budget for the JWT Alone
 
-Nếu một cookie chứa JWT dài gần 4 KB, phần tên cookie và thuộc tính như `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite`, `Expires` hoặc `Max-Age` cũng có thể được tính vào giới hạn lưu trữ cookie của user agent.
+If a cookie holds a JWT near 4 KB, the cookie name and attributes such as `Path`, `Domain`, `Secure`, `HttpOnly`, `SameSite`, `Expires`, or `Max-Age` can also count toward user-agent cookie storage limits.
 
-Ví dụ response:
-
-~~~http
-Set-Cookie: access_token=<jwt>; Path=/; Secure; HttpOnly; SameSite=Lax
-~~~
-
-Giá trị JWT có thể nhỏ hơn 4.096 byte nhưng tổng cookie sau khi tính tên và thuộc tính vẫn có thể vượt giới hạn mà một trình duyệt áp dụng.
-
-Đừng thiết kế cookie JWT sát ngưỡng 4 KB. Cần để khoảng dự phòng cho tên cookie, thuộc tính, thay đổi token, cookie khác và khác biệt giữa trình duyệt.
-
-### Thuộc tính Set-Cookie không được gửi lại trong Cookie request
-
-Khi server gửi:
+Example response:
 
 ~~~http
 Set-Cookie: access_token=<jwt>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Trình duyệt lưu cookie theo thuộc tính và sau đó có thể gửi request header:
+The JWT value may be under 4,096 bytes, yet the total cookie including name and attributes can still exceed a browser's limit.
+
+Never design JWT cookies right up against the 4 KB threshold. Leave headroom for cookie names, attributes, token growth, other cookies, and cross-browser differences.
+
+### Set-Cookie Attributes Are Not Sent Back in Cookie Requests
+
+When the server sends:
+
+~~~http
+Set-Cookie: access_token=<jwt>; Path=/; Secure; HttpOnly; SameSite=Lax
+~~~
+
+The browser stores the cookie with its attributes and later sends the request header:
 
 ~~~http
 Cookie: access_token=<jwt>
 ~~~
 
-Các thuộc tính `Path`, `Secure`, `HttpOnly`, `SameSite`, `Expires` và `Max-Age` không được gửi lại như một phần của request `Cookie`. Chúng là metadata điều khiển cách trình duyệt lưu và gửi cookie. Tuy vậy, chúng có thể góp phần vào kích thước cookie mà trình duyệt đánh giá khi nhận `Set-Cookie`.
+The attributes `Path`, `Secure`, `HttpOnly`, `SameSite`, `Expires`, and `Max-Age` are not sent back as part of the request `Cookie`. They are metadata controlling how the browser stores and sends the cookie. Nevertheless, they can count toward the cookie size evaluated by the browser upon receiving `Set-Cookie`.
 
-## 5. Cookie request có thể lớn hơn một cookie riêng lẻ
+## 5. A Request Cookie Header Can Exceed Any Individual Cookie
 
-Một request thường gửi nhiều cookie phù hợp với domain, path và chính sách của trình duyệt:
+A request often sends multiple cookies matching the domain, path, and browser policy:
 
 ~~~http
 Cookie: session=<value>; access_token=<jwt>; preferences=<value>; csrf_token=<value>
 ~~~
 
-Dù mỗi cookie riêng lẻ đều nằm trong giới hạn của trình duyệt, tổng giá trị `Cookie` vẫn có thể lớn. Các cookie khác do ứng dụng, analytics hoặc dịch vụ cùng domain đặt cũng góp vào request header.
+Even if each individual cookie fits browser limits, the combined `Cookie` value can still grow large. Other cookies set by the app, analytics, or services on the same domain also contribute to the request header.
 
-Một số hệ quả:
+Consequences include:
 
-- Một JWT cookie nhỏ có thể đi cùng nhiều cookie cũ và làm tổng header vượt giới hạn.
-- Cookie được gửi tự động trên nhiều request phù hợp phạm vi domain/path, làm tăng băng thông cho cả endpoint không cần xác thực nếu phạm vi cookie quá rộng.
-- Cookie trùng tên nhưng khác path hoặc domain có thể tạo ra nhiều cặp cùng tên trong request.
-- Trình duyệt có thể từ chối lưu cookie mới hoặc xóa cookie cũ theo chính sách giới hạn/eviction.
+- One small JWT cookie combined with legacy cookies can push total headers over limits.
+- Cookies are automatically attached across requests matching domain/path scope, wasting bandwidth even on unauthenticated endpoints if scope is overly broad.
+- Cookies sharing a name across different paths or domains can yield multiple same-named pairs in a single request.
+- Browsers may refuse to store new cookies or evict older cookies under cap/eviction rules.
 
-### Xóa cookie cũ cần đúng phạm vi
+### Deleting Old Cookies Requires Matching Scope
 
-Nếu đã thay đổi cookie name, path hoặc domain trong quá trình triển khai, cookie cũ có thể vẫn tồn tại. Để xóa, server thường gửi cookie cùng tên và phạm vi domain/path tương ứng với thời hạn hết hạn trong quá khứ hoặc `Max-Age=0`.
+If cookie name, path, or domain changed during deployment, old cookies may linger. To delete one, the server typically resends the cookie with the matching name and domain/path scope using a past expiration date or `Max-Age=0`.
 
-Không nên chỉ tạo cookie mới cùng tên rồi giả định cookie cũ đã biến mất. Cookie cùng tên nhưng path/domain khác nhau có thể cùng tồn tại và được gửi trong một request.
+Do not simply issue a new cookie with the same name and assume the old one vanished. Cookies sharing a name with different paths/domains can coexist and both be sent in one request.
 
-## 6. Hạ tầng trung gian có thể giới hạn header ở từng hop
+## 6. Intermediary Infrastructure Can Cap Headers at Every Hop
 
-Một request có thể đi qua nhiều thành phần trước khi đến ứng dụng:
+A request can traverse multiple components before reaching the application:
 
 ~~~mermaid
 flowchart LR
@@ -178,63 +178,63 @@ flowchart LR
     E --> F["Application"]
 ~~~
 
-Mỗi thành phần có thể:
+Each component can:
 
-- Giới hạn tổng header size.
-- Giới hạn kích thước riêng của một field.
-- Giới hạn số field hoặc số cookie.
-- Từ chối header không đúng cú pháp hoặc trùng lặp theo quy tắc riêng.
-- Chuẩn hóa, gộp hoặc chuyển tiếp header theo giao thức.
-- Có giới hạn riêng cho request headers và response headers.
+- Cap total header size.
+- Cap the size of a single field.
+- Cap field count or cookie count.
+- Reject syntactically invalid or duplicate headers per its own rules.
+- Normalize, merge, or forward headers per protocol.
+- Enforce separate limits for request headers versus response headers.
 
-Ví dụ, trình duyệt có thể gửi request thành công tới CDN, nhưng CDN từ chối trước khi request đến load balancer. Hoặc CDN chấp nhận nhưng reverse proxy phía sau từ chối. Khi đó ứng dụng không có access log cho request vì request chưa tới ứng dụng.
+For instance, a browser may successfully send a request to the CDN, only for the CDN to reject it before reaching the load balancer. Or the CDN accepts it, and the downstream reverse proxy rejects it. In such cases, the application has no access log entry because the request never arrived.
 
-**Không thể suy ra giới hạn của toàn hệ thống chỉ từ cấu hình của một máy chủ.** Cần kiểm tra đường đi thực tế của request và response.
+**You cannot deduce system-wide limits from a single server's configuration.** Test the actual request and response path.
 
-### Giới hạn response cũng quan trọng
+### Response Limits Matter Too
 
-JWT cookie thường được tạo qua response `Set-Cookie`. Nếu response header quá lớn, một proxy có thể từ chối response upstream hoặc trình duyệt có thể không lưu cookie. Request kế tiếp vì vậy không có cookie mong đợi và ứng dụng có thể rơi vào vòng lặp đăng nhập.
+JWT cookies are typically issued via `Set-Cookie` response headers. If response headers are too large, a proxy may reject the upstream response or the browser may drop the cookie. Subsequent requests then lack the expected cookie, potentially trapping the application in a login loop.
 
-Cần đo cả:
+Measure all of:
 
-- Kích thước request header khi client gửi JWT.
-- Kích thước response header khi server đặt hoặc làm mới cookie.
-- Kích thước tổng của response headers khi có nhiều `Set-Cookie` fields.
+- Request header size when the client sends the JWT.
+- Response header size when the server sets or refreshes cookies.
+- Combined response header size when multiple `Set-Cookie` fields exist.
 
-## 7. HTTP/2 và HTTP/3 nén header nhưng không loại bỏ giới hạn
+## 7. HTTP/2 and HTTP/3 Compress Headers Without Removing Limits
 
-HTTP/2 dùng HPACK và HTTP/3 dùng QPACK để nén header fields. Việc nén giúp giảm lượng dữ liệu truyền trên mạng, nhưng **không có nghĩa ứng dụng có thể gửi header không giới hạn**.
+HTTP/2 uses HPACK and HTTP/3 uses QPACK to compress header fields. Compression reduces bytes on the wire, yet **does not allow applications to send unbounded headers**.
 
-Bên nhận vẫn có thể đặt giới hạn kích thước header list/field section sau khi giải nén. Các giới hạn này được tính theo quy tắc giao thức và cấu hình của endpoint; kích thước dữ liệu nén trên dây không phải con số duy nhất cần quan tâm.
+Receivers still enforce limits on the decompressed header list/field section size. These limits are calculated per protocol rules and endpoint configuration; compressed wire size is not the only metric that matters.
 
-Trong HTTP/2, `SETTINGS_MAX_HEADER_LIST_SIZE` cho phép endpoint thông báo kích thước header list tối đa mà nó sẵn sàng nhận. Cách tính kích thước header list theo RFC 9113 bao gồm độ dài tên field, giá trị field và phần cộng thêm 32 byte cho mỗi field.
+In HTTP/2, `SETTINGS_MAX_HEADER_LIST_SIZE` lets an endpoint advertise the maximum header list size it is willing to accept. Header list size under RFC 9113 sums field name lengths, field value lengths, plus 32 bytes overhead per field.
 
-HTTP/3 có `SETTINGS_MAX_FIELD_SECTION_SIZE` với cách tính tương tự theo RFC 9114. Đây là giới hạn mà endpoint công bố; các triển khai cũng có thể áp dụng giới hạn nội bộ riêng.
+HTTP/3 provides `SETTINGS_MAX_FIELD_SECTION_SIZE` with an analogous calculation per RFC 9114. These are advertised endpoint limits; implementations may also enforce stricter internal limits.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- Một header có thể nén tốt nhưng vẫn vượt giới hạn logic sau giải nén.
-- Header động hoặc cookie dài vẫn tiêu thụ bộ nhớ và tài nguyên xử lý.
-- Thay đổi HTTP/1.1 sang HTTP/2 hoặc HTTP/3 không tự động giải quyết lỗi header quá lớn.
-- Cần kiểm tra cấu hình và hành vi của từng hop, vì CDN, proxy và upstream có thể dùng giao thức khác nhau.
+- A header that compresses well can still exceed logical limits after decompression.
+- Dynamic headers or long cookies still consume memory and processing resources.
+- Switching from HTTP/1.1 to HTTP/2 or HTTP/3 does not automatically solve oversized-header failures.
+- Inspect configuration and behavior at every hop, since CDNs, proxies, and upstreams may speak different protocol versions.
 
-## 8. Cách tính và đo kích thước cần quan tâm
+## 8. How to Calculate and Measure Sizes Properly
 
-Khi chẩn đoán, cần đo ít nhất ba mức:
+When diagnosing issues, measure at least three levels:
 
-1. **JWT Compact string:** số byte của chính token.
-2. **Header field chứa token:** ví dụ `Authorization` hoặc `Cookie`, tính cả tên field và giá trị.
-3. **Tổng header section:** tất cả fields được gửi trong request.
+1. **JWT Compact string:** byte length of the token itself.
+2. **Header field carrying the token:** e.g., `Authorization` or `Cookie`, including field name and value.
+3. **Total header section:** all fields transmitted in the request.
 
-### Công thức cho Authorization
+### Formula for Authorization
 
-Nếu token có `T` byte ASCII, giá trị Authorization dạng Bearer có độ dài:
+If a token is `T` ASCII bytes, a Bearer `Authorization` value has length:
 
 ~~~text
 authorizationValueBytes = 7 + T
 ~~~
 
-Theo cách tính header-list của HTTP/2 và HTTP/3, phần đóng góp của field này xấp xỉ:
+Under HTTP/2 and HTTP/3 header-list accounting, this field's contribution is approximately:
 
 ~~~text
 fieldContribution = nameBytes + valueBytes + 32
@@ -242,193 +242,193 @@ fieldContribution = nameBytes + valueBytes + 32
                   = T + 52
 ~~~
 
-Trong đó `authorization` có 13 byte ASCII. Công thức này dùng để hiểu quy tắc header-list của HTTP/2/3, không thay thế cách đo wire bytes của HTTP/1.1 hoặc giới hạn riêng của một proxy.
+where `authorization` is 13 ASCII bytes. This formula illustrates HTTP/2/3 header-list accounting rules; it does not replace measuring HTTP/1.1 wire bytes or proprietary proxy limits.
 
-### Công thức cho Cookie
+### Formula for Cookie
 
-Giá trị Cookie có thể gồm nhiều cặp `name=value`, phân tách bằng `; `:
+A `Cookie` value can hold multiple `name=value` pairs separated by `; `:
 
 ~~~text
 cookieValue =
     name1=value1; name2=value2; name3=value3
 ~~~
 
-Kích thước cần đo gồm tất cả tên, giá trị và dấu phân cách thực tế. Với HTTP/2/3, nếu Cookie được chia thành nhiều field lines theo quy tắc giao thức, cần đo header list theo cách endpoint tính sau khi xử lý các field đó.
+Measured size must include all names, values, and actual separators. In HTTP/2/3, if `Cookie` is split across multiple field lines per protocol rules, measure the header list as the endpoint accounts for it after processing those fields.
 
-### Không đo chỉ bằng số ký tự hiển thị trong DevTools
+### Do Not Measure Solely by Displayed Character Count in DevTools
 
-DevTools hữu ích để xem tên và giá trị header, nhưng việc đo chính xác nên dựa trên byte sau encoding và cách giao thức/hạ tầng tính kích thước. Một chuỗi Unicode có thể có số byte khác số ký tự. JWT Compact thường là ASCII, nhưng cookie hoặc header khác có thể được encode hoặc percent-encode.
+DevTools is helpful for inspecting header names and values, yet accurate measurements must reflect encoded bytes and how protocols/infrastructure compute sizes. A Unicode string can have a byte length different from its character count. Compact JWTs are ASCII, whereas cookies or other headers may be encoded or percent-encoded.
 
-## 9. Vì sao JWT lớn gây tác động ngoài lỗi 431?
+## 9. Why Large JWTs Have Impacts Beyond 431 Errors
 
-Kích thước token ảnh hưởng đến cả tài nguyên và khả năng vận hành:
+Token size affects resources and operations:
 
-- **Băng thông:** token được gửi lại trên nhiều request, đặc biệt khi đặt trong cookie phạm vi rộng.
-- **Độ trễ:** header lớn cần truyền và xử lý nhiều byte hơn.
-- **Bộ nhớ:** proxy và server phải buffer hoặc parse header.
-- **CPU:** token lớn làm tăng công việc Base64url decode, parse JSON và xác minh mật mã.
-- **Khả năng tương thích:** một số client, CDN, WAF hoặc gateway có giới hạn thấp hơn môi trường phát triển.
-- **Quan sát hệ thống:** log có thể bị cắt cụt hoặc từ chối ghi header dài.
-- **Bề mặt DoS:** kẻ tấn công có thể gửi nhiều request với header lớn để tiêu thụ tài nguyên.
+- **Bandwidth:** tokens are re-sent on every request, especially in broadly scoped cookies.
+- **Latency:** larger headers require transmitting and parsing more bytes.
+- **Memory:** proxies and servers must buffer or parse headers.
+- **CPU:** large tokens increase Base64url decoding, JSON parsing, and cryptographic verification overhead.
+- **Compatibility:** some clients, CDNs, WAFs, or gateways enforce lower limits than development environments.
+- **Observability:** logs may truncate or refuse to record long headers.
+- **DoS surface:** attackers can send bursts of requests with oversized headers to exhaust resources.
 
-Đừng tăng giới hạn vô điều kiện. Giới hạn kích thước là một lớp bảo vệ tài nguyên và cần phù hợp với kích thước token tối đa được thiết kế.
+Never raise limits unconditionally. Size caps are a resource-protection layer and should align with the designed maximum token size.
 
-## 10. Giảm kích thước JWT đúng cách
+## 10. Reducing JWT Size Properly
 
-Cách bền vững nhất là giảm lượng dữ liệu cần mang trong token.
+The most sustainable approach is reducing how much data the token carries.
 
-### Chỉ đưa claims cần thiết
+### Include Only Essential Claims
 
-- Chỉ giữ claim mà Resource Server thực sự cần để xác thực hoặc ra quyết định.
-- Tránh nhúng hồ sơ người dùng, địa chỉ, danh sách đơn hàng hoặc dữ liệu nghiệp vụ lớn.
-- Tránh đưa toàn bộ nhóm, role hoặc permission nếu danh sách có thể tăng không kiểm soát.
-- Không lặp lại thông tin có thể xác định từ issuer, subject hoặc cấu hình phía server.
+- Retain only claims the Resource Server genuinely needs for authentication or authorization decisions.
+- Avoid embedding user profiles, addresses, order lists, or large business payloads.
+- Avoid listing all groups, roles, or permissions if lists can grow unboundedly.
+- Do not duplicate information derivable from issuer, subject, or server-side configuration.
 
-### Dùng token tham chiếu hoặc session phía server khi phù hợp
+### Use Reference Tokens or Server-Side Sessions When Appropriate
 
-Nếu ứng dụng cần mang lượng trạng thái lớn, có thể cân nhắc opaque/reference token hoặc session identifier. Server tra cứu trạng thái trong kho dữ liệu và chỉ gửi một định danh ngắn qua mạng.
+If an application must carry large amounts of state, consider opaque/reference tokens or session identifiers. The server looks up state in a data store and sends only a compact identifier over the network.
 
-Đánh đổi cần xem xét:
+Trade-offs to weigh:
 
-| Cách tiếp cận | Ưu điểm | Đánh đổi |
+| Approach | Advantages | Trade-offs |
 | --- | --- | --- |
-| JWT tự chứa | Resource Server có thể kiểm tra claims mà không tra cứu trạng thái trung tâm trong mỗi request | Token có thể lớn; khó thu hồi tức thời nếu không có cơ chế bổ sung |
-| Opaque/reference token | Credential gửi qua mạng thường ngắn; trạng thái có thể quản lý tập trung | Cần introspection hoặc tra cứu session, phụ thuộc vào dịch vụ trạng thái |
-| Session cookie | Cookie có thể chỉ chứa session ID nhỏ | Cần lưu và quản lý session phía server |
+| Self-contained JWT | Resource Server can check claims without querying central state on every request | Tokens can grow large; harder to revoke immediately without extra mechanisms |
+| Opaque/reference token | Wire credential stays short; state can be centrally managed | Requires introspection or session lookup, introducing dependency on state service |
+| Session cookie | Cookie can contain only a small session ID | Requires storing and managing sessions server-side |
 
-Không nên chuyển toàn bộ claims lớn thành nhiều cookie nhỏ để né giới hạn. Cách này vẫn làm tăng tổng Cookie header, tăng số lượng cookie và tạo phức tạp khi cập nhật/xóa.
+Do not split large claim sets across multiple small cookies to dodge limits. That still inflates total `Cookie` header size, multiplies cookie counts, and complicates updates/deletion.
 
-### Tránh nén như giải pháp mặc định
+### Avoid Compression as a Default Fix
 
-Nén có thể làm payload nhỏ hơn trong một số trường hợp, nhưng không phải giải pháp mặc định cho JWT header/cookie:
+Compression can shrink payloads in some cases, yet is not a default solution for JWT headers/cookies:
 
-- JWS không định nghĩa cơ chế nén payload tổng quát cho mọi JWT profile.
-- JWE có tham số `zip` trong một số profile, nhưng chỉ được dùng khi hai bên thống nhất và thư viện hỗ trợ đúng.
-- Nén trước mã hóa có thể tạo rủi ro side-channel khi dữ liệu bí mật và dữ liệu do attacker kiểm soát cùng tham gia một luồng nén.
-- Kích thước sau nén không loại bỏ giới hạn header/cookie ở mọi thành phần.
-- Cần tính đến CPU, giải nén, giới hạn kích thước sau giải nén và nguy cơ dữ liệu phình lớn.
+- JWS defines no general payload compression mechanism across all JWT profiles.
+- JWE offers a `zip` parameter in some profiles, but it should only be used when both parties agree and libraries handle it safely.
+- Compressing before encryption can create side-channel risks when secrets and attacker-controlled data share a compression stream.
+- Compressed size does not eliminate header/cookie limits across components.
+- Account for CPU cost, decompression, decompressed size limits, and decompression bomb risks.
 
-Hãy ưu tiên thiết kế token gọn thay vì dựa vào nén để vượt giới hạn hạ tầng.
+Prioritize compact token design rather than relying on compression to bypass infrastructure limits.
 
-## 11. Cookie bảo vệ JWT và các tác động liên quan
+## 11. Cookie Protections for JWTs and Related Effects
 
-Nếu lưu JWT trong cookie, cần cân bằng kích thước với các thuộc tính bảo vệ:
+If storing JWTs in cookies, balance size against protective attributes:
 
 ~~~http
 Set-Cookie: access_token=<jwt>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- `Secure`: chỉ gửi cookie qua kênh HTTPS.
-- `HttpOnly`: không cho JavaScript phía trình duyệt đọc cookie qua API cookie thông thường.
-- `SameSite`: kiểm soát một phần việc gửi cookie trong ngữ cảnh cross-site; giá trị phù hợp phụ thuộc luồng đăng nhập và kiến trúc.
-- `Path` và `Domain`: giới hạn phạm vi gửi cookie; nên tránh phạm vi rộng không cần thiết.
-- `Max-Age` hoặc `Expires`: xác định thời gian lưu cookie.
+- `Secure`: sends cookie only over HTTPS.
+- `HttpOnly`: blocks browser JavaScript from reading the cookie via standard cookie APIs.
+- `SameSite`: partially governs cookie sending in cross-site contexts; the right value depends on login flows and architecture.
+- `Path` and `Domain`: limit cookie scope; avoid unnecessarily broad scopes.
+- `Max-Age` or `Expires`: define cookie storage lifetime.
 
-Cookie được trình duyệt tự động đính kèm theo quy tắc domain/path/SameSite, vì vậy ứng dụng dùng cookie để xác thực cần đánh giá CSRF và triển khai biện pháp phù hợp. `HttpOnly` giảm khả năng JavaScript đọc token, nhưng không tự ngăn request giả mạo được trình duyệt gửi kèm cookie.
+Because browsers automatically attach cookies according to domain/path/SameSite rules, cookie-authenticated apps must assess CSRF and implement fitting defenses. `HttpOnly` reduces script reading of tokens, yet does not stop forged requests sent automatically by the browser with cookies attached.
 
-Các thuộc tính bảo mật không làm JWT nhỏ đi đáng kể và một số thuộc tính còn góp vào kích thước cookie được lưu. Không nên bỏ `Secure`, `HttpOnly` hoặc `SameSite` chỉ để tiết kiệm vài byte.
+Security attributes do not noticeably shrink JWTs, and some contribute slightly to stored cookie size. Never strip `Secure`, `HttpOnly`, or `SameSite` just to save a few bytes.
 
-### Giữ cookie trong phạm vi cần thiết
+### Keep Cookies Scoped Only Where Needed
 
-Cookie có `Path=/` thường được gửi đến nhiều endpoint trên host. Nếu token chỉ cần cho một phạm vi hẹp, hãy xem xét path phù hợp và host-only cookie khi có thể. Cookie domain rộng có thể được gửi đến nhiều subdomain phù hợp; không dùng cookie domain rộng nếu không cần.
+A `Path=/` cookie is sent to many endpoints on the host. If a token is only required in a narrow scope, consider an appropriate path and host-only cookies whenever possible. Broad domain cookies are sent to many matching subdomains; avoid broad `Domain` attributes unless necessary.
 
-Không xem `Path` là ranh giới bảo mật mạnh giữa các ứng dụng cùng host. Phạm vi cookie giúp giảm gửi thừa, nhưng việc phân tách ứng dụng và bảo vệ credential vẫn cần thiết kế phù hợp.
+Do not treat `Path` as a strong security boundary between apps on the same host. Cookie scoping cuts down redundant transmission, yet application isolation and credential protection still require proper architecture.
 
-## 12. Chẩn đoán lỗi header/cookie quá lớn
+## 12. Diagnosing Oversized Header/Cookie Failures
 
-Khi client gặp lỗi sau khi đăng nhập hoặc gọi API, hãy xác định lỗi xảy ra ở đâu.
+When clients fail after login or API calls, pinpoint where the failure occurs.
 
 ~~~mermaid
 flowchart TD
-    A["Request có JWT thất bại"] --> B{"Client có gửi token không?"}
-    B -- "Không" --> C["Kiểm tra cookie bị từ chối, hết hạn hoặc sai domain/path"]
-    B -- "Có" --> D{"Có lỗi 431/400 hoặc header-size ở hop nào?"}
-    D -- "Có" --> E["Đo Authorization, Cookie và tổng header"]
-    D -- "Không" --> F["Kiểm tra xác minh JWT và lỗi ứng dụng"]
-    E --> G["Xác định CDN/WAF/LB/proxy/server từ log"]
-    G --> H["So sánh giới hạn từng hop"]
-    H --> I["Giảm token/cookie hoặc điều chỉnh giới hạn có kiểm soát"]
-    C --> J["Xóa cookie cũ đúng domain/path và thử lại"]
-    I --> K["Kiểm thử lại toàn bộ đường đi"]
+    A["Request with JWT fails"] --> B{"Did client send the token?"}
+    B -- "No" --> C["Check rejected, expired, or mismatched domain/path cookie"]
+    B -- "Yes" --> D{"431/400 or header-size error at any hop?"}
+    D -- "Yes" --> E["Measure Authorization, Cookie, and total headers"]
+    D -- "No" --> F["Check JWT verification and application errors"]
+    E --> G["Identify CDN/WAF/LB/proxy/server from logs"]
+    G --> H["Compare limits per hop"]
+    H --> I["Shrink token/cookies or adjust limits with controls"]
+    C --> J["Clear old cookies matching domain/path and retry"]
+    I --> K["Re-test entire path"]
     J --> K
 ~~~
 
-### Các dấu hiệu thường gặp
+### Common Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 | --- | --- | --- |
-| Đăng nhập thành công nhưng request kế tiếp không có cookie | Trình duyệt không lưu `Set-Cookie` do cookie quá lớn hoặc bị chính sách từ chối | Kiểm tra response headers và cookie storage của trình duyệt |
-| Request trả 431 | Tổng header fields hoặc một field vượt giới hạn | Kiểm tra log của CDN/proxy/server và đo byte |
-| Request trả 400 chỉ ở một môi trường | Giới hạn hạ tầng khác nhau giữa môi trường | So sánh cấu hình và đường đi request |
-| Chỉ một số người dùng gặp lỗi | Người dùng có nhiều cookie cũ hoặc token có claims lớn hơn | Đo tổng Cookie header, kiểm tra cookie trùng tên/path |
-| Chỉ lỗi khi gọi qua CDN/WAF | Thành phần trung gian có giới hạn riêng | So sánh log tại CDN/WAF với upstream |
-| Redirect đăng nhập lặp lại | Cookie không được lưu hoặc không được gửi lại | Kiểm tra Set-Cookie, domain/path, SameSite và kích thước |
-| 414 | URL/request target quá dài | Kiểm tra query string và đường dẫn; không nhầm với header |
+| Login succeeds yet next request lacks cookie | Browser dropped `Set-Cookie` due to size or policy rejection | Inspect response headers and browser cookie storage |
+| Request returns 431 | Total header fields or a single field exceeded limits | Inspect CDN/proxy/server logs and measure bytes |
+| Request returns 400 in one environment only | Infrastructure limits differ across environments | Compare configurations and request paths |
+| Only some users see errors | Users carry many legacy cookies or tokens with larger claims | Measure total `Cookie` header; check duplicate names/paths |
+| Fails only via CDN/WAF | Intermediary enforces tighter limits | Compare CDN/WAF logs against upstream logs |
+| Repeated login redirect loop | Cookie not stored or not sent back | Inspect `Set-Cookie`, domain/path, `SameSite`, and sizes |
+| 414 | URL/request target too long | Inspect query string and path; do not confuse with headers |
 
-Không ghi toàn bộ JWT hoặc Cookie header vào log chỉ để đo kích thước. Có thể ghi số byte, tên field, hop, mã lỗi, route, phiên bản token profile và `kid` nếu phù hợp. Giá trị token là bearer credential và phải được che khỏi log, tracing và hệ thống phân tích.
+Never log raw JWTs or `Cookie` headers just to measure sizes. Log byte counts, field names, hop, error codes, routes, token profile version, and `kid` when appropriate. Token values are bearer credentials and must be masked from logs, tracing, and analytics.
 
-## 13. Kế hoạch kiểm thử giới hạn trên toàn đường đi
+## 13. End-to-End Limit Testing Plan
 
-Kiểm thử cần chạy qua đúng browser/client, CDN, WAF, load balancer, proxy và server sẽ dùng ở production.
+Testing must traverse the exact browsers/clients, CDN, WAF, load balancers, proxies, and servers used in production.
 
-| Ca kiểm thử | Điều cần quan sát |
+| Test Case | What to Observe |
 | --- | --- |
-| Token nhỏ, một cookie | Baseline request thành công |
-| Token gần giới hạn dự kiến | Xác định biên thực tế và khoảng dự phòng |
-| Token lớn hơn giới hạn dự kiến | Thành phần nào từ chối và mã lỗi gì |
-| Nhiều cookie hợp lệ cộng lại | Tổng Cookie header có vượt giới hạn không |
-| Cookie cũ cùng tên nhưng path khác | Trình duyệt gửi những cặp nào |
-| Response có nhiều Set-Cookie | Server/proxy/browser có chấp nhận đầy đủ không |
-| HTTP/1.1 so với HTTP/2 hoặc HTTP/3 | Khác biệt cấu hình và header-list limit |
-| Gọi trực tiếp upstream so với qua CDN | Xác định hop gây lỗi |
-| Nhiều request đồng thời với header lớn | CPU, bộ nhớ và khả năng chống DoS |
-| Token sau rotation hoặc thay đổi claims | Kích thước có tăng vượt ngân sách không |
+| Small token, single cookie | Baseline request succeeds |
+| Token near planned limit | Determine real boundary and safety headroom |
+| Token exceeding planned limit | Which component rejects and with what status code |
+| Multiple valid cookies combined | Whether combined `Cookie` header breaches limits |
+| Old cookie with same name, different path | Which pairs the browser sends |
+| Response with multiple `Set-Cookie` headers | Whether server/proxy/browser accepts all of them |
+| HTTP/1.1 vs. HTTP/2 or HTTP/3 | Configuration differences and header-list limits |
+| Direct upstream call vs. via CDN | Identify which hop causes failure |
+| High concurrency with large headers | CPU, memory, and DoS resilience |
+| Token after rotation or claim additions | Whether size grows past budget |
 
-Nên kiểm thử cả trường hợp bình thường và biên. Đặt giới hạn tối đa cho JWT ở client, gateway và verifier theo cùng profile; để một khoảng dự phòng cho các header khác và cookie mà hệ thống có thể thêm trong tương lai.
+Test both normal and boundary cases. Enforce consistent maximum JWT size budgets across client, gateway, and verifier per profile; leave headroom for other headers and cookies added later.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đo kích thước JWT | Bỏ qua prefix, tên field và các header khác | Đo field chứa token và tổng header section |
-| Cho rằng HTTP có giới hạn header chung | Cấu hình sai kỳ vọng giữa các môi trường | Xác định giới hạn từng thành phần và giao thức |
-| Cho rằng HTTP/2/3 nén nên không có giới hạn | Header vẫn có thể vượt giới hạn sau giải nén | Kiểm tra header-list/field-section size |
-| Đưa toàn bộ hồ sơ và quyền vào JWT | Token lớn, request tốn băng thông | Giữ claims tối thiểu hoặc dùng reference token |
-| Đặt JWT sát ngưỡng cookie 4 KB | Trình duyệt có thể từ chối lưu cookie | Chừa khoảng dự phòng và kiểm tra browser thực tế |
-| Chỉ kiểm tra từng cookie, bỏ qua tổng Cookie header | Nhiều cookie nhỏ vẫn làm request quá lớn | Đo tổng Cookie header |
-| Tăng giới hạn ở ứng dụng nhưng quên proxy | Request vẫn bị từ chối trước khi đến ứng dụng | Kiểm tra tất cả hop |
-| Dùng query string để né giới hạn header | Rò rỉ token qua URL, log và Referer | Dùng header/cookie theo profile an toàn |
-| Tách JWT thành nhiều cookie | Tổng header và quản lý cookie phức tạp hơn | Giảm claims hoặc dùng session/reference token |
-| Bỏ thuộc tính cookie bảo mật để giảm byte | Tăng rủi ro đánh cắp hoặc CSRF | Giữ thuộc tính phù hợp và tối ưu thiết kế |
-| Log nguyên Authorization/Cookie | Bearer credential có thể bị lộ | Redact giá trị; chỉ ghi kích thước và metadata an toàn |
+| Measuring only JWT size | Ignores prefixes, field names, and other headers | Measure the token field and total header section |
+| Assuming HTTP has one universal header limit | Misaligned expectations across environments | Identify limits per component and protocol |
+| Assuming HTTP/2/3 compression removes limits | Headers can still breach limits post-decompression | Check header-list/field-section size |
+| Putting entire user profiles and permissions in JWTs | Bloated tokens, wasted request bandwidth | Keep claims minimal or use reference tokens |
+| Sizing JWTs right at the 4 KB cookie cap | Browsers may refuse to store cookies | Leave headroom and test real browsers |
+| Checking individual cookies while ignoring combined `Cookie` header | Multiple small cookies still overload requests | Measure total `Cookie` header |
+| Raising limits in the app while forgetting proxies | Requests still rejected before reaching app | Audit every hop |
+| Moving tokens to query strings to dodge header limits | Token leaks in URLs, logs, and `Referer` | Use headers/cookies per secure profile |
+| Splitting a JWT across multiple cookies | Inflates total headers and complicates cookie lifecycle | Trim claims or use session/reference tokens |
+| Dropping security cookie flags to save bytes | Increases theft or CSRF risk | Keep proper flags and optimize token design |
+| Logging raw `Authorization`/`Cookie` | Exposes bearer credentials | Redact values; log only sizes and safe metadata |
 
-## 15. Checklist thiết kế và vận hành
+## 15. Design and Operations Checklist
 
-- Xác định JWT được gửi qua Authorization header hay cookie.
-- Đặt ngân sách kích thước tối đa cho token theo profile.
-- Đo byte của token, field chứa token và tổng request header.
-- Kiểm tra giới hạn cookie của các trình duyệt mục tiêu; không coi 4 KB là ngân sách dành riêng cho JWT.
-- Tính cả cookie khác, tên cookie và thuộc tính khi kiểm tra giới hạn lưu trữ.
-- Kiểm tra giới hạn request/response header tại CDN, WAF, load balancer, proxy, gateway và HTTP server.
-- Kiểm thử HTTP/1.1, HTTP/2 và HTTP/3 nếu hệ thống hỗ trợ.
-- Chừa khoảng dự phòng; không vận hành sát ngưỡng.
-- Giữ JWT gọn, tránh dữ liệu hồ sơ và danh sách quyền lớn.
-- Cân nhắc opaque/reference token hoặc session phía server nếu trạng thái lớn.
-- Không chuyển bearer token sang URL/query string.
-- Giữ thuộc tính cookie bảo mật phù hợp; đánh giá CSRF nếu browser tự gửi cookie xác thực.
-- Giới hạn kích thước header ở server để bảo vệ tài nguyên và chống DoS.
-- Redact Authorization, Cookie, Set-Cookie và assertion khỏi log/tracing.
-- Theo dõi lỗi 431, 400, lỗi cookie storage và kích thước header theo môi trường.
-- Kiểm thử lại toàn bộ đường đi sau khi thay đổi claims, token profile, cookie hoặc cấu hình hạ tầng.
+- Determine whether JWTs travel via `Authorization` headers or cookies.
+- Set a maximum token size budget per profile.
+- Measure byte lengths of the token, the carrying field, and total request headers.
+- Check target browser cookie limits; never treat 4 KB as an exclusive budget for the JWT.
+- Account for other cookies, cookie names, and attributes when checking storage limits.
+- Verify request/response header limits at CDN, WAF, load balancers, proxies, gateways, and HTTP servers.
+- Test HTTP/1.1, HTTP/2, and HTTP/3 if supported.
+- Keep safety headroom; never operate near thresholds.
+- Keep JWTs lean, avoiding profile data and huge permission lists.
+- Consider opaque/reference tokens or server-side sessions when state is large.
+- Never move bearer tokens into URLs/query strings.
+- Retain appropriate cookie security flags; assess CSRF whenever browsers auto-send auth cookies.
+- Cap server header sizes to protect resources and defend against DoS.
+- Redact `Authorization`, `Cookie`, `Set-Cookie`, and assertions from logs/tracing.
+- Monitor 431, 400, cookie storage failures, and header sizes per environment.
+- Re-test end-to-end after changing claims, token profiles, cookies, or infrastructure config.
 
-**Ghi nhớ:** JWT hợp lệ vẫn có thể bị chặn vì HTTP header hoặc cookie quá lớn. Trình duyệt có giới hạn cookie riêng; hạ tầng HTTP có thể giới hạn từng field và tổng header section. HTTP/2/3 nén header nhưng vẫn áp dụng giới hạn sau giải nén. Hãy đo kích thước ở từng lớp, kiểm thử toàn bộ đường đi và giữ token nhỏ bằng cách chỉ mang claims cần thiết. Khi cần lưu trạng thái lớn, hãy cân nhắc reference token hoặc session phía server thay vì tăng kích thước cookie/header vô hạn.
+**Key takeaway:** Valid JWTs can still be blocked by oversized HTTP headers or cookies. Browsers enforce cookie caps; HTTP infrastructure caps individual fields and total header sections. HTTP/2 and HTTP/3 compress headers yet still enforce post-decompression limits. Measure sizes at every layer, test the full path, and keep tokens compact by carrying only required claims. When large state is needed, consider reference tokens or server-side sessions instead of endlessly expanding cookie/header limits.
 
-### Tài liệu chuẩn để tra cứu
+### Reference Standards
 
-- **RFC 6265 — HTTP State Management Mechanism:** cookie, `Set-Cookie`, `Cookie` và giới hạn lưu trữ tối thiểu của user agent.
+- **RFC 6265 — HTTP State Management Mechanism:** cookies, `Set-Cookie`, `Cookie`, and minimum user-agent storage limits.
 - **RFC 6585 — Additional HTTP Status Codes:** `431 Request Header Fields Too Large`.
-- **RFC 9110 — HTTP Semantics:** HTTP fields, request target và các status code liên quan.
-- **RFC 9113 — HTTP/2:** header compression và `SETTINGS_MAX_HEADER_LIST_SIZE`.
-- **RFC 9114 — HTTP/3:** field section size và `SETTINGS_MAX_FIELD_SECTION_SIZE`.
-- **RFC 7519 — JSON Web Token (JWT):** JWT Compact Serialization và claims.
-- **RFC 8725 — JSON Web Token Best Current Practices:** thực hành an toàn khi phát hành và xử lý JWT.
+- **RFC 9110 — HTTP Semantics:** HTTP fields, request targets, and related status codes.
+- **RFC 9113 — HTTP/2:** header compression and `SETTINGS_MAX_HEADER_LIST_SIZE`.
+- **RFC 9114 — HTTP/3:** field section size and `SETTINGS_MAX_FIELD_SECTION_SIZE`.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Compact Serialization and claims.
+- **RFC 8725 — JSON Web Token Best Current Practices:** secure practices for issuing and handling JWTs.

@@ -1,313 +1,313 @@
-# Không đưa bí mật hoặc logic quyết định quyền vào theme
+# Never put secrets or authorization logic in themes
 
-Theme của Keycloak xuất hiện ở những điểm nhạy cảm: đăng nhập, xác thực bổ sung, khôi phục tài khoản, quản lý tài khoản và các email liên quan. Vì vậy, một thay đổi tưởng như chỉ để trang trí có thể làm lộ thông tin hoặc tạo ra giả định sai về quyền truy cập.
+Keycloak themes appear at sensitive points: sign-in, additional authentication, account recovery, account management, and related emails. Consequently, a change intended purely as styling can leak data or create flawed assumptions about access control.
 
-Hai nguyên tắc cần giữ là: **không nhúng bí mật hệ thống vào theme** và **không dùng điều kiện hiển thị làm cơ chế quyết định quyền cuối cùng**. Theme có thể trình bày trạng thái do hệ thống cung cấp, nhưng máy chủ xử lý thao tác vẫn phải kiểm tra quyền theo danh tính và chính sách có hiệu lực.
+Two principles must hold: **never embed system secrets in themes** and **never use UI visibility conditions as the final authorization decision**. Themes may present state supplied by the system, but the server processing an action must still enforce permissions based on effective identity and policy.
 
-Sau bài này, bạn có thể phân loại dữ liệu được đưa vào theme, nhận diện những cách che giấu không tạo ra tính bí mật và thiết kế ranh giới rõ ràng giữa giao diện, luồng xác thực và API được bảo vệ.
+After this lesson, you will be able to classify data placed into themes, recognize obfuscation techniques that do not create secrecy, and design clear boundaries between UI, authentication flows, and protected APIs.
 
-## 1. Theme nằm ở đâu trong ranh giới tin cậy?
+## 1. Where do themes sit in the trust boundary?
 
-Một theme có thể chứa template, JavaScript, CSS, ảnh, message bundle và thuộc tính cấu hình. Một phần được xử lý trên máy chủ trước khi trả kết quả; một phần được gửi đến trình duyệt hoặc đưa vào email.
+A theme may contain templates, JavaScript, CSS, images, message bundles, and configuration properties. Some parts are processed on the server before returning output; others are delivered to browsers or embedded in emails.
 
-Điểm quan trọng là phân biệt **nơi lưu nguồn** với **nơi dữ liệu đi tới**:
+The key distinction is between **where source is stored** and **where data goes**:
 
-| Thành phần | Đặc điểm cần lưu ý |
+| Component | Key characteristic |
 |---|---|
-| Template nguồn | Có thể được render trên máy chủ; không mặc nhiên được phục vụ nguyên file cho trình duyệt |
-| HTML đã render | Người nhận có thể xem và sửa bản cục bộ, kể cả comment và hidden input |
-| JavaScript, CSS và tài nguyên tải xuống | Nội dung được gửi tới thiết bị người dùng; không có khả năng giữ bí mật dùng chung |
-| Email đã tạo | Nội dung và liên kết được gửi tới hộp thư, có thể được chuyển tiếp hoặc lưu lại |
-| Gói theme và bản build | Đi qua kho mã, hệ thống build, kho artifact và người có quyền triển khai |
+| Source templates | Rendered on the server; not served verbatim as raw files to browsers by default |
+| Rendered HTML | Recipients can inspect and alter local copies, including comments and hidden inputs |
+| JavaScript, CSS, and downloadable assets | Delivered to user devices; incapable of holding shared secrets |
+| Generated emails | Content and links travel to mailboxes and can be forwarded or archived |
+| Theme packages and builds | Flow through code repos, build systems, artifact registries, and deployers |
 
-Không thể kết luận rằng “mọi file của theme đều công khai”. Tuy nhiên, cũng không thể kết luận rằng “file nằm trên máy chủ nên mọi thứ trong đó an toàn”. Cần theo dõi chính xác dữ liệu nào được render, đóng gói hoặc tải xuống, và ai có quyền sửa nguồn.
+You cannot conclude that “every theme file is public.” Equally, you cannot conclude that “because files sit on the server, everything in them is safe.” Track precisely which data is rendered, packaged, or downloaded, and who holds write access to source.
 
-Keycloak cảnh báo rằng template FreeMarker được render lúc chạy; template độc hại có thể chạy mã với quyền của tiến trình Keycloak. Vì vậy, theme phải đến từ nguồn tin cậy, và quyền ghi thư mục theme hoặc gói theme triển khai phải được kiểm soát. [Cảnh báo khi triển khai theme của Keycloak](https://www.keycloak.org/ui-customization/themes#deploying-themes).
+Keycloak warns that FreeMarker templates are rendered at runtime; a malicious template can execute code with the privileges of the Keycloak process. Therefore, themes must come from trusted sources, and write access to theme directories or deployed packages must be restricted. [Keycloak warning on deploying themes](https://www.keycloak.org/ui-customization/themes#deploying-themes).
 
-Điều này không biến theme thành nơi phù hợp để cài đặt chính sách nghiệp vụ. Nó cho thấy quyền chỉnh sửa theme là một quyền triển khai nhạy cảm, cần được quản trị tương xứng.
+This does not make themes an appropriate place for business authorization policy. Rather, it highlights that theme modification rights are sensitive deployment privileges requiring commensurate governance.
 
-## 2. Phân loại dữ liệu trước khi đưa vào giao diện
+## 2. Classify data before placing it in the UI
 
-Hãy đặt câu hỏi: **nếu người nhận trang, email hoặc tài nguyên tải xuống đọc được giá trị này, hệ thống có mất một quyền năng bảo mật nào không?**
+Ask: **if the recipient of the page, email, or downloaded asset reads this value, does the system lose any security capability?**
 
-| Dữ liệu | Cách xử lý thông thường |
+| Data | Typical handling |
 |---|---|
-| Tên sản phẩm, logo, ngôn ngữ, màu sắc | Phù hợp với theme khi đã được duyệt để công bố |
-| URL issuer, realm name, client ID | Thường là thông tin định danh hoặc cấu hình công khai, vẫn cần đúng giá trị |
-| Khóa công khai dùng xác minh chữ ký | Không phải khóa bí mật; tính toàn vẹn và nguồn nhận khóa vẫn quan trọng |
-| Client secret của confidential client | Giữ ở thành phần phía máy chủ được phép sử dụng |
-| Mật khẩu tài khoản dịch vụ, token quản trị | Không đưa vào tài nguyên, template hoặc dữ liệu giao diện |
-| Private key, khóa ký, khóa giải mã | Quản lý tại nơi lưu khóa phù hợp; không đóng gói cùng theme |
-| Mật khẩu cơ sở dữ liệu, thông tin SMTP có xác thực | Cấu hình dịch vụ phía máy chủ, không phục vụ cho giao diện |
-| Dữ liệu cá nhân của người dùng | Chỉ đưa thông tin cần thiết cho đúng người, đúng bước và đúng mục đích |
+| Product name, logo, languages, colors | Appropriate in themes once approved for publication |
+| Issuer URL, realm name, client ID | Generally public identifiers or config; accuracy still matters |
+| Public keys for signature verification | Not secret keys; integrity and trusted distribution still matter |
+| Client secret of a confidential client | Keep in authorized server-side components |
+| Service account passwords, admin tokens | Never place in assets, templates, or UI payloads |
+| Private keys, signing keys, decryption keys | Manage in proper key stores; never package with themes |
+| Database passwords, authenticated SMTP credentials | Server-side service configuration, not for UI use |
+| User personal data | Include only what is needed for the right person, step, and purpose |
 
-Client ID không phải client secret. Giấu client ID rồi xem đó là biện pháp bảo vệ đăng nhập sẽ tạo cảm giác an toàn sai. Ngược lại, đổi tên một thuộc tính chứa client secret thành `publicConfig` không thay đổi tính chất bí mật của nó.
+A client ID is not a client secret. Hiding a client ID and treating it as login protection creates false security. Conversely, renaming a property containing a client secret to `publicConfig` does not change its secrecy.
 
-Một số giá trị như khóa công khai hoặc tên realm có thể được phép công bố nhưng vẫn cần được quản lý chính xác. “Không bí mật” không đồng nghĩa với “được phép sửa tùy ý”. Đổi issuer hoặc địa chỉ hỗ trợ sai có thể khiến người dùng đi tới nơi không mong muốn.
+Some values like public keys or realm names may be public yet still require strict integrity management. “Non-secret” does not mean “freely editable.” Changing an issuer or support address improperly can misdirect users.
 
-Với dữ liệu cá nhân, cân nhắc cả ngữ cảnh trước xác thực. Một trang đăng nhập chung không nên nhận cả hồ sơ người dùng chỉ để hiển thị một dòng chào. Nếu chức năng cần biết người dùng, phải có cơ chế phía máy chủ phù hợp để quyết định thông tin nào được phép tiết lộ tại thời điểm đó.
+For personal data, also weigh pre-authentication context. A shared login page should not receive an entire user profile merely to render a greeting. If a feature must identify the user, an appropriate server-side mechanism must decide what may be disclosed at that point.
 
-## 3. Những cách che giấu không giữ được bí mật
+## 3. Techniques that hide values without keeping secrets
 
-Dữ liệu đã gửi tới trình duyệt không trở lại thành bí mật chỉ vì khó nhìn trên giao diện.
+Data delivered to the browser does not become secret simply because it is hard to see on screen.
 
-Những cách dưới đây không phù hợp để bảo vệ một bí mật dùng chung:
+The following techniques are unsuitable for protecting a shared secret:
 
-- Đặt trong comment HTML, biến JavaScript hoặc thuộc tính `data-*`.
-- Đặt trong input ẩn, phần tử bị CSS che hoặc đoạn DOM chưa được hiển thị.
-- Mã hóa Base64, đổi tên biến, minify hoặc chia giá trị thành nhiều chuỗi.
-- Đưa vào source map, file cấu hình JSON hoặc tài nguyên có tên khó đoán.
-- Mã hóa bằng một khóa cũng được gửi xuống cùng ứng dụng để giải mã.
+- Placing it in HTML comments, JavaScript variables, or `data-*` attributes.
+- Placing it in hidden inputs, CSS-hidden elements, or unmounted DOM fragments.
+- Base64-encoding, renaming variables, minifying, or splitting strings across parts.
+- Putting it in source maps, JSON config files, or assets with hard-to-guess names.
+- Encrypting with a key that is also sent down to the same client app for decryption.
 
-Ví dụ sau là thiết kế sai trong một script của theme:
+The snippet below is a flawed design in a theme script:
 
 ```javascript
-// Ví dụ sai: giá trị minh họa, không phải credential thật.
+// Anti-pattern: illustrative placeholder, not a real credential.
 const managementSecret = "EXAMPLE_DO_NOT_USE";
 ```
 
-Dù giá trị không xuất hiện thành chữ trên màn hình, nó vẫn nằm trong mã tải xuống. Sửa thành chuỗi Base64 hoặc đọc từ một file JSON bên cạnh không tạo ra ranh giới bảo mật mới.
+Even though the value does not render visibly on screen, it resides in downloaded code. Base64-encoding it or reading it from an adjacent JSON file introduces no new security boundary.
 
-RFC OAuth 2.0 phân biệt client có khả năng bảo mật credential với client không có khả năng đó, bao gồm ứng dụng chạy trong trình duyệt. Tài liệu Keycloak cũng nêu rằng không có cách lưu client credential an toàn trong ứng dụng phía client. [OAuth 2.0, client types](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.1), [Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter#_keycloak_server_configuration).
+The OAuth 2.0 RFC distinguishes clients capable of keeping credentials confidential from clients that cannot, including browser-based apps. Keycloak documentation likewise states there is no way to securely store client credentials in client-side applications. [OAuth 2.0, client types](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.1), [Keycloak JavaScript adapter](https://www.keycloak.org/securing-apps/javascript-adapter#_keycloak_server_configuration).
 
-HTTPS bảo vệ dữ liệu khi truyền qua mạng, nhưng người nhận hợp lệ vẫn đọc được dữ liệu máy chủ đã gửi cho họ. CORS hạn chế một số tương tác giữa origin trong trình duyệt; nó không biến nội dung JavaScript thành kho bí mật và không thay thế kiểm tra quyền của API.
+HTTPS protects data in transit over the network, yet legitimate recipients can still inspect everything the server sent them. CORS restricts certain cross-origin interactions in browsers; it does not turn JavaScript into a secret vault and does not replace API authorization checks.
 
-## 4. Biến môi trường không tự ngăn được việc lộ qua theme
+## 4. Environment variables do not automatically prevent exposure via themes
 
-Dùng biến môi trường là một cách cung cấp cấu hình cho tiến trình, không phải lời bảo đảm rằng giá trị sẽ luôn ở phía máy chủ.
+Using environment variables is a way to supply process configuration, not a guarantee that values remain server-side.
 
-Keycloak hỗ trợ thay thế thuộc tính theme bằng system property hoặc biến môi trường, chẳng hạn cú pháp `${env.ENV_VAR}`. Nếu sau đó template đưa thuộc tính đó ra HTML, giá trị có thể đi đến người nhận trang. [Thuộc tính theme và phép thay thế giá trị](https://www.keycloak.org/ui-customization/themes#theme-properties).
+Keycloak supports substituting theme properties with system properties or environment variables, such as `${env.ENV_VAR}`. If a template subsequently outputs that property into HTML, the value can reach the page recipient. [Theme properties and value substitution](https://www.keycloak.org/ui-customization/themes#theme-properties).
 
-Một đường đi dễ bị bỏ sót là:
+An easily overlooked path is:
 
 ```text
-Kho bí mật / cấu hình tiến trình
+Secret store / process configuration
                |
                v
-Biến môi trường của tiến trình
+    Process environment variable
                |
                v
-Thuộc tính được template đọc
+   Property read by template
                |
                v
-HTML hoặc JavaScript đã render
+   Rendered HTML or JavaScript
                |
                v
-Người nhận trang
+          Page recipient
 ```
 
-Nguồn ban đầu an toàn không bù được một đích đầu ra không phù hợp. Vì vậy, việc duyệt thay đổi cần theo dõi cả **nguồn** và **đích** của dữ liệu.
+A secure origin cannot compensate for an inappropriate output sink. Change reviews must therefore trace both **source** and **destination** of data.
 
-Ví dụ, một tên sản phẩm công khai lấy từ cấu hình môi trường có thể là hợp lý. Một credential quản trị lấy từ cùng cơ chế rồi đặt vào script là không hợp lý. Vấn đề không nằm ở việc hai giá trị dùng chung cú pháp thay thế; vấn đề nằm ở quyền năng mà mỗi giá trị mang theo khi bị tiết lộ.
+For example, reading a public product name from environment config may be reasonable. Reading an admin credential via the same mechanism and placing it into a script is not. The issue is not that both use substitution syntax; the issue is the privilege each value grants if disclosed.
 
-Đối với runtime configuration được phép đưa xuống giao diện, nên lập danh sách trường được công bố rõ ràng. Tránh truyền toàn bộ tập thuộc tính tiến trình hoặc toàn bộ đối tượng cấu hình để template tự chọn. Cách truyền rộng làm tăng khả năng một biến nhạy cảm xuất hiện trong debug output hoặc được dùng nhầm sau này.
+For runtime configuration permitted in the UI, define an explicit allowlist of published fields. Avoid passing the entire process property set or full configuration object for templates to pick from. Broad forwarding increases the risk that a sensitive variable leaks in debug output or gets misused later.
 
-Không thêm chức năng in toàn bộ biến, đối tượng người dùng hay trạng thái phiên vào trang lỗi để tiện hỗ trợ. Nếu cần chẩn đoán, dùng thông tin tối thiểu và kênh log có kiểm soát; không đưa credential hoặc token vào log.
+Do not add features that dump all variables, user objects, or session states onto error pages for troubleshooting convenience. If diagnostics are needed, use minimal data and controlled logging channels; never write credentials or tokens into logs.
 
-## 5. Điều kiện hiển thị và quyết định quyền có mục đích khác nhau
+## 5. Visibility conditions and authorization decisions serve different purposes
 
-Theme có thể thay đổi nội dung theo trạng thái: hiện hướng dẫn bổ sung, chỉ vẽ nút khi có hành động phù hợp hoặc chọn thông báo theo một kết quả đã được xác định. Những điều kiện này phục vụ trình bày.
+Themes can vary presentation by state: displaying extra guidance, drawing a button only when an action fits, or picking copy from an already-determined outcome. Such conditions serve presentation.
 
-Điều kiện hiển thị không đủ chứng minh rằng một thao tác bị cấm. Người dùng có thể gửi yêu cầu tới endpoint mà không đi qua nút trên trang. OWASP yêu cầu kiểm tra quyền ở vị trí thực thi thích hợp và không dựa vào kiểm tra phía client để quyết định quyền truy cập. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#verify-that-authorization-checks-are-performed-in-the-right-location).
+Visibility conditions cannot prove an action is forbidden. Users can submit requests directly to endpoints without clicking page buttons. OWASP mandates enforcing authorization at the proper enforcement point and never relying on client-side checks for access decisions. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#verify-that-authorization-checks-are-performed-in-the-right-location).
 
-Ví dụ mã giả của một giao diện tùy chỉnh:
+Pseudocode example in a custom UI:
 
 ```text
-NẾU dữ liệu trình bày cho biết có thể quản lý thành viên:
-    hiện nút “Thêm thành viên”
+IF presentation data indicates member management is available:
+    render "Add member" button
 ```
 
-Đây là ví dụ mô hình, không phải tên biến hoặc API sẵn có của Keycloak. Việc ẩn nút có thể giúp người dùng không gặp thao tác không liên quan. Nó không thay thế quy tắc ở API nhận yêu cầu thêm thành viên.
+This is a conceptual example, not a built-in Keycloak variable or API. Hiding the button helps keep irrelevant actions out of a user's way. It does not replace policy enforcement in the API handling member-addition requests.
 
-Ngay cả khi điều kiện được tính trong template phía máy chủ, API xử lý thao tác vẫn cần kiểm tra quyền riêng. Trang có thể đã cũ, người dùng có thể dùng đường gọi khác, hoặc quyền có thể thay đổi sau thời điểm trang được render.
+Even when a condition is evaluated inside a server-side template, the API executing the action still needs its own authorization check. The rendered page may be stale, the user may invoke another entry point, or permissions may have been revoked after rendering.
 
-Có thể chia trách nhiệm như sau:
+Responsibilities can be divided as follows:
 
-| Câu hỏi | Nơi trả lời |
+| Question | Where it is answered |
 |---|---|
-| Người dùng nên thấy nhãn, hướng dẫn và bố cục nào? | Theme và lớp trình bày |
-| Bước xác thực tiếp theo là gì? | Authentication flow và xử lý phía máy chủ của Keycloak |
-| Người dùng có quyền thay đổi đối tượng này lúc này không? | Thành phần xử lý yêu cầu được bảo vệ |
-| Nút nào hữu ích với người dùng trên trang hiện tại? | Giao diện, dựa trên thông tin được phép cung cấp |
-| Yêu cầu có đúng tenant, tài nguyên và phạm vi không? | API hoặc dịch vụ sở hữu tài nguyên |
+| Which labels, instructions, and layout should the user see? | Theme and presentation layer |
+| What is the next authentication step? | Authentication flow and Keycloak server-side processing |
+| Is the user allowed to modify this object right now? | Protected request handler |
+| Which buttons are useful on the current page? | UI, based on permitted presentation data |
+| Does the request match the right tenant, resource, and scope? | Resource-owning API or service |
 
-Nguyên tắc này cũng áp dụng cho theme của Admin Console và Account Console. Giao diện tùy chỉnh có thể sắp xếp chức năng khác đi; quyền của endpoint quản trị hoặc tài khoản vẫn phải được thực thi bởi phía máy chủ.
+This principle applies equally to Admin Console and Account Console themes. Custom UIs may reorganize features; admin or account endpoint privileges still must be enforced by the server.
 
-## 6. Không chuyển chính sách xác thực sang CSS hoặc JavaScript
+## 6. Do not offload authentication policy to CSS or JavaScript
 
-Một số yêu cầu sản phẩm nghe như thay đổi giao diện nhưng thực chất là thay đổi chính sách. Ví dụ:
+Some product requests sound like UI tweaks when they are actually policy changes. Examples:
 
-- “Ẩn ô OTP để người dùng nhóm này khỏi phải xác thực lần hai.”
-- “Nếu URL có tên khách hàng nội bộ thì bỏ qua màn hình xác minh.”
-- “Đừng hiện liên kết đổi mật khẩu cho nhóm này để họ không đổi được.”
-- “Chỉ khách hàng đã trả phí mới nhìn thấy đường dẫn quản lý tài khoản.”
+- “Hide the OTP box so this group of users skips second-factor authentication.”
+- “If the URL contains an internal customer name, bypass the verification screen.”
+- “Do not show the change-password link to this group so they cannot change it.”
+- “Only paid customers should see the account management link.”
 
-Cần chuyển các yêu cầu đó thành hành vi máy chủ mong muốn, rồi xác định nơi thực thi. Theme chỉ phản ánh kết quả phù hợp với flow và quyền thực tế.
+Translate such requests into desired server behavior, then identify where it is enforced. Themes only reflect outcomes consistent with real flows and permissions.
 
-Ẩn ô nhập OTP không cấu hình được điều kiện MFA. Nếu máy chủ vẫn yêu cầu OTP, người dùng có thể bị mắc kẹt vì không thấy thành phần cần thiết. Nếu máy chủ không yêu cầu OTP và chỉ JavaScript tự quyết định hiển thị, một yêu cầu trực tiếp có thể bỏ qua giả định phía giao diện.
+Hiding an OTP input box does not configure an MFA condition. If the server still demands OTP, users get stranded without the required field. If the server does not require OTP and JavaScript decides visibility alone, direct requests can bypass UI assumptions.
 
-Tương tự, ẩn đường dẫn đổi mật khẩu không đủ để vô hiệu hóa khả năng đổi mật khẩu của một danh tính. Muốn thay đổi khả năng này phải xét cơ chế quản lý credential, nhà cung cấp danh tính, chính sách và endpoint liên quan.
+Similarly, hiding a change-password link is insufficient to disable password changes for an identity. Changing that capability requires examining credential management, identity providers, policies, and corresponding endpoints.
 
-Với thông tin từ request như query parameter, tên miền, trường form hoặc client hint, phải xác định cái nào chỉ là gợi ý và cái nào đã được máy chủ xác thực. Không cho theme tự diễn giải một chuỗi như `tenant=internal` thành quyền bỏ qua bước bảo mật.
+For request inputs such as query parameters, hostnames, form fields, or client hints, distinguish hints from server-verified facts. Never allow a theme to interpret a string like `tenant=internal` as authority to skip security steps.
 
-Một yêu cầu đúng nên được diễn đạt bằng kết quả có thể kiểm chứng: “Người dùng thuộc phạm vi A phải hoàn tất phương thức xác thực B trước khi nhận kết quả đăng nhập phù hợp”. Sau đó cấu hình hoặc triển khai đúng thành phần chịu trách nhiệm; giao diện hỗ trợ người dùng hoàn tất bước đó.
+A proper requirement should be phrased as a verifiable outcome: “Users in scope A must complete authentication method B before receiving the appropriate login result.” Then configure or implement the responsible component; the UI helps users complete that step.
 
-## 7. Giữ form và dữ liệu giao thức đúng vai trò
+## 7. Keep forms and protocol data in their proper roles
 
-Trang đăng nhập cần nhận mật khẩu; trang MFA có thể cần nhận mã xác thực. Các giá trị này là thông tin nhạy cảm, nhưng sự hiện diện tạm thời trong form đúng mục đích khác với việc đóng gói bí mật dùng chung vào theme.
+Login pages must accept passwords; MFA pages may accept verification codes. These inputs are sensitive data, yet their transient presence in a proper form differs from bundling shared secrets into a theme.
 
-Theme phải giữ hành vi nhập liệu và gửi tới endpoint hợp lệ theo flow. Không thêm script sao chép mật khẩu, OTP hoặc dữ liệu phục hồi sang analytics, log trình duyệt, local storage hay endpoint hỗ trợ tự xây dựng.
+Themes must preserve input behavior and submit to valid endpoints per the flow. Never add scripts that copy passwords, OTPs, or recovery inputs to analytics, browser logs, local storage, or custom support endpoints.
 
-Một số giá trị ẩn hoặc tham số form do máy chủ sinh ra có vai trò trong việc liên kết yêu cầu với trạng thái xử lý. Chúng không phải là bằng chứng quyền chỉ vì nằm trong hidden input. Phía máy chủ phải kiểm tra chúng theo cơ chế thiết kế của flow. Khi tùy chỉnh template, giữ đúng action URL và những trường bắt buộc của phiên bản đang sử dụng.
+Server-generated hidden values or form parameters bind requests to processing state. They are not authorization proof simply because they sit in hidden inputs. The server must validate them per the flow's design. When customizing templates, preserve the exact action URL and required fields for the active version.
 
-Hai lỗi trái ngược cần tránh là:
+Avoid two opposite mistakes:
 
-| Lỗi | Hậu quả có thể gặp |
+| Mistake | Possible consequence |
 |---|---|
-| Tin một hidden field như `isAdmin=true` để cấp quyền | Người gọi tự thay đổi đầu vào và ảnh hưởng quyết định |
-| Xóa các trường hoặc URL liên quan đến trạng thái vì cho rằng “hidden field không an toàn” | Làm hỏng sự liên kết và kiểm tra hợp lệ của flow |
+| Trusting a hidden field like `isAdmin=true` to grant permissions | Callers alter inputs and influence decisions |
+| Deleting state-related fields or URLs on the belief that “hidden fields are unsafe” | Breaks flow binding and validity verification |
 
-Một giá trị do trình duyệt gửi lên phải được xử lý theo hợp đồng của endpoint. Nếu nó là dữ liệu nghiệp vụ, cần kiểm tra kiểu, phạm vi và quyền. Nếu là giá trị ràng buộc giao thức, cần xác minh tính hợp lệ và quan hệ với phiên hoặc hành động tương ứng. Theme không được tự thay thế các kiểm tra đó bằng một cờ đã render trước.
+Any browser-submitted value must be handled according to the endpoint's contract. If it is business data, validate type, scope, and authorization. If it is protocol-binding data, verify validity and relationship to the session or action. Themes must never replace those checks with a pre-rendered flag.
 
-Email phục hồi hoặc xác minh có thể cần chứa liên kết hành động tạm thời do Keycloak tạo. Không đánh đồng liên kết đúng mục đích này với một client secret dùng chung. Đồng thời, không thêm token quản trị vào email và không đưa liên kết hành động vào công cụ phân tích hay thông báo hỗ trợ không cần thiết.
+Recovery or verification emails may contain temporary Keycloak-generated action links. Do not equate such purposeful links with a shared client secret. At the same time, never embed admin tokens in emails and never pass action links into analytics or unnecessary support notifications.
 
-## 8. Thiết kế một thao tác cần quyền mà không đưa credential vào theme
+## 8. Design privileged actions without putting credentials in themes
 
-Giả sử tổ chức có một giao diện quản lý thành viên tùy chỉnh. Có người đề xuất đưa token của tài khoản dịch vụ vào JavaScript để nút “Thêm thành viên” gọi Admin REST API trực tiếp.
+Suppose an organization has a custom member-management UI. Someone proposes placing a service account token in JavaScript so an “Add member” button calls the Admin REST API directly.
 
-Thiết kế đó chia sẻ quyền của tài khoản dịch vụ cho người nhận mã. Việc chỉ hiển thị nút cho một số người dùng không bảo vệ token đã được gửi xuống. Token có thể có phạm vi lớn hơn rất nhiều so với thao tác mà nút thể hiện.
+That design shares service account privileges with everyone receiving the code. Rendering the button only for selected users does not protect a token sent to the browser. The token may carry far broader scope than the action represented by the button.
 
-Một thiết kế có ranh giới rõ ràng hơn là:
+A design with clearer boundaries is:
 
 ```text
-Giao diện của người dùng
-        |
-        | Yêu cầu theo danh tính và phiên được hỗ trợ
-        v
-Dịch vụ quản lý thành viên
-        |
-        | Xác minh người gọi
-        | Kiểm tra hành động + tài nguyên + tenant
-        | Kiểm tra đầu vào và ghi nhận thay đổi
-        v
-Thao tác được phép
-        |
-        | Nếu cần, gọi Keycloak bằng credential phía máy chủ
-        v
+User's UI
+    |
+    | Request under supported identity and session
+    v
+Member-management service
+    |
+    | Authenticate caller
+    | Check action + resource + tenant
+    | Validate input and audit change
+    v
+Authorized action
+    |
+    | If needed, call Keycloak using server-side credentials
+    v
 Keycloak Admin REST API
 ```
 
-Đây là kiến trúc minh họa cho một dịch vụ tự xây dựng, không phải một endpoint bổ sung có sẵn của theme. Nếu dịch vụ gọi Keycloak bằng tài khoản dịch vụ, credential chỉ ở phía máy chủ và có quyền tối thiểu phù hợp.
+This illustrates a custom-built service, not a built-in theme endpoint. If the service calls Keycloak via a service account, credentials stay server-side with least-privilege permissions.
 
-Ví dụ mã giả cho API của dịch vụ:
+Pseudocode for the service API:
 
 ```text
-nhận yêu cầu thêm thành viên
-xác minh cơ chế xác thực được hỗ trợ của người gọi
-xác định tổ chức đích từ dữ liệu đã kiểm tra
-kiểm tra người gọi được phép thêm thành viên vào tổ chức đó
-kiểm tra đối tượng và giới hạn của thao tác
-nếu không được phép: từ chối, không thực hiện thay đổi
-nếu được phép: thực hiện và ghi nhận người khởi tạo
+receive add-member request
+verify caller's supported authentication
+resolve target organization from validated data
+check caller is allowed to add members to that organization
+validate target subject and operation limits
+if unauthorized: reject without making changes
+if authorized: execute and log initiator
 ```
 
-Việc chỉ thêm một proxy chưa đủ. Nếu proxy nhận mọi yêu cầu rồi dùng credential mạnh để gọi thay, hệ thống vẫn có lỗ hổng cấp quyền. Dịch vụ trung gian phải thực thi chính sách và ràng buộc đối tượng đích; không trở thành đường chuyển tiếp tùy ý tới Admin API.
+Simply adding a proxy is not enough. If a proxy accepts any request and forwards it with elevated credentials, authorization vulnerabilities remain. The intermediary service must enforce policy and bind target objects rather than acting as an arbitrary Admin API relay.
 
-Với chức năng chuẩn của Account Console hoặc Admin Console, ưu tiên cơ chế được Keycloak hỗ trợ. Không cần tự tạo luồng credential mới chỉ để thay đổi màu sắc, nhãn hoặc bố cục.
+For standard Account Console or Admin Console features, prefer Keycloak-supported mechanisms. Avoid inventing new credential flows merely to change colors, labels, or layouts.
 
-## 9. Dữ liệu tối thiểu và mã chạy trên trang nhạy cảm
+## 9. Minimize data and scripts on sensitive pages
 
-Một script được nạp vào trang đăng nhập có thể có khả năng quan sát hoặc thay đổi DOM trong phạm vi trang. Vì vậy, cần cân nhắc kỹ trước khi thêm analytics, trình quản lý tag, widget hỗ trợ hoặc thư viện từ nguồn ngoài.
+Any script loaded onto a login page can observe or manipulate the DOM within page scope. Weigh additions carefully before adding analytics, tag managers, support widgets, or external libraries.
 
-Hãy đặt câu hỏi về nhu cầu cụ thể: hệ thống cần biết số lượt lỗi hay thật sự cần toàn bộ giá trị form? Thông thường có thể đo số lượng sự kiện phía máy chủ hoặc thông tin tổng hợp mà không thu nội dung credential.
+Ask about the concrete need: does the system need failure counts, or does it truly need raw form values? Typically, server-side event counts or aggregate metrics suffice without touching credential inputs.
 
-Những điểm cần kiểm soát khi bổ sung mã:
+Controls when adding code:
 
-- Script đến từ đâu, ai có thể thay đổi và được phát hành theo quy trình nào?
-- Script đọc trường input, URL, cookie hoặc thông tin người dùng nào?
-- Dữ liệu được gửi đi đâu, có chứa giá trị tạm thời nhạy cảm không?
-- Có thể đạt cùng mục tiêu bằng tài nguyên cục bộ nhỏ hơn không?
-- Khi nguồn bên ngoài lỗi hoặc thay đổi, luồng đăng nhập chịu ảnh hưởng thế nào?
+- Where does the script originate, who can modify it, and how is it released?
+- Which input fields, URLs, cookies, or user details does it read?
+- Where is data sent, and could it contain sensitive transient values?
+- Can smaller local resources satisfy the same goal?
+- When external origins fail or change, how is the login flow affected?
 
-Các cơ chế như Content Security Policy có thể giảm một số bề mặt rủi ro, nhưng không bảo vệ được trước mọi hành vi của script đã được cho phép. Không nới rộng chính sách tùy tiện chỉ để một tiện ích mới chạy được. Xác định đúng tài nguyên cần thiết và kiểm tra hiệu lực của cấu hình tại nơi phục vụ trang.
+Mechanisms like Content Security Policy reduce some attack surface, but cannot prevent every behavior of already-allowed scripts. Never relax policies broadly merely to let a new widget run. Identify exact required assets and verify active policies at the serving layer.
 
-Tương tự, output escaping và xử lý đúng ngữ cảnh vẫn cần được giữ khi đưa tên, thông báo hoặc thuộc tính động vào template. Không vô hiệu hóa cơ chế này để “hiển thị đủ HTML” cho dữ liệu không đáng tin cậy. Theme đẹp nhưng cho phép nội dung động trở thành mã thực thi có thể làm mất cả dữ liệu nhập trên trang.
+Likewise, keep output escaping and context-aware handling intact when rendering dynamic names, messages, or attributes in templates. Never disable escaping to “render full HTML” for untrusted data. A visually polished theme that lets dynamic input become executable code can compromise every credential entered on the page.
 
-## 10. Duyệt bản build và đầu ra, không chỉ file nguồn
+## 10. Review builds and outputs, not just source files
 
-Một bản review nguồn tốt vẫn có thể bỏ sót dữ liệu được chèn ở bước build hoặc cấu hình runtime. Vì thế, phạm vi kiểm tra nên bao phủ những thứ thực sự đi vào gói phát hành và đi tới người nhận.
+Even thorough source reviews can miss data injected at build time or via runtime configuration. Verification scope should therefore cover what enters the release package and reaches recipients.
 
-| Điểm kiểm tra | Mục tiêu |
+| Check area | Objective |
 |---|---|
-| Template và message bundle | Không có credential, logic cấp quyền hoặc debug output không cần thiết |
-| Script, CSS, ảnh và metadata | Không có giá trị nhạy cảm được nhúng hoặc đường gửi dữ liệu bất ngờ |
-| File cấu hình và source map trong artifact | Không đóng gói nhầm secret, bản sao cấu hình hoặc nội dung build nhạy cảm |
-| HTML đã render | Không lộ thuộc tính máy chủ, token quản trị hoặc dữ liệu cá nhân thừa |
-| Các request phát sinh | Form gửi đúng nơi, không có kênh sao chép dữ liệu sang bên khác |
-| Email thực tế | Chỉ có thông tin và liên kết cần thiết cho hành động |
-| Thay đổi quyền ghi artifact | Chỉ người hoặc tiến trình được tin cậy có thể phát hành theme |
+| Templates and message bundles | No credentials, authorization logic, or unnecessary debug output |
+| Scripts, CSS, images, and metadata | No embedded sensitive values or unexpected exfiltration destinations |
+| Config files and source maps in artifacts | No accidentally packaged secrets, config dumps, or sensitive build content |
+| Rendered HTML | No leaked server attributes, admin tokens, or excess personal data |
+| Outgoing requests | Forms submit to the right targets; no side channels copying input |
+| Actual emails | Only necessary information and links for the action |
+| Artifact write permissions | Only trusted people or pipelines can publish themes |
 
-Công cụ phát hiện bí mật giúp tìm mẫu credential phổ biến, nhưng không chứng minh toàn bộ theme an toàn. Một chuỗi không khớp mẫu vẫn có thể là token nội bộ; một giá trị trông giống khóa có thể chỉ là khóa công khai. Kết quả phải được diễn giải theo loại dữ liệu và luồng sử dụng.
+Secret scanners help detect common credential patterns, yet do not prove a whole theme is safe. A non-matching string can still be an internal token; a key-looking value might only be a public key. Interpret findings by data type and usage flow.
 
-Có thể dùng một chuỗi đánh dấu không phải bí mật trong môi trường kiểm thử để theo dõi một cấu hình công khai đi qua template. Không dùng credential thật để thử xem nó có bị lộ hay không. Mục tiêu là hiểu luồng dữ liệu, rồi bảo đảm trường nhạy cảm không được truyền vào lớp trình bày.
+You can use a non-secret canary marker in a test environment to trace how a public config value flows through templates. Never use real credentials to test whether they leak. The aim is understanding data paths and ensuring sensitive fields never enter the presentation layer.
 
-Đối với template tùy chỉnh, kiểm tra tương thích khi nâng cấp. Việc sao chép template cũ có thể giữ lại cách xử lý lỗi hoặc cấu trúc form đã thay đổi trong bản mới. Chỉ ghi đè phần cần thiết giúp giảm số đoạn cần theo dõi.
+For custom templates, verify upgrade compatibility. Copying old templates can preserve outdated error handling or form structures that changed in newer releases. Overriding only necessary parts limits what must be tracked.
 
-## 11. Kiểm chứng quyền bằng yêu cầu thực tế
+## 11. Verify authorization with real requests
 
-Bằng chứng “không thấy nút” chỉ chứng minh giao diện không vẽ nút trong trạng thái đã quan sát. Cần kiểm chứng cả hành vi của endpoint được bảo vệ.
+Evidence that “the button is hidden” proves only that the UI omitted the button in the observed state. Protected endpoint behavior must also be tested.
 
-Một kế hoạch thử nghiệm trên môi trường kiểm thử có thể dùng ba tài khoản: người không có quyền, người có quyền cho tổ chức A và người có quyền cho tổ chức B. Với mỗi thao tác, ghi lại kết quả mong đợi theo tài nguyên đích.
+A test plan in staging can use three accounts: an unprivileged user, a user authorized for organization A, and a user authorized for organization B. For each operation, record expected results per target resource.
 
-| Ca thử | Kết quả cần xác nhận |
+| Test case | Expected outcome to verify |
 |---|---|
-| Không có quyền nhưng gửi yêu cầu trực tiếp | Máy chủ từ chối; dữ liệu không thay đổi |
-| Có quyền ở A nhưng yêu cầu sửa B | Kiểm tra phạm vi tài nguyên ngăn thay đổi chéo tổ chức |
-| Sửa hoặc bỏ cờ phía giao diện | Quyết định máy chủ vẫn đúng |
-| Trang đang mở nhưng quyền đã bị thu hồi | Hành vi tuân theo cơ chế cập nhật quyền và phiên đã thiết kế |
-| Bỏ qua bước nhập liệu chỉ bằng thay đổi DOM | Máy chủ vẫn yêu cầu và xác minh bước cần thiết |
-| Dùng trạng thái hoặc tham số không hợp lệ | Flow từ chối theo cơ chế bảo vệ tương ứng |
-| Đổi theme hoặc tắt JavaScript bổ sung | Chính sách máy chủ vẫn được giữ |
+| Unprivileged user sends direct request | Server rejects; data remains unchanged |
+| User authorized in A requests edit in B | Resource-scope check prevents cross-organization modification |
+| Tamper with or omit UI flags | Server decision remains accurate |
+| Page remains open after permissions are revoked | Behavior matches designed permission and session refresh mechanics |
+| Bypass input step via DOM edits | Server still demands and verifies required step |
+| Supply invalid state or parameters | Flow rejects via corresponding safeguards |
+| Switch theme or disable extra JavaScript | Server-side policy still holds |
 
-Với ca quyền vừa bị thu hồi, phải ghi rõ kỳ vọng về độ mới. Một hệ thống dùng token đã phát hành hoặc cache có thể có khoảng trễ được thiết kế. Theme không phải nơi xử lý triệt để khoảng trễ đó; cần xét thời hạn, phiên, kiểm tra lại hoặc cơ chế thu hồi của hệ thống.
+For recently revoked permissions, specify freshness expectations. Systems using issued tokens or caches may have an intentional propagation window. Themes are not the place to close that gap; examine lifetimes, sessions, re-checks, or revocation mechanisms.
 
-Ngoài mã phản hồi, kiểm tra tác dụng phụ: đối tượng có bị tạo, role có bị gán hoặc yêu cầu có bị chuyển tới dịch vụ khác trước khi bị từ chối không? Một endpoint trả lỗi sau khi đã thực hiện thay đổi vẫn không đạt yêu cầu.
+Beyond status codes, inspect side effects: was an object created, a role assigned, or a downstream call made before rejection? An endpoint returning an error after already mutating state still fails.
 
-Các kiểm tra này đánh giá ranh giới bảo mật. Kiểm tra bố cục, bản dịch và khả năng dùng bàn phím vẫn cần thực hiện theo phạm vi giao diện, nhưng chúng không thay thế kiểm tra quyền.
+These tests evaluate security boundaries. Layout, translation, and keyboard tests remain necessary within UI scope, but they do not replace authorization testing.
 
-## 12. Xử lý khi phát hiện bí mật đã đi vào theme
+## 12. Responding when a secret enters a theme
 
-Nếu một credential thật đã nằm trong script, HTML, email hoặc artifact được phân phối, chỉ xóa chuỗi khỏi phiên bản mới chưa đủ. Giá trị có thể còn trong cache, bản phát hành cũ, lịch sử hoặc bản đã được người nhận tải về.
+If a real credential enters scripts, HTML, emails, or distributed artifacts, removing the string from the next release is not enough. Values may linger in caches, prior releases, version history, or recipient downloads.
 
-Quy trình xử lý cần dựa trên loại credential và phạm vi ảnh hưởng:
+Response steps depend on credential type and blast radius:
 
-1. Xác định giá trị nào đã lộ, quyền của nó, nơi được phân phối và khoảng thời gian liên quan.
-2. Thu hồi hoặc xoay vòng credential theo cơ chế của hệ thống sở hữu bí mật đó.
-3. Loại bỏ đường truyền dữ liệu nhạy cảm vào theme và phát hành bản sửa.
-4. Xử lý các bản phân phối còn lại trong phạm vi kiểm soát, gồm artifact và cache liên quan.
-5. Kiểm tra hoạt động sử dụng credential bị lộ và tác động đến đối tượng được bảo vệ.
-6. Bổ sung kiểm soát ở đúng bước đã làm dữ liệu đi qua ranh giới.
+1. Identify which value was exposed, its privileges, where it was distributed, and the relevant timeframe.
+2. Revoke or rotate the credential via the owning system's mechanism.
+3. Remove the path leaking sensitive data into the theme and ship the fix.
+4. Remediate remaining copies within control, including artifacts and caches.
+5. Audit usage of the exposed credential and impact on protected targets.
+6. Add controls at the exact stage that allowed data across the boundary.
 
-Không cần tự động xoay mọi khóa của hệ thống nếu chỉ một credential riêng bị lộ. Ngược lại, nếu khóa ký hoặc credential đặc quyền cao bị ảnh hưởng, phạm vi ứng phó sẽ khác một khóa dịch vụ bị giới hạn. Cần xác định chính xác trước khi chọn biện pháp.
+You do not need to rotate every key system-wide automatically if only one isolated credential leaked. Conversely, if a signing key or highly privileged credential was exposed, response scope differs from a narrowly scoped service key. Assess accurately before acting.
 
-Bản ghi sự cố không nên tiếp tục phát tán bí mật bằng cách dán toàn bộ giá trị vào phiếu hỗ trợ. Có thể dùng định danh credential, phiên bản, thời gian hoặc dấu nhận diện phù hợp để phối hợp xử lý.
+Incident tickets must not spread secrets further by pasting full values into bug reports. Use credential identifiers, versions, timestamps, or safe fingerprints to coordinate remediation.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một nhóm đề xuất tùy chỉnh theme với ba thay đổi:
+A team proposes customizing a theme with three changes:
 
-1. Lấy client secret từ biến môi trường và gán vào một biến JavaScript để gọi API hỗ trợ.
-2. Chỉ hiện nút quản lý thành viên khi trình duyệt gửi `team=admin`.
-3. Bỏ trường OTP khỏi template của một nhóm người dùng để họ đi nhanh hơn.
+1. Read a client secret from an environment variable and assign it to a JavaScript variable to call a support API.
+2. Show the member-management button only when the browser sends `team=admin`.
+3. Remove the OTP field from a user group's template so they sign in faster.
 
-Hãy viết phương án điều chỉnh cho từng thay đổi. Với mỗi phương án, nêu dữ liệu nào được gửi xuống giao diện, thành phần nào giữ credential, nơi thực thi chính sách và bằng chứng kiểm chứng.
+Write a remediation plan for each change. For each, specify what data reaches the UI, which component holds credentials, where policy is enforced, and what evidence verifies it.
 
-Một phương án đạt yêu cầu cần thể hiện được các điểm sau:
+A satisfactory plan demonstrates the following points:
 
-- API hỗ trợ không nhận quyền chỉ vì người gọi có một bí mật đã nhúng trong trang; nếu cần credential hệ thống, nó được dùng tại thành phần phía máy chủ có kiểm tra quyền.
-- Quyền quản lý thành viên được kiểm tra theo người gọi và đối tượng đích; `team=admin` không trở thành bằng chứng quyền.
-- Yêu cầu MFA được xử lý ở flow và thành phần xác thực phù hợp; template hiển thị đúng bước cần hoàn tất.
-- Giao diện vẫn có thể ẩn thao tác không liên quan để dễ dùng, nhưng máy chủ từ chối yêu cầu không được phép kể cả khi không đi qua giao diện.
-- Quyền chỉnh sửa và phát hành theme được xem là quyền thay đổi mã chạy trong một thành phần IAM nhạy cảm.
+- The support API does not grant access merely because a caller holds a page-embedded secret; if system credentials are needed, they stay in a server-side component enforcing authorization.
+- Member-management permissions are checked against the caller and target object; `team=admin` is never proof of privilege.
+- MFA requirements are handled in authentication flows and components; templates display the exact required step.
+- The UI may still hide irrelevant actions for usability, yet the server rejects unauthorized requests even when bypassing the UI.
+- Theme editing and publishing privileges are treated as code-deployment permissions inside a sensitive IAM component.
 
-Khi duyệt một theme, luôn theo dõi hai luồng: **dữ liệu đi từ đâu đến người nhận nào** và **quyết định quyền được thực thi ở điểm nào**. Hai luồng rõ ràng giúp tùy chỉnh trải nghiệm mà vẫn giữ được ranh giới bảo mật của Keycloak và các dịch vụ phía sau.
+When reviewing any theme, trace two flows: **where data originates and which recipients see it**, and **where authorization decisions are enforced**. Keeping those two flows clear lets you customize the experience while preserving the security boundaries of Keycloak and downstream services.

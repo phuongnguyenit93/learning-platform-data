@@ -1,23 +1,23 @@
-# GrantedAuthority trong Spring Security: quyền của client sau khi xác thực HMAC
+# GrantedAuthority in Spring Security: Client Permissions After HMAC Authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong một API tích hợp giữa các hệ thống, client gửi HTTP request kèm chữ ký HMAC được tính từ shared secret và một **canonical request** đã thỏa thuận. Canonical request có thể bao gồm HTTP method, URI, các header được chọn, hash của body, timestamp và nonce. Server kiểm tra chữ ký và cơ chế chống replay để xác định request có đến từ client sở hữu khóa hợp lệ hay không.
+In an API integration between systems, the client sends an HTTP request accompanied by an HMAC signature computed from a shared secret and an agreed **canonical request**. The canonical request may include the HTTP method, URI, selected headers, body hash, timestamp, and nonce. The server verifies the signature and anti-replay mechanism to determine whether the request comes from a client possessing a valid key.
 
-**Xác thực thành công chưa có nghĩa client được phép thực hiện mọi thao tác.** Ví dụ, client `partner-reporting` được phép đọc đơn hàng nhưng không được tạo hoặc hủy đơn hàng. Spring Security biểu diễn các quyền đã cấp bằng giao diện `GrantedAuthority`, sau đó dùng chúng để đưa ra quyết định phân quyền ở tầng HTTP hoặc phương thức.
+**Successful authentication does not mean the client is permitted to perform every operation.** For example, the client `partner-reporting` may be allowed to read orders, but not to create or cancel orders. Spring Security represents granted permissions with the `GrantedAuthority` interface, and then uses them to make authorization decisions at the HTTP or method layer.
 
-Bài này thuộc chương **Spring Security**, tập trung vào câu hỏi: **`GrantedAuthority` là gì, lấy quyền từ đâu, gắn quyền vào đối tượng `Authentication` như thế nào và dùng quyền đó để bảo vệ API xác thực bằng HMAC ra sao?**
+This lesson belongs to the **Spring Security** chapter and focuses on the question: **What is `GrantedAuthority`, where are permissions obtained from, how are they attached to the `Authentication` object, and how are they used to protect an HMAC-authenticated API?**
 
-Sau bài học, người học có thể:
+After this lesson, the learner will be able to:
 
-- Phân biệt danh tính đã xác thực (`principal`), kết quả xác thực (`Authentication`), quyền (`GrantedAuthority`) và quyết định truy cập.
-- Sử dụng `SimpleGrantedAuthority`, `hasAuthority`, `hasRole` và `@PreAuthorize` đúng ngữ nghĩa.
-- Thiết kế ánh xạ quyền từ cấu hình đáng tin cậy của server cho client HMAC, kể cả khi có nhiều tenant hoặc xoay vòng khóa.
-- Kiểm thử các trường hợp chữ ký sai, replay, thiếu quyền và truy cập chéo tenant.
+- Distinguish between authenticated identity (`principal`), authentication result (`Authentication`), permissions (`GrantedAuthority`), and access decisions.
+- Use `SimpleGrantedAuthority`, `hasAuthority`, `hasRole`, and `@PreAuthorize` with the proper semantics.
+- Design permission mapping from trusted server-side configuration for HMAC clients, including across multiple tenants or key rotations.
+- Test cases for invalid signatures, replay, missing permissions, and cross-tenant access.
 
-## 2. `GrantedAuthority` nằm ở đâu trong luồng bảo mật?
+## 2. Where Does `GrantedAuthority` Sit in the Security Flow?
 
-Spring Security định nghĩa giao diện:
+Spring Security defines the interface:
 
 ```java
 public interface GrantedAuthority extends java.io.Serializable {
@@ -25,19 +25,19 @@ public interface GrantedAuthority extends java.io.Serializable {
 }
 ```
 
-Đối tượng `GrantedAuthority` biểu diễn **một quyền hoặc vai trò đã được hệ thống cấp** cho một danh tính. Cách cài đặt phổ biến là `SimpleGrantedAuthority`, giữ một chuỗi quyền như `ORDER_READ` hoặc `ROLE_INTEGRATION`.
+A `GrantedAuthority` object represents **a permission or role granted by the system** to an identity. The common implementation is `SimpleGrantedAuthority`, which holds a permission string such as `ORDER_READ` or `ROLE_INTEGRATION`.
 
-Các thành phần có trách nhiệm khác nhau:
+Different components have distinct responsibilities:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ ở API HMAC |
+| Component | Question Answered | Example in an HMAC API |
 | --- | --- | --- |
-| HMAC verifier | Request có chữ ký hợp lệ, còn thời hạn và chưa bị replay không? | Kiểm tra signature, timestamp, nonce và canonical request |
-| `Principal` | Ai đang gọi API? | `clientId=partner-reporting`, `tenantId=tenant-a` |
-| `Authentication` | Danh tính nào đã được xác thực và hiện có những quyền gì? | `isAuthenticated() == true`, danh sách authorities |
-| `GrantedAuthority` | Client được cấp những khả năng nào? | `ORDER_READ`, `REPORT_EXPORT` |
-| Authorization rule | Thao tác được yêu cầu có phù hợp các quyền và ràng buộc tài nguyên không? | `GET /integrations/orders/42` cần `ORDER_READ` |
+| HMAC verifier | Does the request have a valid signature, remain within the validity window, and avoid replay? | Verifies signature, timestamp, nonce, and canonical request |
+| `Principal` | Who is calling the API? | `clientId=partner-reporting`, `tenantId=tenant-a` |
+| `Authentication` | Which identity has been authenticated and what permissions does it currently hold? | `isAuthenticated() == true`, list of authorities |
+| `GrantedAuthority` | What capabilities has the client been granted? | `ORDER_READ`, `REPORT_EXPORT` |
+| Authorization rule | Does the requested operation satisfy the permissions and resource constraints? | `GET /integrations/orders/42` requires `ORDER_READ` |
 
-Một `Authentication` đã được xác thực thường cung cấp:
+An authenticated `Authentication` typically provides:
 
 ```java
 Authentication authentication =
@@ -49,27 +49,27 @@ Collection<? extends GrantedAuthority> permissions =
         authentication.getAuthorities();
 ```
 
-Ở đây, `getAuthorities()` trả về **tập quyền đang được framework dùng để kiểm tra truy cập**, không phải bằng chứng mật mã rằng request đã được ký đúng. Bằng chứng HMAC phải được xác minh **trước khi** tạo `Authentication` đáng tin cậy.
+Here, `getAuthorities()` returns **the set of permissions that the framework uses to check access**, not cryptographic proof that the request was signed properly. HMAC proof must be verified **before** creating a trusted `Authentication`.
 
 ```mermaid
 flowchart TD
-    A["HTTP request + key ID + HMAC signature"] --> B{"Chữ ký và canonical request hợp lệ?"}
-    B -- "Không" --> X["401 Unauthorized"]
-    B -- "Có" --> C{"Timestamp / nonce hợp lệ?"}
-    C -- "Không" --> X
-    C -- "Có" --> D["Xác định client từ registry phía server"]
-    D --> E["Tra chính sách quyền / tenant của client"]
-    E --> F["Tạo Authentication với GrantedAuthority"]
-    F --> G{"Đủ quyền và đúng phạm vi tài nguyên?"}
-    G -- "Không" --> Y["403 Forbidden hoặc 404 theo chính sách tài nguyên"]
-    G -- "Có" --> H["Controller / business service"]
+    A["HTTP request + key ID + HMAC signature"] --> B{"Valid signature and canonical request?"}
+    B -- "No" --> X["401 Unauthorized"]
+    B -- "Yes" --> C{"Valid timestamp / nonce?"}
+    C -- "No" --> X
+    C -- "Yes" --> D["Identify client from server-side registry"]
+    D --> E["Look up client permissions / tenant policy"]
+    E --> F["Create Authentication with GrantedAuthority"]
+    F --> G{"Sufficient permissions and valid resource scope?"}
+    G -- "No" --> Y["403 Forbidden or 404 per resource policy"]
+    G -- "Yes" --> H["Controller / business service"]
 ```
 
-> **Ranh giới tin cậy:** Chỉ đưa authority vào `SecurityContext` sau khi đã xác thực request và lấy chính sách quyền từ nguồn server kiểm soát. Header do client tự khai như `X-Role: ADMIN` hoặc `X-Permissions: ORDER_WRITE` không tự động trở thành quyền, kể cả khi request có chữ ký hợp lệ.
+> **Trust boundary:** Only place authorities into `SecurityContext` after authenticating the request and fetching the permission policy from a server-controlled source. Self-declared client headers such as `X-Role: ADMIN` or `X-Permissions: ORDER_WRITE` do not automatically become permissions, even when the request has a valid signature.
 
-## 3. Quyền cụ thể và vai trò: `hasAuthority` khác `hasRole`
+## 3. Specific Permissions vs. Roles: `hasAuthority` vs. `hasRole`
 
-Spring Security không gán ý nghĩa nghiệp vụ đặc biệt cho chuỗi trong `SimpleGrantedAuthority`. Ứng dụng phải thống nhất cách đặt tên và cách đối chiếu quyền.
+Spring Security does not assign special business meaning to the string inside `SimpleGrantedAuthority`. The application must agree on naming conventions and how permissions are matched.
 
 ```java
 GrantedAuthority readOrder =
@@ -80,39 +80,39 @@ GrantedAuthority integrationRole =
 System.out.println(readOrder.getAuthority()); // ORDER_READ
 ```
 
-| Cách khai báo rule | Authority tương ứng cần có | Ý nghĩa |
+| Rule Declaration | Matching Authority Required | Meaning |
 | --- | --- | --- |
-| `hasAuthority("ORDER_READ")` | `ORDER_READ` | So khớp chuỗi quyền trực tiếp |
-| `hasAuthority("ROLE_INTEGRATION")` | `ROLE_INTEGRATION` | Vẫn là phép so khớp trực tiếp |
-| `hasRole("INTEGRATION")` | `ROLE_INTEGRATION` | Với cấu hình tiền tố mặc định `ROLE_` |
-| `hasAnyAuthority("ORDER_READ", "REPORT_EXPORT")` | Có ít nhất một trong hai chuỗi | Điều kiện **hoặc** |
-| `hasAnyRole("INTEGRATION", "ADMIN")` | `ROLE_INTEGRATION` hoặc `ROLE_ADMIN` | Điều kiện **hoặc**, dùng tiền tố role mặc định |
+| `hasAuthority("ORDER_READ")` | `ORDER_READ` | Direct permission string match |
+| `hasAuthority("ROLE_INTEGRATION")` | `ROLE_INTEGRATION` | Still a direct string match |
+| `hasRole("INTEGRATION")` | `ROLE_INTEGRATION` | With the default `ROLE_` prefix configuration |
+| `hasAnyAuthority("ORDER_READ", "REPORT_EXPORT")` | Has at least one of the two strings | **OR** condition |
+| `hasAnyRole("INTEGRATION", "ADMIN")` | `ROLE_INTEGRATION` or `ROLE_ADMIN` | **OR** condition, using the default role prefix |
 
-**Lỗi thường gặp:** Tạo `new SimpleGrantedAuthority("ADMIN")` nhưng viết `hasRole("ADMIN")`. Với tiền tố role mặc định, rule này tìm `ROLE_ADMIN` nên không khớp. Tương tự, `hasAuthority("ORDER_READ")` không tự thay thế được bằng `hasRole("ORDER_READ")`.
+**Common mistake:** Creating `new SimpleGrantedAuthority("ADMIN")` while writing `hasRole("ADMIN")`. With the default role prefix, this rule looks for `ROLE_ADMIN` and fails to match. Similarly, `hasAuthority("ORDER_READ")` cannot be replaced interchangeably with `hasRole("ORDER_READ")`.
 
-Với API HMAC giữa các dịch vụ, các quyền chi tiết như `ORDER_READ`, `ORDER_CREATE`, `ORDER_CANCEL` thường dễ áp dụng nguyên tắc quyền tối thiểu hơn một role quá rộng như `ROLE_ADMIN`. Role vẫn hữu ích khi cần gom nhiều quyền, nhưng việc ánh xạ role sang quyền phải được định nghĩa rõ trong chính sách server.
+For service-to-service HMAC APIs, fine-grained permissions such as `ORDER_READ`, `ORDER_CREATE`, and `ORDER_CANCEL` are usually easier to align with the principle of least privilege than a broad role such as `ROLE_ADMIN`. Roles remain useful when grouping multiple permissions, but role-to-permission mappings must be explicitly defined in server policy.
 
-## 4. Ví dụ: cấp authority cho client HMAC từ registry của server
+## 4. Example: Granting Authorities to an HMAC Client from a Server Registry
 
-Giả sử dịch vụ quản lý đơn hàng cho phép hai đối tác gọi API:
+Suppose an order management service allows two partners to call its API:
 
-| Client được nhận diện sau HMAC | Tenant được phép | Quyền từ cấu hình server |
+| Client Identified After HMAC | Allowed Tenant | Permissions from Server Configuration |
 | --- | --- | --- |
 | `partner-reporting` | `tenant-a` | `ORDER_READ`, `REPORT_EXPORT` |
 | `partner-fulfillment` | `tenant-b` | `ORDER_READ`, `ORDER_WRITE` |
 
-Client `partner-reporting` ký hợp lệ request `POST /integrations/orders` vẫn phải bị từ chối vì không có `ORDER_WRITE`. HMAC xác minh **ai gửi request và tính toàn vẹn dữ liệu đã ký**; `GrantedAuthority` phục vụ câu hỏi **người gửi được phép làm gì**.
+When client `partner-reporting` validly signs a `POST /integrations/orders` request, it must still be rejected because it lacks `ORDER_WRITE`. HMAC verifies **who sent the request and the integrity of the signed data**; `GrantedAuthority` serves the question **what the sender is allowed to do**.
 
-Một mô hình dữ liệu tối giản:
+A minimal data model:
 
 ```java
-// Chỉ được tạo bởi verifier sau khi chữ ký và chống replay thành công.
+// Created only by the verifier after signature and anti-replay checks succeed.
 public record VerifiedHmacClient(String clientId, String tenantId) {}
 
-// Danh tính đưa vào SecurityContext.
+// Identity placed into SecurityContext.
 public record HmacPrincipal(String clientId, String tenantId) {}
 
-// Bản ghi quyền lấy từ kho dữ liệu/cấu hình do server quản lý.
+// Permission record loaded from a server-managed data store or configuration.
 public record ClientAccess(
         String clientId,
         String tenantId,
@@ -124,7 +124,7 @@ public interface ClientAccessRepository {
 }
 ```
 
-Factory dưới đây nhận một danh tính **đã xác minh**, kiểm tra client có còn hoạt động và được cấp quyền ở tenant tương ứng hay không, rồi chuyển các quyền thành `GrantedAuthority`:
+The factory below takes a **verified** identity, checks whether the client is still active and granted permissions in the corresponding tenant, and converts those permissions into `GrantedAuthority` objects:
 
 ```java
 public final class HmacAuthenticationFactory {
@@ -155,20 +155,20 @@ public final class HmacAuthenticationFactory {
 }
 ```
 
-Đoạn code giả định các import Java và Spring Security cần thiết đã được thêm. `UsernamePasswordAuthenticationToken.authenticated(...)` là một cách dùng token sẵn có để minh họa việc gắn principal và authorities; hệ thống lớn có thể tạo một `Authentication` chuyên biệt cho HMAC.
+This snippet assumes the necessary Java and Spring Security imports have been added. `UsernamePasswordAuthenticationToken.authenticated(...)` is a way to use a built-in token to illustrate attaching the principal and authorities; larger systems may define a dedicated `Authentication` implementation for HMAC.
 
-Các điều kiện bắt buộc để factory an toàn:
+Mandatory conditions for this factory to be safe:
 
-1. `VerifiedHmacClient` chỉ được cấp phát sau khi verifier đã so khớp chữ ký bằng secret đúng, kiểm tra canonical request, giới hạn độ lệch timestamp và chặn nonce đã dùng.
-2. `clientId` phải được ràng buộc với key ID/secret hợp lệ; `tenantId` lấy từ thông tin đã được ký hoặc từ registry và **phải** được kiểm tra lại với bản ghi mà server quản lý.
-3. `ClientAccessRepository` trả về quyền thực tế của client đang hoạt động. Không lấy `permissions` trực tiếp từ header, query, JSON body hoặc claim chưa được server kiểm soát.
-4. Không cấp quyền mặc định ở mức cao nếu không tìm được client, tenant hoặc policy. Trường hợp không hợp lệ phải thất bại đóng (`fail closed`).
+1. `VerifiedHmacClient` is issued only after the verifier has matched the signature using the right secret, validated the canonical request, enforced the timestamp skew limit, and blocked any previously used nonce.
+2. `clientId` must be bound to a valid key ID/secret; `tenantId` is taken from signed data or from the registry and **must** be cross-checked against the server-managed record.
+3. `ClientAccessRepository` returns the actual permissions of an active client. Do not take `permissions` directly from headers, query parameters, JSON body fields, or claims not controlled by the server.
+4. Do not grant high-level default permissions if the client, tenant, or policy cannot be found. Invalid cases must fail closed (`fail closed`).
 
-Nếu một client dùng nhiều key trong thời kỳ key rotation, mỗi key vẫn phải trỏ tới đúng danh tính và chính sách của nó. Thu hồi key phải chặn xác thực ngay theo cơ chế thu hồi đã thiết kế; việc đổi permission cũng cần vô hiệu hóa cache chính sách cũ đúng thời hạn.
+If a client uses multiple keys during a key rotation period, each key must still map to its exact identity and policy. Key revocation must block authentication immediately according to the designed revocation mechanism; permission changes must also invalidate stale policy caches within the required timeframe.
 
-## 5. Đưa `Authentication` vào `SecurityContext` trong luồng filter
+## 5. Placing `Authentication` into `SecurityContext` in the Filter Flow
 
-Sau khi kiểm tra HMAC thành công và gọi factory, filter có thể thiết lập một `SecurityContext` riêng cho request:
+After HMAC verification succeeds and the factory is called, the filter can set a dedicated `SecurityContext` for the request:
 
 ```java
 VerifiedHmacClient verified = hmacVerifier.verify(request);
@@ -181,15 +181,15 @@ SecurityContextHolder.setContext(context);
 filterChain.doFilter(request, response);
 ```
 
-Đây là phần cốt lõi của filter, chưa phải lớp filter hoàn chỉnh. `hmacVerifier.verify(request)` ở đây là thành phần do ứng dụng phải cài đặt theo hợp đồng ký; nó cần báo lỗi xác thực nếu signature, timestamp, nonce hoặc payload không đạt yêu cầu. Đặc biệt, body đã đọc để kiểm tra chữ ký phải vẫn dùng được cho controller (ví dụ dùng request wrapper có cache body). Cần quy định chính xác cách chuẩn hóa URI, query, header và body khi có proxy/gateway để client và server ký cùng một chuỗi byte.
+This is the core of the filter, not a complete filter class. Here, `hmacVerifier.verify(request)` is an application-implemented component following the signing contract; it must raise an authentication failure if the signature, timestamp, nonce, or payload fails validation. In particular, a body read for signature verification must remain readable by the controller (for example, by using a caching/replayable body request wrapper). Exact rules for normalizing URIs, queries, headers, and bodies across proxies/gateways must be specified so that client and server sign the same byte sequence.
 
-Một filter hoàn chỉnh cần bắt lỗi `AuthenticationException` phát sinh ở **giai đoạn xác thực**, xóa context và trả `401` hoặc gọi `AuthenticationEntryPoint`; không để request lỗi tiếp tục như một client đã xác thực. Sau khi xử lý request, context cần được dọn theo vòng đời filter của Spring Security để tránh ảnh hưởng request khác trên cùng thread.
+A complete filter must catch `AuthenticationException` thrown during the **authentication phase**, clear the context, and return `401` or invoke an `AuthenticationEntryPoint`; it must never let a failed request continue as an authenticated client. After handling the request, the context must be cleared according to Spring Security's filter lifecycle to avoid affecting other requests on the same thread.
 
-Không gọi `setAuthenticated(true)` trên token hình thành từ dữ liệu chưa được kiểm chứng rồi coi đó là xác thực thành công. Chỉ thành phần xác thực đáng tin cậy mới được phép tạo đối tượng `Authentication` đã xác thực.
+Never call `setAuthenticated(true)` on a token constructed from unverified data and treat it as a successful authentication. Only a trusted authentication component may construct an authenticated `Authentication` object.
 
-## 6. Áp dụng authority ở tầng HTTP
+## 6. Enforcing Authorities at the HTTP Layer
 
-Ví dụ với Spring Security theo kiểu `SecurityFilterChain` và `authorizeHttpRequests` (phong cách Spring Security 6.x):
+Example with Spring Security using `SecurityFilterChain` and `authorizeHttpRequests` (Spring Security 6.x style):
 
 ```java
 @Bean
@@ -214,22 +214,22 @@ SecurityFilterChain integrationSecurity(
 }
 ```
 
-Ở đây `HmacAuthenticationFilter` là filter ứng dụng tự cài đặt để chạy verifier, factory và gắn `Authentication` vào `SecurityContext`. Cần đăng ký filter một lần trong security chain; nếu dùng Spring Boot và filter cũng là một servlet `Filter` bean, phải tránh việc nó bị tự động đăng ký thêm ở cấp servlet container. Ví dụ trên chỉ áp dụng cho các request dưới `/integrations/**`; các endpoint còn lại cần cấu hình security chain phù hợp.
+Here `HmacAuthenticationFilter` is an application-implemented filter that runs the verifier, factory, and sets `Authentication` into `SecurityContext`. The filter must be registered once in the security chain; if using Spring Boot and the filter is also a servlet `Filter` bean, prevent it from being auto-registered a second time at the servlet container level. The example above applies only to requests under `/integrations/**`; remaining endpoints need appropriate security chain configuration.
 
-Vì đây là ví dụ API máy gọi máy không dựa trên cookie phiên trình duyệt, chain này dùng `STATELESS` và tắt CSRF **trong phạm vi chain đó**. Không áp dụng cấu hình ấy một cách máy móc cho ứng dụng web dùng cookie session.
+Because this is a machine-to-machine API example that does not rely on browser session cookies, this chain uses `STATELESS` and disables CSRF **within the scope of this chain**. Do not apply that configuration mechanically to web applications using cookie sessions.
 
-Các kết quả kỳ vọng:
+Expected outcomes:
 
-- `GET /integrations/orders/42` với signature hợp lệ và `ORDER_READ`: có thể qua bước kiểm tra quyền ở HTTP.
-- `POST /integrations/orders` với signature hợp lệ nhưng chỉ có `ORDER_READ`: `403 Forbidden`.
-- Request có chữ ký sai, timestamp ngoài cửa sổ hoặc nonce đã dùng: `401 Unauthorized` từ bước xác thực.
-- Path/method chưa được cấp phép trong chain: bị từ chối vì `anyRequest().denyAll()`.
+- `GET /integrations/orders/42` with a valid signature and `ORDER_READ`: passes HTTP-level authorization checks.
+- `POST /integrations/orders` with a valid signature but only `ORDER_READ`: `403 Forbidden`.
+- Request with an invalid signature, out-of-window timestamp, or used nonce: `401 Unauthorized` from the authentication step.
+- Path/method not granted in the chain: rejected due to `anyRequest().denyAll()`.
 
-**Phân biệt mã trạng thái:** `401` thể hiện chưa có xác thực hợp lệ; `403` thể hiện đã xác thực nhưng bị chặn bởi chính sách phân quyền. Endpoint tra tài nguyên có thể chủ động trả `404` để tránh lộ sự tồn tại của tài nguyên khác tenant, nhưng quy tắc phải nhất quán.
+**Status code distinction:** `401` indicates the lack of valid authentication; `403` indicates the caller is authenticated but blocked by authorization policy. Resource lookup endpoints may intentionally return `404` to avoid disclosing the existence of another tenant's resources, provided the rule is consistent.
 
-## 7. Phân quyền ở tầng phương thức và ràng buộc tenant
+## 7. Method-Level Authorization and Tenant Constraints
 
-Authority thường mới mô tả **loại thao tác**. Đối với hệ thống nhiều tenant, chỉ có `ORDER_READ` vẫn chưa đủ để đọc đơn hàng của tenant khác. Có thể kết hợp method security với kiểm tra ownership trong service:
+Authorities typically only describe the **operation type**. For multi-tenant systems, having `ORDER_READ` alone is still not enough to read another tenant's orders. Method security can be combined with ownership checks in the service layer:
 
 ```java
 @Configuration
@@ -259,71 +259,71 @@ public class OrderService {
 }
 ```
 
-Các kiểu `OrderRepository`, `OrderDto` và `OrderNotFoundException` là kiểu minh họa của ứng dụng. Điểm then chốt là truy vấn dùng tenant từ **principal đã được server xác minh**, không dùng tenant từ query parameter do client tùy ý nhập. Nên đặt kiểm tra ownership tại lớp service/repository đối với mọi cách gọi vào nghiệp vụ, kể cả khi controller đã có rule.
+The types `OrderRepository`, `OrderDto`, and `OrderNotFoundException` are illustrative application types. The key point is that the query uses the tenant from the **server-verified principal**, not a tenant taken from an arbitrary client-supplied query parameter. Ownership checks should be placed at the service/repository layer for every entry point into business logic, even when the controller already has rules.
 
-Nếu `ORDER_READ` chỉ được cấp cho một nhóm tài nguyên nhất định, có thể bổ sung kiểm tra theo đối tượng hoặc sử dụng `AuthorizationManager`/permission evaluator tùy thiết kế. `GrantedAuthority` là dữ liệu đầu vào cho chính sách phân quyền; nó không tự kiểm soát hàng dữ liệu, tenant, thời gian hay trạng thái đối tượng.
+If `ORDER_READ` is only granted for a specific subset of resources, object-level checks or a custom `AuthorizationManager` / permission evaluator can be added depending on the design. `GrantedAuthority` is an input to authorization policy; it does not automatically enforce row-level data, tenant, time, or object state constraints.
 
-## 8. Những sai lầm dễ tạo lỗ hổng
+## 8. Mistakes That Easily Create Vulnerabilities
 
-| Sai lầm | Vì sao có vấn đề | Cách xử lý |
+| Mistake | Why It Is a Problem | Remediation |
 | --- | --- | --- |
-| Chữ ký hợp lệ thì cấp `ROLE_ADMIN` | Đồng nhất xác thực với toàn quyền truy cập | Tra quyền từ policy đáng tin cậy, cấp tối thiểu |
-| Dùng `hasRole("ORDER_READ")` với authority `ORDER_READ` | `hasRole` áp tiền tố `ROLE_` mặc định | Dùng `hasAuthority("ORDER_READ")` |
-| Đọc `X-Authorities` từ request rồi đưa vào token | Client có thể tự nâng quyền | Bỏ qua khai báo quyền từ client hoặc chỉ coi là yêu cầu thu hẹp quyền có kiểm tra |
-| Dùng tenant từ path/header làm nguồn quyền duy nhất | Client có thể truy cập tài nguyên tenant khác | Gắn tenant với danh tính đã xác minh và lọc dữ liệu theo tenant |
-| Không chặn replay vì “chữ ký đã đúng” | Request cũ vẫn có chữ ký đúng | Kiểm tra timestamp, nonce và lưu vết nonce chống dùng lại |
-| Cache authority mãi sau khi thu hồi client hoặc đổi policy | Quyền cũ tiếp tục có hiệu lực | Thiết kế TTL/invalidation và kiểm soát phiên bản chính sách |
-| Secret hoặc signature xuất hiện trong log | Tăng nguy cơ lộ dữ liệu xác thực | Che thông tin nhạy cảm, log client ID và mã lỗi an toàn |
-| Proxy thay đổi URI/header/body trước khi verifier dựng canonical request | Hai đầu ký dữ liệu không giống nhau hoặc xuất hiện vùng không được ký | Định nghĩa canonicalization theo hợp đồng; kiểm thử đường đi qua gateway |
-| Chỉ kiểm tra quyền ở controller, bỏ qua service dùng chung | Các đường gọi khác có thể vượt kiểm tra | Bảo vệ các thao tác nghiệp vụ nhạy cảm ở service |
+| Granting `ROLE_ADMIN` whenever a signature is valid | Equates authentication with full access rights | Look up permissions from trusted policy and apply least privilege |
+| Using `hasRole("ORDER_READ")` with authority `ORDER_READ` | `hasRole` applies the `ROLE_` prefix by default | Use `hasAuthority("ORDER_READ")` |
+| Reading `X-Authorities` from the request into the token | Clients can escalate their own privileges | Ignore client-claimed permissions or treat them only as requested scope narrowing with validation |
+| Using a path/header tenant as the sole authorization source | Clients can access another tenant's resources | Bind the tenant to the verified identity and filter data by that tenant |
+| Not blocking replay because "the signature is valid" | Old requests still carry valid signatures | Validate timestamp, nonce, and record nonces against reuse |
+| Caching authorities indefinitely after client revocation or policy change | Old permissions remain effective | Design TTL/invalidation and policy version controls |
+| Secrets or signatures appearing in logs | Increases risk of leaking authentication material | Redact sensitive data; log client ID and safe error codes |
+| Proxy altering URI/headers/body before the verifier builds the canonical request | Both sides sign different data or unsigned regions appear | Define canonicalization in the contract; test the path through the gateway |
+| Checking permissions only in the controller, skipping shared services | Other call paths may bypass checks | Protect sensitive business operations at the service layer |
 
-Đặc biệt, **quyền không sửa được một hợp đồng HMAC sai**: nếu method, URI, query, body hoặc header quan trọng không nằm trong phạm vi ký, kẻ tấn công có thể thay đổi phần không được bảo vệ tùy mô hình đe dọa. Phải giải quyết cả tính toàn vẹn request và kiểm tra authorization.
+In particular, **permissions cannot fix a broken HMAC contract**: if the method, URI, query, body, or critical headers are excluded from the signing scope, an attacker can alter unprotected parts depending on the threat model. Both request integrity and authorization checks must be solved.
 
-## 9. Bài thực hành: hai client, ba thao tác
+## 9. Hands-On Exercise: Two Clients, Three Operations
 
-Xây một API `/integrations/orders` có ba quyền: `ORDER_READ`, `ORDER_WRITE` và `ORDER_CANCEL`. Cấu hình phía server:
+Build an `/integrations/orders` API with three permissions: `ORDER_READ`, `ORDER_WRITE`, and `ORDER_CANCEL`. Server-side configuration:
 
-- `partner-reporting` thuộc `tenant-a`, chỉ có `ORDER_READ`.
-- `partner-fulfillment` thuộc `tenant-b`, có `ORDER_READ` và `ORDER_WRITE`.
-- Không client nào được cấp `ORDER_CANCEL`.
+- `partner-reporting` belongs to `tenant-a` and has only `ORDER_READ`.
+- `partner-fulfillment` belongs to `tenant-b` and has `ORDER_READ` and `ORDER_WRITE`.
+- No client is granted `ORDER_CANCEL`.
 
-Yêu cầu thực hiện:
+Implementation requirements:
 
-1. Tạo dữ liệu policy và ánh xạ `Set<String>` thành `List<GrantedAuthority>` thông qua `SimpleGrantedAuthority`.
-2. Sau khi HMAC verifier xác nhận signature, canonical request, timestamp và nonce, tạo `Authentication` có principal và authorities lấy từ policy.
-3. Áp `hasAuthority` cho `GET`, `POST` và `DELETE`; với thao tác hủy đơn, yêu cầu `ORDER_CANCEL`.
-4. Đảm bảo repository chỉ đọc/ghi đơn hàng thuộc tenant của principal.
-5. Thực hiện các ca kiểm thử dưới đây; khẳng định cả HTTP status và việc nghiệp vụ có/không được gọi.
+1. Create policy data and map `Set<String>` to `List<GrantedAuthority>` using `SimpleGrantedAuthority`.
+2. After the HMAC verifier validates the signature, canonical request, timestamp, and nonce, create an `Authentication` with the principal and authorities taken from policy.
+3. Enforce `hasAuthority` for `GET`, `POST`, and `DELETE`; for cancellation, require `ORDER_CANCEL`.
+4. Ensure the repository only reads/writes orders belonging to the principal's tenant.
+5. Execute the test cases below, asserting both the HTTP status and whether business logic was invoked.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| `partner-reporting` ký đúng `GET` của `tenant-a` | Được phép, nếu đơn hàng tồn tại |
-| `partner-reporting` ký đúng `POST` | `403`, không tạo đơn hàng |
-| `partner-fulfillment` ký đúng `POST` thuộc `tenant-b` | Được phép, nếu dữ liệu hợp lệ |
-| Bất kỳ client nào ký đúng `DELETE` | `403` do thiếu `ORDER_CANCEL` |
-| Request có HMAC sai | `401`, không gắn authentication hợp lệ |
-| Gửi lại cùng request với nonce đã dùng | `401`, không thực hiện nghiệp vụ lần hai |
-| Client `tenant-a` yêu cầu đơn thuộc `tenant-b` | Bị từ chối hoặc trả `404` theo chính sách |
-| Ký hợp lệ nhưng gửi thêm `X-Role: ADMIN` | Quyền vẫn theo policy của server |
-| Thu hồi client/key hoặc bỏ `ORDER_WRITE` khỏi policy | Request tiếp theo không được dùng quyền đã thu hồi theo cơ chế cập nhật chính sách |
-| Request đi qua gateway có chuẩn hóa path/query/header | Client và server thống nhất canonical request hoặc từ chối có kiểm soát |
+| `partner-reporting` validly signs a `GET` for `tenant-a` | Allowed, if the order exists |
+| `partner-reporting` validly signs a `POST` | `403`, no order created |
+| `partner-fulfillment` validly signs a `POST` for `tenant-b` | Allowed, if the payload is valid |
+| Any client validly signs a `DELETE` | `403` due to missing `ORDER_CANCEL` |
+| Request with invalid HMAC | `401`, no valid authentication attached |
+| Resending the same request with an already-used nonce | `401`, business logic not executed a second time |
+| Client in `tenant-a` requests an order belonging to `tenant-b` | Denied or returns `404` per policy |
+| Valid signature with extra `X-Role: ADMIN` header | Permissions still follow server policy |
+| Revoking client/key or removing `ORDER_WRITE` from policy | Subsequent requests cannot use revoked permissions per the policy update mechanism |
+| Request passes through a gateway that normalizes path/query/headers | Client and server agree on the canonical request or reject in a controlled way |
 
-Khi debug, có thể log các trường không bí mật như `clientId`, `tenantId` đã xác minh, endpoint, mã quyết định và tên authority thiếu. Không log shared secret, raw Authorization header, signature đầy đủ, body nhạy cảm hoặc dữ liệu nonce có thể hỗ trợ replay.
+When debugging, you may log non-secret fields such as `clientId`, verified `tenantId`, endpoint, decision code, and missing authority name. Do not log shared secrets, raw `Authorization` headers, full signatures, sensitive bodies, or nonce details that could aid replay.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**1. Tại sao một request HMAC hợp lệ vẫn có thể bị `403`?** Vì xác thực chỉ chứng minh danh tính/tính toàn vẹn theo hợp đồng ký. Request vẫn cần authority phù hợp và thỏa các ràng buộc tài nguyên.
+**1. Why can a request with a valid HMAC still receive `403`?** Because authentication only proves identity/integrity under the signing contract. The request still needs the appropriate authority and must satisfy resource constraints.
 
-**2. `GrantedAuthority` có phải là role không?** Không nhất thiết. Nó biểu diễn một authority; role thường được mã hóa bằng quy ước chuỗi `ROLE_*`, còn quyền nghiệp vụ có thể là `ORDER_READ` hay `REPORT_EXPORT`.
+**2. Is `GrantedAuthority` a role?** Not necessarily. It represents an authority; roles are commonly encoded by the `ROLE_*` string convention, while business permissions may be `ORDER_READ` or `REPORT_EXPORT`.
 
-**3. `getAuthorities()` có tự kiểm tra chữ ký HMAC không?** Không. Nó chỉ trả tập quyền trong đối tượng `Authentication`. Thành phần xác minh chữ ký và chống replay là bước riêng.
+**3. Does `getAuthorities()` verify the HMAC signature itself?** No. It only returns the set of permissions inside the `Authentication` object. Signature verification and anti-replay are separate steps.
 
-**4. Tại sao không lấy danh sách quyền từ JSON request đã ký?** HMAC chứng minh request được bên sở hữu secret gửi và phần dữ liệu được ký chưa bị sửa, nhưng không chứng minh bên đó có quyền **tự cấp quyền**. Policy cấp quyền vẫn thuộc quyền quản lý của server.
+**4. Why shouldn't permissions be taken from a signed JSON request?** HMAC proves the request was sent by a holder of the secret and the signed data was not altered, but it does not prove that party has authority to **grant itself permissions**. Permission policy remains managed by the server.
 
-**5. Key rotation có nhất thiết đổi authority không?** Không. Key là phương tiện xác thực; authority gắn với client và chính sách có hiệu lực. Nếu mỗi key có phạm vi riêng, registry phải biểu diễn và kiểm tra phạm vi ấy một cách tường minh.
+**5. Does key rotation necessarily change authorities?** No. Keys are authentication credentials; authorities are bound to the client and active policy. If each key has its own scope, the registry must represent and enforce that scope explicitly.
 
-**6. Có `ORDER_READ` là đọc được mọi đơn hàng không?** Không. Quyền cho phép loại thao tác đọc; giới hạn tenant, ownership và trạng thái tài nguyên vẫn phải được kiểm tra.
+**6. Does having `ORDER_READ` allow reading every order?** No. That permission authorizes the read operation type; tenant boundaries, ownership, and resource state must still be checked.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-`GrantedAuthority` là cách Spring Security mang thông tin **quyền đã cấp** theo `Authentication` để các rule như `hasAuthority`, `hasRole` và `@PreAuthorize` quyết định truy cập. Trong thiết kế HMAC request authentication, luồng đúng là: **xác minh chữ ký và chống replay → xác định client đáng tin cậy → tra policy phía server → tạo `Authentication` chứa authorities → kiểm tra quyền và phạm vi tài nguyên**. Chính sự tách biệt này giúp một shared secret bị lạm dụng hoặc một client chỉ có quyền hạn hẹp không tự động trở thành quyền truy cập mọi API.
+`GrantedAuthority` is how Spring Security carries **granted permissions** inside `Authentication` so that rules like `hasAuthority`, `hasRole`, and `@PreAuthorize` can make access decisions. In an HMAC request authentication design, the correct flow is: **verify signature and anti-replay → identify trusted client → look up server-side policy → build `Authentication` containing authorities → check permissions and resource scope**. This separation prevents a misused shared secret or a narrowly scoped client from automatically gaining access to every API.

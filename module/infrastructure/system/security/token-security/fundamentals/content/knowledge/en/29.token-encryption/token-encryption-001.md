@@ -1,58 +1,58 @@
-# Khi token cần confidentiality
+# When a Token Needs Confidentiality
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Token encryption** của học phần **Token Security Fundamentals**, **confidentiality** (tính bí mật) là thuộc tính bảo vệ **nội dung token không bị các bên không được phép đọc được**. Một JWT được ký đúng và được Resource Server chấp nhận không đồng nghĩa nội dung JWT đang được giấu kín. Người cầm một **JWS Compact** thông thường có thể giải mã Base64URL của payload và đọc các claim như `sub`, `email`, `scope`, `aud`, `tenant_id` mà không cần biết khóa ký.
+In the **Token encryption** chapter of the **Token Security Fundamentals** module, **confidentiality** is the property that protects **token contents from being read by unauthorized parties**. A properly signed JWT accepted by a Resource Server does not mean the JWT's contents are hidden. Anyone holding a standard **JWS Compact** can Base64URL-decode the payload and read claims such as `sub`, `email`, `scope`, `aud`, and `tenant_id` without knowing the signing key.
 
-Ngược lại, mã hóa token cũng **không tự tạo quyền truy cập**: người có bản sao của encrypted bearer access token vẫn có thể gửi **nguyên chuỗi ciphertext** đến Resource Server và được phục vụ nếu token còn hiệu lực và không bị ràng buộc người gửi. Vấn đề bảo vệ bí mật nội dung phải được giải quyết **cùng với** chữ ký/toàn vẹn, issuer, audience, scope, hạn token, lưu trữ, thu hồi và chống replay.
+Conversely, encrypting a token **does not by itself grant access**: someone holding a copy of an encrypted bearer access token can still send the **raw ciphertext string** to the Resource Server and be served if the token is still valid and not sender-constrained. Protecting content confidentiality must be addressed **together with** signatures/integrity, issuer, audience, scope, token lifetime, storage, revocation, and replay protection.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết **khi nào yêu cầu bảo mật dữ liệu trong claims** thực sự đòi hỏi JWE, khi nào đủ dùng **JWT ký kết hợp TLS**, **opaque token** hoặc **giảm lượng claims**.
-2. Phân biệt **Base64URL encoding, JWS signing, JWE authenticated encryption, HTTPS/TLS, mã hóa tại nơi lưu trữ** và **tokenization**.
-3. Phân tích **ai có thể nhìn thấy token**, ai có thể giải mã nó và dữ liệu nào vẫn lộ qua metadata hoặc bản ghi log.
-4. Giải thích các thành phần **JWE Compact**, `alg` quản lý khóa, `enc` mã hóa nội dung, `kid` chọn khóa recipient, IV, ciphertext, authentication tag.
-5. Thiết kế **nested JWT (sign then encrypt)** theo profile phù hợp và kiểm tra cả **JWE decryption/tag, JWS signature, token type, issuer, audience, expiry, scope**.
-6. Quản lý khóa giải mã/recipient với JWKS, KMS/HSM, vòng đời khóa, rotation và trường hợp khóa bị lộ.
-7. Chọn mô hình cho **OIDC encrypted ID token**, OAuth access token JWT/JWE/opaque, BFF và multi-resource/multi-tenant.
-8. Phòng chống **decryption oracle, algorithm downgrade, `zip` compression side channel, SSRF/key substitution, log leakage, ciphertext replay**.
-9. Xây dựng ví dụ HTTP, JSON, Java/Nimbus JOSE và cách tích hợp Spring Security theo đúng phạm vi khả năng, cùng ma trận kiểm thử.
+1. Identify **when data-protection requirements for claims** genuinely require JWE, and when **signed JWT combined with TLS**, **opaque tokens**, or **claim minimization** are sufficient.
+2. Distinguish **Base64URL encoding, JWS signing, JWE authenticated encryption, HTTPS/TLS, encryption at rest**, and **tokenization**.
+3. Analyze **who can see the token**, who can decrypt it, and what data still leaks via metadata or log records.
+4. Explain the components of **JWE Compact**, key management `alg`, content encryption `enc`, recipient key selector `kid`, IV, ciphertext, and authentication tag.
+5. Design a **nested JWT (sign then encrypt)** according to an appropriate profile and validate **JWE decryption/tag, JWS signature, token type, issuer, audience, expiry, and scope**.
+6. Manage decryption/recipient keys with JWKS, KMS/HSM, key lifecycle, rotation, and key compromise scenarios.
+7. Choose models for **OIDC encrypted ID tokens**, OAuth JWT/JWE/opaque access tokens, BFF, and multi-resource/multi-tenant architectures.
+8. Defend against **decryption oracle, algorithm downgrade, `zip` compression side channels, SSRF/key substitution, log leakage, and ciphertext replay**.
+9. Build HTTP, JSON, and Java/Nimbus JOSE examples and Spring Security integration within proper capability boundaries, along with a testing matrix.
 
-## 1. Confidentiality bảo vệ điều gì?
+## 1. What Does Confidentiality Protect?
 
-Trong bảo mật token, cần phân biệt **ba thuộc tính**:
+In token security, **three properties** must be distinguished:
 
-| Thuộc tính | Câu hỏi | Cơ chế thường dùng | Cơ chế không tự đáp ứng |
+| Property | Question | Common Mechanism | Mechanism That Does Not Suffice Alone |
 |---|---|---|---|
-| **Confidentiality** (bí mật) | Ai có thể đọc payload/claims? | JWE, opaque token + introspection, encryption tại nơi lưu trữ, TLS trên đường truyền. | JWS ký thuần, Base64URL. |
-| **Integrity / authenticity** (toàn vẹn/xác thực nguồn) | Token có bị sửa? Có do issuer đúng phát không? | JWS signature/MAC, authenticated encryption trong ngữ cảnh có ràng buộc trusted key/issuer, TLS cho kênh. | Chỉ encode Base64URL, claim tự khai. |
-| **Authorization** (phân quyền) | Principal/Client được làm gì trên resource nào? | Validate issuer/audience/type/scope, sender binding, quyền owner/tenant/object. | Chỉ verify JWS hoặc decrypt JWE. |
+| **Confidentiality** | Who can read the payload/claims? | JWE, opaque token + introspection, encryption at rest, TLS in transit. | Plain signed JWS, Base64URL. |
+| **Integrity / authenticity** | Was the token modified? Was it issued by the right issuer? | JWS signature/MAC, authenticated encryption in a context bound to a trusted key/issuer, TLS for the channel. | Base64URL encoding alone, self-asserted claims. |
+| **Authorization** | What can the Principal/Client do on which resource? | Validating issuer/audience/type/scope, sender binding, owner/tenant/object permissions. | Verifying JWS or decrypting JWE alone. |
 
-Ví dụ: một JWT access token dành cho `orders-api` có claim `scope=orders:read` và `sub=user-123`. Nếu Client gửi nó tới API qua HTTPS thì **người nghe lén mạng thông thường** không đọc token trên đường TLS, nhưng Client, proxy chấm dứt TLS, ứng dụng và bất kỳ ai giữ **bản sao token** vẫn có thể **decode** JWS payload.
+For example: a JWT access token intended for `orders-api` has claims `scope=orders:read` and `sub=user-123`. If the Client sends it to the API over HTTPS, **passive network eavesdroppers** cannot read the token on the TLS link, but the Client, TLS-terminating proxies, the application, and anyone holding **a copy of the token** can still **decode** the JWS payload.
 
-### Ba mục tiêu dễ bị gộp nhầm
+### Three Goals Often Conflated
 
 ~~~text
-Mục tiêu A: Không cho người nghe lén mạng đọc token
-  -> HTTPS/TLS và xác minh endpoint certificate.
+Goal A: Prevent network eavesdroppers from reading the token
+  -> HTTPS/TLS and endpoint certificate verification.
 
-Mục tiêu B: Không cho thành phần đang giữ chuỗi token
-           đọc email/PII/claims bên trong
-  -> Mã hóa payload JWE cho recipient được chỉ định,
-     hoặc dùng opaque token + tra cứu metadata trong backend.
+Goal B: Prevent a party holding the token string from
+        reading email/PII/claims inside
+  -> Encrypt the JWE payload for a designated recipient,
+     or use an opaque token + backend metadata lookup.
 
-Mục tiêu C: Không cho attacker dùng bản sao token như quyền truy cập
-  -> Giữ token bí mật, scope/audience/TTL, sender-constrained token,
-     revocation/RS policy và chống phát lại theo profile.
+Goal C: Prevent an attacker from using a copied token as access authority
+  -> Keep tokens confidential, enforce scope/audience/TTL, sender-constrained tokens,
+     revocation/RS policy, and profile-specific replay protection.
 ~~~
 
-**Mục tiêu B và C không đồng nhất.** JWE che payload với người không có khóa, nhưng một encrypted **bearer token** vẫn là credential có thể bị phát lại nguyên văn.
+**Goals B and C are not identical.** JWE hides the payload from parties without the key, but an encrypted **bearer token** is still a credential that can be replayed verbatim.
 
-## 2. JWT ký không phải JWT được mã hóa
+## 2. A Signed JWT Is Not an Encrypted JWT
 
 ### JWS Compact Serialization
 
-JWS Compact thường có **ba thành phần**:
+JWS Compact typically has **three parts**:
 
 ~~~text
 BASE64URL(protected_header)
@@ -62,7 +62,7 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Header minh họa:
+Illustrative header:
 
 ~~~json
 {
@@ -72,7 +72,7 @@ Header minh họa:
 }
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -85,11 +85,11 @@ Payload minh họa:
 }
 ~~~
 
-**Chữ ký bảo vệ payload khỏi bị sửa mà không bị phát hiện**, nếu verifier xác minh đúng thuật toán, khóa issuer và claims. Nó **không mã hóa** `sub`, `tenant_id` hay `scope`. Dữ liệu Base64URL chỉ là cách biểu diễn byte bằng ký tự URL-safe.
+**A signature protects the payload from undetected modification**, provided the verifier properly validates the algorithm, issuer key, and claims. It **does not encrypt** `sub`, `tenant_id`, or `scope`. Base64URL data is merely a representation of bytes using URL-safe characters.
 
 ### JWE Compact Serialization
 
-JWE Compact thông thường có **năm thành phần**:
+JWE Compact typically has **five parts**:
 
 ~~~text
 BASE64URL(protected_header)
@@ -103,44 +103,44 @@ BASE64URL(ciphertext)
 BASE64URL(authentication_tag)
 ~~~
 
-JWE cho phép người có **recipient decryption key** phù hợp giải mã nội dung, đồng thời kiểm tra authentication tag để phát hiện sửa đổi. JWE protected header vẫn có thể quan sát được dưới dạng Base64URL và phải được xem như input chưa tin cho tới khi các bước xác thực mã hóa hoàn tất.
+JWE allows a party holding the matching **recipient decryption key** to decrypt the contents while verifying the authentication tag to detect tampering. The JWE protected header remains observable in Base64URL form and must be treated as untrusted input until cryptographic verification steps succeed.
 
-### So sánh bằng hình dung
+### Visual Comparison
 
 ~~~mermaid
 flowchart LR
-    A["Claims gốc"] --> B["JWS: ký"]
-    B --> C["Có thể đọc payload; không tự sửa được nếu verify đúng"]
-    A --> D["JWE: mã hóa có xác thực"]
-    D --> E["Bên không có decryption key không đọc được payload"]
-    C --> F["Access control luôn cần validate claims/permissions"]
+    A["Original claims"] --> B["JWS: sign"]
+    B --> C["Payload readable; cannot be tampered with if verified properly"]
+    A --> D["JWE: authenticated encryption"]
+    D --> E["Parties without decryption key cannot read payload"]
+    C --> F["Access control always requires validating claims/permissions"]
     E --> F
 ~~~
 
-**Không lấy số dấu chấm làm cơ chế bảo mật duy nhất**: thư viện phải parse đúng JWS/JWE profile, từ chối định dạng khác với token contract, xử lý detached/nested/multi-recipient formats khi và chỉ khi profile cho phép.
+**Do not rely on dot count as the sole security check**: the library must parse according to the exact JWS/JWE profile, reject formats that violate the token contract, and handle detached/nested/multi-recipient formats if and only if the profile allows them.
 
-## 3. Khi nào token thực sự cần confidentiality?
+## 3. When Does a Token Truly Need Confidentiality?
 
-Không có quy tắc “mọi token phải mã hóa” hoặc “token đã ký không bao giờ cần mã hóa”. Xem **nội dung**, **những bên sẽ cầm token**, **vòng đời lưu trữ** và **nghĩa vụ riêng tư**.
+There is no rule stating "every token must be encrypted" or "signed tokens never need encryption." Examine the **contents**, **parties that will hold the token**, **storage lifecycle**, and **privacy obligations**.
 
-| Bối cảnh | Nguy cơ nếu JWT chỉ ký | Hướng thiết kế |
+| Context | Risk if JWT Is Only Signed | Design Direction |
 |---|---|---|
-| **JWT chứa email, thông tin tài khoản, định danh nhạy cảm** | Client/intermediary có thể đọc claim dù không có signing key. | **Giảm claims trước**; nếu vẫn phải giấu khỏi bên cầm chuỗi, dùng JWE/opaque và phân quyền recipient. |
-| **Access token đi qua nhiều tầng proxy/gateway** | Bên xử lý token có thể decode identity, role, tenant. | Chỉ đưa claims tối thiểu, tách trust domain, cân nhắc opaque hoặc JWE end-to-end đến đúng RS. |
-| **OIDC Client cần nhận ID token được mã hóa** | ID token chứa claims định danh đọc được với Client/điểm quan sát chuỗi. | Cấu hình **encrypted ID token** theo Client registration/OP hỗ trợ; ký rồi mã hóa theo profile. |
-| **Multi-tenant RS dùng claims phân vùng nội bộ** | Claim cấu trúc tổ chức, tenant hoặc data classification bị lộ. | Tối thiểu hóa claims; nếu dữ liệu bí mật cần tới RS, mã hóa cho đúng RS và enforce authorization. |
-| **Token có thể bị lưu ở telemetry/traces** | Payload JWS có thể bị giải mã về sau từ bản log bị lộ. | **Không log token** là kiểm soát trước tiên; JWE không miễn log redaction. |
-| **Backend BFF giữ token và browser chỉ có opaque session cookie** | Browser không cần biết token/claims. | BFF giữ token phía server, cookie `HttpOnly`; JWE có thể không cần trong trust domain này. |
-| **Token chỉ mang ID ngẫu nhiên, tra cứu server-side** | Chuỗi không tự lộ claims nội bộ. | Opaque token + secure storage/introspection; vẫn phải bảo vệ vì bearer token có giá trị truy cập. |
-| **Chỉ cần chống chỉnh sửa claims** | Không có yêu cầu giấu payload giữa các bên đang giữ token. | JWS signature, trusted issuer/audience/type, TLS và giảm claims. |
+| **JWT contains email, account info, sensitive identifiers** | Client/intermediary can read claims even without the signing key. | **Minimize claims first**; if still necessary to hide from string holders, use JWE/opaque and restrict recipients. |
+| **Access token traverses multiple proxy/gateway layers** | Token-handling parties can decode identity, role, tenant. | Include only minimal claims, separate trust domains, consider opaque or end-to-end JWE to the exact RS. |
+| **OIDC Client needs to receive an encrypted ID token** | ID token contains identity claims readable by the Client/string observers. | Configure an **encrypted ID token** per Client registration/OP support; sign then encrypt per profile. |
+| **Multi-tenant RS uses internal partitioning claims** | Claims exposing organizational structure, tenant, or data classification leak. | Minimize claims; if confidential data must reach the RS, encrypt for that RS and enforce authorization. |
+| **Token may be captured in telemetry/traces** | JWS payload can be decoded later from leaked logs. | **Never logging tokens** is the primary control; JWE does not exempt log redaction. |
+| **Backend BFF holds tokens and browser only holds opaque session cookie** | Browser does not need to know tokens/claims. | BFF keeps tokens server-side with `HttpOnly` cookie; JWE may not be needed within this trust domain. |
+| **Token carries only a random ID, looked up server-side** | String does not inherently expose internal claims. | Opaque token + secure storage/introspection; still must be protected since a bearer token grants access. |
+| **Only tamper resistance for claims is needed** | No requirement to hide payload among parties holding the token. | JWS signature, trusted issuer/audience/type, TLS, and claim minimization. |
 
-### Câu hỏi quyết định quan trọng nhất
+### The Most Important Decision Question
 
-> Có bên nào **buộc phải giữ/chuyển tiếp chuỗi token nhưng không được phép biết một hoặc nhiều claims bên trong** không?
+> Is there any party that **must hold/forward the token string yet must not be allowed to learn one or more claims inside it**?
 
-Nếu có, hãy xét **JWE cho recipient được chỉ định** hoặc **opaque/reference token**. Nếu không, một **JWS với claims tối thiểu**, TTL hợp lý và TLS có thể đủ cho yêu cầu confidentiality còn lại của hệ thống. Đây là quyết định theo threat model chứ không phải mặc định của chuẩn OAuth 2.0.
+If yes, consider **JWE for the designated recipient** or an **opaque/reference token**. If no, a **JWS with minimal claims**, reasonable TTL, and TLS may satisfy the system's remaining confidentiality requirements. This is a threat-model decision, not a default of the OAuth 2.0 specification.
 
-## 4. Threat modeling: ai nhìn thấy chuỗi token?
+## 4. Threat Modeling: Who Sees the Token String?
 
 ~~~mermaid
 sequenceDiagram
@@ -149,89 +149,89 @@ sequenceDiagram
     participant AS as Authorization Server
     participant G as API Gateway
     participant RS as Resource Server
-    AS-->>C: Trả access token (JWS, JWE hoặc opaque)
+    AS-->>C: Issue access token (JWS, JWE, or opaque)
     C->>G: HTTPS Authorization: Bearer token
-    G->>RS: Forward token qua kênh được bảo vệ
-    RS->>RS: Xác thực token, kiểm tra aud/scope và dữ liệu
-    RS-->>C: Response đã được phép
-    C-->>B: Dữ liệu tối thiểu cần hiển thị
-    Note over C,RS: Ai có token JWS có thể decode claims; JWE giới hạn người đọc payload theo recipient key
+    G->>RS: Forward token over protected channel
+    RS->>RS: Validate token, check aud/scope and data
+    RS-->>C: Authorized response
+    C-->>B: Minimal data needed for display
+    Note over C,RS: Anyone with a JWS token can decode claims; JWE restricts payload readers via recipient key
 ~~~
 
-Một token có thể xuất hiện tại:
+A token may appear at:
 
-- **AS**: nơi tạo claims, ký/mã hóa và lưu refresh/grant state.
-- **Client**: nơi nhận, lưu, chuyển access token; nếu là SPA direct token, JavaScript có thể nhìn thấy token.
-- **BFF/gateway/proxy**: điểm kết thúc TLS, auth interceptors, tracing, HTTP access logs.
-- **RS**: bên thực sự kiểm tra token và quyết định quyền truy cập API.
-- **Browser extension, malware, XSS, crash dump, backup, debug tooling**: các kênh rò rỉ ngoài thiết kế.
+- **AS**: where claims are constructed, signed/encrypted, and refresh/grant state is stored.
+- **Client**: where access tokens are received, stored, and forwarded; for an SPA handling tokens directly, JavaScript can inspect the token.
+- **BFF/gateway/proxy**: TLS termination points, auth interceptors, tracing, HTTP access logs.
+- **RS**: the party that actually validates the token and makes API access decisions.
+- **Browser extensions, malware, XSS, crash dumps, backups, debug tooling**: out-of-design leakage channels.
 
-Mã hóa nội dung cho RS **không làm biến mất bản sao token** tại Client/gateway. Những bên đó có thể không đọc claims, nhưng vẫn có thể **gửi lại** chuỗi bearer token hoặc làm lộ nó.
+Encrypting contents for the RS **does not eliminate copies of the token** at the Client/gateway. Those parties may be unable to read the claims, yet can still **resend** or leak the bearer token string.
 
-### Phân loại dữ liệu trước khi nhét vào token
+### Classifying Data Before Putting It into a Token
 
-| Dữ liệu | Có nên nhét vào access token? | Lưu ý |
+| Data | Should It Go into an Access Token? | Notes |
 |---|---|---|
-| `iss`, `aud`, `exp`, `iat`, `client_id` | Thường cần theo token profile. | Không nên coi các trường này là dữ liệu hoàn toàn bí mật; cần validate. |
-| `scope`, authority tối thiểu | Khi RS cần ra quyết định. | Không đưa toàn bộ ACL hay tất cả chức danh ngoài nhu cầu. |
-| `sub` dạng định danh opaque/pairwise | Có thể cần. | Hạn chế dùng email/số giấy tờ làm subject công khai. |
-| Email, số điện thoại, địa chỉ | Thường **không cần** trong access token API. | Dùng UserInfo/backend query với authorization hoặc profile riêng. |
-| Số thẻ, medical records, mật khẩu, client secret | **Không đưa vào token** như giải pháp mặc định. | Mã hóa cũng không biến token thành nơi lưu secrets thích hợp. |
-| Tenant/organization metadata | Chỉ claim cần thiết. | Nếu nhạy cảm, đánh giá minimization, opaque/JWE; RS vẫn kiểm tra quyền tenant. |
-| Full object permissions | Tránh nếu thay đổi thường xuyên hoặc kích thước lớn. | Trạng thái quyền có thể cũ trước `exp`; RS cần object-level checks. |
+| `iss`, `aud`, `exp`, `iat`, `client_id` | Usually required by token profile. | Should not be treated as strictly secret fields; must be validated. |
+| `scope`, minimal authority | When RS needs it for decisions. | Do not include the entire ACL or every job title unnecessarily. |
+| Opaque/pairwise `sub` identifier | May be needed. | Avoid using email/national ID numbers as a public subject. |
+| Email, phone number, address | Usually **not needed** in an API access token. | Use UserInfo/backend query with authorization or a dedicated profile. |
+| Card numbers, medical records, passwords, client secrets | **Do not put in tokens** as a default solution. | Even encryption does not turn a token into a suitable secret store. |
+| Tenant/organization metadata | Only necessary claims. | If sensitive, evaluate minimization, opaque/JWE; RS still checks tenant permissions. |
+| Full object permissions | Avoid if frequently changing or large. | Permission state can become stale before `exp`; RS needs object-level checks. |
 
-**Nguyên tắc đầu tiên là data minimization, không phải mã hóa mọi thứ rồi đưa thêm dữ liệu vào token.**
+**The first principle is data minimization, not encrypting everything and stuffing more data into tokens.**
 
-## 5. TLS, encryption at rest và JWE bảo vệ các ranh giới khác nhau
+## 5. TLS, Encryption at Rest, and JWE Protect Different Boundaries
 
-| Lớp bảo vệ | Điều nó che giấu | Điều nó không tự che giấu |
+| Protection Layer | What It Hides | What It Does Not Hide Alone |
 |---|---|---|
-| **TLS từ Client tới gateway/RS** | Nội dung HTTP khi đi qua đoạn kết nối TLS. | Gateway kết thúc TLS nhìn thấy request và bearer token. |
-| **mTLS** | Bảo vệ kênh và xác thực client certificate theo cấu hình. | Không tự mã hóa nội dung JWT cho bên cầm token; không tự enforce certificate-bound access token. |
-| **Database/disk encryption** | Dữ liệu lưu ở thiết bị/tầng storage khi không có key. | Ứng dụng/query/log được cấp quyền đọc dữ liệu đã giải mã. |
-| **JWE encrypted token** | Payload JWE với bên **không có recipient decryption key**. | Header metadata, token length, traffic patterns; không chống phát lại bearer. |
-| **Opaque token + introspection** | Claims không hiển thị từ chuỗi token ngẫu nhiên. | Người cầm chuỗi có thể trình token nếu cơ chế bearer cho phép. |
-| **JWS signed token** | Không che giấu payload; bảo đảm tính toàn vẹn/xác thực nguồn khi verify đúng. | PII trong payload đọc được ngay. |
+| **TLS from Client to gateway/RS** | HTTP contents while traversing the TLS hop. | A TLS-terminating gateway sees the request and bearer token. |
+| **mTLS** | Protects the channel and authenticates the client certificate as configured. | Does not encrypt JWT contents for token holders; does not automatically enforce certificate-bound access tokens. |
+| **Database/disk encryption** | Data at rest on the storage device/layer without the key. | Applications/queries/logs authorized to read decrypted data. |
+| **JWE encrypted token** | JWE payload from parties **without the recipient decryption key**. | Header metadata, token length, traffic patterns; does not prevent bearer replay. |
+| **Opaque token + introspection** | Claims are not visible from the random token string. | Anyone holding the string can present it if bearer semantics allow. |
+| **JWS signed token** | Does not hide payload; ensures integrity/origin authenticity when verified properly. | PII in payload is immediately readable. |
 
-### Ví dụ TLS termination
+### TLS Termination Example
 
 ~~~text
 Browser --HTTPS--> Gateway --HTTPS--> Orders API
 
 JWT JWS:
-  Gateway có thể decode claims trong access token.
+  Gateway can decode claims in the access token.
 
 JWT JWE (recipient Orders API):
-  Gateway chỉ thấy JWE header/ciphertext nếu không có key.
-  Orders API có private key để decrypt.
+  Gateway only sees JWE header/ciphertext if it lacks the key.
+  Orders API has the private key to decrypt.
 
-Nhưng Gateway vẫn có thể:
-  forward ciphertext token;
-  ghi nguyên token vào log nếu config sai;
-  replay bearer token trong ngữ cảnh token hợp lệ.
+However, Gateway can still:
+  forward the ciphertext token;
+  write the raw token to logs if misconfigured;
+  replay the bearer token while the token remains valid.
 ~~~
 
-**Chọn JWE không cho phép tắt TLS**. OAuth bearer token, client authentication và revocation/introspection vẫn yêu cầu HTTPS/TLS theo profile và bảo vệ đường truyền.
+**Choosing JWE does not allow turning off TLS.** OAuth bearer tokens, client authentication, and revocation/introspection still require HTTPS/TLS per profile and for transport protection.
 
-## 6. JWE hoạt động như thế nào?
+## 6. How Does JWE Work?
 
-JWE dùng cơ chế **key management** để có Content Encryption Key (CEK), sau đó dùng **content encryption có xác thực** (AEAD hoặc cơ chế authenticated encryption do JOSE hỗ trợ) bảo vệ plaintext. Với **JWE Compact Serialization**, năm thành phần được ngăn bằng dấu chấm.
+JWE uses a **key management** mechanism to obtain a Content Encryption Key (CEK), then uses **authenticated content encryption** (AEAD or a JOSE-supported authenticated encryption scheme) to protect the plaintext. In **JWE Compact Serialization**, five components are separated by dots.
 
 ~~~mermaid
 flowchart TD
-    P["Plaintext JWT hoặc dữ liệu cần mã hóa"] --> E["Authenticated content encryption (enc)"]
-    K["CEK theo key-management algorithm (alg)"] --> E
+    P["Plaintext JWT or data to encrypt"] --> E["Authenticated content encryption (enc)"]
+    K["CEK via key-management algorithm (alg)"] --> E
     H["Protected header alg / enc / kid"] --> A["Additional Authenticated Data"]
     A --> E
     E --> C["Ciphertext + authentication tag + IV"]
-    K --> EK["Encrypted key hoặc key-agreement output"]
-    C --> J["JWE Compact (5 phần)"]
+    K --> EK["Encrypted key or key-agreement output"]
+    C --> J["JWE Compact (5 parts)"]
     EK --> J
     H --> J
-    J --> D["Recipient decrypt + verify tag theo trusted key/policy"]
+    J --> D["Recipient decrypts + verifies tag per trusted key/policy"]
 ~~~
 
-### Protected header minh họa
+### Illustrative Protected Header
 
 ~~~json
 {
@@ -242,72 +242,72 @@ flowchart TD
 }
 ~~~
 
-| Header | Vai trò | Lưu ý |
+| Header | Role | Notes |
 |---|---|---|
-| **`alg`** | Thuật toán key management/CEK protection, ví dụ `RSA-OAEP-256`. | **Khác** `alg=RS256` dùng ký JWS. |
-| **`enc`** | Thuật toán content encryption, ví dụ `A256GCM`. | Phải được allowlist đúng profile, không chọn tùy header. |
-| **`kid`** | Gợi ý chọn recipient decryption key trong key store thích hợp. | Không phải bằng chứng key thuộc issuer tin cậy. |
-| **`cty`** | Content type, ví dụ `JWT` cho nested JWT theo profile. | Không thay kiểm tra inner JWS/type/claims. |
-| **`zip`** | Tùy chọn nén plaintext trước mã hóa khi hỗ trợ. | Cần đánh giá compression side-channel; mặc định không bật. |
+| **`alg`** | Key management/CEK protection algorithm, e.g., `RSA-OAEP-256`. | **Different** from `alg=RS256` used for JWS signing. |
+| **`enc`** | Content encryption algorithm, e.g., `A256GCM`. | Must be allowlisted per profile, not chosen arbitrarily from the header. |
+| **`kid`** | Hint to select the recipient decryption key in the appropriate key store. | Not proof that the key belongs to a trusted issuer. |
+| **`cty`** | Content type, e.g., `JWT` for nested JWT per profile. | Does not replace validating inner JWS/type/claims. |
+| **`zip`** | Optional plaintext compression before encryption when supported. | Requires evaluating compression side channels; disabled by default. |
 
-### Về `encrypted_key`
+### About `encrypted_key`
 
-Với `RSA-OAEP-256`, CEK có thể được mã hóa bằng public key recipient; private key recipient dùng giải mã CEK. Nhưng **không phải mọi JWE `alg` tạo encrypted_key nonempty**: chẳng hạn `dir` hoặc một số dạng key agreement trực tiếp có thể để phần đó rỗng theo chuẩn. Không dùng số byte của phần này để quyết định token có hợp lệ; thư viện JOSE phải parse đúng thuật toán/profile.
+With `RSA-OAEP-256`, the CEK can be encrypted using the recipient's public key; the recipient's private key is used to decrypt the CEK. However, **not every JWE `alg` produces a non-empty `encrypted_key`**: for example, `dir` or certain direct key-agreement modes leave that part empty per the specification. Do not use the byte length of this part to decide token validity; the JOSE library must parse according to the exact algorithm/profile.
 
-### GCM authentication tag có ý nghĩa gì?
+### What Does the GCM Authentication Tag Mean?
 
-AES-GCM bảo vệ tính bí mật và phát hiện sửa đổi ciphertext/AAD dưới **CEK** đúng, nếu nonce/key usage và các giả định được tuân thủ. Header protected được đưa vào **authenticated data** trong JWE Compact; vì thế attacker không thể đổi `alg`, `enc`, `kid` mà vẫn giữ tag hợp lệ một cách tùy ý.
+AES-GCM protects confidentiality and detects modification of ciphertext/AAD under the correct **CEK**, provided nonce/key usage and assumptions are respected. The protected header is included in **authenticated data** in JWE Compact; thus an attacker cannot arbitrarily alter `alg`, `enc`, or `kid` while keeping a valid tag.
 
-Tuy vậy, **trước khi tag được verify**, không tin các giá trị header; chúng chỉ được dùng để chọn **trong allowlist/recipient keys đã đăng ký**.
+Nevertheless, **before the tag is verified**, do not trust header values; use them only to select **from registered recipient keys/allowlists**.
 
-## 7. Các lựa chọn JWE `alg` và `enc`
+## 7. JWE `alg` and `enc` Choices
 
-### `alg`: quản lý khóa
+### `alg`: Key Management
 
-| Thuật toán JOSE | Ý nghĩa khái quát | Lưu ý triển khai |
+| JOSE Algorithm | General Meaning | Implementation Notes |
 |---|---|---|
-| **`RSA-OAEP-256`** | Mã hóa/bao bọc CEK cho recipient có RSA public key. | Chọn key size/security policy thích hợp; recipient giữ private key. |
-| **`ECDH-ES`** | Thỏa thuận khóa elliptic-curve trực tiếp theo profile. | Phải kiểm tra curve, ephemeral public key, key derivation. |
-| **`ECDH-ES+A256KW`** | ECDH-ES sinh key-encryption key để wrap CEK. | Format/curve/KDF/recipient support phải phù hợp. |
-| **`dir`** | CEK được dùng trực tiếp từ khóa đối xứng đã chia sẻ theo cơ chế. | Không công bố shared secret; phân phối/rotate khó trong môi trường nhiều bên. |
-| **`A256KW`** | AES Key Wrap bảo vệ CEK. | Cần key-encryption key bí mật và quản lý vòng đời riêng. |
+| **`RSA-OAEP-256`** | Encrypts/wraps the CEK for a recipient with an RSA public key. | Choose appropriate key size/security policy; recipient holds the private key. |
+| **`ECDH-ES`** | Direct elliptic-curve key agreement per profile. | Must validate curve, ephemeral public key, and key derivation. |
+| **`ECDH-ES+A256KW`** | ECDH-ES derives a key-encryption key to wrap the CEK. | Format/curve/KDF/recipient support must align. |
+| **`dir`** | CEK is used directly from a pre-shared symmetric key per mechanism. | Never publish the shared secret; distribution/rotation is harder across many parties. |
+| **`A256KW`** | AES Key Wrap protects the CEK. | Requires a secret key-encryption key and separate lifecycle management. |
 
-`RSA1_5` (RSAES-PKCS1-v1_5) xuất hiện trong registry lịch sử nhưng mang rủi ro **padding-oracle/decryption-oracle** nếu triển khai yếu. Đối với thiết kế mới, ưu tiên thuật toán key management hiện đại được profile/policy chấp thuận, không bật `RSA1_5` để tăng “tương thích” vô điều kiện.
+`RSA1_5` (RSAES-PKCS1-v1_5) appears in the historical registry but carries **padding-oracle/decryption-oracle** risks if weakly implemented. For new designs, prefer modern key-management algorithms approved by profile/policy and do not enable `RSA1_5` unconditionally for "compatibility."
 
-### `enc`: mã hóa nội dung có xác thực
+### `enc`: Authenticated Content Encryption
 
-| Thuật toán JOSE | Vai trò | Cẩn trọng |
+| JOSE Algorithm | Role | Cautions |
 |---|---|---|
-| **`A128GCM`** | AES-GCM 128-bit CEK. | Quản lý nonce/IV an toàn; tag phải được verify. |
-| **`A256GCM`** | AES-GCM 256-bit CEK. | CSPRNG/non-reuse nonce theo scheme; key management an toàn. |
-| **`A128CBC-HS256`** | AES-CBC kết hợp HMAC theo đặc tả JWE, không phải CBC đơn thuần. | Không tự lắp CBC/HMAC hoặc bỏ MAC; chỉ dùng nếu profile/implementation phù hợp. |
-| **`A256CBC-HS512`** | AES-CBC kết hợp HMAC theo JWA profile. | Cẩn trọng side channels và thông điệp lỗi; cân nhắc AEAD như GCM khi phù hợp. |
+| **`A128GCM`** | AES-GCM 128-bit CEK. | Safe nonce/IV management; tag must be verified. |
+| **`A256GCM`** | AES-GCM 256-bit CEK. | CSPRNG/non-reused nonce per scheme; secure key management. |
+| **`A128CBC-HS256`** | AES-CBC combined with HMAC per JWE specification, not plain CBC. | Never hand-assemble CBC/HMAC or omit MAC; use only if profile/implementation is sound. |
+| **`A256CBC-HS512`** | AES-CBC combined with HMAC per JWA profile. | Watch for side channels and error messages; consider AEAD like GCM where suitable. |
 
-### Tránh tự tạo “JWT encryption algorithm”
+### Avoid Inventing a Custom "JWT Encryption Algorithm"
 
-Không nên:
+Do not do:
 
 ~~~text
 base64(plaintext + shared_secret)
 AES-ECB(secret, jwt)
-encrypt(jwt) rồi bỏ authentication tag
-AES-CBC với fixed IV và không xác thực ciphertext
-JWS signature bị coi là "encryption"
+encrypt(jwt) and drop the authentication tag
+AES-CBC with a fixed IV and unauthenticated ciphertext
+JWS signature treated as "encryption"
 ~~~
 
-**Dùng thư viện JOSE đã được kiểm thử**, cấu hình rõ `alg`/`enc` và key type/length. Không viết lại crypto primitives hoặc dựng ciphertext format tùy hứng.
+**Use a vetted JOSE library**, explicitly configuring `alg`/`enc` and key type/length. Do not reimplement crypto primitives or invent ad-hoc ciphertext formats.
 
-## 8. JWE che nội dung, không che mọi metadata
+## 8. JWE Hides Contents, Not All Metadata
 
-JWE Compact protected header thường **không được mã hóa**. Người nhìn thấy chuỗi JWE vẫn có thể suy:
+The JWE Compact protected header is typically **unencrypted**. Anyone observing the JWE string can still infer:
 
-- Token là JWE, có bao nhiêu phân đoạn; `alg`, `enc`, `kid` nếu đặt trong protected header.
-- Kích thước tương đối của ciphertext, từ đó có thể suy **độ dài plaintext** gần đúng.
-- Thời điểm token được phát/gửi, tần suất request và endpoint sử dụng.
-- Nơi xuất hiện token trong log/telemetry nếu ứng dụng cấu hình sai.
-- Một số metadata protocol ở HTTP/TLS hoặc gateway đã được cấp quyền quan sát.
+- That the token is a JWE, how many segments it has, and `alg`, `enc`, and `kid` if placed in the protected header.
+- The approximate size of the ciphertext, from which approximate **plaintext length** can be inferred.
+- When the token was issued/sent, request frequency, and endpoints used.
+- Where the token appears in logs/telemetry if the application is misconfigured.
+- Certain protocol metadata at HTTP/TLS or gateways authorized to inspect traffic.
 
-### Tránh PII trong header
+### Avoid PII in Headers
 
 ~~~json
 {
@@ -317,31 +317,31 @@ JWE Compact protected header thường **không được mã hóa**. Người nh
 }
 ~~~
 
-Đây là **anti-pattern**: dù payload được mã hóa, `kid` đã làm lộ email. Chọn identifier khóa **opaque**, không chứa user/account/tenant secrets không cần thiết. Nếu có thông tin multi-tenant nhạy cảm, đừng tự nhét vào unencrypted JOSE header rồi tin rằng JWE đã giấu toàn bộ.
+This is an **anti-pattern**: even though the payload is encrypted, `kid` leaks the email address. Choose **opaque** key identifiers without unnecessary user/account/tenant secrets. If sensitive multi-tenant metadata exists, do not stuff it into an unencrypted JOSE header assuming JWE hides everything.
 
-### Compression side channel
+### Compression Side Channels
 
-Nếu nén plaintext có **attacker-controlled data** gần secrets trước khi mã hóa, độ dài ciphertext có thể tiết lộ tương quan về secrets trong một số threat models. Vì vậy:
+If plaintext containing **attacker-controlled data** near secrets is compressed before encryption, ciphertext length can leak correlations about secrets under certain threat models. Therefore:
 
-- Không bật `zip` chỉ để giảm token size khi chưa đánh giá rò rỉ độ dài.
-- Tránh trộn bí mật và input attacker trong cùng compression context.
-- Nếu cần tối ưu kích thước, **giảm claims/đổi opaque token** thường rõ ràng hơn.
-- Giới hạn kích thước message sau giải nén để chống decompression bombs nếu profile cho nén.
+- Do not enable `zip` merely to shrink token size without assessing length leakage.
+- Avoid mixing secrets and attacker input in the same compression context.
+- If size optimization is needed, **minimizing claims or switching to opaque tokens** is usually cleaner.
+- Cap decompressed message size to prevent decompression bombs if the profile permits compression.
 
-## 9. Khi nào chọn opaque token thay JWE?
+## 9. When to Choose Opaque Tokens Instead of JWE?
 
-**Opaque access token** thường chỉ là một chuỗi ngẫu nhiên không mang claims đọc được. RS có thể hỏi AS qua **RFC 7662 Token Introspection** hoặc tra trạng thái đáng tin theo hợp đồng.
+An **opaque access token** is typically a random string carrying no readable claims. The RS can query the AS via **RFC 7662 Token Introspection** or look up trusted state per contract.
 
 ~~~text
-Client giữ:
+Client holds:
   access_token = "opaque_random_value"
 
 Resource Server:
   POST /introspect token=<OPAQUE_ACCESS_TOKEN>
-  AS (sau RS authentication/authorization) trả active, aud, scope, sub...
+  AS (after RS authentication/authorization) returns active, aud, scope, sub...
 ~~~
 
-### Ví dụ introspection response
+### Example Introspection Response
 
 ~~~json
 {
@@ -355,73 +355,73 @@ Resource Server:
 }
 ~~~
 
-**Bên Client chỉ thấy chuỗi opaque, không phải claims.** Tuy nhiên một RS có quyền gọi introspection vẫn có thể xem metadata được AS trả; phải cấp quyền RS phù hợp và tránh trả thông tin ngoài nhu cầu.
+**The Client only sees an opaque string, not claims.** However, an RS authorized to call introspection can still view the metadata returned by the AS; RS permissions must be scoped appropriately and avoid returning unnecessary data.
 
-### So sánh lựa chọn
+### Comparing Options
 
-| Tiêu chí | JWS access token | JWE/nested JWT access token | Opaque access token |
+| Criterion | JWS Access Token | JWE/Nested JWT Access Token | Opaque Access Token |
 |---|---|---|---|
-| Claims trong chuỗi đọc được bởi người có token? | **Có** với JWS payload thông thường. | **Không**, nếu mã hóa đúng và không có key. | **Không có claims đọc trực tiếp** từ chuỗi ngẫu nhiên. |
-| RS tự verify offline? | Thường có với public JWKS. | Có thể nếu RS có decryption key và các verification keys cần thiết. | Thường cần introspection/lookup. |
-| Độ phức tạp khóa | Signing key/JWKS. | Signing và encryption/recipient keys, thêm key lifecycle. | Token state/introspection server và quyền hỏi. |
-| Thu hồi nhanh | Cần denylist/state hoặc TTL ngắn nếu offline. | **Tương tự** nếu RS tự decrypt/verify offline. | Có thể qua introspection/state, tùy cache latency. |
-| Token size | Thường ngắn hơn JWE tương đương. | Thường dài hơn do encrypted key, IV, tag và nested token. | Thường ngắn, độ dài tùy thiết kế. |
-| Đối tượng cầm token có thể replay? | Có nếu bearer và chưa bị chặn. | **Có**, ciphertext vẫn là bearer credential. | **Có**, chuỗi opaque vẫn là bearer credential. |
+| Are claims in the string readable by a token holder? | **Yes**, with standard JWS payload. | **No**, if properly encrypted and key is absent. | **No readable claims** from the random string. |
+| Can RS verify offline? | Typically yes with public JWKS. | Possible if RS has the decryption key and required verification keys. | Typically requires introspection/lookup. |
+| Key complexity | Signing key/JWKS. | Signing and encryption/recipient keys, plus key lifecycle. | Token state/introspection server and caller credentials. |
+| Rapid revocation | Needs denylist/state or short TTL if offline. | **Similar** if RS decrypts/verifies offline. | Possible via introspection/state, subject to cache latency. |
+| Token size | Usually shorter than equivalent JWE. | Usually longer due to encrypted key, IV, tag, and nested token. | Usually short, length by design. |
+| Can a party holding the token replay it? | Yes if bearer and unblocked. | **Yes**, ciphertext is still a bearer credential. | **Yes**, opaque string is still a bearer credential. |
 
-**Nếu mục tiêu duy nhất là không tiết lộ claims cho Client**, opaque token có thể đơn giản hơn JWE khi RS/AS đã hỗ trợ introspection và tradeoff network/availability chấp nhận được.
+**If the sole goal is preventing the Client from reading claims**, an opaque token can be simpler than JWE when RS/AS already support introspection and the network/availability tradeoffs are acceptable.
 
-## 10. Đừng để JWT trở thành kho chứa PII
+## 10. Do Not Turn JWTs into a PII Warehouse
 
-Ngay cả JWE cũng không nên thành nơi lưu hồ sơ người dùng đầy đủ:
+Even a JWE should not become storage for a full user profile:
 
 ~~~text
-Access token chỉ cần:
-  iss, aud, sub, exp, scope tối thiểu
-  (và claims khác theo access-token profile)
+Access token only needs:
+  iss, aud, sub, exp, minimal scope
+  (and other claims per the access-token profile)
 
-Không cần:
-  danh sách 2000 đơn hàng
-  địa chỉ thanh toán đầy đủ
-  số định danh cá nhân
-  toàn bộ chính sách RBAC/ACL của tổ chức
-  refresh token hoặc client secret lồng vào claims
+Not needed:
+  list of 2,000 orders
+  full billing address
+  national ID numbers
+  entire organizational RBAC/ACL policy
+  refresh token or client secret nested inside claims
 ~~~
 
-### Rủi ro của claims chứa dữ liệu động
+### Risks of Claims Containing Dynamic Data
 
-Claims được chụp tại thời điểm phát hành. Dù được mã hóa, một role/permission hoặc tenancy claim có thể **lỗi thời** trước thời điểm `exp` khi user bị đổi quyền. Resource Server phải kiểm tra chính sách cấp quyền phù hợp, đặc biệt với nghiệp vụ nhạy cảm.
+Claims are captured at issuance time. Even when encrypted, a role/permission or tenancy claim can become **stale** before `exp` when a user's privileges change. The Resource Server must enforce current authorization policies, especially for sensitive operations.
 
-### Mẫu thiết kế
+### Design Pattern
 
 ~~~text
 Access token:
-  subject opaque
-  audience một API
-  scope tối thiểu
-  thời hạn ngắn
+  opaque subject
+  single-API audience
+  minimal scope
+  short lifetime
   optional grant/version identifier
 
 Resource Server:
   verify token
-  kiểm tra owner/tenant/object trong backend
-  chỉ truy vấn PII cần thiết sau khi authorization cho phép
+  check owner/tenant/object in backend
+  query only necessary PII after authorization succeeds
 ~~~
 
-Đây là chiến lược **data minimization + least privilege**, thường đem lại lợi ích cả khi **không dùng JWE**.
+This is the **data minimization + least privilege** strategy, which generally pays off even when **JWE is not used**.
 
-## 11. Nested JWT: ký trước, mã hóa sau
+## 11. Nested JWT: Sign First, Encrypt Second
 
-Nếu một bên cần **cả** xác minh token do issuer đáng tin phát hành **và** giấu nội dung khỏi người không phải recipient, kiến trúc phổ biến là:
+If a party needs **both** to verify that a token was issued by a trusted issuer **and** to hide contents from non-recipients, the common architecture is:
 
-1. AS/OP tạo claims đúng profile.
-2. AS/OP tạo **JWS** bằng **private signing key của issuer**.
-3. AS/OP lấy **public encryption key của recipient đã đăng ký**.
-4. AS/OP tạo **JWE** chứa toàn bộ JWS dưới dạng plaintext cần mã hóa.
-5. Recipient dùng private decryption key, kiểm tra JWE tag và nhận lại **inner JWS**.
-6. Recipient **verify JWS signature** bằng public signing key của issuer đáng tin.
-7. Recipient **validate token profile, issuer, audience, thời gian, nonce/scope** và các quy tắc cần thiết.
+1. AS/OP constructs claims per profile.
+2. AS/OP creates a **JWS** using the **issuer's private signing key**.
+3. AS/OP retrieves the **registered recipient's public encryption key**.
+4. AS/OP builds a **JWE** containing the entire JWS as the plaintext to encrypt.
+5. Recipient uses its private decryption key, checks the JWE tag, and recovers the **inner JWS**.
+6. Recipient **verifies the JWS signature** using the trusted issuer's public signing key.
+7. Recipient **validates token profile, issuer, audience, timestamps, nonce/scope**, and required rules.
 
-### Sơ đồ
+### Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -440,16 +440,16 @@ sequenceDiagram
     C-->>AS: Processing outcome (logical)
 ~~~
 
-### Hai khóa không được nhầm
+### Two Keys That Must Not Be Confused
 
-| Lớp | Private key thuộc ai? | Public key dùng ở đâu? | `kid` ở đâu? |
+| Layer | Who Owns the Private Key? | Where Is the Public Key Used? | What Is `kid` For? |
 |---|---|---|---|
-| **Inner JWS ký** | Issuer/AS/OP. | Recipient verifier lấy từ trusted **issuer JWKS**. | Inner JWS header chọn **signing key AS**. |
-| **Outer JWE mã hóa** | Recipient giữ **private decryption key**. | Issuer lấy từ **recipient/client key registration**. | Outer JWE header chọn **recipient encryption key**. |
+| **Inner JWS signing** | Issuer/AS/OP. | Recipient verifier fetches from trusted **issuer JWKS**. | Inner JWS header selects **AS signing key**. |
+| **Outer JWE encryption** | Recipient holds the **private decryption key**. | Issuer retrieves from **recipient/client key registration**. | Outer JWE header selects **recipient encryption key**. |
 
-**Lý do phải verify inner signature:** nếu public encryption key của recipient được công bố, **bất kỳ ai có public key cũng có thể tạo một JWE hợp lệ về mặt mã hóa** cho recipient. Decrypt và tag-verify thành công **không tự chứng minh rằng AS đã phát token đó**. JWS bên trong phải cung cấp xác thực issuer theo hợp đồng.
+**Why inner signature verification is mandatory:** if the recipient's public encryption key is published, **anyone with that public key can construct a cryptographically valid JWE** for the recipient. Successful decryption and tag verification **do not prove the AS issued that token**. The inner JWS must provide issuer authentication per contract.
 
-### Header và cấu trúc
+### Headers and Structure
 
 Inner JWS header:
 
@@ -472,17 +472,17 @@ Outer JWE protected header:
 }
 ~~~
 
-`cty=JWT` biểu thị nội dung nested JWT theo cách dùng JOSE, nhưng **không có quyền thay thế kiểm tra định dạng và chữ ký thực tế**. Nếu profile yêu cầu signed + encrypted, một JWE plaintext chỉ chứa unsigned claims phải bị từ chối.
+`cty=JWT` indicates nested JWT content per JOSE convention, but **cannot substitute for actual format and signature checks**. If the profile requires signed + encrypted, a JWE plaintext containing only unsigned claims must be rejected.
 
-### Thứ tự và profile
+### Ordering and Profile
 
-JWS và JWE cho phép các bố cục khác nhau tùy giao thức. **Ký rồi mã hóa** là mô hình thường được dùng và là cách OIDC mô tả encrypted ID token. Không tự giả định mọi ứng dụng/JWT phải nested theo thứ tự này; cần theo **profile/registration thực tế**, xác minh đúng mọi lớp.
+JWS and JWE allow different compositions depending on protocol. **Sign then encrypt** is the commonly used model and is how OIDC describes encrypted ID tokens. Do not assume every application/JWT must nest in this order; follow the **actual profile/registration** and verify every required layer properly.
 
-## 12. OIDC encrypted ID token
+## 12. OIDC Encrypted ID Token
 
-OpenID Connect có thể hỗ trợ **ID token được mã hóa** khi Relying Party đăng ký các thuật toán phù hợp. Điều này hữu ích khi ID token chứa thông tin user không nên bị các thành phần trung gian đọc được.
+OpenID Connect can support **encrypted ID tokens** when the Relying Party registers appropriate algorithms. This is useful when the ID token contains user information that intermediaries should not read.
 
-### Registration metadata minh họa
+### Illustrative Registration Metadata
 
 ~~~json
 {
@@ -494,109 +494,109 @@ OpenID Connect có thể hỗ trợ **ID token được mã hóa** khi Relying P
 }
 ~~~
 
-Đây là **Client registration metadata minh họa**, không phải phản hồi của provider cụ thể. Các tên thuộc tính/giá trị phải theo OIDC Dynamic Client Registration và profile của OP đang sử dụng. OP không được lấy `jwks_uri` recipient từ **callback query hoặc JWT header tùy ý** khi gửi token nhạy cảm.
+This is **illustrative Client registration metadata**, not a specific provider's response. Property names/values must follow OIDC Dynamic Client Registration and the active OP profile. The OP must never take a recipient `jwks_uri` from an **arbitrary callback query or JWT header** when sending sensitive tokens.
 
-### Vai trò các khóa
+### Role of the Keys
 
 ~~~text
-OP ký ID token:
+OP signs ID token:
   OP private signing key
   kid=op-signing-2026-11
 
-OP mã hóa signed ID token:
-  Recipient public encryption key từ registration của shop-web
+OP encrypts signed ID token:
+  Recipient public encryption key from shop-web's registration
   kid=shop-idtoken-decrypt-v2
 
-shop-web nhận JWE:
-  Decrypt bằng private key của shop-web (v2)
-  Verify inner signed JWT bằng OP trusted signing keys
-  Validate iss, aud=shop-web, exp, iat, nonce/azp khi áp dụng
+shop-web receives JWE:
+  Decrypt with shop-web's private key (v2)
+  Verify inner signed JWT with OP trusted signing keys
+  Validate iss, aud=shop-web, exp, iat, nonce/azp as applicable
 ~~~
 
-### Không dùng ID token thay access token
+### Do Not Use an ID Token as an Access Token
 
-ID token **xác nhận sự kiện authentication cho RP**; không phải bearer access credential dành cho API. Dù đã mã hóa và signed đúng, Resource Server Orders vẫn phải **từ chối** ID token có `aud=shop-web` khi API yêu cầu access token `aud=orders-api` và profile phù hợp.
+An ID token **confirms an authentication event for the RP**; it is not a bearer access credential for APIs. Even when properly encrypted and signed, the Orders Resource Server must **reject** an ID token with `aud=shop-web` when the API requires an access token with `aud=orders-api` and the matching profile.
 
-### Tác động đến Client
+### Impact on the Client
 
-- RP phải có private decryption key được bảo vệ, đủ thuật toán và key size.
-- OP phải biết public encryption key **đúng Client** trước khi phát JWE.
-- Khi Client xoay decryption key, cần pre-register key mới và điều phối key overlap/TTL để không làm mất khả năng giải mã.
-- Ứng dụng phải **xóa plaintext ID token khỏi log/telemetry**, kể cả log sau decrypt.
-- Chỉ mã hóa ID token không tự thu hồi OP SSO session, refresh token hay các OAuth grants.
+- The RP must maintain a protected private decryption key with adequate algorithm and key size.
+- The OP must know the **correct Client's** public encryption key before issuing JWE.
+- When the Client rotates its decryption key, it must pre-register the new key and coordinate key overlap/TTL so decryption capability is not lost.
+- The application must **scrub plaintext ID tokens from logs/telemetry**, including post-decryption logs.
+- Encrypting the ID token alone does not revoke OP SSO sessions, refresh tokens, or OAuth grants.
 
-## 13. OAuth access token được mã hóa
+## 13. Encrypted OAuth Access Tokens
 
-OAuth 2.0 **không bắt buộc access token là JWT hay JWE**. Với một access token được thiết kế là encrypted JWT cho Resource Server cụ thể, AS và RS phải có **hợp đồng rõ**:
+OAuth 2.0 **does not require access tokens to be JWT or JWE**. For an access token designed as an encrypted JWT for a specific Resource Server, AS and RS must share an **explicit contract**:
 
 ~~~text
 AS:
-  phát signed access JWT với iss/aud/scope/exp/type đúng profile;
-  bọc thành JWE cho public key của orders-api;
-  đưa outer JWE ciphertext cho Client.
+  issue signed access JWT with profile-compliant iss/aud/scope/exp/type;
+  wrap into JWE for orders-api's public key;
+  deliver outer JWE ciphertext to Client.
 
 Client:
-  lưu và chuyển tiếp token;
-  không được giải mã nếu không có recipient private key;
-  vẫn phải bảo vệ chuỗi token vì nó là bearer credential.
+  store and forward the token;
+  cannot decrypt without the recipient private key;
+  must still protect the token string because it is a bearer credential.
 
 Orders API:
-  nhận JWE;
-  dùng private decryption key để decrypt;
+  receive JWE;
+  use private decryption key to decrypt;
   verify inner JWS issuer/signature;
   validate aud=orders-api, type, exp, scope;
-  authorize owner/tenant/object và trạng thái revocation nếu cần.
+  authorize owner/tenant/object and revocation status if needed.
 ~~~
 
-### Lưu ý về JWT access-token profile
+### Note on the JWT Access-Token Profile
 
-Nếu hệ thống dùng **RFC 9068 JWT Profile for OAuth 2.0 Access Tokens**, hãy giữ các quy tắc của profile cho **signed JWT access token** khi xây dựng lớp inner JWT. Việc đặt nó vào JWE cần được xác định bởi **hợp đồng token format/nesting** mà các bên liên quan hỗ trợ; không được xem mã hóa là ngoại lệ cho phép bỏ validate `typ`, `iss` hoặc `aud`.
+If the system uses **RFC 9068 JWT Profile for OAuth 2.0 Access Tokens**, preserve the profile's rules for **signed JWT access tokens** when constructing the inner JWT. Wrapping it in a JWE must be defined by a **token format/nesting contract** supported by all participating parties; encryption must never be treated as an exemption to skip validating `typ`, `iss`, or `aud`.
 
-### Một token cho nhiều Resource Server?
+### One Token for Multiple Resource Servers?
 
-Nếu token phải phục vụ nhiều RS nhưng được mã hóa cho **một** recipient:
+If a token must serve multiple RSs while encrypted for **one** recipient:
 
-- Chỉ RS có private key tương ứng giải mã được.
-- RS thứ hai không thể decrypt chỉ vì có cùng `scope` hoặc `iss`.
-- Chia sẻ **private decryption key cho tất cả RS** có thể làm mất ý nghĩa giới hạn recipient.
-- Cân nhắc **token riêng cho mỗi resource/audience**, hoặc kiến trúc opaque + introspection/token exchange theo nhu cầu.
-- JWE JSON Serialization có thể hỗ trợ nhiều recipient nhưng **giao thức/API phải hỗ trợ đúng serialization**; không mặc định OAuth bearer endpoint hay Spring decoder hiểu định dạng đó.
+- Only the RS with the matching private key can decrypt it.
+- A second RS cannot decrypt simply because it shares `scope` or `iss`.
+- Sharing the **private decryption key across all RSs** can defeat recipient isolation.
+- Consider **separate tokens per resource/audience**, or an opaque + introspection/token-exchange architecture as needed.
+- JWE JSON Serialization can support multiple recipients, but **protocols/APIs must explicitly support that serialization**; do not assume OAuth bearer endpoints or Spring decoders understand that format.
 
-**Tách token theo audience/resource** thường tạo ranh giới rõ hơn việc “một JWE cho mọi API” và giảm blast radius khi một RS bị xâm nhập.
+**Separating tokens by audience/resource** usually creates clearer boundaries than "one JWE for every API" and reduces blast radius if one RS is compromised.
 
-## 14. BFF: có nhất thiết phải dùng JWE không?
+## 14. BFF: Is JWE Always Necessary?
 
-Trong kiến trúc **Backend for Frontend**, browser thường chỉ có **opaque session cookie HttpOnly** còn access/refresh token được lưu tại BFF:
+In a **Backend for Frontend** architecture, the browser usually holds only an **opaque `HttpOnly` session cookie** while access/refresh tokens are stored at the BFF:
 
 ~~~text
 Browser:
   __Host-shop_session=<RANDOM_SESSION_ID>
 
 BFF:
-  access token cho orders-api
-  refresh token của user/client
-  client credentials bảo vệ ở backend
+  access token for orders-api
+  user/client refresh token
+  backend-protected client credentials
 
 AS / Orders API:
-  dùng OAuth token đúng profile
+  use OAuth tokens per profile
 ~~~
 
-Nếu BFF và Orders API cùng miền tin cậy, claims trong token chỉ chứa thông tin tối thiểu và mọi kết nối đã được bảo vệ bằng TLS, **JWE có thể không bổ sung lợi ích tương xứng với độ phức tạp**. Nếu token đi qua bên trung gian **không được phép đọc claims** hoặc policy yêu cầu confidentiality end-to-end đến Orders, có thể cần JWE hoặc opaque token.
+If the BFF and Orders API reside in the same trust domain, token claims contain only minimal information, and all connections are protected by TLS, **JWE may not add benefits commensurate with its complexity**. If tokens pass through an intermediary **not permitted to read claims** or policy requires end-to-end confidentiality to Orders, JWE or opaque tokens may be warranted.
 
-### Hai mục tiêu riêng
+### Two Separate Objectives
 
-| Mục tiêu | Biện pháp thường ưu tiên |
+| Objective | Commonly Preferred Control |
 |---|---|
-| Không để JavaScript browser đọc OAuth tokens | BFF + server token storage + HttpOnly session cookie. |
-| Không để gateway/Client cầm token đọc claims | Opaque token hoặc JWE cho recipient chỉ định. |
-| Không để attacker replay session cookie | Session ID bảo vệ, Secure/SameSite/CSRF, server invalidation, TLS và giám sát. |
-| Không để attacker replay stolen access token | Sender-binding (DPoP/mTLS), TTL, revocation/RS checks, secret hygiene. |
+| Prevent browser JavaScript from reading OAuth tokens | BFF + server token storage + `HttpOnly` session cookie. |
+| Prevent gateway/Client holding the token from reading claims | Opaque token or JWE for a designated recipient. |
+| Prevent attacker from replaying session cookie | Protected session ID, Secure/SameSite/CSRF, server invalidation, TLS, and monitoring. |
+| Prevent attacker from replaying stolen access token | Sender binding (DPoP/mTLS), TTL, revocation/RS checks, secret hygiene. |
 
-**JWE không thay thế session/cookie security**, cũng không cho phép lưu refresh token trực tiếp trong JavaScript vì token ấy “đã mã hóa”.
+**JWE does not replace session/cookie security**, nor does it justify storing refresh tokens directly in JavaScript on the excuse that they are "encrypted."
 
-## 15. Mã hóa không làm access token ngừng là bearer
+## 15. Encryption Does Not Stop an Access Token from Being Bearer
 
-Một access token có thể là một **JWE ciphertext dài**:
+An access token may be a long **JWE ciphertext**:
 
 ~~~http
 GET /orders HTTP/1.1
@@ -604,101 +604,101 @@ Host: api.example.test
 Authorization: Bearer <ENCRYPTED_ACCESS_TOKEN>
 ~~~
 
-Resource Server sẽ **giải mã và xác minh token**. Nhưng nếu attacker sao chép nguyên chuỗi `<ENCRYPTED_ACCESS_TOKEN>`, attacker không cần biết plaintext để **trình lại** token đến cùng endpoint.
+The Resource Server will **decrypt and verify the token**. Yet if an attacker copies the raw `<ENCRYPTED_ACCESS_TOKEN>` string, the attacker does not need to know the plaintext to **re-present** the token to the same endpoint.
 
-### Replay trước và sau khi token bị đánh cắp
+### Replay Before and After Token Theft
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client hợp lệ
-    participant X as Attacker có bản sao ciphertext
+    participant C as Legitimate Client
+    participant X as Attacker with ciphertext copy
     participant RS as Resource Server
     C->>RS: Bearer JWE access token
-    RS->>RS: Decrypt + verify; authorise
-    RS-->>C: 200 nếu được phép
-    X->>RS: Replay nguyên chuỗi Bearer JWE
-    RS->>RS: Cùng token vẫn có thể decrypt/verify
-    RS-->>X: Có thể được phục vụ nếu không có sender binding/revocation
-    Note over X,RS: Không cần biết các claims để replay một bearer token
+    RS->>RS: Decrypt + verify; authorize
+    RS-->>C: 200 if permitted
+    X->>RS: Replay raw Bearer JWE string
+    RS->>RS: Same token can still decrypt/verify
+    RS-->>X: May be served without sender binding/revocation
+    Note over X,RS: Claims do not need to be known to replay a bearer token
 ~~~
 
-### Biện pháp giảm replay
+### Controls to Reduce Replay
 
-1. Giữ token khỏi log, URL, crash dumps, browser history, telemetry và nguồn không tin cậy.
-2. **Access token TTL ngắn** và refresh token bảo vệ riêng.
-3. **Audience/scope/resource** càng hẹp càng phù hợp.
-4. **DPoP-bound token (RFC 9449)** hoặc **mTLS certificate-bound token (RFC 8705)** khi threat model yêu cầu và các bên hỗ trợ.
-5. **Revocation state/introspection/denylist** nếu cần cắt token trước `exp`.
-6. **Object-level authorization** vẫn cần kiểm tra principal, tenant và bản ghi được yêu cầu.
+1. Keep tokens out of logs, URLs, crash dumps, browser history, telemetry, and untrusted sources.
+2. **Short access token TTL**, with refresh tokens protected separately.
+3. **Narrow audience/scope/resource** as appropriate.
+4. **DPoP-bound tokens (RFC 9449)** or **mTLS certificate-bound tokens (RFC 8705)** when required by the threat model and supported by participants.
+5. **Revocation state/introspection/denylist** if tokens must be cut off before `exp`.
+6. **Object-level authorization** must still verify principal, tenant, and requested record.
 
-**Không tự khẳng định “JWE chống replay”.** AEAD tag chống chỉnh sửa ciphertext, **không tự ngăn phát lại chính ciphertext hợp lệ**.
+**Never claim "JWE prevents replay."** The AEAD tag prevents ciphertext tampering, **not replaying the valid ciphertext itself**.
 
-## 16. Refresh token nên lưu bí mật, không phải nhét thêm trong JWE access token
+## 16. Refresh Tokens Should Be Stored Secretly, Not Stuffed into JWE Access Tokens
 
-**Refresh token** cho phép Client xin access token mới tại token endpoint. Trong nhiều hệ thống nó là opaque credential ngẫu nhiên được AS quản lý; ở một số triển khai nó có thể mang cấu trúc nội bộ hoặc được AS mã hóa.
+A **refresh token** allows a Client to obtain new access tokens at the token endpoint. In many systems it is a random opaque credential managed by the AS; in some implementations it may carry internal structure or be encrypted by the AS.
 
-### Các quy tắc
+### Rules
 
-- Không gửi refresh token tới Resource Server.
-- Không đặt refresh token bên trong access token hoặc ID token như một claim để tiện truyền.
-- Không đưa refresh token vào URL, browser log, HTML, analytics, HTTP request tracing.
-- Confidential Client/BFF giữ refresh token trong server-side protected storage, có encryption at rest/ACL và rotation theo chính sách.
-- Native/public Client cần các biện pháp refresh token rotation hoặc sender-constraining theo profile/BCP, cùng secure storage thích hợp.
-- **Revoke refresh token/token family** khi user disconnect hoặc bị phát hiện reuse theo policy.
-- Nếu refresh token được **mã hóa bên trong** bởi AS, Client vẫn phải coi toàn bộ chuỗi ciphertext là **bí mật có khả năng sử dụng**.
+- Do not send refresh tokens to Resource Servers.
+- Do not embed a refresh token inside an access token or ID token as a claim for transport convenience.
+- Do not place refresh tokens in URLs, browser logs, HTML, analytics, or HTTP request tracing.
+- Confidential Clients/BFFs keep refresh tokens in protected server-side storage with encryption at rest/ACLs and policy-driven rotation.
+- Native/public Clients need refresh token rotation or sender constraining per profile/BCP, along with appropriate secure storage.
+- **Revoke the refresh token/token family** when the user disconnects or reuse is detected per policy.
+- Even if a refresh token is **internally encrypted** by the AS, the Client must treat the entire ciphertext string as a **usable secret**.
 
-### Phân biệt “mã hóa nội dung refresh token” với “bảo vệ refresh token”
+### Distinguishing "Encrypting Refresh Token Contents" from "Protecting Refresh Tokens"
 
 ~~~text
-AS phát opaque/random R, lưu hash/verifier server-side:
-  Client không đọc được claims vì chuỗi không chứa claims.
-  Nếu attacker có R, vẫn có thể thử đổi token theo binding/policy.
+AS issues opaque/random R, stores hash/verifier server-side:
+  Client cannot read claims because the string contains no claims.
+  If an attacker obtains R, they can still attempt exchange per binding/policy.
 
-AS phát self-contained encrypted R:
-  Client không đọc được payload của R nếu thiếu decrypt key.
-  Nếu attacker có R, vẫn có thể thử đổi token tại AS.
+AS issues self-contained encrypted R:
+  Client cannot read R's payload without the decryption key.
+  If an attacker obtains R, they can still attempt exchange at the AS.
 ~~~
 
-Vì vậy, confidentiality **không thay** Client binding, replay/reuse detection và revocation. Khi xác minh token type tại AS, **không dựa vào dạng chuỗi năm phần để cho rằng mọi JWE đều là access token**.
+Therefore, confidentiality **does not replace** Client binding, replay/reuse detection, and revocation. When verifying token types at the AS, **do not rely on a five-part string shape to assume every JWE is an access token**.
 
-## 17. Recipient trust: ai được cầm khóa giải mã?
+## 17. Recipient Trust: Who Is Allowed to Hold the Decryption Key?
 
-JWE chỉ đạt confidentiality nếu **private decryption key không nằm ở những bên vốn không được phép đọc nội dung**.
+JWE achieves confidentiality only if the **private decryption key is not held by parties that are not supposed to read the contents**.
 
-### Key ownership
+### Key Ownership
 
-| Key | Chủ sở hữu | Có thể công khai? | Sử dụng |
+| Key | Owner | Can Be Public? | Usage |
 |---|---|---|---|
-| AS JWS signing **private** key | AS/KMS/HSM. | Không. | Ký token. |
-| AS JWS signing **public** JWK | Trusted issuer JWKS. | Có. | RP/RS verify signature. |
-| Recipient JWE encryption **public** key | Client/RS, đăng ký với AS. | Có nếu profile cho phép. | AS mã hóa cho recipient. |
-| Recipient JWE decryption **private** key | Recipient/keystore/HSM. | **Không.** | Recipient decrypt token. |
-| Symmetric JWE direct key | Các bên được phép trao đổi bí mật. | **Không.** | Content encryption/key management theo profile. |
+| AS JWS signing **private** key | AS/KMS/HSM. | No. | Sign tokens. |
+| AS JWS signing **public** JWK | Trusted issuer JWKS. | Yes. | RP/RS verify signature. |
+| Recipient JWE encryption **public** key | Client/RS, registered with AS. | Yes if profile allows. | AS encrypts for recipient. |
+| Recipient JWE decryption **private** key | Recipient/keystore/HSM. | **No.** | Recipient decrypts token. |
+| Symmetric JWE direct key | Parties authorized to share the secret. | **No.** | Content encryption/key management per profile. |
 
-### Ví dụ trust mistake
+### Trust Mistake Example
 
 ~~~text
-API Gateway không được phép đọc claims Orders.
+API Gateway must not read Orders claims.
 
-Sai:
-  AS mã hóa JWE cho public key của Gateway.
-  Gateway decrypt và forward plaintext JWT tới Orders API.
+Wrong:
+  AS encrypts JWE to Gateway's public key.
+  Gateway decrypts and forwards plaintext JWT to Orders API.
 
-Đúng theo mục tiêu confidentiality end-to-end:
-  AS mã hóa JWE cho public key của Orders API.
-  Gateway chỉ forward ciphertext nếu kiến trúc cho phép.
-  Orders giữ private key, decrypt và verify đúng profile.
+Correct for end-to-end confidentiality goal:
+  AS encrypts JWE to Orders API's public key.
+  Gateway only forwards ciphertext if architecture allows.
+  Orders holds the private key, decrypts, and verifies per profile.
 ~~~
 
-Mô hình “đúng” chỉ áp dụng nếu **Orders thực sự là recipient có khả năng decrypt** và hệ thống không thiết kế gateway làm trusted security enforcement point cần đọc claims. Nếu Gateway phải enforce scope/audience, bạn cần **lựa chọn kiến trúc khác có chủ ý**, không chia private key vô tội vạ.
+The "correct" model applies only if **Orders is indeed a recipient capable of decrypting** and the system does not designate the gateway as a trusted security enforcement point that needs to inspect claims. If the Gateway must enforce scope/audience, you need a **deliberate alternative architecture**, not indiscriminate private-key sharing.
 
-### Không tự chọn recipient qua request chưa tin
+### Do Not Choose Recipients via Untrusted Requests
 
-AS không được chấp nhận `recipient_jwks_uri` tùy ý từ browser/callback/token request rồi mã hóa ID token chứa PII cho public key attacker. Public encryption keys phải đến từ **registration/metadata được xác thực và chính sách** của đúng Client/RS.
+The AS must not accept an arbitrary `recipient_jwks_uri` from a browser/callback/token request and encrypt an ID token containing PII to an attacker's public key. Public encryption keys must come from **verified registration/metadata and policy** for the exact Client/RS.
 
-## 18. Quản lý `kid` và key rotation cho JWE
+## 18. Managing `kid` and Key Rotation for JWE
 
-Một JWE protected header có thể có:
+A JWE protected header may contain:
 
 ~~~json
 {
@@ -708,36 +708,36 @@ Một JWE protected header có thể có:
 }
 ~~~
 
-`kid` gợi ý chọn **recipient key version**; không phải bằng chứng nguồn token. Khi rotate:
+`kid` hints at selecting the **recipient key version**; it is not proof of token origin. When rotating:
 
 ~~~mermaid
 flowchart TD
-    A["Recipient tạo decryption key pair B"] --> B["Đăng ký/công bố public encryption key B đáng tin"]
-    B --> C["Issuer biết B và được phép dùng B"]
-    C --> D["Issuer mã hóa JWE mới với B, kid=B"]
-    D --> E["Recipient giữ private A + B trong overlap cần thiết"]
-    E --> F["Token mã hóa cho A hết hạn/được revoke"]
-    F --> G["Retire/delete private A theo key policy"]
+    A["Recipient generates decryption key pair B"] --> B["Register/publish trusted public encryption key B"]
+    B --> C["Issuer learns B and is authorized to use B"]
+    C --> D["Issuer encrypts new JWEs with B, kid=B"]
+    D --> E["Recipient keeps private A + B during required overlap"]
+    E --> F["Tokens encrypted for A expire/are revoked"]
+    F --> G["Retire/delete private A per key policy"]
 ~~~
 
-### Rotation khó hơn chỉ thay khóa ký
+### Rotation Is Harder Than Rotating Signing Keys Alone
 
-Nếu **mất private key giải mã cũ**, những JWE còn hiệu lực mã hóa cho khóa cũ có thể **không thể decrypt**. Với signing key rotation, verifier chỉ cần public key cũ trong overlap; với JWE, recipient cần **private decryption key cũ** trong khoảng cần xử lý dữ liệu/token cũ (nếu không có phương án reissue).
+If **an old private decryption key is lost**, still-valid JWEs encrypted for that old key may become **undecryptable**. With signing key rotation, verifiers only need the old public key during overlap; with JWE, the recipient needs the **old private decryption key** for as long as old data/tokens must be processed (unless reissuance is an option).
 
-### Planned vs compromised key
+### Planned vs Compromised Key
 
-| Trường hợp | Phương án |
+| Case | Approach |
 |---|---|
-| **Planned rotation** | Pre-register public B, issuer chuyển encrypt sang B, giữ private A có giới hạn cho token cũ, retire sau TTL/retention. |
-| **Private decryption key A bị lộ** | Dừng phát cho A, rotate B, đánh giá các JWE cũ đã lộ nội dung, revoke/reissue token/grant và cắt tin private A theo threat model. |
-| **Mất hoàn toàn private A** | Không thể giải mã JWE A còn lưu; cần kế hoạch token reissuance/session recovery, không tắt tag validation. |
-| **Trùng `kid` A/B** | Không chọn khóa tùy ý; mỗi key material version có ID rõ, namespace theo recipient/profile. |
+| **Planned rotation** | Pre-register public B, issuer switches encryption to B, retain private A for a bounded window for old tokens, retire after TTL/retention. |
+| **Private decryption key A compromised** | Stop encrypting to A, rotate to B, assess old JWEs whose contents were exposed, revoke/reissue tokens/grants, and distrust private A per threat model. |
+| **Complete loss of private A** | Cannot decrypt remaining stored JWE A tokens; need token reissuance/session recovery plan, never disable tag validation. |
+| **Colliding `kid` A/B** | Never pick keys arbitrarily; each key material version must have a distinct ID, namespaced by recipient/profile. |
 
-**Key leak có thể làm mất confidentiality của những ciphertext đã bị lưu lại**: nếu attacker đã thu thập JWE và sau đó lấy private decryption key, có thể giải mã các bản ghi lịch sử tương ứng, tùy thuật toán/key agreement. Không tuyên bố mọi JWE RSA-OAEP có forward secrecy như một phiên TLS 1.3.
+**A key leak can compromise the confidentiality of previously captured ciphertexts**: if an attacker collected JWEs and later obtains the private decryption key, they can decrypt the corresponding historical records depending on algorithm/key agreement. Do not claim every RSA-OAEP JWE provides forward secrecy like a TLS 1.3 session.
 
-## 19. Confidentiality xuyên miền tin cậy và multi-tenant
+## 19. Confidentiality Across Trust Domains and Multi-Tenant Systems
 
-Giả sử một nền tảng phục vụ:
+Suppose a platform serves:
 
 ~~~text
 Tenant A:
@@ -749,67 +749,67 @@ Tenant B:
   JWE recipient key = encrypt-B
 ~~~
 
-Nếu AS mã hóa token Tenant A cho key B vì cache key thiếu tenant/client/audience, có thể **làm lộ claims cho recipient không được phép**. Chọn khóa mã hóa phải gắn với **trusted recipient registration, audience/resource, tenant/trust boundary**, không chỉ `kid` chung.
+If the AS encrypts a Tenant A token for key B because a key cache lacks tenant/client/audience scoping, it can **leak claims to an unauthorized recipient**. Encryption key selection must be bound to **trusted recipient registration, audience/resource, and tenant/trust boundary**, not a generic `kid` alone.
 
-### Những invariant
+### Invariants
 
-1. **Recipient ID và public encryption key** từ trusted registration.
-2. **AS issuer ID** và signing key từ AS key registry riêng.
-3. **`kid`** trong outer JWE được xét trong đúng recipient key set; inner JWS `kid` trong đúng issuer signing key set.
-4. **`aud`** của inner JWT phải nhắm Resource Server/Client đúng.
-5. Một key dùng chung nhiều tenants chỉ khi chia sẻ trust boundary **đã được phê duyệt**, với rủi ro bị lộ/chuyển tenant được chấp nhận.
-6. Tenant trong claims không thay **authorization dựa trên dữ liệu nguồn**.
-7. Không coi “giải mã được” là bằng chứng request được phép đọc dữ liệu của tenant đó.
+1. **Recipient ID and public encryption key** come from trusted registration.
+2. **AS issuer ID** and signing key come from a separate AS key registry.
+3. **`kid`** in the outer JWE is resolved within the right recipient key set; inner JWS `kid` within the right issuer signing key set.
+4. **`aud`** of the inner JWT must target the exact Resource Server/Client.
+5. One key shared across multiple tenants is acceptable only when an **approved shared trust boundary** exists with accepted cross-tenant exposure risk.
+6. Tenant claims do not replace **data-source authorization**.
+7. Never treat "successfully decrypted" as proof that the request is allowed to read that tenant's data.
 
-### Nhiều recipient
+### Multiple Recipients
 
-Nếu muốn JWE cho nhiều recipient, không mặc định có thể nối nhiều giá trị `kid` vào một JWE Compact. **JWE JSON Serialization** hỗ trợ biểu diễn có nhiều recipients theo chuẩn JOSE, nhưng cần những bên nhận hỗ trợ đúng format/profile. Với OAuth access token, đơn giản hóa thường bằng **token cho một audience/recipient** hoặc opaque token/introspection.
+If a JWE needs multiple recipients, do not assume multiple `kid` values can be concatenated into a JWE Compact. **JWE JSON Serialization** supports representing multiple recipients per JOSE, provided receiving parties support that exact format/profile. For OAuth access tokens, simplification typically comes from **per-audience/per-recipient tokens** or opaque tokens/introspection.
 
-## 20. Encrypt-then-store khác với JWE token format
+## 20. Encrypt-Then-Store Differs from the JWE Token Format
 
-**Mã hóa token ở database** có thể dùng envelope encryption/AES-GCM/secret manager ở storage layer dù token bên ngoài là JWS hoặc opaque:
+**Encrypting tokens in a database** can use envelope encryption/AES-GCM/secret manager at the storage layer even when the external token is JWS or opaque:
 
 ~~~text
-BFF nhận refresh token R:
+BFF receives refresh token R:
   token type = opaque
-  cleartext R chỉ xuất hiện tạm thời trong trusted process
-  KMS encrypt/data key bảo vệ R lưu trong database
+  cleartext R exists only transiently in a trusted process
+  KMS encrypts/data key protects R stored in the database
 
-Khi cần refresh:
-  BFF được cấp quyền decrypt đúng record R
-  gọi token endpoint qua TLS
-  xóa plaintext references theo khả năng môi trường
+When refresh is needed:
+  BFF is authorized to decrypt that specific record R
+  calls token endpoint over TLS
+  clears plaintext references to the extent the runtime permits
 ~~~
 
-Đó là **encryption at rest**, không biến R thành một **JWE** trong wire format.
+That is **encryption at rest**, and does not turn R into a **JWE** wire format.
 
-### Hai lớp mã hóa có thể cùng tồn tại
+### Two Encryption Layers Can Coexist
 
-| Lớp | Encryption object | Ai decrypt? |
+| Layer | Encrypted Object | Who Decrypts? |
 |---|---|---|
-| **JWE** | Nội dung self-contained token trao đổi giữa hệ thống. | Recipient đúng theo JOSE key/profile. |
-| **Database envelope encryption** | Bytes của token/record đang lưu trong database. | Backend đã được cấp quyền KMS/data key. |
+| **JWE** | Contents of a self-contained token exchanged between systems. | Designated recipient per JOSE key/profile. |
+| **Database envelope encryption** | Bytes of a token/record stored in the database. | Backend authorized for the KMS/data key. |
 
-Ngay cả khi token là JWE ciphertext, **không coi nó vô hại nếu bị lộ**: ciphertext vẫn có thể là bearer credential. Có thể tiếp tục mã hóa **cả chuỗi token ở nơi lưu** nhằm giảm rò rỉ credential từ database backups, theo threat model.
+Even when a token is a JWE ciphertext, **never treat it as harmless if leaked**: the ciphertext can still act as a bearer credential. You may continue to encrypt **the token string itself in storage** to reduce credential leakage from database backups per threat model.
 
-### Operational storage hygiene
+### Operational Storage Hygiene
 
-- Tách khóa KMS cho token storage khỏi JWE recipient decryption key khi vai trò khác nhau.
-- Key rotation và data re-encryption tại storage không nhất thiết đồng bộ với JOSE `kid`/token rotation.
-- Giới hạn IAM/ACL cho bảng tokens, telemetry, backups và khóa KMS.
-- Không dùng encryption at rest làm lý do log plaintext refresh/access tokens.
-- Có kế hoạch xóa/retention, incident response và audit khi token store bị truy cập trái phép.
+- Separate KMS keys for token storage from JWE recipient decryption keys when roles differ.
+- Storage key rotation and data re-encryption need not synchronize with JOSE `kid`/token rotation.
+- Restrict IAM/ACLs for token tables, telemetry, backups, and KMS keys.
+- Never use encryption at rest as an excuse to log plaintext refresh/access tokens.
+- Maintain deletion/retention plans, incident response, and auditing for unauthorized token store access.
 
-## 21. Java/Nimbus JOSE: ký access JWT rồi mã hóa thành JWE
+## 21. Java/Nimbus JOSE: Sign Access JWT Then Encrypt into JWE
 
-Ví dụ này minh họa **issuer (AS)** phát **nested access JWT** cho Orders API:
+This example illustrates an **issuer (AS)** issuing a **nested access JWT** for Orders API:
 
-- **Inner JWS** ký bằng RSA private signing key của AS theo `PS256`.
-- **Outer JWE** mã hóa bằng RSA public encryption key của Orders theo `RSA-OAEP-256` và `A256GCM`.
-- Hai cặp khóa **khác nhau**, thuộc hai vai trò khác nhau.
-- Keys được cung cấp qua **trusted KMS/keystore/registration**; không sinh key tạm trong request và không hardcode private keys.
+- **Inner JWS** signed with the AS's RSA private signing key using `PS256`.
+- **Outer JWE** encrypted with Orders' RSA public encryption key using `RSA-OAEP-256` and `A256GCM`.
+- The two key pairs are **distinct**, serving two different roles.
+- Keys are supplied via **trusted KMS/keystore/registration**; never generate keys transiently per request or hardcode private keys.
 
-### Mã minh họa với Nimbus JOSE + JWT
+### Illustrative Code with Nimbus JOSE + JWT
 
 ~~~java
 import com.nimbusds.jose.EncryptionMethod;
@@ -846,7 +846,7 @@ final class EncryptedAccessTokenIssuer {
         Date now = new Date();
         Date expiresAt = new Date(now.getTime() + 5 * 60_000L);
 
-        // Claims thật phải được AS tạo từ trusted grant/client policy.
+        // Real claims must be built by the AS from trusted grant/client policy.
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
                 .issuer("https://auth.example.test")
                 .subject(subject)
@@ -881,26 +881,26 @@ final class EncryptedAccessTokenIssuer {
 }
 ~~~
 
-### Các điểm không được copy nguyên vào production
+### Points Not to Copy Verbatim to Production
 
-1. Ví dụ không tự thực hiện toàn bộ **OAuth token issuance/authorization grant validation**, consent, refresh-token rules, revocation, client binding hay tenant policy.
-2. `subject` trong code chỉ dùng để minh họa; **không** lấy subject/role/scope từ request của Client rồi ký không kiểm chứng.
-3. Các ID `as-signing-v5`, `orders-encryption-v2` phải được ánh xạ tới **key versions đúng trong trusted registry**, không dùng chuỗi user nhập.
-4. RSA private key của AS và public encryption key của Orders phải được quản lý/kiểm tra tương ứng; **không** để recipient chọn URL public key tùy ý.
-5. Không gọi `signed.serialize()` vào log; biến `signed` chứa **inner JWS có claims đọc được** trong AS memory.
-6. Ví dụ dùng Nimbus API theo phong cách thư viện JOSE phổ biến; version/dependency cụ thể cần được kiểm thử. HSM sign/CEK management có thể cần signer/encrypter khác.
-7. Việc chọn `PS256` và `RSA-OAEP-256/A256GCM` chỉ là **một cấu hình được kiểm soát**, không phải bảo đảm mọi AS/RS hỗ trợ mặc định.
-8. Nếu hệ thống áp dụng RFC 9068, đảm bảo **toàn bộ claims bắt buộc và token-type profile** được phát hành; không coi đoạn demo là implementation đầy đủ của RFC.
+1. The example does not perform full **OAuth token issuance/authorization grant validation**, consent, refresh-token rules, revocation, client binding, or tenant policy.
+2. `subject` in the code is illustrative only; **never** take subject/role/scope from a Client request and sign it unchecked.
+3. IDs `as-signing-v5` and `orders-encryption-v2` must map to **exact key versions in a trusted registry**, never user-supplied strings.
+4. The AS's RSA private key and Orders' public encryption key must be managed/verified appropriately; **never** let a recipient pick an arbitrary public key URL.
+5. Never pass `signed.serialize()` to logs; `signed` holds an **inner JWS with readable claims** in AS memory.
+6. The example uses Nimbus APIs in standard JOSE library style; exact version/dependencies must be tested. HSM signing/CEK management may require different signer/encrypter implementations.
+7. Choosing `PS256` and `RSA-OAEP-256/A256GCM` is just **one controlled configuration**, not a guarantee that every AS/RS supports it by default.
+8. If applying RFC 9068, ensure **all required claims and the token-type profile** are issued; do not treat the demo snippet as a full RFC implementation.
 
-### Tại sao không chỉ JWE các claims?
+### Why Not Just JWE the Claims?
 
-Với public encryption key, attacker cũng có thể tạo ciphertext JWE cho Orders nếu biết public key. **Chữ ký JWS bên trong** ràng buộc nội dung với AS/private signing key sau khi decrypt. Đó là lý do ví dụ **không bỏ bước ký**.
+With a public encryption key, an attacker can also produce a JWE ciphertext for Orders if they know the public key. **The inner JWS signature** binds the contents to the AS/private signing key after decryption. That is why the example **does not skip the signing step**.
 
-## 22. Java/Nimbus JOSE: decrypt rồi verify inner JWS
+## 22. Java/Nimbus JOSE: Decrypt Then Verify Inner JWS
 
-Resource Server nhận ciphertext, cần **fail closed** nếu thuật toán, key, authentication tag hoặc signature không đúng. Trong thực tế, nên dùng library + trusted key resolver và đầy đủ claim/token-type validators.
+The Resource Server receives ciphertext and must **fail closed** if the algorithm, key, authentication tag, or signature is invalid. In practice, use a library + trusted key resolver and complete claim/token-type validators.
 
-### Ví dụ thuật toán cố định với trusted keys
+### Fixed-Algorithm Example with Trusted Keys
 
 ~~~java
 import com.nimbusds.jose.EncryptionMethod;
@@ -982,35 +982,35 @@ final class OrdersEncryptedAccessTokenValidator {
 }
 ~~~
 
-### Cảnh báo bắt buộc đối với ví dụ
+### Mandatory Warnings for the Example
 
-Đây là **ví dụ giáo dục với hai trusted keys cố định**; không phải JWT validator đầy đủ để dùng nguyên trạng production:
+This is an **educational example with two fixed trusted keys**; it is not a complete JWT validator to use as-is in production:
 
-- Production cần **resolver** cho trusted recipient `kid` và issuer signing `kid`, với rotation/cache/algorithm pinning và ambiguity protection.
-- Cần **issuer, audience, token type, expiration, `nbf`, `iat`, `jti`, Client binding, scope, tenant, revocation state và sender proof** theo profile; code chỉ minh họa một phần.
-- Clock skew nên do policy quyết định. Mẫu dùng thời gian hiện tại không cộng/trừ leeway; không áp dụng máy móc cho mọi hệ thống.
-- Cần xử lý null claims, malformed tokens, max token size, parsing depth, exception classification, memory/CPU budget.
-- Nếu ký với **JWT access token RFC 9068**, cần enforce những claims/validators bắt buộc của profile và reject nested JWT sai kiểu, không chỉ mỗi `typ`.
-- Token được giải mã ra JWS vẫn có thể chứa PII; **không log plaintext/JWS/claims thô**.
-- Nếu access token là DPoP-/mTLS-bound, verifying inner JWS chưa chứng minh người đang gọi có khóa tương ứng.
-- Nếu không cần xử lý claims trong ứng dụng, không nên tự gọi decrypt để “debug” hoặc xuất token dưới dạng plaintext cho người dùng.
+- Production needs **resolvers** for trusted recipient `kid` and issuer signing `kid`, with rotation/cache/algorithm pinning and ambiguity protection.
+- Needs **issuer, audience, token type, expiration, `nbf`, `iat`, `jti`, Client binding, scope, tenant, revocation state, and sender proof** per profile; the code illustrates only a subset.
+- Clock skew should be set by policy. The sample uses current time without adding/subtracting leeway; do not apply mechanically to every system.
+- Needs handling for null claims, malformed tokens, max token size, parsing depth, exception classification, and memory/CPU budgets.
+- If signed per **RFC 9068 JWT access token**, enforce the profile's required claims/validators and reject wrong-type nested JWTs, not just `typ`.
+- Decrypted JWS tokens may still contain PII; **never log raw plaintext/JWS/claims**.
+- If the access token is DPoP-/mTLS-bound, verifying the inner JWS does not prove the caller holds the corresponding key.
+- If the application does not need to process claims, do not call decrypt merely to "debug" or expose plaintext tokens to users.
 
-### Chống giải mã giả/Oracle
+### Preventing Decryption/Oracle Leaks
 
-Đừng trả lỗi ra Client theo dạng:
+Do not return errors to the Client like:
 
 ~~~text
-400 "RSA private key không khớp"
-400 "AES-GCM tag sai"
-400 "Inner JWS đúng nhưng user email=alice@example.test"
-400 "Có một user hợp lệ nhưng scope thiếu"
+400 "RSA private key mismatch"
+400 "AES-GCM tag invalid"
+400 "Inner JWS valid but user email=alice@example.test"
+400 "Valid user exists but scope missing"
 ~~~
 
-Đây là **information disclosure**. Resource Server nên trả phản hồi authentication failure đồng nhất/phù hợp profile ở bề mặt công khai, trong khi **log server-side** chỉ ghi reason code không chứa secrets, đi cùng metric/alert. Không tạo timing/oracle qua các nhánh giải mã tự viết.
+This is **information disclosure**. The Resource Server should return a uniform authentication failure response matching the profile on the public surface, while **server-side logs** record only secret-free reason codes alongside metrics/alerts. Do not introduce timing/oracle leaks through hand-rolled decryption branches.
 
-## 23. Spring Security: không nhầm JwtDecoder thông thường với JWE
+## 23. Spring Security: Do Not Mistake a Standard JwtDecoder for JWE
 
-Spring Security Resource Server với cấu hình:
+Spring Security Resource Server configured with:
 
 ~~~yaml
 spring:
@@ -1021,34 +1021,34 @@ spring:
           issuer-uri: https://auth.example.test
 ~~~
 
-thường phục vụ **JWT/JWS signature verification**, không mặc nhiên tự **decrypt JWE**, chọn recipient private key và verify nested JWS theo toàn bộ profile. Nếu AS chuyển access token từ JWS sang JWE, Client/RS **phải có thiết kế rõ ràng**; chỉ thay metadata issuer hoặc khai báo JWKS không tự biến decoder thành JWE processor.
+typically handles **JWT/JWS signature verification** and does not automatically **decrypt JWE**, select recipient private keys, and verify nested JWS across the full profile. If the AS switches access tokens from JWS to JWE, the Client/RS **must have an explicit design**; merely changing issuer metadata or declaring JWKS does not turn the decoder into a JWE processor.
 
-### Kiến trúc wrapper hợp lệ
+### Valid Wrapper Architecture
 
 ~~~mermaid
 flowchart TD
     A["HTTP Authorization: Bearer JWE"] --> B["Custom trusted JWE processor"]
-    B --> C{"JWE alg/enc/kid và auth tag đúng?"}
-    C -- Không --> X["Reject authentication"]
-    C -- Có --> D["Inner compact JWS"]
+    B --> C{"JWE alg/enc/kid and auth tag valid?"}
+    C -- No --> X["Reject authentication"]
+    C -- Yes --> D["Inner compact JWS"]
     D --> E["Trusted Spring JWT decoder / JOSE verifier"]
-    E --> F{"Inner signature + typ/iss/aud/exp/claims đúng?"}
-    F -- Không --> X
-    F -- Có --> G["Scope/authority mapping + method authorization"]
-    G --> H{"Owner/tenant/object permission đúng?"}
-    H -- Không --> X
-    H -- Có --> I["Permit request"]
+    E --> F{"Inner signature + typ/iss/aud/exp/claims valid?"}
+    F -- No --> X
+    F -- Yes --> G["Scope/authority mapping + method authorization"]
+    G --> H{"Owner/tenant/object permission valid?"}
+    H -- No --> X
+    H -- Yes --> I["Permit request"]
 ~~~
 
-Một adapter tùy biến có thể đưa **inner JWS** đã được giải mã an toàn qua `JwtDecoder` kiểm tra issuer/JWKS/audience, rồi trả đối tượng `Jwt`. Trong production, cần bảo đảm adapter thực sự nằm trên **đường xác thực của mọi API endpoint**, cấu hình SecurityFilterChain phù hợp, không có filter chain nào nhận raw JWE làm JWT signed thông thường hoặc bỏ qua signature.
+A custom adapter can pass a safely decrypted **inner JWS** through a `JwtDecoder` that validates issuer/JWKS/audience and returns a `Jwt` object. In production, ensure the adapter actually sits on the **authentication path of every API endpoint**, configure the SecurityFilterChain properly, and verify no filter chain accepts raw JWE as a normal signed JWT or bypasses signatures.
 
-### Gợi ý interface
+### Interface Sketch
 
 ~~~java
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 
-// Pseudointerface: chưa phải @Bean/SecurityFilterChain hoàn chỉnh.
+// Pseudointerface: not a complete @Bean/SecurityFilterChain.
 final class EncryptedJwtDecoderAdapter implements JwtDecoder {
     private final JwtDecoder trustedInnerJwtDecoder;
     private final TrustedJweProcessor jweProcessor;
@@ -1070,50 +1070,50 @@ final class EncryptedJwtDecoderAdapter implements JwtDecoder {
 }
 ~~~
 
-`TrustedJweProcessor` là **interface khái niệm chưa triển khai**; đây **không phải snippet copy-paste chạy được**. Nó phải pin `alg`/`enc`/recipient keys, verify tag, giới hạn input và reject invalid nesting. `trustedInnerJwtDecoder` phải pin trusted issuer, key source/algorithm, audience, type, expiry và claims; application vẫn cần scope/tenant/owner authorization. Nếu dùng Spring OAuth2 Client hay OIDC login, **encrypted ID token support** có integration riêng với OP/Client registration và thư viện sử dụng; không lấy resource-server adapter này thay nguyên hệ thống OIDC Client.
+`TrustedJweProcessor` is an **unimplemented conceptual interface**; this is **not a runnable copy-paste snippet**. It must pin `alg`/`enc`/recipient keys, verify the tag, bound inputs, and reject invalid nesting. `trustedInnerJwtDecoder` must pin the trusted issuer, key source/algorithm, audience, type, expiry, and claims; the application still needs scope/tenant/owner authorization. If using Spring OAuth2 Client or OIDC login, **encrypted ID token support** has separate integration with OP/Client registration and libraries; do not substitute this resource-server adapter for the full OIDC Client stack.
 
-### Khi không muốn custom cryptography pipeline
+### When You Want to Avoid a Custom Cryptography Pipeline
 
-Cân nhắc **opaque access token + introspection** hoặc token format mà Spring/RS chính thức hỗ trợ. Sự đơn giản về crypto parser, cache/key lifecycle và vận hành là một tiêu chí bảo mật hợp lệ, không phải sự “thiếu hiện đại”.
+Consider **opaque access tokens + introspection** or a token format officially supported by Spring/RS. Simplicity in crypto parsing, cache/key lifecycle, and operations is a valid security criterion, not a "lack of modernity."
 
-## 24. Decryption oracle và lỗi triển khai mã hóa
+## 24. Decryption Oracles and Encryption Implementation Flaws
 
-**Decryption oracle** là hệ thống vô tình tiết lộ thông tin qua câu trả lời hoặc thời gian xử lý khi nhận ciphertext do attacker chỉnh sửa. Ví dụ rủi ro kinh điển gồm RSA PKCS#1 v1.5 padding oracle, AES-CBC padding/error oracle, hoặc phân nhánh quá chi tiết trước khi xác minh tag.
+A **decryption oracle** occurs when a system inadvertently leaks information through its responses or processing timing when receiving attacker-modified ciphertexts. Classic examples include RSA PKCS#1 v1.5 padding oracles, AES-CBC padding/error oracles, or overly granular branching before tag verification.
 
-### Cách phòng thủ
+### Defenses
 
-1. **Chỉ hỗ trợ `alg`/`enc` được profile/recipient đăng ký**; không downgrade từ RSA-OAEP sang RSA1_5 theo header.
-2. Ưu tiên thư viện JOSE được bảo trì có **AEAD/tag validation** và xử lý lỗi phù hợp.
-3. Không giải mã/parse/use plaintext nếu **authentication tag hoặc các kiểm tra mật mã bắt buộc chưa qua**.
-4. Chỉ dùng **recipient private keys tin cậy**; không lấy local filesystem/KMS key name trực tiếp từ `kid` user khai.
-5. **Giới hạn kích thước token**, số recipients, JSON nesting, compression/decompression size và CPU.
-6. **Không nêu lý do chi tiết** về padding/tag/key trong HTTP error cho caller trái phép.
-7. Bảo vệ **rate limiting và anomaly detection** cho hàng loạt ciphertext lỗi.
-8. Định nghĩa behavior khi KMS/HSM unavailable: **fail closed** theo security policy, không trả claims chưa xác minh.
-9. Test invalid tag, truncated IV, wrong key, changed header, unsupported alg/enc và malformed nested JWT.
+1. **Support only `alg`/`enc` registered by profile/recipient**; never downgrade from RSA-OAEP to RSA1_5 based on the header.
+2. Prefer a maintained JOSE library with **AEAD/tag validation** and proper error handling.
+3. Never decrypt/parse/use plaintext if the **authentication tag or mandatory cryptographic checks have not passed**.
+4. Use only **trusted recipient private keys**; never derive local filesystem/KMS key names directly from a user-supplied `kid`.
+5. **Bound token size**, recipient count, JSON nesting, compression/decompression size, and CPU.
+6. **Do not expose granular reasons** about padding/tag/key in HTTP errors to unauthorized callers.
+7. Protect with **rate limiting and anomaly detection** against bursts of invalid ciphertexts.
+8. Define behavior when KMS/HSM is unavailable: **fail closed** per security policy, never return unverified claims.
+9. Test invalid tags, truncated IVs, wrong keys, altered headers, unsupported alg/enc, and malformed nested JWTs.
 
-### JWE AEAD tag là cần thiết nhưng chưa đủ
+### The JWE AEAD Tag Is Necessary but Not Sufficient
 
 ~~~text
-Attacker thay một bit của ciphertext:
-  AES-GCM tag verification -> phải fail.
+Attacker flips one bit of ciphertext:
+  AES-GCM tag verification -> must fail.
 
-Attacker gửi nguyên ciphertext hợp lệ đã đánh cắp:
-  Tag vẫn đúng; token còn có thể được chấp nhận nếu bearer.
+Attacker replays stolen valid ciphertext verbatim:
+  Tag remains valid; token may still be accepted if bearer.
 
-Attacker mã hóa JWE mới bằng recipient public key:
-  Tag có thể đúng, nhưng inner JWS của trusted issuer không có.
-  -> Phải reject vì source authentication không hợp lệ.
+Attacker encrypts a new JWE using recipient public key:
+  Tag may be valid, but trusted issuer's inner JWS is absent.
+  -> Must reject because source authentication is invalid.
 ~~~
 
-Đừng trộn ba trường hợp trên thành một thông báo “JWE luôn an toàn”.
+Do not collapse these three cases into a single statement that "JWE is always secure."
 
-## 25. Algorithm agility và JOSE header không tin cậy
+## 25. Algorithm Agility and Untrusted JOSE Headers
 
-### Một allowlist minh họa
+### Illustrative Allowlist
 
 ~~~yaml
-# Pseudoconfig cho security architecture, KHÔNG phải Spring schema.
+# Pseudoconfig for security architecture, NOT a Spring schema.
 token_profile: orders-encrypted-access-token
 trusted_issuer: https://auth.example.test
 required_audience: orders-api
@@ -1128,67 +1128,67 @@ inner_jws:
 require_nested_signed_jwt: true
 ~~~
 
-**Từng dòng là policy mô hình, không phải config có hiệu lực nếu chỉ đưa vào application.yml**. Phải được thư viện JWE/JWS/RS security filter thực thi. Và policy **phải phù hợp registration/capabilities thực tế**, không tùy tiện bật một thuật toán mới.
+**Every line is a policy model, not an active configuration just by placing it in `application.yml`.** It must be enforced by the JWE/JWS/RS security filter library. And the policy **must match actual registration/capabilities**, without arbitrarily enabling new algorithms.
 
-### Những fallback phải cấm
+### Fallbacks That Must Be Forbidden
 
-| Điều xảy ra | Fallback nguy hiểm | Hành vi đúng |
+| Event | Dangerous Fallback | Correct Behavior |
 |---|---|---|
-| Không decrypt được với key đúng `kid` | Thử mọi private key tenant khác. | Chỉ lookup đúng recipient/policy, reject nếu không đủ. |
-| JWE `alg=RSA1_5` | Bật RSA1_5 để không lỗi. | Reject nếu ngoài allowlist; migration có kiểm soát. |
-| JWE `enc` không hỗ trợ | Bỏ tag hoặc parse ciphertext như Base64. | Reject token, không cho phép claims chưa xác minh. |
-| Inner JWS `alg=none` | “Outer JWE đã bảo vệ rồi”. | Reject khi profile yêu cầu signed inner JWT. |
-| Inner JWS issuer sai | Dùng `iss` trong inner token để tự tìm issuer khác. | Chỉ trusted issuer, exact claims validation. |
-| Header `jku`/`x5u` lạ | Fetch public key attacker qua URL. | Không trust URL/header ngoài policy. |
-| Gateway không giải mã được JWE | Cho qua API không authentication. | Fail closed hoặc chọn kiến trúc khác được phê duyệt. |
-| Resource Server thấy JWE của Client khác | Chia private decryption key cross-client. | Đúng recipient/audience, token exchange/opaque nếu cần. |
+| Cannot decrypt with key matching `kid` | Try every other tenant's private key. | Look up only the right recipient/policy; reject if insufficient. |
+| JWE `alg=RSA1_5` | Enable RSA1_5 to avoid errors. | Reject if outside allowlist; perform controlled migration. |
+| Unsupported JWE `enc` | Skip tag or parse ciphertext as Base64. | Reject token; never permit unverified claims. |
+| Inner JWS `alg=none` | "Outer JWE already protected it." | Reject when profile requires signed inner JWT. |
+| Wrong inner JWS issuer | Use `iss` in inner token to look up another issuer. | Trusted issuer only, exact claims validation. |
+| Unknown header `jku`/`x5u` | Fetch attacker public key via URL. | Never trust URLs/headers outside policy. |
+| Gateway cannot decrypt JWE | Pass through to API unauthenticated. | Fail closed or choose another approved architecture. |
+| Resource Server sees another Client's JWE | Share private decryption key cross-client. | Match recipient/audience; use token exchange/opaque if needed. |
 
-### Key confusion trong nested JWT
+### Key Confusion in Nested JWTs
 
-Outer JWE `kid` chọn khóa giải mã ở **Resource Server/Client recipient**; inner JWS `kid` chọn public signing key ở **issuer JWKS**. Chúng không được dùng chung map `keysByKid` thiếu namespace. Lý tưởng:
+Outer JWE `kid` selects the decryption key at the **Resource Server/Client recipient**; inner JWS `kid` selects the public signing key in the **issuer JWKS**. They must not share an unnamespaced `keysByKid` map. Ideally:
 
 ~~~text
 recipientDecryptionKeys[(recipient_id, enc_alg, kid)]
 trustedIssuerSigningKeys[(issuer, token_profile, sig_alg, kid)]
 ~~~
 
-**Không có quan hệ “outer kid bằng inner kid thì token đáng tin hơn”**. Trùng tên key giữa hai miền cũng không phải bằng chứng bảo mật.
+**There is no rule that "outer kid matching inner kid makes the token more trustworthy."** Matching key names across two domains is not security evidence either.
 
-## 26. Revocation, expiry và incident response cho encrypted token
+## 26. Revocation, Expiry, and Incident Response for Encrypted Tokens
 
-JWE access token có **vòng đời token** giống những access token khác: nó được phát, lưu/truyền, xác minh, hết hạn hoặc bị thu hồi theo cơ chế được hỗ trợ. **Mã hóa payload không tự tạo trạng thái revocation.**
+A JWE access token has the same **token lifecycle** as other access tokens: it is issued, stored/transmitted, validated, expired, or revoked via supported mechanisms. **Payload encryption does not create revocation state.**
 
-### Ba trường hợp
+### Cases
 
-| Sự cố | Biện pháp chính | Điều cần nhớ |
+| Incident | Primary Control | Key Point to Remember |
 |---|---|---|
-| **Bearer JWE bị sao chép** | Revoke access/refresh/grant theo AS policy; RS denylist/introspection/TTL; khóa sender proof nếu liên quan. | Attacker có thể replay mà không decrypt. |
-| **Recipient private decryption key bị lộ** | Rotate recipient key, dừng phát ciphertext cho key cũ, đánh giá JWE lịch sử và giới hạn recipient trust. | Token ciphertext đã thu thập trước đó có thể bị đọc lại. |
-| **Issuer private signing key bị lộ** | Stop signer, rotate signing key, invalidate JWKS caches/trust, đánh giá token giả đã phát. | JWE không ngăn attacker tạo JWS giả nếu đã có signing key. |
-| **Refresh token bị lộ** | Revoke token family/grant theo policy, kiểm tra reuse/new token issuance. | Encrypt access token không bảo vệ refresh token đã bị lộ. |
-| **HSM/KMS key không truy cập được** | Quy trình availability/fail-closed và phục hồi có quản trị. | Không bỏ decryption/tag/signature checks để duy trì API 200. |
+| **Bearer JWE copied** | Revoke access/refresh/grant per AS policy; RS denylist/introspection/TTL; lock sender proof if applicable. | Attacker can replay without decrypting. |
+| **Recipient private decryption key compromised** | Rotate recipient key, stop issuing ciphertexts for old key, assess historical JWEs, and constrain recipient trust. | Previously captured token ciphertexts may be decrypted. |
+| **Issuer private signing key compromised** | Stop signer, rotate signing key, invalidate JWKS caches/trust, assess forged tokens issued. | JWE does not prevent an attacker from forging inner JWSs if they have the signing key. |
+| **Refresh token compromised** | Revoke token family/grant per policy, audit reuse/new token issuance. | Encrypting access tokens does not protect a leaked refresh token. |
+| **HSM/KMS key inaccessible** | Availability/fail-closed procedure and governed recovery. | Never drop decryption/tag/signature checks to keep returning API 200s. |
 
-### 200 OK không có nghĩa JWT đã chết ở mọi RS
+### 200 OK Does Not Mean the JWT Is Dead at Every RS
 
-Nếu Client gửi **RFC 7009 revocation** và AS trả 200, chưa thể kết luận mọi RS offline đã biết JWE token tương ứng bị revoke. Với **self-contained encrypted JWT**, RS có thể decrypt+verify offline đến `exp` nếu không có revocation state. Phải đo **RS propagation latency** hoặc thiết kế denylist/state check khi cần cắt quyền sớm.
+If a Client sends an **RFC 7009 revocation** and the AS returns 200, you cannot assume every offline RS knows the corresponding JWE token was revoked. With **self-contained encrypted JWTs**, an RS can decrypt+verify offline until `exp` unless revocation state is checked. Measure **RS propagation latency** or design denylist/state checks when early cutoff is needed.
 
-### Cắt quyền của một user không đồng nghĩa rotate JWE recipient key
+### Revoking One User's Access Does Not Mean Rotating the JWE Recipient Key
 
-JWE recipient key có thể giải mã hàng triệu token của nhiều users. Khi user logout/disconnect, xử lý **session/token/grant** của user; không gỡ recipient private key toàn API nếu không có sự cố về key. Ngược lại, **compromised recipient key** là sự cố rộng hơn một user và có thể đòi reissue/re-encrypt nhiều tokens.
+A JWE recipient key may decrypt millions of tokens across many users. When a user logs out/disconnects, act on that user's **session/token/grant**; do not pull an API-wide recipient private key unless a key incident occurred. Conversely, a **compromised recipient key** is broader than a single user and may require reissuing/re-encrypting many tokens.
 
-### Runbook khi bị lộ plaintext claims
+### Runbook for Plaintext Claims Exposure
 
-1. Xác định nguồn lộ: JWS payload, log, decoded token, application APM, backup, data leak hoặc key compromise.
-2. Phân loại claims nhạy cảm và **những bên đã thấy**, kể cả Client/gateway, không chỉ attacker bên ngoài.
-3. Nếu chỉ log JWS claims, sửa **data minimization/log redaction**; JWE có thể là kiểm soát bổ sung nhưng không thay log hygiene.
-4. Nếu lộ bearer credential còn hạn, kích hoạt **revocation/RS policy** phù hợp.
-5. Nếu lộ private decryption key, rotate và đánh giá **ciphertext đã lưu trong quá khứ**; bảo vệ kế hoạch key backup/retention.
-6. Nếu lộ signing private key, hành động ở **issuer trust/JWS verification layer**, không chỉ thay JWE `kid`.
-7. Theo dõi audit ở mức metadata, tránh tái xuất secrets khi điều tra.
+1. Identify the leak source: JWS payload, logs, decoded tokens, application APM, backups, data leak, or key compromise.
+2. Classify sensitive claims and **which parties saw them**, including Client/gateway, not just external attackers.
+3. If only JWS claims were logged, fix **data minimization/log redaction**; JWE can be an additional control but does not replace log hygiene.
+4. If an unexpired bearer credential leaked, trigger appropriate **revocation/RS policy**.
+5. If a private decryption key leaked, rotate and assess **historically stored ciphertexts**; protect key backup/retention plans.
+6. If a signing private key leaked, act at the **issuer trust/JWS verification layer**, not just by changing JWE `kid`.
+7. Audit at metadata level, avoiding re-exposing secrets during investigation.
 
-## 27. Quan sát vận hành và chỉ số đúng nghĩa
+## 27. Operational Observability and Meaningful Metrics
 
-Không nên ghi plaintext token chỉ để phân tích lỗi JWE. Hệ thống có thể đo bằng **mã lỗi đã phân loại và identifier không nhạy cảm**:
+Do not log plaintext tokens just to debug JWE failures. Systems can measure using **classified error codes and non-sensitive identifiers**:
 
 ~~~json
 {
@@ -1205,250 +1205,250 @@ Không nên ghi plaintext token chỉ để phân tích lỗi JWE. Hệ thống 
 }
 ~~~
 
-Đây là **audit mẫu**. Các trường `outer_alg`, `outer_enc` và `kid` từ token chưa xác minh chỉ là **claimed values** cho tới khi cryptographic verification hoàn tất; phải escape/limit/normalize, không để attacker gửi chuỗi tùy ý thành metric labels. `recipient_key_version` chỉ được ghi sau khi server thực sự xác định key version từ registry đáng tin.
+This is a **sample audit record**. Fields `outer_alg`, `outer_enc`, and `kid` from an unverified token are **claimed values** only until cryptographic verification finishes; escape/bound/normalize them so attackers cannot inject arbitrary strings as metric labels. `recipient_key_version` must be recorded only after the server resolves the key version from a trusted registry.
 
-### Metrics hữu ích
+### Useful Metrics
 
-| Metric | Ý nghĩa | Cảnh báo |
+| Metric | Meaning | Caution |
 |---|---|---|
-| **JWE decrypt success/failure by recipient key version** | Phát hiện sai key, rotate chưa đồng bộ, ciphertext lỗi. | Không log ciphertext hoặc private key. |
-| **Invalid AEAD tag count** | Phát hiện tampering/probing hoặc sự cố transport. | Không mô tả nguyên nhân tag chi tiết cho caller. |
-| **Inner JWS signature rejection** | Sai trusted issuer/signing key hoặc token giả. | Không fallback unsigned. |
-| **Unsupported `alg`/`enc` count** | Giao thức lệch hoặc attacker thử downgrade. | Không tự thêm thuật toán cũ vô hạn. |
-| **Plaintext claims access audit** | Ai được phép decrypt token? | Giới hạn quyền truy cập, không log claim values thừa. |
-| **KMS/HSM decrypt latency/error** | Dependency availability và capacity. | Không fail-open. |
-| **Token length / request rejection** | JWE lớn gây giới hạn HTTP/proxy và DoS. | Không cho token quá lớn làm cạn memory. |
-| **Recipient key retirement coverage** | Có RS/Client còn cần private key cũ? | Không hủy key quá sớm trong planned rotation. |
-| **AS issuance by token profile/recipient key** | Có issuer nào còn phát ciphertext cho key đã retired? | Không nhầm alias với immutable version. |
-| **RS authorization denied after decrypt** | Token crypto đúng nhưng thiếu aud/scope/owner/tenant. | Đây là kiểm soát mong muốn, không phải lỗi mã hóa. |
+| **JWE decrypt success/failure by recipient key version** | Detects wrong keys, unsynchronized rotation, malformed ciphertexts. | Never log ciphertext or private key. |
+| **Invalid AEAD tag count** | Detects tampering/probing or transport corruption. | Do not expose detailed tag failure reasons to callers. |
+| **Inner JWS signature rejection** | Wrong trusted issuer/signing key or forged token. | Never fall back to unsigned. |
+| **Unsupported `alg`/`enc` count** | Protocol drift or attacker downgrade attempts. | Do not add legacy algorithms indiscriminately. |
+| **Plaintext claims access audit** | Who is authorized to decrypt tokens? | Restrict access; do not log excess claim values. |
+| **KMS/HSM decrypt latency/error** | Dependency availability and capacity. | Never fail open. |
+| **Token length / request rejection** | Oversized JWE hitting HTTP/proxy limits and DoS. | Do not let huge tokens exhaust memory. |
+| **Recipient key retirement coverage** | Are any RSs/Clients still needing the old private key? | Do not destroy old keys prematurely during planned rotation. |
+| **AS issuance by token profile/recipient key** | Is any issuer still emitting ciphertexts for a retired key? | Do not confuse aliases with immutable versions. |
+| **RS authorization denied after decrypt** | Token crypto valid, but missing aud/scope/owner/tenant. | Expected control enforcement, not an encryption bug. |
 
-### Vì sao metric “100% JWE decrypt success” chưa đủ?
+### Why "100% JWE Decrypt Success" Is Insufficient
 
-Nếu verifier chỉ decrypt và không verify inner JWS/issuer/audience, attacker có thể tạo **JWE mới bằng recipient public key** chứa thông tin tự khai; metric decrypt success vẫn đẹp. Vì vậy phải có **separate signature, claims, token-type và authorization metrics**.
+If a verifier only decrypts and skips verifying inner JWS/issuer/audience, an attacker can build a **new JWE with the recipient public key** containing self-asserted claims, and decrypt-success metrics still look green. Therefore you need **separate signature, claims, token-type, and authorization metrics**.
 
-## 28. Ma trận kiểm thử confidentiality và token encryption
+## 28. Confidentiality and Token Encryption Test Matrix
 
-Giả sử AS tin cậy `https://auth.example.test` phát nested JWT access token cho `orders-api`: inner JWS `PS256` với signing key AS, outer JWE `RSA-OAEP-256` / `A256GCM` với public recipient key Orders. Client giữ chuỗi token và gọi Orders qua HTTPS. Tất cả test nên dùng **test keys, test accounts, fixture data**, không dùng token thực/PII thật.
+Assume trusted AS `https://auth.example.test` issues a nested JWT access token for `orders-api`: inner JWS `PS256` with AS signing key, outer JWE `RSA-OAEP-256` / `A256GCM` with Orders' public recipient key. The Client holds the token string and calls Orders over HTTPS. All tests must use **test keys, test accounts, and fixture data**, never real tokens/PII.
 
-| # | Kịch bản kiểm thử | Kết quả kỳ vọng | Ý nghĩa |
+| # | Test Scenario | Expected Result | Significance |
 |---|---|---|---|
-| 1 | JWS access token chỉ ký bị decode Base64URL | Payload nhìn thấy được; signature vẫn cần verify. | JWS không bảo mật claims. |
-| 2 | JWE hợp lệ bị xem bằng Base64URL decoder | Chỉ metadata header/ciphertext, không đọc được inner claims khi thiếu key. | JWE confidentiality. |
-| 3 | JWE hợp lệ với đúng recipient key và inner signature hợp lệ | Decrypt, verify và validate claims rồi xét quyền. | Luồng chuẩn. |
-| 4 | JWE encrypted cho Client khác, Orders không có private key | Reject, không chọn key tenant khác. | Recipient isolation. |
-| 5 | JWE header khai `alg` ngoài allowlist | Reject trước/sau parse policy; không downgrade. | Algorithm pinning. |
-| 6 | JWE header khai `enc` ngoài allowlist | Reject, không thử giải mã không xác thực. | Content encryption policy. |
-| 7 | JWE `RSA1_5` nhưng policy chỉ `RSA-OAEP-256` | Reject. | Legacy algorithm protection. |
-| 8 | JWE `kid` đúng nhưng ciphertext được tạo cho key khác | Decrypt/tag thất bại, reject. | Key material binding. |
-| 9 | JWE header `kid` không tồn tại | Không thử mọi private key, reject theo policy. | Unknown key selection. |
-| 10 | JWE recipient `kid` trùng với tenant B | Không lấy khóa tenant B nếu request thuộc tenant A. | Multi-tenant isolation. |
-| 11 | Attacker sửa một bit ciphertext | Tag verification failure. | Tamper detection. |
-| 12 | Attacker sửa JWE protected header `alg`/`kid` | Không vượt policy/tag validation. | Protected header integrity. |
-| 13 | Attacker sửa/loại JWE authentication tag | Reject, không xuất plaintext. | AEAD mandatory tag. |
-| 14 | JWE IV bị thiếu hoặc malformed | Reject; không tạo IV cố định bù vào. | Nonce/format validation. |
-| 15 | Mã hóa hai messages với reused GCM IV/key cố ý trong test | Test phát hiện vi phạm thiết kế, không dùng production. | AEAD nonce safety. |
-| 16 | JWE plaintext chỉ là unsigned JSON claims | Reject nếu profile yêu cầu signed inner JWT. | Source authentication. |
-| 17 | Attacker dùng public key Orders tạo JWE chứa inner JWS tự ký | Reject inner JWS signature. | Public-key encryptability. |
-| 18 | Outer JWE decrypt đúng, inner JWS `alg=none` | Reject. | Nested JWT signature. |
-| 19 | Outer JWE decrypt đúng, inner JWS ký bởi issuer khác | Reject theo trusted issuer/signing keys. | Issuer trust. |
-| 20 | Inner JWS signature đúng nhưng `iss` sai | Reject. | Issuer claims validation. |
-| 21 | Inner JWS có `aud=billing-api` gửi Orders | Reject. | Audience validation. |
-| 22 | ID token `aud=shop-web` được bọc JWE và gửi Orders | Reject do token purpose/audience. | Cross-JWT confusion. |
-| 23 | Inner JWT hết `exp` dù decrypt/signature đúng | Reject. | Expiry. |
-| 24 | Inner JWT có `nbf` trong tương lai | Reject theo clock-skew policy. | Time validation. |
-| 25 | JWT đúng issuer/audience nhưng thiếu `orders:read` | Reject thao tác đọc. | Scope enforcement. |
-| 26 | JWT đúng scope nhưng order thuộc tenant B | Reject trừ khi có quyền cross-tenant rõ ràng. | Object authorization. |
-| 27 | JWE đã bị đánh cắp và replay nguyên văn | Thử chứng minh bearer replay vẫn có thể xảy ra nếu không sender-bound. | Confidentiality != PoP. |
-| 28 | Encrypted access token còn hạn sau revoke refresh token | Test RS revocation state/TTL, không mặc định chết ngay. | Revocation semantics. |
-| 29 | Opaque token không có JWS header được gửi vào JWE decoder | Reject hoặc định tuyến theo trusted token-profile contract. | Format separation. |
-| 30 | Opaque token introspection trả `active=false` | RS từ chối. | Opaque revocation. |
-| 31 | Gateway không có recipient private key cố decode JWE | Không đọc claims; không bỏ qua authentication của RS. | Trust boundary. |
-| 32 | Gateway ghi nguyên Bearer JWE vào access log | Test **FAIL**: log credential dù ciphertext. | Credential hygiene. |
-| 33 | App ghi inner decrypted JWS hoặc claims vào error log | Test **FAIL**: rò rỉ PII. | Post-decryption leakage. |
-| 34 | JWE header `kid` chứa email user | Test **FAIL** confidentiality header metadata. | Sensitive header. |
-| 35 | `zip` bật với secret và attacker-chosen data | Test threat model/length leak, không mặc định cho phép. | Compression side channel. |
-| 36 | JWE ciphertext oversized hoặc compressed bomb | Bounded parser/size reject, không exhaustion. | Availability security. |
-| 37 | Decryption/key error phản hồi chi tiết padding/tag | Test **FAIL**: error uniformity cần sửa. | Oracle prevention. |
-| 38 | Attacker gửi hàng nghìn ciphertext invalid | Rate limit/monitor; không làm HSM hết tải. | Abuse resistance. |
-| 39 | JWE header `jku` trỏ attacker host | Không tự trust/fetch ngoài recipient/issuer policy. | Key substitution / SSRF. |
-| 40 | JWE `kid` bị dùng như KMS ARN từ caller | Bị từ chối/truy vấn registry allowlisted. | Confused deputy. |
-| 41 | AS mã hóa cho public key chưa đăng ký của Client | Reject issuance/registration error. | Recipient trust. |
-| 42 | Planned recipient key rotation A→B, public B công bố trước | Token B decrypt được, A còn theo overlap. | Safe key rotation. |
-| 43 | Private recipient key A bị hủy trước khi JWE A hết hạn | Token A lỗi decrypt; phát hiện kế hoạch thiếu. | Key retirement window. |
-| 44 | Private recipient key A bị lộ | Incident rotate, đánh giá ciphertext lịch sử, reissue/revoke. | Confidentiality breach. |
-| 45 | AS signing key bị lộ nhưng recipient key không lộ | Kiểm tra inner JWS trust, chặn key cũ theo incident. | Authenticity compromise. |
-| 46 | OIDC RP registration yêu cầu encrypted ID token, OP trả plain JWS | RP phải xử lý theo hợp đồng/profile, không lặng lẽ nới policy. | OIDC integration. |
-| 47 | RP encrypted ID token giải mã nhưng không kiểm tra `nonce` khi flow cần | Test **FAIL**: OIDC transaction binding. | Authentication semantics. |
-| 48 | Client Credentials grant token bị mã hóa, client secret còn lộ | Attacker vẫn có thể xin token mới; cần rotate/disable credential. | Client security. |
-| 49 | DPoP-bound encrypted access token với proof key sai | RS từ chối theo `cnf.jkt` và proof validation. | Sender binding. |
-| 50 | mTLS-bound encrypted access token với certificate sai | RS từ chối dù JWE/JWS hợp lệ. | Certificate binding. |
-| 51 | Hai API chia sẻ private decrypt key dù cần cách ly recipient | Kiểm thử trust boundary/khuyến nghị key tách. | Blast radius. |
-| 52 | Spring Resource Server nhận JWE với JWT decoder mặc định | Phải có adapter JWE đã kiểm soát hoặc chọn token format phù hợp. | Framework capability. |
-| 53 | Adapter decrypt rồi bỏ qua inner `typ`/`aud` | Test **FAIL**, bổ sung validators. | Token-purpose protection. |
-| 54 | KMS/HSM decrypt unavailable | Fail closed, rõ availability policy; không trả claims chưa verify. | Dependency failure. |
-| 55 | Logs/metrics nhận `alg`/`kid` cực dài từ header lạ | Không có high-cardinality/log injection. | Telemetry safety. |
-| 56 | Multi-tenant Key Registry lấy public key từ Client B theo A's request | Test **FAIL**, binding recipient registration phải đúng. | Encryption-to-wrong-recipient. |
+| 1 | Signed-only JWS access token Base64URL-decoded | Payload is visible; signature still requires verification. | JWS does not keep claims confidential. |
+| 2 | Valid JWE inspected with Base64URL decoder | Only header metadata/ciphertext visible; inner claims unreadable without key. | JWE confidentiality. |
+| 3 | Valid JWE with right recipient key and valid inner signature | Decrypt, verify, validate claims, then check permissions. | Standard flow. |
+| 4 | JWE encrypted for another Client; Orders lacks private key | Reject; do not try other tenants' keys. | Recipient isolation. |
+| 5 | JWE header declares `alg` outside allowlist | Reject before/during policy parse; no downgrade. | Algorithm pinning. |
+| 6 | JWE header declares `enc` outside allowlist | Reject; do not attempt unauthenticated decryption. | Content encryption policy. |
+| 7 | JWE `RSA1_5` when policy allows only `RSA-OAEP-256` | Reject. | Legacy algorithm protection. |
+| 8 | JWE `kid` matches, but ciphertext was built for a different key | Decrypt/tag fails; reject. | Key material binding. |
+| 9 | JWE header `kid` does not exist | Do not try all private keys; reject per policy. | Unknown key selection. |
+| 10 | JWE recipient `kid` collides with tenant B | Do not fetch tenant B's key for a tenant A request. | Multi-tenant isolation. |
+| 11 | Attacker flips one bit of ciphertext | Tag verification failure. | Tamper detection. |
+| 12 | Attacker modifies JWE protected header `alg`/`kid` | Fails policy/tag validation. | Protected header integrity. |
+| 13 | Attacker modifies/strips JWE authentication tag | Reject; emit no plaintext. | Mandatory AEAD tag. |
+| 14 | JWE IV missing or malformed | Reject; do not substitute a fixed IV. | Nonce/format validation. |
+| 15 | Encrypt two messages with intentionally reused GCM IV/key in test | Test catches design violation; never used in production. | AEAD nonce safety. |
+| 16 | JWE plaintext is merely unsigned JSON claims | Reject if profile requires signed inner JWT. | Source authentication. |
+| 17 | Attacker uses Orders public key to build JWE with self-signed inner JWS | Reject inner JWS signature. | Public-key encryptability. |
+| 18 | Outer JWE decrypts cleanly, inner JWS `alg=none` | Reject. | Nested JWT signature. |
+| 19 | Outer JWE decrypts cleanly, inner JWS signed by a different issuer | Reject per trusted issuer/signing keys. | Issuer trust. |
+| 20 | Inner JWS signature valid, but `iss` is wrong | Reject. | Issuer claims validation. |
+| 21 | Inner JWS has `aud=billing-api` sent to Orders | Reject. | Audience validation. |
+| 22 | ID token `aud=shop-web` wrapped in JWE and sent to Orders | Reject due to token purpose/audience. | Cross-JWT confusion. |
+| 23 | Inner JWT past `exp` despite valid decrypt/signature | Reject. | Expiry. |
+| 24 | Inner JWT has `nbf` in the future | Reject per clock-skew policy. | Time validation. |
+| 25 | JWT has valid issuer/audience, but lacks `orders:read` | Deny read operation. | Scope enforcement. |
+| 26 | JWT has valid scope, but order belongs to tenant B | Reject unless explicit cross-tenant permission exists. | Object authorization. |
+| 27 | Stolen JWE replayed verbatim | Demonstrates bearer replay still possible unless sender-bound. | Confidentiality != PoP. |
+| 28 | Unexpired encrypted access token after refresh token revocation | Test RS revocation state/TTL; do not assume instant death. | Revocation semantics. |
+| 29 | Opaque token without JWS header sent to JWE decoder | Reject or route per trusted token-profile contract. | Format separation. |
+| 30 | Opaque token introspection returns `active=false` | RS rejects. | Opaque revocation. |
+| 31 | Gateway without recipient private key attempts to decode JWE | Cannot read claims; cannot bypass RS authentication. | Trust boundary. |
+| 32 | Gateway logs raw Bearer JWE in access log | Test **FAILS**: credential logged despite ciphertext. | Credential hygiene. |
+| 33 | App logs decrypted inner JWS or claims in error log | Test **FAILS**: PII leakage. | Post-decryption leakage. |
+| 34 | JWE header `kid` contains user email | Test **FAILS** header metadata confidentiality. | Sensitive header. |
+| 35 | `zip` enabled with secret and attacker-chosen data | Test threat model/length leak; do not enable by default. | Compression side channel. |
+| 36 | Oversized JWE ciphertext or compressed bomb | Bounded parser/size reject, no exhaustion. | Availability security. |
+| 37 | Decryption/key error returns granular padding/tag details | Test **FAILS**: error uniformity fix required. | Oracle prevention. |
+| 38 | Attacker sends thousands of invalid ciphertexts | Rate limit/monitor; do not overload HSM. | Abuse resistance. |
+| 39 | JWE header `jku` points to attacker host | Never trust/fetch outside recipient/issuer policy. | Key substitution / SSRF. |
+| 40 | JWE `kid` used directly as KMS ARN from caller | Rejected/queried against allowlisted registry. | Confused deputy. |
+| 41 | AS encrypts to unregistered Client public key | Reject issuance/registration error. | Recipient trust. |
+| 42 | Planned recipient key rotation A→B, public B pre-published | Token B decrypts, A remains valid during overlap. | Safe key rotation. |
+| 43 | Private recipient key A destroyed before JWE A expires | Token A fails decrypt; detects missing plan. | Key retirement window. |
+| 44 | Private recipient key A compromised | Incident rotate, assess historical ciphertexts, reissue/revoke. | Confidentiality breach. |
+| 45 | AS signing key compromised, recipient key intact | Check inner JWS trust, block old key per incident. | Authenticity compromise. |
+| 46 | OIDC RP registration requires encrypted ID token, OP returns plain JWS | RP must enforce contract/profile, not silently relax policy. | OIDC integration. |
+| 47 | RP decrypts encrypted ID token but skips checking `nonce` when flow requires | Test **FAILS**: OIDC transaction binding. | Authentication semantics. |
+| 48 | Client Credentials grant token encrypted, client secret still leaked | Attacker can still request new tokens; rotate/disable credential. | Client security. |
+| 49 | DPoP-bound encrypted access token with wrong proof key | RS rejects per `cnf.jkt` and proof validation. | Sender binding. |
+| 50 | mTLS-bound encrypted access token with wrong certificate | RS rejects even though JWE/JWS are valid. | Certificate binding. |
+| 51 | Two APIs share private decryption key despite needing recipient isolation | Trust boundary test/recommend key separation. | Blast radius. |
+| 52 | Spring Resource Server receives JWE with default JWT decoder | Needs reviewed JWE adapter or compatible token format. | Framework capability. |
+| 53 | Adapter decrypts then skips inner `typ`/`aud` | Test **FAILS**, add validators. | Token-purpose protection. |
+| 54 | KMS/HSM decrypt unavailable | Fail closed, clear availability policy; never return unverified claims. | Dependency failure. |
+| 55 | Logs/metrics receive huge `alg`/`kid` from malicious header | No high-cardinality/log injection. | Telemetry safety. |
+| 56 | Multi-tenant Key Registry fetches public key from Client B on A's request | Test **FAILS**, recipient registration binding must be exact. | Encryption-to-wrong-recipient. |
 
-### Phân nhóm kết quả
+### Grouping Results
 
-Không đủ nếu một bộ test chỉ kiểm tra **“decryption success”**. Các nhóm cần tách:
+A test suite checking only **"decryption success"** is insufficient. Groups to separate:
 
-1. **Confidentiality tests:** JWS payload đọc được, JWE payload không đọc được khi thiếu key, không lộ PII trong header/log.
-2. **Cryptographic integrity tests:** wrong key/tag/header, inner JWS invalid, algorithm/key confusion.
+1. **Confidentiality tests:** JWS payload readable, JWE payload unreadable without key, no PII leaked in headers/logs.
+2. **Cryptographic integrity tests:** wrong key/tag/header, invalid inner JWS, algorithm/key confusion.
 3. **Token validation tests:** type, issuer, audience, lifetime, nonce/scope, revoked/inactive state.
 4. **Authorization tests:** user/client/tenant/object/resource policy.
 5. **Operational tests:** rotation, cache, key outage, performance/size limits, telemetry.
-6. **Compromise/replay tests:** stolen bearer ciphertext, Client credential theft, sender-bound tokens và incident response.
+6. **Compromise/replay tests:** stolen bearer ciphertext, Client credential theft, sender-bound tokens, and incident response.
 
-## 29. Tình huống tự luyện
+## 29. Practice Scenarios
 
-**Tình huống A — JWS đã ký, sao email vẫn đọc được?** API dùng `RS256` và HTTPS, nhưng Client copy JWT vào một công cụ decode rồi thấy `email`/`tenant_id`. Có phải chữ ký lỗi?
+**Scenario A — JWS is signed, why is email still readable?** An API uses `RS256` and HTTPS, yet a Client copies the JWT into a decoder tool and sees `email`/`tenant_id`. Is the signature broken?
 
-**Giải thích:** Không. Chữ ký JWS không che payload. Nếu Client không nên biết các claims ấy, phải **giảm claims, chuyển opaque token hoặc JWE cho đúng recipient**. HTTPS bảo vệ đường truyền, không che nội dung đối với người đang giữ token.
+**Explanation:** No. A JWS signature does not hide the payload. If the Client must not see those claims, **minimize claims, switch to opaque tokens, or use JWE for the exact recipient**. HTTPS protects transit, not contents against someone holding the token.
 
-**Tình huống B — Token được mã hóa nên có thể đặt trong URL?** Developer nói Bearer JWE không thể đọc nên có thể đặt `access_token` ở query string cho tiện. Có đúng?
+**Scenario B — Encrypted token can go in URL?** A developer says a Bearer JWE cannot be read, so placing `access_token` in the query string is fine for convenience. Correct?
 
-**Giải thích:** Không. Chuỗi ciphertext vẫn là credential có thể replay. URL xuất hiện ở browser history, access log, proxy và analytics. Dùng HTTP `Authorization` header qua TLS, tránh credential trong URL.
+**Explanation:** No. The ciphertext string is still a replayable credential. URLs appear in browser history, access logs, proxies, and analytics. Use the HTTP `Authorization` header over TLS and keep credentials out of URLs.
 
-**Tình huống C — Gateway không có private key.** Client gửi encrypted access token cho Orders API qua gateway. Gateway không đọc được `scope`. Có phải thiết kế sai?
+**Scenario C — Gateway lacks the private key.** Client sends an encrypted access token for Orders API through a gateway. The gateway cannot read `scope`. Is the design broken?
 
-**Giải thích:** Không nhất thiết. Nếu mục tiêu là giấu claims khỏi gateway, đó là đúng yêu cầu confidentiality; nhưng nếu gateway **phải làm authorization** thì kiến trúc cần đổi: trusted introspection, token riêng cho gateway, hoặc RS làm authorization. Không nên chia private key cho gateway mà không thay trust model.
+**Explanation:** Not necessarily. If the goal is hiding claims from the gateway, that fulfills confidentiality; however, if the gateway **must perform authorization**, the architecture must change: trusted introspection, gateway-specific tokens, or RS-side authorization. Do not share the private key with the gateway without changing the trust model.
 
-**Tình huống D — Public key bị công khai.** Orders công bố public encryption key trong JWK. Attacker dùng nó tạo JWE chứa `role=admin`. Orders giải mã thành công. Có được cấp quyền?
+**Scenario D — Public key is public.** Orders publishes its public encryption key in a JWK. An attacker uses it to build a JWE containing `role=admin`. Orders decrypts it successfully. Should access be granted?
 
-**Giải thích:** Không. Public encryption key **ai cũng có thể dùng để mã hóa**. Orders phải verify **inner JWS signature của trusted AS** và mọi claims/authorization.
+**Explanation:** No. **Anyone can encrypt with a public encryption key.** Orders must verify the **trusted AS's inner JWS signature** and all claims/authorization.
 
-**Tình huống E — Token là JWE nhưng được phát lại.** Attacker sao chép toàn bộ encrypted bearer token còn hạn, không có private decrypt key. API có thể phục vụ attacker không?
+**Scenario E — Token is JWE, yet replayed.** An attacker copies an entire unexpired encrypted bearer token without having the private decryption key. Can the API serve the attacker?
 
-**Giải thích:** Có thể nếu token chỉ là bearer và RS chưa revoke, không sender-constrained. JWE giữ bí mật nội dung, **không ngăn replay nguyên ciphertext**.
+**Explanation:** Potentially yes if the token is only bearer, unrevoked at the RS, and not sender-constrained. JWE keeps contents confidential, **not immune to verbatim ciphertext replay**.
 
-**Tình huống F — Token chứa medical record.** Team mã hóa JWT rồi đưa cả kết quả xét nghiệm trong access token vì “đã AES-GCM”. Có phù hợp?
+**Scenario F — Token holds medical records.** A team encrypts a JWT and puts full lab results inside the access token because "it is AES-GCM." Appropriate?
 
-**Giải thích:** Thường không. Hãy **tối thiểu hóa claims**, chỉ giữ subject/scope/audience và cho RS truy vấn dữ liệu sau authorization. Encryption không thay chính sách bảo vệ dữ liệu hay vòng đời/retention.
+**Explanation:** Usually not. **Minimize claims**, keeping only subject/scope/audience, and let the RS query data after authorization. Encryption does not replace data-protection policies or lifecycle/retention controls.
 
-**Tình huống G — Mã hóa JWE bằng key Client không đáng tin.** Browser cho nhập một URL JWKS rồi OP dùng để mã hóa ID token của user. Rủi ro?
+**Scenario G — Encrypting JWE with untrusted Client key.** A browser allows submitting a JWKS URL that the OP uses to encrypt the user's ID token. What is the risk?
 
-**Giải thích:** Attacker có thể cung cấp public key của họ; OP sẽ gửi ciphertext mà attacker giải mã được. Public encryption key phải gắn với **trusted Client registration** và chính sách phù hợp.
+**Explanation:** An attacker can supply their own public key; the OP will send ciphertext the attacker can decrypt. Public encryption keys must be bound to **trusted Client registration** and appropriate policy.
 
-**Tình huống H — Nhầm `alg`.** Một JWE có `alg=RSA-OAEP-256`, `enc=A256GCM`. Developer cho rằng `RSA-OAEP-256` là thuật toán ký JWT. Vì sao sai?
+**Scenario H — Confusing `alg`.** A JWE has `alg=RSA-OAEP-256`, `enc=A256GCM`. A developer assumes `RSA-OAEP-256` is the JWT signing algorithm. Why is that wrong?
 
-**Giải thích:** Trong JWE, `alg` là **key management algorithm**, còn `enc` là content encryption. Với JWS, `alg` lại là signature/MAC algorithm. Hai mục đích khác nhau.
+**Explanation:** In JWE, `alg` is the **key management algorithm**, and `enc` is content encryption. In JWS, `alg` is the signature/MAC algorithm. The two serve different purposes.
 
-**Tình huống I — Inner JWS không hợp lệ.** JWE decrypt được nhưng JWS bên trong ký bằng private key của issuer khác. Có nên tin vì outer tag đã đúng?
+**Scenario I — Invalid inner JWS.** A JWE decrypts, but the inner JWS was signed by a different issuer's private key. Should it be trusted because the outer tag passed?
 
-**Giải thích:** Không. AEAD tag chỉ chứng minh toàn vẹn ciphertext dưới CEK; inner signature/issuer phải đúng trusted AS theo profile.
+**Explanation:** No. The AEAD tag proves only ciphertext integrity under the CEK; the inner signature/issuer must match the trusted AS per profile.
 
-**Tình huống J — Private decrypt key bị mất.** Sau rotation, Orders xóa private key A ngay nhưng AS vẫn phát JWE cho public A ở một region. Điều gì xảy ra?
+**Scenario J — Private decryption key lost.** After rotation, Orders deletes private key A immediately, while the AS still issues JWEs for public A in one region. What happens?
 
-**Giải thích:** Orders không giải mã được token A; cần điều phối prepublication, vùng triển khai, TTL/overlap và chỉ retire A sau khi issuance và token lifetime đã được xử lý.
+**Explanation:** Orders cannot decrypt A tokens; coordinate prepublication, rollout regions, TTL/overlap, and retire A only after issuance and token lifetimes are cleared.
 
-**Tình huống K — Private decrypt key bị lộ.** Attacker có hàng nghìn JWE ciphertext từng thu thập rồi lấy được private key A. Chỉ đổi `kid` có giải quyết được không?
+**Scenario K — Private decryption key compromised.** An attacker collects thousands of JWE ciphertexts and later obtains private key A. Does changing `kid` fix it?
 
-**Giải thích:** Không. Phải rotate **key material**, dừng encrypt bằng A, đánh giá ciphertext cũ, áp dụng revocation/reissue và xử lý lộ claims. Đổi tên ID không thay key.
+**Explanation:** No. You must rotate **key material**, stop encrypting with A, assess old ciphertexts, apply revocation/reissuance, and handle exposed claims. Renaming the ID does not change the key.
 
-**Tình huống L — Encrypted access token đã revoke?** AS nhận revoke refresh token và trả 200; RS có JWE access token còn 10 phút và chỉ decrypt/verify offline. Nó có từ chối ngay?
+**Scenario L — Encrypted access token revoked?** The AS accepts a refresh token revocation and returns 200; the RS receives a JWE access token with 10 minutes left and only decrypts/verifies offline. Will it reject immediately?
 
-**Giải thích:** Không mặc định. Phải có RS state/denylist/introspection hoặc TTL chấp nhận được, vì encryption không cung cấp revocation state.
+**Explanation:** Not by default. You need RS state/denylist/introspection or an acceptable TTL, because encryption does not provide revocation state.
 
-**Tình huống M — BFF lưu token mã hóa trong database.** BFF encrypt một opaque refresh token bằng KMS trước khi ghi DB. Chuỗi gửi tới AS có phải JWE không?
+**Scenario M — BFF stores encrypted token in database.** A BFF encrypts an opaque refresh token with KMS before writing to DB. Must the string sent to the AS be a JWE?
 
-**Giải thích:** Không nhất thiết. Đây là **encryption at rest**; BFF phải decrypt storage value để gửi đúng opaque refresh token trong OAuth request. JWE là một token/message format JOSE riêng.
+**Explanation:** Not necessarily. That is **encryption at rest**; the BFF must decrypt the stored value to send the proper opaque refresh token in the OAuth request. JWE is a separate JOSE token/message format.
 
-**Tình huống N — ID token được mã hóa nhưng không kiểm tra `nonce`.** RP decrypt/verify signature nhưng bỏ qua `nonce` đã gửi trong authorization request. Có an toàn?
+**Scenario N — Encrypted ID token without `nonce` check.** An RP decrypts/verifies the signature but ignores the `nonce` sent in the authorization request. Is this safe?
 
-**Giải thích:** Không nếu flow/profile yêu cầu nonce. Encryption không thay OIDC transaction binding, issuer, audience hoặc checks chống code/token substitution.
+**Explanation:** No if the flow/profile requires `nonce`. Encryption does not replace OIDC transaction binding, issuer, audience, or code/token substitution checks.
 
-**Tình huống O — Nhiều Resource Server.** AS phát một JWE cho public key Orders, Client gửi cùng token tới Billing. Billing có thể dùng luôn?
+**Scenario O — Multiple Resource Servers.** AS issues a JWE for Orders' public key, and the Client sends the same token to Billing. Can Billing use it too?
 
-**Giải thích:** Không nếu không có recipient key và audience phù hợp. Nên cấp token riêng cho resource hoặc thiết kế token exchange/opaque introspection, không chia private key giữa các API tùy tiện.
+**Explanation:** No without an appropriate recipient key and audience. Issue separate tokens per resource or design token exchange/opaque introspection rather than sharing private keys across APIs arbitrarily.
 
-**Tình huống P — Lộ signing key nhưng không lộ decryption key.** Attacker có private signing key của AS và public encryption key của Orders. Có thể tạo token giả vừa ký vừa mã hóa?
+**Scenario P — Signing key leaked, decryption key intact.** An attacker obtains the AS's private signing key and Orders' public encryption key. Can they forge a token that is both signed and encrypted?
 
-**Giải thích:** Có thể. Nếu RS vẫn tin signing key bị lộ, attacker có thể tạo inner JWS giả và encrypt cho Orders. Phải rotate/retire signing key và cập nhật verifier trust/caches; không dựa vào JWE để giải quyết signing-key compromise.
+**Explanation:** Yes. If the RS still trusts the compromised signing key, the attacker can forge the inner JWS and encrypt it for Orders. Rotate/retire the signing key and update verifier trust/caches; do not rely on JWE to fix a signing-key compromise.
 
-**Tình huống Q — `zip` để làm nhỏ token.** Team bật compression cho JWT có secret và input do attacker kiểm soát, thấy ciphertext length thay đổi. Cần làm gì?
+**Scenario Q — `zip` to shrink tokens.** A team turns on compression for a JWT mixing secrets and attacker-controlled input and notices ciphertext length varies. What should be done?
 
-**Giải thích:** Đánh giá compression side channels và thông tin bị lộ qua độ dài; mặc định tránh nén dữ liệu nhạy cảm trộn với input attacker, cân nhắc giảm claims/opaque token.
+**Explanation:** Assess compression side channels and length-based information leakage; disable compressing sensitive data mixed with attacker input by default, and consider minimizing claims or using opaque tokens.
 
-**Tình huống R — Spring chỉ cấu hình issuer-uri.** Resource Server đang verify signed JWT, AS chuyển sang nested JWE rồi API trả 401. Có nên tắt xác thực để chạy tiếp?
+**Scenario R — Spring configured only with `issuer-uri`.** A Resource Server verifies signed JWTs; the AS switches to nested JWE and the API returns 401. Should authentication be disabled to keep running?
 
-**Giải thích:** Không. Decoder JWT thường không tự decrypt JWE; cần triển khai adapter JWE được review và inner JWS validation hoặc chọn token format/opaque introspection được hỗ trợ. Không fail-open.
+**Explanation:** No. Standard JWT decoders do not automatically decrypt JWE; implement a reviewed JWE adapter with inner JWS validation or select a supported token format/opaque introspection. Never fail open.
 
-## 30. Bảng quyết định: cần JWE, opaque token hay JWS?
+## 30. Decision Table: JWE, Opaque Token, or JWS?
 
-### Quy trình lựa chọn
+### Selection Flow
 
 ~~~mermaid
 flowchart TD
-    A["Cần truyền credential cho API/RP"] --> B{"Claims chứa dữ liệu nhạy cảm không cần thiết?"}
-    B -- Có --> C["Loại bỏ/giảm claims trước"]
-    B -- Không --> D["Xác định các bên giữ chuỗi token"]
+    A["Need to pass credential to API/RP"] --> B{"Do claims contain unnecessary sensitive data?"}
+    B -- Yes --> C["Remove/minimize claims first"]
+    B -- No --> D["Identify parties holding the token string"]
     C --> D
-    D --> E{"Một bên phải giữ token nhưng không được đọc payload?"}
-    E -- Không --> F["JWS tối thiểu + TLS có thể phù hợp"]
-    E -- Có --> G{"AS/RS hỗ trợ opaque token + introspection an toàn?"}
-    G -- Có --> H["Cân nhắc opaque token; đo cache/availability"]
-    G -- Không --> I["Cân nhắc JWE cho recipient tin cậy"]
-    I --> J["Khi cần issuer authenticity: ký JWS rồi mã hóa JWE"]
-    F --> K["Bảo vệ token, enforce iss/aud/scope/exp/revocation"]
+    D --> E{"Must a party hold the token without reading payload?"}
+    E -- No --> F["Minimal JWS + TLS may fit"]
+    E -- Yes --> G{"Do AS/RS support secure opaque token + introspection?"}
+    G -- Yes --> H["Consider opaque token; measure cache/availability"]
+    G -- No --> I["Consider JWE for trusted recipient"]
+    I --> J["When issuer authenticity is needed: sign JWS then encrypt JWE"]
+    F --> K["Protect token, enforce iss/aud/scope/exp/revocation"]
     H --> K
     J --> K
-    K --> L["Threat model sender binding, key lifecycle, data privacy"]
+    K --> L["Threat-model sender binding, key lifecycle, data privacy"]
 ~~~
 
-### Bốn câu hỏi buộc phải trả lời trước khi viết code
+### Four Questions You Must Answer Before Writing Code
 
-1. **Ai được phép đọc claims?** AS, Client, RP, Gateway, RS, telemetry, support operator hay external partner? Nếu chưa định nghĩa recipient/trust boundary, không thể chọn khóa JWE đúng.
-2. **Claims nào thật sự cần được nhúng?** Nếu không cần, **xóa chúng** thay vì áp dụng JWE chỉ để che dữ liệu đã không nên xuất hiện.
-3. **Ai chịu trách nhiệm xác thực issuer và phân quyền?** Decrypt JWE không đủ; phải có inner signature/trust model, token profile và business authorization.
-4. **Nếu mất một khóa hoặc AS/RS tạm lỗi, hệ thống làm gì?** Key rotation, outage, reissue, cache, revocation và incident cần được thiết kế ngay từ đầu.
+1. **Who is allowed to read claims?** AS, Client, RP, Gateway, RS, telemetry, support operators, or external partners? Without defining recipients/trust boundaries, you cannot choose JWE keys properly.
+2. **Which claims are truly needed?** If unneeded, **delete them** rather than adding JWE just to hide data that shouldn't be there.
+3. **Who is responsible for authenticating the issuer and authorizing?** Decrypting JWE is insufficient; you need an inner signature/trust model, token profile, and business authorization.
+4. **If a key is lost or AS/RS has a transient fault, what does the system do?** Key rotation, outages, reissuance, caching, revocation, and incident response must be designed up front.
 
-### Ví dụ lựa chọn theo tình huống
+### Examples by Scenario
 
-| Hệ thống | Yêu cầu | Phương án nên cân nhắc | Lý do |
+| System | Requirement | Option to Consider | Rationale |
 |---|---|---|---|
-| API nội bộ chỉ cần `sub` opaque, `scope`, `aud` | Không có yêu cầu ẩn claims khỏi các RS tin cậy. | **JWS + TLS** với claims tối thiểu. | Đơn giản, public-key verification nhanh. |
-| API cần chặn access token nhanh và không cho Client xem claims | RS có introspection service. | **Opaque + introspection**, cache TTL phù hợp. | Claims ở AS; revocation state tập trung hơn. |
-| Một Client/Proxy giữ token nhưng không được đọc dữ liệu nhạy cảm mà RS cần | Chỉ RS có quyền đọc. | **Nested JWS trong JWE** cho recipient RS. | Giữ confidentiality tới recipient và xác thực issuer bằng inner JWS. |
-| OIDC RP yêu cầu ID token encrypted | OP và RP có registration/key lifecycle phù hợp. | **OIDC encrypted ID token** theo profile. | Bảo vệ claims định danh khỏi bên không có Client decryption key. |
-| BFF không muốn browser cầm token | BFF giữ token server-side. | **BFF session cookie HttpOnly**; token format chọn riêng. | Không cần mã hóa để “gửi OAuth token xuống browser” nếu browser không nhận nó. |
-| Nhiều RS độc lập phải truy cập token, không chia decryption keys | Tách trust boundary/khác audience. | **Token riêng per-resource hoặc opaque**. | Giảm chia sẻ private key và cross-resource confusion. |
-| Worker service bị lộ client secret | Kẻ tấn công có thể xin token mới. | **Disable/rotate client credential** và xử lý grants/tokens. | JWE không ngăn dùng client secret bị đánh cắp. |
+| Internal API needing only opaque `sub`, `scope`, `aud` | No requirement to hide claims from trusted RSs. | **JWS + TLS** with minimal claims. | Simple, fast public-key verification. |
+| API needing fast access-token cutoff and hiding claims from Client | RS has introspection service. | **Opaque + introspection**, appropriate cache TTL. | Claims stay at AS; centralized revocation state. |
+| Client/Proxy holds token but must not read sensitive data RS needs | Only RS is authorized to read. | **Nested JWS inside JWE** for recipient RS. | Preserves confidentiality to recipient and issuer authenticity via inner JWS. |
+| OIDC RP requires encrypted ID token | OP and RP have suitable registration/key lifecycle. | **OIDC encrypted ID token** per profile. | Protects identity claims from parties lacking Client decryption key. |
+| BFF avoids exposing tokens to browser | BFF keeps tokens server-side. | **BFF `HttpOnly` session cookie**; choose token format separately. | No need to encrypt "OAuth tokens sent to browser" if browser never receives them. |
+| Multiple independent RSs access tokens without sharing decryption keys | Separate trust boundaries / distinct audiences. | **Separate per-resource tokens or opaque**. | Avoids private key sharing and cross-resource confusion. |
+| Worker service leaked client secret | Attacker can request new tokens. | **Disable/rotate client credential** and clean up grants/tokens. | JWE does not prevent misuse of stolen client secrets. |
 
-### Giới hạn của bài toán chọn token format
+### Boundaries of Token-Format Selection
 
-Tất cả những lựa chọn trên vẫn cần tuân thủ **OAuth 2.0/OIDC profile thực tế** của Authorization Server, Client registration và Resource Server. Không tự đổi định dạng access token giữa JWS/JWE/opaque khi các bên chưa được cập nhật và kiểm thử. Một hệ thống có thể dùng **JWS cho ID token**, **opaque access token** và **opaque refresh token** cùng lúc; không có lý do mọi loại token bắt buộc cùng định dạng mã hóa.
+All of these choices must adhere to the **actual OAuth 2.0/OIDC profile** of the Authorization Server, Client registration, and Resource Server. Do not switch access token formats among JWS/JWE/opaque before all parties are updated and tested. A system may simultaneously use **JWS for ID tokens**, **opaque access tokens**, and **opaque refresh tokens**; there is no reason every token type must share the same encryption format.
 
-## Checklist triển khai confidentiality cho token
+## Token Confidentiality Implementation Checklist
 
-1. **Nêu mục tiêu rõ:** cần giấu payload khỏi ai, trong luồng nào; tách confidentiality khỏi integrity, authentication, authorization và replay.
-2. **Giảm claims trước:** không đưa mật khẩu, secrets, PII không cần thiết hay toàn bộ ACL vào token.
-3. **Phân biệt định dạng:** Base64URL/JWS không mã hóa; JWE mã hóa payload; opaque token không mang claims đọc trực tiếp.
-4. **Không bỏ TLS:** mọi token, Client authentication, JWKS/metadata, token endpoint, introspection và revocation chạy qua transport đúng policy.
-5. **Chọn recipient:** public encryption key phải thuộc đúng Client/Resource Server đã đăng ký đáng tin, không lấy từ request/header tùy ý.
-6. **Dùng authenticated encryption:** pin JWE `alg`/`enc` được hỗ trợ, verify tag, không tự viết crypto hoặc bật RSA1_5/CBC không phù hợp.
-7. **Khi cần issuer authenticity, ký trước rồi mã hóa:** inner JWS có trusted issuer signature; outer JWE chỉ tới recipient được chỉ định.
-8. **Kiểm tra cả hai lớp:** outer key/alg/enc/tag và inner alg/signature/issuer/audience/type/time/nonce/scope theo profile.
-9. **Không trộn keys:** AS signing private key, recipient decryption private key, Client assertion key, DPoP/mTLS key và storage KMS key có trách nhiệm khác nhau.
-10. **`kid` không là secret/trust anchor:** chọn trong đúng namespace issuer/recipient, tránh duplicate/mutable alias/trust from attacker input.
-11. **Phân tích bề mặt metadata:** JWE header và token length vẫn lộ; không dùng PII làm `kid` và không bật `zip` vô điều kiện.
-12. **Ngăn decryption oracle:** lỗi uniform ở API, giới hạn request/CPU, rate limit, không lộ plaintext khi tag/signature fail.
-13. **Bảo vệ storage/log:** ciphertext JWE cũng là credential; không log bearer token, decrypt claims, private keys hay client secrets.
-14. **Giới hạn bearer replay:** TTL, audience/scope, revocation/denylist/introspection, DPoP/mTLS theo threat model.
-15. **Phân biệt access/refresh/ID token:** refresh token chỉ tới AS, ID token cho RP, access token cho đúng RS và profile.
-16. **Multi-tenant đúng nguồn tin cậy:** issuer/client/recipient/audience/tenant khác nhau; key không được chọn nhầm qua ID trùng.
-17. **Plan key rotation:** pre-register public key mới, đồng bộ issuer, giữ old private decrypt key trong overlap hợp lệ, retire theo TTL/retention.
-18. **Xử lý compromised key:** private decryption leak và signing-key leak có hậu quả khác; có runbook revoke/reissue/purge cache.
-19. **Hiểu support của framework:** Spring JWT decoder JWS thông thường không tự trở thành JWE decoder; dùng adapter được review hoặc opaque introspection.
-20. **Kiểm thử cả trường hợp sai:** wrong key, wrong recipient, invalid tag, malicious header, unsigned inner token, bad audience, stale claims, replay, outage.
-21. **Kiểm tra object-level authorization:** dù decrypt/signature đúng, RS vẫn phải kiểm tra chủ sở hữu/tenant/quyền trên từng tài nguyên.
-22. **Audit trung thực:** “đã mã hóa” không có nghĩa “không thể sao chép” hoặc “không ai ngoài người dùng đọc được”; chỉ mô tả đúng phạm vi trust và key holders.
+1. **State the goal clearly:** whom the payload must be hidden from and in which flow; separate confidentiality from integrity, authentication, authorization, and replay.
+2. **Minimize claims first:** keep passwords, secrets, unnecessary PII, and entire ACLs out of tokens.
+3. **Distinguish formats:** Base64URL/JWS does not encrypt; JWE encrypts payload; opaque tokens carry no directly readable claims.
+4. **Never drop TLS:** all tokens, Client auth, JWKS/metadata, token endpoints, introspection, and revocation run over policy-compliant transport.
+5. **Select recipients carefully:** public encryption keys must belong to the exact registered trusted Client/Resource Server, never from arbitrary request/header input.
+6. **Use authenticated encryption:** pin supported JWE `alg`/`enc`, verify tags, never hand-roll crypto or enable unsuitable RSA1_5/CBC modes.
+7. **When issuer authenticity is needed, sign then encrypt:** inner JWS has trusted issuer signature; outer JWE targets only the designated recipient.
+8. **Validate both layers:** outer key/alg/enc/tag and inner alg/signature/issuer/audience/type/time/nonce/scope per profile.
+9. **Never mix keys:** AS signing private keys, recipient decryption private keys, Client assertion keys, DPoP/mTLS keys, and storage KMS keys have separate duties.
+10. **`kid` is neither secret nor trust anchor:** resolve within the right issuer/recipient namespace; avoid duplicates, mutable aliases, or attacker-supplied trust.
+11. **Analyze the metadata surface:** JWE headers and token length still leak; never put PII in `kid` and never enable `zip` unconditionally.
+12. **Prevent decryption oracles:** uniform API errors, request/CPU limits, rate limits, never expose plaintext on tag/signature failure.
+13. **Protect storage/logs:** JWE ciphertext is still a credential; never log bearer tokens, decrypted claims, private keys, or client secrets.
+14. **Limit bearer replay:** TTL, audience/scope, revocation/denylist/introspection, DPoP/mTLS per threat model.
+15. **Separate access/refresh/ID tokens:** refresh tokens go only to AS, ID tokens to RP, access tokens to the right RS and profile.
+16. **Anchor multi-tenancy in trusted sources:** distinct issuer/client/recipient/audience/tenant; keys must never be misselected via colliding IDs.
+17. **Plan key rotation:** pre-register new public key, coordinate issuer cutover, retain old private decryption key during valid overlap, retire per TTL/retention.
+18. **Handle compromised keys:** private decryption leaks and signing-key leaks have distinct impacts; maintain runbooks to revoke/reissue/purge caches.
+19. **Know framework support:** standard Spring JWS JWT decoders do not automatically become JWE decoders; use a reviewed adapter or opaque introspection.
+20. **Test negative cases:** wrong key, wrong recipient, invalid tag, malicious header, unsigned inner token, bad audience, stale claims, replay, outage.
+21. **Enforce object-level authorization:** even with valid decryption/signature, RS must verify ownership/tenant/permissions on each resource.
+22. **Audit honestly:** "encrypted" does not mean "uncopyable" or "readable by no one except the user"; describe the exact trust boundaries and key holders accurately.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Token cần confidentiality khi có người phải giữ/chuyển tiếp token nhưng không được phép đọc dữ liệu trong payload**, hoặc khi profile/chính sách yêu cầu bảo vệ claims khỏi các bên không phải recipient. **JWS ký token không mã hóa claims**: Base64URL có thể decode. **JWE mã hóa payload** cho recipient có private decryption key và dùng authenticated encryption, nhưng vẫn để lộ một số header/độ dài và **không chống bearer replay**. Khi cần cả confidentiality và xác thực issuer, một mẫu quan trọng là **ký JWS bằng private key của AS, sau đó mã hóa JWS trong JWE bằng public encryption key của recipient; recipient decrypt và verify inner signature rồi kiểm tra issuer, audience, token type, expiry, nonce/scope và quyền owner/tenant**. Hãy ưu tiên **giảm claims, opaque token/introspection hoặc BFF** nếu chúng đạt mục tiêu đơn giản hơn. JWE không thay HTTPS, secure storage, log redaction, refresh-token rotation, revocation, sender binding hay business authorization. **Khóa giải mã bị lộ có thể làm mất bí mật của ciphertext đã thu thập; khóa ký bị lộ có thể cho phép tạo token giả** — phải quản lý hai vòng đời và xử lý sự cố tách biệt.
+**A token needs confidentiality when a party must hold/forward the token without being allowed to read data in its payload**, or when profiles/policies require protecting claims from non-recipients. **JWS signs tokens without encrypting claims**: Base64URL can be decoded. **JWE encrypts payloads** for recipients holding a private decryption key and uses authenticated encryption, yet still exposes some headers/length and **does not prevent bearer replay**. When both confidentiality and issuer authentication are needed, a core pattern is **signing a JWS with the AS's private key, then encrypting the JWS in a JWE with the recipient's public encryption key; the recipient decrypts, verifies the inner signature, and validates issuer, audience, token type, expiry, nonce/scope, and owner/tenant permissions**. Prefer **claim minimization, opaque tokens/introspection, or BFF** if they achieve the goal more simply. JWE does not replace HTTPS, secure storage, log redaction, refresh-token rotation, revocation, sender binding, or business authorization. **A compromised decryption key exposes previously captured ciphertexts; a compromised signing key enables token forgery** — manage both lifecycles and incident responses separately.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)

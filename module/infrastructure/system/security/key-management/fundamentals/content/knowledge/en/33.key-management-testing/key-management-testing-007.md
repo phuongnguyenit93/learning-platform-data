@@ -1,191 +1,191 @@
 # Test old key decryption
 
-Trong chương **Kiểm thử key management** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích cách kiểm tra khả năng giải mã dữ liệu được mã hóa bằng khóa cũ sau khi hệ thống đã rotation. Một rotation thành công không có nghĩa ciphertext lịch sử tự động giải mã được. Ứng dụng, KMS/HSM, metadata, provider, backup và policy phải tiếp tục nhận diện đúng key version cũ trong suốt thời gian dữ liệu còn cần được đọc hoặc phục hồi.
+In the **Key management testing** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson explains how to test the ability to decrypt data encrypted with an old key after the system has rotated keys. A successful rotation does not mean historical ciphertext automatically remains decryptable. Applications, KMS/HSM, metadata, providers, backups, and policies must continue recognizing the old key version for as long as data still needs to be read or recovered.
 
-## 1. Test old key decryption là gì?
+## 1. What is test old key decryption?
 
-**Test old key decryption** là hoạt động kiểm thử xác nhận ciphertext được tạo bằng key material hoặc key version trước đây vẫn có thể được giải mã đúng theo policy hiện tại.
+**Test old key decryption** is the testing activity that confirms ciphertext created using previous key material or key versions can still be decrypted accurately under current policy.
 
-Kiểm thử này đặc biệt quan trọng sau:
+This testing is especially important after:
 
-- Rotation KEK trong KMS/HSM.
-- Thay key resource hoặc chuyển alias sang key mới.
-- Rotation DEK và migration dữ liệu.
-- Nâng cấp JDK, JCE provider, HSM firmware hoặc KMS client.
-- Thay đổi serialization, ciphertext envelope hoặc metadata format.
-- Di chuyển dữ liệu sang storage, region, account hoặc hệ thống mới.
-- Thay đổi key policy, grant, IAM role hoặc encryption context.
-- Restore backup được tạo trước lần rotation gần nhất.
+- KEK rotation in KMS/HSM.
+- Replacing a key resource or pointing an alias to a new key.
+- DEK rotation and data migration.
+- Upgrading the JDK, JCE provider, HSM firmware, or KMS client.
+- Changing serialization, ciphertext envelope, or metadata formats.
+- Migrating data to a new storage, region, account, or system.
+- Changing key policies, grants, IAM roles, or encryption contexts.
+- Restoring a backup created prior to the most recent rotation.
 
-Mục tiêu không chỉ là kiểm tra thuật toán giải mã. Test cần xác nhận ứng dụng chọn đúng key ID/version, dùng đúng algorithm và parameters, khôi phục đúng plaintext, kiểm tra integrity thành công và tuân thủ quyền truy cập dành cho key cũ.
+The goal is not merely testing the decryption algorithm. Tests must confirm the application selects the right key ID/version, uses the right algorithm and parameters, recovers the exact plaintext, passes integrity verification, and complies with access permissions for the old key.
 
-## 2. Vì sao phải kiểm thử giải mã bằng key cũ?
+## 2. Why test decryption with old keys?
 
-Sau rotation, dữ liệu cũ có thể vẫn phụ thuộc key cũ. Nếu key cũ bị xóa, disable sai, mất mapping hoặc không còn được provider hỗ trợ, dữ liệu có thể không phục hồi được dù hệ thống mã hóa dữ liệu mới đang hoạt động bình thường.
+After rotation, old data may still depend on old keys. If an old key is deleted, wrongly disabled, loses its mapping, or is no longer supported by the provider, data may become unrecoverable even though encrypting new data works normally.
 
-Kiểm thử old key decryption giúp:
+Testing old key decryption helps:
 
-- Phát hiện key version cũ bị mất hoặc không thể truy cập.
-- Xác nhận ciphertext metadata vẫn trỏ đúng key.
-- Kiểm tra KMS/HSM còn hỗ trợ decrypt/unwrap bằng version cũ.
-- Phát hiện policy vô tình chặn decrypt hoặc unwrap.
-- Xác minh dữ liệu backup và archive vẫn có thể phục hồi.
-- Kiểm tra provider/JDK mới tương thích với ciphertext format cũ.
-- Chứng minh key cũ đã được chuyển sang decrypt-only đúng cách nếu policy yêu cầu.
-- Tránh destruction trước khi hết dependency và retention.
+- Detect missing or inaccessible old key versions.
+- Confirm ciphertext metadata still points to the right key.
+- Verify KMS/HSM still supports decrypt/unwrap using old versions.
+- Catch policies that accidentally block decrypt or unwrap.
+- Verify backups and archives remain recoverable.
+- Check compatibility of new providers/JDKs with legacy ciphertext formats.
+- Prove old keys have been properly transitioned to decrypt-only if required by policy.
+- Prevent destruction before dependencies and retention periods end.
 
-Test này là một phần của key lifecycle validation và disaster recovery testing. Một phép thử thành công trên một file nhỏ không chứng minh mọi partition, tenant, backup hoặc archive đều còn đọc được.
+This testing is part of key lifecycle validation and disaster recovery testing. A passing check on one small file does not prove every partition, tenant, backup, or archive remains readable.
 
-## 3. Phân biệt key rotation với khả năng giải mã lịch sử
+## 3. Distinguishing key rotation from historical decryption
 
-Rotation thường thay key version dùng cho operation mới. Khả năng giải mã dữ liệu cũ phụ thuộc vào việc key material cũ và metadata cần thiết vẫn được giữ lại.
+Rotation typically changes the key version used for new operations. Historical decryption capability depends on retaining old key material and required metadata.
 
-| Thao tác | Ảnh hưởng với dữ liệu cũ |
+| Operation | Impact on old data |
 |---|---|
-| Tạo key version mới dưới cùng logical key | KMS có thể tự chọn version cũ phù hợp khi decrypt, tùy semantics |
-| Chuyển alias sang key resource mới | Ciphertext cũ có thể vẫn cần key resource cũ |
-| Rotate KEK | Wrapped DEK cũ có thể cần KEK version cũ hoặc phải được rewrap |
-| Rotate DEK | Ciphertext dữ liệu cũ thường vẫn cần DEK cũ cho tới khi re-encrypt xong |
-| Disable key cũ | Có thể chặn decrypt lịch sử dù key material chưa bị hủy |
-| Destroy key cũ | Thường làm mất khả năng giải mã ciphertext phụ thuộc key đó |
-| Chuyển key cũ sang decrypt-only | Cho phép đọc dữ liệu cũ nhưng ngăn tạo ciphertext mới nếu nền tảng hỗ trợ |
+| Creating a new key version under the same logical key | KMS may automatically select the appropriate old version on decrypt, depending on semantics |
+| Pointing an alias to a new key resource | Old ciphertext may still require the old key resource |
+| Rotating KEK | Old wrapped DEKs may need the old KEK version or must be rewrapped |
+| Rotating DEK | Old data ciphertext typically still requires the old DEK until re-encryption finishes |
+| Disabling old key | Can block historical decryption even if key material has not been destroyed |
+| Destroying old key | Usually permanently eliminates the ability to decrypt ciphertext depending on that key |
+| Transitioning old key to decrypt-only | Allows reading old data while preventing new ciphertext creation if supported by the platform |
 
-Không suy luận rằng rotation đã hoàn tất thì old key có thể bị xóa. Chỉ retire hoặc destroy khi đã xác định toàn bộ dữ liệu, backup, replica, archive và chữ ký lịch sử không còn cần key đó, hoặc đã có migration được xác minh.
+Do not infer that because rotation completed, the old key can be deleted. Retire or destroy only after confirming all retained data, backups, replicas, archives, and historical signatures no longer need that key, or after a verified migration.
 
-## 4. Các lớp cần được kiểm thử
+## 4. Layers that must be tested
 
-Một bài test đầy đủ nên kiểm tra nhiều lớp:
+A complete test should inspect multiple layers:
 
-1. **Key material:** key version cũ vẫn tồn tại và có thể được sử dụng theo policy.
-2. **Key identity:** key ID/version trong metadata ánh xạ đúng tới key cũ.
-3. **Cryptographic parameters:** algorithm, mode, padding, IV/nonce, tag và AAD đúng.
-4. **Ciphertext format:** parser đọc đúng envelope hoặc serialization cũ.
-5. **Authorization:** workload có quyền decrypt/unwrap cần thiết.
-6. **Provider compatibility:** JDK/provider/HSM hỗ trợ operation và key type cũ.
-7. **Data integrity:** authentication tag, checksum hoặc chữ ký được xác minh.
-8. **Application behavior:** ứng dụng đọc dữ liệu cũ qua đúng code path.
-9. **Backup/restore:** bản backup cũ có thể được phục hồi trong môi trường dự kiến.
-10. **Audit:** operation sử dụng key cũ được ghi nhận đúng mà không lộ key material.
+1. **Key material:** the old key version still exists and can be used per policy.
+2. **Key identity:** key ID/version in metadata maps accurately to the old key.
+3. **Cryptographic parameters:** algorithm, mode, padding, IV/nonce, tag, and AAD are accurate.
+4. **Ciphertext format:** parsers read legacy envelopes or serialization formats properly.
+5. **Authorization:** the workload holds the required decrypt/unwrap permissions.
+6. **Provider compatibility:** JDK/provider/HSM supports the legacy operation and key type.
+7. **Data integrity:** authentication tags, checksums, or signatures are verified.
+8. **Application behavior:** the application reads old data through the right code path.
+9. **Backup/restore:** old backups can be restored in the intended environment.
+10. **Audit:** operations using old keys are logged properly without leaking key material.
 
-Một test chỉ gọi Cipher.doFinal() thành công có thể chưa kiểm tra key version resolution, tenant context, backup metadata hoặc quyền thực tế của production workload.
+A test that merely calls Cipher.doFinal() successfully may fail to test key version resolution, tenant context, backup metadata, or actual production workload permissions.
 
-## 5. Xác định phạm vi dữ liệu phụ thuộc key cũ
+## 5. Identifying the scope of data dependent on old keys
 
-Trước khi viết test, cần xác định key cũ đang bảo vệ loại dữ liệu nào:
+Before writing tests, determine what types of data the old key protects:
 
-- Database column, table, partition hoặc snapshot.
-- Object storage, file archive hoặc document.
-- Backup, replica, export và bản sao offline.
-- DEK được bọc bởi KEK cũ.
-- JWT, webhook signature hoặc tài liệu được ký bằng signing key cũ.
-- TLS certificate/key và trust chain lịch sử.
-- Secrets, credential hoặc configuration được mã hóa.
-- Log archive và audit evidence.
+- Database columns, tables, partitions, or snapshots.
+- Object storage, archive files, or documents.
+- Backups, replicas, exports, and offline copies.
+- DEKs wrapped by an old KEK.
+- JWTs, webhook signatures, or documents signed by an old signing key.
+- Historical TLS certificates/keys and trust chains.
+- Encrypted secrets, credentials, or configurations.
+- Log archives and audit evidence.
 
-Inventory cần liên kết data object hoặc data class với key ID, version, algorithm, thời điểm mã hóa và metadata cần để giải mã. Nếu hệ thống không lưu version tường minh, phải xác định cách KMS hoặc key resolver tìm đúng version.
+Inventories must link data objects or data classes to key ID, version, algorithm, encryption timestamp, and decryption metadata. If the system does not store version explicitly, determine how KMS or the key resolver locates the right version.
 
-Không chỉ lấy dữ liệu đang được truy cập gần đây làm test scope. Archive lâu năm, tenant ít hoạt động và backup chỉ dùng khi DR có thể là nơi duy nhất còn phụ thuộc key cũ.
+Do not scope tests solely around recently accessed data. Long-term archives, inactive tenants, and DR-only backups may be the sole places still relying on old keys.
 
-## 6. Quản lý test fixture và golden ciphertext
+## 6. Managing test fixtures and golden ciphertexts
 
-**Test fixture** là dữ liệu mẫu được chuẩn bị để kiểm tra hành vi đã biết. Với old key decryption, fixture tốt nên được tạo bằng release cũ hoặc quy trình tương thích đã được ghi nhận, sau đó giữ nguyên ciphertext cùng metadata cần thiết.
+A **test fixture** is sample data prepared to verify known behavior. For old key decryption, good fixtures should be generated by an older release or documented compatible process, then preserved intact along with required metadata.
 
-Một fixture có thể bao gồm:
+A fixture may include:
 
-- Ciphertext nguyên bản.
-- Key ID và key version.
-- Algorithm, mode và padding.
-- IV/nonce và authentication tag nếu được lưu tách.
-- AAD hoặc encryption context.
+- Original ciphertext.
+- Key ID and key version.
+- Algorithm, mode, and padding.
+- IV/nonce and authentication tag if stored separately.
+- AAD or encryption context.
 - Format/schema version.
-- Expected plaintext hoặc digest kiểm chứng.
-- Phiên bản ứng dụng/provider đã tạo fixture.
-- Thời điểm và mục đích tạo fixture.
+- Expected plaintext or verification digest.
+- Application/provider version that generated the fixture.
+- Timestamp and purpose of fixture creation.
 
-Fixture cần được bảo vệ tương ứng với dữ liệu mà nó đại diện. Nếu fixture chứa ciphertext thật, vẫn cần classification, access control và retention. Expected plaintext có thể nhạy cảm; ưu tiên dữ liệu tổng hợp, vô hại hoặc digest khi chỉ cần xác nhận nội dung.
+Fixtures must be protected commensurately with the data they represent. If a fixture contains real ciphertext, classification, access control, and retention still apply. Expected plaintext can be sensitive; prefer synthetic, harmless data or digests when only content verification is needed.
 
-Không dùng raw production key trong source code hoặc test resource. Với test tích hợp KMS/HSM, dùng key test trong môi trường cô lập và quyền tối thiểu. Nếu cần kiểm thử khả năng đọc dữ liệu production, thực hiện qua quy trình được phê duyệt với dữ liệu được chọn lọc và audit đầy đủ.
+Do not place raw production keys in source code or test resources. For KMS/HSM integration tests, use test keys in an isolated environment with least privilege. If testing readability of production data is required, perform it through an approved procedure with selected records and full auditing.
 
-## 7. Vì sao round-trip test chưa đủ?
+## 7. Why round-trip tests are insufficient
 
-Một round-trip test thường làm:
+A standard round-trip test does:
 
 ~~~text
-plaintext -> encrypt bằng key hiện tại -> decrypt bằng key hiện tại
+plaintext -> encrypt with current key -> decrypt with current key
 ~~~
 
-Nó chứng minh cặp encrypt/decrypt hiện tại hoạt động, nhưng không chứng minh:
+It proves the current encrypt/decrypt pair works, but does not prove:
 
-- Code mới đọc được ciphertext do release cũ tạo.
-- Key resolver chọn đúng version cũ.
-- Metadata cũ được parse đúng.
-- KMS/HSM vẫn cho phép decrypt bằng old key.
-- Backup cũ có đủ IV, tag, AAD và wrapped DEK.
-- Provider mới tương thích với format hoặc parameter cũ.
+- New code can read ciphertext created by older releases.
+- The key resolver selects the right old version.
+- Legacy metadata parses accurately.
+- KMS/HSM still allows decrypting with the old key.
+- Old backups retain all required IVs, tags, AAD, and wrapped DEKs.
+- New providers are compatible with legacy formats or parameters.
 
-Vì vậy cần **cross-version test**: tạo fixture bằng implementation/version trước đó rồi dùng implementation hiện tại giải mã. Khi có nhiều format lịch sử, cần fixture đại diện cho từng format còn được hỗ trợ.
+Therefore, **cross-version tests** are needed: generate fixtures with a previous implementation/version and decrypt with the current implementation. When multiple historical formats exist, maintain representative fixtures for each still-supported format.
 
-## 8. Quy trình kiểm thử cơ bản
+## 8. Basic testing workflow
 
-Một test plan có thể thực hiện theo thứ tự:
+A test plan can follow this sequence:
 
-1. Chọn key cũ và xác định owner, purpose, version cùng trạng thái.
-2. Chọn fixture ciphertext được tạo trước rotation.
-3. Đọc metadata từ đúng nguồn mà ứng dụng production sử dụng.
-4. Xác minh key resolver trả về đúng key ID/version cũ.
-5. Kiểm tra principal test có quyền decrypt/unwrap phù hợp.
-6. Thực hiện giải mã bằng đúng provider và parameters.
-7. So sánh plaintext với expected result hoặc kiểm tra digest.
-8. Xác minh authentication tag/AAD/integrity.
-9. Ghi audit result và thời gian operation.
-10. Thực hiện negative test với key/version/context sai.
-11. Lặp lại trên các loại dữ liệu và backup quan trọng.
-12. Ghi rõ key cũ cần tiếp tục giữ, có thể retire hay đã đủ điều kiện destruction.
+1. Select the old key and identify its owner, purpose, version, and state.
+2. Select a ciphertext fixture generated prior to rotation.
+3. Read metadata from the exact source used by the production application.
+4. Verify the key resolver returns the exact old key ID/version.
+5. Check that the test principal has appropriate decrypt/unwrap permissions.
+6. Perform decryption using the right provider and parameters.
+7. Compare plaintext against the expected result or check the digest.
+8. Verify authentication tag/AAD/integrity.
+9. Record audit result and operation timing.
+10. Run negative tests with wrong key/version/context.
+11. Repeat across critical data types and backups.
+12. Document whether the old key must be retained, can be retired, or meets destruction criteria.
 
-Test phải chạy trong môi trường gần với môi trường thực tế về JDK, provider, policy, identity, network, KMS/HSM và storage. Mock có ích cho unit test nhưng không thay thế integration test.
+Tests must run in an environment matching production across JDK, provider, policy, identity, network, KMS/HSM, and storage. Mocks are useful for unit tests, not as substitutes for integration tests.
 
-## 9. Test key version resolution
+## 9. Testing key version resolution
 
-Một lỗi thường gặp là ciphertext lưu key ID nhưng không lưu version, hoặc ứng dụng dùng alias đã chuyển sang key mới. Nếu resolver chọn sai key, decrypt có thể thất bại hoặc ứng dụng có thể thử nhiều key không kiểm soát.
+A common bug occurs when ciphertext stores a key ID without a version, or the application uses an alias already pointed to a new key. If the resolver selects the wrong key, decryption can fail or the application might try multiple keys uncontrollably.
 
-Test cần xác minh:
+Tests must verify:
 
-- Metadata old ciphertext chứa đúng key identifier.
-- Version tường minh được ưu tiên khi format yêu cầu.
-- Alias resolution tuân theo semantics của KMS.
-- Key resolver không tự thay old key bằng current key khi decrypt thất bại.
-- Key ID thuộc đúng tenant, purpose và environment.
-- Không thử một danh sách key tùy ý hoặc key thuộc tenant khác.
-- Khi key version không tồn tại, ứng dụng trả lỗi rõ ràng và audit.
+- Old ciphertext metadata contains the right key identifier.
+- Explicit versions take precedence when required by the format.
+- Alias resolution follows KMS semantics.
+- The key resolver does not substitute the current key for the old key when decryption fails.
+- Key ID belongs to the right tenant, purpose, and environment.
+- No arbitrary list of keys or cross-tenant keys is tried.
+- When a key version does not exist, the application returns a clear error and audits it.
 
-Nếu KMS quản lý nhiều material version dưới logical key, test cần xác minh dịch vụ chọn đúng material cũ theo ciphertext metadata. Nếu nền tảng không expose version, ghi nhận semantics và test bằng ciphertext thực tế được tạo trước rotation.
+If KMS manages multiple material versions under a logical key, tests must verify the service selects the right old material from ciphertext metadata. If the platform does not expose versions, document the semantics and test using real ciphertexts generated prior to rotation.
 
-## 10. Test quyền decrypt-only cho old key
+## 10. Testing decrypt-only permissions for old keys
 
-Trong nhiều hệ thống, key cũ cần tiếp tục decrypt dữ liệu lịch sử nhưng không được dùng để mã hóa dữ liệu mới. Đây là mô hình decrypt-only hoặc retired-use policy.
+In many systems, old keys must remain able to decrypt historical data while being barred from encrypting new data. This is the decrypt-only or retired-use policy model.
 
-Test positive:
+Positive tests:
 
-- Workload đọc dữ liệu cũ được phép decrypt.
-- Backup recovery role được phép unwrap theo scope đã cấp.
-- KMS/HSM chọn đúng key version cũ.
+- Workloads reading old data are permitted to decrypt.
+- Backup recovery roles are permitted to unwrap within their granted scope.
+- KMS/HSM selects the right old key version.
 
-Test negative:
+Negative tests:
 
-- Workload không được encrypt dữ liệu mới bằng key cũ.
-- Workload không được sign message mới bằng signing key đã retire.
-- Workload không được export key material.
-- Principal ngoài scope không được decrypt.
-- Tenant A không được dùng context của tenant B.
-- Key đã disable hoặc bị revoke phải bị từ chối theo policy.
+- Workloads cannot encrypt new data with the old key.
+- Workloads cannot sign new messages with a retired signing key.
+- Workloads cannot export key material.
+- Out-of-scope principals cannot decrypt.
+- Tenant A cannot use Tenant B's context.
+- Disabled or revoked keys must be denied per policy.
 
-Tên action và trạng thái cụ thể phụ thuộc nền tảng. Một số KMS chỉ có trạng thái enabled/disabled ở cấp logical key, không hỗ trợ decrypt-only trực tiếp cho từng version. Khi đó phải thực thi giới hạn ở policy, grant, alias, key version hoặc application layer phù hợp.
+Specific action names and states depend on the platform. Some KMS providers only have enabled/disabled states at the logical key level and do not support per-version decrypt-only directly. In those cases, enforce restrictions at the policy, grant, alias, key version, or application layer as appropriate.
 
-## 11. Test AES-GCM ciphertext cũ trong Java
+## 11. Testing legacy AES-GCM ciphertext in Java
 
-Với AES-GCM, decrypt cần đúng key, nonce, authentication tag và AAD. Java JCA thường nhận ciphertext nối với authentication tag qua doFinal; nonce được truyền bằng GCMParameterSpec, AAD được truyền qua updateAAD.
+With AES-GCM, decryption requires the right key, nonce, authentication tag, and AAD. Java JCA typically accepts ciphertext concatenated with the authentication tag in doFinal; nonce is passed via GCMParameterSpec, and AAD via updateAAD.
 
-Ví dụ phương thức decrypt:
+Example decryption method:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -226,13 +226,13 @@ public final class LegacyAesGcmDecryptor {
 }
 ~~~
 
-Đoạn code minh họa giả định format fixture lưu nonce riêng và ciphertext nối với tag. Nếu format cũ lưu nonce/tag theo cấu trúc khác, adapter phải parse đúng format trước khi gọi decrypt. Không tự suy đoán nonce hoặc AAD từ ciphertext.
+This illustrative code assumes the fixture format stores the nonce separately and concatenates ciphertext with tag. If a legacy format stores nonce/tag differently, the adapter must parse that exact format before calling decrypt. Never infer nonce or AAD from ciphertext.
 
-Với GCM, nếu tag không hợp lệ hoặc AAD sai, doFinal thường ném AEADBadTagException. Không trả plaintext một phần, không bỏ qua lỗi tag và không tự thử một key khác mà không có metadata đáng tin cậy.
+With GCM, if the tag is invalid or AAD is wrong, doFinal typically throws AEADBadTagException. Never return partial plaintext, ignore tag failures, or try another key without trusted metadata.
 
-## 12. Ví dụ JUnit cho fixture được tạo bởi release cũ
+## 12. JUnit example for fixtures created by older releases
 
-Test nên lấy key version từ một resolver test được cấu hình rõ ràng. Không hard-code raw key bytes trong test:
+Tests should obtain key versions from an explicitly configured test resolver. Do not hardcode raw key bytes in tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -263,255 +263,255 @@ class LegacyAesGcmDecryptorTest {
 }
 ~~~
 
-TestKeyResolver và LegacyFixture là abstraction minh họa, không phải API có sẵn trong JUnit hoặc JCA. Trong dự án thực tế, resolver có thể gọi KMS/HSM integration test service hoặc đọc key test từ một keystore được bảo vệ.
+TestKeyResolver and LegacyFixture are illustrative abstractions, not built-in JUnit or JCA APIs. In real projects, the resolver may call a KMS/HSM integration test service or read test keys from a protected keystore.
 
-Test này có giá trị khi fixture được tạo bởi release cũ và được giữ nguyên. Nếu test tự tạo fixture ngay trước khi decrypt bằng cùng implementation mới, nó chỉ là round-trip test.
+This test is valuable when the fixture was produced by an older release and kept unchanged. If the test generates the fixture right before decrypting with the same new implementation, it is merely a round-trip test.
 
-## 13. Test negative cases và tampering
+## 13. Testing negative cases and tampering
 
-Old key decryption test cần chứng minh hệ thống từ chối dữ liệu không hợp lệ:
+Old key decryption tests must prove the system rejects invalid data:
 
-- Sai key version hoặc key ID.
-- Sai key material.
-- Sai nonce/IV.
-- Ciphertext bị thay đổi.
-- Authentication tag bị thay đổi hoặc cắt cụt.
-- AAD/encryption context không khớp.
-- Ciphertext format version không được hỗ trợ.
-- Key đã disable, revoke hoặc không còn quyền sử dụng.
-- Principal thuộc tenant khác.
-- Algorithm hoặc parameters bị thay đổi ngoài metadata được phép.
+- Wrong key version or key ID.
+- Wrong key material.
+- Wrong nonce/IV.
+- Modified ciphertext.
+- Modified or truncated authentication tag.
+- Mismatched AAD/encryption context.
+- Unsupported ciphertext format version.
+- Disabled, revoked, or unauthorized key.
+- Principal from a different tenant.
+- Algorithm or parameters altered outside permitted metadata.
 
-Với AEAD như AES-GCM, thay đổi ciphertext, nonce hoặc AAD phải làm xác minh tag thất bại. Với chế độ mã hóa không xác thực như CBC, cần có integrity protection riêng và test phải kiểm tra MAC/chữ ký trước khi tin plaintext; padding hợp lệ không chứng minh ciphertext không bị sửa.
+With AEAD such as AES-GCM, modifying ciphertext, nonce, or AAD must fail tag verification. For unauthenticated modes like CBC, separate integrity protection is required and tests must check the MAC/signature before trusting plaintext; valid padding alone does not prove ciphertext was untampered.
 
-Negative test không được biến thành cơ chế thử mọi key cho đến khi một key giải mã thành công. Chọn key dựa trên authenticated metadata và policy, không dựa vào việc plaintext “trông có vẻ đúng”.
+Negative tests must never turn into a mechanism that tries every key until one decrypts. Select keys based on authenticated metadata and policy, not on whether plaintext "looks right."
 
-## 14. Test envelope encryption và old KEK
+## 14. Testing envelope encryption and old KEKs
 
-Trong envelope encryption, dữ liệu được mã hóa bằng DEK; DEK được bọc bằng KEK. Sau KEK rotation, ciphertext dữ liệu có thể vẫn giữ nguyên nhưng wrapped DEK vẫn phụ thuộc KEK version cũ.
+In envelope encryption, data is encrypted with a DEK and the DEK is wrapped with a KEK. After KEK rotation, data ciphertext may remain unchanged while the wrapped DEK still depends on the old KEK version.
 
-Test nên xác minh:
+Tests should verify:
 
-1. Fixture chứa ciphertext, wrapped DEK, KEK ID/version và encryption context.
-2. Resolver chọn đúng KEK cũ hoặc logical key có version semantics phù hợp.
-3. KMS/HSM unwrap được DEK cũ.
-4. DEK được sử dụng để decrypt ciphertext.
-5. AEAD tag/AAD hoặc integrity metadata được xác minh.
-6. Plaintext khớp expected result.
-7. Principal chỉ có quyền unwrap trong scope cần thiết.
-8. Key cũ không được dùng để wrap DEK mới nếu policy đã chuyển sang version mới.
+1. The fixture contains ciphertext, wrapped DEK, KEK ID/version, and encryption context.
+2. The resolver selects the right old KEK or logical key with matching version semantics.
+3. KMS/HSM unwraps the old DEK.
+4. The DEK is used to decrypt the ciphertext.
+5. AEAD tag/AAD or integrity metadata is verified.
+6. Plaintext matches the expected result.
+7. The principal only has unwrap permission within the required scope.
+8. The old key cannot wrap new DEKs once policy has switched to the new version.
 
-Nếu workflow đã rewrap DEK bằng KEK mới, cần giữ fixture của trạng thái trước rewrap để test đường phục hồi lịch sử. Đồng thời kiểm tra metadata mới vẫn liên kết đúng wrapped DEK với KEK version mới.
+If workflows have rewrapped DEKs with the new KEK, retain pre-rewrap fixtures to test historical recovery paths. Also verify updated metadata accurately links the wrapped DEK to the new KEK version.
 
-Không log DEK plaintext, KEK bytes hoặc wrapped key bytes. Test report chỉ nên chứa fixture ID, key ID/version, operation, result và correlation reference.
+Do not log plaintext DEKs, KEK bytes, or wrapped key bytes. Test reports should contain only fixture ID, key ID/version, operation, outcome, and correlation reference.
 
-## 15. Test backup và restore bằng old key
+## 15. Testing backup and restore with old keys
 
-Backup có thể được tạo trước nhiều lần rotation và chỉ được restore sau nhiều tháng. Vì vậy, test restore cần mô phỏng đầy đủ metadata lịch sử:
+Backups may be created before multiple rotations and only restored months later. Therefore, restore tests must simulate full historical metadata:
 
-- Backup manifest và format version.
-- Ciphertext hoặc snapshot.
-- Wrapped DEK và KEK ID/version.
-- IV/nonce, tag, AAD/encryption context.
+- Backup manifest and format version.
+- Ciphertext or snapshot.
+- Wrapped DEK and KEK ID/version.
+- IV/nonce, tag, and AAD/encryption context.
 - Provider/JDK compatibility.
-- Key policy và identity của recovery workload.
-- Mapping tenant, region và storage location.
+- Key policy and recovery workload identity.
+- Tenant, region, and storage location mappings.
 
-Quy trình test:
+Test procedure:
 
-1. Chọn backup cũ đại diện cho từng thời kỳ/format.
-2. Restore vào môi trường cô lập.
-3. Dùng identity recovery có quyền tối thiểu.
-4. Giải mã/unwrap bằng old key path.
-5. Kiểm tra integrity, checksum và dữ liệu nghiệp vụ.
-6. Ghi thời gian phục hồi so với RTO/RPO.
-7. Xác minh audit log và key version đã được dùng.
-8. Xóa dữ liệu test theo retention và sanitization policy.
+1. Select old backups representing each era/format.
+2. Restore into an isolated environment.
+3. Use a recovery identity with least privilege.
+4. Decrypt/unwrap through the old key path.
+5. Verify integrity, checksums, and business data.
+6. Record recovery duration against RTO/RPO.
+7. Verify audit logs and the key version actually used.
+8. Delete test data per retention and sanitization policy.
 
-Không chỉ kiểm tra rằng backup file tồn tại hoặc KMS báo key enabled. Chỉ một restore thực tế mới xác nhận cả chuỗi dependency hoạt động.
+Do not check only that a backup file exists or that KMS reports the key enabled. Only an actual restore verifies the entire dependency chain works.
 
-## 16. Test sau nâng cấp JDK hoặc provider
+## 16. Testing after JDK or provider upgrades
 
-Một bản nâng cấp JDK/provider có thể thay đổi thuật toán được phép, transformation support, key format, parameter handling hoặc security constraints.
+A JDK/provider upgrade can change allowed algorithms, transformation support, key formats, parameter handling, or security constraints.
 
-Regression suite cần:
+The regression suite must:
 
-- Giải mã golden fixture từ từng format cũ còn được hỗ trợ.
-- Kiểm tra transformation và parameter spec chính xác.
-- Xác minh provider được chọn đúng theo policy.
-- Kiểm tra key type, size và encoding.
-- Kiểm tra certificate path hoặc signature verification nếu có.
-- Xác minh crypto policy không chặn thuật toán lịch sử cần đọc.
-- Kiểm tra lỗi được báo rõ khi thuật toán đã bị cấm theo policy.
+- Decrypt golden fixtures from every still-supported legacy format.
+- Verify exact transformations and parameter specs.
+- Confirm the right provider is selected per policy.
+- Verify key types, sizes, and encodings.
+- Check certificate paths or signature verification if applicable.
+- Verify crypto policies do not block historical algorithms needed for reading.
+- Confirm clear errors are reported when algorithms are banned by policy.
 
-Không nới lỏng algorithm constraints chỉ để test cũ chạy qua. Nếu dữ liệu dùng thuật toán không còn được chấp thuận, cần đánh giá migration/re-encryption trong môi trường được kiểm soát, ghi nhận ngoại lệ và deadline.
+Do not weaken algorithm constraints just to make old tests pass. If data uses an algorithm no longer approved, plan migration/re-encryption in a controlled environment with documented exceptions and deadlines.
 
-## 17. Test old signing key verification
+## 17. Testing old signing key verification
 
-Với asymmetric signing key, dữ liệu lịch sử thường cần public key cũ để verify chữ ký. Test cần:
+For asymmetric signing keys, historical data often needs old public keys to verify signatures. Tests must:
 
-- Giữ public key/certificate cũ hoặc trust metadata tương ứng.
-- Xác minh chữ ký được tạo trước rollover.
-- Kiểm tra issuer, certificate chain, validity và timestamp theo policy lịch sử.
-- Xác minh key ID/kid ánh xạ đúng public key.
-- Từ chối chữ ký sai, payload bị sửa hoặc key không đáng tin.
-- Đảm bảo private key cũ không còn quyền sign dữ liệu mới nếu đã retire.
+- Retain old public keys/certificates or corresponding trust metadata.
+- Verify signatures created prior to rollover.
+- Check issuer, certificate chain, validity, and timestamps under historical policy.
+- Verify key ID/kid maps to the right public key.
+- Reject invalid signatures, altered payloads, or untrusted keys.
+- Ensure old private keys no longer hold signing permissions for new data once retired.
 
-Với HMAC, verifier cần shared secret cũ và do đó cũng có khả năng tạo MAC. Không thể tách quyền verify khỏi quyền sign chỉ bằng cách đặt tên operation khác nếu cùng secret được dùng. Policy cần giới hạn consumer và cân nhắc chuyển sang chữ ký bất đối xứng nếu nhiều bên chỉ cần verify.
+With HMAC, verifiers need the old shared secret and therefore also possess MAC creation capability. You cannot separate verify permission from sign permission merely by naming operations differently if the same secret is shared. Policy must restrict consumers and consider moving to asymmetric signatures when multiple parties only need verification.
 
-## 18. Test policy, authorization và key state
+## 18. Testing policy, authorization, and key state
 
-Khả năng giải mã về mặt mật mã chưa đủ nếu authorization sai. Cần test cả:
+Cryptographic decryptability is insufficient if authorization is wrong. Test as well:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Recovery workload đúng scope, old key còn decrypt permission | Allow |
-| Application không có quyền đọc dữ liệu lịch sử | Deny |
-| Principal thuộc tenant khác | Deny |
-| Key cũ ở trạng thái decrypt-only theo policy | Decrypt allow, encrypt deny |
-| Key bị disable hoặc revoked | Deny theo key state/policy |
-| Key version không tồn tại | Lỗi rõ ràng, không fallback tùy tiện |
-| Encryption context sai | Deny hoặc authentication failure |
-| Export old key material | Deny nếu policy cấm export |
-| Audit sink unavailable | Xử lý theo policy vận hành, không âm thầm bỏ audit |
+| Recovery workload within scope, old key retains decrypt permission | Allow |
+| Application without historical data read permission | Deny |
+| Principal from another tenant | Deny |
+| Old key in decrypt-only state per policy | Decrypt allow, encrypt deny |
+| Key disabled or revoked | Deny per key state/policy |
+| Non-existent key version | Clear error, no arbitrary fallback |
+| Wrong encryption context | Deny or authentication failure |
+| Export old key material | Deny if policy prohibits export |
+| Audit sink unavailable | Handle per operational policy, do not silently drop audits |
 
-Test phải chạy với workload identity tương tự production. Dùng administrator credential trong test có thể che giấu lỗi vì admin thường có quyền rộng hơn ứng dụng thật.
+Tests must run with workload identities similar to production. Using administrator credentials in tests can mask errors because admins typically hold broader privileges than real applications.
 
-## 19. Test key retention và destruction guard
+## 19. Testing key retention and destruction guards
 
-Một trong những mục đích của old key decryption test là ngăn key bị destroy trước khi hết dependency.
+One purpose of old key decryption tests is preventing keys from being destroyed before dependencies end.
 
-Có thể tự động hóa guard:
+Automated guards can include:
 
-1. Inventory liệt kê ciphertext, backup và archive còn phụ thuộc key version.
-2. Test suite giải mã các fixture đại diện bằng key version đó.
-3. Recovery owner xác nhận backup/restore đã đạt.
-4. Consumer telemetry không còn operation ngoài policy.
-5. Retention/legal hold đã được kiểm tra.
-6. Chỉ sau khi tất cả điều kiện đạt mới cho phép retire/destroy theo approval.
+1. Inventory listing ciphertexts, backups, and archives still dependent on the key version.
+2. Test suite decrypting representative fixtures using that key version.
+3. Recovery owner confirming backup/restore passed.
+4. Consumer telemetry showing no out-of-policy operations.
+5. Retention/legal holds checked.
+6. Only when all conditions pass is retire/destroy permitted upon approval.
 
-Test pass không tự động chứng minh không còn dữ liệu phụ thuộc. Fixture chỉ đại diện cho tập dữ liệu đã chọn. Cần kết hợp inventory scan, dependency mapping, backup records và owner attestation.
+Passing tests alone do not prove no dependent data remains. Fixtures only represent the selected sample set. Combine inventory scans, dependency mapping, backup records, and owner attestation.
 
-Không tự động destroy key cũ chỉ vì test suite thành công. Destruction là quyết định vòng đời riêng, cần policy và bằng chứng đầy đủ.
+Do not auto-destroy old keys simply because the test suite passed. Destruction is a separate lifecycle decision requiring policy and complete evidence.
 
-## 20. Quản lý test data và key test an toàn
+## 20. Safe management of test data and test keys
 
-Test cần dùng dữ liệu và key phù hợp:
+Tests must use appropriate data and keys:
 
-- Ưu tiên synthetic plaintext và key test được tạo riêng.
-- Không copy production key vào unit test hoặc CI environment.
-- Không lưu password, raw key, DEK hoặc private key trong repository.
-- Bảo vệ fixture ciphertext nếu nó chứa dữ liệu thật hoặc metadata nhạy cảm.
-- Hạn chế quyền truy cập test KMS/HSM và tách môi trường.
-- Xóa test plaintext và temporary files theo policy.
-- Không ghi plaintext vào test failure output hoặc CI artifact.
-- Dùng secret manager hoặc HSM test partition nếu cần integration test.
-- Không dùng cùng key test giữa nhiều pipeline không liên quan nếu điều đó làm tăng blast radius.
+- Prefer synthetic plaintext and dedicated test keys.
+- Never copy production keys into unit tests or CI environments.
+- Never store passwords, raw keys, DEKs, or private keys in repositories.
+- Protect fixture ciphertexts if they contain real data or sensitive metadata.
+- Restrict access to test KMS/HSM and isolate environments.
+- Delete test plaintexts and temporary files per policy.
+- Do not write plaintext to test failure outputs or CI artifacts.
+- Use a secret manager or HSM test partition for integration tests.
+- Avoid reusing the same test key across unrelated pipelines if it increases blast radius.
 
-Nếu test cần xác nhận dữ liệu production có thể giải mã, dùng quy trình được phê duyệt, giới hạn record, tránh xuất plaintext và ghi audit. Không biến test runner thành nơi tập trung bản sao key material.
+If tests must verify production data is decryptable, use an approved procedure, limit records, avoid exporting plaintext, and log audits. Never turn test runners into repositories of key material copies.
 
-## 21. Các chỉ số và bằng chứng cần lưu
+## 21. Metrics and evidence to retain
 
-Một test report nên lưu:
+A test report should record:
 
-- Test suite/build ID và code version.
-- Fixture ID và ciphertext format version.
-- Key ID/version được yêu cầu và key version thực tế đã dùng nếu nguồn cung cấp.
-- Algorithm, provider và JDK version.
-- Environment, region và workload identity.
+- Test suite/build ID and code version.
+- Fixture ID and ciphertext format version.
+- Requested key ID/version and actual key version used if provided by source.
+- Algorithm, provider, and JDK version.
+- Environment, region, and workload identity.
 - KMS/HSM request/correlation ID.
-- Kết quả decrypt, integrity verification và plaintext comparison.
-- Thời gian thực hiện và mã lỗi.
-- Kết quả positive/negative/restore test.
-- Người review và thời điểm.
+- Decryption, integrity verification, and plaintext comparison outcomes.
+- Execution duration and error codes.
+- Positive/negative/restore test results.
+- Reviewer and timestamp.
 
-Không lưu raw key material, password, plaintext hoặc wrapped DEK trong report. Nếu cần chứng minh plaintext đúng, có thể so sánh trong bộ nhớ và chỉ lưu kết quả boolean hoặc digest phù hợp với threat model.
+Do not store raw key material, passwords, plaintext, or wrapped DEKs in reports. To prove plaintext matched, compare in memory and store only a boolean result or a threat-model-appropriate digest.
 
-## 22. Ví dụ ma trận kiểm thử
+## 22. Example test matrix
 
-| Test case | Input | Kết quả mong đợi |
+| Test case | Input | Expected outcome |
 |---|---|---|
-| Legacy fixture decrypt | Ciphertext tạo bởi release cũ, key version cũ | Plaintext đúng |
-| Current implementation compatibility | Fixture cũ đọc bằng JDK/provider hiện tại | Thành công theo format được hỗ trợ |
-| Wrong key version | Metadata trỏ version không đúng | Từ chối hoặc lỗi rõ ràng |
-| Wrong AAD | Ciphertext đúng nhưng context sai | Authentication failure |
-| Tampered ciphertext | Một byte ciphertext bị thay đổi | Authentication failure |
-| Tampered tag | Tag bị thay đổi | Authentication failure |
-| Old key decrypt-only | Decrypt dữ liệu cũ | Allow |
-| Old key encrypt | Tạo ciphertext mới bằng key đã retire | Deny |
-| Tenant isolation | Context thuộc tenant khác | Deny/failure |
-| KMS permission revoked | Workload mất quyền decrypt | Deny và audit |
-| Backup restore | Backup trước rotation | Restore và integrity check đạt |
-| Old signing key verify | Signature lịch sử | Verify theo policy |
-| Destroy guard | Còn dependency trong inventory | Không cho destruction |
-| Missing key metadata | Ciphertext thiếu key ID/version bắt buộc | Fail closed, không thử key tùy ý |
+| Legacy fixture decrypt | Ciphertext from old release, old key version | Exact plaintext |
+| Current implementation compatibility | Old fixture read by current JDK/provider | Succeeds per supported format |
+| Wrong key version | Metadata points to wrong version | Rejected or clear error |
+| Wrong AAD | Valid ciphertext, wrong context | Authentication failure |
+| Tampered ciphertext | One ciphertext byte altered | Authentication failure |
+| Tampered tag | Tag altered | Authentication failure |
+| Old key decrypt-only | Decrypt legacy data | Allow |
+| Old key encrypt | Create new ciphertext using retired key | Deny |
+| Tenant isolation | Context from another tenant | Deny/failure |
+| KMS permission revoked | Workload loses decrypt permission | Deny and audit |
+| Backup restore | Pre-rotation backup | Restore and integrity check pass |
+| Old signing key verify | Historical signature | Verifies per policy |
+| Destroy guard | Dependency still present in inventory | Destruction blocked |
+| Missing key metadata | Ciphertext missing required key ID/version | Fail closed, do not try arbitrary keys |
 
-Ma trận cần được điều chỉnh theo loại key, thuật toán, format và yêu cầu lưu trữ. Không phải test case nào cũng áp dụng cho mọi hệ thống; ghi rõ lý do loại trừ để tránh khoảng trống kiểm thử.
+Adjust the matrix by key type, algorithm, format, and storage requirements. Not every test case applies to every system; document exclusion reasons to avoid test gaps.
 
-## 23. Troubleshooting khi old key decryption thất bại
+## 23. Troubleshooting when old key decryption fails
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation steps |
 |---|---|---|
-| Key not found | Version/resource đã bị retire hoặc metadata sai | Kiểm tra key inventory, ID/version mapping và retention |
-| Access denied | Principal, grant hoặc key policy không cho decrypt | Kiểm tra workload identity, action, context và audit decision |
-| InvalidKeyException | Key type/size/format không tương thích | Kiểm tra provider, key encoding và key metadata |
-| NoSuchAlgorithm/NoSuchPadding | JDK/provider không còn hỗ trợ transformation | Kiểm tra provider và crypto policy; lập kế hoạch migration nếu thuật toán yếu |
-| AEADBadTagException | Sai key, nonce, tag, AAD hoặc ciphertext bị sửa | Xác minh fixture metadata và integrity; không bỏ qua tag |
-| Padding error | Sai key, ciphertext hỏng hoặc parameters không khớp | Kiểm tra format, IV, padding và nguồn ciphertext |
-| Decrypt được nhưng dữ liệu sai | Metadata/encoding hoặc application parsing lỗi | So sánh fixture version, encoding và checksum |
-| Backup restore thất bại | Thiếu wrapped DEK, old KEK hoặc context | Kiểm tra manifest, backup metadata và key retention |
-| Chỉ một region thất bại | Replica, policy hoặc provider khác nhau | So sánh key version, IAM, KMS endpoint và configuration |
+| Key not found | Version/resource retired or wrong metadata | Check key inventory, ID/version mapping, and retention |
+| Access denied | Principal, grant, or key policy denies decrypt | Check workload identity, action, context, and audit decision |
+| InvalidKeyException | Incompatible key type/size/format | Check provider, key encoding, and key metadata |
+| NoSuchAlgorithm/NoSuchPadding | JDK/provider dropped transformation support | Check provider and crypto policy; plan migration if algorithm is weak |
+| AEADBadTagException | Wrong key, nonce, tag, AAD, or modified ciphertext | Verify fixture metadata and integrity; never ignore tag failures |
+| Padding error | Wrong key, corrupted ciphertext, or mismatched parameters | Check format, IV, padding, and ciphertext source |
+| Decrypts but data garbled | Metadata/encoding or application parsing bug | Compare fixture version, encoding, and checksums |
+| Backup restore fails | Missing wrapped DEK, old KEK, or context | Check manifest, backup metadata, and key retention |
+| Fails in one region only | Differing replicas, policies, or providers | Compare key versions, IAM, KMS endpoints, and configuration |
 
-Khi lỗi xảy ra, giữ nguyên ciphertext gốc và metadata để điều tra. Không overwrite dữ liệu bằng một lần mã hóa thử hoặc tự chọn key khác cho tới khi plaintext trông hợp lý.
+When failures occur, preserve the original ciphertext and metadata for investigation. Never overwrite data with a trial encryption or try different keys until plaintext looks plausible.
 
-## 24. Quy trình điều tra theo thứ tự
+## 24. Sequential investigation procedure
 
-1. Xác nhận fixture/object ID và nguồn ciphertext.
-2. Đọc format version, key ID/version và algorithm metadata.
-3. Kiểm tra key cũ còn tồn tại, enabled và có decrypt permission không.
-4. Xác nhận workload identity và authorization context.
-5. Xác nhận provider, JDK, transformation, nonce/IV, tag, AAD và encoding.
-6. Đối chiếu với golden fixture hoặc test vector của release tạo dữ liệu.
-7. Kiểm tra KMS/HSM audit để biết key version thực tế được gọi.
-8. Kiểm tra backup/replica và khả năng phục hồi nếu key/resource bị mất.
-9. Ghi lại kết quả và mở incident nếu có dấu hiệu integrity failure hoặc key loss.
+1. Confirm fixture/object ID and ciphertext source.
+2. Read format version, key ID/version, and algorithm metadata.
+3. Check whether the old key still exists, is enabled, and grants decrypt permission.
+4. Confirm workload identity and authorization context.
+5. Confirm provider, JDK, transformation, nonce/IV, tag, AAD, and encoding.
+6. Compare against golden fixtures or test vectors from the release that created the data.
+7. Check KMS/HSM audit logs to see which key version was actually invoked.
+8. Check backups/replicas and recovery capability if a key/resource is missing.
+9. Document findings and open an incident if there are signs of integrity failure or key loss.
 
-Không ghi plaintext hoặc key bytes vào log khi điều tra. Nếu cần xem nội dung, dùng môi trường kiểm soát, dữ liệu tổng hợp hoặc phương pháp so sánh trong bộ nhớ.
+Do not log plaintext or key bytes during investigation. If inspecting contents is required, use a controlled environment, synthetic data, or in-memory comparisons.
 
-## 25. Những sai lầm thường gặp
+## 25. Common mistakes
 
-- **Chỉ test round-trip bằng key mới:** không kiểm tra khả năng đọc ciphertext lịch sử.
-- **Tạo fixture bằng code hiện tại:** không chứng minh tương thích ngược với format cũ.
-- **Không lưu key version trong metadata:** resolver có thể chọn sai key sau rotation.
-- **Dùng alias mới để giải mã mọi ciphertext:** alias có thể không trỏ tới key resource cũ.
-- **Xóa old key ngay sau rotation:** backup và archive có thể không còn phục hồi được.
-- **Chỉ mock KMS/HSM:** bỏ qua policy, identity, provider và network thực tế.
-- **Dùng admin credential trong test:** che giấu thiếu quyền của application workload.
-- **Bỏ qua AAD hoặc encryption context:** ciphertext có thể không xác thực đúng tenant/purpose.
-- **Bỏ qua AEAD tag failure:** có thể chấp nhận dữ liệu bị sửa.
-- **Thử nhiều key cho đến khi decrypt được:** che giấu metadata sai và mở rộng phạm vi truy cập.
-- **Dùng production key trong CI:** tăng nguy cơ lộ key material.
-- **Chỉ test dữ liệu đang hoạt động:** bỏ sót backup, archive và tenant ít truy cập.
-- **Cho rằng test pass đủ để destroy key:** fixture không chứng minh hết dependency.
-- **Không test sau JDK/provider upgrade:** có thể làm hỏng khả năng đọc dữ liệu cũ.
+- **Testing only round-trip with new keys:** fails to verify reading historical ciphertexts.
+- **Generating fixtures with current code:** does not prove backward compatibility with legacy formats.
+- **Not storing key version in metadata:** resolver may choose the wrong key after rotation.
+- **Using the new alias to decrypt all ciphertexts:** the alias may no longer point to the old key resource.
+- **Deleting old keys right after rotation:** backups and archives may become unrecoverable.
+- **Mocking KMS/HSM everywhere:** misses real policy, identity, provider, and network behavior.
+- **Using admin credentials in tests:** hides missing permissions on real application workloads.
+- **Skipping AAD or encryption context:** ciphertext may not authenticate tenant/purpose accurately.
+- **Ignoring AEAD tag failures:** risks accepting tampered data.
+- **Trying multiple keys until one decrypts:** masks bad metadata and widens access scope.
+- **Using production keys in CI:** increases key material exposure risk.
+- **Testing only active data:** misses backups, archives, and low-traffic tenants.
+- **Assuming passing tests justify key destruction:** fixtures do not prove absence of all dependencies.
+- **Not testing after JDK/provider upgrades:** can break historical data readability.
 
-## 26. Checklist test old key decryption
+## 26. Old key decryption testing checklist
 
-- [ ] Đã lập inventory dữ liệu còn phụ thuộc key version cũ.
-- [ ] Fixture được tạo bởi release/format cũ và có nguồn gốc rõ ràng.
-- [ ] Fixture giữ key ID/version, algorithm, nonce/IV, tag, AAD và format metadata.
-- [ ] Test dùng implementation, JDK và provider dự kiến triển khai.
-- [ ] Resolver chọn đúng old key/version; không fallback tùy tiện.
-- [ ] Positive test xác nhận plaintext hoặc digest đúng.
-- [ ] Negative test bao gồm wrong key, wrong AAD, tampering và authorization denial.
-- [ ] Old key decrypt-only được kiểm tra cả allow và deny operation.
-- [ ] Envelope encryption test xác minh unwrap DEK bằng KEK cũ.
-- [ ] Backup/restore test thực hiện trên bản backup trước rotation.
-- [ ] Signing/certificate history được verify nếu có dependency.
-- [ ] Test chạy với workload identity gần production.
-- [ ] Không có raw key, secret hoặc plaintext trong source, log và CI artifact.
-- [ ] Audit ghi key ID/version, provider, request ID và kết quả.
-- [ ] Có kiểm tra dependency trước khi retire/destroy old key.
-- [ ] Kết quả test được review và liên kết với change/rotation record.
+- [ ] Inventory established for data still dependent on old key versions.
+- [ ] Fixtures created by legacy releases/formats with clear provenance.
+- [ ] Fixtures retain key ID/version, algorithm, nonce/IV, tag, AAD, and format metadata.
+- [ ] Tests use the target implementation, JDK, and provider.
+- [ ] Resolver selects the exact old key/version; no arbitrary fallback.
+- [ ] Positive tests verify exact plaintext or digest.
+- [ ] Negative tests cover wrong key, wrong AAD, tampering, and authorization denial.
+- [ ] Old key decrypt-only tested for both allowed and denied operations.
+- [ ] Envelope encryption tests verify unwrapping DEK with old KEK.
+- [ ] Backup/restore tests run against pre-rotation backups.
+- [ ] Signing/certificate history verified if dependencies exist.
+- [ ] Tests run with production-like workload identities.
+- [ ] No raw keys, secrets, or plaintext in source, logs, or CI artifacts.
+- [ ] Audits log key ID/version, provider, request ID, and outcome.
+- [ ] Dependency checks performed before retiring/destroying old keys.
+- [ ] Test results reviewed and linked to change/rotation records.
 
-Test old key decryption chứng minh hệ thống vẫn đọc được dữ liệu được tạo trước rotation trong phạm vi fixture và dependency đã kiểm tra. Một test có giá trị phải dùng ciphertext lịch sử, metadata đầy đủ, đúng key version, đúng provider và workload identity thực tế; đồng thời xác minh integrity, backup/restore và các trường hợp bị từ chối. Giữ key cũ tới khi dữ liệu, archive và backup không còn phụ thuộc hoặc đã được migration có kiểm chứng. Không dùng một lần round-trip thành công làm bằng chứng rằng có thể hủy key cũ.
+Test old key decryption proves the system can still read data created prior to rotation within the tested fixture and dependency scope. A valuable test uses historical ciphertext, complete metadata, the exact key version, the right provider, and realistic workload identities, while also verifying integrity, backup/restore, and denied cases. Retain old keys until data, archives, and backups no longer depend on them or have undergone a verified migration. Never use a single successful round-trip as evidence that an old key can be destroyed.

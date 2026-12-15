@@ -1,75 +1,75 @@
 # Test key destruction
 
-**Test key destruction** là quá trình kiểm tra một khóa mật mã đã được vô hiệu hóa, thu hồi hoặc hủy theo đúng chính sách hay chưa, đồng thời xác minh hệ thống không còn sử dụng khóa đó ngoài những trường hợp được cho phép. Kiểm thử cần bao phủ trạng thái khóa, quyền thực hiện thao tác, bản sao vật liệu khóa, replica, backup, cache, alias, dữ liệu phụ thuộc và bằng chứng audit.
+**Test key destruction** is the process of verifying whether a cryptographic key has been disabled, revoked, or destroyed according to policy, while also confirming the system can no longer use that key outside permitted exceptions. Testing must cover key state, operation permissions, key material copies, replicas, backups, caches, aliases, dependent data, and audit evidence.
 
-Xóa một alias khỏi KeyStore hoặc đánh dấu một key resource là deleted chưa đủ để chứng minh vật liệu khóa đã bị hủy. Khóa có thể còn tồn tại trong HSM, bản sao dự phòng, snapshot, cache của provider hoặc hệ thống backup. Với crypto erasure, việc xóa khóa chỉ có ý nghĩa khi mọi bản sao của vật liệu có khả năng giải mã dữ liệu đã được xử lý đúng cách.
+Deleting an alias from a KeyStore or marking a key resource deleted is insufficient to prove key material has been destroyed. The key may still persist in an HSM, redundant copies, snapshots, provider caches, or backup systems. For crypto erasure, key deletion is meaningful only when every copy of key material capable of decrypting the data has been handled properly.
 
-Kiểm thử destruction thường có tác động không thể đảo ngược. Vì vậy, chỉ sử dụng khóa thử nghiệm trong môi trường cô lập, có định danh tài nguyên rõ ràng và cleanup được kiểm soát. Không chạy test phá hủy trên khóa production hoặc khóa còn bảo vệ dữ liệu cần lưu giữ.
+Destruction tests generally have irreversible effects. Therefore, use only dedicated test keys in an isolated environment with explicit resource identifiers and controlled cleanup. Never run destructive tests on production keys or keys still protecting retained data.
 
-## 1. Mục tiêu kiểm thử key destruction
+## 1. Objectives of key destruction testing
 
-Một kế hoạch kiểm thử cần xác minh các câu hỏi:
+A test plan must verify these questions:
 
-- Hệ thống phân biệt đúng disable, revoke, schedule deletion và destroy không?
-- Chỉ principal được phép mới có thể yêu cầu hoặc phê duyệt hủy khóa không?
-- Quy trình có kiểm soát hai người hoặc approval độc lập khi policy yêu cầu không?
-- Key material có bị loại bỏ theo cơ chế được provider/KMS/HSM cam kết không?
-- Các bản sao, replica, backup và cache có được xử lý theo chính sách không?
-- Sau khi hủy, thao tác mã hóa, giải mã, ký hoặc MAC bằng khóa đó có bị từ chối không?
-- Alias, key ID, metadata và trạng thái có phản ánh chính xác kết quả không?
-- Một request destroy lặp lại hoặc đồng thời có tạo trạng thái không nhất quán không?
-- Hệ thống có ghi audit event đủ để chứng minh ai yêu cầu, ai phê duyệt và kết quả ra sao không?
-- Quy trình có bảo toàn bằng chứng và không làm lộ key material trong log không?
+- Does the system accurately distinguish disable, revoke, schedule deletion, and destroy?
+- Can only authorized principals request or approve key destruction?
+- Does the workflow enforce two-person control or independent approval when required by policy?
+- Is key material removed via mechanisms committed by the provider/KMS/HSM?
+- Are copies, replicas, backups, and caches handled per policy?
+- After destruction, are encryption, decryption, signing, or MAC operations using that key rejected?
+- Do aliases, key IDs, metadata, and states accurately reflect the outcome?
+- Do repeated or concurrent destroy requests leave inconsistent states?
+- Does the system record audit events sufficient to prove who requested, who approved, and the outcome?
+- Does the workflow preserve evidence without leaking key material in logs?
 
-Test cần phân biệt kiểm tra hành vi API với bằng chứng zeroization vật lý. Unit test có thể xác minh state transition và quyền; integration test có thể xác minh KMS/HSM không còn cho phép sử dụng key. Việc chứng minh mọi bit vật lý đã bị xóa khỏi thiết bị hoặc mọi media backup đã được xử lý cần dựa vào bảo đảm của nhà cung cấp, quy trình vận hành và kiểm định chuyên biệt.
+Tests must distinguish API behavior checks from physical zeroization proof. Unit tests can verify state transitions and permissions; integration tests can verify KMS/HSM no longer permits key usage. Proving every physical bit was wiped from hardware or every backup media was sanitized relies on vendor assurances, operational controls, and specialized validation.
 
-## 2. Phân biệt disable, revoke, schedule deletion và destroy
+## 2. Distinguishing disable, revoke, schedule deletion, and destroy
 
-Các thao tác này không đồng nghĩa và thường có semantics khác nhau giữa KMS, HSM và provider.
+These operations are not synonymous and often have differing semantics across KMS, HSM, and providers.
 
-| Thao tác | Ý nghĩa | Điều cần kiểm thử |
+| Operation | Meaning | What to test |
 |---|---|---|
-| Disable | Tạm thời ngăn một số operation bằng key | Key bị từ chối sử dụng nhưng có thể được enable lại |
-| Revoke access/grant | Thu hồi quyền của principal hoặc grant | Principal mất quyền; key material vẫn tồn tại |
-| Schedule deletion | Đặt lịch hủy sau một khoảng chờ | Trạng thái pending deletion, thời điểm hiệu lực và khả năng hủy lịch |
-| Destroy | Hủy vật liệu khóa hoặc làm khóa không thể sử dụng theo cam kết provider | Key không thể phục hồi hoặc dùng lại theo semantics đã công bố |
-| Delete alias/entry | Xóa tham chiếu hoặc entry trong kho | Alias không còn trỏ tới key; không mặc nhiên chứng minh key material đã bị hủy |
-| Crypto erase | Hủy khóa cần thiết để giải mã dữ liệu được mã hóa | Mọi bản sao của khóa giải mã đã bị xử lý và dữ liệu không thể khôi phục bằng các bản sao còn lại |
+| Disable | Temporarily block certain operations using the key | Key is denied for use but can be re-enabled |
+| Revoke access/grant | Revoke principal permissions or grants | Principal loses access; key material still exists |
+| Schedule deletion | Schedule destruction after a waiting period | Pending deletion state, effective timestamp, and cancel capability |
+| Destroy | Destroy key material or render key unusable per provider commitment | Key cannot be recovered or reused per published semantics |
+| Delete alias/entry | Remove reference or entry in store | Alias no longer points to key; does not inherently prove key material was destroyed |
+| Crypto erase | Destroy keys required to decrypt encrypted data | All copies of decryption keys processed and data cannot be recovered via remaining copies |
 
-Một key bị disable có thể được bật lại; một key bị revoke access vẫn có thể tồn tại và được principal khác sử dụng. Một key ở trạng thái pending deletion có thể vẫn còn sử dụng được hoặc đã bị chặn tùy dịch vụ. Do đó, test phải dựa vào state model và tài liệu của backend cụ thể, không giả định tên trạng thái có cùng ý nghĩa giữa các nhà cung cấp.
+A disabled key can be re-enabled; a key with revoked access may still exist and be used by another principal. A key in pending deletion may still be usable or already blocked depending on the service. Therefore, tests must follow the exact state model and documentation of the target backend rather than assuming state names mean the same thing across vendors.
 
-Với cặp khóa bất đối xứng, hủy private key không nhất thiết đồng nghĩa xóa public key. Public key và chứng chỉ có thể cần được giữ để xác minh chữ ký đã tạo trước đó. Với khóa mã hóa, hủy vật liệu có thể khiến dữ liệu cũ không thể giải mã; phải kiểm tra dependency trước khi thực hiện.
+For asymmetric key pairs, destroying the private key does not necessarily mean deleting the public key. Public keys and certificates may need to be retained to verify previously created signatures. For encryption keys, destroying material can render old data undecryptable; inspect dependencies before executing.
 
-## 3. Phạm vi vật liệu khóa và các bản sao
+## 3. Scope of key material and copies
 
-Trước khi kiểm thử hủy khóa, cần xác định nơi vật liệu khóa hoặc bản sao có thể tồn tại:
+Before testing key destruction, map everywhere key material or copies might exist:
 
-- HSM, KMS hoặc thiết bị bảo vệ khóa gốc.
-- Replica ở region, zone, cluster hoặc partition khác.
-- Backup do provider quản lý và backup do tổ chức tự quản lý.
-- KeyStore, file PKCS#12, database hoặc kho cấu hình.
-- Bộ nhớ tiến trình, object cache, provider session hoặc connection pool.
-- Bản sao của private key đã export trước đó.
-- Encrypted data key trong envelope encryption.
-- Snapshot, image, archive hoặc bản sao lưu dài hạn.
-- Hệ thống khôi phục thảm họa và môi trường dự phòng.
+- Originating HSM, KMS, or key protection device.
+- Replicas across other regions, zones, clusters, or partitions.
+- Provider-managed backups and organization-managed backups.
+- KeyStores, PKCS#12 files, databases, or configuration stores.
+- Process memory, object caches, provider sessions, or connection pools.
+- Previously exported copies of private keys.
+- Encrypted data keys in envelope encryption.
+- Snapshots, images, archives, or long-term backups.
+- Disaster recovery systems and standby environments.
 
-Không phải mọi bản sao đều là key material trực tiếp. Ví dụ, encrypted DEK được bọc bằng KEK vẫn có thể giải mã nếu KEK còn tồn tại. Xóa KEK ở một region nhưng còn bản sao KEK ở region khác có thể không đạt mục tiêu crypto erasure.
+Not every copy is direct key material. For example, an encrypted DEK wrapped by a KEK can still be decrypted if the KEK remains intact. Deleting a KEK in one region while a KEK replica remains in another region may fail to achieve crypto erasure.
 
-Inventory cần ghi nhận key ID/version, loại khóa, owner, nơi lưu, khả năng export, replica, backup, dữ liệu phụ thuộc và retention. Test fixture nên tạo metadata này ngay từ lúc tạo test key để có thể xác minh phạm vi hủy.
+Inventories must track key ID/version, key type, owner, storage locations, exportability, replicas, backups, dependent data, and retention. Test fixtures should establish this metadata when creating test keys so destruction scope can be verified.
 
-## 4. State machine của quá trình destruction
+## 4. State machine of the destruction process
 
-Một quy trình hủy có thể gồm các trạng thái:
+A destruction workflow may involve these states:
 
-1. **Active:** khóa đang được phép sử dụng.
-2. **Disable requested:** yêu cầu ngừng sử dụng được tiếp nhận.
-3. **Disabled:** các operation mới bị chặn theo policy.
-4. **Pending deletion:** đã lên lịch hủy, có thể tồn tại thời gian chờ.
-5. **Destroyed:** vật liệu khóa đã được hủy theo semantics của backend.
-6. **Tombstoned:** metadata tối thiểu được giữ để audit, ngăn tái sử dụng định danh hoặc xác nhận trạng thái.
+1. **Active:** key is permitted for use.
+2. **Disable requested:** request to cease usage has been received.
+3. **Disabled:** new operations are blocked per policy.
+4. **Pending deletion:** scheduled for destruction, potentially with a waiting window.
+5. **Destroyed:** key material has been destroyed per backend semantics.
+6. **Tombstoned:** minimal metadata retained for auditing, preventing identifier reuse, or confirming status.
 
-Tên trạng thái và thứ tự thực tế phụ thuộc hệ thống. Một số KMS yêu cầu schedule deletion và có cửa sổ chờ; một số HSM có lệnh zeroize hoặc xóa object; một số hệ thống quản lý khóa nội bộ có bước approval trước khi gửi lệnh cuối.
+Actual state names and ordering depend on the system. Some KMS platforms require scheduled deletion with a waiting window; some HSMs provide object delete or zeroize commands; some internal key management systems enforce an approval step before issuing the final command.
 
 ~~~text
 Active
@@ -87,134 +87,134 @@ Disable requested -> Disabled
                     Tombstoned
 ~~~
 
-Test cần xác minh các chuyển trạng thái hợp lệ và từ chối chuyển trạng thái không hợp lệ. Ví dụ, key đã destroyed không được quay lại Active; key pending deletion chỉ được cancel nếu backend và policy cho phép; request destroy lặp lại phải có kết quả xác định, không tạo ra key mới hoặc nhầm sang version khác.
+Tests must verify valid state transitions and reject invalid transitions. For instance, a destroyed key cannot return to Active; a pending-deletion key can be canceled only if allowed by backend and policy; repeated destroy requests must have deterministic results without spawning a new key or targeting another version.
 
-## 5. Chuẩn bị môi trường kiểm thử an toàn
+## 5. Preparing a safe test environment
 
-Destruction test cần được cô lập kỹ hơn các test tạo khóa thông thường:
+Destruction tests require stricter isolation than ordinary key generation tests:
 
-- Dùng project, account, tenant, namespace hoặc HSM partition thử nghiệm riêng.
-- Tạo key riêng cho mỗi test run và gắn tag có owner, test ID, thời điểm tạo.
-- Dùng ciphertext và dữ liệu giả lập không chứa thông tin thật.
-- Xác minh key ID thuộc test fixture trước khi gọi disable hoặc destroy.
-- Không dùng alias chung có thể trỏ tới key production.
-- Không chạy test song song trên cùng key hoặc cùng alias nếu chưa có khóa đồng bộ.
-- Đặt giới hạn quota và ngân sách cho tài nguyên KMS/HSM.
-- Có teardown và quy trình xử lý khi test dừng giữa chừng.
-- Giữ lại audit evidence và resource ID, không giữ key bytes trong report.
+- Use dedicated test projects, accounts, tenants, namespaces, or HSM partitions.
+- Create dedicated keys per test run tagged with owner, test ID, and creation timestamp.
+- Use synthetic ciphertexts and data containing no real information.
+- Verify the key ID belongs to the test fixture before calling disable or destroy.
+- Never use shared aliases that could point to production keys.
+- Never run parallel tests on the same key or alias without synchronization locks.
+- Set quotas and budgets on KMS/HSM resources.
+- Implement teardown and handling for aborted test runs.
+- Retain audit evidence and resource IDs, never key bytes, in reports.
 
-Một test phá hủy cần có guard xác nhận môi trường. Nếu test không xác định được owner hoặc tag của key, phải dừng thay vì tiếp tục hủy theo một ID nhận từ cấu hình không đáng tin cậy.
+A destructive test needs an environment verification guard. If the test cannot confirm the key's owner or tag, it must halt rather than destroying an ID received from untrusted configuration.
 
-## 6. Kiểm tra quyền và approval trước khi hủy
+## 6. Checking permissions and approvals before destruction
 
-Destroy thường là thao tác đặc quyền. Test cần xác minh:
+Destroy is typically a privileged operation. Tests must verify:
 
-- Principal không có quyền bị từ chối.
-- Principal chỉ có quyền disable không thể destroy.
-- Principal chỉ có quyền sử dụng key không thể sửa policy hoặc hủy key.
-- Requester không thể tự phê duyệt nếu separation of duties yêu cầu người độc lập.
-- Approval gắn đúng key ID/version, lý do, ticket và thời hạn.
-- Approval cũ không thể tái sử dụng cho key khác hoặc một request đã thay đổi.
-- Grant JIT hết hạn thì request destroy tiếp theo bị từ chối.
-- Audit ghi cả quyết định allow và deny.
+- Unauthorized principals are denied.
+- Principals with only disable permission cannot destroy.
+- Principals with only key usage permission cannot modify policy or destroy keys.
+- Requesters cannot self-approve when separation of duties requires an independent approver.
+- Approvals bind to the exact key ID/version, reason, ticket, and validity window.
+- Stale approvals cannot be reused for another key or an altered request.
+- Expired JIT grants cause subsequent destroy requests to be denied.
+- Audits record both allow and deny decisions.
 
-Không cấp quyền destroy chỉ vì người dùng cần dọn một alias hoặc đóng một test. Hãy tách quyền delete reference, disable, schedule deletion, cancel deletion và destroy nếu nền tảng hỗ trợ.
+Do not grant destroy permission merely because a user needs to clean up an alias or close a test. Separate delete-reference, disable, schedule-deletion, cancel-deletion, and destroy permissions where supported by the platform.
 
-Với key trọng yếu, quy trình có thể yêu cầu hai người phê duyệt hoặc quorum. Test cần xác minh một approval đơn lẻ không đủ để thực hiện lệnh cuối và việc thay đổi danh tính người phê duyệt không thể bị giả mạo qua request payload.
+For high-value keys, workflows may require two approvers or quorum. Tests must verify a single approval cannot execute the final command and approver identities cannot be spoofed via request payloads.
 
-## 7. Kiểm tra schedule deletion và cửa sổ chờ
+## 7. Testing scheduled deletion and waiting windows
 
-Một số KMS có cơ chế schedule deletion với thời gian chờ trước khi vật liệu bị hủy. Cửa sổ này giúp phát hiện yêu cầu nhầm và cho phép cancel theo policy.
+Some KMS providers implement scheduled deletion with a waiting window before material is destroyed. This window helps catch mistaken requests and enables policy-governed cancellation.
 
-Test cần xác minh:
+Tests must verify:
 
-- Thời gian chờ nằm trong giới hạn được policy cho phép.
-- Key chuyển sang trạng thái pending deletion đúng lúc.
-- Operation mới bị chặn hoặc được cho phép đúng theo semantics của dịch vụ.
-- Cancel deletion chỉ được principal có quyền thực hiện.
-- Cancel sau thời điểm không còn được phép phải bị từ chối.
-- Sau khi hết cửa sổ, backend thực hiện destruction và trạng thái cuối được cập nhật.
-- Thay đổi trạng thái được ghi vào audit log.
-- Retry schedule deletion không vô tình thay đổi thời điểm hoặc key version ngoài dự kiến.
+- The waiting window falls within policy-allowed bounds.
+- The key transitions promptly to pending deletion.
+- New operations are blocked or allowed strictly per service semantics.
+- Canceling deletion succeeds only for authorized principals.
+- Canceling after the cutoff is rejected.
+- Once the window expires, the backend executes destruction and updates final state.
+- State changes are recorded in audit logs.
+- Retrying schedule deletion does not unintentionally shift the timestamp or affect another key version.
 
-Không giả định mọi KMS đều có cửa sổ chờ hoặc cho phép hủy lịch. Test adapter phải mô hình hóa hành vi thực tế của nhà cung cấp và phân biệt trạng thái pending với trạng thái destroyed.
+Do not assume every KMS provides a waiting window or supports cancellation. Test adapters must model the provider's actual behavior and distinguish pending from destroyed states.
 
-## 8. Kiểm tra zeroization trong HSM và provider
+## 8. Testing zeroization in HSMs and providers
 
-HSM có thể cung cấp lệnh xóa object, zeroize token/partition hoặc cơ chế hủy vật liệu khóa được bảo vệ. Phạm vi của từng thao tác rất khác nhau:
+HSMs may provide object deletion commands, token/partition zeroization, or protected key material destruction mechanisms. Scopes vary widely:
 
-- Xóa một key object không giống zeroize toàn bộ partition.
-- Zeroize partition có thể ảnh hưởng nhiều khóa và credential khác.
-- Tamper response có thể hủy vật liệu theo cấu hình thiết bị.
-- Provider có thể giữ handle hoặc session cache cần đóng trước khi xác minh kết quả.
+- Deleting one key object differs from zeroizing an entire partition.
+- Zeroizing a partition can affect many other keys and credentials.
+- Tamper responses can zeroize material per device configuration.
+- Providers may cache handles or sessions that must be closed before verifying results.
 
-Không dùng thao tác zeroize toàn partition trong test thông thường nếu partition chứa tài nguyên khác. Chỉ kiểm thử trên partition chuyên dụng và theo quy trình của nhà cung cấp.
+Do not run full-partition zeroization in routine tests if the partition holds other resources. Test only on dedicated partitions following vendor procedures.
 
-Bằng chứng kiểm thử có thể gồm trạng thái object không còn tồn tại, thao tác sử dụng bị từ chối, metadata provider xác nhận object đã bị xóa, audit event của HSM và chứng từ/attestation theo khả năng thiết bị. Unit test không thể đọc bộ nhớ HSM để tự chứng minh từng bit đã bị ghi đè.
+Test evidence can include verifying the object no longer exists, usage operations are rejected, provider metadata confirms deletion, HSM audit events, and device destruction certificates/attestations where supported. Unit tests cannot inspect HSM memory to directly prove every bit was overwritten.
 
-Với khóa non-exportable, việc không lấy được byte từ API không tự chứng minh khóa đã bị hủy. Cần kiểm tra object state, khả năng thực hiện operation và bằng chứng destruction từ provider.
+For non-exportable keys, failing to retrieve bytes via API does not by itself prove the key was destroyed. Check object state, operational rejection, and destruction evidence from the provider.
 
-## 9. Crypto erasure và dữ liệu phụ thuộc
+## 9. Crypto erasure and dependent data
 
-**Crypto erasure** là phương pháp làm dữ liệu đã mã hóa không thể giải mã bằng cách hủy vật liệu khóa cần thiết để giải mã, thay vì ghi đè từng byte dữ liệu trên mọi thiết bị lưu trữ.
+**Crypto erasure** is the technique of rendering encrypted data undecryptable by destroying the key material needed to decrypt it, rather than overwriting every data byte across all storage media.
 
-Crypto erasure chỉ đạt mục tiêu khi:
+Crypto erasure meets its objective only when:
 
-- Dữ liệu được mã hóa bằng thuật toán và quy trình phù hợp.
-- Khóa cần thiết để giải mã đã được xác định đầy đủ.
-- Không còn bản sao key material hoặc bản sao khóa dẫn xuất có thể dùng để giải mã.
-- Backup, snapshot, replica và archive không giữ bản sao khóa còn hiệu lực.
-- Encrypted DEK không thể unwrap bằng một KEK hoặc bản sao KEK còn tồn tại.
-- Không còn plaintext hoặc bản sao dữ liệu rõ ở hệ thống khác ngoài phạm vi đã xử lý.
+- Data was encrypted using an appropriate algorithm and workflow.
+- All keys required for decryption have been completely identified.
+- No copies of key material or derived keys usable for decryption remain.
+- Backups, snapshots, replicas, and archives retain no valid key copies.
+- Encrypted DEKs cannot be unwrapped by any surviving KEK or KEK copy.
+- No plaintext or cleartext copies persist in other systems outside handled scope.
 
-Trong envelope encryption, một DEK mã hóa dữ liệu; KEK bảo vệ DEK. Hủy KEK có thể làm encrypted DEK không thể unwrap, nhưng nếu DEK từng được export và lưu ở nơi khác thì dữ liệu vẫn có thể giải mã. Nếu có nhiều KEK version hoặc nhiều bản bọc DEK, cần xử lý tất cả đường giải mã.
+In envelope encryption, a DEK encrypts data and a KEK protects the DEK. Destroying the KEK can prevent encrypted DEKs from being unwrapped, but if the DEK was previously exported and stored elsewhere, data remains decryptable. If multiple KEK versions or wrapped DEK copies exist, handle every decryption path.
 
-Test crypto erasure cần xác minh dependency graph và thử khôi phục từ các bản sao thử nghiệm theo kịch bản đã định. Không được kết luận dữ liệu đã bị xóa chỉ vì một request decrypt qua KMS trả lỗi; có thể còn bản sao khóa hoặc plaintext ở nơi khác.
+Crypto erasure tests must verify the dependency graph and attempt recovery from test copies per defined scenarios. Never conclude data is erased merely because one KMS decrypt request returned an error; copies of keys or plaintext may still exist elsewhere.
 
-## 10. Kiểm tra replica, backup và restore
+## 10. Testing replicas, backups, and restore
 
-Một khóa có thể được sao chép hoặc nhân bản qua nhiều vùng. Destruction test cần xác minh propagation và semantics của từng bản:
+A key may be copied or replicated across multiple regions. Destruction tests must verify propagation and semantics of each copy:
 
-- Replica có nhận trạng thái disable/destroy trong thời gian dự kiến không?
-- Nếu replica tạm mất kết nối, khi phục hồi có đồng bộ trạng thái mới nhất không?
-- Backup có chứa key material hay chỉ metadata/reference?
-- Backup của HSM/KMS được mã hóa và bảo vệ bởi khóa nào?
-- Restore có thể làm xuất hiện lại key đã bị destroy không?
-- Quy trình restore có kiểm tra tombstone hoặc trạng thái thu hồi không?
-- Bản sao lưu cũ có thể khôi phục một credential hoặc key version đã bị hủy không?
+- Do replicas receive disable/destroy states within the expected window?
+- If a replica temporarily disconnects, does it synchronize the latest state upon recovery?
+- Do backups contain key material or only metadata/references?
+- What key encrypts and protects HSM/KMS backups?
+- Could a restore resurrect a destroyed key?
+- Does the restore workflow check tombstones or revocation states?
+- Could older backups restore a destroyed credential or key version?
 
-Một hệ thống tốt phải tránh việc restore dữ liệu metadata cũ làm sống lại key đã bị hủy. Nếu backend có backup key material được bảo vệ, cần hiểu rõ chính sách retention và destruction của bản backup đó.
+A well-designed system must prevent restoring legacy metadata from reviving a destroyed key. If the backend maintains protected key material backups, understand the retention and destruction policies of those backups.
 
-Test restore nên chạy trên môi trường thử nghiệm. Không khôi phục backup production vào môi trường không được kiểm soát chỉ để thử xem khóa có quay lại hay không.
+Run restore tests in a test environment. Never restore production backups into an uncontrolled environment merely to check whether a key reappears.
 
-## 11. Kiểm tra sau khi hủy
+## 11. Post-destruction verification
 
-Sau khi backend báo hủy thành công, cần xác minh ở nhiều lớp:
+After the backend reports destruction succeeded, verify across multiple layers:
 
-1. **State:** metadata chuyển sang trạng thái destroyed hoặc trạng thái cuối tương đương.
-2. **Lookup:** key ID/version không còn được phân giải như một khóa đang hoạt động.
-3. **Operation:** Encrypt, Decrypt, Sign, Verify hoặc MAC bằng key đã hủy bị từ chối theo semantics của backend.
-4. **Alias:** alias không còn trỏ tới key đã hủy; alias có thể được gắn với version mới nếu policy cho phép.
-5. **Cache/session:** handle, session và cache cũ không tiếp tục thực hiện thao tác.
-6. **Replica:** trạng thái cuối được đồng bộ tới các bản sao.
-7. **Backup/restore:** không có đường khôi phục trái với chính sách destruction.
-8. **Audit:** có request, approval, kết quả và bằng chứng xác nhận.
-9. **Dependency:** dữ liệu phụ thuộc đã được xử lý hoặc có quyết định retention được phê duyệt.
+1. **State:** metadata transitions to destroyed or equivalent terminal state.
+2. **Lookup:** key ID/version no longer resolves as an active key.
+3. **Operation:** Encrypt, Decrypt, Sign, Verify, or MAC with the destroyed key is rejected per backend semantics.
+4. **Alias:** alias no longer points to the destroyed key; alias may be rebound to a new version if policy permits.
+5. **Cache/session:** old handles, sessions, and caches can no longer execute operations.
+6. **Replica:** terminal state synchronizes across replicas.
+7. **Backup/restore:** no recovery path violates destruction policy.
+8. **Audit:** request, approval, outcome, and confirmation evidence exist.
+9. **Dependency:** dependent data is handled or covered by an approved retention decision.
 
-Một số backend trả lỗi khác nhau khi key không tồn tại, bị disable hoặc không có quyền. Test cần xác minh kết quả cuối bằng metadata và audit, không chỉ kiểm tra exception message.
+Some backends return different errors for missing keys, disabled keys, or unauthorized requests. Tests must verify the final state via metadata and audits, not merely by inspecting exception messages.
 
-Không được tiếp tục dùng ciphertext thật để thử giải mã sau destruction. Dùng dữ liệu test được tạo riêng cho key fixture và bảo đảm dữ liệu đó không có giá trị nghiệp vụ.
+Do not continue using real ciphertext to test post-destruction decryption. Use test data generated specifically for the key fixture and ensure it holds no business value.
 
-## 12. Kiểm tra cache, handle và object trong Java
+## 12. Testing caches, handles, and objects in Java
 
-Trong Java, cần phân biệt hủy object key trong bộ nhớ với hủy khóa bền vững trong KeyStore, KMS hoặc HSM.
+In Java, distinguish destroying an in-memory key object from destroying a persistent key in a KeyStore, KMS, or HSM.
 
-- Interface **javax.security.auth.Destroyable** cho phép một số object hỗ trợ yêu cầu destroy và kiểm tra trạng thái destroyed.
-- **KeyStore.deleteEntry(alias)** xóa entry khỏi keystore theo semantics của provider; không phải bằng chứng độc lập rằng mọi bản sao vật lý của key material đã bị zeroize.
-- Một object Key có thể chỉ là handle tới khóa trong HSM. Xóa object Java không nhất thiết xóa key object trong thiết bị.
-- Provider session, cache hoặc connection cần được đóng hoặc làm mới theo hướng dẫn của provider.
+- The **javax.security.auth.Destroyable** interface allows certain objects to support destroy requests and check destroyed state.
+- **KeyStore.deleteEntry(alias)** removes an entry from the keystore per provider semantics; it is not independent proof that every physical copy of key material has been zeroized.
+- A Key object may only be a handle to an HSM key. Destroying the Java object does not necessarily delete the key object inside the device.
+- Provider sessions, caches, or connections must be closed or refreshed per provider guidance.
 
-Ví dụ kiểm tra một object hỗ trợ Destroyable:
+Example testing an object implementing Destroyable:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -245,7 +245,7 @@ class DestroyableKeyObjectTest {
         @Override
         public void destroy() throws DestroyFailedException {
             if (destroyed) {
-                throw new DestroyFailedException("Object đã bị hủy");
+                throw new DestroyFailedException("Object has already been destroyed");
             }
             destroyed = true;
         }
@@ -258,11 +258,11 @@ class DestroyableKeyObjectTest {
 }
 ~~~
 
-Đây là test cho contract của một object Java minh họa. Nó không kiểm tra zeroization của HSM hoặc xóa entry trong persistent KeyStore. Implementation thật có thể xử lý lệnh destroy lặp lại khác nhau; test cần tuân theo contract của lớp/provider thay vì mặc định mọi lần gọi thứ hai đều phải ném exception.
+This tests the contract of an illustrative Java object. It does not test HSM zeroization or entry deletion in a persistent KeyStore. Real implementations may handle repeated destroy calls differently; tests must follow the specific class/provider contract rather than assuming every second call must throw an exception.
 
-## 13. Integration test destruction qua một adapter
+## 13. Integration testing destruction through an adapter
 
-Ứng dụng nên bao thao tác hủy trong một adapter để có thể kiểm thử state transition, quyền và kết quả của backend. Ví dụ dưới đây minh họa contract ở cấp ứng dụng:
+Applications should wrap destruction operations in an adapter so state transitions, permissions, and backend outcomes can be tested. The example below illustrates an application-level contract:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -342,79 +342,79 @@ class KeyDestructionServiceTest {
 }
 ~~~
 
-Ví dụ dùng in-memory fake để kiểm tra logic ứng dụng. Nó không thay thế integration test với KMS/HSM. Test backend thật cần tạo một key dùng một lần trong môi trường cô lập, mã hóa dữ liệu giả, hủy key rồi xác minh lookup và operation bị từ chối theo contract của dịch vụ.
+This example uses an in-memory fake to test application logic. It does not replace integration tests with KMS/HSM. Real backend tests must create a disposable key in an isolated environment, encrypt synthetic data, destroy the key, and verify lookup and operations are rejected per service contract.
 
-Không dùng mock để tuyên bố vật liệu khóa đã bị xóa vật lý. Mock chỉ chứng minh ứng dụng xử lý trạng thái mà adapter trả về đúng như thiết kế.
+Do not use mocks to claim key material was physically erased. Mocks only prove the application handles the states returned by the adapter as designed.
 
-## 14. Negative test, idempotency và concurrency
+## 14. Negative tests, idempotency, and concurrency
 
-Destruction là thao tác đặc quyền và có thể bị gọi lại khi retry. Cần kiểm tra các tình huống:
+Destruction is a privileged operation and may be retried. Test these scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Principal không có quyền destroy | Access denied, key giữ nguyên trạng thái |
-| Chỉ có quyền disable | Không thể destroy |
-| Thiếu approval bắt buộc | Request không được thực hiện |
-| Approval gắn key ID khác | Từ chối request |
-| Key đã destroyed | Không tạo lại key hoặc ảnh hưởng key khác |
-| Gửi destroy lặp lại | Kết quả xác định theo contract, không phá trạng thái khác |
-| Hai request destroy đồng thời | Chỉ một state transition hợp lệ, audit nhất quán |
-| Backend timeout sau khi nhận request | Tra cứu trạng thái trước khi retry |
-| Replica chưa đồng bộ | Không báo hoàn tất toàn hệ thống quá sớm |
-| Backup restore chứa trạng thái cũ | Tombstone hoặc control plane ngăn key sống lại |
+| Principal lacks destroy permission | Access denied, key state unchanged |
+| Principal has only disable permission | Cannot destroy |
+| Missing mandatory approval | Request is not executed |
+| Approval bound to different key ID | Request rejected |
+| Key already destroyed | Does not recreate key or affect other keys |
+| Repeated destroy submitted | Deterministic outcome per contract, no corruption of other state |
+| Two concurrent destroy requests | Only one valid state transition, consistent audit |
+| Backend times out after receiving request | Query state before retrying |
+| Replicas not yet synchronized | Do not prematurely report system-wide completion |
+| Backup restore holds old state | Tombstone or control plane prevents key resurrection |
 
-Khi request timeout, không thể giả định backend chưa thực hiện thao tác. Hãy truy vấn trạng thái và request ID trước khi gửi lại. Retry mù có thể gây nhầm lẫn nếu API không idempotent hoặc alias đã được trỏ sang version khác.
+When a request times out, you cannot assume the backend did not execute the operation. Query status and request ID before resending. Blind retries can cause confusion if the API is not idempotent or an alias was pointed to another version.
 
-Concurrency test cần xác minh hai thao tác disable/destroy hoặc cancel/destroy không tạo ra trạng thái không xác định. Dùng key fixture riêng cho từng test và tránh chạy các thao tác phá hủy song song trên cùng tài nguyên.
+Concurrency tests must verify two disable/destroy or cancel/destroy operations do not leave indeterminate states. Use dedicated key fixtures per test and avoid running parallel destructive actions on the same resource.
 
-## 15. Audit, bằng chứng và báo cáo destruction
+## 15. Auditing, evidence, and destruction reporting
 
-Một destruction event nên ghi nhận:
+A destruction event should record:
 
-- Key ID và version đã được xử lý.
-- Loại thao tác: disable, revoke, schedule deletion, cancel hoặc destroy.
-- Principal yêu cầu và principal phê duyệt.
-- Lý do, ticket/change record và thời điểm.
-- Policy version hoặc approval reference.
-- Backend, provider, HSM partition hoặc KMS resource.
-- Request ID, correlation ID và kết quả.
-- Trạng thái trước/sau và thời điểm replica đồng bộ.
-- Kết quả kiểm tra operation sau khi hủy.
-- Kết quả cleanup, backup/replica verification và ngoại lệ còn tồn tại.
+- Processed key ID and version.
+- Operation type: disable, revoke, schedule deletion, cancel, or destroy.
+- Requesting principal and approving principal.
+- Reason, ticket/change record, and timestamp.
+- Policy version or approval reference.
+- Backend, provider, HSM partition, or KMS resource.
+- Request ID, correlation ID, and outcome.
+- Before/after state and replica synchronization timestamp.
+- Post-destruction operation test results.
+- Cleanup results, backup/replica verification, and remaining exceptions.
 
-Không ghi key material, private key, secret, plaintext hoặc dữ liệu nhạy cảm vào audit event. Audit log cần được lưu ở hệ thống có quyền truy cập tách biệt và cơ chế chống sửa đổi phù hợp.
+Do not write key material, private keys, secrets, plaintext, or sensitive data into audit events. Audit logs must be stored in a system with separated access permissions and appropriate tamper resistance.
 
-Báo cáo test nên lưu resource ID, trạng thái, thời gian, mã kết quả, bằng chứng provider và các bước xác minh. Không lưu byte khóa hoặc export key để “chứng minh” việc hủy. Nếu nhà cung cấp có destruction attestation hoặc chứng từ zeroization, liên kết tham chiếu tới bằng chứng đó theo quy trình lưu trữ.
+Test reports should record resource ID, state, timestamps, result codes, provider evidence, and verification steps. Never save key bytes or export keys to "prove" destruction. If the vendor provides destruction attestations or zeroization certificates, link references to that evidence per retention procedures.
 
-## 16. Lỗi thường gặp và cách phòng tránh
+## 16. Common mistakes and how to avoid them
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Coi xóa alias là hủy key material | Khóa có thể vẫn tồn tại và được truy cập qua ID khác | Kiểm tra trạng thái object và khả năng sử dụng |
-| Coi disable là destroy | Key có thể được enable lại | Kiểm tra đúng state transition và semantics |
-| Chỉ test một replica | Bản sao khác vẫn có thể dùng key | Kiểm tra propagation và trạng thái toàn hệ thống |
-| Bỏ qua backup và snapshot | Khóa hoặc đường giải mã có thể được khôi phục | Kiểm kê backup, restore và retention |
-| Coi lỗi decrypt là bằng chứng zeroization | Có thể chỉ là access denied hoặc key tạm thời unavailable | Đối chiếu metadata, audit và bằng chứng provider |
-| Xóa KEK nhưng quên bản sao DEK | Dữ liệu vẫn có thể giải mã | Kiểm kê mọi bản sao và đường unwrap |
-| Dùng zeroize toàn partition cho test nhỏ | Hủy các khóa và credential không liên quan | Dùng partition thử nghiệm riêng |
-| Retry destroy sau timeout mà không tra trạng thái | Request lặp hoặc tác động nhầm tài nguyên | Tra cứu trạng thái và dùng request ID |
-| Restore backup cũ làm sống lại key | Vi phạm mục tiêu destruction | Dùng tombstone và kiểm tra trạng thái control plane |
-| Log key bytes trong test report | Tạo thêm bản sao bí mật | Chỉ lưu metadata và evidence reference |
+| Treating alias deletion as key material destruction | Key may still exist and be accessed by another ID | Check object state and operational usability |
+| Treating disable as destroy | Key can be re-enabled | Check exact state transitions and semantics |
+| Testing only one replica | Other replicas may still use the key | Verify propagation and system-wide state |
+| Ignoring backups and snapshots | Key or decryption paths may be recoverable | Inventory backups, restores, and retention |
+| Treating decrypt failure as proof of zeroization | Could merely be access denied or temporary unavailability | Correlate metadata, audits, and provider evidence |
+| Deleting KEK while forgetting DEK copies | Data remains decryptable | Inventory all copies and unwrap paths |
+| Running full-partition zeroize for small tests | Destroys unrelated keys and credentials | Use dedicated test partitions |
+| Retrying destroy after timeout without checking status | Duplicate requests or unintended target impact | Query state and use request IDs |
+| Old backup restore resurrecting key | Violates destruction goal | Use tombstones and control-plane state checks |
+| Logging key bytes in test reports | Creates extra secret copies | Store only metadata and evidence references |
 
-## 17. Nguyên tắc triển khai an toàn
+## 17. Secure implementation principles
 
-- Phân biệt rõ disable, revoke, schedule deletion, delete reference và destroy.
-- Chỉ chạy destructive test trên key thử nghiệm có owner, tag và môi trường cô lập.
-- Xác minh quyền, approval, separation of duties và JIT grant trước lệnh hủy.
-- Kiểm tra state transition, cửa sổ chờ, cancel và trạng thái cuối theo contract của backend.
-- Kiểm tra HSM zeroization bằng metadata, operation denial và evidence của provider; không tự tuyên bố đã chứng minh từng bit vật lý.
-- Kiểm kê replica, backup, snapshot, cache, export và encrypted DEK trước khi kết luận crypto erasure.
-- Xác minh key không thể được sử dụng lại sau destruction và backup restore không làm sống lại key.
-- Giữ public key/certificate khi cần xác minh chữ ký cũ, dù private key đã bị hủy.
-- Thiết kế test idempotency, timeout, concurrency, partial failure và cleanup.
-- Ghi audit đầy đủ nhưng không ghi key material, secret hoặc plaintext.
-- Phân biệt xóa object Java, xóa alias trong KeyStore và hủy persistent key trong KMS/HSM.
-- Lưu bằng chứng destruction và retention theo chính sách; không giữ bản export khóa để làm bằng chứng.
-- Không dùng unit test hoặc mock làm bằng chứng zeroization vật lý hay crypto erasure toàn hệ thống.
+- Explicitly distinguish disable, revoke, schedule deletion, delete reference, and destroy.
+- Run destructive tests only on test keys with an owner, tags, and isolated environment.
+- Verify permissions, approvals, separation of duties, and JIT grants before destruction commands.
+- Check state transitions, waiting windows, cancellation, and terminal states per backend contract.
+- Verify HSM zeroization via metadata, operation denial, and provider evidence; never claim to have proven every physical bit.
+- Inventory replicas, backups, snapshots, caches, exports, and encrypted DEKs before concluding crypto erasure.
+- Verify the key cannot be reused after destruction and backup restores cannot resurrect the key.
+- Retain public keys/certificates when historical signature verification is needed, even if the private key is destroyed.
+- Design tests for idempotency, timeouts, concurrency, partial failures, and cleanup.
+- Record comprehensive audits without logging key material, secrets, or plaintext.
+- Distinguish deleting Java objects, deleting KeyStore aliases, and destroying persistent keys in KMS/HSM.
+- Retain destruction evidence per policy; never retain key exports as proof.
+- Never use unit tests or mocks as proof of physical zeroization or system-wide crypto erasure.
 
-Test key destruction cần chứng minh hệ thống thực hiện đúng quy trình hủy theo semantics của provider và không còn đường sử dụng khóa trái phép trong phạm vi đã kiểm tra. Đánh giá đầy đủ phải bao gồm quyền, state transition, bản sao, replica, backup, cache, dữ liệu phụ thuộc và audit. Khi kết hợp test logic, integration test trên môi trường cô lập và bằng chứng từ KMS/HSM, tổ chức có thể giảm nguy cơ hủy nhầm khóa, bỏ sót bản sao hoặc tuyên bố crypto erasure khi vẫn còn đường giải mã.
+Test key destruction must prove the system executes destruction workflows per provider semantics and leaves no unauthorized key usage paths within the tested scope. A complete evaluation covers permissions, state transitions, copies, replicas, backups, caches, dependent data, and audits. By combining logic tests, integration tests in isolated environments, and KMS/HSM evidence, organizations reduce the risk of accidental key destruction, missed copies, or claiming crypto erasure while decryption paths remain open.

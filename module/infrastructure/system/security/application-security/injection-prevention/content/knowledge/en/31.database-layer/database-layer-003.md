@@ -1,32 +1,32 @@
-# Write scope: giới hạn phạm vi dữ liệu được phép ghi ở database layer
+# Write scope: restricting permitted data write boundaries at the database layer
 
-## 1. Write scope là gì?
+## 1. What is write scope?
 
-Trong một hệ thống sử dụng database, **write scope** là ranh giới quy định **thao tác ghi nào được phép thực hiện, trên bảng/tập dữ liệu nào, lên hàng nào, vào cột nào, dưới danh tính và điều kiện nghiệp vụ nào**. Các thao tác ghi bao gồm `INSERT`, `UPDATE`, `DELETE`, `UPSERT`, bulk writes và những lời gọi stored procedure, trigger hoặc job có tác dụng thay đổi dữ liệu.
+In a database-backed system, **write scope** is the boundary specifying **which write operations are allowed, on which tables/datasets, to which rows, on which columns, under what identity and business conditions**. Write operations include `INSERT`, `UPDATE`, `DELETE`, `UPSERT`, bulk writes, and calls to stored procedures, triggers, or jobs that modify data.
 
-Ví dụ một người dùng đang chỉnh tiêu đề tài liệu của tenant mình:
+For example, a user edits the title of a document in their tenant:
 
 ~~~json
 {
   "document_id": "9f07876b-03cd-4f7e-9033-fcbf798ac745",
-  "title": "Kế hoạch phát hành"
+  "title": "Release plan"
 }
 ~~~
 
-Hệ thống cần bảo đảm yêu cầu này chỉ thay đổi **đúng tài liệu** mà người dùng được sửa, chỉ thay **cột `title`**, không cho sửa `tenant_id`, `owner_id`, `is_admin_approved` hay mọi hàng khác.
+The system must ensure this request alters only **the exact document** the user is allowed to edit, changes only **the `title` column**, and does not permit modifying `tenant_id`, `owner_id`, `is_admin_approved`, or any other row.
 
-Một câu SQL sử dụng parameter binding nhưng thiếu phạm vi tenant vẫn có thể không an toàn:
+A SQL statement using parameter binding yet lacking tenant scope can still be unsafe:
 
 ~~~sql
--- Parameterization đúng cú pháp, nhưng thiếu phạm vi quyền.
+-- Syntactically parameterized, yet missing authorization scope.
 UPDATE documents
 SET title = $1
 WHERE id = $2;
 ~~~
 
-Nếu `id` được đoán hoặc lấy từ tài liệu tenant khác, câu lệnh có thể sửa bản ghi ngoài quyền khi ứng dụng và database không áp thêm kiểm soát. **Chống SQL injection chưa đồng nghĩa write authorization đúng.**
+If `id` is guessed or taken from a document in another tenant, the statement can modify an unauthorized record when the application and database enforce no extra controls. **Preventing SQL injection does not equate to proper write authorization.**
 
-Đặt phạm vi bắt buộc ngay trong câu ghi:
+Enforce the mandatory scope directly in the write statement:
 
 ~~~sql
 UPDATE documents
@@ -40,59 +40,59 @@ WHERE id = $2
 RETURNING id, version;
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- `$1` là tiêu đề mới đã validate.
-- `$2` là ID tài liệu từ request, nhưng chỉ là **đối tượng được đề nghị**.
-- `$3` là tenant ID lấy từ **authenticated context** hoặc chính sách trusted backend.
-- `$4` là user ID/owner được xác minh theo role và nghiệp vụ.
-- `$5` là version dùng kiểm soát ghi đồng thời.
-- `RETURNING` chỉ trả fields được cho phép; không công bố thông tin nhạy cảm không cần thiết.
+- `$1` is the validated new title.
+- `$2` is the document ID from the request, serving only as the **proposed target object**.
+- `$3` is the tenant ID obtained from an **authenticated context** or trusted backend policy.
+- `$4` is the user ID/owner verified by role and business logic.
+- `$5` is the version used for concurrent write control.
+- `RETURNING` returns only allowed fields; it does not expose unnecessary sensitive information.
 
-Ví dụ trên chỉ áp dụng cho tác vụ “chủ sở hữu được sửa tiêu đề”. Quy tắc admin, editor được ủy quyền hoặc các tình huống khác có thể có policy khác, nhưng không được tự cho client viết lại predicate bắt buộc.
+The example above applies only to the "owner allowed to edit title" operation. Rules for admins, delegated editors, or other scenarios may have different policies, yet the client must never be allowed to rewrite mandatory predicates.
 
-Bài **“Write scope”** thuộc chương **“Database layer”** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tập trung vào việc dữ liệu không tin cậy bị diễn giải thành truy vấn, lệnh hoặc cú pháp thực thi — gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection — cùng phòng vệ bằng parameterization, output encoding, validation và kiểm soát theo ngữ cảnh. Ở database layer, bài này kết hợp hai yêu cầu: **không cho input thay đổi cú pháp câu ghi** và **không cho một thao tác hợp cú pháp vượt quá phạm vi dữ liệu được cấp quyền**.
+The lesson **"Write scope"** belongs to the **"Database layer"** chapter in module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module focuses on untrusted data being interpreted as queries, commands, or executable syntax — including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection — along with parameterization, output encoding, validation, and context-aware controls. At the database layer, this lesson combines two requirements: **preventing input from altering write statement syntax** and **preventing a syntactically valid operation from exceeding its authorized data scope**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định write scope theo **operation, table, row, column, tenant, actor, thời gian và tác dụng phụ**.
-2. Phân biệt **SQL injection prevention**, **write authorization**, **database privileges** và **row-level security**.
-3. Viết `INSERT`, `UPDATE`, `DELETE` và `UPSERT` có phạm vi rõ ràng, dùng bound parameters.
-4. Ngăn client điều khiển các fields hệ thống như `tenant_id`, `owner_id` và trạng thái phê duyệt.
-5. Thiết kế dynamic updates bằng **field allowlist** thay vì tự ghép identifier/operator từ request.
-6. Dùng transaction, optimistic locking, affected-row checks và audit để giữ tính đúng đắn.
-7. Biết giới hạn của ORM, stored procedure, RLS và `RETURNING`.
-8. Kiểm thử cross-tenant writes, bulk operations, race conditions, quyền database và tác dụng phụ.
+1. Define write scope across **operation, table, row, column, tenant, actor, time, and side effects**.
+2. Distinguish **SQL injection prevention**, **write authorization**, **database privileges**, and **row-level security**.
+3. Write clearly scoped `INSERT`, `UPDATE`, `DELETE`, and `UPSERT` statements using bound parameters.
+4. Prevent clients from controlling system fields such as `tenant_id`, `owner_id`, and approval state.
+5. Design dynamic updates using a **field allowlist** rather than concatenating identifiers/operators from requests.
+6. Use transactions, optimistic locking, affected-row checks, and auditing to maintain correctness.
+7. Understand the limits of ORMs, stored procedures, RLS, and `RETURNING`.
+8. Test cross-tenant writes, bulk operations, race conditions, database permissions, and side effects.
 
-## 2. Write scope có những chiều nào?
+## 2. What dimensions does write scope have?
 
-Write scope không chỉ là mệnh đề `WHERE`. Một thao tác ghi có thể vượt quyền theo nhiều chiều:
+Write scope is not just a `WHERE` clause. A write operation can exceed authorization across many dimensions:
 
-| Chiều | Câu hỏi bảo mật | Ví dụ sai |
+| Dimension | Security question | Incorrect example |
 | --- | --- | --- |
-| **Operation** | Actor được `UPDATE`, `DELETE` hay chỉ đọc? | Viewer gọi endpoint xóa |
-| **Table/collection** | Service được thay bảng nào? | API sửa profile nhưng ghi bảng billing |
-| **Row/object** | Được sửa bản ghi nào? | `WHERE id = ?` thiếu tenant |
-| **Tenant/organization** | Có giới hạn không gian dữ liệu? | Một tenant sửa record tenant khác |
-| **Owner/role** | Ai được thay tài liệu trong tenant? | Member sửa tài liệu chỉ admin được sửa |
-| **Column/field** | Cột nào client được điều khiển? | Mass assignment `is_approved=true` |
-| **Value/domain** | Giá trị mới có hợp lệ? | Chuyển `paid` về `pending` trái workflow |
-| **Temporal** | Có được sửa ở trạng thái hiện tại? | Sửa hóa đơn đã khóa hoặc archived |
-| **Quantity** | Bao nhiêu hàng được sửa? | UPDATE toàn bộ bảng khi ID rỗng |
-| **Transaction** | Những thay đổi nào phải cùng thành công/thất bại? | Chỉ ghi một nửa chuỗi công việc |
-| **Side effects** | Trigger/job/outbox sẽ làm gì? | UPDATE một hàng kích hoạt gửi thông báo hàng loạt |
-| **Execution identity** | DB role có quyền nào? | API đọc báo cáo dùng DB superuser |
+| **Operation** | Is the actor allowed `UPDATE`, `DELETE`, or read-only? | Viewer calls delete endpoint |
+| **Table/collection** | Which tables can the service modify? | Profile-editing API writes to billing table |
+| **Row/object** | Which records may be modified? | `WHERE id = ?` missing tenant |
+| **Tenant/organization** | Is the data space bounded? | One tenant edits another tenant's record |
+| **Owner/role** | Who inside the tenant may modify the document? | Member edits document restricted to admins |
+| **Column/field** | Which columns can the client control? | Mass assignment `is_approved=true` |
+| **Value/domain** | Is the new value valid? | Transitioning `paid` back to `pending` against workflow |
+| **Temporal** | May it be edited in its current state? | Modifying a locked or archived invoice |
+| **Quantity** | How many rows are modified? | Updating the entire table when ID is empty |
+| **Transaction** | Which changes must succeed/fail together? | Writing only half of a multi-step job |
+| **Side effects** | What will triggers/jobs/outbox do? | Updating one row triggers mass notifications |
+| **Execution identity** | What privileges does the DB role hold? | Reporting API uses DB superuser |
 
-Một thiết kế đúng thường áp nhiều lớp độc lập: **schema + authZ + scoped query + DB permissions/RLS + transaction/monitoring**. Không có một câu “chúng tôi dùng prepared statements” đủ để chứng minh mọi chiều.
+A sound design typically applies multiple independent layers: **schema + authZ + scoped query + DB permissions/RLS + transaction/monitoring**. A single claim of "we use prepared statements" is not enough to prove every dimension.
 
-## 3. Injection prevention và write scope không giống nhau
+## 3. Injection prevention and write scope are not the same
 
-**SQL injection** xảy ra khi dữ liệu bên ngoài bị diễn giải như SQL syntax. Ví dụ:
+**SQL injection** occurs when external data is interpreted as SQL syntax. Example:
 
 ~~~python
-# ANTI-PATTERN: request data trở thành SQL source.
+# ANTI-PATTERN: request data becomes SQL source.
 sql = (
     "UPDATE documents SET title = '" + new_title +
     "' WHERE id = '" + document_id + "'"
@@ -100,7 +100,7 @@ sql = (
 cursor.execute(sql)
 ~~~
 
-Một `new_title` chứa dấu nháy có thể làm câu SQL đổi nghĩa. **Parameterized query** giữ giá trị bên ngoài là data:
+A `new_title` containing quotes can change the SQL statement's meaning. A **parameterized query** keeps external values as data:
 
 ~~~python
 cursor.execute(
@@ -109,7 +109,7 @@ cursor.execute(
 )
 ~~~
 
-Tuy nhiên câu SQL thứ hai dù được parameterize vẫn có thể sửa **document ID ngoài tenant**. Cần ràng buộc actor/tenant/role:
+However, even though the second SQL statement is parameterized, it can still modify **a document ID outside the tenant**. Actor/tenant/role constraints are needed:
 
 ~~~python
 cursor.execute(
@@ -129,14 +129,14 @@ cursor.execute(
 )
 ~~~
 
-**Hai câu hỏi phải kiểm tra riêng:**
+**Two questions must be checked separately:**
 
-1. *Dữ liệu có thể biến thành SQL source không?* → parameterization, query builder, allowlist identifiers.
-2. *Câu SQL hợp lệ có thể ghi quá những hàng/cột/operation được phép không?* → authorization, scope predicates, DB privileges và RLS.
+1. *Can data turn into SQL source?* → parameterization, query builders, identifier allowlists.
+2. *Can a valid SQL statement write beyond permitted rows/columns/operations?* → authorization, scope predicates, DB privileges, and RLS.
 
-Đây là hai hàng rào bổ sung. Không nên nhầm lỗi thiếu tenant filter với SQL injection, nhưng cả hai đều có thể làm kẻ tấn công **thay đổi dữ liệu trái quyền**.
+These are complementary barriers. Do not confuse a missing tenant filter with SQL injection, though both can let an attacker **modify data without authorization**.
 
-## 4. Mô hình trust boundary cho thao tác ghi
+## 4. Trust boundary model for write operations
 
 ~~~mermaid
 flowchart TD
@@ -149,23 +149,23 @@ flowchart TD
     G --> H["DB role grants / RLS / constraints"]
     H --> I["Transaction + affected-row/RETURNING check"]
     I --> J["Audit + bounded output / side effects"]
-    K["Raw SQL fragments / arbitrary fields"] -. "Không nhập trực tiếp" .-> G
-    L["Client tenant_id / role / owner_id"] -. "Không là nguồn quyền" .-> D
+    K["Raw SQL fragments / arbitrary fields"] -. "Never ingest directly" .-> G
+    L["Client tenant_id / role / owner_id"] -. "Not an authority source" .-> D
 ~~~
 
-**Quyền của một yêu cầu không được tính bằng dữ liệu mà caller tự khai.** Các giá trị định danh cần phân biệt:
+**A request's permissions must not be computed from data self-declared by the caller.** Distinguish these identifier values:
 
-- `requested_document_id`: client có thể gửi, cần kiểm tra quyền trên object.
-- `actor.user_id`: lấy từ xác thực phía server.
-- `actor.tenant_id`: lấy từ session/identity/tenant membership đã xác minh.
-- `new_title`: giá trị nghiệp vụ, được validate type/length.
-- `database_role`: identity DB tối thiểu cho service hoặc tác vụ.
+- `requested_document_id`: client may send this; object authorization must be verified.
+- `actor.user_id`: obtained from server-side authentication.
+- `actor.tenant_id`: obtained from verified session/identity/tenant membership.
+- `new_title`: business value, validated for type/length.
+- `database_role`: least-privilege DB identity for the service or task.
 
-Một `WHERE tenant_id = $3` vô dụng nếu `$3` cũng được lấy từ `request.body.tenant_id` mà không xác minh.
+A `WHERE tenant_id = $3` is useless if `$3` is also taken from `request.body.tenant_id` without verification.
 
-## 5. Mô hình bảng để theo dõi các ví dụ
+## 5. Table model for following the examples
 
-Ta xét bảng PostgreSQL minh họa:
+Consider an illustrative PostgreSQL table:
 
 ~~~sql
 CREATE TABLE documents (
@@ -190,46 +190,46 @@ CREATE INDEX documents_tenant_owner_idx
 ON documents (tenant_id, owner_id, id);
 ~~~
 
-Đây là schema dạy học, không phải migration bắt buộc cho mọi project.
+This is a teaching schema, not a mandatory migration for every project.
 
-**Các trường có mức tin cậy khác nhau:**
+**Fields carry different trust levels:**
 
-| Field | Nguồn/ý nghĩa | Ai được sửa? |
+| Field | Source/meaning | Who may modify? |
 | --- | --- | --- |
-| `id` | ID do backend tạo | Không đổi sau khi tạo |
-| `tenant_id` | Tenant đã xác minh | Không do payload tự chọn |
-| `owner_id` | Creator/owner được backend xác định | Chỉ workflow chuyển chủ sở hữu được phép |
-| `external_ref` | Business external ID | Chỉ theo policy riêng và uniqueness |
-| `title` | Dữ liệu nhập của user | Editor hợp quyền |
-| `status` | Trạng thái workflow | Transition handler có quyền |
-| `version` | Concurrency token | Server tăng, client chỉ gửi expected version |
-| `is_approved` | Quyết định phê duyệt | Approver với workflow riêng |
+| `id` | Backend-generated ID | Immutable after creation |
+| `tenant_id` | Verified tenant | Not selectable from payload |
+| `owner_id` | Creator/owner determined by backend | Only permitted ownership transfer workflow |
+| `external_ref` | Business external ID | Only per specific policy and uniqueness |
+| `title` | User-entered data | Authorized editor |
+| `status` | Workflow state | Authorized transition handler |
+| `version` | Concurrency token | Server increments; client sends expected version only |
+| `is_approved` | Approval decision | Approver via separate workflow |
 | `deleted_at` | Soft-delete metadata | Server-managed deletion flow |
-| `updated_at` | Dấu thời gian | DB/server xác định |
+| `updated_at` | Timestamp | Determined by DB/server |
 
-**Mass assignment** xảy ra khi code nhận mọi field trong request rồi cập nhật thẳng object/database, kể cả fields mà client không được quyền quyết định.
+**Mass assignment** happens when code accepts every field in a request and applies it directly to an object/database, including fields the client has no right to decide.
 
-## 6. Anti-pattern: UPDATE không có phạm vi đủ chặt
+## 6. Anti-pattern: insufficiently scoped UPDATEs
 
 ~~~sql
--- 1) Vượt tenant nếu id có thể tham chiếu record toàn hệ thống.
+-- 1) Cross-tenant if id can reference records system-wide.
 UPDATE documents
 SET title = $1
 WHERE id = $2;
 
--- 2) Không kiểm quyền owner/role, dù có tenant.
+-- 2) Missing owner/role check, despite having tenant.
 UPDATE documents
 SET title = $1
 WHERE tenant_id = $2;
 
--- 3) Không có WHERE; thay mọi record được DB role nhìn thấy.
+-- 3) Missing WHERE; alters every record visible to the DB role.
 UPDATE documents
 SET status = 'archived';
 ~~~
 
-Câu thứ hai còn tệ hơn trong nhiều tình huống: nó sửa **mọi documents của tenant**, dù request chỉ muốn sửa một tài liệu. Đừng coi predicate chỉ có tenant là đủ cho thao tác **single-object update**.
+The second statement is worse in many situations: it updates **every document in the tenant**, even when the request only intended to update one document. Never treat a tenant-only predicate as sufficient for a **single-object update**.
 
-### 6.1. Scope tối thiểu cho một update
+### 6.1. Minimal scope for an update
 
 ~~~sql
 UPDATE documents
@@ -245,68 +245,68 @@ WHERE id = $2
 RETURNING id, version, updated_at;
 ~~~
 
-Một policy mẫu yêu cầu đồng thời:
+A sample policy simultaneously requires:
 
-- **Đúng document ID**.
-- **Đúng tenant**.
-- **Đúng owner** theo actor hoặc policy đã tính.
-- **Chưa bị xóa**.
-- **Không archived**.
-- **Không có ghi đồng thời** kể từ expected version.
+- **Exact document ID**.
+- **Exact tenant**.
+- **Exact owner** per actor or computed policy.
+- **Not deleted**.
+- **Not archived**.
+- **No concurrent write** since the expected version.
 
-Nếu role quản trị tenant được phép sửa tất cả documents trong tenant, hãy có **code path và policy riêng**. Không sửa bằng cách nhận `is_admin` từ client rồi bỏ `owner_id`.
+If a tenant admin role is permitted to edit all documents in the tenant, provide a **separate code path and policy**. Do not implement it by accepting `is_admin` from the client and dropping `owner_id`.
 
-### 6.2. Fallback “thử lại không có tenant” là nguy hiểm
+### 6.2. Fallback "retry without tenant" is dangerous
 
 ~~~python
-# ANTI-PATTERN: bỏ rào tenant khi lần đầu không tìm thấy.
+# ANTI-PATTERN: removing tenant guard when first attempt finds nothing.
 updated = update_with_tenant_scope(...)
 if updated == 0:
     update_by_id_only(...)
 ~~~
 
-Không tìm thấy hàng trong phạm vi actor phải là **kết quả an toàn** (not found, forbidden hoặc stale version theo policy), không phải tín hiệu để query rộng hơn.
+Finding zero rows within the actor's scope must be a **safe outcome** (not found, forbidden, or stale version per policy), not a signal to issue a broader query.
 
-## 7. Bound parameters bảo vệ values, không thay identifier policy
+## 7. Bound parameters protect values, not identifier policy
 
-Một query thường có hai phần:
+A query usually has two parts:
 
-- **SQL structure:** tên bảng, tên cột, toán tử, danh sách fields cập nhật, mệnh đề `WHERE`.
+- **SQL structure:** table names, column names, operators, list of updated fields, `WHERE` clause.
 - **Data values:** title, ID, tenant ID, expected version.
 
-Driver parameters như `$1` của PostgreSQL hoặc `%s` của psycopg chỉ đại diện cho **values**. Không dùng chúng cho một tên cột:
+Driver parameters like PostgreSQL `$1` or psycopg `%s` represent **values** only. Never use them for a column name:
 
 ~~~python
-# Không có nghĩa "bind tên cột" như mong muốn.
+# Does NOT "bind a column name" as intended.
 cursor.execute(
     "UPDATE documents SET %s = %s WHERE id = %s",
     ("title", new_title, document_id),
 )
 ~~~
 
-Nếu có động lựa chọn cột, cần **allowlist identifiers** ở server và dùng query builder/identifier quoting đúng driver, không chèn raw field từ JSON.
+If dynamic column selection is needed, **allowlist identifiers** on the server and use a query builder/driver-appropriate identifier quoting, without inserting raw fields from JSON.
 
-### 7.1. Không dùng string escaping như thay thế parameterization
+### 7.1. Do not use string escaping as a replacement for parameterization
 
 ~~~python
-# ANTI-PATTERN: tự thay dấu nháy không phải SQL binding.
+# ANTI-PATTERN: manual quote replacement is not SQL binding.
 safe_title = new_title.replace("'", "''")
 sql = "UPDATE documents SET title = '" + safe_title + "'"
 ~~~
 
-Ngay cả khi tránh được một lỗi quoting cụ thể, câu SQL vẫn dễ thiếu tenant/owner predicates hoặc có các cấu trúc động khác. Dùng parameter binding qua driver.
+Even if a specific quoting bug is avoided, the SQL statement still easily lacks tenant/owner predicates or contains other dynamic structures. Use driver-level parameter binding.
 
-### 7.2. Scope không được chọn bằng SQL fragment từ client
+### 7.2. Scope must not be chosen via client SQL fragments
 
 ~~~json
 {"filter": "tenant_id = '...' OR 1=1"}
 ~~~
 
-Không nhận raw `WHERE`, `ORDER BY`, `SET` hoặc tên bảng từ request. Nếu sản phẩm cho lọc động, xây **typed DSL** rồi chuyển thành SQL do code sinh.
+Do not accept raw `WHERE`, `ORDER BY`, `SET`, or table names from requests. If the product supports dynamic filtering, build a **typed DSL** and translate it into code-generated SQL.
 
-## 8. Python psycopg 3: scoped update không lấy quyền từ body
+## 8. Python psycopg 3: scoped update without taking authority from body
 
-Ví dụ giả định có connection PostgreSQL đã cấu hình và một `actor` từ hệ thống xác thực:
+Example assuming a configured PostgreSQL connection and an `actor` from authentication:
 
 ~~~python
 from dataclasses import dataclass
@@ -362,8 +362,8 @@ def update_document_title(
         ).fetchone()
 
         if row is None:
-            # Không thử lại với phạm vi rộng hơn.
-            # Cùng thông báo có thể che existence ngoài quyền.
+            # Do not retry with a broader scope.
+            # A uniform error can mask existence outside permissions.
             raise NotFoundOrForbidden()
 
         return {
@@ -373,57 +373,57 @@ def update_document_title(
         }
 ~~~
 
-**Điểm chính:**
+**Key points:**
 
-- `document_id` và `new_title` là request data; **không điều khiển SQL source**.
-- `actor.tenant_id`, `actor.user_id` là server-authenticated context.
-- Cột được thay đổi cố định: `title`, `version`, `updated_at`.
-- `expected_version` bảo vệ khỏi một số dạng lost update.
-- `row is None` không kích hoạt broad fallback.
-- `RETURNING` chỉ công bố ba fields theo contract.
-- Transaction giúp kết quả và side effects liên quan được quản lý nhất quán.
+- `document_id` and `new_title` are request data; **they do not control SQL source**.
+- `actor.tenant_id`, `actor.user_id` are server-authenticated context.
+- Modified columns are fixed: `title`, `version`, `updated_at`.
+- `expected_version` protects against certain lost updates.
+- `row is None` does not trigger a broad fallback.
+- `RETURNING` exposes only three fields per contract.
+- The transaction keeps the outcome and related side effects consistent.
 
-Ví dụ không tự giải quyết toàn bộ permission matrix; một hệ thống có phân quyền editor theo nhóm cần áp rule nghiệp vụ tương ứng, có thể qua bảng membership hoặc authorized subquery. `Actor` phải do trusted authentication context xây, không lấy trực tiếp từ JSON body.
+The example does not solve the entire permission matrix; a system with group-based editor permissions must apply corresponding business rules, possibly via a membership table or authorized subquery. `Actor` must be built by a trusted authentication context, never directly from a JSON body.
 
-### 8.1. Phân biệt không tồn tại, không được phép và version conflict
+### 8.1. Distinguishing not found, unauthorized, and version conflict
 
-Với một `UPDATE ... WHERE ... RETURNING` trả 0 hàng, có thể là:
+When `UPDATE ... WHERE ... RETURNING` returns 0 rows, it could mean:
 
-- Document không tồn tại.
-- Document thuộc tenant khác.
-- Actor không phải owner.
-- Document bị archive/delete.
-- Expected version đã cũ.
+- The document does not exist.
+- The document belongs to another tenant.
+- The actor is not the owner.
+- The document is archived/deleted.
+- The expected version is stale.
 
-Không nên **mặc định SELECT unscoped để giải thích lỗi chính xác** rồi trả chi tiết existence cho caller. Nếu business cần hiển thị `CONFLICT` thay vì `NOT_FOUND`, hãy truy vấn bổ sung **trong phạm vi actor được phép**, theo transaction/snapshot policy và không làm lộ tài nguyên ngoài quyền.
+Do not **run an unscoped SELECT by default to explain the exact reason** and leak existence details to the caller. If business logic needs to display `CONFLICT` instead of `NOT_FOUND`, run a follow-up query **within the actor's permitted scope**, adhering to transaction/snapshot policy and never revealing unauthorized resources.
 
-## 9. UPDATE một cột an toàn khác với PATCH tùy ý
+## 9. Safe single-column UPDATE differs from arbitrary PATCH
 
-Một endpoint PATCH có thể nhận:
+A PATCH endpoint might receive:
 
 ~~~json
 {
-  "title": "Tiêu đề mới",
+  "title": "New title",
   "is_approved": true,
   "tenant_id": "another-tenant"
 }
 ~~~
 
-Nếu code tự động map JSON keys sang DB columns, client có thể vượt **column-level write scope**.
+If code automatically maps JSON keys to DB columns, the client can bypass **column-level write scope**.
 
 Anti-pattern:
 
 ~~~javascript
-// ANTI-PATTERN: ORM data được trải từ request body.
+// ANTI-PATTERN: ORM data spread from request body.
 await orm.document.update({
   where: { id: req.params.id },
   data: { ...req.body },
 });
 ~~~
 
-Ngay cả nếu ORM parameterize SQL đúng, payload có thể tác động các field server-managed.
+Even if the ORM parameterizes SQL properly, the payload can still affect server-managed fields.
 
-### 9.1. Dùng schema cho từng operation
+### 9.1. Use per-operation schemas
 
 ~~~text
 PATCH /documents/:id/title
@@ -444,22 +444,22 @@ Never client-writable in generic PATCH:
   tenant_id, owner_id, is_approved, deleted_at, updated_at
 ~~~
 
-Một endpoint “cập nhật mọi field” khó audit hơn các commands thể hiện **ngữ nghĩa nghiệp vụ**.
+An "update any field" endpoint is harder to audit than commands expressing **business intent**.
 
-### 9.2. Không nên dùng denylist vài field nguy hiểm
+### 9.2. Do not rely on a denylist of a few dangerous fields
 
 ~~~javascript
-// ANTI-PATTERN: field mới về sau có thể vô tình được sửa.
+// ANTI-PATTERN: newly added fields later may be modified accidentally.
 delete payload.is_admin;
 delete payload.tenant_id;
 await orm.update(payload);
 ~~~
 
-Denylist phụ thuộc vào việc biết trước **tất cả** field phải chặn. Allowlist chỉ nhận các field đã định nghĩa cho thao tác này và **reject unknown fields** theo contract.
+A denylist depends on knowing **every** blocked field ahead of time. An allowlist accepts only fields defined for this operation and **rejects unknown fields** per contract.
 
-## 10. Dynamic SET: xây từ field allowlist và SQL identifiers chuẩn
+## 10. Dynamic SET: build from a field allowlist and standard SQL identifiers
 
-Một số API thực sự cần hỗ trợ cập nhật nhiều field tùy chọn. Hãy giữ tập fields trong code:
+Some APIs genuinely need to support updating multiple optional fields. Keep the field set in code:
 
 ~~~python
 from psycopg import sql
@@ -500,32 +500,32 @@ def make_scoped_patch_query(patch: dict):
         RETURNING id, version
     """).format(sql.SQL(", ").join(assignments))
 
-    # Caller phải thêm:
+    # Caller must append:
     # document_id, trusted actor.tenant_id, actor.user_id,
-    # expected_version đúng thứ tự cuối, rồi execute trong transaction.
+    # expected_version in exact final order, then execute in a transaction.
     return statement, values
 ~~~
 
-### 10.1. Bảo đảm gì trong ví dụ?
+### 10.1. Guarantees in the example
 
-- `ALLOWED_PATCH_COLUMNS` có **keys và column mappings do code định nghĩa**.
-- Không lấy raw user key trực tiếp làm SQL fragment.
-- `sql.Identifier` thực hiện quoting cho identifier theo psycopg.
-- Values vẫn được truyền qua `%s` parameters, không render bằng string concatenation.
-- Scope predicates là **cấu trúc tĩnh**, không bị tùy chọn request loại bỏ.
-- Caller vẫn phải kiểm role/tenant và execute cùng thứ tự parameters.
+- `ALLOWED_PATCH_COLUMNS` has **keys and column mappings defined in code**.
+- Raw user keys are never taken directly as SQL fragments.
+- `sql.Identifier` quotes identifiers per psycopg rules.
+- Values are still passed via `%s` parameters, never rendered by string concatenation.
+- Scope predicates are **static structure**, not removable via request options.
+- The caller must still check role/tenant and execute with parameters in the exact order.
 
-### 10.2. Chú ý khi triển khai
+### 10.2. Implementation notes
 
-Ví dụ `make_scoped_patch_query` chỉ **xây câu SQL**, chưa tự thi hành; không nên lấy output của nó rồi mở thêm dynamic `WHERE` từ user.
+The `make_scoped_patch_query` example only **builds the SQL statement**, it does not execute it; do not take its output and append a user-supplied dynamic `WHERE`.
 
-Đối với production, mỗi field nên có validator riêng: `title` và `external_ref` không nhất thiết cùng max length hoặc nullability. Nếu client được phép xóa giá trị `external_ref` bằng `null`, phải định nghĩa semantics và validator tường minh.
+For production, each field should have its own validator: `title` and `external_ref` do not necessarily share max length or nullability. If the client is allowed to clear `external_ref` with `null`, define explicit semantics and validation.
 
-Với PostgreSQL có constraint `UNIQUE(tenant_id, external_ref)`, update external_ref có thể gây duplicate; phải xử lý lỗi unique constraint theo business policy. **Allowlist columns không thay database constraints.**
+In PostgreSQL with constraint `UNIQUE(tenant_id, external_ref)`, updating `external_ref` can cause duplicates; handle unique constraint errors according to business policy. **Allowlisting columns does not replace database constraints.**
 
-## 11. ORM đúng cách: Prisma updateMany với scope
+## 11. Proper ORM usage: Prisma updateMany with scope
 
-Ví dụ Node.js/TypeScript với Prisma; giả định `actor` từ authentication:
+Node.js/TypeScript example with Prisma; assumes `actor` comes from authentication:
 
 ~~~typescript
 type Actor = {
@@ -555,8 +555,8 @@ async function updateTitle(
     data: {
       title,
       updatedAt: new Date(),
-      // version/optimistic locking có thể triển khai
-      // thêm bằng where expectedVersion và atomic increment.
+      // version/optimistic locking can be added via
+      // expectedVersion in where and atomic increment.
     },
   });
 
@@ -568,30 +568,30 @@ async function updateTitle(
 }
 ~~~
 
-Đoạn code dùng tên fields **theo Prisma model camelCase giả định**, không nhất thiết giống tên cột SQL ở mục 5. Đây là ví dụ về **scope-aware ORM update**; không phải một schema Prisma đầy đủ.
+The snippet uses **hypothetical camelCase Prisma model field names**, not necessarily identical to the SQL column names in section 5. This is an example of a **scope-aware ORM update**, not a complete Prisma schema.
 
-### 11.1. `updateMany` có thể trả count khác 1
+### 11.1. `updateMany` can return a count other than 1
 
-Nếu API là single-object update và scope đúng, kỳ vọng là **1 row**. Kết quả `0` có thể là thiếu quyền/không tồn tại. Kết quả lớn hơn 1 thể hiện sai contract hoặc data model; phải kiểm tra vì đã có thể ghi nhiều hàng.
+If the API is a single-object update and scope is right, the expectation is **1 row**. Result `0` may mean lacking permission or nonexistent. A result greater than 1 indicates a broken contract or data model; verify carefully because multiple rows could have been written.
 
-Với một PK `id` duy nhất, phạm vi update thường tối đa một row; nhưng vẫn nên có **affected-row assertion** để bắt các thay đổi schema/query nguy hiểm. Nếu API cần trả dữ liệu mới, có thể dùng transaction/query hỗ trợ `RETURNING` và bảo vệ race.
+With a unique PK `id`, the update scope is normally at most one row; still keep an **affected-row assertion** to catch dangerous schema/query changes. If the API must return updated data, use a transaction/query supporting `RETURNING` and race protection.
 
-### 11.2. ORM parameterization không tự thêm tenant filter
+### 11.2. ORM parameterization does not automatically add a tenant filter
 
-Một ORM giúp giảm nguy cơ tự ghép SQL sai cú pháp khi dùng API đúng, nhưng không biết mọi chính sách owner/tenant/role của sản phẩm. Developer phải **thể hiện phạm vi** trong API gọi ORM hoặc áp một cơ chế được enforce ở database.
+An ORM reduces the risk of malformed SQL concatenation when used properly, but does not know every owner/tenant/role policy of the product. Developers must **explicitly express scope** in ORM API calls or enforce a database-level mechanism.
 
-### 11.3. Không tin middleware “tự động lọc tenant” nếu chưa kiểm chứng
+### 11.3. Do not trust "auto-tenant-filtering" middleware without verification
 
-Tenant middleware/scopes có thể không áp cho mọi operation (raw SQL, bulk update, nested writes, upsert, deleteMany, relation update, migration, background job). Cần test từng code path được sử dụng và có defense-in-depth ở DB nếu phù hợp.
+Tenant middleware/scopes may not apply to all operations (raw SQL, bulk updates, nested writes, upserts, deleteMany, relation updates, migrations, background jobs). Test every code path used and add DB-level defense-in-depth where appropriate.
 
-## 12. DELETE và soft delete cũng cần phạm vi ghi
+## 12. DELETE and soft delete also need write scope
 
 ~~~sql
--- Nguy hiểm nếu thiếu tenant/owner.
+-- Dangerous when missing tenant/owner.
 DELETE FROM documents WHERE id = $1;
 ~~~
 
-Một lệnh xóa phải áp cùng nguyên tắc:
+A delete statement must apply the same principle:
 
 ~~~sql
 DELETE FROM documents
@@ -602,7 +602,7 @@ WHERE id = $1
 RETURNING id;
 ~~~
 
-Nếu nghiệp vụ dùng **soft delete**, đây vẫn là một ghi:
+If business logic uses **soft delete**, it is still a write:
 
 ~~~sql
 UPDATE documents
@@ -616,30 +616,30 @@ WHERE id = $1
 RETURNING id, version;
 ~~~
 
-### 12.1. Không nhầm soft delete với bảo mật data
+### 12.1. Do not confuse soft delete with data security
 
-Soft delete không xóa vật lý row. Những truy vấn sau đó phải scope `deleted_at IS NULL` phù hợp; raw admin/export/search APIs vẫn có thể đọc dữ liệu cũ. Quyền truy cập, retention và purge là những chính sách riêng.
+Soft delete does not physically remove the row. Subsequent queries must scope `deleted_at IS NULL` appropriately; raw admin/export/search APIs can still read old data. Access control, retention, and purge are separate policies.
 
-### 12.2. Foreign keys, cascades và triggers
+### 12.2. Foreign keys, cascades, and triggers
 
-Một `DELETE` chỉ nhắm một parent row có thể kích hoạt **ON DELETE CASCADE** trên nhiều child rows hoặc triggers. Write scope thực tế phải tính cả **tác động bắc cầu**, không chỉ số rows trực tiếp trong câu SQL.
+A `DELETE` targeting one parent row can trigger **ON DELETE CASCADE** across many child rows or fire triggers. Actual write scope must account for **transitive impacts**, not just direct rows in the SQL statement.
 
-Khi xóa dữ liệu nhạy cảm, review quan hệ, triggers, audit/outbox và các bản sao downstream; **affected row count ở parent không mô tả toàn bộ hậu quả**.
+When deleting sensitive data, review relationships, triggers, audit/outbox, and downstream copies; **parent affected-row count does not describe the full consequences**.
 
-## 13. INSERT: tenant và owner không do client quyết định
+## 13. INSERT: tenant and owner are not decided by the client
 
-Một `INSERT` không có `WHERE`, nhưng vẫn có write scope theo:
+An `INSERT` has no `WHERE`, yet still has write scope over:
 
-- Được phép thêm vào bảng/collection nào?
-- Bản ghi mới thuộc tenant/owner nào?
-- Những columns nào caller được cung cấp?
-- Có đúng workflow/business constraints không?
-- Có tác động triggers/outbox/defaults nào?
+- Which table/collection can be inserted into?
+- Which tenant/owner does the new record belong to?
+- Which columns may the caller supply?
+- Does it satisfy workflow/business constraints?
+- What triggers/outbox/defaults are affected?
 
 Anti-pattern:
 
 ~~~python
-# ANTI-PATTERN: request cho tự đặt tenant và owner.
+# ANTI-PATTERN: letting the request set tenant and owner.
 cursor.execute(
     """
     INSERT INTO documents (id, tenant_id, owner_id, title)
@@ -654,7 +654,7 @@ cursor.execute(
 )
 ~~~
 
-Hướng tốt hơn:
+Better approach:
 
 ~~~sql
 INSERT INTO documents (
@@ -668,29 +668,29 @@ VALUES (
 RETURNING id, version;
 ~~~
 
-Trong đó `$1` là UUID server-generated, `$2` và `$3` lấy từ trusted actor context, `$4` là title đã validate.
+Where `$1` is a server-generated UUID, `$2` and `$3` come from the trusted actor context, and `$4` is the validated title.
 
-### 13.1. DB defaults không thay kiểm nguồn
+### 13.1. DB defaults do not replace source checking
 
-Có thể thiết kế `DEFAULT` cho `id`, `status`, `version`, thời gian. Nhưng nếu API cho client **explicitly override** những cột đó thì defaults không bảo vệ. Hãy chọn columns insert cụ thể.
+`DEFAULT` can be set for `id`, `status`, `version`, and timestamps. However, if the API lets the client **explicitly override** those columns, defaults offer no protection. Explicitly specify the inserted columns.
 
-### 13.2. Foreign keys không xác minh quyền theo tenant nếu thiếu thiết kế
+### 13.2. Foreign keys do not verify tenant permissions without proper design
 
-Một `owner_id` có thể tham chiếu user tồn tại nhưng thuộc tenant khác. Foreign key thông thường chỉ kiểm **tham chiếu tồn tại**, không tự kiểm membership/authorization.
+An `owner_id` might reference an existing user who belongs to another tenant. A normal foreign key only checks **referential existence**, not membership/authorization.
 
-Trong schema đa tenant, cân nhắc composite keys/foreign keys có `tenant_id`, DB policies và application checks để ngăn cross-tenant references theo threat model.
+In multi-tenant schemas, consider composite keys/foreign keys including `tenant_id`, DB policies, and application checks to prevent cross-tenant references per threat model.
 
-## 14. UPSERT: conflict target cũng là một phần write scope
+## 14. UPSERT: the conflict target is also part of write scope
 
-`INSERT ... ON CONFLICT DO UPDATE` (PostgreSQL) hoặc các lệnh tương tự trong DB khác có thể **ghi vào row đã tồn tại**. Do đó một API tưởng là “tạo mới” thực tế có thể sửa dữ liệu của người khác.
+`INSERT ... ON CONFLICT DO UPDATE` (PostgreSQL) or similar statements in other DBs can **write to an existing row**. Thus an API assumed to be "create new" can actually modify someone else's data.
 
-### 14.1. Vấn đề khi external ID unique toàn hệ thống
+### 14.1. Issues when an external ID is globally unique
 
-Giả sử `external_ref` là định danh do partner gửi. Nếu table đặt `UNIQUE(external_ref)` trên toàn bộ tenants, một tenant có thể va chạm với record tenant khác. Một upsert dựa vào unique toàn cục có thể cập nhật nhầm hoặc làm lộ tình trạng tồn tại.
+Suppose `external_ref` is a partner-supplied identifier. If the table places `UNIQUE(external_ref)` across all tenants, one tenant can collide with another tenant's record. An upsert relying on global uniqueness can update the wrong record or leak existence.
 
-Cần quyết định namespace của key: nếu external ref chỉ unique **trong tenant**, constraint phải thể hiện `UNIQUE(tenant_id, external_ref)`.
+Decide the key's namespace: if external ref is only unique **within a tenant**, the constraint must reflect `UNIQUE(tenant_id, external_ref)`.
 
-### 14.2. PostgreSQL upsert có ràng buộc tenant
+### 14.2. PostgreSQL tenant-scoped upsert
 
 ~~~sql
 INSERT INTO documents (
@@ -713,22 +713,22 @@ WHERE documents.tenant_id = EXCLUDED.tenant_id
 RETURNING id, version;
 ~~~
 
-**Giả định:** `$2` và `$3` là tenant/actor đã xác minh, `$1` server-generated UUID; constraint `UNIQUE(tenant_id, external_ref)` đã tồn tại. Nên dùng một workflow riêng cho việc sửa existing row nếu yêu cầu authorization/expected version khác với insert.
+**Assumptions:** `$2` and `$3` are verified tenant/actor, `$1` is a server-generated UUID; the `UNIQUE(tenant_id, external_ref)` constraint already exists. Use a separate workflow for updating existing rows if authorization/expected-version requirements differ from insert.
 
-### 14.3. Những gì upsert không tự bảo đảm
+### 14.3. What upsert does not guarantee automatically
 
-- Conflict target và unique constraint có đúng phạm vi tenant không?
-- Predicate `DO UPDATE WHERE` có kiểm owner/workflow không?
-- RLS/grants có chặn update không được phép không?
-- Client có được sửa các trường trong `SET` không?
-- Khi conflict nhưng predicate `WHERE` false, `RETURNING` có thể không trả row; code phải xử lý.
-- Trên DB khác, semantics của `MERGE`/`ON DUPLICATE KEY UPDATE` khác nhau, cần kiểm theo engine.
+- Are the conflict target and unique constraint properly tenant-scoped?
+- Does the `DO UPDATE WHERE` predicate check owner/workflow?
+- Do RLS/grants block unauthorized updates?
+- Is the client permitted to edit the fields in `SET`?
+- When conflict occurs yet the `WHERE` predicate is false, `RETURNING` may return no row; code must handle this.
+- In other DBs, `MERGE`/`ON DUPLICATE KEY UPDATE` semantics differ and must be checked per engine.
 
-**`UPSERT` là thao tác có hai nhánh write**, vì vậy phải audit cả nhánh create lẫn update.
+**`UPSERT` is an operation with two write branches**, so both the create and update branches must be audited.
 
-## 15. Bulk update/delete: phạm vi không được suy từ số ID do client gửi
+## 15. Bulk update/delete: scope must not be inferred from client-sent IDs
 
-Một request có thể chọn nhiều records:
+A request can select multiple records:
 
 ~~~json
 {
@@ -740,9 +740,9 @@ Một request có thể chọn nhiều records:
 }
 ~~~
 
-Dù danh sách ID hợp lệ về cú pháp, một ID vẫn có thể thuộc tenant khác.
+Even if the ID list is syntactically valid, an ID can belong to another tenant.
 
-### 15.1. PostgreSQL bulk write scoped
+### 15.1. PostgreSQL scoped bulk write
 
 ~~~sql
 UPDATE documents
@@ -757,34 +757,34 @@ WHERE tenant_id = $1
 RETURNING id;
 ~~~
 
-**`tenant_id` và `owner_id` đến từ authenticated context.** `$2` là danh sách UUID đã validate, giới hạn số phần tử và tổng bytes.
+**`tenant_id` and `owner_id` come from the authenticated context.** `$2` is a validated UUID list with bounded item count and total bytes.
 
-### 15.2. Đếm số hàng để phát hiện partial fulfillment
+### 15.2. Counting rows to detect partial fulfillment
 
-Nếu client yêu cầu sửa 10 document IDs nhưng chỉ 7 rows hợp quyền:
+If a client requests updating 10 document IDs yet only 7 rows are authorized:
 
-- Nếu contract yêu cầu **all-or-nothing**, dùng transaction, so sánh số IDs unique với tập `RETURNING id`, **rollback** khi thiếu.
-- Nếu contract cho phép **partial success**, chỉ báo IDs thành công mà caller có quyền biết; không tiết lộ metadata các IDs ngoài tenant.
-- Với duplicates trong danh sách, cần deduplicate/định nghĩa semantics trước so count.
-- Không kết luận “0 rows = tài liệu chắc chắn không tồn tại”; có thể không được phép hoặc state không cho ghi.
+- If the contract requires **all-or-nothing**, use a transaction, compare the count of unique IDs against `RETURNING id`, and **rollback** if any are missing.
+- If the contract allows **partial success**, report only succeeded IDs that the caller is permitted to know; do not disclose metadata of out-of-tenant IDs.
+- With duplicates in the list, deduplicate/define semantics before comparing counts.
+- Do not conclude "0 rows = document definitely does not exist"; it may be unauthorized or in a non-writable state.
 
-### 15.3. Hard caps cho bulk operations
+### 15.3. Hard caps for bulk operations
 
-Giới hạn tối đa số IDs, tổng bytes, rows affected, transaction duration và concurrency. Bulk write có scope đúng nhưng quá lớn vẫn có thể gây lock contention, replication lag hoặc resource exhaustion.
+Cap maximum ID count, total bytes, rows affected, transaction duration, and concurrency. A properly scoped bulk write that is too large can still cause lock contention, replication lag, or resource exhaustion.
 
-## 16. Read-check-then-write và TOCTOU ở database
+## 16. Read-check-then-write and TOCTOU at the database
 
-Một flow trông hợp lý:
+A reasonable-looking flow:
 
 ~~~text
 SELECT owner_id, status FROM documents WHERE id = ?;
-Kiểm owner/status ở application code;
+Check owner/status in application code;
 UPDATE documents SET status = ? WHERE id = ?;
 ~~~
 
-Nếu dữ liệu bị thay đổi giữa kiểm tra và cập nhật, code có thể ghi dựa trên **điều kiện đã lỗi thời**. Đây là race kiểu **time-of-check to time-of-use (TOCTOU)**.
+If data changes between check and update, code can write based on **a stale condition**. This is a **time-of-check to time-of-use (TOCTOU)** race.
 
-### 16.1. Giữ điều kiện trong câu UPDATE nguyên tử
+### 16.1. Keep conditions in an atomic UPDATE statement
 
 ~~~sql
 UPDATE documents
@@ -798,11 +798,11 @@ WHERE id = $1
 RETURNING id, version;
 ~~~
 
-Lệnh này kiểm các điều kiện ở **thời điểm update** theo transaction/isolation semantics, không chỉ dựa vào một SELECT cũ.
+This checks conditions at **the moment of update** per transaction/isolation semantics, rather than relying only on an earlier SELECT.
 
-### 16.2. Khi cần transaction và khóa hàng
+### 16.2. When transactions and row locks are needed
 
-Một workflow phức tạp có thể cần:
+A complex workflow may require:
 
 ~~~sql
 BEGIN;
@@ -814,17 +814,17 @@ WHERE id = $1
   AND owner_id = $3
 FOR UPDATE;
 
--- Kiểm transition và dữ liệu bổ sung, chỉ khi có row hợp quyền.
--- Ghi với scoped predicate và constraints.
+-- Verify transition and extra data, only if an authorized row exists.
+-- Write with scoped predicates and constraints.
 
 COMMIT;
 ~~~
 
-`SELECT ... FOR UPDATE` hữu ích cho một số transaction workflows; **không thay tenant/owner authorization trong UPDATE** nếu câu ghi cuối có thể bị gọi từ code path khác. Mức cô lập transaction, lock duration và deadlock/retry cần được đánh giá theo database.
+`SELECT ... FOR UPDATE` is useful for certain transaction workflows; **it does not replace tenant/owner authorization in the UPDATE** if the final write could be called from another code path. Transaction isolation levels, lock duration, and deadlock/retry handling must be evaluated per database.
 
-## 17. Optimistic locking và version guard
+## 17. Optimistic locking and version guards
 
-Hai client cùng đọc version 5, rồi cùng muốn sửa title:
+Two clients both read version 5, then both try to edit the title:
 
 ~~~text
 Client A: expected_version = 5
@@ -833,29 +833,29 @@ A UPDATE ... WHERE version = 5 -> success, version = 6
 B UPDATE ... WHERE version = 5 -> 0 rows
 ~~~
 
-Điều này giúp tránh **lost update**.
+This helps prevent **lost updates**.
 
-### 17.1. Version không phải quyền
+### 17.1. Version is not authorization
 
-Client có thể biết `version=5` của một document ngoài tenant, nhưng không vì thế mà có quyền sửa nó. `WHERE version = $n` là **concurrency guard**, còn tenant/owner/role predicates là **authorization guard**.
+A client might know `version=5` of an out-of-tenant document, which grants no permission to modify it. `WHERE version = $n` is a **concurrency guard**, whereas tenant/owner/role predicates are **authorization guards**.
 
-### 17.2. Không fallback bỏ version khi conflict
+### 17.2. Do not fall back to dropping version on conflict
 
 ~~~python
-# ANTI-PATTERN: tự ghi đè khi version mismatch.
+# ANTI-PATTERN: silently overwriting on version mismatch.
 if rows_updated == 0:
     update_without_expected_version(...)
 ~~~
 
-Một conflict phải được xử lý theo policy: báo stale data, yêu cầu reload, hoặc merge có kiểm soát. Không âm thầm bỏ guard.
+A conflict must be handled per policy: report stale data, require reload, or merge safely. Never silently remove the guard.
 
-### 17.3. Version cần tăng nguyên tử
+### 17.3. Version must increment atomically
 
-`SET version = version + 1` trong chính câu `UPDATE` giúp atomic increment. Tránh đọc version hiện tại ở app rồi tính/ghi mà không có `WHERE version = expected`.
+`SET version = version + 1` inside the `UPDATE` itself performs an atomic increment. Avoid reading current version in the app and computing/writing without `WHERE version = expected`.
 
-## 18. Transactions: atomicity khác authorization
+## 18. Transactions: atomicity differs from authorization
 
-Một transaction bảo đảm tập thay đổi được commit/rollback theo database semantics. Nhưng:
+A transaction guarantees a set of changes commits/rolls back per database semantics. Yet:
 
 ~~~sql
 BEGIN;
@@ -863,55 +863,54 @@ UPDATE documents SET is_approved = TRUE;
 COMMIT;
 ~~~
 
-vẫn có thể ghi sai phạm vi dù đã có transaction.
+can still write out of scope despite being in a transaction.
 
-**Transactions không tự bảo vệ write scope**; chúng giúp bảo đảm **tập các thao tác đã được cho phép** thay đổi cùng nhau.
+**Transactions do not automatically protect write scope**; they ensure **the set of already-authorized operations** succeeds or fails together.
 
-### 18.1. Transaction trong workflow chuyển trạng thái
+### 18.1. Transactions in state-transition workflows
 
 ~~~text
 BEGIN
-  -> Lấy document có scope tenant/owner + lock/version
-  -> Kiểm transition và policy
+  -> Fetch document scoped by tenant/owner + lock/version
+  -> Verify transition and policy
   -> UPDATE ... WHERE id AND tenant AND status AND version
-  -> INSERT audit/outbox row theo cùng tenant/job
+  -> INSERT audit/outbox row with the same tenant/job
 COMMIT
 ~~~
 
-Nếu audit hoặc outbox write fail và contract yêu cầu đồng nhất, rollback toàn bộ transaction. Với side effects ngoài DB (email, webhook, file), cân nhắc **transactional outbox** thay vì gửi external request ngay trong transaction rồi cố rollback khi service ngoài đã nhận.
+If the audit or outbox write fails and the contract requires consistency, roll back the entire transaction. For external side effects (email, webhook, file), consider a **transactional outbox** rather than firing external requests inside the transaction and trying to roll back after an external service has already received them.
 
-### 18.2. Không dùng transaction để “nới quyền tạm thời”
+### 18.2. Do not use transactions to "temporarily broaden privileges"
 
-Một privileged connection hoặc service account có thể làm nhiều việc trong transaction, nhưng vẫn cần *least privilege*. Nếu code SQL injection được thực thi trong connection privileged, transaction không tự giới hạn đối tượng mà attacker có thể ghi.
+A privileged connection or service account can do many things inside a transaction, yet still needs *least privilege*. If injected SQL runs on a privileged connection, the transaction does not restrict which objects an attacker can write.
 
-### 18.3. Multi-step workflows cần phạm vi nhất quán
+### 18.3. Multi-step workflows need consistent scope
 
-Một workflow ghi `documents`, `document_versions` và `audit_events` phải bảo đảm mọi rows dùng **cùng tenant ID trusted** và cùng business object scope. Đừng lấy tenant từ payload ở bước đầu rồi từ session ở bước cuối.
+A workflow writing `documents`, `document_versions`, and `audit_events` must ensure every row uses **the same trusted tenant ID** and the same business object scope. Do not take tenant from payload in the first step and from session in the last step.
 
+## 19. Database privileges: limiting the service account's rights
 
-## 19. Database privileges: giới hạn quyền của service account
-
-Ngay cả khi application code scoped đúng, **database identity** không nên có quyền sửa mọi table/column. Nếu một lỗi injection hoặc một bug khiến câu SQL không như dự kiến, quyền DB role quyết định **mức tác động tối đa**.
+Even when application code is properly scoped, **the database identity** should not have permissions to modify every table/column. If an injection flaw or bug causes an unexpected SQL statement, the DB role's privileges determine **the maximum blast radius**.
 
 ~~~text
 public-api-reader
-    -> SELECT được cấp trên views/tables cần thiết
+    -> SELECT granted on required views/tables
 document-editor-service
-    -> SELECT hạn chế + UPDATE một số columns documents
-    -> không có DROP/ALTER/TRUNCATE/GRANT
+    -> restricted SELECT + UPDATE on selected columns of documents
+    -> no DROP/ALTER/TRUNCATE/GRANT
 report-worker
-    -> đọc dữ liệu được cho phép + INSERT kết quả
+    -> read permitted data + INSERT results
 migration-runner
-    -> quyền DDL cao hơn, chỉ dùng khi deploy
-    -> không dùng cho HTTP request thông thường
+    -> higher DDL privileges, used only during deployment
+    -> never used for normal HTTP requests
 ~~~
 
-**Least privilege:** một connection chỉ có đủ quyền cho chức năng thực sự cần.
+**Least privilege:** a connection has only enough rights for its actual function.
 
-### 19.1. PostgreSQL: ví dụ column-level grants
+### 19.1. PostgreSQL: column-level grants example
 
 ~~~sql
--- DDL minh họa; deployment phải quản lý role và schema grants.
+-- Illustrative DDL; deployment must manage role and schema grants.
 REVOKE ALL ON TABLE documents FROM app_writer;
 
 GRANT SELECT (
@@ -924,27 +923,27 @@ GRANT UPDATE (
 ) ON TABLE documents TO app_writer;
 ~~~
 
-PostgreSQL có thể giới hạn `UPDATE` theo cột. Quyền đọc các cột được sử dụng trong `WHERE` và `RETURNING` cũng cần xét. Ví dụ chưa mô tả đầy đủ `USAGE` trên schema, default privileges, ownership, role inheritance hoặc quyền của objects khác; cấu hình production phải được review qua migrations/IaC.
+PostgreSQL can restrict `UPDATE` by column. Read permissions on columns referenced in `WHERE` and `RETURNING` also need consideration. The example does not cover `USAGE` on schema, default privileges, ownership, role inheritance, or privileges on other objects; production config must be reviewed via migrations/IaC.
 
-### 19.2. Không dùng database superuser cho API
+### 19.2. Do not use database superuser for APIs
 
-Superuser hoặc role có `BYPASSRLS` có thể bỏ qua nhiều kiểm soát RLS. API thường không nên dùng những roles này. Tách role chạy migrations khỏi role runtime.
+Superusers or roles with `BYPASSRLS` can bypass many RLS controls. APIs should generally never use these roles. Separate migration roles from runtime roles.
 
-### 19.3. Column grants không thay row scope
+### 19.3. Column grants do not replace row scope
 
-`GRANT UPDATE(title)` có thể cho sửa title ở mọi row mà role được phép cập nhật. Để giới hạn tenant/owner, vẫn cần scoped query, RLS hoặc DB identity model phù hợp.
+`GRANT UPDATE(title)` still allows editing `title` on every row the role is allowed to update. To restrict tenant/owner, scoped queries, RLS, or an appropriate DB identity model are still required.
 
-### 19.4. Functions có thể mở rộng quyền hiệu quả
+### 19.4. Functions can expand effective privileges
 
-Một service có thể không được ghi thẳng vào bảng nhưng được `EXECUTE` một function đặc quyền. Cần audit permissions của function, views, triggers và role owner: quyền ghi thực tế không chỉ là grants trực tiếp trên table.
+A service might lack direct table write rights yet hold `EXECUTE` on a privileged function. Audit permissions of functions, views, triggers, and role owners: effective write privileges are more than direct table grants.
 
-## 20. PostgreSQL Row-Level Security: phòng vệ bổ sung
+## 20. PostgreSQL Row-Level Security: additional defense
 
-**Row-Level Security (RLS)** cho phép PostgreSQL áp policy theo từng row. Đối với hệ thống nhiều tenant, RLS có thể giảm rủi ro từ code path quên tenant predicate.
+**Row-Level Security (RLS)** enables PostgreSQL to enforce per-row policies. For multi-tenant systems, RLS can reduce risk from code paths that omit a tenant predicate.
 
-### 20.1. Policy dùng transaction-local tenant context
+### 20.1. Policy using transaction-local tenant context
 
-Ví dụ giả định role `app_writer` phục vụ tenant do trusted backend xác định:
+Example assuming role `app_writer` serves a tenant determined by the trusted backend:
 
 ~~~sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
@@ -988,18 +987,18 @@ USING (
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `USING` kiểm các rows hiện tại có được chọn/đổi/xóa hay không.
-- `WITH CHECK` ràng buộc row **mới** của `INSERT`/`UPDATE`.
-- Nếu tenant context thiếu thì so sánh không true, không cấp quyền theo policy.
-- `FORCE ROW LEVEL SECURITY` ảnh hưởng table owner ở phạm vi phù hợp nhưng **không phủ superuser/BYPASSRLS**.
-- Policy `UPDATE` có thể cần một `SELECT` visibility policy tương ứng.
-- Policy chỉ kiểm tenant, không tự bảo vệ owner, column và workflow state.
+- `USING` checks whether existing rows may be selected/modified/deleted.
+- `WITH CHECK` constrains the **new** row of `INSERT`/`UPDATE`.
+- If tenant context is missing, the comparison is not true, granting no access under the policy.
+- `FORCE ROW LEVEL SECURITY` applies to the table owner in relevant scopes, yet **does not cover superuser/BYPASSRLS**.
+- An `UPDATE` policy may require a corresponding `SELECT` visibility policy.
+- The policy checks tenant only; it does not automatically protect owner, columns, and workflow state.
 
-### 20.2. Gắn context trong transaction
+### 20.2. Setting context inside a transaction
 
-Với psycopg 3, ví dụ:
+With psycopg 3, example:
 
 ~~~python
 def scoped_title_update(conn, actor, doc_id, title, version):
@@ -1029,53 +1028,53 @@ def scoped_title_update(conn, actor, doc_id, title, version):
         ).fetchone()
 ~~~
 
-`set_config(..., true)` có transaction-local semantics trong ngữ cảnh transaction đúng. Với pooling, tránh để session-level tenant setting của request trước ảnh hưởng request sau. Mọi query cần được chạy trong transaction đúng scope, kể cả error/rollback paths.
+`set_config(..., true)` has transaction-local semantics within a proper transaction context. With pooling, prevent a previous request's session-level tenant setting from affecting the next request. All queries must run inside properly scoped transactions, including error/rollback paths.
 
-### 20.3. Giới hạn: custom GUC không tự là nguồn xác thực
+### 20.3. Limitation: a custom GUC is not an authentication source by itself
 
-Một **custom session setting** như `app.tenant_id` không tự chứng minh tenant identity. Nếu SQL injection cho phép arbitrary SQL bằng chính role ấy, attacker có thể có khả năng thay đổi custom setting. Vì vậy:
+A **custom session setting** like `app.tenant_id` does not prove tenant identity by itself. If SQL injection allows running arbitrary SQL under that same role, an attacker may be able to change the custom setting. Therefore:
 
-- Không coi custom GUC là secret hoặc cơ chế chứng thực tự thân.
-- Không tuyên bố RLS kiểu này chặn mọi SQL injection.
-- Dùng parameterization; không để client chọn raw SQL.
-- Khi cần cô lập mạnh, cân nhắc DB roles/principals riêng, restricted stored operations hoặc security context không thể bị chính quyền SQL đang sử dụng giả mạo.
-- Kiểm tra runtime role, ownership, bypass assumptions và quyền thay context.
-- Không lấy `app.tenant_id` trực tiếp từ client body.
+- Do not treat a custom GUC as a secret or standalone authentication mechanism.
+- Do not claim this style of RLS blocks all SQL injection.
+- Use parameterization; do not let clients supply raw SQL.
+- Where strong isolation is required, consider separate DB roles/principals, restricted stored operations, or a security context unforgeable by the SQL privileges in use.
+- Verify runtime roles, ownership, bypass assumptions, and rights to alter context.
+- Never take `app.tenant_id` directly from the client body.
 
-RLS là **defense in depth**, không thay authZ hay DB role least privilege.
+RLS is **defense in depth**, not a replacement for authZ or DB role least privilege.
 
-### 20.4. `USING` khác `WITH CHECK`
+### 20.4. `USING` differs from `WITH CHECK`
 
-Nếu một row đang ở tenant A được đổi thành tenant B, `USING` kiểm row cũ; `WITH CHECK` kiểm row mới. Không grant `UPDATE(tenant_id)` cho API bình thường; việc chuyển tenant là workflow quản trị khác.
+If a row in tenant A is updated to tenant B, `USING` checks the old row; `WITH CHECK` checks the new row. Do not grant `UPDATE(tenant_id)` to normal APIs; tenant transfer is a separate administrative workflow.
 
-### 20.5. Các database khác
+### 20.5. Other databases
 
-Không suy rằng SQL Server, MySQL/MariaDB hoặc document database có API/chính sách RLS giống PostgreSQL. Phải xem đúng engine/version, quyền, views/procedures, cách session tạo context và test thực tế.
+Do not assume SQL Server, MySQL/MariaDB, or document databases share PostgreSQL's RLS API/policy semantics. Check the exact engine/version, privileges, views/procedures, session context creation, and test directly.
 
-## 21. SQL injection có thể mở rộng “blast radius” của ghi dữ liệu
+## 21. SQL injection can expand the "blast radius" of data writes
 
-Nếu ứng dụng bị SQL injection, mức tác hại phụ thuộc role đang thực thi.
+If an application has a SQL injection flaw, the damage depends on the executing role.
 
-| DB permission | Tác động tiềm năng | Lớp bổ sung |
+| DB permission | Potential impact | Additional layer |
 | --- | --- | --- |
-| Read-only | Đọc sai dữ liệu trong quyền role | Parameterization + read auth/RLS |
-| UPDATE một số columns | Sửa dữ liệu ở những cột được cấp | Scoped predicate + RLS |
-| INSERT/DELETE rộng | Tạo/xóa nhiều rows | Giảm grants, quotas, audit |
-| DDL grants | Thay schema/objects | Không dùng DDL role ở runtime |
-| SECURITY DEFINER EXECUTE | Gọi logic đặc quyền | Review function contracts |
-| Superuser/BYPASSRLS | Rủi ro rất rộng | Không dùng cho HTTP API |
+| Read-only | Unauthorized reads within role's access | Parameterization + read auth/RLS |
+| UPDATE selected columns | Modify data in granted columns | Scoped predicates + RLS |
+| Broad INSERT/DELETE | Create/delete many rows | Reduce grants, quotas, audit |
+| DDL grants | Alter schemas/objects | Never use DDL roles at runtime |
+| SECURITY DEFINER EXECUTE | Invoke privileged logic | Review function contracts |
+| Superuser/BYPASSRLS | Very broad risk | Never use for HTTP APIs |
 
-### 21.1. Một connection dùng chung mọi domain
+### 21.1. One connection shared across all domains
 
-Nếu một service xử lý profile, billing và migrations với role có mọi quyền, một endpoint lỗi có thể ảnh hưởng **cả domain khác**. Tách quyền theo workload hoặc service khi cần, dù phải quản lý nhiều roles và pools.
+If one service handles profiles, billing, and migrations with an all-powerful role, a bug in one endpoint can affect **other domains as well**. Split privileges by workload or service where needed, even if it requires managing multiple roles and pools.
 
-### 21.2. Cấm multi-statement không đủ
+### 21.2. Disallowing multi-statement queries is not enough
 
-Ngay cả khi driver chỉ thực thi một statement, một `UPDATE` sai scope hoặc stored procedure rộng quyền vẫn có thể sửa cả bảng. Không dựa duy nhất vào việc ngăn stacked queries.
+Even if the driver executes only a single statement at a time, an improperly scoped `UPDATE` or overly broad stored procedure can still modify an entire table. Do not rely solely on blocking stacked queries.
 
-## 22. UPDATE ... FROM, JOIN và subquery: scope xuyên toàn query
+## 22. UPDATE ... FROM, JOIN, and subqueries: scope across the entire query
 
-Một hệ thống có bảng `memberships(tenant_id, user_id, role)`. Có thể kiểm quyền trong chính SQL:
+Suppose a system has `memberships(tenant_id, user_id, role)`. Authorization can be checked inside SQL itself:
 
 ~~~sql
 UPDATE documents AS d
@@ -1096,12 +1095,12 @@ WHERE d.id = $2
 RETURNING d.id, d.version;
 ~~~
 
-Ví dụ giả định editor được sửa mọi documents cùng tenant; nếu chỉ owner hoặc owner+editor được quyền, predicate phải được thay theo policy đó.
+The example assumes editors may edit all documents in the same tenant; if only owners or owner+editor are permitted, replace the predicate to match that policy.
 
-### 22.1. Subquery phải liên hệ đúng row
+### 22.1. Subqueries must correlate to the target row
 
 ~~~sql
--- ANTI-PATTERN: chỉ kiểm actor thuộc BẤT KỲ tenant nào.
+-- ANTI-PATTERN: checks only if the actor belongs to ANY tenant.
 UPDATE documents
 SET title = $1
 WHERE id = $2
@@ -1110,66 +1109,66 @@ WHERE id = $2
   );
 ~~~
 
-Membership của tenant A không chứng minh quyền sửa document tenant B. Cần liên hệ `memberships.tenant_id = documents.tenant_id` và kiểm role thích hợp.
+Membership in tenant A does not prove permission to edit a document in tenant B. Correlate `memberships.tenant_id = documents.tenant_id` and check the appropriate role.
 
-### 22.2. Cardinality trong UPDATE ... FROM
+### 22.2. Cardinality in UPDATE ... FROM
 
-Nếu target row nối với nhiều source rows qua `UPDATE ... FROM`, PostgreSQL có thể dùng một source row không thể dự đoán theo kỳ vọng của app. Với Boolean permission check, dùng `EXISTS` hoặc đặt unique constraints cho join cardinality.
+If a target row joins to multiple source rows in `UPDATE ... FROM`, PostgreSQL may pick a source row unpredictably relative to app expectations. For Boolean permission checks, use `EXISTS` or enforce unique constraints on join cardinality.
 
-### 22.3. Scope cả nguồn đọc
+### 22.3. Scope read sources as well
 
-Một update đúng target row nhưng đọc hoặc trả dữ liệu tenant khác qua subquery/`RETURNING` vẫn có thể lộ dữ liệu. Kiểm tra **mọi data source** trong statement.
+An update targeting the right row that reads or returns another tenant's data via a subquery/`RETURNING` can still leak data. Verify **every data source** in the statement.
 
-## 23. Stored procedures và SECURITY DEFINER không mặc định an toàn
+## 23. Stored procedures and SECURITY DEFINER are not safe by default
 
-Một function chỉ nhận vài tham số có thể là API ghi dữ liệu hẹp. Nhưng nếu dùng quyền cao và thiếu scope:
+A function taking a few parameters can act as a narrow write API. Yet if it runs with elevated privileges and lacks scope:
 
 ~~~sql
--- ANTI-PATTERN nếu không có tenant/actor policy.
+-- ANTI-PATTERN if missing tenant/actor policy.
 UPDATE documents
 SET status = p_status
 WHERE id = p_document_id;
 ~~~
 
-caller có thể đổi row ngoài quyền dù chỉ có `EXECUTE` privilege.
+a caller can modify unauthorized rows even when holding only `EXECUTE` privilege.
 
-### 23.1. Hợp đồng function phải cụ thể
+### 23.1. Function contracts must be specific
 
-- Operation và target table cố định.
-- Params typed, không nhận raw SQL.
-- Actor/tenant từ nguồn xác thực hợp lệ.
-- Scoped predicates theo row, role và state.
-- Allowlist columns và allowed transitions.
-- Bound values trong dynamic SQL: PostgreSQL `EXECUTE ... USING`.
-- Affected rows/return contract, quotas và audit.
-- Quyền `EXECUTE` chỉ cấp roles phù hợp.
+- Fixed operation and target table.
+- Typed parameters; never accept raw SQL.
+- Actor/tenant from valid authenticated sources.
+- Scoped predicates by row, role, and state.
+- Allowlisted columns and allowed transitions.
+- Bound values in dynamic SQL: PostgreSQL `EXECUTE ... USING`.
+- Affected rows/return contract, quotas, and auditing.
+- `EXECUTE` privileges granted only to appropriate roles.
 
-### 23.2. SECURITY DEFINER cần search_path đáng tin
+### 23.2. SECURITY DEFINER needs a trusted search_path
 
-PostgreSQL `SECURITY DEFINER` chạy theo quyền owner function; nếu `search_path` chứa schema không tin cậy, có thể bị ảnh hưởng bởi name resolution. Cần cố định trusted schemas, kiểm quyền owner, dynamic SQL, extensions và object references. Không coi function đặc quyền như cách mặc định bypass RLS/authZ cho mọi caller.
+PostgreSQL `SECURITY DEFINER` runs with the function owner's privileges; if `search_path` contains untrusted schemas, name resolution can be affected. Pin trusted schemas, verify owner privileges, dynamic SQL, extensions, and object references. Do not treat privileged functions as a default way to bypass RLS/authZ for all callers.
 
-## 24. Trigger, cascade và outbox: write scope rộng hơn một hàng
+## 24. Triggers, cascades, and outbox: write scope extends beyond one row
 
-Một `UPDATE documents` có thể kích hoạt:
+An `UPDATE documents` can trigger:
 
-- Trigger ghi `audit_events`.
-- Tạo `document_versions`.
-- Change-data-capture hoặc indexing pipeline.
-- Outbox event gửi email/webhook.
+- Triggers writing `audit_events`.
+- Creating `document_versions`.
+- Change-data-capture or indexing pipelines.
+- Outbox events sending emails/webhooks.
 - Foreign-key cascades.
-- Background job khi `status` thay đổi.
+- Background jobs when `status` changes.
 
-### 24.1. Một row có thể có nhiều tác dụng phụ
+### 24.1. One row can cause many side effects
 
-Sửa `status='published'` có thể gửi thông báo hàng loạt. Nếu user được phép sửa title nhưng không có quyền publish, cho sửa `status` đã vượt **business operation scope** dù database chỉ thay một row.
+Changing `status='published'` can send mass notifications. If a user is permitted to edit the title but not to publish, letting them modify `status` exceeds **business operation scope** even though the database modifies only one row.
 
-### 24.2. Transactional outbox và idempotency
+### 24.2. Transactional outbox and idempotency
 
-Outbox giúp giữ việc ghi business data và event cùng transaction, nhưng consumer vẫn cần kiểm tenant, resource ownership, message origin và idempotency. Triggers/functions có quyền cao phải được review độc lập.
+An outbox keeps business data writes and events in the same transaction, yet consumers still need to check tenant, resource ownership, message origin, and idempotency. High-privilege triggers/functions must be reviewed independently.
 
-## 25. Audit: ai đã sửa gì, trong scope nào?
+## 25. Auditing: who modified what, in which scope?
 
-Ví dụ structured audit event:
+Example structured audit event:
 
 ~~~json
 {
@@ -1185,33 +1184,33 @@ Ví dụ structured audit event:
 }
 ~~~
 
-Các IDs chỉ minh họa. Actor/tenant phải lấy từ trusted context.
+IDs are illustrative. Actor/tenant must come from trusted context.
 
-### 25.1. Cần ghi những kết quả nào?
+### 25.1. Which outcomes should be recorded?
 
 - Write accepted/completed.
-- Validation hoặc authorization denied.
-- 0 rows theo scope.
+- Validation or authorization denied.
+- 0 rows within scope.
 - Optimistic conflict.
 - Bulk partial result.
 - Constraint violation.
 - Job retry/rollback/failure.
 
-Không có nghĩa log mọi SQL statement và parameters; chúng có thể chứa PII, tokens hoặc tài liệu mật.
+This does not mean logging all SQL statements and parameters; they may contain PII, tokens, or confidential documents.
 
 ### 25.2. Log field encoding
 
-Tên document hoặc field do user nhập có thể có CR/LF/control characters. Dùng structured logging với serializer đúng format, kiểm soát độ dài/secrets, retention và quyền đọc audit logs.
+User-entered document names or fields can contain CR/LF/control characters. Use structured logging with format-safe serialization, and control length/secrets, retention, and read permissions on audit logs.
 
-### 25.3. Audit không thay enforcement
+### 25.3. Auditing does not replace enforcement
 
-Biết thay đổi trái quyền đã xảy ra giúp điều tra, không khiến nó được phép. **Prevent trước, detect sau**.
+Knowing an unauthorized change occurred aids investigation, not prevention. **Prevent first, detect second.**
 
-## 26. Error handling: không lộ dữ liệu ngoài scope
+## 26. Error handling: do not leak out-of-scope data
 
-Nếu `UPDATE ... RETURNING` trả 0 rows, một public error như “document này thuộc tenant B” có thể làm lộ existence.
+If `UPDATE ... RETURNING` returns 0 rows, a public error like "this document belongs to tenant B" leaks existence.
 
-Một API có thể trả:
+An API can return:
 
 ~~~json
 {
@@ -1220,33 +1219,33 @@ Một API có thể trả:
 }
 ~~~
 
-Mã lỗi là policy minh họa, không phải chuẩn chung.
+The error code is an illustrative policy, not a universal standard.
 
-### 26.1. Constraint violation có thể là side channel
+### 26.1. Constraint violations can be side channels
 
-Một unique constraint toàn hệ thống trên external ref có thể báo record đã tồn tại dù nằm trong tenant khác. Thiết kế unique namespace theo business semantics và mask errors phù hợp.
+A system-wide unique constraint on an external ref can reveal that a record already exists even in another tenant. Design unique namespaces per business semantics and mask errors appropriately.
 
-### 26.2. Không trả raw DB exception
+### 26.2. Do not return raw DB exceptions
 
-Không gửi stack, SQL source, DB host, full query parameters, tên index nhạy cảm trong public API. Dùng server-owned errors và private logs đã redacted.
+Do not send stack traces, SQL source, DB hosts, full query parameters, or sensitive index names in public APIs. Use server-owned errors and redacted private logs.
 
-### 26.3. 0 rows là kết quả scoped hợp lệ
+### 26.3. 0 rows is a valid scoped result
 
-0 rows không phải cớ cho fallback `UPDATE` không có tenant predicate hoặc bypass RLS.
+0 rows is never an excuse to fall back to an `UPDATE` without tenant predicates or to bypass RLS.
 
-## 27. Trạng thái workflow: write scope theo transitions
+## 27. Workflow states: write scope by transitions
 
-Một tài liệu có workflow:
+A document has a workflow:
 
 ~~~text
 draft -> review -> published -> archived
             |
-            +-> draft (trả lại chỉnh sửa)
+            +-> draft (returned for edits)
 ~~~
 
-Nếu API nhận raw `status` từ client, actor có thể bỏ qua approval.
+If the API accepts a raw `status` from the client, an actor can skip approval.
 
-### 27.1. Transition cố định trong SQL
+### 27.1. Fixed transition in SQL
 
 ~~~sql
 UPDATE documents
@@ -1261,19 +1260,19 @@ WHERE id = $1
 RETURNING id, status, version;
 ~~~
 
-`'review'` là literal server-defined của operation submit, không phải giá trị do client tùy ý chọn. Một operation `approve` cần role approver và condition `status='review'` khác.
+`'review'` is a server-defined literal of the submit operation, not an arbitrary client choice. An `approve` operation requires an approver role and a different `status='review'` condition.
 
-### 27.2. Điều kiện bổ sung
+### 27.2. Additional conditions
 
-Publish có thể yêu cầu attachments đã quét, hoặc approve payment cần hạn mức và state hợp lệ. Thực thi các checks theo transaction/workflow để tránh race, không tin client claims.
+Publishing may require scanned attachments, or payment approval may require monetary limits and valid state. Enforce checks within the transaction/workflow to avoid races, rather than trusting client claims.
 
-### 27.3. Chuyển owner/tenant là workflow riêng
+### 27.3. Owner/tenant transfer is a separate workflow
 
-Không thêm `tenant_id` vào generic PATCH. Chuyển quyền sở hữu có thể liên quan nhiều rows, audit, approvals và điều chỉnh ACLs.
+Do not add `tenant_id` to a generic PATCH. Ownership transfers can involve multiple rows, auditing, approvals, and ACL updates.
 
-## 28. Webhook và background job: write identity cần xác minh
+## 28. Webhooks and background jobs: write identity requires verification
 
-Không phải mọi write bắt nguồn từ user session. Một webhook hoặc background job có trust model khác.
+Not every write originates from a user session. A webhook or background job has a different trust model.
 
 ### 28.1. Payment webhook
 
@@ -1285,29 +1284,29 @@ Không phải mọi write bắt nguồn từ user session. Một webhook hoặc 
 }
 ~~~
 
-Không dùng raw `tenant_id` như authority. Pipeline phù hợp:
+Do not use raw `tenant_id` as authority. Appropriate pipeline:
 
-1. Xác minh chữ ký/secret/certificate của provider theo integration contract.
-2. Kiểm event type, schema và replay protection.
-3. Resolve `external_payment_id` bằng mapping nội bộ.
-4. Xác định tenant/order từ mapping đã lưu, không từ raw claim.
-5. Kiểm state transition, amount/currency theo nghiệp vụ.
-6. Chạy scoped update trong transaction, idempotent theo provider event ID.
-7. Audit và xử lý duplicate delivery.
+1. Verify the provider's signature/secret/certificate per integration contract.
+2. Check event type, schema, and replay protection.
+3. Resolve `external_payment_id` via internal mapping.
+4. Determine tenant/order from the stored mapping, not the raw claim.
+5. Verify state transition, amount/currency against business rules.
+6. Execute a scoped update in a transaction, idempotent by provider event ID.
+7. Audit and handle duplicate deliveries.
 
-**Signature chứng minh nguồn theo giao thức**, không tự cấp quyền lên mọi resource được nhắc trong payload.
+**A signature proves protocol-level origin**, not automatic authorization over every resource mentioned in the payload.
 
-### 28.2. Background job
+### 28.2. Background jobs
 
-Queue messages tồn tại lâu hơn user session. Consumer cần kiểm origin, tenant context và authorization policy phù hợp lúc chạy. Không tin blind serialized payload hoặc một type/actor field do sender tự gắn.
+Queue messages outlive user sessions. Consumers must verify origin, tenant context, and applicable authorization policy at execution time. Never blindly trust serialized payloads or a self-declared type/actor field.
 
 ### 28.3. Service-to-service
 
-Một internal service có thể ghi thay user, nhưng cần operation scopes, trusted resource mapping, database role tối thiểu và audit. “Internal network” không phải authorization.
+An internal service may write on behalf of a user, yet still requires operation scopes, trusted resource mappings, least-privilege database roles, and auditing. "Internal network" is not authorization.
 
-## 29. GraphQL mutation, REST PATCH và ORM nested writes
+## 29. GraphQL mutations, REST PATCH, and ORM nested writes
 
-### 29.1. GraphQL input object
+### 29.1. GraphQL input objects
 
 ~~~graphql
 mutation UpdateDocument($input: UpdateDocumentInput!) {
@@ -1318,38 +1317,38 @@ mutation UpdateDocument($input: UpdateDocumentInput!) {
 }
 ~~~
 
-GraphQL schema validation không tự kiểm resource ownership. Resolver vẫn phải scope actor/tenant, allowlist writable fields, bound query, version guard và output policy.
+GraphQL schema validation does not automatically check resource ownership. Resolvers must still scope actor/tenant, allowlist writable fields, bind queries, check version guards, and enforce output policy.
 
-### 29.2. JSON Patch là một ngôn ngữ thao tác
+### 29.2. JSON Patch is an operation language
 
-JSON Patch có operations và dynamic paths như `replace`/`remove`. Không thực thi mọi path do client chọn; allowlist operations/fields và map thành server-defined writes.
+JSON Patch contains operations and dynamic paths like `replace`/`remove`. Do not execute arbitrary client-chosen paths; allowlist operations/fields and map them to server-defined writes.
 
 ### 29.3. ORM nested writes
 
-Một mutation tạo document của tenant A rồi `connect` attachment của tenant B có thể tạo cross-tenant relation. Cần validate **mọi related object** và constraints/FKs theo tenant, không chỉ root row.
+A mutation creating a document for tenant A and `connect`ing an attachment from tenant B can create a cross-tenant relation. Validate **every related object** and enforce tenant-scoped constraints/FKs, not just the root row.
 
-## 30. Batch, migrations và admin workflows có scope khác
+## 30. Batches, migrations, and admin workflows have different scopes
 
-| Workload | Scope | Kiểm soát |
+| Workload | Scope | Controls |
 | --- | --- | --- |
-| User-facing API | Một/vài rows theo actor/tenant | Scoped SQL, runtime low-privilege |
-| Tenant admin batch | Nhiều rows thuộc một tenant | Approval, row caps, audit |
-| Background cleanup | Rows đủ điều kiện retention | Trusted job, bounded batches |
-| Migration | Có thể toàn bảng qua kế hoạch | Migration role riêng, rollback |
-| Incident repair | Tập IDs đã duyệt | Ticket, review, exact scope |
-| Backfill | Tập lớn theo lịch | Scheduling, quotas, safe stop |
+| User-facing API | One/a few rows per actor/tenant | Scoped SQL, low-privilege runtime |
+| Tenant admin batch | Many rows belonging to one tenant | Approval, row caps, audit |
+| Background cleanup | Rows eligible for retention | Trusted job, bounded batches |
+| Migration | Potentially full table via plan | Separate migration role, rollback |
+| Incident repair | Approved set of IDs | Ticket, review, exact scope |
+| Backfill | Large scheduled set | Scheduling, quotas, safe stop |
 
-### 30.1. Dry run không bảo đảm ghi đúng
+### 30.1. Dry runs do not guarantee safe writes
 
-`SELECT COUNT(*)` trước `UPDATE` không ngăn dữ liệu đổi giữa hai bước và không chứng minh chính rows được phép. Giữ predicates trong actual write, dùng transaction/locks khi cần và kiểm affected rows.
+`SELECT COUNT(*)` before `UPDATE` does not prevent data from changing between steps and does not prove the exact rows are permitted. Keep predicates in the actual write, use transactions/locks when needed, and verify affected rows.
 
-### 30.2. Scope tài nguyên vận hành
+### 30.2. Operational resource scope
 
-Một update đúng quyền nhưng lớn có thể lock nhiều rows, gây replication lag hoặc I/O saturation. Batch cần row count, rate, lock timeout, transaction duration, scheduling và rollback plan.
+A properly authorized yet massive update can lock many rows, causing replication lag or I/O saturation. Batches need row count limits, rate limits, lock timeouts, transaction duration caps, scheduling, and rollback plans.
 
-## 31. Unit test: SQLite in-memory minh họa scope + parameterization
+## 31. Unit test: in-memory SQLite illustrating scope + parameterization
 
-Ví dụ này minh họa **WHERE bắt buộc** và **giá trị có SQL punctuation vẫn là data**. Nó không thay integration tests trên PostgreSQL/RLS.
+This example illustrates **mandatory WHERE predicates** and **values with SQL punctuation remaining data**. It does not replace integration tests on PostgreSQL/RLS.
 
 ~~~python
 import sqlite3
@@ -1482,53 +1481,53 @@ def test_stale_version_does_not_overwrite():
         db.close()
 ~~~
 
-### 31.1. Phạm vi của SQLite test
+### 31.1. Scope of the SQLite test
 
-Những test trên **không** chứng minh PostgreSQL RLS/grants, UPDATE FROM/ON CONFLICT, triggers, pool contamination, isolation/locking, ORM nested writes hoặc role authorization trong HTTP API. Cần test trên **đúng DB engine/version và runtime roles**.
+These tests **do not** prove PostgreSQL RLS/grants, UPDATE FROM/ON CONFLICT, triggers, pool contamination, isolation/locking, ORM nested writes, or role authorization in the HTTP API. Test against **the exact DB engine/version and runtime roles**.
 
-## 32. Ma trận kiểm thử write scope nhiều lớp
+## 32. Multi-layered write scope test matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Owner sửa title | 1 row, chỉ allowed columns đổi |
-| Cross-tenant ID | 0 writes, không lộ metadata tenant B |
-| Wrong owner trong tenant | Reject |
-| Viewer gọi mutation | Reject trước write |
-| Body giả tenant/role | Không thay trusted actor scope |
-| Body chứa `is_approved` | Reject unknown writable field |
-| SQL punctuation trong title | Được lưu literal, không đổi SQL |
-| ID thiếu/null | Reject, không bỏ `WHERE` |
+| Owner updates title | 1 row, only allowed columns change |
+| Cross-tenant ID | 0 writes, no tenant B metadata leaked |
+| Wrong owner in same tenant | Rejected |
+| Viewer calls mutation | Rejected before write |
+| Body forges tenant/role | Does not alter trusted actor scope |
+| Body contains `is_approved` | Unknown writable field rejected |
+| SQL punctuation in title | Stored literally, does not alter SQL |
+| Missing/null ID | Rejected, never drops `WHERE` |
 | Missing RLS context | Fail closed |
-| Pool tenant A rồi tenant B | Không rò context |
-| Affected rows 0/1 | Xử lý theo contract |
-| Stale version | Không overwrite |
-| Archived → draft trái workflow | Reject |
-| Bulk IDs trộn tenants | Không ghi ngoài scope |
-| Bulk IDs quá lớn | Reject/rate limit |
-| Upsert external_ref trùng khác tenant | Không update chéo |
-| Runtime DB role thiếu column grant | DB permission denied |
-| RLS USING/WITH CHECK | Không move row ngoài tenant |
-| Table owner/BYPASSRLS | Không dùng privileged role cho API |
-| Custom GUC bị giả | Rà threat model, không coi GUC là auth |
-| Stored function quyền cao | Function check actor/scope |
-| Trigger/cascade | Side effects nằm trong policy |
-| Raw DB error | Mask, private log redacted |
+| Pool tenant A then tenant B | No context leakage |
+| Affected rows 0/1 | Handled per contract |
+| Stale version | Does not overwrite |
+| Archived → draft against workflow | Rejected |
+| Bulk IDs mixing tenants | No out-of-scope writes |
+| Oversized bulk IDs | Rejected/rate-limited |
+| Upsert matching external_ref in other tenant | No cross-tenant update |
+| Runtime DB role lacks column grant | DB permission denied |
+| RLS USING/WITH CHECK | Cannot move row out of tenant |
+| Table owner/BYPASSRLS | Privileged role not used for API |
+| Forged custom GUC | Review threat model; never treat GUC as auth |
+| High-privilege stored function | Function checks actor/scope |
+| Trigger/cascade | Side effects remain within policy |
+| Raw DB error | Masked, private log redacted |
 | Duplicate webhook | Idempotent |
-| Transaction fail | Rollback đúng scope |
-| ORM nested connect | Không tham chiếu object tenant khác |
-| API dùng migration account | Không được |
-| Hai updates cùng version | Một success nếu concurrent race |
-| `RETURNING` | Chỉ public fields đủ quyền |
-| Audit event | Actor/tenant có provenance |
-| Resource limits | DB lock time, rows và concurrency bounded |
+| Transaction failure | Rolled back in proper scope |
+| ORM nested connect | Cannot reference another tenant's object |
+| API uses migration account | Disallowed |
+| Two updates with same version | One succeeds under concurrent race |
+| `RETURNING` | Only authorized public fields |
+| Audit event | Actor/tenant have provenance |
+| Resource limits | DB lock time, rows, and concurrency bounded |
 
-### 32.1. Kiểm DB state sau lỗi
+### 32.1. Verify DB state after errors
 
-Một endpoint trả HTTP 403 nhưng đã ghi một row trước khi fail là **không đạt**. Test phải kiểm **trước/sau DB state**, triggers, outbox và side effects, không chỉ response status.
+An endpoint returning HTTP 403 yet having already written a row before failing is **a failure**. Tests must verify **before/after DB state**, triggers, outbox, and side effects, not just response status.
 
-### 32.2. Test bằng runtime role thật
+### 32.2. Test using the actual runtime role
 
-Chạy integration tests dưới `app_writer` có grants/RLS như production, không chỉ dùng migration superuser để chuẩn bị fixtures rồi kết luận RLS hoạt động.
+Run integration tests under `app_writer` with production-like grants/RLS, rather than using the migration superuser to prepare fixtures and assuming RLS works.
 
 ### 32.3. Connection-pool contamination
 
@@ -1540,45 +1539,45 @@ Request tenant A
 
 Request tenant B
   -> transaction with context B
-  -> không nhìn/sửa data tenant A
+  -> cannot see/modify tenant A data
 ~~~
 
-Test cả exception paths, timeout và rollback; session-level `SET` không được reset có thể làm rò tenant context.
+Test exception paths, timeouts, and rollbacks; unreset session-level `SET` can leak tenant context.
 
-## 33. Case study: chỉnh sửa và publish báo cáo nhiều tenant
+## 33. Case study: editing and publishing multi-tenant reports
 
-### 33.1. Thiết kế ban đầu
+### 33.1. Initial design
 
 ~~~javascript
-// ANTI-PATTERN: update bằng ID và raw body.
+// ANTI-PATTERN: update by ID and raw body.
 await prisma.report.update({
   where: { id: req.params.id },
   data: req.body,
 });
 ~~~
 
-Payload có thể chứa:
+The payload could contain:
 
 ~~~json
 {
-  "name": "Báo cáo cuối tháng",
+  "name": "Month-end report",
   "tenantId": "another-tenant",
   "published": true
 }
 ~~~
 
-Vấn đề: không scope ID theo tenant, mass assignment, tự publish, thiếu version guard, DB role quá rộng, error resource enumeration và trigger gây side effects.
+Issues: ID unscoped by tenant, mass assignment, self-publishing, missing version guard, overly broad DB role, resource enumeration errors, and triggers causing side effects.
 
-### 33.2. Thiết kế lại bằng commands
+### 33.2. Redesigned with commands
 
 ~~~text
 PATCH /reports/:id/name
   input:
     name, expected_version
   auth:
-    editor trong tenant hợp quyền
+    authorized editor in tenant
   write:
-    chỉ name/version/updated_at
+    only name/version/updated_at
     WHERE id AND tenant AND editor-policy AND version
 
 POST /reports/:id/publish
@@ -1587,13 +1586,13 @@ POST /reports/:id/publish
   auth:
     approver
   write:
-    published = true do server quyết định
+    published = true decided by server
     WHERE id AND tenant AND status = 'review' AND version
   side effect:
-    outbox event cùng tenant/job
+    outbox event with same tenant/job
 ~~~
 
-### 33.3. Luồng xử lý
+### 33.3. Processing flow
 
 ~~~mermaid
 flowchart TD
@@ -1603,117 +1602,117 @@ flowchart TD
     D --> E["Bound UPDATE + version guard"]
     E --> F["DB grants / RLS / constraints"]
     F --> G{"Affected rows = 1?"}
-    G -->|Không| H["Not found / conflict / denied"]
-    G -->|Có| I["Audit + outbox transaction"]
+    G -->|No| H["Not found / conflict / denied"]
+    G -->|Yes| I["Audit + outbox transaction"]
     I --> J["Commit + bounded result"]
-    K["Raw body / SQL fragments"] -. "Không quyết định scope" .-> E
+    K["Raw body / SQL fragments"] -. "Does not decide scope" .-> E
 ~~~
 
-### 33.4. Tiêu chí chấp nhận
+### 33.4. Acceptance criteria
 
-- Tenant A không sửa báo cáo tenant B dù biết ID.
-- Editor không tự publish hoặc đổi tenant.
-- Approver chỉ chuyển `review → published` đúng policy.
-- Version stale không overwrite ghi đã commit.
-- Retry/webhook không phát thông báo trùng ngoài contract.
-- API DB role không có quyền DDL hoặc sửa cột ngoài workflow.
-- RLS/pooling được test dưới runtime role.
-- Không có fallback bỏ tenant/owner/version.
-- Audit có actor/tenant từ trusted context.
-- Response/`RETURNING` không lộ dữ liệu ngoài quyền.
+- Tenant A cannot edit tenant B's report even if knowing the ID.
+- Editor cannot self-publish or change tenant.
+- Approver can only transition `review → published` per policy.
+- Stale version does not overwrite committed writes.
+- Retries/webhooks do not emit duplicate notifications outside contract.
+- API DB role has no DDL rights or ability to edit out-of-workflow columns.
+- RLS/pooling tested under the runtime role.
+- No fallback dropping tenant/owner/version.
+- Audits record actor/tenant from trusted context.
+- Responses/`RETURNING` do not expose unauthorized data.
 
-## 34. Những ngộ nhận thường gặp
+## 34. Common misconceptions
 
-**“Prepared statements bảo đảm không sửa được tenant khác.”** Không. Nó bảo vệ SQL syntax; row/tenant authorization độc lập.
+**"Prepared statements guarantee you cannot edit another tenant."** No. They protect SQL syntax; row/tenant authorization is independent.
 
-**“UUID khó đoán là đủ.”** Không. ID không phải chứng cứ quyền.
+**"An unguessable UUID is enough."** No. An ID is not proof of permission.
 
-**“Một row được update nghĩa là scope đúng.”** Row đó có thể thuộc tenant khác hoặc ở trạng thái không cho phép.
+**"One row updated means the scope is right."** That row could belong to another tenant or be in a disallowed state.
 
-**“Có tenant predicate thì mọi member được sửa.”** Còn owner, role và workflow.
+**"Having a tenant predicate means any member can edit."** Owner, role, and workflow also apply.
 
-**“SELECT kiểm owner trước là đủ.”** Không nếu write sau thiếu guard hoặc bị race.
+**"Checking owner with SELECT beforehand is enough."** Not if the subsequent write lacks guards or faces a race.
 
-**“ORM tự chống mass assignment.”** Không. Raw body spread có thể cập nhật field nhạy cảm.
+**"ORMs automatically prevent mass assignment."** No. Spreading a raw body can update sensitive fields.
 
-**“Có transaction sẽ cứu UPDATE sai scope.”** Không nếu query sai được commit.
+**"A transaction will save an unscoped UPDATE."** Not if the bad query gets committed.
 
-**“Optimistic version là authorization.”** Không. Nó bảo vệ concurrency.
+**"Optimistic version is authorization."** No. It protects concurrency.
 
-**“Column grants thay RLS.”** Không. Grants không tự giới hạn tenant rows.
+**"Column grants replace RLS."** No. Grants do not automatically restrict tenant rows.
 
-**“RLS chặn mọi injection.”** Không. Còn bypass roles, trusted context và arbitrary SQL có thể sửa custom settings.
+**"RLS blocks all injection."** No. Bypass roles, trusted context, and arbitrary SQL altering custom settings still exist.
 
-**“FORCE RLS áp cho cả superuser.”** Không. Superuser/BYPASSRLS vẫn là vấn đề.
+**"FORCE RLS applies to superusers too."** No. Superusers/BYPASSRLS remain an issue.
 
-**“RLS USING đủ chặn mọi đổi tenant.”** Cần WITH CHECK cho new row và column grants.
+**"RLS USING is enough to block all tenant changes."** `WITH CHECK` for the new row and column grants are needed.
 
-**“Pooling tự reset mọi session setting.”** Không. Test chính xác transaction lifecycle.
+**"Pooling automatically resets every session setting."** No. Test exact transaction lifecycles.
 
-**“Stored procedure có parameters đã an toàn.”** Nó vẫn có thể chạy quyền cao và thiếu scope.
+**"A parameterized stored procedure is already safe."** It can still run with high privileges and lack scope.
 
-**“UPSERT chỉ là INSERT.”** Có nhánh ghi existing row cần quyền riêng.
+**"UPSERT is just an INSERT."** It has an update branch on existing rows requiring separate authorization.
 
-**“Foreign key bảo đảm cùng tenant.”** Không nếu thiết kế FK không encode tenant relationship.
+**"Foreign keys guarantee same tenant."** Not unless the FK design encodes the tenant relationship.
 
-**“`RETURNING *` không gây leak.”** Có thể trả columns nhạy cảm.
+**"`RETURNING *` causes no leaks."** It can return sensitive columns.
 
-**“Soft delete không phải write.”** Nó thay row và có thể kích hoạt trigger.
+**"Soft delete is not a write."** It modifies the row and can fire triggers.
 
-**“Audit thay được authorization.”** Audit là detect, không phải prevent.
+**"Auditing replaces authorization."** Auditing is detection, not prevention.
 
-**“Webhook đã ký khiến mọi tenant claim hợp lệ.”** Cần đối chiếu internal mapping.
+**"A signed webhook makes every tenant claim valid."** Must cross-check internal mappings.
 
-**“GraphQL schema validation là authZ.”** Input hợp lệ vẫn có thể chọn resource ngoài quyền.
+**"GraphQL schema validation is authZ."** Valid input can still target an unauthorized resource.
 
-**“Admin batch dùng chung runtime DB role.”** Privileged jobs phải có identities và approvals tách biệt.
+**"Admin batches share the runtime DB role."** Privileged jobs must have separate identities and approvals.
 
-**“SQL injection chỉ nguy hiểm vì đọc.”** Nó có thể INSERT/UPDATE/DELETE và kích hoạt side effects trong phạm vi DB role.
+**"SQL injection is only dangerous for reads."** It can INSERT/UPDATE/DELETE and trigger side effects within the DB role's scope.
 
-## 35. Checklist code review — Write scope
+## 35. Code review checklist — Write scope
 
-1. Mỗi entrypoint ghi có operation và business intent rõ không?
-2. Actor/tenant đến từ authentication hay raw request body?
-3. Role/permission có được kiểm trước write?
-4. Target row có **ID + tenant + owner/role** phù hợp?
-5. Archived/deleted/locked rows có state guard?
-6. Có `UPDATE`/`DELETE` thiếu `WHERE`?
-7. Có fallback bỏ predicates khi 0 rows?
-8. SQL values có dùng bind parameters?
-9. Dynamic identifiers/operators có allowlist và quoting đúng?
-10. Client fields có allowlist theo command, không spread body?
-11. Tenant/owner/approval/version/time có server-managed?
-12. INSERT có lấy tenant/owner từ trusted context?
-13. UPSERT conflict target có uniqueness theo tenant?
-14. UPSERT DO UPDATE có owner/state/version guard?
-15. Bulk operations có cap, dedup và rowcount handling?
-16. Read-check-then-write có race; cần guarded update/transaction?
-17. Có concurrency token/optimistic lock?
-18. Transaction có ghi data/audit/outbox nhất quán?
-19. Runtime DB role có table/column/function grants tối thiểu?
-20. Có tách migration/admin role khỏi API?
-21. DB RLS/constraints có phù hợp threat model?
-22. RLS USING/WITH CHECK đúng từng operation?
-23. RLS có bypass do owner, superuser, BYPASSRLS, SECURITY DEFINER?
-24. Tenant context cho RLS có thể bị arbitrary SQL giả mạo không?
-25. Pooling có transaction-local context và cleanup?
-26. Joins/subqueries có liên kết tenant của actor với target row?
-27. Composite FKs ngăn cross-tenant relationships khi cần?
-28. Triggers/cascades/jobs có vượt business scope?
-29. Procedures có trusted search_path và no raw dynamic SQL?
-30. DB errors có tránh resource enumeration?
-31. RETURNING/API response có đúng read scope?
-32. Audit có trusted provenance, field encoding và retention?
-33. Webhook/retry/jobs có idempotency và origin check?
-34. Row counts/locks/bulk sizes có monitor và budget?
-35. Tests gồm cross-tenant, wrong owner, field abuse, stale version, SQL punctuation?
-36. Integration test dùng đúng production DB role/RLS?
-37. Test DB state sau lỗi, không chỉ HTTP code?
-38. Có regression tests sau ORM/database/schema migration?
+1. Does every write entrypoint have a clear operation and business intent?
+2. Do actor/tenant come from authentication rather than raw request bodies?
+3. Are role/permissions checked before writing?
+4. Does the target row carry appropriate **ID + tenant + owner/role**?
+5. Do archived/deleted/locked rows have state guards?
+6. Are there any `UPDATE`/`DELETE` statements missing `WHERE`?
+7. Are there any fallbacks dropping predicates when 0 rows match?
+8. Do SQL values use bind parameters?
+9. Are dynamic identifiers/operators allowlisted and properly quoted?
+10. Are client fields allowlisted per command, avoiding body spreading?
+11. Are tenant/owner/approval/version/timestamps server-managed?
+12. Do INSERTs pull tenant/owner from trusted context?
+13. Are UPSERT conflict targets unique within the tenant?
+14. Does UPSERT DO UPDATE include owner/state/version guards?
+15. Do bulk operations have caps, deduplication, and rowcount handling?
+16. Does read-check-then-write have races requiring guarded updates/transactions?
+17. Is there a concurrency token/optimistic lock?
+18. Does the transaction write data/audit/outbox consistently?
+19. Does the runtime DB role hold minimal table/column/function grants?
+20. Are migration/admin roles separated from the API?
+21. Do DB RLS/constraints match the threat model?
+22. Are RLS USING/WITH CHECK clauses right for each operation?
+23. Can RLS be bypassed via owner, superuser, BYPASSRLS, or SECURITY DEFINER?
+24. Can tenant context for RLS be forged by arbitrary SQL?
+25. Does pooling use transaction-local context and cleanup?
+26. Do joins/subqueries correlate the actor's tenant to the target row?
+27. Do composite FKs prevent cross-tenant relationships where needed?
+28. Can triggers/cascades/jobs exceed business scope?
+29. Do procedures have trusted search_path and no raw dynamic SQL?
+30. Do DB errors avoid resource enumeration?
+31. Do RETURNING/API responses match read scope?
+32. Do audits have trusted provenance, field encoding, and retention?
+33. Do webhooks/retries/jobs have idempotency and origin checks?
+34. Are row counts/locks/bulk sizes monitored and budgeted?
+35. Do tests cover cross-tenant, wrong owner, field abuse, stale version, and SQL punctuation?
+36. Do integration tests use the actual production-equivalent DB role/RLS?
+37. Are DB states verified after errors, not just HTTP status codes?
+38. Are regression tests run after ORM/database/schema migrations?
 
-## 36. Bài tập thực hành
+## 36. Practical exercises
 
-### Bài 1 — Bound SQL nhưng thiếu tenant
+### Exercise 1 — Bound SQL yet missing tenant
 
 ~~~python
 cursor.execute(
@@ -1722,66 +1721,66 @@ cursor.execute(
 )
 ~~~
 
-**Yêu cầu:** giải thích vì sao values không bị SQL injection nhưng ID tenant khác vẫn có thể bị sửa. Viết query có trusted tenant/owner và test cross-tenant.
+**Task:** explain why values are safe from SQL injection yet another tenant's ID can still be modified. Write a query with trusted tenant/owner and a cross-tenant test.
 
-### Bài 2 — Mass assignment
+### Exercise 2 — Mass assignment
 
-Endpoint dùng `data: { ...req.body }`.
+An endpoint uses `data: { ...req.body }`.
 
-**Yêu cầu:** tạo allowlist `title`/`external_ref`; xử lý input `is_approved`, `tenant_id`, `owner_id` và unknown fields.
+**Task:** create an allowlist for `title`/`external_ref`; handle inputs containing `is_approved`, `tenant_id`, `owner_id`, and unknown fields.
 
-### Bài 3 — Dynamic SET
+### Exercise 3 — Dynamic SET
 
-PATCH nhận `{"field":"title","value":"..."}` rồi nối field vào SQL.
+PATCH accepts `{"field":"title","value":"..."}` and concatenates `field` into SQL.
 
-**Yêu cầu:** dùng registry/identifier API; bind value; chứng minh field `status` không được thay qua endpoint title.
+**Task:** use a registry/identifier API; bind the value; prove the `status` field cannot be changed through the title endpoint.
 
-### Bài 4 — Bulk nhiều tenant
+### Exercise 4 — Multi-tenant bulk
 
-User gửi 10 IDs, 3 ID ngoài tenant.
+A user sends 10 IDs, 3 of which are outside their tenant.
 
-**Yêu cầu:** thiết kế contract all-or-nothing hoặc partial success, tenant predicates, input caps, RETURNING checks và error không tiết lộ tenant khác.
+**Task:** design an all-or-nothing or partial-success contract, tenant predicates, input caps, RETURNING checks, and errors that do not disclose other tenants.
 
-### Bài 5 — RLS context leak
+### Exercise 5 — RLS context leak
 
-Ứng dụng dùng pool với session `SET app.tenant_id` nhưng một số error path không reset.
+An application uses a pool with session `SET app.tenant_id`, yet some error paths fail to reset.
 
-**Yêu cầu:** phân tích rò tenant A → B; thiết kế transaction-local context, test rollback và giải thích vì sao custom GUC không tự là auth khi có arbitrary SQL.
+**Task:** analyze the tenant A → B leak; design transaction-local context, test rollback, and explain why a custom GUC is not auth when arbitrary SQL is possible.
 
-### Bài 6 — UPSERT conflict target
+### Exercise 6 — UPSERT conflict target
 
-Hai tenant có cùng external ref `INV-2026-001`.
+Two tenants share the same external ref `INV-2026-001`.
 
-**Yêu cầu:** dùng `UNIQUE(tenant_id, external_ref)`, mô tả nhánh DO UPDATE và guard owner/state.
+**Task:** use `UNIQUE(tenant_id, external_ref)`, describe the DO UPDATE branch, and add owner/state guards.
 
-### Bài 7 — Optimistic concurrency
+### Exercise 7 — Optimistic concurrency
 
-Client A và B cùng thấy version 4.
+Clients A and B both observe version 4.
 
-**Yêu cầu:** thiết kế WHERE version=expected, atomic increment, xử lý 0 rows, không fallback bỏ version.
+**Task:** design WHERE version=expected, atomic increment, 0-row handling, and no fallback dropping version.
 
-### Bài 8 — SECURITY DEFINER
+### Exercise 8 — SECURITY DEFINER
 
-Một DB function update bằng document ID mà không check tenant.
+A DB function updates by document ID without checking tenant.
 
-**Yêu cầu:** phân tích effective privileges, trusted search_path, role execution grants và policy.
+**Task:** analyze effective privileges, trusted search_path, role execution grants, and policy.
 
-### Bài 9 — Payment webhook
+### Exercise 9 — Payment webhook
 
-Provider gửi event có chữ ký, `external_payment_id` và `tenant_id`.
+A provider sends a signed event containing `external_payment_id` and `tenant_id`.
 
-**Yêu cầu:** xác định nguồn tin cậy, map order/tenant từ DB nội bộ, state transition và idempotency.
+**Task:** identify the trusted source, map order/tenant from internal DB, verify state transition, and enforce idempotency.
 
-### Bài 10 — Nested ORM relations
+### Exercise 10 — Nested ORM relations
 
-Mutation tạo document tenant A rồi connect attachment tenant B.
+A mutation creates a document in tenant A and connects an attachment from tenant B.
 
-**Yêu cầu:** kiểm quyền từng related object, composite FK nếu phù hợp, transaction và integration tests.
+**Task:** authorize every related object, use composite FKs where appropriate, transactions, and integration tests.
 
-## 37. Tổng kết
+## 37. Summary
 
-**Write scope** là hợp đồng xác định **ai được thay đổi điều gì, trên bao nhiêu bản ghi, trong phạm vi tenant/owner và trạng thái nào, với những tác dụng phụ nào**. Lệnh SQL parameterized vẫn có thể ghi trái quyền nếu thiếu row/column predicates; ngược lại, câu SQL có business scope đúng vẫn có thể bị injection khi tự nối raw SQL syntax.
+**Write scope** is the contract defining **who may change what, on how many records, within which tenant/owner and state boundaries, and with what side effects**. Parameterized SQL statements can still write without authorization if row/column predicates are missing; conversely, a SQL statement with proper business scope can still suffer injection if raw SQL syntax is concatenated.
 
-Phòng vệ kết hợp **typed input, field/operation allowlist, actor/tenant context đáng tin, SQL parameter binding, scoped UPDATE/DELETE/INSERT/UPSERT, transactions và optimistic concurrency**, cùng **database grants/RLS/constraints** khi phù hợp. Không lấy quyền từ `tenant_id` client tự khai, không fallback sang query rộng hơn, không tin ORM tự kiểm mọi relationship và không dùng connection đặc quyền cao cho request thường.
+Defense combines **typed inputs, field/operation allowlists, trusted actor/tenant context, SQL parameter binding, scoped UPDATE/DELETE/INSERT/UPSERT, transactions, and optimistic concurrency**, alongside **database grants/RLS/constraints** where appropriate. Never derive authority from a client-supplied `tenant_id`, never fall back to broader queries, never trust an ORM to check every relationship automatically, and never use overly privileged connections for routine requests.
 
-Write scope phải được kiểm tra **end-to-end** qua triggers, cascades, outbox, background jobs, webhook, bulk writes, logging, errors và responses. Regression tests cần xác minh **database state và side effects**, trên runtime role thật và nhiều tenants. Nguyên tắc xuyên suốt module phòng chống injection: **dữ liệu không tin cậy không được quyết định cú pháp truy vấn hoặc vượt quá quyền thao tác mà hệ thống đã cấp cho actor**.
+Write scope must be verified **end-to-end** across triggers, cascades, outbox, background jobs, webhooks, bulk writes, logging, errors, and responses. Regression tests must verify **database state and side effects**, under the real runtime role and multiple tenants. The overarching principle of the injection prevention module: **untrusted data must neither dictate query syntax nor exceed the operational permissions granted to the actor**.

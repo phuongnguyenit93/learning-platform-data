@@ -1,60 +1,60 @@
-# Tạo role và thiết kế tên theo trách nhiệm ứng dụng
+# Creating Roles and Designing Names by Application Responsibility
 
-Trong Keycloak, role là một nhãn phân quyền có thể gán cho người dùng, được thừa hưởng qua group hoặc được kết hợp trong mô hình quyền. Giá trị của role nằm ở ý nghĩa mà ứng dụng thống nhất thực thi, chứ không nằm ở việc đã tạo được một dòng trong màn hình quản trị.
+In Keycloak, a role is an authorization label that can be assigned to users, inherited via groups, or combined in a permission model. The value of a role lies in the meaning that applications agree to enforce, not in having created a row on an administration screen.
 
-Một nền tảng danh tính tập trung thường phục vụ nhiều ứng dụng, API, người dùng và tenant. Nếu mọi đội đều tạo role `admin`, `manager` hoặc `user` mà không xác định phạm vi, việc cấp quyền và kiểm toán sẽ trở nên khó hiểu. Thiết kế tốt cần trả lời rõ: **role thuộc ứng dụng nào, thể hiện trách nhiệm gì, cho phép những hành động nào và giới hạn ở đâu**.
+A centralized identity platform typically serves multiple applications, APIs, users, and tenants. If every team creates roles named `admin`, `manager`, or `user` without defining scope, granting permissions and auditing become difficult to understand. A good design must clearly answer: **which application does the role belong to, what responsibility does it represent, what actions does it allow, and where are its boundaries**.
 
-Bài này hướng dẫn cách chọn realm role hoặc client role, xây dựng quy ước tên và tạo role có thể vận hành lâu dài. Các ví dụ áp dụng cho ứng dụng web, mobile, API và tiến trình máy; không phụ thuộc một ngôn ngữ hay framework cụ thể.
+This lesson guides you through choosing realm roles or client roles, establishing naming conventions, and creating roles that can be operated long-term. The examples apply to web apps, mobile apps, APIs, and machine processes; they do not depend on a specific programming language or framework.
 
-## 1. Bắt đầu từ trách nhiệm của ứng dụng
+## 1. Start from Application Responsibility
 
-Giả sử hệ thống có ba ứng dụng:
+Suppose a system has three applications:
 
-- `billing-api`: quản lý hóa đơn và quy trình duyệt hóa đơn.
-- `inventory-api`: quản lý hàng hóa và kiểm kê.
-- `support-portal`: phục vụ công việc hỗ trợ khách hàng.
+- `billing-api`: manages invoices and the invoice approval workflow.
+- `inventory-api`: manages goods and stocktaking.
+- `support-portal`: supports customer service work.
 
-Trách nhiệm đọc hóa đơn thuộc `billing-api`. Trách nhiệm điều chỉnh tồn kho thuộc `inventory-api`. Việc một người dùng được đăng nhập vào cả hai ứng dụng không có nghĩa người đó được làm mọi việc trong cả hai miền nghiệp vụ.
+The responsibility for reading invoices belongs to `billing-api`. The responsibility for adjusting inventory belongs to `inventory-api`. A user being logged into both applications does not mean that user can do everything in both business domains.
 
-Một yêu cầu như “nhân viên kế toán được xem và duyệt hóa đơn” nên được phân rã thành các quyết định rõ ràng:
+A requirement such as "accountants may view and approve invoices" should be decomposed into clear decisions:
 
-| Quyết định | Ví dụ |
+| Decision | Example |
 |---|---|
-| Ứng dụng sở hữu quyền | `billing-api` |
-| Đối tượng nghiệp vụ | Hóa đơn |
-| Hành động | Đọc, duyệt |
-| Điều kiện dữ liệu | Chỉ hóa đơn thuộc tenant được phép |
-| Điều kiện quy trình | Không duyệt hóa đơn do chính mình lập |
-| Nguồn cấp quyền | Nhóm kế toán hoặc quy trình phê duyệt quyền |
+| Owning application | `billing-api` |
+| Business object | Invoice |
+| Actions | Read, approve |
+| Data condition | Only invoices belonging to allowed tenants |
+| Workflow condition | Cannot approve an invoice created by oneself |
+| Permission source | Accounting group or permission approval workflow |
 
-Role có thể biểu diễn khả năng đọc hoặc duyệt. Điều kiện tenant, trạng thái hóa đơn và nguyên tắc không tự duyệt thường phải được ứng dụng kiểm tra thêm. Không cố nhét tất cả logic nghiệp vụ vào tên role.
+Roles can represent the capability to read or approve. Tenant conditions, invoice state, and the no-self-approval rule typically must be additionally checked by the application. Do not try to cram all business logic into role names.
 
-Một mô hình đơn giản là:
+A simple model is:
 
 ```text
-allow = đúng danh tính và token hợp lệ
-        AND có role cần thiết
-        AND đúng tenant/phạm vi dữ liệu
-        AND thỏa điều kiện nghiệp vụ
+allow = valid identity and valid token
+        AND holds required role
+        AND valid tenant/data scope
+        AND satisfies business conditions
 ```
 
-Role là một đầu vào của quyết định cho phép, không thay thế toàn bộ quyết định đó.
+A role is one input to an allow decision; it does not replace that entire decision.
 
-## 2. Realm role hay client role?
+## 2. Realm Role or Client Role?
 
-### Realm role
+### Realm Roles
 
-Realm role tồn tại trong không gian tên của realm. Nó phù hợp với những khái niệm thực sự được quản trị ở phạm vi chung của realm và có ý nghĩa nhất quán đối với nhiều ứng dụng.
+Realm roles exist within the realm's namespace. They fit concepts that are genuinely governed at the shared realm scope and have consistent meaning across multiple applications.
 
-Ví dụ: `employee` có thể thể hiện người dùng thuộc lực lượng lao động nội bộ, nếu tổ chức đã xác định rõ cách sử dụng. Tuy nhiên, việc có role này không nên mặc nhiên cấp quyền duyệt hóa đơn, quản lý tồn kho hoặc quản trị danh tính.
+For example: `employee` can represent a user belonging to the internal workforce, provided the organization has clearly defined how it is used. However, having this role should not implicitly grant permission to approve invoices, manage inventory, or administer identities.
 
-Nếu một role chỉ phục vụ một API mà lại đặt ở phạm vi realm, những đội khác dễ hiểu nhầm đó là quyền dùng chung. Số lượng realm role tăng dần cũng làm quyền chung và quyền riêng khó phân biệt.
+If a role serves only one API yet is placed at the realm scope, other teams may easily mistake it for a shared permission. A growing number of realm roles also makes shared permissions and application-specific permissions hard to distinguish.
 
-### Client role
+### Client Roles
 
-Client role thuộc một client cụ thể trong realm. Đây thường là lựa chọn phù hợp cho các quyền do một ứng dụng hoặc API sở hữu.
+Client roles belong to a specific client in the realm. This is typically the right choice for permissions owned by a single application or API.
 
-Ví dụ:
+Example:
 
 ```text
 client: billing-api
@@ -67,55 +67,55 @@ client: inventory-api
   stock.adjust
 ```
 
-Không gian tên đầy đủ là **client + role name**. Hai client khác nhau có thể có role cùng tên, nhưng ứng dụng phải đọc đúng client. `billing-api:invoice.read` và `analytics-api:invoice.read` là hai quyền khác nhau trong mô hình này.
+The full namespace is **client + role name**. Two different clients can have roles with the same name, but applications must read the right client. `billing-api:invoice.read` and `analytics-api:invoice.read` are two distinct permissions in this model.
 
-### Bảng chọn phạm vi
+### Scope Selection Table
 
-| Câu hỏi | Hướng chọn |
+| Question | Selection guidance |
 |---|---|
-| Role chỉ có ý nghĩa với một API hoặc ứng dụng? | Ưu tiên client role của ứng dụng đó |
-| Nhiều ứng dụng dùng cùng một khái niệm và có quản trị chung? | Có thể dùng realm role, sau khi thống nhất ý nghĩa |
-| Quyền liên quan đến quản trị Keycloak? | Dùng mô hình quyền quản trị tương ứng, không tự đặt tên để thay thế |
-| Cùng từ `admin` nhưng quyền khác nhau ở từng ứng dụng? | Tách phạm vi theo client và mô tả rõ năng lực |
-| Cần phân loại người dùng theo phòng ban? | Xem xét group/thuộc tính; không mặc định mọi phân loại là một role |
+| Does the role only have meaning for one API or application? | Prefer a client role on that application |
+| Do multiple applications use the same concept with shared governance? | Can use a realm role, after agreeing on its meaning |
+| Is the permission related to Keycloak administration? | Use the corresponding administrative permission model; do not invent names to replace it |
+| Same word `admin` but different permissions per application? | Separate scope by client and describe specific capabilities |
+| Need to classify users by department? | Consider groups/attributes; do not assume every classification is a role |
 
-Không có quy tắc rằng tất cả realm role đều sai hoặc tất cả client role đều an toàn. Điểm quyết định là quyền có đúng chủ sở hữu, đúng phạm vi và đúng ý nghĩa hay không.
+There is no rule saying all realm roles are wrong or all client roles are safe. The deciding factor is whether the permission has the right owner, the right scope, and the right meaning.
 
-## 3. Phân biệt role kỹ thuật, trách nhiệm công việc và group
+## 3. Distinguishing Technical Roles, Job Responsibilities, and Groups
 
-Một hệ thống thường có ba lớp khái niệm:
+A system typically has three conceptual layers:
 
-| Lớp | Ví dụ | Câu hỏi nó trả lời |
+| Layer | Example | Question it answers |
 |---|---|---|
-| Quyền ứng dụng | `invoice.read`, `invoice.approve` | Được thực hiện hành động nào? |
-| Trách nhiệm công việc | `accounting.reviewer` | Người này đảm nhận nhiệm vụ gì? |
-| Nhóm tổ chức | Phòng Kế toán, nhóm Kế toán miền Nam | Người này thuộc tập hợp nào? |
+| Application permission | `invoice.read`, `invoice.approve` | Which actions are permitted? |
+| Job responsibility | `accounting.reviewer` | What role/duties does this person perform? |
+| Organizational group | Accounting Department, Southern Accounting Team | Which collection does this person belong to? |
 
-Có thể dùng role cho trách nhiệm công việc và tổng hợp các quyền ứng dụng bên dưới, hoặc gán các role qua group. Thiết kế cụ thể phụ thuộc nhu cầu quản trị, nhưng phải tránh dùng một khái niệm cho nhiều mục đích thiếu nhất quán.
+You can use roles for job responsibilities and aggregate application permissions underneath, or assign roles through groups. The concrete design depends on governance needs, but you must avoid using one concept for multiple inconsistent purposes.
 
-Ví dụ:
+Example:
 
 ```text
-Nhóm: /finance/reviewers
+Group: /finance/reviewers
   -> billing-api:invoice.read
   -> billing-api:invoice.approve
 ```
 
-Ứng dụng vẫn kiểm tra `invoice.approve` tại hành động duyệt. Tên nhóm tổ chức không cần trở thành hợp đồng mà mọi API phải biết.
+The application still checks `invoice.approve` on the approval action. Organizational group names do not need to become a contract that every API must know.
 
-Nếu dùng composite role để biểu diễn trách nhiệm, việc thay đổi các role thành phần có thể mở rộng quyền cho mọi người đang có composite đó. Cần coi thay đổi cấu trúc tổng hợp là thay đổi phân quyền, không chỉ là chỉnh sửa danh mục.
+If using composite roles to represent responsibilities, changing component roles can expand permissions for everyone holding that composite. Structural composite changes must be treated as authorization changes, not merely catalog edits.
 
-Không nên tạo role cho mỗi cá nhân như `minh-can-approve`. Cũng không nên tạo role chỉ vì một nhóm người có cùng địa điểm hoặc sở thích nếu đó không phải yêu cầu phân quyền. Những cách này làm role khó tái sử dụng và nhanh lỗi thời.
+Do not create per-individual roles such as `minh-can-approve`. Nor should you create roles just because a group of people shares a location or interest if that is not an authorization requirement. Such practices make roles hard to reuse and quick to go stale.
 
-## 4. Quy ước tên role theo tài nguyên và hành động
+## 4. Resource-and-Action Role Naming Conventions
 
-Một quy ước đơn giản, dễ kiểm tra là:
+A simple, auditable convention is:
 
 ```text
 <resource>.<action>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 invoice.read
@@ -126,138 +126,138 @@ invoice.cancel
 invoice.export
 ```
 
-Đây là quy ước của tổ chức, không phải cú pháp bắt buộc của Keycloak. Có thể chọn quy ước khác nếu các đội áp dụng nhất quán và bộ kiểm tra quyền hiểu đúng tên.
+This is an organizational convention, not a syntax enforced by Keycloak. You can choose another convention provided teams apply it consistently and permission checkers understand the names properly.
 
-### Quy tắc đề xuất
+### Recommended Rules
 
-- Dùng chữ thường ASCII, chữ số khi cần và một dấu phân cách đã thống nhất.
-- Dùng danh từ nghiệp vụ ổn định, không lấy tên màn hình hoặc tên bảng dữ liệu làm mặc định.
-- Chọn một kiểu số ít hoặc số nhiều rồi dùng thống nhất: không trộn `invoice.read` với `invoices.approve`.
-- Chọn một từ cho một hành động: không dùng lẫn `read`, `view`, `see` nếu chúng có cùng nghĩa.
-- Dùng tên ngắn nhưng đủ phân biệt; đưa giải thích chi tiết vào description và danh mục quyền.
-- Coi tên role như chuỗi cần khớp chính xác; không dựa vào giả định ứng dụng tự chuẩn hóa hoa thường hoặc dấu phân cách.
+- Use lowercase ASCII letters, digits where needed, and one agreed separator.
+- Use stable business nouns; do not default to UI screen names or database table names.
+- Pick singular or plural consistently: do not mix `invoice.read` with `invoices.approve`.
+- Pick one verb per action: do not mix `read`, `view`, and `see` if they mean the same thing.
+- Keep names short yet distinguishable; put detailed explanations in the description and permission catalog.
+- Treat role names as exact-match strings; do not rely on assumptions that applications automatically normalize casing or separators.
 
-Ví dụ quy tắc định dạng nội bộ có thể được kiểm tra bằng biểu thức:
+An internal format rule could be validated with an expression such as:
 
 ```regex
 ^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$
 ```
 
-Biểu thức này chỉ kiểm tra hình thức như `invoice.approve`. Nó không chứng minh role đúng phạm vi hoặc đúng ý nghĩa. Đội có tài nguyên nhiều từ cần quyết định cách biểu diễn, chẳng hạn `purchase-order.read` với quy tắc tương ứng; không sửa tên tùy ý theo từng người tạo.
+This expression only checks form, such as `invoice.approve`. It does not prove the role has the right scope or right meaning. Teams with multi-word resources need to decide how to represent them, such as `purchase-order.read` with a corresponding rule; do not adjust naming arbitrarily per creator.
 
-### Tại sao tránh tên theo giao diện?
+### Why Avoid UI-Based Names?
 
-Các tên như `show-blue-button`, `menu-3-access` hoặc `screen-42` gắn quyền với cách giao diện được xây dựng. Khi giao diện đổi, role có thể tồn tại nhưng không ai hiểu nó bảo vệ hành vi nào.
+Names such as `show-blue-button`, `menu-3-access`, or `screen-42` tie permissions to how the UI is built. When the UI changes, the role may remain while nobody understands what behavior it protects.
 
-Tên `invoice.approve` vẫn có ý nghĩa khi người dùng duyệt từ web, mobile hoặc một tác vụ gọi API. Giao diện có thể dùng quyền đó để hiển thị chức năng, còn backend dùng cùng ý nghĩa nghiệp vụ để bảo vệ thao tác.
+The name `invoice.approve` still makes sense when a user approves from web, mobile, or an API job. The UI can use that permission to display the feature, while the backend uses the same business meaning to protect the operation.
 
-### Không dùng wildcard nếu chưa có cơ chế thực thi
+### Do Not Use Wildcards Without an Enforcement Mechanism
 
-Tên `invoice.*` tự nó chỉ là một tên role. Keycloak và mọi ứng dụng không mặc định diễn giải dấu `*` là tất cả quyền hóa đơn.
+The name `invoice.*` by itself is just a role name. Neither Keycloak nor applications interpret `*` by default as all invoice permissions.
 
-Nếu cần vai trò tổng hợp, có thể xây dựng composite hoặc một chính sách rõ ràng với các quyền thành phần. Không để một đội hiểu `invoice.*` là wildcard trong khi đội khác coi đó là chuỗi bình thường.
+If you need an aggregated role, you can build a composite or an explicit policy with the component permissions. Do not let one team interpret `invoice.*` as a wildcard while another team treats it as an ordinary literal string.
 
-## 5. Tránh tên chung chung và quyền ẩn
+## 5. Avoiding Generic Names and Hidden Permissions
 
-Các tên `admin`, `manager`, `power-user` có thể hữu ích nếu mô tả một trách nhiệm đã được định nghĩa chặt chẽ. Tuy nhiên, chúng dễ trở thành “mọi quyền hiện tại và tương lai”.
+Names like `admin`, `manager`, and `power-user` can be useful if they describe a tightly defined responsibility. However, they easily turn into "all current and future permissions."
 
-| Tên khó quản trị | Vấn đề | Cách cải thiện |
+| Hard-to-govern name | Problem | How to improve |
 |---|---|---|
-| `admin` ở realm | Không biết quản trị ứng dụng hay quản trị danh tính | Tách đúng phạm vi, đặt tên và mô tả nhiệm vụ cụ thể |
-| `invoice.manage` | Không rõ có bao gồm xóa, xuất, duyệt không | Liệt kê khả năng hoặc tổng hợp các quyền được chỉ rõ |
-| `user2` | Không thể hiện trách nhiệm | Dùng tên nghiệp vụ có ý nghĩa |
-| `all-access` | Rủi ro tự bao gồm quyền mới | Xác định tập quyền và quy trình thay đổi |
-| `report-read-write-export-admin` | Tên chứa danh sách sẽ nhanh lỗi thời | Dùng role quyền độc lập và cơ chế tổng hợp phù hợp |
-| `tenant-a-minh-special` | Trộn tenant, cá nhân và ngoại lệ | Tách quyền, phạm vi tenant và quy trình ngoại lệ |
+| `admin` at realm | Unclear whether application admin or identity admin | Separate into proper scope, name, and describe specific duties |
+| `invoice.manage` | Unclear whether it includes delete, export, approve | Enumerate capabilities or aggregate explicitly specified permissions |
+| `user2` | Does not express responsibility | Use meaningful business names |
+| `all-access` | Risk of automatically including new permissions | Define the permission set and change process |
+| `report-read-write-export-admin` | Name containing a list quickly goes stale | Use independent permission roles and appropriate aggregation |
+| `tenant-a-minh-special` | Mixes tenant, individual, and exception | Separate permissions, tenant scope, and exception workflow |
 
-Một tên có vẻ hẹp vẫn có thể che giấu quyền rộng. Ví dụ `invoice.read` nhưng endpoint trả cả dữ liệu thanh toán nhạy cảm hoặc cho xuất toàn bộ hồ sơ. Cần định nghĩa cụ thể dữ liệu và hành vi được bao hàm trong hợp đồng quyền.
+A seemingly narrow name can still hide broad permissions. For example, `invoice.read` where the endpoint returns sensitive payment details or allows exporting all records. The data and behavior covered must be explicitly defined in the permission contract.
 
-Đặc biệt, không mặc định `read` bao gồm `export`. Xem từng hóa đơn trong giao diện và tải hàng triệu bản ghi có mức ảnh hưởng khác nhau. Tương tự, `update` không nên tự bao gồm `approve` hoặc `change-owner` nếu đó là các quyết định có trách nhiệm riêng.
+In particular, do not assume `read` includes `export`. Viewing individual invoices in a UI and downloading millions of records have very different impact levels. Similarly, `update` should not automatically include `approve` or `change-owner` if those are decisions with separate accountability.
 
-## 6. Mô tả role như một hợp đồng
+## 6. Documenting a Role as a Contract
 
-Tên role cần ngắn; description và danh mục quyền cần đủ rõ cho người cấp quyền lẫn người viết ứng dụng.
+Role names should be short; descriptions and the permission catalog should be clear enough for both permission grantors and application developers.
 
-Một mục danh mục có thể gồm:
+A catalog entry might include:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Client sở hữu | `billing-api` |
+| Owning client | `billing-api` |
 | Role name | `invoice.approve` |
-| Ý nghĩa | Cho phép gửi quyết định duyệt hóa đơn |
-| Phạm vi dữ liệu | Chỉ tenant được phép; backend xác minh |
-| Điều kiện bổ sung | Hóa đơn đang chờ duyệt; không do chính actor lập |
-| Không bao gồm | Tạo hóa đơn, sửa thông tin thanh toán, xuất hàng loạt |
-| Chủ sở hữu nghiệp vụ | Bộ phận Tài chính |
-| Chủ sở hữu kỹ thuật | Đội Billing |
-| Cách cấp quyền | Qua nhóm người duyệt đã được phê duyệt |
-| Mức độ nhạy cảm | Cao, cần rà soát định kỳ |
+| Meaning | Allows submitting an invoice approval decision |
+| Data scope | Only permitted tenants; verified by backend |
+| Additional conditions | Invoice pending approval; not created by the same actor |
+| Excludes | Creating invoices, editing payment info, bulk export |
+| Business owner | Finance Department |
+| Technical owner | Billing Team |
+| Granting method | Via approved approvers group |
+| Sensitivity level | High, requires periodic review |
 
-Description trong Keycloak có thể viết ngắn như:
+The description in Keycloak can be written concisely as:
 
 ```text
-Cho phép duyệt hóa đơn đang chờ xử lý trong phạm vi tenant được phép.
-Backend phải kiểm tra người duyệt khác người lập.
-Không bao gồm tạo hóa đơn, xuất dữ liệu hoặc đổi thông tin thanh toán.
+Allows approving pending invoices within the permitted tenant scope.
+Backend must verify approver differs from creator.
+Excludes creating invoices, exporting data, or changing payment details.
 ```
 
-Các trường quản trị như chủ sở hữu và chu kỳ rà soát có thể được lưu trong danh mục quản trị riêng nếu cần; không giả định toàn bộ chúng là field chuẩn trên màn hình tạo role.
+Governance fields such as owner and review cycle can be stored in a separate governance catalog if needed; do not assume all of them are standard fields on the role creation screen.
 
-Không đưa mật khẩu, token, tên khách hàng nhạy cảm hoặc thông tin cá nhân vào tên và description. Tên role thường xuất hiện trong token, log, cấu hình và tài liệu tích hợp nên cần được coi là thông tin có thể phân phối rộng trong phạm vi hệ thống.
+Do not put passwords, tokens, sensitive customer names, or personal information into role names and descriptions. Role names frequently appear in tokens, logs, configs, and integration docs and should be treated as information that may be widely distributed within the system scope.
 
-## 7. Tạo role bằng Admin Console
+## 7. Creating Roles via the Admin Console
 
-Tên mục giao diện có thể khác theo phiên bản Keycloak, nhưng trình tự quản trị cần giữ nguyên về ý nghĩa.
+UI item names may vary across Keycloak versions, but the administrative sequence should remain the same in intent.
 
-### Tạo client role cho API
+### Creating Client Roles for an API
 
-Ví dụ cần tạo `invoice.read` cho `billing-api`:
+For example, to create `invoice.read` for `billing-api`:
 
-1. Chọn đúng realm mục tiêu.
-2. Mở danh sách client và chọn `billing-api`.
-3. Mở phần Roles của client.
-4. Tạo role với tên `invoice.read` và description mô tả quyền đọc hóa đơn.
-5. Lưu, sau đó xác nhận role nằm trong client `billing-api`, không phải trong danh sách realm role.
-6. Tạo tiếp các role đã được duyệt trong danh mục, chẳng hạn `invoice.create` và `invoice.approve`.
+1. Select the right target realm.
+2. Open the clients list and select `billing-api`.
+3. Open the client's Roles section.
+4. Create a role named `invoice.read` with a description explaining invoice read permission.
+5. Save, then confirm the role resides in the `billing-api` client, not in the realm roles list.
+6. Continue creating the remaining approved roles in the catalog, such as `invoice.create` and `invoice.approve`.
 
-Tạo role chưa đồng nghĩa người dùng đã được cấp role. Cũng chưa đồng nghĩa token sẽ tự mang role đó hoặc endpoint đã được bảo vệ. Các bước gán role, đưa quyền vào token và thực thi tại ứng dụng phải được thiết kế riêng.
+Creating a role does not mean users have been granted the role. Nor does it mean tokens will automatically carry that role or endpoints are already protected. Role assignment, inclusion in tokens, and enforcement at the application must be designed separately.
 
-### Tạo realm role khi có nhu cầu chung
+### Creating Realm Roles for Shared Needs
 
-Với một role có ý nghĩa ở phạm vi realm:
+For a role with realm-wide meaning:
 
-1. Chọn đúng realm.
-2. Mở phần Realm roles hoặc mục quản trị realm role tương ứng.
-3. Tạo role có tên và description đã được thống nhất.
-4. Kiểm tra role không trùng nghĩa với một client role hoặc một khái niệm group đã có.
+1. Select the right realm.
+2. Open Realm roles or the corresponding realm role administration section.
+3. Create the role with the agreed name and description.
+4. Verify the role does not duplicate the meaning of an existing client role or group concept.
 
-Không cấp quyền quản trị toàn bộ realm chỉ để một người tạo vài role của ứng dụng. Tài khoản hoặc tiến trình quản trị cần quyền phù hợp với phạm vi tác vụ; kiểm tra cả quyền thừa hưởng qua composite và group.
+Do not grant full realm administration permissions just so someone can create a few application roles. Administrative accounts or processes need permissions matched to task scope; also check permissions inherited through composites and groups.
 
-### Kiểm tra sau khi tạo
+### Post-Creation Verification
 
-Đối chiếu ít nhất:
+Check at least:
 
 ```text
 realm: workforce
 client: billing-api
 name: invoice.approve
-description: đúng với hợp đồng quyền
-composite: có chủ đích nếu sử dụng
-người được gán: chưa mở rộng ngoài kế hoạch
+description: matches the permission contract
+composite: intentional if used
+assignees: not expanded beyond plan
 ```
 
-Một lỗi thường gặp là tạo đúng tên role trong sai client hoặc sai realm. Tên giống nhau không làm hai role trở thành cùng một quyền.
+A common mistake is creating the right role name in the wrong client or wrong realm. Identical names do not make two roles the same permission.
 
-## 8. Tạo role bằng Admin REST API
+## 8. Creating Roles via the Admin REST API
 
-Tự động hóa giúp duy trì danh mục nhất quán, nhưng cần phân biệt hai định danh client:
+Automation helps keep the catalog consistent, but you must distinguish two client identifiers:
 
-- `clientId`: tên nhận diện client mà người quản trị thường thấy, ví dụ `billing-api`.
-- `id`: định danh nội bộ của client dùng trong nhiều đường dẫn Admin REST API.
+- `clientId`: the human-readable client identifier administrators usually see, e.g., `billing-api`.
+- `id`: the internal identifier of the client used in many Admin REST API paths.
 
-Không thay `{client-uuid}` trong đường dẫn dưới đây bằng `billing-api` nếu API yêu cầu định danh nội bộ.
+Do not substitute `billing-api` for `{client-uuid}` in the paths below if the API requires the internal identifier.
 
-### Client role
+### Client Role
 
 ```http
 POST /admin/realms/{realm}/clients/{client-uuid}/roles
@@ -266,11 +266,11 @@ Content-Type: application/json
 
 {
   "name": "invoice.read",
-  "description": "Đọc hóa đơn trong phạm vi tenant được phép; không bao gồm xuất hàng loạt."
+  "description": "Read invoices within permitted tenant scope; excludes bulk export."
 }
 ```
 
-### Realm role
+### Realm Role
 
 ```http
 POST /admin/realms/{realm}/roles
@@ -279,60 +279,60 @@ Content-Type: application/json
 
 {
   "name": "employee",
-  "description": "Danh tính thuộc lực lượng lao động nội bộ theo quy trình quản trị nhân sự."
+  "description": "Identity belonging to internal workforce per HR governance process."
 }
 ```
 
-Các ví dụ minh họa thao tác quản trị; không chứa token thật và không mô tả một chính sách cấp quyền quản trị hoàn chỉnh. Token quản trị phải được bảo vệ như thông tin xác thực nhạy cảm, tránh đưa vào log hoặc kho mã nguồn.
+The examples illustrate administrative operations; they do not contain real tokens and do not describe a complete administrative authorization policy. Management tokens must be protected like sensitive credentials, kept out of logs and source repositories.
 
-### Tự động hóa có thể chạy lại
+### Idempotent Automation
 
-Một quy trình tạo role có thể áp dụng logic:
+A role creation workflow can apply logic like:
 
 ```text
-đọc danh mục đã được duyệt
-với mỗi role:
-    tìm đúng realm và đúng client
-    nếu role chưa tồn tại:
-        tạo role
-    nếu role đã tồn tại:
-        so sánh metadata và ý nghĩa dự kiến
-        chỉ cập nhật thay đổi đã được duyệt
-    ghi kết quả và lỗi quản trị
+read approved catalog
+for each role:
+    find the right realm and right client
+    if role does not exist:
+        create role
+    if role already exists:
+        compare metadata and expected meaning
+        update only approved changes
+    record result and administrative errors
 ```
 
-Không xử lý mọi lỗi “đã tồn tại” như thành công nếu role hiện tại mang ý nghĩa khác. Cũng không tự xóa rồi tạo lại để làm cho script chạy được. Xóa và tạo lại có thể sinh định danh khác, mất mapping hoặc làm hỏng các liên kết quản trị.
+Do not treat every "already exists" error as success if the existing role carries a different meaning. Nor should you automatically delete and recreate just to make a script run. Deleting and recreating can generate a different identifier, lose mappings, or break administrative links.
 
-Nếu dùng tên role trong URL cho thao tác đọc hoặc cập nhật, phải mã hóa URL đúng theo tên thực tế. Quy ước tên đơn giản giúp giảm lỗi, nhưng không thay thế yêu cầu mã hóa và xử lý response của API.
+If using a role name in a URL for read or update operations, URL-encode it properly according to the actual name. Simple naming conventions reduce errors, but do not replace proper URL encoding and API response handling.
 
-## 9. Từ role được tạo đến role trong token
+## 9. From Created Role to Role in a Token
 
-Có bốn trạng thái khác nhau cần phân biệt:
+Four distinct states must be distinguished:
 
 ```mermaid
 flowchart LR
-    A[Role tồn tại trong Keycloak] --> B[Người dùng hoặc service account có role hiệu lực]
-    B --> C[Luồng phát hành token cho phép đưa role vào claim]
-    C --> D[API xác minh token và kiểm tra đúng role]
+    A[Role exists in Keycloak] --> B[User or service account has effective role]
+    B --> C[Token issuance flow allows role into claim]
+    C --> D[API verifies token and checks right role]
 ```
 
-Mũi tên thể hiện các bước cần đáp ứng, không phải bảo đảm mọi bước tự xảy ra sau khi tạo role.
+The arrows show steps that must be satisfied, not a guarantee that every step happens automatically after creating a role.
 
-### Gán role và quyền hiệu lực
+### Role Assignment and Effective Permissions
 
-Người dùng có thể nhận role trực tiếp hoặc thông qua group/composite. Khi điều tra một quyền bất thường, cần xem cả nguồn kế thừa thay vì chỉ nhìn danh sách gán trực tiếp.
+Users can receive roles directly or via groups/composites. When investigating an unexpected permission, check inheritance sources rather than looking only at direct assignments.
 
-Với tiến trình dùng service account, quyền hiệu lực và role được phát hành cũng phụ thuộc cấu hình service account cùng phạm vi role của client. Không dùng tài khoản con người để thay thế một danh tính máy chỉ vì dễ cấp role.
+For processes using a service account, effective permissions and issued roles also depend on the service account configuration and the client's role scope. Do not use a human account to replace a machine identity merely because assigning roles feels easier.
 
-### Role scope và mapper
+### Role Scope and Mappers
 
-Những role xuất hiện trong token chịu ảnh hưởng bởi cấu hình scope, role scope mappings, client scopes và protocol mappers. Cấu hình như Full Scope Allowed có thể ảnh hưởng phạm vi role được phép đưa vào token. Không bật quyền rộng để chữa mọi lỗi “token thiếu role” mà không tìm nguyên nhân.
+Which roles appear in a token is influenced by scope configuration, role scope mappings, client scopes, and protocol mappers. Settings like Full Scope Allowed can affect the scope of roles permitted in the token. Do not enable broad scopes to fix every "token missing role" error without finding the root cause.
 
-Client scope của OIDC trong cấu hình Keycloak và một role tên `invoice.read` là hai khái niệm khác nhau. Trường `scope` trong token hoặc request không mặc định đồng nghĩa với toàn bộ role ứng dụng.
+An OIDC client scope in Keycloak configuration and a role named `invoice.read` are two different concepts. The `scope` field in a token or request does not by default equate to all application roles.
 
-### Ví dụ cấu trúc token thường gặp
+### Common Token Structure Example
 
-Với các mapper phù hợp, access token OIDC có thể mang role theo cấu trúc tương tự:
+With appropriate mappers, an OIDC access token might carry roles in a structure similar to:
 
 ```json
 {
@@ -350,21 +350,21 @@ Với các mapper phù hợp, access token OIDC có thể mang role theo cấu t
 }
 ```
 
-Đây là payload minh họa, không phải token đầy đủ và không bảo đảm mọi deployment đều có cùng claim. `aud` có thể có hình thức khác theo cấu hình và số audience. API phải xác minh chữ ký, issuer, audience, thời hạn và các yêu cầu bảo mật thích hợp trước khi tin role.
+This is an illustrative payload, not a complete token, and there is no guarantee every deployment has the same claims. `aud` may take different forms depending on configuration and number of audiences. The API must verify signature, issuer, audience, expiration, and appropriate security requirements before trusting roles.
 
-Đối với ví dụ này, API Billing đọc quyền từ:
+For this example, the Billing API reads permissions from:
 
 ```text
 resource_access["billing-api"].roles
 ```
 
-Nếu chỉ gom mọi role từ tất cả client thành một danh sách chung rồi so tên, một role cùng tên của client khác có thể bị hiểu nhầm thành quyền của Billing. Giữ nguyên namespace khi kiểm tra là một phần của thiết kế phân quyền.
+If you simply merge all roles from every client into a single list and compare names, a same-named role from another client could be mistaken for a Billing permission. Preserving namespaces during checks is part of authorization design.
 
-Với SAML, role có thể được đưa vào assertion qua mapper theo cấu hình. Không áp dụng trực tiếp đường dẫn claim của OIDC cho SAML. Hợp đồng tên role vẫn cần nhất quán nhưng cách vận chuyển và xác minh phải đúng giao thức.
+With SAML, roles can be placed into assertions via mappers per configuration. Do not apply OIDC claim paths directly to SAML. The role naming contract still needs consistency, but transport and verification must match the protocol.
 
-## 10. Thực thi tại ứng dụng theo đúng trách nhiệm
+## 10. Enforcing by Responsibility in the Application
 
-Ví dụ chính sách cho API duyệt hóa đơn:
+Example policy for the invoice approval API:
 
 ```text
 function approveInvoice(identity, invoice):
@@ -376,89 +376,89 @@ function approveInvoice(identity, invoice):
     write audit record
 ```
 
-Đây là mã giả diễn đạt chính sách, không phải API của một thư viện cụ thể. `authorizedTenantIds` phải đến từ nguồn đáng tin cậy theo thiết kế ứng dụng; không lấy nguyên giá trị tenant do trình duyệt tự gửi rồi coi đó là quyền.
+This is pseudocode expressing policy, not the API of a specific library. `authorizedTenantIds` must come from a trusted source per application design; do not take a raw tenant value sent by the browser and treat it as a permission.
 
-Một số kết luận thực tế:
+Some practical conclusions:
 
-- Người có `invoice.read` không được duyệt chỉ vì có thể nhìn thấy hóa đơn.
-- Người có `invoice.approve` vẫn có thể bị từ chối vì khác tenant hoặc là người lập hóa đơn.
-- Giao diện ẩn nút duyệt không bảo vệ endpoint; backend vẫn phải kiểm tra.
-- Một role của `billing-api` không cho phép tự động điều chỉnh tồn kho tại `inventory-api`.
-- Nếu backend gọi dịch vụ khác, cần xác định danh tính và quyền được sử dụng trên chặng gọi đó; không tự mang toàn bộ quyền người dùng sang mọi hệ thống.
+- Someone with `invoice.read` cannot approve merely because they can see the invoice.
+- Someone with `invoice.approve` can still be denied because of a different tenant or because they created the invoice.
+- The UI hiding the approve button does not protect the endpoint; the backend must still check.
+- A role of `billing-api` does not automatically allow adjusting inventory in `inventory-api`.
+- If the backend calls another service, you must determine the identity and permissions used on that call hop; do not blindly forward all user permissions to every system.
 
-Phân quyền chính xác không chỉ là kiểm tra một chuỗi role. Nó là việc kiểm tra chuỗi đó trong đúng namespace và kết hợp với điều kiện dữ liệu, nghiệp vụ, danh tính.
+Accurate authorization is not merely checking a role string. It is checking that string in the right namespace combined with data, business, and identity conditions.
 
-## 11. Thiết kế cho môi trường, tenant và vòng đời
+## 11. Designing for Environments, Tenants, and Lifecycle
 
-### Tên ổn định qua các môi trường
+### Stable Names Across Environments
 
-Nếu cùng một ứng dụng chạy ở development, staging và production, nên giữ ý nghĩa và tên role nhất quán khi mô hình nghiệp vụ giống nhau. Tách môi trường bằng realm, deployment và cấu hình tương ứng thay vì tạo các tên như `invoice.read-prod` trong cùng một danh mục không rõ ràng.
+If the same application runs in development, staging, and production, keep role names and meanings consistent when the business model is the same. Separate environments by realm, deployment, and corresponding configuration rather than creating names like `invoice.read-prod` in a single unclear catalog.
 
-Sự nhất quán tên không có nghĩa đồng bộ người được cấp quyền giữa mọi môi trường. Quyền production vẫn cần quy trình cấp và kiểm soát riêng.
+Naming consistency does not mean synchronizing who holds permissions across all environments. Production permissions still require separate granting and control processes.
 
-### Không để tên role thay thế ranh giới tenant
+### Do Not Let Role Names Replace Tenant Boundaries
 
-Một mô hình có thể cần quyền theo tenant, nhưng việc tạo `tenant-a.invoice.read`, `tenant-b.invoice.read` cho hàng nghìn tenant dễ gây bùng nổ số lượng role và tăng kích thước token.
+A model may need per-tenant permissions, but creating `tenant-a.invoice.read`, `tenant-b.invoice.read` for thousands of tenants easily causes role explosion and bloats token sizes.
 
-Các lựa chọn thiết kế có thể gồm realm riêng, group/thuộc tính tenant kết hợp policy ứng dụng hoặc mô hình phân quyền tài nguyên riêng. Chọn theo yêu cầu cách ly và vận hành. Dù chọn cách nào, phải kiểm chứng việc một người có role ứng dụng không truy cập được dữ liệu của tenant khác.
+Design options may include separate realms, tenant groups/attributes combined with application policy, or a dedicated resource authorization model. Choose according to isolation and operational requirements. Whichever option you choose, verify that someone with an application role cannot access another tenant's data.
 
-Không lấy riêng tên role hoặc tên group làm bằng chứng hoàn chỉnh cho ranh giới dữ liệu.
+Do not rely solely on a role name or group name as complete proof of data boundaries.
 
-### Đổi tên là thay đổi hợp đồng tích hợp
+### Renaming Is an Integration Contract Change
 
-Mặc dù Keycloak có định danh nội bộ cho role, ứng dụng thường kiểm tra tên role trong token hoặc cấu hình. Đổi `invoice.review` thành `invoice.approve` có thể làm endpoint từ chối người dùng dù mapping nội bộ vẫn còn.
+Although Keycloak has internal identifiers for roles, applications typically check role names in tokens or configurations. Renaming `invoice.review` to `invoice.approve` can cause endpoints to reject users even though internal mappings remain intact.
 
-Khi thay đổi ý nghĩa hoặc tên đã được dùng:
+When changing a meaning or a name already in use:
 
-1. Kiểm kê các nơi đọc tên role: API, frontend, mapper, policy, kiểm thử và công cụ vận hành.
-2. Quyết định đây là đổi tên tương đương hay một quyền có ý nghĩa mới.
-3. Chuẩn bị ứng dụng và mapping theo kế hoạch chuyển đổi có thời hạn.
-4. Nếu cho phép cả tên cũ và mới tạm thời, đánh giá quyền được mở rộng trong giai đoạn đó.
-5. Xác nhận token và phiên cũ hết hiệu lực theo cơ chế triển khai.
-6. Thu hồi mapping cũ và ngừng sử dụng role cũ sau khi xác minh.
+1. Inventory places reading the role name: APIs, frontends, mappers, policies, tests, and operational tools.
+2. Decide whether this is an equivalent rename or a permission with a new meaning.
+3. Prepare applications and mappings according to a time-bound transition plan.
+4. If temporarily allowing both old and new names, evaluate the expanded permissions during that period.
+5. Confirm old tokens and sessions expire according to deployment mechanisms.
+6. Revoke old mappings and retire the old role after verification.
 
-Không coi việc sửa tên trong Keycloak là một thay đổi hiển thị đơn thuần.
+Do not treat editing a name in Keycloak as a mere display change.
 
-### Xóa role và hiệu lực token
+### Deleting Roles and Token Validity
 
-Thu hồi một role trong Keycloak không nhất thiết làm mọi access token đã phát hành thay đổi ngay. API xác minh JWT cục bộ có thể tiếp tục thấy role cũ trong token chưa hết hạn. Ứng dụng còn có thể lưu phiên hoặc cache quyền riêng.
+Revoking a role in Keycloak does not necessarily make all already-issued access tokens change immediately. APIs verifying JWTs locally can continue to see the old role in unexpired tokens. Applications may also maintain sessions or cache permissions separately.
 
-Với quyền nhạy cảm, cần xác định thời gian chấp nhận quyền cũ, cơ chế hết hạn/thu hồi và chính sách của ứng dụng. Không hứa “mất quyền tức thì” chỉ vì mapping đã được xóa trên màn hình quản trị.
+For sensitive permissions, define the acceptable window for old permissions, expiration/revocation mechanisms, and application policies. Do not promise "instant revocation" simply because a mapping was deleted on the admin screen.
 
-## 12. Ma trận quyền mẫu cho Billing
+## 12. Sample Permission Matrix for Billing
 
-Một ma trận nhỏ giúp thảo luận ý nghĩa trước khi tạo role:
+A small matrix helps discuss meanings before creating roles:
 
-| Trách nhiệm | `invoice.read` | `invoice.create` | `invoice.approve` | `invoice.export` |
+| Responsibility | `invoice.read` | `invoice.create` | `invoice.approve` | `invoice.export` |
 |---|---|---|---|---|
-| Người lập hóa đơn | Có | Có | Không | Không |
-| Người duyệt | Có | Không | Có | Không |
-| Người phân tích được duyệt quyền xuất | Có | Không | Không | Có |
-| Nhân viên hỗ trợ chỉ đọc | Có theo phạm vi hỗ trợ | Không | Không | Không |
+| Invoice preparer | Yes | Yes | No | No |
+| Approver | Yes | No | Yes | No |
+| Analyst approved for export | Yes | No | No | Yes |
+| Read-only support staff | Yes within support scope | No | No | No |
 
-Ma trận này là quyết định nghiệp vụ minh họa, không phải mặc định của Keycloak. Một người có thể nhận nhiều trách nhiệm, nên cần đánh giá tổng quyền hiệu lực khi kết hợp các nguồn gán.
+This matrix is an illustrative business decision, not a Keycloak default. One person may receive multiple responsibilities, so you must evaluate total effective permissions when combining assignment sources.
 
-Nếu tổ chức yêu cầu tách người lập và người duyệt, có hai tầng cần xem xét:
+If the organization requires separating preparers and approvers, two layers must be considered:
 
-- Chính sách cấp quyền có cho cùng một người nhận cả hai trách nhiệm hay không.
-- Backend có chặn người dùng duyệt chính hóa đơn mình lập hay không.
+- Whether granting policy allows the same person to receive both responsibilities.
+- Whether the backend blocks a user from approving an invoice they themselves created.
 
-Chỉ đặt hai tên role khác nhau không tự thực thi nguyên tắc tách nhiệm vụ.
+Merely naming two different roles does not automatically enforce separation of duties.
 
-## 13. Kiểm tra thiết kế trước khi sử dụng
+## 13. Reviewing the Design Before Use
 
-Danh mục role sẵn sàng khi có thể trả lời các câu hỏi sau:
+A role catalog is ready when it can answer the following questions:
 
-- Role nằm ở đúng realm hoặc client chưa?
-- Tên có cùng nghĩa với những role đã có không, hay đang tạo một từ đồng nghĩa gây nhầm lẫn?
-- Mỗi quyền có chủ sở hữu nghiệp vụ và kỹ thuật rõ ràng chưa?
-- Description có chỉ ra những hành động nhạy cảm không nằm trong quyền không?
-- Việc nhận role trực tiếp, qua group và composite có tạo quyền ngoài dự kiến không?
-- Token thực tế có mang đúng role trong đúng namespace cần thiết không?
-- API có từ chối người chỉ có role cùng tên của client khác không?
-- Có kiểm tra tenant, tài nguyên và điều kiện nghiệp vụ tại backend không?
-- Kế hoạch thu hồi quyền có tính đến token, phiên và cache đã tồn tại không?
+- Is the role in the right realm or client?
+- Does the name share the same meaning as existing roles, or is it creating a confusing synonym?
+- Does each permission have clear business and technical owners?
+- Does the description indicate sensitive actions excluded from the permission?
+- Does receiving roles directly, via groups, and via composites create unintended permissions?
+- Do actual tokens carry the right roles in the right required namespace?
+- Does the API reject someone holding only a same-named role from another client?
+- Are tenant, resource, and business conditions checked at the backend?
+- Does the revocation plan account for existing tokens, sessions, and caches?
 
-Các trường hợp kiểm chứng có giá trị gồm: người không có role bị từ chối; người có `invoice.read` không duyệt được; người có `invoice.approve` ở client khác không duyệt được; người duyệt đúng role nhưng sai tenant bị từ chối; và người vừa bị thu hồi quyền có hành vi đúng với thời hạn hiệu lực đã công bố.
+Valuable verification cases include: a user without the role is denied; a user with `invoice.read` cannot approve; a user with `invoice.approve` in another client cannot approve; an approver with the right role but wrong tenant is denied; and a user whose permission was just revoked behaves in line with the published validity window.
 
-Tạo role là bước cấu hình ngắn. Thiết kế tên và ý nghĩa là công việc xây dựng hợp đồng giữa người quản trị, chủ ứng dụng và bên thực thi phân quyền. Khi hợp đồng đó rõ ràng, Keycloak trở thành nơi quản lý quyền tập trung dễ hiểu, còn ứng dụng vẫn giữ được trách nhiệm bảo vệ hành động và dữ liệu của chính mình.
+Creating a role is a short configuration step. Designing names and meanings is the work of building a contract between administrators, application owners, and authorization enforcers. When that contract is clear, Keycloak becomes an understandable central place to manage permissions, while applications retain responsibility for protecting their own actions and data.

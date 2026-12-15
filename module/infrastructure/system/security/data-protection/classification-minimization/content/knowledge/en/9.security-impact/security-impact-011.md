@@ -1,106 +1,106 @@
 # Impact level decision
 
-Trong chương **Tác động bảo mật** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **impact level decision** là quyết định xác định mức độ nghiêm trọng của hậu quả tiềm tàng nếu tính **bí mật (Confidentiality — C)**, **toàn vẹn (Integrity — I)** hoặc **sẵn sàng (Availability — A)** của một tài sản dữ liệu bị suy giảm. Kết quả được dùng để gắn nhãn phân loại, đặt yêu cầu bảo vệ và ưu tiên các biện pháp tối thiểu hóa, kiểm soát quyền, masking, chia sẻ, retention, xóa, quản trị log, bản sao và dữ liệu kiểm thử.
+In the **Security Impact** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, an **impact level decision** is the determination of how severe potential consequences would be if the **confidentiality (C)**, **integrity (I)**, or **availability (A)** of a data asset is compromised. Results drive classification labeling, protection requirements, and prioritization of minimization, access control, masking, sharing, retention, deletion, and governance of logs, copies, and test data.
 
-Khác với thao tác chọn một nhãn theo cảm giác, quyết định mức tác động cần có **đối tượng rõ ràng, kịch bản hậu quả, tiêu chí phân cấp, bằng chứng, chủ thể phê duyệt và điều kiện rà soát**. Tên bảng dữ liệu, công nghệ lưu trữ hay việc đã mã hóa không tự xác định mức tác động.
+Unlike picking a label by gut feel, an impact level decision requires a **clear subject, consequence scenario, tiered criteria, evidence, accountable approver, and review triggers**. Table names, storage technologies, or whether encryption is enabled do not by themselves establish the impact level.
 
-> **Nguyên tắc trọng tâm:** Mức tác động mô tả **hậu quả nếu thuộc tính bảo mật bị mất**, không phải xác suất kẻ tấn công thành công. Biện pháp kiểm soát có thể giảm rủi ro hiện tại, nhưng không tự làm hậu quả tiềm tàng trở nên nhỏ hơn.
+> **Core principle:** Impact level describes **consequences if a security property is lost**, not the probability of an attacker succeeding. Controls can reduce current risk, yet do not automatically shrink potential consequences.
 
-Bài học đi từ câu hỏi đánh giá đến bảng quyết định, ví dụ thực tế, metadata và cơ chế vận hành để việc phân loại có thể được giải thích và kiểm tra lại.
+This lesson progresses from assessment questions to decision tables, real examples, metadata, and operational workflows so classifications remain explainable and auditable.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tác động bảo mật với độ nhạy cảm, mức rủi ro, mức độ khẩn cấp của sự cố và thời hạn lưu dữ liệu.
-2. Đánh giá độc lập hậu quả của mất **C**, mất **I** và mất **A**, thay vì chỉ chọn một nhãn chung.
-3. Xây dựng tiêu chí tác động nhất quán theo ảnh hưởng đến con người, hoạt động, tài chính, trách nhiệm và uy tín.
-4. Chỉ ra sự khác biệt giữa dữ liệu một bản ghi, một tập dữ liệu tích lũy, bản sao, dữ liệu dẫn xuất và một hệ thống phụ thuộc.
-5. Ghi rõ bằng chứng, giả định, độ không chắc chắn và quyết định khi thông tin chưa đầy đủ.
-6. Thực hiện luồng đề xuất, tham vấn, phê duyệt, xử lý bất đồng và định kỳ đánh giá lại impact.
-7. Ánh xạ kết quả tới quyền truy cập, masking, minimization, log, backup, chia sẻ, retention và xóa dữ liệu.
-8. Đưa quyết định vào data inventory, data map và bài kiểm thử kỹ thuật để chứng minh đã triển khai.
+1. Distinguish security impact from sensitivity, risk level, incident urgency, and data retention duration.
+2. Independently assess consequences of losing **C**, **I**, and **A**, rather than picking a single generic label.
+3. Build consistent impact criteria spanning impacts on people, operations, finances, obligations, and reputation.
+4. Distinguish a single record, an accumulated dataset, copies, derived data, and dependent systems.
+5. Explicitly record evidence, assumptions, uncertainty, and decisions when information is incomplete.
+6. Run workflows for proposal, consultation, approval, resolving disagreements, and periodic reassessment.
+7. Map outcomes to access permissions, masking, minimization, logs, backups, sharing, retention, and deletion.
+8. Embed decisions into data inventories, data maps, and technical tests proving implementation.
 
-## 2. Impact level decision trả lời câu hỏi gì?
+## 2. What questions does an impact level decision answer?
 
-Một tài sản dữ liệu có thể là trường dữ liệu, bản ghi, bảng, dataset, file, sự kiện, báo cáo, khóa truy cập, bản sao hoặc cả kho thông tin. Đối với từng đối tượng, hãy đặt ba câu hỏi giả định:
+A data asset can be a field, record, table, dataset, file, event, report, access key, copy, or entire datastore. For each subject, ask three hypothetical questions:
 
-- **Mất bí mật:** Điều gì xảy ra nếu người không được phép đọc hoặc nhận được dữ liệu này?
-- **Mất toàn vẹn:** Điều gì xảy ra nếu dữ liệu bị sửa, làm giả, xóa một phần hoặc trở nên không chính xác mà không được phát hiện kịp thời?
-- **Mất sẵn sàng:** Điều gì xảy ra nếu dữ liệu hoặc khả năng sử dụng nó không còn sẵn có đúng thời điểm cần thiết?
+- **Loss of confidentiality:** What happens if an unauthorized party reads or receives this data?
+- **Loss of integrity:** What happens if data is modified, forged, partially deleted, or becomes inaccurate without timely detection?
+- **Loss of availability:** What happens if data or usability is unavailable at the exact moment needed?
 
-Sau đó cần làm rõ: hậu quả ảnh hưởng đến **ai**, trong **hoạt động nào**, với **quy mô bao nhiêu**, trong **khoảng thời gian nào** và **điều kiện nào**.
+Then clarify: **who** suffers consequences, in **which activity**, at **what scale**, over **what timeframe**, and under **which conditions**.
 
-Ví dụ, một bảng giá đã công bố có thể ít nhạy cảm về bí mật vì mọi người đều được đọc, nhưng có mức tác động cao về toàn vẹn nếu giá bị sửa trái phép làm hệ thống đặt hàng tính sai. Một token tích hợp có thể có tác động lớn về bí mật dù chỉ là chuỗi ký tự ngắn, vì kẻ sở hữu token có thể gọi API hoặc thao tác với dữ liệu khác.
+For example, a published price list may carry low confidentiality sensitivity since anyone can read it, yet high integrity impact if unauthorized price edits make the ordering system miscalculate totals. An integration token may carry huge confidentiality impact despite being a short string, because anyone holding it can call APIs or manipulate other data.
 
-### 2.1. Những khái niệm cần tách biệt
+### 2.1. Concepts to keep distinct
 
-| Khái niệm | Câu hỏi chính | Không nên suy ra |
+| Concept | Primary question | What NOT to infer |
 |---|---|---|
-| **Impact level** | Nếu thuộc tính C/I/A bị suy giảm, hậu quả nghiêm trọng ra sao? | Không tự cho biết sự cố có dễ xảy ra hay không |
-| **Likelihood** | Sự cố có khả năng xảy ra đến mức nào trong bối cảnh đe dọa hiện tại? | Không tự làm hậu quả của một sự cố nhẹ hay nặng |
-| **Risk level** | Tác động và khả năng xảy ra, cùng yếu tố ngữ cảnh, tạo thành mức rủi ro nào? | Không phải tên khác của impact |
-| **Data classification** | Tài sản cần nhãn và cách bảo vệ nào theo chính sách? | Không chỉ dựa vào một tiêu chí C |
-| **Regulatory obligation** | Có điều kiện pháp luật, ngành hoặc hợp đồng nào áp dụng? | Không có nghĩa mọi dữ liệu thuộc nghĩa vụ đều cùng một impact |
-| **Retention** | Giữ vì sao, từ mốc nào, đến khi nào và hết hạn xử lý ra sao? | Không tự tính được từ nhãn High hay Critical |
-| **Incident severity** | Một sự cố thực tế đang gây ảnh hưởng gì và cần phản ứng mức nào? | Không luôn bằng impact đã dự kiến của tài sản |
+| **Impact level** | If C/I/A is compromised, how severe are the consequences? | Does not reveal how likely an incident is |
+| **Likelihood** | How probable is an incident under the current threat landscape? | Does not make an incident's consequences lighter or heavier |
+| **Risk level** | What risk tier results from combining impact, likelihood, and context? | Not another name for impact |
+| **Data classification** | Which policy label and handling tier does the asset need? | Should not rely solely on a C criterion |
+| **Regulatory obligation** | Which statutory, industry, or contractual conditions apply? | Does not mean all regulated data has identical impact |
+| **Retention** | Why keep it, from when, until when, and how to dispose? | Cannot be derived automatically from a High or Critical label |
+| **Incident severity** | What is a live incident actually impacting and what response tier is needed? | Not always equal to the asset's theoretical impact |
 
-Các quyết định này **liên quan nhưng độc lập**. Một kho dữ liệu có thể được bảo vệ rất tốt, khiến khả năng bị xâm phạm thấp, nhưng nếu toàn bộ dữ liệu bị lộ thì hậu quả vẫn cao.
+These decisions are **related yet independent**. A datastore may be tightly locked down so compromise likelihood is low, yet if all records leak, consequences remain high.
 
-### 2.2. Impact không phải giá trị tiền duy nhất
+### 2.2. Impact is not solely a monetary figure
 
-Thiệt hại tài chính có thể quan trọng nhưng không thể thay thế những hệ quả khác. Một vụ lộ thông tin cá nhân có thể ảnh hưởng quyền riêng tư, an toàn và lòng tin của người dùng mà không thể quy đổi đáng tin cậy thành một số tiền. Một bản ghi điều khiển vận hành sai có thể tác động tới an toàn con người dù không chứa dữ liệu bí mật.
+Financial losses matter yet cannot replace other harms. A personal data leak can harm privacy, safety, and user trust in ways that cannot be reliably converted into dollars. A wrong operational control record can endanger human safety despite holding no confidential secrets.
 
-Vì vậy, khi ra quyết định, tổ chức nên có **các nhóm hệ quả** và tiêu chí để nhận diện mức nghiêm trọng, thay vì bắt mọi nhóm nghiệp vụ tự ước lượng doanh thu thiệt hại.
+When making decisions, organizations should therefore maintain **consequence categories** and severity criteria rather than forcing every business team to invent revenue-loss numbers.
 
-## 3. Ba chiều tác động C, I, A
+## 3. The three C, I, A impact dimensions
 
-### 3.1. Confidentiality — Mất bí mật
+### 3.1. Confidentiality
 
-Bí mật bị ảnh hưởng khi dữ liệu được đọc, trích xuất hoặc chia sẻ cho chủ thể không được phép.
+Confidentiality is compromised when data is read, extracted, or shared with unauthorized actors.
 
-Các câu hỏi:
+Questions:
 
-- Dữ liệu có định danh hoặc cho phép suy ra một cá nhân không?
-- Có bí mật xác thực, khóa, tài liệu nội bộ hoặc thông tin thương mại quan trọng không?
-- Có thể dùng dữ liệu để lừa đảo, giả mạo, đe dọa hoặc tiếp cận hệ thống khác không?
-- Một người bị lộ hay nhiều người? Dữ liệu chi tiết kéo dài bao lâu?
-- Bên nhận có dữ liệu bổ sung để ghép và suy ra thông tin không?
-- Có nghĩa vụ bảo mật hoặc giới hạn công bố nào áp dụng?
+- Does data identify or allow inferring an individual?
+- Are authentication secrets, keys, internal docs, or critical commercial info present?
+- Can data facilitate phishing, impersonation, threats, or access to other systems?
+- Is one person exposed or many? How long a history of granular data?
+- Do recipients hold auxiliary data enabling joins and inference?
+- Do confidentiality duties or release limits apply?
 
-Ví dụ, việc lộ số điện thoại của một khách hàng và việc lộ một tập dữ liệu hàng triệu bản ghi cùng địa chỉ, lịch sử giao dịch có thể có mức hậu quả khác nhau. **Độ lớn của tập dữ liệu và khả năng liên kết** là thành phần cần xem xét.
+For instance, exposing one customer's phone number versus exposing millions of records with addresses and transaction history carries different consequence scales. **Dataset size and linkability** are essential inputs.
 
-### 3.2. Integrity — Mất toàn vẹn
+### 3.2. Integrity
 
-Toàn vẹn bị ảnh hưởng khi dữ liệu bị sửa, làm giả, xóa sai, tráo đổi hoặc không còn đáng tin, đặc biệt khi sự sai lệch làm thay đổi quyết định.
+Integrity is compromised when data is altered, forged, wrongly deleted, swapped, or untrustworthy, especially when discrepancies change decisions.
 
-Các câu hỏi:
+Questions:
 
-- Trường này có điều khiển thanh toán, địa chỉ giao, quyền truy cập, trạng thái nghiệp vụ hay không?
-- Sai lệch có thể dẫn đến quyết định sai, tổn thất, vi phạm nghĩa vụ hoặc ảnh hưởng an toàn không?
-- Sự sửa đổi có được phát hiện qua đối soát, chữ ký, kiểm tra logic hay quy trình xác minh không?
-- Có thể khôi phục bản đúng hoặc đối chiếu với nguồn tin cậy không?
-- Thời gian tồn tại dữ liệu sai trước khi bị phát hiện làm hậu quả tăng đến đâu?
+- Does this field govern payments, delivery addresses, access rights, or business states?
+- Can discrepancies cause wrong decisions, losses, breached obligations, or safety risks?
+- Are modifications caught via reconciliation, signatures, logic checks, or verification steps?
+- Can accurate copies be restored or reconciled against trusted sources?
+- How much do consequences grow the longer bad data goes undetected?
 
-Ví dụ, một danh sách giá niêm yết có thể công khai về bí mật nhưng thay đổi giá trái phép có thể gây thiệt hại lớn. Vì thế, **dữ liệu Public không đồng nghĩa quyền sửa Public**.
+For example, a published price list is public for confidentiality, yet unauthorized price changes cause heavy damage. Hence, **Public read never implies Public write**.
 
-### 3.3. Availability — Mất sẵn sàng
+### 3.3. Availability
 
-Sẵn sàng bị ảnh hưởng khi dữ liệu không thể được truy cập hoặc sử dụng đúng thời điểm phục vụ nghiệp vụ.
+Availability is compromised when data cannot be accessed or used on time to serve business operations.
 
-Các câu hỏi:
+Questions:
 
-- Dữ liệu có nằm trên đường thực hiện dịch vụ quan trọng không?
-- Nếu mất dữ liệu trong vài phút, vài giờ hoặc lâu hơn, hậu quả thay đổi thế nào?
-- Có bản thay thế, cách thực hiện thủ công hoặc hệ thống phục hồi không?
-- Phụ thuộc nào bị chặn khi dữ liệu chưa sẵn sàng?
-- Hậu quả có liên quan đến an toàn, gián đoạn dịch vụ hoặc cam kết với người dùng không?
+- Does data sit on a critical service execution path?
+- If unavailable for minutes, hours, or longer, how do consequences escalate?
+- Are backups, manual workarounds, or recovery systems available?
+- Which dependencies stall while data is missing?
+- Do consequences affect safety, service outages, or user commitments?
 
-Ví dụ, dữ liệu lịch giao hàng trong lúc vận hành có thể có yêu cầu sẵn sàng cao; bản sao lưu chứng từ cuối năm ít khi được đọc không nhất thiết có A cao trong hoạt động hằng ngày, nhưng vẫn cần bảo đảm tính toàn vẹn và khả năng truy xuất khi có yêu cầu hợp lệ.
+For instance, active delivery schedules require high availability during operations; year-end archived vouchers rarely read may not need high daily availability, yet still require integrity and retrievability for valid requests.
 
-### 3.4. Đánh giá từng chiều trước khi tổng hợp
+### 3.4. Assess each dimension before aggregating
 
-Giả sử tài sản X có kết quả:
+Suppose asset X scores:
 
 ~~~text
 Confidentiality: High
@@ -108,231 +108,231 @@ Integrity:       Moderate
 Availability:    Low
 ~~~
 
-Không nên chỉ ghi “High” rồi bỏ chi tiết. Vector C/I/A giúp chọn đúng kiểm soát: giảm quyền đọc và export cho C cao, kiểm tra chính xác và quyền sửa cho I đáng kể, còn yêu cầu phục hồi được quyết định theo A và nhu cầu nghiệp vụ.
+Do not write just “High” and discard the breakdown. The C/I/A vector drives targeted controls: restrict read/export for high C, tighten validation and write rights for significant I, and align recovery targets to A and business needs.
 
-Chỉ nên chuyển vector thành **một nhãn tổng hợp** theo quy tắc được tổ chức phê duyệt. Chọn mức lớn nhất là cách minh họa thường dùng, nhưng có thể cần ngoại lệ hoặc điều chỉnh theo bối cảnh; không được coi là công thức phổ quát cho mọi mô hình phân loại.
+Convert a vector into a **single aggregate label** only via an organizationally approved rule. Taking the maximum level is a common illustrative rule, yet exceptions or contextual adjustments may apply; never treat it as a universal formula for every classification model.
 
-## 4. Các nhóm hệ quả để làm bằng chứng
+## 4. Consequence categories as evidence
 
-Một quyết định có trách nhiệm nên xét **nhiều góc độ ảnh hưởng**. Các nhóm sau là gợi ý để tổ chức thiết kế rubric:
+Responsible decisions examine **multiple angles of impact**. The categories below offer a rubric design template:
 
-| Nhóm hậu quả | Câu hỏi đánh giá | Ví dụ tình huống |
+| Consequence group | Assessment questions | Example scenario |
 |---|---|---|
-| **Con người và quyền riêng tư** | Dữ liệu lộ hoặc sai gây hại, phân biệt đối xử, lừa đảo hay nguy cơ an toàn không? | Lộ lịch sử di chuyển, địa chỉ, thông tin liên hệ |
-| **Hoạt động dịch vụ** | Khách hàng hoặc quy trình trọng yếu bị gián đoạn mức nào? | Không thể giao đơn hoặc xử lý yêu cầu trong giờ cao điểm |
-| **Tài chính** | Có phát sinh giao dịch sai, thất thoát, gian lận hoặc chi phí khắc phục lớn không? | Thay đổi sai tổng tiền hoặc người thụ hưởng |
-| **Pháp lý và cam kết** | Có nguy cơ không đáp ứng nghĩa vụ bảo mật, hồ sơ, hợp đồng hoặc quyền dữ liệu không? | Chia sẻ dữ liệu ngoài mục đích được duyệt |
-| **Uy tín và lòng tin** | Sự cố làm mất lòng tin hoặc khả năng hợp tác ở mức nào? | Công bố trái phép một tập dữ liệu khách hàng |
-| **An toàn và sức khỏe** | Dữ liệu sai/mất có thể gây hại trực tiếp tới con người không? | Thông số vận hành ảnh hưởng hệ thống an toàn |
-| **Thông tin chiến lược** | Lộ hoặc sửa dữ liệu làm mất lợi thế, bí quyết hoặc kế hoạch quan trọng không? | Lộ kế hoạch kinh doanh trước công bố |
-| **Tác động dây chuyền** | Tài sản là đầu vào của bao nhiêu hệ thống hoặc quyết định? | Thay sai trạng thái tài khoản gây lệch nhiều dịch vụ |
+| **People and privacy** | Does leaked or wrong data cause harm, discrimination, fraud, or safety risk? | Exposing travel history, addresses, contacts |
+| **Service operations** | How badly are customers or core workflows disrupted? | Unable to deliver orders or process requests at peak |
+| **Financial** | Does it trigger wrong transactions, losses, fraud, or major recovery costs? | Wrongly altering payout totals or beneficiaries |
+| **Legal and commitments** | Risk of failing security, recordkeeping, contract, or data-rights duties? | Sharing data outside approved purposes |
+| **Reputation and trust** | How severely does the event erode trust or partnership viability? | Unauthorized publication of a customer dataset |
+| **Safety and health** | Could wrong/missing data directly harm human beings? | Operational params impacting safety systems |
+| **Strategic information** | Does exposure/tampering forfeit competitive edge, know-how, or key plans? | Pre-release leak of business plans |
+| **Cascading impact** | How many systems or decisions consume this asset as input? | Wrong account status skewing multiple services |
 
-Mỗi nhóm cần được định nghĩa bằng **ngưỡng hoặc mô tả được chấp nhận trong tổ chức**. Không nên dùng cùng một ngưỡng doanh thu cho đơn vị nhỏ và nền tảng quy mô quốc gia mà không hiệu chỉnh.
+Each group requires **thresholds or descriptions accepted within the organization**. Never apply identical revenue thresholds to a small team and a national platform without calibration.
 
-### 4.1. Kết quả khác nhau khi điều kiện khác nhau
+### 4.1. Different outcomes under different conditions
 
-Hậu quả cần dựa trên kịch bản **đủ cụ thể**. Ví dụ, cùng là “mất availability của bảng đơn hàng” nhưng:
+Consequences must rest on **sufficiently specific** scenarios. For example, all three are “loss of order table availability,” yet:
 
-- Mất bản copy của báo cáo không thiết yếu một giờ.
-- Mất database đơn hàng chính trong thời gian bán hàng cao điểm.
-- Mất bản ghi chứng từ khi cần đáp ứng một yêu cầu có thời hạn.
+- Losing a non-essential report copy for one hour.
+- Losing the primary orders database during peak shopping hours.
+- Losing voucher records when needed to satisfy a time-bound request.
 
-Ba kịch bản có hậu quả khác nhau. Ghi rõ tài sản, bối cảnh và giả định để người kiểm tra không nhầm các tình huống.
+Three scenarios yield three distinct consequences. Record asset, context, and assumptions so reviewers never conflate situations.
 
-### 4.2. Không cộng trừ các yếu tố bằng cảm giác
+### 4.2. Do not add or subtract factors by intuition
 
-Một bảng biểu điểm số có thể hữu ích để thảo luận nhưng không tự chứng minh tính đúng. Nếu đặt “pháp lý = 3, tài chính = 2, uy tín = 2” rồi cộng ra 7, cần có cơ sở về thang đo, trọng số và cách quy đổi.
+A point scorecard helps discussion yet never proves validity on its own. Assigning “legal = 3, financial = 2, reputation = 2” and summing to 7 requires sound scales, weights, and conversion rules.
 
-Trong bài học này, ưu tiên dùng **rubric định tính có ví dụ neo**. Nếu tổ chức có mô hình định lượng được phê duyệt thì dùng và kiểm chứng mô hình đó, không tự tạo một phương trình rồi xem như chuẩn ngành.
+This lesson prioritizes **qualitative rubrics with anchor examples**. If your organization uses an approved quantitative model, apply and validate that model rather than inventing an ad-hoc equation and calling it industry standard.
 
-## 5. Xây thang mức tác động nhất quán
+## 5. Building a consistent impact scale
 
-Một mô hình minh họa có bốn mức:
+An illustrative four-level model:
 
-- **L1 — Thấp (Low):** hậu quả hạn chế, có thể xử lý trong hoạt động thông thường; ít ảnh hưởng ngoài phạm vi nhỏ.
-- **L2 — Trung bình (Moderate):** ảnh hưởng đáng kể tới một nhóm người hoặc quy trình; cần điều phối khắc phục, có tổn thất hoặc gián đoạn không nhỏ.
-- **L3 — Cao (High):** hậu quả nghiêm trọng tới nhiều người, hoạt động trọng yếu, nghĩa vụ lớn hoặc niềm tin; cần phản ứng và nguồn lực đáng kể.
-- **L4 — Rất cao/Cực kỳ nghiêm trọng (Critical):** hậu quả đặc biệt nghiêm trọng, trên diện rộng hoặc khó phục hồi, có thể liên quan an toàn, hoạt động cốt lõi hay ảnh hưởng lâu dài.
+- **L1 — Low:** limited consequences manageable within routine operations; minimal effect beyond a narrow scope.
+- **L2 — Moderate:** noticeable impact on a group of people or workflow; requires coordinated remediation with meaningful loss or disruption.
+- **L3 — High:** serious consequences for many people, critical workflows, major obligations, or trust; requires substantial response and resources.
+- **L4 — Very high / Critical:** exceptionally grave, widespread, or hard-to-reverse consequences, potentially touching safety, core operations, or lasting harm.
 
-Đây là **thang đào tạo**, không phải một chuẩn áp dụng bắt buộc. Tổ chức có thể dùng ba mức Low/Moderate/High, hoặc bộ nhãn khác. Không tự suy số tiền, số người hay thời gian gián đoạn cố định cho mỗi mức nếu chưa có tiêu chí được phê duyệt.
+This is a **training scale**, not a mandatory standard. Organizations may use three levels (Low/Moderate/High) or different labels. Never invent fixed dollar amounts, headcounts, or outage durations per tier without approved organizational criteria.
 
-### 5.1. Bảng rubric khởi tạo
+### 5.1. Starter rubric table
 
-| Tiêu chí | L1 — Thấp | L2 — Trung bình | L3 — Cao | L4 — Rất cao |
+| Criterion | L1 — Low | L2 — Moderate | L3 — High | L4 — Critical |
 |---|---|---|---|---|
-| **Ảnh hưởng tới con người** | Bất tiện hạn chế, có khả năng xử lý | Bất lợi đáng kể cho nhóm xác định | Thiệt hại nghiêm trọng hoặc phạm vi lớn | Hậu quả đặc biệt nghiêm trọng, khó đảo ngược |
-| **Hoạt động** | Gián đoạn nhỏ, có phương án thay thế | Một quy trình chính bị suy giảm đáng kể | Hoạt động quan trọng bị đình trệ lớn | Khả năng cung cấp dịch vụ cốt lõi bị đe dọa |
-| **Tài chính** | Tổn thất trong ngưỡng nhỏ đã phê duyệt | Vượt ngưỡng xử lý thường ngày | Tổn thất lớn theo tiêu chí tổ chức | Tổn thất đặc biệt lớn |
-| **Nghĩa vụ/pháp lý** | Ảnh hưởng hạn chế, xử lý đơn giản | Cần xem xét và khắc phục có cấu trúc | Khả năng vi phạm nghĩa vụ quan trọng | Hậu quả pháp lý/khắc phục đặc biệt nghiêm trọng |
-| **Uy tín** | Suy giảm trong phạm vi hẹp | Tác động rõ tới nhóm liên quan | Ảnh hưởng đáng kể tới lòng tin | Ảnh hưởng kéo dài, diện rộng |
-| **Khả năng phục hồi** | Khắc phục bằng quy trình thường | Cần điều phối và thời gian đáng kể | Khắc phục phức tạp, gián đoạn kéo dài | Khó đảo ngược hoặc mất khả năng phục hồi ở phạm vi lớn |
+| **Impact on people** | Limited, manageable inconvenience | Noticeable disadvantage to a defined group | Serious harm or wide scope | Grave, hard-to-reverse consequences |
+| **Operations** | Minor disruption, workarounds exist | A primary workflow noticeably degraded | Major halt to critical operations | Core service viability threatened |
+| **Financial** | Loss within small approved threshold | Exceeds routine handling threshold | Large loss per org criteria | Exceptionally large loss |
+| **Obligations/legal** | Limited impact, simple handling | Requires structured review and fix | Likely breach of major obligations | Grave legal/remediation consequences |
+| **Reputation** | Narrowly scoped trust dip | Clear impact on direct stakeholders | Significant erosion of trust | Prolonged, widespread damage |
+| **Recoverability** | Fixed via routine process | Requires notable coordination and time | Complex recovery, prolonged outage | Hard to reverse or unrecoverable at scale |
 
-Khi dùng rubric, phải mô tả **kịch bản**. Một tài sản không tự thuộc L4 chỉ vì có một từ khóa “sức khỏe”, “thanh toán” hoặc “bí mật”. Ngược lại, một tài sản không được hạ xuống L1 chỉ vì hiện tại ít người biết đến.
+When applying a rubric, describe the **scenario**. An asset does not automatically land in L4 just because it contains keywords like “health,” “payment,” or “secret.” Equally, do not drop an asset to L1 merely because few people currently know about it.
 
-### 5.2. Neo mức bằng ví dụ có kiểm soát
+### 5.2. Anchor levels with controlled examples
 
-Mỗi mức nên có ví dụ nội bộ đã được duyệt, chẳng hạn:
+Each level should have approved internal anchors, such as:
 
-- Một bản ghi công bố công khai có C thấp khi bị đọc trái phép vì việc đọc không tạo thêm hậu quả bảo mật đáng kể.
-- Một tập thông tin liên hệ giới hạn có thể gây ảnh hưởng rõ khi lộ và cần đánh giá theo số lượng người.
-- Một khóa cho phép truy cập nhiều hệ thống có thể gây hậu quả nghiêm trọng dù chỉ là một giá trị.
-- Một tệp cấu hình điều khiển quy trình quan trọng có thể có I hoặc A cao hơn C.
+- A publicly released record has low C impact on unauthorized reads because reading creates no added security fallout.
+- A bounded set of contact details can cause clear harm on leak and warrants scoping by subject count.
+- A key granting access across systems can cause severe harm even as a single value.
+- A config file controlling a critical workflow can have higher I or A than C.
 
-Ví dụ neo nên được hiệu chỉnh theo lĩnh vực, quy mô và mức chấp nhận hậu quả của tổ chức; không biến nó thành luật tuyệt đối.
+Anchor examples should be calibrated to the organization's sector, size, and risk appetite—never turned into rigid dogma.
 
-## 6. Đơn vị ra quyết định: trường, tập dữ liệu hay hệ thống?
+## 6. Unit of decision: field, dataset, or system?
 
-Mức tác động phụ thuộc **đơn vị được đánh giá**. Một trường đơn lẻ, một bản ghi, toàn bộ database và một export tích lũy có thể tạo hậu quả khác nhau.
+Impact levels depend on **the unit evaluated**. A single field, one record, the entire database, and an accumulated export produce different consequences.
 
-| Đơn vị | Điểm cần lưu ý | Lỗi thường gặp |
+| Unit | Points to check | Common mistake |
 |---|---|---|
-| **Field** | Giá trị có trực tiếp nhạy cảm hoặc ảnh hưởng quyết định? | Xem mã tham chiếu đơn lẻ mà bỏ qua bảng liên kết |
-| **Record** | Sự kết hợp trường tiết lộ hoặc quyết định điều gì? | Chỉ gắn nhãn theo trường có tên rõ ràng |
-| **Dataset/table** | Quy mô, thời gian bao phủ và khả năng truy vấn hàng loạt? | Coi một triệu bản ghi như một bản ghi |
-| **Export/report** | Đầu ra gồm trường nào, tập con nào, còn nhận diện được không? | Mặc định báo cáo tổng hợp luôn Public |
-| **Log/event** | Có payload, token, mã định danh, URL và dữ liệu gián tiếp? | Coi mọi log là “Internal” |
-| **Backup/snapshot** | Chứa bao nhiêu tập, quyền restore và khả năng truy xuất dữ liệu? | Giả định backup mã hóa thì impact thấp |
-| **System/service** | Tác động phụ thuộc, mức gián đoạn và dữ liệu kết hợp? | Gán một mức cho toàn hệ thống rồi bỏ qua kiểm soát field |
-| **Dữ liệu dẫn xuất** | Có khả năng liên kết, giải token, suy ngược hay xác định cá nhân? | Hạ nhãn chỉ vì đã hash hoặc bỏ tên |
+| **Field** | Is the value directly sensitive or decision-critical? | Inspecting a standalone reference ID while ignoring lookup tables |
+| **Record** | What does the field combination reveal or control? | Labeling solely from obviously named fields |
+| **Dataset/table** | Scale, historical span, bulk query capability? | Treating one million records like one record |
+| **Export/report** | Which fields, which subset, still identifiable? | Assuming summary reports are always Public |
+| **Log/event** | Payloads, tokens, identifiers, URLs, indirect details? | Treating all logs as “Internal” |
+| **Backup/snapshot** | How many sets included, restore rights, data extraction? | Assuming encrypted backups have low impact |
+| **System/service** | Dependency impact, disruption scope, joined data? | Giving the whole system one tier and skipping field controls |
+| **Derived data** | Linkable, detokenizable, inferable, or identifying? | Downgrading labels just for hashing or dropping names |
 
-Có thể gắn nhãn theo **tập dữ liệu đủ đồng nhất để quản trị**, nhưng phải mô tả rõ cấu phần khác mức để áp quyền và retention đúng. Ví dụ, một bảng đơn hàng có thông tin giao hàng cần xóa tương đối sớm và chứng từ cần giữ theo căn cứ khác. Việc ép mọi trường theo một thời hạn có thể dẫn đến giữ dư hoặc xóa thiếu.
+You may label a **sufficiently homogeneous dataset** for governance, while explicitly noting components with different tiers to get permissions and retention right. For instance, an orders table holds delivery info needing early deletion alongside vouchers needing retention under another basis. Forcing one duration across all fields risks over-retention or under-retention.
 
-### 6.1. Cơ chế phân loại kế thừa
+### 6.1. Inheritance mechanism
 
-Một bản sao giữ nguyên toàn bộ nội dung thường không được hạ mức impact chỉ vì nó nằm ở test, archive hoặc backup. Khi tạo bản dẫn xuất, có thể đánh giá lại nếu cấu trúc và khả năng suy ra thông tin thay đổi **thực chất**, không chỉ khi đổi định dạng.
+A verbatim copy does not drop in impact level merely by sitting in test, archive, or backup. When creating derived datasets, reassess only if structure and inference potential change **substantively**, not merely on format conversion.
 
-Tổ chức có thể có quy tắc “mức tổng hợp không thấp hơn trường nhạy cảm nhất” để tránh hạ nhãn tùy tiện. Đây là **quy tắc bảo thủ**, hữu ích cho nhiều trường hợp nhưng không thay thế đánh giá riêng đối với dữ liệu dẫn xuất đã giảm hoặc thay đổi hậu quả thực tế.
+An organization may enforce a conservative rule—“aggregate tier is no lower than the most sensitive field”—to prevent casual downgrades. That **conservative default** helps many cases, yet never substitutes for reassessing reduced or transformed derived data whose real consequences changed.
 
-### 6.2. Quy mô và liên kết có thể nâng hậu quả
+### 6.2. Scale and linkage can elevate consequences
 
-Ví dụ một sự kiện hỗ trợ:
+Example of a support event:
 
 ~~~text
 record:     user_ref=U-207; status=REQUEST_RECEIVED
-dataset:    hàng triệu sự kiện + thời điểm + địa điểm + lịch sử truy cập
-linkage:    bảng ánh xạ user_ref sang tài khoản thật
+dataset:    millions of events + timestamps + locations + access history
+linkage:    mapping table connecting user_ref to real accounts
 ~~~
 
-Một sự kiện riêng lẻ có thể cung cấp ít thông tin; tập tích lũy với bảng liên kết lại có thể tiết lộ hành vi cá nhân. Do đó, **số lượng bản ghi, chiều dài lịch sử, khả năng truy vấn và dữ liệu bổ trợ** là đầu vào quyết định mức impact.
+One isolated event reveals little; an accumulated set joined with a mapping table reveals personal behavior. Consequently, **record volume, history depth, queryability, and auxiliary tables** are decisive inputs to impact level.
 
-## 7. Thu thập bằng chứng trước khi chấm mức
+## 7. Gathering evidence before scoring
 
-Một phiếu đánh giá nên bắt đầu bằng **sự thật đã xác minh**, tách khỏi nhận định và giả định.
+An assessment sheet should start with **verified facts**, separated from judgments and assumptions.
 
-| Nhóm thông tin | Câu hỏi phải trả lời | Nguồn bằng chứng có thể dùng |
+| Info group | Questions to answer | Usable evidence sources |
 |---|---|---|
-| Định danh tài sản | Tập dữ liệu nào, owner nào, phiên bản nào? | Data inventory, schema, catalog |
-| Nội dung | Trường, loại dữ liệu, quan hệ và khả năng liên kết? | Data dictionary, mẫu schema không chứa dữ liệu thật |
-| Mục đích | Dùng cho nghiệp vụ/điều kiện nào? | Hồ sơ quyết định mục đích, quy trình nghiệp vụ |
-| Quy mô | Bao nhiêu bản ghi/người, bao lâu lịch sử, tăng thế nào? | Metadata đếm tổng, thống kê không định danh |
-| Nơi lưu | Database, cache, export, log, backup, test, SaaS nào? | Data map, lineage, cấu hình pipeline |
-| Quyền truy cập | Ai có quyền đọc, sửa, export, restore? | Ma trận IAM/RBAC, service account |
-| Phụ thuộc | Dữ liệu là đầu vào của quyết định hoặc dịch vụ gì? | Sơ đồ kiến trúc, runbook vận hành |
-| Nghĩa vụ | Luật, ngành, hợp đồng hoặc tiêu chuẩn nào cần xem? | Hồ sơ Legal/Privacy/Compliance |
-| Khả năng phục hồi | Có nguồn thay thế, đối soát, backup hoặc khôi phục không? | Quy trình backup, kết quả diễn tập |
-| Kịch bản hậu quả | Nếu C/I/A mất, ai bị ảnh hưởng và ảnh hưởng thế nào? | Thảo luận owner, chuyên gia nghiệp vụ, sự cố đã ghi nhận |
+| Asset identity | Which dataset, owner, version? | Data inventory, schemas, catalog |
+| Contents | Fields, data categories, relations, linkability? | Data dictionary, schema samples without real data |
+| Purpose | Which business workflows/conditions use it? | Purpose decisions, business workflow docs |
+| Scale | How many records/people, history length, growth rate? | Aggregate count metadata, non-identifying stats |
+| Storage locations | Which DBs, caches, exports, logs, backups, tests, SaaS? | Data maps, lineage, pipeline configs |
+| Access rights | Who can read, write, export, restore? | IAM/RBAC matrices, service accounts |
+| Dependencies | Which decisions or services consume this data? | Architecture diagrams, ops runbooks |
+| Obligations | Which laws, sector rules, contracts, or standards matter? | Legal/Privacy/Compliance records |
+| Recoverability | Are there alternate sources, reconciliation, backups, restores? | Backup procedures, drill results |
+| Consequence scenarios | If C/I/A is lost, who suffers and how? | Owner/SME discussions, logged past incidents |
 
-Không nên đưa **mẫu dữ liệu thật** vào phiếu chỉ để làm bằng chứng rằng có trường nhạy cảm. Dùng tên trường, schema, số liệu tổng hợp và tham chiếu đến tài liệu được phân quyền.
+Avoid pasting **real data samples** into sheets solely to prove sensitive fields exist. Use field names, schemas, aggregate counts, and links to permissioned docs.
 
-### 7.1. Phân biệt bằng chứng với giả định
+### 7.1. Separating evidence from assumptions
 
-Ví dụ:
+Example:
 
-- **Bằng chứng:** bảng chứa trường địa chỉ và có khoảng hai triệu dòng theo metadata thống kê tại ngày kiểm tra.
-- **Giả định:** toàn bộ dòng đều thuộc cá nhân khác nhau và tất cả còn hoạt động.
-- **Kịch bản:** bên không được phép tải toàn bộ bảng và ghép với định danh từ nguồn khác.
-- **Kết luận:** C có thể cao vì tác động đến số lượng người lớn, nhưng cần rà soát điều kiện liên kết và phạm vi thực tế.
+- **Evidence:** table has an address field and roughly two million rows per catalog metadata on the check date.
+- **Assumption:** every row belongs to a distinct individual and all are currently active.
+- **Scenario:** unauthorized party downloads the full table and joins with identifiers from another source.
+- **Conclusion:** C may be high due to affecting many people, though linkage conditions and actual scope need review.
 
-Ghi rõ điểm chưa chắc chắn. Nếu quyết định đang dựa vào một giả định quan trọng, phải có người chịu trách nhiệm xác minh và mốc rà soát thay vì coi đó là sự thật.
+Explicitly flag uncertainties. When a decision rests on a major assumption, assign a verification owner and review date rather than treating it as fact.
 
-## 8. Quy trình ra quyết định mức tác động
+## 8. Impact level decision workflow
 
 ~~~mermaid
 flowchart TD
-    A["Định danh tài sản và phạm vi đánh giá"] --> B["Thu thập metadata, mục đích, người nhận, quy mô"]
-    B --> C["Xây kịch bản mất C, I, A riêng"]
-    C --> D["Mô tả hậu quả với con người, nghiệp vụ, nghĩa vụ"]
-    D --> E["Đối chiếu rubric và ví dụ neo"]
-    E --> F{"Bằng chứng có đủ và nhất quán?"}
-    F -->|Không| G["Ghi giả định, bảo vệ tạm, yêu cầu bổ sung"]
+    A["Identify asset and assessment scope"] --> B["Gather metadata, purpose, recipients, scale"]
+    B --> C["Build separate C, I, A loss scenarios"]
+    C --> D["Describe consequences to people, ops, obligations"]
+    D --> E["Compare against rubric and anchor examples"]
+    E --> F{"Evidence sufficient and consistent?"}
+    F -->|No| G["Log assumptions, apply cautious interim protection, request info"]
     G --> B
-    F -->|Có| H["Đề xuất C/I/A + lý do cho từng mức"]
-    H --> I["Rà soát chéo và phê duyệt theo thẩm quyền"]
-    I --> J{"Có bất đồng hoặc ngoại lệ?"}
-    J -->|Có| K["Escalate, ghi quyết định và thời hạn rà soát"]
+    F -->|Yes| H["Propose C/I/A + rationale per tier"]
+    H --> I["Cross-review and approve per authority"]
+    I --> J{"Disagreement or exception?"}
+    J -->|Yes| K["Escalate, log decision and review deadline"]
     K --> I
-    J -->|Không| L["Ghi nhãn, policy, data map và bằng chứng"]
-    L --> M["Thực thi kiểm soát và kiểm thử"]
-    M --> N["Rà soát khi nội dung, quy mô hoặc mục đích thay đổi"]
+    J -->|No| L["Record labels, policy, data map, and evidence"]
+    L --> M["Implement controls and test"]
+    M --> N["Reassess when content, scale, or purpose changes"]
 ~~~
 
-### Bước 1 — Đóng khung phạm vi
+### Step 1 — Frame the scope
 
-Ghi tài sản nào được quyết định, phiên bản, dataset gồm nhóm trường nào, môi trường và trường hợp sử dụng. Nếu chỉ đánh giá API phản hồi từng đơn, không thể áp kết luận trực tiếp cho full database hoặc bản export hàng loạt.
+Document which asset is being decided, version, dataset field group, environment, and usage case. Assessing an API returning single orders cannot be applied directly to the full database or bulk exports.
 
-### Bước 2 — Chọn kịch bản đủ rõ
+### Step 2 — Pick clear scenarios
 
-Ví dụ với dataset giao hàng:
+Example for a delivery dataset:
 
-- **C:** người trái quyền lấy được danh sách tên, số điện thoại và địa chỉ.
-- **I:** địa chỉ hoặc người nhận bị thay sai, gây giao nhầm.
-- **A:** nhân viên giao nhận không truy cập được dữ liệu trong thời gian vận hành.
+- **C:** unauthorized actor obtains names, phone numbers, and addresses.
+- **I:** address or recipient is wrongly altered, causing misdelivery.
+- **A:** couriers cannot access delivery details during operating hours.
 
-Không dùng câu quá chung như “bị hack” vì không chỉ rõ thuộc tính bị ảnh hưởng và hậu quả.
+Avoid vague phrases like “gets hacked” that obscure which property breaks and what consequences follow.
 
-### Bước 3 — Mô tả hậu quả theo bối cảnh
+### Step 3 — Describe consequences in context
 
-Với từng kịch bản, đánh giá đối tượng bị ảnh hưởng, khả năng khắc phục, thời gian, quy mô, tính nhạy cảm và phụ thuộc hệ thống. Có thể nhận hậu quả khác nhau theo trường hợp tấn công một bản ghi, nhiều bản ghi hoặc tập tích lũy; định nghĩa kịch bản dùng trong quyết định.
+For each scenario, assess affected parties, recoverability, timing, scale, sensitivity, and system dependencies. Attacking one record, multiple records, or an accumulated store yields different consequences; state which scenario the decision covers.
 
-### Bước 4 — Gán mức cho từng chiều
+### Step 4 — Assign levels per dimension
 
-Tra rubric của tổ chức và ghi lý do tại sao hậu quả đáp ứng mức L2 chứ không phải L1, hoặc mức L3 chứ không phải L4. Nếu có hai mức phù hợp, ghi bất định và đề xuất bảo thủ theo quy trình, sau đó xin xác minh.
+Check the organizational rubric and state why consequences fit L2 rather than L1, or L3 rather than L4. If two tiers seem plausible, record uncertainty, apply a conservative interim proposal per workflow, and seek verification.
 
-### Bước 5 — Rà soát chéo và phê duyệt
+### Step 5 — Cross-review and approve
 
-Data owner cung cấp hiểu biết nghiệp vụ và chịu trách nhiệm quyết định phân loại theo thẩm quyền; Security/Privacy và chuyên gia vận hành tham vấn hoặc đồng phê duyệt tùy mô hình tổ chức; custodian xác minh dữ liệu có mặt ở đâu và khả năng triển khai.
+Data owners bring business understanding and approve classification within authority; Security/Privacy and ops SMEs consult or co-approve depending on org model; custodians verify where data lives and feasibility of controls.
 
-### Bước 6 — Thực thi và xác nhận
+### Step 6 — Enforce and verify
 
-Gắn kết quả vào catalog, nhãn, IAM, API, pipeline, logging, backup và quy trình xử lý vòng đời. Một bản ghi classification được phê duyệt **không tự động chứng minh hệ thống đã tuân thủ**.
+Update catalogs, tags, IAM, APIs, pipelines, logging, backups, and lifecycle workflows. An approved classification record **does not by itself prove the system complies**.
 
-### Bước 7 — Rà soát lại
+### Step 7 — Reassess
 
-Khi tăng số lượng dữ liệu, thêm trường, đổi bên nhận, ghép dataset, mở export, di chuyển môi trường hoặc dùng dữ liệu cho tác vụ mới, phải xét liệu tác động đã thay đổi không.
+When data volume grows, fields are added, recipients change, datasets join, exports open, environments shift, or new tasks use the data, check whether impact changed.
 
-## 9. Quy tắc tổng hợp mức tác động
+## 9. Rules for aggregating impact levels
 
-Một tổ chức có thể cần nhãn tổng hợp như **Restricted** hoặc **High**, nhưng không nên bỏ vector C/I/A.
+An organization may need a single headline label like **Restricted** or **High**, yet should retain the C/I/A vector.
 
-Ví dụ mô hình nội bộ sử dụng số thứ tự L1–L4:
+Example internal model using ordinal levels L1–L4:
 
 ~~~text
 C = L3, I = L2, A = L1
-aggregate_impact = L3   # nếu chính sách được duyệt dùng quy tắc lấy mức cao nhất
+aggregate_impact = L3   # if approved policy uses the high-watermark (max) rule
 ~~~
 
-Quy tắc **lấy mức cao nhất** giúp tránh chọn mức thấp hơn một hậu quả nghiêm trọng, nhưng không mô tả hết yêu cầu xử lý. Một tài sản C thấp, I cao cần hạn chế quyền sửa và bảo đảm toàn vẹn; không nhất thiết cần cấm mọi người đọc.
+The **max rule** prevents burying a severe consequence under lower scores, though it does not describe full handling needs. A low-C, high-I asset needs tight write locks and integrity verification rather than banning everyone from reading.
 
-Một mô hình khác có thể dùng **các profile điều khiển riêng** cho C/I/A mà không cần quy về duy nhất một cấp. Khi có nhãn tổng hợp, cần ghi **phiên bản quy tắc chuyển đổi** để các quyết định từ những nhóm khác nhau có thể so sánh.
+Another model may apply **distinct control profiles** for C/I/A without collapsing to one tier. Whenever an aggregate label exists, record the **rollup rule version** so decisions across teams remain comparable.
 
-### 9.1. Không lấy giá trị trung bình
+### 9.1. Do not average ratings
 
-Nếu C = L4, I = L1, A = L1, trung bình số học sẽ làm yếu đi một thuộc tính rất nghiêm trọng. Trừ khi mô hình định lượng được đánh giá và phê duyệt có lý do cụ thể, không dùng trung bình của nhãn thứ bậc để hạ mức.
+If C = L4, I = L1, A = L1, an arithmetic mean dilutes a critical property. Unless a vetted quantitative model explicitly justifies otherwise, never average ordinal tiers to lower a rating.
 
-### 9.2. Không cộng dồn tác động từ các kịch bản không liên quan
+### 9.2. Do not sum impacts from unrelated scenarios
 
-Nếu một phần dataset có I cao vì điều khiển nghiệp vụ, còn một phần khác có C cao vì chứa dữ liệu định danh, cần xem **ai có thể truy cập từng phần** và chính sách nào áp dụng. Nhãn tổng hợp có thể bảo vệ cả dataset, nhưng API và retention theo trường vẫn cần được xác định riêng để tránh giữ dư hoặc cấp sai quyền.
+If one portion of a dataset has high I due to business controls while another has high C due to identifiers, examine **who accesses each portion** and which policies govern. A dataset-level label protects the whole store, yet field-level APIs and retention still need separate rules to avoid over-retention or wrong permissions.
 
-### 9.3. Kết luận phải có lý do ngắn, cụ thể
+### 9.3. Conclusions need brief, concrete rationales
 
-Thay vì:
+Instead of:
 
 ~~~text
 classification = high
 reason = sensitive data
 ~~~
 
-Nên ghi:
+Write:
 
 ~~~text
 confidentiality = high
@@ -344,274 +344,274 @@ reason = temporary outage disrupts delivery but manual fallback exists
 decision_scope = full production delivery_contact dataset
 ~~~
 
-Những từ high và moderate là kết quả minh họa, **không phải kết luận thực tế cho một hệ thống được chỉ định**.
+Terms like high and moderate here are illustrative outputs, **not real findings for a named system**.
 
-## 10. Ví dụ ra quyết định với một hệ thống đơn hàng
+## 10. Decision example for an order system
 
-Giả sử một nền tảng bán hàng có các tài sản:
+Suppose a commerce platform holds these assets:
 
-1. Danh mục sản phẩm và giá đã công bố.
-2. Số điện thoại và địa chỉ của một người nhận.
-3. Kho lịch sử giao hàng của nhiều người trong thời gian dài.
-4. Mã token phục vụ tích hợp với đối tác.
-5. Bảng tổng doanh số theo ngày và sản phẩm.
-6. Log truy cập dịch vụ đơn hàng.
-7. Backup của toàn bộ cơ sở dữ liệu.
+1. Published product catalog and prices.
+2. Phone number and address of a single recipient.
+3. Large long-term store of delivery histories for many people.
+4. Integration token for partner APIs.
+5. Daily sales total table by date and product.
+6. Order service access logs.
+7. Full database backups.
 
-Bảng sau là **bài tập minh họa**, dùng thang L1–L4 đã giới thiệu. Độ đúng phụ thuộc bối cảnh thật và rubric được duyệt.
+The table below is an **illustrative exercise** using the L1–L4 scale. Accuracy depends on live context and an approved rubric.
 
-| Tài sản | C | I | A | Lý do tiêu biểu |
+| Asset | C | I | A | Representative rationale |
 |---|---|---|---|---|
-| Giá niêm yết công khai | L1 | L3 | L2 | Ai cũng được đọc; sửa sai giá có thể gây ảnh hưởng lớn |
-| Liên hệ của một đơn đang giao | L2 | L2 | L2 | Lộ thông tin, giao nhầm hoặc gián đoạn giao nhận |
-| Kho liên hệ và lịch sử giao hàng quy mô lớn | L3 | L3 | L2–L3 tùy phụ thuộc | Quy mô, dữ liệu hành vi và hoạt động xuyên dịch vụ |
-| Token có quyền tạo/sửa vận đơn hàng loạt | L3–L4 tùy scope | L3–L4 | L2 | Lộ token có thể tạo khả năng thao tác trái phép |
-| Báo cáo tổng doanh số đã kiểm tra suy ngược | L1–L2 | L2–L3 | L1–L2 | C phụ thuộc khả năng nhận diện; I ảnh hưởng quyết định |
-| Log chỉ ghi mã tham chiếu | L1–L2 hoặc cao hơn theo nội dung | L2 | L1–L2 | Có thể liên kết mã với người, cần bảo vệ tính tin cậy |
-| Backup toàn database | Theo nội dung và quy mô, có thể L3–L4 | L3 | Tùy yêu cầu phục hồi | Bản sao lớn, quyền restore và nguy cơ tái xuất dữ liệu |
+| Public price list | L1 | L3 | L2 | Anyone can read; wrong price edits cause major harm |
+| Contact info for one active order | L2 | L2 | L2 | Exposure, misdelivery, or delivery disruption |
+| Large contact and delivery history store | L3 | L3 | L2–L3 by dependency | Scale, behavioral data, cross-service dependency |
+| Token with bulk label edit/create rights | L3–L4 by scope | L3–L4 | L2 | Token exposure enables unauthorized operations |
+| Total sales report checked for inference | L1–L2 | L2–L3 | L1–L2 | C depends on re-identifiability; I affects decisions |
+| Logs recording reference IDs only | L1–L2 or higher by content | L2 | L1–L2 | IDs may link to people; reliability needs protection |
+| Full database backups | Content/scale-dependent, potentially L3–L4 | L3 | Per recovery needs | Large copies, restore rights, risk of data resurrection |
 
-Dấu L2–L3 biểu thị **cần thêm thông tin**, không phải giá trị classification hợp lệ nếu hệ thống yêu cầu một mức duy nhất. Sau khi thu thập đủ bằng chứng, người có thẩm quyền phải chọn mức hoặc áp biện pháp tạm theo quy trình.
+Ranges like L2–L3 signal **more info is needed**, not a valid final classification when systems require one tier. After gathering evidence, authorized leads must pick a tier or apply interim safeguards per procedure.
 
-### 10.1. Chi tiết trường hợp token tích hợp
+### 10.1. Deep dive: integration tokens
 
-Một token chỉ dài vài chục ký tự không nhất thiết là tài sản ít tác động. Nếu token có quyền đọc toàn bộ đơn hàng hoặc sửa địa chỉ giao nhận, hậu quả mất bí mật của token có thể tương đương với hậu quả mất quyền kiểm soát các dữ liệu mà nó cho phép truy cập.
+A token only dozens of characters long is not low-impact. If it can read all orders or alter delivery addresses, losing confidentiality of the token equates to losing control over the data it reaches.
 
-Cần đánh giá:
+Evaluate:
 
-- Quyền thực tế: đọc, ghi, tạo, xóa, export?
-- Phạm vi: một đối tác/một tenant hay toàn hệ thống?
-- Hạn sử dụng, khả năng thu hồi và phân chia quyền?
-- Có thể giám sát, phát hiện, vô hiệu hóa và khôi phục tác động không?
+- Effective permissions: read, write, create, delete, export?
+- Scope: one partner/tenant or system-wide?
+- Expiry, revocability, and privilege segmentation?
+- Can abuse be monitored, detected, revoked, and undone?
 
-**Kiểm soát quyền ít nhất** giúp giảm tác động dây chuyền của một token, nhưng khi quyết định impact phải nêu rõ kịch bản và phạm vi token đang được đánh giá; không chỉ ghi “token đã mã hóa”.
+**Least privilege** shrinks a token's blast radius, yet when deciding impact, state the scenario and scope evaluated—never just write “token encrypted.”
 
-### 10.2. Chi tiết trường hợp báo cáo tổng hợp
+### 10.2. Deep dive: summary reports
 
-Một báo cáo không chứa tên có thể vẫn cho phép nhận diện khi nhóm rất nhỏ, ví dụ thống kê của một nhóm chỉ có một người ở một địa điểm hoặc thời điểm hiếm. Quyết định mức C cần xem bối cảnh công bố và dữ liệu phụ của người nhận.
+A nameless report can still identify individuals when cells are tiny—for example, counting a health status where one rare location/time holds one person. C decisions must factor release context and recipients' auxiliary data.
 
-Ngược lại, báo cáo được tổng hợp đủ mức, có kiểm tra suy ngược phù hợp và không còn khả năng liên kết đáng kể có thể có C thấp hơn tập gốc. **Đây là quyết định lại dựa trên bằng chứng**, không phải tính chất tự động của mọi truy vấn GROUP BY.
+Conversely, a properly aggregated report vetted against inference with negligible linkability can score lower C than the source. **That is an evidence-backed reassessment**, not an automatic property of every GROUP BY query.
 
-## 11. Trường hợp impact thay đổi theo bối cảnh
+## 11. When impact shifts with context
 
-### 11.1. Từ một record đến toàn bộ dữ liệu
+### 11.1. From one record to the full dataset
 
-Rò rỉ một địa chỉ giao hàng có thể gây ảnh hưởng đáng kể; rò rỉ hàng triệu địa chỉ kèm lịch sử giao nhận có thể làm hậu quả lớn hơn do quy mô và khả năng suy ra hành vi.
+Leaking one shipping address causes noticeable harm; leaking millions of addresses with delivery history multiplies harm via scale and behavioral inference.
 
-Nhưng không nhân mức impact theo số dòng một cách máy móc. Đánh giá cần xét dữ liệu có trùng lặp, thực sự gắn với bao nhiêu chủ thể, phạm vi quan hệ và khả năng sử dụng dữ liệu bị lộ.
+Yet never multiply impact mechanically by row count. Account for duplicates, true unique-subject count, relationship span, and exploitability of exposed data.
 
-### 11.2. Khi thêm trường dữ liệu
+### 11.2. Adding new fields
 
-Một bảng ban đầu chỉ có mã đơn và trạng thái. Sau đó hệ thống thêm số điện thoại, ghi chú giao hàng tự do và vị trí giao nhận. Mức C có thể thay đổi vì nội dung mới; mức I có thể thay đổi nếu trường mới tác động quyết định giao hàng.
+A table initially holds only order ID and status. Later, phone numbers, free-text delivery notes, and drop-off coordinates are added. C may rise due to new contents; I may rise if new fields steer fulfillment decisions.
 
-Sự kiện này phải kích hoạt cập nhật **data inventory, data map, ma trận quyền, masking và retention**, không chỉ đổi nhãn trên database.
+This event must trigger updating **data inventory, data map, permission matrices, masking, and retention**—not merely flipping a database tag.
 
-### 11.3. Khi ghép tập dữ liệu
+### 11.3. Joining datasets
 
-Một bảng mã khách và một bảng lịch sử hoạt động có thể ít trực tiếp định danh nếu xét riêng. Khi ghép với bảng ánh xạ, tập mới có thể tiết lộ hành vi ở mức cá nhân.
+A customer-ID table and an activity-history table may seem weakly identifying alone. Joined with a mapping table, the combined set reveals individual behavior.
 
-Decision record nên ghi **liên kết nào tồn tại hoặc có thể thực hiện hợp lý**, bởi ai và trên hệ thống nào. Không giả định hash hoặc token luôn ngăn liên kết.
+Decision records should document **which links exist or are reasonably feasible**, by whom, and on which systems. Never assume hashes or tokens always block linkage.
 
-### 11.4. Khi đổi môi trường hoặc người nhận
+### 11.4. Changing environments or recipients
 
-Sao chép production sang test không tự giảm tác động. Thêm đối tác có quyền tải hàng loạt có thể làm thay đổi quy mô kịch bản lộ dữ liệu và độ tin cậy của ranh giới chia sẻ. Impact cần được đánh giá cho **bản sao và luồng cụ thể**, đồng thời các kiểm soát mới phải được thực thi.
+Copying production to test does not lower impact. Adding a partner with bulk download access shifts leak scale and sharing boundary reliability. Assess impact for the **concrete copy and flow**, and enforce matching controls.
 
-### 11.5. Khi mục đích và retention thay đổi
+### 11.5. Shifting purpose and retention
 
-Giữ lịch sử giao hàng nhiều năm có thể tạo tập hành vi phong phú hơn so với chỉ giữ dữ liệu một giao dịch. Vì thế, thay đổi thời hạn lưu hoặc tạo archive mới cần xem lại **quy mô tích lũy, khả năng kết hợp và các bản sao**.
+Keeping years of delivery history builds a far richer behavioral set than holding single-transaction data. Extending retention or opening new archives therefore warrants checking **accumulated scale, combinability, and copies**.
 
-Không suy ra “dữ liệu High luôn giữ ngắn” hoặc “dữ liệu Low được giữ mãi”. Retention phụ thuộc mục đích và nghĩa vụ, còn nhãn impact điều chỉnh mức bảo vệ trong thời gian cần giữ.
+Never infer “High always deletes short” or “Low stays forever.” Retention depends on purpose and obligations, while impact level governs protection during that retention period.
 
-## 12. Ai ra quyết định và ai chịu trách nhiệm?
+## 12. Who decides and who is accountable?
 
-Một quyết định có thể xuất phát từ nhóm kỹ thuật nhưng không nên chỉ dựa vào quyền quản trị hệ thống. Các vai trò thường gồm:
+Decisions can start in engineering yet must not rely solely on sysadmin judgment. Typical roles include:
 
-| Vai trò | Trách nhiệm đối với impact level decision |
+| Role | Responsibility for impact level decision |
 |---|---|
-| **Data owner** | Xác định mục đích, hậu quả nghiệp vụ, nhóm bị ảnh hưởng và quyết định/phê duyệt theo thẩm quyền |
-| **Data steward** | Hoàn thiện metadata, định nghĩa trường, phạm vi tài sản, bằng chứng về lineage và catalog |
-| **Data custodian** | Xác minh nơi dữ liệu tồn tại, quyền và điểm chia sẻ; triển khai kiểm soát theo quyết định |
-| **Security** | Hướng dẫn rubric, tình huống bảo mật, kiểm soát và rà soát chéo tính nhất quán |
-| **Privacy/Legal/Compliance** | Xác minh nghĩa vụ áp dụng, phạm vi người bị ảnh hưởng, yêu cầu về sử dụng và chia sẻ |
-| **Owner dịch vụ phụ thuộc** | Mô tả hậu quả toàn vẹn và sẵn sàng đối với quy trình, thời gian phục hồi |
-| **Bên nhận dữ liệu** | Cung cấp thông tin về nơi lưu, cách dùng, bản sao và các kiểm soát thuộc phạm vi trách nhiệm |
+| **Data owner** | Defines purpose, business consequences, affected groups, and decides/approves within authority |
+| **Data steward** | Completes metadata, field definitions, asset scope, lineage, and catalog evidence |
+| **Data custodian** | Verifies where data lives, permissions, sharing points; implements controls per decision |
+| **Security** | Guides rubrics, security scenarios, controls, and cross-checks consistency |
+| **Privacy/Legal/Compliance** | Verifies applicable obligations, affected-party scope, usage and sharing rules |
+| **Dependent service owner** | Describes integrity and availability fallout on workflows and recovery windows |
+| **Data recipient** | Supplies info on storage, usage, copies, and controls within their responsibility |
 
-Trong các tổ chức khác nhau, người **Accountable** cho phê duyệt mức impact có thể là Data owner hoặc một hội đồng phân loại. Điều quan trọng là thẩm quyền rõ, thống nhất và được lưu trong decision record.
+Depending on the organization, the **Accountable** approver may be the Data Owner or a classification board. What matters is clear, consistent authority recorded in the decision record.
 
-### 12.1. RACI minh họa
+### 12.1. Illustrative RACI
 
-| Hoạt động | Owner | Steward | Custodian | Security | Privacy/Legal |
+| Activity | Owner | Steward | Custodian | Security | Privacy/Legal |
 |---|---|---|---|---|---|
-| Chọn đối tượng và mục đích | A/R | R hỗ trợ metadata | C | C | C |
-| Thu thập bằng chứng nội dung và quy mô | A | R | R kỹ thuật | C | C |
-| Mô tả hậu quả nghiệp vụ | A/R | C | C | C | C |
-| Đối chiếu rubric C/I/A | A | C | C | R | C |
-| Xem xét nghĩa vụ đặc thù | C | I | C | C | A/R theo thẩm quyền |
-| Phê duyệt nhãn impact | A theo quy trình | I | C | C hoặc đồng phê duyệt | C |
-| Triển khai quyền/masking/log/backup | I | C | A/R kỹ thuật | C | C |
-| Kiểm chứng và rà soát lại | A | R catalog | R vận hành | R rà soát | C |
+| Select asset and purpose | A/R | R metadata support | C | C | C |
+| Gather content and scale evidence | A | R | R technical | C | C |
+| Describe business consequences | A/R | C | C | C | C |
+| Map against C/I/A rubric | A | C | C | R | C |
+| Review special obligations | C | I | C | C | A/R per authority |
+| Approve impact label | A per workflow | I | C | C or co-approve | C |
+| Implement IAM/masking/logs/backups | I | C | A/R technical | C | C |
+| Verify and reassess | A | R catalog | R operations | R review | C |
 
-A là người chịu trách nhiệm cuối cùng, R là người thực hiện, C là bên tham vấn, I là bên nhận thông tin. Đây là **bảng ví dụ**, không phải quy định pháp lý hay sơ đồ bắt buộc. Nếu hai nhóm cùng chịu A cho cùng quyết định, cần phân chia nhỏ hoặc làm rõ đầu mối cuối cùng.
+A = Accountable, R = Responsible, C = Consulted, I = Informed. This is an **example table**, not a legal rule or mandatory org chart. If two groups share A on one decision, split sub-tasks or clarify final sign-off.
 
-## 13. Khi bằng chứng chưa đủ hoặc có bất đồng
+## 13. When evidence is incomplete or stakeholders disagree
 
-Một chủ đề khó là các bên có thể không đồng ý:
+Parties frequently disagree:
 
-- Data owner xem một bảng là Low vì dữ liệu chỉ dùng nội bộ.
-- Security cho rằng High vì bảng chứa khóa liên kết tới toàn bộ khách hàng.
-- Custodian phát hiện có bản export tự động đến đối tác chưa được kiểm kê.
-- Privacy/Legal xác định nghĩa vụ xử lý cần được rà soát.
+- Data owner sees a table as Low because it is internal-only.
+- Security rates it High because it carries keys linking to all customers.
+- Custodian discovers an uninventoried automated export to a partner.
+- Privacy/Legal identifies processing obligations requiring review.
 
-Không nên “bỏ phiếu lấy trung bình”. Cần:
+Do not “vote and average.” Instead:
 
-1. Ghi **kịch bản** và phạm vi mà từng bên đang đánh giá.
-2. Chỉ ra sự thật được xác minh và những giả định còn thiếu.
-3. Đối chiếu định nghĩa của từng mức C/I/A trong rubric.
-4. Áp biện pháp tạm bảo vệ tương xứng khi chưa xác minh đủ theo quy trình.
-5. Chuyển quyết định lên người có thẩm quyền khi bất đồng ảnh hưởng chính sách.
-6. Ghi kết luận, lý do, ngày hiệu lực và điều kiện phải rà soát lại.
+1. Record the **scenario** and scope each party is evaluating.
+2. Separate verified facts from missing assumptions.
+3. Compare against exact C/I/A definitions in the rubric.
+4. Apply proportionate interim protections while evidence is missing per workflow.
+5. Escalate to proper authority when disagreements touch policy.
+6. Record decision, rationale, effective date, and mandatory reassessment trigger.
 
-### 13.1. Không dùng trạng thái “pending” để bỏ trống bảo vệ
+### 13.1. Do not use “pending” to leave data unprotected
 
-Nếu chưa xác định được số lượng người bị ảnh hưởng, nhưng biết dữ liệu chứa định danh và địa chỉ, không nên tạm công bố hoặc bỏ kiểm soát. Có thể đặt nhãn tạm thận trọng, giới hạn export và thời gian rà soát trong khi bổ sung bằng chứng.
+If affected headcount is unknown yet the dataset holds identifiers and addresses, do not publish openly or omit controls. Apply a cautious interim label, restrict exports, and set a review deadline while gathering evidence.
 
-Tuy nhiên, nhãn tạm không được trình bày như quyết định cuối cùng. Record nên phân biệt **recommended, approved, provisional, superseded** hoặc trạng thái tương đương được tổ chức định nghĩa.
+However, interim labels must never pose as final decisions. Records should distinguish **recommended, approved, provisional, superseded**, or equivalent organization-defined statuses.
 
-### 13.2. Ngoại lệ không phải hạ impact
+### 13.2. Exceptions are not impact downgrades
 
-Khi một hệ thống cũ chưa thể hỗ trợ yêu cầu bảo vệ mức High, cách giải quyết không phải sửa nhãn xuống Low để hệ thống “đạt tuân thủ”. Phải ghi **khoảng trống kiểm soát, rủi ro, biện pháp bù đắp, người phê duyệt ngoại lệ và thời hạn khắc phục** theo quy trình.
+When a legacy system cannot enforce High protections yet, the answer is not lowering the label to Low so the system “passes compliance.” Log **control gaps, risks, compensating controls, exception approvers, and remediation deadlines** per procedure.
 
-Impact phản ánh hậu quả; trạng thái triển khai kiểm soát là vấn đề khác.
+Impact reflects consequences; control implementation status is a separate matter.
 
-## 14. Từ mức impact sang kiểm soát bảo vệ
+## 14. From impact level to protective controls
 
-Một quyết định có ích khi dẫn tới biện pháp đúng chỗ. **Control mapping** nên xét riêng C/I/A:
+Decisions matter when they place controls correctly. **Control mapping** should evaluate C/I/A individually:
 
-| Tình huống | Kiểm soát gợi ý | Bằng chứng kiểm tra |
+| Situation | Suggested controls | Verification evidence |
 |---|---|---|
-| **C cao** | Least privilege, phân quyền theo trường/bản ghi, masking, giới hạn export, mã hóa phù hợp | IAM, test truy cập trái quyền, field allowlist, log export |
-| **I cao** | Quyền sửa chặt, validate dữ liệu, đối soát, lưu nguồn tin cậy và phát hiện thay đổi sai | Test sửa trái quyền, lịch sử phiên bản, kết quả đối soát |
-| **A cao** | Khả năng phục hồi, backup phù hợp, diễn tập và giám sát phụ thuộc | Kết quả restore test, lịch diễn tập, khả năng cung cấp dịch vụ |
-| **Quy mô lớn** | Phân vùng, giới hạn truy vấn hàng loạt, phân tách tenant và giám sát bất thường | Test chống mass export, quota, audit |
-| **Bản sao nhạy cảm** | Hạn chế quyền tải/restore, bảo vệ khóa, vòng đời bản sao | Cấu hình backup/storage, phép thử restore |
-| **Dữ liệu dẫn xuất** | Giảm độ chi tiết, kiểm tra khả năng suy ngược, đánh giá lại nhãn | Tài liệu biến đổi và kết quả kiểm thử |
-| **Nhiều bên nhận** | Scope riêng, kiểm tra mục đích, hợp đồng theo vai trò, xóa downstream | Data map, quyền client, xác nhận xử lý tại đích |
+| **High C** | Least privilege, field/record access control, masking, export limits, appropriate encryption | IAM, negative access tests, field allowlists, export logs |
+| **High I** | Tight write permissions, validation, reconciliation, authoritative sources, tamper detection | Unauthorized-edit tests, version history, reconciliation logs |
+| **High A** | Resilience, appropriate backups, drills, dependency monitoring | Restore test results, drill schedules, service uptime metrics |
+| **Large scale** | Partitioning, bulk query caps, tenant isolation, anomaly monitoring | Anti-mass-export tests, quotas, audits |
+| **Sensitive copies** | Restrict download/restore rights, protect keys, manage copy lifecycle | Backup/storage configs, restore drills |
+| **Derived data** | Reduce granularity, check inference, reassess labels | Transformation docs and test outputs |
+| **Multiple recipients** | Scoped access, purpose checks, role-based contracts, downstream purge | Data maps, client permissions, destination confirmations |
 
-### 14.1. Không gắn mỗi mức với một danh sách cố định
+### 14.1. Do not bind each level to a rigid checklist
 
-Mặc dù tổ chức có thể đặt baseline cho Low/Moderate/High, cần kiểm soát theo **hậu quả cụ thể**. Một tài sản C thấp nhưng I cao cần đặc biệt bảo vệ quyền sửa; nếu áp policy tập trung chủ yếu vào bí mật có thể bỏ sót yêu cầu quan trọng.
+Although baselines for Low/Moderate/High help, tailor controls to **concrete consequences**. A low-C, high-I asset needs strict write protection; a confidentiality-centric baseline can miss key integrity needs.
 
-Việc bảo vệ cũng phải xem **chi phí triển khai, rủi ro còn lại và nghĩa vụ bắt buộc**, nhưng không dùng những yếu tố đó để thay đổi hậu quả đã được đánh giá khi không có lý do thực chất.
+Protection also weighs **implementation cost, residual risk, and mandatory duties**, without using those factors to alter assessed impact without substantive justification.
 
-### 14.2. Đặc biệt chú ý API và export
+### 14.2. Pay special attention to APIs and exports
 
-UI có thể masking số điện thoại nhưng API vẫn trả dữ liệu gốc. Nếu cần che giá trị cho một vai trò, nên áp control tại server/điểm chia sẻ phù hợp, không chỉ ở giao diện.
+A UI may mask phone numbers while the API still returns raw values. To hide values from a role, enforce controls at the server/sharing boundary, not solely in UI code.
 
-Ví dụ:
+Example:
 
 ~~~text
-Nguồn được bảo vệ:      phone=0901234567
-Response hỗ trợ thường: phone=******4567
-Response vai trò đặc biệt: chỉ khi có quyền, mục đích và audit hợp lệ
-Log:                     order_ref=ORD-2048; action=verify_contact
+Protected source:         phone=0901234567
+Standard support response: phone=******4567
+Privileged role response:  only with valid permission, purpose, and audit
+Log:                      order_ref=ORD-2048; action=verify_contact
 ~~~
 
-Một mã tham chiếu vẫn có thể liên kết tới người. Vì vậy, log cũng phải có nhãn và retention theo nội dung, không tự động Public.
+A reference ID can still link back to a person. Logs therefore need classification and retention matching their contents—not automatic Public status.
 
-## 15. Từ impact đến minimization và retention
+## 15. From impact to minimization and retention
 
-**Minimization** là giảm dữ liệu tại mỗi giai đoạn: không thu thập khi không cần; chỉ xử lý trường/bản ghi cần thiết; hạn chế chia sẻ; xóa hoặc giảm trường khi mục đích kết thúc.
+**Minimization** cuts data at every stage: skip unneeded collection; process only needed fields/records; curb sharing; delete or coarsen when purpose ends.
 
-**Retention** là quyết định giữ dữ liệu vì mục đích/nghĩa vụ cụ thể, từ trigger rõ ràng đến hạn xử lý được xác định. Impact giúp quyết định **mức bảo vệ trong khoảng thời gian đó**, không tự đặt số ngày.
+**Retention** decides to keep data for a concrete purpose/obligation, from a clear trigger to a defined expiry action. Impact sets **protection rigor during that period**, never the day count itself.
 
-### 15.1. Ví dụ hai mục đích trong một bản ghi
+### 15.1. Example of two purposes in one record
 
-Một bản ghi đơn có:
+An order record contains:
 
-- Địa chỉ giao hàng và ghi chú nhận.
-- Mã đơn và số tiền.
-- Thông tin phục vụ hỗ trợ.
-- Chứng từ cần lưu theo nghĩa vụ được xác minh.
+- Delivery address and drop-off notes.
+- Order ID and total amount.
+- Support-handling details.
+- Vouchers required to be retained under verified obligations.
 
-Nếu toàn bộ bản ghi được gắn C cao và giữ theo thời hạn dài nhất, có thể xảy ra **giữ dư dữ liệu giao hàng**. Thiết kế tốt hơn là chia phần dữ liệu theo mục đích, thu hồi quyền sử dụng khi mục đích kết thúc và chỉ giữ trường có căn cứ.
+If the entire record carries high C and the longest retention window, **delivery details get over-retained**. Better design splits fields by purpose, revokes usage rights as purposes end, and keeps only substantiated fields.
 
-Điều này không có nghĩa những trường được giữ lâu phải hạ nhãn. Một chứng từ còn tồn tại vẫn cần bảo vệ tương xứng trong trạng thái archive.
+Long-retained fields do not get downgraded. Existing vouchers still warrant commensurate protection in archive state.
 
-### 15.2. Đổi retention cần xét lại impact
+### 15.2. Changing retention warrants reassessing impact
 
-Nếu thời hạn lưu được kéo dài hoặc các kho được ghép, **quy mô lịch sử và khả năng liên kết** có thể tăng. Khi đó phải xem liệu hậu quả tiềm tàng thay đổi, đồng thời đánh giá căn cứ kéo dài thời hạn; không chỉ sửa TTL kỹ thuật.
+Extending retention or merging stores increases **historical scale and linkability**. Re-evaluate whether potential consequences shifted alongside verifying retention justification—never just tweak a technical TTL.
 
-### 15.3. Xóa không phải là masking
+### 15.3. Deletion is not masking
 
-Masking trên giao diện không xóa giá trị gốc. Tokenization hoặc giả danh vẫn có thể giữ khả năng liên kết. Anonymization cần đánh giá khả năng tái nhận diện theo ngữ cảnh. Khi hết hạn giữ và không còn căn cứ, cần thực hiện xử lý phù hợp tới các bản sao nằm trong phạm vi quản lý.
+UI masking does not delete underlying values. Tokenization or pseudonymization can preserve linkability. Anonymization requires contextual re-identifiability evaluation. When retention expires with no remaining basis, execute appropriate disposition across managed copies.
 
-## 16. Impact đối với log, telemetry, cache và dữ liệu test
+## 16. Impact on logs, telemetry, caches, and test data
 
-### 16.1. Log và traces
+### 16.1. Logs and traces
 
-Một lỗi phổ biến là log toàn bộ request body để debug. Nếu request chứa thông tin liên hệ, token hoặc dữ liệu regulated, log có thể trở thành **tài sản C cao** mà đội vận hành không dự tính.
+A common bug is logging full request bodies for debugging. If requests contain contacts, tokens, or regulated info, logs inadvertently become **high-C assets**.
 
-Nguyên tắc:
+Principles:
 
-- Lọc trường không cần thiết **trước khi ghi log**.
-- Không ghi mật khẩu, token, khóa hay payload nhạy cảm không phục vụ điều tra.
-- Phân loại log theo **nội dung thực**, không theo tên sản phẩm quan sát.
-- Có quyền đọc, thời hạn lưu và bản sao log rõ ràng.
-- Khi dữ liệu nhạy cảm bị ghi nhầm, xử lý kho log và các bản sao đã tạo.
+- Filter unneeded fields **before writing logs**.
+- Never log passwords, tokens, keys, or sensitive payloads unrelated to diagnostics.
+- Classify logs by **actual content**, not the observability tool's name.
+- Define clear read rights, retention, and log copies.
+- When sensitive data leaks into logs, remediate log stores and generated copies.
 
-Ví dụ:
+Example:
 
 ~~~text
-Không phù hợp:
+Inappropriate:
 ERROR user_profile_update payload={full_name, phone, address, access_token}
 
-Phù hợp hơn:
+Better:
 ERROR user_profile_update request_ref=REQ-3172 error_code=VALIDATION_FAILED
 ~~~
 
-**Request reference** vẫn có thể cho phép liên kết tới cá nhân trong hệ thống, nên cần cân nhắc quyền, quy mô và retention của log.
+**Request references** can still link to individuals inside the system, so govern log access, scale, and retention accordingly.
 
-### 16.2. Cache và search index
+### 16.2. Caches and search indexes
 
-Một API đã giới hạn trường nhưng search index vẫn chứa bản ghi đầy đủ có thể tạo đường truy cập khác. Custodian cần đánh giá nội dung index, quyền truy vấn, chế độ export, cache TTL và cơ chế invalidation khi dữ liệu bị thu hồi hoặc xóa.
+An API restricting fields while a search index holds full records opens a bypass. Custodians must review index contents, query privileges, export modes, cache TTLs, and invalidation on revocation or deletion.
 
-### 16.3. Backup và snapshot
+### 16.3. Backups and snapshots
 
-Một bản sao toàn bộ database có thể tích lũy dữ liệu ở quy mô lớn, nên impact có thể cao hơn một record. Mã hóa và lưu ở vùng khác là kiểm soát rủi ro nhưng không tự giảm mức hậu quả nếu có quyền giải mã trái phép.
+Full database backups accumulate large data volumes, so impact can exceed a single record. Encryption and cross-region storage reduce risk yet do not shrink consequences on unauthorized decryption.
 
-Với A cao, backup và diễn tập phục hồi có thể cần được ưu tiên; với C cao, quyền tải, restore và truy cập khóa phải được hạn chế. **Sau khi restore**, cần đối chiếu trạng thái xóa để tránh làm sống lại dữ liệu đã hết hạn.
+For high A, prioritize backups and recovery drills; for high C, restrict downloads, restores, and key access. **Post-restore**, reconcile deletion states to prevent resurrecting expired records.
 
-### 16.4. Dữ liệu test
+### 16.4. Test data
 
-Sao chép production vào test không làm dữ liệu ít nhạy cảm hơn. Ưu tiên synthetic data, dữ liệu tổng hợp hoặc dữ liệu được biến đổi phù hợp. Nếu phải dùng dữ liệu thật theo ngoại lệ được duyệt, áp classification tương xứng, có quyền, thời hạn, log, snapshot và quy trình xóa rõ ràng.
+Copying production to test never lowers sensitivity. Prefer synthetic data or appropriately transformed datasets. Whenever an exception requires real data, apply matching classification, permissions, expiry, log scrubbing, snapshot controls, and deletion workflows.
 
-Một bản sao đã thay tên nhưng còn số điện thoại, địa chỉ hoặc bảng ánh xạ vẫn có thể cho phép nhận diện người thật.
+A copy swapping names while leaving phone numbers, addresses, or mapping tables intact still identifies real people.
 
-## 17. Impact trong chia sẻ nội bộ và bên ngoài
+## 17. Impact in internal and external sharing
 
-Một điểm chia sẻ có thể thay đổi phạm vi hậu quả vì:
+A sharing boundary alters consequence scope because:
 
-- Bên nhận có quyền tải nhiều bản ghi hơn.
-- Bên nhận có bảng liên kết bổ sung, có thể nhận diện dữ liệu tưởng như vô danh.
-- Bên nhận lưu lâu hơn hoặc truyền tới nhà thầu phụ.
-- API có quyền ghi/sửa thay vì chỉ đọc.
-- Dữ liệu đi sang môi trường hoặc vùng quản lý khác.
+- Recipients may gain bulk download rights.
+- Recipients may hold auxiliary tables enabling re-identification of seemingly anonymous data.
+- Recipients may retain data longer or forward to subcontractors.
+- APIs may allow writes/edits instead of read-only.
+- Data crosses into different environments or jurisdictions.
 
-Vì vậy, trước khi phê duyệt chia sẻ, cần có **data map với điểm nguồn–đích, trường, bản ghi, mục đích, quyền, retention và cách xử lý bản sao**.
+Before approving sharing, maintain a **data map specifying source–destination, fields, records, purpose, permissions, retention, and copy handling**.
 
-Một số câu hỏi kiểm tra:
+Verification questions:
 
-1. Bên nhận cần dữ liệu ở mức từng record hay chỉ tổng hợp?
-2. Có thể gửi mã tham chiếu thay giá trị gốc và cung cấp tra cứu theo quyền khi cần?
-3. Có thể giới hạn chỉ đơn/khách/tenant mà bên nhận được phép xử lý?
-4. Bên nhận được ghi dữ liệu tới log và backup thế nào?
-5. Quy trình sửa dữ liệu, thu hồi quyền, xóa và xử lý sự cố là gì?
-6. Các điểm chia sẻ mới có làm thay đổi impact của tập dữ liệu nguồn hoặc bản export không?
+1. Does the recipient need record-level data or only aggregates?
+2. Can reference IDs replace raw values with auth-checked lookups where needed?
+3. Can access be scoped solely to orders/customers/tenants the recipient handles?
+4. How does the recipient handle logs and backups containing shared data?
+5. What are workflows for data correction, access revocation, deletion, and incidents?
+6. Do new sharing points alter the source dataset's or export's impact?
 
-Nhà cung cấp cloud hoặc SaaS không mặc nhiên là Data owner. Vai trò thực tế theo nghiệp vụ và pháp luật phải được xác định; custodian nội bộ vẫn cần theo dõi việc thực thi của nhà cung cấp theo phạm vi trách nhiệm.
+Cloud or SaaS providers are not automatically Data Owners. Real roles under business operations and law must be established; internal custodians must still monitor vendor execution within responsibility bounds.
 
-## 18. Mẫu decision record cho data catalog
+## 18. Decision record template for a data catalog
 
-Đoạn YAML sau là **mẫu minh họa để lưu quyết định impact**, không phải định dạng của file metadata bài học. Thang L1–L4, tên hệ thống và các mức là ví dụ, không phải yêu cầu bắt buộc.
+The YAML below is an **illustrative template for storing impact decisions**, not a lesson metadata schema. The L1–L4 scale, system names, and tiers are examples, not mandatory requirements.
 
 ~~~yaml
 decision_id: IMP-DELIVERY-CONTACT-2026-01
@@ -687,27 +687,27 @@ review_triggers:
   - retention_or_location_change
 ~~~
 
-Ở đây, **status: proposed_for_example_only** cố ý thể hiện bài tập chưa được phê duyệt. Trong hệ thống thật, không tự điền approved chỉ vì đã có file YAML. Hệ thống quản trị cần kiểm tra người có thẩm quyền, ngày duyệt, phiên bản rubric và các giả định trọng yếu đã được giải quyết.
+Here **status: proposed_for_example_only** intentionally shows an unapproved exercise. In live governance, never mark approved merely because YAML exists. Governance tooling must verify proper approver authority, approval date, rubric version, and resolved key assumptions.
 
-### 18.1. Metadata cần có để so sánh quyết định
+### 18.1. Metadata needed to compare decisions
 
-Một record quyết định nên có:
+A decision record should include:
 
-- ID và phiên bản của tài sản.
-- Phạm vi cụ thể: trường, record, dataset hay service.
-- Rubric và phiên bản dùng để đánh giá.
-- Kịch bản, mức và lý do riêng cho C/I/A.
-- Nhóm hậu quả, quy mô và giả định quan trọng.
-- Người đề xuất, người tham vấn và người phê duyệt theo thẩm quyền.
-- Liên kết tới inventory, data map, retention và controls.
-- Ngày hiệu lực, ngày rà soát hoặc các sự kiện kích hoạt đánh giá lại.
-- Trạng thái: tạm, được duyệt, đã thay thế hoặc cần đánh giá lại.
+- Asset ID and version.
+- Concrete scope: field, record, dataset, or service.
+- Rubric and version used.
+- Scenarios, levels, and separate rationales for C/I/A.
+- Consequence groups, scale, and key assumptions.
+- Proposer, consulted parties, and authorized approver.
+- Links to inventory, data map, retention, and controls.
+- Effective date, review date, or reassessment triggers.
+- Status: provisional, approved, superseded, or needs reassessment.
 
-Không nên lưu trực tiếp dữ liệu cá nhân, token hoặc thông tin bí mật vào record chỉ để minh họa mức tác động.
+Avoid putting live personal data, tokens, or secrets directly into records merely to illustrate impact.
 
-## 19. Pseudocode hỗ trợ nhất quán quyết định
+## 19. Pseudocode supporting decision consistency
 
-Một công cụ nội bộ có thể đề xuất mức dựa trên rubric, nhưng không nên thay quyền phê duyệt hoặc đánh giá ngữ cảnh của chuyên gia.
+Internal tooling can suggest tiers against a rubric, yet should not replace specialist contextual judgment or approval authority.
 
 ~~~text
 function proposeImpactDecision(asset, context, rubric):
@@ -743,158 +743,158 @@ function proposeImpactDecision(asset, context, rubric):
     }
 ~~~
 
-Quy trình thực tế phải xử lý bất đồng, dữ liệu thiếu, thay đổi trong thời gian review, quyền đọc metadata, lưu bằng chứng, phân biệt nhãn tạm và nhãn chính thức. Nếu thiếu kịch bản quan trọng, hệ thống nên yêu cầu bổ sung thay vì tự gán mức Low.
+Real workflows must handle disagreements, missing data, changes mid-review, metadata read permissions, evidence storage, and separating provisional from official labels. When key scenarios are missing, systems should prompt for completion rather than defaulting to Low.
 
-### 19.1. Validation không phải chỉ kiểm tra định dạng
+### 19.1. Validation is more than schema syntax
 
-Một file YAML có đủ trường chưa chứng minh kết luận đúng. Cần kiểm tra:
+A schema-valid YAML file does not prove the conclusion right. Verify:
 
-- Rubric được dùng có đúng phiên bản đang hiệu lực không?
-- Data asset/field scope có khớp với hệ thống thật không?
-- Tập dữ liệu có bản sao nào chưa được kiểm kê không?
-- Kịch bản C/I/A có phản ánh kết quả nghiệp vụ thật không?
-- Lý do đề xuất L3 có so sánh với ngưỡng L2 và L4 không?
-- Mức tổng hợp có đúng quy tắc chính thức không?
-- Người phê duyệt có đúng thẩm quyền không?
-- Policy kỹ thuật đã được triển khai và kiểm tra chưa?
+- Is the rubric version currently in effect?
+- Does the asset/field scope match live systems?
+- Are there uninventoried copies?
+- Do C/I/A scenarios reflect real business outcomes?
+- Does an L3 rationale weigh against L2 and L4 thresholds?
+- Does the aggregate tier follow official rules?
+- Does the approver hold proper authority?
+- Are technical policies actually deployed and tested?
 
-## 20. Cách hiệu chỉnh giữa các đội
+## 20. Calibration across teams
 
-Một chương trình classification thất bại khi mỗi đội tự định nghĩa High theo cảm giác. Để ra quyết định nhất quán:
+A classification program fails when each team defines High by intuition. To achieve consistent decisions:
 
-**Dùng rubric chung.** Các mô tả hậu quả phải được hiểu như nhau; nếu mỗi nhóm dùng quy mô khác, phải ghi phạm vi và cách hiệu chỉnh.
+**Shared rubric.** Consequence descriptions must mean the same thing across teams; if scales vary by business unit, document scope and calibration.
 
-**Dùng ví dụ neo.** Lưu một số trường hợp đã được duyệt ở nhiều lĩnh vực: giao dịch, hồ sơ cá nhân, báo cáo công khai, token, backup và dữ liệu điều hành. Ghi tại sao chọn mức.
+**Anchor examples.** Maintain approved cases across domains: transactions, personal profiles, public reports, tokens, backups, and ops data, documenting why each tier was chosen.
 
-**Rà soát ngang.** Với quyết định tác động cao hoặc còn bất định, so sánh cùng nhóm bảo mật và nghiệp vụ. Phát hiện tình huống tương tự nhưng được đánh giá khác vì người thực hiện thay đổi.
+**Horizontal reviews.** For high-impact or uncertain decisions, review across security and business teams. Catch similar scenarios scored differently due to reviewer turnover.
 
-**Đo sai lệch.** Khi có sự cố, thay đổi schema hoặc đánh giá lại, kiểm tra dự đoán impact trước đó có thiếu kịch bản hay không. Dùng bài học để cải thiện rubric, không sửa ngược lịch sử tùy tiện.
+**Measure drift.** After incidents, schema shifts, or reassessments, check whether earlier impact ratings missed scenarios. Feed lessons into rubric updates rather than retroactively altering history arbitrarily.
 
-**Version hóa.** Khi rubric đổi, phải nêu quyết định cũ chịu phiên bản nào và có cần đánh giá lại danh sách tài sản nào.
+**Versioning.** When rubrics change, track which version governed older decisions and which assets need reassessment.
 
-### 20.1. Chỉ số quản trị
+### 20.1. Governance metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Tỷ lệ tài sản có C/I/A và rationale được duyệt | Phát hiện nhãn chung không giải thích được |
-| Số decision record đang pending quá hạn | Phát hiện tài sản thiếu bằng chứng/phê duyệt |
-| Tỷ lệ kịch bản có nguồn chứng cứ | Giảm quyết định cảm tính |
-| Tỷ lệ thay đổi schema/dòng dữ liệu đã kích hoạt review | Giữ quyết định theo hiện trạng |
-| Số ngoại lệ kiểm soát còn mở theo mức impact | Ưu tiên khắc phục theo hậu quả |
-| Tỷ lệ API/backup/log/test đã áp handling policy | Xác minh chuyển từ quyết định sang vận hành |
-| Mức chênh giữa các nhóm cho ví dụ tương tự | Hiệu chỉnh rubric và đào tạo |
-| Số incident làm lộ khoảng trống đánh giá | Cập nhật kịch bản và tiêu chí |
+| Share of assets with approved C/I/A and rationale | Spot unexplained blanket labels |
+| Overdue pending decision records | Spot assets lacking evidence or sign-off |
+| Share of scenarios backed by evidence sources | Reduce gut-feel ratings |
+| Share of schema/flow changes triggering reviews | Keep decisions aligned with reality |
+| Open control exceptions grouped by impact level | Prioritize remediation by consequence |
+| Share of APIs/backups/logs/tests enforcing handling policies | Verify transition from paper decision to operations |
+| Variance across teams on benchmark anchor cases | Calibrate rubrics and training |
+| Incidents revealing assessment blind spots | Update scenarios and criteria |
 
-Không lấy số lượng tài sản High càng ít càng tốt làm KPI; điều đó có thể khuyến khích **hạ mức để báo cáo đẹp**. Chất lượng là khả năng mô tả đúng hậu quả và thực thi kiểm soát theo quyết định.
+Never adopt “fewer High assets is better” as a KPI; that incentivizes **under-rating to make dashboards look clean**. Quality lies in accurately describing consequences and enforcing matching controls.
 
-## 21. Những anti-pattern cần tránh
+## 21. Anti-patterns to avoid
 
-| Anti-pattern | Tại sao sai | Cách cải thiện |
+| Anti-pattern | Why it fails | Better approach |
 |---|---|---|
-| Cứ có dữ liệu cá nhân thì mọi chiều C/I/A đều L4 | Không đánh giá hậu quả riêng từng thuộc tính | Xem nội dung, quy mô, mục đích và từng kịch bản |
-| Có mã hóa nên giảm impact | Nhầm control với hậu quả khi control thất bại | Giữ impact theo nội dung/kịch bản, đánh giá rủi ro riêng |
-| Chọn impact bằng khả năng bị tấn công | Nhầm impact với likelihood | Tách hai đánh giá, liên kết ở risk assessment |
-| Lấy trung bình C/I/A | Có thể làm mất chiều hậu quả nghiêm trọng | Dùng quy tắc tổng hợp chính thức và giữ vector |
-| Đánh giá một bản ghi rồi gán cho toàn bộ database | Bỏ qua quy mô tích lũy và khả năng liên kết | Xem phạm vi từng dataset/export/backup |
-| Dữ liệu Public thì quyền sửa cũng Public | Bỏ qua integrity | Phân quyền đọc và sửa độc lập |
-| Tự hạ nhãn sau hashing/masking | Có thể vẫn nhận diện hoặc còn dữ liệu gốc | Đánh giá khả năng liên kết và đầu ra thực tế |
-| Nhãn cao thì luôn xóa sau 30 ngày | Nhầm impact với retention | Xây retention theo mục đích và nghĩa vụ |
-| Nhãn thấp thì giữ vô thời hạn | Bỏ qua giới hạn mục đích và dọn dẹp | Có chính sách vòng đời cho mọi dữ liệu |
-| Copy dữ liệu sang test rồi gắn Internal | Thay môi trường không làm giảm hậu quả | Ưu tiên synthetic data, giữ kiểm soát phù hợp |
-| Chỉ bảo vệ DB chính | Bỏ sót log, file export, cache, backup | Kế thừa/đánh giá impact cho mọi bản sao |
-| Một nhóm tự duyệt nhãn cho mọi lĩnh vực | Thiếu hiểu biết nghiệp vụ hoặc nghĩa vụ | RACI, rà soát chéo, escalation |
-| Hạ nhãn vì không đủ khả năng triển khai | Đánh tráo khoảng trống kiểm soát | Ghi ngoại lệ, biện pháp bù đắp và kế hoạch khắc phục |
-| Có nhãn trong catalog thì xem là hoàn tất | Không có bằng chứng IAM/API/retention vận hành | Kiểm thử và đối chiếu cấu hình thực tế |
+| Anything with personal data gets L4 across all C/I/A | Fails to evaluate each property's specific consequences | Assess content, scale, purpose, and separate scenarios |
+| Lowering impact because encryption exists | Confuses a control with consequences if that control fails | Score impact by content/scenario; assess risk separately |
+| Choosing impact by likelihood of attack | Confuses impact with likelihood | Separate both assessments; combine in risk assessment |
+| Averaging C/I/A scores | Can erase a critical consequence dimension | Apply approved rollup rule and preserve vector |
+| Assessing one record and applying it to the whole DB | Ignores accumulated scale and linkability | Scope each dataset/export/backup individually |
+| Public data implies Public write rights | Ignores integrity | Separate read and write permissions |
+| Auto-downgrading after hashing/masking | May stay identifiable or leave raw sources intact | Assess linkability and real outputs |
+| High label always purges after 30 days | Confuses impact with retention | Base retention on purpose and obligations |
+| Low label stays forever | Ignores purpose limits and hygiene | Enforce lifecycle policies for all data |
+| Copying to test and labeling Internal | Switching environments never lowers consequences | Prefer synthetic data; keep commensurate controls |
+| Protecting only the primary DB | Misses logs, exports, caches, backups | Inherit/assess impact for every copy |
+| One team unilaterally labels every domain | Lacks business or obligation context | Use RACI, cross-reviews, escalation |
+| Downgrading labels when implementation lags | Masks control gaps | Log exceptions, compensating controls, remediation plans |
+| Having a catalog tag means work is done | Lacks IAM/API/retention operational evidence | Test and reconcile live configurations |
 
-## 22. Bài tập tình huống
+## 22. Case-study exercises
 
-### Bài tập 1 — Bảng giá công khai
+### Exercise 1 — Public price list
 
-Một nền tảng đăng công khai bảng giá sản phẩm. Nếu người ngoài tải bảng giá, không phát sinh thông tin mới. Nếu họ sửa giá, các đơn hàng có thể bị tính sai.
+A platform publishes product prices openly. If outsiders download the price list, no new info is exposed. If they alter prices, orders can be misbilled.
 
-**Yêu cầu:** Đánh giá tương đối C/I/A và hai loại quyền quan trọng nhất.
+**Task:** Assess relative C/I/A and the two most critical permission types.
 
-**Gợi ý:** C có thể thấp vì dữ liệu đã công khai, I có thể cao do ảnh hưởng quyết định đặt hàng; A phụ thuộc việc khách hàng và hệ thống cần truy cập dữ liệu theo thời điểm nào. Bảo vệ quyền sửa, kiểm soát phiên bản, đối soát và xác thực xuất bản; không suy từ Public ra quyền sửa rộng.
+**Hint:** C can be low since data is public, while I can be high due to billing impact; A depends on when customers and systems must access prices. Protect write permissions, version control, reconciliation, and publish authentication; never infer broad write rights from Public read.
 
-### Bài tập 2 — Một số điện thoại và cả kho lịch sử
+### Exercise 2 — One phone number vs. historical warehouse
 
-Đội hỗ trợ đánh giá số điện thoại đơn lẻ có mức C trung bình. Nhóm phân tích dùng kết luận đó cho kho chứa nhiều triệu hồ sơ, địa chỉ và lịch sử mua hàng.
+Support rates a standalone phone number as moderate C. Analytics applies that rating to a warehouse holding millions of profiles, addresses, and purchase histories.
 
-**Yêu cầu:** Chỉ ra lỗi và thông tin cần bổ sung.
+**Task:** Identify the flaw and missing information.
 
-**Gợi ý:** Sai phạm vi đánh giá; phải xét số lượng người, kết hợp trường, lịch sử, khả năng export và bảng ánh xạ. Tạo decision record riêng cho dataset tích lũy, không dùng mức của một trường đơn lẻ để bao quát cả kho.
+**Hint:** Wrong assessment scope; must factor headcount, combined fields, history depth, exportability, and mapping tables. Create a separate decision record for the accumulated dataset instead of letting one field rating cover the warehouse.
 
-### Bài tập 3 — Token đã mã hóa
+### Exercise 3 — Encrypted token
 
-Một token tích hợp có quyền sửa toàn bộ vận đơn. Đội kỹ thuật đánh giá C thấp vì token lưu trong secret manager và đường truyền dùng TLS.
+An integration token can edit all shipping labels. Engineering rates C low because the token sits in a secret manager and transit uses TLS.
 
-**Yêu cầu:** Kết luận có hợp lý không?
+**Task:** Is the conclusion sound?
 
-**Gợi ý:** Chưa. Secret manager/TLS là biện pháp giảm rủi ro, không làm hậu quả khi token lộ trở thành nhỏ. Đánh giá scope, khả năng thao tác, số dữ liệu bị ảnh hưởng, hạn và khả năng thu hồi; đưa vào C/I và handling phù hợp.
+**Hint:** No. Secret managers/TLS reduce risk, not consequences if the token leaks. Evaluate scope, capabilities, reachable record volume, expiry, and revocability; assign appropriate C/I and handling rules.
 
-### Bài tập 4 — Báo cáo nhóm nhỏ
+### Exercise 4 — Small-group report
 
-Một dashboard tổng hợp số người mắc một tình trạng sức khỏe theo địa điểm; một số nhóm chỉ có một người.
+A dashboard aggregates counts of a health condition by location; some groups contain just one person.
 
-**Yêu cầu:** Có thể tự hạ C về L1 vì không ghi tên không?
+**Task:** Can C drop to L1 automatically because names are omitted?
 
-**Gợi ý:** Không. Cần kiểm tra khả năng suy ngược, kết hợp dữ liệu phụ, bên nhận và độ chi tiết nhóm. Cân nhắc gộp ô, che ô nhỏ hoặc đổi phương án công bố; đánh giá lại kết quả đã biến đổi.
+**Hint:** No. Check reverse-inference potential, auxiliary data joins, recipients, and group granularity. Consider merging cells, suppressing small cells, or changing publication methods; reassess transformed outputs.
 
-### Bài tập 5 — Backup production trong test
+### Exercise 5 — Production backup in test
 
-Một nhóm sao chép toàn bộ database vào môi trường test và gắn nhãn Internal vì “không phải production”.
+A team clones an entire database into test and tags it Internal because it is “non-production.”
 
-**Yêu cầu:** Cách làm sai ở đâu?
+**Task:** Where does this go wrong?
 
-**Gợi ý:** Nội dung không mất độ nhạy cảm khi chuyển môi trường. Cần đánh giá backup/test theo dữ liệu thực, kiểm kê bản sao, hạn chế truy cập và thời hạn; ưu tiên dữ liệu giả lập nếu đủ mục đích kiểm thử.
+**Hint:** Sensitivity does not vanish across environments. Assess backups/tests by real data contents, inventory copies, limit access and lifetimes; prefer synthetic data whenever sufficient for testing.
 
-### Bài tập 6 — Retention xung đột với impact
+### Exercise 6 — Retention conflicting with impact
 
-Một hồ sơ đối soát chứa dữ liệu cá nhân có C cao; đội ứng dụng muốn xóa toàn bộ ngay vì nhãn High, nhưng một nhóm chứng từ có nghĩa vụ giữ được xác minh.
+A reconciliation record contains personal data with high C; the app team wants to delete everything immediately due to the High label, yet part of the vouchers carries verified retention obligations.
 
-**Yêu cầu:** Thiết kế vòng đời phù hợp.
+**Task:** Design a suitable lifecycle.
 
-**Gợi ý:** Tách nhóm trường theo mục đích, xóa sớm dữ liệu không còn cần, chỉ giữ chứng từ cần thiết trong archive hạn chế và bảo vệ theo impact. Không dùng nhãn High làm số ngày retention.
+**Hint:** Split field groups by purpose, delete unneeded fields early, keep only needed vouchers in restricted archives protected commensurate with impact. Never treat a High label as a retention day count.
 
-### Bài tập 7 — Bất đồng giữa Security và owner
+### Exercise 7 — Security vs. owner disagreement
 
-Data owner đề xuất Low vì ít người truy cập. Security đề xuất High do cùng tài sản được export hàng tuần sang đối tác và có thể kết hợp với thông tin cá nhân.
+Data owner proposes Low due to few viewers. Security proposes High because the same asset exports weekly to a partner and joins with personal info.
 
-**Yêu cầu:** Quy trình ra quyết định nên làm gì?
+**Task:** What should the decision workflow do?
 
-**Gợi ý:** Xác định phạm vi và kịch bản thực, kiểm tra đường export, bên nhận, khả năng liên kết và quy mô. Ghi bằng chứng/giả định, áp bảo vệ tạm phù hợp và escalation theo thẩm quyền; không lấy trung bình hai đề xuất.
+**Hint:** Clarify real scope and scenarios, inspect export paths, recipients, linkability, and scale. Record evidence/assumptions, apply cautious interim protections, and escalate per authority; never average the two proposals.
 
-### Bài tập 8 — Hệ thống cần hoạt động trong thời gian ngắn
+### Exercise 8 — Short-window operational dependency
 
-Dữ liệu lịch phân phối có thể được tái tạo, nhưng một ứng dụng cần truy cập liên tục trong giai đoạn giao hàng. Một nhóm cho rằng A luôn Low vì đã có backup.
+Distribution schedule data can be rebuilt, yet an app needs continuous access during delivery windows. One team argues A is always Low because backups exist.
 
-**Yêu cầu:** Cần kiểm tra gì?
+**Task:** What must be checked?
 
-**Gợi ý:** Backup có giúp khôi phục kịp thời không, thời gian gián đoạn có chấp nhận được không, hệ thống phụ thuộc có phương án thay thế không? Đánh giá A theo hậu quả khi không sẵn sàng, không chỉ theo việc tồn tại backup.
+**Hint:** Can backups restore fast enough, is downtime tolerable, and do dependent systems have fallbacks? Score A by consequences of unavailability, not merely backup existence.
 
-## 23. Checklist ra quyết định impact level
+## 23. Impact level decision checklist
 
-Trước khi phê duyệt mức tác động, hãy xác nhận:
+Before approving an impact level, verify:
 
-- [ ] Đã định danh tài sản, phiên bản, môi trường và phạm vi chính xác.
-- [ ] Có Data owner, steward, custodian và bên tham vấn phù hợp.
-- [ ] Có mô tả nội dung dữ liệu và khả năng liên kết, không đưa giá trị nhạy cảm thật vào phiếu.
-- [ ] Đã ghi mục đích và hoạt động sử dụng dữ liệu.
-- [ ] Đã xét quy mô, lịch sử, người bị ảnh hưởng và nơi lưu/bản sao.
-- [ ] Có kịch bản mất C, I và A **riêng biệt**.
-- [ ] Có mô tả hậu quả với người, nghiệp vụ, nghĩa vụ, tài chính, uy tín và an toàn khi liên quan.
-- [ ] Đã đối chiếu rubric với lý do chọn mức cho từng chiều.
-- [ ] Có ghi bằng chứng, giả định và những điểm chưa chắc chắn.
-- [ ] Nhãn tổng hợp tuân thủ quy tắc được tổ chức phê duyệt.
-- [ ] Đã xét tác động của tập tích lũy, export, dữ liệu dẫn xuất, log và backup.
-- [ ] Đã xem phạm vi quyền đọc/ghi, chia sẻ và bên nhận.
-- [ ] Không dùng mã hóa, masking hoặc control đã có để tự hạ hậu quả.
-- [ ] Không dùng mức impact để tự suy ra thời hạn retention hoặc nghĩa vụ pháp lý.
-- [ ] Có phê duyệt đúng thẩm quyền, quy trình bất đồng và trạng thái rõ ràng.
-- [ ] Đã ánh xạ quyết định sang IAM, API, masking, minimization, retention, xóa và kiểm tra kỹ thuật.
-- [ ] Có lịch rà soát và trigger khi thêm trường, ghép dữ liệu, đổi quy mô, hệ thống hay người nhận.
-- [ ] Có bằng chứng triển khai thay vì chỉ nhãn trong catalog.
+- [ ] Asset, version, environment, and exact scope identified.
+- [ ] Appropriate Data Owner, steward, custodian, and consulted parties engaged.
+- [ ] Data contents and linkability described without putting real sensitive values in the sheet.
+- [ ] Purposes and using workflows documented.
+- [ ] Scale, history depth, affected subjects, and storage/copy locations assessed.
+- [ ] **Separate** C, I, and A loss scenarios documented.
+- [ ] Consequences to people, ops, obligations, finances, reputation, and safety described where relevant.
+- [ ] Rubric compared with clear rationale for each dimension's tier.
+- [ ] Evidence, assumptions, and uncertainties recorded.
+- [ ] Aggregate label follows organizationally approved rules.
+- [ ] Accumulated datasets, exports, derived data, logs, and backups considered.
+- [ ] Read/write permissions, sharing scope, and recipients examined.
+- [ ] Encryption, masking, or existing controls not used to artificially lower consequences.
+- [ ] Impact level not used to infer retention durations or legal obligations independently.
+- [ ] Proper authority approval, disagreement handling, and clear status recorded.
+- [ ] Decision mapped to IAM, APIs, masking, minimization, retention, deletion, and technical checks.
+- [ ] Review schedule and triggers set for added fields, joins, scale, system, or recipient changes.
+- [ ] Implementation evidence exists rather than merely catalog tags.
 
 ---
 
-**Điểm cần ghi nhớ:** **Impact level decision** là một **quyết định có căn cứ về hậu quả tiềm tàng khi mất C, I hoặc A** đối với một tài sản và bối cảnh được xác định. Cần đánh giá từng chiều, mô tả hậu quả, so sánh với rubric, ghi giả định, phê duyệt theo thẩm quyền và duy trì vector C/I/A. Kết quả chỉ có giá trị quản trị khi được chuyển thành cách kiểm soát thu thập, chia sẻ, masking, retention, xóa và bảo vệ bản sao/log/test, rồi được rà soát khi dữ liệu hoặc mục đích thay đổi.
+**Key takeaway:** An **impact level decision** is a **well-founded determination of potential consequences when losing C, I, or A** for a defined asset and context. Evaluate each dimension, describe consequences, benchmark against a rubric, record assumptions, approve via proper authority, and preserve the C/I/A vector. Governance value materializes only when translated into collection, sharing, masking, retention, deletion, and copy/log/test controls—and revisited whenever data or purposes change.

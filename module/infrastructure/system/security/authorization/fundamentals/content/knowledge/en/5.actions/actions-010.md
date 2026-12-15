@@ -1,28 +1,28 @@
-# Action grouping: phân nhóm hành động trong hệ thống phân quyền
+# Action grouping: organizing actions in an authorization system
 
-Trong một hệ thống có hàng trăm API, việc cấp và kiểm tra từng quyền riêng lẻ dễ dẫn đến cấu hình rời rạc: người được sửa tài liệu nhưng không được mở bản xem trước; người chỉ cần xem báo cáo lại vô tình có quyền xuất toàn bộ dữ liệu. **Action grouping** (phân nhóm hành động) là cách tổ chức các hành động có quan hệ nghiệp vụ thành những tập được đặt tên, nhằm định nghĩa quyền nhất quán và quản lý việc cấp quyền dễ hơn.
+In a system with hundreds of APIs, granting and checking each permission individually easily leads to fragmented configurations: someone can edit a document yet cannot open its preview; someone who only needs to view reports accidentally receives permission to export all data. **Action grouping** is a technique for organizing business-related actions into named sets so permissions are defined consistently and grants are easier to manage.
 
-**Phân nhóm không có nghĩa là tự động cho phép mọi thao tác.** Nhóm hành động xác định những *loại hành động* một role hoặc một grant có thể được cấp. Để cho phép một yêu cầu cụ thể, hệ thống còn phải kiểm tra **subject** (chủ thể đã xác thực), **resource** (đối tượng), **context/environment** (ngữ cảnh), chính sách cấp đối tượng và phạm vi tenant.
+**Grouping never automatically permits every operation.** An action group defines the *types of actions* a role or grant can be awarded. To allow a specific request, the system must still check **subject** (authenticated principal), **resource** (target object), **context/environment**, object-level policies, and tenant scope.
 
-Đây là bài **Action grouping** trong chương **Action (bổ sung 2)** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Bài liên kết phân nhóm hành động với RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi tại server, quản trị chính sách, kiểm toán và kiểm thử lỗ hổng truy cập.
+This is the **Action grouping** lesson in the **Action (supplement 2)** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. It connects action grouping to RBAC, ABAC, object-level and tenant permissions, server-side enforcement, policy governance, auditing, and vulnerability testing.
 
-> **Phạm vi thuật ngữ:** “Action grouping” ở đây là một mẫu thiết kế mô hình quyền trong ứng dụng; không có một danh sách nhóm hoặc cú pháp chuẩn chung bắt buộc cho mọi hệ thống. Mỗi sản phẩm cần định nghĩa chính xác tên nhóm, các hành động thành viên, phạm vi và ngữ nghĩa khi cấp quyền.
+> **Terminology scope:** “Action grouping” here is an application permission-modeling pattern; there is no single universal standard list of groups or syntax required across all systems. Each product must precisely define group names, member actions, scope, and granting semantics.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **action**, **permission**, **action group** và **role** trong một quyết định authorization.
-2. Thiết kế nhóm hành động dựa trên nghiệp vụ, mức độ rủi ro và nguyên tắc **ít quyền nhất** (*least privilege*).
-3. Giải thích ngữ nghĩa cấp quyền qua nhóm, cách xử lý nhiều nhóm, quyền trùng nhau và hành động chưa được khai báo.
-4. Kết hợp nhóm hành động với quyền theo đối tượng, tenant, RBAC và ABAC trong API server.
-5. Kiểm thử thay đổi cấu hình nhóm, thu hồi quyền, thao tác nhạy cảm, thao tác hàng loạt và các lỗ hổng vượt quyền.
+1. Distinguish **action**, **permission**, **action group**, and **role** in an authorization decision.
+2. Design action groups based on business semantics, risk level, and the principle of **least privilege**.
+3. Explain group-based granting semantics, handling multiple groups, overlapping permissions, and undeclared actions.
+4. Combine action groups with object-level, tenant, RBAC, and ABAC checks inside an API server.
+5. Test group configuration changes, permission revocation, sensitive actions, bulk operations, and privilege bypass flaws.
 
-## 2. Từ action đơn lẻ đến action group
+## 2. From individual actions to action groups
 
-### 2.1. Action trả lời câu hỏi “muốn làm gì?”
+### 2.1. Action answers “what do you want to do?”
 
-**Action** là thao tác nghiệp vụ mà chủ thể muốn thực hiện trên một tài nguyên. Ví dụ:
+An **action** is the business operation a subject wants to perform on a resource. For example:
 
 ```text
 document:read
@@ -36,111 +36,111 @@ invoice:reject
 member:invite
 ```
 
-Một action phải có **ngữ nghĩa rõ ràng**. Chẳng hạn, `document:read` là đọc nội dung tài liệu, còn `document:export` là xuất hoặc tạo một bản sao có thể tải xuống; hai hành động có thể cần chính sách khác nhau dù cùng sử dụng dữ liệu tài liệu.
+An action must have **clear semantics**. For instance, `document:read` means reading document content, while `document:export` means exporting or generating a downloadable copy; the two actions may require different policies even though they access the same document data.
 
-Action không đồng nghĩa với HTTP method. Một `POST /invoices/:id/approve` là hành động `invoice:approve`; `POST /reports/query` có thể chỉ đọc dữ liệu; một `GET /exports/:id/download` có thể đưa dữ liệu nhạy cảm ra ngoài hệ thống. Vì vậy, cần ánh xạ **route/operation → action nghiệp vụ** một cách tường minh.
+An action is not synonymous with an HTTP method. `POST /invoices/:id/approve` represents `invoice:approve`; `POST /reports/query` may only read data; `GET /exports/:id/download` can move sensitive data outside the system. Therefore, map **route/operation → business action** explicitly.
 
-### 2.2. Action group đặt tên cho tập hành động
+### 2.2. Action groups name sets of actions
 
-Giả sử ứng dụng tài liệu định nghĩa:
+Suppose a document application defines:
 
-| Action group | Các action thành viên | Ý định cấp quyền |
+| Action group | Member actions | Granting intent |
 | --- | --- | --- |
-| `document:view` | `document:read`, `document:preview` | Xem nội dung và bản xem trước |
-| `document:edit` | `document:update`, `document:archive` | Chỉnh sửa và lưu trữ tài liệu |
-| `document:distribute` | `document:export`, `document:share` | Tạo bản xuất hoặc chia sẻ tài liệu |
-| `invoice:decide` | `invoice:approve`, `invoice:reject` | Ra quyết định trên hóa đơn |
+| `document:view` | `document:read`, `document:preview` | View content and previews |
+| `document:edit` | `document:update`, `document:archive` | Modify and archive documents |
+| `document:distribute` | `document:export`, `document:share` | Create exports or share documents |
+| `invoice:decide` | `invoice:approve`, `invoice:reject` | Make decisions on invoices |
 
-Nhóm `document:view` là một **tên tập hợp**, không phải bằng chứng rằng mọi tài liệu đều được xem. Nó cũng không thể thay thế điều kiện “đúng tenant”, “tài liệu được chia sẻ” hoặc “người dùng có quyền trên bản ghi này”.
+The `document:view` group is a **collection name**, not proof that every document can be viewed. Nor can it replace conditions such as “right tenant”, “shared document”, or “user has permission on this record”.
 
 ```mermaid
 flowchart LR
-    A[Role editor trong tenant T1] --> B[Action group document:view]
+    A[Role editor in tenant T1] --> B[Action group document:view]
     A --> C[Action group document:edit]
     B --> D[document:read]
     B --> E[document:preview]
     C --> F[document:update]
     C --> G[document:archive]
-    D --> H[Authorization với resource và context]
+    D --> H[Authorization with resource and context]
     E --> H
     F --> H
     G --> H
-    H --> I{ALLOW hay DENY?}
+    H --> I{ALLOW or DENY?}
 ```
 
-### 2.3. Action, permission, group và role không phải cùng một thứ
+### 2.3. Action, permission, group, and role are not the same thing
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role in model | Example |
 | --- | --- | --- |
-| **Action** | Hành vi đang được yêu cầu | `document:export` |
-| **Permission/grant** | Quyền được cấp cho chủ thể/role trong phạm vi nào đó | Role `publisher` ở `T1` được cấp nhóm `document:distribute` |
-| **Action group** | Tập các action có tên, giúp cấp/quản lý theo nhóm | `document:distribute` gồm `export`, `share` |
-| **Role (RBAC)** | Tập quyền phù hợp với chức năng công việc | `viewer`, `editor`, `publisher` |
-| **Policy (RBAC/ABAC)** | Quy tắc đánh giá yêu cầu cụ thể | Có nhóm phù hợp, đúng tenant, đúng tài liệu, đủ MFA |
+| **Action** | Operation being requested | `document:export` |
+| **Permission/grant** | Authority granted to a subject/role within some scope | Role `publisher` in `T1` is granted group `document:distribute` |
+| **Action group** | Named set of actions for grouped granting/management | `document:distribute` contains `export`, `share` |
+| **Role (RBAC)** | Permission bundle aligned with a job function | `viewer`, `editor`, `publisher` |
+| **Policy (RBAC/ABAC)** | Rule evaluating a specific request | Has matching group, right tenant, right document, fresh MFA |
 
-Một role **có thể** được gán một hoặc nhiều action group, nhưng không nhất thiết phải dùng group; cũng có hệ thống gán permission trực tiếp. Việc chọn cách biểu diễn là quyết định thiết kế. **Group và role không phải là tên khác của nhau**: nhóm mô tả *những thao tác liên quan*, role mô tả *một chức năng/chủ thể công việc* được cấp những thao tác đó.
+A role **may** be assigned one or more action groups, though using groups is not mandatory; some systems assign permissions directly. Choosing how to represent them is a design decision. **Group and role are not synonyms**: a group describes *related operations*, while a role describes *a job function/subject persona* granted those operations.
 
-## 3. Nguyên tắc thiết kế nhóm hành động
+## 3. Principles for designing action groups
 
-### 3.1. Nhóm theo ý nghĩa nghiệp vụ, không chỉ theo CRUD
+### 3.1. Group by business meaning, not merely by CRUD
 
-Tạo một nhóm `all:write` vì các endpoint đều sử dụng `POST`, `PUT`, `PATCH` hoặc `DELETE` có thể gộp các tác vụ khác mức độ nhạy cảm: sửa mô tả tài liệu, xóa vĩnh viễn, công bố ra ngoài hay chuyển tiền. Người cần sửa nội dung thường không cần khả năng xóa hoặc chia sẻ rộng.
+Creating a broad `all:write` group because endpoints use `POST`, `PUT`, `PATCH`, or `DELETE` lumps together tasks of vastly different sensitivity: editing a document description, permanent deletion, external publishing, or transferring money. Someone needing to edit content rarely needs deletion or broad sharing capabilities.
 
-Nên phân nhóm theo **ranh giới nghiệp vụ và độ rủi ro**:
+Group by **business boundaries and risk level**:
 
-- `document:view`: đọc và preview.
-- `document:edit`: cập nhật thông tin, lưu trữ khi chính sách cho phép.
-- `document:distribute`: xuất và chia sẻ, có thể cần kiểm tra MFA hoặc phân loại dữ liệu.
-- `document:delete-permanently`: quyền riêng cho xóa vĩnh viễn, không tự gộp vào `document:edit`.
-- `member:manage-role`: thay đổi vai trò thành viên, nên tách khỏi lời mời thông thường nếu mức rủi ro cao hơn.
+- `document:view`: read and preview.
+- `document:edit`: update details, archive when policy permits.
+- `document:distribute`: export and share, potentially requiring MFA or data classification checks.
+- `document:delete-permanently`: dedicated permission for permanent purge, not bundled into `document:edit`.
+- `member:manage-role`: changing member roles, separated from routine invitations if risk is higher.
 
-Thành viên của mỗi nhóm phải được rà soát. Ngay cả ví dụ `document:distribute` cũng chỉ hợp lý khi `export` và `share` được kiểm soát và cấp cho cùng đối tượng công việc; nếu tổ chức phân biệt người được xuất với người được chia sẻ thì nên **tách hai nhóm**.
+Every group's membership must be reviewed. Even the `document:distribute` example only makes sense when `export` and `share` are governed together and granted to the same job function; if an organization separates who may export from who may share, **split them into two groups**.
 
-### 3.2. Đặt tên rõ domain và hành động
+### 3.2. Name clearly by domain and operation
 
-Ưu tiên tên dễ hiểu, ổn định, có namespace nghiệp vụ (`document`, `invoice`, `member`) thay vì `read`, `write`, `admin` chung cho toàn sản phẩm. Một nhóm như `invoice:decide` nên có danh sách thành viên cụ thể, thay vì sử dụng phép khớp tiền tố `invoice:*` và vô tình bao gồm thao tác mới `invoice:refund` được thêm sau này.
+Prefer clear, stable names with a business namespace (`document`, `invoice`, `member`) rather than generic `read`, `write`, `admin` across the entire product. A group like `invoice:decide` should list its members explicitly, rather than using a prefix wildcard `invoice:*` and accidentally including a newly added `invoice:refund` operation later.
 
-Nếu tên nhóm thay đổi, cần có kế hoạch migration grant và version policy. Không nên tái sử dụng một tên cũ cho tập action mới với ý nghĩa cấp quyền khác hẳn mà không rà soát những role đang sử dụng.
+If group names change, plan grant migrations and policy versioning. Never reuse an old name for a new set of actions with markedly different privilege semantics without auditing the roles using it.
 
-### 3.3. Mặc định từ chối hành động không biết
+### 3.3. Deny unknown actions by default
 
-Khi API bổ sung `document:publish`, hành động đó không tự trở thành thành viên nhóm `document:edit` hay `document:distribute`. Hãy khai báo action mới, quyết định nhóm phù hợp sau khi đánh giá rủi ro và kiểm thử trước khi rollout.
+When the API adds `document:publish`, that action does not automatically become a member of `document:edit` or `document:distribute`. Register the new action, choose the right group after risk assessment, and test before rollout.
 
-**Deny by default**: một action không được đăng ký hoặc không nằm trong grant hợp lệ phải bị từ chối; không suy diễn quyền từ tên route, tiền tố chuỗi hoặc HTTP method.
+**Deny by default**: an unregistered action or one absent from valid grants must be denied; never infer permissions from route names, string prefixes, or HTTP methods.
 
-### 3.4. Phân biệt “có một quyền” với “có tất cả quyền”
+### 3.4. Distinguish “having one permission” from “having all permissions”
 
-Với một action cụ thể, nếu grant từ **bất kỳ nhóm được cấp nào** có chứa action đó, chủ thể có thể vượt qua **bước kiểm tra khả năng hành động**. Các điều kiện còn lại vẫn bắt buộc đạt. Ví dụ:
+For a single specific action, if a grant from **any assigned group** includes that action, the subject passes the **action-capability check**. All remaining conditions must still succeed. For example:
 
 ```text
 hasActionGrant(subject, action, tenant) =
     EXISTS group IN activeGrantedGroups(subject, tenant): action IN group.actions
 ```
 
-Đây là ngữ nghĩa **hợp (union)** khi mở rộng nhiều nhóm đã cấp cho chủ thể: mỗi nhóm bổ sung các action được phép cân nhắc. Nó **không** có nghĩa “hễ một điều kiện policy cho phép thì bỏ qua mọi điều kiện khác”.
+This is **union** semantics when expanding multiple groups granted to a subject: each group adds eligible actions. It does **not** mean “if one policy condition allows, skip all other conditions”.
 
-Ngược lại, thao tác tổng hợp như “xuất báo cáo rồi công bố công khai” có thể cần **cả** `report:export` **và** `report:publish`, kèm kiểm tra quyền trên từng tài nguyên. Đó là chính sách cho **một quy trình gồm nhiều hành động**, không phải một group đơn giản. Không dùng phép OR giữa các quyền khi nghiệp vụ đòi hỏi phép AND.
+Conversely, a composite operation such as “export report and publish publicly” may require **both** `report:export` **and** `report:publish`, along with per-resource permission checks. That is a policy for a **multi-action workflow**, not a simple group. Never use OR across permissions when business logic requires AND.
 
-## 4. Phạm vi cấp quyền: tenant, object và context
+## 4. Grant scope: tenant, object, and context
 
-Giả sử An là `editor` tại tenant `T1` và `viewer` tại tenant `T2`:
+Suppose An is an `editor` in tenant `T1` and a `viewer` in tenant `T2`:
 
-| Yêu cầu của An | Nhóm action từ role trong tenant | Kiểm tra đối tượng/ngữ cảnh | Quyết định |
+| An's request | Action group from tenant role | Object/context check | Decision |
 | --- | --- | --- | --- |
-| Đọc tài liệu chia sẻ nội bộ `T1` | `document:view` | Đúng tenant, tài liệu xem được | **ALLOW** |
-| Sửa tài liệu của An tại `T1` | `document:edit` | Là chủ sở hữu, tài liệu chưa khóa | **ALLOW** |
-| Sửa tài liệu của Bình tại `T1` | `document:edit` | Không phải chủ sở hữu | **DENY** |
-| Sửa tài liệu của An tại `T2` | Chỉ `document:view` | Thiếu nhóm chỉnh sửa tại `T2` | **DENY** |
-| Xem tài liệu thuộc `T3` | Không có membership tại `T3` | Sai tenant | **DENY** |
-| Xuất tài liệu mật của An tại `T1` | Giả sử có `document:distribute` | Chính sách phân loại `restricted` cấm export | **DENY** |
+| Read internally shared doc in `T1` | `document:view` | Right tenant, doc is viewable | **ALLOW** |
+| Edit An's document in `T1` | `document:edit` | Is owner, doc unlocked | **ALLOW** |
+| Edit Binh's document in `T1` | `document:edit` | Not the owner | **DENY** |
+| Edit An's document in `T2` | Only `document:view` | Lacks edit group in `T2` | **DENY** |
+| View document belonging to `T3` | No membership in `T3` | Wrong tenant | **DENY** |
+| Export An's confidential doc in `T1` | Assuming `document:distribute` | `restricted` classification policy forbids export | **DENY** |
 
-Các trường `tenantId`, `ownerId`, `classification`, `locked` phải lấy từ nguồn **server tin cậy**; membership/role cần có phạm vi tenant và hiệu lực hiện tại. Client chỉ định `tenantId=T1` hoặc `ownerId=an` trong request không chứng minh rằng chủ thể được cấp quyền.
+Fields `tenantId`, `ownerId`, `classification`, and `locked` must come from a **trusted server source**; memberships/roles need tenant scope and current validity. Client-supplied `tenantId=T1` or `ownerId=an` in the request does not prove the subject is authorized.
 
-Với RBAC, action group có thể là tầng trung gian `role → groups → actions`. Với ABAC, quyết định tiếp tục xét các thuộc tính như `resource.ownerId`, `resource.tenantId`, `environment.mfaFresh` và trạng thái tài khoản. Như vậy, **có quyền hành động** là điều kiện cần trong chính sách minh họa, nhưng **chưa đủ** để được phép thao tác.
+With RBAC, action groups can serve as an intermediate layer `role → groups → actions`. With ABAC, evaluation continues with attributes like `resource.ownerId`, `resource.tenantId`, `environment.mfaFresh`, and account status. Thus, **having the action grant** is a necessary condition in the illustrative policy, yet **insufficient** on its own to permit the operation.
 
-## 5. Ví dụ TypeScript: từ action group đến quyết định authorization
+## 5. TypeScript example: from action group to authorization decision
 
-Ví dụ dưới đây minh họa thiết kế rõ ràng, dễ kiểm thử. Role được xác minh **theo tenant của tài nguyên**; các group có danh sách action cố định. Policy sau đó kiểm tra tài liệu cụ thể và điều kiện ngữ cảnh.
+The example below illustrates a clear, testable design. Roles are verified **against the resource's tenant**; groups hold fixed lists of actions. The policy then checks the specific document and context conditions.
 
 ```ts
 type Action =
@@ -179,7 +179,7 @@ type Membership = Readonly<{
 type Subject = Readonly<{
   id: string;
   active: boolean;
-  memberships: readonly Membership[]; // Tra từ nguồn phân quyền tin cậy
+  memberships: readonly Membership[]; // Looked up from trusted authz store
 }>;
 
 type Document = Readonly<{
@@ -193,7 +193,7 @@ type Document = Readonly<{
 }>;
 
 type Context = Readonly<{
-  mfaFresh: boolean; // Server xác minh từ phiên/IdP
+  mfaFresh: boolean; // Verified server-side from session/IdP
 }>;
 
 type Decision =
@@ -209,13 +209,13 @@ function authorizeDocument(
   const deny = (reason: string): Decision => ({ effect: "DENY", reason });
   if (!subject || !subject.active) return deny("INVALID_SUBJECT");
 
-  // Role của T1 không được dùng để cấp quyền trên tài nguyên T2.
+  // Roles from T1 must not authorize resources in T2.
   const membership = subject.memberships.find(
     item => item.active && item.tenantId === resource.tenantId,
   );
   if (!membership) return deny("NO_TENANT_MEMBERSHIP");
 
-  // Kiểm tra khả năng hành động được cấp qua nhóm.
+  // Check action capability granted via groups.
   const grantedGroups = ROLE_GROUPS[membership.role];
   if (!grantedGroups?.some(group => ACTION_GROUPS[group].includes(action))) {
     return deny("ACTION_NOT_GRANTED");
@@ -241,7 +241,7 @@ function authorizeDocument(
     if (resource.classification === "restricted") {
       return deny("RESTRICTED_DISTRIBUTION");
     }
-    // Chia sẻ còn yêu cầu sở hữu, trong khi export chỉ cần quyền đọc.
+    // Sharing also requires ownership, whereas export needs only read permission.
     if (action === "document:share" && resource.ownerId !== subject.id) {
       return deny("SHARE_REQUIRES_OWNER");
     }
@@ -252,9 +252,9 @@ function authorizeDocument(
 }
 ```
 
-**Điểm quan trọng:** `ROLE_GROUPS` và `ACTION_GROUPS` chỉ quyết định chủ thể có được **cân nhắc thực hiện action** hay không. Chúng không cấp quyền đọc tài liệu riêng tư, không cho vượt tenant và không vượt qua yêu cầu MFA. Hai action cùng nhóm `document:distribute` vẫn có điều kiện khác nhau: `share` đòi hỏi chủ sở hữu, còn `export` có thể dành cho người đọc được tài liệu khi đáp ứng chính sách.
+**Key takeaway:** `ROLE_GROUPS` and `ACTION_GROUPS` only determine whether the subject is **eligible to be evaluated for the action**. They do not grant read access to private documents, cross-tenant access, or MFA exemptions. Two actions in the same `document:distribute` group still have different conditions: `share` requires ownership, while `export` can apply to someone who can read the document when policy conditions hold.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```ts
 const an: Subject = {
@@ -277,117 +277,117 @@ const doc: Document = {
 };
 
 authorizeDocument(an, "document:update", doc, { mfaFresh: false });
-// { effect: "ALLOW" }: editor của T1, sở hữu tài liệu, chưa khóa
+// { effect: "ALLOW" }: editor of T1, owns document, unlocked
 
 authorizeDocument(an, "document:export", doc, { mfaFresh: true });
 // { effect: "DENY", reason: "ACTION_NOT_GRANTED" }
-// Role editor không có nhóm document:distribute.
+// Editor role does not include document:distribute group.
 
 authorizeDocument(an, "document:update", { ...doc, tenantId: "T2" },
   { mfaFresh: true });
 // { effect: "DENY", reason: "ACTION_NOT_GRANTED" }
-// An chỉ là viewer trong T2.
+// An is only a viewer in T2.
 ```
 
-Mã TypeScript chỉ biểu diễn action được liệt kê trong union. Trong API thực tế, chuỗi action đến từ route, job hoặc message queue vẫn cần **được ánh xạ/validate theo allowlist ở ranh giới runtime**; type check lúc biên dịch không thay thế kiểm tra dữ liệu chạy thật.
+TypeScript types only represent the actions listed in the union. In a real API, action strings coming from routes, jobs, or message queues still need **runtime allowlist mapping/validation**; compile-time type checks do not replace runtime data validation.
 
-### 5.1. Ánh xạ endpoint đến action tại server
+### 5.1. Mapping endpoints to actions on the server
 
-Định nghĩa một action cố định cho từng thao tác nghiệp vụ, ví dụ:
+Define a fixed action for each business operation, for example:
 
-| Endpoint | Action cần kiểm tra | Điểm chú ý |
+| Endpoint | Action to check | Notes |
 | --- | --- | --- |
-| `GET /documents/:id` | `document:read` | Quyền đọc theo đối tượng |
-| `GET /documents/:id/preview` | `document:preview` | Preview cũng chứa thông tin được bảo vệ |
-| `PATCH /documents/:id` | `document:update` | Owner, khóa tài liệu, kiểm soát cập nhật đồng thời |
-| `POST /documents/:id/archive` | `document:archive` | Chuyển trạng thái có điều kiện |
-| `POST /documents/:id/export` | `document:export` | MFA, phân loại dữ liệu, quyền trên bản xuất |
-| `POST /documents/:id/share` | `document:share` | Chủ sở hữu và phạm vi chia sẻ |
+| `GET /documents/:id` | `document:read` | Object-level read permission |
+| `GET /documents/:id/preview` | `document:preview` | Previews also contain protected info |
+| `PATCH /documents/:id` | `document:update` | Owner, document lock, concurrency control |
+| `POST /documents/:id/archive` | `document:archive` | Conditional state transition |
+| `POST /documents/:id/export` | `document:export` | MFA, data classification, permission on export output |
+| `POST /documents/:id/share` | `document:share` | Ownership and sharing scope |
 
-Ví dụ mã giả xử lý API (middleware và repository là thành phần do ứng dụng cung cấp):
+Example API handler pseudocode (middleware and repository are application-provided components):
 
 ```ts
 app.post("/documents/:id/export", requireAuthentication, async (req, res) => {
-  const subject: Subject = req.auth.subject; // Đã xác minh phía server
+  const subject: Subject = req.auth.subject; // Server-verified
   const document = await documents.findById(req.params.id);
   if (!document) return res.sendStatus(404);
 
   const decision = authorizeDocument(
     subject,
-    "document:export", // Action cố định của endpoint
+    "document:export", // Fixed action for this endpoint
     document,
     { mfaFresh: req.auth.hasFreshVerifiedMfa },
   );
   auditAuthorizationDecision(subject, document, decision);
   if (decision.effect !== "ALLOW") return res.sendStatus(403);
 
-  // Job tạo export tiếp tục phải giữ tenant và phạm vi dữ liệu đã được phép.
+  // Export job must continue preserving tenant and authorized data scope.
   return exportService.queueAuthorizedExport(subject, document, res);
 });
 ```
 
-Đây là **pseudocode kiến trúc**, chưa phải handler chạy độc lập. Phạm vi truy vấn tài nguyên nên được giới hạn bằng tenant từ principal/membership khi phù hợp. Nếu tài liệu không được phép hiện diện trong kết quả truy vấn hoặc việc tiết lộ sự tồn tại của nó là nhạy cảm, ứng dụng có thể trả `404` theo chính sách; điều này không làm thay đổi yêu cầu phải kiểm tra quyền.
+This is **architectural pseudocode**, not a standalone runnable handler. Resource query scope should be constrained by tenant from the principal/membership where appropriate. If a document must not appear in query results or revealing its existence is sensitive, the application may return `404` per policy; that does not alter the requirement to check permissions.
 
-Đặc biệt, API tạo export có thể sinh **derived resource** được tải ở endpoint khác. Lúc tải cần action/phạm vi tương ứng và kiểm tra quyền còn hiệu lực theo chính sách artifact; cấp quyền tạo file hôm nay không mặc nhiên cho phép tải file sau khi quyền bị thu hồi.
+In particular, an export-creation API can produce a **derived resource** downloaded at another endpoint. At download time, check the corresponding action/scope and whether permissions remain active per artifact policy; granting permission to create a file today does not automatically permit downloading it after permissions are revoked.
 
-## 6. Nhóm hành động và quy trình có nhiều bước
+## 6. Action groups and multi-step workflows
 
-### 6.1. Action group không tự đảm bảo đủ quyền cho workflow
+### 6.1. An action group does not guarantee permission for an entire workflow
 
-Ví dụ một quy trình duyệt hóa đơn gồm `invoice:read`, `invoice:approve`, `payment:execute`. Việc tạo nhóm `invoice:decide` cho hai hành động `approve` và `reject` không cấp luôn `payment:execute`. Nếu workflow thực sự cần thực hiện cả ba bước, backend phải kiểm tra quyền/phân tách nhiệm vụ tương ứng **ở từng bước** và bảo vệ trạng thái giao dịch.
+For example, an invoice approval workflow consists of `invoice:read`, `invoice:approve`, and `payment:execute`. Creating a `invoice:decide` group for `approve` and `reject` does not also grant `payment:execute`. If the workflow genuinely performs all three steps, the backend must check corresponding permissions/separation of duties **at each step** and protect transaction state.
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu duyệt hóa đơn] --> B{Có quyền invoice:approve?}
-    B -->|Không| Z[DENY]
-    B -->|Có| C{Đúng tenant, pending, không tự duyệt?}
-    C -->|Không| Z
-    C -->|Có| D[Thực hiện bước duyệt có điều kiện]
-    D --> E[Workflow thanh toán]
-    E --> F{Actor thanh toán có quyền payment:execute?}
-    F -->|Không| G[Không thực hiện thanh toán]
-    F -->|Có| H[Tiếp tục theo chính sách thanh toán]
+    A[User requests invoice approval] --> B{Has invoice:approve permission?}
+    B -->|No| Z[DENY]
+    B -->|Yes| C{Right tenant, pending, no self-approval?}
+    C -->|No| Z
+    C -->|Yes| D[Execute conditional approval step]
+    D --> E[Payment workflow]
+    E --> F{Payment actor has payment:execute permission?}
+    F -->|No| G[Do not execute payment]
+    F -->|Yes| H[Proceed per payment policy]
 ```
 
-Trong mô hình này, quyền thực thi thanh toán là một quyết định **độc lập**, có thể thuộc tài khoản dịch vụ hoặc người được ủy quyền hợp lệ. Không nên suy diễn rằng người đã duyệt tự động có khả năng chi tiền.
+In this model, payment execution permission is an **independent** decision, potentially belonging to a service account or a validly authorized person. Never assume the approver automatically holds disbursement authority.
 
-### 6.2. Thao tác hàng loạt cần kiểm tra từng tài nguyên
+### 6.2. Bulk operations must check each resource
 
-Một endpoint `POST /documents/bulk-archive` nhận nhiều ID không được bỏ qua kiểm tra đối tượng chỉ vì người gọi có nhóm `document:edit`. Với thao tác nguyên tử, có thể từ chối cả lô nếu một tài liệu không được phép; nếu nghiệp vụ cho phép thành công từng phần, phải trả kết quả cho từng ID mà không để lộ dữ liệu trái phép.
+A `POST /documents/bulk-archive` endpoint accepting multiple IDs must not skip object checks merely because the caller has the `document:edit` group. For atomic operations, reject the whole batch if any document is disallowed; if partial success is permitted by business rules, return per-ID results without leaking unauthorized data.
 
 ```text
-1. Xác thực subject và membership theo tenant.
-2. Ánh xạ thao tác bulk thành action document:archive.
-3. Tải các tài nguyên trong phạm vi tenant đáng tin cậy.
-4. Với MỖI tài liệu, kiểm tra action grant + owner + trạng thái.
-5. Thực thi theo chính sách nguyên tử hoặc từng phần đã xác định;
-   chặn race condition và ghi nhận kết quả phù hợp.
+1. Authenticate subject and tenant-scoped membership.
+2. Map the bulk operation to action document:archive.
+3. Load resources within trusted tenant scope.
+4. For EACH document, verify action grant + owner + status.
+5. Execute per defined atomic or partial-success policy;
+   guard against race conditions and record appropriate outcomes.
 ```
 
-**Group cấp quyền hành động; nó không biến danh sách ID do client gửi thành một tập đối tượng được phép.**
+**A group grants permission for an action; it never turns a client-sent ID list into a list of permitted objects.**
 
-## 7. Quản trị vòng đời nhóm và thay đổi chính sách
+## 7. Group lifecycle governance and policy changes
 
-Action group là cấu hình có thể ảnh hưởng trực tiếp đến quyền của nhiều người. Thêm một action vào nhóm đang được cấp rộng rãi **có thể mở rộng quyền ngay lập tức** cho tất cả role sử dụng nhóm đó. Vì vậy:
+Action groups are configuration that directly affects many users' permissions. Adding an action to a widely assigned group **can immediately broaden permissions** across every role using that group. Therefore:
 
-1. **Kiểm kê:** lưu danh mục action, nhóm, role/grant sử dụng và phạm vi tenant; xác định owner của chính sách.
-2. **Đánh giá thay đổi:** với action mới, xác định mức rủi ro, role hiện được cấp nhóm, dữ liệu bị ảnh hưởng và điều kiện ABAC cần thêm.
-3. **Phiên bản hóa:** quản lý thay đổi nhóm/policy trong source/config có review và lịch sử; ghi `policyVersion` khi ra quyết định.
-4. **Triển khai an toàn:** test trước ở môi trường kiểm thử, rollout có kiểm soát; tránh việc thêm action làm quyền mới xuất hiện ngoài dự kiến.
-5. **Thu hồi và cập nhật:** khi role/group bị thay đổi, kiểm soát TTL của token/cache, cập nhật phiên membership và chiến lược invalidate kết quả quyền cũ.
-6. **Từ chối mặc định:** nếu định nghĩa nhóm bị lỗi, thiếu hoặc xung đột, không giả định quyền được cấp.
+1. **Inventory:** maintain a catalog of actions, groups, consuming roles/grants, and tenant scopes; designate a policy owner.
+2. **Impact review:** for a new action, assess risk level, roles currently granted the group, affected data, and required ABAC conditions.
+3. **Versioning:** manage group/policy changes in reviewed, versioned source/config with history; log `policyVersion` on decisions.
+4. **Safe rollout:** test first in staging/test environments and roll out controllably; prevent adding an action from unexpectedly exposing new privileges.
+5. **Revocation and updates:** when roles/groups change, control token/cache TTLs, refresh membership sessions, and maintain invalidation strategies for stale authorization results.
+6. **Deny by default:** if a group definition is malformed, missing, or conflicting, never assume permission is granted.
 
-Nếu hỗ trợ **nhóm lồng nhau**, phải có ngữ nghĩa mở rộng chính xác, phát hiện vòng lặp (`A → B → A`) và không để thay đổi ở nhóm con vô tình mở quyền quá rộng. Ở mô hình cơ bản, **danh sách action tường minh không lồng nhau** thường dễ review và kiểm thử hơn.
+If **nested groups** are supported, define exact expansion semantics, detect cycles (`A → B → A`), and prevent child group edits from silently over-granting permissions. In foundational models, **flat explicit action lists** are generally easier to review and test.
 
-### 7.1. Quyền cho phép, quyền từ chối và ưu tiên chính sách
+### 7.1. Allow grants, explicit deny, and policy precedence
 
-Trong ví dụ TypeScript, group chỉ tạo **các grant cho phép** và policy áp thêm điều kiện bắt buộc. Một số hệ thống còn hỗ trợ **explicit deny**, chẳng hạn người dùng bị chặn `document:export` dù role có nhóm `document:distribute`. Nếu dùng cả allow và deny, phải xác định rõ **thứ tự ưu tiên và cách kết hợp policy**; một cách thường dùng là explicit deny thắng allow và thiếu rule dẫn đến deny.
+In the TypeScript example, groups only produce **allow grants** and the policy enforces mandatory conditions. Some systems also support **explicit deny**, e.g., blocking a user from `document:export` even though their role includes `document:distribute`. If both allow and deny are used, clearly specify **precedence and policy combining rules**; a common approach is explicit deny overrides allow, and missing rules yield deny.
 
-Không triển khai kiểu “bất kỳ group nào ALLOW thì bỏ qua rule DENY của ABAC”. Với những chính sách có điều kiện mâu thuẫn hoặc trạng thái không xác định, cần quyết định nhất quán và khả năng giải thích kết quả.
+Never implement “if any group ALLOWs, skip ABAC DENY rules”. For policies with conflicting conditions or indeterminate states, ensure deterministic outcomes and explainability.
 
-## 8. Audit và giám sát quyền qua nhóm
+## 8. Auditing and monitoring group-based permissions
 
-Khi điều tra một thao tác nhạy cảm, biết `subject.role = editor` thường chưa đủ. Hệ thống nên xác định **action cụ thể**, nhóm đã cấp quyền nền, đối tượng/tenant và policy đã xét.
+When investigating a sensitive operation, knowing `subject.role = editor` is often insufficient. The system should identify the **exact action**, the underlying granted group, object/tenant, and evaluated policy.
 
 ```json
 {
@@ -403,47 +403,47 @@ Khi điều tra một thao tác nhạy cảm, biết `subject.role = editor` th�
 }
 ```
 
-Nếu yêu cầu bị từ chối trước khi khớp được nhóm, `matchedActionGroup` nên để trống hoặc không ghi, thay vì tạo ra thông tin không đúng. Audit cần lưu dấu vết phù hợp với mức nhạy cảm, nhưng tránh ghi token phiên, nội dung tài liệu và dữ liệu cá nhân không cần thiết; đồng thời phân quyền đọc log và giới hạn thời gian lưu trữ.
+If a request is denied before matching a group, leave `matchedActionGroup` empty or omitted rather than emitting inaccurate info. Audits should capture traces commensurate with sensitivity while avoiding session tokens, document contents, and unnecessary personal data; restrict log read access and limit retention duration.
 
-Nhật ký có thể giúp phát hiện người dùng gọi hàng loạt action nhạy cảm, cố truy cập vượt tenant, hoặc một bản deploy mới khiến tần suất `ALLOW document:export` tăng bất thường. Tuy nhiên, **audit chỉ hỗ trợ quan sát**; nó không thay thế điểm chặn quyền trong server.
+Logs help detect users invoking bursts of sensitive actions, probing across tenants, or a new deploy causing an abnormal spike in `ALLOW document:export`. However, **auditing only aids observability**; it does not replace server-side enforcement checkpoints.
 
-## 9. Ma trận kiểm thử action grouping
+## 9. Action grouping test matrix
 
-Kiểm thử cần bao phủ cả **tập action trong nhóm**, **quy tắc cấp quyền** và **tài nguyên/ngữ cảnh của request**.
+Tests must cover **actions inside groups**, **granting rules**, and **request resources/context**.
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test case | Condition | Expected |
 | --- | --- | --- |
-| Cấp đúng nhóm | Role `viewer` có `document:view`, đọc tài liệu tenant được chia sẻ | `ALLOW` |
-| Không cấp nhóm sửa | `viewer` gọi `document:update` trên tài liệu của mình | `DENY` |
-| Nhóm có nhiều action | `editor` gọi `document:preview` và `document:archive` trên tài liệu của mình chưa khóa | Action tương ứng được xét; `ALLOW` nếu các điều kiện đạt |
-| Đổi tenant | `editor` ở `T1`, `viewer` ở `T2`, yêu cầu sửa tài liệu `T2` | `DENY` |
-| Không có membership | Truy cập tài liệu tenant `T3` | `DENY` |
-| Thiếu quyền cấp đối tượng | Có nhóm `document:edit` nhưng tài liệu thuộc người khác | `DENY` |
-| Trạng thái ngăn thao tác | Tài liệu bị khóa, gọi `document:update` | `DENY` |
-| Action phân phối nhạy cảm | `publisher` xuất tài liệu `restricted` | `DENY` |
-| MFA chưa đủ | `publisher` chia sẻ tài liệu `standard` mà không có MFA mới | `DENY` |
-| Đăng ký action mới | Thêm `document:publish` chưa gán vào nhóm/route policy | `DENY`, không tự thừa hưởng wildcard |
-| Kiểm thử thay đổi group | Thêm `document:delete` vào một group đang dùng | Phát hiện thay đổi quyền ngoài dự kiến trong review/test |
-| Thu hồi role | Chuyển `editor` thành `viewer` tại `T1` | Không được `document:update` trong các request sau khi thu hồi có hiệu lực |
-| Body/header giả mạo | Client gửi `role=publisher` hay `action=document:share` | Server vẫn dùng role/route đáng tin cậy |
-| Bulk operation | 10 tài liệu, một bản ghi ngoài quyền của chủ thể | Bản ghi bị cấm không được sửa; xử lý toàn bộ/partial theo policy |
-| Phân phối qua đường khác | File export có endpoint download, CDN hoặc signed URL | Mọi đường truy cập đều tuân thủ chính sách liên quan |
+| Granted right group | Role `viewer` has `document:view`, reads tenant-shared doc | `ALLOW` |
+| Missing edit group | `viewer` calls `document:update` on own document | `DENY` |
+| Multi-action group | `editor` calls `document:preview` and `document:archive` on own unlocked doc | Respective actions evaluated; `ALLOW` if conditions met |
+| Switch tenant | `editor` in `T1`, `viewer` in `T2`, requests edit on `T2` doc | `DENY` |
+| Missing membership | Access document in tenant `T3` | `DENY` |
+| Missing object permission | Holds `document:edit` group but document belongs to someone else | `DENY` |
+| State blocks operation | Document is locked, calls `document:update` | `DENY` |
+| Sensitive distribution action | `publisher` exports `restricted` document | `DENY` |
+| Insufficient MFA | `publisher` shares `standard` document without fresh MFA | `DENY` |
+| Registering new action | Added `document:publish` not yet bound to group/route policy | `DENY`, never inherits via wildcard |
+| Testing group edits | Added `document:delete` to an actively used group | Unexpected permission expansion caught in review/tests |
+| Role revocation | Downgrade `editor` to `viewer` in `T1` | Cannot perform `document:update` on requests after revocation takes effect |
+| Spoofed body/header | Client sends `role=publisher` or `action=document:share` | Server still relies on trusted role/route |
+| Bulk operation | 10 documents, one record outside subject's permission | Disallowed record is unmodified; whole/partial handled per policy |
+| Secondary distribution paths | Export file has download endpoint, CDN, or signed URL | Every access path obeys relevant policy |
 
-Nên kết hợp **unit test** cho bảng nhóm/role và hàm authorization với **integration test** đi qua middleware, API, background job và storage. Kiểm thử trực tiếp endpoint thật còn phát hiện trường hợp một route quên ánh xạ action hoặc chỉ ẩn nút ở UI mà không chặn API. Sau mỗi thay đổi action/group, cần rà soát **những role hiện có sẽ được thừa hưởng hành động nào**, không chỉ test role mới.
+Combine **unit tests** for group/role tables and authorization functions with **integration tests** running through middleware, APIs, background jobs, and storage. Calling real endpoints directly also catches routes that forgot to map an action or only hid a UI button without blocking the API. After any action/group change, review **which existing roles inherit which actions**, not just new roles.
 
-### Bài tập tình huống
+### Scenario exercise
 
-Ứng dụng đặt `document:view = {read, preview}`, `document:edit = {update, archive}`, `document:distribute = {export, share}`. Lan là `editor` ở `T1` và `viewer` ở `T2`. Tài liệu `A` do Lan sở hữu ở `T1`, đang mở; tài liệu `B` là tài liệu riêng tư của đồng nghiệp ở `T1`; tài liệu `C` do Lan sở hữu ở `T2`.
+An application defines `document:view = {read, preview}`, `document:edit = {update, archive}`, `document:distribute = {export, share}`. Lan is an `editor` in `T1` and a `viewer` in `T2`. Document `A` is owned by Lan in `T1` and is unlocked; document `B` is a colleague's private document in `T1`; document `C` is owned by Lan in `T2`.
 
-Xét bốn yêu cầu: (1) Lan cập nhật `A`; (2) Lan đọc `B`; (3) Lan xuất `A`; (4) Lan cập nhật `C`. Giả định các điều kiện môi trường đều đạt. Yêu cầu nào được phép và vì sao?
+Consider four requests: (1) Lan updates `A`; (2) Lan reads `B`; (3) Lan exports `A`; (4) Lan updates `C`. Assume all environmental conditions are met. Which requests are allowed and why?
 
-**Đáp án:** (1) **ALLOW** do có nhóm `document:edit` tại `T1` và là chủ sở hữu của `A`; (2) **DENY** dù có nhóm `document:view` vì `B` là tài liệu riêng tư của người khác; (3) **DENY** vì role `editor` trong ví dụ chưa được cấp `document:distribute`; (4) **DENY** vì tại `T2` Lan chỉ là `viewer`. Nhóm hành động quyết định quyền nền, còn object-level và tenant quyết định tính hợp lệ của yêu cầu cụ thể.
+**Answer:** (1) **ALLOW** due to holding the `document:edit` group in `T1` and owning `A`; (2) **DENY** despite holding `document:view` because `B` is another user's private document; (3) **DENY** because the `editor` role in this example has not been granted `document:distribute`; (4) **DENY** because in `T2` Lan is only a `viewer`. Action groups determine baseline capability, while object-level and tenant checks determine the validity of the specific request.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- **Action grouping** đặt tên cho các tập action có ý nghĩa nghiệp vụ chung, giúp cấp quyền và quản lý thay đổi nhất quán hơn.
-- **Action group không phải role** và không tự cấp quyền đối với mọi tài nguyên; authorization vẫn xét chủ thể, action, resource, context, chính sách cấp đối tượng và tenant.
-- Các nhóm nên **tường minh, ổn định, theo nguyên tắc ít quyền nhất**. Không tự gộp action mới bằng wildcard hoặc theo HTTP method.
-- Nhiều nhóm grant thường được mở rộng theo **hợp các action được cấp**; điều kiện ABAC, explicit deny và workflow nhiều bước phải được đánh giá riêng, theo quy tắc kết hợp rõ ràng.
-- **Server** phải ánh xạ từng endpoint/job sang action cụ thể, kiểm tra quyền tại điểm thực thi và bảo vệ bulk operation, export và derived resource.
-- Kiểm thử và audit phải thể hiện **action cụ thể, nhóm đã cấp, tenant, resource, policy version**; mọi thay đổi nhóm có thể ảnh hưởng đồng thời nhiều role nên phải được review và xác minh.
+- **Action grouping** names sets of actions sharing business meaning, making permission assignment and change management more consistent.
+- **An action group is not a role** and does not automatically grant access to every resource; authorization still checks subject, action, resource, context, object-level policies, and tenant.
+- Groups should be **explicit, stable, and follow least privilege**. Never auto-include new actions via wildcards or HTTP methods.
+- Multiple granted groups typically expand via the **union of granted actions**; ABAC conditions, explicit denies, and multi-step workflows must be evaluated separately under clear combining rules.
+- **The server** must map every endpoint/job to a specific action, enforce permissions at execution time, and protect bulk operations, exports, and derived resources.
+- Tests and audits must capture **the specific action, granted group, tenant, resource, and policy version**; any group change can affect multiple roles simultaneously and must be reviewed and verified.

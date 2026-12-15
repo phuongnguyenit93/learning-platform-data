@@ -1,68 +1,68 @@
-# Heuristic analysis trong phân tích lệnh đặc quyền
+# Heuristic analysis in privileged command analysis
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong Privileged Access Management (PAM), một phiên đã xác thực hợp lệ vẫn có thể chứa hành vi ngoài mục đích được phê duyệt. Người quản trị có thể dùng nhầm tài khoản, thực hiện thao tác vượt phạm vi ticket hoặc chạy một công cụ hợp lệ theo cách gây rủi ro. Tài khoản bị chiếm dụng cũng có thể đi qua đúng cổng PAM và sử dụng những lệnh quen thuộc.
+In Privileged Access Management (PAM), a validly authenticated session can still contain behavior outside its approved purpose. Administrators may use the wrong account, perform operations beyond ticket scope, or run a legitimate tool in a risky manner. Compromised accounts may also pass through the exact PAM gateway and use familiar commands.
 
-**Heuristic analysis** là cách đánh giá hành vi bằng các dấu hiệu và quy tắc suy luận thực dụng. Thay vì chỉ hỏi “lệnh này có nằm trong danh sách cấm không?”, hệ thống đặt thêm các câu hỏi: ai chạy lệnh, trên tài nguyên nào, vào thời điểm nào, với mục đích gì, sau những thao tác nào và có bằng chứng nào xác nhận tác động?
+**Heuristic analysis** evaluates behavior using pragmatic indicators and inference rules. Rather than asking only "is this command on a denylist?", the system also asks: who ran the command, on which resource, at what time, for what purpose, following which operations, and what evidence confirms impact?
 
-Bài học thuộc chương Command analytics, tập trung vào cách thiết kế heuristic cho hoạt động quản trị đặc quyền, tài khoản dịch vụ và hạ tầng nhạy cảm. Cách tiếp cận này hỗ trợ kiểm kê quyền, least privilege, JIT/JEA, giám sát phiên và lưu bằng chứng. Nó không thay thế các cơ chế kiểm soát quyền truy cập đó.
+This lesson belongs to the Command analytics chapter, focusing on designing heuristics for privileged administrative activity, service accounts, and sensitive infrastructure. This approach supports privilege inventory, least privilege, JIT/JEA, session monitoring, and evidence retention. It does not replace those access control mechanisms.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt heuristic với khớp từ khóa, chính sách cấp quyền và mô hình học máy.
-- Chuyển dấu hiệu rời rạc thành quy tắc có điều kiện áp dụng, bằng chứng và giới hạn rõ ràng.
-- Thiết kế cách tính điểm có thể giải thích, tránh cộng trùng và xử lý dữ liệu thiếu.
-- Đọc một cảnh báo theo mức độ rủi ro, độ tin cậy và trạng thái thực thi.
-- Hiệu chỉnh cảnh báo dựa trên phản hồi vận hành và giữ đủ dấu vết kiểm toán.
+- Distinguish heuristics from keyword matching, authorization policies, and machine learning models.
+- Turn discrete indicators into rules with explicit applicability conditions, evidence, and limitations.
+- Design explainable scoring that avoids double counting and handles missing data.
+- Interpret an alert by risk level, confidence, and execution status.
+- Tune alerts based on operational feedback while preserving sufficient audit trails.
 
-Các tên trường, mã quy tắc, trọng số và ngưỡng trong bài là mô hình minh họa. Chúng không phải cấu hình mặc định hay cam kết tính năng của một sản phẩm PAM cụ thể.
+Field names, rule IDs, weights, and thresholds in this lesson are illustrative models. They are not default configurations or feature commitments of any specific PAM product.
 
-## 2. Heuristic trả lời câu hỏi gì?
+## 2. What questions does a heuristic answer?
 
-### 2.1. Từ một chuỗi lệnh đến một giả thuyết có căn cứ
+### 2.1. From a command sequence to a grounded hypothesis
 
-Giả sử một quản trị viên mở phiên JIT để kiểm tra tình trạng dịch vụ. Trong phiên, hệ thống thấy ba nhóm hoạt động:
+Suppose an administrator opens a JIT session to check service status. Within the session, the system observes three groups of activity:
 
-1. Kiểm tra tiến trình và trạng thái dịch vụ.
-2. Yêu cầu thay đổi một thiết lập giám sát không thuộc phạm vi ticket.
-3. Xuất hiện kết nối từ máy đích đến một đích mạng chưa được ghi nhận trong hồ sơ công việc.
+1. Checking processes and service status.
+2. Requesting a change to a monitoring setting outside ticket scope.
+3. An outbound connection appearing from the target host to a network destination unrecorded in the work record.
 
-Một phép khớp từ khóa có thể bỏ qua nhóm thứ nhất hoặc cảnh báo quá rộng ở nhóm thứ hai. Heuristic kết hợp ngữ cảnh để hình thành giả thuyết: “phiên kiểm tra dịch vụ có dấu hiệu vượt mục đích và làm suy yếu giám sát, đồng thời có hoạt động mạng cần xác minh”.
+Keyword matching might ignore the first group or alert overly broadly on the second. Heuristics combine context to form a hypothesis: "the service-check session shows signs of exceeding purpose and weakening monitoring, alongside network activity requiring verification."
 
-Giả thuyết này chưa chứng minh có xâm nhập hoặc dữ liệu đã bị lấy đi. Nó giúp người trực vận hành ưu tiên điều tra và biết cần kiểm chứng bằng chứng nào tiếp theo.
+This hypothesis does not yet prove compromise or data exfiltration. It helps on-call responders prioritize investigation and know which evidence to verify next.
 
-### 2.2. Phân biệt các cơ chế liên quan
+### 2.2. Distinguishing related mechanisms
 
-| Cơ chế | Câu hỏi chính | Kết quả thường gặp | Giới hạn cần nhớ |
+| Mechanism | Key question | Typical output | Limitations to remember |
 |---|---|---|---|
-| Chính sách truy cập | Chủ thể có được phép thực hiện thao tác không? | Cho phép, từ chối, yêu cầu phê duyệt | Có quyền không đồng nghĩa có mục đích hợp lệ |
-| Khớp mẫu hoặc chữ ký | Chuỗi hay cấu trúc có khớp mẫu đã biết không? | Một mẫu trúng hoặc không trúng | Dễ mất ngữ cảnh nếu chỉ so khớp văn bản |
-| Heuristic analysis | Tập dấu hiệu này có đáng ngờ trong hoàn cảnh hiện tại không? | Lý do cảnh báo, điểm ưu tiên, bằng chứng | Phụ thuộc giả định, dữ liệu và hiệu chỉnh |
-| Phát hiện bất thường thống kê | Hành vi khác đường cơ sở đến mức nào? | Độ lệch hoặc mức bất thường | Khác thường có thể vẫn hợp lệ |
-| Mô hình học máy | Mẫu đầu vào được mô hình đánh giá thế nào? | Nhãn, điểm hoặc xếp hạng | Cần quản trị dữ liệu và đánh giá riêng |
+| Access policy | Is the subject allowed to perform the operation? | Allow, deny, require approval | Having privilege does not mean valid intent |
+| Pattern or signature matching | Does the string or structure match a known pattern? | Match or no match | Easily loses context if matching text alone |
+| Heuristic analysis | Is this set of indicators suspicious in the current situation? | Alert reasons, priority score, evidence | Depends on assumptions, data, and tuning |
+| Statistical anomaly detection | How far does behavior deviate from baseline? | Deviation or anomaly level | Unusual behavior can still be legitimate |
+| Machine learning model | How does the model score the input sample? | Label, score, or ranking | Requires separate data governance and evaluation |
 
-Các cơ chế có thể phối hợp. Một heuristic có thể dùng kết quả khớp cấu trúc lệnh hoặc tín hiệu bất thường làm đầu vào. Heuristic không bắt buộc phải sử dụng học máy.
+Mechanisms can work together. A heuristic can use structured command matches or anomaly signals as inputs. Heuristics do not require machine learning.
 
-Một quy tắc giới hạn quyền kiểu JEA cần thực thi theo chính sách được phê duyệt. Điểm heuristic thấp không tạo thêm quyền và không được làm mất hiệu lực của một quyết định từ chối truy cập.
+A JEA-style privilege-limiting rule must enforce according to approved policy. A low heuristic score does not grant extra privileges and must never override an access denial decision.
 
-## 3. Đơn vị phân tích và dữ liệu đầu vào
+## 3. Unit of analysis and input data
 
-### 3.1. Chọn đơn vị trước khi viết quy tắc
+### 3.1. Choose the unit before writing rules
 
-Có ít nhất ba đơn vị phân tích:
+There are at least three units of analysis:
 
-- **Sự kiện:** một yêu cầu lệnh, một lần thực thi tiến trình hoặc một quyết định chính sách.
-- **Cửa sổ hành vi:** các sự kiện liên quan trong một khoảng thời gian xác định.
-- **Phiên hoặc tác vụ:** toàn bộ hoạt động gắn với phiên PAM, lượt cấp JIT hay một công việc tự động.
+- **Event:** a command request, a process execution, or a policy decision.
+- **Behavior window:** related events within a defined time period.
+- **Session or task:** all activity tied to a PAM session, JIT grant, or automated job.
 
-Quy tắc cho sự kiện không nên âm thầm trở thành quy tắc cho cả tài khoản. Một người có nhiều phiên đồng thời; một tài khoản dịch vụ cũng có thể phục vụ nhiều workload. Gộp mọi hoạt động theo tên tài khoản dễ tạo ra một chuỗi hành vi chưa từng xảy ra trong cùng tác vụ.
+Event-level rules should not silently become account-wide rules. One person may have multiple concurrent sessions; a service account may also serve multiple workloads. Merging all activity by account name easily fabricates a sequence of behaviors that never occurred in the same task.
 
-Khóa tương quan nên ưu tiên session ID, task ID, máy đích và định danh tiến trình nếu có. Khi phải dùng khóa suy luận, cảnh báo cần thể hiện mức không chắc chắn của việc nối sự kiện.
+Correlation keys should prefer session ID, task ID, target host, and process identifiers when available. When inferred keys must be used, alerts must express the uncertainty of joining events.
 
-### 3.2. Mô hình sự kiện tối thiểu
+### 3.2. Minimal event model
 
-Một sự kiện chuẩn hóa có thể được mô tả như sau:
+A normalized event can be described as follows:
 
 ```json
 {
@@ -94,246 +94,246 @@ Một sự kiện chuẩn hóa có thể được mô tả như sau:
 }
 ```
 
-Đây chỉ là schema giảng dạy. Một nguồn PAM có thể không cung cấp đủ các trường trên. Thiếu trường không phải lý do tự suy ra giá trị từ tên tài khoản hay từ một chuỗi văn bản gần giống.
+This is purely a teaching schema. A PAM source may not supply all these fields. Missing fields are not a reason to infer values from an account name or a similar text string.
 
-Cần phân biệt:
+Distinguish between:
 
-- Actor đăng nhập với tài khoản đặc quyền được sử dụng.
-- Máy trung chuyển với máy thực sự thực thi lệnh.
-- Lệnh được nhập với tiến trình được quan sát.
-- Yêu cầu bị chính sách từ chối với thao tác đã chạy.
-- Thoát tiến trình thành công với trạng thái nghiệp vụ đã thay đổi đúng dự kiến.
+- Logged-in actor versus privileged account used.
+- Jump/bastion host versus host actually executing the command.
+- Entered command versus observed process.
+- Policy-denied request versus executed operation.
+- Process exiting cleanly versus business state changing as intended.
 
-### 3.3. Nguồn bổ sung làm thay đổi cách hiểu
+### 3.3. Supplemental sources that change interpretation
 
-| Nguồn | Thông tin bổ sung | Điều không nên suy diễn |
+| Source | Supplemental information | What should not be inferred |
 |---|---|---|
-| PAM session metadata | Chủ thể, máy đích, phê duyệt, phiên ghi hình | Phiên được phê duyệt không có nghĩa mọi lệnh đều đúng mục đích |
-| Hệ thống ticket | Phạm vi, thời gian, tác vụ được chấp thuận | Ticket tồn tại không chứng minh nội dung phù hợp |
-| JIT/JEA | Thời hạn cấp quyền, vai trò, tập thao tác cho phép | Có grant không chứng minh mọi thay đổi được duyệt |
-| Endpoint audit | Tiến trình, cây tiến trình, một số trạng thái thực thi | Không có sự kiện có thể do thiếu telemetry |
-| Audit dịch vụ hoặc ứng dụng | Thay đổi đối tượng, kết quả nghiệp vụ | Cần kiểm tra quan hệ với đúng phiên |
-| Metadata mạng | Đích kết nối, thời điểm, lưu lượng | Kết nối không chứng minh nội dung dữ liệu đã bị lộ |
-| Lịch vận hành | Cửa sổ bảo trì, batch job, vùng giờ | Ngoài giờ không tự động đồng nghĩa trái phép |
+| PAM session metadata | Subject, target host, approvals, session recording | An approved session does not mean every command fits purpose |
+| Ticketing system | Scope, timeframe, approved tasks | Ticket existence does not prove matching content |
+| JIT/JEA | Grant duration, role, allowed operation set | Having a grant does not prove all changes are approved |
+| Endpoint audit | Processes, process trees, some execution states | Absence of events may result from missing telemetry |
+| Service or application audit | Object changes, business outcomes | Must verify relationship to the exact session |
+| Network metadata | Connection destination, timing, volume | A connection does not prove data contents were leaked |
+| Operational schedule | Maintenance windows, batch jobs, time zones | After-hours does not automatically mean unauthorized |
 
-Chất lượng ngữ cảnh là một phần của kết quả phân tích. Cảnh báo thiếu ticket nên ghi “chưa đánh giá được phạm vi phê duyệt”, thay vì tự ghi “vượt phạm vi”.
+Context quality is part of the analysis output. An alert missing a ticket should state "approval scope not yet evaluated," rather than labeling it "out of scope."
 
-## 4. Chuẩn hóa lệnh mà không làm mất ý nghĩa
+## 4. Normalizing commands without losing meaning
 
-### 4.1. Vì sao khớp văn bản đơn giản dễ sai?
+### 4.1. Why simple text matching easily fails
 
-Một tên công cụ có thể xuất hiện trong phần trợ giúp, trong một chuỗi được in ra hoặc trong đối số của lệnh tìm kiếm. Các lệnh cũng có thể được chạy qua shell, script, wrapper, alias hoặc công cụ điều phối. Cùng một chuỗi hiển thị trên terminal chưa chắc đại diện cho cùng hành động thực thi.
+A tool name can appear in help output, printed text, or search command arguments. Commands can also run via shells, scripts, wrappers, aliases, or orchestration tools. The same string shown in a terminal does not necessarily represent the same executed action.
 
-Ví dụ đọc trạng thái dịch vụ và thay đổi cấu hình dịch vụ có thể dùng cùng một executable. Nếu quy tắc chỉ nhìn tên executable, hệ thống sẽ đánh đồng tác vụ chẩn đoán với tác vụ thay đổi trạng thái.
+For example, reading service status and modifying service configuration may use the same executable. If a rule inspects only the executable name, the system conflates diagnostic tasks with state-changing tasks.
 
-Ngược lại, thao tác thay đổi quyền có thể được thực hiện thông qua nhiều công cụ. Chỉ tìm một tên lệnh cụ thể sẽ bỏ sót cùng một hành động dưới hình thức khác.
+Conversely, permission changes can be performed through multiple tools. Searching for only one command name misses the same action in another form.
 
-### 4.2. Ba lớp biểu diễn
+### 4.2. Three representation layers
 
-Nên giữ quan hệ giữa ba lớp:
+Maintain relationships across three layers:
 
-1. **Bằng chứng gốc:** bản ghi có nguồn gốc, thời gian và chính sách truy cập phù hợp.
-2. **Biểu diễn cú pháp:** executable, đối số, toán tử shell, phạm vi đối tượng và chất lượng parse.
-3. **Ý nghĩa đã suy luận:** đọc trạng thái, thay đổi quyền, quản lý tài khoản, thay đổi giám sát, truyền dữ liệu hoặc hành động chưa xác định.
+1. **Raw evidence:** record with provenance, timestamps, and appropriate access policies.
+2. **Syntactic representation:** executable, arguments, shell operators, target scope, and parse quality.
+3. **Inferred semantics:** status read, permission change, account management, monitoring change, data transfer, or unknown action.
 
-Không dùng chính bộ phân tích để thực thi chuỗi lệnh. Không đưa chuỗi không tin cậy vào shell nhằm “giải mã” hay kiểm tra nó. Việc phân tích phải xử lý dữ liệu như dữ liệu, với giới hạn kích thước, độ sâu và thời gian.
+Do not use the analyzer itself to execute command strings. Do not pass untrusted strings into a shell to "decode" or test them. Analysis must treat data as data, with size, depth, and time limits.
 
-Một bản ghi terminal có thể chỉ cho thấy lệnh gọi script, không cho biết từng lệnh bên trong script. Trong trường hợp đó, kết luận đúng là phạm vi quan sát có giới hạn; không gán ý nghĩa chi tiết chưa có bằng chứng.
+A terminal record might show only a script invocation without showing individual commands inside the script. In that case, the right conclusion is limited observation scope; do not assign detailed semantics without evidence.
 
-### 4.3. Bảo vệ dữ liệu nhạy cảm
+### 4.3. Protecting sensitive data
 
-Đối số, đường dẫn và đầu ra lệnh có thể chứa credential hoặc dữ liệu cá nhân. Quy trình phân tích nên:
+Arguments, paths, and command outputs can contain credentials or personal data. Analysis workflows should:
 
-- Ưu tiên chỉ thu các trường cần thiết cho use case.
-- Che hoặc loại bỏ secret trước khi đưa vào chỉ mục tìm kiếm phổ thông.
-- Dùng tham chiếu tới bằng chứng được bảo vệ thay vì sao chép toàn bộ đầu ra vào cảnh báo.
-- Kiểm soát quyền đọc, thời gian lưu và việc truy xuất bản ghi nhạy cảm.
-- Giữ định danh tài nguyên cần thiết để điều tra nhưng không đính kèm nội dung secret.
+- Prefer collecting only fields required for the use case.
+- Redact or remove secrets before placing them into general search indices.
+- Use references to protected evidence rather than copying full output into alerts.
+- Control read access, retention, and retrieval of sensitive records.
+- Retain resource identifiers needed for investigation without attaching secret contents.
 
-Nếu chính sách yêu cầu giữ bằng chứng gốc, việc lưu đó cần kho riêng với kiểm soát chặt chẽ. Không nên mở rộng thu thập secret chỉ để tăng độ tiện lợi của heuristic.
+If policy requires keeping raw evidence, storage requires a separate vault/store with strict controls. Do not broaden secret collection merely for heuristic convenience.
 
-## 5. Thiết kế một heuristic có thể vận hành
+## 5. Designing an operable heuristic
 
-Một heuristic hữu ích không chỉ có điều kiện “nếu A thì cảnh báo B”. Nó cần một hợp đồng rõ ràng.
+A useful heuristic has more than "if A then alert B." It needs an explicit contract.
 
-| Thành phần | Nội dung cần xác định |
+| Component | Content to define |
 |---|---|
-| Mục tiêu | Hành vi hoặc rủi ro muốn phát hiện |
-| Đơn vị | Sự kiện, cửa sổ hay phiên |
-| Điều kiện áp dụng | Nhóm tài nguyên, loại tài khoản, giai đoạn thao tác |
-| Dữ liệu bắt buộc | Trường và nguồn cần có để đưa ra kết luận |
-| Điều kiện trúng | Biểu thức hoặc chuỗi sự kiện cụ thể |
-| Ngoại lệ | Phạm vi, người phê duyệt và thời hạn |
-| Bằng chứng | Event ID, nguồn, thời gian, tham chiếu liên quan |
-| Trọng số và nhóm | Mức đóng góp vào điểm và cách tránh cộng trùng |
-| Giới hạn | Những điều quy tắc chưa chứng minh được |
-| Hành động | Tạo cảnh báo, bổ sung ngữ cảnh, điều tra hoặc phản ứng được duyệt |
-| Quản trị | Chủ sở hữu, phiên bản, ngày rà soát và phương án hoàn tác |
+| Objective | Behavior or risk to detect |
+| Unit | Event, window, or session |
+| Applicability conditions | Resource group, account type, operation stage |
+| Required data | Fields and sources needed to reach a conclusion |
+| Hit condition | Specific expression or event sequence |
+| Exceptions | Scope, approver, and expiration |
+| Evidence | Event ID, source, time, related references |
+| Weight and group | Score contribution and double-count prevention |
+| Limitations | What the rule has not proven |
+| Action | Create alert, enrich context, investigate, or approved response |
+| Governance | Owner, version, review date, and rollback plan |
 
-### 5.1. Bốn trạng thái đánh giá
+### 5.1. Four evaluation states
 
-Mỗi quy tắc nên trả một trong bốn trạng thái:
+Each rule should return one of four states:
 
-- **HIT:** đủ dữ liệu và điều kiện trúng.
-- **MISS:** đủ dữ liệu, quy tắc áp dụng nhưng không trúng.
-- **UNKNOWN:** thiếu dữ liệu hoặc chất lượng phân tích không đủ.
-- **NOT_APPLICABLE:** không thuộc phạm vi áp dụng của quy tắc.
+- **HIT:** sufficient data and condition matched.
+- **MISS:** sufficient data, rule applies, but did not match.
+- **UNKNOWN:** missing data or insufficient parse quality.
+- **NOT_APPLICABLE:** outside the rule's applicability scope.
 
-Ví dụ quy tắc “thao tác ngoài cửa sổ được phê duyệt”:
+Example for "operation outside approved window":
 
-- Có thời gian sự kiện, lịch được phê duyệt và phép đổi múi giờ hợp lệ: có thể HIT hoặc MISS.
-- Không tải được lịch: UNKNOWN.
-- Tác vụ không sử dụng cửa sổ kiểu này và có loại phê duyệt khác được định nghĩa: NOT_APPLICABLE.
+- Valid event time, approved schedule, and valid timezone conversion: can be `HIT` or `MISS`.
+- Unable to load schedule: `UNKNOWN`.
+- Task does not use this schedule type and has another defined approval type: `NOT_APPLICABLE`.
 
-UNKNOWN không nên bị ép thành MISS. Nếu toàn bộ quy tắc đều UNKNOWN, điểm bằng 0 vẫn không có nghĩa phiên an toàn.
+`UNKNOWN` must not be forced into `MISS`. If all rules return `UNKNOWN`, a score of 0 still does not mean the session is safe.
 
-### 5.2. Phân biệt dấu hiệu rủi ro với lỗi telemetry
+### 5.2. Distinguishing risk indicators from telemetry errors
 
-Mất bản ghi PAM hoặc gián đoạn nguồn audit có thể là sự cố tích hợp. Nó cũng có thể xảy ra gần một hành vi làm suy yếu giám sát. Hai tình huống cần tuyến xử lý khác nhau.
+Lost PAM records or audit source disruptions can be integration issues. They can also occur near monitoring-weakening behavior. The two situations need separate handling tracks.
 
-Một quy tắc “quan sát thấy yêu cầu thay đổi audit” dựa vào sự kiện cụ thể. Một quy tắc “không nhận được telemetry trong thời gian kỳ vọng” dựa vào độ phủ và sức khỏe nguồn. Không dùng sự vắng mặt của log để tự kết luận ai đó đã tắt audit.
+A rule "audit modification request observed" relies on a specific event. A rule "telemetry not received within expected time" relies on coverage and source health. Do not use log absence alone to conclude someone disabled auditing.
 
-Có thể tạo cảnh báo sức khỏe giám sát riêng và liên kết nó với phiên liên quan. Chỉ tăng mức nghi ngờ hành vi khi có thêm dữ liệu hỗ trợ.
+You can emit a separate monitoring-health alert and link it to relevant sessions. Raise behavioral suspicion only when corroborating data exists.
 
-## 6. Danh mục dấu hiệu minh họa
+## 6. Illustrative indicator catalog
 
-Bảng dưới mô tả một bộ quy tắc giả định. Trọng số được dùng xuyên suốt ví dụ của bài để minh họa tính nhất quán, không phải các con số đã được hiệu chỉnh cho môi trường thực tế.
+The table below describes a hypothetical rule set. Weights are used consistently across this lesson's examples to illustrate coherence, not numbers calibrated for production environments.
 
-| Mã | Dấu hiệu | Nhóm điểm | Trọng số | Bằng chứng quan trọng |
+| ID | Indicator | Score group | Weight | Key evidence |
 |---|---|---|---:|---|
-| H1 | Actor truy cập máy đặc quyền chưa từng làm việc trong tập lịch sử đủ độ phủ | context | 10 | Actor, máy đích, lịch sử và phạm vi dữ liệu |
-| H2 | Thao tác xảy ra ngoài cửa sổ được phê duyệt | context | 10 | Event time và cửa sổ phê duyệt có múi giờ |
-| H3 | Hành động đã hiểu không nằm trong phạm vi công việc được duyệt | intent | 25 | Semantic action và phạm vi phê duyệt đã cấu trúc |
-| H4 | Thao tác nhạy cảm trên đối tượng đặc biệt quan trọng | command | 20 | Loại thao tác, đối tượng và mức quan trọng |
-| H5 | Quan sát thấy yêu cầu làm suy yếu kiểm soát giám sát hoặc bảo vệ | control | 30 | Sự kiện thao tác cùng trạng thái bị chặn hay đã thực thi |
-| H6 | Chuỗi chuẩn bị, tập hợp dữ liệu và hoạt động truyền ra liên quan | sequence | 25 | Thứ tự, khóa tương quan và dữ liệu từ các nguồn liên quan |
-| H7 | Kết nối tới đích chưa được phê duyệt cho tác vụ hiện tại | egress | 20 | Flow metadata, ánh xạ phiên và danh sách đích được phép |
-| H8 | Tần suất thao tác thay đổi tăng mạnh so với tác vụ tương đương | volume | 10 | Cửa sổ đo và nhóm so sánh phù hợp |
+| H1 | Actor accesses privileged host never worked on in sufficient-coverage history | `context` | 10 | Actor, target host, history, and data scope |
+| H2 | Operation occurs outside approved window | `context` | 10 | Event time and approved window with timezone |
+| H3 | Understood action is outside approved work scope | `intent` | 25 | Semantic action and structured approval scope |
+| H4 | Sensitive operation on especially critical object | `command` | 20 | Operation type, object, and criticality level |
+| H5 | Request observed to weaken monitoring or protective controls | `control` | 30 | Operation event plus blocked or executed status |
+| H6 | Sequence of staging, data collection, and related outbound transfer | `sequence` | 25 | Ordering, correlation keys, and data from relevant sources |
+| H7 | Connection to destination not approved for current task | `egress` | 20 | Flow metadata, session mapping, and allowed destination list |
+| H8 | Modifying operation rate spikes compared to peer tasks | `volume` | 10 | Measurement window and appropriate peer group |
 
-### 6.1. Những điểm cần làm rõ cho từng dấu hiệu
+### 6.1. Clarifications for each indicator
 
-**H1 không phải “lần đầu = xấu”.** Người mới nhận nhiệm vụ hoặc một máy vừa đưa vào vận hành đều có thể tạo dấu hiệu này. Nếu lịch sử chỉ còn một ngày do lỗi lưu trữ, không đủ cơ sở gọi máy đích là mới đối với actor.
+**H1 is not "first time = bad."** Newly assigned staff or a newly commissioned host can trigger this indicator. If history retains only one day due to storage failure, there is insufficient basis to call the target host new to the actor.
 
-**H3 cần hiểu nội dung phê duyệt.** Một ticket có mô tả tự do quá rộng có thể không đủ để tự động kết luận hành động ngoài phạm vi. Khi phạm vi chưa được chuẩn hóa hoặc có cách hiểu mâu thuẫn, quy tắc trả UNKNOWN và đưa việc xác minh vào bước điều tra.
+**H3 requires understanding approval content.** An overly broad free-text ticket description may be insufficient to automatically conclude out-of-scope action. When scope is unstandardized or conflicting, the rule returns `UNKNOWN` and shifts verification to investigation.
 
-**H4 cần ngữ nghĩa và đối tượng.** Đọc metadata thông thường khác với thay đổi quyền đối với tài khoản quản trị hoặc kho credential. Không lấy một từ xuất hiện trong đầu ra làm bằng chứng của thao tác thay đổi.
+**H4 needs semantics and target object.** Reading routine metadata differs from modifying privileges on administrative accounts or credential vaults. Do not take a word appearing in output as evidence of a modification operation.
 
-**H5 phải ghi rõ giai đoạn.** Một yêu cầu bị chính sách chặn vẫn có thể cần điều tra về ý định hoặc thao tác nhầm. Tuy nhiên, cảnh báo không được nói kiểm soát đã bị vô hiệu hóa nếu chỉ có bằng chứng yêu cầu bị từ chối.
+**H5 must specify the stage.** A policy-blocked request may still require investigating intent or operator error. However, alerts must never say controls were disabled when evidence shows only a denied request.
 
-**H6 không phải phép tìm ba từ khóa bất kỳ.** Các sự kiện phải liên quan về phiên hoặc tác vụ, tài nguyên và thời gian. Độ trễ log, hai phiên song song hoặc tiến trình nền có thể tạo chuỗi giả nếu nối sai.
+**H6 is not matching three random keywords.** Events must be linked by session or task, resource, and time. Log lag, two parallel sessions, or background processes can fabricate false chains if joined wrongly.
 
-**H7 không chứng minh lấy cắp dữ liệu.** Một đích mạng chưa được phê duyệt cần được kiểm tra; nó có thể là hệ thống sao lưu mới hoặc phụ thuộc chưa được cập nhật. Muốn kết luận truyền dữ liệu cần bằng chứng phù hợp về hoạt động thực tế.
+**H7 does not prove data exfiltration.** An unapproved network destination needs checking; it could be a new backup system or an unupdated dependency. Concluding data transfer requires appropriate evidence of actual activity.
 
-**H8 phải so sánh đúng loại công việc.** Batch job luân chuyển credential có đặc điểm khác phiên hỗ trợ thủ công. Tần suất cao của một job hợp lệ không nên bị so với đường cơ sở của một người dùng tương tác.
+**H8 must compare matching work types.** A credential-rotation batch job differs from a manual support session. High frequency from a legitimate job should not be compared against an interactive user baseline.
 
-## 7. Tính điểm mà vẫn giữ khả năng giải thích
+## 7. Scoring while preserving explainability
 
-### 7.1. Điểm ưu tiên không phải xác suất
+### 7.1. Priority scores are not probabilities
 
-Một phép cộng trọng số giúp xếp hàng xử lý. Nếu điểm là 85, không được diễn giải thành “85% khả năng bị xâm nhập” trừ khi có một quy trình hiệu chuẩn xác suất riêng chứng minh điều đó.
+Weighted summation helps queue triage. A score of 85 must not be interpreted as an "85% probability of compromise" unless a dedicated probability calibration process proves that.
 
-Trong mô hình minh họa:
+In the illustrative model:
 
 ```text
-điểm_nhóm = min(trần_nhóm, tổng trọng số các HIT độc lập trong nhóm)
-điểm_cửa_sổ = min(100, tổng điểm_nhóm)
+group_score = min(group_cap, sum of weights of independent HITs in group)
+window_score = min(100, sum of group_scores)
 ```
 
-Nhóm context có trần 15; các nhóm khác có trần bằng trọng số quy tắc tương ứng trong bảng. Vì vậy H1 và H2 cùng trúng chỉ đóng góp 15 thay vì 20.
+The `context` group has a cap of 15; other groups have caps equal to their corresponding rule weights in the table. Thus H1 and H2 hitting together contribute 15 instead of 20.
 
-Mỗi quy tắc chỉ đóng góp một lần trong một cửa sổ đánh giá. Nhiều sự kiện làm cùng quy tắc trúng phải được giữ làm bằng chứng, không tự nhân số điểm. Nếu tần suất là một dấu hiệu cần thiết, hãy đưa nó vào quy tắc volume được thiết kế riêng.
+Each rule contributes only once within an evaluation window. Multiple events triggering the same rule should be retained as evidence without multiplying the score. If frequency is a needed signal, place it in a dedicated volume rule.
 
-### 7.2. Tránh điểm bị thổi phồng
+### 7.2. Preventing inflated scores
 
-Có hai dạng trùng cần xử lý:
+There are two types of duplication to handle:
 
-1. **Trùng sự kiện:** một hành động được nguồn gửi lại hoặc được nhiều collector sao chép.
-2. **Trùng suy luận:** một hành động được nhiều quy tắc mô tả với tên khác nhau.
+1. **Event duplication:** one action resent by a source or copied by multiple collectors.
+2. **Inference duplication:** one action described by multiple rules under different names.
 
-Event ID, source ID và khóa ổn định giúp xử lý dạng thứ nhất. Trần nhóm và nhóm loại trừ đóng góp giúp xử lý dạng thứ hai.
+Event IDs, source IDs, and stable keys handle the first type. Group caps and mutually exclusive contribution rules handle the second type.
 
-Ví dụ một yêu cầu thay đổi thiết lập giám sát có thể đồng thời thỏa H4 và H5. Nếu cả hai mô tả cùng một hành động, bộ quy tắc này chỉ giữ đóng góp mạnh hơn, tức H5. H4 vẫn có thể được ghi nhận là lý do bổ sung nhưng không cộng thêm 20 điểm cho cùng bằng chứng.
+For example, a request to change monitoring settings might simultaneously satisfy H4 and H5. If both describe the same action, this rule set keeps only the stronger contribution, namely H5. H4 may still be recorded as a supplemental reason without adding 20 points for the same evidence.
 
-H6 cũng có thể dùng chính sự kiện mạng của H7. Nếu điểm của chuỗi đã bao hàm rủi ro egress, cần một quy ước chống cộng trùng cho phần bằng chứng đó. Không nên coi mọi quy tắc ở các nhóm khác nhau là độc lập một cách mặc định.
+H6 might also use the same network event as H7. If the sequence score already includes egress risk, a double-count prevention convention is needed for that evidence. Rules in different groups should not be assumed independent by default.
 
-### 7.3. Ngưỡng minh họa
+### 7.3. Illustrative thresholds
 
-| Điểm | Mức ưu tiên minh họa | Hướng xử lý ban đầu |
+| Score | Illustrative priority | Initial handling direction |
 |---:|---|---|
-| 0–19 | Thấp | Giữ kết quả đánh giá; xem riêng tình trạng thiếu dữ liệu |
-| 20–39 | Trung bình | Bổ sung ngữ cảnh hoặc rà soát theo hàng đợi |
-| 40–69 | Cao | Tạo cảnh báo cần điều tra sớm |
-| 70–100 | Rất cao | Chuyển tới người trực, kiểm tra bằng chứng và chọn phản ứng phù hợp |
+| 0–19 | Low | Retain evaluation result; review data gaps separately |
+| 20–39 | Medium | Enrich context or review via queue |
+| 40–69 | High | Generate alert needing prompt investigation |
+| 70–100 | Very high | Escalate to responder, inspect evidence, and select appropriate response |
 
-Ngưỡng không phải quyết định tự động chấm dứt phiên. Một quy tắc chính sách bắt buộc có thể chặn thao tác ngay cả khi điểm rất thấp. Ngược lại, cảnh báo điểm cao với dữ liệu không chắc chắn có thể cần xác minh trước khi can thiệp.
+Thresholds are not automatic session-termination decisions. A mandatory policy rule may block an operation even when the score is very low. Conversely, a high-score alert with uncertain data may require verification before intervention.
 
-### 7.4. Độ tin cậy là trục riêng
+### 7.4. Confidence is a separate axis
 
-Điểm rủi ro và độ tin cậy cần được trình bày riêng:
+Risk score and confidence must be presented separately:
 
-- **Độ phủ dữ liệu:** có đủ nguồn và khoảng thời gian cần cho các quy tắc được sử dụng không?
-- **Chất lượng parse:** biết thao tác thật hay chỉ có chuỗi terminal chưa phân tích chắc chắn?
-- **Chất lượng tương quan:** có khóa nối trực tiếp hay chỉ suy luận theo thời điểm?
-- **Mức xác nhận:** hành động được yêu cầu, được thực thi hay đã có xác nhận thay đổi trạng thái?
+- **Data coverage:** are sufficient sources and timeframes available for the rules used?
+- **Parse quality:** do we know the real operation or only an unreliably parsed terminal string?
+- **Correlation quality:** are there direct join keys or only time-based inference?
+- **Confirmation level:** was the action requested, executed, or confirmed to change state?
 
-Không nhất thiết phải ép độ tin cậy thành một số. Một nhãn kèm lý do như “trung bình: ánh xạ kết nối đến phiên dựa trên thời gian và máy đích” thường dễ sử dụng hơn con số không được giải thích.
+Confidence does not need to be forced into a single number. A label with rationale such as "medium: connection mapped to session based on timing and target host" is usually more actionable than an unexplained number.
 
-## 8. Chuỗi thời gian và cửa sổ phân tích
+## 8. Time sequences and analysis windows
 
-Heuristic chuỗi cần định nghĩa cả quan hệ lẫn thời gian.
+Sequence heuristics must define both relationships and timing.
 
-Ví dụ giả định:
-
-```text
-A: có thao tác chuẩn bị liên quan tới một tập dữ liệu nhạy cảm
-B: có hoạt động tập hợp tập dữ liệu đó
-C: có hoạt động truyền ra được liên kết với cùng tác vụ
-
-Điều kiện:
-- A xảy ra trước B, B xảy ra trước C theo event time.
-- Toàn chuỗi nằm trong cửa sổ 15 phút của ví dụ.
-- Cùng tác vụ hoặc có quan hệ tiến trình được xác minh.
-- Phạm vi dữ liệu và máy đích tương thích.
-- Không thuộc workflow đã được phê duyệt tương ứng.
-```
-
-Mốc 15 phút là lựa chọn minh họa, không phải chuẩn chung. Một tác vụ sao lưu có thể kéo dài hơn; một sự cố tương tác có thể diễn ra nhanh hơn.
-
-### 8.1. Event time khác ingest time
-
-Nếu sự kiện B đến hệ thống thu thập trước A do độ trễ mạng, thứ tự ingest không phản ánh thứ tự thực tế. Cần:
-
-- Dùng event time với thông tin chất lượng đồng bộ đồng hồ.
-- Cho phép khoảng đệm nhận sự kiện trễ phù hợp với nguồn.
-- Đánh dấu kết quả tạm thời nếu cửa sổ chưa ổn định.
-- Cập nhật phiên bản cảnh báo khi sự kiện trễ làm thay đổi kết luận.
-- Giữ dấu vết của lần đánh giá trước để người xử lý hiểu vì sao điểm thay đổi.
-
-Nếu đồng hồ không đủ tin cậy để xác nhận A trước B, không nên khẳng định chuỗi đầy đủ. Có thể tạo giả thuyết yếu hơn và ghi rõ giới hạn.
-
-### 8.2. Hành vi vượt ranh giới cửa sổ
-
-Cửa sổ cố định dễ bỏ qua chuỗi nằm ở hai phía của một mốc thời gian. Cửa sổ trượt hoặc trạng thái theo phiên có thể giảm vấn đề này, nhưng cần giới hạn bộ nhớ, thời gian giữ trạng thái và cách xử lý phiên rất dài.
-
-Đóng cửa sổ cũng không có nghĩa xóa bằng chứng. Dữ liệu đánh giá và dữ liệu lưu phục vụ kiểm toán có vòng đời khác nhau, cần được quản lý riêng.
-
-## 9. Luồng đánh giá và giả mã
-
-Một luồng vận hành có thể gồm:
+Hypothetical example:
 
 ```text
-Thu nhận sự kiện
-  -> kiểm tra nguồn và loại bỏ bản gửi trùng
-  -> chuẩn hóa, che dữ liệu nhạy cảm, ghi chất lượng parse
-  -> gắn ngữ cảnh quyền, ticket, tài nguyên và tác vụ
-  -> đánh giá HIT / MISS / UNKNOWN / NOT_APPLICABLE
-  -> chống cộng trùng, tính điểm và độ tin cậy
-  -> tạo hoặc cập nhật cảnh báo có bằng chứng
-  -> người xử lý hoặc playbook được duyệt tiếp nhận
-  -> phản hồi phục vụ hiệu chỉnh và kiểm toán
+A: staging operation observed involving a sensitive dataset
+B: collection activity observed for that dataset
+C: outbound transfer activity observed linked to the same task
+
+Conditions:
+- A occurs before B, B occurs before C by event time.
+- Full sequence falls within the example's 15-minute window.
+- Same task or verified process relationship.
+- Compatible data scope and target host.
+- Not part of a corresponding approved workflow.
 ```
 
-Giả mã sau mô tả cách tổ chức kết quả; không phải một bộ máy phân tích lệnh hoàn chỉnh.
+The 15-minute mark is an illustrative choice, not a universal standard. A backup task may take longer; an interactive incident may unfold faster.
+
+### 8.1. Event time differs from ingest time
+
+If event B reaches the collection system before A due to network delay, ingest order does not reflect actual order. You must:
+
+- Use event time alongside clock-synchronization quality metadata.
+- Allow a late-event buffer suited to the source.
+- Mark results provisional if the window has not stabilized.
+- Update alert versions when late events change conclusions.
+- Retain trails of previous evaluations so responders understand why scores changed.
+
+If clocks are not reliable enough to confirm A preceded B, do not assert the full sequence. Emit a weaker hypothesis and state limitations explicitly.
+
+### 8.2. Behavior crossing window boundaries
+
+Fixed windows easily miss sequences spanning two sides of a time boundary. Sliding windows or per-session state reduce this issue, but require bounds on memory, state retention, and handling of very long sessions.
+
+Closing a window also does not mean deleting evidence. Evaluation data and audit-retention data have distinct lifecycles and must be managed separately.
+
+## 9. Evaluation flow and pseudocode
+
+An operational flow may include:
+
+```text
+Ingest events
+  -> validate sources and deduplicate resent records
+  -> normalize, redact sensitive data, record parse quality
+  -> attach privilege, ticket, resource, and task context
+  -> evaluate HIT / MISS / UNKNOWN / NOT_APPLICABLE
+  -> prevent double counting, compute score and confidence
+  -> create or update alerts with evidence
+  -> responder or approved playbook handles
+  -> feedback supports tuning and auditing
+```
+
+The following pseudocode illustrates result organization; it is not a complete command analysis engine.
 
 ```text
 evaluate(window, ruleSetVersion, contextSnapshot):
@@ -351,7 +351,7 @@ evaluate(window, ruleSetVersion, contextSnapshot):
             continue
 
         result = rule.evaluate(facts, contextSnapshot)
-        results.add(result)  // gồm trạng thái, evidence IDs và giới hạn
+        results.add(result)  // includes state, evidence IDs, and limitations
 
     hits = uniqueRuleHits(results)
     contributions = resolveOverlappingEvidence(hits)
@@ -370,30 +370,30 @@ evaluate(window, ruleSetVersion, contextSnapshot):
     )
 ```
 
-Các yêu cầu quan trọng khi triển khai:
+Key implementation requirements:
 
-- Cùng tập dữ liệu, phiên bản quy tắc và snapshot ngữ cảnh cần cho kết quả tái lập.
-- Việc gửi lại cùng sự kiện không được tạo thêm điểm hoặc cảnh báo mới ngoài ý muốn.
-- Giới hạn kích thước đầu vào, độ sâu phân tích và trạng thái theo phiên.
-- Một nguồn bị lỗi cần tạo chỉ báo chất lượng, không âm thầm chuyển mọi quy tắc thành MISS.
-- Ghi rõ quy tắc đã chạy và quy tắc không thể chạy.
-- Tách kết quả phân tích khỏi hành động phản ứng để quản trị quyền can thiệp độc lập.
+- The same dataset, rule version, and context snapshot must yield reproducible results.
+- Resending the same event must not inadvertently generate extra scores or new alerts.
+- Bound input sizes, analysis depth, and per-session state.
+- A failing source must emit a quality indicator, not silently convert all rules to `MISS`.
+- Record which rules ran and which could not run.
+- Separate analytical outcomes from response actions to govern intervention authority independently.
 
-## 10. Ví dụ tính điểm và diễn giải cảnh báo
+## 10. Scoring example and alert interpretation
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một phiên JIT trên máy production được phê duyệt để kiểm tra trạng thái dịch vụ. Cửa sổ được phê duyệt đã kết thúc, nhưng phiên vẫn còn hoạt động do một sai lệch giữa cơ chế cấp quyền và cơ chế kết thúc phiên.
+A JIT session on a production host was approved to inspect service status. The approved window has ended, yet the session remains active due to a mismatch between provisioning and session-termination mechanisms.
 
-Hệ thống quan sát:
+The system observes:
 
-- Thời gian thao tác nằm ngoài cửa sổ: H2 trúng, 10 điểm.
-- Yêu cầu thay đổi giám sát không thuộc tập hành động được phê duyệt: H3 trúng, 25 điểm.
-- Endpoint ghi nhận yêu cầu thay đổi kiểm soát giám sát: H5 trúng, 30 điểm.
-- Flow metadata được nối chắc chắn tới tác vụ cho thấy kết nối tới đích chưa được phê duyệt: H7 trúng, 20 điểm.
-- Chưa có bằng chứng về chuỗi tập hợp dữ liệu đầy đủ: H6 không được cộng điểm.
+- Operation time outside window: H2 hits, 10 points.
+- Monitoring change request outside approved action set: H3 hits, 25 points.
+- Endpoint records monitoring control change request: H5 hits, 30 points.
+- Flow metadata firmly joined to the task shows connection to an unapproved destination: H7 hits, 20 points.
+- No evidence yet of a complete data-collection sequence: H6 receives no points.
 
-Giả sử các bằng chứng đủ để đánh giá các quy tắc trên và H3 có phạm vi phê duyệt rõ ràng, tổng điểm là:
+Assuming evidence suffices to evaluate the above rules and H3 has an explicit approval scope, the total score is:
 
 ```text
 context: H2 = 10
@@ -401,177 +401,177 @@ intent:  H3 = 25
 control: H5 = 30
 egress:  H7 = 20
 
-Tổng = 85/100
+Total = 85/100
 ```
 
-Nếu H4 cũng trúng vì cùng yêu cầu thay đổi giám sát, nó bị loại khỏi phần đóng góp do trùng hành động với H5. Điểm vẫn là 85.
+If H4 also hits for the same monitoring change request, its contribution is excluded due to action overlap with H5. The score remains 85.
 
-H6 có thể là UNKNOWN nếu thiếu telemetry cần thiết để đánh giá chuỗi. Nếu đã có đủ dữ liệu và không có chuỗi tương ứng, H6 là MISS. Việc không cộng điểm không tự cho biết hai trạng thái này.
+H6 could be `UNKNOWN` if telemetry needed to evaluate sequences is missing. If sufficient data exists and no matching sequence occurred, H6 is `MISS`. Simply adding zero points does not itself distinguish these two states.
 
-### 10.2. Kết luận nào được phép đưa ra?
+### 10.2. What conclusions are permitted?
 
-Cảnh báo có thể viết:
+The alert can state:
 
-> Phiên có điểm ưu tiên 85 theo bộ quy tắc minh họa. Các dấu hiệu gồm thao tác ngoài cửa sổ, yêu cầu ngoài phạm vi công việc, yêu cầu tác động tới giám sát và kết nối tới đích chưa được phê duyệt. Cần xác minh trạng thái giám sát thực tế và mục đích kết nối.
+> Session has priority score 85 under the illustrative rule set. Indicators include out-of-window operation, out-of-scope work request, request affecting monitoring, and connection to an unapproved destination. Actual monitoring status and connection purpose require verification.
 
-Không nên viết:
+It should not state:
 
-> Kẻ tấn công đã tắt giám sát và lấy cắp dữ liệu.
+> Attacker disabled monitoring and exfiltrated data.
 
-Câu thứ hai vượt quá bằng chứng. Quan sát yêu cầu chưa chứng minh thay đổi thành công; một kết nối chưa chứng minh nội dung đã truyền.
+The second sentence goes beyond the evidence. Observing a request does not prove a change succeeded; a connection does not prove content was transferred.
 
-### 10.3. Nếu thiếu dữ liệu thì sao?
+### 10.3. What if data is missing?
 
-Nếu ticket không truy xuất được, H3 chuyển thành UNKNOWN. Nếu không nối chắc chắn flow tới tác vụ, H7 cũng chưa đủ điều kiện HIT. Điểm có thể còn 40 từ H2 và H5, nhưng kết quả phải kèm các khoảng trống dữ liệu.
+If the ticket cannot be retrieved, H3 becomes `UNKNOWN`. If the flow cannot be firmly joined to the task, H7 also lacks grounds to `HIT`. The score might drop to 40 from H2 and H5, yet the output must include the data gaps.
 
-Không tự giảm ưu tiên xử lý chỉ vì điểm giảm do mất telemetry. Có thể vẫn cần điều tra khẩn dựa trên H5, mức quan trọng của tài nguyên và sự cố giám sát. Đây là quyết định vận hành có giải thích, không phải sửa số điểm để che đi dữ liệu thiếu.
+Do not automatically downgrade handling priority solely because the score dropped from lost telemetry. Urgent investigation may still be needed based on H5, resource criticality, and monitoring disruption. That is an explainable operational decision, not altering scores to hide missing data.
 
-## 11. Từ cảnh báo đến phản ứng PAM
+## 11. From alerts to PAM response
 
-Heuristic có giá trị khi hỗ trợ một quyết định rõ ràng.
+Heuristics are valuable when supporting clear decisions.
 
-### 11.1. Nội dung một cảnh báo hữu ích
+### 11.1. Contents of a useful alert
 
-Một cảnh báo nên chứa:
+An alert should contain:
 
-- Actor, tài khoản đặc quyền, phiên hoặc tác vụ và máy đích.
-- Điểm, mức ưu tiên và lý do độ tin cậy.
-- Quy tắc trúng, trạng thái thực thi và các quy tắc UNKNOWN có liên quan.
-- Ticket, grant JIT, cửa sổ phê duyệt và phiên bản ngữ cảnh.
-- Timeline ngắn với tham chiếu bằng chứng.
-- Giới hạn kết luận và bước cần xác minh tiếp.
-- Phiên bản bộ quy tắc, thời điểm đánh giá và người hoặc hệ thống tiếp nhận.
+- Actor, privileged account, session or task, and target host.
+- Score, priority level, and confidence rationale.
+- Triggered rules, execution status, and relevant `UNKNOWN` rules.
+- Ticket, JIT grant, approval window, and context version.
+- Brief timeline with evidence references.
+- Conclusion limitations and next verification steps.
+- Rule-set version, evaluation time, and assigned responder or system.
 
-Một hash của bằng chứng có thể hỗ trợ kiểm tra tính toàn vẹn, nhưng tự nó không chứng minh dữ liệu thu ban đầu đầy đủ hoặc đúng nguồn. Cần cả quản trị truy cập, nguồn gốc bản ghi, đồng bộ thời gian và lịch sử xử lý.
+An evidence hash can assist integrity verification, but by itself does not prove initial collected data was complete or from the right source. Access governance, record provenance, clock synchronization, and handling history are all needed.
 
-### 11.2. Chọn phản ứng theo tác động
+### 11.2. Choosing responses by impact
 
-Các phản ứng có thể gồm yêu cầu xác nhận mục đích, chuyển giám sát trực tiếp, yêu cầu phê duyệt bổ sung, tạm dừng một thao tác hoặc kết thúc phiên theo playbook được duyệt.
+Responses may include requesting purpose confirmation, switching to live monitoring, requiring additional approval, pausing an operation, or terminating the session per approved playbook.
 
-Trước khi ngắt phiên, cần xét tác động vận hành: đây là người dùng tương tác hay tài khoản dịch vụ; tác vụ có đang giữ giao dịch hoặc thực hiện khôi phục không; có đường truy cập dự phòng được kiểm soát không?
+Before terminating a session, evaluate operational impact: is this an interactive user or a service account; is the task holding transactions or performing recovery; is there a controlled fallback access path?
 
-Đối với tài khoản dịch vụ, thu hồi quyền hoặc xoay credential lập tức có thể ảnh hưởng nhiều workload. Quyết định cần gắn với phạm vi phụ thuộc, phương án duy trì dịch vụ và mức khẩn cấp thực tế.
+For service accounts, immediately revoking privileges or rotating credentials can impact multiple workloads. Decisions must consider dependency scope, service-continuity plans, and actual urgency.
 
-Nếu có căn cứ credential bị lộ, vault và quy trình luân chuyển credential là phần của ứng phó. Heuristic đơn lẻ không tự chứng minh credential đã bị lộ.
+If grounds exist that a credential was exposed, vault and credential-rotation workflows are part of the response. A standalone heuristic does not by itself prove a credential was exposed.
 
-### 11.3. Liên kết với least privilege và JIT/JEA
+### 11.3. Connecting to least privilege and JIT/JEA
 
-Phản hồi từ phân tích có thể chỉ ra rằng:
+Feedback from analysis can indicate that:
 
-- Một vai trò cấp quá nhiều quyền so với công việc thường làm.
-- Grant JIT kéo dài hơn cửa sổ công việc.
-- Một tập lệnh hoặc endpoint JEA cần được thu hẹp.
-- Tài khoản dùng chung khiến việc quy trách nhiệm không đủ rõ.
-- Ticket thiếu cấu trúc nên khó đánh giá phạm vi.
+- A role grants too many privileges compared to routine work.
+- JIT grants outlast work windows.
+- A JEA command set or endpoint needs narrowing.
+- Shared accounts make accountability insufficiently clear.
+- Unstructured tickets make scope evaluation difficult.
 
-Những phát hiện này hỗ trợ cải thiện thiết kế quyền. Không nên tự động cắt quyền chỉ vì người dùng ít sử dụng trong một khoảng quan sát ngắn; cần xem nhiệm vụ, chu kỳ vận hành và các tình huống dự phòng.
+These findings support improving privilege design. Never automatically strip privileges simply because a user rarely used them during a short observation window; consider duties, operational cycles, and contingency scenarios.
 
-## 12. Hiệu chỉnh để giảm nhiễu mà không tạo điểm mù
+## 12. Tuning to reduce noise without creating blind spots
 
-### 12.1. Những nguồn cảnh báo giả thường gặp
+### 12.1. Common sources of false alerts
 
-| Tình huống hợp lệ | Vì sao dễ trúng heuristic | Cách cải thiện |
+| Legitimate scenario | Why it easily triggers heuristics | Improvement approach |
 |---|---|---|
-| Đợt triển khai trên nhiều máy mới | H1 và H8 tăng | Bổ sung phạm vi rollout, loại tài khoản và task ID |
-| Sao lưu tới hạ tầng mới | H6 hoặc H7 trúng | Phê duyệt đích, lịch và luồng tác vụ cụ thể |
-| Xử lý sự cố ngoài giờ | H2 và H3 có thể trúng | Ghi nhận cơ chế phê duyệt khẩn có thời hạn |
-| Bảo trì hệ thống giám sát | H5 trúng | Đối chiếu phạm vi thay đổi và xác nhận khôi phục |
-| Luân chuyển credential hàng loạt | H8 tăng mạnh | So sánh với job cùng loại thay vì phiên thủ công |
+| Rollout across many new hosts | H1 and H8 spike | Add rollout scope, account type, and task ID |
+| Backups to new infrastructure | H6 or H7 triggers | Approve specific destination, schedule, and task flow |
+| After-hours incident response | H2 and H3 may trigger | Record time-bounded emergency approval mechanism |
+| Monitoring system maintenance | H5 triggers | Reconcile change scope and confirm restoration |
+| Bulk credential rotation | H8 spikes sharply | Compare against jobs of the same type instead of manual sessions |
 
-Không giải quyết nhiễu bằng cách miễn toàn bộ tài khoản quản trị hoặc bỏ qua toàn bộ phiên có ticket. Những ngoại lệ rộng như vậy làm mất khả năng phát hiện chính nhóm hành vi cần giám sát.
+Do not solve noise by exempting all administrative accounts or ignoring every session with a ticket. Broad exemptions remove detection for the exact behaviors needing monitoring.
 
-Một ngoại lệ nên có actor hoặc workload, tập tài nguyên, loại hành động, cửa sổ thời gian, tham chiếu phê duyệt, chủ sở hữu và ngày hết hạn. Khi hết hạn, hệ thống quay lại đánh giá bình thường.
+An exception should specify actor or workload, resource set, action type, time window, approval reference, owner, and expiration date. Upon expiration, the system returns to normal evaluation.
 
-### 12.2. Quy trình đưa quy tắc vào hoạt động
+### 12.2. Workflow to operationalize rules
 
-Một trình tự phù hợp:
+A suitable sequence:
 
-1. Viết giả thuyết và định nghĩa dữ liệu cần có.
-2. Chạy trên dữ liệu lịch sử được phép sử dụng.
-3. Kiểm tra cả tình huống hợp lệ, tình huống đáng ngờ và tình huống thiếu dữ liệu.
-4. Chạy chế độ chỉ quan sát để đo khối lượng cảnh báo.
-5. Hiệu chỉnh điều kiện và ngoại lệ có thời hạn.
-6. Đưa vào hàng đợi xử lý với playbook rõ ràng.
-7. Chỉ bổ sung phản ứng tự động khi bằng chứng, tác động và quyền phê duyệt phù hợp.
-8. Theo dõi sau thay đổi và có phương án quay lại phiên bản trước.
+1. Write hypothesis and define required data.
+2. Run on authorized historical data.
+3. Test legitimate scenarios, suspicious scenarios, and missing-data scenarios.
+4. Run in observe-only mode to measure alert volume.
+5. Tune conditions and time-bounded exceptions.
+6. Route to triage queues with explicit playbooks.
+7. Add automated responses only when evidence, impact, and approval authority fit.
+8. Monitor post-change and maintain rollback options.
 
-Không chỉ tăng ngưỡng để đạt số lượng cảnh báo mong muốn. Cách làm đó có thể làm giảm độ nhạy ở những hành vi hiếm nhưng nghiêm trọng. Nên sửa nguyên nhân nhiễu, cách nhóm sự kiện và chất lượng ngữ cảnh trước.
+Do not merely raise thresholds to reach a desired alert count. That approach can dull sensitivity to rare yet severe behaviors. Fix noise causes, event grouping, and context quality first.
 
-### 12.3. Đo hiệu quả đúng cách
+### 12.3. Measuring effectiveness properly
 
-Có thể theo dõi:
+You can track:
 
-- Số cảnh báo trên mỗi nghìn phiên hoặc tác vụ, tách theo nhóm công việc.
-- Tỷ lệ cảnh báo đã điều tra có kết quả hữu ích, cùng định nghĩa nhãn rõ ràng.
-- Thời gian từ sự kiện đến cảnh báo và từ cảnh báo đến người tiếp nhận.
-- Tỷ lệ UNKNOWN và độ phủ dữ liệu theo nguồn.
-- Tỷ lệ cảnh báo trùng, ngoại lệ còn hiệu lực và ngoại lệ quá hạn.
-- Khả năng phát hiện các kịch bản đã kiểm thử trong phạm vi quan sát.
-- Tác động của phản ứng tới hoạt động hợp lệ.
+- Alerts per thousand sessions or tasks, broken down by work group.
+- Percentage of investigated alerts yielding useful outcomes, with explicit label definitions.
+- Time from event to alert and from alert to responder pickup.
+- `UNKNOWN` rate and data coverage by source.
+- Duplicate alert rate, active exceptions, and overdue exceptions.
+- Detection capability across tested scenarios within observation scope.
+- Impact of responses on legitimate operations.
 
-Nếu trong 100 cảnh báo đã điều tra có 30 cảnh báo được xác nhận là hành vi cần xử lý, precision theo định nghĩa nhãn đó là 30%. Các cảnh báo chưa được điều tra không tự động được coi là false positive.
+If 30 out of 100 investigated alerts are confirmed as actionable behavior, precision under that label definition is 30%. Uninvestigated alerts must not automatically be counted as false positives.
 
-Không thể suy ra recall của toàn bộ hành vi xấu chỉ từ số cảnh báo hiện có. Muốn ước lượng cần tập tình huống có nhãn hoặc phương pháp đánh giá đủ căn cứ; sự cố chưa được phát hiện vốn không xuất hiện trong hàng đợi.
+Recall of all bad behavior cannot be inferred solely from existing alert counts. Estimating it requires labeled scenario sets or soundly grounded evaluation methods; undetected incidents by definition never appear in queues.
 
-## 13. Bài thực hành bằng dữ liệu giả lập
+## 13. Practical lab with synthetic data
 
-Bài thực hành này chỉ cần dữ liệu mô tả. Không cần chạy lệnh thay đổi hệ thống thật.
+This lab requires only descriptive data. There is no need to run commands altering real systems.
 
-### 13.1. Chuẩn bị ba phiên
+### 13.1. Prepare three sessions
 
-**Phiên A — kiểm tra hợp lệ**
+**Session A — valid inspection**
 
-- Actor được cấp JIT trong đúng cửa sổ.
-- Chạy thao tác đọc trạng thái dịch vụ trong phạm vi ticket.
-- Không có thay đổi nhạy cảm hoặc hoạt động mạng bất thường theo các nguồn quan sát đầy đủ.
+- Actor holds a JIT grant within the exact window.
+- Runs service status read operations within ticket scope.
+- No sensitive changes or unusual network activity per complete-coverage sources.
 
-Kỳ vọng: các quy tắc áp dụng có đủ dữ liệu trả MISS; những quy tắc ngoài phạm vi trả NOT_APPLICABLE. Điểm 0 không thay thế kiểm tra sức khỏe telemetry.
+Expected: applicable rules with sufficient data return `MISS`; out-of-scope rules return `NOT_APPLICABLE`. A score of 0 does not replace telemetry health checks.
 
-**Phiên B — nhiều tín hiệu kết hợp**
+**Session B — multiple combined signals**
 
-- Dùng bối cảnh và bằng chứng của ví dụ 85 điểm.
-- Có yêu cầu thay đổi giám sát và kết nối chưa được phê duyệt.
-- Giữ rõ trạng thái yêu cầu, thực thi và xác nhận tác động.
+- Use the context and evidence from the 85-point example.
+- Contains monitoring change request and unapproved connection.
+- Keep request, execution, and impact confirmation states distinct.
 
-Kỳ vọng: H2, H3, H5 và H7 trúng; điểm 85. Nếu H4 dùng cùng hành động với H5, H4 không cộng thêm. Cảnh báo không kết luận truyền dữ liệu khi chưa có bằng chứng.
+Expected: H2, H3, H5, and H7 hit; score 85. If H4 uses the same action as H5, H4 adds nothing. Alerts do not conclude data transfer without evidence.
 
-**Phiên C — thiếu ngữ cảnh**
+**Session C — missing context**
 
-- Có sự kiện yêu cầu thay đổi giám sát.
-- Không truy xuất được ticket.
-- Không có dữ liệu mạng đủ để nối hoạt động với phiên.
+- Event exists requesting a monitoring change.
+- Ticket cannot be retrieved.
+- Insufficient network data to join activity to the session.
 
-Kỳ vọng: H5 có thể HIT nếu bằng chứng đáp ứng điều kiện; H3 và H7 là UNKNOWN. Kết quả phải ghi khoảng trống dữ liệu, không mô tả phiên là an toàn.
+Expected: H5 may `HIT` if evidence meets conditions; H3 and H7 are `UNKNOWN`. Output must record data gaps rather than describing the session as safe.
 
-### 13.2. Thử tính bền vững của phép đánh giá
+### 13.2. Test evaluation resilience
 
-Lần lượt thay đổi dữ liệu:
+Modify data sequentially:
 
-1. Gửi lại cùng event ID ba lần: điểm và số cảnh báo không được tăng do bản gửi trùng.
-2. Gửi sự kiện theo thứ tự ingest đảo ngược: chuỗi được đánh giá bằng event time và giới hạn độ trễ đã chọn.
-3. Thêm một phiên song song của cùng actor: không được ghép nhầm thành một chuỗi hành vi.
-4. Cho H1 và H2 cùng trúng: nhóm context đóng góp tối đa 15.
-5. Đặt ngoại lệ hẹp cho đúng tác vụ bảo trì, sau đó cho hết hạn: kiểm tra cả thời gian hiệu lực và bước quay lại đánh giá.
-6. Chuyển một yêu cầu thành policy_denied: cảnh báo phải thể hiện thao tác đã bị chặn, không gán tác động thực tế.
-7. Làm mất nguồn audit: hiển thị sự cố độ phủ, không suy ra đã có hành vi vô hiệu hóa giám sát.
+1. Resend the same event ID three times: scores and alert counts must not increase due to resent duplicates.
+2. Send events in reversed ingest order: sequences are evaluated using event time and chosen latency limits.
+3. Add a parallel session by the same actor: must not be wrongly merged into one behavior sequence.
+4. Trigger both H1 and H2: the `context` group contributes at most 15.
+5. Set a narrow exception for the exact maintenance task, then expire it: verify both validity window and return to evaluation.
+6. Flip one request to `policy_denied`: alert must reflect the operation was blocked, assigning no actual impact.
+7. Drop the audit source: display coverage issue without inferring monitoring was disabled.
 
-Sản phẩm thực hành nên gồm bảng kết quả quy tắc, điểm đóng góp, lý do UNKNOWN, timeline và bản mô tả cảnh báo. Mục tiêu là khiến người khác tái hiện được kết luận từ cùng dữ liệu.
+Lab deliverables should include a rule-results table, score contributions, `UNKNOWN` reasons, timeline, and alert description. The goal is enabling someone else to reproduce conclusions from the exact same data.
 
-## 14. Các lỗi thiết kế cần tránh
+## 14. Design mistakes to avoid
 
-- **Dùng tên lệnh làm kết luận cuối:** bỏ qua đối số, mục tiêu và trạng thái thực thi.
-- **Dùng tài khoản làm khóa tương quan duy nhất:** ghép hoạt động của nhiều người hoặc workload.
-- **Cộng điểm theo số bản ghi:** làm nguồn gửi trùng và thao tác lặp tăng rủi ro giả.
-- **Coi dữ liệu thiếu là không có hành vi:** biến mất telemetry thành kết quả “sạch”.
-- **Tạo ngoại lệ không hết hạn:** giữ điểm mù lâu hơn nhu cầu vận hành.
-- **Đánh đồng cảnh báo với bằng chứng xâm nhập:** làm playbook phản ứng quá mức.
-- **Lưu mọi đầu ra để tiện điều tra:** tăng nguy cơ lộ secret và dữ liệu nhạy cảm.
-- **Tự động can thiệp chỉ dựa vào điểm:** bỏ qua độ tin cậy, chính sách và tác động dịch vụ.
-- **Không lưu phiên bản quy tắc:** không giải thích được vì sao cùng phiên từng có điểm khác nhau.
-- **Chỉ đo số cảnh báo:** không biết hệ thống đang hữu ích hơn hay chỉ im lặng hơn.
+- **Using command name as final conclusion:** ignores arguments, target, and execution state.
+- **Using account as sole correlation key:** merges activity across multiple people or workloads.
+- **Adding points per log record:** lets resent sources and repeated operations inflate false risk.
+- **Treating missing data as absence of behavior:** turns lost telemetry into "clean" outcomes.
+- **Creating non-expiring exceptions:** preserves blind spots longer than operational need.
+- **Equating alerts with compromise proof:** causes overreactive playbook responses.
+- **Storing all output for investigative convenience:** increases exposure risk of secrets and sensitive data.
+- **Auto-intervening based solely on score:** ignores confidence, policy, and service impact.
+- **Omitting rule versions:** cannot explain why the same session previously had a different score.
+- **Measuring only alert count:** cannot tell whether the system became more useful or merely quieter.
 
-## 15. Nguyên tắc vận dụng
+## 15. Operational principles
 
-Heuristic analysis trong PAM biến sự kiện lệnh thành một đánh giá có ngữ cảnh, có thể giải thích và có giới hạn rõ ràng. Chất lượng không nằm ở việc tạo thật nhiều quy tắc, mà ở cách xác định hành động, nối đúng tác vụ, quản lý dữ liệu thiếu và lưu bằng chứng cho từng kết luận.
+Heuristic analysis in PAM turns command events into contextualized, explainable assessments with clear limitations. Quality lies not in creating vast numbers of rules, but in identifying actions accurately, joining tasks properly, managing missing data, and preserving evidence for every conclusion.
 
-Một kết quả có thể sử dụng cần trả lời được: điều gì đã được quan sát, vì sao nó đáng chú ý trong phạm vi công việc này, mức chắc chắn đến đâu, điều gì còn chưa biết và ai có quyền quyết định bước tiếp theo. Khi duy trì được các câu trả lời đó, heuristic hỗ trợ cả phát hiện sớm lẫn cải thiện least privilege, JIT/JEA và khả năng kiểm toán của hệ thống PAM.
+An actionable result must answer: what was observed, why it is notable within this work scope, how certain it is, what remains unknown, and who holds authority to decide the next step. Maintaining those answers enables heuristics to support both early detection and improvements in least privilege, JIT/JEA, and PAM auditability.

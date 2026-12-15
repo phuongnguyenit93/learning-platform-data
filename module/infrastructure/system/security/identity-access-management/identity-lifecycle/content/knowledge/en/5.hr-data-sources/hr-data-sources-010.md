@@ -1,56 +1,56 @@
-# Độ tin cậy dữ liệu HR trong quản lý vòng đời danh tính IAM
+# HR data reliability in IAM identity lifecycle management
 
-Trong quản lý danh tính và truy cập (*Identity and Access Management* — **IAM**), hệ thống nhân sự (*Human Resources* — **HR**) thường là nơi ghi nhận việc một người được tuyển dụng, chuyển bộ phận, nghỉ phép hoặc rời tổ chức. Từ các thông tin đó, IAM có thể chuẩn bị tài khoản, cấp quyền theo vai trò, thay đổi quyền và thu hồi truy cập. Nhưng **có dữ liệu HR không có nghĩa là dữ liệu đó đã đáng tin cậy để tự động cấp hoặc thu hồi quyền**.
+In Identity and Access Management (**IAM**), the Human Resources (**HR**) system is usually where events are recorded when a person is hired, transfers departments, takes leave, or leaves the organization. From that information, IAM can prepare accounts, grant role-based access, modify permissions, and revoke access. Yet **having HR data does not mean that data is reliable enough to automate granting or revoking access**.
 
-Một bản ghi sai ngày bắt đầu làm việc có thể khiến người mới không truy cập được ứng dụng trong ngày đầu hoặc có quyền trước khi hợp đồng có hiệu lực. Một thay đổi bộ phận đến chậm có thể để lại quyền cũ sau khi người dùng đã chuyển công việc. Một thông báo nghỉ việc bị mất có thể khiến tài khoản SaaS hoặc VPN còn hoạt động dù nhân sự đã rời công ty. Vì vậy, độ tin cậy dữ liệu HR là một điều kiện nền tảng để vận hành mô hình **Joiner–Mover–Leaver (JML)** an toàn.
+A record with the wrong start date can prevent a new hire from accessing applications on day one or grant access before the contract takes effect. A delayed department change can leave old permissions behind after the user has moved roles. A lost termination notice can leave SaaS or VPN accounts active even after personnel have left the company. Therefore, HR data reliability is a foundational condition for operating the **Joiner–Mover–Leaver (JML)** model safely.
 
-Bài học thuộc chương **Nguồn dữ liệu nhân sự** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Trọng tâm là nhận biết dữ liệu HR nào có thẩm quyền, kiểm tra chất lượng và nguồn gốc, xử lý sự kiện đến muộn hoặc mâu thuẫn, và chứng minh rằng trạng thái quyền tại Identity Provider (IdP), SSO, SCIM, ứng dụng và tài khoản dịch vụ thực sự phản ánh trạng thái nghiệp vụ hợp lệ.
+This lesson belongs to the **HR Data Sources** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. The focus is identifying which HR data is authoritative, checking quality and provenance, handling late or conflicting events, and proving that permission states across the Identity Provider (IdP), SSO, SCIM, applications, and service accounts genuinely reflect valid business state.
 
-Sau bài học, bạn có thể thiết lập tiêu chí tin cậy cho dữ liệu HR, mô tả quy trình kiểm tra trước khi tự động hóa IAM, phân biệt lỗi chất lượng với lỗi đồng bộ và đề xuất cơ chế đối soát, kiểm toán, xử lý ngoại lệ.
+After this lesson, you can establish trust criteria for HR data, describe validation workflows prior to IAM automation, distinguish quality errors from synchronization errors, and propose reconciliation, auditing, and exception-handling mechanisms.
 
-## 1. Độ tin cậy dữ liệu HR là gì?
+## 1. What is HR data reliability?
 
-**Độ tin cậy dữ liệu HR** là mức độ mà một hệ thống IAM có thể dựa vào bản ghi hoặc sự kiện nhân sự để đưa ra quyết định truy cập **đúng người, đúng thuộc tính, đúng thời điểm và có thể kiểm chứng**. Độ tin cậy không chỉ là trường dữ liệu “có giá trị” hay một API trả HTTP `200 OK`.
+**HR data reliability** is the degree to which an IAM system can depend on personnel records or events to make access decisions for the **right person, with the right attributes, at the right time, and verifiably**. Reliability is not merely a data field being "non-empty" or an API returning HTTP `200 OK`.
 
-Một nguồn HRIS (*Human Resources Information System*) có thể là **nguồn có thẩm quyền** đối với tình trạng quan hệ lao động, ngày bắt đầu và đơn vị công tác. Tuy nhiên, nguồn ấy có thể không có thẩm quyền quyết định người đó được quyền quản trị hệ thống sản xuất, được truy cập hồ sơ khách hàng nào hoặc có được duy trì khóa API của một dịch vụ hay không. Các quyết định sau còn phụ thuộc vào chính sách IAM, chủ ứng dụng, RBAC/ABAC, phê duyệt đặc quyền và trạng thái thực tế tại hệ thống đích.
+An HRIS (*Human Resources Information System*) may be the **authoritative source** for employment relationship status, start date, and work unit. However, that source may lack authority to decide whether that person can administer production systems, access specific customer records, or retain a service's API keys. Those latter decisions depend on IAM policy, application owners, RBAC/ABAC, privilege approvals, and actual state in target systems.
 
-> **Nguyên tắc:** Một thông tin chỉ nên được tự động sử dụng để cấp hoặc thu hồi quyền khi biết rõ **ai chịu trách nhiệm về dữ liệu, bản ghi biểu diễn điều gì, thời điểm nào có hiệu lực, mức độ chính xác ra sao và cách xử lý khi nó không đáng tin**.
+> **Principle:** A piece of information should only be used automatically to grant or revoke access when it is clear **who is accountable for the data, what the record represents, when it takes effect, how accurate it is, and how to handle it when untrustworthy**.
 
-### Các chiều chất lượng cần xem xét
+### Quality dimensions to evaluate
 
-| Chiều chất lượng | Câu hỏi kiểm tra | Ví dụ ảnh hưởng đến IAM |
+| Quality dimension | Inspection question | Example impact on IAM |
 | --- | --- | --- |
-| **Chính xác (accuracy)** | Giá trị có phản ánh thực tế đã được xác minh không? | Nhân viên thực tế thuộc khối vận hành nhưng HRIS ghi khối tài chính, dẫn đến sai vai trò. |
-| **Đầy đủ (completeness)** | Các trường cần thiết cho chính sách có đủ không? | Không có đơn vị công tác, nên IAM không xác định được bộ quyền cơ sở. |
-| **Kịp thời (timeliness)** | Sự kiện được phát, nhận và áp dụng đủ nhanh so với thời điểm hiệu lực không? | HR đã chấm dứt hợp đồng nhưng đồng bộ theo lô chạy sau nhiều giờ. |
-| **Nhất quán (consistency)** | Cùng một thuộc tính có mâu thuẫn giữa nguồn hay phiên bản không? | HRIS chính ghi `INACTIVE`, bảng dữ liệu tích hợp cũ vẫn ghi `ACTIVE`. |
-| **Duy nhất và khớp danh tính (uniqueness / identity matching)** | Bản ghi có liên kết đúng một danh tính IAM cần xử lý không? | Hai người trùng tên; hệ thống ghép tài khoản bằng email cũ và vô hiệu hóa nhầm người. |
-| **Toàn vẹn và xác thực nguồn (integrity / authenticity)** | Sự kiện đến từ nguồn được tin cậy, không bị sửa trái phép? | Webhook giả mạo yêu cầu đổi bộ phận để cấp thêm quyền. |
-| **Nguồn gốc và truy vết (provenance / traceability)** | Có biết nguồn, người hoặc hệ thống phê duyệt, phiên bản và hành trình dữ liệu không? | Kiểm toán không xác định được ai đã thay đổi ngày nghỉ việc. |
-| **Phù hợp về ngữ nghĩa (semantic validity)** | Giá trị có đúng quy ước nghiệp vụ hay không? | `employmentStatus=ON_LEAVE` bị hiểu nhầm thành đã chấm dứt hợp đồng. |
+| **Accuracy** | Does the value reflect verified reality? | Employee actually works in operations, yet HRIS lists finance, leading to wrong roles. |
+| **Completeness** | Are fields required by policy all present? | Work unit is missing, so IAM cannot determine the baseline permission set. |
+| **Timeliness** | Are events emitted, received, and applied fast enough relative to effective time? | HR ended the contract, yet batch sync runs many hours later. |
+| **Consistency** | Does the same attribute conflict across sources or versions? | Primary HRIS says `INACTIVE`, while an old integration table still says `ACTIVE`. |
+| **Uniqueness / identity matching** | Does the record link accurately to the one IAM identity to act upon? | Two people share a name; system links by an old email and disables the wrong person. |
+| **Integrity / authenticity** | Did the event come from a trusted source without unauthorized alteration? | Spoofed webhook requests a department change to gain extra access. |
+| **Provenance / traceability** | Are source, approving person or system, version, and data lineage known? | Auditors cannot identify who changed the termination date. |
+| **Semantic validity** | Does the value follow business conventions? | `employmentStatus=ON_LEAVE` is misinterpreted as contract termination. |
 
-Các chiều này liên quan nhưng không thay thế nhau. Một sự kiện có chữ ký hợp lệ vẫn có thể chứa thông tin nhân sự sai; bản ghi đủ trường vẫn có thể đến quá muộn; dữ liệu được cập nhật đúng giờ vẫn có thể bị ghép với tài khoản của người khác.
+These dimensions relate to one another but do not substitute for each other. A validly signed event can still contain wrong HR data; a record with all fields filled can arrive too late; timely updated data can still be linked to another person's account.
 
-## 2. Xác định nguồn có thẩm quyền theo từng thuộc tính
+## 2. Identifying authoritative sources per attribute
 
-Trong môi trường thực tế, dữ liệu nhân sự có thể đi từ HRIS, hệ thống tuyển dụng, quản lý hợp đồng lao động, nhà thầu, bộ phận quản lý nhân sự, hệ thống danh bạ và nhiều ứng dụng khác. **Không nên mặc định một nguồn duy nhất là nguồn chuẩn cho mọi trường và mọi loại danh tính.**
+In practice, personnel data may flow from the HRIS, recruiting systems, labor contract systems, contractor systems, HR teams, directories, and other applications. **Never assume a single source is canonical for all fields and all identity types.**
 
-| Thuộc tính hoặc quyết định | Nguồn có thể có thẩm quyền | Cách IAM sử dụng |
+| Attribute or decision | Potential authoritative source | How IAM uses it |
 | --- | --- | --- |
-| Trạng thái và ngày hiệu lực quan hệ lao động | HRIS/hợp đồng đã được phê duyệt | Xác định điều kiện tồn tại và thời điểm kích hoạt, thay đổi hoặc vô hiệu hóa danh tính. |
-| Đơn vị, chức danh, người quản lý | Hệ thống HR hoặc quy trình quản lý nhân sự | Làm đầu vào cho tính toán nhóm, vai trò cơ sở và luồng phê duyệt. |
-| Tư cách và thời hạn của cộng tác viên/nhà thầu | Hệ thống quản lý đối tác/nhà thầu có thẩm quyền | Thiết lập thời hạn tài khoản và người bảo trợ (*sponsor*) cần chịu trách nhiệm. |
-| Quyền nghiệp vụ trên một ứng dụng | Chủ ứng dụng và chính sách IAM được phê duyệt | Ánh xạ điều kiện HR thành role/entitlement cụ thể; kiểm tra phê duyệt bổ sung. |
-| Quyền đặc quyền hoặc quyền khẩn cấp | Hệ thống PAM, chủ tài nguyên và quy trình phê duyệt | Cấp quyền có thời hạn, theo mức rủi ro, không suy ra chỉ từ chức danh HR. |
-| Trạng thái rủi ro tài khoản, khóa khẩn cấp | Nhóm bảo mật, công cụ phát hiện sự cố và chính sách tương ứng | Có thể chặn truy cập ngay cả khi hồ sơ HR vẫn là `ACTIVE`. |
+| Employment relationship status and effective dates | Approved HRIS / contracts | Determines existence conditions and timing to activate, modify, or disable identity. |
+| Unit, job title, manager | HR system or personnel management workflows | Input for computing groups, baseline roles, and approval flows. |
+| Collaborator/contractor standing and term | Authoritative partner/contractor management system | Sets account expiration and accountable *sponsor*. |
+| Business permissions in an application | Application owner and approved IAM policy | Maps HR conditions to specific roles/entitlements; checks extra approvals. |
+| Privileged or emergency access | PAM system, resource owner, approval workflow | Grants time-bound access by risk level, never inferred from HR title alone. |
+| Account risk state, emergency lock | Security team, incident detection tools, and matching policy | Can block access even when the HR record remains `ACTIVE`. |
 
-**Nguồn có thẩm quyền cho một trường không tự động là nguồn có thẩm quyền cho hành động khác.** Chẳng hạn, HRIS ghi “Trưởng nhóm” có thể hỗ trợ xác định ai phê duyệt, nhưng không tự cho phép cấp `production.admin`. Nếu nhiều nguồn cùng cung cấp một thuộc tính, phải có quy tắc ưu tiên, xử lý xung đột và người chịu trách nhiệm quyết định cuối cùng.
+**Being the authoritative source for one field does not automatically confer authority for another action.** For instance, HRIS listing "Team Lead" helps identify an approver, yet does not authorize granting `production.admin`. When multiple sources supply the same attribute, define precedence rules, conflict resolution, and who holds final decision responsibility.
 
-### Không dùng email hoặc họ tên làm khóa danh tính duy nhất
+### Do not use email or full name as the sole identity key
 
-Email, họ tên hoặc số điện thoại có thể trùng, thay đổi hoặc được tái sử dụng. Với tự động hóa JML, nên có **định danh ổn định, duy nhất trong phạm vi nguồn** và ánh xạ quản lý rõ ràng sang định danh IAM/IdP. Khi nhiều tổ chức hoặc nhà cung cấp cùng cấp ID, cần lưu thêm **namespace của nguồn** để tránh va chạm.
+Emails, full names, or phone numbers can collide, change, or be reused. For JML automation, maintain a **stable identifier unique within the source scope** and an explicitly governed mapping to IAM/IdP identifiers. When multiple organizations or vendors issue IDs, also store the **source namespace** to prevent collisions.
 
-Một mô hình ánh xạ minh họa:
+An illustrative mapping model:
 
 ```text
 (sourceSystem = "HRIS_MAIN", sourcePersonId = "EMP-008742")
@@ -59,83 +59,83 @@ Một mô hình ánh xạ minh họa:
     -> applicationAccounts = {crm: "acc-151", ticketing: "u-704"}
 ```
 
-Đây là dữ liệu giả định. Trong thực tế, ánh xạ phải được bảo vệ khỏi thay đổi trái phép, có lịch sử và có cơ chế giải quyết trùng lặp hoặc tuyển dụng lại. **Không tự ghép tài khoản chỉ vì tên hiển thị giống nhau.**
+This is hypothetical data. In practice, mappings must be protected from unauthorized edits, maintain history, and include mechanisms to resolve duplicates or rehires. **Never auto-merge accounts solely because display names match.**
 
-## 3. Từ dữ liệu HR đến quyết định IAM có thể kiểm chứng
+## 3. From HR data to verifiable IAM decisions
 
-Dữ liệu nhân sự là **đầu vào** cho quyết định chính sách, còn quyền truy cập thực tế nằm ở IdP, ứng dụng, SaaS, VPN, hệ thống nội bộ và có thể cả danh tính máy. Một pipeline tin cậy cần nhiều điểm kiểm soát hơn thao tác “đọc bản ghi rồi tạo tài khoản”.
+Personnel data is an **input** to policy decisions, whereas actual access lives in the IdP, applications, SaaS, VPN, internal systems, and potentially machine identities. A reliable pipeline needs more checkpoints than simply "read record then create account."
 
 ```mermaid
 flowchart TD
-    A[HRIS / nguồn nhân sự có thẩm quyền] --> B[Xác thực nguồn và toàn vẹn sự kiện]
-    B --> C[Kiểm tra schema, ngữ nghĩa và tính đầy đủ]
-    C --> D[Đối chiếu định danh, phiên bản và thời điểm hiệu lực]
-    D --> E[Đánh giá chính sách IAM và phê duyệt cần thiết]
-    E --> F[IdP / nhóm / RBAC / ABAC]
-    E --> G[SCIM / API cấp phát ứng dụng]
-    F --> H[SSO và các đường truy cập]
-    G --> I[Ứng dụng đích]
-    H --> J[Đối soát, kiểm toán và cảnh báo]
+    A[HRIS / authoritative HR source] --> B[Authenticate source and event integrity]
+    B --> C[Validate schema, semantics, and completeness]
+    C --> D[Match stable identity, version, and effective time]
+    D --> E[Evaluate IAM policy and required approvals]
+    E --> F[IdP / groups / RBAC / ABAC]
+    E --> G[SCIM / app provisioning APIs]
+    F --> H[SSO and access paths]
+    G --> I[Target applications]
+    H --> J[Reconciliation, audit, and alerting]
     I --> J
-    C -->|Dữ liệu thiếu hoặc mâu thuẫn| K[Hàng chờ xử lý ngoại lệ]
-    D -->|Không ghép danh tính an toàn| K
-    K --> L[HR / IAM / chủ hệ thống xác minh]
+    C -->|Missing or conflicting data| K[Exception handling queue]
+    D -->|Cannot link identity safely| K
+    K --> L[HR / IAM / system owner verification]
     L --> C
 ```
 
-Các bước này phải được triển khai bằng chính sách phù hợp với rủi ro. Ví dụ, **thiếu đơn vị công tác khi Joiner** có thể khiến hệ thống giữ tài khoản ở trạng thái hạn chế và chuyển kiểm tra thủ công. **Leaver khẩn cấp đã xác thực được danh tính và chỉ thị chặn truy cập** cần được xử lý ưu tiên; không nên chờ các thuộc tính ít liên quan như địa chỉ văn phòng được bổ sung mới bắt đầu vô hiệu hóa tài khoản.
+These steps must be implemented with risk-appropriate policies. For example, a **missing work unit on Joiner** might keep the account in a restricted state and route to manual check. An **urgent Leaver with verified identity and access-block instruction** must be prioritized; never wait for minor attributes like office address to be filled in before disabling the account.
 
-### Vì sao “HRIS là source of truth” vẫn chưa đủ?
+### Why "HRIS is the source of truth" is still not enough
 
-Khái niệm *source of truth* chỉ giải quyết câu hỏi **nguồn nào có thẩm quyền công bố trạng thái**. Nó không bảo đảm dữ liệu không sai, không đến trễ, không bị trùng, không bị giả mạo hoặc đã được ứng dụng đích áp dụng. Cần thêm quy tắc kiểm tra đầu vào, đồng bộ có kiểm soát, đo độ trễ, đối soát đầu ra và cơ chế can thiệp khi phát hiện bất thường.
+The *source of truth* concept only answers **which source has authority to publish a state**. It does not guarantee data is error-free, on time, deduplicated, unspoofed, or enforced by target applications. Input validation rules, controlled synchronization, latency measurement, output reconciliation, and anomaly intervention mechanisms are also needed.
 
-## 4. Ngữ nghĩa dữ liệu HR: cùng một trạng thái có thể có nhiều ý nghĩa
+## 4. HR data semantics: the same status can carry multiple meanings
 
-Một trường `employmentStatus` thường không đủ để giải thích mọi trường hợp. Hệ thống có thể ghi nhận nhân viên chính thức, nhân sự thử việc, cộng tác viên, nhân viên tạm nghỉ, người chuyển công ty con, người đã thông báo nghỉ nhưng vẫn làm việc hoặc người nghỉ việc đã hoàn tất.
+A single `employmentStatus` field is often insufficient to explain every case. Systems may record full-time staff, probationers, collaborators, employees on leave, subsidiary transferees, people who gave notice while still working, or completed terminations.
 
-| Tình huống HR | Diễn giải IAM cần kiểm tra | Rủi ro nếu suy diễn đơn giản |
+| HR scenario | IAM interpretation to verify | Risk of naive inference |
 | --- | --- | --- |
-| `HIRED` nhưng ngày bắt đầu ở tương lai | Có thể chuẩn bị danh tính; thời điểm kích hoạt phải theo chính sách và ngày hiệu lực | Cấp quyền sớm trước ngày nhận việc. |
-| `ACTIVE` với đơn vị/role mới | Tính lại tập quyền; kiểm tra ngoại lệ bàn giao và SoD | Cộng dồn quyền của bộ phận cũ. |
-| `ON_LEAVE` hoặc tạm ngưng công việc | Áp chính sách riêng cho loại nghỉ, thời hạn và tài nguyên | Vô hiệu hóa quá mức hoặc giữ quyền không phù hợp. |
-| `TERMINATION_SCHEDULED` | Lập lịch chặn truy cập theo ngày/giờ được phê duyệt; cập nhật nếu quyết định thay đổi | Thu hồi quá sớm hoặc quên thu hồi đúng hạn. |
-| `TERMINATED` | Xác minh sự kiện và danh tính; thực thi/đối soát các bước Leaver | Tài khoản và phiên tồn dư trên ứng dụng. |
-| `REHIRED` | Đánh giá vòng đời mới, chính sách tái tuyển và các liên kết danh tính | Khôi phục quyền cũ, kể cả đặc quyền không còn hợp lệ. |
+| `HIRED` with future start date | Identity may be prepared; activation time must follow policy and effective date | Granting access early before start date. |
+| `ACTIVE` with new unit/role | Recompute access set; check handover exceptions and SoD | Accumulating old department permissions. |
+| `ON_LEAVE` or work suspension | Apply dedicated policy for leave type, duration, and resources | Over-disabling or keeping inappropriate access. |
+| `TERMINATION_SCHEDULED` | Schedule access block at approved date/time; update if decision changes | Revoking too early or forgetting to revoke on time. |
+| `TERMINATED` | Verify event and identity; execute/reconcile Leaver steps | Residual accounts and sessions in apps. |
+| `REHIRED` | Evaluate new lifecycle, rehire policy, and identity links | Restoring old access, including invalid privileges. |
 
-Các tên trạng thái trên **chỉ minh họa**. Từng tổ chức phải định nghĩa bản đồ trạng thái, chuyển trạng thái hợp lệ, thời điểm hiệu lực và hành động IAM tương ứng dựa trên schema HR thực tế. Không nên gắn cứng “mọi trạng thái khác ACTIVE đều khóa ngay” khi chưa xem xét chính sách đối với nhân sự tạm nghỉ, thực tập sinh hay đối tác.
+These status names are **illustrative only**. Each organization must define status maps, valid transitions, effective times, and corresponding IAM actions based on its real HR schema. Do not hardcode "every status other than ACTIVE locks immediately" without considering policies for leave, interns, or partners.
 
-### Dữ liệu thiếu không có nghĩa là trạng thái đã thay đổi
+### Missing data does not mean status changed
 
-Nếu bản ghi nhân viên đột ngột biến mất khỏi một tệp CSV, chưa thể kết luận người đó đã nghỉ việc. Có thể bộ lọc xuất dữ liệu sai, kết nối chỉ trả một phần, lô dữ liệu chưa hoàn tất hoặc quyền đọc của connector bị giới hạn. Quy trình phải phân biệt:
+If an employee record suddenly vanishes from a CSV file, one cannot conclude that person left. Export filters may be wrong, connections may return partial pages, batch jobs may be incomplete, or connector read permissions may be restricted. Workflows must distinguish:
 
-- **Sự kiện chấm dứt hợp lệ:** có định danh, nguồn và trạng thái được xác thực, đúng schema và quy trình đã định.
-- **Thiếu bản ghi do lỗi dữ liệu:** không đủ bằng chứng để tự biến thành Leaver.
-- **Mất liên lạc với nguồn HR:** nguồn trạng thái tạm thời không cập nhật; cần áp chính sách với dữ liệu cũ, cảnh báo và theo dõi thời gian mất liên lạc.
+- **Valid termination event:** has authenticated ID, source, and status matching schema and defined workflows.
+- **Missing record due to data error:** insufficient evidence to turn into a Leaver automatically.
+- **Lost contact with HR source:** status source temporarily stale; apply stale-data policies, alert, and track outage duration.
 
-Trong các trường hợp rủi ro cao, chính sách có thể hạn chế truy cập khi dữ liệu không đáng tin. Nhưng việc **khóa hàng loạt tất cả tài khoản** chỉ vì một lần đồng bộ lỗi có thể gây gián đoạn lớn. Phải có tiêu chí rõ ràng về dữ liệu nào không thể thiếu, thời gian dữ liệu được coi là còn hiệu lực và phương án ứng phó theo mức rủi ro.
+In high-risk scenarios, policy may restrict access when data is untrusted. Yet **mass-locking all accounts** over a single failed sync can cause severe disruption. Clear criteria are needed on which data is indispensable, how long data stays valid, and risk-tiered response plans.
 
-## 5. Độ tin cậy theo thời gian: sự kiện, hiệu lực và áp dụng
+## 5. Temporal reliability: event, effective, and enforcement times
 
-Có ít nhất bốn mốc thời gian cần phân biệt khi đánh giá một thay đổi nhân sự:
+At least four timestamps must be distinguished when evaluating an HR change:
 
-| Trường minh họa | Ý nghĩa | Câu hỏi phát hiện lỗi |
+| Illustrative field | Meaning | Error-detection question |
 | --- | --- | --- |
-| `occurredAt` | Thời điểm thay đổi được ghi nhận ở nguồn có thẩm quyền | Nguồn đã ghi nhận quyết định khi nào? |
-| `receivedAt` | Thời điểm IAM nhận sự kiện | Kết nối HR → IAM có chậm hoặc gián đoạn không? |
-| `effectiveAt` | Thời điểm thay đổi có hiệu lực về nghiệp vụ | Quyền nên được bật, sửa hoặc chặn từ khi nào? |
-| `enforcedAt` và `verifiedAt` | Thời điểm hệ thống đích thực thi và được kiểm chứng | Chênh lệch cuối cùng so với mốc nghiệp vụ là bao nhiêu? |
+| `occurredAt` | When the change was recorded at the authoritative source | When did the source record the decision? |
+| `receivedAt` | When IAM received the event | Is the HR → IAM connection slow or disrupted? |
+| `effectiveAt` | When the change takes effect in business terms | From when should access be enabled, edited, or blocked? |
+| `enforcedAt` and `verifiedAt` | When the target system enforced and verified the change | What is the final delta relative to the business milestone? |
 
-Giả sử HR chốt thay đổi vai trò lúc 08:00, `effectiveAt=09:00`. IAM nhận lúc 08:03, gửi yêu cầu đến ứng dụng lúc 09:00 nhưng ứng dụng chỉ gỡ quyền cũ lúc 09:14. **Nguồn HR có thể chính xác và kịp thời, nhưng toàn bộ quy trình JML vẫn chưa đáp ứng yêu cầu đúng thời điểm**. Cần đo độ trễ ở từng chặng và kiểm tra trạng thái thực tế.
+Suppose HR finalizes a role change at 08:00 with `effectiveAt=09:00`. IAM receives it at 08:03, sends requests to the app at 09:00, yet the app only strips old permissions at 09:14. **The HR source was accurate and timely, yet the overall JML workflow still missed its timing target.** Measure latency at every hop and inspect actual state.
 
-Ngược lại, nếu HR nhập quyết định nghỉ việc lúc 16:20 nhưng ghi `effectiveAt=15:00`, hệ thống phải xem đây là **sự kiện có hiệu lực trong quá khứ**: thực thi ngay theo chính sách, ghi nhận độ trễ và rà soát thời gian quyền đã tồn dư. Không coi “đã trễ mốc” là lý do bỏ qua sự kiện.
+Conversely, if HR enters a termination at 16:20 with `effectiveAt=15:00`, the system must treat this as a **past-effective event**: execute immediately per policy, record latency, and review the window during which access persisted. Never treat "milestone passed" as a reason to ignore the event.
 
-**Múi giờ** cũng là một phần của chất lượng: lưu timestamp có offset hoặc UTC, xác định cách hiểu ngày làm việc theo khu vực, và không âm thầm diễn giải ngày `2026-12-01` là nửa đêm UTC khi chính sách thực tế dựa vào giờ địa phương. Với dữ liệu chỉ có ngày, phải định nghĩa rõ thời điểm trong ngày được dùng để thực thi.
+**Time zones** are also part of data quality: store timestamps with offsets or UTC, define how workdays are interpreted by region, and never silently treat date `2026-12-01` as midnight UTC when policy actually relies on local time. For date-only inputs, explicitly define the time of day used for enforcement.
 
-## 6. Sự kiện trùng, đến muộn và sai thứ tự
+## 6. Duplicate, late, and out-of-order events
 
-Đường truyền không phải lúc nào cũng giao sự kiện đúng một lần hoặc theo đúng thứ tự. Một hệ thống đáng tin phải chống được các trường hợp **retry, lặp, trì hoãn, mất mạng, nhận lại sự kiện cũ** và **hai thay đổi gần nhau**.
+Transport channels do not always deliver events exactly once or in order. A reliable system must withstand **retries, duplicates, delays, network drops, stale redeliveries**, and **two closely spaced changes**.
 
-Ví dụ thông điệp minh họa cho việc chuyển vai trò:
+Illustrative role-transfer message example:
 
 ```yaml
 eventId: hr-event-9105
@@ -151,159 +151,159 @@ managerId: EMP-000321
 correlationId: jml-8742-57
 ```
 
-Đây là schema ví dụ, không phải chuẩn chung của mọi HRIS. Khi thiết kế, cần xác định ý nghĩa và miền giá trị của từng trường, đặc biệt là `sourceVersion` có tăng một cách đáng tin cậy theo **đúng danh tính và nguồn** hay không.
+This is an example schema, not a universal HRIS standard. During design, define the meaning and domain of each field—especially whether `sourceVersion` increments reliably **per identity and source**.
 
-Quy trình xử lý ở mức khái niệm:
+Conceptual processing flow:
 
 ```text
-nhanSuKien(event):
-    kiemTraNguonVaTinhToanVen(event)
-    kiemTraSchemaVaYNgiaTrangThai(event)
-    identity = doiChieuDinhDanhOnDinh(event.sourceSystem, event.sourcePersonId)
-    neu identity khong duy nhat: chuyenXuLyNgoaiLe(event); dung
+receiveEvent(event):
+    verifySourceAndIntegrity(event)
+    validateSchemaAndStatusSemantics(event)
+    identity = matchStableIdentity(event.sourceSystem, event.sourcePersonId)
+    if identity is not unique: routeToException(event); stop
 
-    neu event.eventId da xuLy: traLaiKetQuaHienTai()
-    neu event.sourceVersion cu hon trangThaiDaChapNhan:
-        ghiNhanSuKienCu(); dung
+    if event.eventId already processed: returnCurrentOutcome()
+    if event.sourceVersion older than acceptedState:
+        logStaleEvent(); stop
 
-    trangThaiMoi = xacNhanTrangThaiHienHanhTuNguonCoThamQuyen(event)
-    tapQuyenMongDoi = danhGiaChinhSach(trangThaiMoi, thoiDiemHieuLuc)
-    lapLichHoacThucThi(tapQuyenMongDoi)
-    doiSoatQuyenTaiUngDungDich()
-    ghiAuditVaCanhBaoSaiLech()
+    newState = confirmCurrentStateFromAuthoritativeSource(event)
+    desiredAccess = evaluatePolicies(newState, effectiveTime)
+    scheduleOrEnforce(desiredAccess)
+    reconcileAccessAtTargetApps()
+    writeAuditAndAlertDrift()
 ```
 
-Các điểm thực thi phải có tính **idempotent**: xử lý lại một thông điệp không tạo tài khoản hoặc quyền trùng, cũng không mở lại quyền đã bị thu hồi bởi sự kiện mới hơn. Nếu nguồn không có số phiên bản, cần cơ chế so sánh trạng thái được xác minh hoặc quy tắc thứ tự phù hợp; **không mặc định** timestamp của mạng là thứ tự nghiệp vụ chuẩn.
+Execution points must be **idempotent**: reprocessing a message must neither create duplicate accounts/permissions nor reopen access revoked by a newer event. If the source lacks version numbers, build verified state-comparison mechanisms or appropriate ordering rules; **never assume** network arrival timestamps reflect canonical business order.
 
-### Trường hợp nguy hiểm: Mover cũ đến sau Leaver mới
+### Dangerous case: old Mover arrives after new Leaver
 
-Giả sử HR phát Mover lúc 09:00 nhưng sự kiện bị kẹt. Lúc 11:00 người đó được chấm dứt hợp đồng khẩn cấp; IAM xử lý Leaver và khóa quyền. Đến 11:05, sự kiện Mover lúc 09:00 mới đến. Nếu worker áp dụng mọi sự kiện theo thứ tự nhận mà không xét phiên bản hoặc trạng thái hiện hành, tài khoản có thể được kích hoạt trở lại.
+Suppose HR emits a Mover at 09:00, yet the event stalls. At 11:00 that person receives an urgent termination; IAM processes Leaver and locks access. At 11:05, the 09:00 Mover event finally arrives. If a worker applies events in receipt order without checking version or current state, the account could be reactivated.
 
-**Biện pháp:** kiểm tra phiên bản/trạng thái nguồn, bất biến của quy trình khóa và chính sách ưu tiên cho chỉ thị an ninh hợp lệ. Một thay đổi role cũ không thể tự phủ nhận quyết định Leaver mới. Khi dữ liệu mâu thuẫn chưa giải quyết được, hệ thống phải chuyển xử lý ngoại lệ và bảo toàn trạng thái truy cập theo chính sách rủi ro.
+**Safeguard:** enforce version/source-state checks, locking invariants, and priority policies for valid security directives. An old role change must never override a newer Leaver decision. When conflicting data cannot be resolved automatically, route to exception handling and preserve access states according to risk policy.
 
-## 7. Vai trò của dữ liệu HR trong từng giai đoạn JML
+## 7. Role of HR data across each JML stage
 
-### 7.1. Joiner: xác minh danh tính trước khi cấp quyền
+### 7.1. Joiner: verify identity before granting access
 
-Đối với Joiner, tối thiểu cần kiểm tra định danh ổn định, tư cách nhân sự, thời điểm bắt đầu, đơn vị hoặc vai trò cơ sở và trạng thái phê duyệt. Có thể chuẩn bị trước account nhưng **không được đồng nhất `recordCreated` với `accessEffective`**.
+For Joiners, check at minimum stable identity, worker standing, start time, unit or baseline role, and approval status. Accounts may be pre-prepared, yet **never equate `recordCreated` with `accessEffective`**.
 
-Tình huống: người được tuyển có tên gần giống một nhân viên cũ. Nếu connector ghép theo họ tên hoặc email được tái sử dụng, ứng dụng có thể gán lịch sử và quyền cũ sai người. Luồng an toàn cần đối chiếu ID nguồn và quy trình xác minh người thực. Nếu chưa đủ bằng chứng, không cho tự động ghép hoặc khôi phục đặc quyền.
+Scenario: a new hire has a name nearly identical to a former employee. If a connector matches by full name or reused email, the app may assign old history and access to the wrong person. Safe flows reconcile source IDs and real-person verification procedures. When evidence is insufficient, disallow auto-merging or restoring privileges.
 
-Nếu một trường không cần cho quyền cơ sở bị thiếu, IAM có thể tiếp tục những bước được chính sách cho phép và đánh dấu phần chưa đủ điều kiện. Nếu trường quyết định loại quyền hoặc danh tính bị thiếu, phải chặn **bước cấp quyền liên quan** và yêu cầu xác minh, thay vì tự điền một vai trò mặc định có quyền rộng.
+If a field unrelated to baseline access is missing, IAM may proceed with policy-permitted steps and flag unmet prerequisites. If a field determining permission type or identity is missing, block **the relevant provisioning step** and require verification rather than filling in a broad default role.
 
-### 7.2. Mover: độ tin cậy của thuộc tính quyết định quyền mới và quyền cũ
+### 7.2. Mover: reliability of attributes deciding new and old access
 
-Thay đổi chức vụ, phòng ban, địa bàn, người quản lý hoặc loại hợp đồng có thể ảnh hưởng các nhóm RBAC, điều kiện ABAC và các phê duyệt SoD. Nếu HR gửi bộ phận mới nhưng giữ người quản lý cũ, hoặc hai nguồn cập nhật trái ngược, IAM phải xác định **thuộc tính nào quyết định quyền nào**.
+Changes in title, department, location, manager, or contract type can affect RBAC groups, ABAC conditions, and SoD approvals. If HR sends a new department while retaining the old manager, or two sources send conflicting updates, IAM must determine **which attribute governs which permission**.
 
-Tình huống: nhân viên chuyển từ hỗ trợ khách hàng sang vận hành. Trạng thái đúng đòi hỏi **gỡ quyền sửa hồ sơ khách hàng** và **cấp các quyền vận hành được duyệt**. Nếu bản ghi nguồn chậm cập nhật, IAM có thể tiếp tục duy trì quyền không hợp lệ. Nếu cấp nhóm mới mà không đối soát quyền cũ, rủi ro tích lũy đặc quyền (*privilege creep*) xuất hiện. Ngoại lệ bàn giao phải có người duyệt và thời điểm hết hạn riêng, thay vì dựa vào dữ liệu HR mơ hồ.
+Scenario: an employee transfers from customer support to operations. The right state requires **removing customer-record edit rights** and **granting approved operations rights**. If source records update late, IAM may keep invalid permissions active. If new groups are granted without reconciling old permissions, *privilege creep* emerges. Handover exceptions require a dedicated approver and expiration rather than relying on ambiguous HR data.
 
-### 7.3. Leaver: ưu tiên chỉ thị hợp lệ và xác minh thu hồi thực tế
+### 7.3. Leaver: prioritize valid directives and verify actual revocation
 
-Đối với Leaver, những trường đặc biệt quan trọng là định danh mục tiêu, trạng thái nghỉ việc, thời điểm có hiệu lực, nguồn quyết định và mức độ khẩn cấp (nếu được định nghĩa). Một chỉ thị chấm dứt khẩn cấp được xác thực phải có đường xử lý nhanh phù hợp, không phụ thuộc hoàn toàn vào đồng bộ lô.
+For Leavers, especially critical fields are target identity, termination status, effective time, decision source, and urgency level (if defined). An authenticated urgent termination directive must have an appropriately fast path, not wholly reliant on batch synchronization.
 
-Các hành động thường bao gồm vô hiệu hóa đăng nhập tại IdP; thu hồi phiên, refresh token hoặc thông tin xác thực khi được hỗ trợ; vô hiệu hóa tài khoản hoặc quyền tại ứng dụng qua SCIM/API; thu hồi truy cập VPN và quyền quản trị; rồi kiểm tra các tài khoản cục bộ ngoài SSO. Dữ liệu HR đúng chỉ là điểm khởi đầu: **Leaver hoàn tất khi các đường truy cập thuộc phạm vi đã đạt trạng thái mong đợi và có bằng chứng**, hoặc các ngoại lệ còn lại được ghi nhận để xử lý.
+Typical actions include disabling IdP sign-in; revoking sessions, refresh tokens, or credentials where supported; disabling app accounts or permissions via SCIM/API; revoking VPN and admin access; and checking local accounts outside SSO. Accurate HR data is only the starting point: **Leaver is complete when in-scope access paths reach the desired state with evidence**, or remaining exceptions are logged for remediation.
 
-Nếu bản ghi nghỉ việc chỉ thiếu trường không liên quan đến xác định danh tính hoặc quyết định khóa, việc chặn truy cập có thể vẫn thực hiện ngay theo chính sách. Ngược lại, khi định danh không khớp duy nhất, không được tùy tiện khóa tài khoản của người có tên giống nhau; phải chuyển xử lý khẩn và bổ sung bằng chứng.
+If a termination record lacks only a field irrelevant to identity resolution or locking decisions, blocking access may still execute immediately per policy. Conversely, when identity does not match uniquely, never arbitrarily lock accounts of people with similar names; escalate urgently and gather evidence.
 
-### 7.4. Tài khoản dịch vụ: HR không phải nguồn duy nhất của vòng đời
+### 7.4. Service accounts: HR is not the sole source of lifecycle
 
-Danh tính máy, service account, workload identity hoặc API key thường không có bản ghi HR riêng. Tuy vậy, chúng có **người hoặc nhóm sở hữu**. Khi nhân viên sở hữu nghỉ việc hoặc chuyển bộ phận, cần xem xét lại ai quản lý tài khoản, quyền được cấp và cách luân chuyển secret, chứng chỉ hoặc khóa.
+Machine identities, service accounts, workload identities, or API keys typically lack individual HR records. However, they have **human or team owners**. When an owning employee leaves or switches departments, review who manages the account, granted permissions, and how to rotate secrets, certificates, or keys.
 
-Không nên tự động xóa mọi tài khoản dịch vụ của một nhân viên ngay khi Leaver nếu điều đó làm ngừng dịch vụ sản xuất chưa được bàn giao. Thay vào đó, phải có quy trình chủ sở hữu thay thế, phân loại tài khoản cần thu hồi ngay, danh mục tài nguyên liên quan, xoay vòng thông tin xác thực và kiểm toán thời hạn hoàn thành. Một tài khoản máy không rõ chủ sở hữu là rủi ro cần được xử lý, dù trạng thái HR của người tạo ban đầu vẫn đang hoạt động.
+Do not auto-delete every service account owned by an employee upon Leaver if doing so halts unhanded-over production services. Instead, establish successor-owner workflows, classify accounts needing immediate revocation, inventory related resources, rotate credentials, and audit completion deadlines. A machine account with an unknown owner is a risk needing remediation even if its original creator's HR status stays active.
 
-## 8. Kiểm tra chất lượng trước và sau khi đồng bộ
+## 8. Quality checks before and after synchronization
 
-Một pipeline HR → IAM nên có hai loại kiểm tra bổ sung cho nhau:
+An HR → IAM pipeline should have two complementary check phases:
 
-**Kiểm tra đầu vào (pre-ingestion / pre-provisioning):**
+**Input checks (pre-ingestion / pre-provisioning):**
 
-1. Xác thực nguồn gửi và quyền sử dụng luồng tích hợp; bảo vệ webhook, chứng thực API và dữ liệu trong quá trình truyền.
-2. Kiểm tra schema, kiểu dữ liệu, trường bắt buộc, mã danh mục và các quy tắc chuyển trạng thái.
-3. Đối chiếu định danh ổn định, xử lý trùng lặp và liên kết với tài khoản có sẵn theo quy trình được phê duyệt.
-4. Kiểm tra phiên bản, thời điểm hiệu lực, tính mới của dữ liệu và xung đột với sự kiện đã được chấp nhận.
-5. Ánh xạ thuộc tính sang chính sách RBAC/ABAC; kiểm tra phê duyệt và SoD khi cần.
+1. Authenticate sending source and authorization to use the integration flow; protect webhooks, API credentials, and data in transit.
+2. Validate schema, data types, required fields, catalog codes, and state-transition rules.
+3. Match stable identifiers, handle duplicates, and link existing accounts under approved procedures.
+4. Check version, effective time, data freshness, and conflicts with already-accepted events.
+5. Map attributes to RBAC/ABAC policies; check approvals and SoD when required.
 
-**Kiểm tra đầu ra (reconciliation / verification):**
+**Output checks (reconciliation / verification):**
 
-1. So sánh danh tính và quyền **kỳ vọng theo trạng thái HR mới nhất** với trạng thái tại IdP, nhóm và ứng dụng đích.
-2. Kiểm tra phản hồi SCIM/API, lỗi retry, tài khoản bị thiếu, tài khoản trùng và quyền được cấp thủ công ngoài quy trình.
-3. Với quyền nhạy cảm, xác minh hiệu lực của session, token, khóa và cơ chế thực thi chính sách; không chỉ dựa vào trạng thái “job thành công”.
-4. Lập danh sách sai lệch có mức độ ưu tiên, chủ sở hữu xử lý, thời hạn và kết quả khắc phục.
-5. Ghi bằng chứng để kiểm toán: phiên bản sự kiện, quyết định chính sách, trạng thái trước/sau, kết quả connector và xác nhận cuối.
+1. Compare identity and permissions **expected from latest HR state** against states in IdP, groups, and target applications.
+2. Inspect SCIM/API responses, retry failures, missing accounts, duplicate accounts, and out-of-band manual grants.
+3. For sensitive access, verify validity of sessions, tokens, keys, and policy enforcement mechanisms; never rely solely on "job succeeded" status.
+4. Produce prioritized discrepancy lists with remediation owners, deadlines, and resolution outcomes.
+5. Store audit evidence: event version, policy decision, before/after state, connector result, and final confirmation.
 
-### Phân biệt lỗi nguồn, lỗi xử lý và lỗi ứng dụng đích
+### Distinguishing source errors, processing errors, and target app errors
 
-| Triệu chứng | Lớp lỗi có thể nằm ở đâu? | Hướng điều tra |
+| Symptom | Where might the fault layer lie? | Investigation path |
 | --- | --- | --- |
-| HRIS có hai hồ sơ cùng tham chiếu một người | Chất lượng dữ liệu/đối chiếu định danh | Xác minh nguồn, lịch sử thay đổi và quy tắc hợp nhất. |
-| HRIS đã cập nhật nhưng IAM nhận muộn | Tích hợp, hàng đợi hoặc lịch chạy | Kiểm tra thời điểm phát/nhận, retry và lỗi connector. |
-| IAM nhận đúng nhưng cấp role sai | Chính sách hoặc ánh xạ RBAC/ABAC | So sánh tập thuộc tính đầu vào với phiên bản chính sách và quyết định quyền. |
-| SCIM báo thành công nhưng ứng dụng còn quyền cũ | Cách ứng dụng áp dụng hoặc cache quyền | Đọc trạng thái tại đích, kiểm tra phiên/token và cơ chế làm mới quyền. |
-| Người nghỉ việc vẫn còn API key của dự án | Danh mục quyền/tài khoản dịch vụ chưa đủ | Kiểm tra người sở hữu, quản lý secret và luồng thu hồi ngoài tài khoản người dùng. |
+| HRIS has two records referencing the same person | Data quality / identity matching | Verify source, change history, and merge rules. |
+| HRIS updated yet IAM received late | Integration, queues, or schedules | Inspect emit/receive timestamps, retries, and connector errors. |
+| IAM received accurately yet granted wrong role | Policy or RBAC/ABAC mapping | Compare input attribute set against policy version and access decision. |
+| SCIM reports success yet app keeps old access | How the app applies or caches permissions | Read target state, inspect sessions/tokens and permission-refresh mechanisms. |
+| Departed person still holds project API keys | Incomplete entitlement/service account inventory | Check owners, secret management, and revocation flows outside user accounts. |
 
-Trình tự này tránh việc “sửa tay trên ứng dụng” để xử lý triệu chứng trong khi nguồn HR hoặc ánh xạ danh tính vẫn sai, khiến lần đồng bộ sau lại tái tạo lỗi.
+This sequence prevents "manual app-side fixes" that treat symptoms while the HR source or identity mapping remains broken, causing the next sync to reintroduce the bug.
 
-## 9. Đo lường độ tin cậy dữ liệu HR và hiệu quả IAM
+## 9. Measuring HR data reliability and IAM effectiveness
 
-Các chỉ số phải phản ánh cả **chất lượng đầu vào** và **kết quả quyền thực tế**:
+Metrics must reflect both **input quality** and **actual permission outcomes**:
 
-| Chỉ số | Cách đo minh họa | Ý nghĩa |
+| Metric | Illustrative measurement | Meaning |
 | --- | --- | --- |
-| Tỷ lệ bản ghi hợp lệ | Số bản ghi đạt kiểm tra schema/ngữ nghĩa ÷ tổng bản ghi thuộc phạm vi | Theo dõi dữ liệu không thể sử dụng trực tiếp. |
-| Tỷ lệ thiếu thuộc tính trọng yếu | Số danh tính thiếu thuộc tính bắt buộc ÷ tổng danh tính cần xử lý | Phát hiện nguy cơ cấp sai hoặc chậm. |
-| Tỷ lệ xung đột/trùng định danh | Số bản ghi cần giải quyết ghép danh tính ÷ tổng bản ghi | Đánh giá rủi ro khóa nhầm hoặc cấp nhầm. |
-| Độ trễ từ HR đến IAM | `receivedAt - occurredAt` | Phân biệt kết nối chậm với quyết định IAM chậm. |
-| Độ trễ thực thi JML | `enforcedAt - effectiveAt` và `verifiedAt - effectiveAt` | Đánh giá cấp/thu hồi đúng thời điểm. |
-| Tỷ lệ JML đúng SLA | Số tác vụ được xác minh trong thời hạn ÷ tổng tác vụ áp dụng SLA | Theo dõi năng lực toàn chuỗi. |
-| Sai lệch quyền và quyền tồn dư | Số quyền thực tế khác quyền kỳ vọng theo thời điểm | Đo rủi ro ở ứng dụng đích. |
-| Tỷ lệ ngoại lệ tồn đọng | Số ngoại lệ chưa giải quyết theo mức ưu tiên và tuổi ngoại lệ | Đánh giá hiệu quả xử lý dữ liệu đáng ngờ. |
+| Valid record rate | Records passing schema/semantic checks ÷ total in-scope records | Tracks data unusable directly. |
+| Critical missing-attribute rate | Identities missing required attributes ÷ total identities to process | Detects risk of wrong or delayed grants. |
+| Identity conflict/duplication rate | Records requiring identity-merge resolution ÷ total records | Assesses risk of wrong locks or wrong grants. |
+| HR-to-IAM latency | `receivedAt - occurredAt` | Separates slow connections from slow IAM decisions. |
+| JML enforcement latency | `enforcedAt - effectiveAt` and `verifiedAt - effectiveAt` | Evaluates timely granting/revocation. |
+| On-SLA JML rate | Tasks verified within deadline ÷ total SLA-governed tasks | Tracks end-to-end chain capability. |
+| Access drift and residual access | Actual permissions differing from expected permissions at a point in time | Measures risk at target apps. |
+| Open exception backlog | Unresolved exceptions by priority and age | Evaluates efficiency handling suspect data. |
 
-Ví dụ, tỷ lệ bản ghi HR hợp lệ đạt 99,9% có thể vẫn che giấu một thông báo Leaver của tài khoản đặc quyền bị thất lạc. Do đó nên theo dõi thêm **mức độ nghiêm trọng**, độ trễ ở các phân vị cao (p95/p99), những sự kiện khẩn cấp quá hạn và từng trường hợp không thu hồi được quyền.
+For example, a 99.9% valid HR record rate can still hide one lost Leaver notice for a privileged account. Therefore, also track **severity**, high-percentile latencies (p95/p99), overdue emergency events, and individual failures to revoke access.
 
-Các mục tiêu SLA phải được tổ chức xác định theo rủi ro, mức quan trọng của hệ thống và giới hạn kỹ thuật. Không có một con số chung bảo đảm phù hợp cho mọi loại Joiner, Mover và Leaver.
+SLA targets must be set by the organization based on risk, system criticality, and technical constraints. No single universal number fits every Joiner, Mover, and Leaver case.
 
-### Kiểm toán mà vẫn bảo vệ thông tin nhân sự
+### Auditing while protecting personnel information
 
-Thông tin nhân sự có thể chứa dữ liệu cá nhân nhạy cảm. Nhật ký IAM nên lưu **đủ để giải thích quyết định truy cập**: mã sự kiện, ID đã được quản lý, nguồn, thời điểm, trường ảnh hưởng chính sách, phiên bản, quyết định, kết quả và correlation ID. Hạn chế sao chép dữ liệu HR không cần thiết; áp dụng phân quyền xem log, bảo vệ tính toàn vẹn, chính sách lưu giữ và cơ chế xóa theo yêu cầu áp dụng. Không ghi mật khẩu, token hoặc khóa API vào log kiểm toán.
+Personnel info can contain sensitive personal data. IAM logs should store **enough to explain access decisions**: event ID, governed IDs, source, timestamps, policy-affecting fields, version, decision, outcome, and correlation ID. Limit unnecessary copying of HR data; apply log viewing permissions, integrity protection, retention policies, and deletion mechanisms per applicable requirements. Never log passwords, tokens, or API keys in audit logs.
 
-## 10. Tình huống tổng hợp: cùng một nhân viên, ba nguồn dữ liệu
+## 10. Comprehensive scenario: one employee, three data sources
 
-Một nhân viên có bản ghi trong HRIS chính, danh bạ nội bộ và một công cụ quản lý dự án. HRIS ghi `sourcePersonId=EMP-008742`, trạng thái `ACTIVE` và đơn vị `support`. Danh bạ giữ bản sao cập nhật từ hôm trước. Công cụ dự án có quyền `project.admin` được cấp thủ công từ một dự án cũ.
+An employee has records in the primary HRIS, an internal directory, and a project management tool. HRIS lists `sourcePersonId=EMP-008742`, status `ACTIVE`, and unit `support`. The directory holds a synced copy from yesterday. The project tool holds `project.admin` granted manually on an old project.
 
-**Ngày thứ nhất — Joiner:** IAM tạo tài khoản theo `sourcePersonId` và chỉ cấp quyền cơ sở khi ngày bắt đầu đến. Nếu email trùng với người cũ, quy trình đối chiếu yêu cầu xác minh trước khi liên kết tài khoản.
+**Day 1 — Joiner:** IAM creates accounts by `sourcePersonId` and grants baseline access only when the start date arrives. If email collides with a former worker, reconciliation requires verification before linking accounts.
 
-**Ngày thứ hai — Mover:** HRIS chuyển nhân viên sang `operations` từ 09:00. Danh bạ vẫn hiển thị `support` trong một khoảng thời gian. IAM lấy dữ liệu chính từ nguồn có thẩm quyền, xác định phiên bản mới nhất, gỡ quyền hỗ trợ cũ và cấp quyền vận hành tương ứng. Đồng thời phải phát hiện `project.admin` cấp tay ở ứng dụng đích; nếu không có ngoại lệ hợp lệ, cần thu hồi.
+**Day 2 — Mover:** HRIS transfers the employee to `operations` effective 09:00. The directory continues showing `support` for some time. IAM pulls primary data from the authoritative source, identifies the latest version, strips old support access, and grants corresponding operations access. Simultaneously it must detect manually granted `project.admin` in the target app; lacking a valid exception, revoke it.
 
-**Ngày thứ ba — Leaver:** HRIS phát thông báo nghỉ việc có hiệu lực 17:00, nhưng webhook nhận lúc 17:08 do sự cố mạng. IAM phải thực thi thu hồi khi sự kiện hợp lệ được nhận, ghi nhận độ trễ và đối soát IdP, ứng dụng và phiên. Nếu công cụ dự án còn quyền quản trị sau khi tài khoản IdP bị khóa, quy trình Leaver vẫn đang có sai lệch cần xử lý.
+**Day 3 — Leaver:** HRIS emits a termination notice effective 17:00, yet the webhook arrives at 17:08 due to a network issue. IAM must execute revocation once the valid event arrives, log the latency, and reconcile IdP, apps, and sessions. If the project tool retains admin access after the IdP account locks, the Leaver process still has drift requiring remediation.
 
-**Phân tích:** Có ba vấn đề độc lập: nguồn chính xác theo từng thuộc tính, bản sao dữ liệu chậm cập nhật và quyền cấp ngoài pipeline HR. Chỉ cải thiện tốc độ webhook không xử lý được quyền `project.admin`; chỉ đối soát ứng dụng cũng không sửa được lỗi ghép nhầm định danh. Một thiết kế đáng tin phải có **nguồn có thẩm quyền, khóa danh tính ổn định, kiểm tra sự kiện, ánh xạ chính sách, xử lý độ trễ và kiểm chứng trạng thái đích**.
+**Analysis:** Three independent problems exist: accurate source per attribute, lagging replicated copies, and access granted outside the HR pipeline. Improving webhook speed alone will not catch `project.admin`; reconciling apps alone will not fix mislinked identity keys. A reliable design requires **authoritative sources, durable identity keys, event checks, policy mappings, latency handling, and target state verification**.
 
-## 11. Checklist triển khai và câu hỏi tự kiểm tra
+## 11. Implementation checklist and self-assessment questions
 
-Trước khi kết nối một nguồn HR với IAM để cấp phát tự động, cần trả lời:
+Before connecting an HR source to IAM for automated provisioning, answer:
 
-1. Nguồn nào có thẩm quyền đối với từng thuộc tính và loại nhân sự? Ai phê duyệt trường hợp ngoại lệ hoặc xung đột?
-2. Có ID ổn định, duy nhất theo namespace để ghép HR → IdP → ứng dụng không? Quy trình tái tuyển dụng và thay đổi email được xử lý ra sao?
-3. Trạng thái nhân sự và các chuyển trạng thái có được định nghĩa rõ, bao gồm tạm nghỉ, thử việc, nhà thầu, chấm dứt theo lịch và chấm dứt khẩn cấp không?
-4. Có phân biệt thời điểm phát sinh, nhận, có hiệu lực và đã được kiểm chứng quyền không?
-5. Sự kiện lặp, cũ, đến muộn hoặc sai thứ tự có thể vô tình kích hoạt lại quyền đã thu hồi không?
-6. Thiếu một trường không liên quan có làm trì hoãn thu hồi Leaver quan trọng không? Thiếu trường định danh có thể khiến hệ thống khóa nhầm người không?
-7. Dữ liệu HR đi qua API, webhook, batch hay nhiều nguồn? Có kiểm tra xác thực nguồn và toàn vẹn dữ liệu không?
-8. Có đối soát quyền trực tiếp, nhóm lồng nhau, ứng dụng không SSO, phiên/token và các tài khoản dịch vụ liên quan không?
-9. Có chủ sở hữu ngoại lệ, cảnh báo quá SLA, nhật ký kiểm toán và giới hạn truy cập dữ liệu HR không?
+1. Which source is authoritative for each attribute and worker type? Who approves exceptions or conflicts?
+2. Are there namespace-unique durable IDs to join HR → IdP → apps? How are rehires and email changes handled?
+3. Are personnel statuses and transitions clearly defined, including leave, probation, contractors, scheduled terminations, and urgent terminations?
+4. Are occurred, received, effective, and access-verified timestamps distinguished?
+5. Can duplicate, stale, late, or out-of-order events accidentally reactivate revoked permissions?
+6. Does missing an unrelated field delay critical Leaver revocations? Could missing an ID field cause the system to lock the wrong person?
+7. Does HR data flow via API, webhook, batch, or multiple sources? Are source authentication and data integrity verified?
+8. Are direct permissions, nested groups, non-SSO apps, sessions/tokens, and related service accounts reconciled?
+9. Are there exception owners, SLA-breach alerts, audit logs, and access limits on HR data?
 
-**Câu hỏi 1:** HRIS trả về danh sách nhân viên ít hơn một nửa so với hôm trước. Có nên tự động chấm dứt mọi tài khoản không còn trong danh sách?
+**Question 1:** HRIS returns an employee list less than half the size of yesterday's. Should all accounts missing from the list be terminated automatically?
 
-**Trả lời:** Không thể kết luận chỉ từ danh sách thiếu. Cần kiểm tra liệu nguồn trả dữ liệu đầy đủ hay lỗi phân trang, bộ lọc, quyền API hoặc đồng bộ; xác minh tín hiệu nghỉ việc có thẩm quyền và áp dụng chính sách xử lý khi mất dữ liệu.
+**Answer:** One cannot conclude from a short list alone. Check whether the source returned complete data or suffered pagination, filter, API permission, or sync errors; verify authoritative termination signals and apply data-loss handling policies.
 
-**Câu hỏi 2:** IAM nhận được Mover hợp lệ sau khi đã xử lý Leaver phiên bản mới hơn. Có nên áp dụng Mover để cập nhật bộ phận không?
+**Question 2:** IAM receives a valid Mover after already processing a newer-version Leaver. Should the Mover be applied to update the department?
 
-**Trả lời:** Không được để sự kiện cũ tái kích hoạt quyền. Phải kiểm tra phiên bản hoặc trạng thái hiện hành ở nguồn có thẩm quyền, duy trì quyết định Leaver mới nhất và ghi nhận sự kiện trễ.
+**Answer:** Never let an old event reactivate permissions. Check version or current state in the authoritative source, preserve the latest Leaver decision, and log the late event.
 
-**Câu hỏi 3:** HRIS chính xác 100% về ngày nghỉ việc. Điều đó đã bảo đảm tài khoản SaaS không còn quyền sau ngày nghỉ chưa?
+**Question 3:** HRIS is 100% accurate on termination dates. Does that guarantee SaaS accounts lose access after the departure date?
 
-**Trả lời:** Chưa. Độ tin cậy HR chỉ đảm bảo chất lượng đầu vào. Cần kiểm chứng đồng bộ IdP/SCIM/API, quyền được cấp thủ công, phiên, token và các đường truy cập cục bộ ở ứng dụng đích.
+**Answer:** No. HR reliability only ensures input quality. You must verify IdP/SCIM/API sync, manually granted permissions, sessions, tokens, and local access paths in target applications.
 
-## Kết luận
+## Conclusion
 
-**Độ tin cậy dữ liệu HR là khả năng biến sự kiện nhân sự thành quyết định IAM có căn cứ và kết quả truy cập có thể kiểm chứng.** Chất lượng dữ liệu phải được xem trên nhiều chiều: chính xác, đầy đủ, kịp thời, nhất quán, khớp danh tính, toàn vẹn và truy vết. Khi kết hợp nguồn HR có thẩm quyền với chính sách RBAC/ABAC, IdP, SSO, SCIM, đối soát quyền và kiểm toán, tổ chức có thể cấp quyền cho Joiner đúng lúc, điều chỉnh quyền Mover đúng phạm vi và thu hồi Leaver đáng tin cậy, đồng thời giảm quyền truy cập tồn dư ở cả tài khoản người dùng lẫn danh tính dịch vụ.
+**HR data reliability is the ability to turn personnel events into well-grounded IAM decisions and verifiable access outcomes.** Data quality must be examined across multiple dimensions: accuracy, completeness, timeliness, consistency, identity matching, integrity, and traceability. Combining authoritative HR sources with RBAC/ABAC policies, IdP, SSO, SCIM, access reconciliation, and auditing enables organizations to provision Joiners on time, scope Mover access accurately, and execute reliable Leavers while reducing residual access across both user accounts and service identities.

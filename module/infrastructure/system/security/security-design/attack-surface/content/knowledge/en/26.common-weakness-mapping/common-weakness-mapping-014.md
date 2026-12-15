@@ -1,135 +1,135 @@
 # Business logic abuse
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Common weakness mapping**. Bài học hướng dẫn cách nhận diện việc lạm dụng quy tắc nghiệp vụ, trình tự quy trình và các điều kiện vận hành của ứng dụng. Một endpoint có thể xác thực và kiểm tra đầu vào đúng định dạng nhưng vẫn cho phép người dùng tạo ra kết quả mà nghiệp vụ không mong muốn. Vì vậy, cần mô hình hóa các bất biến nghiệp vụ, kiểm soát trạng thái ở phía máy chủ và kiểm thử cả những chuỗi thao tác hợp lệ về mặt kỹ thuật nhưng bị sử dụng sai mục đích.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Common weakness mapping** chapter. It guides how to identify abuse of business rules, workflow sequences, and operational conditions of an application. An endpoint may validate authentication and input formats properly yet still allow users to produce unintended business outcomes. Therefore, business invariants must be modeled, state controlled on the server side, and testing conducted on sequences of operations that are technically valid yet misused.
 
-## 1. Business logic abuse là gì?
+## 1. What is business logic abuse?
 
-**Business logic abuse** là việc lợi dụng cách ứng dụng thực hiện quy tắc, điều kiện, giới hạn hoặc quy trình nghiệp vụ để đạt lợi ích trái phép, gây thiệt hại hoặc làm sai lệch trạng thái hệ thống. Kẻ tấn công có thể sử dụng chức năng hợp lệ theo cách mà nhà thiết kế không dự kiến: gọi thao tác sai thứ tự, lặp thao tác, thay đổi tham số, kết hợp nhiều tính năng hoặc khai thác khoảng thời gian giữa hai lần kiểm tra.
+**Business logic abuse** is exploiting how an application implements business rules, conditions, limits, or workflows to gain unauthorized benefits, cause damage, or corrupt system state. Attackers may use legitimate features in ways designers did not anticipate: invoking actions out of order, repeating actions, altering parameters, chaining multiple features, or exploiting timing windows between checks.
 
-Khác với lỗi cú pháp hay injection, request lạm dụng nghiệp vụ có thể hoàn toàn hợp lệ về HTTP, JSON, kiểu dữ liệu và credential. Ví dụ, API nhận một mã coupon hợp lệ, xác thực người dùng thành công và trả HTTP 200, nhưng hệ thống cho phép áp dụng cùng coupon nhiều lần bằng cách gửi đồng thời nhiều request.
+Unlike syntax errors or injection, business-logic-abusing requests may be completely valid in terms of HTTP, JSON, data types, and credentials. For example, an API accepts a valid coupon code, successfully authenticates the user, and returns HTTP 200, yet allows applying the same coupon multiple times via concurrent requests.
 
-Các mục tiêu thường bị lạm dụng gồm:
+Commonly abused targets include:
 
-- Giá, chiết khấu, phí, số dư, hạn mức và số lượng hàng.
-- Coupon, điểm thưởng, referral, credit, quà tặng và chương trình dùng thử.
-- Quy trình đăng ký, xác minh danh tính, phê duyệt và cấp quyền.
-- Chuyển tiền, thanh toán, hoàn tiền, hủy đơn và giao hàng.
-- Quyền sở hữu tài nguyên, trạng thái tài khoản và thao tác quản trị.
-- Hạn mức API, quota, tài nguyên miễn phí và quy trình tính phí.
+- Pricing, discounts, fees, balances, limits, and inventory quantities.
+- Coupons, loyalty points, referrals, credits, gifts, and free trials.
+- Registration, identity verification, approval, and privilege-granting workflows.
+- Transfers, payments, refunds, order cancellations, and fulfillment.
+- Resource ownership, account states, and administrative operations.
+- API quotas, rate limits, free tiers, and billing processes.
 
-Business logic abuse có thể xuất phát từ người dùng bình thường, tài khoản bị chiếm, đối tác tích hợp hoặc nhân viên có quyền nội bộ. Phân tích cần xem xét cả thao tác đơn lẻ và chuỗi hành động qua nhiều endpoint.
+Business logic abuse can originate from regular users, compromised accounts, integration partners, or internal employees. Analysis must examine both individual operations and multi-endpoint action sequences.
 
-## 2. Nhận diện các mẫu lạm dụng phổ biến
+## 2. Identifying common abuse patterns
 
-| Mẫu lạm dụng | Cách thực hiện | Hậu quả |
+| Abuse pattern | How it is carried out | Consequence |
 |---|---|---|
-| Thay đổi giá trị | Sửa giá, phí, số lượng hoặc mức chiết khấu trong request | Mất doanh thu hoặc sai lệch số dư |
-| Bỏ qua thứ tự | Gọi bước hoàn tất trước khi xác minh hoặc phê duyệt | Quy trình được hoàn thành khi chưa đủ điều kiện |
-| Replay thao tác | Gửi lại request nhận thưởng, hoàn tiền hoặc tạo giao dịch | Phát sinh lợi ích hoặc side effect nhiều lần |
-| Race condition | Gửi đồng thời nhiều request dựa trên cùng số dư hoặc hạn mức | Double spending, vượt quota hoặc cấp thưởng trùng |
-| Lạm dụng coupon/referral | Kết hợp tài khoản, thiết bị hoặc mã giới thiệu để nhận ưu đãi nhiều lần | Chi phí khuyến mãi vượt dự kiến |
-| Sửa trạng thái | Gửi trường `approved`, `paid`, `verified` hoặc `role` do client kiểm soát | Bỏ qua bước kiểm tra hoặc nâng quyền |
-| Lạm dụng hoàn tiền | Hủy, trả hàng và yêu cầu hoàn tiền theo chuỗi không được kiểm soát | Hoàn tiền vượt giá trị đã thanh toán |
-| Lạm dụng tài nguyên | Tạo nhiều tài khoản, job hoặc yêu cầu tốn kém trong giới hạn từng request | Cạn tài nguyên hoặc chi phí vận hành tăng |
-| Lạm dụng nhiều tính năng | Kết hợp API riêng lẻ hợp lệ để đạt kết quả trái quy tắc | Vượt qua kiểm soát phân tán giữa nhiều dịch vụ |
+| Value manipulation | Altering prices, fees, quantities, or discount amounts in requests | Revenue loss or balance discrepancies |
+| Order bypass | Calling completion steps prior to verification or approval | Workflows finish without meeting preconditions |
+| Operation replay | Resending requests to claim rewards, issue refunds, or create transactions | Side effects or benefits triggered multiple times |
+| Race condition | Sending concurrent requests against the same balance or quota | Double spending, exceeding quotas, or duplicate rewards |
+| Coupon/referral abuse | Combining accounts, devices, or referral codes to claim promotions repeatedly | Promotional costs exceed budget |
+| State tampering | Sending client-controlled `approved`, `paid`, `verified`, or `role` fields | Bypassing checks or escalating privileges |
+| Refund abuse | Canceling, returning, and requesting refunds in uncontrolled sequences | Refunds exceeding the paid amount |
+| Resource abuse | Creating many accounts, jobs, or expensive requests within per-request limits | Resource exhaustion or elevated operating costs |
+| Multi-feature chaining | Combining valid individual APIs to reach an outcome violating rules | Bypassing controls distributed across multiple services |
 
-Một giới hạn có thể đúng khi xét từng request nhưng sai khi xét tổng thể. Ví dụ, API cho phép rút tối đa 1 triệu đồng mỗi lần; nếu không có hạn mức tổng theo ngày và kiểm soát đồng thời, người dùng có thể gửi nhiều lệnh để rút vượt số tiền được phép.
+A limit may hold per request yet fail in aggregate. For instance, an API caps withdrawals at 1 million VND per transaction; without a daily aggregate limit and concurrency controls, a user can submit multiple requests to withdraw beyond the allowed total.
 
-## 3. Mô hình hóa quy tắc và bất biến nghiệp vụ
+## 3. Modeling business rules and invariants
 
-Để phát hiện lạm dụng, trước tiên cần mô tả trạng thái hợp lệ và điều kiện chuyển trạng thái. Với mỗi nghiệp vụ quan trọng, xác định:
+To uncover abuse, first document valid states and transition conditions. For each critical business flow, define:
 
-- **Actor:** ai có thể bắt đầu hoặc phê duyệt thao tác?
-- **Asset:** tiền, hàng tồn kho, điểm thưởng, dữ liệu, quyền hoặc dịch vụ nào bị tác động?
-- **Precondition:** điều kiện nào phải đúng trước khi thao tác?
-- **Action:** thao tác nào được phép thực hiện?
-- **Invariant:** điều kiện nào phải luôn đúng sau mọi thao tác?
-- **Limit:** giới hạn theo người dùng, tenant, thời gian, thiết bị hoặc tổng hệ thống là gì?
-- **Evidence:** hệ thống ghi nhận gì để đối soát và điều tra?
+- **Actor:** who can initiate or approve the operation?
+- **Asset:** what funds, inventory, points, data, privileges, or services are impacted?
+- **Precondition:** what conditions must hold prior to the operation?
+- **Action:** which operation is allowed?
+- **Invariant:** what condition must always hold true after every operation?
+- **Limit:** what limits apply per user, tenant, time window, device, or system-wide?
+- **Evidence:** what does the system record for reconciliation and investigation?
 
-Ví dụ bất biến cho đơn hàng:
+Example invariants for an order:
 
-1. Tổng tiền được tính từ giá và quy tắc khuyến mãi do server quản lý.
-2. Đơn hàng chỉ chuyển sang `PAID` khi có bằng chứng thanh toán hợp lệ.
-3. Đơn đã hoàn tiền toàn bộ không thể tiếp tục hoàn tiền thêm.
-4. Số lượng hàng đã giữ hoặc xuất kho không được vượt tồn kho khả dụng theo quy tắc đã định.
-5. Một mã coupon chỉ được sử dụng theo số lần và phạm vi được phê duyệt.
+1. Total amount is calculated from server-managed pricing and promotion rules.
+2. An order transitions to `PAID` only with valid payment verification evidence.
+3. A fully refunded order cannot be refunded further.
+4. Reserved or shipped inventory quantities must not exceed available stock per defined rules.
+5. A coupon code may only be used up to its approved usage count and scope.
 
-Các bất biến cần được thực thi ở lớp nghiệp vụ và bảo vệ bằng transaction hoặc cập nhật nguyên tử khi có truy cập đồng thời. Chỉ kiểm tra ở giao diện hoặc gateway không đủ vì nhiều endpoint có thể cùng thay đổi một tài sản.
+Invariants must be enforced at the business logic layer and protected via transactions or atomic updates under concurrent access. Checking only in the UI or gateway is insufficient because multiple endpoints may modify the same asset.
 
-## 4. Phân tích workflow và state transition
+## 4. Workflow and state transition analysis
 
-Hãy mô hình hóa quy trình như một máy trạng thái. Mỗi trạng thái có các hành động hợp lệ và điều kiện chuyển tiếp cụ thể. Ví dụ quy trình đơn hàng:
+Model workflows as state machines. Each state has valid actions and specific transition conditions. Example order workflow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_PAYMENT: submit và kiểm tra đơn
-    PENDING_PAYMENT --> PAID: xác minh thanh toán
-    PENDING_PAYMENT --> CANCELLED: hủy hợp lệ
-    PAID --> FULFILLING: tạo yêu cầu xử lý
-    FULFILLING --> COMPLETED: xác nhận giao hàng
-    PAID --> REFUND_PENDING: yêu cầu hoàn tiền hợp lệ
-    REFUND_PENDING --> REFUNDED: xác nhận hoàn tiền
+    DRAFT --> PENDING_PAYMENT: submit and validate order
+    PENDING_PAYMENT --> PAID: verify payment
+    PENDING_PAYMENT --> CANCELLED: valid cancellation
+    PAID --> FULFILLING: create fulfillment request
+    FULFILLING --> COMPLETED: confirm delivery
+    PAID --> REFUND_PENDING: valid refund request
+    REFUND_PENDING --> REFUNDED: confirm refund
     CANCELLED --> [*]
     COMPLETED --> [*]
     REFUNDED --> [*]
 ```
 
-Sơ đồ chỉ là ví dụ. Quy trình thật có thể có trạng thái giao hàng, hoàn tiền một phần, tranh chấp hoặc xử lý thủ công. Điều quan trọng là không cho phép client tự chọn trạng thái tiếp theo. Server phải xác định trạng thái hiện tại từ nguồn dữ liệu có thẩm quyền, kiểm tra quyền của actor và điều kiện chuyển tiếp.
+This diagram is illustrative. Real workflows may include shipping states, partial refunds, disputes, or manual handling. Crucially, do not allow clients to pick the next state. The server must load the current state from an authoritative source, verify actor permissions, and check transition conditions.
 
-Với mỗi endpoint, lập bảng chuyển trạng thái:
+For each endpoint, create a state transition table:
 
-| Trạng thái hiện tại | Hành động | Điều kiện | Trạng thái tiếp theo |
+| Current state | Action | Condition | Next state |
 |---|---|---|---|
-| DRAFT | Submit | Đơn hợp lệ, hàng có thể giữ | PENDING_PAYMENT |
-| PENDING_PAYMENT | Confirm payment | Kết quả thanh toán được xác minh | PAID |
-| PENDING_PAYMENT | Cancel | Chưa thanh toán và chính sách cho phép | CANCELLED |
-| PAID | Request refund | Quyền phù hợp, số tiền còn có thể hoàn | REFUND_PENDING |
-| REFUND_PENDING | Confirm refund | Nhà cung cấp xác nhận giao dịch hoàn | REFUNDED |
+| DRAFT | Submit | Order valid, inventory reservable | PENDING_PAYMENT |
+| PENDING_PAYMENT | Confirm payment | Payment outcome verified | PAID |
+| PENDING_PAYMENT | Cancel | Unpaid and permitted by policy | CANCELLED |
+| PAID | Request refund | Proper permissions, refundable amount remains | REFUND_PENDING |
+| REFUND_PENDING | Confirm refund | Provider confirms refund transaction | REFUNDED |
 
-Từ chối chuyển trạng thái không hợp lệ với phản hồi phù hợp và ghi nhận sự kiện. Không dựa vào việc nút giao diện bị ẩn hoặc client chỉ hiển thị đúng các bước dự kiến.
+Reject invalid state transitions with an appropriate response and log the event. Do not rely on hidden UI buttons or clients only displaying the intended steps.
 
-## 5. Kiểm soát các giá trị và giới hạn nghiệp vụ
+## 5. Controlling business values and limits
 
-### Tính toán ở phía server
+### Server-side calculation
 
-Client nên gửi thông tin cần thiết để yêu cầu thao tác, chẳng hạn mã sản phẩm, số lượng và địa chỉ giao hàng. Server lấy giá, phí, thuế, chiết khấu, trạng thái tồn kho và quy tắc khuyến mãi từ nguồn dữ liệu có thẩm quyền. Không tin tổng tiền, số dư, quyền hoặc trạng thái do client gửi.
+Clients should only send information needed to request an action, such as product IDs, quantities, and shipping addresses. The server fetches prices, fees, taxes, discounts, stock status, and promotion rules from authoritative data sources. Do not trust totals, balances, permissions, or states submitted by the client.
 
-### Giới hạn theo nhiều chiều
+### Multi-dimensional limits
 
-Đặt giới hạn phù hợp theo tài khoản, tenant, IP, thiết bị, phương thức thanh toán, khoảng thời gian và tổng ngân sách chiến dịch. Không chỉ giới hạn số lần gọi endpoint. Ví dụ, một coupon có thể giới hạn một lần trên mỗi tài khoản và một tổng ngân sách toàn chiến dịch; một tài khoản mới không nên tự động được coi là một người dùng mới độc lập nếu chương trình có quy tắc chống lạm dụng phù hợp.
+Apply appropriate limits by account, tenant, IP, device, payment method, time window, and total campaign budget. Do not throttle solely by endpoint call count. For instance, a coupon may be limited to one per account and an overall campaign cap; a newly created account should not automatically qualify as an independent new user if the program enforces anti-abuse rules.
 
-### Quy tắc chống gửi trùng
+### Duplicate-submission controls
 
-Với thao tác tạo đơn, thanh toán, chuyển tiền, cấp thưởng hoặc hoàn tiền, dùng idempotency key hoặc định danh giao dịch duy nhất. Key cần gắn với principal và phạm vi thao tác; cùng key với payload khác phải được xử lý theo chính sách rõ ràng. Lưu kết quả đã xử lý đủ lâu để ngăn retry hoặc replay tạo tác động lặp.
+For order creation, payments, transfers, rewards, or refunds, use idempotency keys or unique transaction identifiers. Keys must be scoped to the principal and operation; reusing the same key with a different payload must follow an explicit policy. Retain processed results long enough to prevent retries or replays from causing duplicate side effects.
 
-### Tách quyền khởi tạo và phê duyệt
+### Separating initiation and approval privileges
 
-Với giao dịch hoặc thay đổi có tác động lớn, áp dụng separation of duties. Người tạo yêu cầu không nhất thiết được tự phê duyệt. Có thể cần xác thực tăng cường, phê duyệt độc lập, giới hạn theo vai trò hoặc bước kiểm tra bổ sung khi giá trị vượt ngưỡng.
+For high-impact transactions or changes, apply separation of duties. Requesters should not necessarily self-approve. Step-up authentication, independent approval, role-based limits, or extra verification steps may be required when values exceed thresholds.
 
-## 6. Race condition và TOCTOU
+## 6. Race conditions and TOCTOU
 
-**Race condition** xảy ra khi nhiều thao tác cùng đọc hoặc thay đổi trạng thái trong khoảng thời gian gần nhau và kết quả phụ thuộc vào thứ tự thực thi. **TOCTOU (time-of-check to time-of-use)** là trường hợp điều kiện được kiểm tra ở một thời điểm nhưng trạng thái thay đổi trước khi thao tác thực sự sử dụng điều kiện đó.
+**Race conditions** occur when multiple operations read or modify state concurrently and outcomes depend on execution order. **TOCTOU (time-of-check to time-of-use)** occurs when a condition is checked at one point, yet state changes before the operation acts upon that check.
 
-Ví dụ, tài khoản có 100 điểm thưởng. Hai request đồng thời cùng đọc số dư 100, mỗi request kiểm tra đủ 80 điểm, rồi cả hai cùng trừ điểm và cấp quà. Nếu thao tác không nguyên tử, người dùng có thể nhận hai phần thưởng dù chỉ có đủ điểm cho một lần.
+For example, an account has 100 reward points. Two concurrent requests both read a balance of 100, each checks that 80 points are sufficient, and both deduct points and issue rewards. Without atomic execution, the user receives two rewards despite having points for only one.
 
-Biện pháp kỹ thuật gồm:
+Technical controls include:
 
-- Dùng transaction để nhóm kiểm tra và cập nhật liên quan trong cùng đơn vị nguyên tử.
-- Dùng row lock hoặc cơ chế optimistic concurrency với version/ETag để phát hiện cập nhật cạnh tranh.
-- Dùng conditional update, ví dụ chỉ trừ điểm khi số dư hiện tại vẫn lớn hơn hoặc bằng chi phí.
-- Áp dụng unique constraint cho event ID, coupon redemption hoặc giao dịch không được lặp.
-- Thiết kế idempotent handler và xử lý retry có giới hạn.
-- Đảm bảo side effect bên ngoài được điều phối qua outbox, saga hoặc cơ chế đối soát phù hợp.
+- Using transactions to group related checks and updates into a single atomic unit.
+- Using row locks or optimistic concurrency via versions/ETags to detect conflicting updates.
+- Using conditional updates, such as deducting points only when current balance remains greater than or equal to cost.
+- Enforcing unique constraints on event IDs, coupon redemptions, or non-repeatable transactions.
+- Designing idempotent handlers and bounded retry handling.
+- Coordinating external side effects via outbox patterns, sagas, or proper reconciliation mechanisms.
 
-Không nên chỉ khóa ở giao diện hoặc dùng một biến trong bộ nhớ của một instance, vì ứng dụng có thể chạy nhiều process hoặc nhiều node.
+Do not lock solely in the UI or use an in-memory lock on a single instance, as applications may run across multiple processes or nodes.
 
-## 7. Ví dụ: lạm dụng điểm thưởng
+## 7. Example: loyalty points abuse
 
-Giả sử khách hàng có thể đổi 80 điểm lấy một voucher. Endpoint nhận `rewardId`, nhưng server phải xác định chi phí điểm từ catalog và lấy số dư từ database. Một thiết kế yếu đọc số dư, kiểm tra đủ điểm rồi cập nhật sau ở hai câu lệnh riêng biệt. Hai request đồng thời có thể cùng vượt qua kiểm tra.
+Suppose customers can redeem 80 points for a voucher. The endpoint accepts `rewardId`, while the server must determine point cost from the catalog and read the balance from the database. A weak design reads the balance, checks sufficiency, and updates in two separate statements. Two concurrent requests can both pass the check.
 
-Luồng xử lý an toàn cần xác minh principal, quyền đổi thưởng, trạng thái chương trình và điều kiện tài khoản. Sau đó thực hiện thao tác trừ điểm, ghi nhận redemption duy nhất và tạo voucher trong transaction hoặc một quy trình nhất quán có thể phục hồi.
+A secure flow must verify the principal, redemption rights, program status, and account eligibility. It then performs the point deduction, records a unique redemption, and creates the voucher inside a transaction or recoverable consistent workflow.
 
 ```text
 redeem_reward(principal, reward_id, request_key):
@@ -160,55 +160,55 @@ redeem_reward(principal, reward_id, request_key):
     return voucher
 ```
 
-Đây là pseudocode. Trong triển khai thật, cần xác định ràng buộc unique, cách lưu kết quả idempotency, transaction boundary và xử lý khi tạo voucher cần gọi dịch vụ bên ngoài. Nếu có external side effect, dùng outbox hoặc saga để tránh tình trạng đã trừ điểm nhưng chưa tạo voucher, hoặc tạo voucher nhiều lần khi retry.
+This is pseudocode. Real implementations must define unique constraints, idempotency result storage, transaction boundaries, and handling when voucher creation calls an external service. If external side effects exist, use an outbox or saga to avoid deducting points without issuing a voucher, or issuing multiple vouchers on retry.
 
-## 8. Phát hiện abuse qua chuỗi hành vi
+## 8. Detecting abuse via behavioral sequences
 
-Một request đơn lẻ có thể trông bình thường. Dấu hiệu lạm dụng thường xuất hiện khi xem chuỗi hành vi trong một khoảng thời gian hoặc qua nhiều tài khoản:
+A single request may appear normal. Signs of abuse often emerge when inspecting sequences of behavior over time or across accounts:
 
-- Nhiều lần thử coupon, referral hoặc hoàn tiền trong thời gian ngắn.
-- Nhiều tài khoản dùng chung thiết bị, phương thức thanh toán hoặc mẫu thông tin bất thường.
-- Tỷ lệ hủy, đổi trả, chargeback hoặc giao dịch thất bại tăng đột biến.
-- Request chuyển trạng thái liên tục hoặc gọi endpoint theo thứ tự hiếm gặp.
-- Nhiều giao dịch sát hạn mức hoặc chia nhỏ để tránh ngưỡng kiểm tra.
-- Hoạt động tăng mạnh ngoài khung giờ hoặc khác xa hành vi nền của tenant.
+- Many coupon, referral, or refund attempts within a short period.
+- Multiple accounts sharing devices, payment methods, or anomalous information patterns.
+- Spikes in cancellation, return, chargeback, or failed transaction rates.
+- Requests transitioning states rapidly or calling endpoints in rare orders.
+- Many transactions hovering just below limits or split to evade check thresholds.
+- Activity surging outside normal hours or diverging from a tenant's baseline.
 
-Giám sát nên kết hợp rule nghiệp vụ, rate limit, phân tích chuỗi sự kiện và điều tra thủ công. Một tín hiệu bất thường không tự động chứng minh gian lận; cần xem bối cảnh, tránh khóa nhầm người dùng hợp lệ. Với quyết định có ảnh hưởng lớn, ghi lại lý do và bằng chứng để hỗ trợ khiếu nại.
+Monitoring should combine business rules, rate limits, event-sequence analysis, and manual investigation. An anomalous signal does not automatically prove fraud; evaluate context to avoid locking out legitimate users. For high-impact decisions, record rationale and evidence to support appeals.
 
-## 9. Kiểm thử business logic abuse
+## 9. Testing business logic abuse
 
-Kiểm thử cần xuất phát từ quy tắc nghiệp vụ và các trạng thái, không chỉ từ danh sách endpoint. Xây dựng abuse case cho từng tài sản có giá trị và thử cả request đơn, request lặp, request đồng thời cùng chuỗi nhiều bước.
+Testing must derive from business rules and states rather than endpoint lists alone. Build abuse cases for every valuable asset and test single requests, repeated requests, concurrent requests, and multi-step sequences.
 
-Các tình huống nên có:
+Scenarios to include:
 
-1. Thay giá, phí, số lượng, số dư, trạng thái hoặc quyền trong body và xác nhận server tính lại hoặc từ chối.
-2. Gọi bước sau trước bước trước, ví dụ hoàn tất đơn khi chưa thanh toán; trạng thái phải giữ nguyên.
-3. Gửi lặp cùng request key và gửi cùng key với payload khác; kết quả phải theo chính sách idempotency.
-4. Gửi đồng thời nhiều request đổi thưởng, dùng coupon, rút tiền hoặc đặt hàng; bất biến số dư và quota phải được giữ.
-5. Thử vượt giới hạn theo tài khoản, tenant, thiết bị, chiến dịch và tổng ngân sách.
-6. Thử kết hợp nhiều endpoint hợp lệ để xem có thể bỏ qua quy tắc được kiểm tra phân tán không.
-7. Thu hồi quyền hoặc thay đổi trạng thái tài khoản trong lúc workflow đang chờ; xác nhận hành động tiếp theo kiểm tra đúng chính sách.
-8. Thử hoàn tiền, hủy, giao hàng và hoàn tất theo thứ tự bất thường; không được tạo trạng thái mâu thuẫn.
-9. Kiểm tra retry, timeout và lỗi dịch vụ ngoài để bảo đảm không mất hoặc nhân đôi side effect.
-10. Xác nhận audit ghi đủ actor, giao dịch, trạng thái trước/sau và lý do từ chối.
+1. Alter prices, fees, quantities, balances, states, or permissions in request bodies and confirm the server recalculates or rejects.
+2. Call later steps before earlier ones, such as completing an order before payment; state must remain unchanged.
+3. Resend the same request key and send the same key with a different payload; outcomes must adhere to idempotency policy.
+4. Send concurrent requests for redemptions, coupons, withdrawals, or orders; balance and quota invariants must hold.
+5. Attempt to exceed limits across accounts, tenants, devices, campaigns, and total budgets.
+6. Combine multiple valid endpoints to check whether distributed rules can be bypassed.
+7. Revoke permissions or change account status while a workflow is pending; confirm subsequent actions enforce current policy.
+8. Attempt refunds, cancellations, shipments, and completions in abnormal orders; no contradictory state may arise.
+9. Test retries, timeouts, and external service failures to ensure side effects are neither lost nor duplicated.
+10. Verify auditing captures actor, transaction, before/after states, and denial reasons.
 
-Sau kiểm thử, đối chiếu số dư, tồn kho, tổng tiền, quota, redemption, giao dịch và trạng thái workflow. Một phản hồi HTTP thành công không đủ chứng minh nghiệp vụ đúng; cần kiểm tra kết quả cuối trong nguồn dữ liệu có thẩm quyền.
+After testing, reconcile balances, inventory, totals, quotas, redemptions, transactions, and workflow states. An HTTP success response alone does not prove business correctness; verify final results in authoritative data stores.
 
-## 10. Checklist giảm thiểu business logic abuse
+## 10. Business logic abuse mitigation checklist
 
-- [ ] Quy tắc nghiệp vụ và bất biến được mô tả rõ ràng.
-- [ ] Mỗi workflow có state machine và danh sách chuyển trạng thái hợp lệ.
-- [ ] Server tự tính giá, số dư, quyền, quota và trạng thái từ nguồn có thẩm quyền.
-- [ ] Quyền được kiểm tra theo actor, tài nguyên, tenant và hành động.
-- [ ] Giới hạn được áp dụng theo từng tài khoản và tổng thể chiến dịch/hệ thống.
-- [ ] Thao tác có side effect hỗ trợ idempotency và chống replay phù hợp.
-- [ ] Các cập nhật cạnh tranh được bảo vệ bằng transaction, lock hoặc conditional update.
-- [ ] Tác vụ nhạy cảm có xác thực tăng cường hoặc phê duyệt độc lập khi cần.
-- [ ] Retry, queue, outbox và external side effect có quy trình phục hồi.
-- [ ] Có giám sát chuỗi hành vi, cảnh báo bất thường và audit có thể điều tra.
-- [ ] Abuse case được kiểm thử với request lặp, đồng thời, sai thứ tự và kết hợp endpoint.
-- [ ] Có quy trình rà soát quy tắc khi chương trình khuyến mãi, giá hoặc workflow thay đổi.
+- [ ] Business rules and invariants are explicitly documented.
+- [ ] Every workflow has a state machine and list of valid transitions.
+- [ ] The server computes prices, balances, permissions, quotas, and states from authoritative sources.
+- [ ] Permissions are checked by actor, resource, tenant, and action.
+- [ ] Limits are enforced per account and globally across campaigns/systems.
+- [ ] Operations with side effects support appropriate idempotency and replay protection.
+- [ ] Concurrent updates are protected with transactions, locks, or conditional updates.
+- [ ] Sensitive operations require step-up authentication or independent approval when needed.
+- [ ] Retries, queues, outboxes, and external side effects have recovery procedures.
+- [ ] Behavioral-sequence monitoring, anomaly alerting, and investigable auditing are in place.
+- [ ] Abuse cases are tested with repeated, concurrent, out-of-order, and chained endpoints.
+- [ ] Processes exist to review rules whenever promotions, pricing, or workflows change.
 
-## Kết luận
+## Conclusion
 
-Business logic abuse xảy ra khi ứng dụng cho phép một chuỗi thao tác tạo ra kết quả trái với quy tắc nghiệp vụ dù từng request có thể hợp lệ về kỹ thuật. Hãy mô hình hóa trạng thái và bất biến, giữ quyết định quan trọng ở phía server, xử lý thao tác đồng thời một cách nguyên tử, giới hạn lợi ích có thể nhận và kiểm thử các chuỗi hành vi bất thường. Cách tiếp cận này giúp bảo vệ tài sản, quyền và tính toàn vẹn của quy trình.
+Business logic abuse occurs when an application allows a sequence of operations to yield outcomes violating business rules even though individual requests appear technically valid. Model states and invariants, keep critical decisions server-side, execute concurrent operations atomically, cap obtainable benefits, and test anomalous behavioral sequences. This approach protects assets, privileges, and workflow integrity.

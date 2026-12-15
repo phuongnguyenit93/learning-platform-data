@@ -1,10 +1,10 @@
-# SQL syntax anomaly: giám sát bất thường cú pháp truy vấn để phát hiện sớm rủi ro injection
+# SQL syntax anomaly: monitoring query syntax anomalies for early detection of injection risks
 
-## 1. SQL syntax anomaly là gì?
+## 1. What is a SQL syntax anomaly?
 
-**SQL syntax anomaly** là tín hiệu cho thấy câu lệnh SQL được tạo, phân tích hoặc thực thi theo một hình dạng **không như ứng dụng dự kiến**. Trong hệ thống có nguy cơ **SQL injection**, những bất thường này có thể là một trong các dấu hiệu khi dữ liệu không tin cậy lọt vào **cú pháp SQL** thay vì được truyền như một giá trị độc lập. Tuy nhiên, **bất thường cú pháp không đồng nghĩa đã xảy ra tấn công**, và một SQL injection thành công cũng **không bắt buộc gây lỗi cú pháp**.
+A **SQL syntax anomaly** is a signal indicating that a SQL statement was generated, parsed, or executed in a shape **unexpected by the application**. In systems at risk of **SQL injection**, such anomalies can be one sign that untrusted data entered **SQL syntax** rather than being passed as an isolated value. However, **a syntax anomaly does not equal an attack**, and a successful SQL injection **does not necessarily trigger a syntax error**.
 
-Giả sử chức năng tìm đơn hàng được thiết kế để chạy:
+Suppose an order-lookup feature is designed to run:
 
 ```sql
 SELECT id, status
@@ -12,49 +12,49 @@ FROM orders
 WHERE tenant_id = $1 AND order_id = $2;
 ```
 
-Nếu backend dùng **prepared statement với bound parameters**, một giá trị đầu vào chứa dấu nháy, dấu chấm phẩy hoặc từ khóa SQL vẫn là **giá trị của `$2`**. Ngược lại, nếu code **nối raw input vào SQL source**, parser có thể báo syntax error, câu query có thể đổi cấu trúc hoặc tác động ngoài ý định. Tín hiệu monitoring quan trọng không chỉ là “có lỗi”, mà còn là **bên nào tạo SQL structure, statement shape có hợp đồng nào, quyền DB nào được sử dụng, và hoạt động đó tương ứng request nào**.
+If the backend uses a **prepared statement with bound parameters**, an input value containing quotes, semicolons, or SQL keywords remains the **value of `$2`**. Conversely, if code **concatenates raw input into SQL source**, the parser may throw a syntax error, or the query may change structure or produce unintended effects. The key monitoring signal is not just “an error occurred”, but **who constructed the SQL structure, what contract the statement shape belongs to, which DB privileges were used, and which request triggered that activity**.
 
-Trong module **Injection Prevention**, giám sát là một lớp **phát hiện và phản ứng** bổ trợ cho parameterization, allowlist cấu trúc động, least privilege, authorization và kiểm thử. Monitoring **không sửa lỗ hổng injection** và không được dùng làm lý do để chấp nhận dynamic SQL ghép chuỗi.
+Within the **Injection Prevention** module, monitoring is a **detection and response** layer complementing parameterization, dynamic-structure allowlisting, least privilege, authorization, and testing. Monitoring **does not fix injection vulnerabilities** and must never be used to justify string-concatenated dynamic SQL.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân loại **syntax errors, semantic resolution errors, query-shape drift, privilege anomalies và tải bất thường**.
-2. Xây telemetry theo **query template ID, route/service, error group, principal context và trace** mà không ghi raw SQL parameters hoặc secrets.
-3. Nhận biết khác biệt giữa **PostgreSQL SQLSTATE**, MySQL/MariaDB error codes và SQL Server error numbers.
-4. Hiểu giới hạn của `pg_stat_statements`, DB logs, driver errors, query fingerprints và distributed tracing.
-5. Thiết kế alert theo baseline, error rate, minimum counts, rollout context và nhiều tín hiệu độc lập.
-6. Điều tra một chuỗi bất thường từ request → application → query builder/DB → response mà không suy diễn tấn công khi thiếu bằng chứng.
-7. Viết unit tests và integration tests an toàn cho cách phân loại, correlation và detection rules.
-8. Chuyển kết quả giám sát thành **sửa nguyên nhân**, regression tests và kiểm soát truy cập phù hợp.
+1. Classify **syntax errors, semantic resolution errors, query-shape drift, privilege anomalies, and abnormal load**.
+2. Build telemetry by **query template ID, route/service, error group, principal context, and trace** without logging raw SQL parameters or secrets.
+3. Recognize differences among **PostgreSQL SQLSTATE**, MySQL/MariaDB error codes, and SQL Server error numbers.
+4. Understand the limitations of `pg_stat_statements`, DB logs, driver errors, query fingerprints, and distributed tracing.
+5. Design alerts using baselines, error rates, minimum counts, rollout context, and multiple independent signals.
+6. Investigate an anomaly chain from request → application → query builder/DB → response without assuming an attack when evidence is lacking.
+7. Write safe unit and integration tests for classification, correlation, and detection rules.
+8. Turn monitoring findings into **root-cause fixes**, regression tests, and appropriate access controls.
 
-## 2. Phân loại bất thường: không chỉ có lỗi “syntax error”
+## 2. Anomaly classification: more than just “syntax error”
 
-| Nhóm | Hiện tượng | Có thể do đâu? | Mức kết luận an ninh |
-| --- | --- | --- | --- |
-| **Parser syntax error** | DB không parse được câu lệnh | Bug tạo SQL, rollout không tương thích, raw input ghép vào SQL | Tín hiệu nghi vấn; **chưa chứng minh SQLi** |
-| **Name/type resolution error** | Bảng/cột/function hoặc kiểu dữ liệu không khớp | Schema drift, search path, migration, query construction | Có thể hỗ trợ điều tra, không phải syntax error thuần |
-| **Query-shape drift** | Query mới/hiếm ngoài tập templates dự kiến | Tính năng mới, dynamic identifier, lạm dụng raw query, SQLi | Giá trị khi đối chiếu với contract |
-| **Privilege anomaly** | Account runtime cố thực hiện operation không được cấp | Bug service account, thay đổi quyền, SQLi/logic abuse | Mạnh hơn nếu operation bất thường có nguồn cụ thể |
-| **Volume/latency anomaly** | Nhiều queries, parse errors hoặc runtime tăng đột biến | Retry storm, bot traffic, lỗi app, khai thác, DB incident | Cần đối chiếu tải và thay đổi hệ thống |
-| **Cross-tenant/object anomaly** | Query/side effect liên quan resource ngoài quyền | Missing authorization/RLS context, lỗi multi-tenant | Rất quan trọng, **có thể không có syntax error** |
+| Category | Symptom | Possible causes | Security certainty |
+|---|---|---|---|
+| **Parser syntax error** | DB cannot parse statement | SQL generation bug, incompatible rollout, raw input concatenated into SQL | Suspicious signal; **does not prove SQLi** |
+| **Name/type resolution error** | Table/column/function or data type mismatch | Schema drift, search path, migration, query construction | May aid investigation; not a pure syntax error |
+| **Query-shape drift** | New/rare query outside expected template set | New feature, dynamic identifier, raw query misuse, SQLi | Valuable when checked against contract |
+| **Privilege anomaly** | Runtime account attempts ungranted operation | Service account bug, permission change, SQLi/logic abuse | Stronger if unexpected operation has a specific source |
+| **Volume/latency anomaly** | Spike in queries, parse errors, or runtime | Retry storm, bot traffic, app bug, exploit, DB incident | Must correlate with load and system changes |
+| **Cross-tenant/object anomaly** | Query/side effect touches out-of-scope resources | Missing authorization/RLS context, multi-tenant bug | Critical; **may have no syntax error** |
 
-### Ba câu hỏi cần tách biệt
+### Three questions to keep separate
 
-- **Câu lệnh có hợp lệ về cú pháp không?** DB parser trả lời.
-- **Câu lệnh có đúng ý định ứng dụng không?** Query contract, tracing và code review trả lời.
-- **Câu lệnh có được phép tác động dữ liệu ấy không?** Authentication, authorization, DB roles và domain invariants trả lời.
+- **Is the statement syntactically valid?** Answered by the DB parser.
+- **Does the statement match application intent?** Answered by query contracts, tracing, and code review.
+- **Is the statement authorized to affect that data?** Answered by authentication, authorization, DB roles, and domain invariants.
 
-Một câu SQL có thể **hợp lệ, thuộc một template đã biết nhưng vẫn truy cập sai tenant** nếu parameter lấy từ client không được ủy quyền. Ngược lại, một lỗi `42601` có thể chỉ là bug trong bản deploy mới.
+A SQL query can be **valid, match a known template, and still access the wrong tenant** if a parameter comes from an unauthorized client. Conversely, a `42601` error might simply be a bug in a new deploy.
 
-## 3. Đường đi từ input tới tín hiệu SQL anomaly
+## 3. Path from input to SQL anomaly signals
 
 ```mermaid
 flowchart TD
     A["HTTP / queue / webhook: untrusted input"] --> B["Parser + schema + principal context"]
     B --> C["Service/query builder"]
-    C --> D{"SQL source được tạo ra sao?"}
+    C --> D{"How is SQL source generated?"}
     D -->|"Fixed SQL + bind values"| E["Expected query template ID"]
     D -->|"Raw dynamic SQL"| F["Uncontrolled SQL structure"]
     E --> G["DB parse / execute"]
@@ -70,129 +70,129 @@ flowchart TD
     L --> M["Fix root cause + regression tests"]
 ```
 
-Một điểm khó: DB có thể từ chối câu SQL **ngay trong parse stage**, trước khi nó xuất hiện trong bảng thống kê execution của một extension. Vì thế **chỉ theo dõi truy vấn đã thực thi thành công sẽ bỏ sót một phần tín hiệu**. App-side driver error instrumentation thường là nguồn quan trọng cho syntax errors.
+A tricky nuance: the DB may reject a SQL statement **at the parse stage**, before it ever appears in an extension's execution statistics table. Therefore, **monitoring only successfully executed queries misses part of the signal**. App-side driver error instrumentation is often a critical source for syntax errors.
 
-### Nhiều nguồn dữ liệu, nhiều ý nghĩa
+### Multiple data sources, multiple meanings
 
-| Nguồn | Có thể biết | Không tự biết |
-| --- | --- | --- |
-| Controller/API logs | Route, request ID, principal đã xác minh, validation result | DB đã parse SQL thế nào |
-| Repository instrumentation | Query template ID, thời điểm, rows affected, driver code | Intent thật của caller nếu không truyền context |
-| DB error log | Error code, đôi khi statement, user/database/session | HTTP principal đằng sau shared DB account |
-| DB query statistics | Truy vấn thường gặp, thời gian, calls, query identifiers | Tất cả parse failures hay authorization đúng |
-| WAF/reverse proxy | Mẫu request bất thường và volume ingress | Những SQL statements server thực sự tạo |
-| Distributed trace | Quan hệ giữa các services/spans | Trustworthiness của field bất kỳ nếu chỉ copy header |
+| Source | What it knows | What it does not know on its own |
+|---|---|---|
+| Controller/API logs | Route, request ID, verified principal, validation result | How the DB parsed the SQL |
+| Repository instrumentation | Query template ID, timing, rows affected, driver code | Caller's true intent if context isn't passed |
+| DB error log | Error code, sometimes statement, user/database/session | HTTP principal behind a shared DB account |
+| DB query statistics | Frequent queries, duration, calls, query identifiers | All parse failures or proper authorization |
+| WAF/reverse proxy | Anomalous request patterns and ingress volume | Actual SQL statements generated by the server |
+| Distributed trace | Relationships across services/spans | Trustworthiness of any field copied blindly from headers |
 
-## 4. SQL injection có thể thành công mà không có lỗi cú pháp
+## 4. SQL injection can succeed without syntax errors
 
-Một sự hiểu nhầm nguy hiểm là **“không có SQL syntax error thì không có SQL injection.”**
+A dangerous misconception is **“no SQL syntax errors means no SQL injection.”**
 
-Nếu một câu query được ghép chuỗi sai nhưng input làm thay **điều kiện lọc hoặc cấu trúc hợp lệ**, DB parser vẫn chấp nhận. Ứng dụng có thể trả thêm rows, thay dữ liệu hoặc gọi một function ngoài ý định mà **không phát ra mã `syntax_error`**.
+If a query is improperly string-concatenated and the input alters **filter conditions or creates valid structure**, the DB parser still accepts it. The application may return extra rows, alter data, or call an unintended function **without emitting a `syntax_error` code**.
 
-### Những tín hiệu cần kết hợp
+### Signals to combine
 
-1. Query template lẽ ra **cố định**, nhưng observed SQL shape hoặc command category thay đổi bất thường.
-2. Thao tác DB như `UPDATE`/`DELETE`/DDL xuất hiện ở endpoint chỉ nên đọc.
-3. Số rows returned/affected vượt giới hạn nghiệp vụ được kỳ vọng.
-4. Runtime DB role gặp **permission denied** khi cố đụng schema/object không thuộc chức năng.
-5. Request có validation rejects, auth failures hoặc patterns lặp nhiều lần sát thời điểm query anomalies.
-6. Truy cập vượt tenant/owner boundary, sự kiện audit hoặc báo cáo dữ liệu ngoài quyền.
+1. A query template meant to be **fixed**, yet observed SQL shape or command category changes unexpectedly.
+2. DB operations like `UPDATE`/`DELETE`/DDL appear on read-only endpoints.
+3. Rows returned/affected exceed expected business limits.
+4. Runtime DB role hits **permission denied** attempting to touch out-of-scope schemas/objects.
+5. Requests show validation rejects, auth failures, or repeated patterns around the time of query anomalies.
+6. Cross-tenant/owner boundary access, audit events, or unauthorized data-exposure reports.
 
-**Không xem bất kỳ dấu hiệu nào là bằng chứng duy nhất.** Quan sát SQL shape phải đối chiếu với deploy, migration, feature flags, admin/batch jobs, BI queries và chính sách logging.
+**Never treat any single indicator as sole proof.** Observed SQL shapes must be checked against deploys, migrations, feature flags, admin/batch jobs, BI queries, and logging policies.
 
-### Vì sao không chặn chỉ dựa vào các ký tự đặc biệt?
+### Why not block based solely on special characters?
 
-Dấu nháy, dấu gạch chéo, dấu phần trăm, dấu ngoặc hoặc từ khóa `SELECT` có thể là dữ liệu hợp lệ trong văn bản, search queries hoặc tài liệu kỹ thuật. SQL injection được phòng bằng **tách SQL source khỏi data** qua parameter binding và allowlist identifiers, không bằng cách cấm toàn bộ ký tự gây nghi ngờ.
+Quotes, slashes, percent signs, parentheses, or the keyword `SELECT` can be valid data in prose, search queries, or technical documentation. SQL injection is prevented by **separating SQL source from data** via parameter binding and identifier allowlisting, not by banning all suspicious characters.
 
-## 5. SQLSTATE và error codes: đọc đúng tín hiệu
+## 5. SQLSTATE and error codes: reading signals accurately
 
-Trong PostgreSQL, lỗi được phân loại bằng **SQLSTATE** gồm năm ký tự, ngoài thông điệp dạng human-readable. Nên dùng **structured code** cho detection thay vì regex lên câu báo lỗi có thể đổi ngôn ngữ hoặc phiên bản.
+In PostgreSQL, errors are classified using a five-character **SQLSTATE** alongside a human-readable message. Use **structured codes** for detection rather than regexes against error message text that can vary by locale or version.
 
-| PostgreSQL SQLSTATE | Tên/nhóm điển hình | Cách hiểu khi giám sát |
-| --- | --- | --- |
-| `42601` | `syntax_error` | Parser từ chối cú pháp; tăng bất thường đáng điều tra |
-| `42P01` | `undefined_table` | Sai bảng/search path/schema; không phải cú pháp sai theo nghĩa hẹp |
-| `42703` | `undefined_column` | Query builder/schema mismatch hoặc field selection bất thường |
-| `42883` | `undefined_function` | Function/operator resolution; có thể do type/schema drift |
-| `22P02` | `invalid_text_representation` | Chuyển kiểu dữ liệu lỗi, thường là invalid input/contract |
-| `42501` | `insufficient_privilege` | Role không đủ quyền; xem query/operation context |
-| `57014` | `query_canceled` | Timeout/cancel; có thể do traffic, locks, resource use |
-| `23505` | `unique_violation` | Business conflict, không phải SQL syntax anomaly mặc định |
-| `40P01` | `deadlock_detected` | Concurrency/locking issue; không tự là SQLi |
-| `08xxx` | Connection exception class | Hạ tầng/kết nối, cần phân biệt với parser lỗi |
+| PostgreSQL SQLSTATE | Typical name/group | Monitoring interpretation |
+|---|---|---|
+| `42601` | `syntax_error` | Parser rejected syntax; unusual spikes merit investigation |
+| `42P01` | `undefined_table` | Wrong table/search path/schema; not a syntax error in the narrow sense |
+| `42703` | `undefined_column` | Query builder/schema mismatch or unusual field selection |
+| `42883` | `undefined_function` | Function/operator resolution; may stem from type/schema drift |
+| `22P02` | `invalid_text_representation` | Type conversion error, usually invalid input/contract |
+| `42501` | `insufficient_privilege` | Role lacks permission; check query/operation context |
+| `57014` | `query_canceled` | Timeout/cancel; could be traffic, locks, or resource use |
+| `23505` | `unique_violation` | Business conflict, not a SQL syntax anomaly by default |
+| `40P01` | `deadlock_detected` | Concurrency/locking issue; not SQLi by itself |
+| `08xxx` | Connection exception class | Infrastructure/connectivity; distinguish from parser errors |
 
-### Ý nghĩa của mã lỗi phụ thuộc ngữ cảnh
+### Error code meaning depends on context
 
-- Một `42601` từ **query template cố định** ngay sau deploy thường gợi ý bug mới.
-- Nhiều `42601` ở **một endpoint nhận text từ user** có thể là dấu hiệu raw input đi vào SQL source, nhưng vẫn phải kiểm tra source-to-sink.
-- Một `42501` ở API runtime cần xem thao tác DB có thuộc use case không. Least privilege có thể **ngăn tác động** từ một query vượt quyền.
-- `22P02` có thể chỉ là user gửi UUID sai format dù SQL parameterized hoàn toàn đúng; tránh gán mọi invalid representation thành SQL injection.
+- A `42601` from a **fixed query template** right after deploy usually indicates a new bug.
+- Many `42601` errors on **an endpoint accepting user text** may signal raw input entering SQL source, though source-to-sink inspection is still required.
+- A `42501` in API runtime requires checking whether the DB operation belongs to the use case. Least privilege may have **blocked impact** from an overreaching query.
+- `22P02` may simply be a user sending a malformed UUID even with completely parameterized SQL; avoid labeling every invalid representation as SQL injection.
 
-**Chọn lỗi có tính cấu trúc theo driver**: PostgreSQL drivers thường cung cấp `code`/`sqlState` hoặc thuộc tính tương đương. Đừng parse `error.message` chỉ để suy ra tên mã lỗi.
+**Choose driver-structured errors:** PostgreSQL drivers typically expose `code`/`sqlState` or an equivalent property. Do not parse `error.message` just to infer the error code name.
 
-## 6. Vendor-specific codes: không mang nguyên PostgreSQL logic sang mọi DB
+## 6. Vendor-specific codes: do not copy PostgreSQL logic blindly to every DB
 
-MySQL/MariaDB và SQL Server có error metadata khác. Các mapping dưới đây để **giám sát theo nhóm**, không phải một chuẩn chung giữa vendors.
+MySQL/MariaDB and SQL Server have different error metadata. The mappings below are for **grouped monitoring**, not a universal cross-vendor standard.
 
-| Hệ DB | Tín hiệu | Ví dụ | Lưu ý |
-| --- | --- | --- | --- |
-| PostgreSQL | SQLSTATE `42601` | Syntax error | Có cấu trúc mã chuẩn |
-| MySQL/MariaDB | Error number `1064` / `ER_PARSE_ERROR` | SQL syntax error | SQLSTATE `42000` có thể bao nhiều lỗi syntax/access rule |
-| MySQL/MariaDB | `1054` / `ER_BAD_FIELD_ERROR` | Unknown column | Không đồng nhất với parser syntax failure |
-| MySQL/MariaDB | `1142` | Command denied | Kiểm tra privileges/operation |
-| SQL Server | Error number `102` | Incorrect syntax | Không dùng message text làm classifier |
+| DB system | Signal | Example | Notes |
+|---|---|---|---|
+| PostgreSQL | SQLSTATE `42601` | Syntax error | Standard structured code |
+| MySQL/MariaDB | Error number `1064` / `ER_PARSE_ERROR` | SQL syntax error | SQLSTATE `42000` can cover many syntax/access-rule errors |
+| MySQL/MariaDB | `1054` / `ER_BAD_FIELD_ERROR` | Unknown column | Distinct from parser syntax failure |
+| MySQL/MariaDB | `1142` | Command denied | Check privileges/operation |
+| SQL Server | Error number `102` | Incorrect syntax | Do not use message text as classifier |
 | SQL Server | Error number `207` | Invalid column name | Object/schema mismatch |
 | SQL Server | Error number `208` | Invalid object name | Object resolution |
 | SQL Server | Error number `229` | Permission denied | Role/permission anomaly |
 
-### Cần xác nhận thư viện và phiên bản
+### Verify library and version behavior
 
-Driver JDBC có thể bọc mã trong `SQLException.getSQLState()` và vendor code qua `getErrorCode()`; các thư viện Python/Node có thể expose `errno`, `number`, `code`, `sqlState` khác nhau. Framework có thể chuyển chúng thành **exception class chung**, khiến metadata gốc không còn nếu không lấy ở đúng tầng.
+JDBC drivers may wrap codes in `SQLException.getSQLState()` and vendor codes via `getErrorCode()`; Python/Node libraries may expose `errno`, `number`, `code`, or `sqlState` differently. Frameworks can translate them into **generic exception classes**, stripping original metadata if not captured at the right layer.
 
-**Không tự suy rằng SQLSTATE `42000` luôn là “injection”**: ở một số vendors, nó là nhóm rộng gồm syntax/access-rule errors. Cần error number cụ thể và operation context.
+**Never assume SQLSTATE `42000` always means “injection”:** in some vendors, it is a broad class covering syntax and access-rule errors. Capture the specific error number and operation context.
 
-## 7. Query templates, normalized SQL và fingerprints
+## 7. Query templates, normalized SQL, and fingerprints
 
-Một application codebase thường có các **query templates** được định nghĩa có chủ đích. Ví dụ:
+An application codebase typically defines intentional **query templates**. For example:
 
 ```sql
 SELECT id, status FROM orders WHERE tenant_id = $1 AND order_id = $2;
 ```
 
-Nhiều executions với giá trị `order_id` khác nhau vẫn có **cùng cấu trúc SQL**. Quan sát template ID hoặc normalized query shape giúp phân biệt **query logic** với những parameters có thể chứa PII.
+Multiple executions with different `order_id` values share the **same SQL structure**. Observing a template ID or normalized query shape separates **query logic** from parameters that may hold PII.
 
-### Ba loại identifier không nên đánh đồng
+### Three types of identifiers not to equate
 
-| Identifier | Do ai tạo | Độ ổn định / giới hạn |
-| --- | --- | --- |
-| **App query template ID** | Developer đặt tên cố định, ví dụ `orders.get_by_id.v1` | Thường ổn định qua deploy nếu quản lý rõ |
-| **DB query identifier/fingerprint** | DB/driver/monitoring tool chuẩn hóa query | Phụ thuộc thuật toán, DB version, cấu hình và loại query |
-| **Raw SQL text hash** | Công cụ tự hash statement bytes | Có thể đổi khi whitespace/literals thay; không tự loại PII |
+| Identifier | Created by | Stability / limitations |
+|---|---|---|
+| **App query template ID** | Developer-assigned static name, e.g., `orders.get_by_id.v1` | Generally stable across deploys if well governed |
+| **DB query identifier/fingerprint** | DB/driver/monitoring tool normalizing queries | Depends on algorithm, DB version, config, and query type |
+| **Raw SQL text hash** | Tool hashing statement bytes directly | Changes with whitespace/literals; does not strip PII automatically |
 
-Với telemetry chính của ứng dụng, **ưu tiên app-owned template IDs** cùng service/operation đã đăng ký. DB fingerprints hữu ích để khám phá cấu trúc mới ở runtime, nhưng **không nên coi hash là chữ ký chống giả mạo hoặc ID bất biến qua mọi nâng cấp**.
+For primary application telemetry, **prefer app-owned template IDs** with registered service/operation names. DB fingerprints are useful for discovering new runtime structures, but **do not treat hashes as tamper-proof signatures or immutable IDs across upgrades**.
 
-### Query shape drift là gì?
+### What is query shape drift?
 
-Một service chỉ định dùng `orders.get_by_id.v1` và `orders.list_by_status.v2`, nhưng đột nhiên một connection chạy nhiều statement categories hoặc normalized shapes khác. Đây có thể là:
+A service is supposed to run only `orders.get_by_id.v1` and `orders.list_by_status.v2`, yet suddenly a connection executes different statement categories or normalized shapes. This could be:
 
-- Feature flag, deploy hoặc migration hợp lệ.
-- ORM đổi SQL generation khi cập nhật phiên bản.
-- Báo cáo với filters động nhưng được phép.
-- Đường raw SQL hoặc dynamic identifiers bị lạm dụng.
-- SQL source bị dữ liệu không tin cậy điều khiển.
+- A legitimate feature flag, deploy, or migration.
+- An ORM changing SQL generation after a version update.
+- Authorized reporting with dynamic filters.
+- Misuse of raw SQL paths or dynamic identifiers.
+- SQL source controlled by untrusted data.
 
-**Không tự chặn mọi “query fingerprint mới”**: trong production, thay đổi hợp lệ rất phổ biến. Thiết lập baseline/ownership và tương quan với deployment trước khi nâng cảnh báo.
+**Do not auto-block every “new query fingerprint”:** legitimate changes are common in production. Establish baselines/ownership and correlate with deployments before escalating alerts.
 
-## 8. Parameterized query giúp cả phòng vệ lẫn monitoring
+## 8. Parameterized queries help both defense and monitoring
 
-Thay vì:
+Instead of:
 
 ```js
-// Anti-pattern chỉ để minh họa:
+// Anti-pattern for illustration only:
 const sql = "SELECT id FROM orders WHERE order_id = '" + req.query.id + "'";
 ```
 
-Dùng một query template cố định:
+Use a fixed query template:
 
 ```js
 const QUERY_ID = "orders.get_by_id.v1";
@@ -203,19 +203,19 @@ const SQL =
 const result = await db.query(SQL, [principal.tenantId, validatedOrderId]);
 ```
 
-Nhờ parameter binding, dấu nháy hoặc ký tự SQL trong `validatedOrderId` (nếu contract cho phép) không trở thành SQL grammar. **Query template ID** phản ánh code path, không phải raw user value.
+Thanks to parameter binding, quotes or SQL characters inside `validatedOrderId` (if permitted by contract) do not become SQL grammar. The **query template ID** reflects the code path, not the raw user value.
 
-### Những điểm cần nhớ
+### Key points to remember
 
-- Prepared statement bảo vệ **values**, không bind table/schema/column names như values.
-- Dynamic sort/column selection cần **allowlist mapping** từ business keys sang SQL identifiers/clauses do code sở hữu.
-- Parameter binding không thay **object-level authorization**: `principal.tenantId` phải đến từ context đã xác thực.
-- Monitoring không nên đưa bound parameters vào metrics labels hoặc logs mặc định.
-- SQL query **không gây syntax error** vẫn cần giới hạn DB privileges, RLS khi phù hợp và tests.
+- Prepared statements protect **values**, not table/schema/column names bound as values.
+- Dynamic sorting/column selection requires **allowlist mapping** from business keys to code-owned SQL identifiers/clauses.
+- Parameter binding does not replace **object-level authorization**: `principal.tenantId` must come from a verified context.
+- Monitoring should not put bound parameters into metric labels or default logs.
+- SQL queries **without syntax errors** still require DB privilege limits, RLS where appropriate, and tests.
 
-## 9. Thiết kế telemetry schema để điều tra được và không rò dữ liệu
+## 9. Designing telemetry schemas that are investigable without leaking data
 
-Một sự kiện **query failed** nên ghi những metadata đã được **định danh hóa theo contract**, không lấy nguyên SQL source hoặc giá trị user làm event label.
+A **query failed** event should record **contract-defined identifiers**, never using raw SQL source or user values as event labels.
 
 ```json
 {
@@ -236,98 +236,98 @@ Một sự kiện **query failed** nên ghi những metadata đã được **đ�
 }
 ```
 
-Đây là **sự kiện minh họa**; một template cố định như `orders.get_by_id.v1` không nên thường xuyên gây `42601`, nên cần xem source code/deploy nếu xuất hiện. `requestId`/`traceId` để **correlate trong logs/traces**, không dùng làm labels cho metrics có cardinality giới hạn.
+This is an **illustrative event**; a fixed template like `orders.get_by_id.v1` should not routinely produce `42601`, so inspect source code/deploys if it appears. `requestId`/`traceId` are for **correlation in logs/traces**, not as labels on cardinality-bounded metrics.
 
-### Phân chia trường theo mục đích
+### Separating fields by purpose
 
-| Trường | Ý nghĩa | Có nên làm metric label? |
-| --- | --- | --- |
-| `service`, `environment` | Workload/cluster | Có, trong danh sách bounded |
-| `operation` / route group | Chức năng nghiệp vụ | Có, nếu là route template được chuẩn hóa |
-| `queryTemplateId` | Template code sở hữu | Có điều kiện; cần giới hạn registry/cardinality |
-| `errorGroup` | `sql_syntax`, `resolution`, `privilege`, `data`, `other` | Có, bounded |
-| `errorCode` | Structured DB code | Có điều kiện; mã lỗi phải bounded |
-| `deploymentVersion` | Liên hệ rollout | Dùng trong logs/traces; metric labels tùy cardinality budget |
-| `requestId`, `traceId` | Correlation | Không dùng làm metric labels |
-| `actorId`, `tenantId` | Identity/tenant context | Thường tránh metric labels; log có redaction/access control |
-| `sql`, `parameters` | Có thể chứa PII, secrets, user text | **Không ghi mặc định** |
+| Field | Meaning | Should it be a metric label? |
+|---|---|---|
+| `service`, `environment` | Workload/cluster | Yes, from a bounded list |
+| `operation` / route group | Business function | Yes, if a normalized route template |
+| `queryTemplateId` | Code-owned template | Conditionally; requires bounded registry/cardinality |
+| `errorGroup` | `sql_syntax`, `resolution`, `privilege`, `data`, `other` | Yes, bounded |
+| `errorCode` | Structured DB code | Conditionally; codes must be bounded |
+| `deploymentVersion` | Rollout linkage | Use in logs/traces; metric labels depend on cardinality budget |
+| `requestId`, `traceId` | Correlation | Never use as metric labels |
+| `actorId`, `tenantId` | Identity/tenant context | Generally avoid in metric labels; log with redaction/access control |
+| `sql`, `parameters` | May contain PII, secrets, user text | **Do not log by default** |
 
-### Độ tin cậy của metadata
+### Trustworthiness of metadata
 
-Route group phải lấy từ **router definition** (ví dụ `GET /orders/:id`), không dùng raw path như `/orders/user-supplied-value`. `dbRoleGroup` cần đến từ cấu hình datasource/DB đã xác minh, không lấy từ raw client header. `queryTemplateId` nên là **enum/literal của code**, không dùng attacker-controlled string làm metric dimension.
+Route groups must come from **router definitions** (e.g., `GET /orders/:id`), not raw paths like `/orders/user-supplied-value`. `dbRoleGroup` should come from verified datasource/DB config, not raw client headers. `queryTemplateId` should be a **code enum/literal**, never an attacker-controlled string in metric dimensions.
 
-### Một error event không đủ để gán ý định
+### One error event is not enough to assign intent
 
-Không gắn `isAttack=true` chỉ vì `errorCode=42601`. Nếu hệ thống có risk scoring, phải tách **observed facts** (error code, template, frequency) khỏi **assessment** (suspected injection) và có quy trình xác minh để giảm sai lệch.
+Do not tag `isAttack=true` simply because `errorCode=42601`. If a system uses risk scoring, separate **observed facts** (error code, template, frequency) from **assessment** (suspected injection) and enforce a verification process to curb bias.
 
-## 10. Bảo vệ log SQL: điều gì không nên ghi?
+## 10. Protecting SQL logs: what should not be recorded?
 
-Một số DB/ORM/drivers cho phép log toàn bộ SQL statement và bound parameters. Trong môi trường security monitoring, điều này rất hấp dẫn nhưng có rủi ro nghiêm trọng:
+Some DBs/ORMs/drivers allow logging full SQL statements and bound parameters. In security monitoring, this is tempting but carries serious risks:
 
-- SQL literals có thể chứa **email, địa chỉ, token, tài khoản, nội dung tin nhắn hoặc dữ liệu y tế**.
-- Bound values có thể chứa những secret dùng cho authentication hoặc payments.
-- Raw user input có newline/control characters gây **log forging** nếu không serialize có cấu trúc.
-- Exception message hoặc query text có thể chứa chuỗi gây **HTML injection** trong log viewer.
-- Logs có retention dài hơn hệ thống nghiệp vụ và quyền đọc rộng hơn.
+- SQL literals can contain **emails, addresses, tokens, account numbers, message bodies, or health data**.
+- Bound values can contain secrets used for authentication or payments.
+- Raw user input with newline/control characters causes **log forging** if not structured-serialized.
+- Exception messages or query text can contain strings causing **HTML injection** in log viewers.
+- Logs often have longer retention and broader read access than business systems.
 
-### Nguyên tắc telemetry tối thiểu
+### Minimal telemetry principle
 
 ```text
-Ưu tiên: eventType + queryTemplateId + DB error code + service + trace
-Thêm khi cần: route group + role group + deployment + response status
-Không mặc định: raw SQL + bound parameters + full request body + credentials
+Prefer: eventType + queryTemplateId + DB error code + service + trace
+Add when needed: route group + role group + deployment + response status
+Avoid by default: raw SQL + bound parameters + full request body + credentials
 ```
 
-Trong điều tra có phê duyệt, có thể thu thập thêm **statement shape đã sanitize** hoặc evidence có hạn chế truy cập, TTL và access audit. **Không coi việc hash nguyên raw SQL là cơ chế ẩn PII chắc chắn**: chuỗi đầu vào có thể ngắn/dự đoán được, và hash có thể làm lộ việc một value xuất hiện.
+During approved investigations, you can collect **sanitized statement shapes** or evidence with restricted access, TTL, and access auditing. **Do not treat hashing raw SQL as guaranteed PII anonymization**: input strings may be short/predictable, and hashes can still confirm the presence of a value.
 
-### Log viewers là một output sink
+### Log viewers are an output sink
 
-Nếu dashboard render error message, SQL statement hoặc client-supplied text, hãy dùng **HTML text binding/output encoding**. Không đưa `error.message` vào `innerHTML`. Monitoring pipeline không được trở thành một nơi mới cho stored XSS.
+If a dashboard renders error messages, SQL statements, or client-supplied text, use **HTML text binding/output encoding**. Never pass `error.message` into `innerHTML`. The monitoring pipeline must not become a new vector for stored XSS.
 
-## 11. PostgreSQL: nguồn tín hiệu thực và giới hạn
+## 11. PostgreSQL: real signal sources and limitations
 
-Một triển khai PostgreSQL thường có các nhóm nguồn:
+A PostgreSQL deployment typically has these signal groups:
 
-1. **Application driver errors** cung cấp SQLSTATE được correlation với operation/request.
-2. **PostgreSQL server logs** cung cấp server-side error metadata tùy cấu hình logging.
-3. **`pg_stat_statements`** giúp phân tích thống kê statement/query shape được tracking.
-4. **`pg_stat_activity`**, DB health metrics, lock/latency statistics hỗ trợ phân biệt lỗi app với hạ tầng.
-5. **Audit extension/tooling** nếu được phê duyệt, cung cấp hoạt động có cấu trúc nhưng cần kiểm soát chi phí và dữ liệu.
+1. **Application driver errors** providing SQLSTATE correlated with operation/request.
+2. **PostgreSQL server logs** providing server-side error metadata depending on logging configuration.
+3. **`pg_stat_statements`** supporting statistical analysis of tracked statements/query shapes.
+4. **`pg_stat_activity`**, DB health metrics, and lock/latency stats helping distinguish app bugs from infrastructure issues.
+5. **Audit extensions/tooling** if approved, providing structured activity while needing cost and data controls.
 
-### Các lựa chọn logging phổ biến
+### Common logging options
 
-PostgreSQL có các tham số như `logging_collector`, `log_destination`, `log_line_prefix`, `log_min_error_statement`, `log_min_duration_statement` và `log_statement`. Chi tiết format/hỗ trợ phụ thuộc phiên bản và hạ tầng.
+PostgreSQL offers parameters such as `logging_collector`, `log_destination`, `log_line_prefix`, `log_min_error_statement`, `log_min_duration_statement`, and `log_statement`. Format/support details depend on version and infrastructure.
 
 ```conf
-# Minh họa định dạng metadata cho PostgreSQL logs,
-# KHÔNG phải cấu hình áp dụng nguyên xi cho mọi production cluster.
+# Illustrative metadata format for PostgreSQL logs,
+# NOT a configuration to apply verbatim to every production cluster.
 log_line_prefix = '%m [%p] user=%u,db=%d,app=%a,session=%c,tx=%x '
 ```
 
-Một prefix như vậy có thể giúp liên kết **database login, application_name, session/process và transaction** với sự kiện. Nhưng `application_name` thường do client đặt, nên **chỉ hỗ trợ correlation**, không tự chứng minh HTTP principal hoặc authentication của end user.
+Such a prefix helps link **database login, application_name, session/process, and transaction** to events. However, `application_name` is often client-set, so it **only assists correlation** and does not prove the HTTP principal or end-user authentication.
 
-### Cảnh báo riêng về statement logging
+### Specific warning on statement logging
 
-`log_min_error_statement` có thể ghi **câu SQL gây lỗi**; `log_statement` hoặc duration logs có thể ghi statements. Nếu ứng dụng dùng raw input trong SQL hoặc tool interpolate parameters, **logs có thể chứa dữ liệu nhạy cảm**. Trước khi bật:
+`log_min_error_statement` can log **the failing SQL statement**; `log_statement` or duration logs can log statements. If the app puts raw input into SQL or tools interpolate parameters, **logs can capture sensitive data**. Before enabling:
 
-- Đánh giá phân loại dữ liệu, địa chỉ logs, retention và quyền truy cập.
-- Xem xét server-side `log_parameter_max_length` và `log_parameter_max_length_on_error` nếu phiên bản hỗ trợ, cùng behavior thực tế.
-- Đảm bảo forwarding/redaction không làm mất error codes/traces cần điều tra.
-- Test volume/chi phí khi lỗi tăng đột biến và tránh log storms.
-- Không tự bật mức logging toàn statement vô thời hạn chỉ để “bắt SQLi”.
+- Assess data classification, log destination, retention, and access permissions.
+- Check server-side `log_parameter_max_length` and `log_parameter_max_length_on_error` if supported by your version, along with actual behavior.
+- Ensure forwarding/redaction does not strip error codes/traces needed for investigation.
+- Test volume/cost during error spikes and prevent log storms.
+- Do not enable full-statement logging indefinitely just to “catch SQLi”.
 
-### Không dựa duy nhất vào chuỗi “ERROR: syntax error”
+### Do not rely solely on the string “ERROR: syntax error”
 
-Thông điệp human-readable có thể chứa vị trí cú pháp, SQL statement và input fragments. Một collector nên parse **structured fields/error codes** nếu logging format hỗ trợ. Nếu hạ tầng chỉ có text logs, quy tắc regex là lớp tạm thời, cần kiểm tra parser version và không được đưa raw log text thành dashboard HTML không escape.
+Human-readable messages can include syntax positions, SQL statements, and input fragments. A collector should parse **structured fields/error codes** if the log format supports it. If infrastructure only produces text logs, regex rules are an interim layer requiring parser-version checks, and raw log text must never be rendered as unescaped dashboard HTML.
 
-## 12. `pg_stat_statements`: query fingerprint hữu ích nhưng không toàn năng
+## 12. `pg_stat_statements`: useful query fingerprints, not omnipotent
 
-Extension `pg_stat_statements` của PostgreSQL tổng hợp thống kê những statements được theo dõi, có thể gồm **normalized query**, calls, execution time và query identifier tùy version/config.
+PostgreSQL's `pg_stat_statements` extension aggregates statistics for tracked statements, potentially including **normalized queries**, calls, execution time, and query identifiers depending on version/config.
 
-### Một truy vấn quan sát điển hình
+### A typical observation query
 
 ```sql
--- Chạy từ tài khoản có quyền quan sát phù hợp.
+-- Run from an account with appropriate monitoring privileges.
 SELECT
     queryid,
     calls,
@@ -338,32 +338,32 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-Ví dụ này giả định extension có sẵn và version hỗ trợ các cột `total_exec_time`/`mean_exec_time`. Việc cài extension, preload, reset statistics và quyền xem query text là các quyết định vận hành riêng; **không cấp superuser cho API runtime** chỉ để lấy thống kê.
+This example assumes the extension is available and the version supports `total_exec_time`/`mean_exec_time` columns. Extension installation, preloading, statistics resets, and permissions to view query text are separate operational decisions; **do not grant superuser to the API runtime** just to read stats.
 
-### Những giới hạn cần ghi rõ
+### Explicit limitations
 
-- `pg_stat_statements` không phải công cụ ghi đầy đủ **mọi parse failure**; câu SQL sai có thể bị từ chối trước đường được thống kê.
-- Query normalization **không tương đương** loại mọi PII hoặc che mọi literal trong tất cả trường hợp.
-- `queryid`/fingerprint có thể thay đổi theo phiên bản, configuration, catalog/object metadata hoặc thuật toán; không dùng như business ID vĩnh viễn.
-- Dynamic SQL trong functions, prepared statements, nested queries hoặc ORM có tracking behavior phụ thuộc cấu hình/phiên bản.
-- Statistics có thể reset, evict các entries hoặc chịu giới hạn số tracked statements; không coi absence là bằng chứng không có truy vấn.
-- Những queries mới có thể là deploy/migration hợp lệ, không phải mặc định là injection.
+- `pg_stat_statements` is not a complete recorder of **all parse failures**; malformed SQL can be rejected before the tracked execution path.
+- Query normalization **does not guarantee** removal of all PII or masking of all literals in every case.
+- `queryid`/fingerprints can change across versions, configurations, catalog/object metadata, or algorithms; do not use them as permanent business IDs.
+- Dynamic SQL in functions, prepared statements, nested queries, or ORMs has config/version-dependent tracking behavior.
+- Statistics can be reset, evicted, or capped by tracked statement limits; do not treat absence as proof a query never ran.
+- New queries may be legitimate deploys/migrations, not injection by default.
 
-### Phối hợp ba luồng quan sát
+### Combining three observation streams
 
 ```text
-Driver SQLSTATE errors  ─┐
-App query template IDs  ─┼──> correlation và triage
+Driver SQLSTATE errors   ─┐
+App query template IDs   ─┼──> correlation and triage
 DB normalized statistics ─┘
 ```
 
-Nếu ứng dụng ghi nhận `42601` nhưng `pg_stat_statements` không có entry tương ứng, điều đó **không mâu thuẫn**: câu SQL có thể không vượt qua parsing hoặc statistics có policy giới hạn. Điều tra ở app/db error logs theo trace và thời điểm.
+If the application logs `42601` while `pg_stat_statements` has no corresponding entry, there is **no contradiction**: the SQL may have failed parsing or hit statistics tracking limits. Investigate via app/DB error logs by trace and timestamp.
 
-## 13. MySQL/MariaDB và SQL Server: chọn đúng nguồn quan sát
+## 13. MySQL/MariaDB and SQL Server: picking the right observation sources
 
 ### MySQL/MariaDB
 
-Với MySQL, các nguồn có thể gồm **driver error number**, Performance Schema statement events/digests, application traces và database error logs tùy phiên bản. Một câu lỗi `ER_PARSE_ERROR` (thường error number `1064`) nên được phân nhóm riêng với errors do missing column hoặc denied permission.
+For MySQL, sources may include **driver error numbers**, Performance Schema statement events/digests, application traces, and database error logs depending on version. An `ER_PARSE_ERROR` (typically error number `1064`) should be grouped separately from missing-column or permission-denied errors.
 
 ```text
 db.system = mysql
@@ -373,29 +373,29 @@ operation = orders.search
 queryTemplateId = orders.search.v2
 ```
 
-Performance Schema digests hữu ích để xem query shapes, nhưng **không bảo đảm toàn bộ parser failures ở mọi phiên bản/cấu hình**. Trước khi triển khai alert, xác minh event consumer/summary tables được bật và retention/ring buffer behavior.
+Performance Schema digests are helpful for viewing query shapes, but **do not guarantee capturing all parser failures across all versions/configs**. Before deploying alerts, verify that event consumers/summary tables are enabled and understand retention/ring-buffer behavior.
 
 ### SQL Server
 
-Với SQL Server, có thể kết hợp **application driver error number**, Extended Events sessions (được thiết kế và giới hạn phù hợp), Query Store và monitoring của SQL Server. Error number `102` thường liên quan cú pháp; `207`/`208` phản ánh object resolution; `229` liên quan quyền.
+For SQL Server, combine **application driver error numbers**, appropriately scoped/designed Extended Events sessions, Query Store, and SQL Server monitoring. Error number `102` typically relates to syntax; `207`/`208` reflect object resolution; `229` relates to permissions.
 
-Query Store giúp phân tích query performance/plans nhưng **không phải stream đầy đủ mọi SQL parser failures**. Extended Events có khả năng quan sát server errors nếu được cấu hình; việc ghi SQL text hoặc input parameters phải xem xét dữ liệu nhạy cảm và chi phí.
+Query Store aids query performance/plan analysis but is **not a complete stream of all SQL parser failures**. Extended Events can observe server errors if configured; logging SQL text or input parameters must consider sensitive data and overhead.
 
-### Đồng nhất schema, không đồng nhất mã lỗi
+### Unify the schema, not the error codes
 
-Một lớp telemetry chung có thể chuẩn hóa:
+A shared telemetry layer can normalize:
 
 ```text
 errorGroup = sql_syntax | resolution | privilege | data_validation | transient | other
 dbSystem   = postgresql | mysql | mssql | ...
-vendorCode = SQLSTATE hoặc vendor number
+vendorCode = SQLSTATE or vendor number
 ```
 
-Nhưng mapping phải **cụ thể theo database và driver**. Đừng coi `SQLSTATE 42000` trên MySQL tương đương chính xác `42601` PostgreSQL.
+However, mappings must be **specific to each database and driver**. Do not treat MySQL `SQLSTATE 42000` as an exact equivalent of PostgreSQL `42601`.
 
-## 14. Node.js/pg: instrument query bằng ID cố định, không log parameters
+## 14. Node.js/pg: instrumenting queries by fixed ID without logging parameters
 
-Ví dụ dưới đây mô tả một wrapper ghi **attempts, outcome và structured SQLSTATE**. `metrics` và `logger` là interfaces do ứng dụng cung cấp; chúng không được serialise raw parameters.
+The example below shows a wrapper recording **attempts, outcomes, and structured SQLSTATE**. `metrics` and `logger` are app-provided interfaces; they must not serialize raw parameters.
 
 ```js
 const PG_CODE_GROUP = Object.freeze({
@@ -418,8 +418,8 @@ function classifyPgCode(code) {
 async function executeObservedQuery({
   client, sql, params, queryId, operation, metrics, logger, traceId
 }) {
-  // queryId/operation là literal do code caller sở hữu,
-  // không được lấy từ request JSON.
+  // queryId/operation are literals owned by the calling code,
+  // never taken from request JSON.
   metrics.inc("db_query_attempts_total", {
     operation,
     query_id: queryId,
@@ -447,18 +447,18 @@ async function executeObservedQuery({
       errorCode: code,
       errorGroup: group,
       traceId,
-      // Không log err.message, sql, params theo mặc định.
+      // Do not log err.message, sql, or params by default.
     });
     throw err;
   }
 }
 ```
 
-### Tại sao wrapper này cần review thêm?
+### Why does this wrapper need further review?
 
-`queryId` và `operation` có thể trở thành **high-cardinality labels** nếu caller cho input tùy ý. Trong production, hãy kiểm tra chúng thuộc **registry/enum bounded**; nếu không, map thành `unknown` và log một event giới hạn. `traceId` cần nằm trong log/tracing, **không** thành metric label.
+`queryId` and `operation` can become **high-cardinality labels** if callers pass arbitrary inputs. In production, validate them against a **bounded registry/enum**; otherwise map to `unknown` and emit a bounded event. `traceId` belongs in logs/tracing, **not** as a metric label.
 
-### Một call site đúng
+### A proper call site
 
 ```js
 const result = await executeObservedQuery({
@@ -474,15 +474,15 @@ const result = await executeObservedQuery({
 });
 ```
 
-`principal.tenantId` phải đã qua authorization. Wrapper chỉ quan sát; **nó không tự ngăn SQL injection** nếu ai đó truyền raw dynamic SQL trong `sql`. Phòng vệ nằm ở code tạo SQL, DB privileges và policies.
+`principal.tenantId` must already be authorized. The wrapper only observes; **it does not prevent SQL injection** if someone passes raw dynamic SQL in `sql`. Defense lives in query construction code, DB privileges, and policies.
 
-### Lưu ý transaction/retry
+### Transaction/retry notes
 
-Nếu function được gọi trong transaction, phải dùng **đúng transaction client** thay vì pool không cùng connection. Khi một statement làm transaction bị lỗi, caller xử lý rollback. Tránh tự retry mọi database error trong wrapper, vì `42601` thường là **permanent error** và retry làm tăng noise/DoS.
+If called inside a transaction, use the **exact transaction client** rather than pulling a different connection from the pool. When a statement fails a transaction, the caller handles rollback. Avoid auto-retrying every database error inside the wrapper, since `42601` is normally a **permanent error** and retries amplify noise/DoS.
 
-## 15. Java/Spring: log lỗi bằng metadata, không ép message thành query evidence
+## 15. Java/Spring: logging errors via metadata instead of turning messages into query evidence
 
-Trong Java/JDBC, `SQLException` có `getSQLState()` và `getErrorCode()`. Spring có thể chuyển đổi một số lỗi thành `DataAccessException`; có thể cần duyệt **cause chain** để lấy JDBC metadata.
+In Java/JDBC, `SQLException` exposes `getSQLState()` and `getErrorCode()`. Spring may translate errors into `DataAccessException`; traversing the **cause chain** may be required to extract JDBC metadata.
 
 ```java
 import java.sql.SQLException;
@@ -521,20 +521,20 @@ public final class SqlErrorClassifier {
 }
 ```
 
-Đoạn code chỉ minh họa phân nhóm cho PostgreSQL. JDBC `vendorCode` khác giữa databases; với MySQL/SQL Server nên có classifier riêng theo `database product/driver`. Chú ý `SQLException.getNextException()` có thể mang thông tin bổ sung ngoài `getCause()` trong một số tình huống; nếu cần coverage đầy đủ, thiết kế có giới hạn vòng lặp và không log nội dung raw của chain.
+This snippet illustrates grouping only for PostgreSQL. JDBC `vendorCode` differs across databases; use separate classifiers by `database product/driver` for MySQL/SQL Server. Note that `SQLException.getNextException()` can carry extra details beyond `getCause()` in some situations; if full coverage is needed, cap loop iterations and never log raw chain contents.
 
-### Instrument ở tầng nào?
+### At which layer to instrument?
 
-- Repository/service operation có **query template ID** và principal/tenant context.
-- JDBC/ORM diagnostics cung cấp **duration, error code, rows affected** theo khả năng.
-- Spring AOP/filter có thể thêm request/trace metadata đã xác minh.
-- ORM SQL debug logs **không nên bật kèm bind values** trên production mà chưa review PII.
+- Repository/service operations hold the **query template ID** and principal/tenant context.
+- JDBC/ORM diagnostics supply **duration, error code, and rows affected** where supported.
+- Spring AOP/filters can attach verified request/trace metadata.
+- ORM SQL debug logs **must not be enabled with bind values** in production without a PII review.
 
-Không dùng `DataAccessException.getMessage()` để làm metric label. Ngay cả thông điệp về query lỗi cũng có thể chứa SQL text, parameters hoặc tên bảng nhạy cảm.
+Do not use `DataAccessException.getMessage()` as a metric label. Even failed-query messages can contain SQL text, parameters, or sensitive table names.
 
-## 16. Python/SQLAlchemy: phân loại lỗi mà không in statement/params
+## 16. Python/SQLAlchemy: classifying errors without printing statements/params
 
-SQLAlchemy thường bọc DBAPI errors trong `DBAPIError` và giữ exception gốc ở `orig`. Ví dụ xử lý tại một repository wrapper:
+SQLAlchemy usually wraps DBAPI errors in `DBAPIError` and retains the original exception in `orig`. Example handling in a repository wrapper:
 
 ```python
 import logging
@@ -545,14 +545,14 @@ logger = logging.getLogger("db_observability")
 def query_order(session, principal, order_id):
     template_id = "orders.get_by_id.v1"
     try:
-        # Statement được build từ SQLAlchemy expressions cố định;
-        # order_id/tenant_id là bound values.
+        # Statement is built from fixed SQLAlchemy expressions;
+        # order_id/tenant_id are bound values.
         return session.execute(
             order_query_statement,
             {"order_id": order_id, "tenant_id": principal.tenant_id},
         ).all()
     except DBAPIError as exc:
-        # psycopg3 thường cung cấp .sqlstate; driver khác có API khác.
+        # psycopg3 typically provides .sqlstate; other drivers differ.
         code = getattr(exc.orig, "sqlstate", None) or "unknown"
         group = {
             "42601": "sql_syntax",
@@ -571,51 +571,51 @@ def query_order(session, principal, order_id):
         raise
 ```
 
-`order_query_statement` là SQLAlchemy statement đã được định nghĩa ở code; `principal` phải chứa tenant context đã xác thực. Đây là minh họa, không phải module chạy độc lập. Đặc biệt, **không log `str(exc)`/`exc.statement`/`exc.params`** theo mặc định: tùy engine và cấu hình, chúng có thể chứa SQL và dữ liệu.
+`order_query_statement` is a SQLAlchemy statement defined in code; `principal` must carry verified tenant context. This is an illustration, not a standalone module. In particular, **do not log `str(exc)`, `exc.statement`, or `exc.params`** by default: depending on engine and configuration, they may contain SQL and sensitive data.
 
-### Chú ý trạng thái transaction
+### Note on transaction state
 
-Sau DBAPI error, `Session`/transaction có thể cần rollback trước khi tiếp tục. Monitoring wrapper không nên nuốt exception và tiếp tục query trong một session đã thất bại. Dùng transaction lifecycle phù hợp với SQLAlchemy version và framework đang chạy.
+After a DBAPI error, the `Session`/transaction may require a rollback before continuing. A monitoring wrapper must not swallow exceptions and keep querying inside a failed session. Follow the transaction lifecycle appropriate for your SQLAlchemy version and framework.
 
-## 17. Distributed tracing: liên kết lỗi DB với request và service path
+## 17. Distributed tracing: linking DB errors to requests and service paths
 
-Một hệ thống có thể có luồng:
+A system might have a flow:
 
 ```text
 Browser → API Gateway → Orders API → Report Service → Database
                           └────────→ Queue Worker → Database
 ```
 
-Một syntax error tại Report Service chỉ có ý nghĩa khi biết nó phát sinh từ **loại thao tác, version và upstream request** nào. Distributed tracing giúp kết nối spans qua HTTP/gRPC/messaging, nhưng **trace context không phải authentication context**.
+A syntax error in Report Service is meaningful only when knowing **which operation type, version, and upstream request** triggered it. Distributed tracing connects spans across HTTP/gRPC/messaging, but **trace context is not authentication context**.
 
-### Các thuộc tính cần có và cần tránh
+### Span/event attributes to include and avoid
 
-| Thuộc tính span/event | Tác dụng | Lưu ý |
-| --- | --- | --- |
-| `service.name` | Service đang thực thi | Giá trị cấu hình đáng tin |
-| `db.system.name` / tương đương theo semantic convention | DB vendor | Kiểm tra OpenTelemetry version |
-| `db.operation.name` / operation group | `SELECT`, `UPDATE`, v.v. | Không suy quyền chỉ từ tên |
-| `db.query.summary` / application query ID | Tóm tắt shape | Nên bounded, không raw parameters |
-| `error.type` / DB code | Loại lỗi | Kiểm tra semantic conventions đang dùng |
-| `http.route` | Route template | Không dùng raw URL path có user ID |
-| `trace_id` / `span_id` | Correlation | Không đặt làm metric labels |
-| `db.query.text` / SQL statement | Có thể chẩn đoán SQL | **Rủi ro PII**, không ghi mặc định |
+| Span/event attribute | Purpose | Notes |
+|---|---|---|
+| `service.name` | Executing service | Trusted config value |
+| `db.system.name` / semantic convention equivalent | DB vendor | Check OpenTelemetry version |
+| `db.operation.name` / operation group | `SELECT`, `UPDATE`, etc. | Do not infer privileges from name alone |
+| `db.query.summary` / application query ID | Shape summary | Should be bounded, no raw parameters |
+| `error.type` / DB code | Error type | Check active semantic conventions |
+| `http.route` | Route template | Never raw URL path with user IDs |
+| `trace_id` / `span_id` | Correlation | Never put in metric labels |
+| `db.query.text` / SQL statement | Can diagnose SQL | **PII risk**; do not record by default |
 
-OpenTelemetry semantic conventions **có thể thay đổi tên hoặc stability status theo version**; ví dụ ở đây là các khái niệm chứ không phải yêu cầu tất cả SDK phải emit đúng từng key. Trước khi bật auto-instrumentation, kiểm tra **phiên bản package/collector, sanitizer settings và suppression options**.
+OpenTelemetry semantic conventions **may change names or stability status across versions**; examples here are conceptual, not a requirement that every SDK emit exact keys. Before enabling auto-instrumentation, check **package/collector versions, sanitizer settings, and suppression options**.
 
-### Trace propagation qua queue
+### Trace propagation across queues
 
-Một worker có thể xử lý event hàng phút sau HTTP request. Có thể liên kết trace bằng messaging headers hoặc trace links theo thiết kế, nhưng không nên coi `traceparent` do client gửi là bằng chứng event được publisher có quyền phát. **Peer identity, message schema và business authorization là lớp riêng**.
+A worker may process an event minutes after an HTTP request. Traces can be linked via messaging headers or trace links by design, but never treat client-sent `traceparent` as proof the publisher was authorized to emit the event. **Peer identity, message schema, and business authorization are separate layers**.
 
-### Sampling không được xóa sạch errors
+### Sampling must not erase errors
 
-Nếu chỉ sample 1% traces, một anomaly hiếm có thể không có distributed trace chi tiết. Có thể giữ **counter errors đầy đủ**, logs bounded và chọn error-triggered sampling/tail sampling nếu hạ tầng hỗ trợ. Phải cân bằng chi phí và PII policy; không quyết định bằng việc thu toàn bộ SQL text.
+If only 1% of traces are sampled, rare anomalies may lack detailed distributed traces. Keep **full error counters**, bounded logs, and use error-triggered sampling/tail sampling if infrastructure supports it. Balance cost and PII policies; never solve it by capturing all SQL text.
 
-## 18. Thiết kế metrics có cardinality hữu hạn
+## 18. Designing bounded-cardinality metrics
 
-Metrics kiểu counter/histogram giúp phát hiện rate changes, nhưng một thiết kế nhãn sai có thể gây **cardinality explosion** khi attacker kiểm soát path, SQL text hoặc input value.
+Counter/histogram metrics help detect rate changes, but poor label design can cause a **cardinality explosion** when attackers control paths, SQL text, or input values.
 
-### Bộ metrics tham khảo
+### Reference metric set
 
 ```text
 db_query_attempts_total{service,operation,query_id}
@@ -625,79 +625,79 @@ request_validation_rejects_total{service,route_group,reason}
 db_privilege_denials_total{service,db_role_group,operation}
 ```
 
-Đây là tên **minh họa** cho một hệ thống custom instrumentation; nếu dùng OpenTelemetry metrics đã chuẩn hóa, ưu tiên naming và labels theo conventions hiện hành để tránh nhân đôi. `query_id` phải thuộc **tập đăng ký có giới hạn**, không là raw hash của mọi câu SQL được tạo động.
+These are **illustrative names** for custom instrumentation; if using standardized OpenTelemetry metrics, prefer current conventions for naming and labels to avoid duplication. `query_id` must come from a **bounded registry**, not a raw hash of dynamically generated SQL.
 
-### Labels nên loại bỏ
+### Labels to exclude
 
 ```text
-Không gắn vào metrics:
+Do not attach to metrics:
   raw_sql, sql_parameters, request_body, email, token,
   actor_id, arbitrary_tenant_id, request_id, trace_id,
   raw_url_path, raw_db_error_message
 ```
 
-Khi cần phân tích một tenant cụ thể do sự cố, dùng **traces/logs được phân quyền và đã giảm nhạy cảm**, không tạo metric series riêng cho hàng triệu tenants.
+When an incident requires analyzing a specific tenant, use **access-controlled, privacy-minimized traces/logs**, rather than generating separate metric series for millions of tenants.
 
-### Chỉ số cần so sánh cùng denominator
+### Metrics must compare against matching denominators
 
-Ví dụ:
+For example:
 
 ```text
 syntax_error_rate =
     syntax_errors_in_window / all_query_attempts_in_same_window
 ```
 
-Nếu traffic tăng 100 lần, số syntax errors tuyệt đối có thể tăng dù **tỷ lệ không thay đổi**. Ngược lại, một endpoint ít traffic có một lỗi duy nhất cho tỷ lệ 100%; vì vậy alert cần xét **minimum volume** và baseline.
+If traffic increases 100x, absolute syntax error counts can rise even while the **rate stays flat**. Conversely, a low-traffic endpoint with one error yields a 100% rate; therefore, alerts need **minimum volume** and baselines.
 
-### Tránh chia sai tập mẫu
+### Avoid mismatched sample denominators
 
-Nếu numerator đếm lỗi ở PostgreSQL runtime pool nhưng denominator đếm queries toàn ứng dụng (gồm Redis, search index hoặc DB khác), tỷ lệ không còn ý nghĩa. Cùng một aggregation phải dùng **DB/service/operation và time window tương thích**. Missing metrics do sampler hoặc instrumentation gaps cần được đánh dấu, không âm thầm coi là zero error.
+If the numerator counts errors on the PostgreSQL runtime pool while the denominator counts app-wide queries (including Redis, search index, or other DBs), the ratio becomes meaningless. An aggregation must use **compatible DB/service/operation and time windows**. Missing metrics due to samplers or instrumentation gaps must be flagged, never silently treated as zero errors.
 
-## 19. Xây baseline: thời điểm, workload, deploy và chu kỳ vận hành
+## 19. Establishing baselines: timing, workloads, deploys, and operational cycles
 
-Một hệ thống không có baseline dễ mắc hai lỗi: **cảnh báo mọi thứ** hoặc **bỏ qua tín hiệu nghiêm trọng**. Baseline nên chia theo workload/operation:
+A system without a baseline falls into two traps: **alerting on everything** or **missing critical signals**. Baselines should be split by workload/operation:
 
-| Nhóm workload | Điều có thể là bình thường |
-| --- | --- |
-| Public search API | Nhiều requests, một số invalid values thường xuyên |
-| Internal scheduled report | Ít requests nhưng SQL rất phức tạp; có thay đổi theo phiên bản |
-| Migration/deployment | Một số query shapes/DDL mới theo change window |
-| ETL/import worker | Batch writes, data type/constraint errors từ records lỗi |
-| Interactive admin tool | Query shapes rộng hơn API thông thường nhưng có RBAC/audit |
-| Multi-tenant runtime | Cùng templates, nhưng nhiều tenants/authorized principals |
+| Workload group | What can be normal |
+|---|---|
+| Public search API | High volume, regular low rate of invalid values |
+| Internal scheduled report | Low frequency but very complex SQL; varies by version |
+| Migration/deployment | Some new query shapes/DDL within change windows |
+| ETL/import worker | Batch writes, data type/constraint errors from bad records |
+| Interactive admin tool | Broader query shapes than standard APIs, but with RBAC/audit |
+| Multi-tenant runtime | Same templates, but many tenants/authorized principals |
 
-### Thiết lập baseline thực tế
+### Building a practical baseline
 
-1. Ghi **service, operation, query ID và DB role group** từ code/registry.
-2. Xác định số lượng lỗi parser thực tế theo **cửa sổ thời gian** và traffic.
-3. Phân biệt **production steady state** với canary, migration, test/staging và incident windows.
-4. Ghi lịch sử deploy, ORM version, schema migrations và feature flags.
-5. Cần đủ data để đo biến động ngày/tuần, tránh suy từ một ngày đặc biệt.
-6. Tạo **known expected SQL shapes** và exceptions được phê duyệt có owner/expiry.
-7. Quy định policy review khi threshold thay đổi; không tự “học” baseline mới trong khi đang có sự cố.
+1. Record **service, operation, query ID, and DB role group** from code/registry.
+2. Measure actual parser error counts by **time window** and traffic.
+3. Distinguish **production steady state** from canary, migration, test/staging, and incident windows.
+4. Track deployment history, ORM versions, schema migrations, and feature flags.
+5. Collect enough data to measure daily/weekly cycles rather than extrapolating from one unusual day.
+6. Define **known expected SQL shapes** and approved exceptions with owners/expiry.
+7. Set a review policy when thresholds change; do not auto-“learn” a new baseline during an active incident.
 
-### Nếu baseline lịch sử chưa có
+### When historical baselines do not exist yet
 
-Ban đầu chạy **observe-only**, định nghĩa rule dựa trên minimum counts, new template IDs và privilege denials. Sau đó hiệu chỉnh alert bằng dữ liệu thực, review false positives và scope tác động. Không tuyên bố một threshold như “5 errors mỗi phút = attack” là chuẩn chung cho mọi công ty.
+Start in **observe-only** mode, defining rules on minimum counts, new template IDs, and privilege denials. Then calibrate alerts with real data, reviewing false positives and impact scope. Do not declare a threshold like “5 errors per minute = attack” as an industry-wide standard.
 
-## 20. Detection rules: bắt đầu đơn giản, đừng biến SQL lỗi thành chữ ký tấn công
+## 20. Detection rules: start simple, do not turn SQL errors into attack signatures
 
-Một rule cơ bản có thể tìm **sự tăng bất thường của nhóm `sql_syntax`** theo service/route group hoặc query template ID.
+A basic rule can look for **anomalous spikes in the `sql_syntax` group** by service/route group or query template ID.
 
-### Ví dụ điều kiện bằng lời
+### Verbal condition example
 
 ```text
-Window = 5 phút
+Window = 5 minutes
 AND query attempts >= 100
 AND syntax errors >= 10
 AND syntax error ratio >= 5%
-AND error rate cao hơn baseline của operation
-THEN tạo tín hiệu cần triage
+AND error rate higher than operation baseline
+THEN create signal needing triage
 ```
 
-Những con số là **fixture minh họa để test detection logic**, không phải ngưỡng khuyến nghị áp trực tiếp vào production. Một hệ thống ít traffic hoặc có query migration hợp lệ cần policy khác. Cảnh báo mạnh hơn khi đồng thời xuất hiện **query-shape drift, privilege denials hoặc authz anomalies**.
+These numbers are **illustrative test fixtures for detection logic**, not recommended thresholds to drop directly into production. Low-traffic systems or legitimate query migrations require different policies. Alerts carry higher value when paired with **query-shape drift, privilege denials, or authz anomalies**.
 
-### PromQL minh họa nếu có counter tương thích
+### Illustrative PromQL with compatible counters
 
 ```promql
 sum by (service, operation) (
@@ -712,34 +712,34 @@ clamp_min(
 )
 ```
 
-Biểu thức này chỉ tính **error ratio** (không gồm minimum volume, baseline hoặc multi-signal correlation). Một alert thật cần thêm điều kiện attempts/error counts, thời gian `for` phù hợp, môi trường, noise suppression khi có deploy, và test quy tắc metric naming/labels. `clamp_min(...,1)` giúp tránh chia zero nhưng **không làm kết quả đáng tin khi traffic quá thấp**.
+This expression computes only the **error ratio** (excluding minimum volume, baselines, or multi-signal correlation). A real alert needs attempt/error count gates, an appropriate `for` duration, environment filters, deploy noise suppression, and tests for metric naming/labels. `clamp_min(...,1)` avoids division by zero, **not making results reliable when traffic is near zero**.
 
-### Rule mới với query template ID lạ
+### Rule for unfamiliar query template IDs
 
-Nếu một operation chỉ được phép gọi `orders.get_by_id.v1` và `orders.list_by_status.v2`, một **query ID không đăng ký** cần tạo event và review. Nhưng một attacker không thể được trao quyền “đăng ký query ID mới” chỉ bằng cách tự đặt field trong request; registry phải do code/config đã review kiểm soát.
+If an operation is only permitted to invoke `orders.get_by_id.v1` and `orders.list_by_status.v2`, an **unregistered query ID** should emit an event and trigger review. An attacker must never be able to “register a new query ID” by setting a request field; the registry must be controlled by reviewed code/config.
 
-### Rule permission anomaly
+### Privilege anomaly rule
 
-Một API runtime read-only nhận lỗi permission khi cố chạy DDL hoặc ghi vào schema admin có thể đáng ưu tiên, **dù tổng số errors rất nhỏ**. Kiểm tra DB grants, caller, code path, deployment và audit events. Không cần chờ tỷ lệ syntax error cao mới điều tra một quyền vượt scope rõ ràng.
+A read-only runtime API hitting permission errors while attempting DDL or writing to an admin schema warrants priority, **even if total error counts are tiny**. Check DB grants, caller, code path, deploy, and audit events. Do not wait for a high syntax error rate before investigating an obvious out-of-scope privilege attempt.
 
-## 21. Correlation: ghép những tín hiệu độc lập
+## 21. Correlation: combining independent signals
 
-**Tín hiệu mạnh thường xuất hiện khi nhiều quan sát độc lập cùng trỏ về một đường nguồn→sink.** Một cách nhìn:
+**Strong signals emerge when multiple independent observations point to the same source→sink path.** One view:
 
 ```mermaid
 flowchart LR
     A["WAF / HTTP validation rejects"] --> C["Correlation: service + route + time + trace"]
-    B["DB SQLSTATE 42601 hoặc query-shape drift"] --> C
+    B["DB SQLSTATE 42601 or query-shape drift"] --> C
     D["AuthZ failures / tenant mismatch"] --> C
     E["DB privilege denied / rows anomaly"] --> C
     F["Deployment & schema change timeline"] --> C
-    C --> G{"Triage có bằng chứng"}
+    C --> G{"Evidence-based triage"}
     G -->|"Bug / rollout"| H["Fix query construction, migration, tests"]
     G -->|"Injection suspected"| I["Contain + review source-to-sink"]
-    G -->|"Chưa đủ dữ liệu"| J["Collect bounded evidence, review"]
+    G -->|"Insufficient data"| J["Collect bounded evidence, review"]
 ```
 
-### Ví dụ chuỗi đáng điều tra
+### Example sequence worth investigating
 
 ```text
 15:02  New deployment: none
@@ -749,90 +749,90 @@ flowchart LR
 15:05  Request IDs correlate to one source group, volume rises
 ```
 
-**Kết luận đúng ở bước này:** có một **cụm hoạt động bất thường** đủ cơ sở mở điều tra. Chưa thể tuyên bố dữ liệu đã bị lộ, đã xảy ra SQLi thành công hoặc chỉ một IP là attacker. Phải kiểm tra code path, DB behavior và dữ liệu thực.
+**Correct conclusion at this stage:** there is an **anomalous activity cluster** warranting investigation. You cannot yet declare data exfiltration, successful SQLi, or that a single IP is an attacker. Inspect the code path, DB behavior, and actual data.
 
-### Dữ liệu có thể bị mất trên đường correlation
+### Data that can be lost along the correlation path
 
-Một HTTP request có thể chạy nhiều DB queries, một queue job có thể không thuộc request hiện hành, và shared DB account không tự mang HTTP principal. Tracing headers có thể do upstream client tự đặt. Hãy dùng **trusted tracing context, application logs và DB session metadata** theo từng tầng; không giả định mọi log line tự tương ứng một người dùng.
+One HTTP request may execute many DB queries, a queue job may be detached from the live request, and a shared DB account does not natively carry the HTTP principal. Tracing headers can be spoofed by upstream clients. Rely on **trusted tracing contexts, application logs, and DB session metadata** per layer; never assume every log line maps automatically to one user.
 
-## 22. Giảm false positives: biết khi nào lỗi không phải SQL injection
+## 22. Reducing false positives: knowing when errors are not SQL injection
 
-Một lỗi parser xuất hiện đột ngột thường có những nguyên nhân hợp lệ:
+Sudden parser errors often have legitimate causes:
 
-- **Migration out of order:** code chạy query dùng column chưa được deploy.
-- **ORM/driver upgrade:** SQL dialect hoặc quoted identifiers thay đổi.
-- **Feature rollout:** một template SQL mới chưa được kiểm thử trên production DB version.
-- **Dynamic reporting:** báo cáo hợp lệ tạo nhiều SQL shapes khác nhau.
-- **Search data:** một query builder xử lý một loại filter/enum sai.
-- **Tenant schema drift:** một tenant DB/schema chưa migration.
-- **Concurrency/load:** timeouts và retries làm triệu chứng bị trộn với lỗi thực.
-- **Permission rollout:** DB grant chưa được triển khai khi service đổi chức năng.
+- **Migration out of order:** code queries a column not yet deployed.
+- **ORM/driver upgrade:** SQL dialect or identifier quoting changes.
+- **Feature rollout:** a new SQL template untested against the production DB version.
+- **Dynamic reporting:** valid reports generating varied SQL shapes.
+- **Search data:** a query builder mishandling a filter/enum type.
+- **Tenant schema drift:** one tenant DB/schema missing a migration.
+- **Concurrency/load:** timeouts and retries mixing symptoms with real errors.
+- **Permission rollout:** DB grants not deployed when service functionality changes.
 
-### Kỹ thuật chống noise
+### Noise-reduction techniques
 
-1. Tag deploy/feature flag/migration windows nhưng **không tắt toàn bộ cảnh báo bảo mật**.
-2. Có owner cho query template và service operation.
-3. Chia classifier cho `syntax`, `resolution`, `data_validation`, `privilege`, `transient`.
-4. Dùng minimum count, rate, baseline và mức độ tác động tới dữ liệu.
-5. Giới hạn alerts trùng lặp, dùng incident grouping theo operation/service.
-6. Cho phép suppression **có reason/expiry/reviewer**; không mở “ignore forever”.
-7. Điều tra một mẫu sự kiện có đại diện, tránh truy xuất raw payload của toàn bộ người dùng.
+1. Tag deploy/feature-flag/migration windows without **silencing all security alerts**.
+2. Assign owners for query templates and service operations.
+3. Split classifiers across `syntax`, `resolution`, `data_validation`, `privilege`, and `transient`.
+4. Factor in minimum counts, rates, baselines, and data impact.
+5. Limit duplicate alerts using incident grouping by operation/service.
+6. Allow suppressions **with reason, expiry, and reviewer**; never allow “ignore forever”.
+7. Inspect a representative sample of events instead of pulling raw payloads across all users.
 
-### Đừng loại bỏ hoàn toàn 42601 vì “hay gặp khi deploy”
+### Do not discard 42601 just because it “often happens on deploy”
 
-Một bug SQL syntax xảy ra sau deploy cũng cần sửa, vì nó làm giảm availability hoặc che tín hiệu khác. Chỉ **phân loại và điều chỉnh ưu tiên phản ứng**, không làm mờ mọi errors.
+A post-deploy SQL syntax bug still needs fixing, as it hurts availability and masks other signals. Simply **classify and adjust response priority** rather than blinding all errors.
 
-## 23. Sampling, alert fatigue và xử lý lưu lượng lớn
+## 23. Sampling, alert fatigue, and high-volume handling
 
-Một attacker hoặc bug có thể kích hoạt hàng nghìn SQL parser errors mỗi giây. Nếu collector ghi raw errors không giới hạn, monitoring có thể trở thành **điểm tắc nghẽn** hoặc phát tán dữ liệu nhạy cảm.
+An attacker or bug can trigger thousands of SQL parser errors per second. If collectors record raw errors unboundedly, monitoring can become a **bottleneck** or leak sensitive data.
 
-### Tách ba tầng
+### Separate three tiers
 
-| Tầng | Khuyến nghị |
-| --- | --- |
-| **Counters/histograms** | Ghi tổng hợp bounded labels; ưu tiên duy trì độ phủ |
-| **Structured logs** | Rate-limit/deduplicate ở mức phù hợp, lưu đại diện có correlation ID |
-| **Detailed traces** | Tail/error sampling hoặc theo điều tra có kiểm soát, tránh ghi raw params |
+| Tier | Recommendation |
+|---|---|
+| **Counters/histograms** | Record bounded-label aggregates; prioritize preserving coverage |
+| **Structured logs** | Rate-limit/deduplicate appropriately; keep representative records with correlation IDs |
+| **Detailed traces** | Tail/error sampling or controlled investigation; avoid logging raw params |
 
-Khi sampling, log rõ **sampling rate và reason** để nhà phân tích không nhầm một tập events được chọn làm toàn bộ lưu lượng. Đừng bỏ counters chỉ vì logs đã sampled.
+When sampling, explicitly log **sampling rate and reason** so analysts do not mistake a sampled subset for total traffic. Never drop counters just because logs are sampled.
 
-### Phòng DoS tại nguồn
+### Preventing DoS at the source
 
-Monitoring không thay rate limiting/quotas, query timeout, statement resource limits, connection pool bounds và input size limits. Những lỗi parser do request không hợp lệ nên được **reject sớm qua schema/type validation** khi thích hợp, nhưng không chặn các ký tự hợp lệ chỉ để giảm error count.
+Monitoring does not replace rate limiting/quotas, query timeouts, statement resource limits, connection pool bounds, or input size limits. Parser errors from invalid requests should be **rejected early via schema/type validation** where appropriate, without blocking valid characters solely to lower error counts.
 
-### Cẩn trọng với tự động ban IP
+### Be cautious with automatic IP bans
 
-Một IP có thể là NAT, proxy, corporate gateway hoặc shared network. Không tự ban/khóa tài khoản chỉ dựa vào vài syntax errors nếu chưa có confidence/threat model. Nếu tự động containment được cho phép, cần scope, cooldown, audit, khả năng rollback và đánh giá ảnh hưởng tới người dùng hợp lệ.
+An IP can be a NAT, proxy, corporate gateway, or shared network. Never auto-ban or lock accounts solely on a few syntax errors without sufficient confidence and threat-model backing. If automated containment is permitted, enforce scoping, cooldowns, auditing, rollback capability, and impact assessment on legitimate users.
 
-## 24. Triage playbook: từ alert đến nguyên nhân
+## 24. Triage playbook: from alert to root cause
 
-Khi có alert `sql_syntax` hoặc query-shape anomaly, áp một quy trình có thể lặp lại.
+When a `sql_syntax` or query-shape anomaly alert fires, follow a repeatable process.
 
-### Bước 1 — Xác minh chất lượng tín hiệu
+### Step 1 — Verify signal quality
 
-Kiểm tra: error code có được map đúng vendor không? Denominator attempts có đầy đủ không? Collector có vừa thay version? Traffic có biến động? Query ID có phải literal của code không?
+Check: are error codes mapped accurately for the vendor? Is the attempt denominator complete? Did a collector change version? Did traffic shift? Are query IDs code literals?
 
-### Bước 2 — Xác định scope và ảnh hưởng
+### Step 2 — Determine scope and impact
 
-Phân nhóm theo service, operation, query template ID, deployment, DB role group và thời điểm. Xem response error rate, latency, rows affected và user-facing incident indicators. Không nêu tên “bị khai thác” nếu mới có parser errors.
+Group by service, operation, query template ID, deployment, DB role group, and timestamp. Review response error rate, latency, rows affected, and user-facing incident indicators. Do not label it “exploited” if only parser errors exist.
 
-### Bước 3 — Đối chiếu thay đổi hợp lệ
+### Step 3 — Check against legitimate changes
 
-Kiểm tra deployment, DB migration, feature flags, schema permissions, driver/ORM upgrades, scheduled reporting. Nếu khớp một thay đổi có owner, phân loại tạm thời theo bằng chứng nhưng vẫn xác minh behavior.
+Check deployments, DB migrations, feature flags, schema permissions, driver/ORM upgrades, and scheduled reporting. If matching an owned change, classify provisionally based on evidence while still verifying behavior.
 
-### Bước 4 — Truy nguồn SQL source
+### Step 4 — Trace the SQL source
 
-Review code path xây query: có `execute(rawString)`, string concatenation, dynamic identifiers không được allowlist, generic ORM `literal` hoặc raw filters từ client không? Có parameter binding đầy đủ ở mọi value? Có prepared statements thực sự hoạt động ở driver đang dùng?
+Review the query-building code path: is there `execute(rawString)`, string concatenation, un-allowlisted dynamic identifiers, generic ORM `literal`, or raw client filters? Is parameter binding applied to every value? Are prepared statements genuinely active in the driver used?
 
-### Bước 5 — Kiểm tra quyền và side effects
+### Step 5 — Check privileges and side effects
 
-DB account có least privilege không? Có query nào đã thành công nhưng vượt tenant/owner scope? Có dữ liệu read/modified không đúng quyền? **Một lỗi SQL parser không tự chứng minh dữ liệu an toàn hoặc đã bị ảnh hưởng**.
+Does the DB account follow least privilege? Did any query succeed outside tenant/owner scope? Was data read/modified without authorization? **A SQL parser error proves neither that data is safe nor that it was compromised**.
 
-### Bước 6 — Quyết định response và khắc phục
+### Step 6 — Decide response and remediation
 
-Nếu là lỗi deploy, hotfix/rollback theo thay đổi; nếu có dấu hiệu injection thật, khoanh vùng endpoint, giảm quyền, chặn đường raw SQL theo policy và kích hoạt incident response phù hợp. Viết regression tests cho input→query boundary và update monitoring signals.
+If it is a deploy bug, hotfix/roll back per change procedures; if genuine injection indicators exist, isolate the endpoint, restrict privileges, block the raw SQL path per policy, and initiate incident response as needed. Add regression tests for the input→query boundary and update monitoring signals.
 
-### Những bằng chứng nên lưu
+### Evidence to preserve
 
 ```text
 Alert window + metric formula/version
@@ -846,125 +846,125 @@ Observed impact vs suspected impact
 Containment / fix / regression test links
 ```
 
-Không cần lưu **nguyên raw query chứa dữ liệu khách hàng** trong ticket hoặc chat công khai để điều tra. Dùng evidence có redaction và quyền truy cập phù hợp.
+Never store **full raw queries containing customer data** in public tickets or chat to investigate. Use redacted, access-controlled evidence.
 
-## 25. Incident response: nếu nghi có SQL injection thật
+## 25. Incident response: if genuine SQL injection is suspected
 
-Khi bằng chứng vượt ngưỡng “query lỗi” và chỉ ra khả năng **user-controlled SQL structure** hoặc **truy cập ngoài quyền**, quy trình cần chuyển từ monitoring sang ứng phó sự cố theo chính sách tổ chức.
+When evidence goes beyond “failing query” and points to **user-controlled SQL structure** or **unauthorized access**, transition from monitoring to incident response per organizational policy.
 
-### Những hành động có thể phù hợp theo mức độ rủi ro
+### Risk-appropriate actions
 
-1. **Khoanh vùng đường thực thi**: endpoint/worker/query builder nào đang nối untrusted data vào SQL source?
-2. **Giảm phơi nhiễm**: tắt feature rủi ro, áp routing/permission policy, hoặc triển khai hotfix/rollback đã review.
-3. **Giữ bằng chứng tối thiểu cần thiết**: error codes, trace IDs, timestamps, DB audit metadata và thay đổi hệ thống liên quan.
-4. **Đánh giá quyền DB**: role có `SELECT`/`UPDATE`/`DELETE`/DDL/`EXECUTE` gì? Có owner/`BYPASSRLS` không?
-5. **Xác minh tác động thực**: có hàng dữ liệu nào bị xem, sửa, xóa hoặc export trái phép? Có side effects sang hệ khác không?
-6. **Xử lý secrets/credentials** nếu có dấu hiệu lộ, theo kế hoạch rotation và thu hồi phiên thực tế.
-7. **Sửa nguyên nhân tại source-to-sink**: parameter binding, allowlist identifiers, hạn chế DB grants, object authorization.
-8. **Chạy regression/security tests** trong môi trường cô lập, không phát tán payload nhạy cảm vào production.
-9. **Theo dõi sau remediation**: syntax errors, query-shape drift, privilege anomalies và data integrity.
-10. **Theo quy trình thông báo** nếu có tác động dữ liệu người dùng; không tự suy kết luận pháp lý từ một log entry.
+1. **Isolate the execution path**: which endpoint/worker/query builder concatenates untrusted data into SQL source?
+2. **Reduce exposure**: disable the risky feature, apply routing/permission policies, or deploy a reviewed hotfix/rollback.
+3. **Preserve minimal necessary evidence**: error codes, trace IDs, timestamps, DB audit metadata, and related system changes.
+4. **Assess DB privileges**: does the role hold `SELECT`/`UPDATE`/`DELETE`/DDL/`EXECUTE`? Does it have owner/`BYPASSRLS`?
+5. **Verify actual impact**: were any rows viewed, altered, deleted, or exported without authorization? Were there side effects on other systems?
+6. **Handle secrets/credentials** if exposure is suspected, following practical rotation and session revocation plans.
+7. **Fix root cause at source-to-sink**: parameter binding, identifier allowlists, tighter DB grants, and object authorization.
+8. **Run regression/security tests** in an isolated environment without blasting sensitive payloads into production.
+9. **Post-remediation monitoring**: syntax errors, query-shape drift, privilege anomalies, and data integrity.
+10. **Follow notification procedures** if user data was impacted; do not jump to legal conclusions from a single log entry.
 
-### Không “sửa” bằng cách giấu lỗi
+### Never “fix” by hiding errors
 
-Không đổi catch block thành “nếu SQL syntax error thì trả `200` và bỏ qua”, tắt DB error logs hoàn toàn, hoặc cho application dùng admin credentials để vượt `permission denied`. Các cách đó chỉ **che tín hiệu hoặc tăng quyền**, không xử lý SQL injection.
+Do not change catch blocks to “on SQL syntax error return `200` and ignore”, disable DB error logs completely, or give the application admin credentials to bypass `permission denied`. Those only **mask signals or escalate privileges** without fixing SQL injection.
 
-### Sự cố vận hành chưa chắc là security incident
+### Operational outages are not automatically security incidents
 
-Một migration lỗi làm toàn bộ service nhận `42703` là sự cố availability, không tự chứng minh tấn công. Tuy nhiên nếu lỗi này gây fallback sang một query path ít kiểm soát, mức rủi ro bảo mật có thể tăng. Phân loại theo **tác động và bằng chứng**, không chỉ tên error.
+A bad migration causing an entire service to hit `42703` is an availability incident, not proof of an attack. However, if that error triggers a fallback to a less controlled query path, security risk rises. Classify by **impact and evidence**, not error name alone.
 
-## 26. Logging retention, quyền truy cập và dữ liệu nhạy cảm
+## 26. Log retention, access control, and sensitive data
 
-DB monitoring là **hệ thống xử lý dữ liệu**. Nếu quan sát không cẩn thận, logs có thể trở thành một bản sao của dữ liệu khách hàng với quyền truy cập rộng, retention dài và đường xuất ra ngoài.
+DB monitoring is a **data processing system**. Poorly configured observation turns logs into copies of customer data with broad access, long retention, and external export paths.
 
-### Kiểm soát tối thiểu
+### Minimum controls
 
-| Mục tiêu | Thực hành |
-| --- | --- |
-| Giảm thu thập | Query template IDs + structured codes thay raw SQL/params |
-| Truy cập | RBAC cho logs/traces, tách môi trường và tenant theo nhu cầu |
-| Retention | TTL theo chính sách; raw evidence chỉ giữ khi điều tra có phê duyệt |
-| Redaction | Token, secrets, PII, SQL literal values, DSN, cookies |
-| Integrity | Phân biệt event do application phát với user-supplied fields; audit thay đổi rules |
-| Export | Hạn chế tải hàng loạt logs, kiểm soát incident ticket attachments |
-| Viewer safety | Render log/message như **text**, không raw HTML |
-| Availability | Bounded ingestion, sampling, rate limits và backpressure |
+| Objective | Practice |
+|---|---|
+| Minimize collection | Query template IDs + structured codes instead of raw SQL/params |
+| Access | RBAC for logs/traces, separating environments and tenants as needed |
+| Retention | Policy-driven TTL; keep raw evidence only during approved investigations |
+| Redaction | Tokens, secrets, PII, SQL literal values, DSNs, cookies |
+| Integrity | Distinguish app-emitted events from user-supplied fields; audit rule changes |
+| Export | Restrict bulk log downloads; control incident ticket attachments |
+| Viewer safety | Render logs/messages as **text**, never raw HTML |
+| Availability | Bounded ingestion, sampling, rate limits, and backpressure |
 
-### Redaction phải xảy ra sớm
+### Redact early
 
-Nếu hệ thống gửi raw SQL/parameters từ ứng dụng đến collector rồi mới redaction, dữ liệu nhạy cảm đã đi qua **thêm một thành phần và network hop**. Khi có thể, instrument ngay tại application bằng **template ID và error metadata không chứa values**. Nếu cần enrichment ở collector, kiểm tra forwarding/backup/failed-message queue không lưu bản gốc không redacted.
+If raw SQL/parameters travel from the app to a collector before redaction, sensitive data traverses **an extra component and network hop**. Whenever possible, instrument right inside the app using **template IDs and value-free error metadata**. If collector-side enrichment is needed, verify forwarding/backup/failed-message queues do not persist unredacted originals.
 
-### Hash hay fingerprint không tự ẩn danh
+### Hashes and fingerprints do not automatically anonymize
 
-Một fingerprint của **normalized query structure** khác với hash của raw SQL text có parameters. Hash raw text không bảo đảm an toàn, đặc biệt khi candidate values có thể đoán được. Nếu cần query identifiers, dùng app-owned ID hoặc DB normalization đã đánh giá riêng tính riêng tư.
+A fingerprint of a **normalized query structure** differs from a hash of raw SQL text containing parameters. Hashing raw text is unsafe, especially when candidate values are guessable. For query identifiers, use app-owned IDs or DB normalization with dedicated privacy review.
 
-## 27. Multi-tenant monitoring: scope, principal và DB identity
+## 27. Multi-tenant monitoring: scope, principal, and DB identity
 
-Trong hệ multi-tenant, connection pool thường dùng một DB login chung như `app_runtime`. DB logs vì thế **không tự biết user hoặc tenant HTTP nào** đã gây lỗi SQL.
+In multi-tenant systems, connection pools often use a shared DB login such as `app_runtime`. Consequently, DB logs **do not natively know which HTTP user or tenant** caused a SQL error.
 
-### Ba lớp identity cần tách
+### Three identity layers to separate
 
 ```text
-HTTP principal:       user-42 @ tenant-blue
+HTTP principal:        user-42 @ tenant-blue
 Application operation: orders.search
 DB login/current role: app_runtime
-Transaction context:  tenant-blue (nếu được thiết lập tin cậy)
+Transaction context:   tenant-blue (if set reliably)
 ```
 
-Không lấy `tenant_id` từ raw request body rồi ghi vào event như “authorized tenant”. Request may claim tenant B, nhưng principal chỉ thuộc tenant A. Logs phải phân biệt **claimed tenant** (nếu được thu thập có kiểm soát) với **authorized tenant from policy**.
+Never take `tenant_id` from a raw request body and log it as “authorized tenant”. A request may claim tenant B while the principal belongs only to tenant A. Logs must separate **claimed tenant** (if collected under controls) from **authorized tenant from policy**.
 
-### Correlation phải hạn chế nguồn giả mạo
+### Limit spoofing in correlation
 
-- `requestId`/`traceId` là metadata correlation, không phải chứng thực caller.
-- `tenantId` trong DB custom session variables có thể do application đặt; nó không tự là identity chống giả nếu service còn SQL injection cho phép đổi biến phiên.
-- RLS chỉ có tác dụng khi app DB role không có quyền bypass và tenant context được đặt đúng.
-- Cùng một SQL syntax anomaly trong một tenant có thể là rollout/schema drift của tenant ấy.
-- Một request đọc dữ liệu tenant khác có thể hoàn toàn **không gây syntax error**.
+- `requestId`/`traceId` are correlation metadata, not caller authentication.
+- `tenantId` in DB custom session variables is set by the application; it is not tamper-proof identity if SQL injection allows changing session variables.
+- RLS only holds if the app DB role lacks bypass privileges and tenant context is set properly.
+- A SQL syntax anomaly isolated to one tenant may be that tenant's schema drift/rollout.
+- A query reading another tenant's data may produce **zero syntax errors**.
 
-### Giám sát quyền truy cập dữ liệu ngoài error codes
+### Monitor data access beyond error codes
 
-Nếu ứng dụng hỗ trợ, quan sát **authorization decisions, resource scope checks, unusual rows affected và audit events**. Khi phát hiện cross-tenant read/write, mức ưu tiên có thể cao hơn một parser error đơn lẻ. Nhưng đừng đưa raw tenant/user IDs vào metric labels vô hạn; lưu correlation trong logs/traces có quyền truy cập phù hợp.
+Where supported by the app, observe **authorization decisions, resource scope checks, unusual rows affected, and audit events**. Detecting a cross-tenant read/write can carry higher priority than an isolated parser error. Still, avoid placing raw tenant/user IDs into unbounded metric labels; store correlation in access-controlled logs/traces.
 
-## 28. Stored procedures, functions và dynamic SQL là vùng mù có thể gặp
+## 28. Stored procedures, functions, and dynamic SQL as potential blind spots
 
-Một service có thể luôn gọi một statement cố định:
+A service may always invoke a fixed statement:
 
 ```sql
 CALL generate_report($1, $2);
 ```
 
-Nhưng bên trong procedure/function có thể **tự xây dynamic SQL** từ input hoặc database fields. Từ góc nhìn application, query template ID vẫn là `reports.generate.v1`, song nội dung SQL thật nằm bên trong DB routine.
+Yet inside the procedure/function, it may **build dynamic SQL** from inputs or database fields. From the application's view, the query template ID remains `reports.generate.v1`, while actual SQL lives inside the DB routine.
 
-### Những dấu hiệu cần review
+### Signals to review
 
-1. Function/procedure nào dùng **dynamic SQL** hoặc EXECUTE xây từ concatenation?
-2. User input hoặc stored data có được đưa thành **table/column/function identifiers** không?
-3. Routine chạy theo **invoker rights** hay **definer rights**?
-4. `SECURITY DEFINER` functions có search path và `EXECUTE` privileges an toàn không?
-5. Một DB error có được propagated nguyên structured code lên application không?
-6. DB audit/logging có quan sát nested SQL phù hợp không, trong giới hạn privacy?
-7. Query shape đổi theo tham số nhưng là **cho phép theo nghiệp vụ** hay mở rộng không kiểm soát?
+1. Do any functions/procedures use **dynamic SQL** or concatenation with `EXECUTE`?
+2. Is user input or stored data injected as **table/column/function identifiers**?
+3. Does the routine run under **invoker rights** or **definer rights**?
+4. Do `SECURITY DEFINER` functions enforce safe search paths and `EXECUTE` privileges?
+5. Are structured DB error codes propagated intact to the application?
+6. Does DB audit/logging observe nested SQL adequately within privacy bounds?
+7. Does query shape vary per parameter in a **business-approved way** or expand uncontrollably?
 
-### Ví dụ PostgreSQL dùng format cho identifier
+### PostgreSQL example using `format` for identifiers
 
 ```sql
--- Pseudocode trong PL/pgSQL:
+-- Pseudocode in PL/pgSQL:
 -- sql_text := format('SELECT count(*) FROM %I', approved_table_name);
 -- EXECUTE sql_text INTO result;
 ```
 
-`%I` giúp quote **SQL identifier** theo grammar PostgreSQL, nhưng **không cấp quyền cho arbitrary table names**. `approved_table_name` vẫn cần lấy từ **allowlist thuộc code/config đáng tin**, và runtime role phải có permissions tối thiểu.
+`%I` quotes **SQL identifiers** per PostgreSQL grammar, but **does not authorize arbitrary table names**. `approved_table_name` must still come from a **trusted code/config allowlist**, and the runtime role must hold minimal permissions.
 
-### Monitoring không nhìn hết nested execution
+### Monitoring may miss nested execution
 
-Một công cụ chỉ theo dõi outer `CALL` có thể không nhìn thấy những SQL shapes tạo bên trong. Tùy DB/extension/config, nested statements có thể được capture hoặc không. Hãy **kiểm chứng coverage của instrumentation** bằng fixtures, không suy từ tên công cụ.
+Tools watching only the outer `CALL` may miss SQL shapes constructed inside. Depending on DB/extension/config, nested statements may or may not be captured. **Verify instrumentation coverage** using fixtures rather than assuming from tool names.
 
-## 29. Phân biệt SQL syntax anomaly với các ngôn ngữ injection khác
+## 29. Distinguishing SQL syntax anomalies from other injection languages
 
-Module Injection Prevention bao gồm nhiều interpreter. Một dashboard chung có thể dùng các nhóm **injection-related anomaly**, nhưng không thể gom mọi lỗi parser thành SQLSTATE.
+The Injection Prevention module covers multiple interpreters. A shared dashboard may group **injection-related anomalies**, yet cannot map every parser error to a SQLSTATE.
 
-| Interpreter / sink | Tín hiệu | Phòng vệ gốc |
-| --- | --- | --- |
+| Interpreter / sink | Signals | Root defense |
+|---|---|---|
 | SQL | Syntax errors, query shape drift, privilege denials | Parameterization, fixed query structure, least privilege |
 | NoSQL/document query | Invalid operator/filter, unexpected query shapes | Typed query builder, operator allowlist |
 | LDAP filter / DN | Parser errors, unexpected filters | LDAP-specific escaping/structured APIs |
@@ -974,80 +974,80 @@ Module Injection Prevention bao gồm nhiều interpreter. Một dashboard chung
 | HTML/DOM | Unintended DOM nodes/attribute behavior | Contextual encoding, safe DOM APIs, sanitization |
 | LLM/tool prompt | Untrusted text attempting tool instruction | Role separation, tool authorization, action policies |
 
-**Bài này tập trung SQL syntax anomalies.** Một hệ thống có thể bổ sung telemetry riêng cho những sinks trên, nhưng **không chuyển HTML escape thành phòng vệ SQL**, không coi LDAP parser error là PostgreSQL `42601` và không gán cùng alert threshold cho tất cả.
+**This lesson focuses on SQL syntax anomalies.** Systems can add separate telemetry for the other sinks above, but **never use HTML escaping as SQL defense**, treat an LDAP parser error as PostgreSQL `42601`, or apply the same alert thresholds across all of them.
 
-### SQL errors cũng có thể do dữ liệu không hợp lệ thông thường
+### SQL errors can also stem from routine invalid data
 
-Một giá trị UUID sai format có thể gây `22P02` dù đã bind thành parameter. Đây là **data validation signal**, không phải SQL grammar injection. Ranh giới cần bảo vệ là **giá trị không được nhập vai thành cú pháp**, chứ không phải tất cả đầu vào phải làm SQL execute thành công.
+A malformed UUID can trigger `22P02` even when bound as a parameter. That is a **data validation signal**, not SQL grammar injection. The boundary to protect is **values not masquerading as syntax**, not forcing all inputs to make SQL succeed.
 
-## 30. Ma trận kiểm thử SQL syntax anomaly monitoring
+## 30. SQL syntax anomaly monitoring testing matrix
 
-Một bộ test tốt không chỉ xác nhận “DB có thể trả lỗi” mà phải xác nhận **error được phân loại đúng, có correlation, không lộ tham số, và không kích hoạt cảnh báo sai**.
+A good test suite verifies not only that “the DB can return an error”, but also that **errors are accurately classified, correlated, parameter-free, and free of false alerts**.
 
-| Nhóm | Fixture/thao tác | Điều kỳ vọng |
-| --- | --- | --- |
-| Query chuẩn | Bound values hợp lệ | Attempts tăng, success tăng, không có syntax error |
-| Quote trong value | String data chứa dấu nháy | Query vẫn là một template, không biến thành SQL source |
-| SQL-looking text | String chứa từ khóa SQL như nội dung | Không tạo syntax error nếu type/contract hợp lệ |
-| Fixed syntax error | Static invalid SQL trong lab | SQLSTATE `42601`, group `sql_syntax` |
-| Unknown table | Static query trỏ bảng không có | `42P01` → `resolution` |
-| Unknown column | Static query trỏ cột không có | `42703` → `resolution` |
-| Invalid UUID | Parameter sai kiểu UUID | `22P02` → `data_validation` |
-| Permission denied | Runtime role thử operation không cấp quyền trong lab | `42501` → `privilege` |
-| Unique constraint | Insert trùng khóa ở fixture | `23505` → `constraint`, không `sql_syntax` |
-| Query cancel | Timeout/cancel có kiểm soát | `57014` → `canceled` |
-| Wrong driver shape | Error object thiếu `code` | Group `other`, không throw từ monitor |
-| Nested SQL error | Stored procedure tạo SQL sai trong lab | Quan sát coverage, DB/vendor code được giữ nếu available |
-| Successful unplanned shape | Thêm query template ngoài registry | Shape drift event, không tự gắn “exploit thành công” |
-| Legitimate new feature | Deploy một registered query ID mới | Baseline thay đổi có owner, không false alarm kéo dài |
-| Batch migration | DDL theo change window | Đúng account/operation; không ép chung API baseline |
-| High traffic | Requests tăng nhưng error ratio ổn định | Không alert chỉ vì absolute errors |
-| Low traffic | Một lỗi trên một query | Không alert high severity chỉ vì ratio 100% |
-| Sudden ratio spike | Lỗi tăng vượt min volume và baseline | Tạo tín hiệu investigation |
-| Privilege anomaly | Runtime pool gặp `42501` ở action bất thường | Ưu tiên triage dù counts nhỏ |
-| Correlated auth denies | Invalid requests + SQL errors cùng route | Tín hiệu mạnh hơn nhưng không tự chứng minh SQLi |
-| Missing request trace | DB error không có HTTP ID | Event vẫn ghi error code + service, đánh dấu correlation gap |
-| Forged trace ID | Client tự đặt ID lạ | Không biến thành principal hoặc metric label |
-| Raw query disabled | Log config không ghi parameters | Không rò PII hoặc secrets |
-| Raw SQL in exception | Driver message có query/values | Structured logger không ghi `message` |
-| Metric label injection | Query ID lấy từ request body | Fallback bounded `unknown`, không tạo nhiều series |
-| Duplicate errors | Một lỗi bị catch ở 2 lớp | Tránh đếm hai attempts nếu metric định nghĩa một execution |
-| Sampled traces | Trace bị sample-out | Counter errors vẫn đủ coverage |
-| Collector outage | Logs thiếu nhưng app chạy | Có health alert về telemetry loss, không hiểu missing là zero |
-| Retry storm | Một invalid query bị retry vô hạn | Alert phân biệt retries, không làm tăng tải do monitoring |
-| Tenant-specific drift | Chỉ schema của tenant A chưa migrate | Điều tra đúng scope, không tự nói SQLi |
-| Cross-tenant read | Query thành công nhưng sai quyền | Authorization/data audit báo; syntax monitor có thể không phát hiện |
-| pg_stat_statements gap | Parser error không có stats entry | Driver error/correlation vẫn được ghi |
-| Vendor mismatch | MySQL `1064`/MSSQL `102` | Phân loại bằng vendor map tương ứng |
-| Invalid error code | Unknown vendor code | Group `other`, không đoán SQLi |
-| DB failover | Pool reconnect, error codes thay đổi | Phân biệt hạ tầng và cú pháp |
-| Data contract drift | API nhận field mới/unknown | Validation signal độc lập với DB error |
-| Data retention | Event log quá thời hạn | Purge theo policy, không giữ raw evidence vô hạn |
-| Log viewer injection | Error text có markup | Render làm plain text, không chạy script |
-| Alert suppression | Có maintenance window | Có reason, owner, expiry và audit |
-| Regression after fix | Thay string concatenation bằng bind | No shape drift, error signal và side effects đúng |
+| Group | Fixture/action | Expectation |
+|---|---|---|
+| Standard query | Valid bound values | Attempts rise, successes rise, no syntax error |
+| Quote in value | String data containing quotes | Query stays one template, does not become SQL source |
+| SQL-looking text | String with SQL keywords as content | No syntax error if type/contract valid |
+| Fixed syntax error | Static invalid SQL in lab | SQLSTATE `42601`, group `sql_syntax` |
+| Unknown table | Static query pointing to missing table | `42P01` → `resolution` |
+| Unknown column | Static query pointing to missing column | `42703` → `resolution` |
+| Invalid UUID | Malformed UUID parameter | `22P02` → `data_validation` |
+| Permission denied | Runtime role tries unauthorized op in lab | `42501` → `privilege` |
+| Unique constraint | Duplicate key insert in fixture | `23505` → `constraint`, not `sql_syntax` |
+| Query cancel | Controlled timeout/cancel | `57014` → `canceled` |
+| Wrong driver shape | Error object missing `code` | Group `other`, monitor does not throw |
+| Nested SQL error | Stored procedure builds invalid SQL in lab | Observe coverage; DB/vendor code retained if available |
+| Successful unplanned shape | Unregistered query template added | Shape drift event, not auto-tagged “exploit succeeded” |
+| Legitimate new feature | New registered query ID deployed | Baseline shifts with owner, no prolonged false alarm |
+| Batch migration | DDL in change window | Correct account/operation; not forced into API baseline |
+| High traffic | Requests rise while error ratio holds steady | No alert solely from absolute errors |
+| Low traffic | One error on one query | No high-severity alert solely from 100% ratio |
+| Sudden ratio spike | Errors cross min volume and baseline | Generates investigation signal |
+| Privilege anomaly | Runtime pool hits `42501` on unusual action | Prioritize triage despite low counts |
+| Correlated auth denies | Invalid requests + SQL errors on same route | Stronger signal, does not self-prove SQLi |
+| Missing request trace | DB error without HTTP ID | Event still logs error code + service, flags correlation gap |
+| Forged trace ID | Client supplies arbitrary ID | Does not become principal or metric label |
+| Raw query disabled | Log config excludes parameters | No PII or secret leakage |
+| Raw SQL in exception | Driver message holds query/values | Structured logger omits `message` |
+| Metric label injection | Query ID taken from request body | Bounded fallback `unknown`, no series explosion |
+| Duplicate errors | One error caught at 2 layers | Avoid double-counting attempts if metric is per-execution |
+| Sampled traces | Trace sampled out | Error counters retain full coverage |
+| Collector outage | Logs missing while app runs | Health alert on telemetry loss, never treat missing as zero |
+| Retry storm | Invalid query retried indefinitely | Alert distinguishes retries, monitoring does not amplify load |
+| Tenant-specific drift | Only tenant A schema unmigrated | Investigated at right scope, not blindly called SQLi |
+| Cross-tenant read | Query succeeds with wrong permissions | Caught by authz/data audit; syntax monitor may miss it |
+| pg_stat_statements gap | Parser error lacks stats entry | Driver error/correlation still recorded |
+| Vendor mismatch | MySQL `1064`/MSSQL `102` | Classified via matching vendor map |
+| Invalid error code | Unknown vendor code | Group `other`, do not guess SQLi |
+| DB failover | Pool reconnects, error codes shift | Distinguish infrastructure from syntax |
+| Data contract drift | API receives new/unknown field | Validation signal independent of DB error |
+| Data retention | Event logs exceed TTL | Purged per policy, raw evidence not kept forever |
+| Log viewer injection | Error text contains markup | Rendered as plain text, no script execution |
+| Alert suppression | Maintenance window active | Has reason, owner, expiry, and audit |
+| Regression after fix | String concatenation replaced with bind | No shape drift, accurate error signal and side effects |
 
-### Phân loại kết quả kiểm thử
+### Classifying test outcomes
 
-**Detector correctness:** map lỗi đúng, counter/ratio chính xác, không đếm thiếu hoặc đúp.
+**Detector correctness:** maps errors accurately, counters/ratios are exact, no under/double-counting.
 
-**Security relevance:** tìm được **source-to-sink path** và quyền liên quan, không suy tấn công từ một ký tự.
+**Security relevance:** identifies **source-to-sink paths** and relevant privileges rather than inferring attacks from single characters.
 
-**Operational usefulness:** cảnh báo có owner, đủ context triage và giảm false positives.
+**Operational usefulness:** alerts have owners, sufficient triage context, and low false positives.
 
-**Data protection:** monitoring không ghi dữ liệu nhạy cảm hoặc đưa payload vào dashboard như HTML.
+**Data protection:** monitoring neither records sensitive data nor renders payloads in dashboards as HTML.
 
-Một test phát hiện `42601` **chỉ chứng minh đường instrument đó hoạt động**, không chứng minh mọi SQL injection sẽ có `42601` hoặc mọi database path đều được quan sát.
+A test catching `42601` **only proves that specific instrumentation path works**, not that every SQL injection yields `42601` or that every database path is observed.
 
-## 31. Node.js unit tests: phân nhóm SQLSTATE và log không chứa parameters
+## 31. Node.js unit tests: SQLSTATE grouping and parameter-free logging
 
-Ví dụ sau dùng `node:test` và `node:assert/strict`. `classifyPgCode` và `executeObservedQuery` là những hàm ở phần 14; trong codebase thật, import **cùng implementation production** thay vì copy một bản khác cho test.
+The example below uses `node:test` and `node:assert/strict`. `classifyPgCode` and `executeObservedQuery` are from section 14; in a real codebase, import the **same production implementation** rather than duplicating a copy for tests.
 
 ```js
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("PostgreSQL SQLSTATE được phân nhóm có chủ đích", () => {
+test("PostgreSQL SQLSTATE is grouped intentionally", () => {
   assert.equal(classifyPgCode("42601"), "sql_syntax");
   assert.equal(classifyPgCode("42P01"), "resolution");
   assert.equal(classifyPgCode("42703"), "resolution");
@@ -1058,7 +1058,7 @@ test("PostgreSQL SQLSTATE được phân nhóm có chủ đích", () => {
   assert.equal(classifyPgCode(undefined), "other");
 });
 
-test("Database lỗi cú pháp không làm log raw SQL hoặc params", async () => {
+test("Database syntax error does not log raw SQL or params", async () => {
   const logged = [];
   const counters = [];
   const privateValue = "private-customer-note";
@@ -1106,7 +1106,7 @@ test("Database lỗi cú pháp không làm log raw SQL hoặc params", async () 
   ));
 });
 
-test("Query thành công không phát event lỗi", async () => {
+test("Successful query emits no error event", async () => {
   const events = [];
   const metrics = { inc: () => {} };
   const logger = { warn: (e) => events.push(e) };
@@ -1128,17 +1128,17 @@ test("Query thành công không phát event lỗi", async () => {
 });
 ```
 
-### Chú ý điểm yếu của test thuần mock
+### Limitations of pure mock tests
 
-Mock `client.query` chỉ chứng minh **cách wrapper xử lý error object**, chưa chứng minh DB thực sự trả `42601`, prepared binding đúng hay PostgreSQL server logging có đủ thông tin. Cần integration tests bằng **driver/database thật trong môi trường cô lập**.
+Mocking `client.query` only proves **how the wrapper handles an error object**; it does not prove the real DB returns `42601`, binds parameters properly, or that PostgreSQL server logging captures sufficient details. Integration tests against a **real driver/database in an isolated environment** are required.
 
-### Đừng log lỗi thô ở lớp khác
+### Do not log raw errors at other layers
 
-Test wrapper pass không chứng minh một global exception handler, ORM debug logger hoặc APM agent không ghi `err.message`/params ở nơi khác. Dùng **privacy regression test của toàn telemetry pipeline**, kể cả exporters/collectors và log viewers.
+Passing wrapper tests does not guarantee a global exception handler, ORM debug logger, or APM agent won't log `err.message`/params elsewhere. Run **end-to-end privacy regression tests across the entire telemetry pipeline**, including exporters/collectors and log viewers.
 
-## 32. PostgreSQL integration test an toàn cho parser error và bound value
+## 32. Safe PostgreSQL integration test for parser errors and bound values
 
-Trong **test database riêng**, có thể thực hiện một static malformed SQL để xác minh driver nhận `42601`. Không cần payload khai thác hay đọc dữ liệu production.
+In a **dedicated test database**, you can run static malformed SQL to verify the driver receives `42601`. No exploit payloads or production data reads are needed.
 
 ```js
 import assert from "node:assert/strict";
@@ -1158,15 +1158,15 @@ after(async () => {
   await pool.end();
 });
 
-test("Static malformed SQL trả SQLSTATE 42601", async () => {
+test("Static malformed SQL returns SQLSTATE 42601", async () => {
   await assert.rejects(
     () => pool.query("SELECT ("),
     (error) => error?.code === "42601"
   );
 });
 
-test("Một text có dấu SQL vẫn là bound parameter", async () => {
-  const userText = "A&B ' SELECT -- là văn bản";
+test("Text with SQL tokens remains a bound parameter", async () => {
+  const userText = "A&B ' SELECT -- is text";
   const result = await pool.query(
     "SELECT $1::text AS echoed_value",
     [userText]
@@ -1175,20 +1175,20 @@ test("Một text có dấu SQL vẫn là bound parameter", async () => {
 });
 ```
 
-**Điều được kiểm chứng:** parser lỗi có structured code trong **driver thật**, và bound string được DB trả về nguyên logic, không trở thành cú pháp. Nó **không mô phỏng** dữ liệu độc hại thực thi SQL hoặc chứng minh tất cả ORM/repository methods đều parameterize đúng.
+**What is verified:** parser errors yield structured codes in the **real driver**, and bound strings are returned intact logically by the DB without becoming syntax. It **does not simulate** malicious data executing SQL or prove all ORM/repository methods parameterize properly.
 
-### Các lưu ý thực hành
+### Practical notes
 
-- Sử dụng **ephemeral/staging DB** với tài khoản riêng, không production credentials.
-- Đảm bảo biến môi trường `TEST_DATABASE_URL` trỏ đúng môi trường test; test runner phải có guard không kết nối production.
-- Static malformed SQL không cần ghi dữ liệu hoặc gọi routines đặc quyền.
-- Cần unit/integration test riêng cho **route → repository wrapper → metrics exporter/log collector**.
-- Một collector có thể mất metadata hoặc redaction fail; kiểm tra cả payload metrics/logs được emit cuối cùng.
-- Nếu instrumentation theo từng query attempt, query trong test được đếm đúng một lần, không bị ghi đôi khi framework retry.
+- Use an **ephemeral/staging DB** with dedicated credentials, never production credentials.
+- Ensure `TEST_DATABASE_URL` points to the test environment; the test runner must guard against connecting to production.
+- Static malformed SQL needs neither data writes nor privileged routines.
+- Add separate unit/integration tests for **route → repository wrapper → metrics exporter/log collector**.
+- Collectors may drop metadata or fail redaction; inspect the final emitted metrics/logs payloads too.
+- If instrumenting per query attempt, verify queries in tests are counted exactly once, not doubled on framework retries.
 
-## 33. Kiểm thử detection rule như một hàm có đầu vào hữu hạn
+## 33. Testing detection rules as finite-input functions
 
-Trước khi triển khai alert vào Prometheus, SIEM hoặc observability platform, có thể kiểm thử **logic quyết định** bằng dữ liệu giả. Ví dụ một rule minh họa:
+Before deploying alerts to Prometheus, SIEM, or an observability platform, test **decision logic** with synthetic inputs. An illustrative rule:
 
 ```js
 function needsSqlSyntaxReview({
@@ -1206,26 +1206,26 @@ function needsSqlSyntaxReview({
     throw new Error("INVALID_METRICS");
   }
 
-  // Các ngưỡng sau chỉ để minh họa logic test.
+  // The following thresholds illustrate test logic only.
   const syntaxSpike =
     attempts >= 100 &&
     syntaxErrors >= 10 &&
     syntaxErrors / attempts >= 0.05 &&
     syntaxErrors / attempts > expectedBaselineRate * 3;
 
-  // Tín hiệu đặc quyền/shape drift vẫn cần triage độc lập.
+  // Privilege/shape drift signals still need independent triage.
   return syntaxSpike ||
     (privilegeDenials > 0 && queryShapeDrift === true);
 }
 ```
 
-Một vài test scenarios:
+Some test scenarios:
 
 ```js
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("Một lỗi trên ít traffic chưa đủ trigger ratio alert", () => {
+test("Single error on low traffic does not trigger ratio alert", () => {
   assert.equal(needsSqlSyntaxReview({
     attempts: 1,
     syntaxErrors: 1,
@@ -1235,7 +1235,7 @@ test("Một lỗi trên ít traffic chưa đủ trigger ratio alert", () => {
   }), false);
 });
 
-test("Error spike đủ volume và vượt baseline", () => {
+test("Error spike with sufficient volume and above baseline", () => {
   assert.equal(needsSqlSyntaxReview({
     attempts: 200,
     syntaxErrors: 20,
@@ -1245,7 +1245,7 @@ test("Error spike đủ volume và vượt baseline", () => {
   }), true);
 });
 
-test("Privilege anomaly kết hợp shape drift cần review", () => {
+test("Privilege anomaly combined with shape drift needs review", () => {
   assert.equal(needsSqlSyntaxReview({
     attempts: 20,
     syntaxErrors: 0,
@@ -1255,7 +1255,7 @@ test("Privilege anomaly kết hợp shape drift cần review", () => {
   }), true);
 });
 
-test("Không chấp nhận metrics vô nghĩa", () => {
+test("Rejects nonsensical metrics", () => {
   assert.throws(() => needsSqlSyntaxReview({
     attempts: 5,
     syntaxErrors: 10,
@@ -1266,215 +1266,215 @@ test("Không chấp nhận metrics vô nghĩa", () => {
 });
 ```
 
-### Giới hạn của rule minh họa
+### Limitations of the illustrative rule
 
-Hàm này không tính maintenance windows, seasonal baselines, missing metrics, sampling bias hoặc multiple-testing effects. Các flags `privilegeDenials`/`queryShapeDrift` phải đến từ **bằng chứng đã chuẩn hóa**, không raw user claims. Hệ thống production cần tuning, alert ownership, routing, acknowledgement và replay tests của detection pipeline.
+This function omits maintenance windows, seasonal baselines, missing metrics, sampling bias, or multiple-testing effects. `privilegeDenials`/`queryShapeDrift` flags must come from **normalized evidence**, not raw user claims. Production systems require tuning, alert ownership, routing, acknowledgement, and detection pipeline replay tests.
 
-### Không biến detector thành blocklist SQL keywords
+### Do not turn detectors into SQL keyword blocklists
 
-Một rule dựa trên số lỗi và context hữu ích hơn việc tìm dấu chấm phẩy hay từ `UNION` trong raw HTTP body và tự kết luận. Người dùng có thể gửi câu SQL như một đoạn text học thuật; database parameterization phải bảo đảm văn bản đó vẫn là **data**.
+A rule grounded in error counts and context is more useful than scanning raw HTTP bodies for semicolons or `UNION` and jumping to conclusions. Users may submit SQL queries as academic prose; database parameterization ensures that prose remains **data**.
 
-## 34. Tình huống thực tế: diễn giải signal mà không suy đoán
+## 34. Real-world scenarios: interpreting signals without speculation
 
-### A — Tăng `42601` ngay sau deployment
+### A — `42601` spike right after deployment
 
-Order API vừa deploy phiên bản mới, vài phút sau tất cả requests tới `orders.list.v4` đều thất bại với `42601`. Không có thay đổi đáng kể ở WAF/authentication.
+Order API deploys a new version; minutes later, all requests to `orders.list.v4` fail with `42601`. No significant changes in WAF/authentication.
 
-**Phân tích:** Trước hết nghi **query construction bug hoặc SQL dialect mismatch**. Đối chiếu commit, migration và DB version. Nếu một raw input path vẫn còn, review nó theo source-to-sink, nhưng không tự kết luận có attacker chỉ vì lỗi cú pháp tăng. Rollback/hotfix theo quy trình vận hành.
+**Analysis:** Suspect a **query construction bug or SQL dialect mismatch** first. Check commits, migrations, and DB version. If a raw input path remains, review it source-to-sink, but do not conclude an attacker is present simply because syntax errors spiked. Roll back/hotfix per operational procedures.
 
-### B — Nhiều syntax errors ở một endpoint public, không có deploy
+### B — Many syntax errors on a public endpoint, no deploy
 
-Một API search nhận chuỗi tự do. Error ratio `42601` tăng đột ngột và cùng thời điểm xuất hiện nhiều input validation failures; codebase có một helper raw SQL lâu năm.
+A search API accepts free-form strings. `42601` error ratio spikes concurrently with multiple input validation failures; the codebase contains an old raw SQL helper.
 
-**Phân tích:** Đây là tín hiệu ưu tiên điều tra **SQL injection possibility**. Tìm query builder và cách bind values, so với queries được dự kiến. Xác minh DB role/side effects rồi sửa code; **không cần thử payload phá hoại lên production**.
+**Analysis:** High-priority signal to investigate **SQL injection possibility**. Locate the query builder and value binding, comparing against expected queries. Verify DB roles/side effects and fix the code; **do not fire destructive payloads at production**.
 
-### C — Không có parser errors nhưng số rows trả tăng
+### C — No parser errors, but returned row count spikes
 
-Một API chỉ nên trả 20 rows mỗi trang, DB log không có `42601` nhưng monitoring cho thấy số rows delivered và response size tăng bất thường.
+An API should return at most 20 rows per page; DB logs show no `42601`, yet monitoring shows delivered rows and response size jumping abnormally.
 
-**Phân tích:** Có thể là pagination bug, query logic abuse hoặc SQLi tạo SQL hợp lệ. Kiểm tra **query shape, authorization, tenant scope và limit enforcement**. Không kết luận “không có injection” chỉ vì parser không báo lỗi.
+**Analysis:** Could be a pagination bug, query logic abuse, or SQLi generating valid SQL. Inspect **query shape, authorization, tenant scope, and limit enforcement**. Never conclude “no injection” just because the parser stayed silent.
 
-### D — `22P02` tăng ở endpoint tìm UUID
+### D — `22P02` rises on a UUID lookup endpoint
 
-Khách hàng nhập những IDs không đúng định dạng UUID; query đã parameterized, DB trả `22P02`.
+Customers submit malformed UUIDs; the query is parameterized, and the DB returns `22P02`.
 
-**Phân tích:** Đây thường là **data validation/schema issue**, không phải SQL syntax injection. Validate identifier trước DB cho UX và giảm noise, vẫn dùng bound parameters. Alert riêng theo nhóm `data_validation`.
+**Analysis:** Usually a **data validation/schema issue**, not SQL syntax injection. Validate identifiers before the DB for UX and noise reduction, while keeping bound parameters. Alert separately under `data_validation`.
 
-### E — `42P01` chỉ xuất hiện ở một tenant
+### E — `42P01` appears only for one tenant
 
-Ứng dụng multi-tenant theo schema mỗi tenant. Một tenant schema chưa được migrate; tất cả requests liên quan đều báo undefined table.
+A multi-tenant app uses a schema per tenant. One tenant schema missed a migration; all related requests report an undefined table.
 
-**Phân tích:** Scope là **schema drift**. Kiểm tra migration state và routing quyền/schema names. Đồng thời review dynamic schema resolution có dùng allowlist identifier không; không nâng database runtime role lên owner để “chạy được”.
+**Analysis:** Scope is **schema drift**. Check migration state and schema name routing/permissions. Also verify dynamic schema resolution uses an identifier allowlist; never elevate the database runtime role to owner “to make it work”.
 
-### F — Role runtime gặp `42501` khi thao tác DDL
+### F — Runtime role hits `42501` attempting DDL
 
-Một web API vốn chỉ làm `SELECT`/`UPDATE` nhận insufficient privilege trên câu DDL không thuộc chức năng.
+A web API meant only for `SELECT`/`UPDATE` receives insufficient privilege on an out-of-scope DDL statement.
 
-**Phân tích:** Có thể là code path sai, migration chạy bằng pool runtime, lạm dụng raw query hoặc SQLi. Ưu tiên điều tra DB statement category và role grants. Least privilege có thể đã ngăn side effect; **không cấp quyền DDL** để dập lỗi.
+**Analysis:** Could be a wrong code path, a migration run via the runtime pool, raw query misuse, or SQLi. Prioritize inspecting DB statement category and role grants. Least privilege likely prevented side effects; **do not grant DDL rights** to silence the error.
 
-### G — Chỉ có query fingerprint mới sau nâng ORM
+### G — Only new query fingerprints after ORM upgrade
 
-Một ORM upgrade thay đổi SQL generation/aliasing làm xuất hiện nhiều database query IDs mới; app query template IDs vẫn không đổi.
+An ORM upgrade alters SQL generation/aliasing, producing many new database query IDs; app query template IDs stay unchanged.
 
-**Phân tích:** Khả năng **ORM-induced shape drift**. So sánh version, performance và actual semantics, cập nhật expected baselines sau review. Không tự xóa anomaly detector hoặc gọi mọi fingerprint mới là attack.
+**Analysis:** Likely **ORM-induced shape drift**. Compare version, performance, and actual semantics, updating expected baselines after review. Do not delete the anomaly detector or label every new fingerprint an attack.
 
-### H — Monitoring tool ghi raw SQL và passwords
+### H — Monitoring tool logs raw SQL and passwords
 
-Một team bật statement logging rộng để “bắt SQL injection”. DB log nhận raw literals chứa thông tin riêng tư và được forward sang observability vendor.
+A team enables broad statement logging to “catch SQL injection”. DB logs capture raw literals holding private info and forward them to an observability vendor.
 
-**Phân tích:** Monitoring đang tạo **data exposure risk**. Đánh giá containment/retention/redaction, tắt capture không cần thiết, thay bằng template IDs/error codes và truy cập hạn chế. Việc phát hiện tốt không biện minh thu gom bí mật quá mức.
+**Analysis:** Monitoring is creating a **data exposure risk**. Assess containment/retention/redaction, turn off unnecessary capture, and replace with template IDs/error codes and restricted access. Good detection never justifies excessive secret collection.
 
-### I — Log viewer dùng innerHTML
+### I — Log viewer uses `innerHTML`
 
-SQL error message từ DB được lưu trong log store, dashboard admin lấy message rồi gán `innerHTML`.
+SQL error messages from the DB are stored in a log store; the admin dashboard reads the message and assigns `innerHTML`.
 
-**Phân tích:** Đây có thể là **stored XSS ở hệ thống monitoring** nếu message chứa data không tin cậy. Render bằng text binding, cấu hình output encoding, không coi error text là trusted HTML.
+**Analysis:** This can cause **stored XSS in the monitoring system** if messages hold untrusted data. Render with text binding, configure output encoding, and never treat error text as trusted HTML.
 
-### J — Dashboard metrics bùng nổ series
+### J — Dashboard metrics suffer series explosion
 
-Developer đặt raw SQL query text hoặc `req.path` vào metric labels. Khi traffic tăng, monitoring database bị đầy series.
+A developer puts raw SQL query text or `req.path` into metric labels. Under heavy traffic, the monitoring database fills up with series.
 
-**Phân tích:** Metrics cần bounded dimensions từ code/route templates. Query template IDs, service và error groups nên có registry/cardinality budget. Chuyển raw details sang logs có retention/redaction khi thật sự cần.
+**Analysis:** Metrics require bounded dimensions from code/route templates. Query template IDs, services, and error groups need a registry/cardinality budget. Move raw details to retention/redaction-controlled logs when genuinely required.
 
-### K — Một lỗi bị đếm ba lần
+### K — One error is counted three times
 
-Driver wrapper, repository và controller đều increment `db_query_errors_total` cho cùng một execution; detector báo error ratio vượt 100%.
+The driver wrapper, repository, and controller all increment `db_query_errors_total` for one execution; the detector reports an error ratio over 100%.
 
-**Phân tích:** Định nghĩa ownership metric “mỗi DB query attempt đếm một lần”; layers cao hơn có thể ghi error event riêng với tên khác hoặc link trace, không double count. Test numerator/denominator bằng fixtures.
+**Analysis:** Define metric ownership as “counted once per DB query attempt”; upper layers can emit distinct error events or trace links without double-counting. Test numerator/denominator parity with fixtures.
 
-### L — Người dùng gửi đoạn SQL để tìm trong bài học
+### L — User submits SQL snippet to search lessons
 
-Một học viên tìm tài liệu có text `SELECT ... FROM ...`. WAF coi đó là tấn công nhưng database query dùng bound parameters và trả đúng kết quả.
+A student searches for documentation containing `SELECT ... FROM ...`. The WAF flags it as an attack, yet the database query uses bound parameters and returns valid results.
 
-**Phân tích:** Text học thuật có thể chứa SQL syntax hợp lệ làm **dữ liệu**. Không chặn chỉ vì từ khóa; dựa vào source-to-sink semantics, parameterization và DB shape. Tune WAF signal để giảm false positives.
+**Analysis:** Academic prose can legally carry SQL syntax as **data**. Do not block solely on keywords; rely on source-to-sink semantics, parameterization, and DB shape. Tune WAF signals to reduce false positives.
 
-### M — Pg_stat_statements không ghi nhận lỗi parser
+### M — `pg_stat_statements` misses parser errors
 
-Application logs có `42601`, nhưng `pg_stat_statements` không hiển thị statement đó.
+Application logs show `42601`, yet `pg_stat_statements` shows no matching statement.
 
-**Phân tích:** Không mâu thuẫn. Query có thể bị từ chối trước khi được thống kê. Dùng app driver error metadata và DB logs có kiểm soát; không kết luận logs sai khi extension thiếu entry.
+**Analysis:** No contradiction. Queries can be rejected before statistics tracking. Use app driver error metadata and controlled DB logs; do not assume logs are wrong when the extension lacks an entry.
 
-### N — Shared DB login làm mất actor identity
+### N — Shared DB login hides actor identity
 
-DB log chỉ thấy `app_runtime` cho tất cả requests. Analyst gán mọi errors của login ấy cho một tài khoản người dùng bất kỳ.
+DB logs show only `app_runtime` for all requests. An analyst attributes every error on that login to an arbitrary user account.
 
-**Phân tích:** DB login không tự là HTTP principal. Kết hợp trusted app traces, principal/tenant context và request IDs; đánh dấu mức bất định khi correlation thiếu. Không dùng client-controlled `X-User-Id` làm chứng cứ.
+**Analysis:** A DB login is not an HTTP principal. Combine trusted app traces, principal/tenant context, and request IDs; flag uncertainty when correlation is missing. Never treat client-controlled `X-User-Id` as proof.
 
-### O — Query sau queue job không còn HTTP trace
+### O — Query after queue job loses HTTP trace
 
-Một worker thực thi event hàng giờ sau khi producer nhận HTTP request. SQL syntax error ở worker không có request span ban đầu.
+A worker executes an event hours after the producer received the HTTP request. A SQL syntax error in the worker lacks the original request span.
 
-**Phân tích:** Message cần correlation ID, producer identity và event/version metadata. Dùng trace links theo hạ tầng hỗ trợ, nhưng không giả định HTTP auth còn hiệu lực; consumer phải xác thực và kiểm tra quyền của operation.
+**Analysis:** Messages need correlation IDs, producer identity, and event/version metadata. Use trace links if infrastructure supports them, without assuming HTTP auth remains valid; the consumer must authenticate and authorize the operation.
 
-### P — Lỗi tăng khi DB failover
+### P — Errors spike during DB failover
 
-Sau failover, service gặp connection errors, timeouts và một số resolution errors, cùng với retry storm.
+After failover, the service hits connection errors, timeouts, and some resolution errors alongside a retry storm.
 
-**Phân tích:** Phân loại hạ tầng vs syntax riêng, theo dõi DB health, pool reconnect và schema routing. Không sửa bằng cách bỏ transaction/auth checks hoặc cấp quyền rộng hơn.
+**Analysis:** Separate infrastructure vs syntax classification, monitoring DB health, pool reconnects, and schema routing. Never fix by skipping transaction/auth checks or widening permissions.
 
-### Q — SQL syntax log không chứa raw payload, analyst yêu cầu bật toàn bộ
+### Q — SQL syntax logs omit raw payloads; analyst asks to enable full capture
 
-Một syntax alert liên quan khách hàng. Analyst muốn bật toàn bộ bound parameter logging cho mọi production request.
+A syntax alert involves a customer. An analyst wants full bound-parameter logging enabled for all production requests.
 
-**Phân tích:** Trước tiên dùng query template ID, SQLSTATE, trace, rollout metadata và code review. Nếu cần evidence chi tiết hơn, phải **thu thập tối thiểu có phê duyệt**, giới hạn thời gian/quyền, không gửi secrets vào logs công khai.
+**Analysis:** Start with query template ID, SQLSTATE, trace, rollout metadata, and code review. If deeper evidence is needed, use **approved minimal collection** with strict time/access limits, never sending secrets into broad logs.
 
-### R — Stored procedure dùng dynamic SQL
+### R — Stored procedure uses dynamic SQL
 
-API chỉ gọi một fixed `CALL` nhưng DB routine tự nối filter hoặc table name từ dữ liệu đến từ upstream.
+The API invokes only a fixed `CALL`, yet the DB routine concatenates filters or table names from upstream data.
 
-**Phân tích:** Query ID ở application có thể không phản ánh inner SQL. Review dynamic SQL trong routine, definer rights, search path và nested query coverage; giữ allowlist identifiers và bind values trong DB code.
+**Analysis:** App-level query IDs may obscure inner SQL. Review dynamic SQL inside routines, definer rights, search paths, and nested query coverage; enforce identifier allowlists and bound values inside DB code.
 
-### S — Error rate giảm sau khi tắt monitoring
+### S — Error rate drops after disabling monitoring
 
-Khi tắt DB query logs, dashboard không còn báo syntax errors. Team kết luận đã vá injection.
+After turning off DB query logs, the dashboard reports zero syntax errors. The team concludes injection is patched.
 
-**Phân tích:** **Thiếu dữ liệu quan sát không chứng minh nguy cơ biến mất.** Kiểm tra alert pipeline health, test query/error counters và xác minh remediation code trực tiếp. Sửa lỗi không được đo bằng việc che detector.
+**Analysis:** **Lack of observation data does not prove the risk vanished.** Check alert pipeline health, query/error counter tests, and inspect remediation code directly. Fixes are never measured by blinding detectors.
 
-### T — Sự cố chỉ xảy ra trong export của tenant khác
+### T — Issue occurs only in cross-tenant export
 
-Một báo cáo trả dữ liệu tenant B cho user tenant A mà không có SQL parser error hoặc query-shape drift.
+A report returns tenant B's data to a tenant A user with zero SQL parser errors or query-shape drift.
 
-**Phân tích:** Đây là **authorization/cross-tenant security issue** có thể độc lập SQL injection. Điều tra data scope và DB grants, bảo vệ bằng object authorization/RLS khi phù hợp. SQL syntax monitoring chỉ là **một lớp** và không thay access-control observability.
+**Analysis:** This is an **authorization/cross-tenant security issue**, potentially independent of SQL injection. Investigate data scope and DB grants, enforcing object authorization/RLS as appropriate. SQL syntax monitoring is only **one layer** and does not replace access-control observability.
 
-## 35. Checklist triển khai và code review
+## 35. Implementation and code review checklist
 
-### Coverage và taxonomy
+### Coverage and taxonomy
 
-1. Có liệt kê tất cả SQL sinks: HTTP services, GraphQL resolvers, queue workers, batch jobs, stored procedures và admin tools không?
-2. Có tách `syntax`, `resolution`, `data_validation`, `privilege`, `constraint`, `canceled` và `transient` không?
-3. Error classifier có dùng structured SQLSTATE/vendor number, không regex raw error message không?
-4. Có phân biệt cú pháp sai với câu SQL hợp lệ nhưng **sai authorization/business meaning** không?
-5. Có kiểm tra driver/DB version và exception wrapping trong ứng dụng thực không?
-6. Có coverage cho **parse errors** ngoài các statistics của queries đã execute không?
-7. Stored procedures/functions có dynamic SQL được review và có telemetry đủ để điều tra không?
+1. Are all SQL sinks inventoried: HTTP services, GraphQL resolvers, queue workers, batch jobs, stored procedures, and admin tools?
+2. Are `syntax`, `resolution`, `data_validation`, `privilege`, `constraint`, `canceled`, and `transient` separated?
+3. Does the error classifier use structured SQLSTATE/vendor numbers rather than regexes on raw error messages?
+4. Are invalid syntax errors distinguished from syntactically valid queries that **violate authorization/business semantics**?
+5. Are driver/DB versions and exception wrapping checked in the real application?
+6. Is there coverage for **parse errors** beyond statistics of executed queries?
+7. Are stored procedures/functions with dynamic SQL reviewed and covered with sufficient telemetry for investigation?
 
-### Query structure và quyền
+### Query structure and privileges
 
-8. SQL values có bound parameters, không raw string concatenation không?
-9. Dynamic identifiers/order fields có allowlist mapping/identifier-safe APIs không?
-10. Query template IDs có được code định nghĩa và review, không lấy từ raw request không?
-11. Runtime database role có least privilege, không dùng owner/superuser/migration pool không?
-12. DB routines/`SECURITY DEFINER`/views/search path có quyền gián tiếp được review không?
-13. Object-level authorization và tenant context có được kiểm tra, không dựa riêng vào query success không?
-14. Có giám sát permission denials/rows affected/cross-tenant anomalies ngoài syntax errors không?
+8. Do SQL values use bound parameters rather than raw string concatenation?
+9. Do dynamic identifiers/order fields use allowlist mapping or identifier-safe APIs?
+10. Are query template IDs code-defined and reviewed, never taken from raw requests?
+11. Does the runtime database role use least privilege rather than owner/superuser/migration pools?
+12. Are DB routines/`SECURITY DEFINER`/views/search paths with indirect privileges reviewed?
+13. Are object-level authorization and tenant context enforced rather than relying on query success?
+14. Are permission denials/rows affected/cross-tenant anomalies monitored alongside syntax errors?
 
-### Telemetry schema và privacy
+### Telemetry schema and privacy
 
-15. Có metrics attempt/success/error với unit và cardinality rõ không?
-16. Numerator/denominator có dùng cùng DB/service/operation/time window không?
-17. Có tránh double count khi lỗi bị wrap qua nhiều layers không?
-18. Có registry/limit cho `operation`, route group và `queryTemplateId` không?
-19. Có cấm raw SQL, params, tokens, full request bodies và arbitrary tenant IDs làm metric labels không?
-20. Logs có giữ structured error code, template ID, deployment và trace correlation không?
-21. Có tránh log `error.message`/`exc.params`/raw SQL ở production mặc định không?
-22. DB server logging có được review theo privacy, performance và retention policy không?
-23. APM/ORM auto-instrumentation có được cấu hình để không thu SQL parameters/secrets không?
-24. Log viewers có HTML text encoding, không `innerHTML` cho untrusted error text không?
-25. Logs/traces có RBAC, TTL, redaction, audit truy cập và quy trình export evidence không?
+15. Do attempt/success/error metrics have explicit units and bounded cardinality?
+16. Do numerators and denominators share the same DB/service/operation/time window?
+17. Is double-counting avoided when errors are caught across multiple layers?
+18. Is there a registry/limit for `operation`, route group, and `queryTemplateId`?
+19. Are raw SQL, params, tokens, full request bodies, and arbitrary tenant IDs barred from metric labels?
+20. Do logs retain structured error codes, template IDs, deployment info, and trace correlation?
+21. Are `error.message`/`exc.params`/raw SQL excluded from default production logs?
+22. Is DB server logging reviewed against privacy, performance, and retention policies?
+23. Is APM/ORM auto-instrumentation configured not to capture SQL parameters/secrets?
+24. Do log viewers use HTML text encoding rather than `innerHTML` on untrusted error text?
+25. Do logs/traces enforce RBAC, TTL, redaction, access auditing, and evidence export procedures?
 
-### Detection và phản ứng
+### Detection and response
 
-26. Có baseline theo operation/workload, deployment version và thời gian không?
-27. Alert có minimum count, error rate, baseline và impact dimension phù hợp không?
-28. Có xác định mức ưu tiên cho privilege anomaly/forbidden operation ngay cả khi error count ít không?
-29. Có correlate validation errors, query-shape drift, auth failures và DB role context không?
-30. Có cảnh báo telemetry loss, collector outage và missing denominator không?
-31. Có rate-limit/dedupe logs để tránh monitoring-induced DoS không?
-32. Có suppression có owner/reason/expiry thay vì disable alert vô thời hạn không?
-33. Alert có routing/owner/runbook và quy trình phân biệt bug vs suspected injection không?
-34. Có tránh automatic IP/account ban chỉ dựa vào SQL syntax errors không?
-35. Khi nghi SQLi, có review source-to-sink, quyền DB, dữ liệu bị ảnh hưởng và fix nguyên nhân không?
-36. Có incident response và evidence handling riêng nếu phát hiện cross-tenant access/data leak không?
+26. Are baselines broken down by operation/workload, deployment version, and time?
+27. Do alerts incorporate minimum counts, error rates, baselines, and data-impact dimensions?
+28. Are privilege anomalies/forbidden operations prioritized even at low error counts?
+29. Are validation errors, query-shape drift, auth failures, and DB role context correlated?
+30. Are telemetry loss, collector outages, and missing denominators alerted on?
+31. Are logs rate-limited/deduplicated to avoid monitoring-induced DoS?
+32. Do suppressions carry owner/reason/expiry rather than disabling alerts indefinitely?
+33. Do alerts include routing/owner/runbook and a workflow separating bugs from suspected injection?
+34. Are automatic IP/account bans based solely on SQL syntax errors avoided?
+35. When SQLi is suspected, are source-to-sink paths, DB grants, affected data, and root-cause fixes reviewed?
+36. Are dedicated incident response and evidence-handling workflows ready for cross-tenant access/data leaks?
 
-### Testing và bảo trì
+### Testing and maintenance
 
-37. Unit tests có test classifier cho `42601`, `42P01`, `42501`, `22P02` và unknown codes không?
-38. Có test wrapper không ghi SQL/parameters/raw error message trong telemetry không?
-39. Có dùng static malformed query trong isolated DB để xác nhận driver SQLSTATE không?
-40. Có test bound values chứa dấu nháy/ký tự SQL vẫn là data, không đổi statement shape không?
-41. Có test ratio/counts, low traffic, baseline shift và privilege/drift correlation không?
-42. Có test metric cardinality guard, trace sampling và double-count prevention không?
-43. Có test DB error log/pg_stat_statements gaps và crawler/parser phiên bản thật không?
-44. Có test release mới/ORM upgrade và schema migration như nguồn false positives không?
-45. Có kiểm tra producer/consumer đường queue và async trace correlation không?
-46. Có kiểm tra user/tenant authorization trong test state cuối thay vì dựa vào syntax errors không?
-47. Có kiểm tra **privacy của exporter/collector/log viewer** end-to-end không?
-48. Khi DB/driver/ORM/APM nâng version, có chạy lại regression tests và review mappings không?
-49. Có phân biệt rõ quan sát, nghi vấn, xác nhận và tác động trong incident report không?
-50. Có ghi lại kết quả remediation và cập nhật detection rules không bỏ coverage không?
+37. Do unit tests cover classifiers for `42601`, `42P01`, `42501`, `22P02`, and unknown codes?
+38. Is the wrapper tested not to log SQL/parameters/raw error messages in telemetry?
+39. Is static malformed SQL run against an isolated DB to confirm driver SQLSTATE?
+40. Are bound values with quotes/SQL characters tested to remain data without changing statement shape?
+41. Are ratio/counts, low traffic, baseline shifts, and privilege/drift correlation tested?
+42. Are metric cardinality guards, trace sampling, and double-count prevention tested?
+43. Are DB error log/`pg_stat_statements` gaps and real parser/crawler versions tested?
+44. Are new releases/ORM upgrades and schema migrations tested as false-positive sources?
+45. Are queue producer/consumer paths and async trace correlation verified?
+46. Is user/tenant authorization verified in final-state tests rather than inferred from syntax errors?
+47. Is **exporter/collector/log-viewer privacy** tested end-to-end?
+48. When upgrading DB/driver/ORM/APM versions, are regression tests rerun and mappings reviewed?
+49. Do incident reports clearly separate observations, suspicions, confirmations, and impact?
+50. Are remediation results recorded and detection rules updated without losing coverage?
 
-## 36. Tổng kết
+## 36. Summary
 
-**SQL syntax anomaly monitoring** là một công cụ phát hiện **câu SQL không khớp kỳ vọng** thông qua structured DB errors, query template IDs, normalized shapes, privilege/context anomalies và các tín hiệu ứng dụng liên quan. Nó đặc biệt hữu ích để phát hiện **sự thay đổi đột ngột, đường raw SQL bị bỏ sót hoặc lỗi sau deployment**, nhưng không phải detector hoàn chỉnh cho SQL injection.
+**SQL syntax anomaly monitoring** detects **unexpected SQL statements** using structured DB errors, query template IDs, normalized shapes, privilege/context anomalies, and related application signals. It is especially valuable for catching **sudden regressions, overlooked raw SQL paths, or post-deployment bugs**, though it is not a complete SQL injection detector.
 
-Các nguyên tắc:
+Core principles:
 
-1. **Đọc đúng mã lỗi:** `42601` là PostgreSQL syntax error; các lỗi object resolution, privilege, data representation và DB connectivity cần phân loại riêng. Vendors có error codes khác nhau.
-2. **Giữ SQL source/data tách biệt:** parameterize values, allowlist SQL identifiers, validate quyền và giảm DB privileges. Monitoring không thay biện pháp phòng vệ tại sink.
-3. **Quan sát query shape có ngữ cảnh:** app-owned template ID, trace correlation, deploy/schema change timeline và DB query statistics là các nguồn bổ trợ, không phải bằng chứng tuyệt đối.
-4. **Bảo vệ dữ liệu trong telemetry:** không log raw SQL/parameters và error messages chứa PII theo mặc định; sử dụng structured events và metric labels bounded.
-5. **Alert theo rate, volume, baseline và đa tín hiệu:** tránh suy tấn công từ một lỗi parser, nhưng không bỏ qua privilege anomalies hay dữ liệu ngoài quyền chỉ vì syntax error rate thấp.
-6. **Giải quyết vùng mù:** parse errors có thể không nằm trong query statistics, stored procedures có SQL nội bộ, shared DB login không tự biểu diễn user identity, sampling có thể bỏ traces.
-7. **Triage và xác minh tác động:** dựa trên source-to-sink review, quyền DB, state thực và regression tests trong môi trường cô lập.
+1. **Read error codes accurately:** `42601` is a PostgreSQL syntax error; object resolution, privilege, data representation, and DB connectivity errors require separate categories. Error codes vary by vendor.
+2. **Keep SQL source and data separate:** parameterize values, allowlist SQL identifiers, validate permissions, and restrict DB privileges. Monitoring does not replace sink-level prevention.
+3. **Observe query shapes in context:** app-owned template IDs, trace correlation, deploy/schema-change timelines, and DB query statistics are complementary inputs, not absolute proof.
+4. **Protect telemetry data:** never log raw SQL/parameters or PII-laden error messages by default; use structured events and bounded metric labels.
+5. **Alert on rate, volume, baselines, and multi-signal context:** avoid inferring attacks from a single parser error, yet never ignore privilege anomalies or unauthorized access just because syntax error rates are low.
+6. **Address blind spots:** parse errors may bypass query stats, stored procedures can hide inner SQL, shared DB logins obscure user identities, and sampling can drop traces.
+7. **Triage and verify impact:** rely on source-to-sink reviews, DB privileges, actual state, and regression tests in isolated environments.
 
-**Ghi nhớ:** *Câu SQL sai cú pháp là một tín hiệu, không phải bản án; câu SQL đúng cú pháp cũng không phải bằng chứng an toàn.* Phòng vệ injection bền vững kết hợp **query construction an toàn, authorization, least privilege, monitoring có ngữ cảnh và quy trình phản ứng dựa trên bằng chứng**.
+**Remember:** *Syntactically invalid SQL is a signal, not a verdict; syntactically valid SQL is not proof of safety.* Durable injection defense combines **safe query construction, authorization, least privilege, context-aware monitoring, and evidence-based response processes**.

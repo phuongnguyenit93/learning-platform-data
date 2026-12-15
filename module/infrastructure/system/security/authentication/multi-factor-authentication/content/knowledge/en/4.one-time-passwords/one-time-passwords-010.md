@@ -1,169 +1,169 @@
-# Tiêu thụ OTP một lần bằng thao tác nguyên tử khi có xác minh đồng thời
+# Atomic Single-Use OTP Consumption Under Concurrent Verification
 
-## 1. Tình huống: một mã đúng, hai yêu cầu cùng thành công?
+## 1. Scenario: One Valid Code, Two Requests Both Succeed?
 
-Người dùng nhập một mã dùng một lần (One-Time Password — **OTP**) để hoàn tất đăng nhập. Hầu như cùng lúc, hệ thống nhận **hai yêu cầu xác minh có cùng mã**: người dùng có thể nhấn nút hai lần, trình duyệt gửi lại request do mất mạng, hoặc có hai bên đang cố sử dụng cùng bằng chứng. Cả hai yêu cầu đến hai máy chủ ứng dụng khác nhau.
+A user enters a one-time password (**OTP**) to complete login. Almost simultaneously, the system receives **two verification requests carrying the same code**: the user may have double-clicked, the browser retried on a network hiccup, or two parties are attempting to spend the same proof. Both requests hit two different application servers.
 
-Nếu mỗi máy chủ đều thực hiện tuần tự các bước *đọc trạng thái “chưa dùng” → so khớp OTP → đánh dấu “đã dùng”*, cả hai có thể nhìn thấy trạng thái ban đầu và cùng trả về **thành công**. Mã tuy được gọi là “one-time” nhưng thực tế đã được chấp nhận hai lần.
+If each server sequentially performs *read state “unused” → match OTP → mark “used”*, both can read the initial state and both return **success**. Although the code is called “one-time”, it was actually accepted twice.
 
-Để ngăn tình trạng này, hệ thống cần **tiêu thụ OTP bằng một thao tác nguyên tử**: quyết định “mã hợp lệ và còn quyền sử dụng” phải được gắn với việc thay đổi trạng thái “đã tiêu thụ”, sao cho các yêu cầu cạnh tranh không thể cùng thắng.
+To prevent this, the system must **consume the OTP via an atomic operation**: deciding “the code is valid and still usable” must be coupled with transitioning to the “consumed” state so competing requests cannot both win.
 
-Bài học thuộc chương **Mã dùng một lần** của module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung ở mức **kiến trúc bảo mật tổng quát**, không gắn với một ngôn ngữ lập trình, hệ quản trị dữ liệu hoặc nhà cung cấp nào.
+This lesson belongs to the **One-Time Passwords** chapter of module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to **understand the nature of multi-factor authentication and related factors**. The content operates at the level of **general security architecture**, unbound to any specific programming language, database engine, or vendor.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **OTP còn hiệu lực** chưa đồng nghĩa **OTP chưa từng được dùng**.
-2. Phân biệt lỗi **race condition / time-of-check-to-time-of-use (TOCTOU)** với hành vi dùng mã sai hoặc hết hạn.
-3. Thiết kế điều kiện **tối đa một lần xác minh thành công** ngay cả khi có nhiều yêu cầu đồng thời, nhiều máy chủ và retry.
-4. Chọn cơ chế nguyên tử phù hợp: **giao dịch và khóa bản ghi**, **cập nhật có điều kiện (compare-and-set)** hoặc **ràng buộc duy nhất**.
-5. Điều chỉnh cách lưu trạng thái cho **OTP phát hành theo yêu cầu**, **TOTP**, **HOTP** và **recovery code**.
-6. Kiểm tra lỗi cạnh tranh, lỗi mạng, lỗi lưu trữ và các đường phát lại trước khi đưa vào vận hành.
+1. Explain why an **unexpired OTP** does not mean an **unused OTP**.
+2. Distinguish **race condition / time-of-check-to-time-of-use (TOCTOU)** bugs from invalid or expired codes.
+3. Design an **at-most-once successful verification** guarantee even under concurrent requests, multiple servers, and retries.
+4. Choose suitable atomic mechanisms: **transactions with row locks**, **conditional updates (compare-and-set)**, or **unique constraints**.
+5. Adapt state storage for **on-demand issued OTPs**, **TOTP**, **HOTP**, and **recovery codes**.
+6. Test concurrency bugs, network failures, storage failures, and replay paths prior to production rollout.
 
-> **Quy tắc cốt lõi:** Một OTP **không được chấp nhận thành công lần thứ hai trong khoảng hiệu lực áp dụng**, kể cả khi hai request đến cùng lúc. Việc kiểm tra đúng mã và **ghi nhận tiêu thụ** phải tạo thành một quyết định đáng tin cậy.
+> **Core rule:** An OTP **must never be accepted a second time within its applicable validity interval**, even if two requests arrive at the exact same instant. Checking code validity and **recording consumption** must form one reliable decision.
 
-## 2. “Một lần” phải được định nghĩa bằng một điều kiện bất biến
+## 2. “One-Time” Must Be Defined as an Invariant
 
-Với một mã hoặc bằng chứng `c` gắn với authenticator hoặc thử thách `a`, có thể diễn đạt yêu cầu như sau:
+For a code or proof `c` tied to an authenticator or challenge `a`, the requirement can be expressed as:
 
 \[
 \operatorname{SuccessfulValidations}(a,c,\text{validity interval}) \leq 1
 \]
 
-Nghĩa là **trong phạm vi mà hệ thống coi mã là cùng một OTP**, nhiều yêu cầu đến đâu cũng chỉ có **tối đa một** yêu cầu được cấp kết quả xác minh thành công. Một request không thành công có thể do:
+This means **within the scope where the system considers the code the same OTP**, no matter how many requests arrive, **at most one** request can receive a successful verification result. A request may fail because:
 
-- Mã không đúng hoặc không tương ứng với authenticator.
-- Mã đã hết hạn hoặc không nằm trong cửa sổ hợp lệ.
-- Mã đúng nhưng **đã được tiêu thụ** bởi một yêu cầu khác.
-- Challenge đã bị hủy, thay thế, dùng cho mục đích khác hoặc không gắn với đúng phiên.
-- Số lần thử đã vượt ngưỡng hoặc hệ thống không thể xác minh an toàn.
+- The code is wrong or does not match the authenticator.
+- The code expired or falls outside the valid window.
+- The code is right yet **already consumed** by another request.
+- The challenge was canceled, superseded, meant for another purpose, or not bound to the right session.
+- Attempt limits were exceeded or the system cannot verify safely.
 
-**Đúng mã + chưa hết hạn là chưa đủ.** Hệ thống còn phải kiểm tra và bảo vệ trạng thái **chưa tiêu thụ**.
+**Valid code + unexpired is not enough.** The system must also verify and protect the **unconsumed** state.
 
-### 2.1. Phân biệt mã, lần thử và phiên đăng nhập
+### 2.1. Distinguishing Codes, Attempts, and Login Sessions
 
-| Đối tượng | Chức năng | Ví dụ | Điều cần quản lý |
+| Object | Function | Example | What Must Be Managed |
 | --- | --- | --- | --- |
-| **OTP** | Bằng chứng xác minh trong một khoảng hoặc lần yêu cầu | Mã TOTP sáu chữ số, mã gửi SMS | Đúng, còn hạn, chưa dùng, chống đoán |
-| **Challenge / login attempt** | Một yêu cầu xác thực cụ thể | Lần đăng nhập số 123 | Tài khoản, mục đích, thời hạn, trạng thái |
-| **Authenticator** | Phương tiện gắn với tài khoản | Token HOTP, ứng dụng TOTP | Seed/khóa, định danh, bộ đếm/trạng thái |
-| **Session/token** | Quyền truy cập sau xác thực | Cookie phiên, access token | Cấp sau khi đủ yếu tố, hết hạn, quyền, thu hồi |
+| **OTP** | Verification proof within an interval or request | 6-digit TOTP code, SMS code | Valid, unexpired, unused, anti-guessing |
+| **Challenge / login attempt** | One specific authentication attempt | Login attempt #123 | Account, purpose, expiration, state |
+| **Authenticator** | Factor bound to an account | HOTP token, TOTP app | Seed/key, ID, counter/state |
+| **Session/token** | Post-authentication access authority | Session cookie, access token | Issued after sufficient factors, expiry, scope, revocation |
 
-Một **session** có thể được sử dụng nhiều lần theo thiết kế. Không được nhầm việc dùng lặp lại cookie phiên hợp lệ với việc **OTP được xác minh thành công hai lần**. Ngược lại, việc hệ thống đã cấp một phiên không cho phép tái sử dụng OTP để cấp thêm phiên không được phép.
+A **session** is meant to be used multiple times by design. Do not confuse reusing a valid session cookie with **verifying an OTP successfully twice**. Conversely, having issued one session does not allow reusing an OTP to mint extra unauthorized sessions.
 
-### 2.2. Nguyên tử là gì?
+### 2.2. What Is Atomicity?
 
-Một thao tác **nguyên tử (atomic)** có hiệu lực như một quyết định không thể bị chen ngang đối với trạng thái cần bảo vệ: hai request không thể đồng thời chuyển **cùng một OTP** từ `UNUSED` sang `USED` và cả hai đều được công nhận.
+An **atomic** operation acts like an indivisible decision over protected state: two requests cannot concurrently transition **the same OTP** from `UNUSED` to `USED` and both succeed.
 
-Nguyên tử **không có nghĩa** toàn bộ hệ thống phải xử lý lần lượt mọi OTP. Những người dùng độc lập có thể xác minh song song; chỉ trạng thái liên quan đến **cùng OTP / authenticator / challenge** cần được phối hợp đúng.
+Atomicity **does not mean** the whole system must serialize every user's OTP one by one. Independent users can verify in parallel; only state tied to **the same OTP / authenticator / challenge** requires proper coordination.
 
-Một cách hình dung:
+Conceptually:
 
 ```text
-ISSUED hoặc ELIGIBLE
+ISSUED or ELIGIBLE
          |
-         | kiểm tra đúng mã + còn hạn + chưa dùng
-         | và ghi nhận sử dụng trong một quyết định nguyên tử
+         | verify valid code + unexpired + unused
+         | and record usage in one atomic decision
          v
        CONSUMED
          |
-         +--> Các yêu cầu sau: REJECT / ALREADY_USED
+         +--> Subsequent requests: REJECT / ALREADY_USED
 
-Ngoài ra:
+Also:
 ISSUED --> EXPIRED / REVOKED / BLOCKED
 ```
 
-Các trạng thái là **mô hình logic**. TOTP không nhất thiết có bản ghi `ISSUED` cho mỗi mã; phần triển khai sẽ khác ở mục 7.
+These states form a **logical model**. TOTP does not necessarily pre-create an `ISSUED` record for every code; implementation details differ in Section 7.
 
-## 3. Race condition xuất hiện như thế nào?
+## 3. How Do Race Conditions Occur?
 
-Xét một thiết kế sai:
+Consider a flawed design:
 
 ```text
-nếu mã_hợp_lệ và trạng_thái_otp == "chưa dùng":
-    tạo_phiên_đăng_nhập()
-    trạng_thái_otp = "đã dùng"
-    trả_về_thành_công
+if code_valid and otp_status == "unused":
+    create_login_session()
+    otp_status = "used"
+    return_success
 ```
 
-Đoạn trên là **giả mã mô tả lỗi**, không phải mẫu triển khai được phép dùng. Hai request có thể cùng đọc `chưa dùng` trước khi request nào kịp ghi `đã dùng`.
+This is **bug-illustrating pseudocode**, never an acceptable implementation pattern. Two requests can both read `unused` before either writes `used`.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A / Server A
     participant B as Request B / Server B
-    participant DB as Kho trạng thái OTP
-    A->>DB: Đọc mã: chưa dùng
-    B->>DB: Đọc mã: chưa dùng
+    participant DB as OTP State Store
+    A->>DB: Read code: unused
+    B->>DB: Read code: unused
     DB-->>A: UNUSED
     DB-->>B: UNUSED
-    A->>A: Mã đúng; quyết định SUCCESS
-    B->>B: Mã đúng; quyết định SUCCESS
-    A->>DB: Ghi USED
-    B->>DB: Ghi USED
-    Note over A,B: LỖI: cùng mã được chấp nhận 2 lần
+    A->>A: Code valid; decide SUCCESS
+    B->>B: Code valid; decide SUCCESS
+    A->>DB: Write USED
+    B->>DB: Write USED
+    Note over A,B: BUG: same code accepted twice
 ```
 
-Đây là **TOCTOU**: trạng thái được kiểm tra ở thời điểm T1, nhưng điều kiện có thể đã thay đổi trước khi hành động diễn ra ở T2. Vấn đề không biến mất chỉ vì từng lệnh đọc hoặc ghi riêng lẻ là nhanh.
+This is **TOCTOU**: state is checked at time T1, yet conditions can change before the action executes at T2. The bug does not vanish just because individual reads or writes are fast.
 
-### 3.1. Vì sao khóa trong bộ nhớ ứng dụng không đủ?
+### 3.1. Why Are In-Memory Application Locks Insufficient?
 
-Một mutex trong một tiến trình có thể tránh hai request cùng lúc **trên chính tiến trình đó**. Nhưng nếu ứng dụng có nhiều workers, nhiều containers, nhiều vùng địa lý hoặc autoscaling, mỗi nơi có mutex riêng. Hai request đi qua hai máy khác nhau vẫn có thể cùng thắng.
+An in-process mutex can stop two concurrent requests **inside that exact process**. However, when an application runs multiple workers, containers, regions, or autoscaling, each has its own mutex. Two requests hitting two different instances can still both win.
 
-Cần **cùng một cơ chế phối hợp trạng thái đáng tin cậy** cho mọi verifier có quyền chấp nhận OTP đó, chẳng hạn một giao dịch trong cơ sở dữ liệu nhất quán hoặc một phép ghi có điều kiện trên kho lưu trữ phù hợp.
+You need **one reliable state-coordination mechanism** shared by every verifier authorized to accept that OTP, such as a consistent database transaction or a conditional write on an appropriate state store.
 
-### 3.2. “Chỉ xóa OTP sau khi cấp session” cũng không đủ
+### 3.2. “Just Delete the OTP After Issuing the Session” Also Fails
 
-Thứ tự `tạo session → xóa OTP` nguy hiểm: session đã được cấp khi request khác vẫn có thể thấy mã chưa dùng. **Quyết định tiêu thụ phải được xác nhận bền vững trước khi coi xác minh OTP là thành công và cấp quyền truy cập.**
+Ordering `create session → delete OTP` is dangerous: the session is already issued while another request can still observe the code as unused. **The consumption decision must be durably committed before treating OTP verification as successful and granting access.**
 
-## 4. Kiến trúc tham chiếu: một nguồn trạng thái có thẩm quyền
+## 4. Reference Architecture: One Authoritative State Source
 
 ```mermaid
 flowchart LR
     C1["Client 1"] --> V1["Verifier A"]
     C2["Client 2"] --> V2["Verifier B"]
-    V1 --> DB[("Kho OTP / trạng thái tiêu thụ có thao tác nguyên tử")]
+    V1 --> DB[("OTP / consumption store with atomic operations")]
     V2 --> DB
-    DB --> WIN{"Một request thắng?"}
-    WIN -->|Có| S["Hoàn tất bước xác thực; có thể cấp phiên"]
-    WIN -->|Không| R["Từ chối mã đã dùng / điều kiện không còn đạt"]
+    DB --> WIN{"One request wins?"}
+    WIN -->|Yes| S["Complete auth step; may issue session"]
+    WIN -->|No| R["Reject used code / unmet condition"]
 ```
 
-Kiến trúc cần giữ những bất biến sau:
+The architecture must preserve these invariants:
 
-1. **Một nguồn quyết định:** mọi instance xác minh phải nhìn vào trạng thái dùng chung có thẩm quyền, không tự quyết dựa trên cache cũ.
-2. **Gắn ngữ cảnh:** challenge/OTP thuộc đúng tài khoản, authenticator, mục đích và phiên hoặc giao dịch cần xác minh.
-3. **Xác minh và tiêu thụ là một quyết định:** cùng thao tác hoặc cùng giao dịch bảo vệ điều kiện “chưa dùng”.
-4. **Thành công sau khi commit:** không cấp kết quả xác thực đã hoàn tất trước khi ghi tiêu thụ thành công.
-5. **Hết hạn và giới hạn thử:** một OTP đúng nhưng quá hạn hoặc vượt giới hạn thử vẫn không được dùng.
-6. **Thất bại an toàn:** nếu kho trạng thái không thể xác nhận, không được coi OTP là hợp lệ và bỏ qua kiểm tra để bảo toàn tính sẵn sàng.
+1. **Single decision source:** all verifier instances observe the shared authoritative state, never deciding from stale caches.
+2. **Context binding:** the challenge/OTP belongs to the right account, authenticator, purpose, and pending session or transaction.
+3. **Verify and consume as one decision:** the same operation or transaction guards the “unused” invariant.
+4. **Succeed only after commit:** never report completed authentication before consumption writes commit.
+5. **Expiration and attempt limits:** a valid but expired or rate-limited OTP still fails.
+6. **Fail closed:** if the state store cannot confirm status, never treat the OTP as valid or skip checks to preserve availability.
 
-Không cần dùng kho lưu tập trung cho mọi phần của hệ thống, nhưng **trạng thái tiêu thụ của cùng một authenticator/OTP phải được kiểm soát nhất quán**. Cơ chế chống replay chỉ mạnh bằng trạng thái mà verifier thực sự tin cậy.
+You do not need a single centralized store for the entire system, yet **the consumption state of a given authenticator/OTP must be consistently coordinated**. Replay protection is only as strong as the state the verifier truly trusts.
 
-## 5. Mẫu 1 — OTP phát hành theo yêu cầu: giao dịch và khóa bản ghi
+## 5. Pattern 1 — On-Demand Issued OTPs: Transactions and Row Locks
 
-Loại này gồm mã xác minh gửi qua SMS hoặc kênh khác, hoặc mã dùng một lần được cấp cho **một yêu cầu cụ thể**. Mỗi challenge được gắn định danh duy nhất, tài khoản, mục đích và thời hạn.
+This category covers codes sent over SMS or another channel, or one-time codes issued for **one specific request**. Each challenge carries a unique ID, account, purpose, and expiration.
 
-### 5.1. Dữ liệu tối thiểu
+### 5.1. Minimum Data Fields
 
-Một bản ghi khái niệm có thể chứa:
+A conceptual record may hold:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `challenge_id` | Định danh không đoán được của yêu cầu |
-| `account_id`, `factor_id` | Tài khoản và phương tiện xác minh đã đăng ký |
-| `purpose` | Đăng nhập, xác nhận thao tác hoặc recovery; không trộn lẫn |
-| `request_binding` | Liên kết với lần yêu cầu hoặc phiên đang chờ |
-| `code_tag` | Giá trị kiểm tra mã đã được bảo vệ, **không phải OTP dạng rõ** |
-| `expires_at` | Hạn cuối có thể xác minh |
-| `consumed_at` | Rỗng khi chưa tiêu thụ; có thời điểm khi đã dùng |
-| `failed_attempts`, `max_attempts` | Giới hạn đoán thử theo challenge, cộng các giới hạn toàn cục |
-| `revoked_at` | Trạng thái bị hủy hoặc thay thế, nếu hệ thống cần |
+| `challenge_id` | Unpredictable identifier for the request |
+| `account_id`, `factor_id` | Account and registered authenticator |
+| `purpose` | Login, action confirmation, or recovery; never mix |
+| `request_binding` | Binding to pending request or session |
+| `code_tag` | Protected code verifier value, **not plaintext OTP** |
+| `expires_at` | Final timestamp allowed for verification |
+| `consumed_at` | Null when unconsumed; timestamp once used |
+| `failed_attempts`, `max_attempts` | Per-challenge guessing limit, alongside global limits |
+| `revoked_at` | Canceled or superseded state, if needed |
 
-OTP ngắn như sáu chữ số có **entropy thấp**, nên không được coi một hash thông thường không có bí mật là cách lưu trữ an toàn trong mọi tình huống: nếu kho dữ liệu lộ, kẻ tấn công có thể thử hết không gian mã ngoại tuyến. Có thể dùng **HMAC với khóa máy chủ được bảo vệ** để tạo `code_tag` gắn với challenge; khóa này phải được quản lý, phân quyền và xoay vòng theo chính sách. Đây là **mẫu thiết kế**, không thay thế đánh giá lưu trữ credentials phù hợp với hệ thống thực.
+Short OTPs like six digits have **low entropy**, so an unkeyed plain hash is not safe storage in every scenario: if the store leaks, attackers can brute-force the whole code space offline. One can use **HMAC with a protected server key** to compute a `code_tag` bound to the challenge; that key must be managed, access-controlled, and rotated per policy. This is a **design pattern**, not a substitute for evaluating credential storage against the real system.
 
-### 5.2. Giao dịch tham chiếu với khóa dòng
+### 5.2. Reference Transaction with Row Locking
 
-Mẫu dưới đây mô tả một cơ sở dữ liệu có **row-level locking và transaction**. Tên lệnh SQL ở đây mang tính minh họa; cú pháp cụ thể thay đổi theo sản phẩm.
+The pattern below illustrates a database supporting **row-level locking and transactions**. SQL syntax here is illustrative; exact syntax varies by product.
 
 ```text
 BEGIN TRANSACTION
@@ -175,47 +175,47 @@ row = SELECT challenge_id, account_id, factor_id, purpose,
       WHERE challenge_id = :challenge_id
       FOR UPDATE
 
-IF row không tồn tại:
-    kết_thúc_thất_bại
+IF row does not exist:
+    finish_with_failure
 
-IF account/purpose/request_binding không khớp:
-    kết_thúc_thất_bại
+IF account/purpose/request_binding mismatch:
+    finish_with_failure
 
 IF consumed_at != NULL OR revoked_at != NULL:
-    kết_thúc_thất_bại
+    finish_with_failure
 
-IF thời_gian_hiện_tại >= expires_at OR failed_attempts >= max_attempts:
-    kết_thúc_thất_bại
+IF current_time >= expires_at OR failed_attempts >= max_attempts:
+    finish_with_failure
 
-expected_tag = HMAC(khoá_bí_mật_phía_server,
-                    định_danh_challenge || mã_người_dùng_nhập)
+expected_tag = HMAC(server_secret_key,
+                    challenge_id || user_submitted_code)
 
 IF NOT constant_time_equal(expected_tag, row.code_tag):
     UPDATE otp_challenges
     SET failed_attempts = failed_attempts + 1
     WHERE challenge_id = :challenge_id
     COMMIT
-    kết_thúc_thất_bại
+    finish_with_failure
 
 UPDATE otp_challenges
-SET consumed_at = thời_gian_hiện_tại
+SET consumed_at = current_time
 WHERE challenge_id = :challenge_id AND consumed_at IS NULL
 
-GHI NHẬN xác_minh_otp_thành_công (nếu có) trong cùng giao dịch
+RECORD otp_verification_success (if applicable) in same transaction
 COMMIT
 
-CHỈ SAU COMMIT THÀNH CÔNG:
-    hoàn_tất_trạng_thái_xác_thực_của_lần_đăng_nhập
-    có_thể_cấp_phiên_nếu_đủ_mọi_yếu_tố
+ONLY AFTER COMMIT SUCCEEDS:
+    finalize_login_attempt_auth_state
+    may_issue_session_if_all_factors_satisfied
 ```
 
-Các nhánh thất bại trong giả mã cần **kết thúc giao dịch đúng cách** (`ROLLBACK` hoặc `COMMIT` tùy có cập nhật bộ đếm hay không); mọi lỗi phải được xử lý mà không cấp phiên. Thao tác so sánh tag dùng cơ chế **so sánh hằng thời gian** thích hợp, không lộ thông báo cho biết phần nào của mã đúng.
+Failure branches in pseudocode must **terminate the transaction properly** (`ROLLBACK` or `COMMIT` depending on whether attempt counters updated); every failure exits without issuing a session. Tag comparison uses an appropriate **constant-time comparison**, without returning messages revealing which portion of a code matched.
 
-Do bản ghi được khóa **trong toàn bộ đoạn kiểm tra và cập nhật**, yêu cầu thứ hai muốn dùng cùng challenge phải chờ. Sau khi request thứ nhất commit, request còn lại nhìn thấy `consumed_at` đã có giá trị và bị từ chối. Không để transaction mở trong lúc gọi mạng, gửi SMS hoặc xử lý lâu: các công việc đó phải tách khỏi vùng khóa cần ngắn gọn.
+Because the row stays locked **throughout checking and updating**, a second request targeting the same challenge must wait. Once the first request commits, the second sees `consumed_at` populated and is rejected. Never hold transactions open across network calls, SMS sending, or slow work: keep locked sections brief and isolated.
 
-### 5.3. Cập nhật có điều kiện (*compare-and-set*)
+### 5.3. Conditional Update (*Compare-and-Set*)
 
-Một cách khác là **một câu lệnh ghi có điều kiện** đủ ràng buộc. Phác thảo theo cú pháp kiểu SQL:
+Another approach is a **single constrained conditional write**. Sketched in SQL-like syntax:
 
 ```sql
 UPDATE otp_challenges
@@ -232,144 +232,144 @@ WHERE challenge_id = :challenge_id
 RETURNING challenge_id;
 ```
 
-**Nếu cập nhật đúng một dòng**, request thắng quyền tiêu thụ; **nếu không cập nhật dòng nào**, không được cấp thành công. Hai request không thể cùng thay đổi bản ghi từ `NULL` sang một giá trị đã tiêu thụ khi cơ sở dữ liệu thực thi câu lệnh cập nhật đơn lẻ một cách nguyên tử và nhất quán.
+**If exactly one row updates**, the request wins consumption; **if zero rows update**, success is denied. Two requests cannot both flip a record from `NULL` to a consumed timestamp when the database executes single-statement writes atomically and consistently.
 
-Đây là **mẫu minh họa**, không phải lời đảm bảo về một hệ dữ liệu bất kỳ. Nó còn đòi hỏi:
+This is an **illustrative pattern**, not a blanket guarantee for arbitrary databases. It still requires:
 
-- `candidate_code_tag` được tính từ **đúng dữ liệu ngữ cảnh** bằng khóa bí mật mà verifier quản lý.
-- Giới hạn thử sai được cập nhật **nguyên tử** ở các nhánh mã sai; không cho phép đoán vô hạn chỉ vì câu lệnh xác minh trả 0 dòng.
-- Cơ sở dữ liệu cung cấp **ngữ nghĩa ghi có điều kiện thích hợp**; kết quả `RETURNING` hoặc số dòng ảnh hưởng phải được kiểm tra.
-- Nếu cần **so sánh hằng thời gian** nghiêm ngặt thay vì phép so sánh tag trong SQL, dùng mẫu giao dịch `SELECT ... FOR UPDATE` kết hợp so sánh ở verifier.
-- Không phát hành session cho tới khi write đã **commit chắc chắn**.
+- `candidate_code_tag` is computed from the **exact contextual data** using a verifier-managed secret key.
+- Failed attempt limits update **atomically** on wrong-code paths; never allow unlimited guesses merely because the statement returned 0 rows.
+- The database provides **proper conditional-write semantics**; `RETURNING` output or affected row counts must be checked.
+- If strict **constant-time comparison** is needed rather than SQL tag matching, use `SELECT ... FOR UPDATE` with verifier-side comparison.
+- Never issue a session until the write **cleanly commits**.
 
-### 5.4. Vì sao ràng buộc duy nhất không phải luôn là giải pháp duy nhất?
+### 5.4. Why a Unique Constraint Alone Is Not Always Enough
 
-Có thể lưu bảng `otp_consumptions` với khóa duy nhất trên `challenge_id`. Khi hai transaction cùng cố thêm `challenge_id`, chỉ một lần insert được commit; lần kia nhận lỗi trùng khóa. Đây là một thiết kế phù hợp **nếu tất cả đường xác minh đều phải đi qua insert đó trước khi cấp quyền**, và transaction xử lý lỗi/rollback đúng.
+One can maintain an `otp_consumptions` table with a unique key on `challenge_id`. When two transactions try inserting `challenge_id`, at most one insert commits while the other hits a duplicate-key error. This works well **if every verification path must pass that insert before granting access** and transactions handle errors/rollbacks properly.
 
-Tuy nhiên, chỉ thêm unique index mà **vẫn cấp session trước khi insert commit** thì không bảo vệ được quyền truy cập. Unique constraint bảo vệ **dữ liệu**, còn logic cấp phiên phải tuân theo kết quả của thao tác nguyên tử.
+However, adding a unique index while **still issuing sessions before the insert commits** fails to protect access. Unique constraints protect **data**, while session-issuing logic must obey the atomic operation's outcome.
 
-## 6. Mẫu 2 — OTP đã phát: khi mất phản hồi hoặc gặp retry
+## 6. Pattern 2 — Issued OTPs: Lost Responses and Retries
 
-Ngay cả khi hệ thống chỉ chấp nhận OTP một lần, người dùng có thể gặp trường hợp khó hiểu:
+Even when a system accepts OTPs strictly once, users can encounter a confusing situation:
 
-1. Request A xác minh OTP hợp lệ và ghi `CONSUMED` thành công.
-2. Mạng bị ngắt trước khi trình duyệt nhận phản hồi.
-3. Trình duyệt tự gửi lại Request A hoặc người dùng nhấn nút lần nữa.
-4. Request B bị từ chối vì mã đã dùng.
+1. Request A verifies a valid OTP and successfully commits `CONSUMED`.
+2. Network drops before the browser receives the response.
+3. The browser retries Request A or the user clicks submit again.
+4. Request B is rejected because the code is already used.
 
-Đó **không phải bằng chứng rằng cơ chế nguyên tử lỗi**. Ngược lại, hành vi “mã đã dùng không được chấp nhận lại” là yêu cầu bảo mật đúng.
+That is **not proof that the atomic mechanism is broken**. On the contrary, “used codes cannot be accepted again” is the correct security behavior.
 
-### 6.1. Phân biệt retry vận chuyển và xác minh OTP lần hai
+### 6.1. Distinguishing Transport Retries from Second OTP Verifications
 
-- **Retry vận chuyển:** người dùng muốn biết kết quả của lần xác thực đã thực hiện.
-- **Xác minh lại OTP:** yêu cầu tiêu thụ một bằng chứng đã được dùng lần nữa.
+- **Transport retry:** the user wants the result of an already-executed authentication.
+- **Re-verifying OTP:** asking to consume an already-spent proof a second time.
 
-Hệ thống có thể cung cấp UX tốt hơn bằng **idempotency key** hoặc `request_id` gắn với **cùng một lần đăng nhập và cùng client/phiên hợp lệ**. Khi nhận retry chính xác của request đã thành công, server có thể trả về **trạng thái kết quả đã lưu** sau khi kiểm tra đúng người gọi và quyền truy cập, **không xác minh lại OTP và không cấp thêm một phiên độc lập**.
+Systems can improve UX via an **idempotency key** or `request_id` bound to **the exact login attempt and legitimate client/session**. Upon receiving an exact retry of a succeeded request, the server can return the **saved outcome state** after verifying caller identity and authorization, **without re-verifying the OTP and without minting an extra independent session**.
 
-**Cẩn trọng:** Không được thiết kế “đã tiêu thụ nhưng ai biết mã và idempotency key đều nhận lại session/token”. Kết quả được truy xuất phải bị ràng buộc an toàn với lần yêu cầu gốc. Nếu không bảo đảm được ràng buộc này, phương án an toàn hơn là yêu cầu **một OTP mới**.
+**Caution:** Never design “already consumed, yet anyone knowing the code and idempotency key gets a session/token”. Retrieved outcomes must be securely bound to the original request. If that binding cannot be guaranteed, the safer approach is requiring **a fresh OTP**.
 
-### 6.2. Ba trạng thái phản hồi phải phân biệt
+### 6.2. Three Response States to Distinguish
 
-| Trạng thái thực tế | Tình huống | Cách xử lý |
+| Actual State | Situation | Handling |
 | --- | --- | --- |
-| **Commit chưa xảy ra** | Giao dịch rollback trước khi tiêu thụ | Có thể xác minh lại nếu OTP còn hạn/chưa dùng và chính sách cho phép |
-| **Commit đã xảy ra** | OTP đã được tiêu thụ, phản hồi bị mất | Không cho xác minh lại; phục hồi kết quả theo request đã ràng buộc hoặc dùng OTP mới |
-| **Không biết commit có xảy ra không** | Lỗi mạng giữa verifier và kho lưu | Phải **truy vấn trạng thái có thẩm quyền** trước khi quyết định; không đoán thành công/thất bại |
+| **Commit did not occur** | Transaction rolled back before consumption | Can verify again if OTP remains unexpired/unused and policy permits |
+| **Commit occurred** | OTP consumed, response dropped | Do not re-verify; recover bound request result or require fresh OTP |
+| **Commit status unknown** | Network failure between verifier and store | Must **query authoritative state** before deciding; never guess success/failure |
 
-Nguyên tắc này liên quan **độ bền của transaction**: chỉ dựa vào việc client nhận lỗi timeout không nói được transaction ở kho dữ liệu đã commit hay chưa.
+This rule relates to **transaction durability**: seeing a client timeout does not tell you whether the datastore transaction committed or not.
 
-## 7. TOTP: không có bản ghi cấp mã riêng cho mỗi bước thời gian
+## 7. TOTP: No Per-Step Issuance Record
 
-**Time-based One-Time Password (TOTP)** dựa trên một secret đã chia sẻ và giá trị thời gian. Verifier có thể tính mã hợp lệ cho một vài bước thời gian quanh hiện tại để bù sai lệch đồng hồ. Không nhất thiết có một bản ghi “đã cấp mã TOTP số 123” trước khi người dùng nhập.
+**Time-based One-Time Password (TOTP)** relies on a shared secret and time value. A verifier may compute valid codes for a few steps around now to absorb clock skew. There is no pre-existing record saying “issued TOTP code 123” before the user types it.
 
-Điều đó làm cách tiêu thụ khác OTP do server phát hành: verifier phải **ghi nhớ OTP/đơn vị thời gian nào đã được chấp nhận** cho **authenticator cụ thể**.
+That changes how consumption works compared to server-issued OTPs: the verifier must **remember which OTP/time unit has already been accepted** for that **specific authenticator**.
 
-### 7.1. Điều kiện xác minh TOTP
+### 7.1. TOTP Verification Conditions
 
-Một lần xác minh đúng cần:
+A sound verification requires:
 
-1. Xác định `factor_id` đã đăng ký với tài khoản, không lẫn seed của người khác.
-2. Chọn cửa sổ thời gian và sai lệch đồng hồ được cho phép theo chính sách.
-3. Xác minh giá trị mã trên **đúng authenticator**.
-4. Kiểm tra mã tương ứng **chưa được sử dụng thành công** trong khoảng hiệu lực.
-5. Ghi nhận tiêu thụ một cách **nguyên tử**, rồi mới cấp thành công.
-6. Áp dụng giới hạn thử sai ở cấp tài khoản/authenticator, không chỉ trong một request.
+1. Identifying the `factor_id` registered to the account without mixing another user's seed.
+2. Selecting allowed time window and clock skew per policy.
+3. Checking the code against the **exact authenticator**.
+4. Confirming the corresponding code **has never been successfully used** within its validity span.
+5. Recording consumption **atomically** before granting success.
+6. Enforcing attempt limits at the account/authenticator level, not just per request.
 
-**Chính xác của TOTP không chỉ là công thức tính mã.** RFC 6238 nêu rõ verifier **không được chấp nhận lần thử thứ hai của một OTP sau khi đã xác minh thành công lần đầu**.
+**TOTP correctness is not just the formula.** RFC 6238 explicitly states a verifier **must not accept a second try of an OTP after its initial successful verification**.
 
-### 7.2. Hai cách biểu diễn trạng thái
+### 7.2. Two State Representation Models
 
-| Mô hình | Trạng thái được lưu | Ưu điểm | Điểm cần lưu ý |
+| Model | Stored State | Pros | Considerations |
 | --- | --- | --- | --- |
-| **Bước thời gian cuối được chấp nhận** | `last_accepted_step` cho từng authenticator | Gọn, có thể cập nhật điều kiện để chỉ tăng | Có thể từ chối các mã hợp lệ của bước cũ; cần xử lý sai lệch, đồng bộ và trùng mã |
-| **Tập bước/giá trị đã tiêu thụ còn hiệu lực** | Các giá trị đã được chấp nhận, lưu bằng tag được bảo vệ kèm thời hạn | Diễn đạt trực tiếp “mã này chưa được dùng” trong cửa sổ | Cần ràng buộc duy nhất, cleanup, tránh lưu OTP rõ |
+| **Last accepted time step** | `last_accepted_step` per authenticator | Compact; conditionally updatable to increase only | Can reject valid codes from an earlier step; must handle skew, sync, and code collisions |
+| **Set of still-valid consumed steps/values** | Accepted values stored as protected tags with TTL | Directly captures “this code is unused” in window | Needs unique constraint, cleanup, and avoiding plaintext OTPs |
 
-Với mô hình `last_accepted_step`, có thể dùng logic **chỉ tăng bộ đếm**:
+With `last_accepted_step`, a **monotonic counter update** can be used:
 
 ```text
-matched_step = bước_thời_gian_được_xác_minh_hợp_lệ
+matched_step = validly_verified_time_step
 
 UPDATE authenticator_state
 SET last_accepted_step = matched_step
 WHERE factor_id = :factor_id
   AND last_accepted_step < matched_step
 
-THÀNH CÔNG CHỈ KHI đúng một bản ghi được cập nhật.
+SUCCEED ONLY IF exactly one row updated.
 ```
 
-Đây là giả mã: phải xử lý giá trị ban đầu chưa có step, trạng thái bị khóa/revoked và time-window trước khi ghi. Cách “chỉ tăng” có thể **cố ý từ chối** một OTP của bước thời gian trước vẫn còn trong cửa sổ sau khi đã chấp nhận một bước mới hơn. Đây thường là đánh đổi an toàn nhưng cần mô tả trong UX, kiểm thử đồng hồ lệch và tương thích thiết bị.
+This is pseudocode: initial null steps, locked/revoked states, and window checks must precede writes. The “strictly increasing” approach may **intentionally reject** a code from a previous step still inside the window once a newer step has been accepted. That is typically a safe trade-off, though it should be documented for UX, clock-skew testing, and device compatibility.
 
-### 7.3. Tại sao “unique theo time step” chưa bao quát hết?
+### 7.3. Why “Unique by Time Step” Does Not Cover Every Case
 
-TOTP sáu chữ số có không gian mã hữu hạn. **Hiếm nhưng có thể** hai bước thời gian khác nhau tạo ra cùng chuỗi số. Khi cửa sổ xác minh chồng lấn, một verifier không được tái chấp nhận **cùng OTP còn hiệu lực** chỉ vì lần sau tìm thấy nó ở một time step khác.
+Six-digit TOTP has a finite code space. **Rarely but possibly**, two different time steps generate the exact same digit string. When validation windows overlap, a verifier must not re-accept **the exact same still-valid OTP** merely because a subsequent check matched it at another time step.
 
-Vì vậy, nếu dùng bảng tiêu thụ theo `(factor_id, step)`, cần định nghĩa cách:
+Thus, if using a `(factor_id, step)` consumption table, define how to:
 
-- Chọn bước khớp trong số các bước được cho phép.
-- Ngăn cùng giá trị OTP đã chấp nhận được công nhận lần hai **trong khoảng còn hiệu lực**.
-- Ràng buộc một lần tiêu thụ với đúng authenticator và chính sách time window.
-- Duy trì cơ chế nguyên tử khi các yêu cầu đồng thời chọn **các bước khớp khác nhau**.
+- Pick the matched step among permitted steps.
+- Block the exact accepted OTP value from succeeding twice **within its validity interval**.
+- Bind single consumption to the right authenticator and window policy.
+- Maintain atomicity when concurrent requests pick **different matching steps**.
 
-Một phương án là lưu **tag HMAC của mã đã chấp nhận gắn với factor** trong suốt khoảng còn hiệu lực và dùng **ràng buộc duy nhất hoặc conditional insert** khi tiêu thụ; kết hợp kiểm tra bước thời gian và giới hạn retry. Không lưu TOTP dạng rõ trong key, log hoặc bảng. Hạn dùng của tag phải bao phủ **toàn bộ khoảng mà mã có thể còn được chấp nhận**, kể cả độ lệch cho phép.
+One option is storing an **HMAC tag of the accepted code bound to the factor** across the full validity interval and using a **unique constraint or conditional insert** on consumption, alongside time-step checks and retry limits. Never store plaintext TOTPs in keys, logs, or tables. Tag TTL must span the **entire interval during which the code could still be accepted**, including permitted skew.
 
-### 7.4. Thay đổi đồng hồ và thời gian hết hạn
+### 7.4. Clock Adjustments and Expiration
 
-- Đồng hồ verifier và authenticator cần sai lệch trong mức cho phép.
-- Cửa sổ quá rộng làm tăng số mã có thể được thử và làm phức tạp chống replay.
-- Các verifier song song phải dùng chính sách cửa sổ nhất quán, tránh nơi này chấp nhận mã đã bị nơi khác đánh dấu đã dùng.
-- Khi đồng bộ đồng hồ hoặc hạ tầng thời gian có sự cố, không được tự “nới cửa sổ vô hạn” để giữ tỷ lệ đăng nhập thành công.
+- Verifier and authenticator clocks must stay within allowable skew.
+- Overly wide windows increase guessable codes and complicate replay protection.
+- Parallel verifiers must share consistent window policies so one does not accept a code already marked used by another.
+- During clock sync or time-infrastructure incidents, never “widen the window indefinitely” to preserve login rates.
 
-**Không suy ra rằng vì mã TOTP hiển thị mới trên ứng dụng nên lần thử của cùng một mã đã sử dụng trước đó sẽ hợp lệ.** Cùng một mã trong cùng khoảng hiệu lực phải tuân theo trạng thái tiêu thụ.
+**Never assume that because a TOTP shows freshly on screen, retrying a previously used identical code becomes valid.** The same code within its validity span must obey consumption state.
 
-## 8. HOTP: bộ đếm cũng phải cập nhật nguyên tử
+## 8. HOTP: Counters Must Also Update Atomically
 
-**HMAC-based One-Time Password (HOTP)** dùng một **counter** thay vì thời gian. Verifier có thể kiểm tra một khoảng counter phía trước để xử lý trường hợp token tạo mã nhưng chưa được dùng.
+**HMAC-based One-Time Password (HOTP)** uses a **counter** instead of time. The verifier may inspect a forward counter range to handle tokens that generated unused codes.
 
-Nếu hai request cùng xác minh HOTP hợp lệ và đều đọc counter cũ, cả hai có thể cùng chấp nhận mã trước khi counter được tăng. Vì vậy, **việc xác minh mã và tiến counter là một quyết định nguyên tử**.
+If two requests verify a valid HOTP concurrently and both read the old counter, both could accept the code before the counter increments. Hence, **verifying the code and advancing the counter form one atomic decision**.
 
-Ví dụ logic:
+Logical example:
 
 ```text
 BEGIN TRANSACTION
     LOCK authenticator_state FOR factor_id
-    kiểm_tra_factor_chưa_bị_thu_hồi
-    tìm counter khớp trong khoảng cho phép
-    nếu không khớp hoặc vượt giới hạn thử: từ_chối
-    chỉ cho phép counter khớp CAO HƠN counter đã tiêu thụ
-    cập_nhật last_accepted_counter = counter khớp
+    verify_factor_not_revoked
+    find matching counter within allowed range
+    if no match or attempt limit exceeded: reject
+    allow matched counter ONLY IF HIGHER than consumed counter
+    update last_accepted_counter = matched counter
 COMMIT
-sau commit mới chấp nhận xác minh
+accept verification only after commit
 ```
 
-Một **conditional update** hoặc CAS có thể thay khóa dòng nếu kho dữ liệu bảo đảm thao tác cập nhật **theo đúng trạng thái hiện tại**. Nếu request A tiêu thụ counter cao hơn trước, request B đang chờ với counter cũ **không được chấp nhận** khi nó tới lượt.
+A **conditional update** or CAS can replace row locks if the datastore enforces updates **conditioned on exact current state**. If Request A consumes a higher counter first, Request B waiting with the stale counter **must not succeed** when its turn arrives.
 
-HOTP cần quy trình **đồng bộ lại bộ đếm** khi thiết bị và verifier lệch nhau. Đây là luồng nhạy cảm: không nên cho phép người dùng quay counter về trước tùy ý hoặc bỏ qua bảo vệ xác minh. Chi tiết cửa sổ look-ahead và resynchronization cần đối chiếu RFC 4226.
+HOTP requires a **counter resynchronization** workflow when device and verifier drift apart. This is a sensitive flow: never let users roll counters backward arbitrarily or bypass verification controls. Check RFC 4226 for look-ahead window and resynchronization details.
 
-## 9. Recovery code: mỗi mã chỉ sử dụng được một lần
+## 9. Recovery Codes: Each Code Is Usable Once
 
-**Recovery codes** là phương thức dự phòng khi authenticator chính không có sẵn. Một số hệ thống cung cấp nhiều mã dự phòng, mỗi mã có thể sử dụng độc lập **đúng một lần**.
+**Recovery codes** serve as backups when the primary authenticator is unavailable. Systems often issue multiple backup codes, each usable independently **exactly once**.
 
-Cách quản lý có thể dùng:
+Possible management pattern:
 
 ```text
 recovery_codes:
@@ -377,261 +377,261 @@ recovery_codes:
     code_verifier
     consumed_at = NULL
 
-Yêu cầu xác minh:
-    tìm mã hợp lệ của đúng tài khoản
-    kiểm tra chưa dùng + chưa thu hồi
-    UPDATE consumed_at với điều kiện consumed_at IS NULL
-    chấp nhận CHỈ KHI update commit thành công
+Verification request:
+    find valid code belonging to exact account
+    verify unused + unrevoked
+    UPDATE consumed_at conditioned on consumed_at IS NULL
+    accept ONLY IF update commits successfully
 ```
 
-Nếu mã được lưu bằng hash, quy trình phải chọn **phương pháp phù hợp với entropy của recovery codes** và mối đe dọa rò rỉ database. Recovery code nên được sinh với **độ ngẫu nhiên đủ mạnh**; có thể lưu dạng verifier không hồi phục được khi thiết kế phù hợp.
+If stored hashed, choose a **method matching recovery-code entropy** and database leak threats. Recovery codes should be generated with **sufficient randomness**; they can be stored as non-recoverable verifiers when properly designed.
 
-Khi một mã được dùng:
+When a code is used:
 
-- Vô hiệu hóa **chính mã đó** ngay lập tức.
-- Ghi nhận và thông báo sự kiện quan trọng cho chủ tài khoản.
-- Áp dụng giới hạn thử sai và chính sách recovery đầy đủ.
-- Không để người dùng chỉ cần đoán hoặc chọn lại mã cũ để khôi phục.
+- Invalidate **that exact code** immediately.
+- Log and notify the account owner of the significant event.
+- Enforce attempt limits and full recovery policies.
+- Never let users merely guess or reuse old codes to recover.
 
-Một tập recovery codes được in trên giấy có thể hỗ trợ phục hồi, nhưng **không phải vì thế mỗi mã là một “yếu tố sở hữu”**. Recovery là một **đường thay thế có rủi ro riêng** cần được bảo vệ tương xứng.
+Printed recovery codes aid restoration, yet **that does not make each code a “possession factor”**. Recovery is an **alternate path with distinct risks** requiring commensurate protection.
 
-## 10. Những cách triển khai thường không bảo đảm nguyên tử
+## 10. Implementation Patterns That Usually Fail Atomicity
 
-| Cách triển khai | Vấn đề | Thay thế phù hợp |
+| Pattern | Problem | Proper Alternative |
 | --- | --- | --- |
-| `SELECT used=false`, xác minh, rồi `UPDATE used=true` không khóa/giao dịch | Hai request cùng đọc trạng thái cũ | Giao dịch khóa dòng hoặc conditional update |
-| Chỉ lưu `used` trong bộ nhớ của một máy chủ | Multi-instance và restart làm mất tính nhất quán | Kho trạng thái có thẩm quyền dùng chung |
-| Kiểm tra OTP rồi cấp session trước khi đánh dấu đã dùng | Có cửa sổ cấp quyền trùng lặp | Commit tiêu thụ trước khi cấp quyền |
-| Dùng distributed lock có thời hạn nhưng không có CAS trên bản ghi | Lock hết hạn hoặc chủ lock bị lỗi có thể cho hai bên cùng tiếp tục | Conditional write/unique constraint; fencing nếu cần |
-| Đọc từ cache/replica có độ trễ đồng bộ để quyết định `unused` | Verifier có thể đọc trạng thái cũ | Đọc/ghi nhất quán ở nguồn quyết định |
-| Tạo bản ghi `used` nhưng không có ràng buộc duy nhất | Hai insert có thể đều thành công | Unique key đúng phạm vi và kiểm tra kết quả commit |
-| Chỉ lưu TOTP `last_step` mà bỏ qua trùng giá trị trong cửa sổ | Có thể chấp nhận cùng mã khi nhiều step trùng nhau | Chính sách chọn step và dedupe giá trị/bước nhất quán |
-| Chỉ so hạn sử dụng, không ghi trạng thái tiêu thụ | Mã đúng còn hạn có thể dùng nhiều lần | TTL **và** single-use state |
-| Dùng check “mã đã dùng chưa” nhưng không giới hạn đoán thử | Không chống brute-force OTP | Bộ đếm/throttling phía server đồng bộ |
-| Nếu DB timeout thì “cho qua OTP” | Bỏ hoàn toàn kiểm soát chống replay | Fail closed, hiển thị lỗi và phương án retry an toàn |
+| `SELECT used=false`, verify, then `UPDATE used=true` without lock/tx | Two requests both read stale state | Row-locked transaction or conditional update |
+| Storing `used` only in one server's RAM | Multi-instance and restarts break consistency | Shared authoritative state store |
+| Checking OTP then issuing session before marking used | Creates duplicate privilege-grant window | Commit consumption before granting access |
+| Timed distributed lock with no record-level CAS | Expired lock or crashed holder lets two proceed | Conditional write/unique constraint; fencing if needed |
+| Reading from lagging cache/replica to decide `unused` | Verifier can read stale state | Consistent reads/writes at decision source |
+| Inserting `used` rows without a unique constraint | Two inserts can both succeed | Properly scoped unique key and commit check |
+| Saving only TOTP `last_step` while ignoring cross-step value collisions | Same code accepted across colliding steps | Consistent step selection and value/step dedupe |
+| Checking only expiration without storing consumption state | Valid unexpired codes can be replayed | TTL **and** single-use state |
+| Checking “used yet?” without limiting guesses | Leaves OTP open to brute force | Synchronized server-side attempt counters/throttling |
+| “Bypass OTP” if DB times out | Completely drops replay and factor checks | Fail closed, show error and safe retry option |
 
-### 10.1. Redis và kho key-value có thể dùng không?
+### 10.1. Can Redis and Key-Value Stores Be Used?
 
-Có thể, nếu **phép ghi điều kiện là nguyên tử trên kho có thẩm quyền**. Ví dụ, đối với một tag OTP đã được xác minh hợp lệ, có thể dùng thao tác kiểu `SET key value NX EX ttl` để chỉ **request đầu tiên** tạo key thành công; các request còn lại thất bại vì key đã tồn tại.
+Yes, provided **conditional writes are atomic on the authoritative store**. For instance, for a validly verified OTP tag, `SET key value NX EX ttl` lets only the **first request** create the key; subsequent requests fail because the key exists.
 
 ```text
-kiểm_tra_OTP_có_hợp_lệ_về_mặt_mật_mã_và_thời_gian
+verify_OTP_cryptographically_and_temporally
 
 key = "consumed:" || factor_id || ":" || HMAC(secret, OTP)
 won = atomic_SET_if_absent(key, "used", ttl=remaining_validity)
 
-chỉ chấp nhận nếu won == TRUE
+accept only if won == TRUE
 ```
 
-Đây là **mẫu tư duy**, chưa phải triển khai đủ production. Cần xét giới hạn thử sai, binding, thời hạn bao phủ toàn bộ cửa sổ hợp lệ, không lộ OTP trong key, và **độ bền của kết quả khi có failover**.
+This is a **conceptual pattern**, not production-ready code. You must address attempt limits, binding, TTL covering the full valid window, keeping plaintext OTPs out of keys, and **result durability during failovers**.
 
-Lệnh atomic trên **một Redis primary** không tự đảm bảo trạng thái vừa ghi đã được sao chép bền vững sang primary kế tiếp khi replication bất đồng bộ hoặc failover. Nếu yêu cầu bảo đảm nghiêm ngặt rằng “một mã không bao giờ được tái chấp nhận” qua lỗi cụm/multi-region, phải chọn cơ chế lưu trữ và xác nhận commit **đáp ứng mức nhất quán/độ bền yêu cầu**, không chỉ dựa vào tính atomic của một câu lệnh khi cụm khỏe mạnh.
+An atomic command on **one Redis primary** does not guarantee the write replicated durably to the next primary under asynchronous replication or failover. If strict guarantees are required that “a code is never re-accepted” across cluster/multi-region failures, choose storage and commit confirmations **meeting required consistency/durability guarantees**, rather than relying solely on single-command atomicity in healthy clusters.
 
-### 10.2. Chạy nhiều vùng địa lý
+### 10.2. Running Across Multiple Regions
 
-Một mô hình active-active dùng replication **eventual consistency** có thể cho hai region cùng nhìn mã chưa dùng và cùng cấp thành công. Giải pháp có thể là **điều phối về một nguồn quyết định**, **single-writer theo authenticator** hoặc dùng cơ sở dữ liệu cung cấp conditional write nhất quán phù hợp.
+An active-active model using **eventually consistent** replication can let two regions both see a code as unused and both grant access. Solutions include **routing to a single decision source**, **per-authenticator single-writer**, or databases offering appropriately consistent conditional writes.
 
-Không được khắc phục bằng cách “đồng bộ trạng thái sau khi đăng nhập” vì lúc đó quyền truy cập có thể đã được cấp ở cả hai nơi.
+Never patch this by “syncing state after login”, because access may already have been granted in both regions.
 
-## 11. Chống đoán thử phải dùng chung ranh giới nguyên tử
+## 11. Anti-Guessing Must Share the Atomic Boundary
 
-OTP thường chỉ có một lượng giá trị hữu hạn; ví dụ mã sáu chữ số có tối đa một triệu tổ hợp. Nếu verifier cho thử liên tục, OTP có thể bị đoán đúng trước khi hết hạn.
+OTPs typically have a finite value space; e.g., six digits have at most one million combinations. If the verifier permits continuous guessing, an OTP can be guessed before expiring.
 
-**Single-use không thay thế rate limiting**. Đặc biệt, một thiết kế chỉ ghi `used` khi mã đúng nhưng không cập nhật thất bại ở nơi dùng chung có thể cho rất nhiều request đoán thử qua nhiều instances.
+**Single-use does not replace rate limiting.** Specifically, recording `used` on success without updating failures in a shared store allows high-volume guessing across instances.
 
-Chính sách nên xét:
+Policies should address:
 
-- Giới hạn thử **theo challenge** và **theo tài khoản/authenticator**.
-- Giới hạn tốc độ hoặc phát hiện hành vi bất thường theo IP/thiết bị khi phù hợp, nhưng không dựa vào IP duy nhất.
-- Cập nhật bộ đếm lần sai **nguyên tử**, tránh hai request sai cùng thấy một lần thử còn lại.
-- Hạn sử dụng ngắn phù hợp; thu hồi mã cũ khi phát mã mới theo chính sách.
-- Chống enumeration và thông báo lỗi nhất quán; không lộ “mã đúng nhưng đã dùng” cho đối tượng không được phép tra cứu.
-- Chính sách tạm ngưng/khôi phục hợp lý để không biến lockout thành công cụ gây từ chối dịch vụ cho người dùng hợp lệ.
+- Limiting tries **per challenge** and **per account/authenticator**.
+- Rate limits or anomaly detection by IP/device where suitable, never relying on IP alone.
+- Updating failure counters **atomically**, avoiding two wrong requests seeing the last retry remaining.
+- Appropriately short lifetimes; revoking old codes on re-issuance per policy.
+- Anti-enumeration and consistent errors; never reveal “code right but used” to unauthorized callers.
+- Sensible lockout/recovery rules so lockouts cannot be weaponized into denial of service against legitimate users.
 
-**Không giữ lock database trong lúc gửi email/SMS**, chờ người dùng nhập mã hoặc gọi dịch vụ ngoài. Tạo/thay challenge cần giao dịch riêng, còn **xác minh và tiêu thụ** cần giao dịch ngắn, rõ ràng.
+**Never hold database locks while sending email/SMS**, waiting for user input, or calling external services. Challenge creation/replacement needs its own transaction, while **verification and consumption** need a brief, crisp transaction.
 
-## 12. Cấp quyền sau khi tiêu thụ: kết quả OTP không phải toàn bộ MFA
+## 12. Granting Access Post-Consumption: OTP Alone Is Not All of MFA
 
-Một OTP đúng chỉ chứng minh **bước xác minh tương ứng**. Hệ thống vẫn phải kiểm tra **các yếu tố khác** và trạng thái của **cùng lần đăng nhập** trước khi cấp session.
+A valid OTP proves only **its corresponding verification step**. The system must still verify **other factors** and state of **the same login attempt** before issuing a session.
 
 ```mermaid
 flowchart TD
-    A["Nhận mã + context của login attempt"] --> B{"Đúng account, factor, purpose, hạn và số lần thử?"}
-    B -- Không --> X["Từ chối"]
-    B -- Có --> C["So khớp mã và thử tiêu thụ nguyên tử"]
-    C --> D{"Commit tiêu thụ thành công?"}
-    D -- Không --> X
-    D -- Có --> E["Cập nhật login attempt: OTP factor completed"]
-    E --> F{"Các yếu tố và policy đều đạt?"}
-    F -- Không --> G["Chờ yếu tố còn thiếu hoặc từ chối"]
-    F -- Có --> H["Tạo phiên mới theo quyền được phép"]
+    A["Receive code + login attempt context"] --> B{"Right account, factor, purpose, expiry, attempts?"}
+    B -- No --> X["Reject"]
+    B -- Yes --> C["Match code and attempt atomic consume"]
+    C --> D{"Consume commit succeeded?"}
+    D -- No --> X
+    D -- Yes --> E["Update login attempt: OTP factor completed"]
+    E --> F{"All factors and policy satisfied?"}
+    F -- No --> G["Await remaining factor or reject"]
+    F -- Yes --> H["Create new session with allowed privileges"]
 ```
 
-Nếu **ghi tiêu thụ OTP** và **ghi trạng thái hoàn tất xác thực** nằm trong cùng cơ sở dữ liệu, có thể đặt chúng trong một giao dịch. Nếu việc tạo session/token nằm ở một dịch vụ khác, không nên coi chuỗi cập nhật đa hệ thống là atomic chỉ vì chạy liên tiếp. Cần thiết kế **trạng thái xác thực đã commit**, kết quả request có thể truy vấn có kiểm soát, giao tiếp đáng tin và bù lỗi phù hợp.
+If **recording OTP consumption** and **recording auth completion state** live in the same database, place them in one transaction. If session/token minting runs in a separate service, never assume sequential cross-service calls are atomic. Design **committed authentication state**, safely queryable request outcomes, reliable messaging, and proper compensation.
 
-**Không “hoàn tác trạng thái consumed”** chỉ vì bước tạo session gặp lỗi: cho phép OTP đã dùng được dùng lại dễ mở cửa replay. Thay vào đó, hỗ trợ retry an toàn dựa trên request gốc hoặc yêu cầu OTP mới.
+**Never “roll back `consumed` status”** just because session creation failed: letting a spent OTP become reusable opens replay windows. Instead, support safe retries bound to the original request or ask for a fresh OTP.
 
-## 13. Ma trận kiểm thử đồng thời và lỗi vận hành
+## 13. Concurrency and Failure Testing Matrix
 
-Chỉ thực hiện trên **tài khoản, thiết bị và môi trường lab/staging được phép**, không thử trên tài khoản người khác hoặc hệ thống production khi chưa phê duyệt. Dùng OTP giả/test và nhật ký đã loại bỏ secrets.
+Run tests strictly on **authorized lab/staging accounts, devices, and environments**, never on others' accounts or unapproved production systems. Use dummy/test OTPs and secret-scrubbed logs.
 
-| Mã kiểm thử | Tình huống | Kết quả cần chứng minh |
+| Test ID | Scenario | Outcome to Prove |
 | --- | --- | --- |
-| **C1** | Hai request cùng mã hợp lệ, tới cùng instance gần như đồng thời | **Tối đa một** request được xác minh thành công |
-| **C2** | Hai request cùng mã, đi qua hai instances khác nhau | Cũng chỉ **một** request thành công |
-| **C3** | Nhiều request gần đồng thời với cùng challenge | Không có hơn một commit tiêu thụ/cấp quyền không được phép |
-| **C4** | Mã đúng được gửi lại sau khi lần đầu thành công | Bị từ chối là mã đã dùng, hoặc chỉ phục hồi kết quả retry đã ràng buộc an toàn |
-| **C5** | Cùng OTP nhưng thử cho account, purpose hoặc login attempt khác | Không vượt qua kiểm tra context/binding |
-| **C6** | Hai OTP khác nhau của hai users độc lập | Không bị khóa toàn hệ thống vô lý; mỗi trường hợp theo trạng thái riêng |
-| **C7** | Nhiều mã sai đồng thời ngay sát giới hạn thử | Bộ đếm/lockout không cho vượt chính sách |
-| **T1** | TOTP hợp lệ cùng time step gửi hai lần | Lần thứ hai không được chấp nhận |
-| **T2** | TOTP ở ranh giới cửa sổ và lệch đồng hồ cho phép | Không tái chấp nhận cùng mã; xử lý cửa sổ nhất quán |
-| **T3** | Cùng mã TOTP có thể khớp hơn một time step trong cửa sổ | Dedupe không cho cùng giá trị được chấp nhận hai lần |
-| **H1** | Hai HOTP requests cùng dựa vào counter cũ | Chỉ một lần tiêu thụ tiến counter thành công |
-| **R1** | Recovery code được dùng rồi thử lại | Mã cũ bị từ chối; mã khác chưa dùng vẫn hoạt động theo chính sách |
-| **F1** | DB lỗi trước commit | Không báo OTP thành công, không cấp session dựa trên kết quả chưa commit |
-| **F2** | DB commit thành công nhưng phản hồi tới client mất | Không chấp nhận OTP lại; có xử lý retry an toàn |
-| **F3** | Một instance/region failover sau khi ghi consumed | Không làm mất trạng thái tiêu thụ đã được xác nhận theo SLA bảo mật |
-| **F4** | Kho trạng thái không truy cập được | **Fail closed**, có thông báo và đường thử lại hợp lệ |
-| **P1** | OTP đúng nhưng yếu tố thứ nhất chưa đạt | Không cấp phiên đã xác thực đa yếu tố |
-| **P2** | Request đã tiêu thụ mã nhưng thao tác đặc quyền khác mục đích | Không được dùng OTP đó để cấp quyền cho mục đích khác |
+| **C1** | Two requests with same valid code hit one instance near-simultaneously | **At most one** request verifies successfully |
+| **C2** | Two requests with same code traverse two different instances | Still **only one** request succeeds |
+| **C3** | Many near-simultaneous requests targeting one challenge | At most one consumption commit / authorized grant |
+| **C4** | Valid code resubmitted after initial success | Rejected as used, or returns safely bound retry result only |
+| **C5** | Same OTP tried for different account, purpose, or login attempt | Fails context/binding checks |
+| **C6** | Two distinct OTPs for two independent users | No absurd system-wide lockouts; each follows own state |
+| **C7** | Concurrent wrong codes right at attempt limit | Counters/lockout enforce policy strictly |
+| **T1** | Valid TOTP for same time step sent twice | Second attempt rejected |
+| **T2** | TOTP at window edge and permitted clock skew | Never re-accepts same code; consistent window enforcement |
+| **T3** | Same TOTP matching multiple steps inside window | Dedupe blocks accepting same value twice |
+| **H1** | Two HOTP requests relying on same stale counter | Only one consumption advances counter |
+| **R1** | Recovery code used then retried | Old code rejected; remaining unused codes work per policy |
+| **F1** | DB fails before commit | Never reports OTP success or mints session from uncommitted state |
+| **F2** | DB commits consumption yet client response drops | Never re-accepts OTP; safe retry handling works |
+| **F3** | Instance/region failover after recording consumed | Committed consumption state persists per security SLA |
+| **F4** | State store unreachable | **Fail closed**, clear notice and valid retry path |
+| **P1** | OTP matches yet first factor incomplete | Never mints MFA-authenticated session |
+| **P2** | Request consumed code yet attempts different privileged action | Cannot reuse that OTP for another purpose |
 
-### 13.1. Kiểm thử cạnh tranh thế nào cho đúng?
+### 13.1. How to Test Concurrency Properly
 
-Không chỉ chạy tuần tự hai request rồi kết luận “an toàn”. Phải tạo **khả năng giao nhau về thời gian** trong môi trường thử nghiệm, cho các request tranh chấp cùng trạng thái. Để chứng minh đầy đủ hơn, cần lặp nhiều lần và kiểm tra ở **hai tầng**:
+Do not run two requests sequentially and declare “safe”. Create **true time overlap** in the test environment so competing requests contend over the same state. To prove thoroughness, repeat across many runs and verify at **two layers**:
 
-1. **Kết quả trả về:** có bao nhiêu request được báo thành công.
-2. **Trạng thái thực:** có bao nhiêu sự kiện xác minh được commit và có bao nhiêu phiên/quyền được cấp.
+1. **Returned responses:** how many requests reported success.
+2. **Actual persisted state:** how many verification events committed and how many sessions/privileges were granted.
 
-Kiểm tra **cả hai** vì một response có thể bị mất, trong khi transaction đã commit; hoặc ứng dụng có thể trả thất bại sau khi đã cấp quyền vì lỗi khác.
+Check **both**, because a response might drop after a transaction committed, or an app might return an error after already granting access due to a downstream bug.
 
-### 13.2. Bằng chứng đạt yêu cầu
+### 13.2. Evidence of Compliance
 
-Một báo cáo kiểm thử nên ghi:
+A test report should document:
 
-- Loại OTP, mô hình lưu trữ, số instances và đặc tính nhất quán.
-- Số request cạnh tranh, số lần thành công, số commit tiêu thụ, số phiên được cấp.
-- Thời điểm, tình trạng hết hạn, chính sách sai lệch đồng hồ, bộ đếm thử.
-- Kết quả khi failover, timeout và retry.
-- Logs cho biết có hay không tranh chấp, từ chối vì đã dùng, lỗi kho lưu.
+- OTP type, storage model, instance count, and consistency properties.
+- Concurrent request count, success count, consumption commit count, and issued session count.
+- Timestamps, expiration state, clock skew policy, and attempt counters.
+- Outcomes under failover, timeout, and retry.
+- Logs confirming contention handling, already-used rejections, and store errors.
 
-**Không cần và không nên lưu OTP còn hạn, seed, recovery code, session cookie hoặc token rõ** trong tài liệu kiểm thử.
+**Never store active OTPs, seeds, recovery codes, session cookies, or plaintext tokens** in test artifacts.
 
-## 14. Vận hành: giám sát, xử lý lỗi và ứng phó
+## 14. Operations: Monitoring, Error Handling, and Incident Response
 
-| Tín hiệu | Có thể gợi ý | Cần làm gì? |
+| Signal | Possible Indication | What to Do |
 | --- | --- | --- |
-| Nhiều lần từ chối mã đã tiêu thụ | Retry hợp lệ, click hai lần hoặc replay | Kiểm tra request IDs, thời điểm và ngữ cảnh, tránh tự coi mọi trường hợp là tấn công |
-| Hai yêu cầu cùng báo xác minh thành công với một mã | **Sự cố bảo đảm single-use** | Điều tra giao dịch, kho dữ liệu, phạm vi yếu tố và phiên đã cấp |
-| Tăng độ trễ/lock contention | Giao dịch OTP giữ lock quá lâu, hotspot tài khoản | Đo thời gian transaction, tách các gọi mạng và tối ưu phạm vi lock |
-| Sai lệch kết quả giữa instances/regions | Cache/replication không nhất quán | Kiểm tra cơ chế read/write, failover và nguồn có thẩm quyền |
-| Retry liên tục sau timeout | Phản hồi mất hoặc UX không rõ | Trạng thái request có thể truy vấn an toàn, thông báo phù hợp |
-| Tăng số lần thử OTP sai | Brute-force, lỗi đồng hồ hoặc lỗi trải nghiệm | Rate limit, điều tra hoạt động, không khóa bừa toàn bộ |
-| Mã hợp lệ bị từ chối gần ranh giới thời gian | Clock skew/time-window quá hẹp hoặc state dedupe | Kiểm tra NTP, time policy và thuật toán tiêu thụ |
+| Frequent rejections of already-consumed codes | Legitimate retries, double-clicks, or replay | Check request IDs, timing, and context; avoid assuming every case is an attack |
+| Two requests both report success for one code | **Single-use guarantee incident** | Investigate transactions, datastore, factor scope, and issued sessions |
+| Rising latency / lock contention | OTP transactions holding locks too long, hot accounts | Measure tx duration, move network calls outside locks, narrow lock scope |
+| Divergent results across instances/regions | Inconsistent cache/replication | Inspect read/write paths, failover, and authoritative source |
+| Continuous retries after timeouts | Dropped responses or unclear UX | Provide safely queryable request status and clear messaging |
+| Surge in wrong OTP attempts | Brute force, clock error, or UX bug | Rate-limit, investigate traffic, avoid blindly locking everyone |
+| Valid codes rejected near time boundaries | Clock skew / overly tight window or dedupe state | Inspect NTP, time policies, and consumption logic |
 
-### 14.1. Khi phát hiện OTP đã được chấp nhận nhiều lần
+### 14.1. When Duplicate OTP Acceptance Is Detected
 
-1. **Khoanh vùng** authenticator, challenge, hệ thống và thời gian ảnh hưởng.
-2. **Ngăn cấp quyền thêm** qua đường xác minh lỗi; không tắt kiểm tra tiêu thụ để “giữ đăng nhập hoạt động”.
-3. **Kiểm tra và thu hồi các phiên không hợp lệ** được cấp từ những lần xác minh trùng, theo chính sách ứng phó.
-4. **Sửa điều kiện nguyên tử** hoặc kiến trúc replication/cache gây lỗi.
-5. **Kiểm thử hồi quy** C1–C4, F1–F3 và các trường hợp TOTP/HOTP phù hợp.
-6. **Theo dõi tái diễn**, cập nhật quy trình phản ứng và yêu cầu thông báo nếu có dữ liệu/tài khoản bị ảnh hưởng.
+1. **Contain** affected authenticators, challenges, systems, and timeframes.
+2. **Stop further privilege grants** via the flawed verification path; never disable consumption checks just to “keep logins working”.
+3. **Audit and revoke invalid sessions** minted from duplicate verifications per incident policy.
+4. **Fix the atomic condition** or broken replication/cache architecture.
+5. **Run regression tests** C1–C4, F1–F3, and relevant TOTP/HOTP cases.
+6. **Monitor for recurrence**, update response runbooks, and fulfill notification duties if accounts/data were impacted.
 
-OTP nguyên tử không thay thế bảo vệ session, chống phishing hoặc recovery. Một mã chỉ dùng một lần vẫn có thể bị **chuyển tiếp thời gian thực trong lần đầu**, hoặc một token phiên có thể bị đánh cắp **sau** khi MFA thành công.
+Atomic OTP consumption does not replace session protection, phishing defense, or recovery security. A single-use code can still be **relayed in real time on its first use**, or a session token can be stolen **after** MFA succeeds.
 
-## 15. Bài tập thực hành và câu hỏi suy luận
+## 15. Practical Exercises and Reasoning Questions
 
-### Bài tập 1 — Chỉ ra lỗi TOCTOU
+### Exercise 1 — Spot the TOCTOU Bug
 
-Một hệ thống thực hiện `SELECT status` → kiểm tra mã → cấp session → `UPDATE status=used`. Hai yêu cầu đến hai instances cùng lúc. Vẽ timeline để giải thích vì sao có thể có hai lần thành công, rồi đề xuất một transaction hoặc conditional update thích hợp.
+A system executes `SELECT status` → check code → issue session → `UPDATE status=used`. Two requests arrive at two instances simultaneously. Draw a timeline explaining how two successes occur, then propose an appropriate transaction or conditional update.
 
-### Bài tập 2 — Thiết kế bảng OTP challenge
+### Exercise 2 — Design an OTP Challenge Table
 
-Thiết kế các trường tối thiểu cho OTP phát theo yêu cầu đăng nhập. Chỉ ra trường nào ràng buộc tài khoản/mục đích/phiên, trường nào xác định hết hạn và tiêu thụ, trường nào giới hạn đoán thử. Giải thích vì sao không lưu OTP sáu chữ số ở dạng rõ hoặc chỉ dùng hash không có bảo vệ thêm.
+Design minimal fields for an on-demand login OTP. Show which fields bind account/purpose/session, which enforce expiration and consumption, and which cap guessing. Explain why six-digit OTPs should never be stored in plaintext or via an unprotected plain hash.
 
-### Bài tập 3 — Dự đoán kết quả hai request
+### Exercise 3 — Predict Outcomes for Two Requests
 
-Request A và B cùng mã hợp lệ:
+Requests A and B carry the same valid code:
 
-- A bắt đầu transaction và khóa bản ghi.
-- B bắt đầu và đợi bản ghi.
-- A commit `consumed_at`.
-- B tiếp tục.
+- A starts a transaction and locks the row.
+- B starts and waits on the row.
+- A commits `consumed_at`.
+- B proceeds.
 
-Hỏi B nhìn thấy trạng thái nào và vì sao B không được báo thành công?
+What state does B see, and why must B not return success?
 
-### Bài tập 4 — So sánh TOTP và HOTP
+### Exercise 4 — Compare TOTP and HOTP
 
-Giải thích tại sao TOTP không nhất thiết có bản ghi cấp mã từng lần, còn HOTP cần duy trì counter. Đề xuất một dạng trạng thái nguyên tử cho mỗi loại. Nêu trường hợp **cùng mã TOTP khớp nhiều bước** trong một cửa sổ.
+Explain why TOTP does not necessarily pre-create per-event issuance rows while HOTP must maintain a counter. Propose an atomic state pattern for each. Describe the case where **the same TOTP matches multiple steps** in a window.
 
-### Bài tập 5 — Retry khi mạng bị ngắt
+### Exercise 5 — Retries on Network Drop
 
-OTP đã commit tiêu thụ thành công nhưng response mất. Thiết kế UX để người dùng không bị kẹt: kiểm tra trạng thái yêu cầu đã ràng buộc, không tiết lộ session cho người không được phép, hoặc yêu cầu OTP mới. Vì sao không nên “đặt lại unused” cho mã cũ?
+OTP consumption committed successfully yet the response dropped. Design UX so the user is not stuck: inspect bound request status without leaking sessions to unauthorized callers, or ask for a fresh OTP. Why should the old code never be “reset back to unused”?
 
-### Bài tập 6 — Hai vùng địa lý
+### Exercise 6 — Two Geographic Regions
 
-Mỗi region có một bản sao trạng thái OTP với replication chậm. Giải thích vì sao hai region có thể cùng cho qua một mã và đề xuất cách dùng một nguồn quyết định nhất quán. Nêu các tác động về latency và availability phải chấp nhận.
+Each region holds an OTP state replica with lagging replication. Explain why two regions can both accept one code and propose using a consistent decision source. Note the resulting latency and availability trade-offs.
 
-### Bài tập 7 — Recovery code
+### Exercise 7 — Recovery Codes
 
-Một mã dự phòng được gửi đồng thời tới hai endpoint recovery. Nếu cả hai cùng chấp nhận nhưng chỉ có một bản ghi `used` cuối cùng, đó có phải kiểm soát đúng không? Hãy giải thích và sửa mô hình commit.
+A backup code is sent concurrently to two recovery endpoints. If both succeed yet only one `used` record remains at the end, is that a valid control? Explain and fix the commit model.
 
-### Bài tập 8 — Đặt tiêu chí kiểm thử
+### Exercise 8 — Define Test Criteria
 
-Viết một checklist kiểm thử gồm: cùng mã cạnh tranh, mã hết hạn, mã sai vượt giới hạn, request khác mục đích, TOTP giáp ranh time window, lỗi kho lưu, failover và cấp session trước commit. Đối với mỗi ca, nêu **kết quả response** và **bằng chứng dữ liệu thực tế** cần kiểm tra.
+Write a test checklist covering: concurrent identical codes, expired codes, exceeding failure limits, cross-purpose requests, TOTP boundary cases, store failures, failovers, and pre-commit session grants. For each case, state the **expected response** and **actual persisted evidence** to verify.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Lỗi TOCTOU trong xác minh OTP là gì?
-2. Vì sao TTL không bảo đảm OTP chỉ dùng một lần?
-3. Một mutex trong một máy chủ có đủ khi hệ thống có nhiều instances không?
-4. `SELECT FOR UPDATE` bảo vệ điều gì khi nằm trong đúng giao dịch?
-5. Một conditional update được coi là thắng khi nào?
-6. Vì sao phải kiểm tra số dòng được cập nhật hoặc kết quả insert duy nhất?
-7. TOTP có trạng thái tiêu thụ khác OTP do server cấp thế nào?
-8. Cần lưu gì để HOTP không tái chấp nhận counter cũ?
-9. Khi commit thành công nhưng response bị mất, có nên dùng lại OTP không?
-10. Redis `SET NX` có bảo đảm chống replay qua mọi failover không?
-11. Vì sao cập nhật số lần nhập sai cần nguyên tử?
-12. OTP đã tiêu thụ thành công có đồng nghĩa mọi yêu cầu MFA để cấp phiên đã đạt không?
+1. What is a TOCTOU bug in OTP verification?
+2. Why doesn't a TTL guarantee an OTP is used only once?
+3. Is a single-server mutex enough in multi-instance deployments?
+4. What does `SELECT FOR UPDATE` protect when inside a proper transaction?
+5. When does a conditional update count as winning?
+6. Why must affected row counts or unique insert outcomes be checked?
+7. How does TOTP consumption state differ from server-issued OTPs?
+8. What must be stored so HOTP never re-accepts old counters?
+9. When commit succeeds yet the response drops, should the OTP be reused?
+10. Does Redis `SET NX` guarantee replay protection across all failovers?
+11. Why must failed attempt counter updates be atomic?
+12. Does successfully consuming an OTP mean all MFA requirements to issue a session are met?
 
-## 16. Gợi ý đáp án và tiêu chí đánh giá
+## 16. Answer Hints and Evaluation Criteria
 
-**Bài tập 1:** Hai requests cùng thấy `UNUSED` trước khi bên nào ghi, rồi cả hai có thể cấp session. Đặt việc kiểm tra và chuyển trạng thái trong một transaction có khóa bản ghi hoặc conditional update, chỉ cho phép **một commit thành công**.
+**Exercise 1:** Both requests read `UNUSED` before either writes, letting both mint sessions. Place validation and state transition inside one row-locked transaction or conditional update permitting **at most one successful commit**.
 
-**Bài tập 3:** B sau khi được mở khóa phải đọc trạng thái đã được commit từ A: `consumed_at` khác `NULL`. B bị từ chối, dù mã vẫn đúng và chưa hết hạn.
+**Exercise 3:** Once unblocked, B must read A's committed state: non-`NULL` `consumed_at`. B is rejected, even though the code remains correct and unexpired.
 
-**Bài tập 4:** TOTP được tính từ secret và thời gian; cần quản lý step/OTP đã chấp nhận. HOTP dựa vào counter, nên phải tiến bộ đếm theo một thao tác nguyên tử và không quay lại. Cửa sổ TOTP có thể chứa hai bước tạo **cùng chuỗi mã**, nên chỉ khóa một `step` chưa đủ chống mọi trường hợp dùng lại giá trị mã.
+**Exercise 4:** TOTP is computed from secret and time; accepted steps/OTPs must be tracked. HOTP relies on a counter, so it must advance monotonically in an atomic operation. A TOTP window can span two steps producing **the exact same code string**, so locking only `step` misses cross-step duplicate-value cases.
 
-**Bài tập 5:** Không cho OTP cũ trở lại `UNUSED`. Phân biệt kết quả transaction với kết quả giao nhận response; phục hồi trạng thái của **cùng request** qua một cơ chế có ràng buộc an toàn hoặc yêu cầu mã mới.
+**Exercise 5:** Never flip an old OTP back to `UNUSED`. Separate transaction outcomes from response delivery; recover **the exact request's** outcome via a securely bound mechanism or require a new code.
 
-**Bài tập 6:** Eventual consistency cho phép hai region đọc `unused` độc lập. Cần single-writer hoặc kho conditional-write với mức nhất quán đủ mạnh; chấp nhận chi phí độ trễ hoặc availability theo kiến trúc.
+**Exercise 6:** Eventual consistency lets both regions read `unused` independently. Use single-writer routing or a strongly consistent conditional-write store, accepting architectural latency/availability trade-offs.
 
-**Bài tập 7:** Không đúng: **hai lần chấp nhận** là vi phạm single-use dù dữ liệu cuối cùng chỉ có một `used`. Phải kiểm soát điều kiện tiêu thụ **trước** khi trả thành công hay cấp quyền.
+**Exercise 7:** Incorrect: **two acceptances** violate single-use even if final storage shows one `used` state. Enforce consumption **before** returning success or granting privileges.
 
-Một lời giải đạt yêu cầu phải chỉ rõ:
+A complete solution must clearly specify:
 
-1. **Phạm vi duy nhất** được bảo vệ (challenge/factor/mã/cửa sổ hiệu lực).
-2. **Điểm commit/linearization** quyết định ai được thắng.
-3. **Điều kiện thất bại** cho request đến sau hoặc request không đúng ngữ cảnh.
-4. **Thứ tự cấp quyền:** sau khi trạng thái tiêu thụ đã commit, không trước đó.
-5. **Bằng chứng kiểm thử đồng thời** ở cả response và trạng thái/phiên thực.
+1. **Unique scope** protected (challenge/factor/code/validity window).
+2. **Commit/linearization point** deciding the winner.
+3. **Failure behavior** for trailing or wrong-context requests.
+4. **Grant ordering:** strictly after consumption commits, never before.
+5. **Concurrency test evidence** across both responses and actual state/sessions.
 
-## 17. Tổng kết
+## 17. Summary
 
-Mã dùng một lần chỉ thực sự “một lần” khi hệ thống bảo đảm **một lần tiêu thụ thành công được ghi nhận nguyên tử** trong mọi tình huống xác minh đồng thời. Việc kiểm tra mã đúng, còn hạn và “chưa dùng” bằng các thao tác rời rạc là nguyên nhân điển hình của **race condition**.
+A one-time password is truly “one-time” only when the system guarantees **a single successful consumption is recorded atomically** under all concurrent verification scenarios. Checking validity, expiration, and “unused” as separate uncoordinated steps is a classic source of **race conditions**.
 
-Với OTP cấp theo yêu cầu, có thể dùng **giao dịch khóa bản ghi**, **cập nhật có điều kiện** hoặc **unique constraint** gắn với đúng ngữ cảnh. Với **TOTP**, cần lưu và đồng bộ trạng thái bước/giá trị đã chấp nhận; với **HOTP**, phải tiến counter nguyên tử; với **recovery codes**, mỗi mã phải được vô hiệu hóa sau lần dùng đầu. Dù chọn kho dữ liệu nào, các verifier phải dựa vào **nguồn trạng thái nhất quán**, không cấp session trước khi tiêu thụ được commit, và **thất bại an toàn** khi không thể xác minh kết quả.
+For on-demand OTPs, use **row-locked transactions**, **conditional updates**, or properly scoped **unique constraints**. For **TOTP**, store and synchronize accepted steps/values; for **HOTP**, advance counters atomically; for **recovery codes**, invalidate each code upon first use. Regardless of datastore, verifiers must rely on a **consistent state source**, never mint sessions before consumption commits, and **fail closed** whenever state cannot be verified.
 
-Cuối cùng, single-use chỉ xử lý **replay của bằng chứng OTP**. Đánh giá MFA hoàn chỉnh còn phải xem chống phishing, bảo vệ phiên/token, giới hạn đoán thử, thay authenticator và quy trình khôi phục tài khoản.
+Finally, single-use addresses only **OTP proof replay**. Complete MFA evaluation must also examine phishing resistance, session/token protection, attempt limits, authenticator replacement, and account recovery workflows.
 
-### Tài liệu tham khảo
+### References
 
-- [IETF RFC 6238 — TOTP: Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238): bước thời gian, cửa sổ kiểm tra và yêu cầu không chấp nhận lại mã đã xác minh.
-- [IETF RFC 4226 — HOTP: An HMAC-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc4226): xác minh dựa trên counter, look-ahead và đồng bộ.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): OTP authenticators, replay resistance, verifier và yêu cầu mức bảo đảm.
-- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OTP, authenticator lifecycle và chống phát lại.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, OTP, recovery và rủi ro triển khai.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác minh, giới hạn thử sai và các kiểm soát liên quan.
-- [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): ràng buộc bằng chứng với mục đích và hành động nhạy cảm.
+- [IETF RFC 6238 — TOTP: Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238): time steps, validation windows, and requirement never to re-accept verified codes.
+- [IETF RFC 4226 — HOTP: An HMAC-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc4226): counter-based verification, look-ahead, and synchronization.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): OTP authenticators, replay resistance, verifiers, and assurance requirements.
+- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): OTP, authenticator lifecycle, and replay prevention.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, OTP, recovery, and implementation risks.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): verification, attempt limits, and related controls.
+- [OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): binding proofs to purpose and sensitive actions.

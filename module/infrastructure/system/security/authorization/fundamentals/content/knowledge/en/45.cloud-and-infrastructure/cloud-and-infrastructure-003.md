@@ -1,149 +1,149 @@
-# Identity policy: quản lý quyền của danh tính trong cloud và hạ tầng
+# Identity Policy: Managing Identity Permissions in Cloud and Infrastructure
 
-Một dịch vụ xuất báo cáo chạy trong cloud cần đọc file từ object storage. Nếu đội phát triển gắn cho dịch vụ quyền `storage:*` trên mọi bucket “để khỏi bị lỗi quyền”, một lỗ hổng ở ứng dụng có thể biến thành khả năng đọc hoặc xóa dữ liệu của nhiều tenant. Ngược lại, nếu hệ thống chỉ kiểm tra cloud IAM mà không kiểm tra **người dùng cuối được phép xuất báo cáo nào**, workload dù bị giới hạn đúng bucket vẫn có thể bị lợi dụng để xuất tài liệu của người khác trong cùng tenant.
+A report export service running in the cloud needs to read files from object storage. If the development team attaches `storage:*` permissions across all buckets "to avoid permission errors," a vulnerability in the application can turn into the ability to read or delete data across multiple tenants. Conversely, if the system only checks Cloud IAM without checking **which end user is allowed to export which report**, the workload—even when scoped to the right bucket—can still be abused to export another user's documents within the same tenant.
 
-**Identity policy** là chính sách xác định **một danh tính (principal) được phép yêu cầu những hành động nào trên những tài nguyên nào, dưới những điều kiện nào**. Trong các nền tảng cloud, thuật ngữ này thường chỉ **identity-based access policy** gắn với user, group, role, service account hoặc workload identity; cách gọi và cơ chế kết hợp policy phụ thuộc nhà cung cấp.
+An **identity policy** is a policy that defines **which actions an identity (principal) is allowed to request on which resources, under what conditions**. Across cloud platforms, this term typically refers to an **identity-based access policy** attached to a user, group, role, service account, or workload identity; exact naming and policy-combination mechanisms depend on the provider.
 
-Bài thuộc chương **Cloud và infrastructure** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Ta sử dụng mô hình **subject–action–resource–context**, phân biệt xác thực và phân quyền, kết hợp RBAC, ABAC, phạm vi đối tượng/tenant, thực thi phía server, chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập. Trọng tâm là áp dụng **least privilege** cho cả hạ tầng lẫn ứng dụng.
+This lesson belongs to the **Cloud and Infrastructure** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. We use the **subject–action–resource–context** model, separate authentication from authorization, and combine RBAC, ABAC, object/tenant scoping, server-side enforcement, policy management, auditing, and access vulnerability testing. The emphasis is on applying **least privilege** to both infrastructure and application layers.
 
-## 1. Identity policy trả lời câu hỏi gì?
+## 1. What Questions Does an Identity Policy Answer?
 
-Giả sử cloud có các danh tính:
+Suppose the cloud has the following identities:
 
-- `developer-alice`: nhân viên triển khai ứng dụng.
-- `reports-reader`: role được service báo cáo sử dụng.
-- `export-worker`: workload xử lý job nền.
-- `ci-deployer`: danh tính của pipeline triển khai.
-- `tenant-a-admin`: vai trò quản trị trong ứng dụng tenant A.
+- `developer-alice`: an employee deploying applications.
+- `reports-reader`: a role used by the reporting service.
+- `export-worker`: a workload processing background jobs.
+- `ci-deployer`: an identity for the deployment pipeline.
+- `tenant-a-admin`: an administrative role in the tenant A application.
 
-Danh tính thứ năm **không nhất thiết** tồn tại trong cloud IAM. `tenant-a-admin` có thể là role **nghiệp vụ** lưu trong database của ứng dụng, trong khi `reports-reader` là role **hạ tầng** có quyền đọc bucket. Không nên đánh đồng hai miền phân quyền.
+The fifth identity **does not necessarily** exist in Cloud IAM. `tenant-a-admin` may be a **business** role stored in the application database, whereas `reports-reader` is an **infrastructure** role with permission to read a bucket. The two authorization domains must not be conflated.
 
-Một quyết định danh tính cloud thường có dạng:
+A cloud identity decision typically takes the form:
 
 ~~~text
 Subject:  workload/role "reports-reader"
 Action:   storage.objects.get
 Resource: bucket "company-reports", object "tenants/A/report-123.csv"
 Context:  environment, project/account, tags, source identity,
-          thời gian, điều kiện đã được xác minh
-Decision: ALLOW hoặc DENY theo semantics của hệ IAM tương ứng
+          time, verified conditions
+Decision: ALLOW or DENY per the semantics of the corresponding IAM system
 ~~~
 
-Để truy cập đúng tài liệu, ứng dụng còn phải kiểm tra một quyết định **khác**:
+To access the right document, the application must also evaluate a **separate** decision:
 
 ~~~text
-Subject:  user "An", membership active trong tenant A
+Subject:  user "An", active membership in tenant A
 Action:   report.download
 Resource: report-123, tenant=A, owner=An, classification=internal
-Context:  role, ACL, trạng thái, yêu cầu step-up nếu có
-Decision: ALLOW hoặc DENY theo policy nghiệp vụ
+Context:  role, ACL, status, step-up requirements if any
+Decision: ALLOW or DENY per business policy
 ~~~
 
-**Cloud IAM cho phép workload dùng một API hạ tầng không tự chứng minh rằng người dùng cuối được phép nhận nội dung của tài nguyên đó.** Hai lớp quyền phải nhất quán nhưng có trách nhiệm khác nhau.
+**Cloud IAM permitting a workload to call an infrastructure API does not prove the end user is permitted to receive the contents of that resource.** The two permission layers must align while having distinct responsibilities.
 
-## 2. Phân biệt các loại policy trước khi thiết kế
+## 2. Distinguishing Policy Types Before Designing
 
-| Loại | Thường được gắn ở đâu? | Câu hỏi chính |
+| Type | Where Typically Attached? | Primary Question |
 |---|---|---|
-| **Identity-based policy** | Cloud user, group, role, service account hoặc workload principal | Danh tính này có thể yêu cầu action nào lên resource nào? |
-| **Resource-based policy** | Bucket, key, queue, secret hoặc tài nguyên hỗ trợ cơ chế này | Những principal nào được truy cập tài nguyên này với điều kiện gì? |
-| **Trust policy / federation rule** | Role hoặc thiết lập liên kết identity provider | Principal nào **được phép nhận/giả định** danh tính đích? |
-| **Organization guardrail** | Organization, account, project, folder hoặc control plane | Trần quyền/giới hạn hành động theo tổ chức là gì? |
-| **Permission boundary/session restriction** | Danh tính/session theo khả năng của nền tảng | Quyền hiệu lực bị giới hạn thêm đến mức nào? |
-| **Application authorization policy** | PDP/PEP của sản phẩm, ACL hoặc database | User/service có được thực hiện thao tác nghiệp vụ trên object/tenant này không? |
+| **Identity-based policy** | Cloud user, group, role, service account, or workload principal | Which actions can this identity request on which resources? |
+| **Resource-based policy** | Bucket, key, queue, secret, or supporting resource | Which principals may access this resource under what conditions? |
+| **Trust policy / federation rule** | Role or identity provider federation setup | Which principals **are allowed to assume/obtain** the target identity? |
+| **Organization guardrail** | Organization, account, project, folder, or control plane | What is the organizational permission ceiling/action boundary? |
+| **Permission boundary/session restriction** | Identity/session per platform capability | To what extent are effective permissions further capped? |
+| **Application authorization policy** | Product PDP/PEP, ACL, or database | May the user/service perform the business operation on this object/tenant? |
 
-Tùy nền tảng, kết quả của nhiều policy có thể được kết hợp theo những quy tắc khác nhau. Không viết một công thức `identity allow OR resource allow` rồi coi là đúng cho mọi cloud. Phải hiểu semantics của dịch vụ và những ràng buộc như explicit deny, organization policy, permission boundary, session policy, resource policy và điều kiện liên quan.
+Depending on the platform, multiple policies combine under different rules. Never write an `identity allow OR resource allow` formula and assume it holds for every cloud. You must understand the service's semantics and constraints such as explicit denies, organization policies, permission boundaries, session policies, resource policies, and relevant conditions.
 
-**Hai nguyên tắc chung hữu ích:** không có grant hợp lệ thì không cấp quyền (*default deny*); một ràng buộc deny có hiệu lực không được bị bỏ qua vì nơi khác có allow. Tuy nhiên, cách xác định grant/deny hiệu lực là chi tiết của từng hệ IAM.
+**Two useful general principles:** without a valid grant, permission is not granted (*default deny*); an effective deny constraint must not be overridden because an allow exists elsewhere. However, how effective grants/denies are determined is specific to each IAM system.
 
-### Authentication khác authorization
+### Authentication vs. Authorization
 
-- **Authentication:** xác minh caller thực sự là danh tính nào; ví dụ workload lấy token từ metadata/identity federation và cloud xác minh token.
-- **Authorization:** kiểm tra action và resource theo policy áp dụng cho principal đã xác thực.
-- **Enforcement:** API, control plane hoặc service thực sự chặn thao tác ngoài quyền. Một bản log `DENY` vô nghĩa nếu code vẫn trả dữ liệu.
+- **Authentication:** verifies which identity the caller actually is; for example, a workload obtains a token from metadata/identity federation and the cloud verifies the token.
+- **Authorization:** checks action and resource against policies applicable to the authenticated principal.
+- **Enforcement:** the API, control plane, or service actually blocks unauthorized operations. A `DENY` log entry is meaningless if the code still returns data.
 
-Việc một token có chữ ký hợp lệ chỉ chứng minh một số đặc điểm danh tính/phiên theo hợp đồng; nó **không** tự cấp quyền quản trị account, đọc mọi secret hay sửa mọi báo cáo.
+A validly signed token only proves certain identity/session attributes per contract; it does **not** implicitly grant account administration, reading every secret, or modifying every report.
 
-## 3. Nguyên tắc subject–action–resource–context trong cloud
+## 3. The Subject–Action–Resource–Context Principle in the Cloud
 
-| Thành phần | Mô tả | Ví dụ |
+| Component | Description | Example |
 |---|---|---|
-| **Subject/principal** | User, role, service/workload identity, principal liên kết | Role `tenant-a-report-reader` |
-| **Action** | API operation hoặc permission được định nghĩa cụ thể | `GetObject`, `secrets.read`, `iam.role.assign` |
-| **Resource** | Đối tượng cloud có kiểu và ID/ARN/đường dẫn canonical | Bucket/prefix, secret, queue, VM |
-| **Context** | Các điều kiện policy có nguồn đáng tin | Resource tags, principal tags, account, identity assertion, thời gian |
+| **Subject/principal** | User, role, service/workload identity, federated principal | Role `tenant-a-report-reader` |
+| **Action** | Specific API operation or defined permission | `GetObject`, `secrets.read`, `iam.role.assign` |
+| **Resource** | Cloud object with type and canonical ID/ARN/path | Bucket/prefix, secret, queue, VM |
+| **Context** | Policy conditions from trusted sources | Resource tags, principal tags, account, identity assertion, time |
 
-Một identity policy nên thể hiện **đúng quyền tối thiểu**. Ví dụ reader chỉ cần đọc object; không có lý do tự nhiên để cấp `PutObject`, `DeleteObject`, quyền quản lý bucket hoặc quyền tạo role.
+An identity policy should reflect **exact least privilege**. For instance, a reader only needs to read objects; there is no natural reason to grant `PutObject`, `DeleteObject`, bucket management, or role creation permissions.
 
-**Phạm vi action và phạm vi resource là hai chiều độc lập.** Policy có action rất hẹp nhưng resource quá rộng vẫn gây rò dữ liệu; policy có resource hẹp nhưng action `*` có thể cho phép xóa hoặc đổi cấu hình. Cần review cả hai.
+**Action scope and resource scope are two independent dimensions.** A policy with very narrow actions but overly broad resources still causes data leaks; a policy with narrow resources but `*` action may allow deletion or configuration changes. Both must be reviewed.
 
-Đối với action phải áp dụng trên `*` vì dịch vụ cloud không hỗ trợ resource-level permission tương ứng, không thể mặc định xem dấu `*` là lỗi cú pháp. Cần xác định đúng khả năng ràng buộc của action, kết hợp condition, organization guardrail, tách role và kiểm soát luồng gọi. **Không viện lý do “API này cần Resource:*” để cấp thêm action không liên quan.**
+For actions that must apply to `*` because the cloud service does not support resource-level permissions for them, `*` cannot automatically be treated as a syntax error. You must determine the exact scoping capabilities of the action, combine conditions, organizational guardrails, role separation, and call-flow controls. **Never use "this API requires Resource:*" as an excuse to grant unrelated actions.**
 
-## 4. Ví dụ xuyên suốt: export-service trong hệ thống nhiều tenant
+## 4. End-to-End Example: `export-service` in a Multi-Tenant System
 
-Giả sử có ba lớp:
+Suppose there are three layers:
 
-1. **Người dùng An** gửi yêu cầu `report.export` cho báo cáo `report-42` thuộc tenant A.
-2. **API export-service** kiểm tra An có membership active và quyền export chính báo cáo này.
-3. **Worker export** được cấp một danh tính cloud chỉ có quyền đọc dữ liệu cần thiết và ghi file export vào phạm vi lưu trữ được giới hạn.
+1. **User An** submits a `report.export` request for report `report-42` belonging to tenant A.
+2. **The `export-service` API** verifies An has active membership and permission to export this specific report.
+3. **The export worker** is assigned a cloud identity with permissions only to read necessary data and write export files to a restricted storage scope.
 
 ~~~mermaid
 flowchart TD
-    U[User An / tenant A] --> API[Export API / PEP ứng dụng]
+    U[User An / tenant A] --> API[Export API / Application PEP]
     API --> AUTH[Policy decision: subject, action, report, tenant]
-    AUTH -->|DENY| BLOCK[Chặn request + audit]
-    AUTH -->|ALLOW| JOB[Queue: job có scope và provenance]
+    AUTH -->|DENY| BLOCK[Block request + audit]
+    AUTH -->|ALLOW| JOB[Queue: job with scope and provenance]
     JOB --> W[Export worker / workload identity]
-    W --> IAM[Cloud IAM: role và policy]
-    IAM -->|Cấp quyền hạ tầng phù hợp| STORE[Object storage / secret / queue]
-    IAM -->|DENY| FAIL[Không thực thi API hạ tầng]
-    W --> DB[Repository có tenant + object scope]
+    W --> IAM[Cloud IAM: role and policy]
+    IAM -->|Grant appropriate infrastructure permissions| STORE[Object storage / secret / queue]
+    IAM -->|DENY| FAIL[Do not execute infrastructure API]
+    W --> DB[Repository with tenant + object scope]
     API --> LOG[Audit decision / requestId]
     W --> LOG
 ~~~
 
-Đường cấp phép đúng cần thỏa đồng thời:
+A valid authorization path must simultaneously satisfy:
 
-- **Ứng dụng:** An được yêu cầu export `report-42` trong tenant A theo RBAC/ABAC/ACL, không chỉ có token hợp lệ.
-- **Workload:** worker thực sự là identity được phép xử lý job, không phải một caller gửi `role=export-worker` trong body.
-- **Hạ tầng:** workload chỉ có quyền đọc/ghi tại những bucket, prefix, queue và secret cần thiết.
-- **Dữ liệu:** truy vấn SQL/search/export chỉ chọn report và các bản ghi trong tenant/scope được ủy quyền.
-- **Thời điểm:** quyền có còn hợp lệ khi worker thực hiện nếu policy nghiệp vụ yêu cầu recheck/revocation.
-- **Kiểm toán:** nhận diện cả **initiating user** và **executing workload**, không giả rằng workload ID là chủ thể nghiệp vụ duy nhất.
+- **Application:** An is allowed to request exporting `report-42` in tenant A per RBAC/ABAC/ACL, not merely holding a valid token.
+- **Workload:** the worker is genuinely an identity permitted to process jobs, not a caller sending `role=export-worker` in the request body.
+- **Infrastructure:** the workload only has read/write permissions on the necessary buckets, prefixes, queues, and secrets.
+- **Data:** SQL/search/export queries only select the report and records within the authorized tenant/scope.
+- **Timing:** permission remains valid at worker execution time if business policy requires recheck/revocation.
+- **Auditing:** identifies both the **initiating user** and the **executing workload**, rather than treating the workload ID as the sole business subject.
 
-Việc tách identity policy cloud và authorization policy ứng dụng giúp tránh lỗi *confused deputy*: một worker có quyền cloud rộng bị dùng để đọc dữ liệu thay người gọi không đủ quyền.
+Separating Cloud IAM identity policies from application authorization policies prevents *confused deputy* flaws: a worker with broad cloud permissions being used to read data on behalf of an insufficiently privileged caller.
 
-## 5. Thiết kế least privilege cho identity policy
+## 5. Designing Least Privilege for Identity Policies
 
-Trước khi viết rule, hãy lập bảng tác vụ thực sự:
+Before writing rules, map out the actual tasks:
 
-| Danh tính | Action cần thiết | Resource scope | Không nên có |
+| Identity | Required Actions | Resource Scope | Should Not Have |
 |---|---|---|---|
-| API server | Nhận/gửi message export | Queue export được chỉ định | Xóa mọi queue, đọc toàn bộ secrets |
-| Export worker A | Nhận job, đọc dữ liệu hợp lệ, ghi file A | Queue và prefix tenant A hoặc scope hẹp tương đương | Đọc prefix tenant B, tự cấp thêm role |
-| CI deployer | Triển khai artifact vào environment được duyệt | Chỉ account/project/workload mục tiêu | Quản trị organization không giới hạn |
-| Log collector | Ghi log vào sink quy định | Sink và namespace được duyệt | Đọc object dữ liệu nghiệp vụ |
-| Human operator | Xem health và restart service theo trách nhiệm | Workload và environment tương ứng | Đọc secret hoặc xuất PII nếu không cần |
-| Incident responder | Quyền khẩn cấp có kiểm soát | Action, tenant và thời gian cụ thể | Quyền lâu dài không có approval |
+| API server | Receive/send export messages | Designated export queue | Deleting all queues, reading all secrets |
+| Export worker A | Receive jobs, read valid data, write file A | Queue and tenant A prefix or equivalent narrow scope | Reading tenant B prefix, self-assigning additional roles |
+| CI deployer | Deploy artifacts into approved environment | Target account/project/workload only | Unrestricted organization administration |
+| Log collector | Write logs to designated sink | Approved sink and namespace | Reading business data objects |
+| Human operator | View health and restart service per responsibility | Corresponding workload and environment | Reading secrets or exporting PII unnecessarily |
+| Incident responder | Controlled emergency permissions | Specific actions, tenants, and duration | Long-lived permissions without approval |
 
-Quy trình thiết kế:
+Design workflow:
 
-1. **Inventory:** liệt kê danh tính máy/người, nơi chạy và chủ sở hữu.
-2. **Map task → API:** lấy action thực tế cần từ code và tài liệu dịch vụ, không đoán từ tên nhóm quyền.
-3. **Scope resource:** account/project, bucket, path/prefix, secret, queue, key cụ thể.
-4. **Thêm condition:** khi cloud hỗ trợ và dữ liệu context đáng tin, hạn chế principal tags, resource tags, network hoặc môi trường.
-5. **Tách môi trường:** dev/staging/prod có principal và resource riêng; không tái dùng khóa prod ở development.
-6. **Tách vai trò quản trị:** người/CI được publish policy không tự có mọi quyền dữ liệu.
-7. **Kiểm thử DENY:** thao tác ngoài task phải thất bại.
-8. **Quan sát quyền thực dùng:** tinh chỉnh dựa trên audit, nhưng không tự động thu hẹp/mở rộng thiếu review.
+1. **Inventory:** list machine/human identities, where they run, and their owners.
+2. **Map task → API:** derive actual required actions from code and service docs, not by guessing from permission group names.
+3. **Scope resources:** specific account/project, bucket, path/prefix, secret, queue, key.
+4. **Add conditions:** when cloud-supported and context data is trusted, restrict principal tags, resource tags, network, or environment.
+5. **Separate environments:** dev/staging/prod have separate principals and resources; never reuse prod keys in development.
+6. **Separate admin roles:** people/CI permitted to publish policies do not automatically get all data permissions.
+7. **Test DENY:** operations outside the task must fail.
+8. **Observe actually used permissions:** refine based on audits, without blindly narrowing or widening without review.
 
-Một quyền chưa dùng trong log **không luôn chứng minh an toàn để xóa**, vì có đường xử lý hiếm hoặc thao tác khắc phục sự cố. Đánh giá cả yêu cầu chức năng và tình huống vận hành.
+A permission unused in logs **does not always prove it is safe to remove**, as there may be rare paths or incident recovery operations. Evaluate both functional requirements and operational scenarios.
 
-## 6. Ví dụ identity-based policy trong AWS IAM
+## 6. Example Identity-Based Policy in AWS IAM
 
-Ví dụ dưới đây **đúng cấu trúc JSON policy kiểu AWS IAM** để minh họa. Các tên bucket, tenant, role là giả định; không phải policy đã được áp dụng hay kiểm thử trong tài khoản thật.
+The example below uses **valid AWS IAM-style JSON policy structure** for illustration. Bucket, tenant, and role names are fictional; this is not a policy applied or tested in a real account.
 
-Bài toán: một role riêng cho worker tenant A chỉ được đọc object tại prefix `tenants/tenant-a/` của bucket `example-company-reports`.
+Problem: a dedicated role for tenant A's worker should only read objects at prefix `tenants/tenant-a/` of bucket `example-company-reports`.
 
 ~~~json
 {
@@ -163,21 +163,21 @@ Bài toán: một role riêng cho worker tenant A chỉ được đọc object t
 }
 ~~~
 
-Policy này **không** cấp `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` hoặc quyền quản trị IAM. Nó cũng không tự quyết định quyền của An đối với `report-42` trong ứng dụng.
+This policy does **not** grant `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, or IAM administration permissions. Nor does it decide An's permissions on `report-42` in the application.
 
-Đọc policy theo các chiều:
+Reading the policy across dimensions:
 
-- **Subject:** role mà policy identity-based được gắn vào; không nằm trong `Principal` của statement identity-based này.
-- **Action:** chỉ `s3:GetObject`.
-- **Resource:** object trong bucket và prefix chính xác.
-- **Effect:** ALLOW có điều kiện trong mô hình đánh giá quyền đầy đủ của AWS, không có nghĩa các guardrail/deny khác bị bỏ qua.
-- **Context:** mẫu này chưa đặt condition. Có thể bổ sung điều kiện hợp lệ theo action/resource cần dùng.
+- **Subject:** the role to which the identity-based policy is attached; not placed in a `Principal` field of this identity-based statement.
+- **Action:** only `s3:GetObject`.
+- **Resource:** objects in the exact bucket and prefix.
+- **Effect:** conditional ALLOW within AWS's full permission evaluation model, not meaning other guardrails/denies are ignored.
+- **Context:** this sample sets no conditions. Valid conditions can be added per required action/resource.
 
-**Giới hạn cần nắm:** IAM policy ở trên không ngăn một worker tự dùng nội dung đã đọc hợp lệ để trả cho user không được phép nếu code API sai. Prefix cloud IAM bảo vệ ranh giới hạ tầng, còn authorization tại API/repository bảo vệ **ownership, ACL, tenant membership và trạng thái của báo cáo**.
+**Key limitation:** the IAM policy above does not prevent a worker from taking content it legitimately read and returning it to an unauthorized user if API code is buggy. Cloud IAM prefixes protect the infrastructure boundary, whereas authorization in the API/repository protects **ownership, ACLs, tenant membership, and report status**.
 
-### Vì sao không dùng wildcard rộng?
+### Why Avoid Broad Wildcards?
 
-Ví dụ rất nguy hiểm cho một worker chỉ cần đọc báo cáo:
+A very dangerous example for a worker that only needs to read reports:
 
 ~~~json
 {
@@ -192,24 +192,24 @@ Ví dụ rất nguy hiểm cho một worker chỉ cần đọc báo cáo:
 }
 ~~~
 
-Nó mở rộng quyền S3 vượt xa việc đọc một prefix, gồm các action có khả năng thay đổi dữ liệu và cấu hình tùy cơ chế dịch vụ. Không dùng để “khắc phục tạm lỗi AccessDenied”.
+It expands S3 permissions far beyond reading one prefix, including actions capable of altering data and configuration depending on service mechanics. Never use it as a "temporary fix for AccessDenied errors."
 
-Khi cần điều kiện như principal/resource tag, phải bảo vệ **quyền chỉnh sửa tag**. Nếu workload được tự đặt `tenant_id=tenant-b` trên danh tính hoặc tài nguyên để rule khớp, ABAC sẽ bị vượt qua. Tag là dữ liệu authorization chỉ khi quy trình tạo/sửa tag được kiểm soát và nguồn gốc đáng tin.
+When conditions such as principal/resource tags are needed, **tag modification permissions** must be protected. If a workload can set `tenant_id=tenant-b` on its own identity or a resource to satisfy a rule, ABAC will be bypassed. Tags are authorization data only when tag creation/modification processes are controlled and provenance is trustworthy.
 
-### Lưu ý khi diễn giải policy cloud
+### Notes on Interpreting Cloud Policies
 
-AWS IAM có identity-based policy, resource-based policy, session policy, permissions boundary và các giới hạn cấp organization/account như SCP, cùng cơ chế explicit deny và các trường hợp đánh giá phụ thuộc loại principal/resource. **Không diễn giải một file Allow độc lập thành “thao tác chắc chắn được phép”** khi chưa biết toàn bộ policy và ngữ cảnh yêu cầu.
+AWS IAM includes identity-based policies, resource-based policies, session policies, permissions boundaries, and organization/account limits such as SCPs, along with explicit deny and evaluation nuances depending on principal/resource types. **Never interpret a standalone Allow file as "the operation is guaranteed permitted"** without knowing all policies and request context.
 
-Không áp dụng nguyên xi JSON trên cho GCP, Azure, Kubernetes hay engine ABAC nội bộ. Tên hành động, nguồn principal, inheritance và cách kết hợp quyền khác nhau giữa các nền tảng.
+Do not apply the JSON above verbatim to GCP, Azure, Kubernetes, or internal ABAC engines. Action names, principal sources, inheritance, and permission combination differ across platforms.
 
-## 7. Identity policy khác trust policy và assume-role permission
+## 7. Identity Policy vs. Trust Policy and Assume-Role Permissions
 
-Một workload có thể cần **nhận role** thay vì gắn credential dài hạn. Có ít nhất hai câu hỏi riêng:
+A workload may need to **assume a role** instead of embedding long-lived credentials. There are at least two separate questions:
 
-1. **Ai được phép nhận role này?** Đây là trust/federation relationship.
-2. **Sau khi nhận role, role có thể làm gì?** Đây là permissions/identity policy áp dụng cho phiên hay danh tính đó.
+1. **Who is allowed to assume this role?** This is the trust/federation relationship.
+2. **Once assumed, what can the role do?** This is the permissions/identity policy applying to that session or identity.
 
-Một ví dụ trust rule **giả lập, không phải cấu hình native của cloud nào**:
+A **simulated trust rule example, not native configuration of any cloud**:
 
 ~~~json
 {
@@ -221,35 +221,35 @@ Một ví dụ trust rule **giả lập, không phải cấu hình native của 
 }
 ~~~
 
-Khi thực hiện thực tế, phải dùng đúng trường và semantics của nhà cung cấp; `allowedPurpose` ở ví dụ trên chỉ là metadata diễn giải, **không tự trở thành điều kiện IAM**.
+In real implementations, you must use the exact fields and semantics of the provider; `allowedPurpose` above is merely explanatory metadata and **does not automatically become an IAM condition**.
 
-**Trust quá rộng gây privilege escalation:** nếu bất kỳ service account hoặc principal bên ngoài nào cũng được assume một role mạnh, identity policy bên trong role có thể bị lạm dụng dù hành động của role đã giới hạn theo resource. Khi dùng OIDC/federation, cần giới hạn issuer, audience, subject, namespace/repository/branch hoặc các claims đáng tin đúng theo cơ chế hỗ trợ; không dựa vào tên workload do caller tự khai.
+**Overly broad trust causes privilege escalation:** if any service account or external principal can assume a powerful role, the identity policies inside that role can be abused even if the role's actions are resource-scoped. With OIDC/federation, constrain issuer, audience, subject, namespace/repository/branch, or trusted claims per supported mechanisms; never rely on a workload name self-asserted by the caller.
 
-### Role chaining và quyền ủy quyền
+### Role Chaining and Delegated Permissions
 
-Ví dụ service A được cấp quyền gọi service B, sau đó B có role đọc toàn bộ báo cáo. Nếu B chỉ xác thực rằng “A là workload hợp lệ” mà không biết user nào đã yêu cầu, B dễ trở thành *confused deputy*.
+For example, service A is granted permission to call service B, and B holds a role to read all reports. If B only verifies that "A is a valid workload" without knowing which user made the request, B easily becomes a *confused deputy*.
 
-Một hệ thống an toàn phải thiết kế rõ:
+A secure system must explicitly define:
 
-- **Actor kỹ thuật:** service A, B hoặc worker nào thực hiện.
-- **On-behalf-of subject:** người dùng nào khởi tạo, nếu có.
-- **Action/tenant/resource scope:** chỉ những hành động và object được phép.
-- **Grant provenance:** quyền ủy quyền được cấp ở đâu, do ai, còn hiệu lực không.
-- **Mức authority:** workload không được tự nâng quyền từ `read` thành `delete`.
-- **Audit chain:** không gộp người khởi tạo và service thực thi thành một người.
+- **Technical actor:** which service A, B, or worker executes.
+- **On-behalf-of subject:** which user initiated, if any.
+- **Action/tenant/resource scope:** only permitted actions and objects.
+- **Grant provenance:** where delegation was granted, by whom, and whether it remains valid.
+- **Authority ceiling:** a workload must not escalate itself from `read` to `delete`.
+- **Audit chain:** never collapse initiator and executing service into one identity.
 
-## 8. Workload identity tốt hơn việc cấp secret dài hạn
+## 8. Workload Identity Over Long-Lived Secrets
 
-Trong hệ cloud hiện đại, dịch vụ thường có thể lấy **credential ngắn hạn** thông qua identity gắn với runtime hoặc federation, thay vì lưu access key tĩnh trong image, Git hoặc config map.
+In modern cloud systems, services can typically obtain **short-lived credentials** via runtime-bound identities or federation instead of storing static access keys in images, Git, or config maps.
 
-Ví dụ lựa chọn tùy nền tảng:
+Platform-dependent options include:
 
-- AWS: role cho workload, instance/task role hoặc OIDC federation khi triển khai trên môi trường phù hợp.
-- Google Cloud: service account và các mô hình Workload Identity Federation phù hợp.
-- Microsoft Azure: managed identity hoặc federation được hỗ trợ cho workload.
-- Kubernetes: service account là danh tính **Kubernetes API**, có thể được liên kết với cloud role thông qua cơ chế federation.
+- AWS: workload roles, instance/task roles, or OIDC federation when deployed in supported environments.
+- Google Cloud: service accounts and appropriate Workload Identity Federation models.
+- Microsoft Azure: managed identities or supported workload federation.
+- Kubernetes: a ServiceAccount is a **Kubernetes API** identity that can be linked to a cloud role via federation mechanisms.
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -258,32 +258,32 @@ sequenceDiagram
     participant STS as Cloud token service
     participant API as Cloud storage API
 
-    W->>ID: Lấy assertion ngắn hạn
-    ID-->>W: Assertion đã gắn workload identity
-    W->>STS: Xin credential tạm cho role được trust
-    STS->>STS: Kiểm tra issuer / audience / subject / trust rule
-    STS-->>W: Credential giới hạn thời gian nếu hợp lệ
-    W->>API: Đọc object theo identity policy
-    API->>API: Evaluate permissions trên action/resource/context
-    API-->>W: Dữ liệu được phép hoặc access denied
+    W->>ID: Request short-lived assertion
+    ID-->>W: Assertion bound to workload identity
+    W->>STS: Request temporary credentials for trusted role
+    STS->>STS: Verify issuer / audience / subject / trust rules
+    STS-->>W: Time-bounded credentials if valid
+    W->>API: Read object per identity policy
+    API->>API: Evaluate permissions on action/resource/context
+    API-->>W: Permitted data or access denied
 ~~~
 
-Lợi ích và giới hạn:
+Benefits and limitations:
 
-- Giảm nguy cơ để lộ **secret dài hạn** trong repository hoặc image.
-- Credential có expiry và có thể ràng buộc danh tính workload.
-- Không tự ngăn bị lạm dụng nếu process đã bị chiếm quyền điều khiển khi credential còn hạn.
-- Credential bị rò vẫn có thể bị tái sử dụng trong phạm vi hạn hiệu lực và điều kiện của nhà cung cấp.
-- Cần quy trình thu hồi/rotate, tối thiểu hóa quyền, audit việc nhận role và bảo vệ nguồn assertion.
-- Một token hợp lệ cấp quyền cloud **không thay thế** kiểm tra tenant/object của người dùng cuối.
+- Reduces risk of leaking **long-lived secrets** in repositories or images.
+- Credentials expire and can be bound to workload identity.
+- Does not prevent abuse if the process itself is compromised while credentials remain valid.
+- Leaked credentials can still be reused within their validity period and provider conditions.
+- Requires revocation/rotation procedures, permission minimization, auditing role assumptions, and protecting assertion sources.
+- A valid token granting cloud permissions **does not replace** end-user tenant/object checks.
 
-**Không nhét token cloud, secret access key, kubeconfig hoặc OIDC assertion vào log/telemetry.** Một hệ thống quan sát hiệu quả dùng requestId, principal reference được hạn chế, action, resource scope và decision, không ghi nguyên credential.
+**Never put cloud tokens, secret access keys, kubeconfigs, or OIDC assertions into logs/telemetry.** Effective observability uses `requestId`, restricted principal references, action, resource scope, and decision—without recording raw credentials.
 
-## 9. Kubernetes ServiceAccount, Role và RoleBinding
+## 9. Kubernetes ServiceAccount, Role, and RoleBinding
 
-Kubernetes có **RBAC để kiểm soát quyền gọi Kubernetes API**. Dùng một `ServiceAccount` làm danh tính workload, rồi bind `Role` trong namespace chỉ với verbs/resources cần thiết.
+Kubernetes uses **RBAC to control permissions to call the Kubernetes API**. Use a `ServiceAccount` as the workload identity, then bind a `Role` in the namespace with only the required verbs/resources.
 
-Ví dụ minh họa cho một workload cần **đọc đúng ConfigMap `report-job-settings` trong namespace `tenant-a`**:
+Illustrative example for a workload that needs to **read only ConfigMap `report-job-settings` in namespace `tenant-a`**:
 
 ~~~yaml
 apiVersion: v1
@@ -318,44 +318,44 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Các điểm cần hiểu:
+Points to understand:
 
-- Role ở namespace `tenant-a` giới hạn các quyền Kubernetes API trong phạm vi đó, theo semantics của Kubernetes RBAC.
-- `resourceNames` giới hạn rule trên ConfigMap mang tên được chỉ định cho verb `get`.
-- ServiceAccount **chưa tự có quyền** khi mới tạo; RoleBinding cấp quyền theo Role đã chọn.
-- Ví dụ chỉ cấp `get`, không có `list`, `update`, `delete` hoặc `create`.
-- Không sử dụng `ClusterRoleBinding` quá rộng nếu chỉ cần namespace-local permission.
+- A Role in namespace `tenant-a` scopes Kubernetes API permissions to that namespace under Kubernetes RBAC semantics.
+- `resourceNames` restricts the rule to the named ConfigMap for verb `get`.
+- A ServiceAccount **has no inherent permissions** when created; the RoleBinding grants permissions from the chosen Role.
+- The example only grants `get`, without `list`, `update`, `delete`, or `create`.
+- Never use an overly broad `ClusterRoleBinding` when only namespace-local permission is needed.
 
-**Kubernetes namespace không phải ranh giới bảo mật hoàn chỉnh của tenant.** Container, network, node, storage, admission, workload identity federation và cấu hình runtime đều cần kiểm soát tương ứng. Kubernetes RBAC cũng **không tự kiểm tra** quyền xem báo cáo nghiệp vụ nằm trong database ứng dụng.
+**A Kubernetes namespace is not a complete tenant security boundary.** Containers, networking, nodes, storage, admission, workload identity federation, and runtime configurations all require corresponding controls. Kubernetes RBAC also **does not check** permissions to view business reports stored in the application database.
 
-Kubernetes RBAC cơ bản là mô hình cấp phép `allow`, không có rule DENY kiểu IAM; việc thiếu ALLOW sẽ không được cấp quyền. Đừng giả định mọi policy engine có cùng thứ tự allow/deny hoặc resource matching.
+Kubernetes RBAC is fundamentally an `allow` permission model without IAM-style DENY rules; lacking an ALLOW means permission is not granted. Do not assume every policy engine shares the same allow/deny precedence or resource matching.
 
-## 10. Multi-tenant: cloud policy và tenant policy phải cùng phòng vệ
+## 10. Multi-Tenant: Cloud Policy and Tenant Policy Must Defend Together
 
-Một công ty có thể tổ chức tenant theo nhiều mô hình:
+A company can organize tenants using several models:
 
-| Mô hình | Ưu điểm | Rủi ro cần giải quyết |
+| Model | Advantages | Risks to Address |
 |---|---|---|
-| **Mỗi tenant một account/project/subscription** | Ranh giới quản trị hạ tầng rõ, guardrail riêng | Vẫn cần authz object trong tenant, quản lý nhiều account |
-| **Shared account, role/bucket/prefix theo tenant** | Tiết kiệm và đơn giản triển khai | Một misconfiguration hoặc role quá rộng có thể vượt tenant |
-| **Shared workload + tenant-scoped database access** | Dễ scale nhiều tenant | PEP/repository phải enforce tenant trong mọi request |
-| **Hybrid theo mức nhạy cảm** | Tenant quan trọng tách riêng | Khó bảo đảm nhất quán giữa các mô hình |
+| **One account/project/subscription per tenant** | Clear infrastructure admin boundary, separate guardrails | Still needs object authz within tenant, managing many accounts |
+| **Shared account, role/bucket/prefix per tenant** | Cost-efficient and simpler deployment | A misconfiguration or overly broad role can cross tenants |
+| **Shared workload + tenant-scoped database access** | Easy to scale to many tenants | PEP/repository must enforce tenant on every request |
+| **Hybrid by sensitivity level** | Critical tenants isolated separately | Hard to maintain consistency across models |
 
-Không có một lựa chọn duy nhất cho mọi sản phẩm; quyết định phụ thuộc độ cô lập, tuân thủ, quy mô vận hành và chi phí. Dù tách account hay không, ứng dụng vẫn cần xác minh:
+There is no single choice for every product; the decision depends on isolation needs, compliance, operational scale, and cost. Whether accounts are separated or not, the application still must verify:
 
 ~~~text
-principal.userId (đã xác thực)
-AND membership(principal, requestedTenant) còn active
+principal.userId (authenticated)
+AND membership(principal, requestedTenant) is active
 AND resource.tenantId == verifiedTenantId
 AND policy.allows(subject, action, resource, context)
-AND repository query/write vẫn giữ scope tương ứng
+AND repository queries/writes preserve corresponding scope
 ~~~
 
-Đặc biệt, **tenant ID từ URL, header hoặc job payload là yêu cầu**, không phải bằng chứng user có quyền ở tenant đó. Identity policy cloud có thể hạn chế worker truy cập prefix A nhưng không chứng minh caller thuộc tenant A.
+In particular, **a tenant ID from a URL, header, or job payload is a request**, not proof the user is authorized in that tenant. Cloud identity policies can restrict a worker to prefix A, yet do not prove the caller belongs to tenant A.
 
-### Ràng buộc query cuối cùng tại dữ liệu
+### Final Query Constraint at the Data Layer
 
-Ví dụ SQL theo chính sách minh họa: user có role `editor` hoặc `admin`, membership active, chỉ sửa draft do mình sở hữu.
+Illustrative SQL per policy: user has role `editor` or `admin`, active membership, may only edit drafts they own.
 
 ~~~sql
 UPDATE documents AS d
@@ -375,59 +375,59 @@ WHERE d.id = $2
 RETURNING d.id, d.version;
 ~~~
 
-Tham số `$3` phải là tenant được kiểm tra ở server, `$4` là user ID đáng tin, `$5` là version cần sửa. Đây là ví dụ **về application authorization**, không phải policy IAM cloud. Nếu có ACL/ABAC hoặc quyền được ủy quyền khác, điều kiện trong PDP và SQL phải được thiết kế tương đương, rồi kiểm thử.
+Parameter `$3` must be the server-verified tenant, `$4` the trusted user ID, and `$5` the target version to edit. This is an example **of application authorization**, not a Cloud IAM policy. If ACL/ABAC or other delegated permissions exist, conditions in the PDP and SQL must be designed consistently and tested.
 
-Nếu `UPDATE` trả 0 hàng do owner, trạng thái, membership hoặc version đã thay đổi, **không được báo thành công** chỉ vì gateway/cloud role đã cho phép kết nối database.
+If `UPDATE` returns 0 rows because owner, status, membership, or version changed, **never report success** simply because the gateway/cloud role permitted the database connection.
 
-## 11. Quyền gắn với người, role và service: tránh dùng một principal chung
+## 11. Permissions Bound to Humans, Roles, and Services: Avoid One Shared Principal
 
-Một cạm bẫy là dùng **cùng một cloud role mạnh** cho API server, export worker, migration tool, dashboard và batch job để tiết kiệm cấu hình.
+A common trap is using **the same powerful cloud role** for the API server, export worker, migration tool, dashboard, and batch jobs to save configuration effort.
 
-Hậu quả:
+Consequences:
 
-- Một lỗ hổng API có thể đọc hoặc xóa dữ liệu vốn chỉ migration cần.
-- Audit cloud chỉ thấy một role, khó phân biệt hành động nghiệp vụ.
-- Các workload không còn có khả năng giới hạn sự cố theo blast radius.
-- Rotation hoặc revoke role gây ảnh hưởng toàn hệ thống.
-- Không có ranh giới dev/staging/prod hoặc theo tenant.
+- An API vulnerability can read or delete data needed only by migrations.
+- Cloud audits show only one role, making business actions hard to distinguish.
+- Workloads lose the ability to limit incidents by blast radius.
+- Role rotation or revocation impacts the entire system.
+- No boundaries exist between dev/staging/prod or across tenants.
 
-Thiết kế tốt hơn:
+Better design:
 
-1. Tách principal theo **workload và nhiệm vụ**, không chỉ theo nhóm ứng dụng.
-2. Phân biệt `read`, `write`, `delete`, `admin`, `role-assignment` bằng action rõ ràng.
-3. Dùng federation/managed identity và credentials ngắn hạn.
-4. Kiểm soát quyền assume role và khả năng tự chỉnh policy.
-5. Gắn ownership của role: ai bảo trì, quy trình thay đổi, cách xử lý sự cố.
-6. Ghi audit cả **principal hạ tầng** lẫn **người gọi nghiệp vụ** qua correlation.
+1. Separate principals by **workload and function**, not merely by application group.
+2. Distinguish `read`, `write`, `delete`, `admin`, and `role-assignment` with explicit actions.
+3. Use federation/managed identities and short-lived credentials.
+4. Control role-assumption permissions and the ability to self-edit policies.
+5. Assign role ownership: who maintains it, change process, incident handling.
+6. Audit both the **infrastructure principal** and the **business caller** via correlation.
 
-Một workload có thể cần truy cập nhiều tenant theo một tác vụ được uỷ quyền hợp lệ. Đó không phải lý do để luôn dùng role toàn quyền: thiết kế broker, tenant-specific role, short-lived session hoặc scoped data access theo khả năng nền tảng, đi kèm kiểm soát nguồn ủy quyền.
+A workload may need access to multiple tenants for a legitimately delegated task. That is not a reason to always use an all-powerful role: design brokers, tenant-specific roles, short-lived sessions, or scoped data access per platform capabilities, alongside delegation-source controls.
 
-## 12. IAM privilege escalation: không chỉ nguy hiểm ở `Action: "*"`
+## 12. IAM Privilege Escalation: Risk Is Not Limited to `Action: "*"`
 
-Có những quyền “quản trị gián tiếp” cho phép actor nâng quyền của chính mình hoặc workload khác. Ví dụ mang tính khái niệm:
+There are "indirect administrative" permissions allowing an actor to elevate its own or another workload's privileges. Conceptual examples:
 
-- Sửa identity policy hoặc gắn role mạnh hơn vào principal đang sử dụng.
-- Cho phép đổi trust policy để thêm principal do mình kiểm soát.
-- Tạo/update deployment để chạy workload dưới service account có quyền cao.
-- Chuyển một role/service account mạnh cho một service do attacker điều khiển (*pass role / act as*).
-- Đọc/ghi secret hoặc token của một principal đặc quyền.
-- Sửa CI pipeline, artifact hoặc code của authorization service.
-- Thay principal/resource tag được dùng để ra quyết định ABAC.
-- Tắt audit, đổi log retention hoặc che dấu thay đổi quyền.
+- Editing identity policies or attaching stronger roles to the active principal.
+- Allowing trust policy edits to add an actor-controlled principal.
+- Creating/updating a deployment to run a workload under a high-privilege service account.
+- Passing a powerful role/service account to an attacker-controlled service (*pass role / act as*).
+- Reading/writing secrets or tokens of a privileged principal.
+- Modifying the CI pipeline, artifacts, or authorization service code.
+- Changing principal/resource tags used for ABAC decisions.
+- Disabling auditing, changing log retention, or concealing permission changes.
 
-Các quyền này phải được xét như **đường leo thang đặc quyền**, dù tên action không chứa `admin` hay `*`. Ngoài action, cần xem actor **có thể chọn đích nào** và có thể khiến dịch vụ khác thực hiện hành động thay mình hay không.
+These permissions must be treated as **privilege escalation paths**, even if the action name contains neither `admin` nor `*`. Beyond the action itself, inspect **which targets the actor can select** and whether they can cause another service to act on their behalf.
 
-### Phân tách nhiệm vụ (separation of duties)
+### Separation of Duties
 
-Người có quyền đề xuất policy không nên tự phê duyệt và publish mọi thay đổi đặc quyền trong production. Những thay đổi như quyền tạo role, assume-role mới, sửa trust hoặc mở rộng resource scope cần review độc lập, test âm tính và audit.
+Someone authorized to propose policies should not self-approve and publish every privileged change in production. Changes like role creation, new assume-role paths, trust edits, or expanding resource scopes require independent review, negative tests, and auditing.
 
-Một luồng break-glass được thiết kế riêng có thể tồn tại trong khẩn cấp, nhưng cần danh tính xác thực, phạm vi hẹp, giới hạn thời gian, phê duyệt/step-up theo quy định và kiểm toán. **Break-glass không phải biến cấu hình `disableAuthorization=true`.**
+A dedicated break-glass workflow may exist for emergencies, but needs authenticated identity, narrow scope, time bounds, required approval/step-up, and auditing. **Break-glass is not a `disableAuthorization=true` config flag.**
 
-## 13. Infrastructure as Code và policy review
+## 13. Infrastructure as Code and Policy Review
 
-Identity policy nên được lưu cùng quy trình version control và CI/CD, dù engine cloud có console quản trị.
+Identity policies should be stored in version control and CI/CD workflows even when the cloud engine provides an admin console.
 
-Ví dụ Terraform **minh họa** cho một AWS IAM policy đọc object theo prefix:
+**Illustrative** Terraform example for an AWS IAM policy reading objects by prefix:
 
 ~~~hcl
 data "aws_iam_policy_document" "tenant_a_read_reports" {
@@ -447,28 +447,28 @@ resource "aws_iam_policy" "tenant_a_read_reports" {
 }
 ~~~
 
-Tạo IAM policy **không tự gắn nó vào bất kỳ role nào**; việc attachment/binding và trust relationship cần được thiết kế riêng. Trong triển khai thật còn cần provider configuration, quyền deploy, lifecycle/ownership của role và tình trạng thực tế của bucket. Code chỉ nhằm minh họa cách đưa nội dung policy vào review.
+Creating an IAM policy **does not automatically attach it to any role**; attachment/binding and trust relationships must be designed separately. Real deployments also need provider configuration, deploy permissions, role lifecycle/ownership, and actual bucket state. The code merely illustrates bringing policy definitions into review.
 
-### Cổng kiểm soát ở CI
+### CI Control Gates
 
-1. **Syntax/schema:** validate đúng định dạng nhà cung cấp, action và resource type.
-2. **Static analysis:** phát hiện wildcard, quyền thao tác IAM/role/secret, public access, tag mutation, trust quá rộng.
-3. **Policy simulation/test:** kiểm tra positive case và các DENY quan trọng; chú ý simulator có giới hạn và không thay thế test thực.
-4. **Diff quyền:** phân biệt thay đổi giảm quyền và **DENY → ALLOW**; yêu cầu review chặt hơn khi mở quyền.
-5. **Review độc lập:** owner của workload và security reviewer cho permission có tác động lớn.
-6. **Artifact provenance:** kiểm soát module/provider version, source và quyền của CI.
-7. **Deploy có kiểm soát:** chạy staging hoặc environment thử nghiệm trước, canary khi phù hợp.
-8. **Post-deploy verification:** kiểm tra quyền hiệu lực, cloud audit, drift và đường rollback.
+1. **Syntax/schema:** validate against provider format, actions, and resource types.
+2. **Static analysis:** detect wildcards, IAM/role/secret manipulation permissions, public access, tag mutation, overly broad trust.
+3. **Policy simulation/testing:** verify positive cases and critical DENYs; note simulators have limits and do not replace real testing.
+4. **Permission diff:** distinguish privilege reductions from **DENY → ALLOW** changes; require stricter review for expansions.
+5. **Independent review:** workload owner and security reviewer for high-impact permissions.
+6. **Artifact provenance:** control module/provider versions, sources, and CI permissions.
+7. **Controlled deployment:** deploy to staging or test environment first, canary where appropriate.
+8. **Post-deploy verification:** verify effective permissions, cloud audits, drift, and rollback paths.
 
-Một Terraform plan ghi “sẽ cập nhật IAM policy” chưa chắc thể hiện trực tiếp mọi tác động qua policy inheritance, resource policy và trust ở nơi khác. Khi review phải xem **effective permissions**, không chỉ text diff.
+A Terraform plan stating "will update IAM policy" may not directly show all impacts via policy inheritance, resource policies, and trusts elsewhere. Review **effective permissions**, not only text diffs.
 
-## 14. Ví dụ service backend kết hợp cloud IAM và application PEP
+## 14. Backend Service Example Combining Cloud IAM and Application PEP
 
-Một export worker có role đọc prefix tenant A **vẫn** cần xác minh job thực sự được phép thực hiện. Mẫu minh họa TypeScript:
+An export worker with a role to read tenant A's prefix **still** must verify the job is legitimately authorized to run. Illustrative TypeScript sample:
 
 ~~~typescript
 type Principal = {
-  userId: string;  // Danh tính đã được authentication xác minh
+  userId: string;  // Identity verified by authentication
 };
 
 type Job = {
@@ -505,7 +505,7 @@ async function runExportJob(
     audit: AuditWriter;
   }
 ) {
-  // Payload queue là dữ liệu chưa tin cậy cho tới khi xác minh.
+  // Queue payload is untrusted data until verified.
   if (!(await dependencies.verifyJobOrigin(job))) {
     throw new UnauthorizedJobError();
   }
@@ -518,8 +518,8 @@ async function runExportJob(
     throw new ResourceNotVisibleError();
   }
 
-  // PDP phải dùng membership/ACL/policy hiện hành theo hợp đồng,
-  // không tin role gửi kèm job. Khi authz unavailable: fail closed.
+  // PDP must use current membership/ACL/policy per contract,
+  // never trusting a role sent inside the job. If authz unavailable: fail closed.
   const decision = await dependencies.authz.canExport({
     initiatedByUserId: job.initiatedByUserId,
     tenantId: job.requestedTenantId,
@@ -530,8 +530,8 @@ async function runExportJob(
     throw new ForbiddenError();
   }
 
-  // Storage adapter dùng workload identity thực đã được cloud xác minh.
-  // Bên dưới cloud IAM vẫn phải chặn prefix ngoài phạm vi.
+  // Storage adapter uses real workload identity verified by the cloud.
+  // Underneath, Cloud IAM must still block out-of-scope prefixes.
   const result = await dependencies.storage.writeExport({
     tenantId: report.tenantId,
     reportId: report.id
@@ -547,88 +547,88 @@ async function runExportJob(
 }
 ~~~
 
-**Giới hạn của mã:** interface/exception chỉ có tính minh họa. Trong production, authorization và load dữ liệu cần ràng buộc với snapshot, version hoặc transaction phù hợp. Việc phát event thành công và kết quả ghi object storage phải được xác nhận; nếu audit bắt buộc cần tính bền vững/atomicity, dùng outbox hoặc quy trình nhất quán thay vì giả định mọi lệnh gọi ngoài transaction đều thành công.
+**Code limitations:** interfaces/exceptions are illustrative only. In production, authorization and data loading must bind to an appropriate snapshot, version, or transaction. Success event emission and object storage write outcomes must be confirmed; if mandatory auditing requires durability/atomicity, use an outbox or consistent workflow rather than assuming external calls always succeed.
 
-Một identity policy hạ tầng chỉ cho workload đọc/ghi prefix A **không thay thế** `verifyJobOrigin`, `findInTenant`, `canExport`. Ngược lại, application PEP đúng vẫn không thay cho việc khóa quyền truy cập bucket, secret và queue.
+An infrastructure identity policy permitting the workload to read/write prefix A **does not replace** `verifyJobOrigin`, `findInTenant`, or `canExport`. Conversely, a sound application PEP does not replace locking down bucket, secret, and queue access.
 
-## 15. Những lỗi identity policy thường gặp
+## 15. Common Identity Policy Mistakes
 
-| Sai sót | Hậu quả | Biện pháp |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng `Action: "*"`, `Resource: "*"` rộng để khắc phục lỗi permission | Workload có thể thao tác vượt nhiệm vụ | Liệt kê action/resource cần, phân tách role |
-| Dùng cùng role cho mọi môi trường | Compromise dev ảnh hưởng prod | Identity, policy, account/project riêng |
-| Trust mọi subject từ identity provider | Bất kỳ workload hợp lệ nào cũng có thể assume role | Match issuer/audience/subject cụ thể |
-| Tin principal tag do workload tự sửa | Tự gán tag tenant khác để vượt ABAC | Bảo vệ quyền quản lý tag và nguồn identity |
-| Tự động cấp quyền theo lỗi AccessDenied trong log | Mở quyền tùy tiện và lâu dài | Review action thật, test DENY, phê duyệt |
-| Cloud IAM allow nhưng service bỏ object-level authorization | BOLA/IDOR hoặc cross-tenant export | PEP nghiệp vụ + repository scoped |
-| Namespace Kubernetes được coi là tenant boundary duy nhất | Truy cập chéo qua network/storage/runtime | Defense in depth, policy runtime và data scope |
-| CI có quyền sửa IAM và tự approve | Privilege escalation qua pipeline | Separation of duties và branch protection |
-| Worker tin `tenantId`, `initiatedBy` trong queue | Confused deputy | Xác minh provenance/grant, kiểm tra quyền khi thực thi |
-| Role có quyền pass/act-as rộng | Chạy workload dưới danh tính mạnh hơn | Giới hạn target role/service và điều kiện |
-| Giữ static access key trong Git/image | Credential leak khó thu hồi | Workload identity, credential ngắn hạn, rotation |
-| Token ngắn hạn được coi là đã kiểm tra mọi object | Thiếu ràng buộc action/resource nghiệp vụ | Tách authn, cloud authz và app authz |
-| Chỉ test policy Allow | Không phát hiện vượt tenant/role/resource | Positive + negative + mutation tests |
-| Tin role claim đã cũ sau khi membership bị thu hồi | Tiếp tục dùng quyền sai | Nguồn quyền hiện hành, revision/invalidation |
-| Metric/log chứa raw token hoặc policy inputs nhạy cảm | Rò thông tin xác thực và tài nguyên | Redaction, logging tối thiểu và phân quyền log |
-| Chỉ review identity policy mà không xét resource/trust/organization guardrail | Sai quyền hiệu lực | Phân tích effective permissions theo nền tảng |
+| Using broad `Action: "*"`, `Resource: "*"` to fix permission errors | Workload can operate beyond its task | Enumerate needed actions/resources, separate roles |
+| Sharing the same role across all environments | Dev compromise impacts prod | Separate identities, policies, and accounts/projects |
+| Trusting any subject from an identity provider | Any valid workload can assume the role | Match specific issuer/audience/subject |
+| Trusting principal tags editable by the workload | Self-assigning another tenant's tag to bypass ABAC | Protect tag management permissions and identity source |
+| Auto-granting permissions from AccessDenied logs | Arbitrary and persistent over-privileging | Review real actions, test DENY, require approval |
+| Cloud IAM allow while service skips object-level authorization | BOLA/IDOR or cross-tenant export | Business PEP + scoped repository |
+| Treating Kubernetes namespace as sole tenant boundary | Cross-access via network/storage/runtime | Defense in depth, runtime policies, and data scoping |
+| CI has IAM edit permissions and self-approval | Privilege escalation through pipeline | Separation of duties and branch protection |
+| Worker trusts `tenantId`, `initiatedBy` in queue | Confused deputy | Verify provenance/grant, check permissions at execution |
+| Role has broad pass/act-as permissions | Running workloads under stronger identities | Restrict target roles/services and conditions |
+| Keeping static access keys in Git/images | Credential leaks hard to revoke | Workload identity, short-lived credentials, rotation |
+| Treating short-lived token as authorizing all objects | Missing business action/resource constraints | Separate authn, cloud authz, and app authz |
+| Testing only Allow policies | Fails to catch tenant/role/resource bypasses | Positive + negative + mutation tests |
+| Trusting stale role claims after membership revocation | Continued unauthorized access | Current permission source, revision/invalidation |
+| Metrics/logs contain raw tokens or sensitive policy inputs | Leaking credentials and resource data | Redaction, minimal logging, and log access control |
+| Reviewing identity policy without resource/trust/org guardrails | Wrong effective permissions | Analyze effective permissions per platform |
 
-## 16. Kiểm thử identity policy và ranh giới ứng dụng
+## 16. Testing Identity Policies and Application Boundaries
 
-Để kiểm thử đủ, dựng **hai tenant A/B**, các principal và role tách biệt, một workload bị cấp ít quyền và một số object có owner/ACL khác nhau.
+To test thoroughly, set up **two tenants A/B**, separate principals and roles, a least-privileged workload, and several objects with different owners/ACLs.
 
-| # | Kịch bản | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 |---|---|---|
-| 1 | Worker A đọc object trong prefix được cấp | Cloud ALLOW nếu không có deny/guardrail khác |
-| 2 | Worker A đọc object trong prefix tenant B | Cloud DENY |
-| 3 | Worker A gọi API xóa object khi chỉ được `GetObject` | Cloud DENY |
-| 4 | Worker A cố tạo hoặc gắn role IAM mới | Cloud DENY |
-| 5 | Developer dev dùng identity để truy cập bucket prod | DENY theo environment boundary |
-| 6 | Workload khác cố assume role A dù subject không đúng trust rule | DENY |
-| 7 | Assertion sai issuer/audience/expired | Không nhận credential |
-| 8 | ServiceAccount không có RoleBinding cố đọc ConfigMap | Kubernetes API DENY |
-| 9 | ServiceAccount có RoleBinding get một ConfigMap | ALLOW cho đúng object |
-| 10 | ServiceAccount đó cố list mọi Secret trong namespace | DENY |
-| 11 | Principal thay principal tag nhằm trở thành tenant B | Không tự nâng quyền; sửa tag bị chặn |
-| 12 | Service A có IAM access to bucket nhưng user Alice xin export report Bob | Application DENY |
-| 13 | Admin tenant A cố export tài liệu tenant B qua worker chung | DENY ở application và data scope |
-| 14 | Job payload giả `initiatedBy=admin` | Không được tin như bằng chứng quyền |
-| 15 | Membership của user bị revoke sau khi enqueue | Job tuân thủ policy execution-time/revoke |
-| 16 | Report owner chuyển trong khi worker thực thi | Guard/version ngăn hành động trái quyền |
-| 17 | Role cloud thiếu permission cần thiết | AccessDenied đúng; không tự động dùng role rộng |
-| 18 | Identity policy mở rộng resource sang `*` | CI/review phát hiện và yêu cầu phê duyệt |
-| 19 | Trust policy mở rộng cho mọi service account | Security test/static check phải cảnh báo |
-| 20 | Bundle policy hoặc resource configuration drift khỏi IaC | Phát hiện drift và điều tra |
-| 21 | Network bypass gateway gọi thẳng service nội bộ | Service vẫn xác thực principal và object permission |
-| 22 | Kết quả cache từ tenant A bị truy cập bằng identity/user B | Không trả dữ liệu ngoài tenant |
-| 23 | PIP/PDP lỗi khi chuẩn bị export | Fail closed, không gửi file |
-| 24 | Không có token hoặc token không hợp lệ | 401 ở API cần authn; không được tự gán role |
-| 25 | Role bị thu hồi/bị giới hạn trong khi phiên còn hạn | Hành vi theo bảo đảm revoke/session của nền tảng và policy |
-| 26 | Log/Audit sau một request bị chặn | Có principal/action/resource/scope tối thiểu, không rò credential |
+| 1 | Worker A reads object in granted prefix | Cloud ALLOW if no other deny/guardrail applies |
+| 2 | Worker A reads object in tenant B prefix | Cloud DENY |
+| 3 | Worker A calls delete object API when only granted `GetObject` | Cloud DENY |
+| 4 | Worker A attempts to create or attach a new IAM role | Cloud DENY |
+| 5 | Dev developer uses identity to access prod bucket | DENY per environment boundary |
+| 6 | Another workload tries to assume role A when subject mismatches trust rule | DENY |
+| 7 | Assertion has wrong issuer/audience/expired | Does not receive credentials |
+| 8 | ServiceAccount without RoleBinding tries to read ConfigMap | Kubernetes API DENY |
+| 9 | ServiceAccount with RoleBinding gets one ConfigMap | ALLOW for that exact object |
+| 10 | Same ServiceAccount tries to list all Secrets in namespace | DENY |
+| 11 | Principal changes principal tag aiming to become tenant B | Does not self-elevate; tag edit blocked |
+| 12 | Service A has IAM bucket access but user Alice requests Bob's report export | Application DENY |
+| 13 | Tenant A admin tries to export tenant B documents via shared worker | DENY at application and data scope |
+| 14 | Job payload spoofs `initiatedBy=admin` | Not trusted as authorization proof |
+| 15 | User's membership revoked after enqueue | Job obeys execution-time/revocation policy |
+| 16 | Report owner changes while worker executes | Guard/version prevents unauthorized action |
+| 17 | Cloud role lacks required permission | Proper AccessDenied; does not fall back to broad role |
+| 18 | Identity policy expands resource to `*` | CI/review flags and requires approval |
+| 19 | Trust policy expands to all service accounts | Security test/static check alerts |
+| 20 | Policy bundle or resource config drifts from IaC | Drift detected and investigated |
+| 21 | Network bypasses gateway to call internal service directly | Service still authenticates principal and object permission |
+| 22 | Cached result from tenant A accessed by identity/user B | Never returns cross-tenant data |
+| 23 | PIP/PDP errors when preparing export | Fail closed, do not send file |
+| 24 | Missing or invalid token | 401 on authn-required API; never auto-assigns a role |
+| 25 | Role revoked/restricted while session still valid | Behavior matches platform and policy revocation guarantees |
+| 26 | Logs/audit after a blocked request | Minimal principal/action/resource/scope recorded, no credential leak |
 
-### Kiểm thử phân lớp
+### Layered Testing
 
-1. **Static/IaC:** syntax, wildcard, trust, principal tag control, session/role boundaries, resource scope.
-2. **Cloud IAM evaluation:** positive/negative trên action/resource thật hoặc simulator có kiểm chứng giới hạn; account test được cô lập.
-3. **Kubernetes RBAC:** Role/RoleBinding, namespace, resourceName, verbs và workload identity federation.
-4. **Application integration:** cùng role cloud nhưng hai user khác owner; đối tượng/tenant khác; mọi API, GraphQL, worker, export.
-5. **Database/repository:** query hoặc mutation dùng tenant/owner/version; DENY không gây side effect.
-6. **End-to-end:** thay policy/role, revoke, rotate credential, rollout và rollback; kiểm tra security regression.
-7. **Audit:** nối được cloud principal với user/job nghiệp vụ mà không log token, secret hoặc dữ liệu nhạy cảm.
+1. **Static/IaC:** syntax, wildcards, trust, principal tag controls, session/role boundaries, resource scope.
+2. **Cloud IAM evaluation:** positive/negative on real actions/resources or simulator with verified limits; isolated test account.
+3. **Kubernetes RBAC:** Role/RoleBinding, namespace, resourceName, verbs, and workload identity federation.
+4. **Application integration:** same cloud role but two users with different owners; different objects/tenants; all APIs, GraphQL, workers, exports.
+5. **Database/repository:** queries or mutations enforce tenant/owner/version; DENY causes no side effects.
+6. **End-to-end:** policy/role changes, revocation, credential rotation, rollout, and rollback; verify security regressions.
+7. **Audit:** correlate cloud principal with business user/job without logging tokens, secrets, or sensitive data.
 
-Trong các hệ thống đa chính sách, không nên coi một tool simulator trả ALLOW là bằng chứng cuối cùng. Cần hiểu các policy khác có thể tác động và kiểm tra theo môi trường giả lập được kiểm soát, không chạy destructive test trên tài nguyên thật.
+In multi-policy systems, never treat a simulator returning ALLOW as final proof. Understand other policies that may apply and test in a controlled sandbox environment without running destructive tests on production resources.
 
-## 17. Audit, monitoring và xử lý sự cố quyền hạ tầng
+## 17. Auditing, Monitoring, and Infrastructure Permission Incident Response
 
-Để điều tra một thao tác vào object storage, ít nhất cần biết:
+To investigate an object storage operation, you need at least:
 
-- **Cloud principal** thực hiện API call: role/session/workload nào.
-- **Operation và target:** action/resource đã gọi.
-- **Identity provenance:** workload hoặc federation nào nhận credential, nếu hệ thống cung cấp.
-- **Ứng dụng:** requestId, jobId, initiating user và verified tenant đã xử lý.
-- **Authorization:** policy/version hoặc dấu vết decision ứng dụng khi cần.
-- **Outcome:** API cloud được phép/từ chối và job nghiệp vụ đã commit/chưa commit.
+- **Cloud principal** executing the API call: which role/session/workload.
+- **Operation and target:** action/resource invoked.
+- **Identity provenance:** which workload or federation received credentials, if provided by the system.
+- **Application:** `requestId`, `jobId`, initiating user, and verified tenant processed.
+- **Authorization:** policy/version or application decision trace when needed.
+- **Outcome:** cloud API allowed/denied and business job committed/not committed.
 
-Một cấu trúc event **minh họa**:
+An **illustrative** event structure:
 
 ~~~json
 {
@@ -647,51 +647,51 @@ Một cấu trúc event **minh họa**:
 }
 ~~~
 
-**Đừng gộp `job-enqueued` thành `export-completed`.** Khi worker chạy cần ghi outcome tương ứng; việc cloud GetObject thành công chưa có nghĩa export đã lưu và người dùng đã được nhận link. Với DENY hoặc policy evaluation error, không ghi business success giả.
+**Do not collapse `job-enqueued` into `export-completed`.** When the worker runs, log the corresponding outcome; a successful cloud `GetObject` does not mean the export was saved and the user received the link. For DENY or policy evaluation errors, never log a false business success.
 
-### Dấu hiệu cần cảnh báo
+### Signals Requiring Alerts
 
-- Workload bắt đầu gọi action IAM/secret/role mà trước đây không dùng.
-- Một role thường chỉ đọc prefix A xuất hiện truy cập B hoặc `AccessDenied` lặp nhiều tenant.
-- Trust policy hoặc principal tag quản trị thay đổi ngoài pipeline đã duyệt.
-- CI deployer được cấp quyền quản trị IAM vượt nhu cầu.
-- Số lần assume role, session duration hoặc số principal được trust tăng đột biến.
-- Cloud API ALLOW nhưng application audit cho cùng job ghi DENY.
-- Có mutation/update thành công mà không có authorization decision và verified tenant hợp lệ.
+- A workload begins calling IAM/secret/role actions it never used before.
+- A role normally reading only prefix A shows accesses to B or repeated `AccessDenied` across tenants.
+- Trust policies or administrative principal tags change outside approved pipelines.
+- CI deployer is granted IAM administrative permissions beyond need.
+- Spikes in assume-role frequency, session duration, or trusted principals.
+- Cloud API ALLOW while application audit for the same job records DENY.
+- Successful mutation/update without an authorization decision and verified tenant.
 
-**AccessDenied không tự chứng minh có tấn công**: có thể là deploy sai, credential hết hạn, rollout chưa đồng bộ hoặc lỗi cấu hình. Cần đối chiếu nguồn lệnh, mục đích và thời gian thay đổi; không tự động mở policy để giảm cảnh báo.
+**AccessDenied alone does not prove an attack**: it could be a misdeployment, expired credential, unsynchronized rollout, or misconfiguration. Cross-check command origin, purpose, and change timing; never automatically broaden policies just to silence alerts.
 
-## 18. Checklist vận hành identity policy
+## 18. Identity Policy Operational Checklist
 
-- [ ] Phân biệt rõ **cloud identity policy, resource policy, trust policy** và **application authorization**.
-- [ ] Có inventory principal người/workload, owner, môi trường và mục đích sử dụng.
-- [ ] Mọi identity policy giới hạn action và resource theo least privilege; wildcard có giải thích và guardrail.
-- [ ] Role/federation trust giới hạn issuer, audience, subject/claims được kiểm chứng.
-- [ ] Bảo vệ quyền sửa principal/resource tags và thuộc tính ABAC quan trọng.
-- [ ] Dùng workload/managed identity và credential ngắn hạn thay secret tĩnh khi nền tảng hỗ trợ.
-- [ ] Tách service principal cho API/worker/deploy/migration; giảm blast radius giữa tenant và môi trường.
-- [ ] Kubernetes Role/RoleBinding chỉ cấp verbs, resource và namespace cần thiết.
-- [ ] Không coi cloud IAM ALLOW hoặc mTLS thành quyền của user đối với mọi object.
-- [ ] PEP ứng dụng kiểm tra subject–action–resource–context, tenant membership, owner/ACL/ABAC ở server.
-- [ ] Repository/SQL, cache, batch và worker giữ ranh giới tenant/object cả khi failover hoặc cache hit.
-- [ ] IaC/Git review, policy diff, CI test và phê duyệt độc lập cho thay đổi mở quyền.
-- [ ] Tạo negative tests cho cross-tenant, role assumption, tag spoofing, pass-role, secret access và quyền không cần thiết.
-- [ ] Ghi audit cả cloud principal và initiating user, không ghi raw credential.
-- [ ] Có quy trình rotate/revoke, phát hiện drift, xử lý sự cố và break-glass được kiểm soát.
+- [ ] Clearly separate **cloud identity policies, resource policies, trust policies**, and **application authorization**.
+- [ ] Maintain an inventory of human/workload principals, owners, environments, and intended purposes.
+- [ ] Every identity policy restricts actions and resources per least privilege; any wildcard has justification and guardrails.
+- [ ] Role/federation trusts restrict issuer, audience, and verified subject/claims.
+- [ ] Protect permissions to edit principal/resource tags and critical ABAC attributes.
+- [ ] Use workload/managed identities and short-lived credentials instead of static secrets where supported.
+- [ ] Separate service principals for API/worker/deploy/migration; reduce blast radius across tenants and environments.
+- [ ] Kubernetes Roles/RoleBindings grant only required verbs, resources, and namespaces.
+- [ ] Never equate Cloud IAM ALLOW or mTLS with user permission over every object.
+- [ ] Application PEP checks subject–action–resource–context, tenant membership, owner/ACL/ABAC on the server.
+- [ ] Repository/SQL, caches, batches, and workers preserve tenant/object boundaries even on failover or cache hits.
+- [ ] IaC/Git reviews, policy diffs, CI tests, and independent approvals for privilege-expanding changes.
+- [ ] Build negative tests for cross-tenant access, role assumption, tag spoofing, pass-role, secret access, and unneeded permissions.
+- [ ] Audit both cloud principal and initiating user without logging raw credentials.
+- [ ] Establish rotation/revocation procedures, drift detection, incident response, and controlled break-glass.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao role cloud có quyền `s3:GetObject` không chứng minh user được xem mọi report trong bucket?
-2. Identity-based policy khác resource-based policy và trust policy ở điểm nào?
-3. “Role có quyền đọc một prefix” và “workload được phép assume role đó” là hai điều kiện độc lập như thế nào?
-4. Trong JSON AWS IAM ví dụ, `Action`, `Resource` và `Effect` đang giới hạn điều gì?
-5. Vì sao một principal tag `tenant_id` không an toàn nếu chính workload được tự sửa tag?
-6. Kubernetes RoleBinding cho ServiceAccount đọc ConfigMap có cho phép đọc database documents theo tenant không?
-7. Những quyền nào ngoài `Action:"*"` có thể dẫn đến privilege escalation?
-8. Vì sao không dùng cùng một role hạ tầng mạnh cho API server, CI, migration và export worker?
-9. Worker có quyền cloud ghi file ở tenant A nhưng job payload do user chỉ định report tenant B. Cần những kiểm tra nào?
-10. Khi sửa policy trong IaC, vì sao phải xét trust, resource policy và guardrail ngoài file identity policy?
-11. Một đợt đổi owner hoặc revoke membership tác động thế nào đến quyết định ứng dụng dù cloud role không đổi?
-12. Vì sao audit cloud principal và application initiating user cần được nối qua requestId/jobId?
+1. Why does a cloud role having `s3:GetObject` not prove a user can view every report in the bucket?
+2. How does an identity-based policy differ from a resource-based policy and a trust policy?
+3. How are "role has permission to read a prefix" and "workload is allowed to assume that role" two independent conditions?
+4. In the AWS IAM JSON example, what are `Action`, `Resource`, and `Effect` restricting?
+5. Why is a `tenant_id` principal tag unsafe if the workload itself can edit its tags?
+6. Does a Kubernetes RoleBinding allowing a ServiceAccount to read a ConfigMap grant permission to read tenant documents in a database?
+7. What permissions besides `Action:"*"` can lead to privilege escalation?
+8. Why should the same powerful infrastructure role not be shared across the API server, CI, migrations, and export worker?
+9. A worker has cloud permissions to write files in tenant A, but a user-submitted job payload specifies a tenant B report. What checks are needed?
+10. When editing a policy in IaC, why must you examine trusts, resource policies, and guardrails outside the identity policy file?
+11. How does an ownership change or membership revocation affect application decisions even if the cloud role has not changed?
+12. Why must cloud principal audits and application initiating-user audits be correlated via `requestId`/`jobId`?
 
-**Ghi nhớ:** **Identity policy** giới hạn quyền của **danh tính hạ tầng**, nhưng an toàn nhiều tenant cần thêm quyền **nghiệp vụ theo người gọi, hành động, đối tượng và ngữ cảnh**. Hãy xây least privilege cho user/workload/service account, kiểm soát trust và đường nâng quyền, quản lý policy bằng IaC có review, dùng credential ngắn hạn, cưỡng chế tenant/object tại server và database, rồi kiểm thử cả **cloud IAM** lẫn **application authorization**.
+**Remember:** **Identity policies** restrict permissions of **infrastructure identities**, but multi-tenant security additionally requires **business permissions by caller, action, object, and context**. Build least privilege for users/workloads/service accounts, control trusts and escalation paths, manage policies via reviewed IaC, use short-lived credentials, enforce tenant/object rules on the server and database, and test both **Cloud IAM** and **application authorization**.

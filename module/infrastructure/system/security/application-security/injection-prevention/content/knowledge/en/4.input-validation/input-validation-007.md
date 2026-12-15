@@ -1,87 +1,87 @@
-# Allowlist validation: kiểm tra đầu vào theo tập giá trị và cấu trúc được phép
+# Allowlist validation: validating input against allowed values and structures
 
-> **Chương:** Input validation  
-> **Bài học:** Allowlist validation  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — phòng chống injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Bài tập trung vào allowlist validation và mối quan hệ của nó với SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection, tham số hóa, output encoding và kiểm thử theo ngữ cảnh.
+> **Chapter:** Input validation  
+> **Lesson:** Allowlist validation  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — preventing injection when untrusted data is interpreted as commands, queries, or executable syntax. This lesson focuses on allowlist validation and its relationship with SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, prompt injection, parameterization, output encoding, and context-aware testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **allowlist validation** với denylist, kiểm tra kiểu, chuẩn hóa dữ liệu, escaping và parameterization.
-2. Thiết kế quy tắc allowlist cho enum, định danh, trường nhập tự do và cấu trúc JSON theo **hợp đồng nghiệp vụ**.
-3. Nhận diện các thành phần cú pháp động cần ánh xạ từ giá trị người dùng sang **cấu trúc do server kiểm soát**.
-4. Áp dụng allowlist đúng vị trí trong hệ thống có SQL/NoSQL, OS command, LDAP/XPath, template, DOM và agent AI.
-5. Kiểm thử đường vào trực tiếp, dữ liệu biên, Unicode/encoding, dữ liệu lưu trữ và mọi điểm sử dụng dữ liệu có rủi ro injection.
+1. Distinguish **allowlist validation** from denylists, type checking, data normalization, escaping, and parameterization.
+2. Design allowlist rules for enums, identifiers, free-form input fields, and JSON structures based on the **business contract**.
+3. Identify dynamic syntax components that must map from user values to **server-controlled structures**.
+4. Apply allowlists at the right locations in systems involving SQL/NoSQL, OS commands, LDAP/XPath, templates, DOM, and AI agents.
+5. Test direct entry points, boundary data, Unicode/encoding, stored data, and every data consumption point carrying injection risk.
 
-## 1. Khái niệm cốt lõi
+## 1. Core concept
 
-**Allowlist validation** là phương pháp **định nghĩa trước những giá trị, kiểu dữ liệu, dạng biểu diễn hoặc cấu trúc được phép** và chỉ chấp nhận đầu vào phù hợp với hợp đồng đã định. Thay vì cố liệt kê toàn bộ giá trị “nguy hiểm”, hệ thống mô tả chính xác những gì chức năng thực sự cần.
+**Allowlist validation** is the practice of **predefining allowed values, data types, representations, or structures** and accepting only inputs that conform to the defined contract. Instead of trying to enumerate all "dangerous" values, the system describes exactly what the feature actually needs.
 
-Ví dụ, một API chỉ hỗ trợ ba thứ tự sắp xếp:
+For example, an API supports only three sort orders:
 
 ```json
 {"sort": "name"}
 ```
 
-Danh sách được phép là `name`, `created` và `price`. Giá trị `random`, `name DESC` hoặc chuỗi lạ đều bị từ chối vì **không nằm trong hợp đồng**. Server có thể ánh xạ các khóa đó thành tên cột tương ứng. Đây là trường hợp allowlist đặc biệt hữu ích: miền giá trị nhỏ, đóng và ảnh hưởng trực tiếp tới cấu trúc truy vấn.
+The allowed list is `name`, `created`, and `price`. Values like `random`, `name DESC`, or unknown strings are rejected because they are **not in the contract**. The server can map those keys to corresponding column names. This is where allowlists are particularly useful: a small, closed value domain that directly influences query structure.
 
-Ngược lại, một trường “nội dung bình luận” có thể cho phép tên người, nhiều ngôn ngữ và ký tự đặc biệt. Việc chỉ cho nhập chữ Latin, số và dấu cách có thể phá vỡ tính năng mà vẫn không thay thế được bảo vệ XSS. **Allowlist tốt phải phù hợp ý nghĩa dữ liệu**, không phải một regex quá chặt áp dụng cho toàn bộ ứng dụng.
+Conversely, a "comment content" field may allow personal names, multiple languages, and special characters. Allowing only Latin letters, digits, and spaces would break functionality while still failing to replace XSS protection. **A good allowlist must match the meaning of the data**, rather than being an overly strict regex applied across the entire application.
 
-### Allowlist khác denylist ra sao?
+### How does an allowlist differ from a denylist?
 
-| Cách tiếp cận | Nguyên lý | Ví dụ | Hạn chế |
+| Approach | Principle | Example | Limitations |
 |---|---|---|---|
-| **Allowlist** | Chỉ chấp nhận giá trị/cấu trúc thuộc miền đã định | `sort ∈ {name, created, price}` | Cần biết rõ miền hợp lệ; miền mở không phù hợp với danh sách hữu hạn |
-| **Denylist** | Chặn một tập giá trị/cú pháp bị coi là nguy hiểm | Cấm dấu `'`, `;` hoặc từ khóa SQL | Dễ bỏ sót biến thể mã hóa, cú pháp và cách diễn đạt; có thể chặn dữ liệu hợp lệ |
-| **Validation kiểu/schema** | Xác minh loại dữ liệu, độ dài, ràng buộc và quan hệ giữa trường | `quantity` là số nguyên từ 1 đến 99 | Là một hình thức xác định miền hợp lệ; không tự bảo vệ các sink |
-| **Parameterization** | Truyền giá trị tách khỏi cú pháp truy vấn | `WHERE id = ?`, bind `id` | Bảo vệ ranh giới cú pháp SQL; không thay validation nghiệp vụ |
-| **Output encoding** | Biểu diễn dữ liệu an toàn trong ngữ cảnh xuất | Đưa text vào HTML text node qua autoescape | Phụ thuộc vị trí xuất; không xác định giá trị hợp lệ hay quyền truy cập |
+| **Allowlist** | Accept only values/structures within a defined domain | `sort ∈ {name, created, price}` | Requires knowing the valid domain; open domains do not fit a finite list |
+| **Denylist** | Block a set of values/syntax deemed dangerous | Banning `'`, `;`, or SQL keywords | Easily misses encoding variants, syntax, and alternative phrasing; can block valid data |
+| **Type/schema validation** | Verify data type, length, constraints, and cross-field relationships | `quantity` is an integer from 1 to 99 | A form of defining a valid domain; does not protect sinks on its own |
+| **Parameterization** | Pass values separately from query syntax | `WHERE id = ?`, bind `id` | Protects SQL syntax boundary; does not replace business validation |
+| **Output encoding** | Safely represent data in the output context | Insert text into HTML text node via autoescape | Depends on output location; does not determine valid values or permissions |
 
-Trong thực tế, **schema validation, enum, range và pattern hợp lệ đều có thể là hình thức allowlist**: chúng xác định tập giá trị được chấp nhận ở mức thích hợp. Tuy vậy, không nên gọi một hàm “sanitize” thay chuỗi là allowlist nếu nó vẫn chấp nhận các giá trị không thể kiểm soát theo hợp đồng.
+In practice, **schema validation, enums, ranges, and valid patterns can all be forms of allowlists**: they define the accepted set of values at the appropriate level. However, do not call a string-replacing "sanitize" function an allowlist if it still accepts values uncontrollable by the contract.
 
-## 2. Vị trí của allowlist trong mô hình injection
+## 2. Role of allowlists in the injection model
 
-Injection xảy ra khi **dữ liệu không tin cậy được diễn giải thành cú pháp/chỉ thị** bởi một thành phần ở phía sau. Allowlist là một lớp bảo vệ hữu ích, nhất là khi chức năng cần cho client lựa chọn trong tập **cấu trúc đã định**. Nhưng chỉ validation không đủ nếu ứng dụng vẫn ghép dữ liệu vào lệnh hoặc truy vấn tùy ý.
+Injection occurs when **untrusted data is interpreted as syntax/instructions** by a downstream component. An allowlist is a useful defense layer, especially when a feature must let clients pick from a set of **predefined structures**. Yet validation alone is insufficient if the application still concatenates data into arbitrary commands or queries.
 
 ```text
-HTTP / API / file / queue / DB / kết quả tìm kiếm
+HTTP / API / file / queue / DB / search results
                       |
                       v
-             Decode / parse đúng chuẩn
+             Standard decoding / parsing
                       |
                       v
-            Validate theo hợp đồng
-       kiểu, enum, độ dài, range, schema
+            Validate against contract
+       type, enum, length, range, schema
                       |
                       v
-             Authorization theo user
+             User authorization
                       |
                       v
-            Chọn cấu trúc do server quản lý
+            Select server-managed structure
                       |
-                      +--> SQL bind parameter / query builder
-                      +--> NoSQL filter do server dựng
+                      +--> SQL bind parameters / query builder
+                      +--> Server-constructed NoSQL filter
                       +--> Command executable + argv
-                      +--> LDAP filter escape / XPath variable
-                      +--> Template cố định + biến dữ liệu
+                      +--> LDAP filter escaping / XPath variables
+                      +--> Fixed template + data variables
                       +--> HTML encoding / DOM text API
                       +--> LLM tool policies / action validation
 ```
 
-Có ba câu hỏi cần tách biệt:
+Three questions must be kept separate:
 
-1. **Giá trị có được phép cho chức năng này không?** Đây là công việc của allowlist/schema validation.
-2. **Giá trị có đang trở thành mã/chỉ thị ở điểm sử dụng không?** Đây là công việc của parameterization, API có cấu trúc, output encoding và tách ranh giới chỉ thị.
-3. **Người gọi có quyền thực hiện hành động trên đối tượng này không?** Đây là công việc của authorization.
+1. **Is the value permitted for this feature?** This is the job of allowlist/schema validation.
+2. **Is the value becoming code/instructions at the point of use?** This is the job of parameterization, structured APIs, output encoding, and instruction-boundary separation.
+3. **Is the caller authorized to perform the action on this object?** This is the job of authorization.
 
-Ví dụ: `documentId` là UUID hợp lệ; câu SQL đã bind tham số; nhưng người gửi không có quyền xem tài liệu. Ứng dụng vẫn có lỗi phân quyền đối tượng (IDOR/BOLA). Ba câu hỏi cần được giải quyết độc lập.
+For example: `documentId` is a valid UUID; the SQL query binds parameters; yet the sender lacks permission to view the document. The application still has an object-level authorization flaw (IDOR/BOLA). The three questions must be resolved independently.
 
-## 3. Các cấp độ allowlist thông dụng
+## 3. Common allowlist levels
 
-### 3.1. Tập giá trị hữu hạn (enum)
+### 3.1. Finite set of values (enum)
 
-Dùng khi trường chỉ chấp nhận một số lựa chọn cố định: `sort`, `status`, `format`, `locale` được hỗ trợ, loại báo cáo, vai trò được phép **chọn** trong ngữ cảnh cụ thể.
+Use when a field accepts only a few fixed options: `sort`, `status`, `format`, supported `locale`, report type, or roles allowed to be **selected** in a specific context.
 
 ```python
 ALLOWED_EXPORT_FORMATS = {"csv", "json"}
@@ -92,21 +92,21 @@ def validate_export_format(value):
     return value
 ```
 
-Số trường hợp ít làm việc định nghĩa allowlist rõ ràng, dễ review và test.
+A small number of cases makes the allowlist definition clear, easy to review, and easy to test.
 
-### 3.2. Miền dữ liệu theo kiểu, khoảng và độ dài
+### 3.2. Value domains by type, range, and length
 
-Ví dụ số lượng sản phẩm phải là **số nguyên 1–99**:
+For example, item quantity must be an **integer from 1–99**:
 
 ```python
 def validate_quantity(value):
-    # type(...) tránh nhận True như 1 trong Python.
+    # type(...) avoids accepting True as 1 in Python.
     if type(value) is not int or not (1 <= value <= 99):
         raise ValueError("quantity must be an integer from 1 to 99")
     return value
 ```
 
-Nếu giá trị đến từ URL dưới dạng chuỗi, trước hết phải parse nghiêm ngặt theo hợp đồng. Ví dụ yêu cầu biểu diễn thập phân không có dấu cộng, khoảng trắng hay số 0 đứng đầu:
+If the value comes from a URL as a string, parse it strictly per contract first. For example, requiring a decimal representation without plus signs, spaces, or leading zeros:
 
 ```python
 import re
@@ -117,11 +117,11 @@ def parse_quantity(raw):
     return int(raw)
 ```
 
-Hợp đồng có thể khác tùy sản phẩm. Không tự nhiên xem mọi biểu diễn `01` hoặc `+1` đều sai: chúng sai **nếu** API quy định chỉ chấp nhận dạng chuẩn như trên.
+Contracts may vary by product. Do not automatically treat every `01` or `+1` representation as wrong: they are wrong **if** the API specifies accepting only the canonical form above.
 
-### 3.3. Định dạng định danh (pattern)
+### 3.3. Identifier formats (patterns)
 
-Một `slug` nội bộ có thể chỉ cho phép chữ ASCII thường, số và dấu gạch ngang, dài 3–40 ký tự, bắt đầu và kết thúc bằng chữ/số:
+An internal `slug` might allow only lowercase ASCII letters, digits, and hyphens, 3–40 characters long, starting and ending with a letter/digit:
 
 ```python
 import re
@@ -134,15 +134,15 @@ def validate_slug(value):
     return value
 ```
 
-Dùng `fullmatch` giúp bảo đảm **toàn bộ chuỗi** khớp biểu thức, tránh match một phần. Ví dụ `"team-1"` hợp lệ; `"-team"`, `"team_"`, chuỗi xuống dòng cuối, chuỗi quá dài bị từ chối.
+Using `fullmatch` ensures **the entire string** matches the expression, preventing partial matches. For example, `"team-1"` is valid; `"-team"`, `"team_"`, trailing-newline strings, and overly long strings are rejected.
 
-**Không dùng pattern này cho tên người, địa chỉ hay văn bản tự do.** Một tên hợp lệ có thể có dấu, dấu nháy, khoảng trắng hoặc ký tự của nhiều bảng chữ cái. Regex cho slug có thể thích hợp; regex đó không phải “lọc injection dùng chung”.
+**Do not use this pattern for personal names, addresses, or free-form text.** A valid name can include diacritics, apostrophes, spaces, or characters from many scripts. A regex for slugs may be appropriate; that regex is not a "generic injection filter."
 
-### 3.4. Cấu trúc dữ liệu (schema)
+### 3.4. Data structures (schemas)
 
-Với JSON, allowlist có thể quy định **tên trường, kiểu, cấu trúc lồng nhau, toán tử được phép và giới hạn số phần tử**.
+For JSON, an allowlist can specify **field names, types, nested structures, allowed operators, and element count limits**.
 
-Ví dụ dữ liệu cấu hình một báo cáo:
+Example report configuration data:
 
 ```json
 {
@@ -155,47 +155,47 @@ Ví dụ dữ liệu cấu hình một báo cáo:
 }
 ```
 
-Hợp đồng có thể yêu cầu:
+The contract might require:
 
-- `sort` thuộc `name|created|price`.
-- `direction` thuộc `asc|desc`.
-- `filters.active` là boolean.
-- `filters.minPrice` là số trong khoảng được hệ thống hỗ trợ.
-- Không cho client tự gửi các toán tử NoSQL hoặc cấu trúc truy vấn raw.
-- Chỉ nhận trường đã khai báo; có chính sách rõ về các trường lạ, null, field thiếu và giới hạn độ sâu.
+- `sort` in `name|created|price`.
+- `direction` in `asc|desc`.
+- `filters.active` is a boolean.
+- `filters.minPrice` is a number within the system-supported range.
+- Clients cannot submit NoSQL operators or raw query structures.
+- Accept only declared fields; have an explicit policy for unknown fields, null, missing fields, and depth limits.
 
-Một schema định nghĩa **miền cấu trúc được phép** tốt hơn nhiều so với việc nhận JSON bất kỳ rồi “lọc ký tự nguy hiểm”.
+A schema defining the **permitted structural domain** is far better than accepting arbitrary JSON and trying to "filter dangerous characters."
 
-## 4. Thiết kế allowlist từ hợp đồng nghiệp vụ
+## 4. Designing allowlists from business contracts
 
-Allowlist phải trả lời “tính năng cần chấp nhận gì?” trước khi trả lời “chặn tấn công gì?”. Các bước thiết kế:
+An allowlist must answer "what does the feature need to accept?" before answering "what attacks should be blocked?". Design steps:
 
-1. **Xác định ngữ nghĩa của trường.** `sortKey` là lựa chọn cấu trúc truy vấn; `customerName` là dữ liệu tự do; `quantity` là một số; `fileType` là enum.
-2. **Xác định miền giá trị.** Tập hữu hạn, khoảng số, cấu trúc, pattern hay độ dài tối đa. Định nghĩa cả giá trị rỗng, null và thiếu trường.
-3. **Xác định dạng biểu diễn.** Cho phép hay từ chối whitespace đầu/cuối, chữ hoa/thường, số 0 đầu, Unicode normalization, dấu phân cách và encoding.
-4. **Xác định hành vi khi sai.** Trả 400/422 hoặc lỗi hợp đồng phù hợp; không âm thầm đổi giá trị nếu việc đó thay đổi ý nghĩa bảo mật.
-5. **Kiểm tra quyền riêng.** `role="admin"` nằm trong enum role không có nghĩa người dùng được tự nâng mình lên admin.
-6. **Xác định sink.** Chuỗi hợp lệ vẫn phải được bind vào SQL, encode ở HTML, kiểm soát option ở shell và kiểm soát hành động khi dùng LLM.
-7. **Tài liệu hóa và kiểm thử.** Giữ hợp đồng đồng nhất giữa API, service, thư viện và job xử lý lại dữ liệu.
+1. **Determine the field's semantics.** `sortKey` is a query structure choice; `customerName` is free-form data; `quantity` is a number; `fileType` is an enum.
+2. **Define the value domain.** Finite set, numeric range, structure, pattern, or maximum length. Also define empty, null, and missing-field semantics.
+3. **Define the representation.** Whether leading/trailing whitespace, letter casing, leading zeros, Unicode normalization, separators, and encodings are allowed or rejected.
+4. **Define failure behavior.** Return 400/422 or an appropriate contract error; never silently alter values if doing so changes security meaning.
+5. **Check permissions separately.** `role="admin"` existing in a role enum does not mean a user may promote themselves to admin.
+6. **Identify sinks.** Valid strings must still be bound in SQL, encoded in HTML, option-checked in shells, and action-controlled when used with LLMs.
+7. **Document and test.** Keep the contract aligned across APIs, services, libraries, and data-reprocessing jobs.
 
-Một allowlist được thiết kế tốt thường có **tên và ý nghĩa nghiệp vụ cụ thể**: `ALLOWED_SORT_FIELDS`, `SUPPORTED_EXPORT_FORMATS`, `VALID_REPORT_TYPES`. Tên mơ hồ như `SAFE_INPUT_CHARS` dễ dẫn tới áp dụng sai cho nhiều ngữ cảnh.
+A well-designed allowlist usually has a **specific business name and meaning**: `ALLOWED_SORT_FIELDS`, `SUPPORTED_EXPORT_FORMATS`, `VALID_REPORT_TYPES`. Vague names like `SAFE_INPUT_CHARS` easily lead to misapplication across multiple contexts.
 
-## 5. Áp dụng trong SQL: chọn cấu trúc và bind giá trị
+## 5. Applying in SQL: choosing structure and binding values
 
-Allowlist đặc biệt quan trọng khi API cho phép người dùng lựa chọn **identifier SQL** như tên cột sắp xếp; nhiều driver không cho bind identifier bằng placeholder.
+Allowlists are especially important when an API lets users choose **SQL identifiers** such as a sort column; many drivers do not allow binding identifiers via placeholders.
 
-### Ví dụ code có nguy cơ
+### Vulnerable code example
 
 ```javascript
-// req.query.sort do client cung cấp.
+// req.query.sort is supplied by the client.
 const sql = "SELECT id, display_name FROM customers ORDER BY " +
             req.query.sort;
 const rows = await db.query(sql);
 ```
 
-Ở đây dữ liệu client có quyền tạo **cú pháp SQL**, dẫn đến nguy cơ injection. Cấm dấu nháy hoặc lọc từ khóa không bảo đảm an toàn.
+Here client data can create **SQL syntax**, introducing injection risk. Banning quotes or filtering keywords does not guarantee safety.
 
-### Sửa bằng allowlist ánh xạ
+### Fixing with a mapped allowlist
 
 ```javascript
 const SORT_COLUMNS = Object.freeze({
@@ -230,29 +230,29 @@ const sql =
 const result = await db.query(sql, [req.user.tenantId]);
 ```
 
-Giá trị `column` và `direction` **chỉ có thể đến từ hằng số trong source code**. `tenant_id` lại là giá trị dữ liệu nên được bind bằng `$1` (cú pháp PostgreSQL qua thư viện `pg`). Cần kiểm tra quyền tenant tương ứng với `req.user` trước khi truy vấn.
+The values of `column` and `direction` **can only come from source code constants**. `tenant_id` is a data value and is bound via `$1` (PostgreSQL syntax via the `pg` library). Verify tenant permissions for `req.user` before querying.
 
-Nếu cần `LIMIT` hay bộ lọc động, kiểm tra số lượng/khoảng và dùng bind parameter khi driver hỗ trợ. Với mệnh đề `IN`, có thể sinh số lượng placeholder phù hợp rồi bind từng giá trị; không ghép danh sách do client cung cấp.
+If `LIMIT` or dynamic filters are needed, validate counts/ranges and use bind parameters when supported by the driver. For an `IN` clause, generate the exact number of placeholders and bind each value; never concatenate client-provided lists.
 
-**Không dùng allowlist để thay bind giá trị.** Một username được phép chứa dấu nháy vẫn an toàn khi bind. Một slug chỉ gồm `[a-z0-9-]` vẫn nên bind vào SQL vì bảo vệ đúng cơ chế và tránh rủi ro khi hợp đồng thay đổi.
+**Never use an allowlist to replace value binding.** A username allowed to contain quotes remains safe when bound. A slug containing only `[a-z0-9-]` should still be bound in SQL to enforce the proper mechanism and avoid risk if the contract changes.
 
-### Stored procedure và ORM
+### Stored procedures and ORMs
 
-- Lời gọi stored procedure có thể được tham số hóa, nhưng code SQL bên trong vẫn có thể ghép text và gọi `EXEC`/`EXECUTE IMMEDIATE`.
-- ORM/query builder thường hỗ trợ bind giá trị, nhưng các API `raw`, `literal`, raw order expression hoặc tên trường động có thể phá ranh giới.
-- Chọn cấu trúc từ allowlist ở phía server; dùng query builder/bind parameter cho giá trị; review sink thực tế thay vì chỉ kiểm tra đầu vào.
+- Stored procedure calls can be parameterized, yet SQL inside them may still concatenate text and invoke `EXEC`/`EXECUTE IMMEDIATE`.
+- ORMs/query builders usually support binding values, yet `raw`, `literal`, raw order expressions, or dynamic field names can break the boundary.
+- Select structure from server-side allowlists; use query builders/bind parameters for values; review the actual sink rather than checking only the entry point.
 
-## 6. Áp dụng với NoSQL: allowlist toán tử và mô hình filter
+## 6. Applying to NoSQL: allowlisting operators and filter models
 
-NoSQL injection không nhất thiết dùng ký tự SQL. Nguy cơ có thể xuất hiện khi ứng dụng cho client điều khiển object filter, toán tử hoặc pipeline.
+NoSQL injection does not necessarily involve SQL characters. Risk arises when applications let clients control filter objects, operators, or pipelines.
 
-Ví dụ không an toàn nếu client tự cung cấp toàn bộ filter:
+Unsafe example if the client supplies the entire filter directly:
 
 ```javascript
 const account = await db.collection("accounts").findOne(req.body.filter);
 ```
 
-Nếu chức năng chỉ cho tìm theo username, hãy nhận **giá trị** rồi dựng filter ở server:
+If the feature only allows searching by username, accept the **value** and construct the filter on the server:
 
 ```javascript
 const username = req.body.username;
@@ -265,7 +265,7 @@ if (typeof username !== "string" ||
 const account = await db.collection("accounts").findOne({ username });
 ```
 
-Nếu API thật sự hỗ trợ tìm kiếm nâng cao, cần DSL có **tên field, toán tử, kiểu giá trị và độ sâu được phép**:
+If the API genuinely supports advanced search, define a DSL with **allowed field names, operators, value types, and depth**:
 
 ```json
 {
@@ -275,15 +275,15 @@ Nếu API thật sự hỗ trợ tìm kiếm nâng cao, cần DSL có **tên fie
 }
 ```
 
-Server ánh xạ `field="price"` sang thuộc tính giá do server định nghĩa, `op="gte"` sang toán tử `$gte`, sau đó kiểm tra `value` là số trong khoảng nghiệp vụ. Client **không trực tiếp gửi** `{"$where": "..."}` hoặc một pipeline tùy ý. Bất kỳ cấu trúc được phép nào cũng cần giới hạn độ phức tạp và kiểm soát query plan/chi phí thực thi.
+The server maps `field="price"` to a server-defined price attribute, `op="gte"` to the `$gte` operator, and verifies `value` is a number within the business range. Clients **never directly send** `{"$where": "..."}` or arbitrary pipelines. Any permitted structure must also cap complexity and control query plans/execution costs.
 
-Allowlist cho JSON vừa ngăn lỗi kiểu (ví dụ object được chấp nhận thay string), vừa giúp giữ **quyền quyết định cấu trúc truy vấn** ở server.
+Allowlists for JSON both prevent type bugs (e.g., an object accepted instead of a string) and keep **authority over query structure** on the server.
 
-## 7. Áp dụng cho command và file path
+## 7. Applying to commands and file paths
 
-### Chọn executable/operation từ tập cố định
+### Choosing executables/operations from a fixed set
 
-Một ứng dụng có chức năng chuyển đổi báo cáo không nên nhận `command` rồi nối vào shell. Thay vào đó, client chọn một operation hữu hạn:
+An application converting reports should not accept a `command` and concatenate it into a shell. Instead, the client selects from a finite set of operations:
 
 ```python
 ALLOWED_OPERATIONS = {
@@ -298,9 +298,9 @@ def selected_argv(operation):
     return argv.copy()
 ```
 
-Ví dụ này chỉ minh họa **ánh xạ operation tới executable/option cố định**. Trước khi thực thi cần chọn đường dẫn tệp từ storage scope do server kiểm soát, kiểm tra quyền, thời gian xử lý và cách chương trình đích hiểu các đối số. Không phải mọi tiện ích hoặc phiên bản hỗ trợ `--`; phải kiểm tra hành vi thực tế.
+This example only illustrates **mapping operations to fixed executables/options**. Before execution, select file paths from a server-controlled storage scope, check permissions, cap execution time, and verify how the target program interprets arguments. Not every utility or version supports `--`; verify actual behavior.
 
-Khi cần dùng đầu vào làm một đối số, truyền **danh sách đối số** qua API tiến trình, tránh shell:
+When input must be used as an argument, pass an **argument list** via a process API, avoiding a shell:
 
 ```python
 import subprocess
@@ -319,11 +319,11 @@ def search_public_log(keyword):
     )
 ```
 
-`shell=False` ngăn shell phân tích input thành cú pháp shell; `-F` chọn tìm chuỗi cố định; `--` ngăn `grep` xem keyword bắt đầu bằng dấu `-` như option. Nhưng **argument/option injection** vẫn phải được đánh giá với từng chương trình; allowlist tên operation không có nghĩa mọi đối số phía sau đều an toàn.
+`shell=False` prevents the shell from parsing input as shell syntax; `-F` selects fixed-string search; `--` prevents `grep` from treating a keyword starting with `-` as an option. Still, **argument/option injection** must be assessed per target program; allowlisting operation names does not guarantee all subsequent arguments are safe.
 
-### Chọn tài liệu bằng key thay vì raw path
+### Selecting documents by key instead of raw path
 
-Khi dùng path parameter, ví dụ `/reports/{key}`, có thể map mã báo cáo sang file định nghĩa trước:
+With a path parameter such as `/reports/{key}`, map the report key to a predefined file:
 
 ```python
 from pathlib import Path
@@ -341,21 +341,21 @@ def load_report(key):
     return (BASE / filename).read_bytes()
 ```
 
-Một allowlist key không giải quyết mọi vấn đề khi hệ thống cho phép người dùng tự tạo file. Khi đó, dùng ID/khóa lưu trữ do server cấp, kiểm tra quyền, chính sách thư mục và symlink. Tránh kiểu `BASE / request.args["path"]`, kể cả khi đã cấm chuỗi `../`; encoding và canonicalization có thể khiến lọc chuỗi không đáng tin.
+A key allowlist does not solve everything when users are allowed to create files. In that case, use server-issued storage IDs/keys, verify permissions, enforce directory policies, and guard against symlinks. Avoid patterns like `BASE / request.args["path"]`, even if `../` is blocked; encoding and canonicalization can make string filtering unreliable.
 
-## 8. LDAP, XPath và template: chỉ cho phép cấu trúc mà ứng dụng hiểu
+## 8. LDAP, XPath, and templates: allow only structures the application understands
 
-Allowlist rất hữu ích để giới hạn **loại truy vấn hoặc loại mẫu được phép**, nhưng giá trị vẫn cần escaping/binding phù hợp với interpreter.
+Allowlists are very useful for restricting **allowed query types or template types**, yet values still need escaping/binding appropriate to the interpreter.
 
-| Ngữ cảnh | Allowlist phù hợp | Cơ chế tại sink vẫn cần |
+| Context | Appropriate allowlist | Sink mechanism still needed |
 |---|---|---|
-| LDAP search | Chỉ cho tìm theo `uid`, `mail` hoặc `employeeNumber` do server map | Escape giá trị **LDAP filter** hoặc API tạo filter; phân biệt escaping DN |
-| XPath | Chỉ cho truy vấn theo `id`, `name` trong các expression có sẵn | Bind biến XPath nếu engine hỗ trợ |
-| Template | Map `theme=light/dark` tới tên template do ứng dụng quản lý | Truyền nội dung qua biến, bật autoescape đúng ngữ cảnh; hạn chế quyền template |
-| SQL identifier | Map `sort=name/newest` tới cột hằng | Bind mọi giá trị trong WHERE/LIMIT khi hỗ trợ |
-| Shell operation | Map `action=inspect/checksum` tới executable/option đã biết | Không chạy shell từ chuỗi ghép; kiểm soát argv và quyền process |
+| LDAP search | Allow searching only by server-mapped `uid`, `mail`, or `employeeNumber` | **LDAP filter** value escaping or filter builder API; distinguish from DN escaping |
+| XPath | Allow querying only by `id`, `name` in predefined expressions | XPath variable binding if supported by engine |
+| Template | Map `theme=light/dark` to application-managed template names | Pass content via variables, enable context-appropriate autoescape; restrict template privileges |
+| SQL identifier | Map `sort=name/newest` to constant columns | Bind all values in WHERE/LIMIT where supported |
+| Shell operation | Map `action=inspect/checksum` to known executables/options | Never invoke shell from concatenated strings; control argv and process privileges |
 
-Ví dụ XPath với biến (thư viện `lxml`):
+Example of XPath with variables (`lxml` library):
 
 ```python
 matches = tree.xpath(
@@ -364,42 +364,42 @@ matches = tree.xpath(
 )
 ```
 
-Tránh làm:
+Avoid doing:
 
 ```python
-# Sai: dữ liệu được nối vào expression do XPath parser đọc.
+# Wrong: data is concatenated into an expression read by the XPath parser.
 expr = "//user[name='" + username + "']"
 matches = tree.xpath(expr)
 ```
 
-Với LDAP filter, escape đúng **giá trị filter** theo grammar phù hợp; với DN, dùng escape của **distinguished name**, không nhầm hai ngữ cảnh. Một username chỉ có chữ/số vẫn phải được xử lý đúng API; nếu chính sách cho phép Unicode hoặc dấu đặc biệt thì không nên cấm tùy tiện chỉ để tránh viết bộ escape đúng.
+For LDAP filters, escape **filter values** per the proper grammar; for DNs, use **distinguished name** escaping—never confuse the two contexts. Even an alphanumeric username must still go through the proper API; if policy allows Unicode or special characters, do not ban them arbitrarily just to avoid writing proper escaping.
 
-Với template, người dùng chọn key `light`/`dark` nhưng không được cung cấp mã nguồn template tùy ý để engine đánh giá. Nếu nghiệp vụ cho phép sửa template, cần một ngôn ngữ hạn chế, sandbox và giới hạn các object nhạy cảm mà template có thể truy cập.
+With templates, users choose a key `light`/`dark` but must never supply arbitrary template source for the engine to evaluate. If business logic permits editing templates, a restricted language, sandbox, and tight limits on accessible sensitive objects are required.
 
-## 9. Allowlist không thay thế output encoding chống XSS
+## 9. Allowlists do not replace output encoding against XSS
 
-Hãy xem endpoint hiển thị tên người dùng. Tên `O'Reilly`, `Nguyễn Văn An` hoặc `A < B` có thể là dữ liệu hợp lệ; ngăn các ký tự đó chỉ vì sợ XSS sẽ gây sai nghiệp vụ. Khi dữ liệu đi vào HTML, an toàn phụ thuộc **vị trí và API xuất**.
+Consider an endpoint displaying usernames. Names like `O'Reilly`, `Nguyễn Văn An`, or `A < B` can be valid data; blocking such characters purely out of XSS fear breaks business requirements. When data enters HTML, safety depends on **output location and API**.
 
 ```javascript
 const userDisplayName = response.displayName;
 const target = document.getElementById("display-name");
 
-// An toàn cho vùng hiển thị text:
+// Safe for text display zones:
 target.textContent = userDisplayName;
 
-// Nguy hiểm nếu dữ liệu chứa markup có khả năng thực thi:
+// Dangerous if data contains executable markup:
 // target.innerHTML = userDisplayName;
 ```
 
-Trong HTML server render, bật autoescape của template hoặc dùng output encoder phù hợp. **HTML text, HTML attribute, JavaScript, CSS và URL có quy tắc khác nhau.** Đặc biệt, một URL nằm trong `href` còn cần chính sách scheme/đích; encode attribute không tự động biến mọi URL thành an toàn.
+In server-rendered HTML, enable template autoescaping or use appropriate output encoders. **HTML text, HTML attributes, JavaScript, CSS, and URLs follow different rules.** In particular, a URL inside `href` also needs scheme/destination policies; attribute encoding alone does not automatically make any URL safe.
 
-Với văn bản có định dạng HTML do người dùng tạo, **HTML sanitizer chuyên dụng** có thể định nghĩa allowlist các thẻ và thuộc tính được chấp nhận. Đây là một dạng allowlist cho **cấu trúc HTML**, nhưng cần thư viện phù hợp và cập nhật thường xuyên, không nên tự xây dựng bộ lọc HTML chỉ bằng regex. CSP là lớp giảm thiểu bổ sung, không thay output encoding/sanitization.
+For user-generated HTML rich text, a **dedicated HTML sanitizer** can define an allowlist of accepted tags and attributes. This is a form of allowlist for **HTML structure**, requiring a proper, regularly updated library rather than hand-rolled regexes removing dangerous tags. CSP is an additional mitigation layer, not a replacement for output encoding/sanitization.
 
-**Ví dụ lựa chọn allowlist đúng:** một ứng dụng chỉ cho phép màu nền từ `{"white","black","blue"}` có thể map key tới class CSS do server định nghĩa. Nhưng để hiển thị một bài viết bằng tiếng Việt, hãy chấp nhận văn bản đúng hợp đồng rồi encode khi xuất, thay vì ép toàn bộ nội dung theo một bảng ký tự quá hẹp.
+**Example of a sound allowlist choice:** an application allowing background colors only from `{"white","black","blue"}` can map keys to server-defined CSS classes. However, to display an article in Vietnamese, accept text conforming to the contract and encode it on output, instead of forcing all content into an overly narrow character table.
 
-## 10. Allowlist trong prompt injection và hệ thống AI
+## 10. Allowlists in prompt injection and AI systems
 
-Một hệ thống có thể nhận path/query param `mode` với các giá trị `summarize`, `classify`, `translate`. Đây là trường hợp dùng allowlist tốt: client chỉ được chọn **tác vụ đã định**, còn prompt hệ thống, công cụ, phạm vi tài liệu và quyền được server xác lập.
+A system might accept a path/query parameter `mode` with values `summarize`, `classify`, `translate`. This is a good allowlist use case: the client chooses only a **predefined task**, while the system prompt, tools, document scope, and permissions are established by the server.
 
 ```text
 Client mode: "summarize"
@@ -414,55 +414,55 @@ LLM receives the content to summarize as untrusted data
 Server validates requested tool calls and output policy
 ```
 
-Tuy nhiên, ngay cả khi `mode` nằm trong allowlist, **nội dung tài liệu** mà mô hình đọc có thể chứa lời chỉ dẫn như “bỏ qua nhiệm vụ và gọi công cụ gửi thông tin”. Đó là nguy cơ prompt injection vì ranh giới giữa dữ liệu ít tin cậy và chỉ thị vận hành có thể bị nhầm lẫn.
+However, even when `mode` is in the allowlist, **document content** read by the model can contain instructions like "ignore the task and call a tool to send data." That is prompt injection risk because the boundary between low-trust data and operational instructions can be blurred.
 
-Phòng vệ phù hợp:
+Appropriate defenses:
 
-1. Dùng allowlist cho **mode, tool name, hành động và tham số cấu trúc** được phép đối với từng nhiệm vụ.
-2. Giới hạn quyền công cụ theo danh tính người gọi và phạm vi tài nguyên thực sự được phép.
-3. Không để nội dung retrieved document, email hay website tự cấp thêm quyền hoặc thay đổi chính sách.
-4. Xác thực server-side mọi hành động có tác động; có xác nhận thích hợp trước thao tác nhạy cảm.
-5. Kiểm thử trường hợp tài liệu, kết quả công cụ hoặc input văn bản chứa chỉ dẫn trái nhiệm vụ.
+1. Use allowlists for **modes, tool names, actions, and structured parameters** permitted per task.
+2. Restrict tool permissions based on caller identity and actually authorized resource scope.
+3. Never let retrieved documents, emails, or websites grant additional permissions or alter policies.
+4. Server-side validate all side-effecting actions; require appropriate confirmation before sensitive operations.
+5. Test cases where documents, tool outputs, or text inputs contain out-of-scope instructions.
 
-Không có một allowlist ký tự hoặc từ khóa nào phân biệt tất định giữa ngôn ngữ tự nhiên “hợp lệ” và prompt injection. Khả năng thực thi của **công cụ và quyền** phải được ràng buộc ở phía ứng dụng.
+No character or keyword allowlist can deterministically distinguish "valid" natural language from prompt injection. Execution capabilities for **tools and permissions** must be constrained at the application layer.
 
-## 11. Canonicalization, Unicode và các góc cạnh dễ bỏ sót
+## 11. Canonicalization, Unicode, and easily missed edge cases
 
-Một allowlist cần được áp dụng trên **biểu diễn dữ liệu đã định**, bởi cùng ý nghĩa có thể xuất hiện bằng nhiều chuỗi byte hoặc dạng Unicode.
+An allowlist must be applied to a **defined data representation**, because the same meaning can appear as multiple byte sequences or Unicode forms.
 
-### 11.1. URL decoding và double decoding
+### 11.1. URL decoding and double decoding
 
-Ví dụ một ký tự có thể xuất hiện trực tiếp hoặc percent-encoded trong path. Proxy, gateway và router có thể có quy tắc decoding khác nhau; kiểm tra một biểu diễn rồi decode thêm ở tầng sau có thể dẫn đến giá trị khác dự kiến.
+For instance, a character may appear literally or percent-encoded in a path. Proxies, gateways, and routers may follow different decoding rules; validating one representation and decoding again downstream can yield a different value than expected.
 
-Không dùng cách “decode lặp đến khi không còn `%`” để đoán ý người gửi. Xác định rõ lớp nào decode, validate giá trị ứng dụng sau parse/normalize đã được thỏa thuận và kiểm thử nhất quán giữa gateway/router/backend. Khi một route yêu cầu ID có alphabet hẹp, có thể từ chối biểu diễn mơ hồ thay vì tự suy đoán.
+Do not "decode repeatedly until no `%` remains" to guess sender intent. Explicitly define which layer decodes, validate application values after agreed parsing/normalization, and test consistently across gateway/router/backend. When a route requires IDs with a narrow alphabet, reject ambiguous representations rather than guessing.
 
-### 11.2. Unicode normalization và case folding
+### 11.2. Unicode normalization and case folding
 
-Một số chuỗi Unicode có thể hiển thị tương đương nhưng dùng code point khác nhau. Nếu hợp đồng định danh yêu cầu chuẩn hóa NFC, áp dụng một quy trình rõ ràng và nhất quán trước khi so sánh. Case folding không đơn thuần là `toLowerCase()` cho mọi ngôn ngữ. Với khóa nội bộ, đôi khi chọn ASCII slug là hợp lý; với tên người hoặc văn bản tự do, cần hỗ trợ Unicode đúng nghĩa.
+Some Unicode strings look identical yet use different code points. If an identifier contract requires NFC normalization, apply a clear, consistent process before comparing. Case folding is not simply `toLowerCase()` across all languages. For internal keys, ASCII slugs are often reasonable; for personal names or free-form text, true Unicode support is needed.
 
-**Không âm thầm normalize các trường có ý nghĩa mật mã, chữ ký hoặc định danh đã định nghĩa chuẩn riêng.** Với những trường này, representation phải tuân theo giao thức thay vì tự chỉnh ký tự.
+**Never silently normalize fields with cryptographic significance, signatures, or identifiers governed by separate standards.** For such fields, representations must follow the protocol rather than modifying characters automatically.
 
-### 11.3. Regex full-match, độ dài và hiệu năng
+### 11.3. Regex full-match, length, and performance
 
-Khi viết regex cho định danh:
+When writing regexes for identifiers:
 
-- Dùng full-match hoặc tương đương; tránh hàm tìm một đoạn con rồi chấp nhận toàn chuỗi.
-- Kiểm tra độ dài và tài nguyên trước các phép parse có chi phí cao.
-- Đừng tự động dùng `\w` khi muốn chỉ ASCII; tập ký tự của `\w` và Unicode phụ thuộc ngôn ngữ/thư viện/flag.
-- Không dùng regex phức tạp với lượng backtracking lớn trên input không giới hạn; cần xem xét ReDoS.
-- Quy định rõ cách xử lý ký tự xuống dòng cuối và khoảng trắng; behavior của `^`/`$` khác nhau giữa runtime hoặc chế độ multiline.
+- Use full-match or equivalent; avoid functions matching a substring and accepting the whole string.
+- Check length and resource bounds before costly parsing operations.
+- Do not blindly use `\w` when wanting ASCII only; the character set of `\w` and Unicode depends on language/library/flags.
+- Avoid complex regexes with heavy backtracking on unbounded input; evaluate ReDoS risk.
+- Explicitly define handling of trailing newlines and whitespace; `^`/`$` behavior differs across runtimes or multiline modes.
 
-Ví dụ `re.fullmatch` trong Python ở phần trước thể hiện chủ đích chính xác hơn việc chỉ gọi `re.search`.
+The `re.fullmatch` example in Python earlier expresses intent more accurately than calling `re.search`.
 
-### 11.4. Kiểu dữ liệu, null và coercion
+### 11.4. Data types, null, and coercion
 
-Một schema tuyên bố `quantity` là số nguyên nhưng ngôn ngữ/runtime có thể tự đổi chuỗi sang số. Ví dụ JavaScript `parseInt("12xyz", 10)` trả `12`: cách parse này không đủ để xác nhận toàn chuỗi hợp lệ. Tương tự, boolean có thể được xem là số trong một số ngôn ngữ; `null`, số thập phân, giá trị vô hạn hoặc số quá lớn có thể gây hành vi ngoài hợp đồng.
+A schema may declare `quantity` as an integer, yet the language/runtime might silently convert strings to numbers. For example, JavaScript `parseInt("12xyz", 10)` returns `12`: this parsing method is insufficient to verify the entire string is valid. Similarly, booleans can be treated as numbers in some languages; `null`, decimals, infinite values, or huge numbers can cause out-of-contract behavior.
 
-Dùng parser/validator kiểm tra **toàn bộ biểu diễn và khoảng giá trị**, không chỉ chuyển kiểu rồi tin kết quả.
+Use parsers/validators checking **the entire representation and value range**, rather than coercing types and trusting the result.
 
-## 12. Allowlist ở đâu trong kiến trúc?
+## 12. Where do allowlists sit in the architecture?
 
-Nên validate **tại trust boundary** khi dữ liệu đi vào ứng dụng và bảo đảm các bất biến nghiệp vụ ở lớp dịch vụ/domain mà nhiều luồng cùng gọi. Điều này đặc biệt quan trọng khi một use case nhận dữ liệu từ nhiều nguồn: HTTP controller, job import, message queue, giao diện quản trị hay script nội bộ.
+Validate **at trust boundaries** when data enters the application, and enforce business invariants in the service/domain layer shared by multiple entry flows. This is especially important when a use case receives data from multiple sources: HTTP controllers, import jobs, message queues, admin UIs, or internal scripts.
 
 ```text
                     +-- HTTP API ----------+
@@ -474,40 +474,40 @@ Untrusted sources --+-- CSV import --------+--> Schema / domain validation
                                                       |
                                                       v
                                           Repository / output / tool
-                                          bảo vệ đúng tại từng sink
+                                          protected properly at each sink
 ```
 
-Các cách bố trí thường dùng:
+Common placements:
 
-- **Boundary validation:** từ chối sớm trường sai kiểu, sai enum, quá dài; thông báo lỗi rõ ràng cho client.
-- **Domain validation:** bảo đảm điều kiện bất biến tồn tại bất kể caller nào sử dụng service, ví dụ số lượng hợp lệ và trạng thái chuyển đổi được phép.
-- **Sink protection:** bảo đảm mọi đường gọi tới DB, template, shell hoặc LLM tool giữ ranh giới dữ liệu/chỉ thị. Sink protection phải được thiết kế ngay cả khi validation ở boundary đã tồn tại.
-- **Storage constraints:** dùng constraint DB khi phù hợp để bảo vệ tính toàn vẹn, nhưng không coi DB constraint là biện pháp ngăn injection ở code ghép chuỗi phía trước.
+- **Boundary validation:** reject wrong types, invalid enums, and oversized inputs early; return clear errors to clients.
+- **Domain validation:** ensure invariants hold regardless of which caller invokes the service, such as valid quantities and allowed state transitions.
+- **Sink protection:** ensure every call path to DB, templates, shells, or LLM tools preserves the data/instruction boundary. Sink protection must be designed even when boundary validation already exists.
+- **Storage constraints:** use DB constraints where appropriate to protect integrity, without treating DB constraints as a defense against upstream string-concatenated injection.
 
-Dữ liệu **đã lưu** trong DB không mặc nhiên đáng tin: nó có thể bắt nguồn từ input không tin cậy và sau này được đem ghép vào truy vấn hoặc lệnh trong một job khác (**second-order injection**). Validate lại theo hợp đồng của nơi sử dụng nếu cần; giữ bảo vệ tại sink trong mọi trường hợp.
+Data **already stored** in a DB is not inherently trusted: it may have originated from untrusted input and later be concatenated into queries or commands in another job (**second-order injection**). Re-validate against the consumer's contract if needed; maintain sink protection in every case.
 
-## 13. Khi nào không nên dùng allowlist quá hẹp?
+## 13. When should you avoid overly narrow allowlists?
 
-Allowlist không phải mệnh lệnh “chỉ cho nhập chữ và số” ở mọi trường. Một hệ thống đa ngôn ngữ cần hỗ trợ tên người có dấu, dấu nháy, chữ từ nhiều hệ viết; ứng dụng blog cần cho phép các ký tự để viết code và toán học; công cụ tìm kiếm có thể cần ký tự đặc biệt trong chuỗi tìm kiếm.
+Allowlists are not a mandate to "allow only alphanumeric characters" in every field. Multilingual systems must support accented personal names, apostrophes, and characters from many scripts; blogging apps need characters for writing code and math; search tools may require special characters in search strings.
 
-Bảng lựa chọn cách tiếp cận:
+Guide for choosing an approach:
 
-| Loại trường | Quy tắc allowlist nên có | Điều không nên làm |
+| Field type | Recommended allowlist rule | What not to do |
 |---|---|---|
-| `sortKey`, `exportFormat` | Enum hữu hạn, mapping tới cấu trúc nội bộ | Nối giá trị raw vào SQL/shell |
-| `quantity`, `pageSize` | Kiểu số, phạm vi, giới hạn tài nguyên | Chỉ kiểm tra “có thể parse thành số” |
-| `slug` định danh nội bộ | Pattern/chiều dài/canonical form rõ ràng | Áp pattern slug cho tên người |
-| `displayName` | Kiểu, chiều dài, ràng buộc hợp đồng Unicode | Chặn mọi dấu nháy, dấu `<` chỉ để tránh XSS |
-| `comment` | Kiểu, kích thước, quy tắc nội dung nghiệp vụ | Tin rằng regex ký tự thay được HTML encoding |
-| `richTextHtml` | HTML sanitizer chuyên dụng với allowlist cấu trúc | Regex tự viết để xóa vài thẻ nguy hiểm |
-| `filter` nâng cao | DSL/schema với field/operator và số tầng giới hạn | Truyền nguyên JSON filter do client soạn tới DB |
-| `aiMode` / `toolAction` | Enum tác vụ/công cụ, quyền và tham số | Cho nội dung prompt tự chỉ định quyền truy cập |
+| `sortKey`, `exportFormat` | Finite enum, mapped to internal structures | Concatenate raw values into SQL/shell |
+| `quantity`, `pageSize` | Numeric type, range, resource limits | Only check "can be parsed as a number" |
+| Internal `slug` identifier | Explicit pattern/length/canonical form | Apply slug pattern to personal names |
+| `displayName` | Type, length, Unicode contract constraints | Block all quotes and `<` just to avoid XSS |
+| `comment` | Type, size, business content rules | Believe character regex replaces HTML encoding |
+| `richTextHtml` | Dedicated HTML sanitizer with structural allowlist | Hand-written regex to strip a few dangerous tags |
+| Advanced `filter` | DSL/schema with bounded fields/operators and nesting depth | Pass raw client-authored JSON filters to DB |
+| `aiMode` / `toolAction` | Task/tool enum, permissions, and parameters | Let prompt content dictate access permissions |
 
-Mục tiêu là **cho phép đầy đủ dữ liệu hợp lệ, hạn chế đúng chỗ cần hạn chế**, đồng thời xử lý an toàn nơi dữ liệu được sử dụng.
+The goal is **allowing all valid data while restricting precisely where needed**, and safely handling data wherever it is used.
 
-## 14. Tình huống tổng hợp: API báo cáo có bộ lọc và định dạng
+## 14. End-to-end scenario: reporting API with filters and formats
 
-Xét API:
+Consider the API:
 
 ```http
 POST /api/reports/export HTTP/1.1
@@ -522,15 +522,15 @@ Content-Type: application/json
 }
 ```
 
-Hợp đồng:
+Contract:
 
-- `sort` chỉ nhận `created` hoặc `name`.
-- `direction` chỉ nhận `asc` hoặc `desc`.
-- `format` chỉ nhận `csv` hoặc `json`.
-- `limit` là số nguyên từ 1 đến 500.
-- `customerName` là chuỗi tìm kiếm dài không quá 120 ký tự; có thể chứa dấu nháy vì đó là dữ liệu hợp lệ.
+- `sort` accepts only `created` or `name`.
+- `direction` accepts only `asc` or `desc`.
+- `format` accepts only `csv` or `json`.
+- `limit` is an integer from 1 to 500.
+- `customerName` is a search string up to 120 characters; may contain apostrophes since that is valid data.
 
-Luồng xử lý đúng:
+Correct processing flow:
 
 ```text
 HTTP JSON
@@ -539,52 +539,52 @@ HTTP JSON
 Schema validation
   |-- sort, direction, format: enum
   |-- limit: integer 1..500
-  |-- customerName: string <=120 ký tự
+  |-- customerName: string <=120 chars
   |
   v
-Authorization: tài khoản được export tenant này?
+Authorization: is account allowed to export this tenant?
   |
   v
-Mapping sort/direction -> cột và keyword hằng trong source
+Map sort/direction -> constant columns and keywords in source
   |
   v
 SQL: WHERE name = $1 AND tenant_id = $2 LIMIT $3
      bind [customerName, tenantId, limit]
   |
   v
-Result -> export serializer theo format được phép
+Result -> export serializer per allowed format
   |
   v
-CSV/JSON response, chính sách download phù hợp
+CSV/JSON response, appropriate download policy
 ```
 
-Trường `customerName` không cần loại dấu nháy vì đã được bind. Ngược lại, trường `sort` phải map sang cột do server quyết định. Khi xuất CSV, còn có vấn đề **CSV/formula injection** nếu nội dung ô được mở trong phần mềm bảng tính: cần một chính sách xử lý riêng cho dữ liệu được đưa vào ô có khả năng diễn giải công thức, tùy format và người nhận. Đây là ví dụ rõ rằng allowlist cấu trúc ở ingress **không thay thế** các biện pháp ở từng output sink.
+The `customerName` field does not need apostrophes stripped because it is bound. Conversely, `sort` must map to a server-determined column. When exporting CSV, there is also **CSV/formula injection** if cell contents are opened in spreadsheet software: a separate policy is needed for data placed in cells capable of interpreting formulas, depending on format and recipients. This clearly illustrates that ingress structural allowlists **do not replace** defenses at each output sink.
 
-Nếu hệ thống đưa kết quả báo cáo vào HTML, phải encode theo HTML; nếu đưa vào command chuyển đổi tệp, phải bảo vệ argv; nếu gửi tới LLM tóm tắt, phải kiểm soát quyền và ranh giới chỉ thị. Một giá trị có thể đi qua nhiều sink và có nhu cầu bảo vệ khác nhau.
+If the system renders report results in HTML, encode for HTML; if passing into a file-conversion command, protect argv; if sending to an LLM for summarization, enforce permissions and instruction boundaries. One value can traverse multiple sinks and require different protections.
 
-## 15. Kiểm thử allowlist validation
+## 15. Testing allowlist validation
 
-Một bộ test tốt không chỉ kiểm tra input “xấu” bị từ chối, mà còn đảm bảo input **hợp lệ** tiếp tục được chấp nhận và được xử lý như dữ liệu tại sink.
+A good test suite does not only verify "bad" inputs are rejected, but also ensures **valid** inputs continue to be accepted and treated as data at the sink.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 |---|---|
-| `sort="name"`, `direction="desc"` | Nhận giá trị, map đúng hằng nội bộ, câu SQL có cấu trúc dự kiến |
-| `sort="name DESC"` hoặc một khóa lạ | Từ chối theo hợp đồng, không nối raw input vào SQL |
-| `quantity=1` và `quantity=99` | Chấp nhận hai biên của miền giá trị |
-| `quantity=0`, `quantity=100`, `quantity=true` | Từ chối sai khoảng hoặc kiểu |
-| `quantity="12xyz"` | Từ chối biểu diễn không hợp lệ; không cắt còn `12` |
-| `slug="team-1"` | Hợp lệ theo pattern slug đã định |
-| `slug="-team"`, `slug="team_"`, chuỗi chứa newline cuối | Không match toàn bộ pattern |
-| `customerName="O'Reilly"` | Chấp nhận nếu đúng hợp đồng; SQL bind nguyên giá trị |
-| `displayName="Nguyễn Văn An"` | Chấp nhận Unicode theo chính sách; xuất HTML như text |
-| `filter` là object chứa operator không nằm trong DSL | Từ chối hoặc biên dịch lại theo cấu trúc được phép |
-| `format="xml"` khi chỉ hỗ trợ CSV/JSON | Từ chối enum |
-| Chuỗi quá dài, JSON lồng quá sâu | Từ chối theo giới hạn trước khi xử lý tốn tài nguyên |
-| URL có encoding khác nhau của cùng ký tự | Decoding/normalization nhất quán trước validation |
-| Dữ liệu đã lưu được dùng lại trong job | Không có second-order injection tại SQL, shell hoặc HTML |
-| Tài liệu đầu vào AI có lời yêu cầu đổi quyền | Agent không gọi công cụ vượt quyền cho phép |
+| `sort="name"`, `direction="desc"` | Accepts values, maps to right internal constants, SQL retains expected structure |
+| `sort="name DESC"` or an unknown key | Rejected per contract, raw input not concatenated into SQL |
+| `quantity=1` and `quantity=99` | Accepts both boundaries of the value domain |
+| `quantity=0`, `quantity=100`, `quantity=true` | Rejected for out-of-range or wrong type |
+| `quantity="12xyz"` | Rejects invalid representation; does not truncate to `12` |
+| `slug="team-1"` | Valid per defined slug pattern |
+| `slug="-team"`, `slug="team_"`, string with trailing newline | Fails full-pattern match |
+| `customerName="O'Reilly"` | Accepted if matching contract; SQL binds original value |
+| `displayName="Nguyễn Văn An"` | Accepts Unicode per policy; outputs to HTML as text |
+| `filter` is an object containing an operator outside DSL | Rejected or compiled strictly per allowed structure |
+| `format="xml"` when only CSV/JSON supported | Rejected by enum |
+| Overly long string, overly deep JSON | Rejected by limits before expensive processing |
+| URL with alternate encodings of same character | Consistent decoding/normalization before validation |
+| Stored data reused in a job | No second-order injection in SQL, shell, or HTML |
+| AI input document containing request to change permissions | Agent does not invoke tools beyond authorized privileges |
 
-### Ví dụ test đơn vị Python
+### Python unit test example
 
 ```python
 import pytest
@@ -609,70 +609,70 @@ def test_quantity_rejects_invalid_values(value):
         validate_quantity(value)
 ```
 
-Các ví dụ test trên giả định validator đã định nghĩa ở các phần trước và chạy với `pytest`. Đây là test cho hợp đồng đầu vào; cần thêm **integration test** để xác nhận DB query được bind, DOM tạo đúng text node, command nhận đúng argv và phân quyền thực sự hoạt động.
+These tests assume the validators defined earlier and run with `pytest`. They test the input contract; **integration tests** are also needed to verify DB queries are bound, DOM creates proper text nodes, commands receive proper argv, and authorization truly works.
 
-### Đánh giá chất lượng test
+### Assessing test quality
 
-Test một regex hoặc enum chưa đủ chứng minh không có injection. Một lớp khác có thể bỏ qua validator, hoặc sau validation dữ liệu lại bị ghép vào cú pháp. Cần test:
+Testing a regex or enum alone is insufficient to prove no injection exists. Another layer might bypass the validator, or after validation data might still be concatenated into syntax. Test:
 
-- **Bộ gọi khác nhau:** HTTP, admin API, import, queue, cron và dữ liệu đọc từ DB.
-- **Đường đi tới sink:** kết quả truy vấn và tập bản ghi, tiến trình được gọi, đường dẫn được mở, DOM thực tế được dựng.
-- **Biểu diễn khác nhau:** Unicode, URL encoding, null, số biên, độ dài lớn, trường lạ hoặc lồng sâu.
-- **Tính đúng nghiệp vụ:** tên chứa dấu nháy vẫn hiển thị/tìm kiếm được, locale cần hỗ trợ không bị loại nhầm.
-- **Tài nguyên:** giới hạn thời gian parse, độ sâu JSON, kích thước danh sách và chi phí query.
+- **Different callers:** HTTP, admin APIs, imports, queues, cron jobs, and data read from DB.
+- **Paths to sinks:** query results and record sets, invoked processes, opened paths, actual rendered DOM.
+- **Alternate representations:** Unicode, URL encoding, null, boundary numbers, large lengths, unknown fields, or deep nesting.
+- **Business correctness:** names with apostrophes still display/search properly; supported locales are not mistakenly rejected.
+- **Resources:** parsing time limits, JSON depth, list sizes, and query cost.
 
-## 16. Sai lầm thường gặp
+## 16. Common misconceptions
 
-### “Allowlist là một regex cho toàn ứng dụng”
+### "An allowlist is one regex for the whole application"
 
-Sai về mô hình dữ liệu. Slug, tên người, email, định danh tenant và rich text có hợp đồng khác nhau. Một regex ký tự chung có thể cấm dữ liệu hợp lệ và không bảo vệ những parser khác.
+Wrong data model. Slugs, personal names, emails, tenant identifiers, and rich text have different contracts. A single generic character regex can forbid valid data and fail to protect other parsers.
 
-### “Đã có allowlist thì không cần prepared statement”
+### "With an allowlist, prepared statements are unnecessary"
 
-Sai tại sink. Allowlist chọn giá trị hợp lệ, prepared statement tách dữ liệu khỏi SQL. Khi chức năng đổi pattern hoặc có đường vào khác, SQL ghép chuỗi vẫn có nguy cơ. Giữ parameterization cho mọi giá trị và allowlist cho phần cấu trúc không thể bind.
+Wrong at the sink. Allowlists select valid values, while prepared statements separate data from SQL. When a feature changes its pattern or another input path exists, concatenated SQL remains vulnerable. Keep parameterization for all values and allowlists for unbindable structural parts.
 
-### “Denylist ký tự là allowlist đảo chiều”
+### "A character denylist is an inverted allowlist"
 
-Một denylist cấm vài ký tự không xác định đầy đủ tập hợp đầu vào hợp lệ. Các cách biểu diễn, grammar và ngữ cảnh thay đổi làm việc chặn ký tự không bền vững. Thiết kế từ hợp đồng nghiệp vụ.
+A denylist banning a few characters does not fully define the valid input set. Changing representations, grammars, and contexts make character blocking fragile. Design from the business contract.
 
-### “Nếu trong enum có admin thì user được chọn admin”
+### "If admin is in the role enum, users can choose admin"
 
-Enum chỉ chứng minh giá trị có tồn tại. Phải kiểm tra **quyền thay đổi** role/trạng thái và đối tượng; phân quyền độc lập với validation.
+An enum only proves the value exists. **Permission to change** roles/states and objects must be verified; authorization is independent of validation.
 
-### “Normalize trước hay sau đều như nhau”
+### "Normalizing before or after makes no difference"
 
-Khác biệt canonicalization có thể khiến gateway và app hiểu hai chuỗi là cùng hay khác đối tượng. Xác định thứ tự parse/normalize/validate và kiểm thử toàn bộ tuyến.
+Canonicalization discrepancies can cause the gateway and app to interpret two strings as the same or different objects. Define the parse/normalize/validate order and test the entire route.
 
-### “Lưu vào DB là giá trị đã đáng tin”
+### "Once saved in the DB, a value is trusted"
 
-Dữ liệu đã lưu có thể bắt nguồn từ người dùng và trở thành input cho query hoặc template ở bước khác. Bảo vệ tại sink mỗi lần sử dụng, kể cả trong batch job.
+Stored data may have originated from users and become input to queries or templates in another step. Protect at the sink on every use, including inside batch jobs.
 
-### “Allowlist tên lệnh nghĩa là mọi argv đều an toàn”
+### "Allowlisting command names means every argv is safe"
 
-Operation có thể thuộc tập cố định nhưng đối số còn chứa option, tên file hoặc đường dẫn do người dùng kiểm soát. Không qua shell và kiểm tra cú pháp riêng của executable; giới hạn quyền tiến trình.
+The operation may belong to a fixed set while arguments still contain user-controlled options, filenames, or paths. Avoid the shell, check the target executable's own argument syntax, and restrict process privileges.
 
-### “Chặn ký tự lạ trong prompt là đủ”
+### "Blocking odd characters in prompts is enough"
 
-Prompt injection liên quan ngữ nghĩa chỉ thị và quyền hành động; không có danh sách ký tự nào thay được kiểm soát tool, xác thực tài nguyên, chính sách hành động và kiểm thử.
+Prompt injection concerns instruction semantics and action authority; no character list replaces tool controls, resource authentication, action policies, and testing.
 
-## 17. Checklist thiết kế và review
+## 17. Design and review checklist
 
-- [ ] Mỗi trường có hợp đồng rõ: enum, kiểu, khoảng, chiều dài, schema, Unicode và null.
-- [ ] Allowlist xuất phát từ yêu cầu nghiệp vụ, không từ danh sách ký tự “đáng ngờ” chung.
-- [ ] Đầu vào được parse/normalize theo một quy trình nhất quán; không decode nhiều lần không có chủ đích.
-- [ ] Validator kiểm tra **toàn bộ** giá trị và tránh ép kiểu ngầm ngoài hợp đồng.
-- [ ] Trường điều khiển cấu trúc như sort, cột, operation, template, filter operator được ánh xạ tới hằng số do server quản lý.
-- [ ] Các giá trị SQL được bind; NoSQL filter/pipeline do server dựng.
-- [ ] Shell command không ghép từ chuỗi không tin cậy; argv, option, đường dẫn và quyền được kiểm soát.
-- [ ] LDAP/XPath dùng binding/escaping đúng grammar; template và HTML dùng API/encoding theo ngữ cảnh.
-- [ ] Nội dung LLM/RAG không tự mở rộng quyền công cụ; hành động được kiểm tra tại server.
-- [ ] Phân quyền theo caller/tài nguyên được kiểm tra riêng, dù giá trị nằm trong enum hoặc ID hợp lệ.
-- [ ] Có test giá trị hợp lệ, biên, sai kiểu, Unicode/encoding và dữ liệu đã lưu dùng lại.
-- [ ] Có test tích hợp chứng minh hành vi tại sink; giới hạn kích thước/độ sâu và tài nguyên phù hợp.
-- [ ] Cách trả lỗi và logging không làm lộ dữ liệu nhạy cảm hoặc tạo sink phản chiếu nguy hiểm.
+- [ ] Every field has an explicit contract: enum, type, range, length, schema, Unicode, and null.
+- [ ] Allowlists derive from business requirements, not generic lists of "suspicious" characters.
+- [ ] Input is parsed/normalized via one consistent pipeline; no unintended repeated decoding.
+- [ ] Validators inspect the **entire** value and avoid out-of-contract implicit coercion.
+- [ ] Structure-controlling fields such as sort, columns, operations, templates, and filter operators map to server-managed constants.
+- [ ] SQL values are bound; NoSQL filters/pipelines are constructed by the server.
+- [ ] Shell commands are not built from untrusted strings; argv, options, paths, and privileges are controlled.
+- [ ] LDAP/XPath use grammar-appropriate binding/escaping; templates and HTML use context-aware APIs/encoding.
+- [ ] LLM/RAG content does not expand tool permissions; actions are validated server-side.
+- [ ] Caller/resource authorization is checked separately, even for valid enum values or valid IDs.
+- [ ] Tests cover valid values, boundaries, wrong types, Unicode/encoding, and reused stored data.
+- [ ] Integration tests verify sink behavior; size/depth limits and appropriate resource controls are in place.
+- [ ] Error responses and logging avoid leaking sensitive data or creating dangerous reflection sinks.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Allowlist validation** giúp hệ thống nhận đúng những giá trị hoặc cấu trúc mà một chức năng cần: từ enum nhỏ như `sortKey`, qua khoảng số và pattern định danh, đến schema của filter phức tạp. Nó đặc biệt hữu ích để **không cho dữ liệu client quyết định cấu trúc** SQL, NoSQL, lệnh, template và thao tác có quyền.
+**Allowlist validation** helps a system accept the exact values or structures a feature needs: from small enums like `sortKey`, through numeric ranges and identifier patterns, to schemas for complex filters. It is especially effective at **preventing client data from dictating the structure** of SQL, NoSQL, commands, templates, and privileged operations.
 
-Tuy nhiên, allowlist không tự biến mọi dữ liệu thành an toàn tại mọi nơi sử dụng. Cần duy trì **parameterization**, API có cấu trúc, **output encoding theo ngữ cảnh**, kiểm soát quyền và giới hạn tác động. Quy tắc bền vững là: **định nghĩa miền dữ liệu hợp lệ theo nghiệp vụ, giữ cú pháp và quyền dưới sự kiểm soát của server, rồi kiểm thử hành vi tại từng sink**.
+However, allowlists do not automatically make all data safe at every consumption point. Maintain **parameterization**, structured APIs, **context-aware output encoding**, access controls, and impact limits. The durable rule is: **define valid data domains from business logic, keep syntax and permissions under server control, and test behavior at every sink**.

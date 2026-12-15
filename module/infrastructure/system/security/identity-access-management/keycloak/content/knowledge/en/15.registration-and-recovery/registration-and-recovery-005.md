@@ -1,172 +1,172 @@
-# Thay đổi email và xác minh địa chỉ mới
+# Email Changes and Verifying the New Address
 
-## Mục tiêu và phạm vi
+## Scope and objectives
 
-Trong chương **Đăng ký và khôi phục**, thay đổi email là thao tác tác động trực tiếp đến danh tính và khả năng lấy lại tài khoản. Người dùng có thể cần đổi email vì chuyển công ty, mất quyền truy cập hộp thư cũ hoặc muốn dùng một địa chỉ cá nhân lâu dài. Kẻ tấn công cũng có thể dùng chính thao tác này để chuyển đường khôi phục tài khoản sang hộp thư do mình kiểm soát.
+Within the **Registration and Recovery** chapter, changing an email address directly impacts identity and account recovery capabilities. Users may need to change their email after changing jobs, losing access to an old mailbox, or switching to a long-term personal address. Attackers can also exploit this same operation to redirect account recovery paths to a mailbox they control.
 
-Bài học tập trung vào Keycloak như nền tảng quản lý danh tính tập trung: quản lý thuộc tính email, xác minh địa chỉ mới, lựa chọn luồng tự phục vụ hoặc quản trị, ảnh hưởng đến ứng dụng OIDC/SAML và các kiểm soát khi vận hành nhiều realm. Nội dung không phụ thuộc ngôn ngữ lập trình hay một framework ứng dụng cụ thể.
+This lesson focuses on Keycloak as a centralized identity management platform: managing the email attribute, verifying the new address, choosing self-service or administrative flows, effects on OIDC/SAML applications, and controls when operating multiple realms. Content is independent of programming language or specific application frameworks.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt đăng nhập thành công, quyền yêu cầu đổi email và bằng chứng kiểm soát hộp thư mới.
-- Thiết kế quy trình đổi email tránh đánh dấu xác minh sai hoặc vô tình chiếm đoạt tài khoản.
-- Phân biệt email đang được lưu với email đã được xác minh và email đang chờ xác nhận trong một quy trình tùy biến.
-- Xử lý ảnh hưởng đến token, phiên, khôi phục mật khẩu, liên kết nhà cung cấp danh tính và ứng dụng nhận danh tính từ Keycloak.
-- Xây dựng các tình huống kiểm thử và giám sát phù hợp cho môi trường thực tế.
+- Distinguish successful login, authorization to request an email change, and proof of control over the new mailbox.
+- Design an email-change workflow that avoids improper verification marking or accidental account takeover.
+- Distinguish stored email, verified email, and pending confirmation email in customized workflows.
+- Handle impacts on tokens, sessions, password recovery, identity provider links, and consuming applications.
+- Build suitable test cases and monitoring for real environments.
 
-## 1. Email là thuộc tính nhạy cảm, không phải mã định danh tài khoản
+## 1. Email is a sensitive attribute, not an account identifier
 
-Trong Keycloak, một người dùng có định danh nội bộ riêng. Với OIDC, ứng dụng thường nhận `sub` làm định danh chủ thể trong ngữ cảnh issuer tương ứng. Địa chỉ email có thể thay đổi, có thể được tái cấp cho người khác và không tự chứng minh rằng người đang đăng nhập kiểm soát hộp thư.
+In Keycloak, each user has an internal identifier. With OIDC, applications typically receive `sub` as the subject identifier within the corresponding issuer context. Email addresses can change, can be reassigned to someone else, and do not prove that the currently logged-in user controls the mailbox.
 
-Một ứng dụng nên liên kết tài khoản với cặp `(iss, sub)` theo hợp đồng định danh của mình. Đối với SAML, ứng dụng cần một `NameID` hoặc thuộc tính định danh ổn định được hai bên thỏa thuận. Dùng email làm khóa chính của dữ liệu nghiệp vụ khiến việc đổi email có thể tạo tài khoản mới, mất liên kết dữ liệu hoặc gộp nhầm hai người.
+An application should bind accounts to the `(iss, sub)` pair per its identity contract. For SAML, applications need a mutually agreed `NameID` or stable identifier attribute. Using email as the primary key for business data causes email changes to create duplicate accounts, lose data links, or mismerge two people.
 
-| Dữ liệu | Ý nghĩa | Điều không nên suy ra |
+| Data | Meaning | What must not be inferred |
 |---|---|---|
-| ID người dùng của Keycloak | Định danh bản ghi trong realm | Có thể thay bằng email ở mọi hệ thống |
-| `email` | Địa chỉ đang gắn vào hồ sơ | Người dùng đã chứng minh kiểm soát hộp thư |
-| `emailVerified` | Trạng thái xác minh email trong mô hình người dùng của Keycloak | Hộp thư vẫn còn thuộc về người đó mãi mãi |
-| `email_verified` | Claim OIDC khi được phát hành theo scope và cấu hình mapper | Mọi token đều chứa claim này hoặc claim luôn phản ánh dữ liệu vừa đổi |
-| `username` | Tên dùng nhận diện/đăng nhập theo cấu hình realm | Luôn độc lập với email hoặc luôn phải bằng email |
+| Keycloak user ID | Record identifier in the realm | Can be replaced by email across all systems |
+| `email` | Address currently attached to profile | User has proven control of the mailbox |
+| `emailVerified` | Email verification status in Keycloak's user model | Mailbox will belong to the same person forever |
+| `email_verified` | OIDC claim when emitted per scope and mapper settings | Every token carries this claim or it always reflects newly changed data |
+| `username` | Name used for identification/login per realm settings | Always independent of email or always equal to email |
 
-`emailVerified` là tên thuộc tính quản trị; `email_verified` là tên claim theo OIDC. Nhầm hai tên này thường gây lỗi khi tích hợp API và khi đọc token.
+`emailVerified` is the administrative attribute name; `email_verified` is the OIDC claim name. Confusing the two often causes bugs in API integrations and token parsing.
 
-**Ví dụ:** một người dùng có `sub = 7d6f...` đổi từ `lan.old@example.com` sang `lan.new@example.net`. Chủ thể vẫn là cùng người dùng. Đơn hàng, quyền truy cập và lịch sử hỗ trợ phải tiếp tục gắn với định danh ổn định; email chỉ thay đổi ở dữ liệu liên hệ và các bản chụp danh tính được phát hành sau đó.
+**Example:** a user with `sub = 7d6f...` changes from `lan.old@example.com` to `lan.new@example.net`. The subject remains the same user. Orders, access rights, and support history must stay linked to the stable identifier; only contact data and subsequently issued identity snapshots update the email.
 
-## 2. Ba bằng chứng cần phân biệt
+## 2. Three distinct pieces of evidence
 
-Một quy trình an toàn cần trả lời ba câu hỏi riêng:
+A secure workflow answers three separate questions:
 
-1. **Ai đang yêu cầu?** Phiên đăng nhập hoặc lần xác thực gần đây gắn yêu cầu với một tài khoản.
-2. **Người đó có được phép đổi email không?** Chính sách hồ sơ người dùng, nguồn danh tính và quy định quản trị quyết định quyền này.
-3. **Người đó có kiểm soát địa chỉ mới không?** Liên kết xác minh gửi đến hộp thư mới cung cấp bằng chứng kiểm soát hộp thư tại thời điểm xác nhận.
+1. **Who is requesting?** An active session or recent authentication ties the request to an account.
+2. **Is that person allowed to change the email?** User profile policies, identity sources, and administrative rules govern this permission.
+3. **Do they control the new address?** A verification link sent to the new mailbox provides proof of mailbox control at confirmation time.
 
-Một phiên còn hiệu lực không nhất thiết đủ mạnh cho thao tác này. Máy tính có thể bị bỏ mở hoặc cookie phiên có thể bị đánh cắp. Với tài khoản nhạy cảm, cần xác thực lại và có thể yêu cầu MFA trước khi chấp nhận yêu cầu đổi email.
+An active session is not necessarily strong enough for this operation. A computer may be left unlocked or a session cookie stolen. For sensitive accounts, require re-authentication and potentially MFA before accepting an email change request.
 
-Ngược lại, nhấp được liên kết gửi tới email mới cũng không chứng minh quyền sở hữu tài khoản Keycloak ban đầu. Một liên kết xác minh phải gắn với đúng tài khoản, đúng mục đích và đúng yêu cầu; nó không thể là một mã chung cho bất kỳ người dùng nào đang đăng nhập.
+Conversely, clicking a link sent to the new email does not prove ownership of the original Keycloak account. A verification link must bind to the exact account, purpose, and request; it cannot be a generic code usable by any logged-in user.
 
-Xác minh hộp thư cũ có thể là lớp bảo vệ bổ sung cho một số mô hình. Tuy nhiên, nếu đây là điều kiện bắt buộc duy nhất, người dùng đã mất hộp thư cũ sẽ không thể hoàn thành quy trình. Trường hợp đó cần một đường khôi phục có kiểm soát, chẳng hạn xác thực bằng yếu tố khác hoặc hỗ trợ quản trị có xác minh danh tính.
+Verifying the old mailbox can be an extra safeguard in some models. However, if made the sole mandatory condition, users who have lost access to their old mailbox cannot finish the process. That case requires a controlled recovery path, such as authenticating with another factor or identity-verified administrative support.
 
-## 3. Những cấu hình Keycloak cần kiểm tra trước
+## 3. Keycloak configurations to check beforehand
 
-Tên màn hình, trạng thái mặc định và chi tiết luồng có thể khác giữa các phiên bản Keycloak. Trước khi đưa vào sử dụng, ghi nhận phiên bản đang triển khai và thử trực tiếp luồng của phiên bản đó. Không suy ra rằng hai cách cập nhật email đều có cùng trình tự xác minh.
+Screen names, default states, and flow details can differ across Keycloak versions. Before rolling out, record the deployed version and test its flow directly. Do not assume two ways of updating email follow the same verification sequence.
 
-| Thành phần | Nội dung cần kiểm tra | Tác động |
+| Component | Items to check | Impact |
 |---|---|---|
-| SMTP của realm | Máy chủ gửi, xác thực, TLS, địa chỉ người gửi và khả năng gửi thực tế | Người dùng phải nhận được thư chứa liên kết xác minh |
-| Chính sách xác minh email | Thiết lập `Verify email` của realm và các required action có liên quan | Quyết định khi nào người dùng bị yêu cầu xác minh; không tự định nghĩa mọi chính sách đổi email |
-| User Profile | Quyền xem/sửa thuộc tính email, bắt buộc nhập, bộ kiểm tra | Xác định người dùng hoặc quản trị viên nào được cập nhật |
-| Required Actions | Tác vụ xác minh email và tác vụ cập nhật email nếu được phiên bản hỗ trợ, bật và cấu hình | Quyết định trang thao tác và điều kiện hoàn thành |
-| Đăng nhập bằng email | Có cho dùng email để đăng nhập không | Đổi email có thể làm thay đổi thông tin đăng nhập |
-| Email làm username | Username có được ràng buộc với email không | Cần kiểm tra tác động đến username, hệ thống ngoài và thông báo cho người dùng |
-| Email trùng lặp | Chính sách cho phép hoặc từ chối cùng một địa chỉ trên nhiều người dùng | Ảnh hưởng việc tra cứu, đăng nhập và khôi phục |
-| User federation/identity brokering | Email do Keycloak hay nguồn ngoài quản lý | Thay đổi cục bộ có thể bị từ chối hoặc bị đồng bộ đè |
-| Client và mapper | Scope OIDC, claim email, thuộc tính SAML | Quyết định dữ liệu nào ứng dụng nhận được |
-| Hostname/proxy | URL công khai, HTTPS và cấu hình reverse proxy | Liên kết gửi trong thư phải trỏ đúng miền tin cậy |
+| Realm SMTP | Mail host, authentication, TLS, sender address, and actual sendability | Users must receive messages with verification links |
+| Email verification policy | Realm `Verify email` setting and related required actions | Determines when users must verify; does not auto-define every email-change policy |
+| User Profile | View/edit permissions on email attribute, requiredness, validators | Determines which users or admins may update it |
+| Required Actions | Email verification and email update actions if supported by version, enabled and configured | Determines action pages and completion criteria |
+| Login with email | Whether email can be used to log in | Changing email may change login credentials |
+| Email as username | Whether username is bound to email | Check impact on username, external systems, and user guidance |
+| Duplicate emails | Policy allowing or denying the same address across multiple users | Affects lookup, login, and recovery |
+| User federation/identity brokering | Whether email is managed by Keycloak or an external source | Local changes may be rejected or overwritten on next sync |
+| Clients and mappers | OIDC scopes, email claims, SAML attributes | Determines what data applications receive |
+| Hostname/proxy | Public URLs, HTTPS, and reverse proxy config | Links sent in mail must point to the right trusted domain |
 
-Bật `Verify email` không có nghĩa là mọi đường ghi email đều tự biến thành quy trình “xác minh địa chỉ mới trước, rồi mới thay địa chỉ hiện tại”. Account Console, required action chuyên biệt, Admin REST API, import và đồng bộ nguồn ngoài có thể đi qua các đường xử lý khác nhau. Cần xác nhận hành vi của đúng đường đang sử dụng.
+Enabling `Verify email` does not turn every email-write path into a "verify new address first, then replace current address" workflow. Account Console, dedicated required actions, Admin REST API, imports, and external sync can travel through different processing paths. Confirm the behavior of the exact path in use.
 
-Không cấp cho người dùng quyền quản trị rộng chỉ để họ sửa email. Luồng tự phục vụ phải chạy trong ngữ cảnh người dùng và theo chính sách của realm; quyền gọi Admin REST API thuộc về thành phần quản trị được kiểm soát riêng.
+Do not grant users broad administrative permissions just so they can edit their email. Self-service flows must run in user context under realm policy; calling the Admin REST API belongs to separately controlled administrative components.
 
-## 4. Hai mô hình chuyển trạng thái
+## 4. Two state-transition models
 
-Điểm quan trọng nhất là xác định **thời điểm địa chỉ mới trở thành email chính thức**.
+The most critical decision is defining **when the new address becomes the official email**.
 
-### 4.1. Lưu địa chỉ mới rồi xác minh
+### 4.1. Save new address, then verify
 
-Một số đường cập nhật ghi email mới vào hồ sơ trước, sau đó yêu cầu xác minh. Trong thời gian chờ, hồ sơ có thể mang trạng thái:
+Some update paths write the new email to the profile first and then require verification. While pending, the profile may hold:
 
 ```text
 email = lan.new@example.net
 emailVerified = false
 ```
 
-Mô hình này chỉ phù hợp nếu các thành phần sử dụng email hiểu được trạng thái chưa xác minh. Không được dùng email mới như một kênh khôi phục đáng tin cậy chỉ vì nó đã có trong bản ghi.
+This model is suitable only if all email consumers understand unverified status. Never use the new email as a trusted recovery channel merely because it appears on the record.
 
-Cần kiểm tra riêng hành vi của luồng quên mật khẩu, đăng nhập bằng email, thông báo nghiệp vụ và đồng bộ ứng dụng. Không giả định rằng cờ xác minh tự chặn tất cả các đường sử dụng email. Quy trình khôi phục nào gửi thư đến email hiện tại cũng phải được đánh giá trong giai đoạn này.
+Separately inspect behavior of forgot-password flows, email login, business notifications, and application sync. Do not assume the verification flag automatically blocks every usage path of the email field. Any recovery workflow sending mail to the current email must also be evaluated during this stage.
 
-### 4.2. Xác minh địa chỉ dự kiến rồi mới thay email chính thức
+### 4.2. Verify intended address, then replace official email
 
-Mô hình này giữ email cũ làm địa chỉ hiện hành trong khi gửi yêu cầu xác nhận tới địa chỉ mới. Chỉ khi xác minh thành công mới chuyển địa chỉ mới thành email chính thức.
+This model keeps the old email as the active address while sending confirmation to the new address. Only upon successful verification does the new address become official.
 
-Với một phiên bản có luồng cập nhật email chuyên biệt, cần kiểm thử xem luồng đó có cung cấp đúng hành vi mong muốn hay không. Nếu hệ thống cần thêm quy trình tùy biến, phải thiết kế và vận hành trạng thái chờ riêng một cách có chủ đích; không mặc định Keycloak có sẵn thuộc tính `pendingEmail` với ngữ nghĩa bất biến cho mọi phiên bản.
+In versions with a dedicated email update flow, test whether it provides the exact desired behavior. If the system needs additional custom workflows, design and operate the pending state deliberately; never assume Keycloak provides a built-in `pendingEmail` attribute with invariant semantics across all versions.
 
-| Giai đoạn | Email chính thức | Email dự kiến trong quy trình tùy biến | Ý nghĩa |
+| Stage | Official email | Pending email in custom workflow | Meaning |
 |---|---|---|---|
-| Ban đầu | `lan.old@example.com` | Không có | Tài khoản hoạt động bình thường |
-| Đã gửi yêu cầu | `lan.old@example.com` | `lan.new@example.net` | Chưa có bằng chứng kiểm soát địa chỉ mới |
-| Xác minh thành công | `lan.new@example.net` | Đã kết thúc yêu cầu | Địa chỉ mới trở thành địa chỉ hiện hành |
-| Hết hạn/hủy | `lan.old@example.com` | Không còn yêu cầu hợp lệ | Email hiện hành không đổi |
+| Initial | `lan.old@example.com` | None | Account operating normally |
+| Request sent | `lan.old@example.com` | `lan.new@example.net` | No proof yet of control over new address |
+| Verified | `lan.new@example.net` | Request closed | New address becomes active address |
+| Expired/cancelled | `lan.old@example.com` | No valid request remaining | Active email unchanged |
 
-Bảng trên mô tả một **thiết kế trạng thái**, không phải danh sách field mặc định của Keycloak. Nếu xây dựng phần mở rộng, cơ chế lưu trạng thái, khóa đồng thời và xử lý token phải được thiết kế rõ ràng.
+This table describes a **state design**, not a default Keycloak field list. If building extensions, storage mechanisms, concurrency locking, and token handling must be designed explicitly.
 
-Không ghép tùy tiện hai mô hình. Chẳng hạn, không lưu email mới vào trường chính rồi vẫn thông báo với người dùng rằng “email cũ vẫn giữ nguyên cho đến khi xác minh”.
+Never arbitrarily mix the two models—for instance, never overwrite the primary email field while telling the user "your old email remains unchanged until verified."
 
-## 5. Luồng tự phục vụ nên được nhìn từ đầu đến cuối
+## 5. Self-service flow viewed end-to-end
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant K as Keycloak/luồng cập nhật
-    participant M as Hộp thư mới
-    participant A as Ứng dụng
-    U->>K: Mở chức năng đổi email
-    K->>U: Xác thực lại theo chính sách
-    U->>K: Nhập địa chỉ mới
-    K->>K: Kiểm tra quyền, định dạng, xung đột
-    K->>M: Gửi liên kết xác minh có thời hạn
-    M-->>U: Nhận thư
-    U->>K: Mở liên kết xác minh
-    K->>K: Kiểm tra tài khoản, mục đích, hạn và trạng thái yêu cầu
-    K->>K: Hoàn tất đổi email theo mô hình đã chọn
-    K-->>U: Thông báo kết quả
-    U->>A: Tiếp tục sử dụng ứng dụng
-    A->>A: Cập nhật hồ sơ từ nguồn danh tính hợp lệ
+    participant U as User
+    participant K as Keycloak/update flow
+    participant M as New mailbox
+    participant A as Application
+    U->>K: Open change email feature
+    K->>U: Re-authenticate per policy
+    U->>K: Enter new address
+    K->>K: Check permissions, format, conflicts
+    K->>M: Send time-limited verification link
+    M-->>U: Receive mail
+    U->>K: Open verification link
+    K->>K: Check account, purpose, expiry, and request state
+    K->>K: Complete email change per chosen model
+    K-->>U: Show outcome
+    U->>A: Continue using application
+    A->>A: Update profile from valid identity source
 ```
 
-### Bước 1: Bắt đầu từ phiên phù hợp
+### Step 1: Start from an appropriate session
 
-Người dùng truy cập Account Console hoặc một điểm vào do ứng dụng cung cấp để chuyển sang luồng Keycloak hỗ trợ. Nếu ứng dụng sử dụng cơ chế khởi tạo required action, phải xác nhận tên action, tham số, client, redirect URI và hành vi xác thực lại theo phiên bản triển khai.
+The user accesses the Account Console or an application-provided entry point redirecting into a supported Keycloak flow. If the application uses required-action initiation, verify the action name, parameters, client, redirect URI, and re-authentication behavior on the deployed version.
 
-Không tự xây một form rồi gửi mật khẩu người dùng qua backend ứng dụng chỉ để thực hiện thao tác đổi email. Hãy để hệ thống định danh xử lý xác thực và các bước MFA theo chính sách đã cấu hình.
+Never build a custom form that sends the user's password through the application backend just to perform an email change. Let the identity system handle authentication and MFA steps under configured policy.
 
-Với người dùng đăng nhập qua nhà cung cấp danh tính bên ngoài, “xác thực lại” cần được đánh giá theo chuỗi thực tế. Một lần chuyển hướng tới IdP có thể tái sử dụng phiên SSO còn sống. Việc có hiện màn hình đăng nhập hay không chưa đủ để kết luận người dùng vừa chứng minh lại danh tính ở mức yêu cầu.
+For users logging in via an external identity provider, "re-authentication" must be assessed along the actual chain. Redirecting to an IdP may reuse an active SSO session. Whether a login screen appeared or not is insufficient to prove the user freshly re-verified identity at the required assurance level.
 
-### Bước 2: Kiểm tra địa chỉ mới
+### Step 2: Validate the new address
 
-Kiểm tra định dạng ở phía máy chủ, giới hạn độ dài và chính sách miền nếu có. Xác minh qua thư mới là bước kiểm tra khả năng nhận thư; kiểm tra cú pháp không thay thế nó.
+Check format server-side, length limits, and domain policies if applicable. Verifying via the new mailbox checks mail receipt; syntax validation does not replace it.
 
-Chuẩn hóa địa chỉ phải thận trọng. Không tự loại dấu chấm hoặc phần `+tag` cho mọi nhà cung cấp, vì các quy tắc đó không phổ quát. Chính sách so khớp, xử lý chữ hoa/chữ thường và chống trùng phải nhất quán với Keycloak và kho người dùng đang sử dụng.
+Normalize addresses carefully. Do not strip dots or `+tag` suffixes across all providers, as those rules are not universal. Matching, case sensitivity, and duplicate checks must stay consistent with Keycloak and the underlying user store.
 
-Nếu email đã tồn tại, phản hồi phải giúp người dùng xử lý nhưng tránh biến API thành công cụ dò tài khoản hàng loạt. Có thể dùng thông báo hạn chế chi tiết, hạn tốc độ và giám sát các mẫu thử nhiều địa chỉ.
+If the email already exists, feedback should help the user proceed without turning the API into a bulk account-enumeration tool. Use limited-detail messages, rate limiting, and monitoring for multi-address probing patterns.
 
-### Bước 3: Gửi liên kết và hiển thị trạng thái chờ
+### Step 3: Send link and display pending state
 
-Thư cần nói rõ đây là yêu cầu thay đổi địa chỉ của tài khoản, tên dịch vụ, thời hạn và cách xử lý nếu người nhận không yêu cầu. Tránh đưa token vào tiêu đề thư, log hoặc công cụ phân tích truy cập.
+The email should clearly state this is an account address-change request, the service name, expiration, and what to do if the recipient did not request it. Avoid putting tokens into email subjects, logs, or analytics.
 
-Màn hình chờ nên cho biết địa chỉ đích đã được che bớt, cách gửi lại thư và cách sửa địa chỉ gõ nhầm. Hạn chế tốc độ gửi lại để tránh spam hộp thư và lạm dụng hạ tầng SMTP. Không coi “SMTP đã nhận thư” là “người dùng đã nhận thư” hoặc “địa chỉ đã xác minh”.
+The waiting screen should show a masked target address, how to resend mail, and how to fix a typo. Rate-limit resends to avoid mailbox spam and SMTP abuse. Never treat "SMTP accepted message" as "user received message" or "address is verified."
 
-Thời hạn token phải phù hợp trải nghiệm người dùng và mức rủi ro. Cấu hình thời hạn của action token cần được kiểm tra trong đúng luồng; không lấy thời hạn access token để suy ra thời hạn liên kết xác minh.
+Token lifespans must balance user experience and risk. Check action token lifespans on the exact flow; do not infer verification link lifespans from access token lifespans.
 
-### Bước 4: Xác nhận và kết thúc yêu cầu
+### Step 4: Confirm and close the request
 
-Khi người dùng mở liên kết, hệ thống phải kiểm tra tính hợp lệ trước khi cập nhật trạng thái. Các bất biến cần được kiểm thử gồm:
+When the user opens the link, the system must verify validity before updating state. Invariants to test include:
 
-- Token áp dụng cho đúng tài khoản, realm, địa chỉ và mục đích.
-- Token còn hạn và chưa bị vô hiệu hóa theo chính sách của yêu cầu.
-- Liên kết cũ không xác nhận nhầm một địa chỉ mới được nhập sau đó.
-- Yêu cầu không bị áp dụng chéo khi trình duyệt đang đăng nhập tài khoản khác.
-- Hai thao tác xác nhận đồng thời không ghi đè kết quả không mong muốn.
-- Điểm đến sau khi hoàn tất nằm trong cấu hình chuyển hướng được cho phép.
+- The token applies to the right account, realm, address, and purpose.
+- The token is unexpired and has not been invalidated per request policy.
+- An old link cannot mistakenly confirm a newer address entered later.
+- Requests cannot apply cross-account when the browser has another user logged in.
+- Two near-simultaneous confirmations do not overwrite into unwanted state.
+- The post-completion destination lies within allowed redirect settings.
 
-Nếu dùng luồng tích hợp sẵn của Keycloak, tận dụng cơ chế của luồng đó và kiểm thử các bất biến. Nếu tự phát triển luồng, các điều kiện này trở thành trách nhiệm triển khai; chỉ ký một chuỗi chứa email là chưa đủ.
+If using Keycloak's built-in flow, leverage its mechanisms and test these invariants. If building a custom flow, these checks become implementation responsibilities; merely signing a string containing an email is insufficient.
 
-Sau thành công, thông báo rõ địa chỉ mới đã có hiệu lực và hướng dẫn đăng nhập tiếp theo nếu email cũng là thông tin đăng nhập. Với tài khoản nhạy cảm, gửi thông báo thay đổi tới địa chỉ cũ khi có thể, đồng thời có đường báo cáo thay đổi trái phép. Thông báo tới địa chỉ cũ không nên tự chứa một liên kết khôi phục có thể bị lạm dụng để chiếm tài khoản.
+Upon success, clearly inform the user the new address is active and give next login instructions if email is also used for login. For sensitive accounts, send a change notification to the old address when feasible, along with a path to report unauthorized changes. Notices to the old address should not themselves carry a recovery link that could be abused to hijack the account.
 
-## 6. Quản trị viên đổi email: hiểu đúng Admin REST API
+## 6. Admins changing email: understand the Admin REST API accurately
 
-Thao tác quản trị khác với người dùng tự chứng minh quyền kiểm soát hộp thư. Một quản trị viên có thể sửa hồ sơ, nhưng việc cập nhật thành công không đồng nghĩa chủ tài khoản đã xác minh email mới.
+Administrative updates differ from users proving mailbox control. An admin can update a profile, yet a successful update does not mean the account owner verified the new email.
 
-Ví dụ khái niệm sau minh họa việc đặt địa chỉ mới và yêu cầu giữ trạng thái chưa xác minh:
+This conceptual example illustrates setting a new address while keeping unverified status:
 
 ```http
 PUT /admin/realms/{realm}/users/{user-id}
@@ -179,9 +179,9 @@ Content-Type: application/json
 }
 ```
 
-Đây là thao tác có quyền quản trị và đã thay địa chỉ hiện hành. Nó không tự đại diện cho mô hình giữ email cũ đến khi xác nhận. Trong hệ thống thực tế, kiểm tra quyền của service account, hợp đồng cập nhật người dùng và kết quả trả về theo phiên bản.
+This is a privileged admin operation and has already replaced the active address. It does not represent the model of preserving the old email until confirmed. In production systems, check service account permissions, user-update contracts, and version-specific return payloads.
 
-Nếu chính sách yêu cầu gửi tác vụ xác minh cho email hiện tại, API gửi thư thực hiện action có thể được dùng theo cấu hình client và redirect được phép:
+If policy requires sending a verification action to the current email, the action-email endpoint can be used per client and allowed redirect configuration:
 
 ```http
 PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email
@@ -191,9 +191,9 @@ Content-Type: application/json
 ["VERIFY_EMAIL"]
 ```
 
-Lời gọi thứ hai gửi tác vụ xác minh cho email đang gắn với tài khoản. Nó không tự khôi phục email cũ và không tạo ra một vùng lưu địa chỉ dự kiến độc lập. Một yêu cầu gửi email được chấp nhận cũng chưa phải bằng chứng rằng người dùng đã hoàn thành action.
+This second call sends a verification action for the email currently attached to the account. It does not restore the old email and does not create an independent pending-address store. An accepted send request is also not proof that the user completed the action.
 
-Không dùng mẫu sau để “cho chạy được” sau khi nhân viên hỗ trợ nhập địa chỉ mới:
+Do not use the following pattern "just to make it work" after support enters a new address:
 
 ```json
 {
@@ -202,128 +202,128 @@ Không dùng mẫu sau để “cho chạy được” sau khi nhân viên hỗ 
 }
 ```
 
-Đặt `emailVerified: true` là đưa ra một khẳng định về độ tin cậy của địa chỉ. Chỉ làm điều đó khi có một quy trình được phê duyệt cung cấp bằng chứng tương đương và có dấu vết kiểm toán, chẳng hạn dữ liệu từ một nguồn danh tính có thẩm quyền theo chính sách tổ chức. Một cuộc gọi yêu cầu đổi email chưa đủ để tự suy ra bằng chứng đó.
+Setting `emailVerified: true` makes an assertion about address trustworthiness. Only do so when an approved workflow supplies equivalent evidence with an audit trail, such as data from an authoritative identity source under organizational policy. A support call requesting an email change is not enough by itself to infer that evidence.
 
-Quyền sửa email, quyền gửi action và quyền quản lý các thuộc tính khác cần theo nguyên tắc tối thiểu. Không để token quản trị trong frontend, đường dẫn email, log hoặc tài liệu hỗ trợ.
+Permissions to edit email, send actions, and manage other attributes must follow least privilege. Keep admin tokens out of frontends, email URLs, logs, and support documentation.
 
-## 7. Tác động đến OIDC, SAML và phiên đăng nhập
+## 7. Effects on OIDC, SAML, and login sessions
 
-Email thường xuất hiện trong ID token, UserInfo hoặc thuộc tính SAML khi scope và mapper tương ứng được cấu hình. Không phải ứng dụng nào cũng nhận cùng dữ liệu hoặc cập nhật cùng lúc.
+Email often appears in ID tokens, UserInfo, or SAML attributes when corresponding scopes and mappers are configured. Not every application receives the same data or refreshes at the same time.
 
-Một JWT đã ký là bản chụp tại thời điểm phát hành. Đổi email trong Keycloak không sửa nội dung các token đã được phát hành. Ứng dụng có thể tiếp tục thấy email cũ đến khi nhận token mới hoặc lấy dữ liệu qua một nguồn thích hợp. Tương tự, một SAML assertion đã phát hành và phiên cục bộ của ứng dụng không tự đổi nội dung khi hồ sơ IdP thay đổi.
+A signed JWT is a snapshot at issuance time. Changing email in Keycloak does not alter already-issued tokens. Applications may continue seeing the old email until acquiring new tokens or fetching data from an appropriate source. Likewise, issued SAML assertions and local application sessions do not change automatically when the IdP profile updates.
 
-Các quyết định cần thống nhất giữa đội quản lý danh tính và đội ứng dụng:
+Decisions for identity and application teams to align on:
 
-| Câu hỏi | Hướng xử lý |
+| Question | Handling direction |
 |---|---|
-| Ứng dụng dùng khóa gì để liên kết người dùng? | Định danh ổn định theo giao thức và issuer, tránh dùng email làm khóa |
-| Khi nào cập nhật email trong hồ sơ cục bộ? | Khi nhận dữ liệu danh tính hợp lệ theo luồng đồng bộ đã thống nhất |
-| Có cho thực hiện nghiệp vụ khi email chưa xác minh không? | Kiểm tra dữ liệu xác minh theo chính sách nghiệp vụ; không chỉ kiểm tra email khác rỗng |
-| Có cần kết thúc phiên sau khi đổi email không? | Quyết định theo mức rủi ro, khả năng bị chiếm tài khoản và trải nghiệm |
-| Có cần thu hồi thông tin xác thực khác không? | Đánh giá riêng mật khẩu, MFA, liên kết IdP, refresh token và phiên liên quan |
+| What key does the app use to link users? | Protocol- and issuer-stable identifier; avoid using email as key |
+| When to update email in local profiles? | Upon receiving valid identity data via agreed sync workflows |
+| Allow business actions while unverified? | Check verification status per business policy; do not merely check non-empty email |
+| End sessions after email change? | Decide based on risk, account takeover exposure, and UX |
+| Revoke other credentials? | Evaluate passwords, MFA, IdP links, refresh tokens, and related sessions separately |
 
-Không giả định cập nhật email sẽ tự đăng xuất mọi ứng dụng. Ngay cả khi có thao tác kết thúc phiên, một access token tự chứa đã phát hành có thể tiếp tục được chấp nhận cho đến khi hết hạn nếu resource server chỉ kiểm chữ ký và thời hạn. Chính sách phiên và thời hạn token phải được thiết kế cùng nhau.
+Do not assume updating email automatically logs out every application. Even when sessions are terminated, an already-issued self-contained access token can continue being accepted until expiration if resource servers only check signature and expiry. Session policies and token lifespans must be designed together.
 
-Cũng không nên cấp role chỉ dựa trên hậu tố email mà bỏ qua nguồn dữ liệu và trạng thái xác minh. Địa chỉ `user@company.example` không tự chứng minh người đó còn là nhân viên, thuộc group nào hoặc được phép truy cập dữ liệu nhạy cảm. Role và group cần đến từ quy trình phân quyền có thẩm quyền.
+Also never grant roles based solely on an email suffix while ignoring data source and verification status. `user@company.example` does not prove current employment, group membership, or clearance for sensitive data. Roles and groups must come from authoritative authorization processes.
 
-## 8. Federation, liên kết IdP và nhiều realm
+## 8. Federation, IdP linking, and multiple realms
 
-### Email do nguồn ngoài quản lý
+### Email managed by external sources
 
-Nếu người dùng đến từ LDAP hoặc một kho liên kết khác, quyền sửa email tùy thuộc cấu hình provider và mapper. Nguồn có thể chỉ cho đọc, cho ghi về kho gốc hoặc đồng bộ theo một chính sách khác. Một thay đổi cục bộ có thể bị ghi đè khi đồng bộ tiếp theo.
+If users come from LDAP or another federated store, email editability depends on provider and mapper settings. The source may be read-only, writable back to upstream, or synchronized under another policy. Local changes may be overwritten at next sync.
 
-Cần xác định một nơi có thẩm quyền cho thuộc tính email và nêu rõ người dùng phải đổi địa chỉ ở đâu. Nếu email phải được đổi tại hệ thống nhân sự hoặc thư mục doanh nghiệp, giao diện tự phục vụ nên giải thích điều đó thay vì hiển thị nút lưu không có hiệu lực lâu dài.
+Identify a single authoritative source for the email attribute and make clear where users must change addresses. If emails must be changed in HR or corporate directories, self-service UI should explain that rather than offering a save button with no lasting effect.
 
-### Email nhận từ một IdP bên ngoài
+### Email received from an external IdP
 
-Việc Keycloak có tin cậy trạng thái email do IdP cung cấp hay không phụ thuộc cấu hình và mức tin cậy của IdP. Không đánh đồng “nhận được claim email” với “claim đã được xác minh”. Đồng thời kiểm tra chính sách đồng bộ khi đăng nhập lại: email mới do IdP gửi có thể thay thế dữ liệu cục bộ tùy cấu hình.
+Whether Keycloak trusts email status supplied by an IdP depends on configuration and IdP trust level. Do not equate "received an email claim" with "claim is verified." Also check sync-on-login policy: a new email sent by an IdP may overwrite local data depending on settings.
 
-Liên kết tài khoản phải dựa trên cơ chế liên kết danh tính an toàn. Không tự động gộp hai tài khoản chỉ vì chúng xuất hiện cùng một chuỗi email, nhất là khi một nguồn không bảo đảm quyền sở hữu địa chỉ.
+Account linking must rely on secure identity-linking mechanisms. Never auto-merge two accounts solely because they present the same email string, especially when a source does not guarantee address ownership.
 
-### Tách tenant và realm
+### Tenant and realm separation
 
-Các realm có miền cấu hình và dữ liệu người dùng riêng. Cùng một người có thể tồn tại ở nhiều realm với email khác nhau. Đổi email ở realm A không nên bị hiểu là đã đổi ở mọi realm hoặc mọi hệ thống thư mục.
+Realms have separate configuration domains and user data. The same person may exist across multiple realms with different emails. Changing email in realm A must not be assumed to update all realms or directories.
 
-Trong mô hình nhiều tenant, kiểm tra SMTP, hostname, template thư, client redirect, audit và chính sách đồng bộ theo từng realm. Một đường dẫn xác minh đúng người dùng nhưng sai realm vẫn là lỗi luồng cần xử lý. Mọi công cụ quản trị hàng loạt phải gắn rõ realm và ID người dùng trong thao tác.
+In multi-tenant setups, check SMTP, hostnames, mail templates, client redirects, auditing, and sync policies per realm. A verification link matching the right user in the wrong realm is still a flow bug to fix. All bulk admin tools must bind explicitly to both realm and user ID.
 
-## 9. Các tình huống lỗi thường gặp
+## 9. Common failure scenarios
 
-| Hiện tượng | Nguyên nhân cần xét | Cách xử lý |
+| Symptom | Causes to examine | Remediation |
 |---|---|---|
-| Người dùng không nhận thư | Cấu hình SMTP, bộ lọc thư, địa chỉ gõ sai, hàng đợi hoặc hạn mức | Kiểm tra kết quả gửi, thử hộp thư kiểm soát và cho sửa địa chỉ/gửi lại có hạn tốc độ |
-| Liên kết trỏ tới hostname nội bộ | Sai cấu hình URL công khai hoặc proxy | Sửa cấu hình URL và gửi yêu cầu mới |
-| Email mới đã lưu nhưng vẫn chưa xác minh | Luồng cập nhật trước, xác minh sau; người dùng chưa hoàn thành action | Hiển thị trạng thái đúng, kiểm tra tác vụ xác minh và chính sách dùng email |
-| Token của ứng dụng vẫn chứa email cũ | Token được phát hành trước thay đổi | Kiểm tra thời điểm phát hành, scope/mapper và cơ chế cập nhật hồ sơ |
-| Email tự quay về giá trị cũ | Đồng bộ từ LDAP/IdP hoặc một hệ thống ghi khác | Xác định nguồn có thẩm quyền và sửa tại đúng nơi |
-| Người dùng không đăng nhập được sau khi đổi | Email là username hoặc là phương thức đăng nhập | Kiểm tra cấu hình và hướng dẫn thông tin đăng nhập mới |
-| Gõ email mới bị báo trùng | Chính sách chống trùng hoặc kho người dùng đã có địa chỉ | Xử lý theo quy trình, không gộp/xóa tài khoản tùy tiện |
-| Liên kết mở ở tài khoản khác | Trình duyệt có sẵn phiên khác hoặc người dùng chuyển tài khoản | Từ chối áp dụng chéo và hướng dẫn quay lại đúng tài khoản theo luồng hỗ trợ |
-| Quản trị viên đổi email rồi quên xác minh | Quy trình hỗ trợ thiếu bước xác nhận | Bổ sung trạng thái chưa xác minh, tác vụ xác minh và dấu vết xử lý |
+| User does not receive mail | SMTP config, spam filters, mistyped address, queue, or rate limits | Check send results, test controlled mailbox, allow fixing address/rate-limited resend |
+| Link points to internal hostname | Wrong public URL or proxy settings | Fix URL config and issue new request |
+| New email saved yet unverified | Update-first, verify-later flow; user has not finished action | Display accurate status, check verification action and email-usage policy |
+| App tokens still hold old email | Token issued before change | Check issuance time, scopes/mappers, and profile-update mechanism |
+| Email reverts to old value | Sync from LDAP/IdP or another writer | Identify authoritative source and edit at right system |
+| User cannot log in after change | Email is username or login method | Verify configuration and guide user on new login identifier |
+| New email flagged duplicate | Anti-duplicate policy or address already in user store | Handle per workflow; do not arbitrarily merge/delete accounts |
+| Link opened under different account | Browser already holds another session or user switched accounts | Reject cross-account application and guide back to right account per support flow |
+| Admin changed email and forgot verification | Support workflow lacks confirmation step | Add unverified status, verification action, and audit trail |
 
-Khi hỗ trợ, tránh yêu cầu người dùng gửi nguyên liên kết chứa token vào một kênh công khai. Mã tương quan, thời điểm gửi, realm và ID nội bộ thường đủ để tra cứu ban đầu. Địa chỉ email hiển thị trong công cụ hỗ trợ nên được che bớt khi không cần xem đầy đủ.
+During support, avoid asking users to send raw links containing tokens into public channels. Correlation IDs, send timestamps, realm, and internal IDs usually suffice for initial lookup. Mask emails shown in support tools when full viewing is unnecessary.
 
-## 10. Kiểm thử theo bất biến bảo mật
+## 10. Testing by security invariants
 
-Danh sách sau là hướng dẫn kiểm thử triển khai, không phải bằng chứng rằng mọi phiên bản Keycloak đều có sẵn cùng hành vi.
+The following list guides implementation testing; it does not prove every Keycloak version shares identical out-of-the-box behavior.
 
-### Luồng thành công và tính nhất quán
+### Happy path and consistency
 
-- Đổi email bằng luồng đã chọn, xác nhận ở hộp thư mới, kiểm tra ID người dùng giữ nguyên.
-- Kiểm tra thời điểm trường email thay đổi và thời điểm trạng thái xác minh thay đổi.
-- Thử đăng nhập bằng username/email theo cấu hình realm sau khi hoàn tất.
-- Kiểm tra token mới, UserInfo hoặc thuộc tính SAML khi hệ thống có sử dụng chúng.
-- Kiểm tra role, group và dữ liệu nghiệp vụ không bị chuyển sang tài khoản khác.
+- Change email via the chosen flow, confirm in the new mailbox, and verify the user ID remains unchanged.
+- Verify when the email field changes and when verification status updates.
+- Test logging in with username/email per realm configuration after completion.
+- Check fresh tokens, UserInfo, or SAML attributes where the system consumes them.
+- Verify roles, groups, and business data did not move to another account.
 
-### Liên kết, phiên và cạnh tranh
+### Links, sessions, and concurrency
 
-- Mở liên kết hết hạn, mở lại liên kết đã hoàn tất và mở liên kết sau khi đã đổi sang địa chỉ khác.
-- Yêu cầu đổi từ A sang B, sau đó sang C; xác nhận liên kết gửi cho B không làm sai trạng thái của yêu cầu C.
-- Mở liên kết ở trình duyệt khác, khi chưa đăng nhập và khi đang đăng nhập một tài khoản khác; ghi nhận hành vi theo thiết kế.
-- Thử hai lần xác nhận hoặc hai yêu cầu đổi email gần như đồng thời.
-- Kiểm tra thay đổi email với phiên cũ, phiên vừa xác thực và tài khoản có MFA.
+- Open an expired link, reopen a completed link, and open a link after switching to a different address.
+- Request change from A to B, then to C; confirm the link sent to B cannot corrupt request C's state.
+- Open links in another browser, while logged out, and while logged into a different account; record behavior per design.
+- Test two confirmations or two email-change requests nearly simultaneously.
+- Test email change with stale sessions, freshly authenticated sessions, and MFA-enabled accounts.
 
-### Đường quản trị và tích hợp
+### Admin and integration paths
 
-- Sửa email qua Admin REST API và kiểm tra trạng thái xác minh thực tế.
-- Kiểm tra gửi `VERIFY_EMAIL` áp dụng cho địa chỉ nào tại thời điểm gửi và khi người dùng mở liên kết.
-- Thử với người dùng LDAP chỉ đọc và người dùng đăng nhập qua IdP có đồng bộ email.
-- Kiểm tra nhiều realm dùng SMTP hoặc hostname khác nhau.
-- Thử lỗi gửi thư, gửi lại quá nhiều, địa chỉ trùng và redirect không được cho phép.
-- Kiểm tra luồng quên mật khẩu trong giai đoạn địa chỉ mới chưa xác minh; ghi rõ địa chỉ nhận thư và điều kiện truy cập.
+- Edit email via Admin REST API and inspect actual verification status.
+- Check which address `VERIFY_EMAIL` targets at send time and when the user opens the link.
+- Test with read-only LDAP users and IdP-authenticated users with email sync.
+- Check multiple realms using different SMTP or hostname configurations.
+- Test mail send failures, excessive resends, duplicate addresses, and disallowed redirects.
+- Test forgot-password flow while the new address is unverified; record recipient address and access conditions.
 
-Mỗi kết quả nên gắn với phiên bản Keycloak, cấu hình realm, loại người dùng, đường cập nhật và kỳ vọng. Một lần thử thành công trong Account Console không thay thế kiểm thử cho đường Admin REST API hoặc nguồn liên kết.
+Tie every result to Keycloak version, realm settings, user type, update path, and expectation. One successful test in the Account Console does not replace testing Admin REST API paths or federated sources.
 
-## 11. Vận hành và ghi nhận sự kiện
+## 11. Operations and event logging
 
-Bật ghi nhận các sự kiện người dùng và sự kiện quản trị cần thiết theo chính sách. Kiểm tra sự kiện thực tế do phiên bản đang dùng phát sinh cho yêu cầu cập nhật, gửi thư, xác minh thành công và thất bại; không mặc định rằng mọi bước đều có một event riêng với tên giống nhau qua mọi phiên bản.
+Enable required user and admin event logging per policy. Inspect the actual events emitted by your running version for update requests, mail sends, successful verifications, and failures; do not assume every step emits a separate event with identical names across versions.
 
-Các tín hiệu nên theo dõi gồm tỷ lệ gửi thư lỗi, tỷ lệ hoàn tất xác minh, số lần gửi lại, số yêu cầu đổi email trên một tài khoản và các chuỗi thao tác nhạy cảm gần nhau như đổi email rồi đặt lại mật khẩu. Một đợt tăng yêu cầu có thể là lỗi giao diện, lỗi SMTP hoặc hành vi lạm dụng; cần đối chiếu trước khi kết luận.
+Signals to monitor include mail send failure rate, verification completion rate, resend counts, email-change requests per account, and sensitive action chains occurring close together such as changing email followed by password reset. A spike in requests may reflect UI bugs, SMTP errors, or abuse; correlate before drawing conclusions.
 
-Log cần đủ để nối các bước bằng mã tương quan nhưng không chứa token, mật khẩu hoặc nội dung thư nhạy cảm. Email là dữ liệu cá nhân; chỉ ghi thông tin cần thiết, phân quyền truy cập và đặt thời hạn lưu phù hợp.
+Logs must suffice to stitch steps together via correlation IDs without storing tokens, passwords, or sensitive mail contents. Email is personal data; log only what is necessary, restrict access, and enforce appropriate retention.
 
-Trong cụm Keycloak có nhiều node, kiểm thử liên kết khi yêu cầu bắt đầu và xác nhận đi qua các node khác nhau. Đồng hồ, hostname công khai, cấu hình realm và trạng thái cần thiết phải hoạt động nhất quán. Một bộ cân bằng tải chuyển yêu cầu sang node khác không được làm người dùng mất khả năng hoàn thành thao tác hợp lệ.
+In multi-node Keycloak clusters, test links when initiation and confirmation hit different nodes. Clocks, public hostnames, realm config, and required state must operate consistently. A load balancer routing requests to another node must not break a user's ability to finish valid operations.
 
-## 12. Ví dụ thiết kế cho cổng học tập
+## 12. Design example for a learning portal
 
-Một cổng học tập dùng Keycloak cho đăng nhập OIDC. Người dùng muốn đổi email cá nhân nhưng vẫn giữ khóa học, kết quả và role hiện tại.
+A learning portal uses Keycloak for OIDC login. A user wants to switch to a personal email while retaining existing courses, grades, and roles.
 
-Thiết kế có thể được mô tả như sau:
+The design can be described as:
 
-1. Cổng học tập liên kết dữ liệu bằng `(iss, sub)` và mở luồng cập nhật email của Keycloak đã được kiểm chứng trên phiên bản triển khai.
-2. Người dùng xác thực lại theo mức yêu cầu của tài khoản; tài khoản quản trị cần yếu tố mạnh hơn nếu chính sách quy định.
-3. Keycloak/luồng đã chọn kiểm tra quyền sửa thuộc tính và gửi xác minh tới địa chỉ mới.
-4. Trong giai đoạn chờ, cổng học tập không suy ra địa chỉ mới đã đáng tin chỉ từ việc trường email có giá trị.
-5. Khi hoàn tất, ứng dụng nhận dữ liệu danh tính cập nhật theo cơ chế đã thống nhất, giữ nguyên liên kết người dùng và toàn bộ kết quả học tập.
-6. Người dùng nhận thông báo hoàn tất; thông báo thay đổi được gửi tới địa chỉ cũ khi chính sách và khả năng gửi cho phép.
-7. Nếu người dùng không kiểm soát được hộp thư mới hoặc nhập sai, yêu cầu được sửa/hủy theo cơ chế của luồng; nhân viên hỗ trợ không tự đánh dấu đã xác minh để bỏ qua bước này.
+1. The portal links data by `(iss, sub)` and launches Keycloak's email-update flow verified on the deployed version.
+2. The user re-authenticates per account assurance requirements; admin accounts require stronger factors if policy mandates.
+3. Keycloak/the chosen flow checks attribute edit permissions and sends verification to the new address.
+4. While pending, the portal does not infer the new address is trusted merely because the email field is populated.
+5. On completion, the application receives updated identity data via the agreed mechanism, preserving the user binding and all learning records.
+6. The user receives a completion notice; a change alert goes to the old address when policy and deliverability permit.
+7. If the user lacks control of the new mailbox or mistyped it, the request is corrected/cancelled via flow mechanics; support staff never manually mark verified to skip the step.
 
-Thiết kế phải ghi rõ đang dùng mô hình “lưu rồi xác minh” hay “xác minh rồi thay”. Đây là quyết định ảnh hưởng trực tiếp đến đăng nhập và khôi phục, không chỉ là khác biệt giao diện.
+The design must state explicitly whether it uses "save then verify" or "verify then replace." This choice directly affects login and recovery, not merely UI layout.
 
-## 13. Những nguyên tắc cần nhớ
+## 13. Key principles to remember
 
-- Đổi email giữ nguyên danh tính ổn định của người dùng; email không phải khóa liên kết tài khoản đáng tin cậy.
-- Quyền yêu cầu thay đổi, xác thực lại và quyền kiểm soát hộp thư mới là ba vấn đề khác nhau.
-- `email` có giá trị không đồng nghĩa `emailVerified` đúng; claim trong token cũ cũng không phải dữ liệu thời gian thực.
-- Cấu hình xác minh email của realm cần được đánh giá cùng đúng đường cập nhật, luồng khôi phục và nguồn dữ liệu có thẩm quyền.
-- Thao tác quản trị có thể thay email mà không có bằng chứng từ hộp thư; không đặt trạng thái xác minh thành công chỉ để bỏ qua lỗi quy trình.
-- Luồng triển khai cần xử lý liên kết cũ, yêu cầu đồng thời, gửi lại thư, nguồn liên kết và thông báo thay đổi một cách nhất quán.
+- Changing email preserves the user's stable identity; email is not a trustworthy account-linking key.
+- Permission to request a change, re-authentication, and control over the new mailbox are three separate concerns.
+- A populated `email` does not mean `emailVerified` is true; claims in older tokens are also not real-time data.
+- Realm email verification settings must be evaluated alongside the exact update path, recovery flow, and authoritative data source.
+- Admin operations can overwrite email without mailbox proof; never force verification flags to true solely to bypass broken workflows.
+- Implemented flows must consistently handle stale links, concurrent requests, resends, federated sources, and change notifications.

@@ -1,140 +1,140 @@
-# Record reconciliation trong migration: đối soát bản ghi, bảo toàn chính sách và vòng đời dữ liệu
+# Record reconciliation in migration: reconciling records, preserving policy, and data lifecycle
 
-## 1. Record reconciliation là gì và cần giải quyết điều gì?
+## 1. What is record reconciliation and what must it solve?
 
-**Record reconciliation** là quá trình đối chiếu có phương pháp các bản ghi và trạng thái liên quan giữa **nguồn dữ liệu, luồng chuyển đổi, hệ thống đích và các bản sao** trong hoặc sau migration, để xác định **đã chuyển đúng cái gì, thiếu/thừa/sai cái gì, vì sao sai và cần xử lý thế nào**. Mục tiêu không chỉ là so hai tổng số hàng. Một migration có thể đủ hàng nhưng **ghép sai tenant, làm mất nhãn Restricted, phục hồi dữ liệu đã xóa, mở rộng trường chia sẻ hoặc áp retention sai**.
+**Record reconciliation** is the methodical process of comparing records and related states across **the data source, transformation pipeline, target system, and downstream copies** during or after migration to determine **what migrated accurately, what is missing/extra/wrong, why discrepancies occurred, and how they must be handled**. The goal is not merely comparing two row totals. A migration can match row counts yet **assign wrong tenants, drop Restricted labels, resurrect deleted data, widen shared fields, or apply incorrect retention**.
 
-Trong chương **Migration** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, reconciliation phải gắn với mục tiêu xây **chính sách phân loại và tối thiểu hóa dữ liệu** từ kiểm kê, gắn nhãn nhạy cảm, mục đích xử lý và phạm vi chia sẻ, đến **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ logs/backups/test datasets** trong toàn bộ vòng đời. Khi di chuyển sang một data warehouse, SaaS, database version mới hoặc kiến trúc đa vùng, điều quan trọng là **không đánh đổi bảo vệ dữ liệu để lấy tỷ lệ copy thành công cao**.
+In the **Migration** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, reconciliation must tie into building **data classification and minimization policies** spanning inventory, sensitivity labeling, processing purpose, and sharing scope, all the way through **masking, collection limitation, retention, data deletion, and protecting logs/backups/test datasets** across the entire lifecycle. When migrating to a data warehouse, SaaS, newer database version, or multi-region architecture, it is critical **never to trade away data protection just to achieve a high copy success rate**.
 
-Ví dụ: nguồn có 10.000 customer records; đích cũng có 10.000 records. Tuy nhiên 100 records của tenant A nhận nhầm tenant B, 50 records đã hết retention được migrate trở lại và 200 fields bị bỏ qua masking. **Row count parity = 100%** vẫn không có nghĩa reconciliation đạt.
+For example: source holds 10,000 customer records; target also holds 10,000 records. However, 100 records from tenant A mistakenly received tenant B, 50 records past retention were re-migrated, and 200 fields skipped masking. **Row count parity = 100%** still does not mean reconciliation passed.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa **đơn vị đối soát, source of truth, migration contract và cutover point**.
-2. Phân biệt **count parity, identity parity, content/semantic parity, classification/policy parity và lifecycle parity**.
-3. Chọn **khóa so khớp an toàn, tenant namespace, version và CDC watermark**.
-4. Phát hiện **missing, extra, duplicate, mismatch, stale, wrong-tenant, incorrectly deleted và resurrected records**.
-5. Đối chiếu **field-level minimization, masking, label inheritance, purpose-to-field, recipient restrictions và retention**.
-6. Xây quy trình **snapshot + backfill + CDC + freeze/cutover + differential validation + repair**.
-7. Thiết kế **failure states, reconciliation ledger, repair plan, risk-based triage, rollback/restore guards**.
-8. Viết ví dụ **PostgreSQL SQL, Java/Spring Boot, YAML, JSON, Mermaid, Gherkin**.
-9. Đánh giá **bản sao cloud/SaaS/logs/test/AI/search indexes** và những hạn chế của bằng chứng.
-10. Thực hành với tình huống multi-tenant, bộ kiểm thử, bài tập và checklist vận hành.
+1. Define **reconciliation units, source of truth, migration contracts, and cutover points**.
+2. Distinguish **count parity, identity parity, content/semantic parity, classification/policy parity, and lifecycle parity**.
+3. Choose **safe matching keys, tenant namespaces, versions, and CDC watermarks**.
+4. Detect **missing, extra, duplicate, mismatched, stale, wrong-tenant, incorrectly deleted, and resurrected records**.
+5. Reconcile **field-level minimization, masking, label inheritance, purpose-to-field mappings, recipient restrictions, and retention**.
+6. Build a **snapshot + backfill + CDC + freeze/cutover + differential validation + repair** workflow.
+7. Design **failure states, reconciliation ledgers, repair plans, risk-based triage, and rollback/restore guards**.
+8. Author **PostgreSQL SQL, Java/Spring Boot, YAML, JSON, Mermaid, and Gherkin** examples.
+9. Evaluate **cloud/SaaS/log/test/AI/search-index copies** and evidence limitations.
+10. Practice with a multi-tenant scenario, test matrix, exercises, and operational checklists.
 
-## 2. Những khái niệm không được nhầm
+## 2. Concepts that must not be confused
 
-| Khái niệm | Ý nghĩa | Ranh giới |
+| Concept | Meaning | Boundary |
 | --- | --- | --- |
-| **Migration** | Chuyển dữ liệu/process từ hệ cũ sang hệ mới. | Có thể gồm schema transformation, re-key, change of storage/processor. |
-| **Reconciliation** | Chứng minh/chỉ rõ chênh lệch theo contract và phạm vi. | Không tự sửa mọi chênh lệch. |
-| **Validation** | Kiểm invariant, rule, quality, control. | Là một phần của đối soát, có thể pre/post-cutover. |
-| **Matching/record linkage** | Xác định hai records có biểu diễn cùng một logical entity không. | Fuzzy match không phải quyền merge dữ liệu. |
-| **Deduplication** | Giải quyết duplicate records/events theo rule. | Có thể làm giảm số hàng hợp lệ; phải giữ lineage. |
-| **Transformation** | Đổi schema/format/field; có thể mask/tokenize/drop. | Expected difference cần contract, không mặc định lỗi. |
-| **CDC (change data capture)** | Theo dõi insert/update/delete từ source sau snapshot. | Cần ordering, watermark, schema version và deletion semantics. |
-| **Backfill** | Chuyển dữ liệu lịch sử theo batch. | Không thay CDC hoặc deletion ledger. |
-| **Cutover** | Chuyển quyền đọc/ghi sang target. | Chỉ sau gates và phương án rollback đủ an toàn. |
-| **Rollback** | Trở về hệ cũ/phiên bản trước theo kế hoạch. | Không tự phục hồi dữ liệu đã hết hạn hoặc đã có quyết định xóa. |
-| **Retention reconciliation** | Kiểm lịch giữ/xóa/hold đúng sau migration. | Khác count reconciliation. |
-| **Copy inventory** | Danh sách source, replica, cache, export, log, backup, downstream. | Một target database không bao trùm mọi data copy. |
+| **Migration** | Moving data/processes from an old system to a new one. | May include schema transformation, re-keying, or changing storage/processors. |
+| **Reconciliation** | Proving/identifying variances against contract and scope. | Does not automatically repair every discrepancy. |
+| **Validation** | Checking invariants, rules, quality, and controls. | Part of reconciliation; can run pre- or post-cutover. |
+| **Matching/record linkage** | Determining whether two records represent the same logical entity. | A fuzzy match is not authorization to merge data. |
+| **Deduplication** | Resolving duplicate records/events per rules. | May reduce valid row counts; must preserve lineage. |
+| **Transformation** | Changing schema/format/fields; may mask/tokenize/drop. | Expected differences require a contract, not a default error. |
+| **CDC (change data capture)** | Tracking source inserts/updates/deletes after snapshot. | Requires ordering, watermarks, schema versions, and deletion semantics. |
+| **Backfill** | Transferring historical data in batches. | Does not replace CDC or deletion ledgers. |
+| **Cutover** | Switching read/write authority to target. | Only after gates and a sufficiently safe rollback plan. |
+| **Rollback** | Returning to the legacy system/previous version per plan. | Must not automatically resurrect expired or deleted data. |
+| **Retention reconciliation** | Verifying retention/deletion/hold schedules post-migration. | Distinct from count reconciliation. |
+| **Copy inventory** | Catalog of sources, replicas, caches, exports, logs, backups, downstreams. | A single target database does not cover every data copy. |
 
-### Reconciliation là kiểm *tương đương theo hợp đồng*, không nhất thiết byte-for-byte
+### Reconciliation checks *contract equivalence*, not necessarily byte-for-byte equality
 
-Nếu migration có mục tiêu **loại date_of_birth vì không còn cần thiết**, source có field DOB còn target không có là **expected minimization**, không phải missing-data error. Nếu source lưu email plaintext nhưng đích chỉ giữ **tokenized contact route**, so raw strings sẽ sai về mặt thiết kế; cần kiểm **đúng mục tiêu transform và khả năng phục vụ mục đích được duyệt**, không khôi phục raw email vào target để đạt checksum.
+If migration intentionally **removes date_of_birth because it is no longer necessary**, source having DOB while target omits it is **expected minimization**, not a missing-data error. If source stores plaintext emails while target stores only **tokenized contact routes**, raw string comparison is flawed by design; you must verify **the intended transformation and fitness for the approved purpose**, never restoring raw emails into target just to pass a checksum.
 
-### Không tự suy đúng từ một tín hiệu
+### Never infer correctness from a single signal
 
-Một record có **cùng ID** chưa chắc đúng tenant/version; có **cùng hash** chưa chắc có quyền chia sẻ đúng; **tất cả CDC offsets applied** chưa chứng minh không miss DDL hoặc vendor copies. Nhiều lớp bằng chứng phải bổ sung nhau.
+A record having the **same ID** is not guaranteed to carry the right tenant/version; having the **same hash** does not guarantee right sharing permissions; **all CDC offsets applied** does not prove no DDL or vendor copies were missed. Multiple evidence layers must corroborate one another.
 
-## 3. Threat model: reconciliation thất bại có thể gây rủi ro gì?
+## 3. Threat model: what risks arise when reconciliation fails?
 
-Các kịch bản thường gặp:
+Common failure scenarios:
 
-| Failure mode | Ví dụ | Tác động |
+| Failure mode | Example | Impact |
 | --- | --- | --- |
-| **Missing record** | Một user order biến mất vì batch timeout. | Mất tính toàn vẹn, sai business/subject rights. |
-| **Extra record** | Tệp đã hết hạn được backfill lần nữa. | Over-retention, data resurrection. |
-| **Wrong tenant mapping** | Old IDs trùng giữa tenant A và B. | Truy cập chéo tenant, confidentiality breach. |
-| **Duplicate entity** | Retry tạo hai customer profiles. | Sai consent/retention, repeated notifications, identity confusion. |
-| **Field corruption** | Unicode normalization, timezone, decimal precision. | Mất ý nghĩa, sai nghiệp vụ/định danh. |
-| **Classification downgrade** | Restricted → Internal do default label. | DLP/masking/encryption/access yếu hơn. |
-| **Purpose/recipient drift** | Target data lake chia sẻ field cho analytics mới. | Vượt mục đích được phép. |
-| **Masking failure** | CSV export mất redaction nhưng vẫn gắn test tag. | Raw sensitive data tại kênh mới. |
-| **Delete/hold conflict** | Tombstone tới trễ, target giữ record đã bị xóa. | Over-retention, restoration trái policy. |
-| **CDC ordering bug** | DELETE ở offset 200 bị INSERT cũ offset 180 áp sau. | Resurrected record. |
-| **Audit gap** | Log collector offline trong cutover. | Không thể xác minh action/violation. |
-| **Backup/derived copies** | Warehouse target đã xóa nhưng vector index/backup chưa. | Dữ liệu tiếp tục tồn tại ngoài target. |
-| **Reconciliation data leak** | Tool dump raw PII vào report để diff. | Tự tạo thêm bản sao không được kiểm soát. |
-| **False parity** | Đếm số hàng bằng nhau dù mapping 1:n sai. | Sai lệch bị che bởi aggregate. |
+| **Missing record** | A user order disappears due to a batch timeout. | Loss of integrity; broken business/subject rights. |
+| **Extra record** | An expired batch is backfilled again. | Over-retention and data resurrection. |
+| **Wrong tenant mapping** | Legacy IDs collide between tenants A and B. | Cross-tenant access and confidentiality breach. |
+| **Duplicate entity** | Retries create two customer profiles. | Broken consent/retention, repeated notifications, identity confusion. |
+| **Field corruption** | Unicode normalization, timezone, decimal precision errors. | Lost meaning; corrupted business operations/identifiers. |
+| **Classification downgrade** | Restricted -> Internal from a default label. | Weaker DLP/masking/encryption/access controls. |
+| **Purpose/recipient drift** | Target data lake shares fields with new analytics. | Exceeds permitted processing purpose. |
+| **Masking failure** | CSV export loses redaction while retaining a test tag. | Raw sensitive data exposed on a new channel. |
+| **Delete/hold conflict** | Tombstone arrives late; target keeps a deleted record. | Over-retention and unauthorized restoration. |
+| **CDC ordering bug** | DELETE at offset 200 overwritten later by stale INSERT at offset 180. | Resurrected record. |
+| **Audit gap** | Log collector went offline during cutover. | Inability to verify actions/violations. |
+| **Backup/derived copies** | Primary target deleted while vector index/backup retains data. | Data persists outside target. |
+| **Reconciliation data leak** | Tool dumps raw PII into diff reports. | Creates new uncontrolled copies. |
+| **False parity** | Row counts match despite flawed 1:n mapping. | Skew masked by aggregate figures. |
 
-### Business integrity và data protection đi cùng nhau
+### Business integrity and data protection move together
 
-Đối soát financial amount, booking time hoặc email delivery route ảnh hưởng tính toàn vẹn nghiệp vụ. Nhưng trong service này, **bảo mật không phải bước hậu kiểm tùy chọn**: một target có đủ amount mà sai tenant, label, retention hoặc public export policy phải được xem là **security/privacy blocker** trước cutover.
+Reconciling financial amounts, booking times, or email delivery routes impacts business integrity. Yet in this service, **security is not an optional post-check**: a target with accurate amounts but wrong tenant, label, retention, or public export policy must be treated as a **security/privacy blocker** prior to cutover.
 
-### Kênh ít được quan sát
+### Under-observed channels
 
-Một migration có thể copy dữ liệu qua **temporary staging bucket, CDC stream, dead-letter queue, CI artifact, developer laptop, vendor diagnostic log, search index, AI embeddings hoặc backup snapshots**. Thiếu bản ghi telemetry ở một kênh là **coverage gap**, không phải bằng chứng kênh đó không có dữ liệu.
+A migration may copy data through **temporary staging buckets, CDC streams, dead-letter queues, CI artifacts, developer laptops, vendor diagnostic logs, search indexes, AI embeddings, or backup snapshots**. Missing telemetry in one channel is a **coverage gap**, never proof that channel holds no data.
 
-## 4. Định nghĩa đối tượng, phạm vi và source of truth
+## 4. Defining objects, scope, and source of truth
 
-Trước khi viết query, phải thống nhất **đang đối soát cái gì**:
+Before writing queries, agree on **what is being reconciled**:
 
-| Câu hỏi | Ví dụ quyết định |
+| Question | Example decision |
 | --- | --- |
 | Logical entity? | Customer, order, support ticket, document, deletion request. |
-| Source of truth tại mốc nào? | Source snapshot S + CDC through committed offset W. |
-| Khóa định danh? | Composite (tenant_ref, source_system_ref, source_record_ref). |
-| Target representation? | Re-key to immutable target UUID, split contact fields, no DOB. |
+| Source of truth at what point? | Source snapshot S + CDC through committed offset W. |
+| Identifying key? | Composite (tenant_ref, source_system_ref, source_record_ref). |
+| Target representation? | Re-keyed to immutable target UUID, split contact fields, no DOB. |
 | Data in scope? | Active records with permitted purpose and retention eligibility. |
-| Expected exclusions? | Deleted/expired/unapproved fields; valid hold handled separately. |
+| Expected exclusions? | Deleted/expired/unapproved fields; valid holds handled separately. |
 | Transform rules? | Canonicalized phone, tokenized contact, filtered note, tier propagation. |
 | Policy versions? | Classification v6, purpose-field contract v3, retention v4. |
-| Time zone/watermark? | UTC, snapshot cutoff and CDC confirmed commit sequence. |
-| Copy scope? | Primary target + search/replica/cache/export/backup schedule. |
+| Time zone/watermark? | UTC, snapshot cutoff, and CDC confirmed commit sequence. |
+| Copy scope? | Primary target + search/replica/cache/export/backup schedules. |
 
-### Source of truth có thể khác cho từng chiều
+### Source of truth can differ per dimension
 
-Source relational DB có thể là **nguồn sự thật của customer status**, trong khi **consent service** là authority cho permitted purpose và **retention/deletion ledger** là authority cho quyền lưu/xóa. Không cho một source DB snapshot cũ ghi đè **latest deletion decision** hoặc **latest access restriction** chỉ vì nó từng chứa bản ghi.
+The source relational DB may be the **source of truth for customer status**, while the **consent service** is authoritative for permitted purpose and the **retention/deletion ledger** is authoritative for retain/delete authority. Never allow an old source DB snapshot to override the **latest deletion decision** or **latest access restriction** simply because it once contained the record.
 
-### Snapshot phải có identity và version
+### Snapshots need identity and versions
 
-Một reconciliation run cần **source_snapshot_ref, target_snapshot_ref, schema/policy version, extraction time range, watermark, source instance identity và evidence refs**. Nếu read source đang thay đổi liên tục mà không có repeatable snapshot/CDC contract, câu hỏi “hai bên có giống nhau không?” chưa đủ xác định.
+A reconciliation run requires **source_snapshot_ref, target_snapshot_ref, schema/policy versions, extraction time range, watermark, source instance identity, and evidence refs**. If a live source mutates continuously without a repeatable snapshot/CDC contract, the question "do both sides match?" is ill-defined.
 
-### Data in scope không đồng nghĩa tất cả data trong source
+### Data in scope does not mean all data in source
 
-Những records **đã hết retention, không có business purpose hiện hành, thuộc tenant không được chọn hoặc chờ deletion** có thể phải **không xuất hiện** ở target. Chỉ đối soát parity trên **expected eligible subset**; đồng thời đối soát exclusions để phát hiện **unexpected extra/over-retained target records**.
+Records that are **past retention, lack a current business purpose, belong to excluded tenants, or await deletion** may have to be **absent** from target. Reconcile parity strictly across the **expected eligible subset**, while also reconciling exclusions to detect **unexpected extra/over-retained target records**.
 
-## 5. Invariant: các điều kiện phải đúng sau migration
+## 5. Invariants: conditions that must hold post-migration
 
-Một invariant là tính chất cần giữ hoặc đạt sau chuyển đổi. Không chỉ có equality của row counts.
+An invariant is a property that must be preserved or achieved after transformation, beyond row-count equality.
 
-| Lớp invariant | Phát biểu ví dụ | Bằng chứng |
+| Invariant class | Example statement | Evidence |
 | --- | --- | --- |
-| **Population** | Mọi eligible logical entity có exactly one expected target representation. | Source manifest, target keys, join cardinality. |
-| **Identity** | Không có merge cross-tenant; source-to-target ID mapping ổn định. | Versioned ID map, uniqueness constraints. |
-| **Content/semantic** | Required non-sensitive fields giữ nghĩa; transformed fields đúng spec. | Typed normalization, approved comparison methods. |
-| **Classification** | No unauthorized sensitivity downgrade; labels/categories được gán đúng. | Source-target label policy test và content canaries. |
-| **Purpose/field minimization** | Target không chứa fields ngoài allowlist cho purpose mới. | Schema/field inventory, projection contract tests. |
-| **Authorization** | Tenant/record/field access không rộng hơn policy hiện hành. | PEP negative tests, RBAC/ABAC mapping. |
-| **Retention** | TTL/hold/expiry version preserved or recalculated correctly. | Retention ledger/target scheduled expiry. |
-| **Deletion** | Deleted/tombstoned source entities không còn accessible/active ở target. | Deletion watermark, anti-resurrection test. |
-| **Copy lifecycle** | New replicas/cache/search/backup có owner, status, retention. | Copy registry and sampled proof. |
-| **Audit/evidence** | Source/target transfer và repair actions có safe traceable evidence. | Protected audit chain/metrics. |
-| **Availability/performance** | Cutover không tạo throughput failure/unsafe bypass. | Load, retry, queue/backpressure tests. |
+| **Population** | Every eligible logical entity has exactly one expected target representation. | Source manifest, target keys, join cardinality. |
+| **Identity** | Zero cross-tenant merges; source-to-target ID mapping stays stable. | Versioned ID maps, uniqueness constraints. |
+| **Content/semantic** | Required non-sensitive fields retain meaning; transformed fields match spec. | Typed normalization, approved comparison methods. |
+| **Classification** | No unauthorized sensitivity downgrade; labels/categories assigned accurately. | Source-target label policy tests and content canaries. |
+| **Purpose/field minimization** | Target holds zero fields outside the allowlist for the new purpose. | Schema/field inventories, projection contract tests. |
+| **Authorization** | Tenant/record/field access is no wider than current policy. | PEP negative tests, RBAC/ABAC mapping. |
+| **Retention** | TTL/hold/expiry versions preserved or recalculated accurately. | Retention ledger/target scheduled expiry. |
+| **Deletion** | Deleted/tombstoned source entities are neither accessible nor active in target. | Deletion watermark, anti-resurrection tests. |
+| **Copy lifecycle** | New replicas/caches/search/backups have owners, statuses, retention. | Copy registry and sampled proofs. |
+| **Audit/evidence** | Source/target transfers and repair actions emit safe traceable evidence. | Protected audit chains/metrics. |
+| **Availability/performance** | Cutover causes no throughput failures or unsafe bypasses. | Load, retry, queue/backpressure tests. |
 
-### Không được “repair” bằng cách phá invariant quan trọng hơn
+### Never "repair" by breaking a higher-priority invariant
 
-Nếu thiếu target customer do source record đã được xóa theo quyết định mới, **copy lại để đạt row count parity** là sai. Nếu target bị thiếu DOB do field deliberately dropped, **khôi phục DOB để đạt content checksum** là sai. Fix phải dựa **expected-state contract**, không dựa “hai bên giống nhau bằng mọi giá”.
+If a target customer is absent because the source record was deleted under a new decision, **re-copying it to hit row count parity** is wrong. If target lacks DOB because the field was deliberately dropped, **restoring DOB to match a content checksum** is wrong. Repairs must follow the **expected-state contract**, not "make both sides identical at any cost".
 
-### Phân loại gate
+### Gate classification
 
-**Hard gates:** cross-tenant mapping, unauthorized Restricted disclosure, active deletion resurrection, purpose/recipient breach, raw sensitive logging, invalid current authorization. **Risk-accepted/tolerated differences** chỉ khi có authority, ví dụ mismatch low-risk field chờ repair trong thời hạn rất ngắn, có documented owner. Mọi quyết định chịu **legal/contract constraints**, không thể miễn bằng ngưỡng phần trăm.
+**Hard gates:** cross-tenant mapping, unauthorized Restricted disclosure, active deletion resurrection, purpose/recipient breach, raw sensitive logging, invalid current authorization. **Risk-accepted/tolerated differences** require proper authority—for instance, a low-risk display-formatting mismatch awaiting repair within a short window with a documented owner. All decisions remain subject to **legal/contractual constraints** and cannot be waived via percentage thresholds.
 
-## 6. Logical record identity và khóa ghép an toàn
+## 6. Logical record identity and safe matching keys
 
-Trong migration, source và target có thể dùng ID khác nhau. Quy tắc matching cần giải thích **identity, namespace, version, multiplicity**.
+In migrations, source and target may use different IDs. Matching rules must define **identity, namespace, version, and multiplicity**.
 
 ### Composite identity
 
@@ -155,70 +155,70 @@ mapping_evidence =
   + decision_evidence_ref
 ~~~
 
-Nếu customer_id=42 xuất hiện ở tenant A và B, join chỉ theo 42 sẽ gây **cross-tenant contamination**. Nếu source uses mutable emails làm primary key, đổi email có thể khiến migration coi một người là hai entities hoặc ghép hai người chung địa chỉ hộ gia đình.
+If customer_id=42 appears in both tenant A and tenant B, joining solely on 42 causes **cross-tenant contamination**. If source uses mutable emails as primary keys, an email change can make migration treat one person as two entities or merge two household members sharing an address.
 
-### Các dạng matching
+### Matching approaches
 
-| Cách matching | Khi dùng | Bẫy |
+| Matching approach | When to use | Pitfalls |
 | --- | --- | --- |
-| **Exact immutable key** | Source record stable ID trong namespace rõ. | Tenant/source namespace trùng lặp. |
-| **Versioned source→target map** | Re-key, split tables, vendor-generated IDs. | Mapping sửa sau cutover không audit. |
-| **Composite business key** | Khi source không có immutable ID nhưng business uniqueness được chứng minh. | Business key có thể đổi hoặc reused. |
-| **Deterministic normalization** | Case-fold/phone format/date normalization phù hợp. | Loss of significant distinctions, locale/Unicode. |
-| **HMAC or scoped token match** | Hạn chế chia sẻ raw identifier trong workspace đối soát. | Key scope/collision/rotation and low entropy nuances. |
-| **Probabilistic/fuzzy linkage** | Legacy records thiếu identifiers chắc chắn. | False merges, cross-person/cross-tenant privacy risk. |
+| **Exact immutable key** | Source record has a stable ID in a clear namespace. | Overlapping tenant/source namespaces. |
+| **Versioned source->target map** | Re-keying, split tables, vendor-generated IDs. | Unaudited post-cutover mapping edits. |
+| **Composite business key** | Source lacks immutable IDs, but business uniqueness is proven. | Business keys can change or get reused. |
+| **Deterministic normalization** | Case-folding/phone formatting/date normalization when appropriate. | Loss of meaningful distinctions, locale/Unicode quirks. |
+| **HMAC or scoped token match** | Restrict raw identifier exposure inside reconciliation workspaces. | Key scope/collisions/rotation and low-entropy nuances. |
+| **Probabilistic/fuzzy linkage** | Legacy records lacking reliable identifiers. | False merges; cross-person/cross-tenant privacy risks. |
 
-### HMAC không tự là anonymization
+### HMAC is not anonymization by itself
 
-HMAC với **secret key** và domain-separated scope có thể dùng tạo token cho matching, nhưng vẫn có khả năng **linkability** và là sensitive metadata. Đừng dùng SHA-256 thuần email/phone rồi coi đã ẩn danh: dữ liệu low-entropy có thể bị dictionary attack. Không lưu mapping key trong logs/SQL source code; phải quản lý **KMS/rotation, access control, retention và collision handling**.
+HMAC with a **secret key** and domain-separated scope can generate tokens for matching, yet it remains **linkable** and constitutes sensitive metadata. Never run plain SHA-256 over email/phone and treat it as anonymized: low-entropy values fall to dictionary attacks. Never embed mapping keys inside logs or SQL code; govern **KMS/rotation, access control, retention, and collision handling**.
 
-### Fuzzy matching là quyết định cần kiểm chứng
+### Fuzzy matching is a decision requiring verification
 
-Hai hồ sơ có cùng tên/ngày sinh không tự là cùng người. Dùng **candidate generation + match confidence + independent adjudication** cho ambiguous merges, đặc biệt với sensitive records. **Không tự merge** khi khác tenant, có deletion/consent conflict hoặc chỉ có weak similarity; ghi **AMBIGUOUS_MATCH** để human review theo quyền.
+Two records sharing a name and birth date are not automatically the same person. Use **candidate generation + match confidence + independent adjudication** for ambiguous merges, especially on sensitive records. **Never auto-merge** across different tenants, under deletion/consent conflicts, or on weak similarity; record **AMBIGUOUS_MATCH** for authorized human review.
 
-## 7. Cardinality: one-to-one, one-to-many và many-to-one
+## 7. Cardinality: one-to-one, one-to-many, and many-to-one
 
-Migration thường không giữ một dòng nguồn tương ứng một dòng đích. Ví dụ **customer profile tách thành customer, contact_route, consent_ref**, hoặc nhiều source contact rows hợp nhất thành một entity mới. Reconciliation phải dùng **logical entity + expected transformation graph**.
+Migrations rarely map one source row to one target row. For instance, **customer profiles split into customer, contact_route, and consent_ref**, or multiple source contact rows consolidate into one entity. Reconciliation must use **logical entities + expected transformation graphs**.
 
-| Source→target | Ví dụ | Điều kiện đối soát |
+| Source->target | Example | Reconciliation condition |
 | --- | --- | --- |
-| **1:1** | order row → order row, re-key. | Một source eligible tương ứng đúng một target active. |
-| **1:n** | ticket → ticket + redacted note + attachment ref. | Đúng tập child objects theo contract, không orphan/duplicate. |
-| **n:1** | Legacy duplicate contacts → canonical customer. | Merge đã thẩm định, provenance của từng source, consent/retention restrictions. |
-| **n:m** | Events → normalized event and purpose mappings. | Explicit relation table, cardinality/field policy. |
-| **1:0 intentional** | Expired/deleted record hoặc field bị loại. | Exclusion reason and deletion evidence, không đánh missing. |
-| **0:1 intentional** | Target operational metadata được tạo mới. | Classified allowed target-only field và owner/retention. |
+| **1:1** | order row -> order row, re-keyed. | One eligible source matches exactly one active target. |
+| **1:n** | ticket -> ticket + redacted note + attachment ref. | Exact expected set of child objects per contract; no orphans/duplicates. |
+| **n:1** | Legacy duplicate contacts -> canonical customer. | Adjudicated merge, provenance for each source, consent/retention limits. |
+| **n:m** | Events -> normalized event and purpose mappings. | Explicit relation table and cardinality/field policies. |
+| **1:0 intentional** | Expired/deleted record or dropped field. | Exclusion reason and deletion evidence, never flagged missing. |
+| **0:1 intentional** | Newly generated target operational metadata. | Classified allowed target-only field with owner/retention. |
 
-### Split/merge phải giữ lineage
+### Splits/merges must preserve lineage
 
-Nếu hai source accounts hợp nhất, cần lưu **source identity references, dedup rule version, reviewer evidence, conflicts và effective policy**. Khi một trong hai có **revoked consent, stricter classification hoặc hold**, không tự chọn record mới nhất và bỏ qua restrictions. Đừng hợp nhất hai tenants để giảm số records.
+When two source accounts merge, store **source identity references, dedup rule version, reviewer evidence, conflicts, and effective policy**. If either record has **revoked consent, stricter classification, or a hold**, never blindly pick the newest record and drop restrictions. Never merge two tenants just to reduce record counts.
 
-### Count parity cần dùng đúng unit
+### Count parity must use the right unit
 
-Ví dụ 1.000 source tickets được tách thành **1.000 target ticket records + 1.000 redacted note objects + 300 attachment references**. Target count = 2.300 là **expected**, không phải duplication. Báo **logical ticket parity=1.000/1.000** và child-object coverage theo contract. Đối chiếu join/cardinality map trước khi tính variance.
+For example, 1,000 source tickets split into **1,000 target ticket records + 1,000 redacted note objects + 300 attachment references**. Target count = 2,300 is **expected**, not duplication. Report **logical ticket parity = 1,000/1,000** plus child-object coverage per contract. Reconcile join/cardinality maps before computing variance.
 
-## 8. Mốc dữ liệu: snapshot, watermark và consistency
+## 8. Data boundaries: snapshots, watermarks, and consistency
 
-Trong hệ đang hoạt động, source liên tục thay đổi. So các query lúc 09:00 và 09:03 có thể tạo missing/extra giả. Cần **snapshot consistency và CDC high-watermark**.
+In a live system, source mutates continuously. Comparing queries run at 09:00 and 09:03 creates false missing/extra discrepancies. You need **snapshot consistency and CDC high-watermarks**.
 
-### Thuật toán migration tổng quát
+### General migration algorithm
 
-1. **T0:** chốt source snapshot hoặc repeatable extraction boundary, ghi schema/policy/version.
-2. **B0:** backfill dữ liệu eligible từ snapshot, thực hiện transformations.
-3. **W0+:** phát/capture source changes sau boundary theo ordered log/CDC.
-4. **Apply:** idempotent changes với source commit sequence, giữ tombstones và current policy.
-5. **Catch-up:** target bắt kịp một **stable agreed watermark W**.
-6. **Validate:** đối soát source expected state at W với target applied state at W, gồm lifecycle.
-7. **Freeze/cutover:** phối hợp write routing, maintenance window hoặc proven consistency strategy.
-8. **Post-cutover:** tiếp tục reconciliation, monitor access/copies, sửa gaps.
+1. **T0:** capture a source snapshot or repeatable extraction boundary, recording schema/policy/version.
+2. **B0:** backfill eligible records from the snapshot and execute transformations.
+3. **W0+:** emit/capture source changes post-boundary via ordered logs/CDC.
+4. **Apply:** apply changes idempotently using source commit sequence, honoring tombstones and current policy.
+5. **Catch-up:** target catches up to a **stable agreed watermark W**.
+6. **Validate:** reconcile expected source state at W against applied target state at W, including lifecycle.
+7. **Freeze/cutover:** coordinate write routing, maintenance window, or proven consistency strategy.
+8. **Post-cutover:** continue reconciliation, monitor access/copies, and repair gaps.
 
-### Event time, commit time và received time
+### Event time, commit time, and received time
 
-Một business event có **occurred_at**, source transaction có **commit sequence/LSN**, collector có **received_at**, target có **applied_at**. Khi quyết định thứ tự updates/deletes, thường cần **source commit ordering per key**, không dựa vào wall-clock hay HTTP arrival. NTP đồng bộ không bảo đảm causal ordering khi clocks skew hoặc queue reorder.
+A business event has **occurred_at**, the source transaction has a **commit sequence/LSN**, the collector has **received_at**, and target has **applied_at**. When ordering updates/deletes, you usually need **per-key source commit ordering**, not wall clocks or HTTP arrival times. NTP synchronization does not guarantee causal order when clocks skew or queues reorder.
 
-### Điểm cắt W phải có bằng chứng
+### Cutoff W needs evidence
 
-Nếu source đã tới offset 500 nhưng target mới apply 490, count comparison có thể báo thiếu 10 rows dù pipeline vẫn đang catch up. Một manifest tốt ghi:
+If source has reached offset 500 while target has applied 490, count checks may report 10 missing rows even though the pipeline is simply catching up. A sound manifest records:
 
 ~~~text
 source_snapshot_ref = snap_2026w48_demo
@@ -231,65 +231,65 @@ target_schema_version = customer_target_v5
 reconciliation_state = READY_FOR_COMPARISON
 ~~~
 
-Chỉ so records trên khoảng nhất quán theo spec. Các luồng có **multi-shard offsets** phải quản lý **vector of watermarks/shard boundaries**, không giả một số LSN toàn hệ nếu không tồn tại global order.
+Compare records only over the contractually consistent window. Streams with **multi-shard offsets** must track a **vector of watermarks/shard boundaries** instead of assuming a single global LSN when no global total order exists.
 
-## 9. Dữ liệu đủ điều kiện migration và intentional exclusions
+## 9. Eligible migration data and intentional exclusions
 
-Không phải mọi source record đều nên copy. Trước extraction cần lập **eligibility predicate** dựa vào business purpose, retention, tenant scope, consent/authorization khi có, legal holds và object lifecycle.
+Not every source record belongs in the copy. Before extraction, define an **eligibility predicate** based on business purpose, retention, tenant scope, consent/authorization where applicable, legal holds, and object lifecycle.
 
-| Trường hợp | Expected target state | Yêu cầu chứng minh |
+| Case | Expected target state | Proof required |
 | --- | --- | --- |
 | **Active eligible** | Present in approved target scope. | Snapshot eligibility and identity mapping. |
-| **Expired/no purpose** | Absent hoặc properly deleted/restricted theo policy. | Retention schedule and decision version. |
+| **Expired/no purpose** | Absent or properly deleted/restricted per policy. | Retention schedule and decision version. |
 | **Deletion requested/fulfilled** | No active resurrection; propagation/copies managed. | Deletion ledger and anti-replay guard. |
-| **Valid scoped hold** | Preserve specified evidence only, restricted purpose. | Hold authority/scope/review/release. |
-| **Tenant excluded from migration** | No corresponding active target records. | Tenant boundary manifest. |
-| **Field no longer necessary** | Field absent or transformed per contract. | Source→target field mapping tests. |
-| **Unsupported format** | Quarantine/review or documented exclusion, not silently clean. | Inspection status/owner and risk treatment. |
-| **Ambiguous matching** | Pending human review/isolated, not auto-merged. | Candidate evidence and refusal to cross tenant. |
+| **Valid scoped hold** | Preserve specified evidence only under restricted purpose. | Hold authority/scope/review/release. |
+| **Tenant excluded from migration** | Zero corresponding active target records. | Tenant boundary manifest. |
+| **Field no longer necessary** | Field absent or transformed per contract. | Source->target field mapping tests. |
+| **Unsupported format** | Quarantined/reviewed or documented exclusion, never silently clean. | Inspection status/owner and risk treatment. |
+| **Ambiguous matching** | Pending human review/isolated; never auto-merged. | Candidate evidence and refusal to cross tenants. |
 
-### Deletion decisions cần ưu tiên hơn snapshot cũ
+### Deletion decisions take precedence over old snapshots
 
-Giả sử snapshot ngày 1 chứa customer C; ngày 2 hệ nhận và xử lý quyết định xóa; ngày 3 batch snapshot chậm tới target. Nếu pipeline **INSERT C** theo snapshot mà không đối chiếu deletion ledger/CDC, C bị hồi sinh. Phải áp **current deletion authority/version**, tombstone ordering và **prevent older writes**.
+Suppose Day 1's snapshot holds customer C; on Day 2 the system receives and processes a deletion decision; on Day 3 the slow snapshot batch reaches target. If the pipeline **INSERTs C** from the snapshot without checking the deletion ledger/CDC, C is resurrected. Enforce **current deletion authority/version**, tombstone ordering, and **blocking older writes**.
 
-### “Không migrate” chưa phải “đã xóa nguồn”
+### "Not migrated" does not mean "deleted at source"
 
-Loại record khỏi target chỉ làm giảm copies tại target. Source, backup và staging có thể vẫn giữ dữ liệu theo lịch riêng; cần **migration decommission/retention plan** để xử lý source sau cutover. Không tuyên bố data subject deletion hoàn tất chỉ từ target absence.
+Excluding a record from target reduces only target copies. Source, backups, and staging may retain data under separate schedules; a **migration decommission/retention plan** is needed to handle source post-cutover. Never claim data subject deletion is complete based solely on target absence.
 
-## 10. Đối soát từng field theo migration contract
+## 10. Per-field reconciliation against the migration contract
 
-**Field mapping contract** quy định expected transformation, purpose và classification chứ không chỉ tên cột:
+A **field mapping contract** defines expected transformation, purpose, and classification rather than column names alone:
 
-| Source field | Target representation | Rule và lý do |
+| Source field | Target representation | Rule and rationale |
 | --- | --- | --- |
-| tenant_id | verified_tenant_ref | Preserve trusted namespace, no client override. |
-| customer_id | target_customer_ref + ID map | Stable identity, protected mapping. |
+| tenant_id | verified_tenant_ref | Preserve trusted namespace; no client override. |
+| customer_id | target_customer_ref + ID map | Stable identity; protected mapping. |
 | customer_email | contact_route_token | Remove plaintext for delivery purpose where approved. |
 | phone | omitted from analytics target | Not needed for approved reporting. |
-| order_amount | decimal exact + currency | Preserve financial meaning, no rounding drift. |
+| order_amount | exact decimal + currency | Preserve financial meaning; zero rounding drift. |
 | created_at | UTC timestamp with documented precision | Avoid timezone ambiguity. |
 | free_text_note | redacted_issue_summary | Minimized output with residual-sensitive content review. |
 | sensitivity_label | effective classification and provenance ref | No unauthorized downgrade. |
 | retention_until | target retention rule/version | Respect current applicable schedule. |
 | deletion_state | deletion/tombstone ledger ref | Prevent resurrection and replay. |
 
-### Phân biệt ba loại chênh lệch
+### Distinguishing three kinds of discrepancies
 
-1. **Expected transform:** lowercasing canonical email cho routing khi spec cho phép, bỏ DOB, tokenization, split table.
-2. **Unexpected data mismatch:** amount sai, customer entity bị nối nhầm, redaction làm lộ raw note, missing required label.
-3. **Not comparable / unknown:** raw source inaccessible, target vendor không cung cấp mapping, format unsupported, missing policy version.
+1. **Expected transform:** canonical email lowercasing for routing when permitted by spec, dropping DOB, tokenization, splitting tables.
+2. **Unexpected data mismatch:** wrong amount, mislinked customer entity, redaction leaking raw notes, missing required label.
+3. **Not comparable / unknown:** raw source inaccessible, target vendor provides no mapping, unsupported format, missing policy version.
 
-Đánh **EXPECTED** chỉ khi có **approved rule version** và test; không dùng một fallback “known difference” quá rộng để che toàn bộ mismatches.
+Mark **EXPECTED** only with an **approved rule version** and test; never use a broad "known difference" catch-all to mask real mismatches.
 
-### Data normalization cần cẩn thận
+### Careful data normalization
 
-Các lỗi thường gặp: leading zero trong account numbers, Unicode combining marks, locale-specific case folding, phone E.164 với extension, địa chỉ không thể chuẩn hóa chỉ bằng trim, timestamp DST, decimal vs floating point, NULL vs empty, JSON field order/array order, enum rename, encoding/invalid byte handling. **Normalize chỉ phần đã được contract định nghĩa**, không tự loại khác biệt có ý nghĩa.
+Common pitfalls include: leading zeros in account numbers, Unicode combining marks, locale-specific case folding, E.164 phone numbers with extensions, addresses not normalizable via simple trimming, timestamp DST transitions, decimal vs floating point, NULL vs empty string, JSON field/array ordering, enum renames, and invalid byte encodings. **Normalize only what the contract defines**, without stripping away meaningful differences.
 
-## 11. Row hashes, checksums và khi nào chúng gây hiểu lầm
+## 11. Row hashes, checksums, and when they mislead
 
-Checksums hữu ích phát hiện thay đổi nhanh, nhưng **cùng hash hoặc tổng checksum** không chứng minh chính sách đúng hay nguồn–đích phù hợp nghiệp vụ.
+Checksums detect changes quickly, yet **matching hashes or checksum sums** do not prove policies are right or source-target semantics align for business operations.
 
-### Mô hình so
+### Comparison model
 
 ~~~text
 canonical_compare_payload(record, contract_version) =
@@ -305,51 +305,51 @@ not included in generic report:
     raw PII, secret, free-text sensitive body, full source dumps
 ~~~
 
-### Phân biệt hash và HMAC
+### Distinguishing hash vs HMAC
 
-Hash của **phone/email/small categorical domains** có thể bị đoán; dùng HMAC với key được bảo vệ nếu cần tạo **comparison tokens** ngoài data boundary, nhưng HMAC **không biến identifier thành anonymous** và vẫn có linkability. Nếu hai hệ dùng key khác nhau, token không so trực tiếp; cần **trusted comparison service** thay vì đưa plaintext ra analytics.
+Hashes of **phone/email/small categorical domains** can be guessed; use HMAC with a protected key when **comparison tokens** must cross a data boundary, keeping in mind HMAC **does not make identifiers anonymous** and still permits linkability. If two systems use different keys, tokens cannot be compared directly; use a **trusted comparison service** rather than pushing plaintext out to analytics.
 
 ### Limitations
 
-| Vấn đề | Ví dụ | Biện pháp |
+| Issue | Example | Mitigation |
 | --- | --- | --- |
-| **Order dependence** | CSV/JSON keys đảo thứ tự làm hash khác. | Versioned canonicalization. |
-| **Numeric precision** | 1.0 vs 1.00, float rounding. | Typed decimal comparison. |
-| **Semantic transform** | Source plaintext vs target token. | Transform-specific expected-value test. |
-| **Null ambiguity** | NULL vs empty string. | Explicit contract for semantics. |
-| **Hash collision** | Digest equality không là chứng minh toán học tuyệt đối. | Strong digest, independent checks/risk assumptions. |
-| **Low entropy** | Hash email có thể reverse qua dictionary. | Protected HMAC/key and access controls. |
-| **Data leakage** | Logs chứa canonical payload để debug. | Safe hashes/counters/evidence refs only. |
-| **Wrong tenant** | Content identical nhưng owner mapping khác. | Include verified tenant/identity in invariant. |
-| **Lost label** | Data bytes giống nhau, target Public. | Compare policy metadata separately. |
+| **Order dependence** | Reordered CSV/JSON keys alter the hash. | Versioned canonicalization. |
+| **Numeric precision** | 1.0 vs 1.00; float rounding. | Typed decimal comparison. |
+| **Semantic transform** | Source plaintext vs target token. | Transform-specific expected-value tests. |
+| **Null ambiguity** | NULL vs empty string. | Explicit contract semantics. |
+| **Hash collision** | Digest equality is not absolute mathematical proof. | Strong digest plus independent checks/risk assumptions. |
+| **Low entropy** | Email hashes reversed via dictionaries. | Protected HMAC/keys and access controls. |
+| **Data leakage** | Logs print canonical payloads for debugging. | Safe hashes/counters/evidence refs only. |
+| **Wrong tenant** | Identical content under wrong owner mapping. | Include verified tenant/identity in invariants. |
+| **Lost label** | Identical data bytes while target is Public. | Compare policy metadata separately. |
 
-### Aggregated hash không đủ cho triage
+### Aggregated hashes are insufficient for triage
 
-Một Merkle tree/checksum theo partition có thể khoanh vùng chênh lệch nhanh, nhưng khi thất bại cần **key-level differential reconciliation** theo quyền, không dump toàn bucket. Nếu checksum matching mà record count/label/ACL/retention checks fail, migration vẫn không đạt.
+A per-partition Merkle tree/checksum isolates discrepancies fast, yet failures require authorized **key-level differential reconciliation**, not dumping whole buckets. If checksums match while record count/label/ACL/retention checks fail, migration still fails.
 
-## 12. Reconciliation states và phân loại sai lệch
+## 12. Reconciliation states and discrepancy classification
 
-Một run nên phân biệt **status kỹ thuật của job, trạng thái bản ghi và outcome đánh giá rủi ro**. Không gộp tất cả thành SUCCESS/FAILURE.
+A run should distinguish **technical job status, per-record state, and risk evaluation outcome**. Never collapse everything into SUCCESS/FAILURE.
 
-### Trạng thái bản ghi
+### Record states
 
-| State | Ý nghĩa | Action |
+| State | Meaning | Action |
 | --- | --- | --- |
-| **MATCHED_EXPECTED** | Source eligible và target đúng theo contract. | Mark verified with reference/version. |
-| **MISSING_TARGET** | Expected active target record không có. | Verify CDC lag, repair if truly required. |
-| **UNEXPECTED_TARGET** | Target record không có expected eligible source. | Quarantine/review deletion/tenant. |
-| **DUPLICATE_TARGET** | Nhiều target active cho một logical source. | Analyze retries/re-key, remediate references. |
-| **AMBIGUOUS_MATCH** | Candidate mapping chưa đủ evidence. | Human review, no unsafe auto-merge. |
-| **CONTENT_MISMATCH** | Required semantic content khác contract. | Diff typed fields, verify transform. |
-| **POLICY_MISMATCH** | Label, purpose, tenant rights, masking hoặc recipient sai. | Security/privacy blocker, contain access. |
-| **RETENTION_MISMATCH** | TTL/hold/schedule sai. | Current lifecycle authority correction. |
-| **DELETE_NOT_PROPAGATED** | Source deletion/tombstone chưa áp. | Stop active use, repair deletion/copy graph. |
-| **RESURRECTED** | Old source/backup event phục hồi record đã phải xóa. | Immediate anti-replay containment. |
-| **CDC_PENDING** | Target chưa đến agreed watermark. | Wait state/retry, không gọi missing cuối cùng. |
-| **EXPECTED_EXCLUSION** | Record deliberately omitted per approved rule. | Proof of approved exclusion and target absence. |
-| **UNSUPPORTED/UNKNOWN** | Thiếu scan/source/target evidence. | Quarantine/owner, no invented match. |
+| **MATCHED_EXPECTED** | Source eligible and target conforms to contract. | Mark verified with reference/version. |
+| **MISSING_TARGET** | Expected active target record absent. | Check CDC lag; repair if genuinely required. |
+| **UNEXPECTED_TARGET** | Target record lacks an expected eligible source. | Quarantine/review deletion/tenant. |
+| **DUPLICATE_TARGET** | Multiple active targets for one logical source. | Investigate retries/re-keying; fix references. |
+| **AMBIGUOUS_MATCH** | Candidate mapping lacks sufficient evidence. | Human review; no unsafe auto-merge. |
+| **CONTENT_MISMATCH** | Required semantic content differs from contract. | Diff typed fields; verify transform. |
+| **POLICY_MISMATCH** | Wrong label, purpose, tenant rights, masking, or recipient. | Security/privacy blocker; contain access. |
+| **RETENTION_MISMATCH** | Wrong TTL/hold/schedule. | Correct via current lifecycle authority. |
+| **DELETE_NOT_PROPAGATED** | Source deletion/tombstone not yet applied. | Halt active use; repair deletion/copy graph. |
+| **RESURRECTED** | Old source/backup event restored a deleted record. | Immediate anti-replay containment. |
+| **CDC_PENDING** | Target has not yet reached agreed watermark. | Wait/retry; do not call permanently missing. |
+| **EXPECTED_EXCLUSION** | Record deliberately omitted per approved rule. | Proof of exclusion and target absence. |
+| **UNSUPPORTED/UNKNOWN** | Missing scan/source/target evidence. | Quarantine/owner; never fabricate match. |
 
-### Trạng thái run
+### Run states
 
 ~~~text
 PLANNED
@@ -367,9 +367,9 @@ PLANNED
 Any stage -> SUSPENDED or FAILED
 ~~~
 
-**VALIDATED** chỉ cho run/scope/watermark cụ thể; migration có thể cần tiếp tục **post-cutover/late data monitoring**. Nếu một security invariant fail, không được gọi CUTOVER_ELIGIBLE dù total mismatches thấp. Nếu evidence hết giới hạn, dùng **PARTIAL/UNKNOWN**.
+**VALIDATED** holds only for a specific run/scope/watermark; migration may still require ongoing **post-cutover/late-data monitoring**. If any security invariant fails, never mark CUTOVER_ELIGIBLE regardless of low total mismatch counts. Where evidence hits visibility boundaries, mark **PARTIAL/UNKNOWN**.
 
-## 13. Kiến trúc migration và reconciliation có điều kiện bảo mật
+## 13. Security-aware migration and reconciliation architecture
 
 ~~~mermaid
 flowchart TD
@@ -398,29 +398,29 @@ flowchart TD
     GATE -- "Yes" --> CUT["Controlled cutover and continued monitoring"]
 ~~~
 
-### Các trust boundary
+### Trust boundaries
 
-**Source** không nhất thiết còn quyền quyết định hiện hành về **deletion, consent, legal holds hay recipient**. **Transform stage** phải đọc **trusted policy metadata**, không tin target field labels do client tự khai. **Reconciliation tool** chỉ nên nhận **minimal safe digests/metadata**; raw sensitive fields chỉ được so bằng restricted service khi cần và được phép. **Copy graph** có nhiều đích không hỗ trợ xác minh đầy đủ, nên báo **KNOWN/PARTIAL/UNKNOWN**.
+**Source** does not necessarily retain current decision authority for **deletion, consent, legal holds, or recipients**. The **transform stage** must read **trusted policy metadata**, never trusting client-declared target field labels. The **reconciliation tool** should ingest only **minimal safe digests/metadata**; raw sensitive fields are compared solely via a restricted service when necessary and permitted. **Copy graphs** contain destinations without full verification support, so report **KNOWN/PARTIAL/UNKNOWN**.
 
-### Tách control plane và data plane
+### Separating control plane and data plane
 
-Control plane: migration plan, approved contract versions, run manifest, decisions, owner và evidence. Data plane: snapshot reads, CDC, transforms, writes, egress/copy creation. Một change ở control plane **không tự sửa dữ liệu ở đích**; phải verify policy application và target access thực tế.
+Control plane: migration plans, approved contract versions, run manifests, decisions, owners, and evidence. Data plane: snapshot reads, CDC, transforms, writes, egress/copy creation. A control-plane change **does not automatically fix target data**; verify actual policy enforcement and target access.
 
-## 14. Snapshot + CDC: chống mất cập nhật và xóa trễ
+## 14. Snapshot + CDC: preventing lost updates and late deletions
 
-Một design phổ biến kết hợp **consistent snapshot** với **CDC** để không dừng toàn bộ hệ thống trong nhiều giờ. Nhưng chính đoạn giao giữa snapshot và CDC là nơi dễ tạo duplicate, lost update hoặc resurrection.
+A common pattern combines a **consistent snapshot** with **CDC** to avoid hours-long downtime. Yet the seam between snapshot and CDC is precisely where duplicates, lost updates, or resurrections occur.
 
-### Các invariant về ordering
+### Ordering invariants
 
-1. **Mỗi logical key** có source event sequence monotonic hoặc equivalent source transaction ordering.
-2. Backfill có **snapshot version/LSN boundary**; event CDC cũ hơn current target applied version không ghi đè.
-3. DELETE/TOMBSTONE có **version** và current deletion policy, không phải một null update có thể bị bỏ.
-4. Replay/duplicate events phải **idempotent**, không tạo thêm copies/notifications.
-5. Schema evolution được xử lý theo **version**, unknown sensitive fields không tự expose.
-6. **Current access/retention decisions** được tái đánh giá khi apply, không tự giữ source policy quá hạn.
-7. Nếu offset out of order/unknown, **pause/quarantine/repair**, không coi last-arrived-event luôn là latest state.
+1. **Every logical key** has a monotonic source event sequence or equivalent source transaction ordering.
+2. Backfill carries a **snapshot version/LSN boundary**; CDC events older than the current applied target version do not overwrite.
+3. DELETE/TOMBSTONE carries a **version** and current deletion policy, not an ignorable null update.
+4. Replay/duplicate events must be **idempotent**, creating no extra copies/notifications.
+5. Schema evolution is handled per **version**; unknown sensitive fields never self-expose.
+6. **Current access/retention decisions** are re-evaluated at apply time instead of blindly retaining expired source policies.
+7. If offsets arrive out of order or unknown, **pause/quarantine/repair** instead of assuming last-arrived equals latest state.
 
-### Ví dụ chuỗi sai
+### Example of a broken sequence
 
 ~~~text
 T0: snapshot says customer C active, version=10
@@ -432,94 +432,94 @@ Incorrect outcome: target C active again
 Correct outcome: version 10 cannot supersede delete version 11
 ~~~
 
-### CDC không đồng nghĩa eventual correctness
+### CDC does not guarantee eventual correctness
 
-CDC connector có thể bỏ qua **truncate/drop table, nonlogged fields, schema additions, retention job deletes, vendor-side changes** hoặc một shard mất log. Cần **source discovery, heartbeat/gap counts, checkpoint, DLQ reconciliation, schema contract tests và independent sampling**. Offset tiến không chứng minh dữ liệu đúng.
+CDC connectors can skip **truncate/drop table, nonlogged fields, schema additions, retention job deletes, vendor-side changes**, or a shard dropping logs. Require **source discovery, heartbeat/gap counts, checkpoints, DLQ reconciliation, schema contract tests, and independent sampling**. Advancing offsets does not prove data correctness.
 
-### Khi source và target đồng thời ghi
+### When source and target write concurrently
 
-Dual writes dễ tạo **split-brain**: source customer mới, target customer cũ, hoặc cả hai có conflict. Phải xác định **one authoritative writer per field/time phase**, conflict resolution theo **version/causal metadata**, không auto use wall-clock last-write-wins cho PII/consent/deletion. Nếu không xác định được authoritative state, **CONFLICT_REVIEW_REQUIRED**.
+Dual writes invite **split-brain**: new customer in source, stale customer in target, or conflicting updates on both. Define **one authoritative writer per field/time phase**, resolving conflicts via **version/causal metadata** rather than auto-applying wall-clock last-write-wins for PII/consent/deletion. If authoritative state cannot be determined, mark **CONFLICT_REVIEW_REQUIRED**.
 
-## 15. Cutover gates và quyết định go/no-go
+## 15. Cutover gates and go/no-go decisions
 
-Cutover cần một **bộ điều kiện có bằng chứng**, không chỉ lời hứa “99.99% migrated”.
+Cutover requires an **evidence-backed gate suite**, not just a promise of "99.99% migrated".
 
-| Gate | Kiểm tra | Hành động khi fail |
+| Gate | Check | Action on failure |
 | --- | --- | --- |
-| **Snapshot+CDC completeness** | All relevant sources/shards at agreed watermarks, gaps known. | Delay cutover/reconcile. |
-| **Logical entity coverage** | Expected eligible records mapped; splits/merges approved. | Investigate missing/duplicate. |
-| **High-impact identity** | No wrong-tenant or unreviewed ambiguous sensitive merges. | Hard stop and containment. |
-| **Critical fields** | Required purpose fields semantically correct. | Repair/retest before use. |
-| **Minimization** | No unapproved fields copied; prohibited source data excluded. | Hard stop/delete unintended copies. |
-| **Classification** | No unapproved downgrade/unknown sensitive metadata. | Fix labels/PEP and rescan. |
-| **Authorization** | Current tenant/object/field/purpose rights enforced. | Hard stop, negative test. |
-| **Retention/deletion** | No resurrection; hold/expiry/deletion state reconciled. | Hard stop and lifecycle repair. |
-| **Downstream copies** | Owners/recipients/retention for new replica/export/log. | Restrict egress; track pending evidence. |
+| **Snapshot+CDC completeness** | All relevant sources/shards at agreed watermarks; gaps known. | Delay cutover/reconcile. |
+| **Logical entity coverage** | Expected eligible records mapped; splits/merges approved. | Investigate missing/duplicates. |
+| **High-impact identity** | Zero wrong-tenant or unreviewed ambiguous sensitive merges. | Hard stop and containment. |
+| **Critical fields** | Required purpose fields semantically accurate. | Repair/retest before use. |
+| **Minimization** | Zero unapproved fields copied; prohibited source data excluded. | Hard stop/delete unintended copies. |
+| **Classification** | Zero unapproved downgrades/unknown sensitive metadata. | Fix labels/PEP and rescan. |
+| **Authorization** | Current tenant/object/field/purpose rights enforced. | Hard stop; negative tests. |
+| **Retention/deletion** | Zero resurrections; hold/expiry/deletion states reconciled. | Hard stop and lifecycle repair. |
+| **Downstream copies** | Owners/recipients/retention set for new replicas/exports/logs. | Restrict egress; track pending evidence. |
 | **Audit** | Safe migration/reconciliation/repair logs healthy. | Fail-safe strategy/incident. |
 | **Operational reliability** | Replays/retries/backpressure/rollback safe. | Canary/rehearsal before switch. |
 
-### Zero-tolerance và tolerance phải khác nhau
+### Zero-tolerance vs tolerated variances must stay distinct
 
-Không đặt “dưới 0,1% wrong tenants thì PASS” hay “dưới 5% resurrected deletes thì chấp nhận”. **Certain security/privacy violations là hard blockers** tùy threat model/policy. Với chênh lệch low-risk như formatting display không tác động nghiệp vụ, tổ chức có thể chấp nhận **documented bounded remediation window**, nhưng cần **owner, deadline, compensating controls và evidence**.
+Never set "PASS if under 0.1% wrong tenants" or "acceptable if under 5% resurrected deletes". **Certain security/privacy violations are hard blockers** per threat model/policy. For low-risk discrepancies such as harmless display formatting, organizations may accept a **documented bounded remediation window** with an **owner, deadline, compensating controls, and evidence**.
 
-### Không tự động chuyển read traffic theo một dashboard duy nhất
+### Never switch read traffic automatically from a single dashboard
 
-Go/no-go cần **sign-off đúng authority** từ data owner, platform, security/privacy và business operator theo risk. Tính điểm tổng không tự vượt hard gate. Nếu watermark/policy snapshot không còn current tại thời điểm cutover, cần re-evaluate.
+Go/no-go requires **authorized sign-offs** from data owner, platform, security/privacy, and business operator based on risk. Aggregate scores cannot override hard gates. If watermarks or policy snapshots are no longer current at cutover time, re-evaluate.
 
-## 16. Rollback, restore và migration decommission
+## 16. Rollback, restore, and migration decommission
 
-Rollback có thể làm quay lại **source schema, older labels, old IAM roles hoặc data đã xóa**, nên không được coi là “undo sạch” theo nghĩa an toàn dữ liệu.
+Rollback can reintroduce **source schemas, older labels, old IAM roles, or deleted data**, so it is never a "clean undo" from a data protection standpoint.
 
-### Rollback plan tối thiểu
+### Minimum rollback plan
 
-1. Xác định **cutover owner và trigger**: error rate, data variance, access violations, change-lag.
-2. Định nghĩa **write authority** khi rollback: target writes sau cutover phải reconcile về source hoặc được queue/replay có version.
-3. Giữ **current independent deletion/retention/hold/consent decision** khi quay lại source.
-4. Cấm restore old **authorization policies, active tokens, expired sharing links hoặc stale classification**.
-5. Kiểm target **downstream copies** đã phát sinh sau cutover; rollback code không xóa chúng.
-6. Audit **rollback actions, affected objects/tenants, delivery/notification side effects**.
-7. Reconcile lại ở **new agreed watermark** và verify current PEP controls.
+1. Define the **cutover owner and triggers**: error rate, data variance, access violations, change lag.
+2. Define **write authority** during rollback: post-cutover target writes must reconcile back to source or queue/replay with versions.
+3. Preserve **current independent deletion/retention/hold/consent decisions** when returning to source.
+4. Prohibit restoring old **authorization policies, active tokens, expired sharing links, or stale classifications**.
+5. Audit target **downstream copies** created post-cutover; code rollback does not remove them.
+6. Audit **rollback actions, affected objects/tenants, and delivery/notification side effects**.
+7. Reconcile again at a **new agreed watermark** and verify current PEP controls.
 
 ### Source decommission
 
-Sau cutover, source cũ có thể vẫn là **shadow database**. Kế hoạch decommission phải có **owner, access restriction, legal/operational retention, backup expiry, restore procedure, database snapshot deletion evidence**, không chỉ shutdown service. Một source archive có hold hợp lệ cần hạn chế dùng; không tự trở thành data lake cho analytics.
+Post-cutover, the old source can linger as a **shadow database**. Decommission plans require an **owner, access restrictions, legal/operational retention, backup expiry, restore procedure, and database snapshot deletion evidence**, not just stopping the service. A source archive under valid hold requires restricted access; it does not automatically become an analytics data lake.
 
-### Restore test không làm sống lại deleted data
+### Restore tests must never resurrect deleted data
 
-Một thử nghiệm restore tốt tải backup vào **isolated environment**, áp **current deletion tombstones and revocation controls trước khi mở truy cập**, xác minh no forbidden egress, và chỉ ghi **safe evidence**. Không cần copy production plaintext vào dev laptop để chứng minh restore.
+A proper restore test loads the backup into an **isolated environment**, applies **current deletion tombstones and revocation controls before opening access**, verifies zero forbidden egress, and records only **safe evidence**. Production plaintext never needs copying onto a dev laptop to prove restore capability.
 
-## 17. Data classification và label reconciliation
+## 17. Data classification and label reconciliation
 
-Migration làm thay đổi **data location, format, derived representation, default roles và schema names**. Label có thể bị mất hoặc bị áp sai khi CSV/JSON/Parquet/SaaS không hỗ trợ metadata gốc.
+Migration alters **data location, format, derived representations, default roles, and schema names**. Labels can get dropped or misapplied when CSV/JSON/Parquet/SaaS lack native metadata support.
 
-| Trường hợp | Lỗi thường gặp | Invariant |
+| Case | Common failure | Invariant |
 | --- | --- | --- |
-| **Column rename** | source confidential_note → target note mặc định Internal. | Preserve/re-evaluate effective classification. |
-| **Schema split** | One Restricted field được tách thành nhiều columns. | Every derived field has classification/lineage. |
-| **Merge** | Public và Restricted records thành shared object Public. | Apply protective tier and correct per-field access. |
-| **File export** | Confidential label mất trong CSV. | Egress policy and recipient classification independent of metadata. |
-| **Free-text transform** | PII bị redaction nhưng residual identifiers còn. | Validate actual output, not only transform job success. |
-| **AI summary** | Generated inference nhạy hơn đầu vào đã mask. | Classify output independently. |
-| **Search/vector index** | Source label không propagate tới index. | Restrict retrieval based on current source/derived policy. |
-| **Test backup** | Production data gắn nhãn Synthetic. | Provenance/content review and isolation. |
+| **Column rename** | Source confidential_note -> target note defaults to Internal. | Preserve/re-evaluate effective classification. |
+| **Schema split** | One Restricted field split across multiple columns. | Every derived field carries classification/lineage. |
+| **Merge** | Public and Restricted records combined into a Public shared object. | Apply protective tier and enforce per-field access. |
+| **File export** | Confidential label lost in CSV. | Egress policy and recipient classification independent of file metadata. |
+| **Free-text transform** | PII redacted while residual identifiers remain. | Validate actual output, not just transform job success. |
+| **AI summary** | Generated inference is more sensitive than masked input. | Classify output independently. |
+| **Search/vector index** | Source label fails to propagate to index. | Restrict retrieval using current source/derived policy. |
+| **Test backup** | Production data labeled Synthetic. | Provenance/content review and isolation. |
 
-### “Same label text” chưa đủ
+### "Same label text" is not enough
 
-Label name **Confidential** ở source taxonomy v2 có thể khác mapping rule ở target taxonomy v5. Cần **canonical classification ref, taxonomy version, policy mapping review, scope và effective time**. Nếu category SECRET ở source nhưng target chỉ còn Confidential, downstream secret policy có thể mất; so cả **tier và multi-label category**.
+A label named **Confidential** in source taxonomy v2 may map to different rules in target taxonomy v5. Require **canonical classification refs, taxonomy versions, policy mapping reviews, scopes, and effective timestamps**. If source carried category SECRET while target only keeps Confidential, downstream secret controls may vanish; compare both **tiers and multi-label categories**.
 
-### Không hạ nhãn tự động sau masking
+### Never downgrade labels automatically after masking
 
-Một dataset có trường đã mask/tokenize vẫn có thể bị tái nhận dạng bằng **joins, quasi-identifiers, small cohorts hoặc key access**. Declassification nếu có phải dựa **approved transformation + residual risk/recipient review**, không mặc định mọi pseudonymized data là Public.
+A dataset with masked/tokenized fields may still be re-identified via **joins, quasi-identifiers, small cohorts, or key access**. Any declassification requires an **approved transformation + residual risk/recipient review**, never defaulting pseudonymized data to Public.
 
 ### Metrics
 
-Theo dõi **label coverage, label accuracy theo sample conclusive, critical underclassification, unknown labels, propagation across derived copies và current policy control conformance**. Không suy policy pass chỉ từ source and target label equality.
+Track **label coverage, label accuracy on conclusive samples, critical underclassification, unknown labels, propagation across derived copies, and current policy control conformance**. Never infer policy PASS solely from source and target label equality.
 
-## 18. Purpose-to-field reconciliation và data minimization
+## 18. Purpose-to-field reconciliation and data minimization
 
-Đích migration chỉ nên chứa dữ liệu cần cho **mục đích đã được duyệt**. Nếu source gồm 120 fields mà target analytics chỉ cần 8, đúng mục tiêu là **8 expected fields**, không phải 120 fields parity.
+Migration target should hold only the data needed for the **approved purpose**. If source has 120 fields while target analytics requires 8, the right goal is **8 expected fields**, not 120-field parity.
 
-### Purpose-to-field map ví dụ
+### Example purpose-to-field map
 
 ~~~text
 purpose = MONTHLY_DELIVERY_OPERATIONS_SUMMARY
@@ -540,23 +540,23 @@ prohibited_source_fields:
   - active_auth_token
 ~~~
 
-### Kiểm ở cả schema và nội dung
+### Inspect both schema and content
 
-Schema target không có cột phone chưa đủ nếu phone xuất hiện trong **free-text note, JSON blob, unstructured PDF, vendor diagnostic log hoặc AI output**. Kết hợp **schema allowlist, data discovery/content detection, targeted sampling, DLP/egress tests và source-side DTO projections**.
+Omitting a phone column from the target schema is insufficient if phone numbers still appear inside **free-text notes, JSON blobs, unstructured PDFs, vendor diagnostic logs, or AI outputs**. Combine **schema allowlists, data discovery/content detection, targeted sampling, DLP/egress tests, and source-side DTO projections**.
 
-### Không dùng SELECT * và loại field ở client
+### Never SELECT * and drop fields on the client
 
-Nếu migration job đọc full entity và ghi raw row vào general logs hoặc staging rồi mới drop fields ở target, đã tạo extra copies. Nên **project tại source boundary**, dùng **minimally scoped extraction credentials, secure transforms, encryption và logging allowlist**. Bản sao trung gian cần **owner/TTL/cleanup**.
+If a migration job reads full entities and writes raw rows into general logs or staging before dropping fields at target, extra copies have already been created. **Project at the source boundary** using **minimally scoped extraction credentials, secure transforms, encryption, and logging allowlists**. Intermediate copies require **owners/TTLs/cleanup**.
 
-### Field-drop là expected transformation, không phải data loss
+### Dropping a field is an expected transformation, not data loss
 
-Báo cáo reconciliation phải liệt kê **dropped_by_policy fields** riêng với **unexpected_missing_required fields**. Nếu target có forbidden DOB thì có lỗi over-collection, không thể đánh “all required fields present” rồi PASS.
+Reconciliation reports must list **dropped_by_policy fields** separately from **unexpected_missing_required fields**. If target carries a forbidden DOB column, that is an over-collection error; you cannot mark "all required fields present" and PASS.
 
-## 19. Retention, deletion, DSAR và legal hold reconciliation
+## 19. Retention, deletion, DSAR, and legal hold reconciliation
 
-**Dữ liệu bị xóa** và **dữ liệu phải được giữ theo hold hợp lệ** là hai loại trạng thái phải xuất hiện trong expected-state manifest. Không dùng một cột deleted boolean duy nhất làm mô hình cho mọi nơi: có thể có **soft delete, logical tombstone, access restriction, purge pending, backup expiry, holds, subject request**.
+**Deleted data** and **data retained under valid holds** are two distinct states that must appear in the expected-state manifest. Never rely on a single deleted boolean everywhere: states may include **soft delete, logical tombstone, access restriction, purge pending, backup expiry, holds, and subject requests**.
 
-### Xác định quyết định có hiệu lực
+### Determining the effective decision
 
 ~~~text
 effective_lifecycle_decision(record, time) =
@@ -568,62 +568,62 @@ effective_lifecycle_decision(record, time) =
   + target_copy_location_and_capabilities
 ~~~
 
-Đây là biểu thức ý tưởng, không phải SQL. Quyết định phải phân biệt **cấm xử lý, hạn chế truy cập, xóa logic, xóa vật lý, trì hoãn do hold, backup hết hạn theo chu kỳ**. Không giả legal hold luôn có ưu tiên tuyệt đối hoặc mọi DSAR đều yêu cầu xóa ngay; phải theo nghĩa vụ pháp lý/hợp đồng và thông tin authority cụ thể.
+This is a conceptual expression, not SQL. Decisions must distinguish **processing prohibition, access restriction, logical deletion, physical erasure, hold deferral, and periodic backup expiry**. Never assume legal holds always take absolute priority or that every DSAR demands immediate deletion; follow legal/contractual obligations and specific authority data.
 
 ### Tombstone ordering
 
-Nếu DELETE ở version=15 sau UPDATE ở version=14, target không được chấp nhận lại UPDATE=14. Khi cần phục hồi bản ghi hợp lệ theo quyết định mới, phải tạo **new authorized lifecycle event/version** có review, không tái sử dụng stale INSERT.
+If DELETE occurs at version=15 after UPDATE at version=14, target must never accept UPDATE=14 later. When a record must be lawfully restored under a new decision, issue a reviewed **new authorized lifecycle event/version** rather than reusing a stale INSERT.
 
 ### Lifecycle comparison table
 
 | Source/policy fact | Target active state | Expected result |
 | --- | --- | --- |
 | Active eligible and not expired | Present with permitted fields. | MATCHED_EXPECTED. |
-| Deletion committed at W | Still queryable active after W. | DELETE_NOT_PROPAGATED, block cutover. |
-| Expired without hold | Restored via late batch. | RESURRECTED, contain and purge/restrict. |
-| Scoped valid hold on evidence | Evidence absent from preserved restricted store. | Hold reconciliation mismatch. |
+| Deletion committed at W | Still queryable as active after W. | DELETE_NOT_PROPAGATED; block cutover. |
+| Expired without hold | Restored via late batch. | RESURRECTED; contain and purge/restrict. |
+| Scoped valid hold on evidence | Evidence missing from preserved restricted store. | Hold reconciliation mismatch. |
 | Hold released, retention expired | Target still preserved without new basis. | Over-retention requiring lifecycle review. |
 | Delete request accepted by vendor | Vendor backup status unknown. | PARTIAL/UNKNOWN; do not assert full erasure. |
 
 ### Subject identity mapping
 
-Deletion reconciliation cần **đúng người/record/tenant**. Một email có thể đổi hoặc thuộc nhiều contacts, nên không dùng email-only matching để xác nhận DSAR đã được áp cho mọi logical subject. Sử dụng **trusted subject/entity linkage** và hạn chế expose identities trong dashboard.
+Deletion reconciliation requires **the exact person/record/tenant**. Since emails can change or span multiple contacts, never rely on email-only matching to verify a DSAR applied across every logical subject. Use **trusted subject/entity linkage** while limiting identity exposure in dashboards.
 
-### Chống phục hồi dữ liệu sau migration
+### Preventing data resurrection post-migration
 
-Backup/restore và reindex jobs cần nhận **current deletion/hold ledger hoặc revocation watermark** trước khi phục vụ data. Một reconciliation run đã PASS vào ngày 1 không chứng minh snapshot restore ngày 10 vẫn phù hợp; cần kiểm **restore-specific anti-resurrection tests**.
+Backup/restore and reindex jobs must read the **current deletion/hold ledger or revocation watermark** before serving data. A reconciliation run passing on Day 1 does not prove a snapshot restored on Day 10 remains compliant; run **restore-specific anti-resurrection tests**.
 
-## 20. Source→target permission/recipient reconciliation
+## 20. Source->target permission and recipient reconciliation
 
-Một migration có thể chuyển data sang platform có **mặc định ACL rộng hơn** hoặc làm mất tenant predicate trong query. Đây là policy mismatch ngay cả khi record content hoàn hảo.
+A migration may move data onto a platform with **wider default ACLs** or drop tenant predicates in queries. That constitutes a policy mismatch even when record content is flawless.
 
-| Chuyển đổi | Rủi ro | Test |
+| Transition | Risk | Test |
 | --- | --- | --- |
-| DB row-level security → object store prefixes | Tenant A liệt kê object B. | Negative list/read tests with trusted identities. |
-| Internal API → SaaS workspace | Guest permissions hoặc public share mặc định. | Effective sharing ACL/recipient review. |
-| Filesystem → cloud storage | Object ACL inherit public bucket. | Deny external/unmanaged access and inspect bucket policy. |
-| Database → analytics view | New derived table includes unrestricted personal fields. | Field/row allowlist + masking tests. |
-| Source crypto/key policy → new KMS | Decrypt permission rộng cho new ETL role. | KMS principals, audit and cryptographic separation checks. |
-| Source label → search index | Search autocomplete leak Restricted text. | Query tenant/purpose restrictions and sensitive phrase canary. |
-| Data → AI vendor | Prompt/output retention/training settings khác. | Recipient/data-use/region/access and copy contract. |
+| DB row-level security -> object store prefixes | Tenant A lists Tenant B objects. | Negative list/read tests with trusted identities. |
+| Internal API -> SaaS workspace | Guest permissions or default public sharing. | Effective sharing ACL/recipient review. |
+| Filesystem -> cloud storage | Object ACL inherits public bucket policy. | Deny external/unmanaged access and inspect bucket policies. |
+| Database -> analytics view | New derived table exposes unrestricted personal fields. | Field/row allowlist + masking tests. |
+| Source crypto/key policy -> new KMS | Overbroad decrypt grants for new ETL roles. | KMS principals, audits, and cryptographic separation checks. |
+| Source label -> search index | Search autocomplete leaks Restricted text. | Tenant/purpose query restrictions and sensitive phrase canaries. |
+| Data -> AI vendor | Different prompt/output retention/training defaults. | Recipient/data-use/region/access and copy contract review. |
 
-### Đánh giá effective quyền, không chỉ configured role names
+### Evaluate effective privileges, not configured role names
 
-Role tên **ReadOnly** có thể có quyền export toàn bộ dữ liệu. Role mapping phải kiểm **actual available actions** (read, list, search, download, share, update, decrypt, train, restore) và các **indirect paths** như service tokens, integrations và inherited groups.
+A role named **ReadOnly** might carry full export rights. Role mapping must audit **actual available actions** (read, list, search, download, share, update, decrypt, train, restore) and **indirect paths** like service tokens, integrations, and inherited groups.
 
-### Không cho migration tool bypass business authorization mãi mãi
+### Never let migration tools bypass business authorization permanently
 
-Migration workload có thể cần quyền đọc đặc biệt trong approved window. Cấp **short-lived least-privilege workload identity, exact source tables/tenant filters, no general logs, fixed destinations, egress monitoring**, thu hồi khi kết thúc. Không giữ ETL superuser token trong CI secrets hoặc old machine images.
+Migration workloads may require special read access within an approved window. Issue **short-lived least-privilege workload identities, exact source table/tenant filters, zero general logs, fixed destinations, and egress monitoring**, and revoke them upon completion. Never leave ETL superuser tokens in CI secrets or old machine images.
 
 ### No unauthorized duplication
 
-Nếu target chuyển data tới unapproved region/vendor account, đó không chỉ là mismatch metadata: có thể đã tạo **external copy** cần containment, deletion/vendor review và incident assessment theo bằng chứng. Retention có thể hợp lệ trong source nhưng không hợp lệ ở new processor.
+If target transfers data to an unapproved region/vendor account, it is not just metadata drift: an **external copy** may have been created requiring containment, deletion/vendor review, and an evidence-backed incident assessment. Retention that was valid at source may be unlawful at the new processor.
 
-## 21. Bảo vệ dữ liệu của chính công cụ reconciliation
+## 21. Protecting the reconciliation tool's own data
 
-Đối soát thường đòi quan sát hai bên để so sánh, nên nó dễ trở thành **shadow raw-data repository**. Thiết kế **compare near source/target** hoặc trusted service với **safe metadata and digests** thay vì export full source and target records ra spreadsheet.
+Reconciliation compares both sides, making it prone to becoming a **shadow raw-data repository**. Design **near-source/target comparison** or a trusted service operating on **safe metadata and digests** rather than exporting full source and target records into spreadsheets.
 
-### Dữ liệu được phép lưu trong general reconciliation ledger
+### Data permitted in the general reconciliation ledger
 
 ~~~text
 run_ref
@@ -645,66 +645,66 @@ repair_due_at
 raw_customer_value = NOT_STORED
 ~~~
 
-### Không ghi
+### Do not record
 
-Tránh **full address, national ID, raw email/phone, active credentials, customer notes, source/target JSON bodies, decrypted documents, user-provided SQL, AI prompts hoặc attachments** trong general logs/alert tickets. Nếu rất cần xem raw value để giải thích mismatch, mở **case-scoped restricted evidence**, có reviewer authority, TTL, audit-of-audit và access justification.
+Keep **full addresses, national IDs, raw emails/phones, active credentials, customer notes, source/target JSON bodies, decrypted documents, user-supplied SQL, AI prompts, and attachments** out of general logs and alert tickets. If viewing a raw value is truly required to diagnose a mismatch, open **case-scoped restricted evidence** with reviewer authority, TTL, audit-of-audit, and access justification.
 
-### So khớp an toàn
+### Safe matching
 
-Với dữ liệu nhạy cảm, có thể sử dụng **targeted comparison service** đặt trong approved trust boundary, cho kết quả **MATCH/MISMATCH/UNKNOWN + field category/approved evidence ref**. Nếu cần HMAC tokens, key scope và rotation phải được quản lý; cùng token xuất hiện ở nhiều datasets vẫn có thể leak linkability.
+For sensitive fields, use a **targeted comparison service** inside an approved trust boundary returning **MATCH/MISMATCH/UNKNOWN + field category/approved evidence ref**. If HMAC tokens are needed, govern key scope and rotation; identical tokens across datasets can still leak linkability.
 
-### Không dùng dữ liệu thật cho test khi không cần
+### Avoid real data in tests when unnecessary
 
-Kiểm migration transform bằng **synthetic fixtures**, including sensitive-pattern canaries giả, hostile strings, Unicode, nulls và deletion version races. Dữ liệu production cần đối soát tại boundary thực tế bằng **minimum necessary access**, không copy sang notebook cá nhân.
+Verify migration transforms with **synthetic fixtures**, including fake sensitive-pattern canaries, hostile strings, Unicode, nulls, and deletion version races. Production reconciliation must run at the real boundary under **minimum necessary access**, never copied onto personal notebooks.
 
-## 22. Source/target scan coverage và evidence gaps
+## 22. Source/target scan coverage and evidence gaps
 
-Không thể đánh MATCHED mọi nguồn nếu comparator không đọc được những định dạng hoặc locations quan trọng. **Coverage** là phần của kết quả reconciliation.
+You cannot mark every source MATCHED if the comparator cannot inspect critical formats or locations. **Coverage** is an integral part of reconciliation results.
 
-| Coverage type | Câu hỏi | Khi không có bằng chứng |
+| Coverage type | Question | Without evidence |
 | --- | --- | --- |
-| **Inventory coverage** | Mọi source asset/tenant/partition trong scope đã được khám phá? | UNKNOWN_SOURCE_SCOPE. |
-| **Extraction coverage** | Mọi eligible rows trong snapshot đã extract? | PARTIAL_BACKFILL. |
-| **CDC coverage** | All shards/events/deletes through W applied? | CDC_GAP/BEHIND. |
-| **Field coverage** | Nested/hidden/derived content được inspect? | UNSUPPORTED_CONTENT. |
-| **Permission coverage** | All effective IAM/DLP/recipient paths test? | CONTROL_NOT_TESTED. |
-| **Copy coverage** | Search/replica/cache/vendor/backups được kiểm kê? | COPY_STATE_UNKNOWN. |
-| **Deletion coverage** | Tombstones/current ledger đã đối soát mọi target? | DELETION_UNVERIFIED. |
-| **Audit coverage** | All compared/repair uses có safe evidence? | OBSERVABILITY_GAP. |
+| **Inventory coverage** | Were all in-scope source assets/tenants/partitions discovered? | UNKNOWN_SOURCE_SCOPE. |
+| **Extraction coverage** | Were all eligible rows in snapshot extracted? | PARTIAL_BACKFILL. |
+| **CDC coverage** | Were all shards/events/deletes through W applied? | CDC_GAP/BEHIND. |
+| **Field coverage** | Was nested/hidden/derived content inspected? | UNSUPPORTED_CONTENT. |
+| **Permission coverage** | Were all effective IAM/DLP/recipient paths tested? | CONTROL_NOT_TESTED. |
+| **Copy coverage** | Were search/replicas/caches/vendors/backups inventoried? | COPY_STATE_UNKNOWN. |
+| **Deletion coverage** | Were tombstones/current ledgers reconciled across all targets? | DELETION_UNVERIFIED. |
+| **Audit coverage** | Do all comparisons and repairs emit safe evidence? | OBSERVABILITY_GAP. |
 
-### Không đánh zero mismatch trên zero inspected
+### Never report zero mismatches over zero inspected
 
-Nếu job scan 0 rows vì credentials lỗi hoặc source table không tồn tại, **mismatch_count=0** không phải PASS. Tính **compared_records, expected_records, eligible_sources, missing_shards, failed_partitions và watermark coverage**; thiếu denominator thì báo **NO_DATA**.
+If a job scans 0 rows due to bad credentials or a missing table, **mismatch_count=0** is not PASS. Compute **compared_records, expected_records, eligible_sources, missing_shards, failed_partitions, and watermark coverage**; when the denominator is missing, report **NO_DATA**.
 
-### Partial state là đầu ra có ích
+### Partial state is a useful output
 
-Trong hệ lớn, một SaaS không có API để chứng minh backup erase; ledger có thể kết luận **primary object observed deleted, secondary copy DECLARED retained until expiry, offline copy UNKNOWN**. Đó là kết quả có giới hạn, không nên tạo trường FULLY_RECONCILED=true.
+In large systems, a SaaS may lack an API proving backup erasure; the ledger can conclude **primary object observed deleted, secondary copy DECLARED retained until expiry, offline copy UNKNOWN**. That is a bounded conclusion—never emit FULLY_RECONCILED=true.
 
-## 23. Differential reconciliation: phát hiện mismatch có kiểm soát
+## 23. Differential reconciliation: controlled mismatch detection
 
-Thay vì mỗi lần đọc lại toàn bộ dữ liệu, có thể đối soát **changed keys since last validated watermark** rồi chạy **periodic full or stratified independent validation** để bắt skipped CDC events.
+Instead of rescanning everything each time, reconcile **keys changed since the last validated watermark**, paired with **periodic full or stratified independent validation** to catch skipped CDC events.
 
-### Chiến lược theo lớp
+### Layered strategy
 
-1. **Partition aggregate:** source/target expected record counts theo tenant, entity, policy version, day.
-2. **Key membership:** missing/extra/duplicate/cross-tenant mapping.
-3. **Field-level semantics:** compare expected approved fields và derived representations.
-4. **Classification/ACL:** labels, sensitivity categories, policy enforcement and tenant rights.
-5. **Lifecycle:** delete/retention/hold state, future expiry, copy inventory.
-6. **Independent sampling:** source and target read with restricted comparator including hard cases.
-7. **Reconciliation ledger:** findings with owner, impact, proof, repair and closure state.
+1. **Partition aggregates:** expected source/target record counts per tenant, entity, policy version, day.
+2. **Key membership:** missing/extra/duplicate/cross-tenant mappings.
+3. **Field-level semantics:** compare expected approved fields and derived representations.
+4. **Classification/ACL:** labels, sensitivity categories, policy enforcement, and tenant rights.
+5. **Lifecycle:** deletion/retention/hold states, upcoming expiries, copy inventory.
+6. **Independent sampling:** source and target reads via restricted comparator covering edge cases.
+7. **Reconciliation ledger:** findings with owner, impact, proof, repair, and closure states.
 
-### Full scan và incremental scan đều có rủi ro
+### Both full scans and incremental scans carry risks
 
-Full scan có thể **tạo nhiều data reads/logs, tốn performance, vi phạm data minimization nếu export raw values**. Incremental scan có thể bỏ **missed CDC, unlogged change, schema update, old backup restore**. Thiết kế kết hợp và kiểm **source health/replication checkpoints**.
+Full scans can **generate heavy reads/logs, hurt performance, and breach minimization if exporting raw values**. Incremental scans can miss **skipped CDC events, unlogged changes, schema updates, and old backup restores**. Combine both and check **source health/replication checkpoints**.
 
 ### Defining done
 
-Một run có thể **RECONCILED_WITHIN_SCOPE_AND_WATERMARK** khi expected records/actions/policy tests PASS và coverage đầy đủ theo contract. Không đồng nghĩa **không tồn tại unknown copies outside declared scope**. Dashboard phải hiện **scope and known unknowns**.
+A run can be **RECONCILED_WITHIN_SCOPE_AND_WATERMARK** when expected records/actions/policy tests PASS and coverage satisfies the contract. That does not mean **zero unknown copies exist outside declared scope**. Dashboards must surface **scope and known unknowns**.
 
-## 24. Error classification, triage và repair
+## 24. Error classification, triage, and repair
 
-Một mismatch phải có **risk, owner, evidence và repair plan**. Không sửa ngẫu nhiên cho tới khi counts bằng nhau.
+Every mismatch needs **risk, owner, evidence, and a repair plan**. Never tweak values randomly until counts match.
 
 ~~~mermaid
 flowchart TD
@@ -728,50 +728,50 @@ flowchart TD
 
 | Criterion | Priority |
 | --- | --- |
-| Wrong-tenant mapping, unexpected public exposure, active secret. | Critical, contain promptly. |
-| Deleted record resurrected, unlawful retention, wrong hold. | High/critical according to impact, stop unsafe use. |
+| Wrong-tenant mapping, unexpected public exposure, active secret. | Critical; contain promptly. |
+| Deleted record resurrected, unlawful retention, wrong hold. | High/critical by impact; halt unsafe use. |
 | Lost required financial data or payment status. | High integrity/business impact. |
-| Missing allowed analytics aggregate due to CDC lag. | Investigate watermark, lower impact if bounded and safe. |
-| Expected field dropped by minimization. | No error, document contract. |
-| Unsupported format with unknown sensitive content. | Not auto-pass; route to review/quarantine. |
+| Missing allowed analytics aggregate due to CDC lag. | Investigate watermark; lower impact if bounded and safe. |
+| Expected field dropped by minimization. | Not an error; document contract. |
+| Unsupported format with unknown sensitive content. | Never auto-pass; route to review/quarantine. |
 
-### Repairs phải có authority
+### Repairs require authority
 
-Một operator thấy customer B thiếu email không được **copy email từ customer A có cùng tên**. Repair cần **trusted source key, tenant, business-purpose scope, current deletion state, approved field contract và audit**. Nếu target có over-collected PII, repair có thể là **delete/restrict**, không phải write more data.
+An operator seeing customer B lacks an email must never **copy an email from customer A with the same name**. Repairs require **trusted source keys, tenant, business-purpose scope, current deletion state, approved field contract, and audit**. If target over-collected PII, repair may mean **delete/restrict**, not writing more data.
 
-### Reconciliation sau repair
+### Post-repair reconciliation
 
-Đánh **REPAIRED_VERIFIED** khi có **new source/target snapshot, versioned fix, independent comparator, no unintended copies, PEP tests và lifecycle outcome**. Không tự đóng finding sau khi SQL UPDATE trả affected_rows=1; nó chỉ là action receipt.
+Mark **REPAIRED_VERIFIED** only with **new source/target snapshots, a versioned fix, an independent comparator, zero unintended copies, PEP tests, and lifecycle outcomes**. Never close a finding simply because SQL UPDATE returned affected_rows=1; that is merely an action receipt.
 
-## 25. Metric dictionary: coverage, parity, mismatch và risk
+## 25. Metric dictionary: coverage, parity, mismatch, and risk
 
-Mỗi metric cần có **đơn vị đếm, tử số/mẫu số, source of truth, data snapshot, watermark, policy version, time window, confidence/evidence state**. Một tỷ lệ thành công đẹp trên tập đã inspect không có nghĩa 100% inventory được bảo vệ.
+Every metric needs a **counting unit, numerator/denominator, source of truth, data snapshot, watermark, policy version, time window, and confidence/evidence state**. A pretty success rate on the inspected subset does not mean 100% of the inventory is protected.
 
-| Metric | Công thức hoặc đơn vị | Điều cần công bố |
+| Metric | Formula or unit | What must be disclosed |
 | --- | --- | --- |
-| **Discovery coverage** | Discovered in-scope assets / independently expected assets. | Asset inventory authority, unknown sources. |
-| **Extraction coverage** | Successfully extracted eligible keys / expected eligible keys at S. | Snapshot W, failed partitions. |
+| **Discovery coverage** | Discovered in-scope assets / independently expected assets. | Asset inventory authority and unknown sources. |
+| **Extraction coverage** | Successfully extracted eligible keys / expected eligible keys at S. | Snapshot W and failed partitions. |
 | **CDC catch-up** | Applied source partitions to W / required source partitions. | Per-shard watermarks, gaps, DLQ. |
 | **Logical identity parity** | Matched expected logical entities / eligible entities. | Exact key namespace and 1:n mapping rules. |
 | **Unexpected missing rate** | Missing target logical entities / expected target entities. | Exclude approved intentional omissions. |
-| **Unexpected extra rate** | Target entities not in eligible expected state / target in-scope entities. | Deletion/hold/tenant exceptions. |
+| **Unexpected extra rate** | Target entities outside eligible expected state / target in-scope entities. | Deletion/hold/tenant exceptions. |
 | **Duplicate rate** | Duplicate logical keys / eligible expected keys. | Definition of duplicate and retry. |
-| **Field semantic parity** | Verified required field comparisons / comparable required fields. | Transform contract, unknown/unscannable. |
-| **Critical classification mismatch** | Count of unapproved sensitive label downgrades. | Hard blockers even if rare. |
+| **Field semantic parity** | Verified required field comparisons / comparable required fields. | Transform contract and unknown/unscannable. |
+| **Critical classification mismatch** | Count of unapproved sensitive label downgrades. | Hard blockers even when rare. |
 | **Purpose-field contract violation** | Messages/target schemas containing prohibited fields. | Control scope and inspection coverage. |
 | **Tenant isolation violation** | Verified wrong-tenant records/access attempts. | Observed vs potential exposure. |
-| **Delete propagation completeness** | Tombstones applied at target / required tombstones through W. | Records may have legal holds/backup states. |
-| **Resurrection count** | Previously deleted entity active after stale replay. | Hard stop if confirmed under policy. |
-| **Retention conformance** | Targets with correct current schedule/hold / inspected targets. | Evaluation method and authority. |
-| **Copy inventory coverage** | Known required copy destinations / independently discovered destinations. | Vendor/backup unknown locations. |
-| **Repair verification rate** | Independently verified fixes / fixes due for review. | No success from UPDATE count alone. |
-| **Cutover blockers** | Count of unresolved hard security/privacy/integrity failures. | Severity, owner, next action. |
+| **Delete propagation completeness** | Tombstones applied at target / required tombstones through W. | Records may hold legal holds/backup states. |
+| **Resurrection count** | Previously deleted entities active after stale replay. | Hard stop if confirmed under policy. |
+| **Retention conformance** | Targets with accurate current schedule/hold / inspected targets. | Evaluation method and authority. |
+| **Copy inventory coverage** | Known required copy destinations / independently discovered destinations. | Unknown vendor/backup locations. |
+| **Repair verification rate** | Independently verified fixes / fixes due for review. | Never infer success from UPDATE count alone. |
+| **Cutover blockers** | Count of unresolved hard security/privacy/integrity failures. | Severity, owner, and next action. |
 
-### Không trộn metric semantics
+### Never mix metric semantics
 
-**100% extraction coverage** không chứng minh **100% semantic parity**, **zero mismatches** trên một sample không chứng minh mọi record đúng, và **100% matched source IDs** không bảo đảm **non-eligible records không tồn tại tại target**. Cần đối chiếu theo các đường vừa **positive expectation** vừa **negative exclusion**.
+**100% extraction coverage** does not prove **100% semantic parity**, **zero mismatches** on a sample does not prove every record is right, and **100% matched source IDs** does not guarantee **non-eligible records are absent from target**. Reconcile along both **positive expectations** and **negative exclusions**.
 
-### Ví dụ synthetic
+### Synthetic example
 
 ~~~text
 source_eligible_logical_entities = 10000
@@ -787,11 +787,11 @@ cutover_decision = BLOCKED
 reason = 8 unexpected target records include deleted identities
 ~~~
 
-Đây là **synthetic example**. Một “99,5%” có thể tốt về tiến độ nhưng vẫn bị chặn do **deleted data resurrection, wrong-tenant mapping hoặc active secret exposure**. Không dùng tỷ lệ tổng để bỏ các hard conditions.
+This is a **synthetic example**. A "99.5%" figure may look healthy for progress while still blocked due to **deleted data resurrection, wrong-tenant mapping, or active secret exposure**. Never use overall percentages to waive hard conditions.
 
-## 26. YAML: reconciliation contract cho migration bảo vệ dữ liệu
+## 26. YAML: reconciliation contract for data-protection migration
 
-Mẫu sau mô tả **expected state và safety gates**. Đây là **policy-as-data minh họa**, không phải file cấu hình đã kết nối với PostgreSQL, SaaS, CDC, IAM, KMS hay Spring Boot. Muốn có tác dụng phải triển khai và kiểm thử adapters/PEP.
+The template below describes **expected state and safety gates**. It is **illustrative policy-as-data**, not a configuration file already wired to PostgreSQL, SaaS, CDC, IAM, KMS, or Spring Boot. Taking effect requires implementing and testing adapters/PEPs.
 
 ~~~yaml
 contract_ref: customer_migration_reconciliation_demo
@@ -931,13 +931,13 @@ change_triggers:
   - failed_cutover_or_independent_reconciliation
 ~~~
 
-### Trạng thái policy DECLARED khác ENFORCED
+### Policy state DECLARED differs from ENFORCED
 
-Nếu YAML ghi **prohibit_cross_tenant_merge=true** nhưng migration SQL chỉ join theo customer_id, control chưa được thực thi. Mỗi gate cần **implementation ref, tests, evidence và current health**. Nếu target vendor không hỗ trợ per-object delete, không nên báo **all copies verified deleted**; thiết kế exception/retention route theo authority và công bố giới hạn.
+If YAML declares **prohibit_cross_tenant_merge=true** while migration SQL joins only on customer_id, the control is not enforced. Each gate needs an **implementation ref, tests, evidence, and current health**. If the target vendor lacks per-object deletion support, do not report **all copies verified deleted**; design an exception/retention route per authority and disclose limitations.
 
-## 27. JSON: migration run manifest và finding
+## 27. JSON: migration run manifest and finding
 
-### Manifest có policy, identity và watermark
+### Manifest carrying policy, identity, and watermark
 
 ~~~json
 {
@@ -980,7 +980,7 @@ Nếu YAML ghi **prohibit_cross_tenant_merge=true** nhưng migration SQL chỉ j
 }
 ~~~
 
-Đây là **synthetic data**, không phải trạng thái hệ thống thật. Với 8 resurrected records, cutover bị chặn dù identity match cao. Trường **critical_tenant_mismatches=0** chỉ đúng trên phạm vi đã đối soát và những phương pháp đã chạy; unknown sources/backup không được coi an toàn theo số 0.
+This is **synthetic data**, not live system state. With 8 resurrected records, cutover is blocked despite high identity matching. The field **critical_tenant_mismatches=0** holds only across the reconciled scope and executed methods; unknown sources/backups cannot be assumed safe from a zero.
 
 ### Safe variance finding
 
@@ -1012,17 +1012,17 @@ Nếu YAML ghi **prohibit_cross_tenant_merge=true** nhưng migration SQL chỉ j
 }
 ~~~
 
-### Closeout và evidence semantics
+### Closeout and evidence semantics
 
-Một finding có thể sửa primary target nhưng vẫn cần kiểm **replica/cache/search/backup/vendor**. Kết quả nên tách **OBSERVED_ACTIVE, OBSERVED_DELETED, ACCESS_BLOCKED, DELETE_REQUEST_ACCEPTED, BACKUP_EXPIRY_PENDING, EXTERNAL_COPY_UNKNOWN, VALID_HOLD_DEFERRED**. Một result **RESTORED_TESTED_SAFE** không có nghĩa physical erasure trên mọi môi trường.
+A finding may fix the primary target while still needing checks across **replicas/caches/search/backups/vendors**. Outcomes should distinguish **OBSERVED_ACTIVE, OBSERVED_DELETED, ACCESS_BLOCKED, DELETE_REQUEST_ACCEPTED, BACKUP_EXPIRY_PENDING, EXTERNAL_COPY_UNKNOWN, VALID_HOLD_DEFERRED**. A **RESTORED_TESTED_SAFE** result does not mean physical erasure across every environment.
 
-### JSON không tự chứng minh sự thật
+### JSON does not prove truth by itself
 
-Các chuỗi REF do client gửi phải được xác minh với **trusted system inventory/tenant authority**. Không dùng client-declared deletion_authority_version để xóa/hồi sinh một record. Evidence refs phải dẫn đến **protected audit/receipt**, không thể chỉ là random string do người thực thi tự nhập.
+Client-submitted REFs must be validated against the **trusted system inventory/tenant authority**. Never use a client-declared deletion_authority_version to delete or resurrect a record. Evidence refs must resolve to **protected audits/receipts**, never arbitrary strings typed by an operator.
 
-## 28. PostgreSQL: mô hình dữ liệu đối soát an toàn
+## 28. PostgreSQL: safe reconciliation data model
 
-Ví dụ SQL dưới dùng **PostgreSQL** và chỉ lưu **safe metadata**, không lưu PII/secret thật. Các bảng mô phỏng **run, source→target identity map, expected-state snapshot, observed target state, lifecycle authority, findings và copy destinations**. Đây không phải production migration có thể chạy độc lập: cần population extraction/normalization adapters, database permissions, immutable audit, retention, partitioning, indexing và validation đã triển khai.
+The SQL example below uses **PostgreSQL** and stores **safe metadata only**, zero real PII/secrets. The tables model **runs, source->target identity maps, expected-state snapshots, observed target states, lifecycle authority, findings, and copy destinations**. This is not a standalone production migration: you still need population extraction/normalization adapters, database permissions, immutable audits, retention, partitioning, indexing, and validation implemented.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS migration_recon;
@@ -1169,21 +1169,21 @@ CREATE TABLE migration_recon.copy_dispositions (
 );
 ~~~
 
-### Schema chỉ phù hợp với 1:1 khi dùng unique target key
+### Schema suits 1:1 only when enforcing unique target keys
 
-Chỉ số **identity_map_one_to_one_target** không áp dụng máy móc cho **n:1 hợp nhất contacts**. Với n:1 được duyệt, phải có **mapping groups/merge evidence, group cardinality và source lineage**, đồng thời xử lý **consent/retention/tenant conflict**. Không bỏ index để mọi mapping tùy tiện; dùng đúng schema cho từng class transformation.
+**identity_map_one_to_one_target** must not be applied mechanically to **n:1 contact merges**. For approved n:1 merges, capture **mapping groups/merge evidence, group cardinality, and source lineage**, while resolving **consent/retention/tenant conflicts**. Do not drop indexes just to let arbitrary mappings slide through; fit the schema to each transformation class.
 
-### SQL constraints chưa đủ chứng minh logic
+### SQL constraints alone cannot prove logic
 
-**expected_entities** được tạo từ một expected-state builder có quyền dùng snapshot + current lifecycle policy; nếu builder sai, query có thể “pass” trên hai bảng cùng sai. **Observed target state** phải đến từ trusted extractor/PEP evidence, không do client tự khai. RLS/source identity, update ordering, row hash semantics, retention/hold, source-of-truth validation nằm ngoài định nghĩa bảng.
+**expected_entities** is populated by an expected-state builder authorized to combine snapshots + current lifecycle policies; if that builder is buggy, queries can "pass" across two equally flawed tables. **Observed target state** must originate from trusted extractors/PEP evidence, never client assertions. RLS/source identity, update ordering, row hash semantics, retention/holds, and source-of-truth validation live outside table DDL.
 
-### Không bỏ quên unknown
+### Never omit unknowns
 
-Nếu một target record không có identity map, phải ghi **UNEXPECTED_TARGET/UNKNOWN_IDENTITY**, không tự bỏ khỏi query bằng inner join. Nếu một expected record không có mapping approved, đó là **AMBIGUOUS/UNMAPPED**, chưa được tính MATCHED.
+If a target record lacks an identity map, record **UNEXPECTED_TARGET/UNKNOWN_IDENTITY** rather than letting an inner join silently drop it. If an expected record lacks an approved mapping, mark it **AMBIGUOUS/UNMAPPED**, never counting it MATCHED.
 
-## 29. PostgreSQL: đếm expected population, thiếu/thừa và duplicate
+## 29. PostgreSQL: counting expected population, missing/extra, and duplicates
 
-### 29.1. Expected/observed counts theo tenant và trạng thái
+### 29.1. Expected/observed counts per tenant and state
 
 ~~~sql
 SELECT
@@ -1206,7 +1206,7 @@ GROUP BY e.run_ref, e.verified_tenant_ref
 ORDER BY e.verified_tenant_ref;
 ~~~
 
-Một bảng target counts riêng:
+A separate target count query:
 
 ~~~sql
 SELECT
@@ -1226,11 +1226,11 @@ GROUP BY o.run_ref, o.verified_tenant_ref
 ORDER BY o.verified_tenant_ref;
 ~~~
 
-**Hai count cùng bằng 1.000 không chứng minh 1.000 entity giống nhau**. Sau counts phải chạy key-level matching/field/lifecycle/permission checks. Với target records partitioned by tenant, kiểm **tenant namespace from verified source**, không tin tenant_ref do một payload client nộp.
+**Two equal counts of 1,000 do not prove 1,000 identical entities.** Follow counts with key-level matching/field/lifecycle/permission checks. For target records partitioned by tenant, check **tenant namespace from verified source**, never trusting a tenant_ref submitted in a client payload.
 
-### 29.2. Tìm duplicate keys trong raw staging (minh họa)
+### 29.2. Finding duplicate keys in raw staging (illustrative)
 
-Nếu job extractor đã dedup trước khi ghi expected table PRIMARY KEY, duplicate có thể bị che. Cần quan sát duplicate từ **source feed/raw safe key staging** (mẫu tên bảng giả định):
+If an extractor job deduplicates before writing the expected table's PRIMARY KEY, duplicates may be masked. Inspect duplicates at the **source feed/raw safe key staging** layer (hypothetical sample table name):
 
 ~~~sql
 SELECT
@@ -1244,9 +1244,9 @@ GROUP BY verified_tenant_ref, source_system_ref, source_record_ref
 HAVING COUNT(*) > 1;
 ~~~
 
-**raw_feed_key_events** là **bảng minh họa bổ sung, không được tạo trong schema mục 28**. Production phải có separate safe ingest ledger và phân biệt **legitimate CDC updates/retries** với duplicate logical entity. Một ID xuất hiện 10 lần qua 10 versions không phải 10 duplicate customers.
+**raw_feed_key_events** is an **illustrative supplementary table not created in the Section 28 schema**. Production needs a separate safe ingest ledger distinguishing **legitimate CDC updates/retries** from duplicate logical entities. One ID appearing 10 times across 10 versions is not 10 duplicate customers.
 
-### 29.3. Kiểm ID mapping trùng target giữa các source khi hợp đồng 1:1
+### 29.3. Checking colliding target ID mappings across sources under a 1:1 contract
 
 ~~~sql
 SELECT
@@ -1261,7 +1261,7 @@ GROUP BY run_ref, verified_tenant_ref, target_record_ref
 HAVING COUNT(*) > 1;
 ~~~
 
-Nếu unique index 1:1 mục 28 hoạt động, query sẽ không trả duplicates vì DB đã reject inserts; đó là **preventive constraint**, không chứng minh không có unmatched source events. Mọi reject cần được ghi vào safe DLQ/findings ledger; **không tự tính rejected as matched**.
+When the 1:1 unique index from Section 28 is enforced, this query returns no duplicates because the DB rejects invalid inserts; that is a **preventive constraint**, not proof that zero unmatched source events occurred. Route every rejection into a safe DLQ/findings ledger; **never count rejections as matched**.
 
 ### 29.4. Unmapped expected eligible records
 
@@ -1281,11 +1281,11 @@ WHERE e.run_ref = :approved_run_ref
   AND m.source_record_ref IS NULL;
 ~~~
 
-Đây có thể là **missing mapping**, không nhất thiết target data missing. Tránh tự repair bằng cách tạo target record mới nếu target đã có một instance khác chưa liên kết, vì sẽ tạo duplicate. Triage matching trước khi insert.
+This could indicate a **missing mapping**, not necessarily missing target data. Avoid auto-repairing by inserting a new target record if an unlinked target instance already exists, which would introduce a duplicate. Triage matching before inserting.
 
-## 30. SQL: FULL OUTER JOIN đối soát khóa và trạng thái active
+## 30. SQL: FULL OUTER JOIN reconciling keys and active states
 
-Trên bảng **expected_entities** đã được builder xác minh và **observed_targets** trích xuất đúng snapshot, có thể dùng full outer join để tìm **missing, extra và state mismatch**. Chỉ định **tenant + target ID** trong điều kiện join; không join customer ID đơn lẻ.
+Across **expected_entities** verified by the builder and **observed_targets** extracted at the right snapshot, a full outer join locates **missing, extra, and state mismatches**. Specify **tenant + target ID** in join conditions; never join on customer ID alone.
 
 ~~~sql
 WITH expected AS (
@@ -1358,23 +1358,23 @@ FROM paired
 ORDER BY tenant_ref, target_record_ref;
 ~~~
 
-### Những thứ query không bắt được tự nó
+### What the query does not catch on its own
 
-- **Unmapped expected row:** expected_target_record_ref NULL đã bị loại khỏi CTE, phải dùng query unmapped mục 29.
-- **Wrong tenant source→target identity:** một target có thể chứa nội dung của tenant B nhưng metadata ghi A; phải so trusted identity lineage và test source/target authorization.
-- **Semantic corruption:** cùng tier không bảo đảm content đúng; so typed expected transforms.
-- **Purpose/retention/deletion:** cần query kiểm riêng với authoritative ledger.
-- **Copy/backup:** primary observed_targets không bao phủ derived artifacts.
+- **Unmapped expected rows:** null `expected_target_record_ref` rows were excluded from the CTE; use the unmapped query in Section 29.
+- **Wrong-tenant source->target identity:** a target row could hold tenant B's payload while labeled tenant A in metadata; verify trusted identity lineage and run source/target authorization tests.
+- **Semantic corruption:** matching tiers do not ensure accurate content; compare typed expected transforms.
+- **Purpose/retention/deletion:** requires separate queries against the authoritative ledger.
+- **Copies/backups:** primary observed_targets does not cover derived artifacts.
 
-**FULL OUTER JOIN không phải chứng chỉ kiểm toán.** Nếu dữ liệu snapshot/identity map sai hoặc source extraction thiếu, query có thể báo MATCHED trên tập sai. Ghi coverage trước khi cho phép kết luận.
+**FULL OUTER JOIN is not an audit certificate.** If snapshot/identity-map inputs are wrong or source extraction missed shards, the query can report MATCHED over the wrong set. Record coverage before allowing conclusions.
 
-### Kết quả khác nil phải có owner
+### Non-nil findings require an owner
 
-Không nên bỏ kết quả **REVIEW_EXPECTED_LIFECYCLE** khỏi dashboard; nó cần quyết định rõ đối với **held restricted, deleted but intentionally absent, quarantine, unsupported**. Bản ghi source-only đã được xóa có thể là **expected absence** chứ không phải missing; phải có bằng chứng.
+Do not filter **REVIEW_EXPECTED_LIFECYCLE** off dashboards; it demands explicit resolution for **held restricted, deleted yet intentionally absent, quarantined, and unsupported** items. A source-only deleted record may be an **expected absence** rather than missing, backed by evidence.
 
-## 31. SQL: chống resurrection, so version và policy fields
+## 31. SQL: anti-resurrection, version comparisons, and policy fields
 
-### 31.1. Bản ghi bị yêu cầu xóa nhưng vẫn ACTIVE
+### 31.1. Records required deleted yet still ACTIVE
 
 ~~~sql
 SELECT
@@ -1399,9 +1399,9 @@ WHERE e.run_ref = :approved_run_ref
   AND o.observed_state = 'ACTIVE';
 ~~~
 
-Kết quả là **policy lifecycle mismatch**, bất kể applied_source_version cao hay thấp; version giúp phân tích **stale replay** nhưng không thay quyền xóa hiện hành. Nếu **RESTRICTED_HOLD**, cần kiểm **restricted evidence store và không dùng cho unrelated purposes**, không đối xử như DELETE_REQUIRED.
+The result is a **policy lifecycle mismatch**, regardless of whether applied_source_version is higher or lower; versions help diagnose **stale replay** without overriding current deletion authority. Under **RESTRICTED_HOLD**, verify **restricted evidence storage and zero unrelated use**, rather than treating it as DELETE_REQUIRED.
 
-### 31.2. Target thấp version hơn authoritative deletion
+### 31.2. Target version behind authoritative deletion
 
 ~~~sql
 SELECT
@@ -1426,9 +1426,9 @@ WHERE e.run_ref = :approved_run_ref
   );
 ~~~
 
-**Version comparison chỉ hợp lệ nếu source update sequence và deletion version nằm trong cùng miền ordering hoặc có approved mapping.** Nếu deletion service dùng own monotonically increasing sequence khác CDC LSN, so trực tiếp hai số là sai; phải kiểm **causal relation/acknowledged tombstone ledger** bằng source-specific logic.
+**Version comparison is valid only when source update sequence and deletion version share the same ordering domain or have an approved mapping.** If the deletion service uses its own monotonically increasing sequence distinct from CDC LSN, comparing numbers directly is invalid; evaluate **causal relations/acknowledged tombstone ledgers** with source-specific logic.
 
-### 31.3. Label mismatch là điều kiện cần nhưng không đủ
+### 31.3. Label mismatch is necessary but not sufficient
 
 ~~~sql
 SELECT
@@ -1446,9 +1446,9 @@ WHERE e.run_ref = :approved_run_ref
   AND e.expected_tier IS DISTINCT FROM o.observed_tier;
 ~~~
 
-Muốn biết **underclassification** cần **versioned tier rank mapping**, không so thứ tự lexical của string; category labels và recipient controls phải đánh giá riêng. Target gắn Confidential giống source nhưng public ACL vẫn là **policy violation**.
+Detecting **underclassification** requires a **versioned tier rank mapping**, not lexical string ordering; category labels and recipient controls must also be evaluated separately. A target labeled Confidential like source but behind a public ACL remains a **policy violation**.
 
-### 31.4. Schema field allowlist trên approved target
+### 31.4. Schema field allowlist on approved targets
 
 ~~~sql
 WITH allowed(column_name) AS (
@@ -1469,13 +1469,13 @@ WHERE c.table_schema = 'reporting'
   AND a.column_name IS NULL;
 ~~~
 
-Query này **chỉ kiểm column names của schema ví dụ**, không xác minh business semantics, JSON nested fields, free text, view expansions, permissions, logs hoặc downstream recipients. Các system columns được dùng để kiểm soát vận hành có thể phải được allowlist riêng theo hợp đồng. Data minimization cần test **payload thực và purpose-to-field mapping**.
+This query **checks only the example schema's column names**; it does not verify business semantics, nested JSON fields, free text, view expansions, permissions, logs, or downstream recipients. System columns used for operational control may require explicit allowlisting per contract. Data minimization requires testing **actual payloads and purpose-to-field mappings**.
 
-## 32. Java/Spring Boot: orchestration đối soát không lộ dữ liệu
+## 32. Java/Spring Boot: leak-free reconciliation orchestration
 
-Một service đánh giá reconciliation có thể lấy **verified run context**, đọc **safe comparable identity/field metadata**, tạo findings và chuyển cho gate/repair owner. **Không** nhận arbitrary source system URL, tenant_ref hay raw SQL từ client rồi cấp quyền query toàn database.
+A reconciliation service can take a **verified run context**, read **safe comparable identity/field metadata**, emit findings, and route them to gate/repair owners. **Never** accept arbitrary source system URLs, tenant_refs, or raw SQL from clients and grant full-database query access.
 
-### Kiểu dữ liệu minh họa
+### Illustrative data types
 
 ~~~java
 package com.example.reconciliation;
@@ -1524,7 +1524,7 @@ public record SafeReconciliationFinding(
 ) {}
 ~~~
 
-### Service minh họa
+### Illustrative service
 
 ~~~java
 package com.example.reconciliation;
@@ -1592,23 +1592,23 @@ public class RecordReconciliationService {
 }
 ~~~
 
-### Code chưa triển khai một hệ đối soát thực
+### Code does not yet implement a live reconciliation system
 
-Các class **TrustedMigrationRunRegistry, ReconciliationSnapshotReader, CurrentDataPolicyAuthority, BoundedSafeComparisonEngine, ReconciliationFindingsLedger, MigrationCutoverGate, TrustedMigrationOperator, VerifiedMigrationRun, ReconciliationDecision** là abstractions. Phải triển khai **authenticated service identities, source/target extraction, durable watermarks, bounded paging, idempotency, protected compare, approval/SoD, access policy, monitoring, failure semantics, metrics và performance**.
+**TrustedMigrationRunRegistry, ReconciliationSnapshotReader, CurrentDataPolicyAuthority, BoundedSafeComparisonEngine, ReconciliationFindingsLedger, MigrationCutoverGate, TrustedMigrationOperator, VerifiedMigrationRun, and ReconciliationDecision** are abstractions. Production requires implementing **authenticated service identities, source/target extraction, durable watermarks, bounded paging, idempotency, protected comparisons, approvals/SoD, access policies, monitoring, failure semantics, metrics, and performance**.
 
-### Không load tất cả records vào List ở production
+### Never load all records into a List in production
 
-Ví dụ dùng List để dễ đọc, nhưng với 100 triệu rows phải dùng **streaming/paged scans per partition, checkpointed progress, bounded memory, backpressure và per-tenant quotas**; tránh full sensitive objects trong memory hoặc debug logs. Không dùng exception generic để in raw mismatch payload khi có lỗi.
+The example uses `List` for readability, whereas 100 million rows require **per-partition streaming/paged scans, checkpointed progress, bounded memory, backpressure, and per-tenant quotas** while keeping full sensitive objects out of memory and debug logs. Never let generic exceptions print raw mismatch payloads upon failure.
 
-### Full coverage không thể suy từ số items đọc được
+### Full coverage cannot be inferred from read item counts
 
-Nếu snapshots.readSafeComparableItems chỉ trả 10/20 shards, vòng lặp vẫn chạy thành công. Gate cần **independent expected inventory/partition counts, source and target watermarks, unsupported formats, missing data authorities và copy coverage**. Do đó method **evaluateRecordedCoverageAndAllHardGates** không được dựa duy nhất vào số findings.
+If `snapshots.readSafeComparableItems` returns only 10/20 shards, the loop still completes cleanly. The gate requires **independent expected inventory/partition counts, source and target watermarks, unsupported formats, missing data authorities, and copy coverage**. Therefore `evaluateRecordedCoverageAndAllHardGates` must never depend solely on finding counts.
 
-## 33. Java/Spring Boot: apply CDC event an toàn với deletion guard
+## 33. Java/Spring Boot: safely applying CDC events with deletion guards
 
-Reconciliation sau migration phụ thuộc data plane giữ đúng **source ordering và current lifecycle authority**. Dưới đây là abstraction minh họa cho event apply; cần có transaction/event store và adapters cụ thể.
+Post-migration reconciliation relies on the data plane preserving **source ordering and current lifecycle authority**. Below is an illustrative abstraction for event apply; real implementations need concrete transactions/event stores and adapters.
 
-### CDC event metadata không chứa raw values trong generic logs
+### CDC event metadata keeps raw values out of general logs
 
 ~~~java
 package com.example.reconciliation;
@@ -1697,41 +1697,41 @@ public class SafeMigrationCdcApplyService {
 }
 ~~~
 
-### Những giới hạn quan trọng
+### Critical limitations
 
-Trong một triển khai thật, **lifecycle.authority và applied ledger** có thể nằm ở hệ khác transaction target. Không thể cam kết atomic end-to-end bằng method name; phải thiết kế **transactional outbox, idempotent consumer, replay-safe tombstone precedence, monotonic authority versions, quarantine on unknown, crash recovery và compare-after-apply**. Nếu source DELETE hoặc policy restriction tới sau khi payload đã phát cho recipient, cần **copy lifecycle/incident handling**, không chỉ sửa primary target.
+In real deployments, **lifecycle.authority and applied ledger** may live outside target's database transaction. End-to-end atomicity cannot be promised by method names alone; design **transactional outbox, idempotent consumers, replay-safe tombstone precedence, monotonic authority versions, quarantine on unknown, crash recovery, and compare-after-apply**. If a source DELETE or policy restriction arrives after payload delivery to a recipient, perform **copy lifecycle/incident handling**, not only updating the primary target.
 
-### Không coi eventType là quyền xóa
+### Never treat eventType alone as deletion authority
 
-Event DELETE từ client chưa xác thực không đủ. Connector phải xác minh **signed/authenticated source identity, tenant record mapping, delete/hold authority và event ordering**. Không xóa bản ghi của tenant khác chỉ vì payload chứa target key trùng. Nếu không xác minh được, chuyển **REVIEW_REQUIRED/QUARANTINED**, log safe metadata.
+A DELETE event from an unauthenticated client is insufficient. Connectors must verify **signed/authenticated source identity, tenant record mapping, delete/hold authority, and event ordering**. Never delete another tenant's record just because a payload contains a colliding target key. Whenever unverifiable, route to **REVIEW_REQUIRED/QUARANTINED** and log safe metadata.
 
-## 34. Reconciliation dashboard, operations và runbook
+## 34. Reconciliation dashboard, operations, and runbook
 
-Dashboard phải trả lời **số bản ghi nào đã được xác minh, ở phạm vi nào, tại watermark nào, còn rủi ro nào và ai xử lý**. Không sử dụng traffic-light green duy nhất cho tất cả.
+Dashboards must answer **which records are verified, in what scope, at which watermark, what risks remain, and who owns them**. Never use a single global green traffic light.
 
-### Bố cục theo người dùng
+### Audience-specific views
 
-| Người xem | Điều cần biết | Tránh hiển thị |
+| Viewer | What they need to see | What to avoid displaying |
 | --- | --- | --- |
-| **Migration lead/SRE** | Throughput, shards, offsets, retries, DLQ, lag, cutover blockers. | Raw PII, secrets, full customer bodies. |
-| **Data owner** | Eligible/missing/extra identities, field semantic issues, impacted business flows. | Tenant khác ngoài scope. |
-| **Security/privacy** | Wrong tenant, Restricted underclassification, unauthorized sharing, deletion resurrection. | General unrestricted sample exports. |
-| **Lifecycle owner** | Expired/held/deleted targets, copy disposition and restore guards. | Unnecessary content details. |
-| **Audit/risk** | Contract versions, evidence, sign-offs, open limitations. | Trực tiếp thay đổi data/PEP không thuộc quyền. |
-| **Executive decision maker** | Cutover readiness, major gaps, residual risk/owner. | Individual-level customer listing. |
+| **Migration lead/SRE** | Throughput, shards, offsets, retries, DLQs, lag, cutover blockers. | Raw PII, secrets, full customer bodies. |
+| **Data owner** | Eligible/missing/extra identities, semantic field issues, impacted business flows. | Out-of-scope tenants. |
+| **Security/privacy** | Wrong tenants, Restricted underclassification, unauthorized sharing, deletion resurrections. | Broad unrestricted sample exports. |
+| **Lifecycle owner** | Expired/held/deleted targets, copy disposition, and restore guards. | Unnecessary content details. |
+| **Audit/risk** | Contract versions, evidence, sign-offs, open limitations. | Direct unauthorized mutations of data/PEP. |
+| **Executive decision maker** | Cutover readiness, major gaps, residual risk/owner. | Individual-level customer listings. |
 
-### Dữ liệu trên dashboard
+### Dashboard contents
 
 1. **Run header:** run_ref, source/target snapshots, entity/tenant scope, contract/policy versions.
-2. **Completeness:** expected vs extracted records, inspected partitions, unsupported assets, CDC per-shard watermark.
+2. **Completeness:** expected vs extracted records, inspected partitions, unsupported assets, per-shard CDC watermarks.
 3. **Identity:** matched logical entities, missing/unexpected/duplicate/ambiguous mappings.
-4. **Semantics:** fields compared, expected transforms, content mismatches and schema drift.
-5. **Security:** classification errors, tenant ACL tests, purpose-field violations and sensitive unknowns.
+4. **Semantics:** fields compared, expected transforms, content mismatches, schema drift.
+5. **Security:** classification errors, tenant ACL tests, purpose-field violations, sensitive unknowns.
 6. **Lifecycle:** deletion/hold/retention mismatches, resurrected records, pending copies/backup states.
-7. **Operational:** lag, DLQ failures, replayed events, repair backlog, verification SLA.
-8. **Decision:** hard blockers, tolerated differences with authority, next owner/action, cutover gate.
+7. **Operational:** lag, DLQ failures, replayed events, repair backlog, verification SLAs.
+8. **Decision:** hard blockers, tolerated discrepancies with authority, next owners/actions, cutover gate.
 
-### Runbook cho phát hiện sai lệch
+### Runbook when discrepancies appear
 
 ~~~text
 RECONCILIATION_ALERT
@@ -1746,115 +1746,115 @@ RECONCILIATION_ALERT
  -> Decide cutover or keep blocked with known gaps
 ~~~
 
-### Khi nào chuyển thành incident
+### When to escalate into an incident
 
-Nếu phát hiện **unauthorized cross-tenant read, Restricted file public access, active secret in logs, deletion resurrection accessible to recipients hoặc unapproved vendor transfer**, kích hoạt incident/security/privacy review theo quy trình. Mismatch là dấu hiệu; **actual exposure** cần evidence về access/delivery/copy. Không biến mọi row-count variance thành confirmed data breach; cũng không bỏ qua một mismatched record nghiêm trọng chỉ vì tỷ lệ tổng nhỏ.
+If you observe **unauthorized cross-tenant reads, public access to Restricted files, active secrets in logs, resurrected deletions accessible to recipients, or unapproved vendor transfers**, trigger incident/security/privacy review per procedure. Mismatches are signals; **actual exposure** requires access/delivery/copy evidence. Never turn every row-count variance into a confirmed breach—nor dismiss one severe mismatched record simply because the overall rate is small.
 
-## 35. Chiến lược kiểm thử: từ unit transform tới system cutover
+## 35. Testing strategy: from unit transforms to system cutover
 
-| Tầng | Mục tiêu | Ví dụ |
+| Layer | Goal | Examples |
 | --- | --- | --- |
-| **Unit** | Normalize, eligibility, field mapping, tier ordering. | Unicode, NULL, decimals, field drops. |
-| **Property/invariant** | Tenant mapping unique, stale event không overwrite. | Generated keys/sequence races. |
-| **Integration** | Source extractor→target writer, CDC, transaction/retry. | Duplicate events, crash and DLQ. |
-| **Policy/authorization** | Tenant/record/field/purpose/recipient enforcement. | Actor tenant A denies tenant B. |
+| **Unit** | Normalization, eligibility, field mapping, tier ordering. | Unicode, NULLs, decimals, field drops. |
+| **Property/invariant** | Unique tenant mapping; stale events never overwrite. | Generated keys/sequence races. |
+| **Integration** | Source extractor->target writer, CDC, transactions/retries. | Duplicate events, crashes, DLQs. |
+| **Policy/authorization** | Tenant/record/field/purpose/recipient enforcement. | Tenant A actor denied tenant B. |
 | **Lifecycle** | Tombstones, retention, holds, copy expiry/restore. | Delete before delayed backfill. |
-| **Security/negative** | No sensitive logging/unapproved egress/side effects. | Malicious payload, unknown field, public ACL. |
+| **Security/negative** | No sensitive logs/unapproved egress/side effects. | Malicious payloads, unknown fields, public ACLs. |
 | **Performance/resilience** | Backpressure, pagination, rate limits, large partitions. | 100M-row synthetic scale benchmark. |
-| **Rehearsal** | Staged cutover/rollback with evidence and signoffs. | Shadow read and rollback restores. |
-| **Independent audit** | Check coverage and completeness of comparator. | Missing shard/collector outage simulation. |
+| **Rehearsal** | Staged cutover/rollback with evidence and signoffs. | Shadow reads and rollback restores. |
+| **Independent audit** | Verify comparator coverage and completeness. | Missing shard/collector outage simulations. |
 
 ### Synthetic vs production evidence
 
-Phần lớn transform/matching/replay tests có thể dùng **synthetic data**. Production reconciliation cần truy cập protected source/target để chứng minh thực tế trong approved scope; chỉ xuất **safe metrics/fingerprints/evidence refs**, tránh tạo bản dump PII thứ ba. Với dữ liệu high impact, dùng **restricted comparator service** và human escalation theo authority.
+Most transform/matching/replay tests can use **synthetic data**. Production reconciliation requires accessing protected source/target within approved scope to prove reality; emit only **safe metrics/fingerprints/evidence refs**, avoiding creating a third PII dump. For high-impact data, use a **restricted comparator service** with authorized human escalation.
 
-### Không có “one test covers everything”
+### No single test covers everything
 
-Một query FULL OUTER JOIN không kiểm authorization; một E2E happy path không chứng minh hard failures; test tombstone không chứng minh vendor backup erasure. Xây **risk-based test coverage matrix** và ghi **NOT_TESTED/UNSUPPORTED** khi không thể thực hiện.
+A FULL OUTER JOIN query does not verify authorization; an E2E happy path does not prove hard-failure handling; tombstone tests do not prove vendor backup erasure. Build a **risk-based test coverage matrix** and report **NOT_TESTED/UNSUPPORTED** wherever execution is infeasible.
 
-## 36. Ma trận kiểm thử Record reconciliation
+## 36. Record reconciliation test matrix
 
-Mỗi test cần nêu **source/target snapshot, policy version, expected state, known coverage, repair owner và protected evidence**. Không dùng live production credentials, real customer data hoặc external PII transfers để tạo fixtures. Khi test DENY, cần kiểm **absence of unauthorized data reads/exports/queue/side effects**, không chỉ một HTTP error.
+Every test must specify **source/target snapshots, policy versions, expected state, known coverage, repair owner, and protected evidence**. Never use live production credentials, real customer data, or external PII transfers to build fixtures. When testing DENY, verify **absence of unauthorized data reads/exports/queues/side effects**, not merely an HTTP error.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Group | Scenario | Expected result |
 | --- | --- | --- |
-| **Empty source legitimately** | Tenant đã đóng, no eligible records. | NOT_APPLICABLE/zero expected with verified inventory, not NO_DATA. |
-| **Empty source due failure** | Extractor không kết nối được, read 0 rows. | COVERAGE_GAP, không 100% parity. |
-| **Equal counts wrong IDs** | Source và target 1.000 rows nhưng target keys của 20 records khác. | Key-level mismatch, cutover not passed. |
-| **Missing target** | Eligible source key không tồn tại target sau aligned W. | MISSING_TARGET with owner/repair. |
-| **Extra target** | Target chứa một record ngoài eligible manifest. | UNEXPECTED_TARGET, lifecycle/tenant review. |
-| **Expected omission** | DOB deliberately dropped by approved contract. | EXPECTED_EXCLUSION, no missing-field false alarm. |
-| **Unapproved DOB** | Target analytics chứa DOB field. | Minimization violation; no PASS. |
-| **1:n split** | Ticket tạo ticket/note/attachment child objects. | Correct expected cardinality and parent links. |
-| **n:1 approved merge** | Two same-tenant approved duplicate contacts merge. | Versioned lineage; consent/retention still correct. |
-| **n:1 cross-tenant** | Same name/ID across A/B proposed merge. | Reject; no cross-tenant identity linkage. |
-| **Duplicate CDC delivery** | Same event redelivered after timeout. | Idempotent apply; no duplicate entity or egress. |
-| **Duplicate key feed** | Two different source entities map to same target UUID. | Mapping uniqueness/ambiguity raised. |
-| **Reused email** | Two different people share or reuse email over time. | No automatic merge based on email. |
-| **Fuzzy high confidence** | Similar name/DOB but no stable identity. | Human review, no broad auto-merge. |
-| **Missing identity map** | Source record has no approved target ID. | UNMAPPED/AMBIGUOUS, not silently counted matched. |
-| **Overlapping object ID** | tenant A and B both use customer_id=42. | Composite namespace prevents cross-tenant join. |
-| **Wrong target tenant metadata** | Target row appears in tenant A, content originated tenant B. | Independent lineage and authorization test flags violation. |
-| **Source snapshot changes** | Source updates during long extraction. | Consistent snapshot/CDC boundary, no invalid raw parity. |
-| **CDC lag** | Target at W=100 but source at W=120. | CDC_PENDING, no final missing conclusion. |
-| **CDC shard gap** | One partition disconnected. | WATERMARK_GAP, block cutover. |
-| **Out-of-order UPDATE** | Version 12 arrives after version 15. | Stale event cannot replace current state. |
-| **DELETE then stale INSERT** | Tombstone v11 then snapshot v10. | No resurrection, negative query pass. |
-| **Delete lost in CDC** | Source delete not captured. | Independent lifecycle ledger flags active target. |
-| **Hold before deletion** | Valid hold for restricted evidence subset. | Controlled preservation and limited purpose. |
+| **Legitimately empty source** | Tenant closed; zero eligible records. | NOT_APPLICABLE/zero expected with verified inventory, not NO_DATA. |
+| **Empty source due failure** | Extractor cannot connect; reads 0 rows. | COVERAGE_GAP, never 100% parity. |
+| **Equal counts, wrong IDs** | Source and target have 1,000 rows, yet 20 target keys differ. | Key-level mismatch; cutover fails. |
+| **Missing target** | Eligible source key absent at target post-aligned W. | MISSING_TARGET with owner/repair. |
+| **Extra target** | Target holds a record outside eligible manifest. | UNEXPECTED_TARGET; lifecycle/tenant review. |
+| **Expected omission** | DOB deliberately dropped per approved contract. | EXPECTED_EXCLUSION; no false missing-field alarm. |
+| **Unapproved DOB** | Target analytics holds DOB column. | Minimization violation; cannot PASS. |
+| **1:n split** | Ticket produces ticket/note/attachment child objects. | Accurate expected cardinality and parent links. |
+| **n:1 approved merge** | Two same-tenant approved duplicate contacts merge. | Versioned lineage; consent/retention stay accurate. |
+| **n:1 cross-tenant** | Same name/ID across A/B proposed for merge. | Reject; zero cross-tenant identity linkage. |
+| **Duplicate CDC delivery** | Same event redelivered after timeout. | Idempotent apply; no duplicate entities or egress. |
+| **Duplicate key feed** | Two distinct source entities map to same target UUID. | Mapping uniqueness/ambiguity flagged. |
+| **Reused email** | Two distinct people share or reuse an email over time. | Never auto-merge solely on email. |
+| **High-confidence fuzzy** | Similar name/DOB without stable identity. | Human review; no broad auto-merge. |
+| **Missing identity map** | Source record lacks an approved target ID. | UNMAPPED/AMBIGUOUS; not silently counted matched. |
+| **Overlapping object IDs** | Tenant A and B both use customer_id=42. | Composite namespace blocks cross-tenant join. |
+| **Wrong target tenant metadata** | Target row sits in tenant A while content came from tenant B. | Independent lineage and authorization tests flag breach. |
+| **Source snapshot changes** | Source mutates during long extraction. | Consistent snapshot/CDC boundary; no raw parity errors. |
+| **CDC lag** | Target at W=100 while source at W=120. | CDC_PENDING; no premature permanent missing status. |
+| **CDC shard gap** | One partition disconnected. | WATERMARK_GAP; block cutover. |
+| **Out-of-order UPDATE** | Version 12 arrives after version 15. | Stale event cannot overwrite current state. |
+| **DELETE then stale INSERT** | Tombstone v11 followed by snapshot v10. | Zero resurrection; negative query passes. |
+| **Delete lost in CDC** | Source delete missed by CDC. | Independent lifecycle ledger flags active target. |
+| **Hold before deletion** | Valid hold on restricted evidence subset. | Controlled preservation and limited purpose. |
 | **Hold released** | Hold ends and retention expired. | Recomputed deletion/cleanup state. |
-| **Different version domains** | CDC LSN compared to deletion ledger ordinal. | No invalid numeric ordering; mapping/review required. |
-| **Restore old backup** | Snapshot contains deleted customer or old public ACL. | Apply current deletion/authorization before serving. |
-| **NULL vs blank** | Source NULL, target empty string. | Contract-specific match/mismatch. |
-| **Decimal precision** | Source 100.01, target float 100.009999. | Typed decimal consistency, no silent rounding. |
-| **Timezone DST** | Local timestamps cross DST transition. | UTC/offset semantics and event ordering correct. |
-| **Leading zero ID** | Account reference 00123 transformed 123. | Preserve identity/significant string data. |
-| **Unicode equivalence** | Composed/decomposed names and mixed scripts. | Normalize only approved semantics, preserve correct values. |
-| **JSON key order** | Identical object keys in different order. | Canonical compare, no false mismatch. |
-| **JSON new nested field** | Source adds unapproved sensitive property. | Schema drift and unknown-field deny. |
-| **Array order** | Semantically ordered vs unordered nested items. | Contract-specific normalization. |
-| **Redacted output** | Target should omit original sensitive string. | Verify residual content, no raw source spill. |
-| **Black-box masking** | Source shows black rectangle but PDF text layer contains PII. | Content inspection flags unresolved sensitive data. |
-| **Document label lost** | CSV loses Confidential marker. | Egress/policy propagation test fails. |
-| **Label downgrade** | Restricted source maps Internal target. | Critical classification mismatch gate. |
-| **Same label different policy** | Both say Confidential but tenant ACL public. | Effective policy/recipient check fails. |
-| **Unknown label** | Scanner cannot read encrypted archive. | UNSUPPORTED/REVIEW_REQUIRED, not Public. |
-| **Source read access** | Migration account has broad superuser role. | Least-privilege workload review and revocation. |
-| **Target public ACL** | Object bucket default accessible anonymous. | Hard deny/contain, no cutover. |
-| **Wrong recipient** | Output sent to unapproved SaaS region. | Policy mismatch, copy/incident review. |
-| **Allowed schema but raw logs** | Transform logs entire source JSON. | Privacy guard rejects raw telemetry. |
-| **Temp staging linger** | Migration bucket not deleted after approved TTL. | Over-retention finding and cleanup. |
-| **CI artifact leak** | Debug fixture contains real customer values. | Nonprod data classification/lifecycle incident candidate. |
-| **AI derived index** | Embedding/search index can retrieve sensitive note. | Independent derived content/permission/copy review. |
-| **Vendor delete accepted** | HTTP 202 but backup retention unknown. | PARTIAL, not physically erased. |
-| **Copy inventory gap** | Known export destination absent from manifest. | Coverage gap, owner escalation. |
-| **Only sampled compare** | 100 sample items all correct but population millions. | Report sample scope, not perfect full parity. |
-| **Wrong comparison key** | Join source and target only on raw phone. | Privacy/identity error, cross-tenant risk. |
-| **HMAC reused across datasets** | Same token maps individuals across purposes. | Linkability risk, scoped key/corpus review. |
-| **HMAC key mismatch** | Source/target use different key versions. | Controlled comparison unavailable, not DATA_MISMATCH automatically. |
-| **Hash collides/format drift** | Digest equal or different from canonicalization bug. | Independent typed checks and contract version. |
-| **Metric denominator zero** | No scanned shards but zero mismatches. | NO_DATA/COVERAGE_GAP rather than green. |
-| **Repair old state** | Operator copies expired raw row to fix missing. | Deny stale repair, current authority wins. |
-| **Repair transaction crash** | Record updated but audit/outbox not committed. | Idempotent recovery and reconciliation. |
-| **Partial bulk failure** | Some partitions applied, some retried. | Partition-specific status, no global success. |
-| **Cutover with critical error** | 99.99% parity but one Restricted public object. | Block/contain despite aggregate score. |
-| **Rollback after deletion** | Switching back to source recovers deleted record. | Independent deletion ledger prevents resurrection. |
-| **Decommission source** | Legacy DB remains accessible after cutover. | Restrict/decommission per retention and hold. |
-| **Audit-of-audit** | Reconciliation analyst bulk exports sensitive evidence. | Restricted role/case access and trace. |
-| **Controller false source ref** | Client submits tenant/source in comparison request. | Trusted identity verification, not client trust. |
-| **Confirmed bug no exposure** | Wrong label but egress blocked before delivery. | Policy finding; no invented confirmed leak. |
-| **Incident gap** | Vendor lacks recipient download logs. | Potential/unknown outcome and owner. |
-| **Late correction** | Independent reviewer updates identity map after cutover. | Versioned finding/re-reconcile and impact. |
+| **Different version domains** | CDC LSN compared directly against deletion ledger ordinal. | Block invalid numeric comparison; require mapping/review. |
+| **Restore old backup** | Snapshot holds deleted customer or old public ACL. | Apply current deletion/authorization before serving. |
+| **NULL vs blank** | Source NULL vs target empty string. | Contract-defined match/mismatch. |
+| **Decimal precision** | Source 100.01 vs target float 100.009999. | Typed decimal consistency; no silent rounding. |
+| **Timezone DST** | Local timestamps cross DST transitions. | Accurate UTC/offset semantics and event order. |
+| **Leading zero IDs** | Account ref 00123 converted to 123. | Preserve identity/meaningful string digits. |
+| **Unicode equivalence** | Composed/decomposed names and mixed scripts. | Normalize approved semantics only; preserve accuracy. |
+| **JSON key ordering** | Identical object keys in different order. | Canonical comparison; no false mismatch. |
+| **JSON new nested field** | Source adds unapproved sensitive property. | Schema drift and unknown-field denial. |
+| **Array ordering** | Semantically ordered vs unordered nested lists. | Contract-specific normalization. |
+| **Redacted output** | Target must strip original sensitive string. | Check residual content; zero raw source spill. |
+| **Black-box masking** | Visual black box over PDF while text layer still leaks PII. | Content inspection flags unresolved sensitive text. |
+| **Document label lost** | CSV drops Confidential marker. | Egress/policy propagation test fails. |
+| **Label downgrade** | Restricted source maps to Internal target. | Critical classification mismatch gate. |
+| **Same label, different policy** | Both say Confidential, yet tenant ACL is public. | Effective policy/recipient check fails. |
+| **Unknown label** | Scanner cannot inspect encrypted archive. | UNSUPPORTED/REVIEW_REQUIRED, never Public. |
+| **Broad source read access** | Migration account holds superuser role. | Least-privilege workload review and revocation. |
+| **Target public ACL** | Object bucket accessible anonymously by default. | Hard deny/contain; no cutover. |
+| **Wrong recipient** | Output delivered to unapproved SaaS region. | Policy mismatch; copy/incident review. |
+| **Allowed schema with raw logs** | Transform logs full source JSON. | Privacy guard rejects raw telemetry. |
+| **Temp staging lingers** | Migration bucket kept past approved TTL. | Over-retention finding and cleanup. |
+| **CI artifact leak** | Debug fixture contains real customer values. | Candidate nonprod data classification/lifecycle incident. |
+| **AI derived index** | Embedding/search index retrieves sensitive notes. | Independent derived content/permission/copy review. |
+| **Vendor delete accepted** | HTTP 202 while backup retention stays unknown. | PARTIAL, not physically erased. |
+| **Copy inventory gap** | Known export sink omitted from manifest. | Coverage gap; owner escalation. |
+| **Sampled-only comparison** | 100 sample items match out of millions. | Report sample scope only, not full parity. |
+| **Wrong comparison key** | Joining source and target solely on raw phone. | Privacy/identity error; cross-tenant risk. |
+| **HMAC reused across datasets** | Same token tracks individuals across purposes. | Linkability risk; scoped key/corpus review. |
+| **HMAC key mismatch** | Source and target use different key versions. | Controlled comparison unavailable, not automatic DATA_MISMATCH. |
+| **Hash collision/format drift** | Digests match or differ from canonicalization bug. | Independent typed checks and contract versioning. |
+| **Metric denominator zero** | Zero shards scanned and zero mismatches. | NO_DATA/COVERAGE_GAP rather than green. |
+| **Repair with stale state** | Operator copies expired raw row to fix missing record. | Deny stale repair; current authority wins. |
+| **Repair transaction crash** | Record updated without committing audit/outbox. | Idempotent recovery and reconciliation. |
+| **Partial bulk failure** | Some partitions apply while others retry. | Per-partition status; no global success. |
+| **Cutover with critical error** | 99.99% parity alongside one public Restricted object. | Block/contain regardless of aggregate score. |
+| **Rollback post-deletion** | Failing back to source restores deleted records. | Independent deletion ledger prevents resurrection. |
+| **Source decommission** | Legacy DB stays accessible post-cutover. | Restrict/decommission per retention and holds. |
+| **Audit-of-audit** | Reconciliation analyst bulk-exports sensitive evidence. | Role/case-restricted access and audit trace. |
+| **Controller spoofed source ref** | Client submits tenant/source in comparison request. | Trusted identity verification, never trust client. |
+| **Confirmed bug, zero exposure** | Wrong label with egress blocked prior to delivery. | Policy finding; do not invent confirmed leakage. |
+| **Incident visibility gap** | Vendor lacks recipient download logs. | Potential/unknown outcome with named owner. |
+| **Late correction** | Independent reviewer updates identity map post-cutover. | Versioned finding/re-reconciliation and impact check. |
 
-### Test source–target và test security phải bổ sung nhau
+### Source-target tests and security tests complement one another
 
-Một **row count test** không thay **wrong-tenant test**; **hash equality** không thay **retention/deletion test**. Đặc biệt cần thử những chênh lệch **không nên repair bằng INSERT**, chẳng hạn deleted record, intentionally omitted field hoặc unsupported encrypted file.
+A **row count test** never replaces a **wrong-tenant test**; **hash equality** never replaces **retention/deletion tests**. Specifically test discrepancies that **must not be repaired by INSERT**, such as deleted records, intentionally omitted fields, or unsupported encrypted files.
 
-### Không dùng KPI pass để tắt detection
+### Never use KPI pass rates to disable detection
 
-Nếu team tăng tỷ lệ parity bằng cách **bỏ UNKNOWN records, gỡ security label checks hoặc exclude khó xử lý**, test suite phải fail **coverage integrity**. Kiểm cả **expected source partitions, sample selection, policy versions và audit completeness**.
+If a team boosts parity percentages by **dropping UNKNOWN records, turning off security label checks, or excluding hard cases**, the test suite must fail **coverage integrity**. Audit **expected source partitions, sample selection, policy versions, and audit completeness**.
 
-## 37. Gherkin: acceptance criteria cho Record reconciliation
+## 37. Gherkin: acceptance criteria for Record reconciliation
 
 ~~~gherkin
 Feature: Security-aware source-to-target record reconciliation
@@ -2038,24 +2038,24 @@ Feature: Security-aware source-to-target record reconciliation
     And the finding closes only with supported evidence and no critical gaps
 ~~~
 
-**Các Gherkin scenarios là tiêu chí nghiệm thu mẫu, không phải tests đã chạy.** Mỗi scenario cần **synthetic fixtures, trusted source identity, tenant boundaries, snapshot/CDC policy versions, expected safe outcomes, side-effect checks và protected evidence**. Những nguồn không có cách đo được phải báo **NOT_TESTED/UNKNOWN** thay vì PASS.
+**Gherkin scenarios are sample acceptance criteria, not executed tests.** Each scenario requires **synthetic fixtures, trusted source identities, tenant boundaries, snapshot/CDC policy versions, expected safe outcomes, side-effect checks, and protected evidence**. Sources lacking measurement capability must report **NOT_TESTED/UNKNOWN** instead of PASS.
 
-## 38. Tình huống xuyên suốt: migration CRM đa tenant và record bị hồi sinh
+## 38. End-to-end scenario: multi-tenant CRM migration with a resurrected record
 
-### 38.1. Hệ thống trước migration
+### 38.1. System before migration
 
-Một nền tảng e-commerce có:
+An e-commerce platform operates:
 
-- **Customer Registry** lưu customer_ref, tenant_ref, contact details, delivery address và marketing preferences.
-- **Order Service** lưu order amounts/status/fulfillment metadata.
-- **Support Ticket Service** lưu free text và attachments có thể chứa PII.
-- **Data Catalog** ghi tier/category/owner/retention.
-- **Deletion/Subject Rights Service** ghi tombstone và quyết định retention/hold.
-- **DLP, API Gateway, IAM và KMS** bảo vệ hành động truy cập/chia sẻ.
-- **CRM SaaS Processor A** và analytics reporting warehouse nhận subsets theo purpose.
-- **Search Index B, Cache C, Backup D và Diagnostic Log E** là các bản sao cần kiểm.
+- **Customer Registry** storing customer_ref, tenant_ref, contact details, delivery addresses, and marketing preferences.
+- **Order Service** storing order amounts/status/fulfillment metadata.
+- **Support Ticket Service** storing free text and attachments potentially containing PII.
+- **Data Catalog** recording tier/category/owner/retention.
+- **Deletion/Subject Rights Service** recording tombstones and retention/hold decisions.
+- **DLP, API Gateway, IAM, and KMS** protecting access and sharing actions.
+- **CRM SaaS Processor A** and analytics reporting warehouse receiving purpose-scoped subsets.
+- **Search Index B, Cache C, Backup D, and Diagnostic Log E** as copies needing verification.
 
-Mục đích migration là chuyển từ **legacy customer table** sang **customer service mới**, đồng thời **không chuyển DOB, loại notes không còn cần, token hóa contact route, giữ tenant isolation và propagate deletion**.
+The migration aims to move from the **legacy customer table** to the **new customer service**, while **omitting DOB, stripping unneeded notes, tokenizing contact routes, preserving tenant isolation, and propagating deletions**.
 
 ### 38.2. Migration contract
 
@@ -2087,21 +2087,21 @@ cutover_gates:
   all_shards_caught_up_to_agreed_watermark
 ~~~
 
-Một lần cutover yêu cầu đối soát **logical customers**, không so số hàng nguồn với tất cả child objects trong target. Source snapshot S nằm ở commit boundary 1.000, CDC stream cần apply đến 1.800.
+A cutover requires reconciling **logical customers**, rather than comparing source rows against all child objects in target. Source snapshot S sits at commit boundary 1,000, and the CDC stream must apply through 1,800.
 
-### 38.3. Số liệu synthetic ban đầu
+### 38.3. Initial synthetic numbers
 
-| Hạng mục | Số lượng | Ý nghĩa |
+| Item | Count | Meaning |
 | --- | ---: | --- |
-| Discovered source logical records | 12.000 | Kiểm kê tại scope/snapshot, gồm records cần loại. |
-| Intentionally excluded per policy | 2.000 | Expired, deleted, unapproved purpose/tenant. |
-| Expected active eligible | 10.000 | Population phải có target representation. |
-| Matched expected logical entities | 9.950 | Identity/expected status matched theo comparator. |
-| Missing expected | 50 | Cần triage: CDC lag hay truly missing. |
-| Unexpected active target | 8 | 8 records không nên active; sau review xác nhận resurrected. |
-| Duplicate target logical identities | 3 | Retry/mapping error chưa xử lý. |
-| Observed cross-tenant mapping confirmed | 0 | Không chứng minh vùng unknown an toàn. |
-| Vendor backup destinations unverified | 2 | Open copy verification gap. |
+| Discovered source logical records | 12,000 | Inventoried at scope/snapshot, including records slated for exclusion. |
+| Intentionally excluded per policy | 2,000 | Expired, deleted, unapproved purpose/tenant. |
+| Expected active eligible | 10,000 | Population that must have target representation. |
+| Matched expected logical entities | 9,950 | Identity/expected status matched per comparator. |
+| Missing expected | 50 | Needs triage: CDC lag vs truly missing. |
+| Unexpected active target | 8 | 8 records should not be active; review confirms resurrected. |
+| Duplicate target logical identities | 3 | Unresolved retry/mapping errors. |
+| Observed cross-tenant mappings confirmed | 0 | Does not prove unknown areas are safe. |
+| Unverified vendor backup destinations | 2 | Open copy verification gaps. |
 
 ~~~text
 eligible_source = 12000 - 2000 = 10000
@@ -2111,9 +2111,9 @@ cutover = BLOCKED
 blocking_reason = 8 confirmed resurrected + 3 duplicates under review
 ~~~
 
-**Số liệu chỉ là ví dụ**, không phải benchmark hoặc tình trạng thật. Cần xác định 50 missing có phải **CDC chưa bắt kịp W** hay lỗi thực, và liệu 3 duplicates đã ảnh hưởng recipient/copies chưa.
+**Figures are illustrative only**, not benchmarks or live status. You must verify whether the 50 missing items represent **CDC catching up to W** or genuine errors, and whether the 3 duplicates impacted recipients/copies.
 
-### 38.4. Timeline lỗi điển hình
+### 38.4. Typical failure timeline
 
 ~~~text
 T0  Snapshot S captures customer C as ACTIVE at source version 10
@@ -2127,9 +2127,9 @@ T7  Repair applies current tombstone, checks search/cache/vendor copies
 T8  Independent re-reconciliation must verify no ACTIVE resurrection
 ~~~
 
-Lỗi không thể được giải quyết bằng **“so source snapshot và target tại T0 rồi thấy giống”** vì T0 không phản ánh **quyết định xóa ở T1**.
+The flaw cannot be caught by **"comparing source snapshot and target at T0 and seeing equality"** because T0 does not reflect **the T1 deletion decision**.
 
-### 38.5. Quy trình điều tra có quyền
+### 38.5. Authorized investigation flow
 
 ~~~mermaid
 sequenceDiagram
@@ -2151,41 +2151,41 @@ sequenceDiagram
     REC->>REC: Independent recheck and cutover gate
 ~~~
 
-### 38.6. Một mismatch về classification cùng lúc
+### 38.6. Concurrent classification mismatch
 
-Trong target, một column legacy_internal_note được đổi tên thành notes. Migration rule gán **Internal** dựa tên trường, nhưng sample conclusive phát hiện **SECRET category** trong một số values và source policy yêu cầu Restricted. Nếu target copy đã được gửi tới Helpdesk A, xử lý hai đường:
+In target, a column legacy_internal_note was renamed to notes. The migration rule assigned **Internal** by field name, yet conclusive sampling uncovered **SECRET categories** in some values and source policy mandated Restricted. If the target copy was already sent to Helpdesk A, pursue two tracks:
 
-1. **Classification/control finding:** sửa label, field projection, DLP, PEP và regression.
-2. **Observed/potential copy impact:** tra transfer logs, recipient, indexing, access, retention/deletion theo evidence; không tự gọi mọi note đã leak nếu chỉ phát hiện label error.
+1. **Classification/control finding:** fix labels, field projections, DLP, PEPs, and regression tests.
+2. **Observed/potential copy impact:** trace transfer logs, recipients, indexing, access, and retention/deletion per evidence; never assert every note leaked when only a labeling flaw is confirmed.
 
-Mục tiêu lâu dài là **drop free-text note khỏi target không có purpose**, không chỉ gắn Restricted cho trường không cần thu thập.
+The long-term goal is **dropping free-text notes from targets without an approved purpose**, not merely labeling unneeded fields Restricted.
 
-### 38.7. Repair có mục tiêu, không chạy blanket reimport
+### 38.7. Targeted repair, never blanket re-import
 
-1. **Pause unsafe backfill** và kiểm version comparison logic.
-2. **Contain eight resurrected records**, restrict ACL/target reads.
-3. Đối chiếu current **deletion/hold authority**, tránh xóa hợp lệ evidence under hold ngoài scope.
-4. **Idempotent replay tombstones** với current source ordering/version guard.
-5. Review 3 duplicate mappings; **không auto-merge** khi identity evidence thiếu.
-6. Reconcile 50 missing theo partition watermarks; chỉ repair truly missing eligible.
-7. Remove unapproved target fields, sửa **source-side extraction projection** để không tạo copies mới.
-8. Correct classification/recipient controls và validate **search/cache/vendor/backups**.
-9. Re-run **key/content/policy/lifecycle tests** trên aligned watermark.
-10. Ghi **owner, evidence refs, unknown backups, risk treatment và signoff** trước go/no-go.
+1. **Pause unsafe backfills** and inspect version comparison logic.
+2. **Contain the eight resurrected records** and restrict ACLs/target reads.
+3. Reconcile against current **deletion/hold authority**, avoiding deleting valid out-of-scope held evidence.
+4. **Idempotently replay tombstones** with current source ordering/version guards.
+5. Review the 3 duplicate mappings; **never auto-merge** when identity evidence is lacking.
+6. Reconcile the 50 missing items by partition watermark; repair only genuinely missing eligible items.
+7. Remove unapproved target fields and fix **source-side extraction projections** to prevent new copies.
+8. Fix classification/recipient controls and validate **search/caches/vendors/backups**.
+9. Re-run **key/content/policy/lifecycle tests** at the aligned watermark.
+10. Record **owner, evidence refs, unknown backups, risk treatment, and signoffs** prior to go/no-go.
 
-### 38.8. Câu kết luận cho lãnh đạo
+### 38.8. Executive summary statement
 
-Một báo cáo đáng tin:
+A trustworthy report:
 
-> “Trong scope 10.000 logical customers đủ điều kiện, 9.950 đã match ở mốc đang đánh giá. Đã xác nhận 8 customer records cần xóa nhưng bị phục hồi bởi snapshot cũ, cùng 3 duplicate identities cần xét lại. Cutover bị chặn; nhóm đã cô lập target, sửa replay guard và đang đối soát search/cache/vendor copies. Hai backup destinations chưa có evidence đầy đủ và được ghi riêng là UNKNOWN. Không thể kết luận migration hoàn toàn an toàn từ tỷ lệ 99,5%.”
+> "Within the scope of 10,000 eligible logical customers, 9,950 matched at the evaluated checkpoint. We confirmed 8 customer records marked for deletion were resurrected by an old snapshot, alongside 3 duplicate identities needing review. Cutover is blocked; the team isolated target, fixed replay guards, and is reconciling search/cache/vendor copies. Two backup destinations lack sufficient evidence and are recorded separately as UNKNOWN. Overall migration safety cannot be concluded from the 99.5% parity rate."
 
-Không đưa raw customer details vào báo cáo điều hành. Sau re-run thành công, vẫn phải **theo dõi post-cutover, decommission source và retention/copy lifecycle**.
+Do not place raw customer details inside executive reports. Even after a successful re-run, **post-cutover monitoring, source decommission, and retention/copy lifecycle** remain mandatory.
 
-## 39. Bài tập thực hành: reconcile hồ sơ HR và dữ liệu giao dịch
+## 39. Hands-on exercise: reconciling HR and transactional records
 
-### 39.1. Đề bài
+### 39.1. Problem statement
 
-Một tổ chức di chuyển từ hệ monolith sang **employee service, payroll SaaS, customer-order service, customer support SaaS và data warehouse**. Nguồn có:
+An organization migrates from a monolith to an **employee service, payroll SaaS, customer-order service, customer support SaaS, and data warehouse**. Source contains:
 
 ~~~text
 employees:
@@ -2211,20 +2211,20 @@ audit:
   action_ref, event_time, protected_evidence_ref
 ~~~
 
-Các dữ liệu nguồn còn xuất hiện trong **CDC queue, search index, object storage, log platform, backups, legacy CI test snapshot và vendor SaaS diagnostics**. Chính sách phân loại: **Public, Internal, Confidential, Restricted**; data categories **CONTACT, FINANCIAL, AUTH_SECRET, SENSITIVE_FREE_TEXT, HR_PERSONNEL**. Migration cần **giảm field footprint, giữ business referential integrity, tenant isolation, retention và deletion rights**.
+Source data also appears in **CDC queues, search indexes, object storage, log platforms, backups, legacy CI test snapshots, and vendor SaaS diagnostics**. Classification levels: **Public, Internal, Confidential, Restricted**; data categories **CONTACT, FINANCIAL, AUTH_SECRET, SENSITIVE_FREE_TEXT, HR_PERSONNEL**. Migration must **shrink field footprints while preserving business referential integrity, tenant isolation, retention, and deletion rights**.
 
-### 39.2. Số liệu được cung cấp
+### 39.2. Provided figures
 
-| Phạm vi | Expected eligible | Matched verified | Missing | Unexpected extra | Ghi chú |
+| Scope | Expected eligible | Matched verified | Missing | Unexpected extra | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Customers | 24.000 | 23.920 | 80 | 6 | Hai extra là deleted tombstone replay. |
-| Orders | 80.000 | 79.700 | 300 | 0 | Một CDC shard chưa aligned W. |
-| Employees | 4.000 | 3.996 | 4 | 0 | Hai mismatches gồm payroll classification. |
-| Support tickets | 16.000 | 15.850 | 150 | 25 | Có 2 duplicate target identities. |
+| Customers | 24,000 | 23,920 | 80 | 6 | Two extras are deleted tombstone replays. |
+| Orders | 80,000 | 79,700 | 300 | 0 | One CDC shard not yet aligned at W. |
+| Employees | 4,000 | 3,996 | 4 | 0 | Two mismatches involve payroll classification. |
+| Support tickets | 16,000 | 15,850 | 150 | 25 | Includes 2 duplicate target identities. |
 
-**Các số liệu giả lập:** Missing = expected eligible − matched trong mỗi nhóm; vẫn cần loại mismatches với mixed identity state/CDC pending trước kết luận cuối cùng. Không trộn totals giữa **customers, orders, employees và ticket entities** rồi gọi là “one record parity rate” mà không nói unit.
+**Simulated metrics:** Missing = expected eligible − matched per group; still separate mismatches with mixed identity states/CDC pending before final conclusions. Never sum across **customers, orders, employees, and ticket entities** into "one record parity rate" without specifying units.
 
-### 39.3. Phép tính sơ bộ
+### 39.3. Preliminary calculations
 
 ~~~text
 customers_identity_match_rate =
@@ -2244,204 +2244,204 @@ confirmed_deleted_resurrection_count >= 2 (given)
 current_cutover = BLOCKED until critical gates pass
 ~~~
 
-Nếu một CDC shard orders còn lag, **300 missing** có thể gồm **CDC_PENDING**, không thể tự gọi “lost records”. Nếu employees có classification mismatch, chưa được tính overall semantic parity chỉ từ identity matched counts.
+If an orders CDC shard is still lagging, the **300 missing** may include **CDC_PENDING** and cannot automatically be labeled "lost records". If employees have classification mismatches, overall semantic parity cannot pass solely on matched identity counts.
 
-### 39.4. Yêu cầu triển khai
+### 39.4. Implementation tasks
 
-1. Lập **data inventory/source-of-truth map** cho identities, consent, purpose, classification và deletion.
-2. Xác định **logical entity keys** cho employees/customers/orders/tickets; nêu vì sao email/name không đủ.
-3. Thiết kế **source→target mapping** cho 1:1, split fields, audit references và possible n:1 duplicates.
-4. Viết **migration eligibility predicate**, liệt kê intentionally excluded expired/deleted fields.
-5. Định nghĩa **snapshot consistency và CDC per-shard watermark**; nêu cutover W.
-6. Thiết kế **field mapping contract** cho payment decimal/timezone, contact routing, sensitive note redaction.
-7. Phân loại **Public/Internal/Confidential/Restricted**, nêu risky underclassification paths.
-8. Xác định **purpose-to-field allowlist** cho payroll, support SaaS và analytics warehouse.
-9. Giải thích vì sao **full source-target row checksum** không phù hợp với target đã tokenized/dropped fields.
-10. Đề xuất **HMAC/scoped comparison** khi cần, phân tích dictionary/linkability risk.
-11. Thiết kế **expected-state manifest và safe observed-state collection**.
-12. Viết **SQL schema** runs, identity mapping, expected/observed, deletion, findings/copies.
-13. Viết **FULL OUTER JOIN** phát hiện missing/extra trên đúng tenant+target ref.
-14. Viết query **duplicate identity và missing mapping**, phân biệt legitimate CDC repeats.
-15. Viết **deletion/tombstone reconciliation** chặn backfill resurrection.
-16. Xây **label/purpose/field contract tests**, xem allowed schema khác content scan ra sao.
-17. Thiết kế **negative IAM/ABAC tests** cho employee/customer tenant cross-read.
-18. Xây **Spring Boot orchestration** với trusted run registry, bounded paging, safe ledger.
-19. Thiết kế **CDC idempotent apply** và chỉ ra transaction/outbox limitations.
-20. Đề xuất **rollback/restore anti-resurrection strategy** sau partial cutover.
-21. Lập **copy inventory** search/cache/CI/logs/vendor/backups và owner/expiry.
-22. Tính các identity match rates, ghi **expected population, unknown coverage và limitations**.
-23. Phân loại **blocking vs tolerated variances** theo risk/authority, không chỉ count threshold.
-24. Tạo **YAML contract và JSON run manifest/finding** không chứa raw PII/secret.
-25. Lập **matrix >=25 security/data test cases** có synthetic fixtures, expected negative side effects.
-26. Viết ít nhất **10 Gherkin scenarios** về wrong tenant, stale delete, unknown field, restore, DLP label.
-27. Thiết kế **cutover review process/RACI** giữa data owner, platform, security/privacy, business.
-28. Mô tả **repair plan cho 2 resurrected customers** và 2 duplicate tickets mà không tạo thêm copies.
-29. Xác định **source decommission plan** với retention/deletion/holds.
-30. Viết báo cáo **known unknowns**: CDC lag, vendor backup visibility, derived AI contents, unsupported formats.
+1. Build a **data inventory/source-of-truth map** for identities, consent, purposes, classification, and deletion.
+2. Define **logical entity keys** for employees/customers/orders/tickets; explain why email/name alone are insufficient.
+3. Design **source->target mappings** covering 1:1, split fields, audit references, and possible n:1 duplicates.
+4. Write a **migration eligibility predicate**, listing intentionally excluded expired/deleted fields.
+5. Define **snapshot consistency and per-shard CDC watermarks**; state cutover W.
+6. Design a **field mapping contract** for payment decimals/timezones, contact routing, and sensitive note redaction.
+7. Assign **Public/Internal/Confidential/Restricted**, highlighting risky underclassification paths.
+8. Define **purpose-to-field allowlists** for payroll, support SaaS, and analytics warehouse.
+9. Explain why **full source-target row checksums** do not fit targets with tokenized/dropped fields.
+10. Propose **HMAC/scoped comparison** where needed, analyzing dictionary/linkability risks.
+11. Design an **expected-state manifest and safe observed-state collection**.
+12. Write the **SQL schema** for runs, identity mapping, expected/observed states, deletion, findings, and copies.
+13. Write a **FULL OUTER JOIN** detecting missing/extra rows using proper tenant+target refs.
+14. Write queries for **duplicate identities and missing mappings**, distinguishing legitimate CDC repeats.
+15. Write **deletion/tombstone reconciliation** blocking backfill resurrection.
+16. Build **label/purpose/field contract tests**, showing how schema allowlists differ from content scans.
+17. Design **negative IAM/ABAC tests** for employee/customer cross-tenant reads.
+18. Implement **Spring Boot orchestration** with trusted run registries, bounded paging, and safe ledgers.
+19. Design **CDC idempotent apply** and call out transaction/outbox limitations.
+20. Propose a **rollback/restore anti-resurrection strategy** after partial cutover.
+21. Build a **copy inventory** across search/caches/CI/logs/vendors/backups with owners/expiries.
+22. Compute identity match rates, documenting **expected populations, unknown coverage, and limitations**.
+23. Separate **blocking vs tolerated variances** by risk/authority, not count thresholds alone.
+24. Produce a **YAML contract and JSON run manifest/finding** free of raw PII/secrets.
+25. Build a **matrix of >=25 security/data test cases** with synthetic fixtures and expected negative side effects.
+26. Write at least **10 Gherkin scenarios** covering wrong tenants, stale deletes, unknown fields, restores, and DLP labels.
+27. Design a **cutover review process/RACI** across data owner, platform, security/privacy, and business.
+28. Describe a **repair plan for 2 resurrected customers** and 2 duplicate tickets without creating extra copies.
+29. Define a **source decommission plan** incorporating retention/deletion/holds.
+30. Write a **known unknowns report**: CDC lag, vendor backup visibility, derived AI contents, unsupported formats.
 
-### 39.5. Tiêu chí chấm
+### 39.5. Grading criteria
 
-| Tiêu chí | Mức đạt |
+| Criterion | Passing bar |
 | --- | --- |
-| **Entity/accountability correctness** | Đúng source-of-truth, tenant namespace, key mapping và version. |
-| **Data minimization** | Target không chứa unapproved fields; transforms có tests. |
-| **Lifecycle protection** | Tombstone/hold/expiry và copy restore không gây resurrection. |
-| **Reconciliation semantics** | Đúng numerator/denominator, expected exclusions, CDC states. |
-| **Security assurance** | Access/label/DLP/recipient tests và hard gates. |
-| **Operational quality** | Idempotency, repair evidence, rollback, SRE/cutover readiness. |
-| **Privacy of QA** | Safe metadata, controlled comparator, no raw customer dumps. |
-| **Honest conclusions** | PARTIAL/UNKNOWN nơi thiếu evidence; không suy full erasure. |
+| **Entity/accountability correctness** | Accurate source-of-truth, tenant namespaces, key mappings, and versions. |
+| **Data minimization** | Target contains zero unapproved fields; transforms have tests. |
+| **Lifecycle protection** | Tombstones/holds/expiries and copy restores cause zero resurrections. |
+| **Reconciliation semantics** | Accurate numerators/denominators, expected exclusions, and CDC states. |
+| **Security assurance** | Access/label/DLP/recipient tests and hard gates enforced. |
+| **Operational quality** | Idempotency, repair evidence, rollback, and SRE/cutover readiness. |
+| **QA privacy** | Safe metadata, controlled comparators, zero raw customer dumps. |
+| **Honest conclusions** | PARTIAL/UNKNOWN where evidence is lacking; never infer full erasure. |
 
-Bài nộp gồm **scope/contract + mapping/lineage diagram + metric dictionary + SQL queries + YAML/JSON + Java pseudocode + test/Gherkin + cutover/rollback checklist + incident and copy disposition report**. Không đạt nếu chỉ tính trung bình **99.x% parity** rồi chọn go-live trong khi có **confirmed resurrected customers** hoặc quyền tenant bị mở rộng.
+Deliverables include **scope/contract + mapping/lineage diagram + metric dictionary + SQL queries + YAML/JSON + Java pseudocode + tests/Gherkin + cutover/rollback checklist + incident and copy disposition report**. Submissions fail if they average **99.x% parity** to approve go-live while **confirmed resurrected customers** or widened tenant permissions remain.
 
-## 40. Anti-pattern khi đối soát bản ghi và migration
+## 40. Anti-patterns in record reconciliation and migration
 
-| Anti-pattern | Vì sao gây lỗi/rủi ro | Cách khắc phục |
+| Anti-pattern | Why it causes bugs/risk | How to fix |
 | --- | --- | --- |
-| **Row count bằng nhau nên migrate thành công.** | Identity, tenant, content và policy có thể sai. | Key/semantic/policy/lifecycle reconciliation. |
-| **COUNT(*) sau join nhiều child tables.** | Nhân rows trong 1:n relation. | Logical entity unit và expected cardinality. |
-| **Một source row phải luôn bằng một target row.** | Split/merge/field reduction là intentional. | Versioned transformation contract. |
-| **Mọi thiếu field đều là data loss.** | Field đã drop vì minimization. | Expected omission vs unexpected missing. |
-| **Mọi target extra đều là bug giống nhau.** | Có thể target-only metadata hợp lệ hoặc resurrected data nguy hiểm. | Target eligibility/policy classification. |
-| **Backfill tất cả source records.** | Copy expired, deleted, out-of-purpose data. | Eligibility before extraction. |
-| **Deleted source vẫn phải parity.** | Hồi sinh dữ liệu đáng xóa. | Tombstones/current deletion authority. |
-| **Cứ repair missing bằng INSERT.** | Lỗi khi record đã deleted hoặc mapping ambiguous. | Verify current authority and identity. |
-| **Chỉ dùng customer ID để join.** | IDs trùng giữa tenants/sources. | Verified composite identity namespace. |
-| **Dùng email/name làm định danh duy nhất.** | Dữ liệu đổi/reuse/similarity. | Stable key plus reviewed linkage. |
-| **Fuzzy match là đủ để merge.** | Ghép nhầm người/tenant. | Human review, evidence and no unsafe merge. |
-| **Hash hai rows giống là cùng cá nhân.** | Content duplicate không là identity. | Identity mapping and owner/tenant evidence. |
-| **SHA-256 email nghĩa là đã ẩn danh.** | Low entropy dictionary/reidentification. | Protected HMAC/token and limited access, risk review. |
-| **Reuse HMAC token across all purposes.** | Cross-context linkability. | Scope/domain separation and key governance. |
-| **Chỉ compare raw JSON strings.** | Key order/format khác dù semantically same. | Typed versioned canonicalization. |
-| **Normalize mọi string bằng trim/lower.** | Có thể mất dữ liệu có ý nghĩa. | Field-specific normalization contract. |
-| **Chuyển decimal sang float.** | Sai financial precision. | Exact decimal and currency semantics. |
-| **Bỏ leading zero vì ID là số.** | Wrong bank/account/customer identifiers. | Treat business identifiers as strings. |
-| **Source và target đọc khác thời điểm rồi so.** | False missing/extra do concurrent writes. | Consistent snapshot + CDC watermark. |
-| **Commit order = event timestamp.** | Clock skew và out-of-order retries. | Source causal/version ordering. |
-| **CDC offset tiến là đảm bảo không mất data.** | Missed partitions/schema events và silent errors. | Independent coverage/reconciliation. |
-| **Mọi source dùng một LSN global.** | Multi-shard không có total order. | Partition/vector watermarks. |
-| **DELETE không có tombstone lâu bền.** | Delayed INSERT resurrects. | Versioned deletion authority/replay guard. |
-| **So CDC LSN với deletion ordinal của hệ khác.** | Hai version namespaces không comparable. | Approved causal mapping and current authority. |
-| **Last-arrived event là newest.** | Reordered updates ghi đè dữ liệu mới. | Per-key commit sequence and idempotency. |
-| **Dual-write rồi luôn dùng last-write-wins.** | Consent/delete/retention conflict. | Defined authority and conflict review. |
-| **Retry tạo lại export/vendor notification.** | Tạo thêm copies ngoài dự kiến. | Idempotent action refs and side-effect reconciliation. |
-| **Bulk scan giữ toàn bộ rows trong RAM.** | Memory, leak qua crash dump. | Bounded paging/streaming and safe comparisons. |
-| **Tool đối soát in source/target diff raw.** | Shadow warehouse của PII/secrets. | Safe metadata/evidence refs and protected comparison. |
-| **Log JSON trên exception để debug.** | Secrets/PII ở general logs. | Redacted errors, no raw payload. |
-| **Một nhãn Confidential giữa hai hệ là đủ.** | Taxonomy versions/ACL khác. | Classification plus effective permission tests. |
-| **Mất label ở CSV nhưng data bytes vẫn đúng.** | Egress không biết sensitivity. | Sidecar label/recipient policy at export. |
-| **Pseudonymized nên Public.** | Residual reidentification/linkability. | Transform and recipient risk review. |
-| **Drop column nhưng vẫn copy full entity vào staging.** | Over-collection ở bước trung gian. | Source-side projection and staging lifecycle. |
-| **Schema allowlist chứng minh mọi JSON an toàn.** | Nested/free-text/hidden payload bị bỏ. | Content/format and derived output tests. |
-| **Một ACL role tên ReadOnly đã đủ.** | Read may include export/download. | Effective actions and tenant negative tests. |
-| **Migration ETL superuser dùng mãi sau cutover.** | Persistent privileged access. | JIT workload identity and revocation. |
-| **Một customer ở tenant khác không sao vì ID giống.** | Cross-tenant disclosure. | Strict identity namespace and hard gate. |
-| **99,99% pass cho phép một Restricted breach.** | Critical risk bị che trong average. | Zero-tolerance hard security conditions. |
-| **Chỉ monitor target primary DB.** | Search/cache/queue/vendor/backup copies ngoài scope. | Copy inventory and target-specific reconciliation. |
-| **Vendor DELETE accepted nghĩa tất cả erased.** | Backup/offline copies không được xác minh. | Per-copy evidence semantics and schedule. |
-| **Rollback là đảo dữ liệu như cũ.** | Hồi sinh deleted records, old permissions. | Current policy and deletion restore guard. |
-| **Source decommission chỉ cần tắt API.** | DB/backup còn searchable. | Lifecycle closure with owner/retention. |
-| **Legal hold là cho phép dùng data cho mọi mục đích.** | Hold purpose không cho analytics/sharing. | Restricted preservation and scope. |
-| **Hold trên một record thì giữ cả dataset.** | Over-retention. | Record/group scoped hold and review. |
-| **Tombstone ở target đủ để xóa vendor copy.** | External recipient có dữ liệu riêng. | Recipient-specific lifecycle and follow-up. |
-| **Zero mismatches trên 0 inspected.** | Collector/discovery outage. | Coverage/denominator health gates. |
-| **Chỉ lấy mẫu detector-positive.** | Missed sensitive content không được thấy. | Independent negatives/stratified review. |
-| **Không theo dõi unsupported formats.** | Blind spots trông như không có lỗi. | Explicit UNKNOWN/UNSUPPORTED and quarantine. |
-| **Coi sai lệch nhãn là confirmed breach.** | Label error chưa chắc data delivered. | Separate misclassification and exposure assessment. |
-| **Không mở incident khi wrong-tenant copy đã share.** | Bỏ qua actual confidentiality impact. | Contain, incident/recipient/copy review. |
-| **Repair thành công vì SQL UPDATE trả 1.** | Không chứng minh target/side effects đã đúng. | Independent re-reconciliation and evidence. |
-| **Cập nhật mapping table không audit.** | Không truy được root cause/rollback. | Versioned immutable map/revision. |
-| **Dashboard green trên một sample.** | Population unknown và biased selection. | Sample scope, coverage and confidence disclosure. |
-| **Giấu UNKNOWN để KPI parity cao.** | Tạo động lực bỏ records khó. | Unknown counts and cutover governance. |
-| **Cùng hash nên không cần authorization tests.** | Data bytes đúng nhưng public permissions. | PEP/ABAC and recipient negative tests. |
-| **Hết lag rồi khỏi chạy lại checks.** | Late repairs/new policy chưa verified. | Reconcile aligned final watermark and post-cutover. |
-| **Cutover gate tự bỏ legal/contract requirement.** | Không có authority. | Independent hard gates and reviewer signoff. |
+| **Equal row counts mean migration succeeded.** | Identity, tenant, content, and policy may still be wrong. | Key/semantic/policy/lifecycle reconciliation. |
+| **COUNT(*) after joining multiple child tables.** | Multiplies rows in 1:n relations. | Logical entity units and expected cardinality. |
+| **One source row must always equal one target row.** | Splits/merges/field reductions are intentional. | Versioned transformation contracts. |
+| **Every missing field is data loss.** | Fields dropped intentionally for minimization. | Expected omissions vs unexpected missing. |
+| **Every target extra is an identical bug.** | Could be valid target-only metadata or dangerous resurrected data. | Target eligibility/policy classification. |
+| **Backfilling all source records.** | Copies expired, deleted, and out-of-purpose data. | Eligibility checks prior to extraction. |
+| **Deleted source records still require parity.** | Resurrects data slated for erasure. | Tombstones/current deletion authority. |
+| **Always repairing missing rows via INSERT.** | Fails when records were deleted or mappings are ambiguous. | Verify current authority and identity. |
+| **Joining solely on customer ID.** | IDs collide across tenants/sources. | Verified composite identity namespaces. |
+| **Using email/name as sole identifier.** | Mutable, reused, or colliding across people. | Stable keys plus reviewed linkage. |
+| **A fuzzy match suffices for merging.** | Merges the wrong individuals/tenants. | Human review, evidence, and zero unsafe merges. |
+| **Same row hash means the same person.** | Content duplication is not identity. | Identity mapping and owner/tenant evidence. |
+| **SHA-256 of email means anonymous.** | Low entropy vulnerable to dictionary/re-identification. | Protected HMAC/tokens with restricted access and risk review. |
+| **Reusing one HMAC token across all purposes.** | Cross-context linkability. | Scope/domain separation and key governance. |
+| **Comparing raw JSON strings only.** | Key ordering/formatting differs despite semantic equivalence. | Typed versioned canonicalization. |
+| **Normalizing every string via trim/lower.** | Can destroy meaningful data. | Field-specific normalization contracts. |
+| **Converting decimals to floats.** | Breaks financial precision. | Exact decimal and currency semantics. |
+| **Dropping leading zeros because ID is numeric.** | Corrupts bank/account/customer identifiers. | Treat business identifiers as strings. |
+| **Reading source and target at different times to compare.** | False missing/extra from concurrent writes. | Consistent snapshots + CDC watermarks. |
+| **Commit order = event timestamp.** | Clock skew and out-of-order retries break ordering. | Source causal/version ordering. |
+| **Advancing CDC offsets guarantee zero data loss.** | Missed partitions/schema events and silent failures. | Independent coverage/reconciliation checks. |
+| **Assuming one global LSN across all sources.** | Multi-shard setups lack total order. | Partition/vector watermarks. |
+| **DELETE without durable tombstones.** | Delayed INSERTs resurrect data. | Versioned deletion authority/replay guards. |
+| **Comparing CDC LSN against another system's deletion ordinal.** | Two version namespaces are incomparable. | Approved causal mappings and current authority. |
+| **Last-arrived event is always newest.** | Reordered updates overwrite newer state. | Per-key commit sequences and idempotency. |
+| **Dual-writes always resolved with last-write-wins.** | Corrupts consent/deletion/retention conflicts. | Defined authority and conflict review. |
+| **Retries re-trigger exports/vendor notifications.** | Spawns unintended duplicate copies. | Idempotent action refs and side-effect reconciliation. |
+| **Bulk scans holding all rows in RAM.** | Memory pressure and leaks through crash dumps. | Bounded paging/streaming and safe comparisons. |
+| **Reconciliation tools printing raw source/target diffs.** | Creates a shadow warehouse of PII/secrets. | Safe metadata/evidence refs and protected comparisons. |
+| **Logging full JSON on exceptions for debugging.** | Leaks secrets/PII into general logs. | Redacted errors; zero raw payloads. |
+| **Matching Confidential text label across two systems suffices.** | Taxonomy versions/ACLs differ. | Classification plus effective permission tests. |
+| **Label lost in CSV while data bytes match.** | Egress lacks sensitivity context. | Sidecar labels/recipient policies on export. |
+| **Pseudonymized equals Public.** | Residual re-identification/linkability risks. | Transformation and recipient risk reviews. |
+| **Dropping columns after copying full entities to staging.** | Over-collection in intermediate storage. | Source-side projections and staging lifecycles. |
+| **Schema allowlist proves all JSON is safe.** | Misses nested/free-text/hidden payloads. | Content/format and derived output tests. |
+| **An ACL role named ReadOnly suffices.** | Read may include export/download rights. | Effective actions and tenant negative tests. |
+| **Keeping migration ETL superusers alive post-cutover.** | Persistent over-privileged access. | JIT workload identities and revocation. |
+| **A customer in another tenant is fine since IDs match.** | Cross-tenant disclosure. | Strict identity namespaces and hard gates. |
+| **99.99% pass allows one Restricted breach.** | Critical risk hidden behind averages. | Zero-tolerance hard security conditions. |
+| **Monitoring only the target primary DB.** | Search/caches/queues/vendors/backups stay unmonitored. | Copy inventory and target-specific reconciliation. |
+| **Vendor DELETE accepted means all erased.** | Backups/offline copies remain unverified. | Per-copy evidence semantics and schedules. |
+| **Rollback means reverting data back as before.** | Resurrects deleted records and old permissions. | Current policy and deletion restore guards. |
+| **Decommissioning source means turning off APIs.** | DBs/backups stay searchable. | Lifecycle closure with owners/retention. |
+| **Legal hold authorizes using data for everything.** | Hold purpose never allows analytics/sharing. | Restricted preservation and strict scope. |
+| **Hold on one record freezes the entire dataset.** | Causes over-retention. | Record/group-scoped holds and reviews. |
+| **Target tombstone suffices to delete vendor copies.** | External recipients retain their own copies. | Recipient-specific lifecycles and follow-ups. |
+| **Zero mismatches over 0 inspected.** | Collector/discovery outage. | Coverage/denominator health gates. |
+| **Sampling only detector-positive items.** | Missed sensitive content goes unseen. | Independent negative/stratified reviews. |
+| **Ignoring unsupported formats.** | Blind spots masquerade as zero errors. | Explicit UNKNOWN/UNSUPPORTED and quarantine. |
+| **Treating label mismatch as a confirmed breach.** | Label errors do not prove data left boundaries. | Separate misclassification from exposure assessment. |
+| **Skipping incidents after sharing wrong-tenant copies.** | Ignores actual confidentiality harm. | Containment and incident/recipient/copy reviews. |
+| **Repair succeeded because SQL UPDATE returned 1.** | Does not prove target/side effects are accurate. | Independent re-reconciliation and evidence. |
+| **Updating mapping tables without audits.** | Destroys root-cause/rollback traceability. | Versioned immutable maps/revisions. |
+| **Green dashboards over one biased sample.** | Unknown population and selection bias. | Disclose sample scope, coverage, and confidence. |
+| **Hiding UNKNOWN to inflate parity KPIs.** | Incentivizes skipping difficult records. | Explicit unknown counts and cutover governance. |
+| **Matching hashes eliminate need for authorization tests.** | Bytes match while permissions stay public. | PEP/ABAC and recipient negative tests. |
+| **Lag hit zero so checks never need re-running.** | Late repairs/policy updates remain unverified. | Reconcile at aligned final watermarks and post-cutover. |
+| **Cutover gates unilaterally waiving legal/contract rules.** | Lacks proper authority. | Independent hard gates and reviewer signoffs. |
 
-## 41. Checklist triển khai và nghiệm thu Record reconciliation
+## 41. Record reconciliation implementation and acceptance checklist
 
-### A. Inventory, scope và expected contract
+### A. Inventory, scope, and expected contract
 
-1. **Đã xác định logical entity, source/target, tenant boundaries và purpose chưa?**
-2. **Có current authority cho classification, consent/purpose, retention, deletion và holds không?**
-3. **Có source inventory, expected partitions, owners, data categories và copy graph chưa?**
-4. **Có migration contract version với approved field transformations/omissions không?**
-5. **Có eligibility rule loại records đã deleted/expired/out-of-scope trước copy không?**
-6. **Có target-only metadata được duyệt riêng, không coi mọi extra là bug không?**
-7. **Có identity mapping theo verified source+tenant+entity+stable key không?**
-8. **Có policy cho 1:1, 1:n, n:1 và ambiguous merges không?**
-9. **Có schema/label/retention/purpose policy versions và effective dates không?**
-10. **Có approved recipient/region/account scope cho external flows không?**
+1. **Have logical entities, source/target, tenant boundaries, and purpose been defined?**
+2. **Are current authorities established for classification, consent/purpose, retention, deletion, and holds?**
+3. **Do source inventories, expected partitions, owners, data categories, and copy graphs exist?**
+4. **Is there a versioned migration contract with approved field transformations/omissions?**
+5. **Do eligibility rules exclude deleted/expired/out-of-scope records prior to copying?**
+6. **Is target-only metadata separately approved rather than labeling all extras as bugs?**
+7. **Does identity mapping enforce verified source+tenant+entity+stable keys?**
+8. **Are policies defined for 1:1, 1:n, n:1, and ambiguous merges?**
+9. **Are schema/label/retention/purpose policy versions and effective dates tracked?**
+10. **Are approved recipient/region/account scopes defined for external flows?**
 
-### B. Consistency, keys và comparisons
+### B. Consistency, keys, and comparisons
 
-11. **Có repeatable snapshot hoặc extraction boundary đáng tin không?**
-12. **Có source CDC offsets/commit order cho từng shard và target applied watermarks không?**
-13. **Có test snapshot/CDC overlap, duplicate delivery, out-of-order updates không?**
-14. **Có consistent comparison window, source/target run IDs và evidence không?**
-15. **Có audit of missing/extra/duplicate/unmapped, không chỉ count parity không?**
-16. **Có key mapping uniqueness và human review cho fuzzy matches không?**
-17. **Có typed semantic normalization (decimal, UTC, NULL, Unicode, JSON) không?**
-18. **Có contract riêng cho tokenized/redacted fields thay raw byte comparison không?**
-19. **Có hash/HMAC key governance, versioning và low-entropy/linkability review không?**
-20. **Có marker EXPECTED_EXCLUSION cho dropped fields, expired/deleted records không?**
-21. **Có negative test same ID across tenants và wrong-target-owner không?**
+11. **Are repeatable snapshots or trustworthy extraction boundaries established?**
+12. **Are per-shard source CDC offsets/commit orders and target applied watermarks tracked?**
+13. **Have snapshot/CDC overlaps, duplicate deliveries, and out-of-order updates been tested?**
+14. **Are comparison windows consistent, with source/target run IDs and evidence?**
+15. **Are missing/extra/duplicate/unmapped items audited rather than relying on count parity alone?**
+16. **Are key mapping uniqueness and human reviews for fuzzy matches enforced?**
+17. **Is typed semantic normalization (decimals, UTC, NULLs, Unicode, JSON) in place?**
+18. **Are tokenized/redacted fields verified under bespoke contracts instead of raw byte comparisons?**
+19. **Are hash/HMAC key governance, versioning, and low-entropy/linkability risks reviewed?**
+20. **Are dropped fields and expired/deleted records marked EXPECTED_EXCLUSION?**
+21. **Have negative tests run for colliding IDs across tenants and wrong target owners?**
 
-### C. Data protection và lifecycle
+### C. Data protection and lifecycle
 
-22. **Có phân loại nhạy cảm đúng taxonomy trên source/target và derived copies không?**
-23. **Có gate không hạ Restricted/active secret label tùy tiện không?**
-24. **Có source-side field projection, không SELECT * rồi drop ở client không?**
-25. **Có purpose-to-field contract test cho target schema/payload/nested data không?**
-26. **Có kiểm target IAM/ABAC/RLS, decryption, sharing và DLP/egress không?**
-27. **Có verified deletion authority và tombstone ordering chống resurrection không?**
-28. **Có test hold/release, retention schedule và access restrictions không?**
-29. **Có anti-restore guard áp current deletion/permission trước serving không?**
-30. **Có copy inventory cho staging, queues, cache, index, log, CI artifacts, backups, vendor không?**
-31. **Có per-copy retention/expiry/deletion outcome với owner và evidence không?**
-32. **Có đánh dấu UNKNOWN nếu vendor/offline physical copies không xác minh được không?**
+22. **Is sensitivity classified properly under the taxonomy across source/target and derived copies?**
+23. **Are gates blocking unauthorized downgrades of Restricted/active secret labels?**
+24. **Are source-side field projections enforced instead of SELECT * followed by client drops?**
+25. **Do purpose-to-field contract tests inspect target schemas/payloads/nested structures?**
+26. **Are target IAM/ABAC/RLS, decryption, sharing, and DLP/egress controls verified?**
+27. **Do verified deletion authorities and tombstone ordering prevent resurrection?**
+28. **Have hold/release flows, retention schedules, and access restrictions been tested?**
+29. **Do anti-restore gates apply current deletions/permissions prior to serving?**
+30. **Does the copy inventory span staging, queues, caches, indexes, logs, CI artifacts, backups, and vendors?**
+31. **Does each copy carry retention/expiry/deletion outcomes with an owner and evidence?**
+32. **Are unverified vendor/offline physical copies marked UNKNOWN?**
 
-### D. Observability, repair và incident
+### D. Observability, repair, and incidents
 
-33. **Có safe comparison ledger không chứa raw PII/secrets/entire source dumps không?**
-34. **Có audited restricted comparator khi cần raw review đúng mục đích không?**
-35. **Có coverage metrics cho inventory, extraction, CDC, formats, ACL và copies không?**
-36. **Có không coi zero mismatches trên zero inspected là PASS không?**
-37. **Có severity/owner/remediation due và state cho mỗi finding không?**
-38. **Có triage intentional vs unexpected, CDC pending vs truly missing không?**
-39. **Có containment/incident trigger cho cross-tenant/secret/unauthorized copy không?**
-40. **Có idempotent repair dựa current source-of-truth, không stale snapshot không?**
-41. **Có independent post-repair recheck và negative side-effect tests không?**
-42. **Có audit-of-audit cho người xem và export reconciliation evidence không?**
+33. **Does the safe comparison ledger exclude raw PII/secrets/full source dumps?**
+34. **Is an audited restricted comparator used when raw inspection is genuinely required for purpose?**
+35. **Do coverage metrics track inventory, extraction, CDC, formats, ACLs, and copies?**
+36. **Is zero mismatches over zero inspected prevented from passing?**
+37. **Does every finding carry severity/owner/remediation due date and state?**
+38. **Are intentional vs unexpected variances and CDC pending vs truly missing triaged properly?**
+39. **Are containment/incident triggers configured for cross-tenant/secret/unauthorized copies?**
+40. **Do idempotent repairs read from current source-of-truth rather than stale snapshots?**
+41. **Do repairs undergo independent rechecks and negative side-effect tests?**
+42. **Is audit-of-audit enabled for reconciliation evidence viewers and exports?**
 
-### E. Cutover, rollback, decommission và assurance
+### E. Cutover, rollback, decommission, and assurance
 
-43. **Có go/no-go hard gates cho tenant, labels, purpose, retention, deletion và audit không?**
-44. **Có check all required source shards đạt agreed high watermark trước final PASS không?**
-45. **Có signer data owner/platform/security/privacy đúng thẩm quyền không?**
-46. **Có rollback write-authority plan, conflict handling và current deletion guard không?**
-47. **Có rehearsal với synthetic stale events, crash/retry, backup restore và wrong ACL không?**
-48. **Có change triggers cho schema, vendor/region, model/labels, consent/deletion và new copies không?**
-49. **Có post-cutover monitoring cho lag/late writes/duplication và control drift không?**
-50. **Có source decommission plan gồm access disable, required hold và backup expiry không?**
-51. **Có versioned reconciliation run/cutover evidence, safe snapshots và metric definitions không?**
-52. **Có báo sample vs full coverage rõ, không suy full parity từ biased sampling không?**
-53. **Có ngăn KPI bị cải thiện giả bằng cách bỏ UNKNOWN/unsupported sources không?**
-54. **Có đánh giá từng repair sau khi source/target policy thay đổi không?**
-55. **Có kiểm side effects của denied export (queue, vendor object, raw logs) không?**
-56. **Có review actor/service migration credentials và revoke khi kết thúc không?**
-57. **Có công bố remaining gaps và pending vendor/backup evidence trong signoff không?**
-58. **Có phân biệt “source deleted”, “target absent”, “copy physically erased” không?**
-59. **Có known limitations, reviewer, owner và next recheck date cho mọi PARTIAL/UNKNOWN không?**
-60. **Có chứng minh migration không mở rộng data footprint ngoài purpose cần thiết không?**
+43. **Are go/no-go hard gates enforced for tenants, labels, purpose, retention, deletion, and audits?**
+44. **Do all required source shards reach the agreed high watermark prior to final PASS?**
+45. **Do authorized data owner/platform/security/privacy signers approve?**
+46. **Does the rollback plan specify write authority, conflict resolution, and current deletion guards?**
+47. **Have rehearsals tested synthetic stale events, crashes/retries, backup restores, and wrong ACLs?**
+48. **Are change triggers defined for schemas, vendors/regions, models/labels, consent/deletion, and new copies?**
+49. **Is post-cutover monitoring active for lag/late writes/duplication and control drift?**
+50. **Does the source decommission plan cover access disablement, required holds, and backup expiries?**
+51. **Are reconciliation runs/cutover evidence, safe snapshots, and metric definitions versioned?**
+52. **Are sampled vs full coverages disclosed clearly without inferring full parity from biased samples?**
+53. **Are KPIs blocked from artificial inflation by dropping UNKNOWN/unsupported sources?**
+54. **Are repairs re-evaluated whenever source/target policies change?**
+55. **Are side effects of denied exports (queues, vendor objects, raw logs) checked?**
+56. **Are actor/service migration credentials reviewed and revoked upon completion?**
+57. **Are remaining gaps and pending vendor/backup evidence disclosed at signoff?**
+58. **Are "source deleted", "target absent", and "copy physically erased" clearly distinguished?**
+59. **Do all PARTIAL/UNKNOWN items record known limitations, reviewers, owners, and next recheck dates?**
+60. **Have you proven migration did not widen the data footprint beyond required purposes?**
 
-## 42. Tổng kết
+## 42. Summary
 
-**Record reconciliation** trong migration là xác minh **logical identity, nội dung theo transformation contract, policy metadata, quyền truy cập, retention/deletion/hold và trạng thái bản sao** tại một **snapshot/watermark có căn cứ**. Nó không đơn thuần là so số hàng, chạy checksum hoặc đồng bộ mọi field từ source.
+**Record reconciliation** in migration validates **logical identities, content under transformation contracts, policy metadata, access permissions, retention/deletion/holds, and copy states** at an **anchored snapshot/watermark**. It is never merely comparing row totals, running checksums, or copying every field from source.
 
-Một migration đúng có thể **giảm dữ liệu được chuyển**: bỏ field không còn purpose, dùng field projection, mask/tokenize contact, không copy deleted/expired records và giới hạn recipients. Vì vậy **expected omissions** cần phân biệt với **unexpected missing**, còn target extra/duplicate/wrong tenant phải được điều tra có quyền. Matching phải dựa **verified source + tenant namespace + stable identity**, không dựa fuzzy email/name và không tự merge các subjects nhạy cảm.
+An accurate migration may intentionally **shrink transferred data**: dropping fields lacking purpose, enforcing field projections, masking/tokenizing contacts, omitting deleted/expired records, and bounding recipients. Hence **expected omissions** must be separated from **unexpected missing records**, while target extras/duplicates/wrong tenants demand authorized investigation. Matching must anchor on **verified source + tenant namespace + stable identity**, avoiding fuzzy email/name heuristics or unsafe merges across sensitive subjects.
 
-**Snapshot + CDC** phải kiểm ordering, watermarks, idempotency và replay. Đặc biệt, **tombstone/current deletion authority** phải ngăn delayed INSERT hoặc backup cũ làm sống lại dữ liệu đã bị xóa. Khi source và target khác schema, phải so **semantic equivalence under approved contract**; hash, HMAC và exact match chỉ là bằng chứng phụ, không thay kiểm **classification, purpose, ACL/DLP, retention và downstream copies**.
+**Snapshot + CDC** pipelines must enforce ordering, watermarks, idempotency, and replay safety. Crucially, **tombstones/current deletion authority** must stop delayed INSERTs or old backups from resurrecting deleted records. When source and target schemas differ, validate **semantic equivalence under approved contracts**; hashes, HMACs, and exact matches are supporting evidence that never replace verifying **classification, purpose, ACL/DLP, retention, and downstream copies**.
 
-Với **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, migration thành công còn có nghĩa **không tạo kho dữ liệu phụ ở staging, logs, CI, search, SaaS/AI hoặc backup ngoài mục đích**. Reconciliation metadata phải tối thiểu, có **protected evidence refs, audit-of-audit, versioned findings, owner và per-copy disposition**. Chỉ sau **hard security/privacy gates và cutover signoff** mới có thể vận hành target; sau đó vẫn cần giám sát late data, restore và decommission source.
+Under **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, migration success also means **never creating secondary data stores in staging, logs, CI, search, SaaS/AI, or backups outside approved purposes**. Reconciliation metadata stays minimal with **protected evidence refs, audit-of-audit, versioned findings, owners, and per-copy dispositions**. Operate target only after **hard security/privacy gates and cutover signoffs**, followed by continuous monitoring of late data, restores, and source decommission.
 
-Một kết luận tốt không dừng ở “99,5% parity”. Nó nói rõ **số logical entities kỳ vọng, matched/missing/extra/duplicates, các intentional exclusions, mốc CDC, những lỗi classification/tenant/deletion, hành động sửa đã kiểm chứng và nguồn/bản sao chưa thể quan sát**. Khi thiếu bằng chứng, công bố **NO_DATA/PARTIAL/UNKNOWN với owner và hành động kế tiếp**. Không biến cutover success thành lời bảo đảm rằng mọi PII đã được xóa, mọi recipient an toàn hoặc không còn sai lệch ở ngoài phạm vi đánh giá.
+A sound conclusion does not stop at "99.5% parity". It states **expected logical entities, matched/missing/extra/duplicate counts, intentional exclusions, CDC checkpoints, classification/tenant/deletion failures, verified repairs, and unobservable sources/copies**. When evidence is lacking, publish **NO_DATA/PARTIAL/UNKNOWN with owners and next steps**. Never stretch cutover success into a promise that all PII is erased, all recipients are safe, or zero drift exists outside the evaluated scope.

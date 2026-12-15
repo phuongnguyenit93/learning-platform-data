@@ -1,154 +1,154 @@
-# Flow review — Rà soát luồng xác thực
+# Flow review — Reviewing authentication flows
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một hệ thống có thể dùng mật khẩu mạnh, MFA, passkey, certificate và token hiện đại nhưng vẫn có lỗ hổng nếu các bước được ghép nối sai. Ví dụ, ứng dụng xác minh chữ ký ID token nhưng không kiểm tra nonce; gateway kiểm tra access token nhưng backend không giới hạn tenant; logout xóa cookie ở browser nhưng session server-side vẫn hoạt động; hoặc recovery cho phép thay email rồi lập tức đăng ký authenticator mới mà không xác minh lại danh tính.
+A system can use strong passwords, MFA, passkeys, certificates, and modern tokens yet still have vulnerabilities if the steps are wired together incorrectly. For example, an application verifies an ID token signature without checking `nonce`; a gateway validates an access token but the backend does not enforce tenant isolation; logout deletes the browser cookie while the server-side session remains active; or recovery allows changing an email and immediately registering a new authenticator without re-verifying identity.
 
-**Flow review (rà soát luồng)** là hoạt động kiểm tra có hệ thống một hành trình xác thực và các chuyển tiếp tin cậy giữa người dùng, client, authenticator, identity provider, authorization server, resource server và hệ thống lưu session. Review đánh giá mục tiêu, dữ liệu, trạng thái, quyết định bảo mật, nhánh lỗi, quyền được cấp và khả năng thu hồi trong toàn bộ vòng đời. Một bước đúng riêng lẻ chưa đủ chứng minh toàn bộ flow an toàn; các bước phải liên kết đúng ngữ cảnh và bảo toàn các bất biến bảo mật từ đầu đến cuối.
+**Flow review** is the systematic inspection of an authentication journey and the trust transitions across users, clients, authenticators, identity providers, authorization servers, resource servers, and session stores. The review evaluates goals, data, state, security decisions, failure branches, granted privileges, and revocation capabilities across the entire lifecycle. A single valid step does not prove the entire flow is secure; steps must connect with the proper context and preserve security invariants end to end.
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Flow review kết nối các chủ đề này bằng cách xem chúng như một hệ thống có ranh giới tin cậy, trạng thái và đường đi dữ liệu. Mục tiêu là phát hiện lỗi thiết kế trước khi triển khai hoặc trước khi thay đổi một luồng đang vận hành.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Flow review ties these topics together by treating them as a system with trust boundaries, state, and data paths. The goal is to catch design flaws before implementation or before modifying a live flow.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định phạm vi, actor, tài sản, trust boundary và các thành phần của một authentication flow.
-- Mô hình hóa luồng chính, nhánh lỗi, retry, timeout, cancellation và recovery.
-- Viết các security invariant mà mọi đường đi phải bảo toàn.
-- Áp dụng threat modeling và abuse-case analysis cho login, MFA, federation, session và recovery.
-- Kiểm tra semantics của password, WebAuthn/passkey, OAuth/OIDC, SAML và certificate authentication.
-- Đánh giá token validation, audience, scope, session lifecycle và authorization boundary.
-- Rà soát rate limit, anti-enumeration, replay protection, audit và privacy.
-- Thiết kế test case theo state transition, negative path, concurrency và failure injection.
-- Phân loại finding theo impact, likelihood, exploitability và blast radius.
-- Viết báo cáo review có bằng chứng, khuyến nghị cụ thể và tiêu chí đóng finding.
+- Define the scope, actors, assets, trust boundaries, and components of an authentication flow.
+- Model primary flows, error branches, retries, timeouts, cancellations, and recovery.
+- Write security invariants that every path must preserve.
+- Apply threat modeling and abuse-case analysis to login, MFA, federation, sessions, and recovery.
+- Verify the semantics of password, WebAuthn/passkey, OAuth/OIDC, SAML, and certificate authentication.
+- Evaluate token validation, audience, scopes, session lifecycles, and authorization boundaries.
+- Review rate limiting, anti-enumeration, replay protection, auditing, and privacy.
+- Design test cases covering state transitions, negative paths, concurrency, and failure injection.
+- Classify findings by impact, likelihood, exploitability, and blast radius.
+- Write a review report with evidence, concrete recommendations, and closure criteria.
 
-## 1. Flow review là gì?
+## 1. What is a flow review?
 
-Một authentication flow là tập các bước và quyết định mà hệ thống thực hiện để thiết lập, nâng mức, duy trì hoặc kết thúc trạng thái xác thực. Flow có thể bắt đầu khi người dùng nhập mật khẩu, dùng passkey, chuyển sang IdP, xác minh certificate hoặc khôi phục tài khoản. Nó thường kết thúc khi hệ thống tạo session/token, từ chối request hoặc yêu cầu bước xác minh khác.
+An authentication flow is the set of steps and decisions a system executes to establish, elevate, maintain, or terminate an authenticated state. A flow can begin when a user enters a password, uses a passkey, redirects to an IdP, presents a certificate, or initiates account recovery. It typically concludes when the system issues a session/token, rejects the request, or demands another verification step.
 
-Flow review không chỉ đọc code của endpoint login. Người review cần theo dõi dữ liệu và trạng thái qua các thành phần:
+Flow review is not limited to reading the login endpoint code. Reviewers must trace data and state across components:
 
-- Client: browser, mobile app, desktop app hoặc workload.
-- Authenticator: password, passkey, security key, TOTP, push hoặc certificate.
-- Authentication service: kiểm tra credential, risk, challenge và assurance.
-- Identity Provider (IdP): xác thực bên ngoài và phát assertion.
-- Authorization Server: cấp token, refresh token, scope và audience.
-- Session store: duy trì trạng thái đăng nhập và khả năng revoke.
-- API gateway/resource server: xác minh token và thực thi authorization.
-- Recovery service: xác minh yêu cầu khôi phục và thay credential.
-- Notification, audit, telemetry và fraud/risk service.
+- Client: browser, mobile app, desktop app, or workload.
+- Authenticator: password, passkey, security key, TOTP, push, or certificate.
+- Authentication service: verifies credentials, risk, challenges, and assurance.
+- Identity Provider (IdP): external authentication and assertion issuance.
+- Authorization Server: issues tokens, refresh tokens, scopes, and audiences.
+- Session store: maintains login state and revocation capability.
+- API gateway/resource server: verifies tokens and enforces authorization.
+- Recovery service: verifies recovery requests and replaces credentials.
+- Notification, audit, telemetry, and fraud/risk services.
 
-### Flow review khác code review thông thường
+### How Flow Review Differs from Standard Code Review
 
-Code review thường tập trung vào thay đổi trong một tập file hoặc module. Flow review bắt đầu từ hành vi và bất biến bảo mật, rồi lần theo nhiều thành phần và cấu hình. Có thể cần xem code, sequence diagram, protocol configuration, identity provider settings, database state, cookie attributes, token claims, deployment topology, logs và test.
+Standard code review typically focuses on changes within a set of files or a module. Flow review starts from behavior and security invariants, then traces across multiple components and configurations. It may require inspecting code, sequence diagrams, protocol configurations, identity provider settings, database states, cookie attributes, token claims, deployment topologies, logs, and tests.
 
-Một endpoint có thể được viết đúng nhưng được gọi từ một flow sai. Ví dụ, endpoint enroll passkey kiểm tra session hợp lệ, nhưng recovery flow vừa tạo session có assurance thấp rồi cho phép enroll passkey mới ngay lập tức. Lỗ hổng nằm ở sự kết hợp của hai flow và policy assurance, không chỉ trong endpoint enroll.
+An endpoint may be written correctly yet called from an unsafe flow. For instance, a passkey enrollment endpoint checks for a valid session, while a recovery flow just created a low-assurance session and immediately allows enrolling a new passkey. The vulnerability lies in the composition of the two flows and the assurance policy, not solely in the enrollment endpoint.
 
-### Kết quả cần có
+### Expected Outputs
 
-Một flow review có chất lượng nên tạo ra:
+A quality flow review should produce:
 
-1. Mô hình luồng hiện tại và các ranh giới tin cậy.
-2. Danh sách tài sản, actor và threat scenario.
-3. Các security invariant và điểm kiểm tra.
-4. Findings có bằng chứng và mức độ ưu tiên.
-5. Test case có thể tái hiện hoặc xác minh.
-6. Remediation đề xuất và tiêu chí xác nhận đã sửa.
-7. Những giả định hoặc phần chưa thể xác minh.
+1. A model of the current flow and trust boundaries.
+2. A list of assets, actors, and threat scenarios.
+3. Security invariants and verification checkpoints.
+4. Findings with evidence and priority levels.
+5. Reproducible or verifiable test cases.
+6. Proposed remediations and verification criteria for closure.
+7. Assumptions or areas that could not be verified.
 
-Review không tự động chứng minh hệ thống an toàn tuyệt đối. Kết luận chỉ có phạm vi theo kiến trúc, code, cấu hình, môi trường và bằng chứng đã được kiểm tra.
+A review does not automatically prove a system is completely secure. Conclusions apply strictly to the scope of architecture, code, configuration, environment, and evidence inspected.
 
-## 2. Xác định phạm vi review
+## 2. Defining Review Scope
 
-Trước khi bắt đầu, viết rõ câu hỏi review đang cần trả lời. Phạm vi mơ hồ dễ bỏ sót một flow liên quan hoặc khiến reviewer kiểm tra lan man mà không xác định được kết quả.
+Before starting, clearly write down the review questions to answer. A vague scope risks missing a related flow or causing the reviewer to inspect aimlessly without clear conclusions.
 
-### Các loại flow thường gặp
+### Common Flow Types
 
-| Flow | Điểm bắt đầu | Điểm kết thúc cần kiểm tra |
+| Flow | Starting Point | Ending Point to Verify |
 | --- | --- | --- |
-| Primary login | Người dùng chọn phương thức xác thực | Session/token được cấp hoặc request bị từ chối |
-| MFA/step-up | Policy yêu cầu thêm yếu tố | Assurance được nâng hoặc challenge thất bại |
-| Passkey registration | Người dùng bắt đầu enroll authenticator | Credential được gắn đúng account hoặc bị từ chối |
-| Passkey authentication | RP tạo challenge | Assertion được xác minh và session được tạo |
-| Federation/SSO | Client chuyển tới IdP | Assertion/token được xác minh và local session được thiết lập |
-| Certificate authentication | Client trình certificate | Chain, identity và proof-of-possession được xác minh |
-| Token refresh | Client gửi refresh token | Token mới được cấp hoặc family bị revoke |
-| Session renewal | Session gần hết hạn | Session được gia hạn theo policy hoặc kết thúc |
-| Logout | Người dùng hoặc admin yêu cầu kết thúc phiên | Session/token/grant bị vô hiệu trong phạm vi đã cam kết |
-| Account recovery | Người dùng không còn phương thức truy cập | Danh tính được xác minh và credential mới được đăng ký |
-| Account linking | Người dùng liên kết IdP/account khác | Identity link được tạo đúng chủ thể sau xác minh |
-| Credential change | Người dùng thay password/MFA/passkey | Credential mới hoạt động và credential cũ được xử lý đúng |
-| Admin-assisted recovery | Support/admin bắt đầu hỗ trợ | Approval, evidence và audit đầy đủ |
+| Primary login | User chooses authentication method | Session/token issued or request rejected |
+| MFA/step-up | Policy requires an additional factor | Assurance elevated or challenge failed |
+| Passkey registration | User starts authenticator enrollment | Credential bound to the right account or rejected |
+| Passkey authentication | RP generates a challenge | Assertion verified and session created |
+| Federation/SSO | Client redirects to IdP | Assertion/token verified and local session established |
+| Certificate authentication | Client presents certificate | Chain, identity, and proof-of-possession verified |
+| Token refresh | Client sends refresh token | New token issued or family revoked |
+| Session renewal | Session approaches expiration | Session renewed per policy or terminated |
+| Logout | User or admin requests session termination | Session/token/grant invalidated within committed scope |
+| Account recovery | User loses all access methods | Identity verified and new credential registered |
+| Account linking | User links another IdP/account | Identity link created for the right subject after verification |
+| Credential change | User changes password/MFA/passkey | New credential works and old credential handled properly |
+| Admin-assisted recovery | Support/admin initiates assistance | Approvals, evidence, and audits are complete |
 
-### Xác định ranh giới
+### Defining Boundaries
 
-Ghi rõ những thành phần nằm trong phạm vi và những thành phần được coi là dependency. Ví dụ, nếu review OIDC login của một mobile app, có thể review sâu app, redirect URI, PKCE, state/nonce handling, token validation và local session; IdP bên ngoài được coi là dependency, nhưng cấu hình trust, issuer và key discovery vẫn phải được kiểm tra.
+Explicitly state which components are in scope and which are treated as dependencies. For instance, when reviewing OIDC login for a mobile app, you may deeply review the app, redirect URIs, PKCE, state/nonce handling, token validation, and local sessions; the external IdP is treated as a dependency, yet trust configuration, issuer, and key discovery must still be checked.
 
-Không bỏ qua thành phần bên ngoài chỉ vì nhóm không sở hữu nó. Hãy ghi rõ giả định, bằng chứng đã có, SLA/contract và phần chưa thể kiểm chứng.
+Do not skip an external component just because the team does not own it. Document assumptions, available evidence, SLAs/contracts, and what cannot be verified.
 
-### Câu hỏi phạm vi
+### Scoping Questions
 
-- Flow phục vụ user, administrator, service hay workload?
-- Có bao nhiêu client và phiên bản client?
-- Issuer/IdP nào được tin cậy?
-- Token được gửi tới những audience nào?
-- Flow có thay đổi credential, recovery channel hoặc quyền không?
-- Có multi-tenant hoặc delegated access không?
-- Những hành động nào có tác động cao?
-- Có hỗ trợ offline, retry, multiple tabs hoặc multi-region không?
-- Review bao gồm code, cấu hình, deployment hay chỉ design?
-- Tiêu chí hoàn tất review là gì?
+- Does the flow serve users, administrators, services, or workloads?
+- How many clients and client versions exist?
+- Which issuers/IdPs are trusted?
+- To which audiences are tokens sent?
+- Does the flow modify credentials, recovery channels, or privileges?
+- Is there multi-tenancy or delegated access?
+- Which actions are high-impact?
+- Are offline mode, retries, multiple tabs, or multi-region supported?
+- Does the review cover code, configuration, deployment, or design only?
+- What are the review completion criteria?
 
-## 3. Actor, tài sản và trust boundary
+## 3. Actors, Assets, and Trust Boundaries
 
-Một flow cần được mô hình hóa theo actor và tài sản trước khi tìm lỗ hổng. Nếu không biết ai có quyền gửi dữ liệu nào, reviewer khó phát hiện trust confusion.
+A flow must be modeled around actors and assets before searching for vulnerabilities. Without knowing who is authorized to send which data, reviewers struggle to spot trust confusion.
 
-### Actor
+### Actors
 
-Các actor phổ biến:
+Common actors:
 
-- Người dùng cuối.
-- Administrator hoặc support agent.
+- End user.
+- Administrator or support agent.
 - Browser/mobile/desktop client.
-- Authenticator hoặc thiết bị bảo mật.
+- Authenticator or security device.
 - Authentication service.
-- Authorization server và IdP.
+- Authorization server and IdP.
 - Resource server/API.
-- Device management hoặc attestation service.
+- Device management or attestation service.
 - Email/SMS/push provider.
-- Attacker bên ngoài.
-- Malware/extension có quyền trên thiết bị.
-- Service/workload khác trong hệ thống.
+- External attacker.
+- Malware/extension with device privileges.
+- Other services/workloads in the system.
 
-Không gộp người dùng, client và service thành một principal duy nhất. Trong delegated flow, cần phân biệt subject (người dùng được đại diện) với actor/client/service thực hiện request.
+Do not collapse users, clients, and services into a single principal. In delegated flows, distinguish the subject (represented user) from the actor/client/service making the request.
 
-### Tài sản
+### Assets
 
-- Password verifier, passkey public key và credential metadata.
-- Private key, certificate, TOTP seed và recovery code.
-- Access token, refresh token, ID token và session identifier.
-- Account identity, linked identity và recovery channel.
-- Session state, authentication context và assurance level.
-- Authorization grant, role, scope, permission và tenant membership.
-- Dữ liệu cá nhân, tài chính và dữ liệu nghiệp vụ.
-- Audit log, security event, signing key và trust configuration.
+- Password verifiers, passkey public keys, and credential metadata.
+- Private keys, certificates, TOTP seeds, and recovery codes.
+- Access tokens, refresh tokens, ID tokens, and session identifiers.
+- Account identities, linked identities, and recovery channels.
+- Session state, authentication context, and assurance level.
+- Authorization grants, roles, scopes, permissions, and tenant memberships.
+- Personal, financial, and business data.
+- Audit logs, security events, signing keys, and trust configurations.
 
-### Trust boundary
+### Trust Boundaries
 
-Trust boundary là nơi dữ liệu, identity hoặc quyền đi từ một miền tin cậy sang miền khác. Ví dụ:
+A trust boundary is where data, identity, or privilege crosses from one trust domain to another. Examples:
 
-- Browser sang backend.
-- Mobile app sang OS keystore.
-- Client sang authorization server.
-- IdP sang relying party.
-- API gateway sang resource server.
-- User session sang admin operation.
-- Recovery service sang credential enrollment.
-- Một tenant sang tenant khác.
-- Workload identity sang service khác.
+- Browser to backend.
+- Mobile app to OS keystore.
+- Client to authorization server.
+- IdP to relying party.
+- API gateway to resource server.
+- User session to admin operation.
+- Recovery service to credential enrollment.
+- One tenant to another tenant.
+- Workload identity to another service.
 
-Mỗi lần vượt boundary phải xác định dữ liệu nào được xác minh, bằng cơ chế nào, và nguồn nào có quyền khẳng định dữ liệu đó.
+Every boundary crossing must specify which data is verified, by what mechanism, and which source has authority to assert that data.
 
-### Data flow và boundary diagram
+### Data Flow and Boundary Diagram
 
 ```mermaid
 flowchart LR
@@ -165,25 +165,25 @@ flowchart LR
     R --> E
 ```
 
-Sơ đồ chỉ là khung. Với mỗi mũi tên, ghi protocol, transport protection, data classification, authentication of peer, replay defense và error behavior. Đặc biệt, không coi kết nối HTTPS là bằng chứng rằng identity trong payload hoặc quyền của caller đã hợp lệ.
+This diagram is only a skeleton. For each arrow, record protocol, transport protection, data classification, peer authentication, replay defense, and error behavior. In particular, never treat an HTTPS connection as proof that the identity inside the payload or the caller's permissions are valid.
 
-## 4. Mô hình hóa flow trước khi đọc code
+## 4. Modeling the Flow Before Reading Code
 
-Reviewer nên dựng mô hình hiện tại từ tài liệu, code, cấu hình và quan sát. Không bắt đầu bằng cách đoán flow mong muốn rồi chỉ tìm đoạn code khớp với nó.
+Reviewers should construct the actual flow model from documentation, code, configurations, and observation. Do not start by guessing the intended flow and only looking for code that matches it.
 
-### Sequence diagram
+### Sequence Diagrams
 
-Ghi các bước theo thời gian và actor. Mỗi message nên thể hiện:
+Document steps chronologically by actor. Each message should show:
 
-- Ai gửi và ai nhận.
-- Dữ liệu hoặc assertion được truyền.
-- Protocol và endpoint.
-- Điều kiện trước khi gửi.
-- Quyết định xác minh.
-- Trạng thái được tạo hoặc thay đổi.
-- Hành vi khi thất bại.
+- Who sends and who receives.
+- Data or assertion transmitted.
+- Protocol and endpoint.
+- Preconditions before sending.
+- Verification decision.
+- State created or modified.
+- Behavior upon failure.
 
-Ví dụ flow password + MFA:
+Example password + MFA flow:
 
 ```mermaid
 sequenceDiagram
@@ -207,480 +207,480 @@ sequenceDiagram
     A-->>C: Session established
 ```
 
-Sau khi vẽ, thêm các nhánh invalid password, rate limit, MFA denied, timeout, replay, provider unavailable, user cancel, duplicate callback, session store failure và account suspended. Flow chỉ có happy path là chưa đủ để review.
+After diagramming, add branches for invalid password, rate limit, MFA denied, timeout, replay, provider unavailable, user cancellation, duplicate callback, session store failure, and suspended account. A flow showing only the happy path is insufficient for a review.
 
-### State machine
+### State Machines
 
-Với mỗi đối tượng có vòng đời, xác định state và transition. Ví dụ authentication transaction:
+For every stateful object with a lifecycle, define states and transitions. Example authentication transaction:
 
-| State | Ý nghĩa | Transition hợp lệ |
+| State | Meaning | Valid Transitions |
 | --- | --- | --- |
-| CREATED | Transaction vừa được tạo | PRIMARY_PENDING, CANCELLED, EXPIRED |
-| PRIMARY_PENDING | Đang xác minh yếu tố đầu tiên | PRIMARY_VERIFIED, FAILED, EXPIRED |
-| PRIMARY_VERIFIED | Yếu tố đầu tiên hợp lệ | MFA_PENDING, READY_TO_ISSUE, DENIED |
-| MFA_PENDING | Đang chờ yếu tố bổ sung | MFA_VERIFIED, MFA_DENIED, EXPIRED |
-| MFA_VERIFIED | MFA hợp lệ trong transaction này | READY_TO_ISSUE, DENIED |
-| READY_TO_ISSUE | Policy đã đạt | COMPLETED, FAILED |
-| COMPLETED | Session/token được tạo thành công | Terminal |
-| FAILED | Transaction thất bại | Terminal |
-| DENIED | Policy từ chối | Terminal |
-| CANCELLED | Người dùng hủy | Terminal |
-| EXPIRED | Quá thời hạn | Terminal |
+| `CREATED` | Transaction just created | `PRIMARY_PENDING`, `CANCELLED`, `EXPIRED` |
+| `PRIMARY_PENDING` | Verifying first factor | `PRIMARY_VERIFIED`, `FAILED`, `EXPIRED` |
+| `PRIMARY_VERIFIED` | First factor valid | `MFA_PENDING`, `READY_TO_ISSUE`, `DENIED` |
+| `MFA_PENDING` | Waiting for additional factor | `MFA_VERIFIED`, `MFA_DENIED`, `EXPIRED` |
+| `MFA_VERIFIED` | MFA valid in this transaction | `READY_TO_ISSUE`, `DENIED` |
+| `READY_TO_ISSUE` | Policy satisfied | `COMPLETED`, `FAILED` |
+| `COMPLETED` | Session/token created successfully | Terminal |
+| `FAILED` | Transaction failed | Terminal |
+| `DENIED` | Policy denied | Terminal |
+| `CANCELLED` | User cancelled | Terminal |
+| `EXPIRED` | Timed out | Terminal |
 
-Không cho phép chuyển từ FAILED, DENIED, CANCELLED hoặc EXPIRED trở lại READY_TO_ISSUE bằng cách replay callback cũ. Nếu cần thử lại, tạo transaction mới với challenge mới và context mới.
+Never allow transitions from `FAILED`, `DENIED`, `CANCELLED`, or `EXPIRED` back to `READY_TO_ISSUE` by replaying an old callback. To retry, create a new transaction with a fresh challenge and fresh context.
 
-### Preconditions và postconditions
+### Preconditions and Postconditions
 
-Mỗi transition cần ghi:
+Each transition should record:
 
-- Preconditions: điều kiện bắt buộc trước khi thực hiện.
-- Operation: hành động hệ thống.
-- Postconditions: trạng thái sau khi thành công.
-- Failure behavior: kết quả khi dependency hoặc kiểm tra thất bại.
-- Side effects: session, token, credential, notification, audit và rate-limit state.
+- Preconditions: conditions required before execution.
+- Operation: system action.
+- Postconditions: state after success.
+- Failure behavior: outcome when a dependency or check fails.
+- Side effects: session, token, credential, notification, audit, and rate-limit state.
 
-Ví dụ, transition MFA_VERIFIED chỉ hợp lệ nếu challenge thuộc đúng transaction, subject, client, audience, action, còn hạn và chưa được consume. Postcondition là factor được ghi nhận cho transaction hiện tại; nó không tự tạo session nếu policy chưa đạt.
+For example, transitioning to `MFA_VERIFIED` is valid only if the challenge belongs to the right transaction, subject, client, audience, and action, is unexpired, and has not been consumed. The postcondition records the factor for the current transaction; it does not create a session on its own if policy requirements are not yet satisfied.
 
-## 5. Security invariant cần kiểm tra
+## 5. Security Invariants to Verify
 
-Security invariant là điều kiện phải luôn đúng, bất kể người dùng đi theo nhánh nào hoặc request đến theo thứ tự nào. Đây là trọng tâm của flow review.
+A security invariant is a condition that must always hold true, regardless of which branch the user takes or the order in which requests arrive. This is the core of flow review.
 
-### Invariant về danh tính và transaction
+### Identity and Transaction Invariants
 
-- Mỗi authentication transaction có ID khó đoán và scope rõ ràng.
-- Assertion/response phải gắn với đúng transaction đang chờ.
-- Subject được xác định từ nguồn đã xác minh, không lấy trực tiếp từ input client.
-- Một challenge hoặc one-time proof chỉ được chấp nhận theo semantics một lần.
-- Callback cũ, sai issuer, sai audience hoặc sai client bị từ chối.
-- Session mới được tạo chỉ sau khi mọi điều kiện authentication bắt buộc đạt.
+- Every authentication transaction has an unpredictable ID and clear scope.
+- Assertions/responses must bind to the exact pending transaction.
+- Subjects are resolved from verified sources, never taken directly from client input.
+- A challenge or one-time proof is accepted under strict single-use semantics.
+- Stale callbacks, wrong issuers, wrong audiences, or wrong clients are rejected.
+- A new session is created only after all mandatory authentication conditions are satisfied.
 
-### Invariant về credential
+### Credential Invariants
 
-- Secret không xuất hiện trong log, URL, telemetry hoặc error message.
-- Private key được dùng đúng mục đích và không bị export trái policy.
-- Credential mới không được kích hoạt trước khi enrollment được xác minh.
-- Credential bị revoke không thể quay lại ACTIVE.
-- Thay đổi authenticator yêu cầu assurance phù hợp với rủi ro.
-- Recovery không được bỏ qua các kiểm tra chỉ vì người dùng mất credential.
+- Secrets never appear in logs, URLs, telemetry, or error messages.
+- Private keys are used strictly for their intended purpose and never exported outside policy.
+- New credentials are not activated before enrollment is verified.
+- Revoked credentials cannot revert to `ACTIVE`.
+- Authenticator changes require assurance commensurate with risk.
+- Recovery must not bypass checks merely because the user lost credentials.
 
-### Invariant về session và token
+### Session and Token Invariants
 
-- Session ID được rotate sau login và nâng đặc quyền.
-- Token được kiểm tra issuer, audience, signature/profile và thời hạn.
-- Scope/permission được kiểm tra riêng với authentication.
-- Logout/revoke có hiệu lực theo propagation SLA đã cam kết.
-- Refresh-token reuse được phát hiện và xử lý theo family policy.
-- Session bị revoke không thể được tái tạo bằng callback hoặc token cũ.
+- Session IDs rotate after login and privilege elevation.
+- Tokens are verified for issuer, audience, signature/profile, and expiration.
+- Scopes/permissions are checked independently from authentication.
+- Logout/revocation takes effect within the committed propagation SLA.
+- Refresh-token reuse is detected and handled per family policy.
+- Revoked sessions cannot be resurrected by replaying old callbacks or tokens.
 
-### Invariant về authorization và tenant
+### Authorization and Tenant Invariants
 
-- Mỗi request được kiểm tra audience và quyền cần thiết.
-- Resource thuộc tenant được xác minh.
-- Client không thể tự khai role, subject, assurance hoặc tenant để nâng quyền.
-- Service trung gian không dùng quyền của chính nó vượt quyền caller.
-- Deny rule và account suspension được áp dụng nhất quán.
-- Missing context hoặc policy dependency failure không tạo quyền mặc định.
+- Every request is checked for audience and required permissions.
+- Resource ownership within the tenant is verified.
+- Clients cannot self-assert roles, subjects, assurance, or tenants to escalate privileges.
+- Intermediary services do not use their own privileges to exceed the caller's authorization.
+- Deny rules and account suspensions are enforced consistently.
+- Missing context or policy dependency failures never default to allow.
 
-### Invariant về audit và privacy
+### Audit and Privacy Invariants
 
-- Hành động nhạy cảm có actor, target, outcome, timestamp và reason.
-- Audit không chứa password, OTP, bearer token, private key hoặc raw assertion.
-- Các bước có thể điều tra được liên kết bằng correlation reference không nhạy cảm.
-- Thay đổi credential và recovery method tạo event có thể truy vết.
-- Log/metric không làm lộ PII hoặc tạo cardinality không kiểm soát.
+- Sensitive actions include actor, target, outcome, timestamp, and reason.
+- Audits never contain passwords, OTPs, bearer tokens, private keys, or raw assertions.
+- Investigable steps are linked via non-sensitive correlation references.
+- Credential and recovery method changes produce traceable events.
+- Logs/metrics do not leak PII or create unbounded cardinality.
 
-## 6. Threat modeling cho authentication flow
+## 6. Threat Modeling for Authentication Flows
 
-Threat modeling giúp reviewer tìm cách một attacker có thể làm sai mục tiêu của flow. Không cần dùng một framework duy nhất, nhưng cần có phương pháp nhất quán và ghi rõ giả định.
+Threat modeling helps reviewers uncover how an attacker can subvert a flow's goals. You do not need a single rigid framework, but you need a consistent method and explicit assumptions.
 
-### STRIDE áp dụng cho flow
+### STRIDE Applied to Flows
 
-| Nhóm | Câu hỏi khi review | Ví dụ |
+| Category | Review Question | Example |
 | --- | --- | --- |
-| Spoofing | Attacker giả danh user/client/IdP bằng cách nào? | Token giả, callback giả, session theft |
-| Tampering | Có thể sửa request, claim, state hoặc resource context không? | Đổi tenant ID, sửa redirect parameter |
-| Repudiation | Có thiếu bằng chứng ai thực hiện hành động không? | Admin reset MFA nhưng không có audit |
-| Information disclosure | Secret/PII lộ qua đâu? | Token trong log, OTP trong telemetry |
-| Denial of service | Có thể làm cạn challenge hoặc khóa account không? | Login flood, MFA prompt flood |
-| Elevation of privilege | Có thể nâng assurance hoặc quyền không hợp lệ không? | Recovery session enroll passkey admin |
+| Spoofing | How can an attacker impersonate a user/client/IdP? | Forged token, spoofed callback, session theft |
+| Tampering | Can requests, claims, state, or resource context be altered? | Changing tenant ID, modifying redirect parameters |
+| Repudiation | Is evidence missing for who performed an action? | Admin resets MFA with no audit log |
+| Information disclosure | Where can secrets or PII leak? | Tokens in logs, OTPs in telemetry |
+| Denial of service | Can challenges be exhausted or accounts locked? | Login floods, MFA prompt floods |
+| Elevation of privilege | Can assurance or privileges be escalated invalidly? | Recovery session enrolling an admin passkey |
 
-### Abuse case
+### Abuse Cases
 
-Viết kịch bản theo cấu trúc:
+Structure scenarios by asking:
 
-- Attacker có năng lực gì?
-- Tài sản hoặc quyết định nào bị nhắm tới?
-- Attacker bắt đầu từ trạng thái nào?
-- Các bước tấn công và điều kiện thành công?
-- Kiểm soát nào đang ngăn từng bước?
-- Nếu kiểm soát thất bại, tác động và blast radius là gì?
-- Bằng chứng nào giúp phát hiện?
-- Test nào xác minh kiểm soát?
+- What capabilities does the attacker have?
+- Which asset or decision is targeted?
+- From what state does the attacker start?
+- What are the attack steps and success conditions?
+- Which controls currently block each step?
+- If controls fail, what is the impact and blast radius?
+- What evidence enables detection?
+- Which tests verify the controls?
 
-Ví dụ: Attacker lấy được callback OIDC cũ. Nếu client chỉ kiểm tra chữ ký và expiry của ID token mà không kiểm tra nonce/state transaction, token có thể được gắn vào một login transaction khác. Abuse case cần test callback replay, transaction binding và one-time consumption.
+Example: An attacker obtains an old OIDC callback. If the client checks only the ID token signature and expiry without validating `nonce`/state transaction binding, the token might be attached to a different login transaction. The abuse case must test callback replay, transaction binding, and single-use consumption.
 
-### Attacker capability
+### Attacker Capabilities
 
-Không chỉ xét attacker Internet không có quyền. Flow review nên cân nhắc:
+Do not consider only unprivileged Internet attackers. Flow reviews should consider:
 
-- Attacker có password bị lộ.
-- Attacker có session cookie hoặc refresh token.
-- Attacker kiểm soát browser extension/process.
-- Attacker có account thường nhưng muốn lên admin.
-- Attacker có quyền trong một tenant nhưng muốn truy cập tenant khác.
-- Insider hoặc support agent có quyền hỗ trợ recovery.
-- Service nội bộ bị compromise.
-- IdP hoặc signing key bị compromise.
-- Attacker có thể gửi request đồng thời, retry hoặc replay.
+- An attacker holding a leaked password.
+- An attacker holding a session cookie or refresh token.
+- An attacker controlling a browser extension or device process.
+- An attacker with a regular account attempting to escalate to admin.
+- An attacker with privileges in one tenant attempting to access another tenant.
+- An insider or support agent with recovery privileges.
+- A compromised internal service.
+- A compromised IdP or signing key.
+- An attacker sending concurrent requests, retries, or replays.
 
-Ghi rõ threat nào nằm ngoài scope và vì sao.
+Explicitly document which threats are out of scope and why.
 
-## 7. Review yếu tố đầu tiên: password và credential
+## 7. Reviewing the First Factor: Passwords and Credentials
 
-### Password verification
+### Password Verification
 
-Kiểm tra:
+Check:
 
-- Password được gửi qua TLS tới endpoint đúng.
-- Không ghi password hoặc password hash vào log/trace.
-- Server dùng password hashing chuyên dụng có salt và cost phù hợp.
-- So sánh/verify qua thư viện chuẩn, không tự viết crypto.
-- Có chống password spraying và credential stuffing.
-- Error response không tiết lộ account tồn tại.
-- Reset/change password có reauthentication hoặc recovery proof phù hợp.
-- Password compromise có thể kích hoạt session/token revocation theo policy.
-- Password reset token có entropy, expiry, single-use và binding với đúng account/action.
+- Passwords are sent over TLS to the proper endpoint.
+- Passwords or password hashes are never written to logs/traces.
+- Server uses a dedicated password hashing function with unique salts and proper cost.
+- Comparison/verification uses standard libraries, not custom crypto.
+- Protections exist against password spraying and credential stuffing.
+- Error responses do not disclose account existence.
+- Password resets/changes require reauthentication or appropriate recovery proof.
+- Password compromise can trigger session/token revocation per policy.
+- Password reset tokens have sufficient entropy, expiry, single-use semantics, and binding to the right account/action.
 
-### Credential lifecycle
+### Credential Lifecycle
 
-Review cả issuance, enrollment, storage, use, rotation, revocation và destruction. Credential có owner, purpose, scope và status rõ ràng. Credential dùng chung giữa nhiều service làm tăng blast radius; credential của public mobile/browser client không được coi là bí mật dài hạn.
+Review issuance, enrollment, storage, usage, rotation, revocation, and destruction. Credentials must have clear owners, purposes, scopes, and statuses. Credentials shared across services increase blast radius; credentials shipped in public mobile/browser clients must not be treated as long-term secrets.
 
-### Thay đổi credential
+### Credential Changes
 
-Đối với đổi password, thêm passkey hoặc reset MFA, kiểm tra:
+For password changes, adding passkeys, or MFA resets, check:
 
-- Requester được xác thực với assurance đủ mạnh.
-- Có kiểm tra session age hoặc step-up khi cần.
-- Thông báo được gửi tới channel đã xác minh.
-- Credential cũ được revoke đúng phạm vi.
-- Session khác có được giữ hay bị kết thúc theo policy.
-- Có cooling-off hoặc approval cho thay đổi rủi ro cao.
-- Có audit actor, method, reason và outcome.
+- The requester is authenticated with sufficiently strong assurance.
+- Session age or step-up is checked when needed.
+- Notifications are sent to verified channels.
+- Old credentials are revoked across the appropriate scope.
+- Other sessions are retained or terminated per policy.
+- Cooling-off periods or approvals apply to high-risk changes.
+- Actor, method, reason, and outcome are audited.
 
-## 8. Review MFA và step-up
+## 8. Reviewing MFA and Step-Up
 
-MFA flow cần phân biệt challenge issuance, delivery, user interaction và verification. Một push notification đã gửi không có nghĩa người dùng đã approve; một OTP hợp lệ không chứng minh transaction được phê duyệt nếu code không được bind đúng action.
+MFA flows must distinguish challenge issuance, delivery, user interaction, and verification. A sent push notification does not mean the user approved it; a valid OTP does not prove transaction approval if the code is not bound to the action.
 
-### Kiểm tra từng factor
+### Factor-Specific Checks
 
-| Factor | Cần review |
+| Factor | Items to Review |
 | --- | --- |
 | TOTP | Seed storage, enrollment proof, time window, reuse prevention, clock drift |
-| HOTP | Counter update nguyên tử, resynchronization window, duplicate/replay |
+| HOTP | Atomic counter updates, resynchronization window, duplicate/replay handling |
 | Push | Transaction binding, number matching/context, prompt rate, deny/timeout |
-| SMS/voice | SIM swap risk, delivery provider, fallback policy, rate limit |
+| SMS/voice | SIM swap risk, delivery provider, fallback policy, rate limits |
 | Security key | Challenge, origin/RP ID, user presence/verification, signature |
 | Passkey | WebAuthn challenge, origin, RP ID hash, credential ownership, UV policy |
 | Certificate | Chain, EKU, SAN, validity, revocation, proof-of-possession |
 
-### Step-up
+### Step-Up
 
-Step-up được yêu cầu khi action cần assurance cao hơn session hiện tại. Reviewer cần xác minh:
+Step-up is required when an action demands higher assurance than the current session provides. Reviewers must verify:
 
-- Policy xác định action nào cần step-up.
-- Challenge gắn với đúng principal, session, action, resource và transaction digest.
-- Assurance sau step-up được ghi nhận trong context đáng tin.
-- Step-up không thể được dùng lại cho action khác.
-- Authentication age/freshness được kiểm tra.
-- Session hoặc token được cập nhật theo cách không tạo privilege escalation.
-- Nếu challenge hết hạn hoặc bị hủy, action không được thực hiện.
+- Policy defines which actions require step-up.
+- Challenges bind to the right principal, session, action, resource, and transaction digest.
+- Post-step-up assurance is recorded in a trusted context.
+- Step-up cannot be reused for a different action.
+- Authentication age/freshness is checked.
+- Sessions or tokens are updated in a way that cannot cause privilege escalation.
+- If the challenge expires or is cancelled, the action is not executed.
 
-### MFA fatigue
+### MFA Fatigue
 
-Kiểm tra giới hạn số prompt, cooldown, risk-based suppression, user denial, notification và khả năng report prompt không mong muốn. Không coi một lần approve là bằng chứng đầy đủ khi người dùng bị attacker thúc ép hoặc challenge không hiển thị context.
+Verify prompt limits, cooldowns, risk-based suppression, user denials, notifications, and the ability to report unsolicited prompts. Do not treat a single approval as sufficient evidence when users are pressured by an attacker or when the challenge hides context.
 
-## 9. Review passkey và WebAuthn
+## 9. Reviewing Passkeys and WebAuthn
 
-Passkey flow có registration ceremony và authentication ceremony. Reviewer cần kiểm tra cả client data lẫn authenticator data theo WebAuthn, không chỉ xác minh chữ ký.
+Passkey flows consist of a registration ceremony and an authentication ceremony. Reviewers must check both client data and authenticator data per WebAuthn, not just signature verification.
 
-### Registration ceremony
+### Registration Ceremony
 
-- RP tạo challenge ngẫu nhiên, có expiry và single-use.
-- Challenge gắn với account/session và operation registration.
-- Client kiểm tra expected origin.
-- RP kiểm tra client data type, challenge, origin và cross-origin policy.
-- RP kiểm tra RP ID hash, attestation policy nếu sử dụng và credential public key.
-- User verification requirement được áp dụng đúng.
-- Credential ID không bị gắn vào account khác ngoài policy.
-- Credential được lưu cùng metadata và trạng thái revocation.
-- Người dùng được thông báo khi credential mới được đăng ký.
+- RP generates a random challenge with expiry and single-use semantics.
+- Challenge is bound to the account/session and registration operation.
+- Client checks expected origin.
+- RP checks client data type, challenge, origin, and cross-origin policy.
+- RP checks RP ID hash, attestation policy if used, and credential public key.
+- User verification requirements are enforced properly.
+- Credential ID cannot be attached to another account outside policy.
+- Credentials are stored with metadata and revocation status.
+- Users are notified when a new credential is registered.
 
-### Authentication ceremony
+### Authentication Ceremony
 
-- Challenge mới được tạo cho mỗi ceremony.
-- Challenge gắn với transaction và consume nguyên tử.
-- RP kiểm tra type, challenge, origin, RP ID hash và chữ ký.
-- Kiểm tra user presence/user verification theo policy.
-- Kiểm tra credential thuộc đúng account hoặc discoverable credential được xử lý đúng.
-- Kiểm tra credential không bị revoke.
-- Signature counter được xử lý theo semantics; không giả định mọi authenticator tăng counter như nhau.
-- Session chỉ được tạo sau khi toàn bộ kiểm tra thành công.
+- A fresh challenge is generated for each ceremony.
+- Challenge binds to the transaction and is consumed atomically.
+- RP checks type, challenge, origin, RP ID hash, and signature.
+- Check user presence/user verification per policy.
+- Verify the credential belongs to the right account, or handle discoverable credentials safely.
+- Check that the credential has not been revoked.
+- Handle signature counters per standard semantics; do not assume all authenticators increment counters identically.
+- Session is created only after all checks pass.
 
-### Cross-origin và phishing resistance
+### Cross-Origin and Phishing Resistance
 
-Passkey có thể chống phishing nhờ ràng buộc origin/RP ID. Điều đó chỉ có tác dụng khi RP kiểm tra chính xác origin, RP ID hash và client data. Không bỏ qua origin mismatch để “tăng tương thích”. Kiểm tra cả subdomain, app association và embedded webview policy.
+Passkeys resist phishing through origin/RP ID binding. This works only when the RP strictly validates origin, RP ID hash, and client data. Never waive origin mismatches for “compatibility.” Also review subdomains, app associations, and embedded webview policies.
 
-## 10. Review OAuth 2.0 và OpenID Connect
+## 10. Reviewing OAuth 2.0 and OpenID Connect
 
-Federation và token flow thường có nhiều tham số dễ bị nhầm. Review phải kiểm tra semantics từng tham số và binding giữa request/response.
+Federation and token flows involve many easily confused parameters. Reviews must verify parameter semantics and request/response binding.
 
-### Authorization request
+### Authorization Request
 
-- Authorization Code Flow được dùng theo profile phù hợp.
-- Public client dùng PKCE; verifier có entropy và được giữ bí mật trong transaction.
-- State ngẫu nhiên gắn với browser/app transaction và được consume một lần.
-- OIDC nonce gắn với authentication request và được so khớp trong ID token.
-- Redirect URI được đăng ký chính xác, không dùng wildcard rộng.
-- Issuer được xác định theo cấu hình tin cậy; có chống authorization server mix-up.
-- Client không đưa secret hoặc dữ liệu nhạy cảm vào URL.
-- Request có response mode/parameters theo profile được hỗ trợ.
+- Authorization Code Flow is used per current profiles.
+- Public clients use PKCE; the verifier has high entropy and stays secret during the transaction.
+- Random `state` binds to the browser/app transaction and is consumed once.
+- OIDC `nonce` binds to the authentication request and matches in the ID token.
+- Redirect URIs are registered with exact matches, avoiding broad wildcards.
+- Issuers are determined from trusted configuration; defend against authorization server mix-up.
+- Clients do not put secrets or sensitive data in URLs.
+- Requests use response modes/parameters matching supported profiles.
 
-### Token response và validation
+### Token Response and Validation
 
-- Authorization code chỉ đổi một lần và đúng redirect/client/PKCE context.
-- ID token kiểm tra chữ ký, issuer, audience, expiry và nonce.
-- Nếu có azp hoặc nhiều audience, áp dụng quy tắc profile tương ứng.
-- Access token chỉ dùng cho resource server/audience phù hợp.
-- Token type/profile không bị nhầm giữa ID token và access token.
-- Scope là granted scope trong token, không phải requested scope từ UI.
-- Opaque token được introspect theo cấu hình đã tin cậy.
-- JWKS/issuer metadata được lấy từ nguồn tin cậy và xử lý key rotation đúng.
+- Authorization code is exchanged once and matches redirect/client/PKCE context.
+- ID token verifies signature, issuer, audience, expiry, and `nonce`.
+- If `azp` or multiple audiences are present, enforce the corresponding profile rules.
+- Access tokens are used only for the intended resource server/audience.
+- Token types/profiles are not confused between ID tokens and access tokens.
+- Scopes come from granted scopes in the token, not requested scopes from the UI.
+- Opaque tokens are introspected against trusted configurations.
+- JWKS/issuer metadata are fetched from trusted sources with proper key rotation handling.
 
-### Refresh token
+### Refresh Tokens
 
-- Refresh token được lưu trong secure storage.
-- Rotation và reuse detection được triển khai theo semantics provider.
-- Concurrent refresh hợp lệ được xử lý có chủ đích.
-- Reuse có thể dẫn tới revoke family và security event.
-- Token family gắn đúng subject, client và device/session.
-- Logout/revocation không chỉ xóa token ở client.
+- Refresh tokens are stored in secure storage.
+- Rotation and reuse detection are implemented per provider semantics.
+- Legitimate concurrent refreshes are handled intentionally.
+- Reuse can trigger family revocation and security events.
+- Token families bind to the right subject, client, and device/session.
+- Logout/revocation does more than clear tokens on the client.
 
-### Token substitution và audience confusion
+### Token Substitution and Audience Confusion
 
-Kiểm tra token có thể bị dùng ở API khác hay không. Một token có chữ ký hợp lệ nhưng sai audience phải bị từ chối. Không chấp nhận ID token làm bearer token gọi API chỉ vì nó là JWT.
+Verify whether a token can be replayed against another API. A validly signed token with the wrong audience must be rejected. Never accept an ID token as a bearer token for API calls merely because it is a JWT.
 
-## 11. Review SAML và federation khác
+## 11. Reviewing SAML and Other Federations
 
-Nếu flow dùng SAML, reviewer cần kiểm tra các điều kiện xác minh assertion và response:
+If a flow uses SAML, reviewers must verify assertion and response checks:
 
-- Chữ ký được xác minh bằng trust anchor/metadata đã cấu hình.
-- Chọn đúng node được ký; tránh signature wrapping và xử lý XML không an toàn.
-- Issuer và audience restriction đúng.
-- Recipient, destination và ACS URL đúng.
-- InResponseTo khớp request đang chờ.
-- NotBefore/NotOnOrAfter được kiểm tra với clock skew giới hạn.
-- Assertion ID và response ID có replay protection.
-- Subject confirmation method và recipient đúng profile.
-- RelayState được bảo vệ, giới hạn và binding với request.
-- Assertion chỉ được dùng một lần theo transaction semantics.
-- Metadata/key rollover có quy trình và audit.
+- Signatures are verified with trust anchors/configured metadata.
+- The exact signed node is selected; prevent signature wrapping and unsafe XML processing.
+- Issuer and audience restrictions match.
+- Recipient, destination, and ACS URL match.
+- `InResponseTo` matches the pending request.
+- `NotBefore`/`NotOnOrAfter` are validated with bounded clock skew.
+- Assertion ID and response ID have replay protection.
+- Subject confirmation method and recipient match the profile.
+- `RelayState` is protected, constrained, and bound to the request.
+- Assertions are used once per transaction semantics.
+- Metadata/key rollovers follow a documented and audited process.
 
-Không chỉ xác minh một XML signature rồi tin mọi trường trong document. Parser, canonicalization, reference URI và phần tử được ký phải được xử lý theo thư viện SAML đã được kiểm chứng.
+Never verify a signature on one XML element and trust unverified fields elsewhere in the document. Parsers, canonicalization, reference URIs, and signed elements must be handled by a vetted SAML library.
 
-## 12. Review certificate và mutual TLS
+## 12. Reviewing Certificates and Mutual TLS
 
-Certificate authentication dựa vào việc xác minh chain và proof-of-possession của private key. Certificate hợp lệ về thời gian không đồng nghĩa identity và purpose phù hợp.
+Certificate authentication relies on chain validation and proof-of-possession of the private key. A temporally valid certificate does not automatically mean the identity and purpose match.
 
-### Certificate validation
+### Certificate Validation
 
-- Chain dẫn tới trust anchor được cấu hình.
-- Certificate nằm trong validity period.
-- Signature algorithm/key strength đáp ứng policy.
-- SAN/subject khớp identity mong đợi.
-- EKU/key usage phù hợp client/server authentication.
-- Name constraints, policy constraints và path length được xử lý.
-- Revocation status được kiểm tra theo policy và khả năng OCSP/CRL.
-- Certificate mapping tới account/workload là duy nhất và có owner.
-- Renewal/rotation không tạo khoảng thời gian trust sai.
+- Chain leads to a configured trust anchor.
+- Certificate is within its validity period.
+- Signature algorithm/key strength meet policy.
+- SAN/subject matches the expected identity.
+- EKU/key usage fit client/server authentication.
+- Name constraints, policy constraints, and path length are enforced.
+- Revocation status is checked per policy and OCSP/CRL capability.
+- Certificate-to-account/workload mappings are unique and have owners.
+- Renewals/rotations do not create windows of improper trust.
 
 ### Mutual TLS
 
-- Client certificate được xác minh ở đúng TLS termination point.
-- Identity được truyền tới backend qua kênh tin cậy.
-- Backend không tin header identity từ Internet.
-- Certificate subject/SAN được map theo allowlist hoặc registry.
-- Certificate revoke có propagation tới mọi verifier.
-- Private key được bảo vệ bằng hardware-backed storage nếu phù hợp.
-- Session/token phát sinh từ mTLS vẫn cần audience, scope và authorization.
+- Client certificates are verified at the proper TLS termination point.
+- Identity is forwarded to backends over trusted channels.
+- Backends do not trust identity headers arriving from the Internet.
+- Certificate subjects/SANs map via allowlists or registries.
+- Certificate revocation propagates to all verifiers.
+- Private keys are protected by hardware-backed storage where appropriate.
+- Sessions/tokens derived from mTLS still require audience, scope, and authorization checks.
 
-mTLS xác thực peer ở tầng transport. Nó không tự chứng minh người dùng cuối có quyền thực hiện mọi action qua service đó.
+mTLS authenticates the transport peer. It does not by itself prove an end user is authorized to perform every action through that service.
 
-## 13. Review session lifecycle
+## 13. Reviewing the Session Lifecycle
 
-Session review cần bao phủ tạo, rotate, renew, idle expiry, absolute expiry, revoke và logout.
+Session reviews must cover creation, rotation, renewal, idle expiry, absolute expiry, revocation, and logout.
 
-### Session creation
+### Session Creation
 
-- Session ID ngẫu nhiên đủ mạnh và không chứa dữ liệu định danh.
-- ID mới được tạo sau authentication; không giữ pre-auth session ID.
-- Session gắn với principal, client, authentication method, assurance và thời điểm.
-- Cookie có Secure, HttpOnly, SameSite và Domain/Path phù hợp.
-- Session không được đặt trong URL hoặc log.
-- Session store có TTL và trạng thái rõ.
+- Session IDs are sufficiently random and contain no identifying data.
+- A fresh ID is issued after authentication; pre-auth session IDs are never retained.
+- Sessions bind to principal, client, authentication method, assurance, and timestamp.
+- Cookies have appropriate `Secure`, `HttpOnly`, `SameSite`, and `Domain`/`Path` flags.
+- Sessions are never placed in URLs or logs.
+- Session stores enforce TTLs and explicit states.
 
-### Session use
+### Session Use
 
-- Mỗi request xác minh session/token còn active theo policy.
-- Sensitive action kiểm tra assurance và authentication freshness.
-- CSRF protection được áp dụng với cookie-based session.
-- XSS prevention và CSP phù hợp.
-- Authorization kiểm tra resource, tenant, owner và scope.
-- Session không được chia sẻ ngoài intended trust boundary.
-- Concurrent session và device management theo policy.
+- Every request verifies that the session/token remains active per policy.
+- Sensitive actions check assurance and authentication freshness.
+- CSRF protection applies to cookie-based sessions.
+- XSS prevention and CSP are appropriate.
+- Authorization validates resource, tenant, owner, and scope.
+- Sessions are not shared outside their intended trust boundaries.
+- Concurrent sessions and device management follow policy.
 
-### Renewal, logout và revoke
+### Renewal, Logout, and Revocation
 
-- Session ID rotate khi nâng quyền hoặc reauthentication.
-- Idle timeout và absolute timeout có semantics rõ.
-- Logout local/server được phân biệt.
-- Global logout có cơ chế session epoch/security stamp nếu cần.
-- Revocation propagation tới mọi region/verifier được đo.
-- Refresh-token family được revoke theo policy.
-- JWT self-contained được xử lý theo expiry, introspection, denylist hoặc session version; không giả định revoke refresh token làm JWT biến mất.
-- SSO logout xử lý local RP session và IdP session theo đúng phạm vi.
+- Session IDs rotate on privilege elevation or reauthentication.
+- Idle timeouts and absolute timeouts have clear semantics.
+- Local and server logout are distinguished.
+- Global logout includes session epoch/security stamp mechanisms if needed.
+- Revocation propagation across all regions/verifiers is measured.
+- Refresh-token families are revoked per policy.
+- Self-contained JWTs are handled via expiry, introspection, denylists, or session versions; do not assume revoking a refresh token makes active JWTs disappear.
+- SSO logout handles local RP sessions and IdP sessions per scope.
 
-## 14. Review account recovery và identity linking
+## 14. Reviewing Account Recovery and Identity Linking
 
-Recovery là một authentication flow có rủi ro cao vì nó cấp lại khả năng truy cập khi credential chính không còn dùng được. Review cần coi recovery như một đường đăng nhập thay thế có threat model riêng.
+Recovery is a high-risk authentication flow because it restores access when primary credentials are unavailable. Reviews must treat recovery as an alternative login path with its own threat model.
 
-### Recovery flow
+### Recovery Flow
 
-- Request không tiết lộ account tồn tại hay không.
-- Evidence được thu thập theo mức assurance cần thiết.
-- Recovery channel không được coi là đáng tin nếu chính nó có dấu hiệu compromise.
-- Challenge có expiry, single-use và binding với account/action.
-- Approval tách requester và reviewer khi rủi ro yêu cầu.
-- Thay đổi recovery method có notification và audit.
-- Có cooling-off hoặc hạn chế action nhạy cảm sau recovery.
-- Credential cũ, session và token family được revoke theo incident scope.
-- Completion chỉ xảy ra sau khi credential mới được xác minh.
+- Requests do not reveal whether an account exists.
+- Evidence is collected commensurate with required assurance.
+- Recovery channels are not trusted if the channel itself shows signs of compromise.
+- Challenges have expiry, single-use semantics, and binding to account/action.
+- Approvals separate requesters and reviewers when risk warrants.
+- Recovery method changes trigger notifications and audit logs.
+- Cooling-off periods or restrictions apply to sensitive actions post-recovery.
+- Old credentials, sessions, and token families are revoked per incident scope.
+- Completion occurs only after new credentials are verified.
 
-### Identity linking
+### Identity Linking
 
-- Account linking yêu cầu xác thực account hiện tại và identity mới.
-- Không link chỉ dựa trên email trùng nếu chưa xác minh semantics và ownership.
-- Issuer + subject là cặp định danh federation quan trọng; email có thể thay đổi hoặc được tái cấp.
-- Link/unlink có step-up và audit.
-- Unlink không được làm mất phương thức truy cập cuối cùng ngoài policy.
-- Kiểm tra account collision, duplicate identity và takeover path.
+- Account linking requires authenticating both the current account and the new identity.
+- Do not link solely based on matching email addresses without verifying semantics and ownership.
+- Issuer + subject is the critical federation identity pair; emails can change or be recycled.
+- Linking/unlinking enforces step-up and audit logging.
+- Unlinking must not remove the last access method outside policy.
+- Check for account collisions, duplicate identities, and takeover paths.
 
-### Admin-assisted recovery
+### Admin-Assisted Recovery
 
-- Support agent không được xem password, OTP hoặc private key.
-- Quyền hỗ trợ có scope, approval và audit.
-- Không cho support tự phê duyệt yêu cầu do chính mình khởi tạo khi policy yêu cầu separation of duties.
-- Mọi override có lý do, actor, reviewer và thời hạn.
-- Recovery không được biến thành bypass MFA thường trực.
+- Support agents must never see passwords, OTPs, or private keys.
+- Support permissions have scopes, approvals, and audit trails.
+- Prevent support from self-approving requests they initiated when policy requires separation of duties.
+- Every override records reason, actor, reviewer, and duration.
+- Recovery must never become a permanent MFA bypass.
 
-## 15. Review authorization boundary sau authentication
+## 15. Reviewing Post-Authentication Authorization Boundaries
 
-Authentication trả lời ai đã chứng minh danh tính; authorization quyết định principal được làm gì với resource. Flow review phải đi tiếp sau khi session/token được tạo.
+Authentication answers who proved their identity; authorization decides what the principal can do with resources. Flow reviews must continue past session/token issuance.
 
-### Token và permission
+### Tokens and Permissions
 
-- Issuer, audience, signature/profile và expiry được xác minh.
-- Granted scope được map chính xác sang permission nội bộ.
-- Role và permission lấy từ nguồn tin cậy.
-- Tenant context được xác minh với membership và resource.
-- Ownership/relationship được kiểm tra ở object-level.
-- Admin/service credential không vượt quyền caller trong delegated flow.
-- Unknown scope/action bị deny.
-- Account suspended hoặc credential revoked được áp dụng nhất quán.
+- Issuer, audience, signature/profile, and expiry are verified.
+- Granted scopes map accurately to internal permissions.
+- Roles and permissions come from trusted sources.
+- Tenant context is verified against membership and resources.
+- Ownership/relationships are checked at the object level.
+- Admin/service credentials do not exceed caller permissions in delegated flows.
+- Unknown scopes/actions are denied.
+- Suspended accounts and revoked credentials are enforced consistently.
 
-### Confused deputy
+### Confused Deputy
 
-Nếu gateway hoặc backend có credential service-level rộng, reviewer cần hỏi service có thực hiện action vượt quyền của caller không. Giữ subject, actor, client, audience và delegation chain qua các hop. Backend cần xác minh cả identity của service gọi và quyền caller được ủy quyền.
+If a gateway or backend holds broad service-level credentials, reviewers must ask whether the service can perform actions exceeding the caller's authorization. Preserve subject, actor, client, audience, and delegation chains across hops. Backends must verify both the calling service's identity and the caller's delegated permissions.
 
-### Step-up theo action
+### Action-Level Step-Up
 
-Một session đã xác thực không tự đủ cho mọi action. Chuyển tiền, thay recovery channel, thêm passkey, cấp API key hoặc thay quyền admin có thể yêu cầu assurance cao hơn, authentication gần đây và transaction binding. Review cần kiểm tra policy được thực thi tại nơi action xảy ra.
+An authenticated session is not automatically sufficient for all actions. Money transfers, changing recovery channels, adding passkeys, issuing API keys, or altering admin permissions may require higher assurance, recent authentication, and transaction binding. Reviews must verify policy enforcement right where the action occurs.
 
-## 16. Error handling, retry và concurrency
+## 16. Error Handling, Retries, and Concurrency
 
-Nhiều lỗ hổng xuất hiện ở nhánh lỗi, retry hoặc request đồng thời. Reviewer phải thử phá thứ tự dự kiến của flow.
+Many vulnerabilities surface in error branches, retries, or concurrent requests. Reviewers must try to break the expected ordering of the flow.
 
-### Failure modes
+### Failure Modes
 
-- Auth service không truy cập được database.
-- MFA provider timeout sau khi user đã approve.
-- IdP callback tới sau khi transaction hết hạn.
-- Token endpoint phát token nhưng client không nhận response.
-- Session store ghi thành công nhưng response bị mất.
-- Client gửi lại request vì network retry.
-- Hai tab cùng refresh một token.
-- Hai node cùng consume một challenge.
-- User hủy giữa chừng.
-- Account bị khóa trong khi transaction đang pending.
-- Credential bị revoke trong lúc request đang xử lý.
+- Auth service cannot reach the database.
+- MFA provider times out after the user approves.
+- IdP callback arrives after the transaction expired.
+- Token endpoint issues a token, but the client misses the response.
+- Session store write succeeds, but the response is lost.
+- Client resends a request due to network retries.
+- Two tabs refresh the same token simultaneously.
+- Two nodes consume the same challenge concurrently.
+- User cancels mid-flow.
+- Account is locked while a transaction is pending.
+- Credential is revoked while a request is in flight.
 
-### Nguyên tắc
+### Principles
 
-- Retry không được tạo thêm session/token hoặc thực hiện action hai lần.
-- One-time challenge phải được consume nguyên tử.
-- State machine không cho phép terminal state quay lại active.
-- Idempotency key được dùng cho retry nghiệp vụ khi phù hợp.
-- Timeout phải có trạng thái và cleanup rõ.
-- Failure không được biến thành allow.
-- Dependency outage phải có fail-closed hoặc fallback được đánh giá theo risk.
-- Duplicate callback không được hoàn tất transaction lần hai.
-- Audit/event delivery có retry/outbox để không mất quyết định nhạy cảm.
+- Retries must not create extra sessions/tokens or execute actions twice.
+- One-time challenges must be consumed atomically.
+- State machines must prevent terminal states from returning to active.
+- Idempotency keys are used for business retries where appropriate.
+- Timeouts must have explicit states and cleanup.
+- Failures must never turn into allows.
+- Dependency outages require fail-closed behavior or risk-assessed fallbacks.
+- Duplicate callbacks must not complete a transaction a second time.
+- Audit/event delivery uses retries/outboxes so sensitive decisions are not lost.
 
-### Race condition cần test
+### Race Conditions to Test
 
-Ví dụ, hai request refresh cùng sử dụng một refresh token. Một request rotate thành công, request thứ hai đến sau. Hệ thống cần phân biệt concurrent legitimate request với token reuse theo policy. Tương tự, hai node không được cùng consume một WebAuthn challenge hoặc password reset token.
+For instance, two refresh requests concurrently use the same refresh token. One rotates successfully, and the second arrives right after. The system must distinguish legitimate concurrent requests from token theft per policy. Similarly, two nodes must never both consume the same WebAuthn challenge or password reset token.
 
-## 17. Rate limit, anti-enumeration và abuse controls
+## 17. Rate Limiting, Anti-Enumeration, and Abuse Controls
 
-Flow review cần kiểm tra khả năng bị lạm dụng ở nhiều lớp:
+Flow reviews must check abuse resistance across multiple layers:
 
-- Theo account/subject.
-- Theo IP/network/risk bucket.
-- Theo device/client.
-- Theo client ID/API key.
-- Theo challenge hoặc transaction.
-- Theo endpoint/action.
-- Theo provider dependency.
+- Per account/subject.
+- Per IP/network/risk bucket.
+- Per device/client.
+- Per client ID/API key.
+- Per challenge or transaction.
+- Per endpoint/action.
+- Per provider dependency.
 
-Không chỉ rate-limit theo IP vì botnet có thể phân tán; cũng không chỉ lock account vì attacker có thể khóa tài khoản nạn nhân.
+Do not rate-limit only by IP, since botnets can distribute traffic; nor lock accounts solely on failed attempts, since attackers can lock out victim accounts.
 
-### Anti-enumeration
+### Anti-Enumeration
 
-- Login/recovery response không tiết lộ account tồn tại.
-- Timing và response shape không tạo khác biệt rõ ràng không cần thiết.
-- Password reset và account lookup dùng thông điệp trung tính.
-- Rate limit không tạo oracle xác định account.
-- Log nội bộ vẫn có reason category đủ để vận hành.
+- Login/recovery responses do not disclose account existence.
+- Timing and response shapes avoid unnecessary distinguishable differences.
+- Password reset and account lookup return neutral messages.
+- Rate limits do not create an account-existence oracle.
+- Internal logs still capture reason categories sufficient for operations.
 
-### Abuse scenario
+### Abuse Scenarios
 
-- Credential stuffing và password spraying.
+- Credential stuffing and password spraying.
 - MFA fatigue/push bombing.
-- Recovery flooding hoặc support social engineering.
-- Passkey enrollment trái phép.
-- OIDC redirect abuse và callback replay.
+- Recovery flooding or support social engineering.
+- Unauthorized passkey enrollment.
+- OIDC redirect abuse and callback replay.
 - SAML assertion replay.
-- Session fixation và cookie theft.
+- Session fixation and cookie theft.
 - Refresh-token reuse.
 - Challenge exhaustion.
-- Account linking collision.
+- Account linking collisions.
 - Certificate mapping abuse.
-- Tenant switching và confused deputy.
+- Tenant switching and confused deputy.
 
-## 18. Logging, audit, privacy và observability
+## 18. Logging, Auditing, Privacy, and Observability
 
-Flow review cần xác định những sự kiện nào được ghi, ở đâu và ai được xem. Metric, security event, application log, trace và audit record không thể thay thế nhau.
+Flow reviews must define which events are recorded, where they go, and who can view them. Metrics, security events, application logs, traces, and audit records cannot substitute for one another.
 
-### Event quan trọng
+### Critical Events
 
 - Login started/completed/failed.
 - MFA challenge issued/approved/denied/expired.
@@ -694,115 +694,115 @@ Flow review cần xác định những sự kiện nào được ghi, ở đâu 
 - Admin/support override.
 - Security policy denied action.
 
-### Trường dữ liệu
+### Data Fields
 
-Có thể ghi actor reference, subject reference, client, action, target, result, reason category, policy version, timestamp và correlation reference. Các reference phải được bảo vệ, không trở thành bearer credential.
+Record actor reference, subject reference, client, action, target, result, reason category, policy version, timestamp, and correlation reference. References must be protected so they do not become bearer credentials.
 
-### Không ghi secret
+### Never Log Secrets
 
-Không ghi password, password hash, OTP, TOTP seed, recovery code, access/refresh/ID token, session cookie, authorization code, private key, client secret, raw assertion hoặc WebAuthn challenge/proof. Nếu cần điều tra, dùng metadata hoặc reference trong kho evidence có phân quyền.
+Never log passwords, password hashes, OTPs, TOTP seeds, recovery codes, access/refresh/ID tokens, session cookies, authorization codes, private keys, client secrets, raw assertions, or WebAuthn challenges/proofs. If investigation requires raw artifacts, use metadata or references to an access-controlled evidence store.
 
-### Metric và cardinality
+### Metrics and Cardinality
 
-Metric label nên là enum hữu hạn như method, factor, result, client_type và provider_class. Không dùng email, user ID, session ID, raw IP, URL có ID hoặc exception message làm label. Dữ liệu định danh cần điều tra nên ở event store với retention, redaction và access control riêng.
+Metric labels should use bounded enums such as `method`, `factor`, `result`, `client_type`, and `provider_class`. Never use emails, user IDs, session IDs, raw IPs, URLs containing IDs, or exception messages as labels. Identifying investigation data belongs in an event store with separate retention, redaction, and access controls.
 
-### Audit integrity
+### Audit Integrity
 
-Audit record cần chống sửa đổi theo mức rủi ro, có đồng bộ thời gian, actor attribution và quy trình truy cập. Hành động thay credential, recovery hoặc revoke cần audit ngay cả khi request thất bại một phần.
+Audit records require tamper resistance commensurate with risk, synchronized clocks, actor attribution, and governed access procedures. Credential changes, recovery actions, and revocations must be audited even when a request partially fails.
 
-## 19. Test strategy cho flow review
+## 19. Test Strategy for Flow Reviews
 
-Review chỉ ra rủi ro cần chuyển thành test có thể lặp lại. Kết hợp nhiều lớp kiểm thử:
+Risks identified in a review must translate into repeatable tests. Combine multiple testing layers:
 
-| Loại test | Mục đích | Ví dụ |
+| Test Type | Purpose | Example |
 | --- | --- | --- |
-| Unit test | Kiểm tra policy/transition nhỏ | State terminal không quay lại ACTIVE |
-| Integration test | Kiểm tra nhiều thành phần | OIDC callback, token exchange, session creation |
-| Protocol conformance | Xác minh semantics chuẩn | WebAuthn challenge/origin, SAML audience |
-| Negative test | Chứng minh request sai bị từ chối | Wrong issuer, nonce, audience, tenant |
-| Replay test | Chặn thông điệp đã dùng | Callback/challenge/token reuse |
-| Concurrency test | Phát hiện race | Hai request consume cùng challenge |
-| Failure injection | Xử lý dependency outage | IdP timeout, session store unavailable |
-| Security test | Kiểm tra abuse case | Enumeration, fixation, CSRF, XSS |
-| End-to-end test | Kiểm tra toàn hành trình | Login → MFA → session → logout |
-| Recovery test | Đảm bảo đường thay thế an toàn | Lost authenticator → proofing → re-enroll |
-| Regression test | Giữ finding đã sửa không tái xuất | Scope escalation hoặc cross-tenant access |
+| Unit test | Verify small policy/transition rules | Terminal state cannot return to `ACTIVE` |
+| Integration test | Verify multiple components together | OIDC callback, token exchange, session creation |
+| Protocol conformance | Verify standard semantics | WebAuthn challenge/origin, SAML audience |
+| Negative test | Prove invalid requests are rejected | Wrong issuer, nonce, audience, or tenant |
+| Replay test | Block already-used messages | Callback/challenge/token reuse |
+| Concurrency test | Detect race conditions | Two requests consuming the same challenge |
+| Failure injection | Handle dependency outages | IdP timeout, session store unavailable |
+| Security test | Verify abuse cases | Enumeration, fixation, CSRF, XSS |
+| End-to-end test | Verify full user journey | Login → MFA → session → logout |
+| Recovery test | Ensure safe fallback paths | Lost authenticator → proofing → re-enroll |
+| Regression test | Keep fixed findings from returning | Scope escalation or cross-tenant access |
 
-### Test happy path và negative path
+### Happy Path and Negative Path Testing
 
-Mỗi flow tối thiểu cần:
+Each flow requires at minimum:
 
-- Một happy path cho từng phương thức hỗ trợ.
-- Sai credential và sai factor.
-- Challenge hết hạn, bị dùng lại hoặc sai context.
-- Sai issuer, audience, origin, redirect URI hoặc signature.
-- Request lặp và request đồng thời.
-- Session/token bị revoke.
-- Account suspended hoặc risk blocked.
-- Provider/database/KMS outage.
-- Logout và recovery.
-- Cross-tenant và privilege escalation.
+- One happy path per supported method.
+- Wrong credentials and wrong factors.
+- Expired, reused, or wrong-context challenges.
+- Wrong issuer, audience, origin, redirect URI, or signature.
+- Repeated requests and concurrent requests.
+- Revoked sessions/tokens.
+- Suspended accounts or risk-blocked requests.
+- Provider/database/KMS outages.
+- Logout and recovery.
+- Cross-tenant access and privilege escalation.
 
-### Property/invariant test
+### Property/Invariant Tests
 
-Có thể diễn đạt các bất biến như:
+Invariants can be expressed as:
 
-- Nếu challenge đã CONSUMED thì mọi lần consume sau đều thất bại.
-- Nếu session là REVOKED thì mọi request tiếp theo phải bị từ chối sau propagation SLA.
-- Nếu audience không chứa resource server thì token không thể authorize request.
-- Nếu subject không thuộc tenant của resource thì decision không thể ALLOW.
-- Nếu transaction là terminal thì callback lặp không thể tạo session mới.
-- Nếu recovery chưa hoàn tất thì credential mới chưa thể được dùng để cấp session có assurance cao.
+- If a challenge is `CONSUMED`, all subsequent consume attempts must fail.
+- If a session is `REVOKED`, all subsequent requests must be rejected after the propagation SLA.
+- If the audience does not contain the resource server, the token cannot authorize the request.
+- If the subject does not belong to the resource's tenant, the decision cannot be `ALLOW`.
+- If a transaction is terminal, duplicate callbacks cannot create a new session.
+- If recovery is incomplete, the new credential cannot yet issue a high-assurance session.
 
-## 20. Đánh giá finding và ưu tiên remediation
+## 20. Rating Findings and Prioritizing Remediation
 
-Một finding cần mô tả vấn đề có thể kiểm chứng, tác động và đường khai thác. Không chỉ ghi “cần tăng bảo mật” hoặc trích một best practice mà không chỉ ra hệ thống vi phạm ở đâu.
+A finding must describe a verifiable issue, its impact, and the exploitation path. Never simply write “improve security” or quote a best practice without pinpointing where the system violates it.
 
 ### Severity
 
-| Mức | Đặc điểm | Ví dụ |
+| Level | Characteristics | Examples |
 | --- | --- | --- |
-| Critical | Bypass authentication/authorization quy mô lớn hoặc chiếm quyền đặc quyền | ID token bị chấp nhận cho mọi API, signing key compromise |
-| High | Chiếm account/session hoặc vượt tenant/quyền với tác động đáng kể | Refresh token reuse không bị phát hiện, recovery bypass MFA |
-| Medium | Điều kiện khai thác cần thêm yếu tố hoặc phạm vi giới hạn | Session không rotate sau step-up trong một flow hẹp |
-| Low | Hardening hoặc observability gap ít tác động trực tiếp | Audit reason category chưa đủ chi tiết |
-| Informational | Cải thiện tài liệu/consistency không có exploit trực tiếp | Thiếu flow diagram hoặc owner metadata |
+| Critical | Large-scale authentication/authorization bypass or privileged takeover | ID token accepted for any API, signing key compromise |
+| High | Account/session takeover or tenant/privilege bypass with significant impact | Refresh token reuse undetected, recovery bypassing MFA |
+| Medium | Exploitation requires extra preconditions or has limited scope | Session not rotated after step-up in one narrow flow |
+| Low | Hardening or observability gap with minimal direct impact | Audit reason categories lack granularity |
+| Informational | Documentation/consistency improvement without direct exploit | Missing flow diagram or owner metadata |
 
-Severity thực tế phụ thuộc exposure, exploitability, privileges, data sensitivity, blast radius, compensating controls và khả năng phát hiện. Không gán severity chỉ dựa vào tên lỗi.
+Actual severity depends on exposure, exploitability, privileges, data sensitivity, blast radius, compensating controls, and detectability. Never assign severity solely from the vulnerability name.
 
-### Finding template
+### Finding Template
 
-Một finding nên gồm:
+A finding should include:
 
-1. ID và tiêu đề ngắn.
-2. Severity và confidence.
-3. Flow/component/version bị ảnh hưởng.
-4. Preconditions và attacker capability.
-5. Steps to reproduce hoặc evidence.
-6. Security invariant bị vi phạm.
-7. Impact và blast radius.
+1. ID and short title.
+2. Severity and confidence.
+3. Affected flow/component/version.
+4. Preconditions and attacker capability.
+5. Steps to reproduce or evidence.
+6. Violated security invariant.
+7. Impact and blast radius.
 8. Root cause.
 9. Recommended remediation.
 10. Regression test.
-11. Owner và due date.
-12. Residual risk hoặc accepted risk nếu có.
+11. Owner and due date.
+12. Residual risk or accepted risk, if any.
 
-### Ví dụ finding
+### Example Finding
 
-**F-01 — OIDC callback không consume transaction state một lần**
+**F-01 — OIDC callback does not consume transaction state once**
 
-- Severity: High nếu có thể gắn lại assertion/callback vào session khác.
-- Evidence: callback handler kiểm tra state tồn tại nhưng không atomically consume record.
-- Attack path: replay callback đã xử lý tới node khác trước khi state cache được cập nhật.
-- Impact: có thể tạo session không gắn đúng authentication transaction.
-- Remediation: bind state/nonce với client, browser transaction và issuer; consume atomically; reject terminal transaction.
-- Regression: gửi cùng callback đồng thời tới hai node; chỉ một request được chấp nhận.
+- Severity: High if assertions/callbacks can be attached to another session.
+- Evidence: callback handler checks that state exists but does not atomically consume the record.
+- Attack path: replay a processed callback to another node before the state cache updates.
+- Impact: can create a session not bound to the proper authentication transaction.
+- Remediation: bind state/nonce to client, browser transaction, and issuer; consume atomically; reject terminal transactions.
+- Regression: send the same callback concurrently to two nodes; only one request is accepted.
 
-Ví dụ này cần được xác nhận bằng code/config và test của hệ thống cụ thể trước khi kết luận là vulnerability.
+This example must be confirmed against the specific system's code/config and tests before concluding it is a vulnerability.
 
-## 21. Java: mô hình hóa kết quả flow review
+## 21. Java: Modeling Flow Review Results
 
-Ví dụ dưới đây minh họa cách lưu finding và đánh giá một số invariant ở mức review checklist. Đây là công cụ hỗ trợ reviewer, không phải policy engine để thay thế kiểm thử protocol hoặc pentest.
+The example below illustrates storing findings and evaluating invariants at a review checklist level. This is a helper for reviewers, not a policy engine replacing protocol testing or penetration testing.
 
 ```java
 import java.util.List;
@@ -956,137 +956,137 @@ final class AuthenticationFlowReviewer {
 }
 ```
 
-Đây là ví dụ đánh giá dựa trên evidence do reviewer thu thập; boolean không thay thế bằng chứng. Trong production review tooling, mỗi control nên có source reference, test result, confidence, owner và timestamp. Finding cần được xác nhận thủ công để tránh tự động kết luận quá mức từ một field chưa được kiểm tra.
+This example evaluates reviewer-collected evidence; booleans do not replace real evidence. In production review tooling, each control should carry source references, test results, confidence, owner, and timestamps. Findings must be manually confirmed to avoid over-concluding from an unverified field.
 
-## 22. Báo cáo review và theo dõi remediation
+## 22. Review Reporting and Remediation Tracking
 
-Báo cáo phải đủ để owner tái hiện vấn đề và xác minh bản sửa. Tách rõ điều đã quan sát, giả định, tác động có thể xảy ra và điều chưa kiểm chứng.
+Reports must give owners enough detail to reproduce issues and verify fixes. Clearly separate observations, assumptions, potential impacts, and unverified areas.
 
-### Cấu trúc báo cáo
+### Report Structure
 
-- Executive summary và phạm vi.
-- System/context và phiên bản được review.
-- Flow diagram và trust boundaries.
-- Assets, actors và attacker assumptions.
+- Executive summary and scope.
+- System/context and reviewed versions.
+- Flow diagrams and trust boundaries.
+- Assets, actors, and attacker assumptions.
 - Security invariants.
-- Findings theo severity.
-- Positive controls và compensating controls.
-- Test coverage và evidence.
-- Out-of-scope/dependencies/limitations.
-- Remediation plan, owner, due date và retest status.
-- Residual risk/accepted risk.
+- Findings by severity.
+- Positive controls and compensating controls.
+- Test coverage and evidence.
+- Out-of-scope items/dependencies/limitations.
+- Remediation plan, owners, due dates, and retest statuses.
+- Residual risks/accepted risks.
 
-### Remediation lifecycle
+### Remediation Lifecycle
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| OPEN | Finding đã được ghi nhận |
-| TRIAGED | Owner và severity được xác nhận |
-| IN_PROGRESS | Đang triển khai remediation |
-| FIXED | Đã có thay đổi code/config |
-| RETEST_PENDING | Chờ reviewer kiểm tra lại |
-| VERIFIED | Evidence chứng minh remediation hiệu quả |
-| ACCEPTED_RISK | Rủi ro được người có thẩm quyền chấp nhận có thời hạn |
-| REOPENED | Regression hoặc remediation không đạt |
+| `OPEN` | Finding recorded |
+| `TRIAGED` | Owner and severity confirmed |
+| `IN_PROGRESS` | Remediation underway |
+| `FIXED` | Code/config changes applied |
+| `RETEST_PENDING` | Awaiting reviewer re-verification |
+| `VERIFIED` | Evidence proves remediation is effective |
+| `ACCEPTED_RISK` | Risk time-bound accepted by an authorized approver |
+| `REOPENED` | Regression or ineffective remediation |
 
-Không đóng finding chỉ vì PR đã merge. Cần retest đúng attack path và kiểm tra side effect lên các flow liên quan.
+Never close a finding solely because a PR was merged. Retest the exact attack path and check side effects on related flows.
 
-### Retest
+### Retesting
 
-- Reproduce lại attack path ban đầu.
-- Chạy regression test.
-- Kiểm tra các client/version và region liên quan.
-- Kiểm tra telemetry/audit sau remediation.
-- Kiểm tra backward compatibility và migration.
-- Xác nhận không tạo bypass mới ở recovery, SSO hoặc session renewal.
-- Ghi kết quả và residual risk.
+- Reproduce the original attack path.
+- Run regression tests.
+- Check affected clients/versions and regions.
+- Inspect telemetry/audit logs post-remediation.
+- Verify backward compatibility and migrations.
+- Confirm no new bypasses were introduced in recovery, SSO, or session renewal.
+- Record results and residual risk.
 
-## 23. Bảng kiểm tra nhanh theo từng flow
+## 23. Quick Verification Table by Flow
 
-| Flow | Kiểm tra bắt buộc | Negative path cần thử |
+| Flow | Mandatory Checks | Negative Paths to Test |
 | --- | --- | --- |
-| Password login | Hashing, rate limit, enumeration, session creation | Wrong password, suspended account, spray |
+| Password login | Hashing, rate limits, enumeration, session creation | Wrong password, suspended account, spraying |
 | MFA | Challenge binding, expiry, single-use, prompt policy | Denied, replay, timeout, provider outage |
 | Passkey | Challenge, origin, RP ID, signature, UV | Wrong origin, stale challenge, revoked credential |
-| OIDC | State, nonce, PKCE, issuer, audience, redirect | Callback replay, mix-up, wrong aud |
-| SAML | Signature, issuer, audience, recipient, InResponseTo | Assertion replay, wrapping, expired assertion |
+| OIDC | State, nonce, PKCE, issuer, audience, redirect | Callback replay, mix-up, wrong `aud` |
+| SAML | Signature, issuer, audience, recipient, `InResponseTo` | Assertion replay, wrapping, expired assertion |
 | Certificate | Chain, SAN, EKU, revocation, proof-of-possession | Wrong CA, wrong SAN, revoked certificate |
-| Token refresh | Rotation, family, concurrency, client binding | Reuse, race, revoked family |
-| Session | ID rotation, cookie flags, timeout, revoke | Fixation, copied cookie, stale cache |
+| Token refresh | Rotation, family, concurrency, client binding | Reuse, race condition, revoked family |
+| Session | ID rotation, cookie flags, timeouts, revocation | Fixation, copied cookie, stale cache |
 | Logout | Local/IdP/global scope, propagation | Offline logout, back-channel failure |
 | Recovery | Proofing, approval, notification, credential cleanup | Enumeration, social engineering, replay |
 | Account linking | Current account proof, new identity proof, unique link | Email collision, link takeover |
 | Authorization | Audience, scope, role, tenant, ownership | Cross-tenant, confused deputy, IDOR |
 | Admin flow | Step-up, separation of duties, audit | Self-approval, stolen admin session |
 
-## 24. Checklist hoàn tất Flow review
+## 24. Flow Review Completion Checklist
 
-### Phạm vi và mô hình
+### Scope and Modeling
 
-1. Đã xác định flow, client, actor, dependency và phiên bản chưa?
-2. Đã vẽ sequence diagram và trust boundary chưa?
-3. Đã liệt kê assets, principal, attacker capability và blast radius chưa?
-4. Đã mô hình hóa state machine và terminal states chưa?
-5. Đã ghi rõ giả định và phần ngoài scope chưa?
+1. Have flows, clients, actors, dependencies, and versions been defined?
+2. Have sequence diagrams and trust boundaries been drawn?
+3. Have assets, principals, attacker capabilities, and blast radius been enumerated?
+4. Have state machines and terminal states been modeled?
+5. Have assumptions and out-of-scope items been explicitly documented?
 
-### Authentication và protocol
+### Authentication and Protocols
 
-6. Password, MFA, passkey và certificate có semantics đúng không?
-7. Challenge/state/nonce có entropy, binding, expiry và single-use không?
-8. OIDC có state, nonce, PKCE, issuer, audience và redirect validation không?
-9. SAML có signature, issuer, audience, recipient và replay checks không?
-10. Token profile, issuer, audience, scope và thời hạn có được kiểm tra không?
-11. Error/retry/concurrency có tạo bypass hoặc duplicate side effect không?
+6. Do passwords, MFA, passkeys, and certificates enforce proper semantics?
+7. Do challenges/states/nonces have entropy, binding, expiry, and single-use semantics?
+8. Does OIDC validate state, nonce, PKCE, issuer, audience, and redirect URIs?
+9. Does SAML check signature, issuer, audience, recipient, and replay?
+10. Are token profiles, issuers, audiences, scopes, and lifetimes verified?
+11. Do errors/retries/concurrency avoid bypasses or duplicate side effects?
 
-### Session, authorization và recovery
+### Sessions, Authorization, and Recovery
 
-12. Session ID có rotate sau login/step-up không?
-13. Cookie, idle/absolute timeout, refresh rotation và revocation có đúng không?
-14. Logout có phân biệt local, RP và IdP/global session không?
-15. Authorization có kiểm tra role, scope, tenant, ownership và resource không?
-16. Recovery có proofing, approval, notification và credential cleanup không?
-17. Account linking có chống collision và takeover không?
+12. Does the session ID rotate after login/step-up?
+13. Are cookies, idle/absolute timeouts, refresh rotation, and revocation configured properly?
+14. Does logout distinguish local, RP, and IdP/global sessions?
+15. Does authorization check roles, scopes, tenants, ownership, and resources?
+16. Does recovery enforce proofing, approvals, notifications, and credential cleanup?
+17. Does account linking prevent collisions and takeovers?
 
-### Operations và evidence
+### Operations and Evidence
 
-18. Rate limit và anti-enumeration có bao phủ các đường abuse không?
-19. Audit/metric/trace có đủ correlation mà không ghi secret không?
-20. Có dashboard/alert cho replay, refresh reuse và revoke propagation không?
-21. Test bao phủ happy path, negative path, replay, concurrency và dependency failure không?
-22. Finding có evidence, severity, owner, remediation và retest criteria không?
-23. Mọi finding đóng đã được VERIFIED hoặc ACCEPTED_RISK có thẩm quyền chưa?
+18. Do rate limits and anti-enumeration cover abuse paths?
+19. Do audits/metrics/traces provide sufficient correlation without logging secrets?
+20. Are dashboards/alerts configured for replay, refresh reuse, and revocation propagation?
+21. Do tests cover happy paths, negative paths, replay, concurrency, and dependency failures?
+22. Do findings include evidence, severity, owner, remediation, and retest criteria?
+23. Have all closed findings reached `VERIFIED` or authorized `ACCEPTED_RISK`?
 
-## 25. Bài tập vận dụng
+## 25. Applied Exercise
 
-Một ứng dụng doanh nghiệp hỗ trợ ba cách đăng nhập: password + TOTP, passkey và OIDC SSO. Sau đăng nhập, backend tạo session cookie và cấp access token cho API. Recovery cho phép người dùng dùng email đã đăng ký để bắt đầu khôi phục; support agent có thể phê duyệt trường hợp đặc biệt. Người dùng có thể thêm passkey mới trong trang bảo mật. Gateway xác minh JWT signature và expiry, nhưng mỗi service tự diễn giải scope; session status được cache 15 phút ở ba region.
+An enterprise application supports three login methods: password + TOTP, passkeys, and OIDC SSO. After login, the backend creates a session cookie and issues access tokens for APIs. Recovery lets users use a registered email to start recovery; support agents can approve special cases. Users can add new passkeys on their security settings page. The gateway verifies JWT signatures and expiry, while each service interprets scopes independently; session status is cached for 15 minutes across three regions.
 
-Một đợt review phát hiện:
+A review discovers:
 
-- OIDC callback kiểm tra chữ ký ID token nhưng không thấy kiểm tra nonce trong một nhánh legacy.
-- Passkey challenge được lưu trong local memory của từng node.
-- Recovery completion tạo session ngay sau khi email link được mở.
-- Support agent có thể vừa khởi tạo vừa phê duyệt override.
-- Logout chỉ xóa cookie tại browser.
-- Một số service dùng prefix matching cho scope.
-- Audit log có correlation ID nhưng thiếu actor của admin action.
+- The OIDC callback verifies the ID token signature, but `nonce` validation is missing in a legacy branch.
+- Passkey challenges are stored in each node's local memory.
+- Recovery completion creates a session immediately when the email link is opened.
+- Support agents can both initiate and approve overrides.
+- Logout only clears the browser cookie.
+- Several services use prefix matching for scopes.
+- Audit logs contain correlation IDs but omit the actor of admin actions.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ flow hiện tại cho password/TOTP, passkey, OIDC, session và recovery.
-2. Xác định trust boundary, asset và attacker capability cho từng finding.
-3. Viết security invariant cho OIDC nonce, passkey challenge, recovery proof và session revocation.
-4. Phân tích attack path và blast radius của từng vấn đề.
-5. Phân loại severity, confidence và thứ tự remediation.
-6. Đề xuất thiết kế OIDC transaction binding, passkey challenge store dùng chung và atomic consume.
-7. Thiết kế recovery assurance, support dual control và notification/cooling-off.
-8. Đề xuất logout/revocation propagation cho ba region và access token còn hạn.
-9. Chuẩn hóa scope mapping bằng exact allowlist, issuer/audience context và deny-by-default.
-10. Thiết kế audit schema có actor, subject, reviewer, action, target, outcome và incident reference.
-11. Viết negative/concurrency test cho callback replay, challenge race, recovery abuse, self-approval và stale session cache.
-12. Định nghĩa tiêu chí retest để chuyển finding từ FIXED sang VERIFIED.
+1. Diagram current flows for password/TOTP, passkey, OIDC, session, and recovery.
+2. Identify trust boundaries, assets, and attacker capabilities for each finding.
+3. Write security invariants for OIDC nonce, passkey challenges, recovery proofs, and session revocation.
+4. Analyze the attack path and blast radius of each issue.
+5. Classify severity, confidence, and remediation order.
+6. Propose designs for OIDC transaction binding, a shared passkey challenge store, and atomic consumption.
+7. Design recovery assurance, support dual control, and notifications/cooling-off periods.
+8. Propose logout/revocation propagation across three regions and unexpired access tokens.
+9. Standardize scope mapping using exact allowlists, issuer/audience context, and deny-by-default.
+10. Design an audit schema containing actor, subject, reviewer, action, target, outcome, and incident reference.
+11. Write negative/concurrency tests for callback replay, challenge races, recovery abuse, self-approval, and stale session caches.
+12. Define retest criteria to transition findings from `FIXED` to `VERIFIED`.
 
-**Gợi ý tự đánh giá:** Không dừng review ở từng endpoint. OIDC nonce bị thiếu, challenge cache cục bộ, recovery proof yếu, self-approval, logout chỉ ở client và scope prefix matching là các vấn đề ở nhiều ranh giới. Cần đánh giá cả tương tác giữa chúng: attacker có thể dùng recovery để tạo session, enroll passkey, rồi tận dụng scope mapping hoặc session cache để duy trì quyền truy cập.
+**Self-Assessment Hint:** Do not stop the review at individual endpoints. Missing OIDC nonce, node-local challenge caches, weak recovery proofs, self-approval, client-only logout, and scope prefix matching are cross-boundary issues. Evaluate their interactions as well: an attacker could use recovery to create a session, enroll a passkey, and then leverage scope mapping or stale session caches to persist access.
 
 ---
 
-**Điểm cần nhớ:** Flow review đánh giá **toàn bộ hành trình và các chuyển tiếp tin cậy**, không chỉ kiểm tra một endpoint hoặc một phương thức xác thực. Hãy mô hình hóa actor, asset, boundary, state và invariant; thử cả nhánh lỗi, replay, retry và concurrency; sau đó ghi finding có evidence, impact, remediation và regression test. Một flow chỉ được xem là đã review đầy đủ trong phạm vi đã định khi các đường chính, đường thay thế và vòng đời session/credential đều được kiểm tra.
+**Key Takeaway:** Flow review evaluates **the entire journey and trust transitions**, not just a single endpoint or authentication method. Model actors, assets, boundaries, states, and invariants; test error branches, replays, retries, and concurrency; and document findings with evidence, impact, remediations, and regression tests. A flow is considered thoroughly reviewed within its defined scope only when primary paths, fallback paths, and credential/session lifecycles have all been examined.

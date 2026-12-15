@@ -1,137 +1,137 @@
-# API đọc parameter của password KDF: hiểu hash đã lưu trước khi verify và nâng cấp
+# Password KDF Parameter-Reading APIs: Understanding Stored Hashes Before Verification and Upgrades
 
-> **Chương:** Thư viện và API
+> **Chapter:** Libraries and APIs
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; dùng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords securely against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning computational cost, upgrading hashes, and protecting login flows.
 >
-> **Mục tiêu:** Biết **đọc và diễn giải các parameter** từ encoded password hash hoặc metadata credential; sử dụng API thư viện thay vì tự đoán format; phân biệt *parse parameters*, *verify password* và *check cần rehash*; đặt giới hạn tài nguyên trước khi gọi KDF; version hóa chính sách và thực hiện nâng cấp có điều kiện mà không khóa nhầm người dùng.
+> **Goal:** Know how to **read and interpret parameters** from encoded password hashes or credential metadata; use library APIs instead of guessing formats; distinguish *parse parameters*, *verify password*, and *check needs rehash*; enforce resource bounds before invoking the KDF; version policies; and perform conditional upgrades without accidentally locking out users.
 
-## 1. API đọc parameter là gì?
+## 1. What is a parameter-reading API?
 
-Trong password hashing, **parameter** là các thông số điều khiển thuật toán: lượng bộ nhớ, số vòng xử lý, hệ số công việc, mức song song, biến thể thuật toán, salt và độ dài đầu ra. Thông số quyết định cả **chi phí dò đoán ngoại tuyến** với kẻ lấy được database lẫn **CPU/RAM** mà server phải chi khi người dùng đăng nhập.
+In password hashing, **parameters** are the values controlling the algorithm: memory usage, iteration/pass count, work factor, parallelism, algorithm variant, salt, and output length. Parameters govern both **offline guessing cost** for an adversary holding the database and **CPU/RAM** the server must spend when a user logs in.
 
-Một password hash phải cung cấp đủ metadata để server xác minh mật khẩu **theo cấu hình đã dùng khi tạo hash**, không phải theo cấu hình mặc định của phiên bản thư viện hôm nay.
+A password hash must supply enough metadata for the server to verify a password **under the configuration used when the hash was created**, not under the default configuration of today's library version.
 
-Ví dụ, ứng dụng tạo hash Argon2id năm trước với **m=32768 KiB, t=3, p=1**. Hôm nay chính sách tạo hash mới đổi thành **m=65536 KiB, t=3, p=1**. Người dùng vẫn phải đăng nhập được bằng hash cũ; verifier đọc tham số **m=32768** từ bản ghi, xác minh thành công rồi mới có thể nâng cấp.
+For example, an application created an Argon2id hash last year with **m=32768 KiB, t=3, p=1**. Today, the new hash creation policy changes to **m=65536 KiB, t=3, p=1**. Existing users must still be able to log in with the old hash; the verifier reads **m=32768** from the record, verifies successfully, and only then may upgrade it.
 
-**API đọc parameter** làm nhiệm vụ trích xuất hoặc diễn giải những thông số này, chẳng hạn:
+A **parameter-reading API** extracts or interprets these settings, such as:
 
-- Argon2id: loại thuật toán, version, **m/t/p**, độ dài salt và digest.
-- bcrypt: tiền tố phiên bản và **cost**.
-- scrypt: **N/r/p**, salt và độ dài digest từ metadata định dạng lưu trữ.
-- PBKDF2: **PRF/HMAC digest**, iterations, salt, độ dài khóa dẫn xuất.
+- Argon2id: algorithm variant, version, **m/t/p**, salt length, and digest length.
+- bcrypt: version prefix and **cost**.
+- scrypt: **N/r/p**, salt, and digest length from storage format metadata.
+- PBKDF2: **PRF/HMAC digest**, iterations, salt, and derived-key length.
 
-**Đọc parameter không phải xác minh mật khẩu.** Một chuỗi nhìn có vẻ là PHC hash, có đúng format và tham số hợp lệ vẫn có thể bị giả mạo. Chỉ sau khi **verify** với mật khẩu ứng viên và các điều kiện xác thực khác thành công mới được xem người dùng đã chứng minh bí mật.
+**Reading parameters is not verifying a password.** A string that looks like a PHC hash with valid format and valid parameters can still be forged. Only after **verify** succeeds with the candidate password and other authentication checks pass has the user proven knowledge of the secret.
 
-### Ba API tuyệt đối không đánh đồng
+### Three APIs you must never conflate
 
-| API/hoạt động | Đầu vào | Kết quả | Có chứng minh người dùng biết mật khẩu? |
+| API/operation | Inputs | Output | Proves the user knows the password? |
 | --- | --- | --- | --- |
-| **Parse / extract parameters** | Encoded hash hoặc metadata. | Scheme, version, salt length, work factor... | **Không.** |
-| **Verify** | Mật khẩu ứng viên + hash đã lưu. | Khớp/không khớp hoặc lỗi format. | **Có thể**, nếu còn đáp ứng chính sách phiên và bản ghi hiện hành. |
-| **Needs rehash / policy comparison** | Hash/parameter đã lưu + policy tạo mới. | Cấu hình có khác chính sách hiện hành không. | **Không.** |
-| **Hash new password** | Mật khẩu mới hoặc mật khẩu vừa xác minh + policy mới. | Hash mới có salt mới. | Tạo credential, **không tự cho phép login**. |
+| **Parse / extract parameters** | Encoded hash or metadata. | Scheme, version, salt length, work factor, etc. | **No.** |
+| **Verify** | Candidate password + stored hash. | Match/mismatch or format error. | **Potentially**, if current session and record policies are also met. |
+| **Needs rehash / policy comparison** | Stored hash/parameters + new creation policy. | Whether the configuration differs from current policy. | **No.** |
+| **Hash new password** | New or just-verified password + new policy. | New hash with a fresh salt. | Creates a credential; **does not grant login by itself**. |
 
-Mặc dù việc đọc parameter có thể được thực hiện **trước verify** để áp giới hạn tài nguyên, các giá trị đọc được vẫn chỉ là **dữ liệu từ bản ghi**, chưa phải bảo đảm an toàn của bản ghi đó.
+Although reading parameters may happen **before verification** to enforce resource limits, the extracted values remain **unverified record data**, not a guarantee of that record's security.
 
-## 2. Dữ liệu KDF được lưu dưới dạng nào?
+## 2. How is KDF data stored?
 
-Thực tế có hai nhóm thiết kế:
+In practice there are two design families:
 
-1. **Encoded self-describing hash:** một chuỗi chứa scheme, version, cost, salt và digest, ví dụ dạng **PHC string** của Argon2id hoặc **Modular Crypt Format** thường dùng cho bcrypt.
-2. **Metadata tách cột/đối tượng:** ứng dụng lưu scheme, PRF, iterations/N/r/p, salt, digest trong nhiều trường (thường gặp ở các triển khai scrypt/PBKDF2 tự thiết kế format).
+1. **Encoded self-describing hash:** a single string containing scheme, version, cost, salt, and digest—such as Argon2id's **PHC string** or **Modular Crypt Format** commonly used for bcrypt.
+2. **Separate metadata columns/fields:** the application stores scheme, PRF, iterations/N/r/p, salt, and digest across multiple fields (common in custom-formatted scrypt/PBKDF2 implementations).
 
 ~~~mermaid
 flowchart LR
-    A["Credential record từ DB"] --> B{"Định dạng đã được cho phép?"}
+    A["Credential record from DB"] --> B{"Is format allowed?"}
     B -->|"Argon2id PHC"| C["Library extract_parameters"]
-    B -->|"bcrypt MCF"| D["Parser cost/version có kiểm soát"]
-    B -->|"scrypt / PBKDF2"| E["Đọc schema version + metadata"]
-    B -->|"Không hỗ trợ"| F["Fail closed"]
-    C --> G["Kiểm tra giới hạn tài nguyên"]
+    B -->|"bcrypt MCF"| D["Controlled cost/version parser"]
+    B -->|"scrypt / PBKDF2"| E["Read schema version + metadata"]
+    B -->|"Unsupported"| F["Fail closed"]
+    C --> G["Check resource bounds"]
     D --> G
     E --> G
-    G --> H["Chọn verifier đúng scheme"]
+    G --> H["Select matching scheme verifier"]
     H --> I["Verify password"]
-    I --> J{"Khớp và state hợp lệ?"}
-    J -->|"Không"| K["Không cấp session"]
-    J -->|"Có"| L["So policy / needs rehash"]
-    L --> M["Có thể hash mới + CAS, rồi hoàn tất MFA/session"]
+    I --> J{"Matches and state valid?"}
+    J -->|"No"| K["Do not issue session"]
+    J -->|"Yes"| L["Compare policy / needs rehash"]
+    L --> M["Optionally create new hash + CAS, then complete MFA/session"]
 ~~~
 
-Việc dùng một chuỗi tự mô tả giúp giảm nguy cơ quên tham số, nhưng không loại bỏ nhu cầu **kiểm tra scheme, kích thước, định dạng và giới hạn resource**. Nếu app có thêm cột scheme độc lập, cần định nghĩa cách đối chiếu giữa **scheme trong cột** và **tiền tố hash**; không tự động tin một nguồn khi hai nguồn mâu thuẫn.
+Using a self-describing string reduces the risk of losing parameters, yet does not eliminate the need to **validate scheme, size, format, and resource limits**. If the app also has a separate `scheme` column, define how **column scheme** and **hash prefix** are reconciled; never blindly trust one source when both conflict.
 
-### Những trường metadata thường có
+### Common metadata fields
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| **scheme** | argon2id | Chọn đúng thư viện verifier. |
-| **format_version** | phc_v1 hoặc schema_v2 | Giải mã đúng quy tắc lưu trữ. |
-| **algorithm_version** | v=19 trong Argon2 PHC | Nhận diện phiên bản thuật toán. |
-| **work parameters** | m/t/p, cost, N/r/p, iterations | Xác minh và so với policy tạo mới. |
-| **salt** | Chuỗi Base64 hoặc byte | Chống tái sử dụng kết quả đoán trước giữa các hash. |
-| **derived digest/hash** | Dữ liệu đầu ra từ KDF | So sánh mật khẩu ứng viên. |
-| **password_input_profile** | raw_utf8_v0, utf8_nfc_v1 | Quy định cách xử lý Unicode trước khi gọi KDF. |
-| **pepper_version** | key-2026-01 | Chọn khóa pepper từ secret manager nếu thiết kế dùng pepper. |
-| **credential_revision** | 31 | CAS chống ghi đè đổi/reset mật khẩu đồng thời. |
+| **scheme** | argon2id | Select the appropriate verifier library. |
+| **format_version** | phc_v1 or schema_v2 | Decode using the exact storage rules. |
+| **algorithm_version** | v=19 in Argon2 PHC | Identify the algorithm version. |
+| **work parameters** | m/t/p, cost, N/r/p, iterations | Verify and compare against new creation policy. |
+| **salt** | Base64 string or raw bytes | Prevent precomputation reuse across hashes. |
+| **derived digest/hash** | Output from the KDF | Compare against candidate password derivation. |
+| **password_input_profile** | raw_utf8_v0, utf8_nfc_v1 | Define Unicode handling before invoking KDF. |
+| **pepper_version** | key-2026-01 | Select pepper key from secret manager if pepper is used. |
+| **credential_revision** | 31 | CAS guard against overwriting concurrent password changes/resets. |
 
-**Salt không cần bí mật**, nhưng password hash và metadata vẫn là dữ liệu xác thực nhạy cảm: không xuất toàn bộ qua API public, không log nguyên chuỗi PHC/MCF hoặc tập hash để tiện debug. Pepper là bí mật và **không được lưu trong DB**; nếu dùng, chỉ lưu **phiên bản khóa** cần thiết để verifier lấy khóa đúng từ kho bí mật.
+**Salt does not need to be secret**, yet password hashes and metadata remain sensitive authentication data: never expose them wholesale via public APIs or log full PHC/MCF strings or hash collections for debugging convenience. Pepper is secret and **must never be stored in the DB**; if used, store only the **key version** required for the verifier to fetch the right key from the secret store.
 
-## 3. Đọc parameter từ Argon2id PHC string
+## 3. Reading parameters from an Argon2id PHC string
 
-Một chuỗi PHC Argon2id thường có cấu trúc:
+An Argon2id PHC string typically follows this structure:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa | Đọc để làm gì? |
+| Component | Meaning | Why read it? |
 | --- | --- | --- |
-| **argon2id** | Biến thể Argon2, khác Argon2i/Argon2d. | Chọn verifier/kiểm tra allowlist scheme. |
-| **v=19** | Phiên bản thuật toán Argon2 được biểu diễn dưới dạng số thập phân. | Đảm bảo implementation hỗ trợ version của bản ghi. |
-| **m=65536** | Memory cost, thường được thư viện biểu diễn bằng **KiB**. | Kiểm soát RAM và so với policy mới. |
-| **t=3** | Time cost: số lượt xử lý/pass; **không phải ba giây**. | So policy và benchmark thời gian thực. |
-| **p=1** | Parallelism/lanes theo thuật toán. | Dự trù tài nguyên và cấu hình. |
-| **salt-base64** | Salt ngẫu nhiên từng hash, mã hóa để lưu. | Verifier lấy lại salt cũ; không sinh salt mới để verify. |
-| **hash-base64** | Digest/password hash output được lưu. | Verifier đối chiếu sau khi tính KDF ứng viên. |
+| **argon2id** | Argon2 variant, distinct from Argon2i/Argon2d. | Select verifier and check scheme allowlist. |
+| **v=19** | Argon2 algorithm version expressed in decimal. | Ensure implementation supports the record's version. |
+| **m=65536** | Memory cost, typically expressed by libraries in **KiB**. | Bound RAM usage and compare against new policy. |
+| **t=3** | Time cost: number of passes/iterations; **not three seconds**. | Compare policy and benchmark real runtime. |
+| **p=1** | Parallelism/lanes per algorithm specification. | Plan resources and configuration. |
+| **salt-base64** | Per-hash random salt, encoded for storage. | Verifier reuses stored salt; never generate a new salt to verify. |
+| **hash-base64** | Stored password hash/digest output. | Verifier compares against derived candidate output. |
 
-**Đọc m/t/p là thao tác parse**, không đo được password entropy và không xác định một password có bị lộ hay không. Các thông số **đắt tiền hơn** không tự động tốt hơn trong mọi trường hợp: tăng cost có thể gây nghẽn, timeout hoặc OOM nếu không giới hạn concurrency.
+**Reading m/t/p is a parsing operation**; it does not measure password entropy or tell whether a password has been leaked. **More expensive** parameters are not automatically better in every case: raising cost can cause bottlenecks, timeouts, or OOM without concurrency caps.
 
-Ví dụ:
+Example:
 
 ~~~text
-Đã lưu:
+Stored:
     $argon2id$v=19$m=32768,t=3,p=1$...$...
 
-Policy tạo mới:
+Creation policy:
     Argon2id, m=65536,t=3,p=1
 
-Luồng đúng:
+Correct flow:
     parse m=32768, t=3, p=1
-    verify(password_input, stored_hash) theo tham số cũ
-    nếu thành công và được phép: hash(password_input, policy_moi)
-    CAS cập nhật encoded hash + revision
+    verify(password_input, stored_hash) using old parameters
+    if successful and permitted: hash(password_input, new_policy)
+    CAS update encoded hash + revision
 
-Luồng sai:
-    thay m=32768 thành m=65536 trực tiếp trong chuỗi PHC
-    hoặc hash lại stored_hash để giả làm password mới
+Incorrect flow:
+    edit m=32768 to m=65536 directly in the PHC string
+    or rehash stored_hash pretending it is the new password
 ~~~
 
-Chỉnh metadata PHC không tái tính được digest; lưu một chuỗi có tham số khác với cách hash thực tế có thể khiến verifier lỗi hoặc người dùng không thể đăng nhập.
+Editing PHC metadata does not recompute the digest; storing a string whose parameters differ from how it was hashed can break the verifier or lock users out.
 
-## 4. API argon2-cffi: extract_parameters và check_needs_rehash
+## 4. argon2-cffi APIs: extract_parameters and check_needs_rehash
 
-Trong Python, **argon2-cffi** có API **extract_parameters()** để đọc metadata từ encoded Argon2 hash và **PasswordHasher.check_needs_rehash()** để đối chiếu cấu hình của một hash với cấu hình hasher hiện tại.
+In Python, **argon2-cffi** provides **extract_parameters()** to read metadata from an encoded Argon2 hash and **PasswordHasher.check_needs_rehash()** to compare a hash's settings against the current hasher configuration.
 
 ~~~bash
 pip install argon2-cffi
 ~~~
 
-Trong ứng dụng thật, hãy **pin dependency và kiểm thử API theo phiên bản được triển khai**, không chạy cập nhật package không kiểm soát trực tiếp trên production.
+In real applications, **pin dependencies and test APIs against the deployed version** rather than running unvetted package updates directly in production.
 
-### Đọc tham số, không cần mật khẩu
+### Reading parameters without the password
 
 ~~~python
 from dataclasses import dataclass
@@ -151,11 +151,11 @@ class Argon2HashInfo:
 
 
 class UnsupportedPasswordHash(Exception):
-    """Bản ghi không đúng format/scheme được dịch vụ chấp nhận."""
+    """Record does not match format/scheme accepted by the service."""
 
 
 def inspect_argon2id_hash(encoded_hash: str) -> Argon2HashInfo:
-    # Giới hạn kích thước trước khi parse; giá trị minh họa.
+    # Enforce size limit before parsing; illustrative value.
     if (
         not isinstance(encoded_hash, str)
         or len(encoded_hash) > 1024
@@ -182,18 +182,18 @@ def inspect_argon2id_hash(encoded_hash: str) -> Argon2HashInfo:
     )
 ~~~
 
-Đây là code **đọc metadata**, không verify. Thậm chí một chuỗi có đủ m/t/p nhưng salt/digest bị sửa vẫn có thể vượt qua một số bước parse. Việc gọi API extract_parameters **không thay thế PasswordHasher.verify()**.
+This code **reads metadata**; it does not verify. Even a string with valid `m/t/p` but tampered salt/digest can pass certain parsing steps. Calling `extract_parameters` **does not replace PasswordHasher.verify()**.
 
-**Không ghi log encoded_hash** để phân tích lỗi; chỉ ghi scheme, version, một số chỉ số tổng hợp đã được đánh giá an toàn, mã lỗi và event ID theo quyền quan sát vận hành.
+**Never log `encoded_hash`** to debug errors; log only the scheme, version, safely aggregated metrics, error codes, and event IDs authorized for operational observability.
 
-### Validate tham số trước khi cho KDF chạy
+### Validating parameters before running the KDF
 
-Một bản ghi hỏng hoặc bị thay đổi có thể khai tham số memory/time cực lớn. Nếu app truyền trực tiếp vào verifier và cấp phát theo giá trị đó, có thể bị tiêu thụ tài nguyên bất thường.
+A corrupt or tampered record can declare enormous memory/time parameters. If the app passes them straight to the verifier and allocates accordingly, it can suffer abnormal resource consumption.
 
 ~~~python
 def guard_argon2_params(info: Argon2HashInfo) -> None:
-    # Các giới hạn bên dưới CHỈ MINH HỌA; sản phẩm phải định
-    # nghĩa theo legacy hashes thực tế, benchmark và ngân sách.
+    # Bounds below are ILLUSTRATIVE ONLY; products must define them
+    # based on real legacy hashes, benchmarks, and budgets.
     if info.version != 19:
         raise UnsupportedPasswordHash("Unsupported Argon2 version")
     if not (8 * 1024 <= info.memory_kib <= 256 * 1024):
@@ -208,11 +208,11 @@ def guard_argon2_params(info: Argon2HashInfo) -> None:
         raise UnsupportedPasswordHash("Argon2 digest length invalid")
 ~~~
 
-**Các cận trên/cận dưới là ví dụ vận hành**, không phải tuyên bố một tiêu chuẩn yêu cầu đúng những số này. Nếu database có bản ghi legacy hợp lệ nằm ngoài các giới hạn minh họa, phải **kiểm kê và lập kế hoạch tương thích**, không bật check mới khiến người dùng đồng loạt mất quyền đăng nhập.
+**These upper and lower bounds are operational examples**, not a claim that any standard mandates these exact numbers. If a database contains valid legacy records outside the illustrative bounds, **inventory them and plan compatibility** rather than enabling a new check that locks users out en masse.
 
-API thư viện có thể có cơ chế parse/validate riêng. Nên dùng API chính thức và thử nghiệm trên phiên bản thực tế; không giả định chỉ kiểm tra m/t/p đã loại bỏ mọi dạng malformed hash.
+Library APIs may have their own parsing/validation checks. Use official APIs and test against your actual version; do not assume checking `m/t/p` alone eliminates every malformed hash case.
 
-### check_needs_rehash sau khi verify thành công
+### check_needs_rehash after verification succeeds
 
 ~~~python
 from argon2 import PasswordHasher, Type
@@ -224,7 +224,7 @@ from argon2.exceptions import (
 
 current_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB = 64 MiB, chính sách minh họa.
+    memory_cost=65536,  # KiB = 64 MiB, illustrative policy.
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -250,38 +250,38 @@ def verify_and_assess(
     if not verified:
         return False, False
 
-    # Có thể gọi check_needs_rehash trên hash đã lưu khi
-    # mật khẩu vừa được xác minh.
+    # check_needs_rehash can be called on the stored hash once
+    # the password has just been verified.
     needs_rehash = current_hasher.check_needs_rehash(stored_hash)
     return True, needs_rehash
 ~~~
 
-**Phân biệt rõ:**
+**Distinguish clearly:**
 
-- **verify()** đọc salt/cost từ hash đã lưu; tham số mới của current_hasher chủ yếu phục vụ **hash mới**, không được dùng để “thử password với salt mới rồi so chuỗi”.
-- **check_needs_rehash()** kiểm tra cấu hình được mã hóa có khác chính sách của PasswordHasher hay không. Nó **không đo độ mạnh thực sự** của mật khẩu và **không tạo hash mới**.
-- **needs_rehash=True** nói rằng hash không khớp policy hiện tại; không khẳng định hash cũ **yếu hơn trên mọi phương diện**. Nếu hash cũ dùng cost lớn hơn hoặc cấu hình m/t/p có đánh đổi khác, việc tự động chuyển sang policy mới có thể trở thành **downgrade**. Cần review các profile cho phép migration.
-- Chỉ sau khi người dùng verify thành công, policy và tình trạng tài khoản cho phép, mới có thể tạo hash mới **từ chính mật khẩu ứng viên vừa được xác minh**, rồi cập nhật DB có điều kiện.
+- **verify()** reads salt/cost from the stored hash; `current_hasher`'s new parameters primarily serve **new hashes**, never for "testing the password with a new salt and comparing strings."
+- **check_needs_rehash()** checks whether the encoded configuration differs from the `PasswordHasher`'s policy. It **does not measure actual password strength** and **does not generate a new hash**.
+- **`needs_rehash=True`** indicates the hash does not match current policy; it does not prove the old hash is **weaker in every dimension**. If an old hash used higher cost or a different `m/t/p` trade-off, blindly switching to the new policy can cause a **downgrade**. Review allowed migration profiles carefully.
+- Only after verification succeeds and policy/account status permit may you create a new hash **from the exact candidate password just verified**, then conditionally update the DB.
 
-Lỗi hash hỏng, thuật toán không được hỗ trợ hoặc thiếu pepper phải **fail closed**. Không fallback sang so sánh mật khẩu bản rõ hoặc SHA-256(password) cho tiện.
+Corrupt hashes, unsupported algorithms, or missing peppers must **fail closed**. Never fall back to plaintext comparison or `SHA-256(password)` for convenience.
 
-## 5. Đọc cost từ bcrypt Modular Crypt Format
+## 5. Reading cost from bcrypt Modular Crypt Format
 
-Một hash bcrypt thường có hình thức:
+A bcrypt hash typically looks like:
 
 ~~~text
-$2b$12$<53-ky-tu-phan-salt-va-digest>
+$2b$12$<53-char-salt-and-digest>
 ~~~
 
-- **2b** là một định danh phiên bản bcrypt trong một số triển khai.
-- **12** là hệ số cost ở dạng số thập phân hai chữ số.
-- Phần còn lại mã hóa salt/digest theo bảng ký tự bcrypt.
+- **2b** is a bcrypt version identifier in several implementations.
+- **12** is the cost factor as a two-digit decimal number.
+- The remainder encodes the salt and digest using bcrypt's character alphabet.
 
-**Work factor bcrypt** tăng theo hàm mũ với cost: từ cost 12 sang 13 thường làm công việc tính toán tăng gần gấp đôi trong cùng triển khai. Không hiểu cost=12 là **12 vòng lặp đơn giản** hay 12 mili-giây.
+**The bcrypt work factor** scales exponentially with cost: going from cost 12 to 13 roughly doubles the computational work in the same implementation. Do not interpret `cost=12` as **12 simple loop iterations** or 12 milliseconds.
 
-Một số hash legacy có thể mang tiền tố **2a** hoặc **2y**. **Khả năng verify từng tiền tố phụ thuộc thư viện/runtime**, nên việc parse thành công không có nghĩa provider hỗ trợ đúng semantics của bản ghi.
+Some legacy hashes carry prefixes **2a** or **2y**. **Support for verifying each prefix depends on the library/runtime**, so successfully parsing a prefix does not guarantee the provider implements that record's exact historical semantics.
 
-### Parser minh họa chỉ đọc version/cost
+### Illustrative parser reading only version/cost
 
 ~~~python
 import re
@@ -302,41 +302,41 @@ def read_bcrypt_parameters(stored_hash: str) -> dict:
     version = match.group(1)
     cost = int(match.group(2))
 
-    # Chỉ minh họa, cần kiểm kê cost của dữ liệu legacy.
+    # Illustrative only; inventory legacy data costs.
     if not (4 <= cost <= 16):
         raise UnsupportedPasswordHash("bcrypt cost not approved")
 
     return {"scheme": "bcrypt", "version": version, "cost": cost}
 ~~~
 
-**Quan trọng:** Regex chỉ đọc các trường và kiểm tra dạng bề ngoài. Nó **không chứng minh digest bcrypt hợp lệ**, không thay thế API verify của thư viện và không đảm bảo mọi variant/legacy prefix đều có thể xác minh.
+**Important:** Regex only reads fields and checks surface syntax. It **does not prove a bcrypt digest is valid**, does not replace the library's verify API, and does not guarantee every variant or legacy prefix can be verified.
 
-Khi xử lý dữ liệu legacy, có thể phải hỗ trợ đúng tiền tố riêng theo lịch sử ứng dụng. Không tự sửa **2a** thành **2b** hoặc đổi cost trong chuỗi. Việc ấy không phải migration; metadata và digest có thể không còn phản ánh thuật toán tạo hash ban đầu.
+When handling legacy data, you may need to support exact historical prefixes. Never rewrite **2a** to **2b** or edit the cost inside the string. That is not a migration; metadata and digest would no longer reflect the algorithm that produced the hash.
 
-**Giới hạn đầu vào:** Nhiều bcrypt implementation có vấn đề giới hạn **72 byte** đầu vào (một số phiên bản truncate, một số từ chối). API đọc cost không nói cho ta biết mật khẩu Unicode đã được xử lý thế nào ở bản cũ. Cần giữ đúng **input profile** để verify legacy, và chọn chính sách mật khẩu mới phù hợp; không âm thầm cắt mật khẩu dài.
+**Input limit:** Many bcrypt implementations suffer from a **72-byte** input limit (some versions truncate, some reject). A cost-reading API does not tell you how Unicode passwords were handled in older releases. Preserve the exact **input profile** for legacy verification and choose an appropriate new password policy; never silently truncate long passwords.
 
-## 6. Đọc tham số của scrypt: N, r, p và ngân sách bộ nhớ
+## 6. Reading scrypt parameters: N, r, p, and memory budgets
 
-Khác Argon2id PHC, nhiều API scrypt cấp thấp **trả về raw derived key**, không tự định nghĩa một chuỗi lưu trữ thống nhất. Vì vậy ứng dụng phải lưu đủ:
+Unlike Argon2id PHC, many low-level scrypt APIs **return a raw derived key** without defining a unified storage string. Therefore, the application must store:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| **N** | CPU/memory cost, phải là số nguyên lớn hơn 1 và là **lũy thừa của 2** theo API scrypt phổ biến. |
-| **r** | Block size parameter; ảnh hưởng bộ nhớ và tính toán. |
-| **p** | Parallelization parameter; ảnh hưởng công việc tổng và yêu cầu triển khai. |
-| **salt** | Byte ngẫu nhiên riêng cho mỗi password hash. |
-| **dklen** | Độ dài derived key output theo byte. |
-| **encoding/format** | Cách chuyển mật khẩu thành byte, mã hóa salt/digest và version schema. |
+| **N** | CPU/memory cost; must be an integer greater than 1 and a **power of 2** in common scrypt APIs. |
+| **r** | Block size parameter; affects memory and computation. |
+| **p** | Parallelization parameter; affects total work and implementation requirements. |
+| **salt** | Random bytes unique to each password hash. |
+| **dklen** | Length of the derived key output in bytes. |
+| **encoding/format** | How passwords convert to bytes, salt/digest encoding, and schema version. |
 
-Ước lượng **vùng nhớ lõi** thường được nhắc tới là:
+The commonly cited **core memory region** estimate is:
 
 \[
-\text{Memory}_{scrypt} \approx 128 \times N \times r \quad \text{byte}.
+\text{Memory}_{scrypt} \approx 128 \times N \times r \quad \text{bytes}.
 \]
 
-Ví dụ **N=2^15, r=8** cho khoảng **32 MiB** vùng nhớ lõi, **chưa bao gồm overhead** của thư viện, bộ nhớ nền và các giới hạn bổ sung của provider. Tăng p thường làm tăng lượng công việc tổng, không nên suy diễn memory từ p theo một công thức đơn giản duy nhất cho mọi thư viện.
+For example, **N=2^15, r=8** gives roughly **32 MiB** of core memory, **excluding overhead** from the library, background allocations, and provider limits. Increasing `p` generally increases total work; do not infer memory solely from `p` with a single universal formula across all libraries.
 
-### Schema JSON minh họa
+### Illustrative JSON schema
 
 ~~~json
 {
@@ -352,9 +352,9 @@ Ví dụ **N=2^15, r=8** cho khoảng **32 MiB** vùng nhớ lõi, **chưa bao g
 }
 ~~~
 
-Đây là **format do ứng dụng minh họa tự định nghĩa**, không phải định dạng scrypt phổ quát. Sản phẩm phải chọn schema có version, cố định cách Base64, kiểm tra kiểu dữ liệu và giới hạn tham số trước khi đưa vào KDF.
+This is an **illustrative application-defined format**, not a universal scrypt standard. Production systems must choose a versioned schema, standardize Base64 handling, validate types, and bound parameters before passing them into the KDF.
 
-### Python: đọc và giới hạn scrypt metadata
+### Python: reading and bounding scrypt metadata
 
 ~~~python
 import base64
@@ -383,7 +383,7 @@ def inspect_scrypt_record(record: dict) -> dict:
         record.get("p"), record.get("dklen"),
     )
 
-    # type(value) is int loại bỏ bool (bool là subclass của int).
+    # type(value) is int excludes bool (bool is a subclass of int).
     if any(type(x) is not int for x in (n, r, p, dklen)):
         raise UnsupportedPasswordHash("KDF parameters must be integers")
 
@@ -394,7 +394,7 @@ def inspect_scrypt_record(record: dict) -> dict:
     if not (16 <= dklen <= 64):
         raise UnsupportedPasswordHash("scrypt dklen outside policy")
 
-    # Ngưỡng minh họa: giới hạn vùng nhớ lõi 256 MiB.
+    # Illustrative threshold: cap core memory region at 256 MiB.
     if 128 * n * r > 256 * 1024 * 1024:
         raise UnsupportedPasswordHash("scrypt memory outside policy")
 
@@ -411,24 +411,24 @@ def inspect_scrypt_record(record: dict) -> dict:
     }
 ~~~
 
-**Lưu ý:** Validator trên là **mẫu hướng dẫn**, không thay thế toàn bộ kiểm tra của provider. Phải giới hạn thêm **thời gian CPU, tổng lượng công việc và memory overhead** trên hạ tầng; kiểm tra giới hạn số phép KDF đồng thời và maxmem (nếu API có). Không coi 256 MiB là ngưỡng tiêu chuẩn bắt buộc.
+**Note:** This validator is an **educational sample**, not a substitute for all provider checks. Also bound **CPU time, total work, and memory overhead** on your infrastructure, cap concurrent KDF calls, and set `maxmem` (if supported by the API). Do not treat 256 MiB as a mandatory universal threshold.
 
-Sau khi metadata hợp lệ, bộ xác minh mới gọi **hashlib.scrypt** hoặc thư viện đã phê duyệt với **chính N/r/p/salt/dklen của bản ghi**. Không dùng cấu hình tạo mới để xác minh hash cũ. Nếu so raw digest cấp thấp, sử dụng **hmac.compare_digest()** với dữ liệu đã kiểm tra độ dài, không dùng phép so chuỗi thông thường rồi tự khẳng định có bảo đảm timing-safe.
+Once metadata is validated, the verifier calls **hashlib.scrypt** or an approved library with **the record's exact N/r/p/salt/dklen**. Never use the new-hash creation settings to verify old hashes. When comparing raw low-level digests, use **hmac.compare_digest()** on length-validated data rather than using ordinary string equality and claiming timing-safe guarantees.
 
-## 7. Đọc tham số PBKDF2-HMAC
+## 7. Reading PBKDF2-HMAC parameters
 
-PBKDF2 thường cần metadata tách riêng, trừ khi ứng dụng chọn một định dạng encoded hash có đầy đủ trường.
+PBKDF2 usually requires separate metadata unless the application adopts an encoded hash format containing all fields.
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| **scheme** | pbkdf2-hmac | Chọn đúng nhóm thuật toán. |
-| **prf** | sha256 | Hàm HMAC/PRF của PBKDF2, không phải hash password một lần. |
-| **iterations** | 300000 | Số vòng lặp KDF; **minh họa**, không phải khuyến nghị cố định. |
-| **salt** | 16 byte ngẫu nhiên | Salt riêng cho từng bản ghi. |
-| **dklen** | 32 byte | Độ dài kết quả dẫn xuất. |
-| **format_version** | 1 | Diễn giải schema và byte encoding. |
+| **scheme** | pbkdf2-hmac | Select the proper algorithm family. |
+| **prf** | sha256 | PBKDF2's HMAC/PRF function, not a single-pass password hash. |
+| **iterations** | 300000 | KDF iteration count; **illustrative**, not a fixed recommendation. |
+| **salt** | 16 random bytes | Unique salt per record. |
+| **dklen** | 32 bytes | Length of derived output. |
+| **format_version** | 1 | Schema and byte-encoding interpretation. |
 
-PBKDF2-HMAC-SHA256 **khác** với SHA-256(password). PBKDF2 dùng nhiều vòng HMAC với salt và tham số lưu rõ; SHA-256 đơn thuần quá nhanh để dùng làm password hash trước dò đoán ngoại tuyến.
+PBKDF2-HMAC-SHA256 is **different** from `SHA-256(password)`. PBKDF2 runs many HMAC iterations with a salt and explicitly stored parameters; plain SHA-256 is far too fast for password hashing against offline guessing.
 
 ~~~json
 {
@@ -443,7 +443,7 @@ PBKDF2-HMAC-SHA256 **khác** với SHA-256(password). PBKDF2 dùng nhiều vòng
 }
 ~~~
 
-### Python: đọc metadata rồi xác minh qua API chuẩn
+### Python: reading metadata then verifying via standard API
 
 ~~~python
 import hashlib
@@ -501,23 +501,23 @@ def verify_pbkdf2(
     return hmac.compare_digest(candidate, info["digest"])
 ~~~
 
-Các cận **100.000 đến 5.000.000 iterations** trong code chỉ là **giới hạn minh họa**, không phải khẳng định mức nào là đúng cho mọi hồ sơ tuân thủ và bản ghi cũ. Tham số thật phải dựa trên hướng dẫn hiện hành, mức rủi ro, benchmark và sự tương thích. Với tài khoản legacy ít iterations hơn, hãy xử lý bằng chính sách migration/reset được kiểm thử, không bật một rule mới rồi âm thầm khóa hết.
+The **100,000 to 5,000,000 iterations** bounds in code are **illustrative bounds only**, not a claim of which count fits every compliance profile or legacy record. Real parameters must reflect current guidance, risk levels, benchmarks, and compatibility. For legacy accounts with fewer iterations, handle them through a tested migration/reset policy rather than enabling a new rule that silently locks everyone out.
 
-Phải chuẩn bị **password_bytes theo input profile đã lưu** trước khi gọi verify_pbkdf2; đừng mặc định mọi mật khẩu legacy từng dùng NFC hoặc UTF-8 theo cùng cách.
+Prepare **password_bytes according to the stored input profile** before calling `verify_pbkdf2`; never assume all legacy passwords used NFC or UTF-8 identically.
 
-## 8. Thư viện nào có API đọc parameter, thư viện nào cần schema riêng?
+## 8. Which libraries have parameter-reading APIs, and which need a custom schema?
 
-**Không có một API chung cho tất cả KDF và mọi ngôn ngữ.**
+**There is no single unified API across all KDFs and all languages.**
 
-| Thuật toán | Cách đọc parameter thường gặp | Khuyến nghị |
+| Algorithm | Common way to read parameters | Recommendation |
 | --- | --- | --- |
-| **Argon2id** | PHC string và API **extract_parameters()** của argon2-cffi. | Ưu tiên thư viện parse; kiểm tra Type.ID, version, cost và độ dài. |
-| **bcrypt** | MCF prefix/cost có thể parse bằng thư viện hoặc parser allowlisted. | Đọc cost/version, nhưng verify bằng đúng bcrypt provider hỗ trợ variant. |
-| **scrypt** | Một số library tạo format có metadata; API cấp thấp chỉ trả raw derived key. | Lưu N/r/p/salt/dklen trong schema có version hoặc dùng format đã chuẩn hóa của thư viện. |
-| **PBKDF2-HMAC** | Phụ thuộc framework/adapter; API lõi có thể không đọc encoded string. | Định nghĩa PRF/iterations/salt/dklen và format version một cách tường minh. |
-| **Legacy tùy biến** | Có thể cần parser tương thích có giới hạn. | Chỉ chấp nhận định dạng đã được kiểm kê và kiểm thử; không thử đoán vô hạn. |
+| **Argon2id** | PHC string and `argon2-cffi`'s **extract_parameters()**. | Prefer library parsing; check `Type.ID`, version, cost, and lengths. |
+| **bcrypt** | MCF prefix/cost parsed by library or allowlisted parser. | Read cost/version, but verify with a bcrypt provider supporting the exact variant. |
+| **scrypt** | Some libraries emit metadata formats; low-level APIs return raw derived keys only. | Store N/r/p/salt/dklen in a versioned schema or use a standardized library format. |
+| **PBKDF2-HMAC** | Depends on framework/adapter; core APIs may not parse encoded strings. | Explicitly define PRF/iterations/salt/dklen and format version. |
+| **Custom legacy** | May require a bounded compatibility parser. | Accept only inventoried, tested formats; never guess indefinitely. |
 
-Một adapter mật khẩu có thể cung cấp interface:
+A password adapter can expose an interface:
 
 ~~~text
 read_parameters(stored_credential) -> ParameterSummary
@@ -526,53 +526,53 @@ needs_upgrade(ParameterSummary, CurrentPolicy) -> Decision
 hash_new(new_password, CurrentPolicy) -> NewStoredCredential
 ~~~
 
-**Không xuất interface read_parameters như một endpoint public trả salt/digest/cost chi tiết** nếu không có nhu cầu nghiệp vụ rõ ràng. Những thông số này không cần bí mật theo cùng nghĩa với password, nhưng việc tiết lộ credential metadata có thể hỗ trợ kẻ tấn công lập hồ sơ mục tiêu, phân biệt account tồn tại và gây rủi ro riêng tư.
+**Never expose `read_parameters` as a public endpoint returning detailed salt/digest/cost** without a clear business requirement. While these fields are not secret in the same sense as passwords, leaking credential metadata helps attackers profile targets, enumerate existing accounts, and creates privacy risks.
 
-## 9. Parse, validate, verify và rehash phải theo đúng thứ tự
+## 9. Parse, validate, verify, and rehash must happen in the right order
 
-Một luồng đăng nhập có nhiều thuật toán nên được thiết kế tách bạch:
+A multi-algorithm login flow should be cleanly separated:
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Người dùng
+    participant User as User
     participant API
     participant DB as Credential DB
     participant KDF as KDF Adapter
 
-    User->>API: Gửi credential qua TLS
-    API->>API: Rate limit, validate kích thước input
-    API->>DB: Đọc credential có scheme/revision
+    User->>API: Submit credential over TLS
+    API->>API: Rate limit, validate input size
+    API->>DB: Read credential with scheme/revision
     DB-->>API: Stored record
     API->>KDF: read_parameters(record)
     KDF-->>API: Scheme/cost/version/length
-    API->>API: Guard tài nguyên và chọn verifier
+    API->>API: Guard resources and select verifier
     API->>KDF: verify(password, stored hash)
     KDF-->>API: Match / mismatch / invalid format
     API->>API: Account state, MFA, session policy
-    opt Password khớp và policy cho nâng cấp
+    opt Password matches and policy permits upgrade
         API->>KDF: needs_rehash + hash_new(password)
-        KDF-->>API: Hash mới, salt mới
-        API->>DB: CAS theo old_hash/revision
-        DB-->>API: Updated hoặc conflict
+        KDF-->>API: New hash, fresh salt
+        API->>DB: CAS on old_hash/revision
+        DB-->>API: Updated or conflict
     end
-    API-->>User: Kết quả đăng nhập phù hợp
+    API-->>User: Appropriate login response
 ~~~
 
-### Các yêu cầu ở mỗi bước
+### Requirements at each step
 
-1. **Nhận request:** HTTPS; giới hạn request body và độ dài mật khẩu hợp lý, không âm thầm truncate hoặc trim.
-2. **Chống đoán trực tuyến/DoS:** rate limit theo IP và account, giới hạn số phép KDF memory-hard đồng thời **trước verify**.
-3. **Đọc credential mới nhất:** backend lấy scheme/hash/format_version/pepper_version từ DB tin cậy, không tin tham số do client đưa lên.
-4. **Parse parameters:** dùng thư viện cấp cao/adapter để đọc thông số, nhưng chỉ coi là **metadata**.
-5. **Validate tài nguyên và scheme:** allowlist thuật toán/phiên bản, cận m/t/p/N/r/p/iterations, input profile và kích thước bản ghi.
-6. **Verify:** chọn **đúng** KDF và salt/cost **của bản ghi**. Hash sai hoặc thiếu pepper phải fail closed.
-7. **Áp chính sách:** account status, MFA và điều kiện cấp session; một verify thành công cũ có thể mất hiệu lực nếu reset/password revision đã thay đổi đồng thời.
-8. **Đánh giá nâng cấp:** đọc cost hiện tại và policy hiện hành, chỉ rehash khi có mật khẩu đã xác minh và quy trình cho phép.
-9. **Cập nhật nguyên tử:** ghi scheme/hash/profile/revision/pepper_version bằng CAS để không ghi đè reset hoặc đổi mật khẩu khác.
+1. **Receive request:** HTTPS; bound request body and password length sensibly without silently truncating or trimming.
+2. **Defend against online guessing/DoS:** rate-limit by IP and account, and cap concurrent memory-hard KDF operations **before verify**.
+3. **Read latest credential:** backend fetches scheme/hash/format_version/pepper_version from a trusted DB, never trusting client-supplied parameters.
+4. **Parse parameters:** use a high-level library/adapter to read parameters, treating them strictly as **metadata**.
+5. **Validate resources and scheme:** allowlist algorithms/versions, bound m/t/p/N/r/p/iterations, input profile, and record size.
+6. **Verify:** choose the **exact** KDF, salt, and cost **of the record**. Invalid hashes or missing peppers must fail closed.
+7. **Apply policies:** account status, MFA, and session issuance rules; a previously valid verification may become invalid if a concurrent password reset/revision happened.
+8. **Assess upgrade:** read current costs and active policy; rehash only when a verified password is present and policy permits.
+9. **Atomic update:** write scheme/hash/profile/revision/pepper_version using CAS so resets or other password changes are never overwritten.
 
-### Không cho KDF tự lấy tham số từ request body
+### Never let the KDF take parameters from the request body
 
-Một API thiết kế sai có thể nhận:
+A poorly designed API might accept:
 
 ~~~json
 {
@@ -583,52 +583,52 @@ Một API thiết kế sai có thể nhận:
 }
 ~~~
 
-**Không sử dụng các trường memory_cost/time_cost do người dùng gửi để chọn công việc xác minh.** Server phải đọc tham số từ **stored credential đã kiểm tra**, rồi áp **cận resource**. Với API tạo hash, chính sách tạo mới do server quyết định. Chấp nhận cost tùy ý từ client có thể khiến một request ép server chi hàng gigabyte RAM hoặc chạy KDF quá lâu.
+**Never use user-supplied `memory_cost`/`time_cost` fields to choose verification work.** The server must read parameters from the **validated stored credential** and apply **resource bounds**. For hash creation APIs, the server determines the creation policy. Accepting arbitrary costs from clients lets a single request force gigabytes of RAM or excessively long KDF runs.
 
-## 10. Parameter khác policy hiện hành không đồng nghĩa “hash yếu”
+## 10. Parameters differing from current policy do not mean "weak hash"
 
-Một ứng dụng có thể đổi cấu hình vì bảo mật, tài nguyên hoặc mục tiêu triển khai. Nhưng tham số không phải lúc nào cũng có một thứ tự mạnh/yếu đơn giản.
+An application may change settings for security, resource, or deployment reasons. Yet parameters do not always form a simple weak-to-strong total order.
 
-Ví dụ Argon2id:
+Argon2id examples:
 
-| Hash đang lưu | Policy tạo mới | Có thể kết luận ngay? |
+| Stored hash | New creation policy | Can you conclude immediately? |
 | --- | --- | --- |
-| m=32768, t=2, p=1 | m=65536, t=3, p=1 | Có thay đổi đáng kể; cần benchmark và lên kế hoạch nâng. |
-| m=131072, t=2, p=1 | m=65536, t=3, p=1 | M nhiều hơn nhưng t ít hơn: **không kết luận mức bảo vệ chỉ bằng một phép so**. |
-| m=65536, t=3, p=1 | m=65536, t=3, p=1 | Khớp ba tham số chính, nhưng còn algorithm version, salt/hash length, input profile và pepper. |
-| bcrypt cost=14 | bcrypt cost=12 | Tự động đưa xuống 12 có thể là downgrade; không làm chỉ vì config mới khác. |
-| PBKDF2 PRF=sha1, iterations cao | PBKDF2 PRF=sha256, iterations khác | So sánh PRF/iterations cần chính sách và hồ sơ tương thích, không chỉ đếm vòng. |
+| m=32768, t=2, p=1 | m=65536, t=3, p=1 | Substantial change; benchmark and plan upgrade. |
+| m=131072, t=2, p=1 | m=65536, t=3, p=1 | More memory `m` but fewer passes `t`: **do not judge protection level via a single comparison**. |
+| m=65536, t=3, p=1 | m=65536, t=3, p=1 | Three main params match, but check algorithm version, salt/hash length, input profile, and pepper. |
+| bcrypt cost=14 | bcrypt cost=12 | Automatically lowering to 12 can be a downgrade; do not do it merely because new config differs. |
+| PBKDF2 PRF=sha1, high iterations | PBKDF2 PRF=sha256, different iterations | Comparing PRFs/iterations requires policy and compatibility profiling, not just counting rounds. |
 
-**check_needs_rehash()** thường cho biết **không khớp cấu hình** hiện hành, không tự đánh giá mật khẩu có yếu/bị lộ hay không. Với các profile có cost lớn hơn hiện hành, cần quy tắc chống hạ cấp vô ý.
+**check_needs_rehash()** usually indicates a **mismatch with current configuration**, not whether the password is weak or leaked. For profiles with higher costs than current policy, enforce anti-downgrade rules.
 
-Thay đổi cost cũng không thể thực hiện bằng:
+Cost changes also cannot be applied by:
 
 ~~~text
 stored_hash.parameters = current_policy.parameters
 save(stored_hash)
 ~~~
 
-Muốn tạo hash với cost mới, cần **mật khẩu ứng viên ở dạng đầu vào hợp lệ**, tính lại KDF với **salt mới**, rồi lưu kết quả. Password hashing một chiều nên không thể nâng cost toàn bộ DB khi không biết mật khẩu người dùng.
+To create a hash with a new cost, you need the **candidate password in valid input form**, recompute the KDF with a **fresh salt**, and store the result. Because password hashing is one-way, you cannot raise costs across the whole DB without knowing users' passwords.
 
-## 11. Đọc parameter phục vụ migration và rehash-on-login
+## 11. Reading parameters for migration and rehash-on-login
 
-Giả sử hệ thống đang tồn tại:
+Suppose a system currently holds:
 
-- Tài khoản A: bcrypt cost=10.
-- Tài khoản B: Argon2id m=32768,t=3,p=1.
-- Tài khoản C: Argon2id m=65536,t=3,p=1.
-- Tài khoản D: PBKDF2-HMAC-SHA256 với iterations legacy.
-- Tài khoản E: bản ghi lỗi hoặc scheme không được hỗ trợ.
+- Account A: bcrypt cost=10.
+- Account B: Argon2id m=32768,t=3,p=1.
+- Account C: Argon2id m=65536,t=3,p=1.
+- Account D: PBKDF2-HMAC-SHA256 with legacy iterations.
+- Account E: corrupt record or unsupported scheme.
 
-Khi đăng nhập:
+At login:
 
-1. **A:** parse bcrypt cost; verify bằng bcrypt legacy verifier đúng input profile; nếu thành công, tạo **Argon2id mới trực tiếp từ password vừa verify** với salt mới và CAS ghi scheme/hash/revision.
-2. **B:** parse Argon2id, verify theo m/t/p cũ; đánh giá nâng cấp và CAS nếu policy cho phép.
-3. **C:** verify bình thường, thường không cần rehash nếu toàn bộ profile khớp.
-4. **D:** parse PRF/iterations/salt/dklen; verify bằng PBKDF2; sau đó có thể chuyển sang Argon2id theo kế hoạch tương thích.
-5. **E:** fail closed, ghi mã lỗi vận hành an toàn và hướng recovery phù hợp; **không tự chấp nhận password** khi đọc parameter lỗi.
+1. **A:** parse bcrypt cost; verify with legacy bcrypt verifier using the exact input profile; if successful, compute a **new Argon2id hash directly from the just-verified password** with a fresh salt and CAS-write scheme/hash/revision.
+2. **B:** parse Argon2id, verify with old m/t/p; assess upgrade and CAS if policy allows.
+3. **C:** verify normally; typically no rehash needed if the entire profile matches.
+4. **D:** parse PRF/iterations/salt/dklen; verify with PBKDF2; then migrate to Argon2id per compatibility plan.
+5. **E:** fail closed, log a safe operational error code, and route to recovery; **never accept a password** when parameter parsing fails.
 
-### SQL CAS minh họa
+### Illustrative CAS SQL
 
 ~~~sql
 UPDATE password_credentials
@@ -644,13 +644,13 @@ WHERE user_id = :user_id
   AND scheme = :old_scheme;
 ~~~
 
-**Chỉ coi cập nhật thành công nếu affected_rows = 1**. Nếu 0 hàng, một thao tác đổi/reset hoặc rehash khác có thể đã đi trước: không được retry UPDATE không điều kiện và không cấp phiên dựa vào trạng thái credential đã bị vô hiệu hóa.
+**Consider the update successful only if `affected_rows = 1`.** If 0 rows changed, another password change, reset, or rehash took precedence: never retry an unconditional UPDATE and never issue a session based on an invalidated credential state.
 
-Trường **pepper_version** chỉ có khi hệ thống dùng pepper; không thêm giá trị giả. Nếu có nhiều bảng cùng tham gia thay đổi credential/session epoch/outbox, thực hiện **transaction ngắn**. Tạo Argon2id hash mới **ngoài transaction** để không giữ lock DB trong lúc KDF tiêu tốn CPU/RAM, nhưng kiểm tra lại revision ở điểm ghi.
+The **pepper_version** column applies only when the system uses pepper; do not invent dummy values. If multiple tables participate in credential/session epoch/outbox updates, use a **short transaction**. Compute the new Argon2id hash **outside the transaction** so DB locks are not held while the KDF consumes CPU/RAM, while rechecking the revision at write time.
 
-### Đọc parameter cho telemetry mà không lộ bí mật
+### Reading parameters for telemetry without leaking secrets
 
-Có thể thống kê nội bộ:
+Internal statistics can track:
 
 ~~~text
 argon2id_m_65536_count
@@ -662,64 +662,64 @@ rehash_success_count
 rehash_cas_conflict_count
 ~~~
 
-Không ghi username + encoded hash, salt/digest nguyên vẹn hoặc password input vào log. Với tập người dùng nhỏ, thống kê theo nhóm quá hẹp vẫn có thể tiết lộ cấu hình xác thực cá nhân; cần hạn chế quyền xem, retention và mức tổng hợp phù hợp.
+Never log username + encoded hash, intact salts/digests, or password inputs. For small user populations, overly narrow group stats can still reveal individual auth configurations; restrict viewing access, retention, and aggregation granularity appropriately.
 
-## 12. Lỗi parsing, downgrade và tấn công tiêu thụ tài nguyên
+## 12. Parsing bugs, downgrades, and resource exhaustion attacks
 
-| Sai lầm | Rủi ro | Cách phòng tránh |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Tin scheme/cost từ request body. | Kẻ tấn công có thể chọn thuật toán yếu hoặc ép KDF chạy quá lâu. | Chỉ lấy từ DB/policy server, validate trước dùng. |
-| Chỉ check PHC prefix rồi cho login. | Prefix đúng không chứng minh password đúng. | Verify bằng thư viện chính thức và đánh giá account state. |
-| Sửa m/t/p/cost trong hash string. | Metadata không khớp digest; khóa nhầm người dùng. | Rehash từ mật khẩu đã được verify với salt mới. |
-| Dùng default current cost để verify tất cả hash. | Credential legacy có cost khác bị xác minh sai. | Verify theo tham số của từng bản ghi. |
-| Không giới hạn parameter trước KDF. | Metadata bị sửa có thể gây OOM/CPU DoS. | Guard memory/time/cost, hạn mức concurrency, kiểm kê legacy. |
-| Parser tùy biến cho mọi format không được kiểm thử. | Nhầm biến thể, overflow, bỏ qua phần trailing hoặc cho phép scheme confusion. | Dùng API thư viện, format version và allowlist rõ ràng. |
-| Coi extract_parameters là kiểm tra digest. | Có thể tin một chuỗi giả mạo chưa verify. | Phân biệt parse metadata và xác minh mật khẩu. |
-| Rehash khi mật khẩu sai hoặc trước khi kiểm tra policy. | Kẻ tấn công có thể thay credential không được phép. | Chỉ rehash sau verify và điều kiện account hợp lệ. |
-| Thấy needs_rehash=True thì luôn hạ về policy mới. | Có thể làm yếu hash cost cao hơn. | Policy migration có review tradeoff và chống downgrade. |
-| Không lưu input profile/pepper version legacy. | Password đúng bị từ chối sau thay thư viện. | Version hóa encoding/normalization và pepper. |
-| Cho client xem hash/cost của tài khoản bất kỳ. | Hỗ trợ enumeration và phân tích mục tiêu. | Không lộ metadata ra API public; telemetry an toàn. |
-| Rehash cũ ghi đè reset mới. | Tài khoản trở lại mật khẩu đã đổi trước đó. | CAS theo revision/old hash; kiểm tra trước cấp session. |
-| Bỏ verify khi thư viện không hỗ trợ format cũ. | Hạ cấp xác thực nghiêm trọng. | Fail closed, giữ legacy verifier được kiểm soát hoặc recovery. |
-| Đếm iterations của PBKDF2 nhưng bỏ qua PRF. | Dùng sai thuật toán, không thể verify hoặc đánh giá bảo mật sai. | Lưu và đọc PRF/iterations/salt/dklen đầy đủ. |
-| Coi scrypt N là số bất kỳ. | API có thể lỗi hoặc cấp phát không phù hợp. | Power-of-two check và cận N/r/p. |
+| Trusting scheme/cost from request body. | Attacker picks weak algorithm or forces excessive KDF runtime. | Read only from DB/server policy; validate before use. |
+| Checking only PHC prefix and granting login. | Valid prefix does not prove password validity. | Verify via official library and evaluate account state. |
+| Editing m/t/p/cost inside the hash string. | Metadata mismatches digest; locks out legitimate users. | Rehash from verified password with fresh salt. |
+| Using current default cost to verify all hashes. | Legacy credentials with different costs fail verification. | Verify using each record's own parameters. |
+| Not bounding parameters before KDF. | Tampered metadata can cause OOM/CPU DoS. | Guard memory/time/cost, limit concurrency, inventory legacy records. |
+| Custom parser for untested formats. | Variant confusion, overflows, ignoring trailing data, or scheme confusion. | Use library APIs, format versions, and explicit allowlists. |
+| Treating `extract_parameters` as digest verification. | Risks trusting an unverified forged string. | Separate metadata parsing from password verification. |
+| Rehashing on wrong password or before policy checks. | Attacker can overwrite credentials unauthorized. | Rehash only after verification and valid account checks. |
+| Always downgrading to new policy when `needs_rehash=True`. | Can weaken hashes with higher costs. | Migration policy with reviewed trade-offs and anti-downgrade rules. |
+| Not storing legacy input profile or pepper version. | Valid passwords rejected after library change. | Version encoding/normalization and peppers. |
+| Letting clients view any account's hash/cost. | Aids enumeration and target profiling. | Never expose metadata in public APIs; keep telemetry safe. |
+| Stale rehash overwriting a new reset. | Account reverts to a previously changed password. | CAS on revision/old hash; recheck before issuing session. |
+| Skipping verification when library drops old format. | Severe authentication downgrade. | Fail closed; keep controlled legacy verifier or recovery flow. |
+| Counting PBKDF2 iterations while ignoring PRF. | Wrong algorithm used; breaks verification or misjudges strength. | Store and read complete PRF/iterations/salt/dklen. |
+| Treating scrypt `N` as an arbitrary integer. | API errors or improper allocations. | Power-of-two check and bounds on N/r/p. |
 
-**Rủi ro đặc biệt:** Một parser có thể đọc được record sai và tạo “thông số hợp lệ bề ngoài”, nhưng thư viện verifier lại diễn giải khác. Không tự tạo một parser riêng rồi tuyên bố tương thích hoàn toàn với mọi triển khai; cần **fixture test** giữa parser và thư viện verify thực tế, nhất là bcrypt legacy prefixes và các format PHC hiếm.
+**Special risk:** A parser might misread a record into "superficially valid parameters" while the verifier library interprets it differently. Never build a custom parser and claim full compatibility across all implementations; run **fixture tests** pairing your parser against the actual verification library, especially for legacy bcrypt prefixes and uncommon PHC formats.
 
-**Không tạo khả năng algorithm downgrade:** Nếu hệ thống đã tạo hash mới bằng Argon2id, một lỗi đọc metadata không được khiến server thử SHA-1, MD5 hoặc plaintext equality rồi chấp nhận. Bộ định tuyến verifier phải **allowlist** theo dữ liệu lưu từ nguồn tin cậy và có kế hoạch xóa legacy có kiểm soát.
+**Never allow algorithm downgrades:** If the system issues new Argon2id hashes, a metadata parsing failure must never cause the server to try SHA-1, MD5, or plaintext equality and accept login. The verifier router must **allowlist** against trusted stored data and follow a controlled legacy retirement plan.
 
-## 13. Kiểm thử API đọc parameter
+## 13. Testing parameter-reading APIs
 
-Test cần dùng **hash fixture được tạo bằng mật khẩu kiểm thử**, không đọc hash và mật khẩu production để xây dựng bộ test.
+Tests must use **hash fixtures generated from test passwords**, never production hashes and real user passwords.
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| Argon2id PHC hợp lệ có m/t/p/v | extract_parameters đọc đúng trường và độ dài, không yêu cầu mật khẩu. |
-| Argon2id PHC bị thiếu trường hoặc sai Base64 | Parser/verifier xử lý an toàn, không cấp session. |
-| PHC có prefix Argon2i nhưng policy chỉ cho Argon2id | Phân loại unsupported hoặc legacy theo policy, không ngầm coi là Argon2id. |
-| Argon2id memory/time vượt cận | Từ chối hoặc xử lý riêng có giới hạn, không ép server OOM. |
-| Argon2id hash cost cũ | verify bằng cost cũ, sau đó đánh giá rehash. |
-| Argon2id hash cost cao hơn current | Không tự downgrade vì check_needs_rehash đánh dấu mismatch. |
-| bcrypt $2b$12$... hợp lệ | Đọc version=2b và cost=12, verify bằng provider phù hợp. |
-| bcrypt $2a$/$2y$ legacy | Chọn verifier có hỗ trợ thật, không đổi prefix tùy tiện. |
-| bcrypt cost không hợp lý hoặc format lỗi | Fail closed, không gọi hash với cost nguy hiểm. |
-| scrypt N không phải lũy thừa của 2 | Từ chối trước KDF. |
-| scrypt r/p/dklen không đúng kiểu hoặc quá cận | Từ chối có kiểm soát, không cạn RAM. |
-| PBKDF2 PRF/iterations/dklen khác bản ghi | Dùng metadata thật, không dùng policy tạo mới để verify. |
-| PBKDF2 PRF không được hỗ trợ | Fail closed và hướng recovery/migration. |
-| Record có scheme mâu thuẫn tiền tố | Từ chối, không tự sửa hoặc bỏ qua mâu thuẫn. |
-| Unicode input profile legacy | Chuẩn bị byte đúng profile rồi verify; không normalize vô điều kiện. |
-| Missing pepper/version | Fail closed, không tự bỏ pepper khi KMS lỗi. |
-| Hai login cùng nâng hash | CAS bảo vệ revision, không ghi đè nhau thiếu kiểm soát. |
-| Rehash và password reset đồng thời | Reset mới không bị rehash cũ ghi đè. |
-| Dependency upgrade | Parse, verify và rehash policy vẫn đúng với fixture của bản cũ. |
-| Bản ghi bị sửa parameter sau khi tạo hash | Verify thất bại hoặc bị chặn bởi validation; không tự cấp quyền. |
+| Valid Argon2id PHC with m/t/p/v | `extract_parameters` reads exact fields and lengths without needing the password. |
+| Argon2id PHC missing fields or invalid Base64 | Parser/verifier handles safely; never issues session. |
+| PHC with Argon2i prefix when policy allows only Argon2id | Classified as unsupported or legacy per policy, never silently treated as Argon2id. |
+| Argon2id memory/time exceeding bounds | Rejected or isolated within bounds; never forces server OOM. |
+| Argon2id hash with old cost | Verifies using old cost, then evaluates rehash. |
+| Argon2id hash with cost higher than current | Not automatically downgraded because `check_needs_rehash` reports mismatch. |
+| Valid bcrypt `$2b$12$...` | Reads version=2b and cost=12; verifies with appropriate provider. |
+| Legacy bcrypt `$2a$`/`$2y$` | Selects genuinely compatible verifier; never arbitrarily rewrites prefix. |
+| Invalid bcrypt cost or malformed format | Fails closed; never calls hash with dangerous cost. |
+| scrypt `N` not a power of 2 | Rejected before KDF. |
+| scrypt `r/p/dklen` wrong type or out of bounds | Rejected in a controlled way without exhausting RAM. |
+| PBKDF2 PRF/iterations/dklen differing from record | Uses record's actual metadata, not new creation policy, to verify. |
+| Unsupported PBKDF2 PRF | Fails closed and routes to recovery/migration. |
+| Record with scheme conflicting with prefix | Rejected; never auto-repaired or ignored. |
+| Legacy Unicode input profile | Prepares bytes per stored profile before verifying; never normalizes unconditionally. |
+| Missing pepper/version | Fails closed; never drops pepper during KMS outage. |
+| Two logins upgrading the same hash concurrently | CAS protects revision without uncontrolled overwrites. |
+| Concurrent rehash and password reset | New reset is never overwritten by stale rehash. |
+| Dependency upgrade | Parsing, verification, and rehash policy stay accurate on fixtures from previous version. |
+| Record with parameter altered after hash creation | Verification fails or validation blocks; never grants access. |
 
-### Ví dụ test Python cho Argon2id
+### Python test example for Argon2id
 
 ~~~python
-# Pseudocode pytest: các hàm inspect_argon2id_hash,
-# guard_argon2_params và current_hasher lấy từ module ví dụ.
+# pytest pseudocode: inspect_argon2id_hash, guard_argon2_params,
+# and current_hasher are imported from the example module.
 
 def test_extract_argon2id_parameters():
     encoded = current_hasher.hash(
@@ -757,26 +757,26 @@ def test_verify_and_rehash_are_separate():
     assert not upgrade
 ~~~
 
-Đây là các ví dụ kiểm thử tài liệu, **không phải kết quả CI đã chạy**. Với bộ test thật, cần thêm **fixture hash từ các phiên bản thư viện và cost cũ** để phát hiện thay đổi tương thích; chỉ hash rồi verify bằng cùng package đang chạy không đủ chứng minh migration an toàn.
+These are documentation test examples, **not executed CI results**. In a real test suite, add **hash fixtures from older library versions and older costs** to catch compatibility regressions; hashing and verifying solely with the current package is insufficient to prove safe migration.
 
-## 14. Checklist triển khai API đọc parameter
+## 14. Parameter-reading API implementation checklist
 
-1. **Định nghĩa rõ nhiệm vụ API:** đọc metadata, verify password và needs_rehash là ba thao tác khác nhau.
-2. Chọn **format/algorithm allowlist**; không tự nhận dạng tùy tiện hoặc lấy scheme/cost từ client.
-3. Với **Argon2id**, ưu tiên API thư viện như extract_parameters(), đọc m/t/p/v và độ dài, giữ đúng biến thể.
-4. Với **bcrypt**, đọc prefix/cost nhưng verify bằng provider hỗ trợ biến thể thực tế; biết giới hạn input legacy.
-5. Với **scrypt**, lưu và kiểm tra **N/r/p/salt/dklen** cùng schema version.
-6. Với **PBKDF2**, lưu và kiểm tra **PRF, iterations, salt, dklen**; không nhầm PBKDF2-HMAC với fast SHA-256.
-7. Validate **kích thước hash, version, cận memory/CPU, kiểu dữ liệu, Base64** trước khi gọi KDF.
-8. Giới hạn **request body, rate limit IP/account, KDF concurrency** để giảm brute force trực tuyến và DoS.
-9. Verify bằng **salt và cost cũ của bản ghi**; nếu sai mật khẩu thì không rehash.
-10. So policy mới có kiểm soát; **needs_rehash không tự khẳng định yếu hơn** và không được vô tình downgrade.
-11. Nếu rehash, hash **mật khẩu vừa verify** với salt mới, ghi scheme/hash/profile/revision bằng **CAS/transaction**.
-12. Version hóa **Unicode input profile**, pepper key version và format để có thể đọc legacy.
-13. Không log **raw password, encoded hash, salt/digest đầy đủ hoặc pepper**; metric tổng hợp chỉ lưu thông số không bí mật cần thiết.
-14. Có regression test cho hash cũ, format hỏng, cost quá lớn, algorithm confusion, concurrent reset và dependency upgrade.
-15. Triển khai **read-old/read-new trước write-new**, có đường rollback và recovery khi không còn hỗ trợ hash legacy.
+1. **Clearly define API responsibilities:** reading metadata, verifying passwords, and `needs_rehash` are three separate operations.
+2. Maintain a **format/algorithm allowlist**; never guess formats arbitrarily or take scheme/cost from clients.
+3. For **Argon2id**, prefer library APIs like `extract_parameters()`, reading `m/t/p/v` and lengths while preserving exact variant checks.
+4. For **bcrypt**, read prefix/cost while verifying with a provider supporting the real variant; know legacy input limits.
+5. For **scrypt**, store and validate **N/r/p/salt/dklen** alongside a schema version.
+6. For **PBKDF2**, store and validate **PRF, iterations, salt, dklen**; never confuse PBKDF2-HMAC with fast SHA-256.
+7. Validate **hash length, version, memory/CPU bounds, data types, and Base64** before calling the KDF.
+8. Bound **request bodies, IP/account rate limits, and KDF concurrency** to mitigate online brute force and DoS.
+9. Verify using the **record's stored salt and cost**; never rehash on a wrong password.
+10. Compare against new policy carefully; **`needs_rehash` does not automatically imply weaker** and must never cause accidental downgrades.
+11. If rehashing, hash the **just-verified password** with a fresh salt, and write scheme/hash/profile/revision via **CAS/transaction**.
+12. Version **Unicode input profiles**, pepper key versions, and formats so legacy records remain readable.
+13. Never log **raw passwords, encoded hashes, full salts/digests, or peppers**; aggregate metrics should record only necessary non-secret fields.
+14. Include regression tests for legacy hashes, corrupt formats, excessive costs, algorithm confusion, concurrent resets, and dependency upgrades.
+15. Roll out **read-old/read-new before write-new**, with rollback and recovery paths when legacy hashes are retired.
 
-**Ghi nhớ:** API đọc parameter giúp hệ thống biết **hash đã lưu được tạo như thế nào**, nhưng tự nó **không chứng minh mật khẩu đúng**. Hãy parse bằng thư viện/format tin cậy, kiểm tra giới hạn tài nguyên, verify theo scheme/salt/cost **của bản ghi**, rồi mới quyết định nâng cấp theo policy. Tạo hash mới luôn cần **mật khẩu vừa được xác minh hoặc mật khẩu mới do người dùng cung cấp**, salt mới và cập nhật có điều kiện. Cách làm đó giữ được tính tương thích, chống DoS và bảo vệ luồng xác thực khi thay đổi Argon2id, bcrypt, scrypt hoặc PBKDF2.
+**Key takeaway:** A parameter-reading API tells the system **how a stored hash was constructed**, yet by itself **it does not prove the password is correct**. Parse using trusted libraries/formats, enforce resource bounds, verify using the **record's** scheme/salt/cost, and only then decide on policy-compliant upgrades. Generating a new hash always requires a **verified or user-supplied new password**, a fresh salt, and a conditional update. Doing so preserves compatibility, prevents DoS, and protects authentication flows across changes to Argon2id, bcrypt, scrypt, or PBKDF2.
 
-**Tài liệu tham khảo:** [argon2-cffi API — PasswordHasher và extract_parameters](https://argon2-cffi.readthedocs.io/en/stable/api.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [Python hashlib: scrypt và pbkdf2_hmac](https://docs.python.org/3/library/hashlib.html), [Python hmac.compare_digest](https://docs.python.org/3/library/hmac.html), [Node.js crypto.scrypt](https://nodejs.org/api/crypto.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Khi đưa vào ứng dụng thực, đối chiếu phiên bản API, thư viện verify, dữ liệu legacy và chính sách bảo mật đang áp dụng.
+**References:** [argon2-cffi API — PasswordHasher and extract_parameters](https://argon2-cffi.readthedocs.io/en/stable/api.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [Python hashlib: scrypt and pbkdf2_hmac](https://docs.python.org/3/library/hashlib.html), [Python hmac.compare_digest](https://docs.python.org/3/library/hmac.html), [Node.js crypto.scrypt](https://nodejs.org/api/crypto.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). In real deployments, verify against your exact API versions, verification libraries, legacy data, and active security policies.

@@ -1,21 +1,21 @@
-# JWE Compact Serialization và JWE JSON Serialization
+# JWE Compact Serialization and JWE JSON Serialization
 
-## 1. JWE và hai cách tuần tự hóa
+## 1. JWE and Its Two Serializations
 
-**JSON Web Encryption (JWE)** là tiêu chuẩn JOSE dùng để biểu diễn nội dung đã được mã hóa và bảo vệ tính toàn vẹn bằng cơ chế mã hóa có xác thực (*authenticated encryption*). JWE được định nghĩa trong [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516). Nội dung plaintext có thể là bất kỳ dãy byte nào: văn bản, JSON, dữ liệu nhị phân hoặc một JWT khác.
+**JSON Web Encryption (JWE)** is the JOSE standard used to represent encrypted content whose integrity is protected via *authenticated encryption*. JWE is defined in [RFC 7516](https://www.rfc-editor.org/rfc/rfc7516). The plaintext content can be any byte sequence: text, JSON, binary data, or another JWT.
 
-JWE cung cấp hai cách tuần tự hóa:
+JWE provides two serialization forms:
 
-- **JWE Compact Serialization:** biểu diễn JWE thành một chuỗi ngắn, an toàn cho môi trường truyền dạng văn bản/URL. Dạng này chỉ hỗ trợ **một recipient**.
-- **JWE JSON Serialization:** biểu diễn JWE thành đối tượng JSON. Dạng này hỗ trợ một recipient hoặc nhiều recipient cùng có khả năng giải mã **một nội dung đã mã hóa chung**.
+- **JWE Compact Serialization:** represents a JWE as a compact string safe for text/URL transmission environments. This form supports only **a single recipient**.
+- **JWE JSON Serialization:** represents a JWE as a JSON object. This form supports one recipient or multiple recipients able to decrypt **a single shared encrypted content**.
 
-Hai cách biểu diễn sử dụng cùng nền tảng mật mã. Khác biệt chính nằm ở cấu trúc dữ liệu, khả năng biểu diễn nhiều recipient, header và Additional Authenticated Data (AAD).
+Both representations share the same cryptographic foundation. The primary differences lie in the data structure and support for multiple recipients, headers, and Additional Authenticated Data (AAD).
 
-Trong phạm vi **Security - JSON Web Token (JWT)**, cần nhớ rằng JWT theo [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519) được tuần tự hóa bằng **JWS Compact Serialization** hoặc **JWE Compact Serialization**. JWE JSON Serialization là một biểu diễn JWE tổng quát, không phải định dạng JWT Compact. Nếu plaintext của JWE JSON là một JWT, đối tượng bên ngoài vẫn đang dùng JWE JSON Serialization.
+Within the scope of **Security - JSON Web Token (JWT)**, remember that JWTs per [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519) are serialized using **JWS Compact Serialization** or **JWE Compact Serialization**. JWE JSON Serialization is a general JWE representation, not a JWT Compact format. Even if a JWE JSON's plaintext is a JWT, the outer object still uses JWE JSON Serialization.
 
-## 2. JWE Compact Serialization: cấu trúc năm phần
+## 2. JWE Compact Serialization: Five-Part Structure
 
-JWE Compact được biểu diễn thành năm đoạn base64url, ngăn cách bằng bốn dấu chấm:
+JWE Compact is represented as five base64url segments separated by four dots:
 
 ```text
 BASE64URL(UTF8(Protected Header))
@@ -29,45 +29,45 @@ BASE64URL(Ciphertext)
 BASE64URL(Authentication Tag)
 ```
 
-Trong truyền tải, năm đoạn nằm trên một dòng:
+In transmission, all five segments lie on a single line:
 
 ```text
 protected.encrypted_key.iv.ciphertext.tag
 ```
 
-| Phần | Tên | Ý nghĩa |
+| Part | Name | Meaning |
 | --- | --- | --- |
-| 1 | **Protected Header** | JSON mô tả thuật toán quản lý khóa, thuật toán mã hóa nội dung và các tham số JOSE liên quan; được mã hóa UTF-8 rồi base64url |
-| 2 | **Encrypted Key** | CEK đã được mã hóa/bọc cho recipient; có thể là chuỗi rỗng nếu thuật toán dùng trực tiếp hoặc thỏa thuận khóa trực tiếp |
-| 3 | **IV** | Initialization Vector/nonce đầu vào của thuật toán mã hóa nội dung; có thể rỗng nếu thuật toán không dùng IV |
-| 4 | **Ciphertext** | Nội dung sau mã hóa |
-| 5 | **Authentication Tag** | Giá trị xác thực dùng để kiểm tra tính toàn vẹn của ciphertext và dữ liệu AAD; có thể rỗng nếu thuật toán quy định không dùng tag |
+| 1 | **Protected Header** | JSON describing key management algorithm, content encryption algorithm, and related JOSE parameters; UTF-8 encoded then base64url encoded |
+| 2 | **Encrypted Key** | CEK encrypted/wrapped for the recipient; may be an empty string if the algorithm uses direct key mode or direct key agreement |
+| 3 | **IV** | Initialization Vector/nonce input for the content encryption algorithm; may be empty if the algorithm uses no IV |
+| 4 | **Ciphertext** | The encrypted content |
+| 5 | **Authentication Tag** | Authentication value used to verify the integrity of the ciphertext and AAD; may be empty if the algorithm specifies no tag |
 
-Các phần được base64url-encode để biểu diễn dãy byte trong chuỗi văn bản. Base64url **không phải mã hóa bí mật**; tính bí mật đến từ thuật toán JWE và khóa.
+The parts are base64url-encoded to represent byte sequences in a text string. Base64url **is not confidential encryption**; confidentiality comes from the JWE algorithms and keys.
 
-Ví dụ hình dạng (các placeholder không phải token có thể giải mã):
+Shape example (placeholders, not a decryptable token):
 
 ```text
 BASE64URL_HEADER.BASE64URL_ENCRYPTED_KEY.BASE64URL_IV.BASE64URL_CIPHERTEXT.BASE64URL_TAG
 ```
 
-JWE Compact không có trường riêng cho shared unprotected header, per-recipient unprotected header hoặc JWE AAD. Toàn bộ JOSE Header của dạng Compact chính là Protected Header và được đưa vào dữ liệu xác thực của thao tác mã hóa.
+JWE Compact has no separate fields for a shared unprotected header, per-recipient unprotected header, or JWE AAD. The entire JOSE Header in Compact form is the Protected Header and is included in the authenticated data of the encryption operation.
 
-## 3. JWE JSON Serialization: cấu trúc tổng quát
+## 3. JWE JSON Serialization: General Structure
 
-JWE JSON Serialization dùng một đối tượng JSON để mang các thành phần JWE. Khác với Compact, header có thể được chia thành ba vùng:
+JWE JSON Serialization uses a JSON object to carry JWE components. Unlike Compact, the header can be split into three regions:
 
-| Vùng | Trường JSON | Phạm vi | Có được integrity-protect bởi AEAD không? |
+| Region | JSON Field | Scope | Integrity-Protected by AEAD? |
 | --- | --- | --- | --- |
-| **Protected Header** | **protected** | Dùng chung cho toàn bộ recipient | Có |
-| **Shared Unprotected Header** | **unprotected** | Dùng chung cho toàn bộ recipient | Không |
-| **Per-Recipient Unprotected Header** | **header** | Chỉ áp dụng cho một recipient | Không |
+| **Protected Header** | **protected** | Shared across all recipients | Yes |
+| **Shared Unprotected Header** | **unprotected** | Shared across all recipients | No |
+| **Per-Recipient Unprotected Header** | **header** | Applies only to one recipient | No |
 
-Trong General Serialization, **header** nằm trong từng phần tử của mảng **recipients**. Trong Flattened Serialization, các trường dành cho một recipient được đưa lên cấp cao nhất.
+In General Serialization, **header** resides inside each element of the **recipients** array. In Flattened Serialization, the fields for a single recipient are promoted to the top level.
 
 ### 3.1. General JWE JSON Serialization
 
-General Serialization được thiết kế cho trường hợp có thể có nhiều recipient. Cấu trúc khái quát:
+General Serialization is designed for cases that may involve multiple recipients. Overview structure:
 
 ```json
 {
@@ -98,23 +98,23 @@ General Serialization được thiết kế cho trường hợp có thể có nh
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc và vị trí các trường; giá trị khóa, ciphertext, IV, tag và header phải được tạo đúng quy trình mật mã. Đặc biệt, giá trị trong **unprotected** và **header** là JSON hiển thị trực tiếp, không phải vùng được bảo vệ tính toàn vẹn.
+The example illustrates only structure and field placement; keys, ciphertext, IV, tag, and headers must be generated through a proper cryptographic process. Specifically, values in **unprotected** and **header** are directly visible JSON, not integrity-protected regions.
 
-Các điểm chính:
+Key points:
 
-- **protected** chứa các tham số cần được bảo vệ tính toàn vẹn.
-- **unprotected** chứa tham số chung nhưng không được bảo vệ tính toàn vẹn.
-- **recipients** là mảng có **một phần tử cho mỗi recipient**.
-- **header** trong mỗi phần tử mô tả tham số riêng của recipient đó.
-- **encrypted_key** là CEK đã được mã hóa/bọc cho recipient tương ứng; nếu thuật toán không tạo encrypted key thì giá trị byte là rỗng và trường có thể bị lược bỏ theo quy tắc chuẩn.
-- **iv**, **ciphertext** và **tag** dùng chung cho toàn bộ recipient.
-- **aad** là dữ liệu bổ sung được xác thực nhưng không được mã hóa; trường này chỉ có trong JWE JSON Serialization.
+- **protected** contains parameters requiring integrity protection.
+- **unprotected** contains shared parameters without integrity protection.
+- **recipients** is an array with **one element per recipient**.
+- **header** inside each element describes parameters specific to that recipient.
+- **encrypted_key** is the CEK encrypted/wrapped for the corresponding recipient; if the algorithm produces no encrypted key, the byte value is empty and the field may be omitted per standard rules.
+- **iv**, **ciphertext**, and **tag** are shared across all recipients.
+- **aad** is additional data that is authenticated but not encrypted; this field exists only in JWE JSON Serialization.
 
-Một số thành phần chỉ xuất hiện khi có giá trị khác rỗng. Ví dụ, **protected** vắng mặt nếu không có Protected Header; **iv** hoặc **tag** có thể vắng mặt nếu thuật toán tương ứng tạo ra giá trị byte rỗng. **ciphertext** và mảng **recipients** vẫn là thành phần cấu trúc quan trọng của General Serialization.
+Some components appear only when non-empty. For example, **protected** is omitted if there is no Protected Header; **iv** or **tag** may be omitted if the corresponding algorithm produces empty byte values. **ciphertext** and the **recipients** array remain core structural components of General Serialization.
 
 ### 3.2. Flattened JWE JSON Serialization
 
-Flattened Serialization tối ưu cho **một recipient**. Nó loại bỏ mảng **recipients** và chuyển các trường **header**, **encrypted_key** của recipient lên cấp cao nhất:
+Flattened Serialization is optimized for **a single recipient**. It removes the **recipients** array and moves the recipient's **header** and **encrypted_key** fields to the top level:
 
 ```json
 {
@@ -134,27 +134,27 @@ Flattened Serialization tối ưu cho **một recipient**. Nó loại bỏ mản
 }
 ```
 
-Flattened không được chứa trường **recipients**. Ngoài khác biệt cấu trúc đó, cách xử lý mật mã giống General Serialization với một recipient.
+Flattened must not contain a **recipients** field. Apart from that structural difference, cryptographic processing matches General Serialization with one recipient.
 
-### 3.3. So sánh hai dạng JSON
+### 3.3. Comparing the Two JSON Forms
 
-| Tiêu chí | General | Flattened |
+| Criterion | General | Flattened |
 | --- | --- | --- |
-| Cấu trúc recipient | Mảng **recipients** | Một recipient ở cấp cao nhất |
-| Số recipient | Một hoặc nhiều | Một |
-| **header** và **encrypted_key** | Nằm trong từng phần tử **recipients** | Nằm ở cấp cao nhất |
-| **protected**, **unprotected** | Cấp cao nhất | Cấp cao nhất |
-| **iv**, **ciphertext**, **tag** | Dùng chung | Dùng cho recipient duy nhất |
-| **aad** | Có thể có | Có thể có |
-| Mục đích | Phân phối cùng nội dung mã hóa tới nhiều recipient | Trao đổi JSON với một recipient |
+| Recipient structure | **recipients** array | Single recipient at top level |
+| Number of recipients | One or more | One |
+| **header** and **encrypted_key** | Inside each **recipients** element | At top level |
+| **protected**, **unprotected** | Top level | Top level |
+| **iv**, **ciphertext**, **tag** | Shared | Used for the single recipient |
+| **aad** | Optional | Optional |
+| Purpose | Distribute the same encrypted content to multiple recipients | JSON exchange with a single recipient |
 
 ```mermaid
 flowchart TB
-    P["Một plaintext"] --> E["Mã hóa nội dung một lần"]
-    E --> C["Ciphertext + IV + Tag dùng chung"]
+    P["Single plaintext"] --> E["Encrypt content once"]
+    E --> C["Shared Ciphertext + IV + Tag"]
     E --> K["CEK"]
-    K --> R1["Mã hóa/bọc CEK cho recipient A"]
-    K --> R2["Mã hóa/bọc CEK cho recipient B"]
+    K --> R1["Encrypt/wrap CEK for recipient A"]
+    K --> R2["Encrypt/wrap CEK for recipient B"]
     K --> RN["... recipient N"]
     C --> G["General JWE JSON"]
     R1 --> G
@@ -162,61 +162,61 @@ flowchart TB
     RN --> G
 ```
 
-## 4. Phân biệt các thành phần mật mã của JWE
+## 4. Distinguishing JWE Cryptographic Components
 
-JWE tách biệt **quản lý khóa** và **mã hóa nội dung**. Đây là điểm quan trọng nhất khi đọc JOSE Header.
+JWE separates **key management** from **content encryption**. This is the most important point when reading a JWE JOSE Header.
 
-### 4.1. alg: quản lý hoặc thiết lập CEK
+### 4.1. alg: Managing or Establishing the CEK
 
-**alg** (*Algorithm*) chỉ thuật toán dùng để xác định Content Encryption Key (CEK). Tùy thuật toán, thao tác này có thể là:
+**alg** (*Algorithm*) specifies the algorithm used to determine the Content Encryption Key (CEK). Depending on the algorithm, this operation can be:
 
-- **Key encryption:** mã hóa CEK cho recipient bằng khóa công khai, ví dụ **RSA-OAEP-256**.
-- **Key wrapping:** bọc CEK bằng khóa đối xứng, ví dụ **A256KW**.
-- **Direct key agreement:** hai bên thỏa thuận để tạo CEK, ví dụ **ECDH-ES**.
-- **Key agreement with key wrapping:** thỏa thuận khóa rồi dùng khóa đó bọc CEK, ví dụ **ECDH-ES+A256KW**.
-- **Direct encryption:** dùng trực tiếp khóa đối xứng đã chia sẻ làm CEK, ví dụ **dir**.
+- **Key encryption:** encrypting the CEK for the recipient using a public key, e.g., **RSA-OAEP-256**.
+- **Key wrapping:** wrapping the CEK using a symmetric key, e.g., **A256KW**.
+- **Direct key agreement:** two parties perform agreement to derive the CEK, e.g., **ECDH-ES**.
+- **Key agreement with key wrapping:** agreeing on a key and using it to wrap the CEK, e.g., **ECDH-ES+A256KW**.
+- **Direct encryption:** using a pre-shared symmetric key directly as the CEK, e.g., **dir**.
 
-Với **dir**, không có CEK được mã hóa để chuyển cho recipient; phần Encrypted Key có giá trị byte rỗng. Một số chế độ thỏa thuận khóa trực tiếp cũng có Encrypted Key rỗng.
+With **dir**, no encrypted CEK is transmitted to the recipient; the Encrypted Key value is empty bytes. Some direct key agreement modes also have an empty Encrypted Key.
 
-### 4.2. enc: mã hóa plaintext
+### 4.2. enc: Encrypting the Plaintext
 
-**enc** (*Encryption Algorithm*) chỉ thuật toán mã hóa nội dung dùng CEK để tạo ciphertext và Authentication Tag. Ví dụ:
+**enc** (*Encryption Algorithm*) specifies the content encryption algorithm that uses the CEK to produce the ciphertext and Authentication Tag. Examples:
 
-- **A128GCM**, **A192GCM**, **A256GCM**: AES-GCM với độ dài khóa tương ứng.
-- **A128CBC-HS256**, **A256CBC-HS512**: mã hóa AES-CBC kết hợp HMAC để cung cấp mã hóa và xác thực theo cấu trúc được JWA quy định.
+- **A128GCM**, **A192GCM**, **A256GCM**: AES-GCM with the respective key sizes.
+- **A128CBC-HS256**, **A256CBC-HS512**: AES-CBC combined with HMAC to provide authenticated encryption per the structure specified in JWA.
 
-**enc** phải được hỗ trợ và hiểu bởi bên nhận. Trong một JWE General có nhiều recipient, **tất cả recipient dùng cùng một enc và cùng các tham số quyết định cách xử lý plaintext**, vì ciphertext, IV và tag là dùng chung.
+**enc** must be supported and understood by the recipient. In a General JWE with multiple recipients, **all recipients share the same enc and parameters governing plaintext processing**, because ciphertext, IV, and tag are shared.
 
-### 4.3. CEK, IV, Ciphertext và Authentication Tag
+### 4.3. CEK, IV, Ciphertext, and Authentication Tag
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **CEK** (*Content Encryption Key*) | Khóa đối xứng dùng để mã hóa plaintext bằng thuật toán **enc** |
-| **IV** (*Initialization Vector*) | Giá trị đầu vào cho thuật toán mã hóa nội dung; phải có kích thước và tính chất theo yêu cầu thuật toán |
-| **Ciphertext** | Bytes đầu ra sau khi mã hóa plaintext |
-| **Authentication Tag** | Giá trị xác thực giúp phát hiện chỉnh sửa ciphertext và AAD |
-| **Encrypted Key** | CEK đã được mã hóa/bọc theo **alg**, hoặc rỗng với một số chế độ |
-| **AAD** (*Additional Authenticated Data*) | Dữ liệu được xác thực cùng ciphertext nhưng không được mã hóa |
+| **CEK** (*Content Encryption Key*) | Symmetric key used to encrypt the plaintext with the **enc** algorithm |
+| **IV** (*Initialization Vector*) | Input value for the content encryption algorithm; must satisfy size and property requirements of the algorithm |
+| **Ciphertext** | Output bytes after encrypting the plaintext |
+| **Authentication Tag** | Authentication value enabling detection of tampering with ciphertext and AAD |
+| **Encrypted Key** | CEK encrypted/wrapped per **alg**, or empty in certain modes |
+| **AAD** (*Additional Authenticated Data*) | Data authenticated alongside the ciphertext but not encrypted |
 
-JWE dùng mã hóa có xác thực. Khi giải mã, nếu Authentication Tag không hợp lệ, bên nhận phải từ chối và không phát plaintext một phần cho ứng dụng.
+JWE uses authenticated encryption. During decryption, if the Authentication Tag is invalid, the recipient must reject and must not release partial plaintext to the application.
 
-## 5. Protected Header, Unprotected Header và quy tắc hợp nhất
+## 5. Protected Header, Unprotected Header, and Merging Rules
 
-Trong JWE JSON Serialization, JOSE Header được tạo bằng cách hợp nhất các tham số có trong:
+In JWE JSON Serialization, the effective JOSE Header is formed by merging parameters present in:
 
 1. Protected Header (**protected**).
 2. Shared Unprotected Header (**unprotected**).
-3. Per-Recipient Unprotected Header (**header** của recipient đang xử lý).
+3. Per-Recipient Unprotected Header (**header** of the recipient being processed).
 
-Ba vùng này có mức bảo vệ khác nhau:
+These three regions have different levels of protection:
 
-- **Protected Header:** được đưa vào AAD của thuật toán mã hóa có xác thực; mọi recipient dùng chung vùng này.
-- **Shared Unprotected Header:** dùng chung nhưng không được integrity-protect.
-- **Per-Recipient Unprotected Header:** riêng cho một recipient và không được integrity-protect.
+- **Protected Header:** included in the AAD of the authenticated encryption algorithm; shared across all recipients.
+- **Shared Unprotected Header:** shared across recipients, but not integrity-protected.
+- **Per-Recipient Unprotected Header:** specific to one recipient and not integrity-protected.
 
-Tên tham số trong ba vùng của cùng JOSE Header **phải không trùng nhau**. Nếu **kid** hoặc **alg** xuất hiện đồng thời trong hai vùng, cấu trúc không hợp lệ và phải bị từ chối thay vì tự chọn một giá trị.
+Parameter names across the three regions of the same JOSE Header **must be disjoint**. If **kid** or **alg** appears simultaneously in two regions, the structure is invalid and must be rejected rather than choosing one value.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -239,33 +239,33 @@ Ví dụ:
 }
 ```
 
-Ví dụ đặt **enc** trong Protected Header để bảo vệ lựa chọn mã hóa nội dung; **alg** và **kid** nằm trong header riêng của recipient. Các tham số trong vùng unprotected không được xác thực bằng tag, vì vậy ứng dụng không được coi chúng là bằng chứng đáng tin. Nếu cần bảo vệ tính toàn vẹn cho một tham số, hãy đặt nó trong Protected Header khi cấu trúc và quy tắc của tham số cho phép.
+The example places **enc** in the Protected Header to integrity-protect the content encryption choice; **alg** and **kid** are placed in the per-recipient header. Parameters in unprotected regions are not authenticated by the tag, so applications must not treat them as trusted evidence. If a parameter requires integrity protection, place it in the Protected Header when structure and parameter rules allow.
 
-Một số header thường gặp:
+Common headers:
 
-| Tham số | Ý nghĩa | Lưu ý |
+| Parameter | Meaning | Notes |
 | --- | --- | --- |
-| **alg** | Thuật toán quản lý/thiết lập CEK | Phải nằm trong chính sách thuật toán cho phép và tương thích với khóa |
-| **enc** | Thuật toán mã hóa nội dung | Bắt buộc phải hiểu; cùng một giá trị cho mọi recipient của một JWE |
-| **kid** | Gợi ý định danh khóa của recipient | Dùng để tra cứu trong tập khóa tin cậy, không phải bằng chứng tin cậy |
-| **typ** | Loại đối tượng JWE bên ngoài | Hỗ trợ phân biệt loại thông điệp theo giao thức |
-| **cty** | Loại nội dung plaintext | Có thể dùng **JWT** khi plaintext là JWT lồng nhau |
-| **zip** | Thuật toán nén plaintext trước khi mã hóa | Nếu dùng phải nằm trong Protected Header và bên nhận phải hiểu |
-| **crit** | Danh sách tham số mở rộng bắt buộc phải hiểu | Không hỗ trợ tham số critical thì phải từ chối |
+| **alg** | CEK management/establishment algorithm | Must be in the allowed algorithm policy and compatible with the key |
+| **enc** | Content encryption algorithm | Must be understood; identical across all recipients of a JWE |
+| **kid** | Recipient key identifier hint | Used for lookup in trusted key sets, not proof of trust |
+| **typ** | Outer JWE object type | Helps distinguish message types per protocol |
+| **cty** | Plaintext content type | May use **JWT** when plaintext is a nested JWT |
+| **zip** | Plaintext compression algorithm prior to encryption | If used, must reside in Protected Header and be understood by recipient |
+| **crit** | List of extension parameters that must be understood | Unsupported critical parameter requires rejection |
 
 ## 6. Additional Authenticated Data (AAD)
 
-**AAD** là dữ liệu được thuật toán mã hóa có xác thực kiểm tra tính toàn vẹn nhưng không mã hóa. Bên nhận cần có đúng giá trị AAD để xác minh Authentication Tag.
+**AAD** is data integrity-checked by the authenticated encryption algorithm without being encrypted. The recipient needs the exact AAD value to verify the Authentication Tag.
 
-Trong JWE Compact, AAD mặc định là:
+In JWE Compact, the default AAD is:
 
 ```text
 ASCII(BASE64URL(UTF8(Protected Header)))
 ```
 
-Compact không có trường **aad** riêng. Nếu ứng dụng cần thêm dữ liệu ngoài header, có thể cân nhắc đưa dữ liệu đó vào một Header Parameter được bảo vệ theo giao thức phù hợp.
+Compact has no separate **aad** field. If an application needs to include additional data beyond standard headers, it may consider placing that data inside a protected Header Parameter under an appropriate protocol.
 
-Trong JWE JSON Serialization, trường **aad** có thể chứa dữ liệu bổ sung đã được base64url-encode. Khi trường này hiện diện, AAD thực tế dùng cho thuật toán là:
+In JWE JSON Serialization, the **aad** field can contain base64url-encoded additional data. When this field is present, the actual AAD passed to the algorithm is:
 
 ```text
 ASCII(
@@ -275,33 +275,33 @@ ASCII(
 )
 ```
 
-Nếu không có Protected Header, phần đầu là chuỗi rỗng theo quy tắc của RFC 7516. Nếu không có trường **aad**, AAD thực tế chỉ là ASCII của giá trị protected header đã mã hóa.
+If there is no Protected Header, the first part is an empty string per RFC 7516 rules. If the **aad** field is absent, the actual AAD is simply the ASCII bytes of the encoded protected header value.
 
-Ví dụ ứng dụng có thể đưa mã phiên bản giao thức, định danh bản ghi hoặc ngữ cảnh trao đổi vào AAD để ràng buộc ciphertext với ngữ cảnh đó. AAD **không bí mật**; nó chỉ được xác thực. Bên gửi và bên nhận phải thống nhất chính xác bytes AAD, nếu khác nhau thì kiểm tra tag sẽ thất bại.
+For example, an application can include a protocol version code, record identifier, or exchange context in AAD to bind the ciphertext to that context. AAD is **not confidential**; it is only authenticated. Sender and recipient must agree on the exact AAD bytes, otherwise tag verification will fail.
 
-## 7. Luồng tạo JWE
+## 7. JWE Creation Flow
 
-Quy trình tạo JWE ở mức khái quát:
+High-level JWE creation process:
 
-1. Xác định plaintext là dãy byte cần bảo vệ.
-2. Chọn **enc** được hỗ trợ và chính sách khóa phù hợp.
-3. Chọn **alg** cho từng recipient. Tạo CEK ngẫu nhiên đúng độ dài hoặc thiết lập CEK theo chế độ direct/key agreement.
-4. Với từng recipient, mã hóa/bọc CEK hoặc thỏa thuận khóa theo **alg**, tạo Encrypted Key tương ứng. Nếu thuật toán dùng trực tiếp CEK thì giá trị Encrypted Key rỗng.
-5. Tạo IV đúng kích thước và yêu cầu của **enc**.
-6. Xây dựng Protected Header, các vùng unprotected và AAD theo cấu trúc serialization đã chọn.
-7. Tạo AAD thực tế theo quy tắc JWE.
-8. Mã hóa plaintext bằng CEK, IV và AAD với **enc**, thu được ciphertext và tag.
-9. Base64url-encode các giá trị byte theo quy định rồi tạo Compact hoặc JSON Serialization.
+1. Determine the plaintext byte sequence to be protected.
+2. Choose a supported **enc** and appropriate key policy.
+3. Choose **alg** for each recipient. Generate a random CEK of the appropriate length or establish the CEK via direct/key agreement mode.
+4. For each recipient, encrypt/wrap the CEK or perform key agreement per **alg**, producing the corresponding Encrypted Key. If the algorithm uses the CEK directly, the Encrypted Key is empty.
+5. Generate an IV satisfying the size and requirements of **enc**.
+6. Construct the Protected Header, unprotected regions, and AAD per the chosen serialization.
+7. Compute the actual AAD per JWE rules.
+8. Encrypt the plaintext with CEK, IV, and AAD using **enc**, producing ciphertext and tag.
+9. Base64url-encode the byte values as specified and assemble the Compact or JSON Serialization.
 
-Với General JSON Serialization nhiều recipient, thao tác quản lý khóa được thực hiện cho từng recipient; còn plaintext được mã hóa **một lần**. Tất cả recipient dùng chung ciphertext, IV, tag và Protected Header; mỗi recipient có Encrypted Key tương ứng. **enc** cùng các tham số quyết định cách xử lý plaintext phải giống nhau cho tất cả recipient.
+In multi-recipient General JSON Serialization, key management is performed per recipient, while the plaintext is encrypted **once**. All recipients share the ciphertext, IV, tag, and Protected Header; each recipient has its own Encrypted Key. **enc** and parameters governing plaintext processing must be identical across all recipients.
 
 ```mermaid
 flowchart TD
-    P["Plaintext"] --> CEK["Tạo hoặc thiết lập CEK"]
-    CEK --> ENC["Mã hóa plaintext bằng enc<br/>với IV và AAD"]
+    P["Plaintext"] --> CEK["Generate or establish CEK"]
+    CEK --> ENC["Encrypt plaintext with enc<br/>using IV and AAD"]
     ENC --> CT["Ciphertext + Authentication Tag"]
-    CEK --> K1["Quản lý khóa cho recipient A<br/>theo alg A"]
-    CEK --> K2["Quản lý khóa cho recipient B<br/>theo alg B"]
+    CEK --> K1["Key management for recipient A<br/>per alg A"]
+    CEK --> K2["Key management for recipient B<br/>per alg B"]
     K1 --> EK1["Encrypted Key A"]
     K2 --> EK2["Encrypted Key B"]
     CT --> OUT["JWE JSON General"]
@@ -309,183 +309,183 @@ flowchart TD
     EK2 --> OUT
 ```
 
-## 8. Luồng giải mã và xác thực JWE
+## 8. JWE Decryption and Verification Flow
 
-Bên nhận không nên coi việc lấy được CEK hoặc giải mã thành công một phần là đủ. Phải kiểm tra cấu trúc, thuật toán, khóa và Authentication Tag:
+The recipient must not treat obtaining the CEK or partial decryption as sufficient. Structure, algorithms, keys, and the Authentication Tag must all be verified:
 
-1. Parse JWE theo định dạng đã được giao thức cho phép: Compact, General JSON hoặc Flattened JSON.
-2. Kiểm tra cấu trúc, base64url, JSON và các trường; với JSON, hợp nhất Protected Header, Shared Unprotected Header và Per-Recipient Unprotected Header, đồng thời từ chối tên tham số trùng lặp.
-3. Xác định **alg** và **enc**, kiểm tra cả hai thuộc danh sách cho phép và tương thích với khóa/recipient.
-4. Chọn recipient và khóa giải mã từ cấu hình tin cậy. **kid** chỉ hỗ trợ tra cứu, không quyết định nguồn khóa tin cậy.
-5. Giải mã Encrypted Key hoặc thực hiện key agreement/direct mode để xác định CEK.
-6. Tính lại AAD chính xác từ Protected Header và trường **aad** (nếu có).
-7. Giải mã ciphertext với CEK, IV, AAD và tag. Chỉ xuất plaintext khi tag được xác minh thành công.
-8. Nếu có **zip**, giải nén sau khi xác thực tag thành công.
-9. Nếu plaintext là JWT, tiếp tục xử lý JWT theo đúng định dạng và kiểm tra issuer, audience, thời hạn, loại token và các quy tắc ứng dụng.
+1. Parse the JWE according to the serialization permitted by the protocol: Compact, General JSON, or Flattened JSON.
+2. Validate structure, base64url, JSON, and fields; for JSON, merge Protected Header, Shared Unprotected Header, and Per-Recipient Unprotected Header while rejecting duplicate parameter names.
+3. Identify **alg** and **enc**, verifying that both are on the allowlist and compatible with the key/recipient.
+4. Select the recipient and decryption key from trusted configuration. **kid** only assists lookup and does not decide the trusted key source.
+5. Decrypt the Encrypted Key or perform key agreement/direct mode to determine the CEK.
+6. Recompute the exact AAD from the Protected Header and **aad** field (if present).
+7. Decrypt the ciphertext with CEK, IV, AAD, and tag. Release plaintext only when the tag verifies successfully.
+8. If **zip** is present, decompress only after tag verification succeeds.
+9. If the plaintext is a JWT, continue processing the JWT in the proper format and validate issuer, audience, expiration, token type, and application rules.
 
-Với JWE nhiều recipient, ứng dụng quyết định điều kiện recipient nào phải giải mã thành công. Tuy nhiên, JWE chỉ hợp lệ khi **ít nhất một recipient** hoàn tất quá trình giải mã và xác thực thành công. Một recipient không có khóa phù hợp không thể lấy plaintext chỉ từ Encrypted Key dành cho recipient khác.
+For multi-recipient JWEs, the application defines which recipients must succeed in decrypting. However, a JWE is valid when **at least one recipient** completes decryption and authentication successfully. A recipient lacking the proper key cannot derive plaintext solely from an Encrypted Key intended for another recipient.
 
 ```mermaid
 flowchart TD
-    A["Nhận JWE"] --> B["Parse theo serialization"]
+    A["Receive JWE"] --> B["Parse per serialization"]
     B --> C{"Compact / General / Flattened?"}
-    C --> D["Hợp nhất header và kiểm tra<br/>tên tham số không trùng"]
-    D --> E["Kiểm tra alg, enc, crit<br/>và chính sách cho phép"]
-    E --> F["Chọn recipient và khóa tin cậy"]
-    F --> G["Khôi phục CEK"]
-    G --> H["Tính lại AAD"]
-    H --> I["Giải mã và xác minh tag"]
-    I --> J{"Tag hợp lệ?"}
-    J -->|Không| R["Từ chối, không phát plaintext"]
-    J -->|Có| K["Có thể giải nén nếu được khai báo"]
-    K --> L["Trả plaintext cho tầng xử lý"]
+    C --> D["Merge headers and check<br/>no duplicate parameter names"]
+    D --> E["Validate alg, enc, crit,<br/>and allowlist policy"]
+    E --> F["Select recipient and trusted key"]
+    F --> G["Recover CEK"]
+    G --> H["Recompute AAD"]
+    H --> I["Decrypt and verify tag"]
+    I --> J{"Tag valid?"}
+    J -->|No| R["Reject, do not release plaintext"]
+    J -->|Yes| K["Decompress if declared"]
+    K --> L["Return plaintext to processing layer"]
 ```
 
-## 9. So sánh JWE Compact và JWE JSON trong thực tế
+## 9. Practical Comparison: JWE Compact vs. JWE JSON
 
-| Tiêu chí | JWE Compact | JWE JSON |
+| Criterion | JWE Compact | JWE JSON |
 | --- | --- | --- |
-| Hình thức | Một chuỗi năm đoạn | Một đối tượng JSON |
-| Recipient | Chính xác một recipient | Một hoặc nhiều recipient |
-| Header | Một Protected Header duy nhất | Có thể chia protected, shared unprotected và per-recipient unprotected |
-| Encrypted Key | Một giá trị | Một giá trị cho mỗi recipient |
-| IV/ciphertext/tag | Một bộ | Một bộ dùng chung giữa các recipient |
-| AAD riêng | Không có trường riêng | Có trường **aad** tùy chọn |
-| Tính gọn | Gọn, phù hợp truyền dạng token | Dài hơn, có cấu trúc JSON |
-| URL-safe | Có dạng base64url Compact | Không được thiết kế tối ưu cho URL |
-| JWT theo RFC 7519 | Có thể dùng làm JWT mã hóa | Không phải serialization JWT được RFC 7519 quy định |
+| Form | Single five-segment string | JSON object |
+| Recipients | Exactly one recipient | One or more recipients |
+| Header | Single Protected Header | Can split protected, shared unprotected, and per-recipient unprotected |
+| Encrypted Key | Single value | One value per recipient |
+| IV/ciphertext/tag | Single set | One set shared across recipients |
+| Dedicated AAD | No separate field | Optional **aad** field |
+| Compactness | Compact, suited for token transport | Verbose, JSON structured |
+| URL-safe | Base64url Compact format | Not optimized for URLs |
+| JWT per RFC 7519 | Usable as encrypted JWT | Not a JWT serialization defined by RFC 7519 |
 
-**Chọn Compact** khi cần một recipient, một chuỗi token gọn và không cần header/AAD bổ sung của JSON Serialization.
+**Choose Compact** when you need one recipient, a compact token string, and do not require JSON Serialization's extra headers/AAD.
 
-**Chọn JSON General** khi cần gửi cùng plaintext đã mã hóa tới nhiều recipient hoặc cần biểu diễn rõ thông tin từng recipient.
+**Choose JSON General** when you need to send the same encrypted plaintext to multiple recipients or explicitly represent per-recipient metadata.
 
-**Chọn JSON Flattened** khi chỉ có một recipient nhưng giao thức yêu cầu đối tượng JSON, hoặc cần dùng các trường header/AAD riêng của JWE JSON.
+**Choose JSON Flattened** when there is only one recipient, but the protocol requires a JSON object or needs JWE JSON-specific header/AAD fields.
 
-Ứng dụng cần quy định serialization và các tính năng hỗ trợ ngay trong giao thức. Không nên tự động chấp nhận mọi hình thức chỉ vì cùng là JWE.
+The application must specify allowed serializations and supported features directly in its protocol. Do not accept every format automatically simply because all of them are JWE.
 
-## 10. Quan hệ với JWT và Nested JWT
+## 10. Relationship with JWT and Nested JWT
 
-JWE có thể mã hóa một JWT Claims Set hoặc một JWT khác. Tuy nhiên, phải phân biệt **nội dung bên trong** và **serialization bên ngoài**:
+JWE can encrypt a JWT Claims Set or another JWT. However, distinguish **inner content** from **outer serialization**:
 
-- Nếu plaintext là JWT Claims Set JSON, JWE bảo vệ nội dung đó; bên nhận cần biết giao thức dự kiến plaintext là Claims Set.
-- Nếu plaintext là một JWS Compact JWT, JWE bên ngoài tạo thành **Nested JWT** theo mô hình ký trước, mã hóa sau.
-- Nếu JWE JSON Serialization mang plaintext là JWT, đối tượng ngoài vẫn là JWE JSON Serialization; nó không trở thành JWT Compact theo RFC 7519.
+- If the plaintext is a JSON JWT Claims Set, JWE protects that content; the recipient must know the protocol expects a Claims Set plaintext.
+- If the plaintext is a JWS Compact JWT, the outer JWE forms a **Nested JWT** following the sign-first, encrypt-second model.
+- If a JWE JSON Serialization carries a JWT plaintext, the outer object remains a JWE JSON Serialization; it does not become an RFC 7519 Compact JWT.
 
-Ví dụ luồng Nested JWT:
+Example Nested JWT flow:
 
 ```text
 JWT Claims Set
-    -> ký bằng JWS Compact
-    -> JWS Compact trở thành plaintext của JWE
-    -> mã hóa bằng JWE Compact cho recipient
-    -> Nested JWT bên ngoài có 5 đoạn
+    -> sign with JWS Compact
+    -> JWS Compact becomes plaintext of JWE
+    -> encrypt with JWE Compact for recipient
+    -> outer Nested JWT has 5 segments
 ```
 
-Trong JWE ngoài, **cty: JWT** có thể chỉ ra nội dung được bảo vệ là một JWT lồng nhau. Bên nhận phải giải mã và xác minh lớp JWS bên trong trước khi tin các claims. **Giải mã JWE thành công không tự xác thực danh tính issuer của JWS bên trong.**
+On the outer JWE, **cty: JWT** can indicate that the protected content is a nested JWT. The recipient must decrypt and verify the inner JWS layer before trusting the claims. **Successful JWE decryption does not independently authenticate the issuer identity of the inner JWS.**
 
-JWE cung cấp tính bí mật và tính toàn vẹn của nội dung đã mã hóa, nhưng không tự chứng minh ai là người tạo JWE. Bất kỳ bên nào có khóa công khai mã hóa của recipient đều có thể tạo một JWE mà recipient giải mã được. Nếu cần xác thực nguồn phát hành, cần chữ ký JWS hoặc một cơ chế xác thực nguồn gốc khác.
+JWE provides confidentiality and integrity of encrypted content, but does not by itself prove who created the JWE. Any party holding the recipient's public encryption key can generate a JWE that the recipient can decrypt. If issuer origin authentication is required, a JWS signature or another origin-authentication mechanism is needed.
 
-## 11. Những lỗi bảo mật và vận hành cần tránh
+## 11. Security and Operational Pitfalls to Avoid
 
-### 11.1. Nhầm alg với enc
+### 11.1. Confusing alg with enc
 
-**alg** xác định cách tạo/thiết lập CEK; **enc** xác định cách mã hóa plaintext. Chọn sai vai trò có thể dẫn đến cấu hình khóa sai hoặc giải mã không tương thích.
+**alg** determines how the CEK is created/established; **enc** determines how the plaintext is encrypted. Confusing the two roles can lead to misconfigured keys or incompatible decryption.
 
-**Cách xử lý:** kiểm tra độc lập allowlist cho **alg** và **enc**, đồng thời ràng buộc từng khóa với đúng thuật toán/mục đích.
+**Remediation:** enforce separate allowlists for **alg** and **enc**, and bind each key to its exact algorithm/purpose.
 
-### 11.2. Tin Shared Unprotected hoặc Per-Recipient Unprotected Header
+### 11.2. Trusting Shared Unprotected or Per-Recipient Unprotected Headers
 
-Hai vùng này không được bảo vệ bởi Authentication Tag. Dữ liệu ở đó có thể bị sửa mà không làm bước xác thực ciphertext thất bại.
+These two regions are not protected by the Authentication Tag. Data there can be altered without causing ciphertext authentication to fail.
 
-**Cách xử lý:** chỉ dùng vùng unprotected cho metadata không nhạy cảm; các tham số cần bảo vệ phải đặt trong Protected Header khi đặc tả cho phép. Không dùng giá trị **kid**, URL hoặc metadata chưa tin cậy để tự động mở rộng tập khóa.
+**Remediation:** use unprotected regions only for non-sensitive metadata; place parameters requiring protection in the Protected Header when permitted by the spec. Never use untrusted **kid**, URL, or metadata values to dynamically expand the trusted key set.
 
-### 11.3. Không ràng buộc thuật toán với khóa
+### 11.3. Failing to bind algorithms to keys
 
-Nếu một khóa được thử với nhiều thuật toán không tương thích chính sách, kẻ tấn công có thể khai thác khác biệt xử lý hoặc lỗi giải mã.
+If a key is tried with multiple incompatible algorithms outside policy, an attacker can exploit processing differences or decryption errors.
 
-**Cách xử lý:** dùng allowlist thuật toán, ràng buộc khóa với một tập thuật toán hẹp và từ chối JWE dùng thuật toán không được phép, kể cả khi có thể giải mã về mặt kỹ thuật.
+**Remediation:** use algorithm allowlists, bind keys to a narrow set of algorithms, and reject JWEs using disallowed algorithms even if technically decryptable.
 
-### 11.4. Làm lộ thông tin qua lỗi giải mã
+### 11.4. Leaking information through decryption errors
 
-Khác biệt thông báo lỗi, mã trạng thái hoặc thời gian xử lý giữa lỗi Encrypted Key, padding, CEK và Authentication Tag có thể tạo thành oracle cho tấn công chọn bản mã.
+Differences in error messages, status codes, or processing time across Encrypted Key, padding, CEK, and Authentication Tag failures can create a chosen-ciphertext oracle.
 
-**Cách xử lý:** trả lỗi từ chối thống nhất ra bên ngoài, tránh phát plaintext trước khi tag hợp lệ và tuân thủ biện pháp chống timing/oracle phù hợp với thuật toán.
+**Remediation:** return uniform rejection errors externally, avoid releasing plaintext before tag validation, and follow algorithm-appropriate timing/oracle countermeasures.
 
-### 11.5. Tạo CEK/IV không an toàn
+### 11.5. Insecure CEK/IV generation
 
-CEK và IV là đầu vào mật mã quan trọng. Dùng nguồn ngẫu nhiên yếu, tái sử dụng IV trái với yêu cầu thuật toán hoặc quản lý khóa kém có thể phá vỡ tính bí mật và toàn vẹn.
+CEK and IV are critical cryptographic inputs. Weak randomness, reusing an IV in violation of algorithm requirements, or poor key management can break both confidentiality and integrity.
 
-**Cách xử lý:** sinh CEK/IV bằng nguồn ngẫu nhiên mật mã phù hợp; tuân thủ yêu cầu nonce của **enc** (đặc biệt với AES-GCM); bảo vệ CEK, khóa mã hóa khóa và khóa riêng trong toàn bộ vòng đời.
+**Remediation:** generate CEKs/IVs with a cryptographic random source; adhere to **enc** nonce rules (especially for AES-GCM); protect CEKs, key-encryption keys, and private keys throughout their lifecycle.
 
-### 11.6. Cho rằng nhiều recipient có ciphertext riêng
+### 11.6. Assuming multiple recipients get separate ciphertexts
 
-Trong General JWE JSON Serialization, ciphertext, IV và tag dùng chung; mỗi recipient có thông tin quản lý khóa riêng để khôi phục cùng CEK. Recipient có khả năng khôi phục CEK có thể đọc cùng plaintext.
+In General JWE JSON Serialization, ciphertext, IV, and tag are shared; each recipient has its own key-management info to recover the same CEK. Any recipient able to recover the CEK can read the same plaintext.
 
-**Cách xử lý:** chỉ đưa recipient được phép vào danh sách; hiểu rằng việc thêm recipient mở rộng số bên có thể đọc nội dung. Nếu mỗi người nhận cần nội dung khác nhau, tạo JWE riêng cho từng nội dung.
+**Remediation:** include only authorized recipients in the list; recognize that adding recipients expands who can read the content. If each recipient needs different content, create a separate JWE per content.
 
-### 11.7. Nhầm mã hóa với chống phát lại
+### 11.7. Confusing encryption with replay protection
 
-JWE không tự ngăn một token hợp lệ bị sao chép và gửi lại. Nội dung mã hóa vẫn có thể được replay trong thời hạn sử dụng nếu ứng dụng không có cơ chế kiểm soát.
+JWE does not prevent a valid token from being copied and re-sent. Encrypted content can still be replayed within its validity window unless the application enforces controls.
 
-**Cách xử lý:** kết hợp kiểm tra thời hạn, audience, định danh thông điệp và cơ chế chống replay phù hợp với giao thức. Không coi tag hợp lệ là bằng chứng thông điệp mới.
+**Remediation:** combine expiration checks, audience checks, message identifiers, and protocol-appropriate anti-replay mechanisms. Never treat a valid tag as proof of message freshness.
 
-### 11.8. Nén dữ liệu nhạy cảm thiếu đánh giá
+### 11.8. Compressing sensitive data without evaluation
 
-**zip** có thể nén plaintext trước khi mã hóa. Nén dữ liệu có bí mật cùng dữ liệu do đối phương kiểm soát có thể tạo rủi ro rò rỉ qua độ dài ciphertext; dữ liệu nén cũng có thể tiêu tốn tài nguyên lớn khi giải nén.
+**zip** can compress plaintext prior to encryption. Compressing secret data alongside adversary-controlled data risks length-based leakage; compressed data can also consume excessive resources on decompression.
 
-**Cách xử lý:** chỉ bật nén khi thật sự cần, bảo vệ **zip** trong Protected Header, giới hạn kích thước sau giải nén và đánh giá nguy cơ side-channel theo ngữ cảnh.
+**Remediation:** enable compression only when truly needed, protect **zip** in the Protected Header, enforce decompressed size limits, and evaluate side-channel risks in context.
 
-## 12. Checklist thiết kế và xác minh
+## 12. Design and Verification Checklist
 
-- [ ] Giao thức xác định rõ chỉ chấp nhận Compact, General JSON hay Flattened JSON.
-- [ ] **alg** và **enc** nằm trong danh sách thuật toán được phép và tương thích với khóa.
-- [ ] Với nhiều recipient, mọi recipient dùng cùng **enc** và các tham số mã hóa nội dung.
-- [ ] Protected Header, Shared Unprotected Header và Per-Recipient Unprotected Header không có tên tham số trùng nhau.
-- [ ] Không dựa vào unprotected header để đưa ra quyết định bảo mật.
-- [ ] Nguồn khóa và recipient được xác định từ cấu hình tin cậy; **kid** chỉ hỗ trợ tra cứu.
-- [ ] CEK và IV được sinh/thiết lập đúng theo thuật toán; khóa được bảo vệ và có vòng đời rõ ràng.
-- [ ] AAD được tạo lại chính xác; hai phía thống nhất cùng bytes AAD.
-- [ ] Không phát plaintext trước khi Authentication Tag hợp lệ.
-- [ ] Xử lý lỗi không tạo oracle giải mã; giới hạn kích thước, số recipient và tài nguyên xử lý.
-- [ ] Nếu plaintext là JWT, tiếp tục kiểm tra cấu trúc, chữ ký bên trong (nếu có), issuer, audience, thời gian và mục đích sử dụng.
-- [ ] Có biện pháp chống replay nếu nghiệp vụ yêu cầu.
+- [ ] Protocol explicitly specifies whether only Compact, General JSON, or Flattened JSON is accepted.
+- [ ] **alg** and **enc** are on the allowed algorithms list and compatible with the key.
+- [ ] With multiple recipients, all recipients share the same **enc** and content encryption parameters.
+- [ ] Protected Header, Shared Unprotected Header, and Per-Recipient Unprotected Header share no duplicate parameter names.
+- [ ] Security decisions do not rely on unprotected headers.
+- [ ] Key sources and recipients are determined from trusted configuration; **kid** only assists lookup.
+- [ ] CEK and IV are generated/established properly per algorithm; keys are protected with clear lifecycles.
+- [ ] AAD is reconstructed accurately; both sides agree on exact AAD bytes.
+- [ ] Plaintext is never released before Authentication Tag validation succeeds.
+- [ ] Error handling creates no decryption oracle; size, recipient count, and processing resources are bounded.
+- [ ] If plaintext is a JWT, validate structure, inner signature (if present), issuer, audience, timestamps, and intended usage.
+- [ ] Anti-replay controls are present if required by business logic.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** JWE Compact có bao nhiêu đoạn và hỗ trợ bao nhiêu recipient?
+**Question 1.** How many segments does JWE Compact have, and how many recipients does it support?
 
-**Đáp án:** Năm đoạn được ngăn bởi bốn dấu chấm và chỉ hỗ trợ một recipient.
+**Answer:** Five segments separated by four dots, supporting only a single recipient.
 
-**Câu 2.** General JWE JSON khác Flattened ở điểm nào?
+**Question 2.** How does General JWE JSON differ from Flattened?
 
-**Đáp án:** General chứa mảng **recipients** với một phần tử cho mỗi recipient. Flattened bỏ mảng này và đặt **header**, **encrypted_key** của một recipient ở cấp cao nhất.
+**Answer:** General contains a **recipients** array with one element per recipient. Flattened drops that array and places a single recipient's **header** and **encrypted_key** at the top level.
 
-**Câu 3.** Trong General JWE JSON, các recipient có ciphertext khác nhau không?
+**Question 3.** In General JWE JSON, do recipients have different ciphertexts?
 
-**Đáp án:** Không. Các recipient dùng chung Protected Header, IV, ciphertext và tag; mỗi recipient có Encrypted Key/thông tin quản lý khóa tương ứng.
+**Answer:** No. Recipients share the Protected Header, IV, ciphertext, and tag; each recipient has its own Encrypted Key/key-management info.
 
-**Câu 4.** **alg** và **enc** có vai trò gì?
+**Question 4.** What are the roles of **alg** and **enc**?
 
-**Đáp án:** **alg** xác định thuật toán quản lý hoặc thiết lập CEK; **enc** xác định thuật toán mã hóa plaintext bằng CEK.
+**Answer:** **alg** specifies the algorithm for managing or establishing the CEK; **enc** specifies the algorithm for encrypting the plaintext with the CEK.
 
-**Câu 5.** AAD có được mã hóa không?
+**Question 5.** Is AAD encrypted?
 
-**Đáp án:** Không. AAD được integrity-protect nhưng không được mã hóa; thay đổi AAD sẽ khiến xác minh tag thất bại.
+**Answer:** No. AAD is integrity-protected but not encrypted; altering AAD causes tag verification to fail.
 
-**Câu 6.** Giải mã JWE thành công có chứng minh issuer đã ký nội dung không?
+**Question 6.** Does successful JWE decryption prove the issuer signed the content?
 
-**Đáp án:** Không. JWE bảo vệ nội dung mã hóa, không tự xác thực danh tính bên phát hành. Cần chữ ký JWS hoặc cơ chế xác thực nguồn gốc khác nếu yêu cầu.
+**Answer:** No. JWE protects encrypted content, not issuer identity. A JWS signature or other origin-authentication mechanism is required if needed.
 
-**Câu 7.** Vì sao không được phát plaintext trước khi kiểm tra Authentication Tag?
+**Question 7.** Why must plaintext never be released before verifying the Authentication Tag?
 
-**Đáp án:** Vì nội dung chưa được xác thực có thể bị kẻ tấn công chỉnh sửa; phát plaintext trước khi tag hợp lệ có thể làm lộ dữ liệu hoặc tạo oracle giải mã.
+**Answer:** Because unauthenticated content may have been modified by an attacker; releasing plaintext before tag validation can leak data or create a decryption oracle.
 
-## 14. Tài liệu chuẩn tham khảo
+## 14. Normative References
 
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): định nghĩa JWE Compact, General JSON, Flattened JSON, AAD, quy trình mã hóa/giải mã và các lưu ý an ninh.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): định nghĩa thuật toán quản lý khóa và thuật toán mã hóa nội dung.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): cách biểu diễn khóa và tập khóa.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): quy định JWT Claims Set và cách biểu diễn JWT bằng Compact Serialization.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): hướng dẫn sử dụng JWT an toàn, kiểm soát thuật toán và ngữ cảnh token.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): defines JWE Compact, General JSON, Flattened JSON, AAD, encryption/decryption workflows, and security considerations.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): defines key management algorithms and content encryption algorithms.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key and key set representation.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): specifies JWT Claims Set and JWT representation using Compact Serialization.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): guidance on secure JWT usage, algorithm control, and token context.
 
-**Ghi nhớ:** JWE Compact là chuỗi năm đoạn dành cho một recipient. JWE JSON Serialization là đối tượng JSON có thể hỗ trợ nhiều recipient; General dùng mảng **recipients**, Flattened dùng trường ở cấp cao nhất. Tất cả recipient trong cùng một JWE JSON dùng chung ciphertext, IV, tag và thuật toán mã hóa nội dung; phần quản lý CEK được thực hiện riêng cho từng recipient. Luôn xác minh Authentication Tag trước khi sử dụng plaintext.
+**Takeaway:** JWE Compact is a five-segment string for a single recipient. JWE JSON Serialization is a JSON object capable of supporting multiple recipients; General uses a **recipients** array, while Flattened places fields at the top level. All recipients in the same JWE JSON share the ciphertext, IV, tag, and content encryption algorithm; CEK management is handled individually per recipient. Always verify the Authentication Tag before using plaintext.

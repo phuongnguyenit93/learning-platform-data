@@ -1,42 +1,42 @@
-# Quan sát lưu lượng container: Từ network namespace đến flow logs, eBPF và phát hiện bất thường
+# Container Traffic Observability: From Network Namespaces to Flow Logs, eBPF, and Anomaly Detection
 
-## 1. Vì sao cần quan sát lưu lượng container?
+## 1. Why Is Container Traffic Observability Necessary?
 
-**Quan sát lưu lượng container (container network observability)** là khả năng thu thập, liên kết và giải thích các bằng chứng về **ai đang kết nối tới ai, qua giao thức/cổng nào, khi nào, với kết quả gì và có phù hợp chính sách mạng hay không** trong môi trường container. Bằng chứng có thể đến từ **flow logs**, counters, packet capture, DNS logs, các điểm gắn eBPF, CNI, ingress/egress gateways, service mesh, ứng dụng và hệ thống giám sát.
+**Container traffic observability (container network observability)** is the ability to collect, correlate, and interpret evidence answering **who is connecting to whom, over which protocol/port, when, with what outcome, and whether the traffic complies with network policy** in containerized environments. Evidence comes from **flow logs**, counters, packet captures, DNS logs, eBPF attachment points, CNIs, ingress/egress gateways, service meshes, applications, and monitoring systems.
 
-Trong chương **Bảo mật mạng container** của học phần **SECURITY_NETWORK_SECURITY**, quan sát mạng không chỉ phục vụ tìm lỗi kết nối. Nó còn giúp nhận diện **east–west lateral movement, đường egress trái phép, nhầm quyền giữa namespace, truy cập đến metadata/administrative endpoints, lỗi NetworkPolicy, DNS bất thường và dấu hiệu exfiltration**. Các lớp giám sát bổ sung cho phân đoạn, firewall, VPN, IDS/IPS, WAF và bảo vệ DNS trong một kiến trúc defense in depth.
+Within the **Container Network Security** chapter of the **SECURITY_NETWORK_SECURITY** module, network visibility serves far more than connectivity troubleshooting. It reveals **east–west lateral movement, unauthorized egress paths, cross-namespace misconfigurations, access to metadata or administrative endpoints, NetworkPolicy errors, DNS anomalies, and signs of data exfiltration**. These telemetry layers complement segmentation, firewalls, VPNs, IDS/IPS, WAFs, and DNS protections in a defense-in-depth architecture.
 
-**Thách thức:** container và pod có vòng đời ngắn; một địa chỉ IP hôm nay thuộc workload A, vài phút sau có thể được cấp lại cho workload B. Một yêu cầu tới **Kubernetes Service IP** có thể được NAT tới một **pod IP**; traffic qua service mesh có thể được chuyển qua **sidecar hoặc node proxy**; traffic HTTPS tiếp tục mã hóa dù qua nhiều nút. Vì vậy, chỉ xem IP nguồn/đích trong một packet thường **không đủ để xác định danh tính workload hoặc nguyên nhân bảo mật**.
+**Challenge:** containers and Pods are ephemeral; an IP belonging to workload A now may be reassigned to workload B minutes later. A request targeting a **Kubernetes Service IP** undergoes NAT to a **Pod IP**; mesh traffic routes through **sidecars or node proxies**; HTTPS stays encrypted across every hop. Consequently, inspecting only source/destination IPs in one packet is rarely **sufficient to establish workload identity or security root cause**.
 
-### Kết quả học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đường đi gói tin qua **container network namespace, veth, CNI, service routing, kube-proxy/eBPF, overlay và node network**.
-2. Chọn đúng **điểm quan sát** cho traffic intra-pod, pod-to-pod, pod-to-service, ingress, egress và cross-node.
-3. Phân biệt **flow metadata, metrics, packet capture, DNS, L7 telemetry, distributed traces và Kubernetes audit**.
-4. Tương quan traffic với **pod UID, namespace, workload, service account, node, network identity và thời điểm**.
-5. Hiểu điểm mạnh, điểm mù và chi phí của **tcpdump, conntrack, CNI flow logs, eBPF và service mesh telemetry**.
-6. Thiết kế pipeline quan sát với **giảm thiểu dữ liệu nhạy cảm, sampling, retention, RBAC và sức khỏe collector**.
-7. Tạo use cases phát hiện, thực hành trong lab hợp lệ và xử lý sự cố dựa trên bằng chứng thay vì suy đoán.
+1. Trace packet paths across **container network namespaces, `veth` pairs, CNI plugins, Service routing, `kube-proxy`/eBPF, overlays, and node networks**.
+2. Pick the right **observation point** for intra-Pod, Pod-to-Pod, Pod-to-Service, ingress, egress, and cross-node traffic.
+3. Distinguish **flow metadata, metrics, packet captures, DNS telemetry, L7 telemetry, distributed traces, and Kubernetes audit logs**.
+4. Correlate traffic accurately with **Pod UID, namespace, workload owner, service account, node, network identity, and timestamp**.
+5. Understand strengths, blind spots, and overhead across **`tcpdump`, `conntrack`, CNI flow logs, eBPF, and service mesh telemetry**.
+6. Architect observability pipelines incorporating **sensitive data minimization, sampling, retention, RBAC, and collector health**.
+7. Author detection use cases, run safe lab exercises, and handle incidents grounded in verifiable evidence rather than guesswork.
 
-## 2. Nền tảng mạng container: Đối tượng thực sự đang giao tiếp
+## 2. Container Networking Foundations: Who Is Actually Communicating?
 
-### 2.1. Network namespace
+### 2.1. Network Namespaces
 
-Trên Linux, một **network namespace** thường có không gian riêng cho interfaces, addresses, route tables, sockets, một số cấu trúc firewall/connection tracking và network settings. Một container runtime có thể tạo namespace mạng riêng hoặc gắn tiến trình vào namespace đã có.
+On Linux, a **network namespace** isolates interfaces, IP addresses, routing tables, sockets, and certain firewall/conntrack tables. A container runtime typically creates a dedicated network namespace or attaches processes to an existing one.
 
-Trong Kubernetes, các container bình thường của **cùng một Pod** thường **chia sẻ network namespace** của pod: cùng pod IP, cùng loopback và không gian cổng. Chúng **không có IP riêng cho từng container** theo mô hình Pod networking thông thường. Do đó:
+In Kubernetes, ordinary containers within **the same Pod** normally **share one Pod network namespace**: sharing one Pod IP, loopback interface, and port space. They **do not receive separate per-container IPs** under standard Pod networking. Consequently:
 
-- Kết nối từ container A tới container B **trong cùng pod** bằng loopback có thể không đi qua veth của pod ra node.
-- Flow logs quan sát ở host veth có thể **không nhìn thấy loopback nội bộ**.
-- Khi một pod có nhiều container (app, sidecar), **pod IP không đủ phân biệt container nào tạo socket**; cần process/socket-level telemetry hoặc application logs phù hợp.
+- Connections from container A to container B **in the same Pod** over loopback stay inside the Pod namespace without crossing the node `veth`.
+- Flow logs captured on the host `veth` **miss intra-Pod loopback traffic**.
+- In multi-container Pods (app + sidecar), **Pod IP alone cannot distinguish which container opened a socket**; process/socket-level telemetry or app logs are needed.
 
-**Ngoại lệ:** hostNetwork, plugin đặc thù, multiple interfaces qua Multus hoặc runtime khác có thể làm datapath và cách đánh nhãn thay đổi. Không giả định mọi workload có đúng một interface hoặc đi qua cùng datapath.
+**Exceptions:** `hostNetwork`, specialized plugins, multiple interfaces via Multus, or alternative runtimes change datapaths and labeling. Never assume every workload uses one interface on one identical path.
 
-### 2.2. veth, bridge và CNI
+### 2.2. `veth`, Bridges, and CNI
 
-Trong nhiều cấu hình Linux container, một cặp **virtual Ethernet (veth)** kết nối network namespace của pod với host networking. Một đầu veth ở pod, đầu kia ở node; CNI plugin có thể cấu hình bridge, routing, tunnels, eBPF datapath, policy hoặc IP address management.
+In many Linux container setups, a **virtual Ethernet (`veth`) pair** links the Pod's network namespace to host networking. One end lives inside the Pod; the other sits on the node, where the CNI configures bridges, routing, tunnels, eBPF datapaths, policies, or IPAM.
 
 ~~~mermaid
 flowchart LR
@@ -52,46 +52,46 @@ flowchart LR
     HOST -. "Flow/policy observation" .-> COL["Telemetry collector"]
 ~~~
 
-Sơ đồ chỉ mô tả **một mô hình thường gặp**, không bảo đảm CNI đang sử dụng Linux bridge hoặc host veth giống hệt. Có môi trường dùng routed datapath, eBPF hooks, overlay hoặc datapath được offload; vị trí hook quyết định bạn thấy **source/destination trước hay sau NAT, trước hay sau encapsulation**.
+This depicts **one common model**, not a guarantee that your CNI uses a plain Linux bridge or standard host `veth`. Clusters also use natively routed datapaths, eBPF hooks, overlays, or hardware offloads; hook placement determines whether telemetry captures **pre- or post-NAT addresses and inner vs. outer encapsulated packets**.
 
-### 2.3. Pod IP, Service IP và Endpoint
+### 2.3. Pod IP, Service IP, and Endpoints
 
-| Khái niệm | Ý nghĩa | Điều cần nhớ khi điều tra |
+| Concept | Meaning | Key Investigation Caveat |
 | --- | --- | --- |
-| **Pod IP** | Địa chỉ được cấp cho pod trong mạng cluster | Có thể đổi khi pod được thay hoặc IP bị tái sử dụng |
-| **Container** | Tiến trình/ứng dụng chạy trong pod | Thường chia sẻ IP với container khác cùng pod |
-| **Service ClusterIP** | Địa chỉ logic cung cấp một nhóm endpoints | Có thể được dịch đích tới một pod IP; không nhất thiết là server thực |
-| **EndpointSlice** | Dữ liệu về endpoints phục vụ Service | Quan trọng để biết target khả dụng ở thời điểm cụ thể |
-| **Node IP** | Địa chỉ node/host ở underlay | Có thể xuất hiện do SNAT hoặc overlay |
-| **External IP / NAT egress IP** | Địa chỉ nhìn từ bên ngoài cloud/cluster | Nhiều pods/tenants có thể chia sẻ một IP |
-| **Service account** | Danh tính Kubernetes cho workload truy cập API theo RBAC | Không tự đồng nghĩa network identity hoặc app user |
-| **Workload owner** | Deployment/StatefulSet/DaemonSet/Job và chuỗi owner references | Phù hợp cho baseline lâu dài hơn tên pod tạm thời |
+| **Pod IP** | Address assigned to a Pod inside cluster networking | Rotates on Pod replacement and gets reused |
+| **Container** | Process/app running in a Pod | Shares Pod IP with sibling containers in the same Pod |
+| **Service `ClusterIP`** | Logical virtual address backed by endpoints | Translated to Pod IPs; not a real server itself |
+| **`EndpointSlice`** | Live endpoint records backing a Service | Vital for determining ready targets at an exact timestamp |
+| **Node IP** | Underlying host/node address | Appears in logs due to SNAT or tunnel encapsulation |
+| **External / NAT egress IP** | IP visible outside the cluster/cloud | Shared across many Pods or tenants |
+| **ServiceAccount** | Kubernetes API identity governed by RBAC | Not automatically identical to network or end-user identity |
+| **Workload owner** | Deployment/StatefulSet/DaemonSet/Job owner chain | Better long-term baseline key than ephemeral Pod names |
 
-**Service name khác container name, pod UID và source IP.** Một HTTP request tới service frontend có thể được gán cho pod backend khác nhau sau load balancing, và proxy mesh có thể tạo thêm hop. Khi phân tích log, cần biết **flow quan sát ở tầng nào**.
+**Service name differs from container name, Pod UID, and source IP.** An HTTP request to a frontend Service hits varying backend Pods via load balancing, and mesh proxies add intermediate hops. Always clarify **at which layer a log was recorded**.
 
-### 2.4. Những kiểu đường đi cần phân biệt
+### 2.4. Traffic Paths Worth Distinguishing
 
-| Luồng | Đường đi khái niệm | Điểm quan sát đáng cân nhắc |
+| Flow Type | Conceptual Path | Recommended Observation Points |
 | --- | --- | --- |
-| **Trong cùng pod** | Container A → loopback → container B | Application/process/socket-level; loopback capture trong pod |
-| **Cùng node, khác pod** | Pod A → node datapath → Pod B | veth/tc/eBPF/CNI flow log |
-| **Khác node** | Pod A → node A → underlay/overlay → node B → Pod B | CNI, node underlay, tunnels, veth |
-| **Pod → ClusterIP Service** | Pod → Service VIP → selected backend Pod | Service translation, conntrack, CNI/service-map telemetry |
-| **Internet → ingress → pod** | Edge/LB → ingress controller → service/pod | Edge/WAF/LB logs, ingress L7, CNI, app |
+| **Intra-Pod** | Container A → loopback → Container B | Process/socket/app telemetry; in-Pod loopback capture |
+| **Same-node, cross-Pod** | Pod A → node dataplane → Pod B | `veth`/`tc`/eBPF/CNI flow logs |
+| **Cross-node** | Pod A → Node A → underlay/overlay → Node B → Pod B | CNI, node underlay, tunnels, `veth` |
+| **Pod → `ClusterIP` Service** | Pod → Service VIP → selected backend Pod | Service translation, `conntrack`, CNI/service-map telemetry |
+| **Internet → Ingress → Pod** | Edge/LB → ingress controller → service/Pod | Edge/WAF/LB logs, ingress L7, CNI, app |
 | **Pod → Internet** | Pod → node/egress gateway/NAT → Internet | CNI egress flow, node/egress NAT, DNS, firewall |
 | **Service mesh** | App → proxy/ambient component → proxy → app | Proxy access logs/traces + CNI/underlay |
-| **Host network pod** | Pod tiến trình dùng host networking | Host/process telemetry, node firewall, socket owner |
+| **`hostNetwork` Pod** | Pod process using host networking | Host/process telemetry, node firewall, socket owner |
 
-Không lấy **đường đi một loại traffic** làm mô hình duy nhất cho toàn cluster. Khi có service mesh, hostNetwork, direct server return, externalTrafficPolicy hoặc egress NAT, gói tin có thể đi qua những điểm quan sát khác nhau.
+Never model the entire cluster around **one single traffic pattern**. Service meshes, `hostNetwork`, Direct Server Return, `externalTrafficPolicy`, and egress NAT shift which observation hooks see packets.
 
-## 3. Service routing, kube-proxy và NAT
+## 3. Service Routing, `kube-proxy`, and NAT
 
-### 3.1. Tại sao đích trong flow log không giống Service?
+### 3.1. Why Destinations in Flow Logs Differ from Service Names
 
-Client gọi Service ở ClusterIP, ví dụ:
+Suppose a client calls a `ClusterIP` Service:
 
 ~~~text
-Request logic:
+Logical request:
   namespace: shop
   service: catalog
   clusterIP: 10.96.0.25:8080
@@ -100,25 +100,25 @@ Selected endpoint:
   pod UID: catalog-pod-uid-7
   podIP: 10.244.2.17:8080
 
-Flow quan sát trước destination translation:
+Flow observed pre-DNAT:
   10.244.1.10:52144 -> 10.96.0.25:8080
 
-Flow quan sát sau destination translation:
+Flow observed post-DNAT:
   10.244.1.10:52144 -> 10.244.2.17:8080
 ~~~
 
-**Các địa chỉ trên chỉ là ví dụ topology nội bộ**, không phải dải Kubernetes bắt buộc. Một IP 10.96.x có thể dùng ở cluster A nhưng không có ở cluster B. Cần đọc cấu hình Pod CIDR/Service CIDR thực, không suy từ bài học.
+**These addresses are internal illustrative topology examples**, not mandatory Kubernetes CIDRs. Cluster A may use `10.96.x` while cluster B does not—read real cluster Pod/Service CIDRs rather than assuming values from examples.
 
-Kubernetes có thể triển khai Service forwarding qua **iptables, IPVS hoặc eBPF-based service handling** tùy CNI/proxy mode/version. Endpoint selection, session affinity và NAT có thể khiến:
+Kubernetes forwards Services via **`iptables`, IPVS, or eBPF** depending on CNI/proxy mode and version. Endpoint selection, session affinity, and NAT mean:
 
-- Nơi quan sát trước DNAT thấy **Service VIP**.
-- Nơi quan sát sau DNAT thấy **Pod endpoint**.
-- Trong một số đường đi, source IP bị SNAT hoặc thay bằng node/egress gateway IP.
-- Conntrack lưu mapping của luồng, hữu ích khi truy vết nhưng có TTL và có thể bị mất khi node restart.
+- Pre-DNAT hooks observe the **Service VIP**.
+- Post-DNAT hooks observe the **Pod endpoint IP**.
+- Some paths apply SNAT, rewriting source IPs to node or egress gateway IPs.
+- `conntrack` tracks flow translations with TTLs and resets if nodes reboot.
 
-### 3.2. Các trường cần lưu khi có NAT
+### 3.2. Essential Fields When NAT Is Present
 
-Khi nhà cung cấp telemetry hỗ trợ, nên giữ cả **original tuple** và **translated tuple**, cộng thời điểm:
+Where telemetry supports it, preserve both the **original tuple** and **translated tuple** with timestamps:
 
 ~~~text
 Observed at: node-a / hook-pre-DNAT
@@ -135,11 +135,11 @@ Context:
   time=...
 ~~~
 
-Không phải mọi CNI flow record có đủ các trường trên; việc **không có translated tuple** khác với khẳng định không có NAT. Cần xác định khả năng của sensor và điểm gắn hook.
+Not every CNI flow record includes all fields; the **absence of translated tuples** never proves absence of NAT. Confirm exact sensor capabilities and hook ordering.
 
-### 3.3. Overlay versus underlay
+### 3.3. Overlay vs. Underlay
 
-Một số CNI dùng **overlay tunneling** như VXLAN hoặc Geneve để đưa gói pod qua mạng giữa nodes. Quan sát tại **node NIC dưới lớp tunnel** có thể chỉ thấy:
+CNIs often encapsulate Pod packets inside **VXLAN or Geneve overlays** between nodes. Observing at the **underlay node NIC** may show only:
 
 ~~~text
 Outer traffic:
@@ -149,60 +149,60 @@ Inner traffic:
   pod-a-IP:TCP → pod-b-IP:service-port
 ~~~
 
-Nếu packet capture tại underlay **không decapsulate** hoặc sensor chỉ ghi outer 5-tuple, bạn có thể nhầm nhiều kết nối pod với một luồng node-to-node. Tùy CNI, traffic có thể đi qua native routing, encapsulation, encrypted tunnel hay direct routing; không mặc định luôn có VXLAN hoặc tất cả inner metadata đều lộ.
+If underlay captures **fail to decapsulate** or sensors log only the outer 5-tuple, distinct Pod connections collapse into one node-to-node tunnel flow. Depending on CNI, traffic uses native routing, encapsulation, encrypted tunnels, or direct routing—never assume VXLAN or exposed inner headers by default.
 
-### 3.4. Connection tracking và return traffic
+### 3.4. Connection Tracking and Return Traffic
 
-**Conntrack** giúp hệ điều hành/firewall ghi trạng thái luồng, NAT mappings và cách phản hồi được xử lý. Dùng dữ liệu conntrack để đối chiếu:
+**`conntrack`** lets the OS/firewall track flow state, NAT bindings, and return packets. Use `conntrack` state to verify:
 
-- SYN/handshake có vào node và được forward không?
-- NAT mapping nào được áp dụng?
-- Một luồng đã tồn tại hay bị coi là NEW?
-- Mức sử dụng conntrack table có cao và gây drops không?
+- Did the SYN/handshake reach the node and get forwarded?
+- Which NAT translation applied?
+- Was the flow tracked as established or classified as `NEW`?
+- Is `conntrack` table utilization high enough to cause drops?
 
-**Conntrack record không tự xác thực user hay container**. Nó có thể chỉ cung cấp network tuples/state, và dữ liệu sau khi luồng kết thúc có thể bị xóa hoặc tái sử dụng. Khi làm incident timeline, phải giữ snapshot/log theo thời điểm thay vì dựa vào bảng conntrack hiện tại.
+**A `conntrack` entry never authenticates a user or container.** Entries hold network tuples/state that expire or get reused quickly after flows close. Build timelines from historical snapshots/logs rather than querying live `conntrack` hours later.
 
-## 4. Sáu loại telemetry khác nhau
+## 4. Six Distinct Types of Telemetry
 
-Quan sát mạng container không đồng nghĩa phải lưu **mọi packet**. Các nguồn có độ sâu, chi phí và độ nhạy dữ liệu khác nhau:
+Container observability does not require storing **every packet**. Sources vary sharply in depth, cost, and sensitivity:
 
-| Loại telemetry | Ví dụ trường | Trả lời tốt | Giới hạn |
+| Telemetry Type | Example Fields | Answers Best | Limitations |
 | --- | --- | --- | --- |
-| **L3/L4 flow logs** | Source/destination, ports, protocol, bytes, verdict, time | Ai kết nối tới ai, có bị policy drop? | Không biết nội dung HTTPS hoặc user thực |
-| **Interface/socket metrics** | Packets, drops, retransmits, socket states, RTT | Nghẽn/timeout/loss ở đâu? | Không luôn gắn với request nghiệp vụ |
-| **Packet capture (PCAP)** | Headers và packet bytes | Phân tích giao thức, handshake, DNS plaintext | Tốn dung lượng, nhạy cảm và có thể thiếu nội dung đã mã hóa |
-| **DNS telemetry** | QNAME, response code, resolver, answer, latency | Workload tra tên nào, lỗi DNS gì? | DoH/DoT/cache/alternate resolver tạo điểm mù |
-| **L7 access logs/traces** | HTTP/gRPC method, route, status, duration, trace ID | Endpoint nào bị lỗi, latency và service graph | Cần hook sau TLS termination/proxy/instrumentation |
-| **Kubernetes control-plane events/audit** | Pod scheduled, identity, policy update, workload changes | Cái gì đã deploy/thay policy khi luồng xảy ra? | Không mô tả toàn bộ packet data plane |
+| **L3/L4 flow logs** | Src/dst IP, ports, protocol, bytes, verdict, time | Who called whom? Did policy drop it? | Blind to HTTPS payloads and end users |
+| **Interface / socket metrics** | Packets, drops, retransmits, socket states, RTT | Where is congestion/loss/timeout? | Hard to tie to single business requests |
+| **Packet capture (PCAP)** | Full headers and packet bytes | Protocol debugging, handshakes, plaintext DNS | Storage-heavy, sensitive, blind inside TLS |
+| **DNS telemetry** | QNAME, RCODE, resolver, answers, latency | Which names were queried? DNS errors? | DoH/DoT, caches, alternate resolvers hide traffic |
+| **L7 access logs / traces** | HTTP/gRPC method, route, status, duration, trace ID | Which endpoint errored? Latency & service map | Requires proxy/TLS termination or app instrumentation |
+| **Kubernetes control-plane audit/events** | Pod scheduling, identities, policy updates, rollouts | What changed/deployed around the flow? | Omits data-plane packets |
 
-**Không thể thay thế tất cả nguồn bằng một dashboard.** Flow log có thể cho thấy TCP connection được phép nhưng không biết ứng dụng trả HTTP 403; access log có thể ghi HTTP 500 nhưng không biết gói bị mất ở node trước đó; Kubernetes audit có thể ghi thay đổi NetworkPolicy nhưng không cho biết rule đang chặn packet nào.
+**No single dashboard replaces every layer.** Flow logs show TCP allowed while missing HTTP 403; access logs show HTTP 500 without seeing earlier node packet loss; Kubernetes audit shows a NetworkPolicy edit without showing which packets it dropped.
 
-### 4.1. Flow log không phải packet capture
+### 4.1. Flow Logs Are Not Packet Captures
 
-Một flow log có thể **tổng hợp** nhiều packet thành một record, ghi byte/packet counts sau một khoảng hoặc chỉ khi flow kết thúc. Một vài record mô tả **verdict policy** chứ không phải toàn bộ byte thực sự đi qua. Các trường và độ chính xác tùy plugin/agent.
+Flow logs typically **aggregate** multiple packets into periodic or connection-end summaries. Some entries record **policy verdicts** rather than exact payload bytes, with schemas varying by agent.
 
-**Đừng suy ra** “đã ghi một flow FORWARDED” = “HTTP transaction thành công”. Mạng có thể cho phép TCP connection, nhưng TLS handshake, authorization hoặc backend business logic vẫn thất bại.
+**Never infer** "`FORWARDED` flow logged" = "HTTP transaction succeeded." Networking can pass TCP while TLS handshakes, API authorization, or backend DB calls fail.
 
-### 4.2. Packet capture quan sát sâu nhưng có giới hạn
+### 4.2. Packet Captures Are Deep Yet Constrained
 
-Một PCAP có thể giúp phân tích TCP SYN/ACK/RST, DNS UDP plaintext hoặc VXLAN encapsulation. Nhưng:
+PCAPs illuminate TCP SYN/ACK/RST sequences, plaintext UDP DNS, and VXLAN headers, yet face limits:
 
-- HTTPS/mTLS, IPsec và các tunnel mã hóa có thể che payload.
-- Capture tại interface sai có thể chỉ thấy outer flow.
-- Snaplen, capture filter, ring buffer hoặc packet drops có thể cắt mất packet.
-- Hardware offload/GRO/GSO/TSO làm kích thước và số packet nhìn thấy khác wire capture.
-- Packet trong pod loopback không xuất hiện ở host veth.
-- PCAP có thể chứa secrets, cookies, tokens và dữ liệu cá nhân; chỉ thu thập có mục đích và phê duyệt.
+- HTTPS/mTLS, IPsec, and encrypted overlays conceal payloads.
+- Capturing on the wrong NIC shows only outer encapsulated headers.
+- `snaplen`, capture filters, ring buffers, and drops truncate packets.
+- NIC offloads (GRO/GSO/TSO) distort captured packet sizes vs. the physical wire.
+- Intra-Pod loopback packets never cross host `veth` interfaces.
+- PCAPs capture secrets, cookies, tokens, and PII; gather strictly under explicit scope and approval.
 
-### 4.3. Logs khác traces và metrics
+### 4.3. Logs vs. Traces vs. Metrics
 
-- **Metric:** số đo tổng hợp qua thời gian (connection count, drop rate, RTT percentiles).
-- **Log:** record sự kiện/flow/request có ngữ cảnh.
-- **Trace:** các spans mô tả đường đi của một giao dịch qua nhiều dịch vụ, có thể dùng sampling.
+- **Metric:** time-aggregated measurements (flow counts, drop rates, RTT percentiles).
+- **Log:** discrete contextual records of events, flows, or requests.
+- **Trace:** linked spans tracking one transaction across services, often sampled.
 
-Distributed traces tốt cho việc thấy request **checkout → payment → inventory**, nhưng không bao phủ mọi gói TCP hay các kết nối không được instrument. Ngược lại, packet capture không tự dựng được trace cho một transaction nếu thiếu correlation metadata.
+Distributed traces excel at mapping **`checkout → payment → inventory`**, yet omit un-instrumented connections and raw TCP behavior. Conversely, PCAPs cannot stitch business transactions without L7 correlation IDs.
 
-## 5. Chọn điểm quan sát và hiểu giới hạn của mỗi điểm
+## 5. Choosing Observation Points and Understanding Their Blind Spots
 
 ~~~mermaid
 flowchart TB
@@ -219,61 +219,61 @@ flowchart TB
     EGRESS -. "Firewall/NAT logs" .-> OBS
 ~~~
 
-### 5.1. Quan sát tại ingress
+### 5.1. Observing at Ingress
 
-**Ingress controller, API gateway, reverse proxy hoặc cloud load balancer** là điểm phù hợp để ghi HTTP host/path/status, TLS handshake, policy action và request duration khi nó thực sự xử lý L7. Tuy nhiên, ở đây thường chỉ thấy các request **đi qua ingress**; giao tiếp pod-to-pod trực tiếp và egress pod ra Internet có thể không xuất hiện.
+**Ingress controllers, API gateways, reverse proxies, and cloud LBs** capture HTTP host, path, status, TLS negotiation, WAF actions, and latency whenever handling L7 traffic. However, they see only **ingress-routed traffic**, missing Pod-to-Pod east–west calls and direct Pod Internet egress.
 
-### 5.2. Quan sát tại veth/tc/eBPF
+### 5.2. Observing at `veth` / `tc` / eBPF
 
-Trong Linux datapath, **traffic control (tc)** hoặc eBPF hooks có thể quan sát hay áp chính sách ở các điểm ingress/egress của interface. Khi CNI hỗ trợ ánh xạ tới network identity, dữ liệu có thể gắn **namespace, pod labels và policy verdict**.
+In Linux datapaths, **traffic control (`tc`)** or eBPF hooks inspect and enforce at interface ingress/egress points. When the CNI maps flows to network identities, records include **namespace, Pod labels, and policy verdicts**.
 
-Không có nghĩa **mọi eBPF program đều có thể giải mã TLS hoặc biết HTTP URL**. Thông tin quan sát được tùy hook (socket, tc, XDP, cgroup, kprobe/tracepoint), bối cảnh kernel và phần mềm cung cấp.
+Do not assume **every eBPF program decrypts TLS or reads HTTP URLs**. Visibility depends entirely on hook type (socket, `tc`, XDP, cgroup, kprobe/tracepoint), kernel support, and software instrumentation.
 
-### 5.3. Quan sát tại node NIC
+### 5.3. Observing at Node NICs
 
-Node NIC hoặc cloud VPC flow logs có thể cho bức tranh traffic **giữa nodes, tới Internet hoặc tới dịch vụ cloud**, nhưng pod IP có thể đã bị NAT hoặc bị ẩn sau encapsulation. Node-to-node flow không đủ thay cho **pod identity-aware CNI logs** khi cần điều tra một namespace cụ thể.
+Node NICs and cloud VPC flow logs capture traffic **between nodes, to the Internet, and to cloud APIs**, yet Pod IPs are often NATted or hidden inside overlay tunnels. Node-to-node flows cannot replace **Pod-identity-aware CNI logs** during namespace investigations.
 
-### 5.4. Quan sát tại sidecar hoặc service mesh
+### 5.4. Observing at Sidecars or Service Meshes
 
-Một sidecar hoặc proxy data plane có thể ghi **mTLS identity, service destination, HTTP route, response code và latency**, tùy chế độ mesh. Đây là dữ liệu hữu ích cho **east–west service communication**.
+Sidecars and mesh proxies log **mTLS identities, service destinations, HTTP routes, status codes, and latency** depending on mesh configuration—vital for **east–west service telemetry**.
 
-Điểm mù: traffic **không đi qua mesh proxy**, traffic UDP/giao thức chưa hỗ trợ, traffic trong cùng pod loopback, những endpoint miễn trừ hoặc proxy telemetry bị sampling. Mesh access log không thay thế CNI/network flow log và NetworkPolicy.
+Blind spots: traffic **bypassing mesh proxies**, unsupported UDP/protocols, intra-Pod loopback, exempted ports, and sampled telemetry. Mesh access logs never replace CNI flow logs or NetworkPolicies.
 
-### 5.5. Quan sát bằng egress gateway/NAT
+### 5.5. Observing at Egress Gateways / NAT
 
-Ở egress, thường thấy public destination, DNS/HTTP proxy metadata hoặc NAT mappings. Nếu nhiều workloads dùng chung một egress IP, **IP nguồn bên ngoài không đủ xác định pod nào gửi**. Cần map **pod/service identity → gateway flow → external destination** và lưu theo thời điểm.
+Egress points record external destinations, DNS/CONNECT proxy metadata, and NAT bindings. When dozens of workloads share one public egress IP, **external source IPs cannot identify the originating Pod**. Correlate **Pod/service identity → gateway flow → external destination** with synchronized timestamps.
 
-### 5.6. Quy tắc chọn hook
+### 5.6. Hook Selection Matrix
 
-**Hãy bắt đầu bằng câu hỏi cần trả lời**, không phải bằng việc kích hoạt mọi loại sensor:
+**Start with the operational question**, not by turning on every sensor blindly:
 
-| Câu hỏi | Nguồn ưu tiên | Nguồn bổ trợ |
+| Question | Primary Source | Supporting Sources |
 | --- | --- | --- |
-| Pod nào bị NetworkPolicy chặn? | CNI policy verdict logs | Kubernetes policies, packet capture |
-| HTTP 503 phát sinh ở ingress hay backend? | Ingress/mesh + app logs | Traces, target health |
-| Vì sao Pod A không gọi được Pod B? | CNI flows, DNS, endpoints | Conntrack, TCP capture |
-| Workload nào truy cập Internet? | CNI egress + NAT gateway logs | DNS logs, identity mapping |
-| Có quét nhiều ports nội bộ? | Flows theo source/destination/port/time | IDS/IPS, endpoint runtime alerts |
-| Tại sao lưu lượng giữa nodes cao? | Node interface metrics + CNI | Overlay capture, app traffic |
-| Ai thay network policy? | Kubernetes audit + GitOps/IaC | CNI policy revision/verdict |
+| Which Pod was blocked by NetworkPolicy? | CNI policy verdict logs | Kubernetes policies, targeted PCAP |
+| Did HTTP 503 happen at ingress or backend? | Ingress/mesh + app logs | Distributed traces, endpoint health |
+| Why can't Pod A call Pod B? | CNI flows, DNS, endpoints | `conntrack`, TCP handshake capture |
+| Which workload called the Internet? | CNI egress + NAT gateway logs | DNS logs, temporal identity mapping |
+| Is a Pod scanning internal ports? | Flows aggregated by src/dst/port/time | IDS/IPS, runtime endpoint alerts |
+| Why is inter-node traffic spiking? | Node NIC metrics + CNI flows | Overlay capture, app telemetry |
+| Who edited a NetworkPolicy? | Kubernetes audit + GitOps/IaC | CNI policy revision/verdict |
 
-## 6. Liên kết network flow với danh tính container/workload
+## 6. Binding Network Flows to Container and Workload Identities
 
-### 6.1. Vì sao IP và tên Pod không phải khóa định danh bền vững?
+### 6.1. Why Pod IPs and Pod Names Are Ephemeral Keys
 
-Kubernetes thường tạo tên pod kèm hậu tố ngẫu nhiên hoặc số thứ tự. Khi Deployment rollout, Job hoàn tất hoặc node mất kết nối, pod cũ có thể bị xóa và một pod mới nhận **IP từng thuộc pod khác**. Nếu SIEM hôm nay tra IP **10.244.2.17** bằng trạng thái Kubernetes hiện tại rồi gán cho flow xảy ra hôm qua, kết luận có thể sai.
+Kubernetes appends random hashes or ordinals to Pod names. During rollouts, Job completions, or node failures, old Pods vanish and new Pods inherit **previously used IPs**. Querying live cluster state today for IP **`10.244.2.17`** to attribute yesterday's flow produces false conclusions.
 
-**Danh tính nên ưu tiên theo mục đích:**
+**Preferred correlation keys:**
 
-- **Pod UID:** định danh một pod instance trong vòng đời của nó.
-- **Namespace và cluster UID/name:** tránh nhầm các pods/không gian trùng tên trên nhiều clusters.
-- **Owner workload:** Deployment, StatefulSet, DaemonSet, Job/CronJob; hữu ích để gom các pod instance cùng ứng dụng.
-- **Service account:** danh tính Kubernetes mà workload dùng để truy cập API; có thể bổ sung nhưng không mặc nhiên là danh tính mTLS.
-- **CNI network/security identity:** có thể suy từ labels, selectors hoặc policy engine; semantics khác nhau giữa plugins.
-- **Node UID/name, runtime/container ID:** dùng để phân biệt nơi chạy và tiến trình khi cần.
-- **Thời điểm hiệu lực:** bắt buộc khi xét IP, labels, node assignment, policy revision và NAT mapping.
+- **Pod UID:** uniquely identifies one Pod instance across its exact lifetime.
+- **Namespace and cluster UID/name:** prevents collisions across multi-cluster estates.
+- **Workload owner:** Deployment, StatefulSet, DaemonSet, Job/CronJob for durable service baselines.
+- **ServiceAccount:** Kubernetes API identity (complementary, not inherently identical to mTLS peer identity).
+- **CNI network/security identity:** derived from labels/selectors per plugin semantics.
+- **Node UID/name and container ID:** pinpoints host placement and process context.
+- **Valid time window:** mandatory when joining IPs, labels, node assignments, policy revisions, and NAT maps.
 
-### 6.2. Ví dụ tái sử dụng Pod IP
+### 6.2. Pod IP Reuse Example
 
 ~~~text
 09:00–09:20 UTC:
@@ -284,21 +284,21 @@ Kubernetes thường tạo tên pod kèm hậu tố ngẫu nhiên hoặc số th
   pod_ip=10.244.2.17
 
 09:20:
-  Pod uid-111 bị xóa.
+  Pod uid-111 deleted.
 
 10:30–11:10 UTC:
   namespace=monitoring
   pod=collector-52f-xyz
   pod_uid=uid-222
-  pod_ip=10.244.2.17  (IP được sử dụng lại)
+  pod_ip=10.244.2.17  (IP reused)
 
-Flow lúc 09:10 tới 10.244.2.17:
-  Phải đối chiếu uid-111, không được dùng mapping hiện tại uid-222.
+Flow at 09:10 to 10.244.2.17:
+  Must correlate to uid-111, NEVER current live mapping uid-222.
 ~~~
 
-Các tên/UID/IP trong ví dụ hoàn toàn giả lập. **Không được suy ra một CNI sẽ tái sử dụng địa chỉ sau đúng 70 phút**; ví dụ chỉ thể hiện lỗi thường gặp khi không lưu lịch sử mapping.
+Names, UIDs, and IPs here are wholly synthetic. **Never infer a fixed 70-minute reuse delay in CNIs**; this illustrates why historical IP-to-UID mapping is mandatory.
 
-### 6.3. Một bản ghi flow chuẩn hóa gợi ý
+### 6.3. Recommended Normalized Flow Record
 
 ~~~json
 {
@@ -328,9 +328,9 @@ Các tên/UID/IP trong ví dụ hoàn toàn giả lập. **Không được suy r
 }
 ~~~
 
-Đây **không phải schema chuẩn của một CNI cụ thể**. Nó minh họa những thuộc tính nên có hoặc nên enrichment. Ví dụ **FORWARDED** phản ánh một verdict ở sensor đang xét, không có nghĩa request nghiệp vụ thành công. Nếu sensor không có dữ liệu về Pod UID, hãy ghi **unknown** và bổ sung bằng lookup có thời điểm; đừng tạo UID suy đoán rồi ghi như sự thật.
+This is **not a specific CNI's native schema**; it illustrates desired enriched fields. **`FORWARDED`** merely means the sensor allowed the packet—not that the business request succeeded. Whenever Pod UID is missing, record **`unknown`** and join historically rather than inventing speculative UIDs.
 
-### 6.4. Pipeline enrichment theo thời gian
+### 6.4. Temporal Enrichment Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -343,34 +343,34 @@ flowchart LR
     NORMAL --> DETECT["Detection rules"]
 ~~~
 
-Một hệ thống enrichment đáng tin cần giải quyết:
+Reliable enrichment must account for:
 
-1. **Thời gian sự kiện** (*event time*) khác **thời gian log được ingest**.
-2. Watch events có thể tới trễ hoặc mất khi collector ngừng.
-3. CNI identity được tạo/cập nhật theo policy hoặc labels; một thay đổi label có thể thay bucket.
-4. Service VIP và NAT khiến flow tuples ở hai hook không giống nhau.
-5. Node restart, container restart hoặc pod migration có thể làm mất bản ghi tạm thời.
-6. Một workload có thể có nhiều địa chỉ/interfaces (IPv4, IPv6, Multus).
+1. **Event time** vs. **log ingest time**.
+2. Watch stream delays or collector restart gaps.
+3. Dynamic label updates shifting CNI identity buckets.
+4. Service VIPs and NAT altering tuples across hooks.
+5. Node reboots, container restarts, and Pod evictions losing transient tables.
+6. Multi-homed Pods carrying multiple IPs/interfaces (IPv4, IPv6, Multus).
 
-**Không dùng lookup trực tiếp vào Kubernetes API ở thời điểm điều tra để thay thế lịch sử.** Cần snapshot hoặc event stream đủ để dựng mapping **đúng tại thời điểm flow xảy ra**.
+**Never query live Kubernetes state during incident triage to backfill historical mappings.** Preserve Pod/EndpointSlice lifecycle streams in real time.
 
-### 6.5. Labels: hữu ích nhưng không tự là bằng chứng bảo mật
+### 6.5. Labels Are Useful Metadata, Not Cryptographic Identity
 
-Kubernetes labels rất hữu ích để nhóm flow theo **team, app, environment, tier**. Nhưng một label có thể được thay bởi chủ thể có quyền sửa workload, và không phải mọi label đều do nền tảng đáng tin cấp.
+Kubernetes labels group flows effectively by **team, app, environment, and tier**. However, labels can be changed by users permitted to patch workloads, and not all labels are platform-controlled.
 
-Không tự coi **app=payments** là bằng chứng request đã được dịch vụ payment có quyền thực hiện. Nếu cần identity mạnh, sử dụng cơ chế **workload identity, mTLS/SPIFFE hoặc token có xác minh** và phân quyền tại ứng dụng; labels chỉ giúp diễn giải policy khi nguồn/owner được tin cậy.
+Never treat **`app=payments`** as cryptographic proof of caller identity. Where strong identity matters, rely on **workload identity, mTLS/SPIFFE, or verified tokens** plus app authorization; use labels alongside governed ownership.
 
-## 7. Quan sát NetworkPolicy: Intended policy và effective enforcement
+## 7. Observing NetworkPolicy: Intended Policy vs. Live Enforcement
 
-### 7.1. Kubernetes NetworkPolicy kiểm soát điều gì?
+### 7.1. What Does Kubernetes NetworkPolicy Control?
 
-**Kubernetes NetworkPolicy** mô tả quy tắc ingress/egress cho **Pod selectors**, namespace selectors và các loại peer/port theo API. Việc thực thi phụ thuộc **CNI plugin** và khả năng hỗ trợ. NetworkPolicy truyền thống chủ yếu kiểm soát traffic theo các khái niệm **L3/L4**; các chính sách L7 nâng cao, deny rules hoặc DNS/FQDN rules thường là **mở rộng của từng CNI**, không phải những thuộc tính mặc định của mọi NetworkPolicy.
+**Kubernetes NetworkPolicy** defines ingress/egress allow rules via **Pod selectors**, namespace selectors, peers, and ports. Enforcement rests entirely on the **CNI plugin**. Standard NetworkPolicy covers **L3/L4** concepts; L7 filtering, explicit deny rules, and FQDN controls are **CNI-specific extensions**, not portable Kubernetes defaults.
 
-Theo mô hình policy chuẩn, với một kết nối pod-to-pod, cần xét **policy ingress tại destination** và **policy egress tại source** khi chúng được chọn/cách ly tương ứng. Các quy tắc allow có tính cộng dồn; việc một NetworkPolicy khác cho phép không bị phủ định đơn giản bằng cách thêm một policy allow rỗng. Hãy đọc semantics thực tế của plugin và API.
+In a standard Pod-to-Pod flow, verify **destination ingress policy** and **source egress policy** wherever Pods are isolated. Allow rules combine **additively**—creating an empty policy never revokes allow rules granted elsewhere. Always verify plugin and API semantics.
 
-### 7.2. Default deny và quan sát drops
+### 7.2. Default Deny and Drop Visibility
 
-Ví dụ network policy **default deny ingress** cho các pod trong namespace **shop-lab**:
+Example **default-deny ingress** policy for Pods in namespace **`shop-lab`**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -384,13 +384,13 @@ spec:
     - Ingress
 ~~~
 
-Manifest chỉ là ví dụ để học, **không tự áp lên production**. Nó chọn tất cả pods trong namespace đó để cô lập ingress theo NetworkPolicy semantics, nhưng **không phải default deny egress**, cũng không phải firewall cho mọi node/host traffic. Phải có CNI hỗ trợ và test thực tế.
+This learning example must **not be applied blindly to production**. It ingress-isolates all Pods in `shop-lab` under standard NetworkPolicy semantics—it is **not default-deny egress** and not a host firewall for node traffic. Confirm CNI support and test live behavior.
 
-**Một điểm nguy hiểm khi phân tích flow:** một connection bị drop có thể do **NetworkPolicy, cloud security group, node firewall, route thiếu, DNS lỗi hoặc backend không listen**. Không gắn nhãn policy drop nếu telemetry chỉ thể hiện TCP timeout mà không có policy verdict đáng tin.
+**Flow triage pitfall:** dropped connections may stem from **NetworkPolicy, cloud security groups, node firewalls, missing routes, broken DNS, or dead listeners**. Never tag a timeout as a "policy drop" unless telemetry yields a verified policy verdict.
 
-### 7.3. Selectors và quy tắc giữa namespaces
+### 7.3. Selectors and Cross-Namespace Rules
 
-Giả sử chỉ cho pod gắn nhãn **role=frontend** ở namespace **web-lab** gọi TCP/8080 đến các pod **app=catalog** trong namespace **shop-lab**:
+Suppose only Pods labeled **`role=frontend`** in **`web-lab`** may reach TCP/8080 on **`app=catalog`** Pods in **`shop-lab`**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -417,109 +417,107 @@ spec:
           port: 8080
 ~~~
 
-Lưu ý **namespaceSelector và podSelector ở cùng một phần tử trong from** nghĩa là **kết hợp cả hai điều kiện**. Nếu viết chúng thành hai phần tử danh sách riêng, kết quả có thể là **OR** rộng hơn dự kiến. Một sai khác thụt lề YAML có thể thay đổi phạm vi cho phép.
+Putting **`namespaceSelector` and `podSelector` in the same `from` element** applies **AND** logic. Separating them into two list items switches to **OR**, granting far broader access. One YAML indentation slip changes security posture dramatically.
 
-Manifest minh họa chỉ giới hạn **ingress** của catalog pods; để đạt policy end-to-end, cần kiểm tra **egress ở source**, DNS, kube-system dependencies, lối vào khác và app authorization.
+This manifest governs only `catalog` **ingress**; end-to-end enforcement also demands **source egress policies**, DNS rules, `kube-system` dependencies, alternate entry checks, and app authorization.
 
-### 7.4. Policy action khác network outcome
+### 7.4. Policy Verdict vs. Network Outcome
 
-| Sensor event | Có thể suy ra | Không nên tự suy ra |
+| Sensor Event | Safely Inferred | Never Infer Automatically |
 | --- | --- | --- |
-| **Policy DROPPED** | Điểm thực thi đã từ chối theo một rule/verdict | User xấu hoặc dữ liệu đã bị lấy |
-| **Policy FORWARDED** | Traffic vượt qua điểm enforcement cụ thể | Ứng dụng trả 200 hoặc user có quyền |
-| **TCP RST** | Một bên/hop phản hồi reset | Chắc chắn firewall block |
-| **TCP retransmissions** | Có packet không được ACK/nhận đúng thời gian | Chắc chắn CNI lỗi |
-| **DNS NXDOMAIN** | Resolver báo không tìm được tên | Chắc chắn DNS tunneling |
-| **HTTP 403** | L7 server/proxy từ chối theo chính sách | Chắc chắn NetworkPolicy chặn |
-| **gRPC UNAVAILABLE** | L7 request không hoàn thành do vấn đề availability | Chắc chắn pod network packet drop |
+| **Policy `DROPPED`** | Enforcement hook denied packet per rule/verdict | Malicious user or confirmed data theft |
+| **Policy `FORWARDED`** | Packet passed that specific enforcement hook | App returned HTTP 200 or caller is authorized |
+| **TCP `RST`** | Endpoint or middlebox sent reset | Guaranteed firewall block |
+| **TCP retransmissions** | Packets went unacknowledged in time | Guaranteed CNI failure |
+| **DNS `NXDOMAIN`** | Resolver reported nonexistent name | Guaranteed DNS tunneling |
+| **HTTP 403** | L7 server/proxy rejected per policy | Guaranteed NetworkPolicy drop |
+| **gRPC `UNAVAILABLE`** | L7 call failed on availability | Guaranteed Pod packet drop |
 
-Nên bổ sung **policy name/UID/revision, direction, endpoint identity, node và time** vào record nếu CNI hỗ trợ, cùng **mức tin cậy của nguồn bằng chứng**.
+Enrich verdicts with **policy name/UID/revision, direction, endpoint identities, node, timestamp**, and **evidence confidence** where supported.
 
-### 7.5. CNI-specific policy/flow logs
+### 7.5. CNI-Specific Policy and Flow Logs
 
-Các CNI như **Cilium, Calico** và một số giải pháp cloud-native có cách thực thi policy và tạo telemetry khác nhau; tính năng có thể phụ thuộc edition, mode, CRDs, kernel và các agent chạy trên node.
+CNIs such as **Cilium, Calico**, and cloud-native plugins enforce policies and emit telemetry differently depending on edition, mode, CRDs, kernel version, and node agents:
 
-- **Cilium/Hubble** có thể cung cấp flow observation dựa trên datapath eBPF, identities và policy verdicts; một số L7 observations phụ thuộc cấu hình proxy/policy và feature support.
-- **Calico** có thể cung cấp flow/policy logs theo các thành phần/edition/config được hỗ trợ; không tự mặc định mọi bản Calico cài sẵn đầy đủ flow logs.
-- **Cloud VPC flow logs** thường tập trung vào lớp network interface/hạ tầng; khả năng map đến pod và visibility trước/sau NAT khác CNI flow logs.
-- **Service mesh telemetry** phản ánh proxy/service traffic được mesh xử lý, không thay CNI policy verdict.
+- **Cilium / Hubble** emits eBPF datapath flows with identities and policy verdicts; L7 visibility depends on proxy/policy config and feature support.
+- **Calico** provides flow/policy logs in supported editions/components/configs; do not assume every Calico install enables full flow logging out of the box.
+- **Cloud VPC flow logs** sit at cloud NIC/subnet layers, differing from CNI logs in Pod mapping and pre-/post-NAT visibility.
+- **Service mesh telemetry** covers mesh-routed proxy traffic, never replacing CNI policy verdicts.
 
-**Chọn datasource theo điều thực sự cần xác minh**, không dựa vào tên sản phẩm. Kiểm tra documentation của phiên bản và quyền thu thập trước khi bật ghi toàn cluster.
+**Pick telemetry sources based on what needs proving**, not product buzzwords. Verify version docs and collection permissions before enabling cluster-wide logging.
 
-## 8. Quan sát bằng eBPF và điểm gắn kernel
+## 8. Observing via eBPF and Kernel Attachment Points
 
-### 8.1. eBPF giúp gì?
+### 8.1. What Does eBPF Enable?
 
-**eBPF (extended Berkeley Packet Filter)** cho phép chạy chương trình được kiểm tra/giới hạn theo cơ chế kernel ở những hook nhất định. Công cụ observability có thể dùng eBPF để thu thập **network events, socket metadata, drops, DNS flows hoặc policy verdicts** với ngữ cảnh process/cgroup/pod tùy thiết kế.
+**eBPF (extended Berkeley Packet Filter)** runs kernel-verified programs on targeted hooks. Observability tools leverage eBPF to collect **network events, socket metadata, drops, DNS flows, and policy verdicts** enriched with process, cgroup, and Pod context.
 
-**eBPF không phải một công cụ duy nhất**. Hai sản phẩm “đều dùng eBPF” có thể quan sát hoàn toàn khác: một sản phẩm gắn ở socket/cgroup, sản phẩm khác ở tc/XDP, sản phẩm thứ ba dùng kprobes hoặc tracepoints.
+**"eBPF" is not one uniform tool.** Two eBPF tools can behave very differently: one attaches at socket/cgroup hooks, another at `tc`/XDP, and another on kprobes or tracepoints.
 
-### 8.2. Những hook thường được nhắc đến
+### 8.2. Common Kernel Hooks
 
-| Hook/điểm gắn | Dữ liệu thường có thể nhìn | Điểm mù/cảnh báo |
+| Hook / Point | Typical Visibility | Blind Spots / Caveats |
 | --- | --- | --- |
-| **XDP** (rất sớm trong ingress driver path) | Packet metadata, early drop, L3/L4 | Trước một số bước xử lý, không tự có Pod identity hoặc payload sau TLS |
-| **tc ingress/egress** | Packet headers, interface, policy/routing context | Thứ tự so với NAT/overlay thay đổi theo datapath |
-| **cgroup socket hooks** | Connect/bind/sendmsg context theo process/cgroup | Không thay quan sát mọi packet trên wire |
-| **tracepoints/kprobes** | Kernel events, drops, sockets/conntrack tùy chương trình | Có rủi ro compatibility/version và overhead |
-| **Userspace proxy instrumentation** | HTTP/gRPC method, route, response, mTLS identity | Chỉ traffic đi qua proxy, có thể sampling |
+| **XDP** (early driver RX path) | Packet headers, early drops, L3/L4 | Runs before stack context; lacks native Pod ID or TLS plaintext |
+| **`tc` ingress / egress** | Packet headers, interface, policy/routing state | Ordering relative to NAT/overlay varies by datapath |
+| **cgroup socket hooks** | `connect`/`bind`/`sendmsg` by process/cgroup | Does not mirror every wire packet |
+| **tracepoints / kprobes** | Kernel events, drop reasons, socket/`conntrack` hooks | Kernel version dependencies and CPU overhead |
+| **Userspace proxy instrumentation** | HTTP/gRPC methods, routes, statuses, mTLS identities | Sees only proxied traffic; often sampled |
 
-### 8.3. eBPF có đọc được HTTPS không?
+### 8.3. Can eBPF Read HTTPS?
 
-Thông thường, một hook mạng ở kernel nhìn traffic **đang được truyền dưới dạng TLS ciphertext**, không tự có HTTP URL/body plaintext. Một số giải pháp quan sát L7 ở process/library hoặc proxy layer có thể nhìn được dữ liệu **trước khi mã hóa hoặc sau giải mã** trong phạm vi quyền và hỗ trợ riêng, nhưng điều đó không phải khả năng mặc định của mọi eBPF agent.
+Kernel network hooks normally see **TLS ciphertext**, not plaintext HTTP URLs or JSON bodies. Certain L7 observability approaches hook userspace TLS libraries or proxies **before encryption / after decryption** within strict permissions and runtime support, yet this is never automatic across every eBPF agent.
 
-Khi thiết kế security telemetry:
+When designing telemetry:
 
-- Đừng ghi “eBPF giám sát toàn bộ payload HTTPS” nếu không xác minh điểm instrumentation.
-- Tách **TLS handshake/connection metadata** khỏi **nội dung HTTP**.
-- Xác định nơi traffic thực sự được terminate/decrypt.
-- Tuân thủ privacy, data minimization và quyền kiểm soát instrumentation.
+- Never claim "eBPF inspects all HTTPS payloads" without verifying exact TLS instrumentation.
+- Separate **TLS handshake/connection metadata** from **decrypted HTTP contents**.
+- Map precisely where TLS terminates or is hooked.
+- Enforce privacy, data minimization, and instrumentation access governance.
 
-### 8.4. Event drops và overhead
+### 8.4. Event Drops and Overhead
 
-eBPF event collectors thường sử dụng buffers và userspace agents để xuất dữ liệu. Với lưu lượng cao, có thể có:
+eBPF exporters move data via kernel ring/perf buffers to userspace agents. Under load, expect:
 
-- Ring/perf buffer overflow hoặc event loss.
-- Sampling rate làm bỏ qua một phần flows.
-- CPU/memory overhead ở node hoặc collector.
-- Cardinality cao theo pod/IP/port/labels.
-- Phiên bản kernel/agent thiếu feature.
-- Collector bị mất kết nối tới backend log.
+- Ring/perf buffer overflows dropping events.
+- Intentional sampling skipping a fraction of flows.
+- Node/collector CPU and memory overhead.
+- High cardinality across Pods, IPs, ports, and labels.
+- Missing features on older kernels or agent builds.
+- Collector disconnects dropping shipments to log backends.
 
-**Không có event không có nghĩa không có traffic.** Luôn giám sát **sensor health, buffer drops, agent restarts và pipeline delivery latency**.
+**Zero events never proves zero traffic.** Monitor **sensor health, buffer drops, agent restarts, and pipeline delivery lag**.
 
-## 9. DNS telemetry và egress visibility
+## 9. DNS Telemetry and Egress Visibility
 
-### 9.1. DNS là nguồn tín hiệu gì?
+### 9.1. What Do DNS Signals Show?
 
-DNS query/response logs có thể chỉ ra workload đang hỏi tên miền nào, trả kết quả nào, tần suất, lỗi NXDOMAIN/SERVFAIL và thời gian phân giải. Điều này hữu ích để:
+DNS query/response logs reveal queried domains, RCODEs (NXDOMAIN/SERVFAIL), answers, frequencies, and lookup latency. They help:
 
-- Phát hiện ứng dụng dùng resolver sai hoặc bị lỗi cấu hình DNS.
-- Phân tích egress đến tên miền mới hoặc không thuộc policy.
-- Tương quan kết nối IP với tên miền đã được workload phân giải.
-- Nhận diện dấu hiệu DNS exfiltration/tunneling ở mức **nghi vấn cần kiểm tra**, không kết luận từ một chuỗi tên miền lạ.
+- Spot apps hitting unapproved resolvers or misconfigured DNS.
+- Track egress to unfamiliar or out-of-policy domains.
+- Correlate outbound IP connections with prior hostname lookups.
+- Flag potential DNS exfiltration/tunneling for **investigation** without convicting on one odd domain string alone.
 
-### 9.2. CoreDNS, NodeLocal DNSCache và cache trong ứng dụng
+### 9.2. CoreDNS, NodeLocal DNSCache, and App Caches
 
-Trong Kubernetes, DNS có thể được phục vụ bởi **CoreDNS** hoặc cơ chế resolver tương đương; **NodeLocal DNSCache** có thể giảm độ trễ và chuyển hướng DNS path trên node. Ứng dụng cũng có thể cache tên, hardcode IP, dùng IP endpoint trực tiếp hoặc gọi resolver ngoài cluster.
+Kubernetes DNS commonly uses **CoreDNS** (or equivalent), optionally accelerated by **NodeLocal DNSCache**. Apps also cache results, hardcode IPs, connect directly by IP, or query external resolvers. Therefore:
 
-Vì vậy:
+- One CoreDNS query does not map 1:1 to one HTTP call.
+- A new TCP socket may reuse cached DNS without emitting a query.
+- Un-enriched node/cache logs may hide which Pod triggered a lookup.
+- Responses contain multiple A/AAAA records with varying TTLs.
+- CDNs and dynamic IPs rotate frequently; never treat a resolved IP as a permanent workload identity.
 
-- Một DNS query tới CoreDNS không luôn tương ứng một HTTP request.
-- Một kết nối TCP mới không nhất thiết tạo DNS query mới.
-- DNS query có thể gắn với node/cache hơn là pod nếu log thiếu source context.
-- DNS response có thể chứa nhiều A/AAAA records và TTL khác nhau.
-- Một tên miền có thể trỏ tới nhiều địa chỉ hoặc dùng CDN; không coi IP sau đó là danh tính ứng dụng cố định.
+### 9.3. DoH/DoT, Encrypted DNS, and Missing Queries
 
-### 9.3. DoH/DoT, encrypted DNS và những trường hợp không thấy query
+If a workload uses **DNS over HTTPS (DoH)**, **DNS over TLS (DoT)**, an embedded resolver, or a sidecar DNS proxy, CoreDNS query logs stay **completely blind**. Hardcoded direct IPs likewise emit zero DNS events.
 
-Nếu workload dùng **DNS over HTTPS (DoH)**, **DNS over TLS (DoT)**, một resolver riêng hoặc DNS proxy ở sidecar, DNS logs truyền thống của CoreDNS có thể **không nhìn thấy** truy vấn. Traffic tới IP trực tiếp cũng không đi qua DNS.
+Never assert "zero DNS logs means zero Internet egress." Correlate **egress flow/NAT logs, runtime config, and DNS controls**.
 
-Đừng kết luận “không có DNS event là ứng dụng không truy cập Internet”. Cần đối chiếu **egress flow/NAT logs, runtime configuration và DNS controls**.
+### 9.4. Egress via NAT / Gateways
 
-### 9.4. Egress qua NAT/gateway
-
-Một egress gateway có thể ghi:
+An egress gateway may record:
 
 ~~~text
 Observed at cluster egress:
@@ -530,94 +528,94 @@ Observed at cluster egress:
   time: 09:10 UTC
 ~~~
 
-NAT gateway flow chỉ cho biết địa chỉ/ports tại điểm đo; để quy kết tới một pod cần **source Pod UID mapping theo thời điểm**, connection tuple/port mapping và các proxy hops trung gian.
+NAT gateway records show addresses/ports at the edge; attributing to one Pod requires **time-bound Pod UID mappings**, 5-tuple/port NAT bindings, and intermediate proxy hops.
 
-### 9.5. DNS allowlist và FQDN-based egress policy
+### 9.5. DNS Allowlists and FQDN-Based Egress Policies
 
-Một số CNI/proxy cho phép policy dựa trên DNS/FQDN, nhưng phải hiểu:
+CNIs/proxies offering FQDN egress rules require verifying:
 
-- Kết nối IP có thực sự được ràng buộc với DNS answer đã được tin không?
-- Cách cache và TTL hoạt động, khi record thay đổi hoặc có nhiều answers.
-- IPv6 addresses và traffic không dùng DNS.
-- Workload có được phép dùng resolver tùy ý?
-- FQDN policy có được áp trên tất cả egress paths hay bị bỏ qua qua hostNetwork/privileged paths?
+- Are IP connections strictly constrained to trusted DNS answers?
+- How do caches, TTLs, changing records, and multi-IP answers behave?
+- Are IPv6 lookups and direct-IP traffic covered?
+- Can workloads query unauthorized resolvers?
+- Do `hostNetwork` or privileged Pods bypass FQDN proxies?
 
-**FQDN allowlist không tự là xác thực danh tính server.** HTTPS vẫn cần TLS hostname/certificate verification, và client phải kiểm tra đúng quyền truy cập dịch vụ.
+**An FQDN allowlist never authenticates servers.** HTTPS still needs TLS certificate/hostname verification, and APIs still require authorization.
 
-## 10. Service mesh, sidecar và ambient networking
+## 10. Service Mesh, Sidecars, and Ambient Networking
 
-### 10.1. Mesh thay đổi đường đi quan sát như thế nào?
+### 10.1. How Meshes Alter Observation Paths
 
-Một service mesh có thể chèn **proxy sidecar**, **node-level/ambient proxy** hoặc cơ chế tương đương để cung cấp mTLS, routing, retries, traffic policy và telemetry. Thay vì ứng dụng gọi trực tiếp pod đích, đường truyền có thể:
+Service meshes inject **sidecar proxies**, **node-level ambient proxies**, or similar components for mTLS, routing, retries, policy, and telemetry. Traffic shifts from direct Pod-to-Pod paths to:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as App trong Pod A
-    participant PA as Mesh proxy nguồn
-    participant PB as Mesh proxy đích
-    participant B as App trong Pod B
-    A->>PA: Request tới service
-    Note over PA: Ghi identity, route, timing nếu được cấu hình
-    PA->>PB: Kênh mTLS / datapath mesh
-    Note over PB: Xác minh peer và policy nếu được áp
-    PB->>B: Chuyển request nội bộ
+    participant A as App in Pod A
+    participant PA as Source mesh proxy
+    participant PB as Destination mesh proxy
+    participant B as App in Pod B
+    A->>PA: Service request
+    Note over PA: Logs identity, route, timing if configured
+    PA->>PB: mTLS channel / mesh datapath
+    Note over PB: Verifies peer and enforces policy
+    PB->>B: Local forward
     B-->>PB: Response
-    PB-->>PA: Response qua mesh
-    PA-->>A: Trả response
+    PB-->>PA: Response via mesh
+    PA-->>A: Deliver response
 ~~~
 
-Sơ đồ mô tả một **logical proxy-to-proxy path**; ambient mesh, waypoint/L7 proxies và những mode khác có cách triển khai riêng. Không mặc định mọi hop trong mesh đều có L7 access log, hoặc tất cả traffic chạy qua sidecar.
+This shows a **logical proxy-to-proxy flow**; ambient meshes, L7 waypoints, and proxy modes implement hops differently. Never assume every mesh hop emits L7 access logs or intercepts 100% of traffic.
 
-### 10.2. Network identity và application identity
+### 10.2. Workload Network Identity vs. End-User App Identity
 
-**mTLS workload identity** có thể gắn với service account, namespace, SPIFFE identity hoặc loại principal khác tùy hệ thống. Nó chứng minh **đầu cuối kết nối** khi chain và certificate policy được xác thực; không tự chứng minh user cuối cùng trong HTTP request đã được ủy quyền.
+**mTLS workload identity** binds to service accounts, namespaces, SPIFFE IDs, or certificates. When chains/policies pass verification, mTLS proves **service-to-service peer identity**—not that the end user inside the HTTP request is authorized.
 
-Khi một API nhận request từ service frontend:
+For an API receiving traffic from a frontend:
 
-- Mesh có thể biết **frontend workload identity**.
-- API có thể biết **end-user identity** qua JWT/session đã xác thực.
-- CNI có thể ghi **pod IP/network security identity**.
-- Kubernetes audit có thể biết **ai cập nhật Deployment**.
+- The mesh knows the **frontend workload identity**.
+- The API verifies **end-user identity** via JWT/session.
+- The CNI logs **Pod IP / network security identity**.
+- Kubernetes audit logs **who updated the Deployment**.
 
-Các identity này **không được trộn lẫn**. Ví dụ một request qua frontend workload hợp lệ vẫn có thể là user chưa được phép đọc dữ liệu của tenant khác.
+**Keep these identities distinct.** A valid request from an authentic frontend workload can still carry an unauthorized user trying to access another tenant's records.
 
-### 10.3. Sidecar có thể làm sai cách đếm flow
+### 10.3. Sidecars Can Double-Count Flows
 
-Nếu app → local proxy → remote proxy → app được ghi ở nhiều hook, một logical API call có thể tạo **nhiều flow records**. Không cộng mọi byte ở mỗi hook rồi coi là byte dữ liệu nghiệp vụ duy nhất; có thể đếm hai lần hoặc nhiều lần.
+Tracing `app → local proxy → remote proxy → app` across multiple hooks produces **multiple flow records** for one logical API call. Never sum bytes across hooks blindly as unique business traffic—that double- or triple-counts volume.
 
-Đặt trường **observation_point, traffic_direction, transport tuple và trace/span correlation** để phân biệt:
+Record **`observation_point`, `traffic_direction`, transport 5-tuple, and trace/span correlation** to separate:
 
 1. App → local sidecar.
-2. Sidecar → remote workload/proxy.
+2. Sidecar → remote proxy/workload.
 3. Remote sidecar → app.
 
-Trong chế độ TLS, các gói từ proxy tới proxy còn có handshake, retries và framing overhead; bytes trên wire không nhất thiết bằng kích thước HTTP payload.
+With TLS between proxies, wire bytes also include handshakes, retries, and framing overhead beyond raw HTTP payload size.
 
-### 10.4. Điểm mù của mesh
+### 10.4. Mesh Blind Spots
 
-- Pods chưa được enroll vào mesh.
-- Traffic đi qua **hostNetwork**, node agents hoặc egress paths ngoài interception.
-- Lưu lượng một số giao thức/ports được loại khỏi mesh policy.
-- Loopback trong pod hoặc giao tiếp local không qua proxy.
-- L7 telemetry bị tắt/sampling để giảm chi phí.
-- Proxy chỉ có L4 mTLS identity nhưng không được cấu hình L7 interception/waypoint phù hợp.
+- Un-enrolled Pods/namespaces.
+- **`hostNetwork`**, node agents, and non-intercepted egress paths.
+- Protocols or ports exempted from mesh redirection.
+- Intra-Pod loopback or proxy-bypassing local traffic.
+- Disabled or heavily sampled L7 telemetry.
+- L4 mTLS tunnels lacking L7 waypoint/proxy inspection.
 
-Không viết một policy “mTLS bắt buộc cho mọi dịch vụ” chỉ dựa trên việc namespace có label mesh injection. Cần **kiểm thử enforcement và traffic path thực**.
+Never declare "strict mTLS enforced everywhere" solely because a namespace bears an injection label. **Verify live interception and bypass paths.**
 
-## 11. Ingress/egress và bối cảnh cloud
+## 11. Ingress/Egress and Cloud Context
 
-### 11.1. Ingress logs cho điều gì?
+### 11.1. What Do Ingress Logs Provide?
 
-Khi request đi qua cloud LB, API gateway, ingress controller hoặc reverse proxy, có thể ghi:
+Cloud LBs, API gateways, ingress controllers, and reverse proxies capture:
 
-- Request host, route/method, status, bytes, latency và request ID.
-- TLS termination point, protocol, client certificate identity nếu có mTLS.
-- WAF/rate-limit actions, backend pool/service và target errors.
-- Source IP đã được chuẩn hóa qua **trusted proxy chain**.
+- Request host, path/method, status, bytes, latency, and request ID.
+- TLS termination details, cipher/version, and client cert identity (if mTLS).
+- WAF/rate-limit verdicts, upstream pools, and target errors.
+- Client IP derived cleanly via a **trusted proxy chain**.
 
-**X-Forwarded-For, Forwarded và PROXY protocol** chỉ đáng tin khi các hops được cấu hình/giới hạn kết nối hợp lệ. Dùng raw XFF từ Internet làm khóa rate limit có thể dẫn tới né giới hạn, sai nguồn log hoặc chặn oan người dùng chung NAT.
+Headers like **`X-Forwarded-For`, `Forwarded`, and `PROXY` protocol** are trustworthy only across controlled hops. Keying rate limits on raw client-spoofable `XFF` enables bypasses, log poisoning, and collateral blocks against shared NAT users.
 
-### 11.2. CNI, ingress controller và app đều cần tương quan
+### 11.2. Correlating CNI, Ingress Controller, and Application Telemetry
 
 ~~~text
 One user request:
@@ -634,55 +632,55 @@ One user request:
     trace_id=t-200, operation=POST:/checkout, status=success
 ~~~
 
-Các IDs là ví dụ; hệ thống thật có thể phải cấu hình propagation. Một flow CNI thường **không có HTTP request ID**, nên tương quan cần **time window + source/destination pod + tuples + tracing metadata tại L7**. Không tạo quan hệ “một flow = một HTTP request” khi HTTP keep-alive hoặc HTTP/2 multiplexing dùng chung kết nối.
+IDs are illustrative; real platforms require explicit trace-header propagation. CNI flows usually **lack HTTP request IDs**, requiring correlation by **time window + source/dest Pod + 5-tuples + L7 trace metadata**. Never assume "one flow = one HTTP request" under HTTP keep-alive or HTTP/2 multiplexing.
 
-### 11.3. Egress policies và cloud NAT
+### 11.3. Egress Policies and Cloud NAT
 
-Một pod kết nối tới một HTTPS API bên ngoài có thể qua:
+A Pod calling an external HTTPS API may traverse:
 
 ~~~text
 Pod IP → CNI routing → Node SNAT → Cloud NAT/egress gateway
        → Cloud firewall → Internet
 ~~~
 
-Tùy cloud/CNI, một số bước được bỏ qua hoặc thay bằng private endpoints/proxy. Để truy vết:
+Steps vary with private endpoints or proxies. Accurate attribution requires:
 
-1. Xác định traffic **thực sự đi qua egress gateway nào**.
-2. Tìm NAT mappings gắn với thời điểm và TCP/UDP ports.
-3. Kiểm tra DNS name đã được resolver tin cậy cung cấp (nếu có).
-4. Liên kết source tới Pod UID/service/workload.
-5. Đối chiếu policy egress và firewall decisions.
+1. Determining **which egress gateway/path traffic actually took**.
+2. Retrieving time-aligned NAT port/address mappings.
+3. Checking trusted DNS resolver records (if available).
+4. Resolving source back to Pod UID / workload / service.
+5. Checking egress policies and cloud firewall verdicts.
 
-Nếu chỉ biết public egress IP, **không thể kết luận** chính xác pod nào phát sinh yêu cầu khi hàng trăm pods dùng chung gateway.
+Knowing only one shared public egress IP **never identifies the exact Pod** when hundreds of Pods share that NAT gateway.
 
-### 11.4. Kubernetes NetworkPolicy không thay cloud SG/NSG
+### 11.4. Kubernetes NetworkPolicy Does Not Replace Cloud SGs/NSGs
 
-| Lớp | Bảo vệ điển hình | Không thay thế |
+| Layer | Typical Protection | Does Not Replace |
 | --- | --- | --- |
-| **Cloud firewall/SG/NSG** | Node/VM/network interface ingress/egress, subnet/route boundaries | Pod identity và application authorization |
-| **CNI NetworkPolicy** | Pod-to-pod ingress/egress theo selectors và peer/port semantics | Cloud public LB, host firewall, DNS/web auth |
-| **Service mesh** | Workload mTLS và có thể L7 authorization | Cloud SG/NACL hoặc mọi lưu lượng không qua mesh |
-| **Ingress WAF** | L7 request protection trên traffic đi qua nó | East–west traffic và direct origin bypass |
-| **App authorization** | User/tenant/resource operations | Routing, network segmentation và volumetric DDoS |
+| **Cloud firewall / SG / NSG** | Node/VM/NIC ingress/egress, subnet/route boundaries | Pod identity and app authorization |
+| **CNI NetworkPolicy** | Pod-to-Pod ingress/egress by selectors and peer/port rules | Public cloud LBs, host firewalls, DNS/web auth |
+| **Service mesh** | Workload mTLS and optional L7 authorization | Cloud SGs/NACLs or non-meshed flows |
+| **Ingress WAF** | L7 request inspection on proxied ingress | East–west flows or direct-to-origin bypass |
+| **App authorization** | User/tenant/resource operations | Network segmentation, routing, volumetric DDoS |
 
-Một thiết kế phòng vệ đầy đủ phải **kiểm tra cùng một request qua các lớp tương ứng**, không xem “policy tồn tại” là bằng chứng chắc chắn traffic bị chặn.
+Sound security **verifies enforcement across all relevant layers**, rather than trusting YAML existence as proof.
 
-## 12. Quan sát traffic được mã hóa
+## 12. Observing Encrypted Traffic
 
-### 12.1. TLS làm thay đổi điều gì?
+### 12.1. What Changes with TLS?
 
-Với HTTPS/mTLS, network sensors có thể nhìn:
+Over HTTPS/mTLS, passive network sensors observe:
 
-- Source/destination IP/port/protocol và packet counts.
-- Một số thông tin handshake và connection metadata theo protocol/version.
-- Packet lengths, direction, timing, retransmissions.
-- Có thể có SNI trong một số TLS modes, nhưng **không mặc định** SNI luôn hiện rõ nếu ECH hoặc các biến thể privacy được dùng.
+- Source/destination IPs, ports, protocols, and packet counts.
+- Unencrypted handshake metadata per TLS version.
+- Packet sizes, directionality, timing, and retransmissions.
+- SNI in select TLS modes—**never rely on SNI always being visible** as ECH and privacy extensions evolve.
 
-Sensors **không tự thấy** HTTP method, URL, status, JSON body hoặc dữ liệu ứng dụng đã mã hóa. Nếu cần L7 visibility hợp lệ, thu thập tại **TLS termination point, application instrumented span hoặc proxy có quyền quan sát**.
+Sensors **cannot read** encrypted HTTP methods, URLs, status codes, JSON bodies, or payloads. Obtain authorized L7 visibility at **TLS termination points, app instrumentation, or authorized proxies**.
 
-### 12.2. Service mesh mTLS và endpoint telemetry
+### 12.2. Service Mesh mTLS and Endpoint Telemetry
 
-Mesh có thể biết workload identities/peer authorization dù node capture thấy TLS ciphertext. Trong khi đó app có thể log route/status sau khi proxy giải mã. Để diễn giải đúng, gắn:
+Meshes track workload identities and authZ verdicts even when node captures show pure TLS ciphertext, while apps log L7 routes/statuses behind proxies. Correlate:
 
 ~~~text
 network observed:   Pod A -> Pod B TCP/15008, encrypted
@@ -690,69 +688,69 @@ mesh observed:      principal=shop/checkout -> shop/catalog
 application traced: GET /items, response HTTP 200
 ~~~
 
-Port **15008** chỉ là ví dụ thường được nhắc tới trong một số mesh modes, **không phải cổng chuẩn chung cho mọi mesh**. Cần xem cấu hình thật; không áp firewall theo số này khi chưa biết datapath và sản phẩm.
+Port **15008** is merely an example seen in certain mesh modes, **never a universal port across meshes**. Verify your product's actual datapath before writing firewall rules around port numbers.
 
-### 12.3. TLS inspection có rủi ro riêng
+### 12.3. TLS Inspection Carries Risk
 
-Không bật **giải mã và lưu toàn bộ HTTP payload** chỉ vì muốn tăng visibility: điều đó có thể thu thập mật khẩu, cookie, thông tin khách hàng và bí mật ứng dụng. Nếu có nhu cầu đặc biệt được phê duyệt, phải xác định:
+Never turn on **full-payload HTTP decryption and archival** blindly for visibility: it captures passwords, session cookies, customer PII, and secrets. Whenever an approved business case requires TLS inspection, govern:
 
-- Mục đích và phạm vi thu thập.
-- Điểm termination được quản trị, quyền truy cập keys/telemetry.
-- Không lưu tokens/credentials/raw payload ngoài nhu cầu.
-- Thời hạn giữ, kiểm soát truy cập, audit và chính sách pháp lý.
-- Cách loại bỏ dữ liệu nhạy cảm trước khi đưa vào pipeline.
+- Explicit scope and collection purpose.
+- Hardened TLS termination endpoints and key/telemetry access control.
+- Zero retention of raw tokens, credentials, and unnecessary payloads.
+- Retention caps, access audits, and legal compliance.
+- Pre-ingestion scrubbing of sensitive fields.
 
-**Flow metadata + các application security events đã chọn** thường hữu ích hơn việc sao chép toàn bộ dữ liệu người dùng vào một hệ thống tập trung.
+**Flow metadata + targeted app security events** usually outperform dumping raw decrypted user traffic centrally.
 
-## 13. Metrics kỹ thuật và health của mạng container
+## 13. Technical Metrics and Container Network Health
 
-### 13.1. Những loại số liệu có ý nghĩa
+### 13.1. High-Value Metrics
 
-| Metric | Phản ánh | Khi bất thường, cần xét |
+| Metric | Reflects | When Anomalous, Inspect |
 | --- | --- | --- |
-| **Flows/s và bytes/s theo workload** | Lượng giao tiếp/volume | Deploy, batch jobs, loop, abuse hoặc retry |
-| **Policy drops theo namespace/source/dest** | Những kết nối bị network policy chặn | Rule thay, policy mới, sai labels hoặc traffic lạ |
-| **TCP SYN/handshake failures** | Khó kết nối transport | Pod chưa listen, firewall, routing, conntrack |
-| **TCP retransmits/RTT** | Chất lượng truyền tải | Packet loss, MTU, queueing hoặc congestion |
-| **Conntrack usage/evictions/drops** | Áp lực connection tracking | NAT/flow churn, limit thấp, burst traffic |
-| **DNS latency/NXDOMAIN/SERVFAIL** | Sức khỏe phân giải tên | CoreDNS, NodeLocal cache, upstream resolvers |
-| **HTTP/gRPC p95/p99 latency** | Trải nghiệm request được instrument | Ứng dụng, mesh proxy, DB, timeout |
-| **Ingress/egress total bytes** | Tài nguyên network | NAT costs, exfil hypothesis, backup jobs |
-| **Mesh authn/authz denials** | Kiểm soát danh tính/service policy | Cert rotation, policy drift, service migration |
-| **Packet/flow export drops** | Mất coverage quan sát | Collector overload, ring buffer, sampling |
-| **Interface errors/drops** | Sức khỏe network node/interface | NIC, veth, CNI, kernel/offload |
-| **NetworkPolicy coverage** | Tỷ lệ workloads có kiểm soát | Shadow workloads, namespaces mới, CNI support |
+| **Flows/s & bytes/s per workload** | Communication volume | Deployments, batch jobs, retry loops, abuse |
+| **Policy drops by namespace/src/dst** | Blocked connection attempts | Rule changes, new policy, label mismatch, rogue flows |
+| **TCP SYN / handshake failures** | Transport setup failures | Dead listeners, firewalls, routing, `conntrack` |
+| **TCP retransmits / RTT** | Transport quality | Packet loss, MTU, queuing, congestion |
+| **`conntrack` usage / evictions / drops** | Connection-table pressure | NAT/flow churn, low limits, traffic bursts |
+| **DNS latency / NXDOMAIN / SERVFAIL** | Name resolution health | CoreDNS, NodeLocal cache, upstream resolvers |
+| **HTTP/gRPC p95/p99 latency** | End-to-end instrumented experience | App CPU, mesh proxy, DB, timeouts |
+| **Total ingress/egress bytes** | Bandwidth & cost profile | NAT spend, exfiltration hypotheses, backup runs |
+| **Mesh AuthN/AuthZ denials** | Identity/service policy checks | Cert rotations, policy drift, migrations |
+| **Packet/flow export drops** | Telemetry coverage loss | Collector overload, buffer exhaustion, sampling |
+| **Interface errors / drops** | Node NIC/interface health | NICs, `veth`, CNI, kernel/offload issues |
+| **NetworkPolicy coverage** | Share of governed workloads | Shadow apps, new namespaces, CNI support gaps |
 
-**Không nên dùng request latency làm đại diện duy nhất cho network latency.** HTTP p99 còn chứa thời gian ứng dụng xử lý và DB; RTT từ socket có thể bình thường khi backend CPU đã quá tải.
+**Never treat HTTP request latency as a pure proxy for network RTT.** HTTP p99 includes app code and database time; socket RTT can stay flat while backend CPU chokes.
 
-### 13.2. “Tăng throughput” không chứng minh network khỏe
+### 13.2. "Higher Throughput" Does Not Mean a Healthy Network
 
-Khi một pod gửi rất nhiều dữ liệu, throughput có thể tăng nhưng đồng thời **packet drops, retransmissions và queue delay** cũng tăng. Ngược lại traffic rất ít có thể là triệu chứng app không thể tạo kết nối chứ không phải dịch vụ ít người dùng.
+A Pod blasting traffic pushes throughput up alongside **packet drops, retransmissions, and queuing delays**. Conversely, low volume may indicate failed connections rather than light user demand.
 
-Nên có dashboard đồng thời cho **traffic volume, error/drop ratio, latency, target availability và network policy decisions**.
+Combine **volume, error/drop ratios, latency, target readiness, and policy verdicts** on shared dashboards.
 
-### 13.3. Metric cardinality và retention
+### 13.3. Metric Cardinality and Retention
 
-Một cluster nhiều pod có thể sinh hàng triệu tổ hợp:
+Large clusters explode metric combinations:
 
 ~~~text
 cluster × namespace × pod × destination IP × port × verdict × label
 ~~~
 
-Nếu dùng toàn bộ tổ hợp làm **metric labels**, hệ thống time-series có thể tăng chi phí/CPU/storage đột ngột. Chỉ nên dùng labels có cardinality phù hợp (cluster, namespace, workload, policy, verdict); dữ liệu chi tiết theo IP/Pod UID nên đưa vào **event logs có retention/chiến lược tìm kiếm** phù hợp.
+Putting unbounded dimensions into **time-series labels** spikes CPU, memory, and storage costs. Keep metric labels low-cardinality (cluster, namespace, workload, policy, verdict); ship high-cardinality Pod UID / IP details to **event logs** with governed retention and indexing.
 
-### 13.4. Phân biệt signal với ground truth
+### 13.4. Separating Signals from Ground Truth
 
-Metric “policy_drops tăng 300%” có thể do:
+A "300% spike in `policy_drops`" could mean:
 
-- Policy vừa được triển khai và đang **chặn traffic không cần thiết** đúng mục đích.
-- App mới bắt đầu gọi nhầm service/port.
-- Client retry loop sau network outage.
-- Runtime bug hoặc sự kiện tấn công.
+- A newly deployed policy is **working as designed** to drop unneeded noise.
+- A newly deployed app calls the wrong service/port.
+- A client entered a retry storm following an outage.
+- A runtime bug or active probing is occurring.
 
-Nên gắn thông tin **deploy/change window, owner, baseline, policy revision** và xem sample events trước khi kết luận.
+Overlay **deploy/change windows, owners, baselines, and policy revisions**, and inspect sample logs before escalating.
 
-## 14. Thiết kế pipeline observability cho container network
+## 14. Designing a Container Network Observability Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -770,97 +768,97 @@ flowchart TD
     FEED -. "Rule tuning" .-> DET
 ~~~
 
-### 14.1. Thu thập theo điểm đặt hợp lý
+### 14.1. Placing Collectors Wisely
 
-Một số tác vụ cần **node-level DaemonSet** để thu thập flows từ tất cả pods/node. Một số khác dùng **sidecar/mesh proxy telemetry**, **cloud-native flow logs** hoặc **Kubernetes API watches**. Không cài mọi agent ở chế độ privileged chỉ vì “để giám sát tốt hơn”.
+Some collection needs **node-level DaemonSets** to watch Pod flows; others leverage **sidecar/mesh telemetry**, **cloud VPC flow logs**, or **Kubernetes API watches**. Never grant `privileged` to every agent carelessly "for better visibility."
 
-Cần review:
+Review carefully:
 
-- Node agent cần quyền gì (CAP_BPF/CAP_NET_ADMIN/CAP_NET_RAW, host PID/network, BPF filesystem, kernel access)?
-- RBAC nào cần để xem Pods, Nodes, EndpointSlices, NetworkPolicies và Events?
-- Telemetry được gửi đi qua TLS, xác thực và network policy nào?
-- Khi agent lỗi có ảnh hưởng data plane/CNI policy không?
-- Có thể sampling/filter trước khi xuất để giảm tải và dữ liệu nhạy cảm không?
+- Exact node agent privileges needed (`CAP_BPF`/`CAP_NET_ADMIN`/`CAP_NET_RAW`, host PID/network, `/sys/fs/bpf`, kernel interfaces).
+- Least-privilege RBAC for reading Pods, Nodes, EndpointSlices, NetworkPolicies, and Events.
+- mTLS/auth and egress policies protecting telemetry export.
+- Failure isolation so crashing agents never disrupt the dataplane/CNI.
+- Edge filtering/sampling to shed load and strip sensitive data early.
 
-Một số platform **đã tích hợp flow exporter**, do đó cài agent thứ hai có thể làm lặp event hoặc tăng chi phí vô ích.
+Many platforms **already bundle flow exporters**; adding a second redundant agent duplicates events and wastes node resources.
 
-### 14.2. Chuẩn hóa một flow record
+### 14.2. Standardizing Flow Records
 
-Các trường tối thiểu thường có:
+Minimum recommended schema fields:
 
-- **event_time, ingest_time**, sensor/collector ID và clock provenance.
-- **cluster, node, namespace, pod UID, workload owner** nếu có bằng chứng.
-- **source/destination network tuple**, transport protocol, direction.
-- **verdict/action**, policy ID/revision nếu nguồn hỗ trợ.
-- **bytes, packets, latency/duration** và định nghĩa đơn vị/aggregation.
-- **observation point**, NAT/encapsulation context và khả năng sampling.
-- **sensor version, collection status, parse errors**.
+- **`event_time`, `ingest_time`**, sensor/collector ID, and clock source.
+- **`cluster`, `node`, `namespace`, Pod UID, workload owner** where evidenced.
+- **Source/destination network 5-tuple**, transport protocol, direction.
+- **Verdict/action**, policy ID/revision where supported.
+- **Bytes, packets, duration/latency** with clear units and aggregation notes.
+- **Observation hook**, NAT/encapsulation context, and sampling rate.
+- **Sensor version, collection status, parse errors**.
 
-Trường nào không đo được thì ghi **unknown/not_collected**. Không biến sự thiếu vắng **pod UID** thành giá trị Pod UID suy đoán từ tên DNS hoặc IP hiện tại.
+Mark missing attributes **`unknown`/`not_collected`**. Never backfill a missing **Pod UID** by guessing from DNS names or current cluster state.
 
-### 14.3. OpenTelemetry và công cụ tập trung
+### 14.3. OpenTelemetry and Centralized Tooling
 
-**OpenTelemetry (OTel)** cung cấp các cơ chế instrumentation/export cho **metrics, logs và traces**; OTel Collector có thể gom và định tuyến telemetry theo cấu hình receiver/processor/exporter. Nhưng **OTel không tự động tạo network flow records từ kernel** chỉ vì cài Collector. Cần có nguồn như CNI/eBPF, proxy/access logs hoặc exporter tương thích.
+**OpenTelemetry (OTel)** standardizes **metrics, logs, and traces**, with the OTel Collector routing and transforming telemetry via receivers/processors/exporters. Yet **deploying an OTel Collector never magically generates kernel flow logs**—you still need CNI/eBPF exporters, proxy logs, or network sensors feeding it.
 
-Khi chuẩn hóa, tránh khai báo các trường vendor-specific là những attributes chuẩn nếu không có mapping rõ. Đặt tên schema nhất quán cho service, namespace, pod, network peer, response status và event time theo đặc tả/tổ chức đang dùng.
+Keep vendor-specific attributes mapped cleanly to documented schema conventions for services, namespaces, Pods, network peers, status codes, and timestamps.
 
-### 14.4. Sức khỏe pipeline quan trọng như detection rules
+### 14.4. Pipeline Health Matters as Much as Detection Rules
 
-Theo dõi:
+Monitor:
 
-| Pipeline indicator | Tình huống cần phát hiện |
+| Pipeline Indicator | Failure Caught |
 | --- | --- |
-| Agent/DaemonSet coverage theo node | Node mới chưa được cài sensor hoặc sensor crash |
-| Receiver/collector queue | Log bị tồn đọng |
-| Dropped event/sampling rate | Mất một phần quan sát |
-| Parse/schema errors | CNI upgrade đổi định dạng record |
-| Export errors/retries | SIEM/log backend unavailable |
-| Time-to-search latency | Incident timeline bị trễ |
-| Kubernetes watch reconnect/gaps | Mất mapping pod IP/UID theo thời gian |
-| Storage retention/partition health | Không thể truy vấn lịch sử cần thiết |
+| DaemonSet coverage across nodes | New nodes lacking sensors or crashing agents |
+| Receiver / collector queue depth | Backpressure and log backlog |
+| Dropped events / sampling rates | Partial visibility blind spots |
+| Parse / schema error spikes | CNI upgrades changing record formats |
+| Export failures / retries | Unreachable SIEM / log backend |
+| Time-to-search ingestion lag | Delayed incident timelines |
+| Kubernetes watch reconnects / gaps | Lost time-bound Pod IP-to-UID history |
+| Storage retention / partition health | Missing historical forensic windows |
 
-**Một bảng điều khiển không có alert** có thể vì hệ thống an toàn, nhưng cũng có thể do agents chết, records bị drop hoặc rule bị disable. Thực hiện **synthetic/known-good observation tests** được phê duyệt để kiểm chứng luồng dữ liệu.
+**A silent dashboard** might mean zero threats—or crashed agents, dropped ring buffers, and disabled rules. Run **authorized synthetic/known-good observation tests** to prove pipeline integrity.
 
-### 14.5. Quyền riêng tư và bảo vệ bằng chứng
+### 14.5. Privacy and Evidence Protection
 
-Flow logs có thể tiết lộ địa chỉ nội bộ, kiến trúc microservices, tên domain và thời gian hoạt động. L7 logs có thể chứa URL nhạy cảm, headers hoặc nội dung ứng dụng.
+Flow logs expose internal topology, microservices, domain names, and activity patterns; L7 logs expose URIs, headers, and payloads.
 
-Hãy:
+Controls:
 
-1. Chỉ thu thập trường thực sự phục vụ mục đích rõ ràng.
-2. **Không ghi password, JWT, API key, cookie, private key, request body nhạy cảm** vào log mặc định.
-3. Giới hạn quyền xem PCAP và logs; audit truy cập và chia sẻ.
-4. Áp retention và mã hóa phù hợp với dữ liệu, luật và chính sách tổ chức.
-5. Pseudonymize/hashing khi làm dashboard tổng hợp nếu không cần biết cá nhân.
-6. Tách log lưu bằng chứng sự cố khỏi hệ thống vận hành thông thường khi cần chain of custody.
-7. Đảm bảo collector không trở thành **đường egress tự do** ra ngoài tổ chức.
+1. Collect strictly fields justified by clear use cases.
+2. **Never log passwords, JWTs, API keys, cookies, private keys, or sensitive bodies** by default.
+3. Restrict PCAP and flow log access; audit queries and exports.
+4. Apply retention limits and encryption matching policy and regulations.
+5. Hash/pseudonymize aggregate dashboards lacking user-attribution needs.
+6. Segregate forensic incident evidence from daily ops storage for chain of custody.
+7. Ensure telemetry collectors never act as **unrestricted egress tunnels** outside the org.
 
-**Tăng observability không được biến thành một kho tập trung chứa bí mật của mọi ứng dụng.**
+**Expanding observability must never turn telemetry stores into central secret dumps.**
 
-## 15. Baseline traffic container và dựng service dependency map
+## 15. Baselining Container Traffic and Building Service Dependency Maps
 
-### 15.1. Baseline cần theo workload, không chỉ pod
+### 15.1. Baseline by Workload, Not Ephemeral Pod
 
-Pod có thể được tái tạo mỗi lần rollout, nên baseline phù hợp thường được nhóm theo **workload owner (Deployment/StatefulSet), namespace, service account, route và môi trường**. Những thuộc tính hữu ích:
+Pods churn constantly; anchor baselines to **workload owners (Deployment/StatefulSet), namespaces, service accounts, routes, and environments**:
 
-| Đặc trưng | Ví dụ baseline hợp lệ | Khi thay đổi cần xem |
+| Dimension | Valid Baseline Example | Changes Worth Investigating |
 | --- | --- | --- |
-| Workload → workload | frontend → catalog → inventory | App mới gọi payment/admin service |
-| Source/destination namespace | shop → shop-data | Shop pod bắt đầu gọi namespace kube-system |
-| Destination port/protocol | catalog → database TCP/5432 | Kết nối đến cổng SSH/RDP hoặc service lạ |
-| Egress domains/ASNs | Nền tảng thanh toán và telemetry cho phép | Gọi domain mới hoặc IP không rõ mục đích |
-| DNS query rate/NXDOMAIN | Query ổn định trong chu kỳ deploy | Rất nhiều tên ngẫu nhiên hoặc lỗi resolver |
-| Bytes/flows per workload | Đặc trưng theo job/app role | Upload bất thường, vòng lặp retry hoặc batch |
-| Policy drop rate | Gần 0 hoặc có deny đã biết | Rule drift, quét lateral, service vừa di chuyển |
-| L7 status/latency | HTTP 2xx/4xx/5xx theo API | Tăng 5xx hoặc handshake errors |
-| Connections/concurrency | Mức tải app bình thường | Conntrack exhaustion hoặc sudden burst |
-| Encryption/identity | mTLS từ workloads được phép | Traffic đi ngoài mesh hoặc cert failures |
+| Workload → workload | `frontend → catalog → inventory` | App suddenly calls payment or admin services |
+| Source/dest namespace | `shop → shop-data` | `shop` Pod suddenly contacts `kube-system` |
+| Dest port / protocol | `catalog → database TCP/5432` | Connections to SSH, RDP, or unknown ports |
+| Egress domains / ASNs | Approved payment gateway & telemetry | New unowned domains or mystery IPs |
+| DNS query rate / NXDOMAIN | Stable across deploy cadence | High-entropy bursts or resolver errors |
+| Bytes / flows per workload | Characteristic per API/job role | Unusual uploads, retry storms, unexpected batches |
+| Policy drop rate | Near zero or known blocked noise | Rule drift, lateral scans, migrated services |
+| L7 status / latency | Normal HTTP 2xx/4xx/5xx mix | Surging 5xx or TLS handshake failures |
+| Connections / concurrency | Typical app concurrency | `conntrack` exhaustion or sudden spikes |
+| Encryption / identity | mTLS from permitted peers | Un-meshed traffic or cert failures |
 
-**Không dùng một ngưỡng cố định cho mọi namespace.** Jobs import dữ liệu, service backup hoặc CronJob có thể tạo lưu lượng lớn đúng lịch; service login và control plane cần bảo vệ theo mục tiêu khác.
+**Avoid one-size thresholds across namespaces.** Scheduled backups, data imports, or CronJobs legitimately burst on schedule, whereas login services and control planes need tighter rules.
 
-### 15.2. Dựng sơ đồ quan hệ phụ thuộc
+### 15.2. Constructing Dependency Graphs
 
-Service graph có thể dựa trên các flow edges:
+Build service maps from enriched flow edges:
 
 ~~~mermaid
 flowchart LR
@@ -872,146 +870,146 @@ flowchart LR
     CART -. "Deny to kube-system" .-> KUBE["Kubernetes system services"]
 ~~~
 
-Hình thể hiện **logical workload dependencies**, không phải sơ đồ vật lý node-to-node. Để xây đúng, cần giải quyết:
+This reflects **logical workload dependencies**, not physical node hops. Accurate graphs require:
 
-- Các flows tới Service VIP được map tới đúng service/endpoint.
-- Cùng connection được quan sát ở nhiều hooks không bị tính thành nhiều dependencies độc lập.
-- Pod IP reuse không gắn flow cũ vào workload mới.
-- NAT/mesh proxy không che identity của logical caller.
-- Edges có **độ tin cậy** và thể hiện rõ **observed/allowed/dropped**.
+- Mapping Service VIP edges to real services/endpoints.
+- Deduplicating multi-hook observations of the same connection.
+- Preventing Pod IP reuse from attributing old edges to new apps.
+- Preserving logical caller identity across NAT and mesh proxies.
+- Labeling edges with **confidence** and **observed/allowed/dropped** states.
 
-### 15.3. Baseline để thiết kế least-privilege, không tự động mở quyền
+### 15.3. Use Baselines to Inform Least Privilege—Never Auto-Allow Everything
 
-Quan sát vài tuần có thể cho biết workload thường kết nối tới những đích nào. Nhưng **“đã từng thấy traffic” không đồng nghĩa “phải cho phép”**. Một luồng trái phép hoặc bị malware điều khiển vẫn có thể xuất hiện trong dữ liệu.
+Weeks of flow history show what workloads have contacted, yet **"previously seen" never equals "should be permitted."** Rogue activity or misconfigurations appear in historical telemetry too.
 
-Trước khi chuyển observed service graph thành **NetworkPolicy allowlist**:
+Before turning an observed graph into a **NetworkPolicy allowlist**:
 
-1. Xác nhận owner/role của các dependencies.
-2. Kiểm tra cả hoạt động hiếm nhưng hợp lệ (backup, failover, certificate renewal).
-3. Phân biệt DNS/control-plane traffic và business traffic.
-4. Thử lab/staging, bắt đầu bằng policy rõ ràng và quan sát effects.
-5. Cần rollback có kiểm soát để không chặn DNS/health/telemetry quan trọng.
+1. Validate dependencies with source and destination owners.
+2. Capture rare legitimate jobs (backups, failovers, cert renewals).
+3. Separate DNS/control-plane dependencies from business flows.
+4. Test in lab/staging via explicit rules and measure impact.
+5. Keep clean rollback plans protecting DNS, health checks, and telemetry.
 
-### 15.4. Change events làm “ngữ cảnh” cho bất thường
+### 15.4. Deployment Changes Provide Essential Context
 
-Một workload bắt đầu gọi service mới ngay sau deploy có thể hợp lệ; cũng có thể do thay config sai hoặc bị chèn dependency. Correlate:
+A workload calling a brand-new service right after deployment could be an intentional feature—or a bad config or supply-chain anomaly. Correlate:
 
-- Deployment/Helm/GitOps release và image digest.
-- Pod scheduling/restart, node migrations và autoscaling.
-- NetworkPolicy/CNI policy revisions.
-- DNS changes, service/endpoints updates.
-- Secret rotation, mTLS trust changes, firewall/ingress configs.
-- Incident/maintenance window đã được duyệt.
+- Deployment/Helm/GitOps releases and image digests.
+- Pod reschedules, restarts, node migrations, and autoscaling.
+- NetworkPolicy and CNI policy revisions.
+- DNS, Service, and EndpointSlice updates.
+- Secret rotations, mTLS CA updates, and ingress/firewall edits.
+- Approved maintenance/incident windows.
 
-Không nên **tắt toàn bộ detector trong deployment window**: attacker cũng có thể lợi dụng khoảng “ồn ào”. Hãy gắn context để ưu tiên và triage chính xác.
+Never **mute all detectors during deploy windows**—attackers hide inside rollout noise too. Use deploy context to prioritize triage accurately.
 
-## 16. Các use case phát hiện an ninh dựa trên lưu lượng container
+## 16. Security Detection Use Cases Built on Container Traffic
 
-### 16.1. East–west lateral scanning
+### 16.1. East–West Lateral Scanning
 
-**Dấu hiệu:** một pod vốn chỉ gọi một API bắt đầu thử kết nối tới nhiều pod IP, namespace, ports hoặc services, đặc biệt những cổng quản trị không thuộc vai trò.
+**Behavior:** a Pod normally hitting one backend starts probing multiple Pod IPs, namespaces, ports, or admin sockets outside its role.
 
-**Tín hiệu:** count_distinct(destination_pod), count_distinct(destination_port), failed connection rate, policy drops và workload history trong một cửa sổ thời gian.
+**Signals:** `count_distinct(destination_pod)`, `count_distinct(destination_port)`, failed connection rates, policy drops, and historical workload baselines within a time window.
 
-**Có thể hợp lệ:** service discovery, health probes, security scanner đã phê duyệt, quá trình migration hoặc test kết nối tự động. Vì vậy **không kết luận quét tấn công chỉ từ số port**; cần owner, baseline, tool identity và approval.
+**Benign triggers:** service discovery, health probes, authorized vulnerability scanners, migrations, or automated connectivity checks. **Never convict solely on port count** without checking owners, baselines, scanner identities, and approvals.
 
-### 16.2. Egress tới địa chỉ mới hoặc ngoài policy
+### 16.2. Egress to Unfamiliar or Out-of-Policy Destinations
 
-**Dấu hiệu:** pod web nội bộ không có lý do gọi Internet bắt đầu kết nối liên tục tới IP/ASN/domain mới, nhất là từ namespace dữ liệu nhạy cảm.
+**Behavior:** an internal web Pod needing no Internet suddenly connects persistently to unfamiliar IPs, ASNs, or domains—especially from sensitive namespaces.
 
-**Cần đối chiếu:** DNS logs, CNI egress flow, NAT mapping, service account, change history và mục đích nghiệp vụ. Tên miền mới có thể là CDN, upstream vendor mới hoặc proxy hợp lệ.
+**Correlate:** DNS logs, CNI egress flows, NAT mappings, ServiceAccounts, release history, and business purpose. New targets can turn out to be CDNs, newly onboarded vendors, or approved proxies.
 
-**Cần nhớ:** public IP NAT không đủ để quy kết tới một pod; policy egress chỉ có ý nghĩa nếu traffic đi qua điểm enforcement.
+**Reminder:** shared NAT IPs never prove which Pod called out, and egress policies work only when enforced on the real datapath.
 
-### 16.3. Mất ranh giới mạng giữa namespaces
+### 16.3. Cross-Namespace Boundary Violations
 
-**Dấu hiệu:** workload ở namespace **public-web** có đường đến một namespace **admin/data** mà kiến trúc dự kiến không cho phép.
+**Behavior:** a Pod in **`public-web`** reaches **`admin`/`data`** namespaces against intended segmentation.
 
-**Kiểm tra:** NetworkPolicy effective selectors, CNI support, ingress/egress isolation, cloud SG/NSG, hostNetwork và các lối đi NodePort/Service khác. **Một flow FORWARDED tại một hook chưa chứng minh ứng dụng data chấp nhận yêu cầu**; nhưng nó có thể cho thấy ranh giới L3/L4 không đủ nếu mục tiêu là chặn kết nối.
+**Check:** live NetworkPolicy selectors, CNI enforcement, bidirectional isolation, cloud SGs/NSGs, `hostNetwork`, and NodePort/Service paths. **One `FORWARDED` hook event does not prove the app authorized the data**, yet it exposes an L3/L4 segmentation gap.
 
-### 16.4. Bất thường DNS và dấu hiệu tunneling
+### 16.4. DNS Anomalies and Tunneling Indicators
 
-Các tín hiệu có thể gồm **tăng mạnh truy vấn**, rất nhiều subdomains có độ ngẫu nhiên cao, NXDOMAIN ratio tăng hoặc record types/lengths khác thường. Đây là tín hiệu đáng điều tra; các hệ thống telemetry, service discovery hoặc app bị lỗi cũng có thể sinh patterns tương tự.
+Signals include **query volume spikes**, long high-entropy subdomains, surging NXDOMAIN ratios, and unusual record types/lengths. Worth investigating, though telemetry SDKs, discovery quirks, or broken apps also trigger noisy lookups.
 
-Không đưa payload DNS raw chứa secrets vào SIEM không được bảo vệ; giảm nhạy cảm bằng aggregation/pseudonymization phù hợp. Không kết luận DNS exfiltration chỉ từ entropy của một domain.
+Keep raw secret-bearing DNS payloads out of unguarded SIEM indexes via aggregation/pseudonymization, and never conclude tunneling from domain entropy alone.
 
-### 16.5. Truy cập Kubernetes API bất thường
+### 16.5. Anomalous Kubernetes API Access
 
-Một workload vốn không cần Kubernetes API bỗng có lưu lượng tới kube-apiserver hoặc các API endpoints nội bộ. Để đánh giá:
+A workload needing no Kubernetes API suddenly opens traffic to `kube-apiserver` or control-plane endpoints. Assess by:
 
-1. Xác nhận **destination thực** qua route/IP/service mapping.
-2. Kiểm tra service account đang gắn với pod và RBAC.
-3. Đọc Kubernetes audit để xem **request verb/resource/user/result** nếu logging được bật.
-4. Xem deploy/config mới và quyền owner.
-5. Phân biệt client thật với traffic của sidecar/monitoring components.
+1. Verifying the **real destination** via routes/IP/Service mappings.
+2. Inspecting the Pod's ServiceAccount and RBAC grants.
+3. Checking Kubernetes audit logs for **verb, resource, caller, and decision** where enabled.
+4. Reviewing recent deploys/configs and owners.
+5. Separating app code from injected sidecars/monitoring agents.
 
-**Flow tới API server không chứng minh request được cấp quyền**. Lớp API vẫn áp authentication và RBAC; cần audit logs để thấy access decision.
+**Network reachability to the API server does not prove authorization.** Authentication and RBAC still apply—check API audit logs for real outcomes.
 
-### 16.6. Lưu lượng tới metadata/credential endpoints
+### 16.6. Traffic to Metadata / Credential Endpoints
 
-Một số cloud cung cấp **instance metadata service** hoặc workload identity endpoints. Với Kubernetes/container, khả năng tiếp cận và cơ chế bảo vệ phụ thuộc cloud, node runtime và network policy.
+Cloud platforms expose **instance metadata or workload identity endpoints**. Reachability and hardening vary by cloud, node runtime, and network rules.
 
-**Dấu hiệu:** workload không có nhu cầu truy vấn metadata bắt đầu gửi requests tới metadata-related endpoints. **Đánh giá:** đang dùng node identity hay workload identity? Metadata có giới hạn hop/token/IMDS policy theo provider không? Egress policy/SDK có đường hợp lệ?
+**Behavior:** workloads with zero metadata dependency query metadata endpoints. **Inspect:** does the cluster use node identity vs. workload identity? Are provider protections (e.g., hop limits/session tokens/IMDSv2) enforced? Do approved SDKs or egress rules permit it?
 
-Không giả định một địa chỉ metadata IP duy nhất áp dụng cho mọi cloud, hoặc việc nhìn thấy một kết nối tới metadata đồng nghĩa credentials đã bị lộ.
+Never assume one universal metadata IP fits every cloud or that a single flow log automatically means credentials were stolen.
 
-### 16.7. Bất thường network từ container bị chiếm
+### 16.7. Multi-Signal Network Behavior from a Compromised Container
 
-**Dấu hiệu đa tín hiệu:** pod bắt đầu mở nhiều outbound connections, traffic byte tăng, DNS queries lạ, socket owners bất thường, image/process runtime alerts và một loạt policy drops.
+**Correlated signals:** surging outbound flows, byte spikes, odd DNS lookups, unusual socket owners, image/process runtime alerts, and rising policy drops.
 
-**Triage:** kết hợp CNI flows, process/runtime security telemetry, image/deploy history, service account rights và application logs. Traffic tăng sau release có thể chỉ là job batch. Không tự động xóa pod trước khi bảo toàn bằng chứng nếu runbook yêu cầu điều tra, trừ khi cần containment khẩn cấp theo phê duyệt.
+**Triage:** combine CNI flows, runtime `exec`/process telemetry, deploy/image digests, ServiceAccount permissions, and app logs. Post-deploy spikes may be batch jobs. Preserve forensic evidence before killing Pods per IR runbooks unless urgent approved containment requires termination.
 
-### 16.8. Exfiltration hypothesis
+### 16.8. Exfiltration Hypotheses
 
-Một workload gửi nhiều dữ liệu ra ngoài hoặc tạo số lượng lớn HTTP responses **có thể** gợi ý exfiltration, nhưng **byte counters không chứng minh dữ liệu nào đã bị lấy**.
+High outbound bytes or huge HTTP responses **suggest** possible exfiltration, yet **byte counters never reveal which records left**.
 
-Xác minh:
+Verify:
 
-- **Chiều đếm bytes** từ góc nhìn sensor: egress/ingress của pod, gateway hay NIC.
-- Traffic backup, monitoring, artifact upload, log export hoặc business jobs.
-- **App-level data access/audit** và loại tài nguyên đã đọc.
-- Destination đã được phép hay không.
-- NAT/mesh/overlay overhead và double counting.
+- **Byte directionality** from the sensor's exact perspective (Pod egress/ingress, gateway, or NIC).
+- Scheduled backups, telemetry shipping, artifact uploads, log exports, or normal batch jobs.
+- **App-level data-access audit logs** showing what resources were queried.
+- Whether the destination is approved.
+- NAT/mesh/overlay overhead and multi-hook double counting.
 
-### 16.9. Mất mTLS hoặc mesh policy
+### 16.9. Loss of mTLS or Mesh Enforcement
 
-**Dấu hiệu:** một workload trước đây luôn có mTLS peer identity lại được ghi nhận traffic **ngoài mesh**, hoặc có nhiều authentication failures do trust/cert rotation.
+**Behavior:** workloads normally speaking mTLS appear **outside the mesh** or spike auth failures during cert rotation.
 
-Cần xác minh:
+Verify:
 
-- Có proxy injection/ambient enrollment và policy hiệu lực không?
-- Traffic có đi qua node proxy, sidecar hay bypass route?
-- Mesh telemetry có được bật trên mọi endpoint không?
-- Chứng thư workload/CA trust, SAN/identity, expiry và clock có đúng không?
+- Active proxy injection/ambient enrollment and live mesh policies.
+- Whether traffic hits node proxies, sidecars, or bypasses.
+- Whether telemetry covers all endpoints.
+- Workload/CA trust chains, SAN identities, expirations, and clock skew.
 
-**Không tự diễn giải “không thấy mTLS telemetry” thành “mTLS đã bị tắt”** nếu sensor bị sampling hoặc không hỗ trợ đường đi đó.
+**Never read "missing mTLS telemetry" as "mTLS disabled"** when telemetry is sampled or misses that path.
 
-### 16.10. NetworkPolicy changes làm tăng allow hoặc deny
+### 16.10. NetworkPolicy Edits Shifting Allow or Drop Rates
 
-**Dấu hiệu:** sau một lần cập nhật policy, lượng **DROPPED** giảm đột ngột, hoặc một nhóm service trước đây bị chặn nay kết nối được. Đây có thể là nới quyền hợp lệ hoặc một thay đổi rủi ro.
+**Behavior:** right after a policy change, **`DROPPED`** counts plunge or blocked services suddenly connect—either valid rule updates or dangerous widening.
 
-Xác minh **policy change/audit**, namespace selector và pod labels, CNI revision, nhóm traffic mới cùng ticket. Trong môi trường có nhiều allow policies, một policy mới có thể mở rộng quyền ngay cả khi default-deny policy vẫn còn.
+Verify **policy audit logs**, namespace/Pod selectors, CNI revisions, newly permitted flows, and change tickets. Because allow rules union additively, one new policy can reopen traffic even while `default-deny` remains intact.
 
-## 17. Ma trận use case và mức tin cậy của bằng chứng
+## 17. Use Case Matrix and Evidence Confidence
 
-| Use case | Bằng chứng sơ cấp | Enrichment quan trọng | Phản hồi đề xuất |
+| Use Case | Primary Evidence | Key Enrichment | Recommended Response |
 | --- | --- | --- | --- |
-| **Lateral scanning** | Nhiều dest/ports + policy drops theo source workload | Approved scanner, rollout, connection outcomes | Điều tra nguồn, điều chỉnh segmentation |
-| **Unexpected egress** | CNI egress flows tới destination mới | NAT mapping, DNS, business owner | Triage, đối chiếu policy |
-| **Cross-namespace boundary** | Source/dest identities + allow/drop verdict | Effective NetworkPolicy, CNI, route | Xác minh và siết rule khi cần |
-| **Suspicious DNS** | DNS events có pattern khác baseline | Resolver/cache paths, deployment | Điều tra và bảo vệ egress |
-| **Kubernetes API access** | Traffic tới apiserver | Kubernetes audit, RBAC, service account | Kiểm tra quyền, audit và runtime |
-| **Metadata access** | Flow tới metadata/identity endpoint | Provider topology, SDK, identity usage | Xác minh việc truy cập có được phép |
-| **Exfiltration candidate** | Outbound bytes/flows bất thường | App data access logs, backup/change context | Incident triage, không kết luận chỉ từ bytes |
-| **mTLS enforcement gap** | Traffic ngoài mesh hoặc authz denials | Mesh enrollment, cert/policy status | Sửa trust/policy hoặc đường bypass |
-| **Policy drift** | Flow verdict đổi sau deploy | IaC/K8s audit, policy revision | Review changes và rollback nếu sai |
-| **Node datapath outage** | Flow drops/retransmits trên nhiều pods một node | CNI health, kernel, node metrics | Xử lý availability và giảm nhiễu SOC |
+| **Lateral scanning** | High distinct dest/ports + drops per workload | Approved scanners, rollouts, flow outcomes | Investigate source, tighten segmentation |
+| **Unexpected egress** | CNI egress flows to new destinations | NAT mapping, DNS, business owner | Triage, validate against policy |
+| **Cross-namespace breach** | Src/dst identities + allow/drop verdict | Live NetworkPolicy, CNI, routing | Audit and tighten rules as needed |
+| **Suspicious DNS** | Off-baseline DNS patterns | Resolver/cache paths, deploys | Investigate and lock down DNS egress |
+| **Kubernetes API access** | Flows to API server | K8s audit, RBAC, ServiceAccount | Audit privileges, logs, and runtime |
+| **Metadata access** | Flows to metadata/identity endpoints | Cloud topology, SDKs, identity config | Verify whether access is authorized |
+| **Exfiltration candidate** | Unusual outbound byte/flow spikes | App data-access logs, backup/change context | Triage; never convict on bytes alone |
+| **mTLS enforcement gap** | Un-meshed traffic or authZ denials | Mesh enrollment, cert/policy state | Fix trust, policy, or bypass route |
+| **Policy drift** | Flow verdicts shift post-deploy | IaC/K8s audit, policy revision | Review diffs and roll back if unintended |
+| **Node datapath outage** | Drops/retransmits across Pods on one node | CNI health, kernel, node metrics | Fix availability and reduce SOC noise |
 
-**Không tự động gắn severity cao cho mọi flow DROPPED.** Một default-deny policy tốt có thể tạo nhiều drops từ traffic không cần thiết; mức ưu tiên nên dựa trên **tài nguyên đích, danh tính nguồn, độ tin cậy, lịch sử và hậu quả thực tế**.
+**Never flag every `DROPPED` flow as high severity.** A well-tuned default-deny policy blocks benign background noise constantly; prioritize by **target sensitivity, caller identity, evidence confidence, history, and real impact**.
 
-### 17.1. Cảnh báo nên nêu đủ bối cảnh
+### 17.1. Alerts Should Carry Complete Context
 
-Một alert hữu ích thường có:
+A well-structured alert includes:
 
 ~~~text
 Use case: Unexpected cross-namespace egress
@@ -1034,46 +1032,46 @@ Uncertainty:
   not proof that application data was accessed
 ~~~
 
-Các trường là **ví dụ giả lập**; alert production cần trích nguyên nguồn đáng tin và không tự tạo bằng chứng. Khi không có pod identity, phải nói rõ mapping chưa được xác minh.
+Values above are **illustrative**; production alerts must pull verified data without fabricating fields, flagging missing Pod identity mappings explicitly.
 
-### 17.2. Ngưỡng và thời gian
+### 17.2. Thresholds and Time Windows
 
-Các rule thường dùng cửa sổ **5–15 phút** hoặc những cửa sổ theo job/deploy cycle, nhưng đây **không phải con số chuẩn**. Khi workload có batch theo giờ hoặc CronJob, phải so với lịch hợp lệ; với workloads nhạy cảm, có thể ưu tiên **policy violation** thay vì đợi số lần vượt ngưỡng.
+Rules commonly evaluate **5–15 minute** sliding windows or align to job/deploy cadences, though **no single threshold fits universally**. Batch jobs and CronJobs require schedule-aware tuning, while ultra-sensitive targets may alert immediately on **any policy violation** rather than waiting for high counts.
 
-### 17.3. False positive và false negative
+### 17.3. False Positives and False Negatives
 
-| Tình huống | Rủi ro phân loại | Cách xử lý |
+| Scenario | Classification Risk | Handling |
 | --- | --- | --- |
-| Autoscaling tạo nhiều pod IP mới | FP “new destination” | Group theo workload owner và Pod UID/time |
-| CronJob backup tạo egress spikes | FP “exfil” | Lịch, workload role, app audit |
-| Service mesh retries làm nhiều flows | FP “scanning” | Dedup theo logical request/mesh context |
-| DNS cache không tạo query mới | FN nếu chỉ dựa DNS | Kết hợp egress flows |
-| mTLS che payload | FN nếu chỉ trông vào packet inspection | L7 proxy/app telemetry được phê duyệt |
-| Node-level flow logs sau NAT | FN/misattribution | Temporal NAT mapping, CNI flows |
-| Collector mất records | FN | Pipeline health, event loss/sampling metrics |
-| Labels bị sửa để trông như workload khác | Misattribution | Owner refs, RBAC/admission, identity integrity |
-| CNI policy chỉ áp một số đường đi | FN | Test hostNetwork, direct node/ingress/egress paths |
+| Autoscaling spins up new Pod IPs | FP "new destination" | Group by workload owner + Pod UID/time |
+| CronJob backup creates egress bursts | FP "exfiltration" | Match schedules, workload roles, app audits |
+| Mesh retries multiply flows | FP "scanning" | Deduplicate by logical request/mesh trace |
+| DNS cache suppresses repeat queries | FN if relying solely on DNS | Pair with CNI egress flow logs |
+| mTLS hides L7 payloads | FN if trusting wire packet inspection | Use authorized proxy/app L7 telemetry |
+| Post-NAT node flow logs | FN / misattribution | Use temporal NAT bindings + CNI flows |
+| Collector drops records | FN | Track collector health and buffer-drop metrics |
+| Modified labels spoof workload | Misattribution | Govern ownerRefs, RBAC/admission, workload identity |
+| CNI skips non-default paths | FN | Test `hostNetwork`, node, ingress/egress paths |
 
-**False negative thực tế khó đo chỉ từ alerts đã có**: hành vi không được phát hiện không hiện trong dashboard. Cần **kiểm thử có nhãn, incident retrospectives và negative tests** để đánh giá coverage.
+**True false negatives rarely announce themselves in dashboards.** Measure detection gaps through **labeled lab scenarios, incident retrospectives, and negative tests**.
 
-## 18. Điều tra sự cố network container theo thứ tự
+## 18. Ordered Container Network Incident Triage
 
-### 18.1. Quy trình từ triệu chứng tới vị trí nghẽn
+### 18.1. Workflow from Symptom to Bottleneck
 
 ~~~mermaid
 flowchart TD
-    A["App/pod báo timeout hoặc bị deny"] --> B{"DNS resolve đúng không?"}
-    B -->|Không| C["CoreDNS/NodeLocal/cache/search domains"]
-    B -->|Có| D{"Service có endpoint ready?"}
-    D -->|Không| E["EndpointSlice, readiness, pod health"]
-    D -->|Có| F{"Source/dest có flow bị policy DROP?"}
-    F -->|Có| G["Effective ingress+egress policy, labels, CNI"]
-    F -->|Không/không rõ| H{"TCP/UDP path hoạt động?"}
-    H -->|Không| I["Routing, NAT, conntrack, SG/NSG, MTU"]
-    H -->|Có| J{"TLS/mTLS handshake đúng?"}
-    J -->|Không| K["CA/SAN, mesh identity, cert, clock"]
-    J -->|Có| L["Application authz, HTTP/gRPC status, backend"]
-    C --> M["Kiểm thử lại qua chính đường đi"]
+    A["App/Pod reports timeout or deny"] --> B{"Does DNS resolve cleanly?"}
+    B -->|No| C["CoreDNS/NodeLocal/cache/search domains"]
+    B -->|Yes| D{"Does Service have ready endpoints?"}
+    D -->|No| E["EndpointSlice, readiness, Pod health"]
+    D -->|Yes| F{"Did policy DROP src/dst flow?"}
+    F -->|Yes| G["Live ingress+egress policies, labels, CNI"]
+    F -->|No/Unclear| H{"Does L3/L4 TCP/UDP path work?"}
+    H -->|No| I["Routing, NAT, conntrack, SG/NSG, MTU"]
+    H -->|Yes| J{"Did TLS/mTLS handshake succeed?"}
+    J -->|No| K["CA/SAN, mesh identity, cert, clock"]
+    J -->|Yes| L["App authZ, HTTP/gRPC status, backend"]
+    C --> M["Retest over the exact path"]
     E --> M
     G --> M
     I --> M
@@ -1081,252 +1079,252 @@ flowchart TD
     L --> M
 ~~~
 
-**Không được nhảy ngay tới việc tắt NetworkPolicy** khi gặp timeout. Timeout có thể đến từ DNS, backend không ready, cloud firewall, service mesh TLS hoặc ứng dụng chậm. Mỗi bước cần bằng chứng từ một điểm quan sát phù hợp.
+**Never jump straight to disabling NetworkPolicies** during a timeout. Failures equally arise from DNS, unready endpoints, cloud firewalls, mesh TLS errors, or slow backends—prove each step with hook-specific evidence.
 
-### 18.2. Phân biệt lỗi DNS, TCP, TLS và ứng dụng
+### 18.2. Separating DNS, TCP, TLS, and Application Faults
 
-| Triệu chứng | Giả thuyết | Dữ liệu ưu tiên |
+| Symptom | Hypothesis | Primary Evidence |
 | --- | --- | --- |
-| NXDOMAIN/SERVFAIL | Tên sai, DNS upstream lỗi, policy DNS | Resolver logs, pod resolv.conf, CoreDNS |
-| DNS có IP nhưng TCP timeout | NetworkPolicy, SG/NSG, route, target health | CNI flows, node/cloud flow, endpoints |
-| TCP connection refused/RST | App không listen, port sai hoặc explicit rejection | Socket list, app logs, packet summary |
-| SYN retransmits | Loss/filter/path/conntrack/MTU vấn đề | tcpdump phù hợp, counters, node logs |
-| TLS unknown CA/cert expired | Truststore/CA/rotation lỗi | Mesh/TLS logs, certificate chain, clock |
-| TLS handshake success nhưng HTTP 403 | App/mesh authorization | Ingress/mesh logs, JWT identity, app audit |
-| HTTP 502/503/504 | Upstream error, unavailable hoặc timeout | Ingress/gateway, target health, app/DB |
-| Slow queries nhưng network RTT ổn | Backend processing/DB bottleneck | Distributed traces, CPU, DB metrics |
+| `NXDOMAIN` / `SERVFAIL` | Wrong hostname, upstream fault, DNS policy | Resolver logs, Pod `/etc/resolv.conf`, CoreDNS |
+| DNS returns IP yet TCP times out | NetworkPolicy, SG/NSG, routing, dead target | CNI flows, node/cloud flows, endpoints |
+| TCP `connection refused` / `RST` | Process not listening, wrong port, active reject | Socket list, app logs, packet summary |
+| `SYN` retransmits | Drops, filtering, routing, `conntrack`, MTU | Targeted `tcpdump`, counters, node logs |
+| TLS `unknown CA` / expired cert | Truststore/CA/rotation issue | Mesh/TLS logs, cert chains, system clocks |
+| TLS succeeds yet HTTP 403 | App or mesh authorization | Ingress/mesh logs, JWT claims, app audit |
+| HTTP 502 / 503 / 504 | Upstream error, unready Pod, or backend timeout | Ingress/gateway, target health, app/DB |
+| Slow queries with steady network RTT | App CPU or database bottleneck | Distributed traces, CPU, DB metrics |
 
-### 18.3. Triage một policy drop
+### 18.3. Triaging a Policy Drop
 
-Với flow có verdict DROPPED:
+For a **`DROPPED`** flow verdict:
 
-1. Xác định **cluster/node, source/dest Pod UID và event time**.
-2. Xác nhận **policy enforcement point** và policy ID/revision thực tế.
-3. Kiểm tra ingress policy của destination và egress policy của source.
-4. Kiểm tra namespaceSelector, podSelector, port, protocol, IPBlock và các rule bổ sung của CNI nếu có.
-5. Xem **Service → Endpoint** translation và NAT ở nơi sensor đo.
-6. Đối chiếu ứng dụng có thật sự cần flow này không.
-7. Thử thay đổi trong **lab/staging**, canary và rollback theo owner trước khi nới quyền.
+1. Capture **cluster/node, source/destination Pod UIDs, and timestamp**.
+2. Confirm the exact **enforcement point** and live policy ID/revision.
+3. Inspect destination ingress policies alongside source egress policies.
+4. Verify `namespaceSelector`, `podSelector`, ports, protocols, `ipBlock`, and CNI extensions.
+5. Check **Service → Endpoint** translation and NAT at that exact sensor hook.
+6. Confirm with owners whether the business flow is genuinely required.
+7. Test policy changes in **lab/staging**, canary, and prepare owner-reviewed rollback before widening rules.
 
-**Không cho phép mọi traffic** chỉ vì một ứng dụng bị lỗi; hãy mở đúng source/destination/port hoặc điều chỉnh service discovery phù hợp.
+**Never open allow-all traffic** for one broken app; adjust exact source/destination/port rules or fix service discovery cleanly.
 
-### 18.4. Triage traffic bất thường
+### 18.4. Triaging Anomalous Traffic Spikes
 
-Khi một pod có egress spike:
+When a Pod spikes outbound volume:
 
-1. Xác minh **số byte và chiều đếm** ở một observation point cụ thể.
-2. Map Pod UID và workload owner theo thời gian; kiểm tra IP reuse.
-3. Xem source process/app, job schedule, recent deployment và DNS.
-4. Đối chiếu destination, egress gateway/NAT mapping, dữ liệu ứng dụng đã đọc.
-5. Xác minh có chính sách egress/mTLS/WAF nào đang chặn/cho qua.
-6. Nếu có bằng chứng compromise, thực hiện incident response theo runbook, bao gồm **bảo toàn log và kiểm soát quyền**.
+1. Verify **byte volume and directionality** at the reporting hook.
+2. Map Pod UID and owner for that exact timestamp; check Pod IP reuse.
+3. Inspect source process/app, CronJob schedules, recent deploys, and DNS queries.
+4. Correlate destination, egress gateway/NAT mappings, and app data-access logs.
+5. Check whether egress/mTLS/WAF rules blocked or permitted the flow.
+6. If compromise evidence emerges, invoke the IR runbook—preserving **logs and restricting credentials**.
 
-Không coi mọi outbound spike là exfiltration; nhưng cũng không bỏ qua chỉ vì process tên giống ứng dụng hợp lệ.
+Never treat every spike as exfiltration, nor dismiss one blindly because the process bears a familiar app name.
 
-## 19. Quan sát trên Docker/host networking và các ngoại lệ
+## 19. Visibility on Docker, `hostNetwork`, and Exceptions
 
-### 19.1. Docker bridge/network namespace
+### 19.1. Docker Bridges and Network Namespaces
 
-Trong Docker hoặc các container runtimes chạy trên Linux, container có thể dùng bridge networking, host networking, overlay hoặc networks riêng tùy trình điều khiển. Kiểm tra chính xác **network driver** và namespace trước khi chọn interface capture.
+On Linux Docker/container runtimes, containers attach to bridge, host, overlay, or custom plugin networks. Identify the exact **network driver** and namespace before choosing capture interfaces.
 
-Một container trong **bridge network** thường có network namespace và veth; khi gọi Internet, có thể đi qua Docker NAT trên host. Một container dùng **host network** chia sẻ network namespace của host, nên không thể dựa vào “pod eth0” để phân biệt luồng.
+A **bridge-network** container gets its own network namespace and `veth`, often hitting host NAT when calling the Internet. A **host-network** container shares the host network stack, rendering "Pod `eth0`" irrelevant for attribution.
 
-**Không phải mọi Docker bridge giống Kubernetes CNI** và lệnh Docker networking không tự cho thấy Kubernetes Service/NetworkPolicy identities.
+**Docker bridges differ from Kubernetes CNIs**, and Docker commands never surface Kubernetes Service or NetworkPolicy identities.
 
-### 19.2. Multiple interfaces và SR-IOV
+### 19.2. Multiple Interfaces and SR-IOV
 
-Một số workloads có nhiều network interfaces qua **Multus**, macvlan/ipvlan hoặc SR-IOV. Traffic data plane có thể đi trực tiếp qua một interface bổ sung, **bỏ qua datapath/hook của default CNI** mà sensor đang theo dõi.
+Workloads configured with **Multus**, `macvlan`/`ipvlan`, or SR-IOV hold multiple NICs. Secondary data-plane interfaces can carry traffic **straight past the default CNI hooks** watched by sensors.
 
-Khi ứng dụng dùng network accelerators hoặc network attachments riêng, inventory cần lưu:
+Whenever workloads use network accelerators or extra NICs, inventory:
 
-- Pod UID và **danh sách interfaces/networks**.
-- Routing rules và source policy routing.
-- Điểm capture/enforcement cho từng interface.
-- NetworkPolicy có áp vào secondary interfaces không.
-- Cloud/underlay ACLs, device assignments và lưu lượng DPDK/SR-IOV nếu có.
+- Pod UID and **full interface/network attachment list**.
+- Routing tables and source-based policy routing rules.
+- Capture and enforcement hooks per interface.
+- Whether NetworkPolicies apply to secondary NICs.
+- Cloud/underlay ACLs, device mappings, and DPDK/SR-IOV paths.
 
-**Không thấy traffic ở default CNI không đủ kết luận workload không giao tiếp** nếu nó có secondary interface.
+**Zero events on the default CNI never proves silence** on multi-homed Pods.
 
-### 19.3. Node-local traffic và hostNetwork
+### 19.3. Node-Local Traffic and `hostNetwork`
 
-Node agents, hostNetwork pods hoặc node-originated traffic có thể được tính theo **node identity** thay vì pod identity ở một số sensors. Nếu workload cố tình hoặc vô tình dùng host networking, cần bổ sung **process/socket owner, cgroup, container runtime context và host firewall logs**.
+Node agents, `hostNetwork` Pods, and node-originated flows often show under **node identity** rather than Pod identity in CNI telemetry. Supplement with **process/socket owners, cgroups, runtime context, and host firewall logs**.
 
-Những quyền như hostNetwork/privileged containers tăng phạm vi tác động nếu ứng dụng bị xâm phạm. Cần **admission controls, runtime hardening, RBAC và segmentation** bên cạnh quan sát mạng.
+Capabilities like `hostNetwork` and `privileged` widen blast radius dramatically on compromise—pair observability with **admission controls, runtime hardening, RBAC, and segmentation**.
 
-## 20. Thực hành lab: Quan sát Pod, Service và NetworkPolicy
+## 20. Lab Exercise: Observing Pods, Services, and NetworkPolicies
 
-**Giới hạn an toàn:** chỉ thực hiện trong cluster/container môi trường bạn được quyền truy cập và thu thập. Các lệnh quan sát đọc bên dưới không tự sửa manifest, nhưng có thể **hiển thị thông tin hạ tầng nhạy cảm**; không dán kết quả chứa secrets, token hoặc dữ liệu cá nhân vào nơi công cộng. Không chạy packet capture diện rộng trên production nếu chưa có phê duyệt.
+**Safety boundaries:** execute strictly in clusters/containers where you hold authorized access and collection rights. Read-only commands below do not mutate manifests, yet **expose sensitive topology details**—never paste secrets, tokens, or personal data publicly, and never run cluster-wide packet captures in production without formal approval.
 
-### 20.1. Môi trường giả định
+### 20.1. Hypothetical Lab Environment
 
 ~~~text
 Cluster: lab-east
 
 Namespace web-lab:
-  frontend (Deployment, Pod IP giả định: 10.244.1.10)
+  frontend (Deployment, illustrative Pod IP: 10.244.1.10)
 
 Namespace shop-lab:
-  catalog (Deployment, Pod IP giả định: 10.244.2.17)
-  Service catalog (ClusterIP giả định: 10.96.0.25:8080)
+  catalog (Deployment, illustrative Pod IP: 10.244.2.17)
+  Service catalog (illustrative ClusterIP: 10.96.0.25:8080)
 
 Namespace data-lab:
-  database (chỉ cho kết nối từ workloads được duyệt)
+  database (permits only approved workloads)
 
-Mục tiêu:
-  frontend -> catalog: được phép TCP/8080
-  frontend -> database trực tiếp: không được phép
-  DNS tới resolver cluster: được phép theo chính sách
+Targets:
+  frontend -> catalog: TCP/8080 allowed
+  frontend -> database directly: denied
+  DNS to cluster resolver: allowed per policy
 ~~~
 
-Các tên namespace/labels/IP **chỉ phục vụ ví dụ**, không tự tồn tại trên máy người học. Trong Kubernetes thật, selectors/ports và implementation policy phải được kiểm tra trước khi thử.
+These namespaces, labels, and IPs are **purely illustrative** and will not exist automatically on your machine. Verify selectors, ports, and policy implementations before testing live clusters.
 
-### 20.2. Đọc Kubernetes inventory
+### 20.2. Reading Kubernetes Inventory
 
-Các lệnh sau **chỉ đọc**, với điều kiện bạn có quyền Kubernetes RBAC tương ứng:
+Read-only commands assuming sufficient Kubernetes RBAC:
 
 ~~~bash
-# Danh sách pods và địa chỉ IP theo cluster.
+# List Pods and Pod IPs across cluster.
 kubectl get pods -A -o wide
 
-# Liệt kê service và endpoints ở namespace lab.
+# List Services and endpoints in lab namespace.
 kubectl get services -n shop-lab -o wide
 kubectl get endpointslices -n shop-lab \
   -l kubernetes.io/service-name=catalog -o wide
 
-# Quan sát NetworkPolicy đã khai báo.
+# Inspect declared NetworkPolicies.
 kubectl get networkpolicies -A
 kubectl describe networkpolicy -n shop-lab
 
-# Liên hệ pod IP với Pod UID/node tại thời điểm truy vấn.
+# Map Pod IPs to Pod UIDs and nodes at query time.
 kubectl get pods -n shop-lab \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,NODE:.spec.nodeName,IP:.status.podIP
 ~~~
 
-**Đọc cấu hình chưa chứng minh enforcement.** Một NetworkPolicy tồn tại trong API server nhưng plugin thiếu hỗ trợ, selector không chọn đúng pod hoặc traffic đi qua một interface khác có thể làm kết quả khác mong đợi. Cần có **flow/policy verdict** và kiểm thử có quyền.
+**Reading desired configs never proves live enforcement.** Unsupported CNI plugins, mismatched selectors, or secondary interfaces break parity with YAML—verify **flow/policy verdicts** and authorized tests.
 
-### 20.3. Liên kết Pod với Deployment và service account
+### 20.3. Linking Pods to Deployments and ServiceAccounts
 
 ~~~bash
-# Chi tiết pod đã xác định và các event liên quan.
+# Inspect Pod details and recorded Events.
 kubectl describe pod -n shop-lab <pod-name>
 
-# Xem danh sách workloads, không cần truy vấn secrets.
+# List workload owners without reading Secrets.
 kubectl get deployments,statefulsets,daemonsets -n shop-lab
 
-# Một số trường danh tính/scheduling từ Pod API:
+# Extract identity and scheduling attributes from Pod API:
 kubectl get pod -n shop-lab <pod-name> \
   -o jsonpath='{.metadata.uid}{"\n"}{.spec.nodeName}{"\n"}{.spec.serviceAccountName}{"\n"}'
 ~~~
 
-Trong ví dụ, **<pod-name>** là placeholder phải thay bằng pod thật do bạn được phép xem. Các lệnh đọc Kubernetes API có thể cho kết quả khác theo RBAC và phiên bản; lỗi **Forbidden** là thiếu quyền, không nhất thiết là sự cố mạng.
+Replace **`<pod-name>`** with a real permitted Pod name. API visibility varies by RBAC and version; **`Forbidden`** signals missing permissions, not a network fault.
 
-### 20.4. Quan sát mạng từ container đang chạy
+### 20.4. Observing Networking Inside a Running Lab Container
 
-Nếu một pod lab được cài sẵn những công cụ Linux cần thiết và RBAC cho phép exec, một số lệnh **chỉ đọc** gồm:
+If a lab Pod includes Linux network tools and RBAC allows `exec`, safe read-only inspections include:
 
 ~~~bash
-# Chạy bên trong container có công cụ iproute2.
+# Run inside a container equipped with iproute2 tools.
 ip -br address
 ip route
 ip -6 route
 ss -tn
 
-# Kiểm tra resolver configuration trong lab.
+# Inspect resolver configuration in the lab.
 cat /etc/resolv.conf
 ~~~
 
-Nếu container image tối giản không có **ip, ss hoặc cat**, việc lệnh không chạy được **không chứng minh mạng đã lỗi**. Có thể dùng debug container/image được tổ chức phê duyệt trong **lab**, nhưng việc thêm ephemeral container hoặc chạy với quyền network capture có thể **thay đổi Pod và mở rộng quyền truy cập**; cần quy trình cấp phép và kiểm soát image provenance.
+If a minimal image lacks **`ip`, `ss`, or `cat`**, command errors **do not indicate network failure**. Use approved debug images in **lab** environments, keeping in mind ephemeral debug containers or capture privileges **alter Pods and broaden access**—govern permissions and image provenance strictly.
 
-### 20.5. Packet capture giới hạn trong môi trường lab
+### 20.5. Bounded Packet Capture in a Lab
 
-Chỉ khi đã được cấp quyền capture và có đúng Linux interface/namespace:
+Strictly when authorized on the exact Linux interface/namespace:
 
 ~~~bash
-# Capture tối đa 20 packet, giới hạn snaplen 64 byte
-# và lọc vào traffic thử nghiệm của một API lab.
-# Có thể vẫn chứa metadata nhạy cảm: không chia sẻ raw output tùy ý.
+# Capture at most 20 packets with 64-byte snaplen
+# filtered strictly to lab test API ports.
+# Output may still contain sensitive metadata: never share raw dumps loosely.
 tcpdump -i any -nn -c 20 -s 64 'tcp port 8080 or udp port 53'
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- Cần có quyền CAP_NET_RAW/quyền tương ứng và công cụ tcpdump.
-- Linux **any** interface có thể hiển thị gói ở nhiều điểm, khiến một flow xuất hiện nhiều lần.
-- Snaplen 64 giới hạn bytes chụp của mỗi packet, nhưng **không bảo đảm ẩn mọi dữ liệu nhạy cảm**.
-- Filter có thể không thấy HTTPS traffic nếu nó đi qua cổng/namespace khác.
-- Network offload hoặc overlay có thể làm PCAP nhìn khác packet trên dây.
-- Chỉ dùng test traffic do bạn được phép tạo, không capture toàn cluster để “xem thử”.
+- Requires `CAP_NET_RAW`/equivalent privileges and `tcpdump`.
+- Linux **`any`** captures across interfaces, showing single flows multiple times.
+- `snaplen 64` truncates payloads, yet **does not guarantee stripping all sensitive data**.
+- Filters miss HTTPS or DNS flowing across unexpected ports/namespaces.
+- Hardware offloads and overlays alter captured headers relative to the physical wire.
+- Capture only self-generated authorized test traffic—never capture cluster-wide out of curiosity.
 
-### 20.6. Quan sát conntrack và node network
+### 20.6. Inspecting `conntrack` and Node Networking
 
-Nếu một node lab có công cụ và quyền phù hợp:
+On an authorized lab node with proper tooling:
 
 ~~~bash
-# Tổng quan interface và counters.
+# Interface summary and packet/drop counters.
 ip -s link show
 
-# Nếu conntrack command được cài:
+# If conntrack CLI is installed:
 conntrack -S
 ~~~
 
-Đây là quan sát kỹ thuật cục bộ; **không tự gắn được UID workload** nếu thiếu enrichment. Conntrack counters có thể là tổng theo node/netns, cách expose và ý nghĩa phụ thuộc kernel/config.
+These yield local node counters; **they cannot attribute Pod UIDs** without enrichment. Counter scoping varies by kernel/netns configuration.
 
-### 20.7. CNI/mesh flow visibility theo sản phẩm
+### 20.7. Product-Specific CNI/Mesh Flow Visibility
 
-Nếu cluster lab có **Cilium/Hubble**, hãy sử dụng giao diện quan sát flow được quản trị viên cấp quyền để lọc:
+If a lab runs **Cilium/Hubble**, use the administrator-approved UI/CLI filters:
 
 ~~~text
-Filter đề xuất trong UI/CLI tương ứng:
+Suggested UI/CLI filters:
   cluster = lab-east
   namespace = shop-lab
-  time range = 5 phút gần nhất
-  verdict = FORWARDED hoặc DROPPED
+  time range = last 5 minutes
+  verdict = FORWARDED or DROPPED
   source workload = frontend
   destination workload = catalog
 
-Fields cần thu:
+Fields to capture:
   event time, Pod UID/identity, source/destination,
   L4 ports, observation point, policy/verdict, node
 ~~~
 
-**Không tự giả định Cilium/Hubble hoặc công cụ nào đã được cài.** Nếu CNI không cung cấp tính năng này, có thể dùng cloud flow logs, mesh/ingress logs hoặc node metrics tương ứng nhưng phải ghi rõ điểm mù.
+**Never assume Cilium/Hubble or any specific sensor is installed.** Where absent, combine cloud flow logs, mesh/ingress logs, and node metrics while documenting blind spots explicitly.
 
-### 20.8. Kiểm chứng bằng lưu lượng hợp lệ nhỏ
+### 20.8. Verifying with Minimal Legitimate Traffic
 
-Mục tiêu là so sánh **luồng được phép và bị từ chối theo policy** bằng **ít request**, không tạo tải lớn. Khi người quản trị lab đã tạo endpoint HTTP thử và chính sách:
+Compare **permitted vs. policy-denied flows** using **tiny test requests**, avoiding artificial load. Once lab admins deploy test HTTP targets and policies:
 
-1. Gửi **một** HTTP request từ frontend lab tới catalog service qua service DNS.
-2. Ghi kết quả ở client, timestamp, status và DNS resolution.
-3. Tìm flow record tại CNI/sensor; đối chiếu service/endpoint mapping.
-4. Gửi **một** request tới endpoint đã được thiết kế là **không được phép** trong lab.
-5. Xác nhận policy drop hoặc network denial ở đúng điểm, không chỉ HTTP 403.
-6. Kiểm tra log ứng dụng: request bị chặn trước khi tới app **không có lý do xuất hiện trong app access log**.
+1. Send **one** HTTP request from `frontend` to `catalog` via Service DNS.
+2. Record client status, timestamp, and DNS answer.
+3. Locate the CNI/sensor flow record and verify Service-to-endpoint translation.
+4. Send **one** request to a **lab-designed unauthorized** endpoint.
+5. Confirm a policy drop or network block at the right hook—not merely HTTP 403.
+6. Check target app logs: traffic dropped at the network layer **must never reach app access logs**.
 
-Không thử kết nối tới các địa chỉ nội bộ không thuộc lab hoặc cố tình scan cả subnet. Chỉ dùng endpoints đã được chuẩn bị, có sự đồng ý của owner.
+Never probe non-lab internal subnets or run broad port scans—use only prepared lab targets with owner consent.
 
-### 20.9. Ma trận kiểm thử điểm mù
+### 20.9. Blind-Spot Test Matrix
 
-| Bài thử | Bằng chứng kỳ vọng | Điều cần phân biệt |
+| Test | Expected Evidence | Key Distinction |
 | --- | --- | --- |
-| Pod A → Pod B cùng node | Flow tại CNI/veth phù hợp | Intra-pod loopback khác inter-pod |
-| Pod A → Pod B khác node | Flow với node mapping, overlay nếu có | Underlay outer IP không phải Pod UID |
-| Pod A → ClusterIP Service | Service VIP và endpoint thực tương quan | Before/after DNAT |
-| Pod → Internet | Egress flow + NAT context | Public IP không là pod identity |
-| Pod → DNS resolver | DNS event hoặc flow đúng resolver | Cache/DoH/DoT làm thiếu DNS logs |
-| NetworkPolicy block | Verdict/drop tại enforcement point | TCP timeout không tự là policy deny |
-| App HTTP 403 | App/mesh access log | L3/L4 có thể vẫn FORWARDED |
-| mTLS handshake fail | Mesh/TLS logs | Connection allowed nhưng xác thực thất bại |
-| Pod restart và IP reuse | Historical UID mapping chính xác | Tránh tra Kubernetes state hiện tại |
-| HostNetwork/secondary NIC | Coverage rõ ràng hoặc gap được ghi | Default CNI không thấy mọi traffic |
-| Collector mất kết nối | Pipeline health alert | Không hiểu “0 event” là không có traffic |
+| Pod A → Pod B (same node) | Flow logged at CNI/`veth` | Intra-Pod loopback differs from cross-Pod |
+| Pod A → Pod B (cross node) | Node-mapped flow + overlay context | Outer underlay IP is not Pod UID |
+| Pod A → `ClusterIP` Service | Correlated Service VIP and live endpoint | Pre- vs. post-DNAT |
+| Pod → Internet | Egress flow + NAT binding | Shared public IP is not Pod identity |
+| Pod → DNS resolver | DNS event or port-53 flow | Caches/DoH/DoT cause blind spots |
+| NetworkPolicy block | Verdict/`DROPPED` at enforcement hook | TCP timeout alone isn't proof of policy drop |
+| App HTTP 403 | App/mesh access log | L3/L4 still shows `FORWARDED` |
+| mTLS handshake fail | Mesh/TLS logs | L3/L4 allowed while identity auth failed |
+| Pod restart + IP reuse | Accurate historical UID correlation | Never query current live Kubernetes state |
+| `hostNetwork` / secondary NIC | Explicit coverage or documented gap | Default CNI misses bypass traffic |
+| Collector disconnect | Pipeline health alert | "Zero events" != "zero traffic" |
 
-### 20.10. Tiêu chí hoàn thành bài lab
+### 20.10. Lab Completion Criteria
 
-Học viên phải mô tả được **hai flow hợp lệ, một flow bị chặn, một thay đổi pod IP hoặc workload state, một bằng chứng DNS/ingress và một giới hạn quan sát**. Không bắt buộc lưu PCAP nếu các log metadata đã đủ trả lời câu hỏi, và không cần bật quyền privileged cho toàn cluster.
+Learners must document **two permitted flows, one blocked flow, one Pod IP or workload-state transition, one DNS/ingress evidence trail, and one observability blind spot**. Full PCAPs are unnecessary if metadata logs suffice, and cluster-wide `privileged` access should never be enabled just for lab exercises.
 
-## 21. Kiến trúc mẫu: Bản đồ quan sát cho một dịch vụ đặt hàng
+## 21. Reference Architecture: Observability Map for an Order Service
 
-### 21.1. Sơ đồ chức năng
+### 21.1. Functional Diagram
 
 ~~~mermaid
 flowchart TD
@@ -1345,55 +1343,55 @@ flowchart TD
     OUT -. "DNS/NAT egress logs" .-> SOC
 ~~~
 
-Một backend có thể hoạt động bình thường nhưng:
+Even with healthy application code:
 
-- WAF chặn request trước ingress → **backend không có app log**.
-- Ingress đã chuyển request, CNI drop trước order pod → **network policy log** giải thích timeout.
-- CNI allow, mesh mTLS reject → **TLS/service identity logs** giải thích.
-- mTLS thành công, app trả 403 → **application authorization logs** quyết định.
-- App xử lý thành công nhưng database timeout → **trace/DB metrics** cần được xem.
+- WAF blocks pre-ingress → **zero backend app logs**.
+- Ingress forwards, CNI drops before `order` Pod → **NetworkPolicy logs** explain the timeout.
+- CNI passes, mesh mTLS rejects → **TLS/service identity logs** explain the drop.
+- mTLS passes, app returns 403 → **app authorization logs** hold the verdict.
+- App succeeds, database stalls → **traces and DB metrics** expose the bottleneck.
 
-### 21.2. Câu hỏi cần chứng minh bằng dữ liệu
+### 21.2. Questions Evidence Must Answer
 
-1. Chỉ đúng ingress controller/identity mới được gọi frontend hay không?
-2. Chỉ order service được truy cập database qua đúng cổng và authorization?
-3. Khi order cần gọi payment, peer workload identity và TLS policy có đúng không?
-4. Các requests bị WAF/ingress block có tạo CNI/app events không?
-5. Egress tới payment provider có thể quy về đúng Pod UID và tenant/service?
-6. Deployment mới có làm tăng DNS failures, retry hoặc policy drops không?
-7. Một connection qua service mesh có bị **đếm nhiều lần** ở datapath logs không?
-8. Logs có đến SIEM với event time và collection-lag chấp nhận được không?
+1. Can only approved ingress controllers/identities reach `frontend`?
+2. Can only `order` reach `database` on the right port with valid DB auth?
+3. When `order` calls `payment`, do workload identity and TLS policy verify cleanly?
+4. Do WAF/ingress blocks emit downstream CNI or app events?
+5. Can external egress to payment providers trace back to exact Pod UIDs and tenants?
+6. Did a new release spike DNS failures, retries, or policy drops?
+7. Are mesh-proxied connections **double-counted** across datapath hooks?
+8. Do logs land in the SIEM with accurate event timestamps and bounded ingest lag?
 
-### 21.3. Ai sở hữu từng loại bằng chứng?
+### 21.3. Ownership Matrix Across Evidence Sources
 
-| Đội | Dữ liệu cần sở hữu | Phối hợp |
+| Team | Owned Telemetry | Coordinates With |
 | --- | --- | --- |
-| **Platform/Kubernetes** | Pod lifecycle, CNI, NetworkPolicy, nodes | Networking/SRE |
-| **Network/Cloud** | VPC/NSG/SG, NAT, LB/ingress routes | Platform/SOC |
-| **App team** | HTTP logs, traces, identity/authz, dependencies | SRE/SOC |
-| **Security/SOC** | Detections, incident correlation, retention/access | Owners các data sources |
-| **Identity/PKI** | Workload identities, mTLS certs, trust/revocation | Platform/App |
-| **SRE/Observability** | Pipeline health, metrics, dashboards, sampling | Platform/SOC |
+| **Platform / Kubernetes** | Pod lifecycle, CNI, NetworkPolicies, nodes | Networking / SRE |
+| **Network / Cloud** | VPC/NSG/SG, NAT, LB/ingress routes | Platform / SOC |
+| **App team** | HTTP logs, traces, identity/authZ, dependencies | SRE / SOC |
+| **Security / SOC** | Detections, incident correlation, retention/access | Source data owners |
+| **Identity / PKI** | Workload identities, mTLS certs, trust/revocation | Platform / App |
+| **SRE / Observability** | Pipeline health, metrics, dashboards, sampling | Platform / SOC |
 
-Một alert SOC không nên chỉ gửi “pod X kết nối lạ” mà không có đường tra **owner, thời điểm, policy và cách xác minh**. Cần có runbook và quy trình yêu cầu log chi tiết khi cần.
+A SOC alert should never just say "Pod X made a weird connection" without **owner lookup paths, exact timestamps, active policy context, and verification steps**. Maintain runbooks and clean escalation paths for deeper logs when warranted.
 
-## 22. Triển khai quan sát lưu lượng theo giai đoạn
+## 22. Phased Rollout of Container Traffic Observability
 
-### Bước 1 — Xác định phạm vi và câu hỏi nghiệp vụ
+### Step 1 — Define Scope and Business Questions
 
-Chọn các workloads/namespace có yêu cầu rõ ràng: API public, database, authentication, payment, jobs, control plane dependencies và egress. Nêu câu hỏi cụ thể: **Có chứng minh được default-deny đang hoạt động? Pod nào gọi domain ngoài danh sách? Khi app 504, vấn đề ở DNS, CNI hay backend?**
+Pick high-value workloads/namespaces first: public APIs, databases, authentication, payments, batch jobs, control-plane dependencies, and Internet egress. Frame concrete questions: **Can we prove default deny works? Which Pod called an unlisted domain? When HTTP 504 hits, did DNS, CNI, or backend fail?**
 
-Tránh thu thập toàn bộ packets của cluster nếu **flow metadata + L7 request logs** đã đủ cho use case.
+Skip full-cluster packet capture whenever **flow metadata + L7 request logs** answer your questions.
 
-### Bước 2 — Kiểm kê datapath và các điểm mù
+### Step 2 — Inventory Datapaths and Blind Spots
 
-Ghi nhận CNI, runtime, Service routing mode, kube-proxy/eBPF, network interfaces, overlay/native routes, sidecar/ambient mesh, cloud VPC, egress NAT, ingress/edge và dual-stack. Kiểm tra các trường hợp **hostNetwork, SR-IOV/Multus, NodePort, cluster-external paths**.
+Catalog CNIs, runtimes, Service routing modes (`iptables`/IPVS/eBPF), network interfaces, overlays/native routing, sidecar/ambient meshes, cloud VPCs, egress NATs, ingress edges, and dual-stack configs. Map **`hostNetwork`, SR-IOV/Multus, NodePorts, and cluster-external routes**.
 
-**Không có bản đồ datapath**, các log ở node hoặc egress rất dễ bị gán sai cho pod/user.
+**Without a datapath map**, node and egress logs routinely get pinned on the wrong Pod or user.
 
-### Bước 3 — Xác định identity và temporal mapping
+### Step 3 — Define Identity and Temporal Mapping
 
-Thiết kế mối quan hệ:
+Establish clear join keys:
 
 ~~~text
 Flow event (time, node, 5-tuple)
@@ -1406,73 +1404,73 @@ Flow event (time, node, 5-tuple)
      +-- App request/trace ID if applicable
 ~~~
 
-Sử dụng **Pod UID và owner refs**, không chỉ Pod name/IP hiện tại. Trường nào thiếu phải có confidence/unknown thay vì tự gán.
+Key off **Pod UIDs and ownerRefs**, never live Pod names/IPs alone. Tag missing fields with confidence/unknown rather than guessing.
 
-### Bước 4 — Chọn signals tối thiểu
+### Step 4 — Pick Minimal High-Signal Telemetry
 
-Một cấu hình khởi đầu có thể:
+Starter blueprint:
 
-| Mục tiêu | Thu thập tối thiểu | Bổ sung khi cần |
+| Goal | Minimal Telemetry | Add When Needed |
 | --- | --- | --- |
-| Segmentation compliance | CNI allow/drop verdicts + K8s policy | Timed NAT/endpoint mapping, cloud SG |
-| Application availability | Ingress/app logs, latency/5xx | Traces, mesh, TCP metrics |
-| Egress security | CNI egress + cloud NAT/firewall | DNS, workload runtime, data audit |
-| Lateral movement detection | Flows theo source workload/dest ports | Runtime process, IDS/IPS |
-| DNS troubles | CoreDNS/NodeLocal logs/metrics | Resolver path/capture |
-| Certificate/mTLS faults | Mesh/authn logs và cert inventory | App TLS handshake diagnostics |
+| Segmentation compliance | CNI allow/drop verdicts + K8s policies | Timed NAT/endpoint bindings, cloud SGs |
+| App availability | Ingress/app logs, latency/5xx | Traces, mesh, TCP metrics |
+| Egress security | CNI egress + cloud NAT/firewalls | DNS, workload runtime, data audits |
+| Lateral-movement detection | Flows by source workload / dest ports | Runtime `exec`, IDS/IPS |
+| DNS issues | CoreDNS/NodeLocal logs/metrics | Resolver path / targeted capture |
+| Cert / mTLS faults | Mesh/authN logs and cert inventory | App TLS handshake diagnostics |
 
-### Bước 5 — Bảo vệ collectors
+### Step 5 — Harden the Collectors
 
-Đánh giá DaemonSet privileges, Kubernetes RBAC, TLS authentication cho đường export, network policies, secrets, audit và memory/storage budget. Hạn chế lọc quá rộng và tránh agent restart/loss khi node chịu tải.
+Audit DaemonSet privileges, Kubernetes RBAC, export TLS authentication, network policies, secret handling, auditing, and memory/CPU budgets. Tune early filtering so spikes neither drop vital verdicts nor crash agents.
 
-### Bước 6 — Baseline và kiểm thử coverage
+### Step 6 — Baseline and Test Coverage
 
-Thu thập dữ liệu có đại diện theo workload role/giờ/deploy cycle. Tạo service graph, kiểm thử các tình huống có nhãn **allow, deny, DNS fail, TLS fail, pod replacement và collector outage**.
+Capture representative baselines across roles, schedules, and release cycles. Build service graphs and test labeled **allow, deny, DNS failure, TLS failure, Pod churn, and collector outage** cases.
 
-### Bước 7 — Bật cảnh báo có ngữ cảnh
+### Step 7 — Turn On Context-Rich Alerts
 
-Bắt đầu với dấu hiệu dễ liên kết chính sách: **NetworkPolicy drops tới vùng cấm, egress ngoài danh sách, workload truy cập Kubernetes API không mong đợi, mTLS auth failures**. Sau đó mở rộng sang phát hiện thống kê như service map drift, DNS anomaly hoặc bytes spike.
+Start with deterministic policy signals: **NetworkPolicy drops to restricted zones, out-of-policy egress, unexpected Kubernetes API calls, mTLS failures**. Expand gradually into statistical anomalies like service-graph drift, DNS spikes, or byte surges.
 
-### Bước 8 — Rollout và phản hồi
+### Step 8 — Canary Rollout and Feedback
 
-Dùng thay đổi được review và canary theo node/namespace nếu nền tảng hỗ trợ. Theo dõi **collector CPU/memory, event loss, ingest latency, alerts, false positives và backend health**. Xem việc tăng visibility có làm tăng nguy cơ lộ dữ liệu hoặc chi phí ngoài ngân sách không.
+Ship changes under review using node/namespace canaries where supported. Track **collector CPU/memory, dropped events, ingest lag, alert noise, and backend health**, confirming broader visibility has neither leaked sensitive data nor blown storage budgets.
 
-### Bước 9 — Bảo trì liên tục
+### Step 9 — Continuous Maintenance
 
-Sau CNI/kernel/mesh upgrades, thêm network attachment hoặc chuyển cluster/region, phải thử lại datapath coverage. Định kỳ rà soát **quyền của collectors, log retention, policy owners, các nguồn đã ngừng gửi data và hệ thống mapping pod IP**.
+After CNI, kernel, or mesh upgrades, new network attachments, or cluster migrations, re-validate datapath coverage. Audit **collector privileges, retention, policy owners, silent sources, and historical IP-to-UID pipelines** periodically.
 
-## 23. Checklist nghiệm thu observability cho container
+## 23. Container Observability Acceptance Checklist
 
-| Hạng mục | Câu hỏi nghiệm thu | Bằng chứng chấp nhận |
+| Item | Acceptance Question | Acceptable Evidence |
 | --- | --- | --- |
-| **Datapath inventory** | Biết mỗi workload đi qua interfaces/CNI/mesh nào? | Sơ đồ actual path và CNI inventory |
-| **Pod identity** | Có mapping Pod UID, owner và namespace đúng thời điểm? | Test IP reuse và event timeline |
-| **Service translation** | Service VIP và endpoint được liên kết đúng? | Before/after NAT/EndpointSlice evidence |
-| **Intra-pod visibility** | Biết loopback traffic có/không được thấy? | Test trong pod và documented gap |
-| **Same/cross-node** | Flows giữa nodes có được nhìn đúng nội dung/outer tunnel? | CNI/node evidence và topology |
-| **NetworkPolicy** | Drop được xác định bằng verdict và policy revision? | Test deny + source/dest identities |
-| **Cloud firewall** | Có dữ liệu SG/NSG/route/egress tương ứng? | Allow/deny test theo đường thực |
-| **Service mesh** | Biết traffic nào có mTLS/L7 proxy telemetry? | Mesh identity, access logs và bypass tests |
-| **DNS** | Thấy DNS query/failure theo đúng nguồn hỗ trợ? | CoreDNS/NodeLocal logs và known gaps |
-| **Egress NAT** | Map external flow về đúng workload khi có dữ liệu? | Temporal NAT + CNI correlation |
-| **IPv4/IPv6** | Cả hai giao thức được kiểm tra nếu cluster hỗ trợ? | Dual-stack flow test và policy logs |
-| **hostNetwork/secondary NIC** | Biết trường hợp nào ngoài default CNI? | Workload/attachment inventory |
-| **TLS boundaries** | Có biết đâu nhìn thấy plaintext/L7 và đâu không? | TLS topology và L7 log source |
-| **Packet capture** | Chỉ capture có phê duyệt, phạm vi và giới hạn? | SOP, RBAC, audit, retention |
-| **Log identity integrity** | Không tin labels/client headers tự khai làm identity mạnh? | Auth/workload identity verification |
-| **Flow sampling** | Biết event loss/sampling rate? | Sensor metrics và known-good test |
-| **Pipeline health** | Có cảnh báo collector mất log hoặc schema lỗi? | Health dashboards, outage drill |
-| **Privacy** | Tránh tokens/PII và giới hạn quyền xem? | Data classification, retention, access review |
-| **Detection** | Có test TP/FP/undetermined và context? | Labeled lab exercises/incident review |
-| **Rollback** | Có plan khôi phục khi sensor gây quá tải? | Owner, canary, approved runbook |
+| **Datapath inventory** | Know exact interfaces/CNI/mesh paths per workload? | Live path diagram + CNI inventory |
+| **Pod identity** | Time-bound Pod UID, owner, and namespace correlation? | IP reuse test + event timeline |
+| **Service translation** | Service VIP linked accurately to backing endpoints? | Pre/post-NAT + EndpointSlice correlation |
+| **Intra-Pod visibility** | Documented whether loopback is visible or blind? | In-Pod test + documented gap |
+| **Same-/cross-node** | Node flows show inner vs. outer tunnel context accurately? | CNI/node capture + topology match |
+| **NetworkPolicy** | Drops include policy verdicts and revisions? | Deny test + src/dst identities |
+| **Cloud firewalls** | Correlated SG/NSG/route/egress logs available? | Allow/deny test along live path |
+| **Service mesh** | Know which paths emit mTLS/L7 proxy logs? | Mesh identities, access logs, bypass tests |
+| **DNS** | DNS lookups/errors tied to supported sources? | CoreDNS/NodeLocal logs + known gaps |
+| **Egress NAT** | External flows map back to workloads accurately? | Temporal NAT + CNI join |
+| **IPv4 / IPv6** | Both families verified if dual-stack active? | Dual-stack flow test + policy logs |
+| **`hostNetwork` / extra NICs** | Non-default-CNI workloads explicitly tracked? | Workload/attachment inventory |
+| **TLS boundaries** | Clear where L7 plaintext vs. ciphertext exists? | TLS topology + L7 log sources |
+| **Packet capture** | Scoped, approved, bounded, and audited? | SOP, RBAC, audit, retention |
+| **Identity integrity** | Labels/spoofable headers never trusted as strong auth? | Workload identity verification |
+| **Flow sampling** | Event loss and sampling rates actively measured? | Sensor metrics + synthetic test |
+| **Pipeline health** | Alerts exist for collector crashes and schema breaks? | Health dashboards + outage drill |
+| **Privacy** | Tokens/PII excluded and access tightly governed? | Data classification, retention, access audit |
+| **Detections** | Tested TP/FP/unknown cases with rollout context? | Labeled lab runs / incident reviews |
+| **Rollback** | Tested plan to disable/throttle overloaded sensors? | Owner, canary, approved runbook |
 
-**Một mạng “quan sát được” không nhất thiết là mạng “an toàn”.** Chỉ số độ phủ cao cần đi cùng enforcement policy thật, identity đúng, an toàn dữ liệu và xử lý incident có chủ sở hữu.
+**An "observable network" is not automatically a "secure network."** High telemetry coverage must pair with live policy enforcement, verified workload identities, data protection, and owner-driven incident response.
 
-## 24. Tình huống tổng hợp: Sau NetworkPolicy mới, dịch vụ checkout mất kết nối
+## 24. Capstone Scenario: Checkout Loses Connectivity After a New NetworkPolicy
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Cluster **lab-east** có ứng dụng:
+Cluster **`lab-east`** runs:
 
 ~~~text
 Namespace: web-lab
@@ -1486,223 +1484,223 @@ Namespace: finance-lab
   payment -> external payment provider via egress gateway
 
 DNS:
-  CoreDNS / NodeLocal DNSCache theo cấu hình lab
+  CoreDNS / NodeLocal DNSCache per lab config
 ~~~
 
-Trước đó, checkout hoạt động bình thường. Nhóm platform triển khai **default-deny egress** cho namespace shop-lab, kèm một allow policy chỉ cho checkout gọi **catalog TCP/8080**. Ngay sau deploy, checkout báo timeout với payment; DNS lookup trong một số pod cũng thất bại.
+Previously, `checkout` worked fine. Platform rolls out **`default-deny-egress`** in `shop-lab`, paired with one allow rule permitting `checkout` → **`catalog` TCP/8080**. Right after deployment, `checkout` times out calling `payment`, and some Pods report DNS failures.
 
-### 24.2. Dữ kiện giả lập thu được
+### 24.2. Simulated Observations
 
-| UTC | Nguồn | Sự kiện |
+| UTC | Source | Event |
 | --- | --- | --- |
-| 09:00 | Kubernetes audit | NetworkPolicy shop-lab/default-deny-egress được tạo |
-| 09:01 | CNI policy | checkout → catalog:8080 FORWARDED |
-| 09:02 | App trace | GET catalog success |
-| 09:03 | DNS/app | Lookup payment.finance-lab có timeout |
-| 09:03 | CNI policy | checkout → resolver:53 DROPPED |
-| 09:04 | CNI policy | checkout → payment:8443 DROPPED khi dùng IP trực tiếp |
-| 09:05 | Ingress | Client checkout HTTP 504 từ luồng nghiệp vụ |
+| 09:00 | Kubernetes audit | NetworkPolicy `shop-lab/default-deny-egress` created |
+| 09:01 | CNI policy | `checkout → catalog:8080` `FORWARDED` |
+| 09:02 | App trace | `GET catalog` succeeded |
+| 09:03 | DNS / app | Lookup for `payment.finance-lab` timed out |
+| 09:03 | CNI policy | `checkout → resolver:53` `DROPPED` |
+| 09:04 | CNI policy | `checkout → payment:8443` `DROPPED` when probing IP directly |
+| 09:05 | Ingress | Client receives HTTP 504 on checkout workflow |
 
-**Đây là kịch bản lab giả lập**, không phải incident thực. Các flows có thể không xuất hiện cùng cấu trúc trên mọi CNI.
+**This is a synthetic lab scenario**, not a live incident report. Flow schemas differ across CNI products.
 
-### 24.3. Phân tích nguyên nhân theo tầng
+### 24.3. Layer-by-Layer Root Cause Analysis
 
-1. **NetworkPolicy thay đổi lúc 09:00** là thay đổi có quan hệ thời gian rõ; chưa đủ kết luận nếu không có log drop.
-2. **Catalog FORWARDED và app success** chứng minh đường cụ thể tới catalog hoạt động theo trường hợp đã đo.
-3. **DNS resolver DROP** có thể gây lỗi lookup tên payment; một DNS failure chưa chứng minh payment backend đã hỏng.
-4. **Payment TCP/8443 DROP** xác nhận thêm một đường egress bị policy chặn khi đã có IP đích.
-5. **HTTP 504 tại ingress** là hậu quả nhìn từ client; nó không chỉ ra chính xác policy nào gây lỗi nếu không có app/CNI timeline.
+1. **09:00 policy change** provides temporal correlation, yet alone does not prove causality without drop verdicts.
+2. **`catalog` `FORWARDED` + app trace** proves that allowed path functions properly.
+3. **DNS resolver `DROPPED`** explains the `payment.finance-lab` lookup failure; DNS failure does not mean `payment` backend died.
+4. **Direct `payment` TCP/8443 `DROPPED`** confirms the business dependency itself also lacks an egress allow rule.
+5. **Ingress HTTP 504** reflects downstream symptom only; without CNI/app correlation it cannot identify which rule failed.
 
-### 24.4. Hướng khắc phục có kiểm soát
+### 24.4. Controlled Remediation
 
-Không xóa default deny toàn namespace. Thay vào đó:
+Do not delete namespace default deny. Instead:
 
-- Xác minh **payment** có phải dependency được phê duyệt của checkout không.
-- Xác định đúng resolver IP/namespace/port mà checkout thực sự sử dụng; NodeLocal DNSCache nếu có có thể cần path khác CoreDNS Service.
-- Bổ sung **egress allow rules hẹp** cho DNS và payment theo policy/selector phù hợp, song song với ingress policy của destination.
-- Kiểm thử **positive** (checkout → catalog/payment/DNS đúng) và **negative** (checkout → admin/data bị chặn) trong lab.
-- Quan sát CNI verdict, app traces và 5xx rate sau canary.
-- Giữ policy revision/change record và khả năng rollback.
+- Confirm **`payment`** is an approved dependency of `checkout`.
+- Identify the live DNS resolver IP/namespace/port used by `checkout` (accounting for NodeLocal DNSCache vs. CoreDNS Pods).
+- Add narrow **egress allow rules** for DNS and `payment` alongside matching ingress rules at the destination.
+- Execute **positive** (`checkout → catalog`/`payment`/DNS) and **negative** (`checkout → admin`/`data` blocked) tests in the lab.
+- Monitor CNI verdicts, app traces, and 5xx rates across canary rollout.
+- Maintain policy revision records and rollback readiness.
 
-### 24.5. Biến thể làm điều tra khó hơn
+### 24.5. Variant Making Triage Harder
 
-Giả sử ở 10:00 pod checkout được thay, IP cũ được gán cho pod monitoring. Một flow 09:03 nếu được gán theo **current Pod IP mapping** sẽ bị kết luận sai là “monitoring truy vấn payment”. Bài học: **network incident timeline phải dùng Pod UID và thời gian hiệu lực**.
+Suppose at 10:00 `checkout` restarts and a `monitoring` Pod inherits its old IP. Querying **current Pod IP mappings** retroactively mislabels the 09:03 drop as "monitoring tried calling payment." Always key incident timelines on **Pod UID + event time**.
 
-Nếu payment call được service mesh mTLS proxy chuyển tiếp, một lỗi certificate/identity còn có thể xảy ra sau khi network policy đã allow. **Không sửa policy rồi dừng điều tra** khi TLS/app vẫn lỗi.
+And if `checkout → payment` traverses a service mesh mTLS proxy, certificate/identity errors can still fail calls even after fixing NetworkPolicies. **Never stop triage at L3/L4 policy** if TLS or app failures persist.
 
-### 24.6. Câu hỏi phân tích tình huống
+### 24.6. Scenario Questions
 
-1. Bằng chứng nào xác nhận DNS bị NetworkPolicy chặn thay vì CoreDNS chết?
-2. HTTP 504 tại ingress có đủ chỉ ra lỗi là egress policy không?
-3. Tại sao cần kiểm tra **cả policy egress của checkout và ingress của payment**?
-4. NetworkPolicy có default-deny egress thì frontend có còn được gọi checkout không?
-5. Vì sao cho DNS TCP/UDP 53 cần hiểu resolver path thực, không chỉ assume một ClusterIP?
-6. Nếu Pod IP được tái sử dụng, trường gì ngăn gán nhầm flow?
-7. Một policy allow theo namespace và pod selector có thể rộng ra thế nào khi YAML thụt lề sai?
-8. Nếu checkout → payment FORWARDED nhưng TLS mTLS lỗi, tìm logs nào tiếp?
+1. Which evidence confirms DNS was blocked by NetworkPolicy rather than CoreDNS crashing?
+2. Is HTTP 504 at ingress enough to blame an egress policy?
+3. Why must you check **both `checkout`'s egress policy and `payment`'s ingress policy**?
+4. With `default-deny-egress` on `shop-lab`, can `frontend` still call `checkout`?
+5. Why does opening DNS UDP/TCP 53 require checking the actual resolver path instead of guessing a ClusterIP?
+6. If Pod IPs recycle, which attributes prevent misattributing historical flows?
+7. How can indentation mistakes widen a namespace + pod selector policy?
+8. If `checkout → payment` shows `FORWARDED` yet mTLS fails, which logs come next?
 
-**Gợi ý:** (1) CNI DROPPED cho đúng resolver identity/flow, đối chiếu DNS app logs; (2) không; (3) allow phải đáp ứng chính sách áp dụng ở cả hai phía khi isolation tương ứng; (4) ingress policy quyết định inbound, default-deny egress chỉ xét outbound của pods được chọn, nhưng các kết nối và chiều phản hồi phải hiểu theo enforcement semantics; (5) NodeLocal cache, hostNetwork và DNS path khác nhau; (6) Pod UID + event time; (7) hai selectors tách thành hai phần tử có thể thành OR; (8) mesh proxy/TLS handshake, cert, trust và app authorization logs.
+**Guidance:** (1) CNI `DROPPED` on resolver flow correlated with app DNS timeouts; (2) no; (3) both sides must permit the flow when both Pods are isolated; (4) ingress rules govern inbound while `default-deny-egress` governs outbound from selected Pods (checking return/state semantics per CNI); (5) NodeLocal caches, `hostNetwork`, and CNI DNS paths vary; (6) Pod UID + valid timestamp; (7) splitting selectors into separate list items turns AND into OR; (8) mesh proxy/TLS handshake, cert/CA trust, and app authorization logs.
 
-## 25. Câu hỏi tự kiểm tra và đáp án gợi ý
+## 25. Review Questions and Reference Answers
 
-**1. Vì sao một pod có hai container thường không có hai Pod IP?**
+**1. Why don't two regular containers inside one Pod get separate Pod IPs?**
 
-Vì các container thông thường trong cùng pod **chia sẻ network namespace** và địa chỉ mạng của pod. Muốn phân biệt ai tạo kết nối loopback, cần process/socket/app telemetry thay vì chỉ dựa vào Pod IP.
+Standard containers in the same Pod **share a single network namespace** and IP stack. Differentiating intra-Pod loopback callers requires process, socket, or app telemetry rather than Pod IPs.
 
-**2. Vì sao tcpdump trên node NIC có thể không hiển thị IP pod mà chỉ thấy IP node?**
+**2. Why might `tcpdump` on a node NIC show only node IPs instead of Pod IPs?**
 
-Vì traffic cross-node có thể được encapsulate trong VXLAN/Geneve hoặc đã trải qua SNAT. Phải xác định capture point, outer/inner headers và CNI datapath.
+Cross-node Pod packets are often encapsulated inside VXLAN/Geneve overlays or translated via SNAT. Always check capture hooks, inner/outer headers, and CNI datapaths.
 
-**3. IP của Kubernetes Service có luôn là endpoint thực nhận TCP connection không?**
+**3. Is a Kubernetes Service IP always the final TCP socket destination?**
 
-Không. ClusterIP có thể là một **logical VIP**, được xử lý qua iptables/IPVS/eBPF service forwarding tới một endpoint pod khác; cần flow và endpoint mapping theo thời điểm.
+No. A `ClusterIP` is usually a **logical VIP** translated by `iptables`/IPVS/eBPF to backing Pod endpoints; capture pre-/post-NAT and EndpointSlice mappings with timestamps.
 
-**4. Vì sao không nên tìm một flow cũ bằng Pod IP hiện tại rồi kết luận owner?**
+**4. Why shouldn't investigators attribute old flows using current live Pod IP mappings?**
 
-Vì pod IP có thể được tái sử dụng. Phải dùng **Pod UID, cluster, thời gian hiệu lực và workload owner**.
+Pod IPs are recycled rapidly. Always correlate via **Pod UID, cluster, valid timestamp window, and workload owner**.
 
-**5. Flow verdict FORWARDED có nghĩa HTTP request đã thành công không?**
+**5. Does a flow verdict of `FORWARDED` prove an HTTP request succeeded?**
 
-Không. Nó chỉ phản ánh traffic vượt qua **một điểm enforcement/observation**; TLS, app authz, DB hoặc backend có thể tiếp tục thất bại.
+No. It only proves the packet cleared **one observation/enforcement point**; TLS handshakes, app authZ, databases, or backends can still fail.
 
-**6. HTTP 403 ở ứng dụng có nghĩa NetworkPolicy đã drop packet không?**
+**6. Does HTTP 403 indicate a NetworkPolicy drop?**
 
-Không. HTTP 403 thường được tạo bởi ứng dụng/gateway/mesh tại L7; traffic có thể đã vượt qua L3/L4 bình thường.
+No. HTTP 403 is emitted at L7 by apps, gateways, or meshes after L3/L4 packets succeeded.
 
-**7. NetworkPolicy được khai báo nhưng CNI không thực thi, điều gì có thể xảy ra?**
+**7. What goes wrong when a NetworkPolicy exists in Kubernetes yet the CNI ignores it?**
 
-Không thể coi policy đó là ranh giới bảo vệ có hiệu lực. Cần xác minh CNI support và kiểm thử **deny** thực tế.
+The policy provides zero enforcement. Verify CNI feature support and confirm with live **deny** tests.
 
-**8. Tại sao phải kiểm tra cả ingress và egress policy trong một kết nối pod-to-pod?**
+**8. Why check both ingress and egress policies for Pod-to-Pod flows?**
 
-Vì luồng có thể chịu enforcement ở cả source và destination khi những pods bị isolation bởi policies tương ứng. Một allow ở source không tự mở ingress của destination.
+When source and destination are isolated by policies, both **source egress** and **destination ingress** must permit the flow.
 
-**9. Hai mục namespaceSelector và podSelector cùng phần tử from khác gì hai phần tử from riêng biệt?**
+**9. How does placing `namespaceSelector` and `podSelector` in one `from` entry differ from two separate `from` entries?**
 
-Cùng một phần tử thường là **AND** (pod matching trong namespace matching). Tách thành hai phần tử danh sách sẽ cho **OR**, có thể mở rộng phạm vi được phép.
+Same entry creates **AND** (matching Pods inside matching namespaces); separate entries create **OR**, potentially widening access far past intent.
 
-**10. CNI flow log có thay Kubernetes audit không?**
+**10. Do CNI flow logs replace Kubernetes audit logs?**
 
-Không. Flow log phản ánh data plane; audit cho biết API actions như ai cập nhật NetworkPolicy/Deployment và kết quả của hành động đó.
+No. Flow logs capture the data plane; Kubernetes audit logs capture control-plane mutations such as who edited a NetworkPolicy or Deployment.
 
-**11. Cilium/Hubble hoặc eBPF có tự giải mã mọi HTTPS không?**
+**11. Do Cilium/Hubble or eBPF decrypt all HTTPS automatically?**
 
-Không. Dữ liệu L7 chỉ quan sát được khi có instrumentation/proxy ở điểm có plaintext và quyền phù hợp; network hooks thường thấy encrypted packets/metadata.
+No. L7 visibility requires explicit proxy or library instrumentation with permissions; raw network hooks observe TLS ciphertext and metadata.
 
-**12. Tại sao “không có DNS query” không chứng minh container không ra Internet?**
+**12. Why doesn't "zero DNS logs" prove a container never reached the Internet?**
 
-Vì cache, DNS ngoài cluster, DoH/DoT, proxy hoặc kết nối trực tiếp tới IP có thể không tạo event ở resolver đang giám sát.
+Caches, external resolvers, DoH/DoT, proxies, and hardcoded direct IPs bypass monitored cluster DNS logs.
 
-**13. Một public NAT IP duy nhất có xác định pod gây outbound connection không?**
+**13. Can one public NAT IP identify which Pod initiated an outbound call?**
 
-Không. Cần **NAT mappings theo thời gian**, source Pod UID và network tuples, nhất là khi nhiều pods dùng chung gateway.
+No. Correlate **historical NAT mappings**, source Pod UIDs, and 5-tuples—especially across shared gateways.
 
-**14. Vì sao service mesh telemetry có thể đếm một request nhiều lần?**
+**14. Why can service mesh telemetry count a single request multiple times?**
 
-Vì cùng logical request được nhìn ở app→local proxy, proxy→remote proxy và remote proxy→app, hoặc ở nhiều network hooks. Phải dedup/diễn giải theo observation point.
+The same transaction crosses `app → local proxy`, `proxy → remote proxy`, and `remote proxy → app` hooks; deduplicate and label by exact `observation_point`.
 
-**15. HostNetwork Pod có bắt buộc xuất hiện như traffic qua default CNI pod veth không?**
+**15. Does a `hostNetwork` Pod appear on a standard CNI Pod `veth`?**
 
-Không. Nó dùng host network namespace và cần host/process-level observation hoặc sensor khác.
+No. It uses the host network stack and requires host/process-level telemetry or specialized sensors.
 
-**16. Kết nối trên secondary interface/SR-IOV có thể bỏ qua quan sát của default CNI không?**
+**16. Can traffic over secondary interfaces / SR-IOV skip default CNI monitoring?**
 
-Có thể, tùy plugin/driver. Vì vậy inventory interfaces và policy/enforcement coverage phải được kiểm chứng.
+Yes, depending on plugins/drivers. Always inventory every interface and verify enforcement/telemetry coverage per NIC.
 
-**17. Những dấu hiệu nào giúp phân biệt network timeout với ứng dụng quá tải?**
+**17. Which signals separate network timeouts from an overloaded application?**
 
-DNS resolution, endpoint readiness, TCP handshake/retransmission, policy verdict, mesh TLS, HTTP/gRPC status, application traces và backend metrics.
+DNS lookups, endpoint readiness, TCP handshakes/retransmits, policy verdicts, mesh TLS logs, HTTP/gRPC statuses, distributed traces, and backend resource metrics.
 
-**18. Vì sao lưu lượng lớn từ backup job không tự là exfiltration?**
+**18. Why aren't large backup transfers automatically data exfiltration?**
 
-Vì phải xác minh hướng byte, lịch công việc, destination, app data access và quyền; byte counter không cho biết dữ liệu có bị truy cập trái phép.
+Confirm byte directionality, job schedules, approved destinations, app data-access logs, and permissions—byte volume alone proves no unauthorized access.
 
-**19. Vì sao chỉ theo dõi flow count có thể bỏ lỡ workload tốn tài nguyên?**
+**19. Why does tracking only connection counts miss resource-heavy workloads?**
 
-Một connection duy nhất có thể truyền rất nhiều byte hoặc nhiều HTTP/2/gRPC requests; cần bytes/latency/concurrency và L7 metrics.
+Single persistent HTTP/2 or gRPC connections carry huge payloads and thousands of RPCs; track bytes, latency, concurrency, and L7 metrics.
 
-**20. Nếu collector ngừng gửi log, số alert giảm, đó có phải cải thiện an ninh?**
+**20. If collectors go silent and alerts drop to zero, did security improve?**
 
-Không. Cần theo dõi **collector health, event loss, ingest latency và coverage**. “Không thấy” có thể là mất telemetry.
+No. Monitor **collector health, dropped buffers, ingest lag, and coverage**—silence frequently signals telemetry failure.
 
-**21. Vì sao không dùng raw HTTP headers hoặc full PCAP làm log mặc định cho mọi pod?**
+**21. Why avoid full PCAPs or raw HTTP headers by default for all Pods?**
 
-Vì dễ chứa credentials, tokens, nội dung cá nhân/nhạy cảm và gây chi phí lớn. Ưu tiên metadata đủ mục đích, masking, RBAC và retention.
+They leak credentials, tokens, and PII while exploding cost. Prefer scoped metadata, redaction, RBAC, and bounded retention.
 
-**22. Một service graph được dựng từ observed flows có tự trở thành allowlist an toàn không?**
+**22. Is an automatically generated service graph ready to copy straight into NetworkPolicy allowlists?**
 
-Không. Flows có thể gồm hoạt động trái phép, thử nghiệm, retry hoặc artifact của proxy/NAT. Owner phải xác minh legitimate dependencies trước khi áp policy.
+No. Observed traffic can include rogue flows, experiments, retries, or NAT artifacts. Owners must validate real dependencies first.
 
-**23. Một TCP reset có luôn là bằng chứng firewall chặn không?**
+**23. Does a TCP `RST` always mean a firewall blocked the connection?**
 
-Không. Endpoint hoặc proxy có thể gửi RST vì service không listen, timeout hoặc chính sách. Cần xác định nguồn reset và log liên quan.
+No. Target processes, proxies, or closed ports also emit `RST`s; verify reset origin and correlated logs.
 
-**24. Khi gắn alert “Pod A quét nhiều cổng”, những dữ liệu bổ sung quan trọng là gì?**
+**24. What context belongs in a "Pod A scanning multiple ports" alert?**
 
-Pod UID và owner, số destination ports/identities theo thời điểm, policy verdicts, scanner đã được phê duyệt, deploy context, runtime/process và phạm vi các network paths.
+Pod UID and owner, distinct destination ports/identities over time, policy verdicts, approved scanner lists, recent deploys, process/runtime events, and traversed network paths.
 
-**25. Tại sao NetworkPolicy ingress/egress không thay quyền API?**
+**25. Why can't NetworkPolicy ingress/egress replace API authorization?**
 
-Vì NetworkPolicy kiểm soát kết nối L3/L4 theo nguồn/đích/port (và những khả năng mở rộng của CNI nếu có), không chứng minh user có quyền đọc từng tài nguyên nghiệp vụ. API vẫn phải authenticate/authorize request.
+NetworkPolicy governs L3/L4 reachability (plus vendor extensions), whereas APIs must authenticate callers and authorize every resource/tenant action.
 
-## 26. Những hiểu lầm thường gặp
+## 26. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Mỗi container trong một Pod có một IP riêng.” | Container thông thường trong cùng Pod chia sẻ network namespace/Pod IP. |
-| “Nếu Pod A gọi được Service VIP thì đã có thể kết luận IP nào thực nhận.” | Endpoint selection và NAT cần được đối chiếu. |
-| “Flow trên node NIC luôn hiển thị các Pod IP.” | Overlay/SNAT có thể che inner Pod identities. |
-| “Pod IP cố định là identity an ninh đủ tin cậy.” | IP có thể đổi/tái sử dụng; dùng Pod UID, workload, time và identity đúng nguồn. |
-| “Tất cả flows đều phải đi qua Linux bridge.” | CNI có routed/eBPF/tunnel/offload và nhiều datapaths khác. |
-| “NetworkPolicy tồn tại nghĩa là CNI đang chặn traffic.” | Phải kiểm tra plugin support, selectors và enforcement thực tế. |
-| “Default-deny ingress tự deny mọi egress.” | Ingress và egress là các hướng policy khác nhau. |
-| “Một allow policy có thể phủ định mọi allow policy khác.” | NetworkPolicy chuẩn có additive allow semantics; cần đọc policy hiệu lực. |
-| “CNI FORWARDED nghĩa là ứng dụng trả HTTP 200.” | Network verdict khác TLS/auth/app status. |
-| “HTTP 403 là do NetworkPolicy.” | HTTP 403 thường là kết quả L7; policy drop có biểu hiện khác. |
-| “Một flow record là một HTTP request.” | Persistent connections/HTTP2/gRPC có thể có nhiều requests trên một flow. |
-| “Chụp PCAP ở một interface là thấy toàn cluster.” | Có nhiều namespaces, tunnels, secondary interfaces và offload. |
-| “Cài eBPF agent là tự thấy plaintext HTTPS.” | Phụ thuộc hook, TLS endpoint và instrumentation. |
-| “Service mesh thấy tất cả network traffic của workloads.” | Có bypass, exempt ports, ambient modes, protocol limitations. |
-| “Bật mTLS đã kiểm tra quyền user của mọi API.” | Workload authentication khác end-user authorization. |
-| “Không thấy CoreDNS query nghĩa là không có DNS.” | Cache, DoH/DoT, resolvers khác và IP trực tiếp tạo điểm mù. |
-| “Một public NAT IP tương đương một pod.” | Nhiều pods có thể chia sẻ egress IP; cần temporal NAT mapping. |
-| “Bytes out tăng tức là data theft.” | Cần xem hướng đo và application/data audit. |
-| “Một Pod mới gọi endpoint mới là tấn công.” | Deployment/scale/new dependency có thể hợp lệ. |
-| “Flow logs thay được Kubernetes audit.” | Data plane và control plane ghi các loại bằng chứng khác nhau. |
-| “Có metric count thì không cần sensor health.” | Collector drop/sampling/restart có thể làm metric/alert sai. |
-| “Mọi dữ liệu càng chi tiết càng an toàn.” | Nguy cơ lộ secrets, privacy và storage/CPU rất lớn. |
-| “Tắt NetworkPolicy sẽ là cách nhanh nhất sửa timeout.” | Nguy cơ mở ranh giới; phải tìm DNS/policy/routing/TLS nguyên nhân. |
-| “Một service graph tự sinh từ logs luôn là least-privilege.” | Phải xác minh quyền nghiệp vụ và những dependency chưa thấy do sampling. |
+| "Every container inside a Pod gets its own IP." | Standard containers in one Pod share one network namespace and Pod IP. |
+| "Reaching a Service VIP proves which backend IP handled it." | Endpoint selection and NAT mappings must be correlated. |
+| "Node NIC flows always show real Pod IPs." | Overlays and SNAT obscure inner Pod identities. |
+| "Pod IP is a durable security identity." | IPs recycle; key off Pod UID, workload owner, timestamps, and workload identity. |
+| "Every container flow crosses a Linux bridge." | CNIs use routing, eBPF, tunnels, hardware offload, and diverse datapaths. |
+| "Having a NetworkPolicy object means CNI is blocking traffic." | Verify plugin support, selectors, and live enforcement. |
+| "Default-deny ingress blocks outbound egress." | Ingress and egress are configured independently. |
+| "One deny policy overrides overlapping allow policies." | Native NetworkPolicy unions allow rules; inspect all matching policies. |
+| "CNI `FORWARDED` equals HTTP 200." | Network verdict differs from TLS, authZ, and app outcomes. |
+| "HTTP 403 means NetworkPolicy dropped it." | HTTP 403 is an L7 response; NetworkPolicy drops packets before L7. |
+| "One flow record equals one HTTP request." | Persistent sockets, HTTP/2, and gRPC multiplex many requests per flow. |
+| "One `tcpdump` on one NIC captures the whole cluster." | Multiple namespaces, overlays, secondary NICs, and offloads split traffic. |
+| "Running an eBPF agent automatically sees plaintext HTTPS." | Visibility requires exact TLS hooks/proxies and permissions. |
+| "Service meshes observe 100% of workload traffic." | Bypasses, exempted ports, ambient modes, and unsupported protocols create gaps. |
+| "Enabling mTLS authorizes every user API call." | Service authentication differs from end-user resource authorization. |
+| "No CoreDNS logs means zero DNS activity." | Caches, DoH/DoT, alternate resolvers, and direct IPs bypass CoreDNS. |
+| "One public NAT IP maps 1:1 to one Pod." | Hundreds of Pods can share one NAT IP; use temporal NAT correlation. |
+| "Spiking outbound bytes equals data theft." | Verify direction, schedules, destinations, and app data audits. |
+| "A Pod calling a new endpoint is automatically an attack." | Deploys, scaling, and new features legitimately shift edges. |
+| "Flow logs replace Kubernetes audit logs." | Data-plane vs. control-plane logs capture distinct facts. |
+| "Having metric counts makes sensor health checks optional." | Drops, sampling, and restarts silently skew counts. |
+| "Capturing maximum detail everywhere makes systems safer." | Over-collection leaks secrets, breaches privacy, and strains storage/CPU. |
+| "Deleting NetworkPolicies is the fastest fix for timeouts." | Drops trust boundaries; diagnose DNS, policy, routing, and TLS instead. |
+| "Auto-generated dependency maps equal least privilege." | Validate business necessity and uncover flows hidden by sampling. |
 
-## 27. Tổng kết
+## 27. Summary
 
-**Quan sát lưu lượng container** là quá trình dựng lại bức tranh mạng dựa trên **đường đi thật và danh tính thật của workload**, không chỉ dựa trên IP/port. Trong Kubernetes và container networking, gói tin có thể đi qua **namespace, veth, CNI, service forwarding/NAT, overlay, node interfaces, ingress/egress gateways và service mesh**. Mỗi điểm quan sát chỉ thấy một phần.
+**Container traffic observability** reconstructs network activity from **actual datapaths and verified workload identities**, never raw IPs and ports alone. Across Kubernetes and containers, packets cross **namespaces, `veth` pairs, CNIs, Service NATs, overlays, host NICs, gateways, and service meshes**—where every hook reveals just one slice.
 
-Một mô hình đáng tin cần kết hợp:
+Reliable architectures unite:
 
-- **CNI/eBPF flow logs và network policy verdicts** để biết L3/L4 traffic được cho phép hay chặn.
-- **Kubernetes Pod/EndpointSlice/audit events theo thời gian** để gắn Pod UID, workload owner, policy revision và service mapping.
-- **DNS, cloud NAT, ingress/mesh L7 logs, application traces** để phân tích tên đích, yêu cầu nghiệp vụ, TLS và authorization.
-- **Metrics về RTT, packet drops, retransmits, conntrack, DNS và pipeline health** để phân biệt sự cố khả dụng và tấn công.
-- **Privacy, RBAC, sampling/retention, log integrity và incident runbook** để việc quan sát không trở thành lỗ hổng mới.
+- **CNI/eBPF flow logs and policy verdicts** showing L3/L4 enforcement.
+- **Time-aligned Kubernetes Pod/EndpointSlice/audit events** binding Pod UIDs, owners, revisions, and Service mappings.
+- **DNS, cloud NAT, ingress/mesh L7 logs, and app traces** exposing hostnames, business requests, TLS, and authZ.
+- **Technical metrics (RTT, drops, retransmits, `conntrack`, DNS, pipeline health)** separating outages from attacks.
+- **Privacy, RBAC, sampling/retention, log integrity, and incident runbooks** keeping telemetry from turning into a vulnerability.
 
-Trong **SECURITY_NETWORK_SECURITY**, những bằng chứng này hỗ trợ thiết kế **phân đoạn mạng, firewall, network access control, IDS/IPS, bảo vệ DNS, VPN, bảo mật workload/cloud và điều tra xâm nhập**. Hãy bắt đầu từ câu hỏi cần trả lời, xác minh **điểm quan sát có thấy được traffic đó không**, liên kết dữ liệu bằng danh tính và thời gian, sau đó mới quyết định có cần bổ sung quyền hay telemetry sâu hơn.
+Within **SECURITY_NETWORK_SECURITY**, these observables anchor **segmentation, firewalls, NAC, IDS/IPS, DNS protection, VPNs, cloud/workload defense, and intrusion forensics**. Always start with the question at hand, prove **your sensor sits on the real datapath**, correlate identities over accurate timestamps, and only then decide what policy or deeper telemetry belongs next.
 
-### Tài liệu tham khảo và hướng đọc thêm
+### References and Further Reading
 
-- **Kubernetes Documentation — Services, EndpointSlices, DNS for Services and Pods:** logical service routing, endpoints và tên miền nội bộ.
-- **Kubernetes Documentation — Network Policies:** selectors, ingress/egress isolation và yêu cầu hỗ trợ từ CNI.
-- **Kubernetes Documentation — Pod Lifecycle, Pod Networking và Audit:** identity/vòng đời pod, cơ chế mạng và audit API.
-- **Kubernetes Documentation — Debugging Services và Debugging Pods:** cách kiểm tra hợp lệ khi pod/service không kết nối.
-- **Container Network Interface (CNI) Specification:** cấu trúc plugin và cơ chế triển khai mạng container.
-- **Linux kernel documentation — Network namespaces, veth, traffic control, eBPF và conntrack:** cơ chế Linux datapath và điểm quan sát.
-- **Cilium / Hubble Documentation:** eBPF datapath, flow observation, identities và policy verdicts theo tính năng/version.
-- **Calico Documentation:** chính sách mạng và khả năng flow logs theo sản phẩm/mode triển khai.
-- **Istio, Linkerd và các service mesh docs đang dùng:** mTLS workload identity, access logs, proxy/ambient traffic và limits.
-- **OpenTelemetry Documentation:** khái niệm traces, metrics, logs, Collectors và resource attributes.
-- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** mã hóa kênh truyền và handshake.
-- **RFC 9110 / RFC 9113:** HTTP semantics và HTTP/2 multiplexing, giúp phân biệt request với connection.
-- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** dải địa chỉ cho ví dụ minh họa.
-- **NIST SP 800-207 — Zero Trust Architecture:** lý do network access cần kết hợp identity/authorization theo tài nguyên.
-- **OWASP Kubernetes Security Cheat Sheet:** hardening, RBAC, phân đoạn và kiểm soát container/Kubernetes.
-- **Tài liệu CNI, cloud network/flow logging và mesh của đúng phiên bản đang triển khai:** xác minh chính xác datapath, fields, sampling, limitations và policy enforcement.
+- **Kubernetes Documentation — Services, EndpointSlices, DNS for Services and Pods:** logical service routing, endpoints, and internal naming.
+- **Kubernetes Documentation — Network Policies:** selectors, ingress/egress isolation, and CNI support requirements.
+- **Kubernetes Documentation — Pod Lifecycle, Pod Networking, and Audit:** Pod identity/lifecycles, networking models, and audit APIs.
+- **Kubernetes Documentation — Debugging Services and Debugging Pods:** sanctioned triage workflows for non-connecting Pods/Services.
+- **Container Network Interface (CNI) Specification:** plugin architecture and container networking execution.
+- **Linux Kernel Documentation — Network namespaces, `veth`, traffic control, eBPF, and `conntrack`:** Linux datapath internals and hooks.
+- **Cilium / Hubble Documentation:** eBPF datapaths, flow observability, identities, and policy verdicts by version.
+- **Calico Documentation:** network policy enforcement and flow-log capabilities by edition/mode.
+- **Istio, Linkerd, and deployed service mesh docs:** mTLS workload identities, access logs, proxy/ambient datapaths, and caveats.
+- **OpenTelemetry Documentation:** traces, metrics, logs, Collectors, and resource schemas.
+- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** encrypted transport and handshakes.
+- **RFC 9110 / RFC 9113:** HTTP semantics and HTTP/2 multiplexing separating requests from connections.
+- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** documentation IP blocks used for examples.
+- **NIST SP 800-207 — Zero Trust Architecture:** combining network controls with per-resource identity and authorization.
+- **OWASP Kubernetes Security Cheat Sheet:** hardening, RBAC, segmentation, and container/cluster controls.
+- **CNI, cloud flow-log, and service-mesh documentation matching your deployed versions:** exact datapaths, schemas, sampling, caveats, and enforcement behavior.

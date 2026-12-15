@@ -1,382 +1,382 @@
-# Password reuse: rủi ro tái sử dụng mật khẩu trong IAM
+# Password Reuse: Risks of Reusing Passwords in IAM
 
-## 1. Password reuse là gì?
+## 1. What Is Password Reuse?
 
-**Password reuse** (*tái sử dụng mật khẩu*) là việc dùng **cùng một mật khẩu hoặc một biến thể dễ suy đoán** để xác thực tại nhiều tài khoản, ứng dụng, môi trường hoặc giai đoạn khác nhau. Ví dụ, một nhân viên dùng cùng bí mật đăng nhập cho email công ty, công cụ quản lý mã nguồn và tài khoản trên dịch vụ bên ngoài. Nếu một dịch vụ bị lộ thông tin xác thực, các tài khoản khác có thể bị tấn công dù chính những hệ thống đó chưa bị xâm nhập.
+**Password reuse** is the practice of using **the same password or an easily predictable variant** to authenticate across multiple accounts, applications, environments, or timeframes. For example, an employee uses the same secret to sign in to corporate email, a source code repository, and an external service account. If one service suffers a credential leak, the other accounts can be attacked even though those systems themselves were never breached.
 
-Trong **Identity and Access Management (IAM)**, password reuse là vấn đề của **vòng đời phương tiện xác thực**, không chỉ là lời khuyên đặt mật khẩu mạnh. Rủi ro có thể xuất hiện từ ngày **Joiner** tạo tài khoản đầu tiên, tích lũy khi **Mover** được cấp thêm ứng dụng/quyền và tiếp tục tồn tại sau **Leaver** nếu các tài khoản, mật khẩu cục bộ hoặc credential của dịch vụ chưa bị thu hồi.
+In **Identity and Access Management (IAM)**, password reuse is an **authentication-factor lifecycle** issue, not just advice to pick a strong password. Risks can begin on **Joiner** day when the first account is created, accumulate as a **Mover** receives additional apps/permissions, and persist after **Leaver** if local passwords, accounts, or service credentials remain unrevoked.
 
-Cần phân biệt ba hành vi:
+Three behaviors should be distinguished:
 
-- **Dùng lại đúng một bí mật:** cùng mật khẩu cho hai tài khoản không liên quan.
-- **Dùng biến thể theo mẫu:** thêm tên ứng dụng, số tăng dần hoặc thay đổi vài ký tự; kẻ tấn công biết một mật khẩu có thể dự đoán những biến thể còn lại.
-- **Dùng chung mật khẩu giữa nhiều người:** nhiều nhân viên biết mật khẩu của cùng một tài khoản. Đây là vấn đề *shared credentials*; không hoàn toàn đồng nghĩa reuse, nhưng cũng làm mất khả năng quy trách nhiệm và thu hồi theo từng người.
+- **Reusing the exact same secret:** identical password across two unrelated accounts.
+- **Using patterned variants:** appending an app name, incrementing digits, or changing a few characters; once an attacker knows one password, they can predict the rest.
+- **Sharing a password among multiple people:** several employees know the password for the same account. This is a *shared credentials* issue; not identical to personal cross-service reuse, yet it likewise destroys individual accountability and per-person revocation.
 
-**Mục tiêu bài học:** xác định những đường lan truyền rủi ro do reuse, phân biệt các phương thức tấn công, kiểm soát bằng mật khẩu riêng biệt, password manager, MFA/phương thức chống phishing, IdP/SSO, đồng bộ SCIM, và phát hiện truy cập tồn dư bằng đối soát tài khoản.
+**Lesson objectives:** identify risk propagation paths caused by reuse, distinguish attack techniques, mitigate via unique passwords, password managers, MFA/phishing-resistant methods, IdP/SSO, SCIM sync, and detect residual access via account reconciliation.
 
-## 2. Vì sao một mật khẩu bị lộ ảnh hưởng nhiều tài khoản?
+## 2. Why Does One Exposed Password Impact Multiple Accounts?
 
-Mật khẩu là một **shared secret** giữa người sử dụng và cơ chế xác minh tương ứng. Nếu kẻ tấn công có một cặp thông tin đăng nhập bị lộ ở nguồn A, họ có thể thử đăng nhập ở nguồn B bằng cùng thông tin hoặc biến thể gần giống. Không cần xâm nhập hệ thống B để tận dụng sự tái sử dụng này.
+A password is a **shared secret** between the user and the verifying mechanism. If an attacker obtains a leaked credential pair from source A, they can try signing in at source B using the same credential or close variants. Breaking into system B is unnecessary to exploit this reuse.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng dùng cùng mật khẩu<br/>cho dịch vụ ngoài và tài khoản công việc"] --> B["Một dịch vụ bị lộ credential"]
-    B --> C["Kẻ tấn công có cặp định danh / mật khẩu"]
-    C --> D["Thử đăng nhập vào IdP hoặc ứng dụng khác"]
-    D --> E{"Đường xác thực còn chấp nhận?"}
-    E -->|"Không"| F["Chặn, ghi nhận và điều tra theo rủi ro"]
-    E -->|"Có"| G["Có thể chiếm phiên hoặc tài khoản"]
-    G --> H["Truy cập dữ liệu theo quyền của tài khoản"]
-    H --> I["Có thể mở rộng tác động nếu quyền quá rộng"]
+    A["User uses same password<br/>for external service and work account"] --> B["One service leaks credentials"]
+    B --> C["Attacker holds identifier / password pair"]
+    C --> D["Attempts login at IdP or other app"]
+    D --> E{"Auth path still accepts it?"}
+    E -->|"No"| F["Block, log, and investigate per risk"]
+    E -->|"Yes"| G["May hijack session or account"]
+    G --> H["Access data per account permissions"]
+    H --> I["Blast radius grows if permissions are overly broad"]
 ~~~
 
-Hệ quả phụ thuộc nhiều yếu tố: email/tên đăng nhập có tương ứng không, tài khoản có MFA hay passkey, IdP có giám sát đăng nhập bất thường không, resource server thực thi quyền gì và credential còn hiệu lực không.
+The outcome depends on several factors: whether emails/usernames match, whether the account has MFA or passkeys, whether the IdP monitors anomalous logins, what authorization the resource server enforces, and whether the credential is still active.
 
-**Mật khẩu mạnh nhưng bị dùng lại vẫn có rủi ro.** Độ dài và tính khó đoán giảm nguy cơ dò mật khẩu từ đầu; chúng không ngăn một mật khẩu đã bị lộ ở nơi khác được thử lại nguyên vẹn.
+**A strong password that is reused still carries risk.** Length and unpredictability reduce the chance of guessing a password from scratch; they do not stop a password leaked elsewhere from being replayed verbatim.
 
-### Ví dụ với ba hệ thống
+### Example Across Three Systems
 
-| Hệ thống | Tài khoản | Tình trạng | Tác động khi dùng lại mật khẩu |
+| System | Account | Status | Impact When Password Is Reused |
 | --- | --- | --- | --- |
-| Diễn đàn ngoài công ty | Tài khoản cá nhân | Cơ sở dữ liệu credential bị lộ | Có thể trở thành nguồn bí mật bị lộ |
-| IdP doanh nghiệp | Tài khoản nhân viên | Có quyền SSO vào nhiều ứng dụng | Tấn công đăng nhập có thể ảnh hưởng nhiều ứng dụng |
-| Kho mã nguồn | Tài khoản cục bộ | Không liên kết IdP/MFA đầy đủ | Có thể là đường truy cập khác dù IdP đã được bảo vệ |
+| External public forum | Personal account | Credential database leaked | Can become the source of the exposed secret |
+| Corporate IdP | Employee account | Grants SSO into many apps | Login attack can affect multiple applications |
+| Source repository | Local account | Lacks full IdP/MFA linkage | Can serve as an alternate entry path even if IdP is protected |
 
-Rủi ro tăng khi quyền truy cập rộng hoặc có nhiều tài khoản nằm ngoài vòng quản lý IAM. Vì vậy cần kết hợp **bảo vệ bí mật** với **quản trị entitlement, trạng thái tài khoản và truy cập tại hệ thống đích**.
+Risk grows when permissions are broad or many accounts sit outside IAM governance. Therefore, **secret protection** must be paired with **entitlement governance, account status, and target-system access controls**.
 
-## 3. Phân biệt các kiểu tấn công liên quan đến mật khẩu
+## 3. Distinguishing Password-Related Attack Techniques
 
-| Kỹ thuật | Cách hoạt động ở mức khái niệm | Liên hệ với password reuse | Kiểm soát trọng tâm |
+| Technique | Conceptual Mechanism | Relation to Password Reuse | Core Controls |
 | --- | --- | --- | --- |
-| **Credential stuffing** | Sử dụng nhiều cặp định danh/mật khẩu đã bị lộ để thử trên dịch vụ khác | **Trực tiếp tận dụng reuse** giữa các tài khoản | Mật khẩu riêng, MFA chống phishing, phát hiện tự động hóa |
-| **Password spraying** | Thử một hoặc vài mật khẩu phổ biến trên nhiều tài khoản | Không cần biết mật khẩu đã lộ của một người | Chặn mật khẩu phổ biến, rate limit và phát hiện đăng nhập bất thường |
-| **Brute-force guessing** | Đoán nhiều giá trị bí mật đối với một tài khoản/nhóm đích | Có thể tận dụng các biến thể yếu | Giới hạn thử, mật khẩu dài và kiểm soát rủi ro |
-| **Phishing** | Lừa chủ thể cung cấp bí mật hoặc xác thực tại điểm giả mạo | Mật khẩu bị lấy có thể được thử trên nhiều nơi | Passkey/WebAuthn, giáo dục, bảo vệ đăng nhập |
-| **Password database compromise** | Kẻ tấn công có bản lưu xác minh mật khẩu từ hệ thống | Có thể dẫn tới lộ mật khẩu được tái sử dụng nếu bí mật bị khôi phục | Băm mật khẩu đúng cách, salt, kiểm soát dữ liệu |
-| **Shared-account misuse** | Nhiều người sử dụng cùng account/bí mật | Không phải reuse xuyên dịch vụ nhưng làm mất tính cá nhân hóa | Account riêng, phân quyền và quản trị đặc quyền |
+| **Credential stuffing** | Replaying many leaked identifier/password pairs across other services | **Directly exploits reuse** across accounts | Unique passwords, phishing-resistant MFA, automation detection |
+| **Password spraying** | Trying one or a few common passwords across many accounts | Does not require knowing a specific user's leaked password | Block common passwords, rate limit, detect anomalous logins |
+| **Brute-force guessing** | Guessing many secret values against a target account/group | Can exploit weak variants | Attempt limits, long passwords, risk controls |
+| **Phishing** | Tricking subjects into entering secrets or authenticating at fake endpoints | Captured password can be tried across many places | Passkeys/WebAuthn, training, login protection |
+| **Password database compromise** | Attacker obtains stored password verifiers from a system | Can expose reused passwords if secrets are recovered | Proper password hashing, salts, data controls |
+| **Shared-account misuse** | Multiple people use the same account/secret | Not cross-service reuse, yet breaks individual attribution | Individual accounts, authorization, privileged governance |
 
-Không nên gộp mọi đăng nhập thất bại thành “credential stuffing”. Các chiến dịch tấn công và lỗi người dùng có dấu hiệu khác nhau; **phân loại đúng giúp chọn biện pháp và tránh làm khóa nhầm hàng loạt nhân viên hợp lệ**.
+Do not lump every failed sign-in into "credential stuffing." Attack campaigns and user typos exhibit different signals; **accurate classification guides control selection and avoids mistakenly locking out hordes of legitimate employees**.
 
-## 4. Những nguồn dẫn tới tái sử dụng mật khẩu trong doanh nghiệp
+## 4. Sources Leading to Password Reuse in Enterprises
 
-1. **Quá nhiều tài khoản cục bộ:** cùng một nhân viên phải nhớ nhiều mật khẩu ở những ứng dụng chưa dùng SSO.
-2. **Quy trình onboarding thủ công:** tài khoản mới được cấp mật khẩu mặc định giống nhau hoặc nhân viên tự đặt lại bằng bí mật quen thuộc.
-3. **Ứng dụng cũ (*legacy*):** vẫn sử dụng local login song song với IdP dù doanh nghiệp đã triển khai SSO.
-4. **Tài khoản đặc quyền:** mật khẩu quản trị bị dùng lại trên nhiều máy chủ, môi trường hoặc hệ thống.
-5. **Chia sẻ bí mật qua tài liệu/ticket:** bí mật được sao chép và được nhiều người sử dụng.
-6. **Thói quen thay đổi theo chu kỳ:** người dùng đổi hậu tố hoặc số nhưng giữ mẫu gốc vì phải thay thường xuyên.
-7. **Tài khoản dịch vụ:** một password hoặc secret được cấu hình cho nhiều workload, môi trường và dịch vụ.
-8. **Tuyển dụng lại (*rehire*):** credential cũ vô tình được kích hoạt lại, gây nguy cơ kế thừa phiên hoặc quyền trước đây.
+1. **Too many local accounts:** a single employee must remember many passwords in apps not yet using SSO.
+2. **Manual onboarding workflows:** new accounts receive identical default passwords, or employees reset them to familiar secrets.
+3. **Legacy applications:** maintain local logins alongside the IdP despite enterprise SSO deployment.
+4. **Privileged accounts:** admin passwords reused across multiple servers, environments, or systems.
+5. **Secrets shared in docs/tickets:** secrets copied and used by multiple people.
+6. **Periodic rotation habits:** users change a suffix or digit while keeping the base pattern because of frequent forced changes.
+7. **Service accounts:** a single password or secret configured across multiple workloads, environments, and services.
+8. **Rehire:** old credentials accidentally reactivated, risking inheritance of prior sessions or permissions.
 
-Mỗi nguyên nhân cần hướng xử lý khác nhau. Với người dùng, có thể ưu tiên password manager và passkeys. Với workload, cần **danh tính máy riêng, secret manager, credential ngắn hạn hoặc cơ chế federation** thay vì yêu cầu bot dùng mật khẩu của nhân viên.
+Each root cause needs a tailored fix. For human users, prioritize password managers and passkeys. For workloads, use **dedicated machine identities, secret managers, short-lived credentials, or federation** instead of having bots use employee passwords.
 
-## 5. Password reuse khác gì với một mật khẩu yếu?
+## 5. How Does Password Reuse Differ from a Weak Password?
 
-Hai rủi ro có thể cùng xuất hiện nhưng cần đánh giá riêng:
+Both risks may coexist yet must be evaluated separately:
 
-| Tình huống | Có reuse? | Có thể là mật khẩu dễ đoán? | Nhận xét |
+| Scenario | Reuse? | Likely Guessable? | Notes |
 | --- | --- | --- | --- |
-| Một mật khẩu dài, ngẫu nhiên dùng cho hai dịch vụ | Có | Không nhất thiết | Nếu bị lộ ở một nơi, nơi còn lại có nguy cơ |
-| Mật khẩu phổ biến chỉ dùng ở một dịch vụ | Không | Có | Dễ bị đoán hoặc spraying |
-| Các mật khẩu khác nhau nhờ đổi một ký tự/hậu tố | Có tính tái sử dụng theo mẫu | Có thể | Một bí mật bị lộ giúp suy đoán bí mật khác |
-| Các mật khẩu ngẫu nhiên độc lập do manager tạo | Không theo thiết kế | Rất khó đoán nếu đủ độ dài | Giảm rủi ro lan truyền giữa dịch vụ |
-| Passkey riêng theo RP/origin | Không dùng mật khẩu chia sẻ theo cách truyền thống | Không áp dụng theo cùng nghĩa | Cơ chế khóa bất đối xứng và ràng buộc origin |
+| One long, random password used on two services | Yes | Not necessarily | If leaked at one place, the other is at risk |
+| Common password used on just one service | No | Yes | Vulnerable to guessing or spraying |
+| Passwords differing by one char/suffix | Patterned reuse | Possibly | One exposed secret helps predict the others |
+| Independent random passwords generated by a manager | No by design | Very hard to guess if long enough | Minimizes cross-service risk spread |
+| Passkey unique per RP/origin | Does not use traditional shared secrets | Not applicable in the same sense | Asymmetric key pair bound to origin |
 
-Hướng thiết kế tốt không phải bắt người dùng nghĩ ra nhiều “quy tắc biến đổi” mật khẩu. **Mỗi tài khoản nên có bí mật dài, khó đoán và độc lập** nếu ứng dụng còn cần password; việc tạo và lưu có thể giao cho password manager.
+Good design does not force users to invent multiple password "transformation rules." **Every account needs a long, unpredictable, independent secret** if the app still requires passwords; generation and storage can be delegated to a password manager.
 
-## 6. Nguyên tắc phòng ngừa cho người dùng
+## 6. Prevention Principles for Users
 
-### 6.1. Mỗi tài khoản một mật khẩu riêng
+### 6.1. One Unique Password per Account
 
-Không dùng mật khẩu của email cá nhân cho tài khoản công việc; không dùng mật khẩu IdP cho ứng dụng có local login khác; không dùng mật khẩu nhân viên cho tài khoản quản trị, hệ thống CI/CD hoặc dịch vụ bên ngoài.
+Never use a personal email password for work accounts; never use an IdP password for apps with separate local logins; never use an employee password for admin accounts, CI/CD systems, or external services.
 
-Sự độc lập quan trọng hơn việc ghi nhớ một công thức. Ví dụ, mẫu “tên hệ thống + mật khẩu gốc” vẫn có thể bị dự đoán sau một lần rò rỉ; trong khi mật khẩu được sinh ngẫu nhiên và riêng cho từng dịch vụ không có mối liên hệ dễ khai thác.
+Independence matters far more than memorizing a formula. For example, a pattern like "system name + base password" can still be predicted after one leak, whereas randomly generated passwords unique to each service share no exploitable relationship.
 
-### 6.2. Dùng password manager
+### 6.2. Using a Password Manager
 
-Một password manager đáng tin cậy có thể tạo và điền mật khẩu ngẫu nhiên độc lập cho từng site hoặc account, giảm gánh nặng ghi nhớ. Cần có:
+A trustworthy password manager can generate and autofill independent random passwords for each site or account, reducing memorization burden. Required measures:
 
-- Phương án bảo vệ vault: mật khẩu chính mạnh, duy nhất và MFA/phương thức thích hợp khi có hỗ trợ.
-- Quy trình kiểm soát thiết bị, phục hồi tài khoản và chia sẻ credential theo chính sách tổ chức.
-- Ràng buộc điền thông tin theo **đúng tên miền**, cảnh báo khi chuyển sang website giả mạo.
-- Chính sách tách tài khoản cá nhân và công việc, quy định dữ liệu nào được phép đồng bộ hoặc chia sẻ.
-- Kế hoạch thu hồi quyền truy cập vault khi nhân viên rời tổ chức hoặc đổi nhóm.
+- Vault protection: strong, unique master password and MFA/appropriate methods where supported.
+- Governance for device control, account recovery, and credential sharing per organizational policy.
+- Domain-bound autofill matching the **exact domain**, alerting on spoofed websites.
+- Policies separating personal and work accounts, defining what data may sync or be shared.
+- Plans to revoke vault access when an employee leaves or changes teams.
 
-Password manager giúp **giảm** reuse nhưng không tự bảo đảm an toàn tuyệt đối: phishing, thiết bị bị chiếm quyền, recovery yếu hoặc vault bị chia sẻ sai vẫn có thể gây sự cố.
+Password managers **reduce** reuse without guaranteeing absolute immunity: phishing, compromised devices, weak recovery, or improper vault sharing can still cause incidents.
 
-### 6.3. Ưu tiên xác thực chống phishing khi hỗ trợ
+### 6.3. Prioritize Phishing-Resistant Authentication When Supported
 
-**Passkey/WebAuthn** dùng mật mã khóa công khai và ràng buộc với relying party (RP)/origin, giúp tránh việc nhập cùng shared secret ở nhiều website. Khi được thiết kế và kiểm chứng đúng, đây là lựa chọn có tính **phishing-resistant**. Mỗi ứng dụng cần kiểm tra các điều kiện thích hợp như RP ID, origin, challenge, chữ ký và user verification khi chính sách yêu cầu.
+**Passkeys/WebAuthn** use public-key cryptography bound to a relying party (RP)/origin, avoiding entering the same shared secret across websites. When properly designed and verified, they provide **phishing-resistant** authentication. Each application must validate appropriate conditions such as RP ID, origin, challenge, signature, and user verification when policy requires.
 
-Nếu vẫn phải dùng mật khẩu, **MFA** cung cấp lớp bảo vệ bổ sung. Tuy nhiên, mật khẩu cộng mã TOTP hoặc SMS không tự tạo thành phương thức chống phishing; mã OTP có thể bị chuyển tiếp theo thời gian thực. Với tài khoản nhạy cảm hoặc đặc quyền, cần cân nhắc authenticator chống phishing theo chính sách.
+Where passwords remain mandatory, **MFA** adds an extra layer of protection. However, password plus TOTP or SMS OTP is not inherently phishing-resistant; OTP codes can be proxied in real time. For sensitive or privileged accounts, consider phishing-resistant authenticators per policy.
 
-## 7. Chính sách mật khẩu giúp giảm reuse như thế nào?
+## 7. How Does Password Policy Help Reduce Reuse?
 
-Một chính sách tốt cần giảm động lực dùng các mẫu dễ đoán và bảo vệ đăng nhập thực tế.
+A sound policy must reduce incentives to rely on predictable patterns while protecting actual sign-ins.
 
-| Quy tắc thiết kế | Mục đích | Lưu ý triển khai |
+| Design Rule | Purpose | Implementation Note |
 | --- | --- | --- |
-| **Ưu tiên độ dài và khả năng dùng passphrase** | Tăng độ khó đoán | Hỗ trợ chuỗi dài phù hợp; không bắt người dùng nghĩ ra biến thể phức tạp |
-| **Không bắt quy tắc tổ hợp ký tự máy móc khi không cần thiết** | Tránh tạo mẫu dễ dự đoán | Chính sách phải theo yêu cầu tổ chức và chuẩn áp dụng |
-| **Cho phép paste và password manager** | Khuyến khích mật khẩu ngẫu nhiên riêng biệt | Không chặn tự động điền hoặc dán vô lý |
-| **Chặn mật khẩu phổ biến hoặc đã bị lộ** | Giảm khả năng dùng bí mật đã nằm trong tập tấn công | Dùng kiểm tra bảo vệ quyền riêng tư, không gửi plaintext tùy tiện |
-| **Không ép thay định kỳ vô lý khi không có dấu hiệu rủi ro** | Tránh người dùng chỉ tăng số ở cuối mật khẩu | Thay ngay khi có dấu hiệu lộ hoặc theo yêu cầu bảo mật thực tế |
-| **Giới hạn đoán mật khẩu** | Hạn chế brute-force và spraying | Rate limit, phát hiện bot và bảo vệ khỏi tấn công khóa tài khoản |
-| **Hỗ trợ MFA/phương thức chống phishing** | Giảm tác động khi mật khẩu bị lộ | Không thay cho thu hồi account, token và quyền |
-| **Khôi phục tài khoản an toàn** | Ngăn kẻ tấn công đổi mật khẩu qua quy trình yếu | Có identity proofing và kiểm toán khi cần |
+| **Prioritize length and passphrase support** | Increase unpredictability | Support long strings properly; avoid forcing users into complex transformations |
+| **Avoid unnecessary mechanical composition rules** | Prevent predictable templates | Policies must match organizational mandates and applicable standards |
+| **Allow paste and password managers** | Encourage unique random passwords | Do not unreasonably block autofill or paste |
+| **Block common or compromised passwords** | Reduce use of secrets already in attack sets | Use privacy-preserving checks; never casually send plaintext |
+| **Avoid unmotivated periodic rotation without risk triggers** | Stop users from merely incrementing trailing digits | Change immediately upon compromise signals or real security requirements |
+| **Throttle password guessing** | Curb brute-force and spraying | Rate limits, bot detection, and account-lockout abuse protection |
+| **Support MFA/phishing-resistant methods** | Limit impact when passwords leak | Does not replace revoking accounts, tokens, and permissions |
+| **Secure account recovery** | Prevent attackers from changing passwords via weak flows | Require identity proofing and auditing as needed |
 
-**Không thể xác nhận chắc chắn rằng hai mật khẩu ở hai nhà cung cấp khác nhau có trùng nhau chỉ bằng cách xem hash**. Mỗi dịch vụ có thể dùng salt, thuật toán, tham số và mô hình lưu trữ khác nhau. IAM không nên đòi thu thập plaintext từ nhiều hệ thống chỉ để “kiểm tra reuse”; cách an toàn hơn là giảm nhu cầu dùng password và kiểm tra những bí mật đã bị lộ với quy trình bảo vệ phù hợp.
+**You cannot definitively confirm whether two passwords at two different providers match simply by inspecting hashes.** Each service may use different salts, algorithms, parameters, and storage models. IAM must never collect plaintext from multiple systems just to "check for reuse"; the safer path is reducing password usage and checking known-compromised secrets via privacy-preserving workflows.
 
-## 8. Lưu trữ và xác minh mật khẩu ở hệ thống đích
+## 8. Storing and Verifying Passwords in Target Systems
 
-Nếu một ứng dụng buộc phải dùng mật khẩu cục bộ, an toàn lưu trữ vẫn là lớp phòng vệ quan trọng. Mỗi password cần được xác minh qua **password hashing chuyên dụng** như Argon2id (khi phù hợp), scrypt, bcrypt hoặc PBKDF2 với tham số được lựa chọn và cập nhật theo chuẩn/chính sách của môi trường.
+If an application must use local passwords, storage security remains a vital defense layer. Every password must be verified through **dedicated password hashing** such as Argon2id (where suitable), scrypt, bcrypt, or PBKDF2 with parameters selected and updated per environment standards/policies.
 
-Các điểm cốt lõi:
+Core points:
 
-- **Salt duy nhất và ngẫu nhiên** cho từng bản ghi theo thuật toán sử dụng; hạn chế khả năng khai thác bảng tra cứu sẵn và các hash trùng nhau.
-- **Chi phí tính toán phù hợp**, có kiểm soát hiệu năng và kế hoạch nâng cấp tham số theo thời gian.
-- **Không lưu plaintext**, không mã hóa có thể giải ngược rồi xem đó là cơ chế thay thế hash chuyên dụng nếu không có yêu cầu thiết kế đặc biệt.
-- **Không ghi mật khẩu vào log, URL, analytics, ticket hoặc trace**.
-- Có thể đánh giá **pepper** được quản lý tách khỏi kho hash khi phù hợp với thiết kế bảo mật, nhưng không coi pepper là thay thế salt và thuật toán hash đúng.
-- Xác thực qua kết nối bảo mật và có biện pháp chống thử sai, giám sát truy cập bất thường.
+- **Unique, random salt** per record per the algorithm used; curbs precomputed lookup tables and identical hashes.
+- **Appropriate computational cost**, with performance testing and parameter upgrade plans over time.
+- **Never store plaintext**, and do not treat reversible encryption as a substitute for dedicated hashing without special design requirements.
+- **Never log passwords in logs, URLs, analytics, tickets, or traces**.
+- Evaluate a **pepper** managed separately from the hash store where fitting the security design, without treating pepper as a replacement for unique salts and proper hashing.
+- Authenticate over encrypted transport with anti-brute-force controls and anomalous access monitoring.
 
-Salt và hash mạnh **không ngăn password reuse giữa nhiều hệ thống**, nhưng chúng giảm khả năng biến một vụ lộ kho xác minh thành mật khẩu rõ có thể đem đi thử ở nơi khác. Nếu plaintext đã bị lộ qua phishing, malware hoặc log, hashing của hệ thống không giải quyết được vụ lộ đó.
+Strong salts and hashes **do not prevent password reuse across systems**, yet they reduce the chance that a verifier database breach turns into plaintext passwords usable elsewhere. If plaintext was already exposed via phishing, malware, or logs, system hashing cannot undo that leak.
 
-## 9. Kiểm tra mật khẩu bị lộ và giới hạn quyền riêng tư
+## 9. Checking Breached Passwords and Privacy Boundaries
 
-Khi người dùng tạo hoặc thay đổi mật khẩu, hệ thống có thể kiểm tra xem nó thuộc **tập mật khẩu đã bị lộ hoặc rất phổ biến** hay không. Mục tiêu là không chấp nhận một bí mật có khả năng đã được kẻ tấn công biết.
+When users create or change passwords, the system can check whether the value appears in a **known-breached or very common password set**. The goal is rejecting secrets likely already known to attackers.
 
-Những nguyên tắc vận hành:
+Operational principles:
 
-1. Thực hiện kiểm tra qua cơ chế **được tổ chức phê duyệt**, không truyền plaintext tới dịch vụ bên ngoài không đáng tin cậy.
-2. Có thể dùng tập dữ liệu cục bộ, cơ chế truy vấn bảo vệ thông tin hoặc phương án giảm lộ dữ liệu phù hợp.
-3. Không log plaintext hay kết quả có thể khôi phục được mật khẩu của người dùng.
-4. Kết quả “không tìm thấy trong tập bị lộ” **không chứng minh** mật khẩu chưa từng được dùng ở hệ thống khác.
-5. Khi phát hiện mật khẩu nằm trong tập rò rỉ, yêu cầu chọn **mật khẩu mới, độc lập**, đồng thời xem xét bảo vệ tài khoản và phiên hiện có theo mức rủi ro.
+1. Check via **organization-approved mechanisms**; never send plaintext to untrusted external services.
+2. Use local datasets, privacy-preserving lookup protocols, or suitable exposure-minimizing approaches.
+3. Never log plaintext or results capable of reconstructing user passwords.
+4. "Not found in breach set" **does not prove** the password was never used on another system.
+5. When a password is found in a breach set, require choosing a **new, independent password**, and evaluate protecting the account and existing sessions per risk.
 
-Tập mật khẩu bị lộ có thể không đầy đủ, có độ trễ cập nhật và không thể quan sát mọi mật khẩu ngoài Internet. Bởi vậy, đây chỉ là **một tín hiệu phòng vệ**, không phải phương pháp xác nhận tuyệt đối về reuse.
+Breach datasets can be incomplete, lag behind leaks, and cannot observe every password across the Internet. Thus, this is **one defensive signal**, not an absolute detector of reuse.
 
-## 10. IdP và SSO: giảm số mật khẩu, không xóa mọi rủi ro
+## 10. IdP and SSO: Fewer Passwords, Not Zero Risk
 
-**IdP (Identity Provider)** quản lý xác thực tập trung; **Single Sign-On (SSO)** cho phép nhiều ứng dụng tin vào kết quả xác thực do IdP cung cấp thông qua các giao thức như OIDC hoặc SAML khi triển khai phù hợp. Khi người dùng không phải tự đặt mật khẩu cục bộ cho mỗi ứng dụng, khả năng reuse và việc quản lý nhiều bí mật sẽ giảm.
+An **IdP (Identity Provider)** centralizes authentication; **Single Sign-On (SSO)** lets multiple apps trust authentication outcomes provided by the IdP via protocols like OIDC or SAML when properly deployed. When users do not set local passwords per app, reuse opportunities and secret sprawl decline.
 
-Tuy nhiên:
+However:
 
-- **Mật khẩu IdP trở thành credential quan trọng** vì có thể mở nhiều ứng dụng. Nếu bị lộ, tác động có thể rộng.
-- Ứng dụng có thể vẫn cho phép **đăng nhập local/fallback** độc lập; đường này cần kiểm kê và bảo vệ.
-- SSO **không tự loại bỏ** PAT, API key, khóa SSH hoặc session riêng của ứng dụng.
-- Một IdP password mạnh vẫn cần kiểm soát đánh cắp phiên, MFA, phishing và recovery.
-- Ứng dụng chỉ nên chấp nhận assertion/token từ issuer tin cậy, kiểm tra chữ ký, audience, thời hạn và ngữ cảnh theo giao thức.
+- **The IdP password becomes a critical credential** because it unlocks many applications. If exposed, the blast radius can be wide.
+- Applications may still retain independent **local/fallback logins**; those paths must be inventoried and secured.
+- SSO **does not automatically eliminate** PATs, API keys, SSH keys, or application-specific sessions.
+- Even a strong IdP password requires controls against session hijacking, MFA bypass, phishing, and weak recovery.
+- Applications must accept assertions/tokens only from trusted issuers, verifying signatures, audience, expiration, and context per protocol.
 
-### Vai trò của SCIM
+### Role of SCIM
 
-**SCIM (System for Cross-domain Identity Management)** giúp đồng bộ user và group tới ứng dụng có hỗ trợ, từ đó giảm nhu cầu tạo account cục bộ thủ công. Tuy nhiên **SCIM không tự quản lý mọi mật khẩu cục bộ, token hoặc phiên**. Khi deprovisioning, cần kiểm tra account ứng dụng và những đường xác thực riêng, không chỉ phản hồi SCIM thành công.
+**SCIM (System for Cross-domain Identity Management)** synchronizes users and groups to supported apps, reducing manual local account creation. However, **SCIM does not automatically manage all local passwords, tokens, or sessions**. During deprovisioning, verify target app accounts and separate authentication paths, not merely a successful SCIM response.
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / nguồn bảo trợ"] --> IAM["IAM: vòng đời, chính sách và phê duyệt"]
-    IAM --> IDP["IdP: xác thực, MFA / passkey"]
-    IDP -->|"SSO"| A["Ứng dụng A"]
-    IDP -->|"SSO"| B["Ứng dụng B"]
-    IDP -->|"SCIM / API khi hỗ trợ"| P["Provisioning tài khoản / nhóm"]
+    HR["HRIS / Authoritative Source"] --> IAM["IAM: Lifecycle, Policy & Approvals"]
+    IAM --> IDP["IdP: Authentication, MFA / Passkeys"]
+    IDP -->|"SSO"| A["Application A"]
+    IDP -->|"SSO"| B["Application B"]
+    IDP -->|"SCIM / API where supported"| P["Account / Group Provisioning"]
     P --> A
     P --> B
-    IAM --> C["Ứng dụng C có local account"]
-    C --> R["Đối soát local password / PAT / quyền"]
+    IAM --> C["Application C with local accounts"]
+    C --> R["Reconcile local passwords / PATs / permissions"]
     A --> R
     B --> R
 ~~~
 
-## 11. RBAC/ABAC và tác động sau khi credential bị chiếm
+## 11. RBAC/ABAC and Post-Compromise Impact
 
-Password reuse liên quan trực tiếp tới **authentication**, nhưng mức độ tổn thất còn tùy **authorization**. Nếu tài khoản bị chiếm có role quản trị hoặc quyền truy cập dữ liệu rộng, sự cố có thể nghiêm trọng hơn một tài khoản chỉ đọc thông tin ít nhạy cảm.
+Password reuse pertains directly to **authentication**, yet damage severity depends heavily on **authorization**. If a compromised account holds admin roles or broad data access, an incident can be far more severe than for an account reading low-sensitivity info.
 
-**RBAC (Role-Based Access Control)** cấp quyền theo role; **ABAC (Attribute-Based Access Control)** dùng thuộc tính chủ thể, tài nguyên và ngữ cảnh. Hai mô hình cần được thực thi ở backend/API để giới hạn hành động sau khi đăng nhập.
+**RBAC (Role-Based Access Control)** grants permissions by role; **ABAC (Attribute-Based Access Control)** uses subject, resource, and context attributes. Both must be enforced on backend/APIs to constrain actions after sign-in.
 
-Ví dụ, nhân viên thuộc organization A không mặc nhiên có quyền đọc mọi tài liệu A. Dù kẻ tấn công đã xác thực bằng mật khẩu đúng, API vẫn phải kiểm tra role, resource scope, phân loại dữ liệu và điều kiện chính sách. **Đăng nhập thành công không đồng nghĩa có quyền truy cập mọi tài nguyên.**
+For instance, an employee in organization A does not inherently have permission to read all documents in A. Even if an attacker authenticates with a valid password, the API must still check roles, resource scope, data classification, and policy conditions. **Successful login does not equal permission to access all resources.**
 
-Nguyên tắc phòng vệ nhiều lớp:
+Defense-in-depth principles:
 
-- Dùng **least privilege** khi cấp role/entitlement ban đầu.
-- Tách tài khoản thông thường và tài khoản đặc quyền khi chính sách yêu cầu.
-- Với hành động nhạy cảm, yêu cầu **step-up** hoặc xác thực chống phishing phù hợp.
-- Giảm quyền trực tiếp/ACL không kiểm soát và rà soát quyền kế thừa.
-- Có thể áp dụng kiểm tra ngữ cảnh/rủi ro, nhưng không dùng tín hiệu vị trí hoặc thiết bị làm căn cứ duy nhất.
-- Nếu xác nhận credential bị lộ, không chỉ đổi mật khẩu: cần xem xét session/token và hành vi đã thực hiện.
+- Apply **least privilege** for initial role/entitlement grants.
+- Separate standard accounts from privileged accounts where policy requires.
+- For sensitive actions, require **step-up** or phishing-resistant authentication.
+- Minimize uncontrolled direct grants/ACLs and review inherited permissions.
+- Context/risk checks can help, though location or device signals should never be the sole decision basis.
+- If credential compromise is confirmed, do not merely change the password: inspect sessions/tokens and actions already taken.
 
-## 12. Password reuse trong Joiner lifecycle
+## 12. Password Reuse in the Joiner Lifecycle
 
-Khi người dùng mới gia nhập, quy trình **Joiner** thường bao gồm xác minh danh tính, tạo account và cấp quyền ban đầu. Đây là thời điểm tốt để **ngăn reuse ngay từ đầu**.
+When a new user joins, the **Joiner** workflow typically covers identity proofing, account creation, and initial permissions. This is the right moment to **prevent reuse from the start**.
 
-Một quy trình mẫu:
+Sample workflow:
 
-1. HRIS hoặc nguồn bảo trợ xác nhận người, loại quan hệ lao động, organization, ngày bắt đầu và thời hạn.
-2. IAM liên kết person/worker/identity bằng ID đáng tin cậy, tránh tạo trùng hoặc nối nhầm account.
-3. Tạo IdP account theo chính sách; ưu tiên passkey/phương thức chống phishing khi thích hợp.
-4. Nếu cần mật khẩu, yêu cầu **bí mật độc lập**, có độ dài phù hợp; không phát mật khẩu dùng chung cho nhiều nhân viên.
-5. Thiết lập password manager, MFA và kênh recovery an toàn trước khi cấp quyền nhạy cảm.
-6. Sử dụng SSO/SCIM để giảm local account, nhưng kiểm tra các ứng dụng không hỗ trợ.
-7. Đối soát quyền hiệu lực theo RBAC/ABAC và xác nhận không có tài khoản phụ hay mật khẩu mặc định không quản lý.
+1. HRIS or authoritative source confirms the person, employment type, organization, start date, and end date.
+2. IAM links person/worker/identity via a trusted ID, avoiding duplicates or mis-correlated accounts.
+3. Create the IdP account per policy; prioritize passkeys/phishing-resistant methods where suitable.
+4. If a password is needed, require an **independent secret** of proper length; never distribute shared passwords across multiple hires.
+5. Set up password manager, MFA, and secure recovery channels before granting sensitive permissions.
+6. Use SSO/SCIM to minimize local accounts, while checking apps that lack support.
+7. Reconcile effective permissions per RBAC/ABAC and verify no unmanaged side accounts or default passwords exist.
 
-### Vấn đề mật khẩu ban đầu
+### Initial Password Issues
 
-Không nên gửi cùng một mật khẩu khởi tạo cho hàng loạt nhân viên hoặc lưu password tạm thời trong ticket chia sẻ. Một quy trình bootstrap phù hợp có thể dùng đường kích hoạt một lần, thời hạn ngắn, kênh có bảo vệ và bước xác minh danh tính thích hợp. Sau khi được sử dụng, quyền tiếp tục đăng nhập phải gắn với phương tiện chứng thực riêng của chủ thể.
+Never send the same bootstrap password to cohorts of employees or store temporary passwords in shared tickets. A proper bootstrap flow can use a single-use, short-lived activation link over a protected channel with suitable identity verification. Afterward, ongoing login must bind to the subject's own credential.
 
-Khi một người đã có account do **rehire**, không tự kích hoạt lại mật khẩu/phiên cũ mà không xác minh danh tính và quyền còn hợp lệ.
+When someone returns as a **rehire**, never reactivate old passwords/sessions without verifying identity and valid current permissions.
 
-## 13. Password reuse trong Mover lifecycle
+## 13. Password Reuse in the Mover Lifecycle
 
-**Mover** là giai đoạn thay đổi vai trò, phòng ban, dự án, tổ chức hoặc phạm vi trách nhiệm. Người dùng có thể được cấp thêm ứng dụng và quyền đặc biệt; nếu mỗi tài khoản mới lại dùng cùng bí mật, bề mặt lan truyền rủi ro tăng lên.
+**Mover** is the stage of changing roles, departments, projects, organizations, or responsibility scopes. Users may receive additional applications and special privileges; if every new account reuses the same secret, the risk propagation surface grows.
 
-Ví dụ, một kỹ sư chuyển từ phát triển ứng dụng sang vận hành sản xuất:
+For example, an engineer moves from app development to production operations:
 
-| Thay đổi | Rủi ro reuse | Kiểm soát cần thiết |
+| Change | Reuse Risk | Required Control |
 | --- | --- | --- |
-| Cấp tài khoản đặc quyền | Dùng mật khẩu thường cho admin | Tài khoản/credential riêng và MFA chống phishing theo chính sách |
-| Bổ sung hệ thống legacy | Người dùng đặt lại mật khẩu quen thuộc | Password manager, quy tắc mật khẩu độc lập, đối soát account |
-| Chuyển organization/tenant | Credential cũ vẫn mở tài nguyên cũ | Thu hồi quyền cũ, kiểm tra account/session và local login |
-| Chuyển trách nhiệm bot | Dùng secret cá nhân để vận hành bot | Chuyển owner, workload identity và secret được quản lý |
+| Granting privileged account | Reusing standard password for admin | Separate account/credential and phishing-resistant MFA per policy |
+| Adding legacy system | User sets a familiar password | Password manager, independent password rules, account reconciliation |
+| Switching organization/tenant | Old credential still opens old resources | Revoke old permissions, check accounts/sessions and local logins |
+| Transferring bot responsibility | Using personal secrets to run bots | Ownership transfer, workload identity, and managed secrets |
 
-**Chỉ cấp quyền mới mà không thu hồi quyền cũ** dẫn tới *privilege accumulation*. Việc thay mật khẩu, kể cả thành mật khẩu khác, không thay thế bước thu hồi các role, group, entitlement và ACL đã hết căn cứ.
+**Granting new permissions without revoking old ones** causes *privilege accumulation*. Changing a password—even to a distinct value—does not replace revoking obsolete roles, groups, entitlements, and ACLs.
 
-## 14. Password reuse trong Leaver lifecycle
+## 14. Password Reuse in the Leaver Lifecycle
 
-Khi nhân viên hoặc nhà thầu rời tổ chức, IAM cần thu hồi **tất cả đường truy cập gắn với quan hệ làm việc đã kết thúc**, không chỉ khóa một mật khẩu tại IdP.
+When an employee or contractor leaves the organization, IAM must revoke **all access paths tied to the terminated relationship**, not merely lock one password at the IdP.
 
-Các hạng mục cần kiểm tra:
+Items to verify:
 
-1. **IdP account** và khả năng đăng nhập mới.
-2. **Tài khoản cục bộ** trên SaaS/on-premise không đồng bộ với IdP.
-3. **Mật khẩu được chia sẻ** mà người nghỉ việc từng biết: cần thay hoặc loại bỏ cơ chế dùng chung.
-4. **Session, refresh token, access token và PAT** có thể tiếp tục hoạt động sau khi mật khẩu đổi.
-5. **Secret manager, API key, SSH key và workload credential** mà người đó có quyền xem hoặc sao chép.
-6. **Entitlement, group, role và ACL** được cấp qua nhiều đường, kể cả quyền dự án cũ.
-7. **Quyền của quan hệ khác** nếu người đó vẫn có hợp đồng hợp lệ với một organization khác.
+1. **IdP account** and new sign-in capability.
+2. **Local accounts** in SaaS/on-premise apps not synced with the IdP.
+3. **Shared passwords** the departing user knew: rotate them or eliminate shared usage.
+4. **Sessions, refresh tokens, access tokens, and PATs** that can remain active after password changes.
+5. **Secret managers, API keys, SSH keys, and workload credentials** the person could read or copy.
+6. **Entitlements, groups, roles, and ACLs** granted across multiple paths, including old project access.
+7. **Permissions of other relationships** if the person still holds a valid contract with another organization.
 
-**Đổi mật khẩu không tự chấm dứt session/token đã cấp.** Tùy ứng dụng, cần revoke grant, kết thúc phiên, kiểm tra resource server và đọc lại trạng thái quyền. **SCIM inactive** cũng không chứng minh PAT độc lập của một ứng dụng đã mất hiệu lực.
+**Changing a password does not automatically end issued sessions/tokens.** Depending on the app, revoke grants, terminate sessions, check resource servers, and read back permission states. **SCIM inactive** likewise does not prove an app's independent PAT was invalidated.
 
-Nếu một mật khẩu dùng chung giữa nhiều nhân viên, sự kiện Leaver là tín hiệu quan trọng để **loại bỏ shared account hoặc xoay bí mật**; chỉ thay mật khẩu của tài khoản cá nhân rời đi không làm mất kiến thức về shared secret mà họ đã có.
+If a password was shared among multiple employees, a Leaver event is a critical trigger to **retire the shared account or rotate the secret**; changing only the departing user's personal account password does not erase their knowledge of the shared secret.
 
-## 15. Tài khoản dịch vụ, workload và mật khẩu dùng chung
+## 15. Service Accounts, Workloads, and Shared Passwords
 
-Trong tự động hóa, password reuse có thể diễn ra khi nhiều máy chủ, ứng dụng hoặc pipeline cùng dùng một secret. Đây là rủi ro vì một workload bị xâm nhập có thể làm lộ credential tới nhiều tài nguyên khác.
+In automation, password reuse can occur when multiple servers, applications, or pipelines share one secret. This creates risk because compromising one workload can expose credentials to many other resources.
 
-| Mô hình | Rủi ro | Hướng cải thiện |
+| Pattern | Risk | Improvement |
 | --- | --- | --- |
-| Cùng một password cho nhiều service account | Một nơi lộ làm ảnh hưởng nhiều dịch vụ | Secret riêng theo workload và môi trường |
-| Mật khẩu quản trị chung trên nhiều máy | Dễ lan rộng đặc quyền | Danh tính/credential quản trị riêng, quản lý đặc quyền |
-| PAT cá nhân lưu trong pipeline | Bot phụ thuộc tài khoản nhân viên | Workload identity, quyền tối thiểu, hạn và owner rõ |
-| Secret lưu cứng trong mã nguồn | Dễ bị sao chép hoặc lan vào artifact/log | Secret manager và cơ chế cấp phát an toàn |
-| Credential dài hạn không xoay khi owner đổi | Người cũ có thể giữ bản sao | Chuyển owner, đánh giá khả năng lộ, xoay/thu hồi |
-| Workload đã ngừng nhưng secret còn hoạt động | Quyền truy cập tồn dư | Thu hồi identity và credential không còn dùng |
+| Same password for multiple service accounts | One leak impacts many services | Unique secrets per workload and environment |
+| Shared admin password across servers | Easy privilege lateral spread | Separate admin identities/credentials, privileged governance |
+| Personal PAT stored in pipeline | Bot depends on employee account | Workload identity, least privilege, expiry, and clear owner |
+| Secrets hardcoded in source code | Easily copied or leaked into artifacts/logs | Secret manager and secure provisioning |
+| Long-lived credentials not rotated on owner change | Former owner may retain copies | Transfer owner, assess leak risk, rotate/revoke |
+| Retired workload with active secret | Residual access | Revoke unused identities and credentials |
 
-Khi có thể, ưu tiên **workload federation, token ngắn hạn hoặc khóa được quản lý** thay vì password dài hạn. Nếu vẫn bắt buộc dùng password, phải cấp riêng, bảo vệ trong kho secret, giới hạn quyền, quản lý thời hạn và kiểm toán việc sử dụng.
+Whenever possible, prefer **workload federation, short-lived tokens, or managed keys** over long-lived passwords. If passwords remain unavoidable, issue them uniquely, protect them in a secret vault, scope permissions narrowly, manage expiration, and audit usage.
 
-**Không tự động tắt bot sản xuất hợp lệ chỉ vì chủ sở hữu nhân sự nghỉ việc**. Quy trình đúng là xác định owner mới, đánh giá workload và thay credential có nguy cơ lộ; nếu workload không còn nhiệm vụ, thu hồi theo vòng đời riêng.
+**Never automatically shut down a valid production bot merely because its human owner left.** The right process is assigning a new owner, assessing the workload, and rotating potentially exposed credentials; if the workload is no longer needed, decommission it under its own lifecycle.
 
-## 16. Phát hiện, giám sát và phản ứng với rủi ro reuse
+## 16. Detecting, Monitoring, and Responding to Reuse Risks
 
-Không phải IAM có thể đọc mật khẩu rõ ở mọi ứng dụng để biết chúng trùng nhau. Các tín hiệu có thể khai thác **mà không thu thập plaintext** gồm:
+IAM cannot read plaintext passwords in every application to see whether they match. Signals that can be leveraged **without collecting plaintext** include:
 
-| Tín hiệu | Có thể gợi ý điều gì? | Giới hạn |
+| Signal | What Might It Suggest? | Limitations |
 | --- | --- | --- |
-| Mật khẩu mới thuộc tập đã bị lộ | Bí mật đã có trong nguồn dữ liệu tấn công | Không chứng minh mật khẩu đã dùng ở tài khoản khác |
-| Nhiều lần đăng nhập thất bại theo mẫu bot | Có thể là stuffing, spraying hoặc dò đoán | Cần phân biệt với lỗi người dùng và tích hợp |
-| Một tài khoản đăng nhập từ ngữ cảnh rủi ro bất thường | Có thể đã bị chiếm credential | Không tự xác nhận nguyên nhân là reuse |
-| Account legacy dùng local login không MFA | Đường truy cập dễ bị tấn công lại credential | Chưa chứng minh người dùng đang dùng lại password |
-| Shared account có nhiều người sử dụng | Mất khả năng quy trách nhiệm và kiểm soát bí mật | Đây là dùng chung credential, không nhất thiết reuse xuyên dịch vụ |
-| Credential xuất hiện trong kho bí mật không quản trị | Khả năng lưu/lan truyền bí mật sai quy trình | Cần điều tra phạm vi thực tế |
-| Truy cập sau mốc Leaver | Token, local account hoặc quyền tồn dư | Có thể do nhiều nguyên nhân, không chỉ reuse |
+| New password appears in leaked dataset | Secret already exists in attacker data sources | Does not prove password was used on another account |
+| Multiple failed logins in bot patterns | Potential stuffing, spraying, or guessing | Must distinguish from user errors and misconfigured integrations |
+| Account signs in from anomalous risk context | Possible credential compromise | Does not itself confirm reuse as root cause |
+| Legacy account using local login without MFA | Path vulnerable to credential replay | Does not prove the user is reusing passwords |
+| Shared account used by multiple people | Loss of accountability and secret control | Shared credentials, not necessarily cross-service reuse |
+| Credential appears in unmanaged secret store | Improper secret storage/propagation | Requires investigating actual blast radius |
+| Access post-Leaver timestamp | Residual tokens, local accounts, or entitlements | Can stem from multiple causes beyond reuse |
 
-### Quy trình phản ứng khi nghi ngờ mật khẩu đã bị lộ
+### Response Workflow When Password Compromise Is Suspected
 
-1. **Xác nhận tín hiệu** và xác định các tài khoản/ứng dụng liên quan theo ID ổn định; không gộp người dùng chỉ vì email trùng.
-2. **Giới hạn truy cập theo rủi ro:** áp dụng biện pháp bảo vệ phù hợp đối với tài khoản bị ảnh hưởng và quyền đặc quyền.
-3. **Yêu cầu đổi bí mật bị lộ thành giá trị mới, độc lập**; tránh tái sử dụng một biến thể.
-4. **Thu hồi session/token/grant** theo khả năng hệ thống, nhất là khi có khả năng tài khoản đã bị sử dụng trái phép.
-5. **Kiểm tra entitlement và hoạt động** để phát hiện truy cập hoặc thay đổi bất thường; không kết luận mọi hành động đã an toàn chỉ sau reset mật khẩu.
-6. **Đối soát các ứng dụng local**, PAT, account đặc quyền và workload credential có liên quan.
-7. **Lưu bằng chứng và kết quả**, phân công owner, theo dõi hệ thống chưa xác minh; thông báo cho người dùng theo kênh phù hợp.
+1. **Validate the signal** and identify affected accounts/applications by stable ID; never merge users solely on matching email.
+2. **Restrict access by risk:** apply appropriate protections to impacted accounts and privileged access.
+3. **Require replacing the exposed secret with a new, independent value**; avoid reusing a variant.
+4. **Revoke sessions/tokens/grants** per system capability, especially if unauthorized use is possible.
+5. **Inspect entitlements and activity** for anomalous access or changes; never conclude everything is safe after a password reset alone.
+6. **Reconcile local apps**, PATs, privileged accounts, and related workload credentials.
+7. **Record evidence and outcomes**, assign owners, track unverified systems, and notify the user via an appropriate channel.
 
-Với sự cố đang diễn ra, các bước có thể tiến hành song song. Không cần chờ đối soát đầy đủ mới áp dụng biện pháp chặn cần thiết theo quy trình ứng phó đã được ủy quyền.
+For active incidents, steps may run in parallel. Do not wait for full reconciliation before applying necessary containment blocks under authorized incident procedures.
 
-## 17. Kiểm toán, chỉ số và quyền riêng tư
+## 17. Auditing, Metrics, and Privacy
 
-Mục tiêu kiểm toán là chứng minh tổ chức **đã giảm khả năng reuse và xử lý đường truy cập bị ảnh hưởng**, không phải thu thập mật khẩu để so sánh giữa các hệ thống.
+The goal of auditing is proving the organization **reduced reuse potential and remediated affected access paths**, not collecting passwords to compare across systems.
 
-Những thông tin cần lưu:
+Information to record:
 
-- Identity ID, account ID hoặc tham chiếu mục tiêu **không chứa bí mật**.
-- Nguồn có thẩm quyền, chính sách/version và loại sự kiện Joiner–Mover–Leaver.
-- Tình trạng áp dụng password manager, phương thức MFA/phishing-resistant ở mức metadata được phép.
-- Kết quả kiểm tra mật khẩu bị lộ dưới dạng **tín hiệu chính sách**, không lưu plaintext.
-- Sự kiện tạo/đổi/revoke credential, lịch sử phê duyệt, thời điểm và hệ thống đích.
-- Kết quả đọc lại tài khoản, session, token và quyền hiệu lực sau remediation.
-- Ngoại lệ, owner và thời hạn khắc phục với những hệ thống không thể xác minh.
+- Identity ID, account ID, or target reference **containing no secrets**.
+- Authoritative source, policy/version, and Joiner–Mover–Leaver event type.
+- Password manager adoption and MFA/phishing-resistant status at permissible metadata granularity.
+- Compromised-password check results as **policy signals**, never storing plaintext.
+- Credential creation/change/revocation events, approval history, timestamps, and target systems.
+- Readback results for accounts, sessions, tokens, and effective permissions after remediation.
+- Exceptions, owners, and remediation deadlines for systems that cannot be verified.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Tỷ lệ ứng dụng bắt buộc đã tích hợp SSO | Giảm số local password phải quản trị |
-| Số ứng dụng còn local login ngoài chính sách | Phát hiện đường reuse chưa kiểm soát |
-| Số mật khẩu mới bị chặn do nằm trong tập lộ | Đo hiệu lực blocklist (không suy thành tỷ lệ reuse) |
-| Tỷ lệ account rủi ro cao dùng phương thức chống phishing | Đo mức bảo vệ khi bí mật bị lộ |
-| Số shared account hoặc secret không có owner | Tìm credential tồn dư và không thể truy trách nhiệm |
-| Thời gian đến khi session/token bị chặn sau sự cố | Đo độ trễ thu hồi quyền thực tế |
-| Số local account còn active sau Leaver | Phát hiện sai lệch deprovisioning |
-| Số hạng mục remediation chưa được xác minh | Theo dõi khoảng trống kiểm soát |
+| Percentage of mandatory apps integrated with SSO | Reduces local passwords requiring management |
+| Number of apps retaining out-of-policy local logins | Surfaces ungoverned reuse paths |
+| New passwords blocked by breached-list checks | Measures blocklist effectiveness (do not equate to reuse rate) |
+| Percentage of high-risk accounts using phishing-resistant methods | Measures protection if secrets leak |
+| Number of unowned shared accounts or secrets | Finds residual, unaccountable credentials |
+| Time to block sessions/tokens after an incident | Measures real-world revocation latency |
+| Number of local accounts still active post-Leaver | Detects deprovisioning gaps |
+| Count of unverified remediation items | Tracks control gaps |
 
-Các log xác thực có thể chứa địa chỉ IP, device ID và thông tin cá nhân; cần phân quyền, giới hạn thời gian lưu và tránh ghi nguyên token, mật khẩu, seed OTP hoặc secret. Không có một ngưỡng KPI chung phù hợp mọi tổ chức: cần phân loại theo mức nhạy cảm của tài nguyên và loại danh tính.
+Authentication logs may hold IP addresses, device IDs, and personal data; enforce access controls, bounded retention, and avoid logging raw tokens, passwords, OTP seeds, or secrets. No universal KPI threshold fits every organization: classify by resource sensitivity and identity type.
 
-## 18. Tình huống thực hành: một bí mật, nhiều tài khoản
+## 18. Practice Scenario: One Secret, Many Accounts
 
-**Bối cảnh:** Huy là nhân viên phân tích dữ liệu. Huy có account IdP của tổ chức, account cục bộ trên một công cụ báo cáo cũ và account cá nhân trên một dịch vụ ngoài công ty. Huy dùng cùng mật khẩu cho cả ba. Dịch vụ ngoài công ty thông báo đã xảy ra vụ lộ credential; IdP công ty có MFA dạng OTP, còn công cụ báo cáo cũ không có MFA.
+**Context:** Huy is a data analyst. Huy has a corporate IdP account, a local account on a legacy reporting tool, and a personal account on an external service. Huy uses the same password for all three. The external service announces a credential breach; the corporate IdP uses OTP-based MFA, while the legacy reporting tool has no MFA.
 
-### Câu hỏi 1: Đường nào có rủi ro cao?
+### Question 1: Which Path Carries High Risk?
 
-**Phân tích:** Cả IdP và công cụ báo cáo đều có thể bị thử bằng credential đã lộ. OTP ở IdP giúp tăng bảo vệ nhưng không phải giải pháp chống phishing tuyệt đối; công cụ cục bộ không MFA đặc biệt dễ bị chiếm nếu mật khẩu trùng và thông tin định danh phù hợp.
+**Analysis:** Both the IdP and the reporting tool can be tried with the leaked credential. OTP at the IdP adds protection yet is not fully phishing-resistant; the MFA-less local tool is especially vulnerable to takeover if password and identifier match.
 
-### Câu hỏi 2: Chỉ thay mật khẩu IdP đã đủ chưa?
+### Question 2: Is Changing Only the IdP Password Enough?
 
-**Phân tích:** Chưa. Huy cần đổi những mật khẩu đã dùng lại thành **giá trị riêng biệt**, ưu tiên di chuyển ứng dụng cũ sang SSO/MFA nếu hỗ trợ. Nếu nghi đã có truy cập trái phép, cần kiểm tra session/token và quyền thực tế của cả hai account, không chỉ đổi bí mật của IdP.
+**Analysis:** No. Huy must change all reused passwords to **distinct values**, prioritizing migrating the legacy app to SSO/MFA if supported. If unauthorized access is suspected, inspect sessions/tokens and effective permissions on both accounts rather than only changing the IdP secret.
 
-### Câu hỏi 3: Vai trò của IdP/SSO/SCIM?
+### Question 3: Role of IdP/SSO/SCIM?
 
-**Phân tích:** SSO giảm nhu cầu dùng local password; SCIM có thể hỗ trợ cập nhật/vô hiệu user/group. Nhưng công cụ báo cáo cũ còn local login thì phải quản lý riêng. Cần đối soát account và entitlement tại ứng dụng đích.
+**Analysis:** SSO reduces the need for local passwords; SCIM can help update/disable users/groups. Yet the legacy reporting tool retaining local login must be managed separately. Reconcile accounts and entitlements at target apps.
 
-### Câu hỏi 4: Nếu Huy chuyển sang phòng khác?
+### Question 4: What If Huy Transfers Departments?
 
-**Phân tích:** Mover phải đánh giá và thu hồi quyền cũ, cấp quyền mới theo RBAC/ABAC. Mật khẩu riêng giảm lan truyền rủi ro, nhưng không thay thế kiểm soát quyền dự án hoặc ACL trực tiếp.
+**Analysis:** Mover must evaluate and revoke old permissions and grant new ones per RBAC/ABAC. Unique passwords reduce risk spread, yet do not replace project permission controls or direct ACLs.
 
-### Câu hỏi 5: Nếu Huy nghỉ việc?
+### Question 5: What If Huy Leaves the Company?
 
-**Phân tích:** Leaver cần chặn tài khoản IdP, deprovision các ứng dụng liên quan, thu hồi session/token/PAT theo khả năng, chuyển giao secret/workload do Huy quản lý và đối soát quyền hiệu lực. Không được bỏ qua local account chỉ vì IdP đã disabled.
+**Analysis:** Leaver must block the IdP account, deprovision related apps, revoke sessions/tokens/PATs where possible, transfer secrets/workloads managed by Huy, and reconcile effective access. Never skip local accounts just because the IdP is disabled.
 
-### Câu hỏi 6: Có thể kiểm tra reuse bằng cách tải hash mật khẩu từ từng ứng dụng về một kho tập trung?
+### Question 6: Can Reuse Be Checked by Pulling Password Hashes from Every App into a Central Store?
 
-**Phân tích:** Không nên dùng cách này. Các hash thường được salt và xử lý khác nhau; tập trung hash tăng rủi ro và không phải phương pháp đáng tin để kết luận reuse xuyên hệ thống. Hãy giảm password cục bộ, áp dụng password manager/passkeys, kiểm tra mật khẩu bị lộ qua phương thức bảo vệ quyền riêng tư và giám sát truy cập.
+**Analysis:** This should not be done. Hashes are usually salted and processed differently; centralizing hashes increases risk and is an unreliable way to determine cross-system reuse. Reduce local passwords, adopt password managers/passkeys, check breached passwords via privacy-preserving methods, and monitor access.
 
-## 19. Checklist thiết kế chống password reuse
+## 19. Checklist for Anti-Password-Reuse Design
 
-| Câu hỏi | Điều cần có bằng chứng |
+| Question | Required Evidence |
 | --- | --- |
-| Người dùng có đang được yêu cầu nhớ nhiều mật khẩu cục bộ? | Kiểm kê app, kế hoạch SSO hoặc bảo vệ từng tài khoản |
-| Mỗi tài khoản còn dùng password có bí mật độc lập? | Chính sách, hướng dẫn password manager; không thu thập plaintext để kiểm tra |
-| Mật khẩu mới có bị kiểm tra với tập giá trị phổ biến/đã lộ? | Cơ chế blocklist bảo vệ quyền riêng tư |
-| Chính sách có gây biến thể theo chu kỳ? | Tránh bắt đổi vô lý và quy tắc làm người dùng chọn mẫu dễ đoán |
-| Đăng nhập có chống tự động đoán? | Rate limit, bot defense, giám sát và xử lý khóa nhầm |
-| Account nhạy cảm có MFA chống phishing theo chính sách? | Authenticator phù hợp, binding và xác minh thực tế |
-| SSO có còn đường local login/fallback? | Kiểm kê và bảo vệ hoặc vô hiệu theo khả năng |
-| App SCIM đã thật sự cập nhật account và quyền? | Đọc lại trạng thái ứng dụng và effective access |
-| Joiner có password khởi tạo dùng chung? | Bootstrap riêng, hạn ngắn, không lộ secret |
-| Mover có cấp thêm app và quyền đặc quyền? | Credential riêng và thu hồi quyền cũ |
-| Leaver có local account, PAT, session còn mở? | Deprovision và xác minh từng target |
-| Workload có dùng password chung hoặc PAT cá nhân? | Workload identity, secret riêng, owner và vòng đời |
-| Khi có credential bị lộ đã xử lý toàn bộ đường truy cập? | Reset phù hợp, revoke session/token và audit |
+| Are users forced to remember many local passwords? | App inventory, SSO roadmap, or per-account protection |
+| Does every password-based account have an independent secret? | Policy, password-manager guidance; no plaintext collection to inspect |
+| Are new passwords checked against common/breached values? | Privacy-preserving blocklist mechanism |
+| Does policy trigger periodic patterned variants? | Avoid unjustified forced changes and predictable rules |
+| Do logins resist automated guessing? | Rate limits, bot defenses, monitoring, and false-lockout handling |
+| Do sensitive accounts have phishing-resistant MFA per policy? | Appropriate authenticators, binding, and actual verification |
+| Do SSO apps retain local login/fallback paths? | Inventoried and protected or disabled where feasible |
+| Did SCIM apps actually update accounts and permissions? | App state readback and effective access check |
+| Do Joiners receive shared bootstrap passwords? | Individual bootstrap, short TTL, no secret leaks |
+| Do Movers receive new apps and privileged access? | Separate credentials and old permission revocation |
+| Do Leavers still have open local accounts, PATs, or sessions? | Deprovisioning and per-target verification |
+| Do workloads use shared passwords or personal PATs? | Workload identity, unique secrets, owners, and lifecycles |
+| When credentials leak, are all access paths addressed? | Appropriate reset, session/token revocation, and auditing |
 
-## 20. Tổng kết
+## 20. Summary
 
-**Password reuse** biến việc một bí mật bị lộ ở **một** nơi thành nguy cơ chiếm quyền ở **nhiều** nơi. Nó khác với việc mật khẩu ngắn hoặc dễ đoán, nhưng hai rủi ro thường khuếch đại lẫn nhau. Cách giảm reuse hiệu quả là **mật khẩu dài, độc lập cho từng account**, password manager, kiểm tra giá trị đã bị lộ, ưu tiên passkeys/WebAuthn và xác thực phù hợp mức rủi ro, cùng với kiểm soát đăng nhập tự động.
+**Password reuse** turns a secret exposed in **one** place into a takeover risk across **many** places. It differs from short or predictable passwords, though the two risks often amplify each other. Effective reuse reduction combines **long, independent passwords per account**, password managers, breached-value checks, prioritizing passkeys/WebAuthn and risk-appropriate authentication, alongside automated login controls.
 
-Trong vòng đời **Joiner–Mover–Leaver**, IAM cần kiểm soát mật khẩu từ khi tạo account, đánh giá lại các credential khi cấp vai trò mới và thu hồi tài khoản, phiên, token cùng quyền còn tồn tại khi quan hệ làm việc kết thúc. **IdP/SSO** giảm số mật khẩu cục bộ; **SCIM** hỗ trợ vòng đời user/group; **RBAC/ABAC** giới hạn quyền trên tài nguyên; còn **tài khoản dịch vụ** cần danh tính và secret riêng. Cuối cùng, đối soát tại hệ thống đích và lưu bằng chứng kiểm toán mới giúp chứng minh đã giảm **quyền truy cập tồn dư**.
+Across the **Joiner–Mover–Leaver** lifecycle, IAM must govern passwords from account creation, re-evaluate credentials when new roles are granted, and revoke accounts, sessions, tokens, and lingering permissions when employment ends. **IdP/SSO** reduces local passwords; **SCIM** supports user/group lifecycles; **RBAC/ABAC** constrains resource permissions; and **service accounts** require separate identities and secrets. Finally, target-system reconciliation and audit evidence prove that **residual access** has been reduced.

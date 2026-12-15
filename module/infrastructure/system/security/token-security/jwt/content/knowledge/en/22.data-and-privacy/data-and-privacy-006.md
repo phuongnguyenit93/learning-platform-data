@@ -1,58 +1,58 @@
-# Hạn chế thời gian tồn tại của dữ liệu đã đóng gói vào JWT
+# Limiting the Lifetime of Data Packaged in JWTs
 
-## 1. Vì sao dữ liệu trong JWT cần có thời hạn tồn tại ngắn?
+## 1. Why Does Data in JWTs Need a Short Lifetime?
 
-JWT thường mang thông tin xác thực và một phần ngữ cảnh ủy quyền giữa client, API gateway và resource server. Vì token có thể được xác minh cục bộ mà không cần truy vấn trạng thái ở mỗi request, JWT thuận tiện cho hệ thống phân tán. Nhưng tính tự chứa này cũng tạo ra một vấn đề về dữ liệu: **mọi claim được đưa vào token trở thành một bản sao dữ liệu được phân phối tới các bên nhận token**.
+JWTs typically carry authentication details and partial authorization context across clients, API gateways, and resource servers. Because tokens can be verified locally without querying state on every request, JWTs are convenient for distributed systems. However, this self-contained nature creates a data problem: **every claim placed in a token becomes a data copy distributed to every party receiving that token**.
 
-Ví dụ access token chứa email, tên đầy đủ, tenant, danh sách role và thông tin hồ sơ. Sau khi token được phát hành, các dữ liệu đó có thể tồn tại trong trình duyệt hoặc thiết bị, request header qua proxy/gateway/service, cache, log, trace, hệ thống phát hiện lỗi, message queue, background job và bản sao lưu.
+For example, an access token might contain an email, full name, tenant, role list, and profile info. Once issued, that data can persist in browsers or devices, request headers across proxies/gateways/services, caches, logs, traces, error trackers, message queues, background jobs, and backups.
 
-Khi người dùng sửa email, rời tenant, bị thu hồi quyền hoặc yêu cầu xóa dữ liệu, các bản sao đã được đóng gói vào JWT không tự biến mất. Claim `exp` giúp verifier ngừng chấp nhận token sau một thời điểm, nhưng không xóa nội dung token khỏi các nơi đã lưu.
+When a user updates their email, leaves a tenant, loses permissions, or requests data deletion, copies already packaged into JWTs do not vanish on their own. The `exp` claim stops verifiers from accepting a token after a given timestamp, yet does not delete token contents from wherever they were stored.
 
-Vì vậy, cần kiểm soát đồng thời **dữ liệu nào được đưa vào JWT** và **JWT được phép tồn tại, được chấp nhận trong bao lâu**. Mục tiêu là giảm dữ liệu cá nhân được sao chép, giảm thời gian một bản sao cũ còn có thể được sử dụng và giới hạn hậu quả khi token bị lộ.
+Therefore, systems must simultaneously control **what data enters a JWT** and **how long a JWT may persist and be accepted**. The objective is to minimize copied personal data, shorten the window during which stale copies remain usable, and limit the impact of token compromise.
 
-Bài thuộc chương **Dữ liệu và riêng tư** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng chung cho JWT, OAuth 2.0 và hệ thống phân tán; không phụ thuộc ngôn ngữ lập trình hay framework.
+This article belongs to the **Data and Privacy** chapter of the **Security - JSON Web Token (JWT)** module. The content applies broadly to JWT, OAuth 2.0, and distributed systems, independent of programming language or framework.
 
-## 2. Phân biệt thời hạn token với thời gian lưu giữ dữ liệu
+## 2. Distinguishing Token Lifetime from Data Retention
 
-### 2.1. Token lifetime
+### 2.1. Token Lifetime
 
-Token lifetime là khoảng thời gian verifier chấp nhận token theo các điều kiện thời gian, thường dựa trên:
+Token lifetime is the duration during which a verifier accepts a token under time conditions, typically based on:
 
-- `iat`: thời điểm token được phát hành.
-- `nbf`: thời điểm token bắt đầu có hiệu lực.
-- `exp`: thời điểm token hết hạn.
-- Clock skew: sai lệch đồng hồ được policy cho phép.
+- `iat`: timestamp when the token was issued.
+- `nbf`: timestamp when the token becomes valid.
+- `exp`: timestamp when the token expires.
+- Clock skew: clock drift tolerance allowed by policy.
 
-Với JWT, các giá trị thời gian NumericDate được biểu diễn theo giây từ Unix epoch. Verifier phải áp dụng policy thời gian nhất quán và không tự kéo dài thời hạn khi token bị từ chối.
+In JWTs, NumericDate time values represent seconds since the Unix epoch. Verifiers must enforce consistent time policies and never extend validity when a token is rejected.
 
-### 2.2. Data retention
+### 2.2. Data Retention
 
-Data retention là thời gian một bản dữ liệu được lưu ở một hệ thống hoặc vị trí cụ thể. Ví dụ:
+Data retention is how long a copy of data remains stored in a specific system or location. For instance:
 
-- Browser còn lưu cookie chứa JWT.
-- Client còn lưu token trong secure storage.
-- API gateway còn giữ request trong cache.
-- Log platform còn lưu header hoặc payload.
-- Backup còn giữ bản snapshot chứa token.
+- A browser still holds a cookie containing a JWT.
+- A client still stores a token in secure storage.
+- An API gateway keeps a request in cache.
+- A logging platform retains headers or payloads.
+- Backups retain snapshots containing tokens.
 
-Các thời hạn này độc lập với `exp`. Token có thể hết hạn sau 5 phút nhưng bản sao token vẫn nằm trong log 90 ngày. Verifier có thể từ chối token đã hết hạn, nhưng dữ liệu cá nhân trong payload vẫn tồn tại ở log cho tới khi log được xóa theo retention policy.
+These durations are independent of `exp`. A token may expire after 5 minutes while a copy of it sits in logs for 90 days. Verifiers will reject the expired token, yet personal data inside its payload persists in logs until purged under the retention policy.
 
-### 2.3. Bốn khái niệm không được nhầm lẫn
+### 2.3. Four Concepts Not to Confuse
 
-| Khái niệm | Câu hỏi cần trả lời | Cơ chế điển hình |
+| Concept | Question to Answer | Typical Mechanism |
 | --- | --- | --- |
-| Validity | Token có được chấp nhận tại thời điểm này không? | exp, nbf, chữ ký, issuer, audience, policy |
-| Storage lifetime | Bản token còn được lưu ở đâu và bao lâu? | Cookie expiry, secure storage, cache TTL, log retention |
-| Data freshness | Claims có còn phản ánh trạng thái hiện tại không? | Token TTL, introspection, version/epoch, policy lookup |
-| Deletion | Các bản sao dữ liệu đã được xóa hoặc xử lý theo yêu cầu chưa? | Data lifecycle, log deletion, backup expiry, revocation |
+| Validity | Is the token accepted right now? | `exp`, `nbf`, signature, issuer, audience, policy |
+| Storage lifetime | Where is the token copy stored and for how long? | Cookie expiry, secure storage, cache TTL, log retention |
+| Data freshness | Do claims still reflect current state? | Token TTL, introspection, version/epoch, policy lookup |
+| Deletion | Have data copies been purged or handled as requested? | Data lifecycle, log deletion, backup expiry, revocation |
 
-Một hệ thống có thể có token lifetime ngắn nhưng data retention dài. Ngược lại, client có thể xóa token khỏi thiết bị nhưng server vẫn chấp nhận bản token bị đánh cắp cho tới `exp`. Cần thiết kế cả bốn khía cạnh.
+A system may have short token lifetimes alongside long data retention. Conversely, a client may delete a token from a device while the server continues accepting a stolen copy until `exp`. All four dimensions require explicit design.
 
-## 3. JWT là bản sao dữ liệu được phân phối
+## 3. JWTs Are Distributed Data Copies
 
-### 3.1. Claims là snapshot tại thời điểm phát hành
+### 3.1. Claims Are a Snapshot at Issuance Time
 
-Khi issuer tạo JWT, claims phản ánh dữ liệu và quyết định tại thời điểm phát hành. Nếu token có:
+When an issuer mints a JWT, claims reflect data and decisions at issuance time. If a token contains:
 
 ~~~json
 {
@@ -64,100 +64,100 @@ Khi issuer tạo JWT, claims phản ánh dữ liệu và quyết định tại t
 }
 ~~~
 
-thì email, tenant và role trong token là một snapshot. Nếu người dùng đổi email hoặc bị gỡ role sau đó, token cũ vẫn chứa giá trị cũ cho tới khi bị loại khỏi các nơi lưu hoặc hết thời hạn chấp nhận.
+the email, tenant, and role inside the token form a snapshot. If the user later changes their email or has the role revoked, old tokens retain old values until purged from storage or past acceptance expiration.
 
-### 3.2. Token càng nhiều claim, càng nhiều bản sao
+### 3.2. More Claims Mean More Copies
 
-Một token thường được gửi trong nhiều request. Nếu token chứa 2 KB dữ liệu cá nhân và được gửi tới 10 service trong hàng trăm request, cùng một tập thông tin có thể được sao chép qua nhiều lớp hạ tầng.
+A single token is often transmitted across many requests. If a token carries 2 KB of personal data and travels to 10 services across hundreds of requests, the same dataset gets replicated across numerous infrastructure layers.
 
-Điều này làm tăng số nơi cần bảo vệ, khả năng dữ liệu xuất hiện trong log hoặc telemetry, chi phí xử lý yêu cầu truy cập/chỉnh sửa/xóa, tác động nếu token hoặc hệ thống trung gian bị lộ và khó khăn khi cần cập nhật thông tin nhanh chóng.
+This increases the number of locations needing protection, the likelihood of data surfacing in logs or telemetry, the cost of fulfilling access/correction/deletion requests, the blast radius if tokens or intermediaries are compromised, and the difficulty of propagating rapid updates.
 
-Giảm kích thước token là lợi ích phụ. Lý do chính là giảm dữ liệu cá nhân và quyền được phát tán.
+Smaller token size is a secondary benefit; the primary goal is reducing replicated personal data and privileges.
 
-### 3.3. JWT không phải hồ sơ người dùng
+### 3.3. A JWT Is Not a User Profile
 
-JWT nên mang thông tin tối thiểu để verifier xác định token có hợp lệ và request có được phép thực hiện hay không. Hồ sơ người dùng, địa chỉ, số điện thoại, thông tin thanh toán hoặc dữ liệu nghiệp vụ chi tiết nên được lưu ở hệ thống có trách nhiệm quản lý dữ liệu đó.
+JWTs should carry the minimal information needed for verifiers to confirm token validity and authorize requests. User profiles, addresses, phone numbers, payment details, or granular business data belong in systems dedicated to managing them.
 
-Nếu downstream cần một thuộc tính hồ sơ, hãy cân nhắc truy vấn nguồn dữ liệu có kiểm soát bằng một định danh subject đã xác minh. Không nhúng toàn bộ hồ sơ vào token chỉ để tránh một lần truy vấn.
+If a downstream service needs a profile attribute, query an access-controlled data source using a verified subject identifier. Never embed full profiles in tokens merely to save one lookup.
 
-## 4. Nguyên tắc data minimization cho JWT
+## 4. Data Minimization Principles for JWTs
 
-### 4.1. Chỉ đưa claim thực sự cần thiết
+### 4.1. Include Only Strictly Necessary Claims
 
-Trước khi thêm một claim, trả lời:
+Before adding a claim, answer:
 
-1. Resource server nào cần claim này?
-2. Claim được dùng để xác minh, phân quyền hay chỉ để hiển thị?
-3. Có thể lấy dữ liệu từ nguồn có thẩm quyền khi cần không?
-4. Claim có thay đổi thường xuyên không?
-5. Nếu token bị lộ, claim này gây rủi ro gì?
-6. Claim cần tồn tại trong toàn bộ thời hạn token hay chỉ trong một request?
+1. Which resource server needs this claim?
+2. Is the claim used for verification, authorization, or display only?
+3. Can the data be retrieved from an authoritative source when needed?
+4. Does the claim change frequently?
+5. If the token leaks, what risk does this claim pose?
+6. Must the claim exist for the entire token lifetime or only for a single request?
 
-Nếu claim chỉ phục vụ giao diện, analytics hoặc hiển thị tên, thường không cần đưa vào access token.
+If a claim only serves UI rendering, analytics, or display names, it generally does not belong in an access token.
 
-### 4.2. Phân loại claim theo mục đích
+### 4.2. Classify Claims by Purpose
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Group | Examples | Handling |
 | --- | --- | --- |
-| Định danh subject | sub | Dùng định danh ổn định, hạn chế khả năng suy ra danh tính trực tiếp |
-| Nguồn và đích token | iss, aud | Cần cho trust validation; giữ chính xác và tối thiểu |
-| Thời gian và định danh token | iat, exp, nbf, jti | Dùng cho validity, replay, audit theo policy |
-| Quyền truy cập | scope, permission cần thiết | Chỉ cấp quyền cho resource và thời gian cần thiết |
-| Ngữ cảnh tenant | tenant identifier | Chỉ đưa vào nếu resource cần và được xác minh |
-| Hồ sơ cá nhân | email, tên, điện thoại, địa chỉ | Thường không đưa vào access token |
-| Dữ liệu nhạy cảm | mật khẩu, secret, dữ liệu tài chính/đặc biệt | Không đưa vào bearer JWT thông thường |
-| Dữ liệu hiển thị | avatar URL, display name, locale | Lấy từ profile API hoặc cache phù hợp |
-| Dữ liệu vận hành | trace ID, debug flags | Truyền qua observability context, không dùng làm quyền |
+| Subject identifier | `sub` | Use a stable identifier limiting direct identity inference |
+| Token source and target | `iss`, `aud` | Needed for trust validation; keep accurate and minimal |
+| Time and token ID | `iat`, `exp`, `nbf`, `jti` | Used for validity, replay, and auditing per policy |
+| Access privileges | `scope`, needed permissions | Grant only privileges required for the resource and duration |
+| Tenant context | tenant identifier | Include only if the resource needs it and it is verified |
+| Personal profile | email, name, phone, address | Usually omitted from access tokens |
+| Sensitive data | passwords, secrets, financial/special data | Never include in standard bearer JWTs |
+| Display data | avatar URL, display name, locale | Fetch from profile API or suitable cache |
+| Operational data | trace ID, debug flags | Pass via observability context; never use as privileges |
 
-### 4.3. Claims chuẩn không có nghĩa là bắt buộc phải có
+### 4.3. Standard Claims Do Not Mean Mandatory Inclusion
 
-JWT định nghĩa các registered claims như iss, sub, aud, exp, nbf, iat và jti. Việc một claim có tên chuẩn không có nghĩa mọi token đều phải chứa claim đó hoặc phải đưa thêm thông tin cá nhân vào token.
+JWT defines registered claims such as `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, and `jti`. Having a standardized name does not mean every token must carry every claim or pack extra personal data inside.
 
-Issuer và resource server cần thống nhất token profile. Chỉ phát hành các claim bắt buộc theo profile và policy; không sao chép mọi thuộc tính của user object vào payload.
+Issuers and resource servers must agree on a token profile. Issue only claims mandated by profile and policy; never copy every property of a user object into the payload.
 
-### 4.4. Tránh claim chứa cấu trúc lớn
+### 4.4. Avoid Large Structural Claims
 
-Không nhúng toàn bộ danh sách role hoặc ACL của hàng nghìn resource, danh sách nhóm người dùng lớn, hồ sơ đầy đủ hoặc dữ liệu lịch sử, danh sách đơn hàng/sản phẩm/giao dịch hay JSON tùy ý từ database.
+Never embed full role lists or ACLs covering thousands of resources, large user group lists, complete profiles or historical records, order/product/transaction lists, or arbitrary database JSON dumps.
 
-Thay vào đó, dùng scope/permission gọn cho chức năng, rồi thực hiện object-level authorization tại resource server. Nếu policy quá động hoặc danh sách quyền quá lớn, cân nhắc introspection hoặc authorization service.
+Instead, use compact functional scopes/permissions and enforce object-level authorization at the resource server. When policies are highly dynamic or permission sets are huge, consider introspection or an authorization service.
 
-## 5. Dữ liệu cá nhân và dữ liệu nhạy cảm không nên nằm trong JWT
+## 5. Personal and Sensitive Data That Should Not Reside in JWTs
 
-### 5.1. Không đưa secret hoặc credential vào claims
+### 5.1. Do Not Put Secrets or Credentials in Claims
 
-Không đưa password hoặc password hash, API key/client secret/refresh secret, private key/seed/recovery code, session cookie/bearer token khác, credential của database/cloud hoặc hệ thống nội bộ vào payload JWT.
+Never put passwords or password hashes, API keys/client secrets/refresh secrets, private keys/seeds/recovery codes, other session cookies/bearer tokens, or database/cloud/internal system credentials into JWT payloads.
 
-JWT được ký không có nghĩa payload bí mật. Một JWS thông thường chỉ bảo vệ tính toàn vẹn và nguồn phát hành; bất kỳ bên nào có token đều có thể giải mã Base64URL để đọc header và payload.
+A signed JWT does not make the payload confidential. Standard JWS only protects integrity and origin; any party holding the token can Base64URL-decode the header and payload.
 
-### 5.2. Hạn chế dữ liệu định danh trực tiếp
+### 5.2. Limit Direct Identifying Data
 
-Các thuộc tính như email, số điện thoại, họ tên, địa chỉ nhà, ngày sinh hoặc mã nhân viên có thể làm tăng khả năng nhận diện và liên kết dữ liệu. Nếu resource server chỉ cần biết subject, dùng một identifier phù hợp thay cho hồ sơ cá nhân.
+Attributes such as email, phone number, full name, home address, birth date, or employee ID increase direct identifiability and data linkability. If a resource server only needs the subject, use an appropriate identifier instead of personal profile fields.
 
-Không đưa dữ liệu cá nhân vào token chỉ vì nó tiện cho việc log hoặc hiển thị.
+Never place personal data in tokens merely for convenient logging or display.
 
-### 5.3. Dữ liệu đặc biệt nhạy cảm
+### 5.3. Especially Sensitive Data
 
-Thông tin sức khỏe, sinh trắc học, tài chính, vị trí chính xác hoặc dữ liệu nhạy cảm khác cần được xử lý theo threat model và nghĩa vụ pháp lý áp dụng. Bearer JWT thường được truyền qua nhiều hệ thống nên không phải nơi lưu trữ phù hợp cho loại dữ liệu này.
+Health data, biometrics, financial data, precise location, or other sensitive categories must be handled according to threat models and applicable legal obligations. Bearer JWTs traverse too many systems to serve as suitable containers for such data.
 
-Nếu một nghiệp vụ thực sự cần sử dụng dữ liệu nhạy cảm, hãy lấy dữ liệu từ hệ thống chuyên trách qua một luồng được xác thực và phân quyền riêng, chỉ trả về kết quả tối thiểu cần thiết.
+If a business workflow genuinely requires sensitive data, retrieve it from a specialized system over a separately authenticated and authorized flow returning only minimal required results.
 
-### 5.4. Pseudonymization không phải anonymization
+### 5.4. Pseudonymization Is Not Anonymization
 
-Một `sub` dạng `usr_8f3...` có thể giảm việc lộ tên hoặc email, nhưng nếu có thể liên kết nó với một người thông qua dữ liệu khác thì đó vẫn có thể là dữ liệu cá nhân.
+A `sub` like `usr_8f3...` reduces direct exposure of names or emails, yet if it can be linked back to an individual via other data, it may still constitute personal data.
 
-Định danh giả danh giúp giảm lộ trực tiếp, không biến dữ liệu thành vô danh. Cần kiểm soát khả năng liên kết, quyền truy cập bảng ánh xạ và thời gian lưu identifier.
+Pseudonymous identifiers reduce direct exposure without rendering data anonymous. Control linkability, mapping-table access, and identifier retention.
 
-## 6. Thiết kế subject identifier để giảm liên kết dữ liệu
+## 6. Designing Subject Identifiers to Reduce Data Linkability
 
-### 6.1. Tránh dùng email làm subject
+### 6.1. Avoid Using Email as Subject
 
-Email có thể thay đổi, thường được dùng ở nhiều dịch vụ và dễ liên kết hoạt động của cùng một người. Nếu dùng email làm sub, mọi resource nhận token có thể nhìn thấy cùng một định danh trực tiếp.
+Emails can change, are reused across many services, and easily correlate a person's activity. Using email as `sub` lets every token-receiving resource see the same direct identifier.
 
-Ưu tiên subject identifier ổn định trong phạm vi issuer và phù hợp với mục đích sử dụng. Không mặc định rằng subject phải là username hoặc email.
+Prefer stable subject identifiers scoped to the issuer and fit for purpose. Never assume a subject must be a username or email.
 
-### 6.2. Pairwise subject identifier
+### 6.2. Pairwise Subject Identifiers
 
-Trong các hệ thống có nhiều client hoặc resource domain, pairwise identifier có thể giúp hạn chế việc các bên liên kết cùng một người qua các dịch vụ khác nhau.
+In systems with multiple clients or resource domains, pairwise identifiers limit parties from linking the same person across separate services.
 
 ~~~text
 Same person:
@@ -166,93 +166,93 @@ Same person:
   subject for app-C = pairwise-id-C
 ~~~
 
-Issuer giữ cơ chế ánh xạ nội bộ và chỉ cung cấp identifier phù hợp cho từng client/sector theo policy. Pairwise identifier không thay thế authorization; nó chỉ giảm khả năng liên kết chéo.
+The issuer maintains the internal mapping and supplies only the appropriate identifier per client/sector according to policy. Pairwise identifiers do not replace authorization; they solely reduce cross-service linkability.
 
-### 6.3. Không tự băm email để tạo subject
+### 6.3. Do Not Self-Hash Emails to Create Subjects
 
-Hash email không tự động tạo identifier an toàn vì email có entropy thấp và attacker có thể dò dictionary. Nếu cần identifier giả danh, dùng ID ngẫu nhiên hoặc cơ chế keyed derivation được thiết kế, quản lý khóa và rotation rõ ràng.
+Hashing an email does not automatically produce a safe identifier because emails have low entropy and attackers can run dictionary lookups. When pseudonymous identifiers are needed, use random IDs or a designed keyed derivation mechanism with explicit key management and rotation.
 
-Không đưa thông tin có thể đảo ngược hoặc đoán được vào claim chỉ dưới dạng hash rồi coi là dữ liệu vô danh.
+Never place reversible or guessable information into a claim merely hashed and treat it as anonymous data.
 
-### 6.4. Tenant và subject
+### 6.4. Tenants and Subjects
 
-Trong hệ thống multi-tenant, subject có thể có quyền khác nhau theo tenant. Chỉ đưa tenant context vào token khi cần cho resource server và tenant đó đã được xác minh tại thời điểm phát hành.
+In multi-tenant systems, a subject may hold different permissions per tenant. Include tenant context in a token only when needed by the resource server and verified at issuance time.
 
-Không dùng một sub hoặc tenant_id do client tự khai báo. Resource server vẫn phải kiểm tra resource có thuộc tenant được token đại diện hay không.
+Never trust a client-asserted `sub` or `tenant_id`. The resource server must still verify that the target resource belongs to the tenant represented by the token.
 
-## 7. Chọn thời hạn token theo độ nhạy của dữ liệu và quyền
+## 7. Choosing Token Lifetimes Based on Data and Privilege Sensitivity
 
-### 7.1. TTL là giới hạn thời gian chấp nhận một snapshot
+### 7.1. TTL Bounds Acceptance Time for a Snapshot
 
-Khi token chứa claims cá nhân hoặc quyền có thể thay đổi, TTL càng dài thì snapshot cũ càng có thể được sử dụng lâu. TTL ngắn giảm khoảng thời gian token cũ được chấp nhận, nhưng không xóa bản sao dữ liệu.
+When tokens hold personal claims or mutable permissions, longer TTLs extend how long stale snapshots remain accepted. Short TTLs narrow the acceptance window for stale tokens, though they do not erase stored copies.
 
-TTL nên dựa trên độ nhạy của claims, mức độ nguy hiểm nếu token bị đánh cắp, tần suất thay đổi quyền và trạng thái người dùng, khả năng thu hồi hoặc introspection, số lượng resource server nhận token, độ trễ/khả năng chịu lỗi của hệ thống xác minh và thời gian nghiệp vụ thực sự cần token.
+TTL should be based on claim sensitivity, impact of token theft, frequency of permission/state changes, availability of revocation or introspection, number of receiving resource servers, verification latency/fault-tolerance requirements, and actual business execution duration.
 
-### 7.2. Không có một TTL phù hợp cho mọi access token
+### 7.2. No Single TTL Fits Every Access Token
 
-Ví dụ dưới đây chỉ minh họa các mức cân nhắc, không phải giá trị chuẩn:
+The following examples illustrate trade-offs, not prescribed standard values:
 
-| Loại token/ngữ cảnh | Hướng TTL | Lý do |
+| Token Type / Context | TTL Direction | Rationale |
 | --- | --- | --- |
-| Access token cho thao tác nhạy cảm | Rất ngắn theo nhu cầu nghiệp vụ | Giảm cửa sổ sử dụng khi bị lộ |
-| Access token API thông thường | Ngắn, cân bằng tải và trải nghiệm | Giới hạn độ cũ của claims |
-| Token nội bộ service-to-service | Ngắn và gắn audience cụ thể | Hạn chế lateral movement |
-| Token cho job bất đồng bộ | Chỉ đủ cho bước thực thi hoặc lấy mới khi cần | Không lưu bearer token dài hạn trong queue |
-| Refresh token | Có thời hạn dài hơn access token nhưng phải có rotation/revocation policy | Duy trì phiên mà vẫn kiểm soát reuse |
+| Access token for sensitive actions | Very short per business need | Narrow exposure window if compromised |
+| General API access token | Short, balancing load and UX | Limit claim staleness |
+| Internal service-to-service token | Short and bound to specific audience | Limit lateral movement |
+| Async job token | Only long enough for execution step or freshly acquired | Avoid storing long-lived bearer tokens in queues |
+| Refresh token | Longer-lived than access tokens, with rotation/revocation policy | Maintain sessions while controlling reuse |
 
-Đừng chọn TTL dài chỉ để giảm số lần refresh. Nếu phải kéo dài token để hệ thống hoạt động, cần xem lại caching, refresh flow hoặc availability của authorization service.
+Never extend TTLs merely to reduce refresh frequency. If long tokens are needed to keep the system running, re-examine caching, refresh flows, or authorization service availability.
 
-### 7.3. Clock skew không phải cách gia hạn token
+### 7.3. Clock Skew Is Not a Token Extension Mechanism
 
-Một khoảng clock skew nhỏ có thể cần để xử lý sai lệch đồng hồ giữa issuer và verifier. Không dùng leeway lớn để bù cho token lifetime quá ngắn hoặc hệ thống đồng hồ không được quản lý.
+A small clock skew allowance may be needed to accommodate clock differences between issuers and verifiers. Never use large leeway values to compensate for overly short lifetimes or unmanaged system clocks.
 
-Clock skew chỉ là dung sai kiểm tra thời gian; nó không thay đổi thời điểm dữ liệu được tạo, không làm claims mới hơn và không xóa token.
+Clock skew is solely a time-validation tolerance; it does not alter when data was minted, make claims fresher, or purge tokens.
 
-### 7.4. Thời hạn token không nên vượt quá thời hạn nguồn
+### 7.4. Token Lifetime Should Not Exceed Source Lifetime
 
-Nếu access token được phát hành dựa trên một phiên hoặc một delegation có thời hạn, policy cần giới hạn token mới theo thời hạn còn lại của credential nguồn và thời hạn tối đa của phiên. Không để token downstream tiếp tục cấp quyền sau khi delegation đã hết hiệu lực theo policy.
+If an access token is issued based on a session or time-limited delegation, policy should cap the new token to the remaining lifetime of the source credential and maximum session duration. Never allow downstream tokens to keep granting access after a delegation has expired by policy.
 
-## 8. Access token, refresh token và lượng dữ liệu cần mang
+## 8. Access Tokens, Refresh Tokens, and Payload Volume
 
-### 8.1. Access token mang claims tối thiểu
+### 8.1. Access Tokens Carry Minimal Claims
 
-Access token nên chứa thông tin resource server cần để xác minh và quyết định truy cập: issuer, subject identifier, audience, thời gian, token identifier và scope/permission cần thiết theo profile.
+Access tokens should carry only what resource servers need to verify and authorize access: issuer, subject identifier, audience, timestamps, token identifier, and required scope/permissions per profile.
 
-Không đưa toàn bộ hồ sơ user vào access token chỉ vì token được gửi tới mọi API.
+Never pack a user's full profile into an access token simply because the token goes to every API.
 
-### 8.2. Refresh token nên mang ít thông tin hơn
+### 8.2. Refresh Tokens Should Carry Even Less Data
 
-Refresh token chủ yếu đại diện khả năng yêu cầu cấp token mới. Nó không cần mang profile người dùng hoặc toàn bộ quyền. Một refresh token opaque ngẫu nhiên, high-entropy, được quản lý trạng thái phía server thường giúp giảm dữ liệu cá nhân trong credential.
+A refresh token primarily represents authority to request new tokens. It does not need a user profile or full permissions. A high-entropy, random opaque refresh token with server-side state management generally minimizes personal data in credentials.
 
-Nếu dùng refresh JWT, giữ claims tối thiểu như issuer, subject identifier phù hợp, audience/client, thời hạn, token ID và session/family reference cần thiết. Trạng thái rotation và reuse vẫn cần được quản lý theo policy.
+If using JWT refresh tokens, keep claims minimal: issuer, appropriate subject identifier, audience/client, lifetime, token ID, and necessary session/family reference. Rotation and reuse state still require policy enforcement.
 
-### 8.3. Không dùng refresh token làm access token
+### 8.3. Never Use Refresh Tokens as Access Tokens
 
-Refresh token có mục đích và audience riêng. Resource server không được chấp nhận refresh token như bearer access token chỉ vì chữ ký hợp lệ. Tách token type, audience và validation policy để tránh nhầm lẫn.
+Refresh tokens have their own purpose and audience. Resource servers must never accept refresh tokens as bearer access tokens merely because signatures verify. Separate token types, audiences, and validation policies to prevent confusion.
 
-### 8.4. Token exchange có thể giảm bản sao dữ liệu
+### 8.4. Token Exchange Can Reduce Data Replication
 
-Thay vì chuyển tiếp một user token chứa nhiều claims qua mọi dịch vụ, token exchange có thể tạo token downstream với audience chỉ dành cho service nhận, scope tối thiểu cho operation, subject identifier phù hợp, actor context cần cho audit, thời hạn ngắn hơn và không có claims hồ sơ không cần thiết.
+Instead of forwarding one claim-heavy user token across all services, token exchange can mint downstream tokens with an audience restricted to the receiving service, minimal scope for the operation, appropriate subject identifier, actor context needed for auditing, shorter lifetime, and no unneeded profile claims.
 
-Token exchange không tự xóa token nguồn; nó chỉ giúp giới hạn dữ liệu và quyền trong token mới.
+Token exchange does not delete the source token; it limits data and privileges inside the newly issued token.
 
-## 9. Claims thay đổi thường xuyên và vấn đề freshness
+## 9. Frequently Changing Claims and the Freshness Problem
 
-### 9.1. Role và permission trong token có thể lỗi thời
+### 9.1. Roles and Permissions in Tokens Can Go Stale
 
-Nếu token chứa `roles=["admin"]`, người dùng bị gỡ quyền admin sau khi token phát hành, token cũ vẫn mang claim đó. Resource server xác minh chữ ký thành công nhưng có thể đưa ra quyết định dựa trên trạng thái cũ.
+If a token contains `roles=["admin"]` and the user loses admin rights after issuance, the old token still carries that claim. A resource server verifies the signature successfully yet may act on outdated state.
 
-Với quyền thay đổi thường xuyên hoặc có tác động lớn, cân nhắc TTL ngắn, introspection hoặc authorization lookup, session version/authorization epoch, denylist hoặc revocation event và kiểm tra object-level permission tại thời điểm thao tác.
+For frequently changing or high-impact privileges, consider short TTLs, introspection or authorization lookups, session versions/authorization epochs, denylists or revocation events, and object-level permission checks at operation time.
 
-### 9.2. Dữ liệu hồ sơ không nên được dùng như quyền
+### 9.2. Profile Data Should Not Be Used as Privileges
 
-Claim `department`, `email_verified`, `plan`, `country` hoặc `account_status` có thể là dữ liệu snapshot. Không biến chúng thành quyền truy cập nếu policy yêu cầu trạng thái mới nhất.
+Claims like `department`, `email_verified`, `plan`, `country`, or `account_status` can be stale snapshots. Never treat them as access rights when policy requires up-to-date status.
 
-Ví dụ, `account_status=active` trong token không chứng minh tài khoản vẫn active sau khi token được phát hành. Với thao tác nhạy cảm, kiểm tra trạng thái tại nguồn có thẩm quyền hoặc dùng cơ chế version/revocation.
+For instance, `account_status=active` in a token does not prove the account remains active after issuance. For sensitive actions, check authoritative status or use version/revocation checks.
 
-### 9.3. Version hoặc epoch
+### 9.3. Versions or Epochs
 
-Issuer có thể duy trì session version hoặc authorization epoch. Token mang version tại thời điểm phát hành; resource server so sánh với version hiện tại được cung cấp bởi nguồn trạng thái tin cậy.
+An issuer can maintain a session version or authorization epoch. Tokens carry the version at issuance; resource servers compare against the current version from a trusted state source.
 
 ~~~text
 Token:
@@ -266,136 +266,136 @@ Decision:
   token version is stale -> reject or re-evaluate
 ~~~
 
-Version claim không tự hoạt động nếu không có nơi lưu version hiện tại và quy tắc so sánh. Nếu cache version, TTL cache cũng ảnh hưởng thời gian quyền cũ còn được chấp nhận.
+Version claims do not work automatically without storing current versions and enforcing comparison rules. If versions are cached, cache TTL also affects how long stale privileges stay accepted.
 
-### 9.4. Claim iat không chứng minh dữ liệu còn mới
+### 9.4. The `iat` Claim Does Not Prove Data Is Fresh
 
-`iat` chỉ cho biết thời điểm token được phát hành. Nó không chứng minh profile hoặc quyền chưa thay đổi kể từ lúc đó. Cần xác định freshness theo từng loại claim và policy.
+`iat` only indicates when the token was issued. It does not prove profile details or permissions have not changed since then. Define freshness rules per claim type and policy.
 
-## 10. Revocation và giới hạn thời gian chấp nhận dữ liệu cũ
+## 10. Revocation and Bounding Acceptance of Stale Data
 
-### 10.1. JWT stateless khó thu hồi tức thì
+### 10.1. Stateless JWTs Are Hard to Revoke Immediately
 
-Nếu resource server chỉ xác minh chữ ký và claims cục bộ, một JWT đã phát hành thường tiếp tục hợp lệ cho tới `exp`, trừ khi có thêm trạng thái thu hồi hoặc policy khác.
+If resource servers only validate signatures and claims locally, an issued JWT typically remains valid until `exp` unless additional revocation state or policies exist.
 
-Xóa session ở identity provider không tự động làm mọi resource server biết token đã bị thu hồi. Cần xác định rõ thời gian tối đa mà token cũ có thể được chấp nhận.
+Deleting a session at the identity provider does not automatically notify every resource server that a token was revoked. Clearly define the maximum window an outdated token can still be accepted.
 
-### 10.2. Các lựa chọn
+### 10.2. Options
 
-| Cơ chế | Cách hoạt động | Đánh đổi |
+| Mechanism | How It Works | Trade-off |
 | --- | --- | --- |
-| Short-lived access token | Token hết hạn nhanh | Tăng tần suất refresh |
-| Introspection | Resource hỏi authorization server về trạng thái token | Tăng dependency và độ trễ |
-| Denylist theo jti | Từ chối token ID đã bị thu hồi | Cần lưu/truyền trạng thái và dọn dữ liệu |
-| Session/authz epoch | So sánh version trong token với version hiện tại | Cần tra cứu hoặc cache version |
-| Revocation event | Phân phối thay đổi tới resource server | Cần bảo đảm event delivery và cache invalidation |
+| Short-lived access token | Tokens expire quickly | Increases refresh frequency |
+| Introspection | Resource queries authorization server for token status | Adds dependency and latency |
+| Denylist by `jti` | Rejects revoked token IDs | Requires storing/propagating state and cleanup |
+| Session/authz epoch | Compares token version with current version | Requires version lookup or caching |
+| Revocation event | Publishes state changes to resource servers | Requires reliable event delivery and cache invalidation |
 
-Có thể kết hợp nhiều cơ chế. Chọn theo mức độ cần thu hồi tức thì, quy mô hệ thống và khả năng chịu lỗi.
+Multiple mechanisms can be combined. Select based on immediacy requirements, scale, and fault tolerance.
 
-### 10.3. Denylist cũng có retention
+### 10.3. Denylists Also Have Retention
 
-Một denylist không cần giữ token ID vô hạn nếu token đã hết hạn và không còn được chấp nhận. Có thể đặt retention của entry tới thời điểm token hết hạn cộng dung sai cần thiết.
+A denylist does not need to keep token IDs indefinitely once tokens expire and can no longer be accepted. Entry retention can match token expiration plus any required clock skew tolerance.
 
-Lưu hash hoặc fingerprint của `jti` nếu phù hợp, hạn chế dữ liệu kèm theo và bảo vệ quyền truy cập. Không đưa raw JWT vào denylist chỉ để thuận tiện tra cứu.
+Store hashes or fingerprints of `jti` when appropriate, minimize accompanying data, and protect access. Never store raw JWTs in a denylist merely for lookup convenience.
 
-### 10.4. Revocation không phải deletion
+### 10.4. Revocation Is Not Deletion
 
-Revocation làm token không còn được chấp nhận theo policy. Nó không xóa token khỏi browser, log, queue, backup hoặc thiết bị đã nhận. Deletion cần quy trình riêng cho từng nơi lưu dữ liệu.
+Revocation stops tokens from being accepted under policy. It does not erase tokens from browsers, logs, queues, backups, or receiving devices. Deletion requires dedicated workflows per storage location.
 
-## 11. JWS, JWE và quyền riêng tư của payload
+## 11. JWS, JWE, and Payload Privacy
 
-### 11.1. JWS ký không đồng nghĩa với mã hóa
+### 11.1. JWS Signing Does Not Mean Encryption
 
-JWS bảo vệ tính toàn vẹn và xác thực nguồn phát hành theo thuật toán/chính sách xác minh. Payload JWS thông thường được mã hóa Base64URL, không được mã hóa bí mật. Bất kỳ bên nào có token đều có thể đọc claims.
+JWS protects integrity and origin authenticity per verification algorithms/policies. Standard JWS payloads are Base64URL-encoded, not secretly encrypted. Any party holding the token can read its claims.
 
-Không đặt dữ liệu bí mật trong JWS chỉ vì token có chữ ký.
+Never place secret data inside a JWS merely because the token is signed.
 
-### 11.2. JWE cung cấp confidentiality nhưng không xóa rủi ro retention
+### 11.2. JWE Provides Confidentiality, Yet Does Not Remove Retention Risks
 
-JWE mã hóa nội dung cho recipient có khóa phù hợp. Điều này hạn chế bên trung gian đọc payload nếu họ không có khóa giải mã.
+JWE encrypts content for recipients with matching keys. This restricts intermediaries lacking decryption keys from reading the payload.
 
-Tuy nhiên:
+However:
 
-- Recipient vẫn có thể giải mã và sao chép plaintext.
-- Token vẫn có thể được lưu trong log hoặc queue.
-- Header và metadata có thể để lộ một phần thông tin tùy serialization/profile.
-- Token bị đánh cắp vẫn có thể được sử dụng nếu attacker có khả năng giải mã hoặc token bị lộ ở nơi đã giải mã.
-- `exp` vẫn không xóa ciphertext hoặc plaintext copies.
+- Recipients can still decrypt and copy plaintext.
+- Tokens can still be stored in logs or queues.
+- Headers and metadata may still expose partial information depending on serialization/profile.
+- Stolen tokens can still be used if an attacker can decrypt them or if exposed post-decryption.
+- `exp` still does not delete ciphertext or plaintext copies.
 
-JWE là biện pháp bảo mật nội dung, không phải chính sách data retention.
+JWE is a content confidentiality measure, not a data retention policy.
 
-### 11.3. Mã hóa không thay thế data minimization
+### 11.3. Encryption Does Not Replace Data Minimization
 
-Nếu một claim không cần thiết, mã hóa claim đó không làm cho việc thu thập và phân phối trở nên cần thiết. Hãy giảm dữ liệu trước, sau đó áp dụng chữ ký, mã hóa và kiểm soát truy cập phù hợp cho phần còn lại.
+If a claim is unnecessary, encrypting it does not make collecting and distributing it necessary. Minimize data first, then apply appropriate signatures, encryption, and access controls to what remains.
 
-### 11.4. Nested JWT
+### 11.4. Nested JWTs
 
-Một nested JWT có thể kết hợp JWS và JWE, ví dụ ký nội dung rồi mã hóa. Điều này có thể bảo vệ tính toàn vẹn và tính bí mật theo thiết kế, nhưng làm tăng độ phức tạp về key management, recipient và xử lý lỗi.
+A nested JWT can combine JWS and JWE—for example, signing content and then encrypting it. This can protect both integrity and confidentiality by design, yet adds complexity in key management, recipient handling, and error processing.
 
-Nested JWT không phải lý do để nhúng thêm hồ sơ hoặc giữ token lâu hơn nhu cầu.
+Nested JWTs are not a justification for embedding extra profile details or keeping tokens alive longer than needed.
 
-## 12. Cache, proxy, gateway và các bản sao trung gian
+## 12. Caches, Proxies, Gateways, and Intermediary Copies
 
-### 12.1. Authorization header có thể đi qua nhiều lớp
+### 12.1. Authorization Headers Can Traverse Many Layers
 
-Access token trong header `Authorization: Bearer` có thể được chuyển qua client, CDN, reverse proxy, API gateway, service mesh và nhiều service. Mỗi lớp cần có chính sách xử lý credential.
+Access tokens in `Authorization: Bearer` headers may pass through clients, CDNs, reverse proxies, API gateways, service meshes, and multiple services. Every layer needs a credential-handling policy.
 
-### 12.2. Không cache response chứa token hoặc dữ liệu nhạy cảm một cách tùy tiện
+### 12.2. Do Not Arbitrarily Cache Responses Containing Tokens or Sensitive Data
 
-Với response cấp token hoặc dữ liệu xác thực, cân nhắc header cache phù hợp, thường là `Cache-Control: no-store` theo hợp đồng và threat model. Không để shared cache lưu response token rồi trả cho người dùng khác.
+For responses issuing tokens or authentication data, set appropriate cache headers—typically `Cache-Control: no-store` per contract and threat model. Prevent shared caches from storing token responses and serving them to other users.
 
-Không phải mọi API response đều cần `no-store`; quyết định dựa trên nội dung và chính sách cache. Nhưng token endpoint cần đặc biệt tránh cache credential.
+Not every API response requires `no-store`; decide based on content and caching policy. Token endpoints, however, must strictly avoid credential caching.
 
-### 12.3. Không log token
+### 12.3. Do Not Log Tokens
 
-Tắt hoặc redact các trường:
+Disable or redact fields:
 
 - `Authorization`.
-- `Cookie` chứa credential.
-- `Set-Cookie` chứa token.
-- Request/response body của token endpoint.
-- Query parameter có chứa credential.
+- `Cookie` containing credentials.
+- `Set-Cookie` containing tokens.
+- Token endpoint request/response bodies.
+- Query parameters containing credentials.
 
-Redaction phải áp dụng ở mọi lớp: application logger, gateway, reverse proxy, APM, error tracker và packet/debug tooling.
+Redaction must apply at every layer: application loggers, gateways, reverse proxies, APMs, error trackers, and packet/debug tooling.
 
-### 12.4. Cache claims và cache authorization
+### 12.4. Claim Caching and Authorization Caching
 
-Nếu service cache kết quả introspection hoặc user permissions, TTL của cache tạo ra một khoảng thời gian dữ liệu cũ vẫn được dùng. Cần đặt TTL theo mức nhạy cảm và khả năng chấp nhận stale authorization.
+If a service caches introspection results or user permissions, cache TTL creates a window where stale data continues to be used. Set TTLs according to sensitivity and tolerance for stale authorization.
 
-Không cache dữ liệu cá nhân lâu hơn nhu cầu chỉ vì cache giúp giảm latency. Có thể cache định danh hoặc kết quả tối thiểu, có TTL và invalidation phù hợp.
+Never cache personal data longer than needed merely to lower latency. Cache minimal identifiers or decisions with appropriate TTLs and invalidation.
 
-## 13. Lưu trữ ở client và thiết bị
+## 13. Client and Device Storage
 
-### 13.1. Browser storage
+### 13.1. Browser Storage
 
-Token ở browser có thể tồn tại trong cookie, memory, session storage hoặc local storage. Mỗi lựa chọn có đặc tính bảo mật và vòng đời khác nhau:
+Tokens in browsers may reside in cookies, memory, session storage, or local storage. Each option carries distinct security and lifecycle traits:
 
-- HttpOnly cookie giảm khả năng JavaScript đọc trực tiếp nhưng tự động gửi cookie nên cần CSRF protection.
-- Memory có thể mất khi reload/tab đóng, nhưng vẫn có thể bị mã độc cùng origin sử dụng trong phiên.
-- Session storage gắn với tab/session browser và vẫn có thể bị JavaScript cùng origin đọc.
-- Local storage tồn tại lâu hơn và dễ bị JavaScript cùng origin đọc; không nên dùng để giữ credential dài hạn nếu không có lý do và threat model rõ.
+- HttpOnly cookies reduce direct JavaScript reading, yet are sent automatically and therefore require CSRF protection.
+- Memory clears on reload/tab close, though same-origin malicious scripts can still use it during the session.
+- Session storage is scoped to the browser tab/session and remains readable by same-origin JavaScript.
+- Local storage persists longer and is readable by same-origin JavaScript; avoid using it for long-lived credentials without clear justification and threat modeling.
 
-Chọn nơi lưu theo kiến trúc, XSS/CSRF threat model và yêu cầu trải nghiệm. Không coi xóa token ở client là thay thế revocation phía server.
+Choose storage based on architecture, XSS/CSRF threat models, and UX needs. Never treat client-side token deletion as a replacement for server-side revocation.
 
-### 13.2. Mobile và desktop
+### 13.2. Mobile and Desktop
 
-Nếu ứng dụng cần lưu credential qua lần khởi động, dùng secure storage do nền tảng cung cấp và hạn chế thời gian giữ token. Không ghi token vào file cấu hình, crash dump, clipboard, notification, analytics hoặc log.
+When apps must persist credentials across restarts, use platform-provided secure storage and limit retention duration. Never write tokens to config files, crash dumps, clipboards, notifications, analytics, or logs.
 
-Khi logout, xóa credential khỏi secure storage và gọi revocation endpoint nếu hệ thống hỗ trợ. Việc xóa local không thu hồi bản sao token đã bị lấy trước đó.
+On logout, delete credentials from secure storage and call revocation endpoints if supported. Local deletion does not revoke previously exfiltrated token copies.
 
-### 13.3. Device backup và synchronization
+### 13.3. Device Backups and Synchronization
 
-Một số hệ điều hành có thể sao lưu hoặc đồng bộ dữ liệu ứng dụng. Xác định credential có được backup hay không, có được restore sang thiết bị khác hay không và chính sách xóa khi thiết bị bị thu hồi.
+Some operating systems back up or sync application data. Determine whether credentials should be backed up, whether they may restore onto other devices, and deletion policies upon device revocation.
 
-Không để token có quyền cao được đồng bộ qua một nơi lưu trữ không có cùng mức bảo vệ.
+Never allow high-privilege tokens to sync through storage lacking equivalent protection.
 
-## 14. Queue, background job và dữ liệu token tồn tại lâu
+## 14. Queues, Background Jobs, and Long-Lived Token Data
 
-### 14.1. Không đưa bearer token dài hạn vào message
+### 14.1. Do Not Put Long-Lived Bearer Tokens into Messages
 
-Message queue có thể giữ message nhiều giờ hoặc nhiều ngày, retry nhiều lần và lưu dead-letter message. Nếu message chứa access token hoặc refresh token, credential có thể tồn tại lâu hơn token lifetime dự kiến và lan sang nhiều hệ thống.
+Message queues can hold messages for hours or days, retry repeatedly, and archive dead-letter messages. If messages contain access tokens or refresh tokens, credentials can outlive expected token lifetimes and spread across systems.
 
-Ưu tiên message mang business reference và context tối thiểu:
+Prefer messages carrying business references and minimal context:
 
 ~~~json
 {
@@ -408,93 +408,93 @@ Message queue có thể giữ message nhiều giờ hoặc nhiều ngày, retry 
 }
 ~~~
 
-Các trường này vẫn cần được xác thực nguồn gốc và kiểm tra policy; chúng không tự là credential.
+These fields still require origin authentication and policy checks; they are not credentials themselves.
 
-### 14.2. Worker lấy quyền tại thời điểm thực thi
+### 14.2. Workers Obtain Authorization at Execution Time
 
-Khi worker xử lý message, nó có thể xác thực bằng workload identity rồi lấy credential ngắn hạn cho đúng audience và action. Nếu cần giữ quyền người dùng, authorization server phải xác minh delegation assertion hoặc context đã được bảo vệ theo policy.
+When processing a message, a worker can authenticate with workload identity and obtain short-lived credentials for the exact audience and action. When user authority must be preserved, the authorization server must verify a delegation assertion or protected context per policy.
 
-Không giả định quyền của user tại thời điểm tạo job vẫn còn nguyên khi worker thực thi. Với thao tác nhạy cảm, có thể cần đánh giá lại trạng thái account, tenant và permission.
+Never assume user permissions at job creation still hold at execution time. For sensitive operations, re-evaluate account, tenant, and permission state.
 
-### 14.3. Dead-letter queue và retry storage
+### 14.3. Dead-Letter Queues and Retry Storage
 
-Dead-letter queue, retry topic và failed job store cũng là nơi lưu dữ liệu. Áp dụng:
+Dead-letter queues, retry topics, and failed-job stores are also data stores. Apply:
 
-- Không chứa raw JWT hoặc refresh token nếu không cần.
-- Mã hóa dữ liệu queue theo yêu cầu.
-- Giới hạn retention và quyền truy cập.
-- Redact payload trong dashboard và log.
-- Có quy trình xóa hoặc xử lý message hết hạn.
-- Không replay một message cũ mà bỏ qua authorization hiện tại.
+- Exclude raw JWTs or refresh tokens unless truly required.
+- Encrypt queue data as required.
+- Restrict retention and access permissions.
+- Redact payloads in dashboards and logs.
+- Maintain procedures to purge or handle expired messages.
+- Never replay old messages while bypassing current authorization checks.
 
-## 15. Xóa dữ liệu, logout và yêu cầu quyền riêng tư
+## 15. Data Deletion, Logout, and Privacy Requests
 
-### 15.1. Xóa profile không tự xóa JWT đã phát hành
+### 15.1. Deleting a Profile Does Not Automatically Delete Issued JWTs
 
-Khi user xóa tài khoản hoặc cập nhật dữ liệu:
+When a user deletes an account or updates data:
 
-- Token đang nằm trên thiết bị vẫn có thể chứa claims cũ.
-- Resource server có thể tiếp tục chấp nhận token tới `exp`.
-- Log và telemetry có thể còn bản sao token hoặc claims.
-- Backup và queue có thể còn dữ liệu đã sao chép.
+- Tokens on devices may still hold old claims.
+- Resource servers may keep accepting tokens until `exp`.
+- Logs and telemetry may retain token or claim copies.
+- Backups and queues may retain replicated data.
 
-Vì vậy, quy trình xóa dữ liệu phải xác định các hệ thống đã nhận bản sao và chính sách retention của từng nơi.
+Therefore, deletion workflows must account for all systems that received copies and their respective retention policies.
 
 ### 15.2. Logout
 
-Logout thường cần kết hợp:
+Logout typically combines:
 
-1. Xóa cookie hoặc credential phía client.
-2. Thu hồi refresh token/session phía server.
-3. Thu hồi hoặc vô hiệu hóa token theo cơ chế mà resource server hỗ trợ.
-4. Xóa cache/session state phù hợp.
-5. Tránh ghi token vào log trong quá trình logout.
+1. Clearing client-side cookies or credentials.
+2. Revoking server-side refresh tokens/sessions.
+3. Revoking or invalidating tokens via mechanisms supported by resource servers.
+4. Clearing relevant caches/session state.
+5. Avoiding logging tokens during the logout flow.
 
-Với access JWT stateless, token có thể còn được chấp nhận tới `exp` nếu không có revocation check. UI báo logout thành công không tự chứng minh mọi bản sao token đã bị vô hiệu.
+For stateless access JWTs, tokens may remain accepted until `exp` without revocation checks. A UI reporting logout success does not guarantee every token copy is invalidated.
 
-### 15.3. Yêu cầu xóa dữ liệu cá nhân
+### 15.3. Personal Data Deletion Requests
 
-Nếu một claim chứa dữ liệu cá nhân và người dùng yêu cầu xóa, cần xác định token nào đã được phát hành và còn hiệu lực, có thể thu hồi token/session liên quan không, log có chứa claim hoặc token không, cache/queue/analytics/backup có bản sao không, thời hạn xóa hoặc ẩn danh theo policy và luật áp dụng là gì, và có ngoại lệ lưu giữ hợp pháp hoặc yêu cầu kiểm toán nào không.
+If a claim contains personal data and a user requests erasure, identify which tokens were issued and remain valid, whether related tokens/sessions can be revoked, whether logs contain claims or tokens, whether caches/queues/analytics/backups hold copies, what deletion or anonymization timelines apply under policy and law, and whether legal retention exemptions or audit requirements exist.
 
-Không hứa xóa ngay mọi bản sao nếu hệ thống backup hoặc log có retention khác. Hãy xác định và thực thi lifecycle đã công bố, có audit kết quả.
+Never promise instant deletion of every copy if backup or log systems enforce different retention windows. Define and execute published lifecycles with auditable outcomes.
 
-### 15.4. Retention có giới hạn và mục đích
+### 15.4. Bounded Retention and Purpose Limitation
 
-Đối với từng bản dữ liệu, xác định mục đích, owner, nơi lưu, thời hạn, điều kiện xóa và ngoại lệ. Khi mục đích kết thúc, dữ liệu cần được xóa, ẩn danh hoặc xử lý theo policy phù hợp.
+For each dataset, define purpose, owner, storage location, duration, deletion conditions, and exceptions. When the purpose ends, data must be deleted, anonymized, or handled per policy.
 
-Các nguyên tắc data minimization và storage limitation xuất hiện trong nhiều khung bảo vệ dữ liệu, nhưng nghĩa vụ cụ thể phụ thuộc khu vực pháp lý, loại dữ liệu và vai trò tổ chức. Cần phối hợp với bộ phận privacy/legal khi xác định nghĩa vụ áp dụng.
+Data minimization and storage limitation principles appear across many data-protection frameworks, though exact obligations depend on jurisdiction, data types, and organizational roles. Coordinate with privacy/legal teams when determining applicable requirements.
 
-## 16. Chiến lược thiết kế để giảm thời gian dữ liệu tồn tại trong JWT
+## 16. Design Strategies to Reduce Data Lifetime in JWTs
 
-### 16.1. Access token nhỏ và ngắn hạn
+### 16.1. Small, Short-Lived Access Tokens
 
-Phát hành access token chỉ gồm claims xác minh và quyền cần thiết, với TTL ngắn theo mức rủi ro. Dữ liệu hồ sơ lấy từ profile service khi cần.
+Issue access tokens containing only verification claims and necessary privileges, with short TTLs aligned to risk. Retrieve profile details from a profile service when needed.
 
-### 16.2. Opaque reference thay cho dữ liệu lớn
+### 16.2. Opaque References Instead of Large Data
 
-Thay vì nhúng danh sách quyền hoặc hồ sơ lớn, token có thể mang subject/reference ID. Resource server truy vấn authorization service hoặc data service có thẩm quyền để lấy quyết định/dữ liệu tối thiểu.
+Rather than embedding large permission lists or profiles, tokens can carry subject/reference IDs. Resource servers query authoritative authorization or data services for minimal decisions/data.
 
-Pattern này tăng dependency online nhưng giúp dữ liệu cập nhật và xóa tập trung hơn.
+This pattern increases online dependencies, yet centralizes updates and deletion.
 
-### 16.3. Token exchange theo resource
+### 16.3. Per-Resource Token Exchange
 
-Mỗi service nhận token có audience và scope riêng. Token downstream không cần mang mọi claims của token nguồn. Authorization server chỉ phát hành dữ liệu cần thiết cho resource đích.
+Each service receives a token with its own audience and scope. Downstream tokens do not need to carry every claim from source tokens. Authorization servers issue only data required by the target resource.
 
-### 16.4. Claims động được kiểm tra ngoài token
+### 16.4. Dynamic Claims Checked Outside Tokens
 
-Với role, account status, membership hoặc quyền thay đổi thường xuyên, dùng introspection, epoch/version hoặc policy decision point. JWT giữ thông tin định danh tối thiểu; trạng thái động được kiểm tra theo yêu cầu.
+For frequently changing roles, account status, memberships, or permissions, use introspection, epochs/versions, or policy decision points. JWTs hold minimal identification; dynamic state is checked on demand.
 
-### 16.5. Pseudonymous subject
+### 16.5. Pseudonymous Subjects
 
-Dùng identifier không trực tiếp tiết lộ email/tên, có phạm vi theo client/resource khi phù hợp. Bảo vệ bảng ánh xạ và hạn chế khả năng liên kết giữa các hệ thống.
+Use identifiers that do not directly disclose email or name, scoped per client/resource where appropriate. Protect mapping tables and restrict cross-system linking.
 
-### 16.6. Không lưu token trong telemetry
+### 16.6. Do Not Store Tokens in Telemetry
 
-Redact credential ở gateway, service, APM và error tracker. Log token ID/fingerprint đã được xử lý an toàn nếu thực sự cần điều tra, thay vì raw token.
+Redact credentials at gateways, services, APMs, and error trackers. Log securely processed token IDs/fingerprints when truly required for investigation, rather than raw tokens.
 
-## 17. Quy trình phát hành và xác minh JWT có xét tới retention
+## 17. Retention-Aware JWT Issuance and Verification Workflow
 
-### 17.1. Trước khi phát hành
+### 17.1. Before Issuance
 
 ~~~text
 function issueAccessToken(subject, resource, requestedScopes):
@@ -525,9 +525,9 @@ function issueAccessToken(subject, resource, requestedScopes):
     return token
 ~~~
 
-Điểm quan trọng là chọn claims trước khi ký. Không tạo token chứa hồ sơ đầy đủ rồi trông chờ mã hóa hoặc thời hạn ngắn giải quyết vấn đề.
+The critical step is selecting claims before signing. Never mint tokens with full profiles expecting encryption or short lifetimes to fix over-exposure.
 
-### 17.2. Khi xác minh
+### 17.2. During Verification
 
 ~~~text
 function authorize(token, resource, action):
@@ -548,9 +548,9 @@ function authorize(token, resource, action):
     return ALLOW
 ~~~
 
-Verifier phải xác minh chữ ký và claims trước khi sử dụng dữ liệu. Nếu quyền hoặc account status phải mới tại thời điểm request, cần kiểm tra nguồn trạng thái hiện tại thay vì tin snapshot trong JWT.
+Verifiers must validate signatures and claims before using data. If permissions or account status must be current at request time, check current state sources instead of trusting JWT snapshots.
 
-### 17.3. Xử lý khi dữ liệu trong claim thay đổi
+### 17.3. Handling Changes to Claim Data
 
 ~~~text
 onSensitiveAttributeChanged(subject):
@@ -563,147 +563,147 @@ onSensitiveAttributeChanged(subject):
     apply log/cache/queue retention and deletion policy
 ~~~
 
-Việc tăng version hoặc thu hồi session chỉ là một phần của xử lý. Các resource server phải thực sự kiểm tra version/event hoặc chờ token hết hạn theo giới hạn đã công bố.
+Incrementing versions or revoking sessions is only part of the process. Resource servers must actually check versions/events or wait for tokens to expire within published limits.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Mistakes and Mitigations
 
-| Lỗi | Nguyên nhân | Hậu quả | Cách xử lý |
+| Mistake | Cause | Consequence | Mitigation |
 | --- | --- | --- | --- |
-| Đưa toàn bộ user profile vào JWT | Muốn giảm API lookup | Dữ liệu cá nhân bị sao chép rộng | Chỉ giữ subject và claims cần thiết |
-| Dùng email làm sub | Tiện cho log và tra cứu | Dễ liên kết và lộ định danh | Dùng subject identifier phù hợp |
-| Nghĩ JWS đã mã hóa payload | Nhầm ký với mã hóa | Bên giữ token đọc được claims | Dùng JWE khi thật sự cần confidentiality, đồng thời giảm dữ liệu |
-| Nghĩ JWE giải quyết retention | Chỉ quan tâm ciphertext | Recipient vẫn có plaintext và bản sao | Có lifecycle/retention policy riêng |
-| TTL dài để giảm refresh | Ưu tiên tiện dụng | Claims cũ và bearer exposure kéo dài | TTL theo risk, tối ưu refresh flow |
-| exp được coi là xóa dữ liệu | Nhầm validity với deletion | Token vẫn nằm trong log/cache/backup | Quản lý storage retention riêng |
-| Role trong token không được cập nhật | Snapshot cũ | Quyền đã thu hồi vẫn được dùng | TTL ngắn, epoch hoặc introspection |
-| Log Authorization header | Debug mặc định | Lộ bearer token và claims | Redact ở mọi lớp |
-| Queue chứa refresh token | Muốn worker dùng lại | Credential tồn tại lâu và lan rộng | Message mang business reference, worker lấy token mới |
-| Chỉ xóa token ở client khi logout | Bỏ qua server state | Token bị đánh cắp vẫn có thể dùng | Revoke session/refresh và giới hạn access TTL |
-| Hash email được coi là anonymous | Bỏ qua dictionary attack | Có thể suy ra email | Dùng random/pairwise identifier hoặc keyed derivation |
-| Denylist lưu vô hạn | Không có cleanup | Lưu dữ liệu token dư thừa | Retention theo exp và policy |
-| Cache quyền quá lâu | Tối ưu latency | Quyền cũ còn hiệu lực | TTL/invalidation theo độ nhạy |
-| Không xử lý backup/telemetry | Chỉ xét database chính | Bản sao vẫn tồn tại | Lập inventory nơi lưu và retention |
+| Putting full user profiles in JWTs | Wanting fewer API lookups | Personal data copied widely | Keep only subject and necessary claims |
+| Using email as `sub` | Convenience for logs and lookups | Easy linking and identity exposure | Use appropriate subject identifiers |
+| Thinking JWS encrypts payloads | Confusing signing with encryption | Any token holder reads claims | Use JWE only when confidentiality is genuinely needed, alongside minimization |
+| Thinking JWE solves retention | Focusing only on ciphertext | Recipients still have plaintext and copies | Maintain separate lifecycle/retention policies |
+| Long TTLs to cut refreshes | Prioritizing convenience | Stale claims and prolonged bearer exposure | Risk-based TTLs, optimize refresh flows |
+| Treating `exp` as data deletion | Confusing validity with deletion | Tokens remain in logs/caches/backups | Manage storage retention separately |
+| Unupdated roles in tokens | Stale snapshots | Revoked privileges remain usable | Short TTLs, epochs, or introspection |
+| Logging Authorization headers | Default debugging | Leaks bearer tokens and claims | Redact across every layer |
+| Queues holding refresh tokens | Letting workers reuse them | Credentials persist long and spread | Pass business references; workers acquire fresh tokens |
+| Deleting client tokens only on logout | Ignoring server state | Stolen tokens remain usable | Revoke sessions/refresh tokens and bound access TTL |
+| Treating email hashes as anonymous | Overlooking dictionary attacks | Emails can be recovered | Use random/pairwise IDs or keyed derivation |
+| Unbounded denylists | Missing cleanup | Retains redundant token data | Retention aligned with `exp` and policy |
+| Caching permissions too long | Optimizing latency | Stale privileges stay effective | Sensitivity-based TTLs/invalidation |
+| Ignoring backups/telemetry | Focusing only on primary DB | Copies remain persistent | Inventory storage locations and retention |
 
-## 19. Checklist thiết kế và vận hành
+## 19. Design and Operations Checklist
 
-### 19.1. Claims và data minimization
+### 19.1. Claims and Data Minimization
 
-- [ ] Mỗi claim có mục đích và consumer cụ thể.
-- [ ] Không nhúng password, secret, private key hoặc credential.
-- [ ] Không nhúng hồ sơ cá nhân nếu resource không cần.
-- [ ] Subject identifier hạn chế khả năng suy ra danh tính và liên kết chéo.
-- [ ] Không đưa ACL hoặc danh sách nghiệp vụ lớn vào token.
-- [ ] Claims động có freshness/revocation strategy.
+- [ ] Every claim has a specific purpose and consumer.
+- [ ] No passwords, secrets, private keys, or credentials are embedded.
+- [ ] Personal profiles are omitted unless needed by the resource.
+- [ ] Subject identifiers limit direct identity inference and cross-linking.
+- [ ] Large ACLs or business lists are kept out of tokens.
+- [ ] Dynamic claims have a freshness/revocation strategy.
 
-### 19.2. Lifetime và validity
+### 19.2. Lifetime and Validity
 
-- [ ] TTL dựa trên độ nhạy dữ liệu, quyền và threat model.
-- [ ] Access token ngắn hạn theo nhu cầu.
-- [ ] Refresh token có rotation/revocation policy và mang dữ liệu tối thiểu.
-- [ ] exp, nbf, iat được kiểm tra đúng semantics.
-- [ ] Clock skew nhỏ, có giới hạn và được giám sát.
-- [ ] Token downstream không tồn tại lâu hơn delegation policy.
+- [ ] TTLs match data sensitivity, privileges, and threat model.
+- [ ] Access tokens are short-lived as needed.
+- [ ] Refresh tokens have rotation/revocation policies and minimal data.
+- [ ] `exp`, `nbf`, and `iat` are validated with proper semantics.
+- [ ] Clock skew is small, bounded, and monitored.
+- [ ] Downstream tokens do not outlive delegation policies.
 
-### 19.3. Storage và propagation
+### 19.3. Storage and Propagation
 
-- [ ] Không log raw JWT, Authorization, Cookie hoặc Set-Cookie.
-- [ ] Gateway, proxy, APM và error tracker có redaction.
-- [ ] Token endpoint response không bị shared cache lưu.
-- [ ] Client storage được chọn theo XSS/CSRF threat model.
-- [ ] Queue/job không lưu bearer token dài hạn nếu không cần.
-- [ ] Cache claims/permissions có TTL và invalidation phù hợp.
-- [ ] Backup và archive có retention/deletion policy.
+- [ ] Never log raw JWTs, Authorization, Cookie, or Set-Cookie.
+- [ ] Gateways, proxies, APMs, and error trackers apply redaction.
+- [ ] Token endpoint responses are not stored by shared caches.
+- [ ] Client storage matches XSS/CSRF threat models.
+- [ ] Queues/jobs avoid storing long-lived bearer tokens unnecessarily.
+- [ ] Claim/permission caches have appropriate TTLs and invalidation.
+- [ ] Backups and archives have retention/deletion policies.
 
-### 19.4. Revocation và deletion
+### 19.4. Revocation and Deletion
 
-- [ ] Có thời gian tối đa xác định cho token cũ còn được chấp nhận.
-- [ ] Có cơ chế revoke phù hợp với yêu cầu nghiệp vụ.
-- [ ] Revocation được phân biệt với deletion.
-- [ ] Logout xử lý client credential và server session.
-- [ ] Có quy trình khi dữ liệu cá nhân thay đổi hoặc cần xóa.
-- [ ] Log, queue, cache và backup được xem xét trong data lifecycle.
+- [ ] Maximum acceptance window for stale tokens is explicitly defined.
+- [ ] Revocation mechanisms match business requirements.
+- [ ] Revocation is distinguished from deletion.
+- [ ] Logout handles both client credentials and server sessions.
+- [ ] Processes handle personal data updates and deletion requests.
+- [ ] Logs, queues, caches, and backups are included in the data lifecycle.
 
-## 20. Kiểm thử privacy và retention
+## 20. Privacy and Retention Testing
 
-### 20.1. Kiểm thử nội dung token
+### 20.1. Token Content Testing
 
-- Giải mã payload của token test và kiểm tra không có email, số điện thoại, địa chỉ hoặc profile ngoài policy.
-- Kiểm tra không có password, secret, key material hoặc credential khác.
-- Kiểm tra scope và tenant chỉ chứa thông tin resource cần.
-- Kiểm tra token không chứa ACL hoặc JSON nghiệp vụ lớn.
-- Kiểm tra subject identifier không để lộ định danh trực tiếp ngoài yêu cầu.
+- Decode test token payloads and verify no email, phone, address, or out-of-policy profile data exists.
+- Verify no passwords, secrets, key material, or other credentials are present.
+- Verify scopes and tenants contain only information required by the resource.
+- Verify tokens do not contain ACLs or large business JSON structures.
+- Verify subject identifiers do not leak direct identities beyond requirements.
 
-### 20.2. Kiểm thử lifetime
+### 20.2. Lifetime Testing
 
-- Token bị từ chối sau exp theo clock skew đã cấu hình.
-- Token chưa tới nbf bị từ chối.
-- Thay đổi quyền hoặc account status kích hoạt cơ chế freshness/revocation theo policy.
-- Cache không tiếp tục dùng claims sau TTL hoặc invalidation bắt buộc.
-- Exchanged token không vượt thời hạn delegation được phép.
+- Tokens are rejected after `exp` within configured clock skew.
+- Tokens before `nbf` are rejected.
+- Privilege or account status changes trigger freshness/revocation controls per policy.
+- Caches stop serving claims after TTL expiry or mandatory invalidation.
+- Exchanged tokens do not exceed permitted delegation lifetimes.
 
-### 20.3. Kiểm thử leakage
+### 20.3. Leakage Testing
 
-- Gửi request qua gateway và xác nhận Authorization/Cookie không xuất hiện trong log.
-- Kiểm tra error tracker và APM không lưu raw token.
-- Kiểm tra token endpoint response có cache directive phù hợp.
-- Kiểm tra queue, dead-letter queue và retry store không chứa bearer token không cần thiết.
-- Kiểm tra crash report, debug dump và analytics không chứa credential.
+- Send requests through gateways and verify Authorization/Cookie headers do not appear in logs.
+- Verify error trackers and APMs do not store raw tokens.
+- Verify token endpoint responses carry appropriate cache directives.
+- Verify queues, dead-letter queues, and retry stores do not hold unnecessary bearer tokens.
+- Verify crash reports, debug dumps, and analytics contain no credentials.
 
-### 20.4. Kiểm thử deletion và revocation
+### 20.4. Deletion and Revocation Testing
 
-- Logout thu hồi refresh session theo policy.
-- Token bị revoke không được chấp nhận ở resource server có hỗ trợ revocation.
-- Token stateless còn hiệu lực có thời gian tồn tại tối đa được xác định rõ.
-- Xóa/cập nhật profile không khiến token cũ được tin vô hạn.
-- Quy trình xóa dữ liệu xác định được log, cache, queue và backup liên quan.
-- Denylist entry được dọn sau khi token không còn có thể được chấp nhận.
+- Logout revokes refresh sessions per policy.
+- Revoked tokens are rejected by revocation-aware resource servers.
+- Valid stateless tokens have a clearly bounded maximum lifetime.
+- Profile updates/deletions do not leave old tokens trusted indefinitely.
+- Data deletion workflows identify associated logs, caches, queues, and backups.
+- Denylist entries are purged once tokens can no longer be accepted.
 
-## 21. Những hiểu lầm phổ biến
+## 21. Common Misconceptions
 
-**“JWT hết hạn thì dữ liệu trong JWT cũng bị xóa.”** Sai. exp chỉ giới hạn việc chấp nhận token; bản sao vẫn có thể tồn tại trong thiết bị, log, cache hoặc backup.
+**"When a JWT expires, the data inside it is also deleted."** False. `exp` only limits token acceptance; copies may still persist on devices, logs, caches, or backups.
 
-**“JWS an toàn để chứa dữ liệu cá nhân vì payload đã được ký.”** Sai. Chữ ký không mã hóa payload.
+**"JWS is safe for personal data because the payload is signed."** False. Signatures do not encrypt payloads.
 
-**“Dùng JWE thì có thể đưa mọi dữ liệu nhạy cảm vào token.”** Sai. Recipient vẫn đọc và sao chép plaintext; data minimization vẫn cần thiết.
+**"With JWE, any sensitive data can be put in the token."** False. Recipients still read and copy plaintext; data minimization remains necessary.
 
-**“TTL càng ngắn thì không cần quan tâm log.”** Sai. Token hết hạn không xóa log chứa token.
+**"Shorter TTLs mean logs don't matter."** False. Token expiration does not delete logs containing tokens.
 
-**“iat mới nghĩa là mọi claim đều mới.”** Sai. iat chỉ là thời điểm phát hành; dữ liệu nguồn có thể đã thay đổi hoặc được đồng bộ sai.
+**"A recent `iat` means all claims are fresh."** False. `iat` is only issuance time; source data may have changed or synced improperly.
 
-**“Hash email là dữ liệu vô danh.”** Sai. Email có thể bị dò từ không gian giá trị nhỏ; hash không tự loại bỏ khả năng liên kết.
+**"Hashed emails are anonymous data."** False. Emails can be brute-forced from small value spaces; hashing does not eliminate linkability.
 
-**“Thu hồi refresh token làm access JWT mất hiệu lực ngay.”** Không nhất thiết. Resource server stateless có thể tiếp tục chấp nhận access token tới exp.
+**"Revoking a refresh token invalidates access JWTs immediately."** Not necessarily. Stateless resource servers may keep accepting access tokens until `exp`.
 
-**“Đưa role và ACL đầy đủ vào JWT giúp phân quyền tốt hơn.”** Không nhất thiết. Claims lớn, động và lỗi thời có thể tăng rủi ro; object-level authorization vẫn cần ở resource server.
+**"Putting full roles and ACLs in JWTs improves authorization."** Not necessarily. Large, dynamic, stale claims add risk; object-level authorization is still needed at resource servers.
 
-**“Xóa token trong browser là đủ cho logout.”** Sai. Bản sao bị đánh cắp và server-side session vẫn cần được xử lý.
+**"Deleting tokens in the browser suffices for logout."** False. Stolen copies and server-side sessions still require handling.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Phân biệt token lifetime và data retention bằng ví dụ token hết hạn nhưng còn trong log.
-2. Vì sao claims trong JWT được xem là snapshot tại thời điểm phát hành?
-3. Những loại dữ liệu nào thường không nên đưa vào access token?
-4. Vì sao sub bằng email làm tăng khả năng liên kết dữ liệu?
-5. Pairwise subject identifier giúp giảm loại rủi ro nào?
-6. Vì sao pseudonymization không đồng nghĩa anonymization?
-7. Các yếu tố nào cần cân nhắc khi chọn access-token TTL?
-8. Vì sao iat không chứng minh claims vẫn mới?
-9. JWT stateless được thu hồi như thế nào và giới hạn ra sao?
-10. JWE bảo vệ điều gì và không giải quyết vấn đề gì về retention?
-11. Vì sao không nên ghi Authorization header vào log?
-12. Message queue và dead-letter queue tạo ra rủi ro retention nào?
-13. Logout cần xử lý những bản sao hoặc trạng thái nào?
-14. Làm thế nào để kiểm thử rằng token chỉ chứa claims cần thiết?
+1. Distinguish token lifetime from data retention using the example of an expired token still sitting in logs.
+2. Why are claims in a JWT considered a snapshot at issuance time?
+3. What types of data should generally be kept out of access tokens?
+4. Why does using email as `sub` increase data linkability?
+5. What kind of risk do pairwise subject identifiers help mitigate?
+6. Why is pseudonymization not synonymous with anonymization?
+7. What factors should be weighed when choosing access-token TTL?
+8. Why does `iat` not prove claims are still fresh?
+9. How are stateless JWTs revoked and what are the limitations?
+10. What does JWE protect, and what retention issues does it not solve?
+11. Why should Authorization headers not be logged?
+12. What retention risks do message queues and dead-letter queues introduce?
+13. Which copies or states must logout handle?
+14. How can you test that tokens contain only necessary claims?
 
-## 23. Tiêu chuẩn và tài liệu tham khảo
+## 23. Standards and References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), registered claims, NumericDate và cấu trúc JWT.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), chữ ký và cấu trúc JWS; JWS không tự mã hóa payload.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516), mã hóa nội dung JWT/JWE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), thực hành an toàn khi phát hành và xác minh JWT.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068), profile access token và claims liên quan.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009), thu hồi token và giới hạn phụ thuộc triển khai.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662), truy vấn trạng thái token tại authorization server.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html), bảo vệ bearer token và API theo hướng áp dụng chung.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), loại trừ hoặc bảo vệ dữ liệu nhạy cảm trong log.
-- [GDPR — Regulation (EU) 2016/679, Article 5](https://eur-lex.europa.eu/eli/reg/2016/679/oj), nguyên tắc data minimisation và storage limitation khi GDPR áp dụng.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), registered claims, NumericDate, and JWT structure.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS signatures and structure; JWS does not itself encrypt payloads.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516), JWT/JWE content encryption.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), secure practices for issuing and verifying JWTs.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068), access token profiles and related claims.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009), token revocation and implementation-dependent limits.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662), querying token status at authorization servers.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html), broadly applicable bearer token and API protection.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), excluding or protecting sensitive data in logs.
+- [GDPR — Regulation (EU) 2016/679, Article 5](https://eur-lex.europa.eu/eli/reg/2016/679/oj), data minimisation and storage limitation principles where GDPR applies.

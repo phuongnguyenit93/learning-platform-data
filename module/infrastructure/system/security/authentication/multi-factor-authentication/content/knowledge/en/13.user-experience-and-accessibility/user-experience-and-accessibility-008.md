@@ -1,398 +1,398 @@
-# Quyền riêng tư khi thu thập tín hiệu thiết bị và dữ liệu sinh trắc học
+# Privacy When Collecting Device Signals and Biometric Data
 
-## 1. Mục tiêu và tình huống mở đầu
+## 1. Objectives and Opening Scenario
 
-Một ứng dụng tài chính muốn giảm nguy cơ chiếm tài khoản. Ứng dụng dự định thu thập địa chỉ IP, cấu hình trình duyệt, số nhận dạng thiết bị, vị trí, cách người dùng gõ phím và ảnh khuôn mặt; khi điểm rủi ro cao, ứng dụng sẽ yêu cầu MFA. Nhóm sản phẩm cho rằng thu thập càng nhiều dữ liệu thì càng an toàn.
+A financial app wants to reduce account takeovers. It plans to collect IP addresses, browser configurations, device identifiers, locations, typing cadence, and facial photos; whenever risk scores spike, it will require MFA. The product team assumes collecting more data automatically creates better security.
 
-Nhưng các dữ liệu này **khác nhau về độ nhạy, độ chính xác, khả năng theo dõi con người và mục đích sử dụng**. Một phần có thể hỗ trợ phát hiện bất thường; phần khác có thể tạo hồ sơ hành vi hoặc dữ liệu sinh trắc khó thu hồi nếu bị lộ. Đặc biệt, khi người dùng mở khóa passkey bằng vân tay, **website thường không cần nhận mẫu vân tay** để xác thực.
+Yet these data types **differ in sensitivity, accuracy, human-tracking potential, and valid uses**. Some help detect anomalies; others build behavioral profiles or biometric records that are hard to revoke if leaked. In particular, when users unlock a passkey with a fingerprint, **websites typically do not need to receive fingerprint templates** to authenticate.
 
-Bài học thuộc chương **Trải nghiệm và khả năng tiếp cận** trong module xác thực đa yếu tố (MFA). Đây là kiến thức **bảo mật chung**, không phụ thuộc ngôn ngữ lập trình hoặc nền tảng sản phẩm.
+This lesson belongs to the **User Experience and Accessibility** chapter in the multi-factor authentication (MFA) module. This is **general security** knowledge, independent of programming language or vendor platform.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại **tín hiệu thiết bị, định danh thiết bị, sinh trắc học và bằng chứng xác thực mật mã**.
-2. Phân biệt **sinh trắc xác minh cục bộ** với việc dịch vụ **tự thu thập/lưu ảnh hoặc mẫu sinh trắc**.
-3. Thiết kế MFA thích ứng rủi ro mà hạn chế theo dõi và thu thập quá mức.
-4. Đánh giá mục đích, cơ sở xử lý dữ liệu, thời hạn giữ, bên nhận dữ liệu và khả năng xóa/thu hồi.
-5. Bảo đảm người dùng có thể xác thực an toàn **mà không bắt buộc dùng một đặc điểm sinh trắc cụ thể**.
+1. Classify **device signals, device identifiers, biometrics, and cryptographic authentication proofs**.
+2. Distinguish **locally verified biometrics** from services **directly collecting/storing biometric images or templates**.
+3. Design risk-adaptive MFA that limits tracking and over-collection.
+4. Evaluate purpose, legal/processing basis, retention limits, data recipients, and deletion/revocation capability.
+5. Ensure users can authenticate securely **without being forced to use a specific biometric trait**.
 
-**Nguyên tắc xuyên suốt:** Chỉ thu thập dữ liệu **cần thiết, đúng mục đích, được bảo vệ và có vòng đời rõ ràng**. Khi một kết quả mật mã hoặc tín hiệu rủi ro ít nhạy cảm đã đủ, không yêu cầu dữ liệu sinh trắc thô chỉ vì hệ thống có thể thu được.
+**Overarching principle:** Collect only data that is **necessary, purpose-bound, protected, and has a clear lifecycle**. When cryptographic proof or low-sensitivity signals suffice, never collect raw biometric data simply because the system can.
 
-## 2. Phân loại dữ liệu trước khi quyết định thu thập
+## 2. Classify Data Before Deciding to Collect
 
-| Loại thông tin | Ví dụ | Giá trị bảo mật có thể có | Rủi ro quyền riêng tư |
+| Data type | Examples | Potential security value | Privacy risks |
 |---|---|---|---|
-| **Tín hiệu kết nối/thiết bị** | IP, loại trình duyệt, hệ điều hành, thời điểm, thiết bị đã biết/chưa biết | Nhận diện thay đổi ngữ cảnh, ưu tiên step-up | Theo dõi lịch sử hoạt động, suy luận địa điểm, liên kết nhiều phiên |
-| **Thông tin tình trạng thiết bị (device posture)** | Thiết bị được quản lý, trạng thái khóa màn hình, kết quả kiểm tra phù hợp chính sách | Kiểm tra điều kiện truy cập thiết bị doanh nghiệp | Lộ thông tin về phần mềm và trạng thái thiết bị cá nhân |
-| **Dấu vân tay thiết bị (device fingerprint)** | Tổ hợp thuộc tính trình duyệt, màn hình, phông chữ, cấu hình mạng | Có thể hỗ trợ phát hiện bất thường | Nhận dạng lại và theo dõi xuyên phiên, đôi khi xuyên dịch vụ |
-| **Định danh bền vững** | Device ID do ứng dụng gán, ID cài đặt, cookie “remember device” | Nhận biết thiết bị từng được tin cậy | Có thể tạo hồ sơ dài hạn, gắn hoạt động với một người |
-| **Dữ liệu sinh trắc thô** | Ảnh khuôn mặt, bản ghi giọng nói, ảnh vân tay | Có thể dùng cho hệ thống xác minh danh tính riêng nếu được thiết kế hợp lệ | Rất nhạy cảm, khó thay đổi khi lộ, dễ bị tái sử dụng ngoài mục đích |
-| **Mẫu sinh trắc (biometric template)** | Đặc trưng được trích xuất để so khớp khuôn mặt/vân tay | Giúp kiểm tra mẫu trong một thiết kế sinh trắc cụ thể | Có thể là định danh dài hạn; không mặc định vô hại vì không phải ảnh gốc |
-| **Sinh trắc hành vi** | Nhịp gõ, cách vuốt, chuyển động chuột, kiểu đi lại | Có thể là một tín hiệu rủi ro | Giám sát liên tục, suy luận đặc điểm cá nhân và sai lệch với người khuyết tật |
-| **Bằng chứng xác thực mật mã** | WebAuthn assertion/chữ ký, credential ID, cờ UV/UP | Kiểm chứng authenticator đã đăng ký mà không cần lấy mẫu vân tay | Vẫn cần quản lý metadata, định danh và nhật ký sử dụng |
+| **Connection / device signals** | IP, browser type, OS, timestamp, known/unknown device | Detect context shifts, prioritize step-up | Track activity history, infer location, link sessions |
+| **Device posture** | Managed status, screen-lock state, policy compliance result | Verify corporate endpoint conditions | Exposes personal software and device status |
+| **Device fingerprint** | Combination of browser, display, font, and network attributes | Can help spot anomalies | Re-identification and cross-session or cross-site tracking |
+| **Persistent identifiers** | App-assigned device ID, install ID, "remember device" cookie | Recognize previously trusted devices | Builds long-term profiles tying activity to an individual |
+| **Raw biometric data** | Face photos, voice recordings, fingerprint images | Can support dedicated identity verification if lawfully designed | Highly sensitive, unchangeable if leaked, easily repurposed |
+| **Biometric templates** | Extracted features for face/fingerprint matching | Matches templates in dedicated biometric architectures | Can act as long-term identifiers; not harmless just because not raw photos |
+| **Behavioral biometrics** | Keystroke rhythm, swipe patterns, mouse motion, gait | Can act as a risk signal | Continuous surveillance, personal trait inference, bias against disabilities |
+| **Cryptographic auth proof** | WebAuthn assertion/signature, credential ID, UV/UP flags | Verifies registered authenticator without taking prints | Still requires managing metadata, IDs, and usage logs |
 
-**Tín hiệu không phải yếu tố xác thực.** IP quen thuộc, fingerprint trình duyệt hoặc kết quả “thiết bị có vẻ an toàn” không tự chứng minh người dùng đã hoàn tất MFA. Chúng thường chỉ là **tín hiệu hỗ trợ đánh giá rủi ro**; quyền truy cập vẫn phải dựa trên authenticator và chính sách phù hợp.
+**Signals are not authentication factors.** A familiar IP, browser fingerprint, or "device looks safe" flag never proves the user completed MFA. They are merely **risk-evaluation inputs**; access decisions still depend on authenticators and policy.
 
-### 2.1. Dữ liệu “đã băm” chưa chắc ẩn danh
+### 2.1. "Hashed" Data Is Not Automatically Anonymous
 
-Một fingerprint được băm nhưng **ổn định theo thời gian** vẫn có thể liên kết hoạt động của cùng thiết bị. Tương tự, thay tên thật bằng ID ngẫu nhiên giúp giảm lộ trực tiếp nhưng dữ liệu vẫn có thể **tái nhận dạng** nếu kết hợp lịch sử IP, vị trí hoặc sự kiện đăng nhập. Cần phân biệt **giả danh hóa (pseudonymization)** với **ẩn danh thực sự**.
+A hashed device fingerprint that **stays stable over time** still links activity across the same device. Likewise, replacing real names with random IDs hides direct labels, yet records can remain **re-identifiable** when combined with IP history, locations, or login timestamps. Always distinguish **pseudonymization** from **true anonymization**.
 
-### 2.2. Tín hiệu có thể không chính xác
+### 2.2. Signals Can Be Inaccurate
 
-IP không luôn chỉ ra chính xác vị trí người dùng; VPN, mạng doanh nghiệp và nhà mạng di động có thể thay đổi đường kết nối. Kích thước màn hình, ngôn ngữ trình duyệt hay tốc độ gõ cũng thay đổi vì cập nhật phần mềm, hỗ trợ tiếp cận hoặc hoàn cảnh sử dụng. Vì vậy **không nên dùng một tín hiệu yếu để kết luận gian lận hoặc khóa vĩnh viễn tài khoản**.
+IPs do not always pinpoint user location; VPNs, corporate networks, and mobile carriers reroute traffic. Viewport sizes, browser languages, and typing speeds also change with software updates, assistive tech, or situational context. Never **use a weak signal alone to declare fraud or permanently lock an account**.
 
-## 3. Passkey/WebAuthn và sinh trắc: dữ liệu đi tới đâu?
+## 3. Passkeys/WebAuthn and Biometrics: Where Does the Data Go?
 
-Trong nhiều thiết kế FIDO2/WebAuthn, người dùng mở khóa authenticator bằng **PIN, vân tay hoặc khuôn mặt ở thiết bị**. Authenticator sử dụng khóa riêng để ký một challenge gắn với đúng relying party (RP). Website kiểm tra **chữ ký, RP ID/origin, challenge và cờ user verification (UV)** theo chính sách; **không cần nhận ảnh khuôn mặt, mẫu vân tay hoặc PIN cục bộ**.
+In many FIDO2/WebAuthn designs, users unlock an authenticator using a **PIN, fingerprint, or face on their device**. The authenticator uses its private key to sign a challenge bound to the exact relying party (RP). The website validates **signature, RP ID/origin, challenge, and user verification (UV) flags** per policy—**without needing facial photos, fingerprint templates, or local PINs**.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant RP as Website / RP
-    participant Client as Trình duyệt / hệ điều hành
+    participant Client as Browser / OS
     participant Auth as Authenticator
-    U->>RP: Yêu cầu đăng nhập
+    U->>RP: Request sign-in
     RP-->>Client: Challenge + RP ID
     Client->>Auth: WebAuthn authentication
-    Auth->>U: Xác minh cục bộ bằng PIN hoặc sinh trắc
-    U-->>Auth: Hoàn tất bước tại thiết bị
-    Auth-->>Client: Chữ ký + authenticator data
-    Client-->>RP: Assertion WebAuthn
-    RP->>RP: Xác minh chữ ký, challenge, origin, RP ID, UV
+    Auth->>U: Local verification via PIN or biometrics
+    U-->>Auth: Complete on-device step
+    Auth-->>Client: Signature + authenticator data
+    Client-->>RP: WebAuthn assertion
+    RP->>RP: Verify signature, challenge, origin, RP ID, UV
 ```
 
-**Điểm cần giữ rõ:** “Website hỗ trợ đăng nhập bằng vân tay” **không đồng nghĩa** website lưu vân tay. Bên cung cấp thiết bị/hệ điều hành có thể quản lý dữ liệu sinh trắc phục vụ xác minh cục bộ; chính sách lưu trữ cụ thể phụ thuộc nền tảng và thiết bị.
+**Keep this clear:** "Website supports fingerprint login" **does not mean** the website stores fingerprints. The device/OS vendor manages local biometric storage for on-device verification; exact storage rules depend on platform and hardware.
 
-### 3.1. Ba khái niệm dễ nhầm
+### 3.1. Three Easily Confused Concepts
 
-- **User presence (UP):** có tương tác với authenticator, chẳng hạn chạm nút khóa bảo mật; không tự chứng minh danh tính người chạm.
-- **User verification (UV):** authenticator đã thực hiện cơ chế xác minh người dùng cục bộ theo thiết kế, như PIN hoặc sinh trắc.
-- **Loại sinh trắc cụ thể:** từ một cờ `UV=true` hợp lệ, RP **không được suy ra chắc chắn** người dùng vừa dùng vân tay, khuôn mặt hay PIN. Khả năng fallback phụ thuộc thiết bị và cấu hình.
+- **User presence (UP):** interaction occurred with the authenticator, e.g., touching a security key button; does not prove who touched it.
+- **User verification (UV):** the authenticator performed designed local user verification, such as a PIN or biometrics.
+- **Specific biometric modality:** from a valid `UV=true` flag, the RP **cannot reliably deduce** whether the user used fingerprint, face, or PIN. Fallback options vary by device and setup.
 
-Một ứng dụng có thể **yêu cầu UV** để đạt chính sách, nhưng không vì thế phải bắt người dùng tiết lộ ảnh sinh trắc cho RP. Nếu dùng xác minh PIN thay thế, đó có thể là phương án tiếp cận hợp lệ theo chính sách authenticator.
+Applications can **require UV** to meet policy without demanding biometric images at the RP. Allowing PIN fallback is a valid accessible path when permitted by authenticator policy.
 
-### 3.2. Attestation và metadata cũng liên quan quyền riêng tư
+### 3.2. Attestation and Metadata Also Affect Privacy
 
-Khi đăng ký WebAuthn, một số thiết bị có thể cung cấp **attestation** hoặc thông tin loại authenticator. Những dữ liệu này hữu ích nếu tổ chức cần kiểm tra thiết bị được phép, nhưng có thể gây nguy cơ **nhận dạng/phân loại thiết bị** hoặc giảm tính riêng tư khi bị thu thập quá mức.
+During WebAuthn registration, some devices supply **attestation** or authenticator-model metadata. While useful for enforcing approved hardware models, excessive collection enables **device identification/profiling** and erodes privacy.
 
-Không yêu cầu attestation chi tiết, số nhận dạng duy nhất hoặc metadata nhận diện cao **chỉ để hiển thị nút “Đăng nhập bằng passkey”**. Nếu chính sách tài khoản đặc quyền yêu cầu attestation, cần xác định phạm vi sử dụng, thời hạn lưu, quyền truy cập và lựa chọn phù hợp cho người dùng không có thiết bị được hỗ trợ.
+Do not demand detailed attestation, unique identifiers, or high-entropy metadata **just to show a "Sign in with passkey" button**. Where privileged-account policy demands attestation, define usage scope, retention, access limits, and options for users lacking supported hardware.
 
-### 3.3. Passkey đồng bộ không có nghĩa RP được xem dữ liệu sinh trắc
+### 3.3. Synced Passkeys Do Not Mean the RP Sees Biometrics
 
-Passkey có thể gắn thiết bị hoặc được đồng bộ theo cơ chế bảo vệ của hệ sinh thái. Việc đồng bộ ảnh hưởng **quản lý khóa, backup và recovery**, không tự biến RP thành bên nhận mẫu sinh trắc. Cần phân biệt **bí mật xác thực được quản lý bởi authenticator/hệ sinh thái** với **dữ liệu được dịch vụ trực tiếp thu thập**.
+Passkeys can be device-bound or synced under ecosystem protections. Syncing affects **key management, backups, and recovery**, without turning the RP into a recipient of biometric templates. Separate **authentication secrets managed by the authenticator/ecosystem** from **data collected directly by the service**.
 
-## 4. Nguyên tắc privacy by design trong MFA
+## 4. Privacy by Design Principles in MFA
 
-Trước khi thêm SDK nhận diện thiết bị, chụp ảnh khuôn mặt hoặc thu lịch sử hành vi, đội thiết kế cần trả lời **một câu hỏi cụ thể**: dữ liệu này giúp bảo vệ hành động nào mà **không thể giải quyết đủ tốt bằng phương án ít xâm lấn hơn**?
+Before adding a device-fingerprinting SDK, capturing selfies, or logging behavioral telemetry, teams must answer **one concrete question**: what action does this protect that **cannot be handled well enough by a less intrusive method**?
 
-| Nguyên tắc | Câu hỏi thực hành | Cách triển khai phù hợp |
+| Principle | Practical question | Sound implementation |
 |---|---|---|
-| **Mục đích rõ ràng** | Tín hiệu phục vụ phát hiện gian lận, xác thực, hay phân tích hành vi? | Không tự dùng dữ liệu chống gian lận cho quảng cáo hoặc chấm điểm năng suất |
-| **Tối thiểu hóa** | Cần dữ liệu thô hay chỉ kết quả trạng thái? | Ưu tiên “thiết bị được quản lý: có/không” khi đủ, thay vì toàn bộ danh sách ứng dụng |
-| **Giới hạn truy cập** | Ai được xem dữ liệu và tại sao? | Tách quyền đội bảo mật, hỗ trợ, phân tích sản phẩm và bên thứ ba |
-| **Giới hạn lưu giữ** | Bao lâu tín hiệu còn hữu ích để phát hiện sự cố? | Đặt thời hạn theo loại dữ liệu, xóa/giảm độ chi tiết khi hết mục đích |
-| **Minh bạch và kiểm soát** | Người dùng biết dữ liệu nào đang thu thập và cách được dùng không? | Giải thích ngắn tại thời điểm cần thiết, chính sách dễ đọc và đường hỗ trợ |
-| **Bảo mật toàn vòng đời** | Dữ liệu được bảo vệ lúc truyền, lưu, phân tích, sao lưu và xóa? | TLS, mã hóa khi cần, phân quyền, audit, quản lý khóa và hủy bản sao |
-| **Có thể kiểm chứng** | Làm sao chứng minh thu thập thực tế đúng với tài liệu? | Kiểm tra SDK, logs, telemetry, bên nhận và việc xóa theo vòng đời |
+| **Clear purpose** | Does the signal support anti-fraud, auth, or analytics? | Never repurpose anti-fraud data for ads or productivity scoring |
+| **Minimization** | Do you need raw data or just a state result? | Prefer "managed device: yes/no" when sufficient rather than listing all installed apps |
+| **Access restriction** | Who can view the data and why? | Separate permissions across security, support, analytics, and third parties |
+| **Retention limits** | How long does the signal stay useful for incident detection? | Set per-type TTLs; delete or coarsen once purpose ends |
+| **Transparency & control** | Do users know what is collected and how it is used? | Just-in-time explanations, readable policies, and support paths |
+| **Full-lifecycle security** | Is data protected in transit, at rest, in analysis, backups, and deletion? | TLS, encryption as needed, RBAC, audits, key management, and backup purging |
+| **Verifiability** | How do you prove real collection matches documentation? | Inspect SDKs, logs, telemetry, recipients, and lifecycle deletion |
 
-**Thu thập được không đồng nghĩa được phép dùng cho mọi mục đích.** Tùy khu vực và loại dữ liệu, việc xử lý có thể chịu quy định về dữ liệu cá nhân, sinh trắc và lao động. Nhóm phụ trách cần xác định **cơ sở xử lý hợp lệ**, quyền của chủ thể dữ liệu và quy định áp dụng; không mặc định chỉ cần một hộp chọn “Tôi đồng ý” là đủ, đặc biệt trong quan hệ người lao động–người sử dụng lao động.
+**Technical ability to collect does not equal legal or ethical permission to use.** Depending on jurisdiction and data class, processing may fall under personal-data, biometric, and employment regulations. Owners must establish a **valid processing basis**, subject rights, and compliance—never assuming a single "I agree" checkbox suffices, especially in employer–employee contexts.
 
-### 4.1. Thiết lập “bản đồ dữ liệu”
+### 4.1. Build a "Data Map"
 
-Với **mỗi tín hiệu**, ghi tối thiểu:
+For **each signal**, document at least:
 
-1. **Nguồn:** trình duyệt, ứng dụng, OS, MDM, IdP, cảm biến hay bên thứ ba.
-2. **Mục đích:** ví dụ chỉ để quyết định có yêu cầu step-up cho một giao dịch.
-3. **Mức độ chi tiết:** giá trị gốc, dải/nhóm, kết quả rủi ro hay một cờ trạng thái.
-4. **Nơi xử lý và lưu:** thiết bị, dịch vụ xác thực, hệ thống fraud, data warehouse, logs/backup.
-5. **Bên nhận và quyền:** nhóm nội bộ, nhà cung cấp SDK, đội hỗ trợ, cơ quan có thẩm quyền khi áp dụng.
-6. **Thời hạn và xóa:** lúc nào giảm độ chi tiết, xóa dữ liệu gốc, xóa bản sao và thu hồi quyền truy cập.
+1. **Source:** browser, app, OS, MDM, IdP, sensor, or third party.
+2. **Purpose:** e.g., strictly deciding whether to trigger step-up on a transaction.
+3. **Granularity:** raw values, buckets/ranges, risk score, or boolean state flag.
+4. **Processing and storage locations:** device, auth service, fraud engine, warehouse, logs/backups.
+5. **Recipients and access:** internal teams, SDK vendors, support, regulators where applicable.
+6. **Retention and deletion:** when coarsened, raw data purged, backups expired, and access revoked.
 
-Ví dụ, nếu chỉ cần biết **thiết bị đã được đăng ký với doanh nghiệp hay chưa**, không nên yêu cầu thu thập danh bạ, ảnh cá nhân và lịch sử vị trí liên tục.
+For instance, if you only need to know **whether a device is corporate-enrolled**, never pull contacts, personal photos, or continuous location history.
 
-## 5. MFA thích ứng rủi ro: dùng tín hiệu để quyết định thử thách
+## 5. Risk-Adaptive MFA: Use Signals to Decide Challenges
 
-**Adaptive/risk-based MFA** đánh giá bối cảnh để xác định khi nào cần xác thực mạnh hơn, thay vì yêu cầu mọi người làm cùng một số bước ở mọi thời điểm. Nó có thể giảm ma sát nhưng **không được biến điểm rủi ro thấp thành bằng chứng MFA mà người dùng chưa thực hiện**.
+**Adaptive/risk-based MFA** evaluates context to trigger stronger authentication when warranted rather than imposing uniform friction everywhere. It reduces friction, yet **must never treat a low risk score as proof of MFA the user never performed**.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đăng nhập hoặc thao tác nhạy cảm] --> B[Kiểm tra account và session]
-    B --> C[Thu nhận tín hiệu tối thiểu theo mục đích]
-    C --> D[Đánh giá rủi ro và độ tin cậy tín hiệu]
-    D --> E{Policy yêu cầu mức nào?}
-    E -- Đủ mức và đủ mới --> F[Kiểm tra quyền, cấp truy cập phù hợp]
-    E -- Cần thêm bằng chứng --> G[Step-up bằng authenticator phù hợp]
-    G --> H{Xác thực thành công?}
-    H -- Có --> F
-    H -- Không --> I[Từ chối hoặc recovery có kiểm soát]
-    E -- Rủi ro không chấp nhận --> I
+    A[Sign-in or sensitive action request] --> B[Check account and session]
+    B --> C[Collect minimum purpose-bound signals]
+    C --> D[Assess risk and signal reliability]
+    D --> E{What does policy require?}
+    E -- Sufficient level and freshness --> F[Check authorization and grant scoped access]
+    E -- More proof needed --> G[Step-up with compliant authenticator]
+    G --> H{Auth succeeded?}
+    H -- Yes --> F
+    H -- No --> I[Deny or controlled recovery]
+    E -- Unacceptable risk --> I
 ```
 
-### 5.1. Mẫu đánh giá tín hiệu tối thiểu
+### 5.1. Minimum Signal Patterns
 
-| Nhu cầu bảo mật | Dữ liệu có thể đủ | Dữ liệu nên tránh khi không cần |
+| Security need | Sufficient data | Data to avoid when unnecessary |
 |---|---|---|
-| Phát hiện đăng nhập từ môi trường khác thường | Dải vị trí địa lý gần đúng từ IP, tín hiệu thiết bị đã biết và thời gian | GPS chính xác liên tục, lịch sử di chuyển chi tiết |
-| Xác định thiết bị có tuân thủ quản trị | Câu trả lời posture có kiểm chứng từ nền tảng tin cậy | Danh sách ứng dụng cá nhân hoặc tệp riêng tư |
-| Yêu cầu xác minh người dùng cục bộ | WebAuthn với `userVerification` theo policy, kiểm tra cờ UV | Ảnh khuôn mặt/vân tay do website tự thu |
-| Phát hiện yêu cầu đăng nhập tự động bất thường | Tốc độ, số lượng yêu cầu thất bại, mẫu tấn công ở mức tổng hợp | Ghi âm, camera hoặc hành vi gõ liên tục khi không có mục đích rõ |
-| Phân biệt thiết bị đăng nhập được phép | Credential đã đăng ký và trạng thái phiên theo chính sách | Fingerprint bền vững dùng theo dõi giữa các website |
+| Spot login from unusual environment | Coarse IP geo-bucket, known-device signal, timestamp | Continuous exact GPS, detailed travel history |
+| Check corporate management compliance | Verified posture assertion from trusted platform | Personal app lists or private files |
+| Require local user verification | WebAuthn with `userVerification` per policy, check UV flag | Website-captured face photos/fingerprints |
+| Spot automated credential stuffing | Aggregate rate, failed attempt counts, attack patterns | Continuous mic, camera, or keylogging without clear need |
+| Distinguish authorized login devices | Registered credentials and session state per policy | Persistent cross-site tracking fingerprints |
 
-**Ví dụ:** Khi một phiên có MFA phù hợp và đủ mới, người dùng có thể xem dashboard mà không bị hỏi lại. Khi yêu cầu chuyển tiền, ứng dụng kiểm tra rủi ro và buộc xác thực lại bằng passkey nếu policy yêu cầu. Tín hiệu như IP lạ có thể **tăng yêu cầu bảo vệ**, nhưng IP quen thuộc **không thay thế chữ ký WebAuthn hoặc bằng chứng MFA bắt buộc**.
+**Example:** Inside a fresh, MFA-verified session, users browse a dashboard without extra prompts. When transferring funds, the app checks risk and triggers passkey reauthentication if policy requires. An unfamiliar IP can **raise protection demands**, while a familiar IP **never replaces required WebAuthn signatures or MFA proof**.
 
-### 5.2. Khi thiếu hoặc không tin cậy tín hiệu
+### 5.2. When Signals Are Missing or Untrusted
 
-Người dùng có thể tắt quyền định vị, dùng VPN, trình duyệt bảo vệ fingerprinting hoặc công cụ trợ năng. Thiếu tín hiệu **không tự chứng minh gian lận**. Hệ thống có thể dùng thử thách bổ sung đạt chính sách hoặc kiểm tra khác đã được phê duyệt, thay vì ép người dùng cung cấp GPS/biometric thô.
+Users disable location, run VPNs, use anti-fingerprinting browsers, or rely on assistive tools. Missing signals **do not prove fraud**. Systems can issue a policy-compliant challenge or approved check instead of forcing raw GPS or biometrics.
 
-Không tạo quy tắc như “từ chối mọi kết nối dùng trình đọc màn hình, VPN hoặc thiết bị cấu hình khác thường”. Những dấu hiệu này có thể phản ánh nhu cầu riêng tư hoặc tiếp cận hợp lệ.
+Never write rules like "block all connections using screen readers, VPNs, or unusual browser configs"—those often reflect legitimate privacy or accessibility needs.
 
-### 5.3. Tách điểm rủi ro khỏi quyền truy cập
+### 5.3. Separate Risk Scores From Access Authority
 
-Một `risk_score=12` không phải credential. Đó là **kết quả mô hình** với sai số và dữ liệu đầu vào riêng, cần được kết hợp với **quyết định xác thực** và **phân quyền**. Không nhận một trường `trusted_device=true` từ client rồi bỏ MFA; kết quả posture/risk phải đến từ nguồn được kiểm tra và được áp dụng phía server.
+A `risk_score=12` is not a credential. It is a **model output** with noise and assumptions, combined with **authentication decisions** and **authorization**. Never trust a client-supplied `trusted_device=true` flag to bypass MFA; posture and risk results must come from verified sources and be enforced server-side.
 
-## 6. Lưu trữ và truyền dữ liệu: ranh giới bảo vệ
+## 6. Storage and Transmission: Protective Boundaries
 
-Nếu có phương án không thu mẫu sinh trắc tại server, **ưu tiên phương án đó**. Khi hệ thống thực sự cần xử lý sinh trắc phía máy chủ (chẳng hạn dịch vụ xác minh danh tính với yêu cầu pháp lý/nghiệp vụ riêng), phải thiết kế một vòng đời dữ liệu nhạy cảm độc lập; **không đánh đồng** với đăng nhập WebAuthn có xác minh cục bộ.
+If a solution avoids server-side biometric storage, **prefer it**. When a service genuinely must process biometrics on the server (such as dedicated identity proofing under specific legal/business mandates), architect an independent sensitive-data lifecycle; **never conflate it** with standard WebAuthn local verification.
 
-### 6.1. Các lớp dữ liệu nên tách
+### 6.1. Data Stores to Keep Separate
 
-| Kho dữ liệu | Có thể chứa | Kiểm soát chính |
+| Data store | Appropriate contents | Primary controls |
 |---|---|---|
-| **Bản ghi credential xác thực** | Public key, credential ID, account binding, metadata cần thiết | Phân quyền, kiểm tra toàn vẹn, lifecycle/revocation |
-| **Bản ghi rủi ro ngắn hạn** | Sự kiện đăng nhập, cờ thiết bị, vùng IP, quyết định challenge | Tối thiểu hóa, lưu hạn chế, tách mục đích và kiểm soát truy cập |
-| **Logs và monitoring** | ID sự kiện, trạng thái, loại authenticator, lỗi tổng hợp | Không lưu secret/token/ảnh hoặc template sinh trắc |
-| **Kho dữ liệu sinh trắc chuyên dụng, nếu thật sự có** | Ảnh/mẫu phục vụ đúng chức năng được xác định | Kiểm soát cực chặt, mã hóa, phân nhiệm, truy cập audit, hạn lưu/xóa |
-| **Hệ thống hỗ trợ** | Mã yêu cầu, kết quả xác minh ở mức cần thiết | Không xem/nhận mẫu vân tay, PIN, private key để “giúp đăng nhập” |
+| **Auth credential records** | Public key, credential ID, account binding, minimal metadata | Access control, integrity checks, lifecycle/revocation |
+| **Short-term risk records** | Login events, device flags, IP region, challenge decisions | Minimization, short TTL, purpose isolation, restricted access |
+| **Logs and monitoring** | Event ID, status, authenticator type, aggregate errors | Zero secrets, tokens, or biometric images/templates |
+| **Dedicated biometric store (only if genuinely needed)** | Images/templates strictly for specified function | Strictest access control, encryption, separation of duties, audited access, deletion TTL |
+| **Support systems** | Request ID, high-level verification outcome | Zero access to prints, PINs, or private keys "to help log in" |
 
-Đừng đưa dữ liệu nhạy cảm qua nhiều kho chỉ vì tiện tìm kiếm: ví dụ ảnh khuôn mặt không nên xuất hiện trong **APM traces, crash reports, ticket, công cụ heatmap hoặc bản ghi phân tích hành vi**.
+Never let sensitive data spill across systems for search convenience: facial photos must never end up in **APM traces, crash reports, tickets, heatmaps, or session-replay analytics**.
 
-### 6.2. Mã hóa không tự giải quyết quyền riêng tư
+### 6.2. Encryption Alone Does Not Solve Privacy
 
-Mã hóa khi truyền và khi lưu giúp giảm rủi ro lộ dữ liệu; nhưng nếu quyền **giải mã**, sao chép hoặc xuất dữ liệu quá rộng thì vẫn có thể bị lạm dụng. Cần kết hợp:
+Encryption in transit and at rest reduces breach impact, yet overly broad **decryption**, export, or copy rights still invite abuse. Combine encryption with:
 
-- Phân quyền tối thiểu, tách người vận hành/xem dữ liệu và kiểm toán truy cập nhạy cảm.
-- Quản lý khóa độc lập, luân chuyển khóa và hạn chế môi trường giải mã.
-- Tối thiểu dữ liệu ở cả bản **backup**, export, môi trường thử nghiệm và các công cụ của nhà cung cấp.
-- Thời hạn xóa/thu hẹp chi tiết theo từng loại; cơ chế xác nhận dữ liệu đã hết mục đích.
-- Giám sát truy cập bất thường, khả năng cô lập/thu hồi quyền và xử lý sự cố.
+- Least privilege, separation between ops/viewers, and audited access to sensitive records.
+- Independent key management, key rotation, and restricted decryption environments.
+- Data minimization across **backups**, exports, test environments, and vendor tools.
+- Per-type deletion/coarsening deadlines and verification that expired data is purged.
+- Anomaly monitoring, rapid access revocation, and incident response.
 
-**Sinh trắc không thể “đổi mật khẩu” dễ dàng.** Nếu template bị lộ, thay một khóa mã hóa dữ liệu lưu trữ **không thể hoàn tác bản sao đã bị lấy**. Cần xem đây là tài sản khó thu hồi, giảm việc thu thập và giảm thời gian tồn tại ngay từ đầu.
+**Biometrics cannot be "reset like a password."** If a template leaks, rotating storage encryption keys **cannot undo copied templates**. Treat biometrics as hard-to-revoke assets: minimize collection and lifetime from day one.
 
-## 7. Minh bạch với người dùng mà không lộ cơ chế phòng thủ
+## 7. Transparency With Users Without Exposing Defenses
 
-Thông tin giải thích nên **dễ hiểu, đúng thời điểm và không đánh lừa**. Người dùng cần biết nhóm dữ liệu gì được xử lý, vì sao, liệu có lưu ảnh/giọng nói hay không, lựa chọn thay thế, thời gian lưu và cách liên hệ để yêu cầu hỗ trợ hoặc thực hiện quyền liên quan theo quy định.
+Explanations should be **clear, timely, and honest**. Users need to know what data categories are processed, why, whether photos/voice are saved, available alternatives, retention durations, and how to seek help or exercise applicable rights.
 
-**Ví dụ thông điệp tốt khi dùng WebAuthn:**
+**Good WebAuthn copy example:**
 
-> “Bạn có thể xác minh trên thiết bị bằng PIN hoặc sinh trắc tùy thiết bị hỗ trợ. Dịch vụ chỉ nhận kết quả xác thực mật mã cần thiết; chúng tôi không yêu cầu tải ảnh khuôn mặt hoặc mẫu vân tay lên website để đăng nhập.”
+> "You can verify on your device using a PIN or biometrics depending on device support. The service receives only the required cryptographic verification result; we do not ask you to upload face photos or fingerprint templates to sign in."
 
-Thông điệp trên chỉ nên dùng **nếu đúng với cách triển khai thực tế**; không sao chép nó vào sản phẩm đang sử dụng SDK nhận diện khuôn mặt trên server.
+Use such copy **only when true to your real implementation**; never paste it into apps running server-side facial recognition SDKs.
 
-**Ví dụ thông điệp tốt khi có đánh giá rủi ro:**
+**Good risk-check copy example:**
 
-> “Lần đăng nhập này cần một bước xác minh bổ sung vì có dấu hiệu khác với lần sử dụng trước. Bạn có thể dùng phương tiện xác thực đã đăng ký hoặc chọn cách hỗ trợ phù hợp.”
+> "This sign-in requires an extra verification step because signals differ from your usual activity. You can use a registered authenticator or choose an appropriate support option."
 
-Không hiển thị công thức chấm điểm gian lận chi tiết hoặc mọi tín hiệu nội bộ để tránh bị khai thác. Nhưng lý do chung, yêu cầu người dùng cần thực hiện và phương án hỗ trợ **nên được giải thích rõ**, thay vì chỉ báo “bạn bị từ chối” không có đường tiếp tục.
+Do not publish detailed fraud-scoring formulas or internal thresholds to avoid aiding evasion. Yet general reasons, user instructions, and support paths **should be explained clearly** rather than displaying a dead-end "access denied."
 
-### 7.1. Không ép bật quyền nhạy cảm vô điều kiện
+### 7.1. Never Mandate Sensitive Permissions Unconditionally
 
-Nếu người dùng từ chối GPS chính xác hoặc camera, hãy xem có phương thức xác thực khác **đạt chính sách với ít dữ liệu hơn** không, như passkey/WebAuthn, khóa bảo mật ngoài hoặc xác minh trực tiếp với bộ phận hỗ trợ theo quy trình. Nếu một thao tác đặc thù thực sự đòi camera, giải thích mục đích và phạm vi rõ ràng, không âm thầm chuyển từ “đăng nhập” sang “giám sát liên tục”.
+If a user denies precise GPS or camera access, check whether another method **meets policy with less data**, such as passkeys/WebAuthn, external security keys, or procedural support verification. If a specialized step truly requires a camera, explain its exact purpose and scope rather than silently turning "sign-in" into "continuous surveillance."
 
-### 7.2. Tránh “lựa chọn” giả tạo
+### 7.2. Avoid Illusory "Consent"
 
-Trong môi trường lao động, học tập hoặc dịch vụ thiết yếu, việc đồng ý có thể chịu áp lực hoặc không có lựa chọn thay thế thực tế. Vì vậy cần **đánh giá cơ sở xử lý phù hợp và tính cần thiết**, không chỉ thêm một checkbox cho người dùng bấm để tiếp tục.
+In workplaces, schools, or essential services, consent may face pressure or lack real alternatives. Evaluate **valid legal/processing bases and necessity**, rather than just sticking a checkbox in front of users to let them continue.
 
-## 8. Khả năng tiếp cận: không được đồng nhất người dùng với một đặc điểm sinh trắc
+## 8. Accessibility: Never Equate Users With One Biometric Trait
 
-Sinh trắc có thể thuận tiện với nhiều người nhưng **không phải phương tiện duy nhất có thể hoặc nên sử dụng**. Một số người không thể quét vân tay, khó dùng camera, có đặc điểm khuôn mặt thay đổi, gặp vấn đề giọng nói, dùng thiết bị cũ, không có quyền cài ứng dụng hoặc cần công cụ hỗ trợ tiếp cận.
+Biometrics are convenient for many, yet **are not a method everyone can or should use**. People may be unable to scan fingerprints, struggle with cameras, experience facial appearance changes, have speech impairments, use older devices, lack app-install rights, or depend on assistive technologies.
 
-| Nhu cầu/rào cản | Lỗi thiết kế thường gặp | Phương án bao trùm hơn |
+| Need / barrier | Common design flaw | More inclusive option |
 |---|---|---|
-| Không thể dùng vân tay | Chỉ chấp nhận một ngón tay/vân tay thành công | Cho phép PIN/khóa bảo mật/passkey khác đáp ứng policy |
-| Không thể hoặc không muốn sử dụng camera | Bắt chụp ảnh khuôn mặt mỗi lần đăng nhập | Ưu tiên WebAuthn/khóa ngoài hoặc đường xác minh thay thế |
-| Người dùng trình đọc màn hình | Nút MFA không có tên dễ hiểu; nội dung thay đổi không được thông báo | Nhãn đúng, thứ tự focus hợp lý, thông báo trạng thái có thể tiếp cận |
-| Hạn chế vận động/thời gian thao tác | OTP hết hạn quá nhanh, nút khó thao tác | Thiết kế thời gian hợp lý, hỗ trợ paste/autofill mã và phương thức thay thế |
-| Khó ghi nhớ hoặc xử lý ký tự | Bắt nhớ nhiều câu hỏi bảo mật hoặc chép mã phức tạp | Cho phép trình quản lý mật khẩu, autofill, passkey và hỗ trợ recovery |
-| Thiết bị được bảo vệ riêng tư | Chặn VPN/công cụ bảo vệ fingerprinting như một dấu hiệu gian lận tuyệt đối | Dùng bước step-up khác, không kết luận sai chỉ từ thiếu tín hiệu |
-| Không có smartphone cá nhân | Bắt tải ứng dụng sinh trắc của công ty lên điện thoại riêng | Xem xét khóa bảo mật chuyên dụng hoặc thiết bị do tổ chức cấp |
+| Cannot use fingerprint | Accepts only one successful finger scan | Allow PIN / security key / other policy-compliant passkey |
+| Cannot or prefers not to use camera | Forces selfie capture on every login | Prefer WebAuthn/hardware keys or alternative verification |
+| Screen reader user | MFA buttons lack clear names; state updates silent | Proper labels, logical focus order, accessible status updates |
+| Motor / timing limits | Short OTP timeouts, tiny targets | Reasonable pacing, paste/autofill support, alternative methods |
+| Memory / character-entry difficulty | Memorizing multiple secret questions or complex codes | Support password managers, autofill, passkeys, and recovery help |
+| Privacy-hardened device | Blocking VPNs or anti-fingerprinting as certain fraud | Use step-up verification; never infer fraud from missing signals alone |
+| No personal smartphone | Forcing corporate biometric apps on personal phones | Issue dedicated security keys or organization-owned devices |
 
-### 8.1. Những nguyên tắc giao diện quan trọng
+### 8.1. Key UI Principles
 
-- **Tên và hướng dẫn rõ:** “Dùng khóa bảo mật” và “Dùng passkey trên thiết bị này” nên dễ phân biệt; không ghi “Quét vân tay bắt buộc” nếu thiết bị còn có lựa chọn PIN.
-- **Không yêu cầu thử thách ghi nhớ không cần thiết:** cho phép password manager, paste, autofill hoặc phương án xác thực không dựa vào ghi nhớ.
-- **Không cản công cụ trợ năng:** nhãn điều khiển, focus, trạng thái lỗi và thông báo xác thực cần dùng được bằng bàn phím/trình đọc màn hình.
-- **Thời gian và phục hồi hợp lý:** mã OTP có thời hạn bảo mật nhưng luồng cần giải thích hết hạn, cho gửi lại có kiểm soát và không khóa người dùng vì chậm thao tác hợp lệ.
-- **Lỗi không tiết lộ bí mật:** thông báo đủ để sửa sai nhưng không lộ seed, token, tài khoản khác hoặc thông tin chấm điểm gian lận.
-- **Đường thay thế có bảo đảm tương xứng:** nếu phương thức chính bất khả dụng, phương án thay thế phải thỏa policy và chống lạm dụng; đừng tạo đường “bỏ MFA vì người dùng gặp khó khăn”.
+- **Clear names and instructions:** distinguish "Use a security key" from "Use a passkey on this device"; never say "Fingerprint required" when a PIN option exists.
+- **No needless memory tests:** support password managers, paste, autofill, or memory-free methods.
+- **Zero assistive-tech blockers:** control labels, focus, error states, and auth prompts must work with keyboards and screen readers.
+- **Reasonable timing and recovery:** keep security TTLs on OTPs while explaining expiry, throttling resends cleanly, and avoiding lockouts over legitimate slower input.
+- **Secret-free errors:** guide fixes without exposing seeds, tokens, other accounts, or fraud-scoring internals.
+- **Equivalent-assurance alternatives:** when primary options fail, alternatives must uphold policy and resist abuse; never add a "skip MFA because user had trouble" path.
 
-WCAG 2.2 có các tiêu chí về **Accessible Authentication**, trong đó chú trọng tránh buộc người dùng làm bài kiểm tra chức năng nhận thức nếu không có phương án phù hợp. Tiêu chuẩn khả năng tiếp cận **không bắt buộc mọi dịch vụ dùng một phương thức MFA cụ thể**; khi thiết kế cần đối chiếu từng tiêu chí, mức phù hợp và bối cảnh sử dụng.
+WCAG 2.2 covers **Accessible Authentication**, emphasizing avoiding cognitive function tests without suitable options. Accessibility standards **do not mandate a single MFA technology for every service**; evaluate exact criteria, conformance levels, and usage context.
 
-### 8.2. Công bằng khi dùng sinh trắc hoặc mô hình hành vi
+### 8.2. Fairness in Biometrics and Behavioral Models
 
-Sai số từ cảm biến, điều kiện ánh sáng, tiếng ồn, tình trạng sức khỏe hay cách sử dụng thiết bị có thể ảnh hưởng tỷ lệ **từ chối nhầm (false reject)** và **chấp nhận nhầm (false accept)**. Nếu một hệ thống chấm điểm rủi ro dựa trên nhịp gõ, thiết bị hỗ trợ gõ hoặc thay đổi vận động có thể tạo tín hiệu khác trước.
+Sensor noise, lighting, background noise, medical factors, or assistive-tool usage can skew **false reject** and **false accept** rates. A keystroke-dynamics model can misclassify assistive typing tools or motor variations as anomalies.
 
-Đánh giá sản phẩm nên xem **tỷ lệ sai và tỷ lệ phải dùng fallback** giữa các nhóm nhu cầu tiếp cận phù hợp, bằng phương pháp bảo vệ riêng tư. Không cần thu thập các thuộc tính nhạy cảm không liên quan chỉ để cố “chứng minh mô hình công bằng”; hãy có cơ chế giải quyết khi bị từ chối nhầm, đánh giá định kỳ và hạn chế tác động đến quyền sử dụng dịch vụ.
+Product reviews should track **error rates and fallback frequency** across relevant accessibility scenarios in privacy-preserving ways. Never harvest sensitive personal health attributes merely to "prove model fairness"; provide clean fallback resolution for false rejects, audit regularly, and limit service disruption.
 
-## 9. Mô hình đe dọa cho dữ liệu thiết bị và sinh trắc
+## 9. Threat Model for Device and Biometric Data
 
-| Đe dọa | Ảnh hưởng chính | Biện pháp giảm thiểu |
+| Threat | Primary impact | Mitigation |
 |---|---|---|
-| SDK thu thêm dữ liệu ngoài tài liệu | Theo dõi người dùng, rò dữ liệu sang nhà cung cấp | Kiểm tra luồng dữ liệu/SDK, giới hạn cấu hình và hợp đồng xử lý |
-| Fingerprint ổn định xuyên phiên và dịch vụ | Tái nhận dạng, xây hồ sơ hành vi | Tránh ID không cần thiết; giới hạn liên kết, thời hạn và mục đích |
-| Rò ảnh hoặc template sinh trắc | Mất dữ liệu nhạy cảm khó thay thế | Ưu tiên xác minh cục bộ; nếu lưu thì phân quyền/mã hóa/giới hạn chặt |
-| Nhân viên truy cập dữ liệu không cần thiết | Lạm dụng thông tin vị trí hoặc hồ sơ nhạy cảm | Quyền tối thiểu, phân nhiệm, audit truy cập và cảnh báo |
-| Dữ liệu chảy vào logs và backup | Tăng phạm vi bị lộ, khó xóa hoàn toàn | Redaction, cấu hình retention, kiểm tra bản sao và công cụ phụ trợ |
-| Thiết bị bị chiếm | Kẻ tấn công lợi dụng phiên, đọc tín hiệu hoặc yêu cầu thiết bị dùng khóa | Bảo vệ endpoint, step-up, kiểm soát phiên và quản lý rủi ro |
-| Dữ liệu rủi ro sai/thiếu | Khóa nhầm người dùng hoặc gây phân biệt đối xử | Không quyết định chỉ theo một tín hiệu; có đường thay thế/khiếu nại |
-| Lạm dụng dữ liệu chống gian lận cho mục đích khác | Xâm phạm kỳ vọng riêng tư, mất lòng tin | Giới hạn mục đích, quyền truy cập và quy trình phê duyệt thay đổi |
+| SDK collects undocumented extra data | Hidden user tracking, vendor data leakage | Audit SDK traffic/config, tighten contracts and settings |
+| Persistent fingerprint across sessions/sites | Re-identification, behavioral profiling | Avoid unneeded IDs; cap linkage, TTL, and purpose |
+| Leaked biometric images or templates | Irreplaceable sensitive data compromised | Prefer local verification; if stored, enforce strict RBAC/encryption/caps |
+| Internal staff over-accessing data | Abuse of location or sensitive profiles | Least privilege, separation of duties, access audits and alerts |
+| Data leaking into logs and backups | Expanded blast radius, hard to delete | Redaction, retention policies, backup and telemetry audits |
+| Compromised endpoint | Attacker hijacks sessions, reads signals, or triggers local key use | Endpoint security, step-up, session controls, risk management |
+| Flawed or missing risk signals | False lockouts or unfair discrimination | Never decide on one signal alone; provide alternatives/appeals |
+| Repurposing anti-fraud data | Violates privacy expectations, erodes trust | Purpose limitation, access controls, change-approval governance |
 
-### 9.1. Một mô hình đe dọa quan trọng: hệ thống chống gian lận tự trở thành hệ thống theo dõi
+### 9.1. A Major Threat: Anti-Fraud Systems Becoming Tracking Systems
 
-Giả sử SDK thu fingerprint, vị trí và hành vi chuột cho hàng triệu người dùng. Nếu dữ liệu có ID bền vững và sau đó được ghép với hệ thống marketing, công cụ bảo vệ đăng nhập đã bị biến thành **công cụ theo dõi xuyên mục đích**. Bảo mật không phải lý do mặc định để lưu dữ liệu vô thời hạn hoặc chia sẻ toàn bộ hồ sơ cho những bên không cần nó.
+Suppose an SDK gathers fingerprints, locations, and mouse behavior for millions of users. If records carry persistent IDs and later join marketing datasets, a login defense tool becomes a **cross-purpose surveillance system**. Security is never a blank check to hoard data forever or share profiles with unrelated teams.
 
-Tổ chức nên áp dụng quy trình phê duyệt cho **mục đích mới, đối tác mới, mô hình mới hoặc tăng thời hạn lưu**. Việc “đã thu thập hợp lệ cho chống gian lận” không tự cho phép sử dụng vào mọi phân tích khác.
+Organizations should require formal approval for **new purposes, new recipients, new models, or longer retention**. "Legitimately collected for anti-fraud" does not authorize arbitrary secondary analytics.
 
-### 9.2. Khi nghi dữ liệu sinh trắc đã bị lộ
+### 9.2. When Biometric Exposure Is Suspected
 
-Đầu tiên cần xác định **đã lộ chính xác loại gì**: ảnh gốc, template, bản ghi hành vi, assertion WebAuthn hay chỉ một cờ UV trong log. Các loại này **không có cùng tác động**.
+First pinpoint **exactly what leaked**: raw photos, templates, behavioral logs, WebAuthn assertions, or merely a `UV` boolean in logs. Their **impacts differ vastly**.
 
-Với ảnh/template sinh trắc thật sự bị lộ, cần cô lập quyền truy cập, bảo toàn chứng cứ theo quy trình, kiểm tra các bản sao, đánh giá nguy cơ tái nhận dạng và thông báo theo nghĩa vụ áp dụng. Không được nói “đã đổi khóa mã hóa nên mẫu sinh trắc bị lộ đã an toàn trở lại”. Nếu chỉ lộ metadata, cũng cần xử lý nhưng **không nói quá rằng private key hoặc vân tay đã bị đánh cắp** khi chưa có bằng chứng.
+For actual image/template breaches, isolate access, preserve forensics per procedure, trace copies, assess re-identification risk, and notify per applicable obligations. Never claim "we rotated storage encryption keys so leaked biometric templates are safe again." For metadata-only leaks, respond cleanly without **exaggerating that private keys or prints were stolen** without proof.
 
-## 10. Ba tình huống thực tế và quyết định thiết kế
+## 10. Three Real-World Scenarios and Design Decisions
 
-### Tình huống A — Cổng doanh nghiệp dùng passkey
+### Scenario A — Corporate Portal Using Passkeys
 
-**Yêu cầu:** Nhân viên truy cập cổng nội bộ có MFA mạnh. Đội sản phẩm đề xuất bắt chụp selfie mỗi lần vào cổng để “xác thực người thật”.
+**Requirement:** Staff access an internal portal with strong MFA. Product proposes snapping a selfie on every login to "verify a real person."
 
-**Phân tích:** Nếu WebAuthn/passkey với user verification đáp ứng chính sách, RP có thể xác minh bằng chữ ký và các thông tin giao thức cần thiết mà không nhận ảnh selfie. Việc thêm selfie có thể **tăng thu thập dữ liệu nhạy cảm** mà không bổ sung lợi ích tương xứng. Nên ưu tiên xác thực cục bộ và phương án thay thế như PIN/khóa bảo mật theo policy.
+**Analysis:** If WebAuthn/passkeys with user verification meet policy, the RP verifies signatures and protocol flags without receiving selfies. Adding selfies **increases sensitive data collection** without commensurate security gain. Prefer local verification and policy-compliant alternatives like PINs or security keys.
 
-**Kiểm tra nghiệm thu:** RP không lưu ảnh/template khuôn mặt trong quy trình đăng nhập; user verification được kiểm tra đúng; người không dùng sinh trắc vẫn có đường đăng nhập được duyệt.
+**Acceptance check:** RP stores zero facial images/templates for login; UV verified accurately; non-biometric users retain an approved login path.
 
-### Tình huống B — Đăng nhập từ thiết bị chưa từng thấy
+### Scenario B — Sign-In From an Unseen Device
 
-**Yêu cầu:** Ứng dụng phát hiện một thiết bị chưa biết và muốn yêu cầu MFA tăng cường.
+**Requirement:** An app spots an unfamiliar device and wants stronger MFA.
 
-**Thiết kế tốt hơn:** Thu tín hiệu vừa đủ như trạng thái credential/thiết bị đã biết, IP ở độ chi tiết phù hợp và sự kiện bất thường. Nếu rủi ro cao, yêu cầu authenticator đã đăng ký hoặc xác thực lại. Không ép GPS chính xác liên tục, không mặc định VPN là tấn công, không gắn một fingerprint theo dõi bền vững xuyên mọi dịch vụ.
+**Better design:** Collect bounded signals like credential/known-device state, appropriately coarse IP, and anomaly flags. Under high risk, require a registered authenticator or reauthentication. Never demand continuous exact GPS, equate VPNs with attacks, or plant persistent cross-site tracking fingerprints.
 
-**Kiểm tra nghiệm thu:** Người dùng tắt quyền định vị vẫn có phương án đăng nhập hợp lệ; các tín hiệu rủi ro không tự thay thế MFA; dữ liệu có retention và quyền truy cập rõ.
+**Acceptance check:** Disabling location permissions leaves valid sign-in paths intact; risk signals never replace MFA; retention and access controls are explicit.
 
-### Tình huống C — Đăng ký xác minh khuôn mặt ở bước khôi phục
+### Scenario C — Facial Verification Enrolled for Account Recovery
 
-**Yêu cầu:** Một dịch vụ muốn dùng video khuôn mặt khi người dùng mất toàn bộ authenticator.
+**Requirement:** A service wants video selfies when users lose all authenticators.
 
-**Phân tích:** Đây là **quy trình xác minh danh tính/khôi phục khác biệt** với đăng nhập WebAuthn. Phải xác định vì sao cần video, có lựa chọn thay thế hay không, cách kiểm tra tính sống/giả mạo, ai xử lý, thời hạn giữ và rủi ro sai nhận diện. Không được coi kết quả so khớp khuôn mặt là giấy phép tự động **gỡ mọi MFA và cấp quyền đặc biệt**.
+**Analysis:** This is an **identity proofing/recovery flow distinct** from WebAuthn sign-in. Document why video is needed, available alternatives, liveness/spoofing checks, processors, retention caps, and misidentification risks. Never treat a face match as automatic license to **strip all MFA and grant privileged access**.
 
-**Kiểm tra nghiệm thu:** Có quy trình recovery theo mức rủi ro; ảnh/video và template không rò ra log/support; người không thể dùng camera có đường xác minh phù hợp được phê duyệt.
+**Acceptance check:** Risk-tiered recovery workflow exists; photos/videos/templates never leak into logs/support; camera-free users have an approved alternative path.
 
-## 11. Đo hiệu quả bảo mật mà không tối đa hóa thu thập
+## 11. Measuring Effectiveness Without Maximizing Collection
 
-Không đánh giá một hệ thống MFA chỉ bằng **số lượng thuộc tính thu được**. Nên kết hợp hiệu quả phát hiện với tác động tới người dùng và quyền riêng tư.
+Never judge an MFA system by **the number of attributes harvested**. Weigh detection efficacy alongside user impact and privacy.
 
-| Chỉ số cần theo dõi | Ý nghĩa | Lưu ý về riêng tư |
+| Metric to track | Meaning | Privacy note |
 |---|---|---|
-| **Tỷ lệ MFA/step-up thành công** | Người dùng hợp lệ có hoàn tất yêu cầu không? | Ưu tiên thống kê tổng hợp, không lưu lại mẫu sinh trắc |
-| **Tỷ lệ từ chối nhầm và hỗ trợ** | Có khóa nhầm người dùng hợp lệ không? | Không cần xuất danh tính người dùng thành bảng xếp hạng công khai |
-| **Tỷ lệ fallback theo phương thức** | PIN/khóa ngoài/recovery có đáp ứng nhu cầu tiếp cận không? | Không suy đoán người dùng có khuyết tật từ phương thức đã chọn |
-| **Tỷ lệ phát hiện chiếm tài khoản** | Quyết định rủi ro có đem lại lợi ích thực tế không? | So sánh với chi phí thu thập, tránh tối ưu điểm rủi ro đơn thuần |
-| **Lượng dữ liệu nhạy cảm đang lưu** | Có giữ ảnh/template/fingerprint quá mức không? | Đặt mục tiêu giảm dữ liệu gốc và thời hạn lưu |
-| **Số lần truy cập trái phép dữ liệu** | Quyền và phân nhiệm có hoạt động đúng không? | Audit truy cập nhưng không sao chép dữ liệu nhạy cảm vào log |
-| **Thời gian hoàn tất yêu cầu xóa/thu hồi** | Vòng đời dữ liệu và credential có được thực thi không? | Đánh giá cả backup, SDK và bên xử lý được phép |
+| **MFA / step-up completion rate** | Can legitimate users finish prompts? | Aggregate stats; never store biometric samples |
+| **False rejects and support load** | Are valid users being locked out? | Never publish user identities on rankings |
+| **Fallback rate by method** | Do PIN/external-key/recovery paths meet accessibility needs? | Never infer disability from chosen method |
+| **Takeover detection rate** | Do risk decisions yield real security value? | Weigh against collection cost; don't optimize raw risk scores alone |
+| **Stored sensitive data volume** | Are unneeded photos/templates/fingerprints lingering? | Target shrinking raw data and retention windows |
+| **Unauthorized data access counts** | Do RBAC and separation of duties hold? | Audit access without copying sensitive payloads into logs |
+| **Deletion/revocation turnaround** | Are data and credential lifecycles enforced? | Verify backups, SDKs, and permitted processors |
 
-Một mô hình chống gian lận có thể tăng tỷ lệ chặn yêu cầu bất thường nhưng cũng **tăng số người dùng hợp lệ bị từ chối**. Cần xem đồng thời hai chiều, đặc biệt với người dùng dùng công cụ trợ năng hoặc thiếu thiết bị được hệ thống dự đoán là “bình thường”.
+A fraud model may catch more anomalies while **increasing false rejections of legitimate users**. Evaluate both sides together, particularly for users relying on assistive tech or atypical hardware setups.
 
-### 11.1. Kiểm tra tác động trước khi mở rộng thu thập
+### 11.1. Impact Review Before Expanding Collection
 
-Khi định thu ảnh hoặc mẫu sinh trắc mới, thực hiện đánh giá quyền riêng tư/rủi ro với câu hỏi: dữ liệu đó có thật sự cần, có phương án mật mã ít xâm lấn, dữ liệu có thể liên kết tới ai, hậu quả khi lộ là gì, ai chịu trách nhiệm, và cách hỗ trợ người bị từ chối nhầm ra sao? Với xử lý nguy cơ cao, cần xem xét hình thức **đánh giá tác động bảo vệ dữ liệu** theo các quy định áp dụng.
+Before adding new photo or biometric collection, conduct a privacy/risk review asking: is the data truly necessary; does a less intrusive cryptographic option exist; whom can it link to; what is the breach impact; who is accountable; and how are falsely rejected users helped? For high-risk processing, evaluate formal **data protection impact assessments** per applicable regulations.
 
-Đánh giá cần dựa trên **luồng dữ liệu thực tế**: SDK thu thập gì, gửi tới hostname nào, dữ liệu có được giữ trong công cụ quan sát lỗi, backup và nhà cung cấp phụ hay không. Không chỉ đọc bản mô tả marketing.
+Base reviews on **actual data flows**: what SDKs collect, which hostnames receive it, and whether crash tools, backups, or sub-processors retain copies—not marketing brochures.
 
-## 12. Bảng kiểm thử âm và kiểm tra trải nghiệm
+## 12. Negative Testing and Experience Verification Matrix
 
-Chỉ kiểm thử trong **môi trường được phép** với dữ liệu giả lập; không thu sinh trắc thật của người khác để làm lab.
+Test strictly in **authorized environments** using synthetic data; never collect real people's biometrics for labs.
 
-| Ca thử | Mô phỏng | Kết quả mong đợi |
+| Test case | Simulation | Expected result |
 |---|---|---|
-| 1. Tắt GPS | Người dùng từ chối vị trí chính xác | Không mặc định chặn vĩnh viễn; có phương án xác thực phù hợp |
-| 2. Dùng VPN | IP thay đổi so với đăng nhập cũ | Không suy ngay là gian lận; step-up theo policy nếu cần |
-| 3. Bật trình đọc màn hình | Điều hướng toàn bộ luồng MFA bằng bàn phím và screen reader | Nhãn/focus/thông báo lỗi sử dụng được |
-| 4. Không thể dùng vân tay | Authenticator còn PIN/khóa phù hợp | Người dùng có phương án đã được phê duyệt |
-| 5. Giảm tốc độ thao tác | Người dùng nhập OTP chậm | Luồng có xử lý mã hết hạn và thử lại an toàn; không gây khóa vô lý |
-| 6. Client tự gửi `trusted_device=true` | Sửa cờ tin cậy phía trình duyệt | Server không bỏ MFA nếu không có bằng chứng từ nguồn tin cậy |
-| 7. Fingerprint mới nhưng credential đúng | Thay trình duyệt/thiết bị hợp lệ | Không gán mức gian lận chắc chắn từ fingerprint; kiểm tra đúng MFA |
-| 8. SDK thu dữ liệu ngoài mục đích | Telemetry thử nghiệm chứa danh bạ hoặc ảnh | Phát hiện, chặn gửi, điều tra cấu hình/nhà cung cấp |
-| 9. Ảnh xuất hiện trong crash report | Mô phỏng lỗi của luồng xác minh danh tính | Dữ liệu nhạy cảm được loại/redact, quyền truy cập bị giới hạn |
-| 10. Token session bị lộ | Giả lập credential phiên trong lab | Cơ chế thu hồi/giám sát hoạt động; không dựa vào việc người dùng dùng sinh trắc |
-| 11. Thay đổi mục đích xử lý | Đội marketing muốn dùng fingerprint đăng nhập | Không tự tái sử dụng; cần đánh giá và phê duyệt mục đích riêng |
-| 12. Hết thời hạn lưu | Bản ghi rủi ro và dữ liệu phụ đã hết mục đích | Xóa/giảm độ chi tiết theo chính sách, kể cả các hệ thống phụ |
+| 1. Disable GPS | User denies precise location | Never permanently blocked; compliant auth path works |
+| 2. Use VPN | IP shifts from prior login | Not treated as certain fraud; policy-based step-up if needed |
+| 3. Enable screen reader | Navigate full MFA via keyboard and screen reader | Labels, focus, and error messages work cleanly |
+| 4. Biometrics unavailable | Authenticator supports PIN/key | Approved alternative works for the user |
+| 5. Slow typing | User enters OTP slowly | Expiry and safe retry handled cleanly; no unfair lockouts |
+| 6. Client sends `trusted_device=true` | Tamper trust flag in browser | Server enforces MFA absent trusted evidence |
+| 7. New fingerprint, valid credential | Change browser/legitimate device | Fingerprint change alone does not prove fraud; MFA verified properly |
+| 8. SDK collects out-of-scope data | Test telemetry contains contacts or photos | Detected, blocked, vendor/config investigated |
+| 9. Photo hits crash report | Simulate error during identity proofing | Sensitive data redacted; access tightly restricted |
+| 10. Compromised session token | Simulate stolen session in lab | Revocation/monitoring works; never relies solely on biometrics |
+| 11. Purpose creep | Marketing asks to use login fingerprints | Blocked from automatic reuse; separate purpose review required |
+| 12. Retention expiry | Risk logs and auxiliary data pass TTL | Purged or coarsened per policy, including secondary stores |
 
-**Điều kiện đạt:** Người dùng hợp lệ có phương án xác thực được tiếp cận, tín hiệu rủi ro không bị nhầm thành yếu tố MFA, không có dữ liệu sinh trắc thô phát tán ngoài phạm vi cần thiết, và quyết định thu thập/lưu/xóa có thể kiểm tra được.
+**Pass criteria:** Legitimate users retain accessible auth options, risk signals are never mistaken for MFA factors, raw biometrics do not leak beyond strict scope, and collection/storage/deletion policies are auditable.
 
-## 13. Bài tập tự kiểm tra có đáp án
+## 13. Self-Check Exercises With Answers
 
-### Bài 1 — Website yêu cầu vân tay để dùng passkey
+### Exercise 1 — Website Requests Fingerprint for Passkeys
 
-**Đề:** Website lưu ảnh vân tay của người dùng để “đối chiếu với FIDO2” mỗi lần đăng nhập.
+**Prompt:** A site stores fingerprint images to "match against FIDO2" on every sign-in.
 
-**Đáp án:** Trong WebAuthn thông thường, RP **không cần lưu mẫu vân tay**. Authenticator xử lý xác minh cục bộ và trả bằng chứng mật mã. Cần kiểm tra đúng challenge, chữ ký, RP ID/origin, UV/UP và chính sách; tránh thu mẫu không cần thiết.
+**Answer:** In standard WebAuthn, RPs **do not need fingerprint templates**. The authenticator verifies locally and returns cryptographic proof. Validate challenge, signature, RP ID/origin, UV/UP, and policy; eliminate unnecessary biometric collection.
 
-### Bài 2 — Hash của fingerprint có phải ẩn danh?
+### Exercise 2 — Are Hashed Fingerprints Anonymous?
 
-**Đề:** Hệ thống băm tổ hợp thuộc tính trình duyệt và sử dụng cùng hash để nối hành vi trên nhiều ứng dụng, rồi gọi dữ liệu đó “đã ẩn danh”.
+**Prompt:** A system hashes browser attributes and uses the identical hash to track activity across apps, calling the data "anonymized."
 
-**Đáp án:** Không đủ cơ sở. Hash ổn định có thể **liên kết phiên và tái nhận dạng**. Cần xét cách gắn ID, khả năng nối dữ liệu, mục đích và retention; không đồng nhất băm với ẩn danh.
+**Answer:** Unsubstantiated. Stable hashes still **link sessions and re-identify users**. Evaluate ID assignment, joinability, purpose, and retention; never equate hashing with anonymization.
 
-### Bài 3 — Sinh trắc không dùng được
+### Exercise 3 — Unusable Biometrics
 
-**Đề:** Người dùng không thể quét vân tay, nhưng tài khoản yêu cầu WebAuthn có user verification.
+**Prompt:** A user cannot scan fingerprints, yet the account requires WebAuthn with user verification.
 
-**Đáp án:** Kiểm tra authenticator có thể dùng **PIN hoặc cơ chế UV được hỗ trợ** hay không, hoặc cung cấp authenticator khác đáp ứng chính sách. Không nhất thiết buộc cung cấp dữ liệu sinh trắc thô cho website để đạt cùng mục tiêu xác thực.
+**Answer:** Check whether the authenticator supports **PIN or another supported UV mechanism**, or supply another policy-compliant authenticator. You do not need to send raw biometrics to the website to meet the authentication goal.
 
-### Bài 4 — IP lạ có phải chắc chắn là chiếm tài khoản?
+### Exercise 4 — Does an Unfamiliar IP Guarantee Account Takeover?
 
-**Đề:** Người dùng chuyển sang mạng di động/VPN, IP đổi. Hệ thống muốn khóa vĩnh viễn account và yêu cầu tải giấy tờ tùy thân.
+**Prompt:** A user switches to mobile data or VPN, changing IPs. The system wants to permanently lock the account and demand government ID uploads.
 
-**Đáp án:** IP chỉ là **tín hiệu không chắc chắn**. Xem xét thêm bối cảnh, có thể yêu cầu MFA phù hợp, bảo vệ trước tấn công thực sự và đưa ra đường hỗ trợ an toàn. Không áp dụng thu thập tài liệu nhạy cảm chỉ vì IP thay đổi.
+**Answer:** IP is an **uncertain signal**. Weigh broader context, prompt appropriate MFA, defend against real attacks, and offer safe support paths. Never trigger sensitive document collection solely over an IP shift.
 
-### Bài 5 — Nhà cung cấp chống gian lận muốn giữ video vô hạn
+### Exercise 5 — Anti-Fraud Vendor Wants Infinite Video Retention
 
-**Đề:** SDK xác minh khuôn mặt yêu cầu lưu video và template không giới hạn thời gian để “cải thiện mô hình”.
+**Prompt:** A face-verification SDK asks to keep videos and templates indefinitely to "improve models."
 
-**Đáp án:** Cần tách mục đích xác minh khỏi mục đích huấn luyện, đánh giá tính cần thiết/cơ sở xử lý, thời hạn giữ, quyền bên nhận và lựa chọn ít xâm lấn. Không mặc định sự đồng ý cho recovery đồng nghĩa chấp thuận dùng vô hạn dữ liệu cho mục đích khác.
+**Answer:** Separate verification purpose from model training; assess necessity/legal basis, retention, recipient rights, and less intrusive options. Never assume consent to recovery authorizes perpetual secondary training use.
 
-### Bài 6 — UV là vân tay?
+### Exercise 6 — Does UV Mean Fingerprint?
 
-**Đề:** Log của RP ghi `UV=true` sau đăng nhập WebAuthn. Nhóm phân tích kết luận người đó đã quét vân tay.
+**Prompt:** RP logs show `UV=true` after a WebAuthn login. Analysts conclude the user scanned a fingerprint.
 
-**Đáp án:** Không thể suy như vậy. **UV có thể đến từ PIN hoặc sinh trắc** theo authenticator. Log nên ghi bằng chứng cần thiết cho bảo mật, tránh suy ra thuộc tính sinh trắc hoặc đặc điểm cá nhân không được chứng minh.
+**Answer:** Unsupported conclusion. **UV can come from PIN or biometrics** depending on the authenticator. Logs should record security-relevant proof without inferring unproven biometric traits or personal details.
 
-## 14. Checklist rà soát thiết kế MFA tôn trọng quyền riêng tư
+## 14. Privacy-Respecting MFA Design Review Checklist
 
-- [ ] Đã phân biệt **tín hiệu rủi ro**, **định danh thiết bị**, **template sinh trắc** và **bằng chứng MFA mật mã**.
-- [ ] Có mục đích cụ thể và cơ sở xử lý phù hợp cho từng loại dữ liệu; không thu “phòng khi cần”.
-- [ ] Dùng dữ liệu **ít nhạy cảm nhất** mà vẫn đủ cho kiểm soát bảo mật.
-- [ ] Khi dùng WebAuthn, RP xác minh **assertion/UV** thay vì yêu cầu ảnh hoặc mẫu sinh trắc không cần thiết.
-- [ ] Không suy từ `UV=true` rằng người dùng đã dùng vân tay hoặc một loại sinh trắc cụ thể.
-- [ ] Device fingerprint/ID bền vững có được đánh giá nguy cơ theo dõi, liên kết và tái nhận dạng.
-- [ ] Rõ nguồn tín hiệu, bên xử lý, nơi lưu, thời hạn và quy trình xóa kể cả ở logs/backup.
-- [ ] Không lưu password, OTP, private key, session token, ảnh/template sinh trắc trong logs hoặc ticket phổ thông.
-- [ ] Tín hiệu rủi ro chỉ **hỗ trợ quyết định step-up**, không tự thay thế yếu tố MFA hoặc phân quyền.
-- [ ] Có phương án với người không dùng camera, vân tay, điện thoại riêng, GPS hoặc không thể thao tác nhanh.
-- [ ] Luồng đăng nhập dùng được với bàn phím, trình đọc màn hình, autofill/paste và hướng dẫn lỗi dễ hiểu.
-- [ ] Hạn chế từ chối nhầm; có quy trình hỗ trợ mà không âm thầm gỡ yêu cầu MFA mạnh.
-- [ ] Chính sách quyền riêng tư và thông điệp giao diện **phù hợp luồng dữ liệu thực tế**, không hứa “không lưu sinh trắc” nếu có SDK lưu nó.
-- [ ] SDK, hợp đồng nhà cung cấp và sự thay đổi mục đích xử lý được rà soát định kỳ.
-- [ ] Có kế hoạch cô lập và xử lý nếu dữ liệu sinh trắc, fingerprint hoặc tín hiệu nhạy cảm bị lộ.
+- [ ] Distinguished **risk signals**, **device identifiers**, **biometric templates**, and **cryptographic MFA proofs**.
+- [ ] Defined concrete purposes and valid processing bases per data type; eliminated "just in case" collection.
+- [ ] Selected the **least sensitive data** sufficient for security controls.
+- [ ] For WebAuthn, RP verifies **assertions/UV** rather than collecting unneeded biometric photos or templates.
+- [ ] Avoided assuming `UV=true` means a fingerprint or any single biometric trait was used.
+- [ ] Assessed persistent device fingerprints/IDs for tracking, linkage, and re-identification risks.
+- [ ] Documented signal sources, processors, storage locations, TTLs, and deletion flows including logs/backups.
+- [ ] Kept passwords, OTPs, private keys, session tokens, and biometric photos/templates out of routine logs and tickets.
+- [ ] Used risk signals strictly to **inform step-up decisions**, never replacing MFA factors or authorization.
+- [ ] Provided options for users avoiding cameras, fingerprints, personal phones, GPS, or fast interactions.
+- [ ] Verified login works with keyboards, screen readers, autofill/paste, and clear error guidance.
+- [ ] Mitigated false rejections with support workflows that never silently strip strong MFA.
+- [ ] Ensured privacy notices and UI copy **match actual data flows**, never promising "no biometrics stored" if an SDK stores them.
+- [ ] Scheduled periodic reviews of SDKs, vendor contracts, and purpose changes.
+- [ ] Established containment and response plans if biometrics, fingerprints, or sensitive signals leak.
 
-## 15. Tài liệu tham khảo và tổng kết
+## 15. References and Summary
 
-- [W3C — Web Authentication (WebAuthn) Level 3](https://www.w3.org/TR/webauthn-3/): public-key credential, xác minh cục bộ, user presence/user verification, attestation và các xem xét quyền riêng tư.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): đặc tính authenticator, sinh trắc, quản lý phiên và mức bảo đảm xác thực.
-- [W3C — Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): nguyên tắc tiếp cận, tiêu chí Accessible Authentication và tương tác dành cho nhiều nhóm người dùng.
-- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): khuôn khổ quản lý rủi ro quyền riêng tư theo vòng đời xử lý dữ liệu.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, kiểm soát đăng nhập và thông báo lỗi.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): giới hạn nội dung log nhạy cảm, audit và bảo vệ thông tin.
-- [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): bảo vệ dữ liệu lưu trữ và quản lý khóa.
+- [W3C — Web Authentication (WebAuthn) Level 3](https://www.w3.org/TR/webauthn-3/): public-key credentials, local verification, user presence/user verification, attestation, and privacy considerations.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator properties, biometrics, session management, and assurance levels.
+- [W3C — Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): accessibility principles, Accessible Authentication criteria, and inclusive interactions.
+- [NIST — Privacy Framework](https://www.nist.gov/privacy-framework): lifecycle privacy risk management framework.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, login controls, and error messaging.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): limiting sensitive log content, auditing, and information protection.
+- [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): data-at-rest protection and key management.
 
-Khi triển khai thực tế, cần đối chiếu các **phiên bản tiêu chuẩn, quy định về dữ liệu cá nhân và cam kết cụ thể của nhà cung cấp**. Các ví dụ trong bài mô tả cách đánh giá và lựa chọn thiết kế, không phải kết luận pháp lý cho mọi quốc gia hoặc một cấu hình mặc định phù hợp mọi hệ thống.
+In production deployments, verify **applicable standard versions, data-protection regulations, and vendor commitments**. Examples here illustrate design trade-offs rather than legal conclusions for every jurisdiction or a universal default configuration.
 
-**Kết luận:** Thu thập thêm tín hiệu thiết bị hay dữ liệu sinh trắc **không tự làm MFA an toàn hơn**. Tín hiệu thiết bị hữu ích khi được giới hạn để đánh giá rủi ro, còn xác minh sinh trắc trong passkey/WebAuthn thường diễn ra **cục bộ** và RP chỉ cần bằng chứng mật mã. Thiết kế tốt phải tối thiểu hóa dữ liệu, giới hạn mục đích và thời hạn lưu, bảo vệ quyền người dùng, không theo dõi vượt nhu cầu và luôn có phương án tiếp cận an toàn cho người không sử dụng được sinh trắc.
+**Conclusion:** Collecting more device signals or biometric data **does not automatically make MFA more secure**. Device signals help evaluate risk when tightly bounded, while biometric verification in passkeys/WebAuthn typically runs **locally** with the RP requiring only cryptographic proof. Good design minimizes data, bounds purpose and retention, protects user rights, avoids excessive tracking, and always provides safe, accessible options for users who cannot use biometrics.

@@ -1,208 +1,208 @@
-# Encryption policy theo label
+# Label-Based Encryption Policy
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **encryption policy theo label**: cách ánh xạ nhãn phân loại dữ liệu thành các yêu cầu mã hóa, quản lý khóa và kiểm chứng áp dụng ở những nơi dữ liệu được xử lý.
-- Phân biệt **mã hóa dữ liệu** với gắn nhãn, phân quyền, masking, tokenization, pseudonymization, giảm thu thập và xóa dữ liệu; hiểu giới hạn của từng biện pháp.
-- Thiết kế ma trận yêu cầu mã hóa cho dữ liệu **lúc lưu trữ, lúc truyền và lúc được ứng dụng sử dụng**, kể cả file, event, log, backup, export và môi trường kiểm thử.
-- Mô tả kiến trúc **envelope encryption** và vai trò của khóa mã hóa dữ liệu, khóa bao bọc, hệ quản lý khóa, dịch vụ được phép giải mã và metadata chính sách.
-- Xây dựng quy tắc xử lý khi nhãn thiếu, bị hạ sai, mâu thuẫn hoặc mất khi chuyển định dạng; ngăn việc client tự khai nhãn để làm yếu cơ chế bảo vệ.
-- Đề xuất kiểm soát về **quyền sử dụng khóa, vòng đời khóa, rotation, backup, phục hồi, giám sát và xử lý ngoại lệ** theo rủi ro và chính sách được phê duyệt.
-- Phân tích tình huống tích hợp vận chuyển để xác định trường cần mã hóa, nơi nào cần giữ bản rõ trong điều kiện được phép, cách hạn chế bản sao và bằng chứng thực thi.
+- Explain **label-based encryption policy**: how data classification labels map to encryption, key management, and enforcement verification requirements wherever data is processed.
+- Distinguish **data encryption** from labeling, authorization, masking, tokenization, pseudonymization, collection minimization, and data deletion; understand the limits of each control.
+- Design an encryption requirements matrix for data **at rest, in transit, and in use**, including files, events, logs, backups, exports, and test environments.
+- Describe **envelope encryption** architecture and the roles of data encryption keys, key encryption keys, key management services, authorized decryption services, and policy metadata.
+- Establish rules for handling missing, improperly downgraded, or conflicting labels, as well as labels lost during format conversion; prevent clients from self-declaring labels to weaken protection.
+- Propose controls for **key usage permissions, key lifecycle, rotation, backup, recovery, monitoring, and exception handling** aligned with risk and approved policy.
+- Analyze a shipping integration scenario to determine which fields require encryption, where plaintext is needed under permitted conditions, how to limit copies, and what enforcement evidence is required.
 
-## 1. Encryption policy theo label là gì?
+## 1. What Is a Label-Based Encryption Policy?
 
-**Encryption policy theo label** là tập quy tắc dùng **nhãn phân loại đáng tin cậy** của dữ liệu để xác định **yêu cầu bảo vệ bằng mật mã** trong suốt những hoạt động lưu trữ, truyền, xử lý, xuất, chia sẻ và phục hồi dữ liệu.
+A **label-based encryption policy** is a set of rules that uses **trusted data classification labels** to determine **cryptographic protection requirements** across storage, transmission, processing, export, sharing, and recovery activities.
 
-Ví dụ, tổ chức có nhãn `PUBLIC`, `INTERNAL`, `CONFIDENTIAL` và `RESTRICTED`. Một bảng giao hàng chứa tên, số điện thoại, địa chỉ nhận có thể được Data Owner phân loại theo chính sách ở mức `RESTRICTED`. Hệ thống từ đó có thể yêu cầu **mã hóa lưu trữ, bảo vệ đường truyền, sử dụng khóa được quản lý tập trung, chỉ cho dịch vụ được ủy quyền giải mã và kiểm soát các bản xuất**.
+For example, an organization uses labels `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, and `RESTRICTED`. A shipping table containing names, phone numbers, and delivery addresses may be classified by the Data Owner under policy as `RESTRICTED`. From that, the system may require **storage encryption, transport protection, centrally managed keys, decryption restricted to authorized services, and controls on exported copies**.
 
-Nhãn đưa ra **yêu cầu**; mã hóa và quản lý khóa là **cơ chế thực hiện**. Một badge `RESTRICTED` trên giao diện không mã hóa tự động nội dung. Tương tự, dữ liệu được mã hóa vẫn có thể bị lộ nếu một dịch vụ có quyền giải mã và xuất sai phạm vi.
+Labels state the **requirements**; encryption and key management are the **implementation mechanisms**. A `RESTRICTED` badge in the UI does not automatically encrypt content. Similarly, encrypted data can still be exposed if a service with decryption access exports data beyond its intended scope.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, encryption policy theo label bổ sung cho kiểm kê, gắn nhãn và tối thiểu hóa. Mục đích không phải “mã hóa mọi thứ để được giữ vô thời hạn”, mà là **chỉ xử lý dữ liệu cần thiết, dùng mã hóa phù hợp cho những bản dữ liệu thực sự cần giữ và bảo vệ cả khóa lẫn các nơi có bản rõ**.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, label-based encryption policy complements inventory, labeling, and minimization. The goal is not to "encrypt everything so it can be kept indefinitely," but to **process only necessary data, apply appropriate encryption to copies genuinely needing retention, and protect both keys and locations where plaintext appears**.
 
-> **Nguyên tắc:** Nhãn phải dẫn đến chính sách mã hóa **có thể thực thi và kiểm tra**; mã hóa không thay thế kiểm soát quyền, mục đích, thời hạn lưu và xóa dữ liệu.
+> **Principle:** Labels must lead to **enforceable and verifiable** encryption policies; encryption does not replace access control, purpose limitation, retention limits, or data deletion.
 
-### 1.1. Vì sao phải gắn chính sách mã hóa với phân loại?
+### 1.1. Why Tie Encryption Policies to Classification?
 
-Không phải mọi dữ liệu có cùng giá trị, nguy cơ hay yêu cầu sử dụng. Đối với một tài sản, cần cân nhắc:
+Not all data shares the same value, risk, or usage requirements. For an asset, consider:
 
-- **Loại nội dung:** thông tin liên hệ, định danh gián tiếp, bí mật kinh doanh, token, dữ liệu rất riêng tư hay bản tổng hợp.
-- **Tác động:** nếu bị đọc, sửa, giả mạo, mất khả dụng hoặc chia sẻ sai, ai bị ảnh hưởng và ra sao?
-- **Mục đích:** thông tin cần dùng để giao hàng, đối soát, xử lý sự cố hay phân tích?
-- **Điểm lưu và truyền:** database, object storage, cache, queue, log, vendor, backup, thiết bị đầu cuối.
-- **Ai cần bản rõ:** service nào và trong bước nghiệp vụ nào thực sự cần giải mã?
-- **Vòng đời:** khi nào dữ liệu hết mục đích, nơi nào phải xóa, khóa có còn dùng cho dữ liệu khác không?
+- **Content category:** contact details, indirect identifiers, business secrets, tokens, highly private data, or aggregated metrics.
+- **Impact:** if read, modified, forged, made unavailable, or improperly shared, who is affected and how?
+- **Purpose:** is the information used for delivery, reconciliation, incident handling, or analytics?
+- **Storage and transit points:** databases, object storage, caches, queues, logs, vendors, backups, endpoints.
+- **Who needs plaintext:** which service and in which business step genuinely needs to decrypt?
+- **Lifecycle:** when does the data's purpose end, where must it be deleted, and is the key shared with other data?
 
-Một chính sách dựa trên nhãn giúp **nhất quán yêu cầu bảo vệ** giữa các hệ thống, đồng thời giữ khả năng bổ sung biện pháp theo ngữ cảnh. Nó không nên được thiết kế như bảng “mỗi nhãn chỉ tương ứng đúng một thuật toán”.
+A label-based policy provides **consistent protection requirements** across systems while preserving the ability to add contextual controls. It should not be designed as a rigid table where "each label maps to exactly one algorithm."
 
-### 1.2. Nhãn dữ liệu không đồng nhất với cấp bảo vệ mật mã
+### 1.2. Data Labels Are Not Identical to Cryptographic Protection Levels
 
-Có thể có mức nền chung: **mọi dữ liệu production đều được bảo vệ bằng mã hóa phù hợp khi lưu và truyền**, kể cả nhiều dữ liệu gắn `INTERNAL`. Những nhãn cao hơn có thể làm phát sinh yêu cầu **bổ sung** về phân tách khóa, quyền giải mã, kiểm soát xuất và bằng chứng.
+There may be a common baseline: **all production data is protected by appropriate encryption at rest and in transit**, including much data labeled `INTERNAL`. Higher labels may trigger **additional** requirements for key separation, decryption permissions, export controls, and evidence.
 
-Vì vậy, “`PUBLIC` thì không cần TLS” là một kết luận sai: đường truyền và hệ thống vẫn có yêu cầu bảo vệ tính toàn vẹn, xác thực, bảo vệ phiên và rủi ro khác, độc lập với mức riêng tư của nội dung.
+Thus, "`PUBLIC` does not need TLS" is a false conclusion: transport and systems still carry integrity, authentication, session protection, and other risks independent of content privacy level.
 
-## 2. Phân biệt encryption với các kiểm soát liên quan
+## 2. Distinguishing Encryption from Related Controls
 
-| Kiểm soát | Mục đích chính | Không tự giải quyết điều gì? |
+| Control | Primary Purpose | What It Does Not Solve Alone |
 |---|---|---|
-| **Classification label** | Mô tả mức bảo vệ cần thiết theo chính sách | Không tự mã hóa hay chặn truy cập |
-| **Encryption** | Làm dữ liệu không đọc được nếu không có khóa/khả năng giải mã phù hợp | Không tự giới hạn mục đích sử dụng của một bên đã được giải mã |
-| **Authorization** | Quyết định ai/service nào được thực hiện hành động trên dữ liệu | Không tự bảo vệ nội dung nếu ổ đĩa hoặc bản sao ngoài quyền bị lộ |
-| **Masking** | Che dữ liệu ở UI, báo cáo, đường trả về | Bản gốc vẫn có thể tồn tại ở nguồn hoặc API khác |
-| **Pseudonymization/tokenization** | Giảm lộ định danh trực tiếp, thay bằng mã hoặc token | Có thể liên kết trở lại; không mặc nhiên là ẩn danh hóa |
-| **Data minimization** | Không thu, truyền, lưu hoặc sao chép dữ liệu không cần thiết | Không bảo vệ những dữ liệu cần giữ nếu thiếu control khác |
-| **Retention/deletion** | Giới hạn thời gian tồn tại, xử lý khi hết mục đích hoặc có yêu cầu hợp lệ | Không bảo vệ dữ liệu trong thời gian còn phải giữ |
-| **Key management** | Quản lý quyền dùng, lưu, luân chuyển, thu hồi và phục hồi khóa | Không giúp nếu ứng dụng cố ý log bản rõ hoặc cấp quyền giải mã quá rộng |
-| **Audit/monitoring** | Ghi nhận và phát hiện thao tác bất thường, chứng minh kiểm soát | Không tự ngăn đọc dữ liệu nếu quyền và khóa cấp sai |
+| **Classification label** | Describes required protection level per policy | Does not automatically encrypt or block access |
+| **Encryption** | Makes data unreadable without the appropriate key/decryption capability | Does not restrict how an already-authorized decryptor uses the data |
+| **Authorization** | Decides which actor/service may perform actions on data | Does not protect content if a disk or unauthorized copy is exposed |
+| **Masking** | Hides data in UI, reports, or response paths | Original data may still exist in source or other APIs |
+| **Pseudonymization/tokenization** | Reduces direct identifier exposure via codes or tokens | Can be linked back; not inherently anonymization |
+| **Data minimization** | Avoids collecting, sending, storing, or copying unneeded data | Does not protect retained data if other controls are missing |
+| **Retention/deletion** | Limits lifespan and disposes of data when purpose ends or upon valid request | Does not protect data while still required |
+| **Key management** | Governs key usage permissions, storage, rotation, revocation, and recovery | Cannot help if apps intentionally log plaintext or over-grant decrypt permissions |
+| **Audit/monitoring** | Records and detects anomalous actions, proving controls | Does not prevent data reads if permissions and keys are misassigned |
 
-**Ví dụ:** Service giao hàng có quyền giải mã số điện thoại người nhận để liên hệ. Nếu service xuất toàn bộ các đơn khác vào một CSV không đúng mục đích, bản mã hóa ở database **không ngăn được** việc dùng sai sau khi giải mã. Cần giới hạn đơn được xử lý, field trả về, người nhận, quyền export, retention và bản sao.
+**Example:** The delivery service is authorized to decrypt a recipient's phone number to contact them. If that service exports all other orders into a CSV outside its purpose, database encryption **cannot prevent** misuse after decryption. You must constrain accessible orders, returned fields, recipients, export permissions, retention, and copies.
 
-### 2.1. Mã hóa bảo vệ mạnh nhất ở ranh giới nào?
+### 2.1. At Which Boundary Does Encryption Protect Most Strongly?
 
-Mã hóa phù hợp có thể làm giảm tác động khi một **bản sao dữ liệu mã hóa** bị đọc mà bên đọc không có khóa. Nhưng nếu kẻ tấn công kiểm soát ứng dụng đã được cấp quyền giải mã, hoặc dữ liệu đang hiện thành bản rõ trong bộ nhớ/log, hiệu quả có thể giảm nhiều.
+Proper encryption reduces impact when an **encrypted data copy** is read by someone lacking the key. However, if an attacker compromises an application authorized to decrypt, or if data appears as plaintext in memory/logs, effectiveness drops significantly.
 
-Do đó phải nêu **threat model**: cần chống thất lạc ổ đĩa, đọc object trái phép, nghe lén đường truyền, truy cập của quản trị hạ tầng, đánh cắp backup hay một service có quyền sử dụng sai? Không thể đánh giá “đã mã hóa” mà không nêu ranh giới tin cậy.
+Therefore, state the **threat model**: are you defending against lost disks, unauthorized object reads, wiretapping, infrastructure admin access, stolen backups, or an authorized service misusing data? You cannot assess "encrypted" without stating the trust boundaries.
 
-## 3. Ma trận chính sách mã hóa theo nhãn
+## 3. Label-Based Encryption Policy Matrix
 
-Ma trận bên dưới là **ví dụ đào tạo**. Các tên nhãn và yêu cầu cụ thể phải được tổ chức phê duyệt theo khả năng kỹ thuật, rủi ro, hợp đồng và nghĩa vụ áp dụng. Mã hóa nền tảng cho production có thể bắt buộc ở mọi mức.
+The matrix below is a **training example**. Specific label names and requirements must be approved by the organization based on technical capability, risk, contracts, and applicable obligations. Baseline production encryption may be mandatory at all levels.
 
-| Nhãn nội bộ minh họa | Lưu trữ (*at rest*) | Truyền (*in transit*) | Khóa và quyền dùng khóa | Kiểm soát bổ sung |
+| Illustrative Internal Label | Storage (*at rest*) | Transit (*in transit*) | Keys and Key Usage Permissions | Additional Controls |
 |---|---|---|---|---|
-| `PUBLIC` | Bảo vệ nền tảng phù hợp; không suy ra được miễn mã hóa | Kết nối xác thực/bảo vệ theo chuẩn nền tảng áp dụng | Khóa nền tảng nếu có, quyền quản trị tối thiểu | Kiểm tra tính toàn vẹn và phạm vi được công bố |
-| `INTERNAL` | Mã hóa lưu trữ cho môi trường production theo baseline | Bảo vệ khi truyền giữa các thành phần | Quản lý khóa và quyền theo dịch vụ | Kiểm soát export, log và retention |
-| `CONFIDENTIAL` | Baseline + đánh giá vùng lưu, key scope và bản sao | Mã hóa truyền tới các hệ thống và bên nhận được phép | Phân tách quyền giải mã, theo dõi sử dụng khóa | Phân quyền chi tiết, giảm field, kiểm thử khôi phục |
-| `RESTRICTED` | Baseline + xem xét mã hóa cấp ứng dụng/field, phân tách khóa và vùng lưu theo threat model | Bảo vệ đường truyền và xác thực đầu cuối, review boundary ngoài tổ chức | Khóa được quản lý chặt, least privilege, kiểm soát thay đổi, giám sát/khôi phục | Giới hạn nơi có bản rõ, hạn chế export, masking, retention ngắn theo mục đích khi phù hợp |
+| `PUBLIC` | Appropriate baseline protection; do not infer encryption exemption | Authenticated/protected connection per applicable platform standard | Platform keys if applicable, minimal admin rights | Verify integrity and published scope |
+| `INTERNAL` | Production storage encryption per baseline | Protected transit between components | Service-scoped key management and permissions | Control exports, logs, and retention |
+| `CONFIDENTIAL` | Baseline + evaluate storage region, key scope, and copies | Encrypted transit to authorized systems and recipients | Segregated decryption rights, key-use monitoring | Granular authorization, field reduction, restore testing |
+| `RESTRICTED` | Baseline + evaluate application/field-level encryption, key separation, and storage boundaries per threat model | Protected transit and end-to-end authentication, review external boundaries | Strictly managed keys, least privilege, change control, monitoring/recovery | Limit plaintext locations, restrict exports, masking, purpose-aligned short retention when appropriate |
 
-Không khẳng định rằng `RESTRICTED` **luôn** bắt buộc mã hóa từng cột trong mọi database. Mã hóa cấp trường có chi phí phức tạp, rủi ro vận hành và có thể không cần nếu threat model đã được xử lý thỏa đáng bằng các tầng bảo vệ khác. Ngược lại, một trường `CONFIDENTIAL` có thể cần cấp ứng dụng/field nếu tình huống yêu cầu.
+Do not claim that `RESTRICTED` **always** mandates per-column encryption in every database. Field-level encryption carries complexity and operational risk and may be unnecessary if the threat model is adequately addressed by other layers. Conversely, a `CONFIDENTIAL` field may require application/field encryption when circumstances warrant it.
 
-### 3.1. Chính sách nên mô tả yêu cầu, không chỉ tên thuật toán
+### 3.1. Policies Should Describe Requirements, Not Just Algorithm Names
 
-Thay vì viết “`RESTRICTED = AES`”, một policy có khả năng triển khai nên nêu:
+Instead of writing "`RESTRICTED = AES`", an actionable policy should specify:
 
-1. Đối tượng được áp dụng: field, dataset, object, event, file hay toàn bộ hệ thống.
-2. Mục đích và dữ liệu cần bảo vệ: bí mật, tính toàn vẹn, chống giả mạo, xác thực kênh.
-3. Những điểm phải mã hóa: lưu, truyền, sao chép và xuất.
-4. Cơ chế hoặc hồ sơ mật mã được tổ chức phê duyệt, cùng tiêu chí cập nhật khi thuật toán yếu đi.
-5. Hệ quản lý khóa, phân cấp key scope, vai trò được dùng khóa và cách cấp quyền.
-6. Trường hợp ứng dụng được giải mã, dữ liệu bản rõ đi đâu, tồn tại bao lâu?
-7. Yêu cầu sao lưu, phục hồi khóa, rotation, thu hồi và xử lý sự cố.
-8. Bằng chứng, owner, trạng thái và ngoại lệ có thời hạn.
+1. Target scope: field, dataset, object, event, file, or entire system.
+2. Purpose and security properties required: confidentiality, integrity, anti-tampering, channel authentication.
+3. Where encryption must apply: storage, transit, copying, and export.
+4. Organization-approved cryptographic mechanisms or profiles, plus criteria for updating when algorithms weaken.
+5. Key management system, key scope hierarchy, roles permitted to use keys, and grant procedures.
+6. Where applications may decrypt, where plaintext goes, and how long it persists.
+7. Key backup, recovery, rotation, revocation, and incident handling requirements.
+8. Evidence, owner, status, and time-bounded exceptions.
 
-Không xây dựng mật mã tự chế. Chọn thư viện, dịch vụ và cấu hình đã được phê duyệt; các chi tiết kỹ thuật phải theo tiêu chuẩn và tài liệu được kiểm chứng của nền tảng đang sử dụng.
+Never invent custom cryptography. Choose approved libraries, services, and configurations; technical specifics must follow verified standards and documentation for the platform in use.
 
-### 3.2. Những ràng buộc không nên hạ theo nhãn
+### 3.2. Constraints That Should Not Be Lowered by Label
 
-Một số baseline cần áp dụng **không phụ thuộc nhãn**, như bảo vệ giao tiếp quản trị, xác thực service, giới hạn bí mật trong log, quyền tối thiểu cho hệ quản lý khóa và xử lý cập nhật lỗ hổng. Không dùng việc “dữ liệu công khai” để cho phép gửi credential, session token hoặc metadata nội bộ trên kết nối không được bảo vệ.
+Certain baselines must apply **regardless of label**, such as protecting management interfaces, authenticating services, excluding secrets from logs, least privilege on KMS, and patching vulnerabilities. Never use "public data" as an excuse to send credentials, session tokens, or internal metadata over unprotected connections.
 
-## 4. Ba trạng thái dữ liệu: at rest, in transit, in use
+## 4. Three Data States: At Rest, In Transit, In Use
 
-| Trạng thái | Ví dụ | Cách bảo vệ thường gặp | Giới hạn |
+| State | Examples | Common Protections | Limitations |
 |---|---|---|---|
-| **At rest** | Hàng trong database, object, file, backup, snapshot | TDE/disk encryption, object storage encryption, application/field encryption | Người/app có quyền vẫn có thể đọc hoặc giải mã dữ liệu |
-| **In transit** | API, message broker, replication, trao đổi với đối tác | TLS theo cấu hình phù hợp, xác thực peer, mTLS khi phù hợp, bảo vệ message | Sau khi TLS kết thúc, dữ liệu có thể ở bản rõ tại proxy hoặc service nhận |
-| **In use** | Dữ liệu trong memory của service, worker xử lý đơn, query result | Giảm bản rõ, phân quyền theo nhu cầu, bảo vệ runtime, xử lý an toàn buffer | Phần lớn ứng dụng cần giải mã để xử lý; mã hóa at rest/TLS không bảo vệ tất cả memory |
+| **At rest** | Database rows, objects, files, backups, snapshots | TDE/disk encryption, object storage encryption, application/field encryption | Authorized users/apps can still read or decrypt data |
+| **In transit** | APIs, message brokers, replication, partner exchanges | Properly configured TLS, peer authentication, mTLS where appropriate, message protection | After TLS terminates, data may be plaintext at proxies or receiving services |
+| **In use** | Data in service memory, order workers, query results | Minimize plaintext, need-based authorization, runtime hardening, safe buffer handling | Most applications must decrypt to process; at-rest/TLS encryption does not protect all memory |
 
-Một yêu cầu có thể đi từ browser qua gateway, API, database, queue và đối tác. Mỗi **điểm TLS termination**, serialization, cache, log, background job hoặc export là nơi cần xác định trạng thái dữ liệu và mức bảo vệ.
+A request may travel from a browser through a gateway, API, database, queue, and partner. Every **TLS termination point**, serialization, cache, log, background job, or export is a place where data state and protection level must be identified.
 
-### 4.1. Vì sao mã hóa at rest chưa đủ?
+### 4.1. Why At-Rest Encryption Is Not Enough
 
-Database có mã hóa ổ đĩa không ngăn truy vấn SELECT hợp lệ của một tài khoản ứng dụng. Nếu tài khoản này được lạm dụng hoặc một endpoint trả quá nhiều field, dữ liệu có thể đi ra dưới dạng bản rõ.
+Disk encryption on a database does not stop a valid `SELECT` query from an application account. If that account is abused or an endpoint returns excessive fields, data can leave in plaintext.
 
-Mã hóa cấp ứng dụng hoặc cấp trường có thể giúp cách ly khỏi một số vai trò hạ tầng, nhưng dịch vụ được cấp quyền giải mã vẫn phải bị giới hạn mục đích, bản ghi và trường. Không nên nói “database encrypted” là toàn bộ yêu cầu bảo vệ đã hoàn tất.
+Application- or field-level encryption can help isolate data from certain infrastructure roles, but services permitted to decrypt must still be constrained by purpose, record, and field. Never claim "database encrypted" means all protection requirements are complete.
 
-### 4.2. Vì sao TLS chưa đủ?
+### 4.2. Why TLS Is Not Enough
 
-TLS bảo vệ kênh giữa hai endpoint đã thiết lập kết nối phù hợp. Khi dữ liệu đến service nhận, nó có thể được ghi vào log, file tạm, queue hoặc gửi tiếp tới bên thứ ba. Cần biết **từng hop**, đặc biệt tại gateway, service mesh, proxy, load balancer và collector.
+TLS protects the channel between two properly connected endpoints. Once data reaches the receiving service, it may be written to logs, temporary files, queues, or forwarded to third parties. **Every hop** must be traced, especially at gateways, service meshes, proxies, load balancers, and collectors.
 
-Với dữ liệu nhạy cảm, hợp đồng tích hợp nên xác định rõ **bên nhận được phép**, endpoint nào có bản rõ, việc chuyển tiếp và lưu giữ. Mã hóa đường truyền không tự tạo điều kiện xử lý hợp lệ.
+For sensitive data, integration contracts should specify **authorized recipients**, which endpoints handle plaintext, forwarding rules, and storage rules. Transport encryption does not itself establish valid processing conditions.
 
-### 4.3. Dữ liệu “in use” không phải lúc nào cũng mã hóa được
+### 4.3. Data "In Use" Cannot Always Remain Encrypted
 
-Một thuật toán phân tích hoặc dịch vụ giao hàng có thể cần bản rõ để tính toán hoặc hiển thị đúng chức năng. Những công nghệ xử lý dữ liệu được bảo vệ khi tính toán có đặc tính và giới hạn riêng; không nên giả định mọi workload có thể dùng chúng ngay.
+An analytics algorithm or delivery service may need plaintext to compute or render functionality properly. Technologies for protecting data during computation carry distinct properties and constraints; do not assume every workload can adopt them immediately.
 
-Trong thiết kế thông thường, giảm rủi ro bằng cách **giảm phạm vi giải mã**: chỉ service cần thiết, chỉ field và bản ghi cần thiết, tại thời điểm cần thiết, không log bản rõ và không tạo cache/bản xuất ngoài mục đích.
+In typical architectures, reduce risk by **narrowing decryption scope**: only required services, only required fields and records, only when needed, without logging plaintext or creating out-of-purpose caches or exports.
 
-## 5. Lựa chọn tầng mã hóa theo nhãn và threat model
+## 5. Choosing Encryption Layers by Label and Threat Model
 
-### 5.1. Mã hóa ổ đĩa, volume và database
+### 5.1. Disk, Volume, and Database Encryption
 
-**Volume/disk encryption** giúp bảo vệ dữ liệu lưu trên phương tiện lưu trữ khi không có khả năng truy cập khóa phù hợp. **Transparent Data Encryption (TDE)** bảo vệ các tệp dữ liệu của database ở tầng mà nhà cung cấp hỗ trợ.
+**Volume/disk encryption** protects data on storage media when access to the corresponding keys is unavailable. **Transparent Data Encryption (TDE)** protects database files at the layer supported by the vendor.
 
-Ưu điểm là áp dụng rộng mà ứng dụng ít thay đổi. Giới hạn là database hoặc process đã có quyền vẫn có thể cung cấp dữ liệu bản rõ qua câu truy vấn hợp lệ; đôi khi backup, dump, replication hoặc logs cần cấu hình riêng.
+The advantage is broad coverage with minimal application changes. The limitation is that an authorized database or process can still serve plaintext via valid queries; additionally, backups, dumps, replication, or logs may require separate configuration.
 
-### 5.2. Mã hóa object và file
+### 5.2. Object and File Encryption
 
-Đối với object storage, có thể dùng cơ chế **server-side encryption** hoặc **client-side encryption** theo threat model. Chính sách gắn với nhãn cần xác định bucket, object metadata, vùng lưu, khóa sử dụng, quyền tải/giải mã và retention của bản sao.
+For object storage, **server-side encryption** or **client-side encryption** can be chosen based on the threat model. Label-linked policy should define buckets, object metadata, storage regions, keys used, download/decryption rights, and copy retention.
 
-Không mặc định rằng một object được mã hóa ở bucket nguồn sẽ **giữ nguyên cách mã hóa, quyền dùng khóa và nhãn** khi copy sang bucket khác, export, gửi email hoặc tải về thiết bị. Phải kiểm chứng trong đường thực tế.
+Do not assume an object encrypted in a source bucket will **preserve its encryption settings, key permissions, and labels** when copied to another bucket, exported, emailed, or downloaded to a device. Verify along actual paths.
 
-### 5.3. Mã hóa cấp ứng dụng hoặc cấp trường
+### 5.3. Application-Level or Field-Level Encryption
 
-Mã hóa trường trước khi ghi database có thể giảm khả năng người chỉ đọc raw storage thấy bản rõ; đồng thời có thể tăng khả năng phân tách quyền giữa các ứng dụng. Tuy nhiên, nó ảnh hưởng đến:
+Encrypting fields before writing to a database reduces the chance that someone reading raw storage sees plaintext, and can strengthen permission separation across applications. However, it affects:
 
-- Query, tìm kiếm, sắp xếp, index và đối soát.
-- Cơ chế xác thực dữ liệu và khả năng phát hiện sửa đổi.
-- Migration, schema change và serialization.
-- Khả năng rotate/re-encrypt dữ liệu lịch sử.
-- Backup, khôi phục, tính sẵn sàng của key service.
-- Cách giới hạn giải mã trong logging, analytics và export.
+- Querying, searching, sorting, indexing, and reconciliation.
+- Data validation mechanisms and tamper detection.
+- Migrations, schema changes, and serialization.
+- Rotating/re-encrypting historical data.
+- Backups, recovery, and key service availability.
+- Limiting decryption in logging, analytics, and exports.
 
-Không tự phát minh chế độ mã hóa để “vẫn query được”. Các phương án như mã hóa tất định hoặc chỉ số tra cứu riêng có thể làm rò mối quan hệ bằng nhau, tần suất hoặc metadata; cần đánh giá và phê duyệt theo threat model.
+Do not invent custom encryption modes just to "keep data queryable." Approaches like deterministic encryption or separate lookup indexes can leak equality relationships, frequencies, or metadata; they require threat-model assessment and approval.
 
-### 5.4. Mã hóa message hoặc payload
+### 5.4. Message or Payload Encryption
 
-Một hàng đợi có thể bảo vệ dữ liệu khi lưu và truyền, nhưng consumer có quyền đọc queue có thể nhận bản rõ sau giải mã của broker. Nếu cần bảo vệ giữa các miền tin cậy, có thể cân nhắc mã hóa payload tại producer cho consumer được phê duyệt, nhưng sẽ làm tăng phức tạp khóa, retry, DLQ và quan sát lỗi.
+A queue may protect data at rest and in transit, yet consumers authorized to read the queue receive plaintext after broker decryption. Where protection across trust domains is needed, producer-side payload encryption for approved consumers can be considered, though it increases complexity around keys, retries, DLQs, and error observability.
 
-Cần kiểm tra: **ai cần bản rõ**, header metadata nào phải ở dạng có thể đọc để route, bí mật nào không nên nằm trong header và cách xác thực nguồn message. Không coi việc “queue đã bật encryption” là đủ nếu nhiều consumer hoặc hệ thống replay có quyền rộng.
+Check: **who needs plaintext**, which metadata headers must remain readable for routing, which secrets must never be placed in headers, and how message origin is authenticated. Do not treat "queue encryption enabled" as sufficient if many consumers or replay systems hold broad permissions.
 
-## 6. Envelope encryption và phân tách trách nhiệm khóa
+## 6. Envelope Encryption and Separation of Key Responsibilities
 
-**Envelope encryption** là mô hình phổ biến trong đó dữ liệu được mã hóa bằng **Data Encryption Key (DEK)**; DEK được bảo vệ bằng một khóa khác, thường gọi **Key Encryption Key (KEK)**, do hệ quản lý khóa hoặc HSM quản lý theo dịch vụ và chính sách.
+**Envelope encryption** is a common pattern in which data is encrypted with a **Data Encryption Key (DEK)**, and the DEK is protected by another key—typically a **Key Encryption Key (KEK)**—managed by a KMS or HSM according to service and policy.
 
 ```mermaid
 flowchart LR
-    O[Data Owner phê duyệt nhãn] --> R[(Classification Registry)]
+    O[Data Owner approves label] --> R[(Classification Registry)]
     R --> P[Policy Decision]
     A[Authorized Producer] --> P
     P -->|Policy, key scope| K[Key Management Service]
-    K -->|Key operation/DEK theo cơ chế được duyệt| A
+    K -->|Key operation/DEK via approved mechanism| A
     A -->|Encrypt with approved library| C[(Ciphertext + encrypted DEK + metadata)]
     B[Authorized Consumer] --> P
     P -->|Access decision| K
     C --> B
     K -->|Unwrap/decrypt permission| B
-    B -->|Chỉ bản rõ cần dùng| U[Business Operation]
+    B -->|Needed plaintext only| U[Business Operation]
 ```
 
-Sơ đồ mang tính khái niệm: không biểu diễn chi tiết nghi thức, số lần gọi, vùng memory hoặc cách một nhà cung cấp cụ thể xử lý DEK. Một implementation nên dùng thư viện hoặc SDK có **xác thực mã hóa (authenticated encryption)** phù hợp và cơ chế envelope được nhà cung cấp hỗ trợ, thay vì tự kết hợp các primitive không được kiểm thử.
+This diagram is conceptual: it does not depict protocol details, call counts, memory regions, or how a specific provider handles DEKs. Implementations should use libraries or SDKs offering proper **authenticated encryption** and provider-supported envelope mechanisms, rather than assembling untested primitives manually.
 
-### 6.1. DEK, KEK và key reference
+### 6.1. DEK, KEK, and Key Reference
 
-- **DEK:** khóa dùng để mã hóa một đối tượng, một nhóm đối tượng hoặc một phạm vi dữ liệu theo thiết kế.
-- **KEK:** khóa giúp bảo vệ/bao bọc DEK; thường được quản lý ở KMS/HSM với policy và audit riêng.
-- **Key ID/reference:** tham chiếu tới khóa dùng, thường được giữ trong metadata để hỗ trợ giải mã đúng phiên bản.
-- **Encryption context/AAD:** thông tin xác thực đi kèm ciphertext khi cơ chế hỗ trợ; có thể ràng buộc một số thuộc tính như tenant, asset ID hoặc mục đích/phiên bản đã được xác minh.
+- **DEK:** key used to encrypt an object, group of objects, or data scope by design.
+- **KEK:** key protecting/wrapping DEKs; typically managed in a KMS/HSM with separate policies and audits.
+- **Key ID/reference:** reference to the key used, often stored in metadata to decrypt with the correct version.
+- **Encryption context/AAD:** authenticated data bound to ciphertext when supported; can bind verified attributes such as tenant, asset ID, or purpose/version.
 
-Không đưa **DEK bản rõ, KEK bản rõ, secret, token giải mã** vào metadata, log hoặc file bên ngoài. Key ID và encryption context cũng có thể tiết lộ cấu trúc tổ chức nếu phơi công khai, nên cần phân quyền phù hợp.
+Never store **plaintext DEKs, plaintext KEKs, secrets, or decryption tokens** in metadata, logs, or external files. Key IDs and encryption context can also reveal organizational structure if exposed publicly, so restrict access appropriately.
 
-### 6.2. Nhãn nên ảnh hưởng key scope như thế nào?
+### 6.2. How Should Labels Affect Key Scope?
 
-Chính sách có thể quy định:
+Policy may specify:
 
-- Dữ liệu cấp thấp dùng khóa nền tảng theo phạm vi dịch vụ/vùng lưu khi phù hợp.
-- Dữ liệu `CONFIDENTIAL` cần tách key scope theo hệ thống hoặc miền nghiệp vụ.
-- Dữ liệu `RESTRICTED` có thể cần tách theo tenant, loại tài sản, nhóm đối tác hoặc mục đích, tùy threat model và khả năng quản lý.
-- Một service chỉ được dùng khóa cần thiết; quyền sử dụng khóa của hệ thống không mặc nhiên kéo theo quyền đọc mọi record.
-- Hoạt động khôi phục phải có lối truy cập khóa được quản lý, không tạo một tài khoản “all decrypt” không kiểm soát.
+- Lower-tier data uses platform keys scoped to a service or storage boundary where appropriate.
+- `CONFIDENTIAL` data requires key-scope separation by system or business domain.
+- `RESTRICTED` data may require separation by tenant, asset type, partner group, or purpose, depending on threat model and operational manageability.
+- A service may only use required keys; system key access does not imply permission to read every record.
+- Recovery workflows must have governed key access, rather than creating an uncontrolled "decrypt all" account.
 
-**Không có quy tắc “mỗi record phải có một KMS key riêng” áp dụng cho mọi môi trường.** Quá nhiều khóa có thể tăng chi phí, thời gian xử lý, gánh nặng phục hồi và xác suất cấu hình sai. Chọn phạm vi khóa theo yêu cầu cách ly và khả năng vận hành.
+**There is no universal rule that "every record must have its own KMS key" across all environments.** Excessive keys increase cost, latency, recovery burden, and misconfiguration probability. Choose key scope based on isolation needs and operational capability.
 
-### 6.3. Gắn nhãn vào metadata xác thực
+### 6.3. Binding Labels into Authenticated Metadata
 
-Có thể ghi metadata như:
+Metadata can be recorded as:
 
 ```yaml
 asset_id: orders.shipping_details
@@ -215,78 +215,78 @@ ciphertext_format_version: 2
 label_verification_state: verified
 ```
 
-Ví dụ chỉ mô tả **định danh và tham chiếu**. Phải có cách bảo vệ tính xác thực hoặc kiểm tra nguồn metadata, bởi nếu một client sửa nhãn từ `RESTRICTED` thành `PUBLIC` rồi gửi lại, hệ thống không được bỏ qua bảo vệ.
+This example only illustrates **identifiers and references**. You must protect authenticity or verify the metadata source, because if a client alters the label from `RESTRICTED` to `PUBLIC` and resubmits it, the system must not bypass protection.
 
-Nếu sử dụng dữ liệu nhãn/asset ID làm **associated data**, bảo đảm dữ liệu cần cho giải mã có thể tái tạo và được version, không thay đổi tùy tiện khi rename asset. Thay đổi nhãn hoặc policy cần quy trình migration, không phải sửa metadata rồi khiến ciphertext không thể giải mã.
+If labels/asset IDs are used as **associated data**, ensure values needed for decryption are reproducible and versioned rather than changing arbitrarily when assets are renamed. Label or policy changes require migration workflows—not overwriting metadata and rendering ciphertext undecryptable.
 
-### 6.4. Rotation không đồng nghĩa re-encryption toàn bộ
+### 6.4. Rotation Is Not Equivalent to Full Re-Encryption
 
-Cần phân biệt:
+Distinguish between:
 
-- **Đổi phiên bản KEK/rotate wrapping key:** tùy cơ chế, có thể thay cách bao bọc DEK mà không phải giải mã/mã hóa lại toàn bộ nội dung.
-- **Đổi DEK/re-encrypt dữ liệu:** có thể cần đọc, giải mã bằng khóa cũ, mã hóa lại theo khóa mới và cập nhật metadata.
-- **Thu hồi/khóa quyền sử dụng key:** ngăn những thao tác mới nhưng không tự thu hồi bản rõ hoặc khóa đã được cache/export trước đó.
-- **Xử lý khi nghi ngờ key bị lộ:** đánh giá phạm vi ciphertext, bên có quyền, khả năng truy cập, bản sao và các bước khắc phục thích hợp.
+- **KEK version change/wrapping key rotation:** depending on the mechanism, may re-wrap DEKs without decrypting/re-encrypting all data content.
+- **DEK change/data re-encryption:** may require reading, decrypting with the old key, re-encrypting under the new key, and updating metadata.
+- **Revoking/disabling key usage permissions:** prevents new operations but does not revoke plaintext or keys previously cached or exported.
+- **Suspected key compromise handling:** assess ciphertext scope, authorized principals, access feasibility, copies, and appropriate remediation steps.
 
-Không tuyên bố “rotation đã bảo vệ tất cả dữ liệu cũ” nếu chưa kiểm tra cơ chế cụ thể và vòng đời key version.
+Do not claim "rotation has protected all historical data" without verifying the exact mechanism and key version lifecycle.
 
-## 7. Enforcement: nhãn trở thành quyết định mã hóa như thế nào?
+## 7. Enforcement: How Do Labels Become Encryption Decisions?
 
-Một mô hình thực thi cần phân biệt **nguồn nhãn**, **policy decision** và **policy enforcement**.
+An enforcement model must distinguish **label source**, **policy decision**, and **policy enforcement**.
 
 ```mermaid
 flowchart TD
-    D[Asset / Field / Object] --> M[Lookup nhãn đáng tin]
-    M --> V{Label hợp lệ và còn hiệu lực?}
-    V -->|Không| R[Fallback thận trọng, cần review]
-    V -->|Có| P[Resolve encryption policy]
+    D[Asset / Field / Object] --> M[Lookup trusted label]
+    M --> V{Label valid and current?}
+    V -->|No| R[Conservative fallback, review required]
+    V -->|Yes| P[Resolve encryption policy]
     P --> C{Operation / context}
-    C -->|Write| W[Chọn profile mã hóa trước khi lưu]
-    C -->|Read| Q[Xác thực quyền, mục đích và giải mã nếu được phép]
-    C -->|Export| E[Giảm field, bảo vệ bản xuất và bên nhận]
-    C -->|Transform| T[Đánh giá lại tập dẫn xuất và propagation]
-    W --> A[(Audit metadata an toàn)]
+    C -->|Write| W[Select encryption profile before storing]
+    C -->|Read| Q[Verify permissions, purpose, decrypt if allowed]
+    C -->|Export| E[Reduce fields, protect output and recipient]
+    C -->|Transform| T[Re-evaluate derived set and propagation]
+    W --> A[(Safe metadata audit)]
     Q --> A
     E --> A
     T --> A
 ```
 
-### 7.1. Nguồn nhãn phải đáng tin
+### 7.1. Label Sources Must Be Trusted
 
-Không cho request tự khai `classification=PUBLIC` để vượt mã hóa. Nguồn tin cậy có thể là classification registry, metadata asset đã được phê duyệt hoặc thuộc tính được xác thực từ producer. Khi chuyển đổi, cần kiểm tra provenance và version.
+Do not let a request declare `classification=PUBLIC` to bypass encryption. Trusted sources can be a classification registry, approved asset metadata, or verified producer attributes. During conversions, verify provenance and version.
 
-Nếu một hệ thống đọc nhãn từ tag của object storage, phải kiểm tra ai được phép **sửa tag**. Nếu người có quyền upload cũng có quyền gỡ nhãn để truy xuất bằng policy thấp hơn, việc gắn label không còn là ranh giới tin cậy.
+If a system reads labels from object storage tags, check who has permission to **modify tags**. If a principal allowed to upload can also strip labels to retrieve data under a lower policy, tagging is no longer a trust boundary.
 
-### 7.2. Tham số quyết định không chỉ là nhãn
+### 7.2. Decision Parameters Go Beyond the Label
 
-Một quyết định hoàn chỉnh có thể xét:
+A complete decision may evaluate:
 
-| Tham số | Câu hỏi |
+| Parameter | Question |
 |---|---|
-| `classification` | Dữ liệu cần mức bảo vệ nào? |
-| `data_category` | Có thông tin cá nhân, tài chính, secret hoặc loại đặc thù không? |
-| `asset_id`, `field_id` | Đúng đối tượng nào, nằm ở đâu? |
-| `environment` | Production, staging, backup hay archive? |
-| `operation` | Ghi, đọc, export, replicate, backup, restore hay delete? |
-| `purpose_id` | Dữ liệu được xử lý vì mục đích nào? |
-| `identity/role` | Service hoặc người thực hiện là ai, có quyền trong phạm vi không? |
-| `destination/recipient` | Có chuyển dữ liệu sang vùng/đối tác khác không? |
-| `policy_version` | Quy tắc nào đang có hiệu lực, có cần migration không? |
-| `exception_state` | Có ngoại lệ hợp lệ, còn hiệu lực và có biện pháp bù không? |
+| `classification` | What protection level does the data require? |
+| `data_category` | Does it contain personal data, financial data, secrets, or special categories? |
+| `asset_id`, `field_id` | Which exact object and where is it located? |
+| `environment` | Production, staging, backup, or archive? |
+| `operation` | Write, read, export, replicate, backup, restore, or delete? |
+| `purpose_id` | For which purpose is the data processed? |
+| `identity/role` | Which service or user acts, and are they authorized in scope? |
+| `destination/recipient` | Is data moving to another region or partner? |
+| `policy_version` | Which rules are active, and is migration needed? |
+| `exception_state` | Is there a valid, active exception with compensating controls? |
 
-Nhãn có thể dẫn tới **mức kiểm soát tối thiểu**, trong khi điều kiện rủi ro hoặc pháp lý cụ thể đòi hỏi bổ sung. Chính sách không được mặc định rằng dữ liệu cùng nhãn luôn được chia sẻ hoặc giải mã như nhau.
+Labels may establish a **minimum baseline of controls**, while specific risk or legal conditions require more. Policies must not assume data with the same label can always be shared or decrypted identically.
 
-### 7.3. Chính sách đối với nhãn thiếu và xung đột
+### 7.3. Policy for Missing and Conflicting Labels
 
-Các trường hợp cần xử lý: `UNLABELED`, `STALE`, nhãn khác nhau giữa registry và file, dataset mới do join, header event bị mất, hoặc object copy không giữ tag.
+Cases to handle: `UNLABELED`, `STALE`, label mismatch between registry and file, newly joined datasets, missing event headers, or object copies that dropped tags.
 
-Với thao tác có khả năng phơi lộ, có thể áp **default bảo vệ thận trọng**, ngăn export ngoài phạm vi hoặc đưa vào quy trình review; nhưng chính sách fallback cần được thiết kế để tránh làm gián đoạn không cần thiết các hoạt động thiết yếu. Mọi ngoại lệ phải có owner, phạm vi và thời hạn.
+For operations that could expose data, apply a **conservative default protection**, block out-of-scope export, or route to review; however, fallback policies must be designed to avoid unnecessarily disrupting essential operations. Every exception must have an owner, scope, and expiration.
 
-**Tuyệt đối không định nghĩa “nếu lookup label lỗi thì coi là PUBLIC và giải mã không hạn chế”.**
+**Never define "if label lookup fails, treat as PUBLIC and decrypt unrestricted."**
 
-## 8. Chính sách mẫu: mapping nhãn sang encryption profile
+## 8. Sample Policy: Mapping Labels to Encryption Profiles
 
-Ví dụ dưới đây là **metadata chính sách giả định**, không phải cấu hình trực tiếp của một nhà cung cấp hay tiêu chuẩn pháp lý. Nó chỉ thể hiện nguyên tắc ánh xạ.
+The example below is **hypothetical policy metadata**, not a ready-to-use configuration for a specific provider or legal standard. It illustrates mapping principles only.
 
 ```yaml
 policy_id: encryption-by-classification
@@ -342,9 +342,9 @@ review_triggers:
   - cryptography_profile_change
 ```
 
-Chính sách trên **không chứa thuật toán/cấu hình an toàn đủ để triển khai ngay**. Tên `managed_encryption` hay `approved_secure_channel` phải được ánh xạ sang nền tảng và profile mật mã đã được kiểm chứng bởi nhóm phụ trách. `status: example_only` nhấn mạnh đây không phải policy đang có hiệu lực.
+This policy **does not contain sufficient algorithm/configuration details for immediate deployment**. Names like `managed_encryption` or `approved_secure_channel` must map to verified platforms and cryptographic profiles maintained by the responsible team. `status: example_only` emphasizes this is not an active policy.
 
-### 8.1. Pseudocode điều phối chính sách
+### 8.1. Policy Orchestration Pseudocode
 
 ```text
 onPersist(asset, data, actor, context):
@@ -366,94 +366,94 @@ onExport(asset, actor, purpose, destination):
     audit.writeMetadataOnly(asset.id, destination.id, outcome)
 ```
 
-Đoạn trên là **pseudocode về thứ tự kiểm soát**, không phải triển khai mật mã hoặc API thực tế. Ở hệ thống có giao dịch hoặc truy cập bất đồng bộ, phải xử lý race, policy version, timeout, xác thực service, error handling và cơ chế audit sao cho không vô tình phát tán bản rõ.
+This snippet is **pseudocode showing control ordering**, not real cryptographic or API implementation. Systems with transactions or asynchronous access must handle races, policy versions, timeouts, service authentication, error handling, and auditing so plaintext is never inadvertently leaked.
 
-**Lưu ý:** `approvedEncryptionService.encrypt` phải dùng cơ chế được chứng nhận/phê duyệt trong ngữ cảnh, không đồng nghĩa gọi một hàm tự xây bất kỳ có tên “encrypt”.
+**Note:** `approvedEncryptionService.encrypt` must use a mechanism certified/approved for the context—it does not mean calling any ad-hoc custom function named "encrypt".
 
-## 9. Phân quyền giải mã: key access không phải data access
+## 9. Decryption Permissions: Key Access Is Not Data Access
 
-Một nguyên tắc quan trọng là **quyền đọc ciphertext, quyền gọi decrypt và quyền đọc dữ liệu nghiệp vụ là những quyền khác nhau**.
+A crucial principle is that **permission to read ciphertext, permission to call decrypt, and permission to read business data are distinct permissions**.
 
-### 9.1. Một luồng giải mã hợp lệ cần nhiều điều kiện
+### 9.1. A Valid Decryption Flow Requires Multiple Conditions
 
-Giả sử Shipping Service cần đọc điện thoại và địa chỉ người nhận của **một đơn đang giao**. Một thiết kế có thể đòi hỏi:
+Suppose the Shipping Service needs to read the recipient's phone and address for **an order currently in delivery**. A design may require:
 
-1. Service đã được xác thực đúng danh tính workload.
-2. Operation phục vụ mục đích giao hàng đã được phê duyệt.
-3. Service có quyền đọc **đơn cụ thể**, không phải mọi dữ liệu trong bảng.
-4. Service được sử dụng key scope phù hợp.
-5. Chỉ những trường cần được giải mã và đưa vào response.
-6. Bản rõ không được ghi vào log/trace ngoài nhu cầu; event export theo policy riêng.
-7. Việc dùng khóa và truy cập được ghi nhận bằng **metadata tối thiểu**.
+1. The service's workload identity is properly authenticated.
+2. The operation serves an approved delivery purpose.
+3. The service is authorized to read **that specific order**, not the entire table.
+4. The service is authorized for the appropriate key scope.
+5. Only required fields are decrypted and included in the response.
+6. Plaintext is not written to logs/traces unnecessarily; event exports follow separate policy.
+7. Key usage and access are recorded using **minimal metadata**.
 
-Một chính sách KMS cấp `Decrypt` cho workload là **điều kiện cần nhưng không đủ** để cho phép ứng dụng đọc mọi hồ sơ. Ngược lại, chỉ phân quyền ở ứng dụng mà không bảo vệ khóa có thể khiến một tài khoản hạ tầng dùng khóa ngoài ý muốn.
+A KMS policy granting `Decrypt` to a workload is a **necessary but insufficient condition** for allowing the application to read every record. Conversely, enforcing authorization only in the application without protecting keys may allow an infrastructure account to invoke the key unexpectedly.
 
-### 9.2. Phân tách vai trò và trách nhiệm
+### 9.2. Separation of Roles and Responsibilities
 
-| Vai trò | Quyền nên cân nhắc | Không nên mặc định |
+| Role | Permissions to Consider | Should Not Receive by Default |
 |---|---|---|
-| Data Owner | Quyết định mục đích/nhãn, xem trạng thái kiểm soát | Có quyền lấy DEK hoặc đọc mọi bản rõ |
-| Security/Key Administrator | Quản lý policy, giám sát key lifecycle | Tự được đọc dữ liệu nghiệp vụ của mọi khách |
-| Application Service | Dùng khóa trong phạm vi workflow được phép | Dùng một key cho mọi tenant, mọi mục đích |
-| SRE/Infrastructure | Vận hành hạ tầng và phục hồi có phê duyệt | Tự giải mã dữ liệu khách chỉ vì quản trị storage |
-| Auditor/Governance | Xem bằng chứng policy/usage phù hợp | Được xem raw secret hoặc plaintext |
-| Export Worker | Bảo vệ bản xuất theo người nhận và field | Giải mã toàn bảng rồi ghi CSV ra thư mục chia sẻ |
-| Vendor/Partner | Nhận dữ liệu tối thiểu theo thỏa thuận | Dùng toàn bộ key nội bộ hoặc truy cập KMS của tổ chức mặc định |
+| Data Owner | Decide purpose/labels, view control status | Access to retrieve DEKs or read all plaintext |
+| Security/Key Administrator | Manage policies, monitor key lifecycle | Automatically read business data of all customers |
+| Application Service | Use keys within permitted workflow scope | Share one key across all tenants and all purposes |
+| SRE/Infrastructure | Operate infrastructure and approved recovery | Decrypt customer data simply due to storage admin rights |
+| Auditor/Governance | View appropriate policy/usage evidence | View raw secrets or plaintext |
+| Export Worker | Protect exports per recipient and field | Decrypt entire table and write CSV to shared folder |
+| Vendor/Partner | Receive minimal data per agreement | Use internal keys or access organization KMS by default |
 
-Quyền thực tế phụ thuộc kiến trúc và dịch vụ KMS được chọn. Mục tiêu là **least privilege, tách nhiệm vụ và khả năng kiểm tra**.
+Actual permissions depend on architecture and chosen KMS service. The goal is **least privilege, separation of duties, and auditability**.
 
-### 9.3. Không ghi bí mật khóa vào biến môi trường hoặc log một cách tùy tiện
+### 9.3. Do Not Casually Write Key Secrets to Environment Variables or Logs
 
-Các hệ thống thường cần cấu hình để truy cập dịch vụ KMS, nhưng **không nên nhúng key material bản rõ vào source control, image, ticket, log hoặc file cấu hình dễ sao chép**. Ưu tiên cơ chế danh tính workload và secrets management phù hợp. Cần rà soát cả debug dump, exception message, APM baggage và crash report.
+Systems often require configuration to reach a KMS, but **plaintext key material must not be embedded in source control, images, tickets, logs, or easily copied config files**. Prefer workload identity mechanisms and proper secrets management. Also review debug dumps, exception messages, APM baggage, and crash reports.
 
-## 10. Vòng đời khóa: tạo, sử dụng, xoay, thu hồi và phục hồi
+## 10. Key Lifecycle: Creation, Use, Rotation, Revocation, and Recovery
 
-Khóa mã hóa cũng có vòng đời riêng. Một policy theo nhãn không hoàn chỉnh nếu chỉ ghi “encrypt at rest” mà không giải thích **ai quản lý khóa, khóa còn hiệu lực bao lâu và nếu khóa bị mất thì dữ liệu sẽ ra sao**.
+Encryption keys have their own lifecycle. A label-based policy is incomplete if it merely states "encrypt at rest" without explaining **who manages keys, how long keys stay valid, and what happens to data if a key is lost**.
 
-### 10.1. Quy trình quản trị khóa
+### 10.1. Key Governance Workflow
 
-1. **Cấp phát:** chọn key scope, owner, mục đích và chính sách sử dụng; tạo bằng dịch vụ/phương pháp đã được phê duyệt.
-2. **Vận hành:** cấp quyền tối thiểu cho workload, kiểm tra thao tác encrypt/decrypt/unwrap và hạn chế công cụ quản trị.
-3. **Giám sát:** ghi nhận key use, thay đổi quyền, thao tác nhạy cảm và các sự kiện bất thường, không ghi bản rõ khóa.
-4. **Rotation/renewal:** xem lịch rotation, cách xử lý DEK cũ, key version và tính tương thích của dữ liệu lịch sử.
-5. **Thu hồi hoặc chặn quyền:** quy trình ứng cứu khi quyền hoặc khóa bị lộ, cân nhắc tác động đến dịch vụ.
-6. **Backup và recovery:** bảo đảm các bản dữ liệu cần khôi phục có **đường khôi phục khóa được phép**, không tạo một bản khóa bí mật không được kiểm soát.
-7. **Kết thúc vòng đời:** xóa/hủy khóa và ciphertext theo chính sách, kiểm tra các dữ liệu khác dùng chung khóa trước khi vô hiệu hóa.
+1. **Provisioning:** choose key scope, owner, purpose, and usage policy; create via approved service/method.
+2. **Operations:** grant least privilege to workloads, inspect encrypt/decrypt/unwrap calls, and restrict admin tooling.
+3. **Monitoring:** record key use, permission changes, sensitive operations, and anomalies without logging key plaintext.
+4. **Rotation/renewal:** review rotation schedules, handling of old DEKs, key versions, and compatibility with historical data.
+5. **Revocation or blocking:** incident response procedures when permissions or keys are compromised, weighing service impact.
+6. **Backup and recovery:** ensure recoverable data has an **authorized key recovery path**, without creating an uncontrolled secret key copy.
+7. **End of lifecycle:** destroy/delete keys and ciphertext per policy; check for other data sharing the key before disabling.
 
-### 10.2. Điều gì xảy ra khi KMS không sẵn sàng?
+### 10.2. What Happens When KMS Is Unavailable?
 
-Nếu một service cần KMS để giải mã đơn hàng trong production, sự cố KMS có thể ảnh hưởng availability. Phải cân bằng bảo mật với khả năng phục hồi:
+If a service depends on KMS to decrypt orders in production, a KMS outage can impact availability. Security must be balanced with resilience:
 
-- Xác định SLO, retry/backoff, timeout và cơ chế cache key theo khả năng dịch vụ/phân tích rủi ro.
-- Không tự động hạ yêu cầu mã hóa hoặc ghi plaintext xuống đĩa khi KMS lỗi.
-- Thiết kế chế độ lỗi rõ ràng: từ chối hoạt động nhạy cảm, chuyển luồng xử lý hoặc dùng cơ chế dự phòng đã được phê duyệt.
-- Kiểm thử khả năng khôi phục service, quyền và key sau incident.
-- Có runbook cho rotation, rollback an toàn, key compromise và phục hồi vùng lưu.
+- Define SLOs, retry/backoff, timeouts, and key caching mechanisms based on service capabilities and risk analysis.
+- Do not automatically downgrade encryption requirements or write plaintext to disk when KMS fails.
+- Design explicit failure modes: reject sensitive operations, reroute processing, or use pre-approved fallback mechanisms.
+- Test recovery of services, permissions, and keys after incidents.
+- Maintain runbooks for rotation, safe rollback, key compromise, and storage recovery.
 
-**Không nên mặc định “fail open”** trong kịch bản giải mã. Một hệ thống có thể cần duy trì một số tính năng không nhạy cảm, nhưng thao tác truy cập bản rõ phải tuân thủ policy và threat model.
+**Do not default to "fail open"** in decryption scenarios. A system may keep non-sensitive features operating, but plaintext access must adhere to policy and the threat model.
 
-### 10.3. Cryptographic erasure không phải đáp án mặc định
+### 10.3. Cryptographic Erasure Is Not the Default Answer
 
-**Cryptographic erasure** thường chỉ việc làm dữ liệu mã hóa không còn khả năng giải mã bằng cách hủy/thay trạng thái khả dụng của khóa phù hợp. Nó có thể hữu ích trong một số thiết kế, nhưng cần xác minh:
+**Cryptographic erasure** generally refers to rendering encrypted data undecryptable by destroying or revoking availability of the relevant key. It can be useful in certain architectures, provided you verify:
 
-- Mọi bản sao liên quan có thực sự ở dạng ciphertext dưới key scope cần hủy không?
-- Có plaintext trong cache, log, export, memory, snapshot hoặc bên nhận không?
-- Khóa có dùng chung cho dữ liệu khác vẫn cần giữ không?
-- Có bản backup key, key version, wrapped DEK hoặc bản khôi phục nào còn khả dụng không?
-- Có nghĩa vụ giữ hoặc yêu cầu phục hồi nào cản trở việc hủy khóa không?
+- Are all related copies actually ciphertext under the key scope to be destroyed?
+- Does plaintext exist in caches, logs, exports, memory, snapshots, or recipients?
+- Is the key shared with other data that still must be retained?
+- Are any key backups, key versions, wrapped DEKs, or recovery copies still usable?
+- Do retention obligations or recovery requirements prohibit destroying the key?
 
-**Không tuyên bố “đã xóa dữ liệu hoàn toàn” chỉ vì vô hiệu hóa một khóa** nếu chưa xác minh các nơi tồn tại bản rõ hoặc khóa khác. Cryptographic erasure không tự thay thế workflow xóa thông thường.
+**Never claim "data is completely deleted" solely because a key was disabled** without verifying where plaintext or other keys persist. Cryptographic erasure does not automatically replace standard deletion workflows.
 
-## 11. Nhãn và mã hóa qua data map: không bỏ sót bản sao
+## 11. Labels and Encryption Across the Data Map: Do Not Miss Copies
 
-Một hệ thống có thể mã hóa đúng database nguồn nhưng tạo bản sao ít được kiểm soát hơn trong export, log, cache, queue, analytic store hoặc môi trường test.
+A system might properly encrypt its primary database while creating less controlled copies in exports, logs, caches, queues, analytics stores, or test environments.
 
 ```mermaid
 flowchart TD
     I[Inventory + Classification] --> P[Encryption Policy]
     P --> D[(Database / Object Store)]
     D --> A[Business API / Worker]
-    A -->|Có bản rõ khi cần| B[Business Operation]
+    A -->|Plaintext only when needed| B[Business Operation]
     A --> Q[(Queue / Retry / DLQ)]
     A --> L[(Log / Trace)]
     D --> X[Export / BI / Analytics]
@@ -468,308 +468,308 @@ flowchart TD
     P -.-> T
 ```
 
-Các đường chấm chỉ **yêu cầu đánh giá bảo vệ**, không ngụ ý một key được dùng chung cho tất cả nơi. Mỗi nơi phải xác định data category, classification, trường/bản ghi thực nhận, key scope, người được giải mã, retention và người chịu trách nhiệm.
+Dotted lines indicate **protection evaluation requirements**, not that one key is shared across all locations. Each location must specify data category, classification, actual fields/records received, key scope, who may decrypt, retention, and owner.
 
-### 11.1. Log và trace
+### 11.1. Logs and Traces
 
-**Log không nên là kho plaintext dự phòng**. Trước khi giải mã hoặc xuất dữ liệu, cần kiểm tra các nơi log có thể ghi:
+**Logs must not become a backup plaintext store.** Before decrypting or outputting data, check where logs could capture:
 
-- Raw request/response hoặc exception chứa object khách hàng.
-- SQL parameter, URL query, header xác thực và token.
-- Tracing attribute, baggage hoặc body được SDK thu tự động.
-- Thông tin từ key service, lỗi decrypt, key material hoặc ciphertext nhạy cảm.
+- Raw requests/responses or exceptions containing customer objects.
+- SQL parameters, URL queries, auth headers, and tokens.
+- Tracing attributes, baggage, or bodies captured automatically by SDKs.
+- Information from key services, decrypt errors, key material, or sensitive ciphertext.
 
-Với log vận hành, có thể dùng request reference và mã lỗi thay cho thông tin liên hệ. Cần kiểm tra **happy path, error path, timeout, retry và exception handler**. Mã hóa log at rest không biện minh cho việc ghi dữ liệu thừa.
+For operational logs, use request references and error codes instead of contact details. Check **happy paths, error paths, timeouts, retries, and exception handlers**. Log encryption at rest does not justify logging excessive data.
 
-### 11.2. Cache và search index
+### 11.2. Caches and Search Indexes
 
-Cache có thể giữ bản rõ để tăng hiệu năng, làm suy yếu lợi ích của encryption at rest ở database. Search index có thể cần khả năng truy vấn trên các thuộc tính đã giải mã. Trước khi chọn giải pháp, hỏi:
+Caches may hold plaintext for performance, weakening the benefit of database at-rest encryption. Search indexes may require querying decrypted attributes. Before choosing a solution, ask:
 
-- Có cần giữ dữ liệu định danh trong cache/index hay chỉ reference?
-- Có thể che, tokenization hoặc giảm độ chi tiết không?
-- Cache có TTL, quyền, mã hóa phù hợp và cách invalidation khi sửa/xóa?
-- Search query có khiến người dùng chưa có quyền tìm được thông tin không?
-- Index/replica/backup có khóa và retention riêng không?
+- Must identifiers be cached/indexed, or are references enough?
+- Can values be masked, tokenized, or reduced in precision?
+- Does the cache have appropriate TTL, permissions, encryption, and invalidation on update/delete?
+- Could search queries allow unauthorized users to discover information?
+- Do index/replica/backup copies have separate keys and retention?
 
-Không nên mặc định rằng một field đã encrypted ở nguồn **sẽ encrypted trong mọi index và file tạm**.
+Do not assume a field encrypted at source **remains encrypted in every index and temporary file**.
 
-### 11.3. Message broker, retry và DLQ
+### 11.3. Message Brokers, Retries, and DLQs
 
-Payload có thể được mã hóa bởi cơ chế storage của broker và kênh truyền, nhưng vẫn cần xác định **consumer nào được đọc**, dữ liệu trong retry/DLQ tồn tại bao lâu và khi nào nó được giải mã để xử lý.
+Payloads may be encrypted by broker storage and transport, yet you still must define **which consumers can read**, how long messages stay in retry/DLQ, and when they are decrypted for processing.
 
-Nếu header chứa nhãn, ID tenant hay key reference, cần xác thực nguồn và chống sửa metadata. Nếu có biến đổi hoặc replay, phải kiểm tra label/policy version còn hiệu lực, tránh giải mã bởi consumer không được phép.
+If headers carry labels, tenant IDs, or key references, authenticate sources and prevent metadata tampering. On transformations or replays, check current label/policy versions to avoid decryption by unauthorized consumers.
 
-### 11.4. Export và bên thứ ba
+### 11.4. Exports and Third Parties
 
-Khi xuất dữ liệu `RESTRICTED` cho đối tác vận chuyển:
+When exporting `RESTRICTED` data to a shipping partner:
 
-1. Xác định purpose và bộ field được phép.
-2. Áp quyền theo đơn, người nhận và mục đích.
-3. Chỉ giải mã những trường cần thiết khi chuẩn bị payload.
-4. Chuyển qua kênh bảo vệ và xác thực người nhận.
-5. Xác định ai giữ key sau khi gửi file, nếu file được mã hóa cho bên nhận.
-6. Ghi owner, vòng đời, bên nhận và cơ chế xóa/theo dõi bản sao.
-7. Tránh lưu file plaintext tạm trong thư mục rộng quyền hoặc email nội bộ.
+1. Identify the purpose and approved field set.
+2. Enforce permissions by order, recipient, and purpose.
+3. Decrypt only needed fields when assembling the payload.
+4. Transfer over a protected channel with recipient authentication.
+5. Clarify who holds keys after delivery if the file is encrypted for the recipient.
+6. Record owner, lifecycle, recipient, and copy deletion/tracking mechanisms.
+7. Avoid storing temporary plaintext files in overly permissive folders or internal emails.
 
-Không chuyển **khóa KMS nội bộ** cho đối tác chỉ để đối tác giải mã một file. Thiết kế cơ chế bảo vệ dữ liệu trao đổi và quản lý quyền khóa riêng theo thỏa thuận và các công cụ phù hợp.
+Do not hand over **internal KMS keys** to a partner just so they can decrypt a file. Design data-exchange protection and separate key governance aligned with agreements and suitable tooling.
 
-### 11.5. Backup và restore
+### 11.5. Backup and Restore
 
-Backup được mã hóa nhưng không có quyền khôi phục khóa phù hợp có thể **không thể phục hồi dữ liệu**. Ngược lại, giữ một key dự phòng không được kiểm soát là rủi ro lớn.
+Encrypted backups without proper key recovery permissions may become **unrecoverable**. Conversely, keeping an uncontrolled spare key is a major risk.
 
-Yêu cầu đối với backup gồm: nơi lưu, nhãn, vùng khóa, người có quyền restore/decrypt, retention, version, thử nghiệm khôi phục và xử lý dữ liệu đã hết hạn/xóa hợp lệ sau khi phục hồi snapshot cũ.
+Backup requirements include: storage location, labels, key scope, who may restore/decrypt, retention, versioning, restore testing, and handling expired or legitimately deleted data after restoring an older snapshot.
 
-Một bản backup mã hóa có thể nằm ngoài tuyến nghiệp vụ bình thường, nhưng **không được bỏ qua khỏi inventory và data map**.
+An encrypted backup sits outside normal business flows, yet **must not be omitted from inventory and data maps**.
 
-### 11.6. Staging và dữ liệu kiểm thử
+### 11.6. Staging and Test Data
 
-Dữ liệu production được mã hóa ở database không có nghĩa khi sao chép sang staging sẽ luôn được bảo vệ tương đương. Trước tiên cần hỏi **có thể dùng synthetic data không**. Nếu phải dùng một tập được biến đổi hoặc dữ liệu thật theo ngoại lệ, cần đánh giá quyền, key scope, khả năng liên kết, retention và cơ chế xóa.
+Encrypted production databases do not guarantee equivalent protection when copied to staging. First ask **whether synthetic data can be used**. If transformed subsets or real data must be used under exception, assess permissions, key scope, linkability, retention, and deletion mechanisms.
 
-Không tái sử dụng một bộ khóa production trên mọi môi trường một cách mặc định. Tách môi trường và quyền giải mã nhằm giảm phạm vi tác động khi tài khoản test hoặc môi trường phát triển bị lộ.
+Do not reuse one production key set across all environments by default. Separate environments and decryption rights to limit blast radius if test accounts or dev environments are compromised.
 
-## 12. Gắn mã hóa với minimization, masking, retention và xóa
+## 12. Connecting Encryption with Minimization, Masking, Retention, and Deletion
 
-### 12.1. Không thu thập dữ liệu thừa rồi mã hóa để “an toàn”
+### 12.1. Do Not Collect Excess Data and Encrypt It to Feel "Safe"
 
-Giả sử để giao hàng chỉ cần tên, điện thoại và địa chỉ nhận. Nếu form còn thu ngày sinh, sở thích marketing và lịch sử duyệt web, việc mã hóa toàn bộ trường **không biến chúng thành cần thiết cho giao hàng**.
+Suppose delivery only requires name, phone, and address. If a form also collects date of birth, marketing preferences, and browsing history, encrypting all fields **does not make them necessary for delivery**.
 
-Thứ tự suy nghĩ nên là:
+The proper order of thinking is:
 
-1. Xác định mục đích và điều kiện xử lý cần đánh giá.
-2. Chọn trường và phạm vi bản ghi tối thiểu.
-3. Xác định nơi nhận và thời gian cần sử dụng.
-4. Gắn nhãn cho tập dữ liệu thực sự cần.
-5. Áp mã hóa, quyền và masking phù hợp.
-6. Quản lý bản sao, retention và xóa có bằng chứng.
+1. Identify purpose and processing conditions to evaluate.
+2. Select minimal fields and record scope.
+3. Identify recipients and usage duration.
+4. Label the dataset genuinely needed.
+5. Apply appropriate encryption, permissions, and masking.
+6. Manage copies, retention, and evidenced deletion.
 
-### 12.2. Masking trước khi đưa dữ liệu ra UI
+### 12.2. Mask Before Sending Data to UI
 
-Để hỗ trợ khách hàng, API có thể chỉ trả điện thoại đã che và trạng thái đơn, thay vì giải mã toàn bộ hồ sơ rồi gửi xuống frontend để che bằng CSS/JavaScript. Cần bảo đảm quyền được kiểm tra ở server và dữ liệu thừa không nằm trong response hoặc cache client.
+For customer support, an API can return only a masked phone number and order status, instead of decrypting the full record and sending it to the frontend to hide with CSS/JavaScript. Ensure authorization runs on the server and excess data is absent from responses and client caches.
 
-Mã hóa trường ở database không thay thế **field projection**, còn masking không thay thế mã hóa bản nguồn khi cần.
+Database field encryption does not replace **field projection**, and masking does not replace source encryption where needed.
 
-### 12.3. Retention không chỉ là thời gian giữ khóa
+### 12.3. Retention Is Not Just Key Retention Duration
 
-Một record có thể đến hạn xóa theo mục đích, trong khi key vẫn dùng để giải mã nhiều record khác. Vì thế phải thiết kế deletion ở nơi lưu và bản sao, không lấy lịch rotation key làm retention cho mọi dữ liệu.
+A single record may reach deletion due date per its purpose while the key is still used to decrypt many other records. Therefore, deletion must be designed at storage and copies—do not treat key rotation schedules as data retention.
 
-Tương tự, hủy key một cách không kiểm soát có thể khiến dữ liệu vẫn cần giữ vì nghĩa vụ hợp lệ **không thể truy cập**, tạo rủi ro availability và pháp lý. Cần phân biệt retention policy, data deletion, key lifecycle và disaster recovery.
+Similarly, destroying a key without controls may render data still required under valid obligations **inaccessible**, creating availability and legal risks. Distinguish retention policy, data deletion, key lifecycle, and disaster recovery.
 
-### 12.4. Khi dữ liệu được khôi phục từ backup
+### 12.4. When Data Is Restored from Backup
 
-Dữ liệu đã xóa/hết hạn ở primary có thể xuất hiện lại khi restore snapshot cũ. Quy trình khôi phục phải xét yêu cầu xóa hoặc thay đổi quyền đã phát sinh sau thời điểm backup, tái áp dụng chính sách trước khi đưa bản khôi phục vào sử dụng bình thường.
+Data deleted or expired in primary storage can reappear when restoring an older snapshot. Restore procedures must account for deletion requests or permission changes occurring after the backup timestamp, reapplying policies before returning restored data to normal service.
 
-Một backup được mã hóa đúng không tự bảo đảm rằng dữ liệu bên trong **còn được phép giữ hoặc sử dụng**.
+A properly encrypted backup does not guarantee the data inside **is still permitted to be kept or used**.
 
-## 13. Ví dụ xuyên suốt: ứng dụng giao hàng
+## 13. End-to-End Example: Delivery Application
 
-Một nền tảng bán hàng quản lý `orders.shipping_details` gồm `shipment_id`, `recipient_name`, `recipient_phone`, `delivery_address` và `shipment_status`. Người dùng muốn xem tiến độ giao đơn; Shipping Worker cần gửi thông tin cần thiết tới đối tác; BI cần báo cáo số đơn theo vùng.
+A commerce platform manages `orders.shipping_details` with `shipment_id`, `recipient_name`, `recipient_phone`, `delivery_address`, and `shipment_status`. Users want to track delivery progress; the Shipping Worker needs to send required details to a partner; BI needs regional order counts.
 
-### 13.1. Xác định mục đích, nhãn và phạm vi
+### 13.1. Defining Purpose, Labels, and Scope
 
-**Purpose statement mẫu:** “Sử dụng thông tin người nhận và đơn đang xử lý để điều phối vận chuyển, liên hệ khi giao và cập nhật trạng thái giao hàng”.
+**Sample purpose statement:** "Use recipient details and active order information to coordinate shipping, contact recipients during delivery, and update delivery status."
 
-Một chính sách nội bộ **giả định** có thể đánh giá:
+A **hypothetical** internal policy might evaluate:
 
-| Tài sản/trường | Nội dung và mức cần xét | Chính sách mã hóa và kiểm soát minh họa |
+| Asset/Field | Content and Review Needs | Illustrative Encryption and Control Policy |
 |---|---|---|
-| `recipient_phone`, `delivery_address` | Liên quan cá nhân, dùng cho giao đơn; nhãn hạn chế theo policy | Mã hóa storage, xem xét field encryption; service giải mã theo đơn và mục đích |
-| `recipient_name` | Liên quan người nhận | Bảo vệ phù hợp; chỉ đưa vào payload khi cần |
-| `shipment_id` | Mã tham chiếu có thể liên kết tới cá nhân | Không coi là public mặc định; kiểm tra quyền ánh xạ |
-| `shipment_status` | Trạng thái giao hàng; có thể nhạy cảm khi gắn cá nhân | API kiểm tra quyền theo đơn; không chỉ nhìn tên trường |
-| `shipping.dispatch_event` | Payload gửi queue và vendor | Bảo vệ kênh/lưu, giới hạn consumer; tránh copy raw profile |
-| `shipping_error_log` | Request reference, error code | Không ghi điện thoại, địa chỉ hoặc key material |
-| `shipping_export.csv` | File nhiều đơn gửi bên nhận | Field-minimized, quyền xuất, mã hóa trao đổi theo tích hợp và lifecycle |
-| `shipping_metrics` | Số đơn đã tổng hợp | Đánh giá lại khả năng nhận diện; bảo vệ baseline theo môi trường |
-| `orders_backup` | Snapshot chứa dữ liệu nguồn | Mã hóa phù hợp, key recovery, quyền restore, retention/xóa sau restore |
+| `recipient_phone`, `delivery_address` | Personal data used for delivery; restricted label per policy | Storage encryption, evaluate field encryption; service decrypts per order and purpose |
+| `recipient_name` | Relates to recipient | Appropriate protection; include in payloads only when needed |
+| `shipment_id` | Reference ID linkable to an individual | Do not treat as public by default; control mapping permissions |
+| `shipment_status` | Delivery status; can be sensitive when tied to an individual | API checks per-order permissions; do not judge solely by field name |
+| `shipping.dispatch_event` | Payload sent to queue and vendor | Protect channel/storage, limit consumers; avoid copying raw profile |
+| `shipping_error_log` | Request reference, error code | Do not log phone, address, or key material |
+| `shipping_export.csv` | Multi-order file sent to recipient | Field-minimized, export permissions, exchange encryption per integration and lifecycle |
+| `shipping_metrics` | Aggregated order counts | Re-evaluate identifiability; baseline protection per environment |
+| `orders_backup` | Snapshot containing source data | Appropriate encryption, key recovery, restore permissions, post-restore retention/deletion |
 
-**Không có kết luận pháp lý hay ngưỡng nhãn cố định** từ bảng này. Việc chọn field encryption, key scope, thời hạn lưu và quyền đối tác cần dựa trên threat model và policy được phê duyệt.
+**No legal conclusions or fixed label thresholds** should be inferred from this table. Decisions on field encryption, key scope, retention periods, and partner access must rely on the threat model and approved policy.
 
-### 13.2. Một thiết kế dễ sai
+### 13.2. An Error-Prone Design
 
-Một đội bật TDE trên database và mã hóa toàn bộ backup, sau đó cho một service dùng quyền giải mã rộng để xuất bảng khách hàng. API export không lọc theo đơn và nhân viên có quyền xem dashboard có thể tải mọi địa chỉ.
+A team enables database TDE and encrypts all backups, then grants a service broad decryption rights to export the customer table. The export API does not filter by order, and staff with dashboard access can download every address.
 
-**Phân tích:** TDE giải quyết một số tình huống mất quyền kiểm soát ở tầng storage nhưng **không ngăn truy cập quá mức qua ứng dụng**. Khóa được dùng đúng kỹ thuật vẫn có thể phục vụ hành động không được phép.
+**Analysis:** TDE mitigates certain storage-layer compromise scenarios but **does not prevent over-privileged application access**. Technically valid key usage can still serve unauthorized actions.
 
-**Khắc phục:** kiểm tra actor, purpose và phạm vi đơn ở server; giảm trường, cấp quyền giải mã giới hạn; bảo vệ file xuất và người nhận; ghi audit metadata; cập nhật data map; áp retention và xóa theo workflow. Nếu dữ liệu thừa đã bị log hoặc copy, xử lý các bản sao lịch sử theo chính sách.
+**Remediation:** verify actor, purpose, and order scope on the server; minimize fields and narrow decryption permissions; protect export files and recipients; write audit metadata; update the data map; apply retention and deletion workflows. If excess data was already logged or copied, remediate historical copies per policy.
 
-### 13.3. Kiểm tra cho từng vai trò
+### 13.3. Role-by-Role Check
 
-| Vai trò | Cần biết/được làm | Không nên được phép mặc định |
+| Role | Needs to Know / Do | Should Not Be Permitted by Default |
 |---|---|---|
-| Support Agent | Xem trạng thái đơn và liên hệ đã masking khi cần | Tải toàn bộ thông tin giao hàng của mọi khách |
-| Shipping Worker | Giải mã trường cần cho đơn đang giao, gửi cho vendor hợp lệ | Giải mã dữ liệu mục đích marketing |
-| BI Analyst | Xem số liệu đã tổng hợp và phù hợp | Sử dụng key để truy cập hồ sơ gốc |
-| SRE | Theo dõi lỗi và khả năng phục hồi, thao tác hạ tầng theo quyền | Xem mọi bản rõ chỉ vì có quyền quản trị database |
-| Key Administrator | Quản trị KMS/key lifecycle theo quy trình | Được tự quyền đọc nội dung khách |
-| Vendor | Nhận đúng trường, dùng đúng mục đích trong thỏa thuận | Nhận key nội bộ hoặc truy cập dataset nguồn |
+| Support Agent | View order status and masked contact when needed | Download delivery details of all customers |
+| Shipping Worker | Decrypt fields required for active delivery, send to valid vendor | Decrypt data for marketing purposes |
+| BI Analyst | View appropriately aggregated metrics | Use keys to access raw source records |
+| SRE | Monitor errors and resilience, operate infrastructure per role | View all plaintext simply due to DB admin rights |
+| Key Administrator | Manage KMS/key lifecycle per procedure | Unilaterally read customer content |
+| Vendor | Receive exact fields for agreed purpose | Receive internal keys or access source datasets |
 
-## 14. Đánh giá ngoại lệ và tình huống đặc biệt
+## 14. Evaluating Exceptions and Special Scenarios
 
-### 14.1. Hệ thống cũ chưa hỗ trợ mã hóa cấp trường
+### 14.1. Legacy Systems Not Supporting Field-Level Encryption
 
-Nếu threat model chỉ ra yêu cầu bảo vệ mà hệ thống cũ chưa đáp ứng, cần hồ sơ ngoại lệ: tài sản, nhãn, tác động, ràng buộc kỹ thuật, biện pháp bù, thời hạn, owner, người có thẩm quyền và kế hoạch khắc phục.
+If the threat model calls for protection that a legacy system cannot support, create an exception record: asset, label, impact, technical constraint, compensating controls, expiration, owner, authorized approver, and remediation plan.
 
-Không dùng việc “legacy system” để mặc định miễn tất cả yêu cầu. Có thể cần hạn chế quyền, giảm dữ liệu lưu, tách môi trường, bảo vệ access path và theo dõi thời hạn xử lý.
+Do not use "legacy system" as a blanket exemption from all requirements. You may need tighter permissions, reduced stored data, environment separation, protected access paths, and tracked remediation deadlines.
 
-### 14.2. Bài toán tìm kiếm trên dữ liệu đã mã hóa
+### 14.2. Searching Over Encrypted Data
 
-Một service muốn tra cứu theo email hoặc điện thoại nhưng dữ liệu lưu ở dạng ciphertext. Không nên mặc định chuyển sang một chế độ mã hóa yếu hơn hoặc dùng hash thuần của dữ liệu dễ đoán rồi coi như ẩn danh.
+A service wants to look up records by email or phone while data is stored as ciphertext. Do not default to a weaker encryption mode or use raw hashes of predictable inputs and treat them as anonymous.
 
-Có thể cân nhắc redesign nghiệp vụ, tìm kiếm qua service có quyền, index riêng được bảo vệ, tokenization có quản lý hoặc giải pháp được đánh giá. Mỗi phương án có trade-off về leakage, chi phí và khả năng kiểm toán; phải đánh giá theo threat model.
+Consider workflow redesign, searching via an authorized service, protected dedicated indexes, managed tokenization, or vetted solutions. Each option carries trade-offs in leakage, cost, and auditability; evaluate against the threat model.
 
-### 14.3. Chia sẻ cho bên ngoài nhưng không chia sẻ khóa
+### 14.3. Sharing Externally Without Sharing Keys
 
-Khi đối tác cần bản rõ để giao hàng, không phải mọi tình huống đều yêu cầu đối tác có quyền giải mã dữ liệu lưu trữ của tổ chức. Có thể gửi **payload tối thiểu** qua kênh an toàn và quản trị nghĩa vụ bên nhận, thay vì cấp quyền KMS nội bộ.
+When a partner needs plaintext for delivery, not every scenario requires giving the partner permission to decrypt the organization's stored data. You can transmit a **minimal payload** over a secure channel and govern recipient obligations, instead of granting internal KMS permissions.
 
-Nếu cần trao đổi file được mã hóa, phải có quy trình xác thực người nhận, phân phối/khôi phục khóa phù hợp, xoay và thu hồi quyền, nhưng không đưa khóa vào cùng email hoặc file một cách không kiểm soát.
+Where encrypted file exchange is required, establish recipient authentication, proper key distribution/recovery, rotation, and access revocation—never place keys alongside the email or file without controls.
 
-### 14.4. Nâng/hạ nhãn sau khi dữ liệu đã mã hóa
+### 14.4. Upgrading/Downgrading Labels After Encryption
 
-Khi dataset đổi từ `CONFIDENTIAL` sang `RESTRICTED`, không chỉ sửa badge. Cần đánh giá:
+When a dataset changes from `CONFIDENTIAL` to `RESTRICTED`, do not just edit the badge. Evaluate:
 
-- Profile hiện tại có còn phù hợp không?
-- Có phải chuyển key scope hoặc tái mã hóa không?
-- Bản copy cũ, cache, backup và export còn theo chính sách trước không?
-- Client/service nào có quyền giải mã và có cần thu hẹp?
-- Dữ liệu đã chia sẻ bên ngoài cần cập nhật nghĩa vụ, xử lý hoặc hạn chế thế nào?
-- Có đủ khả năng phục hồi dữ liệu sau chuyển đổi không?
+- Is the current profile still sufficient?
+- Must key scope change or data be re-encrypted?
+- Are old copies, caches, backups, and exports still under the prior policy?
+- Which clients/services hold decryption rights and need narrowing?
+- How must obligations, handling, or restrictions be updated for externally shared data?
+- Does data remain recoverable after conversion?
 
-Việc hạ nhãn lại càng cần phê duyệt rõ; không mặc nhiên giải mã rộng hoặc bỏ mã hóa chỉ vì một công cụ gợi ý nhãn thấp hơn.
+Downgrading labels requires even stricter explicit approval; never decrypt broadly or drop encryption simply because a tool suggests a lower label.
 
-## 15. Kiểm chứng và bằng chứng về encryption policy theo label
+## 15. Verification and Evidence for Label-Based Encryption Policy
 
-### 15.1. Bằng chứng ở cấp thiết kế
+### 15.1. Design-Level Evidence
 
-- Mapping từ label tới profile và policy version.
-- Asset/data map đầy đủ, gồm nơi chứa ciphertext, bản rõ và bản sao.
-- Threat model và quyết định vì sao chọn mã hóa cấp lưu trữ, ứng dụng hay trường.
-- Danh sách key scope, owner và quyền encrypt/decrypt/unwrap.
-- Quy trình rotation, recovery, compromise, retention, deletion và ngoại lệ.
+- Mapping from labels to profiles and policy versions.
+- Complete asset/data map, including where ciphertext, plaintext, and copies reside.
+- Threat model and rationale for choosing storage, application, or field encryption.
+- Inventory of key scopes, owners, and encrypt/decrypt/unwrap permissions.
+- Procedures for rotation, recovery, compromise, retention, deletion, and exceptions.
 
-### 15.2. Kiểm chứng kỹ thuật
+### 15.2. Technical Verification
 
-| Kiểm tra | Trường hợp | Kết quả mong đợi |
+| Check | Scenario | Expected Outcome |
 |---|---|---|
-| **Label-policy resolution** | Asset `RESTRICTED` được ghi mới | Policy đúng version và profile được chọn từ nguồn nhãn đáng tin |
-| **Client spoofing** | Client tự gửi `classification=PUBLIC` | Không làm yếu mã hóa hoặc bypass quyền |
-| **Missing/stale label** | Catalog lỗi hoặc nhãn xung đột | Fallback theo policy, không tự mở export/bản rõ |
-| **At-rest coverage** | Database, object, backup, replica | Các nơi liên quan có cơ chế mã hóa phù hợp; không bỏ sót file tạm |
-| **In-transit coverage** | API/gateway/broker/vendor | Xác thực kết nối và bảo vệ trên các hop theo thiết kế |
-| **Unauthorized decrypt** | Workload/role không có quyền gọi giải mã | Bị từ chối; ghi audit metadata an toàn |
-| **Record-level access** | Service có key nhưng xin đơn ngoài phạm vi | Bị từ chối bởi authorization nghiệp vụ |
-| **Export** | Xuất file hạn chế | Chỉ field và bản ghi cần, có protection người nhận và TTL |
-| **Log/error path** | Error, timeout, retry, decrypt failure | Không lộ plaintext, token, key material hoặc payload dư |
-| **Key rotation** | Đổi key version/rewrap/re-encrypt | Dữ liệu hợp lệ vẫn đọc được theo quyền, bản cũ xử lý đúng |
-| **KMS outage** | Key service không sẵn sàng | Không fallback ghi plaintext; hành vi fail được thiết kế và kiểm thử |
-| **Backup restore** | Khôi phục snapshot và khóa | Phục hồi được khi có quyền; quyền/lifecycle/xóa sau restore đúng |
-| **Staging** | Copy dữ liệu hoặc fixture kiểm thử | Ưu tiên synthetic data, không dùng key production không kiểm soát |
-| **Label upgrade/downgrade** | Thay classification | Policy, key scope, quyền và bản sao được review lại |
+| **Label-policy resolution** | New `RESTRICTED` asset written | Correct policy version and profile selected from trusted label source |
+| **Client spoofing** | Client sends `classification=PUBLIC` | Does not weaken encryption or bypass authorization |
+| **Missing/stale label** | Catalog failure or label conflict | Policy-defined fallback; does not open exports/plaintext |
+| **At-rest coverage** | Database, object, backup, replica | Appropriate encryption on relevant stores; no missed temp files |
+| **In-transit coverage** | API/gateway/broker/vendor | Connection authentication and protection across hops per design |
+| **Unauthorized decrypt** | Workload/role lacking decrypt rights | Denied; safe metadata audit recorded |
+| **Record-level access** | Service holds key but requests out-of-scope order | Denied by business authorization |
+| **Export** | Exporting restricted file | Required fields and records only, recipient protection and TTL |
+| **Log/error path** | Error, timeout, retry, decrypt failure | No plaintext, tokens, key material, or excess payloads exposed |
+| **Key rotation** | Key version change/rewrap/re-encrypt | Valid data remains readable per permissions; old data handled properly |
+| **KMS outage** | Key service unavailable | Does not fail back to writing plaintext; tested failure behavior |
+| **Backup restore** | Restoring snapshot and keys | Recoverable when authorized; post-restore permissions/lifecycle/deletion accurate |
+| **Staging** | Copying data or test fixtures | Prefer synthetic data; no uncontrolled production keys |
+| **Label upgrade/downgrade** | Changing classification | Policy, key scope, permissions, and copies re-reviewed |
 
-Không thể chỉ nhìn biểu tượng “Encrypted” trên console rồi kết luận toàn bộ luồng bảo vệ đã hoàn tất. Cần ghi **phạm vi asset, môi trường, phiên bản, phương thức kiểm tra và những ngoại lệ**.
+Never glance at an "Encrypted" icon in a console and conclude end-to-end protection is complete. Document **asset scope, environment, versions, test methods, and exceptions**.
 
-### 15.3. Theo dõi drift sau phát hành
+### 15.3. Monitoring Post-Release Drift
 
-Các thay đổi có thể làm mất hiệu lực chính sách:
+Changes that can invalidate policy:
 
-- Thêm trường nhạy cảm, dataset mới hoặc join với nguồn khác.
-- Thêm object bucket, cache, search index, log collector, backup hoặc nơi nhận.
-- Thay đổi key policy/IAM, workload identity, service account hoặc vendor.
-- Nâng cấp thư viện crypto, SDK hay cấu hình TLS/KMS.
-- Thay policy classification, nhãn hoặc version.
-- Thêm đường export, report, test hoặc migration.
-- Thay đổi retention, yêu cầu xóa hoặc cách khôi phục backup.
+- Adding sensitive fields, new datasets, or joining with other sources.
+- Adding object buckets, caches, search indexes, log collectors, backups, or recipients.
+- Changing key/IAM policies, workload identities, service accounts, or vendors.
+- Upgrading crypto libraries, SDKs, or TLS/KMS settings.
+- Changing classification policies, labels, or versions.
+- Adding export paths, reports, tests, or migrations.
+- Changing retention, deletion requests, or backup restoration procedures.
 
-Có thể tự động đối chiếu registry với cấu hình hạ tầng, schema và kết quả test; tuy nhiên **phát hiện tự động chỉ là tín hiệu**, không thay thế đánh giá bởi owner và kiểm tra trường hợp biên.
+Registry data can be automatically reconciled against infrastructure configs, schemas, and test results; however, **automated detection is only a signal**, not a substitute for owner review and edge-case testing.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| “`RESTRICTED` là một thuật toán mã hóa.” | Không biết tầng bảo vệ, khóa và phạm vi thực thi | Định nghĩa profile và threat model rõ |
-| “`PUBLIC` không cần TLS.” | Bỏ qua bảo vệ phiên, xác thực và tính toàn vẹn | Có baseline chung theo môi trường |
-| “Đã bật TDE là an toàn khi API bị lạm dụng.” | Service hợp lệ vẫn có thể trả dữ liệu bản rõ ngoài quyền | Authorization theo record/field/purpose |
-| “Mã hóa là thay thế minimization.” | Vẫn thu và giữ dữ liệu không cần thiết | Loại field, giảm bản sao trước khi mã hóa |
-| “Người có key được xem mọi dữ liệu.” | Mất phân tách nhiệm vụ, quyền quá rộng | Tách key permission với business authorization |
-| “Client gửi label gì thì dùng label đó.” | Có thể hạ chính sách bằng cách giả mạo metadata | Lookup nhãn từ nguồn đáng tin và xác thực |
-| “Nhãn thiếu thì cứ coi là PUBLIC.” | Dữ liệu chưa phân loại có thể bị xử lý quá rộng | Fallback thận trọng, review và cảnh báo |
-| “Encryption at rest bảo vệ cả log plaintext.” | Bản rõ vẫn được phát tán qua pipeline | Không log dữ liệu thừa; áp bảo vệ log riêng |
-| “Key rotation tự đổi mọi ciphertext.” | Dữ liệu lịch sử có thể còn theo version cũ | Phân biệt rewrap, re-encrypt và revoke |
-| “Hủy KMS key là đã xóa mọi dữ liệu.” | Bản rõ, cache, export, key backup hoặc key dùng chung còn | Inventory, key scope và deletion verification |
-| “Backup encrypted không cần test restore.” | Mất key có thể khiến dữ liệu không phục hồi | Kiểm thử key recovery/restore có kiểm soát |
-| “Field encryption giải quyết mọi tìm kiếm.” | Có thể tạo leak hoặc mất khả năng query | Đánh giá kiến trúc tìm kiếm và trade-off |
-| “CSV tải xuống tự giữ nhãn và key policy.” | File mất metadata hoặc lưu bản rõ rộng quyền | Quản trị export và người nhận, mapping bản sao |
-| “Staging an toàn vì dùng mạng nội bộ.” | Dữ liệu/khóa production có thể lộ trong môi trường test | Synthetic data, tách môi trường và quyền |
-| “Nhãn cao có nghĩa giữ lâu hơn.” | Dữ liệu tồn đọng làm tăng rủi ro | Retention theo mục đích/nghĩa vụ, không theo nhãn đơn lẻ |
+| "`RESTRICTED` is an encryption algorithm." | Unclear protection layer, keys, and enforcement scope | Define explicit profiles and threat model |
+| "`PUBLIC` needs no TLS." | Ignores session protection, auth, and integrity | Maintain environment-wide baseline |
+| "Enabling TDE makes the system safe against API abuse." | Authorized services can still return out-of-scope plaintext | Record/field/purpose-based authorization |
+| "Encryption replaces minimization." | Unnecessary data still collected and stored | Remove fields and reduce copies before encrypting |
+| "Key holders can view all data." | Loss of duty separation, overly broad access | Separate key permission from business authorization |
+| "Use whatever label the client sends." | Policy can be downgraded via forged metadata | Look up labels from trusted, authenticated sources |
+| "Missing labels mean PUBLIC." | Unclassified data may be handled too permissively | Conservative fallback, review, and alerts |
+| "Encryption at rest protects plaintext logs." | Plaintext still spreads through pipelines | Stop logging excess data; protect logs separately |
+| "Key rotation changes all ciphertext." | Historical data may remain under old versions | Distinguish rewrap, re-encrypt, and revoke |
+| "Destroying a KMS key deletes all data." | Plaintext, caches, exports, key backups, or shared keys remain | Inventory, key scope, and deletion verification |
+| "Encrypted backups need no restore tests." | Lost keys can render data unrecoverable | Controlled key recovery/restore testing |
+| "Field encryption solves all search needs." | May leak relationships or break queries | Evaluate search architecture and trade-offs |
+| "Downloaded CSVs preserve labels and key policies." | Files lose metadata or sit broadly accessible in plaintext | Govern exports and recipients, map copies |
+| "Staging is safe because it's on the internal network." | Production data/keys exposed in test environments | Synthetic data, separate environments and permissions |
+| "Higher labels mean longer retention." | Accumulated data increases exposure risk | Retention by purpose/obligation, not label alone |
 
-## 17. Bài thực hành: thiết kế encryption policy cho dịch vụ giao hàng
+## 17. Lab Exercise: Designing an Encryption Policy for a Delivery Service
 
-**Bối cảnh:** Nền tảng bán hàng quản lý thông tin người nhận ở Order DB, gửi yêu cầu giao qua queue tới Shipping Worker, lưu log tập trung, đưa số liệu vào BI, sao lưu database và gửi một số trường cho đối tác. Nhóm Security đã phê duyệt taxonomy `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`; bảng thông tin giao hàng được đề xuất nhãn hạn chế, chưa thống nhất có cần mã hóa từng field hay không.
+**Context:** A commerce platform stores recipient data in Order DB, sends delivery tasks via a queue to Shipping Worker, centralizes logs, feeds metrics to BI, backs up databases, and sends selected fields to a partner. Security approved the `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` taxonomy; the shipping table has a proposed restricted label, with open debate on whether per-field encryption is needed.
 
-### 17.1. Yêu cầu
+### 17.1. Requirements
 
-1. Viết một **threat model ngắn** cho trường điện thoại và địa chỉ người nhận, chỉ rõ rủi ro khi mất storage, lộ backup, service bị lạm dụng, xuất CSV sai quyền hoặc dữ liệu đi vào log.
-2. Lập bảng **asset/field → nhãn → trạng thái at rest/in transit/in use → key scope → người được phép giải mã → retention/deletion**.
-3. Đề xuất **baseline mã hóa chung** và các yêu cầu bổ sung khi tài sản được đánh giá `CONFIDENTIAL`/`RESTRICTED`; không tự khẳng định một thuật toán cụ thể là bắt buộc.
-4. Giải thích sự khác biệt giữa TDE và field encryption: mỗi loại bảo vệ ranh giới nào, hạn chế nào còn tồn tại?
-5. Vẽ luồng từ Order DB qua API, queue, Shipping Worker, đối tác, log, BI, backup và staging; đánh dấu nơi có thể xuất hiện bản rõ.
-6. Phân quyền service và KMS: ai có thể mã hóa, ai có thể giải mã, ai chỉ xem metadata, ai được export; nêu cách ngăn service có key đọc đơn ngoài phạm vi.
-7. Đề xuất xử lý khi label lookup lỗi, key service không sẵn sàng và khi client thử tự hạ nhãn.
-8. Trình bày kế hoạch rotation/restore, cùng lý do không nên hủy một key dùng chung chỉ để xóa một đơn.
-9. Đề xuất cách giới hạn trường gửi đối tác, ngăn plaintext trong log và thay production dump bằng synthetic test data.
-10. Nêu tối thiểu **sáu bằng chứng kiểm thử** về mapping policy, quyền decrypt, at rest, in transit, log, backup và bản xuất.
+1. Write a **brief threat model** for recipient phone and address fields, specifying risks of storage loss, backup exposure, service abuse, unauthorized CSV export, or log leakage.
+2. Build a table mapping **asset/field -> label -> at-rest/in-transit/in-use state -> key scope -> authorized decryptors -> retention/deletion**.
+3. Propose a **general encryption baseline** and extra controls for `CONFIDENTIAL`/`RESTRICTED` assets without asserting one mandatory algorithm.
+4. Explain the difference between TDE and field encryption: what boundary does each protect, and what limits remain?
+5. Diagram the flow from Order DB through API, queue, Shipping Worker, partner, logs, BI, backup, and staging; mark where plaintext can appear.
+6. Define service and KMS permissions: who encrypts, who decrypts, who sees metadata only, who exports; explain how to stop a key-holding service from reading out-of-scope orders.
+7. Propose handling for label lookup failure, KMS unavailability, and client label-downgrade attempts.
+8. Present a rotation/restore plan, plus why a shared key should not be destroyed just to delete one order.
+9. Propose how to restrict fields sent to partners, prevent plaintext in logs, and replace production dumps with synthetic test data.
+10. List at least **six verification tests** covering policy mapping, decrypt permissions, at rest, in transit, logs, backups, and exports.
 
-### 17.2. Gợi ý lời giải
+### 17.2. Solution Guidance
 
-Một bảng quyết định rút gọn:
+A condensed decision table:
 
-| Tài sản | Chính sách cần đánh giá | Điểm bản rõ có thể xuất hiện | Bằng chứng |
+| Asset | Policy to Evaluate | Where Plaintext Can Appear | Evidence |
 |---|---|---|---|
-| `orders.shipping_details` | Storage encryption, đánh giá field encryption và key isolation theo threat model | Service được phép truy cập trường | Config, quyền key, test record-level access |
-| `shipping.dispatch_event` | Bảo vệ queue và kết nối, giới hạn consumer, payload tối thiểu | Producer/consumer khi xử lý | Contract test, broker ACL, schema |
-| `shipping_error_log` | Không ghi thông tin liên hệ hoặc secret, bảo vệ log theo nội dung | Exception formatter/SDK | Test normal/error/retry, redaction config |
-| `shipping_export.csv` | Field projection, bảo vệ file/kênh và người nhận, TTL | Export worker, đối tác được phép | Export authorization test, mapping asset, lifecycle |
-| `backup.orders_snapshot` | Encryption, quyền restore, khả năng khôi phục khóa | Restore workflow có phê duyệt | Restore test và policy key recovery |
-| `ops.shipping_metrics` | Đánh giá mức tổng hợp/khả năng nhận diện, baseline storage/transit | Aggregator khi đọc nguồn | Query/schema và quyền BI |
-| `staging.orders_fixture` | Ưu tiên synthetic data, tách môi trường và khóa | Test worker | Fixture review, access test |
+| `orders.shipping_details` | Storage encryption; evaluate field encryption and key isolation per threat model | Authorized field-access services | Config, key permissions, record-level access tests |
+| `shipping.dispatch_event` | Queue and connection protection, consumer limits, minimal payload | Producer/consumer during processing | Contract tests, broker ACLs, schema |
+| `shipping_error_log` | Exclude contact info or secrets; protect logs by content | Exception formatter/SDK | Normal/error/retry tests, redaction config |
+| `shipping_export.csv` | Field projection, file/channel and recipient protection, TTL | Export worker, authorized partner | Export auth tests, asset mapping, lifecycle |
+| `backup.orders_snapshot` | Encryption, restore permissions, key recovery capability | Approved restore workflow | Restore tests and key recovery policy |
+| `ops.shipping_metrics` | Assess aggregation/identifiability, baseline storage/transit | Aggregator reading source | Queries/schemas and BI permissions |
+| `staging.orders_fixture` | Prefer synthetic data, separate environments and keys | Test worker | Fixture review, access tests |
 
-**Nhận định chính:** Mã hóa database giải quyết một số nguy cơ ở tầng lưu trữ nhưng không ngăn service được phép tạo bản xuất ngoài mục đích. Cần tách quyền giải mã với quyền kinh doanh, giảm trường, quản lý bản sao và vòng đời.
+**Key takeaway:** Database encryption mitigates certain storage-layer threats but does not stop an authorized service from creating out-of-purpose exports. Separate decryption rights from business permissions, minimize fields, and govern copies and lifecycles.
 
-### 17.3. Tình huống nâng cao: nhãn thay đổi
+### 17.3. Advanced Scenario: Label Change
 
-Giả sử đội phân tích bổ sung `customer_behavior_score` gắn với tài khoản vào bảng giao hàng. Trước khi áp policy, người học phải đánh giá lại loại dữ liệu, mục đích, độ liên kết, tác động của tập kết hợp, quyền, key scope và các bản sao.
+Suppose analytics adds a user-linked `customer_behavior_score` column to the shipping table. Before applying policy, learners must re-evaluate data category, purpose, linkability, combined dataset impact, permissions, key scope, and copies.
 
-Không tự dùng profile cũ chỉ vì một vài field vẫn giữ nguyên. Ngược lại, không tự tăng mức mã hóa mọi nơi mà chưa phân tích **nơi nào lưu field mới và ai thật sự cần sử dụng**.
+Do not blindly reuse the old profile just because existing fields did not change. Conversely, do not blindly escalate encryption everywhere without analyzing **where the new field lives and who genuinely needs it**.
 
-### 17.4. Tiêu chí tự chấm
+### 17.4. Self-Grading Criteria
 
-Một bài làm đạt khi:
+A submission passes when it:
 
-- Mô tả rõ threat model, ranh giới tin cậy và nơi cần bản rõ.
-- Phân biệt nhãn, policy, thuật toán, key use và business authorization.
-- Không đưa raw dữ liệu, secret hoặc key material vào log/metadata kiểm tra.
-- Bao phủ queue, export, vendor, log, backup, test và quy trình xóa.
-- Có fallback khi mất nhãn hoặc KMS lỗi, không tự hạ mã hóa.
-- Nêu được bằng chứng từ triển khai thực tế thay vì chỉ tuyên bố “đã mã hóa”.
+- Clearly describes the threat model, trust boundaries, and where plaintext is needed.
+- Separates labels, policies, algorithms, key usage, and business authorization.
+- Excludes raw data, secrets, and key material from logs/test metadata.
+- Covers queues, exports, vendors, logs, backups, tests, and deletion workflows.
+- Provides fallbacks for missing labels or KMS outages without downgrading encryption.
+- Cites real implementation evidence rather than merely stating "encrypted."
 
-## 18. Checklist triển khai encryption policy theo label
+## 18. Label-Based Encryption Policy Implementation Checklist
 
-- [ ] Taxonomy nhãn và tiêu chí gán nhãn đã được phê duyệt, có asset/data map và owner.
-- [ ] Có baseline bảo vệ storage/transit áp dụng theo môi trường, không miễn trừ máy móc chỉ vì nhãn thấp.
-- [ ] Mỗi label ánh xạ tới yêu cầu mã hóa và quản lý khóa có giải thích, version và review.
-- [ ] Có threat model cho lựa chọn TDE, storage, application/field hoặc message encryption khi cần.
-- [ ] Sử dụng dịch vụ/thư viện mật mã được phê duyệt, tránh tự tạo thuật toán hoặc protocol.
-- [ ] Nguồn nhãn đáng tin; client không tự hạ nhãn hoặc làm yếu profile qua metadata giả mạo.
-- [ ] Có fallback cho nhãn thiếu, stale, conflict và sự cố policy/KMS theo mức rủi ro.
-- [ ] Quyền đọc dữ liệu, quyền gọi decrypt và quyền quản trị key được phân tách.
-- [ ] Chỉ những service/actor có nhiệm vụ thực sự mới được truy cập bản rõ theo record, field và purpose.
-- [ ] DEK/KEK, key scope, version, rotation, recovery và revocation có owner và runbook.
-- [ ] Không log key material, credential, raw payload hoặc plaintext không cần thiết.
-- [ ] Đã kiểm tra cache, queue/DLQ, search index, object, archive, backup, export và vendor như những nơi lưu riêng.
-- [ ] Bản xuất được giới hạn field và bản ghi, kiểm soát người nhận, quyền, retention và xóa.
-- [ ] Staging/test ưu tiên synthetic data; không dùng khóa và dữ liệu production ngoài ngoại lệ được phê duyệt.
-- [ ] Có cơ chế xử lý dữ liệu hết hạn và yêu cầu xóa hợp lệ, kể cả bản sao sau restore.
-- [ ] Đã phân biệt cryptographic erasure với data deletion và không hủy key dùng chung thiếu kiểm soát.
-- [ ] Có kiểm thử truy cập trái quyền, label spoofing, KMS outage, rotation, log redaction và restore.
-- [ ] Có bằng chứng phiên bản, môi trường, phạm vi test, ngoại lệ và trigger đánh giá lại.
+- [ ] Label taxonomy and labeling criteria approved, with asset/data map and owners.
+- [ ] Environment-based storage/transit baseline established without mechanical exemptions for low labels.
+- [ ] Every label maps to justified, versioned, and reviewed encryption and key-management requirements.
+- [ ] Threat model supports choosing TDE, storage, application/field, or message encryption where needed.
+- [ ] Approved cryptographic libraries/services used; custom algorithms or protocols avoided.
+- [ ] Trusted label sources; clients cannot downgrade labels or weaken profiles via forged metadata.
+- [ ] Risk-based fallbacks defined for missing, stale, or conflicting labels and policy/KMS outages.
+- [ ] Data read permissions, decrypt call permissions, and key admin permissions separated.
+- [ ] Only services/actors with valid tasks access plaintext, scoped by record, field, and purpose.
+- [ ] DEKs/KEKs, key scopes, versions, rotation, recovery, and revocation have owners and runbooks.
+- [ ] No key material, credentials, raw payloads, or unnecessary plaintext logged.
+- [ ] Caches, queues/DLQs, search indexes, objects, archives, backups, exports, and vendors treated as separate stores.
+- [ ] Exports constrained by fields and records, with controlled recipients, permissions, retention, and deletion.
+- [ ] Staging/test prefer synthetic data; production keys and data excluded outside approved exceptions.
+- [ ] Mechanisms handle expired data and valid deletion requests, including post-restore copies.
+- [ ] Cryptographic erasure distinguished from data deletion; shared keys never destroyed without controls.
+- [ ] Tests cover unauthorized access, label spoofing, KMS outages, rotation, log redaction, and restore.
+- [ ] Evidence recorded for versions, environments, test scope, exceptions, and re-evaluation triggers.
 
-**Ghi nhớ:** **Encryption policy theo label** giúp chuyển kết quả phân loại thành **yêu cầu mật mã và quản lý khóa cụ thể, có thể kiểm chứng**. Để bảo vệ dữ liệu thực chất, chính sách phải xét **threat model, quyền dùng bản rõ, key scope, từng điểm lưu/truyền và tất cả bản sao**, đồng thời duy trì các nguyên tắc **chỉ thu thập đủ, chỉ chia sẻ đúng mục đích, masking phù hợp, retention và xóa đúng vòng đời**.
+**Key takeaway:** **Label-based encryption policy** turns classification outcomes into **specific, verifiable cryptographic and key-management requirements**. To deliver real data protection, policies must address **the threat model, plaintext access permissions, key scopes, every storage/transit point, and all copies**, while upholding principles of **collecting only what is needed, sharing strictly for approved purposes, appropriate masking, and lifecycle-aligned retention and deletion**.

@@ -1,445 +1,445 @@
-# Subprocessor: Đánh giá và bảo đảm an toàn cho bên xử lý phụ
+# Subprocessor: Assessing and assuring security for subordinate data processors
 
-Một công ty thuê nền tảng SaaS quản lý khách hàng có thể tưởng rằng dữ liệu chỉ được xử lý bởi nhà cung cấp SaaS đó. Trên thực tế, nhà cung cấp có thể dùng dịch vụ cloud để lưu trữ, nhà cung cấp email để gửi thông báo, đơn vị hỗ trợ để xử lý ticket và dịch vụ phân tích để đo hiệu năng. Nếu các đơn vị đó xử lý **dữ liệu cá nhân thay mặt nhà cung cấp chính**, chúng có thể là **subprocessor** (*bên xử lý phụ*). Việc nhà cung cấp chính có báo cáo kiểm toán tốt không tự động chứng minh tất cả mắt xích xử lý phía sau đều đáp ứng yêu cầu.
+A company hiring a customer-management SaaS platform might assume data is processed solely by that SaaS vendor. In reality, the vendor may rely on a cloud service for storage, an email vendor for notifications, a support contractor for tickets, and an analytics service for performance metrics. If those entities process **personal data on behalf of the prime vendor**, they may qualify as **subprocessors**. A strong audit report from the prime vendor does not automatically prove every downstream link meets requirements.
 
-Trong chương **Third-party assurance** thuộc module **SECURITY_SECURITY_ASSURANCE**, học về subprocessor là học cách **xác nhận có bằng chứng** rằng chuỗi nhà cung cấp thực hiện xử lý dữ liệu đúng phạm vi, có cơ sở cho phép sử dụng, có biện pháp bảo mật phù hợp, có trách nhiệm hợp đồng và được giám sát xuyên suốt vòng đời. Công việc này liên kết đánh giá rủi ro, các security controls, thẩm định hợp đồng, kiểm thử, audit và khắc phục phát hiện; không dừng ở việc kiểm tra một danh sách tên công ty.
+In the **Third-party assurance** chapter of **SECURITY_SECURITY_ASSURANCE**, studying subprocessors means learning how to **confirm with evidence** that the supplier chain processes data strictly within scope, holds valid authorization, maintains appropriate security controls, carries contractual accountability, and stays monitored across the lifecycle. This connects risk assessments, security controls, contract vetting, testing, auditing, and finding remediation—going well beyond checking a list of company names.
 
-Sau bài học, người học có thể nhận diện đúng vai trò subprocessor, lập bản đồ các luồng dữ liệu và chuỗi xử lý, thiết lập quy trình cho phép/thông báo thay đổi, thẩm định và theo dõi rủi ro, đánh giá chứng cứ kiểm soát bảo mật, phản ứng khi có sự cố và quản lý rút lui/xóa dữ liệu.
+After this lesson, learners can accurately classify subprocessor roles, map data flows and processing chains, establish authorization/change-notice workflows, conduct risk-based due diligence and monitoring, evaluate security control evidence, respond to incidents, and manage exit/data deletion.
 
-## 1. Subprocessor là ai? Phân biệt với các vai trò liên quan
+## 1. Who is a subprocessor? Distinguishing related roles
 
-Trong ngữ cảnh bảo vệ dữ liệu cá nhân, **controller** (bên kiểm soát dữ liệu) xác định mục đích và phương tiện thiết yếu của hoạt động xử lý; **processor** (bên xử lý) xử lý dữ liệu cá nhân thay mặt controller theo chỉ dẫn được phép. **Subprocessor** là một bên xử lý khác được processor thuê để thực hiện một phần hoạt động xử lý đó.
+In personal data protection contexts, the **controller** determines the purposes and essential means of processing; the **processor** processes personal data on behalf of the controller under authorized instructions. A **subprocessor** is another processor engaged by the processor to execute part of that processing activity.
 
 ~~~mermaid
 flowchart LR
-    C["Controller: tổ chức quyết định mục đích"] -->|Hợp đồng xử lý dữ liệu / chỉ dẫn| P["Processor: nhà cung cấp chính"]
-    P -->|Hợp đồng xử lý phụ / flow-down| S1["Subprocessor A: hạ tầng lưu trữ"]
-    P -->|Hợp đồng xử lý phụ / flow-down| S2["Subprocessor B: gửi thông báo"]
-    S1 -->|Nếu có ủy quyền và điều kiện phù hợp| S3["Bên xử lý ở tầng tiếp theo"]
-    C -.->|Quyền phê duyệt, nhận thông tin, giám sát| S1
-    C -.->|Quyền phê duyệt, nhận thông tin, giám sát| S2
+    C["Controller: organization deciding purpose"] -->|Data processing contract / instructions| P["Processor: primary vendor"]
+    P -->|Sub-processing contract / flow-down| S1["Subprocessor A: storage infrastructure"]
+    P -->|Sub-processing contract / flow-down| S2["Subprocessor B: notification delivery"]
+    S1 -->|With valid authorization and conditions| S3["Next-tier processor"]
+    C -.->|Approval, notification, oversight rights| S1
+    C -.->|Approval, notification, oversight rights| S2
 ~~~
 
-Đây là **sơ đồ trách nhiệm minh họa**, không mặc định controller ký hợp đồng trực tiếp với từng subprocessor. Controller thường có quan hệ hợp đồng với processor chính; processor chính chịu trách nhiệm ràng buộc và quản lý các bên xử lý phụ theo luật và hợp đồng áp dụng.
+This is an **illustrative responsibility diagram**, not implying the controller contracts directly with every subprocessor. The controller normally contracts with the prime processor; the prime processor is responsible for binding and governing subprocessors under applicable law and contracts.
 
-### 1.1. Vai trò quyết định theo từng hoạt động xử lý
+### 1.1. Roles depend on each processing activity
 
-| Vai trò | Đặc điểm | Ví dụ cần đánh giá |
+| Role | Characteristics | Example requiring evaluation |
 |---|---|---|
-| **Controller** | Quyết định vì sao và các phương tiện thiết yếu để xử lý dữ liệu cá nhân. | Doanh nghiệp bán lẻ xác định mục đích lưu thông tin khách hàng để xử lý đơn hàng. |
-| **Processor** | Xử lý dữ liệu cá nhân thay mặt controller và theo chỉ dẫn phù hợp. | Dịch vụ CRM vận hành lưu trữ và tác vụ xử lý danh sách khách hàng cho doanh nghiệp. |
-| **Subprocessor** | Được processor thuê để thực hiện một phần xử lý thay mặt controller. | Nhà cung cấp hạ tầng mà CRM dùng để lưu bản ghi khách hàng; dịch vụ gửi email theo yêu cầu CRM. |
-| **Independent controller** | Tự quyết định mục đích/phương tiện cho hoạt động xử lý của mình. | Một tổ chức khác nhận dữ liệu để cung cấp dịch vụ riêng theo vai trò pháp lý của chính họ. |
-| **Joint controllers** | Hai hoặc nhiều bên cùng quyết định mục đích/phương tiện xử lý trong phạm vi liên quan. | Phải phân tích thực chất vai trò và trách nhiệm; không tự gọi là subprocessor chỉ vì có tích hợp kỹ thuật. |
-| **Bên thứ ba không xử lý dữ liệu cá nhân** | Cung cấp hàng hóa/dịch vụ nhưng không nhận hoặc xử lý dữ liệu cá nhân trong phạm vi đang xem xét. | Nhà cung cấp phần cứng không có quyền truy cập dữ liệu; vẫn có thể là rủi ro chuỗi cung ứng khác. |
+| **Controller** | Decides why and the essential means to process personal data. | A retailer decides why customer details are stored to fulfill orders. |
+| **Processor** | Processes personal data on behalf of the controller under proper instructions. | A CRM service runs storage and customer-list processing tasks for the enterprise. |
+| **Subprocessor** | Engaged by a processor to carry out part of processing on the controller's behalf. | Infrastructure provider used by the CRM to store customer records; email service sending messages for the CRM. |
+| **Independent controller** | Independently determines purposes/means for its own processing activity. | Another organization receiving data to deliver its own service in its own legal capacity. |
+| **Joint controllers** | Two or more parties jointly determine purposes/means within a relevant scope. | Must analyze substantive roles and duties; never label as subprocessor solely due to technical integration. |
+| **Non-personal-data third party** | Supplies goods/services without receiving or processing personal data in scope. | Hardware supplier lacking data access; may still pose other supply-chain risks. |
 
-**Nhãn trong hợp đồng không thay thế phân tích hoạt động thực tế.** Cùng một công ty có thể là processor đối với dịch vụ lưu hộ dữ liệu nhưng là controller độc lập đối với một hoạt động khác mà họ tự xác định mục đích. Cần kiểm tra dữ liệu, mục đích, quyền quyết định, chỉ dẫn, cấu hình và hành vi thực tế thay vì chỉ đọc tên vai trò.
+**Contract labels do not replace analyzing live operations.** The same company may act as a processor for data-hosting services yet an independent controller for a separate activity where it sets its own purposes. Inspect actual data, purposes, decision power, instructions, configurations, and behavior rather than titles alone.
 
-### 1.2. Không phải mọi vendor là subprocessor
+### 1.2. Not every vendor is a subprocessor
 
-Để nhận diện, lần lượt hỏi:
+To classify, ask sequentially:
 
-1. Có **dữ liệu cá nhân** thuộc hoạt động của controller đi vào/được truy cập bởi bên thứ ba không?
-2. Bên thứ ba có thực hiện **xử lý thay mặt processor chính** không (lưu trữ, chuyển tiếp, phân tích, hỗ trợ, xóa, sao lưu...)?
-3. Bên thứ ba có tự chọn mục đích độc lập cho dữ liệu trong hoạt động này hay không?
-4. Phạm vi xử lý, quyền truy cập, người quyết định và chỉ dẫn được ghi ở tài liệu nào?
-5. Có nhiều tầng thuê lại, hỗ trợ từ xa hoặc dịch vụ tự động khác tham gia không?
+1. Does **personal data** from the controller's activity enter or become accessible to the third party?
+2. Does the third party perform **processing on behalf of the prime processor** (storage, transit, analytics, support, deletion, backups, etc.)?
+3. Does the third party independently choose its own purposes for the data in this activity?
+4. Which document defines processing scope, access privileges, decision-makers, and instructions?
+5. Are deeper subcontracting tiers, remote support, or automated services involved?
 
-Ví dụ nhà cung cấp logging chỉ nhận telemetry đã được loại bỏ hoàn toàn dữ liệu cá nhân có thể không thuộc quan hệ subprocessor về dữ liệu cá nhân ở phạm vi đó, nhưng vẫn phải được đánh giá như một nhà cung cấp bảo mật hoặc dữ liệu hạ tầng. Ngược lại, một log chứa địa chỉ IP, user ID hoặc email có thể vẫn là dữ liệu cá nhân tùy bối cảnh; không mặc định rằng “chỉ là metadata” thì nằm ngoài phạm vi.
+For example, a logging vendor receiving telemetry completely stripped of personal data may fall outside personal-data subprocessor rules in that scope, yet still requires evaluation as a security or infrastructure vendor. Conversely, logs containing IP addresses, user IDs, or emails can still constitute personal data depending on context; never assume "just metadata" sits out of scope.
 
-### 1.3. Phân biệt bên xử lý phụ và tầng nhà cung cấp sâu hơn
+### 1.3. Distinguishing subprocessors from deeper supplier tiers
 
-Từ **fourth party** đôi khi được dùng trong quản trị rủi ro nhà cung cấp để chỉ bên mà nhà cung cấp trực tiếp thuê. “Fourth party” là cách gọi theo vị trí quan hệ thương mại; **subprocessor** là cách gọi theo vai trò xử lý dữ liệu. Một subprocessor có thể thuê tiếp đơn vị khác; cần theo dõi **chuỗi xử lý nhiều tầng** trong phạm vi hợp đồng và quy định, không dừng ở một cấp bất kể tên gọi.
+The term **fourth party** is often used in vendor risk management to denote a supplier hired by a direct vendor. "Fourth party" describes position in commercial relationships; **subprocessor** describes a data-processing role. One subprocessor may engage another; track **multi-tier processing chains** within contractual and regulatory bounds rather than stopping at one hop regardless of naming.
 
-## 2. Tại sao subprocessor là một chủ đề Security Assurance?
+## 2. Why are subprocessors a Security Assurance topic?
 
-Sự phụ thuộc vào subprocessor tạo ra những rủi ro mà một cuộc đánh giá duy nhất với processor chính có thể không nhìn thấy:
+Reliance on subprocessors creates risks invisible in an assessment limited to the prime processor:
 
-- **Mất kiểm soát luồng dữ liệu:** dữ liệu được chuyển tới vùng, dịch vụ hoặc đơn vị hỗ trợ không nằm trong phạm vi đã được phê duyệt.
-- **Đặc quyền gián tiếp:** nhân viên vận hành hoặc tài khoản dịch vụ của bên xử lý phụ có thể truy cập dữ liệu hoặc quyền quản trị có ảnh hưởng rộng.
-- **Khoảng trống hợp đồng:** processor cam kết một biện pháp bảo mật nhưng chưa ràng buộc bên xử lý phụ thực hiện nghĩa vụ tương ứng.
-- **Thiếu khả năng điều tra:** processor không thu được log, timestamp, nguồn gốc hoặc thông tin đầy đủ khi sự cố xảy ra ở subprocessor.
-- **Gián đoạn dây chuyền:** bên xử lý phụ bị lỗi làm processor mất khả dụng; dữ liệu dự phòng hoặc kênh khôi phục có thể phụ thuộc cùng một nhà cung cấp.
-- **Chuyển dữ liệu xuyên biên giới:** hoạt động lưu trữ, truy cập từ xa hoặc hỗ trợ quốc tế có thể kích hoạt nghĩa vụ bổ sung theo luật áp dụng.
-- **Thiếu minh bạch về thay đổi:** processor thay đơn vị lưu trữ hoặc thêm dịch vụ AI/analytics mà controller không được thông báo theo cơ chế đã cam kết.
-- **Rủi ro khi kết thúc dịch vụ:** dữ liệu tồn tại ở bản sao lưu, hệ thống hỗ trợ và các tầng xử lý mà không có kế hoạch hoàn trả/xóa phù hợp.
+- **Loss of data-flow control:** data routed to unapproved regions, services, or support units.
+- **Indirect privileges:** subprocessor operations staff or service accounts accessing data or broad admin rights.
+- **Contractual gaps:** the processor promises safeguards without binding subprocessors to matching duties.
+- **Investigative blind spots:** the processor cannot obtain logs, timestamps, provenance, or adequate details when a subprocessor suffers an incident.
+- **Cascading outages:** a subprocessor failure brings down the prime processor; backups or recovery channels may share the same provider.
+- **Cross-border transfers:** international storage, remote access, or support may trigger extra legal duties.
+- **Lack of change transparency:** the processor swaps storage hosts or adds AI/analytics services without notifying the controller as committed.
+- **Termination hazards:** data lingers in backups, support tools, and processing layers lacking return/deletion plans.
 
-### 2.1. Mô hình assurance nhiều lớp
+### 2.1. Multi-layer assurance model
 
 ~~~text
-Mục tiêu bảo mật và quyền dữ liệu của controller
+Controller's security objectives and data rights
       ↓
-Đánh giá rủi ro và yêu cầu đối với processor chính
+Risk assessment and requirements for prime processor
       ↓
-Điều kiện sử dụng subprocessor + hợp đồng chuyển tiếp nghĩa vụ
+Subprocessor authorization rules + contractual flow-down duties
       ↓
-Kiểm soát thực tế của subprocessor và các tầng liên quan
+Actual controls at subprocessor and relevant tiers
       ↓
-Bằng chứng: phạm vi, kỳ đánh giá, ngoại lệ, hoạt động kiểm chứng
+Evidence: scope, assessment period, exceptions, verification activities
       ↓
-Theo dõi thay đổi, sự cố, findings, hành động khắc phục
+Monitoring changes, incidents, findings, corrective actions
       ↓
-Chứng minh kết quả và rủi ro còn lại có người chịu trách nhiệm
+Substantiated outcomes and owned residual risk
 ~~~
 
-Không thể dựa vào câu “subprocessor đã được vendor phê duyệt” để kết luận **PASS**. Phải biết đã phê duyệt theo tiêu chí nào, khi nào, cho loại dữ liệu/mục đích gì và có bằng chứng cập nhật hay không.
+Never rely on "the subprocessor was approved by our vendor" to conclude **PASS**. Verify which criteria governed approval, when, for which data/purposes, and whether current evidence exists.
 
-## 3. Lập bản đồ dữ liệu và danh mục Subprocessor
+## 3. Data mapping and subprocessor inventory
 
-**Inventory** là đầu vào bắt buộc của assurance. Tài liệu phải xác định cả subprocessor đã biết, dịch vụ tích hợp có thể được bật theo cấu hình, sự tham gia của support/vendor operations, và các bên xử lý ở tầng tiếp theo trong phạm vi cần thiết.
+An **inventory** is mandatory input for assurance. Records must capture known subprocessors, configurable integrated features, vendor support/operations involvement, and next-tier processors where necessary.
 
-### 3.1. Bộ thuộc tính tối thiểu
+### 3.1. Minimum attributes
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 |---|---|
-| **Processor chính và dịch vụ** | Quan hệ thương mại/hợp đồng nào tạo ra hoạt động xử lý? |
-| **Tên pháp nhân subprocessor** | Bên nào thực tế xử lý? Có nhiều công ty thuộc tập đoàn hoặc pháp nhân theo khu vực không? |
-| **Mục đích xử lý** | Lưu trữ, vận chuyển, support, email, analytics, backup, monitoring hay chức năng khác? |
-| **Loại dữ liệu và chủ thể dữ liệu** | Dữ liệu tài khoản, liên hệ, giao dịch, dữ liệu nhạy cảm, trẻ em hoặc nhóm đối tượng đặc biệt nếu liên quan? |
-| **Luồng và hình thức truy cập** | Dữ liệu được truyền đi, lưu trữ, xử lý tại chỗ hay được truy cập từ xa? Có dữ liệu gốc hay chỉ pseudonymized? |
-| **Địa điểm** | Khu vực lưu trữ/xử lý, vị trí truy cập từ xa, địa điểm bên hỗ trợ và bên nhận tiếp theo. |
-| **Ngày bắt đầu và trạng thái cho phép** | Đã thông báo/được phê duyệt theo cơ chế áp dụng chưa; có hiệu lực từ khi nào? |
-| **Contract/DPA và điều khoản liên quan** | Nghĩa vụ bảo mật, xử lý theo chỉ dẫn, thông báo sự cố, hợp tác audit và return/delete được chuyển tiếp thế nào? |
-| **Bằng chứng kiểm soát** | Báo cáo kiểm toán, chứng nhận, assessment, bài kiểm tra, finding và hạn khắc phục. |
-| **Chủ sở hữu và mức rủi ro** | Ai quản trị quan hệ, theo dõi thay đổi, chấp nhận ngoại lệ và chịu trách nhiệm khi xảy ra sự cố? |
-| **Tầng xử lý tiếp theo** | Subprocessor có thuê thêm bên khác cho dữ liệu trong phạm vi không; cơ chế quản lý là gì? |
-| **Exit/deletion** | Dữ liệu được hoàn trả/xóa ra sao, bao gồm backup, log hoặc ticket trong giới hạn áp dụng? |
+| **Prime processor and service** | Which commercial/contractual relationship initiates processing? |
+| **Subprocessor legal entity** | Who actually processes? Are there multiple corporate affiliates or regional entities? |
+| **Processing purpose** | Storage, transit, support, email, analytics, backup, monitoring, or another function? |
+| **Data types and subjects** | Account, contact, transaction, sensitive data, children, or special categories if relevant? |
+| **Flows and access modes** | Transmitted, stored, processed locally, or accessed remotely? Raw or pseudonymized? |
+| **Locations** | Storage/processing regions, remote access origins, support and downstream locations. |
+| **Start date and authorization status** | Notified/approved per applicable mechanism; effective date? |
+| **Contract/DPA and relevant clauses** | How are security, instruction-bound processing, incident notice, audit aid, and return/deletion flowed down? |
+| **Control evidence** | Audit reports, certifications, assessments, tests, findings, and fix deadlines. |
+| **Owner and risk tier** | Who governs the relationship, tracks changes, approves exceptions, and handles incidents? |
+| **Next processing tier** | Does the subprocessor subcontract in-scope data further; how is that governed? |
+| **Exit/deletion** | How is data returned/deleted, including backups, logs, or tickets within applicable limits? |
 
-Không nên dùng một cột “vendor approved = yes” cho mọi mục đích. Việc phê duyệt một công ty để gửi email giao dịch không mặc nhiên cho phép dùng dữ liệu đó để huấn luyện mô hình hoặc chia sẻ với một dịch vụ phân tích mới.
+Avoid a single column "vendor approved = yes" covering all purposes. Approving a firm for transactional emails does not automatically authorize using that data to train models or feed a new analytics service.
 
-### 3.2. Ánh xạ dữ liệu theo nguồn–đích–mục đích
+### 3.2. Source–destination–purpose data mapping
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~mermaid
 flowchart TD
-    A["Doanh nghiệp bán lẻ (controller)"] -->|Thông tin khách hàng cho chăm sóc| B["CRM SaaS (processor)"]
-    B -->|Lưu bản ghi trong vùng được phê duyệt| C["Cloud hosting (subprocessor)"]
-    B -->|Gửi email phục vụ ticket| D["Email delivery (subprocessor)"]
-    B -.->|Nếu được bật, phải đánh giá lại| E["Analytics add-on mới"]
-    C -->|Vận hành/backup theo phạm vi cần rà soát| F["Tầng dịch vụ bổ sung"]
+    A["Retail enterprise (controller)"] -->|Customer care data| B["CRM SaaS (processor)"]
+    B -->|Stores records in approved region| C["Cloud hosting (subprocessor)"]
+    B -->|Dispatches ticket emails| D["Email delivery (subprocessor)"]
+    B -.->|If enabled, requires reassessment| E["New analytics add-on"]
+    C -->|Operations/backups requiring review| F["Supplemental service tier"]
 ~~~
 
-Từ bản đồ, người đánh giá cần làm rõ: CRM gửi những trường dữ liệu nào cho email delivery; cloud hosting ở đâu; ai có quyền truy cập từ xa; analytics add-on được bật mặc định hay lựa chọn; và nếu CRM thuê đơn vị hỗ trợ ngoài giờ thì đơn vị đó có truy cập ticket chứa dữ liệu khách hàng hay không.
+From this map, the assessor must clarify: which fields the CRM sends to email delivery; where cloud hosting sits; who holds remote access; whether the analytics add-on is enabled by default or opt-in; and whether after-hours support contractors can read tickets holding customer data.
 
-### 3.3. Danh sách công khai và danh mục thực tế có thể khác nhau
+### 3.3. Public lists may differ from actual tenant usage
 
-Một trang “Subprocessors” do vendor công bố có giá trị khởi đầu, nhưng có thể ghi các đơn vị **có thể** dùng, không nhất thiết tất cả đều xử lý dữ liệu của tenant cụ thể. Ngược lại, một dịch vụ hỗ trợ được kích hoạt theo hợp đồng riêng có thể không hiển thị trên danh sách chung. Assurance cần **đối chiếu** danh sách được công bố, DPA/hợp đồng, cấu hình tenant, sơ đồ luồng dữ liệu, tài liệu sản phẩm, lịch sử thay đổi và xác nhận có bằng chứng từ nhà cung cấp.
+A vendor's public "Subprocessors" page is a starting point, yet may list firms that *may* be used without processing a specific tenant's data. Conversely, optional support services activated by separate agreements might be absent from public lists. Assurance must **reconcile** public lists, DPAs/contracts, tenant configs, data-flow diagrams, product docs, change logs, and evidence-backed vendor confirmations.
 
-Nếu không thể xác minh một mắt xích đang xử lý dữ liệu hay không, ghi **INCONCLUSIVE** cho tiêu chí tương ứng; không tự coi không có vì danh sách thiếu thông tin.
+If you cannot verify whether a link processes data, record **INCONCLUSIVE** for that criterion; never assume absence merely because a list omits it.
 
-## 4. Nguồn nghĩa vụ: Hợp đồng, quy định và quyền quyết định
+## 4. Sources of obligations: contracts, regulations, and decision rights
 
-Vai trò, quyền và nghĩa vụ cụ thể phụ thuộc luật áp dụng, loại dữ liệu, địa điểm, mục đích, hợp đồng và mô hình dịch vụ. Những điểm dưới đây là nguyên tắc khái quát, không thay thế tư vấn pháp lý cho một giao dịch cụ thể.
+Specific roles, rights, and duties depend on applicable law, data categories, locations, purposes, contracts, and service models. The points below are general principles and do not substitute for legal counsel on specific transactions.
 
-### 4.1. Nếu GDPR áp dụng
+### 4.1. Where GDPR applies
 
-Đối với hoạt động xử lý thuộc phạm vi **GDPR**, Điều 28 đặt ra những yêu cầu quan trọng về việc processor sử dụng processor khác. Các nguyên tắc thường cần được đối chiếu gồm:
+For processing within **GDPR** scope, Article 28 sets key rules when a processor engages another processor. Principles typically cross-checked include:
 
-- Processor **không được thuê processor khác** cho hoạt động xử lý liên quan nếu không có **ủy quyền bằng văn bản trước** của controller, theo hình thức cụ thể hoặc chung tùy thỏa thuận.
-- Khi dùng **ủy quyền chung bằng văn bản**, processor phải thông tin về các thay đổi dự định liên quan thêm/thay subprocessor, tạo cơ hội để controller phản đối theo cơ chế áp dụng.
-- Processor cần ràng buộc subprocessor bằng các nghĩa vụ bảo vệ dữ liệu về cơ bản tương ứng với nghĩa vụ processor phải thực hiện với controller, bao gồm bảo đảm áp dụng biện pháp kỹ thuật và tổ chức phù hợp.
-- Nếu subprocessor không thực hiện được nghĩa vụ bảo vệ dữ liệu, **processor ban đầu vẫn chịu trách nhiệm đối với controller** về việc subprocessor thực hiện nghĩa vụ theo Điều 28(4).
-- Các điều kiện về chỉ dẫn xử lý, bảo mật, an toàn, hỗ trợ controller, kết thúc dịch vụ và khả năng cung cấp thông tin/audit phải được xử lý trong cấu trúc hợp đồng phù hợp.
+- A processor **must not engage another processor** for relevant processing without **prior specific or general written authorization** of the controller, per agreement.
+- Under **general written authorization**, the processor must inform the controller of intended changes adding or replacing subprocessors, giving the controller opportunity to object under applicable mechanisms.
+- The processor must impose substantially similar data protection obligations on the subprocessor as bind the processor to the controller, including ensuring appropriate technical and organizational measures.
+- Where a subprocessor fails to fulfill its data protection duties, **the initial processor remains fully liable to the controller** for performance of that subprocessor's obligations under Article 28(4).
+- Conditions regarding processing instructions, security, controller assistance, end of service, and information/audit availability must be structured properly in contracts.
 
-**Lưu ý:** quyền phản đối, thời hạn thông báo, xử lý hậu quả khi phản đối và quyền chấm dứt theo cách cụ thể cần đọc điều khoản hợp đồng và quy định áp dụng. Không tự khẳng định mọi controller có quyền phủ quyết tuyệt đối trong mọi trường hợp hoặc mọi hợp đồng đều phải dùng một thời hạn thông báo cố định.
+**Note:** objection rights, notice windows, consequences of objection, and termination mechanisms require reading specific contract terms and applicable rules. Never assert every controller holds an absolute veto in all cases or that every contract uses one fixed notice window.
 
-Với các luật bảo vệ dữ liệu khác, khái niệm và yêu cầu có thể khác; phải kiểm tra nghĩa vụ tại các khu vực dữ liệu được thu thập, xử lý hoặc chuyển đến. Một chứng nhận bảo mật không tự bảo đảm tuân thủ tất cả yêu cầu về vai trò, cơ sở pháp lý hoặc chuyển dữ liệu.
+Under other privacy laws, concepts and rules may differ; inspect obligations across jurisdictions where data is collected, processed, or transferred. A security certification does not automatically ensure compliance with role, legal-basis, or transfer rules.
 
-### 4.2. Checklist điều khoản hợp đồng/điều khoản xử lý dữ liệu
+### 4.2. Contract / DPA clause checklist
 
-| Nhóm điều khoản | Câu hỏi assurance | Bằng chứng cần đối chiếu |
+| Clause group | Assurance question | Evidence to reconcile |
 |---|---|---|
-| **Mục đích và chỉ dẫn** | Có quy định rõ subprocessor chỉ xử lý dữ liệu cần thiết theo hoạt động được cho phép không? | DPA, service description, data flow và cấu hình sử dụng. |
-| **Ủy quyền sử dụng** | Hình thức cho phép là cụ thể hay chung; ai phê duyệt; quy trình thay đổi thế nào? | Điều khoản hợp đồng, approval record, thông báo và phản hồi. |
-| **Flow-down obligations** | Nghĩa vụ bảo mật, kiểm soát và hỗ trợ có được ràng buộc xuống subprocessor không? | Cam kết hợp đồng, bản tóm tắt điều khoản tương ứng, legal attestation phù hợp. |
-| **Security measures** | Có baseline an ninh tương xứng với dữ liệu/rủi ro và quyền audit phù hợp? | Security schedule, assessment, control evidence, findings. |
-| **Incident assistance** | Bên xử lý phụ phải báo cho processor khi nào, cung cấp dữ kiện gì và hỗ trợ điều tra/ứng phó ra sao? | Incident clause, contact path, thử quy trình và cam kết SLA nếu có. |
-| **International transfer** | Có phân loại đường chuyển quốc tế và cơ chế hợp pháp áp dụng không? | Đánh giá chuyển dữ liệu, phụ lục/biện pháp bổ sung khi cần. |
-| **Return/delete** | Kết thúc hợp đồng có hoàn trả/xóa dữ liệu và quản trị bản sao theo điều kiện áp dụng? | Điều khoản xóa, lộ trình dữ liệu, chứng cứ xác nhận và ngoại lệ pháp lý. |
-| **Audit/transparency** | Controller/processor có thể nhận thông tin cần thiết để chứng minh kiểm soát không? | Báo cáo audit, phạm vi quyền đánh giá, thông tin sẵn có và hạn chế. |
-| **Liability và remedies** | Trách nhiệm và phương án khắc phục khi vi phạm đã được pháp lý/kinh doanh xem xét? | Điều khoản trách nhiệm, cơ chế xử lý tranh chấp và chấm dứt. |
+| **Purpose and instructions** | Clearly binds subprocessor to process only data needed for authorized tasks? | DPA, service description, data flows, and active config. |
+| **Authorization to engage** | Specific or general authorization; who approves; how do changes work? | Contract clauses, approval records, notices, and responses. |
+| **Flow-down obligations** | Are security, control, and assistance duties flowed down to subprocessors? | Contractual commitments, summaries of matching terms, appropriate legal attestations. |
+| **Security measures** | Security baseline commensurate with data/risk and appropriate audit rights? | Security schedule, assessments, control evidence, findings. |
+| **Incident assistance** | When must the subprocessor notify the processor, share facts, and aid forensics/response? | Incident clauses, contact paths, process tests, SLAs if applicable. |
+| **International transfers** | Are international paths classified with applicable lawful transfer mechanisms? | Transfer assessments, addenda/supplemental measures as needed. |
+| **Return/delete** | Does termination mandate data return/deletion and copy governance under applicable terms? | Deletion clauses, data lifecycle maps, confirmation evidence, legal holds. |
+| **Audit/transparency** | Can controller/processor obtain info needed to substantiate controls? | Audit reports, assessment scopes, available info, and limits. |
+| **Liability and remedies** | Have liability and breach remedies been reviewed by legal/business? | Liability terms, dispute resolution, and termination clauses. |
 
-Không nhất thiết controller được đọc nguyên văn mọi hợp đồng thương mại giữa processor và subprocessor; có thể dùng thông tin, xác nhận, mẫu điều khoản, báo cáo assurance hoặc quyền audit được thỏa thuận. Nhưng **không tiếp cận được hợp đồng** không cho phép người đánh giá suy đoán rằng mọi nghĩa vụ đã được chuyển tiếp đầy đủ.
+The controller need not read verbatim commercial contracts between processor and subprocessor; disclosures, attestations, template terms, assurance reports, or agreed audit rights may suffice. However, **lacking access to contracts** does not permit assessors to assume all obligations flowed down cleanly.
 
-## 5. Quy trình cho phép và thay đổi Subprocessor
+## 5. Subprocessor authorization and change workflow
 
-Subprocessor có thể được bổ sung khi nhà cung cấp đổi hạ tầng, mở tính năng, thêm công ty hỗ trợ hoặc thuê đơn vị khác. **Change management** là trọng tâm của assurance liên tục.
+Subprocessors may be added when vendors shift infrastructure, launch features, hire support firms, or outsource functions. **Change management** sits at the heart of continuous assurance.
 
 ~~~mermaid
 flowchart TD
-    A["Processor đề xuất thêm hoặc thay subprocessor"] --> B["Thông tin: pháp nhân, mục đích, dữ liệu, nơi xử lý, ngày dự kiến"]
-    B --> C["Đối chiếu hợp đồng và phạm vi ủy quyền"]
-    C --> D["Đánh giá rủi ro và yêu cầu kiểm soát"]
-    D --> E{"Đủ bằng chứng và đúng cơ chế cho phép?"}
-    E -->|Không| F["Yêu cầu bổ sung / phản đối / dừng theo quyền áp dụng"]
-    F --> G["Đánh giá lại hoặc xác định phương án thay thế"]
+    A["Processor proposes adding or replacing subprocessor"] --> B["Details: legal entity, purpose, data, locations, effective date"]
+    B --> C["Cross-check contract and authorization scope"]
+    C --> D["Assess risk and control requirements"]
+    D --> E{"Sufficient evidence and valid authorization path?"}
+    E -->|No| F["Request info / object / halt per applicable rights"]
+    F --> G["Reassess or identify alternative"]
     G --> C
-    E -->|Có| H["Phê duyệt hoặc ghi nhận kết quả theo quy trình"]
-    H --> I["Cập nhật inventory, DPA/record và trạng thái thực thi"]
-    I --> J["Giám sát, kiểm thử và xem xét định kỳ"]
+    E -->|Yes| H["Approve or log outcome per workflow"]
+    H --> I["Update inventory, DPA/records, and runtime state"]
+    I --> J["Monitor, test, and review periodically"]
     J --> A
 ~~~
 
-### 5.1. Dữ liệu cần có trong thông báo thay đổi
+### 5.1. Required details in a change notice
 
-Một thông báo hữu ích cần nêu danh tính pháp nhân, dịch vụ, mục đích và tính năng liên quan, loại dữ liệu và chủ thể dữ liệu bị ảnh hưởng, địa điểm xử lý/lưu trữ/truy cập từ xa, tầng xử lý tiếp theo khi liên quan, ngày dự kiến sử dụng, biện pháp kiểm soát và sự khác biệt so với danh sách cũ.
+A useful notice specifies legal entity identity, service, purpose and related features, affected data types and subjects, storage/processing/remote-access locations, next processing tier where relevant, planned effective date, controls, and delta from the prior list.
 
-**Một email chỉ ghi “chúng tôi đã cập nhật danh sách subprocessor” có thể không đủ** nếu không thể xác định thay đổi thực tế và tác động đến tenant của tổ chức.
+**An email reading only "we updated our subprocessor list" can be insufficient** if actual changes and impact on your tenant cannot be determined.
 
-### 5.2. Phân nhánh theo hình thức ủy quyền
+### 5.2. Branching by authorization mode
 
-- **Ủy quyền cụ thể:** xác minh bên xử lý phụ/hoạt động xử lý được controller cho phép bằng văn bản trước khi sử dụng theo cơ chế áp dụng.
-- **Ủy quyền chung:** xác minh thay đổi dự kiến được thông báo theo điều kiện hợp đồng/luật áp dụng và controller có cơ hội thực hiện quyền phản đối; lưu bằng chứng ngày nhận, nội dung, phản hồi, thời hạn và quyết định.
-- **Thay đổi ngoài phạm vi đã cho phép:** cần đánh giá lại hoặc giải quyết theo hợp đồng trước khi mở quyền truy cập dữ liệu mới.
-- **Chưa đủ thông tin:** không mặc định đồng ý về mặt assurance; ghi khoảng trống, yêu cầu bổ sung và áp dụng giới hạn theo mức rủi ro.
+- **Specific authorization:** verify the subprocessor/processing task received written controller permission prior to use under applicable procedures.
+- **General authorization:** verify planned changes were notified per contract/law and the controller had opportunity to object; log receipt date, content, responses, deadlines, and decisions.
+- **Changes outside authorized scope:** reassess or address contractually before enabling new data access.
+- **Insufficient details:** do not treat as approved for assurance; log gaps, request details, and apply risk-based limits.
 
-### 5.3. Tránh “phê duyệt bằng im lặng” không được kiểm soát
+### 5.3. Avoiding uncontrolled "approval by silence"
 
-Dù thỏa thuận cho phép cơ chế thông báo và phản hồi trong một khoảng thời gian, tổ chức vẫn cần quy trình **nhận thông báo, phân công người xem, theo dõi deadline, đánh giá rủi ro và lưu quyết định**. Hộp thư không ai quản lý hoặc trang web không được theo dõi có thể khiến một thay đổi có tác động lớn bị bỏ sót.
+Even where agreements allow notice-and-objection windows, organizations need a process to **ingest notices, assign reviewers, track deadlines, assess risks, and log decisions**. Unmonitored inboxes or untracked web pages cause high-impact changes to slip through unnoticed.
 
-Giao diện có nút “Accept” không tự chứng minh người bấm có đúng thẩm quyền chấp nhận rủi ro. Lưu record gồm người phê duyệt, phạm vi, rủi ro, bằng chứng, điều kiện/ngoại lệ và thời điểm hiệu lực.
+A portal "Accept" button does not prove the clicker held risk-acceptance authority. Record approver, scope, risks, evidence, conditions/exceptions, and effective dates.
 
-## 6. Thẩm định Subprocessor theo rủi ro
+## 6. Risk-based subprocessor due diligence
 
-Không phải mọi subprocessor cần cùng mức đánh giá. Một đơn vị chỉ xử lý pseudonymous event đã được giới hạn có thể khác với nhà cung cấp lưu toàn bộ dữ liệu nhận diện khách hàng, có quyền quản trị, xử lý nhiều quốc gia và là điểm lỗi duy nhất của dịch vụ trọng yếu.
+Not every subprocessor requires equal scrutiny. An entity processing bounded pseudonymous events differs from one storing full identifiable customer records with admin privileges across countries as a critical single point of failure.
 
-### 6.1. Những tiêu chí ưu tiên
+### 6.1. Priority factors
 
-| Yếu tố rủi ro | Cần đánh giá |
+| Risk factor | What to assess |
 |---|---|
-| **Độ nhạy cảm dữ liệu** | Dữ liệu cá nhân gì, quy mô bao nhiêu, có thể gây thiệt hại gì khi lộ/sửa/mất? |
-| **Quyền truy cập** | Subprocessor có khả năng đọc plaintext, giải mã, export hoặc thực hiện hành động đặc quyền không? |
-| **Khối lượng và tần suất** | Dữ liệu liên tục, batch định kỳ, chỉ khi support hay khi bật tính năng? |
-| **Vị trí và luồng chuyển** | Lưu ở đâu, ai có thể truy cập từ xa, các luật/giới hạn địa lý nào có thể áp dụng? |
-| **Tính thiết yếu** | Dịch vụ chính có dừng nếu subprocessor lỗi không; có phương án thay thế không? |
-| **Phụ thuộc chung** | Nhiều processor sử dụng cùng hạ tầng hoặc cùng key/identity provider không? |
-| **Bề mặt tấn công** | API, quyền quản trị, tích hợp webhook, agent, token hay pipeline nào được cấp? |
-| **Lịch sử và maturity** | Incident, findings, ngoại lệ kiểm toán, kết quả khắc phục và khả năng hỗ trợ. |
-| **Độ minh bạch** | Có thể cung cấp danh sách, scope, control evidence, thông báo thay đổi và hỗ trợ điều tra không? |
-| **Khả năng exit** | Trả/xóa dữ liệu, thay thế nhà cung cấp, chuyển đổi workload và quyền truy cập ra sao? |
+| **Data sensitivity** | Which personal data, what scale, what harm from leak/tampering/loss? |
+| **Access privileges** | Can the subprocessor read plaintext, decrypt, export, or run privileged actions? |
+| **Volume and frequency** | Continuous streams, scheduled batches, support-only, or feature-gated? |
+| **Locations and transfer flows** | Storage sites, remote access origins, potentially applicable geographic rules/limits? |
+| **Criticality** | Does the prime service halt if this subprocessor fails; are alternatives ready? |
+| **Shared dependencies** | Do multiple processors share this infrastructure or key/identity provider? |
+| **Attack surface** | APIs, admin rights, webhooks, agents, tokens, or pipelines granted? |
+| **History and maturity** | Incidents, findings, audit exceptions, remediation outcomes, support capability. |
+| **Transparency** | Can it supply lists, scopes, control evidence, change notices, and investigative aid? |
+| **Exit feasibility** | Data return/deletion, vendor replacement, workload migration, and access removal? |
 
-### 6.2. Một ví dụ đánh giá phân tầng
+### 6.2. Tiered evaluation example
 
-- **Rủi ro cao:** lưu dữ liệu khách hàng ở quy mô lớn; có khả năng truy cập rõ dạng; hỗ trợ xuyên biên giới; ảnh hưởng tới nghiệp vụ trọng yếu. Yêu cầu due diligence sâu, đánh giá nghĩa vụ pháp lý và control evidence, phê duyệt bởi các vai trò phù hợp, giám sát chặt và thử điều kiện exit.
-- **Rủi ro trung bình:** xử lý một tập dữ liệu hạn chế và chịu ảnh hưởng vận hành có thể thay thế được. Cần xác nhận cơ chế cho phép, kiểm soát an ninh thiết yếu, thông tin xử lý và chu kỳ review tương xứng.
-- **Rủi ro thấp theo phạm vi đã chứng minh:** dữ liệu đã được tối thiểu hóa, quyền hạn hẹp, xử lý không trọng yếu. Có thể dùng chứng cứ tiêu chuẩn và review định kỳ phù hợp, nhưng **không bỏ** yêu cầu ủy quyền/hợp đồng khi luật áp dụng vẫn đòi hỏi.
+- **High risk:** stores large-scale customer data; plaintext access; cross-border support; impacts critical operations. Requires deep due diligence, legal/control evidence review, appropriate role approvals, tight monitoring, and exit testing.
+- **Medium risk:** processes limited data with replaceable operational impact. Requires verifying authorization mode, core security controls, processing details, and proportional review cadence.
+- **Low risk within proven scope:** minimized data, narrow privileges, non-critical processing. May use standard evidence and periodic checks, while **never waiving** contractual/legal authorization requirements where applicable.
 
-Các nhãn rủi ro ở đây là ví dụ. Quyết định phải gắn với ngưỡng nội bộ và kết quả có bằng chứng; không chỉ dựa vào số lượng chứng nhận.
+These risk labels are illustrative. Decisions must match internal thresholds and evidence-backed findings rather than certification counts alone.
 
-## 7. Kiểm soát kỹ thuật và tổ chức cần xem xét
+## 7. Technical and organizational controls to inspect
 
-Đây là bộ control mẫu để đánh giá subprocessor trong phạm vi xử lý thực tế. Không phải mọi biện pháp đều thích hợp với mọi dịch vụ, nhưng mọi ngoại lệ quan trọng cần được giải thích.
+This sample control set evaluates subprocessors within actual processing scope. Not every control suits every service, though material exclusions require explanation.
 
-| Nhóm kiểm soát | Câu hỏi thực tế | Bằng chứng tiềm năng |
+| Control group | Practical questions | Potential evidence |
 |---|---|---|
-| **Identity & access** | Có quyền tối thiểu, MFA/SSO cho quản trị, joiner–mover–leaver, access review, giới hạn hỗ trợ tạm thời? | Chính sách IAM, role matrix, kết quả access review, record truy cập hỗ trợ. |
-| **Data minimization** | Chỉ chuyển các trường cần thiết cho mục đích được phê duyệt? | API payload schema đã ẩn dữ liệu nhạy cảm, DFD, cấu hình export/field mapping. |
-| **Encryption & key management** | Dữ liệu được bảo vệ khi truyền/lưu; ai kiểm soát khóa và có thể giải mã? | TLS/config, encryption design, KMS policy, key rotation và scope. |
-| **Segregation** | Dữ liệu của các controller/tenant được cô lập logic hoặc vật lý phù hợp? | Kiến trúc đa tenant, kiểm thử phân quyền, audit scope và kết quả đánh giá. |
-| **Logging & monitoring** | Hành động quản trị, truy cập dữ liệu và thay đổi cấu hình quan trọng có thể truy vết? | Log sample an toàn, chính sách retention, cảnh báo và kiểm thử pipeline. |
-| **Vulnerability management** | Có cơ chế theo dõi bản vá, kiểm soát cấu hình, phát hiện và khắc phục lỗ hổng? | Chính sách, đánh giá độc lập, finding sample, thời gian khắc phục đã kiểm tra. |
-| **Secure development** | Quy trình thay đổi, bảo vệ CI/CD, dependency, review và kiểm thử bảo mật phù hợp? | SDLC policy, chứng cứ build/release, kiểm soát truy cập repo, review mẫu. |
-| **Incident response** | Có kênh báo sự cố, escalation, thông tin cung cấp và thời hạn theo hợp đồng? | IR plan, contact list, tabletop report, mẫu thông báo và ticket thử. |
-| **BC/DR** | Có backup, redundancy, recovery/restore test và kế hoạch khi phụ thuộc khác lỗi? | BIA, RTO/RPO theo thỏa thuận, kết quả DR test, exceptions. |
-| **Privacy governance** | Có ghi mục đích, hạn lưu, xóa/hoàn trả, hỗ trợ yêu cầu chủ thể dữ liệu và thay đổi subprocessor? | DPA, retention schedule, deletion process, policy và evidence thử. |
-| **Supplier chain** | Subprocessor có cơ chế kiểm soát các bên mà họ thuê lại? | Supplier policy, danh mục phụ thuộc, cơ chế flow-down và notification. |
+| **Identity & access** | Least privilege, admin MFA/SSO, joiner–mover–leaver, access reviews, time-bound support limits? | IAM policies, role matrices, access review outputs, support access records. |
+| **Data minimization** | Are only fields needed for the approved purpose transferred? | Sanitized API payload schemas, DFDs, export/field-mapping configs. |
+| **Encryption & key management** | Protected in transit/at rest; who controls keys and can decrypt? | TLS/configs, encryption designs, KMS policies, key rotation, and scopes. |
+| **Segregation** | Are controller/tenant datasets logically or physically isolated appropriately? | Multi-tenant architecture, authz tests, audit scopes, and results. |
+| **Logging & monitoring** | Are admin actions, data reads, and key config changes traceable? | Safe log samples, retention policies, alerts, and pipeline tests. |
+| **Vulnerability management** | Mechanisms for patching, config baselines, scanning, and remediation? | Policies, independent assessments, finding samples, verified fix SLAs. |
+| **Secure development** | Change workflows, CI/CD protection, dependency management, security reviews/tests? | SDLC policies, build/release evidence, repo access controls, sample reviews. |
+| **Incident response** | Incident channels, escalation, required disclosures, and contractual deadlines? | IR plans, contact lists, tabletop reports, notice templates, test tickets. |
+| **BC/DR** | Backups, redundancy, restore tests, and dependency-failure plans? | BIA, agreed RTO/RPO, DR test outcomes, exceptions. |
+| **Privacy governance** | Purpose, retention limits, deletion/return, data-subject support, subprocessor shifts? | DPA, retention schedules, deletion workflows, policies, test evidence. |
+| **Supplier chain** | Does the subprocessor govern its own subcontractors? | Supplier policies, dependency lists, flow-down and notice mechanisms. |
 
-**Các bảo vệ không thể thay thế lẫn nhau.** Mã hóa at rest không giúp giữ bí mật nếu tài khoản support được phép giải mã đã bị chiếm. Audit report sạch không thay thế khả năng thu hồi quyền khi nhân viên rời công ty. Một RTO thấp không chứng minh nguồn phục hồi không chứa dữ liệu sai.
+**Protections are not interchangeable.** Encryption at rest fails to protect confidentiality if a support account allowed to decrypt is hijacked. A clean audit report cannot replace revoking departing staff access. Low RTO does not prove restored backups hold uncorrupted data.
 
-### 7.1. Kiểm soát hỗ trợ từ xa và truy cập đặc quyền
+### 7.1. Remote support and privileged access controls
 
-Một nhà cung cấp có thể cam kết dữ liệu được lưu trong vùng A nhưng đội hỗ trợ ở vùng khác có quyền đọc log, ticket hoặc dữ liệu sản xuất. Assurance cần tách ba trục: **nơi lưu**, **nơi xử lý/truy cập** và **ai có quyền**. Kiểm tra yêu cầu phân quyền và giới hạn dữ liệu thực tế, có cơ chế phê duyệt theo ca, audit, redaction và thu hồi quyền hỗ trợ.
+A vendor may commit to storing data in Region A while support engineers in another region read logs, tickets, or production data. Assurance must separate three axes: **storage location**, **processing/access origin**, and **who holds access**. Check role restrictions and practical data minimization, shift/ticket approvals, auditing, redaction, and support access revocation.
 
-### 7.2. Kiểm soát bản sao, log và dữ liệu phát sinh
+### 7.2. Copies, logs, and derived data controls
 
-Dữ liệu có thể xuất hiện trong backup, telemetry, log debug, hệ thống tìm kiếm, queue, ticket hỗ trợ hoặc kho đối soát. Nếu chỉ kiểm tra primary database, có thể bỏ các bản sao ngoài phạm vi. Cần xác định dữ liệu nào là **derived data** có thể liên kết trở lại cá nhân, mục đích xử lý và thời hạn lưu của từng kho.
+Data surfaces in backups, telemetry, debug logs, search indexes, queues, support tickets, and reconciliation stores. Inspecting only the primary database misses out-of-scope copies. Identify **derived data** linkable back to individuals, processing purposes, and retention rules per store.
 
-## 8. Đánh giá chứng cứ: Báo cáo, chứng nhận và kiểm thử
+## 8. Evaluating evidence: reports, certifications, and testing
 
-Bên xử lý phụ không nhất thiết cho phép khách hàng cuối kiểm tra trực tiếp toàn bộ hệ thống. Mức assurance thường là tổ hợp các nguồn:
+Subprocessors rarely grant end customers direct inspection across entire platforms. Assurance usually blends sources:
 
-- **Tài liệu hợp đồng:** DPA, security schedule, mô tả xử lý, danh sách subprocessor, điều khoản audit/incident/deletion.
-- **Chứng nhận và báo cáo độc lập:** ví dụ phạm vi chứng nhận ISO/IEC 27001 hoặc báo cáo SOC 2 khi thực sự phù hợp.
-- **Câu trả lời thẩm định:** phương pháp vận hành control, bằng chứng được phép chia sẻ, hạn chế và người xác nhận.
-- **Bằng chứng vận hành:** access review, audit configuration, vulnerability remediation, BC/DR test, incident drill và kết quả xử lý finding.
-- **Kiểm tra của processor chính:** cách processor đánh giá, lựa chọn, ký hợp đồng, giám sát và phát hiện thay đổi đối với subprocessor.
-- **Kiểm thử của controller trong phần mình được phép:** kiểm tra cấu hình tenant, quyền tích hợp, synthetic event, log export hoặc thử quy trình hỗ trợ với dữ liệu giả.
+- **Contractual documents:** DPA, security schedules, processing descriptions, subprocessor lists, audit/incident/deletion terms.
+- **Independent certifications and reports:** e.g., scoped ISO/IEC 27001 certificates or SOC 2 reports where genuinely applicable.
+- **Due diligence responses:** control operations, shareable evidence, limitations, and attestors.
+- **Operational evidence:** access reviews, audit configs, vulnerability fixes, BC/DR tests, incident drills, finding closures.
+- **Prime processor oversight:** how the processor evaluates, selects, contracts, monitors, and detects subprocessor shifts.
+- **Customer-permitted controller testing:** tenant configurations, integration privileges, synthetic events, log exports, or support workflow tests with dummy data.
 
-### 8.1. Đọc báo cáo đúng phạm vi
+### 8.1. Reading reports within scope
 
-Một chứng nhận hoặc báo cáo không thể được dùng như một con dấu “an toàn cho mọi trường hợp”. Người đánh giá cần xác định:
+No certificate or report acts as a universal "secure everywhere" stamp. Assessors must check:
 
-1. **Tên pháp nhân/đơn vị và dịch vụ** trong báo cáo có đúng bên xử lý dữ liệu không?
-2. **Phạm vi hệ thống, khu vực và các control** có bao phủ dịch vụ/tính năng liên quan không?
-3. **Thời kỳ đánh giá và ngày hiệu lực** có phù hợp với thời điểm ra quyết định không?
-4. Có **ngoại lệ, ý kiến hạn chế, phát hiện hoặc phần loại trừ** nào liên quan đến rủi ro này không?
-5. Nếu có **subservice organizations**, báo cáo đã bao gồm chúng hay loại trừ; ai chịu trách nhiệm kiểm tra phần bị loại trừ?
-6. Có **customer/user entity controls** hoặc shared responsibility yêu cầu controller/processor chính phải tự thực hiện không?
-7. Đã có thay đổi lớn, incident hoặc phạm vi mới kể từ kỳ đánh giá cần cập nhật bằng chứng chưa?
+1. Do **legal entity/unit and service names** match the actual data processor?
+2. Do **system scopes, regions, and controls** cover the relevant service/features?
+3. Do **examination periods and validity dates** align with the decision date?
+4. Are there **exceptions, qualified opinions, findings, or exclusions** impacting this risk?
+5. If **subservice organizations** exist, are they inclusive or carved out; who verifies carved-out parts?
+6. Are there **customer/user entity controls** or shared duties the controller/prime processor must implement?
+7. Have major changes, incidents, or new scopes occurred post-report requiring refreshed evidence?
 
-Ví dụ **SOC 2 Type 2** có thể cung cấp thông tin về thiết kế và hoạt động của control trong một kỳ được kiểm toán, nhưng không tự bảo đảm dữ liệu của tenant cụ thể đã được cấu hình đúng hoặc tất cả subprocessor bên dưới đều nằm trong phạm vi. **ISO/IEC 27001** xác nhận hệ thống quản lý an toàn thông tin theo phạm vi chứng nhận, không phải chứng nhận rằng mọi luồng dữ liệu và nghĩa vụ quyền riêng tư được đáp ứng tuyệt đối.
+For example, **SOC 2 Type 2** informs on control design and operation during an audited period, yet does not guarantee a specific tenant is configured properly or every underlying subprocessor sits in scope. **ISO/IEC 27001** certifies an ISMS within its certified scope, not absolute compliance across all data flows and privacy duties.
 
-### 8.2. Không kiểm thử ngoài phạm vi được phép
+### 8.2. Never test outside authorized boundaries
 
-Assurance có thể yêu cầu bằng chứng từ nhà cung cấp, nhưng không mặc định có quyền quét mạng, pentest, truy cập log người dùng khác hoặc chạy payload trên hạ tầng của subprocessor. Các kiểm tra kỹ thuật phải có **phạm vi, quyền và biện pháp bảo vệ dữ liệu được phê duyệt**. Khi không có quyền kiểm thử, dùng bằng chứng độc lập hoặc đánh giá gián tiếp phù hợp; ghi rõ mức tin cậy và giới hạn.
+Assurance may request vendor evidence, yet never grants implicit rights to network-scan, pentest, inspect other users' logs, or execute payloads on subprocessor infrastructure. Technical tests require **approved scope, authorization, and data safeguards**. Where direct testing is barred, use independent evidence or appropriate indirect review, documenting confidence and limits.
 
-## 9. Luồng dữ liệu xuyên biên giới và nơi lưu trữ
+## 9. Cross-border data flows and storage locations
 
-Một subprocessor có thể tác động đến nghĩa vụ chuyển dữ liệu cá nhân qua biên giới ngay cả khi hạ tầng ứng dụng của controller vẫn đặt ở một quốc gia. Cần phân tích **dòng dữ liệu thực tế**: transfer API, backup, replication, log, support access, system administration và cả trường hợp bên xử lý phụ ở nhiều khu vực.
+A subprocessor can trigger cross-border data-transfer obligations even when the controller's app infrastructure remains domestic. Analyze **actual data paths**: API transfers, backups, replication, logs, support access, system admin, and multi-region subprocessors.
 
-### 9.1. Những câu hỏi quan trọng
+### 9.1. Key questions
 
-- Dữ liệu phát sinh ở đâu và bên nào kiểm soát hoạt động xử lý?
-- Có **chuyển hoặc truy cập từ quốc gia/vùng pháp lý khác** theo định nghĩa của luật áp dụng không?
-- Loại dữ liệu, chủ thể dữ liệu và mức nhạy cảm nào nằm trong luồng đó?
-- Ai là bên gửi/nhận dữ liệu, trong vai trò controller/processor/subprocessor nào?
-- Cơ chế chuyển dữ liệu hợp pháp cần áp dụng là gì (ví dụ quyết định adequacy, điều khoản hợp đồng mẫu hoặc cơ chế khác, **nếu luật áp dụng yêu cầu**)? Có cần đánh giá/bảo vệ bổ sung không?
-- Biện pháp mã hóa, quyền quản trị, quản lý khóa và truy cập của nhân sự ở các vị trí khác nhau có phù hợp không?
-- Luồng dữ liệu có thể thay đổi khi vendor bổ sung region, đội hỗ trợ hoặc dịch vụ mới không?
+- Where does data originate and who controls processing?
+- Is there **transfer or access from another country/jurisdiction** as defined by applicable law?
+- Which data types, subjects, and sensitivities traverse that flow?
+- Who sends/receives in which controller/processor/subprocessor role?
+- Which lawful transfer mechanism applies (e.g., adequacy decisions, standard contractual clauses, or others **if required by law**)? Are supplemental assessments/safeguards needed?
+- Are encryption, admin rights, key custody, and personnel access across locations appropriate?
+- Can flows shift when the vendor adds regions, support teams, or features?
 
-Không được tuyên bố rằng chọn một **data residency region** là đã giải quyết mọi nghĩa vụ: nơi lưu dữ liệu và nơi được phép truy cập/xử lý có thể khác nhau. Ngược lại, cũng không tự suy luận mọi kết nối quốc tế đều là chuyển dữ liệu bị cấm; cần xác định luật và điều kiện thực tế.
+Never claim picking a **data residency region** resolves all obligations: storage locations and permitted access/processing locations may differ. Conversely, do not assume every cross-border link is unlawful; check actual laws and conditions.
 
-### 9.2. Phân biệt cơ sở pháp lý và control bảo mật
+### 9.2. Separating legal basis from security controls
 
-Mã hóa/TLS làm giảm rủi ro bảo mật trên đường truyền, nhưng **không tự tạo cơ chế pháp lý hợp lệ** cho transfer. Ngược lại, có giấy tờ chuyển dữ liệu hợp lệ không chứng minh hệ thống đã giới hạn quyền hoặc mã hóa đúng. Assessment nên ghi riêng **legal/contractual outcome** và **technical security outcome** để tránh dùng một kết quả thay thế cho kết quả khác.
+Encryption/TLS mitigates transit security risk without **creating a lawful transfer mechanism**. Conversely, valid transfer paperwork does not prove systems enforce access limits or encryption. Record **legal/contractual outcomes** separately from **technical security outcomes** to avoid substituting one for the other.
 
-## 10. Quy trình assurance từ onboarding đến offboarding
+## 10. End-to-end assurance process from onboarding to offboarding
 
 ~~~mermaid
 flowchart TD
-    A["Nhận diện subprocessor và dữ liệu xử lý"] --> B["Lập inventory, purpose, data flow, địa điểm"]
-    B --> C["Đánh giá pháp lý/hợp đồng và rủi ro"]
-    C --> D["Thẩm định controls và bằng chứng"]
-    D --> E{"Đủ điều kiện sử dụng?"}
-    E -->|Chưa| F["Bổ sung bằng chứng, giảm phạm vi hoặc tìm phương án khác"]
+    A["Identify subprocessor and processed data"] --> B["Record inventory, purpose, data flow, locations"]
+    B --> C["Assess legal/contractual duties and risks"]
+    C --> D["Evaluate controls and evidence"]
+    D --> E{"Meets conditions for use?"}
+    E -->|Not yet| F["Gather evidence, narrow scope, or seek alternative"]
     F --> C
-    E -->|Có| G["Phê duyệt/ghi nhận ủy quyền đúng cơ chế"]
-    G --> H["Cấp truy cập tối thiểu, cập nhật sơ đồ và kiểm tra vận hành"]
-    H --> I["Giám sát thay đổi, chứng cứ, sự cố và findings"]
-    I --> J{"Có thay đổi hoặc hết hợp đồng?"}
-    J -->|Thay đổi| C
-    J -->|Exit| K["Thu hồi quyền, hoàn trả/xóa dữ liệu, kiểm chứng"]
-    K --> L["Đóng hồ sơ và ghi rủi ro còn lại"]
+    E -->|Yes| G["Approve/log authorization via valid path"]
+    G --> H["Grant minimal access, update maps, verify operations"]
+    H --> I["Monitor changes, evidence, incidents, and findings"]
+    I --> J{"Change or contract end?"}
+    J -->|Change| C
+    J -->|Exit| K["Revoke access, return/delete data, verify"]
+    K --> L["Close record and document residual risk"]
 ~~~
 
-### Bước 1 — Xác định applicability
+### Step 1 — Determine applicability
 
-Nhận mô tả từ processor chính, đối chiếu luồng dữ liệu và vai trò. Không đánh giá mọi vendor giống nhau: nếu không phải subprocessor, vẫn có thể yêu cầu đánh giá rủi ro third-party khác, nhưng ghi nhận phân loại chính xác.
+Obtain descriptions from the prime processor; reconcile data flows and roles. Do not assess every vendor identically: non-subprocessors may still require third-party risk reviews, recorded under accurate classifications.
 
-### Bước 2 — Bảo đảm phạm vi ủy quyền và điều khoản hợp đồng
+### Step 2 — Secure authorization scope and contract terms
 
-Xem các yêu cầu pháp lý/hợp đồng áp dụng, kiểu ủy quyền, danh mục được phép, cách thông báo và phản đối. Lưu decision record theo người, thời điểm, phạm vi, điều kiện và bản hợp đồng hiệu lực.
+Review applicable legal/contractual rules, authorization mode, permitted scope, notice, and objection workflows. Store decision records with actor, timestamp, scope, conditions, and active contract versions.
 
-### Bước 3 — Thẩm định rủi ro và security controls
+### Step 3 — Evaluate risks and security controls
 
-Chọn mức sâu của đánh giá theo loại dữ liệu, quyền, quốc gia, tác động nghiệp vụ và mối phụ thuộc. So sánh bằng chứng với baseline đã phê duyệt, phân loại findings, điều kiện bù trừ và quyết định rủi ro còn lại.
+Calibrate review depth to data types, privileges, countries, business impact, and dependencies. Compare evidence against approved baselines, classify findings, set compensating conditions, and decide residual risk.
 
-### Bước 4 — Kích hoạt tích hợp có kiểm soát
+### Step 4 — Enable controlled integration
 
-Cấu hình data minimization, API scopes, IAM, keys, lưu lượng, audit, retention và quyền support. Với chức năng tùy chọn, cần xác định rõ khi nào dữ liệu thực sự được chia sẻ; không mở mặc định một tính năng chưa phê duyệt chỉ vì vendor mới cung cấp.
+Configure data minimization, API scopes, IAM, keys, traffic, auditing, retention, and support access. For optional features, define precisely when data begins flowing; never leave unapproved new vendor features enabled by default.
 
-### Bước 5 — Theo dõi liên tục
+### Step 5 — Monitor continuously
 
-Đối chiếu định kỳ danh sách subprocessor với inventory, thông báo thay đổi, chứng cứ audit mới, sự cố, SLA và tình trạng khắc phục. Kiểm tra cả **khả năng phát hiện khi vendor ngừng cung cấp thông tin**, không chỉ khi vendor chủ động báo lỗi.
+Reconcile subprocessor lists against inventory, change notices, refreshed audit artifacts, incidents, SLAs, and remediation tracking. Monitor for **vendor silence/missing updates**, not just active error notices.
 
-### Bước 6 — Xử lý thay đổi, thay thế và exit
+### Step 6 — Handle changes, replacements, and exit
 
-Đánh giá lại khi subprocessor đổi công ty, thay quyền hỗ trợ, mở region, bật analytics/AI hoặc phân chia trách nhiệm cho đơn vị khác. Khi chấm dứt, kiểm chứng xóa/hoàn trả dữ liệu, quyền truy cập, backup và các bản sao trong giới hạn hợp đồng/pháp luật.
+Reassess when subprocessors are acquired, alter support rights, open regions, enable analytics/AI, or subcontract further. On termination, verify deletion/return of data, privileges, backups, and copies within contractual/legal bounds.
 
-## 11. Sự cố bảo mật trong chuỗi Subprocessor
+## 11. Security incidents in the subprocessor chain
 
-Một sự cố tại subprocessor có thể bắt đầu ở tầng thấp nhất nhưng ảnh hưởng trực tiếp tới controller. Chuỗi thông tin cần rõ ràng, có đường liên lạc dự phòng và nghĩa vụ hỗ trợ điều tra.
+An incident at a lowest-tier subprocessor can directly impact the controller. Information chains must be clear, with backup channels and investigative cooperation duties.
 
 ~~~text
-Subprocessor phát hiện sự cố
-  -> Thông báo cho processor chính theo hợp đồng và nghĩa vụ áp dụng
-  -> Processor đánh giá, cô lập và thông tin cho controller khi cần
-  -> Controller đánh giá tác động, nghĩa vụ báo cáo/thông báo và biện pháp bảo vệ
-  -> Các bên phối hợp điều tra, phục hồi, bằng chứng và khắc phục
+Subprocessor detects incident
+  -> Notifies prime processor per contract and applicable duties
+  -> Processor evaluates, contains, and notifies controller as required
+  -> Controller assesses impact, reporting/notice obligations, and safeguards
+  -> Parties coordinate investigation, recovery, evidence, and remediation
 ~~~
 
-### 11.1. Nội dung thông báo hữu ích
+### 11.1. Useful notification contents
 
-| Thông tin | Vì sao cần |
+| Information | Why it is needed |
 |---|---|
-| Thời điểm phát hiện, mốc bắt đầu nghi ngờ và cập nhật gần nhất | Hỗ trợ timeline và xác định thời hạn áp dụng. |
-| Dịch vụ, tenant, subprocessor, hệ thống, vùng bị ảnh hưởng | Khoanh phạm vi và chuỗi trách nhiệm. |
-| Loại dữ liệu/chủ thể dữ liệu và số lượng ước tính với mức tin cậy | Đánh giá tác động và nghĩa vụ quyền riêng tư. |
-| Bản chất sự cố: truy cập trái phép, mất, sửa, rò rỉ hoặc gián đoạn | Xác định CIA impact và hành động cần ưu tiên. |
-| Biện pháp containment, khắc phục và bằng chứng hiện có | Đánh giá đường tấn công còn hoạt động và khả năng lan rộng. |
-| Người liên lạc, lịch cập nhật và hỗ trợ điều tra | Điều phối đúng nhóm và bảo toàn chứng cứ. |
-| Những điều chưa biết và kế hoạch xác minh tiếp | Tránh trình bày giả thuyết như kết luận. |
+| Detection time, suspected start, latest update | Builds timeline and checks applicable deadlines. |
+| Affected services, tenants, subprocessors, systems, regions | Bounds scope and accountability chain. |
+| Affected data/subject categories and estimated counts with confidence | Assesses impact and privacy duties. |
+| Incident nature: unauthorized access, loss, tampering, leak, or outage | Determines CIA impact and urgent actions. |
+| Containment, remediation, and current evidence | Assesses active attack paths and blast radius. |
+| Contacts, update schedule, investigative aid | Coordinates right teams and preserves evidence. |
+| Unknowns and ongoing verification plans | Prevents presenting hypotheses as conclusions. |
 
-**Thời hạn thông báo phụ thuộc luật và hợp đồng áp dụng.** Không được áp một mốc cố định cho tất cả các tầng vendor. Ví dụ, khi GDPR áp dụng, processor có nghĩa vụ thông báo cho controller **không chậm trễ không cần thiết** sau khi biết xảy ra vi phạm dữ liệu cá nhân theo Điều 33(2); nghĩa vụ và mốc thông báo cho cơ quan giám sát của controller cần được phân biệt. Điều khoản với subprocessor nên hỗ trợ processor và controller đáp ứng đúng thời hạn của mình, không đợi đủ mọi chi tiết điều tra mới có thông báo ban đầu khi quy trình yêu cầu.
+**Notification deadlines depend on applicable laws and contracts.** Never impose a single fixed number across all vendor tiers. For example, under GDPR, processors must notify controllers **without undue delay** after becoming aware of a personal data breach under Article 33(2); controller deadlines to supervisory authorities remain distinct. Subprocessor terms should enable prime processors and controllers to meet their deadlines rather than waiting for full forensics before initial notice when required.
 
-### 11.2. Kịch bản có thể ảnh hưởng nhiều bên
+### 11.2. Multi-party impact scenarios
 
-Nếu hạ tầng của subprocessor bị tấn công, nhiều processor khác nhau có thể cùng bị tác động. Controller cần xác định dữ liệu của mình có nằm trong phần bị ảnh hưởng, đường truyền hoặc backup bị lộ không, biện pháp tạm thời có khả thi và có phải tạm dừng một tích hợp để bảo vệ dữ liệu không. Không mặc định “nhà cung cấp có sự cố” đồng nghĩa mọi dữ liệu của khách hàng bị lộ; cũng không tuyên bố an toàn khi thiếu bằng chứng phân loại tenant.
+If shared subprocessor infrastructure is breached, multiple prime processors may suffer simultaneously. Controllers must verify whether their data sits in the impacted slice, whether transit/backups were exposed, what interim mitigations exist, and whether integrations must pause. Never assume "vendor incident" automatically means all customer data leaked; nor claim safety without tenant-level classification evidence.
 
-## 12. Theo dõi, đo lường và xử lý findings
+## 12. Monitoring, metrics, and finding handling
 
-Một chương trình assurance cần chỉ số phản ánh **khả năng kiểm chứng thực tế**, không chỉ số lượng vendor đã điền biểu mẫu.
+An assurance program needs indicators reflecting **real verifiability**, not just counts of filled forms.
 
-| Chỉ số | Cách đo / ý nghĩa | Giới hạn |
+| Metric | Measurement / meaning | Limitations |
 |---|---|---|
-| **Subprocessor inventory coverage** | Số subprocessor đã xác minh đang tham gia xử lý / số subprocessor thuộc phạm vi đã đối chiếu. | Mẫu số có thể chưa đầy đủ nếu chuỗi ẩn hoặc thiếu thông tin vendor. |
-| **Authorization coverage** | Tỷ lệ hoạt động xử lý có bằng chứng cho phép/thông báo hợp lệ theo cơ chế áp dụng. | Không đồng nghĩa mọi control an ninh đã đạt. |
-| **Data-flow completeness** | Tỷ lệ luồng/nhóm dữ liệu bắt buộc có điểm nguồn, đích, mục đích và địa điểm được xác nhận. | Phải có kiểm tra support access, log và backup. |
-| **Evidence freshness** | Tuổi của control evidence so với chu kỳ đánh giá rủi ro. | Chứng nhận còn hạn nhưng dịch vụ vừa đổi có thể vẫn thiếu bằng chứng. |
-| **Critical findings overdue** | Số findings rủi ro cao quá thời hạn, mức ảnh hưởng và owner. | Không chỉ đếm; cần đánh giá tác động thực tế. |
-| **Change notification effectiveness** | Tỷ lệ thay đổi được xử lý đúng quy trình và thời hạn theo hợp đồng. | Cần biết những thay đổi đã diễn ra nhưng chưa được báo. |
-| **Incident notification readiness** | Khả năng liên lạc, nhận đủ dữ kiện và phối hợp xử lý trong diễn tập. | Thử contact tree không tương đương điều tra thật. |
-| **Exit/deletion assurance** | Tỷ lệ lần exit có bằng chứng thu hồi quyền, xử lý dữ liệu và ngoại lệ backup. | Giấy xác nhận xóa chung chung có thể không đủ cho từng loại bản sao. |
+| **Subprocessor inventory coverage** | Verified active subprocessors / reconciled in-scope subprocessors. | Denominator may miss hidden chains or missing vendor disclosures. |
+| **Authorization coverage** | Share of processing activities with valid authorization/notice evidence. | Does not guarantee all security controls pass. |
+| **Data-flow completeness** | Share of mandatory flows/data groups with confirmed source, destination, purpose, location. | Must verify support access, logs, and backups. |
+| **Evidence freshness** | Age of control evidence relative to risk review cycles. | Valid cert may lag recent service changes. |
+| **Critical findings overdue** | Overdue high-risk findings, impact, and owners. | Counting alone is weak; inspect real impact. |
+| **Change notification effectiveness** | Share of changes processed on workflow and contract deadlines. | Requires detecting unnotified changes. |
+| **Incident notification readiness** | Reachability, complete disclosures, coordination in drills. | Contact-tree checks differ from live investigations. |
+| **Exit/deletion assurance** | Share of exits backed by revocation, data-handling, and backup-exception evidence. | Generic deletion letters may omit specific copy types. |
 
-Ví dụ: danh mục xác định 20 hoạt động xử lý phụ cần đánh giá. Trong đó 16 hoạt động có danh sách subprocessor, phạm vi và bằng chứng cho phép đã xác minh; 2 thiếu thông tin địa điểm hỗ trợ, 1 chưa có bằng chứng flow-down và 1 bị phát hiện chia sẻ dữ liệu ngoài mục đích đã duyệt. Không được công bố “80% vendor an toàn” chỉ từ 16/20; cần báo **16/20 đã có dữ liệu cho phép/phạm vi đủ theo tiêu chí**, đồng thời phân loại chính xác các phát hiện còn lại.
+Example: an inventory tracks 20 sub-processing activities requiring review. 16 have verified subprocessor lists, scope, and authorization proof; 2 lack support-location details, 1 lacks flow-down proof, and 1 shares data beyond approved purposes. Never report "80% of vendors secure" from 16/20; report **16/20 possess sufficient authorization/scope data per criteria**, while accurately categorizing remaining findings.
 
-### 12.1. Quản lý ngoại lệ
+### 12.1. Managing exceptions
 
-Một exception register nên có: processor/subprocessor, dữ liệu, mục đích, lý do chưa đáp ứng, đánh giá rủi ro, biện pháp bù trừ, chủ sở hữu, người phê duyệt, thời hạn, điều kiện hủy và mốc retest. Một ngoại lệ nghiệp vụ được phê duyệt **không tự biến kết quả kỹ thuật hoặc pháp lý FAIL thành PASS**.
+An exception register should log: processor/subprocessor, data, purpose, unmet requirement, risk assessment, compensating controls, owner, approver, expiration, cancellation triggers, and retest milestone. An approved business exception **never turns a technical or legal FAIL into PASS**.
 
-Nếu hoạt động xử lý không thể tiếp tục hợp lệ vì thiếu điều kiện bắt buộc, chấp nhận rủi ro nội bộ không nhất thiết có khả năng thay thế nghĩa vụ luật. Phải phối hợp bộ phận pháp lý/quyền riêng tư để quyết định dừng, thay đổi luồng dữ liệu hoặc khắc phục hợp lệ.
+If processing cannot lawfully continue due to a mandatory gap, internal risk acceptance cannot override legal obligations. Coordinate with legal/privacy to halt, reroute flows, or remediate compliantly.
 
-## 13. Kết thúc quan hệ: Offboarding, Return và Deletion
+## 13. Ending relationships: offboarding, return, and deletion
 
-Khi đổi subprocessor hoặc kết thúc hợp đồng, rủi ro còn tồn tại ở dữ liệu và quyền truy cập chưa được thu hồi.
+When switching subprocessors or ending contracts, risks linger in unrevoked data and privileges.
 
-### 13.1. Kế hoạch exit cần bao phủ
+### 13.1. Exit plans must cover
 
-1. **Scope:** loại dữ liệu, backup, log, support tickets, bản sao, derived data và các tầng xử lý có liên quan.
-2. **Return/export:** phương thức xuất dữ liệu, định dạng, khả năng kiểm tra tính đầy đủ, mã hóa đường truyền và người nhận hợp lệ.
-3. **Cutover:** thời điểm ngừng chia sẻ dữ liệu mới, tắt connector, thu hồi token, service accounts, webhook, network allowlist và quyền support.
-4. **Deletion:** yêu cầu xóa phù hợp hợp đồng/pháp luật, gồm vòng đời backup và các ngoại lệ bắt buộc giữ theo luật nếu có.
-5. **Evidence:** xác nhận xóa/hoàn trả với phạm vi, ngày và nguồn phù hợp; kết quả kiểm tra cấu hình của controller/processor.
-6. **Residual risk:** dữ liệu còn lưu theo nghĩa vụ pháp lý, thời hạn hết backup, quyền giám sát còn lại và đầu mối xử lý.
+1. **Scope:** data types, backups, logs, support tickets, copies, derived data, and relevant tiers.
+2. **Return/export:** export methods, formats, completeness checks, transit encryption, valid recipients.
+3. **Cutover:** cutoff for new data, disabling connectors, revoking tokens, service accounts, webhooks, network allowlists, and support rights.
+4. **Deletion:** erasure matching contract/law, including backup lifecycles and mandatory legal retention exceptions.
+5. **Evidence:** return/deletion confirmations with scope, date, provenance; controller/processor config check results.
+6. **Residual risk:** legally retained data, backup expiry dates, remaining oversight rights, and contacts.
 
-### 13.2. Phân biệt delete live data với hết toàn bộ bản sao
+### 13.2. Distinguishing live data deletion from purging every copy
 
-Một vendor có thể xóa dữ liệu sản xuất ngay nhưng bản backup không thể sửa từng bản ghi, được xóa theo chu kỳ. Không tuyên bố “đã xóa tuyệt đối mọi bản sao” nếu chưa có bằng chứng. Phải ghi chu kỳ lưu backup, cơ chế cô lập bản sao, điều kiện khôi phục, việc áp dụng yêu cầu xóa sau restore, thời điểm dự kiến hết hạn và căn cứ giữ dữ liệu còn lại.
+A vendor may delete live production data promptly while immutable backups purge on scheduled cycles. Never claim "every single copy deleted" without evidence. Record backup retention cycles, copy isolation, restore conditions, re-deletion rules after restores, scheduled expiry dates, and legal bases for lingering data.
 
-**Trả dữ liệu** cũng phải có kết quả kiểm tra được: số bản ghi, schema, tính đầy đủ, khả năng giải mã, dữ liệu liên kết và cơ chế thông báo các phần không thể xuất. Một file export có tồn tại không đồng nghĩa migration đã thành công.
+**Data return** also requires verifiable checks: record counts, schemas, completeness, decryptability, relational integrity, and notices for unexportable items. Export file existence alone does not prove successful migration.
 
-## 14. Thiết kế hồ sơ bằng chứng Subprocessor
+## 14. Designing a Subprocessor evidence file
 
-Có thể dùng một control register gắn rủi ro, mục tiêu và kết quả thẩm định.
+Use a control register linking risks, objectives, and assessment outcomes.
 
-| Control ID minh họa | Mục tiêu | Tiêu chí đạt và evidence |
+| Illustrative Control ID | Objective | Pass criteria and evidence |
 |---|---|---|
-| **TP-SUB-01** | Xác định đầy đủ subprocessor và hoạt động xử lý. | Inventory pháp nhân, data flow, purpose, địa điểm, tenant applicability và review. |
-| **TP-SUB-02** | Mỗi hoạt động có cơ chế cho phép sử dụng đúng yêu cầu. | DPA, authorization, change notice, phản hồi, ngày hiệu lực và approver. |
-| **TP-SUB-03** | Nghĩa vụ xử lý/bảo mật được chuyển tiếp phù hợp. | Contract mapping, xác nhận flow-down, scope và phần không được kiểm tra. |
-| **TP-SUB-04** | Rủi ro và controls kỹ thuật được đánh giá theo dữ liệu thực tế. | Risk assessment, evidence phạm vi phù hợp, findings và kết quả khắc phục. |
-| **TP-SUB-05** | Luồng chuyển dữ liệu quốc tế đáp ứng điều kiện áp dụng. | Legal transfer mapping, cơ chế/đánh giá và biện pháp kỹ thuật khi cần. |
-| **TP-SUB-06** | Thay đổi được phát hiện và đánh giá trước khi tác động. | Monitoring nguồn thông báo, change ticket, đánh giá khác biệt và quyết định. |
-| **TP-SUB-07** | Chuỗi vendor hỗ trợ ứng phó sự cố đúng thời hạn áp dụng. | Contact/incident clauses, bài thử thông báo, timeline và dữ liệu điều tra. |
-| **TP-SUB-08** | Exit không để lại quyền hoặc dữ liệu ngoài phạm vi cho phép. | Revoke token, tắt connector, export/delete evidence, backup retention exception. |
-| **TP-SUB-09** | Những điểm không đạt được theo dõi liên tục. | Exception/finding register, owner, due date, status, retest và báo cáo. |
+| **TP-SUB-01** | Fully identify subprocessors and processing activities. | Legal-entity inventory, data flows, purposes, locations, tenant applicability, reviews. |
+| **TP-SUB-02** | Each activity holds compliant usage authorization. | DPA, authorizations, change notices, responses, effective dates, approvers. |
+| **TP-SUB-03** | Processing/security duties flowed down appropriately. | Contract mappings, flow-down confirmations, scopes, unexamined gaps. |
+| **TP-SUB-04** | Risks and technical controls assessed against real data. | Risk assessments, scoped evidence, findings, remediation outcomes. |
+| **TP-SUB-05** | International data transfers satisfy applicable rules. | Legal transfer mappings, mechanisms/assessments, supplemental technical safeguards. |
+| **TP-SUB-06** | Changes detected and reviewed prior to impact. | Notice-source monitoring, change tickets, delta assessments, decisions. |
+| **TP-SUB-07** | Vendor chain supports incident response within applicable deadlines. | Contact/incident clauses, notice tests, timelines, investigative data. |
+| **TP-SUB-08** | Exit leaves zero unauthorized access or data. | Revoked tokens, disabled connectors, export/deletion proof, backup exceptions. |
+| **TP-SUB-09** | Deficiencies tracked continuously. | Exception/finding registers, owners, due dates, statuses, retests, reporting. |
 
-**Cách kết luận:** `PASS` khi có bằng chứng đủ mới và đúng phạm vi chứng minh đạt tiêu chí; `FAIL` khi có bằng chứng không đạt; `INCONCLUSIVE` khi thiếu dữ liệu hoặc phạm vi không rõ; `NOT_APPLICABLE` khi kiểm soát thực sự không áp dụng và có lý do xác nhận. Phải phân biệt **kết quả theo từng control** với **quyết định phê duyệt kinh doanh**.
+**Conclusion rules:** `PASS` when sufficiently fresh, in-scope evidence proves criteria met; `FAIL` when evidence shows failure; `INCONCLUSIVE` when data is missing or scope unclear; `NOT_APPLICABLE` when genuinely inapplicable with confirmed rationale. Separate **per-control verdicts** from **business approval decisions**.
 
-### 14.1. Bản ghi minh họa dạng YAML
+### 14.1. Illustrative YAML record
 
-Đây là **mẫu minh họa phục vụ bài học**, không phải schema chính thức hay cấu hình có thể áp dụng trực tiếp:
+This is a **lesson illustration**, not an official schema or production-ready configuration:
 
 ~~~yaml
 assessment:
@@ -478,9 +478,9 @@ controls:
 findings:
   - id: "TP-SUB-FINDING-01"
     severity: "HIGH"
-    issue: "Chưa xác định phạm vi support access và bằng chứng deletion"
+    issue: "Support access scope and deletion evidence remain unconfirmed"
     owner: "Third-Party Risk Owner"
-    remediation: "Yêu cầu bổ sung hồ sơ, đánh giá lại trước khi bật tích hợp"
+    remediation: "Request supplemental records and re-evaluate prior to enabling integration"
 
 decision:
   outcome: "INCONCLUSIVE"
@@ -496,77 +496,77 @@ evidence:
   - "restricted/tp-assurance/assessment-008/change-notice"
 ~~~
 
-Ở đây, việc đã nhận thông báo và kiểm tra một số control **không đủ để bật tích hợp**: địa điểm/quyền support và quy trình xóa dữ liệu chưa có bằng chứng. Kết luận `INCONCLUSIVE` và `NO_GO` là lựa chọn của kịch bản giả định; quyết định thực tế còn phụ thuộc chính sách tổ chức, luật, hợp đồng và rủi ro cụ thể. Không gọi đây là PASS chỉ vì một số ô chứng cứ đánh dấu `true`.
+Here, receiving notice and checking several controls **does not justify enabling the integration**: support locations/access and deletion workflows lack proof. `INCONCLUSIVE` and `NO_GO` reflect the hypothetical scenario; live decisions depend on organizational policies, laws, contracts, and exact risks. Never call this PASS merely because several checkboxes show `true`.
 
-### 14.2. Quy tắc lưu bằng chứng
+### 14.2. Evidence storage rules
 
-Mọi artifact cần gắn assessment/control ID, tên bên liên quan, phạm vi tenant/dịch vụ, phiên bản, nguồn tài liệu, người thu thập, ngày hiệu lực/thời kỳ được đánh giá, giới hạn và kết quả. Báo cáo SOC 2, hợp đồng và danh sách dữ liệu có thể bị hạn chế chia sẻ; lưu ở kho được phân quyền và tham chiếu qua liên kết được kiểm soát, không sao chép vô hạn vào ticket công khai.
+Tag every artifact with assessment/control ID, party names, tenant/service scope, version, source, collector, effective dates/period, limitations, and results. SOC 2 reports, contracts, and data lists may carry distribution limits; store in access-controlled repositories and link via controlled references rather than pasting widely into public tickets.
 
-## 15. Tình huống thực hành: CRM bổ sung dịch vụ phân tích mới
+## 15. Hands-on scenario: CRM adds a new analytics service
 
-Một doanh nghiệp thương mại điện tử dùng CRM SaaS để quản lý yêu cầu hỗ trợ khách hàng. CRM là processor đối với dữ liệu xử lý theo chỉ dẫn của doanh nghiệp. DPA cho phép sử dụng subprocessor theo cơ chế **ủy quyền chung bằng văn bản**, có quy trình thông báo thay đổi và cơ hội phản đối.
+An e-commerce firm uses a CRM SaaS to manage customer support tickets. The CRM acts as processor under the firm's instructions. The DPA permits subprocessors via **general written authorization** with a change-notice and objection workflow.
 
-CRM thông báo sẽ bổ sung một **dịch vụ phân tích hội thoại** để tự động gợi ý câu trả lời cho nhân viên hỗ trợ. Dịch vụ này có thể nhận nội dung ticket, email, mã đơn và các thông tin cá nhân do khách hàng tự nhập. Nhà cung cấp CRM nói rằng dữ liệu được mã hóa khi truyền và bên mới “có chứng nhận bảo mật”. Họ dự định bật tính năng mặc định cho mọi tenant. Danh sách subprocessor mới ghi địa điểm hosting tại vùng A, nhưng chưa nêu nơi đội hỗ trợ của bên phân tích có thể truy cập dữ liệu. Hợp đồng chưa làm rõ liệu nội dung ticket có thể được dùng cho mục đích độc lập như huấn luyện mô hình.
+The CRM announces a new **conversation analytics service** to auto-suggest replies to support agents. It can ingest ticket text, emails, order IDs, and customer-entered personal details. The CRM vendor states data is encrypted in transit and the new provider "holds security certification", planning to enable the feature by default across all tenants. The updated subprocessor list shows hosting in Region A, omitting where the analytics firm's support staff can access data. The contract does not clarify whether ticket content may be used for independent purposes like model training.
 
-### 15.1. Câu hỏi
+### 15.1. Questions
 
-1. Bên phân tích có chắc chắn là subprocessor cho toàn bộ hoạt động của mình không?
-2. Chỉ có thông báo và chứng nhận bảo mật đã đủ cho kết luận assurance PASS chưa?
-3. Trước khi bật mặc định, cần những bằng chứng và quyết định nào?
-4. Nếu phát hiện bên phân tích muốn dùng dữ liệu cho mục đích riêng, phải đánh giá lại điều gì?
-5. Nếu doanh nghiệp phản đối, những lựa chọn thực tế nào cần được xem xét theo hợp đồng?
+1. Is the analytics provider definitely a subprocessor for all its activities?
+2. Are notice and a security certificate sufficient for a PASS assurance conclusion?
+3. Prior to default enablement, what evidence and decisions are needed?
+4. If the analytics provider intends to use data for its own purposes, what must be re-evaluated?
+5. If the firm objects, what practical options must be reviewed under the contract?
 
-### 15.2. Hướng phân tích
+### 15.2. Analysis guide
 
-**Bước 1 — Phân loại vai trò theo từng mục đích.** Nếu dịch vụ chỉ xử lý ticket thay mặt CRM để phục vụ mục đích của controller theo chỉ dẫn, nó có thể là subprocessor. Nếu tự quyết định dùng dữ liệu cho mục đích độc lập (ví dụ huấn luyện sản phẩm riêng) thì cần **phân tích vai trò khác đối với hoạt động đó**; không gộp mọi xử lý vào một nhãn subprocessor hoặc coi mọi mục đích đều đã được controller cho phép.
+**Step 1 — Classify roles by purpose.** If the service processes tickets solely on the CRM's behalf to serve the controller's instructed purpose, it may be a subprocessor. If it independently uses data for its own ends (e.g., training its proprietary product), **analyze that distinct role separately**; never lump everything under "subprocessor" or assume all uses were authorized.
 
-**Bước 2 — Kiểm tra dữ liệu và luồng truy cập.** Lập danh sách trường ticket, file đính kèm, nội dung tự do, tài khoản liên quan, thời hạn lưu, vùng xử lý và đường hỗ trợ từ xa. Xác định tính năng có thể được tắt, giới hạn field, loại bỏ dữ liệu nhạy cảm trước khi gửi hoặc sử dụng phương án thay thế.
+**Step 2 — Inspect data and access paths.** List ticket fields, attachments, free text, linked accounts, retention windows, processing regions, and remote support paths. Determine whether the feature can be disabled, fields stripped, sensitive content redacted prior to dispatch, or alternatives used.
 
-**Bước 3 — Kiểm tra quyền thông báo/phản đối.** Đối chiếu DPA và luật áp dụng về thời điểm thông báo, cơ hội phản đối và hệ quả xử lý khi phản đối. Ghi thời gian và quyết định. Không chấp thuận tự động chỉ vì email không được phản hồi; cũng không tự tuyên bố có quyền từ chối vô điều kiện nếu hợp đồng quy định cơ chế khác.
+**Step 3 — Check notice/objection rights.** Cross-check the DPA and applicable law on notice timing, objection windows, and outcomes upon objection. Log timestamps and decisions. Never auto-approve simply because nobody replied to an email; nor claim unconditional veto rights if the contract specifies different remedies.
 
-**Bước 4 — Đánh giá security/privacy evidence.** Xác định phạm vi chứng nhận có bao phủ dịch vụ phân tích mới không; quyền truy cập plaintext; encryption và key ownership; logging; tenant isolation; incident response; retention/deletion; flow-down; nơi truy cập; và các nghĩa vụ transfer có thể áp dụng. Một chứng nhận chung không trả lời hết các điểm này.
+**Step 4 — Evaluate security/privacy evidence.** Check whether certificates cover the new analytics service; plaintext access; encryption and key custody; logging; tenant isolation; incident response; retention/deletion; flow-down; access locations; and transfer duties. Generic certificates leave these unanswered.
 
-**Bước 5 — Ra quyết định theo rủi ro.** Khi còn thiếu thông tin về mục đích độc lập, support access và deletion, nên đặt trạng thái **chưa đủ bằng chứng** theo control tương ứng; xem xét tạm không bật tính năng hoặc giới hạn luồng dữ liệu theo quyền hợp đồng. Nếu phải thay đổi dịch vụ, đánh giá giải pháp không dùng tính năng mới, một processor khác hoặc điều chỉnh hợp đồng.
+**Step 5 — Decide by risk.** While independent purposes, support access, and deletion remain unclear, mark **insufficient evidence** on relevant controls; consider keeping the feature disabled or limiting data flows per contract. If switching services becomes necessary, weigh avoiding the new feature, choosing another processor, or amending contracts.
 
-**Bước 6 — Giám sát sau quyết định.** Cập nhật danh mục subprocessor, data flow, quyền tích hợp, version DPA, bằng chứng review, owner và thời điểm đánh giá lại. Nếu có incident hoặc thêm bên xử lý tiếp theo, khởi động quy trình change/risk assessment tương ứng.
+**Step 6 — Monitor post-decision.** Update subprocessor inventory, data flows, integration rights, DPA versions, review evidence, owners, and reassessment dates. Trigger change/risk reviews on incidents or deeper subcontractors.
 
-### 15.3. Đáp án cốt lõi
+### 15.3. Core answer
 
-**Không nên mặc định PASS.** Đây là trường hợp cần kiểm tra cả **vai trò pháp lý theo mục đích**, **cơ chế ủy quyền/thông báo**, **phạm vi dữ liệu thực tế**, **các security controls** và **đường xử lý/transfer**. Việc nhà cung cấp tuyên bố “đã mã hóa” và “có chứng nhận” không đủ chứng minh rằng tính năng mới được phép sử dụng dữ liệu khách hàng cho mọi mục đích.
+**Never default to PASS.** Inspect **purpose-by-purpose legal roles**, **authorization/notice mechanisms**, **actual data scope**, **security controls**, and **processing/transfer paths**. Vendor claims of "encrypted" and "certified" do not prove the new feature is authorized to use customer data for arbitrary purposes.
 
-## 16. Sai lầm thường gặp khi đánh giá Subprocessor
+## 16. Common mistakes when assessing subprocessors
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Gọi mọi vendor là subprocessor. | Xác định sai vai trò và nghĩa vụ xử lý dữ liệu. | Phân loại theo dữ liệu, mục đích, chỉ dẫn và quyền quyết định thực tế. |
-| Chỉ theo dõi processor chính, không theo tầng thuê lại. | Bỏ sót nơi dữ liệu được lưu hoặc truy cập thực tế. | Data flow và inventory theo chuỗi trong phạm vi rủi ro. |
-| Xem danh sách subprocessor công khai là inventory đầy đủ của tenant. | Thiếu add-on tùy chọn hoặc dịch vụ hỗ trợ riêng. | Đối chiếu hợp đồng, cấu hình, vendor attestation và thực tế. |
-| Chỉ nhìn data residency mà bỏ nơi truy cập từ xa. | Bỏ sót rủi ro support access và transfer. | Phân biệt storage, processing, remote access và luật áp dụng. |
-| Coi chứng nhận ISO hoặc SOC là bảo đảm tuyệt đối. | Bỏ ngoại lệ, giới hạn phạm vi và shared responsibility. | Đọc scope, kỳ kiểm toán, findings, subservice và user controls. |
-| Không quản lý thời hạn phản hồi thông báo thay đổi. | Mất cơ hội đánh giá/phản đối theo cơ chế đã ký. | Tạo owner, kênh tiếp nhận và change ticket tự động/định kỳ. |
-| Dùng phê duyệt một mục đích cho mục đích mới. | Xử lý dữ liệu ngoài phạm vi đã cho phép. | Đánh giá lại khi tính năng, dữ liệu hoặc mục đích đổi. |
-| Xem mã hóa là thay thế hợp đồng/transfer assessment. | Có thể thiếu điều kiện pháp lý dù kênh bảo mật. | Tách legal, contractual và technical controls. |
-| Chỉ hỏi vendor có IR plan không. | Không có thông báo kịp thời hoặc thông tin phục vụ đánh giá tác động. | Thử contact path, format thông báo, escalation và cam kết hợp đồng. |
-| Xóa dữ liệu nguồn nhưng quên backup/log/ticket. | Dữ liệu còn tồn tại ngoài phạm vi sử dụng đã duyệt. | Kế hoạch deletion/retention theo loại bản sao, kiểm chứng và theo dõi ngoại lệ. |
-| Chấp nhận rủi ro vô thời hạn. | Finding kéo dài không được khắc phục. | Owner, expiry, điều kiện review, kiểm soát bù trừ và retest. |
-| Giám sát chỉ vào kỳ tái ký hợp đồng. | Thay đổi subprocessor hoặc incident không được phát hiện kịp. | Theo dõi sự kiện thay đổi và bằng chứng liên tục theo rủi ro. |
+| Calling every vendor a subprocessor. | Misstates roles and data-processing duties. | Classify by actual data, purposes, instructions, and decision power. |
+| Tracking only prime processors, ignoring subcontracted tiers. | Misses where data actually sits or is accessed. | Risk-scoped data flows and tiered inventory. |
+| Treating public subprocessor pages as complete tenant inventories. | Omits optional add-ons or custom support tools. | Reconcile contracts, configs, vendor attestations, and reality. |
+| Checking data residency while ignoring remote access. | Misses support access and transfer risks. | Separate storage, processing, remote access, and applicable laws. |
+| Treating ISO or SOC certs as absolute guarantees. | Overlooks exceptions, scope bounds, shared duties. | Inspect scope, audit periods, findings, subservices, user controls. |
+| Failing to track notice response deadlines. | Loses contractual review/objection windows. | Assign owners, intake channels, and automated/periodic change tickets. |
+| Reusing approval from one purpose for new purposes. | Unauthorized out-of-scope data processing. | Reassess when features, data, or purposes shift. |
+| Treating encryption as replacing contracts/transfer reviews. | Lacks legal compliance despite encrypted transit. | Separate legal, contractual, and technical controls. |
+| Asking only if the vendor has an IR plan. | Misses timely notices or impact-assessment details. | Test contact paths, notice formats, escalations, and contract terms. |
+| Deleting source data while forgetting backups/logs/tickets. | Data persists outside approved scope. | Copy-type deletion/retention plans, checks, and exception tracking. |
+| Accepting risks indefinitely. | Findings linger unaddressed. | Owners, expiries, review rules, compensating controls, retests. |
+| Monitoring only at contract renewal. | Unnoticed subprocessor shifts or incidents. | Continuous change-event and risk-based evidence monitoring. |
 
-## 17. Checklist dành cho Security Assurance
+## 17. Security Assurance checklist
 
-Trước khi phê duyệt hoặc tái đánh giá một subprocessor, kiểm tra:
+Before approving or reassessing a subprocessor, verify:
 
-1. **Vai trò:** Đã phân loại theo hoạt động xử lý thực tế, phân biệt processor, subprocessor, controller độc lập và các tầng tiếp theo chưa?
-2. **Inventory:** Có tên pháp nhân, dịch vụ, mục đích, dữ liệu, chủ thể dữ liệu, nơi xử lý và đường truy cập từ xa đúng phạm vi tenant chưa?
-3. **Ủy quyền:** Hình thức cho phép sử dụng đã đáp ứng hợp đồng/luật áp dụng; thay đổi được thông báo và xử lý theo đúng quy trình chưa?
-4. **Flow-down:** Nghĩa vụ xử lý dữ liệu, bảo mật, hỗ trợ, audit, incident và deletion đã được ràng buộc xuống bên xử lý phụ phù hợp chưa?
-5. **Rủi ro:** Đã đánh giá độ nhạy cảm, quy mô, quyền truy cập, quốc gia, điểm lỗi chung và khả năng exit chưa?
-6. **Bằng chứng:** Chứng nhận/báo cáo có đúng pháp nhân, scope, thời kỳ và control liên quan; ngoại lệ và phần loại trừ đã được xem xét chưa?
-7. **Kỹ thuật:** IAM, encryption, key management, tenant isolation, logging, patch, BC/DR và data minimization có đáp ứng yêu cầu theo phạm vi không?
-8. **Transfer:** Các luồng xử lý/chuyển dữ liệu quốc tế đã được phân loại, đánh giá cơ chế và biện pháp cần thiết chưa?
-9. **Change:** Có kênh nhận thông báo, người phụ trách, thời hạn, trigger đánh giá lại và lịch sử quyết định không?
-10. **Incident:** Có đường báo sự cố từ subprocessor qua processor tới controller, thông tin tối thiểu và khả năng phối hợp đúng thời hạn áp dụng không?
-11. **Exit:** Có thể ngừng truyền dữ liệu, thu hồi quyền, xuất/xóa dữ liệu và kiểm chứng backup/log/ngoại lệ không?
-12. **Kết luận:** Mỗi control có PASS/FAIL/INCONCLUSIVE/NOT_APPLICABLE, bằng chứng, chủ sở hữu và retest; risk acceptance được quản lý riêng chưa?
-13. **Liên tục:** Đã theo dõi ngày hết hiệu lực của chứng cứ, thay đổi sản phẩm/nhà cung cấp và findings chưa hoàn tất chưa?
+1. **Roles:** Classified by actual processing operations, separating processor, subprocessor, independent controller, and deeper tiers?
+2. **Inventory:** Legal entity, service, purpose, data, data subjects, processing locations, and remote access paths documented for the tenant?
+3. **Authorization:** Usage authorization satisfies contracts/laws; changes notified and handled per workflow?
+4. **Flow-down:** Data processing, security, assistance, audit, incident, and deletion obligations appropriately flowed down?
+5. **Risk:** Sensitivity, scale, access privileges, jurisdictions, single points of failure, and exit feasibility assessed?
+6. **Evidence:** Certificates/reports match legal entity, scope, period, and controls; exceptions and carve-outs reviewed?
+7. **Technical:** IAM, encryption, key management, tenant isolation, logging, patching, BC/DR, and data minimization meet scoped requirements?
+8. **Transfers:** International processing/transfer flows classified, mechanisms evaluated, and safeguards applied?
+9. **Change:** Intake channels, owners, deadlines, reassessment triggers, and decision history active?
+10. **Incidents:** Notice chain from subprocessor through processor to controller, minimum contents, and timely cooperation established?
+11. **Exit:** Ability to halt data flows, revoke access, export/delete data, and verify backups/logs/exceptions?
+12. **Conclusions:** Each control holds PASS/FAIL/INCONCLUSIVE/NOT_APPLICABLE, evidence, owner, and retest; risk acceptances tracked separately?
+13. **Continuous:** Evidence expirations, product/vendor shifts, and open findings actively tracked?
 
-**Assurance cho subprocessor không phải cuộc kiểm tra tên nhà cung cấp một lần. Đó là khả năng truy vết toàn bộ chuỗi xử lý theo dữ liệu và mục đích được phép, xác minh nghĩa vụ và controls thực tế bằng bằng chứng, phát hiện thay đổi kịp thời, xử lý sự cố đúng trách nhiệm và chứng minh rằng dữ liệu cùng quyền truy cập được quản lý đến tận khi kết thúc quan hệ.**
+**Subprocessor assurance is not a one-time company-name check. It is the ability to trace the entire processing chain by authorized data and purpose, substantiate duties and live controls with evidence, catch changes early, handle incidents accountably, and prove data and access remain governed through relationship end.**

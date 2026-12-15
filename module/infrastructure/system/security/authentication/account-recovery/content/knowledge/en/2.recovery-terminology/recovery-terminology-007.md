@@ -1,111 +1,111 @@
-# Ý nghĩa của việc hoàn tất khôi phục tài khoản
+# Meaning of Account Recovery Completion
 
-## 1. Định nghĩa “hoàn tất khôi phục”
+## 1. Defining "Recovery Completion"
 
-**Hoàn tất khôi phục — recovery completion — là mốc mà một yêu cầu khôi phục đã đáp ứng các điều kiện bắt buộc của chính sách cho đúng tài khoản, đúng người được phép và đúng phạm vi thay đổi, đồng thời kết quả đó đã được hệ thống xác lập bền vững.**
+**Recovery completion is the milestone at which a recovery request has satisfied the mandatory policy conditions for the right account, the right authorized person, and the right change scope, and that outcome has been durably established by the system.**
 
-Trong bài này, thuật ngữ được dùng cho toàn bộ luồng phục hồi của sản phẩm: người dùng có đường xác thực phù hợp sau thay đổi; quyền truy cập cũ được xử lý theo kịch bản; quyền khôi phục tạm thời được kết thúc; các nghĩa vụ ghi nhận và thông báo được thực hiện theo hợp đồng đã định nghĩa.
+In this lesson, the term applies to the product's entire recovery flow: the user has an appropriate post-change authentication path; old access is handled per scenario; temporary recovery permissions are terminated; and logging and notification obligations are fulfilled according to the defined contract.
 
-Một sản phẩm khác có thể dùng từ “recovery” chỉ cho giai đoạn xác minh để cho phép gắn phương tiện xác thực mới. Vì vậy, tên trạng thái `COMPLETED` cần đi kèm mô tả chính xác ranh giới của nó. Không thể kết luận hai hệ thống có cùng bảo đảm chỉ vì cùng trả về trạng thái mang tên “hoàn tất”.
+Another product might use the word "recovery" only for the verification phase that permits attaching a new authenticator. Therefore, a status named `COMPLETED` must be accompanied by an exact description of its boundary. You cannot conclude two systems provide the same guarantees merely because both return a status named "completed."
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, phạm vi phục hồi bao gồm mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Việc định nghĩa mốc hoàn tất giúp kết nối xác minh danh tính, token dùng một lần, chống lạm dụng và kiểm soát session thành một kết quả có thể đánh giá được: chủ thể hợp lệ lấy lại khả năng kiểm soát tài khoản mà không để lại đường truy cập trái phép thuộc phạm vi phải xử lý.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the recovery scope covers losing a password, MFA, passkey, or authentication device. Defining the completion milestone connects identity verification, single-use tokens, abuse prevention, and session control into an assessable outcome: the legitimate subject regains control of the account without leaving behind unauthorized access paths that fall within the handling scope.
 
-Ví dụ, người dùng đặt được mật khẩu mới nhưng vẫn không thể vượt qua MFA đã mất. Nếu mục tiêu được duyệt chỉ là đặt lại mật khẩu, bước đó có thể đã hoàn thành. Nếu mục tiêu là lấy lại khả năng đăng nhập sau khi mất cả mật khẩu và MFA, toàn bộ yêu cầu chưa hoàn tất. Ý nghĩa của thành công luôn phụ thuộc phạm vi được xác định từ đầu.
+For example, a user sets a new password yet still cannot pass a lost MFA factor. If the approved goal was solely to reset the password, that step may have finished. If the goal is regaining login ability after losing both password and MFA, the overall request is not yet complete. The meaning of success always depends on the scope defined from the start.
 
-## 2. Các mốc gần nghĩa nhưng không thể thay thế nhau
+## 2. Related Milestones That Cannot Substitute for Each Other
 
-| Mốc | Điều thực sự đã xảy ra | Vì sao chưa đủ để gọi toàn bộ luồng hoàn tất? |
+| Milestone | What actually happened | Why it is insufficient to call the entire flow complete |
 | --- | --- | --- |
-| Yêu cầu đã tiếp nhận | Hệ thống đã nhận đề nghị khôi phục | Chưa biết người yêu cầu có quyền với tài khoản không |
-| Hướng dẫn đã gửi | Một thông điệp đã được chuyển qua kênh liên hệ | Chưa chứng minh người nhận đáp ứng chính sách |
-| Bằng chứng đã xác minh | Các bằng chứng được kiểm tra theo yêu cầu của một bước | Có thể còn bước thẩm định hoặc kiểm tra thẩm quyền |
-| Yêu cầu đã phê duyệt | Cho phép một tập thay đổi cụ thể | Thay đổi có thể chưa được thực hiện |
-| Phương tiện mới đã lưu | Một mật khẩu, yếu tố MFA hoặc passkey đã được thiết lập | Có thể còn xử lý phương tiện cũ, session hoặc quyền tạm thời |
-| Các điều kiện hoàn tất đã đạt | Mọi nghĩa vụ bắt buộc trong phạm vi hồ sơ đã có kết quả phù hợp | Đây mới là căn cứ chuyển hồ sơ sang trạng thái hoàn tất đã định nghĩa |
-| Đăng nhập mới thành công | Một lần xác thực sau khôi phục đã thành công | Không tự chứng minh các quyền truy cập cũ đã được thu hồi |
-| Hồ sơ hỗ trợ đã đóng | Quy trình vận hành không còn mở hồ sơ đó | Có thể là đóng vì hết hạn, từ chối hoặc hủy yêu cầu |
+| Request received | The system accepted the recovery submission | Unknown whether the claimant has rights to the account |
+| Instructions sent | A message was dispatched over a contact channel | Does not prove the recipient meets policy |
+| Evidence verified | Evidence was checked per one step's requirements | Assessment or authority checks may remain |
+| Request approved | Permitted a specific set of changes | Changes may not have been executed yet |
+| New credential saved | A password, MFA factor, or passkey was configured | Handling old authenticators, sessions, or temporary permissions may remain |
+| Completion conditions met | All mandatory obligations within case scope have appropriate results | Only this forms the basis to transition the case to the defined completed state |
+| New login succeeded | One post-recovery authentication succeeded | Does not by itself prove old access paths were revoked |
+| Support case closed | Operational workflow no longer keeps that ticket open | Could have closed due to expiration, denial, or cancellation |
 
-Chữ “thành công” ở một bước không tự mang ý nghĩa thành công cho mọi bước sau. Một mã HTTP báo xử lý thành công cũng chỉ phản ánh hợp đồng của endpoint tương ứng; nó không tự chứng minh toàn bộ tài khoản đã được phục hồi an toàn.
+The word "success" at one step does not carry the meaning of success for all subsequent steps. An HTTP status reporting processing success only reflects the contract of the corresponding endpoint; it does not by itself prove the entire account has been securely recovered.
 
-NIST mô tả việc khôi phục khi mất khả năng sử dụng các phương tiện xác thực cần thiết ở mức bảo đảm mong muốn; sau giai đoạn đó, người dùng có thể gắn phương tiện xác thực mới. Cách phân chia này cho thấy tài liệu thiết kế cần nói rõ đang gọi giai đoạn xác minh hay cả luồng thiết lập lại là “recovery”. [Nguồn: NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery).
+NIST describes recovery when losing the ability to use required authenticators at the desired assurance level; after that phase, the user can bind new authenticators. This division shows that design documentation must state explicitly whether "recovery" refers to the verification phase or the entire re-establishment flow. [Source: NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery).
 
-## 3. Điều kiện trước và điều kiện sau của mốc hoàn tất
+## 3. Preconditions and Postconditions of the Completion Milestone
 
-### 3.1. Điều kiện trước: được phép thực hiện thay đổi
+### 3.1. Precondition: Authorized to Perform the Change
 
-Trước khi ghi nhận kết quả khôi phục, hệ thống cần xác định đúng tài khoản, kiểm tra bằng chứng và quyết định người yêu cầu được thực hiện thao tác nào. Quyết định phải còn hiệu lực tại lúc áp dụng thay đổi.
+Before recording a recovery result, the system needs to identify the right account, verify evidence, and decide which operations the claimant is allowed to perform. That decision must remain valid at the time the change is applied.
 
-Nếu một yêu cầu đã được phê duyệt nhưng sau đó có dấu hiệu phương tiện dự phòng bị lộ, trạng thái phê duyệt cũ không được tự động bảo đảm mọi thay đổi tiếp theo. Tương tự, bằng chứng dành cho đặt lại mật khẩu không tự cấp quyền thay MFA hoặc đổi địa chỉ khôi phục.
+If a request was approved yet signs later emerge that a backup factor was compromised, the old approval state must not automatically guarantee all subsequent changes. Similarly, evidence intended for resetting a password does not automatically grant permission to replace MFA or change the recovery address.
 
-### 3.2. Điều kiện sau: kết quả phải thực sự tồn tại
+### 3.2. Postcondition: Results Must Actually Exist
 
-Một hợp đồng hoàn tất cho toàn bộ luồng có thể bao gồm các nhóm điều kiện sau. Hệ thống phải cụ thể hóa nhóm nào áp dụng cho từng loại yêu cầu và không được bỏ qua yêu cầu bắt buộc của chính sách hoặc tiêu chuẩn mà mình áp dụng.
+A completion contract for the whole flow can include the following groups of conditions. The system must concretize which groups apply to each request type and must not skip mandatory requirements of its applied policies or standards.
 
-| Nhóm điều kiện | Ý nghĩa cần được bảo đảm |
+| Condition group | Meaning that must be guaranteed |
 | --- | --- |
-| Tính hợp lệ của quyết định | Đúng tài khoản, đúng phạm vi, đúng chủ thể được phép; bằng chứng và phê duyệt còn hiệu lực khi sử dụng |
-| Trạng thái phương tiện xác thực | Thay đổi được duyệt đã lưu thành công, các bước xác nhận cần thiết đã đạt và có đường xác thực dự kiến phù hợp |
-| Xử lý quyền truy cập cũ | Phương tiện, session, token hoặc quyền liên quan phải thu hồi đã được xử lý theo kịch bản |
-| Kết thúc quyền tạm thời | Khả năng dùng lại quyền khôi phục của hồ sơ đã bị chặn; không còn quyền tạm thời vượt quá phạm vi cần thiết |
-| Tính nhất quán của hồ sơ | Trạng thái và kết quả thay đổi được lưu bền vững; các yêu cầu gửi lại không tạo thêm kết quả ngoài ý muốn |
-| Trách nhiệm vận hành | Có dấu vết quyết định, kết quả xử lý và việc thực hiện nghĩa vụ thông báo theo mốc đã định nghĩa |
+| Validity of decision | Right account, right scope, right authorized subject; evidence and approval still valid at time of use |
+| Authenticator state | Approved change saved durably, required confirmation steps passed, and expected authentication path exists |
+| Old access handling | Authenticators, sessions, tokens, or related access requiring revocation handled per scenario |
+| Termination of temporary permissions | Reuse of the case's recovery permission blocked; no temporary permission exceeding necessary scope remains |
+| Record consistency | State and change outcomes persisted durably; retried requests do not produce unintended extra effects |
+| Operational accountability | Decision trail, handling results, and notification obligations executed at defined milestones |
 
-Có thể diễn đạt quy tắc bằng một biểu thức khái niệm:
+The rule can be expressed as a conceptual expression:
 
 ```text
-Cho phép hoàn tất hồ sơ
-    = quyết định còn hợp lệ
-      AND thay đổi được duyệt đã có hiệu lực
-      AND các biện pháp bảo vệ bắt buộc đã đạt
-      AND quyền khôi phục tạm thời đã kết thúc đúng cách
-      AND nghĩa vụ ghi nhận, thông báo bắt buộc đã đạt
+Allow case completion
+    = decision still valid
+      AND approved change has taken effect
+      AND mandatory safeguards achieved
+      AND temporary recovery permissions properly terminated
+      AND mandatory logging and notification obligations met
 ```
 
-Biểu thức này không quy định một cấu hình dùng chung cho mọi tài khoản. Nó thể hiện rằng một điều kiện bắt buộc chưa biết kết quả phải được coi là chưa đạt, thay vì được chuyển thành đạt chỉ vì các bước khác đã thành công.
+This expression does not mandate a one-size-fits-all configuration for every account. It expresses that a mandatory condition whose result is unknown must be treated as unmet, rather than marked met merely because other steps succeeded.
 
-### 3.3. Điều kiện áp dụng phải được xác định trước
+### 3.3. Application Conditions Must Be Defined Upfront
 
-Không nên đợi đến khi một phụ thuộc bị lỗi mới quyết định bước đó “không quan trọng”. Ví dụ, nếu thu hồi session trên thiết bị mất là điều kiện bắt buộc, lỗi dịch vụ thu hồi không được biến thành lý do hoàn tất hồ sơ mà giữ nguyên session.
+Do not wait until a dependency fails to decide that a step is "unimportant." For instance, if revoking sessions on a lost device is a mandatory condition, a failure in the revocation service must not turn into a reason to complete the case while leaving sessions intact.
 
-Ngược lại, một tác vụ bổ sung như tổng hợp số liệu vận hành không nhất thiết phải chặn người dùng nếu nó không thuộc điều kiện an toàn của luồng. Cần phân biệt công việc bắt buộc trước khi hoàn tất với công việc theo dõi tiếp tục chạy sau đó.
+Conversely, an auxiliary task such as operational metric aggregation does not necessarily need to block the user if it is not part of the flow's security conditions. Distinguish tasks mandatory prior to completion from follow-up tasks continuing afterward.
 
-## 4. Ý nghĩa hoàn tất thay đổi theo tình huống
+## 4. Meaning of Change Completion by Scenario
 
-### 4.1. Đặt lại mật khẩu
+### 4.1. Password Reset
 
-Với phạm vi chỉ đặt lại mật khẩu, kết quả cần bao gồm mật khẩu mới được xử lý và lưu đúng chính sách, quyền đặt lại của hồ sơ không thể tái sử dụng và cách xử lý session được thực hiện như hợp đồng yêu cầu. Các yêu cầu MFA vốn có vẫn áp dụng khi đăng nhập.
+When the scope is solely password reset, the outcome must include the new password processed and stored per policy, the case's reset permission no longer reusable, and session handling executed as required by contract. Inherent MFA requirements still apply on login.
 
-OWASP khuyến nghị sau khi đặt lại mật khẩu, người dùng đăng nhập qua cơ chế thông thường thay vì được tự động đăng nhập từ luồng đặt lại. Vì vậy, “đã đặt lại mật khẩu” và “đã có session sử dụng ứng dụng” là hai sự kiện khác nhau. [Nguồn: OWASP, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
+OWASP recommends that after a password reset, the user logs in through the normal mechanism rather than being automatically logged in from the reset flow. Therefore, "password reset" and "having an application session" are two distinct events. [Source: OWASP, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
 
-Nếu người dùng còn mất MFA, cần có phạm vi yêu cầu phù hợp để xử lý yếu tố đó. Không nên coi token đặt lại mật khẩu là giấy phép tự động xóa MFA để tạo cảm giác khôi phục đã hoàn tất.
+If the user also lost MFA, an appropriate request scope is needed to handle that factor. Do not treat a password reset token as a license to automatically delete MFA just to create the appearance that recovery is complete.
 
-### 4.2. Thay yếu tố MFA đã mất
+### 4.2. Replacing a Lost MFA Factor
 
-Hoàn tất thay yếu tố MFA cần phân biệt “đã tạo dữ liệu đăng ký” với “đã hoàn thành xác nhận theo giao thức”. Chẳng hạn, hiển thị mã QR của ứng dụng tạo OTP chưa chứng minh người dùng đã thiết lập và sử dụng được yếu tố mới.
+Completing an MFA factor replacement must distinguish "registration data generated" from "protocol confirmation completed." For example, displaying a QR code for an OTP app does not prove the user configured and can use the new factor.
 
-Luồng cần hoàn thành bước xác nhận cần thiết, xử lý yếu tố đã mất theo chính sách và duy trì yêu cầu xác thực phù hợp cho lần đăng nhập sau. Các phương án dự phòng liên quan cũng cần được quản lý theo vòng đời của chúng, không được để mã đã dùng tiếp tục cấp quyền.
+The flow must complete the required confirmation step, handle the lost factor per policy, and maintain appropriate authentication requirements for subsequent logins. Related backup options must also be managed across their lifecycle, ensuring consumed codes cannot keep granting permissions.
 
-### 4.3. Khôi phục để đăng ký passkey mới
+### 4.3. Recovering to Enroll a New Passkey
 
-Cho phép mở màn hình đăng ký passkey chỉ là cấp quyền bắt đầu bước thiết lập. Hoàn tất cần gắn với kết quả đăng ký được máy chủ kiểm tra hợp lệ, liên kết đúng tài khoản và đáp ứng các yêu cầu áp dụng cho phương tiện mới.
+Allowing the passkey registration screen to open only grants permission to begin setup. Completion must tie to a server-verified valid registration result, bound to the exact account, and meeting requirements applicable to the new authenticator.
 
-Việc xác nhận sử dụng phương tiện mới có thể là bước của chính sách hoặc được theo dõi như một lần đăng nhập sau đó. Cần nêu rõ ranh giới này. Không được đánh dấu thành công chỉ vì trình duyệt hiển thị thông báo đã tạo khóa trong khi backend chưa chấp nhận kết quả.
+Confirming usage of the new authenticator may be a policy step or tracked as a subsequent login. State this boundary clearly. Never mark success simply because the browser showed a key-created message while the backend has not yet accepted the result.
 
-### 4.4. Khôi phục sau nghi ngờ chiếm đoạt
+### 4.4. Recovering After Suspected Compromise
 
-Phạm vi này rộng hơn thay một bí mật. Cần kiểm tra các đường truy cập mà đối thủ có thể giữ, như session hiện tại, phương tiện được thêm trái phép hoặc thông tin khôi phục bị sửa.
+This scope is broader than changing a single secret. It requires checking access paths an adversary might retain, such as active sessions, unauthorizedly added authenticators, or altered recovery details.
 
-OWASP lưu ý đổi mật khẩu đơn thuần có thể chưa lấy lại quyền kiểm soát tài khoản bị xâm nhập; hướng dẫn yêu cầu xử lý session, các liên kết hoặc mã khôi phục còn tồn tại và những thay đổi trái phép liên quan. [Nguồn: OWASP, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
+OWASP notes that simply changing a password may not regain control of a compromised account; guidance requires handling sessions, lingering recovery links or codes, and related unauthorized changes. [Source: OWASP, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
 
-Vì vậy, không nên dùng cùng một nhãn “đã hoàn tất khôi phục tài khoản bị chiếm đoạt” cho một luồng thực tế chỉ thay mật khẩu. Tên kết quả phải phản ánh phạm vi đã thực hiện và những nghĩa vụ còn lại.
+Thus, do not apply the same label "compromised-account recovery completed" to a flow that in reality only changed a password. Outcome names must reflect the scope executed and remaining obligations.
 
-## 5. Hoàn tất hồ sơ không đồng nghĩa mở toàn bộ quyền
+## 5. Completing a Case Does Not Mean Unlocking All Permissions
 
-### 5.1. Trạng thái hồ sơ và trạng thái truy cập cần tách biệt
+### 5.1. Case State and Access State Must Be Separated
 
-Một hồ sơ có thể hoàn tất việc thay phương tiện xác thực trong khi người dùng chưa bắt đầu lần đăng nhập mới. Một tài khoản cũng có thể chịu giới hạn giao dịch sau khôi phục theo chính sách đã công bố.
+A case can complete replacing an authenticator while the user has not yet started a new login. An account might also be subject to post-recovery transaction limits under published policy.
 
-Ví dụ, người dùng đã thay MFA và đăng nhập bằng phương tiện mới, nhưng chưa được đổi thông tin thanh toán cho đến khi đáp ứng điều kiện bổ sung. Nếu giới hạn đó là trạng thái truy cập dự kiến sau khôi phục, nó không nhất thiết làm hồ sơ mãi ở trạng thái chờ. Tuy nhiên, giao diện phải nói rõ điều gì đã hoàn tất và quyền nào còn bị giới hạn.
+For example, a user replaced MFA and logged in with the new authenticator, yet cannot change billing info until meeting supplementary conditions. If that restriction is the expected post-recovery access state, it does not necessarily keep the case permanently pending. However, the UI must clearly state what finished and which permissions remain restricted.
 
 ```text
 recovery_case_status = COMPLETED
@@ -113,194 +113,194 @@ login_status         = NOT_STARTED
 access_profile       = REAUTHENTICATION_REQUIRED
 ```
 
-Đây là ví dụ khái niệm. Các giá trị không phải tên trường hoặc trạng thái bắt buộc. Điểm quan trọng là một biến `success=true` không đủ diễn đạt cả kết quả hồ sơ, trạng thái xác thực và quyền được sử dụng.
+This is a conceptual example. Values are not mandatory field names or states. The key point is that a single `success=true` variable cannot express case outcome, authentication state, and usable permissions.
 
-### 5.2. Không tự nâng mức bảo đảm xác thực
+### 5.2. Do Not Automatically Elevate Authentication Assurance Level
 
-Việc một tổ hợp bằng chứng đủ cho phép gắn phương tiện mới không có nghĩa session đang giữ đã đạt mọi yêu cầu xác thực của tài khoản. Hệ thống phải kiểm tra mức xác thực thực tế và điều kiện của thao tác tiếp theo.
+The fact that a combination of evidence sufficed to bind a new authenticator does not mean the current session satisfies all authentication requirements of the account. The system must check the actual authentication level and conditions of the next operation.
 
-Ví dụ, xác minh qua kênh khôi phục không tự làm một session được xem là đã xác thực bằng passkey có đặc tính chống phishing. Phương tiện mới có đặc tính gì và người dùng đã thực hiện lần xác thực nào là những thông tin cần được xử lý riêng.
+For example, verifying via a recovery channel does not make a session count as authenticated with a phishing-resistant passkey. What properties the new authenticator has and which authentication the user actually performed must be tracked separately.
 
-### 5.3. Phiên khôi phục phải kết thúc đúng vai trò
+### 5.3. Recovery Sessions Must End Their Role Properly
 
-Phiên giới hạn dùng để đặt mật khẩu hoặc thiết lập yếu tố mới không nên tiếp tục có quyền thay cấu hình sau khi hồ sơ hoàn tất. Nếu cần mở phiên sử dụng ứng dụng, đó phải là kết quả của quy trình xác thực và cấp quyền phù hợp.
+A scoped session used to set a password or enroll a new factor should not retain configuration-change permissions after the case completes. If an application-usage session needs to be opened, it must result from an appropriate authentication and authorization process.
 
-Token dùng một lần đã được tiêu thụ cũng không được tiếp tục cho phép một thay đổi bảo mật mới. Việc hệ thống vẫn cho phép xem kết quả cũ có kiểm soát là một khả năng khác với cho phép thực hiện lại thao tác khôi phục.
+Consumed single-use tokens must also stop permitting new security changes. Allowing controlled viewing of old results is a different capability from allowing recovery operations to execute again.
 
-## 6. “Đã yêu cầu thu hồi” khác với “thu hồi đã có hiệu lực”
+## 6. "Revocation Requested" Differs from "Revocation in Effect"
 
-### 6.1. Cần xét nơi thực thi quyền truy cập
+### 6.1. Consider Where Access Control Is Enforced
 
-Trong hệ thống có nhiều dịch vụ, lưu một cờ thu hồi ở dịch vụ tài khoản chưa chắc làm mọi endpoint dừng chấp nhận quyền cũ. Định nghĩa hoàn tất phải xét nơi thực sự quyết định cho phép truy cập.
+In multi-service systems, storing a revocation flag in the account service may not immediately stop every endpoint from accepting old credentials. The completion definition must account for where access decisions are actually enforced.
 
-Ví dụ, nếu các API chỉ kiểm tra chữ ký và thời hạn của access token, thu hồi refresh token chỉ ngăn cấp token mới. Access token đã phát hành có thể tiếp tục dùng cho đến khi có cơ chế khác chặn nó hoặc đến khi hết hiệu lực.
+For example, if APIs only verify the signature and expiration of an access token, revoking a refresh token only prevents issuing new tokens. Already-issued access tokens can continue working until another mechanism blocks them or they expire.
 
-Tương tự, gửi một sự kiện “hãy xóa session” vào hàng đợi mới chứng minh yêu cầu đã được ghi nhận. Nếu worker chưa xử lý, việc xóa session chưa được bảo đảm.
+Similarly, publishing a "delete session" event to a queue only proves the request was recorded. If workers have not processed it yet, session deletion is not guaranteed.
 
-### 6.2. Hoàn tất cần gắn với bảo đảm đã chọn
+### 6.2. Completion Must Tie to the Chosen Guarantee
 
-Một thiết kế có thể sử dụng kiểm tra trạng thái tập trung, phiên bản bảo mật, cơ chế từ chối token đã thu hồi hoặc phương án khác phù hợp. Công nghệ cụ thể không quan trọng bằng việc chứng minh các đường truy cập thuộc phạm vi thu hồi đã bị chặn theo yêu cầu.
+A design can use centralized state checks, security versions, revoked-token denylists, or another suitable mechanism. The specific technology matters less than proving that access paths within the revocation scope have been blocked as required.
 
-Nếu chính sách cho phép một khoảng chuyển tiếp, khoảng đó phải là một phần của mô hình rủi ro và thông điệp sản phẩm. Không nên nói “mọi thiết bị đã bị đăng xuất ngay” khi hệ thống chỉ bảo đảm token cũ hết hiệu lực sau một khoảng thời gian.
+If policy permits a transition window, that window must be part of the risk model and product messaging. Do not state "all devices were logged out immediately" when the system only ensures old tokens expire after a period of time.
 
-Khi việc chấm dứt quyền truy cập cũ là điều kiện bắt buộc trước hoàn tất, hồ sơ phải chờ đến lúc điều kiện ấy được bảo đảm. Có thể giữ giới hạn truy cập trong lúc chờ để không mở lại quyền quá sớm.
+When terminating old access is a mandatory condition prior to completion, the case must wait until that condition is guaranteed. Access restrictions can be held while waiting so permissions are not reopened prematurely.
 
-### 6.3. Không mặc định thu hồi mọi thứ trong mọi trường hợp
+### 6.3. Do Not Revoke Everything by Default in Every Case
 
-Phạm vi xử lý phụ thuộc loại yêu cầu. Tài khoản chỉ quên mật khẩu, tài khoản mất một khóa và tài khoản nghi bị chiếm đoạt có thể cần hành động khác nhau.
+Handling scope depends on the request type. An account with only a forgotten password, an account missing one key, and an account under suspected compromise may need different actions.
 
-Điều cần tránh là bỏ sót đối tượng bắt buộc phải xử lý hoặc xóa cả phương án dự phòng hợp lệ mà không có lý do. Chính sách phải phân biệt phương tiện bị mất, bị lộ, được thêm trái phép và vẫn còn an toàn.
+What must be avoided is missing mandatory targets or wiping valid backup options without reason. Policy must distinguish authenticators that are lost, compromised, unauthorizedly added, and still safe.
 
-## 7. Mô hình trạng thái giúp diễn đạt kết quả chính xác
+## 7. State Models Help Express Results Accurately
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Requested: Tiếp nhận yêu cầu
-    Requested --> Verifying: Kiểm tra bằng chứng
-    Verifying --> Approved: Đủ điều kiện cho phạm vi đã chọn
-    Verifying --> Rejected: Không đạt chính sách
-    Approved --> Applying: Áp dụng thay đổi được phép
-    Applying --> Securing: Thay đổi đã lưu, còn biện pháp bắt buộc
-    Applying --> Reconciliation: Chưa xác định được kết quả áp dụng
-    Reconciliation --> Securing: Xác nhận thay đổi đã có hiệu lực
-    Reconciliation --> Applying: Xác nhận chưa áp dụng, còn quyền thực hiện
-    Securing --> Completed: Mọi điều kiện hoàn tất đã đạt
-    Requested --> Expired: Hết hạn trước thay đổi
-    Verifying --> Expired: Hết hạn xác minh
-    Approved --> Expired: Hết hạn quyền thực hiện
+    [*] --> Requested: Request intake
+    Requested --> Verifying: Check evidence
+    Verifying --> Approved: Eligible for chosen scope
+    Verifying --> Rejected: Failed policy
+    Approved --> Applying: Apply permitted change
+    Applying --> Securing: Change saved, mandatory safeguards remain
+    Applying --> Reconciliation: Application result uncertain
+    Reconciliation --> Securing: Confirmed change took effect
+    Reconciliation --> Applying: Confirmed not applied, execution permission remains
+    Securing --> Completed: All completion conditions met
+    Requested --> Expired: Expired before change
+    Verifying --> Expired: Verification expired
+    Approved --> Expired: Execution permission expired
     Completed --> [*]
     Rejected --> [*]
     Expired --> [*]
 ```
 
-Đây là sơ đồ minh họa cho một hợp đồng hoàn tất toàn bộ luồng. Một hệ thống thực tế còn cần hủy yêu cầu, thẩm định bổ sung, xử lý xung đột và các lỗi phụ thuộc khác.
+This is an illustrative diagram for an end-to-end completion contract. A real system also needs request cancellation, supplementary reviews, conflict handling, and other dependency failures.
 
-Các tên trạng thái mô tả những khác biệt quan trọng:
+The state names describe critical distinctions:
 
-- `Approved`: được phép thực hiện, chưa chứng minh đã thực hiện.
-- `Applying`: đang áp dụng thay đổi; chưa nên khẳng định kết quả cuối.
-- `Reconciliation`: cần đối soát vì kết quả thao tác chưa rõ, chẳng hạn phản hồi bị mất sau khi đã ghi dữ liệu.
-- `Securing`: thay đổi chính đã có hiệu lực nhưng còn điều kiện bảo mật bắt buộc.
-- `Completed`: mọi điều kiện của hợp đồng hoàn tất đã đạt.
+- `Approved`: authorized to execute, not yet proven executed.
+- `Applying`: applying change; final outcome should not yet be asserted.
+- `Reconciliation`: needs reconciliation because operation outcome is unclear, e.g., response lost after writing data.
+- `Securing`: primary change took effect yet mandatory security conditions remain.
+- `Completed`: all conditions of the completion contract met.
 
-`Rejected`, `Expired` và `Cancelled` đều có thể là trạng thái kết thúc hồ sơ, nhưng không phải thành công. Nếu cần một khái niệm bao quát, có thể gọi chúng là các kết quả đã kết thúc xử lý và lưu riêng lý do kết thúc.
+`Rejected`, `Expired`, and `Cancelled` can all be terminal case states, yet are not successes. If an umbrella term is needed, they can be called finalized non-success outcomes, with the termination reason stored separately.
 
-Nếu một phần thay đổi đã có hiệu lực, việc hết hạn token không tự làm hệ thống quay về trạng thái ban đầu. Hồ sơ cần theo dõi phần đã thay đổi và nghĩa vụ còn lại, thay vì ghi một dòng “hết hạn” rồi bỏ quên việc thu hồi quyền cũ.
+If part of a change already took effect, token expiration does not roll the system back to its initial state. The case must track what changed and remaining obligations, rather than marking "expired" and forgetting to revoke old access.
 
-## 8. Lỗi giữa chừng và việc gửi lại yêu cầu
+## 8. Mid-Way Failures and Retried Requests
 
-### 8.1. Chưa thay đổi gì nhưng bước xác minh bị lỗi
+### 8.1. Nothing Changed Yet While Verification Fails
 
-Hệ thống có thể giữ hồ sơ ở trạng thái chưa đủ điều kiện, hướng dẫn thử lại hoặc chuyển xử lý phù hợp. Không được hạ yêu cầu bằng chứng chỉ để làm hồ sơ đi đến trạng thái hoàn tất.
+The system can keep the case ineligible, guide retries, or route to appropriate handling. Never lower evidence requirements just to push a case to completion.
 
-Một yêu cầu khôi phục chưa xác thực cũng không nên tự làm phương tiện hợp lệ của chủ tài khoản ngừng hoạt động. Việc tách trạng thái hồ sơ khỏi trạng thái tài khoản giúp giảm nguy cơ dùng biểu mẫu khôi phục để gây gián đoạn truy cập.
+An unverified recovery request should also not disable valid authenticators of the account owner. Separating case state from account state reduces the risk of using recovery forms to disrupt access.
 
-### 8.2. Đã thay phương tiện nhưng chưa hoàn tất biện pháp bảo vệ
+### 8.2. Authenticator Changed Yet Safeguards Incomplete
 
-Nếu mật khẩu mới đã lưu nhưng thu hồi session bắt buộc thất bại, không nên khẳng định chưa có thay đổi gì. Kết quả chính xác là đã thay mật khẩu và đang chờ xử lý điều kiện còn lại.
+If the new password is saved yet mandatory session revocation fails, do not claim nothing changed. The accurate outcome is that the password changed and remaining conditions await processing.
 
-Hệ thống cần ghi bền vững công việc còn lại, có cơ chế thực hiện lại và kiểm soát quyền trong lúc chờ. Không nên mở lại token đã dùng để người dùng tự thử toàn bộ quy trình từ đầu, vì điều đó có thể tạo thêm lần thay đổi không được kiểm soát.
+The system must durably record remaining work, provide retry mechanisms, and control access while waiting. Do not reopen an already-used token for the user to retry the whole flow from the start, as that can create additional uncontrolled changes.
 
-### 8.3. Phản hồi bị mất sau khi backend đã hoàn tất
+### 8.3. Response Lost After Backend Completed
 
-Người dùng có thể thấy lỗi mạng dù backend đã thực hiện thành công. Khi họ gửi lại yêu cầu, hệ thống cần nhận diện cùng một thao tác và trả về kết quả phù hợp, thay vì tạo thêm phương tiện xác thực hoặc thay mật khẩu lần nữa.
+The user may see a network error even though the backend succeeded. When they resubmit the request, the system must recognize the same operation and return an appropriate result, rather than creating extra authenticators or changing the password again.
 
-Đó là ý nghĩa của xử lý lặp an toàn trong ngữ cảnh này: cùng một yêu cầu đã được chấp thuận không tạo thêm tác động bảo mật chỉ vì được truyền lại. Tuy nhiên, quyền tra cứu kết quả cũng phải được bảo vệ; không thể dùng mã hồ sơ dễ đoán để tiết lộ thông tin tài khoản cho người ngoài.
+That is the meaning of safe idempotent handling in this context: the same approved request does not produce additional security side effects just from being retransmitted. However, permission to look up results must also be protected; guessable case IDs must not leak account information to outsiders.
 
-### 8.4. Hai yêu cầu đồng thời
+### 8.4. Two Concurrent Requests
 
-Hai tab hoặc hai thiết bị có thể cùng cố sử dụng một quyền khôi phục. Kiểm tra “chưa dùng” rồi cập nhật ở các bước tách rời có thể để cả hai cùng được chấp nhận.
+Two tabs or two devices might try to use one recovery permission simultaneously. Checking "unused" and updating in separate steps can let both be accepted.
 
-Mốc hoàn tất cần được bảo vệ bằng cơ chế nhất quán phù hợp: chỉ có số lần thay đổi được chính sách cho phép, kết quả không mâu thuẫn và không còn khả năng dùng lại quyền đã tiêu thụ. Tên trạng thái trong cơ sở dữ liệu không tự bảo đảm các thuộc tính này.
+The completion milestone must be protected by appropriate consistency mechanisms: only the policy-permitted number of changes occur, results do not conflict, and consumed permissions cannot be reused. Status names in a database do not by themselves guarantee these properties.
 
-## 9. Ví dụ: thay MFA sau khi mất điện thoại
+## 9. Example: Replacing MFA After Losing a Phone
 
-Giả sử An còn mật khẩu và bằng chứng dự phòng phù hợp nhưng mất điện thoại dùng cho MFA. Chính sách cho phép thay yếu tố MFA sau khi đủ bằng chứng, yêu cầu xử lý các session liên quan đến thiết bị mất và yêu cầu gửi thông báo.
+Suppose An still has a password and suitable backup evidence yet lost the phone used for MFA. Policy allows replacing the MFA factor upon sufficient evidence, requires handling sessions tied to the lost device, and requires sending notifications.
 
-| Thời điểm | Diễn biến | Cách mô tả chính xác |
+| Time | Event | Accurate description |
 | --- | --- | --- |
-| T1 | Hồ sơ được mở | Đã tiếp nhận yêu cầu |
-| T2 | Bằng chứng đạt và thao tác thay MFA được phê duyệt | Đã cho phép thay yếu tố cụ thể |
-| T3 | Yếu tố mới được thiết lập, bước xác nhận bắt buộc thành công | Đã thiết lập yếu tố mới; cần xét các điều kiện còn lại |
-| T4 | Backend gửi yêu cầu thu hồi nhưng chưa bảo đảm API ngừng chấp nhận quyền cũ | Đang hoàn tất biện pháp bảo vệ, chưa đạt điều kiện hoàn tất |
-| T5 | Quyền cũ thuộc phạm vi bắt buộc đã bị chặn, quyền khôi phục tạm thời kết thúc và nghĩa vụ thông báo đạt mốc yêu cầu | Có căn cứ chuyển hồ sơ sang hoàn tất |
-| T6 | An đăng nhập bằng mật khẩu và MFA mới | Lần đăng nhập sau khôi phục thành công |
+| T1 | Case opened | Request received |
+| T2 | Evidence passes and MFA replacement is approved | Specific factor replacement permitted |
+| T3 | New factor configured, mandatory confirmation succeeds | New factor configured; remaining conditions must be checked |
+| T4 | Backend sends revocation request yet has not ensured APIs stopped accepting old access | Completing safeguards, completion conditions not yet met |
+| T5 | Old access in mandatory scope blocked, temporary recovery permission terminated, and notification obligation reached required milestone | Grounds exist to transition case to completed |
+| T6 | An logs in with password and new MFA | Post-recovery login succeeded |
 
-Tại T4, gọi hồ sơ là hoàn tất sẽ che mất một rủi ro thực tế: thiết bị bị mất có thể vẫn sử dụng quyền truy cập cũ. Tại T5, không cần giả vờ rằng người dùng đã thực hiện lần đăng nhập T6 nếu điều đó chưa xảy ra.
+At T4, calling the case completed masks a real risk: the lost device may still use old access. At T5, there is no need to pretend the user already performed login T6 if that has not happened.
 
-Nếu chính sách yêu cầu một lần xác thực bằng phương tiện mới trước khi hoàn tất, bước tương ứng phải nằm trước mốc hoàn tất của hồ sơ. Bảng trên chỉ áp dụng cho chính sách đã nêu, trong đó bước xác nhận thiết lập ở T3 đã đạt và lần đăng nhập sử dụng ứng dụng được theo dõi riêng.
+If policy requires an authentication using the new authenticator before completion, that step must precede the case's completion milestone. The table above applies only to the stated policy, where setup confirmation at T3 passed and application login is tracked separately.
 
-Ví dụ cũng cho thấy thời gian khôi phục có nhiều ý nghĩa: thời gian xác minh kết thúc ở T2, thời gian thiết lập kết thúc ở T3, thời gian hoàn tất toàn bộ hồ sơ kết thúc ở T5 và thời gian người dùng quay lại sử dụng kết thúc ở T6. Báo cáo vận hành cần nêu đang đo mốc nào.
+The example also shows that recovery duration has multiple meanings: verification time ends at T2, setup time ends at T3, overall case completion time ends at T5, and user return-to-usage time ends at T6. Operational reports must specify which milestone is being measured.
 
-## 10. Thông báo, nhật ký và thông điệp cho người dùng
+## 10. Notifications, Logs, and User Messaging
 
-### 10.1. Phân biệt nghĩa vụ gửi với kết quả nhận
+### 10.1. Separating Send Obligation from Receipt Outcome
 
-NIST yêu cầu sự kiện khôi phục dẫn tới thông báo cho người dùng hoặc người được chỉ định nhằm hỗ trợ phát hiện gian lận. Nghĩa vụ này cần được thể hiện trong quy trình, không được bỏ qua chỉ vì thay phương tiện xác thực đã thành công. [Nguồn: NIST SP 800-63B-4, Account Recovery Notification](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery).
+NIST requires recovery events to trigger notifications to the user or designated party to support fraud detection. This obligation must appear in the workflow and must not be skipped simply because replacing the authenticator succeeded. [Source: NIST SP 800-63B-4, Account Recovery Notification](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery).
 
-Về vận hành, cần phân biệt thông báo đã được ghi vào hàng đợi, đã được dịch vụ gửi chấp nhận, đã có xác nhận giao nhận nếu kênh hỗ trợ, và đã được người dùng đọc. Các mốc này không đồng nghĩa.
+Operationally, distinguish a notification queued, accepted by the sending service, delivery-confirmed if supported by the channel, and read by the user. These milestones are not synonymous.
 
-Hợp đồng hoàn tất phải nói rõ nghĩa vụ gửi được coi là đạt ở đâu và theo dõi lỗi bằng cơ chế nào. Nếu một bước bắt buộc mới chỉ được xếp hàng, chưa thể ghi rằng bước đó đã được thực hiện. Khi thiết kế tách “hoàn tất phần thay đổi” khỏi nghĩa vụ gửi còn chờ, cần hiển thị và lưu hai trạng thái riêng thay vì khẳng định mọi nghĩa vụ đã hoàn thành.
+The completion contract must state where the send obligation counts as met and how failures are tracked. If a mandatory step is only queued, it cannot yet be recorded as executed. When a design separates "change completion" from pending send obligations, display and store both states separately rather than claiming all obligations finished.
 
-Không nhận được phản đối cũng không chứng minh khôi phục hợp lệ. Người dùng có thể đang mất thiết bị, chưa nhận được thư hoặc không đọc kịp. Thông báo hỗ trợ phát hiện; nó không thay thế bằng chứng cấp quyền.
+Receiving no objection also does not prove recovery was valid. The user may have lost their device, not received the mail, or not read it in time. Notifications aid detection; they do not substitute for authorization evidence.
 
-### 10.2. Ghi đủ căn cứ của kết quả
+### 10.2. Recording Sufficient Basis for the Outcome
 
-Một hồ sơ minh họa có thể ghi các thông tin sau:
+An illustrative record might log the following information:
 
 ```text
-recovery_case_id          : định danh hồ sơ
-target_account_id        : tài khoản đích
-recovery_purpose         : mục đích và phạm vi được duyệt
-policy_version           : chính sách dùng cho quyết định
-verification_decision    : kết quả xác minh và phê duyệt
-authenticator_change     : kết quả thay phương tiện
-access_cleanup_status    : kết quả xử lý quyền truy cập cũ
-temporary_grant_status   : trạng thái quyền khôi phục tạm thời
-notification_status      : trạng thái thực hiện nghĩa vụ thông báo
-completed_at             : thời điểm đạt hợp đồng hoàn tất
+recovery_case_id          : case identifier
+target_account_id        : target account
+recovery_purpose         : approved purpose and scope
+policy_version           : policy used for the decision
+verification_decision    : verification and approval result
+authenticator_change     : authenticator change result
+access_cleanup_status    : old access handling result
+temporary_grant_status   : temporary recovery permission status
+notification_status      : notification obligation execution status
+completed_at             : timestamp completion contract was met
 ```
 
-Các tên trường chỉ minh họa ý nghĩa cần phân biệt. Không nên đưa mật khẩu, token nguyên vẹn, OTP hoặc toàn bộ bằng chứng nhạy cảm vào nhật ký để chứng minh đã hoàn tất. Tham chiếu hồ sơ và kết quả kiểm tra có kiểm soát phù hợp hơn với mục đích truy vết.
+Field names only illustrate distinctions that must be kept. Do not put passwords, raw tokens, OTPs, or full sensitive evidence into logs to prove completion. Controlled case references and check results are better suited for auditability.
 
-### 10.3. Nói đúng kết quả mà hệ thống biết
+### 10.3. Stating Exactly What the System Knows
 
-| Kết quả thực tế | Thông điệp phù hợp |
+| Actual outcome | Appropriate message |
 | --- | --- |
-| Chỉ nhận được yêu cầu | Đã tiếp nhận yêu cầu; hãy thực hiện bước xác minh tiếp theo |
-| Đã thay mật khẩu và các nghĩa vụ của phạm vi này đã đạt, chưa đăng nhập | Mật khẩu đã được đặt lại; hãy đăng nhập bằng cơ chế thông thường |
-| Đã thiết lập yếu tố mới, còn bước bảo vệ bắt buộc | Yếu tố mới đã được thiết lập; hệ thống đang hoàn tất các bước bảo vệ còn lại |
-| Toàn bộ hồ sơ đạt điều kiện, người dùng chưa xác thực lại | Khôi phục đã hoàn tất trong phạm vi đã chọn; cần đăng nhập lại để sử dụng |
-| Không đủ bằng chứng | Yêu cầu chưa đáp ứng điều kiện khôi phục; cung cấp hướng xử lý phù hợp |
-| Hồ sơ hết hạn trước thay đổi | Yêu cầu đã hết hạn; bắt đầu lại theo hướng dẫn nếu vẫn cần |
+| Only request received | Request received; please complete the next verification step |
+| Password changed and obligations of this scope met, not yet logged in | Password has been reset; please log in using the regular mechanism |
+| New factor configured, mandatory safeguards remain | New factor configured; the system is finishing remaining protection steps |
+| Entire case met conditions, user has not re-authenticated | Recovery completed within the chosen scope; re-login required to use |
+| Insufficient evidence | Request did not meet recovery conditions; provide appropriate next option |
+| Case expired before change | Request expired; restart per instructions if still needed |
 
-Thông điệp công khai trước xác minh vẫn cần tránh tiết lộ tài khoản có tồn tại hay không. Chi tiết tiến độ của một tài khoản cụ thể chỉ nên được cung cấp trong ngữ cảnh có quyền xem phù hợp.
+Public messages prior to verification must still avoid disclosing whether an account exists. Progress details for a specific account should only be provided in an appropriately authorized context.
 
-## 11. Hoàn tất khôi phục và kết thúc xử lý sự cố
+## 11. Recovery Completion and Incident Closure
 
-Khôi phục quyền kiểm soát tài khoản không tự đảo ngược giao dịch trái phép, lấy lại dữ liệu đã bị sao chép hoặc làm thiết bị bị nhiễm trở nên an toàn. Các công việc đó có thể thuộc một quy trình xử lý sự cố rộng hơn.
+Restoring account control does not automatically reverse unauthorized transactions, retrieve copied data, or make a compromised device safe. Those tasks may belong to a broader incident response process.
 
-Vì vậy, hệ thống có thể có hồ sơ khôi phục đã hoàn tất trong khi sự cố an ninh vẫn đang được điều tra. Cần ghi rõ phạm vi đã đạt để không làm người dùng hiểu rằng mọi hậu quả của sự cố đã được khắc phục.
+Therefore, a system can have a completed recovery case while a security incident remains under investigation. State the achieved scope clearly so users are not led to believe every consequence of the incident has been remediated.
 
-Nếu sau thời điểm hoàn tất xuất hiện bằng chứng mới về một phương tiện bị lộ, hệ thống cần xử lý sự kiện mới và áp dụng biện pháp phù hợp. Không nên âm thầm sửa lịch sử để giả vờ rằng mốc hoàn tất trước đó chưa từng xảy ra. Nếu mốc cũ được đánh dấu sai, cần có bản ghi điều chỉnh và lý do để truy vết được quyết định.
+If new evidence of a compromised authenticator emerges after completion, the system must handle the new event and apply appropriate measures. Do not silently rewrite history to pretend the prior completion milestone never occurred. If an old milestone was marked erroneously, record an adjustment and rationale so decisions remain auditable.
 
-Tương tự, đóng phiếu hỗ trợ là quyết định vận hành. Một phiếu được đóng vì người dùng không phản hồi không được tính thành khôi phục thành công. Báo cáo cần tách hoàn tất, từ chối, hết hạn, hủy và chờ xử lý phần còn lại.
+Similarly, closing a support ticket is an operational decision. A ticket closed due to user non-response must not be counted as a successful recovery. Reporting must separate completed, rejected, expired, canceled, and pending-remainder cases.
 
-## 12. Cách dùng thuật ngữ trong đặc tả và đánh giá
+## 12. Using the Term in Specifications and Evaluations
 
-Một định nghĩa hoàn tất có thể được kiểm tra bằng các tiêu chí hành vi sau:
+A completion definition can be tested using the following behavioral criteria:
 
-| Tình huống | Kết luận cần giữ |
+| Situation | Conclusion to uphold |
 | --- | --- |
-| Xác minh đạt nhưng chưa áp dụng thay đổi | Đã được phép, chưa hoàn tất toàn bộ luồng |
-| Thay phương tiện thành công nhưng biện pháp bảo vệ bắt buộc chưa đạt | Còn điều kiện chờ; không được mở quyền vượt phạm vi |
-| Kết quả backend đã lưu nhưng client mất phản hồi | Đối soát và trả lại kết quả an toàn; không tạo thêm lần thay đổi |
-| Có hai yêu cầu đồng thời dùng cùng quyền một lần | Không có hai tác động độc lập ngoài số lần được phép |
-| Hồ sơ hoàn tất nhưng chưa có lần đăng nhập mới | Không được ghi rằng người dùng đã xác thực lại |
-| Thông báo mới ở hàng đợi | Không được ghi rằng thông báo đã gửi hoặc đã nhận |
-| Hồ sơ hết hạn hoặc bị từ chối | Kết thúc xử lý theo lý do tương ứng; không tính là thành công |
-| Khôi phục xong nhưng còn điều tra thiệt hại | Phân biệt kết quả khôi phục với trạng thái xử lý sự cố |
+| Verification passed yet change not applied | Authorized, entire flow not yet complete |
+| Authenticator replaced yet mandatory safeguards not met | Pending conditions remain; must not unlock permissions beyond scope |
+| Backend result saved yet client lost response | Reconcile and safely return result; do not create extra changes |
+| Two concurrent requests use the same single-use permission | No two independent effects beyond permitted count |
+| Case completed yet no new login | Must not record that the user re-authenticated |
+| Notification still in queue | Must not record that notification was sent or received |
+| Case expired or rejected | Terminate handling with corresponding reason; do not count as success |
+| Recovery finished yet damage investigation ongoing | Distinguish recovery result from incident handling status |
 
-Khi viết một yêu cầu như “đánh dấu recovery completed”, hãy kèm theo tài khoản đích, mục đích, các điều kiện bắt buộc, phạm vi quyền sau đó và bằng chứng mà backend dùng để xác nhận kết quả. Một trạng thái có ý nghĩa khi các bên hiểu thống nhất điều gì đã được bảo đảm tại thời điểm chuyển trạng thái.
+When writing a requirement like "mark recovery completed," include the target account, purpose, mandatory conditions, subsequent permission scope, and evidence the backend uses to confirm the outcome. A status has meaning when parties share a consistent understanding of what was guaranteed at the moment of state transition.
 
-Mốc hoàn tất tốt giúp người dùng biết bước tiếp theo, giúp đội hỗ trợ mô tả đúng kết quả và giúp hệ thống tránh cấp quyền quá sớm. Giá trị của mốc này nằm ở những điều kiện đã có hiệu lực, không nằm ở việc biểu mẫu đã chạy hết hoặc giao diện đã hiển thị màu xanh.
+A solid completion milestone tells users the next step, helps support describe outcomes accurately, and prevents the system from granting access prematurely. The value of this milestone lies in the conditions that have taken effect, not in a form finishing or a UI turning green.

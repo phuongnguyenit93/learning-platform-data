@@ -1,127 +1,127 @@
-# Backup token metadata: sao lưu và phục hồi trạng thái token an toàn
+# Backing Up Token Metadata: Secure Backup and Restoration of Token State
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Hệ thống OAuth 2.0/OIDC lưu nhiều dữ liệu trạng thái để quản lý vòng đời token: grant, client, subject, scope, audience, thời hạn, trạng thái thu hồi, quan hệ refresh token rotation và dấu vết phát hiện replay. Dữ liệu này quyết định resource server có chấp nhận token hay không. Nếu database hỏng, bị xóa nhầm hoặc bị mã hóa bởi ransomware, hệ thống cần khôi phục metadata mà vẫn giữ nguyên các quyết định bảo mật đã có trước sự cố.
+OAuth 2.0/OIDC systems store stateful data to manage token lifecycles: grants, clients, subjects, scopes, audiences, expirations, revocation state, refresh token rotation lineage, and replay-detection trails. This data governs whether resource servers accept tokens. If a database corrupts, is accidentally deleted, or is encrypted by ransomware, the system must restore metadata while preserving all pre-incident security decisions.
 
-**Backup token metadata** là quá trình tạo bản sao có kiểm soát của dữ liệu cần thiết để phục hồi trạng thái token và quyền truy cập. Phạm vi backup phải phân biệt metadata với bearer secret. Authorization server thường chỉ cần fingerprint/hash của opaque token cùng metadata; backend OAuth client có thể phải lưu ciphertext của refresh token vì cần khôi phục giá trị để gọi token endpoint. Khóa mã hóa, signing key và dữ liệu bí mật có vòng đời quản lý riêng.
+**Backup token metadata** is the controlled duplication of data needed to recover token and authorization state. Backup scope must distinguish metadata from bearer secrets. An authorization server usually needs only fingerprints/hashes of opaque tokens alongside metadata; a backend OAuth client may have to store refresh token ciphertext because it must recover values to call the token endpoint. Encryption keys, signing keys, and secret material follow separate management lifecycles.
 
-Trong nền tảng **Security Token Security Fundamentals**, bài này gắn backup với mô hình tin cậy và vòng đời JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC, thu hồi và phòng chống replay. Một bản backup khôi phục được database nhưng làm sống lại refresh token đã bị thu hồi vẫn là một lần phục hồi thất bại về mặt bảo mật.
+Within **Security Token Security Fundamentals**, this lesson connects backups to the trust model and lifecycles of JWTs, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, revocation, and replay defense. A backup that restores a database yet resurrects a revoked refresh token is still a security failure.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định metadata nào cần backup ở authorization server, resource server và OAuth client.
-- Thiết kế backup nhất quán cho grant, token family, revocation state và audit/event log.
-- Thiết lập RPO, RTO, retention, mã hóa và quyền truy cập backup.
-- Phục hồi theo thời điểm mà không làm sống lại token đã consumed hoặc revoked.
-- Phối hợp dữ liệu ciphertext với KMS/key version và quy trình khôi phục khóa.
-- Kiểm thử restore, disaster recovery và các tình huống rollback có rủi ro bảo mật.
+- Identify which metadata requires backup at authorization servers, resource servers, and OAuth clients.
+- Design consistent backups for grants, token families, revocation state, and audit/event logs.
+- Establish RPO, RTO, retention, encryption, and access controls for backups.
+- Perform point-in-time restoration without resurrecting consumed or revoked tokens.
+- Coordinate ciphertext data with KMS/key versions and key recovery procedures.
+- Test restoration, disaster recovery, and security-risky rollback scenarios.
 
-## 2. Phân biệt metadata và bí mật token
+## 2. Distinguishing Metadata from Token Secrets
 
-Trước khi lập chính sách backup, lập danh mục dữ liệu theo vai trò của thành phần.
+Before drafting a backup policy, classify data by component role.
 
-| Thành phần | Dữ liệu cần phục hồi | Dữ liệu nhạy cảm và cách xử lý |
+| Component | Data Needed for Recovery | Sensitive Data and Handling |
 | --- | --- | --- |
-| Authorization server | Client registration, grant/consent, token ID, fingerprint token, family, generation, trạng thái active/consumed/revoked, expiry và revocation record. | Không cần backup raw opaque refresh token nếu AS chỉ tra cứu bằng hash/fingerprint. Mã hóa backup vì metadata vẫn nhạy cảm. |
-| Resource server | Policy, issuer/audience configuration, cache state nếu cần, denylist hoặc revocation state do ứng dụng quản lý. | Không backup bearer token từ log/cache như dữ liệu thường. Cache có thể được tái tạo nếu nguồn trạng thái có thẩm quyền còn nguyên. |
-| Backend OAuth client / BFF | Liên kết session/credential, trạng thái refresh operation và metadata để chọn credential. | Nếu cần khôi phục refresh token, chỉ backup ciphertext, nonce/tag, wrapped DEK, key version và AAD metadata. Không lưu plaintext vào bản backup. |
-| Mobile client | Thường không nằm trong backup server-side của ứng dụng. | Token được bảo vệ bởi secure storage của thiết bị và chính sách backup của hệ điều hành. Không xuất token thiết bị vào backup tập trung. |
-| Key management | Key ID/version, policy, alias, quyền và cấu hình phục hồi. | Key material được bảo vệ theo KMS/HSM; không chép private key hoặc KEK vào cùng database backup. |
+| Authorization server | Client registrations, grants/consents, token IDs, token fingerprints, families, generations, active/consumed/revoked status, expirations, and revocation records. | No need to back up raw opaque refresh tokens if AS looks up by hash/fingerprint. Encrypt backups since metadata remains sensitive. |
+| Resource server | Policies, issuer/audience configurations, cache state if needed, application-managed denylists or revocation state. | Do not back up bearer tokens from logs/caches as ordinary data. Caches can be rebuilt if authoritative state sources remain intact. |
+| Backend OAuth client / BFF | Session/credential bindings, refresh operation state, and metadata to select credentials. | When refresh token recovery is needed, back up only ciphertext, nonce/tag, wrapped DEK, key version, and AAD metadata. Never store plaintext in backups. |
+| Mobile client | Normally excluded from application server-side backups. | Tokens are protected by device secure storage and OS backup policies. Do not export device tokens into centralized backups. |
+| Key management | Key IDs/versions, policies, aliases, permissions, and recovery configs. | Key material is protected in KMS/HSM; never copy private keys or KEKs into the same database backup. |
 
-### 2.1. Metadata thường cần lưu
+### 2.1. Metadata Typically Required
 
-Với opaque token hoặc refresh token được quản lý trạng thái, các trường thường cần gồm:
+For opaque tokens or stateful refresh tokens, required fields typically include:
 
-- Định danh nội bộ của token và `family_id`.
-- Fingerprint/hash token nếu cần tra cứu token do client gửi.
-- `client_id`, subject reference và grant/session reference.
-- Scope, resource/audience và sender constraint nếu có.
+- Internal token identifier and `family_id`.
+- Token fingerprint/hash if needed to look up client-submitted tokens.
+- `client_id`, subject reference, and grant/session reference.
+- Scopes, resources/audiences, and sender constraints if present.
 - `issued_at`, `expires_at`, `last_used_at`, `consumed_at`, `revoked_at`.
-- Trạng thái token, generation, parent token và token successor.
-- Lý do thu hồi, nguồn thu hồi, mốc sự kiện và audit reference.
+- Token status, generation, parent token, and successor token.
+- Revocation reason, revocation source, event checkpoint, and audit reference.
 
-Không phải hệ thống nào cũng cần mọi trường. Chỉ giữ dữ liệu có mục đích rõ ràng và retention được phê duyệt. Subject reference, family ID và token fingerprint vẫn có thể liên kết hoạt động người dùng; backup của chúng cần được phân loại và bảo vệ như dữ liệu nhạy cảm.
+Not every system needs every field. Retain only data with a clear purpose and approved retention window. Subject references, family IDs, and token fingerprints can still correlate user activity; classify and protect their backups as sensitive data.
 
-### 2.2. JWT và trạng thái thu hồi
+### 2.2. JWTs and Revocation State
 
-JWT access token có thể được xác minh bằng chữ ký và claims mà không cần truy vấn database cho từng request. Tuy nhiên, nếu hệ thống hỗ trợ thu hồi trước `exp`, denylist, session state, grant state hoặc key version vẫn có thể là dữ liệu quan trọng cần backup.
+JWT access tokens can be verified by signature and claims without querying a database on every request. However, if the system supports pre-`exp` revocation, denylists, session state, grant state, or key versions remain critical data to back up.
 
-Không backup raw JWT từ access log để phục hồi quyền truy cập. Với JWT, cần bảo vệ metadata thu hồi và tham chiếu tới signing key version. Private signing key phải được quản lý riêng trong KMS/HSM hoặc hệ thống key management được kiểm soát. Public JWKS có thể được tái công bố từ nguồn tin cậy; việc phục hồi public key không thay thế khả năng bảo vệ private key.
+Never back up raw JWTs from access logs to restore authorization state. For JWTs, protect revocation metadata and references to signing key versions. Private signing keys must be managed separately inside KMS/HSM or controlled key management systems. Public JWKS can be republished from trusted sources; restoring public keys never substitutes for protecting private keys.
 
-### 2.3. Hash và ciphertext không có cùng mục đích
+### 2.3. Hashes and Ciphertexts Serve Different Purposes
 
-- **Hash/fingerprint:** authorization server dùng để nhận diện token khi token có entropy cao. Hash không thể dùng để gửi token trở lại token endpoint.
-- **Ciphertext:** OAuth client dùng để khôi phục refresh token đã mã hóa. Ciphertext phải đi cùng nonce, authentication tag, AAD cần thiết và wrapped DEK/key version.
-- **Plaintext bearer token:** không đưa vào backup, export, snapshot chẩn đoán hoặc kho lưu trữ thông thường.
+- **Hash/fingerprint:** used by the authorization server to recognize high-entropy tokens. Hashes cannot reconstruct tokens to send back to the token endpoint.
+- **Ciphertext:** used by OAuth clients to recover encrypted refresh tokens. Ciphertext must travel with nonce, authentication tag, required AAD, and wrapped DEK/key version.
+- **Plaintext bearer tokens:** never put into backups, exports, diagnostic snapshots, or general storage.
 
-Hash token không phải dữ liệu vô hại. Nó có thể dùng để liên kết các bản ghi và hỗ trợ dò tìm nếu token entropy yếu. Luôn mã hóa backup và hạn chế quyền truy cập.
+Token hashes are not harmless data. They can correlate records and enable offline guessing if token entropy is weak. Always encrypt backups and restrict access.
 
-## 3. Rủi ro khi backup hoặc restore token metadata
+## 3. Risks When Backing Up or Restoring Token Metadata
 
-Backup không đúng có thể làm hỏng tính nhất quán bảo mật theo nhiều cách:
+Improper backups can break security consistency in several ways:
 
-| Rủi ro | Ví dụ | Hậu quả |
+| Risk | Example | Consequence |
 | --- | --- | --- |
-| Phục hồi trạng thái cũ | Snapshot trước khi refresh token bị revoke được restore sau sự cố. | Token đã thu hồi có thể xuất hiện lại ở trạng thái active. |
-| Mất sự kiện mới hơn snapshot | Database được restore nhưng audit/revocation event sau thời điểm backup không được replay. | Denylist, family revoke hoặc consent mới bị mất. |
-| Backup không nhất quán | Token record được backup nhưng token family hoặc grant liên quan không được backup cùng mốc. | Quan hệ parent/successor hoặc trạng thái family bị sai. |
-| Mất khóa giải mã | Ciphertext còn nhưng KEK/DEK hoặc key version không thể truy cập. | Client không thể khôi phục refresh token để tiếp tục phiên. |
-| Khôi phục credential client cũ | BFF restore ciphertext chứa refresh token đã bị rotation và consumed. | Request tiếp theo gây `invalid_grant` hoặc kích hoạt reuse detection. |
-| Backup bị lộ | Backup chứa subject, scope, token fingerprint, client và session metadata. | Lộ thông tin định danh, quan hệ và bề mặt tấn công nội bộ. |
-| Ransomware phá backup | Backup cùng tài khoản/quyền với production bị xóa hoặc mã hóa. | Không còn điểm phục hồi tin cậy. |
+| Restoring stale state | A snapshot taken before a refresh token was revoked is restored after an outage. | Revoked tokens reappear as active. |
+| Losing events newer than snapshot | Database is restored, but post-backup audit/revocation events are not replayed. | Denylists, family revocations, or newer consents vanish. |
+| Inconsistent backups | Token records are backed up, while associated token families or grants are captured at a different timestamp. | Parent/successor links or family states become corrupt. |
+| Losing decryption keys | Ciphertext survives, but KEK/DEK or key version is inaccessible. | Clients cannot recover refresh tokens to continue sessions. |
+| Restoring stale client credentials | BFF restores ciphertext holding an already-rotated and consumed refresh token. | Subsequent requests fail with `invalid_grant` or trip reuse detection. |
+| Backup exposure | Backups contain subjects, scopes, token fingerprints, clients, and session metadata. | Leaks identities, relationships, and internal attack surface. |
+| Ransomware destroying backups | Backups sharing production accounts/permissions are deleted or encrypted. | No trusted recovery point remains. |
 
-**Replication không thay thế backup.** Lỗi xóa dữ liệu, sửa trạng thái token hoặc ransomware có thể được nhân bản sang replica. Cần bản backup độc lập, bất biến hoặc khó sửa/xóa, cùng quy trình restore đã kiểm chứng.
+**Replication does not replace backups.** Accidental deletions, state corruption, or ransomware replicate straight to replicas. Maintain independent, immutable or tamper-resistant backups alongside tested restoration procedures.
 
-## 4. Xác định phạm vi và mục tiêu phục hồi
+## 4. Defining Recovery Scope and Objectives
 
-### 4.1. Xác định nguồn dữ liệu có thẩm quyền
+### 4.1. Identify Authoritative Data Sources
 
-Với mỗi loại dữ liệu, ghi rõ nguồn sự thật:
+Document the source of truth for every data class:
 
-- Authorization server database giữ trạng thái grant, refresh token family và token revocation.
-- Event/audit log có thể lưu sự kiện phát hành, rotation, revoke, logout và admin action.
-- Resource server có thể giữ denylist cục bộ hoặc cache, nhưng thường cần tái tạo từ nguồn trạng thái có thẩm quyền.
-- Client credential store giữ ciphertext của refresh token và liên kết với session/user.
-- KMS/HSM quản lý key material, key version và quyền giải mã.
+- Authorization server database holds grants, refresh token families, and token revocation state.
+- Event/audit logs may capture issuance, rotation, revocation, logout, and admin actions.
+- Resource servers may maintain local denylists or caches, though these typically rebuild from authoritative state sources.
+- Client credential stores hold refresh token ciphertexts and session/user bindings.
+- KMS/HSM manages key material, key versions, and decryption permissions.
 
-Không mặc định rằng restore database chính là restore toàn bộ hệ thống token. Cần khôi phục đúng các nguồn liên quan và xác nhận quan hệ giữa chúng.
+Never assume restoring the primary database restores the entire token system. Recover every coupled source and reconcile relationships among them.
 
-### 4.2. Đặt RPO và RTO
+### 4.2. Setting RPO and RTO
 
-**Recovery Point Objective (RPO)** là lượng dữ liệu tối đa có thể mất tính theo thời gian. **Recovery Time Objective (RTO)** là thời gian mục tiêu để khôi phục dịch vụ. Với metadata token, RPO ảnh hưởng trực tiếp đến độ mới của trạng thái thu hồi.
+**Recovery Point Objective (RPO)** is the maximum acceptable data loss measured in time. **Recovery Time Objective (RTO)** is the target time to restore service. For token metadata, RPO directly governs revocation state freshness.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Dữ liệu | RPO tham khảo | Lý do |
+| Data | Reference RPO | Rationale |
 | --- | --- | --- |
-| Refresh token family và revocation state | Gần zero hoặc vài phút tùy kiến trúc. | Mất trạng thái mới có thể làm sống lại token đã revoke/consumed. |
-| Grant và consent | Theo RPO của authorization service. | Mất grant có thể khiến người dùng phải cấp quyền lại; khôi phục sai có thể mở quyền đã thu hồi. |
-| Client encrypted credentials | Theo mức chấp nhận được của phiên BFF. | Restore bản cũ có thể chứa refresh token đã bị consume. |
-| Audit/event log | Liên tục hoặc đủ dày để replay sau snapshot. | Cần điều tra và tái áp dụng sự kiện bảo mật mới hơn backup. |
-| Dashboard/cache có thể tái tạo | Theo khả năng tái tạo. | Không phải nguồn sự thật cho quyết định xác thực. |
+| Refresh token families and revocation state | Near-zero or minutes depending on architecture. | Losing recent state can resurrect revoked/consumed tokens. |
+| Grants and consents | Aligned with authorization service RPO. | Lost grants force re-consent; stale recovery may reopen revoked access. |
+| Client encrypted credentials | Aligned with BFF session tolerance. | Restoring older copies may present already-consumed refresh tokens. |
+| Audit/event logs | Continuous or dense enough to replay post-snapshot. | Needed for forensics and replaying security events newer than the snapshot. |
+| Rebuildable dashboards/caches | Per rebuildability. | Not a source of truth for authentication decisions. |
 
-Các con số cụ thể phải dựa trên threat model, lưu lượng, SLA và khả năng của storage. Đừng đặt RPO dài cho revocation state nếu hệ thống yêu cầu token bị thu hồi phải mất hiệu lực nhanh.
+Exact targets must reflect your threat model, traffic, SLAs, and storage capabilities. Never set a loose RPO on revocation state if the system promises fast token invalidation.
 
-### 4.3. Chọn chiến lược backup
+### 4.3. Choosing Backup Strategies
 
-| Phương pháp | Ưu điểm | Điều cần kiểm soát |
+| Method | Advantage | Controls Required |
 | --- | --- | --- |
-| Full backup | Khôi phục độc lập, dễ hiểu. | Dung lượng, thời gian tạo và bảo vệ bản sao. |
-| Incremental/differential | Giảm thời gian và dung lượng giữa các full backup. | Chuỗi phụ thuộc; phải kiểm tra đủ các phần để restore. |
-| Point-in-time recovery (PITR) | Khôi phục database tới mốc cụ thể bằng transaction log/WAL. | Log phải liên tục, được giữ đủ lâu và đồng bộ với backup base. |
-| Event replay | Áp dụng sự kiện sau snapshot để dựng lại trạng thái mới hơn. | Event phải có thứ tự, idempotency, integrity và retention phù hợp. |
-| Cross-region backup | Hỗ trợ sự cố vùng hoặc tài khoản hạ tầng. | Key, IAM, network, DNS và quy trình failover cũng phải sẵn sàng ở vùng phục hồi. |
+| Full backup | Self-contained recovery, straightforward. | Storage footprint, creation time, and copy protection. |
+| Incremental/differential | Cuts backup duration and storage between full backups. | Dependency chain; must verify all segments are present for restore. |
+| Point-in-time recovery (PITR) | Restores database to a precise timestamp via transaction logs/WAL. | Logs must be continuous, retained long enough, and paired with base backups. |
+| Event replay | Applies post-snapshot events to rebuild newer state. | Events require strict ordering, idempotency, integrity, and adequate retention. |
+| Cross-region backup | Survives regional or account-level outages. | Keys, IAM, networking, DNS, and failover runbooks must also be ready in the DR region. |
 
-Kết hợp full backup định kỳ với PITR hoặc event replay thường cho khả năng phục hồi tốt hơn chỉ giữ một bản snapshot gần nhất. Tuy nhiên, event log không thay thế database backup nếu không có quy trình dựng lại toàn bộ trạng thái và kiểm chứng tính đầy đủ.
+Combining periodic full backups with PITR or event replay typically yields safer recovery than keeping only a recent snapshot. However, event logs do not replace database backups unless full-state reconstruction and completeness verification are proven.
 
-## 5. Thiết kế backup nhất quán
+## 5. Designing Consistent Backups
 
-### 5.1. Tạo mốc nhất quán
+### 5.1. Establishing Consistent Checkpoints
 
-Backup phải phản ánh một mốc dữ liệu có thể xác định. Với database hỗ trợ snapshot nhất quán, dùng cơ chế native backup/PITR của database. Nếu token metadata nằm ở nhiều store, ghi nhận checkpoint hoặc watermark cho từng nguồn.
+Backups must reflect an identifiable point in data time. On databases supporting consistent snapshots, use native backup/PITR tooling. If token metadata spans multiple stores, record a checkpoint or watermark for each source.
 
-Manifest backup nên ghi tối thiểu:
+A backup manifest should record at minimum:
 
 ```yaml
 backup_id: token-state-2026-11-23T020000Z
@@ -136,237 +136,237 @@ integrity_digest: sha256-digest-reference
 retention_until: 2026-12-23T02:00:00Z
 ```
 
-Đây là cấu trúc minh họa; không đưa secret, token hoặc thông tin xác thực KMS vào manifest. Manifest cần được ký hoặc bảo vệ integrity theo cơ chế của nền tảng backup.
+This structure is illustrative; never place secrets, tokens, or KMS credentials inside manifests. Sign or integrity-protect manifests using your backup platform's controls.
 
-### 5.2. Quan hệ giữa token và family
+### 5.2. Consistency Between Tokens and Families
 
-Nếu refresh token được lưu theo family, backup phải giữ nhất quán:
+When refresh tokens are stored by family, backups must preserve consistency across:
 
-- Token record và trạng thái `ACTIVE`, `CONSUMED`, `REVOKED`, `EXPIRED`.
-- Family record và generation hiện hành.
-- Quan hệ parent/successor.
-- Client, subject, grant và sender constraint.
-- Revocation event và mốc thời gian liên quan.
+- Token records and states (`ACTIVE`, `CONSUMED`, `REVOKED`, `EXPIRED`).
+- Family records and current generation.
+- Parent/successor links.
+- Client, subject, grant, and sender constraints.
+- Revocation events and related timestamps.
 
-Sau restore, kiểm tra invariant: mỗi family chỉ có số token active phù hợp với mô hình; token consumed không trở thành active; successor có parent hợp lệ; family revoked không có token active được chấp nhận.
+Post-restore, validate invariants: each family holds only the expected number of active tokens per model; consumed tokens never revert to active; successors have valid parents; revoked families contain no accepted active tokens.
 
-### 5.3. Đồng bộ audit và revocation event
+### 5.3. Synchronizing Audit and Revocation Events
 
-Giả sử database snapshot ở thời điểm T1, nhưng user revoke family ở T2. Nếu restore snapshot T1 mà không replay sự kiện T2, token có thể sống lại. Có ba cách thường dùng:
+Suppose a database snapshot occurs at T1, and a user revokes a family at T2. Restoring snapshot T1 without replaying T2 risks bringing the token back to life. Three standard remedies exist:
 
-1. Dùng PITR để đưa database tới thời điểm sau T2 nếu transaction log còn nguyên.
-2. Restore snapshot T1 rồi replay revocation/audit event từ sau T1 theo thứ tự, bảo đảm event không bị mất và replay idempotent.
-3. Nếu không thể chứng minh dữ liệu revocation đầy đủ, revoke các family/grant nằm trong phạm vi không chắc chắn hoặc yêu cầu người dùng cấp quyền lại.
+1. Use PITR to advance the database past T2 if transaction logs remain intact.
+2. Restore snapshot T1 and replay revocation/audit events from after T1 in order, ensuring zero lost events and idempotent replay.
+3. If complete revocation history cannot be proven, revoke families/grants in the uncertain window or require users to re-authorize.
 
-Không lấy audit log chỉ để hiển thị rồi bỏ qua khi restore. Nếu log được dùng để tái áp dụng trạng thái, nó phải có integrity, thứ tự, checkpoint và quy trình replay được kiểm thử.
+Never treat audit logs as display-only and ignore them during restoration. If logs are used to reapply state, ensure integrity, ordering, checkpoints, and a tested replay pipeline.
 
-## 6. Bảo vệ backup và quyền truy cập
+## 6. Protecting Backups and Access Controls
 
-Backup token metadata vẫn là dữ liệu bảo mật. Áp dụng defense in depth:
+Token metadata backups remain security-sensitive data. Apply defense in depth:
 
-- Mã hóa khi truyền và khi lưu; dùng thuật toán và dịch vụ mã hóa được quản lý.
-- Dùng khóa backup riêng hoặc key hierarchy rõ ràng; không dùng chung một key plaintext trong file cấu hình.
-- Tách quyền tạo backup, đọc backup, xóa backup và phục hồi. Không cấp tất cả quyền cho một workload role.
-- Dùng tài khoản/project/storage account riêng cho backup; giới hạn đường mạng và danh tính có thể truy cập.
-- Bật immutability/WORM hoặc retention lock cho bản backup quan trọng.
-- Lưu bản sao cross-account/cross-region theo threat model.
-- Ghi audit cho thao tác download, restore, delete, thay retention và thay key.
-- Kiểm tra checksum/integrity trước khi restore; giữ manifest và metadata phiên bản schema.
-- Không dùng backup production để tạo môi trường dev/test có dữ liệu thật; nếu cần dữ liệu kiểm thử, phải làm sạch hoặc tạo dữ liệu giả.
+- Encrypt in transit and at rest using managed algorithms and services.
+- Use dedicated backup keys or an explicit key hierarchy; never share one plaintext key inside config files.
+- Separate duties for creating, reading, deleting, and restoring backups. Never grant all permissions to one workload role.
+- Use isolated accounts/projects/storage accounts for backups; restrict network paths and allowed identities.
+- Enable immutability/WORM or retention locks on critical backups.
+- Keep cross-account/cross-region copies per threat model.
+- Audit all downloads, restores, deletions, retention edits, and key changes.
+- Verify checksums/integrity before restoring; retain manifests and schema version metadata.
+- Never seed dev/test environments with real data from production backups; sanitize or generate synthetic fixtures for testing.
 
-Backup không nên chứa raw access token, raw refresh token, client secret hoặc private signing key. Nếu backup cần ciphertext của refresh token phía client, phải bảo vệ ciphertext và wrapped DEK như credential nhạy cảm, đồng thời giữ KMS access tách biệt.
+Backups must exclude raw access tokens, raw refresh tokens, client secrets, and private signing keys. Where client-side refresh token ciphertexts must be backed up, protect ciphertexts and wrapped DEKs as sensitive credentials and isolate KMS access.
 
-## 7. KMS, encryption key và signing key
+## 7. KMS, Encryption Keys, and Signing Keys
 
-Metadata backup có thể phụ thuộc vào khóa ở nhiều hệ thống:
+Metadata backups may rely on keys across multiple systems:
 
-| Loại khóa | Vai trò | Kế hoạch phục hồi |
+| Key Type | Role | Recovery Plan |
 | --- | --- | --- |
-| Backup KEK | Mã hóa DEK dùng bảo vệ bản backup. | KMS/HSM phải có key version và quyền giải mã tại vùng DR; thử restore bằng danh tính DR. |
-| Token storage KEK | Bọc DEK mã hóa refresh token phía OAuth client. | Giữ key version cũ cho tới khi toàn bộ ciphertext và backup phụ thuộc đã migrate/hết retention. |
-| HMAC pepper | Tạo fingerprint token ở authorization server nếu được dùng. | Khôi phục key ID/version qua KMS; không lưu pepper cùng database backup. |
-| JWT signing private key | Ký JWT do issuer phát hành. | Bảo vệ riêng trong HSM/KMS; chỉ restore/activate theo quy trình key management, không nhập private key vào backup database. |
-| JWT public key/JWKS | Cho verifier kiểm tra chữ ký. | Có thể tái công bố từ issuer metadata tin cậy; giữ lịch sử key ID/version cần cho token còn hiệu lực. |
+| Backup KEK | Encrypts DEKs protecting backup archives. | KMS/HSM must hold key versions and decrypt permissions in the DR region; test restores using DR identities. |
+| Token storage KEK | Wraps DEKs encrypting client-side refresh tokens. | Retain old key versions until all dependent ciphertexts and backups migrate or age out of retention. |
+| HMAC pepper | Computes token fingerprints at the authorization server if used. | Recover key ID/version via KMS; never co-locate pepper inside the same database backup. |
+| JWT signing private key | Signs JWTs issued by the issuer. | Protected separately in HSM/KMS; restore/activate only via key management procedures, never embed private keys in DB backups. |
+| JWT public key/JWKS | Allows verifiers to check signatures. | Republishable from trusted issuer metadata; retain key ID/version history needed for still-valid tokens. |
 
-Không xóa key cũ chỉ vì key mới đã được tạo. Backup cũ có thể cần key version cũ để giải mã. Ngược lại, không giữ key cũ hoạt động vô thời hạn nếu đã bị compromise; khi đó cần quy trình thay key, revoke token và chấp nhận yêu cầu xác thực lại phù hợp.
+Never delete old keys merely because new keys were created. Historical backups may require old key versions to decrypt. Conversely, never keep compromised keys active indefinitely; follow key-replacement, token-revocation, and appropriate re-authentication procedures.
 
-Nếu KMS vùng chính không khả dụng, vùng DR phải có quyền sử dụng key theo policy được phê duyệt. Kiểm tra cả IAM role, network endpoint, key policy, quota và audit trail. Một backup ciphertext tốt nhưng không có khả năng giải mã trong vùng DR không phải bản backup có thể phục hồi.
+If the primary region's KMS goes down, the DR region must be authorized to use keys per approved policy. Verify IAM roles, network endpoints, key policies, quotas, and audit trails. A well-encrypted backup that cannot be decrypted in the DR region is unrecoverable.
 
-## 8. Quy trình restore an toàn
+## 8. Safe Restoration Procedure
 
-Restore token metadata phải có các bước kiểm soát trước khi hệ thống nhận traffic xác thực thật.
+Restoring token metadata requires verification gates before admitting live authentication traffic.
 
-### Bước 1 — Cô lập và đánh giá
+### Step 1 — Isolate and Assess
 
-1. Xác định nguyên nhân sự cố: lỗi thao tác, corruption, ransomware, mất vùng, lỗi migration hay compromise credential.
-2. Chọn recovery point và xác định các sự kiện revoke/rotation phát sinh sau mốc đó.
-3. Cô lập môi trường restore khỏi traffic production và token endpoint public.
-4. Xác minh backup manifest, integrity digest, schema version, nguồn và thời điểm snapshot.
-5. Xác nhận KMS/HSM và các key version cần thiết có thể truy cập theo quyền DR.
+1. Determine incident cause: operator error, corruption, ransomware, regional outage, bad migration, or credential compromise.
+2. Select the recovery point and identify all rotation/revocation events occurring after that point.
+3. Isolate the restore environment from production traffic and public token endpoints.
+4. Verify backup manifest, integrity digest, schema version, origin, and snapshot timestamp.
+5. Confirm KMS/HSM and required key versions are accessible under DR permissions.
 
-### Bước 2 — Khôi phục dữ liệu
+### Step 2 — Restore Data
 
-1. Restore database vào môi trường cô lập.
-2. Áp dụng transaction log/PITR tới recovery point đã chọn.
-3. Replay event sau checkpoint nếu quy trình event sourcing/revocation yêu cầu.
-4. Khôi phục metadata family, grant, client registration và key reference theo đúng schema.
-5. Khôi phục ciphertext credential phía client nếu phạm vi DR yêu cầu; không giải mã hàng loạt ra file tạm.
+1. Restore the database into an isolated environment.
+2. Apply transaction logs/PITR up to the chosen recovery point.
+3. Replay post-checkpoint events if required by event-sourcing/revocation workflows.
+4. Restore family, grant, client registration, and key-reference metadata matching schema version.
+5. Restore client-side credential ciphertexts if within DR scope; never bulk-decrypt to temporary files.
 
-### Bước 3 — Đối soát trạng thái bảo mật
+### Step 3 — Reconcile Security State
 
-Kiểm tra ít nhất:
+Verify at minimum:
 
-- Token/family đã revoked trước và sau recovery point vẫn bị từ chối.
-- Token consumed không trở lại active.
-- Family không có hai successor active do mất transaction hoặc replay event.
-- Grant/consent đã thu hồi không được phục hồi thành quyền đang cấp.
-- Token expiry, idle lifetime và absolute lifetime vẫn được tính theo thời gian đáng tin cậy.
-- Denylist/revocation state của JWT được tái tạo hoặc đồng bộ.
-- Refresh credential phía client khớp với trạng thái hiện tại của AS; không gửi credential cũ để “thử xem còn dùng được không”.
-- Key version, KMS policy và ciphertext authentication tag hoạt động đúng.
+- Tokens/families revoked before and after the recovery point remain rejected.
+- Consumed tokens do not revert to active.
+- No family holds two active successors due to missing transactions or event replay gaps.
+- Revoked grants/consents are not restored as active permissions.
+- Token expiry, idle lifetime, and absolute lifetime are evaluated against trusted time.
+- JWT denylists/revocation state are reconstructed or synchronized.
+- Client-side refresh credentials align with current AS state; never send stale credentials "just to see if they still work."
+- Key versions, KMS policies, and ciphertext authentication tags verify properly.
 
-### Bước 4 — Chạy kiểm thử trong môi trường cô lập
+### Step 4 — Test in Isolation
 
-Chạy smoke test với token giả hoặc fixture dành cho DR: token active, inactive, revoked, consumed, expired; refresh rotation; introspection; JWT signature validation; client credential decrypt; và event replay. Xác nhận log/metric không chứa token.
+Run smoke tests with synthetic DR tokens/fixtures: active, inactive, revoked, consumed, and expired tokens; refresh rotation; introspection; JWT signature validation; client credential decryption; and event replay. Confirm logs/metrics contain zero tokens.
 
-### Bước 5 — Mở traffic có kiểm soát
+### Step 5 — Open Traffic Gradually
 
-Chỉ mở traffic sau khi security owner và service owner xác nhận đối soát trạng thái. Có thể mở theo từng instance hoặc nhóm client, theo dõi `invalid_grant`, introspection failure, reuse detection, token validation failure, KMS error và API 401/403. Nếu có dấu hiệu trạng thái token bị hồi sinh, dừng rollout và áp dụng revoke/re-authentication cho phạm vi bị ảnh hưởng.
+Admit traffic only after security and service owners sign off on state reconciliation. Ramp per instance or client cohort while watching `invalid_grant`, introspection failures, reuse detection, token validation errors, KMS errors, and API 401/403s. If any resurrected token state appears, halt rollout and enforce revocations/re-authentication for the affected scope.
 
-## 9. Xử lý trường hợp restore làm sống lại token cũ
+## 9. Handling Restores That Resurrect Old Tokens
 
-Đây là rủi ro quan trọng nhất khi phục hồi snapshot cũ. Ví dụ:
+This is the top security risk when recovering older snapshots. Example:
 
-1. Tại T1, refresh token `RT-1` còn active và được backup.
-2. Tại T2, client dùng `RT-1`, server consume token và phát hành `RT-2`.
-3. Tại T3, `RT-2` bị revoke do logout hoặc phát hiện compromise.
-4. Tại T4, hệ thống restore snapshot T1.
+1. At T1, refresh token `RT-1` is active and backed up.
+2. At T2, the client uses `RT-1`; the server consumes it and issues `RT-2`.
+3. At T3, `RT-2` is revoked due to logout or detected compromise.
+4. At T4, the system restores snapshot T1.
 
-Nếu chỉ restore database T1, `RT-1` có thể trở lại active và `RT-2`/revocation tại T3 biến mất. Kẻ có bản sao `RT-1` có thể thử refresh lại.
+If only database T1 is restored, `RT-1` may reappear as active while `RT-2` and the T3 revocation disappear. Anyone holding a copy of `RT-1` could replay a refresh.
 
-Các biện pháp:
+Mitigations:
 
-- PITR hoặc replay đầy đủ các event rotation/revocation sau T1.
-- Giữ revocation ledger độc lập với database chính nếu threat model yêu cầu.
-- Nếu event history không đầy đủ, revoke family/grant thuộc khoảng không chắc chắn hoặc yêu cầu đăng nhập lại cho phạm vi đó.
-- Tăng giám sát reuse detection trong thời gian sau restore.
-- Không reset trạng thái token cũ về active bằng script sửa dữ liệu thủ công.
+- PITR or complete replay of all rotation/revocation events after T1.
+- Maintain an independent revocation ledger outside the primary database if the threat model warrants it.
+- If event history is incomplete, revoke families/grants inside the uncertain window or force re-login for that scope.
+- Heighten reuse-detection monitoring following restoration.
+- Never manually reset old token states back to active via ad-hoc data-fix scripts.
 
-Đối với JWT access token đã ký, restore metadata không làm thay đổi chữ ký. Tuy nhiên, nếu hệ thống dùng denylist hoặc key revocation để vô hiệu hóa JWT trước `exp`, phải bảo đảm dữ liệu đó cũng được khôi phục. Nếu private signing key bị compromise, chỉ restore database không giải quyết được vấn đề; cần thay key và xử lý token đã phát hành theo incident plan.
+For signed JWT access tokens, restoring metadata does not alter signatures. However, if denylists or key revocations invalidate JWTs before `exp`, ensure that data is restored too. If a private signing key was compromised, restoring databases alone solves nothing; rotate keys and handle issued tokens per the incident plan.
 
-## 10. Runbook backup định kỳ
+## 10. Periodic Backup Runbook
 
-Một quy trình backup có thể chuẩn hóa theo lịch:
+A backup workflow can be standardized on schedule:
 
-### Trước khi chạy
+### Pre-Run
 
-1. Kiểm tra health database, replication lag và dung lượng lưu trữ.
-2. Xác nhận KMS/key version hoạt động, backup role có quyền tối thiểu và retention policy đúng.
-3. Xác định checkpoint database và event log.
-4. Xác nhận không có migration/schema change chưa tương thích với restore procedure.
+1. Check database health, replication lag, and storage capacity.
+2. Confirm KMS/key versions are healthy, backup roles have least privilege, and retention policies are accurate.
+3. Record database and event-log checkpoints.
+4. Verify no pending migrations/schema changes break the restore procedure.
 
-### Khi chạy
+### During Run
 
-1. Tạo snapshot/full backup hoặc backup incremental theo lịch.
-2. Thu transaction log/WAL để hỗ trợ PITR.
-3. Lưu checkpoint cho event/revocation log.
-4. Mã hóa backup, tạo integrity digest/manifest và chuyển bản sao tới vùng lưu trữ độc lập.
-5. Áp dụng retention lock/immutability theo chính sách.
-6. Ghi nhận backup ID, size, duration, kết quả, key version và vị trí lưu.
+1. Take scheduled snapshot/full backup or incremental backup.
+2. Archive transaction logs/WAL for PITR.
+3. Persist event/revocation log checkpoints.
+4. Encrypt backup, compute integrity digest/manifest, and ship a copy to isolated storage.
+5. Apply retention locks/immutability per policy.
+6. Log backup ID, size, duration, outcome, key version, and storage location.
 
-### Sau khi chạy
+### Post-Run
 
-1. Xác minh job thành công và mọi object/segment cần thiết đã tồn tại.
-2. Kiểm tra checksum hoặc cơ chế integrity.
-3. Cảnh báo nếu backup trễ hơn RPO hoặc transaction log bị đứt đoạn.
-4. Chọn mẫu backup để restore test định kỳ trong môi trường cô lập.
-5. Xóa bản hết retention theo quy trình có audit và bảo đảm không xóa nhầm bản đang bị legal hold.
+1. Confirm job completion and presence of all required objects/segments.
+2. Validate checksums or integrity controls.
+3. Alert if backup age exceeds RPO or transaction log continuity breaks.
+4. Periodically sample backups for isolated restore drills.
+5. Purge expired archives under audited workflows ensuring legal holds are never deleted mistakenly.
 
-Backup job thành công chỉ chứng minh dữ liệu đã được ghi. Restore test mới chứng minh dữ liệu có thể đọc, giải mã và dựng lại trạng thái đúng.
+A green backup job proves only that bytes were written. Restore drills prove data can be read, decrypted, and reconciled into valid security state.
 
-## 11. Ransomware và compromise backup
+## 11. Ransomware and Backup Compromise
 
-Nếu nghi ngờ backup hoặc credential backup bị compromise:
+If backup archives or backup credentials are suspected compromised:
 
-- Cô lập danh tính, access key và workload role liên quan; kiểm tra audit log của storage/KMS.
-- Giữ nguyên bản backup bất biến để điều tra, không overwrite bằng bản mới chưa xác minh.
-- Chọn recovery point trước thời điểm compromise đã được xác định, rồi đối chiếu event log độc lập.
-- Thay credential backup và key theo quy trình KMS; không tái sử dụng secret nghi bị lộ.
-- Nếu token metadata hoặc revocation state có thể bị sửa, xác minh lại grant/family và cân nhắc revoke/re-authentication theo phạm vi.
-- Kiểm tra bản sao cross-account/cross-region có bị xóa hoặc thay đổi hay không.
-- Ghi lại chain of custody và người phê duyệt các thao tác restore.
+- Isolate involved identities, access keys, and workload roles; inspect storage/KMS audit logs.
+- Preserve immutable backups untouched for forensics; never overwrite them with unverified snapshots.
+- Select a recovery point predating confirmed compromise and cross-check against independent event logs.
+- Rotate backup credentials and keys per KMS procedures; never reuse suspected-exposed secrets.
+- If token metadata or revocation state may have been tampered with, re-verify grants/families and consider scoped revocations/re-authentication.
+- Inspect cross-account/cross-region replicas for deletion or modification.
+- Document chain of custody and approvers for all restoration actions.
 
-Không dùng backup gần nhất chỉ vì nó mới nhất. Bản gần nhất có thể đã bị attacker thay đổi hoặc chứa trạng thái bị thao túng.
+Never pick the newest backup purely because it is latest. The latest backup may have been altered by attackers or capture manipulated state.
 
-## 12. Observability và audit
+## 12. Observability and Auditing
 
-Metric backup/restore nên phản ánh khả năng phục hồi mà không đưa token hoặc subject vào label:
+Backup/restore metrics should reflect recoverability without embedding tokens or subjects in labels:
 
-| Metric/event | Ý nghĩa |
+| Metric/Event | Meaning |
 | --- | --- |
-| `token_metadata.backup.success` | Backup hoàn tất và manifest đã ghi nhận. |
-| `token_metadata.backup.failure` | Backup thất bại theo loại lỗi bounded. |
-| `token_metadata.backup.age` | Tuổi của backup gần nhất so với RPO. |
-| `token_metadata.backup.duration` | Thời gian tạo backup. |
-| `token_metadata.restore.duration` | Thời gian restore tới trạng thái sẵn sàng. |
-| `token_metadata.restore.validation.failure` | Lỗi đối soát family, grant, revocation hoặc key. |
-| `token_metadata.event_replay.lag` | Độ trễ sự kiện chưa replay sau snapshot. |
-| `token_metadata.key_version.remaining` | Số bản ghi/backup còn phụ thuộc key version cũ. |
+| `token_metadata.backup.success` | Backup completed and manifest recorded. |
+| `token_metadata.backup.failure` | Backup failed by bounded error category. |
+| `token_metadata.backup.age` | Age of latest backup relative to RPO. |
+| `token_metadata.backup.duration` | Backup creation duration. |
+| `token_metadata.restore.duration` | Restore duration until ready state. |
+| `token_metadata.restore.validation.failure` | Family, grant, revocation, or key reconciliation errors. |
+| `token_metadata.event_replay.lag` | Lag of un-replayed events following snapshot. |
+| `token_metadata.key_version.remaining` | Count of records/backups still relying on an old key version. |
 
-Audit nên ghi backup ID, recovery point, schema version, key version, người/role thực hiện, phê duyệt, kết quả integrity check, event checkpoint và phạm vi dữ liệu được phục hồi. Không ghi raw access token, refresh token, client secret, private key hoặc plaintext sau giải mã.
+Audit records should capture backup ID, recovery point, schema version, key version, acting user/role, approver, integrity check result, event checkpoint, and restored data scope. Never record raw access tokens, refresh tokens, client secrets, private keys, or decrypted plaintexts.
 
-Cảnh báo khi backup age vượt RPO, transaction log không liên tục, backup integrity fail, KMS không khả dụng, restore test thất bại, event replay lag tăng hoặc phát hiện token family trở lại active bất thường sau restore.
+Alert when backup age breaches RPO, transaction logs gap, backup integrity fails, KMS becomes unreachable, restore tests fail, event replay lag climbs, or revoked token families unexpectedly turn active post-restore.
 
-## 13. Ma trận kiểm thử backup và restore
+## 13. Backup and Restore Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| BAK-01 | Full backup metadata có token family. | Manifest, schema version và checkpoint được lưu. |
-| BAK-02 | PITR tới thời điểm sau revoke. | Token/family đã revoke vẫn bị từ chối. |
-| BAK-03 | Restore snapshot cũ rồi replay revoke event. | Trạng thái revoke được áp dụng lại đúng một lần. |
-| BAK-04 | Restore snapshot nhưng thiếu event log. | Không mở traffic; đánh dấu phạm vi không thể chứng minh trạng thái và revoke/re-auth theo policy. |
-| BAK-05 | Token consumed trước snapshot. | Không trở lại active sau restore. |
-| BAK-06 | Rotation giữa hai checkpoint. | Parent/successor và generation nhất quán. |
-| BAK-07 | Hai token active trong cùng family do dữ liệu lỗi. | Restore validation phát hiện invariant violation và chặn mở traffic. |
-| BAK-08 | Ciphertext client credential cùng wrapped DEK. | Giải mã được trong môi trường DR với key version hợp lệ; plaintext không ghi ra log. |
-| BAK-09 | KMS key version cũ không khả dụng. | Restore báo lỗi rõ ràng; không bỏ qua xác thực AEAD. |
-| BAK-10 | Ciphertext hoặc authentication tag bị sửa. | Integrity/authentication thất bại; không sử dụng plaintext. |
-| BAK-11 | Backup bị thay đổi sau khi tạo. | Manifest/checksum/signature phát hiện sai lệch. |
-| BAK-12 | Restore database cũ có JWT denylist. | Denylist/revocation state được khôi phục hoặc tái tạo đầy đủ. |
-| BAK-13 | Backup role cố tải hoặc xóa bản sao ngoài quyền. | Access bị từ chối và audit ghi nhận. |
-| BAK-14 | Ransomware mô phỏng trên storage chính. | Bản sao immutable/cross-account vẫn khôi phục được. |
-| BAK-15 | Khôi phục client store cũ chứa refresh token đã rotate. | Credential được đối soát với AS; không gửi token cũ mù quáng. |
-| BAK-16 | Backup age vượt RPO hoặc WAL bị đứt. | Alert được kích hoạt và backup không được đánh dấu recoverable. |
+| BAK-01 | Full metadata backup with token families. | Manifest, schema version, and checkpoint recorded. |
+| BAK-02 | PITR to timestamp after revocation. | Revoked tokens/families remain rejected. |
+| BAK-03 | Restore older snapshot then replay revoke events. | Revocation state reapplied idempotently once. |
+| BAK-04 | Restore snapshot with missing event logs. | Traffic stays blocked; uncertain scope flagged and revoked/re-authed per policy. |
+| BAK-05 | Token consumed prior to snapshot. | Never reverts to active post-restore. |
+| BAK-06 | Rotation occurring between two checkpoints. | Parent/successor and generation stay consistent. |
+| BAK-07 | Two active tokens in same family due to corruption. | Restore validation catches invariant violation and blocks traffic. |
+| BAK-08 | Client credential ciphertext plus wrapped DEK. | Decrypts in DR with valid key version; no plaintext logged. |
+| BAK-09 | Old KMS key version unavailable. | Restore errors clearly; AEAD validation never bypassed. |
+| BAK-10 | Ciphertext or authentication tag tampered. | Integrity/auth fails; plaintext never used. |
+| BAK-11 | Backup modified post-creation. | Manifest/checksum/signature detects mismatch. |
+| BAK-12 | Restore old DB containing JWT denylist. | Denylist/revocation state fully recovered or rebuilt. |
+| BAK-13 | Backup role attempts unauthorized download/delete. | Access denied and audited. |
+| BAK-14 | Simulated ransomware on primary storage. | Immutable/cross-account copy still restores cleanly. |
+| BAK-15 | Restore old client store holding rotated refresh token. | Credentials reconciled with AS; stale token never sent blindly. |
+| BAK-16 | Backup age breaches RPO or WAL breaks. | Alert fires and backup is not marked recoverable. |
 
-Kiểm thử restore cần chạy định kỳ trên môi trường cô lập với dữ liệu giả hoặc đã làm sạch. Không chỉ kiểm tra file tồn tại hoặc database khởi động được; phải kiểm tra quyết định xác thực và thu hồi sau phục hồi.
+Run restore tests regularly in isolated environments with synthetic or sanitized data. Do not test merely that files exist or the database boots; test actual authentication and revocation outcomes post-recovery.
 
-## 14. Checklist vận hành
+## 14. Operational Checklist
 
-- [ ] Phân loại dữ liệu theo authorization server, resource server và OAuth client.
-- [ ] Không backup plaintext access token, refresh token, client secret hoặc private signing key.
-- [ ] Backup token family, grant, consent, fingerprint và revocation metadata theo mốc nhất quán.
-- [ ] Ghi manifest gồm backup ID, schema version, checkpoint, key version và integrity reference.
-- [ ] RPO/RTO phù hợp với tốc độ thu hồi và rotation token.
-- [ ] Có full/incremental backup và PITR/event replay theo kiến trúc dữ liệu.
-- [ ] Backup được mã hóa, kiểm tra integrity, immutability và tách quyền truy cập.
-- [ ] KMS/HSM và key version cần thiết có thể truy cập ở vùng DR.
-- [ ] Restore không làm sống lại token revoked/consumed hoặc grant đã thu hồi.
-- [ ] Client ciphertext được đối soát với trạng thái AS trước khi dùng refresh token.
-- [ ] Có quy trình xử lý khi event log thiếu hoặc trạng thái sau restore không thể chứng minh.
-- [ ] Restore test kiểm tra cả token active, inactive, revoked, expired và key failure.
-- [ ] Metric/audit không chứa bearer token hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Backup và restore được diễn tập, có owner, approval và audit trail.
+- [ ] Data classified across authorization server, resource server, and OAuth client.
+- [ ] Plaintext access tokens, refresh tokens, client secrets, and private signing keys excluded from backups.
+- [ ] Token families, grants, consents, fingerprints, and revocation metadata backed up at consistent checkpoints.
+- [ ] Manifests record backup ID, schema version, checkpoint, key version, and integrity reference.
+- [ ] RPO/RTO aligned with token revocation and rotation velocity.
+- [ ] Full/incremental backups paired with PITR/event replay matching data architecture.
+- [ ] Backups encrypted, integrity-checked, immutable, and protected with separation of duties.
+- [ ] KMS/HSM and needed key versions accessible in the DR region.
+- [ ] Restores never resurrect revoked/consumed tokens or revoked grants.
+- [ ] Client ciphertexts reconciled with AS state before using refresh tokens.
+- [ ] Procedures cover missing event logs or unprovable post-restore state.
+- [ ] Restore tests verify active, inactive, revoked, expired tokens, and key failures.
+- [ ] Metrics/audits exclude bearer tokens and unnecessary sensitive fields.
+- [ ] Backups and restores rehearsed with explicit owners, approvals, and audit trails.
 
-**Ghi nhớ:** Backup token metadata thành công phải bảo toàn cả dữ liệu và quyết định bảo mật. Khi restore một snapshot cũ, luôn đối chiếu rotation/revocation event sau checkpoint; nếu không thể chứng minh trạng thái hiện tại, cần thu hồi hoặc cấp quyền lại cho phạm vi bị ảnh hưởng thay vì để token cũ hoạt động trở lại.
+**Remember:** Backing up token metadata successfully preserves both data and security decisions. Whenever restoring an older snapshot, always reconcile post-checkpoint rotation and revocation events; if current state cannot be proven, revoke or re-authorize the affected scope rather than allowing stale tokens to reactivate.
 
-## Tài liệu đối chiếu
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token và authorization grant.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token tại authorization server.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): truy vấn trạng thái token của resource server.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ refresh token, rotation và phát hiện replay.
-- [NIST SP 800-34 Rev. 1 — Contingency Planning Guide](https://csrc.nist.gov/pubs/sp/800/34/r1/final): kế hoạch dự phòng và phục hồi hệ thống thông tin.
-- [NIST SP 800-57 Part 1 Rev. 5](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): quản lý vòng đời và bảo vệ khóa mật mã.
-- [NIST SP 800-209 — Security Guidelines for Storage Infrastructure](https://csrc.nist.gov/pubs/sp/800/209/final): hướng dẫn bảo mật hạ tầng lưu trữ.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ, quản lý và rotation secret.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): mã hóa dữ liệu lưu trữ và quản lý khóa.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, and authorization grants.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking tokens at the authorization server.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): querying token state from resource servers.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting refresh tokens, rotation, and replay detection.
+- [NIST SP 800-34 Rev. 1 — Contingency Planning Guide](https://csrc.nist.gov/pubs/sp/800/34/r1/final): contingency planning and information system recovery.
+- [NIST SP 800-57 Part 1 Rev. 5](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): cryptographic key lifecycle management and protection.
+- [NIST SP 800-209 — Security Guidelines for Storage Infrastructure](https://csrc.nist.gov/pubs/sp/800/209/final): storage infrastructure security guidance.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting, managing, and rotating secrets.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): encrypting stored data and key management.

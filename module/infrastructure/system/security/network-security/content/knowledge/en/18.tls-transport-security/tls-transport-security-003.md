@@ -1,155 +1,155 @@
-# Mã hóa đối xứng và bất đối xứng trong TLS
+# Symmetric and Asymmetric Cryptography in TLS
 
-Khi trình duyệt mở một dịch vụ qua HTTPS, nhiều người thường nói “TLS mã hóa bằng khóa công khai của máy chủ”. Cách nói này **không đúng cho TLS hiện đại nói chung**. Trong TLS 1.3, khóa công khai/bí mật có thể được dùng để **thỏa thuận bí mật chung** và **xác thực danh tính**, còn dữ liệu HTTP thực tế thường được bảo vệ bằng **mật mã đối xứng có xác thực (AEAD)**. Không hiểu sự phân công này dễ dẫn tới các nhận định sai như “có chứng chỉ là đủ an toàn”, “RSA dùng để mã hóa toàn bộ phiên” hoặc “lấy được private key của chứng chỉ thì giải mã được mọi bản ghi TLS đã thu trước đó”.
+When a browser opens a service over HTTPS, people often say “TLS encrypts using the server's public key.” That phrasing is **inaccurate for modern TLS in general**. In TLS 1.3, public/private keys can be used to **agree on a shared secret** and **authenticate identity**, whereas actual HTTP data is typically protected using **authenticated symmetric encryption (AEAD)**. Failing to understand this division of labor easily leads to flawed claims like “having a certificate is secure enough,” “RSA encrypts the whole session,” or “stealing the certificate's private key decrypts every previously captured TLS record.”
 
-**Mã hóa đối xứng và bất đối xứng trong TLS** là cách các kỹ thuật mật mã phối hợp để bảo vệ kênh truyền: tạo khóa dùng chung, chứng minh danh tính của peer và bảo vệ tính bí mật/toàn vẹn của dữ liệu ứng dụng. Đây là bài thuộc chương **TLS và bảo mật kênh truyền**, module **SECURITY_NETWORK_SECURITY**. Kiến thức được dùng khi thiết kế firewall, VPN, IDS/IPS, DNS bảo mật, Wi-Fi Enterprise, WAF, load balancer, service mesh và hạ tầng cloud an toàn.
+**Symmetric and asymmetric cryptography in TLS** describes how cryptographic primitives coordinate to protect the transport channel: establishing a shared key, proving peer identity, and protecting confidentiality/integrity of application data. This lesson belongs to the **TLS and Transport Security** chapter of the **SECURITY_NETWORK_SECURITY** module. This knowledge applies when designing firewalls, VPNs, IDS/IPS, secure DNS, Enterprise Wi-Fi, WAFs, load balancers, service meshes, and secure cloud infrastructure.
 
-Mục tiêu của bài là hiểu **vai trò của từng thuật toán, dữ liệu đi qua các pha handshake, các ranh giới TLS có thể bảo vệ và cách kiểm chứng cấu hình** — không phải tự sáng chế thuật toán mã hóa hay triển khai một TLS stack mới.
+The goal of this lesson is to understand **the role of each algorithm, what data flows across handshake phases, the boundaries TLS can protect, and how to verify configurations** — not to invent encryption algorithms or implement a new TLS stack.
 
-## 1. Các thuộc tính an ninh mà TLS hướng tới
+## 1. Security Properties Targeted by TLS
 
-| Thuộc tính | Câu hỏi | Cơ chế liên quan |
+| Property | Question | Related Mechanism |
 |---|---|---|
-| **Bí mật (confidentiality)** | Người quan sát mạng có đọc được payload ứng dụng không? | AEAD và khóa lưu lượng phiên |
-| **Toàn vẹn (integrity)** | Kẻ trung gian có thể sửa nội dung mà client/server không phát hiện không? | AEAD authentication tag, bảo vệ transcript handshake |
-| **Xác thực peer (authentication)** | Client có đang nói với máy chủ mà nó dự định kết nối không? | Certificate chain, hostname validation, chữ ký handshake |
-| **Bí mật chuyển tiếp (forward secrecy)** | Lộ khóa xác thực dài hạn sau này có giải mã được các phiên đã ghi trước đó không? | (EC)DHE ephemeral và xóa bí mật phiên thích hợp |
-| **Tách khóa (key separation)** | Hai chiều hoặc hai giai đoạn có dùng nhầm cùng khóa không? | TLS key schedule, HKDF và traffic secrets |
-| **Khả năng chống phát lại** | Bản tin cũ có thể được dùng lại như yêu cầu mới không? | Bảo vệ transcript/record; riêng 0-RTT cần anti-replay ở mức thích hợp |
+| **Confidentiality** | Can a network observer read application payloads? | AEAD and session traffic keys |
+| **Integrity** | Can an intermediary modify content without client/server detection? | AEAD authentication tag, handshake transcript protection |
+| **Peer authentication** | Is the client talking to the server it intended to reach? | Certificate chain, hostname validation, handshake signatures |
+| **Forward secrecy** | Will future compromise of long-term auth keys decrypt previously recorded sessions? | Ephemeral (EC)DHE and proper erasure of session secrets |
+| **Key separation** | Do opposite directions or different stages accidentally share the same key? | TLS key schedule, HKDF, and distinct traffic secrets |
+| **Replay resistance** | Can old messages be replayed as fresh requests? | Transcript/record protections; 0-RTT specifically needs appropriate anti-replay |
 
-TLS **không** tự bảo đảm dữ liệu đầu cuối được phép truy cập, server không bị xâm nhập, hay ứng dụng không có lỗi logic. TLS cũng không mặc định che giấu địa chỉ IP, cổng, độ dài/timing traffic hoặc tất cả metadata của quá trình bắt tay.
+TLS **does not** automatically guarantee that endpoint data is authorized for access, that the server hasn't been breached, or that the application lacks logic bugs. Nor does TLS hide IP addresses, ports, traffic lengths/timing, or all handshake metadata by default.
 
-### 1.1. Ba thuật ngữ phải phân biệt
+### 1.1. Three Terms to Distinguish
 
-1. **Encryption:** biến plaintext thành ciphertext bằng khóa và cơ chế thích hợp, phục vụ tính bí mật.
-2. **Key agreement:** hai bên tính ra bí mật chung trên kênh công khai mà không phải gửi trực tiếp bí mật đó; ví dụ ECDHE.
-3. **Digital signature:** bên sở hữu private key ký thông điệp, bên có public key kiểm tra chữ ký để xác thực và bảo vệ tính toàn vẹn trong ngữ cảnh phù hợp.
+1. **Encryption:** transforms plaintext into ciphertext using a key and appropriate mode, serving confidentiality.
+2. **Key agreement:** two parties compute a shared secret over a public channel without transmitting that secret directly; e.g., ECDHE.
+3. **Digital signature:** the private key holder signs a message, and a party with the public key verifies the signature for authentication and integrity in the relevant context.
 
-**ECDHE không phải một phép mã hóa payload**, còn **RSA/ECDSA signature không phải thuật toán mã hóa đối xứng**. TLS kết hợp các khối xây dựng này theo giao thức được chuẩn hóa.
+**ECDHE is not payload encryption**, and an **RSA/ECDSA signature is not a symmetric cipher**. TLS combines these building blocks according to standardized protocols.
 
-## 2. Mã hóa đối xứng: lớp bảo vệ dữ liệu truyền đi
+## 2. Symmetric Encryption: The Layer Protecting Data in Transit
 
-**Mật mã đối xứng** dùng bí mật khóa chung cho hai thao tác liên quan: mã hóa và giải mã. TLS tạo ra các khóa riêng cho từng chiều truyền và từng giai đoạn, nên không nên hình dung “client và server dùng đúng một khóa duy nhất cho cả phiên”.
+**Symmetric cryptography** uses a shared secret key for two related operations: encryption and decryption. TLS derives separate keys for each transmission direction and stage, so never picture “client and server sharing a single key for the entire session.”
 
-Trong TLS hiện đại, các lựa chọn thường thấy là:
+In modern TLS, common options are:
 
-| AEAD cipher | Kích thước khóa | Ý nghĩa | Lưu ý |
+| AEAD Cipher | Key Size | Meaning | Notes |
 |---|---:|---|---|
-| **AES-128-GCM** | 128 bit | AES ở chế độ Galois/Counter Mode có mã xác thực | Thường hiệu quả trên CPU có hỗ trợ tăng tốc AES |
-| **AES-256-GCM** | 256 bit | AES-GCM với khóa dài hơn | Cần đánh giá hiệu năng của hệ thống/thiết bị thật |
-| **ChaCha20-Poly1305** | 256 bit | ChaCha20 mã hóa kết hợp Poly1305 xác thực | Có thể phù hợp thiết bị không có tăng tốc AES chuyên dụng |
+| **AES-128-GCM** | 128-bit | AES in Galois/Counter Mode with authentication tag | Typically fast on CPUs with hardware AES acceleration |
+| **AES-256-GCM** | 256-bit | AES-GCM with a longer key | Requires evaluating real system/device performance |
+| **ChaCha20-Poly1305** | 256-bit | ChaCha20 encryption combined with Poly1305 authentication | Well suited to devices lacking dedicated AES acceleration |
 
-Các thuật toán trong bảng là **AEAD (Authenticated Encryption with Associated Data)**: kết hợp **mã hóa và xác minh tính toàn vẹn** của dữ liệu được bảo vệ. Không đánh đồng AES-GCM với AES-CBC hoặc tự thiết kế “AES + một checksum” không có xác thực.
+The algorithms in this table are **AEAD (Authenticated Encryption with Associated Data)**: combining **encryption and integrity verification** of protected data. Do not conflate AES-GCM with AES-CBC or roll a custom “AES + a checksum” lacking authentication.
 
-### 2.1. Một AEAD operation gồm những gì?
+### 2.1. What Does an AEAD Operation Consist Of?
 
-Khái niệm:
+Conceptually:
 
 ~~~text
-Đầu vào:
-  K     = traffic key bí mật
-  N     = nonce duy nhất theo quy tắc của thuật toán/giao thức
+Inputs:
+  K     = secret traffic key
+  N     = unique nonce per algorithm/protocol rules
   P     = plaintext
-  AAD   = dữ liệu liên kết được xác thực nhưng không mã hóa
+  AAD   = associated data authenticated but not encrypted
 
-Encrypt(K, N, P, AAD) -> ciphertext C và authentication tag T
+Encrypt(K, N, P, AAD) -> ciphertext C and authentication tag T
 
 DecryptAndVerify(K, N, C, AAD, T):
-  Nếu xác minh tag thành công -> trả lại P
-  Nếu xác minh thất bại       -> báo lỗi, không chấp nhận plaintext
+  If tag verification succeeds -> return P
+  If verification fails        -> signal error, reject plaintext
 ~~~
 
-Đây là **mô hình học thuật**, không phải API của một thư viện. Trong TLS, các giá trị nonce, AAD, record header và sequence number được xây dựng theo **phiên bản giao thức**, không nên cho ứng dụng tự chọn tùy ý.
+This is an **academic model**, not a library API. In TLS, nonces, AAD, record headers, and sequence numbers are constructed strictly per **protocol version**, and applications must not choose them arbitrarily.
 
-### 2.2. Vì sao nonce không được tái sử dụng?
+### 2.2. Why Must Nonces Never Be Reused?
 
-Đối với các AEAD như AES-GCM và ChaCha20-Poly1305, tái sử dụng cùng cặp **(khóa, nonce)** trong những điều kiện bị cấm có thể phá vỡ nghiêm trọng bảo mật. TLS có quy tắc sinh nonce dựa trên trạng thái bản ghi và traffic secret, nhằm tránh việc các record thuộc cùng khóa lặp nonce.
+For AEAD ciphers like AES-GCM and ChaCha20-Poly1305, reusing the same **(key, nonce)** pair under forbidden conditions can severely break security. TLS defines nonce-generation rules based on record state and traffic secrets to prevent records under the same key from repeating nonces.
 
-Với TLS 1.3, nonce của mỗi record được tạo bằng cách kết hợp **static IV** của traffic key với **sequence number** (được đệm theo chiều dài phù hợp và XOR). Hai chiều sử dụng khóa/IV khác nhau. Khi cập nhật khóa, trạng thái nonce phải tuân thủ quy tắc của giao thức.
+In TLS 1.3, each record's nonce is formed by combining the traffic key's **static IV** with the **sequence number** (padded to appropriate length and XORed). Both directions use separate keys/IVs. Upon key updates, nonce state must adhere to protocol rules.
 
-Không lấy cách tạo nonce này để tự áp sang giao thức hay thư viện mã hóa khác. Khi viết ứng dụng, hãy dùng **TLS library chuẩn**, không sao chép logic record cryptography.
+Do not copy this nonce construction into other protocols or cryptographic libraries yourself. When writing applications, use a **standard TLS library**, rather than replicating record cryptography logic.
 
-### 2.3. Đối xứng mạnh không có nghĩa đã xác thực máy chủ
+### 2.3. Strong Symmetric Crypto Does Not Mean the Server Is Authenticated
 
-Một phiên có thể dùng AES-GCM rất mạnh nhưng vẫn bị tấn công man-in-the-middle nếu client **không kiểm tra danh tính peer** và chấp nhận khóa/thỏa thuận với sai máy chủ. Mã hóa kênh tới **đúng peer** phụ thuộc cả handshake và chứng chỉ, không chỉ thuật toán record layer.
+A session can use very strong AES-GCM yet still fall to a man-in-the-middle attack if the client **skips peer identity checks** and agrees on keys with the wrong server. Encrypting a channel to **the right peer** depends on the full handshake and certificates, not just record-layer algorithms.
 
-## 3. Mật mã bất đối xứng: hai công việc khác nhau
+## 3. Asymmetric Cryptography: Two Different Jobs
 
-**Mật mã khóa công khai (public-key cryptography)** dùng cặp khóa có quan hệ toán học:
+**Public-key cryptography** uses mathematically linked key pairs:
 
-- **Public key:** có thể công bố cho bên cần xác minh chữ ký hoặc tham gia cơ chế khóa công khai.
-- **Private key:** phải giữ bí mật, dùng để ký hoặc tham gia cơ chế mật mã theo thuật toán.
+- **Public key:** can be distributed to parties needing to verify signatures or participate in public-key mechanisms.
+- **Private key:** must remain secret; used for signing or participating in cryptographic operations per algorithm.
 
-Trong TLS, thường có **nhiều cặp khóa phục vụ nhiều mục đích**, đặc biệt:
+In TLS, there are typically **multiple key pairs serving different purposes**, notably:
 
-1. Khóa chứng chỉ **dài hạn** của server để ký chứng minh danh tính trong handshake.
-2. Khóa **ephemeral** dùng một lần/nhóm phiên thích hợp để thực hiện (EC)DHE và thiết lập bí mật chung.
+1. The server's **long-term** certificate key used to sign identity proofs during the handshake.
+2. One-time/session-scoped **ephemeral** keys used to perform (EC)DHE and establish a shared secret.
 
-Không được trộn khóa chứng chỉ dùng để ký với khóa trao đổi bí mật chỉ vì cả hai đều được gọi là “public/private key”.
+Do not conflate a certificate key used for signing with a secret-exchange key just because both are called “public/private keys.”
 
-### 3.1. ECDHE là cơ chế thỏa thuận khóa
+### 3.1. ECDHE Is a Key Agreement Mechanism
 
-**ECDHE (Elliptic-Curve Diffie–Hellman Ephemeral)** là dạng trao đổi/thỏa thuận khóa dựa trên đường cong elliptic và các khóa tạm thời. Ở mức trực quan:
+**ECDHE (Elliptic-Curve Diffie–Hellman Ephemeral)** is a form of key exchange/agreement based on elliptic curves and ephemeral keys. Intuitively:
 
 ~~~text
 Client:
-  Sinh private ephemeral a
-  Tính public ephemeral A = a * G
-  Gửi A
+  Generate ephemeral private a
+  Compute ephemeral public A = a * G
+  Send A
 
 Server:
-  Sinh private ephemeral b
-  Tính public ephemeral B = b * G
-  Gửi B
+  Generate ephemeral private b
+  Compute ephemeral public B = b * G
+  Send B
 
-Client tính Z = a * B
-Server tính Z = b * A
+Client computes Z = a * B
+Server computes Z = b * A
 
-Hai bên đạt cùng Z về mặt toán học:
+Both reach the same Z mathematically:
     a * (b * G) = b * (a * G)
 ~~~
 
-`G` là điểm sinh của nhóm được chuẩn hóa; dấu `*` trong ví dụ biểu diễn phép **nhân vô hướng trên nhóm**, không phải phép nhân số nguyên thông thường. Đây là minh họa khái niệm, **không phải chỉ dẫn tự tính khóa ECDHE**.
+`G` is the generator point of the standardized group; `*` in the example represents **scalar multiplication over the group**, not ordinary integer multiplication. This is a conceptual illustration, **not instructions to implement ECDHE key math manually**.
 
-Các nhóm được triển khai trong hệ sinh thái TLS có thể bao gồm **X25519** hoặc các đường cong được hỗ trợ khác. Tùy phiên bản và chính sách, còn có **DHE** trên nhóm hữu hạn. Client/server phải kiểm tra peer key share theo quy tắc nhóm và thư viện giao thức.
+Groups deployed in the TLS ecosystem can include **X25519** or other supported curves. Depending on version and policy, **DHE** over finite fields also exists. Client/server must validate peer key shares per group rules and protocol libraries.
 
-**Z không được đem trực tiếp dùng làm khóa AES**. TLS đưa shared secret và transcript context vào **key schedule** với HKDF để tạo các handshake/application traffic secrets và từ đó tạo keys/IV phù hợp.
+**Z is not used directly as an AES key.** TLS feeds the shared secret and transcript context into the **key schedule** with HKDF to derive handshake/application traffic secrets and from there derive appropriate keys/IVs.
 
-### 3.2. Chữ ký số giúp xác thực handshake
+### 3.2. Digital Signatures Authenticate the Handshake
 
-Giả sử server có chứng chỉ chứa public key tương ứng một khóa ký. Server dùng private key để ký phần dữ liệu handshake đã được giao thức quy định; client kiểm tra chữ ký bằng public key từ chứng chỉ **sau khi đã đánh giá tin cậy của chứng chỉ và hostname**.
+Suppose a server has a certificate containing a public key corresponding to a signing key. The server uses its private key to sign protocol-specified handshake data; the client verifies the signature using the public key from the certificate **after evaluating certificate trust and hostname**.
 
-Các họ thuật toán chữ ký thường gặp:
+Common signature algorithm families:
 
-| Thuật toán | Vai trò phổ biến trong TLS | Không nên hiểu là |
+| Algorithm | Common Role in TLS | Should Not Be Misunderstood As |
 |---|---|---|
-| **RSA-PSS / chữ ký RSA phù hợp** | Xác minh danh tính server khi certificate key là RSA và cơ chế được hỗ trợ | RSA đang mã hóa toàn bộ dữ liệu HTTP |
-| **ECDSA** | Chữ ký từ khóa elliptic-curve signing | Cùng thuật toán với ECDHE key agreement |
-| **Ed25519 / EdDSA khi được hỗ trợ** | Chữ ký số cho một số certificate/handshake profile | Một cipher suite đối xứng |
+| **RSA-PSS / valid RSA signatures** | Verify server identity when cert key is RSA and mechanism is supported | RSA encrypting all HTTP data |
+| **ECDSA** | Signatures from an elliptic-curve signing key | The same algorithm as ECDHE key agreement |
+| **Ed25519 / EdDSA where supported** | Digital signatures for certain certificate/handshake profiles | A symmetric cipher suite |
 
-Sự tương thích giữa **certificate key type**, chữ ký trên chứng chỉ, signature algorithm trong handshake, phiên bản TLS và TLS library cần được kiểm tra riêng. Một certificate RSA vẫn có thể được dùng với **ECDHE để tạo khóa phiên**; không phải cứ RSA certificate là RSA key transport.
+Compatibility among **certificate key type**, certificate signature, handshake signature algorithm, TLS version, and TLS library must be checked explicitly. An RSA certificate can still be paired with **ECDHE for session key establishment**; an RSA certificate does not imply RSA key transport.
 
-### 3.3. Chi phí tính toán và lý do không mã hóa dữ liệu lớn bằng bất đối xứng
+### 3.3. Computational Cost and Why Bulk Data Is Not Encrypted Asymmetrically
 
-Các phép thỏa thuận khóa/chữ ký bất đối xứng thường có chi phí và giới hạn khác so với mã hóa khối/stream cipher. TLS chỉ cần thực hiện những phép tương đối đắt này trong quá trình thiết lập/xác thực kênh hoặc những bước được giao thức quy định; sau đó dùng **AEAD đối xứng** để bảo vệ số lượng lớn application records.
+Asymmetric key agreement/signing operations carry different costs and constraints than block/stream ciphers. TLS only performs these relatively expensive operations during channel setup/authentication or protocol-defined steps; afterward it uses **symmetric AEAD** to protect large volumes of application records.
 
-Hãy nhớ mô hình:
+Remember the model:
 
 ~~~text
-Mật mã bất đối xứng:
-  - Chứng minh danh tính (chữ ký + chứng chỉ)
-  - Tạo bí mật chung (ECDHE/DHE)
+Asymmetric cryptography:
+  - Prove identity (signatures + certificates)
+  - Establish shared secret (ECDHE/DHE)
 
 HKDF key schedule:
-  - Trích xuất, ràng buộc và phân tách traffic secrets
+  - Extract, bind, and separate traffic secrets
 
-Mật mã đối xứng (AEAD):
-  - Mã hóa và xác minh dữ liệu trong từng record
+Symmetric cryptography (AEAD):
+  - Encrypt and authenticate data in every record
 ~~~
 
-## 4. TLS 1.3 handshake: các bước phối hợp khóa
+## 4. TLS 1.3 Handshake: Key Coordination Steps
 
-TLS 1.3 là ví dụ trung tâm để hiểu cách phối hợp các cơ chế trên. Một phiên **full handshake xác thực server bằng chứng chỉ**, không dùng PSK/0-RTT trong ví dụ, có luồng khái niệm:
+TLS 1.3 is the central example for understanding how these mechanisms work together. A **certificate-authenticated server full handshake** without PSK/0-RTT in this example follows this conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -157,327 +157,327 @@ sequenceDiagram
     participant S as TLS Server
     C->>S: ClientHello + supported_versions + key_share A + algorithms
     S-->>C: ServerHello + selected key_share B + cipher suite
-    Note over C,S: Hai bên tính ECDHE shared secret, HKDF -> handshake traffic keys
-    S-->>C: EncryptedExtensions [được mã hóa]
-    S-->>C: Certificate [được mã hóa]
-    S-->>C: CertificateVerify [chữ ký, được mã hóa]
-    S-->>C: Finished [xác thực transcript, được mã hóa]
-    Note over C: Kiểm tra chain + SAN/hostname + chữ ký + Finished
-    C->>S: Finished [được mã hóa]
-    Note over C,S: Derive application traffic secrets, keys và IV
+    Note over C,S: Both compute ECDHE shared secret, HKDF -> handshake traffic keys
+    S-->>C: EncryptedExtensions [encrypted]
+    S-->>C: Certificate [encrypted]
+    S-->>C: CertificateVerify [signature, encrypted]
+    S-->>C: Finished [transcript auth, encrypted]
+    Note over C: Verify chain + SAN/hostname + signature + Finished
+    C->>S: Finished [encrypted]
+    Note over C,S: Derive application traffic secrets, keys, and IVs
     C->>S: Application Data [AEAD]
     S-->>C: Application Data [AEAD]
 ~~~
 
-Sơ đồ **rút gọn**: thứ tự và bí mật được chuyển đổi giữa các giai đoạn phải theo TLS 1.3 specification; client/server có thể gửi application data sau những mốc nhất định tùy luồng, và các tình huống như **HelloRetryRequest, client authentication, resumption, 0-RTT** được lược bỏ. Bắt tay QUIC dùng TLS 1.3 nhưng **không truyền application data qua TLS record layer theo cách TLS-over-TCP**.
+**Simplified diagram:** exact ordering and transitions of secrets across stages must follow the TLS 1.3 specification; client/server may send application data after certain milestones depending on the flow, and cases like **HelloRetryRequest, client authentication, resumption, and 0-RTT** are omitted. QUIC handshakes use TLS 1.3 **but do not send application data over the TLS-over-TCP record layer**.
 
-### 4.1. ClientHello và ServerHello
+### 4.1. ClientHello and ServerHello
 
-**ClientHello** mang các khả năng mà client hỗ trợ: phiên bản TLS, nhóm trao đổi khóa, signature algorithms, cipher suites, và thường có key_share phục vụ thỏa thuận khóa. Có thể có hostname trong **SNI (Server Name Indication)** nếu cơ chế phù hợp được sử dụng.
+**ClientHello** carries capabilities supported by the client: TLS versions, key exchange groups, signature algorithms, cipher suites, and usually a `key_share` for key agreement. A hostname may be included in **SNI (Server Name Indication)** when applicable.
 
-**ServerHello** chọn các thông số được thỏa thuận và cung cấp key_share cần thiết. Từ ECDHE và key schedule, hai bên có thể tạo **handshake traffic keys**.
+**ServerHello** selects the agreed parameters and supplies the required `key_share`. From ECDHE and the key schedule, both parties derive **handshake traffic keys**.
 
-Các thông điệp `ClientHello` và `ServerHello` của TLS 1.3 thông thường **chưa được mã hóa bởi handshake traffic keys**. Nhiều thông tin sau đó, bao gồm **server Certificate**, được bảo vệ bằng khóa handshake. Vì vậy câu nói “chứng chỉ TLS luôn truyền plaintext” là **không đúng với TLS 1.3 thông thường**.
+TLS 1.3 `ClientHello` and `ServerHello` messages are normally **not encrypted by handshake traffic keys**. Much of what follows, including the **server Certificate**, is protected by handshake keys. Hence the statement “TLS certificates are always sent in plaintext” is **false for typical TLS 1.3**.
 
 ### 4.2. EncryptedExtensions, Certificate, CertificateVerify
 
-- **EncryptedExtensions:** cung cấp các tham số mở rộng ở giai đoạn handshake được bảo vệ.
-- **Certificate:** server gửi certificate chain cần thiết theo cấu hình; trust anchor thường nằm sẵn trong trust store của client, không được tin chỉ vì server tự gửi một certificate tự ký.
-- **CertificateVerify:** server chứng minh sở hữu **private key tương ứng với certificate public key** qua chữ ký trên transcript/context phù hợp.
-- **Finished:** sử dụng giá trị kiểm tra được dẫn xuất từ bí mật handshake để xác nhận toàn vẹn và tính ràng buộc của handshake transcript.
+- **EncryptedExtensions:** delivers extension parameters in the protected handshake phase.
+- **Certificate:** the server sends the required certificate chain per configuration; trust anchors normally reside already in the client's trust store, not trusted merely because a server sends a self-signed certificate.
+- **CertificateVerify:** the server proves possession of **the private key matching the certificate public key** via a signature over the appropriate transcript/context.
+- **Finished:** uses a verification value derived from handshake secrets to confirm integrity and binding of the handshake transcript.
 
-Client cần **đủ cả việc xác minh certificate và cryptographic handshake**, không chỉ kiểm tra “server gửi được một PEM certificate”. Các trường hợp peer xác thực bằng PSK hoặc mTLS có luồng khác, nhưng nguyên tắc ràng buộc danh tính và khóa vẫn giữ vai trò trung tâm.
+The client needs **both full certificate validation and cryptographic handshake checks**, not just verifying “the server sent a PEM certificate.” Cases authenticating peers via PSK or mTLS differ in flow, yet the principle of binding identity and keys remains central.
 
-### 4.3. Sau Finished: application traffic
+### 4.3. After Finished: Application Traffic
 
-Sau khi handshake thành công theo các điều kiện cần thiết, client/server sử dụng **application traffic keys riêng cho từng chiều** để bảo vệ HTTP, API request/response hay dữ liệu ứng dụng khác.
+Once the handshake succeeds under required conditions, client/server use **separate per-direction application traffic keys** to protect HTTP, API requests/responses, or other application data.
 
-Đối với TLS 1.3, cipher suite chủ yếu chỉ định **AEAD và hash/HKDF hash**. Ví dụ:
+For TLS 1.3, the cipher suite primarily specifies **AEAD and hash/HKDF hash**. Examples:
 
-| TLS 1.3 cipher suite | AEAD | Hash liên quan |
+| TLS 1.3 Cipher Suite | AEAD | Associated Hash |
 |---|---|---|
 | `TLS_AES_128_GCM_SHA256` | AES-128-GCM | SHA-256 |
 | `TLS_AES_256_GCM_SHA384` | AES-256-GCM | SHA-384 |
 | `TLS_CHACHA20_POLY1305_SHA256` | ChaCha20-Poly1305 | SHA-256 |
 
-**Tên TLS 1.3 cipher suite không mã hóa tên ECDHE group hoặc thuật toán chứng chỉ/chữ ký**. Chúng được thỏa thuận qua những phần khác của handshake. Đây là điểm khác quan trọng so với cách đặt tên nhiều cipher suite của TLS 1.2.
+**A TLS 1.3 cipher suite name does not encode the ECDHE group or certificate/signature algorithm.** Those are negotiated via other handshake fields. This is a critical distinction from how many TLS 1.2 cipher suites are named.
 
-## 5. HKDF và TLS key schedule
+## 5. HKDF and the TLS Key Schedule
 
-**HKDF (HMAC-based Key Derivation Function)** là cơ chế dẫn xuất khóa dùng những chức năng `Extract` và `Expand`; TLS 1.3 còn có cơ chế `HKDF-Expand-Label` để ràng buộc tên secret/giai đoạn với context.
+**HKDF (HMAC-based Key Derivation Function)** is a key derivation mechanism using `Extract` and `Expand` functions; TLS 1.3 also uses `HKDF-Expand-Label` to bind secret names/stages to context.
 
-Đường đi khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 flowchart TD
-    E["(EC)DHE shared secret + các input theo TLS 1.3 key schedule"] --> K["HKDF Extract / Expand-Label"]
+    E["(EC)DHE shared secret + inputs per TLS 1.3 key schedule"] --> K["HKDF Extract / Expand-Label"]
     H["Handshake transcript hash"] --> K
     K --> HS["Handshake traffic secrets: client/server"]
-    K --> MS["Master/application secrets theo key schedule"]
+    K --> MS["Master/application secrets per key schedule"]
     HS --> HK["Handshake AEAD keys / IVs"]
     MS --> CA["Client application traffic key/IV"]
     MS --> SA["Server application traffic key/IV"]
-    CA --> R1["Bảo vệ record client -> server"]
-    SA --> R2["Bảo vệ record server -> client"]
+    CA --> R1["Protect client -> server records"]
+    SA --> R2["Protect server -> client records"]
 ~~~
 
-Sơ đồ nhằm giải thích **tính phân tách**, không thể thay bản đặc tả chi tiết. Key schedule TLS 1.3 có nhiều trạng thái và nhãn (early secret, handshake secret, master secret, traffic secrets, exporter/resumption secrets); chính xác những đầu vào nào được dùng ở từng nhánh phụ thuộc full handshake/PSK và lựa chọn key exchange.
+This diagram aims to explain **separation**, and cannot replace the detailed specification. The TLS 1.3 key schedule has multiple states and labels (early secret, handshake secret, master secret, traffic secrets, exporter/resumption secrets); exact inputs used in each branch depend on full handshake/PSK and key exchange choice.
 
-### 5.1. Tại sao mỗi chiều cần khóa riêng?
+### 5.1. Why Does Each Direction Need Separate Keys?
 
-Không dùng chung key/IV cho cả client gửi và server gửi giúp giảm nguy cơ tái sử dụng nonce trong hai chiều và tạo phân tách mật mã rõ ràng. Mỗi chiều có sequence number và traffic secret riêng theo giao thức. Việc chuyển khóa ở các giai đoạn handshake/application cũng phải bảo đảm không áp sai key cho record.
+Not sharing the same key/IV for both client-send and server-send reduces nonce-reuse risk across directions and enforces clean cryptographic separation. Each direction maintains its own sequence number and traffic secret per the protocol. Key transitions across handshake/application stages must ensure the wrong key is never applied to a record.
 
-### 5.2. Transcript binding ngăn điều gì?
+### 5.2. What Does Transcript Binding Prevent?
 
-Các thông số thỏa thuận (phiên bản, key shares, cipher suite và những dữ liệu handshake liên quan) được đưa vào transcript và được xác thực bằng cơ chế Finished/CertificateVerify. Điều này giúp chống việc kẻ trung gian **tùy ý thay đổi thông số bắt tay** mà không bị phát hiện, trong giả định các thuật toán và bước validation được triển khai đúng.
+Negotiated parameters (version, key shares, cipher suite, and relevant handshake data) are fed into the transcript and authenticated by Finished/CertificateVerify. This prevents an intermediary from **arbitrarily tampering with handshake parameters** undetected, assuming algorithms and validation steps are properly implemented.
 
-Không chỉ “dùng hash SHA-256 là an toàn”: **hash không tự xác thực người gửi**. An ninh đến từ cách transcript được ràng buộc với bí mật phiên và chữ ký/chứng chỉ, không phải từ giá trị hash công khai đơn lẻ.
+Simply “using a SHA-256 hash is secure” is false: **a hash does not by itself authenticate the sender**. Security stems from binding the transcript to session secrets and signatures/certificates, not from a standalone public hash value.
 
-### 5.3. KeyUpdate và vòng đời khóa
+### 5.3. KeyUpdate and Key Lifecycle
 
-TLS 1.3 có thông điệp **KeyUpdate** cho phép cập nhật application traffic keys theo quy trình giao thức mà không phải thực hiện full handshake mới. Mỗi cập nhật phải được xử lý theo trạng thái và sequence numbers phù hợp. Sản phẩm có thể có các ngưỡng/chiến lược cập nhật khóa khác nhau.
+TLS 1.3 defines the **KeyUpdate** message allowing application traffic keys to be refreshed per protocol procedure without executing a fresh full handshake. Each update must follow protocol state and sequence numbers. Products may enforce varying key-update thresholds/strategies.
 
-Đừng nhầm **KeyUpdate** với việc cấp mới certificate, đổi ECDHE shared secret hoặc khởi tạo phiên TLS mới. Trong quản trị vận hành, cần phân biệt **certificate rotation**, **key material lifecycle của handshake**, **resumption session tickets** và **record key update**.
+Do not confuse **KeyUpdate** with issuing a new certificate, rotating the ECDHE shared secret, or initiating a new TLS session. In operational management, distinguish **certificate rotation**, **handshake key material lifecycle**, **resumption session tickets**, and **record key updates**.
 
-## 6. Forward secrecy và ý nghĩa của khóa ephemeral
+## 6. Forward Secrecy and the Significance of Ephemeral Keys
 
-**Forward secrecy** trong mô hình TLS dùng (EC)DHE ephemeral nghĩa là: nếu sau này **khóa ký chứng chỉ dài hạn của server** bị lộ, kẻ đã lưu bản ghi mạng từ những phiên cũ **không tự động** tính được bí mật ECDHE của các phiên đó và giải mã application data, nếu các bí mật ephemeral/session không bị lộ và giả định mật mã vẫn giữ.
+**Forward secrecy** in an ephemeral (EC)DHE TLS model means: if the server's **long-term certificate signing key** is compromised later, an adversary who saved network captures from past sessions **cannot automatically** compute those sessions' ECDHE secrets and decrypt application data, provided ephemeral/session secrets were not exposed and cryptographic assumptions still hold.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ngày 1:
-  Client/server thực hiện ECDHE mới.
-  Server ký handshake bằng khóa chứng chỉ.
-  Hai bên dùng AEAD keys dẫn xuất cho phiên.
+Day 1:
+  Client/server execute a fresh ECDHE exchange.
+  Server signs the handshake using its certificate key.
+  Both sides use derived AEAD keys for the session.
 
-Ngày 30:
-  Khóa chứng chỉ của server bị đánh cắp.
+Day 30:
+  The server's certificate signing key is stolen.
 
-Kết luận:
-  Chỉ từ khóa ký dài hạn và PCAP đã ghi ngày 1,
-  không suy ra đủ AEAD keys của phiên cũ có ECDHE an toàn.
+Conclusion:
+  From the long-term signing key and Day 1 PCAP alone,
+  one cannot derive the AEAD keys of the past session that used secure ECDHE.
 ~~~
 
-**Những giới hạn của kết luận:**
+**Limitations of this conclusion:**
 
-- Nếu attacker đã lấy **traffic secrets, ephemeral private keys hoặc plaintext** từ endpoint trong lúc phiên diễn ra, forward secrecy không giúp bảo vệ những dữ liệu đó.
-- Lộ khóa ký dài hạn hiện tại vẫn có thể gây **nguy cơ giả mạo máy chủ trong tương lai** cho tới khi chứng chỉ/khóa được thu hồi/thay thế và client kiểm tra đúng.
-- Nếu dùng cơ chế **PSK-only** không có (EC)DHE cho một phiên, tính chất forward secrecy đối với việc lộ PSK khác với full (EC)DHE; cần xem đúng chế độ TLS 1.3.
-- Nếu ghi lại và giải mã bằng **SSLKEYLOGFILE/traffic secrets trong lab**, đó là hành vi chủ động cung cấp khóa phiên để phân tích, không chứng minh giao thức thiếu bảo mật.
-- Forward secrecy không đồng nghĩa **post-compromise security** trong mọi tình huống hay khả năng ngăn một endpoint đang bị kiểm soát đọc dữ liệu.
+- If an attacker already captured **traffic secrets, ephemeral private keys, or plaintext** from an endpoint while the session was active, forward secrecy cannot protect that data.
+- Compromise of the current long-term signing key still poses a **risk of future server impersonation** until the certificate/key is revoked/replaced and clients validate properly.
+- If a **PSK-only** mode without (EC)DHE is used for a session, forward secrecy properties against PSK compromise differ from full (EC)DHE; examine the exact TLS 1.3 mode.
+- If recording and decrypting with **SSLKEYLOGFILE/traffic secrets in a lab**, that is actively supplying session keys for analysis, not proving the protocol lacks security.
+- Forward secrecy does not equal **post-compromise security** in all scenarios or prevent a compromised endpoint from reading data.
 
-### 6.1. RSA key transport cũ không giống ECDHE
+### 6.1. Legacy RSA Key Transport Is Not Like ECDHE
 
-Trong một số chế độ **TLS 1.2 cũ**, client tạo premaster secret và mã hóa nó tới RSA public key của server; server dùng RSA private key để giải mã. Nếu attacker thu PCAP và sau này lấy được **RSA private key tương ứng**, có thể xuất hiện khả năng khôi phục bí mật của các phiên cũ theo chế độ này.
+In certain **legacy TLS 1.2** modes, the client generated a premaster secret and encrypted it to the server's RSA public key; the server used its RSA private key to decrypt it. If an attacker captured the PCAP and later obtained the **matching RSA private key**, recovering secrets of prior sessions in that mode becomes possible.
 
-**TLS 1.3 đã loại bỏ RSA key transport**, không còn cơ chế dùng RSA certificate public key để vận chuyển premaster secret theo cách đó. **RSA signature** vẫn có thể tồn tại như cách xác thực server, khác hoàn toàn RSA key transport.
+**TLS 1.3 eliminated RSA key transport**, leaving no mechanism to use an RSA certificate public key to transport a premaster secret that way. **RSA signatures** can still exist as a server authentication method, completely distinct from RSA key transport.
 
-## 7. TLS 1.2 và TLS 1.3: bảng so sánh đúng vai trò
+## 7. TLS 1.2 vs. TLS 1.3: Role-Accurate Comparison Table
 
-| Khía cạnh | TLS 1.2 (phụ thuộc cipher suite/chế độ) | TLS 1.3 |
+| Aspect | TLS 1.2 (depends on cipher suite/mode) | TLS 1.3 |
 |---|---|---|
-| Thỏa thuận khóa | Có thể dùng RSA key transport cũ hoặc (EC)DHE | (EC)DHE và/hoặc PSK theo chế độ được phép; không có RSA key transport |
-| Mã hóa record | Có các lựa chọn lịch sử gồm CBC và AEAD; cần chọn an toàn | Các AEAD cipher suites theo TLS 1.3 |
-| Bảo vệ chứng chỉ server trong handshake | Chứng chỉ server trong full handshake thông thường truyền trước khi mã hóa record | Chứng chỉ server nằm trong các handshake message đã mã hóa sau ServerHello |
-| Forward secrecy | Phụ thuộc key exchange; ECDHE/DHE cung cấp, RSA key transport cũ không | Full (EC)DHE hỗ trợ; cần xét PSK/0-RTT riêng |
-| Tên cipher suite | Thường gồm key exchange/auth + cipher + hash | Chủ yếu AEAD + hash; key exchange/signature chọn riêng |
-| Handshake complexity | Nhiều lựa chọn di sản và rủi ro cấu hình | Lược bỏ nhiều thuật toán/chế độ cũ |
-| Resumption | Session IDs/tickets theo cơ chế TLS 1.2 | PSK-based resumption, có thể kết hợp (EC)DHE |
-| 0-RTT | Không theo mô hình 0-RTT TLS 1.3 | Tùy chọn và có nguy cơ replay cần xử lý |
+| Key agreement | Could use legacy RSA key transport or (EC)DHE | (EC)DHE and/or PSK per allowed mode; no RSA key transport |
+| Record encryption | Historical options include CBC and AEAD; must choose securely | TLS 1.3 AEAD cipher suites |
+| Server cert protection in handshake | Server certificate in typical full handshake sent before record encryption | Server certificate inside encrypted handshake messages after ServerHello |
+| Forward secrecy | Depends on key exchange; ECDHE/DHE provide it, legacy RSA key transport does not | Full (EC)DHE supports it; evaluate PSK/0-RTT separately |
+| Cipher suite naming | Typically includes key exchange/auth + cipher + hash | Primarily AEAD + hash; key exchange/signature chosen separately |
+| Handshake complexity | Many legacy choices and misconfiguration risks | Removes many old algorithms/modes |
+| Resumption | Session IDs/tickets per TLS 1.2 mechanism | PSK-based resumption, combinable with (EC)DHE |
+| 0-RTT | Not per TLS 1.3 0-RTT model | Optional, carries replay risk requiring mitigation |
 
-Ví dụ về tên TLS 1.2:
+Examples of TLS 1.2 names:
 
 ~~~text
 TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
-  ECDHE: thỏa thuận bí mật phiên
-  RSA:   xác thực server bằng chữ ký phù hợp
-  AES_128_GCM: AEAD bảo vệ dữ liệu
-  SHA256: thành phần hash/PRF theo bộ thuật toán
+  ECDHE: session secret agreement
+  RSA:   server authentication via matching signature
+  AES_128_GCM: AEAD protecting data
+  SHA256: hash/PRF component per suite
 
-TLS_RSA_WITH_AES_128_GCM_SHA256   # Ví dụ key transport di sản
-  RSA:   RSA key transport, không có forward secrecy kiểu ECDHE
+TLS_RSA_WITH_AES_128_GCM_SHA256   # Legacy key transport example
+  RSA:   RSA key transport, lacks ECDHE-style forward secrecy
 
 TLS_AES_128_GCM_SHA256           # TLS 1.3
-  Không ghi rõ ECDHE group hoặc certificate signature algorithm
+  Does not state ECDHE group or certificate signature algorithm
 ~~~
 
-Khi điều tra một máy chủ, không chỉ đọc `Cipher : AES256`. Cần ghi **phiên bản TLS, negotiated suite, key exchange group, signature algorithm, certificate validation và khả năng dùng session resumption** trong phạm vi công cụ có thể quan sát.
+When inspecting a server, do not record only `Cipher : AES256`. Record **TLS version, negotiated suite, key exchange group, signature algorithm, certificate validation, and session resumption usage** within what your tools can observe.
 
-## 8. Chứng chỉ số và chuỗi tin cậy PKI
+## 8. Digital Certificates and the PKI Trust Chain
 
-Một chứng chỉ X.509 thường chứa public key, danh tính/thuộc tính chủ thể và chữ ký của CA hoặc một bên cấp thích hợp. Khi client kết nối `api.corp.example.test`, việc xác minh cần đặt trong ngữ cảnh **tên đích mà người dùng/ứng dụng thực sự muốn kết nối**.
+An X.509 certificate normally contains a public key, subject identity/attributes, and a signature from a CA or authorized issuer. When a client connects to `api.corp.example.test`, verification must occur in the context of **the actual target name the user/application intends to reach**.
 
-### 8.1. Các bước xác minh phía client
+### 8.1. Client-Side Verification Steps
 
-1. Xây dựng và kiểm tra **certificate chain** tới trust anchor được phép theo trust store của client.
-2. Kiểm tra **thời hạn hiệu lực**, chữ ký, ràng buộc CA/basic constraints, chính sách và thuật toán được chấp nhận.
-3. So khớp hostname/IP theo **Subject Alternative Name (SAN)** và quy tắc định danh tương ứng; không bỏ qua chỉ vì CN nhìn gần giống.
-4. Kiểm tra **Extended Key Usage (EKU)**, key usage và các yêu cầu role nếu profile có áp dụng.
-5. Áp chính sách revocation/OCSP/CRL hoặc cơ chế liên quan theo nền tảng/threat model, hiểu rõ các giới hạn online/offline.
-6. Kiểm tra **CertificateVerify/Finished** và các bước của handshake để xác thực peer và khóa phiên.
+1. Build and verify the **certificate chain** up to an allowed trust anchor in the client's trust store.
+2. Check **validity period**, signatures, CA/basic constraints, policies, and accepted algorithms.
+3. Match hostname/IP against **Subject Alternative Name (SAN)** and corresponding identifier rules; never ignore mismatches just because CN looks close.
+4. Verify **Extended Key Usage (EKU)**, key usage, and role requirements if mandated by profile.
+5. Apply revocation/OCSP/CRL or equivalent policies per platform/threat model, understanding online/offline limitations.
+6. Verify **CertificateVerify/Finished** and handshake steps to authenticate the peer and session keys.
 
-Tùy nền tảng, một số chi tiết validation được hệ điều hành/trình duyệt/thư viện TLS xử lý. **Không dùng “verify=false” hoặc chấp nhận mọi chứng chỉ** như cách khắc phục lỗi lâu dài.
+Depending on the platform, some validation details are handled by the OS/browser/TLS library. **Never use “verify=false” or trust-all-certificates** as a long-term workaround.
 
-### 8.2. Hai chứng chỉ có thể cùng dùng AES-GCM nhưng không tương đương về tin cậy
+### 8.2. Two Certificates Can Both Use AES-GCM Yet Differ in Trust
 
-Giả sử máy chủ A có certificate chain được trust và SAN khớp `api.corp.example.test`; máy chủ B dùng certificate tự ký không được client trust nhưng cũng đề xuất `TLS_AES_128_GCM_SHA256`.
+Suppose server A has a trusted certificate chain and SAN matching `api.corp.example.test`; server B uses a self-signed certificate untrusted by the client yet also proposes `TLS_AES_128_GCM_SHA256`.
 
-- Khả năng **mã hóa AEAD** không giải quyết câu hỏi client đang nói với máy chủ nào.
-- Nếu client **bỏ qua certificate validation**, nó có thể hoàn tất một phiên mã hóa an toàn về mặt thuật toán với **peer sai**.
-- Trong mạng doanh nghiệp, private CA có thể là trust anchor hợp lệ **khi được cài và quản trị có chủ đích**, nhưng không có nghĩa mọi self-signed certificate đều nên chấp nhận.
+- **AEAD encryption capability** does not answer which server the client is talking to.
+- If the client **skips certificate validation**, it can complete a cryptographically sound encrypted session with the **wrong peer**.
+- In enterprise networks, a private CA can serve as a valid trust anchor **when intentionally installed and governed**, which does not mean all self-signed certificates should be accepted.
 
-### 8.3. Public-key pinning, CA rotation và mTLS
+### 8.3. Public-Key Pinning, CA Rotation, and mTLS
 
-Trong một số hệ thống kiểm soát chặt endpoint, client có thể dùng ràng buộc bổ sung tới public key hoặc CA theo cơ chế được quản trị. **Pinning tùy tiện** có thể gây outage khi rotation, nên cần chiến lược backup/rotation rõ ràng.
+In tightly controlled endpoint systems, clients may enforce extra bindings to public keys or CAs via governed mechanisms. **Arbitrary pinning** can cause outages during rotation, so clear backup/rotation strategies are mandatory.
 
-Với **mutual TLS (mTLS)**, server ngoài việc cung cấp/chứng minh certificate của mình còn yêu cầu client chứng minh danh tính bằng certificate/private key phía client. mTLS hữu ích trong một số mạng nội bộ/service mesh/API giữa workload, nhưng:
+With **mutual TLS (mTLS)**, besides presenting/proving its own certificate, the server requires the client to prove identity via a client certificate/private key. mTLS is helpful in internal networks/service meshes/workload APIs, yet:
 
-- Client certificate identity phải được map tới **role/authorization** cụ thể.
-- Mất thiết bị hoặc bị lộ private key cần cơ chế revoke, rotate và xử lý session.
-- mTLS tại một proxy chỉ xác thực kết nối **giữa client và proxy**, không tự chứng minh backend đã trực tiếp xác thực client certificate.
-- Application vẫn phải kiểm tra quyền truy cập tài nguyên và ranh giới tenant.
+- Client certificate identity must map to specific **roles/authorizations**.
+- Device loss or private key compromise requires revocation, rotation, and session handling.
+- mTLS at a proxy only authenticates the connection **between client and proxy**, not proving the backend directly verified the client certificate.
+- Applications must still check resource access rights and tenant boundaries.
 
-## 9. TLS record layer: điều gì thật sự được mã hóa?
+## 9. TLS Record Layer: What Is Actually Encrypted?
 
-Trong TLS-over-TCP điển hình, sau khi có traffic keys, application data được đưa vào các **TLS records** và bảo vệ bằng AEAD. TLS 1.3 còn mã hóa các thông điệp handshake thích hợp sau ServerHello. Những phần metadata phục vụ định tuyến/giao thức ngoài lớp TLS không tự được mã hóa.
+In typical TLS-over-TCP, once traffic keys exist, application data is placed into **TLS records** and protected with AEAD. TLS 1.3 also encrypts applicable handshake messages after ServerHello. Metadata serving routing/protocols outside the TLS layer is not automatically encrypted.
 
 ~~~mermaid
 flowchart LR
-    P["HTTP request/response plaintext tại endpoint"] --> T["TLS record protection"]
+    P["Plaintext HTTP request/response at endpoint"] --> T["TLS record protection"]
     K["Application traffic key + IV, sequence number"] --> T
     T --> C["Ciphertext + authentication tag"]
-    C --> N["TCP/IP packets đi qua mạng"]
+    C --> N["TCP/IP packets traversing network"]
     N --> V["TLS peer verify + decrypt"]
-    V --> A["Ứng dụng nhận plaintext được xác thực"]
+    V --> A["Application receives authenticated plaintext"]
 ~~~
 
-### 9.1. AEAD bảo vệ điều gì?
+### 9.1. What Does AEAD Protect?
 
-- **Dữ liệu được mã hóa:** application data và các thông điệp handshake nằm trong giai đoạn mã hóa theo TLS version.
-- **Dữ liệu xác thực nhưng không mã hóa:** một số header/metadata record theo định nghĩa AAD và giao thức.
-- **Không nằm trong TLS payload:** outer IP headers, TCP/UDP ports, một số metadata hostname/ALPN/ClientHello tùy phiên bản và ECH, độ dài và thời điểm truyền gói.
+- **Encrypted data:** application data and handshake messages falling in the encrypted stage per TLS version.
+- **Authenticated but unencrypted data:** certain record headers/metadata as defined by AAD and the protocol.
+- **Outside the TLS payload:** outer IP headers, TCP/UDP ports, some hostname/ALPN/ClientHello metadata depending on version and ECH, plus packet sizes and transmission timing.
 
-TLS không phải network VPN: nó thường bảo vệ một kênh ứng dụng/transport giữa **hai TLS endpoints**, không mã hóa mọi gói đi qua một máy. HTTPS cũng không tự che mọi truy vấn DNS được thực hiện trước khi thiết lập kết nối.
+TLS is not a network VPN: it normally protects an application/transport channel between **two TLS endpoints**, not encrypting every packet leaving a host. HTTPS also does not automatically conceal DNS queries made prior to connection setup.
 
-### 9.2. Sequence number và replay
+### 9.2. Sequence Numbers and Replay
 
-Trong TLS 1.3-over-TCP, sequence number cho record giúp tạo nonce và kiểm soát tính hợp lệ của luồng record trong đúng trạng thái. AEAD tag phát hiện sửa ciphertext; giao thức/transport và trạng thái phiên còn xử lý việc chấp nhận những bản tin được gửi đúng thứ tự.
+In TLS 1.3-over-TCP, record sequence numbers help construct nonces and validate record stream order within the right state. The AEAD tag detects ciphertext tampering; the protocol/transport and session state handle accepting messages arriving in proper order.
 
-Đừng suy “TLS có AEAD nên mọi loại replay ở cấp ứng dụng bị loại”: một request HTTP nghiệp vụ được người dùng hoặc attacker gửi **lại trong một phiên hợp lệ** vẫn có thể được server xử lý nếu thiếu cơ chế idempotency/authorization thích hợp. Rủi ro **0-RTT** có đặc điểm riêng bên dưới.
+Do not conclude “because TLS has AEAD, every application-level replay is prevented”: a business HTTP request sent **again within a valid session** by a user or attacker can still be processed by the server if proper idempotency/authorization controls are missing. **0-RTT** carries its own distinct risk described below.
 
-### 9.3. TLS termination là một trust boundary
+### 9.3. TLS Termination Is a Trust Boundary
 
-Khi browser truy cập một website qua CDN/WAF/reverse proxy:
+When a browser accesses a website via a CDN/WAF/reverse proxy:
 
 ~~~mermaid
 flowchart LR
-    B["Browser"] -->|"TLS phiên A"| E["CDN / WAF / LB: kết thúc TLS"]
-    E -->|"TLS phiên B hoặc đường nội bộ theo policy"| O["Origin"]
-    O -->|"Service mesh mTLS khi được thiết kế"| S["Backend service"]
-    E -.->|"Plaintext tại điểm termination"| P["WAF/policy/logging"]
+    B["Browser"] -->|"TLS session A"| E["CDN / WAF / LB: terminates TLS"]
+    E -->|"TLS session B or internal path per policy"| O["Origin"]
+    O -->|"Service mesh mTLS when designed"| S["Backend service"]
+    E -.->|"Plaintext at termination point"| P["WAF/policy/logging"]
 ~~~
 
-Khi TLS kết thúc tại edge, **plaintext có thể được xử lý tại edge**. Nếu edge mở một kết nối TLS khác tới origin, đó là **một phiên mới với khóa và chứng chỉ khác**; không phải kênh được mã hóa liên tục từ browser tới backend. Do đó:
+When TLS terminates at the edge, **plaintext can be processed at the edge**. If the edge opens another TLS connection to the origin, that is **a fresh session with different keys and certificates**; it is not one continuous encrypted channel from browser to backend. Therefore:
 
-- Đánh giá **ai sở hữu khóa chứng chỉ, nơi TLS được terminate, private-key permissions và audit**.
-- Xác minh **edge → origin** có mã hóa/xác thực phù hợp, có kiểm tra certificate và identity peer, không chỉ “HTTPS được bật”.
-- Giới hạn direct access/bypass vào origin; firewall/private link và authorization vẫn cần thiết.
-- Cẩn thận với client IP, header như `X-Forwarded-For` hoặc identity assertions; chỉ tin từ proxy được xác thực/được phép.
-- Giới hạn log chứa payload/token nhạy cảm tại nơi đã giải mã, vì TLS bảo vệ in-transit **không tự bảo vệ log lưu plaintext**.
+- Evaluate **who holds certificate keys, where TLS terminates, private-key permissions, and auditing**.
+- Verify **edge → origin** has proper encryption/authentication, validating certificates and peer identity—not just “HTTPS is on.”
+- Restrict direct origin access/bypass; firewalls/private links and authorization remain necessary.
+- Treat client IPs, headers like `X-Forwarded-For`, or identity assertions carefully; trust them only from authenticated/authorized proxies.
+- Limit logs containing sensitive payloads/tokens at decryption points, since in-transit TLS protection **does not protect plaintext stored in logs**.
 
-## 10. TLS 1.3 session resumption và 0-RTT
+## 10. TLS 1.3 Session Resumption and 0-RTT
 
-### 10.1. Vì sao có PSK?
+### 10.1. Why Does PSK Exist?
 
-Để giảm chi phí handshake khi kết nối lại, TLS 1.3 hỗ trợ **pre-shared key (PSK)** dựa trên trạng thái/secret từ phiên trước hoặc được cấp ngoài băng theo mô hình thích hợp. Trong resumption, hai bên có thể dùng PSK để xác thực/khởi tạo key schedule theo quy tắc TLS.
+To cut handshake overhead on reconnects, TLS 1.3 supports **pre-shared keys (PSK)** derived from prior session state/secrets or provisioned out-of-band in appropriate models. In resumption, both parties use the PSK to authenticate/initialize the key schedule per TLS rules.
 
-Hai chế độ cần phân biệt:
+Two modes to distinguish:
 
-- **PSK with (EC)DHE:** dùng cả PSK và thỏa thuận khóa ephemeral, có khả năng cung cấp forward secrecy cho handshake/application data tương ứng theo threat model.
-- **PSK-only:** không có đóng góp (EC)DHE mới; khả năng bảo mật khi PSK bị lộ khác với chế độ có ephemeral key exchange.
+- **PSK with (EC)DHE:** combines PSK with ephemeral key agreement, providing forward secrecy for corresponding handshake/application data per the threat model.
+- **PSK-only:** no fresh (EC)DHE contribution; security properties upon PSK exposure differ from modes with ephemeral key exchange.
 
-Chứng chỉ máy chủ có thể **không được truyền lại trong mọi resumption handshake**. Vì thế chỉ nhìn một kết nối resumed mà không thấy certificate **không đồng nghĩa TLS đã bỏ xác thực**; cần xem cơ chế PSK/ticket và nguồn tin cậy được thiết lập trước đó.
+Server certificates may **not be resent in every resumption handshake**. Hence observing a resumed connection without a certificate **does not mean TLS skipped authentication**; check the PSK/ticket mechanism and previously established trust source.
 
-### 10.2. 0-RTT early data và replay
+### 10.2. 0-RTT Early Data and Replay
 
-TLS 1.3 có thể hỗ trợ **0-RTT early data** trên phiên resumption, cho client gửi application data sớm bằng khóa dẫn xuất từ thông tin PSK trước khi hoàn tất handshake mới. Điều này giảm độ trễ nhưng có **nguy cơ replay**; early data không hưởng forward secrecy từ một (EC)DHE mới.
+TLS 1.3 can support **0-RTT early data** on resumed sessions, letting clients send application data early using keys derived from PSK info before a new handshake completes. This lowers latency yet incurs **replay risk**; early data lacks forward secrecy from a fresh (EC)DHE exchange.
 
-Không cho các thao tác nhạy cảm, **không idempotent** (ví dụ tạo giao dịch thanh toán, chuyển tiền, thay mật khẩu, gửi email) đi 0-RTT mà không có phân tích và kiểm soát replay phù hợp ở server/edge. Cách an toàn thông dụng là **không chấp nhận 0-RTT cho các endpoint đó**, hoặc chỉ cho những thao tác có thiết kế chống replay/idempotency đúng.
+Do not allow sensitive, **non-idempotent** actions (e.g., creating payments, transferring funds, changing passwords, sending emails) over 0-RTT without proper server/edge replay analysis and controls. Common safe practice is **rejecting 0-RTT on those endpoints**, or permitting only operations with sound anti-replay/idempotency designs.
 
-Không nhầm 0-RTT TLS với một yêu cầu HTTP thông thường có retry: cả hai đều cần bảo vệ ứng dụng, nhưng đặc tính bảo mật và trạng thái handshake khác nhau.
+Do not confuse TLS 0-RTT with an ordinary retried HTTP request: both need application protection, yet their security characteristics and handshake states differ.
 
-### 10.3. Session ticket cũng là tài sản bảo mật
+### 10.3. Session Tickets Are Security Assets Too
 
-Ticket protection/encryption keys, PSK lifecycle, thời hạn session và chính sách thu hồi có tác động tới resumption. Đội vận hành phải kiểm soát quyền vào secret, rotation, backup và phân phối khóa trong cụm gateway. **Bảo vệ certificate private key nhưng để lộ session ticket key cũng tạo rủi ro khác** cần đánh giá.
+Ticket protection/encryption keys, PSK lifecycles, session lifetimes, and revocation policies impact resumption. Operations teams must control secret access, rotation, backups, and key distribution across gateway clusters. **Protecting certificate private keys while leaking session ticket keys creates another risk** that must be assessed.
 
-## 11. TLS, VPN, DNS, IDS/IPS và Wi-Fi: cùng chủ đề nhưng khác lớp
+## 11. TLS, VPN, DNS, IDS/IPS, and Wi-Fi: Related Topics, Different Layers
 
-| Lớp / công nghệ | Đường được bảo vệ | Quan hệ với symmetric/asymmetric TLS |
+| Layer / Technology | Path Protected | Relationship to Symmetric/Asymmetric TLS |
 |---|---|---|
-| **HTTPS / API TLS** | Client ↔ TLS endpoint (website/proxy/origin) | TLS thường dùng ECDHE/chữ ký để thiết lập/xác thực, AEAD bảo vệ record |
-| **mTLS service mesh** | Proxy/workload ↔ proxy/workload khác | Certificate của cả hai phía và traffic keys riêng mỗi kết nối |
-| **IPsec VPN** | Các IP packets qua tunnel tùy chính sách | Có mật mã/trao đổi khóa của riêng IPsec/IKE; không phải TLS record |
-| **TLS-based remote-access VPN** | Đường VPN do sản phẩm xác định | Có thể dùng TLS làm một thành phần nhưng route/ACL được quản lý riêng |
-| **WPA2/WPA3 Wi-Fi** | STA ↔ AP trên liên kết vô tuyến | Cơ chế WLAN security riêng; EAP-TLS có thể được dùng để xác thực Enterprise |
-| **DNS over TLS (DoT)** | Client resolver ↔ DNS server qua TLS | Bảo vệ kênh DNS tới endpoint, không biến resolver thành nguồn dữ liệu DNS luôn đúng |
-| **DNS over HTTPS (DoH)** | DNS qua HTTPS/TLS | Bảo vệ transport tới resolver, không tự ngăn DNS phishing hoặc resolver độc hại |
-| **IDS/IPS** | Quan sát/chặn ở vị trí sensor | Có thể không thấy HTTP body khi traffic mã hóa và không có quyền giải mã |
-| **WAF / CDN / LB** | TLS termination/proxy và bảo vệ HTTP | Có thể phân tích plaintext ở điểm được ủy quyền, tạo trust boundary mới |
+| **HTTPS / API TLS** | Client ↔ TLS endpoint (website/proxy/origin) | TLS typically uses ECDHE/signatures for setup/auth, AEAD for record protection |
+| **mTLS service mesh** | Proxy/workload ↔ other proxy/workload | Mutual certificates and per-connection traffic keys |
+| **IPsec VPN** | IP packets across tunnel per policy | Uses IPsec/IKE's own crypto/key exchange; not TLS records |
+| **TLS-based remote-access VPN** | VPN path defined by product | May use TLS as a component while routes/ACLs are managed separately |
+| **WPA2/WPA3 Wi-Fi** | STA ↔ AP over wireless link | Separate WLAN security mechanism; EAP-TLS may be used for Enterprise auth |
+| **DNS over TLS (DoT)** | Client resolver ↔ DNS server over TLS | Protects DNS channel to endpoint; doesn't guarantee resolver answers are truthful |
+| **DNS over HTTPS (DoH)** | DNS over HTTPS/TLS | Protects transport to resolver; doesn't block DNS phishing or malicious resolvers |
+| **IDS/IPS** | Observes/blocks at sensor placement | May not see HTTP body when traffic is encrypted without decryption access |
+| **WAF / CDN / LB** | TLS termination/proxy and HTTP defense | Can inspect plaintext at authorized point, creating a new trust boundary |
 
-### 11.1. Mã hóa khiến IDS/IPS “mù” ở đâu?
+### 11.1. Where Does Encryption Make IDS/IPS “Blind”?
 
-Nếu IDS ở trước TLS termination, sensor thường nhìn thấy **metadata kết nối, một phần handshake và ciphertext**, không tự đọc được URI, header và body của HTTP đã mã hóa. Để phát hiện tấn công L7 cần telemetry từ **WAF, reverse proxy, app hoặc endpoint**, hoặc kiến trúc giải mã được phép có quản lý khóa và quyền riêng tư rõ ràng.
+If an IDS sits before TLS termination, the sensor usually sees **connection metadata, partial handshake data, and ciphertext**, unable to read encrypted HTTP URIs, headers, and bodies. Detecting L7 attacks requires telemetry from **WAFs, reverse proxies, apps, or endpoints**, or an authorized decryption architecture with strict key governance and privacy controls.
 
-Không kết luận “HTTPS có nghĩa lưu lượng vô hại”. Client xác thực với một endpoint độc hại cũng có thể truyền dữ liệu qua TLS mã hóa hợp lệ; mã hóa bảo vệ kênh với **peer được xác minh**, không bảo đảm peer đáng tin về mặt nghiệp vụ.
+Never conclude “HTTPS means traffic is benign.” A client authenticating to a malicious endpoint can also exchange data over valid encrypted TLS; encryption protects the channel to a **verified peer**, without guaranteeing the peer is business-trustworthy.
 
-### 11.2. TLS 1.3 với QUIC/HTTP/3
+### 11.2. TLS 1.3 with QUIC/HTTP/3
 
-QUIC dùng TLS 1.3 cho handshake và dẫn xuất khóa nhưng thực hiện **packet protection** trong QUIC, không truyền TLS record layer của TLS-over-TCP theo cách thông thường. Khi kiểm thử một website hỗ trợ HTTP/3, cần phân biệt TCP/TLS và UDP/QUIC; kết luận từ `openssl s_client` tới cổng TCP **không tự xác nhận cấu hình QUIC**.
+QUIC uses TLS 1.3 for handshaking and key derivation yet performs **packet protection** within QUIC, rather than transmitting the standard TLS-over-TCP record layer. When testing an HTTP/3-enabled site, distinguish TCP/TLS from UDP/QUIC; findings from `openssl s_client` against a TCP port **do not automatically verify QUIC configuration**.
 
-## 12. Threat modeling cho TLS: các lỗi quan trọng
+## 12. Threat Modeling for TLS: Critical Pitfalls
 
-| ID | Rủi ro | Hiểu nhầm thường gặp | Biện pháp |
+| ID | Risk | Common Misconception | Mitigation |
 |---|---|---|---|
-| T01 | **Không kiểm tra chứng chỉ** | Có AES-GCM là đã xác thực server | Bật chain/SAN/hostname validation và quản trị trust store |
-| T02 | **Bị lộ certificate private key** | PFS làm lộ khóa không còn nguy hiểm | Rotate/revoke key, phân quyền private key, bảo vệ tương lai |
-| T03 | **Dùng RSA key transport cũ** | RSA certificate đồng nghĩa forward secrecy | Không dùng key transport di sản; ưu tiên TLS 1.3/(EC)DHE |
-| T04 | **Cho phép phiên bản/thuật toán lỗi thời** | “Hỗ trợ TLS” là đủ | Cấu hình phiên bản và cipher theo chính sách hiện hành, kiểm tra client tương thích |
-| T05 | **Chấp nhận mọi CA hoặc hostname sai** | Certificate hết hạn thì bỏ validation tạm | Sửa certificate/PKI đúng, không dùng insecure bypass |
-| T06 | **TLS kết thúc ở edge rồi dùng HTTP không kiểm soát** | HTTPS ngoài Internet có nghĩa backend cũng an toàn | Re-encryption/mTLS/private network, network ACL và audit |
-| T07 | **Lộ key log / traffic secrets** | Đó chỉ là log debug vô hại | Cấm lưu/thu thập ngoài lab, bảo vệ dữ liệu phân tích |
-| T08 | **Nonce hoặc record state sai** | Có thể tự triển khai AEAD mà không cần TLS library | Dùng thư viện TLS chuẩn, cập nhật bảo mật, kiểm thử vận hành |
-| T09 | **0-RTT replay** | Early data đã được mã hóa nên mọi POST an toàn | Chặn 0-RTT với thao tác nhạy cảm hoặc thiết kế anti-replay |
-| T10 | **PSK/ticket key bị lộ** | Chỉ certificate private key mới cần bảo vệ | Kiểm soát PSK/session ticket keys, vòng đời và HA |
-| T11 | **Mất auth sau mTLS proxy** | Backend tự biết client certificate | Xác thực đường proxy-backend, identity binding và AuthZ |
-| T12 | **TLS/QUIC config drift** | Kiểm tra TCP 443 nghĩa cả HTTP/3 giống nhau | Kiểm thử TCP/TLS và QUIC riêng |
-| T13 | **Thông tin nhạy cảm trong logs sau giải mã** | TLS bảo vệ cả log tại WAF/proxy | Redaction, quyền truy cập, retention và audit |
-| T14 | **Không mã hóa dữ liệu sau termination** | Các service cùng VPC đương nhiên tin cậy | Phân đoạn, mTLS khi phù hợp, kiểm tra peer identity |
-| T15 | **Cơ chế kiểm tra revocation không rõ** | Một chứng chỉ còn hạn là không thể bị thu hồi | Quy định PKI revocation/rotation và xử lý lỗi validation |
-| T16 | **Nhầm cipher suite với authentication** | `TLS_AES_256_GCM_SHA384` chứng minh đang dùng ECDSA | Ghi nhận cả key exchange, signature, chain/hostname và app AuthZ |
+| T01 | **Skipping certificate verification** | Having AES-GCM means the server is authenticated | Enable chain/SAN/hostname validation and manage trust stores |
+| T02 | **Leaked certificate private key** | PFS makes key compromise harmless | Rotate/revoke keys, restrict private key permissions, protect future connections |
+| T03 | **Using legacy RSA key transport** | Any RSA cert means forward secrecy | Disallow legacy key transport; prefer TLS 1.3/(EC)DHE |
+| T04 | **Allowing outdated versions/algorithms** | “TLS enabled” is enough | Configure versions/ciphers per current policy, test client compatibility |
+| T05 | **Accepting any CA or wrong hostname** | Expired cert? Disable validation temporarily | Fix certificate/PKI properly; never use insecure bypass |
+| T06 | **TLS terminates at edge then uses unguarded HTTP** | Internet HTTPS means backend is safe too | Re-encryption/mTLS/private networks, network ACLs, and auditing |
+| T07 | **Exposing key logs / traffic secrets** | They are harmless debug logs | Ban capture outside labs, protect diagnostic artifacts |
+| T08 | **Broken nonces or record state** | Custom AEAD implementation can replace TLS libraries | Use standard TLS libraries, apply security updates, run operational tests |
+| T09 | **0-RTT replay** | Early data is encrypted so all POSTs are safe | Block 0-RTT on sensitive operations or design anti-replay |
+| T10 | **Leaked PSK/ticket keys** | Only certificate private keys need protection | Govern PSK/session ticket keys, lifecycles, and HA |
+| T11 | **Lost auth behind mTLS proxy** | Backend automatically knows client cert | Authenticate proxy-backend link, identity binding, and AuthZ |
+| T12 | **TLS/QUIC config drift** | Checking TCP 443 covers HTTP/3 too | Test TCP/TLS and QUIC independently |
+| T13 | **Sensitive info in logs post-decryption** | TLS protects logs at WAF/proxy too | Redaction, access controls, retention, and auditing |
+| T14 | **No encryption post-termination** | Services in the same VPC are inherently trustworthy | Segmentation, mTLS where appropriate, peer identity checks |
+| T15 | **Unclear revocation checking** | An unexpired cert cannot be revoked | Define PKI revocation/rotation and validation failure handling |
+| T16 | **Confusing cipher suite with auth** | `TLS_AES_256_GCM_SHA384` proves ECDSA is used | Record key exchange, signature, chain/hostname, and app AuthZ |
 
-## 13. Quan sát an toàn bằng OpenSSL
+## 13. Safe Observation with OpenSSL
 
-Mục tiêu lab là **đọc trạng thái/chứng chỉ của một dịch vụ TLS do mình quản lý**, không thu thập khóa bí mật hoặc packet của hệ thống khác. Ví dụ dưới đây dùng `127.0.0.1:8443` làm dịch vụ giả định: máy cần có **TLS server lab thật đang chạy**, certificate có SAN `tls-lab.example.test` và trust chain hợp lệ theo CA lab.
+The lab goal is **reading status/certificates of a TLS service you manage**, not harvesting secrets or packets of other systems. The examples below use `127.0.0.1:8443` as a hypothetical service: the host needs a **real running lab TLS server**, a certificate with SAN `tls-lab.example.test`, and a valid trust chain under a lab CA.
 
-### 13.1. Kiểm tra phiên bản OpenSSL và khả năng cục bộ
+### 13.1. Checking OpenSSL Version and Local Capabilities
 
 ~~~bash
-# Chỉ đọc phiên bản và thông tin build của công cụ.
+# Read-only version and build information of the tool.
 openssl version -a
 
-# Liệt kê TLS 1.3 cipher suites mà OpenSSL hiện tại hỗ trợ/cho phép.
-# Tính tương thích của tùy chọn phụ thuộc phiên bản OpenSSL.
+# List TLS 1.3 cipher suites supported/allowed by the current OpenSSL build.
+# Flag compatibility depends on OpenSSL version.
 openssl ciphers -s -tls1_3
 ~~~
 
-**Danh sách local ciphers không chứng minh server sẽ chọn cipher nào**. Nó mô tả năng lực của thư viện/cấu hình phía kiểm tra, không thay một TLS handshake tới đích.
+**A local cipher list does not prove which cipher a server will pick.** It describes the testing client's library/config capabilities, not a live TLS handshake against the target.
 
-### 13.2. Kiểm tra một server TLS lab có xác minh hostname
+### 13.2. Checking a Lab TLS Server with Hostname Verification
 
 ~~~bash
-# Chỉ kết nối tới dịch vụ TLS do bạn sở hữu/được phép kiểm tra.
-# /path/to/lab-root-ca.pem phải là trust anchor được chuẩn bị đúng.
+# Connect only to a TLS service you own or are authorized to test.
+# /path/to/lab-root-ca.pem must be a properly prepared trust anchor.
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername tls-lab.example.test \
@@ -488,22 +488,22 @@ openssl s_client \
   -brief
 ~~~
 
-Trên Windows/PowerShell, cú pháp xuống dòng shell khác với `\` của Bash; có thể đặt các tham số trên **một dòng**. Tham số `-servername` gửi SNI, `-verify_hostname` dùng để kiểm tra tên đích, còn `-verify_return_error` yêu cầu dừng khi validation thất bại. `-CAfile` ở đây chỉ dùng **CA lab tin cậy được chuẩn bị có chủ đích**; không lấy file bất kỳ từ server rồi coi đó là trust anchor.
+On Windows/PowerShell, shell line-continuation syntax differs from Bash's `\`; you can put arguments on **one line**. `-servername` sends SNI, `-verify_hostname` checks the target name, and `-verify_return_error` exits on validation failure. `-CAfile` here uses only an **intentionally prepared trusted lab CA**; never grab an arbitrary file from the server and treat it as a trust anchor.
 
-Nếu OpenSSL báo certificate verify failed, không sửa bằng cách bỏ `-verify_return_error` để “PASS”. Hãy kiểm tra chain, SAN, thời hạn, CA đúng và ngày giờ hệ thống. Một số phiên bản/OpenSSL build không hỗ trợ đủ cờ như ví dụ; hãy kiểm tra `openssl s_client -help` và tài liệu của công cụ trong môi trường được phép.
+If OpenSSL reports certificate verification failed, do not fix it by dropping `-verify_return_error` to force “PASS.” Inspect the chain, SAN, expiry, proper CA, and system clock. Some OpenSSL versions/builds may lack all flags shown; check `openssl s_client -help` and tool docs in your authorized environment.
 
-### 13.3. Đọc thông tin công khai của certificate
+### 13.3. Reading Public Certificate Information
 
 ~~~bash
-# Chỉ đọc certificate đã có trong lab, không mở private key.
+# Read only an existing lab certificate; do not open private keys.
 openssl x509 -in /path/to/server-certificate.pem -noout -text
 ~~~
 
-Quan sát **Subject Alternative Name, Subject/Issuer, Validity, Public Key Algorithm, Signature Algorithm, Basic Constraints và Key Usage/EKU** nếu có. Một certificate in ra thuật toán RSA không chứng minh phiên TLS đang dùng RSA key transport; cần **thông tin handshake negotiated** để biết key exchange.
+Inspect **Subject Alternative Name, Subject/Issuer, Validity, Public Key Algorithm, Signature Algorithm, Basic Constraints, and Key Usage/EKU** if present. A certificate showing RSA does not prove the TLS session uses RSA key transport; you need **negotiated handshake info** to identify the key exchange.
 
-### 13.4. Diễn giải kết quả mà không suy quá mức
+### 13.4. Interpreting Results Without Over-Inferring
 
-Ví dụ đầu ra **giả định**, không phải kết quả từ server thật:
+**Hypothetical** output example, not from a live server:
 
 ~~~text
 Protocol version: TLSv1.3
@@ -515,81 +515,81 @@ Server Temp Key: X25519, 253 bits
 Verification: OK
 ~~~
 
-Hàm ý:
+Implications:
 
-- `TLSv1.3`: phiên bản giao thức đã được negotiated.
-- `TLS_AES_128_GCM_SHA256`: AEAD bảo vệ record là AES-128-GCM, hash liên quan SHA-256.
-- `RSA-PSS` có thể là chữ ký server, **không phải RSA mã hóa HTTP data**.
-- `X25519` là nhóm liên quan thỏa thuận khóa ephemeral, không phải thuật toán AEAD.
-- `Verification: OK` có ý nghĩa trong **phạm vi chính sách trust/hostname được cấu hình cho công cụ**; không phải bằng chứng app đã phân quyền đúng.
+- `TLSv1.3`: negotiated protocol version.
+- `TLS_AES_128_GCM_SHA256`: AEAD protecting records is AES-128-GCM, associated hash is SHA-256.
+- `RSA-PSS` may be the server's handshake signature, **not RSA encrypting HTTP data**.
+- `X25519` is the group used for ephemeral key agreement, not the AEAD algorithm.
+- `Verification: OK` is meaningful within **the scope of the trust/hostname policy configured for the tool**; it is not proof the app authorizes properly.
 
-Định dạng chính xác tùy phiên bản OpenSSL, server và các tùy chọn đầu ra; không kỳ vọng mọi dòng xuất hiện giống mẫu.
+Exact formatting varies by OpenSSL version, server, and output flags; do not expect every line to look identical to the sample.
 
-### 13.5. Điều gì không nên làm trong lab?
+### 13.5. What Not to Do in the Lab
 
-- Không tắt certificate verification chỉ để kết nối thành công.
-- Không trích xuất/chia sẻ private key hoặc SSLKEYLOGFILE từ máy production.
-- Không thử nghiệm các bộ mã cũ trên hệ thống người khác hoặc thay cấu hình production nếu chưa được phép.
-- Không dùng Wireshark hoặc traffic capture chứa dữ liệu khách hàng trái quyền.
-- Không dùng kết quả một kết nối TCP/TLS làm kết luận cho tất cả node, SNI hostnames, IPv6 và QUIC.
+- Do not disable certificate verification just to make a connection succeed.
+- Do not extract/share private keys or `SSLKEYLOGFILE` from production hosts.
+- Do not test legacy cipher suites on other people's systems or alter production configs without authorization.
+- Do not use Wireshark or packet captures containing customer data without permission.
+- Do not use a single TCP/TLS connection test as proof for all nodes, SNI hostnames, IPv6, and QUIC.
 
-## 14. Ma trận kiểm thử TLS theo thuộc tính cần bảo vệ
+## 14. TLS Testing Matrix by Security Property
 
-| ID | Tình huống | Kết quả mong muốn | Bằng chứng |
+| ID | Scenario | Expected Result | Evidence |
 |---|---|---|---|
-| P01 | Server lab TLS 1.3 với cert hợp lệ | Handshake thành công, AEAD negotiated, validation OK | OpenSSL client logs/cert chain |
-| N01 | Hostname truy cập không khớp SAN | Client từ chối | Verify error theo host |
-| N02 | Certificate chain không tới trust anchor được phép | Client từ chối | Chain validation |
-| N03 | Certificate hết hạn/chưa có hiệu lực | Client từ chối theo chính sách | Time validation |
-| P02 | Server sử dụng certificate RSA signature và ECDHE | Phiên vẫn có ECDHE, AEAD bảo vệ data | Key exchange + signature + cipher fields |
-| N04 | Server chỉ hỗ trợ cơ chế TLS cũ ngoài chính sách | Kết nối bị từ chối hoặc được đánh dấu không đạt | TLS version/cipher policy logs |
-| P03 | Client/server gửi application data qua TLS 1.3 | Payload không hiển thị plaintext trên đường quan sát thụ động | Packet capture lab, thông tin record |
-| N05 | Ciphertext/record được sửa trong lab được kiểm soát | Xác minh AEAD thất bại, không chấp nhận plaintext | TLS alert/connection termination theo engine |
-| P04 | Resumption có (EC)DHE theo profile | Nhận diện đúng chế độ, không đồng nhất với full cert handshake | Handshake/PSK mode evidence |
-| N06 | 0-RTT tới endpoint đổi trạng thái nhạy cảm | Không chấp nhận early data hoặc có anti-replay/idempotency được duyệt | Edge/server policy và app logs |
-| P05 | mTLS client hợp lệ | Server xác thực client identity và app kiểm tra quyền | mTLS logs + application AuthZ |
-| N07 | Client mTLS thiếu cert/không được phép | Không có quyền truy cập theo thiết kế | Handshake/app auth decision |
-| P06 | Browser → WAF → origin có re-encryption | Hai TLS connections được xác thực theo chính sách | Edge/origin peer validation, network policy |
-| N08 | Direct origin public bypass | Bị firewall/identity policy từ chối | Ingress rule/action, app logs |
-| P07 | HTTP/3/QUIC khi được hỗ trợ | Có kiểm tra riêng QUIC/TLS 1.3 | QUIC-capable client/server telemetry |
-| P08 | Certificate rotation theo change window | Client mới/đã mở phiên được xử lý đúng, không gây downtime ngoài dự kiến | PKI, SLO, handshake failure stats |
-| N09 | Client cũ/cipher không được phép | Không tự downgrade trái policy | Config, TLS alerts và test results |
+| P01 | TLS 1.3 lab server with valid cert | Handshake succeeds, AEAD negotiated, validation OK | OpenSSL client logs/cert chain |
+| N01 | Accessed hostname does not match SAN | Client rejects | Per-host verify error |
+| N02 | Certificate chain does not reach allowed trust anchor | Client rejects | Chain validation |
+| N03 | Certificate expired/not yet valid | Client rejects per policy | Time validation |
+| P02 | Server uses RSA signature certificate and ECDHE | Session still has ECDHE, AEAD protects data | Key exchange + signature + cipher fields |
+| N04 | Server supports only legacy TLS mechanisms outside policy | Connection rejected or flagged non-compliant | TLS version/cipher policy logs |
+| P03 | Client/server send application data over TLS 1.3 | No plaintext payload visible on passive wire capture | Lab packet capture, record info |
+| N05 | Ciphertext/record tampered in controlled lab | AEAD verification fails, plaintext rejected | TLS alert/connection termination per engine |
+| P04 | Resumption with (EC)DHE per profile | Mode identified accurately, not conflated with full cert handshake | Handshake/PSK mode evidence |
+| N06 | 0-RTT to sensitive state-changing endpoint | Early data rejected or approved anti-replay/idempotency enforced | Edge/server policy and app logs |
+| P05 | Valid mTLS client | Server authenticates client identity and app checks permissions | mTLS logs + application AuthZ |
+| N07 | mTLS client lacking cert/unauthorized | Denied access per design | Handshake/app auth decision |
+| P06 | Browser → WAF → origin with re-encryption | Both TLS connections authenticated per policy | Edge/origin peer validation, network policy |
+| N08 | Direct public origin bypass | Blocked by firewall/identity policy | Ingress rule/action, app logs |
+| P07 | HTTP/3/QUIC when supported | Dedicated QUIC/TLS 1.3 testing performed | QUIC-capable client/server telemetry |
+| P08 | Certificate rotation during change window | New/open-session clients handled cleanly, no unexpected downtime | PKI, SLO, handshake failure stats |
+| N09 | Legacy client/disallowed cipher | No unauthorized downgrade against policy | Config, TLS alerts, and test results |
 
-**Không thể xác minh an toàn của TLS bằng duy nhất một trường “encryption strength”**. Một bộ kiểm thử tốt bao gồm **đúng peer, đúng khóa, đúng chính sách, đúng điểm kết thúc TLS và đúng quyền ứng dụng**, cộng với khả năng vận hành.
+**TLS security cannot be verified by a single “encryption strength” field.** A sound test suite covers **right peer, right keys, right policy, right TLS termination points, and right application permissions**, plus operational readiness.
 
-## 15. Triển khai bảo mật kênh truyền trong doanh nghiệp
+## 15. Deploying Transport Security in the Enterprise
 
-### Bước 1 — Xác định TLS endpoints và trust boundaries
+### Step 1 — Map TLS Endpoints and Trust Boundaries
 
-Vẽ luồng **client → DNS → edge/CDN/WAF → load balancer → origin → service mesh/backend**. Tại mỗi hop ghi rõ nơi TLS bắt đầu/kết thúc, certificate identity, ai kiểm soát private key, kiểm tra phía client/server thế nào và dữ liệu plaintext xuất hiện ở đâu.
+Diagram the **client → DNS → edge/CDN/WAF → load balancer → origin → service mesh/backend** flow. At each hop document where TLS starts/terminates, certificate identity, who controls private keys, how client/server verify each other, and where plaintext appears.
 
-### Bước 2 — Chọn giao thức và thuật toán theo policy
+### Step 2 — Choose Protocols and Algorithms per Policy
 
-Ưu tiên TLS 1.3 nơi có thể, xem xét TLS 1.2 với các cấu hình an toàn khi cần tương thích, hạn chế các phiên bản/chế độ di sản ngoài chính sách. Đảm bảo các thành phần hỗ trợ **(EC)DHE khi cần forward secrecy** và AEAD phù hợp, không thay cipher suite bằng cách suy đoán từ một tên thuật toán.
+Prefer TLS 1.3 where feasible, allow TLS 1.2 with secure settings when compatibility requires it, and restrict legacy versions/modes outside policy. Ensure components support **(EC)DHE when forward secrecy is required** and proper AEAD, never picking cipher suites by guessing from a single algorithm name.
 
-### Bước 3 — Thiết kế PKI và vòng đời chứng chỉ
+### Step 3 — Design PKI and Certificate Lifecycle
 
-Tạo trust anchors phù hợp với client, quản trị SAN/hostname, key usage, quyền private keys, thời hạn, rotation, revocation và rollback. Bảo vệ certificate private keys và session ticket keys, dùng quyền tối thiểu hoặc HSM/KMS khi phù hợp với kiến trúc.
+Establish appropriate client trust anchors, manage SAN/hostnames, key usage, private key permissions, lifetimes, rotation, revocation, and rollbacks. Protect certificate private keys and session ticket keys using least privilege or HSM/KMS where suited to the architecture.
 
-### Bước 4 — Kiểm tra xác thực ở từng hop
+### Step 4 — Enforce Verification at Every Hop
 
-Browser kiểm tra certificate của edge; edge kiểm tra certificate origin nếu được cấu hình làm TLS client; service mesh kiểm tra workload identity khi dùng mTLS. Không tin tưởng header identity do client tự gửi nếu không có upstream proxy được xác thực.
+Browsers verify the edge certificate; the edge verifies the origin certificate when acting as a TLS client; service meshes verify workload identities when using mTLS. Do not trust client-supplied identity headers without an authenticated upstream proxy.
 
-### Bước 5 — Kiểm thử canary và đường lỗi
+### Step 5 — Canary Testing and Failure Paths
 
-Thử chain/SAN sai, chứng chỉ hết hạn, peer không tin cậy, ciphers/versions ngoài policy, thay certificate, QUIC khác TCP, dịch vụ sau termination, mất CA/OCSP/network và client cũ. Không thử phá handshake hoặc can thiệp dòng traffic production trái quy trình.
+Test wrong chains/SANs, expired certificates, untrusted peers, out-of-policy ciphers/versions, certificate swaps, QUIC separately from TCP, post-termination services, CA/OCSP/network outages, and legacy clients. Never disrupt production traffic outside change control.
 
-### Bước 6 — Giám sát và phản ứng sự cố
+### Step 6 — Monitoring and Incident Response
 
-Theo dõi TLS version, cipher suite, handshake failure, validation errors, cert expiration, mTLS authorization failures, session resumption metrics và security logs. Nếu lộ private key, khởi động quy trình **thu hồi/thay thế khóa, điều tra ảnh hưởng và kiểm tra log**; không giả định PFS loại bỏ toàn bộ sự cố.
+Monitor TLS versions, cipher suites, handshake failures, validation errors, cert expirations, mTLS authorization failures, session resumption metrics, and security logs. Upon private key compromise, trigger **key revocation/replacement, impact investigation, and log review**; never assume PFS eliminates the entire incident.
 
-### Bước 7 — Rà soát khi kiến trúc thay đổi
+### Step 7 — Re-Review on Architecture Changes
 
-CDN, service mesh, HTTP/3, IP/hostname mới, mở vùng cloud hoặc thay VPN có thể thêm điểm kết thúc TLS. Hệ thống tự động hóa certificate cần có chủ sở hữu, test và audit thay vì chỉ đặt “auto-renew=true” rồi không theo dõi lỗi.
+CDNs, service meshes, HTTP/3, new IPs/hostnames, new cloud regions, or VPN changes can introduce new TLS termination points. Certificate automation needs owners, tests, and audits rather than setting `auto-renew=true` and ignoring failures.
 
-## 16. Bài tập tình huống: certificate RSA nhưng TLS 1.3 dùng AES-GCM
+## 16. Scenario Exercise: RSA Certificate Yet TLS 1.3 Uses AES-GCM
 
-**Bối cảnh giả định:** doanh nghiệp có API tại `api.corp.example.test` phía sau WAF. Kết quả kiểm tra một kết nối HTTPS đến edge:
+**Hypothetical context:** an enterprise runs an API at `api.corp.example.test` behind a WAF. Test output for an HTTPS connection to the edge:
 
 ~~~text
 TLS version:           TLS 1.3
@@ -600,54 +600,54 @@ Peer certificate:      RSA public key, SAN contains api.corp.example.test
 Certificate validation: OK (for the trust configuration used in this lab)
 ~~~
 
-Kiến trúc:
+Architecture:
 
 ~~~mermaid
 flowchart LR
     C["API client"] -->|"TLS A: AES-128-GCM"| W["WAF edge"]
-    W -->|"TLS B: policy chưa được xác minh"| O["Origin API"]
+    W -->|"TLS B: unverified policy"| O["Origin API"]
     O -->|"DB connection"| D[("Database")]
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. RSA trong certificate có đang mã hóa toàn bộ nội dung JSON không? Vì sao?
-2. X25519, RSA-PSS và AES-128-GCM thực hiện ba công việc nào khác nhau?
-3. Nếu khóa ký certificate của edge bị lộ sau ba tháng, có thể kết luận giải mã được toàn bộ PCAP TLS 1.3 thu trước đó không?
-4. Nếu WAF kết thúc TLS nhưng edge → origin là HTTP, ranh giới nào có thể lộ plaintext? Các biện pháp kiểm soát cần bổ sung?
-5. Nếu origin chỉ dựa vào header `X-Forwarded-Client-Cert` do bất kỳ client nào cũng có thể đặt, rủi ro là gì?
-6. Nếu muốn dùng mTLS cho đối tác API, làm thế nào kiểm tra client identity **và quyền truy cập tài nguyên**?
-7. Vì sao không dùng `openssl s_client` tới TCP 443 để kết luận HTTP/3/QUIC cũng đã cấu hình như nhau?
-8. Nếu edge cho phép TLS 1.3 0-RTT cho `POST /payments`, cần đánh giá điều gì trước khi bật?
+1. Is RSA in the certificate encrypting the entire JSON payload? Why or why not?
+2. Which three distinct jobs do X25519, RSA-PSS, and AES-128-GCM perform?
+3. If the edge certificate's signing key is compromised three months later, can one conclude all previously captured TLS 1.3 PCAPs can be decrypted?
+4. If the WAF terminates TLS and edge → origin uses HTTP, which boundaries expose plaintext? What extra controls are needed?
+5. If the origin relies solely on an `X-Forwarded-Client-Cert` header that any client can set, what is the risk?
+6. To use mTLS for partner APIs, how do you verify both client identity **and resource access rights**?
+7. Why can't `openssl s_client` against TCP 443 verify that HTTP/3/QUIC is configured identically?
+8. If the edge enables TLS 1.3 0-RTT for `POST /payments`, what must be assessed before turning it on?
 
-**Gợi ý lời giải:**
+**Solution Hints:**
 
-- TLS 1.3 dùng RSA-PSS để xác minh **chữ ký chứng thực handshake**, còn X25519 thuộc cơ chế ECDHE tạo shared secret; AES-GCM bảo vệ các record. Cipher suite TLS 1.3 không cho biết trực tiếp signing key type hoặc group.
-- Với phiên đã dùng ECDHE an toàn và không lộ ephemeral/session secrets, **chỉ** lộ khóa ký chứng chỉ sau này không đủ để giải mã phiên cũ. Nhưng phải rotate/revoke khóa để tránh giả mạo trong tương lai.
-- WAF nhận plaintext tại điểm termination; cần bảo vệ quyền truy cập vào WAF/log, xác minh edge → origin có mã hóa và **origin certificate validation**, giới hạn direct-origin bypass.
-- Header identity chỉ đáng tin khi được **proxy được xác thực tạo/ghi đè, đường vào bị giới hạn và backend kiểm tra nguồn**; mTLS identity cũng phải map tới permission/tenant cụ thể.
-- HTTP/3 dùng QUIC/TLS 1.3 theo mô hình packet protection khác; cần test độc lập. 0-RTT có replay risk nên thao tác thanh toán có thay đổi trạng thái phải được loại trừ hoặc có thiết kế idempotency/anti-replay đúng.
+- TLS 1.3 uses RSA-PSS to verify **the handshake authentication signature**, X25519 for ECDHE to create the shared secret, and AES-GCM to protect records. A TLS 1.3 cipher suite does not directly reveal the signing key type or group.
+- For sessions that used secure ECDHE without leaking ephemeral/session secrets, compromising **only** the certificate signing key later is insufficient to decrypt past sessions. Still, rotate/revoke the key immediately to prevent future impersonation.
+- The WAF sees plaintext at termination; restrict WAF/log access, enforce encryption and **origin certificate validation** from edge → origin, and block direct-origin bypass.
+- Identity headers are trustworthy only when **generated/overwritten by an authenticated proxy, ingress paths are restricted, and the backend verifies source**; mTLS identity must also map to specific permissions/tenants.
+- HTTP/3 uses QUIC/TLS 1.3 with a different packet protection model; test it independently. 0-RTT carries replay risks, so state-changing payment actions must be excluded or backed by sound idempotency/anti-replay designs.
 
-## 17. Checklist mã hóa đối xứng và bất đối xứng trong TLS
+## 17. Symmetric and Asymmetric Cryptography in TLS Checklist
 
-- [ ] Phân biệt **mã hóa dữ liệu (AEAD)**, **thỏa thuận khóa ((EC)DHE)** và **xác thực (chữ ký/chứng chỉ)**.
-- [ ] Hiểu TLS 1.3 không dùng RSA key transport, kể cả khi certificate của server chứa RSA public key.
-- [ ] Đọc đúng tên TLS 1.3 cipher suite: AEAD + hash, không suy ra ECDHE group hay signing algorithm.
-- [ ] Có giải thích vì sao traffic keys được dẫn xuất từ shared secret/HKDF, không dùng trực tiếp ECDHE output làm AES key.
-- [ ] Biết client/server có traffic keys/IV/sequence state riêng và handshake/application stages khác nhau.
-- [ ] Sử dụng TLS library chuẩn, không tự thiết kế nonce, AEAD composition hay certificate validation.
-- [ ] Không tái sử dụng nonce với cùng key; không ghi lại/chia sẻ key log hoặc session secrets production.
-- [ ] Client kiểm tra chain, SAN/hostname, validity, trust anchor và chính sách revocation/EKU khi cần.
-- [ ] Hiểu forward secrecy của ephemeral (EC)DHE và các giới hạn với PSK-only, lộ session keys và compromise tương lai.
-- [ ] 0-RTT early data được kiểm soát, không cho thao tác không idempotent nếu không có bảo vệ replay phù hợp.
-- [ ] mTLS phải kết hợp client identity với application authorization, không chỉ “client có cert”.
-- [ ] Xác định rõ mọi TLS termination tại CDN/WAF/LB, VPN gateway, service mesh và đường giữa các hop.
-- [ ] Đánh giá mã hóa/xác thực lại từ proxy tới origin và giới hạn đường bypass vào backend.
-- [ ] IDS/IPS/WAF dùng nguồn telemetry phù hợp khi traffic TLS không được giải mã tại sensor.
-- [ ] DNS/SNI/IP/traffic timing và một số metadata vẫn có thể lộ; không coi HTTPS là ẩn danh toàn bộ.
-- [ ] Kiểm thử TCP/TLS và HTTP/3/QUIC riêng, IPv4/IPv6 khi áp dụng.
-- [ ] Có quy trình quản lý certificate private keys, ticket keys, rotation, expiration, revoke và incident response.
-- [ ] Có positive/negative tests cho chứng chỉ sai, peer không tin cậy, phiên bản lỗi thời và policy drift.
-- [ ] Logs/packet captures tuân thủ privacy, retention và chỉ thu khi được cấp quyền.
+- [ ] Distinguish **data encryption (AEAD)**, **key agreement ((EC)DHE)**, and **authentication (signatures/certificates)**.
+- [ ] Understand TLS 1.3 never uses RSA key transport, even when the server certificate holds an RSA public key.
+- [ ] Read TLS 1.3 cipher suite names accurately: AEAD + hash, without inferring ECDHE group or signing algorithm.
+- [ ] Explain why traffic keys derive from shared secrets/HKDF rather than using raw ECDHE output directly as an AES key.
+- [ ] Know that client and server hold separate traffic keys/IVs/sequence states across handshake and application stages.
+- [ ] Use standard TLS libraries; never roll custom nonces, AEAD compositions, or certificate validation.
+- [ ] Never reuse nonces under the same key; never log or share production key logs or session secrets.
+- [ ] Clients verify chain, SAN/hostname, validity, trust anchor, and revocation/EKU policies when needed.
+- [ ] Understand ephemeral (EC)DHE forward secrecy and limitations regarding PSK-only, leaked session keys, and future compromises.
+- [ ] Control 0-RTT early data, excluding non-idempotent operations lacking proper replay defense.
+- [ ] mTLS must pair client identity with application authorization, not just “client has a cert.”
+- [ ] Pinpoint all TLS termination points at CDNs/WAFs/LBs, VPN gateways, service meshes, and inter-hop paths.
+- [ ] Evaluate proxy-to-origin re-encryption/verification and restrict backend bypass routes.
+- [ ] IDS/IPS/WAF rely on appropriate telemetry sources when TLS traffic is not decrypted at the sensor.
+- [ ] DNS/SNI/IP/traffic timing and certain metadata may still leak; do not treat HTTPS as full anonymity.
+- [ ] Test TCP/TLS and HTTP/3/QUIC independently, plus IPv4/IPv6 where applicable.
+- [ ] Maintain procedures for certificate private keys, ticket keys, rotation, expiration, revocation, and incident response.
+- [ ] Include positive/negative tests for wrong certs, untrusted peers, deprecated versions, and policy drift.
+- [ ] Logs/packet captures comply with privacy, retention, and authorization rules.
 
-**Ghi nhớ:** **TLS không dùng một thuật toán mã hóa đơn lẻ để làm mọi việc.** Trong TLS 1.3, **(EC)DHE thiết lập bí mật phiên**, **chữ ký và PKI chứng minh danh tính**, **HKDF dẫn xuất và phân tách các khóa**, còn **AEAD đối xứng bảo vệ dữ liệu**. An ninh thực tế chỉ đạt được khi các bước này được triển khai chuẩn, **peer được xác minh đúng, TLS termination được kiểm soát và quyền truy cập ứng dụng không dựa vào việc kết nối đã mã hóa**.
+**Remember:** **TLS does not rely on a single cryptographic algorithm to do everything.** In TLS 1.3, **(EC)DHE establishes session secrets**, **signatures and PKI prove identity**, **HKDF derives and separates keys**, while **symmetric AEAD protects data**. Practical security is achieved only when these steps are properly implemented, **peers are properly verified, TLS termination is governed, and application authorization never assumes an encrypted connection equals trusted access**.

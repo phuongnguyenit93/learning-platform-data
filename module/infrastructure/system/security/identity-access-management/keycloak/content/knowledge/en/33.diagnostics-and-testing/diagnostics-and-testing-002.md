@@ -1,43 +1,43 @@
-# Issuer sai khi đặt sau reverse proxy
+# Wrong issuer when placed behind a reverse proxy
 
-## 1. Vì sao issuer là thông tin bảo mật quan trọng?
+## 1. Why is the issuer security-critical information?
 
-Keycloak thường nằm sau một reverse proxy, ingress hoặc load balancer. Người dùng truy cập địa chỉ công khai như `https://sso.example.com`, trong khi proxy kết nối đến Keycloak bằng địa chỉ nội bộ như `http://keycloak:8080`.
+Keycloak often sits behind a reverse proxy, ingress, or load balancer. Users access a public address like `https://sso.example.com`, while the proxy connects to Keycloak via an internal address like `http://keycloak:8080`.
 
-Sự khác nhau này là bình thường. Vấn đề xuất hiện khi Keycloak công bố địa chỉ nội bộ hoặc một URL không đúng làm danh tính của bên phát hành token.
+This difference is normal. The problem arises when Keycloak advertises the internal address or an incorrect URL as the identity of the token issuer.
 
-Trong OpenID Connect, **issuer** xác định bên phát hành và là một phần của quan hệ tin cậy giữa ứng dụng với hệ thống danh tính. Với một realm tên `partners`, issuer công khai thường có dạng:
+In OpenID Connect, the **issuer** identifies the issuing party and is part of the trust relationship between the application and the identity system. For a realm named `partners`, the public issuer typically has the form:
 
 ```text
 https://sso.example.com/realms/partners
 ```
 
-Giá trị này xuất hiện trong metadata khám phá OIDC và trong claim `iss` của các token liên quan. Ứng dụng hoặc API phải kiểm tra issuer theo cấu hình tin cậy và quy tắc giao thức tương ứng.
+This value appears in OIDC discovery metadata and in the `iss` claim of relevant tokens. Applications or APIs must validate the issuer according to trust configuration and corresponding protocol rules.
 
-Nếu token có `iss` là `http://keycloak:8080/realms/partners`, một API được cấu hình tin `https://sso.example.com/realms/partners` cần từ chối token đó, dù chữ ký hợp lệ.
+If a token has `iss` equal to `http://keycloak:8080/realms/partners`, an API configured to trust `https://sso.example.com/realms/partners` must reject that token, even if the signature is valid.
 
-Bài học giúp người học chẩn đoán nguồn gốc sai issuer, sửa ranh giới giữa URL công khai và kết nối nội bộ, rồi kiểm chứng từ các vị trí thực tế trong hệ thống. Nội dung áp dụng cho mọi loại client và API, không phụ thuộc ngôn ngữ lập trình.
+This lesson helps learners diagnose the source of a wrong issuer, fix the boundary between public URLs and internal connections, and verify across actual locations in the system. The content applies to all client and API types, independent of programming language.
 
-## 2. Phân biệt các URL thường bị nhầm
+## 2. Distinguishing commonly confused URLs
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Public base URL | Địa chỉ công khai mà hệ thống danh tính tự công bố | `https://sso.example.com` |
-| Issuer của realm | Danh tính OIDC của realm | `https://sso.example.com/realms/partners` |
-| Discovery URL | Địa chỉ lấy metadata OIDC của realm | `https://sso.example.com/realms/partners/.well-known/openid-configuration` |
-| Authorization endpoint | Nơi trình duyệt bắt đầu xác thực và ủy quyền | URL thuộc đường dẫn OIDC của realm |
-| Token endpoint | Nơi client đổi code hoặc thực hiện luồng cấp token được phép | URL được metadata công bố |
-| JWKS URI | Nơi công bố khóa công khai để kiểm tra chữ ký | URL được trường `jwks_uri` chỉ ra |
-| Upstream URL | Địa chỉ proxy sử dụng để kết nối đến Keycloak | `http://keycloak:8080` |
-| Redirect URI của ứng dụng | Địa chỉ ứng dụng nhận phản hồi đăng nhập | `https://portal.example.com/callback` |
+| Public base URL | Public address the identity system advertises for itself | `https://sso.example.com` |
+| Realm issuer | OIDC identity of the realm | `https://sso.example.com/realms/partners` |
+| Discovery URL | Address to fetch the realm's OIDC metadata | `https://sso.example.com/realms/partners/.well-known/openid-configuration` |
+| Authorization endpoint | Where the browser starts authentication and authorization | URL under the realm's OIDC path |
+| Token endpoint | Where the client exchanges codes or runs permitted token grants | URL advertised by metadata |
+| JWKS URI | Where public keys are published for signature verification | URL pointed to by the `jwks_uri` field |
+| Upstream URL | Address the proxy uses to connect to Keycloak | `http://keycloak:8080` |
+| Application redirect URI | Address where the application receives the login response | `https://portal.example.com/callback` |
 
-Issuer không phải redirect URI, không phải JWKS URI và không phải địa chỉ IP của nút Keycloak.
+The issuer is not the redirect URI, not the JWKS URI, and not the IP address of a Keycloak node.
 
-Tên miền được client sử dụng để tải khóa cũng không tự quyết định issuer được tin. Tải được đúng khóa và kiểm tra chữ ký thành công mới chỉ giải quyết một phần xác thực token; issuer, audience, thời hạn và những điều kiện cần thiết khác vẫn phải được kiểm tra.
+The domain used by a client to download keys also does not by itself determine the trusted issuer. Successfully fetching the right keys and verifying the signature only resolves part of token validation; issuer, audience, expiration, and other required conditions must still be validated.
 
-### 2.1. So sánh chính xác chuỗi issuer
+### 2.1. Exact string comparison of issuer
 
-Không sửa issuer ở phía API bằng cách tự bỏ scheme, cổng hoặc đường dẫn rồi so sánh “gần giống”. Các giá trị sau thể hiện những chuỗi khác nhau:
+Do not fix the issuer on the API side by stripping scheme, port, or path and performing a "close match." The following values represent distinct strings:
 
 ```text
 https://sso.example.com/realms/partners
@@ -47,67 +47,67 @@ https://sso.example.com/auth/realms/partners
 https://sso.example.com/realms/employees
 ```
 
-Dấu gạch chéo cuối và cách biểu diễn URL cũng cần tuân theo quy tắc issuer của giao thức và thư viện sử dụng. Không tự thêm phép chuẩn hóa để che một lỗi cấu hình.
+Trailing slashes and URL representation must also follow the issuer rules of the protocol and library in use. Do not add custom normalization to mask a configuration error.
 
-Hai realm khác nhau có thể cùng nằm trên một cụm Keycloak nhưng là hai issuer khác nhau. Không mở rộng danh sách issuer chỉ vì chúng dùng chung hạ tầng hoặc khóa có thể được truy cập từ cùng máy chủ.
+Two different realms may reside on the same Keycloak cluster yet remain two distinct issuers. Do not expand the issuer allowlist simply because they share infrastructure or their keys are reachable from the same host.
 
-## 3. Mô hình đúng khi kết thúc TLS tại proxy
+## 3. Correct model when terminating TLS at the proxy
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt hoặc client] -->|HTTPS sso.example.com| P[Reverse proxy kết thúc TLS]
-    P -->|HTTP trên mạng riêng| K[Keycloak]
-    K --> D[(Cơ sở dữ liệu)]
-    A[API kiểm tra token] -->|Discovery và JWKS theo cấu hình| P
+    B[Browser or client] -->|HTTPS sso.example.com| P[TLS-terminating reverse proxy]
+    P -->|HTTP on private network| K[Keycloak]
+    K --> D[(Database)]
+    A[Token-validating API] -->|Discovery and JWKS per config| P
 ```
 
-Trong mô hình này:
+In this model:
 
-- Bên ngoài nhìn thấy HTTPS và tên miền công khai.
-- Proxy có thể kết nối bằng HTTP đến Keycloak trong mạng được bảo vệ.
-- Keycloak vẫn phải công bố URL phù hợp với danh tính công khai đã chọn.
-- Chỉ proxy tin cậy được phép cung cấp thông tin chuyển tiếp mà Keycloak sử dụng.
+- The outside sees HTTPS and the public domain.
+- The proxy may connect over HTTP to Keycloak inside a protected network.
+- Keycloak must still advertise URLs matching the chosen public identity.
+- Only trusted proxies are permitted to supply forwarding information that Keycloak consumes.
 
-HTTP ở chặng nội bộ không có nghĩa issuer phải dùng HTTP. Tương tự, cổng upstream `8080` không phải cổng cần xuất hiện trong issuer công khai.
+HTTP on the internal hop does not mean the issuer should use HTTP. Similarly, upstream port `8080` is not the port that should appear in the public issuer.
 
-Nếu TLS được giữ nguyên xuyên qua proxy hoặc được mã hóa lại đến Keycloak, cấu hình sẽ khác. Trước khi sửa, cần xác định rõ proxy kết thúc TLS, chuyển tiếp TLS hay thiết lập một phiên TLS mới đến upstream.
+If TLS passes through the proxy untouched or is re-encrypted to Keycloak, the configuration differs. Before changing anything, determine clearly whether the proxy terminates TLS, passes TLS through, or establishes a new TLS session to upstream.
 
-## 4. Thu thập bằng chứng trước khi thay đổi
+## 4. Collecting evidence before making changes
 
-Ghi lại một giao dịch lỗi cụ thể và thời điểm xảy ra. Không cần sao chép toàn bộ token vào ticket hoặc log.
+Record a specific failing transaction and its timestamp. There is no need to copy entire tokens into tickets or logs.
 
-Các dữ liệu hữu ích gồm:
+Useful data includes:
 
-1. Phiên bản và bản phân phối Keycloak.
-2. Realm, client hoặc API đang gặp lỗi.
-3. Issuer mà client/API được cấu hình tin cậy.
-4. Trường `issuer` trong discovery khi truy cập từ ngoài.
-5. Claim `iss` của token mới được cấp trong giao dịch lỗi.
-6. Tên miền, scheme, cổng và path công khai thực tế.
-7. URL upstream và cách proxy xử lý prefix đường dẫn.
-8. Cấu hình hostname và proxy headers có hiệu lực trên từng nút.
-9. Thay đổi gần nhất: ingress, TLS, DNS, image, realm hoặc cấu hình client.
+1. Keycloak version and distribution.
+2. Failing realm, client, or API.
+3. The issuer the client/API is configured to trust.
+4. The `issuer` field in discovery when accessed externally.
+5. The `iss` claim of a newly issued token in the failing transaction.
+6. Actual public domain, scheme, port, and path.
+7. Upstream URL and how the proxy handles path prefixes.
+8. Effective hostname and proxy headers configuration on each node.
+9. Most recent changes: ingress, TLS, DNS, image, realm, or client config.
 
-Nếu cần xem claim của token, sử dụng công cụ cục bộ hoặc công cụ đã được tổ chức chấp thuận. Việc giải mã payload để đọc `iss` không phải kiểm tra tính hợp lệ của token. Không gửi token thật vào một trang web giải mã công khai.
+If you need to inspect token claims, use a local tool or an organization-approved tool. Decoding a payload to read `iss` does not validate token integrity. Do not submit real tokens to public web decoders.
 
-Một bảng đối chiếu ngắn thường đủ để nhận diện loại sai lệch:
+A short comparison table is usually enough to identify the mismatch type:
 
-| Nguồn | Issuer quan sát được |
+| Source | Observed issuer |
 |---|---|
-| Hợp đồng cấu hình của API | `https://sso.example.com/realms/partners` |
-| Discovery công khai | `http://keycloak:8080/realms/partners` |
-| Token mới | `http://keycloak:8080/realms/partners` |
-| Metadata cache của một client | `https://sso-old.example.com/realms/partners` |
+| API configuration contract | `https://sso.example.com/realms/partners` |
+| Public discovery | `http://keycloak:8080/realms/partners` |
+| Newly issued token | `http://keycloak:8080/realms/partners` |
+| A client's cached metadata | `https://sso-old.example.com/realms/partners` |
 
-Ví dụ này cho thấy đồng thời có URL công bố sai và metadata cũ ở client. Sửa một phía có thể chưa làm mọi lỗi biến mất ngay.
+This example shows both an incorrect advertised URL and stale metadata at a client simultaneously. Fixing one side may not make every error vanish immediately.
 
-## 5. Kiểm tra discovery từ ngoài vào trong
+## 5. Checking discovery from the outside in
 
-Discovery là một điểm quan sát hữu ích vì không cần token người dùng để đọc các trường URL công khai của realm.
+Discovery is a useful observation point because no user token is needed to read the realm's public URL fields.
 
-Ví dụ sau dành cho môi trường có `curl` và `jq`; thay tên miền và realm bằng giá trị của môi trường thử nghiệm:
+The following example is for an environment with `curl` and `jq`; replace the domain and realm with values for your test environment:
 
 ```bash
 curl --fail --silent --show-error \
@@ -115,20 +115,20 @@ curl --fail --silent --show-error \
   | jq '{issuer, authorization_endpoint, token_endpoint, jwks_uri}'
 ```
 
-Đối chiếu:
+Compare:
 
-- `issuer` có đúng scheme, host, cổng và prefix không?
-- `authorization_endpoint` có truy cập được từ trình duyệt không?
-- `token_endpoint` và `jwks_uri` có phù hợp với vị trí mạng của client cần sử dụng không?
-- Có endpoint nào vô tình trỏ về tên service nội bộ không?
+- Does `issuer` have the right scheme, host, port, and prefix?
+- Is `authorization_endpoint` reachable from the browser?
+- Are `token_endpoint` and `jwks_uri` appropriate for the network location of consuming clients?
+- Does any endpoint inadvertently point to an internal service name?
 
-Không yêu cầu mọi endpoint luôn phải có host giống issuer trong mọi kiến trúc. Nếu có sự khác nhau có chủ đích, nó phải phù hợp với giao thức, cấu hình Keycloak, khả năng của client và chính sách mạng. Sự khác nhau ngoài dự kiến là tín hiệu cần điều tra.
+Not every endpoint must always share the same host as the issuer in every architecture. If there is an intentional difference, it must align with the protocol, Keycloak configuration, client capabilities, and network policy. An unexpected difference is a signal to investigate.
 
-### 5.1. Không che lỗi TLS khi chẩn đoán issuer
+### 5.1. Do not mask TLS errors when diagnosing issuer
 
-Chứng chỉ và hostname TLS cần được kiểm tra bình thường. Không thêm tùy chọn bỏ kiểm tra chứng chỉ chỉ để làm lệnh thành công rồi coi kết quả là đạt.
+TLS certificates and hostnames must be validated normally. Do not add flags that skip certificate verification just to make the command succeed and treat the result as passing.
 
-Nếu cần kiểm tra một địa chỉ mới trước khi đổi DNS, có thể giữ hostname và SNI mong muốn bằng cơ chế phân giải tạm thời của công cụ. Ví dụ:
+If you need to test a new address before changing DNS, preserve the intended hostname and SNI using the tool's temporary resolution mechanism. For example:
 
 ```bash
 curl --fail --silent --show-error \
@@ -137,38 +137,38 @@ curl --fail --silent --show-error \
   | jq '.issuer'
 ```
 
-`203.0.113.10` là địa chỉ minh họa dành cho tài liệu. Trong thực tế, thay bằng địa chỉ kiểm thử thích hợp. Điểm quan trọng là giữ URL công khai khi kiểm tra một đích mạng cụ thể, thay vì đổi URL thành IP rồi gặp một tập vấn đề khác.
+`203.0.113.10` is an illustrative address for documentation. In practice, substitute an appropriate test address. The key point is keeping the public URL when testing a specific network target, rather than changing the URL to an IP and encountering a different set of problems.
 
-### 5.2. Kiểm tra từ nhiều vị trí
+### 5.2. Testing from multiple locations
 
-Thực hiện cùng phép kiểm tra từ:
+Run the same check from:
 
-- Máy ở ngoài hệ thống, tương tự trình duyệt người dùng.
-- Mạng của backend hoặc API.
-- Vị trí gần proxy hoặc ingress cần chẩn đoán.
+- A machine outside the system, similar to a user's browser.
+- The backend or API network.
+- A position close to the proxy or ingress being diagnosed.
 
-Nếu cùng một URL trả về metadata khác nhau, kiểm tra DNS phân tách, cache, nhiều ingress, nhiều cụm hoặc nhiều nút có cấu hình khác nhau.
+If the same URL returns different metadata, inspect split DNS, caching, multiple ingresses, multiple clusters, or nodes with divergent configuration.
 
-Truy cập trực tiếp upstream bằng URL nội bộ có thể cho kết quả khác nếu cấu hình URL còn phụ thuộc request. Kết quả đó là bằng chứng để hiểu cách server suy ra địa chỉ; nó không phải lý do để thay issuer tin cậy của toàn hệ thống thành URL nội bộ.
+Hitting upstream directly via an internal URL may return different results if URL construction still depends on the request. That result is evidence for understanding how the server derives addresses; it is not a reason to change the system-wide trusted issuer to an internal URL.
 
-## 6. Cây chẩn đoán theo kiểu sai lệch
+## 6. Diagnostic tree by mismatch pattern
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra trước |
+| Symptom | Cause to check first |
 |---|---|
-| `http` thay vì `https` | Server không biết scheme bên ngoài; hostname chưa cố định đủ; proxy header sai hoặc không được dùng |
-| Host là `keycloak`, tên pod hoặc IP nội bộ | Host công khai chưa được cấu hình; proxy chuyển Host nội bộ; URL được suy ra từ request không mong muốn |
-| Cổng `8080` hoặc cổng upstream xuất hiện | Hostname có cổng sai; `X-Forwarded-Port` sai; cấu hình proxy nhiều lớp không thống nhất |
-| Thiếu hoặc thừa `/auth` | Prefix công khai, context path của server và rewrite ở proxy chưa khớp |
-| Sai realm | Client lấy metadata/token từ realm khác hoặc cấu hình issuer nhầm |
-| Chỉ lỗi một phần yêu cầu | Nhiều nút, ingress, cache hoặc phiên bản cấu hình không đồng nhất |
-| Discovery mới đúng, token đang dùng vẫn sai | Token được cấp trước khi sửa hoặc đến từ endpoint/cluster khác |
-| Token mới đúng nhưng client vẫn báo issuer cũ | Client cấu hình tĩnh hoặc cache metadata chưa được cập nhật |
+| `http` instead of `https` | Server unaware of external scheme; hostname not sufficiently pinned; proxy headers wrong or unused |
+| Host is `keycloak`, pod name, or internal IP | Public host not configured; proxy forwards internal Host; URL derived from unexpected request |
+| Port `8080` or upstream port appears | Hostname has wrong port; wrong `X-Forwarded-Port`; inconsistent multi-tier proxy config |
+| Missing or extra `/auth` | Public prefix, server context path, and proxy rewrite do not align |
+| Wrong realm | Client fetches metadata/tokens from another realm or issuer configured in wrong place |
+| Only partial requests fail | Multiple nodes, ingresses, caches, or inconsistent config versions |
+| New discovery is right, active token still wrong | Token was issued before the fix or comes from another endpoint/cluster |
+| New token is right, client still reports old issuer | Static client configuration or stale metadata cache |
 
-Đây là các giả thuyết để xác minh, không phải kết luận tự động. Một lỗi có thể có nhiều nguyên nhân cùng lúc, đặc biệt sau khi đổi tên miền hoặc chuyển ingress.
+These are hypotheses to verify, not automatic conclusions. An outage can have multiple concurrent causes, especially after changing domains or migrating ingress.
 
-## 7. Hostname và proxy headers có vai trò khác nhau
+## 7. Hostname and proxy headers serve different roles
 
-Trong các bản Keycloak sử dụng cấu hình hostname hiện hành, có thể khai báo hostname công khai bằng một URL đầy đủ. Ví dụ về chủ đích cấu hình:
+In Keycloak versions using the current hostname configuration, the public hostname can be declared as a full URL. Example configuration intent:
 
 ```yaml
 environment:
@@ -177,29 +177,29 @@ environment:
   KC_HTTP_ENABLED: "true"
 ```
 
-Đây là phần trích cấu hình cho một mô hình cụ thể: TLS kết thúc tại proxy và proxy nối HTTP đến Keycloak. Nó không phải manifest triển khai đầy đủ.
+This is a configuration snippet for a specific model: TLS terminates at the proxy and the proxy connects over HTTP to Keycloak. It is not a complete deployment manifest.
 
-Trước khi sử dụng, xác nhận tên tùy chọn và hành vi trên đúng phiên bản, bản phân phối đang chạy. Các hướng dẫn cũ có thể dùng tùy chọn proxy hoặc hostname đã thay đổi; không trộn cấu hình từ nhiều thế hệ Keycloak.
+Before use, confirm option names and behavior on the exact running version and distribution. Older guides may use proxy or hostname options that have changed; do not mix settings across different Keycloak generations.
 
-Ý nghĩa thiết kế:
+Design meaning:
 
-- `KC_HOSTNAME` thể hiện URL công khai dự kiến.
-- `KC_PROXY_HEADERS` chọn họ header proxy mà server sẽ diễn giải, theo cơ chế được hỗ trợ.
-- `KC_HTTP_ENABLED` trong ví dụ cho phép chặng HTTP tới server; cổng này cần nằm sau ranh giới mạng phù hợp.
+- `KC_HOSTNAME` expresses the intended public URL.
+- `KC_PROXY_HEADERS` selects the proxy header family the server interprets, per supported mechanism.
+- `KC_HTTP_ENABLED` in the example permits an HTTP hop to the server; this port must sit behind an appropriate network boundary.
 
-Hostname cố định đầy đủ giúp hạn chế việc URL công bố bị thay đổi theo request. Tuy vậy, cấu hình proxy vẫn cần đúng vì các thông tin chuyển tiếp còn có thể ảnh hưởng xử lý origin, địa chỉ và các hành vi khác.
+A full pinned hostname helps prevent advertised URLs from changing per request. Nevertheless, proxy configuration still needs to be right because forwarding information can also affect origin handling, addresses, and other behaviors.
 
-Không bật HTTP nội bộ chỉ vì đang sửa issuer nếu kiến trúc thực tế yêu cầu TLS đến tận Keycloak. Hãy giữ cấu hình truyền tải phù hợp với mô hình đã chọn.
+Do not enable internal HTTP just while fixing an issuer if the actual architecture requires end-to-end TLS to Keycloak. Keep transport settings aligned with the chosen model.
 
-### 7.1. Không trộn hai họ header một cách tùy tiện
+### 7.1. Do not mix the two header families arbitrarily
 
-Hai họ thường gặp là:
+Two common families are:
 
 ```text
 Forwarded: proto=https;host=sso.example.com
 ```
 
-và:
+and:
 
 ```text
 X-Forwarded-Proto: https
@@ -207,21 +207,21 @@ X-Forwarded-Host: sso.example.com
 X-Forwarded-Port: 443
 ```
 
-Cấu hình server phải khớp với họ header do proxy đáng tin cậy tạo ra. Không chỉ kiểm tra một header riêng lẻ trong khi các trường khác còn mâu thuẫn.
+Server configuration must match the header family produced by the trusted proxy. Do not inspect a single header in isolation while other fields remain conflicting.
 
-Trong cách xử lý `xforwarded` của Keycloak, `X-Forwarded-Port` có thể quyết định cổng thay cho cổng được ghi trong `X-Forwarded-Host`. Vì vậy, một cấu hình giữ lại giá trị port sai có thể tiếp tục tạo URL sai dù host đã đúng.
+In Keycloak's `xforwarded` handling, `X-Forwarded-Port` can dictate the port instead of any port embedded in `X-Forwarded-Host`. Therefore, a setup retaining an incorrect port value may continue generating wrong URLs even when the host is correct.
 
-### 7.2. Proxy phải tạo lại thông tin được tin cậy
+### 7.2. The proxy must regenerate trusted information
 
-Không tin trực tiếp header chuyển tiếp do client ngoài Internet tự gửi. Proxy ở ranh giới tin cậy phải ghi đè hoặc xử lý chuỗi header theo chính sách xác định.
+Do not directly trust forwarding headers sent by external Internet clients. The proxy at the trust boundary must overwrite or process the header chain according to a defined policy.
 
-Với nhiều lớp proxy, cần biết lớp nào là nguồn tin cậy cho scheme và host bên ngoài. Một proxy bên trong không nên tự đổi `https` thành `http` chỉ vì kết nối nó nhận được từ lớp ngoài là HTTP, nếu hợp đồng chuyển tiếp yêu cầu giữ thông tin truy cập gốc.
+With multiple proxy tiers, know which tier is the authoritative source for external scheme and host. An inner proxy must not overwrite `https` with `http` simply because the connection it received from the outer tier was HTTP, if the forwarding contract requires preserving original access attributes.
 
-Cơ chế giới hạn địa chỉ proxy được tin, nếu phiên bản hỗ trợ và được sử dụng, cần khớp với topo mạng. Dù có cấu hình đó, vẫn phải hạn chế kết nối trực tiếp từ nguồn không tin cậy tới Keycloak.
+Mechanisms restricting trusted proxy addresses, if supported by the version and enabled, must match the network topology. Even with such settings, direct connections from untrusted sources to Keycloak must remain blocked.
 
-## 8. Ví dụ proxy một lớp, URL công khai ở root
+## 8. Single-tier proxy example, public URL at root
 
-Ví dụ sau minh họa phần proxy trong một virtual host đã có TLS và chứng chỉ hợp lệ cho `sso.example.com`:
+The following example illustrates the proxy block inside a virtual host that already has TLS and a valid certificate for `sso.example.com`:
 
 ```nginx
 location / {
@@ -237,89 +237,89 @@ location / {
 }
 ```
 
-Ví dụ dùng giá trị host và scheme cố định để thể hiện hợp đồng công khai. Nó giả định NGINX là proxy đầu vào duy nhất và nhận kết nối trực tiếp từ client. Khi có CDN hoặc proxy phía trước, cách xác định địa chỉ client và chuỗi proxy cần được thiết kế lại cho topo đó.
+The example uses fixed host and scheme values to express the public contract. It assumes NGINX is the sole entry proxy receiving direct client connections. When a CDN or upstream proxy sits in front, client address resolution and header chains must be redesigned for that topology.
 
-Không sao chép nguyên đoạn cấu hình vào mọi virtual host hoặc mọi đường dẫn. Cần bổ sung listener, chứng chỉ, giới hạn mạng và các cấu hình vận hành cần thiết của môi trường.
+Do not copy the snippet verbatim into every virtual host or path. Listeners, certificates, network restrictions, and required environmental operational configs must be added.
 
-Sau khi áp dụng, issuer dự kiến của realm `partners` là:
+Once applied, the expected issuer for realm `partners` is:
 
 ```text
 https://sso.example.com/realms/partners
 ```
 
-Các yêu cầu đến hostname ngoài phạm vi được phục vụ cần bị xử lý theo chính sách virtual host phù hợp. Không để một cấu hình bắt mọi host vô tình trở thành nguồn tạo URL danh tính công khai.
+Requests to hostnames outside the served scope must be handled according to proper virtual host policy. Do not let a catch-all configuration inadvertently become a source for generating public identity URLs.
 
-## 9. Chẩn đoán prefix đường dẫn như `/auth`
+## 9. Diagnosing path prefixes such as `/auth`
 
-Nhiều lỗi xuất hiện khi một hệ thống cũ dùng URL:
+Many errors occur when a legacy system uses:
 
 ```text
 https://sso.example.com/auth/realms/partners
 ```
 
-nhưng một cấu hình mới công bố:
+while a new configuration advertises:
 
 ```text
 https://sso.example.com/realms/partners
 ```
 
-Hoặc proxy thêm prefix trong khi Keycloak cũng thêm prefix, tạo ra đường dẫn lặp.
+Or the proxy adds a prefix while Keycloak also adds the prefix, creating a duplicated path.
 
-Phải thống nhất ba lớp:
+Three layers must align:
 
-| Lớp | Cần biết |
+| Layer | What to know |
 |---|---|
-| URL công khai | Người dùng và client thấy prefix nào? |
-| Quy tắc proxy | Proxy giữ nguyên, thêm hay bỏ prefix trước khi gửi upstream? |
-| Context path của Keycloak và URL được công bố | Server phục vụ ở path nào và tạo endpoint công khai theo path nào? |
+| Public URL | What prefix do users and clients see? |
+| Proxy rules | Does the proxy preserve, add, or strip the prefix before forwarding upstream? |
+| Keycloak context path and advertised URL | On what path does the server serve, and under what path does it build public endpoints? |
 
-Có thể thiết kế proxy giữ nguyên prefix và Keycloak phục vụ cùng context path. Một phương án khác là proxy bỏ prefix và server được cấu hình công bố URL có prefix. Các phương án này có yêu cầu cấu hình khác nhau; chỉ chọn cách được bản triển khai hỗ trợ và kiểm tra toàn bộ endpoint.
+You can design the proxy to preserve the prefix and Keycloak to serve under the same context path. Another option is for the proxy to strip the prefix while the server is configured to advertise URLs with the prefix. These options have different configuration requirements; pick only an approach supported by the deployed version and test all endpoints.
 
-Không khắc phục bằng một phép thay chuỗi trong JSON discovery. Discovery có thể trông đúng trong khi token `iss`, redirect, tài nguyên giao diện hoặc endpoint khác vẫn sai. Việc sửa nội dung response ở proxy cũng làm cấu hình khó kiểm chứng hơn.
+Do not work around this by performing string replacement on discovery JSON. Discovery may look right while token `iss`, redirects, UI assets, or other endpoints remain wrong. Rewriting response bodies at the proxy also makes configuration harder to verify.
 
-Tương tự, không viết lại payload JWT tại proxy. Chữ ký bảo vệ payload; thay nội dung sẽ làm chữ ký không còn hợp lệ và không giải quyết nguồn phát hành sai.
+Likewise, do not rewrite JWT payloads at the proxy. The signature protects the payload; altering contents invalidates the signature and does not fix the wrong issuer source.
 
-Khi giữ lại `/auth` để bảo toàn issuer cũ, kiểm tra cả discovery, token mới, luồng đăng nhập, đăng xuất, callback và tài nguyên giao diện. Khi chủ động bỏ `/auth`, coi đó là thay đổi issuer nếu chuỗi issuer thực sự thay đổi, với kế hoạch chuyển đổi tương ứng.
+When keeping `/auth` to preserve an existing issuer, check discovery, new tokens, login flows, logout, callbacks, and UI resources. When intentionally dropping `/auth`, treat it as an issuer change if the issuer string actually changes, with a corresponding migration plan.
 
-## 10. Giao tiếp nội bộ không yêu cầu đổi issuer
+## 10. Internal communication does not require changing the issuer
 
-Một backend trong mạng riêng có thể không muốn đi qua tuyến Internet để lấy discovery, gọi token endpoint hoặc tải JWKS. Nhu cầu này không đồng nghĩa nên cấu hình issuer của backend thành `http://keycloak:8080/realms/partners`.
+A backend on a private network may not want to traverse the Internet to fetch discovery, call the token endpoint, or download JWKS. This requirement does not mean configuring the backend's issuer to `http://keycloak:8080/realms/partners`.
 
-Có thể xem xét:
+Options to consider:
 
-- DNS nội bộ phân giải cùng tên miền công khai về địa chỉ nội bộ thích hợp.
-- Đường định tuyến riêng vẫn giữ nguyên URL và xác thực TLS đúng hostname.
-- Cơ chế backchannel được đúng phiên bản Keycloak và client hỗ trợ, với cấu hình được kiểm chứng.
-- Ghi đè địa chỉ endpoint ở client khi giao thức, thư viện và chính sách cho phép, đồng thời vẫn kiểm tra issuer đã xác định.
+- Internal DNS resolving the same public domain to an appropriate internal address.
+- Private routing that preserves the URL and validates TLS against the proper hostname.
+- Backchannel mechanisms supported by the exact Keycloak version and client, with verified configuration.
+- Overriding endpoint addresses on the client where protocol, library, and policy allow, while still validating the designated issuer.
 
-Các lựa chọn này cần đánh giá riêng. Không phải client nào cũng hỗ trợ tách địa chỉ kết nối với metadata hoặc issuer theo cùng một cách.
+These options require separate evaluation. Not all clients support decoupling connection addresses from metadata or issuer in the same way.
 
-Nguyên tắc là phân biệt **địa chỉ mạng để kết nối** với **danh tính issuer được tin cậy**. Cùng một issuer có thể được truy cập qua tuyến mạng khác nhau mà vẫn giữ URL công khai nhất quán.
+The principle is separating **the network address to connect to** from **the trusted issuer identity**. The same issuer can be reached over different network paths while maintaining a consistent public URL.
 
-Nếu sử dụng khả năng backchannel động, xác nhận chính xác những URL nào được phép thay đổi và trong điều kiện nào. Không bật một tùy chọn chỉ vì tên của nó có chữ “backchannel” rồi kỳ vọng mọi vấn đề issuer được giải quyết.
+If using dynamic backchannel capabilities, confirm precisely which URLs are allowed to vary and under what conditions. Do not enable an option simply because its name contains "backchannel" and expect every issuer problem to disappear.
 
-## 11. Kiểm tra token mới và cache sau khi sửa
+## 11. Checking new tokens and caches after fixing
 
-Discovery đúng là một điều kiện cần, chưa phải toàn bộ kết quả.
+Correct discovery is a necessary condition, not the entire result.
 
-Sau khi sửa:
+After fixing:
 
-1. Đảm bảo cấu hình đã đến tất cả nút dự kiến.
-2. Lấy lại discovery từ vị trí của client và API.
-3. Thực hiện một luồng xác thực hoặc cấp token mới bằng tài khoản/client thử nghiệm được phép.
-4. Kiểm tra `iss` trong token mới và thực hiện xác thực token bằng cơ chế chuẩn của ứng dụng.
-5. Kiểm tra audience, thời hạn và quyền cần thiết để tránh nhầm lỗi tiếp theo với lỗi issuer.
-6. Đánh giá cache metadata, cấu hình tĩnh và phiên đang tồn tại ở client.
+1. Ensure the configuration has reached all intended nodes.
+2. Fetch discovery again from the locations of clients and APIs.
+3. Run a new authentication or token issuance flow using an authorized test account/client.
+4. Check `iss` in the new token and validate the token using the application's standard mechanism.
+5. Verify audience, expiration, and required permissions to avoid confusing a subsequent error with an issuer error.
+6. Evaluate metadata caches, static configs, and existing client sessions.
 
-Một token đã phát hành có nội dung cố định. Sửa hostname không viết lại claim `iss` trong token cũ. Tùy cơ chế ứng dụng và phiên, cần đăng nhập lại hoặc thực hiện quy trình làm mới phù hợp để quan sát kết quả mới.
+An already issued token has immutable contents. Fixing the hostname does not rewrite the `iss` claim in old tokens. Depending on the application and session mechanism, users may need to sign in again or run an appropriate refresh process to observe the new result.
 
-Không xóa cache một cách ngẫu nhiên trên mọi dịch vụ nếu chưa xác định cache nào liên quan. Ghi lại nguồn metadata, thời gian làm mới và cấu hình mà client thực sự sử dụng.
+Do not randomly purge caches across every service without identifying which cache is involved. Record metadata sources, refresh intervals, and the configuration the client actually uses.
 
-Nếu một số token mới vẫn có issuer cũ, cần tìm đường cấp token: cụm cũ, endpoint nội bộ, một nút chưa được cập nhật hoặc một realm khác. Đừng chỉ tiếp tục khởi động lại API kiểm tra token.
+If some new tokens still carry the old issuer, trace the issuance path: an old cluster, an internal endpoint, an un-updated node, or another realm. Do not merely keep restarting the token-validating API.
 
-## 12. Kiểm thử tự động issuer công khai
+## 12. Automated testing of the public issuer
 
-Có thể thêm một kiểm tra nhỏ vào bước xác minh triển khai để phát hiện sai URL trước khi mở rộng lưu lượng. Ví dụ dưới đây chỉ kiểm tra trường issuer trong discovery:
+A small check can be added to deployment verification to catch wrong URLs before opening traffic. The example below checks only the issuer field in discovery:
 
 ```bash
 EXPECTED_ISSUER='https://sso.example.com/realms/partners'
@@ -330,90 +330,90 @@ curl --fail --silent --show-error "$DISCOVERY_URL" \
       '.issuer == $expected'
 ```
 
-Kiểm tra này trả thất bại khi issuer không khớp; nó không thay thế kiểm thử cấp token và xác thực đầu cuối.
+This check fails if the issuer mismatches; it does not replace end-to-end token issuance and validation testing.
 
-Một bộ kiểm thử có ý nghĩa còn nên xác nhận:
+A meaningful test suite should also confirm:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Discovery qua URL công khai chuẩn | Issuer chính xác như hợp đồng |
-| Token mới từ luồng thực tế | `iss` đúng và được client/API chấp nhận theo chính sách |
-| Token từ realm ngoài phạm vi | API từ chối |
-| Token có issuer sai nhưng khóa có thể xác minh | API vẫn từ chối do không đúng trust policy |
-| Chuyển yêu cầu giữa các nút | Issuer và hành vi công khai nhất quán |
-| Client gửi header proxy giả qua biên ngoài | Không làm thay đổi URL hoặc danh tính công bố ngoài chủ đích |
-| Tên miền hoặc path không được phục vụ | Xử lý theo chính sách định tuyến, không tạo một issuer ngoài dự kiến |
-| Truy cập trực tiếp upstream từ nguồn không được phép | Bị chặn theo chính sách mạng |
+| Discovery over standard public URL | Issuer matches the contract exactly |
+| New token from real flow | `iss` is right and accepted by client/API per policy |
+| Token from out-of-scope realm | API rejects |
+| Token with wrong issuer whose keys are verifiable | API still rejects due to trust policy mismatch |
+| Routing requests across nodes | Issuer and public behavior are consistent |
+| Client sends spoofed proxy headers across outer edge | Does not alter advertised URLs or identity unintentionally |
+| Unserved domain or path | Handled by routing policy, does not generate unexpected issuer |
+| Direct upstream access from unauthorized source | Blocked by network policy |
 
-Kiểm thử header giả phải chạy trong phạm vi được phép. Khi có hostname đầy đủ cố định, discovery không đổi chưa đủ chứng minh mọi tác động của header đều an toàn; cần kiểm tra cả cấu hình tin cậy proxy và ranh giới mạng.
+Spoofed header tests must run within authorized boundaries. With a full pinned hostname, unchanged discovery alone is not enough to prove all header effects are safe; proxy trust settings and network boundaries must also be checked.
 
-## 13. Thay issuer có chủ đích là một cuộc chuyển đổi
+## 13. Intentional issuer change is a migration
 
-Đổi `sso-old.example.com` sang `sso.example.com`, đổi realm hoặc thay prefix có thể thay issuer. Đây không chỉ là thay DNS.
+Switching `sso-old.example.com` to `sso.example.com`, changing realms, or altering prefixes can change the issuer. This is not merely a DNS change.
 
-Cần xác định ảnh hưởng tới:
+Assess impact on:
 
-- Cấu hình issuer và discovery của từng ứng dụng/API.
-- Redirect URI, web origin và URL đăng xuất liên quan.
-- Cookie, phiên trình duyệt và trải nghiệm đăng nhập lại.
-- Token đã cấp trước thời điểm chuyển đổi.
-- Cache metadata/JWKS và các URL được lưu tĩnh.
-- Liên kết nhà cung cấp danh tính hoặc đối tác đang tham chiếu endpoint cũ.
-- Realm có tên miền riêng hoặc các tenant dùng các hợp đồng URL khác nhau.
+- Issuer and discovery configurations of every application/API.
+- Redirect URIs, web origins, and related logout URLs.
+- Cookies, browser sessions, and re-authentication experience.
+- Tokens issued prior to the cutover.
+- Metadata/JWKS caches and statically stored URLs.
+- Identity provider or partner integrations referencing old endpoints.
+- Realms with custom domains or tenants using distinct URL contracts.
 
-Nếu cần chấp nhận hai issuer trong thời gian chuyển tiếp, phải có chính sách rõ về thời hạn, nguồn tin, audience và cách kết thúc chuyển tiếp. Không thêm mọi URL cũ và nội bộ vào danh sách tin cậy rồi để tồn tại vô thời hạn.
+If two issuers must be accepted during a transition window, there must be a clear policy on duration, trust sources, audiences, and how the transition ends. Do not add every old and internal URL to the trusted list and leave them indefinitely.
 
-Một reverse proxy có thể chuyển hướng URL cũ sang URL mới, nhưng HTTP redirect không làm token có `iss` cũ trở thành token của issuer mới. Client cũng có thể xử lý redirect của discovery hoặc endpoint theo các cách khác nhau. Vì vậy cần kiểm thử hành vi cụ thể.
+A reverse proxy can redirect the old URL to the new URL, but an HTTP redirect does not turn a token with an old `iss` into a token from the new issuer. Clients can also handle discovery or endpoint redirects differently. Specific behavior must therefore be tested.
 
-## 14. Các cách sửa làm yếu ranh giới tin cậy
+## 14. Fixes that weaken the trust boundary
 
-| Cách làm | Vấn đề |
+| Practice | Problem |
 |---|---|
-| Tắt kiểm tra issuer ở API | Mất một điều kiện xác định nguồn token được phép |
-| Chỉ tin chữ ký, bỏ qua issuer | Có thể chấp nhận token ngoài hợp đồng tin cậy |
-| Thêm URL nội bộ vào mọi client để hết lỗi | Hợp thức hóa cấu hình sai và mở rộng phạm vi tin cậy |
-| Bỏ kiểm tra TLS để backend gọi được | Không còn xác thực đúng đích kết nối |
-| Tin mọi `Forwarded` hoặc `X-Forwarded-*` từ Internet | Người gửi có thể tác động thông tin được server coi là tin cậy |
-| Sửa JSON discovery ở proxy | Che triệu chứng trong khi token và các URL khác có thể vẫn sai |
-| Trộn tùy chọn hostname cũ và mới | Tạo cấu hình không rõ giá trị nào có hiệu lực |
-| Chỉ cập nhật một nút trong cụm | Sinh lỗi gián đoạn phụ thuộc đường định tuyến |
-| Coi sửa redirect URI là sửa issuer | Tác động đến một quan hệ URL khác, không giải quyết nguồn token |
+| Disabling issuer validation at the API | Loses a condition verifying the permitted token source |
+| Trusting only the signature, ignoring issuer | May accept tokens outside the trust contract |
+| Adding the internal URL to all clients to silence errors | Legitimizes misconfiguration and widens trust scope |
+| Skipping TLS validation so the backend can connect | No longer authenticates the true connection target |
+| Trusting all `Forwarded` or `X-Forwarded-*` from the Internet | Senders can influence data the server treats as trusted |
+| Rewriting discovery JSON at the proxy | Masks symptoms while tokens and other URLs may remain wrong |
+| Mixing old and new hostname options | Creates unclear effective configuration |
+| Updating only one node in a cluster | Causes intermittent errors depending on routing path |
+| Treating redirect URI edits as fixing issuer | Affects a different URL relationship, does not fix token origin |
 
-Hướng sửa là làm cho nguồn phát hành, URL công bố, proxy và cấu hình tin cậy cùng tuân theo một hợp đồng rõ ràng.
+The right fix aligns the issuing source, advertised URLs, proxy, and trust configuration under one explicit contract.
 
-## 15. Bài tập chẩn đoán
+## 15. Diagnostic exercise
 
-Một API tin issuer `https://login.example.com/auth/realms/vendors`. Sau khi chuyển Keycloak sang một cụm mới, người dùng vẫn mở được màn hình đăng nhập nhưng API báo token không hợp lệ.
+An API trusts issuer `https://login.example.com/auth/realms/vendors`. After moving Keycloak to a new cluster, users can still open the login screen, but the API reports tokens as invalid.
 
-Kết quả thu thập:
+Collected findings:
 
 ```text
-Discovery công khai:
+Public discovery:
   issuer = https://login.example.com/realms/vendors
 
-Token vừa được cấp:
+Newly issued token:
   iss = https://login.example.com/realms/vendors
 
 Proxy:
-  Nhận /auth/... từ ngoài và bỏ /auth trước khi gửi upstream
+  Receives /auth/... from outside and strips /auth before forwarding upstream
 
-Client API:
-  Vẫn tin issuer có /auth
+API client:
+  Still trusts the issuer with /auth
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Lỗi nằm ở việc kiểm tra chữ ký, audience hay hợp đồng issuer?
-2. Tổ chức muốn giữ issuer cũ hay chủ động chuyển issuer?
-3. Nếu giữ issuer cũ, cần thống nhất URL công bố, context path và rewrite thế nào?
-4. Nếu đổi issuer, những client và dữ liệu cache nào phải được cập nhật?
-5. Vì sao thêm cả URL nội bộ vào danh sách issuer không giải quyết đúng nguyên nhân?
-6. Cần những phép kiểm tra nào để chắc chắn mọi nút đã phát hành token nhất quán?
+1. Is the error in signature validation, audience validation, or the issuer contract?
+2. Does the organization intend to keep the old issuer or actively migrate issuers?
+3. If keeping the old issuer, how must advertised URLs, context path, and rewrites be aligned?
+4. If changing the issuer, which clients and cached data must be updated?
+5. Why does adding the internal URL to the issuer list fail to address the root cause?
+6. What checks prove every node consistently issues tokens?
 
-Một cách xử lý đúng bắt đầu từ quyết định hợp đồng URL. Nếu giữ URL cũ, cấu hình lại việc công bố và định tuyến để issuer mới cấp ra vẫn khớp hợp đồng cũ. Nếu chuyển URL, thực hiện một kế hoạch thay issuer có kiểm soát. Trong cả hai trường hợp, API tiếp tục kiểm tra issuer theo chính sách tin cậy đã chọn.
+Proper handling starts with a URL contract decision. If keeping the old URL, reconfigure advertisement and routing so newly issued tokens still match the old contract. If migrating URLs, execute a controlled issuer migration plan. In either case, the API continues enforcing issuer validation according to the chosen trust policy.
 
-## 16. Nguyên tắc ghi nhớ
+## 16. Key principle to remember
 
-Issuer là danh tính của bên phát hành, còn địa chỉ upstream là chi tiết kết nối. Reverse proxy phải bảo toàn sự phân biệt này.
+The issuer is the identity of the issuing authority, whereas the upstream address is a connection detail. A reverse proxy must preserve this distinction.
 
-Khi chẩn đoán, hãy đối chiếu issuer mong đợi, discovery, token mới và cấu hình hiệu lực trên các đường truy cập thực tế. Sau đó sửa nguồn URL và ranh giới tin cậy proxy, xác nhận toàn cụm và kiểm thử đầu cuối trước khi kết luận sự cố đã được giải quyết.
+When diagnosing, compare the expected issuer, discovery, new tokens, and effective configuration across real access paths. Then fix the URL source and proxy trust boundary, verify cluster-wide, and test end-to-end before concluding the incident is resolved.

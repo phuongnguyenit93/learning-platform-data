@@ -1,477 +1,477 @@
-# Adversary có khả năng gì? Mô hình hóa năng lực đối thủ trong an ninh mạng
+# What Can an Adversary Do? Modeling Adversary Capabilities in Network Security
 
-Khi thiết kế mạng an toàn, câu hỏi **“Adversary (đối thủ) có khả năng gì?”** quan trọng hơn việc chỉ hỏi “Có hacker nào tấn công không?”. Hai đối thủ đều muốn lấy dữ liệu nhưng năng lực rất khác nhau: một người dùng Internet chỉ gửi được yêu cầu tới dịch vụ công khai; một thiết bị đã nằm trong VLAN nội bộ có thể tiếp xúc với broadcast và một số dịch vụ nội bộ; một quản trị viên bị chiếm tài khoản có thể thay đổi cả định tuyến, chính sách firewall và cấu hình DNS.
+When designing a secure network, the question **"What can an adversary do?"** matters more than simply asking "Will hackers attack?". Two adversaries may both want to steal data, yet their capabilities differ drastically: an Internet user can only send requests to public-facing services; a device already inside an internal VLAN may be exposed to broadcasts and certain internal services; an administrator whose account is compromised can alter routing, firewall policies, and DNS configurations alike.
 
-**Threat modeling (mô hình hóa mối đe dọa)** cần nêu rõ đối thủ có thể quan sát, truy cập, gửi, thay đổi, giả mạo hoặc làm gián đoạn điều gì; **từ vị trí nào, với quyền gì và trong điều kiện nào**. Đây là cơ sở để chọn biện pháp phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, Wi-Fi và hạ tầng cloud của học phần **SECURITY_NETWORK_SECURITY**, thuộc chương **Threat modeling mạng**.
+**Threat modeling** must clearly state what an adversary can observe, access, send, alter, spoof, or disrupt; **from which position, with what privileges, and under what conditions**. This forms the foundation for choosing segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, Wi-Fi, and cloud infrastructure controls in the **SECURITY_NETWORK_SECURITY** module, under the **Network Threat Modeling** chapter.
 
-Sau bài này, người học có thể phân biệt mục tiêu với năng lực đối thủ, lập hồ sơ adversary có điều kiện và giới hạn rõ ràng, gắn năng lực với đường tấn công thực tế, đồng thời đánh giá tác dụng và khoảng trống của từng lớp phòng vệ.
+After this lesson, learners can distinguish adversary goals from capabilities, build adversary profiles with clear conditions and boundaries, link capabilities to realistic attack paths, and evaluate the effectiveness and gaps of each defense layer.
 
-## 1. Phân biệt adversary, mục tiêu, năng lực và bề mặt tấn công
+## 1. Distinguishing Adversary, Goal, Capability, and Attack Surface
 
-**Adversary** là chủ thể có thể cố ý gây hại cho hệ thống: cá nhân bên ngoài, người nội bộ lạm dụng quyền, nhóm tấn công hoặc một bên đã chiếm quyền kiểm soát thiết bị/tài khoản. Trong một số mô hình, đối thủ còn được biểu diễn như **năng lực mà người tấn công hiện có**, thay vì cố gắng xác định danh tính hay động cơ cụ thể.
+An **adversary** is an entity that may intentionally cause harm to a system: an external individual, an insider abusing privileges, an attack group, or a party that has compromised a device or account. In some models, the adversary is represented by the **capabilities an attacker currently possesses**, rather than attempting to pinpoint a specific identity or motive.
 
-Các khái niệm thường bị nhầm lẫn:
+Commonly confused concepts:
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ trong mạng doanh nghiệp |
+| Concept | Question answered | Example in an enterprise network |
 |---|---|---|
-| **Mục tiêu (goal/objective)** | Đối thủ muốn đạt kết quả gì? | Lấy dữ liệu khách hàng, làm gián đoạn VPN, kiểm soát DNS |
-| **Năng lực (capability)** | Đối thủ thực sự làm được gì ở thời điểm xét? | Gửi gói tới IP public, đọc log DNS, sửa một security group |
-| **Vị trí (position/vantage point)** | Đối thủ đang quan sát/tác động từ đâu? | Internet, cùng VLAN khách, thiết bị định tuyến, máy trạm bị chiếm |
-| **Quyền hạn (privilege)** | Đối thủ đã có quyền gì? | Không có danh tính, tài khoản người dùng, quyền cấu hình switch |
-| **Bề mặt tấn công (attack surface)** | Những điểm nào có thể bị tiếp cận hoặc tương tác? | Cổng HTTPS công khai, cổng access switch, API quản trị cloud |
-| **Đường tấn công (attack path)** | Những bước và điều kiện nào dẫn đến mục tiêu? | Lộ thông tin đăng nhập → vào VPN → truy cập subnet quản trị |
-| **Rủi ro (risk)** | Khả năng xảy ra và tác động của kịch bản là gì? | Mất bí mật dữ liệu do tài khoản cloud quá quyền |
+| **Goal/objective** | What outcome does the adversary want to achieve? | Exfiltrate customer data, disrupt VPN, control DNS |
+| **Capability** | What can the adversary actually do at the point of assessment? | Send packets to a public IP, read DNS logs, modify a security group |
+| **Position/vantage point** | Where is the adversary observing/acting from? | Internet, same guest VLAN, routing device, compromised workstation |
+| **Privilege** | What permissions does the adversary already hold? | Unauthenticated, standard user account, switch configuration privilege |
+| **Attack surface** | Which points can be reached or interacted with? | Public HTTPS port, switch access port, cloud management API |
+| **Attack path** | What sequence of steps and conditions leads to the goal? | Exposed credentials → VPN access → management subnet access |
+| **Risk** | What is the likelihood and impact of the scenario? | Data confidentiality loss due to overly privileged cloud account |
 
-**Ví dụ:** “Đối thủ muốn đọc nội dung HTTPS” là **mục tiêu**, không chứng minh họ **có khả năng** đọc dữ liệu. Người quan sát đường truyền có thể thấy một số metadata như IP đích, lưu lượng và thời điểm, nhưng việc đọc nội dung trong phiên TLS được cấu hình đúng thường đòi hỏi thêm điều kiện như chiếm endpoint, chiếm khóa liên quan hoặc khiến khách hàng chấp nhận một điểm kết thúc TLS mà họ kiểm soát.
+**Example:** "The adversary wants to read HTTPS content" is a **goal**, not proof that they **have the capability** to read the data. An on-path observer can see certain metadata such as destination IP, traffic volume, and timing, whereas reading content inside a properly configured TLS session typically requires additional conditions such as compromising an endpoint, stealing relevant keys, or tricking clients into accepting a TLS termination point under the adversary's control.
 
-Mô hình tốt luôn tách ba câu:
+A good model always separates three questions:
 
-1. **Đối thủ mong đạt được gì?**
-2. **Đối thủ đã có khả năng và phạm vi hành động nào?**
-3. **Muốn chuyển từ khả năng hiện tại đến mục tiêu, còn phải vượt qua những điều kiện nào?**
+1. **What does the adversary want to achieve?**
+2. **What capabilities and scope of action does the adversary already have?**
+3. **To move from current capabilities to the goal, what conditions must still be overcome?**
 
-Không được tự nâng “có thể gửi gói tin” thành “có thể đăng nhập”, hoặc “cùng mạng Wi-Fi” thành “đọc được mọi dữ liệu”.
+Do not automatically escalate "can send packets" to "can log in," or "on the same Wi-Fi network" to "can read all data."
 
-## 2. Năm chiều năng lực cần xem xét
+## 2. Five Capability Dimensions to Examine
 
-Có thể mô tả adversary theo năm chiều, mỗi chiều phải gắn với phạm vi mạng hoặc tài nguyên cụ thể.
+An adversary can be described across five dimensions, each tied to a specific network scope or resource.
 
-### 2.1. Quan sát (observe)
+### 2.1. Observe
 
-Đối thủ **nhìn thấy thông tin gì**?
+What information **can the adversary see**?
 
-- **Thông tin công khai:** IP/domain đang quảng bá, giao diện Internet công khai, thông tin DNS public, tài liệu công khai.
-- **Metadata luồng mạng:** địa chỉ IP, cổng, kích thước gói, thời gian, hướng lưu lượng, đôi khi tên miền hoặc thông tin giao thức hiện ra tùy lớp mã hóa và thiết kế.
-- **Payload không mã hóa:** nội dung một số giao thức khi đối thủ thực sự nằm trên đường quan sát hoặc kiểm soát điểm thu.
-- **Log và cấu hình:** lịch sử truy vấn DNS, lưu lượng NetFlow, log reverse proxy, sơ đồ VLAN, firewall rule nếu đối thủ có quyền đọc tương ứng.
-- **Dữ liệu sau khi giải mã:** trường hợp đối thủ kiểm soát endpoint, dịch vụ xử lý, điểm kết thúc TLS hoặc một nơi hợp lệ giữ bản rõ.
+- **Public information:** advertised IPs/domains, public Internet interfaces, public DNS records, public documentation.
+- **Network flow metadata:** IP addresses, ports, packet sizes, timing, traffic direction, and occasionally domain names or visible protocol fields depending on encryption layers and design.
+- **Unencrypted payloads:** content of certain protocols when the adversary is genuinely on an observation path or controls a collection point.
+- **Logs and configurations:** DNS query history, NetFlow traffic, reverse proxy logs, VLAN diagrams, firewall rules if the adversary holds corresponding read permissions.
+- **Post-decryption data:** cases where the adversary controls an endpoint, processing service, TLS termination point, or a legitimate location holding plaintext.
 
-Năng lực quan sát không đồng nhất với việc có quyền thay đổi dữ liệu. **Một packet capture từ một cổng bình thường trên switch không mặc nhiên thấy toàn bộ lưu lượng giữa các cổng khác.** SPAN/mirroring, network tap hoặc quyền trên thiết bị chuyển mạch sẽ thay đổi phạm vi quan sát.
+Observation capability is not equivalent to having permission to modify data. **A packet capture from a normal switch port does not by default see all traffic between other ports.** SPAN/mirroring, network taps, or privileges on the switching device change the observation scope.
 
-### 2.2. Tác động lên lưu lượng (inject, alter, block)
+### 2.2. Traffic Manipulation (Inject, Alter, Block)
 
-Đối thủ **có thể gửi hoặc kiểm soát những gói/frame nào**?
+Which packets or frames **can the adversary send or control**?
 
-| Khả năng | Diễn giải | Điều kiện và giới hạn quan trọng |
+| Capability | Interpretation | Key conditions and limits |
 |---|---|---|
-| **Send/inject** | Phát gói mới hoặc yêu cầu ứng dụng tới một đích | Phải có kết nối/đường mạng phù hợp; firewall, ACL, authentication có thể chặn |
-| **Spoof** | Giả địa chỉ nguồn hoặc danh tính ở một lớp | Địa chỉ có thể giả không có nghĩa đối thủ nhận được phản hồi hoặc vượt qua xác thực |
-| **Modify** | Sửa nội dung gói/frame đang đi qua | Thường cần quyền trên đường truyền/thiết bị trung gian; integrity checks, TLS/MACsec có thể phát hiện hoặc ngăn sửa đổi hữu hiệu |
-| **Drop/block** | Loại bỏ, từ chối chuyển tiếp hay làm gián đoạn | Có thể xảy ra khi đối thủ điều khiển thành phần đường đi; DoS từ xa cũng có thể gây nghẽn trước nơi nhận |
-| **Delay/reorder/replay** | Làm chậm, đảo thứ tự hoặc gửi lại thông điệp cũ | Tùy vị trí, giao thức và trạng thái phiên; các giao thức bảo vệ có cơ chế chống phát lại khác nhau |
-| **Redirect** | Điều hướng người dùng/lưu lượng sang điểm khác | Cần kiểm soát DNS, định tuyến, gateway, proxy hoặc một cơ chế chuyển hướng được tin cậy |
-| **Create configuration changes** | Sửa rule firewall, route, ACL, security group, VPN policy | Cần đặc quyền quản trị hoặc quyền API thực tế; ảnh hưởng có thể rất rộng |
+| **Send/inject** | Emit new packets or application requests to a target | Requires appropriate network reachability/path; firewalls, ACLs, and authentication may block |
+| **Spoof** | Forge source address or identity at a layer | Being able to forge an address does not mean receiving responses or bypassing authentication |
+| **Modify** | Alter in-transit packet/frame content | Typically requires path/intermediary control; integrity checks and TLS/MACsec can detect or effectively prevent alteration |
+| **Drop/block** | Discard, refuse forwarding, or disrupt | Possible when controlling a path component; remote DoS can also cause congestion before the receiver |
+| **Delay/reorder/replay** | Slow down, reorder, or resend old messages | Depends on position, protocol, and session state; protected protocols have differing anti-replay mechanisms |
+| **Redirect** | Steer users/traffic to another endpoint | Requires control over DNS, routing, gateway, proxy, or a trusted redirection mechanism |
+| **Create configuration changes** | Modify firewall rules, routes, ACLs, security groups, VPN policies | Requires actual administrative or API privileges; impact can be very broad |
 
-Đặc biệt, **đối thủ ở ngoài đường truyền (off-path)** và **đối thủ trên đường truyền (on-path)** khác nhau: người off-path có thể gửi yêu cầu tới dịch vụ nhưng thường không trực tiếp thấy hay sửa luồng giữa hai endpoint; người on-path có thể quan sát hoặc can thiệp lưu lượng đi qua thành phần do họ kiểm soát, song vẫn chịu giới hạn của bảo vệ mật mã.
+In particular, an **off-path adversary** and an **on-path adversary** differ: an off-path actor can send requests to a service but usually cannot directly see or modify flows between two endpoints; an on-path actor can observe or interfere with traffic passing through a component they control, yet remains bounded by cryptographic protections.
 
-### 2.3. Danh tính và quyền (identity & privilege)
+### 2.3. Identity and Privilege
 
-Khả năng thao tác với hạ tầng phụ thuộc vào quyền đã có:
+The ability to act on infrastructure depends on privileges already held:
 
-- **Không xác thực:** chỉ sử dụng được các cổng/giao diện được công khai hoặc cho phép kết nối trước xác thực.
-- **Người dùng thường:** vào VPN, Wi-Fi hoặc tài nguyên nội bộ theo vai trò được cấp.
-- **Thiết bị/workload đã tham gia mạng:** có thể giao tiếp với các endpoint được ACL/segmentation cho phép; một máy bị chiếm không mặc nhiên có quyền quản trị mạng.
-- **Quản trị hạ tầng:** có thể tác động lên switch, firewall, DNS, IAM hoặc cấu hình cloud trong đúng phạm vi được cấp.
-- **Quyền dịch vụ/CI/CD:** token hoặc service account có thể thay đổi những tài nguyên cho phép bởi IAM và các chính sách tổ chức.
+- **Unauthenticated:** can only interact with publicly exposed ports/interfaces or pre-authentication endpoints.
+- **Standard user:** accesses VPN, Wi-Fi, or internal resources according to assigned roles.
+- **Network-joined device/workload:** can communicate with endpoints permitted by ACLs/segmentation; a compromised machine does not automatically possess network administrative rights.
+- **Infrastructure administrator:** can act on switches, firewalls, DNS, IAM, or cloud configurations strictly within granted scope.
+- **Service/CI/CD privileges:** tokens or service accounts can modify resources permitted by IAM and organizational policies.
 
-Phải phân biệt **đăng nhập được** với **được phép thực thi hành động nhạy cảm**. Các hệ thống thực tế có RBAC, chính sách điều kiện, phân tách nhiệm vụ, xác thực đa yếu tố và ghi nhận phiên. Đối thủ có một credential bị lộ chỉ có khả năng của credential đó, trừ khi chứng minh được con đường nâng quyền.
+You must distinguish **being able to log in** from **being allowed to execute sensitive actions**. Real systems enforce RBAC, conditional policies, separation of duties, multi-factor authentication, and session auditing. An adversary holding a leaked credential only gains the capabilities of that credential, unless an escalation path is demonstrated.
 
-### 2.4. Nguồn lực và thời gian (resources & duration)
+### 2.4. Resources and Duration
 
-Năng lực còn phụ thuộc vào tài chính, số lượng máy hoặc danh tính điều khiển, độ bền của điểm bám, thời gian có mặt trên mạng và khả năng hoạt động liên tục. Một botnet phân tán có thể gửi tổng lưu lượng lớn mà không cần quyền truy cập nội bộ; một insider có thể kiểm soát ít thiết bị nhưng hiểu sơ đồ mạng và lịch bảo trì.
+Capabilities also depend on funding, the number of controlled machines or identities, persistence of footholds, time present on the network, and sustained operational capacity. A distributed botnet can generate high aggregate traffic without internal access; an insider may control few devices yet understand the network map and maintenance schedules.
 
-Các yếu tố nguồn lực ảnh hưởng **mức độ khả thi và xác suất**, nhưng không nên gán số lượng bot, ngân sách hay thời gian chiếm quyền nếu không có căn cứ. Nếu chưa biết, hãy ghi giả định hoặc đánh dấu **chưa xác minh**.
+Resource factors affect **feasibility and likelihood**, but you should not invent bot counts, budgets, or dwell times without evidence. If unknown, document assumptions or mark as **unverified**.
 
-### 2.5. Phạm vi và ranh giới tin cậy (scope & trust boundary)
+### 2.5. Scope and Trust Boundary
 
-Một adversary có thể mạnh ở phạm vi này nhưng yếu ở phạm vi khác:
+An adversary may be strong in one scope yet weak in another:
 
-- Có quyền đọc DNS log nhưng không thể thay đổi bản ghi DNS.
-- Điều khiển host trong VLAN 20 nhưng không thể gửi trực tiếp gói sang VLAN 10 vì firewall chặn.
-- Sửa được security group của một workload nhưng không có quyền thay route table toàn bộ VPC.
-- Kiểm soát Wi-Fi của khách nhưng không kiểm soát máy trạm nhân viên.
-- Truy cập được kết nối VPN nhưng bị giới hạn đến một subnet hoặc nhóm ứng dụng.
+- Has permission to read DNS logs but cannot modify DNS records.
+- Controls a host in VLAN 20 but cannot send packets directly to VLAN 10 because a firewall blocks them.
+- Can edit one workload's security group but lacks permission to alter route tables across the entire VPC.
+- Controls guest Wi-Fi but does not control employee workstations.
+- Can establish a VPN connection but is restricted to a single subnet or application group.
 
-**Ranh giới tin cậy** là nơi giả định về quyền và mức độ tin cậy thay đổi: Internet ↔ DMZ, guest Wi-Fi ↔ LAN nhân viên, người dùng ↔ mặt phẳng quản trị, workload ↔ control plane cloud, subnet ứng dụng ↔ subnet dữ liệu.
+A **trust boundary** is where assumptions about privileges and trust levels change: Internet ↔ DMZ, guest Wi-Fi ↔ employee LAN, users ↔ management plane, workloads ↔ cloud control plane, application subnet ↔ data subnet.
 
-## 3. Các vị trí adversary trong một hệ thống mạng
+## 3. Adversary Positions in a Network System
 
-Không nên chỉ chia người tấn công thành “bên trong” và “bên ngoài”. Vị trí tác động trực tiếp đến quyền quan sát và khả năng tiếp cận.
+Do not divide attackers solely into "insiders" and "outsiders." Position directly affects observation rights and reachability.
 
-| Vị trí / hồ sơ | Khả năng có thể có | Không nên tự giả định |
+| Position / profile | Possible capabilities | Do not automatically assume |
 |---|---|---|
-| **Remote, off-path** từ Internet | Gửi yêu cầu tới dịch vụ public, quan sát phản hồi của chính mình, gây tải lên dịch vụ công khai | Thấy traffic nội bộ, đọc phiên TLS của người khác, truy cập cổng chỉ mở nội bộ |
-| **Người ở cùng phân đoạn L2** | Gửi frame trên VLAN được cấp, thấy broadcast/multicast thích hợp, giao tiếp với host cùng phân đoạn nếu chính sách cho phép | Tự động đọc mọi unicast của switch, điều khiển mọi host trong VLAN |
-| **Thiết bị ở trên đường truyền (on-path)** | Có thể quan sát, ngắt, sửa hoặc chuyển hướng lưu lượng đi qua thành phần bị điều khiển | Giải mã TLS/MACsec một cách tự động, giả được chứng chỉ đáng tin cậy |
-| **Endpoint/workload bị xâm nhập** | Đọc dữ liệu/quyền của tiến trình hoặc tài khoản bị chiếm; gửi yêu cầu từ vị trí host | Đã có đặc quyền hệ thống cao nhất, đã chiếm thiết bị khác, tự động truy cập mọi subnet |
-| **Thành phần hạ tầng bị kiểm soát** | Thay route/ACL/VLAN/DNS hoặc mirror traffic theo quyền trên thiết bị | Có quyền tương tự trên toàn bộ tổ chức nếu chỉ điều khiển một thiết bị |
-| **Cloud principal bị lộ quyền** | Gọi API quản trị tài nguyên nằm trong IAM scope, ví dụ sửa security group cụ thể | Đã có quyền đọc dữ liệu workload, KMS key hoặc mọi tài khoản cloud |
-| **Người có tiếp cận vật lý hoặc RF** | Cắm vào cổng để lộ, can thiệp kết nối, quan sát/gây nhiễu vô tuyến tùy thiết bị và môi trường | Đi xuyên qua 802.1X, WPA3, kiểm soát cổng hoặc lớp mã hóa mà không có tiền đề bổ sung |
+| **Remote, off-path** from Internet | Send requests to public services, observe own responses, generate load on public services | Seeing internal traffic, reading others' TLS sessions, reaching internal-only ports |
+| **Actor on same L2 segment** | Send frames on assigned VLAN, see appropriate broadcast/multicast, reach same-segment hosts if policy allows | Automatically reading all switch unicast, controlling all hosts in the VLAN |
+| **On-path device** | Observe, drop, alter, or redirect traffic passing through the controlled component | Automatically decrypting TLS/MACsec, forging trusted certificates |
+| **Compromised endpoint/workload** | Read data/privileges of the compromised process or account; send requests from host position | Already having highest OS privileges, compromising other devices, automatically reaching all subnets |
+| **Controlled infrastructure component** | Alter routes/ACLs/VLANs/DNS or mirror traffic per device privileges | Having equivalent rights across the entire organization from controlling one device |
+| **Compromised cloud principal** | Call management APIs for resources within IAM scope, e.g., edit a specific security group | Already having permission to read workload data, KMS keys, or all cloud accounts |
+| **Physical or RF proximity** | Plug into exposed ports, interfere with links, observe/jam radio depending on device and environment | Bypassing 802.1X, WPA3, port controls, or encryption layers without additional preconditions |
 
-Những nhóm này **không tạo thành thang sức mạnh tuyệt đối**. Kẻ DDoS từ Internet có thể làm nghẽn đường uplink lớn hơn khả năng của một user VPN; ngược lại, một tài khoản quản trị DNS bị chiếm có thể thay đổi hướng truy cập dịch vụ mà không điều khiển được cáp hay router.
+These groups **do not form an absolute power hierarchy**. A DDoS actor from the Internet may saturate an uplink far beyond a VPN user's capability; conversely, a compromised DNS admin account can redirect service access without controlling cables or routers.
 
-### 3.1. Cùng mạng không có nghĩa on-path
+### 3.1. Same Network Does Not Mean On-Path
 
-Ví dụ laptop X và laptop Y cắm vào switch Ethernet cùng VLAN. X có thể thấy một số broadcast/multicast, gửi lưu lượng đến Y và giao tiếp với gateway theo chính sách; X **không mặc nhiên nhận được** mọi frame unicast Y ↔ gateway. Để trở thành on-path, đối thủ thường cần một điều kiện bổ sung như quyền trên thiết bị trung gian, thao túng phân giải láng giềng nếu mạng cho phép, cấu hình mirror hoặc khả năng kiểm soát một node trên đường đi.
+For example, laptop X and laptop Y plug into an Ethernet switch on the same VLAN. X may see certain broadcasts/multicasts, send traffic to Y, and communicate with the gateway per policy; X **does not automatically receive** all Y ↔ gateway unicast frames. To become on-path, an adversary generally needs an additional condition such as control over an intermediary device, neighbor resolution manipulation if the network permits it, port mirroring configuration, or control of a node along the path.
 
-Ví dụ khác, hai máy ở cùng SSID Wi-Fi vẫn có thể bị chặn nói chuyện trực tiếp bởi **client isolation**. Có cùng SSID không đủ để kết luận chúng ở cùng phạm vi quảng bá hay đọc được dữ liệu lẫn nhau.
+As another example, two machines on the same Wi-Fi SSID can still be blocked from talking directly by **client isolation**. Sharing an SSID is insufficient to conclude they share a broadcast scope or can read each other's data.
 
-### 3.2. Trên đường truyền không đồng nghĩa đọc được bản rõ
+### 3.2. On-Path Does Not Mean Reading Plaintext
 
-Một router, proxy hoặc node chuyển tiếp nằm trên đường đi có thể biết IP và một số thông tin giao thức, có thể chặn gói hoặc gây lỗi kết nối. Tuy nhiên, với TLS được xác thực đúng, nó không nên đọc được payload hay sửa payload mà endpoint chấp nhận, nếu không nắm khóa/không kiểm soát một đầu mút hay cơ chế tin cậy của TLS.
+An intermediary router, proxy, or forwarding node can see IPs and certain protocol fields, and can drop packets or disrupt connections. However, with properly authenticated TLS, it should not be able to read payloads or modify payloads in a way the endpoint accepts, unless it holds keys or controls an endpoint or TLS trust mechanism.
 
-Điều này dẫn đến hai loại mục tiêu khác nhau:
+This leads to two distinct types of objectives:
 
-- **Confidentiality/integrity:** bảo vệ nội dung và việc không bị sửa đổi; HTTPS, mTLS, VPN, MACsec có thể phát huy tác dụng ở phạm vi tương ứng.
-- **Availability:** đường truyền vẫn có thể bị nghẽn hoặc ngắt dù nội dung đã mã hóa hoàn hảo.
+- **Confidentiality/integrity:** protecting content and preventing tampering; HTTPS, mTLS, VPN, and MACsec are effective within their respective scopes.
+- **Availability:** the path can still be congested or severed even when content is perfectly encrypted.
 
-## 4. Mô hình adversary ở các tầng mạng
+## 4. Adversary Model Across Network Layers
 
-| Tầng/phạm vi | Dữ liệu và điều khiển mà đối thủ có thể nhắm đến | Ví dụ kịch bản | Lớp kiểm soát phù hợp |
+| Layer/scope | Data and controls an adversary may target | Example scenarios | Appropriate control layer |
 |---|---|---|---|
-| **L1 — Vật lý** | Cổng, cáp, bộ thu phát, nguồn, sóng RF | Ngắt kết nối, gây nhiễu, cắm thiết bị trái phép | An ninh vật lý, dự phòng, kiểm tra cáp, khóa cổng, kiểm soát RF |
-| **L2 — Liên kết** | MAC, VLAN, ARP/ND, BPDU, truy cập switch/AP | MAC spoofing, ARP spoofing khi đủ điều kiện, cổng trunk sai cấu hình | 802.1X, phân đoạn, DAI/DHCP snooping, BPDU Guard, WPA2/WPA3 |
-| **L3 — Mạng** | IP, tuyến đường, ICMP, ACL, gateway | Gửi traffic tới subnet bị lộ, định tuyến sai, flood | Firewall/ACL, phân vùng mạng, kiểm soát định tuyến, anti-spoofing |
-| **L4 — Giao vận** | TCP/UDP, kết nối và trạng thái | Lạm dụng kết nối mở, gây quá tải cổng/dịch vụ | Rate limit, stateful filtering, chống DDoS, hardening dịch vụ |
-| **L7 — Ứng dụng/DNS/Identity** | HTTP, DNS, VPN, phiên đăng nhập, API quản trị | Lạm dụng token, điều khiển DNS nếu có quyền, khai thác API | TLS/mTLS, MFA, xác thực/ủy quyền, DNSSEC khi phù hợp, bảo vệ API |
-| **Control plane hạ tầng/cloud** | IAM, route table, security group, firewall policy, DNS zones, KMS policy | Thay đổi chính sách mạng bằng quyền cloud bị lộ | IAM tối thiểu, phê duyệt thay đổi, log audit, guardrail và kiểm soát drift |
+| **L1 — Physical** | Ports, cables, transceivers, power, RF spectrum | Disconnecting links, jamming, plugging in rogue devices | Physical security, redundancy, cable checks, port locking, RF controls |
+| **L2 — Data Link** | MAC, VLAN, ARP/ND, BPDU, switch/AP access | MAC spoofing, ARP spoofing when conditions hold, misconfigured trunk ports | 802.1X, segmentation, DAI/DHCP snooping, BPDU Guard, WPA2/WPA3 |
+| **L3 — Network** | IP, routes, ICMP, ACLs, gateways | Sending traffic to exposed subnets, misrouting, flooding | Firewalls/ACLs, network zoning, routing controls, anti-spoofing |
+| **L4 — Transport** | TCP/UDP, connections and state | Abusing open connections, exhausting ports/services | Rate limiting, stateful filtering, DDoS protection, service hardening |
+| **L7 — Application/DNS/Identity** | HTTP, DNS, VPN, login sessions, management APIs | Token abuse, DNS manipulation if authorized, API exploitation | TLS/mTLS, MFA, authentication/authorization, DNSSEC where appropriate, API protection |
+| **Infrastructure/cloud control plane** | IAM, route tables, security groups, firewall policies, DNS zones, KMS policies | Altering network policies with leaked cloud privileges | Least-privilege IAM, change approval, audit logs, guardrails, and drift control |
 
-Một đối thủ có thể **bắt đầu ở một tầng nhưng ảnh hưởng tầng khác**. Chẳng hạn, máy trạm bị chiếm (endpoint) có thể phát các gói ARP tới VLAN của nó (L2), tìm các API nội bộ được phép (L7) hoặc lợi dụng quyền cloud trên máy (control plane). Một bảng phân loại tầng chỉ để tránh bỏ sót, không giới hạn đường tấn công trong một tầng cố định.
+An adversary may **start at one layer and impact another**. For instance, a compromised workstation (endpoint) can emit ARP packets on its VLAN (L2), probe permitted internal APIs (L7), or abuse cloud credentials stored on the machine (control plane). A layered table merely prevents omissions; it does not confine attack paths to a single fixed layer.
 
-## 5. Mô hình “đối thủ điều khiển mạng” và những giả định mật mã
+## 5. The "Adversary Controls the Network" Model and Cryptographic Assumptions
 
-Trong phân tích giao thức, người ta đôi khi dùng mô hình đối thủ mạng rất mạnh, thường được gọi theo hướng **Dolev–Yao**: đối thủ có thể nhận, tạo, chặn, phát lại và sắp xếp các thông điệp đi qua mạng họ kiểm soát; họ chỉ thực hiện các thao tác mật mã mà mô hình cho phép, không tùy ý phá các nguyên thủy mật mã được giả định an toàn.
+In protocol analysis, analysts sometimes use a very strong network adversary model, commonly along the lines of **Dolev–Yao**: the adversary can receive, craft, intercept, replay, and reorder messages traversing the network they control; they only perform cryptographic operations permitted by the model and do not arbitrarily break cryptographic primitives assumed to be secure.
 
-Đây là một mô hình hữu ích để kiểm tra giao thức trước đối thủ chủ động, **không phải mô tả mặc định của mọi người dùng Internet hoặc mọi thiết bị cùng VLAN**. Khi áp dụng, cần ghi rõ:
+This is a useful model for testing protocols against an active adversary, **not a default description of every Internet user or every device on the same VLAN**. When applying it, specify clearly:
 
-- **Mạng nào** thuộc quyền kiểm soát của đối thủ: đường Internet cụ thể, LAN khách, VPN, một kênh ứng dụng hay toàn bộ giao vận giữa hai đầu?
-- Đối thủ có thể **quan sát, chặn, sửa, phát lại, thêm thông điệp** tới phạm vi nào?
-- **Khóa, chứng chỉ và thiết bị đầu cuối** có còn bí mật và đáng tin hay đã bị chiếm?
-- Hệ thống có **xác thực bên đối tác, kiểm tra tính toàn vẹn, chống phát lại và đảm bảo freshness** hay không?
-- Nội dung nào vẫn lộ dưới dạng metadata, DNS, IP/port, kích thước và thời điểm liên lạc?
+- **Which network** is under the adversary's control: a specific Internet segment, guest LAN, VPN, an application channel, or the entire transport between two ends?
+- To what extent can the adversary **observe, intercept, modify, replay, or inject messages**?
+- Are **keys, certificates, and endpoints** still secret and trustworthy, or compromised?
+- Does the system enforce **peer authentication, integrity checks, anti-replay, and freshness guarantees**?
+- What content remains exposed as metadata, DNS, IP/port, size, and communication timing?
 
-**Ví dụ:** giả sử adversary điều khiển một router trung gian nhưng không có khóa TLS và client kiểm tra chứng chỉ đúng. Mô hình vẫn nên cho phép đối thủ làm mất kết nối, chậm gói, quan sát nhiều metadata hoặc chuyển hướng packet. Nó **không được tự giả định** đối thủ sửa nội dung HTTPS mà client vẫn chấp nhận.
+**Example:** suppose an adversary controls an intermediary router without TLS keys, and the client verifies certificates properly. The model should still allow the adversary to drop connections, delay packets, observe metadata, or redirect packets. It **must not automatically assume** the adversary can modify HTTPS content and have the client accept it.
 
-Ngược lại, nếu adversary kiểm soát máy chủ ứng dụng nơi TLS kết thúc, họ có thể thấy dữ liệu bản rõ mà ứng dụng xử lý; khi đó mã hóa trên đường truyền không giải quyết toàn bộ rủi ro.
+Conversely, if the adversary controls the application server where TLS terminates, they can see the plaintext data processed by the application; in that case, transport encryption alone does not resolve the full risk.
 
-### 5.1. Các cơ chế bảo vệ giới hạn năng lực nào?
+### 5.1. Which Capabilities Do Security Mechanisms Limit?
 
-| Cơ chế | Năng lực bị giảm trong điều kiện triển khai đúng | Giới hạn cần hiểu |
+| Mechanism | Capabilities reduced when properly deployed | Limitations to understand |
 |---|---|---|
-| **TLS / HTTPS** | Nghe lén và sửa đổi payload ứng dụng trên đường truyền giữa các đầu TLS | Không ngăn nghẽn mạng, không bảo vệ endpoint đã bị chiếm, không che mọi metadata |
-| **mTLS** | Bổ sung xác thực hai chiều cho các đầu kết nối TLS | Quyền ứng dụng vẫn cần kiểm tra; mất khóa/chứng chỉ làm thay đổi giả định |
-| **VPN IPsec / WireGuard / TLS VPN** | Bảo vệ lưu lượng trong phạm vi tunnel, xác thực các đầu tunnel theo cấu hình | Không tự bảo vệ dữ liệu sau khi thoát tunnel; không tự chặn lateral movement trong mạng đích |
-| **MACsec** | Bảo vệ tính bí mật, toàn vẹn và chống phát lại ở liên kết Ethernet được hỗ trợ/cấu hình | Bảo vệ từng liên kết, không mặc nhiên xuyên suốt nhiều hop |
-| **WPA2/WPA3** | Bảo vệ truy cập và lưu lượng qua liên kết Wi-Fi theo chế độ và cấu hình | Bảo mật Wi-Fi không thay thế TLS, xác thực ứng dụng hay phân đoạn mạng |
-| **DNSSEC** | Giúp bên kiểm tra xác minh nguồn gốc và tính toàn vẹn của dữ liệu DNS được ký | Không mã hóa truy vấn DNS; không sửa được endpoint hay DNS zone bị chiếm quyền quản trị hợp lệ |
-| **DoH / DoT** | Mã hóa kết nối giữa client và resolver hỗ trợ | Resolver vẫn có thể thấy truy vấn; cần chính sách tin cậy resolver |
-| **802.1X** | Kiểm soát quyền tham gia mạng khi kết hợp định danh và policy phù hợp | Chứng thực vào mạng không tự làm endpoint an toàn hoặc thay thế ACL |
-| **Firewall / ACL** | Hạn chế luồng được phép đi qua điểm thực thi policy | Không thay thế bảo vệ cùng VLAN, không kiểm soát tất cả lối đi nếu tồn tại đường bypass |
-| **IDS/IPS** | Phát hiện hoặc ngăn một tập hành vi theo nơi quan sát, chữ ký và phân tích | Không mặc nhiên thấy lưu lượng đã giải mã hoặc phát hiện mọi hành vi mới |
+| **TLS / HTTPS** | Eavesdropping and tampering with application payloads in transit between TLS endpoints | Does not prevent link congestion, does not protect compromised endpoints, does not hide all metadata |
+| **mTLS** | Adds mutual authentication for TLS connection endpoints | Application authorization still needs checking; compromised keys/certificates invalidate assumptions |
+| **IPsec / WireGuard / TLS VPN** | Protects traffic within the tunnel scope, authenticates tunnel endpoints per configuration | Does not protect data after exiting the tunnel; does not block lateral movement inside the target network |
+| **MACsec** | Protects confidentiality, integrity, and anti-replay on supported/configured Ethernet links | Per-link protection; does not automatically span multiple hops |
+| **WPA2/WPA3** | Protects access and traffic across the Wi-Fi link depending on mode and configuration | Wi-Fi security does not replace TLS, application authentication, or network segmentation |
+| **DNSSEC** | Enables validators to verify origin and integrity of signed DNS data | Does not encrypt DNS queries; cannot fix compromised endpoints or legitimately compromised DNS zone administration |
+| **DoH / DoT** | Encrypts connections between clients and supporting resolvers | The resolver still sees queries; resolver trust policies are required |
+| **802.1X** | Controls network admission when combined with identity and appropriate policies | Network authentication does not make endpoints safe or replace ACLs |
+| **Firewall / ACL** | Restricts flows allowed across policy enforcement points | Does not replace intra-VLAN protection; does not control all paths if bypass routes exist |
+| **IDS/IPS** | Detects or blocks a set of behaviors based on visibility, signatures, and analytics | Does not automatically inspect decrypted traffic or detect all novel behaviors |
 
-Chọn kiểm soát bằng cách hỏi **“cơ chế này chặn được năng lực cụ thể nào, tại ranh giới nào?”**, thay vì đánh dấu “đã có firewall/VPN” rồi coi mọi mối đe dọa đã được loại bỏ.
+Select controls by asking **"which specific capability does this mechanism block, at which boundary?"** rather than checking off "has firewall/VPN" and assuming all threats are eliminated.
 
-## 6. Mô tả năng lực theo điều kiện, không theo nhãn chung
+## 6. Describing Capabilities by Conditions, Not Generic Labels
 
-Các nhãn như “kẻ tấn công mạnh”, “người dùng độc hại”, “hacker nội bộ” quá mơ hồ. Một đặc tả hữu ích có các trường:
+Labels like "powerful attacker," "malicious user," or "rogue insider" are too vague. A useful specification includes these fields:
 
-| Trường trong hồ sơ | Cách viết có thể kiểm tra |
+| Profile field | Testable way to write it |
 |---|---|
-| **Adversary ID / vai trò** | A-GUEST: một thiết bị chưa được quản trị trên guest Wi-Fi |
-| **Điểm đứng** | SSID Guest, VLAN 50, chỉ có route Internet |
-| **Quyền sẵn có** | Người dùng hợp lệ của guest Wi-Fi; không có tài khoản nhân viên |
-| **Có thể quan sát** | Kết nối do chính thiết bị tạo, metadata truyền trên liên kết có thể thu được, dữ liệu public |
-| **Có thể chủ động** | Gửi yêu cầu tới dịch vụ Internet và các đích được policy guest cho phép |
-| **Không thể giả định** | Truy cập thẳng subnet quản trị, giải mã HTTPS của nhân viên, sửa cấu hình AP |
-| **Tiền đề để leo thang** | Có cấu hình sai ở guest isolation/ACL, có credential bị lộ, hoặc một điểm yếu khác được chứng minh |
-| **Tài sản mục tiêu** | Portal nội bộ, DNS resolver, thiết bị quản trị |
-| **Bằng chứng** | Sơ đồ VLAN, policy firewall, log kết nối, thử nghiệm kết nối được cho phép |
-| **Độ chắc chắn** | Đã kiểm tra / giả định / chưa xác minh; nêu người chịu trách nhiệm xác minh |
+| **Adversary ID / role** | A-GUEST: an unmanaged device on guest Wi-Fi |
+| **Vantage point** | Guest SSID, VLAN 50, Internet route only |
+| **Existing access** | Valid guest Wi-Fi user; no employee account |
+| **Can observe** | Connections initiated by the device itself, observable link metadata, public data |
+| **Can actively do** | Send requests to Internet services and destinations allowed by guest policy |
+| **Not assumed** | Direct access to management subnet, decrypting employee HTTPS, editing AP configuration |
+| **Preconditions to escalate** | Misconfiguration in guest isolation/ACLs, leaked credential, or another proven weakness |
+| **Target assets** | Internal portal, DNS resolver, management devices |
+| **Evidence** | VLAN diagrams, firewall policies, connection logs, authorized connectivity tests |
+| **Confidence** | Verified / assumed / unverified; identify person responsible for verification |
 
-Cụm **“có thể”** cần thể hiện ba cấp độ khác nhau:
+The phrase **"can"** should reflect three distinct certainty levels:
 
-- **Đã xác nhận:** có bằng chứng từ cấu hình, tài liệu vận hành, kết quả kiểm tra hợp lệ hoặc sự kiện từng xảy ra.
-- **Giả định dùng để phân tích:** chưa được xác nhận nhưng hợp lý và được ghi rõ điều kiện, ví dụ “nếu một tài khoản IAM có quyền thay route table bị lộ”.
-- **Chưa rõ:** thông tin thiếu; đây là câu hỏi cần thu thập thêm, không nên điền bằng suy đoán.
+- **Confirmed:** backed by evidence from configurations, operational docs, valid test results, or observed incidents.
+- **Analytical assumption:** unconfirmed yet plausible and explicitly conditioned, e.g., "if an IAM account with route-table modification rights is compromised."
+- **Unknown:** missing information; this is a question requiring further collection, not guesswork.
 
-### 6.1. Mẫu hồ sơ có thể tái sử dụng
+### 6.1. Reusable Profile Template
 
 ~~~yaml
 adversary_id: A-02
-objective: "Làm gián đoạn kết nối từ người dùng đến ứng dụng nội bộ"
-vantage_point: "Thiết bị của khách tại VLAN 50"
+objective: "Disrupt user connectivity to internal applications"
+vantage_point: "Guest device on VLAN 50"
 current_access:
-  - "Có kết nối Wi-Fi Guest"
-  - "Được truy cập Internet theo firewall policy"
+  - "Connected to Guest Wi-Fi"
+  - "Internet access per firewall policy"
 observations:
-  - "Traffic và phản hồi của chính thiết bị"
+  - "Device's own traffic and responses"
 active_capabilities:
-  - "Gửi yêu cầu tới các đích mà ACL cho phép"
+  - "Send requests to destinations permitted by ACLs"
 not_assumed:
-  - "Quyền quản trị AP/switch"
-  - "Khả năng đọc TLS của người khác"
-  - "Khả năng truy cập trực tiếp VLAN 10"
+  - "AP/switch admin privileges"
+  - "Ability to read others' TLS"
+  - "Direct access to VLAN 10"
 required_preconditions:
-  - "Phải chứng minh có đường từ VLAN 50 đến tài sản cần tấn công"
+  - "Must prove a path exists from VLAN 50 to target asset"
 trust_boundaries:
-  - "Guest Wi-Fi -> LAN nhân viên"
+  - "Guest Wi-Fi -> Employee LAN"
 evidence:
-  - "Bản cấu hình VLAN, ACL đã được người quản trị xác minh"
+  - "VLAN and ACL configs verified by administrator"
 confidence: "partially_verified"
 ~~~
 
-Mẫu trên là **dữ liệu minh họa trong bài**, không đại diện cho cấu hình của một hệ thống thật. Các trường **not_assumed** và **required_preconditions** đặc biệt hữu ích để ngăn đội phân tích vô tình cấp cho đối thủ những quyền mà họ chưa có.
+The template above is **illustrative data for this lesson** and does not represent a real system's configuration. The **not_assumed** and **required_preconditions** fields are especially useful to prevent analysts from accidentally granting adversaries privileges they do not have.
 
-## 7. Từ năng lực đến đường tấn công
+## 7. From Capabilities to Attack Paths
 
-Hãy dùng một tình huống doanh nghiệp có mạng nhân viên, mạng khách, dịch vụ nội bộ và workloads cloud:
+Consider an enterprise scenario with an employee network, guest network, internal services, and cloud workloads:
 
 ~~~mermaid
 flowchart LR
-    I[Internet] --> E[Firewall biên]
-    E --> W[Ứng dụng public HTTPS]
+    I[Internet] --> E[Perimeter firewall]
+    E --> W[Public HTTPS application]
     E --> V[VPN Gateway]
-    V --> F[LAN nhân viên]
-    G[Guest Wi-Fi / VLAN 50] --> GF[Policy guest]
+    V --> F[Employee LAN]
+    G[Guest Wi-Fi / VLAN 50] --> GF[Guest policy]
     GF --> I
-    F --> IF[Firewall nội bộ]
-    IF --> D[Ứng dụng & dữ liệu nội bộ]
+    F --> IF[Internal firewall]
+    IF --> D[Internal apps & data]
     W --> CF[Cloud network policy]
-    CF --> DB[(CSDL riêng tư)]
-    CP[Cloud IAM / Control plane] -.cấu hình.-> CF
-    CP -.cấu hình.-> W
+    CF --> DB[(Private DB)]
+    CP[Cloud IAM / Control plane] -.configures.-> CF
+    CP -.configures.-> W
 ~~~
 
-**Giới hạn giả định:** sơ đồ chỉ mô tả các liên kết logic cần đánh giá. Mũi tên không khẳng định rằng mọi gói đều được phép qua firewall; luật cụ thể quyết định reachability. Người phân tích phải xác minh đường đi thực tế, bao gồm public endpoint, private endpoint, NAT, route, service mesh và quyền IAM.
+**Assumption limits:** the diagram only shows logical links to evaluate. Arrows do not assert that every packet is permitted through firewalls; specific rules govern reachability. Analysts must verify actual paths, including public endpoints, private endpoints, NAT, routes, service meshes, and IAM permissions.
 
-### 7.1. Kịch bản A — đối thủ từ Internet
+### 7.1. Scenario A — Adversary from the Internet
 
-**Mục tiêu:** lấy dữ liệu trong CSDL private.
+**Goal:** extract data from the private DB.
 
-**Khả năng ban đầu:** tìm thấy ứng dụng HTTPS public và gửi yêu cầu hợp lệ tới nó; chưa có tài khoản hay kết nối đến subnet DB.
+**Initial capability:** discovers the public HTTPS application and sends valid requests to it; has no account or connectivity to the DB subnet.
 
-Một đường tấn công tiềm năng cần các điều kiện liên tiếp:
+A potential attack path requires sequential conditions:
 
-1. Đầu vào ứng dụng public có điểm yếu cho phép thực hiện hành động trái phép **hoặc** thông tin xác thực bị lộ.
-2. Danh tính/workload của ứng dụng có quyền đến dữ liệu nhạy cảm.
-3. Đường mạng và policy từ ứng dụng đến CSDL cho phép hoạt động tương ứng.
-4. Cơ chế xác thực/ủy quyền của CSDL không chặn hành động lạm dụng.
+1. The public application entry point has a weakness enabling unauthorized actions **or** credentials are exposed.
+2. The application's identity/workload has access rights to sensitive data.
+3. Network paths and policies from the application to the DB allow the corresponding operation.
+4. DB authentication/authorization controls fail to block the abusive action.
 
-Nếu từng mắt xích không tồn tại, đường tấn công đó có thể bị chặn. Ví dụ **security group chỉ cho phép app → DB** vẫn là thiết kế cần thiết, nhưng chưa đủ nếu bản thân app đã bị chiếm và có quyền DB rộng. Cần kiểm soát ứng dụng, IAM/database permission, xác thực và audit song song với phân đoạn mạng.
+If any link in the chain does not exist, that attack path can be broken. For instance, a **security group allowing only app → DB** is necessary, yet insufficient if the app itself is compromised and holds broad DB privileges. Application controls, IAM/database permissions, authentication, and auditing are needed alongside network segmentation.
 
-### 7.2. Kịch bản B — thiết bị ở cùng VLAN nội bộ
+### 7.2. Scenario B — Device on the Same Internal VLAN
 
-**Mục tiêu:** làm máy trạm gửi một số traffic tới điểm trung gian do đối thủ kiểm soát.
+**Goal:** cause workstations to send certain traffic to an adversary-controlled intermediary.
 
-**Khả năng ban đầu:** một thiết bị đã kết nối VLAN 10; gửi được frame/ARP trong VLAN theo kiểm soát của switch.
+**Initial capability:** a device is connected to VLAN 10; can send frames/ARP within the VLAN subject to switch controls.
 
-**Điều kiện bổ sung phải kiểm tra:** có client isolation không, Dynamic ARP Inspection hoặc cơ chế tương đương có hiệu lực không, có ràng buộc IP/MAC/cổng không, hai endpoint có thật sự cùng miền L2 không. Nếu điều kiện phù hợp, một số hình thức lừa phân giải địa chỉ có thể làm đối thủ trở thành điểm trung gian. Tuy nhiên, **payload HTTPS có xác thực TLS đúng vẫn được bảo vệ về bí mật và toàn vẹn** trước việc chỉ chuyển tiếp gói.
+**Additional conditions to verify:** is client isolation enabled, is Dynamic ARP Inspection or an equivalent mechanism enforced, are IP/MAC/port bindings configured, and are both endpoints truly in the same L2 domain? Under suitable conditions, certain address-resolution spoofing techniques can place the adversary in an intermediary position. However, **HTTPS payloads with proper TLS validation remain protected for confidentiality and integrity** against mere packet forwarding.
 
-**Phòng vệ theo năng lực:** xác thực thiết bị qua 802.1X, phân đoạn endpoint, DHCP snooping + DAI theo khả năng thiết bị, giám sát biến động ARP/MAC, và dùng TLS/mTLS cho ứng dụng quan trọng.
+**Capability-aligned defenses:** device authentication via 802.1X, endpoint segmentation, DHCP snooping + DAI per device capabilities, monitoring ARP/MAC churn, and TLS/mTLS for critical applications.
 
-### 7.3. Kịch bản C — quyền quản trị DNS bị lộ
+### 7.3. Scenario C — Compromised DNS Administration Rights
 
-**Mục tiêu:** hướng người dùng đến đích sai.
+**Goal:** steer users to the wrong destination.
 
-**Khả năng ban đầu:** một credential có quyền sửa bản ghi của vùng DNS cụ thể.
+**Initial capability:** a credential with permission to edit records in a specific DNS zone.
 
-Khả năng này **khác** với việc quan sát gói DNS trên mạng. Adversary có thể thực hiện các thay đổi nằm trong phạm vi quyền quản trị zone, nhưng kết quả có thể bị giới hạn bởi cache, TTL, quy trình phê duyệt, chính sách DNSSEC hoặc cơ chế xác thực độc lập tại ứng dụng. Một bản ghi DNS bị đổi không tự cấp cho adversary chứng chỉ TLS hợp lệ của dịch vụ hoặc quyền truy cập dữ liệu tại backend.
+This capability **differs** from observing DNS packets on the network. The adversary can make changes within the scope of zone admin rights, yet the outcome may be constrained by caching, TTL, approval workflows, DNSSEC policies, or independent application-layer authentication. An altered DNS record does not automatically give the adversary a valid TLS certificate for the service or backend data access.
 
-**Phòng vệ:** IAM tối thiểu cho DNS zone, MFA/phê duyệt thay đổi, audit log, giám sát drift, DNSSEC trong phạm vi phù hợp, chứng chỉ TLS được kiểm tra nghiêm ngặt, quản trị vòng đời domain.
+**Defenses:** least-privilege IAM for DNS zones, MFA/change approval, audit logs, drift monitoring, DNSSEC where appropriate, strict TLS certificate validation, and domain lifecycle management.
 
-### 7.4. Kịch bản D — cloud workload hoặc control plane bị chiếm
+### 7.4. Scenario D — Compromised Cloud Workload or Control Plane
 
-Có hai hồ sơ khác nhau:
+There are two distinct profiles:
 
-- **Đã chiếm một container:** đối thủ dùng được network namespace và credential mà container có; khả năng di chuyển phụ thuộc segmentation, workload identity, network policy và secrets được cấp.
-- **Đã chiếm IAM principal có quyền sửa security group:** đối thủ có thể thay inbound/outbound rule trong đúng phạm vi cho phép; chưa thể kết luận họ có quyền thay route table, đọc DB hoặc tạo tài khoản quản trị.
+- **Compromised container:** the adversary leverages the network namespace and credentials held by the container; lateral movement depends on segmentation, workload identity, network policies, and assigned secrets.
+- **Compromised IAM principal with security group edit rights:** the adversary can alter inbound/outbound rules strictly within permitted scope; you cannot conclude they have permission to alter route tables, read the DB, or create admin accounts.
 
-Kịch bản cho thấy **data plane** (gói đang được chuyển) và **control plane** (API dùng cấu hình mạng) phải được mô hình hóa riêng. Firewall chặn traffic trực tiếp có thể bị vô hiệu nếu chính adversary có quyền sửa luật và không có guardrail độc lập.
+This scenario illustrates that the **data plane** (packets in transit) and **control plane** (APIs configuring the network) must be modeled separately. A firewall blocking direct traffic can be neutralized if the adversary themselves has permission to edit rules without independent guardrails.
 
-### 7.5. Kịch bản E — đối thủ gây nghẽn dịch vụ từ Internet
+### 7.5. Scenario E — Adversary Congesting Services from the Internet
 
-Đối thủ không cần ở trên đường truyền để gửi lượng lớn traffic tới một dịch vụ public. Nếu khả năng phát lưu lượng hoặc nguồn lực phân tán đủ lớn, **uplink, DNS, CDN, firewall, VPN concentrator hay ứng dụng** có thể bị quá tải.
+An adversary does not need to be on-path to send massive traffic toward a public service. With sufficient traffic-generation capability or distributed resources, **uplinks, DNS, CDNs, firewalls, VPN concentrators, or applications** can become overloaded.
 
-TLS không giải quyết cạn băng thông; rate limit ở web server có thể quá muộn nếu nghẽn xảy ra tại ISP. Mô hình nên xác định **điểm có nguy cơ cạn tài nguyên đầu tiên**, năng lực chống DDoS của nhà cung cấp, failover và phương án ứng phó.
+TLS does not solve bandwidth exhaustion; rate limiting on a web server may come too late if congestion occurs at the ISP. The model should identify **the first component likely to exhaust resources**, provider DDoS mitigation capacity, failover, and response procedures.
 
-### 7.6. Kịch bản F — đối thủ ở gần vùng phủ Wi-Fi
+### 7.6. Scenario F — Adversary Near Wi-Fi Coverage Area
 
-Người ở phạm vi sóng RF có thể nhìn thấy một số thông tin phát quảng bá và thử tương tác với các cơ chế kết nối không dây. Điều đó **không đồng nghĩa** họ giải mã được payload của một mạng WPA2/WPA3 cấu hình đúng. Mô hình cần xác định chế độ xác thực mạng, cách client kiểm tra danh tính máy chủ EAP, PMF, guest isolation, danh sách AP tin cậy và phạm vi quan sát thực tế.
+Someone within RF range can observe certain broadcast information and attempt to interact with wireless association mechanisms. That **does not mean** they can decrypt payloads of a properly configured WPA2/WPA3 network. The model needs to specify the network authentication mode, how clients validate the EAP server identity, PMF, guest isolation, trusted AP lists, and actual observation scope.
 
-Các kịch bản từ A đến F minh họa cùng một nguyên tắc: **lựa chọn phòng vệ dựa trên năng lực và điều kiện cụ thể**, không dựa vào một tên kiểu tấn công.
+Scenarios A through F illustrate one principle: **select defenses based on specific capabilities and conditions**, not on an attack-type label.
 
-## 8. Ma trận năng lực, giả định và biện pháp kiểm soát
+## 8. Matrix of Capabilities, Assumptions, and Controls
 
-Đối với mạng ở phần trước, có thể lập bảng **minh họa**:
+For the network in the previous section, an **illustrative** table can be built:
 
-| Hồ sơ đối thủ | Nhìn thấy | Tác động ban đầu | Tài sản rủi ro | Ranh giới và kiểm soát chính |
+| Adversary profile | Observes | Initial action | Assets at risk | Key boundaries and controls |
 |---|---|---|---|---|
-| **A1: Internet remote** | Thông tin dịch vụ public, phản hồi của yêu cầu do mình tạo | Gửi yêu cầu tới IP/cổng được public | Ứng dụng web, VPN gateway | WAF/firewall, TLS, rate limit, auth, chống DDoS |
-| **A2: Thiết bị Guest Wi-Fi** | Traffic của chính mình và dữ liệu L2 được phép quan sát | Truy cập đích được guest policy cho phép | Guest portal, dịch vụ bị mở nhầm | Guest isolation, VLAN/ACL, DNS policy, giám sát |
-| **A3: Host nhân viên bị chiếm** | Dữ liệu/tokens trong quyền host, dịch vụ nội bộ reachable | Gửi yêu cầu trong quyền host; khai thác cấu hình yếu nếu có | Workstation, ứng dụng nội bộ | EDR, 802.1X, phân đoạn, least privilege, mTLS, logging |
-| **A4: Router trung gian bị chiếm** | Lưu lượng đi qua router, metadata | Drop/delay/redirect gói trên đường đi | Tính sẵn sàng, lưu lượng không mã hóa | TLS/VPN, monitoring route, quản trị thiết bị, dự phòng |
-| **A5: IAM cloud có quyền hạn chế** | Metadata tài nguyên theo quyền IAM | Chỉnh tài nguyên mà policy cho phép | Route/security group, workload tương ứng | IAM scope, guardrail, audit trail, change control |
+| **A1: Remote Internet** | Public service info, responses to own requests | Send requests to public IPs/ports | Web apps, VPN gateway | WAF/firewall, TLS, rate limits, auth, DDoS protection |
+| **A2: Guest Wi-Fi device** | Own traffic and observable L2 data | Access targets allowed by guest policy | Guest portal, accidentally exposed services | Guest isolation, VLAN/ACLs, DNS policy, monitoring |
+| **A3: Compromised employee host** | Data/tokens within host privileges, reachable internal services | Send requests within host rights; exploit weak configs if present | Workstations, internal apps | EDR, 802.1X, segmentation, least privilege, mTLS, logging |
+| **A4: Compromised intermediary router** | Traffic traversing the router, metadata | Drop/delay/redirect packets on path | Availability, unencrypted traffic | TLS/VPN, route monitoring, device management, redundancy |
+| **A5: Limited-privilege cloud IAM** | Resource metadata per IAM permissions | Modify resources allowed by policy | Routes/security groups, corresponding workloads | IAM scope, guardrails, audit trail, change control |
 
-Để ma trận có giá trị, cần ghi **giới hạn đã được kiểm chứng**: VLAN guest có ACL ra sao, có đường IPv6 không, policy cloud có điều kiện gì, tài khoản VPN có được truy cập mạng quản trị không, route có đường thay thế không. Không chỉ kiểm tra IPv4 nếu hệ thống chạy dual-stack; một đường IPv6 bị bỏ quên có thể làm sai kết luận phân đoạn.
+For the matrix to be useful, record **verified boundaries**: what ACLs the guest VLAN has, whether IPv6 paths exist, what conditions apply to cloud policies, whether VPN accounts can reach the management network, and whether alternate routes exist. Do not inspect IPv4 alone if running dual-stack; an overlooked IPv6 path can invalidate segmentation conclusions.
 
-## 9. Quy trình xác định năng lực adversary trong thực tế
+## 9. Practical Workflow for Determining Adversary Capabilities
 
-Một quy trình có thể dùng trong threat modeling workshop hoặc khi review kiến trúc:
+A workflow suitable for threat modeling workshops or architecture reviews:
 
-### Bước 1 — Chốt tài sản, mục tiêu và tác động
+### Step 1 — Lock Down Assets, Objectives, and Impacts
 
-Liệt kê tài sản cần bảo vệ: dữ liệu, khóa, VPN gateway, DNS resolver, router, cloud control plane, hệ thống giám sát, đường uplink. Với mỗi tài sản xác định tổn thất theo ba trục:
+List assets to protect: data, keys, VPN gateways, DNS resolvers, routers, cloud control planes, monitoring systems, and uplink paths. For each asset, define losses along three axes:
 
-- **Confidentiality:** dữ liệu nào không được lộ, ai có quyền xem?
-- **Integrity:** cấu hình hay thông điệp nào không được thay đổi trái phép?
-- **Availability:** gián đoạn bao lâu hoặc mức suy giảm nào không chấp nhận được?
+- **Confidentiality:** which data must not leak, and who is permitted to view it?
+- **Integrity:** which configurations or messages must not be altered without authorization?
+- **Availability:** what outage duration or degradation level is unacceptable?
 
-Ví dụ: **tính toàn vẹn của DNS zone nội bộ** ảnh hưởng định tuyến ứng dụng theo tên; **tính sẵn sàng của VPN** ảnh hưởng hoạt động từ xa; **tính bí mật của DB** phụ thuộc cả quyền ứng dụng và đường mạng.
+For example: **integrity of the internal DNS zone** affects name-based application routing; **VPN availability** affects remote operations; **DB confidentiality** depends on both application permissions and network paths.
 
-### Bước 2 — Vẽ đường đi và ranh giới tin cậy
+### Step 2 — Map Paths and Trust Boundaries
 
-Vẽ endpoint, switch/VLAN, firewall, router, DNS, VPN, Wi-Fi, load balancer, app, DB, cloud IAM cùng các luồng dữ liệu cần thiết. Phân biệt:
+Draw endpoints, switches/VLANs, firewalls, routers, DNS, VPN, Wi-Fi, load balancers, apps, DBs, and cloud IAM along with necessary data flows. Distinguish:
 
-- **Data plane:** luồng packet thực tế.
-- **Control plane:** quyền thay route/ACL/DNS/IAM, cập nhật cấu hình.
-- **Management plane:** giao diện quản trị, SSH/API, giám sát, backup và cơ chế khôi phục.
+- **Data plane:** actual packet flows.
+- **Control plane:** authority to change routes/ACLs/DNS/IAM and update configurations.
+- **Management plane:** administrative interfaces, SSH/APIs, monitoring, backups, and recovery mechanisms.
 
-Vẽ thêm luồng quản trị và đường dự phòng. Một sơ đồ chỉ có đường nghiệp vụ thường bỏ qua những điểm có quyền thay chính sách.
+Include administrative flows and backup paths. A diagram showing only business paths often misses components empowered to change policies.
 
-### Bước 3 — Đặt điểm đứng và quyền ban đầu
+### Step 3 — Set Vantage Points and Initial Privileges
 
-Chọn từng hồ sơ adversary có thực tế trong phạm vi đánh giá: khách Internet, thiết bị Wi-Fi khách, máy nhân viên bị chiếm, nhà thầu VPN, tài khoản quản trị cloud bị lộ, bên thứ ba xử lý DNS. Với mỗi hồ sơ, nêu **điểm xuất phát, quyền hiện có và nguồn bằng chứng**.
+Select adversary profiles realistic within the assessment scope: Internet visitors, guest Wi-Fi devices, compromised employee machines, VPN contractors, leaked cloud admin accounts, third-party DNS operators. For each profile, state **starting position, existing privileges, and evidence source**.
 
-Không nên gom tất cả các đặc quyền “có thể có” của nhiều vai trò vào một người tấn công vô danh; làm vậy dễ tạo đường tấn công không thực tế và làm lệch ưu tiên bảo vệ.
+Avoid lumping all "possible" privileges from multiple roles into one nameless super-attacker; doing so creates unrealistic attack paths and skews defense priorities.
 
-### Bước 4 — Lập bảng thao tác được phép theo từng ranh giới
+### Step 4 — Tabulate Permitted Operations at Each Boundary
 
-Với mỗi cặp **đối thủ → tài sản**, lần lượt hỏi:
+For each **adversary → asset** pair, ask in order:
 
-1. **Reach:** có đường mạng đến IP/port/protocol hay API tương ứng không? IPv4 và IPv6 có cùng chính sách không?
-2. **Observe:** có quan sát được luồng liên quan không; thấy payload hay chỉ metadata; ở trước hay sau điểm giải mã?
-3. **Inject:** có gửi yêu cầu/frame/message vào kênh đó không; ai kiểm tra xác thực nguồn?
-4. **Alter:** có thể sửa, drop, redirect hoặc replay thông tin không; có ràng buộc cryptographic integrity/freshness không?
-5. **Authenticate/authorize:** sở hữu danh tính/token/certificate nào, policy chỉ cho thao tác gì?
-6. **Control:** có thể đổi cấu hình/route/firewall/DNS/IAM tại đâu? Việc đổi đó có cần phê duyệt hay vượt qua guardrail khác không?
-7. **Persist/scale:** có thể tồn tại trong bao lâu hoặc tạo tác động trên bao nhiêu host/băng thông, trong điều kiện nào?
+1. **Reach:** is there a network path to the corresponding IP/port/protocol or API? Do IPv4 and IPv6 share the same policy?
+2. **Observe:** can the relevant flow be observed; payload or only metadata; before or after decryption?
+3. **Inject:** can requests/frames/messages be sent into that channel; who validates source authenticity?
+4. **Alter:** can information be modified, dropped, redirected, or replayed; are cryptographic integrity/freshness bound?
+5. **Authenticate/authorize:** which identities/tokens/certificates are held, and what operations does policy permit?
+6. **Control:** where can configs/routes/firewalls/DNS/IAM be altered? Does the change require approval or hit another guardrail?
+7. **Persist/scale:** how long can presence persist or how many hosts/bandwidth can be impacted, and under what conditions?
 
-Nếu chưa có chứng cứ, ghi **UNKNOWN** và tạo việc xác minh cụ thể.
+If evidence is missing, mark **UNKNOWN** and create a specific verification task.
 
-### Bước 5 — Vẽ đường tấn công và điều kiện cần
+### Step 5 — Map Attack Paths and Required Conditions
 
-Một đường tấn công có thể biểu diễn bằng cây điều kiện:
+An attack path can be represented as a condition tree:
 
 ~~~mermaid
 flowchart TD
-    G[Đọc dữ liệu private DB]
-    G --> A{Có quyền truy cập dữ liệu?}
-    A -->|Có| B{Có đường truy cập DB hoặc API đọc DB?}
-    A -->|Chưa| C[Cần chiếm danh tính hoặc quyền ứng dụng]
+    G[Read private DB data]
+    G --> A{Has data access privilege?}
+    A -->|Yes| B{Has path to DB or DB-reading API?}
+    A -->|No| C[Must compromise identity or app privilege]
     C --> A
-    B -->|Có| D{DB / ứng dụng cho phép thao tác đọc?}
-    B -->|Không| E[Cần thêm điều kiện ở mạng hoặc thông qua ứng dụng]
+    B -->|Yes| D{Does DB / app allow read operation?}
+    B -->|No| E[Needs additional network or app condition]
     E --> B
-    D -->|Có| F[Rủi ro đọc trái phép nếu không có kiểm soát khác]
-    D -->|Không| H[Đường này bị chặn bởi quyền / policy hiện tại]
+    D -->|Yes| F[Unauthorized read risk if no other controls]
+    D -->|No| H[Path blocked by current privileges / policy]
 ~~~
 
-Đây là biểu diễn điều kiện, **không phải hướng dẫn thao tác tấn công**. Mỗi nhánh cần chỉ ra một biện pháp có thể ngắt đường tấn công hoặc một giả định cần kiểm tra.
+This represents conditions, **not step-by-step attack instructions**. Each branch should point to a control that breaks the path or an assumption requiring verification.
 
-### Bước 6 — Xác định kiểm soát, bằng chứng và lỗ hổng
+### Step 6 — Identify Controls, Evidence, and Gaps
 
-Một kiểm soát chỉ được tính có hiệu lực khi xác định rõ:
+A control only counts as effective when it is clearly established that:
 
-- Nó nằm **trên đường đi bắt buộc** của hành động đối thủ, hay có đường thay thế?
-- Nó thực thi đối với **đúng loại traffic, VLAN, IP version và danh tính**?
-- Có thể bị đổi bởi chính quyền adversary đang mô hình hóa không?
-- Có chứng cứ từ **cấu hình, log, thử nghiệm đã được phê duyệt hoặc audit**?
-- Khi đối thủ vượt qua hoặc làm tê liệt kiểm soát, còn lớp bảo vệ độc lập nào?
+- It sits **on the mandatory path** of the adversary's action, rather than having bypass routes.
+- It enforces on the **right traffic type, VLAN, IP version, and identity**.
+- It cannot be altered by the very adversary privilege being modeled.
+- There is evidence from **configurations, logs, approved tests, or audits**.
+- If the adversary bypasses or disables the control, an independent defense layer remains.
 
-Ví dụ: policy chặn Guest → Employee có thể hiệu quả với lưu lượng L3, nhưng cần kiểm tra máy khách có nằm trong cùng broadcast domain ở nơi khác không và còn đường quản trị qua VPN hay IPv6 ngoài policy không.
+For example: a policy blocking Guest → Employee may work for L3 traffic, yet you must check whether guest machines share a broadcast domain elsewhere and whether management paths over VPN or IPv6 exist outside the policy.
 
-### Bước 7 — Ưu tiên xử lý rồi cập nhật mô hình
+### Step 7 — Prioritize Remediation and Update the Model
 
-Đánh giá độ quan trọng của tài sản, mức tác động, bằng chứng về khả năng tiếp cận, mức độ dễ khai thác, độ tin cậy của kiểm soát và khả năng phát hiện/khôi phục. Không nên tự gán xác suất chính xác như “73%” khi không có dữ liệu phù hợp.
+Assess asset criticality, impact level, reachability evidence, ease of exploitation, control reliability, and detection/recovery capability. Avoid assigning exact probabilities like "73%" without supporting data.
 
-Threat model phải được cập nhật khi thay VLAN, firewall policy, hệ thống IAM, kiến trúc cloud, nhà cung cấp DNS, phạm vi VPN hoặc xuất hiện phương thức truy cập mới.
+The threat model must be updated when changing VLANs, firewall policies, IAM systems, cloud architectures, DNS providers, VPN scopes, or introducing new access methods.
 
-## 10. Gắn năng lực adversary với chiến lược phòng vệ
+## 10. Mapping Adversary Capabilities to Defense Strategies
 
-| Năng lực quan trọng của đối thủ | Cách thu hẹp năng lực | Cách phát hiện/điều tra |
+| Key adversary capability | How to narrow the capability | How to detect/investigate |
 |---|---|---|
-| Nhìn thấy hoặc tác động vào lưu lượng trên đường truyền | TLS/mTLS, VPN, MACsec ở phạm vi thích hợp, bảo vệ thiết bị trung gian | Chứng chỉ bất thường, thay đổi route, log proxy/VPN, sai lệch endpoint |
-| Tham gia mạng cục bộ với thiết bị lạ | 802.1X, quản lý NAC, tắt cổng không sử dụng, guest isolation | Log 802.1X/RADIUS, MAC moves, inventory thiết bị |
-| Gửi lưu lượng vượt phân đoạn | Firewall/ACL, microsegmentation, chính sách egress, phân quyền service-to-service | Flow logs, log deny/allow, IDS/IPS theo phạm vi quan sát |
-| Thao túng phân giải tên hoặc địa chỉ lân cận | Quản lý DNS và DNSSEC phù hợp, DAI/DHCP snooping, xác thực ứng dụng | DNS audit, thay đổi bản ghi, tín hiệu ARP/ND bất thường |
-| Lạm dụng quyền quản trị mạng/cloud | IAM tối thiểu, MFA, phân tách vai trò, policy guardrail, change approval | Cloud audit logs, config drift, log thay rule/route/security group |
-| Cạn tài nguyên hoặc làm mất kết nối | Chống DDoS upstream, rate limiting, load balancing, capacity planning, đường dự phòng | Telemetry băng thông, saturation, mất gói, latency, trạng thái dịch vụ |
-| Di chuyển trong nội bộ từ host bị chiếm | Endpoint hardening, phân đoạn, mTLS, quyền tối thiểu, kiểm soát secrets | EDR, DNS/flow analytics, xác thực bất thường, lateral movement indicators |
+| Observe or tamper with traffic in transit | TLS/mTLS, VPN, MACsec within appropriate scope, protect intermediary devices | Anomalous certificates, route changes, proxy/VPN logs, endpoint discrepancies |
+| Join local network with rogue device | 802.1X, NAC management, disable unused ports, guest isolation | 802.1X/RADIUS logs, MAC moves, device inventory |
+| Send traffic across segments | Firewalls/ACLs, microsegmentation, egress policies, service-to-service authorization | Flow logs, deny/allow logs, IDS/IPS within visibility scope |
+| Manipulate name or neighbor resolution | DNS governance and appropriate DNSSEC, DAI/DHCP snooping, app authentication | DNS audits, record changes, anomalous ARP/ND signals |
+| Abuse network/cloud admin privileges | Least-privilege IAM, MFA, separation of duties, policy guardrails, change approval | Cloud audit logs, config drift, rule/route/security group change logs |
+| Exhaust resources or sever connectivity | Upstream DDoS mitigation, rate limiting, load balancing, capacity planning, redundant paths | Bandwidth telemetry, saturation, packet loss, latency, service health |
+| Move laterally from compromised host | Endpoint hardening, segmentation, mTLS, least privilege, secrets control | EDR, DNS/flow analytics, anomalous authentication, lateral movement indicators |
 
-**Nguyên tắc nhiều lớp:** firewall kiểm soát tuyến đường qua nó, 802.1X kiểm soát gia nhập mạng, TLS bảo vệ phiên, IDS/IPS hỗ trợ phát hiện/ngăn chặn trong phạm vi có thể quan sát. Những lớp này bổ sung nhau vì chúng giới hạn **các khả năng khác nhau** của adversary.
+**Layered principle:** firewalls control routed paths across them, 802.1X controls network admission, TLS protects sessions, and IDS/IPS aid detection/prevention within observable scope. These layers complement one another because they constrain **different capabilities** of the adversary.
 
-Một biện pháp chỉ ghi “đã triển khai” chưa đủ. Cần diễn đạt kiểm soát dưới dạng một tuyên bố kiểm chứng được, ví dụ: “Từ VLAN Guest, chính sách egress chỉ cho phép DNS thông qua resolver được quản lý và HTTPS ra Internet; không có route trực tiếp đến subnet quản trị qua cả IPv4 và IPv6.” Sau đó kiểm tra bằng cấu hình và phép thử trong phạm vi cho phép.
+Simply noting a control as "deployed" is insufficient. State controls as verifiable assertions, e.g.: "From the Guest VLAN, egress policy only allows DNS via the managed resolver and HTTPS to the Internet; no direct route exists to the management subnet over either IPv4 or IPv6." Then verify via configuration inspection and permitted testing.
 
-## 11. Những sai lầm thường gặp khi đánh giá đối thủ
+## 11. Common Mistakes When Assessing Adversaries
 
-1. **Đồng nhất ý định với năng lực.** Muốn đánh cắp khóa không chứng minh đã đọc được kho lưu trữ khóa.
-2. **Gán quyền tuyệt đối cho đối thủ.** Có quyền truy cập LAN không có nghĩa đang on-path, đã có admin hoặc đã đọc được payload TLS.
-3. **Bỏ qua control plane.** Một IAM principal sửa được network policy có thể thay đổi giả định về reachability, dù ban đầu không chạm được subnet đích.
-4. **Xem mã hóa như bảo vệ mọi thuộc tính.** TLS bảo vệ nội dung và tính toàn vẹn phiên theo giả định; không đảm bảo đường truyền luôn sẵn sàng, không tự bảo vệ máy bị xâm nhập.
-5. **Quên đường dự phòng và IPv6.** Chính sách IPv4 trên một firewall không bảo vệ các đường khác nếu kiến trúc không ép đi qua cùng điểm kiểm soát.
-6. **Xem cùng SSID/VLAN là có thể nghe mọi traffic.** Switch, isolation, mã hóa và kiến trúc AP giới hạn quan sát khác nhau.
-7. **Không ghi tiền đề.** “ARP spoofing khả thi” cần xác nhận cùng miền L2 và các kiểm soát liên quan, thay vì khẳng định dựa trên nhãn thiết bị nội bộ.
-8. **Tin vào kiểm soát chưa xác minh.** Firewall rule, DNSSEC, 802.1X hay NAC chỉ có ý nghĩa ở trạng thái thực thi đúng trên đường cần bảo vệ.
-9. **Bỏ qua giới hạn quyền của tài khoản bị lộ.** Quyền chỉ đọc và quyền sửa cấu hình tạo hai loại hậu quả rất khác nhau.
-10. **Coi mô hình bất biến.** Sau thay đổi cloud IAM, Wi-Fi/VLAN, VPN hoặc DNS, năng lực adversary cần được đánh giá lại.
+1. **Equating intent with capability.** Wanting to steal keys does not prove the key store was read.
+2. **Granting absolute power to the adversary.** Having LAN access does not mean being on-path, having admin rights, or reading TLS payloads.
+3. **Ignoring the control plane.** An IAM principal able to edit network policies can alter reachability assumptions even without initially reaching the target subnet.
+4. **Treating encryption as protecting every property.** TLS protects content and session integrity under its assumptions; it does not guarantee availability or protect a compromised machine.
+5. **Forgetting backup paths and IPv6.** An IPv4 policy on one firewall does not protect other paths if the architecture does not force traffic through the same checkpoint.
+6. **Assuming sharing an SSID/VLAN allows sniffing all traffic.** Switches, isolation, encryption, and AP architectures limit visibility differently.
+7. **Omitting preconditions.** "ARP spoofing is feasible" requires confirming a shared L2 domain and relevant controls rather than asserting it from an internal device label.
+8. **Trusting unverified controls.** Firewall rules, DNSSEC, 802.1X, or NAC only matter when properly enforced on the path requiring protection.
+9. **Ignoring privilege limits of a leaked account.** Read-only access and configuration-edit rights produce very different consequences.
+10. **Treating the model as static.** After changes to cloud IAM, Wi-Fi/VLANs, VPNs, or DNS, adversary capabilities must be re-evaluated.
 
-## 12. Bài tập tư duy và đáp án gợi ý
+## 12. Thought Exercises and Suggested Answers
 
-### Tình huống 1 — Khách đến văn phòng
+### Scenario 1 — Office Visitor
 
-Một khách được cấp Wi-Fi riêng và không có tài khoản nhân viên. Khách nói: “Tôi cùng địa điểm với máy chủ công ty nên chắc chắn đọc được lưu lượng máy chủ.”
+A visitor is given separate guest Wi-Fi and has no employee account. The visitor claims: "I am in the same building as the company servers, so I can definitely read server traffic."
 
-**Câu hỏi:** nhận định đó đã đủ căn cứ chưa? Muốn đánh giá cần dữ kiện gì?
+**Question:** is that claim well-founded? What facts are needed to assess it?
 
-**Gợi ý đáp án:** chưa đủ. Cần xác minh guest có tách VLAN không, có client isolation không, route/ACL tới server ra sao, lưu lượng server có đi qua cùng điểm quan sát không, các phiên có mã hóa không. Vị trí địa lý hoặc dùng cùng AP không chứng minh có khả năng nhận toàn bộ traffic hoặc giải mã TLS.
+**Suggested answer:** insufficient. You must verify whether guest Wi-Fi is isolated on a separate VLAN, whether client isolation is enabled, what routes/ACLs reach servers, whether server traffic crosses the same observation point, and whether sessions are encrypted. Physical location or sharing an AP does not prove the ability to receive all traffic or decrypt TLS.
 
-### Tình huống 2 — Router giữa client và server
+### Scenario 2 — Router Between Client and Server
 
-Giả sử đối thủ điều khiển một router trên đường client ↔ server. Client kết nối HTTPS và xác minh chứng chỉ đúng; endpoint và khóa TLS chưa bị chiếm.
+Suppose an adversary controls a router on the client ↔ server path. The client connects over HTTPS with proper certificate verification; endpoints and TLS keys are uncompromised.
 
-**Câu hỏi:** nên gán những năng lực nào cho đối thủ?
+**Question:** what capabilities should be assigned to the adversary?
 
-**Gợi ý đáp án:** có thể quan sát nhiều metadata, drop/delay hoặc chuyển tiếp packet theo quyền router, làm gián đoạn tính sẵn sàng. Không nên gán khả năng đọc/sửa payload HTTPS mà client vẫn chấp nhận nếu chưa có điều kiện vượt qua TLS hoặc chiếm endpoint.
+**Suggested answer:** can observe considerable metadata, drop/delay, or forward packets per router control, and disrupt availability. Do not assign the ability to read/modify HTTPS payloads accepted by the client without conditions bypassing TLS or compromising an endpoint.
 
-### Tình huống 3 — Tài khoản cloud có quyền thay một security group
+### Scenario 3 — Cloud Account Authorized to Edit One Security Group
 
-Một credential bị lộ chỉ cho phép sửa security group của dịch vụ web; không có quyền đọc database và không có quyền IAM administrator.
+A leaked credential only permits editing a web service's security group; it has no database read rights and no IAM administrator rights.
 
-**Câu hỏi:** việc này có đồng nghĩa DB đã bị lộ hay không?
+**Question:** does this mean the DB is already exposed?
 
-**Gợi ý đáp án:** chưa. Đối thủ có thể thay đổi **một ranh giới mạng** của web, qua đó tạo cơ hội tiếp cận nếu còn route và policy cho phép; nhưng muốn đọc DB còn cần đường đi và quyền được DB/ứng dụng cấp. Đánh giá cần IAM policy thực tế, association của security group, route, network ACL, thông số dịch vụ, quyền DB và các guardrail độc lập.
+**Suggested answer:** not yet. The adversary can alter **one network boundary** of the web tier, potentially creating an access opportunity if routes and policies allow; however, reading the DB still requires a path and permissions granted by the DB/application. Assessment requires actual IAM policies, security group associations, routes, network ACLs, service parameters, DB privileges, and independent guardrails.
 
-### Tình huống 4 — DNS nội bộ trả sai địa chỉ
+### Scenario 4 — Internal DNS Returns an Unexpected Address
 
-Một nhân viên truy cập tên miền nội bộ nhưng được trả về địa chỉ IP khác thường.
+An employee accesses an internal domain name and receives an unusual IP address.
 
-**Câu hỏi:** từ hiện tượng này có thể kết luận adversary đang điều khiển DNS hay chưa?
+**Question:** from this symptom alone, can we conclude an adversary controls DNS?
 
-**Gợi ý đáp án:** chưa. Có thể do cấu hình zone, split-horizon DNS, TTL/cache, cấu hình resolver hoặc thay đổi hợp lệ. Cần đối chiếu bản ghi authoritative, nhật ký thay đổi, đường truy vấn, kết quả từ resolver tin cậy và chính sách DNSSEC nếu có. Sau khi có bằng chứng, mới gán quyền quan sát hay chỉnh sửa DNS cho một hồ sơ adversary cụ thể.
+**Suggested answer:** not yet. It could result from zone configuration, split-horizon DNS, TTL/caching, resolver configuration, or legitimate changes. Cross-check authoritative records, change logs, query paths, results from a trusted resolver, and DNSSEC policies if present. Only after gathering evidence should DNS observation or modification capabilities be assigned to a specific adversary profile.
 
-## 13. Checklist khi chốt một hồ sơ adversary
+## 13. Checklist for Finalizing an Adversary Profile
 
-- [ ] Đã xác định mục tiêu và tài sản bị đe dọa, phân biệt rõ mục tiêu với năng lực.
-- [ ] Đã ghi điểm đứng ban đầu và điều kiện được tham gia mạng.
-- [ ] Đã phân biệt năng lực quan sát **metadata** với quan sát **bản rõ**.
-- [ ] Đã ghi quyền gửi, sửa, chặn, trì hoãn, phát lại hoặc chuyển hướng **trên đúng đường đi**.
-- [ ] Đã liệt kê danh tính/quyền IAM/role hiện có và giới hạn từng quyền.
-- [ ] Đã xét lớp vật lý, LAN/Wi-Fi, định tuyến, firewall, DNS/VPN và hạ tầng cloud khi phù hợp.
-- [ ] Đã xem ranh giới tin cậy, cả IPv4/IPv6 và các đường kết nối thay thế.
-- [ ] Đã xác định tình trạng TLS/mTLS, VPN, MACsec hoặc bảo vệ tương đương ở đúng chặng.
-- [ ] Đã nêu điều kiện cần để đối thủ mở rộng khả năng và bằng chứng kiểm tra từng điều kiện.
-- [ ] Đã đánh dấu các giả định/chỗ chưa biết thay vì tự điền quyền cho đối thủ.
-- [ ] Đã gắn mỗi đường tấn công với biện pháp ngăn, phát hiện và khôi phục cụ thể.
-- [ ] Đã ghi người phụ trách xác minh và điều kiện cần cập nhật mô hình.
+- [ ] Identified target goals and threatened assets, clearly distinguishing goals from capabilities.
+- [ ] Recorded initial vantage point and network admission conditions.
+- [ ] Distinguished **metadata** observation from **plaintext** observation.
+- [ ] Recorded rights to send, modify, block, delay, replay, or redirect **on the actual path**.
+- [ ] Listed existing identities/IAM/roles and the limits of each privilege.
+- [ ] Examined physical, LAN/Wi-Fi, routing, firewall, DNS/VPN, and cloud layers as applicable.
+- [ ] Checked trust boundaries, including both IPv4/IPv6 and alternate paths.
+- [ ] Determined the status of TLS/mTLS, VPN, MACsec, or equivalent protection per hop.
+- [ ] Stated preconditions required for the adversary to expand capabilities and evidence to test each condition.
+- [ ] Flagged assumptions/unknowns rather than inventing privileges for the adversary.
+- [ ] Linked each attack path to concrete preventive, detective, and recovery controls.
+- [ ] Assigned verification owners and triggers requiring model updates.
 
-**Điểm cốt lõi:** một mô hình adversary hữu ích không được đo bằng số lượng kiểu tấn công được kể tên, mà bằng việc có thể trả lời một cách kiểm chứng được: **“Ở trạng thái và vị trí hiện tại, đối thủ có thể làm gì với tài sản nào, cần điều kiện gì để tiến xa hơn, và lớp phòng vệ nào giới hạn đúng năng lực đó?”**.
+**Core takeaway:** a useful adversary model is not measured by how many attack types it names, but by whether it can answer verifiably: **"In their current state and position, what can the adversary do to which assets, what conditions are needed to advance further, and which defense layer constrains that exact capability?"**.

@@ -1,69 +1,69 @@
-# Binding token to browser — Ràng buộc token khôi phục với trình duyệt
+# Binding token to browser — Binding recovery tokens to the browser
 
-## 1. Ràng buộc với trình duyệt bảo vệ điều gì?
+## 1. What does binding to the browser protect against?
 
-Một token khôi phục dạng bearer cho phép bên có token chứng minh quyền tiếp tục một bước khôi phục trong phạm vi đã được cấp. Nếu chỉ cần token trong email, người lấy được liên kết có thể thử dùng nó ở một trình duyệt khác.
+A bearer recovery token allows the holder to prove permission to continue a recovery step within the granted scope. If only the email token is needed, someone who obtains the link can try using it in a different browser.
 
-**Binding token to browser** bổ sung điều kiện: ngoài token hợp lệ, yêu cầu còn phải xuất phát từ ngữ cảnh trình duyệt mà máy chủ đã ràng buộc khi cấp token. Trong mô hình của bài, ngữ cảnh đó được đại diện bằng một bí mật ngẫu nhiên riêng trong cookie.
+**Binding token to browser** adds a condition: besides a valid token, the request must also originate from the browser context that the server bound when issuing the token. In this article's model, that context is represented by a separate random secret held in a cookie.
 
-Ví dụ:
+Example:
 
 ~~~text
-T = bí mật token gửi qua email
-B = bí mật ngữ cảnh trình duyệt, giữ trong cookie
+T = token secret sent via email
+B = browser context secret, held in a cookie
 
-Điều kiện tiếp tục:
-    T hợp lệ
-    và B hợp lệ
-    và T được ràng buộc với ngữ cảnh của B
-    và luồng vẫn cho phép hành động
+Condition to proceed:
+    T is valid
+    and B is valid
+    and T is bound to B's context
+    and the flow still permits the action
 ~~~
 
-T và B được tạo độc lập. Email chỉ chứa T; không chứa B hoặc dữ liệu đủ để dựng lại B.
+T and B are generated independently. The email contains only T; it does not contain B or data sufficient to reconstruct B.
 
-Cơ chế này giúp hạn chế việc dùng **một liên kết bị lộ riêng lẻ** ở nơi không có cookie tương ứng. Nó không chứng minh danh tính người ngồi trước máy, không bảo đảm máy tính sạch mã độc và không tự biến khôi phục qua email thành xác thực MFA.
+This mechanism helps restrict using **an individually leaked link** where the corresponding cookie is absent. It does not prove the identity of the person sitting at the machine, does not guarantee the machine is malware-free, and does not turn email recovery into MFA authentication.
 
-Ở đây, “browser binding” là một lựa chọn thiết kế của ứng dụng. Nó không có nghĩa ứng dụng đang triển khai một giao thức có tên Token Binding, cũng không có nghĩa trình duyệt cung cấp một ID phần cứng đáng tin để máy chủ nhận diện người dùng.
+Here, "browser binding" is an application design choice. It does not mean the application implements a protocol named Token Binding, nor that the browser provides a trusted hardware ID for the server to identify the user.
 
-## 2. Hiểu đúng mô hình đe dọa
+## 2. Understanding the threat model accurately
 
-Giả sử người dùng bắt đầu khôi phục trong trình duyệt A. Máy chủ cấp cookie B cho A và gửi token T qua kênh khôi phục đã đăng ký.
+Suppose the user starts recovery in browser A. The server issues cookie B to A and sends token T via the registered recovery channel.
 
-| Bên đang thực hiện yêu cầu | Có T? | Có B đúng? | Kết quả mong muốn |
+| Party making the request | Has T? | Has valid B? | Expected outcome |
 | --- | --- | --- | --- |
-| Người dùng tiếp tục ở A | Có | Có | Có thể tiếp tục nếu các điều kiện khác đạt |
-| Bên chỉ lấy được liên kết | Có | Không | Không được dùng T theo tuyến ràng buộc này |
-| Bên chỉ lấy được cookie ngữ cảnh | Không | Có | Không đủ để tiếp tục |
-| Bên lấy được cả token và cookie | Có | Có | Ràng buộc bằng cookie không tự phân biệt được |
-| Mã độc điều khiển A | Có thể có | Có thể sử dụng gián tiếp | Cần các lớp bảo vệ khác |
-| Người dùng mở email trong trình duyệt B | Có | Không | Cần cách tiếp tục được thiết kế rõ ràng |
+| User continuing in A | Yes | Yes | May continue if other conditions pass |
+| Party who only obtained the link | Yes | No | Must not use T through this bound path |
+| Party who only obtained the context cookie | No | Yes | Insufficient to continue |
+| Party who obtained both token and cookie | Yes | Yes | Cookie binding alone cannot distinguish them |
+| Malware controlling A | May have | Can use indirectly | Requires additional defense layers |
+| User opening email in browser B | Yes | No | Needs an explicitly designed continuation path |
 
-Một giới hạn quan trọng: kẻ tấn công có thể **tự bắt đầu** yêu cầu khôi phục cho tài khoản nạn nhân trong trình duyệt của họ. Khi đó, cookie ràng buộc thuộc về trình duyệt của kẻ tấn công. Nếu họ còn chiếm được token gửi đến nạn nhân, điều kiện ràng buộc vẫn có thể đạt.
+An important limitation: an attacker can **initiate** a recovery request for the victim's account in their own browser. In that case, the binding cookie belongs to the attacker's browser. If they also intercept the token sent to the victim, the binding condition can still pass.
 
-Vì vậy, cookie chứng minh sự liên tục với nơi khởi tạo yêu cầu; nó không chứng minh nơi khởi tạo đó được chủ tài khoản kiểm soát. Bảo vệ kênh nhận, chống lạm dụng, đánh giá rủi ro và yêu cầu xác minh phù hợp vẫn quyết định độ an toàn của toàn tuyến khôi phục.
+Therefore, the cookie proves continuity with where the request was initiated; it does not prove that the initiator is controlled by the account owner. Protecting the delivery channel, anti-abuse controls, risk evaluation, and appropriate verification requirements still determine the security of the entire recovery path.
 
-Không mô tả T và B là hai yếu tố xác thực độc lập chỉ vì chúng nằm ở hai vị trí. Cả hai có thể cùng bị sử dụng bởi một môi trường trình duyệt đã bị kiểm soát.
+Do not describe T and B as two independent authentication factors merely because they reside in two places. Both can be used together by a compromised browser environment.
 
-## 3. Ba loại bí mật và ba vai trò khác nhau
+## 3. Three types of secrets and three distinct roles
 
-Một thiết kế dễ hiểu nên tách:
+An understandable design should separate:
 
-| Dữ liệu | Vai trò | Nơi sử dụng |
+| Data | Role | Where used |
 | --- | --- | --- |
-| Token khôi phục T | Bằng chứng từ kênh khôi phục | Gửi qua email hoặc kênh đã được phép |
-| Bí mật ngữ cảnh B | Chứng minh sự liên tục với ngữ cảnh trình duyệt | Cookie được máy chủ kiểm tra |
-| Token chống CSRF C | Ràng buộc yêu cầu thay đổi trạng thái với phiên/ngữ cảnh hợp lệ | Form hoặc header theo cơ chế của ứng dụng |
+| Recovery token T | Proof from the recovery channel | Sent via email or an authorized channel |
+| Context secret B | Proves continuity with the browser context | Cookie verified by the server |
+| Anti-CSRF token C | Binds state-changing requests to a valid session/context | Form or header per the application's mechanism |
 
-T không thay thế C. Cookie B cũng không thay thế C, vì trình duyệt tự gửi cookie theo quy tắc của nó. Máy chủ phải phân biệt “cookie có mặt” với “người dùng chủ động gửi một yêu cầu được phép”.
+T does not replace C. Cookie B does not replace C either, because browsers attach cookies automatically according to their rules. The server must distinguish "cookie is present" from "the user actively submitted an authorized request."
 
-Tương tự, một giá trị `flow_id` trong URL chỉ giúp định vị luồng. Nó không được dùng thay B nếu đây là dữ liệu công khai hoặc có thể sao chép cùng liên kết.
+Similarly, a `flow_id` value in the URL only helps locate the flow. It must not be used in place of B if it is public data or can be copied along with the link.
 
-Ví dụ cấu trúc lưu trữ ở máy chủ:
+Example server-side storage structure:
 
 ~~~yaml
 browser_context:
   id: browser_ctx_17
-  binding_lookup: "<gia-tri-kiem-chung-cua-B>"
+  binding_lookup: "<verifier-value-for-B>"
   state: ACTIVE
   expires_at: "2026-11-23T04:20:00Z"
 
@@ -72,88 +72,88 @@ recovery_token:
   flow_id: recovery_flow_8
   browser_context_id: browser_ctx_17
   purpose: PASSWORD_RESET
-  verifier: "<gia-tri-kiem-chung-cua-T>"
+  verifier: "<verifier-value-for-T>"
   state: ACTIVE
   expires_at: "2026-11-23T04:10:00Z"
 ~~~
 
-Đây là schema minh họa, không phải cấu hình thời hạn bắt buộc.
+This is an illustrative schema, not a mandatory expiration configuration.
 
-Máy chủ có thể dùng giá trị kiểm chứng hoặc tra cứu có khóa cho B, thay vì lưu cookie nguyên văn. Nếu dùng HMAC, khóa phải được bảo vệ và dữ liệu đầu vào phải được mã hóa không nhập nhằng. Bản ghi token lưu liên hệ tới ngữ cảnh, không cần nhét B vào token được gửi cho người dùng.
+The server can store a verifier or keyed lookup value for B instead of storing the raw cookie verbatim. If using HMAC, the key must be protected and the input data must be encoded unambiguously. The token record stores a reference to the context; there is no need to embed B inside the token sent to the user.
 
-Bản ghi ngữ cảnh chỉ là một thực thể phục vụ khôi phục; có nó không đồng nghĩa đang có session đăng nhập của tài khoản.
+The context record is solely a recovery entity; having it does not mean a logged-in account session exists.
 
-## 4. Thiết lập ràng buộc trước khi phát hành token
+## 4. Establishing the binding before issuing the token
 
-Điểm thời gian tạo ràng buộc rất quan trọng. Một trình tự minh họa:
+The timing of creating the binding is critical. An illustrative sequence:
 
-1. Người dùng mở trang bắt đầu khôi phục.
-2. Máy chủ kiểm tra cookie ngữ cảnh hiện có. Nếu cần tạo mới, nó tự sinh B bằng nguồn ngẫu nhiên mật mã và lưu ngữ cảnh tương ứng.
-3. Trang hiển thị form cùng biện pháp chống CSRF phù hợp.
-4. Người dùng gửi yêu cầu khôi phục. Máy chủ kiểm tra ngữ cảnh, CSRF, tần suất và chính sách của tuyến.
-5. Máy chủ tạo T độc lập và lưu token với `browser_context_id` đã xác định ở phía máy chủ.
-6. Máy chủ gửi T đến kênh nhận đã được cho phép.
-7. Khi người dùng nộp T, máy chủ yêu cầu cookie B khớp với ràng buộc đã lưu.
+1. The user opens the recovery start page.
+2. The server checks for an existing context cookie. If a new one is needed, it generates B using a cryptographic random source and saves the corresponding context.
+3. The page renders the form along with appropriate CSRF protection.
+4. The user submits the recovery request. The server checks the context, CSRF, rate limits, and path policy.
+5. The server generates T independently and saves the token with the server-determined `browser_context_id`.
+6. The server sends T to the permitted delivery channel.
+7. When the user submits T, the server requires cookie B to match the stored binding.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Trình duyệt khởi tạo
-    participant S as Dịch vụ khôi phục
-    participant M as Kênh nhận đã đăng ký
-    A->>S: Mở trang khôi phục
-    S-->>A: Cookie ngữ cảnh B và form
-    A->>S: Yêu cầu khôi phục + B + bảo vệ CSRF
-    S->>S: Lưu token T gắn với ngữ cảnh B
-    S-->>M: Gửi liên kết chứa T
-    M-->>A: Người dùng mở liên kết
-    A->>S: Xác nhận sử dụng T + cookie B
-    S->>S: Kiểm tra và tiêu thụ nguyên tử
-    S-->>A: Quyền khôi phục hạn chế, nếu được phép
+    participant A as Initiating Browser
+    participant S as Recovery Service
+    participant M as Registered Channel
+    A->>S: Open recovery page
+    S-->>A: Context cookie B and form
+    A->>S: Recovery request + B + CSRF protection
+    S->>S: Save token T bound to context B
+    S-->>M: Send link containing T
+    M-->>A: User opens link
+    A->>S: Confirm use of T + cookie B
+    S->>S: Verify and consume atomically
+    S-->>A: Restricted recovery grant, if permitted
 ~~~
 
-Không chờ đến khi nhận T lần đầu mới ghi “trình duyệt hiện tại là trình duyệt được ràng buộc”. Làm như vậy cho phép người lấy được T đến trước và tự nhận ràng buộc.
+Do not wait until T is first received to record "the current browser is the bound browser." Doing so lets someone who obtains T arrive first and claim the binding.
 
-Nếu máy chủ lưu một quyết định `binding_required=true` cho token, client không được đổi thành `false`, cung cấp context khác hoặc chọn một endpoint thay thế để bỏ qua điều kiện đó.
+If the server stores a `binding_required=true` decision for a token, the client must not change it to `false`, supply another context, or choose an alternate endpoint to bypass that condition.
 
-## 5. Dùng cookie với phạm vi và thuộc tính rõ ràng
+## 5. Using cookies with clear scope and attributes
 
-Một header minh họa trên host HTTPS dành cho khôi phục:
+An illustrative header on a dedicated HTTPS recovery host:
 
 ~~~http
 Set-Cookie: __Host-RecoveryContext=<B>; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=900
 ~~~
 
-Ý nghĩa của các thuộc tính:
+Meaning of the attributes:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 | --- | --- |
-| `Secure` | Cookie được gửi qua HTTPS |
-| `HttpOnly` | JavaScript không đọc trực tiếp cookie qua API cookie thông thường |
-| `__Host-` | Với trình duyệt hỗ trợ, yêu cầu Secure, Path=/ và không có Domain |
-| `SameSite=Lax` | Cho phép một số điều hướng cấp cao nhất từ site khác bằng phương thức an toàn |
-| `Max-Age=900` | Ví dụ giới hạn lưu cookie phía trình duyệt; không thay thời hạn máy chủ |
+| `Secure` | Cookie is sent over HTTPS |
+| `HttpOnly` | JavaScript cannot read the cookie directly via standard cookie APIs |
+| `__Host-` | For supporting browsers, requires Secure, Path=/, and no Domain |
+| `SameSite=Lax` | Allows certain top-level cross-site navigations using safe methods |
+| `Max-Age=900` | Example browser-side storage limit; does not replace server expiration |
 
-Các thuộc tính cookie được mô tả trong tài liệu [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie). Giá trị 900 giây ở đây chỉ minh họa.
+Cookie attributes are documented in [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie). The 900-second value here is illustrative only.
 
-Do tiền tố `__Host-` yêu cầu `Path=/`, không dùng nó cùng `Path=/recovery`. Nếu cần cô lập ứng dụng khôi phục với các ứng dụng khác, có thể cân nhắc host chuyên dụng cùng ranh giới triển khai phù hợp; không coi Path là ranh giới chống mã độc trên cùng origin.
+Because the `__Host-` prefix requires `Path=/`, do not combine it with `Path=/recovery`. If isolating the recovery app from other apps is needed, consider a dedicated host with appropriate deployment boundaries; do not treat Path as a defense boundary against malicious code on the same origin.
 
-Cookie không cần chứa email, account ID, token khôi phục hoặc kết quả xác minh danh tính. Một bí mật ngẫu nhiên không mang nghĩa nghiệp vụ giúp giảm dữ liệu bị lộ khi cookie bị quan sát.
+The cookie does not need to contain the email, account ID, recovery token, or identity verification outcome. A random secret carrying no business meaning minimizes exposed data if the cookie is observed.
 
-Máy chủ vẫn phải kiểm tra thời hạn và trạng thái của ngữ cảnh. Việc người dùng xóa cookie không tự thu hồi bản sao đã bị lấy cắp; việc cookie còn trên trình duyệt cũng không chứng minh nó còn quyền ở máy chủ.
+The server must still check the context's expiration and state. A user deleting cookies does not automatically revoke a stolen copy; a cookie still present in the browser does not prove it still holds authority on the server.
 
-### SameSite và liên kết mở từ email
+### SameSite and links opened from email
 
-Email web thường là một site khác với ứng dụng khôi phục. Với `SameSite=Strict`, cookie có thể không đi kèm lần điều hướng đầu tiên từ email. `Lax` có thể phù hợp với liên kết điều hướng cấp cao nhất dùng GET, nhưng thiết kế phải xét tuyến điều hướng thực tế. OWASP giải thích sự khác nhau giữa Strict và Lax trong [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Webmail is often a different site from the recovery application. With `SameSite=Strict`, the cookie may not accompany the initial navigation from email. `Lax` can suit top-level GET navigations from links, though the design must evaluate the actual navigation route. OWASP explains the difference between Strict and Lax in the [Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Thiếu cookie trên yêu cầu đầu tiên chưa đủ để kết luận người dùng chắc chắn dùng một trình duyệt khác. Nó có thể liên quan đến quy tắc cookie hoặc môi trường mở liên kết.
+A missing cookie on the first request is not enough to conclude the user is definitely using a different browser. It may relate to cookie rules or the link-opening environment.
 
-Trang đích nên tách việc hiển thị hướng dẫn khỏi việc tiêu thụ token. Nếu thiết kế có bước điều hướng nội bộ hoặc xác nhận tiếp, máy chủ vẫn phải kiểm tra ràng buộc tại yêu cầu quyết định. Không được coi việc điều hướng qua một trang trung gian là lý do để tự tạo B mới và gắn lại token.
+The landing page should separate displaying instructions from consuming the token. If the design includes an internal redirect or subsequent confirmation step, the server must still verify the binding on the decision request. Navigating through an intermediate page must not serve as an excuse to mint a new B and rebind the token.
 
-## 6. Kiểm tra ở phía máy chủ tại điểm cấp quyền
+## 6. Server-side verification at the authorization point
 
-Một phép kiểm tra đúng không chỉ hỏi “request có cookie không?”. Nó phải kiểm tra quan hệ giữa cookie, token và hành động.
+A proper check does not just ask "does the request have a cookie?". It must verify the relationship among the cookie, token, and action.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 redeemBoundRecoveryToken(request):
@@ -198,189 +198,189 @@ redeemBoundRecoveryToken(request):
     deliverRestrictedGrantSecurely(grant)
 ~~~
 
-Mã giả lược bỏ chi tiết thuật toán, cấu trúc giao dịch và cách phục hồi sau lỗi mạng. Khi triển khai, mọi thao tác thu hồi hoặc đổi ngữ cảnh phải phối hợp với cùng cơ chế khóa hoặc kiểm tra phiên bản, để ngữ cảnh không bị thu hồi mà vẫn được chấp nhận từ snapshot cũ.
+The pseudocode omits algorithmic details, transaction structure, and network-error recovery. During implementation, any revocation or context-change operation must coordinate using the same locking or version-checking mechanism so a revoked context is never accepted from a stale snapshot.
 
-Không tin `browser_context_id`, `account_id` hoặc `purpose` mà client gửi để thay bản ghi chuẩn. Tài khoản và hành động đích phải được xác định từ dữ liệu đã ràng buộc ở máy chủ.
+Do not trust `browser_context_id`, `account_id`, or `purpose` sent by the client to override the canonical record. The target account and action must be determined from server-bound data.
 
-Giá trị bí mật cần được kiểm chứng bằng cơ chế phù hợp, có xử lý độ dài và định dạng rõ ràng. Không dùng so sánh tiền tố, bỏ phân biệt hoa thường hoặc coi hai giá trị thiếu là một kết quả khớp.
+Secrets must be verified using an appropriate mechanism with explicit length and format handling. Do not use prefix matching, case-insensitive comparison, or treat two missing values as a match.
 
-Nếu B không khớp, không tiêu thụ T chỉ để “ngăn thử lại”. Một người chỉ biết liên kết có thể dùng cách đó để làm hỏng cơ hội khôi phục của chủ tài khoản. Hệ thống vẫn ghi nhận thất bại và áp dụng kiểm soát lạm dụng theo phạm vi thích hợp.
+If B does not match, do not consume T solely to "prevent retries." Someone who merely knows the link could abuse that to ruin the account owner's recovery attempt. The system still logs the failure and applies abuse controls at an appropriate scope.
 
-Hai yêu cầu hợp lệ đồng thời cũng không được tạo hai quyền mới từ cùng T. Ràng buộc trình duyệt không thay thế tính dùng một lần và thao tác tiêu thụ nguyên tử.
+Two concurrent valid requests must also not create two new grants from the same T. Browser binding does not replace single-use semantics and atomic consumption.
 
-## 7. Quyền hạn chế sau khi xác minh phải có định danh mới
+## 7. Restricted grants after verification must have a new identifier
 
-Ngữ cảnh B ban đầu được tạo trước khi xác minh tài khoản. Vì vậy, không nên đơn giản đổi bản ghi đó thành một session đăng nhập đầy đủ sau khi T hợp lệ.
+Context B was originally created before account verification. Therefore, that record should not simply be promoted into a full login session once T validates.
 
-Một cách tách vai trò:
+A way to separate roles:
 
 ~~~text
-B: ngữ cảnh trình duyệt phục vụ khôi phục
-T: bằng chứng từ kênh khôi phục
-G: quyền khôi phục hạn chế mới, được cấp sau khi T và B hợp lệ
+B: browser context for recovery
+T: proof from recovery channel
+G: new restricted recovery grant, issued after T and B validate
 ~~~
 
-G có định danh mới, thời hạn riêng và chỉ cho phép hành động đã duyệt. Nếu G tiếp tục phải gắn với cùng trình duyệt, bản ghi của G cần lưu liên hệ tới ngữ cảnh B và kiểm tra điều kiện đó khi thực hiện hành động nhạy cảm.
+G has a fresh identifier, its own expiration, and permits only the approved action. If G must remain bound to the same browser, G's record must store a link to context B and check that condition when performing sensitive actions.
 
-Ví dụ, G cho phép nộp mật khẩu mới thì không tự có quyền:
+For example, a G that permits submitting a new password does not automatically grant permission to:
 
-- Đổi địa chỉ email nhận khôi phục.
-- Bỏ mọi yếu tố MFA.
-- Đăng ký passkey mới.
-- Xem dữ liệu cá nhân của tài khoản.
-- Trở thành session đăng nhập thông thường.
+- Change the recovery email address.
+- Remove all MFA factors.
+- Enroll a new passkey.
+- View personal account data.
+- Become a regular login session.
 
-Việc đổi định danh khi chuyển mức quyền và tách trạng thái trước/sau xác minh giúp giảm nguy cơ session fixation. Các nguyên tắc vòng đời và đổi session ID được trình bày trong [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Rotating identifiers on privilege elevation and separating pre-/post-verification states help reduce session fixation risk. Lifecycle principles and session ID rotation are covered in [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Nếu phản hồi bị mất sau khi máy chủ đã tiêu thụ T và tạo G, không được giải quyết bằng cách cho T dùng lại không giới hạn. Cần một cơ chế retry hoặc tiếp tục giao dịch gắn với đúng ngữ cảnh và thao tác, có giới hạn quyền rõ ràng.
+If a response is lost after the server has consumed T and created G, do not solve it by letting T be reused indefinitely. A retry or continuation mechanism tied to the exact context and operation with explicit scope limits is needed.
 
-Sau khi khôi phục hoàn tất, thu hồi G và các dữ liệu của luồng theo chính sách. Việc xử lý session đăng nhập đang tồn tại là một quyết định riêng của quy trình kết thúc khôi phục.
+Once recovery completes, revoke G and flow data according to policy. Handling existing login sessions is a separate decision of the recovery completion workflow.
 
-## 8. Cookie không phải dấu vân tay của thiết bị
+## 8. A cookie is not a device fingerprint
 
-Một lỗi thiết kế thường gặp là gắn token với User-Agent hoặc IP rồi gọi đó là ràng buộc an toàn với trình duyệt.
+A common design mistake is binding a token to User-Agent or IP and calling it secure browser binding.
 
-| Dữ liệu | Có ích cho điều gì? | Vì sao không đủ làm bằng chứng chính? |
+| Data | What is it useful for? | Why is it insufficient as primary proof? |
 | --- | --- | --- |
-| User-Agent | Quan sát thay đổi môi trường | Có thể bị giả mạo; nhiều người có cùng giá trị |
-| Địa chỉ IP | Tín hiệu nguồn truy cập và rủi ro | Có thể đổi khi chuyển mạng; nhiều người dùng chung NAT |
-| Độ phân giải, font, múi giờ | Một số phân tích môi trường | Có thể thay đổi, trùng lặp hoặc bị thao túng |
-| Tên thiết bị do client gửi | Hiển thị hoặc hỗ trợ người dùng | Là dữ liệu tự khai |
-| Cookie B ngẫu nhiên | Chứng minh biết bí mật ngữ cảnh | Vẫn có thể bị đánh cắp hoặc sử dụng trong môi trường bị kiểm soát |
+| User-Agent | Observing environment changes | Can be spoofed; many users share identical values |
+| IP address | Traffic origin and risk signal | Can change across networks; many users share NAT |
+| Resolution, fonts, timezone | Certain environment analytics | Can change, collide, or be manipulated |
+| Client-sent device name | Display or user support | Self-asserted data |
+| Random cookie B | Proves knowledge of context secret | Can still be stolen or used in a compromised environment |
 
-Nếu người dùng chuyển từ Wi-Fi sang mạng di động nhưng vẫn có T và B hợp lệ, sự thay đổi IP không tự chứng minh họ là người khác. Nếu người tấn công sao chép User-Agent và truy cập từ cùng mạng, điều đó cũng không chứng minh họ là chủ tài khoản.
+If the user switches from Wi-Fi to cellular data while keeping valid T and B, an IP change does not by itself prove they are a different person. If an attacker copies the User-Agent and connects from the same network, that likewise does not prove they are the account owner.
 
-Có thể đưa các tín hiệu này vào đánh giá rủi ro để yêu cầu bước xác minh thêm hoặc chuyển tuyến. Không tự thay thế bằng một phép quyết định “IP bằng nhau thì cho qua, IP khác nhau thì khóa mọi cách khôi phục”.
+These signals can feed into risk evaluation to request an extra verification step or switch paths. Do not replace that with a binary rule like "same IP passes, different IP blocks all recovery."
 
-Một cookie gắn với một kho cookie trong profile trình duyệt, không gắn tuyệt đối với con người hoặc phần cứng. Cùng máy nhưng khác profile, chế độ riêng tư và webview của ứng dụng email có thể không chia sẻ ngữ cảnh đó.
+A cookie is tied to a cookie jar in a browser profile, not strictly to a human or hardware. Different profiles on the same machine, private browsing mode, and email app webviews may not share that context.
 
-Nếu yêu cầu thật sự là chứng minh sở hữu khóa riêng, cần thiết kế cơ chế chứng minh bằng khóa và giao thức phù hợp. Không gọi cookie bearer hoặc một dấu vân tay là bằng chứng mật mã về thiết bị.
+If the true requirement is proving possession of a private key, design a key-proof mechanism using an appropriate protocol. Do not call a bearer cookie or a fingerprint cryptographic proof of a device.
 
-## 9. Chống CSRF, fixation và XSS là những lớp riêng
+## 9. CSRF protection, fixation, and XSS are separate layers
 
 ### CSRF
 
-Do cookie tự được gửi, một website khác có thể cố khiến trình duyệt nạn nhân gửi yêu cầu thay đổi trạng thái. Cần dùng cơ chế chống CSRF phù hợp của framework hoặc thiết kế tương đương, kiểm tra ở máy chủ và ràng buộc với đúng ngữ cảnh.
+Because cookies are sent automatically, another website could try tricking the victim's browser into sending a state-changing request. Use the framework's appropriate anti-CSRF mechanism or an equivalent design, verified on the server and bound to the right context.
 
-Không dùng `flow_id` công khai như token CSRF. Không đưa bí mật B ra JavaScript chỉ để sao chép nó vào hidden field làm “CSRF token”. Các vai trò nên được tách để không làm mất lợi ích của HttpOnly.
+Do not use a public `flow_id` as a CSRF token. Do not expose secret B to JavaScript merely to copy it into a hidden field as a "CSRF token." Roles should remain separate so the benefits of HttpOnly are not lost.
 
-OWASP mô tả synchronizer token, kiểm tra nguồn yêu cầu và các lớp hỗ trợ trong [Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+OWASP describes synchronizer tokens, origin checks, and supporting layers in the [Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
 ### Session fixation
 
-Máy chủ phải tự tạo B. Không nhận một giá trị tùy ý từ URL như `browser_binding=abc` rồi tạo ngữ cảnh có bí mật đúng bằng giá trị đó.
+The server must generate B itself. Do not accept an arbitrary value from a URL like `browser_binding=abc` and create a context whose secret equals that value.
 
-Một cookie lạ không được mặc nhiên trở thành ngữ cảnh có quyền. Tại bước bắt đầu, ứng dụng có thể cấp ngữ cảnh mới do máy chủ sinh; tại bước sử dụng T đã ràng buộc, không được dùng cách đó để thay thế ràng buộc cũ.
+An unfamiliar cookie must not implicitly become a privileged context. At initiation, the application can issue a fresh server-generated context; at the step of redeeming a bound T, it must not use that mechanism to overwrite the old binding.
 
-Không phản chiếu B vào URL, email, liên kết chia sẻ hoặc một cơ chế “đồng bộ trình duyệt” không được xác minh.
+Do not reflect B into URLs, emails, shared links, or an unverified "browser sync" mechanism.
 
-### XSS và môi trường bị kiểm soát
+### XSS and compromised environments
 
-HttpOnly hạn chế việc đọc trực tiếp cookie, nhưng mã độc đang chạy trên origin của ứng dụng vẫn có thể gửi yêu cầu trong ngữ cảnh người dùng. Vì vậy, không thể tuyên bố browser binding chống được XSS chỉ vì B không xuất hiện trong JavaScript.
+HttpOnly restricts direct cookie reading, but malicious code running on the application's origin can still issue requests within the user's context. Therefore, you cannot claim browser binding prevents XSS merely because B does not appear in JavaScript.
 
-Cần giữ trang khôi phục có bề mặt nội dung nhỏ, xử lý đầu vào đúng ngữ cảnh và hạn chế mã bên thứ ba. Các biện pháp với cookie không thay thế việc phòng ngừa mã thực thi không được tin cậy.
+Keep recovery pages with a small content surface, handle inputs in their proper context, and restrict third-party scripts. Cookie measures do not replace preventing untrusted code execution.
 
-## 10. Mở liên kết ở trình duyệt khác và mất cookie
+## 10. Opening links in another browser and losing cookies
 
-Trường hợp thường gặp:
+A common case:
 
 ~~~text
-Khởi tạo trên Chrome ở máy tính
+Initiated in Chrome on desktop
     ↓
-Email đến điện thoại
+Email arrives on phone
     ↓
-Người dùng bấm liên kết trong webview của ứng dụng email
+User clicks link inside the email app's webview
     ↓
-Có T nhưng không có B của Chrome
+Has T, but lacks Chrome's B
 ~~~
 
-Nếu chính sách yêu cầu cùng ngữ cảnh trình duyệt, đây là một trường hợp thiếu điều kiện, dù người dùng có thể hoàn toàn hợp pháp.
+If policy requires the same browser context, this is a missing precondition, even though the user may be entirely legitimate.
 
-Ứng dụng cần hướng dẫn rõ ràng, chẳng hạn:
+The application should give clear guidance, such as:
 
-- Mở liên kết bằng trình duyệt đã dùng để bắt đầu yêu cầu.
-- Quay lại màn hình khôi phục đang mở và tiếp tục theo thao tác được cung cấp.
-- Bắt đầu yêu cầu mới tại trình duyệt muốn sử dụng, theo chính sách cấp mới và chống lạm dụng.
-- Chọn một tuyến xác minh bổ sung đã được thiết kế cho việc mất ngữ cảnh.
+- Open the link using the browser used to initiate the request.
+- Return to the open recovery screen and continue via the provided action.
+- Start a new request in the desired browser, subject to re-issuance and anti-abuse policies.
+- Choose an additional verification route designed for lost context.
 
-Không chuyển B từ máy tính sang điện thoại bằng cách nhét nó vào cùng liên kết T. Khi cả hai bí mật đi chung một URL, việc lộ URL có thể làm mất lợi ích của sự tách biệt ban đầu.
+Do not transfer B from desktop to phone by stuffing it into the same link as T. When both secrets travel in one URL, leaking the URL can negate the benefit of initial separation.
 
-Không sửa bản ghi token sang cookie mới chỉ vì người mở liên kết chọn “Tôi là chủ tài khoản”. Tương tự, CAPTCHA hoặc một ô xác nhận không tự thay thế bằng chứng còn thiếu.
+Do not alter the token record to a new cookie just because the link opener clicks "I am the account owner." Likewise, a CAPTCHA or checkbox does not replace missing proof.
 
-Nếu có cơ chế chuyển ngữ cảnh, nó cần điều kiện cho phép riêng, xác minh phù hợp, giới hạn thời gian và chốt trạng thái nhất quán. Việc chuyển phải làm mất quyền của ngữ cảnh cũ theo chính sách, thay vì để cả hai âm thầm cùng dùng một quyền.
+If a context-transfer mechanism exists, it needs explicit eligibility rules, appropriate verification, time bounds, and consistent state finalization. Transferring must revoke the old context's permission per policy, rather than silently letting both share one grant.
 
-Khi B bị xóa hoặc hết hạn, cần xử lý như mất bằng chứng ngữ cảnh. Không âm thầm bỏ điều kiện ràng buộc khi người dùng bật chế độ riêng tư hoặc chặn cookie.
+When B is cleared or expires, treat it as missing context proof. Do not silently drop binding requirements when the user enables private mode or blocks cookies.
 
-## 11. Trang đích, link scanner và dữ liệu có token
+## 11. Landing pages, link scanners, and token-bearing data
 
-Một hệ thống quét email có thể mở liên kết trước người dùng. Một lần GET của liên kết không nên tự tiêu thụ T hoặc cấp G chỉ vì máy chủ nhìn thấy token.
+An email scanner may open links ahead of the user. A GET request to the link should not automatically consume T or issue G simply because the server saw the token.
 
-Có thể tách:
+You can separate:
 
-1. GET hiển thị trang xác nhận không làm thay đổi quyền.
-2. Người dùng thực hiện thao tác rõ ràng.
-3. POST kiểm tra T, B, CSRF và trạng thái hiện hành trước khi cấp quyền.
+1. GET renders a confirmation page that performs no permission changes.
+2. The user performs an explicit action.
+3. POST verifies T, B, CSRF, and current state before granting permission.
 
-Trong mô hình cần B, scanner thường không có ngữ cảnh tương ứng; nhưng không được dựa hoàn toàn vào giả định đó. Thiết kế vẫn cần phân biệt việc đọc trang với việc thực hiện chuyển trạng thái.
+In a model requiring B, scanners typically lack the corresponding context; however, never rely solely on that assumption. The design still needs to distinguish reading a page from executing a state transition.
 
-Nếu T có mặt trong query string của lần truy cập đầu, nó có thể xuất hiện ở hạ tầng ghi log hoặc lịch sử truy cập. Cần kiểm soát log ở các tầng, tránh tài nguyên bên thứ ba trên trang nhạy cảm và đặt chính sách phản hồi thích hợp.
+If T appears in the query string on initial visit, it may surface in logging infrastructure or access history. Control logging across layers, avoid third-party resources on sensitive pages, and set appropriate response policies.
 
-Ví dụ:
+Example:
 
 ~~~http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-OWASP lưu ý hạn chế rò token qua referrer trong [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP notes limiting token leakage via referrers in the [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Sau khi trao đổi token thành trạng thái hạn chế, điều hướng sang URL sạch giúp giảm việc tiếp tục truyền token. Nó không tự xóa những bản sao đã có trong log, email hoặc lịch sử trước đó.
+After exchanging the token for restricted state, redirecting to a clean URL reduces continued token transmission. It does not erase copies already present in prior logs, emails, or history.
 
-Không ghi nguyên T, B, G, header Cookie hoặc URL đầy đủ có token vào audit. Có thể ghi token ID không bí mật, flow ID, phiên bản, nhóm lý do từ chối và kết quả xử lý theo quyền truy cập phù hợp.
+Do not log raw T, B, G, Cookie headers, or full URLs containing tokens in audits. Non-secret token IDs, flow IDs, versions, rejection reason categories, and processing outcomes may be logged under proper access controls.
 
-## 12. Nhiều tab, nhiều luồng và thời hạn
+## 12. Multiple tabs, multiple flows, and expiration
 
-Cookie thường được chia sẻ giữa các tab trong cùng profile và phạm vi cookie. Điều này có hai hệ quả:
+Cookies are usually shared across tabs within the same profile and cookie scope. This has two consequences:
 
-- Browser binding không phân biệt người dùng đã mở đúng tab ban đầu hay một tab khác cùng ngữ cảnh.
-- Nếu mỗi yêu cầu khôi phục đều ghi đè B bằng một giá trị mới, một tab có thể làm hỏng ràng buộc của tab khác.
+- Browser binding does not distinguish whether the user opened the original tab or another tab in the same context.
+- If every recovery request overwrites B with a new value, one tab can break another tab's binding.
 
-Một phương án là giữ ngữ cảnh B còn hợp lệ cho profile và cho phép các luồng được quản lý riêng tham chiếu tới ngữ cảnh đó. Số luồng, thời hạn và hành vi cấp mới vẫn cần giới hạn rõ.
+One option is to keep a valid context B for the profile and allow separately managed flows to reference that context. Flow counts, lifetimes, and re-issuance behavior still need clear limits.
 
-Không chỉ dùng B để đoán “token hiện tại thuộc account nào”. Một trình duyệt dùng chung có thể có nhiều yêu cầu. Mỗi T và G phải gắn với đúng tài khoản, tenant, mục đích và luồng ở máy chủ.
+Do not use B alone to guess "which account the current token belongs to." A shared browser may have multiple requests. Every T and G must be bound to its exact account, tenant, purpose, and flow on the server.
 
-Các thời hạn cần được kiểm tra độc lập:
+Expirations must be checked independently:
 
 ~~~text
-token còn hạn
-and browser context còn hạn
-and recovery flow còn hạn
-and restricted grant còn hạn, nếu đã được cấp
+token is unexpired
+and browser context is unexpired
+and recovery flow is unexpired
+and restricted grant is unexpired, if already issued
 ~~~
 
-Cookie còn hiệu lực phía client không gia hạn token. Token được cấp lại cũng không tự gia hạn vô hạn ngữ cảnh hoặc thời hạn tổng của luồng.
+A client-side valid cookie does not extend a token. A re-issued token also does not indefinitely extend the context or overall flow deadline.
 
-Khi ngữ cảnh bị thu hồi vì rủi ro, mọi quyền yêu cầu ngữ cảnh đó cần kiểm tra lại trạng thái hoặc phiên bản theo thiết kế. Chỉ xóa cookie trên một phản hồi không đủ thu hồi một bản sao đã bị lấy đi.
+When a context is revoked due to risk, every grant requiring that context must re-check state or version per design. Merely clearing the cookie on one response is insufficient to revoke a copy already exfiltrated.
 
-Việc kết thúc một luồng cũng không nên vô tình hủy ngữ cảnh của các luồng khác nếu chúng được chính sách cho phép tồn tại riêng. Phạm vi thu hồi phải được mô tả trước.
+Ending one flow should also avoid accidentally canceling the context of other flows if policy allows them to coexist independently. Revocation scope must be defined upfront.
 
-## 13. Những tình huống cần có kết quả rõ ràng
+## 13. Scenarios requiring clear outcomes
 
-| Tình huống | Kết quả theo mô hình ràng buộc bằng cookie |
+| Scenario | Outcome under cookie-binding model |
 | --- | --- |
-| T đúng, B đúng, trạng thái còn cho phép | Có thể tiêu thụ T và cấp quyền hạn chế nguyên tử |
-| T đúng, không có B | Không tự cấp quyền hoặc tạo lại ràng buộc từ T |
-| T đúng, B thuộc ngữ cảnh khác | Từ chối tuyến hiện tại; không tiêu thụ T chỉ vì không khớp |
-| B đúng nhưng T sai | Không đủ bằng chứng |
-| T đã hết hạn nhưng B còn hạn | Từ chối T |
-| T đúng nhưng ngữ cảnh đã bị thu hồi | Không dùng bản sao cookie để vượt trạng thái máy chủ |
-| IP đổi nhưng T và B vẫn hợp lệ | Đánh giá theo chính sách rủi ro; không coi IP là bí mật |
-| User-Agent giống nhau nhưng thiếu B | Không được xem là cùng ngữ cảnh đã ràng buộc |
-| GET từ link scanner | Không tự tạo quyền hoặc tiêu thụ token |
-| Hai POST hợp lệ cùng dùng T | Chỉ một lần tiêu thụ tạo quyền theo chính sách |
-| Mở email bằng profile khác | Hướng dẫn tiếp tục hoặc tuyến xác minh được phép |
-| Kẻ khác khởi tạo yêu cầu và chiếm được T | Binding có thể vẫn đạt; cần các lớp xác minh khác |
+| Valid T, valid B, state still permits | Can consume T and issue restricted grant atomically |
+| Valid T, missing B | Do not auto-grant or recreate binding from T |
+| Valid T, B belongs to another context | Reject current path; do not consume T solely for mismatch |
+| Valid B, invalid T | Insufficient proof |
+| T expired, B still unexpired | Reject T |
+| Valid T, but context was revoked | Do not allow a cookie copy to bypass server state |
+| IP changed, T and B still valid | Evaluate per risk policy; do not treat IP as a secret |
+| Same User-Agent, missing B | Not considered the same bound context |
+| GET from link scanner | Do not auto-create grants or consume token |
+| Two valid POSTs using the same T | Only one consumption creates a grant per policy |
+| Email opened in another profile | Guide continuation or permitted verification path |
+| Someone else initiated request and stole T | Binding may still pass; additional verification layers needed |
 
-Trong luồng mất mật khẩu, cơ chế này có thể giúp kiểm soát việc dùng một liên kết bị lộ riêng lẻ. Trong luồng mất MFA, passkey hoặc thiết bị xác thực, nó vẫn chỉ là bằng chứng về sự liên tục của một ngữ cảnh web. Nó không tự tăng mức tin cậy của kênh email hoặc cho phép bỏ các yếu tố bảo vệ còn lại.
+In a lost-password flow, this mechanism helps control misuse of an individually leaked link. In lost-MFA, passkey, or authenticator flows, it remains only proof of continuity within a web context. It does not elevate the email channel's trust level or allow skipping remaining protective factors.
 
-Ràng buộc token với trình duyệt có giá trị khi máy chủ thiết lập quan hệ trước lúc phát hành, giữ bí mật ngữ cảnh tách khỏi token và kiểm tra quan hệ đó tại thời điểm cấp quyền. Cách tiếp tục khi mất ngữ cảnh cũng là một phần của thiết kế: tuyến thay thế không được âm thầm bỏ điều kiện mà tuyến chính đang dựa vào.
+Binding a token to the browser is valuable when the server establishes the relationship before issuance, keeps the context secret separate from the token, and checks that relationship at authorization time. Handling lost context is also part of the design: fallback routes must not silently drop the condition that the primary route relies on.

@@ -1,242 +1,242 @@
-# Kiểm thử session trong IAM Identity Lifecycle
+# Session Testing in the IAM Identity Lifecycle
 
-**Kiểm thử session (session testing)** là hoạt động xác minh rằng phiên đăng nhập được tạo, duy trì, giới hạn, gia hạn và chấm dứt đúng chính sách; đồng thời **không còn cho phép truy cập trái phép** khi người dùng đăng xuất, bị khóa, thay đổi quyền hoặc kết thúc quan hệ với tổ chức. Trong **Identity and Access Management (IAM)**, kiểm thử phải bao phủ cả thành phần cấp phiên, ứng dụng nhận phiên và **resource server** thực thi authorization.
+**Session testing** is the practice of verifying that login sessions are created, maintained, bounded, renewed, and terminated according to policy, while **no longer permitting unauthorized access** when a user logs out, is locked, changes permissions, or ends their relationship with the organization. In **Identity and Access Management (IAM)**, testing must cover session issuers, consuming applications, and **resource servers** enforcing authorization.
 
-Ví dụ, một nhân viên đã nghỉ việc bị vô hiệu hóa tại **Identity Provider (IdP)** nhưng browser vẫn có cookie phiên của ứng dụng ERP. Nếu ERP vẫn cho phê duyệt hóa đơn, quy trình **Leaver** chưa loại bỏ đường truy cập thực tế, dù thao tác disable account tại IdP đã thành công. Bài kiểm thử đúng phải xác minh **request tới ERP bị từ chối**, không dừng ở việc kiểm tra account hiển thị Disabled.
+For example, a departed employee is disabled at the **Identity Provider (IdP)** yet the browser still holds an ERP application session cookie. If the ERP still allows invoice approval, the **Leaver** process has failed to eliminate the effective access path even though IdP account disablement succeeded. Proper testing must prove **requests to the ERP are denied**, rather than stopping at checking whether the account displays Disabled.
 
-Trong module quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, session testing liên kết **IdP, SSO, OAuth/OIDC, SCIM, RBAC/ABAC, tài khoản dịch vụ, account deprovisioning, audit và reconciliation** để giảm quyền truy cập tồn dư.
+In the **Joiner–Mover–Leaver (JML)** identity lifecycle module, session testing connects **IdP, SSO, OAuth/OIDC, SCIM, RBAC/ABAC, service accounts, account deprovisioning, auditing, and reconciliation** to reduce residual access.
 
-## 1. Session là gì và kiểm thử điều gì?
+## 1. What Is a Session and What Is Tested?
 
-**Session** biểu diễn trạng thái tương tác đã được xác thực giữa một client và một hệ thống trong khoảng thời gian nhất định. Triển khai có thể dùng **server-side session ID lưu trong cookie**, cookie chứa trạng thái được ký/mã hóa, hoặc **access token**. SSO còn có thể tạo các phiên khác nhau tại IdP và tại từng ứng dụng.
+A **session** represents authenticated interaction state between a client and a system over a bounded period. Implementations may use a **server-side session ID stored in a cookie**, a signed/encrypted state-carrying cookie, or **access tokens**. SSO can further establish distinct sessions at the IdP and within each application.
 
-| Thành phần | Ví dụ | Câu hỏi khi kiểm thử |
+| Component | Example | Questions During Testing |
 | --- | --- | --- |
-| **IdP session** | Phiên đăng nhập trung tâm | Đăng xuất/disable tại IdP ảnh hưởng thế nào đến ứng dụng? |
-| **Application/RP session** | Cookie phiên ERP | Session bị chấm dứt đúng lúc không? |
-| **Session identifier** | Giá trị cookie ngẫu nhiên | Có bảo vệ chống đoán, cố định và đánh cắp không? |
-| **Access token** | OAuth bearer token | Có đúng issuer, audience, scope, thời hạn không? |
-| **Refresh token** | Credential dùng lấy access token mới | Có rotation, phát hiện reuse và revoke thích hợp không? |
-| **CSRF token** | Giá trị bảo vệ request thay đổi trạng thái | Có chống giả mạo request từ site khác không? |
-| **Authorization state** | Role, group, ABAC attributes | Quyền mới bị gỡ có còn được chấp nhận qua session cũ không? |
-| **Device/session record** | Danh sách phiên đang hoạt động | Có phát hiện và revoke đúng phiên không? |
+| **IdP session** | Central login session | How does logging out/disabling at the IdP affect applications? |
+| **Application/RP session** | ERP session cookie | Is the session terminated on time? |
+| **Session identifier** | Random cookie value | Is it protected against guessing, fixation, and theft? |
+| **Access token** | OAuth bearer token | Are issuer, audience, scope, and expiry enforced? |
+| **Refresh token** | Credential used to obtain new access tokens | Are rotation, reuse detection, and revocation working properly? |
+| **CSRF token** | Value protecting state-changing requests | Does it block cross-site forged requests? |
+| **Authorization state** | Roles, groups, ABAC attributes | Are newly removed permissions still accepted via old sessions? |
+| **Device/session record** | List of active sessions | Are target sessions accurately identified and revoked? |
 
-**ID token OIDC không phải access token cho API**. ID token thường giúp client xác nhận sự kiện đăng nhập; API phải kiểm tra access token hoặc phiên được hỗ trợ cùng authorization tại tài nguyên.
+**An OIDC ID token is not an API access token.** ID tokens generally let clients confirm a login event; APIs must validate supported access tokens or sessions alongside resource-level authorization.
 
-## 2. Mục tiêu an ninh của session testing
+## 2. Security Objectives of Session Testing
 
-Một kế hoạch kiểm thử cần chứng minh:
+A test plan must prove:
 
-1. **Tạo phiên đúng:** chỉ identity đã được xác thực và đủ điều kiện mới nhận phiên.
-2. **Bảo vệ bí mật phiên:** session ID/token không bị lộ qua URL, log hoặc giao thức không an toàn.
-3. **Không bị session fixation:** định danh phiên thay đổi khi chuyển từ chưa xác thực sang đã xác thực hoặc tăng đặc quyền, theo thiết kế.
-4. **Quản lý cookie đúng:** thuộc tính bảo vệ và phạm vi cookie phù hợp.
-5. **Timeout chính xác:** idle timeout và absolute lifetime được thực thi phía server/issuer.
-6. **Refresh có kiểm soát:** token rotation, revoke và reuse detection theo khả năng nền tảng.
-7. **Logout có hiệu lực:** phiên mục tiêu không còn truy cập được sau khi kết thúc.
-8. **Privilege change có hiệu lực:** quyền đã bị gỡ không còn được sử dụng trái chính sách.
-9. **JML có hiệu lực:** Joiner, Mover, Leaver thay đổi khả năng dùng phiên đúng thời điểm.
-10. **Bằng chứng kiểm chứng được:** test có request, trạng thái, trace và kết quả authorization.
+1. **Proper session creation:** only authenticated and eligible identities receive sessions.
+2. **Protection of session secrets:** session IDs/tokens never leak via URLs, logs, or insecure protocols.
+3. **No session fixation:** session identifiers change when transitioning from unauthenticated to authenticated or elevating privileges, per design.
+4. **Proper cookie management:** protective flags and cookie scopes are configured appropriately.
+5. **Accurate timeouts:** idle timeouts and absolute lifetimes are enforced by the server/issuer.
+6. **Controlled refresh:** token rotation, revocation, and reuse detection align with platform capabilities.
+7. **Effective logout:** target sessions can no longer access resources once ended.
+8. **Effective privilege changes:** revoked permissions can no longer be exercised out of policy.
+9. **Effective JML:** Joiner, Mover, and Leaver alter session usability at the right moments.
+10. **Verifiable evidence:** tests capture requests, states, traces, and authorization results.
 
-**Chỉ đóng tab hoặc xóa cookie trên một trình duyệt không chứng minh server đã vô hiệu hóa session.** Cần thử lại bằng bản sao token/cookie được giữ có kiểm soát trong môi trường test.
+**Merely closing a tab or deleting a cookie in one browser does not prove the server invalidated the session.** Re-test with a retained copy of the token/cookie under controlled test conditions.
 
-## 3. Lập ma trận kiểm thử theo vòng đời phiên
+## 3. Building a Session Lifecycle Test Matrix
 
-| Giai đoạn | Kết quả mong muốn | Negative test |
+| Phase | Expected Result | Negative Test |
 | --- | --- | --- |
-| **Trước đăng nhập** | Protected endpoint từ chối anonymous | Gọi trực tiếp API không cookie/token |
-| **Sau xác thực** | Session được tạo cho đúng subject | Tái dùng session ID cố định trước login |
-| **Đang hoạt động** | Chỉ cho hành động được cấp phép | Truy cập resource tenant khác |
-| **Idle timeout** | Phiên hết hiệu lực sau thời gian không hoạt động | Gọi API bằng cookie cũ |
-| **Absolute timeout** | Phiên không sống vô hạn dù có hoạt động | Gửi keepalive liên tục rồi thử sau hạn |
-| **Privilege elevation** | Step-up/rotation phù hợp | Dùng phiên cũ làm hành động admin |
-| **Logout** | Phiên mục tiêu bị invalidated | Replay cookie/token cũ |
-| **Logout all** | Các phiên thuộc phạm vi yêu cầu đều kết thúc | Dùng phiên trên thiết bị thứ hai |
-| **Disable/Leaver** | Không còn truy cập ngoài chính sách | Dùng RP session đã tồn tại |
-| **Revoked entitlement** | Hành động thuộc quyền cũ bị deny | Dùng token claim role cũ |
-| **Compromised session** | Có thể thu hồi và điều tra | Reuse token sau revoke |
+| **Pre-login** | Protected endpoints reject anonymous calls | Call API directly without cookie/token |
+| **Post-authentication** | Session created for the exact subject | Reuse a pre-login fixated session ID |
+| **Active use** | Permits only authorized actions | Access another tenant's resource |
+| **Idle timeout** | Session expires after inactivity | Call API with the old cookie |
+| **Absolute timeout** | Session does not live indefinitely despite activity | Send continuous keep-alives then test post-deadline |
+| **Privilege elevation** | Appropriate step-up/rotation | Use old session for admin actions |
+| **Logout** | Target session invalidated | Replay old cookie/token |
+| **Logout all** | All in-scope sessions terminate | Use session on a second device |
+| **Disable/Leaver** | No out-of-policy access remains | Use pre-existing RP session |
+| **Revoked entitlement** | Actions under old privilege denied | Send token claiming stale role |
+| **Compromised session** | Revocable and investigable | Reuse token post-revocation |
 
-Timeout thực tế phụ thuộc ứng dụng và chính sách. **Không áp dụng một con số timeout tùy ý cho mọi tài khoản**; phiên privileged cần kiểm soát nghiêm hơn phiên nghiệp vụ thông thường.
+Real timeouts depend on the application and policy. **Never apply one arbitrary timeout figure to every account**; privileged sessions need stricter controls than routine business sessions.
 
-## 4. Các lớp phải kiểm thử end-to-end
+## 4. Layers to Test End-to-End
 
 ```mermaid
 flowchart TD
-    U[Browser / client] --> IDP[IdP: authentication và SSO session]
-    IDP --> RP[Ứng dụng / Relying Party: local session]
+    U[Browser / client] --> IDP[IdP: authentication and SSO session]
+    IDP --> RP[Application / Relying Party: local session]
     RP --> API[Resource Server / API]
     API --> PDP[RBAC / ABAC / policy checks]
-    HR[HRIS / JML events] --> IAM[IAM/IGA: desired identity và entitlement]
+    HR[HRIS / JML events] --> IAM[IAM/IGA: desired identity and entitlement]
     IAM --> IDP
     IAM --> CON[SCIM / connector]
     CON --> RP
-    RP --> AUD[Session logs và audit]
+    RP --> AUD[Session logs and audit]
     API --> AUD
     IAM --> AUD
 ```
 
-IdP có thể tuyên bố account disabled nhưng **ứng dụng vẫn giữ phiên độc lập**, token vẫn chưa hết hạn hoặc API cache entitlement. Do đó phải thử ở ít nhất ba nơi: **đăng nhập mới**, **refresh/tái xác thực** và **hành động API qua phiên đã cấp trước đó**.
+The IdP may report an account disabled while the **application retains an independent session**, tokens stay unexpired, or APIs cache entitlements. Always test at least three points: **new login**, **refresh/reauthentication**, and **API calls using previously issued sessions**.
 
-Một kết quả trả về HTTP 200 khi mở trang cache không tự chứng minh còn truy cập. Negative test phải gọi **API protected** hoặc thực hiện hành động chỉ có quyền mới cho phép, trên dữ liệu thử nghiệm an toàn.
+An HTTP 200 serving a cached page does not prove access remains active. Negative tests must hit **protected APIs** or privileged actions against safe test data.
 
-## 5. Kiểm thử đăng nhập và tạo phiên
+## 5. Testing Login and Session Creation
 
-Các test cơ bản:
+Baseline tests:
 
-- Truy cập endpoint cần bảo vệ khi chưa đăng nhập phải bị từ chối/điều hướng đúng.
-- Chỉ cấp session sau khi authentication hoàn tất, kể cả MFA nếu policy yêu cầu.
-- Session mới phải gắn đúng subject/tenant, không dùng identity từ request body do client tự khai.
-- Không truyền session ID qua URL, query string hoặc referrer.
-- Không gửi secret hoặc token vào response cache công khai và log.
-- Nếu dùng server-side session ID, giá trị phải khó dự đoán và không lộ trạng thái quyền.
-- Login failure hoặc logout không để một session “nửa xác thực” có quyền đầy đủ.
-- Nếu hỗ trợ `remember me`, phải kiểm thử thời hạn và cách thu hồi riêng.
+- Accessing protected endpoints unauthenticated must be denied or redirected properly.
+- Issue sessions only after authentication completes, including MFA if required by policy.
+- New sessions must bind to the exact subject/tenant, never trusting client-supplied identity in request bodies.
+- Never pass session IDs in URLs, query strings, or referrers.
+- Never write secrets or tokens to public response caches or logs.
+- For server-side session IDs, values must be unpredictable and reveal no privilege state.
+- Login failure or logout must never leave a "half-authenticated" session holding full rights.
+- If `remember me` is supported, test its separate lifetime and revocation.
 
-**Session ID khác user ID.** User ID có thể xuất hiện trong dữ liệu nghiệp vụ; session ID/token là credential cần được bảo vệ như bí mật.
+**Session IDs differ from user IDs.** User IDs may appear in business payloads; session IDs/tokens are credentials requiring secret-grade protection.
 
-## 6. Session fixation và rotation
+## 6. Session Fixation and Rotation
 
-**Session fixation** xảy ra khi attacker có thể làm nạn nhân sử dụng một định danh phiên mà attacker biết rồi session đó được nâng thành phiên đã xác thực. Kiểm thử mẫu:
+**Session fixation** occurs when an attacker forces a victim to use a known session identifier that later gets promoted into an authenticated session. Sample test:
 
-1. Khởi tạo một phiên anonymous và ghi lại **session ID A** trong môi trường test.
-2. Đăng nhập thành công trong đúng browser/test client.
-3. Xác nhận session ID/credential **được thay mới** khi chuyển trạng thái xác thực nếu thiết kế dùng session ID.
-4. Thử dùng lại A để gọi protected API: **phải bị từ chối**.
-5. Nếu có step-up MFA hoặc nâng quyền admin, kiểm tra rotation/re-authentication tương ứng.
-6. Đảm bảo logout chấm dứt session mới.
+1. Start an anonymous session and record **session ID A** inside the test harness.
+2. Log in successfully within the same browser/test client.
+3. Verify the session ID/credential **changes** across the authentication transition when using session IDs.
+4. Re-send A to a protected API: **must be rejected**.
+5. For MFA step-up or admin elevation, verify corresponding rotation/reauthentication.
+6. Confirm logout terminates the new session.
 
-Với kiến trúc token stateless, cách bảo vệ có thể khác session ID server-side. Mục tiêu vẫn là **không để credential mà người khác có thể cố định trước authentication trở thành bằng chứng truy cập sau authentication**.
+With stateless token architectures, protections differ from server-side session IDs. The goal remains the same: **never let a pre-auth attacker-fixable credential become post-auth access proof**.
 
-Không ghi giá trị session A trong log sản xuất; test chỉ giữ mã định danh băm hoặc tham chiếu an toàn.
+Never log session A in production logs; tests retain only hashes or safe references.
 
-## 7. Kiểm thử cookie bảo mật
+## 7. Testing Cookie Security
 
-| Thuộc tính | Ý nghĩa | Bài test |
+| Attribute | Meaning | Test |
 | --- | --- | --- |
-| **Secure** | Cookie chỉ truyền qua kênh HTTPS theo browser | Kiểm tra `Set-Cookie`, thử HTTP không làm lộ credential |
-| **HttpOnly** | JavaScript client không đọc được cookie | Kiểm tra thuộc tính; script không đọc được qua `document.cookie` |
-| **SameSite** | Hạn chế gửi cookie trong các ngữ cảnh cross-site | Thử hành vi cross-site theo chức năng |
-| **Path/Domain** | Giới hạn nơi browser gửi cookie | Xác minh không mở rộng domain/path ngoài nhu cầu |
-| **Expires/Max-Age** | Thời hạn lưu phía browser | Xác minh server vẫn thực thi expiration độc lập |
-| **Host-only/__Host-** | Giảm phạm vi/khả năng cookie bị ghi bởi subdomain | Kiểm tra prefix và yêu cầu hỗ trợ |
+| **Secure** | Browser sends cookie only over HTTPS | Inspect `Set-Cookie`; verify plain HTTP never leaks credentials |
+| **HttpOnly** | Client JavaScript cannot read cookie | Verify flag; confirm script cannot read `document.cookie` |
+| **SameSite** | Limits cross-site cookie transmission | Test cross-site behavior matching functionality |
+| **Path/Domain** | Restricts where browser sends cookie | Verify domain/path are not wider than needed |
+| **Expires/Max-Age** | Browser-side retention lifetime | Verify server still enforces expiration independently |
+| **Host-only/`__Host-`** | Curbs scope/subdomain cookie overwriting | Check prefix and compliance requirements |
 
-Với cookie có tiền tố `__Host-`, yêu cầu thông thường là **Secure, Path=/ và không có Domain**. Không nên đặt mặc định `Domain=.example.com` cho session nhạy cảm khi chỉ một host cần sử dụng.
+For `__Host-`-prefixed cookies, standard rules require **`Secure`, `Path=/`, and no `Domain`**. Never default sensitive sessions to `Domain=.example.com` when only one host needs them.
 
-**SameSite không thay thế toàn bộ CSRF protection.** Nếu ứng dụng dùng cookie authentication để thay đổi dữ liệu, vẫn cần kiểm tra CSRF token hoặc các biện pháp phòng vệ phù hợp và xác minh `Origin`/`Referer` khi áp dụng.
+**`SameSite` does not replace full CSRF protection.** When cookie-authenticated endpoints mutate state, test CSRF tokens or suitable defenses and verify `Origin`/`Referer` checks where used.
 
-## 8. Kiểm thử idle timeout và absolute timeout
+## 8. Testing Idle Timeout and Absolute Timeout
 
-**Idle timeout** đo khoảng thời gian không có hoạt động hợp lệ; **absolute timeout** giới hạn tổng thời gian sống từ khi cấp hoặc tái xác thực.
+**Idle timeout** tracks periods without valid activity; **absolute timeout** caps total lifetime from issuance or reauthentication.
 
 ```text
 T0: login          -> session active
-T1: last activity  -> idle timer reset nếu activity hợp lệ
-T2: idle limit     -> request mới bị từ chối
-T3: absolute limit -> phiên hết hiệu lực bất kể có activity
+T1: last activity  -> idle timer resets if activity is valid
+T2: idle limit     -> new requests rejected
+T3: absolute limit -> session expires regardless of activity
 ```
 
-Các bước cần kiểm chứng:
+Verification steps:
 
-1. Tạo session và ghi thời điểm cấp/last activity từ nguồn quan sát tin cậy.
-2. Thử trước thời hạn: request hợp lệ được chấp nhận theo policy.
-3. Sau idle timeout: API phải từ chối cookie/session đã quá hạn.
-4. Tạo phiên khác, gửi hoạt động trong các khoảng ngắn và thử sau absolute timeout.
-5. Kiểm tra các request nền, long polling, websocket heartbeat có làm reset idle timer không; phải theo quy định rõ.
-6. Thử đồng hồ lệch, retry, request đồng thời ở ranh giới hết hạn.
-7. Kiểm tra backend không chỉ dựa vào expiration của browser cookie.
+1. Create a session and record creation / last-activity times from a trusted source.
+2. Test before deadline: valid requests succeed per policy.
+3. After idle timeout: API rejects the expired cookie/session.
+4. Create another session, send activity at short intervals, and test past absolute timeout.
+5. Verify whether background requests, long polling, or WebSocket heartbeats reset the idle timer; behavior must match explicit policy.
+6. Test clock skew, retries, and concurrent requests right at expiration boundaries.
+7. Confirm the backend does not rely solely on browser cookie expiration.
 
-**Thời gian hiển thị “đăng nhập hết hạn” trên UI không thay cho kiểm tra server-side.** Browser có thể giữ cookie cũ hoặc request khác có thể replay credential.
+**A "session expired" UI banner does not substitute for server-side checks.** Browsers can keep old cookies or attackers can replay credentials directly.
 
-## 9. Refresh token, access token và rotation
+## 9. Refresh Tokens, Access Tokens, and Rotation
 
-Trong ứng dụng OAuth/OIDC, **access token** và **refresh token** có chức năng khác nhau. Bài test phải phân biệt:
+In OAuth/OIDC apps, **access tokens** and **refresh tokens** serve separate functions. Tests must distinguish:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Access token đúng issuer/audience/scope và còn hạn | API kiểm tra authorization và có thể cho phép |
-| Token hết hạn | API từ chối dù browser vẫn có session tại IdP |
-| Token sai audience | Resource server từ chối |
-| Token sai issuer/signature | Bị từ chối |
-| Token thiếu scope/role | Endpoint đặc quyền bị từ chối |
-| Refresh token đã revoke | Không thể đổi lấy access token mới |
-| Refresh rotation được bật | Token cũ không thể được dùng lại ngoài chính sách |
-| Reuse token đã rotate | Có detection/response theo thiết kế, ví dụ thu hồi token family |
-| Client hoặc account bị disable | Không tiếp tục cấp token mới ngoài chính sách |
-| Token bị sao chép | Cơ chế sender-constrained token hoặc phát hiện lạm dụng nếu có |
+| Valid access token matching issuer/audience/scope and unexpired | API checks authorization and may permit |
+| Expired token | API rejects even if browser holds an IdP session |
+| Wrong audience token | Resource server rejects |
+| Invalid issuer/signature token | Rejected |
+| Token lacking scope/role | Privileged endpoint rejects |
+| Revoked refresh token | Cannot exchange for a new access token |
+| Refresh rotation enabled | Old token cannot be reused out of policy |
+| Reuse of already-rotated token | Triggers designed detection/response, e.g., revoking token family |
+| Client or account disabled | Cannot keep minting new tokens out of policy |
+| Copied token | Sender-constrained checks or abuse detection where supported |
 
-**Rotation không tự động vô hiệu mọi access token còn hạn**. JWT tự chứa có thể được resource server xác minh offline cho tới `exp`, trừ khi có cơ chế kiểm tra trạng thái hoặc từ chối bổ sung. Test phải ghi rõ **cửa sổ rủi ro và SLA thu hồi**.
+**Rotation does not automatically invalidate unexpired access tokens.** Self-contained JWTs remain offline-verifiable until `exp` unless extra status checks or denylists exist. Tests must state **risk windows and revocation SLAs** clearly.
 
-Không lưu bearer token thật trong CI log, ảnh chụp màn hình, ticket hoặc báo cáo; dùng token test và che giá trị nhạy cảm.
+Never save real bearer tokens in CI logs, screenshots, tickets, or reports; use test tokens and redact sensitive values.
 
-## 10. Logout và logout-all
+## 10. Logout and Logout-All
 
-### Logout một phiên
+### Single-Session Logout
 
-Kịch bản kiểm thử:
+Test scenario:
 
-1. Login và lưu một session/token test hợp lệ.
-2. Gọi protected API để xác nhận quyền trước logout.
-3. Thực hiện logout qua phương thức ứng dụng hỗ trợ.
-4. Dùng browser thường truy cập: phải yêu cầu đăng nhập lại nếu không có SSO session cho phép đăng nhập mới.
-5. Dùng **bản sao session credential cũ** gọi protected API: phải bị từ chối nếu mục tiêu là invalidation server-side.
-6. Nếu token cũ không thể revoke ngay, ghi rõ giới hạn và cơ chế TTL/resource-side denial.
+1. Log in and save a valid test session/token.
+2. Call a protected API to verify pre-logout access.
+3. Execute logout via the app's supported mechanism.
+4. Access via a normal browser: must prompt for login unless a live SSO session permits re-login.
+5. Replay the **saved old session credential** against the protected API: must fail if server-side invalidation is required.
+6. If old tokens cannot be revoked immediately, record the limitation alongside TTL/resource-side denial controls.
 
-**SSO tự động đăng nhập lại sau local logout** có thể là hành vi dự kiến. Điều phải kiểm tra là **phiên cũ đã bị vô hiệu**, còn phiên mới có thể được tạo hợp lệ từ IdP nếu IdP session vẫn sống.
+**Automatic SSO re-login after local logout** may be intended behavior. What tests must confirm is that **the old session is dead**, while any new session is cleanly created via a valid IdP flow.
 
-### Logout tất cả thiết bị
+### Log Out of All Devices
 
-Nếu sản phẩm cung cấp **“Đăng xuất khỏi tất cả thiết bị”**, tạo ít nhất hai phiên độc lập và kiểm tra phạm vi thu hồi của cả hai. Một số nền tảng có độ trễ đồng bộ hoặc không revoke token tự chứa tức thì; cần ghi giới hạn công bố cho người dùng.
+If the product offers **"Log out of all devices,"** create at least two independent sessions and test revocation across both. Some platforms have sync lag or cannot kill self-contained tokens instantly; document user-facing scope limits accurately.
 
-## 11. SSO logout: IdP, RP và ứng dụng
+## 11. SSO Logout: IdP, RP, and Applications
 
-SSO giúp người dùng đăng nhập nhiều ứng dụng nhưng tạo ra nhiều ranh giới phiên:
+SSO simplifies logging into many apps yet introduces multiple session boundaries:
 
-- **IdP session:** phiên với nhà cung cấp danh tính.
-- **RP/application session:** phiên cục bộ do ứng dụng quản lý.
-- **OAuth access/refresh tokens:** có vòng đời riêng và audience cụ thể.
-- **Backend/API sessions:** có thể không phụ thuộc trực tiếp vào browser.
+- **IdP session:** session with the identity provider.
+- **RP/application session:** local session managed by the app.
+- **OAuth access/refresh tokens:** separate lifecycles and specific audiences.
+- **Backend/API sessions:** may not rely directly on browsers.
 
-Với OIDC, **RP-Initiated Logout**, **Front-Channel Logout** hoặc **Back-Channel Logout** có thể được triển khai tùy hệ thống hỗ trợ; không mặc định một chuẩn logout được mọi RP thực thi. Với SAML, Single Logout cũng có các giới hạn theo cấu hình và nền tảng.
+For OIDC, **RP-Initiated Logout**, **Front-Channel Logout**, or **Back-Channel Logout** may be implemented depending on platform support; never assume one logout standard is supported by every RP. For SAML, Single Logout carries configuration and platform limitations too.
 
-Một bộ test nên xác nhận **ứng dụng A và B thực sự xử lý logout theo hợp đồng tích hợp**, không giả định “logout IdP” đồng nghĩa mọi RP session đã mất ngay. Nếu back-channel event đến trễ hoặc bị bỏ qua, có thể còn phiên tồn dư; cần alert/reconciliation.
+Tests must confirm **apps A and B actually process logout per integration contracts**, never assuming "IdP logout" immediately kills every RP session. Late or dropped back-channel events leave residual sessions requiring alerts and reconciliation.
 
-## 12. Kiểm thử Joiner: ngày hiệu lực và xác thực
+## 12. Testing Joiner: Effective Dates and Authentication
 
-Trong **Joiner**, account có thể được chuẩn bị trước ngày bắt đầu. Kiểm thử session phải bao gồm:
+In **Joiner**, accounts may be prepared before the start date. Session tests must cover:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Account đã provision nhưng ngày bắt đầu chưa đến | Không được login/nhận quyền trước thời điểm policy cho phép |
-| Identity proofing chưa hoàn tất | Không được cấp session có quyền đặc biệt |
-| HR status active và đủ điều kiện | Có thể xác thực theo policy |
-| MFA bắt buộc chưa đăng ký | Không được bỏ qua để tạo phiên đặc quyền |
-| Birthright role đã gán | Đúng quyền tài nguyên, không vượt tenant |
-| Role bổ sung chưa approval | Không thể dùng session để truy cập role đó |
-| Account correlation sai người | Không gắn session vào identity khác |
+| Account provisioned before start date | Cannot log in or gain privileges before policy allows |
+| Identity proofing incomplete | Cannot receive sessions with elevated privileges |
+| HR status active and eligible | Can authenticate per policy |
+| Mandatory MFA not yet enrolled | Cannot bypass to open privileged sessions |
+| Birthright role assigned | Exact resource permissions without crossing tenants |
+| Additional unapproved role | Session cannot access that role |
+| Wrong account correlation | Never binds session to another person's identity |
 
-**Provisioning account và tạo session là hai việc khác nhau.** Account đã hiện trong IdP/SCIM chưa có nghĩa phiên phải được phép truy cập ứng dụng ngay.
+**Account provisioning and session creation are distinct steps.** Seeing an account in IdP/SCIM does not mean sessions should immediately open application access.
 
-## 13. Kiểm thử Mover: quyền thay đổi trong phiên cũ
+## 13. Testing Mover: Mid-Session Role Changes
 
-Một **Mover** chuyển từ Finance sang Analytics có thể còn cookie/refresh token tạo trước thay đổi. Nếu ứng dụng dùng role claim cache, session cũ có nguy cơ tiếp tục phê duyệt hóa đơn.
+A **Mover** transferring from Finance to Analytics may still hold cookies/refresh tokens minted beforehand. If the app caches role claims, the old session could still approve invoices.
 
-Quy trình test:
+Test procedure:
 
-1. Gán user test role `invoice-approver`, login và xác minh thao tác thuộc role.
-2. Gửi event Mover từ nguồn có thẩm quyền.
-3. IAM/connector gỡ role Finance và cấp role Analytics theo policy.
-4. **Không đăng xuất client test ngay**: giữ phiên cũ để phát hiện stale authorization.
-5. Gọi API `invoice.approve`: phải bị từ chối trong giới hạn enforcement của hệ thống.
-6. Kiểm tra API Analytics chỉ được phép sau khi quyền mới có hiệu lực.
-7. Kiểm tra token mới không mang quyền Finance nữa.
-8. Readback trạng thái role/group ở ứng dụng đích.
-9. Xác nhận thời gian mất quyền đúng SLA và ghi audit.
+1. Assign test user `invoice-approver`, log in, and confirm the role's action succeeds.
+2. Send an authoritative Mover event.
+3. IAM/connector removes the Finance role and grants Analytics per policy.
+4. **Do not immediately log out the test client**: retain the old session to catch stale authorization.
+5. Call `invoice.approve`: must be denied within the system's enforcement SLA.
+6. Confirm Analytics APIs work only once new entitlements take effect.
+7. Confirm newly issued tokens no longer contain Finance privileges.
+8. Read back target app role/group state.
+9. Confirm time-to-deny meets SLA and is audited.
 
-**Mover không đơn thuần cập nhật thuộc tính HR.** Nếu role cũ còn hiệu lực qua session hoặc gán cục bộ, cần xử lý authorization và reconciliation tại ứng dụng.
+**Mover is not merely updating an HR attribute.** If old roles persist via sessions or local assignments, fix authorization and target reconciliation.
 
-## 14. Kiểm thử Leaver: chặn đường truy cập đã tồn tại
+## 14. Testing Leaver: Blocking Pre-Existing Access Paths
 
-Leaver là trường hợp đặc biệt quan trọng, vì **không được đợi đến kỳ review sau** mới chặn quyền của người đã nghỉ.
+Leaver is especially critical because **you must never wait until the next review cycle** to cut off a departed user.
 
 ```mermaid
 flowchart LR
@@ -252,114 +252,114 @@ flowchart LR
     V --> W
 ```
 
-Ma trận cần có:
+Required test matrix:
 
-| Đường truy cập | Sau Leaver cần kiểm chứng |
+| Access Path | What to Verify Post-Leaver |
 | --- | --- |
-| Đăng nhập IdP mới | Không còn được phép |
-| RP session được tạo trước Leaver | Không thể tiếp tục hành động trái policy |
-| Refresh token | Không cấp access token mới nếu account không hợp lệ |
-| Access token còn hạn | Bị xử lý theo cơ chế thu hồi và SLA đã thiết kế |
-| Local role ở SaaS | Đã bị deprovision/disable hoặc runtime deny |
-| Account phụ/privileged | Không còn truy cập |
-| SSO session ở browser khác | Không thể dùng để khôi phục quyền trái phép |
-| Mobile/offline client | Khi kết nối lại bị chặn và đồng bộ trạng thái |
-| API key của cá nhân hoặc delegated grant | Được thu hồi nếu không còn căn cứ |
-| Audit | Có thời điểm deny thực tế và sai lệch còn tồn |
+| New IdP login | No longer allowed |
+| Pre-Leaver RP session | Cannot continue out-of-policy actions |
+| Refresh token | Cannot mint new access tokens for ineligible account |
+| Unexpired access token | Handled per designed revocation mechanism and SLA |
+| SaaS local role | Deprovisioned/disabled or runtime-denied |
+| Secondary/privileged accounts | No access remaining |
+| SSO session in another browser | Cannot restore unauthorized access |
+| Mobile/offline client | Blocked upon reconnecting with state synchronized |
+| Personal API keys or delegated grants | Revoked once basis ends |
+| Audit | Records exact denial timestamps and remaining discrepancies |
 
-**SCIM `active=false` không bảo đảm mọi RP session, refresh token hoặc API token mất hiệu lực ngay**. Phải kiểm chứng tại resource server và nêu rõ nơi có giới hạn kỹ thuật.
+**SCIM `active=false` does not guarantee all RP sessions, refresh tokens, or API tokens stop working immediately.** Verify at resource servers and document technical limits clearly.
 
-## 15. RBAC/ABAC, tenant và step-up authorization
+## 15. RBAC/ABAC, Tenants, and Step-Up Authorization
 
-Session hợp lệ chỉ chứng minh một lớp trạng thái xác thực; **authorization** còn phải quyết định hành động cụ thể.
+A valid session proves only one layer of authentication; **authorization** still governs specific actions.
 
-Các test cần bao gồm:
+Tests should cover:
 
-- Role reader không thể gọi API writer.
-- Subject ở tenant A không được dùng ID tài nguyên tenant B.
-- Người có role nhưng không thuộc project không được vượt ABAC project scope.
-- Quyền phê duyệt thanh toán phải tuân thủ **Separation of Duties** ở cấp giao dịch.
-- Thao tác nhạy cảm yêu cầu **step-up MFA hoặc re-authentication** theo policy.
-- Sau giảm role, session cũ không thể giữ quyền đã thu hồi.
-- Sau chuyển resource owner, permission phải phản ánh policy hiện hành.
-- Token được cấp cho service X không thể dùng với API Y chỉ vì chữ ký hợp lệ.
+- Reader roles cannot call writer APIs.
+- Tenant A subjects cannot access Tenant B resource IDs.
+- Users holding a role outside a project cannot bypass ABAC project scoping.
+- Payment approvals enforce **Separation of Duties** at the transaction level.
+- Sensitive operations require **step-up MFA or re-authentication** per policy.
+- After role downgrade, old sessions retain no revoked privileges.
+- After resource ownership changes, permissions reflect current policy.
+- Tokens minted for service X cannot call API Y solely on a valid signature.
 
-**Không chỉ kiểm tra UI ẩn nút**: gửi request trực tiếp tới protected backend trong môi trường test, sử dụng dữ liệu và danh tính được phép.
+**Do not only test that the UI hides buttons**: send requests directly to protected backends in test environments using approved identities and test data.
 
-## 16. Kiểm thử session concurrency và quản lý thiết bị
+## 16. Testing Session Concurrency and Device Management
 
-Một số hệ thống cho phép nhiều session đồng thời; hệ thống khác giới hạn số phiên hoặc có chức năng revoke theo thiết bị. Test nên xác minh:
+Some systems allow multiple concurrent sessions; others cap session counts or support per-device revocation. Tests should verify:
 
-1. Hai browser/device đăng nhập cùng identity tạo hai session phân biệt.
-2. Logout một phiên có làm mất phiên kia hay không **đúng chính sách**.
-3. Logout-all có hiệu lực với tất cả phiên trong phạm vi công bố.
-4. User có thể xem phiên đang active nếu sản phẩm cung cấp tính năng này.
-5. Thay password hoặc reset MFA dẫn đến xử lý session theo chính sách, không phỏng đoán.
-6. Concurrent login/logout có tạo race khiến phiên đã revoked sống lại không.
-7. Các request chạy đồng thời trong lúc logout/revoke được xử lý nhất quán.
-8. Giới hạn số phiên, device binding và session list có thực thi phía server không.
+1. Two browsers/devices logging into the same identity create two distinct sessions.
+2. Logging out one session affects or preserves the other **strictly per policy**.
+3. Logout-all takes effect across every session in published scope.
+4. Users can view active sessions if the product offers that feature.
+5. Password changes or MFA resets trigger policy-defined session actions, never guesswork.
+6. Concurrent logins/logouts cause no races resurrecting revoked sessions.
+7. In-flight requests running during logout/revocation behave consistently.
+8. Session limits, device binding, and session lists are enforced server-side.
 
-Không tự coi “một tài khoản chỉ được có một phiên” là chuẩn chung. Quy tắc phụ thuộc loại ứng dụng, rủi ro và trải nghiệm nghiệp vụ.
+Never assume "one session per account" is a universal rule. Policies depend on app type, risk, and business UX.
 
-## 17. CSRF, XSS và rò rỉ session
+## 17. CSRF, XSS, and Session Leakage
 
 ### CSRF
 
-Nếu browser tự gửi cookie trong request thay đổi trạng thái, attacker có thể tìm cách khiến nạn nhân gửi request không mong muốn. Thử:
+Where browsers attach cookies automatically to state-changing calls, attackers try tricking victims into sending unintended mutations. Test:
 
-- Request POST/PATCH/DELETE không có CSRF token hoặc không có bằng chứng nguồn hợp lệ.
-- Request từ origin không được phép.
-- Request dùng cookie hợp lệ nhưng token CSRF của phiên khác.
-- Trường hợp SameSite/Lax và điều hướng cross-site theo đúng hành vi browser.
-- Endpoint logout, đổi email, đổi MFA hoặc cấp quyền có yêu cầu bảo vệ phù hợp.
+- `POST`/`PATCH`/`DELETE` requests missing CSRF tokens or valid origin proof.
+- Requests from disallowed origins.
+- Requests pairing a valid cookie with another session's CSRF token.
+- `SameSite`/`Lax` and cross-site navigation matching real browser behavior.
+- Endpoints for logout, email change, MFA change, or privilege grants enforce proper protection.
 
-### XSS và bảo vệ token
+### XSS and Token Protection
 
-`HttpOnly` giảm nguy cơ JavaScript đọc cookie nhưng **không ngăn mọi tác động của XSS**: script độc hại trên cùng origin có thể gửi request với cookie của browser. Kiểm thử escaping/CSP và quy tắc xử lý nội dung, song không nhầm đây là thay thế session management.
+`HttpOnly` reduces JavaScript cookie reads yet **does not stop all XSS impact**: malicious scripts on the same origin can still send cookie-bearing requests. Test output escaping/CSP and content-handling rules, without mistaking them for session management.
 
-Không lưu bearer access token nhạy cảm vào nơi JavaScript không đáng tin có thể đọc nếu kiến trúc có phương án an toàn hơn.
+Avoid storing sensitive bearer access tokens where untrusted JavaScript can read them when safer architectures exist.
 
-### Rò qua log/URL
+### Leakage via Logs/URLs
 
-Kiểm tra URL, referrer, response headers, log reverse proxy, lỗi ứng dụng và tracing không vô tình ghi session ID, access token hoặc refresh token. Báo cáo kiểm thử phải che credential; không cần đưa secret thật vào bằng chứng.
+Check URLs, referrers, response headers, reverse proxy logs, error traces, and distributed tracing to confirm session IDs, access tokens, and refresh tokens never leak. Redact credentials in test reports; real secrets never belong in evidence.
 
-## 18. Kiểm thử mạng, API và cache
+## 18. Testing Networks, APIs, and Caches
 
-Session testing phải đánh giá tình huống ngoài luồng browser bình thường:
+Session testing must examine scenarios beyond happy-path browser flows:
 
-| Tình huống | Điều phải kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| Kết nối mất khi logout | Backend vẫn ghi nhận revoke hoặc client retry an toàn |
-| API cache | Dữ liệu nhạy cảm không bị trả cho subject đã mất quyền |
-| CDN/reverse proxy | Response private không bị dùng chung ngoài policy |
-| WebSocket | Kết nối cũ bị xử lý khi session hết hạn hoặc quyền bị thu hồi |
-| Long-running request | Kiểm soát quyền đối với tác vụ dài theo policy |
-| Mobile/offline | Khi online lại, trạng thái phiên/quyền được cập nhật |
-| Clock skew | Token `nbf`/`exp` được đánh giá với sai số có kiểm soát |
-| Multi-region replication | Revoke propagation và giới hạn độ trễ |
-| Network retry | Không cấp phiên mới khi event revoke đến muộn |
-| Back-channel logout | Message được xác minh, xử lý lặp lại idempotent |
+| Connection drops during logout | Backend still records revocation or client safely retries |
+| API caching | Sensitive data never served to subjects who lost access |
+| CDN/reverse proxy | Private responses never shared out of policy |
+| WebSockets | Old connections handled when sessions expire or permissions revoke |
+| Long-running requests | Permissions controlled for long tasks per policy |
+| Mobile/offline | Session/permission state updates upon reconnecting |
+| Clock skew | Token `nbf`/`exp` evaluated with bounded leeway |
+| Multi-region replication | Revocation propagation and latency limits |
+| Network retries | Late revocation/login retries never mint improper sessions |
+| Back-channel logout | Messages verified; duplicates handled idempotently |
 
-**Một HTTP response 200 từ trang cache không nhất thiết là quyền còn hoạt động**, nhưng dữ liệu nhạy cảm bị phục vụ từ cache cho người không còn quyền vẫn là vấn đề cần xử lý. Test cần tách cache client, CDN và authorization ở origin.
+**An HTTP 200 from a cached page does not mean permissions stay active**, yet serving sensitive cached data to someone who lost access remains a defect to fix. Tests must separate client caches, CDNs, and origin authorization.
 
-## 19. Session management cho tài khoản dịch vụ
+## 19. Session Management for Service Accounts
 
-**Service/machine identities** thường không dùng browser session mà có OAuth access token, API key, mTLS certificate hoặc workload token. Kiểm thử vẫn theo nguyên tắc vòng đời credential và quyền:
+**Service/machine identities** generally use OAuth access tokens, API keys, mTLS certificates, or workload tokens rather than browser sessions. Testing still follows credential and permission lifecycle principles:
 
-- Credential không còn hợp lệ không được đổi lấy token mới.
-- Token có issuer, audience, scope và expiry đúng.
-- Principal bị deprovision không được tiếp tục thực hiện hành động trái policy.
-- Rotation key không để key cũ hoạt động vô thời hạn.
-- Workload federation trust bị gỡ phải chặn việc đổi assertion lấy token mới.
-- Role/ACL của service account được gỡ ở API/database đích.
-- Token tự chứa còn hạn phải được quản lý cửa sổ tồn dư theo cơ chế hệ thống.
-- Owner nhân sự đã Mover/Leaver không còn quyền lấy secret hoặc kích hoạt job.
+- Invalid credentials cannot exchange for new tokens.
+- Tokens enforce proper issuer, audience, scope, and expiry.
+- Deprovisioned principals cannot keep executing out-of-policy actions.
+- Key rotation does not leave old keys active indefinitely.
+- Revoked workload federation trust blocks exchanging assertions for new tokens.
+- Service account roles/ACLs are removed on target APIs/databases.
+- Residual windows for unexpired self-contained tokens are bounded per system design.
+- Human owners who Move/Leave lose access to fetch secrets or trigger jobs.
 
-**Không gọi một API key tĩnh là session theo đúng nghĩa phiên browser**, nhưng kiểm thử **đường truy cập còn sống sau revoke** có cùng mục tiêu an ninh.
+**Do not call a static API key a browser session**, yet testing **live access paths post-revocation** shares the exact same security goal.
 
-## 20. Mô hình kiểm thử tự động minh họa
+## 20. Illustrative Automated Test Model
 
-Có thể xây test tích hợp sử dụng **test users, test clients, test resource** và clock có thể điều khiển trong môi trường kiểm thử.
+Integration tests can use **test users, test clients, test resources**, and controllable clocks inside a test environment.
 
 ```text
 test "revoked user session cannot approve invoice":
@@ -382,135 +382,135 @@ test "revoked user session cannot approve invoice":
     )
 ```
 
-Đây là **giả mã**, không phải cú pháp chạy ngay. Tác vụ `wait_until_authoritative_revoke_propagated` cần có **timeout và SLA rõ**, tránh test treo vô hạn hoặc che một hệ thống quá chậm. Khi cần kiểm tra “chặn tức thời”, phải gửi request ngay sau event và đo độ trễ thực tế.
+This is **pseudocode**, not runnable syntax. `wait_until_authoritative_revoke_propagated` needs an **explicit timeout and SLA** so tests neither hang indefinitely nor mask sluggish systems. To verify "immediate cutoff," fire requests right after the event and measure real latency.
 
-Các nguyên tắc khi tự động hóa:
+Automation principles:
 
-1. Tạo danh tính/tài nguyên test riêng, không thao tác lên dữ liệu thật.
-2. Dùng một API client không phụ thuộc UI để thử backend authorization.
-3. Đặt clock/timer ổn định khi kiểm timeout.
-4. Không sleep cố định nếu có thể quan sát trạng thái nguồn và propagation.
-5. Che token, cookie và session ID trong assertion/report.
-6. Dọn account và session test sau khi chạy.
-7. Kiểm tra negative path cùng positive path.
-8. Theo dõi kết quả theo application, tenant, policy version và release.
+1. Provision dedicated test identities/resources; never touch live data.
+2. Use headless API clients independent of UI to exercise backend authorization.
+3. Use deterministic clocks/timers for timeout tests.
+4. Avoid fixed sleeps when source/propagation state can be observed directly.
+5. Mask tokens, cookies, and session IDs in assertions/reports.
+6. Clean up test accounts and sessions after runs.
+7. Test negative paths alongside positive paths.
+8. Track results by application, tenant, policy version, and release.
 
-## 21. Ma trận kiểm thử JML và sự kiện đồng thời
+## 21. JML and Concurrency Test Matrix
 
-| Trường hợp | Expected result |
+| Case | Expected Result |
 | --- | --- |
-| Joiner chưa đến ngày hiệu lực nhưng account đã có | Không cấp phiên có quyền trước policy |
-| Joiner đủ điều kiện + MFA hợp lệ | Tạo session đúng quyền |
-| Mover gỡ quyền Finance | Session cũ không tiếp tục duyệt Finance |
-| Mover nhận role mới | Chỉ cho phép hành động mới khi đã đủ điều kiện |
-| Leaver IdP disable | Không đăng nhập mới và không khôi phục session trái policy |
-| Leaver còn RP cookie | Protected ERP operation bị deny trong SLA |
-| Refresh token của Leaver | Không cấp token mới |
-| Hai phiên cùng identity, revoke all | Cả hai bị xử lý theo tính năng công bố |
-| Logout trùng lặp | Không tạo lại session |
-| Access token tự chứa chưa hết hạn | Đo cửa sổ tồn dư và resource-side checks |
-| Account service bị revoke trust | Không phát token mới theo trust cũ |
-| Event Mover và Leaver đến lệch thứ tự | Leaver không bị ghi đè bởi grant cũ |
-| Đồng thời cấp quyền và revoke | Không khôi phục quyền không còn căn cứ |
-| Session bị đánh cắp trên thiết bị khác | Revoke và cảnh báo theo khả năng thiết kế |
+| Joiner before effective date with pre-created account | No privileged session issued before policy permits |
+| Eligible Joiner + valid MFA | Session created with exact permissions |
+| Mover loses Finance role | Old session cannot continue approving Finance |
+| Mover receives new role | New actions allowed only once eligible |
+| Leaver IdP disable | No new logins and no out-of-policy session restoration |
+| Leaver with lingering RP cookie | Protected ERP operations denied within SLA |
+| Leaver refresh token | Cannot issue new tokens |
+| Two sessions for same identity, revoke all | Both handled per published capability |
+| Duplicate logout | Never recreates session |
+| Unexpired self-contained access token | Residual window measured alongside resource-side checks |
+| Service account trust revoked | No new tokens issued from old trust |
+| Out-of-order Mover and Leaver events | Stale grants never overwrite Leaver |
+| Concurrent grant and revocation | Never restores basis-less permissions |
+| Stolen session on another device | Revoked and alerted per design capabilities |
 
-Trong pipeline test, sự kiện IAM có thể bất đồng bộ; cần phân biệt **sự kiện đã nhận**, **connector đã xử lý**, **quyền quan sát đã thay đổi** và **API đã từ chối thực tế**.
+In test pipelines, IAM events may flow asynchronously; distinguish **event received**, **connector processed**, **observed permissions updated**, and **API actually denied**.
 
-## 22. Công cụ và phương pháp quan sát
+## 22. Tooling and Observation Methods
 
-Các nguồn bằng chứng có thể gồm:
+Sources of evidence include:
 
-- Browser developer tools để xem cookie attributes **mà không chia sẻ giá trị secret**.
-- HTTP test client chạy trong môi trường được phép với test token.
-- API integration tests gọi protected endpoints.
-- IdP audit logs và thông báo session/logout.
-- Application logs về tạo, refresh, revoke và kết thúc phiên.
-- Resource server logs về authorization Permit/Deny.
-- IAM/IGA provisioning records và SCIM connector results.
-- Distributed traces liên kết correlation ID thay vì bearer token.
-- Test clock hoặc môi trường rút ngắn TTL để kiểm logic expiration.
+- Browser developer tools to inspect cookie attributes **without sharing secret values**.
+- HTTP test clients running in authorized environments with test tokens.
+- API integration tests calling protected endpoints.
+- IdP audit logs and session/logout notifications.
+- Application logs for session creation, refresh, revocation, and termination.
+- Resource server logs recording Permit/Deny authorization decisions.
+- IAM/IGA provisioning records and SCIM connector results.
+- Distributed traces linked by correlation IDs instead of bearer tokens.
+- Test clocks or shortened-TTL test environments to verify expiration logic.
 
-Không nên chỉ dựa vào screenshot UI “Bạn đã đăng xuất”. Kết quả mạnh nhất là **một request sử dụng đúng credential cũ bị backend từ chối trong điều kiện được kiểm soát**.
+Never rely solely on a UI screenshot showing "You are logged out." The strongest proof is **a controlled request using the exact old credential getting rejected by the backend**.
 
-## 23. Audit và chỉ số chất lượng session
+## 23. Auditing and Session Quality Metrics
 
-Bằng chứng test tối thiểu gồm: **test case ID, identity ID, session reference đã che, IdP/RP, resource/action, policy version, lifecycle event, timestamp, expected/actual outcome và trạng thái remediation**.
+Minimum test evidence captures: **test case ID, identity ID, masked session reference, IdP/RP, resource/action, policy version, lifecycle event, timestamp, expected/actual outcome, and remediation status**.
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| **Time to deny after Leaver** | Thời gian từ Leaver event đến request cũ bị từ chối |
-| **Time to deny after role revoke** | Độ trễ mất quyền sau Mover hoặc access review |
-| **Logout invalidation success rate** | Tỷ lệ phiên cũ bị chặn đúng chính sách |
-| **Token replay window** | Cửa sổ token cũ còn dùng được |
-| **Cross-tenant authorization failures** | Lỗ hổng vượt phạm vi tenant được kiểm thử |
-| **Refresh reuse alerts** | Phát hiện refresh token dùng lại trái policy |
-| **Session fixation test pass rate** | Định danh phiên được thay khi authentication chuyển trạng thái |
-| **Cookie protection coverage** | Tỷ lệ ứng dụng cấu hình cookie đúng |
-| **SSO logout propagation latency** | Độ trễ giữa IdP/RP/session target |
-| **Residual privileged sessions** | Phiên đặc quyền còn sau revoke hoặc kết thúc incident |
-| **Unverified Leaver sessions** | Phiên chưa có bằng chứng từ chối tại đích |
-| **Session incident response time** | Thời gian thu hồi và kiểm chứng khi session bị lộ |
+| **Time to deny after Leaver** | Time from Leaver event until old requests fail |
+| **Time to deny after role revoke** | Delay until access drops after Mover or access review |
+| **Logout invalidation success rate** | Share of old sessions properly blocked per policy |
+| **Token replay window** | Window during which stale tokens remain usable |
+| **Cross-tenant authorization failures** | Tested tenant-isolation breaches |
+| **Refresh reuse alerts** | Detected out-of-policy refresh token reuse |
+| **Session fixation test pass rate** | Session identifiers rotated across auth state changes |
+| **Cookie protection coverage** | Share of apps with compliant cookie attributes |
+| **SSO logout propagation latency** | Delay across IdP/RP/target sessions |
+| **Residual privileged sessions** | Admin sessions left open after revoke or incident close |
+| **Unverified Leaver sessions** | Sessions lacking target-side denial evidence |
+| **Session incident response time** | Time to revoke and verify upon session compromise |
 
-**Không ghi session ID, refresh/access token, OTP hoặc cookie thô vào audit**. Giữ tham chiếu đã che, kiểm soát tính toàn vẹn và phân quyền báo cáo.
+**Never write raw session IDs, refresh/access tokens, OTPs, or cookies into audits.** Keep masked references, enforce integrity, and restrict report access.
 
-## 24. Sai lầm phổ biến khi kiểm thử session
+## 24. Common Mistakes When Testing Sessions
 
-| Sai lầm | Vì sao nguy hiểm | Khắc phục |
-| --- | --- | --- |
-| Chỉ kiểm login thành công | Bỏ sót logout và phiên tồn dư | Thử toàn bộ lifecycle |
-| Chỉ xóa cookie phía browser | Server session có thể vẫn active | Replay credential test cũ |
-| Cho rằng IdP logout = RP logout | Ứng dụng có phiên độc lập | Test từng RP |
-| Chỉ kiểm SCIM `active=false` | Token/role local vẫn có thể dùng | Negative API tests |
-| Chỉ xem UI ẩn nút | API trực tiếp vẫn có thể Permit | Thử protected backend |
-| Chỉ thử idle timeout | Phiên có thể được duy trì mãi | Thử absolute timeout |
-| Nhầm ID token với access token | Kiểm sai lớp authorization | Phân biệt token purpose/audience |
-| Không tính cache/group claim | Quyền Mover còn trong session | Test stale role/permission |
-| Ghi bearer token vào CI log | Rò credential trong bằng chứng | Mask/redact và dùng test identities |
-| Không thử nhiều thiết bị | Logout-all không được xác minh | Test concurrent sessions |
-| Chỉ dựa HTTP 200/302 | Cache/redirect che trạng thái thực | Kiểm request protected và tác động |
-| Không đo propagation | Không biết thời gian Leaver còn truy cập | Time-to-deny và SLA |
-| Test trên account thật | Gây ảnh hưởng quyền và bảo mật | Môi trường test được phép |
+| Mistake | Why It Is Dangerous | Fix |
+|---|---|---|
+| Testing only successful login | Misses logout and residual sessions | Test the entire lifecycle |
+| Clearing only browser cookies | Server session may remain active | Replay saved test credentials |
+| Equating IdP logout with RP logout | Apps hold independent sessions | Test every RP |
+| Checking only SCIM `active=false` | Local tokens/roles may stay usable | Run negative API tests |
+| Checking only hidden UI buttons | Direct API calls may still Permit | Hit protected backends |
+| Testing only idle timeout | Sessions could still live forever | Test absolute timeout |
+| Confusing ID tokens with access tokens | Tests the wrong authorization layer | Distinguish token purpose/audience |
+| Ignoring cached/group claims | Mover rights linger in sessions | Test stale roles/permissions |
+| Printing bearer tokens to CI logs | Leaks credentials in artifacts | Mask/redact and use test identities |
+| Testing only one device | Logout-all goes unverified | Test concurrent sessions |
+| Checking only HTTP 200/302 | Caches/redirects hide real status | Hit protected endpoints and verify effects |
+| Not measuring propagation | Unaware how long Leavers retain access | Measure time-to-deny against SLA |
+| Testing on real accounts | Risks disrupting access and security | Use authorized test environments |
 
-## 25. Checklist kiểm thử trước khi release
+## 25. Pre-Release Testing Checklist
 
-- [ ] Anonymous không thể gọi protected API.
-- [ ] Session mới gắn đúng identity, tenant và auth context.
-- [ ] Session identifier được bảo vệ và rotate tại ranh giới xác thực phù hợp.
-- [ ] Cookie có `Secure`, `HttpOnly`, `SameSite` và phạm vi đúng theo thiết kế.
-- [ ] Không lộ session/token qua URL, log, referrer hoặc cache.
-- [ ] Idle timeout được server enforce.
-- [ ] Absolute timeout được server enforce.
-- [ ] Access token sai issuer/audience/signature/expiry bị từ chối.
-- [ ] Refresh rotation/revoke/reuse hoạt động theo policy.
-- [ ] Logout vô hiệu phiên cũ theo tính năng công bố.
-- [ ] Logout-all được kiểm chứng trên nhiều thiết bị.
-- [ ] SSO logout propagation tới từng RP được đo.
-- [ ] Request thay đổi trạng thái có bảo vệ CSRF phù hợp.
-- [ ] Step-up MFA/reauth hoạt động cho hành động đặc quyền.
-- [ ] Mover mất quyền cũ trong SLA, kể cả từ phiên trước sự kiện.
-- [ ] Leaver không login/refresh/truy cập bằng session cũ trái chính sách.
-- [ ] Service identity bị revoke không cấp token mới hoặc giữ quyền ngoài policy.
-- [ ] WebSocket/API cache được kiểm tra theo mô hình quyền.
-- [ ] Race condition, duplicate/out-of-order JML event được xử lý.
-- [ ] Evidence được che credential và liên kết audit.
-- [ ] Có test negative authorization tại resource server.
+- [ ] Anonymous callers cannot reach protected APIs.
+- [ ] New sessions bind to the exact identity, tenant, and auth context.
+- [ ] Session identifiers are protected and rotated at appropriate auth boundaries.
+- [ ] Cookies set `Secure`, `HttpOnly`, `SameSite`, and proper scopes per design.
+- [ ] Zero session/token leaks via URLs, logs, referrers, or caches.
+- [ ] Idle timeout enforced server-side.
+- [ ] Absolute timeout enforced server-side.
+- [ ] Access tokens with wrong issuer/audience/signature/expiry rejected.
+- [ ] Refresh rotation/revocation/reuse follow policy.
+- [ ] Logout invalidates old sessions per published behavior.
+- [ ] Logout-all verified across multiple devices.
+- [ ] SSO logout propagation measured per RP.
+- [ ] State-changing requests enforce appropriate CSRF defense.
+- [ ] Step-up MFA/reauth enforced for privileged operations.
+- [ ] Movers lose old permissions within SLA, including pre-event sessions.
+- [ ] Leavers cannot log in, refresh, or use old sessions against policy.
+- [ ] Revoked service identities mint no new tokens and keep no out-of-policy access.
+- [ ] WebSockets/API caches tested against permission changes.
+- [ ] Race conditions and duplicate/out-of-order JML events handled.
+- [ ] Evidence redacts credentials and links to audits.
+- [ ] Negative authorization tests run at resource servers.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**Tình huống A:** User chọn Logout, browser xóa cookie, nhưng request bằng bản sao cookie cũ vẫn gọi API thành công. Có đạt yêu cầu session invalidation không? **Không**, nếu chức năng cam kết vô hiệu phiên; backend phải xử lý credential cũ hoặc nêu rõ giới hạn cơ chế.
+**Scenario A:** User clicks Logout, browser clears the cookie, yet a request sending a saved copy of the old cookie still calls the API successfully. Does this satisfy session invalidation? **No**, if the feature promises invalidation; the backend must reject old credentials or clearly disclose mechanism limits.
 
-**Tình huống B:** Nhân viên Leaver đã bị disable ở IdP nhưng RP session vẫn phê duyệt hóa đơn. Điều gì còn thiếu? **Thu hồi hoặc kiểm tra authorization tại RP/API**, không chỉ IdP.
+**Scenario B:** A Leaver is disabled at the IdP yet an RP session still approves invoices. What is missing? **Revocation or runtime authorization checks at the RP/API**, not only the IdP.
 
-**Tình huống C:** Access token có chữ ký hợp lệ nhưng `aud` dành cho API khác. Có được chấp nhận không? **Không.** Resource server phải xác minh audience.
+**Scenario C:** An access token carries a valid signature yet `aud` targets a different API. Should it be accepted? **No.** Resource servers must verify audience.
 
-**Tình huống D:** Người dùng Mover mất role Finance, nhưng cookie session chứa claim Finance trước đó. Test đúng là gì? **Gọi API thuộc quyền Finance bằng phiên cũ và xác nhận Deny trong SLA**.
+**Scenario D:** A Mover loses the Finance role while their cookie session carries earlier Finance claims. What is the right test? **Call a Finance-restricted API using the old session and verify Deny within SLA.**
 
-**Tình huống E:** Logout khỏi ERP xong browser lập tức đăng nhập lại qua SSO. Có thể kết luận logout lỗi không? **Không chỉ từ hiện tượng đó.** Cần phân biệt session ERP cũ đã chết và phiên mới được tạo hợp lệ từ IdP.
+**Scenario E:** After logging out of ERP, the browser immediately logs back in via SSO. Does that prove logout is broken? **Not from that symptom alone.** Distinguish the old ERP session being invalidated from a brand-new session legitimately created via a live IdP session.
 
-**Tình huống F:** Một JWT tự chứa còn hạn 5 phút sau khi client secret bị rotate. Có thể cam kết token không dùng được ngay không? **Không nếu chưa có cơ chế revoke/resource-side check.** Phải ghi nhận cửa sổ rủi ro.
+**Scenario F:** A self-contained JWT has 5 minutes left after client secret rotation. Can we promise the token stops working instantly? **No, without revocation/resource-side checks.** Document the risk window.
 
-**Tình huống G:** Application chỉ ẩn nút Admin khi role bị revoke, nhưng gọi API trực tiếp vẫn thành công. Bảo mật đạt chưa? **Chưa.** Authorization phải thực thi tại backend.
+**Scenario G:** An app hides the Admin button once a role is revoked, yet direct API calls still succeed. Is security adequate? **No.** Authorization must be enforced on the backend.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm thử session trong IAM** phải chứng minh phiên được **tạo đúng, bảo vệ đúng, hết hạn đúng và không tiếp tục cung cấp quyền trái chính sách sau logout, Mover, Leaver hoặc revoke**. Cần phân biệt **IdP session, RP session, access token, refresh token, cookie và quyền runtime**; đo **time-to-deny** tại API thay vì chỉ quan sát UI hoặc trạng thái provisioning. Kết hợp **IdP/SSO, OAuth/OIDC, SCIM, RBAC/ABAC, service identity, JML, audit và reconciliation** để phát hiện và loại bỏ **phiên hoặc token còn quyền truy cập tồn dư**.
+**Session testing in IAM** must prove sessions are **created properly, protected properly, expired properly, and stop granting out-of-policy access after logout, Mover, Leaver, or revocation**. Distinguish **IdP sessions, RP sessions, access tokens, refresh tokens, cookies, and runtime permissions**; measure **time-to-deny** at APIs rather than watching UI banners or provisioning flags alone. Combine **IdP/SSO, OAuth/OIDC, SCIM, RBAC/ABAC, service identities, JML, auditing, and reconciliation** to uncover and eliminate **lingering sessions and tokens carrying residual access**.

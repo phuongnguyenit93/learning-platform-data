@@ -1,48 +1,48 @@
-# Triển khai theme và kiểm tra sau nâng cấp
+# Deploying themes and post-upgrade verification
 
-## 1. Theme là một thành phần phát hành của hệ thống xác thực
+## 1. Themes are a release component of the authentication system
 
-Một theme Keycloak gồm template, message và tài nguyên trình duyệt. Nó có thể làm thay đổi cách người dùng đăng nhập, hoàn thành MFA, khôi phục tài khoản hoặc đọc email hành động.
+A Keycloak theme comprises templates, messages, and browser assets. It can alter how users sign in, complete MFA, recover accounts, or read action emails.
 
-Vì vậy, triển khai theme cần có phiên bản, bằng chứng kiểm thử và đường quay lại. Việc sao chép một file CSS vào một node rồi thấy trang đầu hiển thị đúng chưa chứng minh bản phát hành đã hoàn tất.
+Therefore, theme deployment requires versioning, test evidence, and a rollback path. Copying a CSS file onto one node and seeing the initial page look right does not prove the release is complete.
 
-Cần quản lý hai thay đổi riêng:
+Two distinct changes must be managed:
 
-| Thay đổi | Nội dung |
+| Change | Content |
 | --- | --- |
-| Phân phối artifact | Đưa đúng file theme tới những instance phục vụ request |
-| Chọn theme | Cấu hình realm hoặc thành phần dùng đúng tên và loại theme |
+| Artifact distribution | Delivering exact theme files to request-serving instances |
+| Theme selection | Configuring the realm or component to use the right theme name and type |
 
-Một artifact có sẵn trên máy chủ chưa tự được realm sử dụng. Ngược lại, cấu hình realm trỏ tới một tên theme chưa có trên mọi node có thể gây lỗi không ổn định.
+An artifact sitting on the server is not automatically used by a realm. Conversely, realm configuration pointing to a theme name absent from some nodes causes intermittent errors.
 
-Bài học áp dụng cho việc phát hành theme và kiểm tra tương thích sau nâng cấp Keycloak, không phụ thuộc framework ứng dụng.
+This lesson covers theme releasing and post-upgrade compatibility verification for Keycloak, independent of application frameworks.
 
-## 2. Ghi nhận hợp đồng tương thích
+## 2. Document the compatibility contract
 
-Mỗi bản theme nên biết nó được kiểm thử với những điều kiện nào:
+Every theme release should record the exact conditions under which it was tested:
 
 ```text
-Theme name và phiên bản
-Loại theme: login, email hoặc loại khác được hỗ trợ
-Keycloak version đã kiểm thử
-Parent và các tài nguyên kế thừa
-Template hoặc fragment ghi đè
-Locale được hỗ trợ
-Tài nguyên hoặc dịch vụ bên ngoài nếu có
-Cách đóng gói và phân phối
+Theme name and version
+Theme types: login, email, or other supported types
+Tested Keycloak version
+Parent and inherited resources
+Overridden templates or fragments
+Supported locales
+External resources or services, if any
+Packaging and distribution method
 ```
 
-Tên parent như `keycloak` hoặc `keycloak.v2` phải phù hợp với loại theme và bản phân phối. Không giả định parent, selector CSS hay biến template ổn định qua mọi phiên bản.
+Parent names such as `keycloak` or `keycloak.v2` must match the theme type and distribution. Never assume parents, CSS selectors, or template variables stay stable across all versions.
 
-Login, email, Account Console và Admin Console có cấu trúc và cơ chế tùy biến khác nhau theo thế hệ. Kiểm thử một login theme không chứng minh một theme khác cũng tương thích.
+Login, email, Account Console, and Admin Console have different structures and customization models across generations. Testing a login theme does not prove another theme type is compatible.
 
-Dùng phiên bản base image hoặc bản phân phối được xác định rõ. Một artifact xây dựng dựa trên phiên bản không cố định khó tái tạo khi xuất hiện lỗi.
+Pin a clearly identified base image or distribution version. An artifact built against an unpinned version is difficult to reproduce when bugs surface.
 
-## 3. Hai cách phân phối tài nguyên thường gặp
+## 3. Two common asset distribution methods
 
-### Thư mục theme
+### Theme directory
 
-Cấu trúc minh họa:
+Illustrative structure:
 
 ```text
 <KEYCLOAK_HOME>/themes/acme-r12/
@@ -57,11 +57,11 @@ Cấu trúc minh họa:
       messages_vi.properties
 ```
 
-Có thể đóng gói thư mục trong image hoặc phân phối bằng một cơ chế mount có phiên bản và quyền phù hợp. Đường dẫn thật phụ thuộc bản phân phối và cách triển khai.
+Directories can be baked into an image or distributed via a versioned mount with appropriate permissions. Exact paths depend on the distribution and deployment model.
 
-### Archive tài nguyên theme
+### Theme resource archive
 
-Keycloak cũng có cơ chế đóng gói theme bằng archive được hỗ trợ. Một cấu trúc thường gặp có dạng:
+Keycloak also supports packaging themes as a supported archive. A common structure looks like:
 
 ```text
 META-INF/
@@ -74,7 +74,7 @@ theme/
       messages/
 ```
 
-Ví dụ metadata cho artifact chỉ cung cấp login theme:
+Example metadata for an artifact providing only a login theme:
 
 ```json
 {
@@ -87,253 +87,253 @@ Ví dụ metadata cho artifact chỉ cung cấp login theme:
 }
 ```
 
-Archive theo cơ chế này thường được phân phối dưới dạng `.jar` tài nguyên; điều đó không yêu cầu viết mã ứng dụng bằng Java. Cần tuân thủ cấu trúc đóng gói của phiên bản và đặt artifact vào vị trí provider được hỗ trợ.
+Archives using this mechanism are typically distributed as resource `.jar` files; this does not require writing Java application code. Follow your version's packaging structure and place the artifact in the supported providers location.
 
-Với server chạy từ image đã tối ưu hóa, thực hiện bước chuẩn bị hoặc build image theo quy trình bản phân phối khi thêm provider artifact. Không mặc định copy thêm vào một container đang chạy luôn đủ để server phát hiện và sử dụng đúng.
+For servers running from optimized images, run the distribution's build or preparation step when adding provider artifacts. Do not assume copying into a running container is always enough for the server to discover and use it properly.
 
-Chọn cách phân phối phù hợp quy trình vận hành, nhưng giữ cùng nguyên tắc: artifact xác định được, có thể tái tạo và nhất quán trên các node.
+Choose a distribution method suited to your operations workflow while keeping the same principles: identifiable, reproducible artifacts consistent across all nodes.
 
-## 4. Kiểm tra artifact trước khi triển khai
+## 4. Validate artifacts before deployment
 
-Một bước kiểm tra phát hành nên xác nhận:
+A release check should verify:
 
-- Tên theme, loại theme và metadata khớp cấu trúc file.
-- Parent có mặt trong bản Keycloak đích.
-- Các file được tham chiếu thật sự tồn tại, với đúng chữ hoa/thường.
-- Message bundle có encoding và placeholder đúng.
-- Danh sách style hoặc script không vô tình làm mất tài nguyên nền cần thiết.
-- Không có client secret, token, khóa riêng, file cấu hình môi trường hoặc dữ liệu thử nghiệm nhạy cảm trong artifact.
-- Những template ghi đè có nguồn và phần chênh lệch được nhận diện.
-- Quyền đọc và ghi phù hợp với tiến trình chạy Keycloak.
+- Theme names, types, and metadata match the file structure.
+- The parent exists in the target Keycloak version.
+- Referenced files actually exist with matching letter casing.
+- Message bundles have proper encoding and placeholders.
+- Style or script lists do not unintentionally drop required base assets.
+- No client secrets, tokens, private keys, environment config files, or sensitive test data exist inside the artifact.
+- Overridden templates have tracked origins and diffs.
+- Read and write permissions match the Keycloak runtime process.
 
-Tài nguyên theme được gửi tới trình duyệt không phải kho bí mật. Đồng thời, template được server xử lý là nội dung triển khai đáng tin cậy; không nhận một template tùy ý từ khách hàng rồi coi nó như ảnh hoặc CSS không có rủi ro.
+Theme assets delivered to browsers are not secret stores. At the same time, server-processed templates are trusted deployment code; never accept arbitrary templates from customers and treat them like harmless images or CSS.
 
-Có thể lưu checksum hoặc định danh artifact trong thông tin phát hành để đối chiếu file đang chạy với file đã kiểm thử. Không dựa duy nhất vào tên file nếu cùng tên đó có thể bị ghi đè nhiều lần.
+Store checksums or artifact identifiers in release notes to verify running files against tested ones. Do not rely solely on filenames if the same name can be overwritten repeatedly.
 
-## 5. Ưu tiên image hoặc artifact bất biến
+## 5. Prefer immutable images or artifacts
 
-Sửa trực tiếp trong container đang chạy tạo ra trạng thái khó tái hiện:
+Editing directly inside running containers produces irreproducible state:
 
 ```text
-Node A có bản sửa tay
-Node B có artifact cũ
-Node mới khởi động từ image không có bản sửa
+Node A has a manual edit
+Node B has the old artifact
+A newly scaled node boots from the image without the edit
 ```
 
-Thay vào đó, xây dựng bản phát hành có theme trong image hoặc dùng nguồn phân phối tài nguyên đã được đánh phiên bản. Sau triển khai, có thể xác định instance nào đang dùng artifact nào.
+Instead, build releases with themes baked into the image or pull from a versioned artifact source. After deployment, you can verify which instance runs which artifact.
 
-Một mount thư mục không tự làm nội dung bất biến. Nếu nguồn mount bị sửa tại chỗ, các node có thể đọc khác thời điểm hoặc cache khác nhau. Cần kiểm soát phiên bản, quyền ghi và chiến lược cập nhật.
+A directory mount does not automatically make contents immutable. If a mounted source is edited in place, nodes may read at different times or hold divergent caches. Control versioning, write permissions, and update strategies.
 
-Không để tiến trình ứng dụng hoặc một endpoint upload công khai tùy ý sửa theme sản xuất. Thay theme nên đi qua đường phát hành được quản lý.
+Never let an application process or public upload endpoint arbitrarily modify production themes. Theme changes should go through a controlled release pipeline.
 
-## 6. Triển khai hai giai đoạn trên cluster
+## 6. Two-phase rollout on clusters
 
-Một trình tự có thể là:
+A workable sequence:
 
 ```mermaid
 flowchart LR
-    BUILD[Xây artifact và kiểm thử] --> DIST[Phân phối tới mọi node cần thiết]
-    DIST --> CHECK[Xác nhận tên theme và asset khả dụng]
-    CHECK --> SELECT[Chọn theme cho realm thử nghiệm hoặc canary]
-    SELECT --> SMOKE[Kiểm tra luồng thật]
-    SMOKE --> ROLLOUT[Áp dụng phạm vi dự kiến]
-    ROLLOUT --> WATCH[Theo dõi và giữ đường rollback]
+    BUILD[Build artifact and test] --> DIST[Distribute to all required nodes]
+    DIST --> CHECK[Confirm theme name and assets available]
+    CHECK --> SELECT[Select theme on staging or canary realm]
+    SELECT --> SMOKE[Test real flows]
+    SMOKE --> ROLLOUT[Apply to target scope]
+    ROLLOUT --> WATCH[Monitor and keep rollback path]
 ```
 
-Trước khi đổi lựa chọn theme của realm, bảo đảm các instance có thể nhận request đã có tài nguyên cần thiết. Cấu hình realm thường là dữ liệu dùng chung, trong khi file theme có thể là dữ liệu cục bộ của từng node.
+Before switching a realm's theme selection, ensure all instances that can receive traffic hold the required assets. Realm configuration is typically shared data, whereas theme files can be node-local.
 
-Nếu chỉ cập nhật một node rồi đổi realm ngay, request qua load balancer có thể thành công hoặc thất bại tùy node.
+If you update one node and switch the realm immediately, load-balanced requests may succeed or fail depending on which node serves them.
 
-Một theme có tên phiên bản mới, chẳng hạn `acme-r12`, giúp tách tài nguyên mới với bản cũ. Giữ bản cũ trong giai đoạn chuyển đổi nếu cần phục vụ những trang, cache hoặc đường rollback còn sử dụng nó.
+A versioned theme name like `acme-r12` separates new assets from old ones. Keep the previous version during transition windows if open pages, caches, or rollback paths still depend on it.
 
-Việc triển khai rolling theme không tự cho phép nâng cấp rolling mọi phiên bản server. Khả năng chạy lẫn các phiên bản Keycloak còn phụ thuộc hỗ trợ nâng cấp, schema và quy trình của sản phẩm.
+Rolling out themes smoothly does not imply every server version supports mixed-version rolling upgrades. Running mixed Keycloak versions depends on product upgrade support, schemas, and procedures.
 
-## 7. Chọn theme theo đúng loại và đọc lại cấu hình
+## 7. Select the theme by type and read back configuration
 
-Realm có thể có những lựa chọn riêng cho login và email theo khả năng được hỗ trợ. Chọn login theme không tự đổi email theme hoặc mọi giao diện khác.
+A realm can have separate selections for login and email per supported capabilities. Selecting a login theme does not change the email theme or other interfaces automatically.
 
-Có thể thực hiện qua Admin Console hoặc Admin REST API theo hợp đồng phiên bản. Các field cấu hình có thể gồm những tên như `loginTheme` và `emailTheme` trong representation tương ứng.
+Updates can use the Admin Console or Admin REST API per your version's contract. Configuration fields may include names like `loginTheme` and `emailTheme` in the corresponding representation.
 
-Khi tự động hóa:
+When automating:
 
-1. Xác định đúng realm và môi trường.
-2. Đọc lựa chọn hiện tại và lưu thông tin cần cho rollback.
-3. Chỉ thay những field được giao quản lý.
-4. Đọc lại cấu hình để xác nhận tên đã được lưu.
-5. Mở một giao dịch xác thực mới để kiểm tra theme hiệu lực.
+1. Verify the target realm and environment.
+2. Read the current selection and save details needed for rollback.
+3. Modify only the fields you intend to manage.
+4. Read the configuration back to confirm the saved name.
+5. Start a fresh authentication transaction to verify the effective theme.
 
-Không gửi lại một representation toàn realm chưa được kiểm soát chỉ để thay một field theme. Việc cập nhật cần giữ những cấu hình ngoài phạm vi theo đúng ngữ nghĩa endpoint.
+Do not submit an unchecked full-realm representation just to update one theme field. Updates must preserve out-of-scope configuration per endpoint semantics.
 
-Một trang trông giống theme gốc có thể là do fallback, cache hoặc lựa chọn chưa hiệu lực; không kết luận triển khai thành công chỉ vì trang vẫn mở được.
+A page resembling the default theme could be fallback, caching, or an ineffective selection; never conclude deployment succeeded merely because the page opens.
 
-## 8. Cache có nhiều lớp khác nhau
+## 8. Caching has multiple layers
 
-| Lớp | Dữ liệu có thể được giữ |
+| Layer | Data that may be cached |
 | --- | --- |
-| Keycloak | Theme, template và tài nguyên theo cấu hình |
-| Reverse proxy hoặc CDN | Response tài nguyên tĩnh |
-| Trình duyệt | CSS, JavaScript, font, ảnh và các response được phép cache |
+| Keycloak | Themes, templates, and assets per configuration |
+| Reverse proxy or CDN | Static asset responses |
+| Browser | CSS, JavaScript, fonts, images, and cacheable responses |
 
-Xử lý cache ở một lớp không tự xóa dữ liệu ở những lớp khác. “Xóa cache rồi thử lại” cần nói rõ cache nào và phạm vi nào.
+Clearing cache at one layer does not automatically purge other layers. “Clear cache and retry” must specify which cache and scope.
 
-Trong phát triển, có thể điều chỉnh cache bằng option đúng phiên bản để tăng tốc vòng sửa. Trong sản xuất, giữ chính sách phù hợp với cách đánh phiên bản tài nguyên; không mang mọi cấu hình debug hoặc tắt cache từ máy phát triển sang mặc định vận hành.
+In development, tune caches using version-appropriate flags to speed up edit loops. In production, align cache policies with asset versioning; never carry dev debug or cache-disable flags into operational defaults.
 
-Khi dùng file có content hash hoặc cơ chế hỗ trợ rolling theme của phiên bản, kiểm tra template và cấu hình tham chiếu đúng tài nguyên. Đổi tên file mà không đổi đường tham chiếu không giải quyết cache.
+When using content-hashed filenames or versioned rolling theme mechanisms, confirm templates and configurations reference the updated assets. Renaming a file without updating references does not solve caching.
 
-Không thêm query ngẫu nhiên vào mọi URL như một cách thay thế cho quản lý bản phát hành. Cần biết những asset nào đã thay và phiên bản nào còn cần được giữ.
+Do not append random query strings to every URL as a substitute for release management. Track which assets changed and which versions must still be retained.
 
-## 9. URL tài nguyên, proxy và chính sách nội dung
+## 9. Resource URLs, proxies, and Content Security Policy
 
-Tài nguyên nên được tham chiếu theo cơ chế mà theme engine và parent cung cấp, thay vì hardcode một đường dẫn tài nguyên nội bộ đã quan sát trên một node.
+Reference assets using mechanisms provided by the theme engine and parent rather than hardcoding internal resource paths observed on one node.
 
-Ví dụ trong template login có thể gặp cách tham chiếu dựa trên biến tài nguyên được cung cấp:
+For instance, a login template may reference assets via provided resource variables:
 
 ```ftl
 ${url.resourcesPath}/css/brand.css
 ```
 
-Cần dùng đúng ngữ cảnh và cách escaping của template. Trong `theme.properties`, các thuộc tính style cũng có cơ chế phân giải riêng; không trộn cú pháp giữa hai nơi.
+Use proper template context and escaping. In `theme.properties`, style properties follow their own resolution rules; do not mix syntaxes across the two.
 
-Kiểm tra ở địa chỉ công khai thật sau reverse proxy:
+Test behind the real public address and reverse proxy:
 
-- Scheme và hostname không trỏ về địa chỉ nội bộ.
-- Tiền tố đường dẫn được xử lý đúng.
-- CSS, script, font và ảnh trả về nội dung cùng MIME type phù hợp.
-- Không có mixed content.
-- Content Security Policy không chặn một phụ thuộc cần thiết.
-- CORS hoặc quy tắc CDN, nếu có, đúng phạm vi.
+- Scheme and hostname never point to internal addresses.
+- Path prefixes are handled accurately.
+- CSS, scripts, fonts, and images return proper content and MIME types.
+- No mixed content warnings occur.
+- Content Security Policy does not block required dependencies.
+- CORS or CDN rules, if present, are properly scoped.
 
-Không nới chính sách nội dung rộng để che việc một script không được thiết kế phù hợp. Với trang đăng nhập, phụ thuộc bên ngoài còn liên quan tính riêng tư và khả dụng của luồng xác thực.
+Do not broaden Content Security Policy widely to mask an improperly designed script. On login pages, external dependencies also affect privacy and availability of the authentication flow.
 
-## 10. Kiểm tra tương thích template sau nâng cấp
+## 10. Check template compatibility after upgrades
 
-Nâng cấp Keycloak có thể thay parent, biến template, markup, CSS class, script hoặc màn hình mới. Những file không ghi đè sẽ lấy từ parent mới theo cơ chế kế thừa, nhưng những file đã ghi đè cần được xem xét riêng.
+Keycloak upgrades can change parents, template variables, markup, CSS classes, scripts, or introduce new screens. Unmodified files inherit from the new parent automatically, whereas overridden files require individual review.
 
-Quy trình so sánh:
+Comparison workflow:
 
 ```text
-Parent cũ
-    + phần tùy chỉnh đã giữ
-    so với
-Parent mới
+Old parent
+    + retained custom delta
+    compared against
+New parent
 ```
 
-Với từng file ghi đè, xác định:
+For each overridden file, determine:
 
-- Tùy chỉnh nào vẫn cần?
-- Upstream đã thay hợp đồng, field hoặc điều kiện nào?
-- Có thể bỏ file ghi đè và trở lại kế thừa không?
-- Có script hoặc selector cũ không còn phù hợp?
-- Có thông tin trợ năng hoặc phương thức xác thực mới cần được giữ?
+- Which customizations are still required?
+- What contracts, fields, or conditions changed upstream?
+- Can the override be dropped to return to inheritance?
+- Are old scripts or selectors now incompatible?
+- Are there new accessibility attributes or authentication methods to preserve?
 
-Không chỉ xem trang render có exception hay không. Một template cũ có thể vẫn render nhưng thiếu field hoặc điều kiện cần cho một luồng ít dùng.
+Do not merely check whether a page renders without exceptions. An outdated template may still render while omitting fields or conditions needed by an uncommon flow.
 
-Giữ nguyên form action động, dữ liệu giao dịch và các thành phần cần cho phương thức xác thực. Không sửa nhanh bằng cách bỏ điều kiện hoặc hidden field mà chưa hiểu chức năng.
+Keep dynamic form actions, transaction data, and components needed by authentication methods intact. Never quick-fix by deleting conditions or hidden fields without understanding their role.
 
-## 11. Ma trận server và theme cần được kiểm chứng
+## 11. Server and theme verification matrix
 
-Có thể lập một bảng tương thích:
+Build a compatibility matrix:
 
-| Server | Theme | Mục tiêu |
+| Server | Theme | Purpose |
 | --- | --- | --- |
-| Phiên bản hiện tại | Theme hiện tại | Baseline trước thay đổi |
-| Phiên bản đích | Theme ứng viên | Bản phát hành cần đạt |
-| Phiên bản đích | Theme dự phòng | Kiểm tra đường rollback theme nếu dự kiến dùng |
-| Tập phiên bản đang cùng phục vụ request, nếu được hỗ trợ | Artifact tương ứng | Chứng minh giai đoạn chuyển tiếp thực tế |
+| Current version | Current theme | Pre-change baseline |
+| Target version | Candidate theme | Release target to validate |
+| Target version | Fallback theme | Verify theme rollback path if planned |
+| Coexisting versions serving traffic, if supported | Matching artifacts | Validate real transition window |
 
-Một theme cũ không tự tương thích server mới chỉ vì tên parent vẫn tồn tại. Nếu rollback bằng cách đổi theme về bản cũ, bản cũ đó phải được kiểm thử trên server đang chạy.
+An old theme is not automatically compatible with a new server simply because the parent name still exists. If rollback involves switching back to an old theme, that old theme must be tested on the running server.
 
-Rollback theme và rollback server là hai việc khác nhau. Đổi theme không yêu cầu mặc định restore database; còn quay lại server sau thay đổi schema phải theo kế hoạch nâng cấp và khôi phục đã được hỗ trợ.
+Theme rollback and server rollback are separate concerns. Switching themes does not normally require restoring the database; reverting a server after schema changes must follow supported upgrade and recovery plans.
 
-Không dùng một quy trình rollback chưa diễn tập làm bằng chứng rằng thay đổi có thể quay lại an toàn.
+Never treat an unrehearsed rollback procedure as proof that a change can be reverted safely.
 
-## 12. Kiểm thử chức năng theo các luồng được hỗ trợ
+## 12. Functional testing across supported flows
 
-| Nhóm | Ca cần xem xét |
+| Group | Cases to cover |
 | --- | --- |
-| Đăng nhập | Thành công, sai credential, tài khoản không được phép theo chính sách |
-| MFA | OTP, passkey, WebAuthn hoặc phương thức thực tế đang dùng |
-| Required action | Đổi mật khẩu, xác minh email, cập nhật dữ liệu theo cấu hình |
-| Liên kết IdP | Nút lựa chọn, chuyển hướng, callback và lỗi upstream |
-| Organization nếu dùng | Bước nhận diện, chọn ngữ cảnh và thông báo không đủ membership |
-| Phiên | Hết hạn, thao tác back, bắt đầu lại và logout |
-| Ngôn ngữ | Tiếng Việt, locale dự phòng, placeholder và ký tự đặc biệt |
-| Trợ năng | Label, focus, bàn phím, thông báo lỗi và trình đọc màn hình |
-| Thiết bị | Màn hình nhỏ, zoom và những chế độ hiển thị hỗ trợ |
+| Login | Success, wrong credentials, account disallowed by policy |
+| MFA | OTP, passkeys, WebAuthn, or active methods |
+| Required actions | Password update, email verification, configured profile updates |
+| IdP federation | Selector buttons, redirects, callbacks, and upstream errors |
+| Organizations if used | Identification step, context selection, and insufficient membership errors |
+| Sessions | Expiration, back button, restarting, and logout |
+| Languages | Vietnamese, fallback locale, placeholders, and special characters |
+| Accessibility | Labels, focus, keyboard navigation, error messages, and screen readers |
+| Devices | Small screens, zoom, and supported display modes |
 
-Ảnh so sánh có ích cho bố cục nhưng không thay kiểm tra tương tác. Cần hoàn thành các bước thực tế và xác nhận form gửi đúng, không chỉ mở từng URL rồi thấy HTML.
+Visual diff screenshots help verify layout but do not replace interactive testing. Complete real steps and confirm form submissions succeed rather than only fetching URLs and inspecting HTML.
 
-Nếu thay email theme, kiểm tra riêng nội dung HTML và văn bản, link hành động, hostname công khai, locale và hành vi khi hình bị chặn. Không để link chứa dữ liệu nhạy cảm xuất hiện trong artifact hoặc log kiểm thử không được bảo vệ.
+When changing email themes, separately test HTML and plain-text bodies, action links, public hostnames, locales, and blocked-image rendering. Keep links containing sensitive data out of unprotected test logs or artifacts.
 
-## 13. Smoke test sau triển khai
+## 13. Post-deployment smoke tests
 
-Một bộ smoke test ngắn nên xác nhận:
+A short smoke suite should confirm:
 
-1. Realm đang chọn đúng tên và loại theme.
-2. Request qua đường công khai tải được asset cần thiết.
-3. Không có lỗi template hoặc script liên quan trong log và trình duyệt.
-4. Đăng nhập bằng tài khoản thử nghiệm hoàn tất.
-5. Một ca lỗi hiển thị đúng và có cách tiếp tục.
-6. Một bước MFA hoặc required action quan trọng hoạt động.
-7. Ngôn ngữ và focus bàn phím cơ bản còn đúng.
-8. Các node thực sự phục vụ cùng bản đã kiểm thử.
+1. The realm selects the expected theme name and type.
+2. Requests via public URLs fetch required assets.
+3. No related template or script errors appear in server logs or browsers.
+4. Sign-in with a test account completes.
+5. An error state renders clearly with a valid path forward.
+6. A key MFA step or required action works.
+7. Core localization and keyboard focus remain intact.
+8. Nodes actually serve the same tested build.
 
-Với thay đổi ảnh hưởng master hoặc đường đăng nhập quản trị, phải có đường quản trị và khôi phục đã được xác minh trước đó. Một theme đăng nhập hỏng có thể làm người vận hành không hoàn tất đăng nhập, dù server vẫn chạy.
+For changes impacting `master` or administrative sign-in paths, verify an alternative admin and recovery path beforehand. A broken login theme can block operators from signing in even while the server runs normally.
 
-Không sửa thêm thủ công trên một node trong lúc xác nhận rồi bỏ quên sự khác biệt. Nếu cần sửa, tạo artifact mới và lặp lại phạm vi kiểm tra phù hợp.
+Do not apply ad-hoc manual patches on one node during verification and leave nodes out of sync. If fixes are needed, build a new artifact and re-run the appropriate checks.
 
-## 14. Chẩn đoán những lỗi thường gặp
+## 14. Diagnosing common failures
 
-| Triệu chứng | Điểm cần kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Theme không xuất hiện trong lựa chọn | Tên, loại, cấu trúc đóng gói, vị trí phân phối và bước chuẩn bị server |
-| Trang về giao diện gốc hoặc không như mong muốn | Lựa chọn realm, fallback, parent và cache |
-| Asset trả `404` | Đường dẫn, chữ hoa/thường, đóng gói thiếu file và URL công khai |
-| CSS tải nhưng bố cục mất nền | Danh sách style đã thay giá trị kế thừa hoặc sai parent |
-| Lúc đúng lúc sai | Các node khác artifact, cache hoặc định tuyến |
-| Lỗi biến template sau nâng cấp | Template ghi đè cũ không còn tương thích ngữ cảnh mới |
-| Trang đầu đúng nhưng OTP hoặc reset hỏng | Kiểm thử chưa bao phủ template hoặc fragment dùng chung |
-| Tiếng Việt lỗi dấu hoặc hiện key | Encoding, message bundle, locale và placeholder |
-| Browser báo script bị chặn | CSP, nguồn tài nguyên hoặc phụ thuộc chưa phù hợp |
-| Đăng nhập không hoàn tất dù giao diện đẹp | Form action, field, script hoặc dữ liệu giao dịch bị thay sai |
+| Theme missing from selector | Name, type, archive structure, distribution path, and server build/prep step |
+| Page falls back to base look or differs from expectations | Realm selection, fallback, parent, and caches |
+| Assets return `404` | Path, letter casing, missing packaged files, and public URL |
+| CSS loads but baseline layout breaks | Stylesheet list replaced inherited values or targeted wrong parent |
+| Works intermittently | Divergent artifacts across nodes, caches, or routing |
+| Template variable errors after upgrade | Stale overridden template incompatible with new context |
+| First page works, yet OTP or reset breaks | Testing missed shared fragments or downstream templates |
+| Broken Vietnamese diacritics or raw keys shown | Encoding, message bundles, locale, and placeholders |
+| Browser blocks scripts | CSP, asset origin, or unsuitable dependency |
+| Sign-in fails to complete despite clean visuals | Form action, fields, scripts, or transaction data altered incorrectly |
 
-Điều tra bằng request cụ thể, node phục vụ, phiên bản artifact và log phù hợp. Không ghi token, password, OTP, assertion hoặc toàn bộ URL callback vào báo cáo lỗi.
+Investigate using specific requests, serving node, artifact version, and relevant logs. Never record tokens, passwords, OTPs, assertions, or full callback URLs in bug reports.
 
-Không coi việc tắt CSP, bỏ kiểm tra hoặc ẩn thông báo lỗi là cách sửa một bản theme chưa tương thích.
+Do not treat disabling CSP, skipping checks, or hiding error notices as fixes for an incompatible theme.
 
-## 15. Rollback theo lỗi và phạm vi
+## 15. Scope-based rollback
 
-Xác định trước những dấu hiệu cần quay lại, chẳng hạn không hoàn tất đăng nhập, một phương thức MFA quan trọng hỏng, lỗi template tăng hoặc control cần thiết không sử dụng được.
+Define rollback triggers beforehand: inability to complete sign-in, a critical MFA method failing, rising template errors, or unusable required controls.
 
-Một đường rollback theme có thể gồm:
+A theme rollback path might follow:
 
 ```text
-Dừng mở rộng phạm vi phát hành
-Xác định artifact và lựa chọn theme trước đó
-Chuyển realm về theme đã kiểm thử tương thích server hiện tại
-Xử lý cache đúng phạm vi theo kế hoạch
-Chạy lại smoke test
-Theo dõi hành vi và ghi nhận kết quả
+Halt rollout expansion
+Identify prior artifact and theme selection
+Switch realm back to a theme tested on the current server
+Address scoped cache layers per plan
+Re-run smoke tests
+Monitor behavior and record results
 ```
 
-Giữ artifact cũ đủ lâu theo kế hoạch để không mất đường quay lại hoặc làm asset của trang đang mở biến mất.
+Retain prior artifacts long enough per plan so rollback paths stay viable and open pages do not lose assets.
 
-Nếu lỗi bắt nguồn từ server mới hoặc thay đổi schema, đổi theme có thể chưa đủ. Khi đó dùng quy trình khôi phục server và dữ liệu đã chuẩn bị, không tự suy rằng chỉ cần chạy lại image cũ.
+If the failure originates from a new server release or schema changes, switching themes alone may not suffice. Follow prepared server and data recovery procedures rather than assuming simply restarting an old image will work.
 
-Sau rollback, xử lý bản lỗi trong nguồn và quy trình phát hành. Không để một bản sửa tay trở thành trạng thái vận hành không có phiên bản.
+After rolling back, fix the defective build in source and the release pipeline. Never leave a manual hotfix as an unversioned operational state.
 
-## 16. Hồ sơ phát hành tối thiểu
+## 16. Minimal release record
 
-Một bản ghi có ích gồm:
+A useful record includes:
 
-| Thông tin | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Theme name, artifact và checksum | Xác định đúng nội dung đang chạy |
-| Keycloak và parent đã kiểm thử | Tái hiện hợp đồng tương thích |
-| Realm và loại theme áp dụng | Giới hạn phạm vi thay đổi |
-| Kết quả kiểm thử trước và sau phát hành | Chứng minh chức năng và giao diện |
-| Cache cùng chiến lược chuyển tiếp | Giải thích hành vi khi triển khai nhiều node |
-| Bản dự phòng và điều kiện rollback | Có hành động rõ khi lỗi |
-| Chủ sở hữu | Duy trì sau những lần nâng cấp tiếp theo |
+| Theme name, artifact, and checksum | Identify exact running contents |
+| Tested Keycloak and parent versions | Capture compatibility contract |
+| Target realm and theme types | Bound change scope |
+| Pre- and post-release test results | Evidenced functional and UI validation |
+| Cache and transition strategy | Explain multi-node rollout behavior |
+| Fallback version and rollback triggers | Clear action plan if failures occur |
+| Owner | Ongoing maintenance across future upgrades |
 
-Triển khai theme hoàn tất khi artifact nhất quán, lựa chọn theme đúng và các luồng xác thực quan trọng đã được kiểm chứng trên đường truy cập thật. Một quy trình có phiên bản, kế thừa có kiểm soát và kiểm thử sau nâng cấp giúp giao diện thương hiệu tiếp tục phục vụ đúng chức năng của hệ thống danh tính.
+Theme deployment is complete when artifacts are consistent, selections match, and critical authentication flows are verified over real access paths. Versioned pipelines, controlled inheritance, and post-upgrade verification keep brand styling aligned with identity system reliability.

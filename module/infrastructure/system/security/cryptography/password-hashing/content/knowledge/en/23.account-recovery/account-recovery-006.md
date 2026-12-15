@@ -1,134 +1,134 @@
-# Khôi phục khi mất MFA: lấy lại quyền truy cập mà không mở đường chiếm tài khoản
+# Recovering from lost MFA: regaining access without opening an account takeover path
 
-## 1. Mất MFA là một sự cố khôi phục, không phải lý do tự động bỏ qua xác thực
+## 1. Losing MFA is a recovery incident, not a reason to automatically skip authentication
 
-Một người dùng vẫn biết mật khẩu nhưng làm mất điện thoại chứa ứng dụng TOTP. Người khác thay điện thoại, mất khóa bảo mật FIDO2, không truy cập được thiết bị đã đăng ký passkey hoặc không còn số điện thoại nhận OTP. Họ cần lấy lại tài khoản; đồng thời hệ thống phải giả định rằng **kẻ tấn công cũng có thể khai báo “tôi mất MFA”** để cố đi vòng qua lớp bảo vệ thứ hai.
+A user still knows their password but loses the phone holding their TOTP app. Another swaps phones, misplaces a FIDO2 security key, loses access to a passkey-registered device, or no longer owns the phone number receiving OTPs. They need their account back; simultaneously, the system must assume **attackers can also claim "I lost MFA"** to try bypassing the second defensive layer.
 
-**MFA** (*multi-factor authentication*) yêu cầu bằng chứng từ nhiều yếu tố xác thực phù hợp, ví dụ mật khẩu và một authenticator bổ sung. Quy trình **khôi phục khi mất MFA** phải cung cấp con đường có kiểm soát để người dùng hợp lệ đăng ký lại phương thức xác thực, **không được biến một nút “quên MFA” thành lệnh tắt MFA cho bất kỳ ai biết mật khẩu**.
+**MFA** (*multi-factor authentication*) requires evidence from multiple appropriate authentication factors, such as a password plus an additional authenticator. A **lost-MFA recovery** flow must provide a controlled path for legitimate users to re-enroll authentication methods, **never turning a "forgot MFA" button into an off-switch for anyone who knows the password**.
 
-Bài học thuộc chương **Khôi phục tài khoản** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu xuyên suốt của mô-đun là lưu và xác minh mật khẩu an toàn trước việc dò đoán ngoại tuyến, phân biệt password hashing với mã hóa có thể giải mã, sử dụng Argon2id/bcrypt/scrypt/PBKDF2 cùng salt và work factor, rồi bảo vệ toàn bộ vòng đời đăng nhập.
+This lesson belongs to the **Account recovery** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The overarching goals of the module are storing and verifying passwords securely against offline guessing, distinguishing password hashing from decryptable encryption, applying Argon2id/bcrypt/scrypt/PBKDF2 with salts and work factors, and protecting the full login lifecycle.
 
-Khôi phục MFA nối tiếp những mục tiêu đó: **mật khẩu được hash tốt vẫn không đủ** nếu đường phục hồi cho phép kẻ tấn công đăng ký yếu tố mới chỉ bằng một email bị chiếm hoặc cuộc gọi hỗ trợ thiếu xác minh.
+MFA recovery builds directly on those goals: **well-hashed passwords are not enough** if a recovery path lets an attacker enroll a new factor using only a compromised email or an unverified support call.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân loại tình huống mất **một yếu tố**, mất **mọi yếu tố** và nghi ngờ **tài khoản bị chiếm**.
-2. Thiết kế thứ tự ưu tiên các phương án khôi phục: thiết bị dự phòng, passkey/khóa khác, mã dự phòng, rồi đến quy trình kiểm tra bổ sung.
-3. Sinh, lưu và **tiêu thụ một lần** recovery code đủ entropy; không nhầm chúng với OTP sáu chữ số.
-4. Xây luồng **xác thực quyền khôi phục → phiên hạn chế → đăng ký và kiểm chứng MFA mới → hoàn tất**, có thông báo và bảo vệ phiên.
-5. Xử lý nhân viên hỗ trợ, đăng nhập SSO, cảnh báo rủi ro, dữ liệu riêng tư, kiểm thử đồng thời và các tình huống có nghi ngờ gian lận.
+1. Classify scenarios involving loss of **one factor**, loss of **all factors**, and suspected **account takeover**.
+2. Design the priority order of recovery options: backup devices, another passkey/key, backup codes, and then enhanced verification workflows.
+3. Generate, store, and **atomically consume once** high-entropy recovery codes without confusing them with six-digit OTPs.
+4. Build the flow **verify recovery right → restricted session → enroll and verify new MFA → complete**, with notifications and session protection.
+5. Handle support staff, SSO logins, risk alerts, privacy data, concurrency tests, and suspected fraud cases.
 
-**Nguyên tắc chính:** đường khôi phục là một **đường xác thực có mức rủi ro cao**, không phải chức năng trợ giúp vô hại. Mức tin cậy cần tương xứng với quyền truy cập mà nó có thể khôi phục.
+**Core principle:** the recovery path is a **high-risk authentication path**, not a harmless help feature. Its trust level must match the access it can restore.
 
-## 2. Những tình huống “mất MFA” thực sự khác nhau
+## 2. "Lost MFA" scenarios are genuinely distinct
 
-| Tình huống | Người dùng còn gì? | Hướng xử lý thường phù hợp |
+| Scenario | What does the user still have? | Typically suitable handling |
 | --- | --- | --- |
-| Điện thoại TOTP hỏng nhưng còn khóa bảo mật đã đăng ký | Một authenticator độc lập vẫn hoạt động | Xác thực bằng khóa còn lại; đăng ký thay thế sau kiểm tra bổ sung theo chính sách |
-| Mất một passkey nhưng có passkey đồng bộ/khóa dự phòng | Có phương thức xác thực khác hợp lệ | Dùng phương thức còn lại, quản lý lại danh sách authenticator |
-| Mất ứng dụng OTP nhưng còn **mã khôi phục dùng một lần** đã phát hành | Bí mật phục hồi dự phòng | Kết hợp điều kiện khôi phục được quy định; tiêu thụ mã nguyên tử rồi đăng ký MFA mới |
-| Mất toàn bộ authenticator và mã dự phòng | Chỉ còn mật khẩu, email hoặc giấy tờ/thông tin hỗ trợ | Quy trình chứng minh quyền kiểm soát/định danh theo mức bảo đảm, có thể cần kiểm tra thủ công và trì hoãn |
-| Nghi email/điện thoại/máy đã bị chiếm | Kênh khôi phục có thể không đáng tin | Dừng tự động khôi phục, chuyển ứng phó sự cố và kiểm tra bằng kênh tin cậy khác |
-| Tài khoản doanh nghiệp đăng nhập qua IdP/SSO | Phương thức xác thực được tổ chức quản lý | Khôi phục tại IdP theo chính sách tổ chức, không tự bỏ qua MFA ở ứng dụng phụ thuộc |
+| TOTP phone broken, registered security key remains | An independent authenticator still works | Authenticate with remaining key; enroll replacement after policy-defined extra checks |
+| Lost one passkey, synced passkey/backup key remains | Another valid authentication method exists | Use remaining method and clean up authenticator list |
+| Lost OTP app, pre-issued **single-use recovery codes** remain | Backup recovery secret | Combine with required recovery conditions; consume code atomically, then enroll new MFA |
+| Lost all authenticators and backup codes | Only password, email, or support info/documents remain | Assurance-matched proof of control/identity workflow, potentially needing manual review and delays |
+| Suspected compromise of email/phone/device | Recovery channels may be untrustworthy | Halt automated recovery, escalate to incident response, verify via another trusted channel |
+| Enterprise account signing in via IdP/SSO | Authentication factors managed by the organization | Recover at the IdP per org policy; never bypass MFA locally in a relying application |
 
-“Còn mật khẩu đúng” và “còn quyền kiểm soát tài khoản” không đồng nghĩa. Mật khẩu có thể bị phishing, tái sử dụng từ vụ lộ dữ liệu khác hoặc đã bị đoán từ password hash database bị rò rỉ.
+"Still having the right password" and "still controlling the account" are not synonymous. Passwords can be phished, reused from another breach, or cracked from a leaked password hash database.
 
-### 2.1. Phân biệt quên mật khẩu và mất yếu tố thứ hai
+### 2.1. Distinguishing forgotten password and lost second factor
 
-**Quên mật khẩu:** người dùng cần thiết lập mật khẩu mới qua quy trình reset hợp lệ. Hệ thống không thể giải mã hash để trả mật khẩu cũ.
+**Forgotten password:** the user needs to set a new password through a valid reset workflow. The system cannot decrypt hashes to return old passwords.
 
-**Mất MFA:** người dùng cần khôi phục khả năng chứng minh yếu tố bổ sung hoặc đăng ký authenticator mới. **Đặt lại mật khẩu không được mặc định hủy các yếu tố MFA đã đăng ký.**
+**Lost MFA:** the user needs to restore proof of the additional factor or enroll a new authenticator. **Resetting the password must not by default clear registered MFA factors.**
 
-**Mất cả mật khẩu lẫn MFA:** mức độ rủi ro cao hơn; không nên ghép hai quy trình khôi phục yếu thành một phương thức “không cần bằng chứng”. Cần một chính sách phục hồi xác định rõ nguồn tin cậy độc lập và có thể cần hỗ trợ thủ công hoặc quy trình danh tính mạnh hơn.
+**Lost both password and MFA:** much higher risk; never combine two weak recovery workflows into a "no-evidence-needed" shortcut. A recovery policy must define trusted independent sources and may require manual support or stronger identity workflows.
 
-## 3. Mối đe dọa lớn nhất: biến khôi phục thành đường vòng chiếm tài khoản
+## 3. Greatest threat: turning recovery into an account takeover bypass
 
-Đặt giả thiết kẻ tấn công đã biết mật khẩu của người dùng nhưng bị chặn bởi passkey/TOTP. Nếu giao diện có nút:
+Assume an attacker already knows a user's password yet is blocked by a passkey/TOTP. If the UI offers:
 
 ```text
-Tôi mất MFA
-  -> gửi mã 6 chữ số tới email bất kỳ người yêu cầu nhập
-  -> xác nhận mã
-  -> tắt MFA
-  -> đăng nhập ngay với mật khẩu cũ
+I lost MFA
+  -> send 6-digit code to any email the requester enters
+  -> verify code
+  -> disable MFA
+  -> log in right away with the old password
 ```
 
-thì hệ thống đã cấp cho kẻ tấn công một con đường khác để vượt qua lớp bảo vệ, đặc biệt khi email cũng bị chiếm hoặc địa chỉ nhận mã có thể bị thay đổi tùy ý.
+then the system has handed the attacker an alternate route around its second layer—especially if the email is also compromised or the delivery address can be arbitrarily changed.
 
-Các nguy cơ điển hình:
+Typical threats:
 
-- **Chiếm kênh khôi phục:** email, SIM hoặc thiết bị nhận thông báo không còn do chủ tài khoản kiểm soát.
-- **Social engineering:** người gọi tổng đài biết họ tên, số điện thoại, email, lịch sử mua hàng và gây áp lực để nhân viên xóa MFA.
-- **Credential stuffing:** mật khẩu đúng đến từ vụ lộ khác; kẻ tấn công tìm thêm đường reset MFA.
-- **Phishing mã dự phòng:** recovery code hoặc reset link bị người dùng nhập vào trang giả.
-- **Lạm dụng session cũ:** một phiên đã bị đánh cắp yêu cầu đăng ký authenticator mới mà không reauthenticate.
-- **Race/replay:** cùng một mã khôi phục bị gửi đồng thời nhiều lần và được chấp nhận hơn một lần.
-- **Account enumeration/DoS:** API tiết lộ ai bật MFA, hoặc kẻ xấu gửi nhiều yêu cầu khôi phục để khóa tài khoản/ném spam.
+- **Recovery channel compromise:** email, SIM, or notification device is no longer controlled by the account owner.
+- **Social engineering:** caller recites full name, phone number, email, and purchase history while pressuring support to delete MFA.
+- **Credential stuffing:** valid password comes from another breach; attacker probes for an MFA reset path.
+- **Phishing backup codes:** user enters a recovery code or reset link on a spoofed page.
+- **Stale session abuse:** a stolen session requests enrolling a new authenticator without reauthentication.
+- **Race/replay:** the same recovery code is submitted concurrently multiple times and accepted more than once.
+- **Account enumeration/DoS:** API reveals who has MFA enabled, or bad actors spam recovery requests to lock accounts/flood inboxes.
 
-### Đừng nhầm nguồn tin cậy
+### Do not confuse trust sources
 
-Một email dùng để **thông báo về thay đổi MFA** không nhất thiết đủ làm **yếu tố duy nhất cho phép thay đổi MFA**. Tương tự, SMS có thể hỗ trợ một số quy trình nhưng chịu rủi ro hoán đổi SIM và chiếm số. Không có phương án khôi phục nào mặc nhiên đủ an toàn chỉ vì được gửi qua “kênh thứ hai”; cần đánh giá **độc lập của kênh, độ bảo đảm của bước xác minh và giá trị tài khoản**.
+An email used to **notify about MFA changes** is not necessarily strong enough to act as the **sole factor authorizing MFA changes**. Likewise, SMS can assist some flows yet carries SIM-swap and number-takeover risks. No recovery option is inherently safe merely for using a "second channel"; evaluate **channel independence, verification assurance, and account value**.
 
-## 4. Chuẩn bị từ trước: khôi phục phải được thiết kế ngay lúc bật MFA
+## 4. Prepare ahead: recovery must be designed when MFA is enabled
 
-Phục hồi an toàn dễ hơn nhiều nếu hệ thống lên kế hoạch **trước khi người dùng mất yếu tố xác thực**.
+Safe recovery is far easier when planned **before users lose their authenticators**.
 
-### 4.1. Khuyến khích nhiều authenticator độc lập
+### 4.1. Encourage multiple independent authenticators
 
-Nếu kiến trúc hỗ trợ, cho người dùng đăng ký nhiều thiết bị/passkey hoặc khóa bảo mật dự phòng. Ví dụ một khóa FIDO2 để dùng hằng ngày và một khóa dự phòng được cất ở nơi an toàn; khi mất một khóa, người dùng vẫn có thể đăng nhập bằng khóa còn lại.
+Where architecture supports it, allow enrolling multiple devices/passkeys or backup security keys—for example, a daily FIDO2 key plus a backup key kept somewhere safe. If one key is lost, the user can still sign in with the other.
 
-Tuy nhiên **độc lập không phải lúc nào cũng tuyệt đối**: hai passkey đồng bộ qua cùng một tài khoản cloud có thể cùng phụ thuộc vào cơ chế khôi phục của nhà cung cấp đó. Cần giải thích đường khôi phục thực tế chứ không chỉ đếm số “thiết bị đã đăng ký”.
+However, **independence is not always absolute**: two passkeys synced via the same cloud account may depend on that provider's single recovery mechanism. Explain real recovery dependencies rather than merely counting "registered devices."
 
-### 4.2. Phát hành recovery codes trước khi có sự cố
+### 4.2. Issue recovery codes before incidents happen
 
-Mã khôi phục dự phòng nên được:
+Backup recovery codes should be:
 
-- Sinh ngẫu nhiên bằng **CSPRNG**.
-- Có **entropy đủ lớn**, không dựa vào mã sáu chữ số hoặc dữ liệu định danh.
-- Ràng buộc đúng **tài khoản và mục đích khôi phục MFA**.
-- **Chỉ dùng một lần**, bị vô hiệu sau khi sử dụng, và có cơ chế xoay vòng/thu hồi.
-- Hiển thị **một lần** cho người dùng lưu ở nơi an toàn; không gửi kèm mã rõ trong log, ticket hoặc email không cần thiết.
-- Giới hạn tốc độ thử, kể cả khi mã có entropy cao.
+- Randomly generated via **CSPRNG**.
+- Sufficiently **high-entropy**, never six-digit codes or identifying info.
+- Bound to the exact **account and MFA recovery purpose**.
+- **Single-use**, invalidated once redeemed, with rotation/revocation controls.
+- Displayed **once** for the user to store safely; never included in plaintext inside logs, tickets, or unnecessary emails.
+- Rate-limited on attempts, even when codes have high entropy.
 
-Hệ thống nên cho phép xem **còn bao nhiêu mã chưa dùng**, tạo bộ mã mới sau khi người dùng xác thực đủ điều kiện và vô hiệu bộ mã cũ; **không có chức năng xem lại mã rõ đã phát hành**.
+Let users see **how many unused codes remain**, generate a new set after sufficient authentication (invalidating the old set), and **provide no feature to re-view previously issued plaintext codes**.
 
-### 4.3. Phương thức dự phòng không được yếu hơn một cách vô tình
+### 4.3. Fallbacks must not accidentally be weaker
 
-| Lựa chọn | Ưu điểm | Giới hạn/rủi ro |
+| Option | Pros | Limits/risks |
 | --- | --- | --- |
-| Authenticator/passkey dự phòng đã đăng ký | Ít phụ thuộc nhân viên hỗ trợ, có thể giữ mức xác thực mạnh | Cần người dùng chủ động chuẩn bị; phụ thuộc loại authenticator |
-| Mã khôi phục ngẫu nhiên một lần | Hoạt động khi mất thiết bị, dễ triển khai đúng bằng server | Có thể bị lộ/phishing, cần lưu trữ và rate limit |
-| Quy trình khôi phục do IdP doanh nghiệp quản lý | Có cơ chế nhân sự/quản trị và nguồn danh tính sẵn | Phụ thuộc chính sách IdP, phân quyền và khả năng giám sát |
-| Xác minh hỗ trợ thủ công | Có thể phục vụ người mất mọi phương thức | Dễ bị social engineering; đắt, chậm, cần phê duyệt và audit |
-| Email hoặc SMS đơn lẻ | Người dùng quen thuộc, triển khai được trong một số mức rủi ro | Dễ bị chiếm kênh; **không mặc định đủ** để vô hiệu MFA |
-| Câu hỏi bảo mật cá nhân | Dễ đưa vào giao diện | Đáp án thường đoán/tìm được; **không nên dùng làm bằng chứng duy nhất** |
+| Registered backup authenticator/passkey | Less support reliance; can preserve strong authentication | Requires user preparation; depends on authenticator model |
+| Single-use random recovery code | Works when device is lost; straightforward server implementation | Can be leaked/phished; needs secure storage and rate limits |
+| Enterprise IdP-managed recovery | Leverages existing HR/admin processes and identity sources | Depends on IdP policy, permissions, and monitoring |
+| Manual support verification | Can assist users who lost every method | Vulnerable to social engineering; costly, slow, needs approvals and audits |
+| Standalone email or SMS | Familiar to users; viable at certain risk levels | Vulnerable to channel takeover; **not implicitly sufficient** to disable MFA |
+| Personal security questions | Easy to put in UI | Answers often guessable/searchable; **should not serve as sole proof** |
 
-## 5. Entropy của recovery code và cách lưu an toàn
+## 5. Recovery code entropy and safe storage
 
-Recovery code dạng bearer là **một bí mật có thể được trình lên để khởi động phục hồi**. Với một mã được chọn đồng đều từ `2^H` giá trị, nếu kẻ tấn công thử `q` ứng viên khác nhau vào một mã mục tiêu, xác suất đoán đúng xấp xỉ `q / 2^H` khi `q` nhỏ hơn rất nhiều so với `2^H`.
+A bearer recovery code is a **secret that can be presented to initiate recovery**. For a code chosen uniformly from $2^H$ values, if an attacker tries $q$ distinct candidates against one target code, the probability of guessing correctly is roughly $q / 2^H$ when $q \ll 2^H$.
 
-Ví dụ, `secrets.token_urlsafe(16)` dùng **16 byte ngẫu nhiên**, tức **128 bit entropy nguồn**, trước khi mã hóa Base64URL. Chuỗi biểu diễn dài hơn 16 ký tự nhưng **encoding không tăng entropy**. Đây là ví dụ về một recovery code đủ dài; sản phẩm có thể chọn 32 byte (256 bit) nếu cách trình bày và UX phù hợp.
+For example, `secrets.token_urlsafe(16)` uses **16 random bytes**, meaning **128 bits of source entropy** prior to Base64URL encoding. The string exceeds 16 characters, yet **encoding adds no entropy**. This illustrates a sufficiently long recovery code; products may choose 32 bytes (256 bits) if formatting and UX fit.
 
-Khác với mật khẩu con người chọn, một recovery code 128–256 bit được sinh đúng bởi CSPRNG là **bí mật có entropy cao**. Vì vậy có thể lưu **SHA-256 digest** của code để tra cứu/xác minh, thay vì dùng Argon2id cho code ngẫu nhiên đó. Với mã số ngắn hoặc giá trị do người dùng tự nghĩ ra thì lập luận này **không còn đúng**.
+Unlike human-chosen passwords, a 128–256 bit recovery code properly generated by a CSPRNG is a **high-entropy secret**. You can therefore store a **SHA-256 digest** of the code for lookup/verification rather than running Argon2id on that random code. For short numeric codes or user-invented values, this rationale **no longer holds**.
 
-### 5.1. Mẫu Python: sinh và lưu digest, không lưu code rõ
+### 5.1. Python example: generating and storing digests without plaintext codes
 
 ```python
 import hashlib
 import secrets
 
-CODE_COUNT = 8           # Giá trị minh họa, không phải chuẩn bắt buộc.
-CODE_RANDOM_BYTES = 16   # 128 bit entropy nguồn cho mỗi code.
+CODE_COUNT = 8           # Illustrative value, not a mandatory standard.
+CODE_RANDOM_BYTES = 16   # 128 bits of source entropy per code.
 
 
 def recovery_code_digest(code: str) -> str:
-    """Domain separation cho verifier mã phục hồi MFA."""
+    """Domain separation for MFA recovery code verifiers."""
     data = b"mfa-recovery-code:v1\x00" + code.encode("ascii")
     return hashlib.sha256(data).hexdigest()
 
 
 def issue_recovery_codes() -> tuple[list[str], list[str]]:
-    """Trả code rõ cho lần hiển thị duy nhất và digest cho database."""
+    """Return plaintext codes for one-time display and digests for the database."""
     plaintext_codes = [
         secrets.token_urlsafe(CODE_RANDOM_BYTES)
         for _ in range(CODE_COUNT)
@@ -143,32 +143,32 @@ codes_to_display_once, digests_to_store = issue_recovery_codes()
 assert len(codes_to_display_once) == CODE_COUNT
 assert len(set(digests_to_store)) == CODE_COUNT
 
-# Production: gửi codes_to_display_once qua giao diện bảo mật cho người
-# đang thiết lập MFA; không ghi vào log và không lưu các code rõ.
-# Chỉ lưu digest cùng account_id, purpose, trạng thái và metadata.
+# Production: send codes_to_display_once via a secure UI to the person
+# setting up MFA; never write to logs and never persist plaintext codes.
+# Store only digests alongside account_id, purpose, state, and metadata.
 ```
 
-**Lưu ý về `\x00` trong ví dụ:** đó là byte phân tách domain ở đầu vào SHA-256, **không phải một phần của code người dùng gõ**. Một thiết kế sản xuất cần đặc tả chính xác định dạng/phiên bản code và dùng cùng quy tắc encoding ở bước phát hành lẫn xác minh.
+**Note on `\x00` in the example:** it is a domain-separation byte in the SHA-256 input, **not part of what the user types**. A production design must specify exact code formatting/versioning and apply identical encoding rules at both issuance and verification.
 
-Hãy dùng nguồn CSPRNG tin cậy. Không gọi `random.randint()`, không tạo mã từ timestamp, UUID có cấu trúc thời gian hoặc hash của email rồi tuyên bố mã đã đủ entropy.
+Always use a trusted CSPRNG. Never call `random.randint()`, and never construct codes from timestamps, time-based UUIDs, or email hashes and claim sufficient entropy.
 
-### 5.2. Metadata và trần kiểm tra
+### 5.2. Metadata and validation bounds
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `account_id` | Ràng buộc mã với đúng tài khoản |
-| `purpose = mfa_recovery` | Không cho dùng mã này như token reset mật khẩu hoặc xác minh email |
-| `code_digest` | Tra cứu mã mà không lưu code rõ |
-| `issued_at`, `generation_id` | Theo dõi đời bộ mã, hỗ trợ thay bộ mã |
-| `used_at` | Đảm bảo mỗi mã chỉ dùng được một lần |
-| `revoked_at` | Vô hiệu mã/bộ mã khi phát hiện lộ hoặc tạo bộ thay thế |
-| `expires_at` (nếu chính sách có) | Thời hạn tùy chính sách; không nhầm mã dự phòng lâu dài với grant ngắn hạn |
+| `account_id` | Binds the code to the exact account |
+| `purpose = mfa_recovery` | Blocks using the code as a password reset or email verification token |
+| `code_digest` | Looks up codes without storing plaintext |
+| `issued_at`, `generation_id` | Tracks code batch generation to support rotation |
+| `used_at` | Ensures each code can only be used once |
+| `revoked_at` | Invalidates codes/batches upon suspected exposure or replacement |
+| `expires_at` (if policy requires) | Optional expiration per policy; never conflate long-lived backup codes with short-lived grants |
 
-**Recovery code dự phòng không nhất thiết phải hết hạn sau 15 phút.** Mã được cấp từ trước có thể còn hiệu lực cho đến khi dùng, thu hồi hoặc thay bộ. Ngược lại, **recovery grant**/liên kết được phát hành sau một bước xét duyệt thường nên có thời hạn ngắn. Hai loại secret có vòng đời khác nhau, không nên dùng chung một chính sách TTL mà thiếu lý do.
+**Backup recovery codes do not necessarily expire after 15 minutes.** Pre-issued codes can remain valid until used, revoked, or rotated. Conversely, a **recovery grant**/link issued after a review step should normally have a short lifetime. The two secret types have distinct lifecycles and should not share one TTL policy without reason.
 
-### 5.3. Dùng một lần phải được thực thi bằng thao tác nguyên tử
+### 5.3. Single-use must be enforced atomically
 
-Không làm:
+Do not do this:
 
 ```text
 SELECT code WHERE used_at IS NULL
@@ -177,9 +177,9 @@ if found:
     allow_recovery()
 ```
 
-Hai request song song có thể cùng đọc `used_at IS NULL` trước khi một request cập nhật. Cần **conditional update hoặc transaction** đảm bảo tối đa một lần dùng thành công.
+Two parallel requests can both read `used_at IS NULL` before either updates. Use a **conditional update or transaction** ensuring at most one successful redemption.
 
-Ví dụ SQL minh họa (cú pháp tùy DB):
+Illustrative SQL example (syntax varies by DB):
 
 ```sql
 BEGIN;
@@ -193,260 +193,260 @@ WHERE account_id = :account_id
   AND revoked_at IS NULL
 RETURNING code_id;
 
--- Chỉ khi UPDATE trả đúng một hàng và các bước xác minh độc lập
--- đã được thỏa mãn, cấp một recovery grant HẠN CHẾ.
--- Không cấp phiên ứng dụng đầy đủ ngay chỉ từ một code.
+-- ONLY when UPDATE returns exactly one row and independent verification
+-- conditions are met, issue a RESTRICTED recovery grant.
+-- Never issue a full application session immediately from a single code.
 
 COMMIT;
 ```
 
-Với DB không hỗ trợ `RETURNING`, sử dụng phương án atomic tương đương. Bản ghi code chỉ là **một bằng chứng**; backend còn phải kiểm tra ngữ cảnh tài khoản, những điều kiện xác thực khác và hạn mức thử. Không lấy `account_id` tùy ý từ người gọi rồi bỏ qua ràng buộc trong dữ liệu server.
+For DBs without `RETURNING`, use an equivalent atomic pattern. The code record is only **one piece of evidence**; the backend must also validate account context, other authentication conditions, and attempt limits. Never take an arbitrary `account_id` from the caller and skip server-side data bindings.
 
-## 6. Luồng khôi phục khuyến nghị: xác minh, quyền hạn chế, rồi bind MFA mới
+## 6. Recommended recovery flow: verify, restrict permissions, then bind new MFA
 
-Một kiến trúc an toàn nên tách **quyền yêu cầu khôi phục** khỏi **quyền sử dụng toàn bộ tài khoản**.
+A secure architecture separates **authority to request recovery** from **authority to use the full account**.
 
 ```mermaid
 flowchart TD
-    A["Người dùng chọn khôi phục MFA"] --> B["Phản hồi chung, điều tiết yêu cầu"]
-    B --> C["Chọn phương án đã đăng ký / được phép"]
-    C --> D{"Còn authenticator khác?"}
-    D -->|Có| E["Xác minh bằng phương thức còn hoạt động"]
-    D -->|Không| F{"Còn recovery code hợp lệ?"}
-    F -->|Có| G["Kiểm tra các điều kiện cần + tiêu thụ code một lần"]
-    F -->|Không| H["Quy trình kiểm tra quyền khôi phục nâng cao"]
-    E --> I["Đánh giá rủi ro và quyền khôi phục"]
+    A["User selects MFA recovery"] --> B["Generic response, throttle requests"]
+    B --> C["Select registered / permitted option"]
+    C --> D{"Another authenticator available?"}
+    D -->|Yes| E["Verify using active method"]
+    D -->|No| F{"Valid recovery code available?"}
+    F -->|Yes| G["Check required conditions + single-use consume"]
+    F -->|No| H["Elevated recovery verification workflow"]
+    E --> I["Assess risk and recovery authority"]
     G --> I
     H --> I
-    I --> J{"Đủ điều kiện theo chính sách?"}
-    J -->|Không| K["Từ chối/điều tra, hỗ trợ bằng kênh tin cậy"]
-    J -->|Có| L["Cấp grant ngắn hạn: chỉ được bind MFA mới"]
-    L --> M["Đăng ký authenticator mới"]
-    M --> N["Kiểm chứng quyền kiểm soát authenticator mới"]
-    N --> O["Commit thay đổi, thu hồi bằng chứng cũ cần thu hồi"]
-    O --> P["Thông báo, xử lý phiên và theo dõi"]
+    I --> J{"Eligible under policy?"}
+    J -->|No| K["Reject/investigate; assist via trusted channel"]
+    J -->|Yes| L["Issue short-lived grant: bind new MFA only"]
+    L --> M["Enroll new authenticator"]
+    M --> N["Verify control of new authenticator"]
+    N --> O["Commit change, revoke old evidence as needed"]
+    O --> P["Notify, manage sessions, and monitor"]
 ```
 
-### 6.1. Không đồng nhất “đủ điều kiện khôi phục” với “đã đăng nhập”
+### 6.1. Do not equate "eligible for recovery" with "logged in"
 
-Một recovery code đúng có thể chứng minh người dùng giữ một bí mật dự phòng; nó **không nhất thiết thay thế tất cả các yếu tố** theo chính sách của dịch vụ. Ví dụ, tài khoản dùng mật khẩu + TOTP có thể yêu cầu mật khẩu hợp lệ **và** recovery code để mở luồng đăng ký TOTP mới.
+A valid recovery code proves the user holds a backup secret; it **does not necessarily replace all factors** under the service's policy. For example, a password + TOTP account may require a valid password **and** a recovery code to open the new-TOTP enrollment flow.
 
-Với tài khoản dùng passkey làm phương thức xác thực chính, không nên mặc định một recovery code đơn lẻ cho phép tạo mật khẩu và chiếm toàn bộ tài khoản. **Chính sách cần xác định cụ thể loại tài khoản, các bằng chứng đủ dùng và quyền mà grant khôi phục cấp**.
+For accounts using passkeys as primary authentication, a standalone recovery code should not implicitly permit creating a password and taking over the entire account. **Policy must specify account types, sufficient evidence, and the exact privileges a recovery grant conveys.**
 
-### 6.2. Recovery grant có phạm vi hẹp
+### 6.2. Narrowly scoped recovery grants
 
-Sau khi xác minh điều kiện khôi phục, tạo một **grant có mục đích riêng**. Grant không phải session đăng nhập đầy đủ:
+After verifying recovery eligibility, mint a **purpose-specific grant**. A grant is not a full login session:
 
 ```text
 purpose     = bind_replacement_mfa
-account_id  = tài khoản đã được xác định bởi server
-expires_at  = hạn ngắn, do chính sách quyết định
-used_at     = chưa sử dụng
-scope       = đăng ký/kiểm chứng authenticator mới
-issued_from = phương thức và sự kiện khôi phục đã được phê duyệt
+account_id  = server-resolved account
+expires_at  = short lifetime, governed by policy
+used_at     = unused
+scope       = enroll/verify new authenticator
+issued_from = approved recovery method and event
 ```
 
-Grant cần ngẫu nhiên đủ entropy hoặc được ký/xác thực bằng cơ chế an toàn, có kiểm soát một lần khi phù hợp, gắn phiên giao dịch/CSRF protection nếu dùng cookie. Không cho grant đổi email, chuyển tiền, xuất dữ liệu, tắt mọi chính sách bảo vệ hoặc cấp access token ứng dụng đầy đủ trước khi đạt điều kiện xác thực.
+Grants must have high random entropy or secure cryptographic signing/authentication, single-use enforcement where appropriate, and transaction/CSRF protection if cookie-backed. Never let a grant change email, transfer funds, export data, disable all security policies, or mint full application access tokens before authentication requirements are satisfied.
 
-### 6.3. Verify authenticator mới trước khi hoàn tất
+### 6.3. Verify the new authenticator before completion
 
-Với TOTP, hiển thị secret mới qua kênh bảo mật rồi yêu cầu người dùng nhập **một mã hiện tại** để chứng minh ứng dụng authenticator đã nhận secret. Không lưu seed TOTP dạng rõ trong log; bảo vệ secret khi lưu bằng cơ chế quản lý khóa phù hợp.
+For TOTP, display the new secret over a secure channel and require the user to enter **a current code** proving their authenticator app ingested the secret. Never write TOTP seeds in plaintext to logs; protect stored seeds with proper key management.
 
-Với WebAuthn/passkey/FIDO2, hoàn tất **nghi thức đăng ký và xác minh attestation/challenge/chính sách** qua thư viện phù hợp, ràng buộc đúng tài khoản và nguồn gốc (origin/rpId). Không tự coi việc client gửi một public key hay tên thiết bị là đã chứng minh kiểm soát authenticator.
+For WebAuthn/passkey/FIDO2, complete the **registration ceremony and verify attestation/challenge/policy** via a proper library, binding the exact account and origin (`origin`/`rpId`). Never assume a client submitting a public key or device name proves possession of the authenticator.
 
-Chỉ sau khi kiểm chứng authenticator mới và các bước bảo vệ đáp ứng chính sách, cập nhật danh sách MFA, thu hồi grant và ghi audit event. Trong trường hợp có nghi ngờ chiếm quyền, có thể cần xem xét giữ authenticator cũ tạm thời, chờ xét duyệt hoặc thông báo trên kênh tin cậy **trước khi** vô hiệu; lựa chọn này phụ thuộc threat model.
+Only after verifying the new authenticator and meeting policy safeguards should you update the MFA list, revoke the grant, and log an audit event. When takeover is suspected, consider keeping old authenticators temporarily, awaiting review, or notifying a trusted channel **before** invalidation; this choice depends on your threat model.
 
-## 7. Khôi phục khi còn một phiên đăng nhập hợp lệ
+## 7. Recovering while still holding a valid login session
 
-Một phiên hiện tại có thể giúp người dùng vào trang “Bảo mật tài khoản”, nhưng **session tồn tại không tự chứng minh người đang thao tác là chủ hợp pháp**. Phiên có thể bị đánh cắp, cookie có thể bị lộ, hoặc thiết bị còn đăng nhập đang nằm trong tay người khác.
+An existing session can let a user open the "Account security" page, yet **having an active session does not prove the operator is the rightful owner**. Sessions can be stolen, cookies leaked, or logged-in devices left in someone else's hands.
 
-Việc xóa/đổi phương thức MFA là **hành động nhạy cảm**. Nên cân nhắc:
+Removing/replacing MFA methods is a **sensitive action**. Consider:
 
-- Yêu cầu **reauthentication hoặc step-up** bằng authenticator còn dùng được trước khi xóa yếu tố cũ.
-- Đánh giá **độ mới của lần xác thực** và bối cảnh thiết bị/rủi ro, không dựa chỉ vào `session_id` tồn tại.
-- Nếu không còn authenticator nào, chuyển sang **luồng recovery có kiểm soát**, không biến session cũ thành quyền gỡ MFA vô điều kiện.
-- Gửi thông báo thay đổi qua kênh đã xác minh và cho phép người dùng báo cáo thao tác đáng ngờ.
-- Thu hồi/giới hạn các phiên có rủi ro, rotate session token và tránh session fixation khi nâng cấp quyền.
+- Requiring **reauthentication or step-up** with a still-usable authenticator before removing an old factor.
+- Evaluating **authentication freshness** and device/risk context rather than relying solely on `session_id` presence.
+- If no authenticators remain, routing into a **controlled recovery flow** rather than turning an old session into unconditional authority to strip MFA.
+- Sending change notifications via verified channels and letting users report suspicious activity.
+- Revoking/restricting risky sessions, rotating session tokens, and preventing session fixation on privilege elevation.
 
-**Không** coi yêu cầu đổi mật khẩu đã xác minh là bằng chứng tự động được phép tắt MFA. Mật khẩu và MFA là các lớp bảo vệ khác nhau.
+**Never** treat a verified password-change request as automatic proof permitting MFA removal. Passwords and MFA are distinct protective layers.
 
-## 8. Khôi phục thủ công khi đã mất hết phương án dự phòng
+## 8. Manual recovery when all backup options are lost
 
-Đây thường là tình huống có **rủi ro chiếm đoạt cao nhất**. Không có một câu hỏi bảo mật hay quy trình xác minh qua email áp dụng an toàn cho mọi mức độ bảo đảm.
+This typically carries the **highest takeover risk**. No single security question or email-verification loop works safely across every assurance level.
 
-### 8.1. Thiết kế chính sách phục hồi theo mức rủi ro
+### 8.1. Design risk-tiered recovery policies
 
-| Loại tài khoản | Điều nên cân nhắc | Không nên làm |
+| Account type | What to consider | What NOT to do |
 | --- | --- | --- |
-| Tài khoản cá nhân rủi ro thấp | Kênh khôi phục đã đăng ký, kiểm tra bổ sung, hạn mức và thông báo | Dựa vào thông tin công khai dễ biết như ngày sinh |
-| Tài khoản học tập có dữ liệu cá nhân | Bằng chứng độc lập theo chính sách, thời gian chờ hoặc hỗ trợ xác minh khi cần | Cấp toàn quyền chỉ vì biết email + mật khẩu |
-| Tài khoản quản trị viên | Nhiều bên phê duyệt, danh tính nội bộ/IdP, bước xác thực có mức bảo đảm cao | Cho một nhân viên hỗ trợ tắt MFA mà không audit |
-| Tài khoản doanh nghiệp/SSO | Khôi phục tại nhà cung cấp danh tính được ủy quyền, theo quy trình tổ chức | Ứng dụng phụ thuộc tự sinh “mật khẩu dự phòng” bỏ qua IdP |
-| Tài khoản đang có dấu hiệu chiếm quyền | Bảo toàn chứng cứ, cô lập đường khôi phục rủi ro và xác minh bằng kênh độc lập | Gửi grant tới email/điện thoại vừa bị nghi chiếm |
+| Low-risk personal account | Registered recovery channel, extra checks, limits, and notifications | Rely on easily discovered public info like birth date |
+| Educational account with personal data | Policy-based independent evidence, waiting periods, or verification support when needed | Grant full rights just for knowing email + password |
+| Administrative account | Multiple approvers, internal/IdP identity, high-assurance verification steps | Let one support agent turn off MFA without audits |
+| Enterprise/SSO account | Recover at authorized identity provider per org process | Relying app generating local "backup passwords" bypassing the IdP |
+| Account showing signs of takeover | Preserve evidence, isolate risky recovery paths, verify via independent channel | Send grants to the very email/phone suspected of compromise |
 
-Mức bảo đảm của tài khoản có thể liên quan quy định/nội quy riêng. Cần đối chiếu chính sách và các chuẩn xác thực đang áp dụng; không khẳng định một bộ giấy tờ hoặc cuộc gọi video **mặc nhiên** đáp ứng mọi mức bảo đảm.
+Account assurance requirements may tie into specific regulations or internal rules. Check applicable policies and authentication standards; never assert that a set of documents or a video call **automatically** satisfies every assurance level.
 
-### 8.2. Chống social engineering ở bộ phận hỗ trợ
+### 8.2. Defending against social engineering in support
 
-Nhân viên hỗ trợ thường bị yêu cầu “giải quyết gấp, xóa MFA giúp tôi”. Những dữ kiện như họ tên, email, tên lớp, số đơn hàng, lịch sử đăng nhập hoặc địa chỉ có thể **đã bị lộ** hoặc dễ được thu thập. Chúng có thể hỗ trợ điều tra nhưng không nên là bằng chứng duy nhất cho phép thay đổi MFA.
+Support agents are routinely urged: "It's urgent, delete MFA for me." Facts such as full name, email, class name, order IDs, login history, or addresses may **already be leaked** or easily collected. They can assist investigation yet should never serve as sole proof to change MFA.
 
-Quy trình thủ công nên có:
+Manual workflows should include:
 
-1. **Phân định rõ quyền**: nhân viên tuyến đầu không thể một mình trực tiếp gỡ MFA/đăng ký authenticator mới cho tài khoản đặc quyền.
-2. Bằng chứng độc lập phù hợp với cấp độ bảo đảm; xác minh qua **kênh đã đăng ký trước đó**, không dùng địa chỉ mới do người gọi cung cấp mà chưa xác nhận.
-3. **Dual control/four-eyes** hoặc phê duyệt cấp cao với tài khoản nhạy cảm; log người phê duyệt, lý do và tham chiếu ticket.
-4. Grant **hạn chế và có thời hạn**, thay vì tắt MFA vô hạn rồi nhắn người dùng “tự bật lại”.
-5. Thông báo trên kênh tin cậy, khả năng đánh dấu yêu cầu gian lận và cơ chế ngưng khôi phục khi phát hiện mâu thuẫn.
-6. Audit và rà soát định kỳ các hành động hỗ trợ; tránh lưu bản sao giấy tờ tùy thân vượt mục đích/thời hạn cần thiết.
+1. **Explicit role separation:** tier-1 agents cannot unilaterally remove MFA/enroll new authenticators for privileged accounts.
+2. Independent proof commensurate with assurance level; verify via **previously registered channels**, never an unconfirmed new address provided by the caller.
+3. **Dual control/four-eyes** or senior approval for sensitive accounts; log approver, rationale, and ticket reference.
+4. **Restricted, time-bound** grants instead of disabling MFA indefinitely and telling the user to "turn it back on yourself."
+5. Notifications on trusted channels, fraud-flagging capabilities, and halting recovery when contradictions emerge.
+6. Regular audits and reviews of support actions; avoid retaining ID document copies beyond necessary purpose/retention limits.
 
-**Không chỉ dựa vào email hoặc SMS có thể đã bị chiếm** khi nguy cơ đã thể hiện chính kênh đó bị xâm nhập. Nếu không thể xác minh đủ, một kết quả an toàn có thể là **không khôi phục ngay** và cung cấp quy trình giải quyết có giám sát.
+**Never rely solely on email or SMS that may itself be compromised** when signs indicate that very channel is breached. If sufficient verification is impossible, a safe outcome may be **denying immediate recovery** and offering a supervised resolution workflow.
 
-### 8.3. Thời gian chờ không thay thế xác minh
+### 8.3. Waiting periods do not replace verification
 
-Một số hệ thống áp dụng **delay/cooling-off period** trước khi thay đổi yếu tố xác thực. Nó tạo cơ hội gửi cảnh báo và can thiệp, nhưng không giúp một yêu cầu thiếu bằng chứng trở nên hợp lệ. Thời gian chờ chỉ hữu ích khi kết hợp với kênh thông báo tin cậy, cơ chế phản đối/khóa khẩn cấp và đánh giá rủi ro tương xứng.
+Some systems apply a **delay/cooling-off period** before altering authentication factors. It creates an opportunity to send alerts and intervene, yet it cannot make an unverified request valid. Waiting periods help only when combined with trusted notification channels, emergency contest/lock mechanisms, and commensurate risk evaluation.
 
-## 9. Phân biệt reset token, recovery code và TOTP
+## 9. Distinguishing reset tokens, recovery codes, and TOTP
 
-| Bí mật/cơ chế | Nguồn hoặc vòng đời | Mục đích | Cách bảo vệ và lưu trữ |
+| Secret/mechanism | Origin or lifecycle | Purpose | Protection and storage |
 | --- | --- | --- | --- |
-| **Password** | Người dùng chọn; có thể dùng lâu | Yếu tố “biết” | Password hashing có salt/work factor: Argon2id, scrypt, bcrypt, PBKDF2 |
-| **TOTP seed** | Secret chia sẻ khi enroll; sinh mã theo thời gian | Authenticator OTP | Cần bảo vệ secret khi lưu; không thể verify TOTP nếu chỉ giữ hash một chiều của seed |
-| **Mã TOTP 6 chữ số** | Giá trị ngắn, thay đổi định kỳ | Chứng minh sở hữu seed trong thời gian ngắn | Giới hạn thử, cửa sổ thời gian, replay control; không coi là recovery code entropy cao |
-| **Recovery code CSPRNG** | Bộ mã được cấp khi enroll, thường tồn tại đến khi dùng/thu hồi | Phương thức dự phòng cho bước khôi phục | Digest/HMAC của code, gắn tài khoản, một lần, rate limit, không hiển thị lại |
-| **Password-reset token** | Bí mật ngẫu nhiên, cấp khi yêu cầu reset | Đặt mật khẩu mới | Digest, hạn ngắn, một lần, đúng tài khoản/mục đích |
-| **Recovery grant** | Sau khi đạt điều kiện phục hồi | Chỉ cho phép bind MFA mới | Scope hẹp, TTL ngắn, kiểm tra lần dùng và trạng thái |
-| **Session token** | Sau khi xác thực hoàn tất | Truy cập dịch vụ theo quyền đã cấp | Bảo vệ cookie, expiry/rotation/revocation, không dùng thay bằng chứng khôi phục một cách mặc định |
+| **Password** | User-chosen; potentially long-lived | "Something you know" factor | Salted/work-factored password hashing: Argon2id, scrypt, bcrypt, PBKDF2 |
+| **TOTP seed** | Shared secret at enrollment; generates time-based codes | OTP authenticator | Must protect secret at rest; cannot verify TOTP from a one-way hash of the seed alone |
+| **6-digit TOTP code** | Short value changing periodically | Proves seed possession briefly | Attempt limits, time windows, replay controls; never treat as high-entropy recovery code |
+| **CSPRNG recovery code** | Batch issued at enrollment; typically persists until used/revoked | Backup method for recovery step | Digest/HMAC of code, bound to account, single-use, rate-limited, never re-displayed |
+| **Password-reset token** | Random secret issued on reset request | Setting a new password | Digest, short lifetime, single-use, exact account/purpose |
+| **Recovery grant** | Issued after passing recovery criteria | Permits binding new MFA only | Narrow scope, short TTL, usage and state checks |
+| **Session token** | Issued after full authentication | Accessing service per granted rights | Cookie protection, expiry/rotation/revocation; not default recovery proof |
 
-### Tại sao không dùng SHA-256 cho mọi bí mật?
+### Why not use SHA-256 for every secret?
 
-Recovery code đủ entropy do CSPRNG tạo có thể được lưu dưới dạng SHA-256 digest, vì việc đoán trực tiếp giá trị 128–256 bit gần như không khả thi với mô hình brute force thông thường.
+High-entropy CSPRNG recovery codes can be stored as SHA-256 digests because directly guessing a 128–256 bit value is practically infeasible under standard brute-force models.
 
-**Mật khẩu** con người chọn thường không có entropy tương đương; nếu lưu `SHA256(password)`, người tấn công có bản sao database có thể thử các mật khẩu phổ biến với tốc độ lớn. Password hashing cần work factor (và nếu có thể, memory hardness) cùng salt riêng.
+Human-chosen **passwords** rarely possess comparable entropy; storing `SHA256(password)` lets attackers with a database copy test common passwords at massive speed. Password hashing requires a work factor (and ideally memory hardness) plus unique salts.
 
-**TOTP seed** cần được lấy ra để tính/xác minh mã TOTP; thường phải bảo vệ bằng encryption có quản lý khóa và phân quyền phù hợp, thay vì chỉ lưu một hash không thể truy xuất seed.
+**TOTP seeds** must be retrieved to compute/verify TOTP codes; they generally require key-managed encryption and strict access control rather than an unrecoverable one-way hash.
 
-Những bí mật này có vòng đời và threat model khác nhau; không chọn thuật toán chỉ theo việc chúng đều được gọi chung là “token”.
+These secrets have distinct lifecycles and threat models; never pick an algorithm just because everything gets casually called a "token."
 
-## 10. Luồng ứng dụng: kiểm soát replay, privilege escalation và thay đổi đồng thời
+## 10. Application flow: controlling replay, privilege escalation, and concurrent changes
 
-Ở quy mô nhiều instance, cần suy nghĩ về **thao tác nguyên tử**, **trạng thái giao dịch** và **quyền hạn tối thiểu**.
+Across multiple instances, reason carefully about **atomic operations**, **transaction state**, and **least privilege**.
 
-### 10.1. State machine minh họa
+### 10.1. Illustrative state machine
 
 ```text
 NORMAL_MFA_ENABLED
    |
-   | yêu cầu khôi phục, rate limit và xác minh bằng chứng
+   | recovery requested, rate-limited, and evidence verified
    v
 RECOVERY_PENDING
    |
-   | phê duyệt theo policy, tạo grant giới hạn
+   | approved per policy, restricted grant created
    v
 RECOVERY_AUTHORIZED
    |
-   | enroll + verify authenticator mới
+   | enroll + verify new authenticator
    v
 NEW_FACTOR_VERIFIED
    |
-   | transaction: bind mới, xử lý factor cũ, revoke grant
+   | transaction: bind new, handle old factor, revoke grant
    v
 RECOVERED_MFA_ENABLED
 
-Nhánh từ chối/hết hạn/hủy: REJECTED_OR_EXPIRED
-   -> Không được cấp quyền ứng dụng đầy đủ.
+Rejection/expiration/cancellation branch: REJECTED_OR_EXPIRED
+   -> Must NOT grant full application privileges.
 ```
 
-Không cho phép request thứ hai đi từ `RECOVERY_PENDING` thẳng tới `RECOVERED_MFA_ENABLED` chỉ vì có `account_id` giống nhau. Mỗi bước cần kiểm tra quyền và **phiên bản trạng thái hiện tại** ở server.
+Never allow a second request to jump directly from `RECOVERY_PENDING` to `RECOVERED_MFA_ENABLED` merely because `account_id` matches. Each transition must validate authority and **current server-side state version**.
 
-### 10.2. Tiêu thụ grant và commit authenticator
+### 10.2. Consuming grants and committing authenticators
 
-- Có thể dùng **optimistic locking/transaction** theo version của bản ghi bảo mật để tránh hai lần enroll đồng thời ghi đè hoặc tái kích hoạt một authenticator đã thu hồi.
-- Đảm bảo recovery grant **chỉ dùng cho mục đích và account đã cấp**. Không tin `account_id`/`purpose`/`scope` chỉ vì client đưa chúng vào JSON.
-- Thu hồi grant ngay khi hoàn tất, hết hạn hoặc tài khoản bị khóa do rủi ro; không để grant sống mãi trong tab trình duyệt.
-- Việc tạo authenticator mới phải có **bằng chứng kiểm soát authenticator**; không đơn thuần ghi seed/public key bất kỳ.
-- Không mở session đầy đủ trước khi bước MFA và các bước đánh giá rủi ro hoàn tất theo chính sách.
+- Use **optimistic locking/transactions** on the security record version so two concurrent enrollments cannot overwrite or reactivate a revoked authenticator.
+- Ensure recovery grants apply **strictly to the issued purpose and account**. Never trust `account_id`/`purpose`/`scope` just because the client supplies them in JSON.
+- Revoke grants immediately upon completion, expiration, or risk-triggered account lock; never leave grants alive indefinitely in browser tabs.
+- Creating a new authenticator must require **proof of authenticator control**; never blindly save an arbitrary seed/public key.
+- Never open a full session before MFA and risk evaluations finish per policy.
 
-### 10.3. Race condition trong khôi phục
+### 10.3. Race conditions in recovery
 
-Giả sử kẻ tấn công có một recovery code đã bị lộ và đồng thời gửi hai request. Nếu server thực hiện `SELECT code unused` rồi sau đó `UPDATE used_at` riêng lẻ, cả hai request có thể cho rằng code còn hợp lệ.
+Suppose an attacker holds a leaked recovery code and sends two requests simultaneously. If the server runs `SELECT code unused` and later runs a separate `UPDATE used_at`, both requests may consider the code valid.
 
-Vì vậy bước **claim code** phải atomic; sau khi claim, grant cần ràng buộc với đúng một recovery flow và không bị dùng lại. Một mã đã dùng có thể không hoàn tất recovery vì người dùng đóng tab; đây là **đánh đổi an toàn/UX** nên giải quyết bằng mã dự phòng khác hoặc đường khôi phục hợp lệ, không “đặt lại used_at=NULL” theo yêu cầu hỗ trợ chưa xác minh.
+Therefore, **claiming the code** must be atomic; once claimed, the grant binds strictly to one recovery flow and cannot be reused. A consumed code might fail to finish recovery if the user closes the tab; this **security/UX trade-off** should be resolved with another backup code or a valid recovery path—never by "resetting `used_at=NULL`" upon an unverified support plea.
 
-## 11. Thông báo, phiên đăng nhập và an toàn sau khi phục hồi
+## 11. Notifications, login sessions, and post-recovery safety
 
-Khôi phục MFA không chỉ kết thúc ở việc lưu seed mới.
+MFA recovery does not end at storing a new seed.
 
-### 11.1. Những hành động cần đánh giá sau khi bind MFA mới
+### 11.1. Actions to evaluate after binding new MFA
 
-1. **Thông báo thay đổi MFA** tới các kênh đã được xác minh và có khả năng vẫn an toàn, nêu thời gian và cách phản hồi nếu không phải chủ tài khoản thực hiện.
-2. Xem lại **authenticator cũ**: thu hồi yếu tố đã mất/nghi lộ theo chính sách; không thu hồi các yếu tố độc lập còn an toàn một cách máy móc nếu làm tăng rủi ro khóa người dùng.
-3. **Thu hồi grant** và các mã dự phòng đã tiêu thụ; khi tạo bộ recovery code mới, vô hiệu hóa bộ cũ theo quy tắc đã công bố.
-4. Xem xét **thu hồi session/refresh token** hoặc yêu cầu xác thực lại cho các phiên có rủi ro, đặc biệt khi nghi ngờ tài khoản bị chiếm.
-5. Áp dụng **step-up/reauthentication** cho những thao tác nhạy cảm ngay sau phục hồi nếu mức rủi ro cao.
-6. Lưu **audit event** có thời gian, loại phương thức, tác nhân/hành động hỗ trợ và kết quả, nhưng không chứa mã bí mật hoặc token.
+1. **Notify about the MFA change** across verified, still-secure channels, stating the timestamp and how to respond if not performed by the account owner.
+2. Review **old authenticators**: revoke lost/suspected compromised factors per policy; avoid mechanically wiping remaining independent safe factors if doing so risks locking out the user.
+3. **Revoke the grant** and consumed backup codes; when generating a new recovery code set, invalidate the old set under published rules.
+4. Consider **revoking sessions/refresh tokens** or demanding reauthentication on risky sessions, especially when takeover is suspected.
+5. Apply **step-up/reauthentication** for sensitive actions immediately after recovery when risk is elevated.
+6. Save **audit events** recording timestamp, method type, actor/support action, and outcome without secret codes or tokens.
 
-**Nếu người dùng bị mất MFA vì thiết bị bị đánh cắp**, nên đánh giá nguy cơ phiên trên chính thiết bị đó đang còn hoạt động. Đổi TOTP seed mà không vô hiệu phiên bị đánh cắp có thể không chặn kẻ tấn công tiếp tục sử dụng session.
+**If the user lost MFA because a device was stolen**, assess the risk of active sessions remaining on that device. Swapping a TOTP seed without invalidating stolen sessions may fail to stop an attacker from continuing to use an existing session.
 
-### 11.2. Tránh account enumeration và quấy rối bằng yêu cầu khôi phục
+### 11.2. Avoiding account enumeration and harassment via recovery requests
 
-Không cho endpoint `/mfa/recovery/request` trả khác nhau kiểu “email này có bật MFA” và “email không tồn tại” nếu thông tin đó không được phép công khai. Thời gian xử lý cũng có thể rò trạng thái nếu một nhánh trả về ngay còn nhánh kia gọi KDF hay gửi email.
+Never let `/mfa/recovery/request` respond differently for "this email has MFA enabled" versus "email does not exist" if that status is not meant to be public. Processing times can also leak state if one branch returns immediately while another invokes a KDF or sends mail.
 
-Áp dụng giới hạn yêu cầu theo nhiều chiều (tài khoản/định danh được chuẩn hóa, IP/nguồn, hệ thống) và giới hạn gửi thông báo. Không khóa vĩnh viễn MFA chỉ vì có người lạ liên tục yêu cầu recovery: đây có thể là hình thức **denial of service** đối với chủ tài khoản.
+Apply multi-dimensional request limits (normalized account/identifier, IP/source, global) and notification throttling. Never permanently lock MFA merely because a stranger spams recovery requests: that becomes a **denial of service** against the account owner.
 
-### 11.3. Trường hợp bắt buộc điều tra
+### 11.3. Mandatory investigation triggers
 
-Nếu có nhiều lần yêu cầu xóa MFA, thay đổi số điện thoại/email, truy cập từ thiết bị/mạng lạ, thất bại mật khẩu bất thường hoặc có dấu hiệu nhân viên hỗ trợ bị lừa, hãy **tăng mức kiểm tra và cân nhắc dừng tự động phục hồi**. Không dùng riêng IP hoặc GeoIP làm bằng chứng gian lận: VPN, mạng dùng chung và di chuyển hợp lệ có thể tạo tín hiệu sai.
+If there are repeated MFA-removal requests, phone/email changes, logins from unfamiliar devices/networks, abnormal password failures, or signs of support manipulation, **escalate verification and consider halting automated recovery**. Never treat IP or GeoIP alone as proof of fraud: VPNs, shared networks, and legitimate travel produce false signals.
 
-## 12. Tích hợp với password hashing và nâng cấp hash an toàn
+## 12. Integration with password hashing and safe hash upgrades
 
-Khôi phục MFA là **quy trình chứng minh quyền truy cập**, còn password hashing là **cách lưu/xác minh mật khẩu**. Cả hai phải phối hợp nhưng không thay thế nhau.
+MFA recovery is a **process for proving access authority**, whereas password hashing is **how passwords are stored and verified**. Both must work together without replacing each other.
 
-| Yếu tố hệ thống | Vai trò | Không nên nhầm với |
+| System component | Role | Must not be confused with |
 | --- | --- | --- |
-| **Argon2id/scrypt** | Password hashing memory-hard, salt riêng và tham số CPU/RAM | Mã dự phòng MFA hoặc reset token |
-| **bcrypt** | Password hashing theo cost, salt lưu trong chuỗi hash; lưu ý giới hạn byte ở nhiều thư viện | Phép mã hóa có thể giải mã mật khẩu |
-| **PBKDF2-HMAC-SHA256** | Password KDF với salt và số vòng lặp để verify mật khẩu | SHA-256 digest của recovery code entropy cao |
-| **Recovery code** | Bí mật dự phòng được sinh ngẫu nhiên và dùng một lần | Mật khẩu người dùng hoặc mã TOTP ngắn |
-| **Risk engine/rate limit** | Giới hạn thử trực tuyến và hành vi phục hồi bất thường | Bảo vệ chống crack hash ngoại tuyến khi DB bị lộ |
-| **MFA/step-up** | Bổ sung bằng chứng xác thực cho login hoặc thao tác nhạy cảm | Một lần verify mật khẩu thành công |
+| **Argon2id/scrypt** | Memory-hard password hashing with unique salt and CPU/RAM parameters | MFA backup codes or reset tokens |
+| **bcrypt** | Cost-based password hashing with salt embedded in hash string; mind byte limits in many libraries | Reversible encryption capable of decrypting passwords |
+| **PBKDF2-HMAC-SHA256** | Password KDF with salt and iteration count for verifying passwords | SHA-256 digest of a high-entropy recovery code |
+| **Recovery code** | Randomly generated single-use backup secret | User password or short TOTP code |
+| **Risk engine/rate limit** | Caps online guessing and anomalous recovery activity | Protection against offline hash cracking after a DB leak |
+| **MFA/step-up** | Additional authentication evidence for login or sensitive actions | A single successful password verification |
 
-### 12.1. Không reset MFA tự động chỉ vì mật khẩu được đổi
+### 12.1. Do not automatically reset MFA just because the password changed
 
-Khi người dùng đặt lại mật khẩu hợp lệ, tạo password hash **mới** với salt ngẫu nhiên và work factor hiện hành. Nhưng **không tự coi reset mật khẩu là bằng chứng cho phép xóa MFA**. Nếu đang mất cả mật khẩu lẫn MFA, chuyển sang nhánh phục hồi có chính sách riêng và mức kiểm tra phù hợp.
+When a user legitimately resets their password, compute a **new** password hash with a fresh random salt and current work factor. Yet **never treat a password reset as proof authorizing MFA deletion**. If both password and MFA are lost, route to the recovery branch with its own dedicated policy and assurance checks.
 
-### 12.2. Rehash mật khẩu cũ khi phù hợp
+### 12.2. Rehashing legacy passwords when appropriate
 
-Nếu người dùng vẫn biết mật khẩu và verify thành công với một hash lịch sử, có thể nâng cấp sau xác minh:
+If the user still knows their password and verifies successfully against a historical hash, it can be upgraded post-verification:
 
 ```mermaid
 flowchart TD
-    A["Nhập mật khẩu trong bước xác minh hợp lệ"] --> B["Verify bằng thuật toán/salt/cost đã lưu"]
-    B --> C{"Khớp?"}
-    C -->|Không| D["Từ chối, không cho bắt đầu recovery"]
-    C -->|Có| E{"Hash cần nâng cấp?"}
-    E -->|Có| F["Hash mới bằng mật khẩu vừa verify, salt mới/cost hiện tại"]
-    F --> G["Cập nhật có điều kiện, tránh ghi đè thay đổi đồng thời"]
-    E -->|Không| H["Giữ hash hiện tại"]
-    G --> I["Tiếp tục xác minh độc lập cho khôi phục MFA"]
+    A["Enter password in valid verification step"] --> B["Verify using stored algorithm/salt/cost"]
+    B --> C{"Matches?"}
+    C -->|No| D["Reject; do not start recovery"]
+    C -->|Yes| E{"Hash needs upgrade?"}
+    E -->|Yes| F["Rehash verified password with fresh salt/current cost"]
+    F --> G["Conditional update avoiding concurrent overwrite"]
+    E -->|No| H["Keep current hash"]
+    G --> I["Continue independent verification for MFA recovery"]
     H --> I
 ```
 
-Nếu mật khẩu **không biết**, không có cách biến một verifier cũ thành `Argon2id(password_gốc)` từ digest đơn thuần. Cần đặt lại mật khẩu bằng quy trình được xác minh; **không bao giờ giải mã hash** để gửi lại mật khẩu.
+If the password is **unknown**, there is no way to convert an old verifier into `Argon2id(original_password)` from the digest alone. The password must be reset via a verified workflow; **never decrypt hashes** to send old passwords back.
 
-### 12.3. Chi phí xác minh và DoS
+### 12.3. Verification costs and DoS
 
-Argon2id/scrypt có thể tiêu tốn RAM đáng kể; bcrypt/PBKDF2 cần CPU. Các endpoint recovery có thể bị bot thử mật khẩu hoặc mã. Hãy hạn chế số tác vụ KDF đồng thời, kiểm tra kích thước input, áp dụng rate limit và giới hạn bộ nhớ, đồng thời không giảm cost một cách âm thầm khi bị tấn công.
+Argon2id/scrypt can consume substantial RAM; bcrypt/PBKDF2 consume CPU. Recovery endpoints can be targeted by bots testing passwords or codes. Bound concurrent KDF executions, check input sizes, apply rate limits and memory caps, and never silently degrade cost parameters under attack.
 
-## 13. Logging, riêng tư và kiểm toán
+## 13. Logging, privacy, and auditing
 
-Quy trình khôi phục có thể xử lý thông tin cực kỳ nhạy cảm: phương thức xác thực, mã dự phòng, thông tin liên hệ và hồ sơ hỗ trợ. Do đó, chỉ ghi những gì cần thiết.
+Recovery workflows handle highly sensitive data: authentication methods, backup codes, contact info, and support case files. Log only what is necessary.
 
-### 13.1. Sự kiện nên theo dõi
+### 13.1. Events worth tracking
 
 ```text
 mfa_recovery_requested
 mfa_recovery_method_selected
-mfa_recovery_code_redeemed        # Không có giá trị code rõ
+mfa_recovery_code_redeemed        # No plaintext code value
 mfa_recovery_evidence_approved
 mfa_recovery_rejected
 mfa_recovery_grant_issued
@@ -457,40 +457,40 @@ mfa_recovery_grant_revoked
 mfa_recovery_suspicious_activity
 ```
 
-Thông tin audit có thể gồm `event_id`, mốc thời gian UTC, `account_id` nội bộ, loại phương án phục hồi, chính sách áp dụng, trạng thái, nguồn rủi ro ở mức tối thiểu, người/phương thức phê duyệt và tham chiếu ticket.
+Audit records can include `event_id`, UTC timestamp, internal `account_id`, recovery option type, applied policy, status, minimal risk origin, approver/approval method, and ticket reference.
 
-**Không ghi** mật khẩu, recovery code rõ, TOTP seed, reset token, khóa HMAC/pepper, session cookie, mã OTP hoặc ảnh giấy tờ tùy thân vào log ứng dụng. Nếu cần xử lý bằng chứng danh tính, phải có kho dữ liệu riêng được phân quyền, thời hạn lưu, mục đích và quy trình xóa.
+**Never log** passwords, plaintext recovery codes, TOTP seeds, reset tokens, HMAC keys/peppers, session cookies, OTP codes, or ID document photos in application logs. If identity evidence must be handled, use an isolated access-controlled store with retention limits, purpose bounds, and deletion workflows.
 
-### 13.2. Giám sát bất thường
+### 13.2. Anomaly monitoring
 
-Theo dõi tần suất yêu cầu recovery theo account và nguồn mạng; số lần code sai, grant hết hạn, thao tác hỗ trợ thủ công, thay đổi MFA hàng loạt, số tài khoản bị khóa nhầm và **độ trễ xử lý**. Phân biệt giữa sự cố người dùng mất thiết bị với chiến dịch thử nhiều tài khoản để tránh chặn hàng loạt người dùng hợp lệ cùng một gateway.
+Track recovery request frequency by account and network source; wrong code counts, expired grants, manual support actions, bulk MFA modifications, false lockouts, and **processing latency**. Distinguish incidents where users lose devices from multi-account credential-testing campaigns so legitimate users behind a shared gateway are not mass-blocked.
 
-## 14. Kiểm thử bảo mật khôi phục MFA
+## 14. Security testing for MFA recovery
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| M-01 | Người dùng còn khóa dự phòng hợp lệ | Có thể phục hồi theo quyền và chính sách; không xóa toàn bộ MFA một cách tự động |
-| M-02 | Recovery code đúng, chưa dùng | Có thể **tiếp tục luồng khôi phục hạn chế** khi các điều kiện khác cũng đúng |
-| M-03 | Recovery code sai hoặc bị sửa một ký tự | Bị từ chối, tăng bộ đếm phù hợp |
-| M-04 | Một recovery code đã dùng được gửi lại | Không được chấp nhận lần thứ hai |
-| M-05 | Hai request cùng redeem một code | Tối đa một lần claim thành công |
-| M-06 | Code của tài khoản A được dùng cho tài khoản B | Không cấp quyền do ràng buộc account |
-| M-07 | Code reset mật khẩu được đưa vào API MFA recovery | Không hợp lệ do sai purpose |
-| M-08 | Người dùng thiếu tất cả authenticator và recovery codes | Không tự động bỏ qua MFA; chuyển thủ tục kiểm tra nâng cao |
-| M-09 | Nhân viên hỗ trợ chỉ biết tên/email/đơn hàng | Không có quyền xóa MFA nếu thiếu bằng chứng độc lập |
-| M-10 | Kẻ tấn công biết mật khẩu nhưng không có yếu tố phục hồi | Không đăng ký được authenticator mới |
-| M-11 | Grant đã hết hạn/đã dùng/của account khác | Không thể hoàn tất bind MFA |
-| M-12 | Grant chỉ có scope bind MFA cố truy cập API dữ liệu | Bị từ chối do không có session đầy đủ |
-| M-13 | TOTP seed mới chưa được xác nhận bằng mã hiện tại | Không hoàn tất đăng ký TOTP |
-| M-14 | WebAuthn registration challenge/origin không hợp lệ | Không lưu authenticator mới |
-| M-15 | Khôi phục thành công | Có audit, thông báo, thu hồi grant, xử lý phiên theo chính sách |
-| M-16 | Mật khẩu được reset trong khi MFA recovery đang mở | Không tự hạ điều kiện MFA; kiểm soát thay đổi trạng thái đồng thời |
-| M-17 | Tài khoản dùng SSO/IdP | Tôn trọng ranh giới IdP, không phát hành bypass cục bộ |
-| M-18 | Email/điện thoại phục hồi bị nghi đã chiếm | Không tự chuyển grant sang chính kênh bị nghi ngờ |
-| M-19 | Bot gửi nhiều yêu cầu hồi phục cùng lúc | Rate limit, hạn mức KDF, quota gửi thông báo còn hiệu lực |
-| M-20 | Thay MFA nhưng phiên cũ trên thiết bị mất còn hợp lệ | Xử lý/revoke session theo rủi ro, không để đường chiếm quyền còn mở |
+| M-01 | User retains a valid backup key | Recovers per privileges and policy; does not wipe all MFA automatically |
+| M-02 | Valid, unused recovery code | Can **continue restricted recovery flow** when other conditions also pass |
+| M-03 | Wrong recovery code or one character altered | Rejected, increments appropriate counters |
+| M-04 | Already-used recovery code resubmitted | Never accepted a second time |
+| M-05 | Two requests redeem one code simultaneously | At most one claim succeeds |
+| M-06 | Account A's code used for account B | No access granted due to account binding |
+| M-07 | Password-reset code sent to MFA recovery API | Rejected due to purpose mismatch |
+| M-08 | User lacks all authenticators and recovery codes | Does not auto-bypass MFA; routes to elevated verification |
+| M-09 | Support agent knows only name/email/order ID | Lacks authority to delete MFA without independent evidence |
+| M-10 | Attacker knows password but lacks recovery factor | Cannot enroll a new authenticator |
+| M-11 | Expired/used/wrong-account grant | Cannot complete MFA binding |
+| M-12 | Grant scoped only to MFA binding tries accessing data APIs | Rejected because no full session exists |
+| M-13 | New TOTP seed not yet confirmed with current code | TOTP registration does not complete |
+| M-14 | Invalid WebAuthn registration challenge/origin | New authenticator not saved |
+| M-15 | Successful recovery | Audited, notified, grant revoked, sessions handled per policy |
+| M-16 | Password reset while MFA recovery is open | Does not auto-lower MFA requirements; concurrent state controlled |
+| M-17 | SSO/IdP account | Respects IdP boundary; no local bypass issued |
+| M-18 | Recovery email/phone suspected compromised | Does not route grants to the suspected channel |
+| M-19 | Bot sends burst of recovery requests | Rate limits, KDF concurrency caps, notification quotas hold |
+| M-20 | MFA replaced while old session on lost device remains valid | Session handled/revoked per risk; takeover path closed |
 
-### Unit test minh họa cho mã dự phòng
+### Illustrative unit test for backup codes
 
 ```python
 def test_generated_recovery_codes_are_distinct_and_hashable():
@@ -505,56 +505,56 @@ def test_generated_recovery_codes_are_distinct_and_hashable():
     )
 ```
 
-Test trên phát hiện một số lỗi dùng salt/code cố định nhưng **không chứng minh chất lượng CSPRNG**. Với giá trị 128 bit ngẫu nhiên, xác suất trùng vẫn khác 0 về mặt toán học nhưng rất nhỏ. Các test thực thi quan trọng khác cần kiểm tra transaction dùng một lần, ràng buộc account/purpose, tính giới hạn của grant và tình huống nhiều request cạnh tranh.
+This test catches certain fixed-salt/fixed-code bugs yet **does not prove CSPRNG quality**. With 128-bit random values, collision probability is mathematically nonzero though vanishingly small. Critical operational tests must verify single-use transactions, account/purpose bindings, grant scoping, and concurrent request races.
 
-## 15. Tình huống thực tế: mất điện thoại, biết mật khẩu nhưng email có rủi ro
+## 15. Practical scenario: lost phone, knows password, yet email is at risk
 
-Một học viên làm mất điện thoại có ứng dụng TOTP. Người này vẫn nhớ mật khẩu nhưng báo rằng email thường dùng cũng bị truy cập lạ. Hệ thống có ba lựa chọn:
+A student loses the phone carrying their TOTP app. They remember their password, yet report unfamiliar access to their usual email. The system has three choices:
 
-**A.** Nhập đúng mật khẩu và nhấn “Tôi mất MFA”; hệ thống tắt TOTP ngay.
+**A.** Enter the right password and click "I lost MFA"; the system disables TOTP right away.
 
-**B.** Gửi mã xác minh vào email cũ rồi tự động xóa MFA nếu mã được nhập đúng.
+**B.** Send a verification code to the old email and automatically delete MFA if entered correctly.
 
-**C.** Kiểm tra có authenticator hoặc recovery code dự phòng đã đăng ký không. Nếu không có, chuyển quy trình chứng minh quyền phục hồi theo chính sách; không dựa vào email đang bị nghi chiếm. Sau khi đủ điều kiện, cấp grant chỉ để enroll MFA mới, xác minh authenticator mới, cập nhật có điều kiện, thông báo và xử lý các phiên rủi ro.
+**C.** Check for a registered backup authenticator or recovery code. If absent, route to a policy-governed recovery-authority workflow without relying on the suspected compromised email. Once eligible, issue a grant solely to enroll new MFA, verify the new authenticator, conditionally update, notify, and handle risky sessions.
 
-**Hướng phù hợp là C.** A biến mật khẩu bị lộ thành đường tắt bỏ MFA. B có thể trao quyền cho kẻ đã chiếm email. C cho phép giữ mức bảo vệ của tài khoản trong khi vẫn mở một đường khôi phục có kiểm chứng.
+**The right path is C.** A turns a leaked password into a shortcut past MFA. B could hand authority to whoever compromised the email. C preserves account protection while still providing a verifiable recovery path.
 
-### Câu hỏi phân tích
+### Analytical questions
 
-1. Vì sao “biết mật khẩu” chưa đủ chứng minh người yêu cầu là chủ tài khoản?
-2. Nếu recovery code đã bị phishing, những lớp bảo vệ nào còn có thể giảm rủi ro?
-3. Khi nào email/SMS chỉ nên dùng làm **thông báo**, không phải bằng chứng duy nhất?
-4. Vì sao một grant phục hồi không nên là session ứng dụng đầy đủ?
-5. Vì sao phải chứng minh kiểm soát TOTP/passkey mới trước khi commit thay đổi?
-6. Tại sao thay MFA mới nhưng giữ session đã bị đánh cắp là chưa xử lý đủ sự cố?
-7. Nếu mất cả password lẫn MFA, đội hỗ trợ có thể “reset cả hai” chỉ dựa trên ngày sinh không?
-8. Bản ghi audit phải có những trường gì và tuyệt đối không được giữ những dữ liệu nào?
+1. Why is "knowing the password" insufficient to prove the requester is the account owner?
+2. If a recovery code was phished, what remaining defensive layers can still reduce risk?
+3. When should email/SMS serve solely as **notification**, not sole evidence?
+4. Why should a recovery grant not be a full application session?
+5. Why must control over a new TOTP/passkey be proved before committing the change?
+6. Why is replacing MFA while leaving stolen sessions active an incomplete incident response?
+7. If both password and MFA are lost, can support "reset both" based solely on birth date?
+8. Which fields must audit records include, and which data must they strictly omit?
 
-## 16. Checklist triển khai và kết luận
+## 16. Implementation checklist and conclusion
 
-- [ ] Người dùng được hướng dẫn đăng ký authenticator dự phòng hoặc lấy recovery codes **ngay khi bật MFA**.
-- [ ] Recovery codes do CSPRNG tạo, đủ entropy, hiển thị một lần, lưu digest, ràng buộc account và purpose.
-- [ ] Code được **tiêu thụ nguyên tử**, không replay/đổi account/cross-purpose.
-- [ ] Mã dự phòng, reset token và recovery grant có **vòng đời/phạm vi khác nhau**.
-- [ ] Khôi phục mất MFA không tự động được mở chỉ bằng reset mật khẩu hay biết email.
-- [ ] Phương án tự phục hồi phù hợp được phân biệt với phương án mất toàn bộ yếu tố cần kiểm tra nâng cao.
-- [ ] Nhân viên hỗ trợ có policy, phân quyền, phê duyệt và audit; không dựa vào câu hỏi bảo mật/PII dễ tra cứu làm bằng chứng duy nhất.
-- [ ] Grant phục hồi có scope hẹp, TTL và kiểm soát trạng thái; không tự cấp quyền truy cập dữ liệu.
-- [ ] Authenticator mới phải được **kiểm chứng** trước khi lưu và hoàn tất khôi phục.
-- [ ] Có thông báo, xử lý phiên, thu hồi grant/secret và đường phản đối khi phát hiện thay đổi gian lận.
-- [ ] API và hệ thống gửi thông báo có rate limit, hạn mức CPU/RAM và bảo vệ account enumeration.
-- [ ] Không log mã khôi phục, mật khẩu, TOTP seed, pepper, token hoặc cookie.
-- [ ] Password mới/rehash dùng Argon2id hoặc KDF phù hợp, **salt mới và work factor hiện hành**; không giải mã password hash.
-- [ ] Quy trình có test race, replay, SSO, MFA factor binding, session theft và false positive.
+- [ ] Guide users to enroll a backup authenticator or save recovery codes **right when enabling MFA**.
+- [ ] Generate CSPRNG recovery codes with high entropy, show once, store digests, and bind to account and purpose.
+- [ ] Consume codes **atomically**, blocking replay, cross-account use, and cross-purpose use.
+- [ ] Give backup codes, reset tokens, and recovery grants **distinct lifecycles and scopes**.
+- [ ] Never automatically unlock lost-MFA recovery solely through password reset or email knowledge.
+- [ ] Distinguish appropriate self-recovery paths from all-factors-lost cases requiring elevated checks.
+- [ ] Enforce support policies, role separation, approvals, and audits; never treat security questions/easily found PII as sole proof.
+- [ ] Keep recovery grants narrowly scoped, TTL-bound, and state-controlled; never auto-grant data access.
+- [ ] **Verify** new authenticators before saving and completing recovery.
+- [ ] Implement notifications, session handling, grant/secret revocation, and dispute paths for fraudulent changes.
+- [ ] Enforce rate limits, CPU/RAM caps, and account enumeration protections on APIs and notification dispatchers.
+- [ ] Never log recovery codes, passwords, TOTP seeds, peppers, tokens, or cookies.
+- [ ] Use Argon2id or an approved KDF with **new salts and current work factors** for new passwords/rehashes; never decrypt password hashes.
+- [ ] Test races, replay, SSO, MFA factor binding, session theft, and false positives.
 
-**Điểm cần ghi nhớ:** **khôi phục khi mất MFA phải được bảo vệ như một luồng xác thực nhạy cảm**. Ưu tiên phương thức dự phòng đã đăng ký; khi dùng recovery code, bảo đảm entropy CSPRNG, lưu digest và một lần sử dụng; khi không còn phương thức, tăng mức chứng minh và kiểm tra thay vì tự động bỏ MFA. Sau khi đủ điều kiện, chỉ cấp grant hạn chế, yêu cầu kiểm chứng authenticator mới, xử lý phiên và thông báo. Những biện pháp này **bổ sung**, không thay thế password hashing mạnh với salt và cost phù hợp.
+**Key takeaway:** **Lost-MFA recovery must be protected like a sensitive authentication flow.** Prefer pre-registered backup methods; when using recovery codes, guarantee CSPRNG entropy, digest storage, and single-use; when no method remains, escalate verification and review rather than auto-stripping MFA. Once eligible, issue only a restricted grant, require verifying the new authenticator, handle sessions, and notify. These controls **complement**—never replace—strong password hashing with proper salts and costs.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — MFA recovery, backup codes, thay đổi phương thức và phòng chống bỏ qua MFA.
-- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — token khôi phục, chống liệt kê tài khoản, thời hạn và một lần sử dụng.
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — reauthentication, bảo vệ đăng nhập và quản lý hành vi bất thường.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, scrypt, bcrypt, PBKDF2, salt và work factor.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — thiết lập/thay thế authenticator, khôi phục và các mức bảo đảm liên quan (đối chiếu phiên bản áp dụng).
-- W3C, [Web Authentication: An API for accessing Public Key Credentials](https://www.w3.org/TR/webauthn-3/) — đăng ký và xác minh WebAuthn/passkey theo relying party.
-- Python, [`secrets` module](https://docs.python.org/3/library/secrets.html) — tạo code ngẫu nhiên mật mã.
+- OWASP, [Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — MFA recovery, backup codes, factor changes, and preventing MFA bypass.
+- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — recovery tokens, anti-enumeration, lifetimes, and single-use.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — reauthentication, login defenses, and anomaly management.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, scrypt, bcrypt, PBKDF2, salts, and work factors.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — authenticator enrollment/replacement, recovery, and applicable assurance levels (check current edition).
+- W3C, [Web Authentication: An API for accessing Public Key Credentials](https://www.w3.org/TR/webauthn-3/) — WebAuthn/passkey registration and verification per relying party.
+- Python, [`secrets` module](https://docs.python.org/3/library/secrets.html) — cryptographically strong random codes.

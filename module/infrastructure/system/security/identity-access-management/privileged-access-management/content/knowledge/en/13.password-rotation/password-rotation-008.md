@@ -1,514 +1,514 @@
-# Dual account rotation
+# Dual Account Rotation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Password rotation**, dual account rotation là mô hình luân phiên hai tài khoản cho cùng một nhu cầu dịch vụ. Khi ứng dụng đang sử dụng tài khoản A, hệ thống chuẩn bị credential của tài khoản B, xác minh B, chuyển ứng dụng sang B rồi xử lý credential và phiên của A. Lần tiếp theo có thể chuyển theo chiều ngược lại.
+In the **Password rotation** chapter, dual account rotation is the model of alternating between two accounts for the same service need. While the application is using account A, the system prepares account B's credential, verifies B, migrates the application to B, and then handles A's credential and sessions. The next cycle can switch in the opposite direction.
 
-Trong **Privileged Access Management (PAM)**, mô hình này hữu ích với một số tài khoản dịch vụ và đường truy cập tới hạ tầng nhạy cảm. Nó cần kết hợp kiểm kê quyền, least privilege, vault, ownership, quản lý phụ thuộc, giám sát phiên và bằng chứng kiểm toán.
+In **Privileged Access Management (PAM)**, this model is useful for certain service accounts and access paths to sensitive infrastructure. It must be combined with permission inventory, least privilege, vaulting, ownership, dependency management, session monitoring, and audit evidence.
 
-**Hai tài khoản tạo điều kiện chuyển đổi theo giai đoạn, không tự bảo đảm không gián đoạn.** Kết quả phụ thuộc khả năng của hệ thống đích, cách ứng dụng nhận cả tên tài khoản lẫn mật khẩu và cơ chế thu hồi đường sử dụng cũ.
+**Having two accounts enables phased transition; it does not by itself guarantee zero disruption.** Results depend on target system capabilities, how the application receives both username and password, and mechanisms for revoking old usage paths.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dual account rotation với hai mật khẩu trên một tài khoản.
-- Xác định điều kiện áp dụng và các giới hạn của mô hình.
-- Thiết kế bộ credential nhất quán và cơ chế chuyển lựa chọn.
-- Điều phối chuẩn bị, công bố, chuyển consumer và thu hồi.
-- Xử lý lỗi từng giai đoạn mà không làm lệch trạng thái.
-- Xác minh quyền, kết nối mới, phiên cũ và bằng chứng hoàn tất.
+- Distinguish dual account rotation from two passwords on a single account.
+- Determine applicability conditions and limitations of the model.
+- Design consistent credential bundles and selection-switching mechanisms.
+- Coordinate preparation, publication, consumer migration, and revocation.
+- Handle errors at each phase without causing state drift.
+- Verify privileges, new connections, old sessions, and completion evidence.
 
-## 1. Mô hình hai tài khoản giải quyết vấn đề gì?
+## 1. What Problem Does the Two-Account Model Solve?
 
-Với một tài khoản chỉ chấp nhận một mật khẩu hiện hành, đổi mật khẩu tại đích có thể khiến những consumer chưa cập nhật không mở được kết nối mới. Nếu cập nhật ứng dụng trước, mật khẩu mới lại có thể chưa được đích chấp nhận.
+For an account that accepts only one active password, changing the password at the target can prevent un-updated consumers from opening new connections. If the application is updated first, the new password may not yet be accepted by the target.
 
-Dual account rotation tách giai đoạn chuẩn bị khỏi tài khoản đang phục vụ:
+Dual account rotation separates the preparation phase from the currently serving account:
 
 ~~~text
-Ban đầu:
-  Consumer --> tài khoản A với credential A hiện hành
-  Tài khoản B --> chưa được chọn cho luồng phục vụ này
+Initially:
+  Consumer --> account A with current credential A
+  Account B --> not yet selected for this serving flow
 
-Chuẩn bị:
+Preparation:
   Consumer --> A
-  Hệ thống quản lý --> tạo hoặc đổi credential B và xác minh
+  Management system --> create or change credential B and verify
 
-Chuyển đổi:
-  Consumer chuyển dần --> B
-  A còn được xử lý trong cửa sổ chuyển tiếp có kiểm soát
+Transition:
+  Consumers gradually switch --> B
+  A remains handled within a controlled transition window
 
-Hoàn tất:
+Completion:
   Consumer --> B
-  Credential cũ và phiên A được xử lý theo chính sách
+  Old credential and sessions of A handled per policy
 ~~~
 
-Lợi ích là có thể kiểm tra ứng viên B trước khi thay lựa chọn của consumer. Tuy nhiên, nếu consumer không hỗ trợ đổi tài khoản hoặc vẫn giữ cache vô thời hạn, mô hình chưa giải quyết được vấn đề.
+The benefit is being able to test candidate B before changing the consumer's selection. However, if the consumer does not support changing accounts or retains caches indefinitely, the model has not solved the problem.
 
-### Ba mô hình dễ nhầm
+### Three Easily Confused Models
 
-| Mô hình | Đặc điểm |
+| Model | Characteristics |
 | --- | --- |
-| Hai tài khoản luân phiên | A và B là hai principal riêng, mỗi principal có credential riêng |
-| Hai credential của một tài khoản | Một principal có nhiều vật liệu xác thực cùng hoặc khác hiệu lực |
-| Tài khoản quản lý đổi mật khẩu cho tài khoản đích | Một principal dùng quyền quản lý để reset principal khác |
+| Two alternating accounts | A and B are two distinct principals, each with its own credential |
+| Two credentials on one account | One principal has multiple authentication materials with shared or differing validity |
+| Admin account changing password for target account | One principal uses administrative rights to reset another principal |
 
-Một hệ thống có thể kết hợp các mô hình, nhưng không nên gọi chúng là cùng một cơ chế. Bài này tập trung vào hai principal luân phiên cho một mục đích dịch vụ.
+A system may combine models, but they should not be called the same mechanism. This lesson focuses on two alternating principals for a single service purpose.
 
-## 2. Khi nào mô hình phù hợp?
+## 2. When Is the Model Suitable?
 
-Cần đánh giá các điều kiện sau:
+Evaluate the following conditions:
 
-- Hệ thống đích cho phép tồn tại hai principal phục vụ cùng nhu cầu.
-- Ứng dụng có thể thay cả tên tài khoản và bí mật theo một bộ nhất quán.
-- Có cách cấp các khả năng nghiệp vụ cần thiết cho từng principal.
-- Có thể chuẩn bị và kiểm tra tài khoản chưa được chọn.
-- Các consumer có cơ chế nạp lại hoặc chuyển đổi trong khoảng chấp nhận.
-- Có cách ngăn consumer tiếp tục dùng credential cũ ngoài chính sách.
-- Có owner, điều phối và bằng chứng cho cả cặp tài khoản.
+- The target system allows two principals serving the same need.
+- The application can swap both username and secret as a consistent bundle.
+- A method exists to grant required operational capabilities to each principal.
+- The unselected account can be prepared and tested.
+- Consumers have reload or transition mechanisms within acceptable timeframes.
+- A method exists to stop consumers from continuing to use the old credential out of policy.
+- Ownership, coordination, and evidence exist for the entire account pair.
 
-### Những trường hợp cần thận trọng
+### Cases Requiring Caution
 
-| Trường hợp | Vấn đề |
+| Case | Problem |
 | --- | --- |
-| Đích chỉ có một tài khoản tích hợp duy nhất | Có thể không tạo được cặp principal tương đương |
-| Ứng dụng cố định username | Chỉ đổi password không thực hiện được chuyển tài khoản |
-| Quyền hoặc dữ liệu gắn chặt với principal | Hai tài khoản có thể không tương đương về hành vi |
-| Nhiều consumer không được kiểm kê | Khó biết khi nào tài khoản cũ có thể ngừng phục vụ |
-| Client không nạp lại hoặc giữ bí mật lâu dài | Lựa chọn mới không được áp dụng kịp thời |
-| Không kiểm soát được đường truy cập ngoài PAM | Không thể kết luận toàn bộ việc sử dụng cũ đã kết thúc |
+| Target has only a single built-in account | Equivalent principal pair may be impossible to create |
+| Application hardcodes username | Changing password alone cannot switch accounts |
+| Permissions or data tightly bound to principal | The two accounts may not behave equivalently |
+| Many uninventoried consumers | Hard to know when the old account can stop serving |
+| Clients fail to reload or hold secrets long-term | New selection is not applied in time |
+| Uncontrolled access paths outside PAM | Cannot conclude all old usage has ended |
 
-Nếu các điều kiện không phù hợp, cần đánh giá phương án khác như cải thiện khả năng nạp bí mật, dùng nhiều credential của một principal nếu được hỗ trợ hoặc chuyển sang danh tính có vòng đời phù hợp.
+If conditions do not fit, evaluate alternatives such as improving secret reloading, using multiple credentials on one principal if supported, or migrating to an identity with an appropriate lifecycle.
 
-Không tạo tài khoản quản trị toàn quyền thứ hai chỉ để làm cho mô hình trông dễ triển khai.
+Do not create a second full-privilege administrative account merely to make the model look easy to deploy.
 
-## 3. Hai tài khoản cần tương đương về nhiệm vụ, không chỉ về tên role
+## 3. Two Accounts Must Be Task-Equivalent, Not Just Share Role Names
 
-A và B phải thực hiện được cùng những tác vụ cần giữ. Nhưng “cùng role” chưa chắc tạo cùng hành vi.
+A and B must be able to perform the same required tasks. However, "same role" does not guarantee identical behavior.
 
-Cần xem xét theo nền tảng:
+Examine per platform:
 
-- Quyền trực tiếp, role, nhóm và kế thừa.
-- Scope tài nguyên và điều kiện truy cập.
-- Quyền sở hữu đối tượng.
-- Không gian tên, schema mặc định hoặc môi trường làm việc.
-- Chính sách dữ liệu phụ thuộc danh tính.
-- Giới hạn tài nguyên và hạn mức theo tài khoản.
-- Tác vụ hoặc cấu hình gắn với principal.
-- Cơ chế audit và liên kết với workload.
+- Direct permissions, roles, groups, and inheritance.
+- Resource scopes and access conditions.
+- Object ownership.
+- Namespaces, default schemas, or working environments.
+- Identity-dependent data policies.
+- Per-account resource limits and quotas.
+- Tasks or configurations bound to the principal.
+- Auditing mechanisms and workload attribution.
 
-Ví dụ, B đăng nhập được database nhưng không có quyền cần thiết trên đối tượng mà A đang sở hữu. Kiểm tra đăng nhập đơn thuần sẽ không phát hiện đầy đủ khác biệt đó.
+For example, B can log into the database yet lacks necessary permissions on objects owned by A. Simple login testing will not fully detect that difference.
 
-### Least privilege cho cả hai
+### Least Privilege for Both
 
-Mỗi tài khoản chỉ cần những khả năng phù hợp với nhiệm vụ. Nếu A đang có quyền dư, sao chép nguyên trạng sang B sẽ nhân đôi phạm vi cần xử lý.
+Each account needs only the capabilities fitting its task. If A currently holds excess permissions, copying them verbatim to B doubles the scope requiring protection.
 
-Nên xác định tập khả năng mong muốn trước, triển khai cho cả hai rồi kiểm tra. Những khác biệt có chủ ý phải được ghi nhận, không để thành lệch quyền không ai biết.
+Define the desired capability set first, deploy to both, and verify. Intentional differences must be documented rather than becoming unknown privilege drift.
 
-Hai tài khoản có quyền tương tự vẫn là hai đường tấn công. Mức phơi lộ cần được giới hạn bằng chính sách sử dụng, nguồn kết nối, vòng đời credential và khả năng ngừng tài khoản không được chọn.
+Two accounts with similar privileges still represent two attack paths. Exposure must be bounded by usage policies, connection sources, credential lifecycles, and ability to disable the unselected account.
 
-## 4. Phân biệt “được chọn” với “còn xác thực được”
+## 4. Distinguishing "Selected" from "Still Able to Authenticate"
 
-Trong mô hình này, từ “active” có thể gây hiểu nhầm. Cần chỉ rõ trạng thái đang nói tới.
+In this model, the word "active" can be misleading. Specify which state is being referenced.
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Được chọn cho yêu cầu mới | Bộ lựa chọn hiện hành chỉ consumer sang tài khoản này |
-| Có thể xác thực ở đích | Đích còn chấp nhận credential của tài khoản |
-| Đang có phiên | Có kết nối hoặc phiên đã được thiết lập |
-| Chưa được chọn | Không phải lựa chọn hiện hành, nhưng chưa chắc đã bị vô hiệu hóa |
-| Đã ngừng credential cũ | Credential cũ không còn được chấp nhận trong phạm vi xác minh |
-| Đã xử lý phiên | Những phiên thuộc mục tiêu đã kết thúc hoặc có trạng thái được chấp nhận |
+| Selected for new requests | Current selector points consumers to this account |
+| Able to authenticate at target | Target still accepts the account's credential |
+| Has active sessions | Established connections or sessions exist |
+| Unselected | Not the current selection, though not necessarily disabled |
+| Old credential stopped | Old credential is no longer accepted within verification scope |
+| Sessions handled | In-scope sessions terminated or in an accepted state |
 
-Một tài khoản không được chọn có thể vẫn đang có phiên. Một tài khoản bị chặn đăng nhập mới cũng có thể còn phiên hoạt động, tùy cơ chế đích.
+An unselected account may still have active sessions. An account blocked from new logins may also have active sessions, depending on target mechanisms.
 
-Vì vậy, không dùng một cờ “inactive” chung để kết luận cả ba lớp đã hết hiệu lực.
+Therefore, do not use a generic "inactive" flag to conclude all three layers have ceased validity.
 
-## 5. Kiến trúc logic
+## 5. Logical Architecture
 
 ~~~mermaid
 flowchart TD
-    Consumer[Ứng dụng và job] --> Resolve[Bộ phân giải credential logic]
-    Resolve --> Selection[Lựa chọn và thế hệ hiện hành]
-    Selection --> BundleA[Bộ credential A]
-    Selection --> BundleB[Bộ credential B]
-    Controller[Bộ điều phối rotation] --> Selection
-    Controller --> Vault[Vault và trạng thái được bảo vệ]
+    Consumer[Applications and jobs] --> Resolve[Logical credential resolver]
+    Resolve --> Selection[Current selection and generation]
+    Selection --> BundleA[Credential bundle A]
+    Selection --> BundleB[Credential bundle B]
+    Controller[Rotation controller] --> Selection
+    Controller --> Vault[Vault and protected state]
     Vault --> BundleA
     Vault --> BundleB
-    Controller --> Target[Hệ thống đích]
+    Controller --> Target[Target system]
     Consumer --> Target
-    Controller --> Evidence[Audit và bằng chứng]
+    Controller --> Evidence[Audit and evidence]
     Resolve --> Evidence
     Target --> Evidence
 ~~~
 
-Đây là các trách nhiệm logic, không bắt buộc tương ứng với từng sản phẩm riêng.
+These are logical responsibilities, not necessarily one-to-one with individual products.
 
-### Credential logic
+### Logical Credential
 
-Consumer yêu cầu một tham chiếu ổn định cho nhiệm vụ, chẳng hạn “credential runtime dịch vụ A”. Tham chiếu đó được phân giải sang A hoặc B cùng dữ liệu cần thiết.
+Consumers request a stable reference for their task, such as "service A runtime credential." That reference resolves to A or B along with required metadata.
 
-Ứng dụng không nên tự đoán tài khoản hiện hành từ tên file, thời gian hoặc quy tắc chẵn/lẻ.
+Applications should not guess the active account from filenames, timestamps, or even/odd rules.
 
-### Tài khoản vật lý
+### Physical Accounts
 
-Cả A và B cần được kiểm kê và quản lý riêng: ID principal, đích, quyền, owner, credential và trạng thái. Đồng thời phải biết chúng thuộc cùng một cặp luân phiên.
+Both A and B must be inventoried and managed individually: principal ID, target, permissions, owner, credential, and state. At the same time, it must be known they belong to the same alternating pair.
 
-### Bộ điều phối
+### Controller
 
-Bộ điều phối quản lý trạng thái thay đổi, tránh nhiều bên cùng thao tác, công bố lựa chọn và theo dõi chuyển đổi.
+The controller manages transition state, prevents concurrent conflicting changes, publishes the selection, and tracks migration.
 
-Nó không được xem một lần cập nhật con trỏ trong vault là bằng chứng mọi consumer đã chuyển xong.
+It must not treat a vault pointer update as proof that all consumers have finished switching.
 
-## 6. Phân phối username và password như một bộ nhất quán
+## 6. Distributing Username and Password as a Consistent Bundle
 
-Một lỗi quan trọng là consumer đọc username A nhưng password B do hai trường được cập nhật độc lập.
+A critical failure occurs when a consumer reads username A paired with password B because the two fields updated independently.
 
-Bộ dữ liệu phân phối cần nhất quán, có thể bao gồm:
-
-~~~text
-ID principal
-Tên đăng nhập hoặc thông tin nhận diện
-Credential và phiên bản
-Nguồn xác thực hoặc endpoint cần thiết
-Thế hệ lựa chọn
-Thông tin vòng đời có liên quan
-~~~
-
-Cách lưu cụ thể phụ thuộc giải pháp. Ý tưởng là consumer sử dụng một bộ có phiên bản, không tự ghép các giá trị đọc ở những thời điểm khác nhau.
-
-### Bộ bất biến và lựa chọn có phiên bản
-
-Một thiết kế có thể tạo bộ credential ứng viên, xác minh rồi cập nhật lựa chọn sang bộ đó. Việc cập nhật lựa chọn cần có kiểm soát đồng thời theo khả năng nền tảng.
-
-Tuy nhiên, một thay đổi nhất quán tại nơi công bố không tự làm mọi consumer cập nhật cùng lúc. Cache, lịch nạp lại và kết nối đang mở vẫn tạo giai đoạn nhiều trạng thái cùng tồn tại.
-
-### Không ghi bộ bí mật vào log
-
-Hồ sơ và audit nên dùng ID bộ, principal, phiên bản và thế hệ. Không ghi password hoặc payload phản hồi chứa bí mật.
-
-Quyền đọc bộ A, bộ B và quyền đổi lựa chọn phải được thiết kế rõ. Không mặc định mọi consumer cần duyệt hoặc đọc lịch sử của cả cặp.
-
-## 7. Những điều kiện phải giữ trong suốt chu trình
-
-Một thiết kế nên có các điều kiện rõ ràng:
-
-1. Mỗi principal và credential được ánh xạ đúng với đích.
-2. Có một cơ chế điều phối có thẩm quyền cho cặp tài khoản.
-3. Không đổi tài khoản dự phòng khi nó vẫn đang được consumer sử dụng ngoài kế hoạch.
-4. Tài khoản ứng viên được xác minh trước khi công bố cho luồng mới.
-5. Consumer nhận username và credential nhất quán.
-6. Giai đoạn cùng tồn tại có giới hạn và người chịu trách nhiệm.
-7. Không thu hồi tài khoản cũ chỉ dựa vào việc con trỏ đã đổi.
-8. Không tự quay về credential cũ khi nó không còn được tin cậy.
-9. Có bằng chứng cho kết quả và những phần chưa xác định.
-
-### Tại sao phải kiểm tra tài khoản dự phòng?
-
-Một consumer chậm có thể vẫn giữ B từ chu trình trước, dù lựa chọn hiện hành đã là A. Nếu lần này đổi B vì nghĩ nó “đang rảnh”, consumer đó có thể bị gián đoạn.
-
-Vì vậy, trước khi chuẩn bị một slot, cần biết trạng thái sử dụng của nó trong phạm vi đã quản lý. Không chỉ nhìn nhãn lựa chọn hiện tại.
-
-Nếu không đủ bằng chứng, cần giữ phần chưa rõ, xử lý consumer hoặc có quyết định theo mức rủi ro. Không giả định mọi cache đều đã hết hạn.
-
-## 8. Chu trình minh họa: từ A sang B
-
-### Giai đoạn 1: xác nhận trạng thái ban đầu
-
-Xác nhận:
-
-- A đang được chọn cho yêu cầu mới.
-- Thế hệ lựa chọn hiện hành.
-- Các consumer, cách nạp lại và phạm vi quan sát.
-- B có thể được chuẩn bị mà không ảnh hưởng consumer còn dùng nó.
-- Quyền và mapping đích của cả hai.
-- Không có thao tác rotation xung đột đang diễn ra.
-
-Nếu B đang bị vô hiệu hóa, cần quy trình chuẩn bị thích hợp để có thể xác minh. Nếu B còn bật nhưng chưa được chọn, cần hiểu mức phơi lộ và quyền tiếp cận hiện tại.
-
-### Giai đoạn 2: chuẩn bị B
-
-Tạo mật khẩu mới bằng cơ chế ngẫu nhiên phù hợp cho bảo mật, đáp ứng giới hạn đích và khác với credential của A.
-
-Áp dụng thay đổi tại nguồn có thẩm quyền, giữ trạng thái ứng viên được bảo vệ và xác minh kết quả. Cần xử lý kết quả chưa rõ nếu yêu cầu đã gửi nhưng mất phản hồi.
-
-Không công bố B chỉ vì một giá trị mới đã được lưu trong vault.
-
-### Giai đoạn 3: kiểm tra B
-
-Kiểm tra kết nối mới từ đường phù hợp và những tác vụ đại diện.
-
-Cần xác nhận B có đủ quyền cần thiết nhưng không mở rộng quyền ngoài mục tiêu. Nếu lỗi do khác biệt principal, xử lý đúng nguyên nhân thay vì cấp admin tổng quát.
-
-### Giai đoạn 4: công bố thế hệ mới
-
-Cập nhật lựa chọn sang B với một thế hệ mới theo cơ chế kiểm soát đồng thời.
-
-Từ đây, consumer nạp mới sẽ nhận B theo thiết kế. Những consumer đã cache A hoặc giữ phiên A có thể chưa chuyển.
-
-Công bố là một mốc của chu trình, không phải kết thúc chu trình.
-
-### Giai đoạn 5: chuyển consumer
-
-Mỗi consumer owner thực hiện phần việc đã giao: nạp lại, triển khai, khởi động lại có kiểm soát hoặc cơ chế tương ứng.
-
-Xác minh kết nối mới sử dụng B và tác vụ hợp lệ. Theo dõi từng consumer hoặc từng nhóm có cơ chế chuyển đổi tương đương đã được xác nhận.
-
-### Giai đoạn 6: xử lý A
-
-Khi đạt điều kiện, xử lý credential A cũ và những phiên liên quan theo chính sách.
-
-Cách thực hiện có thể là vô hiệu hóa đăng nhập, đổi mật khẩu chưa phân phối hoặc cơ chế phù hợp khác. Mỗi cách có tác động khác nhau và phải được xác minh.
-
-Nếu còn phiên A, cần tiếp tục xử lý hoặc ghi trạng thái được chấp nhận. Không tuyên bố mọi quyền A đã hết chỉ vì kết nối mới bị từ chối.
-
-### Giai đoạn 7: ổn định và chuẩn bị lần sau
-
-B là tài khoản được chọn. A trở thành slot cho chu trình tiếp theo, với trạng thái rõ ràng và không còn credential cũ được sử dụng ngoài chính sách.
-
-Lần sau không chỉ đổi chữ B thành A. Cần kiểm tra lại quyền, consumer, trạng thái slot và những thay đổi từ chu trình trước.
-
-## 9. Trạng thái chu trình phải biểu diễn được chuyển đổi
+The distributed dataset must be consistent and may include:
 
 ~~~text
-Ổn định với A
-      |
-      v
-Đang chuẩn bị B
-      |
-      v
-B đã được xác minh
-      |
-      v
-Đã công bố B, consumer đang chuyển
-      |
-      v
-Đang xử lý credential và phiên A
-      |
-      v
-Ổn định với B
+Principal ID
+Login name or identifying details
+Credential and version
+Required authentication source or endpoint
+Selection generation
+Relevant lifecycle metadata
 ~~~
 
-Ở mỗi giai đoạn có thể xuất hiện trạng thái lỗi hoặc chưa xác định. Không nên chỉ có hai trạng thái “A active” và “B active”.
+Exact storage depends on the solution. The idea is that consumers consume a versioned bundle rather than stitching together values read at different times.
 
-Một hồ sơ vận hành nên theo dõi:
+### Immutable Bundles and Versioned Selection
 
-- ID thao tác và cặp tài khoản.
-- Thế hệ bắt đầu và thế hệ dự định công bố.
-- Phiên bản credential ứng viên.
-- Kết quả thay đổi tại đích.
-- Kết quả công bố lựa chọn.
-- Tiến độ consumer.
-- Trạng thái credential và phiên cũ.
-- Những việc cần đối soát.
+A design can create a candidate credential bundle, verify it, and then update the selection to that bundle. Updating the selection requires concurrency control per platform capabilities.
 
-Không lưu mật khẩu trong trường trạng thái hoặc thông báo lỗi.
+However, an atomic change at the publication point does not make every consumer update simultaneously. Caches, reload schedules, and open connections still create a period where multiple states coexist.
 
-## 10. Consumer, cache và connection pool
+### Do Not Log Secret Bundles
 
-### 10.1. Nạp lại theo yêu cầu
+Records and audits should use bundle ID, principal, version, and generation. Do not log passwords or response payloads containing secrets.
 
-Nếu consumer có thể lấy bộ hiện hành khi mở kết nối mới, cần kiểm tra cache và cách xử lý lỗi. Không mặc định mọi lần mở kết nối đều gọi vault.
+Read permissions for bundle A, bundle B, and selection-change permissions must be designed clearly. Do not assume every consumer needs to browse or read the history of the entire pair.
 
-### 10.2. Chỉ đọc lúc khởi động
+## 7. Invariants to Maintain Throughout the Cycle
 
-Consumer có thể cần một lần triển khai hoặc khởi động lại phù hợp. Phải biết instance nào đã chuyển và instance nào chưa.
+A design should have clear conditions:
 
-Không chấm dứt A khi còn instance bắt buộc dùng A mà chưa có kế hoạch xử lý.
+1. Each principal and credential is mapped accurately to the target.
+2. One authoritative coordination mechanism exists for the account pair.
+3. Do not modify the standby account while consumers still use it outside the plan.
+4. Candidate account is verified before publishing to new flows.
+5. Consumers receive consistent username and credential bundles.
+6. Coexistence periods have bounds and accountable owners.
+7. Do not revoke the old account solely because the pointer switched.
+8. Do not automatically revert to the old credential when it is no longer trusted.
+9. Evidence exists for outcomes and indeterminate portions.
 
-### 10.3. Connection pool
+### Why Must the Standby Account Be Checked?
 
-Pool có thể giữ kết nối A trong khi kết nối B mới được tạo. Cần phân biệt:
+A slow consumer might still hold B from the previous cycle, even though current selection is A. If this cycle modifies B thinking it is "idle," that consumer can be disrupted.
 
-- Đã nạp bộ B.
-- Đã mở được kết nối B.
-- Chức năng chạy đúng qua kết nối B.
-- Không còn phụ thuộc vào việc mở kết nối A mới.
-- Phiên A đã được xử lý theo mục tiêu.
+Therefore, before preparing a slot, check its usage state within managed scope rather than looking only at the current selection label.
 
-Việc đóng hoặc rút dần pool phải phù hợp với tải và tác vụ đang chạy. Không đóng hàng loạt phiên production chỉ để có một dấu kiểm hoàn tất.
+If evidence is insufficient, keep the unknown portion tracked, handle consumers, or decide based on risk level. Do not assume all caches have expired.
 
-### 10.4. Job chạy hiếm hoặc tạm thời không hoạt động
+## 8. Illustrative Cycle: From A to B
 
-Một job chưa chạy trong cửa sổ chuyển đổi vẫn cần cách bảo đảm lần chạy tiếp theo lấy bộ hiện hành.
+### Phase 1: Confirm Initial State
 
-Có thể phải xác minh cấu hình, quyền nạp bí mật và hành vi khởi tạo. Không dùng “không có log dùng A” làm bằng chứng duy nhất rằng job đã chuyển.
+Confirm:
 
-Những bảo đảm dựa trên thiết kế phải được ghi khác với bằng chứng đã quan sát thực thi. Nếu còn khoảng trống, nêu rõ người chịu trách nhiệm và điều kiện xử lý.
+- A is currently selected for new requests.
+- Current selection generation.
+- Consumers, reload methods, and observation scope.
+- B can be prepared without impacting consumers still using it.
+- Permissions and target mappings of both.
+- No conflicting rotation operation is in progress.
 
-## 11. Điều phối đồng thời và công bố an toàn
+If B is disabled, follow an appropriate preparation workflow so it can be verified. If B remains enabled while unselected, understand its current exposure and access permissions.
 
-### Một cặp tài khoản không nên bị hai chu trình điều khiển xung đột
+### Phase 2: Prepare B
 
-Nếu hai controller cùng thấy A đang được chọn, một bên có thể chuẩn bị B trong khi bên kia đổi B lần nữa hoặc công bố dựa trên trạng thái đã cũ.
+Generate a new password using a cryptographically suitable random mechanism, meeting target constraints and differing from A's credential.
 
-Cần cơ chế điều phối theo cặp và kiểm tra phiên bản lựa chọn trước khi công bố, chẳng hạn so sánh với thế hệ mong đợi nếu nền tảng hỗ trợ.
+Apply the change at the authoritative source, hold protected candidate state, and verify the result. Handle indeterminate outcomes if a request was sent but the response was lost.
 
-### Khóa có thời hạn chưa đủ trong mọi tình huống
+Do not publish B solely because a new value was stored in the vault.
 
-Một tiến trình cũ có thể tiếp tục chạy sau khi mất quyền giữ khóa. Nếu nó vẫn được phép reset tài khoản, nó có thể phá trạng thái của controller mới.
+### Phase 3: Verify B
 
-Cần xem cách ngăn thao tác từ tiến trình đã hết quyền điều phối. Có thể là cơ chế fencing tại đường thực thi, một dịch vụ trung gian kiểm soát thao tác hoặc cơ chế loại trừ tương ứng.
+Test fresh connections from the appropriate path and representative operations.
 
-Nếu đích không kiểm tra được quyền điều phối theo phiên bản, không nên tuyên bố một lease đơn giản đã ngăn mọi thao tác cũ. Phải thiết kế ranh giới thực thi phù hợp.
+Confirm B has necessary permissions without expanding privileges beyond the goal. If errors stem from principal differences, fix the exact cause rather than granting broad admin rights.
 
-### Thao tác lặp và kết quả mất phản hồi
+### Phase 4: Publish the New Generation
 
-Gửi lại một yêu cầu đổi password có thể tạo password khác. Gửi lại yêu cầu công bố có thể xảy ra sau khi lần trước đã thành công.
+Update selection to B with a new generation under concurrency control.
 
-Cần ID thao tác, trạng thái bền vững và quy tắc đối soát. Không mặc định timeout nghĩa là chưa có thay đổi.
+From here, newly loading consumers receive B per design. Consumers caching A or holding A sessions may not have switched yet.
 
-### Thế hệ phải giúp nhận biết cập nhật cũ
+Publication is a milestone in the cycle, not the end of the cycle.
 
-Nếu phải quay lại dùng A, nên có một thế hệ mới cho quyết định đó. Không tái sử dụng một nhãn cũ theo cách khiến consumer không nhận biết đã có chu trình chuyển đổi.
+### Phase 5: Migrate Consumers
 
-Điều quan trọng là consumer có thể phát hiện một quyết định mới và không ghép trạng thái từ nhiều thế hệ.
+Each consumer owner executes assigned work: reload, deploy, controlled restart, or equivalent mechanism.
 
-## 12. Xử lý lỗi theo giai đoạn
+Verify fresh connections using B and valid operations. Track each consumer or group with confirmed equivalent transition mechanisms.
 
-| Thời điểm lỗi | Nguy cơ | Hướng xử lý |
-| --- | --- | --- |
-| Trước khi đổi B | Chưa có ứng viên | Giữ A theo trạng thái hợp lệ, xử lý điều kiện chuẩn bị |
-| Đổi B nhưng mất phản hồi | Không rõ password tại đích | Đối soát bằng trạng thái ứng viên được bảo vệ |
-| B xác thực được nhưng thiếu chức năng | Chuyển đổi có thể làm hỏng dịch vụ | Sửa quyền hoặc cấu hình đúng phạm vi trước công bố |
-| Công bố B thất bại chưa rõ | Consumer có thể đã thấy B | Xác định thế hệ thực tế trước thao tác tiếp |
-| Một số consumer chuyển, số khác chưa | Hai principal cùng được dùng | Theo dõi tiến độ và xử lý trong cửa sổ được chấp nhận |
-| Hết cửa sổ mà còn consumer A | Xung đột an toàn và tính sẵn sàng | Escalation và quyết định có thẩm quyền, không giữ mở vô hạn |
-| A bị thu hồi nhưng còn phiên | Đặc quyền có thể tiếp tục | Xử lý vòng đời phiên theo mục tiêu |
-| Controller phục hồi từ trạng thái cũ | Có thể công bố hoặc reset sai | Đối soát lựa chọn, đích và ledger trước tiếp tục |
+### Phase 6: Handle A
 
-Không để một cờ “rotation failed” che mất giai đoạn thực tế. Quyết định phục hồi phụ thuộc B đã được công bố hay chưa và consumer nào đã có thể nhận nó.
+When conditions are met, handle old credential A and related sessions per policy.
 
-### Lỗi trước công bố
+Execution may involve disabling login, rotating to an undistributed password, or another suitable mechanism. Each method has different impacts and must be verified.
 
-Nếu B chưa được phát hành và A vẫn đáng tin cậy, có thể giữ luồng A trong khi xử lý B theo chính sách. Nhưng phải biết chắc việc công bố chưa xảy ra.
+If sessions of A remain, continue handling them or record an accepted state. Do not claim all access from A has ended solely because new connections are rejected.
 
-### Lỗi sau công bố
+### Phase 7: Stabilize and Prepare for Next Cycle
 
-Sau khi consumer có thể nhận B, cần xem trạng thái cả hai phía. Quay con trỏ về A không tự thu hồi B hoặc bảo đảm mọi consumer đổi trở lại.
+B is the selected account. A becomes the slot for the next cycle, with clear state and no old credential remaining in use out of policy.
 
-Cần một kế hoạch chuyển có thế hệ, bằng chứng và xử lý các kết nối đã mở. Không chỉ sửa một giá trị rồi coi toàn hệ thống đã trở về ban đầu.
+The next cycle is not just swapping letter B for A. Re-verify permissions, consumers, slot state, and changes since the prior cycle.
 
-## 13. Fallback và rollback cần có giới hạn
-
-Một client tự thử A rồi B khi gặp mọi lỗi có thể:
-
-- Giữ credential cũ tồn tại ngoài chính sách.
-- Che giấu việc chuyển đổi thất bại.
-- Tạo nhiều lần xác thực sai và nguy cơ khóa tài khoản.
-- Dùng tài khoản không còn phù hợp với quyết định hiện hành.
-- Làm khó quy trách nhiệm và đo tiến độ.
-
-Nếu thiết kế có fallback, cần xác định chính xác điều kiện, thời hạn, quyền truy xuất và bằng chứng. Không mặc định cấp cho mọi consumer cả lịch sử bí mật để tự tìm cái còn dùng được.
-
-### Khi có thể cân nhắc quay lại
-
-Chỉ xem xét một đường trước đó khi nó còn được tin cậy, còn hợp lệ và việc sử dụng phù hợp quyết định hiện tại.
-
-Sau khi credential cũ đã bị thu hồi, không nên tự kích hoạt lại chỉ để giảm lỗi. Có thể cần chuẩn bị một bộ mới hoặc một phương án thay thế được xác minh.
-
-Mọi quyết định quay lại đều phải xem các consumer đã nhận thế hệ mới và phiên đã tạo, thay vì chỉ xem lựa chọn tại vault.
-
-## 14. Khi rotation do nghi bị lộ
-
-Dual account rotation không làm một nguồn bị kiểm soát trở nên tin cậy.
-
-Nếu A bị nghi lộ:
-
-- Cần hạn chế khả năng dùng A theo mức khẩn cấp.
-- Không mặc định chờ mọi consumer chuyển xong trong một cửa sổ dài.
-- Có thể phải chấp nhận gián đoạn theo quyết định ứng phó.
-- Phải xét phiên A, token và quyền phát sinh.
-- Không dùng credential A cũ làm fallback thông thường.
-
-Nếu môi trường nhận bí mật bị nghi kiểm soát, B cũng có thể bị lộ khi phân phối. Cần xử lý đường thực thi, vault, policy hoặc consumer liên quan theo bằng chứng.
-
-Lựa chọn B chỉ thay principal và credential được dùng. Nó không tự xóa hành động đã xảy ra hoặc credential khác do chủ thể đặc quyền tạo.
-
-## 15. Ownership, phân quyền và audit
-
-### Ownership cho cặp và từng tài khoản
-
-Cần biết ai chịu trách nhiệm về:
-
-- Mục đích của credential logic.
-- Tài khoản A và B tại đích.
-- Quyền của cả hai.
-- Bộ điều phối và quyền reset.
-- Từng consumer.
-- Quyết định xử lý khi quá cửa sổ hoặc có sự cố.
-
-Đội PAM vận hành rotation không tự trở thành owner nghiệp vụ của mọi consumer.
-
-### Phân quyền
-
-Controller chỉ cần các thao tác được giao cho cặp tài khoản trong phạm vi. Consumer chỉ cần nhận bộ phù hợp theo thiết kế.
-
-Quyền đổi lựa chọn, sửa mapping hoặc thêm tài khoản vào cặp là những khả năng nhạy cảm. Một người sửa mapping có thể chuyển consumer sang principal khác ngoài ý định.
-
-### Bằng chứng
-
-Cần liên kết được:
+## 9. Cycle States Must Represent Transitions
 
 ~~~text
-Yêu cầu và người điều phối
-       |
-       v
-Cặp tài khoản, phiên bản và thế hệ bắt đầu
-       |
-       v
-Chuẩn bị và xác minh ứng viên
-       |
-       v
-Công bố thế hệ mới
-       |
-       v
-Consumer chuyển đổi và tác vụ hợp lệ
-       |
-       v
-Thu hồi credential, xử lý phiên và kết luận
+Stable on A
+      |
+      v
+Preparing B
+      |
+      v
+B verified
+      |
+      v
+B published, consumers migrating
+      |
+      v
+Handling credential and sessions of A
+      |
+      v
+Stable on B
 ~~~
 
-Tại đích, A và B có thể xuất hiện như hai danh tính khác nhau. Audit cần giữ quan hệ với cùng dịch vụ và chu trình nhưng vẫn phân biệt principal, thời gian và phiên.
+Failure or indeterminate states can arise at every phase. There should not be merely two states, "A active" and "B active."
 
-Không ghi password hoặc bộ phản hồi có bí mật vào timeline.
+An operational record should track:
 
-## 16. Ví dụ: API và worker chuyển từ A sang B
+- Operation ID and account pair.
+- Starting generation and intended published generation.
+- Candidate credential version.
+- Target change result.
+- Selection publication result.
+- Consumer progress.
+- Old credential and session state.
+- Items requiring reconciliation.
 
-Một dịch vụ có API và worker nền dùng cặp tài khoản trên database. A đang được chọn. B đã được kiểm tra không còn consumer thuộc phạm vi cần sử dụng trước khi chuẩn bị.
+Do not store passwords in status fields or error messages.
 
-### Chuẩn bị
+## 10. Consumers, Caches, and Connection Pools
 
-Nhóm xác nhận quyền mong muốn, tạo credential B mới và kiểm tra kết nối. B đăng nhập được nhưng thiếu một khả năng cần cho worker.
+### 10.1. On-Demand Reload
 
-Nhóm sửa đúng phần quyền cần thiết theo quyết định đã được chấp nhận, rồi kiểm tra tác vụ đại diện. Không sao chép thêm toàn bộ quyền quản trị của A nếu đó là quyền dư.
+If consumers can fetch the current bundle when opening new connections, inspect caches and error handling. Do not assume every connection open calls the vault.
 
-### Công bố và chuyển
+### 10.2. Read Only at Startup
 
-Một thế hệ mới chọn B được công bố.
+Consumers may need an appropriate deployment or restart. Know which instances switched and which have not.
 
-- Các instance API nạp bộ mới và mở kết nối B thành công.
-- Worker vẫn giữ A do chỉ nạp cấu hình khi khởi động.
-- Một số phiên A của API còn tồn tại trong pool.
+Do not terminate A while mandatory instances still rely on A without a remediation plan.
 
-Trạng thái đúng là “đã công bố B, đang chuyển consumer và xử lý A”, chưa phải hoàn tất.
+### 10.3. Connection Pools
 
-### Hoàn thiện
+Pools may retain A connections while new B connections are created. Distinguish:
 
-Consumer owner của worker thực hiện chuyển đổi theo kế hoạch, kiểm tra kết nối mới và tác vụ hợp lệ.
+- Bundle B loaded.
+- Connection B opened.
+- Functionality works properly over connection B.
+- No longer reliant on opening new A connections.
+- Sessions of A handled per objective.
 
-Nhóm xử lý pool và các phiên A theo chính sách, sau đó thu hồi khả năng dùng credential A cũ. Việc xác minh phân biệt từ chối đăng nhập mới với kết thúc phiên.
+Closing or draining pools must match load and running tasks. Do not mass-close production sessions solely to check off a completion box.
 
-Khi đủ bằng chứng, B là lựa chọn ổn định. A có trạng thái rõ ràng cho chu trình tiếp theo.
+### 10.4. Infrequent or Temporarily Inactive Jobs
 
-### Điều cần tránh
+A job that did not run during the transition window still needs assurance that its next run picks up the current bundle.
 
-Nếu worker chưa chuyển mà controller đã bắt đầu một chu trình mới chuẩn bị A, nó có thể tác động lên một tài khoản vẫn đang được dùng.
+Verifying configuration, secret-loading permissions, and initialization behavior may be necessary. Do not use "no logs using A" as the sole proof the job switched.
 
-Không chỉ dựa vào việc B đang được chọn để cho phép chu trình kế tiếp. Phải kiểm tra trạng thái vòng đời của cả cặp.
+Design-based assurances must be recorded distinctly from observed execution evidence. Where gaps remain, identify accountable owners and handling conditions.
 
-## 17. Hồ sơ chu trình minh họa
+## 11. Concurrency Control and Safe Publication
 
-Ví dụ sau là **mô tả dữ liệu vận hành, không phải cấu hình chạy trực tiếp của một sản phẩm**. Hồ sơ không chứa giá trị bí mật.
+### One Account Pair Must Not Be Driven by Two Conflicting Cycles
+
+If two controllers both observe A selected, one might prepare B while the other changes B again or publishes based on stale state.
+
+Use pair-level coordination and selection-version checks prior to publication, such as compare-and-set against expected generation if supported by the platform.
+
+### Time-Bounded Locks Alone Are Insufficient in All Situations
+
+An old process may continue running after losing its lock. If still permitted to reset accounts, it can corrupt the new controller's state.
+
+Determine how to block operations from processes that lost coordination authority—such as fencing at the execution path, an intermediary service gating operations, or equivalent exclusion mechanisms.
+
+If the target cannot check versioned coordination authority, do not claim a simple lease prevents all stale operations. Design appropriate execution boundaries.
+
+### Retries and Lost Responses
+
+Resending a password change request can generate a different password. Resending a publication request can occur after the prior one already succeeded.
+
+Operation IDs, durable state, and reconciliation rules are needed. Do not assume a timeout means no change occurred.
+
+### Generations Must Distinguish Stale Updates
+
+If reverting to A is necessary, assign a new generation to that decision. Do not reuse an old label in a way that prevents consumers from detecting a new transition cycle occurred.
+
+Crucially, consumers must detect a new decision and never mix states from different generations.
+
+## 12. Phase-Based Error Handling
+
+| Failure Timing | Risk | Handling Approach |
+|---|---|---|
+| Before changing B | No candidate yet | Keep A in valid state, fix preparation preconditions |
+| Change B lost response | Unknown password at target | Reconcile using protected candidate state |
+| B authenticates but lacks functionality | Cutover could break service | Fix scoped permissions or config before publication |
+| Publishing B failed indeterminately | Consumers may already see B | Determine actual generation before next action |
+| Some consumers switched, others have not | Both principals in use | Track progress and remediate within acceptable window |
+| Window expires with A consumers remaining | Conflict between security and availability | Escalation and authorized decision; do not hold open indefinitely |
+| A revoked but sessions remain | Privileges may continue | Manage session lifecycle per objective |
+| Controller recovers from stale state | May publish or reset wrongly | Reconcile selection, target, and ledger before continuing |
+
+Do not let a generic "rotation failed" flag obscure the actual phase. Recovery decisions depend on whether B was published and which consumers may have received it.
+
+### Failure Before Publication
+
+If B has not been released and A remains trustworthy, the A flow can be kept while handling B per policy—provided it is certain publication did not occur.
+
+### Failure After Publication
+
+Once consumers may have received B, inspect state on both sides. Flipping the pointer back to A does not revoke B or guarantee all consumers revert.
+
+A generationed transition plan, evidence, and handling for open connections are needed. Do not merely flip one value and assume the whole system returned to start.
+
+## 13. Fallbacks and Rollbacks Need Boundaries
+
+A client automatically trying A then B on every error can:
+
+- Keep the old credential alive out of policy.
+- Mask failed transitions.
+- Generate numerous failed authentications and lockout risk.
+- Use an account misaligned with current decisions.
+- Complicate accountability and progress measurement.
+
+If a design includes fallback, define exact conditions, time limits, read permissions, and evidence. Do not grant all consumers the entire secret history by default to hunt for one that works.
+
+### When Reverting May Be Considered
+
+Consider a prior path only when it remains trusted, valid, and aligned with current decisions.
+
+Once the old credential has been revoked, do not re-enable it automatically just to reduce errors. Preparing a new bundle or a verified alternative may be necessary.
+
+Any decision to revert must examine consumers that received the new generation and created sessions, rather than looking solely at the vault selection.
+
+## 14. When Rotation Is Due to Suspected Compromise
+
+Dual account rotation does not make a compromised source trustworthy.
+
+If A is suspected compromised:
+
+- Restrict usage of A per urgency level.
+- Do not default to waiting for all consumers to migrate across a long window.
+- Disruption may have to be accepted per response decision.
+- Evaluate A's sessions, tokens, and derived privileges.
+- Do not use old credential A as a routine fallback.
+
+If the secret-receiving environment is suspected compromised, B may also be exposed upon distribution. Remediate execution paths, vault, policies, or affected consumers based on evidence.
+
+Selecting B changes only the principal and credential used. It does not erase prior actions or other credentials created by a privileged principal.
+
+## 15. Ownership, Authorization, and Audit
+
+### Ownership for the Pair and Individual Accounts
+
+Know who is accountable for:
+
+- Purpose of the logical credential.
+- Accounts A and B at the target.
+- Permissions of both.
+- Controller and reset privileges.
+- Each consumer.
+- Decisions when windows expire or incidents occur.
+
+The PAM team operating rotation does not automatically become the business owner of every consumer.
+
+### Authorization
+
+The controller needs only assigned operations for the account pair in scope. Consumers need only to receive the appropriate bundle per design.
+
+Permissions to change selection, edit mappings, or add accounts to pairs are sensitive capabilities. Someone editing mappings can redirect consumers to an unintended principal.
+
+### Evidence
+
+Correlate:
+
+~~~text
+Request and coordinator
+       |
+       v
+Account pair, versions, and starting generation
+       |
+       v
+Candidate preparation and verification
+       |
+       v
+New generation publication
+       |
+       v
+Consumer migration and valid operations
+       |
+       v
+Credential revocation, session handling, and conclusion
+~~~
+
+At the target, A and B may appear as two distinct identities. Audits must preserve linkage to the same service and cycle while distinguishing principals, timestamps, and sessions.
+
+Do not write passwords or secret-bearing response payloads into the timeline.
+
+## 16. Example: API and Worker Switching from A to B
+
+A service has an API and a background worker using a database account pair. A is currently selected. B was verified to have no in-scope consumers remaining before preparation.
+
+### Preparation
+
+The team confirms desired permissions, generates new credential B, and tests connectivity. B logs in yet lacks one capability needed by the worker.
+
+The team fixes the exact required privilege per approved decision and checks representative operations. They do not copy all of A's admin rights if those were excessive.
+
+### Publication and Migration
+
+A new generation selecting B is published.
+
+- API instances load the new bundle and open B connections successfully.
+- The worker retains A because it loads configuration only at startup.
+- Some A sessions from the API persist in pools.
+
+The accurate state is "B published, migrating consumers and handling A," not yet complete.
+
+### Finalization
+
+The worker's consumer owner executes the planned switchover, testing fresh connections and valid operations.
+
+The team drains pools and handles A sessions per policy, then revokes usability of old credential A. Verification distinguishes rejecting new logins from terminating sessions.
+
+Once sufficient evidence exists, B is the stable selection. A enters a clear state for the next cycle.
+
+### What to Avoid
+
+If the controller started a new cycle preparing A before the worker migrated, it could disrupt an account still in use.
+
+Do not rely solely on B being selected to allow the next cycle. Check the lifecycle state of the entire pair.
+
+## 17. Illustrative Cycle Record
+
+The following example is an **operational data description, not direct runtime configuration of a product**. The record contains no secret values.
 
 ~~~yaml
 rotation_pair:
@@ -556,91 +556,91 @@ evidence:
   operation_evidence_reference: protected-evidence-reference
 ~~~
 
-Công bố đã thành công nhưng consumer và retirement chưa hoàn tất, nên chu trình chưa được đóng.
+Publication succeeded, yet consumers and retirement remain incomplete, so the cycle is not closed.
 
-Những trường “verified” phải có bằng chứng phù hợp. Một nhãn do client tự khai báo không thay thế xác minh ở đích và consumer.
+"Verified" fields require corresponding evidence. A client self-reported label does not substitute for verification at target and consumers.
 
-## 18. Tiêu chí nghiệm thu và chỉ số
+## 18. Acceptance Criteria and Metrics
 
-### Tiêu chí cho một chu trình
+### Criteria for a Cycle
 
-- Đúng cặp tài khoản, principal và đích.
-- Slot ứng viên được chuẩn bị mà không phá consumer còn dùng nó.
-- Credential ứng viên được bảo vệ và xác minh.
-- Những khả năng cần thiết của tài khoản ứng viên được kiểm tra.
-- Bộ username và credential được phân phối nhất quán.
-- Lựa chọn mới có thế hệ và kết quả công bố rõ ràng.
-- Consumer trong phạm vi chuyển theo tiêu chí đã định nghĩa.
-- Credential cũ và phiên cũ được xử lý theo mục tiêu.
-- Có bằng chứng, ownership và phần ngoại lệ rõ ràng.
+- Exact account pair, principals, and target.
+- Candidate slot prepared without breaking consumers still using it.
+- Candidate credential protected and verified.
+- Required capabilities of the candidate account verified.
+- Username and credential bundle distributed consistently.
+- New selection has clear generation and publication outcome.
+- In-scope consumers migrated per defined criteria.
+- Old credential and old sessions handled per objective.
+- Clear evidence, ownership, and exceptions.
 
-Không cần thực hiện hành động phá hủy để chứng minh quyền bị hạn chế. Có thể dùng cách đánh giá hoặc môi trường phù hợp với mức tác động.
+No destructive action is needed to prove restricted privileges. Use assessment or environment methods matching impact levels.
 
-### Những chỉ số cần phân biệt
+### Metrics to Distinguish
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Chu trình chuyển credential logic đã hoàn tất | Kết quả của toàn bộ quy trình được định nghĩa |
-| Lần đổi mật khẩu gần nhất của từng principal | Tuổi credential riêng của A và B |
-| Thời gian cùng tồn tại | Khoảng có nhiều đường xác thực trong chuyển tiếp |
-| Consumer chưa chuyển | Phần phụ thuộc còn giữ trạng thái cũ |
-| Phiên cũ chưa xử lý | Phần khả năng sử dụng còn tồn tại |
-| Lỗi xác thực sau công bố | Dấu hiệu lệch bộ, cache hoặc cấu hình |
-| Lệch quyền giữa hai tài khoản | Rủi ro chức năng và least privilege |
-| Chu trình chưa rõ kết quả | Công việc cần đối soát |
+| Completed logical credential transition cycles | Outcome of the full defined workflow |
+| Last password change per principal | Individual credential age of A and B |
+| Coexistence duration | Period with multiple auth paths during transition |
+| Unmigrated consumers | Dependencies still holding old state |
+| Unhandled old sessions | Remaining active usability |
+| Post-publication auth errors | Signs of bundle mismatch, cache, or config errors |
+| Privilege drift between accounts | Functional and least-privilege risk |
+| Indeterminate cycles | Work requiring reconciliation |
 
-Nếu luân phiên theo chu kỳ T, việc đổi lựa chọn mỗi T không tự chứng minh mỗi principal cũng được đổi mật khẩu mỗi T. Cần đo lịch thực tế của A và B, bao gồm cách xử lý slot sau retirement.
+If alternating on cadence T, switching selection every T does not prove each principal rotated passwords every T. Measure actual schedules of A and B, including post-retirement slot handling.
 
-Không đánh giá an toàn chỉ bằng số lần con trỏ đã chuyển.
+Do not judge security solely by how many times the pointer switched.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Tưởng hai tài khoản là hai password của một principal | Thiết kế sai quyền và cách chuyển | Xác định mô hình danh tính thực tế |
-| Cập nhật username và password độc lập | Consumer có thể nhận bộ không khớp | Phân phối bộ có phiên bản nhất quán |
-| Xem slot không được chọn là không ai dùng | Có thể làm hỏng consumer chậm | Kiểm tra vòng đời và phạm vi sử dụng |
-| Chỉ kiểm tra đăng nhập ứng viên | Bỏ sót quyền hoặc hành vi gắn principal | Kiểm tra tác vụ và giới hạn cần thiết |
-| Đổi con trỏ là báo hoàn tất | Bỏ sót cache, consumer và phiên cũ | Theo dõi các giai đoạn riêng |
-| Hai controller cùng điều khiển một cặp | Lệch password và thế hệ | Có điều phối, kiểm tra phiên bản và ngăn thao tác cũ |
-| Fallback vô thời hạn sang cả hai | Giữ đường cũ và che lỗi chuyển đổi | Giới hạn theo điều kiện và bằng chứng |
-| Tạo B bằng toàn quyền để dễ chuyển | Nhân đôi quyền dư | Thiết kế quyền theo nhu cầu |
-| Vô hiệu hóa đăng nhập rồi coi phiên đã hết | Khả năng cũ có thể tiếp tục | Xác minh phiên theo cơ chế đích |
-| Quay lại credential nghi lộ | Khôi phục đường rủi ro | Chọn phương án được tin cậy theo quyết định ứng phó |
+| Confusing two accounts with two passwords on one principal | Wrong privilege and transition design | Identify actual identity model |
+| Updating username and password independently | Consumers may receive mismatched bundles | Distribute consistently versioned bundles |
+| Treating unselected slot as unused | Can break slow consumers | Verify lifecycle and usage scope |
+| Testing only candidate login | Misses principal-bound permissions or behavior | Verify required tasks and boundaries |
+| Marking complete upon pointer swap | Misses caches, consumers, and old sessions | Track distinct phases separately |
+| Two controllers driving one pair | Password and generation drift | Enforce coordination, version checks, and block stale operations |
+| Indefinite fallback to both | Keeps old path alive and hides migration failures | Constrain by conditions and evidence |
+| Creating B with full privileges for easy migration | Doubles excess permissions | Design permissions by need |
+| Disabling login and assuming sessions ended | Old capability may persist | Verify sessions via target mechanisms |
+| Reverting to suspected-compromised credential | Restores exposure path | Choose trusted approach per response decision |
 
-## 20. Bài tập tự đánh giá
+## 20. Self-Assessment Exercise
 
-Một ứng dụng dùng A và B luân phiên. Controller đã đổi password B và công bố B, nhưng ứng dụng đọc username và password từ hai nguồn riêng. Một số instance nhận bộ sai. Worker vẫn dùng A. Nhóm định thu hồi A ngay vì B đã là lựa chọn hiện hành, rồi cho client tự thử cả hai khi lỗi.
+An application alternates between A and B. The controller rotated B's password and published B, yet the application reads username and password from two separate sources. Some instances receive a mismatched bundle. A worker still uses A. The team plans to revoke A immediately because B is now the current selection, and let clients auto-try both on errors.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao bộ credential cần được nhận nhất quán?
-2. Công bố B đã chứng minh phần nào và chưa chứng minh phần nào?
-3. Vì sao chưa thể kết luận A không còn được sử dụng?
-4. Fallback tự do sang cả hai tạo rủi ro gì?
-5. Lần rotation tiếp theo cần kiểm tra gì trước khi chuẩn bị A?
-6. Nếu A bị nghi lộ, quyết định xử lý có gì khác rotation thông thường?
+1. Why must the credential bundle be received consistently?
+2. What did publishing B prove, and what did it not prove?
+3. Why can you not conclude A is no longer used?
+4. What risks does free fallback to both create?
+5. What must the next rotation cycle check before preparing A?
+6. If A is suspected compromised, how do handling decisions differ from routine rotation?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-**Bộ credential:** username và password của hai principal không thể ghép tùy ý. Cần ID bộ, phiên bản và cơ chế cập nhật phù hợp.
+**Credential bundle:** username and password of two principals cannot be mixed arbitrarily. Bundle IDs, versions, and proper update mechanisms are required.
 
-**Công bố:** chứng minh lựa chọn đã thay đổi theo kết quả xác nhận; chưa chứng minh consumer đã nạp hoặc phiên cũ đã kết thúc.
+**Publication:** proves the selection changed per confirmed outcome; does not prove consumers loaded it or old sessions ended.
 
-**A còn được dùng:** worker, cache và pool có thể giữ trạng thái trước đó. Cần kiểm tra bằng chứng và điều kiện chuyển đổi.
+**A still in use:** workers, caches, and pools may hold prior state. Check evidence and migration conditions.
 
-**Fallback:** có thể kéo dài hiệu lực bản cũ, che lỗi và tạo nhiều lần xác thực sai. Nếu có, phải được giới hạn rõ.
+**Fallback:** can extend old-version validity, mask failures, and generate bad auth attempts. If present, it must be strictly bounded.
 
-**Chu trình tiếp:** cần xác nhận A không còn phục vụ consumer ngoài kế hoạch, quyền và mapping còn đúng, không có thao tác xung đột.
+**Next cycle:** confirm A no longer serves consumers outside plan, permissions and mappings remain right, and no conflicting operations exist.
 
-**Nghi lộ:** có thể cần ngừng A sớm hơn theo quyết định ứng phó và chấp nhận tác động dịch vụ. Không dùng A cũ làm đường dự phòng thông thường.
+**Suspected compromise:** may require stopping A earlier per response decision and accepting service impact. Do not use old A as a routine fallback path.
 
-## 21. Những điểm cần ghi nhớ
+## 21. Key Takeaways
 
-- Dual account rotation dùng hai principal riêng luân phiên cho một mục đích; không tự tạo bảo đảm không gián đoạn.
-- Hai tài khoản phải phù hợp về khả năng cần thiết và đều tuân thủ least privilege.
-- Username, credential, principal và thế hệ cần được phân phối thành bộ nhất quán.
-- Không được chọn không đồng nghĩa không còn xác thực hoặc không còn phiên.
-- Chu trình phải bao phủ chuẩn bị, công bố, chuyển consumer, xử lý credential cũ và phiên.
-- Điều phối đồng thời, trạng thái bền vững và đối soát giúp tránh thay đổi từ dữ liệu đã cũ.
-- Chỉ nghiệm thu theo phần đã xác minh; fallback, ngoại lệ và nghi lộ cần quyết định riêng có thẩm quyền.
+- Dual account rotation uses two distinct alternating principals for one purpose; it does not automatically guarantee zero disruption.
+- Both accounts must fit required capabilities and adhere to least privilege.
+- Username, credential, principal, and generation must be distributed as a consistent bundle.
+- Being unselected does not equate to no longer authenticating or having no sessions.
+- Cycles must cover preparation, publication, consumer migration, and handling old credentials and sessions.
+- Concurrency control, durable state, and reconciliation prevent mutations from stale data.
+- Accept completion only on verified portions; fallbacks, exceptions, and suspected compromises require separate authorized decisions.

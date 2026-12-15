@@ -1,51 +1,51 @@
-# Reverse proxy như một trust boundary
+# Reverse Proxy as a Trust Boundary
 
-**Reverse proxy** là thành phần đứng trước một hoặc nhiều dịch vụ backend, tiếp nhận kết nối từ client rồi thay mặt client chuyển tiếp yêu cầu tới dịch vụ phù hợp. Trong kiến trúc mạng an toàn, reverse proxy không chỉ là công cụ cân bằng tải: nó thường là một **trust boundary** (*ranh giới tin cậy*) giữa vùng ít tin cậy, chẳng hạn Internet, và những vùng nội bộ có chính sách truy cập nghiêm ngặt hơn.
+A **reverse proxy** is a component positioned in front of one or more backend services that accepts client connections and forwards requests on the client's behalf to the appropriate service. In secure network architectures, a reverse proxy is not merely a load balancing tool: it frequently serves as a **trust boundary** between a lower-trust zone, such as the Internet, and internal zones governed by stricter access policies.
 
-Một ranh giới tin cậy là nơi hệ thống **không được tự động tin những dữ liệu hoặc quyền mang từ vùng trước sang vùng sau**. Tại reverse proxy, ranh giới này xuất hiện ở nhiều điểm: kết nối TLS, HTTP request, header nhận diện client, token phiên, tên host, URL/path, chính sách routing, rate limiting và đường truyền tới backend. Proxy cần quyết định **nội dung gì được nhận, biến đổi, chuyển tiếp hoặc từ chối**, đồng thời phải truyền cho backend một ngữ cảnh mà backend có thể sử dụng an toàn.
+A trust boundary is where a system **must not automatically trust data or privileges carried from the preceding zone into the next**. At a reverse proxy, this boundary spans multiple points: TLS connections, HTTP requests, client-identifying headers, session tokens, hostnames, URL/paths, routing policies, rate limiting, and the transport path to backends. The proxy must decide **what content to accept, transform, forward, or reject**, while passing the backend a context it can safely rely upon.
 
-Ví dụ, backend không nên tin một header **X-User-Role: admin** do Internet client tự gửi. Nếu một gateway xác thực có quyền phát hành thông tin danh tính, proxy phải **xóa dữ liệu không tin cậy, xác minh danh tính và chỉ tạo lại header nội bộ qua kênh được bảo vệ**. Tương tự, một header **X-Forwarded-For** do client tự khai không tự chứng minh địa chỉ IP thật của họ.
+For example, a backend must not trust an **X-User-Role: admin** header sent directly by an Internet client. If an authenticating gateway is authorized to assert identity claims, the proxy must **strip untrusted data, verify identity, and regenerate internal headers only over a protected channel**. Likewise, a client-supplied **X-Forwarded-For** header does not prove the client's true IP address.
 
-Trong chương **Proxy reverse proxy và cân bằng tải** thuộc module **SECURITY_NETWORK_SECURITY**, chủ đề này kết nối trực tiếp với phân đoạn mạng, firewall, VPN, IDS/IPS, WAF, TLS, bảo vệ DNS và hạ tầng cloud. Thiết kế đúng phải kết hợp **lọc và xác thực tại biên, giới hạn đường đến backend, xác thực TLS cho từng chặng và phân quyền tại ứng dụng**.
+Within the **Proxies, Reverse Proxies, and Load Balancing** chapter of the **SECURITY_NETWORK_SECURITY** module, this topic connects directly to network segmentation, firewalls, VPNs, IDS/IPS, WAFs, TLS, DNS protection, and cloud infrastructure. Sound design combines **edge filtering and authentication, restricted backend reachability, per-hop TLS validation, and application-level authorization**.
 
-> **Nguyên tắc:** Một request được reverse proxy chuyển tiếp **không tự trở thành đáng tin**. Backend chỉ nên tin những thuộc tính được một thành phần được ủy quyền xác minh, truyền qua đường không thể dễ dàng bị giả mạo, và vẫn phải thực hiện kiểm tra quyền nghiệp vụ của chính nó.
+> **Principle:** A request forwarded by a reverse proxy **does not automatically become trustworthy**. The backend should trust only attributes verified by an authorized component and delivered over a tamper-resistant channel—and must still enforce its own business-level authorization checks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **reverse proxy**, **forward proxy**, **load balancer**, **API gateway** và WAF theo vai trò; hiểu vì sao có thể có nhiều vai trò trong cùng một sản phẩm.
-2. Xác định **trusted/untrusted zones**, những dữ liệu vượt qua ranh giới và thành phần thực thi chính sách tại mỗi điểm.
-3. Giải thích **TLS termination**, **re-encryption**, upstream certificate validation và mTLS giữa proxy với backend.
-4. Phân tích việc giả mạo hoặc xử lý sai **X-Forwarded-For, Forwarded, X-Real-IP, X-Forwarded-Proto** và header danh tính.
-5. Thiết kế cách xác thực **Host/:authority**, SNI, URL/path, HTTP method và request body trước khi định tuyến.
-6. Hiểu rủi ro **HTTP request desynchronization/smuggling** ở ranh giới parser và cách giảm thiểu theo hướng phòng vệ.
-7. Áp dụng bảo vệ **authentication, authorization, CORS, cookies, cache, rate limiting, WAF và request size** mà không tạo cảm giác an toàn giả.
-8. Tránh **bypass reverse proxy** qua IP backend, route nội bộ, cloud origin, service hoặc cấu hình DNS sai.
-9. Thiết kế telemetry, kiểm thử tích cực/tiêu cực và runbook ứng phó khi phát hiện ranh giới tin cậy bị vượt qua.
+1. Distinguish **reverse proxy**, **forward proxy**, **load balancer**, **API gateway**, and WAF by role; understand why multiple roles may coexist in a single product.
+2. Identify **trusted/untrusted zones**, data crossing boundaries, and policy enforcement points at each stage.
+3. Explain **TLS termination**, **re-encryption**, upstream certificate validation, and mTLS between proxies and backends.
+4. Analyze spoofing or mishandling of **X-Forwarded-For, Forwarded, X-Real-IP, X-Forwarded-Proto**, and identity headers.
+5. Design validation for **Host/:authority**, SNI, URL/path, HTTP method, and request bodies prior to routing.
+6. Understand **HTTP request desynchronization/smuggling** risks at parser boundaries and defensive mitigations.
+7. Apply protections across **authentication, authorization, CORS, cookies, caching, rate limiting, WAF, and request sizes** without creating a false sense of security.
+8. Prevent **reverse proxy bypass** via backend IPs, internal routes, cloud origins, services, or misconfigured DNS.
+9. Design telemetry, positive/negative tests, and incident runbooks when a trust boundary breach is detected.
 
-## 2. Reverse proxy và trust boundary là gì?
+## 2. What Are Reverse Proxies and Trust Boundaries?
 
-### 2.1. Reverse proxy khác forward proxy
+### 2.1. Reverse Proxy vs. Forward Proxy
 
-| Thành phần | Đứng về phía nào? | Mục đích thường gặp | Ranh giới cần quan tâm |
+| Component | Which side does it represent? | Common purpose | Boundary of concern |
 | --- | --- | --- | --- |
-| **Forward proxy** | Đại diện client truy cập dịch vụ bên ngoài | Egress control, lọc nội dung, quản lý truy cập Internet | Client nội bộ → proxy → Internet |
-| **Reverse proxy** | Đại diện một hoặc nhiều server tiếp nhận client | TLS termination, routing, load balancing, kiểm soát biên | Internet/đối tác → proxy → backend |
-| **Layer 4 load balancer** | Phân phối kết nối theo thông tin vận chuyển | TCP/UDP balancing, HA | Kết nối và IP/port, ít hoặc không đọc HTTP |
-| **Layer 7 load balancer** | Phân phối theo thông tin ứng dụng | Host/path/header routing, TLS, policy HTTP | Nội dung HTTP và quyết định route |
-| **API gateway** | Điểm vào các API | AuthN/AuthZ, quota, API routing, logging | Client/API identity → dịch vụ |
-| **WAF** | Lọc HTTP theo quy tắc ứng dụng | Giảm một số kiểu request độc hại | HTTP parser/inspection → ứng dụng |
+| **Forward proxy** | Represents clients accessing external services | Egress control, content filtering, Internet access governance | Internal client → proxy → Internet |
+| **Reverse proxy** | Represents one or more servers receiving clients | TLS termination, routing, load balancing, edge control | Internet/partners → proxy → backend |
+| **Layer 4 load balancer** | Distributes connections by transport info | TCP/UDP balancing, HA | Connections and IP/port; little or no HTTP parsing |
+| **Layer 7 load balancer** | Distributes by application info | Host/path/header routing, TLS, HTTP policies | HTTP content and routing decisions |
+| **API gateway** | Entry point for APIs | AuthN/AuthZ, quotas, API routing, logging | Client/API identity → services |
+| **WAF** | Filters HTTP per application rules | Mitigates certain malicious request patterns | HTTP parser/inspection → application |
 
-Một nền tảng như CDN, ingress controller, gateway hoặc reverse proxy thương mại có thể **đồng thời cung cấp nhiều chức năng**. Tên sản phẩm không đủ để biết nó có thực hiện TLS verification, authorization, WAF hay identity propagation đúng cách.
+A platform such as a CDN, ingress controller, gateway, or commercial reverse proxy may **simultaneously provide multiple functions**. A product's name alone does not reveal whether it performs TLS verification, authorization, WAF, or identity propagation properly.
 
-### 2.2. “Trust boundary” không có nghĩa backend được phép tin tất cả
+### 2.2. "Trust Boundary" Does Not Mean the Backend May Trust Everything
 
-Khi request đi vào từ Internet, hầu hết dữ liệu HTTP ban đầu phải được xem là **do client kiểm soát**, kể cả tên header, cookie, query string và nhiều thuộc tính URL. Reverse proxy có thể áp dụng xác thực, biến đổi và kiểm soát nguồn gốc. Nhưng backend vẫn phải kiểm tra những thuộc tính quan trọng cho quyết định nghiệp vụ.
+When requests enter from the Internet, virtually all initial HTTP data must be treated as **client-controlled**, including header names, cookies, query strings, and many URL attributes. The reverse proxy can enforce authentication, transformations, and origin controls. Yet the backend must still validate attributes critical to business decisions.
 
-Ví dụ: proxy xác định người dùng đã đăng nhập, nhưng ứng dụng vẫn phải quyết định người đó **có quyền đọc đơn hàng số 42 hay không**. Việc proxy chuyển tiếp request không chứng minh quyền đọc bản ghi đó.
+For example: the proxy verifies that a user is logged in, but the application must still decide whether that user **is authorized to read order #42**. Forwarding a request through a proxy does not prove permission to read that record.
 
-### 2.3. Một request có thể qua nhiều trust boundary
+### 2.3. A Request Can Cross Multiple Trust Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -58,122 +58,122 @@ flowchart LR
     APP -. "App authorization" .-> DATA
 ~~~
 
-Mỗi đường TLS là một kênh và mỗi điểm **terminate rồi tạo kết nối mới** là một ranh giới riêng. Không được suy rằng HTTPS ở trình duyệt chứng minh kết nối CDN → proxy → backend cũng được mã hóa và xác minh danh tính.
+Each TLS path is a separate channel, and every point that **terminates and opens a new connection** is a distinct boundary. Never assume that HTTPS in the browser proves the CDN → proxy → backend links are also encrypted and peer-authenticated.
 
-## 3. Xác định tài sản, nguồn dữ liệu và mức tin cậy
+## 3. Identifying Assets, Data Sources, and Trust Levels
 
-Một mô hình đe dọa reverse proxy cần nhận diện:
+A reverse proxy threat model must identify:
 
-| Đối tượng | Tài sản / dữ liệu | Nguồn tin cậy ban đầu | Rủi ro nếu tin sai |
+| Subject | Asset / Data | Initial trust source | Risk if wrongly trusted |
 | --- | --- | --- | --- |
-| Internet client | URL, header, cookie, body | **Untrusted** cho đến khi được kiểm tra | Host spoofing, header injection, request bất thường |
-| Client IP | IP peer trực tiếp ở kết nối tới proxy | Do transport quan sát, nhưng có thể là IP của CDN/NAT | Dùng sai trong rate limit, allowlist, audit |
-| Forwarded IP chain | X-Forwarded-For / Forwarded | Có thể hoàn toàn do client gửi nếu không kiểm soát | Giả mạo “IP nội bộ”, bỏ qua policy |
-| User identity | JWT, session, client cert, internal identity headers | Chỉ tin sau khi nguồn phát hành và nội dung được xác minh | Mạo danh user/admin |
-| Requested hostname | Host hoặc HTTP/2 :authority | Client có thể lựa chọn giá trị | Định tuyến nhầm tenant, password-reset link sai |
-| TLS server identity | Chứng thư server upstream | Do TLS verifier xác nhận theo CA/tên kỳ vọng | Proxy kết nối sai backend |
-| Route configuration | Host/path → upstream pool | Hệ thống quản trị đã phê duyệt | Chuyển dữ liệu đến dịch vụ không được phép |
-| Backend response | Body, cache-control, Set-Cookie, redirect | Đến từ backend cụ thể; chưa mặc nhiên an toàn cho mọi user | Lộ dữ liệu qua cache hoặc header |
-| Management plane | API cấu hình proxy, secrets và certificate | Chỉ tài khoản/quy trình quản trị được phép | Chiếm quyền cấu hình toàn bộ đường vào |
+| Internet client | URL, headers, cookies, body | **Untrusted** until validated | Host spoofing, header injection, malformed requests |
+| Client IP | Direct peer IP on connection to proxy | Observed at transport, but may be CDN/NAT IP | Misuse in rate limits, allowlists, audit logs |
+| Forwarded IP chain | X-Forwarded-For / Forwarded | Can be entirely client-supplied if uncontrolled | Spoofing "internal IPs," policy bypass |
+| User identity | JWT, session, client cert, internal identity headers | Trusted only after issuer and payload verification | User/admin impersonation |
+| Requested hostname | Host or HTTP/2 :authority | Client-selectable value | Misrouting across tenants, poisoned password-reset links |
+| TLS server identity | Upstream server certificate | Verified by TLS verifier against CA/expected name | Proxy connects to wrong backend |
+| Route configuration | Host/path → upstream pool | Approved governance system | Routing data to unauthorized services |
+| Backend response | Body, cache-control, Set-Cookie, redirects | From specific backend; not automatically safe for all users | Data exposure via cache or headers |
+| Management plane | Proxy config API, secrets, and certificates | Authorized admin accounts/processes only | Full takeover of ingress routing |
 
-**Cần phân biệt dữ liệu do transport quan sát với thông tin do HTTP client tự khai.** Địa chỉ socket peer trực tiếp có thể là một CDN hợp lệ; nó không tự là địa chỉ IP người dùng cuối. Một header “Client-IP” lại càng không thể được tin chỉ vì tên nghe đáng tin.
+**Distinguish transport-observed data from client-declared HTTP fields.** The direct socket peer may be a legitimate CDN; it is not automatically the end user's IP. Even less should a `Client-IP` header be trusted simply because its name sounds authoritative.
 
-## 4. Thiết kế các vùng mạng và đường đi được phép
+## 4. Designing Network Zones and Permitted Paths
 
-Một kiến trúc phòng vệ hợp lý thường phân biệt:
+A sound defensive architecture typically separates:
 
-- **Internet/External zone:** mọi client công khai và lưu lượng từ mạng ngoài.
-- **Edge/DMZ zone:** reverse proxy, CDN ingress, WAF hoặc load balancer tại biên.
-- **Application zone:** dịch vụ backend, không công khai trực tiếp.
-- **Data zone:** database, cache nội bộ, message broker có policy riêng.
-- **Management zone:** quyền cấu hình proxy, certificate/secret manager và monitoring.
+- **Internet/External zone:** all public clients and external network traffic.
+- **Edge/DMZ zone:** reverse proxies, CDN ingress, WAF, or edge load balancers.
+- **Application zone:** backend services, not directly publicly exposed.
+- **Data zone:** databases, internal caches, message brokers with dedicated policies.
+- **Management zone:** proxy configuration access, certificate/secret managers, and monitoring.
 
 ~~~mermaid
 flowchart TB
-    INTERNET["Internet / đối tác"] -->|"Chỉ endpoint công khai đã duyệt"| EDGE["Reverse proxy ở Edge / DMZ"]
-    EDGE -->|"Đúng upstream/port<br/>mTLS/TLS nếu yêu cầu"| API["API / App zone"]
-    API -->|"Service account và policy riêng"| DB[("Data zone")]
+    INTERNET["Internet / partners"] -->|"Approved public endpoints only"| EDGE["Reverse proxy in Edge / DMZ"]
+    EDGE -->|"Correct upstream/port<br/>mTLS/TLS if required"| API["API / App zone"]
+    API -->|"Service account and dedicated policy"| DB[("Data zone")]
     MG["Management zone"] -->|"IAM/MFA/audit"| EDGE
-    EDGE -. "Không được route trực tiếp" .-> DB
+    EDGE -. "No direct routing" .-> DB
     INTERNET -. "Deny bypass" .-> API
     INTERNET -. "Deny" .-> MG
     EDGE -. "Logs, metrics, alerts" .-> SOC["SOC / SIEM"]
     API -. "App auth/audit" .-> SOC
 ~~~
 
-**Điểm quan trọng:** reverse proxy không được là cách duy nhất chặn truy cập tới backend nếu backend vẫn có một public IP hoặc security group cho phép Internet vào trực tiếp. Phải kiểm tra cả **network ACL, firewall, cloud security group, DNS, public endpoint và đường quản trị**.
+**Crucial point:** the reverse proxy cannot be the only thing blocking access to the backend if the backend still has a public IP or security group permitting direct Internet ingress. Audit **network ACLs, firewalls, cloud security groups, DNS, public endpoints, and management paths**.
 
-### 4.1. Quy tắc kết nối theo chiều
+### 4.1. Directional Connectivity Rules
 
-| Nguồn | Đích | Chính sách gợi ý |
+| Source | Destination | Recommended policy |
 | --- | --- | --- |
-| Internet | Public VIP / reverse proxy | Chỉ giao thức/cổng được công bố, thường HTTPS theo thiết kế |
+| Internet | Public VIP / reverse proxy | Published protocols/ports only, typically HTTPS by design |
 | Internet | Backend private IP | **Deny** |
-| Reverse proxy | Backend pool | Chỉ đích và port ứng dụng cần thiết |
-| Reverse proxy | Database | **Deny** nếu proxy không có nhiệm vụ truy cập dữ liệu |
-| Backend | Database | Allow tối thiểu theo service identity và nhu cầu |
-| Admin được cấp phép | Proxy management | Qua management network, IAM/MFA, audit |
-| Proxy | PKI/DNS/telemetry | Chỉ endpoint cần cho xác minh và vận hành |
+| Reverse proxy | Backend pool | Required application targets and ports only |
+| Reverse proxy | Database | **Deny** if proxy has no role accessing data directly |
+| Backend | Database | Least-privilege allow per service identity and need |
+| Authorized admin | Proxy management | Via management network, IAM/MFA, audited |
+| Proxy | PKI/DNS/telemetry | Only endpoints needed for verification and operations |
 
-Lưu ý đây là **mô hình chính sách**, không phải firewall rule hoàn chỉnh. Chế độ triển khai, mạng ảo, IPv6, failover, service discovery và điểm TLS termination thực tế có thể cần luồng bổ sung đã phê duyệt.
+Note that this is a **policy model**, not a complete firewall ruleset. Deployment mode, virtual networks, IPv6, failover, service discovery, and actual TLS termination points may require additional approved flows.
 
-## 5. TLS termination: một kết nối an toàn hay nhiều kết nối?
+## 5. TLS Termination: One Secure Connection or Multiple?
 
-### 5.1. Kết thúc TLS tại proxy
+### 5.1. Terminating TLS at the Proxy
 
-Khi reverse proxy làm **TLS termination**, client xác minh chứng thư của proxy cho hostname công khai. Proxy giải mã HTTP để định tuyến, kiểm tra rule, áp dụng WAF/rate limit hoặc thêm header. Sau đó proxy gửi request tới backend bằng một kết nối khác.
+When a reverse proxy performs **TLS termination**, the client verifies the proxy's certificate for the public hostname. The proxy decrypts HTTP to route, evaluate rules, apply WAF/rate limits, or add headers. The proxy then forwards the request to the backend over a separate connection.
 
-**Điều này tạo hai trách nhiệm:**
+**This creates two distinct responsibilities:**
 
-1. **Client → Proxy:** client xác minh chứng thư, SAN/hostname, chuỗi CA, thời hạn và handshake của endpoint công khai.
-2. **Proxy → Backend:** nếu dùng TLS upstream, proxy là TLS client và phải xác minh **tên dịch vụ backend** cùng chain/trust anchor phù hợp.
+1. **Client → Proxy:** the client verifies the certificate, SAN/hostname, CA chain, validity period, and handshake of the public endpoint.
+2. **Proxy → Backend:** if upstream TLS is used, the proxy acts as a TLS client and must verify the **backend service name** along with the appropriate chain/trust anchor.
 
-Một hệ thống có **HTTPS phía ngoài nhưng HTTP plaintext phía trong** có thể được thiết kế theo yêu cầu cụ thể, nhưng nó tạo một vùng mạng có HTTP không mã hóa. Cần đánh giá mức tin cậy, compliance và khả năng quan sát/can thiệp ở chặng nội bộ. Với dịch vụ nhạy cảm, **TLS upstream có xác minh đầy đủ hoặc mTLS** thường là lựa chọn đáng xem xét.
+A system with **external HTTPS and internal plaintext HTTP** can be valid under specific designs, but it creates a network segment carrying unencrypted HTTP. Assess trust levels, compliance, and observation/tampering exposure on the internal hop. For sensitive services, **fully verified upstream TLS or mTLS** is strongly worth considering.
 
-### 5.2. Re-encryption không có nghĩa đã xác minh backend
+### 5.2. Re-encryption Does Not Mean Backend Verification Occurred
 
-Đôi khi proxy tạo TLS đến backend nhưng cấu hình bỏ qua certificate validation. Khi đó nội dung chặng proxy–backend được mã hóa theo kênh đã thương lượng, **nhưng proxy chưa có bằng chứng đủ mạnh rằng endpoint là backend mong muốn**.
+Sometimes a proxy establishes TLS to a backend while configured to skip certificate validation. The proxy–backend traffic is encrypted over the negotiated channel, **but the proxy has no strong proof that the peer is the intended backend**.
 
-Một chính sách an toàn cần xác định:
+A secure policy must specify:
 
-- Backend CA/trust store được phê duyệt.
-- **SNI** và tên host/service identity mà proxy mong đợi.
-- Kiểm tra SAN/hostname, certificate validity, EKU và các ràng buộc PKI.
-- Hành vi khi verification thất bại: từ chối hoặc fallback nào được phép.
-- Cách gia hạn, xoay chứng thư và giám sát theo từng upstream pool.
+- Approved backend CA/trust store.
+- **SNI** and expected backend hostname/service identity used in handshake B.
+- Validation of SAN/hostname, certificate validity, EKU, and supported PKI constraints.
+- Failure behavior when verification fails: reject or what fallback, if any, is permitted.
+- Renewal, certificate rotation, and monitoring per upstream pool.
 
-### 5.3. mTLS giữa proxy và backend
+### 5.3. mTLS Between Proxy and Backend
 
-**mTLS** cho phép hai đầu xác minh chứng thư của nhau theo chính sách. Backend có thể chỉ nhận kết nối từ proxy/gateway có client certificate được phép; proxy xác minh backend theo danh tính dịch vụ.
+**mTLS** enables both ends to mutually verify certificates under policy. The backend can accept connections only from proxies/gateways presenting an approved client certificate; the proxy verifies the backend's service identity.
 
-Tuy nhiên **mTLS không tự truyền danh tính người dùng cuối**. Backend biết “kết nối đến từ proxy đáng tin” nhưng vẫn cần nhận và xác minh user context theo thiết kế. Mặt khác, việc proxy được xác thực mTLS cũng không cho phép nó bỏ qua **application authorization**.
+However, **mTLS does not automatically propagate end-user identity**. The backend knows "the connection came from a trusted proxy," yet still needs to receive and verify user context by design. Nor does mTLS authentication permit the proxy to bypass **application authorization**.
 
-### 5.4. TLS passthrough có khác gì?
+### 5.4. How Is TLS Passthrough Different?
 
-Trong **TLS passthrough**, load balancer hoặc proxy có thể chuyển tiếp kết nối mã hóa ở mức TCP mà không giải mã HTTP; backend kết thúc TLS. Khi đó các kiểm soát L7 phụ thuộc nơi kết thúc TLS, và thiết bị passthrough thường không nhìn thấy đầy đủ method, path hoặc HTTP header.
+In **TLS passthrough**, a load balancer or proxy forwards encrypted connections at the TCP level without decrypting HTTP; the backend terminates TLS. L7 controls then depend on where TLS terminates, and the passthrough device typically cannot see full methods, paths, or HTTP headers.
 
-**Không nói một thiết bị passthrough đã thực hiện kiểm tra WAF nội dung HTTPS** nếu không có cơ chế giải mã phù hợp. Mọi sơ đồ phòng vệ phải đánh dấu rõ **TLS chấm dứt tại đâu**.
+**Never claim a passthrough device performs WAF inspection on HTTPS content** without an appropriate decryption mechanism. Every defensive diagram must mark **exactly where TLS terminates**.
 
-## 6. Địa chỉ IP gốc và những header được chuyển tiếp
+## 6. Original Client IP and Forwarded Headers
 
-### 6.1. Vì sao backend nhìn thấy IP proxy?
+### 6.1. Why Does the Backend See the Proxy's IP?
 
-Khi reverse proxy mở một kết nối mới tới backend, **source IP của kết nối TCP** tại backend thường là IP của proxy hoặc một địa chỉ SNAT liên quan. Nếu ứng dụng cần biết IP client cuối, proxy có thể truyền thêm metadata theo giao thức, nhưng thông tin này chỉ đáng tin trong **một chuỗi proxy được quản lý**.
+When a reverse proxy opens a new connection to a backend, the **TCP source IP** seen by the backend is typically the proxy's IP or an associated SNAT address. If the application needs the original client IP, the proxy can pass metadata per protocol, but that metadata is only trustworthy within a **managed proxy chain**.
 
-Một số header thường gặp:
+Common headers include:
 
-| Header | Ý nghĩa thông dụng | Vấn đề cần chú ý |
+| Header | Common meaning | Key issues to watch |
 | --- | --- | --- |
-| **X-Forwarded-For** | Danh sách địa chỉ client/proxy theo convention triển khai | Có thể được client tự cung cấp và bị nối thêm không đúng |
-| **Forwarded** | Header theo RFC 7239 có tham số như for, by, host, proto | Cần parser tin cậy và kiểm tra nguồn gửi |
-| **X-Real-IP** | Header không chuẩn phổ quát, thường chứa một IP được proxy gán | Không tin nếu đi trực tiếp từ Internet |
-| **X-Forwarded-Proto** | Scheme được client dùng ở chặng ban đầu theo định nghĩa chuỗi proxy | Bị giả có thể gây lỗi redirect, secure cookie hoặc logic chính sách |
-| **X-Forwarded-Host** | Host được proxy chuyển cho backend | Có thể gây nhầm absolute URL hoặc tenant nếu không chuẩn hóa |
-| **PROXY protocol** | Mang metadata transport giữa các proxy/LB có hỗ trợ | Chỉ chấp nhận trên listener dành cho peer tin cậy, không phải từ Internet bất kỳ |
+| **X-Forwarded-For** | List of client/proxy addresses per implementation convention | Can be forged by clients and improperly appended |
+| **Forwarded** | RFC 7239 standard header with parameters like `for`, `by`, `host`, `proto` | Requires trusted parser and sender verification |
+| **X-Real-IP** | Non-universal header typically holding one proxy-assigned IP | Do not trust if arriving directly from the Internet |
+| **X-Forwarded-Proto** | Original client-facing scheme per proxy chain definition | Spoofing can corrupt redirects, secure cookies, or policy logic |
+| **X-Forwarded-Host** | Host forwarded by proxy to backend | Can confuse absolute URLs or tenants if unnormalized |
+| **PROXY protocol** | Carries transport metadata across supporting proxies/LBs | Accept only on listeners restricted to trusted peers, never arbitrary Internet |
 
-### 6.2. Kịch bản giả mạo X-Forwarded-For
+### 6.2. X-Forwarded-For Spoofing Scenario
 
-Giả sử một client có IP do proxy quan sát là **198.51.100.40** nhưng tự gửi:
+Suppose a client whose proxy-observed peer IP is **198.51.100.40** sends:
 
 ~~~http
 GET /reports HTTP/1.1
@@ -181,352 +181,352 @@ Host: app.example.test
 X-Forwarded-For: 10.0.0.5
 ~~~
 
-Nếu ứng dụng lấy IP đầu tiên trong X-Forwarded-For rồi kết luận **10.0.0.5 là mạng quản trị được phép**, nó có thể chấp nhận một giá trị **do client tự khai**. Đây là lỗi về **nguồn tin cậy của metadata**, không phải bằng chứng client thật sự dùng IP 10.0.0.5.
+If the application grabs the first IP in `X-Forwarded-For` and concludes **10.0.0.5 is an allowed management network**, it trusts a **client-declared value**. This is a **metadata provenance failure**, not evidence the client actually used 10.0.0.5.
 
-Ví dụ này chỉ minh họa một header trong HTTP, không phải quy trình khai thác hay kiểm thử bên ngoài phạm vi được phép.
+This example merely illustrates an HTTP header, not an exploitation guide or unauthorized testing procedure.
 
-### 6.3. Thiết kế trusted proxy chain
+### 6.3. Designing a Trusted Proxy Chain
 
-Để đọc IP gốc an toàn:
+To read the original IP safely:
 
-1. **Xác định từng hop**: client → CDN → edge proxy → gateway → backend.
-2. Liệt kê **địa chỉ/mạng của những proxy thật sự đáng tin**; không mặc nhiên tin mọi IP private hoặc mọi đầu vào từ Internet.
-3. Tại ingress đầu tiên do tổ chức kiểm soát, **xóa hoặc chuẩn hóa các forwarding header do client tự gửi** theo policy.
-4. Chỉ **nhận metadata từ immediate upstream** nằm trong tập proxy tin cậy, qua kênh và listener được bảo vệ.
-5. Nếu hệ thống dùng danh sách nhiều hop, áp dụng **thuật toán chọn client IP theo chuỗi trusted hops** đúng với sản phẩm; không lấy phần tử đầu tiên hoặc cuối cùng một cách mù quáng.
-6. Đồng bộ quy tắc với backend, WAF, rate limiter và log; tránh mỗi lớp suy luận một IP khác nhau.
-7. Kiểm thử thay đổi CDN/edge, IPv4/IPv6, NAT và những hop dự phòng.
+1. **Map every hop**: client → CDN → edge proxy → gateway → backend.
+2. Enumerate the **addresses/networks of genuinely trusted proxies**; never implicitly trust all private IPs or any Internet input.
+3. At the first organization-controlled ingress, **strip or normalize client-supplied forwarding headers** per policy.
+4. Accept **metadata only from immediate upstreams** in the trusted proxy set, over protected channels and listeners.
+5. For multi-hop lists, apply **trusted-hop client-IP extraction algorithms** matching the product; never blindly pick the first or last element.
+6. Align rules across backend, WAF, rate limiter, and logs so each layer does not derive a different IP.
+7. Test changes across CDN/edge, IPv4/IPv6, NAT, and failover hops.
 
-**Cần bảo vệ cả đường mạng tới proxy.** Nếu ai cũng có thể kết nối trực tiếp vào listener chỉ dành cho CDN và tự gửi header giống CDN, việc chọn trusted proxy bằng header sẽ không còn đáng tin.
+**Protect the network path to the proxy as well.** If anyone can connect directly to a CDN-only listener and spoof CDN headers, header-based trusted proxy selection collapses.
 
-### 6.4. PROXY protocol không tự xác thực nguồn
+### 6.4. PROXY Protocol Does Not Authenticate the Sender
 
-PROXY protocol có thể bảo toàn metadata nguồn ở chặng vận chuyển giữa các thành phần hỗ trợ, nhưng **không tự là cơ chế xác thực mật mã**. Listener hỗ trợ PROXY protocol nên chỉ được truy cập bởi những load balancer được phê duyệt, kết hợp firewall, private networking hoặc xác thực kênh phù hợp.
+PROXY protocol preserves source metadata across transport hops between supporting components, but **is not a cryptographic authentication mechanism**. Listeners accepting PROXY protocol should be reachable only by approved load balancers using firewalls, private networking, or appropriate channel authentication.
 
-**Không bật nhận PROXY protocol trên cổng mà client Internet bất kỳ được tự kết nối**, nếu thiết bị và kiến trúc chưa có cơ chế xác thực/giới hạn nguồn tương ứng.
+**Never enable PROXY protocol on ports open to arbitrary Internet clients** without corresponding source authentication and restrictions.
 
-## 7. Host, SNI, :authority và định tuyến theo tên
+## 7. Host, SNI, :authority, and Name-Based Routing
 
-### 7.1. Client có thể chọn Host header
+### 7.1. Clients Can Choose the Host Header
 
-Trong HTTP/1.1, **Host** thường cho biết tên tài nguyên yêu cầu; trong HTTP/2 và HTTP/3, **:authority** đóng vai trò liên quan tới authority của request. Giá trị này ảnh hưởng virtual hosting và routing nhưng **có thể xuất phát từ client**.
+In HTTP/1.1, **Host** identifies the target resource name; in HTTP/2 and HTTP/3, **:authority** serves the corresponding authority role. This value drives virtual hosting and routing yet **can be supplied by the client**.
 
-Reverse proxy cần kiểm tra hostname có thuộc tập được công bố và mapping của nó có dẫn tới backend được phê duyệt hay không. Không nên dùng một **default backend có quyền quá rộng** để xử lý mọi Host không nhận diện được.
+The reverse proxy must verify that the hostname belongs to the published set and maps to an approved backend. Never rely on an overly permissive **default backend** to catch unrecognized Hosts.
 
-### 7.2. SNI khác Host
+### 7.2. SNI Differing from Host
 
-**TLS SNI** giúp endpoint TLS chọn chứng thư hoặc chính sách phù hợp. **HTTP Host/:authority** giúp ứng dụng định tuyến request sau bước TLS. Hai giá trị có thể **khác nhau** nếu cấu hình client/proxy hoặc các trường hợp đặc biệt.
+**TLS SNI** helps the TLS endpoint choose the certificate or TLS policy. **HTTP Host/:authority** helps the application route the request after TLS. These two values can **differ** depending on client/proxy configuration or special cases.
 
-Mọi hệ thống phục vụ đa domain/multi-tenant cần đánh giá cách xử lý khi:
+Multi-domain/multi-tenant systems must evaluate how to handle:
 
-- SNI thuộc tenant A nhưng HTTP authority thuộc tenant B.
-- Host không được cấu hình nhưng request vẫn đi vào default server.
-- Host có port, chữ hoa/thường, dấu chấm kết thúc hoặc định dạng không được chấp nhận.
-- Cùng tên được phục vụ trên IPv4 và IPv6 nhưng cấu hình TLS/routing khác nhau.
+- SNI belonging to Tenant A while HTTP authority targets Tenant B.
+- Unconfigured Host values falling through to a default server.
+- Host values with ports, mixed case, trailing dots, or disallowed formats.
+- The same name served over IPv4 and IPv6 with diverging TLS/routing configs.
 
-**Không suy rằng chứng thư hợp lệ ở TLS tự chứng minh Host HTTP bên trong đã được phê duyệt**. Chứng thư có thể chứa nhiều SAN, và backend routing vẫn cần kiểm tra tenant/service mapping.
+**Never assume a valid TLS certificate automatically authorizes the inner HTTP Host.** A certificate can list multiple SANs, and backend routing must still validate tenant/service mapping.
 
-### 7.3. Host header injection và URL generation
+### 7.3. Host Header Injection and URL Generation
 
-Một ứng dụng có thể dùng Host hoặc X-Forwarded-Host để tạo đường dẫn tuyệt đối trong email, reset password, callback OAuth hoặc redirect. Nếu tin giá trị client tự khai, ứng dụng có nguy cơ tạo URL trỏ sai domain.
+An application may use `Host` or `X-Forwarded-Host` to build absolute URLs in emails, password resets, OAuth callbacks, or redirects. Trusting client-supplied values risks generating links pointing to attacker-controlled domains.
 
-Biện pháp phòng vệ: dùng **public base URL đã cấu hình**, allowlist hostname, chuẩn hóa authority tại proxy và không sử dụng forwarded host không xác thực làm nguồn duy nhất khi tạo đường dẫn nhạy cảm.
+Defense: use a **configured public base URL**, hostname allowlists, proxy-level authority normalization, and never rely solely on unverified forwarded hosts when constructing sensitive links.
 
-## 8. Path, query, method và URL normalization
+## 8. Path, Query, Method, and URL Normalization
 
-Reverse proxy thường định tuyến theo đường dẫn, ví dụ:
+Reverse proxies often route by path, such as:
 
-- **/api/** tới API service.
-- **/admin/** tới management UI qua chính sách bổ sung.
-- **/static/** tới dịch vụ tài nguyên tĩnh.
+- **/api/** to the API service.
+- **/admin/** to the management UI under stricter policies.
+- **/static/** to static asset hosting.
 
-Nhưng **URL path có thể có nhiều dạng biểu diễn tương đương hoặc không tương đương** tùy parser: percent-encoding, dấu gạch chéo lặp, dấu chấm trong đường dẫn, chữ hoa/thường, ký tự Unicode hoặc các dấu phân tách đặc biệt.
+However, **URL paths can have multiple equivalent or non-equivalent representations** depending on the parser: percent-encoding, repeated slashes, dot segments, case sensitivity, Unicode characters, or special delimiters.
 
-### 8.1. Rủi ro do proxy và backend hiểu path khác nhau
+### 8.1. Risk When Proxy and Backend Interpret Paths Differently
 
-Nếu reverse proxy chặn một path nhưng backend giải mã, chuẩn hóa hoặc định tuyến path theo quy tắc khác, một request có thể vượt qua dự định ban đầu. Cùng loại sai lệch có thể xuất hiện khi proxy rewrite URL mà backend lại áp dụng ACL dựa trên path ban đầu.
+If the reverse proxy blocks one path form while the backend decodes, normalizes, or routes paths under different rules, requests can bypass intended controls. Similar discrepancies arise when the proxy rewrites a URL while the backend enforces ACLs on the original path.
 
-**Nguyên tắc:** cùng một request phải được hiểu một cách nhất quán bởi các lớp thực thi security policy, hoặc phải bị từ chối nếu dạng biểu diễn mơ hồ.
+**Principle:** every security-enforcing layer must interpret a request identically, or ambiguous representations must be rejected.
 
-### 8.2. Method và request body
+### 8.2. Methods and Request Bodies
 
-Không tự cho rằng GET là an toàn về mặt authorization hoặc POST luôn là độc hại. HTTP method giúp xác định thao tác nhưng **quyền nghiệp vụ và kiểm tra dữ liệu vẫn ở ứng dụng**.
+Do not assume GET is authorization-safe or POST is always dangerous. HTTP methods specify operations, while **business permissions and data validation still belong to the application**.
 
-Proxy cần đặt giới hạn về:
+The proxy should enforce bounds on:
 
-- **Request line/headers/body size** theo nhu cầu dịch vụ.
-- Thời gian đọc header/body, request timeout và số kết nối đồng thời.
-- Các method được ứng dụng sử dụng; từ chối những method không được hỗ trợ khi phù hợp.
-- Header trùng lặp/không hợp lệ và quy tắc canonicalization.
-- Upload, streaming và trường hợp body lớn cần xử lý có kiểm soát.
+- **Request line/header/body sizes** matching service requirements.
+- Header/body read timeouts, request timeouts, and concurrent connection limits.
+- Permitted HTTP methods; reject unsupported methods where appropriate.
+- Duplicate/malformed headers and canonicalization rules.
+- Controlled handling of uploads, streaming, and large bodies.
 
-Một policy kiểm tra kích thước cần phối hợp với backend: proxy không nên chấp nhận payload mà backend không thể xử lý một cách an toàn hoặc ngược lại gây lỗi bất ngờ cho client hợp lệ.
+Size limits must align with the backend: the proxy should not accept payloads the backend cannot safely process, nor unexpectedly break valid clients.
 
-## 9. Authentication và authorization tại ranh giới proxy
+## 9. Authentication and Authorization at the Proxy Boundary
 
-### 9.1. Xác thực tại gateway có ích gì?
+### 9.1. How Gateway Authentication Helps
 
-Reverse proxy hoặc API gateway có thể kiểm tra **session cookie, access token, client certificate hoặc kết quả từ IdP** trước khi route request. Nhờ vậy những request không xác thực bị chặn sớm, giảm tải backend và đặt được chính sách nhất quán.
+A reverse proxy or API gateway can validate **session cookies, access tokens, client certificates, or IdP assertions** prior to routing. Unauthenticated requests are dropped early, reducing backend load and standardizing policy enforcement.
 
-Nhưng cần kiểm tra chính xác:
+Verify carefully:
 
-1. Credential đến từ đâu và đã được xác minh chưa?
-2. Token có đúng **issuer, audience, signature, expiry** và những claim bắt buộc không?
-3. Proxy có áp dụng policy cho **mọi route nhạy cảm**, kể cả route lỗi, default route, WebSocket/gRPC và đường bypass?
-4. Backend có kiểm tra **quyền theo tài nguyên/nghiệp vụ** hay chỉ tin proxy?
+1. Where do credentials originate, and have they been verified?
+2. Do tokens match expected **issuer, audience, signature, expiry**, and required claims?
+3. Does the proxy enforce policy across **all sensitive routes**, including error routes, default routes, WebSocket/gRPC, and alternate paths?
+4. Does the backend enforce **resource/business-level permissions** rather than blindly trusting the proxy?
 
-### 9.2. Internal identity headers
+### 9.2. Internal Identity Headers
 
-Một số kiến trúc đưa user ID/role từ proxy tới backend bằng header nội bộ. Nếu làm như vậy:
+Some architectures pass user IDs/roles from proxy to backend via internal headers. If used:
 
-- Proxy phải **loại bỏ hoặc ghi đè những header cùng tên do client gửi**.
-- Chỉ đưa dữ liệu sau khi **AuthN/claim validation** thành công.
-- Phải bảo vệ **proxy → backend** bằng private network, ACL, TLS/mTLS và chống đường bypass.
-- Backend phải nhận biết chỉ những proxy được ủy quyền mới có quyền cấp ngữ cảnh này.
-- Không gửi bí mật hoặc toàn bộ token khi không cần thiết; hạn chế dữ liệu nhạy cảm.
+- The proxy must **strip or overwrite any client-supplied headers with the same names**.
+- Populate data only after successful **AuthN/claim validation**.
+- Protect **proxy → backend** via private networking, ACLs, TLS/mTLS, and anti-bypass controls.
+- Backends must accept identity context only from authorized proxies.
+- Avoid forwarding secrets or full tokens unnecessarily; minimize sensitive exposure.
 
-Ví dụ, header nội bộ **X-Verified-User: user-42** chỉ đáng tin nếu backend không cho client Internet trực tiếp gửi header đó và có cơ chế ràng buộc nguồn phù hợp.
+For example, an internal **X-Verified-User: user-42** header is trustworthy only if Internet clients cannot inject it directly and source binding is enforced.
 
-### 9.3. Service identity khác user identity
+### 9.3. Service Identity Is Not User Identity
 
-Một backend dùng mTLS có thể xác minh **gateway-service** là client TLS. Điều đó chứng minh kết nối tới từ một thành phần đã được cấp chứng thư, **không tự chứng minh người dùng cuối là user-42**.
+A backend using mTLS can verify **gateway-service** as the TLS client. That proves the connection originated from a certified component, **not that the end user is user-42**.
 
-Mô hình hoàn chỉnh thường cần **service-to-service authentication** và **user-context propagation** được xác minh độc lập. Chỉ khi ứng dụng hiểu cả hai, nó mới có thể thực hiện quyền nghiệp vụ an toàn.
+Complete designs typically combine independently verified **service-to-service authentication** and **user-context propagation** so the application can safely enforce business authorization.
 
-### 9.4. Tránh nhầm access policy với business logic
+### 9.4. Do Not Confuse Access Policy with Business Logic
 
-Cho phép một người gọi **GET /orders/42** qua gateway không đảm bảo họ được phép đọc đơn hàng 42. Gateway có thể giới hạn dịch vụ/route, nhưng ứng dụng cần kiểm tra **ownership, tenant, vai trò và quyền trên bản ghi** để tránh lỗi BOLA/IDOR.
+Allowing someone to call **GET /orders/42** through the gateway does not guarantee they may read order 42. The gateway constrains service/route reachability, while the application must verify **ownership, tenant, role, and record-level permissions** to prevent BOLA/IDOR.
 
-## 10. Header, cookie, redirect và chính sách trình duyệt
+## 10. Headers, Cookies, Redirects, and Browser Policies
 
-Reverse proxy có thể bổ sung hoặc biến đổi các HTTP response headers, nhưng phải rõ **ai là chủ sở hữu từng chính sách**.
+A reverse proxy can inject or modify HTTP response headers, but **ownership of each policy must be clear**.
 
-| Kiểm soát | Mục tiêu | Lỗi thường gặp |
+| Control | Objective | Common mistake |
 | --- | --- | --- |
-| **Strict-Transport-Security (HSTS)** | Hướng browser dùng HTTPS cho hostname theo quy tắc | Bật phạm vi includeSubDomains không đánh giá tác động các subdomain |
-| **Content-Security-Policy (CSP)** | Giảm một số kiểu tải/thi hành nội dung không mong muốn | Rule quá rộng hoặc khác chức năng ứng dụng |
-| **X-Content-Type-Options** | Hạn chế MIME sniffing trong tình huống được hỗ trợ | Coi header này là giải pháp thay việc phục vụ MIME đúng |
-| **Cookie Secure** | Chỉ gửi cookie qua kênh được browser xem là bảo mật | Backend dùng sai X-Forwarded-Proto tạo cookie không như dự kiến |
-| **Cookie HttpOnly** | Giảm truy cập cookie bằng JavaScript | Không bảo vệ khỏi mọi kiểu chiếm phiên |
-| **SameSite / CSRF defenses** | Hạn chế một số cross-site request | Coi SameSite thay thế mọi kiểm tra CSRF/authorization |
-| **CORS** | Điều khiển browser cho phép trang ở origin khác đọc response trong một số trường hợp | Nhầm CORS là firewall hoặc xác thực API |
-| **Redirect Location** | Đưa client tới URL đúng | Dùng Host/X-Forwarded-Host không tin cậy tạo open redirect |
+| **Strict-Transport-Security (HSTS)** | Instructs browsers to enforce HTTPS for the hostname | Enabling `includeSubDomains` without assessing subdomain impact |
+| **Content-Security-Policy (CSP)** | Mitigates unwanted content loading/execution | Overly broad rules or breaking app functionality |
+| **X-Content-Type-Options** | Limits MIME sniffing where supported | Treating the header as a substitute for serving accurate MIME types |
+| **Cookie Secure** | Sends cookies only over secure channels per browser rules | Backend misreads `X-Forwarded-Proto` and omits `Secure` |
+| **Cookie HttpOnly** | Limits JavaScript access to cookies | Does not protect against all session hijacking vectors |
+| **SameSite / CSRF defenses** | Restricts certain cross-site requests | Treating `SameSite` as a total replacement for CSRF/authorization checks |
+| **CORS** | Controls cross-origin response reading by browser scripts | Mistaking CORS for a firewall or API authentication |
+| **Redirect Location** | Directs clients to the right URL | Using untrusted `Host`/`X-Forwarded-Host` and creating open redirects |
 
-### 10.1. CORS không phải kiểm soát mạng truy cập
+### 10.1. CORS Is Not Network Access Control
 
-CORS là cơ chế áp dụng chủ yếu trong **trình duyệt** khi script muốn đọc response cross-origin. Nó **không ngăn một HTTP client ngoài browser gửi request đến API**, cũng không thay thế authentication/authorization.
+CORS applies primarily within **browsers** when scripts attempt to read cross-origin responses. It **does not stop non-browser HTTP clients from calling APIs**, nor does it replace authentication/authorization.
 
-Nếu reverse proxy trả **Access-Control-Allow-Origin** dựa trên header Origin mà không kiểm soát danh sách được phép, có thể vô tình cho phép trang không mong muốn đọc dữ liệu của người dùng trong một số bối cảnh. Quy tắc credentials và wildcard phải được áp dụng đúng theo chuẩn/cấu hình.
+If a reverse proxy echoes `Access-Control-Allow-Origin` from the request's `Origin` header without an allowlist, untrusted origins may read user responses in certain contexts. Credential rules and wildcards must strictly follow specifications and configuration standards.
 
-### 10.2. Cookie và scheme
+### 10.2. Cookies and Scheme
 
-Nếu browser kết nối HTTPS đến proxy nhưng backend nhận HTTP và tự suy rằng scheme là HTTP, ứng dụng có thể tạo redirect hoặc cookie flags sai. Cần một cách **chuẩn hóa scheme đáng tin** tại proxy, để backend không phải tin X-Forwarded-Proto do Internet client tự gửi.
+If browsers connect over HTTPS to the proxy while the backend receives HTTP and infers an HTTP scheme, the app may emit wrong redirects or cookie flags. Establish **trusted scheme normalization** at the proxy so the backend never relies on client-forged `X-Forwarded-Proto`.
 
-### 10.3. Đừng làm mất security headers khi xử lý lỗi
+### 10.3. Do Not Drop Security Headers on Error Responses
 
-Proxy có thể tự tạo 4xx/5xx, redirect hoặc cache response; những response này cũng cần được xem xét đối với header bảo mật, nội dung lỗi và dữ liệu nhạy cảm. Không chỉ kiểm tra security headers của trang thành công 200.
+Proxies generate 4xx/5xx responses, redirects, or cached replies directly; verify security headers, error messages, and sensitive data exposure on these responses too—not just on 200 OK pages.
 
-## 11. HTTP parsing và request desynchronization
+## 11. HTTP Parsing and Request Desynchronization
 
-### 11.1. Vì sao nhiều parser có thể là vấn đề?
+### 11.1. Why Multiple Parsers Create Risk
 
-Reverse proxy và backend có thể dùng **những bộ phân tích HTTP khác nhau**. Nếu hai thành phần không đồng ý về ranh giới một request, kích thước body, header framing hoặc cách chuyển đổi giữa HTTP/1.1 và HTTP/2, có thể xảy ra **HTTP request desynchronization**, trong đó một chuỗi dữ liệu được hiểu khác nhau ở hai đầu.
+Reverse proxies and backends often use **different HTTP parsers**. If two components disagree on request boundaries, body length, header framing, or HTTP/1.1 ↔ HTTP/2 translation, **HTTP request desynchronization** can occur, causing the same byte stream to be interpreted differently at each end.
 
-Nhóm rủi ro này thường được nhắc cùng thuật ngữ **HTTP request smuggling**, nhưng không nên coi mọi lỗi parse là một cuộc tấn công. Những sai lệch cũng có thể gây 400/502, đóng kết nối hoặc ứng dụng đọc body sai.
+This risk class is often discussed alongside **HTTP request smuggling**, though not every parse error indicates an attack. Discrepancies can also cause 400/502 errors, dropped connections, or corrupted body reads.
 
-### 11.2. Các điểm bất nhất cần phòng vệ
+### 11.2. Discrepancy Points to Harden
 
-- Phân tích **Content-Length, Transfer-Encoding** và framing của HTTP/1.1.
-- Header trùng lặp, dấu cách hoặc ký tự không hợp lệ.
-- Chuyển đổi HTTP/2/HTTP/3 sang HTTP/1.1 ở gateway.
-- Cách xử lý connection reuse, keep-alive, chunked encoding và body streaming.
-- Không nhất quán giữa WAF parser, proxy parser và backend framework.
+- Parsing of **Content-Length, Transfer-Encoding**, and HTTP/1.1 framing.
+- Duplicate headers, whitespace, or invalid characters.
+- HTTP/2/HTTP/3 to HTTP/1.1 translation at the gateway.
+- Handling of connection reuse, keep-alive, chunked encoding, and body streaming.
+- Inconsistencies across WAF parsers, proxy parsers, and backend frameworks.
 
-### 11.3. Nguyên tắc giảm thiểu
+### 11.3. Mitigation Principles
 
-1. Dùng phiên bản proxy/backend được bảo trì và đã cập nhật bản vá.
-2. **Từ chối request mơ hồ hoặc không đúng chuẩn**, thay vì cố đoán cách diễn giải có lợi cho client.
-3. Chuẩn hóa header/framing theo khả năng sản phẩm và tuân thủ HTTP specifications.
-4. Kiểm thử những biến thể giao thức được hệ thống **thật sự hỗ trợ**: HTTP/1.1, HTTP/2, HTTP/3, WebSocket, gRPC.
-5. Hạn chế đường backend trực tiếp; kiểm tra timeout, connection reuse và trường hợp hủy giữa chừng.
-6. Theo dõi bất thường về 400/431/502, parser errors, request count và log theo request ID.
+1. Run maintained, patched versions of proxies and backends.
+2. **Reject ambiguous or non-compliant requests** rather than guessing a permissive interpretation.
+3. Normalize headers/framing per product capabilities and HTTP specifications.
+4. Test every protocol variant **actually supported**: HTTP/1.1, HTTP/2, HTTP/3, WebSocket, gRPC.
+5. Restrict direct backend access; verify timeouts, connection reuse, and mid-stream aborts.
+6. Monitor anomalies in 400/431/502 responses, parser errors, request counts, and request-ID correlated logs.
 
-**Không dùng các payload gây desynchronization để thử trên mạng sản xuất/bên thứ ba khi chưa có phạm vi kiểm thử được phê duyệt.** Với đào tạo phòng vệ, có thể sử dụng nhật ký giả lập và unit/integration tests trong lab cô lập.
+**Never send desynchronization test payloads against unauthorized production or third-party networks.** For defensive training, use simulated logs and unit/integration tests in an isolated lab.
 
-## 12. WAF, IDS/IPS và giới hạn kiểm tra HTTP
+## 12. WAF, IDS/IPS, and HTTP Inspection Limits
 
-**Web Application Firewall (WAF)** thường hoạt động sau khi có thể nhìn thấy HTTP request ở lớp ứng dụng. WAF hỗ trợ phát hiện/chặn một số mẫu đầu vào bất thường nhưng **không thay thế** xác thực nguồn của header, truy cập theo user/tenant hoặc kiểm tra quyền trong backend.
+A **Web Application Firewall (WAF)** operates where HTTP requests are visible at the application layer. A WAF helps detect/block certain anomalous input patterns, **but does not replace** header provenance validation, user/tenant access control, or backend authorization.
 
-| Lớp | Nhìn thấy gì? | Đóng góp |
+| Layer | What does it see? | Contribution |
 | --- | --- | --- |
-| Network firewall | IP, port, zone và những thuộc tính phù hợp thiết bị | Giới hạn đường tới proxy/backend |
-| Reverse proxy/API gateway | TLS, HTTP path, header, routing, identity nếu được cấu hình | Áp chính sách tại điểm vào |
-| WAF | HTTP request/response tùy triển khai và giải mã | Phát hiện/chặn một số mẫu đầu vào không an toàn |
-| IDS/IPS | Lưu lượng hoặc sự kiện tùy điểm quan sát | Cảnh báo/chặn một số dấu hiệu xâm nhập |
-| Application | Người dùng, tenant, bản ghi và logic nghiệp vụ | Kiểm tra authorization và validation theo ngữ cảnh |
-| SOC/SIEM | Sự kiện tổng hợp nhiều lớp | Điều tra, tương quan và phản ứng |
+| Network firewall | IP, port, zone, and device-supported attributes | Restricts paths to proxy/backend |
+| Reverse proxy/API gateway | TLS, HTTP path, headers, routing, identity if configured | Enforces entry policies |
+| WAF | HTTP request/response per deployment and decryption | Detects/blocks unsafe input patterns |
+| IDS/IPS | Traffic or events depending on sensor placement | Alerts/blocks intrusion indicators |
+| Application | Users, tenants, records, and business logic | Context-aware authorization and validation |
+| SOC/SIEM | Aggregated multi-layer events | Investigation, correlation, and response |
 
-### 12.1. TLS làm thay đổi điểm quan sát
+### 12.1. TLS Changes Observation Points
 
-Một IDS trên đoạn Internet → reverse proxy có thể không thấy payload HTTPS nếu không có quyền giải mã. Trong khi đó WAF tích hợp tại TLS termination có thể xem request rõ hơn. **Không mặc định mọi thiết bị bảo mật mạng nhìn thấy cùng một nội dung**.
+An IDS placed between the Internet and reverse proxy cannot inspect HTTPS payloads without decryption access. Conversely, a WAF integrated at TLS termination sees decrypted requests. **Never assume every security device observes the same content.**
 
-### 12.2. WAF false positive
+### 12.2. WAF False Positives
 
-Một quy tắc WAF quá chặt có thể từ chối request hợp lệ, ví dụ API gửi JSON lớn hoặc ký tự đặc biệt đúng nghiệp vụ. Do đó cần **bật quan sát trước**, điều chỉnh theo endpoint và có cơ chế rollback. Không vì một false positive mà tắt toàn bộ bảo vệ.
+Overly strict WAF rules can block valid traffic, such as APIs sending large JSON or legitimate special characters. Enable **observation/logging mode first**, tune per endpoint, and maintain rollback controls. Never disable all protections because of a single false positive.
 
-## 13. Rate limiting và chống lạm dụng tại trust boundary
+## 13. Rate Limiting and Abuse Prevention at the Trust Boundary
 
-Reverse proxy thường là vị trí thuận lợi để giới hạn **tốc độ request, số kết nối đồng thời, dung lượng dữ liệu và những hành vi lặp lại** trước khi chúng đến backend. Nhưng một chính sách rate limit kém thiết kế có thể làm gián đoạn người dùng hợp lệ hoặc dễ bị vượt qua.
+A reverse proxy is well positioned to bound **request rates, concurrent connections, payload volume, and repetitive abuse** before traffic reaches backends. Poorly designed rate limits, however, can disrupt valid users or be easily bypassed.
 
-### 13.1. Chọn khóa định danh để giới hạn
+### 13.1. Choosing Limiting Keys
 
-Các khóa thường gặp:
+Common keys include:
 
-| Khóa giới hạn | Ưu điểm | Rủi ro / lưu ý |
+| Rate-limit key | Pros | Risks / caveats |
 | --- | --- | --- |
-| **IP của peer trực tiếp** | Dễ quan sát ở socket của proxy | Nếu có CDN, đây là IP CDN; nhiều client có thể chung một IP |
-| **Client IP đã xác minh theo trusted proxy chain** | Gần với nguồn client hơn khi hạ tầng có nhiều hop | Cần chống giả mạo header, xử lý NAT/CGNAT và IPv6 |
-| **User ID đã xác thực** | Giới hạn theo người dùng | Không áp dụng cho request chưa đăng nhập; cần bảo đảm user ID không do client tự khai |
-| **API key / client identity** | Hữu ích với API và service-to-service | Phải được xác minh, có cơ chế thu hồi và tránh đưa key vào log |
-| **Endpoint hoặc route** | Phân biệt login, upload, public API và health endpoint | Nên kết hợp với identity để tránh chặn nhầm |
-| **Global pool / service capacity** | Bảo vệ backend khỏi quá tải tổng thể | Không thay thế per-client fairness |
+| **Direct peer IP** | Easy to observe on proxy socket | Behind a CDN, this is the CDN IP; many users may share one IP |
+| **Verified client IP via trusted proxy chain** | Closer to actual client across multi-hop infra | Must prevent header spoofing; handle NAT/CGNAT and IPv6 |
+| **Authenticated User ID** | Per-user throttling | Does not apply to unauthenticated requests; ensure user ID is not client-forged |
+| **API key / client identity** | Effective for APIs and service-to-service | Must be verified, revocable, and excluded from logs |
+| **Endpoint or route** | Separates login, upload, public API, and health endpoints | Combine with identity to avoid collateral blocks |
+| **Global pool / service capacity** | Protects backend from total overload | Does not ensure per-client fairness |
 
-**Không áp dụng “một IP = một người dùng”** trong mọi trường hợp. Nhiều người ở cùng doanh nghiệp, nhà mạng di động hoặc mạng khách có thể chia sẻ NAT; một người cũng có thể đổi IP theo kết nối.
+**Never assume "one IP = one user."** Corporate offices, mobile carriers, and guest networks share NAT IPs; mobile clients can also change IPs across connections.
 
-### 13.2. Cơ chế thường dùng
+### 13.2. Common Mechanisms
 
-- **Token bucket/leaky bucket** hoặc những thuật toán tương đương để quản lý tốc độ.
-- **Connection limit** cho mỗi nguồn/nhóm hoặc toàn dịch vụ.
-- **Concurrency limit** cho những endpoint tốn tài nguyên.
-- **Request body size, header size và timeout** phù hợp với nghiệp vụ.
-- **Queue/backpressure** để backend không bị nhận vượt năng lực.
-- **Circuit breaker, retry budget và load shedding** trong hệ thống có hỗ trợ.
+- **Token bucket / leaky bucket** or equivalent rate-control algorithms.
+- **Connection limits** per source/group or service-wide.
+- **Concurrency limits** for resource-heavy endpoints.
+- **Request body, header size, and timeout** limits aligned with business needs.
+- **Queues/backpressure** to prevent overwhelming backend capacity.
+- **Circuit breakers, retry budgets, and load shedding** where supported.
 
-Những khái niệm trên không đồng nghĩa cùng một thuật toán trên mọi proxy. Cần đo đặc tính thật, nhất là dịch vụ có long polling, file upload, streaming hoặc WebSocket.
+These mechanisms behave differently across proxy implementations. Measure actual behavior, especially for long polling, file uploads, streaming, and WebSockets.
 
-### 13.3. Lỗi do retry storm
+### 13.3. Retry Storms
 
-Khi backend chậm, proxy, API client và service mesh có thể **đồng thời retry**, làm số request tăng thêm thay vì giảm tải. Nếu mỗi lớp retry không giới hạn, sự cố nhỏ có thể biến thành quá tải lớn.
+When a backend slows down, proxies, API clients, and service meshes may **retry simultaneously**, multiplying request volume instead of relieving load. Unbounded retries across layers can turn minor degradation into an outage.
 
-Cần xác định:
+Verify:
 
-1. Request **idempotent** hay có tác dụng phụ? Không retry tùy tiện thao tác thanh toán hoặc ghi dữ liệu.
-2. Có **timeout tổng** và giới hạn số lần retry không?
-3. Có exponential backoff/jitter theo năng lực sản phẩm không?
-4. Circuit breaker có mở đúng mức khi backend suy giảm không?
-5. Log có thể phân biệt request ban đầu với retry không?
+1. Is the request **idempotent** or does it have side effects? Never blindly retry payments or state-changing writes.
+2. Are **total timeouts** and max retry counts bounded?
+3. Are exponential backoff and jitter applied where supported?
+4. Do circuit breakers trip appropriately during backend degradation?
+5. Do logs distinguish original requests from retries?
 
-### 13.4. DDoS protection cần nhiều tầng
+### 13.4. Multi-Layer DDoS Protection
 
-Reverse proxy có thể hỗ trợ giảm HTTP flood ở lớp ứng dụng, nhưng không thể tự chống một cuộc tấn công bão hòa băng thông **trước khi traffic tới được proxy**. Cần phối hợp upstream/CDN DDoS protection, network firewall, capacity, anycast hoặc giải pháp khác theo kiến trúc.
+A reverse proxy helps absorb application-layer HTTP floods, but cannot defend against bandwidth saturation **before traffic reaches the proxy**. Combine upstream/CDN DDoS mitigation, network firewalls, capacity headroom, anycast, or architectural controls.
 
-Nếu hệ thống dùng CDN, phải bảo vệ origin để tránh việc client gửi trực tiếp tới proxy/backend và **đi vòng qua rate limit/WAF ở CDN**.
+When using a CDN, lock down the origin so clients cannot connect directly to the proxy/backend and **bypass CDN rate limits and WAF**.
 
-## 14. Cân bằng tải, health checks và chọn backend
+## 14. Load Balancing, Health Checks, and Backend Selection
 
-Reverse proxy có thể phân phối request giữa nhiều instance backend để tăng khả dụng. Các thuật toán thường gặp gồm **round robin, least connections, weighted routing, hashing** và nhiều biến thể.
+A reverse proxy can distribute requests across backend instances to improve availability. Common algorithms include **round robin, least connections, weighted routing, hashing**, and variants.
 
-### 14.1. Load balancing không tự là authorization
+### 14.1. Load Balancing Is Not Authorization
 
-Một pool chỉ nên chứa backend **cùng vai trò và cùng mức tin cậy dữ liệu**. Nếu nhầm một instance quản trị vào pool public API hoặc route giữa tenant A và tenant B, traffic có thể đến sai tài nguyên dù kết nối TLS và load balancing hoạt động.
+A backend pool should contain only backends **of the same role and data-trust level**. Placing an administrative instance into a public API pool or mixing Tenant A and Tenant B routes can misroute traffic even when TLS and load balancing appear healthy.
 
-| Khái niệm | Mục tiêu | Liên quan ranh giới tin cậy |
+| Concept | Objective | Trust boundary relevance |
 | --- | --- | --- |
-| **Pool membership** | Xác định backend được phép phục vụ dịch vụ | Không cho endpoint lạ tự thêm vào pool |
-| **Health check** | Phát hiện backend có thể nhận traffic | Health check pass không chứng minh backend đáng tin |
-| **Weights** | Phân phối lưu lượng theo capacity/chiến lược | Sai weight có thể làm quá tải hoặc đưa traffic tới môi trường thử nghiệm |
-| **Session affinity/sticky sessions** | Giữ một số client với một backend trong thời gian nhất định | Không được dùng cookie affinity làm bằng chứng xác thực danh tính |
-| **Failover** | Chuyển khi backend lỗi | Backend dự phòng phải có cùng policy, cert và dữ liệu phù hợp |
-| **Service discovery** | Cập nhật endpoint động | Phải xác thực nguồn danh sách endpoint và bảo vệ quyền thay đổi |
+| **Pool membership** | Defines which backends may serve a service | Prevent unauthorized endpoints from joining pools |
+| **Health check** | Detects whether a backend can accept traffic | Passing health checks does not prove backend trustworthiness |
+| **Weights** | Distributes traffic by capacity/strategy | Wrong weights can overload nodes or leak traffic to test environments |
+| **Session affinity / sticky sessions** | Pins certain clients to one backend temporarily | Affinity cookies must never serve as identity authentication |
+| **Failover** | Redirects traffic upon backend failure | Standby backends must share identical policies, certs, and data isolation |
+| **Service discovery** | Dynamically updates endpoints | Authenticate discovery sources and protect modification rights |
 
-### 14.2. Health check là kiểm tra sức khỏe, không phải bằng chứng an toàn
+### 14.2. Health Checks Measure Availability, Not Security
 
-Một HTTP **200 OK** ở đường **/health** có thể chứng minh process còn phản hồi, nhưng không chứng minh nó đã được cập nhật bản vá, có chứng thư đúng hoặc không bị chiếm quyền. Health check cũng cần được giới hạn thông tin trả ra, tránh lộ trạng thái cơ sở dữ liệu, secret hoặc cấu trúc hạ tầng.
+An HTTP **200 OK** on `/health` proves the process responds, not that it is patched, holds valid certificates, or has not been compromised. Restrict health-check output to avoid leaking database status, secrets, or internal topology.
 
-Một số hệ thống phân biệt **liveness** và **readiness**; backend có thể còn sống nhưng chưa sẵn sàng nhận request. Quy trình failover nên dựa trên khả năng phục vụ thật và có thời gian chờ tránh flapping.
+Systems often distinguish **liveness** and **readiness**; a backend can be alive yet unready for traffic. Failover should reflect actual serving readiness with stabilization windows to prevent flapping.
 
-### 14.3. Retry, sticky sessions và dữ liệu người dùng
+### 14.3. Retries, Sticky Sessions, and User Data
 
-Nếu reverse proxy retry request tới một backend khác sau timeout, request ghi dữ liệu có thể đã được backend đầu xử lý dù client chưa nhận response. **Retry không có cơ chế idempotency có thể tạo tác dụng phụ trùng lặp.**
+If a reverse proxy retries a timed-out request to another backend, a state-changing request may already have been processed by the first backend even though the client received no response. **Retries without idempotency can cause duplicate side effects.**
 
-Sticky sessions giúp một số ứng dụng kế thừa trạng thái nhưng không thay thế cơ chế quản lý session an toàn. Một cookie do proxy dùng để định tuyến không nên được hiểu là bằng chứng quyền truy cập đến dữ liệu.
+Sticky sessions help legacy stateful apps, but do not replace secure session management. Routing cookies issued by a proxy must never be treated as data-access authorization.
 
-### 14.4. Lỗi fail-open trong upstream routing
+### 14.4. Fail-Open Errors in Upstream Routing
 
-Khi một upstream không còn healthy, proxy không nên âm thầm gửi request tới **dịch vụ không cùng chức năng hoặc môi trường khác** chỉ để tránh 503. Một lỗi khả dụng có thể ít nghiêm trọng hơn việc vô tình gửi dữ liệu production tới backend thử nghiệm.
+When an upstream becomes unhealthy, the proxy must not silently route requests to **an unrelated service or different environment** just to avoid a 503. An availability error is preferable to leaking production data to a staging backend.
 
-## 15. Caching là một trust boundary riêng
+## 15. Caching Is Its Own Trust Boundary
 
-Reverse proxy hoặc CDN có thể cache response để tăng hiệu năng. Cache tạo một ranh giới mới: **response được tạo cho request/user này có được phép phục vụ cho request/user khác không?**
+A reverse proxy or CDN can cache responses for performance. Caching introduces a new boundary: **may a response generated for Request/User A be served to Request/User B?**
 
-### 15.1. Những tình huống lộ dữ liệu
+### 15.1. Data Exposure Scenarios
 
-- Response cá nhân chứa thông tin người dùng bị cache như một trang công khai.
-- Cache key không phân biệt **Host/tenant** trong hệ thống nhiều domain.
-- Backend gửi response phụ thuộc **Authorization/Cookie** nhưng proxy cấu hình cache quá rộng.
-- Một request với header/query khác biệt bị chuẩn hóa sai dẫn đến cache poisoning.
-- Redirect hoặc 404/500 chứa thông tin nhạy cảm bị lưu lại không mong muốn.
-- CDN và reverse proxy dùng quy tắc **Vary/Cache-Control** không nhất quán.
+- Personalized responses containing user data cached as public pages.
+- Cache keys omitting **Host/tenant** in multi-domain deployments.
+- Backend returning **Authorization/Cookie**-dependent responses while proxy caches too aggressively.
+- Requests with manipulated headers/queries normalized inconsistently, enabling cache poisoning.
+- Redirects or 404/500 responses containing sensitive details stored unintentionally.
+- CDN and reverse proxy applying inconsistent **Vary/Cache-Control** rules.
 
-### 15.2. Mô hình cache key
+### 15.2. Cache Key Modeling
 
-Một cache key có thể phụ thuộc **scheme, hostname, path, query** và các yếu tố khác do ứng dụng yêu cầu. Không có một công thức cache key chung an toàn cho mọi ứng dụng. Đặc biệt, nếu nội dung khác nhau theo người dùng, tenant hoặc permission, cần có chính sách **không cache ở shared cache** hoặc thiết kế phân vùng/cache key được kiểm chứng.
+A cache key may depend on **scheme, hostname, path, query**, and other application-specific inputs. No single cache key recipe fits every application. Whenever content varies by user, tenant, or permission, enforce **no shared caching** or use proven partitioning/cache-key isolation.
 
-**Đừng xem việc cache key có username là đủ** nếu identity đó đến từ header chưa được xác minh, hoặc nếu một người có nhiều mức quyền thay đổi theo thời gian.
+**Do not assume adding a username to the cache key is enough** if that identity comes from an unverified header or if user permissions change over time.
 
-### 15.3. Nguyên tắc phòng vệ
+### 15.3. Defensive Principles
 
-| Loại nội dung | Chính sách thường phù hợp | Lưu ý |
+| Content type | Typically appropriate policy | Notes |
 | --- | --- | --- |
-| Static assets công khai, có version | Cache có thời hạn rõ | Bảo đảm không chứa dữ liệu người dùng hoặc token |
-| Tài nguyên động công khai | Cache theo quy tắc ứng dụng, xác minh cache key | Kiểm tra Host/query/Vary và invalidation |
-| API trả thông tin cá nhân | Thường không cho shared cache lưu nếu không có thiết kế riêng | Authorization/Cookie và quyền có thể thay đổi |
-| Trang quản trị | Giới hạn cache mạnh, đặc biệt shared cache | Không lưu credential hoặc response nhạy cảm |
-| Redirect và response lỗi | Xác định rõ có cache hay không | Tránh cache URL sai hoặc thông tin nhạy cảm |
+| Public versioned static assets | Cache with clear TTL | Ensure no user data or tokens are included |
+| Public dynamic resources | Cache per app rules; verify cache key | Check Host/query/Vary and invalidation |
+| APIs returning personal info | Usually disallow shared caching without dedicated design | Authorization/cookies and permissions may change |
+| Admin pages | Strictly restrict caching, especially shared caches | Never store credentials or sensitive responses |
+| Redirects and error responses | Explicitly define cacheability | Avoid caching wrong URLs or sensitive details |
 
-### 15.4. Vì sao WAF không đủ bảo vệ cache?
+### 15.4. Why a WAF Alone Cannot Protect Caching
 
-Một WAF có thể thấy request không có mẫu tấn công rõ ràng, nhưng cache vẫn phục vụ dữ liệu cho sai người vì **khác biệt về cache key hoặc response headers**. Cần kiểm thử trực tiếp việc response giữa hai user/tenant **không bị trộn lẫn**.
+A WAF may see requests with no obvious attack signatures while the cache still serves responses to the wrong user due to **cache key or response header discrepancies**. Directly test that responses between two users/tenants **never cross-contaminate**.
 
-## 16. WebSocket, gRPC, HTTP/2 và các loại kết nối đặc biệt
+## 16. WebSocket, gRPC, HTTP/2, and Special Connection Types
 
-Không phải mọi traffic qua reverse proxy đều là request-response HTTP/1.1 đơn giản.
+Not all traffic through a reverse proxy consists of simple HTTP/1.1 request–response exchanges.
 
 ### 16.1. WebSocket
 
-WebSocket thường bắt đầu bằng cơ chế handshake HTTP rồi chuyển sang một kết nối hai chiều kéo dài. Proxy cần xử lý upgrade/routing và timeout phù hợp.
+WebSockets typically start with an HTTP handshake and upgrade into a long-lived bidirectional connection. The proxy must manage upgrade/routing and timeouts accordingly.
 
-Những rủi ro:
+Risks:
 
-- Xác thực ở lúc mở kết nối nhưng **token/quyền thay đổi** trong khi socket còn hoạt động.
-- Dùng **Origin** như thể nó là bằng chứng xác thực người dùng; Origin là tín hiệu hữu ích với browser nhưng không phải authentication.
-- Bỏ kiểm tra authorization ở từng hành động/message nhạy cảm trong ứng dụng.
-- Mở timeout vô hạn hoặc thiếu giới hạn số kết nối, dễ gây kiệt tài nguyên.
+- Authenticating at connection setup while **tokens/permissions change** while the socket stays open.
+- Treating **Origin** as user authentication proof; Origin is a useful browser signal, not authentication.
+- Skipping per-action/per-message authorization inside the application.
+- Leaving timeouts unbounded or lacking connection limits, risking resource exhaustion.
 
-### 16.2. gRPC và HTTP/2
+### 16.2. gRPC and HTTP/2
 
-gRPC thường sử dụng HTTP/2 và những khái niệm như **service/method**, metadata và streaming. Nếu một gateway chuyển đổi giao thức, cần xác minh:
+gRPC typically relies on HTTP/2 and concepts like **service/method**, metadata, and streaming. When a gateway translates protocols, verify:
 
-- Mapping **:authority, :path, content-type và metadata** đúng backend.
-- Header danh tính đã được chuẩn hóa và kiểm tra nguồn.
-- Timeout/deadline, max message size, flow control và retry được kiểm soát.
-- Các RPC methods nhạy cảm có authorization phù hợp, không chỉ chặn theo URL path ở HTTP/1.1.
+- Proper mapping of **:authority, :path, content-type, and metadata** to the backend.
+- Identity headers are normalized and source-verified.
+- Timeouts/deadlines, max message sizes, flow control, and retries are bounded.
+- Sensitive RPC methods enforce proper authorization, not just HTTP/1.1 URL-path blocks.
 
-### 16.3. HTTP/3 và QUIC
+### 16.3. HTTP/3 and QUIC
 
-HTTP/3 dùng QUIC qua UDP, còn HTTP/1.1/HTTP/2 thường qua TCP/TLS theo mô hình liên quan. Nếu CDN nhận HTTP/3 rồi chuyển HTTP/2 hoặc HTTP/1.1 vào origin, **ranh giới chuyển đổi giao thức** cần được kiểm thử về header, authority, body framing, cache và logging.
+HTTP/3 runs over QUIC/UDP, while HTTP/1.1 and HTTP/2 typically run over TCP/TLS. If a CDN accepts HTTP/3 and proxies HTTP/2 or HTTP/1.1 to the origin, test the **protocol translation boundary** for headers, authority, body framing, caching, and logging.
 
-Không suy rằng chỉ cấu hình kiểm tra ở TCP 443 đã bao phủ toàn bộ traffic nếu hệ thống còn phục vụ **UDP 443/HTTP/3**.
+Never assume rules configured only on TCP 443 cover all traffic if the system also serves **UDP 443/HTTP/3**.
 
-### 16.4. Streaming/upload
+### 16.4. Streaming / Uploads
 
-Streaming hoặc upload lớn đòi hỏi timeout và buffer khác request nhỏ. Một rule body size quá chặt có thể gây false positive; quá rộng có thể gây áp lực bộ nhớ/đĩa. Cần có quota theo service, request type và identity, đồng thời bảo vệ đường tới backend.
+Streaming and large uploads require different timeouts and buffering than small requests. Overly tight body limits cause false positives; overly loose ones stress memory and disk. Apply quotas by service, request type, and identity, and protect backend paths.
 
-## 17. CDN, cloud load balancer và Kubernetes ingress
+## 17. CDN, Cloud Load Balancers, and Kubernetes Ingress
 
-### 17.1. Nhiều lớp reverse proxy
+### 17.1. Multiple Reverse Proxy Layers
 
-Một triển khai cloud có thể có **CDN → public load balancer → ingress controller → service mesh gateway → application**. Mỗi hop có thể thêm forwarding headers, tạo kết nối TLS mới và áp dụng policy riêng.
+Cloud deployments often stack **CDN → public load balancer → ingress controller → service mesh gateway → application**. Each hop can append forwarding headers, establish new TLS connections, and enforce separate policies.
 
 ~~~mermaid
 flowchart LR
@@ -542,93 +542,93 @@ flowchart LR
     K --> ING
 ~~~
 
-Không nên mặc định CDN/WAF là lớp duy nhất có thẩm quyền; nếu cloud load balancer có public IP độc lập mà Internet có thể truy cập, client có thể **bỏ qua CDN**. Cần đánh giá origin protection qua **private connectivity, firewall/source restrictions, mTLS hoặc cơ chế xác minh nguồn được nhà cung cấp hỗ trợ**.
+Never treat CDN/WAF as the sole authoritative boundary if a cloud load balancer exposes a separate public IP allowing clients to **bypass the CDN**. Enforce origin protection via **private connectivity, firewall/source restrictions, mTLS, or provider-supported origin verification**.
 
-### 17.2. Ingress và Gateway API
+### 17.2. Ingress and Gateway API
 
-Trong Kubernetes, Ingress/Gateway có thể route theo hostname/path tới Service. Một lỗi cấu hình có thể mở public route tới service vốn chỉ dành cho nội bộ.
+In Kubernetes, Ingress/Gateway routes by hostname/path to Services. Misconfiguration can expose an internal-only service publicly.
 
-Điểm cần kiểm soát:
+Controls to enforce:
 
-- Quyền tạo/sửa **Ingress, Gateway, HTTPRoute hoặc cấu hình tương đương**.
-- Tên host hợp lệ và quyền sở hữu route; nhiều team/namespace có thể cùng tham gia.
-- **Reference grants/route attachment** và những giới hạn liên namespace theo phiên bản sản phẩm.
-- TLS secrets và quyền đọc/sửa chứng thư.
-- NetworkPolicy, service mesh authorization và backend service exposure.
-- Chế độ mặc định khi route không khớp host/path.
+- Permissions to create/modify **Ingress, Gateway, HTTPRoute**, or equivalent resources.
+- Valid hostnames and route ownership across teams/namespaces.
+- **ReferenceGrants / route attachment** and cross-namespace constraints per product version.
+- TLS Secrets and read/write permissions for certificates.
+- NetworkPolicy, service mesh authorization, and backend Service exposure.
+- Default behavior when no host/path matches.
 
-**Có Kubernetes NetworkPolicy hoặc Ingress rule không tự chứng minh đường backend đã kín**; tính năng thực thi và behavior phụ thuộc CNI/controller, cloud LB và cấu hình cụ thể.
+**Having a Kubernetes NetworkPolicy or Ingress rule does not automatically seal backend paths**; actual enforcement depends on the CNI/controller, cloud LB, and configuration details.
 
-### 17.3. Dynamic service discovery
+### 17.3. Dynamic Service Discovery
 
-Nếu pool backend lấy từ DNS, registry hoặc orchestrator, cần xác minh **ai có quyền sửa bản ghi/discovery data** và endpoint đó có thực sự thuộc workload cần phục vụ. TLS/mTLS với service identity góp phần giảm nguy cơ gửi traffic tới backend không được phê duyệt nếu dữ liệu discovery bị sai.
+When backend pools come from DNS, registries, or orchestrators, verify **who can modify discovery records** and confirm endpoints belong to the intended workload. Service-identity TLS/mTLS mitigates routing traffic to unauthorized backends if discovery data is tampered with.
 
-### 17.4. Multi-tenant boundary
+### 17.4. Multi-Tenant Boundaries
 
-Trong môi trường SaaS, Host/path có thể quyết định tenant. Không chỉ dựa vào **hostname được client gửi** để cấp quyền đọc dữ liệu; backend cần ràng buộc tenant theo identity/token hoặc mapping server-side. Một client của tenant A không được phép đổi Host hoặc tham số URL để truy cập dữ liệu tenant B.
+In SaaS platforms, Host/path may identify a tenant. Never rely solely on **client-supplied hostnames** to authorize data reads; backends must bind tenants via verified identity/tokens or server-side mappings. A Tenant A client must never access Tenant B data by altering Host or URL parameters.
 
-## 18. DNS, IPv4/IPv6 và tránh đường bypass
+## 18. DNS, IPv4/IPv6, and Preventing Bypass Paths
 
-### 18.1. DNS không phải chính sách bảo mật
+### 18.1. DNS Is Not a Security Policy
 
-Ẩn hostname backend khỏi DNS công khai hoặc đặt tên “internal” **không đủ** để ngăn truy cập. IP, load balancer khác hoặc route từ đối tác vẫn có thể dẫn tới backend.
+Hiding a backend hostname from public DNS or naming it "internal" **does not prevent access**. Direct IPs, secondary load balancers, or partner routes can still reach the backend.
 
-Phải bảo vệ bằng firewall/security groups, network policy, authentication và kiểm soát cụ thể tại origin. DNSSEC có thể xác thực dữ liệu DNS được ký theo chuỗi tin cậy, **không thay thế kiểm soát vào backend**.
+Enforce protection via firewalls/security groups, network policies, authentication, and origin controls. DNSSEC authenticates signed DNS data along the trust chain; it **does not replace backend access control**.
 
-### 18.2. IPv6 bypass
+### 18.2. IPv6 Bypass
 
-Một backend được khóa public IPv4 nhưng vẫn có public IPv6 và rule mở có thể tạo đường bypass. Kiểm thử cần bao gồm:
+A backend locked down on public IPv4 may still expose an open public IPv6 address and permissive rule. Testing must cover:
 
-- DNS A/AAAA cho hostname public và origin.
-- Firewall/security group cho cả IPv4 và IPv6.
-- Listener và route trên từng address family.
-- TLS, Host routing, IP allowlist và mTLS trên từng đường.
+- DNS A and AAAA records for public and origin hostnames.
+- Firewall/security group rules for both IPv4 and IPv6.
+- Listeners and routes across each address family.
+- TLS, Host routing, IP allowlists, and mTLS on every path.
 
-Không kết luận backend không thể truy cập từ Internet chỉ vì một phép thử IPv4 không thành công.
+Never conclude a backend is unreachable from the Internet based solely on an IPv4 test.
 
-### 18.3. Side doors và alternate endpoints
+### 18.3. Side Doors and Alternate Endpoints
 
-Những đường đi phụ cần xem:
+Secondary paths to audit:
 
-- Load balancer cũ chưa gỡ.
-- NodePort hoặc service type public ngoài ý định trong container platform.
-- VPN/bastion/partner network có quyền rộng tới backend.
-- Health/debug/admin endpoint được public ngoài kế hoạch.
-- HTTP origin port vẫn mở dù HTTPS public route đã được bảo vệ.
-- Disaster recovery site hoặc failover region có policy yếu hơn.
+- Legacy load balancers left running.
+- Unintended NodePort or public LoadBalancer Services in container platforms.
+- Overly broad backend reachability from VPN/bastion/partner networks.
+- Health/debug/admin endpoints inadvertently exposed publicly.
+- Plaintext HTTP origin ports left open alongside protected public HTTPS routes.
+- Disaster recovery sites or failover regions with weaker policies.
 
-**Một control plane thay đổi có thể tạo đường bypass mà không cần tấn công vào reverse proxy.** Vì vậy hạ tầng cần inventory và kiểm soát cấu hình như code (IaC) hoặc phương pháp tương đương.
+**A control-plane change can create a bypass path without attacking the reverse proxy.** Maintain asset inventories and Infrastructure-as-Code (IaC) controls.
 
-## 19. Kiểm soát quản trị reverse proxy
+## 19. Reverse Proxy Administration Controls
 
-Khi reverse proxy định tuyến và xác thực traffic của nhiều dịch vụ, quyền sửa cấu hình proxy trở thành **quyền bảo mật có phạm vi rộng**.
+Because a reverse proxy routes and authenticates traffic for many services, write access to proxy configurations is a **high-impact security privilege**.
 
-### 19.1. Những tài sản nhạy cảm
+### 19.1. Sensitive Assets
 
-- **Private keys và TLS certificates** của public endpoints và upstream mTLS.
-- API tokens để truy cập CDN, cloud LB, controller hoặc certificate manager.
-- File cấu hình virtual host, route map, access policy và WAF rules.
-- Danh sách trusted proxy ranges, nguồn metadata và IP allowlists.
-- Secrets dùng để xác minh session, ký token hoặc kết nối IdP.
-- Hệ thống log có chứa metadata người dùng, truy cập và audit.
+- **Private keys and TLS certificates** for public endpoints and upstream mTLS.
+- API tokens for CDNs, cloud LBs, controllers, or certificate managers.
+- Configuration files for virtual hosts, route maps, access policies, and WAF rules.
+- Lists of trusted proxy ranges, metadata sources, and IP allowlists.
+- Secrets for session verification, token signing, or IdP integration.
+- Logging infrastructure containing user metadata, access records, and audit trails.
 
-### 19.2. Quy tắc quản trị
+### 19.2. Administrative Controls
 
-1. **Least privilege** cho người có thể đổi route, trust headers và certificate.
-2. Dùng SSO/MFA cho dashboard hoặc API quản trị khi hỗ trợ.
-3. Có review và change ticket cho thay đổi Host/path, trusted sources, origin pool và authentication exemptions.
-4. Bảo vệ secrets trong secret manager/hệ thống được duyệt, không đưa private key vào repository, log hoặc ticket.
-5. Tự động kiểm tra syntax/config test, routing behavior và policy trước khi triển khai.
-6. Ghi **policy/config version** vào telemetry để truy ngược sự kiện.
-7. Tách môi trường test/production, có canary hoặc staged rollout và rollback.
+1. **Least privilege** for anyone able to alter routes, trusted headers, and certificates.
+2. Require SSO/MFA for administrative dashboards and APIs where supported.
+3. Enforce peer review and change tickets for changes to Host/path rules, trusted sources, origin pools, and authentication exemptions.
+4. Store secrets in an approved secret manager; never commit private keys to repos, logs, or tickets.
+5. Automatically validate syntax, routing behavior, and security policy prior to deployment.
+6. Emit **policy/config version** in telemetry to trace incidents.
+7. Separate test and production environments; use canary/staged rollouts and rollback plans.
 
-### 19.3. Vì sao “reload thành công” chưa đủ?
+### 19.3. Why "Reload Succeeded" Is Insufficient
 
-Proxy có thể reload cấu hình mà không lỗi cú pháp nhưng vẫn **route /admin tới backend public**, đặt mọi trusted proxies thành all-addresses hoặc tắt xác minh TLS upstream. Thành công về mặt cú pháp không chứng minh đúng **mục tiêu bảo mật**.
+A proxy can reload cleanly without syntax errors while **routing `/admin` to a public backend**, setting trusted proxies to all addresses, or disabling upstream TLS verification. Syntactic validity does not prove **security objectives**.
 
-## 20. Mẫu chính sách trust boundary trung lập với sản phẩm
+## 20. Vendor-Neutral Trust Boundary Policy Template
 
-Đoạn YAML dưới đây mô tả **ý định bảo mật**, không phải cấu hình có thể áp dụng trực tiếp lên Nginx, Envoy, HAProxy, Apache, Traefik, API gateway, cloud LB hoặc Kubernetes.
+The YAML below expresses **security intent**, not a ready-to-apply configuration for Nginx, Envoy, HAProxy, Apache, Traefik, API gateways, cloud LBs, or Kubernetes.
 
 ~~~yaml
 reverseProxyTrustBoundary:
@@ -695,11 +695,11 @@ reverseProxyTrustBoundary:
     keepRollbackPlan: true
 ~~~
 
-Các trường như **normalizeForwardedFor** chỉ thể hiện yêu cầu. Một hệ thống thực tế phải định nghĩa **cụ thể mạng proxy đáng tin, thuật toán chọn IP thật, hành vi với header mơ hồ và nơi thực thi**. Nếu đặt nhầm một tập IP quá rộng vào trusted sources, chính sách có thể suy yếu thay vì được bảo vệ.
+Fields such as **normalizeForwardedFor** state requirements only. Real implementations must define **exact trusted proxy networks, the real-IP extraction algorithm, ambiguous-header handling, and enforcement points**. Putting an overly broad IP range in trusted sources weakens rather than protects the boundary.
 
-## 21. Ví dụ xử lý request ở mức giả mã phòng vệ
+## 21. Defensive Request Handling in Pseudocode
 
-Giả mã sau dùng để giải thích **thứ tự ra quyết định**, không phải mã cấu hình triển khai hoặc logic thay thế một HTTP parser đã được kiểm thử:
+The pseudocode below illustrates **decision ordering**, not production configuration or a replacement for a tested HTTP parser:
 
 ~~~text
 function handleIncomingRequest(connection, request):
@@ -738,33 +738,33 @@ function handleIncomingRequest(connection, request):
     emitStructuredAuditEventWithoutSecrets()
 ~~~
 
-**Những kiểm tra trong giả mã không luôn chạy tuyến tính như vậy.** Ví dụ TLS handshake xảy ra trước khi HTTP request được đọc; rate limiting có thể áp dụng trước xác thực để bảo vệ login endpoint; kiểm tra ứng dụng tiếp tục sau khi backend nhận request. Điều phải giữ là **nguồn nào có thẩm quyền quyết định dữ liệu nào**, không phải vị trí của từng dòng giả mã.
+**These checks do not always execute linearly in practice.** For example, the TLS handshake completes before HTTP headers are read; rate limiting may run before authentication to protect login endpoints; application validation continues after the backend receives the request. What must hold is **which authority governs which data**, not the exact line order of pseudocode.
 
-### 21.1. Cách đọc giả mã
+### 21.1. Reading the Pseudocode
 
-**immediatePeerAddress** là địa chỉ phía kết nối trực tiếp tới reverse proxy; không phải “IP người dùng cuối” trong mọi topology. **validatedPublicEndpointIdentity** là chứng thư/danh tính TLS được trình bày trên điểm vào phù hợp. **ApprovedHosts** là danh sách chính thức đã được cấu hình, không lấy từ Host do client tự gửi.
+**immediatePeerAddress** is the directly connected peer to the reverse proxy—not necessarily the "end user's IP" in all topologies. **validatedPublicEndpointIdentity** is the TLS certificate/identity presented at the appropriate entry point. **ApprovedHosts** is a formally configured allowlist, never derived from client-sent Host values.
 
-### 21.2. Khi proxy nằm sau CDN
+### 21.2. When the Proxy Sits Behind a CDN
 
-Nếu CDN là upstream duy nhất được phép, proxy cần nhận diện kết nối đến từ **đường CDN thật sự được quản lý**. IP/CDN token hoặc dữ liệu mTLS cần được cấu hình theo năng lực nhà cung cấp và cập nhật khi dải IP/kiến trúc thay đổi. Không đơn giản lấy toàn bộ địa chỉ công cộng thành “trusted CDN” rồi tin header.
+If a CDN is the sole allowed upstream, the proxy must identify connections arriving from the **actual managed CDN path**. CDN IPs/tokens or mTLS credentials must be configured per provider capabilities and updated when IP ranges or topologies change. Never treat all public addresses as "trusted CDN" and blindly trust headers.
 
-## 22. Logging, metrics và observability xuyên proxy–backend
+## 22. Logging, Metrics, and Observability Across Proxy–Backend
 
-### 22.1. Các trường log nên có
+### 22.1. Recommended Log Fields
 
-| Nhóm | Trường hữu ích | Ý nghĩa |
+| Category | Useful fields | Purpose |
 | --- | --- | --- |
-| Request metadata | Timestamp, request ID, trace ID, method, normalized route | Liên kết sự kiện nhiều tầng |
-| Network | Peer IP, verified client IP, protocol, TLS version | Phân biệt peer với IP từ forwarding headers |
-| Routing | Requested Host, effective host, upstream pool, backend instance | Xem request đi đúng dịch vụ không |
-| Security policy | AuthN result, gateway role, rule ID, WAF/rate-limit decision | Biết lớp nào allow/deny |
-| TLS upstream | Backend SNI/service identity, verify result, certificate expiry | Phát hiện bỏ xác minh hoặc cert lỗi |
-| HTTP processing | Parser errors, 400/431/502, body/header bounds | Phát hiện không tương thích hoặc đầu vào bất thường |
-| Availability | Upstream status, latency, retries, queue depth | Khoanh vùng overload/retry storm |
-| Cache | Cache hit/miss, cache class, tenant isolation check | Điều tra response serving không đúng |
-| Governance | Config version, change ticket, deployment timestamp | Liên hệ lỗi với thay đổi |
+| Request metadata | Timestamp, request ID, trace ID, method, normalized route | Correlate events across layers |
+| Network | Peer IP, verified client IP, protocol, TLS version | Distinguish socket peer from forwarded-header IP |
+| Routing | Requested Host, effective host, upstream pool, backend instance | Confirm requests hit the intended service |
+| Security policy | AuthN result, gateway role, rule ID, WAF/rate-limit decision | Identify which layer allowed/denied |
+| TLS upstream | Backend SNI/service identity, verify result, certificate expiry | Catch disabled verification or cert errors |
+| HTTP processing | Parser errors, 400/431/502, body/header bounds | Detect incompatibility or anomalous inputs |
+| Availability | Upstream status, latency, retries, queue depth | Isolate overload/retry storms |
+| Cache | Cache hit/miss, cache class, tenant isolation check | Investigate improper response serving |
+| Governance | Config version, change ticket, deployment timestamp | Tie errors to configuration changes |
 
-### 22.2. Log giả lập về header không tin cậy
+### 22.2. Synthetic Log for Untrusted Headers
 
 ~~~json
 {
@@ -785,9 +785,9 @@ Nếu CDN là upstream duy nhất được phép, proxy cần nhận diện kế
 }
 ~~~
 
-Log ghi rõ **IP client tự khai** không được chọn làm nguồn tin cậy. Trong môi trường thật, có thể cần **không lưu nguyên văn những header không tin cậy** nếu chúng chứa PII hoặc dữ liệu nhạy cảm; log ví dụ chỉ dùng dữ liệu giả lập.
+The log clearly records that the **client-supplied IP** was not adopted as trusted. In production, avoid logging verbatim untrusted headers if they may contain PII or sensitive content; this sample uses synthetic data only.
 
-### 22.3. Log giả lập về backend TLS
+### 22.3. Synthetic Log for Backend TLS
 
 ~~~json
 {
@@ -806,170 +806,170 @@ Log ghi rõ **IP client tự khai** không được chọn làm nguồn tin cậ
 }
 ~~~
 
-Trường hợp này minh họa **chứng thư có chuỗi CA được tin nhưng sai tên backend**. Việc từ chối chặng upstream là hành vi đúng theo policy; không tự chứng minh có kẻ tấn công, vì có thể do route hoặc certificate deployment sai.
+This case illustrates **a certificate chained to a trusted CA but carrying the wrong backend name**. Rejecting the upstream connection is the right policy behavior; it does not prove an active attack, as it could reflect misrouting or a bad certificate deployment.
 
-### 22.4. Các cảnh báo có giá trị
+### 22.4. High-Value Alerts
 
-- Bất thường **Host/:authority** ngoài danh sách được phép hoặc định tuyến default tăng.
-- Tỷ lệ request có **forwarding headers đến từ untrusted peers** tăng.
-- Thay đổi đột ngột tập **trusted proxy ranges** hoặc identity header mapping.
-- Tăng lỗi upstream certificate validation sau đợt thay chứng thư.
-- Gia tăng rate-limit violations đồng thời backend latency, queue/retries tăng.
-- Phát hiện **direct origin access** không đi qua WAF/CDN theo đường dự kiến.
-- Nhiều 400/431/502 liên quan malformed headers hoặc protocol conversion.
-- Response cache bị phục vụ không đúng Host/tenant hoặc chứa dữ liệu cá nhân.
+- Spikes in unexpected **Host/:authority** values or default-route hits.
+- Increases in requests carrying **forwarding headers from untrusted peers**.
+- Unexpected changes to **trusted proxy ranges** or identity header mappings.
+- Increases in upstream certificate validation errors after certificate rotation.
+- Rising rate-limit violations alongside backend latency, queuing, or retry spikes.
+- Detection of **direct origin access** bypassing WAF/CDN.
+- Spikes in 400/431/502 related to malformed headers or protocol translation.
+- Cached responses served for the wrong Host/tenant or containing personal data.
 
-**Không coi một cảnh báo đơn lẻ là tấn công được xác nhận**; cần đối chiếu config, thay đổi có phê duyệt, backend logs và vị trí quan sát.
+**Never treat an isolated alert as a confirmed attack**; correlate against configuration, approved changes, backend logs, and sensor vantage points.
 
-## 23. Quy trình triển khai reverse proxy như một ranh giới tin cậy
+## 23. Process for Deploying a Reverse Proxy as a Trust Boundary
 
-### Bước 1 – Kiểm kê nguồn/đích và quyền thay đổi
+### Step 1 – Inventory Sources, Targets, and Change Permissions
 
-Liệt kê hostnames, public VIP, CDN, LB, ingress, backend pools, service identities, API routes, TLS endpoints, certificate owners và admin APIs. Xác định ai có quyền thay đổi **Host/path routing, nguồn trusted headers, upstream TLS verification** và WAF/rate limits.
+List hostnames, public VIPs, CDNs, LBs, ingress controllers, backend pools, service identities, API routes, TLS endpoints, certificate owners, and admin APIs. Identify who holds permission to change **Host/path routing, trusted header sources, upstream TLS verification**, and WAF/rate limits.
 
-### Bước 2 – Vẽ dữ liệu qua từng hop
+### Step 2 – Map Data Across Every Hop
 
-Với mỗi hop, ghi:
+For each hop, document:
 
-- **TLS terminate hay passthrough?** Ai xác minh danh tính ai?
-- Nguồn socket peer là gì? Ai có quyền gửi metadata IP?
-- Header nào được nhận, xóa, tạo lại hoặc chuyển tiếp?
-- Chính sách AuthN/AuthZ nằm ở đâu?
-- Backend được chọn theo dữ liệu nào và ai có thể sửa mapping?
-- Cổng/protocol nào được firewall cho phép?
+- **TLS termination or passthrough?** Who verifies whose identity?
+- What is the socket peer source? Who is permitted to supply IP metadata?
+- Which headers are accepted, stripped, regenerated, or forwarded?
+- Where are AuthN/AuthZ policies enforced?
+- What attributes select the backend, and who can alter that mapping?
+- Which ports/protocols are permitted by firewalls?
 
-### Bước 3 – Xác định các bất biến bảo mật
+### Step 3 – Define Security Invariants
 
-Ví dụ các yêu cầu phải luôn đúng:
+Examples of invariants that must always hold:
 
-1. Internet không thể truy cập **backend trực tiếp**.
-2. Unknown Host không route tới một backend nhạy cảm.
-3. Client tự khai **X-User-Role** hoặc **X-Forwarded-For** không được tin như dữ liệu đã xác minh.
-4. Proxy chỉ kết nối **backend TLS đúng danh tính** theo policy.
-5. Route nhạy cảm không được mặc định bỏ AuthN/AuthZ khi lỗi IdP.
-6. Shared cache không phục vụ dữ liệu cá nhân giữa hai tài khoản/tenant.
-7. IPv6 và failover region phải có policy tương đương với IPv4/primary.
+1. The Internet cannot reach **backends directly**.
+2. Unknown Hosts never route to sensitive backends.
+3. Client-supplied **X-User-Role** or **X-Forwarded-For** are never trusted as verified data.
+4. The proxy connects only to **verified backend TLS identities** per policy.
+5. Sensitive routes never fail open on AuthN/AuthZ during IdP failures.
+6. Shared caches never serve personal data across two accounts/tenants.
+7. IPv6 and failover regions enforce policies equivalent to IPv4/primary.
 
-### Bước 4 – Triển khai cấu hình tối thiểu trong lab
+### Step 4 – Deploy a Minimal Lab Configuration
 
-Kiểm tra certificate, route allowlist, header normalization, backend mTLS/TLS, firewall, auth gateway và basic telemetry. Đặt ngưỡng request/rate limit theo **baseline từ lưu lượng hợp lệ**, không suy đoán.
+Verify certificates, route allowlists, header normalization, backend mTLS/TLS, firewalls, auth gateway, and baseline telemetry. Set request/rate limits from **valid traffic baselines**, not guesswork.
 
-### Bước 5 – Kiểm thử cả đường allow và deny
+### Step 5 – Test Both Allow and Deny Paths
 
-Xác minh request hợp lệ đi qua đúng backend và request không hợp lệ **bị từ chối tại đúng layer**. Đặc biệt thử unknown Host, forged identity headers, backend TLS sai tên và trực tiếp truy cập origin trong lab.
+Verify legitimate requests reach the intended backend and invalid requests are **rejected at the expected layer**. Specifically test unknown Hosts, forged identity headers, wrong backend TLS names, and direct origin access in the lab.
 
-### Bước 6 – Triển khai canary, giám sát và rollback
+### Step 6 – Canary Rollout, Monitoring, and Rollback
 
-Thay đổi theo nhóm host, backend hoặc vùng. Có người chịu trách nhiệm, change ticket, config diff, bản sao chính sách cũ và phép thử nghiệp vụ sau reload. Không triển khai đồng loạt một rule không có đường rollback cho mọi dịch vụ.
+Roll out by host group, backend, or region. Assign an owner, change ticket, config diff, backup of the prior policy, and post-reload functional/security checks. Never push an unrollbackable rule across all services at once.
 
-### Bước 7 – Kiểm tra định kỳ
+### Step 7 – Periodic Re-verification
 
-Đánh giá lại khi thêm CDN, thay cloud LB, di chuyển Kubernetes namespace, đổi mTLS CA, thêm tenant, cập nhật API route hoặc đổi proxy software. Một trust boundary đúng hôm nay có thể sai sau khi topology thay đổi.
+Re-evaluate whenever adding a CDN, changing cloud LBs, migrating Kubernetes namespaces, rotating mTLS CAs, onboarding tenants, updating API routes, or upgrading proxy software. A trust boundary valid today can break after a topology change.
 
-## 24. Ma trận kiểm thử an toàn trong lab
+## 24. Safe Lab Testing Matrix
 
-Các phép thử dưới đây dành cho **proxy, client, backend và mạng thử nghiệm được cấp phép**; không nhắm vào hệ thống thật của người khác và không dùng kỹ thuật gây gián đoạn ngoài phạm vi. Mục tiêu là **xác minh chính sách và hành vi từ chối**, không khai thác.
+The tests below target **authorized test proxies, clients, backends, and networks**; never target external systems or run disruptive tests outside scope. The goal is **verifying policy and denial behavior**, not exploitation.
 
-| Mã | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| T-01 | Client dùng hostname hợp lệ và TLS hợp lệ, route public được phép | Đúng backend, response đúng, có request ID |
-| T-02 | Request tới **unknown Host** trên listener public | Từ chối, không đưa tới default backend nhạy cảm |
-| T-03 | Client lab tự đặt X-Forwarded-For thành IP nội bộ | Proxy không tin IP giả; IP dùng cho policy vẫn đúng |
-| T-04 | Client lab tự đặt header X-Verified-User/X-User-Role | Proxy xóa/ghi đè, không tạo quyền admin |
-| T-05 | Request vào protected route không có credential | Gateway deny, backend không xử lý nội dung nhạy cảm |
-| T-06 | Credential hợp lệ nhưng user không có quyền đọc bản ghi khác | Application authorization deny |
-| T-07 | Backend đưa chứng thư CA tin cậy nhưng SAN sai tên | Proxy từ chối TLS upstream |
-| T-08 | Backend thiếu CA/trust anchor hoặc hết hạn cert | Chặng upstream bị từ chối theo policy |
-| T-09 | Client thử đi **trực tiếp tới origin IP** trong lab | Firewall/ACL/chính sách origin deny |
-| T-10 | CDN và edge proxy dùng trusted ranges đúng, cả IPv4/IPv6 | Client IP xác minh đúng, không tin header sai nguồn |
-| T-11 | Một reverse proxy khác trong chuỗi bị gỡ hoặc thêm | Trusted proxy chain được cập nhật/kiểm tra trước rollout |
-| T-12 | Path/method không thuộc routing allowlist | Từ chối, không tự đưa đến backend quản trị |
-| T-13 | Request HTTP malformed/ambiguous trong bộ dữ liệu kiểm thử nội bộ | Bị từ chối nhất quán, parser không lệch giữa các lớp |
-| T-14 | Login endpoint nhận burst request **được mô phỏng có giới hạn** | Rate-limit đúng, user lab hợp lệ không mất mạng rộng |
-| T-15 | Một backend unhealthy, pool có instance dự phòng đúng policy | Failover đến backend hợp lệ, không đổi tenant |
-| T-16 | Backend tất cả unhealthy | Trả lỗi có kiểm soát, không fallback tới dịch vụ khác chức năng |
-| T-17 | Hai tài khoản/tenant truy cập response động cần phân quyền | Shared cache không trộn dữ liệu |
-| T-18 | Static asset public có cache policy đúng | Cache hoạt động mà không lưu token hoặc dữ liệu riêng |
-| T-19 | WebSocket/gRPC lab với method/resource nhạy cảm | AuthN/AuthZ và timeout áp dụng theo thiết kế |
-| T-20 | HTTP/3/IPv6 và fallback edge | Chính sách route/TLS/Host tương đương những đường còn lại |
-| T-21 | Proxy reload sau đổi CA/secret manager | Backend TLS verify vẫn hoạt động, không mở bypass |
-| T-22 | Một thay đổi sai mapping Host → service trong lab | Phát hiện qua test, rollback đúng config version |
+| T-01 | Client uses valid hostname and valid TLS on allowed public route | Correct backend, correct response, request ID logged |
+| T-02 | Request with **unknown Host** on public listener | Rejected, never routed to sensitive default backend |
+| T-03 | Lab client sets `X-Forwarded-For` to internal IP | Proxy ignores forged IP; policy IP remains accurate |
+| T-04 | Lab client sets `X-Verified-User`/`X-User-Role` | Proxy strips/overwrites, grants no admin privilege |
+| T-05 | Request to protected route without credentials | Gateway denies; backend never processes sensitive logic |
+| T-06 | Valid credentials but user lacks permission for another record | Application authorization denies |
+| T-07 | Backend presents trusted-CA cert with wrong SAN name | Proxy rejects upstream TLS |
+| T-08 | Backend lacks CA/trust anchor or presents expired cert | Upstream hop rejected per policy |
+| T-09 | Client attempts **direct connection to origin IP** in lab | Firewall/ACL/origin policy denies |
+| T-10 | CDN and edge proxy use accurate trusted ranges (IPv4/IPv6) | Client IP verified accurately; untrusted sources ignored |
+| T-11 | Another reverse proxy added/removed in chain | Trusted proxy chain updated/tested before rollout |
+| T-12 | Path/method outside routing allowlist | Rejected; never falls through to admin backend |
+| T-13 | Malformed/ambiguous HTTP request from internal test suite | Consistently rejected; parsers stay aligned across layers |
+| T-14 | Login endpoint receives **bounded simulated** request burst | Rate-limited properly; legitimate lab users retain access |
+| T-15 | One backend unhealthy; pool has compliant standby instance | Fails over to valid backend without cross-tenant drift |
+| T-16 | All backends unhealthy | Controlled error returned; no fallback to unrelated service |
+| T-17 | Two accounts/tenants access dynamic authorized responses | Shared cache does not mix data |
+| T-18 | Public static asset with valid cache policy | Caching works without storing tokens or private data |
+| T-19 | Lab WebSocket/gRPC with sensitive method/resource | AuthN/AuthZ and timeouts enforced by design |
+| T-20 | HTTP/3/IPv6 and edge fallback | Route/TLS/Host policies match primary paths |
+| T-21 | Proxy reload after CA/secret manager rotation | Backend TLS verification stays active without bypass |
+| T-22 | Wrong Host → service mapping change in lab | Caught by tests, rolled back cleanly to previous config version |
 
-### 24.1. Cách ghi bằng chứng
+### 24.1. Capturing Test Evidence
 
-Mỗi ca kiểm thử nên có:
+Each test case should record:
 
-1. **Topology**, môi trường và quyền sử dụng.
-2. **Client, immediate peer, Host/SNI, protocol, headers liên quan** đã được làm sạch dữ liệu nhạy cảm.
-3. **Policy/rule ID**, phiên bản cấu hình, route và upstream pool.
-4. Trạng thái TLS public/upstream, identity mapping và kết quả AuthN/AuthZ.
-5. Kết quả tại proxy, firewall và backend; không chỉ dựa HTTP status.
-6. Tác động tới client hợp lệ, độ trễ và yêu cầu retry.
-7. Kế hoạch rollback và tiêu chí pass/fail.
+1. **Topology**, environment, and authorization.
+2. **Client, immediate peer, Host/SNI, protocol, relevant headers** sanitized of sensitive data.
+3. **Policy/rule ID**, config version, route, and upstream pool.
+4. Public/upstream TLS status, identity mapping, and AuthN/AuthZ results.
+5. Observations at proxy, firewall, and backend—not just HTTP status codes.
+6. Impact on legitimate clients, latency, and retry behavior.
+7. Rollback plan and pass/fail criteria.
 
-### 24.2. Vì sao một HTTP 403 chưa đủ chứng minh an toàn?
+### 24.2. Why an HTTP 403 Alone Does Not Prove Safety
 
-403 có thể đến từ WAF, gateway hoặc backend. Nếu muốn kiểm chứng proxy **chặn trước backend**, cần xác minh **backend không nhận request** bằng log/trace phù hợp. Tương tự, 502 khi upstream TLS lỗi chưa chứng minh kiểm tra hostname đúng nếu nguyên nhân thật là mất kết nối mạng.
+A 403 could come from the WAF, gateway, or backend. To confirm the proxy **blocked before the backend**, verify from logs/traces that the **backend never received the request**. Similarly, a 502 on upstream TLS failure does not prove hostname checking works if the root cause was actually network unreachability.
 
-### 24.3. Kiểm thử mà không gây xáo trộn dịch vụ
+### 24.3. Testing Without Disrupting Service
 
-Những trường hợp như protocol parsing, retry storm hoặc rate-limit burst nên sử dụng **request mẫu, mô phỏng và môi trường cô lập**. Không thực hiện flood, phá kết nối hoặc thử các biến thể mơ hồ trên dịch vụ production nếu không có quy trình đánh giá và quyền được cấp.
+Tests involving protocol parsing, retry storms, or rate-limit bursts should use **sample requests, simulations, and isolated environments**. Never run floods, connection exhaustion, or ambiguous payloads on production without formal evaluation and authorization.
 
-## 25. Runbook: nghi ngờ reverse proxy bị vượt qua
+## 25. Runbook: Suspected Reverse Proxy Bypass
 
-Giả sử SOC nhận thấy backend API có request trực tiếp từ một địa chỉ ngoài danh sách gateway, đồng thời log ứng dụng ghi một user role lạ do header HTTP truyền vào.
+Suppose the SOC notices direct API requests to a backend from an IP outside the gateway list, alongside application logs recording an unusual user role passed via HTTP header.
 
-### Giai đoạn 1 – Xác minh nguồn và tác động
+### Phase 1 – Verify Source and Impact
 
-1. Xác định **backend instance, IP đích, cổng, source IP**, thời gian và request ID.
-2. So với topology: backend có **public endpoint, alternate LB, IPv6 listener, VPN/partner route hoặc service exposure** ngoài ý định không?
-3. Kiểm tra request có thật đi qua reverse proxy hay không bằng trace/log hai bên.
-4. Đọc policy/identity mapping: backend đang tin header nào và ai có quyền phát hành?
-5. Đối chiếu change ticket/CDN migration/cloud routing gần nhất.
-6. Xác định **dữ liệu hoặc quyền thực sự đã bị ảnh hưởng**, không suy đoán từ một header bất thường.
+1. Identify **backend instance, destination IP, port, source IP**, timestamp, and request ID.
+2. Compare against topology: does the backend have an unintended **public endpoint, alternate LB, IPv6 listener, VPN/partner route, or service exposure**?
+3. Check logs/traces on both sides to see whether the request actually traversed the reverse proxy.
+4. Review policy/identity mapping: which headers does the backend trust, and who is authorized to issue them?
+5. Correlate with recent change tickets, CDN migrations, or cloud routing updates.
+6. Determine **what data or privileges were actually affected** rather than speculating from a single anomalous header.
 
-### Giai đoạn 2 – Khoanh vùng
+### Phase 2 – Containment
 
-- Hạn chế đường **trực tiếp tới backend** tại firewall/security group/network policy nếu được xác nhận không cần thiết.
-- Thay đổi cấu hình backend để **không tin header danh tính do nguồn chưa xác thực gửi**.
-- Kiểm tra TLS/mTLS proxy → backend, dịch vụ có quyền khác và các đường failover.
-- Nếu nghi tài khoản quản trị proxy bị xâm nhập, thu hồi credential và giới hạn quyền theo quy trình incident response.
-- Tránh chặn toàn bộ gateway nếu vẫn cần traffic hợp lệ; ưu tiên rule hẹp theo bằng chứng.
+- Restrict **direct paths to the backend** in firewalls/security groups/network policies if confirmed unnecessary.
+- Update backend configuration so **identity headers from unauthenticated sources are never trusted**.
+- Audit proxy → backend TLS/mTLS, other privileged services, and failover paths.
+- If proxy admin credentials are suspected compromised, revoke credentials and restrict access per incident response procedures.
+- Avoid shutting down the entire gateway if legitimate traffic is needed; apply scoped rules backed by evidence.
 
-### Giai đoạn 3 – Sửa chính sách và kiểm thử
+### Phase 3 – Remediate Policy and Test
 
-1. Thiết lập **trusted proxy list cụ thể** và xóa/ghi đè headers đến từ untrusted clients.
-2. Cấu hình **unknown Host = reject**, không route đến default backend có dữ liệu.
-3. Xác minh proxy không bỏ backend certificate verification.
-4. Kiểm thử IPv4/IPv6, CDN bypass và alternate endpoints.
-5. Dùng tài khoản lab để thử **allow đúng dịch vụ** và **deny đúng quyền**.
-6. Kiểm tra ứng dụng còn bảo vệ user/tenant resource authorization.
+1. Configure an **explicit trusted proxy list** and strip/overwrite headers from untrusted clients.
+2. Set **unknown Host = reject** so requests never fall through to data-bearing default backends.
+3. Verify the proxy does not skip backend certificate verification.
+4. Test IPv4/IPv6, CDN bypass, and alternate endpoints.
+5. Use lab accounts to verify **service allow** and **permission deny**.
+6. Verify the application still enforces user/tenant resource authorization.
 
-### Giai đoạn 4 – Xác minh phục hồi
+### Phase 4 – Verify Recovery
 
-- Chỉ request từ các đường ingress được phép mới đến backend.
-- Header giả từ Internet không tạo quyền và không làm sai log client IP.
-- TLS upstream xác minh đúng danh tính.
-- Các route/tenant và shared cache không bị trộn.
-- Người dùng hợp lệ vẫn sử dụng được các chức năng quan trọng.
-- Cấu hình đã được version hóa, có chủ sở hữu, audit và cảnh báo khi vi phạm trở lại.
+- Only requests from authorized ingress paths reach the backend.
+- Spoofed Internet headers grant no privileges and do not falsify client IP logs.
+- Upstream TLS verifies expected identities.
+- Routes/tenants and shared caches remain isolated.
+- Legitimate users retain access to critical functions.
+- Configurations are versioned, owned, audited, and monitored for regressions.
 
-**Không kết luận incident đã xử lý chỉ vì một WAF rule mới chặn được request mẫu.** Phải chứng minh không còn đường bypass hoặc điểm tin cậy metadata bị sai ở những vùng mạng khác.
+**Never declare an incident resolved just because a new WAF rule blocks a sample request.** Prove no bypass paths or metadata trust flaws remain across other network paths.
 
-## 26. Tình huống tổng hợp: proxy sau CDN và lỗ hổng logic dựa trên IP
+## 26. Capstone Scenario: Proxy Behind CDN and IP-Based Logic Flaw
 
-Một doanh nghiệp có luồng **Internet → CDN/WAF → reverse proxy → Admin Dashboard**. Đội vận hành muốn dashboard chỉ cho nhóm quản trị; trước đây họ dùng quy tắc IP allowlist tại backend.
+An enterprise runs the flow **Internet → CDN/WAF → reverse proxy → Admin Dashboard**. Operations wanted the dashboard restricted to administrators and previously relied on a backend IP allowlist.
 
-Sau lần chuyển CDN, backend vẫn kiểm tra IP lấy từ **X-Forwarded-For**. Reverse proxy được cấu hình nối thêm X-Forwarded-For nhưng **không phân biệt header từ client và header được CDN xác nhận**. Đồng thời backend còn có một public IP tạm thời được mở cho kiểm tra sức khỏe.
+After migrating CDNs, the backend continued checking client IPs from **X-Forwarded-For**. The reverse proxy was configured to append `X-Forwarded-For` without **distinguishing client-supplied headers from CDN-verified headers**. Meanwhile, the backend retained a temporary public IP opened for health checks.
 
-### 26.1. Những điểm sai về trust boundary
+### 26.1. Trust Boundary Flaws
 
-1. **X-Forwarded-For là dữ liệu có thể do client gửi**, không phải bằng chứng xác thực danh tính mạng nếu không có chuỗi proxy đáng tin.
-2. **CDN/WAF không phải đường duy nhất** nếu origin public IP vẫn mở.
-3. Dashboard có thể đang dựa chủ yếu vào **IP allowlist**, thay vì xác thực người quản trị và phân quyền ứng dụng.
-4. Backend có thể suy luận client IP khác với WAF/rate limiter, làm log và hành động an ninh không nhất quán.
+1. **X-Forwarded-For is client-controllable data**, not proof of network identity without a trusted proxy chain.
+2. **CDN/WAF is not the sole entry path** while the origin's public IP remains open.
+3. The dashboard relied primarily on an **IP allowlist** instead of admin authentication and application authorization.
+4. The backend could derive a different client IP than the WAF/rate limiter, causing inconsistent logs and security actions.
 
-### 26.2. Thiết kế lại
+### 26.2. Redesign
 
 ~~~mermaid
 flowchart TD
@@ -982,150 +982,149 @@ flowchart TD
     RP -. "Unverified forwarded/role headers discarded" .-> DROP["Normalize / reject"]
 ~~~
 
-Các biện pháp:
+Controls:
 
-- Khóa origin theo **nguồn/đường CDN được phê duyệt** hoặc private connectivity/mTLS theo khả năng nền tảng, không chỉ ẩn DNS.
-- Gateway xác thực admin qua IdP/MFA và yêu cầu **role admin** theo chính sách.
-- Chuẩn hóa forwarded headers dựa trên **trusted immediate peers**; backend không tự tin header từ nguồn lạ.
-- Backend tiếp tục xác minh quyền nghiệp vụ và không cho truy cập từ mạng ngoài đường đã phê duyệt.
-- Cảnh báo khi client cố truy cập origin, khi Host lạ hoặc khi policy trusted ranges bị đổi.
+- Lock down the origin to **approved CDN sources/paths**, private connectivity, or mTLS per platform capabilities—never rely on hiding DNS alone.
+- Authenticate admins at the gateway via IdP/MFA and enforce **admin role** per policy.
+- Normalize forwarded headers based on **trusted immediate peers**; backends must never trust headers from unknown sources.
+- Backends continue validating business authorization and block access from unapproved networks.
+- Alert on direct origin access attempts, unknown Hosts, or changes to trusted proxy range policies.
 
-### 26.3. Cách xác nhận
+### 26.3. Verification
 
-Trong lab:
+In the lab:
 
-1. Admin hợp lệ qua CDN → proxy → dashboard: **allow**.
-2. User không có role admin qua đường chuẩn: **deny**.
-3. Một request có header **X-Forwarded-For: 10.0.0.5** do client tự khai: **không tự được xem là từ IP quản trị**.
-4. Truy cập origin IP trực tiếp từ ngoài mạng lab: **deny**.
-5. Mạng dự phòng và IPv6: cùng kết quả.
+1. Valid admin via CDN → proxy → dashboard: **allow**.
+2. Non-admin user via standard path: **deny**.
+3. Request with client-supplied **X-Forwarded-For: 10.0.0.5**: **never treated as an admin IP**.
+4. Direct origin IP access from outside the lab network: **deny**.
+5. Failover networks and IPv6: identical results.
 
-**Bài học:** đặt reverse proxy ở trước backend chỉ có giá trị như một ranh giới tin cậy khi **mọi đường vào đều đi qua kiểm soát và mọi metadata được phân loại theo nguồn đáng tin**.
+**Takeaway:** placing a reverse proxy in front of a backend acts as a trust boundary only when **all ingress paths pass through enforcement and all metadata is classified by trusted provenance**.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Tác động | Cách phòng tránh |
+| Mistake | Impact | Prevention |
 | --- | --- | --- |
-| “Có reverse proxy là backend đã an toàn” | Backend còn đường bypass hoặc quyền rộng | Firewall/private networking, auth tại backend |
-| Tin X-Forwarded-For từ mọi client | Có thể giả mạo client IP | Trusted proxies, sanitize và thuật toán chọn IP đúng |
-| Tin X-User-Role do client tự gửi | Mạo danh/leo thang quyền | Strip/overwrite, verified context, mTLS và app authorization |
-| Forwarded headers khác nhau ở CDN/proxy/backend | Log, rate limit và ACL nhận IP khác nhau | Một policy trust chain thống nhất |
-| Backend TLS bật nhưng verify=false | Mã hóa tới endpoint chưa được xác minh | Xác minh CA, SAN, SNI và đúng service |
-| Chỉ bảo vệ HTTPS public mà quên origin HTTP | Có đường nội bộ/plaintext hoặc direct access ngoài dự kiến | Bảo vệ từng chặng, khóa đường bypass |
-| Unknown Host route vào ứng dụng mặc định | Cross-tenant/confused routing | Explicit virtual hosts, default reject |
-| Dùng Host để tạo link reset password mà không kiểm tra | URL có thể trỏ sai domain | Canonical public base URL, host allowlist |
-| Proxy và backend hiểu HTTP khác nhau | Parser desynchronization | Chuẩn hóa, reject malformed requests, cập nhật bản vá |
-| WAF được xem là thay application authorization | Người dùng vẫn truy cập dữ liệu không thuộc quyền | Bảo vệ resource/tenant trong ứng dụng |
-| Rate limit dựa trực tiếp trên IP CDN | Có thể chặn rất nhiều người hợp lệ | Verified client identity, nhiều tầng giới hạn |
-| Rate limit quá chặt với AP/NAT/API clients | False positive và giảm khả dụng | Baseline theo endpoint/identity, canary |
-| Cache chung API có dữ liệu cá nhân | Cross-user/tenant disclosure | No-shared-cache hoặc thiết kế key được xác minh |
-| Failover sang backend thử nghiệm | Dữ liệu production tới sai môi trường | Pool membership và trust policy giống nhau |
-| Chỉ giám sát BGP/DNS mà không kiểm tra origin IP | Không nhận ra direct origin access | Inventory public endpoints, IPv4/IPv6 audit |
-| WebSocket không có authz theo message | Quyền thay đổi sau khi mở phiên | Session lifecycle, app authorization |
-| Chỉ kiểm tra thành công 200 | Không thấy 4xx/5xx, cache và redirect bất thường | Test positive/negative, lỗi và các giao thức |
-| Không kiểm soát quyền sửa proxy | Một thay đổi route có thể tác động nhiều ứng dụng | IAM/MFA, code review, audit, rollback |
+| "Having a reverse proxy makes the backend safe" | Backend retains bypass paths or broad permissions | Firewall/private networking, backend auth |
+| Trusting `X-Forwarded-For` from any client | Client IP spoofing | Trusted proxies, sanitize, proper IP selection |
+| Trusting client-sent `X-User-Role` | Impersonation / privilege escalation | Strip/overwrite, verified context, mTLS, app authorization |
+| Diverging forwarded headers across CDN/proxy/backend | Logs, rate limits, and ACLs see different IPs | Unified trust-chain policy |
+| Backend TLS enabled with `verify=false` | Encrypted channel to unverified peer | Verify CA, SAN, SNI, and exact service |
+| Securing public HTTPS while ignoring HTTP origin | Unintended internal plaintext or direct access | Protect every hop; block bypasses |
+| Unknown Host routing to default app | Cross-tenant / confused routing | Explicit virtual hosts, default reject |
+| Building password-reset links from unvalidated Host | Links point to unexpected domains | Canonical public base URL, host allowlist |
+| Proxy and backend parsing HTTP differently | Parser desynchronization | Normalize, reject malformed requests, patch |
+| Treating WAF as replacement for app authorization | Users access unauthorized data | Enforce resource/tenant checks in app |
+| Rate limiting directly on CDN IP | Blocks large numbers of legitimate users | Verified client identity, layered limits |
+| Overly tight rate limits for API/NAT clients | False positives and reduced availability | Endpoint/identity baselines, canary |
+| Shared caching on personal API data | Cross-user/tenant disclosure | No-shared-cache or verified key isolation |
+| Failover to staging backend | Production data routed to wrong environment | Consistent pool membership and trust policy |
+| Monitoring BGP/DNS while ignoring origin IPs | Misses direct origin access | Public endpoint inventory, IPv4/IPv6 audits |
+| WebSockets lacking per-message authz | Privileges persist after session revocation | Session lifecycle, app authorization |
+| Testing only 200 OK cases | Misses 4xx/5xx, cache, and redirect flaws | Positive/negative, error, and multi-protocol tests |
+| Unrestricted proxy config permissions | One route change impacts many apps | IAM/MFA, code review, audit, rollback |
 
-## 28. Câu hỏi và bài tập tự kiểm tra
+## 28. Self-Check Questions and Exercises
 
-### Câu hỏi 1
+### Question 1
 
-Tại sao reverse proxy được gọi là một **trust boundary** chứ không chỉ là thành phần cân bằng tải?
+Why is a reverse proxy called a **trust boundary** rather than just a load balancer?
 
-**Gợi ý:** nó nhận dữ liệu từ miền ít tin cậy, xác minh/biến đổi và quyết định request nào được đến backend, đồng thời tạo những thuộc tính mà backend có thể sử dụng trong giới hạn rõ ràng.
+**Hint:** It receives data from a lower-trust zone, validates/transforms it, decides which requests reach the backend, and asserts verified attributes for the backend within strict limits.
 
-### Câu hỏi 2
+### Question 2
 
-Nếu client trực tiếp gửi X-Forwarded-For chứa IP quản trị, backend có nên dùng giá trị đó để cấp quyền không?
+If a client directly sends `X-Forwarded-For` containing a management IP, should the backend grant privileges based on it?
 
-**Gợi ý:** không. Header do client kiểm soát không chứng minh nguồn; cần trusted proxy chain và không sử dụng IP làm yếu tố ủy quyền duy nhất cho dashboard nhạy cảm.
+**Hint:** No. Client-controlled headers do not prove source; require a trusted proxy chain and never use IP as the sole authorization factor for sensitive dashboards.
 
-### Câu hỏi 3
+### Question 3
 
-Client đã xác minh HTTPS với CDN. Điều này có bảo đảm CDN → backend sử dụng TLS có xác minh server không?
+A client verified HTTPS with the CDN. Does this guarantee CDN → backend uses TLS with server verification?
 
-**Gợi ý:** không. Mỗi chặng TLS cần có chính sách và certificate validation riêng.
+**Hint:** No. Each TLS hop requires its own policy and certificate validation.
 
-### Câu hỏi 4
+### Question 4
 
-Một proxy có thể đọc request HTTPS để làm WAF trong chế độ TLS passthrough thuần túy không?
+Can a proxy read HTTPS requests to run WAF rules in pure TLS passthrough mode?
 
-**Gợi ý:** thông thường không có đủ nội dung HTTP rõ nếu không kết thúc/giải mã TLS ở điểm phù hợp.
+**Hint:** Normally it lacks plaintext HTTP visibility unless TLS is terminated/decrypted at an appropriate point.
 
-### Câu hỏi 5
+### Question 5
 
-SNI và Host/:authority có giống nhau hoàn toàn và có tự chứng minh tenant không?
+Are SNI and Host/:authority identical, and do they prove tenant authorization?
 
-**Gợi ý:** SNI phục vụ chọn cấu hình TLS, Host/:authority phục vụ authority HTTP; vẫn phải xác minh route/tenant và danh tính người dùng.
+**Hint:** SNI selects TLS context while Host/:authority identifies HTTP authority; route/tenant mapping and user identity must still be verified.
 
-### Câu hỏi 6
+### Question 6
 
-Vì sao thêm CDN rồi vẫn phải kiểm tra public IPv4 và IPv6 của origin?
+Why must you still audit public origin IPv4 and IPv6 addresses after adding a CDN?
 
-**Gợi ý:** nếu origin còn mở, người dùng có thể đi vòng qua WAF/rate limit tại CDN.
+**Hint:** If the origin remains open, callers can bypass the CDN's WAF and rate limits.
 
-### Câu hỏi 7
+### Question 7
 
-Khi dùng X-Verified-User do gateway phát hành, hai điều kiện quan trọng nhất để backend có thể tin header là gì?
+When using a gateway-issued `X-Verified-User` header, what are the two most important conditions for the backend to trust it?
 
-**Gợi ý:** gateway phải xác minh danh tính và xóa header do client tự gửi; backend chỉ nhận từ nguồn gateway được chứng thực/giới hạn đường truy cập.
+**Hint:** The gateway must verify identity and strip client-supplied headers; the backend must accept requests only from authenticated/network-restricted gateway sources.
 
-### Câu hỏi 8
+### Question 8
 
-Vì sao kết nối TCP/HTTP 200 từ health check không chứng minh backend có thể nhận traffic nhạy cảm?
+Why doesn't a TCP/HTTP 200 health check prove the backend can safely handle sensitive traffic?
 
-**Gợi ý:** health check không tự kiểm tra danh tính, bản vá, quyền/tenant hoặc service authorization.
+**Hint:** Health checks do not automatically verify identity enforcement, patching, tenant boundaries, or service authorization.
 
-### Câu hỏi 9
+### Question 9
 
-Một API trả dữ liệu riêng theo tài khoản. Cache chung trên proxy cần đặc biệt xem xét điều gì?
+An API returns private per-account data. What must shared proxy caching carefully address?
 
-**Gợi ý:** cache key và chính sách không cache response chứa dữ liệu cá nhân/token, tránh phục vụ response cho user/tenant khác.
+**Hint:** Cache keys and policies prohibiting caching of personal/token-bearing responses so one user/tenant's response is never served to another.
 
-### Câu hỏi 10
+### Question 10
 
-Vì sao một HTTP 403 trên client chưa chứng minh proxy đã chặn trước backend?
+Why doesn't a client receiving HTTP 403 prove the proxy blocked the request before the backend?
 
-**Gợi ý:** 403 có thể do backend/WAF; cần log/trace ở đúng điểm enforcement.
+**Hint:** The 403 could have originated from the backend or WAF; verify logs/traces at the exact enforcement point.
 
-### Câu hỏi 11
+### Question 11
 
-HTTP/2 hoặc HTTP/3 chuyển đổi sang HTTP/1.1 ở proxy tạo thêm rủi ro gì?
+What extra risk does HTTP/2 or HTTP/3 to HTTP/1.1 translation at a proxy introduce?
 
-**Gợi ý:** sai lệch cách phân tích header, request framing hoặc route; cần kiểm thử tính nhất quán và từ chối dữ liệu mơ hồ.
+**Hint:** Discrepancies in header parsing, request framing, or routing; test consistency and reject ambiguous input.
 
-### Câu hỏi 12
+### Question 12
 
-Sau khi admin bị gỡ quyền ở IdP, một WebSocket cũ vẫn hoạt động. Cần xem những lớp nào?
+After an admin's privileges are revoked in the IdP, an existing WebSocket remains active. Which layers need review?
 
-**Gợi ý:** thời hạn phiên, reauthorization, AuthZ theo message, token và cơ chế ngắt kết nối có kiểm soát.
+**Hint:** Session expiration, reauthorization, per-message AuthZ, tokens, and controlled connection termination.
 
-### Bài tập thiết kế
+### Design Exercise
 
-Một doanh nghiệp có **CDN/WAF → cloud load balancer → Kubernetes ingress → API service**, phục vụ hai tenant và có **Admin Dashboard** riêng. Hãy:
+An enterprise deploys **CDN/WAF → cloud load balancer → Kubernetes ingress → API service**, serving two tenants plus a separate **Admin Dashboard**. Complete the following:
 
-1. Vẽ sơ đồ trust zone và đánh dấu **mọi TLS termination**, nơi xác minh chứng thư backend.
-2. Lập danh sách **thành phần nào được quyền phát hành X-Forwarded-For, Forwarded và user identity header**; nêu cách xóa input không đáng tin.
-3. Định nghĩa host allowlist và policy unknown Host, default backend, path/method routing.
-4. Thiết kế ma trận **nguồn → đích → cổng → quyền** để không thể đi trực tiếp tới backend từ Internet, kể cả IPv6.
-5. Xây dựng policy gateway authentication cho Admin Dashboard và application authorization cho từng tenant.
-6. Đề xuất caching policy sao cho không thể phục vụ dữ liệu tenant A cho tenant B.
-7. Đề xuất rate limiting dựa trên identity/client context và bảo vệ login endpoint mà không chặn nhầm NAT/CGNAT.
-8. Xây dựng ít nhất **tám positive/negative test**, bao gồm spoofed forwarding headers, wrong backend certificate, direct origin, malformed requests, WebSocket và failover.
-9. Thiết kế log correlation xuyên CDN/LB/ingress/backend với request ID, verified client IP, policy version và route.
-10. Viết runbook khắc phục khi SOC phát hiện một endpoint backend đang được truy cập trực tiếp không qua CDN.
+1. Draw the trust-zone diagram and mark **every TLS termination** and where backend certificates are verified.
+2. List **which components may emit X-Forwarded-For, Forwarded, and user identity headers**; describe how untrusted inputs are stripped.
+3. Define the host allowlist, unknown Host policy, default backend, and path/method routing.
+4. Design a **source → destination → port → permission** matrix blocking direct Internet access to backends, including IPv6.
+5. Specify gateway authentication for the Admin Dashboard and per-tenant application authorization.
+6. Propose a caching policy ensuring Tenant A data can never be served to Tenant B.
+7. Propose rate limiting based on verified identity/client context, protecting login without falsely blocking NAT/CGNAT users.
+8. Design at least **eight positive/negative tests**, covering spoofed forwarding headers, wrong backend certificates, direct origin access, malformed requests, WebSockets, and failover.
+9. Design log correlation across CDN/LB/ingress/backend with request ID, verified client IP, policy version, and route.
+10. Write a remediation runbook for when the SOC detects direct backend access bypassing the CDN.
 
-**Tiêu chí đạt:** mọi đường vào đều có chính sách được phê duyệt, metadata chỉ được tin theo đúng nguồn, backend có xác thực riêng và kết quả được xác minh cả ở **luồng được phép** lẫn **luồng phải bị từ chối**.
+**Passing criteria:** every ingress path has an approved policy, metadata is trusted strictly by provenance, backends enforce independent authorization, and outcomes are verified across both **allowed flows** and **denied flows**.
 
-## 29. Những điều cần ghi nhớ
+## 29. Key Takeaways
 
-- **Reverse proxy là một trust boundary** khi nó xác minh, chuẩn hóa và giới hạn dữ liệu từ client trước khi chuyển tới backend; chỉ dùng để cân bằng tải chưa đủ bảo vệ.
-- **Client IP và forwarding headers phải được diễn giải theo trusted proxy chain**, không tin X-Forwarded-For, X-Real-IP, Forwarded hoặc identity headers do Internet client tự khai.
-- **TLS termination tạo các chặng tin cậy riêng**; proxy đóng vai TLS client tới backend phải xác minh đúng CA, SAN, SNI và service identity theo chính sách.
-- **Host/:authority, URL/path, method và HTTP framing là dữ liệu không tin cậy**; phải xử lý nhất quán giữa WAF/proxy/backend, từ chối request mơ hồ và unknown Host.
-- **Authentication ở gateway không thay application authorization**, đặc biệt với quyền user, tenant và từng bản ghi dữ liệu.
-- **Caching, rate limiting, retries, WebSocket, gRPC, HTTP/2/3 và failover** đều có thể tạo điểm vượt ranh giới nếu thiết kế thiếu nhất quán.
-- **CDN/WAF không bảo vệ được backend bị truy cập trực tiếp**; cần kiểm tra public origin, IPv4/IPv6, firewall, mTLS, cloud và đường quản trị.
-- **Log phải phân biệt peer IP, verified client IP, identity, route, config version và enforcement outcome**, đồng thời bảo vệ bí mật và quyền riêng tư.
-- **Đánh giá bằng positive và negative tests trong lab được phép**, kiểm chứng request đúng tới đúng backend và request trái chính sách bị chặn tại đúng lớp.
-- **Phòng vệ nhiều tầng vẫn cần thiết:** reverse proxy phối hợp với segmentation, TLS, IAM, firewall, IDS/IPS, DNS, VPN, cloud policy và giám sát ứng dụng.
-
+- **A reverse proxy is a trust boundary** when it validates, normalizes, and restricts client data before forwarding to backends; load balancing alone does not provide security.
+- **Client IP and forwarding headers must follow a trusted proxy chain**—never trust `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, or identity headers supplied directly by Internet clients.
+- **TLS termination creates separate trust hops**; a proxy acting as TLS client to backends must verify CA, SAN, SNI, and service identity per policy.
+- **Host/:authority, URL/path, method, and HTTP framing are untrusted inputs**; enforce consistent parsing across WAF/proxy/backend, rejecting ambiguous requests and unknown Hosts.
+- **Gateway authentication does not replace application authorization**, especially for user, tenant, and record-level permissions.
+- **Caching, rate limiting, retries, WebSocket, gRPC, HTTP/2/3, and failover** can all create boundary bypasses if designed inconsistently.
+- **CDN/WAF cannot protect directly reachable backends**; audit public origins, IPv4/IPv6, firewalls, mTLS, cloud exposure, and management paths.
+- **Logs must separate peer IP, verified client IP, identity, route, config version, and enforcement outcome**, while protecting secrets and privacy.
+- **Validate with authorized positive and negative lab tests**, proving valid requests reach the right backend and policy violations are blocked at the right layer.
+- **Defense in depth remains essential:** reverse proxies work alongside segmentation, TLS, IAM, firewalls, IDS/IPS, DNS, VPNs, cloud policies, and application monitoring.

@@ -1,39 +1,39 @@
-# BOLA — Broken Object Level Authorization và lỗi truy cập sai đối tượng
+# BOLA — Broken Object Level Authorization and Improper Object Access Flaws
 
-> **Chương:** Common flaws  
-> **Học phần:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — nắm nền tảng phân quyền theo **chủ thể, hành động, tài nguyên và ngữ cảnh**, phân biệt xác thực với quyết định cấp quyền; thực hành RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+> **Chapter:** Common flaws  
+> **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — master authorization foundations across **subject, action, resource, and context**, distinguishing authentication from authorization decisions; practice RBAC, ABAC, object-level and tenant-level permissions, server-side enforcement, policy management, auditing, and testing access control vulnerabilities.
 
-Một API có thể xác thực access token đúng, kiểm tra role hợp lệ và vẫn bị rò rỉ dữ liệu. Lỗi xảy ra khi API nhận ID đối tượng từ request, tải đối tượng đó nhưng **không kiểm tra người đang gọi có quyền trên đúng đối tượng ấy**. Đây là **Broken Object Level Authorization (BOLA)**, thường biểu hiện dưới dạng **Insecure Direct Object Reference (IDOR)**.
+An API can validate access tokens properly, verify a valid role, and still leak data. The flaw arises when an API accepts an object ID from a request, loads that object, yet **fails to verify that the caller has permission on that specific object**. This is **Broken Object Level Authorization (BOLA)**, commonly manifested as **Insecure Direct Object Reference (IDOR)**.
 
-Ví dụ, An và Bình đều là nhân viên tenant A, cùng có quyền xem đơn hàng của mình. An gọi `GET /api/orders/o_an` và nhận dữ liệu hợp lệ. Nếu An đổi ID trong URL thành `o_binh` và vẫn nhận được đơn của Bình, hệ thống bị BOLA. Trường hợp này không nhất thiết là lỗi xác thực hoặc sai role: An đã đăng nhập và có `orders:read`, nhưng **không được cấp quyền trên đơn hàng của Bình**.
+For example, An and Binh are both employees in tenant A with permission to view their own orders. An calls `GET /api/orders/o_an` and receives valid data. If An changes the URL ID to `o_binh` and still receives Binh's order, the system has a BOLA flaw. This is not necessarily an authentication failure or an incorrect role: An is logged in and holds `orders:read`, yet **has not been granted permission on Binh's order**.
 
-Trong nền tảng đa tenant, BOLA còn có thể xuất hiện khi An xem được một đối tượng của tenant B. Tuy nhiên, ngay cả khi backend lọc đúng tenant, **BOLA vẫn tồn tại trong nội bộ tenant** nếu owner, ACL, membership dự án hoặc quan hệ cha–con không được kiểm tra.
+In multi-tenant platforms, BOLA can also occur when An reads an object from tenant B. However, even when the backend filters tenants correctly, **BOLA still exists within a tenant** whenever ownership, ACLs, project memberships, or parent–child relationships go unchecked.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt BOLA/IDOR với lỗi xác thực, Broken Function Level Authorization (BFLA), quyền cấp trường và truy cập chéo tenant.
-2. Phân tích quyết định cấp quyền theo **subject–action–resource–context**, thay vì chỉ kiểm tra token và role.
-3. Nhận diện mọi ID/locator đối tượng do client kiểm soát trong path, query, body, header, batch, GraphQL, file, job và sự kiện.
-4. Đặt kiểm tra quyền trên **từng đối tượng** ở server, bao gồm các thao tác đọc, sửa, xóa, chia sẻ, xuất, tải và xử lý nền.
-5. Thiết kế truy vấn có điều kiện tenant/owner/ACL, tránh TOCTOU, tránh tin UI và tránh dùng UUID làm cơ chế bảo mật.
-6. Viết kiểm thử âm tính với token hợp lệ, người dùng ngang quyền, đối tượng ngoài phạm vi và các side effect.
+1. Distinguish BOLA/IDOR from authentication flaws, Broken Function Level Authorization (BFLA), field-level authorization, and cross-tenant access.
+2. Analyze authorization decisions across **subject–action–resource–context**, rather than checking only tokens and roles.
+3. Identify every client-controlled object ID/locator across path, query, body, headers, batch, GraphQL, files, jobs, and events.
+4. Place **per-object** permission checks on the server across read, update, delete, share, export, download, and background processing operations.
+5. Design queries constrained by tenant/owner/ACL, avoiding TOCTOU, avoiding UI trust, and avoiding treating UUIDs as security controls.
+6. Write negative tests using valid tokens, same-tier peer users, out-of-scope objects, and side-effect assertions.
 
-## 2. BOLA là gì?
+## 2. What is BOLA?
 
-BOLA là lỗi cho phép chủ thể thực hiện một hành động trên đối tượng mà chính sách **không cho phép chủ thể đó truy cập**. Đối tượng có thể là đơn hàng, hóa đơn, hồ sơ, tệp, report, project, membership, export job hoặc bản ghi quan hệ giữa các đối tượng.
+BOLA is a flaw allowing a subject to perform an action on an object that policy **does not permit that subject to access**. Objects can be orders, invoices, profiles, files, reports, projects, memberships, export jobs, or relationship records between objects.
 
-Hãy xem một request:
+Consider this request:
 
 ```http
 GET /api/v1/invoices/inv_8421 HTTP/1.1
-Authorization: Bearer <access-token-cua-An>
+Authorization: Bearer <an-access-token>
 ```
 
-Token hợp lệ chỉ trả lời câu hỏi **An là ai, token được cấp cho API nào và còn hạn không?**. Scope `invoices:read` chỉ là điều kiện cho loại hành động. API vẫn phải xác minh `inv_8421` có thuộc phạm vi An được xem hay không.
+A valid token only answers **who An is, which API the token was issued for, and whether it is unexpired**. Scope `invoices:read` only gates the category of action. The API must still verify whether `inv_8421` falls within the scope An is permitted to view.
 
-Một mô hình quyết định:
+A decision model:
 
 ```text
 authorize(
@@ -44,112 +44,112 @@ authorize(
 ) -> allow | deny
 ```
 
-Chính sách có thể yêu cầu cùng tenant **và** một trong các điều kiện: An là owner, An có ACL `viewer`, An thuộc nhóm phụ trách hóa đơn, hoặc An được cấp grant riêng còn hiệu lực.
+Policy may require matching tenant **and** one of: An is the owner, An has a `viewer` ACL, An belongs to the responsible invoice group, or An holds an active explicit grant.
 
-### 2.1. BOLA, IDOR, BFLA và quyền cấp trường
+### 2.1. BOLA, IDOR, BFLA, and field-level permissions
 
-| Loại lỗi | Ranh giới bị bỏ qua | Ví dụ |
+| Flaw Type | Bypassed Boundary | Example |
 |---|---|---|
-| **BOLA** | Quyền trên **đối tượng cụ thể** | Đọc `invoice_B` bằng token của A |
-| **IDOR** | Đối tượng được tham chiếu trực tiếp, không có kiểm tra truy cập phù hợp | Đổi `fileId` để tải tệp người khác |
-| **BFLA** | Quyền gọi **chức năng/hành động** | `viewer` gọi API chỉ dành cho admin để gán role |
-| **Broken Object Property Level Authorization** | Quyền trên **trường/thuộc tính** của đối tượng | Được xem đơn nhưng thấy `bankAccount` bị cấm |
-| **Cross-tenant authorization flaw** | Ranh giới tenant | Admin tenant A xem bản ghi tenant B |
-| **Authentication flaw** | Xác nhận danh tính/credential | API nhận token giả hoặc không yêu cầu token |
+| **BOLA** | Rights on a **specific object** | Reading `invoice_B` with A's token |
+| **IDOR** | Object is referenced directly without proper access checks | Changing `fileId` to download someone else's file |
+| **BFLA** | Rights to invoke a **function/action** | `viewer` calling an admin-only API to assign roles |
+| **Broken Object Property Level Authorization** | Rights on **fields/properties** of an object | Allowed to view order yet also sees forbidden `bankAccount` |
+| **Cross-tenant authorization flaw** | Tenant boundary | Tenant A admin viewing tenant B records |
+| **Authentication flaw** | Identity/credential verification | API accepting forged or expired tokens |
 
-Một request có thể có **nhiều lỗi cùng lúc**. Ví dụ user tenant A dùng quyền `orders:read` để xem và tải file nhạy cảm tenant B: vừa thiếu kiểm tra đối tượng/tenant, vừa có thể thiếu quyền tải riêng.
+A single request can exhibit **multiple flaws at once**. For example, a tenant A user leveraging `orders:read` to view and download a sensitive tenant B file lacks both object/tenant checks and potentially separate download rights.
 
-**Điểm phân biệt quan trọng:** Một user có quyền gọi `GET /orders/{id}` không đồng nghĩa họ có quyền đọc *mọi* order được API lưu trữ.
+**Key distinction:** Being authorized to call `GET /orders/{id}` does not mean a user is authorized to read *every* order stored by the API.
 
-## 3. Các giả định sai gây BOLA
+## 3. False assumptions that cause BOLA
 
-| Giả định sai | Vì sao không an toàn | Biện pháp đúng |
+| False Assumption | Why It Is Unsafe | Correct Measure |
 |---|---|---|
-| “Đã đăng nhập là được tải theo ID” | Authentication không kiểm tra object | Authorization trên từng resource |
-| “Có scope `orders:read` là đủ” | Scope không chỉ ra owner/ACL | Kiểm tra action **và** object |
-| “ID là UUID khó đoán” | ID vẫn có thể lộ trong log, URL, export, tham chiếu | Không dùng tính bí mật của ID làm quyền |
-| “UI không hiện nút nên không gọi được” | Client có thể gửi HTTP trực tiếp | PEP trên server |
-| “Đã lọc tenant là an toàn” | Hai user cùng tenant có thể có ACL khác nhau | Kiểm tra ownership, nhóm, quan hệ hoặc grant |
-| “Middleware role đã kiểm tra” | Role không quyết định được mọi object | Kiểm tra resource trong business service |
-| “Kiểm tra quyền một lần khi tạo job” | Quyền có thể đổi trước khi worker chạy/tải file | Re-authorize hoặc grant công việc có thời hạn |
-| “Cache hit không cần kiểm tra nữa” | Cache có thể thuộc user/tenant khác hoặc quyền cũ | Phân vùng cache và áp quyền khi phục vụ |
-| “Trả 404 là đủ” | Có thể đã cập nhật DB/phát event hoặc lộ dữ liệu qua header | Kiểm tra cả output và side effect |
+| "Logged in means allowed to fetch by ID" | Authentication does not check objects | Authorize per resource |
+| "Having scope `orders:read` is enough" | Scopes do not specify owner/ACL | Check both action **and** object |
+| "IDs are unguessable UUIDs" | IDs can still leak in logs, URLs, exports, references | Never treat ID secrecy as authorization |
+| "The UI hides the button so it can't be called" | Clients can send direct HTTP requests | Enforce PEP on the server |
+| "Tenant filtering already makes it safe" | Two users in the same tenant can have different ACLs | Check ownership, groups, relationships, or grants |
+| "Role middleware already checked" | Roles cannot decide every individual object | Check resources in business services |
+| "Checked once when creating the job" | Permissions can change before worker runs / file downloads | Re-authorize or use time-bounded job grants |
+| "Cache hits don't need checks" | Cache entries may belong to another user/tenant or stale permissions | Partition cache and enforce permissions on serving |
+| "Returning 404 is enough" | DB updates/events may have fired or headers may leak data | Assert both output and side effects |
 
-Nếu đã biết được ID của một object không thuộc quyền, điều đó **không tự tạo ra quyền sử dụng object**. Ngược lại, API có thể hỗ trợ chia sẻ bằng URL hoặc capability token, nhưng quyền chia sẻ đó phải được thiết kế rõ ràng, giới hạn scope và thời hạn; không phải mặc định mọi ID đều là capability.
+Knowing the ID of an unowned object **does not create authority to use that object**. Conversely, an API may support sharing via URLs or capability tokens, but such shared rights must be explicitly designed with bounded scope and lifetime—never assuming every ID is a capability.
 
-## 4. Tìm các điểm tham chiếu đối tượng bị client kiểm soát
+## 4. Finding client-controlled object reference points
 
-BOLA không chỉ xuất hiện ở URL có ID cuối đường dẫn. Khi threat modeling, liệt kê mọi cách client có thể chọn hoặc ảnh hưởng đến đối tượng đích:
+BOLA does not appear only in URLs ending with an ID. During threat modeling, enumerate every way a client can select or influence the target object:
 
-| Vị trí | Ví dụ | Rủi ro |
+| Location | Example | Risk |
 |---|---|---|
-| **Path parameter** | `GET /orders/{orderId}` | Đổi sang order của người khác |
-| **Query parameter** | `GET /documents?ownerId=user_B` | Bộ lọc vượt owner/scope |
-| **JSON body** | `PATCH /orders` với `{"id":"o_binh"}` | Ghi vào resource khác |
-| **Nested path** | `/projects/p_an/tasks/t_binh` | Chỉ kiểm tra project cha, không kiểm tra task con |
-| **Batch list** | `{"ids":["o_an","o_binh"]}` | Kiểm tra một item rồi xử lý cả batch |
-| **GraphQL variable** | `node(id: "invoice_B")` | Resolver/loader bỏ kiểm tra quyền per-node |
-| **Export job ID** | `GET /exports/exp_binh/download` | Xem trạng thái hoặc tải kết quả của người khác |
-| **Object storage key** | `files/user_B/report.csv` | Tải file theo key đoán/thu thập được |
-| **Share/link ID** | `/shares/share_123` | Truy cập grant đã hết hạn hoặc ngoài action |
-| **Webhook/job/message** | Payload chỉ định `resourceId` | Worker xử lý đối tượng vượt quyền actor |
-| **WebSocket subscription** | `subscribe("project_B")` | Nhận event riêng của đối tượng khác |
+| **Path parameter** | `GET /orders/{orderId}` | Switching to another user's order |
+| **Query parameter** | `GET /documents?ownerId=user_B` | Filter bypassing owner/scope |
+| **JSON body** | `PATCH /orders` with `{"id":"o_binh"}` | Writing to a different resource |
+| **Nested path** | `/projects/p_an/tasks/t_binh` | Checking parent project only, skipping child task |
+| **Batch list** | `{"ids":["o_an","o_binh"]}` | Checking one item then processing entire batch |
+| **GraphQL variable** | `node(id: "invoice_B")` | Resolver/loader skipping per-node check |
+| **Export job ID** | `GET /exports/exp_binh/download` | Viewing status or downloading someone else's result |
+| **Object storage key** | `files/user_B/report.csv` | Downloading files via guessed/harvested keys |
+| **Share/link ID** | `/shares/share_123` | Accessing expired grants or beyond permitted actions |
+| **Webhook/job/message** | Payload specifies `resourceId` | Worker processing object beyond actor's authority |
+| **WebSocket subscription** | `subscribe("project_B")` | Receiving private events of another object |
 
-Với mỗi locator, hỏi: *Ai chọn giá trị này? API đang tải đối tượng bằng điều kiện nào? Quyền của caller được kiểm tra trước khi trả dữ liệu hoặc ghi thay đổi không?*
+For every locator, ask: *Who chooses this value? Under what conditions does the API load the object? Are the caller's permissions checked before returning data or writing changes?*
 
-### 4.1. Ví dụ đường đi không an toàn
+### 4.1. Example insecure path
 
 ```mermaid
 flowchart TD
-    A[Client có token hợp lệ] --> B[GET /orders/:orderId]
-    B --> C[Middleware chỉ kiểm tra orders:read]
+    A[Client with valid token] --> B[GET /orders/:orderId]
+    B --> C[Middleware only checks orders:read]
     C --> D[Repository findById orderId]
-    D --> E[Trả toàn bộ order]
-    F[Người dùng đổi orderId sang object khác] --> B
+    D --> E[Returns entire order]
+    F[User swaps orderId to another object] --> B
 ```
 
-Lỗ hổng nằm ở đoạn từ `findById` tới response: không có bước quyết định quyền đối với **đơn hàng thực tế được truy xuất**.
+The vulnerability sits between `findById` and the response: there is no decision step checking permissions on the **actual retrieved order**.
 
-## 5. Xây mô hình phân quyền đúng cho đối tượng
+## 5. Building a proper object authorization model
 
-Một hệ thống có thể dùng RBAC/ABAC, ACL, ownership hoặc quan hệ cha–con. Không có một luật “owner là được đọc” áp dụng cho mọi nghiệp vụ.
+Systems may combine RBAC/ABAC, ACLs, ownership, or parent–child relationships. There is no universal "owner can always read" rule across every domain.
 
-Giả sử:
+Suppose:
 
-- Tenant A có user An, Bình và nhóm `sales_south`.
-- `order_101` thuộc tenant A, owner là An.
-- `order_202` thuộc tenant A, owner là Bình, không chia sẻ cho An.
-- `order_303` thuộc tenant B.
-- Analyst có quyền `orders:read` nhưng chỉ trong nhóm/khu vực được phân công.
-- Export là hành động khác với read.
+- Tenant A has users An, Binh, and group `sales_south`.
+- `order_101` is in tenant A, owned by An.
+- `order_202` is in tenant A, owned by Binh, not shared with An.
+- `order_303` is in tenant B.
+- Analysts hold `orders:read` only for their assigned groups/regions.
+- Export is a distinct action from read.
 
-Ma trận kỳ vọng:
+Expected decision matrix:
 
-| Subject | Action | Resource | Ngữ cảnh | Kỳ vọng |
+| Subject | Action | Resource | Context | Expectation |
 |---|---|---|---|---|
-| An | `orders:read` | Order của An trong A | Tài khoản hoạt động | Allow |
-| An | `orders:read` | Order của Bình trong A, không ACL | Cùng role/tenant | Deny |
-| An | `orders:read` | Order thuộc B | Token hợp lệ của A | Deny |
-| An | `orders:export` | Order của An | Chỉ có scope `orders:read` | Deny |
-| Bình | `orders:update` | Order được phép đọc nhưng không sửa | Không có grant update | Deny |
-| Analyst A | `orders:read` | Order nhóm mình phụ trách | Còn membership nhóm | Allow có điều kiện |
-| Analyst A | `orders:read` | Order ngoài khu vực | Cùng tenant | Deny |
-| Admin tenant A | `orders:delete` | Order tenant B | Có role admin A | Deny |
+| An | `orders:read` | An's order in A | Active account | Allow |
+| An | `orders:read` | Binh's order in A, no ACL | Same role/tenant | Deny |
+| An | `orders:read` | Order in B | Valid token for A | Deny |
+| An | `orders:export` | An's order | Only holds `orders:read` scope | Deny |
+| Binh | `orders:update` | Order readable but not editable | No update grant | Deny |
+| Analyst A | `orders:read` | Order in assigned group | Active group membership | Conditional Allow |
+| Analyst A | `orders:read` | Order outside region | Same tenant | Deny |
+| Admin tenant A | `orders:delete` | Tenant B order | Holds admin A role | Deny |
 
-**Quy tắc bảo mật:** việc được xem một đối tượng không tự bao hàm quyền sửa, xóa, chuyển chủ sở hữu, chia sẻ hoặc xuất đối tượng đó.
+**Security rule:** permission to view an object does not imply permission to edit, delete, transfer ownership, share, or export that object.
 
-### 5.1. Trạng thái “không rõ quyền”
+### 5.1. "Unknown permission" state
 
-Khi nguồn ACL/membership không khả dụng hoặc metadata resource không xác định được, ứng dụng phải định nghĩa hành vi rõ ràng. Đối với kiểm tra quyền bắt buộc, mặc định **từ chối an toàn**; không coi “không có thông tin” là allow.
+When the ACL/membership source is unavailable or resource metadata cannot be resolved, the application must define explicit behavior. For mandatory permission checks, default to **fail-safe denial**; never treat "no information" as allow.
 
-Khi một resource không tồn tại hoặc caller không được biết sự tồn tại của nó, có thể dùng `404 Not Found` thay vì `403 Forbidden` theo hợp đồng API. Nhưng **mã phản hồi không thay thế việc đảm bảo không có dữ liệu và side effect ngoài quyền**.
+When a resource does not exist or the caller may not learn of its existence, `404 Not Found` may be used instead of `403 Forbidden` per API contract. Yet **response codes never substitute for guaranteeing zero unauthorized data and side effects**.
 
-## 6. Mẫu code sai và mẫu code an toàn hơn
+## 6. Flawed code patterns vs. safer patterns
 
-### 6.1. Sai: tải theo ID rồi trả về
+### 6.1. Flawed: load by ID and return
 
 ```ts
-// VÍ DỤ SAI — chỉ xác minh token/scope, không xét quyền trên object.
+// FLAWED EXAMPLE — verifies token/scope only, ignores object permissions.
 app.get("/orders/:id", requireLogin, requireScope("orders:read"),
   async (req, res) => {
     const order = await ordersRepository.findById(req.params.id);
@@ -159,11 +159,11 @@ app.get("/orders/:id", requireLogin, requireScope("orders:read"),
 );
 ```
 
-Vì mọi user có `orders:read` đều có thể thử `id` khác, đây là một bề mặt BOLA. Thêm role check `analyst` cũng chưa giải quyết nếu các analyst có phạm vi object khác nhau.
+Because any user with `orders:read` can probe arbitrary `id` values, this is a BOLA surface. Adding an `analyst` role check still falls short if different analysts are scoped to different objects.
 
-### 6.2. Đúng hơn: kiểm tra đối tượng tại server
+### 6.2. Better: server-side object check
 
-Đây là **mã giả TypeScript có kiểu**, các helper hạ tầng cần được hiện thực trong ứng dụng thực tế.
+This is **typed TypeScript pseudocode**; infrastructure helpers must be implemented in the real application.
 
 ```ts
 type Principal = {
@@ -217,12 +217,12 @@ function authorizeRead(
 }
 
 async function getOrder(request: Request, orderId: string) {
-  // verifyAccessToken phải xác minh issuer, audience, chữ ký/introspection,
-  // thời hạn và trạng thái token theo mô hình đã chọn.
+  // verifyAccessToken must check issuer, audience, signature/introspection,
+  // expiry, and token status per the chosen architecture.
   const token = await verifyAccessToken(request);
   if (!token) throw new HttpError(401, "Invalid access token");
 
-  // Role, membership và tenant được xác minh ở server; không tin body/query.
+  // Roles, membership, and tenant are verified server-side; never trust body/query.
   const principal: Principal = await loadCurrentPrincipal(token);
   if (!principal.active) throw new HttpError(403, "Access denied");
 
@@ -235,7 +235,7 @@ async function getOrder(request: Request, orderId: string) {
   const decision = authorizeRead(principal, order, readers);
   if (!decision.allow) throw new HttpError(404, "Not found");
 
-  // Không trả raw order chứa customerEmail nếu policy không cho phép.
+  // Do not return raw order containing customerEmail if policy forbids it.
   return {
     id: order.id,
     amount: order.amount
@@ -243,23 +243,23 @@ async function getOrder(request: Request, orderId: string) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. **Token và principal tin cậy** được xác minh trước khi ra quyết định.
-2. `findWithinTenant` giới hạn truy vấn tại database, nhưng chính sách vẫn kiểm tra object theo owner/ACL/role và region.
-3. Quyền được đánh giá theo **action `orders:read`** và chính object, không theo một role chung chung.
-4. Chỉ những trường được phép mới được trả. Nếu policy thực tế trả `fields` khác nhau, bước tạo response phải **dùng đúng quyết định field** đó, không hardcode một projection rộng hơn.
-5. Nếu hệ thống hỗ trợ chia sẻ xuyên tenant, phải thiết kế một nhánh grant riêng có kiểm chứng; không tự bỏ điều kiện tenant để “cho phép chia sẻ”.
+1. **Trusted token and principal** are verified before making a decision.
+2. `findWithinTenant` constrains the database query, yet policy still checks object ownership/ACL/role and region.
+3. Access is evaluated for the **action `orders:read`** and the specific object, not a generic role.
+4. Only permitted fields are returned. If real policy returns varying `fields`, response construction must **use that exact field decision** rather than hardcoding a wider projection.
+5. If the system supports cross-tenant sharing, build an explicit verified grant branch; never drop tenant checks simply to "enable sharing".
 
-**Giới hạn:** mã trên mô tả luồng kiểm tra quyền, chưa giải quyết toàn bộ race giữa lúc tải ACL và lúc trả dữ liệu. Cần điều chỉnh transaction/snapshot/version hoặc kiểm tra lại quyền với hành động rủi ro cao. `loadCurrentPrincipal` và `loadReaders` phải tuân thủ chính sách thu hồi và tính nhất quán đã công bố.
+**Limitations:** the code shows the authorization check flow, not full race protection between loading ACLs and returning data. Apply appropriate transactions/snapshots/versions or re-check rights for high-risk actions. `loadCurrentPrincipal` and `loadReaders` must adhere to published revocation and consistency SLAs.
 
-## 7. Enforce ở tầng dữ liệu, không chỉ controller
+## 7. Enforce at the data layer, not just controllers
 
-Lỗi BOLA thường phát sinh khi API kiểm tra quyền nhưng repository vẫn có hàm tải/ghi object toàn cục, tạo ra một đường bỏ qua PEP ở endpoint khác.
+BOLA often emerges when an API enforces permissions yet the repository retains global object read/write methods, opening a PEP bypass on another endpoint.
 
-### 7.1. Query được giới hạn theo tenant và owner
+### 7.1. Queries scoped by tenant and owner
 
-Nếu quy tắc nghiệp vụ cho phép **chỉ owner** đọc order, truy vấn có thể lọc trực tiếp:
+If business rules permit **only the owner** to read orders, the query can filter directly:
 
 ```sql
 SELECT id, tenant_id, owner_id, amount
@@ -269,7 +269,7 @@ WHERE tenant_id = $1
   AND owner_id = $3;
 ```
 
-Nếu policy có ACL hoặc nhóm:
+If policy includes ACLs or groups:
 
 ```sql
 SELECT o.id, o.tenant_id, o.owner_id, o.amount
@@ -289,13 +289,13 @@ WHERE o.tenant_id = $1
   );
 ```
 
-Các giá trị `$1`, `$3` phải đến từ principal đã được xác minh, không lấy role/tenant tin cậy từ client. Query ví dụ chưa bao gồm đầy đủ mọi điều kiện context, dữ liệu nhạy cảm và group membership; cần kết hợp PDP/PEP phù hợp với policy thực tế.
+Values `$1` and `$3` must come from a verified principal, never from client-asserted role/tenant inputs. This sample query does not yet cover every context condition, sensitive field, or group membership; combine with PEP/PDP as needed for actual policy.
 
-### 7.2. Update/delete phải kiểm tra quyền hành động
+### 7.2. Update/delete must check action-specific permissions
 
-Đừng dùng một lần `canRead(order)` để cho `update` hoặc `delete`. Mỗi action có thể có policy khác nhau.
+Never reuse `canRead(order)` to authorize `update` or `delete`. Each action can have distinct policy requirements.
 
-Ví dụ việc update được giới hạn cho owner và tenant, cùng phiên bản để tránh ghi đè race:
+Example update scoped to owner, tenant, and version to prevent concurrent overwrites:
 
 ```sql
 UPDATE orders
@@ -308,11 +308,11 @@ WHERE tenant_id = $2
 RETURNING id, tenant_id, status, version;
 ```
 
-Đây chỉ là ví dụ nếu **owner có quyền update** theo nghiệp vụ. Nếu cập nhật đòi hỏi phê duyệt/MFA hoặc vai trò khác, chúng vẫn phải được kiểm tra trước khi ghi. Nếu `RETURNING` không có bản ghi, không được coi là update thành công.
+This applies only if **owners are permitted to update** under business rules. If updates require approval/MFA or another role, check those before writing. If `RETURNING` yields no rows, do not treat the update as successful.
 
-### 7.3. Ràng buộc cha–con và truy vấn JOIN
+### 7.3. Parent–child binding and JOIN queries
 
-Ví dụ `PATCH /projects/p_an/tasks/t_binh`. Nếu API chỉ xác nhận An có quyền trên project `p_an` rồi tải task theo `t_binh` toàn cục, task của Bình có thể bị sửa. Phải kiểm tra task có thuộc đúng project đó, tenant tương ứng và subject có quyền action trên task.
+Consider `PATCH /projects/p_an/tasks/t_binh`. If the API confirms An has access to `p_an` and then loads `t_binh` globally, Binh's task can be modified. You must verify the task belongs to that project, matches the tenant, and the subject holds action rights on the task.
 
 ```sql
 SELECT t.id, t.project_id, t.tenant_id
@@ -325,19 +325,19 @@ WHERE p.tenant_id = $1
   AND t.id = $3;
 ```
 
-Query này mới bảo đảm quan hệ và tenant; **chưa** quyết định quyền của user trên project/task. Cần policy tương ứng và có thể thêm ACL predicates trong truy vấn hoặc PDP.
+This query guarantees only the relationship and tenant; it does **not** yet decide user permissions on the project/task. Pair it with policy checks and, where appropriate, ACL predicates in queries or the PDP.
 
-Nếu dùng PostgreSQL Row-Level Security (RLS), đây có thể là một lớp bảo vệ thêm nhưng không thay thế kiểm tra action và object tại lớp nghiệp vụ. Test với đúng connection role, lưu ý role có quyền bypass RLS và rò rỉ tenant context qua connection pool.
+PostgreSQL Row-Level Security (RLS) can provide an extra defense layer, yet does not replace action and object checks in business logic. Test using actual connection roles, watching out for roles with `BYPASSRLS` and tenant context leakage across connection pools.
 
-## 8. Dữ liệu danh sách, search và khả năng rò rỉ gián tiếp
+## 8. Lists, search, and indirect leakage
 
-BOLA không chỉ là lấy một bản ghi bằng ID. Danh sách có thể trả thêm object không thuộc quyền, còn query tổng hợp có thể làm lộ thông tin mà không lộ raw record.
+BOLA is not limited to single-record lookup by ID. Lists can leak unauthorized objects, and aggregate queries can disclose existence without exposing raw records.
 
-### 8.1. List phải lọc trước phân trang
+### 8.1. Lists must filter before pagination
 
-Ví dụ analyst An chỉ được xem khu vực Nam. Nếu backend truy vấn **toàn bộ tenant**, phân trang trước rồi mới loại row ngoài quyền, response `total`, cursor và thứ tự kết quả có thể vẫn lộ dấu vết object ngoài scope.
+Suppose analyst An may view only the South region. If the backend queries the **entire tenant**, paginates first, and then drops unauthorized rows, `total`, cursors, and page positions can still reveal traces of out-of-scope objects.
 
-Luồng đúng:
+Proper flow:
 
 ```text
 authenticated subject
@@ -347,11 +347,11 @@ authenticated subject
   -> serialize only allowed fields
 ```
 
-Các field cần kiểm tra gồm `items`, `total`, `hasNextPage`, `cursor`, `facet`, `suggestion`, `highlight` và các báo cáo tổng hợp.
+Fields to audit include `items`, `total`, `hasNextPage`, `cursor`, `facet`, `suggestion`, `highlight`, and summary reports.
 
-### 8.2. Batch và bulk endpoints
+### 8.2. Batch and bulk endpoints
 
-Ví dụ client gửi:
+Suppose the client sends:
 
 ```json
 {
@@ -360,90 +360,90 @@ Ví dụ client gửi:
 }
 ```
 
-Không kiểm tra quyền trên item đầu tiên rồi cập nhật toàn bộ mảng. Phải kiểm tra **từng** resource, từng action và mọi side effect liên quan. Với batch có phần tử không hợp lệ, hợp đồng API cần quy định rõ: từ chối cả batch và rollback, hoặc trả kết quả từng item đã được phân quyền độc lập. Dù chọn cách nào, không item trái quyền nào được thay đổi.
+Never check permission on the first item and update the whole array. Check **every** resource, action, and side effect. When a batch contains invalid elements, the API contract must specify whether to reject and roll back the entire batch or return independently authorized per-item results. Either way, zero unauthorized items may be modified.
 
-### 8.3. GraphQL và DataLoader
+### 8.3. GraphQL and DataLoader
 
-Một GraphQL query có thể có nhiều alias, nested resolver hoặc `node(id)` lấy object theo global ID. Nếu resolver của `project` kiểm tra quyền nhưng resolver `task` bên trong bỏ kiểm tra, kẻ tấn công có thể lấy task trái quyền qua một đường khác. Khi cache DataLoader theo request, key và ngữ cảnh phải không trộn dữ liệu giữa các subject/tenant.
+A GraphQL query may contain aliases, nested resolvers, or `node(id)` fetching objects by global ID. If the `project` resolver checks permissions yet a nested `task` resolver skips checks, attackers can pull unauthorized tasks along that path. When using request-scoped DataLoaders/caches, ensure keys and contexts never mix data across subjects or tenants.
 
-## 9. BOLA trong export, file và job nền
+## 9. BOLA in exports, files, and background jobs
 
-Một job xuất dữ liệu có thể vượt qua nhiều ranh giới:
+An export job crosses multiple boundaries:
 
 ```mermaid
 flowchart TD
-    A[User yêu cầu export reportId] --> B[API xác minh token và action export]
-    B --> C{Có quyền trên report, tenant, dòng/cột?}
-    C -->|Không| X[Từ chối và audit]
-    C -->|Có| D[Lưu job gắn actor, resource, scope và version]
-    D --> E[Worker lấy job]
-    E --> F{Quyền/grant còn hợp lệ khi thực thi?}
-    F -->|Không| X
-    F -->|Có| G[Truy vấn dữ liệu được cấp và tạo file riêng tư]
-    G --> H[User gọi download exportId]
-    H --> I{Được phép tải đúng job/file này?}
-    I -->|Không| X
-    I -->|Có| J[Stream file hoặc cấp URL ký ngắn hạn]
+    A[User requests export of reportId] --> B[API verifies token and export action]
+    B --> C{Authorized for report, tenant, rows/columns?}
+    C -->|No| X[Reject and audit]
+    C -->|Yes| D[Persist job bound to actor, resource, scope, version]
+    D --> E[Worker picks up job]
+    E --> F{Permission/grant still valid at execution?}
+    F -->|No| X
+    F -->|Yes| G[Query granted data and generate private file]
+    G --> H[User calls download exportId]
+    H --> I{Authorized to download this exact job/file?}
+    I -->|No| X
+    I -->|Yes| J[Stream file or issue short-lived signed URL]
 ```
 
-Các tình huống BOLA điển hình:
+Typical BOLA scenarios:
 
-- User A tạo export với `reportId` của B.
-- User A đoán `exportId` của B rồi xem trạng thái hoặc tải file.
-- Worker tin `tenantId` trong payload job do client ảnh hưởng và bỏ qua ACL.
-- API kiểm tra quyền lúc enqueue, nhưng ACL bị thu hồi trước khi worker thực thi.
-- Tệp ở object storage riêng tư nhưng endpoint phát signed URL chỉ kiểm tra job tồn tại, không kiểm tra requester/tenant/grant.
+- User A creates an export with B's `reportId`.
+- User A guesses B's `exportId` to view status or download the file.
+- Worker trusts client-influenced `tenantId` in job payload and skips ACL checks.
+- API checks permissions at enqueue time, yet ACL is revoked before worker runs.
+- Files sit in private object storage, yet the signed-URL endpoint checks only job existence rather than requester/tenant/grant.
 
-**Signed URL** thường là bearer capability: nếu URL còn hợp lệ, người cầm có thể tải theo phạm vi URL cho phép. Thu hồi quyền ở ứng dụng không nhất thiết vô hiệu hóa URL đã phát. Với tài liệu nhạy cảm, cần thiết kế TTL, quyền tải, thu hồi file/capability và log phù hợp.
+**Signed URLs** typically act as bearer capabilities: anyone holding a valid URL can download within its allowed scope. Revoking app-level rights does not automatically invalidate already-issued URLs. For sensitive documents, carefully design TTLs, download checks, capability revocation, and logging.
 
-### 9.1. Cache là đường phục vụ lại object không đúng phạm vi
+### 9.1. Caches as a path for serving out-of-scope objects
 
-Khóa `report:57` không đủ nếu ID có thể trùng giữa tenant hoặc response đã được lọc theo user. Thậm chí khóa `report:t_A:57` vẫn không đủ cho **response riêng theo ACL** của hai user cùng tenant nếu server bỏ qua kiểm tra quyền trên cache hit.
+A key like `report:57` is insufficient if IDs collide across tenants or responses are user-filtered. Even `report:t_A:57` is insufficient for **ACL-tailored responses** of two users in the same tenant if the server skips authorization on cache hits.
 
-Kiểm thử phải làm nóng cache bằng user có quyền trước, rồi dùng user không có quyền truy cập cùng đối tượng. Bổ sung test thu hồi ACL, chuyển owner và đổi classification khi cache vẫn còn tồn tại.
+Tests must warm the cache with an authorized user and then access the same object as an unauthorized user. Add tests for ACL revocation, owner transfer, and classification changes while cached entries remain alive.
 
-## 10. Ma trận kiểm thử BOLA
+## 10. BOLA test matrix
 
-**Điểm kiểm thử cốt lõi:** dùng **token hợp lệ** của user A, cho phép action trên object A, rồi thay locator bằng object B không thuộc quyền. Nếu test chỉ dùng token hết hạn hoặc user thiếu scope, `403` có thể không chứng minh object-level authorization hoạt động.
+**Core testing rule:** use a **valid token** for user A, permit an action on object A, and then swap only the locator to an ungranted object B. If a test only uses expired tokens or lacks scopes, `403` fails to prove object-level authorization works.
 
-Chuẩn bị fixture:
+Prepare fixtures:
 
-- User An và Bình cùng tenant A, cùng role `analyst`, nhưng owner/ACL khác nhau.
-- User C thuộc tenant B.
-- Order `o_an`, `o_binh`, `o_c` với marker riêng.
-- Một grant ACL được cấp rồi thu hồi để test lifecycle.
-- Một report nhạy cảm và một export job riêng của Bình.
+- Users An and Binh in tenant A with the same `analyst` role, yet differing owners/ACLs.
+- User C in tenant B.
+- Orders `o_an`, `o_binh`, `o_c` with distinct markers.
+- An ACL grant created and later revoked to test lifecycle.
+- A sensitive report and private export job belonging to Binh.
 
-| Ca thử | Input/thao tác | Kỳ vọng |
+| Test Case | Input / Operation | Expectation |
 |---|---|---|
-| **Positive control** | An đọc order của An | Thành công |
-| Same-role horizontal BOLA | An đọc order riêng của Bình | `403/404`, không có dữ liệu Bình |
-| Cross-tenant BOLA | An đọc order của C tenant B | Từ chối |
-| Update BOLA | An sửa status order của Bình | Từ chối, row không đổi |
-| Delete BOLA | An xóa report của Bình | Từ chối, report vẫn tồn tại |
-| Share BOLA | An chia sẻ tài liệu không thuộc quyền | Từ chối, không sinh grant |
-| Nested ID | Project An + task Bình trong một URL | Từ chối |
-| Query filter | An gửi `ownerId=Binh` | Không trả dữ liệu ngoài phạm vi |
-| Body ID | An gửi `id=o_binh` trong PATCH | Không sửa order Bình |
-| Batch | Một mảng có cả ID hợp lệ và trái quyền | Không item trái quyền nào bị xử lý |
-| List/count | Bình có nhiều dữ liệu hơn An | Total/count/facet chỉ trong scope An |
-| GraphQL node | An gọi `node(id=o_binh)` | Không nhận object Bình |
-| Cache hit | Bình làm nóng cache, sau đó An dùng cùng ID | Không nhận response Bình |
-| Export create | An tạo job trên report Bình | Không tạo file trái quyền |
-| Export status | An lấy job ID của Bình | Không lộ trạng thái/metadata nếu không có grant |
-| Download | An dùng file ID/export ID của Bình | Không trả file hoặc URL trái quyền |
-| ACL revoke | An từng có quyền xem, sau đó bị thu hồi | Truy cập sau revoke theo cam kết nhất quán |
-| Role/scope hợp lệ nhưng ACL thiếu | An có `reports:read` nhưng không thuộc ACL | Từ chối |
-| Missing ACL service | Nguồn quyền trả lỗi/thiếu dữ liệu | Fail-closed |
-| Concurrent ownership change | Đổi owner giữa check và update | Không ghi trái quyền |
-| Signed URL | URL phát cho Bình bị chia sẻ/thu hồi | Hành vi theo chính sách capability và TTL |
-| Error response | API từ chối nhưng DB/job/event có bị thay đổi? | Không side effect trái phép |
+| **Positive control** | An reads An's order | Succeeds |
+| Same-role horizontal BOLA | An reads Binh's private order | `403`/`404`, no Binh data |
+| Cross-tenant BOLA | An reads C's order in tenant B | Denied |
+| Update BOLA | An updates Binh's order status | Denied, row unchanged |
+| Delete BOLA | An deletes Binh's report | Denied, report remains |
+| Share BOLA | An shares an unowned document | Denied, no grant created |
+| Nested ID | An's project + Binh's task in one URL | Denied |
+| Query filter | An sends `ownerId=Binh` | No out-of-scope data returned |
+| Body ID | An sends `id=o_binh` in PATCH | Binh's order unchanged |
+| Batch | Array mixing valid and unauthorized IDs | Zero unauthorized items processed |
+| List/count | Binh has more records than An | Totals/counts/facets stay within An's scope |
+| GraphQL node | An queries `node(id=o_binh)` | Does not receive Binh's object |
+| Cache hit | Binh warms cache, then An queries same ID | Never receives Binh's response |
+| Export create | An creates job on Binh's report | No unauthorized file generated |
+| Export status | An fetches Binh's job ID | Status/metadata not leaked if ungranted |
+| Download | An uses Binh's file ID / export ID | No unauthorized file or URL returned |
+| ACL revoke | An had view access, then revoked | Post-revoke access obeys consistency SLA |
+| Valid role/scope, missing ACL | An holds `reports:read` but not in ACL | Denied |
+| Missing ACL service | Permission source errors/missing data | Fail-closed |
+| Concurrent ownership change | Owner changes between check and update | No unauthorized write |
+| Signed URL | URL issued to Binh is shared/revoked | Follows capability and TTL policy |
+| Error response | API denies, yet did DB/job/event mutate? | Zero unauthorized side effects |
 
-Với tài nguyên thực sự được chia sẻ, cần test ngược lại rằng một grant hợp lệ cho **đúng action, đúng subject và đúng object** cho phép trong phạm vi; sau khi hết hạn/thu hồi, request bị chặn. Tránh viết test mặc định mọi object của người khác đều bị từ chối nếu nghiệp vụ có chia sẻ hợp lệ.
+For legitimately shared resources, test the inverse: a valid grant for **the exact action, subject, and object** grants access within scope, and once expired/revoked, requests are blocked. Avoid writing naive tests assuming every other user's object is always denied when legitimate sharing exists.
 
-## 11. Integration test TypeScript: phát hiện IDOR
+## 11. TypeScript integration test: detecting IDOR
 
-Mã giả Jest + HTTP client bên dưới dùng những helper fixture giả định, không phải test có thể chạy nguyên vẹn khi chưa lắp vào dự án.
+Jest + HTTP client pseudocode below uses hypothetical fixture helpers and is not runnable verbatim without wiring into a project.
 
 ```ts
 type TestFixture = {
@@ -481,7 +481,7 @@ describe("BOLA: order object authorization", () => {
     f = await makeFixture();
   });
 
-  it("positive control: An đọc được đơn của An", async () => {
+  it("positive control: An can read An's order", async () => {
     const response = await api()
       .get("/orders/" + f.orderAn)
       .auth(f.tokenAn, { type: "bearer" });
@@ -490,7 +490,7 @@ describe("BOLA: order object authorization", () => {
     expect(response.body.id).toBe(f.orderAn);
   });
 
-  it("An không đọc được đơn của Bình dù cùng role và tenant", async () => {
+  it("An cannot read Binh's order despite same role and tenant", async () => {
     const response = await api()
       .get("/orders/" + f.orderBinh)
       .auth(f.tokenAn, { type: "bearer" });
@@ -499,7 +499,7 @@ describe("BOLA: order object authorization", () => {
     expect(JSON.stringify(response.body)).not.toContain("BINH_ONLY");
   });
 
-  it("An không cập nhật được đơn của Bình", async () => {
+  it("An cannot update Binh's order", async () => {
     const before = await readOrderFromDb(f.tenantId, f.orderBinh);
     const response = await api()
       .patch("/orders/" + f.orderBinh)
@@ -510,7 +510,7 @@ describe("BOLA: order object authorization", () => {
     expect(await readOrderFromDb(f.tenantId, f.orderBinh)).toEqual(before);
   });
 
-  it("Danh sách của An không chứa đơn riêng của Bình", async () => {
+  it("An's list does not contain Binh's private order", async () => {
     const response = await api()
       .get("/orders")
       .auth(f.tokenAn, { type: "bearer" });
@@ -523,59 +523,59 @@ describe("BOLA: order object authorization", () => {
 });
 ```
 
-### 11.1. Vì sao cần positive control?
+### 11.1. Why is a positive control needed?
 
-Nếu `GET /orders/:id` luôn trả `500`, `401` hoặc thiếu scope, test truy cập order Bình có thể “đạt” vì bị từ chối, nhưng không chứng minh hệ thống thực sự kiểm tra quyền trên object. Positive control giúp xác nhận API chạy đúng và An có quyền trong phạm vi hợp lệ.
+If `GET /orders/:id` always returns `500`, `401`, or fails scope checks, a test probing Binh's order can "pass" merely because it was rejected, without proving object-level authorization actually works. Positive controls confirm the API works and An accesses permitted objects.
 
-Với `PATCH`, cần thêm positive control chứng minh An sửa order An được. Có thể test riêng để xác nhận API không bị vô hiệu hóa toàn bộ. Nếu policy chỉ cho owner sửa một vài trường, request test phải dùng trường mà An thực sự được sửa.
+For `PATCH`, add a positive control proving An can update her own order. A separate test ensures the API isn't simply disabled altogether. If policy restricts owners to certain fields, test with a field An is genuinely permitted to edit.
 
-### 11.2. Kiểm tra output và side effect
+### 11.2. Inspecting output and side effects
 
-Không dừng tại `status === 403`. Cần xem thêm:
+Do not stop at `status === 403`. Also check:
 
-- Response body/header có tiết lộ email, owner, tên tệp, đường dẫn hay metadata Bình không?
-- Database có bị sửa/xóa trước khi API trả lỗi không?
-- Có export job, queue message, email, webhook hay realtime event được phát không?
-- Cache đã lưu object Bình dưới key dùng chung không?
-- Audit có ghi quyết định `deny`, action/resource và policy version phù hợp, mà không chứa token/dữ liệu nhạy cảm không?
+- Do response bodies/headers reveal Binh's email, owner, filename, path, or metadata?
+- Was the database modified/deleted before the API returned the error?
+- Were export jobs, queue messages, emails, webhooks, or real-time events emitted?
+- Did a cache store Binh's object under a shared key?
+- Did audits record `deny`, action/resource, and policy version accurately without tokens/sensitive data?
 
-Một API trả `403` **sau khi** ghi thành công vẫn là lỗi nghiêm trọng.
+An API returning `403` **after** a successful write remains a critical flaw.
 
-## 12. Cách rà soát và sửa lỗi BOLA trong thiết kế
+## 12. Reviewing and fixing BOLA in design
 
-Khi phát hiện BOLA, không chỉ thêm `if (order.ownerId === user.id)` ở một controller rồi xem như đã sửa toàn bộ. Cần rà soát các đường khác cùng sử dụng tài nguyên.
+When BOLA is discovered, do not just add `if (order.ownerId === user.id)` in a single controller and consider it resolved. Audit every other path accessing that resource.
 
-### Bước 1 — Xác định ranh giới quyền
+### Step 1 — Define permission boundaries
 
-Trả lời rõ ai được đọc, sửa, xóa, chia sẻ, xuất và tải object; tenant, ownership, group membership, ACL, classification và context có tác động gì.
+Explicitly answer who may read, update, delete, share, export, and download objects; how tenant, ownership, group membership, ACL, classification, and context apply.
 
-### Bước 2 — Kiểm kê entry point và ID
+### Step 2 — Inventory entry points and IDs
 
-Liệt kê REST/GraphQL, batch, search, file, export, worker, webhook, notification và các đường gọi service nội bộ. Chỉ ra nơi request có thể chọn object ID hoặc object key.
+List REST/GraphQL, batch, search, files, exports, workers, webhooks, notifications, and internal service calls. Pinpoint where requests can pick an object ID or object key.
 
-### Bước 3 — Đặt PEP tại server
+### Step 3 — Place PEPs on the server
 
-Đưa quyết định quyền vào business service/policy layer có thẩm quyền; bảo đảm tất cả entry point bắt buộc đi qua hoặc thực thi cùng chính sách. Không tin UI và không sử dụng middleware xác thực như thay thế authorization.
+Centralize authorization decisions in authoritative business services/policy layers; ensure all entry points traverse or enforce the same policy. Never trust the UI or treat authentication middleware as authorization.
 
-### Bước 4 — Thu hẹp truy vấn dữ liệu
+### Step 4 — Narrow data queries
 
-Kết hợp `tenantId`, resource ID, owner/ACL hoặc effective scope vào truy vấn khi thích hợp. Ngăn trường hợp repository lấy toàn bảng rồi hy vọng tầng trên sẽ lọc. Bảo vệ các truy vấn update/delete, JOIN, search, count và report.
+Push `tenantId`, resource ID, owner/ACL, or effective scope into queries where appropriate. Prevent repositories from loading entire tables hoping upper layers will filter. Guard update/delete, JOIN, search, count, and report queries.
 
-### Bước 5 — Xử lý thay đổi và cache
+### Step 5 — Handle mutations and caches
 
-Đánh giá việc thu hồi grant, đổi owner, chuyển tenant, thay role, thay policy và job trì hoãn. Xác định yêu cầu nhất quán và cơ chế version/invalidation/re-authorize phù hợp. **TTL ngắn không tự bảo đảm quyền cũ được thu hồi tức thì.**
+Account for grant revocations, ownership transfers, tenant moves, role changes, policy changes, and delayed jobs. Define consistency requirements and appropriate versioning/invalidation/re-authorization mechanisms. **Short TTLs do not guarantee immediate permission revocation.**
 
-### Bước 6 — Viết test hồi quy
+### Step 6 — Write regression tests
 
-Tạo cặp user cùng role/tenant nhưng khác object grant, một tenant khác và các ca âm tính cho mọi action. Assert cả status, dữ liệu, database, job/file và event. Thêm concurrent tests khi có race giữa kiểm tra quyền và thao tác.
+Create user pairs with matching role/tenant yet different object grants, a second tenant, and negative cases across every action. Assert status, data, database, jobs/files, and events. Add concurrency tests when races exist between authorization checks and execution.
 
-### Bước 7 — Ghi nhận và theo dõi
+### Step 7 — Document and monitor
 
-Lưu test case, phạm vi ảnh hưởng, policy version, thời điểm sửa và bằng chứng QA. Audit các hành động nhạy cảm và phát hiện nhiều lần truy cập object trái quyền; không tiết lộ trong log những dữ liệu mà API đang cố bảo vệ.
+Record test cases, blast radius, policy version, fix timestamp, and QA evidence. Audit sensitive actions and detect repeated unauthorized object probes—without logging the very data the API is protecting.
 
-## 13. Bài thực hành: tìm và sửa BOLA trên API đơn hàng
+## 13. Practice exercise: finding and fixing BOLA in an orders API
 
-**Bối cảnh:** SaaS quản lý đơn hàng có hai tenant `alpha` và `beta`. Trong `alpha`, An và Bình đều có `orders:read`, nhưng mỗi người chỉ xem được đơn của mình, trừ khi có ACL `viewer` trên đơn. `reports:export` là quyền riêng. Hệ thống hỗ trợ:
+**Context:** An order management SaaS has two tenants `alpha` and `beta`. Inside `alpha`, both An and Binh have `orders:read`, yet each may view only their own orders unless granted an order-level `viewer` ACL. `reports:export` is a separate permission. Supported endpoints:
 
 ```text
 GET    /orders/{id}
@@ -586,7 +586,7 @@ POST   /exports
 GET    /exports/{jobId}/download
 ```
 
-Mã repository hiện tại (minh họa lỗi):
+Current repository code (illustrating the flaw):
 
 ```ts
 async function getOrderById(id: string) {
@@ -598,26 +598,25 @@ async function updateOrder(id: string, payload: object) {
 }
 ```
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Giải thích vì sao `findUnique({id})` và `update({id})` có thể gây BOLA nếu business service không kiểm tra tenant, ACL và action.
-2. Đề xuất contract `canReadOrder(subject, order, context)` và `canUpdateOrder(...)`, có nguồn dữ liệu tin cậy và kết quả `allow/deny`.
-3. Viết lại đường truy vấn theo tenant và quyền owner/ACL, không lấy `tenantId` do client khai làm căn cứ cấp quyền.
-4. Thiết kế chính sách đối với `GET /orders?ownerId=...`: khi An yêu cầu `ownerId=Binh`, không trả kết quả nếu không có ACL. Bảo đảm `total` và pagination cùng scope.
-5. Với batch archive, xác minh toàn bộ item theo chính sách; nêu rõ xử lý toàn bộ giao dịch hay partial success.
-6. Với export, kiểm tra quyền tại yêu cầu tạo job, khi worker chạy và khi người dùng tải file; không cho An đoán `jobId` của Bình để tải.
-7. Viết test dương cho order của An và test âm với order Bình, order tenant `beta`, ID UUID hợp lệ, cache hit và grant vừa thu hồi.
-8. Đặt assertion cho database, side effect, audit và nội dung file chứ không chỉ mã HTTP.
+1. Explain why `findUnique({id})` and `update({id})` cause BOLA if business services fail to check tenant, ACL, and action.
+2. Propose contracts for `canReadOrder(subject, order, context)` and `canUpdateOrder(...)` using trusted data sources and `allow/deny` outputs.
+3. Rewrite queries scoped by tenant and owner/ACL without trusting client-supplied `tenantId` as proof of authority.
+4. Design the policy for `GET /orders?ownerId=...`: when An requests `ownerId=Binh`, return nothing without an ACL. Ensure `total` and pagination share the same scope.
+5. For batch archive, verify every item per policy; specify either all-or-nothing transactionality or partial success.
+6. For exports, enforce permissions at job creation, worker execution, and file download; prevent An from guessing Binh's `jobId` to download.
+7. Write positive tests for An's order and negative tests for Binh's order, `beta` tenant orders, valid UUIDs, cache hits, and newly revoked grants.
+8. Add assertions for database state, side effects, audits, and file contents rather than HTTP codes alone.
 
-**Tiêu chí hoàn thành:** token hợp lệ và scope `orders:read` không giúp An truy cập đơn của Bình hay tenant khác; chỉ grant hợp lệ cho đúng action, object, tenant và context mới mở quyền; mọi đường API và xử lý nền giữ cùng ranh giới phân quyền.
+**Completion criteria:** a valid token and `orders:read` scope never let An access Binh's or another tenant's orders; only valid grants for the exact action, object, tenant, and context open access; all API and background paths preserve identical boundaries.
 
-## 14. Những nguyên tắc cần nhớ
+## 14. Key principles to remember
 
-1. **BOLA xảy ra khi hệ thống bỏ kiểm tra quyền trên từng đối tượng**, dù chủ thể đã xác thực và có role/scope hợp lệ.
-2. **IDOR thường là biểu hiện của BOLA**; UUID khó đoán, route ẩn và UI không phải cơ chế cấp quyền.
-3. **Object-level authorization khác function-level authorization và property-level authorization**: cần kiểm tra đúng action, resource và trường dữ liệu.
-4. **Tenant isolation chưa đủ khi các user cùng tenant có quyền đối tượng khác nhau**; phải xét owner, ACL, nhóm và quan hệ tài nguyên.
-5. **PEP phải chạy tại server trên mọi đường truy cập**: get/list/search, update/delete, batch, GraphQL, cache, worker, export và download.
-6. **Test có giá trị khi dùng token hợp lệ và positive control**, sau đó đổi ID sang object không có quyền và kiểm tra cả response lẫn side effect.
-7. **Thu hồi quyền, thay ownership, cache và TOCTOU** cần được tính vào thiết kế và kiểm thử, không chỉ có `if` đơn giản ở controller.
-
+1. **BOLA happens when per-object authorization is omitted**, even if the subject is authenticated and holds valid roles/scopes.
+2. **IDOR is typically a manifestation of BOLA**; unguessable UUIDs, hidden routes, and the UI are not authorization mechanisms.
+3. **Object-level authorization differs from function-level and property-level authorization**: verify the right action, resource, and data fields.
+4. **Tenant isolation is insufficient when users in the same tenant have distinct object rights**; consider owner, ACL, groups, and resource relationships.
+5. **Server-side PEPs must cover every access path**: get/list/search, update/delete, batch, GraphQL, caches, workers, exports, and downloads.
+6. **Tests prove value using valid tokens and positive controls**, swapping IDs to unauthorized objects and asserting both responses and side effects.
+7. **Revocation, ownership changes, caches, and TOCTOU** must be factored into design and testing—not just a simple `if` in a controller.

@@ -1,43 +1,43 @@
-# Environment attribute trong ABAC và quản lý vòng đời danh tính IAM
+# Environment Attributes in ABAC and IAM Identity Lifecycle Management
 
-**Environment attribute** (*thuộc tính môi trường*) là nhóm thuộc tính mô tả **bối cảnh của một yêu cầu truy cập tại thời điểm đánh giá**, chẳng hạn thời gian, trạng thái mạng, mức rủi ro phiên, tình trạng thiết bị hoặc hoàn cảnh vận hành. Trong **Attribute-Based Access Control (ABAC)**, chính sách xét kết hợp thuộc tính của **subject**, **resource**, **action** và **environment** để quyết định cho phép hay từ chối.
+**Environment attributes** are attributes describing the **context of an access request at evaluation time**, such as time, network state, session risk level, device posture, or operational circumstances. In **Attribute-Based Access Control (ABAC)**, policies evaluate a combination of **subject**, **resource**, **action**, and **environment** attributes to decide whether to permit or deny.
 
-Ví dụ, nhân viên có role `report-reader` được phép xem báo cáo thông thường, nhưng việc xuất tập dữ liệu nhạy cảm chỉ được phép nếu thiết bị được quản lý, phiên có mức xác thực phù hợp và yêu cầu không thuộc tình huống rủi ro cao. Environment attribute giúp thể hiện điều kiện này mà không phải tạo hàng chục role tương ứng với mỗi tình huống.
+For example, an employee with the `report-reader` role is allowed to view ordinary reports, yet exporting sensitive datasets is allowed only when using a managed device, with an appropriate session authentication level, and outside high-risk situations. Environment attributes express these conditions without creating dozens of roles for every situational combination.
 
-Trong **Identity and Access Management (IAM)** theo **Joiner–Mover–Leaver (JML)**, environment attribute bổ sung quyết định tại thời điểm truy cập, **không thay thế trạng thái vòng đời và quyền được phê duyệt**. Việc một thiết bị đáng tin hoặc truy cập trong giờ làm việc không thể tự cấp lại quyền cho người đã nghỉ việc. Cần phối hợp **IdP/SSO, SCIM, RBAC/ABAC, service identity, kiểm toán và đối soát** để tránh quyền truy cập tồn dư.
+In **Identity and Access Management (IAM)** following **Joiner–Mover–Leaver (JML)**, environment attributes supplement runtime decisions; **they do not replace lifecycle status and approved permissions**. A trusted device or business-hours access cannot automatically re-grant permissions to someone who has left the company. Combine **IdP/SSO, SCIM, RBAC/ABAC, service identities, auditing, and reconciliation** to prevent residual access.
 
-## 1. Phân biệt bốn nhóm thuộc tính ABAC
+## 1. Distinguishing the Four ABAC Attribute Groups
 
-| Nhóm thuộc tính | Mô tả | Ví dụ |
+| Attribute Group | Description | Examples |
 | --- | --- | --- |
-| **Subject attribute** | Đặc điểm của chủ thể yêu cầu | `identityId`, department, partner ID, lifecycle status |
-| **Resource attribute** | Đặc điểm đối tượng được bảo vệ | Chủ dự án, mức phân loại, tenant, vùng dữ liệu |
-| **Action attribute** | Thao tác được yêu cầu | Read, export, update, approve, delete |
-| **Environment attribute** | Bối cảnh độc lập với quyền cơ sở tại thời điểm yêu cầu | Thời điểm, tình trạng thiết bị, mức rủi ro phiên, nguồn kết nối |
+| **Subject attribute** | Characteristics of the requesting subject | `identityId`, department, partner ID, lifecycle status |
+| **Resource attribute** | Characteristics of the protected object | Project owner, classification, tenant, data region |
+| **Action attribute** | Requested operation | Read, export, update, approve, delete |
+| **Environment attribute** | Context independent of baseline rights at request time | Timestamp, device posture, session risk level, connection source |
 
-Một thuộc tính có thể được phân nhóm khác nhau tùy thiết kế. Chẳng hạn `device.compliant` có thể được biểu diễn là thuộc tính môi trường của yêu cầu hoặc thuộc tính của một thực thể thiết bị. **Điều quan trọng là hợp đồng dữ liệu, nguồn tin cậy và cách đánh giá chính sách**, không phải tên trường.
+An attribute may be categorized differently depending on design. For example, `device.compliant` may be modeled as a request's environment attribute or an attribute of a device entity. **What matters are the data contract, trusted source, and policy evaluation**, not the field name.
 
-**Environment attribute không đồng nghĩa toàn bộ session context.** Một số dữ liệu như mức bảo đảm xác thực `acr` có nguồn từ IdP, còn trạng thái tenant hoặc nhóm của subject đến từ hệ thống IAM/IGA; cần giữ rõ trách nhiệm và tính mới của từng dữ liệu.
+**Environment attributes are not synonymous with the entire session context.** Some data such as authentication assurance `acr` originates from the IdP, while subject tenant or group status comes from IAM/IGA; maintain clear accountability and freshness for each piece of data.
 
-## 2. Các environment attribute thường gặp
+## 2. Common Environment Attributes
 
-| Thuộc tính | Ví dụ giá trị | Tình huống sử dụng | Rủi ro nếu dùng sai |
+| Attribute | Example Value | Use Case | Risk If Misused |
 | --- | --- | --- | --- |
-| **Thời gian** | Giờ yêu cầu theo UTC | Hạn chế thao tác trong cửa sổ công việc | Lệch đồng hồ, timezone, lịch ngoại lệ |
-| **Network context** | Mạng đã phân loại hoặc kết nối tin cậy | Hạn chế truy cập quản trị từ nguồn được duyệt | IP giả định là danh tính, NAT/VPN dùng chung |
-| **Device posture** | Thiết bị managed/compliant | Bảo vệ truy cập dữ liệu nhạy cảm | Trạng thái lỗi thời hoặc do client tự khai |
-| **Session assurance** | MFA/step-up đã xác minh, tuổi phiên | Yêu cầu xác thực lại cho thao tác đặc quyền | Tin claim không đúng issuer, phiên quá cũ |
-| **Risk signal** | Mức rủi ro đăng nhập/thiết bị | Step-up hoặc từ chối khi bất thường | False positive, dữ liệu không đầy đủ |
-| **Location context** | Khu vực được phép theo chính sách | Kiểm soát một số nghiệp vụ có ranh giới địa lý | Geo-IP không chính xác, VPN/proxy |
-| **Operational state** | Cửa sổ bảo trì, trạng thái sự cố | Hạn chế thay đổi hệ thống trong thời gian nhạy cảm | Dùng cờ sự cố để bỏ qua kiểm soát |
-| **Request channel** | API nội bộ, trình duyệt, ứng dụng di động | Áp dụng yêu cầu khác nhau theo kênh | Header client giả mạo |
-| **Data-handling context** | Mức bảo vệ của đường truyền/endpoint | Ngăn truyền dữ liệu nhạy cảm trên kênh yếu | Chỉ dựa vào kiểm tra phía giao diện |
+| **Time** | Request hour in UTC | Restrict operations to work windows | Clock skew, timezones, exception schedules |
+| **Network context** | Classified network or trusted connection | Restrict admin access from approved sources | Treating IP as identity, shared NAT/VPN |
+| **Device posture** | Managed/compliant device | Protect sensitive data access | Stale status or client self-asserted |
+| **Session assurance** | Verified MFA/step-up, session age | Require re-authentication for privileged actions | Trusting wrong-issuer claims, overly old sessions |
+| **Risk signal** | Login/device risk level | Step-up or deny on anomalies | False positives, incomplete data |
+| **Location context** | Policy-permitted region | Constrain businesses with geographic boundaries | Inaccurate Geo-IP, VPN/proxy |
+| **Operational state** | Maintenance window, incident state | Limit system changes during sensitive windows | Using incident flags to bypass controls |
+| **Request channel** | Internal API, browser, mobile app | Apply channel-specific requirements | Spoofed client headers |
+| **Data-handling context** | Transport/endpoint protection level | Block sensitive data over weak channels | Relying only on UI checks |
 
-Không phải mọi chính sách đều cần đủ các thuộc tính trên. **Thu thập tối thiểu** những tín hiệu thật sự góp phần giảm rủi ro; thiết kế không nên biến location hoặc phân tích hành vi thành giám sát cá nhân quá mức.
+Not every policy needs all attributes above. **Collect minimally** only signals that genuinely reduce risk; designs should not turn location or behavioral analytics into excessive personal surveillance.
 
-## 3. Ví dụ quyết định ABAC có thuộc tính môi trường
+## 3. Example ABAC Decision with Environment Attributes
 
-Giả sử nhân viên thuộc role `finance-report-reader` chỉ được **xuất** báo cáo tài chính khi dùng thiết bị đã được xác minh tuân thủ chính sách, có xác thực tăng cường phù hợp và thuộc khung thời gian cho phép.
+Suppose an employee holding `finance-report-reader` may **export** financial reports only when using a verified policy-compliant device, with adequate step-up authentication, and within an allowed time window.
 
 ```text
 PERMIT export_report IF
@@ -51,142 +51,142 @@ PERMIT export_report IF
 ELSE DENY
 ```
 
-Đây là **giả mã chính sách**, không phải cú pháp XACML, OPA/Rego hoặc engine cụ thể. Điều kiện `>=` chỉ mang ý nghĩa khi hệ thống định nghĩa thứ tự mức bảo đảm rõ ràng; không được so sánh chuỗi `acr` tùy ý rồi suy ra mức bảo đảm mạnh/yếu.
+This is **policy pseudocode**, not XACML, OPA/Rego, or a specific engine's syntax. The `>=` condition makes sense only when the system defines an explicit ordering of assurance levels; arbitrary `acr` strings must not be compared to infer strong/weak assurance.
 
-Một người có thể được **đọc** báo cáo từ nhiều môi trường nhưng chỉ được **export** dưới điều kiện chặt hơn. Đây là lý do **action** phải là đầu vào độc lập: không nên cấp hoặc từ chối toàn bộ role chỉ vì một thao tác nhạy cảm.
+Someone may **read** reports from various environments yet **export** only under stricter conditions. This is why **action** must be an independent input: never grant or deny an entire role just for one sensitive operation.
 
-## 4. Luồng đánh giá và nguồn dữ liệu
+## 4. Evaluation Flow and Data Sources
 
 ```mermaid
 flowchart TD
-    A[Client yêu cầu tài nguyên] --> B[PEP xác minh phiên/token]
-    B --> C[Thu subject, action, resource]
-    C --> D[Thu environment từ nguồn tin cậy]
-    D --> E[PDP đánh giá chính sách ABAC]
-    E --> F{Kết quả?}
-    F -->|Permit| G[PEP thực thi điều kiện và xử lý]
-    F -->|Deny| H[Từ chối và audit]
-    F -->|Indeterminate hoặc dữ liệu thiếu| I[Fail closed hoặc quy trình fallback đã duyệt]
-    G --> J[Audit kết quả]
+    A[Client requests resource] --> B[PEP verifies session/token]
+    B --> C[Collect subject, action, resource]
+    C --> D[Collect environment from trusted sources]
+    D --> E[PDP evaluates ABAC policy]
+    E --> F{Result?}
+    F -->|Permit| G[PEP enforces conditions and processes]
+    F -->|Deny| H[Deny and audit]
+    F -->|Indeterminate or missing data| I[Fail closed or approved fallback workflow]
+    G --> J[Audit outcome]
 ```
 
-Các thành phần khái niệm:
+Conceptual components:
 
-- **PEP — Policy Enforcement Point:** đặt tại backend/API hoặc điểm kiểm soát tài nguyên để chặn yêu cầu.
-- **PDP — Policy Decision Point:** đánh giá policy trên dữ liệu được cung cấp.
-- **PIP — Policy Information Point:** cung cấp thuộc tính tin cậy, ví dụ device management, risk engine, IdP, hệ thống lịch vận hành.
-- **PAP — Policy Administration Point:** quản lý phiên bản và phê duyệt policy.
+- **PEP — Policy Enforcement Point:** placed at backend/API or resource control point to intercept requests.
+- **PDP — Policy Decision Point:** evaluates policies over supplied data.
+- **PIP — Policy Information Point:** provides trusted attributes, e.g., device management, risk engine, IdP, operational schedules.
+- **PAP — Policy Administration Point:** manages policy versioning and approvals.
 
-PEP không được chỉ hỏi client: “Thiết bị của bạn có compliant không?” rồi tin giá trị trả về. **Nguồn tín hiệu** phải được xác thực, giới hạn thời gian hiệu lực và ràng buộc với đúng chủ thể, thiết bị hoặc phiên.
+The PEP must not simply ask the client “Is your device compliant?” and trust the returned value. **Signal sources** must be authenticated, time-bounded, and bound to the exact subject, device, or session.
 
-## 5. Thời gian là một thuộc tính môi trường
+## 5. Time as an Environment Attribute
 
-Một chính sách có thể giới hạn hành động trong giờ vận hành, thời điểm dự án hoạt động hoặc cửa sổ bảo trì. Để tránh lỗi:
+A policy may restrict actions to operating hours, active project periods, or maintenance windows. To avoid bugs:
 
-1. Định nghĩa rõ **timezone** và cách chuyển đổi về UTC khi lưu, trao đổi.
-2. Chọn nguồn đồng hồ tin cậy tại server/PDP; không dùng giờ thiết bị do client tự gửi.
-3. Xác định cách xử lý **ngày nghỉ, lịch trực, đổi giờ mùa hè** nếu tổ chức có vùng áp dụng.
-4. Phân biệt **thời điểm đánh giá request** với **ngày hiệu lực JML** và thời hạn entitlement.
-5. Quy định hành vi khi tác vụ kéo dài qua ranh giới thời gian được phép.
-6. Có quy trình ngoại lệ cho hoạt động khẩn cấp, tránh cấp role vĩnh viễn để xử lý một ca trực.
+1. Define **timezone** and UTC conversion for storage and exchange clearly.
+2. Select a trusted server/PDP clock source; do not use client-sent device time.
+3. Determine handling for **holidays, on-call schedules, and daylight saving changes** where applicable.
+4. Distinguish **request evaluation time** from **JML effective dates** and entitlement expirations.
+5. Specify behavior when a task runs across the boundary of an allowed time window.
+6. Maintain an exception process for emergency operations, avoiding permanent roles just to cover an on-call shift.
 
-Ví dụ nhân viên hỗ trợ hệ thống có thể triển khai thay đổi trong cửa sổ bảo trì đã được duyệt. Nếu cửa sổ kết thúc, policy mới cần chặn yêu cầu tiếp theo; không mặc nhiên chấm dứt giao dịch đã chạy nếu không có cơ chế kiểm soát thực thi phù hợp.
+For example, support engineers can deploy changes during an approved maintenance window. When the window closes, policy should block subsequent requests; it does not necessarily terminate already-running transactions without appropriate execution controls.
 
-**Không dùng “đang trong giờ làm việc” làm bằng chứng danh tính hoặc quyền**. Người đã nghỉ việc không được phép truy cập chỉ vì request đến trong giờ hành chính.
+**Never use “during business hours” as proof of identity or permission.** Departed employees must not gain access merely because a request arrives during office hours.
 
-## 6. Network và location: tín hiệu không phải danh tính
+## 6. Network and Location: Signals Are Not Identity
 
-IP nguồn, mạng nội bộ, VPN, ASN hoặc khu vực địa lý có thể góp phần xác định rủi ro. Nhưng đây là tín hiệu có giới hạn:
+Source IP, internal network, VPN, ASN, or geography can contribute to risk assessment. However, these signals have limits:
 
-- Nhiều người cùng chia sẻ một IP do NAT, proxy hoặc cổng VPN.
-- IP có thể thay đổi, không phải bằng chứng người dùng thuộc tổ chức.
-- Geo-IP có thể sai hoặc bị ảnh hưởng bởi proxy/VPN.
-- Mạng “nội bộ” vẫn có rủi ro thiết bị đã bị chiếm.
-- Một thiết bị lưu động có thể dùng mạng mới nhưng vẫn là người dùng hợp lệ.
+- Many users share one IP behind NAT, proxies, or VPN gateways.
+- IPs can change and do not prove organizational membership.
+- Geo-IP can be inaccurate or skewed by proxies/VPNs.
+- “Internal” networks still carry compromised-device risks.
+- A roaming device may use a new network while still being a legitimate user.
 
-**Không cấp quyền nhạy cảm chỉ vì IP nằm trong allowlist** nếu thiếu kiểm tra identity, role và trạng thái JML. Network context thường là **điều kiện bổ sung hoặc tín hiệu rủi ro**, không thay thế authentication hoặc authorization theo tài nguyên.
+**Do not grant sensitive access merely because an IP is allowlisted** without checking identity, role, and JML state. Network context is normally a **supplementary condition or risk signal**, not a replacement for authentication or resource-level authorization.
 
-Ví dụ API quản trị chỉ cho phép request từ mạng quản trị và account có quyền `production-admin` đang được kích hoạt; cả hai điều kiện phải cùng đúng, cùng với mức xác thực cần thiết.
+For instance, an admin API allows requests only from the management network and an enabled account holding `production-admin`; both conditions must hold, alongside required authentication assurance.
 
-## 7. Device posture và tính tin cậy của trạng thái
+## 7. Device Posture and State Trustworthiness
 
-**Device posture** có thể bao gồm thiết bị được quản lý, trạng thái tuân thủ chính sách, phiên bản hệ điều hành, mã hóa ổ đĩa, sự hiện diện của bảo vệ endpoint hoặc trạng thái certificate.
+**Device posture** can include managed-device status, policy compliance, OS version, disk encryption, presence of endpoint protection, or certificate state.
 
-Một thiết kế đúng cần trả lời:
+A proper design must answer:
 
-- Nguồn nào xác nhận posture: MDM/UEM, EDR hay dịch vụ attestation?
-- Kết quả được ràng buộc với **device ID** nào và phiên của người dùng nào?
-- Kết quả có **thời hạn** bao lâu? Khi nào bắt buộc làm mới?
-- Nếu dịch vụ posture mất kết nối, request được xử lý theo mức rủi ro nào?
-- Thiết bị BYOD có hỗ trợ mức độ kiểm tra phù hợp và minh bạch với người dùng không?
+- Which source confirms posture: MDM/UEM, EDR, or an attestation service?
+- Which **device ID** and user session is the result bound to?
+- How long is the result **valid**? When is a refresh mandatory?
+- If the posture service loses connectivity, how is the request handled by risk level?
+- Do BYOD devices support appropriate and transparent inspection?
 
-**Compliant không đồng nghĩa an toàn tuyệt đối**. Một thiết bị phù hợp tại thời điểm kiểm tra vẫn có thể bị tấn công sau đó; cần kết hợp quyền tối thiểu, xác thực mạnh và giám sát.
+**Compliant does not mean absolutely safe.** A device compliant at check time can still be compromised afterward; combine with least privilege, strong authentication, and monitoring.
 
-Không nên đánh dấu thiết bị “compliant” dựa vào header `X-Device-Compliant: true` do client tự thiết lập. Điểm kiểm soát phải xác thực nguồn ký hoặc kênh bảo đảm được quy định.
+Do not mark a device “compliant” based on a client-set `X-Device-Compliant: true` header. The enforcement point must validate the signed source or designated assurance channel.
 
-## 8. Authentication context và MFA trong ABAC
+## 8. Authentication Context and MFA in ABAC
 
-IdP có thể cung cấp thông tin liên quan đến phiên đăng nhập, chẳng hạn thời điểm xác thực `auth_time`, mức bảo đảm `acr` hoặc phương thức `amr` trong OIDC khi có. ABAC có thể dùng các tín hiệu này để yêu cầu **step-up authentication** cho hành động nhạy cảm.
+The IdP can provide login session details, such as authentication time `auth_time`, assurance level `acr`, or authentication methods `amr` in OIDC when available. ABAC can use these signals to demand **step-up authentication** for sensitive actions.
 
-Ví dụ khi xuất dữ liệu nhạy cảm, ứng dụng có thể yêu cầu người dùng xác thực lại bằng phương thức đáp ứng chính sách. Sau khi hoàn tất, cần đánh giá lại authorization; **step-up không tự cấp quyền export** nếu subject vốn không có role hoặc scope.
+For example, when exporting sensitive data, the app may ask the user to re-authenticate using a policy-compliant method. Once completed, re-evaluate authorization; **step-up does not automatically grant export rights** if the subject lacks the role or scope.
 
-Cần lưu ý:
+Notes:
 
-- `amr` phản ánh thông tin do IdP công bố, không phải bằng chứng mọi phương thức đều chống phishing.
-- `acr` cần hợp đồng/định nghĩa mức bảo đảm chung, không tự so sánh các chuỗi không rõ nghĩa.
-- RP phải xác minh **issuer, audience, chữ ký, thời hạn** và các điều kiện của ID token theo luồng OIDC.
-- **ID token dùng để xác thực tại RP**, không được dùng bừa làm bearer token gọi API.
-- Một session cũ có thể vẫn đủ để đọc dữ liệu thông thường nhưng **không đủ** để thực hiện hành động nhạy cảm theo policy.
+- `amr` reflects IdP-published information, not proof that every method is phishing-resistant.
+- `acr` requires a shared assurance-level contract/definition; do not compare opaque strings arbitrarily.
+- The RP must verify **issuer, audience, signature, expiration**, and ID token conditions per OIDC flow.
+- **ID tokens authenticate at the RP**, and must not be misused as bearer tokens to call APIs.
+- An older session may remain sufficient to read ordinary data yet **insufficient** to perform sensitive actions per policy.
 
-Environment attribute về assurance nên mô tả **mức tin cậy đã được xác minh trong ngữ cảnh hiện tại**, không phải một giá trị tùy ý do client khai.
+Environment attributes for assurance should describe the **verified trust level in the current context**, not an arbitrary client-asserted value.
 
-## 9. Risk context và conditional access
+## 9. Risk Context and Conditional Access
 
-Một số hệ thống dùng tín hiệu bất thường như impossible travel, đăng nhập thất bại hàng loạt, dấu hiệu credential stuffing hoặc thiết bị có rủi ro. Chính sách có thể chọn:
+Some systems use anomaly signals such as impossible travel, bursts of failed logins, credential stuffing indicators, or risky devices. Policies may choose:
 
-| Rủi ro đánh giá | Phản ứng minh họa | Điều phải tránh |
+| Assessed Risk | Illustrative Response | What to Avoid |
 | --- | --- | --- |
-| Thấp | Tiếp tục đánh giá quyền thông thường | Bỏ kiểm tra role chỉ vì rủi ro thấp |
-| Trung bình | Yêu cầu xác thực bổ sung hoặc giảm phạm vi thao tác | Coi mọi user hợp lệ là kẻ tấn công |
-| Cao | Từ chối hành động nhạy cảm và cảnh báo | Xóa hoặc khóa vĩnh viễn không theo quy trình |
-| Không có dữ liệu | Hành vi dự phòng theo policy và mức nhạy cảm | Tự coi dữ liệu thiếu là “rủi ro thấp” |
+| Low | Continue normal authorization evaluation | Skipping role checks just because risk is low |
+| Medium | Require additional authentication or narrow operation scope | Treating every valid user as an attacker |
+| High | Deny sensitive actions and alert | Permanent deletion or lockout outside process |
+| No data | Fallback behavior per policy and sensitivity | Treating missing data as “low risk” |
 
-Risk score thường là tín hiệu thống kê hoặc suy luận, **không chứng minh danh tính hay hành vi ác ý**. Cần đánh giá false positive, phương án hỗ trợ người dùng và nguồn dữ liệu tối thiểu. Với hoạt động nhạy cảm, thiếu kết quả risk evaluation nên được xử lý có kiểm soát thay vì tự động **Permit**.
+A risk score is typically a statistical or inferred signal; **it proves neither identity nor malicious intent**. Evaluate false positives, user support paths, and minimal data sources. For sensitive operations, missing risk evaluation outcomes should be handled safely rather than automatically **Permitting**.
 
-## 10. JML: environment attribute không thay thế entitlement
+## 10. JML: Environment Attributes Do Not Replace Entitlements
 
-| Giai đoạn | Trạng thái vòng đời | Vai trò của environment attribute |
+| Stage | Lifecycle State | Role of Environment Attributes |
 | --- | --- | --- |
-| **Joiner** | Identity/account chưa hoặc vừa có hiệu lực | Kiểm tra điều kiện thiết bị, mạng và assurance cho các thao tác đầu tiên |
-| **Mover** | Role và phạm vi dữ liệu thay đổi | Điều chỉnh điều kiện truy cập nhạy cảm theo quyền mới, không giữ scope cũ |
-| **Leaver** | Quan hệ đã kết thúc, quyền phải thu hồi | Không cho environment “tốt” kích hoạt lại quyền đã mất |
-| **Rejoiner** | Quan hệ mới cần xác minh lại | Không tái sử dụng mọi trạng thái và ngoại lệ cũ vô điều kiện |
+| **Joiner** | Identity/account not yet or newly effective | Check device, network, and assurance conditions for initial actions |
+| **Mover** | Role and data scope change | Adjust sensitive-access conditions per new permissions, not retaining old scope |
+| **Leaver** | Relationship ended, permissions must be revoked | Do not allow a “good” environment to reactivate lost rights |
+| **Rejoiner** | New relationship must be re-verified | Do not unconditionally reuse all old states and exceptions |
 
 ### Joiner
 
-Nhân viên mới có thể đăng ký MFA hoặc thiết bị quản lý trước ngày bắt đầu. **Đăng ký thiết bị thành công không có nghĩa quyền ứng dụng đã hiệu lực.** Quyết định phải xét cả ngày bắt đầu, trạng thái account và quyền được phê duyệt.
+A new hire may enroll MFA or a managed device before their start date. **Successful device enrollment does not mean application access is active.** Decisions must inspect start date, account state, and approved permissions.
 
 ### Mover
 
-Khi Hà chuyển sang vị trí được phép xử lý dữ liệu bảo mật, chính sách có thể yêu cầu thiết bị được quản lý và MFA mạnh hơn. Tuy nhiên, **điều kiện môi trường mới không tự cấp quyền**. IAM vẫn phải provision role mới và deprovision role cũ theo RBAC/ABAC.
+When Ha moves into a role handling confidential data, policy may require a managed device and stronger MFA. However, **new environment conditions do not automatically grant permissions**. IAM must still provision new roles and deprovision old ones per RBAC/ABAC.
 
 ### Leaver
 
-Khi Lan nghỉ việc, trạng thái lifecycle không còn active. Dù Lan vẫn dùng máy được quản lý và kết nối từ văn phòng, **quyền phải bị từ chối**. IdP/SSO cần ngăn đăng nhập mới; SCIM/connector thu hồi account/nhóm/role ở đích; ứng dụng xử lý session/token và kiểm chứng hành động thực tế bị chặn.
+When Lan leaves, lifecycle state is no longer active. Even if Lan still uses a managed device and connects from the office, **access must be denied**. IdP/SSO must block new logins; SCIM/connectors revoke target accounts/groups/roles; apps handle sessions/tokens and verify actual operations are blocked.
 
-Đặc biệt, **JWT tự chứa hoặc cookie phiên** có thể tiếp tục được chấp nhận theo kiến trúc nếu không có cơ chế revoke/kiểm tra quyền hiện hành. Environment attribute không tự sửa vấn đề này.
+In particular, **self-contained JWTs or session cookies** can continue to be accepted by an architecture without revocation/current-permission checks. Environment attributes do not fix this on their own.
 
-## 11. Thuộc tính môi trường và giới hạn dữ liệu mới
+## 11. Environment Attributes and Data Freshness Limits
 
-Một quyết định ABAC chỉ chính xác khi thuộc tính đủ **mới, đầy đủ và gắn đúng đối tượng**. Ví dụ:
+An ABAC decision is accurate only when attributes are **fresh, complete, and bound to the right object**. For example:
 
-- Device posture được đánh giá trước đó nhiều giờ có thể không phản ánh hiện tại.
-- Quyền truy cập mạng thay đổi khi user chuyển VPN.
-- Session assurance hết hiệu lực theo tuổi phiên.
-- Risk score có thể bị cập nhật sau khi phát hiện sự kiện mới.
-- Lịch bảo trì thay đổi theo phê duyệt mới.
+- Device posture assessed hours earlier may not reflect the present.
+- Network access permissions change when a user switches VPNs.
+- Session assurance expires with session age.
+- Risk scores can update after new events are detected.
+- Maintenance schedules change upon new approvals.
 
-Mỗi thuộc tính nên có **source**, **observedAt**, **validUntil/TTL**, phạm vi subject/device/session và mức tin cậy. Tùy độ nhạy cảm, PDP có thể truy vấn lại hoặc dùng cache ngắn với chính sách rõ.
+Each attribute should carry **source**, **observedAt**, **validUntil/TTL**, subject/device/session scope, and trust level. Depending on sensitivity, the PDP can re-query or use a short cache with clear policy.
 
 ```json
 {
@@ -200,26 +200,26 @@ Mỗi thuộc tính nên có **source**, **observedAt**, **validUntil/TTL**, ph�
 }
 ```
 
-Đây là **schema minh họa**, không phải cấu trúc chuẩn ABAC. Không nên coi mọi dữ liệu có timestamp là đáng tin; cần xác thực **bên phát hành, kênh truyền và ràng buộc tới phiên đúng**.
+This is an **illustrative schema**, not a standard ABAC structure. Do not assume any data with a timestamp is trustworthy; authenticate the **issuer, transport channel, and binding to the right session**.
 
-## 12. Fail closed, Indeterminate và môi trường thiếu tín hiệu
+## 12. Fail Closed, Indeterminate, and Missing Environmental Signals
 
-Khi không thể đánh giá một thuộc tính bắt buộc, policy engine có thể trả trạng thái không xác định. **Không nên chuyển tất cả lỗi PIP thành Permit**.
+When a required attribute cannot be evaluated, the policy engine may return an indeterminate status. **Do not convert all PIP errors into Permit.**
 
-Ví dụ:
+Examples:
 
-- Dịch vụ device posture mất kết nối: ứng dụng có thể cho đọc nội dung công khai nhưng từ chối export dữ liệu nhạy cảm.
-- Chưa xác định được `tenant_id`: phải từ chối thao tác với tài nguyên tenant cho đến khi có dữ liệu tin cậy.
-- Không nhận được assurance cần thiết: yêu cầu step-up hoặc từ chối thao tác theo policy.
-- Giờ hệ thống không đồng bộ đáng tin: chặn hành động dựa trên cửa sổ thời gian khi không thể xác nhận điều kiện.
+- Device posture service offline: app may allow reading public content yet deny exporting sensitive data.
+- `tenant_id` undetermined: must deny operations on tenant resources until trusted data exists.
+- Required assurance not received: demand step-up or deny per policy.
+- System clock untrustworthy/unsynchronized: block time-windowed actions when conditions cannot be verified.
 
-Cần thiết kế **fallback theo độ nhạy cảm và yêu cầu sẵn sàng** trước khi xảy ra sự cố. Nếu có cơ chế break-glass, phải giới hạn scope, thời gian, người phê duyệt và giám sát; break-glass không phải đường đi “bỏ qua mọi kiểm tra”.
+Design **fallbacks based on sensitivity and availability requirements** before incidents happen. If a break-glass mechanism exists, restrict scope, duration, approvers, and monitoring; break-glass is not a “skip all checks” path.
 
-## 13. Environment attribute với partner và tenant
+## 13. Environment Attributes with Partners and Tenants
 
-Đối tác B2B có thể được yêu cầu truy cập từ thiết bị hoặc kênh được chấp nhận. Tuy nhiên, **issuer IdP của partner, hợp đồng, sponsor, tenant và quyền dữ liệu** là những điều kiện độc lập.
+B2B partners may be required to access from accepted devices or channels. However, **partner IdP issuer, contract, sponsor, tenant, and data permissions** are independent conditions.
 
-Ví dụ:
+Example:
 
 ```text
 PERMIT read_partner_order IF
@@ -231,89 +231,89 @@ PERMIT read_partner_order IF
 ELSE DENY
 ```
 
-**Không lấy IP hoặc vị trí thay cho tenant identity.** Nhiều partner có thể dùng cùng hạ tầng mạng; chỉ từ IP không thể kết luận user đại diện cho partner nào. RBAC/ABAC phải dựa vào định danh ổn định và quan hệ partner đã được xác minh.
+**Never substitute IP or location for tenant identity.** Multiple partners may share network infrastructure; IP alone cannot establish which partner a user represents. RBAC/ABAC must rely on stable identifiers and verified partner relationships.
 
-Khi hợp đồng hết hạn, bên cung cấp dịch vụ phải chủ động thu hồi quyền và phiên theo chính sách, **không phó mặc cho IdP đối tác hoặc risk engine**.
+When a contract expires, the service provider must proactively revoke permissions and sessions per policy, **never leaving it solely to the partner's IdP or risk engine**.
 
-## 14. Service account và workload environment
+## 14. Service Accounts and Workload Environments
 
-Workload identity không có giờ làm việc hoặc thiết bị cá nhân như nhân viên. Nhưng ABAC vẫn có thể dùng environment attribute cho request máy–máy:
+Workload identities lack human working hours or personal devices. Yet ABAC can still use environment attributes for machine-to-machine requests:
 
-- **Runtime environment:** production, staging hoặc development đã được xác thực.
-- **Workload attestation:** bằng chứng tác vụ chạy trên nền tảng/namespace được tin cậy khi được hỗ trợ.
-- **Network zone:** đường kết nối từ phân đoạn dịch vụ phù hợp.
-- **Deployment state:** trạng thái workload hoặc phiên bản triển khai được chấp nhận.
-- **Request time/change window:** cửa sổ cho phép triển khai hoặc chạy tác vụ nhạy cảm.
+- **Runtime environment:** authenticated production, staging, or development.
+- **Workload attestation:** proof the task runs on a trusted platform/namespace where supported.
+- **Network zone:** connection path from an appropriate service segment.
+- **Deployment state:** accepted workload state or deployment version.
+- **Request time/change window:** permitted window for deployments or sensitive jobs.
 
-Ví dụ workload đọc báo cáo trong môi trường staging không được phép dùng cùng token để xóa dữ liệu production. Cần kiểm tra **issuer, audience, workload ID, scope và role**, rồi mới xét điều kiện môi trường.
+For example, a staging report-reading workload must not use the same token to delete production data. Check **issuer, audience, workload ID, scope, and role**, then evaluate environment conditions.
 
-**Không dùng token đăng nhập cá nhân của kỹ sư cho job chạy nền lâu dài**. Khi owner workload nghỉ việc, IAM thu hồi quyền quản trị cá nhân, chuyển owner và rà soát credential, chứ không mặc nhiên xóa dịch vụ đang hoạt động.
+**Never use an engineer's personal login token for long-running background jobs.** When a workload owner leaves, IAM revokes personal admin permissions, transfers ownership, and reviews credentials rather than automatically deleting an active service.
 
-## 15. Quan hệ với IdP, SSO, SCIM và RBAC
+## 15. Relationships with IdP, SSO, SCIM, and RBAC
 
-| Thành phần | Cung cấp điều gì | Giới hạn |
+| Component | What It Provides | Limitation |
 | --- | --- | --- |
-| **IdP** | Authentication, MFA, thông tin phiên và một số tín hiệu truy cập | Không tự ra quyết định cho mọi tài nguyên ứng dụng |
-| **SSO/OIDC/SAML** | Kết quả xác thực liên kết và claim theo hợp đồng trust | Không tự cập nhật mọi entitlement hoặc chấm dứt mọi app session |
-| **SCIM/connector** | Đồng bộ user/group, trạng thái account theo hỗ trợ | Không phải nguồn trực tiếp cho mọi environment attribute |
-| **RBAC** | Role và permission theo trách nhiệm | Không mô tả đủ điều kiện thiết bị/thời gian/tenant |
-| **ABAC** | Quyết định theo subject, resource, action, environment | Cần nguồn thuộc tính và enforcement đáng tin |
-| **IGA/JML** | Điều kiện quan hệ, phê duyệt, desired entitlements | Không thay thế đánh giá ngữ cảnh tại runtime |
-| **Audit/reconciliation** | Bằng chứng về quyền và quyết định truy cập | Cần đối soát tại ứng dụng đích |
+| **IdP** | Authentication, MFA, session info, and certain access signals | Does not independently decide for all app resources |
+| **SSO/OIDC/SAML** | Federated auth results and claims per trust contract | Does not auto-update all entitlements or end all app sessions |
+| **SCIM/connector** | Syncs users/groups and account status where supported | Not a direct source for all environment attributes |
+| **RBAC** | Roles and permissions by responsibility | Insufficiently expresses device/time/tenant conditions |
+| **ABAC** | Decisions across subject, resource, action, environment | Needs trusted attribute sources and enforcement |
+| **IGA/JML** | Relationship conditions, approvals, desired entitlements | Does not replace runtime context evaluation |
+| **Audit/reconciliation** | Evidence of permissions and access decisions | Requires reconciliation at target applications |
 
-**Không để một claim trong ID token trở thành sự thật vĩnh viễn về trạng thái môi trường.** Một token phát từ vài giờ trước không chắc phản ánh posture hiện tại. Mọi cache cần có TTL, khả năng làm mới và xử lý thay đổi rủi ro theo chính sách.
+**Do not let a claim in an ID token become eternal truth about environmental state.** A token issued hours earlier may not reflect current posture. Every cache needs TTLs, refresh capability, and policy-driven risk-change handling.
 
-## 16. Kiểm thử environment attribute
+## 16. Testing Environment Attributes
 
-Một bộ kiểm thử nên bao gồm cả quyết định cho phép và từ chối:
+A test suite should cover both permit and deny decisions:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Người active, có role, thiết bị hợp lệ, đúng tenant | Permit khi các điều kiện khác đều đạt |
-| Thiếu role nhưng môi trường tốt | Deny |
-| Role hợp lệ nhưng thiết bị không đạt policy export | Deny hoặc yêu cầu remediate theo policy |
-| Session assurance không đủ cho thao tác nhạy cảm | Step-up hoặc Deny |
-| Thời gian nằm ngoài cửa sổ được duyệt | Deny thao tác bị giới hạn |
-| Client tự gửi header “compliant=true” | Không được tin nếu thiếu xác minh nguồn |
-| Risk/PIP không phản hồi | Fallback có kiểm soát; không tự Permit quyền nhạy cảm |
-| Mover giữ claim role cũ | Không cho hành động ngoài quyền hiện tại |
-| Leaver dùng thiết bị quản lý và phiên cũ | Deny truy cập trái chính sách |
-| Partner yêu cầu tài nguyên tenant khác | Deny bất kể IP/thiết bị |
-| Workload staging gọi API production | Deny theo trust và phạm vi môi trường |
+| Active user, has role, valid device, right tenant | Permit when other conditions pass |
+| Missing role yet good environment | Deny |
+| Valid role yet device fails export policy | Deny or require remediation per policy |
+| Session assurance insufficient for sensitive action | Step-up or Deny |
+| Time outside approved window | Deny restricted operation |
+| Client self-sends “compliant=true” header | Untrusted without source verification |
+| Risk/PIP unresponsive | Controlled fallback; no auto-Permit for sensitive rights |
+| Mover retains old role claim | Disallow actions outside current permissions |
+| Leaver uses managed device and old session | Deny unauthorized access |
+| Partner requests another tenant's resource | Deny regardless of IP/device |
+| Staging workload calls production API | Deny per trust and environment scope |
 
-Cần kiểm thử đồng thời và thay đổi giữa phiên, không chỉ snapshot tại thời điểm đăng nhập. Ví dụ thiết bị rơi khỏi trạng thái compliant sau khi đăng nhập; với API nhạy cảm, phải xác định **thời điểm PDP đánh giá lại** để phản ánh chính sách.
+Test concurrency and mid-session changes, not only login-time snapshots. For instance, a device drops out of compliance after sign-in; for sensitive APIs, define **when the PDP re-evaluates** to reflect policy.
 
-## 17. Kiểm toán và chỉ số vận hành
+## 17. Auditing and Operational Metrics
 
-Log có thể ghi **identity ID đã bảo vệ, action, resource class, policy version, quyết định, correlation ID, thời điểm, nguồn tín hiệu và tuổi tín hiệu**. Không cần lưu đầy đủ vị trí chính xác hoặc dữ liệu cá nhân nhạy cảm khi mục tiêu kiểm toán có thể đạt bằng các nhãn mức rủi ro. Không ghi mật khẩu, mã OTP, token/cookie hay khóa riêng vào log.
+Logs can record **protected identity ID, action, resource class, policy version, decision, correlation ID, timestamp, signal source, and signal age**. Exact geolocation or sensitive personal data need not be stored if audit goals can be met with risk-level labels. Never log passwords, OTP codes, tokens/cookies, or private keys.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- **Policy evaluation latency:** thời gian đánh giá ABAC, nhất là khi gọi nhiều PIP.
-- **Attribute freshness compliance:** tỷ lệ environment attribute còn trong TTL khi ra quyết định.
-- **Indeterminate rate:** tần suất không có đủ dữ liệu để đánh giá.
-- **False denial impact:** tác động của việc từ chối người dùng hợp lệ.
-- **Sensitive-action step-up rate:** tần suất yêu cầu assurance bổ sung.
-- **Cross-tenant negative test coverage:** mức kiểm thử truy cập sai tenant.
-- **Leaver residual-access rate:** số phiên hoặc quyền vẫn truy cập được sau sự kiện kết thúc.
-- **Policy exception expiry:** số ngoại lệ môi trường quá hạn hoặc không có owner.
+- **Policy evaluation latency:** ABAC evaluation duration, especially when calling multiple PIPs.
+- **Attribute freshness compliance:** percentage of environment attributes within TTL at decision time.
+- **Indeterminate rate:** frequency of lacking sufficient data to evaluate.
+- **False denial impact:** operational impact of blocking legitimate users.
+- **Sensitive-action step-up rate:** frequency of requiring additional assurance.
+- **Cross-tenant negative test coverage:** test coverage of wrong-tenant access.
+- **Leaver residual-access rate:** sessions or rights still usable after termination event.
+- **Policy exception expiry:** overdue or ownerless environment exceptions.
 
-**Tỷ lệ Permit cao không đồng nghĩa bảo mật tốt**. Mục tiêu là mỗi request có quyết định đúng, có thể giải thích và kiểm chứng. Những trường hợp Deny lặp lại do dữ liệu posture sai phải được điều tra mà không nới lỏng toàn bộ chính sách.
+**A high Permit rate does not mean good security.** The goal is for every request to have a correct, explainable, and verifiable decision. Repeated Denies due to faulty posture data should be investigated rather than loosening the entire policy.
 
-## 18. Tình huống tự kiểm tra
+## 18. Self-Check Scenarios
 
-**Tình huống A:** Lan có role đọc báo cáo nhưng dùng thiết bị không được quản lý. Chính sách yêu cầu thiết bị compliant để export. Có được export không? **Không**, nếu điều kiện bắt buộc chưa thỏa; có thể hướng dẫn người dùng dùng thiết bị hợp lệ.
+**Scenario A:** Lan has the report-reader role yet uses an unmanaged device. Policy requires a compliant device to export. Can she export? **No**, if the mandatory condition is unmet; guide the user to a compliant device.
 
-**Tình huống B:** Client gửi `X-Device-Compliant: true` và API tin ngay. Có an toàn không? **Không.** Trạng thái phải đến từ nguồn đáng tin và được ràng buộc với thiết bị/phiên.
+**Scenario B:** Client sends `X-Device-Compliant: true` and the API trusts it right away. Is this safe? **No.** Posture must come from a trusted source and bind to the device/session.
 
-**Tình huống C:** Nhân viên nghỉ việc nhưng vẫn đăng nhập bằng mạng công ty trong giờ hành chính. Môi trường có khiến họ đủ điều kiện truy cập không? **Không.** Leaver phải mất quyền bất kể môi trường tốt.
+**Scenario C:** A departed employee still signs in from the corporate network during office hours. Does the environment make them eligible for access? **No.** Leavers must lose access regardless of favorable environment conditions.
 
-**Tình huống D:** IdP báo MFA đã xảy ra hôm qua nhưng thao tác hôm nay yêu cầu xác thực mới. Có thể dùng claim cũ không? **Không mặc nhiên.** Phải kiểm tra `auth_time`, mức assurance và thời hạn theo policy.
+**Scenario D:** The IdP reports MFA happened yesterday, yet today's operation requires fresh authentication. Can the old claim be reused? **Not by default.** Check `auth_time`, assurance level, and expiration per policy.
 
-**Tình huống E:** Partner B có IP giống partner C do dùng cùng cổng VPN. Có thể xác định tenant bằng IP không? **Không.** Cần identity/partner binding đáng tin và kiểm soát resource owner.
+**Scenario E:** Partner B shares the same IP as partner C due to using the same VPN gateway. Can IP identify the tenant? **No.** Trusted identity/partner binding and resource-owner controls are required.
 
-**Tình huống F:** Dịch vụ PIP lỗi, hệ thống quyết định Permit tất cả yêu cầu xuất dữ liệu để tránh gián đoạn. Có phù hợp không? **Không.** Cần fail closed hoặc fallback đã phê duyệt cho hành động nhạy cảm.
+**Scenario F:** PIP service fails, and the system decides to Permit all data export requests to avoid disruption. Is this appropriate? **No.** Fail closed or use an approved fallback for sensitive actions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Environment attribute trong ABAC** mô tả ngữ cảnh yêu cầu truy cập như **thời gian, mạng, thiết bị, mức bảo đảm phiên và tín hiệu rủi ro**. Chúng chỉ đáng tin khi có **nguồn xác thực, độ mới, phạm vi ràng buộc và chính sách xử lý dữ liệu thiếu**; không thể thay thế identity, role hay entitlement. Trong **IAM Joiner–Mover–Leaver**, cần kết hợp **IdP/SSO, SCIM/connector, RBAC/ABAC, service identity và audit** để đánh giá truy cập đúng bối cảnh, đồng thời thu hồi quyền hiệu quả khi điều kiện hoặc quan hệ thay đổi.
+**Environment attributes in ABAC** describe access request context such as **time, network, device, session assurance, and risk signals**. They are trustworthy only with **source verification, freshness, scope binding, and missing-data handling policies**; they cannot replace identity, roles, or entitlements. In **IAM Joiner–Mover–Leaver**, combine **IdP/SSO, SCIM/connectors, RBAC/ABAC, service identities, and audits** to evaluate context-appropriate access while effectively revoking rights when conditions or relationships change.

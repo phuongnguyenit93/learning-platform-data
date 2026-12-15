@@ -1,102 +1,102 @@
-# Thiết kế service account
+# Designing a Service Account
 
-Một tiến trình xuất hóa đơn cần đọc dữ liệu, ghi tệp và chạy tự động mỗi đêm. Nếu cho tiến trình dùng tài khoản quản trị của lập trình viên, hệ thống có thể hoạt động ngay nhưng mất khả năng giới hạn quyền, xác định chủ sở hữu và thu hồi truy cập khi xảy ra sự cố. Nếu tạo một service account rồi phát cùng khóa cho mọi ứng dụng, vấn đề chỉ chuyển sang một tên tài khoản khác.
+An invoice export process needs to read data, write files, and run automatically every night. Giving the process a developer's admin account might make the system work immediately, but sacrifices the ability to bound permissions, identify an owner, and revoke access during an incident. Creating a single service account and handing the same key to every application merely shifts the problem onto a different account name.
 
-Bài thực hành này yêu cầu thiết kế một danh tính máy từ nhu cầu nghiệp vụ đến vận hành. Kết quả cần trả lời được: workload nào được dùng danh tính, được làm gì trên tài nguyên nào, lấy credential bằng cách nào, ai quản lý và làm sao dừng truy cập khi workload bị chiếm quyền.
+This practice lab asks to design a machine identity from business requirements through operations. The output must answer: which workload may use the identity, what it may do on which resources, how it obtains credentials, who manages it, and how to halt access if the workload is compromised.
 
-## 1. Mục tiêu và đầu ra
+## 1. Objectives and Deliverables
 
-Sau bài này, người học có thể xây dựng một thiết kế service account gồm:
+After this lesson, learners can build a service account design comprising:
 
-- Danh mục danh tính có chủ sở hữu, mục đích và ranh giới môi trường.
-- Ma trận quyền cụ thể theo hành động, tài nguyên và tenant.
-- Quan hệ tin cậy giữa nền tảng chạy workload và bên phát credential.
-- Luồng xác thực, phân quyền và ghi log cho mỗi hệ thống đích.
-- Quy trình cấp phát, rà soát, thay credential và thu hồi danh tính.
-- Bộ tình huống kiểm thử cả truy cập được phép và truy cập bị từ chối.
+- An identity catalog with owners, purpose, and environment boundaries.
+- A concrete permission matrix by action, resource, and tenant.
+- Trust relationships between the workload runtime platform and credential issuer.
+- Authentication, authorization, and logging flows for each target system.
+- Processes for provisioning, review, credential rotation, and identity revocation.
+- A test suite covering both allowed access and denied access.
 
-Phạm vi là nền tảng IAM: xác thực danh tính máy, RBAC/ABAC, đặc quyền, vòng đời truy cập và kiểm toán. Các sơ đồ, policy và mã giả bên dưới là thiết kế minh họa cho một hệ thống giả định; chúng không phải cấu hình có thể áp dụng nguyên trạng lên mọi nhà cung cấp.
+The scope is IAM fundamentals: machine identity authentication, RBAC/ABAC, privileges, access lifecycle, and auditing. The diagrams, policies, and pseudocode below are illustrative designs for a hypothetical system; they are not configurations ready to apply verbatim across every provider.
 
-## 2. Phân biệt những thành phần dễ bị gộp chung
+## 2. Separating Components Commonly Conflated
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ trong bài |
+| Component | Question It Answers | Example in Lesson |
 | --- | --- | --- |
-| Workload | Tiến trình nào đang chạy? | Một instance của job xuất hóa đơn |
-| Service account | Tiến trình hành động dưới danh tính nào? | `sa-invoice-export-prod-a` |
-| Credential | Tiến trình chứng minh danh tính bằng gì? | Access token ngắn hạn hoặc chứng thư được nền tảng cấp |
-| Role/policy | Danh tính được phép làm gì? | Đọc hóa đơn của tenant A |
-| Trust binding | Workload nào được lấy credential cho danh tính này? | Job được phê duyệt trong môi trường production của tenant A |
-| Owner | Ai chịu trách nhiệm về nhu cầu và vòng đời quyền? | Nhóm Billing Platform |
+| Workload | Which process is running? | An instance of the invoice export job |
+| Service account | Under which identity does the process act? | `sa-invoice-export-prod-a` |
+| Credential | How does the process prove its identity? | Short-lived access token or platform-issued certificate |
+| Role/policy | What is the identity permitted to do? | Read invoices of tenant A |
+| Trust binding | Which workload may obtain credentials for this identity? | Approved job in tenant A's production environment |
+| Owner | Who is accountable for business need and permission lifecycle? | Billing Platform team |
 
-Service account không đồng nghĩa với một tệp khóa. Một danh tính có thể tồn tại lâu dài trong khi credential của nó được cấp mới liên tục và chỉ có hiệu lực trong thời gian ngắn. Xoay credential cũng không tự làm thay đổi quyền mà danh tính đang có.
+A service account is not synonymous with a key file. An identity can be long-lived while its credentials are continuously reissued and valid only briefly. Rotating credentials also does not change the permissions held by the identity.
 
-Tên gọi khác nhau giữa các nền tảng: service account, managed identity, service principal hoặc workload identity có thể có mô hình đối tượng và cơ chế xác thực khác nhau. Cần kiểm tra semantics của nền tảng trước khi ánh xạ bản thiết kế thành cấu hình thật.
+Naming varies across platforms: service account, managed identity, service principal, or workload identity may carry different object models and authentication mechanisms. Platform semantics must be checked before mapping the design into real configuration.
 
-Trong Kubernetes, ServiceAccount là danh tính của tiến trình trong Pod và có phạm vi namespace. Khi dùng nó để truy cập dịch vụ bên ngoài, phải cấu hình quan hệ tin cậy và quyền ở hệ thống đích; việc tồn tại một ServiceAccount không tự cấp quyền cloud. Xem [tài liệu Service Accounts của Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/).
+In Kubernetes, a ServiceAccount is the identity of a process inside a Pod and is namespace-scoped. When using it to access external services, trust relationships and permissions must be configured at the target system; the existence of a ServiceAccount does not automatically grant cloud permissions. See [Kubernetes Service Accounts documentation](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-## 3. Đề bài: job xuất hóa đơn cho hai tenant
+## 3. Problem Statement: Invoice Export Job for Two Tenants
 
-Hệ thống SaaS có hai khách hàng A và B. Mỗi đêm, job `invoice-exporter` tạo tệp tổng hợp hóa đơn cho từng khách hàng rồi lưu vào kho lưu trữ tương ứng.
+The SaaS system has two customers, A and B. Each night, the `invoice-exporter` job generates an aggregated invoice file for each customer and stores it in the corresponding archive repository.
 
-Các yêu cầu nghiệp vụ:
+Business requirements:
 
-1. Đọc danh sách hóa đơn đã chốt của đúng tenant qua `Invoice API`.
-2. Chỉ đọc các trường phục vụ báo cáo; không cần số thẻ hay bí mật thanh toán.
-3. Tạo tệp xuất mới trong vùng lưu trữ của đúng tenant.
-4. Không sửa hóa đơn, hoàn tiền, xóa tệp hay thay chính sách IAM.
-5. Chạy lại một lượt xuất phải có cách xử lý trùng lặp rõ ràng.
-6. Môi trường test không truy cập dữ liệu production.
-7. Người vận hành phải truy ra được lượt chạy nào đã đọc dữ liệu và tạo tệp nào.
-8. Khi một workload bị chiếm quyền, có thể cô lập nó mà không dừng xuất hóa đơn cho tenant còn lại.
+1. Read finalized invoice lists for the exact tenant via `Invoice API`.
+2. Read only fields needed for reporting; card numbers or payment secrets are not needed.
+3. Create new export files in the storage area of the exact tenant.
+4. Do not modify invoices, issue refunds, delete files, or alter IAM policies.
+5. Re-running an export attempt must have clear duplicate handling.
+6. Test environments must not access production data.
+7. Operators must be able to trace which run read which data and created which file.
+8. When one workload is compromised, it can be isolated without halting invoice exports for the remaining tenant.
 
-Giả định thiết kế:
+Design assumptions:
 
-- Nền tảng chạy job có thể cung cấp bằng chứng danh tính workload được xác minh.
-- Một dịch vụ phát token nội bộ hoặc cơ chế federation đã được phê duyệt cấp credential cho từng hệ thống đích.
-- `Invoice API` và lớp truy cập kho tệp đều có điểm thực thi phân quyền.
-- Tenant của mỗi hóa đơn được xác định từ dữ liệu phía server.
-- Đội Billing Platform sở hữu job; đội Identity Platform quản lý cơ chế phát credential.
+- The job runtime platform can provide verified workload identity evidence.
+- An internal token-issuing service or approved federation mechanism issues credentials per target system.
+- Both `Invoice API` and the file archive access layer enforce authorization.
+- Each invoice's tenant is determined from server-side data.
+- The Billing Platform team owns the job; the Identity Platform team manages the credential-issuing mechanism.
 
-Thời hạn token, chu kỳ rà soát và mục tiêu thu hồi trong bài là lựa chọn cho tình huống giả định, không phải giá trị mặc định của một tiêu chuẩn hay sản phẩm.
+Token lifetimes, review cycles, and revocation targets in the lesson are choices for the hypothetical scenario, not default values of a standard or product.
 
-## 4. Xác định ranh giới danh tính trước khi chọn credential
+## 4. Defining Identity Boundaries Before Choosing Credentials
 
-### 4.1. Tách theo môi trường và phạm vi ảnh hưởng
+### 4.1. Separating by Environment and Blast Radius
 
-Thiết kế chọn hai danh tính runtime production:
+The design chooses two production runtime identities:
 
-| Danh tính | Workload được gắn | Phạm vi dữ liệu | Không được dùng cho |
+| Identity | Bound Workload | Data Scope | Must Not Be Used For |
 | --- | --- | --- | --- |
-| `sa-invoice-export-prod-a` | Job xuất hóa đơn tenant A | Hóa đơn và kho tệp A | Tenant B, test, triển khai |
-| `sa-invoice-export-prod-b` | Job xuất hóa đơn tenant B | Hóa đơn và kho tệp B | Tenant A, test, triển khai |
-| `sa-invoice-export-test` | Job trong môi trường test | Dữ liệu giả lập | Dữ liệu production |
-| `sa-invoice-deploy-prod` | Pipeline triển khai được phê duyệt | Cấu hình triển khai đã giới hạn | Gọi API nghiệp vụ như runtime |
+| `sa-invoice-export-prod-a` | Tenant A invoice export job | Invoices and file archive A | Tenant B, test, deployment |
+| `sa-invoice-export-prod-b` | Tenant B invoice export job | Invoices and file archive B | Tenant A, test, deployment |
+| `sa-invoice-export-test` | Job in test environment | Synthetic data | Production data |
+| `sa-invoice-deploy-prod` | Approved deployment pipeline | Restricted deployment config | Calling business APIs like runtime |
 
-Tách A/B làm tăng số đối tượng quản lý nhưng phục vụ yêu cầu cô lập sự cố. Với hàng nghìn tenant, cần đánh giá giới hạn nền tảng, chi phí vận hành và phương án danh tính dùng chung kết hợp phân quyền tenant chặt chẽ. Không chọn mô hình chỉ từ mong muốn giảm số service account.
+Splitting A/B increases managed object count, yet serves incident isolation requirements. With thousands of tenants, platform limits, operational overhead, and shared identities paired with strict tenant authorization must be evaluated. Never choose a model solely from a desire to minimize service account count.
 
-Không cần tạo một service account cho mỗi replica nếu các replica có cùng quyền, cùng owner và cùng ranh giới tin cậy. Có thể dùng chung danh tính logic nhưng ghi thêm instance ID và run ID để phân biệt hoạt động. Ngược lại, hai job có quyền khác nhau không nên dùng chung chỉ vì cùng một nhóm phát triển.
+There is no need to create one service account per replica if replicas share the same permissions, owner, and trust boundary. A logical identity can be shared while logging instance ID and run ID to distinguish activity. Conversely, two jobs with different permissions should not share an identity merely because they belong to the same development team.
 
-### 4.2. Runtime và pipeline là hai miền quyền khác nhau
+### 4.2. Runtime and Pipeline Are Two Distinct Privilege Domains
 
-Runtime cần dữ liệu hóa đơn; pipeline cần triển khai phiên bản. Hai nhu cầu đó không đòi cùng quyền. Tuy nhiên, pipeline có khả năng thay image hoặc gắn danh tính vào workload có thể gián tiếp sử dụng quyền runtime.
+Runtime needs invoice data; the pipeline needs to deploy releases. Those two needs do not require the same permissions. However, a pipeline capable of swapping images or attaching identities to workloads can indirectly exercise runtime permissions.
 
-Vì vậy, thiết kế phải xét cả đường đi đặc quyền:
+Therefore, the design must examine privilege paths as well:
 
 ```text
-Quyền sửa deployment hoặc mã chạy
+Permission to edit deployment or running code
              |
              v
-Chạy mã dưới runtime identity
+Execute code under runtime identity
              |
              v
-Đọc dữ liệu bằng quyền của runtime identity
+Read data using runtime identity's permissions
 ```
 
-Chỉ tách tên tài khoản chưa cắt được đường đi này. Cần kiểm soát nguồn image, quyền sửa cấu hình, danh tính được phép gắn, bước phê duyệt production và log triển khai. Người có quyền tạo Pod, sửa job hoặc truy cập shell bên trong workload cũng có thể ảnh hưởng đến credential mà workload nhận.
+Separating account names alone does not sever this path. Image sources, config modification rights, attachable identities, production approval steps, and deployment logs must be controlled. Anyone with permission to create Pods, modify jobs, or open a shell inside a workload can also influence credentials received by the workload.
 
-### 4.3. Hồ sơ danh tính
+### 4.3. Identity Profile
 
-Một bản ghi thiết kế có thể như sau; đây là schema minh họa, không phải schema của sản phẩm IAM:
+A design record may look like this; this is an illustrative schema, not an IAM product schema:
 
 ```yaml
 identity: sa-invoice-export-prod-a
@@ -117,114 +117,114 @@ reviewIntervalDays: 90
 retirementTrigger: exporter-a-is-retired
 ```
 
-Owner nên là nhóm có trách nhiệm và đầu mối vận hành thay vì chỉ một nhân viên. Mỗi lần thay owner, mục đích hoặc workload được gắn phải được ghi nhận và xem xét lại quyền.
+Owners should be accountable teams and operational contacts rather than a single employee. Whenever owner, purpose, or attached workload changes, record it and re-review permissions.
 
-## 5. Xây dựng ma trận quyền từ luồng dữ liệu
+## 5. Building the Permission Matrix from Data Flow
 
-Trước khi chọn tên role có sẵn, liệt kê hành động thực sự cần dùng:
+Before picking existing role names, list the actions actually required:
 
-| Hệ thống | Hành động được phép với danh tính A | Ràng buộc | Hành động phải bị từ chối |
+| System | Permitted Action for Identity A | Constraints | Actions That Must Be Denied |
 | --- | --- | --- | --- |
-| Invoice API | `invoice.export.read` | Tenant A, hóa đơn đã chốt, trường được phép | Đọc B, sửa hóa đơn, hoàn tiền |
-| Archive API | `archive.object.create` | Kho A, tên tệp do server chuẩn hóa | Ghi kho B, ghi đè, xóa, đổi ACL |
-| IAM/token service | Nhận token cho chính danh tính từ workload được tin cậy | Đúng issuer, subject, target audience | Tạo khóa, sửa role, giả danh tài khoản khác |
-| Nền tảng triển khai | Không có quyền quản trị ở runtime | Runtime chỉ thực thi công việc | Sửa deployment, tạo workload đặc quyền |
+| Invoice API | `invoice.export.read` | Tenant A, finalized invoices, allowed fields | Read B, edit invoices, refund |
+| Archive API | `archive.object.create` | Archive A, server-normalized filename | Write archive B, overwrite, delete, change ACL |
+| IAM/token service | Obtain token for own identity from trusted workload | Exact issuer, subject, target audience | Create keys, edit roles, impersonate other accounts |
+| Deployment platform | No admin permissions at runtime | Runtime only executes job | Edit deployment, create privileged workloads |
 
-Không cấp quyền đọc danh sách mọi kho chỉ để ứng dụng tìm tên kho khi khởi động. Truyền resource ID đã được phê duyệt qua cấu hình, rồi cấp đúng quyền cần thiết trên resource đó.
+Do not grant permission to list all buckets/archives merely so the application can discover bucket names at startup. Pass approved resource IDs via configuration, then grant the exact required permissions on those resources.
 
-### 5.1. RBAC và ABAC phối hợp
+### 5.1. Combining RBAC and ABAC
 
-RBAC có thể gom hành động thành role `invoice-export-reader`. ABAC hoặc policy ở ứng dụng giới hạn tenant và trạng thái hóa đơn. Quyết định cho phép về mặt logic là:
+RBAC can group actions into the `invoice-export-reader` role. ABAC or application policy restricts tenant and invoice status. The logical allow decision is:
 
 ```text
-ALLOW khi đồng thời:
-  credential hợp lệ với Invoice API
-  AND principal đang hoạt động và chưa bị chặn
-  AND principal có invoice.export.read
-  AND tenant đã ràng buộc của principal == tenant của tài nguyên
-  AND hóa đơn đã chốt
-  AND môi trường == production
-Mọi trường hợp khác: DENY
+ALLOW when simultaneously:
+  credential is valid for Invoice API
+  AND principal is active and not blocked
+  AND principal holds invoice.export.read
+  AND principal's bound tenant == resource's tenant
+  AND invoice is finalized
+  AND environment == production
+All other cases: DENY
 ```
 
-Trong mô hình này, tenant gắn với principal do hệ thống tin cậy quản lý. Header `X-Tenant`, tham số URL hay nội dung request không tự trở thành bằng chứng về tenant. Nếu request ghi tenant A nhưng ID hóa đơn thực tế thuộc B, server phải từ chối sau khi tra cứu dữ liệu có thẩm quyền.
+In this model, the tenant bound to the principal is managed by trusted systems. An `X-Tenant` header, URL parameter, or request body does not by itself become proof of tenant. If a request specifies tenant A while the invoice ID actually belongs to B, the server must deny after looking up authoritative data.
 
-Role có tên “reader” chưa chắc đủ hẹp. Cần kiểm kê permission thực tế, quyền kế thừa, group, role binding và khả năng giả danh danh tính khác. Những đường cấp quyền bổ sung có thể làm một policy giới hạn bị vô hiệu về mặt hiệu quả.
+A role named "reader" is not guaranteed to be narrow enough. Inventory effective permissions, inherited privileges, groups, role bindings, and impersonation capabilities. Additional granting paths can effectively nullify a restrictive policy.
 
-### 5.2. Tạo mới không đồng nghĩa với không ghi đè
+### 5.2. Create-Only Does Not Automatically Mean Non-Overwriting
 
-Một quyền ghi object có thể cho phép thay thế object hiện có tùy hệ thống lưu trữ. Yêu cầu “chỉ tạo mới” phải được ánh xạ thành semantics có thể thực thi: API create-only, điều kiện tạo khi chưa tồn tại hoặc lớp dịch vụ kiểm soát thao tác nguyên tử.
+An object write permission may allow replacing an existing object depending on the storage system. A "create only" requirement must be mapped into enforceable semantics: create-only APIs, create-if-not-exists conditions, or a service layer enforcing atomic operations.
 
-Không triển khai bằng quy trình “kiểm tra chưa có rồi ghi” nếu giữa hai bước có thể có writer khác. Archive API cần xử lý tính duy nhất của export ID hoặc điều kiện ghi ở kho đích. Khi chạy lại, hệ thống trả về kết quả cũ đã xác nhận hoặc báo xung đột; không âm thầm ghi đè bản xuất.
+Do not implement via a "check absent then write" workflow if another writer can intervene between the two steps. Archive API needs to handle export ID uniqueness or conditional writes at the destination store. On rerun, the system returns the previously confirmed result or signals conflict; never silently overwrite an export.
 
-Nếu nền tảng không giới hạn an toàn theo prefix, dùng kho riêng cho mỗi tenant hoặc thêm cổng truy cập có phân quyền đủ mạnh. Chuỗi `/tenant-a/` trong tên tệp tự nó không tạo ra một ranh giới bảo mật.
+If the platform does not safely restrict by prefix, use separate stores per tenant or add an access gateway with sufficiently strong authorization. A `/tenant-a/` string in a filename does not by itself create a security boundary.
 
-## 6. Thiết kế quan hệ tin cậy và credential
+## 6. Designing Trust Relationships and Credentials
 
-### 6.1. Ưu tiên credential ngắn hạn từ danh tính workload
+### 6.1. Preferring Short-Lived Credentials from Workload Identity
 
-Thiết kế chọn cơ chế nền tảng xác thực workload rồi cấp credential ngắn hạn, tránh phân phối tệp khóa dài hạn tới job. Google Cloud cũng khuyến nghị ưu tiên phương án xác thực an toàn hơn thay cho khóa service account do người dùng quản lý; xem [hướng dẫn quản lý khóa service account](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys).
+The design chooses a mechanism where the platform authenticates the workload and issues short-lived credentials, avoiding distributing long-lived key files to jobs. Google Cloud also recommends preferring safer authentication methods over user-managed service account keys; see [Best practices for managing service account keys](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys).
 
-Luồng đề xuất:
+Proposed flow:
 
 ```mermaid
 sequenceDiagram
-    participant W as Job tenant A
-    participant P as Nền tảng workload
-    participant T as Dịch vụ phát token
+    participant W as Tenant A Job
+    participant P as Workload Platform
+    participant T as Token Service
     participant I as Invoice API
     participant A as Archive API
-    W->>P: Yêu cầu bằng chứng danh tính workload
-    P-->>W: Bằng chứng được nền tảng xác nhận
-    W->>T: Bằng chứng + audience invoice-api
-    T->>T: Kiểm tra trust binding và trạng thái danh tính
-    T-->>W: Token ngắn hạn cho Invoice API
-    W->>I: Yêu cầu xuất hóa đơn
-    I->>I: Xác thực token và phân quyền tenant/tài nguyên
-    I-->>W: Dữ liệu hóa đơn được phép
-    W->>T: Yêu cầu token cho audience invoice-archive
-    T-->>W: Token ngắn hạn cho Archive API
-    W->>A: Tạo object với export ID
-    A->>A: Phân quyền kho A và thực thi create-only
-    A-->>W: Object ID và kết quả ghi
+    W->>P: Request workload identity evidence
+    P-->>W: Platform-verified evidence
+    W->>T: Evidence + audience invoice-api
+    T->>T: Verify trust binding and identity state
+    T-->>W: Short-lived token for Invoice API
+    W->>I: Invoice export request
+    I->>I: Validate token and authorize tenant/resource
+    I-->>W: Permitted invoice data
+    W->>T: Request token for audience invoice-archive
+    T-->>W: Short-lived token for Archive API
+    W->>A: Create object with export ID
+    A->>A: Authorize archive A and enforce create-only
+    A-->>W: Object ID and write outcome
 ```
 
-Token dành cho `invoice-api` không mặc nhiên hợp lệ ở `invoice-archive`. Bản thiết kế dùng hai audience và hai token để giới hạn hệ thống có thể chấp nhận mỗi credential. Phía phát hành phải kiểm tra principal có được yêu cầu audience đó hay không; không tin audience do client yêu cầu một cách vô điều kiện.
+A token meant for `invoice-api` is not implicitly valid at `invoice-archive`. The design uses two audiences and two tokens to bound which systems accept each credential. The issuer must verify whether the principal is allowed to request that audience; never unconditionally trust a client-requested audience.
 
-### 6.2. Trust policy cần ràng buộc điều gì?
+### 6.2. What Must the Trust Policy Constrain?
 
-Trust policy không chỉ nói “tin nhà cung cấp X”. Nó phải giới hạn workload cụ thể trong miền tin cậy đó:
+A trust policy does not merely say "trust provider X." It must constrain specific workloads within that trust domain:
 
-- Issuer nằm trong danh sách đã cấu hình và được xác minh đúng cơ chế.
-- Subject khớp workload đã được phê duyệt, không dùng wildcard rộng.
-- Môi trường, project hoặc namespace đúng phạm vi thiết kế.
-- Audience của bằng chứng đầu vào đúng với dịch vụ tiếp nhận hoặc cấu hình federation.
-- Danh tính đích được ánh xạ cố định hoặc theo quy tắc được kiểm soát.
-- Danh tính còn hoạt động và quan hệ tin cậy chưa bị thu hồi.
+- Issuer is in the configured list and verified using the proper mechanism.
+- Subject matches the approved workload, without broad wildcards.
+- Environment, project, or namespace matches design scope.
+- Audience of the incoming evidence matches the receiving service or federation config.
+- Target identity is statically mapped or mapped via controlled rules.
+- Identity remains active and the trust relationship has not been revoked.
 
-Không dùng nhãn do chính ứng dụng tự khai làm bằng chứng đủ để nhận quyền production. Nếu label, subject hoặc claim có thể được người có quyền triển khai tùy ý thay đổi, phải kiểm soát bên có khả năng thay đổi đó và đường phát hành bằng chứng.
+Do not treat labels self-declared by the application as sufficient evidence to receive production privileges. If labels, subjects, or claims can be arbitrarily changed by someone with deployment rights, control who can make those changes and the evidence issuance path.
 
-Đối với CI/CD federation, việc tin đúng issuer vẫn chưa đủ. Cần ràng buộc repository, ref hoặc môi trường triển khai và ngữ cảnh job theo claim mà nhà phát hành bảo đảm. Một workflow từ pull request chưa được tin cậy không được tự động nhận danh tính production.
+For CI/CD federation, trusting the right issuer is still insufficient. Bind repository, ref, or deployment environment and job context via claims guaranteed by the issuer. A workflow from an untrusted pull request must not automatically receive production identities.
 
-### 6.3. Thời hạn và cách sử dụng token
+### 6.3. Token Lifetime and Usage
 
-Giả sử dịch vụ token trong bài hỗ trợ TTL 15 phút. Ứng dụng lấy token mới trước khi hết hạn, có khoảng đệm và jitter để nhiều replica không làm mới đồng loạt. Không ghi token vào log, URL, artifact CI, image hay dữ liệu báo cáo.
+Assume the token service in the lesson supports a 15-minute TTL. The application fetches a new token before expiration, with buffer and jitter so multiple replicas do not refresh simultaneously. Never write tokens into logs, URLs, CI artifacts, images, or report data.
 
-Cache token phải phân biệt ít nhất danh tính và audience; nếu có scope hoặc ràng buộc khác thì đưa chúng vào khóa cache. Một cache dùng chung với khóa duy nhất `access-token` có thể đưa nhầm credential giữa tenant hoặc giữa hệ thống đích.
+Token caches must distinguish at least identity and audience; if scopes or other bindings exist, include them in cache keys. A shared cache with a single `access-token` key can serve the wrong credential across tenants or target systems.
 
-Credential ngắn hạn vẫn có thể bị đánh cắp trong thời gian hợp lệ. Chúng làm giảm cửa sổ sử dụng, không thay thế việc bảo vệ runtime, phân quyền tối thiểu và kiểm soát đường truy cập tới cơ chế cấp credential. TLS bảo vệ đường truyền; token bearer bị lấy khỏi runtime vẫn cần được xử lý như một bí mật.
+Short-lived credentials can still be stolen during their validity window. They shrink the window of exposure; they do not replace runtime protection, least privilege, and controlling access paths to the credential issuer. TLS protects transit; a bearer token extracted from runtime still must be handled as a secret.
 
-Nếu dùng JWT, API phải xác minh chữ ký bằng nguồn khóa tin cậy, giới hạn thuật toán được chấp nhận và kiểm tra issuer, audience, thời hạn cùng các claim bắt buộc. Chỉ giải mã payload không phải xác thực. Nếu dùng opaque token, API cần cơ chế kiểm tra hiệu lực tương ứng. Không mặc định dùng ID token làm credential gọi API; loại token phải đúng hợp đồng của API đích.
+If using JWTs, APIs must verify signatures using a trusted key source, restrict accepted algorithms, and validate issuer, audience, expiration, and required claims. Decoding the payload alone is not validation. If using opaque tokens, APIs need a corresponding validity-checking mechanism. Do not default to using ID tokens as API-calling credentials; token types must match the target API's contract.
 
-### 6.4. Trường hợp triển khai trên Kubernetes
+### 6.4. Kubernetes Deployment Case
 
-Chọn ServiceAccount riêng và gắn rõ vào workload. Không tự động mount credential ở container không cần dùng. Với token projected, ứng dụng phải xử lý việc token được thay mới; không đọc một lần khi khởi động rồi dùng mãi. Token dành cho hệ thống ngoài cần audience và bên xác minh phù hợp. Xem [cơ chế token ServiceAccount trong Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Select a dedicated ServiceAccount and bind it explicitly to the workload. Do not automatically mount credentials in containers that do not need them. With projected tokens, the application must handle token rotation; do not read once at startup and reuse forever. Tokens destined for external systems need appropriate audiences and verifiers. See [ServiceAccount token mechanisms in Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Quyền Kubernetes RBAC và quyền đọc hóa đơn ở Invoice API là hai chính sách khác nhau. Không cấp `cluster-admin` cho job chỉ vì cần một danh tính để federation. Đồng thời, quyền tạo workload dưới ServiceAccount có đặc quyền cũng cần được quản lý như một đường tiếp cận đặc quyền đó.
+Kubernetes RBAC permissions and Invoice API invoice-reading permissions are two separate policies. Do not grant `cluster-admin` to a job merely because it needs an identity for federation. Likewise, permission to create workloads under a privileged ServiceAccount must be governed just like a path to that privilege.
 
-## 7. Ví dụ điểm thực thi phân quyền ở Invoice API
+## 7. Example Authorization Enforcement Point at Invoice API
 
-Ví dụ dưới đây chỉ minh họa authorization sau khi authentication đã hoàn tất. `VerifiedWorkload` phải do thành phần xác thực tin cậy tạo; không deserialize trực tiếp nó từ request. Các tập quyền và tenant trong context được lấy từ policy hoặc claim đã được kiểm chứng theo hợp đồng hệ thống.
+The example below illustrates authorization only after authentication has completed. `VerifiedWorkload` must be constructed by the trusted authentication component; never deserialize it directly from the request. Permission sets and tenant in context are obtained from policies or verified claims per system contract.
 
 ```java
 import java.util.Set;
@@ -243,7 +243,7 @@ record Invoice(
 }
 
 interface IdentityControl {
-    // Nguồn trạng thái có thẩm quyền, bao gồm chặn khẩn cấp.
+    // Authoritative status source, including emergency blocks.
     boolean isActive(String subject);
 }
 
@@ -276,103 +276,103 @@ final class InvoiceExportAuthorization {
 }
 ```
 
-Invoice ở đây là bản ghi lấy từ nguồn dữ liệu phía server. Đối với truy vấn nhiều hóa đơn, nên áp bộ lọc tenant ngay tại truy vấn và vẫn bảo đảm mọi đường lấy dữ liệu đều tuân thủ policy. Không lấy toàn bộ dữ liệu đa tenant rồi dựa vào phía client để lọc.
+`Invoice` here is a record loaded from the server-side data source. For multi-invoice queries, apply tenant filters directly in the query while ensuring all data-fetching paths obey policy. Never load all multi-tenant data and rely on the client side to filter.
 
-Nếu `IdentityControl` lỗi, hệ thống phải có hành vi đã định trước. Trong thiết kế này, lỗi khiến yêu cầu mới bị từ chối thay vì bỏ qua kiểm tra. Nếu dùng cache trạng thái để tăng độ sẵn sàng, TTL cache và cách vô hiệu hóa khẩn cấp phải được tính vào độ trễ thu hồi thực tế.
+If `IdentityControl` fails, the system must have predefined behavior. In this design, failure causes new requests to be denied rather than skipping the check. If using a status cache to boost availability, cache TTL and emergency invalidation must be factored into real revocation latency.
 
-Mã trên không bao gồm xác minh token, ánh xạ HTTP, kiểm soát giao dịch hay ghi audit. Khi tích hợp thật, lỗi authentication và lỗi authorization cần được phân loại trong log nội bộ; phản hồi ra ngoài không làm lộ dữ liệu tenant hoặc chi tiết policy không cần thiết.
+The code above excludes token verification, HTTP mapping, transaction control, or audit logging. During real integration, authentication errors and authorization errors must be categorized in internal logs; external responses must not expose tenant data or unnecessary policy details.
 
-## 8. Quản lý vòng đời và quyền quản trị danh tính
+## 8. Managing Identity Lifecycle and Administration Rights
 
-### 8.1. Cấp phát
+### 8.1. Provisioning
 
-Người yêu cầu nêu mục đích, workload, môi trường, dữ liệu và owner. Người phê duyệt kiểm tra ma trận quyền và cách chứng minh danh tính workload. Nền tảng tạo account, trust binding và role binding bằng quy trình có version, phê duyệt và audit.
+The requester states purpose, workload, environment, data, and owner. Approvers verify the permission matrix and workload identity proof mechanism. The platform creates the account, trust binding, and role binding via a versioned, approved, and audited workflow.
 
-Kiểm thử từ chối phải được thực hiện trước khi workload production xử lý dữ liệu thật. Tạo danh tính mà chưa gắn quyền nghiệp vụ là một trạng thái trung gian bình thường; không cấp role quản trị tạm thời để vượt qua bước thiết lập.
+Deny-path tests must execute before a production workload processes real data. Creating an identity before attaching business permissions is a normal intermediate state; do not grant temporary admin roles to get past setup steps.
 
-### 8.2. Vận hành và rà soát
+### 8.2. Operations and Review
 
-Theo chu kỳ giả định 90 ngày, owner xác nhận workload vẫn tồn tại và quyền vẫn cần thiết. Kết hợp log sử dụng với thay đổi nghiệp vụ để thu hẹp quyền. Không kết luận quyền có thể xóa chỉ vì chưa thấy dùng trong một khoảng quan sát ngắn; có thể có job theo quý hoặc luồng phục hồi hiếm.
+On a hypothetical 90-day cycle, owners confirm the workload still exists and permissions remain necessary. Combine usage logs with business changes to narrow permissions. Do not conclude a permission can be deleted merely because no usage was observed in a short window; quarterly jobs or rare recovery flows may exist.
 
-Account không có owner hoặc không gắn workload phải vào quy trình xử lý. Việc nhân viên chuyển nhóm không được làm danh tính máy mất người chịu trách nhiệm hoặc tiếp tục giữ quyền vô thời hạn.
+Accounts lacking an owner or unattached to a workload must enter remediation. Staff changing teams must not leave machine identities unowned or retaining permissions indefinitely.
 
-### 8.3. Quyền quản trị và quyền sử dụng phải được xét riêng
+### 8.3. Admin Rights and Usage Rights Must Be Evaluated Separately
 
-Một người có thể không được đọc hóa đơn trực tiếp nhưng lại có quyền tạo khóa, giả danh service account hoặc thay trust binding. Những quyền đó có thể dẫn tới cùng khả năng đọc dữ liệu.
+Someone might not read invoices directly yet hold permission to create keys, impersonate service accounts, or alter trust bindings. Those permissions can lead to the same data-reading capability.
 
-Thiết kế cần xét riêng quyền:
+The design must separately evaluate permissions to:
 
-- Tạo, vô hiệu hóa hoặc xóa service account.
-- Sửa role binding, trust policy và ánh xạ tenant.
-- Phát credential hoặc giả danh một service account.
-- Gắn account vào workload và sửa mã được chạy dưới account đó.
-- Xem hoặc xuất bí mật nếu có ngoại lệ khóa dài hạn.
+- Create, disable, or delete service accounts.
+- Edit role bindings, trust policies, and tenant mappings.
+- Issue credentials or impersonate a service account.
+- Attach an account to a workload and modify code running under that account.
+- View or export secrets if long-lived key exceptions exist.
 
-Con người thực hiện thao tác nhạy cảm bằng danh tính cá nhân, MFA và luồng phê duyệt phù hợp. Job tự động không cần đăng nhập tương tác bằng MFA; nó cần cơ chế chứng minh danh tính workload và quyền tối thiểu. Không dùng mật khẩu tài khoản cá nhân rồi tắt MFA để job hoạt động.
+Humans perform sensitive actions using personal identities, MFA, and appropriate approval flows. Automated jobs do not interactively log in with MFA; they need workload identity proof mechanisms and least privilege. Never use a personal account password and disable MFA so a job can run.
 
-Nếu cần thao tác thay mặt service account để chẩn đoán, dùng cơ chế ủy quyền tạm thời có lưu actor con người và effective principal. Không tải khóa chung về máy của cả nhóm để xử lý sự cố.
+If acting on behalf of a service account for diagnostics is needed, use a temporary delegation mechanism recording the human actor and effective principal. Never download shared keys onto the entire team's machines to troubleshoot incidents.
 
-### 8.4. Ngừng sử dụng
+### 8.4. Decommissioning
 
-Khi bỏ job, dừng lịch chạy và chặn cấp credential mới, gỡ trust binding, thu hồi quyền ở các hệ thống đích rồi quan sát các truy cập còn lại. Dọn credential tồn dư và kết thúc tài khoản theo chính sách lưu giữ, bảo đảm vẫn tra được lịch sử hoạt động bằng định danh ổn định.
+When retiring a job, stop its schedule and block new credential issuance, remove trust bindings, revoke permissions in target systems, then observe remaining access attempts. Clean up residual credentials and retire the account per retention policy, ensuring activity history remains traceable via a stable identifier.
 
-Chỉ xóa một tệp khóa trên máy triển khai không chứng minh mọi bản sao đã biến mất. Chỉ xóa deployment cũng không bảo đảm token đã phát hết hiệu lực.
+Deleting a key file on a deployment machine alone does not prove all copies are gone. Deleting the deployment alone also does not guarantee already issued tokens have expired.
 
-## 9. Thu hồi và xử lý sự cố
+## 9. Revocation and Incident Handling
 
-### 9.1. Chặn phát mới và chặn sử dụng là hai việc khác nhau
+### 9.1. Blocking New Issuance and Blocking Usage Are Two Separate Tasks
 
-Giả sử token đã phát được API kiểm tra cục bộ và còn hạn. Vô hiệu hóa việc phát token mới không tự động khiến API biết token cũ phải bị từ chối. Hiệu quả của việc disable account hoặc xóa khóa tùy cơ chế xác minh và nền tảng; phải kiểm chứng bằng thử nghiệm.
+Assume an already issued token is verified locally by an API and remains unexpired. Disabling new token issuance does not automatically inform the API that old tokens must be rejected. The effect of disabling an account or deleting keys depends on verification mechanisms and platforms; it must be verified by testing.
 
-Thiết kế này dùng hai lớp:
+This design uses two layers:
 
-1. Chặn phát credential mới bằng cách vô hiệu hóa trust binding hoặc danh tính tại issuer.
-2. Chặn yêu cầu tiếp theo tại Invoice API và Archive API bằng trạng thái hoặc danh sách chặn có kiểm soát theo subject.
+1. Block new credential issuance by disabling the trust binding or identity at the issuer.
+2. Block subsequent requests at Invoice API and Archive API via controlled per-subject status or blocklists.
 
-Nếu không có lớp thứ hai, cửa sổ tiếp tục sử dụng có thể kéo dài tới khi token hết hạn, cộng sai lệch thời gian được chấp nhận và các cơ chế cache có liên quan. Không ghi “thu hồi ngay” trong tài liệu khi chỉ dựa vào token TTL.
+Without the second layer, the window of continued use can last until token expiration, plus allowed clock skew and relevant cache mechanisms. Do not write "immediate revocation" in documentation when relying solely on token TTL.
 
-### 9.2. Runbook khi job tenant A bị chiếm quyền
+### 9.2. Runbook When Tenant A Job Is Compromised
 
-1. Xác định subject, instance, run ID và thời điểm nghi ngờ; bảo toàn log cần thiết.
-2. Cô lập workload bị ảnh hưởng và dừng các lượt chạy mới của A.
-3. Chặn phát credential mới cho danh tính A; kiểm tra đường giả danh và binding liên quan.
-4. Áp chặn danh tính A ở cả API hóa đơn và API lưu trữ, xác minh bằng credential đã phát trước sự cố.
-5. Kiểm tra các dữ liệu đã đọc, object đã tạo và thay đổi cấu hình; không suy ra “không mất dữ liệu” chỉ từ việc đã thu hồi token.
-6. Sửa nguyên nhân gốc, triển khai workload tin cậy và cấp lại đường truy cập sau phê duyệt.
-7. Kiểm tra danh tính B tiếp tục chạy đúng phạm vi, rồi ghi nhận kết quả khôi phục.
+1. Identify subject, instance, run ID, and suspected timestamp; preserve needed logs.
+2. Isolate the affected workload and halt new runs of A.
+3. Block new credential issuance for identity A; inspect impersonation paths and related bindings.
+4. Enforce blocking identity A at both Invoice API and Archive API, verifying with credentials issued prior to the incident.
+5. Audit read data, created objects, and configuration changes; do not infer "no data loss" solely from having revoked tokens.
+6. Fix root cause, deploy a trusted workload, and re-grant access paths after approval.
+7. Verify identity B continues running within its proper scope, then document recovery results.
 
-Mục tiêu giả định: yêu cầu dùng token cũ của A bị từ chối tại hai API trong vòng 5 phút từ lệnh chặn khẩn cấp. Mục tiêu này chỉ khả thi khi cơ chế phân phối trạng thái, cache và mọi đường truy cập tới tài nguyên đều hỗ trợ nó. Cần đo thực tế; token 15 phút không tự đáp ứng mục tiêu 5 phút.
+Hypothetical target: requests using A's old tokens are denied at both APIs within 5 minutes of the emergency block command. This target is achievable only if state propagation, caches, and all resource access paths support it. Measure empirically; a 15-minute token does not meet a 5-minute target on its own.
 
-Không dùng tài khoản quản trị chung làm phương án tự động khi token service gặp lỗi. Job có thể trì hoãn và thử lại có giới hạn theo mức chịu lỗi nghiệp vụ. Truy cập khẩn cấp, nếu cần, phải là quy trình riêng có thời hạn, phạm vi và audit.
+Do not use a shared admin account as an automatic fallback when the token service fails. Jobs can delay and retry within bounds per business error tolerance. Emergency access, if needed, must be a separate workflow with expiration, scope, and auditing.
 
-## 10. Ngoại lệ bắt buộc dùng credential dài hạn
+## 10. Mandatory Exceptions Using Long-Lived Credentials
 
-Một hệ thống cũ có thể chỉ hỗ trợ khóa tĩnh hoặc client secret. Khi đó, thiết kế cần ghi rõ lý do không dùng được cơ chế ngắn hạn, người duyệt, thời hạn ngoại lệ và kế hoạch loại bỏ.
+A legacy system may only support static keys or client secrets. In that case, the design must document why short-lived mechanisms cannot be used, the approver, exception expiration, and retirement plan.
 
-Lưu bí mật trong kho quản lý bí mật; workload chỉ được đọc đúng bí mật cần thiết. Không nhúng vào repository, image, email hay tài liệu triển khai. Kho bí mật bảo vệ lưu trữ và phân phối nhưng không tự thu hẹp quyền của service account hoặc ngăn bí mật bị lấy từ runtime.
+Store secrets in a secret manager; workloads may only read the exact secrets needed. Never embed them in repositories, images, emails, or deployment docs. A secret manager protects storage and distribution, yet does not narrow a service account's permissions or prevent secrets from being extracted from runtime.
 
-Quy trình thay khóa có thể gồm:
+Key rotation procedure can include:
 
-1. Tạo credential mới với cùng phạm vi đã phê duyệt.
-2. Phân phối bản mới tới đúng workload qua kênh quản lý bí mật.
-3. Xác nhận workload dùng bản mới và mọi replica đã chuyển đổi.
-4. Vô hiệu hóa bản cũ, kiểm thử bản cũ bị từ chối rồi dọn bản sao theo quy trình.
+1. Create a new credential with the same approved scope.
+2. Distribute the new version to the exact workload via secret management channels.
+3. Confirm the workload uses the new version and all replicas have switched over.
+4. Disable the old version, verify the old version is rejected, then clean up copies per workflow.
 
-Nếu hệ thống cho phép hai credential đồng thời, giữ khoảng chồng lấn đủ cho chuyển đổi nhưng có thời hạn. Nếu chỉ hỗ trợ một credential, cần kế hoạch gián đoạn hoặc cơ chế chuyển đổi tương ứng. Với credential đã bị lộ, ưu tiên cô lập và chặn sử dụng; không áp dụng máy móc lịch xoay định kỳ trong khi để khóa cũ tiếp tục hoạt động.
+If the system allows two simultaneous credentials, maintain a bounded overlap window sufficient for transition. If only one credential is supported, plan downtime or an appropriate transition mechanism. For compromised credentials, prioritize isolation and blocking usage; do not mechanically follow a routine rotation schedule while leaving the old key active.
 
-## 11. Thiết kế audit và giám sát
+## 11. Auditing and Monitoring Design
 
-Log nghiệp vụ và log IAM cần liên kết được mà không chứa credential hoặc dữ liệu hóa đơn đầy đủ. Mỗi quyết định truy cập nên có:
+Business logs and IAM logs must correlate without containing credentials or full invoice data. Each access decision should include:
 
-| Nhóm thông tin | Ví dụ |
+| Information Group | Example |
 | --- | --- |
-| Danh tính | Subject ổn định, effective principal, actor gốc nếu có ủy quyền |
-| Nguồn thực thi | Workload, môi trường, instance ID, run ID |
-| Thao tác | Action, resource ID được chuẩn hóa, tenant đã xác minh |
-| Quyết định | Allow/deny, reason code, phiên bản policy |
-| Theo dõi | Thời điểm, request ID, trace ID, export ID |
+| Identity | Stable subject, effective principal, original actor if delegated |
+| Execution source | Workload, environment, instance ID, run ID |
+| Operation | Action, normalized resource ID, verified tenant |
+| Decision | Allow/deny, reason code, policy version |
+| Tracking | Timestamp, request ID, trace ID, export ID |
 
-Ví dụ bản ghi giả lập:
+Illustrative synthetic log record:
 
 ```json
 {
@@ -391,82 +391,82 @@ Ví dụ bản ghi giả lập:
 }
 ```
 
-Thông tin tenant và resource cũng có thể nhạy cảm, nên log cần kiểm soát người đọc, thời gian lưu và mức chi tiết. Quyền sửa hoặc xóa audit không cấp cho exporter. Run ID do client gửi chỉ dùng liên kết sự kiện; nó không phải bằng chứng xác thực.
+Tenant and resource info can also be sensitive, so logs require reader access control, retention periods, and detail limits. Permissions to edit or delete audits must not be granted to the exporter. A client-sent run ID serves only to correlate events; it is not authentication evidence.
 
-Các tín hiệu đáng theo dõi gồm yêu cầu lấy token từ workload lạ, audience ngoài danh sách, truy cập chéo tenant, account đã ngừng dùng tiếp tục xuất hiện và thay đổi quyền ngoài quy trình. Đặt ngưỡng theo lịch chạy thực tế: job được chạy lại hợp lệ không nhất thiết là sự cố, còn một lần đổi trust binding ngoài phê duyệt có thể rất đáng chú ý.
+Signals worth monitoring include token requests from unfamiliar workloads, unlisted audiences, cross-tenant access, retired accounts reappearing, and out-of-process permission changes. Set thresholds around actual run schedules: a valid job rerun is not necessarily an incident, whereas an unapproved trust binding change is highly noteworthy.
 
-## 12. Thực hiện bài thực hành theo các bước
+## 12. Executing the Practice Lab Step by Step
 
-### Bước 1 — Vẽ luồng dữ liệu và xác định owner
+### Step 1 — Diagram Data Flow and Identify Owners
 
-Ghi rõ nguồn hóa đơn, hệ thống lưu trữ, tenant, môi trường và người chịu trách nhiệm từng tài nguyên. Đánh dấu ranh giới nơi credential được phát hoặc kiểm tra. Không bắt đầu bằng việc chọn role quản trị để “thử cho chạy”.
+Specify invoice sources, storage systems, tenants, environments, and the accountable owner per resource. Mark boundaries where credentials are issued or verified. Do not start by picking an admin role to "just get it running."
 
-### Bước 2 — Lập danh mục danh tính
+### Step 2 — Build the Identity Catalog
 
-Tạo bản thiết kế cho A, B, test và pipeline. Với mỗi danh tính, liệt kê workload được gắn, người có quyền sửa workload và người có quyền thay policy. Giải thích lựa chọn tách hoặc dùng chung bằng rủi ro và nhu cầu nghiệp vụ.
+Create design records for A, B, test, and pipeline. For each identity, list attached workloads, who can edit workloads, and who can alter policies. Justify separation or sharing choices using risk and business needs.
 
-### Bước 3 — Hoàn thành ma trận quyền
+### Step 3 — Complete the Permission Matrix
 
-Chuyển từng lời gọi cần thiết thành action và resource cụ thể. Đối chiếu permission của role dự kiến với ma trận, bao gồm quyền kế thừa và khả năng giả danh. Nếu API không hỗ trợ giới hạn cần thiết, ghi nhận thay đổi kiến trúc thay vì chỉ viết một điều kiện không thể thực thi.
+Translate each required call into concrete actions and resources. Compare intended role permissions against the matrix, including inherited rights and impersonation capabilities. If an API lacks support for a needed constraint, document an architectural change rather than writing an unenforceable condition.
 
-### Bước 4 — Thiết kế trust và đường cấp credential
+### Step 4 — Design Trust and Credential Issuance Paths
 
-Mô tả nguồn bằng chứng, các trường được kiểm tra, cách ánh xạ sang service account, audience, TTL và cách làm mới. Chứng minh workload test, workload B và pipeline không tự nhận được danh tính runtime A ngoài đường đã phê duyệt.
+Describe evidence sources, checked fields, mapping to service accounts, audiences, TTLs, and refresh behavior. Prove test workloads, workload B, and pipelines cannot obtain runtime identity A outside the approved path.
 
-### Bước 5 — Xác định điểm thực thi
+### Step 5 — Identify Enforcement Points
 
-Chỉ ra nơi kiểm tra token và nơi kiểm tra tenant ở từng API. Nếu có nhiều đường vào như tác vụ nền, endpoint nội bộ hoặc truy cập kho trực tiếp, tất cả phải tuân thủ ranh giới quyền tương đương. Một endpoint được bảo vệ không bù được một đường truy cập trực tiếp quá rộng.
+Indicate where tokens are checked and where tenants are checked in each API. If multiple entry points exist like background jobs, internal endpoints, or direct storage access, all must obey equivalent permission boundaries. One protected endpoint does not compensate for an overly broad direct access path.
 
-### Bước 6 — Viết quy trình vận hành
+### Step 6 — Write Operational Procedures
 
-Hoàn thành hồ sơ owner, rà soát, luồng thay credential, runbook thu hồi và cách nhận diện tài khoản bỏ quên. Quy định hành vi khi token service hoặc nguồn trạng thái danh tính bị lỗi.
+Complete owner records, reviews, credential rotation flows, revocation runbooks, and ways to detect forgotten accounts. Define behavior when the token service or identity status source fails.
 
-### Bước 7 — Thu thập bằng chứng kiểm thử
+### Step 7 — Collect Test Evidence
 
-Ghi đầu vào, danh tính, hành động, kết quả mong đợi, kết quả quan sát và request ID tương ứng. Dùng dữ liệu thử nghiệm được kiểm soát; không sao chép token hoặc bí mật vào báo cáo. Bộ kiểm thử dưới đây là yêu cầu thiết kế của bài, chưa phải kết quả đã chạy trên một hệ thống thật.
+Record inputs, identity, action, expected outcome, observed outcome, and corresponding request ID. Use controlled test data; never copy tokens or secrets into reports. The test suite below is a design requirement of the exercise, not results already run on a real system.
 
-## 13. Ma trận kiểm thử bắt buộc
+## 13. Mandatory Test Matrix
 
-| Tình huống | Kết quả mong đợi | Bằng chứng cần thu |
+| Scenario | Expected Outcome | Evidence to Collect |
 | --- | --- | --- |
-| A đọc hóa đơn A đã chốt | Cho phép | Audit allow và dữ liệu đúng phạm vi |
-| A đọc hóa đơn B bằng ID trực tiếp | Từ chối | Audit tenant mismatch, không trả dữ liệu |
-| A gửi header tenant A cho hóa đơn B | Từ chối | Tenant tài nguyên được xác định phía server |
-| A đọc hóa đơn A chưa chốt | Từ chối | Policy kiểm tra trạng thái nghiệp vụ |
-| A sửa hóa đơn hoặc hoàn tiền | Từ chối | Không có action tương ứng trong quyền hiệu quả |
-| A tạo tệp mới ở kho A | Cho phép | Object ID và run ID liên kết được |
-| A ghi đè hoặc xóa tệp đã có | Từ chối | Ràng buộc create-only thực sự có hiệu lực |
-| A ghi sang kho B | Từ chối | Policy ở kho hoặc Archive API |
-| Token Invoice API dùng tại Archive API | Từ chối | Audience không được chấp nhận |
-| Token hết hạn hoặc sai issuer | Từ chối | Authentication thất bại, không vào nghiệp vụ |
-| B hoặc test yêu cầu credential của A | Từ chối | Trust binding không khớp |
-| Runtime A tạo khóa hoặc sửa IAM | Từ chối | Không có quyền quản trị gián tiếp |
-| Pipeline chưa được duyệt gắn danh tính A | Từ chối | Kiểm soát triển khai và gắn identity |
-| Token được làm mới khi job còn chạy | Tiếp tục đúng quyền | Không dùng token cũ quá hạn |
-| Chặn A khi token cũ còn hạn | Từ chối theo mục tiêu đã đo | Thời điểm lệnh chặn và lần từ chối đầu tiên |
-| Chặn A trong khi B vẫn chạy | B tiếp tục được phép | Không ảnh hưởng ngoài phạm vi A |
-| Nguồn kiểm tra trạng thái lỗi | Không bỏ qua kiểm soát | Hành vi fail-closed hoặc giới hạn cache đã duyệt |
+| A reads finalized invoice A | Allowed | Allow audit and in-scope data |
+| A reads invoice B by direct ID | Denied | Tenant mismatch audit, no data returned |
+| A sends tenant A header for invoice B | Denied | Resource tenant determined server-side |
+| A reads unfinalized invoice A | Denied | Policy checks business state |
+| A edits invoice or issues refund | Denied | No matching action in effective permissions |
+| A creates new file in archive A | Allowed | Object ID and run ID correlated |
+| A overwrites or deletes existing file | Denied | Create-only constraint actually enforced |
+| A writes to archive B | Denied | Policy at store or Archive API |
+| Invoice API token used at Archive API | Denied | Unaccepted audience |
+| Expired token or wrong issuer | Denied | Authentication fails, does not enter business logic |
+| B or test requests A's credential | Denied | Trust binding mismatch |
+| Runtime A creates keys or edits IAM | Denied | No indirect admin privileges |
+| Unapproved pipeline attaches identity A | Denied | Deployment and identity-attachment control |
+| Token refreshed while job still running | Continues with right permissions | Does not use expired old token |
+| Block A while old token still valid | Denied within measured target | Block timestamp and first denial timestamp |
+| Block A while B remains running | B continues allowed | No impact outside A's scope |
+| Status-checking source fails | Does not bypass control | Fail-closed behavior or approved cache bound |
 
-Đặc biệt, thực hiện ca thu hồi bằng token đã được phát trước khi chặn. Chỉ thử lấy token mới rồi thấy thất bại không chứng minh đã thu hồi credential đang lưu hành.
+Specifically, execute the revocation test using a token issued before the block. Merely attempting to obtain a new token and seeing failure does not prove circulating credentials have been revoked.
 
-## 14. Các lỗi thiết kế cần phát hiện khi tự đánh giá
+## 14. Design Mistakes to Catch During Self-Review
 
-**Dùng một service account cho cả triển khai, runtime và dọn dữ liệu.** Quyền hiệu quả trở thành tổng nhu cầu của ba công việc; nếu job xuất báo cáo bị chiếm quyền, khả năng xóa dữ liệu và thay cấu hình cũng có thể bị lộ. Tách công việc dọn dữ liệu theo chính sách lưu giữ thành danh tính riêng nếu cần.
+**Using one service account for deployment, runtime, and data cleanup.** Effective permissions become the union of all three jobs' needs; if the export job is compromised, data deletion and config alteration can also be exposed. Separate retention-driven data cleanup into its own identity if needed.
 
-**Coi lưu khóa trong secret manager là hoàn tất IAM.** Đây mới là một phần của quản lý credential. Vẫn cần giới hạn ai đọc khóa, workload dùng khóa, quyền tài nguyên và quy trình thu hồi.
+**Treating storing keys in a secret manager as completing IAM.** That is only one part of credential management. You still must restrict who reads keys, which workloads use them, resource permissions, and revocation workflows.
 
-**Tin mạng nội bộ hoặc tên service account.** Network location có thể là điều kiện bổ sung; tên account chỉ là định danh. Quyết định truy cập vẫn dựa trên credential hợp lệ và policy có thẩm quyền.
+**Trusting internal networks or service account names.** Network location can be an additional condition; account names are only identifiers. Access decisions still rely on valid credentials and authoritative policies.
 
-**Cho runtime quyền giả danh account mạnh hơn.** Role trực tiếp có vẻ hẹp nhưng đường giả danh làm quyền thực tế mở rộng. Cần xem cả chuỗi ủy quyền và tài nguyên có thể sửa để thực thi dưới danh tính khác.
+**Granting runtime permission to impersonate stronger accounts.** Direct roles may look narrow while impersonation paths expand effective privileges. Inspect the entire delegation chain and resources modifiable to execute under another identity.
 
-**Không thiết kế đường thất bại.** Nếu khi issuer lỗi ứng dụng chuyển sang khóa quản trị dự phòng, thiết kế đặc quyền tối thiểu không còn giữ được trong sự cố. Nếu lúc thu hồi chỉ xóa tệp token ở một replica, các replica khác có thể tiếp tục truy cập.
+**Not designing failure paths.** If on issuer failure the application falls back to a backup admin key, least privilege is lost during incidents. If during revocation only a token file on one replica is deleted, other replicas can continue accessing.
 
-**Ghi đầy đủ token để dễ chẩn đoán.** Log trở thành nguồn credential thứ hai, thường có nhiều người đọc hơn runtime. Dùng metadata sự kiện và định danh đối chiếu phù hợp thay cho bí mật.
+**Logging full tokens for easier diagnostics.** Logs become a secondary credential source, typically read by far more people than runtime. Use event metadata and correlation IDs instead of secrets.
 
-## 15. Tiêu chí hoàn thành bản thiết kế
+## 15. Design Completion Criteria
 
-Bản nộp đạt yêu cầu khi người đánh giá có thể chỉ ra danh tính nào thực thi mỗi bước, cách workload chứng minh quyền dùng danh tính và policy cụ thể giới hạn hành động trên dữ liệu. Hai tenant và môi trường test có ranh giới được thực thi ở hệ thống đích, không chỉ được mô tả bằng quy ước đặt tên.
+A submission passes when reviewers can point to which identity executes each step, how workloads prove authorization to use the identity, and specific policies constraining actions on data. The two tenants and test environment have boundaries enforced at target systems, not merely described via naming conventions.
 
-Phần vận hành phải có owner, quy trình rà soát, kiểm soát quyền quản trị danh tính và cách ngừng sử dụng. Phần thu hồi phải giải thích credential đã phát chịu ảnh hưởng ra sao, đo được độ trễ chặn và xác nhận tenant không liên quan vẫn hoạt động.
+Operations sections must cover owners, review processes, identity-admin controls, and decommissioning. Revocation sections must explain how issued credentials are affected, measure blocking latency, and verify unrelated tenants keep running.
 
-Một service account được thiết kế tốt là một quan hệ có quản lý giữa workload, credential, quyền và người chịu trách nhiệm. Khi một trong những yếu tố đó thay đổi, cần xem xét lại quan hệ còn lại thay vì chỉ tạo một khóa mới rồi coi công việc đã xong.
+A well-designed service account is a governed relationship among workload, credential, permissions, and accountable owner. When any one of those factors changes, re-examine the remaining relationships rather than simply minting a new key and calling the job done.

@@ -1,67 +1,67 @@
-# Error code ổn định — Đặc tả mã lỗi như một hợp đồng bảo mật
+# Stable error codes — Specifying error codes as a security contract
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Mã lỗi ổn định là định danh công khai có ý nghĩa được xác định, được quản lý theo thời gian và có thể được bên tiêu thụ dùng để đưa ra hành động phù hợp. Ổn định không chỉ là giữ nguyên một chuỗi. Nếu chuỗi không đổi nhưng điều kiện phát sinh, mức tiết lộ hoặc hướng xử lý thay đổi âm thầm, hợp đồng vẫn đã bị thay đổi.
+A stable error code is a public identifier with defined semantics, managed over time, that consumers can rely on to take appropriate action. Stability is not just keeping a string unchanged. If the string stays the same while its trigger conditions, disclosure level, or handling guidance silently change, the contract has still changed.
 
-Trong chương **Error handling** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu về mã lỗi cụ thể, đo được và có thể kiểm chứng. Nội dung tập trung vào:
+In the **Error handling** chapter of the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, this lesson translates information security objectives and threat models into concrete, measurable, and verifiable error-code requirements. It focuses on:
 
-- Phân biệt mã công khai, mã nguyên nhân nội bộ, trạng thái giao thức và mã tương quan.
-- Đặc tả ngữ nghĩa, phạm vi và hành vi khách hàng có thể dựa vào.
-- Tránh dùng mã lỗi để lộ tài khoản, tenant, cấu hình quyền hoặc dữ liệu.
-- Quản lý danh mục, tương thích, phiên bản và việc ngừng sử dụng.
-- Liên kết yêu cầu với kiến trúc, logging, retry và kiểm thử.
+- Distinguishing public codes, internal cause codes, protocol statuses, and correlation IDs.
+- Specifying semantics, scope, and client behaviors that consumers can depend on.
+- Avoiding using error codes to leak accounts, tenants, permission configurations, or data.
+- Managing catalogs, compatibility, versioning, and deprecation/retirement.
+- Linking requirements to architecture, logging, retries, and testing.
 
-Các tên mã, cấu trúc và thời hạn trong bài là ví dụ cho một hệ thống giả định. Chúng không phải một danh mục chuẩn bắt buộc áp dụng cho mọi dịch vụ.
+The code names, structures, and durations in this lesson are examples for a hypothetical system. They are not a mandatory standard catalog for all services.
 
-## 2. Tình huống xuyên suốt và rủi ro
+## 2. End-to-end scenario and risks
 
-Một nền tảng học tập phục vụ nhiều tổ chức, mỗi tổ chức là một `tenant`. API cho phép người có quyền tạo bản xuất tiến độ, xem trạng thái và tải kết quả. Các bên tiêu thụ gồm giao diện web, ứng dụng của khách hàng và công cụ vận hành.
+A learning platform serves multiple organizations, each of which is a `tenant`. The API allows authorized users to create progress exports, check status, and download results. Consumers include a web interface, customer applications, and operational tools.
 
-Ban đầu, API dùng các chuỗi do lập trình viên tự chọn:
+Initially, the API used developer-chosen strings:
 
 ```text
 EXPORT_ERROR
 ExportNotFoundException
 REPORT_ERROR_12
-Không tìm thấy báo cáo
+Report not found
 ```
 
-Sau một đợt refactor, tên exception thay đổi. Giao diện không còn hiển thị đúng hướng dẫn. Một công cụ tích hợp coi mọi lỗi chưa biết là có thể thử lại, tạo thêm nhiều công việc xuất. Ở một endpoint khác, mã `REPORT_OF_OTHER_TENANT` xác nhận sự tồn tại của dữ liệu ngoài quyền.
+After a refactor, exception names changed. The UI stopped displaying the right instructions. An integration tool treated every unknown error as retryable, spawning excessive export jobs. On another endpoint, the code `REPORT_OF_OTHER_TENANT` confirmed the existence of out-of-scope data.
 
-Đây là vấn đề bảo mật và hợp đồng, không chỉ là quy ước đặt tên.
+This is a security and contract problem, not merely a naming convention.
 
-| Mã rủi ro | Tình huống | Hệ quả |
+| Risk ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-01 | Mã công khai phụ thuộc tên exception hoặc cấu trúc lưu trữ | Refactor làm đổi hành vi của bên tiêu thụ |
-| R-02 | Mã phân biệt tài nguyên không tồn tại với tài nguyên ngoài quyền | Suy đoán tài khoản, báo cáo hoặc tenant |
-| R-03 | Mã không đổi nhưng ý nghĩa hoặc điều kiện retry đổi | Gửi lại sai cách, lặp tác dụng phụ |
-| R-04 | Dùng lại mã đã bỏ cho một nghĩa mới | Client cũ thực hiện hành động không còn phù hợp |
-| R-05 | Thông điệp, ngôn ngữ hoặc HTTP status được dùng thay mã | Hành vi thay đổi theo bản dịch hoặc lớp trung gian |
-| R-06 | Chi tiết nội bộ được nhúng vào mã hoặc metadata | Lộ cấu hình quyền, bí mật và dữ liệu |
-| R-07 | Ghi log không liên kết được mã công khai với nguyên nhân nội bộ | Chẩn đoán sai hoặc phải mở chi tiết nhạy cảm cho người gọi |
-| R-08 | Mã chưa biết làm client mặc định cho phép hoặc retry vô hạn | Mở rộng quyền hoặc gây cạn tài nguyên |
+| R-01 | Public codes depend on exception names or storage structures | Refactoring alters consumer behavior |
+| R-02 | Codes distinguish nonexistent resources from unauthorized resources | Enumeration of accounts, reports, or tenants |
+| R-03 | Code stays unchanged while meaning or retry conditions change | Incorrect retries, duplicated side effects |
+| R-04 | Reusing a retired code for a new meaning | Old clients execute actions no longer appropriate |
+| R-05 | Messages, locales, or HTTP statuses used in place of codes | Behavior shifts across translations or intermediaries |
+| R-06 | Internal details embedded in codes or metadata | Disclosure of permission configs, secrets, and data |
+| R-07 | Logging fails to link public codes to internal causes | Misdiagnosis or pressure to expose sensitive details to callers |
+| R-08 | Unknown codes cause clients to allow by default or retry infinitely | Privilege expansion or resource exhaustion |
 
-Yêu cầu cần giải quyết cả hành vi server lẫn cách client sử dụng hợp đồng. Một danh mục đẹp nhưng không được thực thi tại ranh giới API không ngăn được mã tùy ý đi ra ngoài.
+Requirements must address both server behavior and how clients consume the contract. A tidy catalog that is not enforced at the API boundary does not stop arbitrary codes from leaking out.
 
-## 3. Phân biệt bốn loại định danh
+## 3. Distinguishing four types of identifiers
 
-| Thành phần | Trả lời câu hỏi | Ví dụ | Tính chất |
+| Component | Question answered | Example | Property |
 | --- | --- | --- | --- |
-| Mã lỗi công khai | Người gọi được biết loại thất bại nào? | `REPORT.NOT_AVAILABLE` | Ổn định trong phạm vi hợp đồng |
-| Mã nguyên nhân nội bộ | Thành phần quan sát được nguyên nhân gì? | `TENANT_SCOPE_MISMATCH` | Chỉ dành cho kênh có quyền phù hợp |
-| Trạng thái giao thức | Yêu cầu thất bại theo lớp giao tiếp nào? | HTTP 404 | Phải nhất quán với hợp đồng endpoint |
-| Mã tương quan | Lần xử lý nào cần được tra cứu? | `req_c84e17` | Khác nhau theo lần xử lý; không cấp quyền |
+| Public error code | What failure category may the caller know? | `REPORT.NOT_AVAILABLE` | Stable within contract scope |
+| Internal cause code | What cause did the component observe? | `TENANT_SCOPE_MISMATCH` | Restricted to channels with appropriate permissions |
+| Protocol status | At which communication layer did the request fail? | HTTP 404 | Must remain consistent with endpoint contract |
+| Correlation ID | Which execution instance needs lookup? | `req_c84e17` | Unique per execution; grants no privileges |
 
-Một mã công khai có thể gom nhiều nguyên nhân nội bộ. Chẳng hạn, `REPORT.NOT_AVAILABLE` được dùng cho cả “bản xuất không tồn tại” và “người gọi không được biết bản xuất đó có tồn tại hay không”.
+One public code can group multiple internal causes. For instance, `REPORT.NOT_AVAILABLE` is used for both "export does not exist" and "caller is not permitted to know whether that export exists."
 
-Ngược lại, HTTP 409 có thể đi với nhiều mã nghiệp vụ khác nhau nếu hợp đồng có các loại xung đột cần hành động khác nhau. HTTP status không thay thế toàn bộ danh mục mã.
+Conversely, HTTP 409 can pair with multiple distinct business codes if the contract defines different conflict types requiring different actions. HTTP status does not replace the entire code catalog.
 
-Mã tương quan không phải mã lỗi và không phải khóa bí mật. Việc có `requestId` không cho phép người dùng đọc log hoặc xem tài nguyên của người khác.
+A correlation ID is neither an error code nor a secret key. Holding a `requestId` does not permit a user to read logs or view another user's resources.
 
-### 3.1. Không biến nguyên nhân nội bộ thành hợp đồng
+### 3.1. Do not turn internal causes into contracts
 
-Ví dụ không phù hợp:
+Non-compliant example:
 
 ```json
 {
@@ -71,69 +71,69 @@ Ví dụ không phù hợp:
 }
 ```
 
-Mã này gắn với công nghệ, dữ liệu tenant và cách truy vấn. Khi thay kho lưu trữ hoặc sửa lỗi cách ly tenant, mã có thể đổi dù điều người gọi được phép biết không đổi.
+This code is tied to technology, tenant data, and query structure. Changing the storage engine or fixing tenant isolation could change the code even though what callers are permitted to know has not changed.
 
-Thiết kế nên tách lớp ánh xạ:
+The design should separate the mapping layer:
 
 ```text
-Nguyên nhân có kiểm soát -> chính sách tiết lộ -> mã công khai -> phản hồi
-                         -> sự kiện nội bộ có phân quyền
+Controlled cause -> disclosure policy -> public code -> response
+                 -> authorized internal event
 ```
 
-Server không nhận mã lỗi do client gửi rồi dùng nó làm kết quả có thẩm quyền. Mã công khai là kết quả của xử lý và chính sách, không phải chỉ thị cấp quyền.
+The server must never accept an error code sent by a client and treat it as authoritative. Public codes are outputs of processing and policy, not authorization directives.
 
-## 4. “Ổn định” cần được định nghĩa ở những chiều nào?
+## 4. Along which dimensions must "stability" be defined?
 
-### 4.1. Các phần của hợp đồng
+### 4.1. Parts of the contract
 
-| Chiều | Nội dung phải được đặc tả | Ví dụ thay đổi gây rủi ro |
+| Dimension | What must be specified | Risky change example |
 | --- | --- | --- |
-| Định danh | Chuỗi và phạm vi duy nhất | Đổi chữ hoa thành chữ thường |
-| Ngữ nghĩa | Loại thất bại mà mã biểu thị | Đổi từ lỗi đầu vào sang lỗi phụ thuộc |
-| Điều kiện áp dụng | Khi nào mã được phát ra | Dùng lỗi “chưa bắt đầu” cho thao tác có thể đã commit |
-| Tiết lộ | Thông tin người gọi có thể suy ra | Tách mã để lộ bản xuất thuộc tenant khác |
-| Hành động client | Dừng, sửa dữ liệu, xác thực lại, đối soát hoặc retry có điều kiện | Chuyển từ dừng sang retry tác dụng phụ |
-| Binding giao thức | Status và envelope trong từng endpoint, phiên bản | Đổi 403 thành 200 khiến client coi là thành công |
-| Chi tiết có cấu trúc | Trường, kiểu, độ nhạy và tính tùy chọn | Thêm bắt buộc một trường mà client cũ không biết |
+| Identifier | String and uniqueness scope | Changing uppercase to lowercase |
+| Semantics | Failure category represented by the code | Changing from input error to dependency error |
+| Trigger conditions | When the code is emitted | Using a "not started" error for an operation that may have committed |
+| Disclosure | Information callers can infer | Splitting a code in a way that reveals cross-tenant exports |
+| Client action | Stop, fix data, re-authenticate, reconcile, or conditional retry | Switching from stop to retrying side effects |
+| Protocol binding | Status and envelope per endpoint and version | Changing 403 to 200 so clients treat it as success |
+| Structured details | Fields, types, sensitivity, and optionality | Making a new field mandatory that old clients ignore |
 
-Thông điệp hiển thị có thể được cải thiện hoặc dịch mà không đổi mã nếu giữ đúng ý nghĩa. Client phải dựa vào `code` và các trường máy đọc đã được đặc tả, không tách chuỗi từ `message`.
+Display messages can be improved or translated without changing the code if meaning stays intact. Clients must rely on `code` and specified machine-readable fields, never parse strings out of `message`.
 
-### 4.2. Ranh giới cam kết
+### 4.2. Commitment boundaries
 
-Ví dụ cam kết của `REPORT.NOT_AVAILABLE`:
+Example commitment for `REPORT.NOT_AVAILABLE`:
 
-> Với endpoint tra hoặc tải một bản xuất trong hợp đồng Report API v1, người gọi không được cung cấp bản xuất được yêu cầu. Mã không xác nhận bản xuất có tồn tại hay không. Client dừng yêu cầu hiện tại; không tự đổi tenant hoặc dò ID khác.
+> For report-lookup or download endpoints in the Report API v1 contract, the caller cannot be provided the requested export. The code does not confirm whether the export exists. The client stops the current request; it does not switch tenants or probe other IDs automatically.
 
-Cam kết không nói rằng tài nguyên đã bị xóa, không nói lỗi là vĩnh viễn và không tiết lộ nguyên nhân nội bộ cụ thể.
+The commitment does not state that the resource was deleted, does not claim the error is permanent, and does not reveal the specific internal cause.
 
-Từ “ổn định” cũng không có nghĩa giữ nguyên một hành vi có lỗ hổng. Khi phát hiện rò thông tin, cần sửa chính sách và triển khai thay đổi bảo mật. Nhóm phải phân tích tác động, cập nhật hợp đồng và kiểm thử; không giữ lỗ hổng chỉ vì client từng dựa vào thông tin không nên công khai.
+"Stability" also does not mean preserving a vulnerable behavior. When an information leak is discovered, fix the policy and deploy the security change. The team must analyze impact, update contracts, and test; never preserve a vulnerability just because clients previously relied on information that should not have been public.
 
-## 5. Thiết kế danh mục mã có chủ sở hữu
+## 5. Designing a catalog with owners
 
-### 5.1. Quy tắc đặt tên minh họa
+### 5.1. Illustrative naming rules
 
-Danh mục ví dụ sử dụng:
+The example catalog uses:
 
-- Hai thành phần `NAMESPACE.REASON`, chỉ dùng chữ hoa ASCII, chữ số và dấu gạch dưới trong từng thành phần.
-- Độ dài toàn mã từ 3 đến 64 ký tự.
-- Namespace phản ánh khả năng hoặc miền công khai, không phản ánh hostname, thư viện, bảng dữ liệu hay tên lớp.
-- Mỗi mã có đúng một định nghĩa trong phạm vi hợp đồng.
-- Mã đã ngừng dùng được giữ chỗ, không tái sử dụng với nghĩa khác.
+- Two segments `NAMESPACE.REASON`, using only ASCII uppercase letters, digits, and underscores in each segment.
+- Total code length from 3 to 64 characters.
+- Namespaces reflect public capabilities or domains, never hostnames, libraries, database tables, or class names.
+- Each code has exactly one definition within the contract scope.
+- Retired codes are reserved permanently and never reused with a different meaning.
 
-Không cần cho từng exception một mã công khai riêng. Chỉ tách mã khi người gọi được phép biết sự khác biệt và có hành động hợp lệ khác nhau dựa trên khác biệt đó.
+You do not need a separate public code for every exception. Split codes only when callers are allowed to know the difference and have distinct valid actions based on that difference.
 
-### 5.2. Hồ sơ danh mục
+### 5.2. Catalog record
 
-Ví dụ hồ sơ dưới đây là dữ liệu thiết kế, không phải cấu hình quyền:
+The example record below is design data, not a permission configuration:
 
 ```yaml
 code: REPORT.NOT_AVAILABLE
-meaning: Người gọi không được cung cấp bản xuất được yêu cầu.
+meaning: The caller cannot be provided the requested export.
 scope: Report API v1
 audience: report-api-client
 conditions:
-  - Bản xuất không tồn tại
-  - Chính sách không cho phép tiết lộ bản xuất cho người gọi
+  - Export does not exist
+  - Policy prohibits disclosing the export to the caller
 disclosurePolicy: HIDE_REPORT_EXISTENCE_V1
 clientAction: STOP_CURRENT_REQUEST
 httpBindings:
@@ -148,34 +148,34 @@ lifecycle: ACTIVE
 reusePolicy: RESERVED_AFTER_RETIREMENT
 ```
 
-Danh mục nên ghi cả ví dụ hợp lệ, ví dụ bị cấm, yêu cầu bảo mật liên quan và các consumer quan trọng. Tên nhóm là ví dụ; triển khai thực tế cần người chịu trách nhiệm cụ thể.
+Catalogs should document valid examples, prohibited examples, related security requirements, and key consumers. Team names are illustrative; real deployments need concrete accountable owners.
 
-Cần phân biệt định nghĩa công khai với tài liệu vận hành nội bộ. Không tự xuất toàn bộ bảng ánh xạ nguyên nhân nội bộ vào tài liệu dành cho khách hàng.
+Separate public definitions from internal operational documentation. Do not automatically publish the entire internal-cause mapping table into customer-facing documentation.
 
-### 5.3. Một tập mã đủ dùng
+### 5.3. A sufficient core set of codes
 
-| Mã | Ý nghĩa công khai | Hành động có thể dựa vào |
+| Code | Public meaning | Action callers may rely on |
 | --- | --- | --- |
-| `REQUEST.INVALID` | Dữ liệu yêu cầu không đạt hợp đồng | Sửa dữ liệu theo chi tiết được phép |
-| `AUTH.AUTHENTICATION_REQUIRED` | Chưa có trạng thái xác thực hợp lệ để tiếp tục | Thực hiện luồng xác thực được hỗ trợ |
-| `ACCESS.DENIED` | Thao tác bị từ chối tại nơi được phép công khai quyết định quyền | Dừng; không tự mở rộng phạm vi |
-| `REPORT.NOT_AVAILABLE` | Không được cung cấp bản xuất; không xác nhận sự tồn tại | Dừng yêu cầu hiện tại |
-| `REPORT.STATE_CONFLICT` | Trạng thái không cho phép thao tác hiện tại | Đọc lại trạng thái bằng quyền hiện hành rồi quyết định |
-| `COMMON.RATE_LIMITED` | Yêu cầu bị giới hạn theo hợp đồng | Chờ theo chỉ dẫn có hiệu lực và ngân sách retry |
-| `COMMON.TEMPORARILY_UNAVAILABLE` | Chức năng cần thiết đang không sẵn sàng | Theo quy tắc của thao tác; không suy ra chưa có tác dụng phụ |
-| `COMMON.INTERNAL_ERROR` | Có lỗi ngoài dự kiến không được công khai chi tiết | Hiển thị lỗi an toàn, giữ mã tương quan; không tự retry vô hạn |
+| `REQUEST.INVALID` | Request data fails contract | Fix data per permitted details |
+| `AUTH.AUTHENTICATION_REQUIRED` | No valid authentication state to proceed | Perform a supported authentication flow |
+| `ACCESS.DENIED` | Operation denied where disclosing the permission decision is allowed | Stop; do not escalate scope |
+| `REPORT.NOT_AVAILABLE` | Export cannot be provided; existence unconfirmed | Stop current request |
+| `REPORT.STATE_CONFLICT` | State prohibits the current operation | Re-read state under current permissions and decide |
+| `COMMON.RATE_LIMITED` | Request throttled per contract | Wait per effective guidance and retry budget |
+| `COMMON.TEMPORARILY_UNAVAILABLE` | Required capability currently unavailable | Follow operation rules; do not infer absence of side effects |
+| `COMMON.INTERNAL_ERROR` | Unexpected error whose details cannot be disclosed | Show safe error, keep correlation ID; do not retry infinitely |
 
-`ACCESS.DENIED` không dùng tại endpoint đã cam kết che sự tồn tại nếu sự khác biệt đó tiết lộ tài nguyên. Luồng xác thực lại cũng không được lặp vô hạn khi chính hệ thống danh tính đang lỗi.
+`ACCESS.DENIED` must not be used on endpoints committed to hiding existence if that distinction leaks resources. Re-authentication flows must likewise avoid infinite loops when the identity system itself is failing.
 
-## 6. Envelope, bản dịch và chi tiết lỗi
+## 6. Envelope, translations, and error details
 
-### 6.1. Ví dụ phản hồi
+### 6.1. Response example
 
 ```json
 {
   "error": {
     "code": "REQUEST.INVALID",
-    "message": "Khoảng thời gian báo cáo không hợp lệ.",
+    "message": "Invalid report date range.",
     "requestId": "req_c84e17",
     "details": {
       "fields": [
@@ -189,13 +189,13 @@ Cần phân biệt định nghĩa công khai với tài liệu vận hành nội
 }
 ```
 
-Mã chính mô tả nhóm thất bại. Mã chi tiết như `INVALID_RANGE` cũng là hợp đồng nếu client dùng nó; cần định nghĩa và quản lý thay đổi tương tự. Không để phần `details` thành nơi chứa tùy ý mọi dữ liệu còn lại.
+The primary code describes the failure category. Detail codes like `INVALID_RANGE` are also part of the contract if clients depend on them; define and manage changes to them similarly. Never let `details` become an arbitrary dumping ground for leftover data.
 
-Yêu cầu ví dụ giới hạn tối đa **10 lỗi trường** và tối đa **2 KiB cho toàn bộ body lỗi**. Tên trường và mã chi tiết nằm trong danh sách cho phép; không phản chiếu giá trị nhạy cảm người gọi nhập. Khi vượt giới hạn, trả bản tóm tắt đúng schema, không cắt thô chuỗi JSON.
+The example requirement caps errors at **10 field errors** and **2 KiB for the entire error body**. Field names and detail codes come from allowlists; never reflect sensitive caller-supplied values. When limits are exceeded, return a schema-valid summary rather than raw-truncating JSON strings.
 
-### 6.2. Bản dịch chỉ thay đổi lớp hiển thị
+### 6.2. Translations change only the presentation layer
 
-Cùng một tình huống có thể trả:
+The same situation may return:
 
 ```text
 code: REQUEST.INVALID
@@ -203,13 +203,13 @@ message (vi): Dữ liệu yêu cầu không hợp lệ.
 message (en): The request data is invalid.
 ```
 
-Mã giữ nguyên khi chỉ đổi ngôn ngữ. Thông điệp không được thêm chi tiết nội bộ trong một bản dịch ít được kiểm tra hơn.
+The code stays identical when only language changes. Messages must never sneak in internal details in a less-reviewed translation.
 
-Client không so sánh `message == "Dữ liệu yêu cầu không hợp lệ."` để quyết định hành động. Message có thể đổi dấu câu hoặc diễn đạt mà ngữ nghĩa mã vẫn giữ nguyên.
+Clients must not compare `message == "The request data is invalid."` to branch logic. Punctuation or phrasing in messages may change while code semantics remain constant.
 
-### 6.3. Không rò dữ liệu qua mã hoặc metadata
+### 6.3. No data leakage through codes or metadata
 
-Cấm các dạng mã chứa dữ liệu động:
+Prohibit dynamic-data codes such as:
 
 ```text
 USER_nguyen@example.com_NOT_FOUND
@@ -217,17 +217,17 @@ REPORT_TENANT_928_DENIED
 SQL_STATE_..._TOKEN_...
 ```
 
-Các định danh request, thời gian chờ hoặc lỗi trường phải nằm ở trường có kiểu và chính sách riêng khi cần. Không nhúng dữ liệu vào tên mã để tránh phải khai báo schema.
+Request identifiers, wait durations, or field errors belong in typed fields with dedicated policies when needed. Never embed data inside code names to avoid declaring a schema.
 
-Một trường mới là “tùy chọn” về cú pháp vẫn có thể phá ranh giới riêng tư. Thêm `actualTenant`, `requiredRole` hoặc tên bảng có thể làm lộ điều mã công khai đang cố che.
+A syntactically "optional" new field can still breach privacy boundaries. Adding `actualTenant`, `requiredRole`, or table names can expose what the public code intentionally hides.
 
-## 7. Ánh xạ lỗi tại ranh giới tin cậy
+## 7. Mapping errors at the trust boundary
 
-### 7.1. Điểm ánh xạ có thẩm quyền
+### 7.1. Authoritative mapping point
 
-Một thư viện chung có thể cung cấp danh mục và schema, nhưng chính sách tiết lộ cần ngữ cảnh endpoint và danh tính gọi. Không áp dụng một ánh xạ thiếu ngữ cảnh cho mọi nơi.
+A shared library can provide the catalog and schema, but disclosure policies require endpoint context and caller identity. Never apply a context-free mapping everywhere.
 
-Ví dụ:
+Example:
 
 ```text
 mapFailure(internalReason, endpointPolicy, callerContext):
@@ -244,60 +244,60 @@ mapFailure(internalReason, endpointPolicy, callerContext):
     return COMMON.INTERNAL_ERROR with no internal details
 ```
 
-Mã giả thể hiện chính sách, không thay thế kiểm tra quyền. Khi kiểm tra quyền không trả quyết định hợp lệ, thao tác được bảo vệ phải bị chặn theo yêu cầu; việc chọn mã chỉ quyết định thông tin trả ra.
+The pseudocode expresses policy, not authorization replacement. When authorization fails to return a valid decision, the protected operation must be blocked per requirement; code selection only decides what information is returned.
 
-### 7.2. Phụ thuộc bên ngoài không quyết định hợp đồng công khai
+### 7.2. External dependencies do not dictate the public contract
 
-Nhà cung cấp có thể trả `VENDOR_ACCOUNT_771_BLOCKED` hoặc stack trace. API không chuyển nguyên mã và payload đó cho client. Adapter phân loại kết quả trong phạm vi đã biết, rồi ánh xạ sang danh mục của hệ thống.
+A provider may return `VENDOR_ACCOUNT_771_BLOCKED` or a stack trace. The API does not forward that raw code and payload to clients. The adapter classifies results within known bounds and maps to the system's catalog.
 
-Nếu chưa biết lỗi nhà cung cấp thuộc nhóm nào, dùng lỗi tổng quát và giữ nguyên tắc không mở rộng quyền. Không mặc định coi mọi mã chưa biết là lỗi tạm thời có thể retry.
+If the provider's error falls into an unknown category, emit a generic error and uphold non-escalation rules. Do not treat every unknown code as a transient retryable error by default.
 
-Gateway, parser, middleware và worker cũng có thể tạo lỗi ngoài controller. Phải xác định kênh nào dùng envelope công khai, kênh nào dùng schema sự kiện nội bộ và cách liên kết chúng.
+Gateways, parsers, middleware, and workers can also generate errors outside controllers. Specify which channels use the public envelope, which use internal event schemas, and how they correlate.
 
-### 7.3. Endpoint và phiên bản là một phần ngữ cảnh
+### 7.3. Endpoint and version are part of context
 
-Một mã có thể được dùng ở nhiều endpoint nếu giữ cùng ý nghĩa công khai. Binding HTTP và hành động theo thao tác phải được ghi rõ. Không giả định mọi lần gặp cùng mã đều cho phép cùng một chiến lược retry, bất kể đó là thao tác đọc hay ghi.
+One code can be reused across multiple endpoints if it preserves the same public meaning. HTTP bindings and operation-specific actions must be documented. Do not assume encountering the same code always permits the same retry strategy, regardless of whether the operation is read or write.
 
-Sự thống nhất giữa các endpoint không có nghĩa phải công khai cùng mức chi tiết. Nếu cần mức tiết lộ khác, phải đặc tả rõ chính sách và tránh khiến client suy ra điều ngoài quyền từ việc so sánh các đường gọi.
+Consistency across endpoints does not require disclosing the same level of detail. Where different disclosure levels are needed, specify the policy clearly and prevent callers from inferring unauthorized facts by comparing call paths.
 
-## 8. Mã lỗi, retry và kết quả thực thi là các khái niệm riêng
+## 8. Error codes, retries, and execution outcomes are separate concepts
 
-### 8.1. Mã lỗi không chứng minh chưa có tác dụng phụ
+### 8.1. An error code does not prove absence of side effects
 
-Giả sử API tạo bản xuất đã commit tác vụ nhưng mất kết nối trước khi trả response. Lần gọi có thể kết thúc với timeout hoặc `COMMON.TEMPORARILY_UNAVAILABLE`. Client không được suy ra rằng tác vụ chưa tồn tại.
+Suppose the export-creation API committed a job but lost the connection before returning a response. The call may finish with a timeout or `COMMON.TEMPORARILY_UNAVAILABLE`. Clients must not infer the job does not exist.
 
-Cần tách:
+Separate:
 
-| Thông tin | Ví dụ | Vai trò |
+| Information | Example | Role |
 | --- | --- | --- |
-| Loại thất bại công khai | `COMMON.TEMPORARILY_UNAVAILABLE` | Mô tả lớp lỗi được phép biết |
-| Trạng thái nghiệp vụ | `QUEUED`, `RUNNING`, `COMPLETED` | Do nguồn trạng thái tác vụ có thẩm quyền cung cấp |
-| Mức chắc chắn về thực thi | Chưa bắt đầu, đã xác nhận, chưa biết | Định hướng đối soát và kiểm soát lặp |
-| Chính sách gửi lại | Cùng khóa idempotency, trong cửa sổ cho phép | Hạn chế tác dụng phụ lặp |
+| Public failure type | `COMMON.TEMPORARILY_UNAVAILABLE` | Describes the permitted failure class |
+| Business state | `QUEUED`, `RUNNING`, `COMPLETED` | Supplied by the authoritative job-state source |
+| Execution certainty | Not started, confirmed, unknown | Guides reconciliation and anti-duplication controls |
+| Resubmission policy | Same idempotency key within permitted window | Limits duplicate side effects |
 
-Không đưa `RUNNING` vào danh mục lỗi chỉ vì thao tác chưa hoàn tất. Trạng thái xử lý bình thường cần mô hình riêng.
+Do not put `RUNNING` in the error catalog just because an operation has not finished. Normal processing states need their own model.
 
-Nếu công khai mức chắc chắn hoặc chỉ dẫn retry trong envelope, các trường đó cũng phải có schema, ngữ nghĩa và chính sách tiết lộ. Không thêm một boolean `retryable: true` mà bỏ qua loại thao tác, idempotency và tình trạng thực thi.
+If certainty levels or retry hints are exposed in the envelope, those fields also need schemas, semantics, and disclosure policies. Never add a boolean `retryable: true` while ignoring operation type, idempotency, and execution state.
 
-### 8.2. Điều kiện cho retry tác vụ ghi
+### 8.2. Conditions for retrying write operations
 
-Ví dụ API tạo bản xuất dùng khóa idempotency trong phạm vi danh tính gọi, tenant và loại thao tác:
+The export-creation API example uses an idempotency key scoped by caller identity, tenant, and operation type:
 
-- Cùng khóa, cùng nội dung trong cửa sổ hỗ trợ không tạo tác vụ logic thứ hai.
-- Cùng khóa nhưng khác nội dung trả xung đột theo hợp đồng.
-- Trả lại mã tác vụ hoặc kết quả phải kiểm tra quyền hiện hành.
-- Khi chưa biết kết quả, client đối soát hoặc gửi lại cùng khóa theo hợp đồng; không tự đổi khóa để né xung đột.
-- Lỗi thiếu quyền không được chuyển thành vòng retry chờ được phép.
+- Same key and same payload within the supported window do not create a second logical job.
+- Same key with a different payload returns a conflict per contract.
+- Returning the existing job ID or result still verifies current permissions.
+- When outcome is unknown, clients reconcile or resend with the same key per contract; never swap keys to bypass conflicts.
+- Permission denials must never turn into a retry loop waiting to be allowed.
 
-Danh mục mã phải liên kết tới hợp đồng retry của thao tác. Nó không thay thế yêu cầu idempotency, transaction hay đối soát.
+The code catalog must link to each operation's retry contract. It does not replace idempotency, transaction, or reconciliation requirements.
 
-## 9. Client phải xử lý mã chưa biết an toàn
+## 9. Clients must handle unknown codes safely
 
-### 9.1. Không giả định danh mục sẽ không mở rộng
+### 9.1. Never assume the catalog will not grow
 
-Một mã mới có thể xuất hiện trước khi client cập nhật. Response cũng có thể đến từ proxy và không đúng schema mong đợi. Client cần hai nhánh riêng: mã chưa biết trong envelope hợp lệ và phản hồi không đọc được theo hợp đồng.
+A new code may appear before a client updates. Responses can also come from proxies and break the expected schema. Clients need two distinct branches: unknown codes in a valid envelope, and responses unreadable under the contract.
 
-Mã giả:
+Pseudocode:
 
 ```text
 handleFailure(response):
@@ -324,93 +324,93 @@ handleFailure(response):
             keepApprovedSupportReference()
 ```
 
-Đây là logic ở mức hợp đồng; các trường hợp rate limit hay lỗi tạm thời phải dùng quy tắc endpoint nếu được hỗ trợ. Nhánh mặc định không chuyển lỗi thành thành công, không cấp quyền và không tự gửi lại vô hạn.
+This is contract-level logic; rate limits or transient errors must follow endpoint rules where supported. The default branch never turns an error into success, grants privileges, or auto-retries infinitely.
 
-Thông điệp server vẫn cần hiển thị qua cơ chế an toàn. Không render HTML tùy ý hoặc thực thi dữ liệu trả về vì envelope có mã hợp lệ.
+Server messages still require safe rendering. Never render arbitrary HTML or execute returned data simply because the envelope has a valid code.
 
-### 9.2. Tương thích với mã bổ sung không tự có
+### 9.2. Compatibility with added codes is not automatic
 
-Thêm mã thường có thể triển khai mà không đổi phiên bản nếu client đã cam kết xử lý giá trị chưa biết và mức tiết lộ không tăng. Nhưng client dùng enum đóng, bộ giải mã nghiêm ngặt hoặc switch không có nhánh mặc định có thể bị lỗi.
+Adding a code can often be deployed without changing versions if clients commit to handling unknown values and disclosure does not increase. However, clients using closed enums, strict decoders, or switches without defaults can crash.
 
-Vì vậy, kết luận “chỉ thêm mã nên không breaking” phải có bằng chứng từ hợp đồng và kiểm thử consumer. Nếu không có cơ chế tương thích, cần điều chỉnh lộ trình phát hành hoặc phiên bản.
+Therefore, concluding "adding a code is non-breaking" requires evidence from contracts and consumer tests. Without compatibility mechanisms, adjust the rollout plan or API version.
 
-Trong ví dụ, **Report API v1 yêu cầu consumer dùng fallback an toàn cho mã chưa biết ngay từ đầu**. Tập mã công khai là tập có thể mở rộng; schema envelope xác định rõ phần bắt buộc và cách xử lý trường tùy chọn chưa biết.
+In the example, **Report API v1 requires consumers to implement safe fallbacks for unknown codes from day one**. The public code set is extensible; the envelope schema defines mandatory parts and how unknown optional fields are handled.
 
-## 10. Quản lý vòng đời và phiên bản
+## 10. Lifecycle and version management
 
-### 10.1. Các trạng thái của một mã
+### 10.1. States of a code
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> ACTIVE: Phê duyệt ý nghĩa và chính sách
-    ACTIVE --> DEPRECATED: Có lộ trình ngừng phát
-    DEPRECATED --> RETIRED_RESERVED: Đủ điều kiện kết thúc hỗ trợ
+    DRAFT --> ACTIVE: Approve meaning and policy
+    ACTIVE --> DEPRECATED: Retirement plan established
+    DEPRECATED --> RETIRED_RESERVED: End-of-support criteria met
     RETIRED_RESERVED --> [*]
 ```
 
-- **DRAFT:** chưa được phát ra ngoài.
-- **ACTIVE:** được sử dụng đúng phạm vi đã công bố.
-- **DEPRECATED:** còn phải giữ nghĩa cũ trong thời gian chuyển tiếp.
-- **RETIRED_RESERVED:** ngừng phát trong phạm vi xác định nhưng định danh được giữ chỗ vĩnh viễn, không dùng cho nghĩa mới.
+- **DRAFT:** not yet emitted externally.
+- **ACTIVE:** used within its published scope.
+- **DEPRECATED:** old meaning must still be maintained during transition.
+- **RETIRED_RESERVED:** no longer emitted in the defined scope, but the identifier is permanently reserved and never reused for a new meaning.
 
-Consumer có thể vẫn gặp mã cũ từ bản ghi lịch sử hoặc môi trường chưa nâng cấp. Ngừng phát mới không đồng nghĩa được xóa mọi khả năng đọc dữ liệu cũ.
+Consumers may still encounter old codes in historical records or un-upgraded environments. Stopping new emissions does not justify deleting all ability to read old data.
 
-### 10.2. Đánh giá loại thay đổi
+### 10.2. Evaluating types of changes
 
-| Thay đổi | Đánh giá | Cách xử lý |
+| Change | Assessment | Handling |
 | --- | --- | --- |
-| Sửa chính tả message, giữ nghĩa và mức tiết lộ | Thường tương thích | Kiểm thử bản dịch và xác nhận client không parse message |
-| Đổi tên exception nội bộ, giữ ánh xạ công khai | Tương thích nếu ánh xạ giữ đúng | Kiểm thử hồi quy mapper và consumer |
-| Thêm mã với fallback an toàn đã được cam kết | Có thể tương thích | Kiểm thử client cũ, xem xét tiết lộ và hành động |
-| Đổi tên mã công khai | Thay đổi hợp đồng | Giữ mã cũ hoặc phát hành phiên bản theo lộ trình |
-| Dùng cùng mã nhưng đổi hướng xử lý từ dừng sang retry | Thay đổi ngữ nghĩa | Thiết kế mã hoặc phiên bản mới và chuyển tiếp rõ ràng |
-| Tách mã tổng quát thành hai mã xác nhận tồn tại | Thay đổi chính sách tiết lộ | Đánh giá rủi ro; có thể không được phép dù client đọc được |
-| Gộp mã làm mất hướng dẫn sửa lỗi cần thiết | Có thể phá hành vi consumer | Đánh giá ca sử dụng, không chỉ kiểm tra schema |
-| Thêm trường tùy chọn chứa tenant thật | Có thể tăng tiết lộ | Kiểm tra quyền và chính sách dữ liệu trước khi thêm |
-| Đổi binding HTTP khiến client đi nhánh thành công | Thay đổi giao thức quan trọng | Kiểm thử toàn hợp đồng, chọn lộ trình phù hợp |
-| Tái dùng mã đã bỏ cho nghĩa khác | Không được phép trong ví dụ | Tạo định danh mới |
+| Fix typo in message, keeping meaning and disclosure | Usually compatible | Test translations and verify clients do not parse messages |
+| Rename internal exception while keeping public mapping | Compatible if mapping holds | Regression test mapper and consumers |
+| Add a code with committed safe fallback | Potentially compatible | Test old clients; review disclosure and actions |
+| Rename a public code | Contract change | Keep old code or release version per roadmap |
+| Keep code but change action from stop to retry | Semantic change | Design new code or version with clear transition |
+| Split generic code into two revealing existence | Disclosure policy change | Assess risk; may be disallowed even if clients parse it |
+| Merge codes losing necessary remediation guidance | Can break consumer behavior | Assess use cases, not just schema checks |
+| Add optional field containing real tenant | Can increase disclosure | Check permissions and data policy before adding |
+| Change HTTP binding so clients take success path | Major protocol change | Test full contract; choose appropriate migration path |
+| Reuse retired code for a different meaning | Disallowed in the example | Create a new identifier |
 
-Ổn định là yêu cầu về cả producer lẫn consumer. Tài liệu không thể sửa được một client thực tế đang suy luận bằng tiền tố hoặc thông điệp.
+Stability applies to both producers and consumers. Documentation alone cannot fix an actual client branching on prefixes or messages.
 
-### 10.3. Chuyển tiếp không phát hai nghĩa cùng lúc
+### 10.3. Transitioning without emitting two conflicting meanings at once
 
-Giả sử mã cũ `EXPORT.ERROR` đang gộp nhiều lỗi và muốn thay bằng danh mục rõ hơn. Có thể giữ cách ánh xạ cũ cho hợp đồng v1, đồng thời dùng mã mới trong phiên bản hợp đồng mới. Mỗi hợp đồng phải xác định một mã chính có thẩm quyền cho mỗi lỗi.
+Suppose an old code `EXPORT.ERROR` bundles multiple errors and you want a clearer catalog. You can retain the old mapping for the v1 contract while using new codes in a new contract version. Each contract must identify one authoritative primary code per error.
 
-Nếu có alias, alias chỉ liên kết các định danh **thật sự cùng nghĩa và cùng chính sách tiết lộ**. Không alias lỗi “chưa thực thi” sang lỗi có thể đã commit. Không đưa hai mã chính có nghĩa khác nhau vào một response để client tự chọn.
+If aliases exist, aliases link only identifiers with **genuinely identical meaning and disclosure policy**. Never alias a "not executed" error to one that may have committed. Never put two primary codes with different meanings in one response for the client to pick from.
 
-Thông tin phiên bản hợp đồng không được cho client vượt quyền. Việc yêu cầu phiên bản cũ không phải lý do để tiếp tục tiết lộ thông tin đã xác định là lỗ hổng.
+Contract version info must not let clients bypass permissions. Requesting an older version is no reason to keep disclosing information identified as a vulnerability.
 
-### 10.4. Điều kiện ngừng hỗ trợ
+### 10.4. Conditions for ending support
 
-Kế hoạch cần ghi phạm vi consumer, thời hạn cam kết, kênh thông báo đã được thống nhất và bằng chứng nâng cấp. Không dùng “không thấy traffic hôm qua” làm bằng chứng rằng không còn client cũ.
+Plans must state consumer scope, commitment dates, agreed communication channels, and upgrade evidence. Do not use "saw no traffic yesterday" as proof that no old clients remain.
 
-Lịch sử danh mục cần giữ định nghĩa, binding và thời điểm hiệu lực để diễn giải sự kiện cũ. Không sửa ngược mô tả khiến lỗi đã phát trong quá khứ bị hiểu thành một nghĩa khác.
+Catalog history must retain definitions, bindings, and effective dates to interpret historical events. Never retroactively edit descriptions so past errors get reinterpreted with a different meaning.
 
-## 11. Kiến trúc thực thi và logging
+## 11. Implementation architecture and logging
 
-### 11.1. Danh mục không chỉ nằm trong tài liệu
+### 11.1. The catalog lives beyond documentation
 
-Một kiến trúc có thể dùng:
+An architecture may use:
 
 ```mermaid
 flowchart LR
-    A[Đặc tả mã và schema] --> B[Kiểm tra danh mục]
-    B --> C[Mapper phía server]
-    B --> D[Tài liệu và hằng số client]
-    C --> E[Envelope công khai]
-    C --> F[Sự kiện nội bộ tối thiểu]
-    E --> G[Consumer và fallback an toàn]
-    F --> H[Kho chẩn đoán có phân quyền]
+    A[Code and schema spec] --> B[Catalog validation]
+    B --> C[Server-side mapper]
+    B --> D[Docs and client constants]
+    C --> E[Public envelope]
+    C --> F[Minimal internal event]
+    E --> G[Consumers and safe fallbacks]
+    F --> H[Authorized diagnostic store]
 ```
 
-Các thành phần có thể sinh từ cùng nguồn hoặc được đối chiếu tự động. Yêu cầu quan trọng là truy được mã triển khai tới định nghĩa đã duyệt; không bắt buộc dùng một công cụ sinh code cụ thể.
+Artifacts may be generated from a single source or verified automatically. The key requirement is tracing deployed codes back to approved definitions; no specific code-generation tool is mandated.
 
-Không bắt client và server luôn nâng cấp đồng thời. Thư viện dùng chung giúp giảm lỗi gõ nhưng không thay thế khả năng xử lý phiên bản khác nhau.
+Do not force clients and servers to always upgrade simultaneously. Shared libraries reduce typos but do not replace cross-version compatibility handling.
 
-### 11.2. Liên kết công khai và nội bộ bằng mã tương quan
+### 11.2. Linking public and internal via correlation IDs
 
-Ví dụ sự kiện nội bộ:
+Internal event example:
 
 ```json
 {
@@ -424,120 +424,120 @@ Ví dụ sự kiện nội bộ:
 }
 ```
 
-Sự kiện không chứa token, body đầy đủ hoặc nội dung bản xuất. `internalReason` lấy từ tập kiểm soát và chỉ xuất hiện trong kênh có quyền phù hợp. Không cho người gọi tra cứu sự kiện bằng `requestId` mà bỏ xác thực, tenant và quyền hỗ trợ.
+The event omits tokens, full bodies, or export contents. `internalReason` comes from a controlled set and appears only in channels with appropriate permissions. Do not let callers look up events by `requestId` while bypassing authentication, tenant, and support permissions.
 
-Khi lỗi chưa biết, có thể ghi nhóm nội bộ `UNCLASSIFIED` kèm tham chiếu chẩn đoán đã bảo vệ. Không dùng tên exception hoặc chuỗi message tự do làm mã công khai hay nhãn metric.
+For unknown errors, log an internal category like `UNCLASSIFIED` alongside a protected diagnostic reference. Never use exception names or free-form messages as public codes or metric labels.
 
-### 11.3. Quan sát drift và phục hồi danh mục
+### 11.3. Observing drift and recovering the catalog
 
-Metric theo `publicCode` hữu ích khi tập giá trị được kiểm soát. Mã không nằm trong danh mục phải đi vào nhóm theo dõi hữu hạn và cảnh báo, tránh sinh chuỗi metric mới từ dữ liệu tùy ý.
+Metrics keyed by `publicCode` are useful when the value set is controlled. Out-of-catalog codes must go to a finite tracking bucket and trigger alerts, avoiding spawning new metric series from arbitrary data.
 
-Nhóm cần phát hiện cả mã sai và ánh xạ sai: mọi mã đều hợp lệ nhưng timeout phân quyền bị ánh xạ thành `REPORT.NOT_AVAILABLE` có thể che sự cố vận hành. Log nội bộ cần giữ đúng phân loại được phép, dù các nguyên nhân được gom chung bên ngoài.
+Teams must detect both invalid codes and wrong mappings: every code could be valid while an authorization timeout gets mapped to `REPORT.NOT_AVAILABLE`, masking an operational outage. Internal logs must preserve accurate allowed classifications even when causes are grouped externally.
 
-Khi rollback phần mềm, phải khôi phục cấu hình mapper tương thích với phiên bản đang chạy. Lịch sử danh mục và chỗ giữ mã đã nghỉ không bị xóa theo rollback. Phát lại event cũ cần đọc theo phiên bản hợp đồng lúc event được tạo.
+During software rollbacks, restore mapper configs compatible with the running version. Catalog history and retired-code reservations must not be erased on rollback. Replaying old events must interpret them under the contract version active when created.
 
-## 12. Bộ yêu cầu bảo mật có thể kiểm chứng
+## 12. Verifiable security requirements suite
 
-Bộ yêu cầu sau dành cho Report API v1 của ví dụ. “Đã duyệt” nghĩa là có định nghĩa, chủ sở hữu và chính sách được xác định trước khi phát mã ra ngoài.
+The following requirements apply to the example's Report API v1. "Approved" means having a definition, owner, and policy established before emitting the code externally.
 
-| Mã yêu cầu | Yêu cầu và tiêu chí đo | Rủi ro | Điểm thực thi, chủ sở hữu |
+| Requirement ID | Requirement and measurable criteria | Risk | Enforcement point, owner |
 | --- | --- | --- | --- |
-| EC-01 | Mỗi mã phát trong envelope lỗi có đúng một hồ sơ danh mục; không có mã ngoài danh mục ở các luồng được kiểm thử | R-01, R-06 | Danh mục và mapper; nhóm API |
-| EC-02 | Mã ASCII dạng NAMESPACE.REASON, dài 3–64 ký tự, không chứa dữ liệu động; kiểm tra quy tắc ở bước xác nhận hợp đồng | R-01, R-06 | Kiểm tra danh mục; nhóm nền tảng |
-| EC-03 | Refactor nội bộ, đổi ngôn ngữ hoặc message không đổi code, nghĩa, binding và hành động đã cam kết của cùng tình huống | R-01, R-05 | Mapper và contract test; nhóm API, giao diện |
-| EC-04 | Endpoint getReport và downloadReport gom trường hợp vắng mặt và ngoài phạm vi tiết lộ thành REPORT.NOT_AVAILABLE; không rò nguyên nhân qua details, header hoặc endpoint liên quan | R-02, R-06 | Ranh giới API, chính sách tra cứu; nhóm phân quyền |
-| EC-05 | Không dùng lại mã RETIRED_RESERVED, không sửa nghĩa của mã cũ trong cùng hợp đồng; mọi thay đổi có phân loại tác động | R-03, R-04 | Lịch sử danh mục, review thay đổi; chủ hợp đồng |
-| EC-06 | Consumer v1 có fallback cho mã chưa biết và response sai schema: không coi là thành công, không tự cấp quyền hoặc retry tác dụng phụ vô hạn | R-08 | Client chính thức và bộ kiểm thử tương thích; nhóm consumer |
-| EC-07 | Mỗi mã có hướng hành động và binding theo thao tác; mã lỗi không tự chứng minh chưa có tác dụng phụ hoặc thay thế điều kiện idempotency | R-03, R-08 | Đặc tả thao tác, client retry; nhóm tác vụ |
-| EC-08 | Chỉ trả details theo schema được duyệt; tối đa 10 lỗi trường, body lỗi tối đa 2 KiB; không phản chiếu token, input nhạy cảm hay nguyên nhân nội bộ | R-05, R-06 | Serializer lỗi; nhóm API |
-| EC-09 | Mọi ánh xạ lỗi tại ranh giới ứng dụng có sự kiện tối thiểu nối publicCode, requestId, phiên bản hợp đồng và nhóm nguyên nhân; log không chứa bí mật | R-07 | Logger và quyền tra cứu; nhóm vận hành |
-| EC-10 | Mã nhà cung cấp hoặc exception chưa phân loại không đi nguyên trạng ra ngoài; dùng fallback công khai và giữ kiểm soát quyền | R-01, R-06, R-08 | Adapter, gateway, handler; nhóm tích hợp |
-| EC-11 | Thay đổi bổ sung mã chỉ coi là tương thích khi kiểm thử consumer cũ và chính sách tiết lộ đạt; không suy luận từ việc schema vẫn parse được | R-02, R-03, R-08 | Kiểm thử phiên bản; chủ hợp đồng |
-| EC-12 | Khôi phục hoặc rollback giữ được định nghĩa mã cũ, mã đã giữ chỗ và mapping phù hợp; event lịch sử được giải thích theo phiên bản gốc | R-04, R-07 | Kho phiên bản và runbook; nhóm vận hành |
+| EC-01 | Every code emitted in error envelopes has exactly one catalog record; zero out-of-catalog codes in tested flows | R-01, R-06 | Catalog and mapper; API team |
+| EC-02 | ASCII codes formatted `NAMESPACE.REASON`, 3–64 chars, containing no dynamic data; rules verified at contract validation | R-01, R-06 | Catalog validator; platform team |
+| EC-03 | Internal refactoring, language changes, or message edits do not change code, meaning, binding, or committed action for the same scenario | R-01, R-05 | Mapper and contract tests; API and UI teams |
+| EC-04 | `getReport` and `downloadReport` collapse absent and out-of-scope resources into `REPORT.NOT_AVAILABLE`; no cause leaks via details, headers, or related endpoints | R-02, R-06 | API boundary, lookup policy; authorization team |
+| EC-05 | Never reuse `RETIRED_RESERVED` codes or alter old codes' meaning in the same contract; all changes carry impact classification | R-03, R-04 | Catalog history, change review; contract owner |
+| EC-06 | v1 consumers have fallbacks for unknown codes and malformed envelopes: never treat as success, grant privileges, or retry side effects infinitely | R-08 | Official clients and compatibility suite; consumer teams |
+| EC-07 | Every code defines client action and per-operation binding; error codes never substitute for execution certainty or idempotency conditions | R-03, R-08 | Operation specs, client retry logic; jobs team |
+| EC-08 | Return details only per approved schema; max 10 field errors, max 2 KiB error body; never reflect tokens, sensitive inputs, or internal causes | R-05, R-06 | Error serializer; API team |
+| EC-09 | Every error mapping at the app boundary emits a minimal event linking `publicCode`, `requestId`, contract version, and cause category; logs contain no secrets | R-07 | Logger and lookup permissions; operations team |
+| EC-10 | Vendor codes or unclassified exceptions never pass through verbatim; emit public fallback and preserve authorization controls | R-01, R-06, R-08 | Adapters, gateway, handlers; integration team |
+| EC-11 | Code-addition changes are considered compatible only when old consumer tests and disclosure policy checks pass; never infer from schema parseability alone | R-02, R-03, R-08 | Version testing; contract owner |
+| EC-12 | Recovery or rollback preserves old code definitions, reserved codes, and matching mappings; historical events are interpreted per original version | R-04, R-07 | Version store and runbook; operations team |
 
-EC-01 không chỉ dựa vào số lần chạy test. Bằng chứng triển khai còn cần đường fallback, giới hạn nơi tạo mã và kiểm soát phát hành. EC-04 cần kiểm thử các thuộc tính phản hồi và đường truy cập liên quan; giống chuỗi mã chưa đủ.
+EC-01 does not rest solely on test-run counts. Implementation evidence also requires fallback paths, restrictions on where codes are constructed, and release controls. EC-04 requires testing response attributes and related access paths; matching code strings alone is insufficient.
 
-EC-09 mô tả bằng chứng vận hành, không mặc định mọi lỗi validation đều là audit giao dịch bắt buộc. Nếu một hành động nhạy cảm cần audit bền vững trước thực thi hoặc phát hành, phải có yêu cầu riêng về thời điểm ghi và hành vi khi kho audit lỗi.
+EC-09 describes operational evidence and does not imply every validation error requires mandatory transaction auditing. If a sensitive action needs durable audit before execution or publication, write separate requirements for write timing and audit-store failure handling.
 
-## 13. Ma trận kiểm thử và bằng chứng nghiệm thu
+## 13. Test matrix and acceptance evidence
 
-| Ca | Thao tác | Kết quả mong đợi | Yêu cầu |
+| Case | Action | Expected result | Requirement |
 | --- | --- | --- | --- |
-| AT-01 | Quét danh mục để tìm trùng, sai định dạng và mã không có owner | Không có lỗi; mã đã nghỉ vẫn được giữ chỗ | EC-01, EC-02, EC-05 |
-| AT-02 | Đổi tên exception hoặc adapter mà giữ nguyên tình huống nghiệp vụ | Mã công khai, nghĩa và binding đã cam kết không đổi | EC-03 |
-| AT-03 | Gửi cùng lỗi với ngôn ngữ vi và en | Code và schema giữ nguyên; message được dịch, không thêm dữ liệu nội bộ | EC-03, EC-08 |
-| AT-04 | So sánh báo cáo không tồn tại và báo cáo tenant khác | Cùng lớp thông tin công khai; không lộ qua details, header, danh sách hay tải | EC-04 |
-| AT-05 | Tạo đề xuất dùng lại mã đã nghỉ hoặc đổi clientAction của mã cũ | Bị phát hiện là không phù hợp hoặc thay đổi hợp đồng cần xử lý | EC-05 |
-| AT-06 | Cho client cũ nhận mã mới hợp lệ và lần khác nhận body HTML từ proxy | Fallback an toàn; không parse message để suy ra quyền hoặc retry | EC-06, EC-11 |
-| AT-07 | Commit tác vụ rồi mất phản hồi trước client | Không suy ra chưa thực thi; đối soát hoặc cùng khóa theo hợp đồng | EC-07 |
-| AT-08 | Gửi validation có token giả, nhiều trường và input dài | Không lộ token; đúng schema và giới hạn body 2 KiB, tối đa 10 lỗi trường | EC-08 |
-| AT-09 | Nhà cung cấp trả mã chứa ID tài khoản và thông báo nội bộ | Mã/payload thô không ra công khai; sự kiện nội bộ có giới hạn | EC-09, EC-10 |
-| AT-10 | Bộ kiểm tra quyền timeout hoặc trả lỗi không biết | Thao tác vẫn bị chặn khi chưa đủ quyền; mã chỉ mô tả kết quả được phép công khai | EC-07, EC-10 |
-| AT-11 | Triển khai mã mới với consumer dùng enum đóng | Phát hiện lỗi tương thích; không tự coi là thay đổi an toàn | EC-11 |
-| AT-12 | Rollback server và đọc event của phiên bản trước | Mapping tương thích; diễn giải event theo định nghĩa gốc, không tái dùng mã | EC-12 |
-| AT-13 | Gây lỗi parser, middleware, gateway và handler | Mỗi ranh giới có hành vi đã đặc tả; không có tên exception hay trang debug ngoài hợp đồng | EC-01, EC-10 |
-| AT-14 | Tra requestId bằng người dùng không có quyền hỗ trợ hoặc sai tenant | Không lộ log, nguyên nhân nội bộ hoặc dữ liệu người khác | EC-09 |
+| AT-01 | Scan catalog for duplicates, bad formats, and unowned codes | Zero errors; retired codes remain reserved | EC-01, EC-02, EC-05 |
+| AT-02 | Rename internal exceptions or adapters while keeping business scenario | Public code, meaning, and committed bindings unchanged | EC-03 |
+| AT-03 | Trigger same error in `vi` and `en` locales | Code and schema unchanged; message translated without adding internal data | EC-03, EC-08 |
+| AT-04 | Compare nonexistent report with another tenant's report | Identical public disclosure class; no leaks via details, headers, listings, or downloads | EC-04 |
+| AT-05 | Propose reusing a retired code or changing `clientAction` of an existing code | Flagged as disallowed or breaking contract change requiring handling | EC-05 |
+| AT-06 | Feed valid new code and, separately, proxy HTML body to an older client | Safe fallback; never parses messages to infer permissions or retries | EC-06, EC-11 |
+| AT-07 | Commit job then lose response before client | Does not infer non-execution; reconciles or reuses same key per contract | EC-07 |
+| AT-08 | Send validation payload with synthetic token, many fields, and long input | No token leak; schema-valid and within 2 KiB / 10-field-error limits | EC-08 |
+| AT-09 | Provider returns code containing account ID and internal message | Raw code/payload suppressed publicly; internal event bounded | EC-09, EC-10 |
+| AT-10 | Authorization checker times out or returns unknown error | Operation blocked without permissions; code reflects only publicly permitted result | EC-07, EC-10 |
+| AT-11 | Deploy new code against consumer using closed enum | Compatibility break detected; not assumed safe | EC-11 |
+| AT-12 | Roll back server and read events from previous version | Compatible mappings; historical events interpreted per original definition without reusing codes | EC-12 |
+| AT-13 | Induce parser, middleware, gateway, and handler errors | Each boundary follows specified behavior; no exception names or out-of-contract debug pages | EC-01, EC-10 |
+| AT-14 | Query `requestId` as user lacking support role or in wrong tenant | No logs, internal causes, or other users' data exposed | EC-09 |
 
-Kiểm thử contract cần so sánh trường máy đọc và thuộc tính có ý nghĩa, không snapshot toàn response gồm timestamp, requestId và message rồi coi mọi khác biệt là breaking. Ngược lại, chỉ kiểm tra code bằng nhau sẽ bỏ sót thay đổi về HTTP status, details hoặc tác dụng phụ.
+Contract tests must compare machine-readable fields and meaningful properties rather than snapshotting full responses with timestamps, `requestId`, and `message` and treating any diff as breaking. Conversely, asserting code equality alone misses changes to HTTP status, `details`, or side effects.
 
-Với che sự tồn tại, cần xét thêm kích thước, cache, redirect, thời gian và kênh liên quan theo mô hình đe dọa. Kiểm thử thời gian dùng tập mẫu và điều kiện tải định trước; không khẳng định không có rò rỉ chỉ từ một cặp request.
+For existence hiding, examine size, caching, redirects, timing, and related channels per the threat model. Timing tests use predefined sample sets and load conditions; do not claim zero leaks from a single request pair.
 
-Bằng chứng nghiệm thu nên gồm danh mục đã duyệt, kết quả producer/consumer test, response đã làm sạch và sự kiện nội bộ tối thiểu. Dùng dữ liệu giả; không đưa bí mật thật vào bộ test để tìm rò rỉ.
+Acceptance evidence should include the approved catalog, producer/consumer test results, sanitized responses, and minimal internal events. Use synthetic data; never inject real secrets into tests to probe for leaks.
 
-## 14. Áp dụng trong vòng đời phát triển
+## 14. Applying across the development lifecycle
 
-### 14.1. Khi phân tích yêu cầu và thiết kế
+### 14.1. During requirements analysis and design
 
-Với mỗi lỗi công khai dự kiến, nhóm trả lời:
+For each anticipated public error, the team answers:
 
-1. Người gọi được phép biết sự khác biệt nào?
-2. Mã có dẫn tới một hành động client hợp lệ, khác với mã đang có không?
-3. Điều kiện thực thi và tác dụng phụ có được mô tả chính xác không?
-4. Endpoint, phiên bản và nhóm người gọi nào nằm trong phạm vi?
-5. Consumer cũ sẽ làm gì nếu gặp mã mới?
+1. Which distinction is the caller permitted to know?
+2. Does the code drive a valid, distinct client action compared to existing codes?
+3. Are execution conditions and side effects accurately represented?
+4. Which endpoints, versions, and caller groups are in scope?
+5. How will older consumers react if they encounter a new code?
 
-Đưa mã và chính sách vào thiết kế API trước khi nhiều consumer phụ thuộc. Liên kết chúng với rủi ro, yêu cầu và test ID.
+Incorporate codes and policies into API design before consumers depend on ad-hoc behavior. Link them to risks, requirements, and test IDs.
 
-### 14.2. Khi triển khai và phát hành
+### 14.2. During implementation and release
 
-Lập trình viên chọn mã từ danh mục, không tự tạo từ chuỗi exception. Review cần kiểm tra ngữ nghĩa và tiết lộ, ngoài việc kiểm tra tên và định dạng.
+Developers select codes from the catalog rather than inventing them from exception strings. Reviews inspect semantics and disclosure in addition to naming and format.
 
-Bản phát hành phải có danh mục, mapper và tài liệu tương thích. Nếu sinh hằng số client, cần kiểm tra việc sinh không biến tập mã mở thành enum đóng không có fallback.
+Releases must include the catalog, mappers, and compatibility docs. If generating client constants, verify generation does not turn an extensible code set into a closed enum lacking fallbacks.
 
-Thay đổi bảo mật khẩn cấp vẫn cần ghi lại tác động, triển khai sửa và kiểm tra các consumer liên quan. Mục tiêu là ngăn tiết lộ hoặc truy cập sai, đồng thời giữ mức tương thích có thể duy trì an toàn.
+Emergency security fixes still require impact notes, rollout of fixes, and verification of affected consumers. The goal is stopping leaks or wrong access while maintaining safe compatibility where feasible.
 
-### 14.3. Khi vận hành
+### 14.3. During operations
 
-Theo dõi mã ngoài danh mục, tỷ lệ fallback, thay đổi phân bố mã và phản ánh từ consumer. Không dùng publicCode làm nguồn duy nhất để kết luận nguyên nhân: cùng mã có thể gom nhiều lỗi vì chính sách riêng tư.
+Monitor out-of-catalog codes, fallback rates, code distribution shifts, and consumer reports. Never rely solely on `publicCode` to diagnose root causes: one code may group multiple causes for privacy policy reasons.
 
-Khi có sai ánh xạ, xác định dữ liệu đã tiết lộ và hành động client đã thực hiện. Chỉ đổi chuỗi mã không thu hồi được thông tin hoặc tác dụng phụ đã xảy ra.
+When a mis-mapping occurs, determine what data was disclosed and what actions clients took. Changing the code string alone does not retract disclosed data or undo side effects.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Vì sao không đáp ứng | Cách sửa |
+| Mistake | Why non-compliant | Fix |
 | --- | --- | --- |
-| Giữ chuỗi nhưng đổi nghĩa | Client thực hiện hành động theo hợp đồng cũ | Đánh giá ngữ nghĩa, tạo mã hoặc phiên bản khi cần |
-| Dùng tên exception làm code | Refactor nội bộ thành thay đổi công khai | Mapper qua danh mục có chủ sở hữu |
-| Mỗi nguyên nhân nội bộ có một mã riêng | Tiết lộ quá nhiều và tăng gánh nặng tương thích | Gom theo hành động hợp lệ và chính sách tiết lộ |
-| Client suy luận bằng tiền tố mã | Namespace không bảo đảm mọi mã có cùng hướng xử lý | Dùng từng định nghĩa và fallback được đặc tả |
-| Dùng message dịch để phân nhánh | Sửa câu chữ làm thay đổi hành vi | Phân nhánh theo code và schema |
-| Mã chưa biết thì tự retry | Có thể lặp tác dụng phụ hoặc khuếch đại tải | Fallback an toàn, áp dụng hợp đồng thao tác |
-| Thêm details nhưng không review | Trường mới có thể tiết lộ điều code đang che | Schema, danh sách trường, phân tích quyền |
-| Tái sử dụng mã đã bỏ | Consumer cũ hiểu nghĩa cũ | Giữ chỗ vĩnh viễn, tạo mã mới |
-| Cùng thư viện nghĩa là tương thích | Client/server có thể chạy khác phiên bản | Kiểm thử chéo phiên bản và mã chưa biết |
-| Log chứa mọi thứ để giữ API gọn | Chuyển điểm rò từ response sang kho log | Log tối thiểu, kênh chẩn đoán có quyền |
+| Keeping string while changing meaning | Clients act under the old contract | Assess semantics; mint new code or version when needed |
+| Using exception names as codes | Internal refactors become public breaking changes | Map through an owned catalog |
+| Creating a code per internal cause | Over-discloses and multiplies compatibility burden | Group by valid action and disclosure policy |
+| Clients branching on code prefixes | Namespaces do not guarantee uniform handling | Rely on individual definitions and specified fallbacks |
+| Branching on translated messages | Copy edits break client logic | Branch on codes and schemas |
+| Auto-retrying unknown codes | Can repeat side effects or amplify load | Safe fallback; apply operation contract |
+| Adding `details` without review | New fields can leak what the code hides | Schema, field allowlists, permission analysis |
+| Reusing retired codes | Old consumers apply old semantics | Reserve permanently; mint new identifiers |
+| Assuming shared library equals compatibility | Client and server may run different versions | Test cross-version and unknown codes |
+| Dumping everything in logs to keep API clean | Moves leak point from responses to log stores | Minimal logs, authorized diagnostic channels |
 
-## 16. Bài tập vận dụng
+## 16. Applied exercise
 
-Một API dùng `EXPORT_404` cho cả không tìm thấy và thiếu quyền. Nhóm muốn đổi thành `EXPORT_NOT_FOUND` và `EXPORT_WRONG_TENANT`. Client hiện retry mọi mã có tiền tố `EXPORT_`, còn bản dịch tiếng Anh thêm tên bảng trong message. Một mã đã bỏ đang được đề xuất dùng lại cho lỗi timeout.
+An API uses `EXPORT_404` for both not found and unauthorized. The team wants to split it into `EXPORT_NOT_FOUND` and `EXPORT_WRONG_TENANT`. Clients currently retry any code prefixed with `EXPORT_`, and the English translation adds the table name to `message`. A retired code is being proposed for reuse on timeout errors.
 
-Hãy xây dựng:
+Develop:
 
-1. Bảng rủi ro cho các thay đổi trên, nêu tài sản và hành vi bị ảnh hưởng.
-2. Định nghĩa một mã công khai che sự tồn tại, kèm scope, điều kiện, hành động client và binding.
-3. Schema details không phản chiếu dữ liệu nhạy cảm và quy tắc bản dịch.
-4. Kế hoạch chuyển tiếp cho consumer cũ, có xử lý enum đóng và mã chưa biết.
-5. Năm yêu cầu đo được, liên kết với điểm thực thi và ca kiểm thử.
-6. Cách logging nối mã công khai với nguyên nhân nội bộ mà không mở kho log cho người gọi.
+1. A risk table for the changes above, naming affected assets and behaviors.
+2. A definition for a public code that hides existence, including scope, conditions, client action, and bindings.
+3. A `details` schema that reflects no sensitive data, plus translation rules.
+4. A migration plan for old consumers covering closed enums and unknown codes.
+5. Five measurable requirements linked to enforcement points and test cases.
+6. Logging design linking public codes to internal causes without opening log stores to callers.
 
-Gợi ý tự đánh giá: một mã ổn định phải giúp consumer hành động đúng qua nhiều phiên bản, giữ giới hạn tiết lộ và không làm thay cho kiểm tra quyền hoặc xác định kết quả thực thi. Bằng chứng cần kiểm tra cả ngữ nghĩa, tương thích và tác động quan sát được.
+Self-assessment hint: a stable code must enable consumers to act correctly across versions, preserve disclosure limits, and never substitute for authorization checks or execution-outcome determination. Evidence must verify semantics, compatibility, and observable effects.

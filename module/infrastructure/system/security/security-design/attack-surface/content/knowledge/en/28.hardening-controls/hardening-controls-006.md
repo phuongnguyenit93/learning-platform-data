@@ -1,109 +1,109 @@
-# Output encoding: mã hóa đầu ra theo ngữ cảnh
+# Output Encoding: Context-Aware Output Encoding
 
-> Chương: Hardening controls  
-> Đề bài: Output encoding
+> Chapter: Hardening controls  
+> Topic: Output encoding
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao dữ liệu không đáng tin cậy khi được đưa vào HTML, thuộc tính, JavaScript, CSS, URL, JSON, XML và các định dạng đầu ra khác có thể làm thay đổi cách trình duyệt hoặc hệ thống đích diễn giải nội dung.
-- Phân biệt xác thực đầu vào, chuẩn hóa dữ liệu, mã hóa đầu ra và làm sạch HTML.
-- Chọn đúng cơ chế mã hóa theo ngữ cảnh tại vị trí dữ liệu được xuất ra.
-- Sử dụng cơ chế auto-escaping của framework, API DOM an toàn và serializer chuẩn.
-- Kiểm thử các đường xuất dữ liệu để phát hiện XSS, lỗi chèn nội dung và sai lệch khi trình duyệt phân tích cú pháp.
-- Đưa output encoding vào quy trình hardening, code review và kiểm thử bảo mật.
+- Explain why untrusted data placed into HTML, attributes, JavaScript, CSS, URLs, JSON, XML, and other output formats can alter how the browser or target system interprets content.
+- Distinguish input validation, data normalization, output encoding, and HTML sanitization.
+- Choose the appropriate context-specific encoding mechanism at the point where data is emitted.
+- Use framework auto-escaping mechanisms, safe DOM APIs, and standard serializers.
+- Test output paths to detect XSS, content injection bugs, and browser parsing discrepancies.
+- Integrate output encoding into hardening, code review, and security testing workflows.
 
-## 1. Output encoding là gì?
+## 1. What Is Output Encoding?
 
-Output encoding là quá trình chuyển dữ liệu thành biểu diễn phù hợp với một ngữ cảnh đầu ra cụ thể, để dữ liệu được hiểu là nội dung thay vì trở thành cú pháp hoặc lệnh ngoài ý muốn.
+Output encoding is the process of transforming data into a representation suited to a specific output context so that the data is interpreted strictly as content rather than becoming unintended syntax or commands.
 
-Một chuỗi như:
+A string such as:
 
 `<img src=x onerror=alert(1)>`
 
-có thể chỉ là văn bản người dùng nhập. Nếu ứng dụng nối trực tiếp chuỗi đó vào HTML, trình duyệt có thể phân tích nó thành một phần tử HTML và xử lý thuộc tính sự kiện. Khi ứng dụng mã hóa đúng cho ngữ cảnh HTML, các ký tự đặc biệt được biểu diễn thành entity và trình duyệt hiển thị chúng như văn bản.
+may simply be text entered by a user. If an application concatenates that string directly into HTML, the browser can parse it as an HTML element and execute the event attribute. When the application encodes properly for an HTML context, special characters are represented as entities and the browser displays them as text.
 
-Mục tiêu của output encoding là bảo toàn ý nghĩa dữ liệu trong ngữ cảnh mà ứng dụng định xuất. Cùng một chuỗi có thể cần cách xử lý khác nhau khi đặt trong nội dung HTML, thuộc tính HTML, chuỗi JavaScript, thành phần URL hoặc tài liệu XML.
+The goal of output encoding is to preserve the meaning of data within the target context where the application outputs it. The same string may require different handling when placed inside HTML body text, an HTML attribute, a JavaScript string, a URL component, or an XML document.
 
-Output encoding là một hardening control ở điểm xuất dữ liệu. Nó làm giảm khả năng dữ liệu không đáng tin cậy thay đổi cấu trúc hoặc hành vi của nội dung đầu ra. Trong ứng dụng web, kiểm soát này đặc biệt quan trọng để ngăn cross-site scripting (XSS).
+Output encoding is a hardening control at the data egress point. It reduces the ability of untrusted data to alter the structure or behavior of output content. In web applications, this control is especially critical for preventing cross-site scripting (XSS).
 
-### Ví dụ về ranh giới dữ liệu và cú pháp
+### Example of the data vs. syntax boundary
 
-Giả sử ứng dụng hiển thị tên hồ sơ:
+Suppose an application displays a profile name:
 
 ```text
-Giá trị dữ liệu:  Lan <script>alert(1)</script>
+Data value:  Lan <script>alert(1)</script>
 ```
 
-Nếu ghép trực tiếp vào HTML:
+If concatenated directly into HTML:
 
 ```html
 <div>Lan <script>alert(1)</script></div>
 ```
 
-thì trình duyệt diễn giải thẻ script. Khi xuất dưới dạng văn bản đã mã hóa:
+the browser interprets the script tag. When emitted as encoded text:
 
 ```html
 <div>Lan &lt;script&gt;alert(1)&lt;/script&gt;</div>
 ```
 
-trình duyệt hiển thị chuỗi ký tự thay vì tạo phần tử script.
+the browser displays the character string rather than creating a script element.
 
-Mã hóa phải được thực hiện ở đúng vị trí xuất. Nếu dữ liệu được lưu trong cơ sở dữ liệu, cache, message queue hoặc log rồi được hiển thị ở một giao diện khác, giao diện đó vẫn phải áp dụng kiểm soát theo ngữ cảnh của chính nó.
+Encoding must happen at the exact point of output. If data is stored in a database, cache, message queue, or log and then rendered in another UI, that UI must still apply controls matching its own context.
 
-## 2. Phân biệt các biện pháp xử lý dữ liệu
+## 2. Distinguishing Data Processing Controls
 
-Các biện pháp sau giải quyết những vấn đề khác nhau và không thể thay thế lẫn nhau.
+The following measures solve different problems and cannot replace one another.
 
-| Biện pháp | Mục đích | Thời điểm sử dụng |
+| Measure | Purpose | When Used |
 |---|---|---|
-| Xác thực đầu vào | Kiểm tra dữ liệu có đáp ứng quy tắc nghiệp vụ và định dạng được phép không | Khi tiếp nhận dữ liệu |
-| Chuẩn hóa (canonicalization) | Chuyển biểu diễn tương đương về dạng chuẩn để kiểm tra nhất quán | Trước hoặc trong quá trình xác thực theo thiết kế |
-| Output encoding | Giữ dữ liệu ở vai trò dữ liệu trong ngữ cảnh đầu ra | Ngay trước khi xuất |
-| HTML sanitization | Loại bỏ hoặc giới hạn cấu trúc HTML khi nghiệp vụ cần cho phép nội dung HTML | Trước khi lưu hoặc hiển thị nội dung rich text theo chính sách |
-| Parameterized query | Tách dữ liệu khỏi cú pháp câu lệnh SQL | Khi truy vấn cơ sở dữ liệu |
-| Escaping cho shell hoặc API đặc thù | Ngăn dữ liệu bị diễn giải thành cú pháp của hệ thống đích | Khi gọi hệ thống đó, theo API an toàn tương ứng |
+| Input validation | Verify whether data meets business rules and allowed formats | Upon receiving data |
+| Canonicalization (normalization) | Convert equivalent representations to a canonical form for consistent checking | Before or during validation by design |
+| Output encoding | Keep data in a data-only role within the output context | Immediately before output |
+| HTML sanitization | Strip or restrict HTML structure when business needs allow HTML content | Before storing or displaying rich text content per policy |
+| Parameterized query | Separate data from SQL statement syntax | When querying a database |
+| Escaping for shell or specialized APIs | Prevent data from being interpreted as target system syntax | When invoking that system, using its corresponding safe API |
 
-Ví dụ, xác thực tên hiển thị có thể giới hạn độ dài và từ chối ký tự điều khiển theo yêu cầu nghiệp vụ. Tuy nhiên, tên hợp lệ vẫn phải được mã hóa khi hiển thị trong HTML. Ngược lại, HTML encoding không làm cho tên đó trở thành một giá trị hợp lệ về nghiệp vụ.
+For example, validating a display name may limit length and reject control characters per business requirements. However, a valid name must still be encoded when displayed in HTML. Conversely, HTML encoding does not make that name a valid business value.
 
-Không dùng HTML encoding để xử lý SQL injection. Câu truy vấn SQL phải dùng parameterized query hoặc prepared statement. Không dùng URL encoding để xử lý lệnh shell. Với tiến trình hệ điều hành, ưu tiên API truyền danh sách đối số và tránh shell interpolation.
+Do not use HTML encoding to address SQL injection. SQL queries must use parameterized queries or prepared statements. Do not use URL encoding to sanitize shell commands. For OS processes, prefer APIs passing an argument list and avoid shell interpolation.
 
-## 3. Quy tắc cốt lõi: mã hóa theo ngữ cảnh
+## 3. Core Rule: Context-Aware Encoding
 
-Trước khi xuất dữ liệu, xác định chính xác vị trí của dữ liệu trong cấu trúc đầu ra:
+Before outputting data, determine its exact position within the output structure:
 
-- Văn bản bên trong phần tử HTML.
-- Giá trị của thuộc tính HTML.
-- Nội dung JavaScript hoặc dữ liệu được truyền cho JavaScript.
-- Giá trị CSS hoặc tên selector.
-- Thành phần path hoặc query của URL.
-- Nội dung JSON, XML hoặc định dạng có cấu trúc khác.
-- Nội dung tải xuống như CSV hoặc tên file trong HTTP header.
+- Text inside an HTML element.
+- Value of an HTML attribute.
+- JavaScript code or data passed into JavaScript.
+- CSS values or selector names.
+- Path or query components of a URL.
+- JSON, XML, or other structured formats.
+- Download contents such as CSV or filenames in HTTP headers.
 
-Không có một hàm escape duy nhất an toàn cho mọi ngữ cảnh. Một chuỗi đã HTML-encoded không tự động an toàn khi được đặt trong JavaScript, URL hoặc CSS.
+There is no single escape function safe for every context. A string that has been HTML-encoded is not automatically safe when placed inside JavaScript, a URL, or CSS.
 
-Quy trình nên là:
+The workflow should be:
 
-1. Xác định dữ liệu có nguồn gốc không đáng tin cậy và các phép biến đổi đã áp dụng.
-2. Xác định ngữ cảnh đích chính xác tại sink.
-3. Dùng serializer, template engine hoặc encoder dành cho ngữ cảnh đó.
-4. Giữ dữ liệu tách biệt khỏi cú pháp; tránh nối chuỗi để tạo mã hoặc cấu trúc.
-5. Kiểm thử cả dữ liệu bình thường, ký tự đặc biệt và payload thử nghiệm vô hại.
-6. Xác minh đầu ra sau khi trình duyệt hoặc hệ thống đích phân tích.
+1. Identify untrusted data sources and transformations already applied.
+2. Determine the exact target context at the sink.
+3. Use a serializer, template engine, or encoder built for that context.
+4. Keep data separated from syntax; avoid string concatenation to build code or structures.
+5. Test normal data, special characters, and benign test payloads.
+6. Verify the output after the browser or target system parses it.
 
-**Mã hóa đúng một lần tại ranh giới xuất.** Mã hóa lặp có thể làm người dùng nhìn thấy chuỗi như `&amp;lt;` thay vì ký tự mong muốn. Mã hóa quá sớm cũng khiến dữ liệu được lưu ở dạng phụ thuộc vào một ngữ cảnh cụ thể, khó tái sử dụng và dễ phát sinh lỗi double-encoding hoặc thiếu encoding ở một đường xuất khác.
+**Encode exactly once at the output boundary.** Double-encoding can cause users to see strings like `&amp;lt;` instead of the intended character. Encoding too early also stores data tied to a single context, making reuse difficult and causing double-encoding or missing-encoding bugs in other output paths.
 
-## 4. Mã hóa văn bản HTML
+## 4. Encoding HTML Text
 
-Trong HTML text context, các ký tự có ý nghĩa cú pháp cần được biểu diễn an toàn. Những ký tự thường cần xử lý gồm:
+In an HTML text context, syntactically meaningful characters must be safely represented. Common characters to handle include:
 
-- `&` thành `&amp;`
-- `<` thành `&lt;`
-- `>` thành `&gt;`
-- Dấu nháy kép và dấu nháy đơn được mã hóa phù hợp với encoder được dùng, đặc biệt khi dữ liệu có thể chuyển sang thuộc tính.
+- `&` to `&amp;`
+- `<` to `&lt;`
+- `>` to `&gt;`
+- Double and single quotes encoded appropriately by the encoder used, especially when data may move into attributes.
 
-Ví dụ:
+Example:
 
 ```python
 from html import escape
@@ -114,63 +114,63 @@ safe_text = escape(display_name, quote=True)
 html = f"<p>{safe_text}</p>"
 ```
 
-Khi dùng template engine có auto-escaping, truyền dữ liệu dưới dạng giá trị thông thường để template engine tự mã hóa. Tránh đánh dấu dữ liệu người dùng là HTML an toàn hoặc dùng các API như `safe`, `raw`, `Markup` khi chưa có kiểm soát sanitization đáng tin cậy.
+When using a template engine with auto-escaping, pass data as plain values so the template engine encodes it automatically. Avoid marking user data as safe HTML or using APIs like `safe`, `raw`, or `Markup` without reliable sanitization controls.
 
-Ví dụ template:
+Template example:
 
 ```html
 <p>{{ profile.display_name }}</p>
 ```
 
-Trong framework có auto-escaping, biểu thức trên được xử lý như văn bản. Cú pháp và hành vi cụ thể phụ thuộc framework, cấu hình template và loại template. Cần xác minh auto-escaping đang bật ở đúng template và đúng context.
+In frameworks with auto-escaping, the expression above is treated as text. Exact syntax and behavior depend on the framework, template configuration, and template type. Verify that auto-escaping is enabled for the specific template and context.
 
-Không tự viết hàm thay thế ký tự nếu thư viện chuẩn hoặc template engine đã cung cấp encoder được duy trì. Hàm tự viết có thể bỏ sót ký tự, xử lý sai Unicode hoặc chỉ an toàn trong một trường hợp hẹp.
+Do not write custom character-replacement functions when the standard library or template engine provides a maintained encoder. Custom functions can miss characters, mishandle Unicode, or be safe only in narrow cases.
 
-## 5. Mã hóa thuộc tính HTML
+## 5. Encoding HTML Attributes
 
-Thuộc tính HTML có quy tắc phân tích khác với nội dung văn bản. Khi dữ liệu được đặt vào thuộc tính, cần:
+HTML attributes have different parsing rules than text content. When placing data into an attribute:
 
-- Dùng dấu nháy để bao quanh toàn bộ giá trị thuộc tính.
-- Dùng encoder hỗ trợ mã hóa thuộc tính HTML.
-- Không cho phép dữ liệu quyết định tên thuộc tính.
-- Không đưa dữ liệu không tin cậy vào thuộc tính sự kiện như `onclick`, `onerror` hoặc các thuộc tính nhận mã thực thi.
-- Kiểm tra riêng những thuộc tính có ngữ nghĩa đặc biệt như `href`, `src`, `style`, `srcdoc` và `formaction`.
+- Surround the entire attribute value with quotes.
+- Use an encoder supporting HTML attribute encoding.
+- Do not let data determine attribute names.
+- Never place untrusted data into event attributes such as `onclick`, `onerror`, or attributes accepting executable code.
+- Separately inspect attributes with special semantics such as `href`, `src`, `style`, `srcdoc`, and `formaction`.
 
-Ví dụ template an toàn khi framework hỗ trợ auto-escaping:
+Safe template example when the framework supports auto-escaping:
 
 ```html
 <input type="text" name="displayName" value="{{ profile.display_name }}">
 ```
 
-Dấu nháy kép bao quanh giá trị và template engine mã hóa ký tự phù hợp. Không tạo thuộc tính bằng cách nối một chuỗi không tin cậy vào tên hoặc cấu trúc thuộc tính.
+Double quotes enclose the value and the template engine encodes characters appropriately. Do not construct attributes by concatenating untrusted strings into attribute names or structures.
 
-Mã hóa thuộc tính không xác nhận URL là an toàn. Ví dụ, giá trị `javascript:...` có thể vẫn nguy hiểm nếu được đặt vào `href` dù các ký tự đã được mã hóa theo quy tắc thuộc tính. Với URL, cần thêm kiểm tra scheme và chính sách đích như phần tiếp theo.
+Attribute encoding does not verify that a URL is safe. For example, a `javascript:...` value can remain dangerous when placed in `href` even if characters are encoded under attribute rules. For URLs, add scheme and destination policy checks as covered next.
 
-## 6. Xử lý URL trong HTML
+## 6. Handling URLs in HTML
 
-URL là cấu trúc gồm scheme, authority, path, query và fragment. Mỗi thành phần có quy tắc riêng. Không mã hóa toàn bộ URL như một chuỗi duy nhất nếu mục đích là giữ URL hoạt động.
+A URL is a structure comprising scheme, authority, path, query, and fragment. Each component has its own rules. Do not encode an entire URL as a single string if the goal is to keep the URL functional.
 
-Khi tạo URL:
+When constructing URLs:
 
-1. Xây dựng URL từ các thành phần đã biết.
-2. Encode từng giá trị path segment hoặc query parameter bằng API tương ứng.
-3. Chỉ cho phép scheme cần thiết, thường là `https` và trong một số trường hợp là `http`.
-4. Xác minh host hoặc đích theo allow-list khi URL trỏ đến nơi mà ứng dụng kiểm soát.
-5. Sau đó mã hóa URL hoàn chỉnh theo ngữ cảnh thuộc tính HTML khi đặt vào `href` hoặc `src`.
+1. Build URLs from known components.
+2. Encode each path segment or query parameter value with the corresponding API.
+3. Permit only required schemes, typically `https` and in some cases `http`.
+4. Verify the host or destination against an allowlist when the URL points to places controlled or validated by the application.
+5. Then HTML-attribute-encode the complete URL when placing it into `href` or `src`.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```javascript
 const url = new URL("/search", window.location.origin);
 url.searchParams.set("q", userQuery);
 
 link.href = url.href;
-link.textContent = "Xem kết quả";
+link.textContent = "View results";
 ```
 
-Ở đây `URL` và `searchParams` xử lý cấu trúc URL và query parameter. Gán thuộc tính qua DOM API giúp tránh ghép chuỗi HTML. Nếu host hoặc scheme đến từ dữ liệu không tin cậy, vẫn phải xác minh chúng theo allow-list trước khi gán.
+Here `URL` and `searchParams` handle URL structure and query parameters. Assigning attributes via DOM APIs avoids HTML string concatenation. If the host or scheme comes from untrusted data, still verify them against an allowlist before assignment.
 
-Ví dụ kiểm tra scheme cho liên kết ngoài:
+Example scheme check for external links:
 
 ```javascript
 function approvedExternalUrl(value) {
@@ -182,24 +182,24 @@ function approvedExternalUrl(value) {
 }
 ```
 
-Trong ứng dụng thực tế, cần xác minh thêm hostname nếu chỉ cho phép một tập đích cụ thể. Việc chỉ giới hạn scheme không ngăn người dùng tạo liên kết lừa đảo hoặc redirect tới host không mong muốn. Kiểm soát URL phía trình duyệt cũng không thay thế biện pháp chống SSRF ở server khi server chủ động tải URL.
+In real applications, also verify the hostname if only a specific set of destinations is permitted. Restricting only the scheme does not prevent users from creating phishing links or redirecting to unwanted hosts. Browser-side URL checks also do not replace server-side SSRF protections when the server actively fetches URLs.
 
-Không dùng `encodeURIComponent` cho toàn bộ URL. Hàm này phù hợp với một thành phần dữ liệu, chẳng hạn query value, còn cấu trúc URL cần được xây dựng bằng API URL hoặc thư viện tương ứng.
+Do not call `encodeURIComponent` on an entire URL. It suits a single data component, such as a query value, whereas URL structure should be built using URL APIs or equivalent libraries.
 
-## 7. Đưa dữ liệu vào JavaScript
+## 7. Passing Data into JavaScript
 
-Đưa dữ liệu không tin cậy trực tiếp vào mã JavaScript là một ranh giới rủi ro cao. Các dấu nháy, dấu gạch chéo, dấu ngoặc và chuỗi kết thúc thẻ script có thể làm thay đổi cấu trúc mã nếu ứng dụng nối chuỗi không đúng.
+Passing untrusted data directly into JavaScript code is a high-risk boundary. Quotes, slashes, brackets, and script-closing sequences can alter code structure if the application concatenates strings improperly.
 
-Ưu tiên các cách sau:
+Prefer the following approaches:
 
-- Tách JavaScript khỏi HTML inline.
-- Lấy dữ liệu qua API trả JSON và dùng JSON parser chuẩn.
-- Gán nội dung hiển thị bằng `textContent`.
-- Dùng serializer JSON đáng tin cậy khi cần truyền dữ liệu có cấu trúc.
-- Không tạo mã JavaScript bằng nối chuỗi có chứa dữ liệu người dùng.
-- Tránh `eval`, `Function`, `setTimeout(string)` và các API tương tự nhận mã dạng chuỗi.
+- Separate JavaScript from inline HTML.
+- Fetch data via JSON APIs and use standard JSON parsers.
+- Assign display content using `textContent`.
+- Use a trusted JSON serializer when structured data must be passed.
+- Do not build JavaScript code via string concatenation containing user data.
+- Avoid `eval`, `Function`, `setTimeout(string)`, and similar APIs accepting code as strings.
 
-Ví dụ tải dữ liệu JSON:
+Example fetching JSON data:
 
 ```javascript
 const response = await fetch("/api/profile");
@@ -212,25 +212,25 @@ document.querySelector("#profile-name").textContent =
   profile.displayName;
 ```
 
-JSON parser xử lý cấu trúc JSON; `textContent` đưa tên hiển thị vào text node. Nếu dùng `innerHTML` thay cho `textContent`, dữ liệu lại được diễn giải như HTML và có thể tạo XSS.
+The JSON parser handles JSON structure; `textContent` inserts the display name into a text node. Using `innerHTML` instead of `textContent` would reinterpret the data as HTML and potentially create XSS.
 
-Nếu ứng dụng phải nhúng JSON trong tài liệu HTML, dùng serializer có chế độ an toàn cho HTML embedding. Một số bộ serializer cấu hình để escape ký tự `<`, `>`, `&` và các ký tự có thể tạo chuỗi kết thúc thẻ script thành dạng Unicode escape. Không tự ghép JSON bằng cách nối chuỗi. Phần tử `script` có `type="application/json"` vẫn chịu quy tắc phân tích HTML của phần tử script; cần serializer xử lý an toàn cho cách nhúng này hoặc dùng endpoint JSON riêng.
+If an application must embed JSON inside an HTML document, use a serializer with an HTML-embedding safe mode. Some serializers can be configured to escape `<`, `>`, `&`, and sequences that could prematurely close a script tag using Unicode escapes. Never assemble JSON by string concatenation. A `script` element with `type="application/json"` is still subject to HTML parsing rules for script elements; use a serializer designed for safe embedding or a separate JSON endpoint.
 
-Không coi việc đặt dữ liệu trong dấu nháy đơn hoặc dấu nháy kép là đủ. Quy tắc escape chuỗi JavaScript khác với HTML và phải xử lý cả ranh giới giữa HTML parser và JavaScript parser.
+Do not assume placing data inside single or double quotes is enough. JavaScript string escaping rules differ from HTML rules, and the boundary between the HTML parser and the JavaScript parser must both be handled.
 
-## 8. CSS và dữ liệu động
+## 8. CSS and Dynamic Data
 
-CSS có thể chứa giá trị, selector, URL và các cấu trúc có cú pháp riêng. Không nội suy dữ liệu không tin cậy vào chuỗi CSS hoặc thuộc tính `style` bằng nối chuỗi.
+CSS can contain values, selectors, URLs, and syntax-bearing constructs. Do not interpolate untrusted data into CSS strings or `style` attributes via string concatenation.
 
-Ưu tiên:
+Prefer:
 
-- Dùng class CSS cố định và chọn class từ allow-list.
-- Gán các thuộc tính style qua API DOM với giá trị đã xác thực theo kiểu và miền cho phép.
-- Không cho dữ liệu người dùng quyết định tên thuộc tính CSS hoặc tạo rule CSS tùy ý.
-- Nếu phải tạo selector từ một định danh, dùng API escape dành riêng cho selector như `CSS.escape()`; API này không phải encoder cho mọi giá trị CSS.
-- Không dùng CSS escaping để xử lý URL, HTML hoặc JavaScript.
+- Fixed CSS classes selected from an allowlist.
+- Setting style properties through DOM APIs with values validated by type and range.
+- Never letting user data determine CSS property names or create arbitrary CSS rules.
+- If constructing a selector from an identifier, using a selector-specific escaping API such as `CSS.escape()`; this API is not a general encoder for all CSS values.
+- Never using CSS escaping for URLs, HTML, or JavaScript.
 
-Ví dụ:
+Example:
 
 ```javascript
 const allowedColors = new Set(["blue", "green", "gray"]);
@@ -243,13 +243,13 @@ const color = allowedColors.has(requestedColor)
 element.classList.add(`theme-${color}`);
 ```
 
-Trong ví dụ này, giá trị được chọn từ allow-list và chỉ quyết định một class đã thiết kế trước. Nếu cần kích thước hoặc tọa độ động, chuyển đổi sang kiểu số, giới hạn min/max và gán bằng API phù hợp thay vì đưa một đoạn CSS tự do vào trang.
+In this example, the value is chosen from an allowlist and selects only a pre-designed class. If dynamic dimensions or coordinates are needed, convert to numeric types, enforce min/max bounds, and assign via appropriate APIs rather than injecting free-form CSS into the page.
 
-## 9. JSON, XML và dữ liệu có cấu trúc
+## 9. JSON, XML, and Structured Data
 
 ### JSON
 
-Khi tạo JSON, dùng serializer của ngôn ngữ thay vì tự ghép dấu ngoặc và dấu nháy.
+When generating JSON, use the language's serializer rather than manually concatenating braces and quotes.
 
 ```python
 import json
@@ -262,13 +262,13 @@ payload = {
 response_body = json.dumps(payload, ensure_ascii=False)
 ```
 
-Khi trả JSON qua HTTP, đặt content type phù hợp, ví dụ `application/json; charset=utf-8`. Client nên dùng JSON parser chuẩn. Không nối một giá trị không tin cậy vào một chuỗi JSON tự tạo.
+When returning JSON over HTTP, set an appropriate content type, such as `application/json; charset=utf-8`. Clients should use a standard JSON parser. Do not concatenate untrusted values into a hand-built JSON string.
 
-JSON serialization bảo vệ cấu trúc JSON. Nó không tự động làm dữ liệu an toàn khi sau đó được đưa vào HTML bằng `innerHTML` hoặc chèn vào một đoạn JavaScript. Mỗi lần chuyển sang ngữ cảnh mới cần áp dụng kiểm soát phù hợp.
+JSON serialization protects JSON structure. It does not automatically make data safe if later inserted into HTML via `innerHTML` or injected into JavaScript code. Every transition to a new context requires applying appropriate controls.
 
 ### XML
 
-Khi tạo XML, dùng XML serializer hoặc DOM API. Không nối chuỗi người dùng trực tiếp vào text node, attribute hoặc cấu trúc XML.
+When generating XML, use an XML serializer or DOM API. Do not concatenate user strings directly into text nodes, attributes, or XML structures.
 
 ```python
 from xml.etree.ElementTree import Element, SubElement, tostring
@@ -280,44 +280,44 @@ name.text = user_display_name
 xml_bytes = tostring(root, encoding="utf-8", xml_declaration=True)
 ```
 
-Serializer chịu trách nhiệm escape ký tự XML trong text và attribute. Khi phân tích XML đến từ nguồn không tin cậy, cần cấu hình parser để vô hiệu hóa external entity và các tính năng không cần thiết nhằm giảm rủi ro XXE. Đây là kiểm soát phía parser, khác với output encoding khi tạo XML.
+The serializer handles escaping XML characters in text and attributes. When parsing XML from untrusted sources, configure the parser to disable external entities and unnecessary features to reduce XXE risk. That is a parser-side control, distinct from output encoding when generating XML.
 
-## 10. Rich text: khi nghiệp vụ cần cho phép HTML
+## 10. Rich Text: When Business Needs Allow HTML
 
-Một số sản phẩm cần cho phép người dùng định dạng nội dung bằng HTML, chẳng hạn trình soạn thảo bài viết hoặc bình luận có định dạng. Trong trường hợp này, mã hóa toàn bộ HTML sẽ làm mất định dạng. Cần một HTML sanitizer đáng tin cậy với allow-list rõ ràng.
+Some products must allow users to format content with HTML, such as article editors or formatted comments. In these cases, encoding all HTML strips formatting. A reliable HTML sanitizer with an explicit allowlist is needed.
 
-Chính sách sanitizer nên xác định:
+The sanitizer policy should specify:
 
-- Phần tử nào được phép, ví dụ một tập nhỏ gồm đoạn văn, danh sách và nhấn mạnh.
-- Thuộc tính nào được phép trên từng phần tử.
-- Scheme nào được phép trong `href` và `src`.
-- Có cho phép ảnh, nhúng nội dung, style hoặc liên kết ngoài không.
-- Cách xử lý thuộc tính sự kiện, namespace, SVG, MathML và nội dung lồng nhau.
-- Cách cập nhật thư viện sanitizer và kiểm thử khi có phiên bản mới.
+- Which elements are allowed, such as a small set of paragraphs, lists, and emphasis tags.
+- Which attributes are allowed on each element.
+- Which schemes are permitted in `href` and `src`.
+- Whether images, embeds, styles, or external links are permitted.
+- How event attributes, namespaces, SVG, MathML, and nested content are handled.
+- How the sanitizer library is updated and tested when new versions release.
 
-Loại bỏ mọi thuộc tính sự kiện như `onclick`, `onerror`, mọi phần tử nguy hiểm và mọi URL có scheme không được phép. Không dùng regex đơn giản để làm sạch HTML; HTML là một ngôn ngữ có cấu trúc và cần parser/sanitizer được thiết kế cho mục đích đó.
+Strip all event attributes such as `onclick` and `onerror`, all dangerous elements, and all URLs with disallowed schemes. Do not use simple regexes to sanitize HTML; HTML is a structured language requiring a purpose-built parser/sanitizer.
 
-Sanitization không đồng nghĩa với output encoding. Sau khi sanitization, nếu nội dung được đưa vào một ngữ cảnh khác, vẫn phải đánh giá lại. Không nối nội dung đã được đánh dấu safe vào thuộc tính, JavaScript hoặc CSS.
+Sanitization is not equivalent to output encoding. After sanitization, if content is placed into another context, it must still be evaluated for that context. Do not concatenate content marked as safe into attributes, JavaScript, or CSS.
 
-## 11. DOM API an toàn và các sink cần rà soát
+## 11. Safe DOM APIs and Sinks to Review
 
-Trong trình duyệt, một số API xử lý dữ liệu như văn bản; một số API phân tích dữ liệu thành HTML hoặc mã. Khi review frontend, nhận diện các sink quan trọng:
+In the browser, some APIs treat data as text while others parse data as HTML or code. During frontend reviews, identify critical sinks:
 
-| API hoặc vị trí | Cách xử lý | Hướng sử dụng |
+| API or Sink | Behavior | Usage Guidance |
 |---|---|---|
-| `textContent` | Tạo/cập nhật văn bản | Ưu tiên cho nội dung văn bản |
-| `innerText` | Đặt văn bản có xét hiển thị | Có thể dùng cho nội dung văn bản |
-| `createTextNode()` | Tạo text node | Phù hợp để thêm văn bản |
-| `setAttribute()` | Đặt thuộc tính | Chỉ dùng với tên thuộc tính cố định và kiểm tra giá trị theo ngữ nghĩa thuộc tính |
-| `innerHTML` | Phân tích chuỗi thành HTML | Tránh với dữ liệu không tin cậy; chỉ dùng nội dung đã sanitize theo chính sách |
-| `outerHTML` | Thay thế phần tử bằng HTML được phân tích | Tránh với dữ liệu không tin cậy |
-| `insertAdjacentHTML()` | Phân tích chuỗi thành HTML | Tránh với dữ liệu không tin cậy |
-| `document.write()` | Ghi nội dung vào parser | Tránh trong ứng dụng hiện đại |
-| `eval()` / `Function()` | Diễn giải chuỗi thành mã | Không đưa dữ liệu không tin cậy vào |
+| `textContent` | Creates/updates text | Preferred for text content |
+| `innerText` | Sets rendered text | Can be used for text content |
+| `createTextNode()` | Creates a text node | Suitable for appending text |
+| `setAttribute()` | Sets an attribute | Use only with fixed attribute names and validate values per attribute semantics |
+| `innerHTML` | Parses string as HTML | Avoid with untrusted data; use only with policy-sanitized content |
+| `outerHTML` | Replaces element with parsed HTML | Avoid with untrusted data |
+| `insertAdjacentHTML()` | Parses string as HTML | Avoid with untrusted data |
+| `document.write()` | Writes content into parser | Avoid in modern applications |
+| `eval()` / `Function()` | Interprets string as code | Never pass untrusted data |
 
-Ngay cả các API gán thuộc tính cũng cần xét ngữ nghĩa. Gán `href` bằng `setAttribute` tránh tạo cú pháp HTML qua nối chuỗi nhưng không ngăn URL nguy hiểm. Gán `style` bằng chuỗi cũng không tự bảo đảm giá trị CSS đúng chính sách.
+Even attribute-setting APIs require semantic checks. Setting `href` with `setAttribute` avoids HTML syntax injection via concatenation, yet does not stop dangerous URLs. Setting `style` with a string also does not guarantee CSS values comply with policy.
 
-Ví dụ tạo nội dung an toàn:
+Example of safe content creation:
 
 ```javascript
 const item = document.createElement("li");
@@ -325,258 +325,257 @@ item.textContent = commentFromApi;
 document.querySelector("#comments").append(item);
 ```
 
-Cách này giữ comment ở vai trò văn bản. Nếu yêu cầu hiển thị rich text, gọi sanitizer đã được phê duyệt và áp dụng đúng cách tích hợp mà thư viện hướng dẫn.
+This keeps the comment as plain text. If rich text display is required, invoke an approved sanitizer and follow the library's documented integration guidance.
 
-## 12. Các định dạng đầu ra khác
+## 12. Other Output Formats
 
-### CSV và bảng tính
+### CSV and spreadsheets
 
-CSV không có cùng mô hình với HTML. Một giá trị bắt đầu bằng các ký tự như `=`, `+`, `-` hoặc `@` có thể bị một số ứng dụng bảng tính diễn giải như công thức khi người dùng mở file. Đây là rủi ro CSV/formula injection.
+CSV does not share the same model as HTML. A value starting with characters such as `=`, `+`, `-`, or `@` may be interpreted by some spreadsheet applications as a formula when a user opens the file. This is CSV/formula injection risk.
 
-Khi xuất CSV cho người dùng mở bằng bảng tính:
+When exporting CSV for users to open in spreadsheets:
 
-- Xác định ứng dụng đích và chính sách xuất file.
-- Xử lý ô có khả năng bị diễn giải thành công thức theo hướng dẫn bảo mật của nền tảng.
-- Đảm bảo dấu phân cách, dấu nháy và xuống dòng được serialize đúng theo CSV.
-- Không cho rằng việc đặt mọi giá trị trong dấu nháy kép sẽ vô hiệu hóa công thức trong mọi ứng dụng.
-- Kiểm thử bằng các ứng dụng bảng tính mà người dùng thực sự sử dụng.
+- Identify target applications and export policies.
+- Handle cells that could be interpreted as formulas according to platform security guidelines.
+- Ensure delimiters, quotes, and newlines are properly CSV-serialized.
+- Do not assume wrapping all values in double quotes neutralizes formulas in every application.
+- Test with the spreadsheet applications users actually open.
 
-CSV quoting bảo vệ cấu trúc trường CSV; nó không nhất thiết ngăn công thức được bảng tính thực thi. Cần kiểm soát riêng cho spreadsheet formula injection.
+CSV quoting protects CSV field structure; it does not necessarily prevent spreadsheets from executing formulas. Dedicated controls for spreadsheet formula injection are needed.
 
-### HTTP header và tên file
+### HTTP headers and filenames
 
-Không đưa trực tiếp dữ liệu người dùng vào HTTP header. Ký tự xuống dòng có thể gây lỗi phân tách header nếu thư viện hoặc framework không chặn. Dùng API response/header của framework, kiểm tra giá trị và loại bỏ CR/LF theo yêu cầu giao thức. Với tên file tải xuống, dùng cơ chế Content-Disposition của framework hoặc thư viện hiểu chuẩn để mã hóa filename và filename*; không tự nối chuỗi header.
+Do not place user data directly into HTTP headers. Newline characters can cause header injection/splitting if the library or framework does not block them. Use framework response/header APIs, validate values, and strip CR/LF per protocol requirements. For download filenames, use the framework's `Content-Disposition` mechanism or a standards-compliant library to encode `filename` and `filename*`; do not concatenate header strings manually.
 
-### Markdown và nội dung rich text
+### Markdown and rich text content
 
-Markdown renderer có thể tạo HTML từ văn bản. Nếu nội dung Markdown đến từ người dùng, cần xem xét cả parser, extension, link scheme và HTML thô được phép nhúng. Sau khi render, nếu đầu ra là HTML, áp dụng sanitizer hoặc chính sách renderer phù hợp. Không coi Markdown là văn bản thuần nếu ứng dụng chuyển nó thành HTML.
+Markdown renderers can generate HTML from text. If Markdown content comes from users, inspect the parser, extensions, link schemes, and whether raw HTML embedding is allowed. After rendering, if the output is HTML, apply a sanitizer or appropriate renderer policy. Do not treat Markdown as plain text if the application converts it to HTML.
 
-## 13. Charset, Unicode và thứ tự xử lý
+## 13. Charsets, Unicode, and Processing Order
 
-Mã hóa đầu ra phải nhất quán với charset mà server khai báo và client sử dụng. Với ứng dụng web hiện đại, UTF-8 thường là lựa chọn phù hợp. Khai báo rõ charset cho response và tài liệu HTML để giảm khác biệt trong cách diễn giải byte.
+Output encoding must match the charset declared by the server and used by the client. For modern web applications, UTF-8 is usually the right choice. Explicitly declare the charset on responses and HTML documents to reduce discrepancies in byte interpretation.
 
-Một số nguyên tắc:
+Principles:
 
-- Dùng UTF-8 xuyên suốt ở ứng dụng, database, API và template khi kiến trúc cho phép.
-- Đặt `Content-Type` chính xác, ví dụ `text/html; charset=utf-8`.
-- Khai báo charset trong tài liệu HTML khi cần.
-- Không tự cắt hoặc thay đổi byte UTF-8 theo vị trí byte; xử lý theo ký tự hoặc code point phù hợp.
-- Kiểm tra Unicode normalization khi so sánh định danh hoặc áp dụng allow-list; không giả định các chuỗi có biểu diễn byte khác nhau luôn là nội dung khác nhau.
-- Không dùng normalization như một biện pháp thay thế output encoding.
+- Use UTF-8 consistently across application, database, APIs, and templates when architecture permits.
+- Set `Content-Type` accurately, e.g., `text/html; charset=utf-8`.
+- Declare charset in HTML documents when needed.
+- Do not slice or alter UTF-8 bytes by byte offset; operate on characters or code points properly.
+- Check Unicode normalization when comparing identifiers or applying allowlists; do not assume strings with different byte representations are always different content.
+- Do not use normalization as a substitute for output encoding.
 
-Thứ tự xử lý phụ thuộc loại dữ liệu. Thông thường, xác thực dựa trên biểu diễn chuẩn theo yêu cầu nghiệp vụ; lưu dữ liệu ở dạng chuẩn của ứng dụng; mã hóa đúng context tại sink. Không HTML-encode dữ liệu trước khi lưu chỉ để hy vọng mọi nơi sử dụng đều an toàn.
+Processing order depends on data type. Typically, validate based on canonical representation per business requirements; store data in the application's canonical form; encode for the exact context at the sink. Do not HTML-encode data before storing it hoping every future consumer will be safe.
 
-## 14. Content-Type và trình duyệt
+## 14. Content-Type and Browsers
 
-Trình duyệt dùng MIME type và các quy tắc phân tích để quyết định cách xử lý response. Trả đúng Content-Type giúp trình duyệt không diễn giải nội dung theo kiểu không mong muốn.
+Browsers use MIME types and sniffing rules to decide how to handle responses. Returning the correct `Content-Type` prevents browsers from interpreting content in unintended ways.
 
-Ví dụ:
+Examples:
 
-- Trang HTML: `text/html; charset=utf-8`.
-- JSON API: `application/json; charset=utf-8`.
-- Văn bản thuần: `text/plain; charset=utf-8`.
-- File tải xuống: dùng MIME type chính xác và Content-Disposition phù hợp.
+- HTML pages: `text/html; charset=utf-8`.
+- JSON APIs: `application/json; charset=utf-8`.
+- Plain text: `text/plain; charset=utf-8`.
+- File downloads: use accurate MIME types and appropriate `Content-Disposition`.
 
-Với nội dung tải xuống do người dùng cung cấp hoặc nội dung không cần hiển thị inline, cân nhắc dùng `Content-Disposition: attachment`, tên file an toàn và `X-Content-Type-Options: nosniff` khi phù hợp. Cấu hình header cần nhất quán với cách phục vụ nội dung và yêu cầu tương thích.
+For user-supplied downloads or content that should not render inline, consider `Content-Disposition: attachment`, safe filenames, and `X-Content-Type-Options: nosniff` when appropriate. Header configurations must align with how content is served and compatibility requirements.
 
-Không trả nội dung do người dùng kiểm soát dưới MIME type HTML nếu mục đích chỉ là tải xuống văn bản. Cũng không dùng `text/plain` như lý do để bỏ qua kiểm soát khi nội dung sau đó được client đưa vào HTML.
+Do not serve user-controlled content under an HTML MIME type if the intent is only a text download. Likewise, do not rely on `text/plain` as an excuse to skip controls if the client later inserts that content into HTML.
 
-## 15. Defense in depth: CSP và các kiểm soát bổ sung
+## 15. Defense in Depth: CSP and Supplementary Controls
 
-Output encoding là biện pháp chính để giữ dữ liệu ở đúng vai trò trong context. Content Security Policy (CSP) là lớp phòng vệ bổ sung giúp giới hạn nguồn và cách trình duyệt thực thi script. CSP không thay thế encoding, sanitizer hoặc DOM API an toàn.
+Output encoding is the primary control to keep data in its data role within a context. Content Security Policy (CSP) is a supplementary defense layer restricting where and how browsers execute scripts. CSP does not replace encoding, sanitizers, or safe DOM APIs.
 
-Một CSP phù hợp có thể:
+An appropriate CSP can:
 
-- Hạn chế nguồn script bằng nonce hoặc hash.
-- Tránh `unsafe-inline` và `unsafe-eval` khi ứng dụng có thể vận hành mà không cần chúng.
-- Giới hạn `object-src`, `base-uri`, `frame-ancestors` và các directive khác theo kiến trúc.
-- Dùng chế độ report-only để quan sát vi phạm trước khi áp dụng chính sách thực thi, sau đó xử lý báo cáo và triển khai.
+- Restrict script sources using nonces or hashes.
+- Avoid `unsafe-inline` and `unsafe-eval` when the application can operate without them.
+- Restrict `object-src`, `base-uri`, `frame-ancestors`, and other directives per architecture.
+- Use report-only mode to observe violations before enforcing, then address reports and deploy.
 
-Các lớp bổ sung khác gồm:
+Other supplementary layers include:
 
-- Framework và thư viện được cập nhật.
-- Cookie session có `HttpOnly`, `Secure` và `SameSite` phù hợp.
-- Kiểm soát quyền truy cập, giảm dữ liệu nhạy cảm được render.
-- Kiểm thử bảo mật tự động và review các sink nguy hiểm.
-- Phân tách origin cho nội dung người dùng tải lên nếu cần phục vụ nội dung đó.
+- Up-to-date frameworks and libraries.
+- Session cookies with appropriate `HttpOnly`, `Secure`, and `SameSite` flags.
+- Access controls minimizing sensitive data rendered.
+- Automated security testing and reviews of dangerous sinks.
+- Origin isolation for user-uploaded content if it must be served.
 
-CSP có thể giảm tác động của một số lỗi XSS, nhưng không đảm bảo rằng dữ liệu đầu ra đã được xử lý đúng. Không dùng CSP như lý do để chấp nhận nối chuỗi HTML hoặc JavaScript không an toàn.
+CSP can mitigate the impact of certain XSS bugs, yet it does not guarantee output data was handled properly. Do not use CSP as justification for accepting unsafe HTML or JavaScript string concatenation.
 
-## 16. Những lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why It Is Dangerous | Remediation |
 |---|---|---|
-| Dùng một hàm escape cho mọi context | Mỗi parser có quy tắc khác nhau | Chọn encoder theo HTML, attribute, URL, JS, CSS hoặc serializer |
-| Tắt auto-escaping | Dữ liệu template có thể trở thành HTML thực thi | Giữ auto-escaping; chỉ dùng safe markup sau sanitization có kiểm soát |
-| Dùng `innerHTML` với dữ liệu API | Trình duyệt phân tích dữ liệu thành HTML | Dùng `textContent` hoặc sanitizer phù hợp |
-| Mã hóa khi lưu thay vì tại sink | Dữ liệu phụ thuộc context đầu tiên và dễ lỗi ở context khác | Lưu dữ liệu chuẩn; mã hóa tại điểm xuất |
-| Double-encoding | Nội dung hiển thị sai hoặc phát sinh biến đổi không mong muốn | Xác định một ranh giới encoding rõ ràng |
-| URL encoding toàn bộ URL | Phá cấu trúc URL và không xác minh scheme/host | Dùng URL API, encode từng component và kiểm tra allow-list |
-| Nối dữ liệu vào JavaScript | Có thể phá chuỗi hoặc cấu trúc script | Tách script, dùng JSON parser/serializer và DOM API |
-| Dùng regex để sanitize HTML | Không xử lý đầy đủ ngữ pháp HTML | Dùng sanitizer dựa trên parser, có allow-list |
-| Cho phép thuộc tính sự kiện | Có thể tạo điểm thực thi script | Loại bỏ event handler và dùng listener trong code tin cậy |
-| Cho rằng JSON serialization đủ cho HTML | JSON có thể được đưa sang HTML/JS context khác | Áp dụng kiểm soát tại từng lần chuyển context |
-| Bỏ qua CSV formula injection | Bảng tính có thể diễn giải nội dung thành công thức | Áp dụng chính sách an toàn cho ô và kiểm thử ứng dụng đích |
-| Dựa hoàn toàn vào CSP | Lỗi encoding vẫn tồn tại và có thể bị khai thác theo đường khác | Giữ encoding là kiểm soát chính, CSP là lớp bổ sung |
+| Using one escape function for every context | Each parser has different rules | Choose encoders by HTML, attribute, URL, JS, CSS, or serializer |
+| Disabling auto-escaping | Template data can become executable HTML | Keep auto-escaping enabled; use safe markup only after controlled sanitization |
+| Using `innerHTML` with API data | Browser parses data as HTML | Use `textContent` or an appropriate sanitizer |
+| Encoding on storage instead of at sink | Data becomes tied to first context and breaks in others | Store canonical data; encode at output point |
+| Double-encoding | Display corruption or unintended transformations | Establish one clear encoding boundary |
+| URL-encoding an entire URL | Breaks URL structure and fails to verify scheme/host | Use URL APIs, encode each component, and check allowlist |
+| Concatenating data into JavaScript | Can break out of strings or script blocks | Separate scripts, use JSON parsers/serializers, and DOM APIs |
+| Using regex to sanitize HTML | Cannot fully handle HTML grammar | Use a parser-based sanitizer with an allowlist |
+| Allowing event attributes | Can create script execution points | Strip event handlers and attach listeners in trusted code |
+| Assuming JSON serialization suffices for HTML | JSON can still enter HTML/JS contexts later | Apply controls at each context transition |
+| Ignoring CSV formula injection | Spreadsheets can interpret cell contents as formulas | Apply safe cell policy and test target applications |
+| Relying solely on CSP | Encoding bugs still exist and may be exploited elsewhere | Keep encoding as primary control, CSP as defense in depth |
 
-## 17. Quy trình hardening cho output encoding
+## 17. Hardening Process for Output Encoding
 
-### Bước 1: Lập inventory các điểm xuất
+### Step 1: Inventory output points
 
-Tìm những nơi dữ liệu đi từ nguồn không tin cậy tới response hoặc giao diện:
+Locate everywhere data flows from untrusted sources to responses or UIs:
 
-- Template render dữ liệu hồ sơ, bình luận, thông báo và kết quả tìm kiếm.
-- API trả dữ liệu JSON hoặc XML.
-- Frontend cập nhật DOM từ dữ liệu API, WebSocket hoặc local storage.
-- Liên kết, ảnh, iframe và thuộc tính HTML có dữ liệu động.
-- File CSV, PDF, báo cáo và file tải xuống.
-- Email, log hoặc thông điệp được chuyển tới hệ thống có parser riêng.
+- Templates rendering profiles, comments, notifications, and search results.
+- APIs returning JSON or XML data.
+- Frontends updating the DOM from APIs, WebSockets, or local storage.
+- Links, images, iframes, and HTML attributes containing dynamic data.
+- CSV files, PDFs, reports, and downloadable files.
+- Emails, logs, or messages passed to systems with their own parsers.
 
-Ghi nhận nguồn, biến dữ liệu, sink, context, framework, encoder và owner. Đánh dấu sink có khả năng phân tích HTML hoặc mã.
+Record source, data variable, sink, context, framework, encoder, and owner. Flag sinks capable of parsing HTML or code.
 
-### Bước 2: Phân loại context và mức độ rủi ro
+### Step 2: Classify context and risk level
 
-Ưu tiên các điểm xuất dữ liệu do người dùng hoặc bên thứ ba kiểm soát, đặc biệt ở trang có quyền cao, trang quản trị, nội dung đa người dùng và chức năng chia sẻ. Xem xét cả dữ liệu được lưu trữ lâu dài và dữ liệu phản chiếu ngay trong response.
+Prioritize outputs controlled by users or third parties, especially on high-privilege pages, admin portals, multi-user content, and sharing features. Consider both persistently stored data and data reflected immediately in responses.
 
-### Bước 3: Chọn cơ chế chuẩn
+### Step 3: Select standard mechanisms
 
-Ưu tiên auto-escaping mặc định của framework, serializer JSON/XML, API URL và DOM API. Ghi lại những trường hợp cần HTML sanitizer hoặc xử lý CSV riêng. Không tạo encoder tùy biến nếu thư viện chuẩn đáp ứng yêu cầu.
+Prefer framework default auto-escaping, JSON/XML serializers, URL APIs, and DOM APIs. Document cases requiring HTML sanitizers or dedicated CSV handling. Do not build custom encoders when standard libraries meet requirements.
 
-### Bước 4: Sửa đường xuất
+### Step 4: Fix output paths
 
-Thay nối chuỗi bằng template có auto-escaping, API DOM hoặc serializer. Loại bỏ đường đi qua `innerHTML`, `eval` hoặc raw template nếu không có lý do được phê duyệt. Xác minh các thuộc tính URL và style có kiểm tra ngữ nghĩa riêng.
+Replace string concatenation with auto-escaping templates, DOM APIs, or serializers. Remove paths through `innerHTML`, `eval`, or raw templates unless explicitly approved. Verify URL and style attributes have dedicated semantic checks.
 
-### Bước 5: Kiểm thử
+### Step 5: Test
 
-Dùng bộ dữ liệu kiểm thử gồm:
+Use a test dataset including:
 
-- Ký tự HTML đặc biệt như `<`, `>`, `&`, dấu nháy đơn và kép.
-- Chuỗi có dấu tiếng Việt, emoji và ký tự Unicode kết hợp.
-- Chuỗi giống markup hoặc script nhưng phải hiển thị như văn bản.
-- URL có scheme không được phép và host ngoài allow-list.
-- Giá trị có dấu phân cách, dấu nháy, xuống dòng trong CSV.
-- Dữ liệu rỗng, rất dài, sai định dạng và biên độ dài cho phép.
+- Special HTML characters such as `<`, `>`, `&`, single and double quotes.
+- Strings with Vietnamese diacritics, emojis, and combining Unicode characters.
+- Strings resembling markup or scripts that must render as text.
+- URLs with disallowed schemes and out-of-allowlist hosts.
+- Values with delimiters, quotes, and newlines in CSV.
+- Empty, very long, malformed, and boundary-length inputs.
 
-Dùng payload thử nghiệm vô hại trong môi trường được phép. Mục tiêu là xác minh dữ liệu không làm thay đổi DOM hoặc cấu trúc thực thi. Không chạy payload phá hoại trên hệ thống production.
+Use benign test payloads in authorized environments. The objective is to verify data does not alter the DOM or execution structure. Never run destructive payloads on production systems.
 
-### Bước 6: Theo dõi và duy trì
+### Step 6: Monitor and maintain
 
-Theo dõi lỗi render, CSP report, phản hồi từ kiểm thử bảo mật, thay đổi framework và các sink mới được thêm vào. Khi cập nhật template engine, sanitizer hoặc thư viện frontend, chạy lại bộ kiểm thử context tương ứng.
+Monitor rendering errors, CSP reports, security testing feedback, framework upgrades, and newly added sinks. Whenever updating template engines, sanitizers, or frontend libraries, rerun the corresponding context test suite.
 
-## 18. Ví dụ đánh giá một luồng dữ liệu
+## 18. Example Assessment of a Data Flow
 
-Một ứng dụng hỗ trợ người dùng gửi bình luận. Bình luận được lưu trong database, hiển thị trên trang chi tiết và xuất trong báo cáo CSV.
+An application lets users post comments. Comments are stored in a database, rendered on a detail page, and exported in CSV reports.
 
-**Luồng dữ liệu**
+**Data Flow**
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhập bình luận"] --> B["Xác thực độ dài và quy tắc nghiệp vụ"]
-    B --> C["Lưu văn bản chuẩn vào database"]
-    C --> D["Trang HTML render bình luận"]
-    C --> E["API JSON trả bình luận"]
-    C --> F["Tạo file CSV"]
-    D --> G["HTML text encoding tại template"]
-    E --> H["JSON serializer và Content-Type"]
-    F --> I["CSV serializer và kiểm soát formula injection"]
-    G --> J["Trình duyệt hiển thị văn bản"]
-    H --> K["Client parse JSON, gán textContent"]
-    I --> L["Người dùng mở file bằng bảng tính"]
+    A["User enters comment"] --> B["Validate length and business rules"]
+    B --> C["Store canonical text in database"]
+    C --> D["HTML page renders comment"]
+    C --> E["JSON API returns comment"]
+    C --> F["Generate CSV file"]
+    D --> G["HTML text encoding in template"]
+    E --> H["JSON serializer and Content-Type"]
+    F --> I["CSV serializer and formula injection control"]
+    G --> J["Browser displays text"]
+    H --> K["Client parses JSON, assigns textContent"]
+    I --> L["User opens file in spreadsheet"]
 ```
 
-**Kiểm soát theo từng đường xuất**
+**Controls per Output Path**
 
-| Đường xuất | Kiểm soát | Bằng chứng cần có |
+| Output Path | Control | Required Evidence |
 |---|---|---|
-| HTML page | Template auto-escaping trong text context | Bình luận hiển thị dạng văn bản; không tạo phần tử mới |
-| JSON API | JSON serializer và Content-Type chính xác | JSON parse thành công; client không dùng innerHTML |
-| CSV | CSV quoting và kiểm soát formula injection | Trường CSV đúng cấu trúc; ô nguy hiểm không bị diễn giải như công thức theo chính sách |
-| Trang quản trị | Cùng kiểm soát output encoding, kiểm thử với quyền cao | Dữ liệu không thể thực thi script trong origin quản trị |
+| HTML page | Template auto-escaping in text context | Comment displays as text; no new elements created |
+| JSON API | JSON serializer and accurate `Content-Type` | JSON parses cleanly; client does not use `innerHTML` |
+| CSV | CSV quoting and formula injection control | CSV fields well-formed; dangerous cells blocked from formula interpretation per policy |
+| Admin page | Same output encoding controls, tested with high privilege | Data cannot execute scripts in admin origin |
 
-Dữ liệu được lưu một lần nhưng có nhiều sink. Mỗi sink áp dụng kiểm soát theo định dạng đích. Đây là lý do không nên lưu dữ liệu đã HTML-encoded trong database rồi tái sử dụng ở JSON hoặc CSV.
+Data is stored once yet has multiple sinks. Each sink applies controls matching its target format. This is why HTML-encoded data should not be stored in the database and reused in JSON or CSV.
 
-## 19. Kiểm thử và tiêu chí chấp nhận
+## 19. Testing and Acceptance Criteria
 
-Một hạng mục output encoding chỉ nên được đánh dấu hoàn tất khi có thể chứng minh cả cơ chế và hành vi.
+An output encoding item should be marked complete only when both the mechanism and runtime behavior are demonstrated.
 
-| Kiểm tra | Cách thực hiện | Tiêu chí đạt |
+| Check | How to Perform | Pass Criteria |
 |---|---|---|
-| Template auto-escaping | Render giá trị có ký tự đặc biệt | Ký tự hiển thị đúng, không tạo markup ngoài dự kiến |
-| Attribute context | Đưa dấu nháy và ký tự phân cách vào dữ liệu | Giá trị không thoát khỏi thuộc tính |
-| URL | Thử scheme và host ngoài chính sách | URL không hợp lệ bị từ chối hoặc xử lý theo allow-list |
-| DOM sink | Kiểm tra mọi đường dữ liệu tới innerHTML/outerHTML | Không đưa dữ liệu không tin cậy trực tiếp vào sink HTML |
-| JavaScript | Kiểm tra cách truyền dữ liệu vào client | Không nối dữ liệu vào mã; dùng JSON parser hoặc DOM API |
-| Rich text | Kiểm thử sanitizer với tập HTML được phép và không được phép | Chỉ cấu trúc và thuộc tính trong allow-list còn lại |
-| JSON/XML | Parse lại response được tạo | Cấu trúc hợp lệ, dữ liệu không làm hỏng cú pháp |
-| CSV | Mở file bằng ứng dụng bảng tính đích | Trường giữ đúng dữ liệu và công thức ngoài ý muốn bị ngăn theo chính sách |
-| Unicode | Kiểm thử tiếng Việt, emoji và ký tự kết hợp | Không lỗi mã hóa hoặc biến đổi nội dung ngoài ý muốn |
-| Regression | Chạy lại test sau thay đổi template/framework | Không xuất hiện sink mới thiếu kiểm soát |
+| Template auto-escaping | Render values with special characters | Characters display accurately without unintended markup |
+| Attribute context | Supply quotes and delimiter characters in data | Values do not break out of attributes |
+| URL | Test out-of-policy schemes and hosts | Invalid URLs rejected or handled per allowlist |
+| DOM sink | Inspect all data paths reaching `innerHTML`/`outerHTML` | No untrusted data passed directly to HTML sinks |
+| JavaScript | Inspect how data passes to client | No string concatenation into code; JSON parser or DOM APIs used |
+| Rich text | Test sanitizer with allowed and disallowed HTML sets | Only allowlisted structures and attributes remain |
+| JSON/XML | Re-parse generated responses | Valid structure; data does not break syntax |
+| CSV | Open file in target spreadsheet app | Fields retain accurate data and unintended formulas are prevented per policy |
+| Unicode | Test Vietnamese, emojis, and combining characters | No encoding corruption or unintended content alteration |
+| Regression | Rerun tests after template/framework changes | No new unguarded sinks introduced |
 
-Các bằng chứng nên lưu gồm đường dẫn code hoặc template, loại context, encoder hoặc API sử dụng, test case, kết quả, người review và ngày kiểm tra. Với phát hiện bảo mật, ghi rõ trang, role người dùng, nguồn dữ liệu và sink để có thể tái hiện.
+Evidence to retain includes code or template paths, context type, encoder or API used, test cases, results, reviewer, and test date. For security findings, record the page, user role, data source, and sink for reproducibility.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-### Inventory và thiết kế
+### Inventory and Design
 
-- [ ] Đã lập danh sách nguồn dữ liệu không tin cậy và các sink xuất.
-- [ ] Đã phân loại chính xác HTML text, attribute, URL, JavaScript, CSS, JSON, XML, CSV và các định dạng khác.
-- [ ] Đã xác định framework, auto-escaping và cấu hình template thực tế.
-- [ ] Đã ghi nhận các sink nguy hiểm như innerHTML, document.write, eval và raw template.
-- [ ] Đã phân biệt output encoding với input validation, sanitization và parameterized query.
+- [ ] Untrusted data sources and output sinks are listed.
+- [ ] HTML text, attribute, URL, JavaScript, CSS, JSON, XML, CSV, and other formats are accurately classified.
+- [ ] Framework, auto-escaping, and actual template configurations are verified.
+- [ ] Dangerous sinks such as `innerHTML`, `document.write`, `eval`, and raw templates are documented.
+- [ ] Output encoding is distinguished from input validation, sanitization, and parameterized queries.
 
-### Triển khai
+### Implementation
 
-- [ ] Dùng encoder hoặc serializer chuẩn theo context.
-- [ ] Giữ auto-escaping được bật.
-- [ ] Dùng textContent hoặc createTextNode cho nội dung văn bản.
-- [ ] Kiểm tra scheme và host của URL theo chính sách.
-- [ ] Dùng HTML sanitizer có allow-list khi thực sự cần rich text.
-- [ ] Không ghép dữ liệu không tin cậy thành JavaScript hoặc CSS.
-- [ ] Đặt Content-Type và charset phù hợp.
-- [ ] Xử lý CSV formula injection và HTTP header theo ngữ nghĩa riêng.
+- [ ] Standard context-appropriate encoders or serializers are used.
+- [ ] Auto-escaping remains enabled.
+- [ ] `textContent` or `createTextNode` is used for text content.
+- [ ] URL schemes and hosts are validated against policy.
+- [ ] Allowlist-based HTML sanitizer is used when rich text is genuinely required.
+- [ ] Untrusted data is never concatenated into JavaScript or CSS.
+- [ ] Appropriate `Content-Type` and charset are set.
+- [ ] CSV formula injection and HTTP headers are handled per their specific semantics.
 
-### Kiểm chứng và duy trì
+### Verification and Maintenance
 
-- [ ] Có test với ký tự đặc biệt, Unicode và payload thử nghiệm vô hại.
-- [ ] Đã kiểm tra positive behavior và các trường hợp bị từ chối.
-- [ ] Đã kiểm tra mọi đường xuất của cùng một trường dữ liệu.
-- [ ] Đã rà soát thay đổi framework, template và thư viện sanitizer.
-- [ ] Có bằng chứng, owner và lịch kiểm tra lại.
+- [ ] Tests cover special characters, Unicode, and benign test payloads.
+- [ ] Positive behavior and rejected cases are tested.
+- [ ] All output paths of the same data field are tested.
+- [ ] Framework, template, and sanitizer library changes are reviewed.
+- [ ] Evidence, owner, and retest schedule exist.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-**Bài tập 1: Phân loại context**
+**Exercise 1: Classifying Contexts**
 
-Cho một trang hiển thị tên người dùng trong đoạn văn, thuộc tính `value`, liên kết `href` và một thông báo JSON. Xác định context của từng vị trí và chọn API hoặc encoder phù hợp. Giải thích vì sao không thể dùng một hàm escape cho cả bốn vị trí.
+Given a page displaying a username inside a paragraph, a `value` attribute, an `href` link, and a JSON notification, identify the context at each position and select the appropriate API or encoder. Explain why a single escape function cannot serve all four positions.
 
-**Bài tập 2: Rà soát DOM sink**
+**Exercise 2: Reviewing DOM Sinks**
 
-Trong một ứng dụng thử nghiệm, tìm các vị trí dùng `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` và `eval`. Truy vết nguồn dữ liệu và đề xuất cách thay bằng DOM API hoặc sanitizer.
+In a test application, locate uses of `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, and `eval`. Trace the data sources and propose replacements using DOM APIs or a sanitizer.
 
-**Bài tập 3: Bảo vệ rich text**
+**Exercise 3: Protecting Rich Text**
 
-Xây dựng allow-list cho trình soạn thảo bình luận có định dạng. Xác định phần tử, thuộc tính và URL scheme được phép. Tạo bộ test gồm HTML hợp lệ và các cấu trúc cần bị loại bỏ.
+Build an allowlist for a formatted comment editor. Define permitted elements, attributes, and URL schemes. Create a test suite covering valid HTML and constructs that must be stripped.
 
-**Bài tập 4: Kiểm tra đường xuất nhiều định dạng**
+**Exercise 4: Checking Multi-Format Outputs**
 
-Dùng một bản ghi bình luận thử nghiệm để tạo HTML, JSON và CSV. Xác minh mỗi định dạng có serializer hoặc encoder phù hợp và dữ liệu không bị diễn giải thành cú pháp ngoài ý muốn.
+Use a sample comment record to produce HTML, JSON, and CSV. Verify each format uses an appropriate serializer or encoder and data is not interpreted as unintended syntax.
 
-**Tiêu chí hoàn thành**
+**Completion Criteria**
 
-Người học hoàn thành khi phân biệt được các context, chọn đúng cơ chế xử lý, chỉ ra các sink nguy hiểm, kiểm thử được hành vi đầu ra và giải thích được giới hạn của output encoding so với các biện pháp bảo mật khác.
+Learners succeed when they distinguish contexts, choose appropriate handling mechanisms, pinpoint dangerous sinks, test output behavior, and explain the limits of output encoding relative to other security controls.
 
-## Thuật ngữ
+## Glossary
 
-- **Output encoding:** Mã hóa dữ liệu theo ngữ cảnh trước khi xuất để dữ liệu không bị hiểu thành cú pháp.
-- **Context:** Vị trí và quy tắc phân tích của dữ liệu trong đầu ra, ví dụ HTML text, attribute hoặc JavaScript.
-- **Sink:** Điểm nhận dữ liệu để render, phân tích hoặc thực thi.
-- **XSS:** Lỗ hổng cho phép nội dung script không mong muốn chạy trong trình duyệt của người dùng.
-- **Auto-escaping:** Cơ chế template engine tự mã hóa giá trị theo ngữ cảnh khi render.
-- **Sanitization:** Làm sạch nội dung theo chính sách cho phép, thường dùng với HTML rich text.
-- **Serializer:** Thành phần chuyển dữ liệu có cấu trúc thành biểu diễn hợp lệ của định dạng đích.
-- **CSP:** Content Security Policy, chính sách trình duyệt giới hạn nguồn và cách tải/thực thi nội dung.
-- **Double-encoding:** Mã hóa một giá trị đã được mã hóa, có thể làm sai nội dung hiển thị.
-- **CSV formula injection:** Tình huống dữ liệu trong ô CSV bị ứng dụng bảng tính diễn giải thành công thức.
+- **Output encoding:** Encoding data according to its output context so it is not interpreted as syntax.
+- **Context:** Position and parsing rules of data in output, e.g., HTML text, attribute, or JavaScript.
+- **Sink:** Point where data is received for rendering, parsing, or execution.
+- **XSS:** Vulnerability allowing unwanted script content to execute in a user's browser.
+- **Auto-escaping:** Template engine mechanism that automatically encodes values by context during rendering.
+- **Sanitization:** Cleaning content against an allowlist policy, commonly used for HTML rich text.
+- **Serializer:** Component converting structured data into a valid representation of a target format.
+- **CSP:** Content Security Policy, browser policy restricting sources and how content is loaded/executed.
+- **Double-encoding:** Encoding an already-encoded value, which can corrupt displayed content.
+- **CSV formula injection:** Situation where data in a CSV cell is interpreted as a formula by a spreadsheet application.
 
-Output encoding phải được thiết kế tại từng ranh giới xuất dữ liệu. Khi ứng dụng giữ dữ liệu tách biệt khỏi cú pháp, dùng serializer và encoder đúng context, đồng thời kiểm thử các sink thực tế, dữ liệu do người dùng kiểm soát sẽ khó làm thay đổi cấu trúc hoặc hành vi của đầu ra hơn. Đây là một kiểm soát nền tảng để giảm XSS và củng cố bề mặt tấn công của ứng dụng.
-
+Output encoding must be designed at each data output boundary. When applications keep data separate from syntax, use context-appropriate serializers and encoders, and test actual sinks, user-controlled data is far less likely to alter output structure or behavior. This is a foundational control for reducing XSS and hardening the application attack surface.

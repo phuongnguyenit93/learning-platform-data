@@ -1,73 +1,73 @@
-# Consistency of recovery state — Tính nhất quán của trạng thái khôi phục tài khoản
+# Consistency of recovery state
 
-## 1. Vì sao trạng thái khôi phục phải nhất quán?
+## 1. Why must recovery state be consistent?
 
-Một luồng khôi phục tài khoản có thể thay đổi mật khẩu, vô hiệu hóa thiết bị MFA bị mất, đăng ký passkey mới và thu hồi các phiên đăng nhập cũ. Mỗi thay đổi riêng lẻ có thể hợp lệ, nhưng tổ hợp của chúng vẫn có thể tạo ra lỗ hổng nếu được lưu vào những thời điểm khác nhau.
+An account recovery flow may change a password, disable a lost MFA device, register a new passkey, and revoke old login sessions. Each individual change may be valid, yet their combination can still create a vulnerability if stored at different times.
 
-Ví dụ, hệ thống đã đổi mật khẩu nhưng chưa tiêu thụ token khôi phục. Một yêu cầu thứ hai sử dụng cùng token có thể ghi đè mật khẩu vừa đổi. Trong một tình huống khác, hệ thống thông báo khôi phục thành công nhưng phiên của kẻ chiếm đoạt vẫn tiếp tục được chấp nhận.
+For example, the system might change the password without consuming the recovery token. A second request using the same token could overwrite the newly changed password. In another scenario, the system reports recovery as successful while an attacker's session continues to be accepted.
 
-**Tính nhất quán của trạng thái khôi phục** là việc các dữ liệu quyết định quyền khôi phục và quyền truy cập luôn tuân theo những bất biến đã xác định, kể cả khi có yêu cầu đồng thời, retry, timeout hoặc tiến trình bị dừng đột ngột.
+**Consistency of recovery state** means that data governing recovery authority and access rights always satisfies the defined invariants, even under concurrent requests, retries, timeouts, or abrupt process termination.
 
-Bài học thuộc chương Persistence, tập trung vào cách lưu và chuyển trạng thái trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`. Phạm vi bao gồm khôi phục khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Các mô hình dữ liệu và thuật toán bên dưới là phương án thiết kế minh họa; điều kiện xác minh danh tính cụ thể phải được xác định theo mức rủi ro của sản phẩm.
+This lesson belongs to the Persistence chapter and focuses on storing and transitioning state in the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module. The scope covers recovery when losing a password, MFA, passkey, or authentication device. The data models and algorithms below are illustrative design options; specific identity verification requirements must be determined according to the product's risk level.
 
-## 2. Xác định các bất biến trước khi chọn cơ sở dữ liệu
+## 2. Define invariants before choosing a database
 
-Một bất biến diễn đạt điều luôn phải đúng, thay vì chỉ mô tả thứ tự gọi các hàm.
+An invariant expresses what must always be true, rather than merely describing the order of function calls.
 
-| Bất biến | Ý nghĩa đối với lưu trữ |
+| Invariant | Storage implication |
 | --- | --- |
-| Một quyền khôi phục chỉ tạo ra tối đa một lần thay đổi bảo mật thành công | Việc kiểm tra và tiêu thụ grant phải nằm trong cùng ranh giới nhất quán với thay đổi credential |
-| Bằng chứng chỉ được dùng cho tài khoản, tenant và hành động đã xác minh | Không cho phép chuyển bằng chứng từ reset mật khẩu sang thay MFA hoặc sang tài khoản khác |
-| Bằng chứng cũ không vượt qua thay đổi bảo mật mới | Phải kiểm tra phiên bản bảo mật hiện tại tại thời điểm commit |
-| Trạng thái hoàn thành phản ánh thay đổi đã commit | Không ghi `COMPLETED` trước khi credential và hàng rào session đã được lưu |
-| Yêu cầu bị hủy, hết hạn hoặc bị thay thế không được hồi sinh | Mọi đường chuyển trạng thái đều phải kiểm tra trạng thái nguồn và hạn dùng |
-| Retry cùng thao tác không tạo thêm credential hoặc sự kiện nghiệp vụ mới | Kết quả được lưu bền vững và gắn với một định danh thao tác |
-| Thu hồi quyền có một thời điểm bắt đầu có hiệu lực rõ ràng | Bộ xác thực session phải thực thi đúng hàng rào đã commit |
+| One recovery grant produces at most one successful security change | Checking and consuming the grant must lie within the same consistency boundary as the credential change |
+| Evidence is used only for the verified account, tenant, and action | Disallow transferring evidence from password reset to MFA replacement or to another account |
+| Stale evidence cannot bypass newer security changes | Current security version must be checked at commit time |
+| Completed status reflects committed changes | Do not write `COMPLETED` before credentials and session fences are stored |
+| Cancelled, expired, or superseded requests are never resurrected | Every state transition path must check source state and expiration |
+| Retrying the same operation does not create additional credentials or business events | Results are durably stored and bound to an operation identifier |
+| Authority revocation has a clear effective start point | Session validators must enforce the committed fence |
 
-Trong ví dụ của bài, chính sách là: hoàn tất khôi phục làm mất hiệu lực mọi phiên cũ và mọi yêu cầu khôi phục dựa trên phiên bản bảo mật trước đó. Đây là một lựa chọn thiết kế cần được thực thi ở tất cả đường ghi liên quan.
+In this lesson's example, the policy is: completing recovery invalidates all old sessions and all recovery requests based on a prior security version. This is a design choice that must be enforced across all relevant write paths.
 
-Việc tạo yêu cầu khôi phục mới chưa đủ để thay đổi credential hoặc tăng phiên bản session. Nếu chỉ gửi yêu cầu “quên mật khẩu” đã làm người dùng mất phiên hiện tại, kẻ tấn công có thể lợi dụng luồng này để gây gián đoạn.
+Merely creating a new recovery request is not enough to change credentials or increment the session version. If simply submitting a "forgot password" request made users lose their active sessions, attackers could abuse the flow to cause disruption.
 
-## 3. Phân biệt những lớp trạng thái khác nhau
+## 3. Distinguish different state layers
 
-Không nên gộp toàn bộ quy trình vào một cột boolean như `recovered = true`. Cần phân biệt ít nhất bốn lớp:
+The entire workflow should not be collapsed into a single boolean column like `recovered = true`. At least four layers must be separated:
 
-1. **Recovery request:** ý định khôi phục cho tài khoản, mục đích và phạm vi cụ thể.
-2. **Challenge và bằng chứng:** email challenge, recovery code, kết quả xác minh bổ sung hoặc phê duyệt hỗ trợ; mỗi loại có vòng đời riêng.
-3. **Recovery grant:** quyền hạn ngắn hạn cho phép thực hiện đúng thay đổi đã được phê duyệt.
-4. **Account security state:** credential, thiết bị xác thực, phiên bản bảo mật và hàng rào thu hồi session.
+1. **Recovery request:** recovery intent for a specific account, purpose, and scope.
+2. **Challenges and evidence:** email challenges, recovery codes, additional verification results, or support approvals; each has its own lifecycle.
+3. **Recovery grant:** short-lived authorization permitting the exact approved change to be executed.
+4. **Account security state:** credentials, authentication devices, security version, and session revocation fences.
 
-Một email challenge đã được xác minh chỉ chứng minh một điều kiện của quy trình. Việc chuyển sang thay MFA hoặc đăng ký passkey mới còn phụ thuộc mức bảo đảm cần thiết, phạm vi được duyệt và các kiểm tra rủi ro khác.
+A verified email challenge proves only one condition of the workflow. Proceeding to replace MFA or enroll a new passkey also depends on the required assurance level, approved scope, and other risk checks.
 
-Một máy trạng thái minh họa:
+An illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> PROOF_VERIFIED: Đủ bằng chứng theo chính sách
-    PROOF_VERIFIED --> COMPLETED: Commit thay đổi bảo mật
-    REQUESTED --> CANCELLED: Hủy
-    PROOF_VERIFIED --> CANCELLED: Hủy
-    REQUESTED --> EXPIRED: Hết hạn
-    PROOF_VERIFIED --> EXPIRED: Hết hạn
-    REQUESTED --> SUPERSEDED: Yêu cầu bị thay thế
-    PROOF_VERIFIED --> SUPERSEDED: Yêu cầu bị thay thế
+    REQUESTED --> PROOF_VERIFIED: Sufficient evidence per policy
+    PROOF_VERIFIED --> COMPLETED: Commit security changes
+    REQUESTED --> CANCELLED: Cancel
+    PROOF_VERIFIED --> CANCELLED: Cancel
+    REQUESTED --> EXPIRED: Expire
+    PROOF_VERIFIED --> EXPIRED: Expire
+    REQUESTED --> SUPERSEDED: Request superseded
+    PROOF_VERIFIED --> SUPERSEDED: Request superseded
     COMPLETED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
     SUPERSEDED --> [*]
 ```
 
-`PROOF_VERIFIED` có nghĩa là đủ bằng chứng cho hành động được duyệt trong bối cảnh đã lưu. Trước khi commit vẫn phải kiểm tra bối cảnh đó còn hiệu lực.
+`PROOF_VERIFIED` means there is sufficient evidence for the approved action within the stored context. Before committing, the system must still verify that this context remains valid.
 
-`EXPIRED` có thể là trạng thái được suy ra từ thời gian. Một job nền có thể cập nhật nhãn này để phục vụ vận hành, nhưng kiểm tra quyền không được phụ thuộc vào việc job đã chạy hay chưa.
+`EXPIRED` can be a time-derived state. A background job may update this label for operational purposes, but authorization checks must not depend on whether the job has run.
 
-## 4. Mô hình dữ liệu để ràng buộc bối cảnh
+## 4. Data model to bind context
 
-### 4.1. Trạng thái bảo mật của tài khoản
+### 4.1. Account security state
 
 ```sql
--- SQL minh họa theo PostgreSQL.
+-- Illustrative PostgreSQL SQL.
 CREATE TABLE account_security (
     tenant_id         UUID NOT NULL,
     account_id        UUID NOT NULL,
@@ -79,14 +79,14 @@ CREATE TABLE account_security (
 );
 ```
 
-- `security_version` tăng khi có thay đổi làm ảnh hưởng căn cứ cấp quyền khôi phục, chẳng hạn thay credential, thay phương thức recovery hoặc xử lý một sự cố chiếm đoạt.
-- `session_epoch` tăng khi chính sách yêu cầu các session trước đó mất hiệu lực.
+- `security_version` increments when a change affects the basis for granting recovery authority, such as changing credentials, changing recovery methods, or handling a takeover incident.
+- `session_epoch` increments when policy requires prior sessions to be invalidated.
 
-Hai cột có mục đích khác nhau. Một thay đổi có thể làm bằng chứng khôi phục cũ không còn đủ tin cậy mà không nhất thiết yêu cầu thu hồi mọi session. Riêng giao dịch hoàn tất trong ví dụ sẽ tăng cả hai.
+The two columns serve different purposes. A change may render old recovery evidence insufficiently trustworthy without necessarily requiring all sessions to be revoked. In the example, however, the completion transaction increments both.
 
-Điều kiện quan trọng là **mọi writer có liên quan đều tuân theo cùng giao thức khóa và tăng phiên bản**. Một công cụ hỗ trợ sửa phương thức recovery trực tiếp nhưng bỏ qua `security_version` có thể làm mất tác dụng của thiết kế.
+A critical requirement is that **all relevant writers follow the same locking and version-increment protocol**. A support tool that modifies recovery methods directly while skipping `security_version` can undermine the entire design.
 
-### 4.2. Yêu cầu khôi phục
+### 4.2. Recovery request
 
 ```sql
 CREATE TABLE recovery_request (
@@ -135,77 +135,77 @@ CREATE TABLE recovery_request (
 );
 ```
 
-Trong mô hình này, `grant_digest` thuộc **grant cuối cùng dùng để commit**, khác với token email hoặc mã xác minh ở các bước trước. Challenge riêng phải được tiêu thụ theo giao thức riêng. Nếu một challenge chỉ được đổi lấy một grant, việc tiêu thụ challenge và tạo grant cũng phải nguyên tử.
+In this model, `grant_digest` belongs to the **final grant used to commit**, distinct from email tokens or verification codes in earlier steps. Separate challenges must be consumed under their own protocol. If a challenge may only be exchanged for a single grant, consuming the challenge and creating the grant must also be atomic.
 
-`approved_change_ref` trỏ đến một thay đổi đã chuẩn bị và được ràng buộc với chính yêu cầu này. Đối tượng đó phải bất biến hoặc có kiểm tra phiên bản. Ví dụ, nó có thể chứa password hash đã tạo, hoặc thông tin passkey mới đã qua xác minh đăng ký. Không lưu mật khẩu rõ trong đối tượng này.
+`approved_change_ref` points to a prepared change bound to this exact request. That object must be immutable or version-checked. For example, it may contain a generated password hash or verified new passkey registration data. Never store plaintext passwords in this object.
 
-Các ràng buộc SQL chỉ chặn được một phần trạng thái sai. Chúng không tự chứng minh rằng bằng chứng đủ mạnh, grant đúng mục đích hoặc credential mới đúng đối tượng đã được phê duyệt. Những điều đó thuộc giao thức ghi của ứng dụng.
+SQL constraints prevent only part of invalid states. They do not prove that evidence is strong enough, that the grant matches the purpose, or that the new credential matches what was approved. Those belong to the application's write protocol.
 
-## 5. Chọn ranh giới giao dịch cho thao tác hoàn tất
+## 5. Choosing transaction boundaries for completion
 
-Với những dữ liệu cùng nằm trong một cơ sở dữ liệu hỗ trợ transaction, nên đưa các thay đổi sau vào cùng một giao dịch:
+For data residing within a single transaction-capable database, the following changes should be placed in the same transaction:
 
-- Tiêu thụ recovery grant.
-- Áp dụng đúng credential hoặc phương thức xác thực đã được duyệt.
-- Tăng phiên bản bảo mật.
-- Cập nhật hàng rào thu hồi session theo chính sách.
-- Ghi trạng thái hoàn thành và biên nhận thao tác.
-- Ghi sự kiện nghiệp vụ vào outbox.
+- Consuming the recovery grant.
+- Applying the exact approved credential or authentication method.
+- Incrementing the security version.
+- Updating the session revocation fence per policy.
+- Writing completion status and the operation receipt.
+- Writing the business event to the outbox.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu hoàn tất] --> B[Kiểm tra cú pháp và chuẩn bị thay đổi]
+    A[Completion request] --> B[Validate syntax and prepare change]
     B --> C[BEGIN]
-    C --> D[Khóa account rồi recovery request]
-    D --> E[Kiểm tra grant, thời hạn, purpose và phiên bản]
-    E --> F[Áp dụng credential và hàng rào session]
-    F --> G[Tiêu thụ grant, lưu kết quả và outbox]
+    C --> D[Lock account then recovery request]
+    D --> E[Check grant, expiration, purpose, and version]
+    E --> F[Apply credential and session fence]
+    F --> G[Consume grant, store result, and outbox]
     G --> H[COMMIT]
-    H --> I[Trả kết quả đã lưu]
-    H --> J[Dispatcher gửi thông báo sau commit]
+    H --> I[Return stored result]
+    H --> J[Dispatcher sends post-commit notifications]
 ```
 
-**Commit là điểm quyết định của thao tác.** Trước commit, hệ thống chưa được công nhận quyền khôi phục đã hoàn tất. Sau commit, việc mất kết nối HTTP không được khiến server thực hiện lại thay đổi như một thao tác mới.
+**Commit is the decision point of the operation.** Before commit, the system must not acknowledge recovery as completed. After commit, a dropped HTTP connection must not cause the server to re-execute the change as a new operation.
 
-Không giữ khóa tài khoản trong lúc chờ email, SMS, bộ phận hỗ trợ hoặc nhà cung cấp xác minh bên ngoài. Hoàn thành các bước đó trước, lưu bằng chứng cần thiết, rồi kiểm tra lại tính hợp lệ của chúng trong giao dịch ngắn.
+Do not hold account locks while waiting for email, SMS, support staff, or external verification providers. Complete those steps first, store the necessary evidence, and then re-verify their validity inside a short transaction.
 
-Nếu việc tính password hash tốn thời gian, có thể chuẩn bị hash trước khi mở giao dịch. Trước commit vẫn phải kiểm tra lại quyền và trạng thái; việc đã tính hash chưa tạo ra quyền thay đổi tài khoản.
+If computing the password hash is expensive, the hash can be prepared before opening the transaction. Before commit, permissions and state must still be re-checked; having computed a hash does not grant authority to modify the account.
 
-## 6. Ngăn hai yêu cầu hoàn tất cùng thành công
+## 6. Preventing two completion requests from both succeeding
 
-### 6.1. Lỗi đọc rồi ghi tách rời
+### 6.1. Separate read-then-write bug
 
 ```text
-A đọc grant: còn hiệu lực
-B đọc grant: còn hiệu lực
-A thay credential
-B thay credential
-A đánh dấu grant đã dùng
-B đánh dấu grant đã dùng
+A reads grant: still valid
+B reads grant: still valid
+A changes credential
+B changes credential
+A marks grant used
+B marks grant used
 ```
 
-Kết quả cuối cùng chỉ chứa một nhãn “đã dùng”, nhưng tài khoản đã bị thay đổi hai lần. Một cột trạng thái đúng ở cuối luồng không chứng minh rằng bất biến đã được giữ trong suốt luồng.
+The final result contains only a single "used" label, yet the account was modified twice. A correct status column at the end of a flow does not prove that the invariant held throughout the flow.
 
-### 6.2. Khóa account và request theo thứ tự thống nhất
+### 6.2. Lock account and request in a consistent order
 
-Đối với mô hình một cơ sở dữ liệu, có thể tuần tự hóa các thao tác bảo mật cùng tài khoản bằng cách:
+For a single-database model, security operations on the same account can be serialized by:
 
-1. Khóa hàng `account_security` theo tenant và account.
-2. Khóa hàng `recovery_request` tương ứng.
-3. Đọc lại các điều kiện cấp quyền dưới khóa.
-4. Áp dụng thay đổi và commit.
+1. Locking the `account_security` row by tenant and account.
+2. Locking the corresponding `recovery_request` row.
+3. Re-reading authorization conditions under the locks.
+4. Applying changes and committing.
 
-Các thao tác hủy, thay thế request, đổi phương thức recovery và hoàn tất khôi phục phải dùng cùng thứ tự khóa. Nếu có nhiều credential hoặc nhiều tài khoản cần khóa, quy định thêm thứ tự ổn định cho chúng.
+Operations to cancel, supersede a request, change recovery methods, and complete recovery must use the same lock order. If multiple credentials or multiple accounts must be locked, define a deterministic ordering for them as well.
 
-Khóa account giải quyết cả trường hợp **hai request khác nhau** cùng muốn thay đổi một tài khoản. Khi request thứ nhất commit và tăng `security_version`, request thứ hai sẽ thấy phiên bản hiện tại khác `base_security_version` và phải xác minh lại.
+Locking the account also handles **two different requests** attempting to modify the same account simultaneously. Once the first request commits and increments `security_version`, the second request observes a current version different from `base_security_version` and must re-verify.
 
-### 6.3. Cập nhật có điều kiện và kiểm tra số hàng
+### 6.3. Conditional updates and row-count checks
 
-Một câu lệnh tiêu thụ grant có thể mang các điều kiện cần thiết vào chính thao tác ghi:
+A grant-consumption statement can embed the necessary conditions directly into the write operation:
 
 ```sql
--- Thực hiện trong giao dịch đã khóa account và request.
--- trusted_now lấy từ nguồn thời gian phía server sau khi có khóa.
+-- Execute inside a transaction that has locked account and request.
+-- trusted_now comes from a server-side time source after acquiring locks.
 UPDATE recovery_request
 SET status       = 'COMPLETED',
     consumed_at  = :trusted_now,
@@ -224,17 +224,17 @@ WHERE tenant_id             = :tenant_id
 RETURNING recovery_id;
 ```
 
-Ứng dụng yêu cầu đúng một hàng được cập nhật. Không có hàng trả về nghĩa là thao tác không có quyền đi tiếp; không được bỏ qua kết quả rồi vẫn cập nhật credential. Bất kỳ lỗi nào ở các bước còn lại đều phải rollback toàn bộ giao dịch.
+The application requires exactly one row to be updated. Zero rows returned means the operation is not authorized to proceed; it must not ignore the result and still update credentials. Any error in the remaining steps must roll back the entire transaction.
 
-Lấy thời gian kiểm tra sau khi đã có khóa giúp tránh việc yêu cầu chờ khóa lâu nhưng vẫn được xét bằng mốc thời gian cũ. Nguồn thời gian và cách đánh giá hạn dùng phải thống nhất giữa các instance.
+Fetching the check timestamp after locks are acquired avoids evaluating a request that waited a long time for a lock against a stale timestamp. The time source and expiration evaluation logic must be consistent across instances.
 
-Ở PostgreSQL, mức Read Committed cho phép hai câu SELECT liên tiếp nhìn thấy dữ liệu khác nhau nếu có giao dịch khác commit ở giữa. Khi một UPDATE phải chờ writer khác, điều kiện WHERE được xét lại trên phiên bản hàng mới. Vì vậy, chỉ đọc trạng thái bằng SELECT thông thường chưa đủ để bảo vệ quy tắc “một lần”; cần thiết kế khóa hoặc cập nhật có điều kiện phù hợp. Xem [tài liệu Transaction Isolation của PostgreSQL](https://www.postgresql.org/docs/current/transaction-iso.html).
+In PostgreSQL, Read Committed allows two consecutive SELECTs to see different data if another transaction commits in between. When an UPDATE has to wait for another writer, its WHERE conditions are re-evaluated against the new row version. Therefore, simply reading state via a plain SELECT is not enough to enforce the "once-only" rule; proper locking or conditional updates are required. See [PostgreSQL Transaction Isolation documentation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-`version` có thể hỗ trợ optimistic locking bằng điều kiện `WHERE version = :expected_version`. Nếu bất biến trải trên nhiều hàng, chỉ CAS một hàng request chưa đủ; vẫn phải bảo vệ phiên bản tài khoản và các dữ liệu liên quan.
+`version` can support optimistic locking via `WHERE version = :expected_version`. When an invariant spans multiple rows, a CAS on a single request row is insufficient; the account version and related records must still be protected.
 
-## 7. Thuật toán hoàn tất minh họa
+## 7. Illustrative completion algorithm
 
-Đoạn mã sau là pseudocode để biểu diễn ranh giới nhất quán. Nó giả định account security, recovery request, credential, receipt và outbox cùng được quản lý trong một transaction.
+The following snippet is pseudocode illustrating the consistency boundary. It assumes account security, recovery request, credentials, receipt, and outbox are managed within the same transaction.
 
 ```text
 completeRecovery(command):
@@ -289,177 +289,177 @@ completeRecovery(command):
         return savedMinimalReceipt(request)
 ```
 
-Tất cả kiểm tra `require` thất bại đều làm giao dịch dừng và rollback. Nhánh trả receipt của một thao tác đã hoàn tất chỉ được trả thông tin tối thiểu sau khi kiểm tra đúng bằng chứng và cùng thao tác; nhánh này không cấp session mới và không áp dụng credential lần nữa.
+Every failing `require` check aborts and rolls back the transaction. The branch returning a receipt for an already completed operation may return only minimal information after verifying matching evidence and the exact same operation; this branch must neither issue a new session nor re-apply credentials.
 
-`operationFingerprint` phải ràng buộc hành động được duyệt với nội dung thực tế. Không đưa password rõ hoặc một hash nhanh có thể dò offline của password vào log, receipt hay idempotency store. Đối với dữ liệu nhạy cảm, có thể ràng buộc bằng đối tượng thay đổi nội bộ bất biến và cơ chế bảo vệ phù hợp.
+`operationFingerprint` must bind the approved action to the actual content. Do not put plaintext passwords or fast offline-guessable password hashes into logs, receipts, or idempotency stores. For sensitive data, bind via an immutable internal change object and appropriate protections.
 
-Nếu chính sách được đọc từ một dịch vụ bên ngoài, việc gọi dịch vụ đó trước transaction chưa bảo đảm quyết định vẫn hiện hành lúc commit. Cần có hợp đồng phiên bản, lease hoặc cơ chế fencing được bên thực thi tôn trọng. Khi không chứng minh được quyết định còn hiệu lực, thao tác phải dừng để xác minh lại.
+If policy is read from an external service, calling that service before the transaction does not guarantee the decision remains current at commit time. There must be a version contract, lease, or fencing mechanism honored by the enforcing side. When the decision cannot be proved still valid, the operation must stop for re-verification.
 
-## 8. Retry an toàn và trạng thái commit không rõ
+## 8. Safe retries and unknown commit outcomes
 
-Timeout không đồng nghĩa với rollback. Server có thể đã commit nhưng phản hồi không đến được client.
+A timeout does not mean a rollback. The server may have committed while the response failed to reach the client.
 
-Ví dụ:
+For example:
 
 ```text
-Client gửi thao tác K
-Database commit thành công
-Kết nối HTTP bị đứt
-Client gửi lại thao tác K
-Server tìm receipt và trả kết quả đã lưu
+Client submits operation K
+Database commit succeeds
+HTTP connection drops
+Client resubmits operation K
+Server finds receipt and returns stored result
 ```
 
-Một idempotency key chỉ giúp đạt kết quả này khi được thiết kế đúng:
+An idempotency key achieves this outcome only when properly designed:
 
-- Định danh phải nằm trong phạm vi tenant, request và loại thao tác.
-- Phải ràng buộc với nội dung thao tác hoặc đối tượng thay đổi đã chuẩn bị.
-- Có unique constraint hoặc cơ chế nguyên tử để hai request đồng thời không cùng tạo kết quả riêng.
-- Receipt và thay đổi bảo mật phải commit cùng nhau.
-- Cùng key nhưng nội dung khác phải bị từ chối.
-- Có thời hạn lưu receipt phù hợp với cửa sổ retry.
+- The identifier must be scoped to tenant, request, and operation type.
+- It must be bound to the operation payload or prepared change object.
+- There must be a unique constraint or atomic mechanism so two concurrent requests cannot create separate results.
+- The receipt and security changes must commit together.
+- The same key with different content must be rejected.
+- Receipt retention must match the retry window.
 
-**Idempotency key không phải bằng chứng danh tính.** Chỉ biết key hoặc recovery ID không được phép xem thông tin tài khoản, thay credential hay lấy một session đăng nhập.
+**An idempotency key is not proof of identity.** Knowing only the key or recovery ID must not grant access to view account details, change credentials, or obtain a login session.
 
-Khi kết nối database bị mất đúng lúc COMMIT, ứng dụng phải coi kết quả là chưa xác định cho đến khi đọc được receipt từ nguồn dữ liệu có thẩm quyền. Không tự động tạo một recovery request khác để “thử lại”.
+When the database connection drops right at COMMIT, the application must treat the outcome as unknown until it reads the receipt from the authoritative data source. Do not automatically create another recovery request to "retry."
 
-Deadlock hoặc serialization failure có thể được xử lý bằng retry toàn bộ transaction với số lần giới hạn. Mỗi lần retry phải đọc lại trạng thái và thời hạn. Không retry vô hạn một grant đã hết hạn, một phiên bản bảo mật đã đổi hoặc một yêu cầu đã bị hủy.
+Deadlocks or serialization failures can be handled by retrying the entire transaction a bounded number of times. Each retry must re-read state and deadlines. Never retry indefinitely on an expired grant, a changed security version, or a cancelled request.
 
-Nếu idempotency record đã được dọn nhưng request vẫn còn trạng thái hoàn tất, server vẫn phải từ chối thực hiện lại thay đổi. Tính dùng một lần không được phụ thuộc riêng vào TTL của bảng idempotency.
+If the idempotency record has been purged while the request still holds completed status, the server must still refuse to re-execute the change. One-time enforcement must not depend solely on the TTL of an idempotency table.
 
-## 9. Nhất quán giữa recovery và session
+## 9. Consistency between recovery and sessions
 
-Thay credential chỉ giải quyết một phần quyền truy cập. Một session được cấp từ trước có thể vẫn tồn tại.
+Changing credentials solves only part of access control. A previously issued session may still exist.
 
-Với thiết kế `session_epoch`, session lưu epoch tại thời điểm cấp. Mỗi lần sử dụng, bộ kiểm tra quyền so sánh:
+With a `session_epoch` design, the session stores the epoch at issuance time. On each use, the authorization check compares:
 
 ```text
 session.accountId == currentAccount.accountId
 AND session.tenantId == currentAccount.tenantId
 AND session.epoch == currentAccount.sessionEpoch
-AND các điều kiện session khác còn hợp lệ
+AND other session conditions remain valid
 ```
 
-Khi khôi phục hoàn tất, `session_epoch` mới được commit cùng credential và grant. Session có epoch cũ không còn đáp ứng điều kiện.
+When recovery completes, the new `session_epoch` is committed alongside the credential and grant. Sessions carrying an older epoch no longer satisfy the condition.
 
-Đảm bảo này chỉ đúng nếu **mọi nơi chấp nhận session đều thực thi phép kiểm tra cần thiết**. Những trường hợp cần xử lý rõ gồm:
+This guarantee holds only if **every place accepting a session enforces the necessary check**. Cases that must be handled explicitly include:
 
-| Thành phần | Vấn đề có thể xảy ra | Điều kiện thiết kế |
+| Component | Potential issue | Design requirement |
 | --- | --- | --- |
-| Gateway dùng cache epoch | Giá trị cũ tiếp tục cho phép session cũ | Quy định độ trễ tối đa hoặc tra cứu nguồn mạnh hơn cho quyền nhạy cảm |
-| Access token tự chứa | Chữ ký hợp lệ dù session đã bị thu hồi | Có kiểm tra phiên bản, introspection hoặc chấp nhận một cửa sổ tồn tại được định nghĩa rõ |
-| Refresh token | Có thể tạo access token mới sau recovery | Kiểm tra hàng rào hiện tại khi refresh và vô hiệu hóa quyền refresh cũ |
-| WebSocket hoặc kết nối dài | Không đi qua luồng kiểm tra HTTP thông thường | Tái kiểm tra, cắt kết nối hoặc kiểm tra quyền ở từng hành động quan trọng |
-| Background job thay mặt người dùng | Quyền đã được chụp trước sự kiện recovery | Kiểm tra lại quyền khi thực thi thao tác nhạy cảm |
+| Gateway caching epoch | Stale value continues permitting old sessions | Specify maximum staleness or query a stronger source for sensitive actions |
+| Self-contained access token | Signature remains valid even after session revocation | Enforce version check, introspection, or accept a clearly defined lifetime window |
+| Refresh token | Could mint new access tokens after recovery | Check current fence on refresh and invalidate old refresh authority |
+| WebSocket or long-lived connection | Does not pass through standard HTTP check flow | Re-validate, disconnect, or check authorization on each critical action |
+| Background job acting on user's behalf | Authority was captured before the recovery event | Re-check authorization when executing sensitive operations |
 
-Nếu yêu cầu sản phẩm là phiên cũ mất hiệu lực ngay khi recovery commit, một cache cho phép dùng epoch cũ thêm vài phút không đáp ứng yêu cầu đó. Việc gửi sự kiện “invalidate cache” giúp giảm độ trễ, nhưng bản thân sự kiện bất đồng bộ không tạo ra bảo đảm thu hồi tức thời.
+If the product requires old sessions to become invalid immediately upon recovery commit, a cache allowing stale epochs for several minutes does not meet that requirement. Sending a "cache invalidation" event reduces latency, but an asynchronous event alone does not provide an immediate revocation guarantee.
 
-Một request đã được chấp nhận trước thời điểm thu hồi còn có thể đang chạy. Đối với thao tác nhạy cảm, cần quyết định có kiểm tra lại epoch tại thời điểm ghi dữ liệu hay không, rồi đồng bộ ranh giới đó với thay đổi epoch.
+A request accepted before the revocation timestamp may still be in flight. For sensitive operations, decide whether to re-check the epoch at data-write time, and align that boundary with the epoch change.
 
-## 10. Outbox và các tác dụng phụ ngoài database
+## 10. Outbox and side effects outside the database
 
-Gửi email và commit database là hai thao tác độc lập. Những thứ tự sau đều có điểm lỗi:
+Sending an email and committing a database transaction are two independent operations. Both of these orders have failure modes:
 
-- Gửi email trước, rồi transaction rollback: người dùng nhận thông báo thành công sai.
-- Commit trước, rồi tiến trình chết trước khi gửi email: thay đổi có thật nhưng thông báo bị bỏ sót.
+- Send email first, then transaction rolls back: the user receives a false success notification.
+- Commit first, then process crashes before sending email: the change is real, but the notification is lost.
 
-Một phương án là ghi outbox trong cùng transaction với recovery. Dispatcher đọc các sự kiện đã commit rồi thực hiện thông báo sau đó.
+One option is writing an outbox record in the same transaction as recovery. A dispatcher reads committed events and sends notifications afterward.
 
 ```text
 Transaction:
-    thay credential
-    tiêu thụ grant
-    tăng security_version và session_epoch
-    lưu receipt
-    INSERT outbox với event_id ổn định
+    change credential
+    consume grant
+    increment security_version and session_epoch
+    store receipt
+    INSERT outbox with stable event_id
 COMMIT
 
 Dispatcher:
-    đọc event đã commit
-    gửi thông báo hoặc gọi consumer
-    ghi nhận tiến độ xử lý
+    read committed event
+    send notification or invoke consumer
+    record processing progress
 ```
 
-Outbox làm bền vững **ý định gửi**. Nó không tự bảo đảm email được gửi đúng một lần. Dispatcher có thể chết sau khi nhà cung cấp nhận email nhưng trước khi đánh dấu đã gửi.
+The outbox makes **sending intent** durable. It does not guarantee that an email is delivered exactly once. The dispatcher can crash after the provider accepts the email but before marking it sent.
 
-Consumer nên dùng `event_id` để chống xử lý lặp nếu khả năng tích hợp cho phép. Một consumer cập nhật projection cần áp dụng sự kiện theo phiên bản tăng dần hoặc từ chối phiên bản cũ, để sự kiện đến muộn không khôi phục trạng thái đã bị thu hồi.
+Consumers should use `event_id` for deduplication when integration capabilities permit. A consumer updating a projection must apply events in ascending version order or reject stale versions so late events do not restore revoked state.
 
-Payload không nên chứa password, recovery code rõ hoặc grant bí mật. Nếu quy trình phát hành challenge bắt buộc chuyển một bí mật qua hàng đợi, cần thiết kế bảo vệ bí mật riêng: giới hạn người đọc, mã hóa phù hợp và thời hạn lưu ngắn. Không mặc nhiên coi mọi outbox là nơi an toàn để chứa bearer token.
+Payloads should not contain passwords, plaintext recovery codes, or secret grants. If a challenge-issuance flow must pass a secret through a queue, design dedicated secret protection: restricted readers, appropriate encryption, and short retention. Do not assume any outbox is a safe place to store bearer tokens.
 
-## 11. Dữ liệu phân tán và thời điểm được công bố hoàn tất
+## 11. Distributed data and when completion may be announced
 
-Nếu credential nằm ở một identity provider bên ngoài còn recovery request nằm ở database nội bộ, transaction nội bộ không thể bao trùm cả hai.
+If credentials live in an external identity provider while the recovery request lives in an internal database, a local transaction cannot span both.
 
-Khi đó cần thiết kế một quy trình nhiều giai đoạn, chẳng hạn:
+In that case, a multi-stage workflow is required, such as:
 
-1. Lưu ý định hoàn tất và định danh thao tác bền vững.
-2. Hạn chế quyền truy cập liên quan trong giai đoạn chuyển tiếp theo mức rủi ro.
-3. Gửi lệnh thay credential với cùng định danh thao tác khi retry.
-4. Xác minh kết quả từ bên quản lý credential.
-5. Xác nhận hàng rào session đã đạt điều kiện của hợp đồng.
-6. Chuyển trạng thái cuối và phát thông báo.
+1. Record completion intent and a durable operation identifier.
+2. Restrict related access during the transition phase according to risk level.
+3. Send the credential-change command using the same operation identifier on retries.
+4. Verify the outcome from the credential-managing party.
+5. Confirm that the session fence meets contract requirements.
+6. Transition to the final state and emit notifications.
 
-Nếu cần trạng thái như `FINALIZING`, phải bổ sung nó vào schema và giao thức chuyển trạng thái một cách tường minh. Không dùng nhãn `COMPLETED` để che một bước quan trọng vẫn đang chờ.
+If an intermediate state such as `FINALIZING` is needed, add it explicitly to the schema and state transition protocol. Do not use a `COMPLETED` label to mask a critical step that is still pending.
 
-Đối với lệnh bên ngoài, cần biết API có hỗ trợ idempotency hoặc truy vấn kết quả theo định danh thao tác hay không. Nếu không có, một timeout sau lệnh thay credential phải đi vào trạng thái cần đối soát; gửi lặp có thể tạo tác dụng phụ khác.
+For external commands, know whether the API supports idempotency or querying outcomes by operation identifier. If not, a timeout after a credential-change command must enter a reconciliation state; resending could cause different side effects.
 
-Không tự khôi phục mật khẩu cũ hoặc kích hoạt lại thiết bị bị nghi xâm phạm để “bù trừ” một bước thất bại. Hành động phục hồi phải hướng tới một trạng thái an toàn đã được định nghĩa và có thể yêu cầu xác minh lại.
+Do not automatically restore an old password or re-enable a suspected compromised device to "compensate" for a failed step. Recovery actions must move toward a defined safe state and may require re-verification.
 
-Đọc replica cũng cần hợp đồng rõ ràng. Một replica trễ có thể chưa thấy grant đã bị dùng, request đã hủy hoặc epoch mới. Các quyết định cấp quyền cần đi qua nguồn dữ liệu có bảo đảm phù hợp. Replica có thể phục vụ hiển thị tiến độ nếu thông tin trễ không được dùng làm căn cứ cấp quyền.
+Read replicas also need a clear contract. A lagging replica may not yet see a consumed grant, cancelled request, or new epoch. Authorization decisions must route through a data source with appropriate guarantees. Replicas may serve progress display if stale data is never used as the basis for granting access.
 
-Trong triển khai nhiều vùng, cần một cơ chế phân xử duy nhất hoặc phối hợp đủ mạnh cho cùng account. Hai vùng tự chấp nhận cùng token dựa trên bản sao riêng rồi giải quyết xung đột bằng last-write-wins vẫn có thể tạo hai lần thay đổi bảo mật.
+In multi-region deployments, a single arbitrator or sufficiently strong coordination is needed for the same account. Two regions independently accepting the same token against local copies and resolving conflicts via last-write-wins can still produce two security changes.
 
-## 12. Hủy, thay thế, hết hạn và thay đổi căn cứ xác minh
+## 12. Cancellation, superseding, expiration, and changing verification basis
 
-### Hủy chạy đồng thời với hoàn tất
+### Cancellation running concurrently with completion
 
-Cả hai thao tác phải tranh chấp cùng account/request theo cùng giao thức khóa.
+Both operations must contend on the same account/request under the same locking protocol.
 
-- Nếu hủy thắng và commit trước, thao tác hoàn tất đọc thấy trạng thái hủy và dừng.
-- Nếu hoàn tất commit trước, thao tác hủy không được đổi nhãn của request đã hoàn tất thành “chưa từng xảy ra”.
+- If cancellation wins and commits first, completion sees the cancelled state and stops.
+- If completion commits first, cancellation must not relabel a completed request as "never happened."
 
-Nếu người dùng báo khôi phục trái phép sau commit, đó là một sự kiện bảo mật mới, cần quy trình xử lý và bằng chứng riêng.
+If the user reports unauthorized recovery after commit, that is a new security event requiring its own handling flow and evidence.
 
-### Gửi lại challenge hoặc tạo request mới
+### Resending challenges or creating a new request
 
-Sản phẩm phải quyết định rõ challenge cũ còn hợp lệ hay bị thay thế. Nếu chính sách chỉ cho phép một request hoạt động trong một phạm vi, thao tác tạo mới cần khóa cùng account, xác định đúng phạm vi và vô hiệu hóa request cũ trong cùng transaction.
+The product must explicitly decide whether old challenges remain valid or are superseded. If policy allows only one active request within a scope, creating a new one must lock the same account, determine the exact scope, and invalidate the old request in the same transaction.
 
-Phạm vi có thể là account cùng purpose, thay vì vô hiệu hóa mọi luồng một cách tùy tiện. Không để một yêu cầu reset password vô danh tự xóa các credential hoặc session hiện tại.
+The scope can be account plus purpose, rather than arbitrarily invalidating every flow. Do not let an anonymous password reset request automatically wipe existing credentials or active sessions.
 
-### Hết hạn trong khi chờ hoặc trong khi retry
+### Expiration while waiting or retrying
 
-Thời hạn được kiểm tra bằng thời gian server tại điểm quyết định. Job dọn dữ liệu và TTL index chỉ hỗ trợ lưu trữ; hàng còn tồn tại không có nghĩa là grant còn hiệu lực.
+Expiration is checked using server time at the decision point. Cleanup jobs and TTL indexes serve only storage hygiene; a row still existing does not mean the grant is still valid.
 
-Giữ metadata hoàn tất đủ lâu để xử lý retry và điều tra. Có thể xóa digest hoặc bằng chứng nhạy cảm theo chính sách lưu giữ mà vẫn giữ một bản ghi tối thiểu chứng minh quyền đó đã được tiêu thụ.
+Keep completion metadata long enough to handle retries and investigations. Sensitive digests or evidence can be purged per retention policy while retaining a minimal record proving that the authority was consumed.
 
-### Phương thức recovery thay đổi sau khi xác minh
+### Recovery method changed after verification
 
-Ví dụ, request dựa vào địa chỉ recovery tại phiên bản 41. Trước lúc commit, tài khoản chuyển sang phiên bản 42 do phát hiện địa chỉ đó bị chiếm đoạt. Request có bằng chứng ở phiên bản 41 phải bị chặn để xác minh lại, dù token chưa hết hạn.
+For example, a request relied on a recovery address at version 41. Before commit, the account moves to version 42 because that address was discovered to be compromised. A request carrying evidence from version 41 must be blocked for re-verification, even if the token has not expired.
 
-Tương tự, việc mất passkey hoặc thiết bị MFA có thể khiến bằng chứng trước đó không còn đủ để cấp một quyền mới. Lưu cả trạng thái request và phiên bản căn cứ giúp xử lý thay đổi này một cách rõ ràng.
+Similarly, losing a passkey or MFA device can render prior evidence insufficient to grant new authority. Storing both request state and base version handles this change cleanly.
 
-## 13. Phân tích các điểm lỗi bằng một tình huống cụ thể
+## 13. Analyzing failure points with a concrete scenario
 
-Giả sử tài khoản có `security_version = 41`, `session_epoch = 8`. Request R đã đủ bằng chứng cho thay MFA, lưu `base_security_version = 41` và một grant còn hạn.
+Suppose an account has `security_version = 41`, `session_epoch = 8`. Request R has sufficient evidence for MFA replacement, storing `base_security_version = 41` and an unexpired grant.
 
-| Thời điểm lỗi hoặc tranh chấp | Trạng thái cần đạt |
+| Failure or contention point | Required state |
 | --- | --- |
-| Tiến trình chết trước khi mở transaction | Account và request chưa thay đổi |
-| Tiến trình chết sau khi thay credential nhưng chưa commit | Transaction rollback; grant chưa bị tiêu thụ bền vững |
-| Consume grant thành công nhưng ghi credential thất bại trong cùng transaction | Rollback cả hai |
-| Commit xong nhưng HTTP timeout | Account ở phiên bản 42, epoch 9; receipt cho phép trả lại kết quả cùng thao tác |
-| Hai instance cùng hoàn tất R | Tối đa một transaction áp dụng thay đổi; instance còn lại trả receipt hợp lệ hoặc từ chối replay |
-| Request S khác cũng dựa vào phiên bản 41 | Sau khi R commit, S không được áp dụng bằng chứng cũ |
-| Dispatcher chết sau khi gửi thông báo | Có thể gửi lặp; không thay credential lần nữa |
-| Replica chưa nhận epoch 9 | Replica không được làm căn cứ chấp nhận session epoch 8 khi hợp đồng yêu cầu thu hồi tức thời |
+| Process dies before opening transaction | Account and request unchanged |
+| Process dies after changing credential but before commit | Transaction rolls back; grant is not durably consumed |
+| Grant consumption succeeds but credential write fails in same transaction | Both roll back |
+| Commit completes but HTTP times out | Account at version 42, epoch 9; receipt allows returning the same operation's result |
+| Two instances concurrently complete R | At most one transaction applies the change; the other returns a valid receipt or rejects replay |
+| Another request S also relies on version 41 | After R commits, S cannot apply stale evidence |
+| Dispatcher dies after sending notification | May re-send; must not change credentials again |
+| Replica has not received epoch 9 | Replica must not serve as basis for accepting session epoch 8 when contract requires immediate revocation |
 
-Những tình huống này là công cụ lập luận về thiết kế. Một luồng chỉ đúng khi các bất biến vẫn được giữ ở mọi điểm dừng, không chỉ khi toàn bộ lời gọi đều trả thành công.
+These scenarios are tools for reasoning about the design. A flow is correct only if invariants hold at every stopping point, not only when all calls succeed.
 
-## 14. Nguyên tắc triển khai rút ra
+## 14. Key implementation principles
 
-Bắt đầu từ một ranh giới ghi đủ mạnh cho account, grant và credential. Ràng buộc bằng chứng với đúng tenant, tài khoản, mục đích, thay đổi được duyệt và phiên bản bảo mật. Dùng khóa hoặc kiểm tra phiên bản phù hợp để mọi đường hoàn tất, hủy và thay đổi bảo mật cùng tuân theo một giao thức.
+Start with a sufficiently strong write boundary covering account, grant, and credentials. Bind evidence to the exact tenant, account, purpose, approved change, and security version. Use appropriate locking or version checks so all completion, cancellation, and security-change paths follow one protocol.
 
-Lưu receipt cùng transaction để retry không tạo tác dụng phụ mới. Đưa thông báo ra sau commit bằng cơ chế ghi ý định bền vững. Định nghĩa chính xác thời điểm session cũ mất hiệu lực và bảo đảm tất cả thành phần chấp nhận session đều thực thi điều kiện đó.
+Store a receipt in the same transaction so retries do not create new side effects. Move notifications after commit via a durable intent-recording mechanism. Define precisely when old sessions lose validity and ensure every session-accepting component enforces that condition.
 
-OWASP yêu cầu token khôi phục được tạo an toàn, có hạn dùng và chỉ sử dụng một lần; đồng thời lưu ý rằng khôi phục sau nghi ngờ chiếm đoạt còn cần xử lý session và các quyền recovery còn tồn tại. Những yêu cầu này đặt ra mục tiêu bảo mật; mô hình transaction, phiên bản và outbox trong bài là cách thiết kế để thực thi các mục tiêu ấy. Xem [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP requires recovery tokens to be generated securely, have an expiration, and be single-use; it also notes that recovery after suspected compromise requires handling existing sessions and outstanding recovery grants. Those requirements set the security goals; the transaction, versioning, and outbox models in this lesson are design techniques to enforce them. See [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Tính nhất quán được thể hiện ở một kết quả cụ thể: sau khi hệ thống công nhận khôi phục hoàn tất, đúng thay đổi đã được xác minh có hiệu lực, quyền khôi phục đó đã bị tiêu thụ, và quyền truy cập cũ bị xử lý theo hợp đồng đã công bố.
+Consistency is demonstrated by a concrete outcome: once the system acknowledges recovery as complete, the exact verified change is in effect, that recovery authority has been consumed, and prior access is handled according to the published contract.

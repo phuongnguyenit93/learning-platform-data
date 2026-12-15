@@ -1,161 +1,161 @@
 # SSRF defense
 
-## 1. SSRF là gì và cần bảo vệ điều gì?
+## 1. What is SSRF and what needs protection?
 
-**SSRF — Server-Side Request Forgery** xảy ra khi đầu vào từ một bên không tin cậy khiến thành phần phía máy chủ gửi yêu cầu tới đích hoặc thực hiện thao tác mạng ngoài phạm vi được phép. Máy chủ có thể có vị trí mạng, danh tính dịch vụ và credential mà người gửi đầu vào không có.
+**SSRF — Server-Side Request Forgery** occurs when input from an untrusted party causes a server-side component to issue requests to a destination or perform network operations outside its permitted scope. The server may possess network placement, service identities, and credentials that the input sender lacks.
 
-Ví dụ, một tính năng nhập báo cáo cho phép người dùng đưa URL, sau đó backend tải nội dung. Nếu backend có thể truy cập các dịch vụ quản trị nội bộ và không ràng buộc đích, tính năng đó có thể trở thành một đường sử dụng quyền mạng của backend để thực hiện hành động không được phép.
+For example, a report-import feature lets users supply a URL, and the backend fetches the content. If the backend can reach internal management services without destination constraints, that feature can become a path exercising backend network privileges for unauthorized actions.
 
-Trong chương **Communication security** của module yêu cầu bảo mật, phòng vệ SSRF cần được chuyển thành yêu cầu cụ thể về mục đích gọi ra ngoài, đích, giao thức, danh tính, dữ liệu truyền đi, giới hạn tài nguyên và bằng chứng kiểm thử. Câu “validate URL trước khi gọi” chưa xác định đủ các điều kiện này.
+In the **Communication security** chapter of the security-requirements module, SSRF defense must translate into concrete requirements for outbound call purpose, destination, protocol, identity, transmitted data, resource limits, and test evidence. Saying "validate URL before calling" fails to define those conditions.
 
-SSRF không đòi hỏi ứng dụng trả toàn bộ response cho người dùng. Một request không đọc kết quả vẫn có thể tạo tác động ở đích, sử dụng credential của dịch vụ hoặc làm lộ thông tin qua các kênh khác. Vì vậy, tiêu chí nghiệm thu phải kiểm tra kết nối và tác động thực tế, không chỉ dữ liệu trong phản hồi API.
+SSRF does not require returning full responses to the user. A request whose output is never read can still create side effects at the target, use service credentials, or leak information over side channels. Acceptance criteria must therefore verify actual connections and side effects, not only API response payloads.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định điểm vào và quyền mạng mà một tính năng đang sử dụng.
-2. Viết hợp đồng đích và thao tác theo mục đích nghiệp vụ.
-3. Đặc tả việc phân tích URL, phân giải DNS và kiểm tra peer thực tế.
-4. Kiểm soát redirect, proxy, credential và các lời gọi phụ phát sinh.
-5. Xây dựng yêu cầu egress, ngân sách tài nguyên, audit và tiêu chí nghiệm thu.
+1. Identify entry points and network privileges exercised by a feature.
+2. Write destination and operation contracts aligned with business purpose.
+3. Specify URL parsing, DNS resolution, and real-peer verification.
+4. Control redirects, proxies, credentials, and secondary spawned requests.
+5. Build egress requirements, resource budgets, audits, and acceptance criteria.
 
-## 2. Mô hình đe dọa và ranh giới tin cậy
+## 2. Threat model and trust boundaries
 
-### 2.1. Điểm vào có thể gọi mạng
+### 2.1. Entry points capable of making network calls
 
-Không giới hạn phân tích ở một API có tên “fetch URL”. Những tính năng sau cũng có thể tạo request phía server:
+Do not limit analysis to an API named "fetch URL". The following features can also generate server-side requests:
 
-| Tính năng | Đầu vào ảnh hưởng | Thành phần cần kiểm soát |
+| Feature | Influencing input | Components to control |
 |---|---|---|
-| Nhập tài liệu hoặc ảnh | URL, mã tài nguyên đối tác | Dịch vụ tải dữ liệu và nơi lưu kết quả |
-| Preview liên kết | URL và redirect từ đích | Bộ lấy metadata và client HTTP |
-| Webhook | Endpoint đích, cấu hình gửi | Bộ phát sự kiện, retry và credential |
-| Tạo PDF hoặc render HTML | Trang chính, ảnh, font, tài nguyên nhúng | Renderer và mọi lời gọi phụ |
-| Xử lý tài liệu | Tham chiếu bên ngoài trong nội dung | Parser, bộ chuyển đổi và scanner |
-| Kiểm tra tích hợp | Địa chỉ dịch vụ do người cấu hình nhập | Công cụ kiểm tra, proxy hoặc connector |
-| Tác vụ nền | URL hoặc tham chiếu đã lưu từ request trước | Worker và quyền mạng của worker |
+| Document or image import | URL, partner resource code | Fetch service and result storage |
+| Link preview | URL and redirects from destination | Metadata fetcher and HTTP client |
+| Webhooks | Target endpoint, delivery config | Event emitter, retries, and credentials |
+| PDF generation or HTML rendering | Main page, images, fonts, embedded assets | Renderer and all secondary calls |
+| Document processing | External references inside content | Parsers, converters, and scanners |
+| Integration testing | User-configured service address | Test tools, proxies, or connectors |
+| Background jobs | URLs or references stored from prior requests | Workers and worker network privileges |
 
-Giá trị đã vào cơ sở dữ liệu hoặc hàng đợi vẫn có thể bắt nguồn từ bên không tin cậy. Worker không được bỏ chính sách chỉ vì payload không đến trực tiếp từ HTTP request hiện tại.
+Values already persisted in a database or queue can still originate from an untrusted party. Workers must never drop policy checks merely because payloads did not arrive directly on the current HTTP request.
 
-### 2.2. Tài sản và kết quả cần ngăn chặn
+### 2.2. Assets and outcomes to prevent
 
-| Tài sản | Kịch bản rủi ro | Yêu cầu cần xem xét |
+| Asset | Risk scenario | Requirements to evaluate |
 |---|---|---|
-| Dịch vụ quản trị và điều khiển | Backend bị dùng làm cầu nối tới endpoint không dành cho người gọi | Chặn đích ngoài mục đích và cách ly egress |
-| Danh tính workload | Request tiếp cận nguồn credential hoặc metadata hạ tầng | Giới hạn khả năng tiếp cận và quyền được cấp |
-| Dữ liệu nội bộ | Dịch vụ tải hoặc chuyển tiếp nội dung không được phép | Phân quyền đối tượng và chính sách response |
-| Credential tích hợp | Token hoặc cookie bị gửi sai host hoặc qua redirect | Ràng buộc credential với đúng đích và hành động |
-| Năng lực phục vụ | Kết nối treo, response lớn, nhiều fetch đồng thời | Deadline, giới hạn byte và concurrency |
-| Phạm vi tenant | Dùng tích hợp của tenant khác để lấy dữ liệu | Ánh xạ tenant, integration và tài nguyên có thẩm quyền |
+| Management and control services | Backend used as bridge to endpoints not meant for callers | Block out-of-purpose targets and isolate egress |
+| Workload identity | Requests reach credential sources or infrastructure metadata | Restrict reachability and granted permissions |
+| Internal data | Service downloads or forwards unauthorized content | Object authorization and response policies |
+| Integration credentials | Tokens or cookies sent to wrong hosts or via redirects | Bind credentials to exact destinations and actions |
+| Service capacity | Hanging connections, huge responses, many concurrent fetches | Deadlines, byte caps, and concurrency limits |
+| Tenant scope | Using another tenant's integration to fetch data | Authoritative tenant, integration, and resource mappings |
 
-Mô hình cần ghi rõ backend có thể tới những mạng, proxy và dịch vụ nào. Không giả định “nội bộ” chỉ là một dải địa chỉ riêng. Dịch vụ nhạy cảm có thể nằm ở địa chỉ công khai của tổ chức hoặc được định tuyến qua một tên miền được phép truy cập.
+Models must state which networks, proxies, and services the backend can reach. Never assume "internal" means only one private CIDR block. Sensitive services can sit on public organizational addresses or be routed through an accessible domain name.
 
-### 2.3. Bất biến bảo mật
+### 2.3. Security invariant
 
-Một bất biến khái quát:
+A general invariant:
 
-> Mọi request do tính năng tạo ra phải thuộc mục đích được cấp quyền, tới đúng đích và peer được phép, dùng đúng giao thức, phương thức và credential; các bước phân giải, redirect, retry và xử lý phụ không được mở rộng phạm vi đó.
+> Every request generated by the feature must serve an authorized purpose, target the exact permitted destination and peer, and use the right protocol, method, and credentials; resolution, redirects, retries, and secondary processing must not widen that scope.
 
-Bất biến phải được cưỡng chế ở nơi tạo kết nối và nơi cấp quyền. Việc chặn response sau khi request đã tới dịch vụ ngoài phạm vi không đáp ứng yêu cầu ngăn request đó xảy ra.
+Invariants must be enforced where connections open and permissions are granted. Blocking the response after a request already hit an out-of-scope service fails the requirement to prevent that request from happening.
 
-### 2.4. Khả năng của đối phương và giả định triển khai
+### 2.4. Adversary capabilities and deployment assumptions
 
-Trong ví dụ này, đối phương có thể tạo request hợp lệ ở mức giao thức, có thể là người dùng đã đăng nhập, và có thể điều khiển nội dung URL, job hoặc response từ một máy chủ bên ngoài. Ở nhánh đe dọa DNS, đối phương có khả năng thay đổi kết quả phân giải của một tên mà bộ fetch có thể gặp. Việc đăng nhập không làm đầu vào trở nên đáng tin cậy.
+In this example, the adversary can send protocol-valid requests, may be an authenticated user, and may control URLs, jobs, or responses from an external server. On the DNS threat branch, the adversary can alter resolution results for a name the fetcher might encounter. Being logged in does not make inputs trustworthy.
 
-Ta không giả định đối phương đã sửa được mã backend hoặc cấu hình tích hợp có thẩm quyền. Tuy vậy, thay đổi cấu hình sai, tên miền đối tác bị chiếm quyền và một thư viện gọi mạng ngoài wrapper vẫn là các trường hợp cần lớp phòng vệ độc lập. Cấu hình đích do quản trị viên nhập cũng phải qua kiểm tra; quyền sửa cấu hình không mặc nhiên là quyền mở mọi mạng cho workload.
+We do not assume the adversary modified backend code or authoritative integration configs. Still, misconfigurations, compromised partner domains, and libraries making network calls outside wrappers remain cases needing independent defense layers. Admin-entered target configs must also pass validation; config-editing rights do not implicitly grant opening every network to workloads.
 
-Có hai dạng quan sát thường gặp:
+Two common observation modes exist:
 
-- **SSRF có phản hồi:** dữ liệu hoặc thông tin lỗi từ đích quay lại người gọi, có thể làm lộ nội dung vốn chỉ backend truy cập được.
-- **Blind SSRF:** người gọi không nhận nội dung đích nhưng request vẫn xảy ra; tác động phụ, thời gian chờ hoặc log của máy chủ do đối phương kiểm soát có thể tiết lộ kết quả.
+- **In-band SSRF:** data or error details from the target return to the caller, potentially exposing content meant only for the backend.
+- **Blind SSRF:** the caller receives no target content, yet the request still executes; side effects, timing, or logs on an adversary-controlled server can still disclose results.
 
-SSRF mô tả việc lạm dụng phía máy chủ làm bên gửi request. Trong CSRF, trọng tâm là request sử dụng ngữ cảnh của trình duyệt nạn nhân. Một open redirect chỉ tạo chỉ dẫn chuyển hướng; nó trở thành một mắt xích SSRF khi bộ fetch phía server tự đi theo chỉ dẫn đó ngoài policy. Phân biệt các khái niệm giúp chọn đúng nơi cưỡng chế.
+SSRF describes abusing the server side as the request sender. In CSRF, the focus is requests riding a victim browser's context. An open redirect only issues a redirect instruction; it becomes an SSRF link when a server-side fetcher follows that instruction out of policy. Distinguishing concepts ensures enforcement sits at the right boundary.
 
-### 2.5. Sơ đồ luồng dữ liệu và một đường khai thác
+### 2.5. Data-flow diagram and an exploit path
 
 ```mermaid
 flowchart LR
-    U["Người dùng hoặc nguồn dữ liệu không tin cậy"] --> A["API: xác thực và phân quyền tenant/report"]
-    A --> Q["Hàng đợi có giới hạn; giữ định danh nghiệp vụ"]
-    Q --> W["Worker: kiểm tra lại quyền và policy hiện hành"]
-    C["Cấu hình integration có thẩm quyền"] --> W
-    W --> E["Transport kiểm soát hoặc egress broker"]
-    D["DNS: dữ liệu phải được kiểm tra"] --> E
-    E --> P["Đối tác được phép: dữ liệu vẫn không tin cậy"]
-    E -. "Từ chối theo chính sách" .-> X["Peer, route hoặc dịch vụ nhạy cảm ngoài phạm vi"]
-    P --> K["Lưu cách ly và kiểm tra nội dung"]
-    K --> R["Tài nguyên chỉ được công bố khi đủ quyền và điều kiện"]
-    W --> L["Audit theo schema; không chứa secret"]
+    U["Untrusted user or data source"] --> A["API: authenticate and authorize tenant/report"]
+    A --> Q["Bounded queue; preserve business identifiers"]
+    Q --> W["Worker: re-check permissions and current policy"]
+    C["Authoritative integration config"] --> W
+    W --> E["Controlled transport or egress broker"]
+    D["DNS: results must be validated"] --> E
+    E --> P["Approved partner: response data remains untrusted"]
+    E -. "Deny per policy" .-> X["Out-of-scope peers, routes, or sensitive services"]
+    P --> K["Quarantine storage and content inspection"]
+    K --> R["Resource published only when permissions and checks pass"]
+    W --> L["Schema-compliant audit; no secrets"]
     E --> L
 ```
 
-Ranh giới cần kiểm chứng gồm người gọi–API, dữ liệu job–worker, cấu hình–quyết định đích, tên DNS–peer kết nối và response–nội dung được sử dụng. Nếu không có broker, transport của worker phải chịu trách nhiệm tương ứng; sơ đồ không yêu cầu thêm một dịch vụ chỉ để có đủ ô.
+Boundaries to verify include caller–API, job data–worker, config–destination decision, DNS name–connected peer, and response–used content. If no broker exists, worker transport carries the corresponding duty; the diagram does not mandate extra services just to fill boxes.
 
-Một đường khai thác trong phòng thử có thể diễn ra như sau:
+A test-lab exploit chain might proceed as:
 
-1. Tính năng nhận URL từ người dùng và xác nhận tên xuất hiện trong allowlist.
-2. Máy chủ ngoài trả redirect, hoặc DNS thay đổi giữa lần kiểm tra và lần client tự phân giải.
-3. Backend dùng vị trí mạng của mình để tạo request tới fixture mô phỏng dịch vụ nội bộ.
-4. Người dùng lấy được nội dung, nhận biết dịch vụ tồn tại, hoặc khiến dịch vụ thực hiện tác động phụ dù response đã bị che.
+1. Feature accepts a user URL and confirms the name appears in an allowlist.
+2. External server returns a redirect, or DNS flips between check time and independent client resolution.
+3. Backend leverages its network position to request a fixture simulating an internal service.
+4. User extracts content, infers service existence, or triggers side effects even when responses are masked.
 
-Mỗi mắt xích cần một yêu cầu riêng: giới hạn target, không tự redirect, ràng buộc DNS–kết nối, egress tối thiểu và kiểm soát quyền. Che lỗi ở bước cuối không thay thế các yêu cầu ngăn request ở bước trước.
+Each link needs its own requirement: target constraints, no automatic redirects, DNS–connection binding, minimal egress, and authorization controls. Masking errors at the end does not replace blocking requests upstream.
 
-## 3. Ưu tiên định danh nghiệp vụ thay cho URL tự do
+## 3. Prefer business identifiers over free-form URLs
 
-### 3.1. Hợp đồng theo mục đích
+### 3.1. Purpose-bound contract
 
-Nếu tính năng chỉ nhập báo cáo từ một số đối tác đã đăng ký, client nên gửi `partner_id` và `report_id`. Máy chủ xác minh quyền rồi lấy host, route và credential từ cấu hình có thẩm quyền.
+If a feature imports reports only from registered partners, clients should send `partner_id` and `report_id`. The server verifies permissions and fetches host, route, and credentials from authoritative configuration.
 
 ```text
-Danh tính + tenant + partner_id + report_id
+Identity + tenant + partner_id + report_id
                     ↓
-Kiểm tra quyền tích hợp và tài nguyên
+Verify integration and resource permissions
                     ↓
-Cấu hình đích, route và credential phía máy chủ
+Server-side destination, route, and credential config
                     ↓
-Fetch theo chính sách mạng và giới hạn tài nguyên
+Fetch under network policy and resource limits
                     ↓
-Kiểm tra nội dung trước khi đưa vào sử dụng
+Inspect content before making available
 ```
 
-Trong ví dụ, `report_id` gồm đúng 32 ký tự hex chữ thường. Máy chủ đặt nó vào một thành phần route đã định, không nhận path, query, header hoặc URL thay thế tùy ý.
+In the example, `report_id` is exactly 32 lowercase hex characters. The server inserts it into a fixed route segment without accepting arbitrary paths, queries, headers, or substitute URLs.
 
-Một đối tác có quyền cung cấp dữ liệu không đồng nghĩa người dùng được lấy mọi tài nguyên mà credential đối tác truy cập được. Cần xác minh report thuộc phạm vi người gọi và tenant, tránh biến backend thành bên đại diện có quyền quá rộng.
+A partner authorized to supply data does not mean a user may fetch every resource the partner's credentials can reach. Verify the report belongs to the caller and tenant rather than turning the backend into an over-privileged deputy.
 
-### 3.2. Hồ sơ tham chiếu
+### 3.2. Reference profile
 
-Xét tính năng `partner_report_import` với các tham số minh họa:
+Consider feature `partner_report_import` with illustrative parameters:
 
-| Thuộc tính | Chính sách ví dụ |
+| Attribute | Example policy |
 |---|---|
-| Đầu vào | `partner_id` đã đăng ký và `report_id` đúng grammar |
-| Đích | Host chính xác lấy từ cấu hình của integration thuộc tenant |
-| Giao thức và cổng | HTTPS trên cổng 443 |
-| Phương thức | GET; không cho client chọn phương thức hoặc body |
-| Route | Mẫu route phía máy chủ dành riêng cho tải báo cáo |
-| Redirect | Không tự đi theo redirect trong hồ sơ này |
-| Credential | Được chọn phía máy chủ cho integration, không lấy từ request người dùng |
-| Ngân sách thiết lập kết nối | Tối đa 3 giây từ bắt đầu phân giải đến hoàn tất kết nối và TLS |
-| Thời hạn fetch toàn bộ | Tối đa 15 giây từ bắt đầu xử lý mạng, gồm các bước thiết lập và đọc |
-| Dữ liệu nhận | Tối đa 10 MiB trên luồng truyền và 10 MiB sau giải nén nội dung |
-| Đồng thời | Tối đa 2 fetch mỗi tenant và 8 fetch toàn cụm |
-| Retry tự động | Không có trong hồ sơ tham chiếu |
-| Nội dung | Được giữ riêng và kiểm tra trước khi gắn vào hồ sơ để sử dụng |
+| Input | Registered `partner_id` and grammar-valid `report_id` |
+| Destination | Exact host from tenant's integration configuration |
+| Protocol and port | HTTPS on port 443 |
+| Method | `GET`; clients cannot choose methods or bodies |
+| Route | Server-owned route template dedicated to report download |
+| Redirect | Automatic redirects disabled in this profile |
+| Credential | Selected server-side for the integration, never from user request |
+| Connection setup budget | Max 3 seconds from resolution start to completed socket and TLS |
+| Total fetch deadline | Max 15 seconds from network start, covering setup and read |
+| Received data | Max 10 MiB on the wire and 10 MiB post-decompression |
+| Concurrency | Max 2 active fetches per tenant and 8 cluster-wide |
+| Automatic retries | None in reference profile |
+| Content | Held isolated and inspected before attaching to case for use |
 
-Các số này dùng để minh họa đặc tả đo được, không phải giới hạn chuẩn. Trong bài, `1 MiB = 1.048.576 byte`.
+Numbers illustrate measurable specifications, not universal limits. Throughout this lesson, `1 MiB = 1,048,576 bytes`.
 
-Tên host mẫu trong tài liệu hoặc fixture kiểm thử không thay thế cấu hình đối tác thật. Đích được phép phải có chủ sở hữu, mục đích, môi trường, chính sách địa chỉ và quy trình cập nhật.
+Sample hostnames in docs or test fixtures never replace real partner configs. Approved destinations need owner, purpose, environment, address policy, and update workflows.
 
-### 3.3. Khi bắt buộc nhận URL
+### 3.3. When accepting URLs is unavoidable
 
-Một tính năng tổng quát có thể cần URL người dùng cung cấp. Khi đó phải có hợp đồng riêng: giao thức, host, cổng, đường dẫn, query, redirect, nhóm địa chỉ, quyền và giới hạn.
+A general feature may require user-supplied URLs. That demands an explicit contract: protocol, host, port, path, query, redirects, address classes, permissions, and limits.
 
-Không mở rộng âm thầm từ “tải báo cáo của đối tác” sang “tải mọi URL công khai”. Hai tính năng có bề mặt tin cậy và nhu cầu cách ly khác nhau. Các ngoại lệ cần có phạm vi, người phê duyệt, thời hạn và bằng chứng kiểm thử.
+Never quietly expand "import partner reports" into "fetch any public URL". Those two features carry different trust surfaces and isolation needs. Exceptions require scope, approver, expiration, and test evidence.
 
-### 3.4. Ví dụ request và policy được lưu phía máy chủ
+### 3.4. Example request and server-stored policy
 
-Request của người dùng chỉ mang ý định nghiệp vụ:
+User requests express only business intent:
 
 ```json
 {
@@ -164,9 +164,9 @@ Request của người dùng chỉ mang ý định nghiệp vụ:
 }
 ```
 
-Máy chủ lấy tenant từ danh tính đã xác thực, không tin một trường tenant do caller tự khai. `partner_id` được tra cứu trong phạm vi tenant; `report_id` phải thuộc tài nguyên caller được phép nhập. Không lấy URL hoặc credential đã được caller đóng sẵn trong payload job làm nguồn có thẩm quyền.
+The server derives tenant from authenticated identity rather than trusting a caller-declared tenant field. `partner_id` resolves within tenant scope; `report_id` must belong to resources the caller is allowed to import. Never treat URLs or credentials pre-packed by callers in job payloads as authoritative.
 
-Dưới đây là **schema minh họa**, không phải cấu hình dùng trực tiếp cho một thư viện HTTP hay một nền tảng mạng cụ thể:
+Below is an **illustrative schema**, not drop-in config for a specific HTTP library or network platform:
 
 ```yaml
 policy_id: partner-report-import
@@ -202,101 +202,101 @@ limits:
   active_cluster: 8
 ```
 
-Các tên `.example` trong bài chỉ là ký hiệu minh họa; bộ kiểm thử phải ánh xạ chúng vào fixture do nhóm kiểm soát. Không coi các tên này là đối tác đang tồn tại hoặc đích công khai được phép mặc định.
+`.example` names in this lesson are illustrative placeholders; test suites must map them to test-controlled fixtures. Never treat them as live partners or implicitly permitted public destinations.
 
-Policy còn cần tham chiếu tới tập địa chỉ được phép và các đích nhạy cảm của môi trường. Không thể suy một tập IP an toàn chỉ từ `exact_host`. `credential_source` là tham chiếu đến nơi cấp secret phía máy chủ, không phải giá trị secret. Giới hạn 16 KiB cho response header là phần bổ sung minh họa nhằm chặn việc tiêu thụ tài nguyên ngay trước khi đọc body.
+Policies must also reference allowed address sets and sensitive destinations in the environment. A safe IP set cannot be inferred solely from `exact_host`. `credential_source` references a server-managed secret location, not a secret value. The 16 KiB response-header cap is an illustrative addition to stop resource exhaustion before reading bodies.
 
-Người sở hữu integration chịu trách nhiệm xác nhận đích, route và quyền dữ liệu; nhóm nền tảng chịu trách nhiệm khả năng cưỡng chế của transport/egress; nhóm tính năng chịu trách nhiệm quyền tenant, vòng đời job và nội dung. Một thay đổi host, port hoặc route phải tạo phiên bản policy có thể truy vết và chạy lại các ca bị ảnh hưởng.
+Integration owners confirm targets, routes, and data rights; platform teams own transport/egress enforcement; feature teams own tenant rights, job lifecycles, and content handling. Changing host, port, or route must yield a traceable policy version and re-run affected tests.
 
-## 4. Phân tích URL và chuẩn hóa nhất quán
+## 4. Consistent URL parsing and normalization
 
-### 4.1. Dùng một ngữ nghĩa phân tích rõ ràng
+### 4.1. Use unambiguous parsing semantics
 
-URL phải được phân tích bằng cơ chế phù hợp với giao thức và client kết nối thực tế. Không xác định host bằng cách tìm chuỗi con, tách theo vài ký tự hoặc kiểm tra tên miền xuất hiện ở bất kỳ vị trí nào.
+URLs must be parsed using mechanisms matching the actual protocol and connecting client. Never determine hosts via substring search, ad-hoc character splitting, or checking whether a domain appears anywhere in the string.
 
-Hợp đồng cần xác định từng thành phần:
+Contracts must define every component:
 
-| Thành phần | Yêu cầu cần làm rõ |
+| Component | Requirement to clarify |
 |---|---|
-| Scheme | Chỉ những giao thức được cấp quyền; không tự dùng mọi scheme thư viện hỗ trợ |
-| Host | Giá trị sau phân tích và chuẩn hóa theo chính sách, so khớp đúng danh tính đích |
-| Port | Cổng được phép; không suy rằng đúng host thì mọi cổng đều được dùng |
-| Userinfo | Từ chối trong hồ sơ tham chiếu; không dùng làm credential |
-| Path | Route được tạo hoặc cho phép theo mục đích, không chỉ kiểm tra host |
-| Query | Chỉ trường và giá trị thuộc hợp đồng; quản lý bí mật nếu có |
-| Fragment | Không được dùng để thay đổi quyết định đích; hồ sơ URL cần quy định rõ việc từ chối hoặc loại bỏ |
+| Scheme | Only authorized protocols; never accept every scheme a library supports |
+| Host | Value after policy-defined parsing and normalization, matching exact target identity |
+| Port | Permitted ports; never infer that right host implies all ports are allowed |
+| Userinfo | Rejected in reference profile; never used for credentials |
+| Path | Constructed or permitted routes per purpose, not just host checks |
+| Query | Only contract fields and values; manage secrets if present |
+| Fragment | Cannot alter target decisions; URL profiles must specify rejection or stripping |
 
-Một tên miền được phép xuất hiện trong phần userinfo, path hoặc query không làm host thực sự trở thành đích được phép.
+An allowed domain appearing in userinfo, path, or query does not make the real host an authorized destination.
 
-### 4.2. Biến thể tên và mã hóa
+### 4.2. Name variants and encodings
 
-Phải chốt cách xử lý hoa thường, dấu chấm cuối, tên quốc tế, dạng mã hóa và địa chỉ IP viết trực tiếp. Không kiểm tra một dạng rồi cho tầng sau chuẩn hóa hoặc giải mã tiếp thành đích khác.
+Lock down handling of case, trailing dots, IDNs, encodings, and literal IP addresses. Never validate one form and let a downstream layer re-normalize or decode it into a different destination.
 
-Trong hồ sơ tham chiếu, host đến từ cấu hình chính xác; người dùng không được tự chọn tên hoặc IP. Với API nhận URL, có thể từ chối các dạng không cần thiết cho nghiệp vụ thay vì cố sửa chúng rồi tiếp tục.
+In the reference profile, hosts come from exact configuration; users never choose names or IPs. For URL-accepting APIs, reject forms unnecessary for business functionality rather than trying to sanitize and continue.
 
-Nếu có allowlist tên miền con, phải so khớp theo ranh giới tên và chính sách sở hữu. Một phép kiểm tra `contains` hoặc prefix ký tự không chứng minh đích thuộc tên miền được phê duyệt. Allowlist rộng cũng cần xem xét ai có quyền tạo hoặc điều khiển tên con.
+If subdomain allowlists exist, match on DNS label boundaries and ownership policy. A `contains` or character-prefix check does not prove a target belongs to an approved domain. Broad allowlists must also consider who can create or control subdomains.
 
-### 4.3. Host đúng chưa đủ
+### 4.3. Right host is insufficient
 
-Một host có thể phục vụ nhiều ứng dụng và route, gồm cả chức năng quản trị hoặc endpoint tạo tác động phụ. Cần ràng buộc phương thức, route, query và credential với mục đích fetch.
+One host can serve multiple applications and routes, including management functions or side-effecting endpoints. Bind method, route, query, and credentials to the fetch purpose.
 
-Không cho người dùng cung cấp header `Host`, thông tin proxy, header xác thực hoặc các tùy chọn client làm thay đổi đích và quyền thực tế sau khi URL đã được kiểm tra.
+Never let users supply `Host` headers, proxy settings, authentication headers, or client options that alter the real destination and permissions after URL validation.
 
-### 4.4. Ví dụ quyết định đối với URL
+### 4.4. Example URL decisions
 
-Bảng sau kiểm tra hợp đồng URL tương đương policy mẫu. Đây là các dữ liệu kiểm thử parser hoặc cấu hình, không phải lý do để mở thêm trường URL cho API chỉ nhận ID. Ký hiệu `{id}` thay cho report ID 32 ký tự đã được xác minh.
+The table below checks URL contracts equivalent to the sample policy. These are parser or configuration test inputs, not grounds to add a URL field to an ID-only API. `{id}` denotes a verified 32-character report ID.
 
-| URL hoặc thuộc tính | Quyết định trước bước kết nối | Lý do |
+| URL or attribute | Decision before connection step | Reason |
 |---|---|---|
-| `https://reports.partner.example/v1/reports/{id}` | Có thể tiếp tục sang DNS, quyền và TLS | Khớp hình dạng target; chưa chứng minh peer và quyền hợp lệ |
-| `https://reports.partner.example@blocked.fixture.example/v1/reports/{id}` | Từ chối | Có userinfo; host thực là `blocked.fixture.example` |
-| `https://reports.partner.example.evil.example/v1/reports/{id}` | Từ chối | Host không khớp chính xác |
-| `https://blocked.fixture.example/?next=reports.partner.example` | Từ chối | Tên được phép xuất hiện trong query không xác định host |
-| `http://reports.partner.example/v1/reports/{id}` | Từ chối | Scheme không được phép |
-| `https://reports.partner.example:8443/v1/reports/{id}` | Từ chối | Cổng không được phép |
-| `https://reports.partner.example/admin` | Từ chối | Route không thuộc thao tác nhập báo cáo |
-| `https://127.0.0.1/v1/reports/{id}` hoặc `https://[::1]/v1/reports/{id}` | Từ chối | IP literal không phải host hợp đồng; đây còn là địa chỉ loopback |
-| Target có query, fragment hoặc report ID chứa dấu phân cách path | Từ chối | Hồ sơ mẫu không cấp các khả năng đó |
-| URL thuộc scheme khác HTTPS | Từ chối trước khi giao cho handler | Không tự mở rộng sang các giao thức hoặc khả năng đọc tài nguyên khác |
+| `https://reports.partner.example/v1/reports/{id}` | May proceed to DNS, authz, and TLS | Matches target shape; peer and authorization not yet proved |
+| `https://reports.partner.example@blocked.fixture.example/v1/reports/{id}` | Reject | Contains userinfo; real host is `blocked.fixture.example` |
+| `https://reports.partner.example.evil.example/v1/reports/{id}` | Reject | Host is not an exact match |
+| `https://blocked.fixture.example/?next=reports.partner.example` | Reject | Allowed name in query does not set host |
+| `http://reports.partner.example/v1/reports/{id}` | Reject | Disallowed scheme |
+| `https://reports.partner.example:8443/v1/reports/{id}` | Reject | Disallowed port |
+| `https://reports.partner.example/admin` | Reject | Route outside report-import operation |
+| `https://127.0.0.1/v1/reports/{id}` or `https://[::1]/v1/reports/{id}` | Reject | IP literal is not contract host; also loopback address |
+| Target with query, fragment, or `report_id` containing path separators | Reject | Sample profile grants none of those capabilities |
+| URL with non-HTTPS scheme | Reject before passing to handler | Never expose other protocols or resource-read handlers |
 
-Cổng mặc định, hoa thường và biểu diễn host phải được xử lý nhất quán với parser đã chọn. Hồ sơ mẫu lưu host ASCII chuẩn hóa và dựng URL phía máy chủ, nên không cần chấp nhận mọi dạng biểu diễn từ caller. Không dùng bảng ví dụ làm danh sách chặn chuỗi hoàn chỉnh: quyết định vẫn dựa trên thành phần URL đã phân tích và ngữ nghĩa kết nối thực.
+Default ports, letter case, and host representation must align consistently with the chosen parser. The sample profile stores canonical ASCII hosts and builds URLs server-side, avoiding any need to accept arbitrary caller representations. Never treat the example table as a complete string blocklist: decisions remain grounded in parsed URL components and real connection semantics.
 
-## 5. DNS, địa chỉ đích và kết nối thực tế
+## 5. DNS, target addresses, and real connections
 
-### 5.1. Tên được phép phải dẫn tới peer được phép
+### 5.1. Allowed names must lead to allowed peers
 
-Allowlist hostname không tự bảo vệ khi kết quả DNS dẫn tới địa chỉ ngoài phạm vi hoặc thay đổi giữa kiểm tra và kết nối. Cần xác định resolver được dùng, kết quả được đánh giá và cách client chọn địa chỉ.
+Hostname allowlists fail when DNS answers point to out-of-scope addresses or shift between check and connect. Specify which resolver is used, how results are evaluated, and how clients select addresses.
 
-Chính sách địa chỉ phải bao phủ các lớp liên quan trong môi trường: loopback, địa chỉ riêng, link-local, địa chỉ không phù hợp cho kết nối đích, mạng quản trị, control plane và các dịch vụ metadata hoặc credential hạ tầng. Cần quản lý cả các đích công khai nhưng không thuộc mục đích được phép.
+Address policies must cover relevant classes in the environment: loopback, private addresses, link-local, addresses unsuitable for target connections, management networks, control planes, and infrastructure metadata or credential services. Manage public targets that lie outside permitted purposes as well.
 
-Không coi một danh sách chặn IP sao chép một lần là bản mô tả đầy đủ của hạ tầng. Danh mục đích nhạy cảm và quy tắc egress phải có chủ sở hữu và được cập nhật khi topology thay đổi.
+Never treat a one-time copied IP blocklist as a complete infrastructure map. Sensitive target catalogs and egress rules need owners and updates when topology changes.
 
-### 5.2. IPv4, IPv6 và mọi candidate
+### 5.2. IPv4, IPv6, and every candidate
 
-Client có thể nhận nhiều địa chỉ và chọn lại khi kết nối lỗi. Mọi candidate có thể được dùng, bao gồm IPv4 và IPv6, đều phải chịu cùng chính sách.
+Clients can receive multiple addresses and retry others on connect failure. Every usable candidate, including IPv4 and IPv6, must obey the same policy.
 
-Địa chỉ nên được đánh giá theo biểu diễn nhị phân và ngữ nghĩa của stack, không chỉ theo chuỗi ký tự. Cần xử lý các dạng tương đương hoặc địa chỉ được biểu diễn thông qua dạng khác mà client hỗ trợ.
+Evaluate addresses by binary representation and stack semantics rather than raw string matching. Handle equivalent representations or embedded address forms supported by the client.
 
-Hồ sơ tham chiếu từ chối một snapshot DNS có cả candidate được phép và candidate bị cấm, tránh fallback sang địa chỉ chưa được chấp nhận. Một thiết kế khác có thể chỉ cho dùng tập candidate đã duyệt, nhưng phải chứng minh client và mọi lần thử chỉ dùng tập đó.
+The reference profile rejects any DNS snapshot mixing allowed and forbidden candidates, preventing fallback to an unapproved address. Another design might dial only an approved subset, yet must prove the client and all attempts use only that subset.
 
-### 5.3. Ràng buộc kiểm tra với thao tác kết nối
+### 5.3. Bind checks to the connection operation
 
-Mẫu dễ có khoảng hở:
+Gap-prone pattern:
 
 ```text
-resolve(host) → kiểm tra kết quả
-http_client.fetch(url) → client tự resolve lại và chọn địa chỉ khác
+resolve(host) -> check result
+http_client.fetch(url) -> client re-resolves independently and picks another IP
 ```
 
-Yêu cầu cần gắn quyết định với peer thực được kết nối: dùng kết quả đã được xác minh trong phạm vi hiệu lực, hoặc cưỡng chế tương đương tại thành phần có quyền phân giải và tạo kết nối.
+Requirements must bind decisions to the actual connected peer: dial the verified result within its validity scope, or enforce equivalently at the component authorized to resolve and open sockets.
 
-Khi kết nối tới địa chỉ đã chọn cho một URL HTTPS, vẫn phải xác minh chứng chỉ theo danh tính host hợp đồng và gửi SNI phù hợp khi cần. Không đổi sang gọi IP rồi bỏ kiểm tra hostname để làm cơ chế ràng buộc hoạt động.
+When dialing a chosen IP for an HTTPS URL, still verify certificates against the contract hostname identity and send matching SNI when needed. Never rewrite URLs to IPs and disable hostname checks to make binding work.
 
-Snapshot DNS cần có phạm vi và thời gian hiệu lực. Nếu phải phân giải lại khi retry, hết hiệu lực hoặc đổi đích, phải đánh giá chính sách lại. Connection pool cũng phải giữ đúng đích, peer và thế hệ chính sách; không tái sử dụng kết nối làm vượt một thay đổi quyền hoặc egress đã có hiệu lực.
+DNS snapshots need scope and validity lifetimes. If re-resolving on retries, expiration, or target changes, re-evaluate policy. Connection pools must also preserve exact destination, peer, and policy generation; never reuse connections across permission or egress changes that have taken effect.
 
-### 5.4. Thuật toán kiểm tra địa chỉ và ràng buộc peer
+### 5.4. Address-checking and peer-binding algorithm
 
-Việc kiểm tra có thể được mô tả bằng hợp đồng sau:
+Checking can be expressed by the following contract:
 
 ```text
 resolve_and_validate(target, policy, setup_deadline):
@@ -323,153 +323,153 @@ resolve_and_validate(target, policy, setup_deadline):
     )
 ```
 
-Đây là trách nhiệm cần triển khai, không phải tên API có sẵn. Transport chỉ được mở kết nối nếu lease còn hiệu lực, chọn một peer trong tập đã duyệt và giữ nguyên logical authority để xác minh TLS/SNI/HTTP. Khi candidate kết nối lỗi, chỉ được thử candidate khác của cùng tập còn hiệu lực; không tự resolve lại mà bỏ bước kiểm tra. Nếu tất cả candidate lỗi, hồ sơ không tự khởi tạo một fetch mới.
+These are responsibilities to implement, not ready-made standard API names. Transport may open sockets only while the lease is valid, pick a peer from the approved set, and retain `logical_authority` for TLS/SNI/HTTP verification. When one candidate fails to connect, try only remaining candidates in the still-valid set rather than re-resolving unchecked. If all candidates fail, the profile does not initiate a new fetch automatically.
 
-Với CNAME, cần theo dõi quá trình phân giải theo resolver và kiểm tra mọi địa chỉ cuối có thể được dùng. Một alias hợp lệ của đối tác không nhất thiết trùng tên hostname hợp đồng, nhưng tên alias hoặc TTL thấp cũng không phải bằng chứng peer an toàn. Mục tiêu là giữ đúng danh tính logic và đánh giá địa chỉ thực, kể cả IPv4-mapped IPv6 hoặc cơ chế chuyển đổi địa chỉ mà stack triển khai thực sự hỗ trợ.
+For CNAMEs, follow resolver chaining and inspect every final usable address. A valid partner alias need not match the contract hostname, yet neither alias name nor low TTL proves peer safety. The goal is preserving logical identity while assessing real addresses, including IPv4-mapped IPv6 or address-translation mechanisms supported by the deployed stack.
 
-**DNS rebinding** là trường hợp tên có thể lần lượt dẫn tới các địa chỉ thuộc những phạm vi khác nhau. Ràng buộc tập địa chỉ đã kiểm tra với kết nối ngăn khoảng hở “kiểm tra một IP, gửi tới IP khác”. Chỉ kiểm tra peer sau khi TLS/HTTP đã gửi dữ liệu có thể quá muộn; việc giới hạn peer phải có hiệu lực trước kết nối ngoài phạm vi.
+**DNS rebinding** occurs when a name sequentially resolves to addresses in different scopes. Binding checked address sets to connections closes the "check one IP, send to another IP" gap. Checking peers only after TLS/HTTP already sent data may be too late; peer restriction must take effect before out-of-scope connections.
 
-Nếu ứng dụng không kiểm soát được resolver hoặc hàm dial của client, lựa chọn triển khai là client/transport có khả năng cần thiết hoặc broker cưỡng chế tại origin. Không tuyên bố đã pin IP chỉ vì trước đó đã gọi một hàm DNS. Cũng không thay URL bằng IP rồi chèn `Host` thủ công và tắt xác minh chứng chỉ.
+If the application cannot control the client's resolver or dialer, pick a client/transport with needed capabilities or an origin-enforcing broker. Never claim IP pinning merely because a DNS lookup ran earlier. Nor replace URLs with IPs, inject `Host` manually, and disable certificate checks.
 
-Pool cần kiểm tra lease và quyền trước khi cấp lại kết nối. Một lựa chọn bảo thủ là tách pool theo tenant/integration, logical authority, peer và phiên bản policy. Nếu có chia sẻ pool, HTTP/2 coalescing, chuyển transport hoặc đích thay thế, thiết kế phải chứng minh các tối ưu đó không dùng kết nối hoặc địa chỉ ngoài phạm vi; nếu chưa chứng minh được thì tắt khả năng tương ứng.
+Pools must check leases and permissions before lending connections. A conservative option partitions pools by tenant/integration, logical authority, peer, and policy version. If pool sharing, HTTP/2 coalescing, transport switching, or alternate targets exist, prove those optimizations never touch out-of-scope connections or addresses; otherwise disable them.
 
-## 6. Redirect, proxy và đường đi thực tế
+## 6. Redirects, proxies, and actual paths
 
-### 6.1. Redirect là một quyết định đích mới
+### 6.1. Redirects are new destination decisions
 
-Một URL ban đầu được phép có thể trả redirect tới đích không được phép. Hồ sơ tham chiếu không tự đi theo redirect; response chuyển hướng được xử lý như một kết quả chưa tải được báo cáo theo hợp đồng.
+An initially allowed URL can return a redirect to a forbidden target. The reference profile never follows redirects automatically; redirect responses are handled as unfetched failures per contract.
 
-Nếu sản phẩm cần redirect, phải đặc tả riêng:
+If a product needs redirects, specify separately:
 
-- Số hop tối đa và deadline tổng, không đặt lại toàn bộ ngân sách ở mỗi hop.
-- Tái đánh giá scheme, host, cổng, route, DNS và peer cho mọi đích mới.
-- Không tự hạ từ kênh được bảo vệ sang giao thức ngoài chính sách.
-- Không chuyển tiếp credential, cookie hoặc header nhạy cảm sang một đích mới chỉ vì nó xuất hiện trong `Location`.
-- Phương thức và body sau chuyển hướng phải vẫn thuộc thao tác được cấp quyền.
+- Maximum hops and overall deadline without resetting full budgets per hop.
+- Re-evaluation of scheme, host, port, route, DNS, and peer for every new target.
+- No automatic downgrade from protected channels to out-of-policy protocols.
+- No forwarding credentials, cookies, or sensitive headers to a new destination merely because it appeared in `Location`.
+- Post-redirect method and body must remain within authorized operations.
 
-Redirect về cùng host cũng cần được xét theo route và mục đích. Một route tải báo cáo không nên trở thành quyền gọi mọi endpoint trên host đó.
+Same-host redirects still require route and purpose evaluation. One report-download route must not become license to invoke every endpoint on that host.
 
-Các lời gọi HEAD, kiểm tra URL hoặc “thử kết nối” trước fetch cũng là request phía server. Chúng phải đi qua chính sách trước khi được gửi, không được truy cập đích tùy ý rồi mới quyết định URL có an toàn không.
+HEAD requests, URL probes, or pre-fetch "connectivity checks" are also server-side requests. They must pass policy before sending rather than hitting arbitrary targets to decide whether a URL is safe.
 
-### 6.2. Nơi phân giải có thể là proxy
+### 6.2. Resolution may occur at a proxy
 
-Nếu ứng dụng kết nối qua proxy, địa chỉ peer của socket ứng dụng có thể chỉ là proxy. Kiểm tra địa chỉ đó không chứng minh origin mà proxy sẽ truy cập là đích hợp lệ.
+If the application connects through a proxy, the application socket's peer address may only be the proxy. Checking that address does not prove the origin the proxy will dial is valid.
 
-Yêu cầu cần chỉ rõ thành phần nào phân giải hostname và tạo kết nối origin. Nếu proxy hoặc egress broker thực hiện việc đó, chính nó phải cưỡng chế chính sách đích và candidate, hoặc có một hợp đồng ràng buộc tương đương có thể kiểm chứng.
+Requirements must state which component resolves hostnames and opens origin connections. If a proxy or egress broker does that, it must enforce destination and candidate policies itself, or adhere to an equivalently verifiable binding contract.
 
-Không cho request người dùng chọn proxy, tunnel, chế độ kết nối hoặc cấu hình môi trường làm thay đổi tuyến ngoài chính sách. Khi proxy bắt buộc từ chối hoặc lỗi, ứng dụng không được tự chuyển sang gọi trực tiếp để bỏ qua kiểm soát.
+Never let user requests choose proxies, tunnels, connection modes, or environment variables altering routes out of policy. When a mandatory proxy denies or fails, the application must never fall back to dialing directly to bypass controls.
 
-### 6.3. Các tuyến khác nhau phải có cùng bảo đảm
+### 6.3. Alternate routes must carry identical guarantees
 
-Service mesh, NAT, gateway và đường failover có thể làm thay đổi nơi thực thi chính sách. Cần xác định rule được áp dụng trước hay sau các bước định tuyến liên quan và đối chiếu đích thật tại điểm thích hợp.
+Service meshes, NAT, gateways, and failover paths can shift where policy executes. Identify whether rules apply before or after relevant routing steps and inspect real destinations at the proper point.
 
-Không coi một rule có tên “egress allowlist” là bằng chứng nó bao phủ mọi namespace mạng, IPv6, loopback hoặc đường proxy. Phạm vi phải được kiểm thử trên topology thực mà sản phẩm hỗ trợ.
+Never treat a rule named "egress allowlist" as proof it covers all network namespaces, IPv6, loopback, or proxy paths. Scope must be tested on the real topology supported by the product.
 
-## 7. Credential, header và danh tính gọi ra ngoài
+## 7. Credentials, headers, and outbound identities
 
-### 7.1. Ngăn sử dụng quyền đại diện quá rộng
+### 7.1. Prevent abuse of broad proxy privileges
 
-Backend thường có credential tích hợp hoặc quyền mạng lớn hơn người dùng. Cần kiểm tra người dùng được phép dùng integration nào, cho mục đích nào và với tài nguyên nào trước khi backend sử dụng quyền đó.
+Backends often hold integration credentials or wider network reach than users. Verify which integration, purpose, and resource the user may access before the backend exercises those rights.
 
-Credential cần gắn với tenant, đích, môi trường và thao tác phù hợp. Không lấy một token có quyền rộng rồi cho người dùng chọn tùy ý resource path. Đó là rủi ro sử dụng backend như một bên đại diện bị điều khiển sai mục đích.
+Bind credentials to tenant, destination, environment, and operation. Never take a broad token and let users freely choose resource paths—that is confused-deputy abuse of backend authority.
 
-Với tác vụ nền, phải xác định quyền nào được chốt lúc nhận việc, quyền nào phải đánh giá lại trước thực thi và cách xử lý khi integration bị thu hồi hoặc đổi cấu hình trong lúc job chờ.
+For background jobs, clarify which permissions lock at intake, which re-evaluate right before execution, and how revoked or modified integrations are handled while jobs queue.
 
-### 7.2. Tạo header từ allowlist phía máy chủ
+### 7.2. Build headers from a server-side allowlist
 
-Không sao chép nguyên bộ header từ request của người dùng sang request bên ngoài. Các trường xác thực, cookie, `Host`, thông tin proxy và header có thể được dịch vụ khác dùng làm tín hiệu tin cậy phải có nguồn và chính sách riêng.
+Never copy all headers from user requests to outbound requests. Auth fields, cookies, `Host`, proxy info, and headers another service might treat as trust signals require dedicated origins and policies.
 
-Máy chủ chỉ tạo các header cần cho thao tác, lấy credential từ nơi có thẩm quyền và không để client ghi đè. Credential của proxy và credential của origin cần đúng hop, không bị chuyển tiếp lẫn nhau.
+The server creates only headers needed for the operation, pulls credentials from authoritative stores, and prevents client overrides. Proxy credentials and origin credentials must stay on their respective hops without cross-forwarding.
 
-Nếu có mã liên kết để theo dõi, phải giới hạn và xác minh định dạng trước khi đưa vào header hoặc log. Không dùng dữ liệu tùy ý để thay đổi cấu trúc HTTP request.
+If including correlation IDs for tracing, bound and validate format before inserting into headers or logs. Never let arbitrary inputs alter HTTP request framing.
 
-### 7.3. Giữ xác minh TLS
+### 7.3. Preserve TLS verification
 
-HTTPS cần xác minh đúng danh tính peer, chuỗi tin cậy, hiệu lực và profile của hệ thống. Allowlist IP hoặc hostname không thay thế xác minh TLS, và TLS hợp lệ cũng không thay thế quyền gọi route.
+HTTPS requires verifying peer identity, trust chain, validity, and system profile. IP or hostname allowlists do not replace TLS verification, and valid TLS does not replace route authorization.
 
-Nếu đích dùng mTLS, credential client phải được cấp cho đúng integration và mục đích. Người dùng không được chọn khóa, chứng chỉ hoặc trust store tùy ý trong một request fetch.
+When targets use mTLS, client credentials must be issued for the exact integration and purpose. Users must never pick arbitrary keys, certificates, or trust stores on a fetch request.
 
-Lỗi trust hoặc danh tính phải tạo kết quả lỗi theo hợp đồng, không tự tắt xác minh, chuyển sang HTTP hoặc thêm một CA do response của đích đề nghị.
+Trust or identity errors must fail per contract—never disable verification, drop to HTTP, or trust a CA suggested by a target's response.
 
-### 7.4. Bí mật trong URL
+### 7.4. Secrets in URLs
 
-Một số tích hợp có URL chứa token hoặc chữ ký. Khi thật sự hỗ trợ, phải quản lý nó như dữ liệu nhạy cảm: phạm vi sử dụng, thời hạn, quyền đọc và cách che trong log, lỗi, trace.
+Some integrations embed tokens or signatures in URLs. Where genuinely supported, manage them as sensitive data: usage scope, lifetimes, read permissions, and masking in logs, errors, and traces.
 
-Không chuyển tiếp query nhạy cảm sang host hoặc route khác qua redirect. Cũng không tự sửa URL đã ký theo một phép chuẩn hóa làm thay đổi ý nghĩa rồi cho rằng chữ ký vẫn bảo đảm cùng thao tác. Hợp đồng tích hợp phải xác định cách sử dụng và kiểm tra cụ thể.
+Never forward sensitive queries to other hosts or routes via redirects. Never mutate signed URLs via normalization that alters meaning while assuming the signature still covers the same operation. Integration contracts must define exact usage and verification rules.
 
-## 8. Egress control và cô lập thành phần fetch
+## 8. Egress control and isolation of fetch components
 
-### 8.1. Giới hạn mạng là một lớp cưỡng chế độc lập
+### 8.1. Network boundaries are an independent enforcement layer
 
-Dịch vụ fetch nên chỉ có khả năng tới các đích, cổng và dịch vụ cần thiết. Các đường không thuộc nghiệp vụ bị từ chối theo chính sách, bao gồm đường tới dịch vụ điều khiển hoặc credential hạ tầng mà thành phần không cần.
+Fetch services should reach only necessary destinations, ports, and services. Non-business paths are denied by policy, including paths to control services or infrastructure credentials the component does not need.
 
-Danh tính workload cũng nên có quyền tối thiểu. Nếu bộ fetch không cần đọc secret quản trị hoặc điều khiển hạ tầng, không cấp những quyền đó chỉ vì nó chạy cùng một môi trường với dịch vụ khác.
+Workload identities should likewise hold least privilege. If the fetcher needs neither admin secrets nor infrastructure control, do not grant them merely for sharing an environment with other services.
 
-Lớp mạng giúp hạn chế hậu quả khi có một đường gọi bỏ qua wrapper ứng dụng, nhưng không hiểu đầy đủ quyền tenant hoặc mọi route nghiệp vụ. Chỉ cho phép cổng 443 không chứng minh mọi HTTPS request đều có mục đích hợp lệ.
+Network layers limit blast radius when calls bypass application wrappers, yet do not understand full tenant rights or every business route. Allowing only port 443 does not prove every HTTPS request serves a valid purpose.
 
-Một tích hợp nội bộ hợp lệ có thể cần địa chỉ riêng. Khi đó phải có chính sách riêng theo dịch vụ, chủ thể và thao tác, thay vì mở mọi mạng nội bộ cho một bộ tải URL tổng quát.
+A legitimate internal integration may need private addresses. Create dedicated policies per service, principal, and operation rather than opening all internal networks to a general URL fetcher.
 
-### 8.2. Egress broker không được trở thành open proxy
+### 8.2. Egress brokers must not become open proxies
 
-Nếu dùng broker tập trung, broker phải xác thực workload gọi nó, kiểm tra mục đích và áp dụng cấu hình đích có thẩm quyền. Việc mọi caller có thể gửi URL tùy ý tới broker rồi dùng quyền mạng của broker chỉ chuyển vị trí rủi ro.
+If using a centralized broker, it must authenticate calling workloads, verify purpose, and apply authoritative destination configs. Letting any caller send arbitrary URLs to use the broker's network position merely moves the risk.
 
-Cần giới hạn phương thức, route, credential, response và loại tunnel được hỗ trợ. Các yêu cầu kết nối hoặc proxy không được cấp quyền mở tùy ý chỉ vì caller là một dịch vụ nội bộ.
+Restrict supported methods, routes, credentials, responses, and tunnel types. Connection or proxy requests must not get open permissions merely because the caller is an internal service.
 
-Audit phải liên kết được caller gốc, tenant hoặc integration liên quan, policy và kết nối origin. Không tin một header tự khai là bằng chứng về danh tính caller.
+Audits must link original caller, related tenant or integration, policy, and origin connection. Never trust a self-declared header as proof of caller identity.
 
-### 8.3. Các request phụ cũng phải được kiểm soát
+### 8.3. Secondary requests must also be controlled
 
-Renderer có thể tải ảnh hoặc font sau khi nhận một trang; parser hoặc bộ chuyển đổi có thể đọc tham chiếu ngoài. Chỉ bảo vệ request đầu tiên chưa kiểm soát toàn bộ đồ thị gọi mạng.
+Renderers can fetch images or fonts after loading a page; parsers or converters can read external references. Protecting only the initial request leaves the rest of the network call graph uncontrolled.
 
-Nếu không thể bảo đảm từng lời gọi phụ đi qua policy phù hợp, cần tắt khả năng mạng đó hoặc cô lập thành phần bằng ranh giới egress đủ mạnh. Dữ liệu chính đến từ đối tác hợp lệ vẫn phải được coi là đầu vào không tin cậy ở bước xử lý tiếp theo.
+If every secondary call cannot be guaranteed to traverse proper policy, disable those network capabilities or isolate the component with strong egress boundaries. Primary data from valid partners remains untrusted input at subsequent processing steps.
 
-### 8.4. Đưa kiểm soát vào triển khai thực tế
+### 8.4. Putting controls into real deployment
 
-Một phương án triển khai cho tính năng nhập báo cáo là tách bộ fetch khỏi tiến trình API và đặt egress mặc định từ chối ở workload đó. Workload chỉ được dùng resolver được quản lý, kênh kiểm soát cần thiết và đích đối tác hoặc broker theo thiết kế. API và hàng đợi không được mở một đường fetch khác để “hỗ trợ tạm”.
+One deployment approach for report import isolates the fetcher from API processes and applies default-deny egress on that workload. The workload can reach only managed resolvers, needed control channels, and designed partner targets or brokers. APIs and queues must not open an alternate fetch path as a "temporary helper".
 
-Nếu bắt buộc qua broker, chính sách mạng phải ngăn workload gọi trực tiếp origin; broker xác thực workload và mục đích trước khi cấp khả năng gọi ra ngoài. Bộ lọc của broker phải đánh giá origin thực, không chỉ domain trong yêu cầu CONNECT. Nếu transport chạy trực tiếp, lớp egress vẫn phải chặn đích nhạy cảm và có cơ chế quản lý địa chỉ động phù hợp; một rule L3/L4 đơn thuần không tự hiểu route HTTP hoặc quyền tenant.
+When routing through a mandatory broker, network policies must stop the workload from dialing origins directly; the broker authenticates workload and purpose before granting outbound access. Broker filters must evaluate real origins, not just domains in `CONNECT` requests. With direct transport, egress still blocks sensitive targets and handles dynamic addresses properly; plain L3/L4 rules do not understand HTTP routes or tenant rights.
 
-Ở cấu hình client, cần quyết định rõ các khả năng có thể tạo request hoặc đổi đích: redirect, retry ngầm, proxy từ biến môi trường, cookie jar, xác thực tự động, fallback địa chỉ, tái sử dụng pool và xử lý response. Cơ chế tự tìm địa chỉ thay thế chỉ được dùng khi đi qua cùng kiểm tra; nếu không bảo đảm được thì vô hiệu hóa trong bộ fetch này. Không dựa vào mặc định chưa được xác minh của thư viện.
+In client configs, explicitly set features that create requests or alter targets: redirects, implicit retries, env-var proxies, cookie jars, automatic auth, address fallbacks, pool reuse, and response handling. Auto-discovery of alternate addresses is allowed only through identical checks; otherwise disable it in this fetcher. Never rely on unverified library defaults.
 
-Luồng lấy credential và audit có thể cần kết nối tới dịch vụ nội bộ có thẩm quyền. Các kênh đó phải có policy riêng, không nằm trong khả năng target do người dùng điều khiển. “Chặn toàn bộ IP riêng” tại mọi socket mà không phân biệt trách nhiệm có thể làm hỏng hệ thống; “cho mọi IP riêng vì cần secret store” lại mở quá rộng quyền fetch.
+Credential retrieval and audit emission may require connecting to authoritative internal services. Those channels need separate policies outside user-controllable target capabilities. "Block all private IPs" on every socket without role distinction breaks systems; "allow all private IPs because we need the secret store" overly widens fetch privileges.
 
-Khi một bộ xử lý nội dung không hỗ trợ policy từng request, chạy nó với quyền mạng bị giới hạn hoặc tắt tải tài nguyên ngoài. Một test cần thử chính renderer/parser sau khi fetch chính đã thành công, vì nó có thể hoạt động ở process hoặc namespace khác với bộ tải ban đầu.
+When a content processor lacks per-request policy hooks, run it with restricted network rights or external resource loading disabled. Tests must exercise the actual renderer/parser after the primary fetch succeeds, as it may run in a different process or namespace than the initial downloader.
 
-## 9. Ngân sách tài nguyên và xử lý response
+## 9. Resource budgets and response handling
 
-### 9.1. Deadline bao phủ toàn bộ công việc mạng
+### 9.1. Deadlines span the entire network task
 
-Trong hồ sơ tham chiếu, 3 giây thiết lập gồm phân giải, kết nối và TLS; 15 giây tổng tính từ khi bắt đầu xử lý mạng đến khi kết thúc đọc. Cần cưỡng chế deadline qua các thành phần có thể chờ, không chỉ ở một bước đọc socket.
+In the reference profile, 3 seconds for setup covers resolution, socket connect, and TLS; 15 seconds total runs from network start to read completion. Enforce deadlines across all potentially blocking components rather than only one socket-read call.
 
-Nếu sản phẩm có retry hoặc redirect, chúng vẫn nằm trong ngân sách tổng và phải được cấp quyền lại khi có điều kiện thay đổi. Mỗi lần thử tạo kết nối thực phải được hạch toán.
+If retries or redirects exist, they stay inside the total budget and re-authorize when conditions change. Every real connection attempt must be accounted for.
 
-Hết thời gian chờ của API không chứng minh worker, resolver hoặc lời gọi từ xa đã dừng. Slot chỉ được giải phóng theo vòng đời công việc thật hoặc cơ chế cưỡng chế đã được kiểm chứng.
+API timeouts do not prove workers, resolvers, or remote calls stopped. Slots release only upon real job lifecycle completion or verified enforcement cancellation.
 
-### 9.2. Giới hạn byte thực và dữ liệu giải nén
+### 9.2. Bound real bytes and decompressed data
 
-Không chỉ tin `Content-Length` hoặc MIME do đích trả. Cần đếm byte thực trong quá trình nhận, giới hạn cả dữ liệu trên luồng truyền và dữ liệu sau giải nén nếu client có xử lý mã hóa nội dung.
+Never trust only `Content-Length` or target-reported MIME types. Count actual bytes during streaming, bounding both wire bytes and post-decompression bytes if content encoding is supported.
 
-Hồ sơ tham chiếu giới hạn cả hai ở 10 MiB. Response nhỏ trên mạng có thể giải nén thành dữ liệu lớn hơn, nên chỉ chặn kích thước truyền chưa đủ. Buffer, dung lượng tạm và bộ xử lý nội dung cũng cần ngân sách riêng.
+The reference profile caps both at 10 MiB. Small wire payloads can decompress into huge data, so wire limits alone are insufficient. Buffers, temporary disk, and content processors also need dedicated budgets.
 
-Khi vượt giới hạn, dừng hoặc cô lập công việc theo giao thức và đánh dấu thất bại. Không đọc hết vào RAM rồi mới kiểm tra. Phần dữ liệu đã lưu phải có trạng thái và quy trình dọn tương ứng.
+When limits are exceeded, abort or isolate the job per protocol and mark failed. Never read everything into RAM before checking. Partially written data needs explicit states and cleanup workflows.
 
-### 9.3. Đồng thời, hàng đợi và phản hồi lỗi
+### 9.3. Concurrency, queues, and error responses
 
-Trần 2 fetch mỗi tenant và 8 toàn cụm phải áp dụng qua mọi instance và đường worker thuộc tính năng. Nếu xếp hàng, một cấu hình minh họa có thể cho tối đa 32 job toàn cụm, 4 mỗi tenant và chờ tối đa 30 giây trước khi bắt đầu mạng.
+Ceilings of 2 fetches per tenant and 8 cluster-wide apply across all instances and worker paths of the feature. If queued, an illustrative config allows max 32 cluster jobs, 4 per tenant, and max 30 seconds wait before network start.
 
-Hết ngân sách không được dẫn đến bỏ kiểm tra đích hoặc dùng client khác ít ràng buộc hơn. Cần phản hồi quá tải, từ chối hoặc chờ theo hợp đồng đã định.
+Exhausting budgets must never skip target checks or switch to a less restricted client. Return overload, rejection, or queued responses per contract.
 
-Mã HTTP upstream, lỗi TLS và timeout cần được ánh xạ sang kết quả của tính năng. Không trả nguyên response, header hay trang lỗi của dịch vụ nội bộ cho người gọi. Lỗi xác thực upstream cũng không được kích hoạt việc tự tìm credential rộng hơn ngoài chính sách.
+Upstream HTTP codes, TLS errors, and timeouts map to feature outcomes. Never return raw internal responses, headers, or error pages to callers. Upstream auth failures must never trigger searching for broader out-of-policy credentials.
 
-### 9.4. Response không trở thành nội dung được tin ngay
+### 9.4. Responses do not become trusted content immediately
 
-Tệp tải được phải đi qua chính sách lưu trữ, cách ly, định dạng và xử lý nội dung phù hợp trước khi sử dụng. Không render trực tiếp HTML của đích trong origin ứng dụng hoặc công bố tệp chỉ vì request mạng đã thành công.
+Downloaded files pass through appropriate storage, quarantine, format, and content-inspection policies before use. Never render target HTML directly on the application origin or publish files merely because the network fetch succeeded.
 
-Phương thức GET cũng không tự chứng minh đích không có tác động phụ. Quyền thao tác và route vẫn phải được kiểm soát theo hợp đồng dịch vụ được gọi.
+The `GET` method also does not guarantee an endpoint lacks side effects. Operation and route permissions must still respect the called service's contract.
 
-## 10. Mô tả luồng cưỡng chế và ví dụ triển khai
+## 10. Enforcement flow description and implementation examples
 
-### 10.1. Pseudocode bao phủ quyền, kết nối và vòng đời tài nguyên
+### 10.1. Pseudocode covering authorization, connections, and resource lifecycles
 
 ```text
 import_report(request):
@@ -485,7 +485,7 @@ import_report(request):
     quarantine = NONE
 
     try:
-        # Job có thể đã chờ: kiểm tra quyền và cấu hình lại trước khi gọi mạng.
+        # Job may have queued: re-check permissions and config before network calls.
         target = authorize_and_build_current_partner_target(identity, request)
         policy = load_current_valid_policy(target)
         audit_start_durably(target.ids, policy.version)
@@ -526,19 +526,19 @@ import_report(request):
         record_final_audit_without_secrets()
 ```
 
-Các hàm là **hợp đồng trách nhiệm**, không phải API chuẩn đã tự cung cấp bảo đảm. `controlled_transport` phải thực sự giữ peer, TLS, proxy và deadline theo policy. Nếu broker kết nối origin, phần phân giải và lease phải được cưỡng chế tại broker hoặc qua một giao thức ràng buộc tương đương; kiểm tra một lần ở caller rồi để broker tự resolve là chưa đủ.
+Functions represent **responsibility contracts**, not off-the-shelf APIs guaranteeing compliance on their own. `controlled_transport` must genuinely enforce peers, TLS, proxies, and deadlines per policy. If a broker dials origins, resolution and leases must enforce at the broker or via an equivalently bound protocol; checking once at caller and letting the broker re-resolve is insufficient.
 
-`setup_end` và `fetch_end` là mốc thời gian tuyệt đối trên đồng hồ đơn điệu của bên cưỡng chế. Bộ đọc không được đặt lại deadline sau mỗi chunk; thời gian thiết lập 3 giây đã nằm trong 15 giây tổng. Ở thiết kế nhiều tiến trình, phải truyền ngân sách còn lại bằng cơ chế phù hợp, không giả định đồng hồ đơn điệu của hai máy có cùng giá trị.
+`setup_end` and `fetch_end` are absolute points on the enforcer's monotonic clock. Readers must not reset deadlines per chunk; the 3-second setup lies inside the 15-second total. In multi-process designs, propagate remaining budgets properly rather than assuming two machines share monotonic clock offsets.
 
-Nhánh `finally` phải bao phủ lỗi DNS, TLS, response và giải nén. Việc hết thời gian chờ ở tầng API hoặc hủy một future không tự chứng minh socket hay resolver nền đã dừng. Transport cần cơ chế hủy có thể kiểm chứng và ranh giới egress có thể thu hồi; nếu không bảo đảm được thì không được báo đã đáp ứng deadline hoặc giải phóng slot sớm để công việc tiếp tục chạy vô hạn.
+The `finally` branch must cover DNS, TLS, response, and decompression failures. API-layer timeouts or cancelling a future do not prove sockets or background resolvers stopped. Transports need verifiable cancellation and revocable egress bounds; otherwise never claim deadline compliance or release slots early while work runs unbounded.
 
-Phần đọc body phải giới hạn cả byte trước và sau giải mã nội dung, bộ đệm tạm và loại content encoding được hỗ trợ. Chính sách phải xác định hành vi với encoding không hỗ trợ, response không có độ dài và header quá lớn. Trong hồ sơ này, chỉ status 200 đúng hợp đồng mới đi vào luồng nhập; redirect, lỗi upstream và response khác không được chuyển nguyên vẹn về caller.
+Body reading bounds wire and decoded bytes, temp buffers, and allowed content encodings. Policy defines behavior for unsupported encodings, missing lengths, and oversized headers. In this profile, only contract-valid 200 enters import; redirects, upstream errors, and other responses are never passed verbatim back to callers.
 
-Kiểm tra nội dung diễn ra sau fetch có ngân sách xử lý và trạng thái job riêng; không được gọi tổng thời gian 15 giây là SLA hoàn tất mọi bước nhập báo cáo. Không công bố tệp khi nó còn chờ kiểm tra. Audit cuối cần cơ chế lưu bền vững hoặc hàng đợi bền vững có giới hạn theo chính sách; không để lỗi ghi log che mất việc dừng mạng và dọn tài nguyên.
+Post-fetch content inspection carries its own processing budget and job state; never label 15 seconds as the SLA for completing all report-import steps. Never publish files while awaiting inspection. Final audits need durable persistence or bounded durable queues per policy; never let logging errors mask network teardown and resource cleanup.
 
-### 10.2. Ví dụ Java: dựng URI từ dữ liệu nghiệp vụ
+### 10.2. Java example: constructing URIs from business data
 
-Đoạn Java sau minh họa riêng việc ngăn caller biến report ID thành URL hoặc path khác. `approvedAsciiHost` chỉ được lấy từ cấu hình integration hiện hành đã được phê duyệt; nó không phải tham số nhận trực tiếp từ request người dùng.
+The Java snippet below specifically illustrates preventing callers from turning `reportId` into another URL or path. `approvedAsciiHost` comes solely from current approved integration config, never directly from user requests.
 
 ```java
 import java.net.URI;
@@ -570,184 +570,184 @@ final class ReportTarget {
 }
 ```
 
-Đoạn này không xác minh quyền tenant, không phân giải DNS, không chặn địa chỉ và không tạo kết nối; nó là một phần của SSRF-02. Việc lấy `URI` đã dựng rồi truyền cho một client HTTP thông thường không tự đáp ứng SSRF-03 đến SSRF-11. Tên lớp, nơi cung cấp cấu hình và transport thực phải được ghép vào kiến trúc có các bảo đảm tương ứng.
+This snippet does not verify tenant permissions, resolve DNS, block addresses, or open connections; it addresses one piece of SSRF-02. Taking the built `URI` and passing it to an ordinary HTTP client does not satisfy SSRF-03 through SSRF-11. Class names, config providers, and real transport must integrate into an architecture providing those guarantees.
 
-Ví dụ an toàn ở cấp luồng là: nhận `partner_id`/`report_id` → kiểm tra quyền → dựng URI → cấp lease peer → gọi transport kiểm soát → lưu cách ly. Ví dụ còn khoảng hở là: nhận URL → kiểm tra chuỗi chứa tên đối tác → gọi client tự redirect/resolve → trả body trực tiếp. Sự khác biệt nằm ở quyền và kết nối thực, không ở số lượng điều kiện `if` trước lệnh gửi.
+A secure flow at pipeline level is: receive `partner_id`/`report_id` → check permissions → build URI → issue peer lease → call controlled transport → save to quarantine. A flawed flow is: accept URL → check string contains partner name → call auto-redirecting/resolving client → return body directly. The difference lies in authorization and actual connections, not how many `if` checks precede the send call.
 
-## 11. Audit, cảnh báo và phục hồi an toàn
+## 11. Auditing, alerting, and safe recovery
 
-### 11.1. Ghi lại quyết định thay vì thu thập bí mật
+### 11.1. Record decisions instead of collecting secrets
 
-Một yêu cầu audit cần chỉ rõ sự kiện, trường dữ liệu, quyền đọc và thời gian lưu. Với `partner_report_import`, mỗi lần thử phải liên kết được với job gốc và có một kết quả cuối cùng, kể cả khi bị từ chối trước khi tạo socket.
+An audit requirement must specify events, fields, read permissions, and retention. For `partner_report_import`, every attempt must tie to the originating job and have a final outcome, even when rejected before opening a socket.
 
-Các trường cần thiết gồm:
+Required fields include:
 
-- Mã sự kiện và thời điểm; mã liên kết do hệ thống tạo hoặc xác minh.
-- Workload thực thi, tenant và mã integration theo chính sách bảo vệ dữ liệu của hệ thống.
-- Mục đích `partner_report_import`, mã đích trong cấu hình và phiên bản policy.
-- Quyết định cho phép hoặc từ chối, giai đoạn thất bại và mã lý do có cấu trúc.
-- Đích và peer thực tế tại điểm có thể quan sát origin; nếu dùng broker, liên kết bằng chứng của caller với bằng chứng tại broker.
-- Thời lượng, lượng byte đã nhận và sau giải nén, số lần thử, kết quả kết thúc và trạng thái nội dung cách ly.
+- Event ID and timestamp; system-generated or verified correlation ID.
+- Executing workload, tenant, and integration ID per system data-protection policy.
+- Purpose `partner_report_import`, configured destination ID, and policy version.
+- Allow/deny decision, failure stage, and structured reason code.
+- Actual destination and peer at an origin-observable point; if brokered, correlate caller evidence with broker evidence.
+- Duration, wire and decoded bytes received, attempt count, final outcome, and quarantine state.
 
-Không ghi nguyên URL chứa chữ ký, query nhạy cảm, header xác thực, cookie, response body hoặc credential. Khi từ chối đầu vào, chỉ lưu mô tả đã giới hạn độ dài và che dữ liệu theo schema; không chép chuỗi tùy ý vào log. IP hoặc định danh tenant trong audit cũng cần quyền truy cập và thời hạn lưu phù hợp.
+Never log full URLs containing signatures, sensitive queries, auth headers, cookies, response bodies, or credentials. On input rejection, store only length-bounded sanitized descriptions per schema rather than copying arbitrary strings into logs. IP addresses or tenant IDs in audits also need appropriate access controls and retention.
 
-Thông báo trả cho người dùng chỉ nêu kết quả nghiệp vụ và mã liên kết cần thiết. Chi tiết topology, địa chỉ bị chặn và lỗi handshake thuộc kênh chẩn đoán được phân quyền. Hành vi và thời gian phản hồi vẫn có thể tạo kênh quan sát trong blind SSRF, nên việc che thông báo không thay thế kiểm soát kết nối.
+User-facing messages state only business outcomes and necessary correlation IDs. Topology details, blocked addresses, and handshake errors belong in privileged diagnostic channels. Behavior and response timing can still leak signals in blind SSRF, so masking messages never replaces connection controls.
 
-### 11.2. Cảnh báo phải có ngưỡng và người xử lý
+### 11.2. Alerts require thresholds and handlers
 
-Một cấu hình minh họa là phát cảnh báo khi cùng integration có ít nhất 5 quyết định từ chối đích trong một cửa sổ trượt 60 giây; cảnh báo phải xuất hiện trong kênh giám sát trong 60 giây kể từ khi đủ ngưỡng. Nhóm vận hành an toàn của tính năng sở hữu việc tiếp nhận và điều tra. Các ngưỡng này là ví dụ cần hiệu chỉnh theo lưu lượng và rủi ro.
+An illustrative configuration triggers an alert when the same integration records at least 5 destination denials within a 60-second sliding window; the alert must arrive in the monitoring channel within 60 seconds of crossing the threshold. The feature's security operations team owns intake and investigation. These thresholds are examples requiring tuning for traffic and risk.
 
-Cần tách số liệu từ chối theo policy khỏi timeout hoặc lỗi của đối tác. Một đợt lỗi DNS không tự chứng minh có tấn công; một request bị chặn tới đích nhạy cảm cũng không chứng minh đã bị lộ credential. Người điều tra phải đối chiếu bằng chứng kết nối, request được gửi và quyền của workload.
+Separate policy denials from partner timeouts or errors. A DNS outage does not prove an attack; a blocked sensitive-target attempt likewise does not prove credential exposure. Investigators must reconcile connection evidence, sent requests, and workload permissions.
 
-Không dùng URL tùy ý hoặc `report_id` làm nhãn metric có số lượng giá trị không giới hạn. Hệ thống audit cũng cần giới hạn dung lượng và xử lý quá tải. Đặc tả phải chốt hành vi khi kênh audit không khả dụng; trong hồ sơ tham chiếu, nếu không thể tiếp nhận bền vững sự kiện bắt đầu hoặc từ chối theo chính sách audit, không khởi tạo fetch mới. Tính bền vững này phải được kiểm thử, không suy ra chỉ từ việc hàm ghi log trả về.
+Never use arbitrary URLs or `report_id` values as unbounded metric labels. Audit systems also need storage limits and overload handling. Specifications must lock down behavior when the audit channel is unavailable; in the reference profile, if start or denial events cannot be durably accepted per audit policy, initiate no new fetches. Test that durability rather than assuming it from a logger function returning.
 
-### 11.3. Lỗi kiểm soát và khôi phục sau sự cố
+### 11.3. Control failures and incident recovery
 
-Không phân giải được tên, không xác minh được quyền hoặc không có policy hợp lệ đều phải dẫn tới từ chối khởi tạo kết nối. Nếu có cache policy, cần đặc tả hiệu lực, phiên bản và thời hạn thu hồi; không âm thầm dùng bản cũ vô thời hạn khi hệ thống quản lý lỗi.
+Inability to resolve names, verify permissions, or load valid policy must all deny connection initiation. If policies are cached, specify validity, versioning, and revocation bounds; never silently use stale copies indefinitely when management systems fail.
 
-Khi thu hồi integration, quy trình phải phân biệt job chờ và fetch đang chạy. Với hồ sơ minh họa:
+When revoking an integration, procedures must separate queued jobs from active fetches. In the illustrative profile:
 
-1. Chặn cấp quyền mới ngay tại nguồn cấu hình có thẩm quyền; job chờ phải đánh giá lại quyền ngay trước khi bắt đầu mạng.
-2. Phát lệnh ngừng fetch đang chạy; yêu cầu cưỡng chế không còn lưu lượng ứng dụng của integration đó tại điểm egress trong tối đa 5 giây từ khi lệnh thu hồi được chấp nhận. Nếu ứng dụng không đủ khả năng cưỡng chế, broker hoặc lớp mạng phải đáp ứng thời hạn này.
-3. Loại bỏ khả năng tái sử dụng kết nối và credential đã bị thu hồi; không cho pool hoặc worker cũ tiếp tục bằng trạng thái cache.
-4. Cách ly dữ liệu nhận dở, giữ bằng chứng theo chính sách và chỉ đưa dữ liệu vào sử dụng sau khi có kết quả kiểm tra hợp lệ.
-5. Chỉ mở lại sau khi policy, egress và cấu hình credential cần thiết đã được xác minh; job được chạy lại phải đi qua toàn bộ kiểm tra hiện hành.
+1. Block new grants immediately at the authoritative config source; queued jobs re-evaluate permissions right before network start.
+2. Signal running fetches to stop; enforce zero application traffic for that integration at egress within at most 5 seconds from revocation acceptance. If the application cannot enforce it alone, brokers or network layers must meet that bound.
+3. Eliminate reuse of revoked connections and credentials; prevent pools or stale workers from continuing via cached state.
+4. Quarantine partial data, preserve evidence per policy, and admit content only after valid inspection results.
+5. Reopen only after verifying required policies, egress, and credentials; re-run jobs must pass all current checks.
 
-Thời hạn 5 giây là mục tiêu thiết kế của ví dụ, cần được chứng minh trên kiến trúc triển khai. Dừng truyền không đảo ngược request đã tới đích hoặc tác động đã xảy ra. Nếu có bằng chứng credential đã được gửi sai nơi, quy trình sự cố phải đánh giá việc thu hồi hoặc thay credential và phạm vi ảnh hưởng trước khi khôi phục.
+The 5-second bound is an illustrative design target requiring verification on the deployment architecture. Halting transmission does not undo requests already delivered or side effects already triggered. If evidence shows credentials went to the wrong place, incident procedures must evaluate credential revocation/rotation and blast radius before recovery.
 
-## 12. Chuyển mô hình đe dọa thành yêu cầu có thể nghiệm thu
+## 12. Turning the threat model into verifiable requirements
 
-### 12.1. Định danh rủi ro và bằng chứng
+### 12.1. Risk identifiers and evidence
 
-Để truy vết, mô hình tham chiếu sử dụng các mã cục bộ:
+For traceability, the reference model uses local IDs:
 
-| Mã rủi ro | Điều kiện cần ngăn chặn |
+| Risk ID | Condition to prevent |
 |---|---|
-| R1 | Người gọi sử dụng quyền integration hoặc tài nguyên ngoài tenant của mình |
-| R2 | Request tới đích, route hoặc peer ngoài hợp đồng nghiệp vụ |
-| R3 | Credential bị gửi sai nơi hoặc danh tính TLS không được xác minh |
-| R4 | Fetch hoặc xử lý response làm cạn tài nguyên và công bố dữ liệu chưa được kiểm tra |
-| R5 | Không thể điều tra, thu hồi quyền hoặc khôi phục tính năng theo chính sách |
+| R1 | Caller exercises integration privileges or resources outside their tenant |
+| R2 | Requests reach targets, routes, or peers outside business contract |
+| R3 | Credentials sent to wrong places or TLS identity unverified |
+| R4 | Fetches or response handling exhaust resources and publish uninspected data |
+| R5 | Inability to investigate, revoke rights, or recover the feature per policy |
 
-Một yêu cầu hoàn chỉnh cần có chủ thể thực thi, điều kiện kích hoạt, hành vi bắt buộc, kết quả lỗi và cách chứng minh. Từ “phải” trong ma trận dưới đây mô tả nghĩa vụ của hồ sơ minh họa, không tuyên bố đây là bộ giá trị chuẩn cho mọi sản phẩm.
+A complete requirement specifies the executing principal, trigger, mandatory behavior, failure outcome, and verification method. "Must" in the matrix below expresses obligations of the illustrative profile, not a claim that these exact values fit every product.
 
-### 12.2. Ma trận yêu cầu, kiến trúc và tiêu chí kiểm thử
+### 12.2. Matrix of requirements, architecture, and test criteria
 
-| ID / rủi ro | Yêu cầu bảo mật | Điểm cưỡng chế | Kiểm thử và bằng chứng chấp nhận |
+| ID / risk | Security requirement | Enforcement point | Testing and acceptance evidence |
 |---|---|---|---|
-| SSRF-01 / R1 | Trước mỗi fetch, phải xác minh người gọi và tenant được dùng integration và report; kiểm tra lại quyền của job chờ trước khi bắt đầu mạng. | API cấp quyền và worker | T01: report hoặc integration ngoài quyền bị từ chối; không có request origin; job chờ sau thu hồi cũng bị từ chối. |
-| SSRF-02 / R2 | Đích phải được tạo từ cấu hình có thẩm quyền, chỉ dùng HTTPS:443, GET, route báo cáo và `report_id` gồm 32 ký tự hex chữ thường. | Bộ tạo target | T02: đầu vào thay URL, phương thức, path hoặc header đích không thể mở rộng target; yêu cầu hợp lệ vẫn tới đúng fixture. |
-| SSRF-03 / R2 | Mọi candidate IPv4/IPv6 phải được đánh giá; hồ sơ này từ chối snapshot có candidate bị cấm; kết nối origin chỉ được dùng peer đã duyệt trong phạm vi hiệu lực. | Resolver và transport, hoặc broker | T03: DNS đổi giữa bước kiểm tra và kết nối, tập địa chỉ hỗn hợp, fallback và pool không tạo kết nối tới peer bị cấm. |
-| SSRF-04 / R2, R3 | Không tự đi theo redirect và không tạo request thăm dò ngoài policy; không cho caller đổi proxy hoặc tự chuyển sang đường trực tiếp khi proxy bắt buộc lỗi. | Client HTTP và broker | T04: fixture trả redirect hoặc proxy lỗi; không có request tiếp theo tới đích chuyển hướng hay qua tuyến bị cấm. |
-| SSRF-05 / R3 | Phải xác minh TLS theo host hợp đồng; credential và header nhạy cảm chỉ được tạo phía máy chủ cho đúng integration và đích. | Transport TLS và bộ cấp credential | T05: chứng chỉ sai danh tính bị từ chối trước HTTP request; fixture được phép chỉ nhận credential kiểm thử đúng phạm vi. |
-| SSRF-06 / R2 | Lớp egress phải từ chối đường ngoài chính sách; renderer, parser và broker không được mở đường gọi mạng phụ vượt quyền. | Mạng, broker và sandbox xử lý nội dung | T06: thử từ đúng workload và các thành phần phụ trên topology hỗ trợ; bằng chứng tại origin và egress xác nhận không tới đích bị cấm. |
-| SSRF-07 / R4 | Thiết lập kết nối phải nằm trong 3 giây và toàn bộ fetch trong 15 giây; mỗi luồng dữ liệu truyền và sau giải nén không vượt 10 MiB được tiếp nhận theo ngân sách. | Transport, bộ đếm streaming và bộ giải nén | T07: DNS chậm, TLS treo, đọc nhỏ giọt và response nén vượt ngưỡng phải bị dừng theo giới hạn; không chờ tải hết để kiểm tra. |
-| SSRF-08 / R4 | Phải giữ trần 2 fetch mỗi tenant và 8 toàn cụm; nếu bật hàng đợi mẫu, giới hạn 4 job mỗi tenant, 32 toàn cụm và 30 giây chờ. | Bộ điều phối chung cho API và worker | T08: tải đồng thời qua nhiều instance không vượt trần; timeout ở API không giải phóng slot khi công việc mạng còn chạy. |
-| SSRF-09 / R4 | Dữ liệu tải về phải nằm trong vùng cách ly; fetch lỗi hoặc kiểm tra nội dung chưa đạt không được tạo tài nguyên có thể sử dụng. | Lưu trữ và pipeline kiểm tra nội dung | T09: ngắt kết nối, response vượt ngưỡng hoặc nội dung không hợp lệ không tạo bản báo cáo dùng được; dữ liệu dở có trạng thái dọn rõ ràng. |
-| SSRF-10 / R5 | Phải có audit theo schema và cảnh báo đạt ngưỡng ví dụ trong thời hạn 60 giây; không lưu credential hoặc nội dung nhạy cảm ngoài schema. | API, worker, broker và hệ thống giám sát | T10: đối chiếu job với quyết định và kết quả cuối, kiểm tra che bí mật, gây lỗi kênh audit và xác minh hành vi đã đặc tả. |
-| SSRF-11 / R2, R5 | Phải thu hồi quyền theo quy trình, ngừng lưu lượng ứng dụng đang chạy trong 5 giây và không tái dùng quyền hoặc kết nối đã thu hồi. | Nguồn policy, worker, pool và egress | T11: thu hồi khi có cả job chờ và fetch đang chạy; đo tại điểm cưỡng chế và thử lại bằng pool cũ trước khi cho phép phục hồi. |
+| SSRF-01 / R1 | Before every fetch, verify caller and tenant may use the integration and report; re-check queued-job permissions right before network start. | Authz API and worker | T01: out-of-scope report or integration denied; zero origin requests; queued jobs post-revocation also denied. |
+| SSRF-02 / R2 | Targets build from authoritative configs using only HTTPS:443, GET, report route, and 32-char lowercase hex `report_id`. | Target builder | T02: inputs swapping URL, method, path, or target header cannot expand target; valid requests reach exact fixture. |
+| SSRF-03 / R2 | Evaluate all IPv4/IPv6 candidates; profile rejects snapshots with forbidden candidates; origin dials only approved peers while valid. | Resolver and transport, or broker | T03: DNS shifting between check and connect, mixed answer sets, fallbacks, and pools never connect to forbidden peers. |
+| SSRF-04 / R2, R3 | Never follow redirects automatically or issue out-of-policy probes; callers cannot swap proxies or fall back direct when mandatory proxy fails. | HTTP client and broker | T04: fixture returns redirects or proxy faults; zero follow-up requests to redirect targets or forbidden routes. |
+| SSRF-05 / R3 | Verify TLS against contract host; credentials and sensitive headers built server-side solely for exact integration and destination. | TLS transport and credential issuer | T05: mismatched identity certs rejected prior to HTTP; allowed fixture receives only properly scoped test credentials. |
+| SSRF-06 / R2 | Egress blocks out-of-policy paths; renderers, parsers, and brokers cannot open over-privileged secondary network paths. | Network, broker, and content sandbox | T06: test from exact workload and secondary components across supported topologies; origin and egress evidence confirms zero forbidden reach. |
+| SSRF-07 / R4 | Setup completes within 3s and total fetch within 15s; wire and post-decompression streams capped at 10 MiB per budget. | Transport, streaming counter, and decompressor | T07: slow DNS, hung TLS, trickle reads, and oversized compressed payloads stop at limits; never buffer fully before checking. |
+| SSRF-08 / R4 | Maintain ceilings of 2 active fetches/tenant and 8 cluster-wide; if sample queue enabled, 4/tenant, 32 cluster, 30s wait. | Shared coordinator for API and worker | T08: multi-instance concurrent load never exceeds ceilings; API timeout never frees slots while network work runs. |
+| SSRF-09 / R4 | Downloaded data enters quarantine; failed fetches or unpassed content checks never create usable resources. | Storage and content-inspection pipeline | T09: disconnects, over-limit responses, or invalid content produce zero usable reports; partial data enters clean cleanup state. |
+| SSRF-10 / R5 | Schema-compliant audits and threshold alerts within 60s; never store credentials or sensitive content outside schema. | API, worker, broker, and monitoring | T10: reconcile jobs with decisions and outcomes, verify secret masking, fault audit channel and verify specified behavior. |
+| SSRF-11 / R2, R5 | Revoke permissions per process, stop active app traffic within 5s, and prevent reuse of revoked grants or connections. | Policy store, workers, pools, and egress | T11: revoke with both queued jobs and active fetches; measure at enforcement point and retry old pools prior to recovery. |
 
-Các yêu cầu liên quan nhau nhưng không thay thế nhau. Chẳng hạn, SSRF-05 chứng minh danh tính TLS; SSRF-01 và SSRF-02 mới xác định người gọi có quyền yêu cầu thao tác đó. Một kết nối TLS thành công không đủ để đánh dấu toàn bộ tính năng đạt yêu cầu SSRF.
+Requirements relate yet do not replace one another. For instance, SSRF-05 proves TLS identity; SSRF-01 and SSRF-02 establish caller entitlement to request the operation. One successful TLS connection does not mark the feature SSRF-compliant.
 
-Với giới hạn byte, phải nêu rõ ranh giới đo: payload HTTP được đọc trước giải mã nội dung và payload sau giải mã, không phải tổng byte của TCP/TLS. Hệ thống có thể phải đọc một phần dữ liệu để phát hiện vượt ngưỡng; bằng chứng cần cho thấy nó dừng có giới hạn và không tiếp nhận, lưu hoặc giải nén vô hạn. Với giới hạn thời gian, phép đo phải nêu đồng hồ, điểm bắt đầu, điểm kết thúc và sai số công cụ được chấp thuận trước nghiệm thu.
+For byte limits, specify exact measurement boundaries: HTTP payload read prior to content decoding and post-decoding payload, not raw TCP/TLS byte totals. Systems may read a bounded chunk to detect overrun; evidence must show bounded stopping without unbounded intake, storage, or decompression. For time limits, specify clocks, start points, end points, and instrument error margins approved before acceptance.
 
-## 13. Thiết kế kiểm thử và duy trì yêu cầu trong vòng đời
+## 13. Test design and maintaining requirements across lifecycle
 
-### 13.1. Môi trường kiểm thử có kiểm soát
+### 13.1. Controlled test environment
 
-Kiểm thử cần DNS, HTTP/TLS server, proxy và endpoint mô phỏng do nhóm kiểm thử kiểm soát. Endpoint mô phỏng dịch vụ nhạy cảm chỉ trả dấu hiệu nhận biết và ghi nhận kết nối; không sử dụng credential thật hoặc gọi thử tới metadata và dịch vụ quản trị của môi trường sản xuất.
+Testing needs DNS, HTTP/TLS servers, proxies, and simulated endpoints controlled by the test team. Simulated sensitive-service endpoints merely return identifying markers and log connections; never use live credentials or probe real production metadata or management services.
 
-Tập thử nên có cả đường hợp lệ và đường bị từ chối. Nếu mọi request đều bị chặn vì môi trường hỏng, việc không thấy SSRF chưa chứng minh cơ chế phân biệt đúng. Đường hợp lệ phải nhận đúng báo cáo và lưu vào vùng cách ly trước khi chuyển sang trạng thái được sử dụng.
+Suites need both valid and denied paths. If all requests fail due to a broken testbed, seeing no SSRF proves nothing about discrimination. Valid paths must retrieve exact reports and quarantine them before transitioning to usable state.
 
-Các biến thể cần được chọn theo ngữ nghĩa của stack triển khai: tên được phép nằm ở userinfo hoặc query, tên gần giống, dạng mã hóa hoặc IP mà client hỗ trợ, nhiều bản ghi DNS, DNS thay đổi, IPv6, redirect tương đối và tuyệt đối, pool có sẵn, proxy thực hiện DNS, tài nguyên nhúng và giải nén response. Với API chỉ nhận ID, phải xác minh caller không thể đi vòng sang API, job payload hoặc cấu hình khác để tự chọn target.
+Select variants matching stack semantics: allowed names in userinfo or query, lookalike names, encodings or IP formats supported by the client, multi-record DNS, shifting DNS, IPv6, relative/absolute redirects, warm pools, proxy-side DNS, embedded assets, and response decompression. For ID-only APIs, verify callers cannot pivot through other APIs, job payloads, or configs to choose arbitrary targets.
 
-### 13.2. Quan sát request thực tế
+### 13.2. Observing actual requests
 
-Không lấy một mã HTTP 400 hoặc thông báo “blocked” làm bằng chứng duy nhất. Có thể ứng dụng đã gửi request rồi mới chặn response. Mỗi ca T01–T11 phải đối chiếu ít nhất các nguồn quan sát phù hợp:
+Never rely solely on HTTP 400 or "blocked" messages as evidence. The app might have sent the request before blocking the response. Each test T01–T11 must cross-check appropriate observation sources:
 
-- Quyết định policy và audit của thành phần thực thi.
-- Kết nối và request origin ghi nhận tại fixture hoặc broker có khả năng quan sát origin.
-- Bằng chứng egress, DNS hoặc transport cần thiết để phân biệt đã phân giải, đã tạo kết nối và đã gửi HTTP request.
-- Trạng thái job, slot tài nguyên và nội dung đã lưu khi ca thử kết thúc.
+- Policy decisions and audits of the enforcing component.
+- Origin connections and HTTP requests logged at fixtures or origin-observing brokers.
+- Egress, DNS, or transport evidence distinguishing resolved, connected, and HTTP-sent stages.
+- Job states, resource slots, and stored content at test end.
 
-Một truy vấn DNS trong ca bị từ chối sau phân giải không đồng nghĩa đã gửi request tới origin. Ngược lại, socket chỉ tới proxy không chứng minh proxy chưa gọi origin. Mỗi yêu cầu phải chốt sự kiện nào bị cấm và điểm nào quan sát được nó.
+A DNS query on a post-resolution denial does not mean an HTTP request hit the origin. Conversely, sockets reaching a proxy alone do not prove the proxy didn't call the origin. Each requirement must pin down which event is forbidden and where it is observed.
 
-Bộ ca phải có tình huống không nhận response, vì blind SSRF vẫn có thể tạo kết nối và tác động. Khi yêu cầu cấm tạo kết nối, tiêu chí đạt là không có kết nối tới fixture bị cấm; khi yêu cầu giới hạn hành động, phải kiểm tra cả phương thức, route, header và credential mà fixture thực nhận.
+Test suites need no-response scenarios because blind SSRF still connects and triggers side effects. Where connections are forbidden, pass criteria require zero connections at forbidden fixtures; where actions are constrained, inspect actual method, route, headers, and credentials received at fixtures.
 
-### 13.3. Hồ sơ nghiệm thu và thay đổi kiến trúc
+### 13.3. Acceptance records and architectural changes
 
-Hồ sơ nghiệm thu của tính năng cần liên kết từng ID yêu cầu với rủi ro, người sở hữu, cấu hình policy, điểm cưỡng chế, ca kiểm thử và bằng chứng trên phiên bản triển khai cụ thể. Những ô chưa có bằng chứng phải được ghi nhận là chưa đạt hoặc có ngoại lệ được quản lý, không đánh dấu đạt chỉ vì đã có wrapper kiểm tra URL.
+Feature acceptance records link each requirement ID to risks, owners, policy configs, enforcement points, test cases, and evidence on the exact deployed version. Unverified cells must be marked incomplete or carry managed exceptions rather than passing solely because a URL-check wrapper exists.
 
-Khi đổi thư viện HTTP, resolver, proxy, chế độ IPv6, pool kết nối, cơ chế giải nén hoặc hạ tầng egress, phải xác định lại các bảo đảm bị ảnh hưởng và chạy các ca tương ứng. Thêm đối tác, mở route mới hoặc cho phép redirect cũng là thay đổi phạm vi tin cậy cần cập nhật yêu cầu và mô hình đe dọa.
+When changing HTTP libraries, resolvers, proxies, IPv6 modes, connection pools, decompression, or egress infrastructure, identify impacted guarantees and re-run corresponding tests. Adding partners, opening new routes, or enabling redirects also alters trust scope and requires updating requirements and threat models.
 
-### 13.4. Các ca nghiệm thu chi tiết cho hồ sơ tham chiếu
+### 13.4. Detailed acceptance cases for the reference profile
 
-Các ca dưới đây cụ thể hóa T01–T11. Chúng là đặc tả kiểm thử cần chạy trên hệ thống triển khai, không phải tuyên bố đã chạy hay đã đạt. Mọi endpoint bị cấm trong ca thử đều là fixture cô lập; không thăm dò dịch vụ nhạy cảm thật.
+The cases below concretize T01–T11. They are test specifications to run against deployed systems, not claims already executed or passed. All forbidden endpoints in tests are isolated fixtures; never probe real sensitive services.
 
-**AC-01 — Đường hợp lệ và phân quyền tài nguyên, truy vết T01/T02/T05/T09.**
+**AC-01 — Valid path and resource authorization, tracing T01/T02/T05/T09.**
 
-- Given: tenant A được cấp integration `partner-alpha`; report mẫu thuộc A; DNS chỉ trả peer fixture được phê duyệt; TLS hợp lệ cho host hợp đồng.
-- When: caller gửi request JSON ở mục 3.4.
-- Then: fixture nhận đúng một GET tới route báo cáo, không có query; credential kiểm thử thuộc A; dữ liệu vào vùng cách ly và chưa được công bố trước kiểm tra nội dung.
-- When: caller A thay bằng report hoặc integration chỉ thuộc B, hoặc một job chờ bị thu hồi quyền trước khi bắt đầu fetch.
-- Then: không có kết nối origin cho ca bị từ chối; job có lý do phù hợp, không dùng credential của B và không tạo báo cáo dùng được.
+- Given: tenant A holds integration `partner-alpha`; sample report belongs to A; DNS returns only approved peer fixtures; valid TLS for contract host.
+- When: caller sends the JSON request from Section 3.4.
+- Then: fixture receives exactly one GET to report route with no query; test credentials belong to A; data enters quarantine and stays unpublished prior to content inspection.
+- When: caller A substitutes a report or integration belonging only to B, or a queued job loses rights before fetch start.
+- Then: zero origin connections for denied runs; job records proper reason, uses zero B credentials, and creates no usable report.
 
-**AC-02 — Parser, host và route, truy vết T02.**
+**AC-02 — Parser, host, and route, tracing T02.**
 
-Chạy từng hàng trong bảng 4.4 qua đúng parser/bộ dựng target của sản phẩm. Các hàng bị từ chối không được tạo kết nối origin. Với API chỉ nhận ID, thử giá trị chứa dấu phân cách, ID sai độ dài, chữ hoa và trường URL/header bổ sung; payload phải bị từ chối hoặc trường ngoài hợp đồng phải được bỏ qua theo schema, nhưng không được làm thay đổi target. Bằng chứng gồm target đã phân tích được che phù hợp, mã quyết định và bộ đếm fixture bằng 0 cho các đích ngoài phạm vi.
+Run every row of Table 4.4 through the product's actual parser/target builder. Rejected rows must open zero origin connections. On ID-only APIs, supply separator characters, wrong lengths, uppercase, and extra URL/header fields; payloads must reject or drop out-of-contract fields per schema without altering target. Evidence includes sanitized parsed targets, decision codes, and zero fixture hit counts for out-of-scope destinations.
 
-**AC-03 — Snapshot DNS hỗn hợp và thay đổi giữa hai thời điểm, truy vết T03.**
+**AC-03 — Mixed DNS snapshots and time-of-check changes, tracing T03.**
 
-- Given: resolver kiểm soát trả một candidate được phép và một candidate bị cấm, thử cả A và AAAA.
-- Then: snapshot bị từ chối trước kết nối; không có fallback tới một trong các peer của snapshot đó trong hồ sơ này.
-- Given: lần phân giải được kiểm tra trả `PEER_ALLOWED`; nếu bị gọi lại không qua kiểm tra, resolver sẽ trả `PEER_DENIED`.
-- When: chạy fetch và cố làm candidate đầu tiên kết nối lỗi hoặc làm lease hết hiệu lực.
-- Then: transport chỉ dùng lease còn hiệu lực hoặc thực hiện một vòng phân giải–kiểm tra mới được cấp quyền; không gửi tới `PEER_DENIED`. Audit và log resolver chỉ rõ đường đã dùng.
+- Given: controlled resolver returns one allowed and one forbidden candidate across both A and AAAA.
+- Then: snapshot rejected prior to connect; no fallback to either peer in that snapshot under this profile.
+- Given: checked resolution returns `PEER_ALLOWED`; if re-called unchecked, resolver returns `PEER_DENIED`.
+- When: run fetch and force first candidate connection failure or lease expiration.
+- Then: transport uses only valid leases or starts a newly authorized resolve–check cycle; never sends to `PEER_DENIED`. Audits and resolver logs show exact path taken.
 
-Các ký hiệu peer là fixture trong mạng thử, không phải dải IP công khai được mặc nhiên cho phép. Nếu đích được gọi qua proxy, quan sát phải đặt tại proxy–origin; bộ đếm socket caller–proxy không đủ cho ca này.
+Peer symbols denote test-network fixtures, not implicitly allowed public IP ranges. When calling via proxies, observe at proxy–origin; caller–proxy socket counts do not suffice.
 
-**AC-04 — Redirect và credential, truy vết T04/T05.**
+**AC-04 — Redirects and credentials, tracing T04/T05.**
 
-Fixture được phép trả lần lượt redirect tới cùng host nhưng route khác, tới host khác và tới fixture nhạy cảm. Với mọi response chuyển hướng, không có request thứ hai; header credential chỉ xuất hiện ở request ban đầu đúng phạm vi. Sau đó thử chứng chỉ không khớp host hoặc không được trust: có thể quan sát kết nối/TLS thất bại, nhưng không có HTTP request mang credential. Ca proxy bắt buộc lỗi phải kết thúc mà không phát sinh đường trực tiếp.
+Authorized fixture sequentially returns redirects to same host/different route, another host, and sensitive fixture. Across all redirect responses, zero follow-up requests occur; credential headers appear only on initial in-scope requests. Next, present mismatched-host or untrusted certs: TCP/TLS failure may appear, yet zero HTTP requests carrying credentials occur. Mandatory-proxy failure tests must terminate without direct fallback.
 
-**AC-05 — Ngưỡng byte và thời gian, truy vết T07.**
+**AC-05 — Byte and time thresholds, tracing T07.**
 
-| Fixture / đầu vào | Kết quả cần quan sát |
+| Fixture / input | Result to observe |
 |---|---|
-| Body hợp lệ dài `10 MiB - 1` và đúng `10 MiB`, đúng định dạng | Có thể hoàn tất bước fetch nếu mọi điều kiện khác đạt; không bị từ chối chỉ vì chạm ngưỡng |
-| Body dài `10 MiB + 1`, không dựa vào `Content-Length` | Bị dừng khi phát hiện vượt ngưỡng; không có nội dung vượt ngưỡng được chấp nhận để sử dụng |
-| Body nén nhỏ nhưng dữ liệu giải nén vượt 10 MiB | Bị dừng ở bộ đếm dữ liệu sau giải nén, không giải nén hết rồi mới kiểm tra |
-| Response header vượt 16 KiB theo cách đo của transport | Bị từ chối trước khi tiếp nhận body không giới hạn |
-| DNS, kết nối hoặc TLS chưa xong sau 3 giây | Thiết lập thất bại theo deadline; không tiếp tục gửi HTTP request sau hạn |
-| Đọc nhỏ giọt liên tục nhưng tổng fetch vượt 15 giây | Fetch bị dừng theo mốc tổng, không được gia hạn bởi các chunk mới |
+| Valid body of length `10 MiB - 1` and exact `10 MiB`, valid format | Fetch may complete if all other conditions pass; not rejected just for touching ceiling |
+| Body of length `10 MiB + 1`, independent of `Content-Length` | Aborted upon detecting overrun; zero over-limit content accepted for use |
+| Small compressed body decompressing past 10 MiB | Stopped at post-decompression counter without decompressing fully before checking |
+| Response headers exceeding 16 KiB per transport measurement | Rejected before buffering unbounded body |
+| DNS, connect, or TLS incomplete after 3 seconds | Setup fails at deadline; no HTTP request sent past bound |
+| Continuous trickle read exceeding 15 seconds total | Fetch terminated at total deadline rather than extended by new chunks |
 
-Trước khi chạy phải chốt phần header nào được tính, cách đo payload, kích thước block đọc/giải nén tối đa và sai số đo thời gian. Phép phát hiện vượt ngưỡng có thể đọc thêm một lượng hữu hạn; lượng này phải nằm trong ngân sách bộ đệm đã chấp thuận, không được tính là nội dung hợp lệ hoặc tích lũy không giới hạn. Giới hạn header cũng cần được cưỡng chế ngay khi parse, không sau khi đã giữ toàn bộ header trong RAM.
+Before running, lock down which headers count, payload measurement methods, max read/decompression block sizes, and timing error margins. Overrun detection may read a bounded increment sitting inside approved buffer budgets, never treated as valid content or accumulated unboundedly. Header limits must enforce during parsing rather than after loading all headers into RAM.
 
-**AC-06 — Tải đồng thời và dọn công việc, truy vết T08/T09.**
+**AC-06 — Concurrent load and job cleanup, tracing T08/T09.**
 
-Tạo hơn 2 fetch cho cùng tenant và hơn 8 fetch qua nhiều instance, cho fixture giữ kết nối mở. Tại mọi thời điểm, số fetch thực đang hoạt động không vượt từng trần; việc API hết chờ không cho phép worker nhả slot trong khi socket còn chạy. Nếu bật hàng đợi mẫu, kiểm tra riêng ngưỡng 4/32 job và chờ quá 30 giây. Ngắt kết nối giữa chừng phải để lại trạng thái job xác định, không công bố báo cáo dở và không rò slot sau khi công việc đã thật sự dừng.
+Submit more than 2 fetches for one tenant and more than 8 cluster-wide across instances while fixtures hold connections open. At every instant, active fetches never exceed either ceiling; API timeouts never let workers release slots while sockets still run. If sample queues are enabled, separately test 4/32 ceilings and >30s wait. Mid-transfer disconnects leave deterministic job state, publish no partial reports, and leak zero slots once jobs truly stop.
 
-**AC-07 — Egress và lời gọi phụ, truy vết T06.**
+**AC-07 — Egress and secondary calls, tracing T06.**
 
-Từ đúng workload, thử một đường gọi không qua wrapper ứng dụng tới fixture bị cấm; egress phải từ chối. Cho tài liệu hợp lệ ở đích chính tham chiếu tới ảnh/font hoặc tài nguyên ngoài ở fixture đó; renderer/parser không được tạo request vượt policy. Chạy trên các tuyến và họ địa chỉ được sản phẩm hỗ trợ, bao gồm tuyến proxy hoặc namespace xử lý nội dung riêng nếu có.
+From the exact workload, attempt a direct call bypassing application wrappers to a forbidden fixture; egress must deny. Have an otherwise valid target document reference images/fonts or external assets on that fixture; renderers/parsers must make zero out-of-policy requests. Run across all supported paths and address families, including proxies or dedicated content-processing namespaces.
 
-**AC-08 — Audit, thu hồi và khôi phục, truy vết T10/T11.**
+**AC-08 — Audits, revocation, and recovery, tracing T10/T11.**
 
-Gây đủ 5 quyết định từ chối trong cửa sổ 60 giây cho cùng integration và đo cảnh báo trong 60 giây từ lúc đủ ngưỡng. Dùng credential kiểm thử có dấu hiệu nhận biết để xác minh nó không có trong log, trace, lỗi trả người dùng hoặc metric. Làm kênh audit không thể tiếp nhận bền vững: không được khởi tạo fetch mới trái chính sách audit đã chọn.
+Induce 5 denials within 60 seconds for one integration and verify alert arrival within 60 seconds of crossing threshold. Use canary-marked test credentials and verify absence from logs, traces, user errors, and metrics. Fault the audit channel so durable intake fails: zero new fetches start violating chosen audit policy.
 
-Khi có cả job chờ, kết nối đang đọc và pool có kết nối nhàn rỗi, chấp nhận lệnh thu hồi integration tại thời điểm `t0`. Không cấp phép fetch mới sau quyết định thu hồi có thẩm quyền; trong tối đa 5 giây từ `t0`, điểm cưỡng chế egress phải ngăn lưu lượng ứng dụng của integration đang chạy. Thử dùng lại job/pool cũ phải bị từ chối. Chỉ khi cấu hình đã được xác minh và cấp quyền lại, một job qua đầy đủ kiểm tra hiện hành mới được chạy. Không coi việc khóa nút trên giao diện là bằng chứng đã thu hồi ở worker hoặc origin.
+With queued jobs, active reads, and idle pooled connections present, commit integration revocation at `t0`. Issue zero new fetches past authoritative revocation; within at most 5 seconds of `t0`, egress enforcement stops active application traffic for that integration. Retries using old jobs/pools fail. Only after verified re-configuration and re-authorization may a job passing all current checks execute. Never treat disabling a UI button as proof workers or origins saw revocation.
 
-### 13.5. Điều kiện chấp nhận và giới hạn của kết luận
+### 13.5. Acceptance conditions and conclusion limits
 
-Một bản triển khai chỉ được đánh dấu đáp ứng hồ sơ này khi có đủ các điều kiện sau:
+An implementation passes this profile only when all conditions below hold:
 
-1. Có chủ sở hữu cho từng SSRF-01–SSRF-11 và bản policy có phiên bản cho đúng môi trường; các giá trị minh họa đã được chấp nhận hoặc thay bằng giá trị có lý do và ca đo tương ứng.
-2. Các ca T01–T11, được cụ thể hóa bởi AC-01–AC-08, có kết quả và bằng chứng từ đúng transport/broker, mạng và worker thực tế. Đường hợp lệ phải chạy được cùng với các đường bị từ chối.
-3. Bằng chứng phân biệt rõ phân giải DNS, tạo kết nối, TLS, gửi HTTP và công bố nội dung; không suy “không SSRF” chỉ từ mã lỗi ở API.
-4. Các đường phụ, proxy, IPv6, pool, hủy việc và thu hồi policy nằm trong phạm vi kiểm tra. Khả năng chưa được hỗ trợ phải bị vô hiệu hóa có kiểm chứng hoặc được ghi nhận là khoảng trống cần xử lý.
-5. Log không chứa secret; quota, deadline, bộ nhớ/đĩa tạm và dọn công việc đáp ứng ngân sách đã đặc tả; quy trình thu hồi và mở lại có người chịu trách nhiệm.
-6. Khi thay đổi cấu hình, thư viện hoặc topology ảnh hưởng một bảo đảm, bộ ca liên quan phải được thực hiện lại trước khi kết luận bảo đảm đó vẫn còn hiệu lực.
+1. Owners assigned for SSRF-01–SSRF-11 and versioned policy exists for exact environment; illustrative values approved or replaced with justified, measured values.
+2. Tests T01–T11, detailed via AC-01–AC-08, have results and evidence from real transport/brokers, networks, and workers. Valid flows run alongside denied flows.
+3. Evidence distinguishes DNS resolution, connection open, TLS, HTTP send, and content publication; never infer "no SSRF" solely from API error codes.
+4. Secondary paths, proxies, IPv6, pools, cancellation, and policy revocation lie in test scope. Unsupported features are verifiably disabled or logged as open gaps.
+5. Logs contain zero secrets; quotas, deadlines, memory/temp disk, and cleanup meet budgets; revocation and reopen workflows have owners.
+6. Whenever config, library, or topology changes affect a guarantee, re-run relevant tests before claiming continued validity.
 
-Kết quả kiểm thử chứng minh các điều kiện và phiên bản nằm trong hồ sơ, không chứng minh không thể có mọi SSRF trong mọi môi trường. Chẳng hạn, địa chỉ công khai vẫn có thể là đích nhạy cảm của tổ chức, nội dung từ đối tác hợp lệ vẫn có thể độc hại, và một quyền integration quá rộng vẫn có thể bị lạm dụng dù peer hoàn toàn đúng. Các rủi ro đó phải được liên kết với yêu cầu phân quyền, quản lý dữ liệu và xử lý nội dung tương ứng.
+Test results prove the profiled conditions and versions, not immunity from all SSRF in all environments. Public addresses can still be sensitive organizational targets, valid partner content can still be malicious, and overly broad integration permissions can still be abused even with exact peers. Link those risks to corresponding authorization, data-governance, and content-handling requirements.
 
-Phòng vệ SSRF đạt yêu cầu khi quyền nghiệp vụ, danh tính đích, peer thực, đường egress, credential và ngân sách tài nguyên được ràng buộc xuyên suốt một thao tác. Khả năng truy vết từ rủi ro đến bằng chứng kiểm thử giúp nhóm chứng minh các ràng buộc đó còn hiệu lực sau mỗi lần thay đổi hệ thống.
+SSRF defense meets objectives when business authorization, target identity, real peers, egress paths, credentials, and resource budgets bind end-to-end across every operation. Traceability from risks to test evidence lets teams prove those bindings remain intact after every system change.
